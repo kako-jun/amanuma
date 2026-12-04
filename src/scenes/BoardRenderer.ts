@@ -17,7 +17,11 @@
  *   スクアッシュして沈み込む (オーバーシュート付きで有機的に止まる)
  * - 落下中ブロックは水の中を sin でゆらゆら揺れ、薄い残像を引く
  * - 消去されたブロックは即座に消さず、ゴーストが浮き上がりながら
- *   溶けるようにフェードする (BoardEffects の上昇泡と重なる)
+ *   溶けるようにフェードする (BoardEffects の上昇泡と重なる)。
+ *   ゴーストはフレーム差分では検知しない: 重力で下へ動いたブロックの
+ *   旧位置も「消えた」ように見えるため、差分方式だと生きているブロックが
+ *   二重表示になる。生成は ChainRunner の消去通知 (onClear) を受けた
+ *   {@link BoardRenderer.notifyCleared} だけが行う (Issue #64 must#1)
  *
  * これは全て描画レイヤーの補間であり、GameState の論理位置・物理・
  * ルールには一切触れない。状態の更新は外部 (GameScene 経由) が行い、
@@ -183,8 +187,6 @@ export class BoardRenderer extends Container {
   private shakes: ShakeEntry[] = []
   /** 積みブロックの描画補間状態 (key = row * cols + col)。 */
   private visuals = new Map<number, CellVisual>()
-  /** 前フレームに存在した積みセルの key 集合 (消去検知用)。 */
-  private prevCellKeys = new Set<number>()
   private fallingVisual: FallingVisual | null = null
   private ghosts: Ghost[] = []
   /** 前回 draw の時刻 [ms]。dt 算出用 (0 = 未初期化)。 */
@@ -217,7 +219,6 @@ export class BoardRenderer extends Container {
     this.state = state
     // 補間状態は state ごとに作り直す (別盤面の残像を持ち込まない)。
     this.visuals = new Map()
-    this.prevCellKeys = new Set()
     this.fallingVisual = null
     this.ghosts = []
     this.lastDrawMs = 0
@@ -258,6 +259,43 @@ export class BoardRenderer extends Container {
     return this.ghosts.length
   }
 
+  /**
+   * 消去されたセルを通知し、その位置に相変化ゴーストを生成する
+   * (Issue #64 must#1)。
+   *
+   * 呼び出し契約: ChainRunner の `onClear` (clearCells の直前) から
+   * PlayerBoard 経由で呼ばれること。その時点では対象セルにまだ
+   * ブロックが残っているため、値と描画位置をここで確定できる。
+   * 既に空のセル (契約外のタイミング) は値が辿れないため無視する。
+   *
+   * フレーム差分で消去を推測しないのは、重力で移動したブロックの
+   * 旧位置までゴースト化して二重表示になるのを防ぐため。重力移動は
+   * 本メソッドを通らないので、生きているブロックには決して出ない。
+   */
+  notifyCleared(positions: Set<number>): void {
+    const state = this.state
+    if (!state) return
+    const { cellSize } = this.options
+    const nowMs = this.now()
+    for (const key of positions) {
+      const r = Math.floor(key / state.cols)
+      const c = key % state.cols
+      if (r < 0 || r >= state.rows || c < 0 || c >= state.cols) continue
+      const value = state.board[r][c]
+      if (value === null) continue
+      const visual = this.visuals.get(key)
+      this.ghosts.push({
+        cx: visual ? visual.x + cellSize / 2 : c * cellSize + cellSize / 2,
+        cy: visual ? visual.y + cellSize / 2 : r * cellSize + cellSize / 2,
+        value,
+        startMs: nowMs,
+        phase: key * 1.37,
+      })
+      // 消えたセルの補間状態は破棄する (着地先で新規に生成される)。
+      this.visuals.delete(key)
+    }
+  }
+
   // ----------------------------------------------------------------------
   // private
   // ----------------------------------------------------------------------
@@ -284,38 +322,14 @@ export class BoardRenderer extends Container {
     // 着水セル横揺れの時刻フィルタ (Issue #17)。
     this.shakes = this.shakes.filter(s => nowMs - s.startMs < SHAKE_DURATION_MS)
 
-    // 消去検知: 前フレームにあって今フレームに無いセルはゴースト化する。
-    const currentKeys = new Set<number>()
-    for (let r = 0; r < state.rows; r++) {
-      for (let c = 0; c < state.cols; c++) {
-        if (state.board[r][c] !== null) currentKeys.add(r * state.cols + c)
-      }
-    }
-    for (const key of this.prevCellKeys) {
-      if (!currentKeys.has(key)) {
-        const visual = this.visuals.get(key)
-        const r = Math.floor(key / state.cols)
-        const c = key % state.cols
-        this.ghosts.push({
-          cx: visual ? visual.x + cellSize / 2 : c * cellSize + cellSize / 2,
-          cy: visual ? visual.y + cellSize / 2 : r * cellSize + cellSize / 2,
-          // 消えた値そのものは state から辿れないため、色はゴースト生成時に
-          // 保持していた値を使う (visual に値を持たせる代わりに prevValues を引く)。
-          value: this.prevValues.get(key) ?? 1,
-          startMs: nowMs,
-          phase: key * 1.37,
-        })
-        this.visuals.delete(key)
-      }
-    }
-    this.prevCellKeys = currentKeys
-    // 次フレームの消去検知用に現在値を控える。
-    this.prevValues.clear()
-    for (const key of currentKeys) {
+    // 補間状態の掃除: 今フレームにブロックが無いセルの visual は破棄する。
+    // これはゴースト生成ではない (must#1)。消去ゴーストは notifyCleared
+    // だけが作る。重力で下へ動いたブロックは旧セルの visual がここで
+    // 落ち、着地セルで新規 visual が生まれる (spawnCellVisual)。
+    for (const key of this.visuals.keys()) {
       const r = Math.floor(key / state.cols)
       const c = key % state.cols
-      const v = state.board[r][c]
-      if (v !== null) this.prevValues.set(key, v)
+      if (state.board[r][c] === null) this.visuals.delete(key)
     }
 
     // ゴースト描画 (相変化: 崩壊 → 気化 → 泡化。drawGhost 参照)。
@@ -619,9 +633,6 @@ export class BoardRenderer extends Container {
     this.spriteCursor++
     return sprite
   }
-
-  /** 消去検知用: 前フレームのセル値 (key = row * cols + col)。 */
-  private prevValues = new Map<number, BlockValue>()
 
   /**
    * 積みブロックの補間状態を生成する。

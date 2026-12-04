@@ -270,6 +270,11 @@ export class PlayerBoard extends Container {
       // 旧実装の `state.chainCount + 1` 推定 (clearCells 前は chainCount が未更新)
       // は脆かったため、引数で受け取る方式に統一。
       onClear: (positions, chainLevel) => {
+        // 相変化ゴースト (Issue #64 must#1): 消去位置は ChainRunner が
+        // 既に知っているので、Renderer にはフレーム差分で推測させず
+        // ここで明示的に渡す。onClear は clearCells の直前に呼ばれるため、
+        // Renderer 側は対象セルの値・描画位置をまだ確定できる。
+        this.renderer?.notifyCleared(positions)
         this.boardEffects?.onClear(positions)
         const cleared = positions.size
         this.callbacks.onChain?.(cleared, chainLevel)
