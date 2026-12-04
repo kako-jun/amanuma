@@ -5,7 +5,7 @@
  * - 1 個の `KeyboardManager` を window に attach (全シーンで共有)
  * - `SceneManager` の world を stage に追加し、その中に Title / Single / Versus /
  *   Result の 4 シーンを誌面ローカル座標で配置
- * - シーン遷移は `SceneManager.navigateTo()` (cubicInOut tween)
+ * - シーン遷移は `SceneManager.navigateTo()` で即時切り替え (遷移アニメーションなし)
  *
  * 入力フォワーディング:
  * - 「今アクティブなシーン」だけが KeyboardManager の onCommand を購読する。
@@ -146,7 +146,7 @@ async function bootstrap(): Promise<void> {
   app.stage.addChild(sceneManager.world)
 
   // ミュートボタンは canvas 右上に固定 (world ではなく stage 直下)。
-  // navigateTo で world が tween 中でも UI として常に同じ位置に表示される。
+  // world の外 (stage 直下) なので、シーン切り替えに影響されず常に同じ位置に表示される。
   const muteButton = new MuteButton(sound, 32)
   const MUTE_MARGIN = 8
   muteButton.x = VIEW_W - 32 - MUTE_MARGIN
@@ -234,12 +234,11 @@ async function bootstrap(): Promise<void> {
   sceneManager.registerScene('versus', SCENE_TRANSFORMS.versus)
   sceneManager.registerScene('result', SCENE_TRANSFORMS.result)
   // 初期カメラは title にスナップ。
-  void sceneManager.navigateTo('title', 0)
+  void sceneManager.navigateTo('title')
   setActiveScene('title')
 
   // 1 個の Ticker で全部を回す。
   app.ticker.add(ticker => {
-    sceneManager.update(ticker.deltaMS)
     titleScene.update(ticker.deltaMS)
     gameScene.update(ticker)
     versusScene.update(ticker)
@@ -289,7 +288,7 @@ async function bootstrap(): Promise<void> {
         activeUnsub = gameScene.attachInputs(keyboard, touch, () => {
           // S5/S6: Esc でタイトルへ戻る。
           setActiveScene('title')
-          void sceneManager.navigateTo('title', 800)
+          void sceneManager.navigateTo('title')
         })
         sound.playBgm('bgm-game', { fadeMs: 500 })
         break
@@ -297,7 +296,7 @@ async function bootstrap(): Promise<void> {
         activeUnsub = versusScene.attachInputs(keyboard, touch, () => {
           // S5/S6: Esc でタイトルへ戻る。
           setActiveScene('title')
-          void sceneManager.navigateTo('title', 800)
+          void sceneManager.navigateTo('title')
         })
         sound.playBgm('bgm-versus', { fadeMs: 500 })
         break
@@ -388,7 +387,7 @@ async function bootstrap(): Promise<void> {
     })
 
     setActiveScene('single')
-    void sceneManager.navigateTo('single', 800)
+    void sceneManager.navigateTo('single')
   }
 
   function startVersus(): void {
@@ -417,7 +416,7 @@ async function bootstrap(): Promise<void> {
     // 中央寄せしているので、シーン位置のままで OK。
 
     setActiveScene('versus')
-    void sceneManager.navigateTo('versus', 800)
+    void sceneManager.navigateTo('versus')
   }
 
   function showResult(opts: { kind: ResultKind; score?: number }): void {
@@ -438,7 +437,7 @@ async function bootstrap(): Promise<void> {
       },
       onTitle: () => {
         setActiveScene('title')
-        void sceneManager.navigateTo('title', 800)
+        void sceneManager.navigateTo('title')
       },
     })
     resultScene.x = SCENE_TRANSFORMS.result.x
@@ -446,7 +445,7 @@ async function bootstrap(): Promise<void> {
     sceneManager.world.addChild(resultScene)
 
     setActiveScene('result')
-    void sceneManager.navigateTo('result', 800)
+    void sceneManager.navigateTo('result')
   }
 }
 
