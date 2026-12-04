@@ -23,6 +23,7 @@ import {
 import {
   createEmptyBoard,
   type BlockValue,
+  type FallingBlock,
   type GameState,
 } from '../types/GameState'
 
@@ -91,7 +92,7 @@ describe('spawnNextBlock', () => {
   })
 
   it('A4: fallingBlock が既にある場合は false で、state は深い無変更・RNG は 0 回', () => {
-    const falling = { value: 2, col: 1, row: 3.5, velocity: 1.25 }
+    const falling: FallingBlock = { value: 2, col: 1, row: 3.5, velocity: 1.25 }
     const state = makeState({ fallingBlock: falling })
     const snapshot = JSON.parse(JSON.stringify(state))
     const { rng, calls } = countingRng(0.5)
@@ -157,7 +158,10 @@ describe('spawnNextBlock', () => {
     // 着地模擬: fallingBlock が固定されて消える。
     state.fallingBlock = null
     expect(spawnNextBlock(state, rng)).toBe(true)
-    expect(state.fallingBlock?.value).toBe(2)
+    // `= null` 代入後の narrowing で state.fallingBlock が never 扱いに
+    // なるため、FallingBlock | null と明示した変数経由で観測する。
+    const respawned: FallingBlock | null = state.fallingBlock as FallingBlock | null
+    expect(respawned?.value).toBe(2)
     expect(state.nextBlocks).toEqual([6, 6])
   })
 
