@@ -243,6 +243,41 @@ describe('VersusScene の配置と Next パネル (Issue #68)', () => {
     expect(scene.p1.x + panel.x + 40).toBe(scene.p1.x + 292)
   })
 
+  it('H4: P2 パネルは P2 盤面の右外にあり盤面と重ならず、右端が盤面右端から 52px 張り出す', () => {
+    scene = new VersusScene({})
+    scene.initWithStates(freshState(), freshState())
+
+    const panel = panelOf(scene.p2)
+    // パネルは自盤面の右端 +12px (= 盤面ローカル 252) から幅 40px。
+    expect(panel.x).toBe(252)
+    const boardRight = scene.p2.x + 240
+    const panelLeft = scene.p2.x + panel.x
+    const panelRight = panelLeft + 40
+    // 盤面と重ならない (パネル左端 = 盤面右端 + 12)。
+    expect(panelLeft).toBe(boardRight + 12)
+    expect(panelLeft).toBeGreaterThanOrEqual(boardRight)
+    // P2 の右には盤面が無いため、パネルは盤面右端から 52px 張り出す。
+    expect(panelRight).toBe(boardRight + 52)
+  })
+
+  it('H5: Versus 全体のコンテンツ範囲は 596px で、盤面のみの中央寄せ (544px) に対して中心が 26px 右にずれる', () => {
+    // ラベル (P1 / P2 の Text) の幅は jsdom では実測できないため、ここでは
+    // 定数から数値計算できる範囲 (盤面・パネルの位置と幅) のみに固定する。
+    scene = new VersusScene({})
+    scene.initWithStates(freshState(), freshState())
+
+    // 盤面のみ: 全体幅 2*240+64=544 が中央寄せされ、左右対称 (-272〜+272)。
+    expect(scene.p1.x).toBe(-272)
+    expect(scene.p2.x + 240).toBe(272)
+    // コンテンツ全体: 左端は P1 盤面左端、右端は P2 パネルの右端。
+    const contentLeft = scene.p1.x
+    const contentRight = scene.p2.x + panelOf(scene.p2).x + 40
+    expect(contentRight).toBe(324)
+    expect(contentRight - contentLeft).toBe(596)
+    // 中心は盤面中央 (0) から 26px 右 = 中央寄せはパネル込みでは非対称。
+    expect((contentLeft + contentRight) / 2).toBe(26)
+  })
+
   it('H3: P1 パネルは P1 のキュー、P2 パネルは P2 のキューを表示する', () => {
     scene = new VersusScene({})
     const p1State = freshState()

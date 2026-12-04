@@ -96,7 +96,7 @@ The next two blocks are always visible, stacked vertically just outside the righ
 
 - Size and alpha hierarchy (40 px full-strength → 32 px slightly faded) is the only ordering cue; no extra decoration, numbers or frames.
 - Spacing follows the 16 px grid rhythm: 8 px between a label and its preview, and 16 px between the first preview's bottom edge and the second label.
-- In versus mode the panel fits in the margin between the two boards.
+- In versus mode each panel sits outside its own board's right edge (12 px gap, 40 px wide). For P1 that happens to fit in the margin between the two boards: the boards are 240 px wide with a 64 px gap between them, so P1's panel occupies the middle 40 px of that gap (12 px clear on each side). For P2 there is no following board, so the panel protrudes to the right of the P2 board, ending 52 px beyond its right edge. The two boards plus the gap are centred as a 544 px unit (2 × 240 + 64), but including P2's protruding panel the versus content spans 596 px, so the content's centre sits 26 px to the right of the boards' centre — the versus layout is not symmetric once the panels are counted.
 
 ### Title Screen (`src/scenes/TitleScene.ts`)
 
