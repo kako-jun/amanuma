@@ -124,6 +124,7 @@ Highly crafted yet simple: a full-bleed generated image, a logo, one beaker moti
 
 ## 5. Layout Principles
 
+- Scene switching (title / single / versus / result) is instant — no slide, pan or zoom transition animation
 - Game canvas is the centerpiece, all UI radiates outward
 - Score panels flank the canvas on desktop (left P1, right P2)
 - Touch controls positioned below the canvas on mobile

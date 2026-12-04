@@ -9,7 +9,7 @@
 > Issue #18 で消去・連鎖ロジック (`src/game/`) と Vitest を追加した。
 > Issue #20 でキーボード・タッチ入力 (`src/input/`) と一時停止・リスタートを追加した。
 > Issue #17 で着水エフェクト (`src/scenes/effects/`) を追加した。
-> Issue #21 で `SceneManager` + `TitleScene` / `VersusScene` / `ResultScene` / `PlayerBoard` を追加し、誌面パン&ズーム演出を導入した。
+> Issue #21 で `SceneManager` + `TitleScene` / `VersusScene` / `ResultScene` / `PlayerBoard` を追加した (当初は誌面パン&ズーム演出付き。遷移アニメーションは kako の指示で後に撤去し、現在は即時切り替え)。
 > Issue #31 で `BeakerFrame` を追加し、盤面をビーカー型ガラス容器のシルエットで囲み、斜光ライティング (上面ハイライト・下面影・水面の光の筋) を導入した。
 > Issue #56 で `src/persistence/` (GameState シリアライズ/復元 codec + localStorage/URL アダプタ) を追加し、URL クエリ `?state=` とセーブデータからの任意局面復元・タブ非表示時の自動セーブを導入した。復元・自動セーブの対象は再開可能な status (`playing` / `paused`) のみで、終端状態 (`cleared` / `gameover`) は純粋述語 `isResumableStatus` / `pickResumableState` で弾く (復元すると操作不能に固まるため)。URL `?state=` からの復元成功後は `history.replaceState` で param を除去し、以降は localStorage を正本にする。
 
@@ -36,7 +36,7 @@ src/
 │   ├── puzzles.json        # お題コレクション (tutorial-01 / 02 / 03 を同梱)
 │   └── loadPuzzle.ts       # listPuzzles / getPuzzleById / buildGameStateFromPuzzle / PuzzleRotation
 ├── scenes/
-│   ├── SceneManager.ts     # 巨大誌面 (world) と navigateTo() による cubicInOut tween (Issue #21)
+│   ├── SceneManager.ts     # 巨大誌面 (world) と navigateTo() による即時シーン切り替え (Issue #21)
 │   ├── PlayerBoard.ts      # 1 プレイヤー分の物理・連鎖・スポーン + レイアウト統括 (演出は BoardEffects に委譲, Issue #21/#57)
 │   ├── GameScene.ts        # シングル用シーン (PlayerBoard を 1 個保持する薄いラッパ)
 │   ├── VersusScene.ts      # 対戦用シーン (PlayerBoard を 2 個 + お邪魔送信 MVP, Issue #21)
@@ -373,7 +373,7 @@ Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`s
 - `src/scenes/effects/BubbleParticleSystem.test.ts` — `emitBubbles` での生成数、`update` の上昇移動、寿命到達での自動削除、`destroy()` のクリア (jsdom + 決定論的 RNG)。`kind: 'clear'` (#19) は `'land'` より上昇速度が遅いこと、速度レンジが -25..-45 px/s、寿命レンジが 1500..2500ms に収まることを検証。
 - `src/scenes/effects/WaterSurface.test.ts` — `splash` での登録、500ms 経過後の自動削除、複数 splash の独立寿命 (jsdom + 手動クロック)。
 - `src/scenes/effects/BeakerFrame.test.ts` — `getBackLayer` / `getFrontLayer` の取得、`destroy` 後の二重破棄耐性、デフォルト/カスタムオプションでの生成 (jsdom)。
-- `src/scenes/SceneManager.test.ts` — `cubicInOut` 単体 (境界 / 単調性)、`navigateTo` の即時スナップ (duration=0)、tween 中点・終端、進行中の navigateTo 切り替え、`applyCamera` の world 座標を検証。
+- `src/scenes/SceneManager.test.ts` — `navigateTo` の即時スナップ (await 前にカメラが目的地に一致し、時間経過なしに Promise が解決すること)、連続 navigateTo、`applyCamera` の world 座標を検証。
 - `src/scenes/TitleScene.test.ts` — `attachInputs(KeyboardManager)` 経由で 1 / 2 / Escape / Enter が `onSelect('single' / 'versus' / 'exit' / 'single')` を発火することを検証 (jsdom)。
 - `src/scenes/ResultScene.test.ts` — R / Enter で `onRestart`、Escape で `onTitle` が呼ばれること、全 kind (cleared/gameover/win/lose) でコンストラクタが通ること、unsubscribe 後はキーが無効になることを検証 (jsdom)。
 - `src/audio/SoundManager.test.ts` — ミュート状態の persist/load、404 graceful、`playSfx` のクローン再生、`playBgm` の loop / cross-fade、`unlock` の AudioContext.resume と再 play を検証 (jsdom + HTMLAudioElement モック)。
@@ -407,7 +407,7 @@ DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピン
 
 ## シーン構成 (Issue #21)
 
-タイトル / シングル / 対戦 / リザルトの 4 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する。カメラを 4 シーン間で `cubicInOut` の tween 補間して移動し、「宇宙に浮かぶページをパン&ズームする」演出を実現する。
+タイトル / シングル / 対戦 / リザルトの 4 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する。画面切り替えは即時で、カメラは対象シーンの座標へアニメーションなしにスナップする (旧実装の `cubicInOut` tween によるパン&ズーム遷移は kako の指示で撤去)。
 
 ### 誌面上のシーン配置 (`main.ts`)
 
@@ -426,14 +426,12 @@ DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピン
 class SceneManager {
   readonly world: Container
   registerScene(key, transform): void
-  navigateTo(key, durationMs = 1000): Promise<void> // cubicInOut tween
-  update(deltaMS): void // Ticker から呼ぶ
+  navigateTo(key): Promise<void> // 即時スナップ (遷移アニメーションなし)
 }
 ```
 
-- 進行中の tween 中に別の `navigateTo` を呼ぶと、**現在のカメラ位置から** 新しい目的地へ繋ぎ直す (= 折り返しできる)。
-- 自前 `cubicInOut` で十分な絵が出るので GSAP 等の重い tween ライブラリは導入しない。
-- `update(deltaMS)` は Ticker 1 個に統一する設計 (`main.ts` で `SceneManager.update` → `GameScene.update` → `VersusScene.update` の順で 1 ループを回す)。
+- `navigateTo` は同期的に対象シーンへスナップし、解決済み Promise を返す。連続で呼んでも中間位置は経由しない。
+- Ticker は `main.ts` の 1 個に統一する設計 (`TitleScene.update` → `GameScene.update` → `VersusScene.update` の順で 1 ループを回す)。`SceneManager` 自体はフレーム更新を持たない。
 
 ### 入力フォワーディング
 
@@ -545,7 +543,7 @@ PlayerBoard.garbageReceived(count)
 
 `src/audio/MuteButton.ts` の `MuteButton` (PIXI Container 派生) を **`app.stage` 直下**
 (= `SceneManager.world` の外) に配置する。canvas 右上に固定で表示され、`navigateTo`
-の camera tween 中でも動かない。
+の外なのでシーン切り替えの影響を受けず動かない。
 
 - クリック / タップで `SoundManager.toggleMute()`。
 - ラベルは `ON` / `OFF` のテキスト (emoji 未対応フォントを避ける)。
