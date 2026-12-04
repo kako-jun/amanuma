@@ -5,32 +5,43 @@
  * シンプルな方針を採っていたため、PixiJS 移行後もそれを踏襲する。
  * `PIXI.Graphics` は v8 で内部的に再生成コストが下がっており、
  * 「毎フレーム clear() して再構築する」前提でも 5x10 程度の盤面なら
- * 十分軽量。アニメーション (Issue #16 物理 / #17 着水 / #18-19 消去) を
- * 後付けする際にもこの方針が一番素直になる。
+ * 十分軽量。
  *
  * 数字テキストは `Text` の再生成コストが (Graphics に比べて) 重いため、
  * `textPool` に保持して使い回す (毎フレームの new を避ける)。
  *
- * 描画責任のみを持ち、状態の更新は行わない。state は外部 (GameScene 経由で
- * 物理ループ / 入力ハンドラなど) が更新するもので、本クラスは
- * `setState()` で再ターゲットされるか、`update()` で同じ参照を再描画する。
+ * v2 ビジュアル: 盤面の背景・枠線は写実プレート (BeakerPlate) が担うため
+ * ここでは描かない。本クラスは「単純な図形のブロック」を、p5.js 的な
+ * なめらかな動きでプレートの上に乗せることに専念する:
+ * - 論理位置 → 描画位置をバネ (spring) で補間し、着地でわずかに
+ *   スクアッシュして沈み込む (オーバーシュート付きで有機的に止まる)
+ * - 落下中ブロックは水の中を sin でゆらゆら揺れ、薄い残像を引く
+ * - 消去されたブロックは即座に消さず、ゴーストが浮き上がりながら
+ *   溶けるようにフェードする (BoardEffects の上昇泡と重なる)
+ *
+ * これは全て描画レイヤーの補間であり、GameState の論理位置・物理・
+ * ルールには一切触れない。状態の更新は外部 (GameScene 経由) が行い、
+ * 本クラスは `setState()` で再ターゲットされるか、`update()` で
+ * 同じ参照を再描画する。
  */
 
-import { Container, Graphics, Text } from 'pixi.js'
+import { Container, Graphics, Sprite, Text } from 'pixi.js'
 import type { BlockValue, GameState } from '../types/GameState'
 import {
+  getGlassBlockTexture,
+  GLASS_TEXTURE_LOGICAL_SIZE,
+} from './effects/glassBlock'
+import {
   BLOCK_COLORS,
-  BOARD_BG_ALPHA,
   BOARD_BORDER_WIDTH,
   CELL_SIZE,
-  UI_PRIMARY,
   UI_TEXT_PRIMARY,
 } from '../constants/colors'
 
 export interface BoardRendererOptions {
   /** 1 セルのピクセルサイズ */
   cellSize: number
-  /** ボード枠線の太さ */
+  /** ボード枠線の太さ (互換のため保持。v2 では枠線はプレート側が担う) */
   borderWidth: number
 }
 
@@ -56,15 +67,128 @@ const SHAKE_DURATION_MS = 600
 const SHAKE_AMPLITUDE_PX = 3
 const SHAKE_FREQ_HZ = 12 // 12Hz ≈ 0.6 秒で 7 周期、減衰と相まって「揺れて止まる」
 
+// ----------------------------------------------------------------------
+// p5 的モーション (v2): バネ補間・揺れ・残像・消去ゴースト
+// ----------------------------------------------------------------------
+
+/** 位置バネの硬さ [1/s^2]。大きいほどキビキビ、小さいほど水中らしく緩い。 */
+const SPRING_K = 210
+/** 位置バネの減衰比。1 未満でわずかに行き過ぎてから沈み込む。 */
+const SPRING_DAMPING = 0.82
+/** スクアッシュバネ。着地の「むにっ」を作る。減衰比低めで 1〜2 回揺れる。 */
+const SQUASH_K = 320
+const SQUASH_DAMPING = 0.42
+/** 生成直後のスクアッシュ量 (縦につぶれた状態から復元する)。 */
+const SPAWN_SQUASH = 0.26
+/** 落下中ブロックの横揺れ振幅 [px] と角速度 [rad/ms]。 */
+const FALLING_SWAY_PX = 2.4
+const FALLING_SWAY_SPEED = 0.0018
+/** 積みブロックの微かな漂い [px]。水流でごく僅かに揺れる。 */
+const SETTLED_DRIFT_PX = 0.7
+/**
+ * 消去ゴーストの寿命 [ms]。
+ *
+ * v3 追加要件 (kako): 消去は「ブロックが泡になる」相変化として読めること。
+ * ゴーストは 3 段階で描く (詳細は drawGhost):
+ *   1. 崩壊 (0〜38%): ヒビが入り、破片がはらりと落ちて形が崩れる
+ *   2. 気化 (30〜68%): ブロック色の光を放ちながらガスへ変わる
+ *   3. 泡化 (55〜100%): ガスが泡に凝集し、水面へ上昇する
+ * 全体 1500ms は演出上の長さで、論理側の消去・連鎖は即時に進むため
+ * ゲーム進行は止まらない。
+ */
+const GHOST_DURATION_MS = 1500
+/** 決定的な疑似乱数 (ゴーストごとの破片・泡の散らばりを安定させる)。 */
+function ghostRand(seed: number): number {
+  const v = Math.sin(seed * 127.1 + 311.7) * 43758.5453
+  return v - Math.floor(v)
+}
+/** 落下残像: 何フレーム前を引くか (60fps 想定で約 70ms / 140ms 前)。 */
+const TRAIL_OFFSETS = [4, 8]
+const TRAIL_ALPHAS = [0.1, 0.05]
+
+/** 積みブロック 1 個の描画補間状態。論理セル (row, col) に紐づく。 */
+interface CellVisual {
+  /** 描画位置 (セル左上, px)。バネで論理位置へ追随する。 */
+  x: number
+  y: number
+  vx: number
+  vy: number
+  /** スクアッシュ量 (0 = 無変形, 正 = 縦つぶれ)。バネで 0 へ戻る。 */
+  squash: number
+  vSquash: number
+  /** 漂いの位相 (セルごとにずらす)。 */
+  phase: number
+}
+
+/** 落下中ブロックの描画補間状態。 */
+interface FallingVisual {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  col: number
+  phase: number
+  /** 残像用: 直近フレームの描画中心履歴 (新しい順ではない、時系列順)。 */
+  history: { x: number; y: number }[]
+  lastSeenMs: number
+}
+
+/** 消去されたブロックの残像。浮き上がりながら溶ける。 */
+interface Ghost {
+  cx: number
+  cy: number
+  value: BlockValue
+  startMs: number
+  phase: number
+}
+
+/** バネを 1 ステップ進める (半陰的オイラー)。戻り値は新しい [位置, 速度]。 */
+function springStep(
+  pos: number,
+  vel: number,
+  target: number,
+  k: number,
+  dampingRatio: number,
+  dt: number
+): [number, number] {
+  const c = 2 * Math.sqrt(k) * dampingRatio
+  const nextVel = vel + ((target - pos) * k - vel * c) * dt
+  return [pos + nextVel * dt, nextVel]
+}
+
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3)
+}
+
 export class BoardRenderer extends Container {
   /** 矩形・枠線などのプリミティブ描画用 (毎フレーム clear → 再構築)。 */
   private readonly graphics: Graphics
-  /** ブロック上の数字テキスト用プール (使い回し)。 */
+  /** ブロック上の数字テキスト用プール (使い回し)。ガラススプライトが
+   * 使えない環境でのフォールバック描画専用 (v3)。 */
   private readonly textPool: Text[]
+  /** ガラスブロック表示用スプライトプール (v3)。毎フレーム先頭から
+   * 順に割り当てるため、プールの生成順 = 描画順 (奥→手前) になる。 */
+  private readonly spritePool: Sprite[] = []
+  /** 今フレームに割り当て済みのスプライト数。 */
+  private spriteCursor = 0
+  /** ガラススプライト描画が使えるか (draw ごとに判定)。 */
+  private useGlass = false
+  /** 消去ゴーストの相変化エフェクト (ヒビ・破片・ガスの光・泡) 専用。
+   * スプライトより手前に描く必要があるため、draw の末尾で最前面へ
+   * 並べ替える。 */
+  private readonly fxGraphics: Graphics
   private readonly options: BoardRendererOptions
   private state: GameState | null = null
   /** 着水セル横揺れの登録テーブル (Issue #17)。`update()` 内で時刻フィルタする。 */
   private shakes: ShakeEntry[] = []
+  /** 積みブロックの描画補間状態 (key = row * cols + col)。 */
+  private visuals = new Map<number, CellVisual>()
+  /** 前フレームに存在した積みセルの key 集合 (消去検知用)。 */
+  private prevCellKeys = new Set<number>()
+  private fallingVisual: FallingVisual | null = null
+  private ghosts: Ghost[] = []
+  /** 前回 draw の時刻 [ms]。dt 算出用 (0 = 未初期化)。 */
+  private lastDrawMs = 0
   /**
    * 時刻ソース。テストで差し替え可能。
    * 既定は `performance.now`。SSR / Node 環境などでも fallback 可能なように
@@ -81,6 +205,8 @@ export class BoardRenderer extends Container {
     this.options = { ...DEFAULT_OPTIONS, ...opts }
     this.graphics = new Graphics()
     this.addChild(this.graphics)
+    this.fxGraphics = new Graphics()
+    this.addChild(this.fxGraphics)
     this.textPool = []
     this.now = now
     this.setState(state)
@@ -89,6 +215,12 @@ export class BoardRenderer extends Container {
   /** 別の state に切り替える (再ターゲット)。プール容量も合わせて拡張する。 */
   setState(state: GameState): void {
     this.state = state
+    // 補間状態は state ごとに作り直す (別盤面の残像を持ち込まない)。
+    this.visuals = new Map()
+    this.prevCellKeys = new Set()
+    this.fallingVisual = null
+    this.ghosts = []
+    this.lastDrawMs = 0
     // 盤面セル数 + fallingBlock 1 個ぶん。お邪魔ブロック等が増えても
     // 上限が読みやすいように board セル数を基準にしている。
     this.ensureTextPool(state.cols * state.rows + 1)
@@ -121,6 +253,11 @@ export class BoardRenderer extends Container {
     return this.shakes.length
   }
 
+  /** テスト用: 現在生存中の消去ゴースト数。 */
+  get activeGhostCount(): number {
+    return this.ghosts.length
+  }
+
   // ----------------------------------------------------------------------
   // private
   // ----------------------------------------------------------------------
@@ -129,34 +266,116 @@ export class BoardRenderer extends Container {
     const state = this.state
     if (!state) return
 
-    const { cellSize, borderWidth } = this.options
-    const boardWidth = state.cols * cellSize
-    const boardHeight = state.rows * cellSize
+    const { cellSize } = this.options
+    const nowMs = this.now()
+    const dtSec =
+      this.lastDrawMs === 0
+        ? 0
+        : Math.min(Math.max((nowMs - this.lastDrawMs) / 1000, 0), 0.05)
+    this.lastDrawMs = nowMs
 
     const g = this.graphics
     g.clear()
-
-    // ボード背景 (極薄い半透明黒) + 枠線 (Violet)。
-    // 背景はあってもなくても良いが、ブロックがない空セルが背景色と
-    // 完全に一致して「枠線だけが浮いて見える」のを避けるために置く。
-    g.rect(0, 0, boardWidth, boardHeight)
-      .fill({ color: 0x000000, alpha: BOARD_BG_ALPHA })
-      .stroke({ color: UI_PRIMARY, width: borderWidth, alignment: 1 })
+    this.fxGraphics.clear()
+    // v3: ガラススプライトが使える環境ではスプライト描画に切り替える。
+    this.useGlass = getGlassBlockTexture(1) !== null
+    this.spriteCursor = 0
 
     // 着水セル横揺れの時刻フィルタ (Issue #17)。
-    const nowMs = this.now()
     this.shakes = this.shakes.filter(s => nowMs - s.startMs < SHAKE_DURATION_MS)
+
+    // 消去検知: 前フレームにあって今フレームに無いセルはゴースト化する。
+    const currentKeys = new Set<number>()
+    for (let r = 0; r < state.rows; r++) {
+      for (let c = 0; c < state.cols; c++) {
+        if (state.board[r][c] !== null) currentKeys.add(r * state.cols + c)
+      }
+    }
+    for (const key of this.prevCellKeys) {
+      if (!currentKeys.has(key)) {
+        const visual = this.visuals.get(key)
+        const r = Math.floor(key / state.cols)
+        const c = key % state.cols
+        this.ghosts.push({
+          cx: visual ? visual.x + cellSize / 2 : c * cellSize + cellSize / 2,
+          cy: visual ? visual.y + cellSize / 2 : r * cellSize + cellSize / 2,
+          // 消えた値そのものは state から辿れないため、色はゴースト生成時に
+          // 保持していた値を使う (visual に値を持たせる代わりに prevValues を引く)。
+          value: this.prevValues.get(key) ?? 1,
+          startMs: nowMs,
+          phase: key * 1.37,
+        })
+        this.visuals.delete(key)
+      }
+    }
+    this.prevCellKeys = currentKeys
+    // 次フレームの消去検知用に現在値を控える。
+    this.prevValues.clear()
+    for (const key of currentKeys) {
+      const r = Math.floor(key / state.cols)
+      const c = key % state.cols
+      const v = state.board[r][c]
+      if (v !== null) this.prevValues.set(key, v)
+    }
+
+    // ゴースト描画 (相変化: 崩壊 → 気化 → 泡化。drawGhost 参照)。
+    this.ghosts = this.ghosts.filter(
+      gh => nowMs - gh.startMs < GHOST_DURATION_MS
+    )
+    for (const gh of this.ghosts) {
+      this.drawGhost(gh, nowMs)
+    }
 
     // 描画したテキストインデックス。残りは visible=false で隠す。
     let textIndex = 0
 
-    // 盤面のブロック描画。
+    // 盤面のブロック描画 (バネ補間)。
     for (let r = 0; r < state.rows; r++) {
       for (let c = 0; c < state.cols; c++) {
         const cell = state.board[r][c]
         if (cell === null) continue
-        const xOffset = this.computeShakeOffset(r, c, nowMs)
-        this.drawBlock(c * cellSize + xOffset, r * cellSize, cell, textIndex)
+        const key = r * state.cols + c
+        const targetX = c * cellSize + this.computeShakeOffset(r, c, nowMs)
+        const targetY = r * cellSize
+        let visual = this.visuals.get(key)
+        if (!visual) {
+          visual = this.spawnCellVisual(c, targetX, targetY)
+          this.visuals.set(key, visual)
+        }
+        if (dtSec > 0) {
+          ;[visual.x, visual.vx] = springStep(
+            visual.x,
+            visual.vx,
+            targetX,
+            SPRING_K,
+            SPRING_DAMPING,
+            dtSec
+          )
+          ;[visual.y, visual.vy] = springStep(
+            visual.y,
+            visual.vy,
+            targetY,
+            SPRING_K,
+            SPRING_DAMPING,
+            dtSec
+          )
+          ;[visual.squash, visual.vSquash] = springStep(
+            visual.squash,
+            visual.vSquash,
+            0,
+            SQUASH_K,
+            SQUASH_DAMPING,
+            dtSec
+          )
+        }
+        const drift = Math.sin(nowMs * 0.0011 + visual.phase) * SETTLED_DRIFT_PX
+        this.drawBlock(
+          visual.x + drift,
+          visual.y,
+          visual.squash,
+          cell,
+          textIndex
+        )
         textIndex++
       }
     }
@@ -164,18 +383,283 @@ export class BoardRenderer extends Container {
     // 落下中ブロック (浮動小数 row をそのまま使う)。
     const falling = state.fallingBlock
     if (falling) {
-      this.drawBlock(
-        falling.col * cellSize,
-        falling.row * cellSize,
-        falling.value,
-        textIndex
-      )
+      const targetX = falling.col * cellSize
+      const targetY = falling.row * cellSize
+      let fv = this.fallingVisual
+      if (!fv || fv.col !== falling.col) {
+        fv = {
+          x: targetX,
+          y: targetY,
+          vx: 0,
+          vy: 0,
+          col: falling.col,
+          phase: nowMs * 0.001,
+          history: [],
+          lastSeenMs: nowMs,
+        }
+        this.fallingVisual = fv
+      }
+      if (dtSec > 0) {
+        ;[fv.x, fv.vx] = springStep(
+          fv.x,
+          fv.vx,
+          targetX,
+          SPRING_K * 1.6,
+          0.9,
+          dtSec
+        )
+        ;[fv.y, fv.vy] = springStep(
+          fv.y,
+          fv.vy,
+          targetY,
+          SPRING_K * 1.6,
+          0.9,
+          dtSec
+        )
+      }
+      fv.lastSeenMs = nowMs
+      const sway =
+        Math.sin(nowMs * FALLING_SWAY_SPEED + fv.phase * 7) * FALLING_SWAY_PX
+      const cx = fv.x + sway + cellSize / 2
+      const cy = fv.y + cellSize / 2
+      fv.history.push({ x: cx, y: cy })
+      if (fv.history.length > 12) fv.history.shift()
+      // 残像 (古い順に薄く)。
+      for (let i = 0; i < TRAIL_OFFSETS.length; i++) {
+        const idx = fv.history.length - 1 - TRAIL_OFFSETS[i]
+        if (idx < 0) continue
+        const h = fv.history[idx]
+        this.drawBlockShape(h.x, h.y, cellSize, falling.value, TRAIL_ALPHAS[i])
+      }
+      this.drawBlock(fv.x + sway, fv.y, 0, falling.value, textIndex)
       textIndex++
+    } else {
+      // 着地直後の補間引き継ぎ判定 (spawnCellVisual) のため少しだけ保持する。
+      if (this.fallingVisual && nowMs - this.fallingVisual.lastSeenMs > 120) {
+        this.fallingVisual = null
+      }
     }
 
-    // 使わなかったテキストは隠す。
-    for (let i = textIndex; i < this.textPool.length; i++) {
+    // 使わなかったテキストは隠す (ガラス描画時はテキスト自体を使わない)。
+    for (let i = this.useGlass ? 0 : textIndex; i < this.textPool.length; i++) {
       this.textPool[i].visible = false
+    }
+    // 使わなかったスプライトは隠す。
+    for (let i = this.spriteCursor; i < this.spritePool.length; i++) {
+      this.spritePool[i].visible = false
+    }
+    // 相変化エフェクト (ヒビ・破片・光・泡) は最前面に描く。
+    this.addChild(this.fxGraphics)
+  }
+
+  /**
+   * 消去ゴースト 1 個を「ブロックが泡になる」3 段階の相変化で描く。
+   *
+   * - 崩壊 (p 0〜0.38): 本体が小刻みに震え、ヒビ (線) が走り、
+   *   ガラス片 (小さな多角形) が外側へはらりと落ちる。本体は
+   *   少しずつ縮み、α が下がり始める。
+   * - 気化 (p 0.30〜0.68): 本体は膨らみながら α が 0 へ溶け、
+   *   代わりにブロック色の光 (層状の円 + 白い芯) が sin カーブで
+   *   明るくなってから衰える。光る微粒子が雲の中でゆっくり漂う。
+   * - 泡化 (p 0.55〜1.0): 光の雲の位置から泡 (輪 + ハイライト点) が
+   *   5 個生まれ、揺れながら水面方向へ上昇し、薄くなって消える。
+   *   BoardEffects の上昇泡はこの最終段階と重なり、「泡になった」
+   *   着地までを連続して見せる。
+   *
+   * 破片・微粒子・泡の散らばりは ghostRand(phase) で決定的に決める
+   * (フレーム間で飛ばない)。
+   */
+  private drawGhost(gh: Ghost, nowMs: number): void {
+    const { cellSize } = this.options
+    const fx = this.fxGraphics
+    const color = BLOCK_COLORS[gh.value]
+    const p = (nowMs - gh.startMs) / GHOST_DURATION_MS
+    const seed = gh.phase * 13.7 + gh.value * 7.3
+
+    // --- 本体の形 (崩壊 → 気化で溶ける) -------------------------------
+    // 崩壊中は震えが増し、気化ではわずかに膨らんでから消える。
+    const crumble = Math.min(p / 0.38, 1)
+    const jitter =
+      crumble * crumble * 2.2 * Math.sin(nowMs * 0.09 + gh.phase * 9)
+    const gasFade = p < 0.3 ? 0 : Math.min((p - 0.3) / 0.32, 1)
+    const bodyAlpha = (1 - crumble * 0.35) * (1 - gasFade) * 0.95
+    const bodyScale =
+      (1 - 0.1 * crumble) * (1 + 0.1 * gasFade) - 0.05 * Math.max(p - 0.6, 0)
+    if (bodyAlpha > 0.01) {
+      this.drawBlockShape(
+        gh.cx + jitter,
+        gh.cy + jitter * 0.6,
+        cellSize * bodyScale,
+        gh.value,
+        bodyAlpha
+      )
+    }
+
+    // --- 崩壊: ヒビと破片 ----------------------------------------------
+    if (p < 0.55) {
+      const crackAlpha =
+        Math.min(p / 0.15, 1) * (1 - Math.max(p - 0.32, 0) / 0.13)
+      if (crackAlpha > 0.01) {
+        // ヒビ: 中心から放射状に 5 本、途中で 1 回だけ小さく折れる
+        // 細い折れ線。ガラスのヒビらしく「暗い溝 + 白い縁」の 2 度描き。
+        for (let i = 0; i < 5; i++) {
+          const a = ghostRand(seed + i * 3.1) * Math.PI * 2
+          const r1 = cellSize * (0.1 + 0.08 * ghostRand(seed + i * 5.7))
+          const r2 = r1 + cellSize * (0.1 + 0.09 * ghostRand(seed + i * 7.3))
+          const bend = (ghostRand(seed + i * 11.1) - 0.5) * 0.5
+          const mx = gh.cx + Math.cos(a) * r1
+          const my = gh.cy + Math.sin(a) * r1
+          const ex = gh.cx + Math.cos(a + bend) * r2
+          const ey = gh.cy + Math.sin(a + bend) * r2
+          fx.moveTo(gh.cx, gh.cy)
+            .lineTo(mx, my)
+            .lineTo(ex, ey)
+            .stroke({ color: 0x0a1420, width: 1.7, alpha: 0.35 * crackAlpha })
+          fx.moveTo(gh.cx, gh.cy)
+            .lineTo(mx, my)
+            .lineTo(ex, ey)
+            .stroke({ color: 0xffffff, width: 0.9, alpha: 0.6 * crackAlpha })
+        }
+      }
+      // 破片: p=0.08 から外側へ飛び、下へ落ちながら回転して消える。
+      const fp = Math.max(p - 0.08, 0) / 0.47
+      if (fp > 0 && fp < 1) {
+        for (let i = 0; i < 9; i++) {
+          const a = ghostRand(seed + 21 + i * 3.7) * Math.PI * 2
+          const dist =
+            easeOutCubic(fp) *
+            cellSize *
+            (0.25 + 0.3 * ghostRand(seed + 31 + i))
+          const drop = fp * fp * cellSize * 0.35
+          const x = gh.cx + Math.cos(a) * dist
+          const y = gh.cy + Math.sin(a) * dist * 0.7 + drop
+          // 細長いガラス片 (正三角形にしない)。
+          const s = cellSize * 0.075 * (1 - fp * 0.5)
+          const rot = a + fp * 3 * (ghostRand(seed + 41 + i) - 0.5)
+          const x1 = x + Math.cos(rot) * s * 1.5
+          const y1 = y + Math.sin(rot) * s * 1.5
+          const x2 = x + Math.cos(rot + 2.7) * s * 0.55
+          const y2 = y + Math.sin(rot + 2.7) * s * 0.55
+          const x3 = x + Math.cos(rot + 3.6) * s * 0.55
+          const y3 = y + Math.sin(rot + 3.6) * s * 0.55
+          // 半分は色ガラス片、半分は光を拾う白っぽい片。
+          fx.poly([x1, y1, x2, y2, x3, y3]).fill({
+            color: i % 2 === 0 ? color : 0xdff4ff,
+            alpha: 0.7 * (1 - fp),
+          })
+        }
+      }
+    }
+
+    // --- 気化: ブロック色の発光 -----------------------------------------
+    if (p > 0.28 && p < 0.75) {
+      const gp = (p - 0.28) / 0.47
+      const glow = Math.sin(gp * Math.PI) // 0→1→0
+      const r = cellSize * (0.35 + 0.5 * gp)
+      // 層状の円で柔らかい光にする (外→内へ α を上げる)。
+      fx.circle(gh.cx, gh.cy, r).fill({ color, alpha: 0.1 * glow })
+      fx.circle(gh.cx, gh.cy, r * 0.66).fill({ color, alpha: 0.16 * glow })
+      fx.circle(gh.cx, gh.cy, r * 0.4).fill({ color, alpha: 0.22 * glow })
+      fx.circle(gh.cx, gh.cy, r * 0.18).fill({
+        color: 0xffffff,
+        alpha: 0.5 * glow,
+      })
+      // 光る微粒子: 雲の中で漂いながら明滅する。
+      for (let i = 0; i < 6; i++) {
+        const a = ghostRand(seed + 51 + i * 3.3) * Math.PI * 2
+        const rr = r * (0.25 + 0.55 * ghostRand(seed + 61 + i * 2.9))
+        const x = gh.cx + Math.cos(a + gp * 1.5) * rr
+        const y = gh.cy + Math.sin(a + gp * 1.5) * rr - gp * cellSize * 0.12
+        const twinkle = 0.5 + 0.5 * Math.sin(nowMs * 0.02 + i * 2.1 + gh.phase)
+        fx.circle(x, y, 1.6).fill({
+          color: 0xffffff,
+          alpha: 0.7 * glow * twinkle,
+        })
+      }
+    }
+
+    // --- 泡化: ガスの位置から泡が生まれて上昇する ------------------------
+    if (p > 0.55) {
+      const bp = (p - 0.55) / 0.45
+      for (let i = 0; i < 5; i++) {
+        // 泡ごとに出現タイミングを少しずらす (一斉に出ない)。
+        const local = Math.min(Math.max(bp * 1.35 - i * 0.09, 0), 1)
+        if (local <= 0) continue
+        const ox = (ghostRand(seed + 71 + i * 4.3) - 0.5) * cellSize * 0.5
+        const oy = (ghostRand(seed + 81 + i * 3.9) - 0.5) * cellSize * 0.4
+        const rise = easeOutCubic(local) * cellSize * 2.1
+        const wobble = Math.sin(local * 9 + i * 1.9 + gh.phase) * 3 * local
+        const x = gh.cx + ox + wobble
+        const y = gh.cy + oy - rise
+        const radius = 2 + 3.2 * local + ghostRand(seed + 91 + i) * 1.6
+        const alpha = Math.sin(Math.min(local * 1.15, 1) * Math.PI) * 0.9
+        fx.circle(x, y, radius).fill({ color: 0xffffff, alpha: 0.07 * alpha })
+        fx.circle(x, y, radius).stroke({
+          color: 0xffffff,
+          width: 1,
+          alpha: 0.75 * alpha,
+        })
+        fx.circle(x - radius * 0.35, y - radius * 0.35, radius * 0.22).fill({
+          color: 0xffffff,
+          alpha: 0.85 * alpha,
+        })
+      }
+    }
+  }
+
+  /** スプライトプールから次の 1 枚を取り出す (必要なら生成する)。 */
+  private nextSprite(): Sprite {
+    let sprite = this.spritePool[this.spriteCursor]
+    if (!sprite) {
+      sprite = new Sprite()
+      sprite.visible = false
+      this.addChild(sprite)
+      this.spritePool.push(sprite)
+    }
+    this.spriteCursor++
+    return sprite
+  }
+
+  /** 消去検知用: 前フレームのセル値 (key = row * cols + col)。 */
+  private prevValues = new Map<number, BlockValue>()
+
+  /**
+   * 積みブロックの補間状態を生成する。
+   *
+   * - 直前まで落下中だったブロックが同じ列にいれば、その描画位置と
+   *   速度を引き継ぐ (着地が「カクッ」と止まらず沈み込む)。
+   * - それ以外 (連鎖落下・初期配置) は少し上からバネで落ち着かせる。
+   * いずれも生成直後はスクアッシュを付け、復元バネで有機的に止まる。
+   */
+  private spawnCellVisual(
+    col: number,
+    targetX: number,
+    targetY: number
+  ): CellVisual {
+    const fv = this.fallingVisual
+    if (
+      fv &&
+      fv.col === col &&
+      Math.abs(fv.y - targetY) < this.options.cellSize * 3
+    ) {
+      return {
+        x: fv.x,
+        y: fv.y,
+        vx: fv.vx,
+        vy: fv.vy,
+        squash: SPAWN_SQUASH,
+        vSquash: 0,
+        phase: col * 2.39 + targetY * 0.013,
+      }
+    }
+    return {
+      x: targetX,
+      y: targetY - 14,
+      vx: 0,
+      vy: 0,
+      squash: SPAWN_SQUASH * 0.7,
+      vSquash: 0,
+      phase: col * 2.39 + targetY * 0.013,
     }
   }
 
@@ -203,51 +687,120 @@ export class BoardRenderer extends Container {
     return offset
   }
 
-  /** 単一ブロックを (x, y) に描画する。textIndex は textPool のスロット。 */
+  /**
+   * ブロック形状だけを中心 (cx, cy) に描く (テキスト無し)。
+   * ゴースト・残像用。サイズは cellSize 基準の倍率で拡縮する。
+   */
+  private drawBlockShape(
+    cx: number,
+    cy: number,
+    sizePx: number,
+    value: BlockValue,
+    alpha: number
+  ): void {
+    const texture = this.useGlass ? getGlassBlockTexture(value) : null
+    if (texture) {
+      // ガラススプライトで形だけを引く (数字も含むが α で溶ける前提)。
+      const sprite = this.nextSprite()
+      sprite.texture = texture
+      sprite.anchor.set(0.5)
+      sprite.x = cx
+      sprite.y = cy
+      // テクスチャ 1 枚 = 1 セル分 (余白込み) なので、そのまま sizePx で出す。
+      sprite.width = sizePx
+      sprite.height = sizePx
+      sprite.alpha = alpha
+      sprite.visible = true
+      return
+    }
+    const { cellSize } = this.options
+    const color = BLOCK_COLORS[value]
+    const ratio = sizePx / cellSize
+    const pad = 0.75 * ratio
+    const inner = sizePx - pad * 2
+    const x = cx - sizePx / 2
+    const y = cy - sizePx / 2
+    const radius = 8 * ratio
+    const g = this.graphics
+    g.roundRect(x + pad, y + pad, inner, inner, radius).fill({ color, alpha })
+    g.roundRect(x + pad, y + pad, inner, inner, radius).fill({
+      color: 0xffffff,
+      alpha: 0.08 * alpha,
+    })
+  }
+
+  /**
+   * 単一ブロックを描画する。(x, y) はセル左上、squash は縦つぶれ量。
+   * スクアッシュは下端を基準に効かせる (着地で底に沈む見え方)。
+   */
   private drawBlock(
     x: number,
     y: number,
+    squash: number,
     value: BlockValue,
     textIndex: number
   ): void {
     const { cellSize } = this.options
     const color = BLOCK_COLORS[value]
 
-    // ブロック本体。セル境界から内側に 2px 余白を取って、隣接ブロック同士の
-    // 境界が DESIGN.md の「マスの粒立ち」を保てるようにする。
-    const pad = 2
-    const radius = 6
+    // ブロック本体。v4 で余白を 2px → 0.75px に詰め、隣接ブロックとの
+    // 隙間を 4px → 1.5px にした (積んだサイコロのように密に接する見え方)。
+    // ガラスブロックテクスチャ側の pad と必ず一致させること。
+    const pad = 0.75
+    const radius = 8
     const innerSize = cellSize - pad * 2
-    this.graphics
-      .roundRect(x + pad, y + pad, innerSize, innerSize, radius)
-      .fill({ color })
+    const w = innerSize * (1 + squash * 0.55)
+    const h = innerSize * (1 - squash)
+    const drawX = x + cellSize / 2 - w / 2
+    const drawY = y + pad + innerSize - h
+
+    // v3: ガラススプライトが使える場合は、事前レンダリング済みの
+    // 半透明ガラスサイコロテクスチャ (数字のエンボス込み) で表示する。
+    // テクスチャ内での本体の占有率 (46.5/48) に合わせて拡縮し、
+    // 本体の下端中心をアンカーにしてスクアッシュを底基準で効かせる。
+    const texture = this.useGlass ? getGlassBlockTexture(value) : null
+    if (texture) {
+      const sprite = this.nextSprite()
+      sprite.texture = texture
+      const bodyFraction =
+        (GLASS_TEXTURE_LOGICAL_SIZE - pad * 2) / GLASS_TEXTURE_LOGICAL_SIZE
+      sprite.anchor.set(0.5, (pad + innerSize) / GLASS_TEXTURE_LOGICAL_SIZE)
+      sprite.x = x + cellSize / 2
+      sprite.y = drawY + h
+      sprite.width = w / bodyFraction
+      sprite.height = h / bodyFraction
+      sprite.alpha = 1
+      sprite.visible = true
+      return
+    }
+
+    const g = this.graphics
+    g.roundRect(drawX, drawY, w, h, radius).fill({ color })
 
     // 斜光ライティング (Issue #31)。左上から光源が当たっている想定で:
     //   - 全体に薄い白ハイライト (ガラス越しの光の散乱)
     //   - 上半分に追加の白ハイライト (上面が明るい)
     //   - 下半分に薄い黒の影 (下面が暗い)
     // DESIGN.md の Block Colors を変えずに、alpha を控えめにして識別性を保つ。
-    this.graphics
-      .roundRect(x + pad, y + pad, innerSize, innerSize, radius)
-      .fill({ color: 0xffffff, alpha: 0.08 })
-    this.graphics
-      .roundRect(x + pad, y + pad, innerSize, innerSize / 2, radius)
-      .fill({ color: 0xffffff, alpha: 0.1 })
-    this.graphics
-      .roundRect(
-        x + pad,
-        y + pad + innerSize / 2,
-        innerSize,
-        innerSize / 2,
-        radius
-      )
-      .fill({ color: 0x000000, alpha: 0.18 })
+    g.roundRect(drawX, drawY, w, h, radius).fill({
+      color: 0xffffff,
+      alpha: 0.08,
+    })
+    g.roundRect(drawX, drawY, w, h / 2, radius).fill({
+      color: 0xffffff,
+      alpha: 0.1,
+    })
+    g.roundRect(drawX, drawY + h / 2, w, h / 2, radius).fill({
+      color: 0x000000,
+      alpha: 0.18,
+    })
 
-    // 数字テキスト (中央寄せ)。
+    // 数字テキスト (中央寄せ)。スクアッシュに少しだけ追随させる。
     const text = this.textPool[textIndex]
     text.text = String(value)
     text.x = x + cellSize / 2
-    text.y = y + cellSize / 2
+    text.y = drawY + h / 2
+    text.scale.set(1 - squash * 0.25)
     text.visible = true
   }
 

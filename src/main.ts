@@ -11,7 +11,8 @@
  * - 「今アクティブなシーン」だけが KeyboardManager の onCommand を購読する。
  *   `setActiveScene(key)` で前の購読を解除し、新しいシーンの `attachInputs` を呼ぶ。
  */
-import { Application } from 'pixi.js'
+import { Application, Sprite } from 'pixi.js'
+import { getEnvTexture, loadPlates } from './assets/plates'
 import { GameScene } from './scenes/GameScene'
 import { SceneManager, type SceneKey } from './scenes/SceneManager'
 import { TitleScene, type TitleAction } from './scenes/TitleScene'
@@ -66,6 +67,22 @@ async function bootstrap(): Promise<void> {
     autoDensity: true,
   })
   container.appendChild(app.canvas)
+
+  // 写実プレート (v2) をシーン生成前に読み込む。
+  // 環境写真はステージ最背面に全面 (cover) で敷き、全シーン共通の
+  // 「場所」にする (真っ黒な虚空に浮かせない)。タイトル画面は
+  // TitleScene 側でも同じ写真を全面に持つ。
+  await loadPlates()
+  const envTex = getEnvTexture()
+  if (envTex) {
+    const backdrop = new Sprite(envTex)
+    const coverScale = Math.max(VIEW_W / envTex.width, VIEW_H / envTex.height)
+    backdrop.scale.set(coverScale)
+    backdrop.anchor.set(0.5)
+    backdrop.x = VIEW_W / 2
+    backdrop.y = VIEW_H / 2
+    app.stage.addChild(backdrop)
+  }
   const resizeCanvas = (): void => {
     const windowAspect = window.innerWidth / window.innerHeight
     const displayH =
@@ -223,6 +240,7 @@ async function bootstrap(): Promise<void> {
   // 1 個の Ticker で全部を回す。
   app.ticker.add(ticker => {
     sceneManager.update(ticker.deltaMS)
+    titleScene.update(ticker.deltaMS)
     gameScene.update(ticker)
     versusScene.update(ticker)
   })
