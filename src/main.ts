@@ -5,13 +5,14 @@
  * - 1 個の `KeyboardManager` を window に attach (全シーンで共有)
  * - `SceneManager` の world を stage に追加し、その中に Title / Single / Versus /
  *   Result の 4 シーンを誌面ローカル座標で配置
- * - シーン遷移は `SceneManager.navigateTo()` (cubicInOut tween)
+ * - シーン遷移は `SceneManager.navigateTo()` で即時切り替え (遷移アニメーションなし)
  *
  * 入力フォワーディング:
  * - 「今アクティブなシーン」だけが KeyboardManager の onCommand を購読する。
  *   `setActiveScene(key)` で前の購読を解除し、新しいシーンの `attachInputs` を呼ぶ。
  */
-import { Application } from 'pixi.js'
+import { Application, Sprite } from 'pixi.js'
+import { getEnvTexture, loadPlates } from './assets/plates'
 import { GameScene } from './scenes/GameScene'
 import { SceneManager, type SceneKey } from './scenes/SceneManager'
 import { TitleScene, type TitleAction } from './scenes/TitleScene'
@@ -66,6 +67,22 @@ async function bootstrap(): Promise<void> {
     autoDensity: true,
   })
   container.appendChild(app.canvas)
+
+  // 写実プレート (v2) をシーン生成前に読み込む。
+  // 環境写真はステージ最背面に全面 (cover) で敷き、全シーン共通の
+  // 「場所」にする (真っ黒な虚空に浮かせない)。タイトル画面は
+  // TitleScene 側でも同じ写真を全面に持つ。
+  await loadPlates()
+  const envTex = getEnvTexture()
+  if (envTex) {
+    const backdrop = new Sprite(envTex)
+    const coverScale = Math.max(VIEW_W / envTex.width, VIEW_H / envTex.height)
+    backdrop.scale.set(coverScale)
+    backdrop.anchor.set(0.5)
+    backdrop.x = VIEW_W / 2
+    backdrop.y = VIEW_H / 2
+    app.stage.addChild(backdrop)
+  }
   const resizeCanvas = (): void => {
     const windowAspect = window.innerWidth / window.innerHeight
     const displayH =
@@ -129,7 +146,7 @@ async function bootstrap(): Promise<void> {
   app.stage.addChild(sceneManager.world)
 
   // ミュートボタンは canvas 右上に固定 (world ではなく stage 直下)。
-  // navigateTo で world が tween 中でも UI として常に同じ位置に表示される。
+  // world の外 (stage 直下) なので、シーン切り替えに影響されず常に同じ位置に表示される。
   const muteButton = new MuteButton(sound, 32)
   const MUTE_MARGIN = 8
   muteButton.x = VIEW_W - 32 - MUTE_MARGIN
@@ -217,12 +234,16 @@ async function bootstrap(): Promise<void> {
   sceneManager.registerScene('versus', SCENE_TRANSFORMS.versus)
   sceneManager.registerScene('result', SCENE_TRANSFORMS.result)
   // 初期カメラは title にスナップ。
-  void sceneManager.navigateTo('title', 0)
+  void sceneManager.navigateTo('title')
   setActiveScene('title')
 
   // 1 個の Ticker で全部を回す。
   app.ticker.add(ticker => {
-    sceneManager.update(ticker.deltaMS)
+    // titleScene はタイトル画面が非アクティブでも毎フレーム更新する
+    // (意図的, Issue #64 question#1): 環境泡と水面ラインの ambient
+    // アニメーションを画面外でも進め続け、タイトルへ戻った瞬間に
+    // 動きがリセットされて見えないようにするため。止めないこと。
+    titleScene.update(ticker.deltaMS)
     gameScene.update(ticker)
     versusScene.update(ticker)
   })
@@ -271,7 +292,7 @@ async function bootstrap(): Promise<void> {
         activeUnsub = gameScene.attachInputs(keyboard, touch, () => {
           // S5/S6: Esc でタイトルへ戻る。
           setActiveScene('title')
-          void sceneManager.navigateTo('title', 800)
+          void sceneManager.navigateTo('title')
         })
         sound.playBgm('bgm-game', { fadeMs: 500 })
         break
@@ -279,7 +300,7 @@ async function bootstrap(): Promise<void> {
         activeUnsub = versusScene.attachInputs(keyboard, touch, () => {
           // S5/S6: Esc でタイトルへ戻る。
           setActiveScene('title')
-          void sceneManager.navigateTo('title', 800)
+          void sceneManager.navigateTo('title')
         })
         sound.playBgm('bgm-versus', { fadeMs: 500 })
         break
@@ -370,7 +391,7 @@ async function bootstrap(): Promise<void> {
     })
 
     setActiveScene('single')
-    void sceneManager.navigateTo('single', 800)
+    void sceneManager.navigateTo('single')
   }
 
   function startVersus(): void {
@@ -399,7 +420,7 @@ async function bootstrap(): Promise<void> {
     // 中央寄せしているので、シーン位置のままで OK。
 
     setActiveScene('versus')
-    void sceneManager.navigateTo('versus', 800)
+    void sceneManager.navigateTo('versus')
   }
 
   function showResult(opts: { kind: ResultKind; score?: number }): void {
@@ -420,7 +441,7 @@ async function bootstrap(): Promise<void> {
       },
       onTitle: () => {
         setActiveScene('title')
-        void sceneManager.navigateTo('title', 800)
+        void sceneManager.navigateTo('title')
       },
     })
     resultScene.x = SCENE_TRANSFORMS.result.x
@@ -428,7 +449,7 @@ async function bootstrap(): Promise<void> {
     sceneManager.world.addChild(resultScene)
 
     setActiveScene('result')
-    void sceneManager.navigateTo('result', 800)
+    void sceneManager.navigateTo('result')
   }
 }
 

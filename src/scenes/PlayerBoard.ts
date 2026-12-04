@@ -29,6 +29,7 @@ import type { GameState } from '../types/GameState'
 import { CELL_SIZE } from '../constants/colors'
 import { BoardRenderer } from './BoardRenderer'
 import { BeakerFrame } from './effects/BeakerFrame'
+import { BeakerPlate } from './effects/BeakerPlate'
 import { BoardEffects } from './effects/BoardEffects'
 import { BubbleParticleSystem } from './effects/BubbleParticleSystem'
 import { WaterSurface } from './effects/WaterSurface'
@@ -71,6 +72,8 @@ export class PlayerBoard extends Container {
   private state: GameState | null = null
   private renderer: BoardRenderer | null = null
   private beaker: BeakerFrame | null = null
+  /** 写実プレート (v2): 写真スプライト + コースティクス overlay。 */
+  private plate: BeakerPlate | null = null
   /**
    * 演出統括 (Issue #57)。WaterSurface / BubbleParticleSystem を所有し、
    * spawn / land / clear のイベント発火と毎フレーム更新を引き受ける。
@@ -128,9 +131,27 @@ export class PlayerBoard extends Container {
       this.beaker.destroy({ children: true })
       this.beaker = null
     }
+    if (this.plate) {
+      this.plate.destroy()
+      this.plate = null
+    }
 
     const boardWidthPx = state.cols * CELL_SIZE
     const boardHeightPx = state.rows * CELL_SIZE
+
+    // 写実プレート (v2)。写真の水域が盤面矩形に一致するよう配置済みの
+    // スプライトを最背面に置く (未読み込み時は null で何も置かない)。
+    const plate = new BeakerPlate(boardWidthPx, boardHeightPx)
+    const plateBack = plate.getBackSprite()
+    if (plateBack) {
+      this.addChild(plateBack)
+      const plateMask = plate.getBackMask()
+      if (plateMask) {
+        this.addChild(plateMask)
+        plateBack.mask = plateMask
+      }
+    }
+    this.plate = plate
 
     // ビーカー (Issue #31)。盤面の前後にレイヤーを挟むため、
     // back → 盤面 → 水面 → 泡 → front の順で addChild する。
@@ -166,6 +187,10 @@ export class PlayerBoard extends Container {
 
     this.boardEffects = new BoardEffects(water, bubbles, renderer, state.cols)
 
+    // コースティクス (v2): 写真の光の網目をブロックの上に薄く流す。
+    const caustics = plate.getCausticsOverlay()
+    if (caustics) this.addChild(caustics)
+
     // ガラスの輪郭・ハイライトは最前面に。盤面・水面・泡の上に乗せる。
     const beakerFront = beaker.getFrontLayer()
     beakerFront.x = 0
@@ -195,6 +220,7 @@ export class PlayerBoard extends Container {
 
   /** 1 フレームぶんの更新。Ticker から呼ばれる。 */
   update(ticker: Ticker): void {
+    this.plate?.update(ticker.deltaMS)
     const state = this.state
     if (state === null) {
       this.renderer?.update()
@@ -244,6 +270,11 @@ export class PlayerBoard extends Container {
       // 旧実装の `state.chainCount + 1` 推定 (clearCells 前は chainCount が未更新)
       // は脆かったため、引数で受け取る方式に統一。
       onClear: (positions, chainLevel) => {
+        // 相変化ゴースト (Issue #64 must#1): 消去位置は ChainRunner が
+        // 既に知っているので、Renderer にはフレーム差分で推測させず
+        // ここで明示的に渡す。onClear は clearCells の直前に呼ばれるため、
+        // Renderer 側は対象セルの値・描画位置をまだ確定できる。
+        this.renderer?.notifyCleared(positions)
         this.boardEffects?.onClear(positions)
         const cleared = positions.size
         this.callbacks.onChain?.(cleared, chainLevel)
@@ -383,10 +414,12 @@ export class PlayerBoard extends Container {
   /** PIXI の destroy をオーバーライドして state を解放する。 */
   override destroy(options?: Parameters<Container['destroy']>[0]): void {
     this.boardEffects?.destroy(options)
+    this.plate?.destroy()
     super.destroy(options)
     this.state = null
     this.renderer = null
     this.boardEffects = null
     this.beaker = null
+    this.plate = null
   }
 }

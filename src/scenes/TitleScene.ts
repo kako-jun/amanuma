@@ -1,53 +1,111 @@
 /**
- * タイトル画面 (Issue #21)。
+ * タイトル画面 (Issue #21 / v2 ビジュアルで全面再構成)。
  *
- * - 中央に「amanuma」ロゴ + 副題「水中落ち物パズル」
- * - 下に 3 つのグラスボタン: 「シングル」「対戦」「終了」
- * - キーボード 1 / 2 / Escape で選択可
+ * v2 の方針 (kako 指示): 「すごく凝った、かつシンプル」。
+ * - 背景は生成写真プレートを全面 (full-bleed) に敷く。説明文は最小限
+ *   (旧版の副題は廃止し、ワードマークに統合した)。
+ * - ロゴは二段組: 小さな「アマヌマ」(字間を広く取ったキャップ的扱い) +
+ *   大きな `amanuma` ワードマーク。その下端に水面ラインを引き、
+ *   右端に泡の輪を 2 つだけ置く (ロゴに統合したモチーフ。装飾の足し算はしない)。
+ * - 中央のモチーフはビーカー写真 1 点だけ。周囲は余白。
+ * - メニューはボタン枠を持たない素のテキスト。タップ可能であることは
+ *   サイズ・字間・行間で伝え、hover 時だけ穏やかなグローと
+ *   下線で応答する (フォーカス連動の応答は実装していない)。
+ * - 静かな環境モーション: ビーカー内の泡がゆっくり昇り、水面ラインが
+ *   微かに明滅する (p5 的な静けさ)。`update(deltaMS)` を main の
+ *   Ticker から呼ぶ。
  *
- * DESIGN.md セクション 4 "Glass Buttons":
- *   - Background: semi-transparent violet gradient
- *   - Border: 1px solid rgba(124,58,237,0.3)
- *   - Border-radius: 8px
- *   - Hover: brighter gradient, stronger border
- *
- * PixiJS には CSS の linear-gradient / backdrop-filter が直接無いので、
- * `Graphics` で半透明矩形 + Violet 枠線 + 角丸 8px を描いて代用する。
- * hover 時は枠線の alpha と塗りの alpha を上げて「明るくなる」演出にする。
+ * キーボード操作 (1 / 2 / Esc / Enter) は従来通り。
  */
-import { Container, Graphics, Text } from 'pixi.js'
+import {
+  Container,
+  Graphics,
+  Rectangle,
+  Sprite,
+  Text,
+  TextStyle,
+} from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
-import { UI_PRIMARY, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import { UI_BG, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import {
+  getBeakerTexture,
+  getEnvTexture,
+  getFeatherTexture,
+} from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
 
 export type TitleAction = 'single' | 'versus' | 'exit'
 
-/** ボタン 1 個分の幅・高さ。タッチ最小 48px を超える。 */
-const BUTTON_WIDTH = 220
-const BUTTON_HEIGHT = 56
-const BUTTON_GAP = 16
-const BUTTON_RADIUS = 8
+/** 画面 (誌面ページ) の論理サイズ。全面写真の cover 計算に使う。 */
+const VIEW_W = 800
+const VIEW_H = 650
 
-/** ロゴ・副題のレイアウト基点 (TitleScene ローカル座標で「中心」)。 */
-const LOGO_OFFSET_Y = -160
-const SUBTITLE_OFFSET_Y = -88
-const BUTTONS_START_Y = -8
+/** ロゴ組のレイアウト (TitleScene ローカル座標、中心 = 画面中心)。 */
+const JP_LABEL_Y = -252
+const LOGO_Y = -192
+const WATERLINE_Y = -146
+const WATERLINE_HALF_W = 168
+/** ヒーロービーカー (写真) の表示高さと中心。 */
+const HERO_HEIGHT = 292
+const HERO_CENTER_Y = 30
+/** メニュー (テキストのみ) の開始 y と行間。 */
+const MENU_START_Y = 222
+const MENU_LINE_HEIGHT = 46
 
-interface ButtonEntry {
+interface MenuEntry {
   action: TitleAction
   label: string
-  graphics: Graphics
   text: Text
-  /** TitleScene ローカル座標での中心 x。クリック判定で使う。 */
-  centerX: number
   centerY: number
   hovered: boolean
 }
 
+interface AmbientBubble {
+  g: Graphics
+  baseX: number
+  y: number
+  radius: number
+  speed: number
+  phase: number
+}
+
+/** 泡が昇る範囲 (ヒーロービーカーの水域に合わせる)。 */
+const BUBBLE_TOP_Y = HERO_CENTER_Y - HERO_HEIGHT / 2 + 52
+const BUBBLE_BOTTOM_Y = HERO_CENTER_Y + HERO_HEIGHT / 2 - 14
+const BUBBLE_COUNT = 10
+
+const menuBaseStyle = new TextStyle({
+  fontFamily: 'Inter, system-ui, sans-serif',
+  fontSize: 20,
+  fontWeight: '600',
+  fill: UI_TEXT_PRIMARY,
+  align: 'center',
+  letterSpacing: 6,
+})
+const menuHoverStyle = new TextStyle({
+  fontFamily: 'Inter, system-ui, sans-serif',
+  fontSize: 20,
+  fontWeight: '600',
+  fill: 0xd9fbff,
+  align: 'center',
+  letterSpacing: 6,
+  dropShadow: {
+    color: UI_SECONDARY,
+    alpha: 0.85,
+    blur: 8,
+    angle: 0,
+    distance: 0,
+  },
+})
+
 export class TitleScene extends Container {
-  private readonly buttons: ButtonEntry[] = []
+  private readonly entries: MenuEntry[] = []
   private readonly onSelect: (action: TitleAction) => void
   private readonly soundManager: SoundManager | null
+  private readonly waterline: Graphics | null
+  private readonly bubbles: AmbientBubble[] = []
+  private readonly underline: Graphics
+  private elapsedMs = 0
 
   constructor(
     onSelect: (action: TitleAction) => void,
@@ -57,54 +115,170 @@ export class TitleScene extends Container {
     this.onSelect = onSelect
     this.soundManager = soundManager
 
-    // ロゴ。
+    // --- 全面写真 (full-bleed) ---
+    const envTex = getEnvTexture()
+    if (envTex) {
+      const env = new Sprite(envTex)
+      const scale = Math.max(VIEW_W / envTex.width, VIEW_H / envTex.height)
+      env.scale.set(scale)
+      env.anchor.set(0.5)
+      env.x = 0
+      env.y = 0
+      this.addChild(env)
+      // 文字の可読性のための薄い紺のグレード (全面 1 枚、図形の組み合わせではない)。
+      const grade = new Graphics()
+      grade
+        .rect(-VIEW_W / 2, -VIEW_H / 2, VIEW_W, VIEW_H)
+        .fill({ color: UI_BG, alpha: 0.28 })
+      this.addChild(grade)
+    }
+
+    // --- ヒーロービーカー (モチーフはこれ 1 点) ---
+    // 写真の矩形の縁が全面写真の上に浮かないよう、フェザーマスクで溶かす。
+    const beakerTex = getBeakerTexture()
+    if (beakerTex) {
+      const hero = new Sprite(beakerTex)
+      const scale = HERO_HEIGHT / beakerTex.height
+      hero.scale.set(scale)
+      hero.anchor.set(0.5)
+      hero.x = 0
+      hero.y = HERO_CENTER_Y
+      const featherTex = getFeatherTexture()
+      if (featherTex) {
+        const mask = new Sprite(featherTex)
+        mask.anchor.set(0.5)
+        mask.x = 0
+        mask.y = HERO_CENTER_Y
+        mask.width = beakerTex.width * scale * 1.08
+        mask.height = HERO_HEIGHT * 1.05
+        this.addChild(mask)
+        hero.mask = mask
+      }
+      this.addChild(hero)
+    }
+
+    // --- ロゴ組 ---
+    const jpLabel = new Text({
+      text: 'アマヌマ',
+      style: {
+        fontFamily: 'Inter, system-ui, sans-serif',
+        fontSize: 15,
+        fontWeight: '600',
+        fill: UI_TEXT_PRIMARY,
+        align: 'center',
+        letterSpacing: 14,
+      },
+    })
+    jpLabel.anchor.set(0.5)
+    jpLabel.alpha = 0.78
+    jpLabel.x = 7 // letterSpacing の右余りを相殺して光学中央へ
+    jpLabel.y = JP_LABEL_Y
+    this.addChild(jpLabel)
+
     const logo = new Text({
       text: 'amanuma',
       style: {
         fontFamily: 'Inter, system-ui, sans-serif',
-        fontSize: 64,
+        fontSize: 60,
         fontWeight: '700',
         fill: UI_TEXT_PRIMARY,
         align: 'center',
+        letterSpacing: 8,
       },
     })
     logo.anchor.set(0.5)
-    logo.x = 0
-    logo.y = LOGO_OFFSET_Y
+    logo.x = 4
+    logo.y = LOGO_Y
     this.addChild(logo)
 
-    // 副題。
-    const subtitle = new Text({
-      text: '水中落ち物パズル',
-      style: {
-        fontFamily: 'Inter, system-ui, sans-serif',
-        fontSize: 16,
-        fontWeight: '400',
-        // text-secondary: rgba(255,255,255,0.7) → 0x ffffff + alpha は Text の alpha で表現。
-        fill: UI_TEXT_PRIMARY,
-        align: 'center',
-      },
-    })
-    subtitle.anchor.set(0.5)
-    subtitle.alpha = 0.7
-    subtitle.x = 0
-    subtitle.y = SUBTITLE_OFFSET_Y
-    this.addChild(subtitle)
+    // 水面ライン + 泡の輪 (ロゴに統合したモチーフ)。
+    // ラインは update() で微かに明滅させるため Graphics を保持する。
+    this.waterline = new Graphics()
+    this.drawWaterline(0.55)
+    this.addChild(this.waterline)
 
-    // ボタン定義。
-    const defs: { action: TitleAction; label: string }[] = [
-      { action: 'single', label: 'シングル (1)' },
-      { action: 'versus', label: '対戦 (2)' },
-      { action: 'exit', label: '終了 (Esc)' },
-    ]
-    for (let i = 0; i < defs.length; i++) {
-      const cy = BUTTONS_START_Y + i * (BUTTON_HEIGHT + BUTTON_GAP)
-      this.addButton(defs[i].action, defs[i].label, 0, cy)
+    // --- 環境泡 (ビーカーの中を静かに昇る) ---
+    for (let i = 0; i < BUBBLE_COUNT; i++) {
+      const g = new Graphics()
+      const radius = 1.6 + ((i * 7919) % 10) / 4 // 決定的な疑似乱数で 1.6..4.1
+      g.circle(0, 0, radius).stroke({
+        color: 0xffffff,
+        alpha: 0.5,
+        width: 1,
+      })
+      const bubble: AmbientBubble = {
+        g,
+        baseX: ((i * 104729) % 120) - 60,
+        y:
+          BUBBLE_TOP_Y +
+          (((i * 31) % 100) / 100) * (BUBBLE_BOTTOM_Y - BUBBLE_TOP_Y),
+        radius,
+        speed: 4 + ((i * 13) % 7), // 4..10 px/s
+        phase: i * 1.93,
+      }
+      g.x = bubble.baseX
+      g.y = bubble.y
+      this.bubbles.push(bubble)
+      this.addChild(g)
     }
 
-    // PixiJS の interactive 設定: hover / click を受ける。
+    // --- メニュー (テキストのみ、ボタン枠なし) ---
+    this.underline = new Graphics()
+    this.underline.alpha = 0
+    this.addChild(this.underline)
+
+    const defs: { action: TitleAction; label: string }[] = [
+      { action: 'single', label: 'シングル' },
+      { action: 'versus', label: '対戦' },
+      { action: 'exit', label: '終了' },
+    ]
+    for (let i = 0; i < defs.length; i++) {
+      const cy = MENU_START_Y + i * MENU_LINE_HEIGHT
+      this.addMenuItem(defs[i].action, defs[i].label, cy)
+    }
+
     this.eventMode = 'static'
     this.cursor = 'default'
+  }
+
+  /**
+   * 静かな環境モーション (main の Ticker から毎フレーム)。
+   * 泡の上昇 + ゆらぎ、水面ラインの明滅、hover 下線の追随。
+   */
+  update(deltaMS: number): void {
+    if (!Number.isFinite(deltaMS) || deltaMS <= 0) return
+    const dt = Math.min(deltaMS, 50) / 1000
+    this.elapsedMs += deltaMS
+    const t = this.elapsedMs / 1000
+
+    for (const b of this.bubbles) {
+      b.y -= b.speed * dt
+      if (b.y < BUBBLE_TOP_Y) b.y = BUBBLE_BOTTOM_Y
+      b.g.y = b.y
+      b.g.x = b.baseX + Math.sin(t * 0.7 + b.phase) * 4
+      // 水面近くで薄れ、底で現れる (継ぎ目を消す)。
+      const span = BUBBLE_BOTTOM_Y - BUBBLE_TOP_Y
+      const p = (b.y - BUBBLE_TOP_Y) / span // 0 = 上端, 1 = 下端
+      b.g.alpha = Math.min(1, Math.min(p, 1 - p) * 6 + 0.15) * 0.8
+    }
+
+    if (this.waterline) {
+      this.waterline.alpha = 0.75 + Math.sin(t * 0.8) * 0.25
+    }
+
+    // hover 中の項目に下線を追随させる (フェード)。
+    const hovered = this.entries.find(e => e.hovered)
+    const target = hovered ? 0.85 : 0
+    this.underline.alpha +=
+      (target - this.underline.alpha) * Math.min(1, dt * 10)
+    if (hovered) {
+      const w = hovered.text.width
+      this.underline.clear()
+      this.underline
+        .moveTo(-w / 2, hovered.centerY + 17)
+        .lineTo(w / 2, hovered.centerY + 17)
+        .stroke({ color: UI_SECONDARY, alpha: 0.9, width: 1 })
+    }
   }
 
   /**
@@ -144,74 +318,63 @@ export class TitleScene extends Container {
   // private
   // ----------------------------------------------------------------------
 
-  private addButton(
-    action: TitleAction,
-    label: string,
-    cx: number,
-    cy: number
-  ): void {
-    const g = new Graphics()
-    g.eventMode = 'static'
-    g.cursor = 'pointer'
-    // hit area は GraphicsContext の bbox に従う。後で drawButton で描画。
-
-    const text = new Text({
-      text: label,
-      style: {
-        fontFamily: 'Inter, system-ui, sans-serif',
-        fontSize: 16,
-        fontWeight: '600',
-        fill: UI_TEXT_PRIMARY,
-        align: 'center',
-      },
+  /** 水面ライン + 右端の泡の輪 2 つ (ロゴのモチーフ)。 */
+  private drawWaterline(alpha: number): void {
+    const g = this.waterline
+    if (!g) return
+    g.clear()
+    g.moveTo(-WATERLINE_HALF_W, WATERLINE_Y)
+      .lineTo(WATERLINE_HALF_W, WATERLINE_Y)
+      .stroke({ color: UI_SECONDARY, alpha, width: 1 })
+    // 泡の輪: ラインの右端から生まれる 2 つの輪。
+    g.circle(WATERLINE_HALF_W + 14, WATERLINE_Y - 3, 4.5).stroke({
+      color: 0xffffff,
+      alpha: alpha * 0.8,
+      width: 1,
     })
-    text.anchor.set(0.5)
-    text.x = cx
-    text.y = cy
-
-    const entry: ButtonEntry = {
-      action,
-      label,
-      graphics: g,
-      text,
-      centerX: cx,
-      centerY: cy,
-      hovered: false,
-    }
-    this.buttons.push(entry)
-    this.addChild(g)
-    this.addChild(text)
-    this.drawButton(entry)
-
-    // hover / click。
-    g.on('pointerover', () => {
-      entry.hovered = true
-      this.drawButton(entry)
-    })
-    g.on('pointerout', () => {
-      entry.hovered = false
-      this.drawButton(entry)
-    })
-    g.on('pointertap', () => {
-      this.fireSelect(entry.action)
+    g.circle(WATERLINE_HALF_W + 26, WATERLINE_Y - 10, 2.4).stroke({
+      color: 0xffffff,
+      alpha: alpha * 0.55,
+      width: 1,
     })
   }
 
-  /**
-   * 1 つのボタンを再描画する。グラスボタン: 半透明 Violet 矩形 + 1px 枠線。
-   * hover 時は alpha を上げて「明るく」する。
-   */
-  private drawButton(entry: ButtonEntry): void {
-    const { graphics: g, centerX, centerY, hovered } = entry
-    const x = centerX - BUTTON_WIDTH / 2
-    const y = centerY - BUTTON_HEIGHT / 2
-    const fillAlpha = hovered ? 0.35 : 0.2
-    const borderAlpha = hovered ? 0.9 : 0.5
-    const borderColor = hovered ? UI_SECONDARY : UI_PRIMARY
-    g.clear()
-    g.roundRect(x, y, BUTTON_WIDTH, BUTTON_HEIGHT, BUTTON_RADIUS)
-      .fill({ color: UI_PRIMARY, alpha: fillAlpha })
-      .stroke({ color: borderColor, width: 1, alpha: borderAlpha })
+  private addMenuItem(action: TitleAction, label: string, cy: number): void {
+    const text = new Text({ text: label, style: menuBaseStyle })
+    text.anchor.set(0.5)
+    text.x = 3 // letterSpacing 分の光学補正
+    text.y = cy
+    text.eventMode = 'static'
+    text.cursor = 'pointer'
+    // タップ判定は文字より広く取る (行全体)。
+    text.hitArea = new Rectangle(
+      -110,
+      -MENU_LINE_HEIGHT / 2,
+      220,
+      MENU_LINE_HEIGHT
+    )
+
+    const entry: MenuEntry = {
+      action,
+      label,
+      text,
+      centerY: cy,
+      hovered: false,
+    }
+    this.entries.push(entry)
+    this.addChild(text)
+
+    text.on('pointerover', () => {
+      entry.hovered = true
+      text.style = menuHoverStyle
+    })
+    text.on('pointerout', () => {
+      entry.hovered = false
+      text.style = menuBaseStyle
+    })
+    text.on('pointertap', () => {
+      this.fireSelect(entry.action)
+    })
   }
 
   /** PIXI.Container.destroy をオーバーライドして children も解放。 */

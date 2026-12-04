@@ -28,7 +28,7 @@ interface Splash {
 const SPLASH_DURATION_MS = 500
 
 /** 常駐 sin 波の振幅 [px]。 */
-const BASE_AMPLITUDE_PX = 1.5
+const BASE_AMPLITUDE_PX = 1.2
 
 /** 常駐 sin 波の時間係数。値が大きいほど速く揺れる。 */
 const BASE_TIME_FREQ = 1.5
@@ -48,8 +48,8 @@ const SAMPLE_STEP_PX = 4
 /** ラインの太さ [px]。 */
 const LINE_WIDTH_PX = 1.5
 
-/** ラインの不透明度 (0..1)。 */
-const LINE_ALPHA = 0.6
+/** ラインの不透明度 (0..1)。v2 では写真の水面に重ねるため控えめに。 */
+const LINE_ALPHA = 0.38
 
 /**
  * 水面の光の筋 (Issue #31)。
@@ -155,16 +155,29 @@ export class WaterSurface extends Container {
 
     // 水面の光の筋 (Issue #31)。
     // 横方向にゆっくり振動する白いライン。斜光の水面反射を表現する。
-    // sin で -1..1 を取り、widthPx 内に収まるように中央位置を計算。
+    // v2: 矩形ではなく、波形サンプルに沿った短い線分として描く
+    // (写真の水面の上で「矩形の組み合わせ」に見えないように)。
     const glintLength = this.widthPx * GLINT_LENGTH_RATIO
     const glintTravelRange = this.widthPx - glintLength
-    const glintCenter =
+    const glintStart =
       (Math.sin((tSec / GLINT_OSCILLATION_PERIOD_SEC) * 2 * Math.PI) * 0.5 +
         0.5) *
       glintTravelRange
-    g.rect(glintCenter, -GLINT_HEIGHT_PX, glintLength, GLINT_HEIGHT_PX).fill({
-      color: GLINT_COLOR,
-      alpha: GLINT_ALPHA,
-    })
+    const glintEnd = glintStart + glintLength
+    let started = false
+    for (let i = 0; i < points.length; i += 2) {
+      const px = points[i]
+      if (px < glintStart || px > glintEnd) continue
+      const py = points[i + 1] - GLINT_HEIGHT_PX * 0.5
+      if (!started) {
+        g.moveTo(px, py)
+        started = true
+      } else {
+        g.lineTo(px, py)
+      }
+    }
+    if (started) {
+      g.stroke({ color: GLINT_COLOR, alpha: GLINT_ALPHA, width: 1.2 })
+    }
   }
 }
