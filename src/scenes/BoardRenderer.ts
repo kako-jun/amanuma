@@ -30,7 +30,7 @@
  */
 
 import { Container, Graphics, Sprite, Text } from 'pixi.js'
-import type { BlockValue, GameState } from '../types/GameState'
+import type { BlockValue, FallingBlock, GameState } from '../types/GameState'
 import {
   getGlassBlockTexture,
   GLASS_TEXTURE_LOGICAL_SIZE,
@@ -135,6 +135,14 @@ interface FallingVisual {
   /** 残像用: 直近フレームの描画中心履歴 (新しい順ではない、時系列順)。 */
   history: { x: number; y: number }[]
   lastSeenMs: number
+  /**
+   * この補間状態が追随する fallingBlock 本人 (Issue #68)。
+   * スポーンのたびに fallingBlock は新しいオブジェクトになるため、
+   * オブジェクト同一性で「同じブロックか」を判定する。列だけでは判定しない
+   * (旧実装は列一致だけで前ブロックの補間状態を引き継ぎ、着地位置から
+   * スポーン位置へバネで跳ね戻るポップバックの原因になっていた)。
+   */
+  owner: FallingBlock
 }
 
 /** 消去されたブロックの残像。浮き上がりながら溶ける。 */
@@ -400,7 +408,10 @@ export class BoardRenderer extends Container {
       const targetX = falling.col * cellSize
       const targetY = falling.row * cellSize
       let fv = this.fallingVisual
-      if (!fv || fv.col !== falling.col) {
+      // 別ブロック (スポーン直後) なら補間状態は作り直す (Issue #68)。
+      // 前ブロックの位置・速度・残像履歴を引き継ぐと、次ブロックが着地位置
+      // からスポーン位置へ跳ね戻って見える (ポップバック)。
+      if (!fv || fv.owner !== falling) {
         fv = {
           x: targetX,
           y: targetY,
@@ -410,6 +421,7 @@ export class BoardRenderer extends Container {
           phase: nowMs * 0.001,
           history: [],
           lastSeenMs: nowMs,
+          owner: falling,
         }
         this.fallingVisual = fv
       }
@@ -448,10 +460,10 @@ export class BoardRenderer extends Container {
       this.drawBlock(fv.x + sway, fv.y, 0, falling.value, textIndex)
       textIndex++
     } else {
-      // 着地直後の補間引き継ぎ判定 (spawnCellVisual) のため少しだけ保持する。
-      if (this.fallingVisual && nowMs - this.fallingVisual.lastSeenMs > 120) {
-        this.fallingVisual = null
-      }
+      // 着地したブロックの補間引き継ぎ (spawnCellVisual) は、この draw の
+      // 盤面ループ側で既に済んでいる。ここで即座に破棄し、次ブロックの
+      // スポーン時に前ブロックの補間状態が残らないようにする (Issue #68)。
+      this.fallingVisual = null
     }
 
     // 使わなかったテキストは隠す (ガラス描画時はテキスト自体を使わない)。
@@ -648,9 +660,13 @@ export class BoardRenderer extends Container {
     targetY: number
   ): CellVisual {
     const fv = this.fallingVisual
+    // 引き継ぎは「着地した前ブロック」の補間状態からのみ行う。
+    // 現在落下中の別ブロックの補間状態は、同じ列でも対象外 (Issue #68)。
+    const currentFalling = this.state?.fallingBlock ?? null
     if (
       fv &&
       fv.col === col &&
+      fv.owner !== currentFalling &&
       Math.abs(fv.y - targetY) < this.options.cellSize * 3
     ) {
       return {
