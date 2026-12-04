@@ -41,7 +41,7 @@ import {
   lockFallingBlock,
 } from '../game/board'
 import { runChain } from '../game/ChainRunner'
-import { generateBlockValue } from '../game/randomBlocks'
+import { spawnNextBlock } from '../game/spawn'
 import { DROP_BOOST_VELOCITY } from '../input/constants'
 import type { SoundManager } from '../audio/SoundManager'
 
@@ -304,23 +304,16 @@ export class PlayerBoard extends Container {
         return
       }
 
-      const spawnCol = Math.floor(state.cols / 2)
-      // スポーン位置に既にブロックがあれば gameover。
-      if (state.board[0][spawnCol] !== null) {
+      // スポーン位置に既にブロックがあれば gameover (spawnNextBlock が
+      // 何もせず false を返す)。スポーン処理は src/game/spawn.ts に一本化。
+      if (!spawnNextBlock(state)) {
         state.status = 'gameover'
         this.isChaining = false
         this.soundManager?.playSfx('game-over')
         this.callbacks.onGameOver?.()
         return
       }
-      state.fallingBlock = {
-        value: state.nextBlock,
-        col: spawnCol,
-        row: 0,
-        velocity: 0,
-      }
-      state.nextBlock = generateBlockValue()
-      this.boardEffects?.onSpawn(spawnCol)
+      this.boardEffects?.onSpawn(state.fallingBlock?.col ?? 0)
       this.soundManager?.playSfx('block-spawn')
       this.isChaining = false
     })

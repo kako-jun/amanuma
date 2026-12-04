@@ -36,7 +36,7 @@ function makeState(rows: string[]): GameState {
     rows: rows.length,
     board,
     fallingBlock: null,
-    nextBlock: 1,
+    nextBlocks: [1, 2],
     score: 0,
     chainCount: 0,
     status: 'playing',

@@ -39,7 +39,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     rows: 4,
     board: emptyBoard(4, 3),
     fallingBlock: null,
-    nextBlock: 1,
+    nextBlocks: [1, 2],
     score: 0,
     chainCount: 0,
     status: 'playing',
@@ -71,7 +71,7 @@ describe('gameStateCodec', () => {
         [7, 1, 2],
         [3, 4, 5],
       ]
-      const state = makeState({ board, nextBlock: 7 })
+      const state = makeState({ board, nextBlocks: [7, 1] })
       const restored = deserializeGameState(serializeGameState(state))
       expect(restored).toEqual(state)
     })
@@ -145,7 +145,7 @@ describe('gameStateCodec', () => {
     })
 
     it('?state= に連結 → URLSearchParams で抜き戻して deserialize が一致する', () => {
-      const state = makeState({ score: 42, nextBlock: 3 })
+      const state = makeState({ score: 42, nextBlocks: [3, 1] })
       const encoded = serializeGameState(state)
       const params = new URLSearchParams(`?state=${encoded}`)
       const back = params.get('state')
@@ -261,7 +261,7 @@ describe('gameStateCodec', () => {
           rows: 4,
           board: emptyBoard(4, 3),
           fallingBlock: null,
-          nextBlock: 1,
+          nextBlocks: [1, 2],
           score: 0,
           chainCount: 0,
           status: 'playing',
@@ -342,19 +342,19 @@ describe('gameStateCodec', () => {
       expect(restored?.board[3][2]).toBe(7)
     })
 
-    it('nextBlock=0 → null', () => {
-      expect(deserializeGameState(badState({ nextBlock: 0 }))).toBeNull()
+    it('nextBlocks に 0 を含む → null', () => {
+      expect(deserializeGameState(badState({ nextBlocks: [0, 1] }))).toBeNull()
     })
 
-    it('nextBlock=8 → null', () => {
-      expect(deserializeGameState(badState({ nextBlock: 8 }))).toBeNull()
+    it('nextBlocks に 8 を含む → null', () => {
+      expect(deserializeGameState(badState({ nextBlocks: [1, 8] }))).toBeNull()
     })
 
-    it('nextBlock=null → null', () => {
-      expect(deserializeGameState(badState({ nextBlock: null }))).toBeNull()
+    it('nextBlocks=null → null', () => {
+      expect(deserializeGameState(badState({ nextBlocks: null }))).toBeNull()
     })
 
-    it('nextBlock 欠落 → null', () => {
+    it('nextBlocks 欠落 → null', () => {
       const env = encodeRaw({
         v: GAME_STATE_FORMAT_VERSION,
         state: {
@@ -449,10 +449,10 @@ describe('gameStateCodec', () => {
       ).toBeNull()
     })
 
-    it('row=-0.0001 → null (下限境界未満)', () => {
+    it('row=-1.0001 → null (下限境界未満)', () => {
       expect(
         deserializeGameState(
-          withFalling({ value: 1, col: 0, row: -0.0001, velocity: 0 })
+          withFalling({ value: 1, col: 0, row: -1.0001, velocity: 0 })
         )
       ).toBeNull()
     })
@@ -592,7 +592,7 @@ describe('gameStateCodec', () => {
           rows: 4,
           board: emptyBoard(4, 3),
           fallingBlock: null,
-          nextBlock: 1,
+          nextBlocks: [1, 2],
           score: 0,
           chainCount: 0,
         },

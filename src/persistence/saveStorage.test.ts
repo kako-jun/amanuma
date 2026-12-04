@@ -42,7 +42,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     rows: 4,
     board: emptyBoard(4, 3),
     fallingBlock: null,
-    nextBlock: 1,
+    nextBlocks: [1, 2],
     score: 0,
     chainCount: 0,
     status: 'playing',
@@ -62,7 +62,7 @@ describe('saveStorage', () => {
 
   describe('localStorage 往復', () => {
     it('save → load で deep-equal、save の戻りは true', () => {
-      const state = makeState({ score: 50, nextBlock: 4 })
+      const state = makeState({ score: 50, nextBlocks: [4, 1] })
       expect(saveGameState(state)).toBe(true)
       expect(loadGameState()).toEqual(state)
     })

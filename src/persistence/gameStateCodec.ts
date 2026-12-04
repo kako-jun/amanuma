@@ -16,7 +16,7 @@
  * - cols / rows が正の整数か
  * - board の行数が rows、各行長が cols と一致するか
  * - 各セルが null または BlockValue (1〜7) か
- * - nextBlock / fallingBlock.value が BlockValue か
+ * - nextBlocks (Next キュー) が BlockValue × NEXT_QUEUE_LENGTH か / fallingBlock.value が BlockValue か
  * - fallingBlock の col / row / velocity が妥当か
  * - status が GameStatus のいずれかか
  * - score / chainCount が非負の有限数か
@@ -30,6 +30,7 @@ import type {
   GameState,
   GameStatus,
 } from '../types/GameState'
+import { NEXT_QUEUE_LENGTH, SPAWN_ROW } from '../game/spawn'
 
 /** 現行のシリアライズ形式バージョン。形式を破壊的に変えたら上げる。 */
 export const GAME_STATE_FORMAT_VERSION = 1 as const
@@ -165,7 +166,7 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     rows,
     board,
     fallingBlock,
-    nextBlock,
+    nextBlocks,
     score,
     chainCount,
     status,
@@ -192,8 +193,14 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     validatedBoard.push(validatedRow)
   }
 
-  // nextBlock: BlockValue。
-  if (!isBlockValue(nextBlock)) return null
+  // nextBlocks: Next キュー (Issue #68)。NEXT_QUEUE_LENGTH 個の BlockValue 配列。
+  if (!Array.isArray(nextBlocks) || nextBlocks.length !== NEXT_QUEUE_LENGTH)
+    return null
+  const validatedNextBlocks: BlockValue[] = []
+  for (const v of nextBlocks) {
+    if (!isBlockValue(v)) return null
+    validatedNextBlocks.push(v)
+  }
 
   // fallingBlock: null または妥当な FallingBlock。
   let validatedFalling: FallingBlock | null = null
@@ -210,10 +217,11 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
       return null
     }
     // row: 有限の数 (浮力で浮動小数になりうる) かつ妥当範囲。
+    // 下限はスポーン位置 SPAWN_ROW (ビーカー上空, Issue #68)。
     if (
       typeof fb.row !== 'number' ||
       !Number.isFinite(fb.row) ||
-      fb.row < 0 ||
+      fb.row < SPAWN_ROW ||
       fb.row >= rowsN
     ) {
       return null
@@ -254,7 +262,7 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     rows: rowsN,
     board: validatedBoard,
     fallingBlock: validatedFalling,
-    nextBlock,
+    nextBlocks: validatedNextBlocks,
     score,
     chainCount,
     status: status as GameStatus,

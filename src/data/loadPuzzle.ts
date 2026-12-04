@@ -136,16 +136,20 @@ export function buildGameStateFromPuzzle(
     }
   }
 
-  // nextBlocks 省略時は最初の 1 ブロックを `1` 固定にフォールバックする
+  // Next キュー (Issue #68): お題キューの先頭 2 つを「次」「その次」とする。
+  // 要素が無い場合は `1` 固定にフォールバックする
   // (Issue #18 で確定の MVP 仕様。1〜6 のランダム生成は将来のお題拡張時に検討)。
-  const nextBlock: BlockValue = puzzle.nextBlocks?.[0] ?? 1
+  const nextBlocks: BlockValue[] = [
+    puzzle.nextBlocks?.[0] ?? 1,
+    puzzle.nextBlocks?.[1] ?? 1,
+  ]
 
   const state: GameState = {
     cols: puzzle.cols,
     rows: puzzle.rows,
     board,
     fallingBlock: null,
-    nextBlock,
+    nextBlocks,
     score: 0,
     chainCount: 0,
     status: 'playing',

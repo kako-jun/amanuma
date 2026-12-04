@@ -15,7 +15,7 @@ import type { GameState } from '../types/GameState'
 import { PlayerBoard } from './PlayerBoard'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
-import { generateBlockValue } from '../game/randomBlocks'
+import { spawnNextBlock } from '../game/spawn'
 import type { SoundManager } from '../audio/SoundManager'
 
 export interface RestartSource {
@@ -210,15 +210,9 @@ export class GameScene {
     if (source === null) return
     const nextState = source.build()
     if (nextState === null) return
-    if (nextState.fallingBlock === null) {
-      nextState.fallingBlock = {
-        value: nextState.nextBlock,
-        col: Math.floor(nextState.cols / 2),
-        row: 0,
-        velocity: 0,
-      }
-      nextState.nextBlock = generateBlockValue()
-    }
+    // スポーン処理は src/game/spawn.ts に一本化 (Issue #68)。
+    // リスタート直後はスポーン位置の占有を問わない (従来通り無条件に補充)。
+    spawnNextBlock(nextState, Math.random, { ignoreSpawnBlocked: true })
     this.initWithState(nextState)
   }
 }
