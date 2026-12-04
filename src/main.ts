@@ -239,6 +239,10 @@ async function bootstrap(): Promise<void> {
 
   // 1 個の Ticker で全部を回す。
   app.ticker.add(ticker => {
+    // titleScene はタイトル画面が非アクティブでも毎フレーム更新する
+    // (意図的, Issue #64 question#1): 環境泡と水面ラインの ambient
+    // アニメーションを画面外でも進め続け、タイトルへ戻った瞬間に
+    // 動きがリセットされて見えないようにするため。止めないこと。
     titleScene.update(ticker.deltaMS)
     gameScene.update(ticker)
     versusScene.update(ticker)
