@@ -1,7 +1,8 @@
 /**
  * スポーンと Next キュー進行のユニットテスト (Issue #68)。
  *
- * 対象: `src/game/spawn.ts` の純粋関数群。
+ * 対象: `src/game/spawn.ts` の関数群 (判定系の純粋関数と、渡された
+ * `state` を進める mutate 関数 `spawnNextBlock`)。
  * - `spawnNextBlock`: デシジョンテーブル (falling 有無 × スポーン位置占有 ×
  *   ignoreSpawnBlocked) とキュー進行・RNG 呼び出し回数を固定する。
  * - `enteredWater`: 着水閾値 WATER_ENTRY_ROW (-0.5) の境界値
