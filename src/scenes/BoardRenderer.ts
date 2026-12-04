@@ -134,6 +134,8 @@ interface FallingVisual {
    * 現在追随中の列のミラー (毎フレーム owner.col から同期)。
    * 着地引き継ぎの列判定には使わない (陳腐化しうるため、判定は
    * spawnCellVisual が owner.col を直接見る)。
+   * 本番コードからは読み取られず、落下補間の追随をテスト (E7/E8) が
+   * 観測・assert するためのミラーとして残す。
    */
   col: number
   phase: number
