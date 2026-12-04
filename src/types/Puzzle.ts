@@ -23,8 +23,9 @@ export interface PuzzleDefinition {
   board: string[]
   /**
    * 最初に降ってくるブロックのキュー (任意)。
-   * 現状 (Issue #18 時点) は 1 個目のみ参照し、未指定なら `1` 固定にフォールバックする
-   * (`loadPuzzle.buildGameStateFromPuzzle` 参照)。1〜6 のランダム生成は未実装。
+   * 先頭 2 つを初期 Next キュー (「次」「その次」) として使い、要素が無い場合は
+   * `1` 固定にフォールバックする (`loadPuzzle.buildGameStateFromPuzzle` 参照)。
+   * 3 つ目以降は使われない。1〜6 のランダム生成は未実装。
    */
   nextBlocks?: BlockValue[]
   /**

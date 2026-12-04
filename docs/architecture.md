@@ -43,8 +43,9 @@ src/
 │   ├── TitleScene.ts       # タイトル画面 (グラスボタン 3 種, Issue #21)
 │   ├── ResultScene.ts      # リザルト画面 (cleared/gameover/win/lose 表示, Issue #21)
 │   ├── BoardRenderer.ts    # PIXI.Graphics でボード・ブロック描画 + 斜光ライティング + shake API
+│   ├── NextPanel.ts        # Next 表示パネル (盤面右外に「次」「その次」を縦 2 段表示, Issue #68)
 │   └── effects/
-│       ├── BoardEffects.ts         # 盤面演出の統括 (spawn/land/clear イベント → 波紋・泡・シェイク発火, Issue #57)
+│       ├── BoardEffects.ts         # 盤面演出の統括 (enterWater/land/clear イベント → 波紋・泡・シェイク発火, Issue #57/#68)
 │       ├── BeakerFrame.ts          # ビーカー (口広・底細台形) ガラス枠 + 水中青み overlay (Issue #31)
 │       ├── BubbleParticleSystem.ts # 泡パーティクル (spawn/land/clear, Issue #17/#19)
 │       └── WaterSurface.ts         # 水面 sin 波 + 局所波紋 + 光の筋 (Issue #17/#31)
@@ -53,7 +54,8 @@ src/
 ├── game/
 │   ├── board.ts            # 着地計算 / ブロック固定 / 消去判定 / 重力 / 7 個数集計 / 横移動衝突判定
 │   ├── ChainRunner.ts      # 着水後の消去・重力・再判定を Promise チェーンで実行 (onClear フック)
-│   └── randomBlocks.ts     # 1〜7 のブロック生成 (7 は 2%、1〜6 は残り 98% を等分)
+│   ├── randomBlocks.ts     # 1〜7 のブロック生成 (7 は 2%、1〜6 は残り 98% を等分)
+│   └── spawn.ts            # スポーン処理の一本化 + Next キュー進行 + 着水判定 enteredWater (Issue #68)
 ├── input/                  # Issue #20
 │   ├── KeyboardManager.ts  # キーマップ → KeyboardCommand へ変換、handler に通知
 │   ├── TouchManager.ts     # PointerEvent → TouchCommand (左/右タップ・下スワイプ) 分類
@@ -108,7 +110,7 @@ public/
         "..1..", // 行順は JSON の 0 行目 = 最上段、最後の行 = 最下段
         "...",
       ],
-      "nextBlocks": [3, 4, 2], // 任意。最初に降ってくるブロックのキュー
+      "nextBlocks": [3, 4, 2], // 任意。最初に降ってくるブロックのキュー (初期 Next キューに使うのは先頭 2 つ)
       "targetBlocks": [
         // 任意。クリアに必要な 7 ブロックの位置 (情報用途)
         { "row": 8, "col": 2 }, //   row / col は GameState 座標 (0 = 最上段)
@@ -181,7 +183,7 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 
 ### 境界処理
 
-- 上端 (`row < 0`): `row` を 0 にクランプし、上向き速度を反発係数 `0.5` で反転 (水面でぬるっと跳ね返る)。
+- 上端 (`row < SPAWN_ROW`): `row` を `SPAWN_ROW` (= -1、盤面の 1 セル上 = ビーカー上空のスポーン行、Issue #68) にクランプし、上向き速度を反発係数 `0.5` で反転。スポーンは上空から始まるため、水面 (`row = 0`) はクランプせず通過する。ブロック中心が水面を下向きに跨いだ瞬間 (row が -0.5 を跨ぐ) の着水判定は純粋関数 `enteredWater` (`src/game/spawn.ts`) が担い、着水スプラッシュは `BoardEffects.onEnterWater` が発火する。
 - 下端 (`row > rows - 1`): `row` を `rows - 1` にクランプし、下向き速度を 0 にする。**着水後の board セル固定 (`board[r][c] = value`) や着水エフェクト (波紋・水しぶき・横揺れ) は本関数の責務外で、Issue #17 / #18 で実装する**。
 
 ### 範囲外
@@ -190,7 +192,7 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 
 ## 消去・連鎖ロジック (Issue #18)
 
-旧 Phaser 版は `time.delayedCall(50ms)` でコールバック再帰していたが、PixiJS 移植では **Promise チェーン** で書き直した。`src/game/` 以下に純粋関数群 (`board.ts`) と、それを呼び出す非同期実行ロジック (`ChainRunner.ts`)、Next ブロック生成 (`randomBlocks.ts`) を集約。
+旧 Phaser 版は `time.delayedCall(50ms)` でコールバック再帰していたが、PixiJS 移植では **Promise チェーン** で書き直した。`src/game/` 以下に純粋関数群 (`board.ts`) と、それを呼び出す非同期実行ロジック (`ChainRunner.ts`)、Next ブロック生成 (`randomBlocks.ts`) とスポーン処理・Next キュー進行 (`spawn.ts`) を集約。
 
 ### 消去ルール
 
@@ -226,12 +228,21 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 4. 着地時は row をスナップして `lockFallingBlock(state)` → `runChain()` を起動 (`isChaining = true`)。
 5. `runChain` が解決したら:
    - `countSevens(state) === 0` なら `state.status = 'cleared'` (= 全ての 7 を消したら勝ち)。
-   - そうでなければ `state.nextBlock` を新しい `fallingBlock` にセットし、`generateBlockValue()` で Next を補充。
+   - そうでなければ `spawnNextBlock(state)` (`src/game/spawn.ts`) でスポーンする: Next キュー `state.nextBlocks` (常に 2 個、`NEXT_QUEUE_LENGTH = 2`。[0] = 次、[1] = その次) の先頭を新しい `fallingBlock` (スポーン行 `SPAWN_ROW = -1`、中央列) にセットし、キューを 1 つ進めて末尾を `generateBlockValue()` で補充する。スポーンできなければ (スポーン位置が埋まっている) `gameover`。
 6. `isChaining = false` に戻して通常ループに復帰。
 
 ### ブロック出現確率 (`randomBlocks.ts`)
 
 旧仕様 (1〜6 各 17%、7 が 2%) は合計 104% で歪なため、本実装では「7 を 2% で抜き出し、残り 98% を 1〜6 で等分」する形に正規化。RNG は引数で差し替え可能で、テスト時に決定論的に検証できる。
+
+### スポーンと Next キュー (Issue #68)
+
+スポーン処理は `src/game/spawn.ts` の `spawnNextBlock(state, rng, opts)` に一本化した (旧実装は `PlayerBoard` / `GameScene` / `main.ts` に重複していた)。
+
+- **Next キュー**: `GameState.nextBlocks: BlockValue[]` は常に `NEXT_QUEUE_LENGTH` (= 2) 個を保持する。[0] が「次」、[1] が「その次」で、表示は `src/scenes/NextPanel.ts` (盤面右外に縦 2 段) が担う。お題からは `buildGameStateFromPuzzle` が先頭 2 つを初期キューにする。
+- **スポーン**: `spawnNextBlock` はキューの先頭を消費して `fallingBlock` にし (列 = 盤面中央、行 = `SPAWN_ROW`、速度 0)、キューを 1 つ進めて末尾を `generateBlockValue(rng)` で補充する。既に `fallingBlock` がある場合、または ( `ignoreSpawnBlocked` 指定時を除き) スポーン位置 (最上段中央) が埋まっている場合は何もせず `false` を返し、`gameover` への遷移判断は呼び出し側が行う。
+- **スポーン位置**: `SPAWN_ROW = -1` = 盤面の 1 セル上 (ビーカー上空)。ブロックはここから水中物理で落ち、水面 (`row = 0`) を通過する (上端クランプは `SPAWN_ROW`、上記「境界処理」参照)。
+- **ポップバック修正**: `BoardRenderer` の落下ブロック描画補間 (`FallingVisual`) は追随対象の `FallingBlock` 参照 (`owner`) を保持し、オブジェクトが変われば (= 新しいブロックがスポーンされれば) 補間状態を作り直す。旧実装は列一致だけで前ブロックの補間状態を引き継ぎ、新ブロックが着地位置からスポーン位置へバネで跳ね戻って見えていた。
 
 ## 入力 (Issue #20)
 
@@ -291,10 +302,10 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 
 ### 呼び出しタイミング (`GameScene`)
 
-1. **Next からブロック投入時** (= `startChainSequence` の最後で次の `fallingBlock` を生成する瞬間、および `initWithState` 直後): `emitSpawnEffect(col)` を呼ぶ。
+1. **ブロックが水面を通過したとき** (Issue #68 で変更): スポーンはビーカー上空 (`SPAWN_ROW = -1`) で起きるため、スポーン時点では波紋・泡は出さない (旧 `onSpawn` のスポーン時点スプラッシュは廃止。SFX `block-spawn` はスポーン時に従来通り鳴る)。落下中ブロックの中心が水面 (`board y=0`) を下向きに跨いだフレーム (純粋関数 `enteredWater`: row が -0.5 を跨ぐ) で `PlayerBoard` が `BoardEffects.onEnterWater(col)` を呼ぶ。
    - `WaterSurface.splash(x, 0.7)`: 控えめな波紋。
    - `BubbleParticleSystem.emitBubbles({ x, y: 0, kind: 'spawn', count: 3 })`: 3 個の泡。
-2. **ブロックが盤面下部 (積層) に着水したとき** (= `tick` 内で `landingRow` に到達した瞬間): `emitLandEffect(row, col)` を呼ぶ。
+2. **ブロックが盤面下部 (積層) に着水したとき** (= `tick` 内で `landingRow` に到達した瞬間): `BoardEffects.onLand(row, col)` を呼ぶ。
    - `WaterSurface.splash(x, 1.0)`: 強めの波紋。
    - `BubbleParticleSystem.emitBubbles({ x, y: row*CELL_SIZE + CELL_SIZE/2, kind: 'land', count: 4 })`: 4 個の泡。
    - `BoardRenderer.shake(row, col)`: 着水セルの横揺れ (0.6 秒で減衰)。
@@ -351,7 +362,7 @@ dev-doctrine 監査 (規律3: 単一責務) で、`PlayerBoard` が物理・連�
 
 設計判断:
 
-- **API はゲームイベント語彙**: `onSpawn(col)` / `onLand(row, col)` / `onClear(positions)` / `update(deltaMS)` / `destroy(options)`。`PlayerBoard` は演出が要る局面で `this.boardEffects?.onXxx(...)` を呼ぶだけで、`emitBubbles` / `splash` / `shake` を直叩きしない (互換ラッパは残さない)。
+- **API はゲームイベント語彙**: `onEnterWater(col)` (Issue #68 で `onSpawn(col)` から置換。スポーン時ではなく水面通過時に発火) / `onLand(row, col)` / `onClear(positions)` / `update(deltaMS)` / `destroy(options)`。`PlayerBoard` は演出が要る局面で `this.boardEffects?.onXxx(...)` を呼ぶだけで、`emitBubbles` / `splash` / `shake` を直叩きしない (互換ラッパは残さない)。
 - **座標変換は BoardEffects 側**: 「col → セル中心ピクセル (`col*CELL_SIZE + CELL_SIZE/2`)」「clear positions の key (`row*cols+col`) 復元」など演出固有の計算は BoardEffects が持つ。`CELL_SIZE` 依存は BoardEffects に閉じる。
 - **所有権の移譲**: `WaterSurface` / `BubbleParticleSystem` の生成・破棄 (所有) を BoardEffects に移す。`PlayerBoard.initWithState` は両者を生成して addChild (= レイヤー順の制御は統括責務として PlayerBoard が保持) した直後に BoardEffects へ引き渡し、`destroy` 時は `boardEffects.destroy(options)` で破棄する。
 - **`BoardRenderer` は所有しない**: 盤面・ブロック描画は別責務なので BoardEffects は `BoardRenderer` を持たず、シェイクだけを `ShakeTarget { shake(row, col) }` インターフェース越しに委譲する (循環依存も回避)。
@@ -519,8 +530,8 @@ PlayerBoard.garbageReceived(count)
 
 | key              | 発火タイミング                                                   |
 | ---------------- | ---------------------------------------------------------------- |
-| `block-land`     | `PlayerBoard.emitLandEffect` (= 着水時)                          |
-| `block-spawn`    | `PlayerBoard.emitSpawnEffect` (= 新ブロック投入時)               |
+| `block-land`     | `PlayerBoard` の着地処理 (= 積層への着水時)                      |
+| `block-spawn`    | `PlayerBoard` のスポーン処理 (= 新ブロック投入時。視覚スプラッシュは水面通過時の `onEnterWater`, Issue #68) |
 | `block-clear`    | `runChain` の `onClear` (連鎖各段の消去音)                       |
 | `chain-up`       | 2 連鎖目以降に `block-clear` と重ねて発火                        |
 | `puzzle-cleared` | `state.status = 'cleared'` 遷移時 / 対戦 win 時                  |
