@@ -54,10 +54,10 @@ function makeHarness(cols = 5): Harness {
   return { effects, splash, waterUpdate, emitBubbles, bubblesUpdate, shake }
 }
 
-describe('BoardEffects.onSpawn', () => {
-  it('控えめ波紋 (0.7) + spawn 泡 3 個を col 中心 y=0 で発火する', () => {
+describe('BoardEffects.onEnterWater', () => {
+  it('控えめ波紋 (0.7) + 着水泡 3 個を col 中心 y=0 で発火する', () => {
     const h = makeHarness()
-    h.effects.onSpawn(2)
+    h.effects.onEnterWater(2)
 
     expect(h.splash).toHaveBeenCalledTimes(1)
     expect(h.splash).toHaveBeenCalledWith(cx(2), 0.7)

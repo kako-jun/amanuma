@@ -10,7 +10,7 @@
  * - レイアウト (BoardRenderer / WaterSurface / BubbleParticleSystem / BeakerFrame の
  *   生成・レイヤー配置・破棄) と各サブシステムの統括
  * - 演出 (波紋・泡・横揺れ) は `BoardEffects` に委譲し、意味のあるイベント
- *   (`onSpawn` / `onLand` / `onClear`) を発火するだけにする (Issue #57)
+ *   (`onEnterWater` / `onLand` / `onClear`) を発火するだけにする (Issue #57 / #68)
  * - 連鎖時の clear 演出フックと、(対戦用) 消去数の通知
  * - cleared / gameover への遷移検知
  *
@@ -42,7 +42,7 @@ import {
   lockFallingBlock,
 } from '../game/board'
 import { runChain } from '../game/ChainRunner'
-import { spawnNextBlock } from '../game/spawn'
+import { enteredWater, spawnNextBlock } from '../game/spawn'
 import { DROP_BOOST_VELOCITY } from '../input/constants'
 import type { SoundManager } from '../audio/SoundManager'
 
@@ -83,6 +83,11 @@ export class PlayerBoard extends Container {
   private boardEffects: BoardEffects | null = null
   /** Next 表示 (Issue #68)。盤面右側に「次」「その次」を出す。 */
   private nextPanel: NextPanel | null = null
+  /**
+   * 着水検知用: 前フレームの fallingBlock.row (Issue #68)。
+   * スポーン / 初期化のたびに現在行でリセットし、水面通過を一度だけ検知する。
+   */
+  private prevFallingRow: number | null = null
   private isChaining: boolean = false
   /** 連鎖中に「あとで送るお邪魔」のキュー。対戦時に相手に伝えるための一時バッファ。 */
   private pendingGarbageOut: number = 0
@@ -213,8 +218,11 @@ export class PlayerBoard extends Container {
     this.addChild(nextPanel)
     this.nextPanel = nextPanel
 
+    // 着水検知 (Issue #68) の前回行を初期化する。復元された落下中ブロックが
+    // 既に水中にある場合、ここを起点にすることで着水スプラッシュは出ない。
+    this.prevFallingRow = state.fallingBlock?.row ?? null
+
     if (state.fallingBlock !== null) {
-      this.boardEffects.onSpawn(state.fallingBlock.col)
       this.soundManager?.playSfx('block-spawn')
     }
   }
@@ -252,7 +260,18 @@ export class PlayerBoard extends Container {
     }
 
     if (!this.isChaining && state.fallingBlock !== null) {
+      const prevRow = this.prevFallingRow ?? state.fallingBlock.row
       stepUnderwaterPhysics(state, ticker.deltaMS)
+
+      // 着水 (Issue #68): ブロック中心が水面 (board y=0) を跨いだ瞬間に
+      // 一度だけスプラッシュを発火する。判定は純粋関数 enteredWater。
+      if (
+        state.fallingBlock !== null &&
+        enteredWater(prevRow, state.fallingBlock.row)
+      ) {
+        this.boardEffects?.onEnterWater(state.fallingBlock.col)
+      }
+      this.prevFallingRow = state.fallingBlock?.row ?? null
 
       const landingRow = findLandingRow(state)
       if (
@@ -330,7 +349,10 @@ export class PlayerBoard extends Container {
         this.callbacks.onGameOver?.()
         return
       }
-      this.boardEffects?.onSpawn(state.fallingBlock?.col ?? 0)
+      // スポーンはビーカー上空で起きるため、ここでは波紋・泡は出さない
+      // (着水は水面通過時に onEnterWater で発火する, Issue #68)。
+      // 着水検知の前回行は新しいブロックのスポーン行でリセットする。
+      this.prevFallingRow = state.fallingBlock?.row ?? null
       this.soundManager?.playSfx('block-spawn')
       this.isChaining = false
     })
