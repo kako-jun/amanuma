@@ -54,6 +54,11 @@ export function spawnNextBlock(
 ): boolean {
   if (state.fallingBlock !== null) return false
   if (!opts.ignoreSpawnBlocked && isSpawnBlocked(state)) return false
+  // 防御: nextBlocks は常に NEXT_QUEUE_LENGTH 個が不変条件で、生成元
+  // (loadPuzzle / gameStateCodec) が保証する。ここの ?? フォールバックは
+  // initWithState 等で任意局面 (キュー長不足) が渡された場合に落とさない
+  // ための防御であり、通常経路では発火しない (方針は docs/architecture.md
+  // 「スポーンと Next キュー」参照)。
   const first = state.nextBlocks[0] ?? generateBlockValue(rng)
   const second = state.nextBlocks[1] ?? generateBlockValue(rng)
   state.fallingBlock = {

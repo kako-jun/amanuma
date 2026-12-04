@@ -82,7 +82,9 @@ describe('NextPanel.setQueue', () => {
     panel.destroy({ children: true })
   })
 
-  it('G5 (現挙動固定): 長さ3のキューは [2] を無視して [0] / [1] のみ表示する', () => {
+  it('G5 (現挙動固定・防御経路の仕様): 長さ3のキューは [2] を無視して [0] / [1] のみ表示する', () => {
+    // 防御経路の仕様: nextBlocks は常に長さ2が不変条件 (生成元が保証) で、
+    // setQueue の長さ違いへの寛容な扱いは任意局面への防御として残す。
     const panel = new NextPanel()
     const p = internals(panel)
     panel.setQueue([2, 4, 6])

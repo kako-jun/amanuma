@@ -240,6 +240,7 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 スポーン処理は `src/game/spawn.ts` の `spawnNextBlock(state, rng, opts)` に一本化した (旧実装は `PlayerBoard` / `GameScene` / `main.ts` に重複していた)。
 
 - **Next キュー**: `GameState.nextBlocks: BlockValue[]` は常に `NEXT_QUEUE_LENGTH` (= 2) 個を保持する。[0] が「次」、[1] が「その次」で、表示は `src/scenes/NextPanel.ts` (盤面右外に縦 2 段) が担う。お題からは `buildGameStateFromPuzzle` が先頭 2 つを初期キューにする。
+- **キュー長の不変条件と防御 (Issue #68)**: `GameState.nextBlocks` は常に `NEXT_QUEUE_LENGTH` (= 2) 個であることが不変条件で、生成元 (`loadPuzzle` の `buildGameStateFromPuzzle` / `gameStateCodec` の deserialize 検証) が保証する。一方、`spawnNextBlock` の `?? generateBlockValue(rng)` フォールバックと `NextPanel.setQueue` の長さ違いへの寛容な扱いは、`initWithState` 等で任意局面が渡された場合の防御として意図的に残す (通常経路では発火しない)。
 - **スポーン**: `spawnNextBlock` はキューの先頭を消費して `fallingBlock` にし (列 = 盤面中央、行 = `SPAWN_ROW`、速度 0)、キューを 1 つ進めて末尾を `generateBlockValue(rng)` で補充する。既に `fallingBlock` がある場合、または ( `ignoreSpawnBlocked` 指定時を除き) スポーン位置 (最上段中央) が埋まっている場合は何もせず `false` を返し、`gameover` への遷移判断は呼び出し側が行う。
 - **スポーン位置**: `SPAWN_ROW = -1` = 盤面の 1 セル上 (ビーカー上空)。ブロックはここから水中物理で落ち、水面 (`row = 0`) を通過する (上端クランプは `SPAWN_ROW`、上記「境界処理」参照)。
 - **ポップバック修正**: `BoardRenderer` の落下ブロック描画補間 (`FallingVisual`) は追随対象の `FallingBlock` 参照 (`owner`) を保持し、オブジェクトが変われば (= 新しいブロックがスポーンされれば) 補間状態を作り直す。旧実装は列一致だけで前ブロックの補間状態を引き継ぎ、新ブロックが着地位置からスポーン位置へバネで跳ね戻って見えていた。

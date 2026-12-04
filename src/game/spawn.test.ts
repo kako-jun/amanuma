@@ -128,7 +128,9 @@ describe('spawnNextBlock', () => {
     expect(calls()).toBe(1)
   })
 
-  it('A9 (現挙動固定): キュー長1では不足ぶんと末尾ぶんで RNG が 2 回呼ばれる', () => {
+  it('A9 (現挙動固定・防御経路の仕様): キュー長1では不足ぶんと末尾ぶんで RNG が 2 回呼ばれる', () => {
+    // 防御経路の仕様: nextBlocks は常に長さ2が不変条件 (生成元が保証) で、
+    // これはキュー長不足の任意局面が渡された場合のフォールバックを固定する。
     const state = makeState({
       nextBlocks: [4] as unknown as BlockValue[],
     })
@@ -139,7 +141,8 @@ describe('spawnNextBlock', () => {
     expect(calls()).toBe(2)
   })
 
-  it('A10 (現挙動固定・要確認): キュー長0では先頭・2番目・末尾ぶんで RNG が 3 回呼ばれる', () => {
+  it('A10 (現挙動固定・防御経路の仕様): キュー長0では先頭・2番目・末尾ぶんで RNG が 3 回呼ばれる', () => {
+    // 防御経路の仕様: A9 と同じく、キュー長0の任意局面へのフォールバックを固定する。
     const state = makeState({ nextBlocks: [] as unknown as BlockValue[] })
     const { rng, calls } = countingRng(0.5) // 生成値 3
     expect(spawnNextBlock(state, rng)).toBe(true)
