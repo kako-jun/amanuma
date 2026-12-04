@@ -17,10 +17,16 @@
  * レイヤーの受け口 (getBackLayer / getFrontLayer) とライフサイクルは
  * 互換のため残してある。
  *
- * 形状は「口広・底細の台形」。`taperPx` で片側の細りを指定する。
- * 盤面 (boardWidth × boardHeight) のローカル座標系で描画する。
+ * 【意図的な no-op (Issue #64 nit#3)】`drawBack` / `drawFront` が空なのは
+ * 未実装や消し忘れではない。API 互換のための deliberate な no-op であり、
+ * ここにベクタ描画を足すと上記の通り写真と競合する。同様に
+ * `wallThickness` / `taperPx` / `lipExtensionPx` / `lipHeightPx` の各
+ * オプションも互換のため保持しているだけで、現在の描画には一切使わない
+ * (本番の呼び出し側 PlayerBoard は boardWidth / boardHeight しか渡さない。
+ * 既存テストが getOptions のデフォルト/保持を固定しているため削除せず残す)。
+ *
+ * 座標系は盤面 (boardWidth × boardHeight) のローカル座標。
  * x: 0 .. boardWidth, y: 0 .. boardHeight が盤面。
- * y: -lipHeightPx .. 0 がビーカーの口のリップ部分。
  */
 
 import { Graphics } from 'pixi.js'
@@ -30,13 +36,13 @@ export interface BeakerOptions {
   boardWidth: number
   /** 内部の盤面高さ (px)。 */
   boardHeight: number
-  /** ガラスの厚み (px)。輪郭線の太さに使う。既定 6。 */
+  /** ガラスの厚み (px)。互換のため保持するのみで描画には使わない。既定 6。 */
   wallThickness?: number
-  /** 底にかけて細くする量 (片側 px)。既定 6。 */
+  /** 底にかけて細くする量 (片側 px)。互換のため保持するのみで描画には使わない。既定 6。 */
   taperPx?: number
-  /** 口のリップが盤面より外に張り出す量 (片側 px)。既定 12。 */
+  /** 口のリップが盤面より外に張り出す量 (片側 px)。互換のため保持するのみで描画には使わない。既定 12。 */
   lipExtensionPx?: number
-  /** リップの高さ (px)。既定 8。 */
+  /** リップの高さ (px)。互換のため保持するのみで描画には使わない。既定 8。 */
   lipHeightPx?: number
 }
 
@@ -113,22 +119,25 @@ export class BeakerFrame {
   // ----------------------------------------------------------------------
 
   /**
-   * 水中の青み overlay を `back` に描画する。
+   * 後ろレイヤーを描画する — 意図的な no-op (Issue #64 nit#3)。
    *
-   * 台形 (上辺 = boardWidth、下辺 = boardWidth - taperPx*2) を Cyan で
-   * 薄く塗り、上下に追加の rect を重ねて擬似的に上→明・下→暗の gradient を出す。
+   * v1 では水中の青み overlay (台形 + gradient) を描いていたが、v2 以降は
+   * 水の色・深さは写実プレートが担う。ここにベクタの青み帯を戻すと写真の
+   * 上に矩形の組み合わせが浮くため、clear() だけを行い何も描かない。
+   * メソッド自体はレイヤー生成フロー (constructor) の互換のため残す。
    */
   private drawBack(): void {
-    // v2: 水の色・深さは写実プレートが担う。ベクタの青み帯は描かない。
     this.back.clear()
   }
 
   /**
-   * ガラスの輪郭・口のリップ・ハイライト・影を `front` に描画する。
+   * 前レイヤーを描画する — 意図的な no-op (Issue #64 nit#3)。
+   *
+   * ガラスの輪郭・反射は写実プレート側の写真が持っている。ここでベクタ
+   * 輪郭を重ねると写真とずれた「作り物の枠」が浮くため描かない。
+   * drawBack と同じく、互換のための deliberate な no-op。
    */
   private drawFront(): void {
-    // v2: ガラスの輪郭・反射は写実プレート側の写真が持っている。
-    // ここでベクタ輪郭を重ねると写真とずれた「作り物の枠」が浮くため描かない。
     this.front.clear()
   }
 }
