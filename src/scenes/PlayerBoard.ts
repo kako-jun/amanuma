@@ -28,6 +28,7 @@ import { Container } from 'pixi.js'
 import type { GameState } from '../types/GameState'
 import { CELL_SIZE } from '../constants/colors'
 import { BoardRenderer } from './BoardRenderer'
+import { NextPanel } from './NextPanel'
 import { BeakerFrame } from './effects/BeakerFrame'
 import { BeakerPlate } from './effects/BeakerPlate'
 import { BoardEffects } from './effects/BoardEffects'
@@ -80,6 +81,8 @@ export class PlayerBoard extends Container {
    * PlayerBoard 側から emitBubbles / splash / shake を直叩きしない。
    */
   private boardEffects: BoardEffects | null = null
+  /** Next 表示 (Issue #68)。盤面右側に「次」「その次」を出す。 */
+  private nextPanel: NextPanel | null = null
   private isChaining: boolean = false
   /** 連鎖中に「あとで送るお邪魔」のキュー。対戦時に相手に伝えるための一時バッファ。 */
   private pendingGarbageOut: number = 0
@@ -197,6 +200,19 @@ export class PlayerBoard extends Container {
     beakerFront.y = 0
     this.addChild(beakerFront)
 
+    // Next 表示 (Issue #68): 盤面の右外に「次」「その次」を縦に並べる。
+    // 対戦時は P1 のパネルが 2 盤面間の余白 (64px) に収まる幅に収める。
+    if (this.nextPanel) {
+      this.nextPanel.destroy({ children: true })
+      this.nextPanel = null
+    }
+    const nextPanel = new NextPanel()
+    nextPanel.x = boardWidthPx + 12
+    nextPanel.y = 0
+    nextPanel.setQueue(state.nextBlocks)
+    this.addChild(nextPanel)
+    this.nextPanel = nextPanel
+
     if (state.fallingBlock !== null) {
       this.boardEffects.onSpawn(state.fallingBlock.col)
       this.soundManager?.playSfx('block-spawn')
@@ -221,6 +237,7 @@ export class PlayerBoard extends Container {
   /** 1 フレームぶんの更新。Ticker から呼ばれる。 */
   update(ticker: Ticker): void {
     this.plate?.update(ticker.deltaMS)
+    if (this.state) this.nextPanel?.setQueue(this.state.nextBlocks)
     const state = this.state
     if (state === null) {
       this.renderer?.update()
@@ -414,5 +431,6 @@ export class PlayerBoard extends Container {
     this.boardEffects = null
     this.beaker = null
     this.plate = null
+    this.nextPanel = null
   }
 }
