@@ -51,4 +51,27 @@ describe('plates', () => {
     expect(getCausticsTexture()).toBeNull()
     expect(getFeatherTexture()).toBeNull()
   })
+
+  it('loadPlates は 1 点の失敗で他を巻き込まない (アセット単位フォールバック, should#2)', async () => {
+    // モジュールレベルのテクスチャ保持を分離するため、モックを差し替えて
+    // plates を読み直す。env だけ失敗させ、beaker / caustics は成功させる。
+    vi.resetModules()
+    const pixi = await import('pixi.js')
+    const beakerTex = { source: { wrapMode: '' } }
+    const causticsTex = { source: { wrapMode: '' } }
+    const loadMock = pixi.Assets.load as unknown as ReturnType<typeof vi.fn>
+    loadMock.mockImplementation((url: string) => {
+      if (String(url).includes('beaker')) return Promise.resolve(beakerTex)
+      if (String(url).includes('caustics')) return Promise.resolve(causticsTex)
+      return Promise.reject(new Error('env load failed'))
+    })
+    const fresh = await import('./plates')
+    await expect(fresh.loadPlates()).resolves.toBeUndefined()
+    // 成功した 2 点は生き、失敗した env だけが null。
+    expect(fresh.getBeakerTexture()).toBe(beakerTex)
+    expect(fresh.getCausticsTexture()).toBe(causticsTex)
+    expect(fresh.getEnvTexture()).toBeNull()
+    // コースティクス成功時は wrapMode が repeat に設定される。
+    expect(causticsTex.source.wrapMode).toBe('repeat')
+  })
 })

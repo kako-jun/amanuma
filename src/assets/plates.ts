@@ -87,27 +87,37 @@ function createFeatherTexture(): Texture | null {
   return Texture.from(canvas)
 }
 
-/** プレート 3 点を読み込む。失敗しても例外を投げず null のままにする。 */
+/**
+ * プレート 3 点を読み込む。失敗しても例外を投げず null のままにする。
+ *
+ * 読み込みはアセット単位で独立させる (Issue #64 should#2): 1 点の
+ * 失敗で全プレートが落ちると、残りの写真まで失われて背景が丸ごと
+ * フォールバックしてしまう。各 getter の利用側は元々 null を許容する
+ * 設計なので、成功したものだけを生かす。
+ */
 export async function loadPlates(): Promise<void> {
-  try {
-    const [beaker, env, caustics] = await Promise.all([
-      Assets.load<Texture>(beakerUrl),
-      Assets.load<Texture>(envUrl),
-      Assets.load<Texture>(causticsUrl),
-    ])
-    beakerTexture = beaker
-    envTexture = env
-    causticsTexture = caustics
+  const loadOrNull = async (url: string): Promise<Texture | null> => {
+    try {
+      return await Assets.load<Texture>(url)
+    } catch {
+      // プレートは装飾。この 1 点だけ null に落とす。
+      return null
+    }
+  }
+  const [beaker, env, caustics] = await Promise.all([
+    loadOrNull(beakerUrl),
+    loadOrNull(envUrl),
+    loadOrNull(causticsUrl),
+  ])
+  beakerTexture = beaker
+  envTexture = env
+  causticsTexture = caustics
+  if (causticsTexture) {
     // コースティクスは TilingSprite で流すため繰り返しを許可する。
     causticsTexture.source.wrapMode = 'repeat'
-    featherTexture = createFeatherTexture()
-  } catch {
-    // プレートは装飾。読み込めなくてもゲームは成立させる。
-    beakerTexture = null
-    envTexture = null
-    causticsTexture = null
-    featherTexture = null
   }
+  // フェザーマスクはコード生成 (Canvas) で画像読み込みとは独立。
+  featherTexture = createFeatherTexture()
 }
 
 export function getBeakerTexture(): Texture | null {
