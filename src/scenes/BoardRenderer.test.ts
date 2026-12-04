@@ -360,4 +360,43 @@ describe('BoardRenderer のポップバック回帰 (Issue #68)', () => {
 
     renderer.destroy({ children: true })
   })
+
+  it('E8: 最後の描画後に横移動して同一フレームで着地しても、着地セルは補間状態を引き継ぐ', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    const fallingA: FallingBlock = { value: 3, col: 2, row: 8.6, velocity: 0 }
+    state.fallingBlock = fallingA
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    clock.advance(16)
+    renderer.update()
+    expect(rendererInternals(renderer).fallingVisual?.col).toBe(2)
+    const fallingY = rendererInternals(renderer).fallingVisual!.y
+    expect(fallingY).toBeCloseTo(8.6 * CELL_SIZE)
+
+    // draw を挟まずに横移動 (tryMove 相当のインプレース変更) して着地する。
+    // この時点ではキャッシュ済み fallingVisual.col は列 2 のまま陳腐化して
+    // いるが、owner (fallingA) の col は列 3 が最新であること。
+    fallingA.col = 3
+    expect(rendererInternals(renderer).fallingVisual?.col).toBe(2)
+    expect(fallingA.col).toBe(3)
+    state.board[9][3] = 3
+    state.fallingBlock = null
+    clock.advance(16)
+    renderer.update()
+
+    const cell = rendererInternals(renderer).visuals.get(9 * state.cols + 3)
+    expect(cell).toBeDefined()
+    // 描画位置の引き継ぎ: 既定位置 (x=144, y=418) ではなく、falling の
+    // 位置 (x=96 = 列 2 のまま、y≈412.8) からバネで着地位置へ沈み込む。
+    expect(cell!.y).toBeGreaterThan(405)
+    expect(cell!.y).toBeLessThan(416)
+    expect(Math.abs(cell!.y - fallingY)).toBeLessThan(5)
+    expect(cell!.x).toBeGreaterThan(90)
+    expect(cell!.x).toBeLessThan(120)
+    // 沈み込みの引き継ぎ: SPAWN_SQUASH (0.26) を 1 ステップ進めた値
+    // (≈0.239)。フォールバック (0.26*0.7 → ≈0.167) ではないこと。
+    expect(cell!.squash).toBeGreaterThan(0.22)
+
+    renderer.destroy({ children: true })
+  })
 })
