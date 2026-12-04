@@ -1,9 +1,13 @@
 /**
  * ブロックのスポーンと Next キュー進行 (Issue #68)。
  *
- * 規律4: スポーン判定・キュー進行は純粋関数として `src/game/` に切り出す。
+ * 規律4: スポーンまわりは `src/game/` に切り出す。判定系
+ * (`spawnColumn` / `isSpawnBlocked` / `enteredWater`) は純粋関数だが、
+ * `spawnNextBlock` は純粋関数ではなく、渡された `state` を進める mutate
+ * 関数である (fallingBlock のセットと Next キューの前進・末尾補充を行う)。
+ * RNG は引数で注入できるため、テストではスタブ差し替えで決定論化できる。
  * 従来は PlayerBoard / GameScene / main.ts にスポーン処理が重複していたが、
- * 本モジュールに一本化する (RNG は `generateBlockValue` と同様に差し替え可能)。
+ * 本モジュールに一本化する。
  *
  * スポーン位置: ビーカー上空 = 盤面上方。`row = SPAWN_ROW (-1)` は盤面の
  * 1 セル上 (board y<0) で、ブロックはここから水中物理で滑らかに落ち、
