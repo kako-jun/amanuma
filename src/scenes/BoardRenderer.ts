@@ -130,6 +130,11 @@ interface FallingVisual {
   y: number
   vx: number
   vy: number
+  /**
+   * 現在追随中の列のミラー (毎フレーム owner.col から同期)。
+   * 着地引き継ぎの列判定には使わない (陳腐化しうるため、判定は
+   * spawnCellVisual が owner.col を直接見る)。
+   */
   col: number
   phase: number
   /** 残像用: 直近フレームの描画中心履歴 (新しい順ではない、時系列順)。 */
@@ -425,9 +430,10 @@ export class BoardRenderer extends Container {
         }
         this.fallingVisual = fv
       }
-      // tryMove は同一オブジェクトの col をインプレースで変えるため、
-      // 生成時に固定した fv.col は横移動で陳腐化する。毎フレーム同期し、
-      // 着地時の spawnCellVisual の列一致判定が外れないようにする。
+      // tryMove は同一オブジェクトの col をインプレースで変える。
+      // 着地引き継ぎの列判定 (spawnCellVisual) はこのキャッシュではなく
+      // fv.owner.col を直接見るため、同期のタイミングには依存しない。
+      // fv.col は「現在追随中の列」のミラーとして毎フレーム同期しておく。
       fv.col = falling.col
       if (dtSec > 0) {
         ;[fv.x, fv.vx] = springStep(
@@ -667,9 +673,14 @@ export class BoardRenderer extends Container {
     // 引き継ぎは「着地した前ブロック」の補間状態からのみ行う。
     // 現在落下中の別ブロックの補間状態は、同じ列でも対象外 (Issue #68)。
     const currentFalling = this.state?.fallingBlock ?? null
+    // 列判定はキャッシュした fv.col ではなく owner (FallingBlock 本人) の
+    // 現在の列を見る。tryMove は owner.col をインプレースで書き換えるため
+    // 常に最新であり、最後の描画更新の後に横移動して着地したケースでも
+    // (着地した draw では落下区間が走らず fv.col が陳腐化したままになる)
+    // 引き継ぎが外れない。
     if (
       fv &&
-      fv.col === col &&
+      fv.owner.col === col &&
       fv.owner !== currentFalling &&
       Math.abs(fv.y - targetY) < this.options.cellSize * 3
     ) {
