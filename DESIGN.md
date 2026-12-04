@@ -46,7 +46,7 @@ Block colors are chosen for maximum mutual distinguishability on the dark backgr
 | Body / labels | `Inter` | 14–16px | 400 |
 | Scores | `Inter` | 24px | 700 |
 | Button labels | `Inter` | 14–16px | 600 |
-| Title wordmark | `Inter` | 60px, letter-spacing 8 | 600 |
+| Title wordmark | `Inter` | 60px, letter-spacing 8 | 700 |
 | Title menu (plain text) | `Inter` | 20px, letter-spacing 6 | 600 |
 
 Inter is used throughout for its clean legibility at both large and small sizes, critical for score displays and mobile touch labels.
@@ -88,7 +88,7 @@ Highly crafted yet simple: a full-bleed generated image, a logo, one beaker moti
 - Full-bleed environment plate with a thin navy grade (α0.28) for text legibility.
 - Logo in two tiers: small 「アマヌマ」 (15 px, letter-spacing 14, cap-like) above the `amanuma` wordmark (60 px, letter-spacing 8), optically centred by compensating the trailing letter-spacing. A 1 px cyan waterline runs under the wordmark with exactly two bubble rings at its right end; the line breathes (alpha ±0.25).
 - One hero beaker (same photo, feather-masked) in the centre with ~10 ambient bubbles rising slowly inside it; generous empty space around it.
-- **Menu items are plain text, not button-like buttons**: 「シングル / 対戦 / 終了」 at 20 px, letter-spacing 6, no frames or fills. Only on hover/focus do a cyan glow and underline fade in. The tap target is the full row (220×46).
+- **Menu items are plain text, not button-like buttons**: 「シングル / 対戦 / 終了」 at 20 px, letter-spacing 6, no frames or fills. Only on hover do a cyan glow and underline fade in. The tap target is the full row (220×46).
 - Explanatory text is kept to a minimum: no subtitle and no key hints on the title screen (keyboard controls still work).
 
 ### Glass Buttons (HTML shell only)
