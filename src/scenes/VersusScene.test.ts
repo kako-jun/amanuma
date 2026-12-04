@@ -20,7 +20,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { VersusScene } from './VersusScene'
 import { PlayerBoard } from './PlayerBoard'
-import { createInitialGameState, type GameState } from '../types/GameState'
+import { spawnNextBlock } from '../game/spawn'
+import {
+  createInitialGameState,
+  type BlockValue,
+  type GameState,
+} from '../types/GameState'
 
 /** private メソッドへ型付きでアクセスするための補助。 */
 interface VersusSceneInternals {
@@ -199,5 +204,71 @@ describe('VersusScene.transferGarbage 送信量計算 (S12)', () => {
         .board.flat()
         .every(c => c === null)
     ).toBe(true)
+  })
+})
+
+/**
+ * 対戦配置と Next パネルの対応 (Issue #68)。
+ *
+ * 盤面幅 240px (5 列 × 48) + 間隔 64px で 2 盤面が並ぶ。P1 の Next パネルは
+ * 盤面右端 +12px から幅 40px で、2 盤面間の余白 (64px) に収まり P2 盤面に
+ * 重ならないこと、各パネルが自分のプレイヤーのキューだけを表示すること
+ * (キュー独立) を固定する。
+ */
+describe('VersusScene の配置と Next パネル (Issue #68)', () => {
+  let scene: VersusScene | null = null
+
+  afterEach(() => {
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+  })
+
+  interface PanelView {
+    x: number
+    shown: [BlockValue, BlockValue] | null
+  }
+  function panelOf(pb: PlayerBoard): PanelView {
+    return (pb as unknown as { nextPanel: PanelView }).nextPanel
+  }
+
+  it('H1: P2 盤面は P1 から 240+64=304px 右にあり、P1 パネル全域が P2 盤面より左で重ならない', () => {
+    scene = new VersusScene({})
+    scene.initWithStates(freshState(), freshState())
+
+    expect(scene.p2.x - scene.p1.x).toBe(240 + 64)
+    const panel = panelOf(scene.p1)
+    // パネルは盤面右端 +12px (= 252) から幅 40px → 全域は +252〜+292。
+    expect(panel.x).toBe(252)
+    expect(scene.p1.x + panel.x + 40).toBeLessThan(scene.p2.x)
+    expect(scene.p1.x + panel.x + 40).toBe(scene.p1.x + 292)
+  })
+
+  it('H3: P1 パネルは P1 のキュー、P2 パネルは P2 のキューを表示する', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    p1State.nextBlocks = [1, 2]
+    p2State.nextBlocks = [3, 4]
+    scene.initWithStates(p1State, p2State)
+
+    expect(panelOf(scene.p1).shown).toEqual([1, 2])
+    expect(panelOf(scene.p2).shown).toEqual([3, 4])
+  })
+
+  it('H2: P1 のキューを進めても P2 の state とパネル表示は不変', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    p1State.nextBlocks = [1, 2]
+    p2State.nextBlocks = [3, 4]
+    scene.initWithStates(p1State, p2State)
+
+    // P1 だけスポーンしてキューを進める (RNG スタブで決定論化)。
+    expect(spawnNextBlock(p1State, () => 0.99)).toBe(true)
+    expect(p1State.nextBlocks).toEqual([2, 6])
+
+    expect(p2State.nextBlocks).toEqual([3, 4])
+    expect(p2State.fallingBlock).toBeNull()
+    expect(panelOf(scene.p2).shown).toEqual([3, 4])
   })
 })

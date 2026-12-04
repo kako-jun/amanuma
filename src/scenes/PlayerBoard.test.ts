@@ -10,8 +10,12 @@
  *
  * jsdom 環境。PIXI.Container/Text は canvas 無しでも構築できる。
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Ticker } from 'pixi.js'
 import { PlayerBoard } from './PlayerBoard'
+import { BoardRenderer } from './BoardRenderer'
+import { BubbleParticleSystem } from './effects/BubbleParticleSystem'
+import { WaterSurface } from './effects/WaterSurface'
 import {
   createInitialGameState,
   type BlockValue,
@@ -186,5 +190,138 @@ describe('PlayerBoard.consumePendingGarbage', () => {
     // 再初期化すると pendingGarbageOut=0 に戻る。
     pb.initWithState(freshState())
     expect(pb.consumePendingGarbage()).toBe(0)
+  })
+})
+
+/**
+ * 着水スプラッシュの発火タイミング (Issue #68)。
+ *
+ * スポーンはビーカー上空 (row=-1) で起き、その時点では波紋も泡も出ない。
+ * ブロック中心が水面 (row=-0.5 の閾値) を下向きに跨いだフレームでだけ
+ * `BoardEffects.onEnterWater` 経由の控えめなスプラッシュ (0.7) と
+ * kind:'spawn' の泡 3 個が 1 回だけ出ることを縛る。
+ *
+ * 下位演出は WaterSurface / BubbleParticleSystem の prototype spy で観測し、
+ * Ticker は { deltaMS } スタブで手動駆動する。
+ */
+describe('PlayerBoard の着水スプラッシュ (Issue #68)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  function spyEffects(): {
+    splash: ReturnType<typeof vi.spyOn>
+    emitBubbles: ReturnType<typeof vi.spyOn>
+    shake: ReturnType<typeof vi.spyOn>
+  } {
+    return {
+      splash: vi.spyOn(WaterSurface.prototype, 'splash'),
+      emitBubbles: vi.spyOn(BubbleParticleSystem.prototype, 'emitBubbles'),
+      shake: vi.spyOn(BoardRenderer.prototype, 'shake'),
+    }
+  }
+
+  it('F1: row=-0.55 から水面を跨ぐ update で splash (0.7) 1 回と spawn 泡 3 個が出て、シェイクは増えない', () => {
+    const { splash, emitBubbles, shake } = spyEffects()
+    const state = freshState()
+    // 下向き速度 5: 50ms で row=-0.55 → -0.29 と閾値 -0.5 を跨ぐ。
+    state.fallingBlock = { value: 2, col: 2, row: -0.55, velocity: 5 }
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(50))
+
+    expect(splash).toHaveBeenCalledTimes(1)
+    expect(splash).toHaveBeenCalledWith(2 * 48 + 24, 0.7)
+    expect(emitBubbles).toHaveBeenCalledTimes(1)
+    expect(emitBubbles).toHaveBeenCalledWith({
+      x: 2 * 48 + 24,
+      y: 0,
+      kind: 'spawn',
+      count: 3,
+    })
+    expect(shake).not.toHaveBeenCalled()
+  })
+
+  it('F2: 水面通過後も update を続けても splash は増えない (1 回だけ)', () => {
+    const { splash, emitBubbles } = spyEffects()
+    const state = freshState()
+    state.fallingBlock = { value: 2, col: 2, row: -0.55, velocity: 5 }
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(50)) // 着水フレーム。
+    for (let i = 0; i < 5; i++) pb.update(ticker(50))
+
+    expect(splash).toHaveBeenCalledTimes(1)
+    expect(emitBubbles).toHaveBeenCalledTimes(1)
+  })
+
+  it('F3: 復元直後から既に水中 (row=1.0) のブロックでは splash が出ない', () => {
+    const { splash, emitBubbles } = spyEffects()
+    const state = freshState()
+    state.fallingBlock = { value: 2, col: 2, row: 1.0, velocity: 0 }
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16))
+    pb.update(ticker(16))
+
+    expect(splash).not.toHaveBeenCalled()
+    expect(emitBubbles).not.toHaveBeenCalled()
+  })
+
+  it('F4: 連鎖完了後の次スポーン経路では着水スプラッシュ (0.7 / spawn 泡) は出ない', async () => {
+    const { splash, emitBubbles } = spyEffects()
+    const state = freshState()
+    state.board[0][0] = 7 // 7 が残っているので cleared にならない。
+    // 着地寸前 (landingRow=9) のブロック。着水判定の対象外の行から始まる。
+    state.fallingBlock = { value: 1, col: 2, row: 8.99, velocity: 5 }
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16)) // 着地 → 連鎖シーケンス開始。
+    // runChain (消去なし) の継続で次ブロックがスポーンされるまで待つ。
+    await new Promise(resolve => setTimeout(resolve, 10))
+
+    // 次ブロックはビーカー上空にスポーンされた (スポーン自体は無演出)。
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.fallingBlock?.row).toBe(-1)
+    expect(state.status).toBe('playing')
+    // 着地の splash (1.0) はあるが、着水 (0.7) は 0 回。
+    const enterWaterSplashes = splash.mock.calls.filter(
+      (c: unknown[]) => c[1] === 0.7
+    )
+    expect(enterWaterSplashes).toHaveLength(0)
+    const spawnBubbles = emitBubbles.mock.calls.filter(
+      (c: unknown[]) => (c[0] as { kind: string }).kind === 'spawn'
+    )
+    expect(spawnBubbles).toHaveLength(0)
+  })
+
+  it('F5: スポーン不能盤面で連鎖が完了すると gameover に遷移し onGameOver が 1 回呼ばれる', async () => {
+    spyEffects()
+    const onGameOver = vi.fn()
+    const state = freshState()
+    state.board[0][2] = 3 // スポーン位置 (最上段・中央列) を塞ぐ。
+    state.board[9][0] = 7 // 7 が残っているので cleared にならない。
+    state.fallingBlock = { value: 1, col: 1, row: 8.99, velocity: 5 }
+    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16)) // col=1 に着地 → 連鎖シーケンス開始。
+    await new Promise(resolve => setTimeout(resolve, 10))
+
+    expect(state.status).toBe('gameover')
+    expect(state.fallingBlock).toBeNull()
+    expect(onGameOver).toHaveBeenCalledTimes(1)
   })
 })

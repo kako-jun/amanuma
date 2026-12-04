@@ -12,7 +12,7 @@
  * - 冪等・純粋 (入力を破壊しない)
  */
 import { describe, expect, it } from 'vitest'
-import type { BoardCell, GameState } from '../types/GameState'
+import type { BlockValue, BoardCell, GameState } from '../types/GameState'
 import {
   GAME_STATE_FORMAT_VERSION,
   serializeGameState,
@@ -369,6 +369,31 @@ describe('gameStateCodec', () => {
       })
       expect(deserializeGameState(env)).toBeNull()
     })
+
+    it('C3: nextBlocks 長さ1 → null (キューは長さ2必須, Issue #68)', () => {
+      expect(deserializeGameState(badState({ nextBlocks: [3] }))).toBeNull()
+    })
+
+    it('C4: nextBlocks 長さ3 → null (キューは長さ2必須, Issue #68)', () => {
+      expect(
+        deserializeGameState(badState({ nextBlocks: [1, 2, 3] }))
+      ).toBeNull()
+    })
+
+    it('C5: nextBlocks が非配列 → null', () => {
+      expect(deserializeGameState(badState({ nextBlocks: '12' }))).toBeNull()
+      expect(deserializeGameState(badState({ nextBlocks: 12 }))).toBeNull()
+    })
+
+    it('C6a: nextBlocks に 1.5 (非整数) を含む → null', () => {
+      expect(
+        deserializeGameState(badState({ nextBlocks: [1.5, 2] }))
+      ).toBeNull()
+    })
+
+    it('C6b: nextBlocks に文字列要素を含む → null', () => {
+      expect(deserializeGameState(badState({ nextBlocks: ['3', 2] }))).toBeNull()
+    })
   })
 
   describe('fallingBlock サブ分岐 (境界 -1 / 境界 / +1)', () => {
@@ -455,6 +480,22 @@ describe('gameStateCodec', () => {
           withFalling({ value: 1, col: 0, row: -1.0001, velocity: 0 })
         )
       ).toBeNull()
+    })
+
+    it('C1: row=-1 ちょうど (SPAWN_ROW) は受理される (下限境界, Issue #68)', () => {
+      const restored = deserializeGameState(
+        withFalling({ value: 1, col: 0, row: -1, velocity: 0 })
+      )
+      expect(restored).not.toBeNull()
+      expect(restored?.fallingBlock?.row).toBe(-1)
+    })
+
+    it('C2: row=-0.9999 は受理される (下限境界の内側)', () => {
+      const restored = deserializeGameState(
+        withFalling({ value: 1, col: 0, row: -0.9999, velocity: 0 })
+      )
+      expect(restored).not.toBeNull()
+      expect(restored?.fallingBlock?.row).toBeCloseTo(-0.9999)
     })
 
     it('row=0 は受理される (下限境界)', () => {
@@ -689,5 +730,37 @@ describe('gameStateCodec', () => {
       serializeGameState(state)
       expect(state).toEqual(snapshot)
     })
+  })
+})
+
+describe('gameStateCodec nextBlocks の往復 (Issue #68)', () => {
+  it('C7: 往復で nextBlocks の値と順序が保存される', () => {
+    const state = makeState({ nextBlocks: [7, 3] })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored?.nextBlocks).toEqual([7, 3])
+  })
+
+  it('C8: 復元された nextBlocks は元の配列と参照を共有しない', () => {
+    const state = makeState({ nextBlocks: [2, 6] })
+    const encoded = serializeGameState(state)
+    // シリアライズ後に元を書き換えても、復元結果には影響しない。
+    state.nextBlocks[0] = 5 as BlockValue
+    const restored = deserializeGameState(encoded)
+    expect(restored?.nextBlocks).toEqual([2, 6])
+    expect(restored?.nextBlocks).not.toBe(state.nextBlocks)
+    // 2 回復元しても互いに別参照。
+    const restored2 = deserializeGameState(encoded)
+    expect(restored2?.nextBlocks).toEqual([2, 6])
+    expect(restored2?.nextBlocks).not.toBe(restored?.nextBlocks)
+  })
+
+  it('C9: row=-1 (スポーン位置) の fallingBlock を含む往復で欠落しない', () => {
+    const state = makeState({
+      fallingBlock: { value: 4, col: 1, row: -1, velocity: 0 },
+      nextBlocks: [1, 7],
+    })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+    expect(restored?.fallingBlock?.row).toBe(-1)
   })
 })
