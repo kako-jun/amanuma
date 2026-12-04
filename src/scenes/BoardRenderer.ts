@@ -425,6 +425,10 @@ export class BoardRenderer extends Container {
         }
         this.fallingVisual = fv
       }
+      // tryMove は同一オブジェクトの col をインプレースで変えるため、
+      // 生成時に固定した fv.col は横移動で陳腐化する。毎フレーム同期し、
+      // 着地時の spawnCellVisual の列一致判定が外れないようにする。
+      fv.col = falling.col
       if (dtSec > 0) {
         ;[fv.x, fv.vx] = springStep(
           fv.x,

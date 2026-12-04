@@ -142,12 +142,14 @@ describe('BoardRenderer の消去ゴースト', () => {
 interface FallingVisualView {
   x: number
   y: number
+  col: number
   history: { x: number; y: number }[]
   owner: FallingBlock
 }
 interface CellVisualView {
   x: number
   y: number
+  squash: number
 }
 interface BoardRendererInternals {
   fallingVisual: FallingVisualView | null
@@ -314,6 +316,47 @@ describe('BoardRenderer のポップバック回帰 (Issue #68)', () => {
     // 履歴は作り直され、今フレームの 1 件だけ (中心 y = -48 + 24 = -24)。
     expect(fv?.history).toHaveLength(1)
     expect(fv?.history[0].y).toBeCloseTo(-CELL_SIZE + CELL_SIZE / 2)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('E7: 横移動してから着地しても、着地セルは falling の描画位置と沈み込みを引き継ぐ', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    const fallingA: FallingBlock = { value: 3, col: 2, row: 8.6, velocity: 0 }
+    state.fallingBlock = fallingA
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    clock.advance(16)
+    renderer.update()
+    expect(rendererInternals(renderer).fallingVisual?.col).toBe(2)
+
+    // tryMove と同じく、同一オブジェクトの col をインプレースで変える。
+    fallingA.col = 3
+    clock.advance(16)
+    renderer.update()
+    // 補間状態の col も現在の列へ追随していること。
+    expect(rendererInternals(renderer).fallingVisual?.col).toBe(3)
+    const fallingY = rendererInternals(renderer).fallingVisual!.y
+    expect(fallingY).toBeCloseTo(8.6 * CELL_SIZE)
+
+    // 横移動後の列 (3) の最下段に着地する。
+    state.board[9][3] = 3
+    state.fallingBlock = null
+    clock.advance(16)
+    renderer.update()
+
+    const cell = rendererInternals(renderer).visuals.get(9 * state.cols + 3)
+    expect(cell).toBeDefined()
+    // 描画位置の引き継ぎ: 既定位置 (x=144, y=418) ではなく、falling の
+    // 位置 (x は列 2→3 へバネ移動の途中、y≈412.8) から沈み込む。
+    expect(cell!.y).toBeGreaterThan(405)
+    expect(cell!.y).toBeLessThan(416)
+    expect(Math.abs(cell!.y - fallingY)).toBeLessThan(5)
+    expect(cell!.x).toBeGreaterThan(90)
+    expect(cell!.x).toBeLessThan(120)
+    // 沈み込みの引き継ぎ: SPAWN_SQUASH (0.26) を 1 ステップ進めた値
+    // (≈0.239)。フォールバック (0.26*0.7 → ≈0.167) ではないこと。
+    expect(cell!.squash).toBeGreaterThan(0.22)
 
     renderer.destroy({ children: true })
   })
