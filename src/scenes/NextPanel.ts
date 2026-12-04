@@ -24,7 +24,11 @@ import { getGlassBlockTexture } from './effects/glassBlock'
 const NEXT_SIZE_PX = 40
 /** 「その次」プレビューの一辺 [px]。 */
 const NEXT2_SIZE_PX = 32
-/** ラベルとブロック、ブロックと次ラベルの間隔 [px] (DESIGN.md の 16px グリッドに沿う)。 */
+/**
+ * ラベルとそのプレビューの間隔 [px]。
+ * なお 1 段目プレビュー下端 → 2 段目ラベル間は GAP_PX * 2 = 16px
+ * (下の secondTop 計算参照。DESIGN.md の 16px グリッドに沿う)。
+ */
 const GAP_PX = 8
 const LABEL_HEIGHT_PX = 14
 
@@ -61,6 +65,8 @@ export class NextPanel extends Container {
     this.nextText.y = this.nextSprite.y + NEXT_SIZE_PX / 2
     this.addChild(this.nextText)
 
+    // 2 段目の開始位置: ラベル (14) + 間隔 (8) + 1 段目プレビュー (40)
+    // + 間隔 (GAP_PX * 2 = 16)。
     const secondTop = LABEL_HEIGHT_PX + GAP_PX + NEXT_SIZE_PX + GAP_PX * 2
     this.next2Label = makeLabel('その次', 0.7)
     this.next2Label.y = secondTop
@@ -99,14 +105,16 @@ export class NextPanel extends Container {
       this.nextFallback,
       this.nextText,
       first,
-      NEXT_SIZE_PX
+      NEXT_SIZE_PX,
+      1
     )
     applyPreview(
       this.next2Sprite,
       this.next2Fallback,
       this.next2Text,
       second,
-      NEXT2_SIZE_PX
+      NEXT2_SIZE_PX,
+      0.85
     )
   }
 }
@@ -150,8 +158,14 @@ function applyPreview(
   fallback: Graphics,
   text: Text,
   value: BlockValue,
-  sizePx: number
+  sizePx: number,
+  alpha: number
 ): void {
+  // 階層付けの alpha は Sprite 経路とフォールバック経路 (Graphics + 数字
+  // Text) の双方に同じ値で適用する (「その次」は 0.85、「次」は 1)。
+  sprite.alpha = alpha
+  fallback.alpha = alpha
+  text.alpha = alpha
   const texture = getGlassBlockTexture(value)
   if (texture) {
     sprite.texture = texture

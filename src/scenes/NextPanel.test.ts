@@ -11,7 +11,7 @@
  * 数字は Text 経路で表示される。private の shown / Text は型キャストで観測する。
  */
 import { describe, expect, it } from 'vitest'
-import type { Text } from 'pixi.js'
+import type { Graphics, Text } from 'pixi.js'
 import { NextPanel } from './NextPanel'
 import type { BlockValue } from '../types/GameState'
 
@@ -21,6 +21,8 @@ interface NextPanelInternals {
   next2Label: Text
   nextText: Text
   next2Text: Text
+  nextFallback: Graphics
+  next2Fallback: Graphics
 }
 
 function internals(panel: NextPanel): NextPanelInternals {
@@ -91,6 +93,20 @@ describe('NextPanel.setQueue', () => {
     expect(p.shown).toEqual([2, 4])
     expect(p.nextText.text).toBe('2')
     expect(p.next2Text.text).toBe('4')
+    panel.destroy({ children: true })
+  })
+
+  it('G7: フォールバック経路でも「その次」は alpha 0.85 で「次」は 1 (Sprite 経路と階層を揃える)', () => {
+    // jsdom ではテクスチャが null になり Graphics + 数字 Text の
+    // フォールバック経路が使われる。そちらにも alpha 階層が適用される
+    // ことを固定する (Issue #68 レビュー nit)。
+    const panel = new NextPanel()
+    const p = internals(panel)
+    panel.setQueue([3, 5])
+    expect(p.nextFallback.alpha).toBe(1)
+    expect(p.nextText.alpha).toBe(1)
+    expect(p.next2Fallback.alpha).toBe(0.85)
+    expect(p.next2Text.alpha).toBe(0.85)
     panel.destroy({ children: true })
   })
 

@@ -95,7 +95,7 @@ The next two blocks are always visible, stacked vertically just outside the righ
 | 「その次」 preview | 32×32 px glass block, alpha 0.85, centred under the larger preview |
 
 - Size and alpha hierarchy (40 px full-strength → 32 px slightly faded) is the only ordering cue; no extra decoration, numbers or frames.
-- Spacing follows the 16 px grid rhythm with 8 px gaps between a label and its preview.
+- Spacing follows the 16 px grid rhythm: 8 px between a label and its preview, and 16 px between the first preview's bottom edge and the second label.
 - In versus mode the panel fits in the margin between the two boards.
 
 ### Title Screen (`src/scenes/TitleScene.ts`)
