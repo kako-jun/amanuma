@@ -211,7 +211,14 @@ export class BubbleParticleSystem extends Container {
     const params = VARIANT_PARAMS[kind]
     const radius = params.radiusMin + this.rng() * params.radiusRange
     const g = new Graphics()
-    g.circle(0, 0, radius).fill({ color: 0xffffff, alpha: params.alpha })
+    // v2: ベタ塗り円ではなく「膜 + 輪 + ハイライト点」で気泡らしく描く。
+    // 写真プレートの上に乗っても平たく浮かないための最小限の質感付け。
+    g.circle(0, 0, radius)
+      .fill({ color: 0xbfefff, alpha: params.alpha * 0.22 })
+      .stroke({ color: 0xffffff, alpha: params.alpha, width: 1 })
+    g.circle(-radius * 0.32, -radius * 0.32, Math.max(0.6, radius * 0.26)).fill(
+      { color: 0xffffff, alpha: params.alpha * 0.9 }
+    )
 
     // 発生位置のジッタ (中心 ± spawnSpreadPx/2)。
     const baseX = x + (this.rng() - 0.5) * params.spawnSpreadPx
