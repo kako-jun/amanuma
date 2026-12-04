@@ -639,3 +639,7 @@ ShaderFilter / displacement のような重い処理は本 Issue では使わず
 - `#20` キーボード・タッチ入力
 - `#21` TitleScene / VersusScene / シーン遷移 (実装済)
 - `#22` 音実装 (実装済、アセット投入は後続)
+
+## フッター (訪問カウンタ・ビルド版)
+
+`index.html` の `.footer-meta` (fixed・最下部・`pointer-events:none`) を `src/lib/visit-counter.ts` が埋める。canvas は viewport 高さいっぱいに広がるためレイアウトに参加させず重ねる。設定 (Nostalgic ID・本番ホスト名) は `VISIT_COUNTER_CONFIG` に集約。ビルド日は `build-date.ts` (JST) を `vite.config.ts` の `define` (`__BUILD_DATE__`) で注入。CSP は未設定のため connect-src 追加は不要。

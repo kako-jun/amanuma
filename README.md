@@ -79,6 +79,10 @@ npm test             # Vitest (159 tests)
 
 論理解像度は 800×650。canvas は CSS で拡大せず、`src/main.ts` の `renderer.resize()` と `stage.scale` で viewport に収まる実 canvas サイズへ合わせる。
 
+## フッター (訪問カウンタ・バージョン)
+
+最下部の左に訪問数 (`N views`)、右にビルド日 (`vYYYY-MM-DD`、日本時間・ビルド時に `vite.config.ts` の `define` で自動注入) を小さく重ねる (`pointer-events: none` で canvas/タッチ操作を妨げない)。カウンタは Nostalgic (ID `amanuma-f717b47e`、URL `https://amanuma.llll-ll.com`) で、**本番ホスト名 `amanuma.llll-ll.com` でだけ**読込ごとに加算・表示する (dev / localhost / pages.dev では数えない)。取得失敗・非数字は非表示。ID・ホスト名の設定は `src/lib/visit-counter.ts` の `VISIT_COUNTER_CONFIG` のみ。
+
 ## サウンドアセット
 
 `public/sounds/` 配下に以下のファイルを置くと自動で鳴ります (詳細は [public/sounds/README.md](public/sounds/README.md)):

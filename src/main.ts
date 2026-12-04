@@ -37,6 +37,7 @@ import { generateBlockValue } from './game/randomBlocks'
 import { SoundManager } from './audio/SoundManager'
 import { MuteButton } from './audio/MuteButton'
 import { UI_BG } from './constants/colors'
+import { initFooterMeta } from './lib/visit-counter'
 import './index.css'
 
 const VIEW_W = 800
@@ -453,4 +454,5 @@ async function bootstrap(): Promise<void> {
   }
 }
 
+void initFooterMeta()
 void bootstrap()

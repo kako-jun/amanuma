@@ -40,3 +40,33 @@ body {
   border-radius: 4px;
   box-shadow: 0 0 20px rgba(124, 58, 237, 0.4);
 }
+
+/* 訪問カウンタ(左)とビルド日(右)。canvas は viewport 高さいっぱいに広がるため、
+   レイアウトに参加させず最下部へ重ねる。操作・描画を妨げない (pointer-events: none)。 */
+.footer-meta {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px calc(4px + env(safe-area-inset-bottom));
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.7);
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  user-select: none;
+}
+
+.footer-meta [hidden] {
+  display: none;
+}
+
+/* カウンタが非表示でもバージョンは常に右端 */
+.footer-meta #build-version {
+  margin-left: auto;
+}
