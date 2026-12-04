@@ -200,9 +200,18 @@ describe('gameStateCodec', () => {
       expect(deserializeGameState(encodeURIComponent('5'))).toBeNull()
     })
 
-    it('env.v=2 (バージョン不一致) → null', () => {
+    it('env.v=3 (バージョン不一致) → null', () => {
       expect(
-        deserializeGameState(encodeRaw({ v: 2, state: makeState() }))
+        deserializeGameState(encodeRaw({ v: 3, state: makeState() }))
+      ).toBeNull()
+    })
+
+    it('env.v=1 (旧形式) → null (#68 でセーブ形式を v2 に上げたため v1 は破棄される)', () => {
+      // Issue #68 回帰固定: nextBlock (単一) → nextBlocks キューへの形式変更で
+      // GAME_STATE_FORMAT_VERSION を 1 → 2 に上げた。旧形式のペイロードは
+      // 本体が妥当でもバージョン不一致で null になり、旧セーブ / URL は破棄される。
+      expect(
+        deserializeGameState(encodeRaw({ v: 1, state: makeState() }))
       ).toBeNull()
     })
 

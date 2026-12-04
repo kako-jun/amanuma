@@ -243,6 +243,7 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 - **スポーン**: `spawnNextBlock` はキューの先頭を消費して `fallingBlock` にし (列 = 盤面中央、行 = `SPAWN_ROW`、速度 0)、キューを 1 つ進めて末尾を `generateBlockValue(rng)` で補充する。既に `fallingBlock` がある場合、または ( `ignoreSpawnBlocked` 指定時を除き) スポーン位置 (最上段中央) が埋まっている場合は何もせず `false` を返し、`gameover` への遷移判断は呼び出し側が行う。
 - **スポーン位置**: `SPAWN_ROW = -1` = 盤面の 1 セル上 (ビーカー上空)。ブロックはここから水中物理で落ち、水面 (`row = 0`) を通過する (上端クランプは `SPAWN_ROW`、上記「境界処理」参照)。
 - **ポップバック修正**: `BoardRenderer` の落下ブロック描画補間 (`FallingVisual`) は追随対象の `FallingBlock` 参照 (`owner`) を保持し、オブジェクトが変われば (= 新しいブロックがスポーンされれば) 補間状態を作り直す。旧実装は列一致だけで前ブロックの補間状態を引き継ぎ、新ブロックが着地位置からスポーン位置へバネで跳ね戻って見えていた。
+- **セーブ形式のバージョン (Issue #68)**: `nextBlock` (単一) から `nextBlocks` キューへの変更は破壊的なため、`src/persistence/gameStateCodec.ts` の `GAME_STATE_FORMAT_VERSION` を 1 → 2 に上げた。v1 形式のセーブデータ / `?state=` URL は破棄される (deserialize で null になり、復元されず通常のお題ロードに進む)。
 
 ## 入力 (Issue #20)
 

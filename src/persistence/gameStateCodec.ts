@@ -6,8 +6,11 @@
  * 検証ロジックを再実装してはならない。
  *
  * シリアライズ形式はバージョンフィールド付きエンベロープ:
- *   `{ v: 1, state: GameState }` を JSON 化したもの。
+ *   `{ v: 2, state: GameState }` を JSON 化したもの。
  * 将来 GameState の形式が変わってもバージョンで弾けるようにしている。
+ * Issue #68 で `nextBlock` (単一) を `nextBlocks` キューに変えたため
+ * バージョンを 1 → 2 に上げた。v1 形式のセーブ / URL は破棄される
+ * (deserialize で null になる)。
  *
  * URL クエリ (`?state=...`) に載せる前提のため、出力は `encodeURIComponent` 済みの
  * URL セーフな文字列にする。`deserializeGameState` は対称に `decodeURIComponent` する。
@@ -33,7 +36,7 @@ import type {
 import { NEXT_QUEUE_LENGTH, SPAWN_ROW } from '../game/spawn'
 
 /** 現行のシリアライズ形式バージョン。形式を破壊的に変えたら上げる。 */
-export const GAME_STATE_FORMAT_VERSION = 1 as const
+export const GAME_STATE_FORMAT_VERSION = 2 as const
 
 /** 永続化エンベロープ (JSON 化対象)。 */
 interface GameStateEnvelope {

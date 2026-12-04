@@ -15,7 +15,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BoardCell, GameState } from '../types/GameState'
-import { serializeGameState } from './gameStateCodec'
+import {
+  GAME_STATE_FORMAT_VERSION,
+  serializeGameState,
+} from './gameStateCodec'
 import {
   SAVE_STORAGE_KEY,
   STATE_QUERY_PARAM,
@@ -86,7 +89,10 @@ describe('saveStorage', () => {
     it('検証 NG のスロットを直書きすると load は null', () => {
       // 妥当なエンベロープだが cols=0 で本体検証に落ちる。
       const badEnvelope = encodeURIComponent(
-        JSON.stringify({ v: 1, state: { ...makeState(), cols: 0 } })
+        JSON.stringify({
+          v: GAME_STATE_FORMAT_VERSION,
+          state: { ...makeState(), cols: 0 },
+        })
       )
       localStorage.setItem(SAVE_STORAGE_KEY, badEnvelope)
       expect(loadGameState()).toBeNull()
@@ -159,7 +165,10 @@ describe('saveStorage', () => {
 
     it('検証 NG 値なら null', () => {
       const bad = encodeURIComponent(
-        JSON.stringify({ v: 1, state: { ...makeState(), rows: 0 } })
+        JSON.stringify({
+          v: GAME_STATE_FORMAT_VERSION,
+          state: { ...makeState(), rows: 0 },
+        })
       )
       expect(readGameStateFromUrl(`?state=${bad}`)).toBeNull()
     })
