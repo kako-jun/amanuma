@@ -2,7 +2,13 @@
 
 ## 1. Visual Theme
 
-A PixiJS-based web puzzle game in the Puyo Puyo tradition with a modern dark aesthetic. Deep navy backgrounds, violet and cyan neon accents, glass-effect UI buttons, and colorful game blocks with high contrast. The interface balances a polished, glowing game feel with functional touch controls for mobile play. The HTML UI layer is styled with vanilla CSS.
+A PixiJS-based web puzzle game in the Puyo Puyo tradition, set in a beaker of water in a night-time laboratory / aquarium room. The visual design adopted in the visual-upgrade adoption (v1–v4, finalised as v4) rests on one division of labour:
+
+- **Photorealistic plates carry the texture.** The environment, the beaker, the water and the caustic light are AI-generated photographic images (`src/assets/`), not vector shapes. Flat Graphics rectangles/gradients that read as obvious rectangular combinations for water and light are explicitly rejected.
+- **Code draws only simple shapes and motion on top of the plates.** Blocks, bubbles and the water-surface line are simple geometry, animated p5.js-style: spring interpolation, sine drift, afterimages and organic easing — never linear tweens.
+- **The background is never pitch black.** Behind and around the beaker there is always a visible environment with ambience and depth (glowing tank, shelves of bottles, a rainy window, a wet stone table).
+
+Violet and cyan remain the accent colours of the HTML shell and score UI, and the deep-navy grade of the plates is matched to them. The interface balances a polished game feel with functional touch controls for mobile play. The HTML UI layer is styled with vanilla CSS.
 
 ## 2. Color Palette
 
@@ -10,7 +16,7 @@ A PixiJS-based web puzzle game in the Puyo Puyo tradition with a modern dark aes
 
 | Token | Value | Usage |
 |---|---|---|
-| `bg` | `#0f0f1a` | Dark navy — page and game background |
+| `bg` | `#0f0f1a` | Dark navy — page background and the colour grade the plates are matched to (in-canvas, the environment plate covers the stage; see §4) |
 | `primary` | `#7c3aed` | Violet — primary accent, borders, glow |
 | `secondary` | `#06b6d4` | Cyan — secondary accent, highlights |
 | `text-primary` | `#ffffff` | Headings, scores |
@@ -30,7 +36,7 @@ A PixiJS-based web puzzle game in the Puyo Puyo tradition with a modern dark aes
 | Purple | `#a06bff` |
 | Magenta | `#ff6bff` |
 
-Block colors are chosen for maximum mutual distinguishability on the dark background. Each must remain identifiable at small sizes and under the violet glow border.
+Block colors are chosen for maximum mutual distinguishability on the dark background. Each must remain identifiable at small sizes. Blocks are rendered as translucent coloured glass (see §4), so each colour must also stay identifiable when the water and caustics behind the block show through it.
 
 ## 3. Typography
 
@@ -40,12 +46,52 @@ Block colors are chosen for maximum mutual distinguishability on the dark backgr
 | Body / labels | `Inter` | 14–16px | 400 |
 | Scores | `Inter` | 24px | 700 |
 | Button labels | `Inter` | 14–16px | 600 |
+| Title wordmark | `Inter` | 60px, letter-spacing 8 | 600 |
+| Title menu (plain text) | `Inter` | 20px, letter-spacing 6 | 600 |
 
 Inter is used throughout for its clean legibility at both large and small sizes, critical for score displays and mobile touch labels.
 
 ## 4. Component Stylings
 
-### Glass Buttons
+### Photorealistic Plates (`src/assets/`, `src/scenes/effects/BeakerPlate.ts`)
+
+| Asset | Content | Size |
+|---|---|---|
+| `env-room.jpg` | Night laboratory / aquarium room: glowing tank, shelves of bottles, violet ambient light, rainy window, wet stone table. Full-bleed behind every scene so the beaker always stands in the same "place" | 1280×853, ~130 KB |
+| `beaker.jpg` | Front photograph of a water-filled glass beaker. Cropped to glass + slight margin, edges dissolved into the environment with a rectangular feather mask (Canvas-generated, no extra asset) | 504×1064, ~63 KB |
+| `caustics.jpg` | Tiling caustics texture (light net on the water floor), `add`-blended at low alpha (≈0.11) over the board, drifting ≈3 px/s and breathing via sine | 768×768, ~80 KB |
+
+- Alignment: `src/assets/plates.ts` records the measured inner-water rectangle of the beaker photo as `BEAKER_INNER` (left .128 / top .134 / right .900 / bottom .918). `BeakerPlate` scales/offsets the sprite so the board rectangle (5×10 cells, 240×480 px) coincides with the photo's water region — the photo's waterline is board y=0 and the inner walls are the board's left/right edges.
+- Plates are loaded once in the `main.ts` bootstrap. If loading fails or is unavailable (e.g. jsdom tests), every layer falls back to null and the game runs plate-less as before; plates are a decorative layer, never a gameplay dependency.
+- Do not re-introduce vector stand-ins that compete with the photos (the v1 beaker frame bands, board background + violet frame lines, rectangular water glints were all removed for this reason). The water-surface line is the one exception: drawn thin over the photo's waterline at low alpha, with glints following the wave shape.
+
+### Glass Blocks (`src/scenes/effects/glassBlock.ts`)
+
+Blocks are translucent coloured glass dice, pre-rendered per value (1–7) to Canvas textures at 4× supersampling (192 px per 48 px cell) and shown as sprites:
+
+- **Real see-through body**: body gradient alpha 0.52–0.68 (brighter, more transparent at the top; deeper and heavier at the bottom), so water, caustics and blocks behind show through tinted. Surface layers (bevel light/shadow, specular highlight, fresnel rim) keep their strength so the block still reads as solid glass, not a thin film.
+- **Tight packing**: body 46.5 px in a 48 px cell (96.9% occupancy), leaving only a 1.5 px hairline gap between neighbours. No full-texture colour bleed and only a small in-cell drop shadow, so neither recreates a visible groove in the gap.
+- **Embossed numbers**: engraved look — the digit is drawn opaque in a deeply darkened body colour (darken 0.74, α1.0) with a dark shadow rim above and a light rim below, large and readable even over bright caustics. The number itself does not show through; the engraved groove is the readable part.
+
+### Motion (p5-like, rendering only)
+
+Game logic, grid and physics are untouched; only drawn positions are interpolated (`BoardRenderer`):
+
+- Spring follow (stiffness K=210, damping ratio 0.82) from logical to drawn position, with landing squash on a second spring (K=320, damping ratio 0.42).
+- Falling blocks drift on a sine (≈2.4 px, ≈3.5 s period) and leave faint afterimages; settled blocks breathe ±0.7 px with per-cell phase.
+- **Clear = phase change into bubbles**: a cleared block crumbles/collapses in place, emits light as it gasifies (layered glowing orbs with a white core on a sine curve), then becomes a column of rising bubbles from the same position. It must read as "the block turns into bubbles", not as a plain fade-out.
+
+### Title Screen (`src/scenes/TitleScene.ts`)
+
+Highly crafted yet simple: a full-bleed generated image, a logo, one beaker motif, and a plain text menu — nothing else.
+
+- Full-bleed environment plate with a thin navy grade (α0.28) for text legibility.
+- Logo in two tiers: small 「アマヌマ」 (15 px, letter-spacing 14, cap-like) above the `amanuma` wordmark (60 px, letter-spacing 8), optically centred by compensating the trailing letter-spacing. A 1 px cyan waterline runs under the wordmark with exactly two bubble rings at its right end; the line breathes (alpha ±0.25).
+- One hero beaker (same photo, feather-masked) in the centre with ~10 ambient bubbles rising slowly inside it; generous empty space around it.
+- **Menu items are plain text, not button-like buttons**: 「シングル / 対戦 / 終了」 at 20 px, letter-spacing 6, no frames or fills. Only on hover/focus do a cyan glow and underline fade in. The tap target is the full row (220×46).
+- Explanatory text is kept to a minimum: no subtitle and no key hints on the title screen (keyboard controls still work).
+
+### Glass Buttons (HTML shell only)
 - Background: linear gradient with semi-transparent violet
 - `backdrop-filter: blur(8px)`
 - Border: 1px solid `rgba(124,58,237,0.3)`
@@ -89,25 +135,34 @@ Inter is used throughout for its clean legibility at both large and small sizes,
 
 | Level | Treatment | Usage |
 |---|---|---|
-| Background | Flat `#0f0f1a` | Page body |
-| Canvas | Violet glow border | Game area — the visual focus |
+| Background | Environment plate (photographic room) over the `#0f0f1a` page colour | Every scene — never pitch black, always a readable place |
+| Beaker | Beaker plate, feather-masked edges, caustics flowing over the board | Game area — the visual focus |
+| Blocks | Translucent glass: transparent body layers + strong surface layers (bevel, specular, rim) | Gameplay pieces |
 | UI panels | Glass blur + subtle shadow | Scores, controls |
-| Buttons | Glass gradient + border | Interactive elements |
+| Buttons | Glass gradient + border (HTML shell only; the in-canvas title menu is plain text) | Interactive elements |
 | Overlays | Dark semi-transparent bg | Pause screen, game over |
 
-Glow effects (box-shadow with color) are the primary depth cue. Shadows use violet or cyan tints, never pure black.
+In-canvas depth comes from the photographs themselves and from the glass blocks' surface layers; in the HTML shell, glow effects (box-shadow with color) are the depth cue. Shadows use violet or cyan tints, never pure black.
 
 ## 7. Do's and Don'ts
 
 **Do:**
-- Use `#0f0f1a` as the only background color
+- Let photorealistic plates carry environment, beaker, water and caustic light; keep code-drawn shapes simple and their motion spring/sine-based
+- Keep a visible environment behind and around the beaker in every scene
+- Keep glass blocks genuinely see-through (body α ≈0.52–0.68) with strong surface layers, 1.5 px gaps, and dark opaque embossed numbers
+- Make clears read as a phase change: crumble → glowing gas → rising bubbles
+- Keep the title screen minimal: full-bleed image, crafted logo, plain tappable text menu, almost no explanatory text
 - Apply violet glow (`#7c3aed`) to the game canvas border
-- Keep all transitions at `0.15s`
-- Use glass morphism for buttons and panels
+- Keep all HTML-shell transitions at `0.15s`
+- Use glass morphism for HTML-shell buttons and panels
 - Ensure touch buttons meet minimum 48px tap targets
 - Distinguish P1 (green) and P2 (amber) consistently
 
 **Don't:**
+- Draw water or light as flat Graphics rectangles/gradients that read as rectangular combinations
+- Leave the background pitch black or a flat colour void in-canvas
+- Make blocks opaque, thin-film translucent, or spaced apart with wide grooves
+- Put button frames/fills on the title menu, or explanatory text and key hints on the title screen
 - Use white or light backgrounds anywhere
 - Apply block game colors to UI elements (they are for gameplay only)
 - Make touch buttons smaller than 52px on mobile
@@ -132,10 +187,14 @@ Glow effects (box-shadow with color) are the primary depth cue. Shadows use viol
 
 When building new UI elements for amanuma:
 
-- **Background**: Always `#0f0f1a`
+- **Background**: Photorealistic environment plate in-canvas (never pitch black); `#0f0f1a` is the page colour and the grade the plates are matched to
+- **Plates**: `env-room.jpg` / `beaker.jpg` / `caustics.jpg` in `src/assets/`; align the beaker via `BEAKER_INNER` in `plates.ts`, feather its edges, and always keep a null-fallback so the game works without plates
+- **Blocks**: Translucent glass textures from `glassBlock.ts` — see-through body, dark embossed numbers, 1.5 px gaps; never flat opaque Graphics blocks
+- **Motion**: Springs and sine drift on drawn positions only; clears are crumble → glowing gas → rising bubbles
+- **Title screen**: Full-bleed plate, two-tier logo with waterline motif, plain text menu (no button frames), minimal explanatory text
 - **Primary accent**: `#7c3aed` (violet) for borders, glows, active states
 - **Secondary accent**: `#06b6d4` (cyan) for highlights, secondary indicators
-- **Glass buttons**: Semi-transparent gradient bg, blur(8px), violet border, 8px radius
+- **Glass buttons**: Semi-transparent gradient bg, blur(8px), violet border, 8px radius — HTML shell only
 - **Canvas border**: 2px solid `#7c3aed` with `0 0 20px rgba(124,58,237,0.4)` glow
 - **Touch targets**: 64px desktop / 52px mobile, never below 48px
 - **Player colors**: P1 = `#10b981`, P2 = `#f59e0b` — use consistently
