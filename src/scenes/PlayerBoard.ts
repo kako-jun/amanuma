@@ -61,9 +61,8 @@ export interface PlayerBoardCallbacks {
   /** 残 7 が 0 になり cleared 遷移した直後に呼ばれる。 */
   onCleared?: () => void
   /**
-   * gameover (= 列が満杯でスポーン不能) 遷移した直後に呼ばれる。
-   * 本 Issue では gameover 判定は明示しないが、外部から `setGameOver()` で
-   * トリガーできるよう用意する (対戦の敗北通知用)。
+   * gameover (= 水面ルール: はみ出しブロックが連鎖確定後も残った) 遷移した
+   * 直後に呼ばれる (対戦の敗北通知用)。
    */
   onGameOver?: () => void
 }
@@ -315,7 +314,11 @@ export class PlayerBoard extends Container {
         const landedCol = state.fallingBlock.col
         state.fallingBlock.row = landingRow
         lockFallingBlock(state)
-        this.boardEffects?.onLand(landingRow, landedCol)
+        // はみ出し着地 (landingRow = -1, Issue #71) は水面より上で水に
+        // 触れていないため、着水スプラッシュ (onLand) は出さない。
+        if (landingRow >= 0) {
+          this.boardEffects?.onLand(landingRow, landedCol)
+        }
         this.soundManager?.playSfx('block-land')
         this.startChainSequence()
       }
@@ -373,13 +376,22 @@ export class PlayerBoard extends Container {
         return
       }
 
-      // スポーン位置に既にブロックがあれば gameover (spawnNextBlock が
-      // 何もせず false を返す)。スポーン処理は src/game/spawn.ts に一本化。
-      if (!spawnNextBlock(state)) {
+      // 水面ルール (Issue #71): 連鎖が全て解決し盤面が確定した時点で、
+      // はみ出しブロックが残っていれば gameover。連鎖で自列の下が消えて
+      // 盤面内へ沈み込んでいれば (overflowBlock が解消していれば) 続行する。
+      if (state.overflowBlock) {
         state.status = 'gameover'
         this.isChaining = false
         this.soundManager?.playSfx('game-over')
         this.callbacks.onGameOver?.()
+        return
+      }
+
+      // スポーンは空中へ常に行う (スポーン不能による gameover は廃止)。
+      // fallingBlock が残っている異常系でのみ false になりうるが、その場合は
+      // スポーンせず通常ループへ戻す (終端 status はここでは確定しない)。
+      if (!spawnNextBlock(state)) {
+        this.isChaining = false
         return
       }
       // スポーンはビーカー上空で起きるため、ここでは波紋・泡は出さない

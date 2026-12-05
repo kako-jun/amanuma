@@ -227,11 +227,11 @@ describe('findLandingRow', () => {
     expect(findLandingRow(state)).toBe(1)
   })
 
-  it('列が満杯なら 0 を返す (gameover 判定は別所)', () => {
+  it('列が満杯なら -1 を返す (はみ出し着地、Issue #71。旧仕様の 0 = 最上段への上書きは廃止)', () => {
     const state = makeState(['..2..', '..3..', '..4..'], {
       fallingBlock: { value: 1, col: 2, row: 0, velocity: 0 },
     })
-    expect(findLandingRow(state)).toBe(0)
+    expect(findLandingRow(state)).toBe(-1)
   })
 
   it('fallingBlock が null なら null', () => {

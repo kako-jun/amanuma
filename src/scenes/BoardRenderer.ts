@@ -31,6 +31,7 @@
 
 import { Container, Graphics, Sprite, Text } from 'pixi.js'
 import type { BlockValue, FallingBlock, GameState } from '../types/GameState'
+import { OVERFLOW_POSITION_KEY } from '../game/board'
 import {
   getGlassBlockTexture,
   GLASS_TEXTURE_LOGICAL_SIZE,
@@ -293,6 +294,24 @@ export class BoardRenderer extends Container {
     const { cellSize } = this.options
     const nowMs = this.now()
     for (const key of positions) {
+      // はみ出しブロック (Issue #71) は盤面外キーで通知される。
+      // 対象セルの値・描画位置は overflowBlock から確定する。
+      if (key === OVERFLOW_POSITION_KEY) {
+        const overflow = state.overflowBlock ?? null
+        if (overflow === null) continue
+        const visual = this.visuals.get(key)
+        this.ghosts.push({
+          cx: visual
+            ? visual.x + cellSize / 2
+            : overflow.col * cellSize + cellSize / 2,
+          cy: visual ? visual.y + cellSize / 2 : -cellSize / 2,
+          value: overflow.value,
+          startMs: nowMs,
+          phase: key * 1.37,
+        })
+        this.visuals.delete(key)
+        continue
+      }
       const r = Math.floor(key / state.cols)
       const c = key % state.cols
       if (r < 0 || r >= state.rows || c < 0 || c >= state.cols) continue
@@ -342,6 +361,11 @@ export class BoardRenderer extends Container {
     // だけが作る。重力で下へ動いたブロックは旧セルの visual がここで
     // 落ち、着地セルで新規 visual が生まれる (spawnCellVisual)。
     for (const key of this.visuals.keys()) {
+      // はみ出しブロックの visual は盤面セルではないため個別に掃除する。
+      if (key === OVERFLOW_POSITION_KEY) {
+        if (!state.overflowBlock) this.visuals.delete(key)
+        continue
+      }
       const r = Math.floor(key / state.cols)
       const c = key % state.cols
       if (state.board[r][c] === null) this.visuals.delete(key)
@@ -407,6 +431,52 @@ export class BoardRenderer extends Container {
         )
         textIndex++
       }
+    }
+
+    // はみ出しブロック (Issue #71): 満杯列の上 (row -1 = 水面より上) に
+    // 乗った 1 個を、積みブロックと同じバネ補間で描く。水面ラインより上に
+    // 見えること自体が「ここから上がアウト」の視覚キューになる。
+    const overflow = state.overflowBlock ?? null
+    if (overflow) {
+      const key = OVERFLOW_POSITION_KEY
+      const targetX =
+        overflow.col * cellSize +
+        this.computeShakeOffset(-1, overflow.col, nowMs)
+      const targetY = -cellSize
+      let visual = this.visuals.get(key)
+      if (!visual) {
+        visual = this.spawnCellVisual(overflow.col, targetX, targetY)
+        this.visuals.set(key, visual)
+      }
+      if (dtSec > 0) {
+        ;[visual.x, visual.vx] = springStep(
+          visual.x,
+          visual.vx,
+          targetX,
+          SPRING_K,
+          SPRING_DAMPING,
+          dtSec
+        )
+        ;[visual.y, visual.vy] = springStep(
+          visual.y,
+          visual.vy,
+          targetY,
+          SPRING_K,
+          SPRING_DAMPING,
+          dtSec
+        )
+        ;[visual.squash, visual.vSquash] = springStep(
+          visual.squash,
+          visual.vSquash,
+          0,
+          SQUASH_K,
+          SQUASH_DAMPING,
+          dtSec
+        )
+      }
+      const drift = Math.sin(nowMs * 0.0011 + visual.phase) * SETTLED_DRIFT_PX
+      this.drawBlock(visual.x + drift, visual.y, visual.squash, overflow.value, textIndex)
+      textIndex++
     }
 
     // 落下中ブロック (浮動小数 row をそのまま使う)。

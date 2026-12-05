@@ -307,21 +307,28 @@ describe('PlayerBoard の着水スプラッシュ (Issue #68)', () => {
     expect(spawnBubbles).toHaveLength(0)
   })
 
-  it('F5: スポーン不能盤面で連鎖が完了すると gameover に遷移し onGameOver が 1 回呼ばれる', async () => {
+  it('F5: 満杯列の上のはみ出しブロックが連鎖確定後も残ると gameover に遷移し onGameOver が 1 回呼ばれる (Issue #71 水面ルール)', async () => {
+    // 旧 F5 は「スポーン位置が埋まっていると gameover」だったが、Issue #71 で
+    // スポーン不能による gameover を廃止し水面ルールに置き換えたため、
+    // 満杯列へ着地 → はみ出し → 連鎖で救済されず残存 → gameover の
+    // シナリオに書き換えた。
     spyEffects()
     const onGameOver = vi.fn()
     const state = freshState()
-    state.board[0][2] = 3 // スポーン位置 (最上段・中央列) を塞ぐ。
+    // col=1 を満杯にする。値は 6 で統一し、はみ出し (2) とも合計 7 の
+    // 連鎖を作らない (2+6=8、6 単独・6+6 は 7 にならない)。
+    for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
     state.board[9][0] = 7 // 7 が残っているので cleared にならない。
-    state.fallingBlock = { value: 1, col: 1, row: 8.99, velocity: 5 }
+    state.fallingBlock = { value: 2, col: 1, row: 8.99, velocity: 5 }
     pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
     pb.initWithState(state)
 
-    pb.update(ticker(16)) // col=1 に着地 → 連鎖シーケンス開始。
+    pb.update(ticker(16)) // col=1 の上に着地 (はみ出し) → 連鎖シーケンス開始。
     await new Promise(resolve => setTimeout(resolve, 10))
 
     expect(state.status).toBe('gameover')
     expect(state.fallingBlock).toBeNull()
+    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
     expect(onGameOver).toHaveBeenCalledTimes(1)
   })
 })

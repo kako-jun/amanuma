@@ -3,24 +3,19 @@
  *
  * 対象: `src/game/spawn.ts` の関数群 (判定系の純粋関数と、渡された
  * `state` を進める mutate 関数 `spawnNextBlock`)。
- * - `spawnNextBlock`: デシジョンテーブル (falling 有無 × スポーン位置占有 ×
- *   ignoreSpawnBlocked) とキュー進行・RNG 呼び出し回数を固定する。
+ * - `spawnNextBlock`: デシジョンテーブル (falling 有無 × スポーン位置占有)
+ *   とキュー進行・RNG 呼び出し回数を固定する。スポーン位置が占有されて
+ *   いても空中へスポーンする (Issue #71 でスポーン不能の概念を廃止)。
  * - `enteredWater`: 着水閾値 WATER_ENTRY_ROW (-0.5) の境界値
  *   (prev は < 厳密、next は >=) を固定する。
- * - `spawnColumn` / `isSpawnBlocked`: 中央列の同値分割と占有判定の範囲。
+ * - `spawnColumn`: 中央列の同値分割。
  *
  * RNG は全てスタブ差し替えで決定論化する。`generateBlockValue` の写像:
  * r < 0.02 → 7、それ以外は [0.02, 1) を 6 等分して 1〜6
  * (r=0 → 7、r=0.5 → 3、r=0.99 → 6)。
  */
 import { describe, expect, it } from 'vitest'
-import {
-  SPAWN_ROW,
-  enteredWater,
-  isSpawnBlocked,
-  spawnColumn,
-  spawnNextBlock,
-} from './spawn'
+import { SPAWN_ROW, enteredWater, spawnColumn, spawnNextBlock } from './spawn'
 import {
   createEmptyBoard,
   type BlockValue,
@@ -103,22 +98,11 @@ describe('spawnNextBlock', () => {
     expect(calls()).toBe(0)
   })
 
-  it('A5: スポーン位置 (最上段・中央列) が占有されている場合は false で、無変更・RNG は 0 回', () => {
-    const state = makeState()
-    state.board[0][2] = 4
-    const snapshot = JSON.parse(JSON.stringify(state))
-    const { rng, calls } = countingRng(0.5)
-    expect(spawnNextBlock(state, rng)).toBe(false)
-    expect(state).toEqual(snapshot)
-    expect(state.fallingBlock).toBeNull()
-    expect(calls()).toBe(0)
-  })
-
-  it('A6: 占有されていても ignoreSpawnBlocked:true なら無条件にスポーンする', () => {
+  it('A5: スポーン位置 (最上段・中央列) が占有されていても空中へスポーンする (Issue #71 でスポーン不能を廃止)', () => {
     const state = makeState()
     state.board[0][2] = 4
     const { rng, calls } = countingRng(0.99)
-    expect(spawnNextBlock(state, rng, { ignoreSpawnBlocked: true })).toBe(true)
+    expect(spawnNextBlock(state, rng)).toBe(true)
     expect(state.fallingBlock).toEqual({
       value: 3,
       col: 2,
@@ -128,6 +112,10 @@ describe('spawnNextBlock', () => {
     expect(state.nextBlocks).toEqual([5, 6])
     expect(calls()).toBe(1)
   })
+
+  // 旧 A6 (ignoreSpawnBlocked:true で無条件スポーン) は、Issue #71 で
+  // スポーン不能の概念自体を廃止しオプションを削除したため削除した。
+  // 「占有されていてもスポーンする」挙動は A5 が引き継ぐ。
 
   it('A9 (現挙動固定・防御経路の仕様): キュー長1では不足ぶんと末尾ぶんで RNG が 2 回呼ばれる', () => {
     // 防御経路の仕様: nextBlocks は常に長さ2が不変条件 (生成元が保証) で、
@@ -186,21 +174,17 @@ describe('spawnNextBlock', () => {
   })
 })
 
-describe('isSpawnBlocked / spawnColumn', () => {
-  it('A7: 占有判定は中央列のみで、他列が埋まっていてもスポーンできる', () => {
+describe('spawnColumn', () => {
+  it('A7: 盤面のどこが埋まっていてもスポーンできる (Issue #71)', () => {
     const state = makeState()
     state.board[0][0] = 1
     state.board[0][4] = 7
-    state.board[1][2] = 2 // 中央列でも最上段でなければ対象外。
-    expect(isSpawnBlocked(state)).toBe(false)
+    state.board[1][2] = 2
     expect(spawnNextBlock(state, () => 0.5)).toBe(true)
   })
 
-  it('A7b: 最上段・中央列が埋まっていれば isSpawnBlocked は true', () => {
-    const state = makeState()
-    state.board[0][2] = 1
-    expect(isSpawnBlocked(state)).toBe(true)
-  })
+  // 旧 A7b (isSpawnBlocked の占有判定) は、Issue #71 で isSpawnBlocked 自体を
+  // 廃止したため削除した。
 
   it('A8: spawnColumn は中央列 (cols=5→2, 4→2, 1→0, 2→1)', () => {
     expect(spawnColumn(5)).toBe(2)

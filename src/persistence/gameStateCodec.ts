@@ -32,6 +32,7 @@ import type {
   FallingBlock,
   GameState,
   GameStatus,
+  OverflowBlock,
 } from '../types/GameState'
 import { NEXT_QUEUE_LENGTH, SPAWN_ROW } from '../game/spawn'
 
@@ -169,6 +170,7 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     rows,
     board,
     fallingBlock,
+    overflowBlock,
     nextBlocks,
     score,
     chainCount,
@@ -241,6 +243,25 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     }
   }
 
+  // overflowBlock (Issue #71): 任意項目。無い / null なら「はみ出し無し」。
+  // ある場合は value が BlockValue、col が 0..cols-1 の整数であること。
+  // 検証に通った場合のみ復元結果に含める (無い状態の往復同一性を保つため、
+  // null のときはフィールド自体を持たせない)。
+  let validatedOverflow: OverflowBlock | null = null
+  if (overflowBlock !== undefined && overflowBlock !== null) {
+    if (typeof overflowBlock !== 'object') return null
+    const ob = overflowBlock as Record<string, unknown>
+    if (!isBlockValue(ob.value)) return null
+    if (
+      !Number.isInteger(ob.col) ||
+      (ob.col as number) < 0 ||
+      (ob.col as number) >= colsN
+    ) {
+      return null
+    }
+    validatedOverflow = { value: ob.value, col: ob.col as number }
+  }
+
   // score / chainCount: 非負の有限数。
   if (typeof score !== 'number' || !Number.isFinite(score) || score < 0)
     return null
@@ -260,7 +281,7 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     return null
   }
 
-  return {
+  const restored: GameState = {
     cols: colsN,
     rows: rowsN,
     board: validatedBoard,
@@ -270,4 +291,6 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     chainCount,
     status: status as GameStatus,
   }
+  if (validatedOverflow !== null) restored.overflowBlock = validatedOverflow
+  return restored
 }
