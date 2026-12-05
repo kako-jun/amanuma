@@ -2,7 +2,7 @@
  * ブロックのスポーンと Next キュー進行 (Issue #68)。
  *
  * 規律4: スポーンまわりは `src/game/` に切り出す。判定系
- * (`spawnColumn` / `isSpawnBlocked` / `enteredWater`) は純粋関数だが、
+ * (`spawnColumn` / `enteredWater`) は純粋関数だが、
  * `spawnNextBlock` は純粋関数ではなく、渡された `state` を進める mutate
  * 関数である (fallingBlock のセットと Next キューの前進・末尾補充を行う)。
  * RNG は引数で注入できるため、テストではスタブ差し替えで決定論化できる。
@@ -24,6 +24,16 @@ export const NEXT_QUEUE_LENGTH = 2
 export const SPAWN_ROW = -1
 
 /**
+ * 空中フェーズの長さ (ms, Issue #71)。
+ *
+ * スポーンしたブロックはこの時間だけ空中に留まり、その間プレイヤーは
+ * 左右移動で列を選べる。満了すると落下フェーズへ移る。↓ (高速落下) を
+ * 押すと空中フェーズは即時終了する。単一定数としてここに置き、
+ * docs/rules.md にも値を明記する。
+ */
+export const AIR_PHASE_MS = 2000
+
+/**
  * 着水と判定する行の閾値。ブロック中心 (row + 0.5) が水面 (board y=0) を
  * 跨ぐ = row がこの値を跨ぐ。
  */
@@ -34,26 +44,24 @@ export function spawnColumn(cols: number): number {
   return Math.floor(cols / 2)
 }
 
-/** スポーン位置 (最上段中央) が埋まっていてスポーン不能か。 */
-export function isSpawnBlocked(state: GameState): boolean {
-  return state.board[0][spawnColumn(state.cols)] !== null
-}
-
 /**
  * Next キューの先頭を新しい fallingBlock としてスポーンし、キューを
  * 1 つ進めて末尾を補充する (mutate する)。
  *
- * @returns スポーンできたら true。既に fallingBlock がある場合、または
- *   (ignoreSpawnBlocked でない限り) スポーン位置が埋まっている場合は
- *   何もせず false。gameover への遷移判断は呼び出し側の責務。
+ * スポーンは空中 (SPAWN_ROW) へ常に行う (Issue #71)。盤面の積み上がりは
+ * スポーンを妨げない: gameover はスポーン不能ではなく、着地後の水面
+ * ルール (はみ出しブロックが連鎖確定後も残っているか) で判定する。
+ * 旧仕様の `isSpawnBlocked` / `ignoreSpawnBlocked` (スポーン位置の占有で
+ * スポーンを止める経路) は水面ルールへの一本化に伴い廃止した。
+ *
+ * @returns スポーンできたら true。既に fallingBlock がある場合のみ
+ *   何もせず false。
  */
 export function spawnNextBlock(
   state: GameState,
-  rng: () => number = Math.random,
-  opts: { ignoreSpawnBlocked?: boolean } = {}
+  rng: () => number = Math.random
 ): boolean {
   if (state.fallingBlock !== null) return false
-  if (!opts.ignoreSpawnBlocked && isSpawnBlocked(state)) return false
   // 防御: nextBlocks は常に NEXT_QUEUE_LENGTH 個が不変条件で、生成元
   // (loadPuzzle / gameStateCodec) が保証する。ここの ?? フォールバックは
   // initWithState 等で任意局面 (キュー長不足) が渡された場合に落とさない

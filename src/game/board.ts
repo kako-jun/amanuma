@@ -15,15 +15,28 @@
 import type { BlockValue, GameState } from '../types/GameState'
 
 /**
+ * 消去位置集合におけるはみ出しブロックのキー (Issue #71)。
+ *
+ * 盤面セルは `row * cols + col` (>= 0) で表すが、はみ出しブロックは
+ * 盤面外 (row -1) にあるため、衝突しない負の番兵キーを 1 つ割り当てる
+ * (同時に存在しうるはみ出しは 1 つだけなので 1 キーで足りる)。
+ */
+export const OVERFLOW_POSITION_KEY = -1
+
+/**
  * fallingBlock が着地すべき整数 row を返す。着地しないなら null。
  *
  * - mutate しない。
  * - 落下ブロックの真下 (`fallingBlock.col` 列) を上から走査して、最初に存在する
  *   ブロックの 1 つ上 (= 着地 row) を返す。
  * - 列内にブロックが無ければ最下段 (`rows - 1`) を返す。
- * - 着地 row が `fallingBlock.row` より小さい (= もう通り過ぎてる) なら null。
- *   ただし水中物理で振動して row が小さくなる可能性があるので、
- *   「現在の row 以上」を着地条件とする。
+ * - 列が満杯 (最上段 row 0 が占有) なら `-1` を返す (= 水面より上に乗る
+ *   はみ出し着地、Issue #71)。旧仕様の「0 を返して最上段へ上書きさせる」
+ *   挙動は廃止した (#70 の上書き着地の解消)。
+ * - 着地 row が `fallingBlock.row` より小さい (= もう通り過ぎてる) 場合も
+ *   その着地 row をそのまま返す。着地したかどうかの判定は呼び出し側が
+ *   `fallingBlock.row >= landingRow` で行う (水中物理で振動して row が
+ *   小さくなる可能性があるため、呼び出し側はこの比較で判定する)。
  */
 export function findLandingRow(state: GameState): number | null {
   const falling = state.fallingBlock
@@ -40,20 +53,20 @@ export function findLandingRow(state: GameState): number | null {
     }
   }
 
-  const landing = firstBlockRow - 1
-  if (landing < 0) {
-    // 列が満杯。実質的に着地不能だが、最上段 (0) を返して呼び出し側に
-    // 処理を委ねる (gameover 判定は本 Issue 外なので state.status は触らない)。
-    return 0
-  }
-  return landing
+  // 満杯列では firstBlockRow = 0 となり landing = -1 (はみ出し) になる。
+  return firstBlockRow - 1
 }
 
 /**
- * fallingBlock を board に固定し、`state.fallingBlock` を null にする。
+ * fallingBlock を固定し、`state.fallingBlock` を null にする。
  *
  * - mutate する。
  * - row は `Math.round` で整数化してから固定する。
+ * - row = -1 (満杯列の上) の場合は盤面に入れず `state.overflowBlock` に
+ *   はみ出しブロックとして固定する (Issue #71)。既にはみ出しがある場合は
+ *   上書きせず no-op (同時に存在しうるはみ出しは 1 つだけ)。
+ * - 固定先の盤面セルが既に占有されている場合は上書きせず no-op
+ *   (= fallingBlock は残る)。占有セルへの上書き着地は二度としない (#70)。
  * - 固定先が範囲外の場合は warning なしで no-op (= fallingBlock は残る)。
  *   呼び出し側で `findLandingRow` の戻り値を使って row を確定してから呼ぶことを推奨。
  */
@@ -62,8 +75,15 @@ export function lockFallingBlock(state: GameState): void {
   if (falling === null) return
   const row = Math.round(falling.row)
   const { col, value } = falling
-  if (row < 0 || row >= state.rows) return
   if (col < 0 || col >= state.cols) return
+  if (row === -1) {
+    if (state.overflowBlock) return
+    state.overflowBlock = { value, col }
+    state.fallingBlock = null
+    return
+  }
+  if (row < 0 || row >= state.rows) return
+  if (state.board[row][col] !== null) return
   state.board[row][col] = value
   state.fallingBlock = null
 }
@@ -78,20 +98,38 @@ export function lockFallingBlock(state: GameState): void {
  *   長さ 3 以上のときだけその位置を追加する。7+7 では消えず、7+7+7 で消える。
  * - 7 を含む合計 = 7 の部分列 (= 単独の 7 一個) は通常ルールではマッチしないので
  *   重複懸念はない。
+ * - はみ出しブロック (Issue #71) は自列の縦セグメントでのみ row 0 と連続
+ *   として参加し、キーは `OVERFLOW_POSITION_KEY` で表す。
  *
  * 計算量: 列ごと・行ごとに O(n^2) で部分列を試すが、5x10 程度なら十分軽量。
  */
 export function findClearablePositions(state: GameState): Set<number> {
   const result = new Set<number>()
   const { rows, cols, board } = state
+  const overflow = state.overflowBlock ?? null
 
   // 縦方向: 各列を上から走査。
+  // はみ出しブロック (Issue #71) は自列の縦セグメントでのみ、row 0 の
+  // ブロックと連続として扱う (仮想的な row -1 として走査に含める)。
+  // 横方向では row -1 のセグメントははみ出し単独になるため、横走査には
+  // 含めない (単独セグメントは合計 7 になり得ず、7 単独も特別ルールで
+  // 除外されるので、含めても結果は変わらない)。
   for (let c = 0; c < cols; c++) {
     let segment: { key: number; value: BlockValue }[] = []
-    for (let r = 0; r <= rows; r++) {
-      const cell = r < rows ? board[r][c] : null
+    for (let r = -1; r <= rows; r++) {
+      const cell =
+        r === -1
+          ? overflow !== null && overflow.col === c
+            ? overflow.value
+            : null
+          : r < rows
+            ? board[r][c]
+            : null
       if (cell !== null) {
-        segment.push({ key: r * cols + c, value: cell })
+        segment.push({
+          key: r === -1 ? OVERFLOW_POSITION_KEY : r * cols + c,
+          value: cell,
+        })
       }
       // 区切り (null or 末尾) で segment を flush。
       if ((cell === null || r === rows) && segment.length > 0) {
@@ -184,6 +222,14 @@ export function clearCells(state: GameState, positions: Set<number>): number {
   let cleared = 0
   const { cols, rows, board } = state
   for (const key of positions) {
+    // はみ出しブロック (Issue #71) は盤面外キーで表される。
+    if (key === OVERFLOW_POSITION_KEY) {
+      if (state.overflowBlock) {
+        state.overflowBlock = null
+        cleared++
+      }
+      continue
+    }
     const row = Math.floor(key / cols)
     const col = key % cols
     if (row < 0 || row >= rows || col < 0 || col >= cols) continue
@@ -200,33 +246,50 @@ export function clearCells(state: GameState, positions: Set<number>): number {
  *
  * - mutate する。
  * - 戻り値: 1 つでもセルが動いたかどうか。
+ * - はみ出しブロック (Issue #71) は自列の最上段より上にある値として
+ *   詰め直しに参加する。自列に空きができれば盤面内へ沈み込み
+ *   (`overflowBlock` は解消する)、列が満杯のままならはみ出しとして残る。
  *
- * アルゴリズム: 各列を下から走査し、null でないセルを書込み先 (`writeRow`) に
- * 詰め直す。残りは null で埋める。
+ * アルゴリズム: 各列の値を上から順に集め (はみ出しは自列の先頭)、
+ * 下から詰めて書き戻す。書き戻しで余った先頭側の値ははみ出しとして残す
+ * (余るのは列が満杯のときのはみ出し 1 個だけ)。
  */
 export function applyGravity(state: GameState): boolean {
   const { rows, cols, board } = state
   let moved = false
+  const overflow = state.overflowBlock ?? null
 
   for (let c = 0; c < cols; c++) {
-    let writeRow = rows - 1
-    for (let r = rows - 1; r >= 0; r--) {
+    const values: BlockValue[] = []
+    if (overflow !== null && overflow.col === c) values.push(overflow.value)
+    for (let r = 0; r < rows; r++) {
       const cell = board[r][c]
-      if (cell !== null) {
-        if (writeRow !== r) {
-          board[writeRow][c] = cell
-          board[r][c] = null
-          moved = true
-        }
-        writeRow--
-      }
+      if (cell !== null) values.push(cell)
     }
-    // writeRow より上は null で埋める (既に null のはずだが念のため)。
+
+    // 下から詰めて書き戻す。盤面に収まらなかった分は vi 以下に残る。
+    let vi = values.length - 1
+    let writeRow = rows - 1
+    for (; writeRow >= 0 && vi >= 0; writeRow--) {
+      if (board[writeRow][c] !== values[vi]) moved = true
+      board[writeRow][c] = values[vi]
+      vi--
+    }
+    // 残りの上段は null で埋める。
     for (let r = writeRow; r >= 0; r--) {
       if (board[r][c] !== null) {
         board[r][c] = null
         moved = true
       }
+    }
+
+    if (overflow !== null && overflow.col === c) {
+      if (vi < 0) {
+        // はみ出しが盤面内へ沈み込んだ。
+        state.overflowBlock = null
+        moved = true
+      }
+      // vi >= 0 の場合は列が満杯で、はみ出しはそのまま残る。
     }
   }
 
@@ -276,5 +339,8 @@ export function countSevens(state: GameState): number {
       if (board[r][c] === 7) n++
     }
   }
+  // はみ出しブロック (Issue #71) も盤面上の 7 として数える
+  // (残っていれば cleared にはならない)。
+  if (state.overflowBlock?.value === 7) n++
   return n
 }

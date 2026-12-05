@@ -179,8 +179,9 @@ async function bootstrap(): Promise<void> {
    */
   function ensureFalling(state: GameState): GameState {
     // スポーン処理は src/game/spawn.ts に一本化 (Issue #68)。
-    // 初期化・復元時はスポーン位置の占有を問わない (従来通り無条件に補充)。
-    spawnNextBlock(state, Math.random, { ignoreSpawnBlocked: true })
+    // スポーンは空中へ常に行うため、初期化・復元時も無条件に補充できる
+    // (Issue #71 でスポーン不能の概念自体を廃止し、水面ルールに一本化)。
+    spawnNextBlock(state, Math.random)
     return state
   }
   function ensureFallingState(): ReturnType<typeof createInitialGameState> {
@@ -400,7 +401,7 @@ async function bootstrap(): Promise<void> {
     // createInitialGameState がここで新規生成した別オブジェクトなので、破壊的 mutate
     // しても外部の共有 state を書き換えない (GameState.ts の immutable 規約に抵触しない)。
     for (const s of [s1, s2]) {
-      spawnNextBlock(s, Math.random, { ignoreSpawnBlocked: true })
+      spawnNextBlock(s, Math.random)
     }
     versusScene.initWithStates(s1, s2)
     // VersusScene は (versus.x, versus.y) を「中心」と見做すよう自身の中で

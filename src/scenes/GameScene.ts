@@ -211,8 +211,9 @@ export class GameScene {
     const nextState = source.build()
     if (nextState === null) return
     // スポーン処理は src/game/spawn.ts に一本化 (Issue #68)。
-    // リスタート直後はスポーン位置の占有を問わない (従来通り無条件に補充)。
-    spawnNextBlock(nextState, Math.random, { ignoreSpawnBlocked: true })
+    // スポーンは空中へ常に行うため、リスタート直後も無条件に補充できる
+    // (Issue #71 でスポーン不能の概念自体を廃止し、水面ルールに一本化)。
+    spawnNextBlock(nextState, Math.random)
     this.initWithState(nextState)
   }
 }

@@ -40,6 +40,23 @@ export interface FallingBlock {
 export type GameStatus = 'playing' | 'paused' | 'cleared' | 'gameover'
 
 /**
+ * はみ出しブロック (Issue #71)。
+ *
+ * 満杯列 (最上段 row 0 が占有) の上に着地したブロックは盤面に入らず、
+ * 水面より上 (row -1 相当) に乗ったまま連鎖判定に参加する。盤面配列には
+ * 入れないため、専用フィールドで 1 個だけ保持する (同時に存在しうる
+ * はみ出しは 1 つだけ)。連鎖で自列の下が消えれば重力で盤面内へ沈み、
+ * 連鎖解決後も残っていれば gameover になる (水面ルール)。
+ *
+ * フィールドが無い / null の場合は「はみ出し無し」。
+ */
+export interface OverflowBlock {
+  value: BlockValue
+  /** 列インデックス (整数、0..cols-1) */
+  col: number
+}
+
+/**
  * シングル/対戦双方で1プレイヤー分の状態を表す。
  *
  * `board[row][col]` のインデックス順。`row=0` が最上段。
@@ -49,6 +66,12 @@ export interface GameState {
   rows: number
   board: BoardCell[][]
   fallingBlock: FallingBlock | null
+  /**
+   * はみ出しブロック (Issue #71)。満杯列の上に乗ったブロック 1 個。
+   * 無い場合は undefined / null (生成元が常にセットするわけではないため
+   * optional とし、参照側は `?? null` で正規化する)。
+   */
+  overflowBlock?: OverflowBlock | null
   /**
    * Next キュー (Issue #68)。常に `NEXT_QUEUE_LENGTH` (= 2) 個を保持する:
    * `[0]` = 次に落ちるブロック、`[1]` = その次。スポーンで 1 つ進み、
