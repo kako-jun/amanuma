@@ -253,6 +253,7 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 
 - **長さ**: 単一定数 `AIR_PHASE_MS = 2000` (ms、`src/game/spawn.ts` に export)。空中フェーズ中は水中物理を適用せず、`fallingBlock.row` は `SPAWN_ROW` に留まる (描画側の sine 揺れは従来通り)。左右移動 (`tryMove`) は有効で、列を選び直し続けることができる。
 - **終了**: タイマー満了で落下フェーズへ遷移し、以後は現行通り `stepUnderwaterPhysics` → `enteredWater` で着水スプラッシュ → `findLandingRow` で着地。↓ (`tryDrop`) は空中フェーズを即時終了して落下を開始する (既存の高速落下操作の意味を空中でも維持する解釈。新規操作は追加しない)。
+- **フレーム単位の消費**: 満了したフレームは丸ごと空中フェーズとして消費される (そのフレームでは落下は始まらない) ため、実効ホバー時間は `AIR_PHASE_MS` + 最大 1 フレームになる (AIR-03 テストで固定済みの意味論)。
 - **タイマーの保持場所**: `PlayerBoard.airPhaseRemainingMs` (GameState には持たせない)。`update` は `status='playing'` かつ非連鎖時のみ物理・タイマーを進めるため、ポーズ中・連鎖中は自然に止まる。
 - **復元**: gameStateCodec の形式は変えない。復元・初期化 (`initWithState`) 時、fallingBlock が `row <= SPAWN_ROW` なら空中フェーズ (タイマーは全量 `AIR_PHASE_MS` にリセット = 安全側)、水中 (`row > SPAWN_ROW`) なら落下フェーズ (タイマー 0) として導出する。
 
