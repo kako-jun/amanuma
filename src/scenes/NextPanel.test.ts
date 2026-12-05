@@ -38,11 +38,11 @@ function internals(panel: NextPanel): NextPanelInternals {
 function collectTexts(container: Container): string[] {
   const texts: string[] = []
   for (const child of container.children) {
-    const maybeText = child as Partial<Text>
+    const maybeText = child as unknown as Partial<Text>
     if (typeof maybeText.text === 'string') texts.push(maybeText.text)
-    const maybeContainer = child as Partial<Container>
+    const maybeContainer = child as unknown as Partial<Container>
     if (Array.isArray(maybeContainer.children)) {
-      texts.push(...collectTexts(child as Container))
+      texts.push(...collectTexts(child))
     }
   }
   return texts
