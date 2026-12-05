@@ -73,9 +73,86 @@ export function boardTopForBottomAnchor(
   )
 }
 
+/** 縦長ビューの論理サイズ (縦持ちシングルプレイ専用, Issue #75)。 */
+export const PORTRAIT_VIEW_W = 420
+export const PORTRAIT_VIEW_H = 740
+
+/** レイアウトモード。ウィンドウのアスペクトで決まる。 */
+export type LayoutMode = 'landscape' | 'portrait'
+
+/** ウィンドウ寸法からレイアウトモードを判定する (縦長 = portrait)。 */
+export function layoutModeForWindow(
+  windowWidthPx: number,
+  windowHeightPx: number
+): LayoutMode {
+  return windowHeightPx > windowWidthPx ? 'portrait' : 'landscape'
+}
+
+/** モードに対応するビューの論理サイズ。 */
+export function viewSizeForMode(mode: LayoutMode): {
+  width: number
+  height: number
+} {
+  return mode === 'portrait'
+    ? { width: PORTRAIT_VIEW_W, height: PORTRAIT_VIEW_H }
+    : { width: VIEW_W, height: VIEW_H }
+}
+
 export interface BoardPosition {
   x: number
   y: number
+}
+
+/** シングルプレイのレイアウト一式 (ビュー左上原点)。 */
+export interface SingleLayout {
+  mode: LayoutMode
+  viewW: number
+  viewH: number
+  /** 盤面の左上。 */
+  boardX: number
+  boardY: number
+  /** Next パネルの左上 (盤面にアンカーされる要素として一体で追従)。 */
+  nextPanelX: number
+  nextPanelY: number
+}
+
+/**
+ * シングルプレイのレイアウトを計算する (Issue #75 方針2)。
+ *
+ * - landscape: 従来の 800×650 ビュー。横は盤面単体の中央寄せ、縦は
+ *   下端アンカー (方針1)。
+ * - portrait: 420×740 の縦フレームに「1人用として必要な領域」
+ *   (盤面 + Next パネル) を 1 単位として構成する。横は盤面+Next の
+ *   コンテンツ幅 (240 + 12 + 40 = 292px) を中央寄せし、プレート写真の
+ *   左はみ出し (約 39.8px) を含めてもフレーム内に収まる。縦は横長と
+ *   同じ下端アンカーで、盤面上端より上に空中フェーズのブロック
+ *   (SPAWN_ROW 分) と余白が確保される。レターボックス縮小ではない
+ *   ため、盤面は等倍のままプレイできる。
+ *
+ * 対戦は portrait の対象外 (横長ビューのまま表示する)。
+ */
+export function singleLayout(
+  mode: LayoutMode,
+  boardWidthPx: number,
+  boardHeightPx: number
+): SingleLayout {
+  const { width: viewW, height: viewH } = viewSizeForMode(mode)
+  const boardY = boardTopForBottomAnchor(viewH, boardHeightPx)
+  const boardX =
+    mode === 'portrait'
+      ? (viewW -
+          (boardWidthPx + NEXT_PANEL_GAP_PX + NEXT_PANEL_WIDTH_PX)) /
+        2
+      : (viewW - boardWidthPx) / 2
+  return {
+    mode,
+    viewW,
+    viewH,
+    boardX,
+    boardY,
+    nextPanelX: boardX + boardWidthPx + NEXT_PANEL_GAP_PX,
+    nextPanelY: boardY,
+  }
 }
 
 /**

@@ -49,6 +49,7 @@ import {
   spawnNextBlock,
 } from '../game/spawn'
 import { DROP_BOOST_VELOCITY } from '../input/constants'
+import { NEXT_PANEL_GAP_PX } from './layout'
 import type { SoundManager } from '../audio/SoundManager'
 
 export interface PlayerBoardCallbacks {
@@ -233,7 +234,7 @@ export class PlayerBoard extends Container {
       this.nextPanel = null
     }
     const nextPanel = new NextPanel()
-    nextPanel.x = boardWidthPx + 12
+    nextPanel.x = boardWidthPx + NEXT_PANEL_GAP_PX
     nextPanel.y = 0
     nextPanel.setQueue(state.nextBlocks)
     this.addChild(nextPanel)

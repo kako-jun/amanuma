@@ -37,11 +37,16 @@ import { spawnNextBlock } from './game/spawn'
 import { SoundManager } from './audio/SoundManager'
 import { MuteButton } from './audio/MuteButton'
 import { UI_BG } from './constants/colors'
-import { VIEW_H, VIEW_W, singleBoardPosition } from './scenes/layout'
+import {
+  VIEW_H,
+  VIEW_W,
+  layoutModeForWindow,
+  singleLayout,
+  viewSizeForMode,
+  type LayoutMode,
+} from './scenes/layout'
 import { initFooterMeta } from './lib/visit-counter'
 import './index.css'
-
-const VIEW_ASPECT = VIEW_W / VIEW_H
 
 /** 誌面 (world) 上の各シーンの絶対座標。「宇宙に浮かぶ別ページ」感を出す。 */
 const SCENE_TRANSFORMS = {
@@ -74,29 +79,16 @@ async function bootstrap(): Promise<void> {
   // TitleScene 側でも同じ写真を全面に持つ。
   await loadPlates()
   const envTex = getEnvTexture()
+  let backdrop: Sprite | null = null
   if (envTex) {
-    const backdrop = new Sprite(envTex)
-    const coverScale = Math.max(VIEW_W / envTex.width, VIEW_H / envTex.height)
-    backdrop.scale.set(coverScale)
+    backdrop = new Sprite(envTex)
     backdrop.anchor.set(0.5)
-    backdrop.x = VIEW_W / 2
-    backdrop.y = VIEW_H / 2
     app.stage.addChild(backdrop)
   }
-  const resizeCanvas = (): void => {
-    const windowAspect = window.innerWidth / window.innerHeight
-    const displayH =
-      windowAspect > VIEW_ASPECT
-        ? Math.floor(window.innerHeight)
-        : Math.floor(window.innerWidth / VIEW_ASPECT)
-    const displayW = Math.floor(displayH * VIEW_ASPECT)
-    app.renderer.resize(displayW, displayH)
-    app.stage.scale.set(displayW / VIEW_W)
-    app.canvas.style.width = `${displayW}px`
-    app.canvas.style.height = `${displayH}px`
-  }
-  resizeCanvas()
-  window.addEventListener('resize', resizeCanvas)
+  // 現在のレイアウト状態 (Issue #75)。ビュー寸法はモードで変わる:
+  // 横長は従来の 800×650、縦持ちシングルプレイ時のみ縦フレーム
+  // (420×740) になる。実際の再配置は refreshLayout() が担い、
+  // SceneManager 生成後に定義して初期実行する (下記)。
 
   // ---------------------------------------------------------------------
   // 入力 Manager (全シーン共有)
@@ -223,6 +215,71 @@ async function bootstrap(): Promise<void> {
   versusScene.y = SCENE_TRANSFORMS.versus.y
   sceneManager.world.addChild(versusScene)
 
+  // ---------------------------------------------------------------------
+  // レイアウト再計算 (Issue #75)
+  // ---------------------------------------------------------------------
+  // ビュー寸法は「ウィンドウが縦長」かつ「シングルプレイ中」のときだけ
+  // 縦フレーム (portrait) になり、それ以外 (タイトル / 対戦 / リザルト、
+  // および横長ウィンドウ) は従来の横長ビューのまま。対戦の縦レイアウトは
+  // 対象外で、縦長ウィンドウでも横長表示 (レターボックス) を維持する。
+  // 再計算は配置の再計算のみで、GameState には一切触らないため、
+  // リサイズ / 回転の途中でゲーム状態は壊れない。
+  let layoutMode: LayoutMode = 'landscape'
+  let viewW = VIEW_W
+  let viewH = VIEW_H
+  let activeSceneKey: SceneKey = 'title'
+
+  /** シングル盤面を現在のレイアウトで single ページ内に再配置する。 */
+  function placeSingleBoard(): void {
+    const { width: bw, height: bh } = gameScene.board.getBoardSize()
+    if (bw === 0 || bh === 0) return
+    const layout = singleLayout(layoutMode, bw, bh)
+    gameScene.board.x = SCENE_TRANSFORMS.single.x - viewW / 2 + layout.boardX
+    gameScene.board.y = SCENE_TRANSFORMS.single.y - viewH / 2 + layout.boardY
+  }
+
+  /** ウィンドウ寸法とアクティブシーンからビュー寸法と配置を再計算する。 */
+  function refreshLayout(): void {
+    const windowMode = layoutModeForWindow(
+      window.innerWidth,
+      window.innerHeight
+    )
+    layoutMode =
+      windowMode === 'portrait' && activeSceneKey === 'single'
+        ? 'portrait'
+        : 'landscape'
+    const size = viewSizeForMode(layoutMode)
+    viewW = size.width
+    viewH = size.height
+
+    const viewAspect = viewW / viewH
+    const windowAspect = window.innerWidth / window.innerHeight
+    const displayH =
+      windowAspect > viewAspect
+        ? Math.floor(window.innerHeight)
+        : Math.floor(window.innerWidth / viewAspect)
+    const displayW = Math.floor(displayH * viewAspect)
+    app.renderer.resize(displayW, displayH)
+    app.stage.scale.set(displayW / viewW)
+    app.canvas.style.width = `${displayW}px`
+    app.canvas.style.height = `${displayH}px`
+
+    sceneManager.setViewport(viewW, viewH)
+
+    if (backdrop && envTex) {
+      const coverScale = Math.max(viewW / envTex.width, viewH / envTex.height)
+      backdrop.scale.set(coverScale)
+      backdrop.x = viewW / 2
+      backdrop.y = viewH / 2
+    }
+    muteButton.x = viewW - 32 - MUTE_MARGIN
+    muteButton.y = MUTE_MARGIN
+
+    placeSingleBoard()
+  }
+  refreshLayout()
+  window.addEventListener('resize', refreshLayout)
+
   // SceneManager に登録。
   sceneManager.registerScene('title', SCENE_TRANSFORMS.title)
   sceneManager.registerScene('single', SCENE_TRANSFORMS.single)
@@ -278,6 +335,7 @@ async function bootstrap(): Promise<void> {
   function setActiveScene(key: SceneKey): void {
     activeUnsub?.()
     activeUnsub = null
+    activeSceneKey = key
     switch (key) {
       case 'title':
         activeUnsub = titleScene.attachInputs(keyboard)
@@ -305,6 +363,9 @@ async function bootstrap(): Promise<void> {
         sound.playBgm('bgm-result', { fadeMs: 500, loop: false })
         break
     }
+    // シーンが変わると縦レイアウトの適用可否も変わるため再計算する
+    // (Issue #75: portrait はシングルプレイ中のみ)。
+    refreshLayout()
   }
 
   function onTitleAction(action: TitleAction): void {
@@ -369,12 +430,12 @@ async function bootstrap(): Promise<void> {
       : ensureFallingState()
     gameScene.initWithState(state)
     // SceneManager 統合モード: board を single ページ内に配置する。
-    // 配置は layout.ts の純粋関数 (横中央寄せ + ビーカー下端アンカー,
-    // Issue #75) でビュー左上原点に計算し、ページ中心原点の誌面座標へ変換。
-    const { width: bw, height: bh } = gameScene.board.getBoardSize()
-    const pos = singleBoardPosition(VIEW_W, VIEW_H, bw, bh)
-    gameScene.board.x = SCENE_TRANSFORMS.single.x - VIEW_W / 2 + pos.x
-    gameScene.board.y = SCENE_TRANSFORMS.single.y - VIEW_H / 2 + pos.y
+    // 配置は layout.ts の純粋関数 (Issue #75) でビュー左上原点に計算し、
+    // ページ中心原点の誌面座標へ変換する (placeSingleBoard)。
+    // この時点ではまだ title がアクティブで横長モードのことがあるが、
+    // 直後の setActiveScene('single') → refreshLayout() で縦持ち時は
+    // 縦レイアウトに再配置される。
+    placeSingleBoard()
 
     gameScene.setRestartSource({
       build: () => {

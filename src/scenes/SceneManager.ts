@@ -33,10 +33,23 @@ export class SceneManager {
   private readonly transforms: Map<SceneKey, SceneTransform> = new Map()
 
   constructor(
-    private readonly viewportWidth: number,
-    private readonly viewportHeight: number
+    private viewportWidth: number,
+    private viewportHeight: number
   ) {
     this.world = new Container()
+    this.applyCamera()
+  }
+
+  /**
+   * ビューポート寸法を変更し、現在のカメラで再配置する (Issue #75)。
+   *
+   * 縦持ちシングルプレイの縦レイアウトなど、ビュー寸法が動的に変わる
+   * 場合に使う。カメラの誌面座標は変えず、画面中心への写像だけを
+   * 新しい寸法で計算し直すため、シーン遷移状態は壊れない。
+   */
+  setViewport(viewportWidth: number, viewportHeight: number): void {
+    this.viewportWidth = viewportWidth
+    this.viewportHeight = viewportHeight
     this.applyCamera()
   }
 
