@@ -1,4 +1,5 @@
 import type { GameState } from '../types/GameState'
+import { SPAWN_ROW } from '../game/spawn'
 
 /**
  * 水中物理パラメータ。row/s 単位で扱う (1 行 = `cellSize` ピクセルだが、
@@ -26,7 +27,7 @@ export const MAX_VELOCITY = 12.0
 /** タブ非アクティブ復帰時などのスパイク対策で、1 ステップで許容する最大 deltaMS。 */
 const MAX_STEP_MS = 50
 
-/** 上端 (水面) で跳ね返るときの反発係数。`0` に近いほどぬるっと止まる。 */
+/** 上端 (スポーン位置 = ビーカー上空) で跳ね返るときの反発係数。`0` に近いほどぬるっと止まる。 */
 const TOP_BOUNCE_COEFFICIENT = 0.5
 
 /**
@@ -36,8 +37,9 @@ const TOP_BOUNCE_COEFFICIENT = 0.5
  * - `deltaMS` は Pixi の `Ticker.deltaMS` (前フレームからの経過ミリ秒) を想定。
  *   タブ復帰時の巨大値で位置がジャンプしないよう、内部で {@link MAX_STEP_MS} に
  *   クランプする。`deltaMS = 0` (初回呼び出し直後など) は no-op に等価。
- * - 上端 (`row < 0`) では水面で跳ね返るような小さな反発を入れて速度を反転する
- *   (係数 0.5)。下端 (`row > rows - 1`) では `row` を最大値にクランプし、
+ * - 上端 (`row < SPAWN_ROW`) では小さな反発を入れて速度を反転する
+ *   (係数 0.5)。水面 (`row = 0`) はスポーン位置より下なので素通りする (Issue #68)。
+ *   下端 (`row > rows - 1`) では `row` を最大値にクランプし、
  *   `velocity` を 0 にしてその場で停止させる。**着水後の board セル固定処理
  *   (`board[r][c] = value`) は本関数の責務外** (Issue #17 / #18 で実装予定)。
  *
@@ -65,9 +67,10 @@ export function stepUnderwaterPhysics(state: GameState, deltaMS: number): void {
 
   let nextRow = falling.row + nextVelocity * dt
 
-  // 上端 (水面側) クランプ + 反発。
-  if (nextRow < 0) {
-    nextRow = 0
+  // 上端クランプ + 反発。スポーンはビーカー上空 (SPAWN_ROW, Issue #68)
+  // から始まるため、水面 (row=0) はクランプせず通過させる。
+  if (nextRow < SPAWN_ROW) {
+    nextRow = SPAWN_ROW
     if (nextVelocity < 0) {
       nextVelocity = -nextVelocity * TOP_BOUNCE_COEFFICIENT
     }

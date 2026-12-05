@@ -35,7 +35,7 @@ function makeState(
     rows: rows.length,
     board,
     fallingBlock: options?.fallingBlock ?? null,
-    nextBlock: 1,
+    nextBlocks: [1, 2],
     score: 0,
     chainCount: 0,
     status: 'playing',

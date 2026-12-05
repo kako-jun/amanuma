@@ -4,7 +4,7 @@
  * 旧 `PlayerBoard` が直接抱えていた「気泡 emit / 着水波紋 / 盤面シェイク」の
  * 発火責務を 1 モジュールに集約する。`PlayerBoard` は物理・連鎖・スポーン・入力の
  * 進行を司り、演出が要る局面では意味のあるイベント API
- * (`onSpawn` / `onLand` / `onClear`) を呼ぶだけにする (規律3: 単一責務)。
+ * (`onEnterWater` / `onLand` / `onClear`) を呼ぶだけにする (規律3: 単一責務)。
  *
  * 責務:
  * - `WaterSurface` / `BubbleParticleSystem` の所有・生成・破棄
@@ -38,12 +38,12 @@ export interface ShakeTarget {
   shake(row: number, col: number): void
 }
 
-/** spawn 時の波紋強度 (控えめ)。 */
-const SPAWN_SPLASH_INTENSITY = 0.7
+/** 着水 (水面通過) 時の波紋強度 (控えめ)。 */
+const WATER_ENTRY_SPLASH_INTENSITY = 0.7
 /** land 時の波紋強度 (強め)。 */
 const LAND_SPLASH_INTENSITY = 1.0
-/** spawn 時の泡個数。 */
-const SPAWN_BUBBLE_COUNT = 3
+/** 着水 (水面通過) 時の泡個数。 */
+const WATER_ENTRY_BUBBLE_COUNT = 3
 /** land 時の泡個数。 */
 const LAND_BUBBLE_COUNT = 4
 /** clear 1 セルあたりの泡個数。 */
@@ -84,18 +84,23 @@ export class BoardEffects {
   }
 
   /**
-   * Next からブロック投入時 (= スポーン)。
+   * ブロックが水面 (board y=0) を通過して着水したとき (Issue #68)。
+   *
+   * スポーン自体はビーカー上空 (board y<0) で起きるため、スポーン時点では
+   * 波紋も泡も出さない。ブロック中心が水面を跨いだ瞬間にここが呼ばれ、
+   * 着水として初めて発火する (旧 onSpawn のスプラッシュをこのタイミングに
+   * 移したもので、二重発火にはならない)。
    * - 控えめな波紋 (intensity 0.7)。
-   * - spawn 泡 3 個 (盤面最上段 y=0 から)。
+   * - 着水泡 3 個 (水面 y=0 から)。
    */
-  onSpawn(col: number): void {
+  onEnterWater(col: number): void {
     const xPx = col * CELL_SIZE + CELL_SIZE / 2
-    this.water.splash(xPx, SPAWN_SPLASH_INTENSITY)
+    this.water.splash(xPx, WATER_ENTRY_SPLASH_INTENSITY)
     this.bubbles.emitBubbles({
       x: xPx,
       y: 0,
       kind: 'spawn',
-      count: SPAWN_BUBBLE_COUNT,
+      count: WATER_ENTRY_BUBBLE_COUNT,
     })
   }
 

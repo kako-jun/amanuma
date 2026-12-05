@@ -33,7 +33,7 @@ import {
   isResumableStatus,
   pickResumableState,
 } from './persistence/gameStateCodec'
-import { generateBlockValue } from './game/randomBlocks'
+import { spawnNextBlock } from './game/spawn'
 import { SoundManager } from './audio/SoundManager'
 import { MuteButton } from './audio/MuteButton'
 import { UI_BG } from './constants/colors'
@@ -178,15 +178,9 @@ async function bootstrap(): Promise<void> {
    * 外部の共有 state を書き換える恐れがない (GameState.ts の immutable 規約に抵触しない)。
    */
   function ensureFalling(state: GameState): GameState {
-    if (state.fallingBlock === null) {
-      state.fallingBlock = {
-        value: state.nextBlock,
-        col: Math.floor(state.cols / 2),
-        row: 0,
-        velocity: 0,
-      }
-      state.nextBlock = generateBlockValue()
-    }
+    // スポーン処理は src/game/spawn.ts に一本化 (Issue #68)。
+    // 初期化・復元時はスポーン位置の占有を問わない (従来通り無条件に補充)。
+    spawnNextBlock(state, Math.random, { ignoreSpawnBlocked: true })
     return state
   }
   function ensureFallingState(): ReturnType<typeof createInitialGameState> {
@@ -406,15 +400,7 @@ async function bootstrap(): Promise<void> {
     // createInitialGameState がここで新規生成した別オブジェクトなので、破壊的 mutate
     // しても外部の共有 state を書き換えない (GameState.ts の immutable 規約に抵触しない)。
     for (const s of [s1, s2]) {
-      if (s.fallingBlock === null) {
-        s.fallingBlock = {
-          value: s.nextBlock,
-          col: Math.floor(s.cols / 2),
-          row: 0,
-          velocity: 0,
-        }
-        s.nextBlock = generateBlockValue()
-      }
+      spawnNextBlock(s, Math.random, { ignoreSpawnBlocked: true })
     }
     versusScene.initWithStates(s1, s2)
     // VersusScene は (versus.x, versus.y) を「中心」と見做すよう自身の中で

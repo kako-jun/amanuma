@@ -79,7 +79,24 @@ Game logic, grid and physics are untouched; only drawn positions are interpolate
 
 - Spring follow (stiffness K=210, damping ratio 0.82) from logical to drawn position, with landing squash on a second spring (K=320, damping ratio 0.42).
 - Falling blocks drift on a sine (≈2.4 px, ≈3.5 s period) and leave faint afterimages; settled blocks breathe ±0.7 px with per-cell phase.
+- **Spawn from above the beaker (Issue #68)**: a new block appears one cell above the board (board y=-1, above the waterline) and falls in from the sky — it does not pop in at the water surface. The falling block's interpolation state is tied to that block object; when a new block spawns, the interpolation restarts at the spawn position instead of springing back from the previous block's landing position (no pop-back).
+- **Water-entry splash (Issue #68)**: nothing splashes at spawn time. The splash fires when the falling block's centre crosses the water surface (board y=0): a restrained ripple (intensity 0.7) plus 3 bubbles — quieter than the landing splash (intensity 1.0, 4 bubbles).
 - **Clear = phase change into bubbles**: a cleared block crumbles/collapses in place, emits light as it gasifies (layered glowing orbs with a white core on a sine curve), then becomes a column of rising bubbles from the same position. It must read as "the block turns into bubbles", not as a plain fade-out.
+
+### Next Panel (`src/scenes/NextPanel.ts`, Issue #68)
+
+The next two blocks are always visible, stacked vertically just outside the right edge of the board (12 px gap), with no panel background or frame — the plates carry the texture, the panel is only labels plus glass-block previews (same glass textures as the board):
+
+| Element | Spec |
+|---|---|
+| 「次」 label | Inter 14 px / 600, `text-primary`, alpha 1 |
+| 「次」 preview | 40×40 px glass block |
+| 「その次」 label | Inter 14 px / 600, `text-primary`, alpha 0.7 |
+| 「その次」 preview | 32×32 px glass block, alpha 0.85, centred under the larger preview |
+
+- Size and alpha hierarchy (40 px full-strength → 32 px slightly faded) is the only ordering cue; no extra decoration, numbers or frames.
+- Spacing follows the 16 px grid rhythm: 8 px between a label and its preview, and 16 px between the first preview's bottom edge and the second label.
+- In versus mode each panel sits outside its own board's right edge (12 px gap, 40 px wide). For P1 that happens to fit in the margin between the two boards: the boards are 240 px wide with a 64 px gap between them, so P1's panel occupies the middle 40 px of that gap (12 px clear on each side). For P2 there is no following board, so the panel protrudes to the right of the P2 board, ending 52 px beyond its right edge. The two boards plus the gap are centred as a 544 px unit (2 × 240 + 64), but including P2's protruding panel the versus content spans 596 px, so the content's centre sits 26 px to the right of the boards' centre — the versus layout is not symmetric once the panels are counted.
 
 ### Title Screen (`src/scenes/TitleScene.ts`)
 

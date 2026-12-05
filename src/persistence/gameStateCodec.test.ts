@@ -12,7 +12,7 @@
  * - 冪等・純粋 (入力を破壊しない)
  */
 import { describe, expect, it } from 'vitest'
-import type { BoardCell, GameState } from '../types/GameState'
+import type { BlockValue, BoardCell, GameState } from '../types/GameState'
 import {
   GAME_STATE_FORMAT_VERSION,
   serializeGameState,
@@ -39,7 +39,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     rows: 4,
     board: emptyBoard(4, 3),
     fallingBlock: null,
-    nextBlock: 1,
+    nextBlocks: [1, 2],
     score: 0,
     chainCount: 0,
     status: 'playing',
@@ -71,7 +71,7 @@ describe('gameStateCodec', () => {
         [7, 1, 2],
         [3, 4, 5],
       ]
-      const state = makeState({ board, nextBlock: 7 })
+      const state = makeState({ board, nextBlocks: [7, 1] })
       const restored = deserializeGameState(serializeGameState(state))
       expect(restored).toEqual(state)
     })
@@ -145,7 +145,7 @@ describe('gameStateCodec', () => {
     })
 
     it('?state= に連結 → URLSearchParams で抜き戻して deserialize が一致する', () => {
-      const state = makeState({ score: 42, nextBlock: 3 })
+      const state = makeState({ score: 42, nextBlocks: [3, 1] })
       const encoded = serializeGameState(state)
       const params = new URLSearchParams(`?state=${encoded}`)
       const back = params.get('state')
@@ -200,9 +200,18 @@ describe('gameStateCodec', () => {
       expect(deserializeGameState(encodeURIComponent('5'))).toBeNull()
     })
 
-    it('env.v=2 (バージョン不一致) → null', () => {
+    it('env.v=3 (バージョン不一致) → null', () => {
       expect(
-        deserializeGameState(encodeRaw({ v: 2, state: makeState() }))
+        deserializeGameState(encodeRaw({ v: 3, state: makeState() }))
+      ).toBeNull()
+    })
+
+    it('env.v=1 (旧形式) → null (#68 でセーブ形式を v2 に上げたため v1 は破棄される)', () => {
+      // Issue #68 回帰固定: nextBlock (単一) → nextBlocks キューへの形式変更で
+      // GAME_STATE_FORMAT_VERSION を 1 → 2 に上げた。旧形式のペイロードは
+      // 本体が妥当でもバージョン不一致で null になり、旧セーブ / URL は破棄される。
+      expect(
+        deserializeGameState(encodeRaw({ v: 1, state: makeState() }))
       ).toBeNull()
     })
 
@@ -261,7 +270,7 @@ describe('gameStateCodec', () => {
           rows: 4,
           board: emptyBoard(4, 3),
           fallingBlock: null,
-          nextBlock: 1,
+          nextBlocks: [1, 2],
           score: 0,
           chainCount: 0,
           status: 'playing',
@@ -342,19 +351,19 @@ describe('gameStateCodec', () => {
       expect(restored?.board[3][2]).toBe(7)
     })
 
-    it('nextBlock=0 → null', () => {
-      expect(deserializeGameState(badState({ nextBlock: 0 }))).toBeNull()
+    it('nextBlocks に 0 を含む → null', () => {
+      expect(deserializeGameState(badState({ nextBlocks: [0, 1] }))).toBeNull()
     })
 
-    it('nextBlock=8 → null', () => {
-      expect(deserializeGameState(badState({ nextBlock: 8 }))).toBeNull()
+    it('nextBlocks に 8 を含む → null', () => {
+      expect(deserializeGameState(badState({ nextBlocks: [1, 8] }))).toBeNull()
     })
 
-    it('nextBlock=null → null', () => {
-      expect(deserializeGameState(badState({ nextBlock: null }))).toBeNull()
+    it('nextBlocks=null → null', () => {
+      expect(deserializeGameState(badState({ nextBlocks: null }))).toBeNull()
     })
 
-    it('nextBlock 欠落 → null', () => {
+    it('nextBlocks 欠落 → null', () => {
       const env = encodeRaw({
         v: GAME_STATE_FORMAT_VERSION,
         state: {
@@ -368,6 +377,31 @@ describe('gameStateCodec', () => {
         },
       })
       expect(deserializeGameState(env)).toBeNull()
+    })
+
+    it('C3: nextBlocks 長さ1 → null (キューは長さ2必須, Issue #68)', () => {
+      expect(deserializeGameState(badState({ nextBlocks: [3] }))).toBeNull()
+    })
+
+    it('C4: nextBlocks 長さ3 → null (キューは長さ2必須, Issue #68)', () => {
+      expect(
+        deserializeGameState(badState({ nextBlocks: [1, 2, 3] }))
+      ).toBeNull()
+    })
+
+    it('C5: nextBlocks が非配列 → null', () => {
+      expect(deserializeGameState(badState({ nextBlocks: '12' }))).toBeNull()
+      expect(deserializeGameState(badState({ nextBlocks: 12 }))).toBeNull()
+    })
+
+    it('C6a: nextBlocks に 1.5 (非整数) を含む → null', () => {
+      expect(
+        deserializeGameState(badState({ nextBlocks: [1.5, 2] }))
+      ).toBeNull()
+    })
+
+    it('C6b: nextBlocks に文字列要素を含む → null', () => {
+      expect(deserializeGameState(badState({ nextBlocks: ['3', 2] }))).toBeNull()
     })
   })
 
@@ -449,12 +483,28 @@ describe('gameStateCodec', () => {
       ).toBeNull()
     })
 
-    it('row=-0.0001 → null (下限境界未満)', () => {
+    it('row=-1.0001 → null (下限境界未満)', () => {
       expect(
         deserializeGameState(
-          withFalling({ value: 1, col: 0, row: -0.0001, velocity: 0 })
+          withFalling({ value: 1, col: 0, row: -1.0001, velocity: 0 })
         )
       ).toBeNull()
+    })
+
+    it('C1: row=-1 ちょうど (SPAWN_ROW) は受理される (下限境界, Issue #68)', () => {
+      const restored = deserializeGameState(
+        withFalling({ value: 1, col: 0, row: -1, velocity: 0 })
+      )
+      expect(restored).not.toBeNull()
+      expect(restored?.fallingBlock?.row).toBe(-1)
+    })
+
+    it('C2: row=-0.9999 は受理される (下限境界の内側)', () => {
+      const restored = deserializeGameState(
+        withFalling({ value: 1, col: 0, row: -0.9999, velocity: 0 })
+      )
+      expect(restored).not.toBeNull()
+      expect(restored?.fallingBlock?.row).toBeCloseTo(-0.9999)
     })
 
     it('row=0 は受理される (下限境界)', () => {
@@ -592,7 +642,7 @@ describe('gameStateCodec', () => {
           rows: 4,
           board: emptyBoard(4, 3),
           fallingBlock: null,
-          nextBlock: 1,
+          nextBlocks: [1, 2],
           score: 0,
           chainCount: 0,
         },
@@ -689,5 +739,37 @@ describe('gameStateCodec', () => {
       serializeGameState(state)
       expect(state).toEqual(snapshot)
     })
+  })
+})
+
+describe('gameStateCodec nextBlocks の往復 (Issue #68)', () => {
+  it('C7: 往復で nextBlocks の値と順序が保存される', () => {
+    const state = makeState({ nextBlocks: [7, 3] })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored?.nextBlocks).toEqual([7, 3])
+  })
+
+  it('C8: 復元された nextBlocks は元の配列と参照を共有しない', () => {
+    const state = makeState({ nextBlocks: [2, 6] })
+    const encoded = serializeGameState(state)
+    // シリアライズ後に元を書き換えても、復元結果には影響しない。
+    state.nextBlocks[0] = 5 as BlockValue
+    const restored = deserializeGameState(encoded)
+    expect(restored?.nextBlocks).toEqual([2, 6])
+    expect(restored?.nextBlocks).not.toBe(state.nextBlocks)
+    // 2 回復元しても互いに別参照。
+    const restored2 = deserializeGameState(encoded)
+    expect(restored2?.nextBlocks).toEqual([2, 6])
+    expect(restored2?.nextBlocks).not.toBe(restored?.nextBlocks)
+  })
+
+  it('C9: row=-1 (スポーン位置) の fallingBlock を含む往復で欠落しない', () => {
+    const state = makeState({
+      fallingBlock: { value: 4, col: 1, row: -1, velocity: 0 },
+      nextBlocks: [1, 7],
+    })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+    expect(restored?.fallingBlock?.row).toBe(-1)
   })
 })

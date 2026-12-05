@@ -23,7 +23,7 @@ export interface FallingBlock {
   value: BlockValue
   /** 列インデックス (整数、0..cols-1) */
   col: number
-  /** 行位置 (浮動小数、0..rows-1、0 が最上段) */
+  /** 行位置 (浮動小数、SPAWN_ROW (-1) ..rows-1、0 が最上段。-1 はビーカー上空のスポーン位置, Issue #68) */
   row: number
   /**
    * 縦方向の速度。水中減衰振動用、初期 0。
@@ -49,7 +49,12 @@ export interface GameState {
   rows: number
   board: BoardCell[][]
   fallingBlock: FallingBlock | null
-  nextBlock: BlockValue
+  /**
+   * Next キュー (Issue #68)。常に `NEXT_QUEUE_LENGTH` (= 2) 個を保持する:
+   * `[0]` = 次に落ちるブロック、`[1]` = その次。スポーンで 1 つ進み、
+   * 末尾は `spawnNextBlock` が補充する。
+   */
+  nextBlocks: BlockValue[]
   score: number
   chainCount: number
   status: GameStatus
@@ -76,7 +81,7 @@ export function createEmptyBoard(
 
 /**
  * デフォルトの初期 GameState (テスト・デバッグ用)。
- * 空盤面 + fallingBlock=null + nextBlock=1 + score=0 + chainCount=0 + status='playing'。
+ * 空盤面 + fallingBlock=null + nextBlocks=[1, 2] + score=0 + chainCount=0 + status='playing'。
  * 実際のお題データ読込は Issue #14 で別途実装する。
  */
 export function createInitialGameState(): GameState {
@@ -85,7 +90,7 @@ export function createInitialGameState(): GameState {
     rows: DEFAULT_ROWS,
     board: createEmptyBoard(),
     fallingBlock: null,
-    nextBlock: 1,
+    nextBlocks: [1, 2],
     score: 0,
     chainCount: 0,
     status: 'playing',
