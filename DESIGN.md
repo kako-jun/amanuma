@@ -91,10 +91,10 @@ The next two blocks are always visible, stacked vertically just outside the righ
 
 | Element | Spec |
 |---|---|
-| 「次」 label | Inter 14 px / 600, `text-primary`, alpha 1 |
-| 「次」 preview | 40×40 px glass block |
-| 「その次」 label | Inter 14 px / 600, `text-primary`, alpha 0.7 |
-| 「その次」 preview | 32×32 px glass block, alpha 0.85, centred under the larger preview |
+| NEXT label | Inter 14 px / 600, `text-primary`, alpha 1 |
+| NEXT preview | 40×40 px glass block |
+| ON DECK label | Inter 14 px / 600, `text-primary`, alpha 0.7 |
+| ON DECK preview | 32×32 px glass block, alpha 0.85, centred under the larger preview |
 
 - Size and alpha hierarchy (40 px full-strength → 32 px slightly faded) is the only ordering cue; no extra decoration, numbers or frames.
 - Spacing follows the 16 px grid rhythm: 8 px between a label and its preview, and 16 px between the first preview's bottom edge and the second label.
