@@ -18,6 +18,7 @@ import { BoardEffects } from './effects/BoardEffects'
 import { BubbleParticleSystem } from './effects/BubbleParticleSystem'
 import { WaterSurface } from './effects/WaterSurface'
 import { AIR_PHASE_MS, SPAWN_ROW } from '../game/spawn'
+import type { SoundManager } from '../audio/SoundManager'
 import { DROP_BOOST_VELOCITY } from '../input/constants'
 import { CELL_SIZE } from '../constants/colors'
 import {
@@ -938,5 +939,74 @@ describe('PlayerBoard の描画ポップバック非回帰 (Issue #71 RND-10)', 
     pb.update(ticker(16))
     expect(fallingVisualOf(pb)?.owner).toBe(third)
     expect(fallingVisualOf(pb)?.y).toBe(-CELL_SIZE)
+  })
+})
+
+/**
+ * lock が no-op のときの着地演出 (Issue #71 レビュー N3)。
+ *
+ * 既にはみ出しがある状態で別の満杯列へ着地すると、lockFallingBlock は
+ * no-op になり fallingBlock が残る。この場合、固定されていないので
+ * block-land SFX と BoardEffects.onLand は出さない。ただし
+ * startChainSequence は起動し、既存はみ出しの確定判定 (残存すれば
+ * gameover) まで進むことを固定する。
+ */
+describe('PlayerBoard の lock no-op 時の着地演出 (Issue #71 レビュー N3)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  it('N3-01: 既存はみ出しがある状態で別の満杯列へ着地すると、block-land と onLand は出ないが連鎖継続で gameover まで確定する', async () => {
+    const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
+    const onGameOver = vi.fn()
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    const state = freshState()
+    // 既存はみ出し (col=1)。col=1 は満杯 (6 で統一) で、連鎖の重力でも
+    // 沈まず残存する。はみ出し (2) とも合計 7 の連鎖を作らない。
+    for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
+    state.overflowBlock = { value: 2, col: 1 }
+    // 別の満杯列 col=3 (6 で統一)。ここへ着地すると lock が no-op になる。
+    for (let r = 0; r < state.rows; r++) state.board[r][3] = 6
+    state.board[9][0] = 7 // 7 が残っているので cleared にならない。
+    state.fallingBlock = { value: 3, col: 3, row: 8.99, velocity: 5 }
+    pb = new PlayerBoard({ onGameOver }, soundManager, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16)) // col=3 の上へ着地試行 → lock は no-op。
+
+    // lock が no-op: fallingBlock は固定されず残り、既存はみ出しも不変。
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.fallingBlock?.col).toBe(3)
+    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    // (a) block-land SFX は呼ばれない (init の block-spawn は対象外)。
+    expect(
+      playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'block-land')
+    ).toHaveLength(0)
+    // (b) BoardEffects.onLand は呼ばれない。
+    expect(onLand).not.toHaveBeenCalled()
+
+    // (c) それでも連鎖継続が起動し、既存はみ出しの残存で gameover が
+    // 確定する (game-over SFX と onGameOver で継続の到達を固定する)。
+    await wait(10)
+    expect(state.status).toBe('gameover')
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+    expect(
+      playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'game-over')
+    ).toHaveLength(1)
+    // 終端でも未固定の fallingBlock と既存はみ出しはそのまま保持される。
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
   })
 })

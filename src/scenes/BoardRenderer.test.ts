@@ -17,6 +17,7 @@ import { BoardRenderer } from './BoardRenderer'
 import { applyGravity, clearCells } from '../game/board'
 import {
   createInitialGameState,
+  type BlockValue,
   type FallingBlock,
   type GameState,
 } from '../types/GameState'
@@ -575,6 +576,67 @@ describe('BoardRenderer のはみ出し描画 (Issue #71)', () => {
     renderer.setState(stateB)
     renderer.update()
     expect(overflowInternals(renderer).visuals.has(-1)).toBe(false)
+
+    renderer.destroy({ children: true })
+  })
+})
+
+/**
+ * 盤面 + はみ出し + fallingBlock の 3 者共存描画 (Issue #71 レビュー S1)。
+ *
+ * textPool は setState で `cols*rows + 2` 本まで拡張される (盤面 + はみ出し
+ * + falling の 3 者共存対応)。フォールバック描画 (ガラス不可環境) では
+ * drawBlock が textPool[textIndex] を引くため、3 者が共存して textIndex が
+ * 上限 (cols*rows+1) に達したとき、容量不足だと例外になる。従来の RND 系
+ * テストは共存ケースを描画していなかったため、満杯盤面で上限を実際に
+ * 踏ませて固定する。jsdom ではガラススプライトが null になり、常に
+ * フォールバック経路になる。
+ */
+interface CoexistRendererInternals {
+  visuals: Map<number, CellVisualView>
+  fallingVisual: FallingVisualView | null
+  textPool: { visible: boolean }[]
+  useGlass: boolean
+}
+function coexistInternals(r: BoardRenderer): CoexistRendererInternals {
+  return r as unknown as CoexistRendererInternals
+}
+
+describe('BoardRenderer の3者共存描画 (Issue #71 レビュー S1)', () => {
+  it('RND-12: 満杯盤面 + はみ出し + falling の共存でもフォールバック描画で例外なく描け、textPool を上限まで使い切る', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    // 満杯盤面 (全セル占有)。値は 1..6 を散らし、描画だけが対象。
+    for (let r = 0; r < state.rows; r++) {
+      for (let c = 0; c < state.cols; c++) {
+        state.board[r][c] = (((r + c) % 6) + 1) as BlockValue
+      }
+    }
+    state.overflowBlock = { value: 3, col: 2 }
+    const falling: FallingBlock = { value: 4, col: 1, row: 3.5, velocity: 0 }
+    state.fallingBlock = falling
+    const renderer = new BoardRenderer(state, {}, clock.now)
+
+    // 複数フレーム回しても textPool 由来の例外が出ないこと。
+    expect(() => {
+      for (let i = 0; i < 10; i++) {
+        clock.advance(16)
+        renderer.update()
+      }
+    }).not.toThrow()
+
+    const internals = coexistInternals(renderer)
+    // jsdom ではガラスが使えず、textPool を使うフォールバック経路であること。
+    expect(internals.useGlass).toBe(false)
+    // はみ出し (キー -1) と falling の両方が visual として存在すること。
+    expect(internals.visuals.has(-1)).toBe(true)
+    expect(internals.fallingVisual?.owner).toBe(falling)
+    // プールは 3 者共存の上限 (盤面 cols*rows + はみ出し 1 + falling 1)
+    // ちょうどで、全本が表示に使われている (= 上限の textIndex まで
+    // 到達している)。
+    const total = state.cols * state.rows + 2
+    expect(internals.textPool).toHaveLength(total)
+    expect(internals.textPool.filter(t => t.visible)).toHaveLength(total)
 
     renderer.destroy({ children: true })
   })
