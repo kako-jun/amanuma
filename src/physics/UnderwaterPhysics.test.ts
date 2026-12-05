@@ -70,6 +70,19 @@ describe('stepUnderwaterPhysics の上端 (スポーン位置)', () => {
     expect(f.velocity).toBeCloseTo(2.05) // -(-4.1) * 0.5
   })
 
+  it('D3b: step 後に row がちょうど SPAWN_ROW に一致した場合はクランプも反発も起きない (厳密な < 比較)', () => {
+    // 空中区間 a = 18: v=-2.9, dt=0.05: v' = -2.9 + 18 * 0.05 = -2、
+    // row' = -1.9 + (-2) * 0.05 = -2.0 = SPAWN_ROW ちょうど。
+    // クランプ条件が <= なら row は同じ -2 でも速度が -(-2) * 0.5 = +1 に
+    // 反転してしまうため、速度が負のままであることで厳密な < を固定する。
+    const state = makeState({ value: 1, col: 2, row: -1.9, velocity: -2.9 })
+    stepUnderwaterPhysics(state, 50)
+    const f = state.fallingBlock!
+    expect(f.row).toBe(SPAWN_ROW)
+    expect(f.velocity).toBeCloseTo(-2)
+    expect(f.velocity).toBeLessThan(0)
+  })
+
   it('D3: row=-2 ちょうど (SPAWN_ROW) からはクランプされず落ち始める', () => {
     // 空中区間 a = 18: v = 18 * 0.016 = 0.288、row = -2 + 0.288 * 0.016。
     const state = makeState({ value: 1, col: 2, row: -2, velocity: 0 })
