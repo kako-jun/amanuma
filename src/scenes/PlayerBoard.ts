@@ -85,7 +85,7 @@ export class PlayerBoard extends Container {
    * PlayerBoard 側から emitBubbles / splash / shake を直叩きしない。
    */
   private boardEffects: BoardEffects | null = null
-  /** Next 表示 (Issue #68)。盤面右側に「次」「その次」を出す。 */
+  /** Next 表示 (Issue #68)。盤面右側に「NEXT」「ON DECK」を出す。 */
   private nextPanel: NextPanel | null = null
   /**
    * 着水検知用: 前フレームの fallingBlock.row (Issue #68)。
@@ -226,7 +226,7 @@ export class PlayerBoard extends Container {
     beakerFront.y = 0
     this.addChild(beakerFront)
 
-    // Next 表示 (Issue #68): 盤面の右外に「次」「その次」を縦に並べる。
+    // Next 表示 (Issue #68): 盤面の右外に「NEXT」「ON DECK」を縦に並べる。
     // 対戦時は P1 のパネルが 2 盤面間の余白 (64px) に収まる幅に収める。
     if (this.nextPanel) {
       this.nextPanel.destroy({ children: true })

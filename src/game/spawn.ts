@@ -17,7 +17,7 @@
 import type { GameState } from '../types/GameState'
 import { generateBlockValue } from './randomBlocks'
 
-/** Next キューに保持するブロック数 (「次」と「その次」)。 */
+/** Next キューに保持するブロック数 (「次 (NEXT)」と「その次 (ON DECK)」)。 */
 export const NEXT_QUEUE_LENGTH = 2
 
 /** スポーン行。盤面の 1 セル上 (ビーカー上空)。 */
