@@ -75,8 +75,9 @@ export const WATER_MASK_EDGE_BLUR_PX = 8
  * UV 座標 (0..1) に対する水域 alpha 係数 (1 = そのまま不透明、
  * {@link WATER_MASK_ALPHA} = 水域の内側)。
  *
- * BEAKER_INNER の内側で WATER_MASK_ALPHA まで下がり、矩形の縁から
- * {@link WATER_MASK_EDGE_BLUR_PX} 相当の帯で smoothstep 遷移する。
+ * BEAKER_INNER の内側で WATER_MASK_ALPHA まで下がり、矩形の縁を中心に
+ * {@link WATER_MASK_EDGE_BLUR_PX} 幅の帯 (±blur/2、縁の内側と外側に
+ * 半分ずつ) で smoothstep 遷移する。
  * Canvas に依存しない純粋関数 (マスク生成とテストが共有する)。
  */
 export function waterMaskAlphaFactor(u: number, v: number): number {
@@ -111,58 +112,66 @@ let featherTexture: Texture | null = null
  * 同じマスクで水域の透け (Issue #77) も担う: 水域の内側だけ
  * alpha を {@link WATER_MASK_ALPHA} まで下げ、背後の環境プレートが
  * わずかに透けるようにする (係数は {@link waterMaskAlphaFactor})。
+ *
+ * 装飾機能のため、生成中の例外 (getImageData のセキュリティ例外等) は
+ * 全て null に落とす ({@link loadPlates} が例外を投げない契約を守る)。
  */
 function createFeatherTexture(): Texture | null {
-  if (typeof document === 'undefined') return null
-  const width = FEATHER_MASK_WIDTH
-  const height = FEATHER_MASK_HEIGHT
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return null
-  // 矩形フェザー: 全面不透明から始め、四辺だけを destination-out の
-  // 線形グラデーションで削る。放射グラデーションだと楕円の境界が
-  // 「ドーム/スポットライトの輪」として見えてしまうため、
-  // 写真の矩形に沿った separable なフェードにする。
-  // 外周フェザーは従来通り各辺とも寸法の 12%。
-  ctx.fillStyle = 'rgba(255,255,255,1)'
-  ctx.fillRect(0, 0, width, height)
-  ctx.globalCompositeOperation = 'destination-out'
-  const fadeX = width * 0.12
-  const fadeY = height * 0.12
-  const edges: [number, number, number, number][] = [
-    [0, 0, fadeX, 0], // 左
-    [width, 0, width - fadeX, 0], // 右
-    [0, 0, 0, fadeY], // 上
-    [0, height, 0, height - fadeY], // 下
-  ]
-  for (const [x0, y0, x1, y1] of edges) {
-    const grad = ctx.createLinearGradient(x0, y0, x1, y1)
-    grad.addColorStop(0, 'rgba(0,0,0,1)')
-    grad.addColorStop(1, 'rgba(0,0,0,0)')
-    ctx.fillStyle = grad
+  try {
+    if (typeof document === 'undefined') return null
+    const width = FEATHER_MASK_WIDTH
+    const height = FEATHER_MASK_HEIGHT
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    // 矩形フェザー: 全面不透明から始め、四辺だけを destination-out の
+    // 線形グラデーションで削る。放射グラデーションだと楕円の境界が
+    // 「ドーム/スポットライトの輪」として見えてしまうため、
+    // 写真の矩形に沿った separable なフェードにする。
+    // 外周フェザーは従来通り各辺とも寸法の 12%。
+    ctx.fillStyle = 'rgba(255,255,255,1)'
     ctx.fillRect(0, 0, width, height)
-  }
-  // 水域の透け (Issue #77): 外周フェザーを掛けた後の alpha に、
-  // 水域内だけ WATER_MASK_ALPHA まで下がる係数を画素ごとに乗算する。
-  // グラデーションの重ね描きでは矩形内側だけを均一に下げることが
-  // できないため、ImageData で直接計算する (係数は純粋関数に委譲)。
-  ctx.globalCompositeOperation = 'source-over'
-  const image = ctx.getImageData(0, 0, width, height)
-  const data = image.data
-  for (let y = 0; y < height; y++) {
-    const v = (y + 0.5) / height
-    for (let x = 0; x < width; x++) {
-      const u = (x + 0.5) / width
-      const factor = waterMaskAlphaFactor(u, v)
-      if (factor >= 1) continue
-      const i = (y * width + x) * 4 + 3
-      data[i] = Math.round(data[i] * factor)
+    ctx.globalCompositeOperation = 'destination-out'
+    const fadeX = width * 0.12
+    const fadeY = height * 0.12
+    const edges: [number, number, number, number][] = [
+      [0, 0, fadeX, 0], // 左
+      [width, 0, width - fadeX, 0], // 右
+      [0, 0, 0, fadeY], // 上
+      [0, height, 0, height - fadeY], // 下
+    ]
+    for (const [x0, y0, x1, y1] of edges) {
+      const grad = ctx.createLinearGradient(x0, y0, x1, y1)
+      grad.addColorStop(0, 'rgba(0,0,0,1)')
+      grad.addColorStop(1, 'rgba(0,0,0,0)')
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, width, height)
     }
+    // 水域の透け (Issue #77): 外周フェザーを掛けた後の alpha に、
+    // 水域内だけ WATER_MASK_ALPHA まで下がる係数を画素ごとに乗算する。
+    // グラデーションの重ね描きでは矩形内側だけを均一に下げることが
+    // できないため、ImageData で直接計算する (係数は純粋関数に委譲)。
+    ctx.globalCompositeOperation = 'source-over'
+    const image = ctx.getImageData(0, 0, width, height)
+    const data = image.data
+    for (let y = 0; y < height; y++) {
+      const v = (y + 0.5) / height
+      for (let x = 0; x < width; x++) {
+        const u = (x + 0.5) / width
+        const factor = waterMaskAlphaFactor(u, v)
+        if (factor >= 1) continue
+        const i = (y * width + x) * 4 + 3
+        data[i] = Math.round(data[i] * factor)
+      }
+    }
+    ctx.putImageData(image, 0, 0)
+    return Texture.from(canvas)
+  } catch {
+    // マスク生成は装飾。getImageData 等の例外でも null に落とす。
+    return null
   }
-  ctx.putImageData(image, 0, 0)
-  return Texture.from(canvas)
 }
 
 /**
