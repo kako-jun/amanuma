@@ -238,9 +238,10 @@ export class BoardRenderer extends Container {
     this.fallingVisual = null
     this.ghosts = []
     this.lastDrawMs = 0
-    // 盤面セル数 + fallingBlock 1 個ぶん。お邪魔ブロック等が増えても
+    // 盤面セル数 + はみ出しブロック 1 個 + fallingBlock 1 個ぶん
+    // (3 者が同時に存在しうる)。お邪魔ブロック等が増えても
     // 上限が読みやすいように board セル数を基準にしている。
-    this.ensureTextPool(state.cols * state.rows + 1)
+    this.ensureTextPool(state.cols * state.rows + 2)
     this.draw()
   }
 
