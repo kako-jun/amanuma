@@ -94,7 +94,7 @@ The next two blocks are always visible, stacked vertically just outside the righ
 | First preview (next block) | 40×40 px glass block, alpha 1 |
 | Second preview (the one after) | 32×32 px glass block, alpha 0.85, centred under the larger preview |
 
-- Size and alpha hierarchy (40 px full-strength → 32 px slightly faded), plus vertical position, is the only ordering cue; no labels, numbers, decoration or frames.
+- Size and alpha hierarchy (40 px full-strength → 32 px slightly faded), plus vertical position, is the only ordering cue; no labels, no numeric ordering labels, decoration or frames (the numbers engraved on the glass previews themselves are part of the blocks, not ordering labels).
 - The vertical rhythm is unchanged from the labelled layout: the first preview's top sits 22 px below the panel origin and the second preview's top at 100 px, so panel placement relative to the board is exactly as before.
 - In versus mode each panel sits outside its own board's right edge (12 px gap, 40 px wide — the panel's content width is exactly the 40 px preview width now that no label extends beyond it). For P1 that happens to fit in the margin between the two boards: the boards are 240 px wide with a 64 px gap between them, so P1's panel occupies the middle 40 px of that gap (12 px clear on each side). For P2 there is no following board, so the panel protrudes to the right of the P2 board, ending 52 px beyond its right edge. The two boards plus the gap are centred as a 544 px unit (2 × 240 + 64), but including P2's protruding panel the versus content spans 596 px, so the content's centre sits 26 px to the right of the boards' centre — the versus layout is not symmetric once the panels are counted.
 
