@@ -25,6 +25,7 @@
  */
 
 import { CELL_SIZE } from '../../constants/colors'
+import { OVERFLOW_POSITION_KEY } from '../../game/board'
 import type { BubbleParticleSystem } from './BubbleParticleSystem'
 import type { WaterSurface } from './WaterSurface'
 
@@ -147,10 +148,11 @@ export class BoardEffects {
    */
   onClear(positions: Set<number>): void {
     for (const key of positions) {
-      // はみ出しブロック (Issue #71) は盤面外キー (負数) で通知され、
-      // (row, col) へ復元できない。相変化ゴーストは BoardRenderer 側が
-      // 正しい位置で生成するため、ここでは泡を出さない。
-      if (key < 0) continue
+      // はみ出しブロック (Issue #71) は盤面外キー
+      // (OVERFLOW_POSITION_KEY) で通知され、(row, col) へ復元できない。
+      // 相変化ゴーストは BoardRenderer 側が正しい位置で生成するため、
+      // ここでは泡を出さない。
+      if (key === OVERFLOW_POSITION_KEY) continue
       const row = Math.floor(key / this.cols)
       const col = key % this.cols
       const xPx = col * CELL_SIZE + CELL_SIZE / 2
