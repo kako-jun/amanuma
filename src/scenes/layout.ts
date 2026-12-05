@@ -97,7 +97,9 @@ export function layoutModeForWindow(
  * シーン種別 (`SceneManager` の `SceneKey` と同じ値域)。
  *
  * layout.ts は純粋関数の層なので SceneManager には依存せず、文字列
- * リテラルの union として独自に定義する。
+ * リテラルの union として独自に定義する。値域の一致は main.ts の
+ * `SceneKeySyncCheck` が型レベルで表明しており、片方だけ変えると
+ * コンパイルエラーになる。
  */
 export type LayoutSceneKey = 'title' | 'single' | 'versus' | 'result'
 

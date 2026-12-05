@@ -44,9 +44,25 @@ import {
   singleLayout,
   viewSizeForMode,
   type LayoutMode,
+  type LayoutSceneKey,
 } from './scenes/layout'
 import { initFooterMeta } from './lib/visit-counter'
 import './index.css'
+
+/**
+ * 型レベルの一致表明 (Issue #75): `layout.ts` の `LayoutSceneKey` は、
+ * layout.ts が `SceneManager` に依存しないよう意図的に分離した、
+ * `SceneKey` と同じ値域のコピーである。どちらかにシーンを追加・削除
+ * したら他方も同期すること。同期を忘れると `TypesEqual` が `false` に
+ * なり、`ExpectTrue` がコンパイルエラーにする (型のみで、実行時コード
+ * は生成しない)。両型を import しているここが表明の置き場所になる。
+ */
+type TypesEqual<X, Y> =
+  (<T>() => T extends X ? 1 : 2) extends <T>() => T extends Y ? 1 : 2
+    ? true
+    : false
+type ExpectTrue<T extends true> = T
+export type SceneKeySyncCheck = ExpectTrue<TypesEqual<SceneKey, LayoutSceneKey>>
 
 /** 誌面 (world) 上の各シーンの絶対座標。「宇宙に浮かぶ別ページ」感を出す。 */
 const SCENE_TRANSFORMS = {
