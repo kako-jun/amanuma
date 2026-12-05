@@ -33,9 +33,10 @@ export const OVERFLOW_POSITION_KEY = -1
  * - 列が満杯 (最上段 row 0 が占有) なら `-1` を返す (= 水面より上に乗る
  *   はみ出し着地、Issue #71)。旧仕様の「0 を返して最上段へ上書きさせる」
  *   挙動は廃止した (#70 の上書き着地の解消)。
- * - 着地 row が `fallingBlock.row` より小さい (= もう通り過ぎてる) なら null。
- *   ただし水中物理で振動して row が小さくなる可能性があるので、
- *   「現在の row 以上」を着地条件とする。
+ * - 着地 row が `fallingBlock.row` より小さい (= もう通り過ぎてる) 場合も
+ *   その着地 row をそのまま返す。着地したかどうかの判定は呼び出し側が
+ *   `fallingBlock.row >= landingRow` で行う (水中物理で振動して row が
+ *   小さくなる可能性があるため、呼び出し側はこの比較で判定する)。
  */
 export function findLandingRow(state: GameState): number | null {
   const falling = state.fallingBlock
