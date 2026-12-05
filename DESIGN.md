@@ -87,18 +87,16 @@ Game logic, grid and physics are untouched; only drawn positions are interpolate
 
 ### Next Panel (`src/scenes/NextPanel.ts`, Issue #68)
 
-The next two blocks are always visible, stacked vertically just outside the right edge of the board (12 px gap), with no panel background or frame — the plates carry the texture, the panel is only labels plus glass-block previews (same glass textures as the board):
+The next two blocks are always visible, stacked vertically just outside the right edge of the board (12 px gap), with no panel background or frame — the plates carry the texture, the panel is only glass-block previews (same glass textures as the board). **No text labels at all** (Issue #73): an earlier design used "NEXT" / "ON DECK" labels, but "ON DECK" (61.9 px wide) did not fit in the space beside P1's panel in versus mode and overlapped P2's board; after also considering numeric labels, the final decision (kako, 2026-12-06) was to drop labels entirely and let the existing visual hierarchy carry the order.
 
 | Element | Spec |
 |---|---|
-| 「次」 label | Inter 14 px / 600, `text-primary`, alpha 1 |
-| 「次」 preview | 40×40 px glass block |
-| 「その次」 label | Inter 14 px / 600, `text-primary`, alpha 0.7 |
-| 「その次」 preview | 32×32 px glass block, alpha 0.85, centred under the larger preview |
+| First preview (next block) | 40×40 px glass block, alpha 1 |
+| Second preview (the one after) | 32×32 px glass block, alpha 0.85, centred under the larger preview |
 
-- Size and alpha hierarchy (40 px full-strength → 32 px slightly faded) is the only ordering cue; no extra decoration, numbers or frames.
-- Spacing follows the 16 px grid rhythm: 8 px between a label and its preview, and 16 px between the first preview's bottom edge and the second label.
-- In versus mode each panel sits outside its own board's right edge (12 px gap, 40 px wide). For P1 that happens to fit in the margin between the two boards: the boards are 240 px wide with a 64 px gap between them, so P1's panel occupies the middle 40 px of that gap (12 px clear on each side). For P2 there is no following board, so the panel protrudes to the right of the P2 board, ending 52 px beyond its right edge. The two boards plus the gap are centred as a 544 px unit (2 × 240 + 64), but including P2's protruding panel the versus content spans 596 px, so the content's centre sits 26 px to the right of the boards' centre — the versus layout is not symmetric once the panels are counted.
+- Size and alpha hierarchy (40 px full-strength → 32 px slightly faded), plus vertical position, is the only ordering cue; no labels, no numeric ordering labels, decoration or frames (the numbers engraved on the glass previews themselves are part of the blocks, not ordering labels).
+- The vertical rhythm is unchanged from the labelled layout: the first preview's top sits 22 px below the panel origin and the second preview's top at 100 px, so panel placement relative to the board is exactly as before.
+- In versus mode each panel sits outside its own board's right edge (12 px gap, 40 px wide — the panel's content width is exactly the 40 px preview width now that no label extends beyond it). For P1 that happens to fit in the margin between the two boards: the boards are 240 px wide with a 64 px gap between them, so P1's panel occupies the middle 40 px of that gap (12 px clear on each side). For P2 there is no following board, so the panel protrudes to the right of the P2 board, ending 52 px beyond its right edge. The two boards plus the gap are centred as a 544 px unit (2 × 240 + 64), but including P2's protruding panel the versus content spans 596 px, so the content's centre sits 26 px to the right of the boards' centre — the versus layout is not symmetric once the panels are counted.
 
 ### Title Screen (`src/scenes/TitleScene.ts`)
 

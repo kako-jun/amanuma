@@ -1,15 +1,20 @@
 /**
- * Next 表示パネル (Issue #68)。
+ * Next 表示パネル (Issue #68、ラベル撤去は Issue #73)。
  *
- * 「次」と「その次」の 2 つを縦に並べて表示する in-canvas HUD。
+ * 次に落ちる 2 つのブロックを縦に並べて表示する in-canvas HUD。
  * 盤面の右側 (PlayerBoard ローカルで boardWidth の外) に置かれる前提で、
- * 本クラス自体は幅を持たず、左上を原点にラベル + ブロックプレビューを描く。
+ * 本クラス自体は幅を持たず、左上を原点にブロックプレビューだけを描く。
+ *
+ * ラベルは付けない (kako の最終決定, 2026-12-06, Issue #73)。
+ * かつて「NEXT」「ON DECK」のテキストラベルを付けていたが、対戦時に
+ * 「ON DECK」が P1 パネル横の空きに収まらず P2 盤面に被る問題が判明し、
+ * 数字ラベル案も検討した末、ラベル自体を撤去することになった。
+ * 順序は既存の視覚階層のみで伝える:
+ * - 1 つ目 (次に落ちるブロック): 大きい (40px)・不透明。
+ * - 2 つ目 (その次): 小さい (32px)・やや薄い (alpha 0.85)。
  *
  * デザイン (DESIGN.md):
- * - フォントは Inter、ラベルは text-primary (次) / text-secondary 相当の
- *   alpha (その次) で明快に階層を付ける。
- * - ブロックは盤面と同じガラスブロックテクスチャを使い、「次」を大きく、
- *   「その次」を一回り小さく + やや薄く見せる。
+ * - ブロックは盤面と同じガラスブロックテクスチャを使う。
  * - パネル背景などの装飾は足さない (写実プレートが質感を担う方針)。
  *
  * GameState は参照するだけで mutate しない。キューが変わったときだけ
@@ -20,21 +25,26 @@ import type { BlockValue } from '../types/GameState'
 import { BLOCK_COLORS, UI_TEXT_PRIMARY } from '../constants/colors'
 import { getGlassBlockTexture } from './effects/glassBlock'
 
-/** 「次」プレビューの一辺 [px]。 */
+/** 1 つ目 (次に落ちるブロック) のプレビューの一辺 [px]。 */
 const NEXT_SIZE_PX = 40
-/** 「その次」プレビューの一辺 [px]。 */
+/** 2 つ目 (その次のブロック) のプレビューの一辺 [px]。 */
 const NEXT2_SIZE_PX = 32
 /**
- * ラベルとそのプレビューの間隔 [px]。
- * なお 1 段目プレビュー下端 → 2 段目ラベル間は GAP_PX * 2 = 16px
- * (下の secondTop 計算参照。DESIGN.md の 16px グリッドに沿う)。
+ * 1 つ目プレビューの上端 [px]。
+ * ラベル撤去 (Issue #73) 前の縦リズム (ラベル 14px + 間隔 8px) を
+ * そのまま残した値。パネル全体の配置は PlayerBoard 側で決まるため、
+ * ここではプレビューの相対位置を変えない。
  */
-const GAP_PX = 8
-const LABEL_HEIGHT_PX = 14
+const FIRST_PREVIEW_TOP_PX = 22
+/**
+ * 2 つ目プレビューの上端 [px]。
+ * 1 つ目プレビュー上端 (22) + 1 つ目プレビュー (40) + 間隔 (16)
+ * + 旧ラベル相当の高さ (14) + 間隔 (8) = 100。
+ * ラベル撤去後も従来の縦リズムを維持する。
+ */
+const SECOND_PREVIEW_TOP_PX = 100
 
 export class NextPanel extends Container {
-  private readonly nextLabel: Text
-  private readonly next2Label: Text
   private readonly nextSprite: Sprite
   private readonly next2Sprite: Sprite
   private readonly nextFallback: Graphics
@@ -46,13 +56,9 @@ export class NextPanel extends Container {
 
   constructor() {
     super()
-    this.nextLabel = makeLabel('次', 1)
-    this.nextLabel.y = 0
-    this.addChild(this.nextLabel)
-
     this.nextSprite = new Sprite()
     this.nextSprite.x = 0
-    this.nextSprite.y = LABEL_HEIGHT_PX + GAP_PX
+    this.nextSprite.y = FIRST_PREVIEW_TOP_PX
     this.nextSprite.width = NEXT_SIZE_PX
     this.nextSprite.height = NEXT_SIZE_PX
     this.addChild(this.nextSprite)
@@ -65,16 +71,9 @@ export class NextPanel extends Container {
     this.nextText.y = this.nextSprite.y + NEXT_SIZE_PX / 2
     this.addChild(this.nextText)
 
-    // 2 段目の開始位置: ラベル (14) + 間隔 (8) + 1 段目プレビュー (40)
-    // + 間隔 (GAP_PX * 2 = 16)。
-    const secondTop = LABEL_HEIGHT_PX + GAP_PX + NEXT_SIZE_PX + GAP_PX * 2
-    this.next2Label = makeLabel('その次', 0.7)
-    this.next2Label.y = secondTop
-    this.addChild(this.next2Label)
-
     this.next2Sprite = new Sprite()
     this.next2Sprite.x = (NEXT_SIZE_PX - NEXT2_SIZE_PX) / 2
-    this.next2Sprite.y = secondTop + LABEL_HEIGHT_PX + GAP_PX
+    this.next2Sprite.y = SECOND_PREVIEW_TOP_PX
     this.next2Sprite.width = NEXT2_SIZE_PX
     this.next2Sprite.height = NEXT2_SIZE_PX
     this.next2Sprite.alpha = 0.85
@@ -91,7 +90,7 @@ export class NextPanel extends Container {
 
   /**
    * 表示キューを更新する。値が変わっていない場合は何もしない。
-   * `nextBlocks[0]` = 次、`nextBlocks[1]` = その次。
+   * `nextBlocks[0]` = 次に落ちるブロック、`nextBlocks[1]` = その次のブロック。
    */
   setQueue(nextBlocks: readonly BlockValue[]): void {
     const first = nextBlocks[0]
@@ -117,20 +116,6 @@ export class NextPanel extends Container {
       0.85
     )
   }
-}
-
-function makeLabel(text: string, alpha: number): Text {
-  const t = new Text({
-    text,
-    style: {
-      fontFamily: 'Inter, system-ui, sans-serif',
-      fontSize: 14,
-      fontWeight: '600',
-      fill: UI_TEXT_PRIMARY,
-    },
-  })
-  t.alpha = alpha
-  return t
 }
 
 function makeBlockText(sizePx: number): Text {
@@ -162,7 +147,7 @@ function applyPreview(
   alpha: number
 ): void {
   // 階層付けの alpha は Sprite 経路とフォールバック経路 (Graphics + 数字
-  // Text) の双方に同じ値で適用する (「その次」は 0.85、「次」は 1)。
+  // Text) の双方に同じ値で適用する (2 つ目は 0.85、1 つ目は 1)。
   sprite.alpha = alpha
   fallback.alpha = alpha
   text.alpha = alpha

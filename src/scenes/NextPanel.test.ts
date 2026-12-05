@@ -1,24 +1,31 @@
 /**
- * NextPanel のユニットテスト (Issue #68)。
+ * NextPanel のユニットテスト (Issue #68、ラベル撤去は Issue #73)。
  *
- * 「次」「その次」の 2 つを表示するパネルの差し替え契約を固定する:
+ * 次の 2 つのブロックを表示するパネルの差し替え契約を固定する:
  * - 両要素が defined かつ表示中と異なる場合だけ差し替える。
  * - 同値の再設定では何もしない (shown の参照が同一のまま)。
  * - 長さ 0 / 1 のキューは throw せず無変更。
  * - 長さ 3 以上は [0] / [1] のみ表示する (現挙動固定)。
+ * - ラベルテキストは存在しない (Issue #73 で完全撤去。順序はサイズと
+ *   alpha の階層のみで伝える)。
+ *
+ * 注記: 前回レビューで「ラベルの alpha も assertion すべきか」という
+ * question があったが、Issue #73 でラベル自体が無くなったため moot。
+ * alpha の階層 assertion はプレビュー本体 (フォールバック経路) に対して
+ * 従来どおり維持する (G7)。
  *
  * jsdom 環境ではガラスブロックテクスチャが null フォールバックになるため、
  * 数字は Text 経路で表示される。private の shown / Text は型キャストで観測する。
  */
 import { describe, expect, it } from 'vitest'
-import type { Graphics, Text } from 'pixi.js'
+import type { Container, Graphics, Sprite, Text } from 'pixi.js'
 import { NextPanel } from './NextPanel'
 import type { BlockValue } from '../types/GameState'
 
 interface NextPanelInternals {
   shown: [BlockValue, BlockValue] | null
-  nextLabel: Text
-  next2Label: Text
+  nextSprite: Sprite
+  next2Sprite: Sprite
   nextText: Text
   next2Text: Text
   nextFallback: Graphics
@@ -29,17 +36,63 @@ function internals(panel: NextPanel): NextPanelInternals {
   return panel as unknown as NextPanelInternals
 }
 
+/** パネル配下の全 Text の文字列を集める (ラベル不在の確認用)。 */
+function collectTexts(container: Container): string[] {
+  const texts: string[] = []
+  for (const child of container.children) {
+    const maybeText = child as unknown as Partial<Text>
+    if (typeof maybeText.text === 'string') texts.push(maybeText.text)
+    const maybeContainer = child as unknown as Partial<Container>
+    if (Array.isArray(maybeContainer.children)) {
+      texts.push(...collectTexts(child))
+    }
+  }
+  return texts
+}
+
 describe('NextPanel.setQueue', () => {
-  it('G1: setQueue([3, 5]) で「次」=3・「その次」=5 を表示し、ラベル文字列が一致する', () => {
+  it('G1: setQueue([3, 5]) で 1 つ目=3・2 つ目=5 を表示し、ラベルテキストは存在しない', () => {
     const panel = new NextPanel()
     const p = internals(panel)
-    expect(p.nextLabel.text).toBe('次')
-    expect(p.next2Label.text).toBe('その次')
+    // ラベル用フィールド自体が存在しない (Issue #73 で完全撤去)。
+    expect('nextLabel' in p).toBe(false)
+    expect('next2Label' in p).toBe(false)
 
     panel.setQueue([3, 5])
     expect(p.shown).toEqual([3, 5])
     expect(p.nextText.text).toBe('3')
     expect(p.next2Text.text).toBe('5')
+    // 配下の Text はブロックの数字だけで、ラベル文字列は含まれない。
+    // 総数と内容自体を固定し、別名フィールドや表記ゆれでのラベル再混入も
+    // 検出できるようにする (レビュー N2)。
+    const texts = collectTexts(panel)
+    expect(texts).toHaveLength(2)
+    expect(texts).toEqual(['3', '5'])
+    expect(texts).not.toContain('NEXT')
+    expect(texts).not.toContain('ON DECK')
+    expect(texts).not.toContain('次')
+    expect(texts).not.toContain('その次')
+    panel.destroy({ children: true })
+  })
+
+  it('G8: プレビューの位置とサイズは縦リズム仕様どおり (1つ目 y=22/40px、2つ目 y=100/32px・中央寄せ x=4)', () => {
+    // DESIGN.md: 縦リズムはラベル付きレイアウトから不変 (1つ目上端 22px、
+    // 2つ目上端 100px)。2つ目は 40px 幅の中で中央寄せ (x=4)。
+    const panel = new NextPanel()
+    const p = internals(panel)
+    panel.setQueue([3, 5])
+    expect(p.nextSprite.x).toBe(0)
+    expect(p.nextSprite.y).toBe(22)
+    expect(p.nextSprite.width).toBe(40)
+    expect(p.nextSprite.height).toBe(40)
+    expect(p.nextFallback.x).toBe(0)
+    expect(p.nextFallback.y).toBe(22)
+    expect(p.next2Sprite.x).toBe(4)
+    expect(p.next2Sprite.y).toBe(100)
+    expect(p.next2Sprite.width).toBe(32)
+    expect(p.next2Sprite.height).toBe(32)
+    expect(p.next2Fallback.x).toBe(4)
+    expect(p.next2Fallback.y).toBe(100)
     panel.destroy({ children: true })
   })
 
@@ -96,7 +149,7 @@ describe('NextPanel.setQueue', () => {
     panel.destroy({ children: true })
   })
 
-  it('G7: フォールバック経路でも「その次」は alpha 0.85 で「次」は 1 (Sprite 経路と階層を揃える)', () => {
+  it('G7: フォールバック経路でも 2 つ目は alpha 0.85 で 1 つ目は 1 (Sprite 経路と階層を揃える)', () => {
     // jsdom ではテクスチャが null になり Graphics + 数字 Text の
     // フォールバック経路が使われる。そちらにも alpha 階層が適用される
     // ことを固定する (Issue #68 レビュー nit)。
