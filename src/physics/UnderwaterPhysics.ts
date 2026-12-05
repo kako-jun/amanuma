@@ -66,8 +66,11 @@ export function stepUnderwaterPhysics(state: GameState, deltaMS: number): void {
   // semi-implicit Euler: velocity を先に更新してから row を更新する。
   // 水中: a = g - b - c * v  (符号は下向きを + として定義)。
   // 空中 (中心が水面より上, Issue #75): 浮力・抵抗なしの自由落下 a = g。
-  // 区間の判定はステップ開始時点の row で行う (1 ステップ最大 50ms では
-  // 境界を大きく跨がないため、着水判定 enteredWater の意味論は不変)。
+  // 区間の判定はステップ開始時点の row で行う (意図した設計)。そのため
+  // 速度が大きいステップ (最大 12 row/s × 50ms = 0.6 セル) では、水面を
+  // 跨ぐ 1 ステップが丸ごと自由落下加速度で計算されうる。着水速度への
+  // 影響は E2 テストの実測許容 (±0.6 row/s) の範囲内であり、着水判定
+  // enteredWater の意味論 (跨いだかどうか) 自体は変わらない。
   const aNet =
     falling.row < WATER_ENTRY_ROW
       ? WATER_GRAVITY
