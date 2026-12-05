@@ -28,6 +28,7 @@ import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import type { GameState } from '../types/GameState'
 import { UI_P1, UI_P2 } from '../constants/colors'
+import { VIEW_H, boardTopForBottomAnchor } from './layout'
 import type { SoundManager } from '../audio/SoundManager'
 
 /** 2 つの盤面の間隔 (px)。 */
@@ -134,18 +135,24 @@ export class VersusScene extends Container {
     this.p1.initWithState(p1State)
     this.p2.initWithState(p2State)
 
-    const { width: boardW } = this.p1.getBoardSize()
+    const { width: boardW, height: boardH } = this.p1.getBoardSize()
     // 中央寄せ: 全体幅 = 2*boardW + GAP、左右対称に配置。
     const totalWidth = boardW * 2 + BOARD_GAP_PX
     const baseX = -totalWidth / 2
     this.p1.x = baseX
     this.p2.x = baseX + boardW + BOARD_GAP_PX
-    this.p1.y = 0
-    this.p2.y = 0
+    // 縦はシングルと共有ジオメトリの下端アンカー (Issue #75)。
+    // 本シーンの原点は画面中心なので、ビュー左上原点の boardTop を
+    // 中心原点に変換する。ラベルは盤面上端の 28px 上に追従する。
+    const boardY = boardTopForBottomAnchor(VIEW_H, boardH) - VIEW_H / 2
+    this.p1.y = boardY
+    this.p2.y = boardY
 
     // ラベルは各盤面の左上に。
     this.p1Label.x = this.p1.x
     this.p2Label.x = this.p2.x
+    this.p1Label.y = boardY - 28
+    this.p2Label.y = boardY - 28
   }
 
   /** 1 フレームぶんの更新。両プレイヤーを進める。 */

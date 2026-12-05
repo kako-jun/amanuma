@@ -37,11 +37,10 @@ import { spawnNextBlock } from './game/spawn'
 import { SoundManager } from './audio/SoundManager'
 import { MuteButton } from './audio/MuteButton'
 import { UI_BG } from './constants/colors'
+import { VIEW_H, VIEW_W, singleBoardPosition } from './scenes/layout'
 import { initFooterMeta } from './lib/visit-counter'
 import './index.css'
 
-const VIEW_W = 800
-const VIEW_H = 650
 const VIEW_ASPECT = VIEW_W / VIEW_H
 
 /** 誌面 (world) 上の各シーンの絶対座標。「宇宙に浮かぶ別ページ」感を出す。 */
@@ -369,11 +368,13 @@ async function bootstrap(): Promise<void> {
       ? ensureFalling(restoreState)
       : ensureFallingState()
     gameScene.initWithState(state)
-    // SceneManager 統合モード: board を single ページの中心に置く。
-    // single = (1500, 325) なので、盤面の中心がそこに来るよう x/y を補正。
+    // SceneManager 統合モード: board を single ページ内に配置する。
+    // 配置は layout.ts の純粋関数 (横中央寄せ + ビーカー下端アンカー,
+    // Issue #75) でビュー左上原点に計算し、ページ中心原点の誌面座標へ変換。
     const { width: bw, height: bh } = gameScene.board.getBoardSize()
-    gameScene.board.x = SCENE_TRANSFORMS.single.x - bw / 2
-    gameScene.board.y = SCENE_TRANSFORMS.single.y - bh / 2
+    const pos = singleBoardPosition(VIEW_W, VIEW_H, bw, bh)
+    gameScene.board.x = SCENE_TRANSFORMS.single.x - VIEW_W / 2 + pos.x
+    gameScene.board.y = SCENE_TRANSFORMS.single.y - VIEW_H / 2 + pos.y
 
     gameScene.setRestartSource({
       build: () => {

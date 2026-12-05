@@ -16,6 +16,7 @@ import { PlayerBoard } from './PlayerBoard'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import { spawnNextBlock } from '../game/spawn'
+import { singleBoardPosition } from './layout'
 import type { SoundManager } from '../audio/SoundManager'
 
 export interface RestartSource {
@@ -70,7 +71,8 @@ export class GameScene {
    * 任意の GameState で初期化する。
    *
    * 旧 API 互換モード (`app` あり) では PlayerBoard を再配置し、
-   * `Application.screen.{width,height}` に対して中央寄せする。
+   * 横は `Application.screen` に対して中央寄せ、縦はビーカー下寄せ
+   * (Issue #75: プレート底面基準の下端アンカー、`src/scenes/layout.ts`)。
    * 外部統合モードでは PlayerBoard 自身の (0,0) を起点に置くだけで、
    * 親 (誌面 Container) 側で配置を決める。
    */
@@ -78,10 +80,16 @@ export class GameScene {
     this.board.initWithState(state)
 
     if (this.app !== null) {
-      // 旧 API: Canvas 中央寄せ。
+      // 旧 API: 横中央寄せ + 縦下端アンカー (Issue #75)。
       const { width, height } = this.board.getBoardSize()
-      this.board.x = (this.app.screen.width - width) / 2
-      this.board.y = (this.app.screen.height - height) / 2
+      const pos = singleBoardPosition(
+        this.app.screen.width,
+        this.app.screen.height,
+        width,
+        height
+      )
+      this.board.x = pos.x
+      this.board.y = pos.y
 
       // Ticker は最初の一度だけ登録。
       if (!this.tickerFn) {
