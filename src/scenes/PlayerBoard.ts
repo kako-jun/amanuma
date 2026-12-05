@@ -228,7 +228,8 @@ export class PlayerBoard extends Container {
     this.addChild(beakerFront)
 
     // Next 表示 (Issue #68): 盤面の右外に「次」「その次」を縦に並べる。
-    // 対戦時は P1 のパネルが 2 盤面間の余白 (64px) に収まる幅に収める。
+    // 対戦時は P1 のパネルが 2 盤面間の余白 (VERSUS_BOARD_GAP_PX = 96px、
+    // layout.ts) の中に置かれる。
     if (this.nextPanel) {
       this.nextPanel.destroy({ children: true })
       this.nextPanel = null

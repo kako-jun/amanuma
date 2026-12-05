@@ -103,6 +103,71 @@ export interface BoardPosition {
   y: number
 }
 
+/**
+ * 対戦の 2 盤面の間隔 [px] (Issue #75 方針4)。
+ *
+ * 変更前は 64px で、P1 の Next パネル横の空きは 64 - 12 = 52px しかなく、
+ * 英語ラベル「ON DECK」(実測 61.9px 幅, PR #74) が P2 盤面へはみ出して
+ * いた。96px に広げるとパネル横の空きは 84px になり、ラベルを置いても
+ * P2 盤面まで 22.1px のクリアランスが残る。コンテンツ全体 (下記
+ * {@link versusLayout}) は 628px で、800px ビューに 86px ずつの
+ * 左右マージンを取って中央に収まる。
+ */
+export const VERSUS_BOARD_GAP_PX = 96
+
+/** 対戦のレイアウト一式 (ビュー左上原点)。 */
+export interface VersusLayout {
+  viewW: number
+  viewH: number
+  /** 2 盤面の間隔 [px]。 */
+  gapPx: number
+  /** P1 盤面の左上。 */
+  p1BoardX: number
+  /** P2 盤面の左上。 */
+  p2BoardX: number
+  /** 両盤面共通の上端 (下端アンカー, 方針1)。 */
+  boardY: number
+  /** コンテンツ全体 (P2 の Next パネルの張り出し込み) の左端。 */
+  contentLeftPx: number
+  /** コンテンツ全体の幅 [px]。 */
+  contentWidthPx: number
+}
+
+/**
+ * 対戦のレイアウトを計算する (Issue #75 方針4)。
+ *
+ * 中央寄せの単位は盤面だけではなく、P2 の Next パネルが盤面右端から
+ * 外側へ張り出す分 (gap 12px + 幅 40px = 52px) を含めたコンテンツ
+ * 全体とする。これによりペア全体が 1 つの構図としてビューの中央に
+ * 置かれ、外側マージンが左右均等になる (変更前は盤面のみを中央寄せ
+ * していたため、コンテンツの中心が 26px 右にずれていた)。
+ * P1 の Next パネルは 2 盤面の間の空間に収まる (盤面右端から 12px、
+ * パネル右端から相手盤面まで 44px)。
+ *
+ * 対戦は横長ビュー専用 (縦レイアウトの対象外)。
+ */
+export function versusLayout(
+  boardWidthPx: number,
+  boardHeightPx: number
+): VersusLayout {
+  const contentWidthPx =
+    boardWidthPx * 2 +
+    VERSUS_BOARD_GAP_PX +
+    NEXT_PANEL_GAP_PX +
+    NEXT_PANEL_WIDTH_PX
+  const contentLeftPx = (VIEW_W - contentWidthPx) / 2
+  return {
+    viewW: VIEW_W,
+    viewH: VIEW_H,
+    gapPx: VERSUS_BOARD_GAP_PX,
+    p1BoardX: contentLeftPx,
+    p2BoardX: contentLeftPx + boardWidthPx + VERSUS_BOARD_GAP_PX,
+    boardY: boardTopForBottomAnchor(VIEW_H, boardHeightPx),
+    contentLeftPx,
+    contentWidthPx,
+  }
+}
+
 /** シングルプレイのレイアウト一式 (ビュー左上原点)。 */
 export interface SingleLayout {
   mode: LayoutMode

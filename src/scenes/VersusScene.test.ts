@@ -209,10 +209,10 @@ describe('VersusScene.transferGarbage 送信量計算 (S12)', () => {
 })
 
 /**
- * 対戦配置と Next パネルの対応 (Issue #68)。
+ * 対戦配置と Next パネルの対応 (Issue #68、間隔は Issue #75 方針4 で変更)。
  *
- * 盤面幅 240px (5 列 × 48) + 間隔 64px で 2 盤面が並ぶ。P1 の Next パネルは
- * 盤面右端 +12px から幅 40px で、2 盤面間の余白 (64px) に収まり P2 盤面に
+ * 盤面幅 240px (5 列 × 48) + 間隔 96px で 2 盤面が並ぶ。P1 の Next パネルは
+ * 盤面右端 +12px から幅 40px で、2 盤面間の余白 (96px) に収まり P2 盤面に
  * 重ならないこと、各パネルが自分のプレイヤーのキューだけを表示すること
  * (キュー独立) を固定する。
  */
@@ -232,16 +232,25 @@ describe('VersusScene の配置と Next パネル (Issue #68)', () => {
     return (pb as unknown as { nextPanel: PanelView }).nextPanel
   }
 
-  it('H1: P2 盤面は P1 から 240+64=304px 右にあり、P1 パネル全域が P2 盤面より左で重ならない', () => {
+  it('H1: P2 盤面は P1 から 240+96=336px 右にあり、P1 パネル全域が P2 盤面より左で重ならない', () => {
     scene = new VersusScene({})
     scene.initWithStates(freshState(), freshState())
 
-    expect(scene.p2.x - scene.p1.x).toBe(240 + 64)
+    expect(scene.p2.x - scene.p1.x).toBe(240 + 96)
     const panel = panelOf(scene.p1)
     // パネルは盤面右端 +12px (= 252) から幅 40px → 全域は +252〜+292。
     expect(panel.x).toBe(252)
     expect(scene.p1.x + panel.x + 40).toBeLessThan(scene.p2.x)
     expect(scene.p1.x + panel.x + 40).toBe(scene.p1.x + 292)
+    // パネル右端から P2 盤面までのクリアランスは 96 - 52 = 44px。
+    expect(scene.p2.x - (scene.p1.x + panel.x + 40)).toBe(44)
+    // パネル横の空き幅 (パネル左端 → P2 盤面左端) は 96 - 12 = 84px。
+    // 英語ラベル「ON DECK」(実測 61.9px 幅, PR #74) を置いても P2 盤面
+    // まで 84 - 61.9 = 22.1px のクリアランスが残り、はみ出さない。
+    const freeBesidePanel = scene.p2.x - (scene.p1.x + panel.x)
+    expect(freeBesidePanel).toBe(84)
+    expect(freeBesidePanel - 61.9).toBeCloseTo(22.1)
+    expect(freeBesidePanel).toBeGreaterThan(61.9 + 12)
   })
 
   it('H4: P2 パネルは P2 盤面の右外にあり盤面と重ならず、右端が盤面右端から 52px 張り出す', () => {
@@ -261,22 +270,27 @@ describe('VersusScene の配置と Next パネル (Issue #68)', () => {
     expect(panelRight).toBe(boardRight + 52)
   })
 
-  it('H5: Versus 全体のコンテンツ範囲は 596px で、盤面のみの中央寄せ (544px) に対して中心が 26px 右にずれる', () => {
+  it('H5: Versus 全体のコンテンツ範囲は 628px で、パネル込みで中央寄せされ中心のずれがない (Issue #75 方針4)', () => {
     // ラベル (P1 / P2 の Text) の幅は jsdom では実測できないため、ここでは
     // 定数から数値計算できる範囲 (盤面・パネルの位置と幅) のみに固定する。
     scene = new VersusScene({})
     scene.initWithStates(freshState(), freshState())
 
-    // 盤面のみ: 全体幅 2*240+64=544 が中央寄せされ、左右対称 (-272〜+272)。
-    expect(scene.p1.x).toBe(-272)
-    expect(scene.p2.x + 240).toBe(272)
+    // 盤面のみの範囲: 2*240+96=576 で、コンテンツ中央寄せのため
+    // 盤面範囲自体は左に寄る (-314〜+262)。
+    expect(scene.p1.x).toBe(-314)
+    expect(scene.p2.x + 240).toBe(262)
     // コンテンツ全体: 左端は P1 盤面左端、右端は P2 パネルの右端。
     const contentLeft = scene.p1.x
     const contentRight = scene.p2.x + panelOf(scene.p2).x + 40
-    expect(contentRight).toBe(324)
-    expect(contentRight - contentLeft).toBe(596)
-    // 中心は盤面中央 (0) から 26px 右 = 中央寄せはパネル込みでは非対称。
-    expect((contentLeft + contentRight) / 2).toBe(26)
+    expect(contentRight).toBe(314)
+    expect(contentRight - contentLeft).toBe(628)
+    // パネル込みで中央寄せされるため中心はビュー中央 (0) と一致し、
+    // 変更前 (盤面のみ中央寄せ) の 26px のずれは解消される。ビュー
+    // (800px) に対する外側マージンは左右とも (800-628)/2 = 86px。
+    expect((contentLeft + contentRight) / 2).toBe(0)
+    expect(400 - contentRight).toBe(86)
+    expect(contentLeft + 400).toBe(86)
   })
 
   it('H3: P1 パネルは P1 のキュー、P2 パネルは P2 のキューを表示する', () => {

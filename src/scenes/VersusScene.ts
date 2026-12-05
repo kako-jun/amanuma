@@ -28,11 +28,8 @@ import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import type { GameState } from '../types/GameState'
 import { UI_P1, UI_P2 } from '../constants/colors'
-import { VIEW_H, boardTopForBottomAnchor } from './layout'
+import { VIEW_W, versusLayout } from './layout'
 import type { SoundManager } from '../audio/SoundManager'
-
-/** 2 つの盤面の間隔 (px)。 */
-const BOARD_GAP_PX = 64
 
 export interface VersusSceneCallbacks {
   /** P1 が勝った直後に呼ばれる。 */
@@ -136,15 +133,15 @@ export class VersusScene extends Container {
     this.p2.initWithState(p2State)
 
     const { width: boardW, height: boardH } = this.p1.getBoardSize()
-    // 中央寄せ: 全体幅 = 2*boardW + GAP、左右対称に配置。
-    const totalWidth = boardW * 2 + BOARD_GAP_PX
-    const baseX = -totalWidth / 2
-    this.p1.x = baseX
-    this.p2.x = baseX + boardW + BOARD_GAP_PX
-    // 縦はシングルと共有ジオメトリの下端アンカー (Issue #75)。
-    // 本シーンの原点は画面中心なので、ビュー左上原点の boardTop を
-    // 中心原点に変換する。ラベルは盤面上端の 28px 上に追従する。
-    const boardY = boardTopForBottomAnchor(VIEW_H, boardH) - VIEW_H / 2
+    // 配置は layout.ts の versusLayout (Issue #75 方針4): 2 盤面の間隔を
+    // 広げ、P2 の Next パネルの張り出し込みのコンテンツ全体を中央寄せ
+    // する。本シーンの原点は画面中心なので、ビュー左上原点の座標を
+    // 中心原点に変換する。縦はシングルと共有ジオメトリの下端アンカー。
+    // ラベルは盤面上端の 28px 上に追従する。
+    const layout = versusLayout(boardW, boardH)
+    this.p1.x = layout.p1BoardX - VIEW_W / 2
+    this.p2.x = layout.p2BoardX - VIEW_W / 2
+    const boardY = layout.boardY - layout.viewH / 2
     this.p1.y = boardY
     this.p2.y = boardY
 
