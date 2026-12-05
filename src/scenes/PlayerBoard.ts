@@ -49,6 +49,7 @@ import {
   spawnNextBlock,
 } from '../game/spawn'
 import { DROP_BOOST_VELOCITY } from '../input/constants'
+import { NEXT_PANEL_GAP_PX } from './layout'
 import type { SoundManager } from '../audio/SoundManager'
 
 export interface PlayerBoardCallbacks {
@@ -227,14 +228,14 @@ export class PlayerBoard extends Container {
     this.addChild(beakerFront)
 
     // Next 表示 (Issue #68): 盤面の右外に次の 2 つをラベルなしで縦に並べる
-    // (Issue #73)。対戦時は P1 のパネルが 2 盤面間の余白 (64px) に収まる
-    // 幅に収める。
+    // (Issue #73)。対戦時は P1 のパネルが 2 盤面間の余白 (VERSUS_BOARD_GAP_PX = 96px、
+    // layout.ts) の中に置かれる。
     if (this.nextPanel) {
       this.nextPanel.destroy({ children: true })
       this.nextPanel = null
     }
     const nextPanel = new NextPanel()
-    nextPanel.x = boardWidthPx + 12
+    nextPanel.x = boardWidthPx + NEXT_PANEL_GAP_PX
     nextPanel.y = 0
     nextPanel.setQueue(state.nextBlocks)
     this.addChild(nextPanel)

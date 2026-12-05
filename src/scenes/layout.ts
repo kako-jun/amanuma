@@ -1,0 +1,276 @@
+/**
+ * ゲーム画面のレイアウト計算 (純粋関数, Issue #75)。
+ *
+ * 盤面・Next パネル・HUD の配置はすべてここで計算し、シーン側は結果を
+ * 適用するだけにする。DOM / PixiJS の表示オブジェクトに依存しないため
+ * 単体テストで寸法を固定できる。
+ *
+ * 下寄せの定義 (Issue #75 方針1): 余白は盤面矩形ではなく「ビーカー
+ * プレート写真の見た目の底面」から測る。プレート写真は盤面矩形より下に
+ * {@link beakerPlateBottomOverflowPx} だけはみ出す (BEAKER_INNER.bottom
+ * が 1 未満のため) ので、盤面矩形基準で余白を取ると写真の底が画面下端に
+ * 近づかない。
+ */
+import { BEAKER_INNER } from '../assets/plates'
+
+/** 横長ビューの論理サイズ (従来の誌面ページサイズ)。 */
+export const VIEW_W = 800
+export const VIEW_H = 650
+
+/**
+ * ビーカープレート底面から画面下端までの余白 [px] (Issue #75)。
+ *
+ * 変更前は上下中央寄せで、プレート底面〜画面下端は約 34.8px
+ * (盤面矩形基準では約 85px) の死にスペースがあった。本定数で
+ * 16px に定義し、盤面にアンカーされる要素 (水面・ブロック・エフェクト・
+ * Next パネル) は盤面ごと一体で追従する。
+ */
+export const BEAKER_BOTTOM_MARGIN_PX = 16
+
+/** Next パネルが盤面右端の外側に置かれる間隔 [px] (DESIGN.md §4)。 */
+export const NEXT_PANEL_GAP_PX = 12
+/** Next パネルの幅 [px] (1 つ目のプレビュー 40px, DESIGN.md §4)。 */
+export const NEXT_PANEL_WIDTH_PX = 40
+
+/**
+ * プレート写真が盤面矩形の下にはみ出す量 [px]。
+ *
+ * 写真の水域 (BEAKER_INNER) が盤面矩形に一致するようスケールするため、
+ * 写真全体の高さは boardHeight / (bottom - top) になり、下端は
+ * boardHeight * (1 - bottom) / (bottom - top) だけ盤面の下に出る。
+ * 240×480 の盤面では約 50.2px。
+ */
+export function beakerPlateBottomOverflowPx(boardHeightPx: number): number {
+  return (
+    (boardHeightPx * (1 - BEAKER_INNER.bottom)) /
+    (BEAKER_INNER.bottom - BEAKER_INNER.top)
+  )
+}
+
+/**
+ * プレート写真が盤面矩形の左にはみ出す量 [px] (同上の横方向版)。
+ *
+ * 本番コードからは未使用で、テスト / 幾何検証 (プレート左右端が
+ * ビュー内に収まることの確認) のために export している。
+ */
+export function beakerPlateLeftOverflowPx(boardWidthPx: number): number {
+  return (
+    (boardWidthPx * BEAKER_INNER.left) /
+    (BEAKER_INNER.right - BEAKER_INNER.left)
+  )
+}
+
+/**
+ * 下端アンカー時の盤面上端 y [px] (ビュー左上原点)。
+ *
+ * プレート底面 = boardTop + boardHeight + overflow が
+ * viewHeight - BEAKER_BOTTOM_MARGIN_PX に一致するよう逆算する。
+ */
+export function boardTopForBottomAnchor(
+  viewHeightPx: number,
+  boardHeightPx: number
+): number {
+  return (
+    viewHeightPx -
+    BEAKER_BOTTOM_MARGIN_PX -
+    beakerPlateBottomOverflowPx(boardHeightPx) -
+    boardHeightPx
+  )
+}
+
+/** 縦長ビューの論理サイズ (縦持ちシングルプレイ専用, Issue #75)。 */
+export const PORTRAIT_VIEW_W = 420
+export const PORTRAIT_VIEW_H = 740
+
+/** レイアウトモード。ウィンドウのアスペクトで決まる。 */
+export type LayoutMode = 'landscape' | 'portrait'
+
+/** ウィンドウ寸法からレイアウトモードを判定する (縦長 = portrait)。 */
+export function layoutModeForWindow(
+  windowWidthPx: number,
+  windowHeightPx: number
+): LayoutMode {
+  return windowHeightPx > windowWidthPx ? 'portrait' : 'landscape'
+}
+
+/**
+ * シーン種別 (`SceneManager` の `SceneKey` と同じ値域)。
+ *
+ * layout.ts は純粋関数の層なので SceneManager には依存せず、文字列
+ * リテラルの union として独自に定義する。値域の一致は main.ts の
+ * `SceneKeySyncCheck` が型レベルで表明しており、片方だけ変えると
+ * コンパイルエラーになる。
+ */
+export type LayoutSceneKey = 'title' | 'single' | 'versus' | 'result'
+
+/**
+ * 実際に使うレイアウトモードを判定する (Issue #75)。
+ *
+ * 縦長ウィンドウでも portrait になるのはシングルプレイ中のみで、
+ * タイトル / 対戦 / リザルトは横長ビューのまま表示する (対戦の
+ * 縦レイアウトは対象外)。横長ウィンドウでは常に landscape。
+ */
+export function layoutModeForScene(
+  windowWidthPx: number,
+  windowHeightPx: number,
+  sceneKey: LayoutSceneKey
+): LayoutMode {
+  return layoutModeForWindow(windowWidthPx, windowHeightPx) === 'portrait' &&
+    sceneKey === 'single'
+    ? 'portrait'
+    : 'landscape'
+}
+
+/** モードに対応するビューの論理サイズ。 */
+export function viewSizeForMode(mode: LayoutMode): {
+  width: number
+  height: number
+} {
+  return mode === 'portrait'
+    ? { width: PORTRAIT_VIEW_W, height: PORTRAIT_VIEW_H }
+    : { width: VIEW_W, height: VIEW_H }
+}
+
+export interface BoardPosition {
+  x: number
+  y: number
+}
+
+/**
+ * 対戦の 2 盤面の間隔 [px] (Issue #75 方針4)。
+ *
+ * 変更前は 64px で、P1 の Next パネル横の空きは 64 - 12 = 52px しかなく、
+ * 英語ラベル「ON DECK」(実測 61.9px 幅, PR #74) が P2 盤面へはみ出して
+ * いた。96px に広げるとパネル横の空きは 84px になり、ラベルを置いても
+ * P2 盤面まで 22.1px のクリアランスが残る (ラベル自体は #73 の最終決定で
+ * 撤去されたが、この寸法が間隔決定の根拠だったため記録として残す)。コンテンツ全体 (下記
+ * {@link versusLayout}) は 628px で、800px ビューに 86px ずつの
+ * 左右マージンを取って中央に収まる。
+ */
+export const VERSUS_BOARD_GAP_PX = 96
+
+/** 対戦のレイアウト一式 (ビュー左上原点)。 */
+export interface VersusLayout {
+  viewW: number
+  viewH: number
+  /** 2 盤面の間隔 [px]。 */
+  gapPx: number
+  /** P1 盤面の左上。 */
+  p1BoardX: number
+  /** P2 盤面の左上。 */
+  p2BoardX: number
+  /** 両盤面共通の上端 (下端アンカー, 方針1)。 */
+  boardY: number
+  /** コンテンツ全体 (P2 の Next パネルの張り出し込み) の左端。 */
+  contentLeftPx: number
+  /** コンテンツ全体の幅 [px]。 */
+  contentWidthPx: number
+}
+
+/**
+ * 対戦のレイアウトを計算する (Issue #75 方針4)。
+ *
+ * 中央寄せの単位は盤面だけではなく、P2 の Next パネルが盤面右端から
+ * 外側へ張り出す分 (gap 12px + 幅 40px = 52px) を含めたコンテンツ
+ * 全体とする。これによりペア全体が 1 つの構図としてビューの中央に
+ * 置かれ、外側マージンが左右均等になる (変更前は盤面のみを中央寄せ
+ * していたため、コンテンツの中心が 26px 右にずれていた)。
+ * P1 の Next パネルは 2 盤面の間の空間に収まる (盤面右端から 12px、
+ * パネル右端から相手盤面まで 44px)。
+ *
+ * 対戦は横長ビュー専用 (縦レイアウトの対象外)。
+ */
+export function versusLayout(
+  boardWidthPx: number,
+  boardHeightPx: number
+): VersusLayout {
+  const contentWidthPx =
+    boardWidthPx * 2 +
+    VERSUS_BOARD_GAP_PX +
+    NEXT_PANEL_GAP_PX +
+    NEXT_PANEL_WIDTH_PX
+  const contentLeftPx = (VIEW_W - contentWidthPx) / 2
+  return {
+    viewW: VIEW_W,
+    viewH: VIEW_H,
+    gapPx: VERSUS_BOARD_GAP_PX,
+    p1BoardX: contentLeftPx,
+    p2BoardX: contentLeftPx + boardWidthPx + VERSUS_BOARD_GAP_PX,
+    boardY: boardTopForBottomAnchor(VIEW_H, boardHeightPx),
+    contentLeftPx,
+    contentWidthPx,
+  }
+}
+
+/** シングルプレイのレイアウト一式 (ビュー左上原点)。 */
+export interface SingleLayout {
+  mode: LayoutMode
+  viewW: number
+  viewH: number
+  /** 盤面の左上。 */
+  boardX: number
+  boardY: number
+  /**
+   * Next パネルの左上 (盤面にアンカーされる要素として一体で追従)。
+   *
+   * nextPanelX / nextPanelY は本番コードからは未使用で、テスト /
+   * 幾何検証 (パネルがビュー内に収まることの確認) のために保持している。
+   */
+  nextPanelX: number
+  nextPanelY: number
+}
+
+/**
+ * シングルプレイのレイアウトを計算する (Issue #75 方針2)。
+ *
+ * - landscape: 従来の 800×650 ビュー。横は盤面単体の中央寄せ、縦は
+ *   下端アンカー (方針1)。
+ * - portrait: 420×740 の縦フレームに「1人用として必要な領域」
+ *   (盤面 + Next パネル) を 1 単位として構成する。横は盤面+Next の
+ *   コンテンツ幅 (240 + 12 + 40 = 292px) を中央寄せし、プレート写真の
+ *   左はみ出し (約 39.8px) を含めてもフレーム内に収まる。縦は横長と
+ *   同じ下端アンカーで、盤面上端より上に空中フェーズのブロック
+ *   (SPAWN_ROW 分) と余白が確保される。レターボックス縮小ではない
+ *   ため、盤面は等倍のままプレイできる。
+ *
+ * 対戦は portrait の対象外 (横長ビューのまま表示する)。
+ */
+export function singleLayout(
+  mode: LayoutMode,
+  boardWidthPx: number,
+  boardHeightPx: number
+): SingleLayout {
+  const { width: viewW, height: viewH } = viewSizeForMode(mode)
+  const boardY = boardTopForBottomAnchor(viewH, boardHeightPx)
+  const boardX =
+    mode === 'portrait'
+      ? (viewW - (boardWidthPx + NEXT_PANEL_GAP_PX + NEXT_PANEL_WIDTH_PX)) / 2
+      : (viewW - boardWidthPx) / 2
+  return {
+    mode,
+    viewW,
+    viewH,
+    boardX,
+    boardY,
+    nextPanelX: boardX + boardWidthPx + NEXT_PANEL_GAP_PX,
+    nextPanelY: boardY,
+  }
+}
+
+/**
+ * シングルプレイの盤面位置 (ビュー左上原点, 横長)。
+ *
+ * 横方向は従来通り盤面単体を中央寄せし、縦方向だけ下端アンカーに変える
+ * (Issue #75 方針1: 横持ちの挙動は下寄せのみ反映)。
+ */
+export function singleBoardPosition(
+  viewWidthPx: number,
+  viewHeightPx: number,
+  boardWidthPx: number,
+  boardHeightPx: number
+): BoardPosition {
+  return {
+    x: (viewWidthPx - boardWidthPx) / 2,
+    y: boardTopForBottomAnchor(viewHeightPx, boardHeightPx),
+  }
+}

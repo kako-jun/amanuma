@@ -222,7 +222,8 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
       return null
     }
     // row: 有限の数 (浮力で浮動小数になりうる) かつ妥当範囲。
-    // 下限はスポーン位置 SPAWN_ROW (ビーカー上空, Issue #68)。
+    // 下限はスポーン位置 SPAWN_ROW (ビーカー上空, Issue #68 / #75 で -2)。
+    // SPAWN_ROW 定数を参照するため、スポーン再定義には自動で追従する。
     if (
       typeof fb.row !== 'number' ||
       !Number.isFinite(fb.row) ||

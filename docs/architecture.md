@@ -183,7 +183,7 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 
 ### 境界処理
 
-- 上端 (`row < SPAWN_ROW`): `row` を `SPAWN_ROW` (= -1、盤面の 1 セル上 = ビーカー上空のスポーン行、Issue #68) にクランプし、上向き速度を反発係数 `0.5` で反転。スポーンは上空から始まるため、水面 (`row = 0`) はクランプせず通過する。ブロック中心が水面を下向きに跨いだ瞬間 (row が -0.5 を跨ぐ) の着水判定は純粋関数 `enteredWater` (`src/game/spawn.ts`) が担い、着水スプラッシュは `BoardEffects.onEnterWater` が発火する。
+- 上端 (`row < SPAWN_ROW`): `row` を `SPAWN_ROW` (= -2、ビーカー上空のスポーン行。ブロック底面と水面の間隔がちょうど 1 セル, Issue #68 / #75) にクランプし、上向き速度を反発係数 `0.5` で反転。スポーンは上空から始まるため、水面 (`row = 0`) はクランプせず通過する。ブロック中心が水面を下向きに跨いだ瞬間 (row が -0.5 を跨ぐ) の着水判定は純粋関数 `enteredWater` (`src/game/spawn.ts`) が担い、着水スプラッシュは `BoardEffects.onEnterWater` が発火する。
 - 下端 (`row > rows - 1`): `row` を `rows - 1` にクランプし、下向き速度を 0 にする。**着水後の board セル固定 (`board[r][c] = value`) や着水エフェクト (波紋・水しぶき・横揺れ) は本関数の責務外で、Issue #17 / #18 で実装する**。
 
 ### 範囲外
@@ -229,7 +229,7 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 5. `runChain` が解決したら:
    - `countSevens(state) === 0` なら `state.status = 'cleared'` (= 全ての 7 を消したら勝ち)。
    - そうでなければ水面ルール (Issue #71): はみ出しブロック (`state.overflowBlock`) が残っていれば `state.status = 'gameover'`。
-   - どちらでもなければ `spawnNextBlock(state)` (`src/game/spawn.ts`) でスポーンする: Next キュー `state.nextBlocks` (常に 2 個、`NEXT_QUEUE_LENGTH = 2`。[0] = 次に落ちるブロック、[1] = その次) の先頭を新しい `fallingBlock` (スポーン行 `SPAWN_ROW = -1`、中央列) にセットし、キューを 1 つ進めて末尾を `generateBlockValue()` で補充する。スポーンは空中へ常に行うため、スポーン不能による `gameover` は無い。
+   - どちらでもなければ `spawnNextBlock(state)` (`src/game/spawn.ts`) でスポーンする: Next キュー `state.nextBlocks` (常に 2 個、`NEXT_QUEUE_LENGTH = 2`。[0] = 次に落ちるブロック、[1] = その次) の先頭を新しい `fallingBlock` (スポーン行 `SPAWN_ROW = -2`、中央列) にセットし、キューを 1 つ進めて末尾を `generateBlockValue()` で補充する。スポーンは空中へ常に行うため、スポーン不能による `gameover` は無い。
 6. `isChaining = false` に戻して通常ループに復帰。
 
 ### ブロック出現確率 (`randomBlocks.ts`)
@@ -243,9 +243,16 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 - **Next キュー**: `GameState.nextBlocks: BlockValue[]` は常に `NEXT_QUEUE_LENGTH` (= 2) 個を保持する。[0] が次に落ちるブロック、[1] がその次で、表示は `src/scenes/NextPanel.ts` (盤面右外に縦 2 段) が担う。表示にラベルは付けず、順序はサイズ・alpha・位置の階層のみで伝える (Issue #73)。お題からは `buildGameStateFromPuzzle` が先頭 2 つを初期キューにする。
 - **キュー長の不変条件と防御 (Issue #68)**: `GameState.nextBlocks` は常に `NEXT_QUEUE_LENGTH` (= 2) 個であることが不変条件で、生成元 (`loadPuzzle` の `buildGameStateFromPuzzle` / `gameStateCodec` の deserialize 検証) が保証する。一方、`spawnNextBlock` の `?? generateBlockValue(rng)` フォールバックと `NextPanel.setQueue` の長さ違いへの寛容な扱いは、`initWithState` 等で任意局面が渡された場合の防御として意図的に残す (通常経路では発火しない)。
 - **スポーン**: `spawnNextBlock` はキューの先頭を消費して `fallingBlock` にし (列 = 盤面中央、行 = `SPAWN_ROW`、速度 0)、キューを 1 つ進めて末尾を `generateBlockValue(rng)` で補充する。既に `fallingBlock` がある場合のみ何もせず `false` を返す。スポーン位置の占有はスポーンを妨げない (Issue #71 で `isSpawnBlocked` / `ignoreSpawnBlocked` を廃止)。
-- **スポーン位置**: `SPAWN_ROW = -1` = 盤面の 1 セル上 (ビーカー上空)。ブロックはここで空中フェーズ (Issue #71、下記) を過ごしてから水中物理で落ち、水面 (`row = 0`) を通過する (上端クランプは `SPAWN_ROW`、上記「境界処理」参照)。
+- **スポーン位置**: `SPAWN_ROW = -2` (ビーカー上空, Issue #75 で -1 から再定義)。ブロックは row -2 の 1 セルを占め、その底面 (board y=-1) と水面 (board y=0) の間隔はちょうど 1 セル (48px)。はみ出しブロックが乗る row -1 とは重ならない。ブロックはここで空中フェーズ (Issue #71、下記) を過ごしてから落ち、水面 (`row = 0`) を通過する (上端クランプは `SPAWN_ROW`、上記「境界処理」参照)。落下のうち中心が水面より上にある空中区間は浮力・粘性抵抗なしの自由落下 (加速度 = `WATER_GRAVITY` = 18 row/s^2) で、スポーン位置から着水まで約 0.41 秒・着水速度 約 7.3 row/s と、水中終端速度 (約 7.5 row/s) にほぼ揃うため間延びしない (Issue #75)。
 - **ポップバック修正**: `BoardRenderer` の落下ブロック描画補間 (`FallingVisual`) は追随対象の `FallingBlock` 参照 (`owner`) を保持し、オブジェクトが変われば (= 新しいブロックがスポーンされれば) 補間状態を作り直す。旧実装は列一致だけで前ブロックの補間状態を引き継ぎ、新ブロックが着地位置からスポーン位置へバネで跳ね戻って見えていた。
 - **セーブ形式のバージョン (Issue #68)**: `nextBlock` (単一) から `nextBlocks` キューへの変更は破壊的なため、`src/persistence/gameStateCodec.ts` の `GAME_STATE_FORMAT_VERSION` を 1 → 2 に上げた。v1 形式のセーブデータ / `?state=` URL は破棄される (deserialize で null になり、復元されず通常のお題ロードに進む)。
+
+### ゲーム画面レイアウト (Issue #75)
+
+配置計算は `src/scenes/layout.ts` の純粋関数に集約し、シーン側は結果を適用するだけにする。
+
+- **ビーカー下寄せ**: ゲーム画面 (シングル / 対戦共通) の縦配置は下端アンカー。余白は盤面矩形ではなくプレート写真の見た目の底面から測る定数 `BEAKER_BOTTOM_MARGIN_PX = 16` で定義する。プレート写真は盤面矩形より下に約 50.2px はみ出す (`beakerPlateBottomOverflowPx`: 盤面高さ × (1 - BEAKER_INNER.bottom) / (BEAKER_INNER.bottom - BEAKER_INNER.top)) ため、横長 800×650 では盤面上端は y≈103.8 (変更前は中央寄せで y=85、プレート底面〜画面下端は約 34.8px → 16px)。水面・ブロック・エフェクト・Next パネルは盤面にアンカーされ一体で追従する。対戦は `VersusScene` が同じアンカーを使い、P1/P2 ラベルは盤面上端の 28px 上に追従する。
+- **縦持ち 1 人用レイアウト**: ウィンドウが縦長でシングルプレイ中のときだけ、ビューが縦フレーム 420×740 (`PORTRAIT_VIEW_W` × `PORTRAIT_VIEW_H`) になり、`singleLayout('portrait', ...)` が盤面 + Next パネル (コンテンツ幅 292px) を中央寄せ + 下端アンカーで配置する (盤面左上 = (64, 約 193.8)、Next パネルはその右 12px)。レターボックス縮小ではないため盤面は等倍でプレイできる。タイトル / 対戦 / リザルトは縦長ウィンドウでも従来の横長ビュー (800×650) のまま表示する (対戦の縦レイアウトは対象外)。切り替えは `main.ts` の `refreshLayout()` がリサイズ / シーン遷移のたびにビュー寸法・`SceneManager.setViewport()`・背景プレート・ミュートボタン・シングル盤面位置を再計算するだけで、GameState には触らない。
 
 ### 空中フェーズ (Issue #71)
 
@@ -255,7 +262,7 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 - **終了**: タイマー満了で落下フェーズへ遷移し、以後は現行通り `stepUnderwaterPhysics` → `enteredWater` で着水スプラッシュ → `findLandingRow` で着地。↓ (`tryDrop`) は空中フェーズを即時終了して落下を開始する (既存の高速落下操作の意味を空中でも維持する解釈。新規操作は追加しない)。
 - **フレーム単位の消費**: 満了したフレームは丸ごと空中フェーズとして消費される (そのフレームでは落下は始まらない) ため、実効ホバー時間は `AIR_PHASE_MS` + 最大 1 フレームになる (AIR-03 テストで固定済みの意味論)。
 - **タイマーの保持場所**: `PlayerBoard.airPhaseRemainingMs` (GameState には持たせない)。`update` は `status='playing'` かつ非連鎖時のみ物理・タイマーを進めるため、ポーズ中・連鎖中は自然に止まる。
-- **復元**: gameStateCodec の形式は変えない。復元・初期化 (`initWithState`) 時、fallingBlock が `row <= SPAWN_ROW` なら空中フェーズ (タイマーは全量 `AIR_PHASE_MS` にリセット = 安全側)、水中 (`row > SPAWN_ROW`) なら落下フェーズ (タイマー 0) として導出する。
+- **復元**: gameStateCodec の形式は変えない。復元・初期化 (`initWithState`) 時、fallingBlock が `row <= SPAWN_ROW` なら空中フェーズ (タイマーは全量 `AIR_PHASE_MS` にリセット = 安全側)、水中 (`row > SPAWN_ROW`) なら落下フェーズ (タイマー 0) として導出する。なお Issue #75 で `SPAWN_ROW` が -1 → -2 に変わったため、導出式は不変でも境界値の変化で分類が変わる: #75 以前のセーブで空中ホバー中だった `fallingBlock.row = -1` は、従来は空中フェーズとして復元されたが、新コードでは落下フェーズとして再開される (形式バージョンは据え置きで受理される)。
 
 ### はみ出しブロックと水面 gameover (Issue #71)
 
@@ -329,7 +336,7 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 
 ### 呼び出しタイミング (`GameScene`)
 
-1. **ブロックが水面を通過したとき** (Issue #68 で変更): スポーンはビーカー上空 (`SPAWN_ROW = -1`) で起きるため、スポーン時点では波紋・泡は出さない (旧 `onSpawn` のスポーン時点スプラッシュは廃止。SFX `block-spawn` はスポーン時に従来通り鳴る)。落下中ブロックの中心が水面 (`board y=0`) を下向きに跨いだフレーム (純粋関数 `enteredWater`: row が -0.5 を跨ぐ) で `PlayerBoard` が `BoardEffects.onEnterWater(col)` を呼ぶ。
+1. **ブロックが水面を通過したとき** (Issue #68 で変更): スポーンはビーカー上空 (`SPAWN_ROW = -2`) で起きるため、スポーン時点では波紋・泡は出さない (旧 `onSpawn` のスポーン時点スプラッシュは廃止。SFX `block-spawn` はスポーン時に従来通り鳴る)。落下中ブロックの中心が水面 (`board y=0`) を下向きに跨いだフレーム (純粋関数 `enteredWater`: row が -0.5 を跨ぐ) で `PlayerBoard` が `BoardEffects.onEnterWater(col)` を呼ぶ。
    - `WaterSurface.splash(x, 0.7)`: 控えめな波紋。
    - `BubbleParticleSystem.emitBubbles({ x, y: 0, kind: 'spawn', count: 3 })`: 3 個の泡。
 2. **ブロックが盤面下部 (積層) に着水したとき** (= `tick` 内で `landingRow` に到達した瞬間): `BoardEffects.onLand(row, col)` を呼ぶ。

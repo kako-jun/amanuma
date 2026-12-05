@@ -33,12 +33,9 @@ import {
   getFeatherTexture,
 } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
+import { VIEW_H, VIEW_W } from './layout'
 
 export type TitleAction = 'single' | 'versus' | 'exit'
-
-/** 画面 (誌面ページ) の論理サイズ。全面写真の cover 計算に使う。 */
-const VIEW_W = 800
-const VIEW_H = 650
 
 /** ロゴ組のレイアウト (TitleScene ローカル座標、中心 = 画面中心)。 */
 const JP_LABEL_Y = -252

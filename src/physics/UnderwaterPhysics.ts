@@ -1,5 +1,5 @@
 import type { GameState } from '../types/GameState'
-import { SPAWN_ROW } from '../game/spawn'
+import { SPAWN_ROW, WATER_ENTRY_ROW } from '../game/spawn'
 
 /**
  * 水中物理パラメータ。row/s 単位で扱う (1 行 = `cellSize` ピクセルだが、
@@ -18,6 +18,14 @@ import { SPAWN_ROW } from '../game/spawn'
  * - WATER_BUOYANCY: 上向き浮力 [row/s^2]。重力の約 1/3 で、ブロックは沈む方向。
  * - WATER_DRAG: 粘性抵抗係数 [1/s]。速度に比例した減衰、大きいほどブレーキ強。
  * - MAX_VELOCITY: 終端速度の安全上限 [row/s]。
+ *
+ * 空中区間 (Issue #75): ブロック中心が水面より上 (`row < WATER_ENTRY_ROW`)
+ * にある間は水の中ではないため、浮力・粘性抵抗を適用せず重力のみの
+ * 自由落下にする (加速度 = WATER_GRAVITY = 18 row/s^2)。スポーン位置
+ * (row=-2) から中心が水面を跨ぐ (row=-0.5) までの 1.5 セルを静止から
+ * 落ちると約 0.41 秒・着水速度 約 7.3 row/s で、水中物理の終端速度
+ * (約 7.5 row/s) とほぼ揃うため、着水で急に減速せず「間延びしない短い
+ * 落下」になる。水中に入ったステップから従来の浮力・抵抗モデルに戻る。
  */
 export const WATER_GRAVITY = 18.0
 export const WATER_BUOYANCY = 6.0
@@ -56,8 +64,17 @@ export function stepUnderwaterPhysics(state: GameState, deltaMS: number): void {
   const dt = clampedMS / 1000
 
   // semi-implicit Euler: velocity を先に更新してから row を更新する。
-  // a = g - b - c * v  (符号は下向きを + として定義)
-  const aNet = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * falling.velocity
+  // 水中: a = g - b - c * v  (符号は下向きを + として定義)。
+  // 空中 (中心が水面より上, Issue #75): 浮力・抵抗なしの自由落下 a = g。
+  // 区間の判定はステップ開始時点の row で行う (意図した設計)。そのため
+  // 速度が大きいステップ (最大 12 row/s × 50ms = 0.6 セル) では、水面を
+  // 跨ぐ 1 ステップが丸ごと自由落下加速度で計算されうる。着水速度への
+  // 影響は E2 テストの実測許容 (±0.6 row/s) の範囲内であり、着水判定
+  // enteredWater の意味論 (跨いだかどうか) 自体は変わらない。
+  const aNet =
+    falling.row < WATER_ENTRY_ROW
+      ? WATER_GRAVITY
+      : WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * falling.velocity
   let nextVelocity = falling.velocity + aNet * dt
 
   // 終端速度の安全上限。物理パラメータ的にも MAX_VELOCITY を超えないはずだが、

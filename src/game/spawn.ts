@@ -9,10 +9,12 @@
  * 従来は PlayerBoard / GameScene / main.ts にスポーン処理が重複していたが、
  * 本モジュールに一本化する。
  *
- * スポーン位置: ビーカー上空 = 盤面上方。`row = SPAWN_ROW (-1)` は盤面の
- * 1 セル上 (board y<0) で、ブロックはここから水中物理で滑らかに落ち、
- * 中心が水面 (board y=0) を跨いだ瞬間に着水スプラッシュが出る
- * ({@link enteredWater})。
+ * スポーン位置: ビーカー上空 = 盤面上方。`row = SPAWN_ROW (-2)` のブロックは
+ * board y=-2..-1 の 1 セルを占め、その底面は board y=-1 の線 = 水面
+ * (board y=0) のちょうど 1 セル (1 ブロック分) 上にある。つまり空中フェーズ中、
+ * ホバーするブロックの底面と水面の間にはちょうど 1 セル分の空間が空く
+ * (Issue #75)。ブロックはここから落ち、中心が水面 (board y=0) を跨いだ
+ * 瞬間に着水スプラッシュが出る ({@link enteredWater})。
  */
 import type { GameState } from '../types/GameState'
 import { generateBlockValue } from './randomBlocks'
@@ -20,8 +22,17 @@ import { generateBlockValue } from './randomBlocks'
 /** Next キューに保持するブロック数 (次に落ちるブロックとその次のブロック)。 */
 export const NEXT_QUEUE_LENGTH = 2
 
-/** スポーン行。盤面の 1 セル上 (ビーカー上空)。 */
-export const SPAWN_ROW = -1
+/**
+ * スポーン行 (Issue #75 で -1 → -2 に再定義)。
+ *
+ * ブロックは row -2 の 1 セルを占める。その底面は board y=-1 で、
+ * 水面 (board y=0) との間隔はちょうど 1 セル (= CELL_SIZE 48px)。
+ * はみ出しブロック (満杯列の上に乗るブロック、Issue #71) は row -1 を
+ * 占めるため、スポーン位置とは 1 セル分ずれて重ならない。落下ブロックは
+ * 落下中に row -1 を通過するが、着地判定 (`findLandingRow` /
+ * `fallingBlock.row >= landingRow`) は従来通りで影響を受けない。
+ */
+export const SPAWN_ROW = -2
 
 /**
  * 空中フェーズの長さ (ms, Issue #71)。
