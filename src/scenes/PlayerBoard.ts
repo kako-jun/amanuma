@@ -314,12 +314,23 @@ export class PlayerBoard extends Container {
         const landedCol = state.fallingBlock.col
         state.fallingBlock.row = landingRow
         lockFallingBlock(state)
-        // はみ出し着地 (landingRow = -1, Issue #71) は水面より上で水に
-        // 触れていないため、着水スプラッシュ (onLand) は出さない。
-        if (landingRow >= 0) {
-          this.boardEffects?.onLand(landingRow, landedCol)
+        // lock の成否は fallingBlock の有無の変化で判定する (Issue #71
+        // レビュー N3)。既にはみ出しがある状態で別の満杯列に着地すると
+        // lockFallingBlock は no-op になり fallingBlock が残る。その場合、
+        // 固定されていないのに着地音・着水演出を出すのは不正確なので、
+        // block-land SFX と onLand は実際に固定できた場合にだけ出す。
+        const locked = state.fallingBlock === null
+        if (locked) {
+          // はみ出し着地 (landingRow = -1, Issue #71) は水面より上で水に
+          // 触れていないため、着水スプラッシュ (onLand) は出さない。
+          if (landingRow >= 0) {
+            this.boardEffects?.onLand(landingRow, landedCol)
+          }
+          this.soundManager?.playSfx('block-land')
         }
-        this.soundManager?.playSfx('block-land')
+        // startChainSequence は lock が no-op でも起動する (現状維持)。
+        // 既存はみ出しの解消 (沈み込み) や水面ルールでの gameover 確定は
+        // この連鎖継続に依存しており、止めると自己回復が壊れるため。
         this.startChainSequence()
       }
     }
