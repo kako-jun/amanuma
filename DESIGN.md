@@ -79,8 +79,8 @@ Game logic, grid and physics are untouched; only drawn positions are interpolate
 
 - Spring follow (stiffness K=210, damping ratio 0.82) from logical to drawn position, with landing squash on a second spring (K=320, damping ratio 0.42).
 - Falling blocks drift on a sine (≈2.4 px, ≈3.5 s period) and leave faint afterimages; settled blocks breathe ±0.7 px with per-cell phase.
-- **Spawn from above the beaker (Issue #68)**: a new block appears one cell above the board (board y=-1, above the waterline) and falls in from the sky — it does not pop in at the water surface. The falling block's interpolation state is tied to that block object; when a new block spawns, the interpolation restarts at the spawn position instead of springing back from the previous block's landing position (no pop-back).
-- **Air phase (Issue #71)**: the spawned block first hovers in the air for `AIR_PHASE_MS` (2000 ms) — no underwater physics, its logical row stays at the spawn row while the existing sine sway keeps it alive visually, and the player picks a column. Only after the timer (or a ↓ press, which ends the phase immediately) does it start falling. The hover is a logic phase, not a new visual treatment: no extra graphics are drawn for it.
+- **Spawn from above the beaker (Issue #68, gap redefined in #75)**: a new block appears in the sky at board y=-2..-1 (`SPAWN_ROW = -2`), so its bottom face hovers exactly one cell (48 px) above the waterline, and falls in from there — it does not pop in at the water surface. While its centre is above the waterline it free-falls (gravity only, no buoyancy/drag; ≈0.41 s to water entry at ≈7.3 row/s, close to the underwater terminal velocity ≈7.5 row/s, so the short fall does not feel drawn out). The falling block's interpolation state is tied to that block object; when a new block spawns, the interpolation restarts at the spawn position instead of springing back from the previous block's landing position (no pop-back).
+- **Air phase (Issue #71)**: the spawned block first hovers in the air (at `SPAWN_ROW = -2`, one cell of clear space under it, Issue #75) for `AIR_PHASE_MS` (2000 ms) — no underwater physics, its logical row stays at the spawn row while the existing sine sway keeps it alive visually, and the player picks a column. Only after the timer (or a ↓ press, which ends the phase immediately) does it start falling. The hover is a logic phase, not a new visual treatment: no extra graphics are drawn for it.
 - **Overflow block above the waterline (Issue #71)**: a block that lands on a full column rests one cell above the waterline (board y=-1) instead of overwriting the top cell. It is drawn with the same spring interpolation as settled blocks, so a block visibly sitting above the water-surface line is itself the "above this line is out" cue — no additional marker is drawn (the water-surface line remains the only sanctioned vector cue, and extra bands would compete with the photographic plates).
 - **Water-entry splash (Issue #68)**: nothing splashes at spawn time. The splash fires when the falling block's centre crosses the water surface (board y=0): a restrained ripple (intensity 0.7) plus 3 bubbles — quieter than the landing splash (intensity 1.0, 4 bubbles).
 - **Clear = phase change into bubbles**: a cleared block crumbles/collapses in place, emits light as it gasifies (layered glowing orbs with a white core on a sine curve), then becomes a column of rising bubbles from the same position. It must read as "the block turns into bubbles", not as a plain fade-out.
@@ -126,7 +126,8 @@ Highly crafted yet simple: a full-bleed generated image, a logo, one beaker moti
 - Minimum tap target maintained at 48px
 
 ### Game Canvas
-- Size: `800px` wide x `650px` tall
+- Size: `800px` wide x `650px` tall (landscape view; portrait single-play view is `420px` x `740px`, see §8)
+- Beaker bottom anchoring (Issue #75): in game scenes (single and versus) the board is anchored to the bottom of the view, not vertically centred. The margin is defined from the beaker plate's visible bottom edge — the plate extends ≈50.2 px below the board rectangle (`BEAKER_INNER` bottom .918) — as `BEAKER_BOTTOM_MARGIN_PX = 16` px (`src/scenes/layout.ts`). In the landscape view the board top sits at y≈103.8 (was 85 centred; plate-bottom margin was ≈34.8 px). Everything anchored to the board (waterline, blocks, effects, Next panel) follows as one unit.
 - Border: 2px solid `#7c3aed`
 - Glow: `box-shadow: 0 0 20px rgba(124,58,237,0.4)`
 - Centered on page
@@ -195,7 +196,7 @@ In-canvas depth comes from the photographs themselves and from the glass blocks'
 | Orientation / Size | Behavior |
 |---|---|
 | Desktop landscape | Canvas centered, P1/P2 panels on sides, controls below or keyboard |
-| Portrait mobile | Canvas scaled to fit width, controls stacked below |
+| Portrait mobile | Single play switches to a dedicated portrait layout (420×740 logical view: board + Next panel composed for one player, board at full scale, bottom-anchored); title / versus / result keep the landscape 800×650 view letterboxed (Issue #75) |
 | Landscape mobile | Canvas on one side, controls on the other side |
 
 - Canvas maintains aspect ratio (800:650) and scales down via CSS `max-width: 100%`
