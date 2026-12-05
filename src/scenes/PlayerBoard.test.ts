@@ -1010,3 +1010,84 @@ describe('PlayerBoard の lock no-op 時の着地演出 (Issue #71 レビュー 
     expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
   })
 })
+
+/**
+ * lock 成功時の着地演出 (Issue #71 レビュー第2巡 nit)。
+ *
+ * N3-01 は lock が no-op のときに演出が出ないこと (負側) を固定したが、
+ * 固定成功時に演出が本当に出ること (正側) は未固定だった。block-land
+ * 呼出を丸ごと消しても全テストが緑になる穴を塞ぐため、正側を固定する。
+ * - はみ出し固定成功時: block-land SFX は 1 回出るが、onLand は出ない
+ *   (GOV-08 の対)。
+ * - 通常着地時: onLand が 1 回、block-land SFX も 1 回出る。
+ */
+describe('PlayerBoard の lock 成功時の着地演出 (Issue #71 レビュー第2巡)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  it('N3-02: 満杯列へ着地してはみ出しとして固定されると block-land が 1 回呼ばれ、onLand は呼ばれない', async () => {
+    const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    const state = freshState()
+    // col=1 は満杯 (6 で統一)。ここへ着地すると landingRow=-1 で
+    // はみ出しとして固定される (GOV-08 と同じ土台)。
+    for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
+    state.board[9][0] = 7 // 7 が残っているので cleared にならない。
+    state.fallingBlock = { value: 2, col: 1, row: 8.99, velocity: 5 }
+    pb = new PlayerBoard({}, soundManager, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16)) // 満杯列の上へ着地 → はみ出しとして固定。
+    await wait(10)
+
+    // 固定自体は成功している (はみ出しとして保持される)。
+    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.fallingBlock).toBeNull()
+    // 固定成功したので block-land SFX は 1 回出る (init の block-spawn は対象外)。
+    expect(
+      playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'block-land')
+    ).toHaveLength(1)
+    // はみ出し着地は水に触れていないため onLand は出ない (GOV-08 と対)。
+    expect(onLand).not.toHaveBeenCalled()
+  })
+
+  it('N3-03: 満杯でない列へ通常着地すると onLand が 1 回呼ばれ、block-land も 1 回呼ばれる', async () => {
+    const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    const state = freshState()
+    state.board[0][0] = 7 // 7 が残っているので cleared にならない。
+    // 空の col=2 の最下段 (row=9) へ通常着地する。
+    state.fallingBlock = { value: 1, col: 2, row: 8.99, velocity: 5 }
+    pb = new PlayerBoard({}, soundManager, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16)) // 着地 → 固定。
+    await wait(10)
+
+    // 固定自体は成功している (盤面に置かれ、落下ブロックは消える)。
+    expect(state.board[9][2]).toBe(1)
+    expect(state.fallingBlock).not.toBeNull() // 連鎖後に次ブロックがスポーン済み。
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+    // 着地演出: onLand が着地セル (row=9, col=2) で 1 回出る。
+    expect(onLand).toHaveBeenCalledTimes(1)
+    expect(onLand).toHaveBeenCalledWith(9, 2)
+    // block-land SFX も 1 回出る (init の block-spawn は対象外)。
+    expect(
+      playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'block-land')
+    ).toHaveLength(1)
+  })
+})
