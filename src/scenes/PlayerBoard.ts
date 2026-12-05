@@ -42,7 +42,12 @@ import {
   lockFallingBlock,
 } from '../game/board'
 import { runChain } from '../game/ChainRunner'
-import { enteredWater, spawnNextBlock } from '../game/spawn'
+import {
+  AIR_PHASE_MS,
+  SPAWN_ROW,
+  enteredWater,
+  spawnNextBlock,
+} from '../game/spawn'
 import { DROP_BOOST_VELOCITY } from '../input/constants'
 import type { SoundManager } from '../audio/SoundManager'
 
@@ -88,6 +93,17 @@ export class PlayerBoard extends Container {
    * スポーン / 初期化のたびに現在行でリセットし、水面通過を一度だけ検知する。
    */
   private prevFallingRow: number | null = null
+  /**
+   * 空中フェーズの残り時間 (ms, Issue #71)。
+   *
+   * GameState には持たせない。復元時は fallingBlock.row から導出する:
+   * `row <= SPAWN_ROW` なら空中フェーズ (タイマーは全量リセット = 安全側)、
+   * 水中 (`row > SPAWN_ROW`) なら落下フェーズ (残り 0)。これにより
+   * gameStateCodec の形式を変えずに復元で壊れない。
+   * 進行は update 内 (status='playing' かつ非連鎖時のみ呼ばれる経路) でのみ
+   * 減らすため、ポーズ中・連鎖中は自然に止まる。
+   */
+  private airPhaseRemainingMs: number = 0
   private isChaining: boolean = false
   /** 連鎖中に「あとで送るお邪魔」のキュー。対戦時に相手に伝えるための一時バッファ。 */
   private pendingGarbageOut: number = 0
@@ -126,6 +142,12 @@ export class PlayerBoard extends Container {
     this.state = state
     this.isChaining = false
     this.pendingGarbageOut = 0
+    // 空中フェーズの復元 (Issue #71): row <= SPAWN_ROW の fallingBlock は
+    // 空中フェーズとしてタイマー全量で再開し、水中なら落下フェーズ。
+    this.airPhaseRemainingMs =
+      state.fallingBlock !== null && state.fallingBlock.row <= SPAWN_ROW
+        ? AIR_PHASE_MS
+        : 0
 
     if (this.renderer) {
       this.renderer.destroy({ children: true })
@@ -260,6 +282,17 @@ export class PlayerBoard extends Container {
     }
 
     if (!this.isChaining && state.fallingBlock !== null) {
+      // 空中フェーズ (Issue #71): タイマーが残っている間は水中物理を適用せず
+      // row は SPAWN_ROW に留まる (描画側の sine 揺れは従来通り)。
+      // 左右移動 (tryMove) はこの間も有効。
+      if (this.airPhaseRemainingMs > 0) {
+        this.airPhaseRemainingMs -= ticker.deltaMS
+        this.prevFallingRow = state.fallingBlock.row
+        this.renderer?.update()
+        this.boardEffects?.update(ticker.deltaMS)
+        return
+      }
+
       const prevRow = this.prevFallingRow ?? state.fallingBlock.row
       stepUnderwaterPhysics(state, ticker.deltaMS)
 
@@ -353,6 +386,8 @@ export class PlayerBoard extends Container {
       // (着水は水面通過時に onEnterWater で発火する, Issue #68)。
       // 着水検知の前回行は新しいブロックのスポーン行でリセットする。
       this.prevFallingRow = state.fallingBlock?.row ?? null
+      // 新ブロックは空中フェーズから始まる (Issue #71)。
+      this.airPhaseRemainingMs = AIR_PHASE_MS
       this.soundManager?.playSfx('block-spawn')
       this.isChaining = false
     })
@@ -375,7 +410,13 @@ export class PlayerBoard extends Container {
     falling.col = newCol
   }
 
-  /** ↓ 高速落下。velocity を加速する。 */
+  /**
+   * ↓ 高速落下。velocity を加速する。
+   *
+   * 空中フェーズ中 (Issue #71) はフェーズを即時終了して落下を開始する
+   * (既存の「高速落下」操作の意味を空中でも維持する解釈。新規操作の追加
+   * ではない)。落下開始と同時に通常通り velocity も加速する。
+   */
   tryDrop(): void {
     const state = this.state
     if (state === null) return
@@ -383,6 +424,7 @@ export class PlayerBoard extends Container {
     if (this.isChaining) return
     const falling = state.fallingBlock
     if (falling === null) return
+    if (this.airPhaseRemainingMs > 0) this.airPhaseRemainingMs = 0
     falling.velocity += DROP_BOOST_VELOCITY
   }
 
