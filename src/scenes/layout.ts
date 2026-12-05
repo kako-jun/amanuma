@@ -140,9 +140,7 @@ export function singleLayout(
   const boardY = boardTopForBottomAnchor(viewH, boardHeightPx)
   const boardX =
     mode === 'portrait'
-      ? (viewW -
-          (boardWidthPx + NEXT_PANEL_GAP_PX + NEXT_PANEL_WIDTH_PX)) /
-        2
+      ? (viewW - (boardWidthPx + NEXT_PANEL_GAP_PX + NEXT_PANEL_WIDTH_PX)) / 2
       : (viewW - boardWidthPx) / 2
   return {
     mode,
