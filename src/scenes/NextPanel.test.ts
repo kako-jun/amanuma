@@ -1,7 +1,7 @@
 /**
  * NextPanel のユニットテスト (Issue #68)。
  *
- * 「次」「その次」の 2 つを表示するパネルの差し替え契約を固定する:
+ * 「NEXT」「ON DECK」の 2 つを表示するパネルの差し替え契約を固定する:
  * - 両要素が defined かつ表示中と異なる場合だけ差し替える。
  * - 同値の再設定では何もしない (shown の参照が同一のまま)。
  * - 長さ 0 / 1 のキューは throw せず無変更。
@@ -30,11 +30,11 @@ function internals(panel: NextPanel): NextPanelInternals {
 }
 
 describe('NextPanel.setQueue', () => {
-  it('G1: setQueue([3, 5]) で「次」=3・「その次」=5 を表示し、ラベル文字列が一致する', () => {
+  it('G1: setQueue([3, 5]) で「NEXT」=3・「ON DECK」=5 を表示し、ラベル文字列が一致する', () => {
     const panel = new NextPanel()
     const p = internals(panel)
-    expect(p.nextLabel.text).toBe('次')
-    expect(p.next2Label.text).toBe('その次')
+    expect(p.nextLabel.text).toBe('NEXT')
+    expect(p.next2Label.text).toBe('ON DECK')
 
     panel.setQueue([3, 5])
     expect(p.shown).toEqual([3, 5])
@@ -96,7 +96,7 @@ describe('NextPanel.setQueue', () => {
     panel.destroy({ children: true })
   })
 
-  it('G7: フォールバック経路でも「その次」は alpha 0.85 で「次」は 1 (Sprite 経路と階層を揃える)', () => {
+  it('G7: フォールバック経路でも「ON DECK」は alpha 0.85 で「NEXT」は 1 (Sprite 経路と階層を揃える)', () => {
     // jsdom ではテクスチャが null になり Graphics + 数字 Text の
     // フォールバック経路が使われる。そちらにも alpha 階層が適用される
     // ことを固定する (Issue #68 レビュー nit)。
