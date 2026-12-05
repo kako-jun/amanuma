@@ -223,12 +223,13 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 `GameScene` の Ticker は以下のフローを毎フレーム回す:
 
 1. `state.status !== 'playing'` または `isChaining` なら描画のみ。
-2. `fallingBlock` があれば `stepUnderwaterPhysics(state, deltaMS)` で物理を進める。
-3. `findLandingRow(state)` で着地 row を取得し、現在の `fallingBlock.row` がそれ以上なら着地と判定。
+2. `fallingBlock` が空中フェーズ (Issue #71) なら物理を進めずタイマーだけ減らす (下記「空中フェーズ」参照)。落下フェーズなら `stepUnderwaterPhysics(state, deltaMS)` で物理を進める。
+3. `findLandingRow(state)` で着地 row を取得し、現在の `fallingBlock.row` がそれ以上なら着地と判定。満杯列では着地 row は `-1` (はみ出し着地)。
 4. 着地時は row をスナップして `lockFallingBlock(state)` → `runChain()` を起動 (`isChaining = true`)。
 5. `runChain` が解決したら:
    - `countSevens(state) === 0` なら `state.status = 'cleared'` (= 全ての 7 を消したら勝ち)。
-   - そうでなければ `spawnNextBlock(state)` (`src/game/spawn.ts`) でスポーンする: Next キュー `state.nextBlocks` (常に 2 個、`NEXT_QUEUE_LENGTH = 2`。[0] = 次、[1] = その次) の先頭を新しい `fallingBlock` (スポーン行 `SPAWN_ROW = -1`、中央列) にセットし、キューを 1 つ進めて末尾を `generateBlockValue()` で補充する。スポーンできなければ (スポーン位置が埋まっている) `gameover`。
+   - そうでなければ水面ルール (Issue #71): はみ出しブロック (`state.overflowBlock`) が残っていれば `state.status = 'gameover'`。
+   - どちらでもなければ `spawnNextBlock(state)` (`src/game/spawn.ts`) でスポーンする: Next キュー `state.nextBlocks` (常に 2 個、`NEXT_QUEUE_LENGTH = 2`。[0] = 次、[1] = その次) の先頭を新しい `fallingBlock` (スポーン行 `SPAWN_ROW = -1`、中央列) にセットし、キューを 1 つ進めて末尾を `generateBlockValue()` で補充する。スポーンは空中へ常に行うため、スポーン不能による `gameover` は無い。
 6. `isChaining = false` に戻して通常ループに復帰。
 
 ### ブロック出現確率 (`randomBlocks.ts`)
@@ -241,10 +242,32 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 
 - **Next キュー**: `GameState.nextBlocks: BlockValue[]` は常に `NEXT_QUEUE_LENGTH` (= 2) 個を保持する。[0] が「次」、[1] が「その次」で、表示は `src/scenes/NextPanel.ts` (盤面右外に縦 2 段) が担う。お題からは `buildGameStateFromPuzzle` が先頭 2 つを初期キューにする。
 - **キュー長の不変条件と防御 (Issue #68)**: `GameState.nextBlocks` は常に `NEXT_QUEUE_LENGTH` (= 2) 個であることが不変条件で、生成元 (`loadPuzzle` の `buildGameStateFromPuzzle` / `gameStateCodec` の deserialize 検証) が保証する。一方、`spawnNextBlock` の `?? generateBlockValue(rng)` フォールバックと `NextPanel.setQueue` の長さ違いへの寛容な扱いは、`initWithState` 等で任意局面が渡された場合の防御として意図的に残す (通常経路では発火しない)。
-- **スポーン**: `spawnNextBlock` はキューの先頭を消費して `fallingBlock` にし (列 = 盤面中央、行 = `SPAWN_ROW`、速度 0)、キューを 1 つ進めて末尾を `generateBlockValue(rng)` で補充する。既に `fallingBlock` がある場合、または ( `ignoreSpawnBlocked` 指定時を除き) スポーン位置 (最上段中央) が埋まっている場合は何もせず `false` を返し、`gameover` への遷移判断は呼び出し側が行う。
-- **スポーン位置**: `SPAWN_ROW = -1` = 盤面の 1 セル上 (ビーカー上空)。ブロックはここから水中物理で落ち、水面 (`row = 0`) を通過する (上端クランプは `SPAWN_ROW`、上記「境界処理」参照)。
+- **スポーン**: `spawnNextBlock` はキューの先頭を消費して `fallingBlock` にし (列 = 盤面中央、行 = `SPAWN_ROW`、速度 0)、キューを 1 つ進めて末尾を `generateBlockValue(rng)` で補充する。既に `fallingBlock` がある場合のみ何もせず `false` を返す。スポーン位置の占有はスポーンを妨げない (Issue #71 で `isSpawnBlocked` / `ignoreSpawnBlocked` を廃止)。
+- **スポーン位置**: `SPAWN_ROW = -1` = 盤面の 1 セル上 (ビーカー上空)。ブロックはここで空中フェーズ (Issue #71、下記) を過ごしてから水中物理で落ち、水面 (`row = 0`) を通過する (上端クランプは `SPAWN_ROW`、上記「境界処理」参照)。
 - **ポップバック修正**: `BoardRenderer` の落下ブロック描画補間 (`FallingVisual`) は追随対象の `FallingBlock` 参照 (`owner`) を保持し、オブジェクトが変われば (= 新しいブロックがスポーンされれば) 補間状態を作り直す。旧実装は列一致だけで前ブロックの補間状態を引き継ぎ、新ブロックが着地位置からスポーン位置へバネで跳ね戻って見えていた。
 - **セーブ形式のバージョン (Issue #68)**: `nextBlock` (単一) から `nextBlocks` キューへの変更は破壊的なため、`src/persistence/gameStateCodec.ts` の `GAME_STATE_FORMAT_VERSION` を 1 → 2 に上げた。v1 形式のセーブデータ / `?state=` URL は破棄される (deserialize で null になり、復元されず通常のお題ロードに進む)。
+
+### 空中フェーズ (Issue #71)
+
+スポーンしたブロックは即座には落ちず、空中フェーズから始まる。
+
+- **長さ**: 単一定数 `AIR_PHASE_MS = 2000` (ms、`src/game/spawn.ts` に export)。空中フェーズ中は水中物理を適用せず、`fallingBlock.row` は `SPAWN_ROW` に留まる (描画側の sine 揺れは従来通り)。左右移動 (`tryMove`) は有効で、列を選び直し続けることができる。
+- **終了**: タイマー満了で落下フェーズへ遷移し、以後は現行通り `stepUnderwaterPhysics` → `enteredWater` で着水スプラッシュ → `findLandingRow` で着地。↓ (`tryDrop`) は空中フェーズを即時終了して落下を開始する (既存の高速落下操作の意味を空中でも維持する解釈。新規操作は追加しない)。
+- **タイマーの保持場所**: `PlayerBoard.airPhaseRemainingMs` (GameState には持たせない)。`update` は `status='playing'` かつ非連鎖時のみ物理・タイマーを進めるため、ポーズ中・連鎖中は自然に止まる。
+- **復元**: gameStateCodec の形式は変えない。復元・初期化 (`initWithState`) 時、fallingBlock が `row <= SPAWN_ROW` なら空中フェーズ (タイマーは全量 `AIR_PHASE_MS` にリセット = 安全側)、水中 (`row > SPAWN_ROW`) なら落下フェーズ (タイマー 0) として導出する。
+
+### はみ出しブロックと水面 gameover (Issue #71)
+
+- **着地**: `findLandingRow` は満杯列 (最上段 row 0 が占有) で `-1` を返す。`lockFallingBlock` は row -1 を盤面に入れず `GameState.overflowBlock` (`{ value, col }`、同時に 1 つだけ) へ固定し、盤面の占有セルへ上書きすることは二度とない (旧仕様の「0 を返して上書き」は廃止。これにより #70 の上書き着地経路は解消)。
+- **連鎖参加**: `findClearablePositions` ははみ出しを自列の縦セグメントでのみ row 0 と連続として扱う (キーは `OVERFLOW_POSITION_KEY = -1`)。例: 上 2 + 下 5 = 7 で両方消える。横セグメントでははみ出しは単独のみ (同時に存在しうるはみ出しは 1 つだけ) で、単独では合計 7 になり得ないため横走査には含めない。`countSevens` もはみ出しの 7 を数える。
+- **重力**: `applyGravity` ははみ出しを自列の最上段より上の値として詰め直しに参加させる。連鎖で自列の下が消えれば盤面内へ沈み込み `overflowBlock` は解消する。列が満杯のままなら残る。
+- **gameover 判定**: 終端 status の確定は従来通り `PlayerBoard.startChainSequence` の runChain 継続内でのみ行う (VersusScene の settled 先着不変条件が依存)。順序は cleared (残 7 が 0) → 水面ルール (はみ出しが残っていれば gameover) → 次スポーン。シングル / 対戦共通で、VersusScene の `onGameOver` も新ルールで発火する。
+- **描画**: `BoardRenderer` がはみ出しブロックを積みブロックと同じバネ補間で row -1 に描く。消去時は `notifyCleared` が `OVERFLOW_POSITION_KEY` からゴーストを生成する (泡は盤面外キーを復元できないため BoardEffects 側では出さない)。はみ出し着地では着水スプラッシュ (`onLand`) は出さない (水面より上で水に触れていないため)。
+- **セーブ形式**: `overflowBlock` は gameStateCodec が任意項目として検証・復元する (無ければ「はみ出し無し」)。追加項目のみで破壊的変更ではないため `GAME_STATE_FORMAT_VERSION` は 2 のまま据え置く。
+
+### 水面ラインの可読性 (Issue #71 の判断)
+
+水面は `WaterSurface` が既に薄く低 alpha で描画している (DESIGN.md 公認の例外)。プレイ中に「ここから上がアウト」と読めるかについては、追加のベクター描画は行わないと判断した。理由: (1) はみ出しブロックと落下中ブロックは水面ラインの上に実際に描かれるため、ラインを跨ぐ/上に乗る見た目自体が境界のキューになる。(2) 落下ブロックは全て水面より上 (空中フェーズ) から現れるため、水面が「入ってはいけない側」の境界として繰り返し提示される。(3) これ以上のマーカーや帯は写真プレートと競合し、DESIGN.md の「コードは単純形状だけを描く」原則と最小キューの方針に反する。
 
 ## 入力 (Issue #20)
 
@@ -495,7 +518,7 @@ PlayerBoard.garbageReceived(count)
 ### 勝敗判定
 
 - `cleared` (= 残 7 が 0): **その側の勝ち** (先に消し切った方の勝利)。
-- `gameover` (= スポーン位置に既にブロックがある): **相手の勝ち**。
+- `gameover` (= 水面ルール: はみ出しブロックが連鎖確定後も残った、Issue #71): **相手の勝ち**。
 - どちらかが確定したら `settled = true` で以後のコールバックを抑止する。
 - **引き分けは扱わない** (Issue #60 で `onDraw` 撤去)。2 盤面の終了通知は単一スレッドのイベントループ上で必ず逐次発火し、先に走った継続が `settled` を立てて先着で勝者を確定する。「同一フレーム同時終了」は構造的に観測不能なため、引き分け分岐は決して発火しない dead code になる (詳細は `VersusScene.ts` 冒頭コメント)。
 
