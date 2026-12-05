@@ -231,3 +231,23 @@ describe('enteredWater (閾値 -0.5 の境界値)', () => {
     expect(enteredWater(-1, -0.99)).toBe(false)
   })
 })
+
+describe('spawnNextBlock (Issue #71 はみ出しとの共存)', () => {
+  it('SPN-02: 全列満杯 + はみ出し有りでもスポーンでき、row=SPAWN_ROW で空中に出る', () => {
+    const state = makeState()
+    for (let r = 0; r < state.rows; r++) {
+      for (let c = 0; c < state.cols; c++) state.board[r][c] = 6
+    }
+    state.overflowBlock = { value: 2, col: 0 }
+    expect(spawnNextBlock(state, () => 0.99)).toBe(true)
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+    expect(state.fallingBlock?.value).toBe(3)
+  })
+
+  it('SPN-03: スポーンは既存の overflowBlock を消したり上書きしたりしない', () => {
+    const state = makeState()
+    state.overflowBlock = { value: 3, col: 2 }
+    expect(spawnNextBlock(state, () => 0.99)).toBe(true)
+    expect(state.overflowBlock).toEqual({ value: 3, col: 2 })
+  })
+})

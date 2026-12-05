@@ -18,6 +18,7 @@
  * 構築できる (描画はしないので測定が劣化するだけ)。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Ticker } from 'pixi.js'
 import { VersusScene } from './VersusScene'
 import { PlayerBoard } from './PlayerBoard'
 import { spawnNextBlock } from '../game/spawn'
@@ -305,5 +306,91 @@ describe('VersusScene の配置と Next パネル (Issue #68)', () => {
     expect(p2State.nextBlocks).toEqual([3, 4])
     expect(p2State.fallingBlock).toBeNull()
     expect(panelOf(scene.p2).shown).toEqual([3, 4])
+  })
+})
+
+/**
+ * 水面ルールと空中フェーズの対戦配線 (Issue #71)。
+ *
+ * handleEnd の単体判定ではなく、PlayerBoard の実配線 (着地 → 連鎖 →
+ * gameover 確定 → onGameOver コールバック) を通して勝敗が確定することと、
+ * 片側の空中フェーズが他方の連鎖・お邪魔送信に干渉しないことを固定する。
+ */
+describe('VersusScene の水面ルール実配線 (Issue #71)', () => {
+  let scene: VersusScene | null = null
+
+  afterEach(() => {
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  it('VS-01: P2 が水面ルールで gameover になると、実配線で P1 勝ちに確定する', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    scene = new VersusScene({ onP1Win, onP2Win })
+    const p1State = freshState()
+    const p2State = freshState()
+    // P2: col=1 が満杯で、着地ブロックがはみ出しになり救済されず残る。
+    for (let r = 0; r < p2State.rows; r++) p2State.board[r][1] = 6
+    p2State.board[9][0] = 7 // cleared にならないための残 7。
+    p2State.fallingBlock = { value: 2, col: 1, row: 8.99, velocity: 5 }
+    scene.initWithStates(p1State, p2State)
+
+    scene.p2.update(ticker(16)) // はみ出し着地 → 連鎖 (消去なし) → gameover。
+    await wait(10)
+
+    expect(p2State.status).toBe('gameover')
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+    expect(onP2Win).not.toHaveBeenCalled()
+  })
+
+  it('VS-04: P2 が空中フェーズ中でも、P1 の連鎖・お邪魔送信・勝敗判定に影響しない', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    scene = new VersusScene({ onP1Win, onP2Win })
+    const p1State = freshState()
+    // P1: 2 段連鎖を作る。1 段目で col=0 の 7×3 が消え (お邪魔
+    // floor(3/3)=1 が保留される)、重力で col=1 の 3 が沈んで 3+4=7 が
+    // 成立する 2 段目の onChain で保留分が P2 へ転送される
+    // (onChain 発火 → transferGarbage → その後 pending 加算、という
+    // 既存の発火順序に従う)。残 7 が別にあるため勝敗は確定しない。
+    p1State.board[7][0] = 7
+    p1State.board[8][0] = 7
+    p1State.board[9][0] = 7
+    p1State.board[7][1] = 3
+    p1State.board[9][1] = 4
+    p1State.board[0][4] = 7
+    p1State.fallingBlock = { value: 1, col: 2, row: 8.99, velocity: 5 }
+    const p2State = freshState()
+    // P2: スポーン直後の空中フェーズ (row=SPAWN_ROW)。
+    p2State.fallingBlock = { value: 3, col: 2, row: -1, velocity: 0 }
+    scene.initWithStates(p1State, p2State)
+
+    scene.p1.update(ticker(16)) // P1 着地 → 連鎖開始。
+    await wait(1500) // runChain 2 step (250ms × 2 × 2) + お邪魔転送 + 次スポーン。
+
+    // P1 は playing のまま次ブロックがスポーンされている。
+    expect(p1State.status).toBe('playing')
+    expect(p1State.fallingBlock).not.toBeNull()
+    // P2 にはお邪魔が 1 個届いている。
+    const placed = p2State.board.flat().filter(c => c !== null)
+    expect(placed).toHaveLength(1)
+    expect(placed[0]).toBeGreaterThanOrEqual(1)
+    expect(placed[0]).toBeLessThanOrEqual(6)
+    // P2 の空中ブロックは影響を受けていない。
+    expect(p2State.fallingBlock?.row).toBe(-1)
+    expect(p2State.fallingBlock?.col).toBe(2)
+    expect(p2State.status).toBe('playing')
+    // 勝敗は未確定。
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
   })
 })

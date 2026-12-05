@@ -165,3 +165,27 @@ describe('BoardEffects.destroy', () => {
     expect(bubblesDestroy).toHaveBeenCalledWith({ children: true })
   })
 })
+
+describe('BoardEffects.onClear (Issue #71 はみ出しキー)', () => {
+  it('RND-08: onClear({-1}) では泡は 0 個で、例外も出ない', () => {
+    const h = makeHarness()
+    expect(() => h.effects.onClear(new Set([-1]))).not.toThrow()
+    expect(h.emitBubbles).not.toHaveBeenCalled()
+    expect(h.splash).not.toHaveBeenCalled()
+    expect(h.shake).not.toHaveBeenCalled()
+  })
+
+  it('RND-09: onClear({-1, 有効セル}) では有効セル分だけ泡が出る', () => {
+    const cols = 5
+    const h = makeHarness(cols)
+    // (row=2, col=3) → key=13 が有効セル。-1 は、はみ出しキーで泡なし。
+    h.effects.onClear(new Set([-1, 2 * cols + 3]))
+    expect(h.emitBubbles).toHaveBeenCalledTimes(1)
+    expect(h.emitBubbles).toHaveBeenCalledWith({
+      x: cx(3),
+      y: cy(2),
+      kind: 'clear',
+      count: 4,
+    } satisfies EmitOptions)
+  })
+})
