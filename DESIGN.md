@@ -200,7 +200,7 @@ In-canvas depth comes from the photographs themselves and from the glass blocks'
 | Landscape mobile | Canvas on one side, controls on the other side |
 
 - The logical view size depends on the layout mode: 800×650 in landscape, and 420×740 when a portrait window is showing single play (`layoutModeForScene` / `viewSizeForMode` in `src/scenes/layout.ts`). Title / versus / result keep the 800×650 landscape view even in a portrait window.
-- Canvas scaling is done in JavaScript, not CSS: `refreshLayout()` in `src/main.ts` — run on window `resize` and on scene changes — fits the current view into the window while preserving its aspect ratio (800:650 or 420:740), resizes the renderer (`app.renderer.resize(displayW, displayH)`), scales the stage (`app.stage.scale = displayW / viewW`), and writes the display size to the canvas element's style width/height. No CSS `max-width` rule or media query scales the canvas.
+- Canvas scaling is done in JavaScript, not CSS: `refreshLayout()` in `src/main.ts` — run on window `resize` and on scene changes — fits the current view into the window while preserving its aspect ratio (800:650 or 420:740), resizes the renderer (`app.renderer.resize(displayW, displayH)`), scales the stage (`app.stage.scale.set(displayW / viewW)`), and writes the display size to the canvas element's style width/height. No CSS `max-width` rule or media query scales the canvas.
 - Touch buttons shrink from 64px to 52px on mobile
 - Score panels move from beside the canvas to above it on portrait mobile
 
