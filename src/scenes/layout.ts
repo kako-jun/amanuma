@@ -47,7 +47,12 @@ export function beakerPlateBottomOverflowPx(boardHeightPx: number): number {
   )
 }
 
-/** プレート写真が盤面矩形の左にはみ出す量 [px] (同上の横方向版)。 */
+/**
+ * プレート写真が盤面矩形の左にはみ出す量 [px] (同上の横方向版)。
+ *
+ * 本番コードからは未使用で、テスト / 幾何検証 (プレート左右端が
+ * ビュー内に収まることの確認) のために export している。
+ */
 export function beakerPlateLeftOverflowPx(boardWidthPx: number): number {
   return (
     (boardWidthPx * BEAKER_INNER.left) /
@@ -202,7 +207,12 @@ export interface SingleLayout {
   /** 盤面の左上。 */
   boardX: number
   boardY: number
-  /** Next パネルの左上 (盤面にアンカーされる要素として一体で追従)。 */
+  /**
+   * Next パネルの左上 (盤面にアンカーされる要素として一体で追従)。
+   *
+   * nextPanelX / nextPanelY は本番コードからは未使用で、テスト /
+   * 幾何検証 (パネルがビュー内に収まることの確認) のために保持している。
+   */
   nextPanelX: number
   nextPanelY: number
 }
