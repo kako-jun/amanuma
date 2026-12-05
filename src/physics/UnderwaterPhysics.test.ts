@@ -12,7 +12,14 @@
  *   dt は最大 50ms。
  */
 import { describe, expect, it } from 'vitest'
-import { stepUnderwaterPhysics } from './UnderwaterPhysics'
+import {
+  WATER_BUOYANCY,
+  WATER_DRAG,
+  WATER_GRAVITY,
+  stepUnderwaterPhysics,
+} from './UnderwaterPhysics'
+import { SPAWN_ROW, WATER_ENTRY_ROW, enteredWater } from '../game/spawn'
+import { CELL_SIZE } from '../constants/colors'
 import {
   createEmptyBoard,
   type FallingBlock,
@@ -128,5 +135,77 @@ describe('stepUnderwaterPhysics の異常系と下端 (回帰)', () => {
     const f = state.fallingBlock!
     expect(f.row).toBe(9)
     expect(f.velocity).toBe(0)
+  })
+})
+
+describe('stepUnderwaterPhysics の空中フェーズ間隔と着水 (Issue #75 方針3)', () => {
+  it('E1: SPAWN_ROW のブロック底面と水面の間隔はちょうど 1 セル (1 row = CELL_SIZE 48px)', () => {
+    // ブロックは row=SPAWN_ROW の 1 セルを占めるため底面は SPAWN_ROW+1。
+    // 水面は board y=0。間隔 = 0 - (SPAWN_ROW + 1) = 1 row。
+    const gapRows = 0 - (SPAWN_ROW + 1)
+    expect(gapRows).toBe(1)
+    expect(gapRows * CELL_SIZE).toBe(CELL_SIZE)
+    expect(CELL_SIZE).toBe(48)
+  })
+
+  it('E2: row=-2 静止から落下すると enteredWater はちょうど 1 回だけ発火し、着水速度は約 7.3 row/s', () => {
+    const state = makeState({ value: 1, col: 2, row: SPAWN_ROW, velocity: 0 })
+    let entries = 0
+    let entryVelocity: number | null = null
+    // 50ms ステップで十分に水中へ進むまで進める (bottom row=9 には届かない範囲)。
+    for (let i = 0; i < 40; i++) {
+      const prev = state.fallingBlock!.row
+      stepUnderwaterPhysics(state, 50)
+      const next = state.fallingBlock!.row
+      if (enteredWater(prev, next)) {
+        entries++
+        entryVelocity = state.fallingBlock!.velocity
+      }
+    }
+    expect(entries).toBe(1)
+    expect(entryVelocity).not.toBeNull()
+    // 自由落下 1.5 セルの理論値 sqrt(2 * 18 * 1.5) ≈ 7.35 row/s。
+    // 離散ステップ誤差を見込んで ±0.6 の幅で固定する。
+    expect(entryVelocity!).toBeGreaterThan(7.3 - 0.6)
+    expect(entryVelocity!).toBeLessThan(7.3 + 0.6)
+    expect(state.fallingBlock!.row).toBeGreaterThan(WATER_ENTRY_ROW)
+  })
+
+  it('E3a: WATER_ENTRY_ROW の直上 (row=-0.51) では加速度は自由落下 g のみ (浮力・抵抗なし)', () => {
+    const state = makeState({
+      value: 1,
+      col: 2,
+      row: WATER_ENTRY_ROW - 0.01,
+      velocity: 5,
+    })
+    stepUnderwaterPhysics(state, 16)
+    // a = WATER_GRAVITY = 18 → v = 5 + 18 * 0.016。
+    expect(state.fallingBlock!.velocity).toBeCloseTo(5 + WATER_GRAVITY * 0.016)
+  })
+
+  it('E3b: WATER_ENTRY_ROW ちょうど (row=-0.5) では水中式 a = g - b - c*v に切り替わる', () => {
+    const state = makeState({
+      value: 1,
+      col: 2,
+      row: WATER_ENTRY_ROW,
+      velocity: 5,
+    })
+    stepUnderwaterPhysics(state, 16)
+    const a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * 5
+    expect(state.fallingBlock!.velocity).toBeCloseTo(5 + a * 0.016)
+    // 自由落下だった場合の速度より小さい (切り替わったことの裏付け)。
+    expect(state.fallingBlock!.velocity).toBeLessThan(5 + WATER_GRAVITY * 0.016)
+  })
+
+  it('E3c: WATER_ENTRY_ROW の直下 (row=-0.49) でも水中式が維持される', () => {
+    const state = makeState({
+      value: 1,
+      col: 2,
+      row: WATER_ENTRY_ROW + 0.01,
+      velocity: 5,
+    })
+    stepUnderwaterPhysics(state, 16)
+    const a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * 5
+    expect(state.fallingBlock!.velocity).toBeCloseTo(5 + a * 0.016)
   })
 })

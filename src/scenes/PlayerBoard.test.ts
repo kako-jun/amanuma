@@ -1091,3 +1091,48 @@ describe('PlayerBoard の lock 成功時の着地演出 (Issue #71 レビュー�
     ).toHaveLength(1)
   })
 })
+
+/**
+ * 空中タイマーの復元導出の #75 境界ピン (SPAWN_ROW = -2 再定義後)。
+ *
+ * 既存 RST-01〜RST-07 (Issue #71) は row=SPAWN_ROW での空中扱いと
+ * row=-0.9999 での落下開始を固定している。ここでは #75 の確定値として
+ * 「row=-1 は落下フェーズとして再開する (空中にならない)」境界ちょうどと、
+ * 「row <= SPAWN_ROW ではタイマー全量」を満了フレームまで含めて固定する。
+ */
+describe('PlayerBoard の空中タイマー復元 (Issue #75 境界)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  function initWith(row: number): GameState {
+    const state = freshState()
+    state.fallingBlock = { value: 2, col: 2, row, velocity: 0 }
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+    return state
+  }
+
+  it('RST75-01: row=-1 で復元すると空中フェーズにならず初回 update から落下する', () => {
+    const state = initWith(-1)
+    pb!.update(ticker(16))
+    expect(state.fallingBlock?.row).toBeGreaterThan(-1)
+    expect(state.fallingBlock?.velocity).toBeGreaterThan(0)
+  })
+
+  it('RST75-02: row=SPAWN_ROW (-2) で復元するとタイマー全量の空中フェーズになり、満了翌フレームから落ちる', () => {
+    const state = initWith(SPAWN_ROW)
+    pb!.update(ticker(AIR_PHASE_MS)) // 満了フレームは空中として消費される。
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+    pb!.update(ticker(16))
+    expect(state.fallingBlock?.row).toBeGreaterThan(SPAWN_ROW)
+  })
+})
