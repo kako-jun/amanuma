@@ -183,7 +183,7 @@ describe('versusLayout: 盤面間隔 96px とコンテンツ中央寄せ (Issue 
     expect(layout.p2BoardX - panelRight).toBe(44)
   })
 
-  it('V4-15: パネル横の空きは 84px で、ON DECK (61.9px) を置いても 22.1px のクリアランスが残る', () => {
+  it('V4-15: パネル横の空きは 84px で、ON DECK (61.9px, #73 で撤去されたラベルの幅) を置いても 22.1px のクリアランスが残る寸法である', () => {
     const ON_DECK_LABEL_WIDTH_PX = 61.9 // PR #74 実測値 (幾何式で固定)
     const panelLeft = layout.p1BoardX + BOARD_W + NEXT_PANEL_GAP_PX
     const freeBesidePanel = layout.p2BoardX - panelLeft

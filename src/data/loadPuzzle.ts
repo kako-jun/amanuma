@@ -136,7 +136,7 @@ export function buildGameStateFromPuzzle(
     }
   }
 
-  // Next キュー (Issue #68): お題キューの先頭 2 つを「次」「その次」とする。
+  // Next キュー (Issue #68): お題キューの先頭 2 つを次に落ちるブロックとその次のブロックとする。
   // 要素が無い場合は `1` 固定にフォールバックする
   // (Issue #18 で確定の MVP 仕様。1〜6 のランダム生成は将来のお題拡張時に検討)。
   const nextBlocks: BlockValue[] = [

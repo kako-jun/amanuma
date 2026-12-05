@@ -29,7 +29,7 @@ export const BEAKER_BOTTOM_MARGIN_PX = 16
 
 /** Next パネルが盤面右端の外側に置かれる間隔 [px] (DESIGN.md §4)。 */
 export const NEXT_PANEL_GAP_PX = 12
-/** Next パネルの幅 [px] (「次」プレビュー 40px, DESIGN.md §4)。 */
+/** Next パネルの幅 [px] (1 つ目のプレビュー 40px, DESIGN.md §4)。 */
 export const NEXT_PANEL_WIDTH_PX = 40
 
 /**
@@ -142,7 +142,8 @@ export interface BoardPosition {
  * 変更前は 64px で、P1 の Next パネル横の空きは 64 - 12 = 52px しかなく、
  * 英語ラベル「ON DECK」(実測 61.9px 幅, PR #74) が P2 盤面へはみ出して
  * いた。96px に広げるとパネル横の空きは 84px になり、ラベルを置いても
- * P2 盤面まで 22.1px のクリアランスが残る。コンテンツ全体 (下記
+ * P2 盤面まで 22.1px のクリアランスが残る (ラベル自体は #73 の最終決定で
+ * 撤去されたが、この寸法が間隔決定の根拠だったため記録として残す)。コンテンツ全体 (下記
  * {@link versusLayout}) は 628px で、800px ビューに 86px ずつの
  * 左右マージンを取って中央に収まる。
  */
