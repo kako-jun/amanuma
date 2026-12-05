@@ -74,7 +74,7 @@ export interface GameState {
   overflowBlock?: OverflowBlock | null
   /**
    * Next キュー (Issue #68)。常に `NEXT_QUEUE_LENGTH` (= 2) 個を保持する:
-   * `[0]` = NEXT (次に落ちるブロック)、`[1]` = ON DECK。スポーンで 1 つ進み、
+   * `[0]` = 次に落ちるブロック、`[1]` = その次のブロック。スポーンで 1 つ進み、
    * 末尾は `spawnNextBlock` が補充する。
    */
   nextBlocks: BlockValue[]

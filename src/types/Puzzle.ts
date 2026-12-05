@@ -23,7 +23,7 @@ export interface PuzzleDefinition {
   board: string[]
   /**
    * 最初に降ってくるブロックのキュー (任意)。
-   * 先頭 2 つを初期 Next キュー (NEXT / ON DECK) として使い、要素が無い場合は
+   * 先頭 2 つを初期 Next キュー (次に落ちるブロックとその次のブロック) として使い、要素が無い場合は
    * `1` 固定にフォールバックする (`loadPuzzle.buildGameStateFromPuzzle` 参照)。
    * 3 つ目以降は使われない。1〜6 のランダム生成は未実装。
    */
