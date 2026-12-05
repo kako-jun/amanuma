@@ -475,7 +475,13 @@ export class BoardRenderer extends Container {
         )
       }
       const drift = Math.sin(nowMs * 0.0011 + visual.phase) * SETTLED_DRIFT_PX
-      this.drawBlock(visual.x + drift, visual.y, visual.squash, overflow.value, textIndex)
+      this.drawBlock(
+        visual.x + drift,
+        visual.y,
+        visual.squash,
+        overflow.value,
+        textIndex
+      )
       textIndex++
     }
 

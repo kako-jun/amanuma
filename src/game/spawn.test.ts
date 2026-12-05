@@ -39,7 +39,10 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
 }
 
 /** 呼び出し回数を数える RNG スタブ。常に value を返す。 */
-function countingRng(value: number): { rng: () => number; calls: () => number } {
+function countingRng(value: number): {
+  rng: () => number
+  calls: () => number
+} {
   let n = 0
   return {
     rng: () => {
@@ -152,7 +155,8 @@ describe('spawnNextBlock', () => {
     expect(spawnNextBlock(state, rng)).toBe(true)
     // `= null` 代入後の narrowing で state.fallingBlock が never 扱いに
     // なるため、FallingBlock | null と明示した変数経由で観測する。
-    const respawned: FallingBlock | null = state.fallingBlock as FallingBlock | null
+    const respawned: FallingBlock | null =
+      state.fallingBlock as FallingBlock | null
     expect(respawned?.value).toBe(2)
     expect(state.nextBlocks).toEqual([6, 6])
   })
