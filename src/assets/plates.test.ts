@@ -83,6 +83,11 @@ describe('plates', () => {
  * 水域の透け (Issue #77) のテスト。テスト設計の観点番号 (#1〜#37) と
  * 対応付けてある。
  *
+ * 欠番の理由: #28 は既存テストで回帰確認する観点のため新規テストなし、
+ * #35 はレビュー段階の観察事項として分離 (getImageData 例外の件は
+ * レビュー指摘 S1 として #38 で別途対応済み)、#36 は既存全スイート
+ * 合格の維持そのもの。
+ *
  * 前提数値: マスク寸法 256×512 (非 export)、blurU = 8/256 = 0.03125、
  * blurV = 8/512 = 0.015625。係数式は inside = min(4 辺の正規化距離)、
  * t = clamp(inside + 0.5, 0, 1)、smoothstep s = t²(3−2t)、
@@ -248,7 +253,7 @@ describe('waterMaskAlphaFactor (Issue #77)', () => {
 })
 
 /**
- * フェザーマスク生成経路 (createFeatherTexture) のテスト (#29〜#34, #37)。
+ * フェザーマスク生成経路 (createFeatherTexture) のテスト (#29〜#34, #37, #38)。
  *
  * テスト環境は node のため document が無い。テスト内で完結する最小の
  * Canvas 2D スタブを globalThis.document に差し込み、loadPlates 経由で
@@ -291,7 +296,8 @@ describe('createFeatherTexture (Canvas スタブ, Issue #77)', () => {
    * 初期画素 (外周フェザー適用後の想定) を用意できる。
    */
   async function loadWithCanvasStub(
-    preset?: (data: Uint8ClampedArray) => void
+    preset?: (data: Uint8ClampedArray) => void,
+    options?: { throwOnGetImageData?: boolean }
   ): Promise<CanvasStub & { texture: unknown }> {
     const stub: CanvasStub = {
       canvas: { width: 0, height: 0 },
@@ -313,6 +319,9 @@ describe('createFeatherTexture (Canvas スタブ, Issue #77)', () => {
         return { addColorStop: () => undefined }
       },
       getImageData: (x: number, y: number, w: number, h: number): FakeImage => {
+        if (options?.throwOnGetImageData) {
+          throw new Error('getImageData failed')
+        }
         stub.getImageDataArgs.push([x, y, w, h])
         const data = new Uint8ClampedArray(w * h * 4)
         // 既定は全面不透明 (alpha 255)。preset があれば上書きする。
@@ -432,5 +441,15 @@ describe('createFeatherTexture (Canvas スタブ, Issue #77)', () => {
         expect(value).toBeCloseTo(expected[edgeIndex][i], 10)
       })
     })
+  })
+
+  it('#38 getImageData が例外を投げても loadPlates は reject せず、フェザーは null になる (レビュー指摘 S1)', async () => {
+    // createFeatherTexture 全体が try/catch で囲まれているため、
+    // 装飾機能の失敗が loadPlates → 起動経路まで伝播しない。
+    const stub = await loadWithCanvasStub(undefined, {
+      throwOnGetImageData: true,
+    })
+    expect(stub.texture).toBeNull()
+    expect(stub.putImages).toHaveLength(0)
   })
 })
