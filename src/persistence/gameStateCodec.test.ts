@@ -485,28 +485,28 @@ describe('gameStateCodec', () => {
       ).toBeNull()
     })
 
-    it('row=-1.0001 → null (下限境界未満)', () => {
+    it('row=-2.0001 → null (下限境界未満)', () => {
       expect(
         deserializeGameState(
-          withFalling({ value: 1, col: 0, row: -1.0001, velocity: 0 })
+          withFalling({ value: 1, col: 0, row: -2.0001, velocity: 0 })
         )
       ).toBeNull()
     })
 
-    it('C1: row=-1 ちょうど (SPAWN_ROW) は受理される (下限境界, Issue #68)', () => {
+    it('C1: row=-2 ちょうど (SPAWN_ROW) は受理される (下限境界, Issue #68 / #75)', () => {
       const restored = deserializeGameState(
-        withFalling({ value: 1, col: 0, row: -1, velocity: 0 })
+        withFalling({ value: 1, col: 0, row: -2, velocity: 0 })
       )
       expect(restored).not.toBeNull()
-      expect(restored?.fallingBlock?.row).toBe(-1)
+      expect(restored?.fallingBlock?.row).toBe(-2)
     })
 
-    it('C2: row=-0.9999 は受理される (下限境界の内側)', () => {
+    it('C2: row=-1.9999 は受理される (下限境界の内側)', () => {
       const restored = deserializeGameState(
-        withFalling({ value: 1, col: 0, row: -0.9999, velocity: 0 })
+        withFalling({ value: 1, col: 0, row: -1.9999, velocity: 0 })
       )
       expect(restored).not.toBeNull()
-      expect(restored?.fallingBlock?.row).toBeCloseTo(-0.9999)
+      expect(restored?.fallingBlock?.row).toBeCloseTo(-1.9999)
     })
 
     it('row=0 は受理される (下限境界)', () => {
@@ -765,14 +765,14 @@ describe('gameStateCodec nextBlocks の往復 (Issue #68)', () => {
     expect(restored2?.nextBlocks).not.toBe(restored?.nextBlocks)
   })
 
-  it('C9: row=-1 (スポーン位置) の fallingBlock を含む往復で欠落しない', () => {
+  it('C9: row=-2 (スポーン位置) の fallingBlock を含む往復で欠落しない', () => {
     const state = makeState({
-      fallingBlock: { value: 4, col: 1, row: -1, velocity: 0 },
+      fallingBlock: { value: 4, col: 1, row: -2, velocity: 0 },
       nextBlocks: [1, 7],
     })
     const restored = deserializeGameState(serializeGameState(state))
     expect(restored).toEqual(state)
-    expect(restored?.fallingBlock?.row).toBe(-1)
+    expect(restored?.fallingBlock?.row).toBe(-2)
   })
 })
 

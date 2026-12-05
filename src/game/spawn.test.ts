@@ -64,7 +64,7 @@ describe('spawnNextBlock', () => {
       row: SPAWN_ROW,
       velocity: 0,
     })
-    expect(SPAWN_ROW).toBe(-1)
+    expect(SPAWN_ROW).toBe(-2)
   })
 
   it('A2: キューが [旧[1], RNG生成値] に前進して長さ2を維持し、RNG はちょうど1回呼ばれる', () => {

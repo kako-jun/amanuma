@@ -138,7 +138,7 @@ describe('BoardRenderer の消去ゴースト', () => {
  * 起きていた。現実装は fallingBlock のオブジェクト同一性 (owner) で判定し、
  * 別オブジェクトなら補間状態を作り直す。本テスト群はその回帰を縛る。
  *
- * CELL_SIZE=48: 着地 row≈8.6 → y≈412.8、スポーン row=-1 → y=-48。
+ * CELL_SIZE=48: 着地 row≈8.6 → y≈412.8、スポーン row=-2 → y=-96。
  */
 interface FallingVisualView {
   x: number
@@ -181,7 +181,7 @@ describe('BoardRenderer のポップバック回帰 (Issue #68)', () => {
     renderer.update()
     expect(rendererInternals(renderer).fallingVisual).toBeNull()
 
-    // 新しいオブジェクトが同列 row=-1 にスポーン。
+    // 新しいオブジェクトが同列 row=SPAWN_ROW にスポーン。
     const fallingB: FallingBlock = { value: 5, col: 2, row: -1, velocity: 0 }
     state.fallingBlock = fallingB
     clock.advance(16)

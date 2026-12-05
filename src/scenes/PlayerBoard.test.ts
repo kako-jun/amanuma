@@ -201,7 +201,7 @@ describe('PlayerBoard.consumePendingGarbage', () => {
 /**
  * 着水スプラッシュの発火タイミング (Issue #68)。
  *
- * スポーンはビーカー上空 (row=-1) で起き、その時点では波紋も泡も出ない。
+ * スポーンはビーカー上空 (row=SPAWN_ROW=-2) で起き、その時点では波紋も泡も出ない。
  * ブロック中心が水面 (row=-0.5 の閾値) を下向きに跨いだフレームでだけ
  * `BoardEffects.onEnterWater` 経由の控えめなスプラッシュ (0.7) と
  * kind:'spawn' の泡 3 個が 1 回だけ出ることを縛る。
@@ -299,7 +299,7 @@ describe('PlayerBoard の着水スプラッシュ (Issue #68)', () => {
 
     // 次ブロックはビーカー上空にスポーンされた (スポーン自体は無演出)。
     expect(state.fallingBlock).not.toBeNull()
-    expect(state.fallingBlock?.row).toBe(-1)
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
     expect(state.status).toBe('playing')
     // 着地の splash (1.0) はあるが、着水 (0.7) は 0 回。
     const enterWaterSplashes = splash.mock.calls.filter(
@@ -576,7 +576,7 @@ describe('PlayerBoard の空中タイマー復元 (Issue #71)', () => {
     return state
   }
 
-  it('RST-01: row=-1 で init すると空中扱い (1999ms では落ちない)', () => {
+  it('RST-01: row=SPAWN_ROW で init すると空中扱い (1999ms では落ちない)', () => {
     const state = initWith(SPAWN_ROW)
     pb!.update(ticker(1999))
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
@@ -919,7 +919,7 @@ describe('PlayerBoard の描画ポップバック非回帰 (Issue #71 RND-10)', 
     pb.update(ticker(16))
     // 2 個目の描画はスポーン位置から始まる (着地位置 ≈432 ではない)。
     expect(fallingVisualOf(pb)?.owner).toBe(second)
-    expect(fallingVisualOf(pb)?.y).toBe(-CELL_SIZE)
+    expect(fallingVisualOf(pb)?.y).toBe(SPAWN_ROW * CELL_SIZE)
 
     // 空中を満了させ、落下 → 着地 → 3 個目のスポーンまで進める。
     pb.update(ticker(AIR_PHASE_MS))
@@ -938,7 +938,7 @@ describe('PlayerBoard の描画ポップバック非回帰 (Issue #71 RND-10)', 
 
     pb.update(ticker(16))
     expect(fallingVisualOf(pb)?.owner).toBe(third)
-    expect(fallingVisualOf(pb)?.y).toBe(-CELL_SIZE)
+    expect(fallingVisualOf(pb)?.y).toBe(SPAWN_ROW * CELL_SIZE)
   })
 })
 

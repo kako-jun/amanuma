@@ -23,7 +23,7 @@ export interface FallingBlock {
   value: BlockValue
   /** 列インデックス (整数、0..cols-1) */
   col: number
-  /** 行位置 (浮動小数、SPAWN_ROW (-1) ..rows-1、0 が最上段。-1 はビーカー上空のスポーン位置, Issue #68) */
+  /** 行位置 (浮動小数、SPAWN_ROW (-2) ..rows-1、0 が最上段。-2 はビーカー上空のスポーン位置 (底面と水面の間隔がちょうど 1 セル), Issue #68 / #75。-1 ははみ出しブロックが乗る行相当) */
   row: number
   /**
    * 縦方向の速度。水中減衰振動用、初期 0。
