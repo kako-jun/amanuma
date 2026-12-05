@@ -80,7 +80,7 @@ describe('plates', () => {
 })
 
 /**
- * 水域の透け (Issue #77) のテスト。テスト設計の観点番号 (#1〜#37) と
+ * 水域の透け (Issue #77) のテスト。テスト設計の観点番号 (#1〜#38) と
  * 対応付けてある。
  *
  * 欠番の理由: #28 は既存テストで回帰確認する観点のため新規テストなし、
@@ -290,14 +290,22 @@ describe('createFeatherTexture (Canvas スタブ, Issue #77)', () => {
     data[i + 3] = rgba[3]
   }
 
+  /** createFeatherTexture 内で例外を投げさせる箇所 (#38 のケース分け)。 */
+  type ThrowPoint =
+    | 'getImageData'
+    | 'putImageData'
+    | 'createElement'
+    | 'textureFrom'
+
   /**
    * Canvas スタブを差し込んで loadPlates を実行し、putImageData に
    * 渡された最終 ImageData を返す。preset で getImageData が返す
    * 初期画素 (外周フェザー適用後の想定) を用意できる。
+   * options.throwAt を指定すると、その箇所が例外を投げる。
    */
   async function loadWithCanvasStub(
     preset?: (data: Uint8ClampedArray) => void,
-    options?: { throwOnGetImageData?: boolean }
+    options?: { throwAt?: ThrowPoint }
   ): Promise<CanvasStub & { texture: unknown }> {
     const stub: CanvasStub = {
       canvas: { width: 0, height: 0 },
@@ -319,7 +327,7 @@ describe('createFeatherTexture (Canvas スタブ, Issue #77)', () => {
         return { addColorStop: () => undefined }
       },
       getImageData: (x: number, y: number, w: number, h: number): FakeImage => {
-        if (options?.throwOnGetImageData) {
+        if (options?.throwAt === 'getImageData') {
           throw new Error('getImageData failed')
         }
         stub.getImageDataArgs.push([x, y, w, h])
@@ -330,6 +338,9 @@ describe('createFeatherTexture (Canvas スタブ, Issue #77)', () => {
         return { data, width: w, height: h }
       },
       putImageData: (image: FakeImage) => {
+        if (options?.throwAt === 'putImageData') {
+          throw new Error('putImageData failed')
+        }
         stub.putImages.push(image)
       },
     }
@@ -351,12 +362,26 @@ describe('createFeatherTexture (Canvas スタブ, Issue #77)', () => {
     const globalRef = globalThis as { document?: unknown }
     globalRef.document = {
       createElement: (tag: string) => {
+        if (options?.throwAt === 'createElement') {
+          throw new Error('createElement failed')
+        }
         if (tag !== 'canvas') throw new Error(`unexpected element: ${tag}`)
         return canvasWithContext
       },
     }
     try {
       vi.resetModules()
+      if (options?.throwAt === 'textureFrom') {
+        // Texture.from のモックを例外を投げる実装に差し替える
+        // (should#2 と同じく、plates を読み直す前に差し替える)。
+        const pixi = await import('pixi.js')
+        const fromMock = pixi.Texture.from as unknown as ReturnType<
+          typeof vi.fn
+        >
+        fromMock.mockImplementation(() => {
+          throw new Error('Texture.from failed')
+        })
+      }
       const fresh = await import('./plates')
       await fresh.loadPlates()
       return { ...stub, texture: fresh.getFeatherTexture() }
@@ -443,11 +468,28 @@ describe('createFeatherTexture (Canvas スタブ, Issue #77)', () => {
     })
   })
 
-  it('#38 getImageData が例外を投げても loadPlates は reject せず、フェザーは null になる (レビュー指摘 S1)', async () => {
-    // createFeatherTexture 全体が try/catch で囲まれているため、
-    // 装飾機能の失敗が loadPlates → 起動経路まで伝播しない。
+  // #38: createFeatherTexture 全体が try/catch で囲まれているため、
+  // どの箇所で例外が起きても装飾機能の失敗が loadPlates → 起動経路まで
+  // 伝播しない (レビュー指摘 S1)。try/catch の範囲を狭めるリファクタを
+  // 検出できるよう、throw 箇所ごとにケースを分けて固定する。
+  // loadWithCanvasStub が loadPlates を await するため、reject すれば
+  // この時点でテストが失敗する。
+  it.each([
+    { throwAt: 'getImageData', label: 'getImageData' },
+    { throwAt: 'putImageData', label: 'putImageData' },
+    { throwAt: 'createElement', label: 'document.createElement (canvas 生成)' },
+    { throwAt: 'textureFrom', label: 'Texture.from' },
+  ] as const)(
+    '#38 $label が例外を投げても loadPlates は reject せず、フェザーは null になる',
+    async ({ throwAt }) => {
+      const stub = await loadWithCanvasStub(undefined, { throwAt })
+      expect(stub.texture).toBeNull()
+    }
+  )
+
+  it('#38 getImageData が例外を投げた場合は putImageData まで到達しない', async () => {
     const stub = await loadWithCanvasStub(undefined, {
-      throwOnGetImageData: true,
+      throwAt: 'getImageData',
     })
     expect(stub.texture).toBeNull()
     expect(stub.putImages).toHaveLength(0)
