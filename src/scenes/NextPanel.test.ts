@@ -18,12 +18,14 @@
  * 数字は Text 経路で表示される。private の shown / Text は型キャストで観測する。
  */
 import { describe, expect, it } from 'vitest'
-import type { Container, Graphics, Text } from 'pixi.js'
+import type { Container, Graphics, Sprite, Text } from 'pixi.js'
 import { NextPanel } from './NextPanel'
 import type { BlockValue } from '../types/GameState'
 
 interface NextPanelInternals {
   shown: [BlockValue, BlockValue] | null
+  nextSprite: Sprite
+  next2Sprite: Sprite
   nextText: Text
   next2Text: Text
   nextFallback: Graphics
@@ -61,11 +63,36 @@ describe('NextPanel.setQueue', () => {
     expect(p.nextText.text).toBe('3')
     expect(p.next2Text.text).toBe('5')
     // 配下の Text はブロックの数字だけで、ラベル文字列は含まれない。
+    // 総数と内容自体を固定し、別名フィールドや表記ゆれでのラベル再混入も
+    // 検出できるようにする (レビュー N2)。
     const texts = collectTexts(panel)
+    expect(texts).toHaveLength(2)
+    expect(texts).toEqual(['3', '5'])
     expect(texts).not.toContain('NEXT')
     expect(texts).not.toContain('ON DECK')
     expect(texts).not.toContain('次')
     expect(texts).not.toContain('その次')
+    panel.destroy({ children: true })
+  })
+
+  it('G8: プレビューの位置とサイズは縦リズム仕様どおり (1つ目 y=22/40px、2つ目 y=100/32px・中央寄せ x=4)', () => {
+    // DESIGN.md: 縦リズムはラベル付きレイアウトから不変 (1つ目上端 22px、
+    // 2つ目上端 100px)。2つ目は 40px 幅の中で中央寄せ (x=4)。
+    const panel = new NextPanel()
+    const p = internals(panel)
+    panel.setQueue([3, 5])
+    expect(p.nextSprite.x).toBe(0)
+    expect(p.nextSprite.y).toBe(22)
+    expect(p.nextSprite.width).toBe(40)
+    expect(p.nextSprite.height).toBe(40)
+    expect(p.nextFallback.x).toBe(0)
+    expect(p.nextFallback.y).toBe(22)
+    expect(p.next2Sprite.x).toBe(4)
+    expect(p.next2Sprite.y).toBe(100)
+    expect(p.next2Sprite.width).toBe(32)
+    expect(p.next2Sprite.height).toBe(32)
+    expect(p.next2Fallback.x).toBe(4)
+    expect(p.next2Fallback.y).toBe(100)
     panel.destroy({ children: true })
   })
 
