@@ -88,6 +88,32 @@ export function layoutModeForWindow(
   return windowHeightPx > windowWidthPx ? 'portrait' : 'landscape'
 }
 
+/**
+ * シーン種別 (`SceneManager` の `SceneKey` と同じ値域)。
+ *
+ * layout.ts は純粋関数の層なので SceneManager には依存せず、文字列
+ * リテラルの union として独自に定義する。
+ */
+export type LayoutSceneKey = 'title' | 'single' | 'versus' | 'result'
+
+/**
+ * 実際に使うレイアウトモードを判定する (Issue #75)。
+ *
+ * 縦長ウィンドウでも portrait になるのはシングルプレイ中のみで、
+ * タイトル / 対戦 / リザルトは横長ビューのまま表示する (対戦の
+ * 縦レイアウトは対象外)。横長ウィンドウでは常に landscape。
+ */
+export function layoutModeForScene(
+  windowWidthPx: number,
+  windowHeightPx: number,
+  sceneKey: LayoutSceneKey
+): LayoutMode {
+  return layoutModeForWindow(windowWidthPx, windowHeightPx) === 'portrait' &&
+    sceneKey === 'single'
+    ? 'portrait'
+    : 'landscape'
+}
+
 /** モードに対応するビューの論理サイズ。 */
 export function viewSizeForMode(mode: LayoutMode): {
   width: number

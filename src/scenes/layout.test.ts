@@ -19,6 +19,7 @@ import {
   beakerPlateBottomOverflowPx,
   beakerPlateLeftOverflowPx,
   boardTopForBottomAnchor,
+  layoutModeForScene,
   layoutModeForWindow,
   singleLayout,
   versusLayout,
@@ -112,6 +113,22 @@ describe('layout: layoutModeForWindow の境界 (Issue #75 方針2)', () => {
       width: VIEW_W,
       height: VIEW_H,
     })
+  })
+})
+
+describe('layout: layoutModeForScene のシーン別ゲーティング (Issue #75 方針2)', () => {
+  it('L6a: 縦長ウィンドウ × シングルプレイ中のみ portrait', () => {
+    expect(layoutModeForScene(400, 800, 'single')).toBe('portrait')
+  })
+
+  it('L6b: 縦長ウィンドウでもタイトル / 対戦 / リザルトは landscape', () => {
+    expect(layoutModeForScene(400, 800, 'title')).toBe('landscape')
+    expect(layoutModeForScene(400, 800, 'versus')).toBe('landscape')
+    expect(layoutModeForScene(400, 800, 'result')).toBe('landscape')
+  })
+
+  it('L6c: 横長ウィンドウではシングルプレイ中でも landscape', () => {
+    expect(layoutModeForScene(800, 400, 'single')).toBe('landscape')
   })
 })
 

@@ -40,7 +40,7 @@ import { UI_BG } from './constants/colors'
 import {
   VIEW_H,
   VIEW_W,
-  layoutModeForWindow,
+  layoutModeForScene,
   singleLayout,
   viewSizeForMode,
   type LayoutMode,
@@ -240,14 +240,11 @@ async function bootstrap(): Promise<void> {
 
   /** ウィンドウ寸法とアクティブシーンからビュー寸法と配置を再計算する。 */
   function refreshLayout(): void {
-    const windowMode = layoutModeForWindow(
+    layoutMode = layoutModeForScene(
       window.innerWidth,
-      window.innerHeight
+      window.innerHeight,
+      activeSceneKey
     )
-    layoutMode =
-      windowMode === 'portrait' && activeSceneKey === 'single'
-        ? 'portrait'
-        : 'landscape'
     const size = viewSizeForMode(layoutMode)
     viewW = size.width
     viewH = size.height
