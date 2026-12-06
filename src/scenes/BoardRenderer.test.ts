@@ -14,7 +14,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Graphics, Texture } from 'pixi.js'
-import { BoardRenderer } from './BoardRenderer'
+import { Graphics as PixiGraphics } from 'pixi.js'
+import { BoardRenderer, crackMaskRect } from './BoardRenderer'
 import { applyGravity, clearCells } from '../game/board'
 import {
   createInitialGameState,
@@ -707,13 +708,24 @@ interface FxSpriteView {
   rotation: number
   scale: { x: number; y: number }
   anchor: { x: number; y: number }
+  /** Issue #98: 生の sprite.mask (Graphics | null | undefined)。 */
+  mask: unknown
 }
 interface FxInternals {
   fxSpritePool: FxSpriteView[]
   fxSpriteCursor: number
   fxSpriteLayer: unknown
   fxGraphics: Graphics
-  ghosts: { cx: number; cy: number; value: BlockValue }[]
+  ghosts: {
+    cx: number
+    cy: number
+    value: BlockValue
+    startMs: number
+    phase: number
+  }[]
+  /** Issue #98: ヒビマスクプールと今フレームの割当数。 */
+  crackMaskPool: { visible: boolean; destroyed: boolean }[]
+  crackMaskCursor: number
 }
 function fxInternals(r: BoardRenderer): FxInternals {
   return r as unknown as FxInternals
@@ -797,6 +809,18 @@ describe('BoardRenderer のゴーストスプライト描画 (Issue #82)', () =>
       Math.abs(light.scale.y) * 1.05,
       10
     )
+    // Issue #98 (CM-N-01 を BR-01 へ統合): 両パスともヒビマスクが付き、
+    // マスクはパスごとに別個体で、プールの先頭 2 個と同一であること。
+    const internals = fxInternals(renderer)
+    expect(dark.mask).toBeTruthy()
+    expect(light.mask).toBeTruthy()
+    expect(dark.mask).not.toBe(light.mask)
+    expect((dark.mask as { visible: boolean }).visible).toBe(true)
+    expect((light.mask as { visible: boolean }).visible).toBe(true)
+    expect(internals.crackMaskCursor).toBe(2)
+    expect(internals.crackMaskPool).toHaveLength(2)
+    expect(dark.mask).toBe(internals.crackMaskPool[0])
+    expect(light.mask).toBe(internals.crackMaskPool[1])
 
     renderer.destroy({ children: true })
   })
@@ -834,8 +858,9 @@ describe('BoardRenderer のゴーストスプライト描画 (Issue #82)', () =>
     a.renderer.update()
     b.renderer.update()
 
-    const props = (r: BoardRenderer) =>
-      visibleFxSprites(r).map(s => ({
+    const props = (r: BoardRenderer) => {
+      const internals = fxInternals(r)
+      return visibleFxSprites(r).map(s => ({
         texture: s.texture,
         tint: s.tint,
         alpha: s.alpha,
@@ -844,7 +869,17 @@ describe('BoardRenderer のゴーストスプライト描画 (Issue #82)', () =>
         rotation: s.rotation,
         scaleX: s.scale.x,
         scaleY: s.scale.y,
+        // Issue #98 (CM-V-02): マスクの同一性も決定性の一部。プール内の
+        // インデックスと表示状態で比較する (2 台のレンダラ間で Graphics
+        // 個体そのものは一致しないため)。
+        maskIndex: internals.crackMaskPool.indexOf(
+          s.mask as { visible: boolean; destroyed: boolean }
+        ),
+        maskVisible: s.mask
+          ? (s.mask as { visible: boolean }).visible
+          : false,
       }))
+    }
     const propsA = props(a.renderer)
     const propsB = props(b.renderer)
     expect(propsA).toHaveLength(2)
@@ -858,6 +893,8 @@ describe('BoardRenderer のゴーストスプライト描画 (Issue #82)', () =>
       expect(propsB[i].rotation).toBe(pa.rotation)
       expect(propsB[i].scaleX).toBe(pa.scaleX)
       expect(propsB[i].scaleY).toBe(pa.scaleY)
+      expect(propsB[i].maskIndex).toBe(pa.maskIndex)
+      expect(propsB[i].maskVisible).toBe(pa.maskVisible)
     })
 
     // 同じ nowMs での再描画でも値は再現される。
@@ -1005,11 +1042,24 @@ describe('BoardRenderer のゴーストスプライト描画 (Issue #82)', () =>
     for (const s of fxInternals(renderer).fxSpritePool) {
       expect(s.visible).toBe(false)
     }
+    // Issue #98 (CM-T-02): 失効後はマスクも全て外れ、ヒビマスクは
+    // 全て隠れ、マスクプールもそれ以上増えない。Pixi v8 では
+    // mask = null 代入後の getter は undefined を返すため、null 判定は
+    // `== null` で行う (toBeNull は使わない)。
+    const maskPoolSize = fxInternals(renderer).crackMaskPool.length
+    expect(maskPoolSize).toBeGreaterThan(0)
+    for (const s of fxInternals(renderer).fxSpritePool) {
+      expect(s.mask == null).toBe(true)
+    }
+    for (const m of fxInternals(renderer).crackMaskPool) {
+      expect(m.visible).toBe(false)
+    }
     for (let i = 0; i < 5; i++) {
       clock.advance(16)
       renderer.update()
     }
     expect(fxInternals(renderer).fxSpritePool).toHaveLength(poolSize)
+    expect(fxInternals(renderer).crackMaskPool).toHaveLength(maskPoolSize)
 
     renderer.destroy({ children: true })
   })
@@ -1112,6 +1162,10 @@ describe('BoardRenderer の null テクスチャ fallback (Issue #82)', () => {
       renderer.update()
       expect(fxInternals(renderer).fxSpritePool).toHaveLength(0)
       expect(fxInternals(renderer).fxSpriteCursor).toBe(0)
+      // Issue #98 (CM-X-01): テクスチャが無い環境ではヒビ自体が出ない
+      // ため、ヒビマスクプールも一切作られない。
+      expect(fxInternals(renderer).crackMaskPool).toHaveLength(0)
+      expect(fxInternals(renderer).crackMaskCursor).toBe(0)
       if (elapsed < 1500) expect(renderer.activeGhostCount).toBe(2)
     }
     expect(renderer.activeGhostCount).toBe(0)
@@ -1227,5 +1281,995 @@ describe('BoardRenderer の保留お邪魔表示 (Issue #83)', () => {
     expect(renderer.pendingGarbageValues).toEqual([])
 
     renderer.destroy({ children: true })
+  })
+})
+
+/**
+ * ヒビマスク (Issue #98、観点 CM-*)。
+ *
+ * ヒビはブロックの表面を走るものなので、輪郭の外へはみ出してはならない。
+ * 実装はヒビの両パス (暗パス + 白パス) に、本体と同じ変換 (震え込みの
+ * 中心・bodyScale 倍のサイズ) から crackMaskRect で作った角丸矩形マスクを
+ * 付け、テクスチャの拡大・回転・反転の散らしはそのままに輪郭で切り抜く。
+ * 本テスト群は「マスク幾何 = 本体矩形」「ヒビが見えている間は両パスとも
+ * マスク付き」「プール衛生 (マスクが発光・泡・次ゴーストへ漏れない)」を
+ * 固定する。
+ *
+ * カバレッジ上の注記:
+ * (a) NG-01〜NG-03 が引き続き通る理由: マスクの roundRect / fill は
+ *     fxGraphics ではなくマスク専用 Graphics 上で呼ばれるため、
+ *     fxGraphics への spy には観測されない。
+ * (b) ガラス経路 (glassBlock テクスチャで本体を描く経路) は直接テスト
+ *     できない: jsdom ではガラススプライトが作れず、glassBlock のモックも
+ *     本ハーネスには無い。ガラス経路の可視輪郭も crackMaskRect と同一の
+ *     幾何 (pad 0.75px・本体 46.5px・角半径 8px を sizePx 倍) であることは
+ *     実装コメントで担保され、本テスト群では CM-GEO の数式同一性で間接的
+ *     に固定するに留める。
+ * (c) jsdom ではラスタライズされないため、「輪郭の外にヒビが見えない」
+ *     という受け入れ条件そのものはピクセルでは検証できない。代わりに
+ *     マスク幾何 = 本体矩形、両ヒビパスへのマスク付与、スプライト変換の
+ *     散らし不変を固定することで間接的に担保する。
+ * (d) Pixi v8 では sprite.mask = null 代入後の getter は null ではなく
+ *     undefined を返す。「マスク無し」の検証は必ず `mask == null` で行い、
+ *     toBeNull() は使わない。
+ */
+type GhostView = FxInternals['ghosts'][number]
+type RectTuple = [number, number, number, number, number]
+
+/**
+ * drawGhost の本体変換 (Issue #98 §0.4) を複製し、そのフレームで
+ * ヒビマスクに期待される矩形を返す。BR-04 が発光エンベロープを
+ * 複製するのと同じ流儀で、sin の震え値をハードコードしない。
+ */
+function expectedMaskRect(
+  gh: GhostView,
+  elapsedMs: number,
+  cellSize: number = CELL_SIZE
+): ReturnType<typeof crackMaskRect> {
+  const nowMs = gh.startMs + elapsedMs
+  const p = elapsedMs / 1500
+  const crumble = Math.min(p / 0.38, 1)
+  const jitter =
+    crumble * crumble * 2.2 * Math.sin(nowMs * 0.09 + gh.phase * 9)
+  const gasFade = p < 0.3 ? 0 : Math.min((p - 0.3) / 0.32, 1)
+  const bodyScale =
+    (1 - 0.1 * crumble) * (1 + 0.1 * gasFade) -
+    0.05 * Math.max(p - 0.6, 0)
+  return crackMaskRect(
+    gh.cx + jitter,
+    gh.cy + jitter * 0.6,
+    cellSize * bodyScale,
+    cellSize
+  )
+}
+
+function expectRectCloseTo(
+  actual: RectTuple,
+  expected: ReturnType<typeof crackMaskRect>
+): void {
+  expect(actual[0]).toBeCloseTo(expected.x, 10)
+  expect(actual[1]).toBeCloseTo(expected.y, 10)
+  expect(actual[2]).toBeCloseTo(expected.width, 10)
+  expect(actual[3]).toBeCloseTo(expected.height, 10)
+  expect(actual[4]).toBeCloseTo(expected.radius, 10)
+}
+
+/** spy 対象の Graphics 個体に対して呼ばれた roundRect の引数一覧。 */
+function roundRectTuplesFor(
+  spy: { mock: { calls: unknown[][]; instances: unknown[] } },
+  instance: unknown
+): RectTuple[] {
+  const tuples: RectTuple[] = []
+  spy.mock.calls.forEach((call, i) => {
+    if (spy.mock.instances[i] === instance) {
+      tuples.push(call as unknown as RectTuple)
+    }
+  })
+  return tuples
+}
+
+describe('BoardRenderer のヒビマスク (Issue #98)', () => {
+  beforeEach(() => {
+    fxMock.enabled = true
+  })
+  afterEach(() => {
+    fxMock.enabled = false
+    vi.restoreAllMocks()
+  })
+
+  it('CM-GEO-01: 基準寸法 (sizePx = cellSize = 48) では pad 0.75・内寸 46.5・半径 8', () => {
+    const r = crackMaskRect(24, 456, 48, 48)
+    expect(r.x).toBeCloseTo(0.75, 10)
+    expect(r.y).toBeCloseTo(432.75, 10)
+    expect(r.width).toBeCloseTo(46.5, 10)
+    expect(r.height).toBeCloseTo(46.5, 10)
+    expect(r.radius).toBeCloseTo(8, 10)
+  })
+
+  it('CM-GEO-02: ratio 0.9 では pad・半径も 0.9 倍に線形追随する', () => {
+    const r = crackMaskRect(24, 456, 43.2, 48)
+    expect(r.x).toBeCloseTo(3.075, 10)
+    expect(r.y).toBeCloseTo(435.075, 10)
+    expect(r.width).toBeCloseTo(41.85, 10)
+    expect(r.height).toBeCloseTo(41.85, 10)
+    expect(r.radius).toBeCloseTo(7.2, 10)
+  })
+
+  it('CM-GEO-03: ratio 1.1 でも線形 (現行 bodyScale では到達しない範囲の数式固定)', () => {
+    const r = crackMaskRect(24, 456, 52.8, 48)
+    expect(r.x).toBeCloseTo(-1.575, 10)
+    // y は定義式どおり 456 - 26.4 + 0.825 = 430.425。
+    expect(r.y).toBeCloseTo(430.425, 10)
+    expect(r.width).toBeCloseTo(51.15, 10)
+    expect(r.height).toBeCloseTo(51.15, 10)
+    expect(r.radius).toBeCloseTo(8.8, 10)
+  })
+
+  it('CM-GEO-04: ratio 1 では cellSize に依らず inset 0.75・半径 8', () => {
+    for (const cs of [36, 60]) {
+      const r = crackMaskRect(100, 100, cs, cs)
+      expect(r.x).toBeCloseTo(100 - cs / 2 + 0.75, 10)
+      expect(r.y).toBeCloseTo(100 - cs / 2 + 0.75, 10)
+      expect(r.width).toBeCloseTo(cs - 1.5, 10)
+      expect(r.radius).toBeCloseTo(8, 10)
+    }
+  })
+
+  it('CM-GEO-05: ratio 0.5 (sizePx 30 / cellSize 60)', () => {
+    const r = crackMaskRect(50, 50, 30, 60)
+    expect(r.x).toBeCloseTo(35.375, 10)
+    expect(r.y).toBeCloseTo(35.375, 10)
+    expect(r.width).toBeCloseTo(29.25, 10)
+    expect(r.height).toBeCloseTo(29.25, 10)
+    expect(r.radius).toBeCloseTo(4, 10)
+  })
+
+  it('CM-GEO-06: 小数・負の中心でもクランプせず数式どおり', () => {
+    const r = crackMaskRect(100.37, -24, 48, 48)
+    expect(r.x).toBeCloseTo(77.12, 10)
+    expect(r.y).toBeCloseTo(-47.25, 10)
+    expect(r.width).toBeCloseTo(46.5, 10)
+    expect(r.height).toBeCloseTo(46.5, 10)
+    expect(r.radius).toBeCloseTo(8, 10)
+  })
+
+  it('CM-GEO-07: 封じ込め性質 — 矩形は本体正方形の内側に収まり、中心を保ち、正方形である', () => {
+    const sizes = [30, 43.2, 46.1053, 48, 52.8]
+    const cellSizes = [36, 48, 60]
+    const centres: [number, number][] = [
+      [0, 0],
+      [24, 456],
+      [-24, -24],
+      [100.37, 33.3],
+    ]
+    for (const sizePx of sizes) {
+      for (const cellSize of cellSizes) {
+        for (const [cx, cy] of centres) {
+          const r = crackMaskRect(cx, cy, sizePx, cellSize)
+          expect(r.x).toBeGreaterThanOrEqual(cx - sizePx / 2)
+          expect(r.y).toBeGreaterThanOrEqual(cy - sizePx / 2)
+          expect(r.x + r.width).toBeLessThanOrEqual(cx + sizePx / 2)
+          expect(r.y + r.height).toBeLessThanOrEqual(cy + sizePx / 2)
+          expect(r.width).toBe(r.height)
+          expect(r.radius).toBeLessThan(r.width / 2)
+          expect(r.x + r.width / 2).toBeCloseTo(cx, 10)
+          expect(r.y + r.height / 2).toBeCloseTo(cy, 10)
+        }
+      }
+    }
+  })
+
+  it('CM-GEO-08: sizePx 0 の退化ケースでも NaN にならず中心点に潰れる (数式固定のみ)', () => {
+    const r = crackMaskRect(10, 20, 0, 48)
+    expect(r).toEqual({ x: 10, y: 20, width: 0, height: 0, radius: 0 })
+    for (const v of Object.values(r)) expect(Number.isNaN(v)).toBe(false)
+  })
+
+  it('CM-B-06: sizePx 47 / 48 / 49 の 3 点で pad と半径が線形に変わる', () => {
+    // 期待値は crackMaskRect の定義式 (pad = 0.75 × sizePx/cellSize)
+    // から算出したもの。
+    const cases: { size: number; x: number; y: number; w: number; rad: number }[] = [
+      { size: 47, x: 1.234375, y: 433.234375, w: 45.53125, rad: 7.8333333333 },
+      { size: 48, x: 0.75, y: 432.75, w: 46.5, rad: 8 },
+      { size: 49, x: 0.265625, y: 432.265625, w: 47.46875, rad: 8.1666666667 },
+    ]
+    for (const c of cases) {
+      const r = crackMaskRect(24, 456, c.size, 48)
+      expect(r.x).toBeCloseTo(c.x, 10)
+      expect(r.y).toBeCloseTo(c.y, 10)
+      expect(r.width).toBeCloseTo(c.w, 10)
+      expect(r.height).toBeCloseTo(c.w, 10)
+      expect(r.radius).toBeCloseTo(c.rad, 10)
+    }
+  })
+
+  it('CM-INT-01: マスクの roundRect は本体変換から複製した期待矩形と一致し、個体は両パスのマスクそのもの', () => {
+    const spy = vi.spyOn(PixiGraphics.prototype, 'roundRect')
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    clock.advance(225)
+    renderer.update()
+
+    const [dark, light] = visibleFxSprites(renderer)
+    const gh = fxInternals(renderer).ghosts[0]
+    const expected = expectedMaskRect(gh, 225)
+    // 本体描画など他の roundRect 呼び出しは引数ではなく個体で切り分ける。
+    for (const mask of [dark.mask, light.mask]) {
+      expect(mask).toBeTruthy()
+      const tuples = roundRectTuplesFor(spy, mask)
+      expect(tuples).toHaveLength(1)
+      expectRectCloseTo(tuples[0], expected)
+    }
+
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-N-02: ヒビ+発光の重なり (p≈0.35) ではヒビ 2 枚だけがマスクされ、発光 2 枚はマスク無し', () => {
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    clock.advance(525) // p = 0.35
+    renderer.update()
+
+    const visible = visibleFxSprites(renderer)
+    expect(visible).toHaveLength(4)
+    const [dark, light, halo, core] = visible
+    expect(texIn(getCrackTextures(), dark.texture)).toBe(true)
+    expect(texIn(getCrackTextures(), light.texture)).toBe(true)
+    expect(texIn(getGlowTextures(), halo.texture)).toBe(true)
+    expect(texIn(getGlowTextures(), core.texture)).toBe(true)
+    expect(dark.mask).toBeTruthy()
+    expect(light.mask).toBeTruthy()
+    expect(dark.mask).not.toBe(light.mask)
+    expect(halo.mask == null).toBe(true)
+    expect(core.mask == null).toBe(true)
+    const internals = fxInternals(renderer)
+    expect(internals.crackMaskCursor).toBe(2)
+    expect(internals.crackMaskPool).toHaveLength(2)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-N-03: 発光段階 (p=0.5) と泡段階 (p=0.75) ではマスク消費は 0', () => {
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    clock.advance(750) // p = 0.5
+    renderer.update()
+    const glow = visibleFxSprites(renderer)
+    expect(glow).toHaveLength(2)
+    for (const s of glow) expect(s.mask == null).toBe(true)
+    expect(fxInternals(renderer).crackMaskCursor).toBe(0)
+
+    clock.advance(375) // 累計 1125ms、p = 0.75
+    renderer.update()
+    const bubbles = visibleFxSprites(renderer)
+    expect(bubbles.length).toBeGreaterThan(0)
+    expect(bubbles.every(s => texIn(getBubbleTextures(), s.texture))).toBe(
+      true
+    )
+    for (const s of bubbles) expect(s.mask == null).toBe(true)
+    expect(fxInternals(renderer).crackMaskCursor).toBe(0)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-N-04: マスク幾何はフレームごとの本体変換に追随し、マスク個体はプールで再利用される', () => {
+    const spy = vi.spyOn(PixiGraphics.prototype, 'roundRect')
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    const gh = () => fxInternals(renderer).ghosts[0]
+
+    clock.advance(100)
+    renderer.update()
+    const first = visibleFxSprites(renderer)
+    expect(first).toHaveLength(2)
+    for (const s of first) {
+      const tuples = roundRectTuplesFor(spy, s.mask)
+      expect(tuples).toHaveLength(1)
+      expectRectCloseTo(tuples[0], expectedMaskRect(gh(), 100))
+    }
+    const firstMasks = first.map(s => s.mask)
+
+    spy.mockClear()
+    clock.advance(200) // 累計 300ms
+    renderer.update()
+    const second = visibleFxSprites(renderer)
+    expect(second).toHaveLength(2)
+    second.forEach((s, i) => {
+      expect(s.mask).toBe(firstMasks[i])
+      const tuples = roundRectTuplesFor(spy, s.mask)
+      expect(tuples).toHaveLength(1)
+      expectRectCloseTo(tuples[0], expectedMaskRect(gh(), 300))
+    })
+
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-N-05: はみ出しゴースト (中心 cy<0) でもヒビはマスクされ、幾何に負値の特例は無い', () => {
+    const spy = vi.spyOn(PixiGraphics.prototype, 'roundRect')
+    const clock = makeClock()
+    const state = emptyState()
+    state.overflowBlock = { value: 3, col: 2 }
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    settle(renderer, clock)
+    renderer.notifyCleared(new Set([-1]))
+    clock.advance(225)
+    renderer.update()
+
+    const visible = visibleFxSprites(renderer)
+    expect(visible).toHaveLength(2)
+    const gh = fxInternals(renderer).ghosts[0]
+    expect(gh.cy).toBeCloseTo(-CELL_SIZE / 2, 10)
+    const expected = expectedMaskRect(gh, 225)
+    for (const s of visible) {
+      expect(s.mask).toBeTruthy()
+      const tuples = roundRectTuplesFor(spy, s.mask)
+      expect(tuples).toHaveLength(1)
+      expectRectCloseTo(tuples[0], expected)
+    }
+
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-V-01: 20 ゴースト一斉ヒビでも散らし (大きさ・回転・反転) は不変で、全スプライトが自ゴーストの本体矩形でマスクされる', () => {
+    const spy = vi.spyOn(PixiGraphics.prototype, 'roundRect')
+    const cells: { row: number; col: number; value: BlockValue }[] = []
+    for (let r = 6; r <= 9; r++) {
+      for (let c = 0; c < 5; c++) {
+        cells.push({
+          row: r,
+          col: c,
+          value: (((r + c) % 6) + 1) as BlockValue,
+        })
+      }
+    }
+    const { clock, renderer } = makeGhostScene(cells)
+    clock.advance(225)
+    renderer.update()
+
+    const visible = visibleFxSprites(renderer)
+    expect(visible).toHaveLength(40) // 20 ゴースト × 2 パス
+    const ghosts = fxInternals(renderer).ghosts
+    expect(ghosts).toHaveLength(20)
+    const lightSigns = new Set<number>()
+    const rotations = new Set<number>()
+    const textures = new Set<unknown>()
+    for (let k = 0; k < 20; k++) {
+      const dark = visible[k * 2]
+      const light = visible[k * 2 + 1]
+      expect(dark.tint).toBe(0x0a1420)
+      expect(light.tint).toBe(0xffffff)
+      // 描画サイズ: |scale.y| × テクスチャ長辺 (fx モックは 96)。
+      const drawn = Math.abs(light.scale.y) * 96
+      expect(drawn).toBeGreaterThanOrEqual(1.35 * CELL_SIZE)
+      expect(drawn).toBeLessThanOrEqual(1.65 * CELL_SIZE)
+      expect(Math.abs(dark.scale.y)).toBeCloseTo(
+        Math.abs(light.scale.y) * 1.05,
+        10
+      )
+      expect(light.rotation).toBeGreaterThanOrEqual(0)
+      expect(light.rotation).toBeLessThan(Math.PI * 2)
+      expect(Math.sign(dark.scale.x)).toBe(Math.sign(light.scale.x))
+      lightSigns.add(Math.sign(light.scale.x))
+      rotations.add(light.rotation)
+      textures.add(light.texture)
+      // 最大・反転個体を含め、全スプライトが自ゴーストの本体矩形マスク。
+      const expected = expectedMaskRect(ghosts[k], 225)
+      for (const s of [dark, light]) {
+        expect(s.mask).toBeTruthy()
+        const tuples = roundRectTuplesFor(spy, s.mask)
+        expect(tuples).toHaveLength(1)
+        expectRectCloseTo(tuples[0], expected)
+      }
+    }
+    // 空転防止: 反転は両符号、回転とテクスチャも実際に散っている。
+    expect(lightSigns.has(1)).toBe(true)
+    expect(lightSigns.has(-1)).toBe(true)
+    expect(rotations.size).toBeGreaterThanOrEqual(2)
+    expect(textures.size).toBeGreaterThanOrEqual(2)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-X-02: ヒビテクスチャが 1 種だけ非 null でも、その 1 種で両パスともマスク付きで描かれる', () => {
+    const original = fxMock.crack
+    const sole = original[1]
+    fxMock.crack = [null, sole, null, null] as typeof original
+    try {
+      const { clock, renderer } = makeGhostScene([
+        { row: 9, col: 0, value: 3 },
+      ])
+      clock.advance(225)
+      renderer.update()
+      const visible = visibleFxSprites(renderer)
+      expect(visible).toHaveLength(2)
+      for (const s of visible) {
+        expect(s.texture).toBe(sole as unknown as Texture)
+        expect(s.mask).toBeTruthy()
+      }
+      expect(visible[0].mask).not.toBe(visible[1].mask)
+      expect(fxInternals(renderer).crackMaskCursor).toBe(2)
+      renderer.destroy({ children: true })
+    } finally {
+      fxMock.crack = original
+    }
+  })
+
+  it('CM-X-03: 発光・泡テクスチャが全 null でもヒビはマスクされ、泡段階では残存マスクが掃除される', () => {
+    const originalGlow = fxMock.glow
+    const originalBubble = fxMock.bubble
+    fxMock.glow = [null, null] as unknown as typeof originalGlow
+    fxMock.bubble = [null, null, null, null] as unknown as typeof originalBubble
+    try {
+      const { clock, renderer } = makeGhostScene([
+        { row: 9, col: 0, value: 3 },
+      ])
+      clock.advance(225)
+      renderer.update()
+      const crack = visibleFxSprites(renderer)
+      expect(crack).toHaveLength(2)
+      for (const s of crack) expect(s.mask).toBeTruthy()
+      expect(fxInternals(renderer).crackMaskCursor).toBe(2)
+
+      clock.advance(900) // 累計 1125ms、泡段階だがテクスチャ無し
+      renderer.update()
+      expect(visibleFxSprites(renderer)).toHaveLength(0)
+      expect(fxInternals(renderer).crackMaskCursor).toBe(0)
+      for (const s of fxInternals(renderer).fxSpritePool) {
+        expect(s.visible).toBe(false)
+        expect(s.mask == null).toBe(true)
+      }
+      renderer.destroy({ children: true })
+    } finally {
+      fxMock.glow = originalGlow
+      fxMock.bubble = originalBubble
+    }
+  })
+
+  it('CM-X-04: ゴーストが無ければ何度描いてもマスクプールは作られない', () => {
+    const clock = makeClock()
+    const renderer = new BoardRenderer(emptyState(), {}, clock.now)
+    expect(() => {
+      for (let i = 0; i < 10; i++) {
+        clock.advance(16)
+        renderer.update()
+      }
+    }).not.toThrow()
+    expect(fxInternals(renderer).crackMaskPool).toHaveLength(0)
+    expect(fxInternals(renderer).crackMaskCursor).toBe(0)
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-T-01: 同一プール個体が ヒビ→発光→泡 と回っても、マスクはヒビのフレームでしか付かない', () => {
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    const internals = fxInternals(renderer)
+
+    // フレーム 1 (225ms): プール先頭 2 個がヒビパスで、両方マスク付き。
+    clock.advance(225)
+    renderer.update()
+    const pool = internals.fxSpritePool
+    expect(pool[0].mask).toBeTruthy()
+    expect(pool[1].mask).toBeTruthy()
+    const maskA = pool[0].mask as { visible: boolean }
+    const maskB = pool[1].mask as { visible: boolean }
+    expect(maskA.visible).toBe(true)
+    expect(maskB.visible).toBe(true)
+
+    // フレーム 2 (累計 750ms, p=0.5): 同じ個体が発光ハロー/芯として
+    // 表示されるが、マスクは外れている (貸し出し時クリア)。使われ
+    // なくなったマスク個体は隠れている。
+    clock.advance(525)
+    renderer.update()
+    const glowVisible = visibleFxSprites(renderer)
+    expect(glowVisible).toHaveLength(2)
+    expect(glowVisible[0]).toBe(pool[0])
+    expect(glowVisible[1]).toBe(pool[1])
+    for (const s of glowVisible) {
+      expect(s.visible).toBe(true)
+      expect(s.mask == null).toBe(true)
+    }
+    expect(maskA.visible).toBe(false)
+    expect(maskB.visible).toBe(false)
+
+    // フレーム 3 (累計 1125ms, p=0.75): 泡も全てマスク無し。
+    clock.advance(375)
+    renderer.update()
+    const bubbles = visibleFxSprites(renderer)
+    expect(bubbles.length).toBeGreaterThan(0)
+    for (const s of bubbles) expect(s.mask == null).toBe(true)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-T-03: マスク消費が減るフレームでは余剰マスクが隠れ、後発ゴーストのヒビだけがマスクされる', () => {
+    const { clock, state, renderer } = makeGhostScene([
+      { row: 9, col: 0, value: 3 },
+      { row: 9, col: 1, value: 4 },
+    ])
+    const internals = fxInternals(renderer)
+
+    // 段階 1: 2 ゴースト同時ヒビ → マスク 4 個消費。
+    clock.advance(225)
+    renderer.update()
+    expect(visibleFxSprites(renderer)).toHaveLength(4)
+    expect(internals.crackMaskCursor).toBe(4)
+    expect(internals.crackMaskPool).toHaveLength(4)
+
+    // 段階 2: 両方とも発光のみ (累計 750ms) → 消費 0、全マスクが隠れる。
+    clock.advance(525)
+    renderer.update()
+    expect(internals.crackMaskCursor).toBe(0)
+    for (const m of internals.crackMaskPool) expect(m.visible).toBe(false)
+    for (const s of visibleFxSprites(renderer)) {
+      expect(s.mask == null).toBe(true)
+    }
+
+    // 段階 3: 後発ゴースト C がヒビ段階に入る (先行 2 体は泡段階)。
+    // マスクされるのは C のヒビだけ、余剰マスク (プール 2,3) は隠れたまま。
+    state.board[9][2] = 5
+    const posC = new Set<number>([9 * state.cols + 2])
+    renderer.notifyCleared(posC)
+    clearCells(state, posC)
+    clock.advance(225)
+    renderer.update()
+    expect(internals.crackMaskCursor).toBe(2)
+    const visible = visibleFxSprites(renderer)
+    const crackSprites = visible.filter(s =>
+      texIn(getCrackTextures(), s.texture)
+    )
+    expect(crackSprites).toHaveLength(2)
+    expect(crackSprites[0].mask).toBe(internals.crackMaskPool[0])
+    expect(crackSprites[1].mask).toBe(internals.crackMaskPool[1])
+    expect(internals.crackMaskPool[2].visible).toBe(false)
+    expect(internals.crackMaskPool[3].visible).toBe(false)
+    const bubbleSprites = visible.filter(s =>
+      texIn(getBubbleTextures(), s.texture)
+    )
+    expect(bubbleSprites.length).toBeGreaterThan(0)
+    for (const s of bubbleSprites) expect(s.mask == null).toBe(true)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-T-04: ヒビの途中で setState しても、切替先のゴーストにマスクは漏れない', () => {
+    const a = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    a.clock.advance(225)
+    a.renderer.update()
+    expect(fxInternals(a.renderer).crackMaskCursor).toBe(2)
+
+    const stateB = emptyState()
+    stateB.board[9][1] = 4
+    a.renderer.setState(stateB)
+    a.renderer.update()
+    const pos = new Set<number>([9 * stateB.cols + 1])
+    a.renderer.notifyCleared(pos)
+    clearCells(stateB, pos)
+    a.clock.advance(750) // 切替先ゴーストの発光段階
+    a.renderer.update()
+
+    const visible = visibleFxSprites(a.renderer)
+    expect(visible.length).toBeGreaterThan(0)
+    for (const s of visible) expect(s.mask == null).toBe(true)
+    expect(fxInternals(a.renderer).crackMaskCursor).toBe(0)
+
+    a.renderer.destroy({ children: true })
+  })
+
+  it('CM-T-05: マスクプールは同時ピーク数までしか伸びず、逐次ゴーストでは再利用される', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    const internals = fxInternals(renderer)
+
+    // 逐次 5 ゴースト: 各回ヒビを描いてから失効させる。
+    for (let k = 0; k < 5; k++) {
+      const col = k % state.cols
+      state.board[9][col] = 3
+      renderer.update()
+      const pos = new Set<number>([9 * state.cols + col])
+      renderer.notifyCleared(pos)
+      clearCells(state, pos)
+      clock.advance(225)
+      renderer.update()
+      expect(internals.crackMaskCursor).toBe(2)
+      clock.advance(1600)
+      renderer.update()
+      expect(renderer.activeGhostCount).toBe(0)
+    }
+    expect(internals.crackMaskPool).toHaveLength(2)
+
+    // 同時 3 ゴーストのヒビ: プールは 6 まで伸び、同一個体の再描画では
+    // それ以上伸びない。
+    for (let c = 0; c < 3; c++) state.board[9][c] = (c + 3) as BlockValue
+    renderer.update()
+    const positions = new Set<number>([0, 1, 2].map(c => 9 * state.cols + c))
+    renderer.notifyCleared(positions)
+    clearCells(state, positions)
+    clock.advance(225)
+    renderer.update()
+    expect(internals.crackMaskPool).toHaveLength(6)
+    expect(internals.crackMaskCursor).toBe(6)
+    renderer.update()
+    expect(internals.crackMaskPool).toHaveLength(6)
+    expect(internals.crackMaskCursor).toBe(6)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-M-01: ずらした 2 ゴースト (発光 / ヒビ) ではヒビ側だけが自ゴーストの幾何でマスクされる', () => {
+    const spy = vi.spyOn(PixiGraphics.prototype, 'roundRect')
+    const clock = makeClock()
+    const state = emptyState()
+    state.board[9][0] = 3 // A
+    state.board[9][2] = 4 // B (A と同時に置き、通知だけをずらす)
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    settle(renderer, clock)
+    const posA = new Set<number>([9 * state.cols + 0])
+    renderer.notifyCleared(posA)
+    clearCells(state, posA)
+    clock.advance(525)
+    const posB = new Set<number>([9 * state.cols + 2])
+    renderer.notifyCleared(posB)
+    clearCells(state, posB)
+    clock.advance(225) // A は累計 750ms (発光のみ)、B は 225ms (ヒビ)
+    renderer.update()
+
+    const internals = fxInternals(renderer)
+    const [ghA, ghB] = internals.ghosts
+    const visible = visibleFxSprites(renderer)
+    const crackSprites = visible.filter(s =>
+      texIn(getCrackTextures(), s.texture)
+    )
+    const glowSprites = visible.filter(s =>
+      texIn(getGlowTextures(), s.texture)
+    )
+    expect(crackSprites).toHaveLength(2)
+    expect(glowSprites).toHaveLength(2)
+    const expectedB = expectedMaskRect(ghB, 225)
+    for (const s of crackSprites) {
+      expect(Math.abs(s.x - ghB.cx)).toBeLessThan(1)
+      expect(s.mask).toBeTruthy()
+      const tuples = roundRectTuplesFor(spy, s.mask)
+      expect(tuples).toHaveLength(1)
+      expectRectCloseTo(tuples[0], expectedB)
+    }
+    for (const s of glowSprites) {
+      expect(Math.abs(s.x - ghA.cx)).toBeLessThan(1)
+      expect(s.mask == null).toBe(true)
+    }
+    expect(internals.crackMaskCursor).toBe(2)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-M-02: 2 ゴースト同時ヒビでは 4 枚全てがマスクされ、幾何はゴーストごとに分かれる', () => {
+    const spy = vi.spyOn(PixiGraphics.prototype, 'roundRect')
+    const { clock, renderer } = makeGhostScene([
+      { row: 9, col: 0, value: 3 },
+      { row: 9, col: 2, value: 5 },
+    ])
+    clock.advance(225)
+    renderer.update()
+
+    const internals = fxInternals(renderer)
+    const visible = visibleFxSprites(renderer)
+    expect(visible).toHaveLength(4)
+    expect(internals.crackMaskPool).toHaveLength(4)
+    const masks = new Set(visible.map(s => s.mask))
+    expect(masks.size).toBe(4)
+    // 割当順 (ゴースト順 × 暗→白) でグループ化し、各ゴーストの
+    // 本体矩形と一致すること。スプライト位置もゴースト中心に付く。
+    for (let k = 0; k < 2; k++) {
+      const gh = internals.ghosts[k]
+      const expected = expectedMaskRect(gh, 225)
+      for (const s of [visible[k * 2], visible[k * 2 + 1]]) {
+        expect(Math.abs(s.x - gh.cx)).toBeLessThan(1)
+        expect(s.mask).toBeTruthy()
+        const tuples = roundRectTuplesFor(spy, s.mask)
+        expect(tuples).toHaveLength(1)
+        expectRectCloseTo(tuples[0], expected)
+      }
+    }
+    expect(visible[0].mask).not.toBe(visible[2].mask)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-M-03: 先行ゴーストが泡・後発がヒビの同フレームでは、割当順ではなく用途でマスクが決まる', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.board[9][0] = 3 // A
+    state.board[9][2] = 4 // B
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    settle(renderer, clock)
+    const posA = new Set<number>([9 * state.cols + 0])
+    renderer.notifyCleared(posA)
+    clearCells(state, posA)
+    clock.advance(900)
+    const posB = new Set<number>([9 * state.cols + 2])
+    renderer.notifyCleared(posB)
+    clearCells(state, posB)
+    clock.advance(225) // A は累計 1125ms (泡)、B は 225ms (ヒビ)
+    renderer.update()
+
+    const visible = visibleFxSprites(renderer)
+    const bubbleSprites = visible.filter(s =>
+      texIn(getBubbleTextures(), s.texture)
+    )
+    const crackSprites = visible.filter(s =>
+      texIn(getCrackTextures(), s.texture)
+    )
+    expect(bubbleSprites.length).toBeGreaterThan(0)
+    expect(crackSprites).toHaveLength(2)
+    for (const s of bubbleSprites) expect(s.mask == null).toBe(true)
+    for (const s of crackSprites) expect(s.mask).toBeTruthy()
+    // A (先に描画 = 低インデックス) の泡より後に B のヒビが割り当てられる。
+    const lastBubbleIdx = Math.max(...bubbleSprites.map(s => visible.indexOf(s)))
+    const firstCrackIdx = Math.min(...crackSprites.map(s => visible.indexOf(s)))
+    expect(firstCrackIdx).toBeGreaterThan(lastBubbleIdx)
+    expect(fxInternals(renderer).crackMaskCursor).toBe(2)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-D-01: ヒビ描画後の destroy で全 fx スプライトのマスクが外れ、全マスクが破棄され、プールが空になる', () => {
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    clock.advance(225)
+    renderer.update()
+    const internals = fxInternals(renderer)
+    const fxSprites = [...internals.fxSpritePool]
+    const masks = [...internals.crackMaskPool]
+    expect(masks).toHaveLength(2)
+
+    expect(() => renderer.destroy({ children: true })).not.toThrow()
+    for (const s of fxSprites) expect(s.mask == null).toBe(true)
+    // Pixi v8 の Graphics は destroyed プロパティを持つため、それで
+    // 破棄を観測する (destroy spy との二重検証はしない)。
+    for (const m of masks) expect(m.destroyed).toBe(true)
+    expect(fxInternals(renderer).crackMaskPool).toHaveLength(0)
+  })
+
+  it('CM-D-02: プール未使用の destroy は引数有無どちらでも例外なく終わる', () => {
+    const clock = makeClock()
+    const r1 = new BoardRenderer(emptyState(), {}, clock.now)
+    expect(() => r1.destroy({ children: true })).not.toThrow()
+    const r2 = new BoardRenderer(emptyState(), {}, clock.now)
+    expect(() => r2.destroy()).not.toThrow()
+  })
+
+  it('CM-D-03: 二重 destroy でも例外は出ない', () => {
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    clock.advance(225)
+    renderer.update()
+    expect(() => {
+      renderer.destroy({ children: true })
+      renderer.destroy({ children: true })
+    }).not.toThrow()
+    expect(fxInternals(renderer).crackMaskPool).toHaveLength(0)
+  })
+
+  it('CM-B-01: ヒビ出現境界 (crackAlpha > 0.01 の閾値 ≈2.25ms) の 3 点', () => {
+    const at2 = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    at2.clock.advance(2)
+    at2.renderer.update()
+    expect(visibleFxSprites(at2.renderer)).toHaveLength(0)
+    expect(fxInternals(at2.renderer).crackMaskCursor).toBe(0)
+    at2.renderer.destroy({ children: true })
+
+    const alphas: number[] = []
+    for (const ms of [3, 4]) {
+      const scene = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+      scene.clock.advance(ms)
+      scene.renderer.update()
+      const visible = visibleFxSprites(scene.renderer)
+      expect(visible).toHaveLength(2)
+      for (const s of visible) expect(s.mask).toBeTruthy()
+      alphas.push(visible[1].alpha) // 白パス
+      scene.renderer.destroy({ children: true })
+    }
+    expect(alphas[1]).toBeGreaterThan(alphas[0])
+  })
+
+  it('CM-B-02: ヒビ消滅境界 (≈673.05ms) の 3 点 — 発光は全点でマスク無しのまま共存する', () => {
+    for (const ms of [673, 674, 675]) {
+      const scene = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+      scene.clock.advance(ms)
+      scene.renderer.update()
+      const visible = visibleFxSprites(scene.renderer)
+      const cracks = visible.filter(s =>
+        texIn(getCrackTextures(), s.texture)
+      )
+      const glows = visible.filter(s => texIn(getGlowTextures(), s.texture))
+      expect(glows.length).toBeGreaterThan(0)
+      for (const s of glows) expect(s.mask == null).toBe(true)
+      if (ms === 673) {
+        expect(cracks).toHaveLength(2)
+        for (const s of cracks) expect(s.mask).toBeTruthy()
+      } else {
+        expect(cracks).toHaveLength(0)
+        expect(fxInternals(scene.renderer).crackMaskCursor).toBe(0)
+      }
+      scene.renderer.destroy({ children: true })
+    }
+  })
+
+  it('CM-B-03: 824 / 825 / 826ms では外側ゲート (p<0.55) の内側でもヒビは既に出ない', () => {
+    for (const ms of [824, 825, 826]) {
+      const scene = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+      scene.clock.advance(ms)
+      scene.renderer.update()
+      const cracks = visibleFxSprites(scene.renderer).filter(s =>
+        texIn(getCrackTextures(), s.texture)
+      )
+      expect(cracks).toHaveLength(0)
+      expect(fxInternals(scene.renderer).crackMaskCursor).toBe(0)
+      scene.renderer.destroy({ children: true })
+    }
+  })
+
+  it('CM-B-04: 発光出現境界 (p > 0.28 厳密、閾値ちょうど 420ms) の 3 点', () => {
+    for (const ms of [419, 420, 421]) {
+      const scene = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+      scene.clock.advance(ms)
+      scene.renderer.update()
+      const visible = visibleFxSprites(scene.renderer)
+      const cracks = visible.filter(s =>
+        texIn(getCrackTextures(), s.texture)
+      )
+      const glows = visible.filter(s => texIn(getGlowTextures(), s.texture))
+      expect(cracks).toHaveLength(2)
+      for (const s of cracks) expect(s.mask).toBeTruthy()
+      if (ms === 421) {
+        expect(glows).toHaveLength(2)
+        for (const s of glows) expect(s.mask == null).toBe(true)
+      } else {
+        // 420ms は p = 0.28 ちょうどで、厳密な > のため発光はまだ出ない。
+        expect(glows).toHaveLength(0)
+      }
+      scene.renderer.destroy({ children: true })
+    }
+  })
+
+  it('CM-B-05: 失効境界 1499 / 1500 / 1501ms — 1500ms から掃除が完了している', () => {
+    const at1499 = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    at1499.clock.advance(1499)
+    at1499.renderer.update()
+    expect(at1499.renderer.activeGhostCount).toBe(1)
+    at1499.renderer.destroy({ children: true })
+
+    for (const total of [1500, 1501]) {
+      const scene = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+      scene.clock.advance(225)
+      scene.renderer.update()
+      expect(fxInternals(scene.renderer).crackMaskPool.length).toBeGreaterThan(0)
+      scene.clock.advance(total - 225)
+      scene.renderer.update()
+      expect(scene.renderer.activeGhostCount).toBe(0)
+      const internals = fxInternals(scene.renderer)
+      for (const s of internals.fxSpritePool) {
+        expect(s.visible).toBe(false)
+        expect(s.mask == null).toBe(true)
+      }
+      for (const m of internals.crackMaskPool) expect(m.visible).toBe(false)
+      const fxLen = internals.fxSpritePool.length
+      const maskLen = internals.crackMaskPool.length
+      scene.clock.advance(16)
+      scene.renderer.update()
+      expect(internals.fxSpritePool).toHaveLength(fxLen)
+      expect(internals.crackMaskPool).toHaveLength(maskLen)
+      scene.renderer.destroy({ children: true })
+    }
+  })
+
+  it('CM-B-07: crackAlpha の膝 — 白パス alpha は 224ms < 225ms = 0.9、226ms も 0.9 (頭打ち)', () => {
+    const lightAlpha = (ms: number): number => {
+      const scene = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+      scene.clock.advance(ms)
+      scene.renderer.update()
+      const light = visibleFxSprites(scene.renderer).find(
+        s => s.tint === 0xffffff && texIn(getCrackTextures(), s.texture)
+      )
+      expect(light).toBeDefined()
+      const alpha = light!.alpha
+      scene.renderer.destroy({ children: true })
+      return alpha
+    }
+    const a224 = lightAlpha(224)
+    const a225 = lightAlpha(225)
+    const a226 = lightAlpha(226)
+    expect(a224).toBeLessThan(a225)
+    expect(a225).toBeCloseTo(0.9, 10)
+    expect(a226).toBeCloseTo(0.9, 10)
+  })
+
+  it('CM-I-01: ヒビフレームの同刻再描画ではスプライト・マスク個体・幾何が完全一致する', () => {
+    const spy = vi.spyOn(PixiGraphics.prototype, 'roundRect')
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    clock.advance(225)
+    renderer.update()
+    const snap = () =>
+      visibleFxSprites(renderer).map(s => ({
+        texture: s.texture,
+        tint: s.tint,
+        alpha: s.alpha,
+        x: s.x,
+        y: s.y,
+        rotation: s.rotation,
+        scaleX: s.scale.x,
+        scaleY: s.scale.y,
+        mask: s.mask,
+        maskTuple: roundRectTuplesFor(spy, s.mask).slice(-1)[0],
+      }))
+    const first = snap()
+    expect(first).toHaveLength(2)
+    renderer.update()
+    renderer.update()
+    expect(snap()).toEqual(first)
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-I-02: ヒビ+発光フレーム (p=0.35) の同刻再描画でも割当とマスクが完全一致する', () => {
+    const spy = vi.spyOn(PixiGraphics.prototype, 'roundRect')
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    clock.advance(525)
+    renderer.update()
+    const snap = () =>
+      visibleFxSprites(renderer).map(s => ({
+        texture: s.texture,
+        tint: s.tint,
+        alpha: s.alpha,
+        x: s.x,
+        y: s.y,
+        rotation: s.rotation,
+        scaleX: s.scale.x,
+        scaleY: s.scale.y,
+        mask: s.mask,
+        maskTuple: s.mask
+          ? roundRectTuplesFor(spy, s.mask).slice(-1)[0]
+          : null,
+      }))
+    const first = snap()
+    expect(first).toHaveLength(4)
+    renderer.update()
+    renderer.update()
+    expect(snap()).toEqual(first)
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-CELL-01: cellSize 36 でもマスク幾何は cellSize 基準の本体矩形に一致する', () => {
+    const spy = vi.spyOn(PixiGraphics.prototype, 'roundRect')
+    const clock = makeClock()
+    const state = emptyState()
+    state.board[9][0] = 3
+    const renderer = new BoardRenderer(state, { cellSize: 36 }, clock.now)
+    settle(renderer, clock)
+    const pos = new Set<number>([9 * state.cols + 0])
+    renderer.notifyCleared(pos)
+    clearCells(state, pos)
+    clock.advance(225)
+    renderer.update()
+
+    const visible = visibleFxSprites(renderer)
+    expect(visible).toHaveLength(2)
+    const gh = fxInternals(renderer).ghosts[0]
+    const expected = expectedMaskRect(gh, 225, 36)
+    for (const s of visible) {
+      expect(s.mask).toBeTruthy()
+      const tuples = roundRectTuplesFor(spy, s.mask)
+      expect(tuples).toHaveLength(1)
+      expectRectCloseTo(tuples[0], expected)
+    }
+
+    renderer.destroy({ children: true })
+  })
+
+  it('CM-L-01: ゴースト全寿命の描画と destroy を通じて console.error / warn は呼ばれない', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    expect(() => {
+      for (let elapsed = 16; elapsed <= 1600; elapsed += 16) {
+        clock.advance(16)
+        renderer.update()
+      }
+      renderer.destroy({ children: true })
+    }).not.toThrow()
+    expect(errorSpy).not.toHaveBeenCalled()
+    expect(warnSpy).not.toHaveBeenCalled()
   })
 })
