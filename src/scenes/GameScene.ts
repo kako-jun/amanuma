@@ -17,11 +17,7 @@ import { PlayerBoard } from './PlayerBoard'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import { spawnNextBlock } from '../game/spawn'
-import {
-  scoreDisplayAnchor,
-  singleBoardPosition,
-  singleLayout,
-} from './layout'
+import { scoreDisplayAnchor, singleBoardPosition, singleLayout } from './layout'
 import { UI_TEXT_PRIMARY } from '../constants/colors'
 import type { SoundManager } from '../audio/SoundManager'
 
