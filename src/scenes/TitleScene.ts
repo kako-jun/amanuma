@@ -34,30 +34,19 @@ import {
   getFeatherTexture,
 } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
-import { VIEW_H, VIEW_W } from './layout'
+import {
+  titleLayout,
+  type LayoutMode,
+  type TitleLayout,
+} from './layout'
 
 export type TitleAction = 'single' | 'versus' | 'options' | 'exit'
-
-/** ロゴ組のレイアウト (TitleScene ローカル座標、中心 = 画面中心)。 */
-const JP_LABEL_Y = -252
-const LOGO_Y = -192
-const WATERLINE_Y = -146
-const WATERLINE_HALF_W = 168
-/** ヒーロービーカー (写真) の表示高さと中心。 */
-const HERO_HEIGHT = 292
-const HERO_CENTER_Y = 30
-/**
- * メニュー (テキストのみ) の開始 y と行間。
- * Issue #85 で 4 項目 (シングル / 対戦 / 設定 / 終了) になったため、
- * 画面下端 (中心原点で +325) に収まるよう開始位置と行間を詰めた。
- */
-const MENU_START_Y = 186
-const MENU_LINE_HEIGHT = 42
 
 interface MenuEntry {
   action: TitleAction
   label: string
   text: Text
+  hitArea: Rectangle
   centerY: number
   hovered: boolean
 }
@@ -71,9 +60,6 @@ interface AmbientBubble {
   phase: number
 }
 
-/** 泡が昇る範囲 (ヒーロービーカーの水域に合わせる)。 */
-const BUBBLE_TOP_Y = HERO_CENTER_Y - HERO_HEIGHT / 2 + 52
-const BUBBLE_BOTTOM_Y = HERO_CENTER_Y + HERO_HEIGHT / 2 - 14
 const BUBBLE_COUNT = 10
 
 const menuBaseStyle = new TextStyle({
@@ -107,6 +93,14 @@ export class TitleScene extends Container {
   private readonly waterline: Graphics | null
   private readonly bubbles: AmbientBubble[] = []
   private readonly underline: Graphics
+  /** 現在適用中のレイアウト (配置は layout.ts の純粋関数で決まる)。 */
+  private layout: TitleLayout = titleLayout('landscape')
+  private envSprite: Sprite | null = null
+  private grade: Graphics | null = null
+  private hero: Sprite | null = null
+  private heroMask: Sprite | null = null
+  private readonly jpLabel: Text
+  private readonly logo: Text
   private elapsedMs = 0
 
   constructor(
@@ -116,23 +110,20 @@ export class TitleScene extends Container {
     super()
     this.onSelect = onSelect
     this.soundManager = soundManager
+    const layout = this.layout
 
     // --- 全面写真 (full-bleed) ---
     const envTex = getEnvTexture()
     if (envTex) {
       const env = new Sprite(envTex)
-      const scale = Math.max(VIEW_W / envTex.width, VIEW_H / envTex.height)
-      env.scale.set(scale)
       env.anchor.set(0.5)
       env.x = 0
       env.y = 0
       this.addChild(env)
+      this.envSprite = env
       // 文字の可読性のための薄い紺のグレード (全面 1 枚、図形の組み合わせではない)。
-      const grade = new Graphics()
-      grade
-        .rect(-VIEW_W / 2, -VIEW_H / 2, VIEW_W, VIEW_H)
-        .fill({ color: UI_BG, alpha: 0.28 })
-      this.addChild(grade)
+      this.grade = new Graphics()
+      this.addChild(this.grade)
     }
 
     // --- ヒーロービーカー (モチーフはこれ 1 点) ---
@@ -140,19 +131,15 @@ export class TitleScene extends Container {
     const beakerTex = getBeakerTexture()
     if (beakerTex) {
       const hero = new Sprite(beakerTex)
-      const scale = HERO_HEIGHT / beakerTex.height
-      hero.scale.set(scale)
       hero.anchor.set(0.5)
       hero.x = 0
-      hero.y = HERO_CENTER_Y
+      this.hero = hero
       const featherTex = getFeatherTexture()
       if (featherTex) {
         const mask = new Sprite(featherTex)
         mask.anchor.set(0.5)
         mask.x = 0
-        mask.y = HERO_CENTER_Y
-        mask.width = beakerTex.width * scale * 1.08
-        mask.height = HERO_HEIGHT * 1.05
+        this.heroMask = mask
         this.addChild(mask)
         hero.mask = mask
       }
@@ -174,7 +161,7 @@ export class TitleScene extends Container {
     jpLabel.anchor.set(0.5)
     jpLabel.alpha = 0.78
     jpLabel.x = 7 // letterSpacing の右余りを相殺して光学中央へ
-    jpLabel.y = JP_LABEL_Y
+    this.jpLabel = jpLabel
     this.addChild(jpLabel)
 
     const logo = new Text({
@@ -190,7 +177,7 @@ export class TitleScene extends Container {
     })
     logo.anchor.set(0.5)
     logo.x = 4
-    logo.y = LOGO_Y
+    this.logo = logo
     this.addChild(logo)
 
     // 水面ライン + 泡の輪 (ロゴに統合したモチーフ)。
@@ -212,8 +199,9 @@ export class TitleScene extends Container {
         g,
         baseX: ((i * 104729) % 120) - 60,
         y:
-          BUBBLE_TOP_Y +
-          (((i * 31) % 100) / 100) * (BUBBLE_BOTTOM_Y - BUBBLE_TOP_Y),
+          layout.bubbleTopY +
+          (((i * 31) % 100) / 100) *
+            (layout.bubbleBottomY - layout.bubbleTopY),
         radius,
         speed: 4 + ((i * 13) % 7), // 4..10 px/s
         phase: i * 1.93,
@@ -236,12 +224,70 @@ export class TitleScene extends Container {
       { action: 'exit', label: '終了' },
     ]
     for (let i = 0; i < defs.length; i++) {
-      const cy = MENU_START_Y + i * MENU_LINE_HEIGHT
+      const cy = layout.menuStartY + i * layout.menuLineHeight
       this.addMenuItem(defs[i].action, defs[i].label, cy)
     }
 
+    // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
+    // main.ts が applyLayout() を呼ぶ。
+    this.applyLayout(layout.mode)
+
     this.eventMode = 'static'
     this.cursor = 'default'
+  }
+
+  /**
+   * レイアウトモードに応じた配置を適用する (Issue #85)。
+   *
+   * 配置の数値は layout.ts の `titleLayout` (純粋関数) が決め、
+   * ここは表示オブジェクトへ反映するだけ。状態は持たない:
+   * 泡は旧範囲に対する相対位置を保って新範囲へ写し直す。
+   */
+  applyLayout(mode: LayoutMode): void {
+    const prev = this.layout
+    const layout = titleLayout(mode)
+    this.layout = layout
+
+    if (this.envSprite) {
+      const tex = this.envSprite.texture
+      const scale = Math.max(layout.viewW / tex.width, layout.viewH / tex.height)
+      this.envSprite.scale.set(scale)
+    }
+    if (this.grade) {
+      this.grade.clear()
+      this.grade
+        .rect(-layout.viewW / 2, -layout.viewH / 2, layout.viewW, layout.viewH)
+        .fill({ color: UI_BG, alpha: 0.28 })
+    }
+    if (this.hero) {
+      const scale = layout.heroHeight / this.hero.texture.height
+      this.hero.scale.set(scale)
+      this.hero.y = layout.heroCenterY
+      if (this.heroMask) {
+        this.heroMask.y = layout.heroCenterY
+        this.heroMask.width = this.hero.texture.width * scale * 1.08
+        this.heroMask.height = layout.heroHeight * 1.05
+      }
+    }
+    this.jpLabel.y = layout.jpLabelY
+    this.logo.y = layout.logoY
+    this.drawWaterline(0.55)
+
+    const prevSpan = prev.bubbleBottomY - prev.bubbleTopY
+    for (const b of this.bubbles) {
+      const p = prevSpan > 0 ? (b.y - prev.bubbleTopY) / prevSpan : 0
+      b.y =
+        layout.bubbleTopY + p * (layout.bubbleBottomY - layout.bubbleTopY)
+      b.g.y = b.y
+    }
+
+    for (let i = 0; i < this.entries.length; i++) {
+      const entry = this.entries[i]
+      entry.centerY = layout.menuStartY + i * layout.menuLineHeight
+      entry.text.y = entry.centerY
+      entry.hitArea.y = -layout.menuLineHeight / 2
+      entry.hitArea.height = layout.menuLineHeight
+    }
   }
 
   /**
@@ -254,14 +300,15 @@ export class TitleScene extends Container {
     this.elapsedMs += deltaMS
     const t = this.elapsedMs / 1000
 
+    const { bubbleTopY, bubbleBottomY } = this.layout
     for (const b of this.bubbles) {
       b.y -= b.speed * dt
-      if (b.y < BUBBLE_TOP_Y) b.y = BUBBLE_BOTTOM_Y
+      if (b.y < bubbleTopY) b.y = bubbleBottomY
       b.g.y = b.y
       b.g.x = b.baseX + Math.sin(t * 0.7 + b.phase) * 4
       // 水面近くで薄れ、底で現れる (継ぎ目を消す)。
-      const span = BUBBLE_BOTTOM_Y - BUBBLE_TOP_Y
-      const p = (b.y - BUBBLE_TOP_Y) / span // 0 = 上端, 1 = 下端
+      const span = bubbleBottomY - bubbleTopY
+      const p = (b.y - bubbleTopY) / span // 0 = 上端, 1 = 下端
       b.g.alpha = Math.min(1, Math.min(p, 1 - p) * 6 + 0.15) * 0.8
     }
 
@@ -328,17 +375,18 @@ export class TitleScene extends Container {
   private drawWaterline(alpha: number): void {
     const g = this.waterline
     if (!g) return
+    const { waterlineY, waterlineHalfW } = this.layout
     g.clear()
-    g.moveTo(-WATERLINE_HALF_W, WATERLINE_Y)
-      .lineTo(WATERLINE_HALF_W, WATERLINE_Y)
+    g.moveTo(-waterlineHalfW, waterlineY)
+      .lineTo(waterlineHalfW, waterlineY)
       .stroke({ color: UI_SECONDARY, alpha, width: 1 })
     // 泡の輪: ラインの右端から生まれる 2 つの輪。
-    g.circle(WATERLINE_HALF_W + 14, WATERLINE_Y - 3, 4.5).stroke({
+    g.circle(waterlineHalfW + 14, waterlineY - 3, 4.5).stroke({
       color: 0xffffff,
       alpha: alpha * 0.8,
       width: 1,
     })
-    g.circle(WATERLINE_HALF_W + 26, WATERLINE_Y - 10, 2.4).stroke({
+    g.circle(waterlineHalfW + 26, waterlineY - 10, 2.4).stroke({
       color: 0xffffff,
       alpha: alpha * 0.55,
       width: 1,
@@ -353,17 +401,19 @@ export class TitleScene extends Container {
     text.eventMode = 'static'
     text.cursor = 'pointer'
     // タップ判定は文字より広く取る (行全体)。
-    text.hitArea = new Rectangle(
+    const hitArea = new Rectangle(
       -110,
-      -MENU_LINE_HEIGHT / 2,
+      -this.layout.menuLineHeight / 2,
       220,
-      MENU_LINE_HEIGHT
+      this.layout.menuLineHeight
     )
+    text.hitArea = hitArea
 
     const entry: MenuEntry = {
       action,
       label,
       text,
+      hitArea,
       centerY: cy,
       hovered: false,
     }
