@@ -4,7 +4,7 @@
  * - 1 個の `Application` (PixiJS) を初期化
  * - 1 個の `KeyboardManager` を window に attach (全シーンで共有)
  * - `SceneManager` の world を stage に追加し、その中に Title / Single / Versus /
- *   Result の 4 シーンを誌面ローカル座標で配置
+ *   Result / Options の 5 シーンを誌面ローカル座標で配置
  * - シーン遷移は `SceneManager.navigateTo()` で即時切り替え (遷移アニメーションなし)
  *
  * 入力フォワーディング:
@@ -18,6 +18,7 @@ import { SceneManager, type SceneKey } from './scenes/SceneManager'
 import { TitleScene, type TitleAction } from './scenes/TitleScene'
 import { VersusScene } from './scenes/VersusScene'
 import { ResultScene, type ResultKind } from './scenes/ResultScene'
+import { OptionsScene } from './scenes/OptionsScene'
 import { KeyboardManager } from './input/KeyboardManager'
 import { TouchManager } from './input/TouchManager'
 import { createInitialGameState } from './types/GameState'
@@ -70,6 +71,7 @@ const SCENE_TRANSFORMS = {
   single: { x: 1500, y: 325, scale: 1 },
   versus: { x: 2700, y: 325, scale: 1 },
   result: { x: 2000, y: 1200, scale: 1 },
+  options: { x: 400, y: 1200, scale: 1 },
 } as const
 
 async function bootstrap(): Promise<void> {
@@ -231,13 +233,28 @@ async function bootstrap(): Promise<void> {
   versusScene.y = SCENE_TRANSFORMS.versus.y
   sceneManager.world.addChild(versusScene)
 
+  // --- Options (Issue #85) ---
+  const optionsScene = new OptionsScene({
+    soundManager: sound,
+    onBack: () => {
+      setActiveScene('title')
+      void sceneManager.navigateTo('title')
+    },
+  })
+  optionsScene.x = SCENE_TRANSFORMS.options.x
+  optionsScene.y = SCENE_TRANSFORMS.options.y
+  sceneManager.world.addChild(optionsScene)
+
   // ---------------------------------------------------------------------
-  // レイアウト再計算 (Issue #75)
+  // レイアウト再計算 (Issue #75 / #85)
   // ---------------------------------------------------------------------
-  // ビュー寸法は「ウィンドウが縦長」かつ「シングルプレイ中」のときだけ
-  // 縦フレーム (portrait) になり、それ以外 (タイトル / 対戦 / リザルト、
-  // および横長ウィンドウ) は従来の横長ビューのまま。対戦の縦レイアウトは
+  // ビュー寸法は「ウィンドウが縦長」かつ「portrait レイアウトを持つ
+  // シーン (シングル / タイトル / 設定) がアクティブ」のときだけ
+  // 縦フレーム (portrait) になり、それ以外 (対戦 / リザルト、および
+  // 横長ウィンドウ) は従来の横長ビューのまま。対戦の縦レイアウトは
   // 対象外で、縦長ウィンドウでも横長表示 (レターボックス) を維持する。
+  // タイトル / 設定の内部配置はシーンごとに独立に決まるため、
+  // refreshLayout のたびに各シーン自身のゲーティングで再適用する。
   // 再計算は配置の再計算のみで、GameState には一切触らないため、
   // リサイズ / 回転の途中でゲーム状態は壊れない。
   let layoutMode: LayoutMode = 'landscape'
@@ -296,6 +313,15 @@ async function bootstrap(): Promise<void> {
     muteButton.y = MUTE_MARGIN
 
     placeSingleBoard()
+    // タイトル / 設定はシーンごとに独立にレイアウトが決まる (Issue #85):
+    // アクティブでない間も自シーンのモードで配置し直しておくことで、
+    // 遷移した瞬間に正しい構図で表示される。
+    titleScene.applyLayout(
+      layoutModeForScene(window.innerWidth, window.innerHeight, 'title')
+    )
+    optionsScene.applyLayout(
+      layoutModeForScene(window.innerWidth, window.innerHeight, 'options')
+    )
   }
   refreshLayout()
   window.addEventListener('resize', refreshLayout)
@@ -305,6 +331,7 @@ async function bootstrap(): Promise<void> {
   sceneManager.registerScene('single', SCENE_TRANSFORMS.single)
   sceneManager.registerScene('versus', SCENE_TRANSFORMS.versus)
   sceneManager.registerScene('result', SCENE_TRANSFORMS.result)
+  sceneManager.registerScene('options', SCENE_TRANSFORMS.options)
   // 初期カメラは title にスナップ。
   void sceneManager.navigateTo('title')
   setActiveScene('title')
@@ -382,9 +409,13 @@ async function bootstrap(): Promise<void> {
         // result は短い曲なのでループしない。
         sound.playBgm('bgm-result', { fadeMs: 500, loop: false })
         break
+      case 'options':
+        activeUnsub = optionsScene.attachInputs(keyboard)
+        // BGM は切り替えない (タイトルの bgm-title をそのまま鳴らし続ける)。
+        break
     }
     // シーンが変わると縦レイアウトの適用可否も変わるため再計算する
-    // (Issue #75: portrait はシングルプレイ中のみ)。
+    // (Issue #75 / #85: portrait はシングル / タイトル / 設定のみ)。
     refreshLayout()
   }
 
@@ -395,6 +426,10 @@ async function bootstrap(): Promise<void> {
         break
       case 'versus':
         startVersus()
+        break
+      case 'options':
+        setActiveScene('options')
+        void sceneManager.navigateTo('options')
         break
       case 'exit':
         // ブラウザでは閉じられないので no-op (実装方針通り)。

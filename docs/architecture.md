@@ -40,8 +40,9 @@ src/
 │   ├── PlayerBoard.ts      # 1 プレイヤー分の物理・連鎖・スポーン + レイアウト統括 (演出は BoardEffects に委譲, Issue #21/#57)
 │   ├── GameScene.ts        # シングル用シーン (PlayerBoard を 1 個保持する薄いラッパ)
 │   ├── VersusScene.ts      # 対戦用シーン (PlayerBoard を 2 個 + お邪魔送信 MVP, Issue #21)
-│   ├── TitleScene.ts       # タイトル画面 (グラスボタン 3 種, Issue #21)
+│   ├── TitleScene.ts       # タイトル画面 (素のテキストメニュー 4 項目, Issue #21 / #85)
 │   ├── ResultScene.ts      # リザルト画面 (cleared/gameover/win/lose 表示, Issue #21)
+│   ├── OptionsScene.ts     # 設定画面 (サウンド ON/OFF のみ、タイトルから開く, Issue #85)
 │   ├── BoardRenderer.ts    # PIXI.Graphics でボード・ブロック描画 + 斜光ライティング + shake API
 │   ├── NextPanel.ts        # Next 表示パネル (盤面右外に次の 2 つをラベルなしで縦 2 段表示, Issue #68 / #73)
 │   └── effects/
@@ -271,7 +272,18 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 配置計算は `src/scenes/layout.ts` の純粋関数に集約し、シーン側は結果を適用するだけにする。
 
 - **ビーカー下寄せ**: ゲーム画面 (シングル / 対戦共通) の縦配置は下端アンカー。余白は盤面矩形ではなくプレート写真の見た目の底面から測る定数 `BEAKER_BOTTOM_MARGIN_PX = 16` で定義する。プレート写真は盤面矩形より下に約 50.2px はみ出す (`beakerPlateBottomOverflowPx`: 盤面高さ × (1 - BEAKER_INNER.bottom) / (BEAKER_INNER.bottom - BEAKER_INNER.top)) ため、横長 800×650 では盤面上端は y≈103.8 (変更前は中央寄せで y=85、プレート底面〜画面下端は約 34.8px → 16px)。水面・ブロック・エフェクト・Next パネルは盤面にアンカーされ一体で追従する。対戦は `VersusScene` が同じアンカーを使い、P1/P2 ラベルは盤面上端の 28px 上に追従する。
-- **縦持ち 1 人用レイアウト**: ウィンドウが縦長でシングルプレイ中のときだけ、ビューが縦フレーム 420×740 (`PORTRAIT_VIEW_W` × `PORTRAIT_VIEW_H`) になり、`singleLayout('portrait', ...)` が盤面 + Next パネル (コンテンツ幅 292px) を中央寄せ + 下端アンカーで配置する (盤面左上 = (64, 約 193.8)、Next パネルはその右 12px)。レターボックス縮小ではないため盤面は等倍でプレイできる。タイトル / 対戦 / リザルトは縦長ウィンドウでも従来の横長ビュー (800×650) のまま表示する (対戦の縦レイアウトは対象外)。切り替えは `main.ts` の `refreshLayout()` がリサイズ / シーン遷移のたびにビュー寸法・`SceneManager.setViewport()`・背景プレート・ミュートボタン・シングル盤面位置を再計算するだけで、GameState には触らない。
+- **縦持ち 1 人用レイアウト**: ウィンドウが縦長でシングルプレイ中のときだけ、ビューが縦フレーム 420×740 (`PORTRAIT_VIEW_W` × `PORTRAIT_VIEW_H`) になり、`singleLayout('portrait', ...)` が盤面 + Next パネル (コンテンツ幅 292px) を中央寄せ + 下端アンカーで配置する (盤面左上 = (64, 約 193.8)、Next パネルはその右 12px)。レターボックス縮小ではないため盤面は等倍でプレイできる。対戦 / リザルトは縦長ウィンドウでも従来の横長ビュー (800×650) のまま表示する (対戦の縦レイアウトは対象外)。タイトルは #75 時点では横長ビューのままだったが、#85 で portrait 対象になった (設定画面も同様。詳細は直後の #85 節)。切り替えは `main.ts` の `refreshLayout()` がリサイズ / シーン遷移のたびにビュー寸法・`SceneManager.setViewport()`・背景プレート・ミュートボタン・シングル盤面位置に加え、タイトル / 設定シーンの再配置 (`applyLayout`) も再計算するだけで、GameState には触らない。
+- **縦持ちタイトル / 設定レイアウト (Issue #85)**: #85 の追加スコープでタイトル画面と設定画面も portrait 対象になった。シーン別モード表は次の通り (`layoutModeForScene` が純粋関数として決定する)。
+
+  | シーン | 横長ウィンドウ | 縦長ウィンドウ |
+  |---|---|---|
+  | title | landscape (800×650) | portrait (420×740) |
+  | single | landscape (800×650) | portrait (420×740) |
+  | versus | landscape (800×650) | landscape (800×650、レターボックス) |
+  | result | landscape (800×650) | landscape (800×650、レターボックス) |
+  | options | landscape (800×650) | portrait (420×740) |
+
+  タイトル / 設定の配置も `layout.ts` の純粋関数 (`titleLayout(mode)` / `optionsLayout(mode)`、シーン中心原点の座標を返す) が決め、`TitleScene.applyLayout(mode)` / `OptionsScene.applyLayout(mode)` が表示オブジェクトへ反映するだけにする。`refreshLayout()` はアクティブシーンのモードでビュー寸法を決めるのに加え、タイトル / 設定には各シーン自身のゲーティングで求めたモードを毎回適用する (シーンごとに独立、状態は持たず配置だけ再計算)。全面写真は各シーンが自ビューの寸法で cover 計算し直すため、縦フレームでもフレーム全体を覆う。リザルト画面は対象外で、TitleScene と構図コードも共有していない (独自の中心原点定数のみ)。
 
 ### 空中フェーズ (Issue #71)
 
@@ -482,16 +494,17 @@ DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピン
 
 ## シーン構成 (Issue #21)
 
-タイトル / シングル / 対戦 / リザルトの 4 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する。画面切り替えは即時で、カメラは対象シーンの座標へアニメーションなしにスナップする (旧実装の `cubicInOut` tween によるパン&ズーム遷移は kako の指示で撤去)。
+タイトル / シングル / 対戦 / リザルト / 設定の 5 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する。画面切り替えは即時で、カメラは対象シーンの座標へアニメーションなしにスナップする (旧実装の `cubicInOut` tween によるパン&ズーム遷移は kako の指示で撤去)。
 
 ### 誌面上のシーン配置 (`main.ts`)
 
 | シーン | 誌面ローカル (x, y) | scale | コンポーネント                                                   |
 | ------ | ------------------- | ----- | ---------------------------------------------------------------- |
-| title  | (400, 325)          | 1.0   | `TitleScene` (ロゴ + シングル/対戦/終了の 3 ボタン)              |
+| title  | (400, 325)          | 1.0   | `TitleScene` (ロゴ + シングル/対戦/設定/終了の素のテキストメニュー) |
 | single | (1500, 325)         | 1.0   | `GameScene.board` (シングル用 `PlayerBoard`)                     |
 | versus | (2700, 325)         | 1.0   | `VersusScene` (2 つの `PlayerBoard` を横並び)                    |
 | result | (2000, 1200)        | 1.0   | `ResultScene` (cleared/gameover/win/lose に応じた見出し + score) |
+| options | (400, 1200)        | 1.0   | `OptionsScene` (サウンド ON/OFF 切替 + もどる, Issue #85)        |
 
 座標は誌面ローカル (= world Container の子としての位置)。`SceneManager(VIEW_W, VIEW_H)` がカメラ中心 → ビューポート中心への変換 (`world.x/y/scale`) を担う。
 
@@ -519,7 +532,10 @@ class SceneManager {
 | ------ | ------------------ | ---------------------------------------------------------- |
 | Title  | `1`                | シングル開始 (= single へ navigate)                        |
 | Title  | `2`                | 対戦開始 (= versus へ navigate)                            |
+| Title  | `3`                | 設定 (= options へ navigate, Issue #85)                    |
 | Title  | `Escape` / `Enter` | 終了 (ブラウザでは no-op) / シングル開始                   |
+| Options | `Escape`          | タイトルへ戻る (= title へ navigate)                       |
+| Options | `Enter` / `Space` | サウンド切替 (`SoundManager.toggleMute()`)                 |
 | Single | `← → ↓ P R`        | 既存の GameScene と同じ。タッチも有効                      |
 | Single | (cleared/gameover) | ResultScene へ自動遷移                                     |
 | Versus | `← → ↓`            | P1 のみ操作可。P2 は本 Issue では待機                      |
@@ -527,7 +543,9 @@ class SceneManager {
 | Result | `Escape`           | onTitle (タイトルへ navigate)                              |
 
 `KeyboardCommand` に Issue #21 で `select1` / `select2` / `cancel` / `confirm` を追加。
-タイトル/リザルトの選択や戻る操作に使う。
+タイトル/リザルトの選択や戻る操作に使う。Issue #85 で `select3` (キー `3`) を追加し、
+タイトルで「設定」を開くのに使う。設定画面 (`OptionsScene`) は BGM を切り替えず、
+`setActiveScene('options')` は `playBgm` を呼ばない (タイトルの `bgm-title` が鳴り続ける)。
 
 ## 対戦モード (Issue #21)
 

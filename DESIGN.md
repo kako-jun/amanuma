@@ -109,8 +109,20 @@ Highly crafted yet simple: a full-bleed generated image, a logo, one beaker moti
 - Full-bleed environment plate with a thin navy grade (α0.28) for text legibility.
 - Logo in two tiers: small 「アマヌマ」 (15 px, letter-spacing 14, cap-like) above the `amanuma` wordmark (60 px, letter-spacing 8), optically centred by compensating the trailing letter-spacing. A 1 px cyan waterline runs under the wordmark with exactly two bubble rings at its right end; the line breathes (alpha ±0.25).
 - One hero beaker (same photo, feather-masked) in the centre with ~10 ambient bubbles rising slowly inside it; generous empty space around it.
-- **Menu items are plain text, not button-like buttons**: 「シングル / 対戦 / 終了」 at 20 px, letter-spacing 6, no frames or fills. Only on hover do a cyan glow and underline fade in. The tap target is the full row (220×46).
+- **Menu items are plain text, not button-like buttons**: 「シングル / 対戦 / 設定 / 終了」 at 20 px, letter-spacing 6, no frames or fills. Only on hover do a cyan glow and underline fade in. The tap target is the full row (220×42; the row height was tightened from 46 px in Issue #85 so all four items' text fits inside the 650 px view below the hero beaker). Two accepted exceptions in landscape: the 42 px row height is below the 48 px minimum tap-target principle, and the last row's tap target (「終了」, centre y +312, half-height 21 px) extends 8 px past the bottom edge of the view's half-height (333 vs 325) — the text itself fits, only the tap area overflows, which is harmless in practice and locked in by tests.
 - Explanatory text is kept to a minimum: no subtitle and no key hints on the title screen (keyboard controls still work).
+- **Portrait composition (Issue #85)**: in a portrait window the title screen uses the dedicated portrait view (420×740, see §8) instead of the letterboxed landscape view. The same design language applies unchanged — the environment plate covers the whole portrait frame (cover), and the composition is re-stacked vertically: logo group in the upper area, the hero beaker (320 px tall) in the centre, and the four menu items below it at a 46 px row pitch (full-row tap target 220×46). All positions come from the pure `titleLayout` function in `src/scenes/layout.ts`. In landscape the logo group and hero beaker are as before, but the menu's start position and row pitch were changed for the four-item menu (start 222 → 186, pitch 46 → 42).
+
+### Options Screen (`src/scenes/OptionsScene.ts`, Issue #85)
+
+Opened from the title menu's 「設定」. It exists because the in-game MuteButton's bare "ON" label did not say what it toggles; the options screen names the setting instead. Same design language as the title screen, nothing more:
+
+- Full-bleed environment plate with the same thin navy grade (α0.28) for text legibility; no hero beaker, no logo.
+- Heading is minimal: a small 「設定」 only (15 px, letter-spacing 14, like the title's Japanese cap label). No explanatory text.
+- **The only player-changeable setting is the sound mute.** The single setting row 「サウンド ON / OFF」 is plain text in the title-menu style (20 px, letter-spacing 6, no frames or fills, hover glow + underline, full-row tap target 220×46) and toggles `SoundManager.toggleMute()`; its label re-renders from `SoundManager.onMuteChange`, so it always shows the current state. Do not invent further settings here — none exist.
+- A 「もどる」 row in the same plain-text style returns to the title screen. The title BGM (`bgm-title`) keeps playing across the options screen; no BGM switch happens.
+- **Portrait composition (Issue #85)**: in a portrait window the options screen also uses the portrait view (420×740, see §8). The environment plate covers the whole portrait frame (cover); the heading, sound row and back row are spread vertically (heading −216, sound row −32, back row +48 in centre-origin coordinates) with the row height kept at 46 px so every row stays comfortably tappable. Positions come from the pure `optionsLayout` function in `src/scenes/layout.ts`; the landscape composition is the 800×650 layout newly defined for this screen in Issue #85 (the options screen itself is new, so there is no earlier composition it could keep).
+- The MuteButton is unchanged and stays as the in-game quick toggle: it and this screen share the same `SoundManager` state (persisted as `amanuma_muted`), so changing one immediately updates the other's display via `onMuteChange`.
 
 ### Glass Buttons (HTML shell only)
 - Background: linear gradient with semi-transparent violet
@@ -128,7 +140,7 @@ Highly crafted yet simple: a full-bleed generated image, a logo, one beaker moti
 - Minimum tap target maintained at 48px
 
 ### Game Canvas
-- Size: `800px` wide x `650px` tall (landscape view; portrait single-play view is `420px` x `740px`, see §8)
+- Size: `800px` wide x `650px` tall (landscape view; the portrait view for single play / title / options is `420px` x `740px`, see §8)
 - Beaker bottom anchoring (Issue #75): in game scenes (single and versus) the board is anchored to the bottom of the view, not vertically centred. The margin is defined from the beaker plate's visible bottom edge — the plate extends ≈50.2 px below the board rectangle (`BEAKER_INNER` bottom .918) — as `BEAKER_BOTTOM_MARGIN_PX = 16` px (`src/scenes/layout.ts`). In the landscape view the board top sits at y≈103.8 (was 85 centred; plate-bottom margin was ≈34.8 px). Everything anchored to the board (waterline, blocks, effects, Next panel) follows as one unit.
 - Border: 2px solid `#7c3aed`
 - Glow: `box-shadow: 0 0 20px rgba(124,58,237,0.4)`
@@ -146,7 +158,7 @@ Highly crafted yet simple: a full-bleed generated image, a logo, one beaker moti
 
 ## 5. Layout Principles
 
-- Scene switching (title / single / versus / result) is instant — no slide, pan or zoom transition animation
+- Scene switching (title / single / versus / result / options) is instant — no slide, pan or zoom transition animation
 - Game canvas is the centerpiece, all UI radiates outward
 - Score panels flank the canvas on desktop (left P1, right P2)
 - Touch controls positioned below the canvas on mobile
@@ -199,10 +211,10 @@ In-canvas depth comes from the photographs themselves and from the glass blocks'
 | Orientation / Size | Behavior |
 |---|---|
 | Desktop landscape | Canvas centered, P1/P2 panels on sides, controls below or keyboard |
-| Portrait mobile | Single play switches to a dedicated portrait layout (420×740 logical view: board + Next panel composed for one player, board at full scale, bottom-anchored); title / versus / result keep the landscape 800×650 view letterboxed (Issue #75) |
+| Portrait mobile | Single play switches to a dedicated portrait layout (420×740 logical view: board + Next panel composed for one player, board at full scale, bottom-anchored); title and options also switch to dedicated portrait compositions in the same 420×740 view (Issue #85); versus / result keep the landscape 800×650 view letterboxed (Issue #75) |
 | Landscape mobile | Canvas on one side, controls on the other side |
 
-- The logical view size depends on the layout mode: 800×650 in landscape, and 420×740 when a portrait window is showing single play (`layoutModeForScene` / `viewSizeForMode` in `src/scenes/layout.ts`). Title / versus / result keep the 800×650 landscape view even in a portrait window.
+- The logical view size depends on the layout mode: 800×650 in landscape, and 420×740 when a portrait window is showing single play, the title screen or the options screen (`layoutModeForScene` / `viewSizeForMode` in `src/scenes/layout.ts`). Versus / result keep the 800×650 landscape view even in a portrait window. Layout is recomputed on every resize with no state kept, so title / options follow window-shape changes immediately, independently per scene.
 - Canvas scaling is done in JavaScript, not CSS: `refreshLayout()` in `src/main.ts` — run on window `resize` and on scene changes — fits the current view into the window while preserving its aspect ratio (800:650 or 420:740), resizes the renderer (`app.renderer.resize(displayW, displayH)`), scales the stage (`app.stage.scale.set(displayW / viewW)`), and writes the display size to the canvas element's style width/height. No CSS `max-width` rule or media query scales the canvas.
 - Touch buttons shrink from 64px to 52px on mobile
 - Score panels move from beside the canvas to above it on portrait mobile
