@@ -1,9 +1,9 @@
 /**
  * BubbleParticleSystem の単体テスト (Issue #17)。
  *
- * PIXI.Graphics 内部の WebGL/Canvas は jsdom では走らないが、
+ * PIXI.Sprite 内部の WebGL/Canvas は jsdom では走らないが、
  * 本クラスのライフサイクル管理 (emit / update / 寿命) は
- * Graphics の幾何状態に踏み込まないため、jsdom で十分検証できる。
+ * Sprite の描画状態に踏み込まないため、jsdom で十分検証できる。
  */
 import { describe, expect, it } from 'vitest'
 import { BubbleParticleSystem } from './BubbleParticleSystem'
@@ -28,7 +28,7 @@ describe('BubbleParticleSystem', () => {
 
   it('count を省略すると既定値 (=3) で発生する', () => {
     const sys = new BubbleParticleSystem(makeRng([0.5]))
-    sys.emitBubbles({ x: 0, y: 0, kind: 'spawn' })
+    sys.emitBubbles({ x: 0, y: 0, kind: 'land' })
     expect(sys.activeCount).toBe(3)
   })
 
@@ -45,8 +45,10 @@ describe('BubbleParticleSystem', () => {
 
   it('寿命到達したパーティクルは destroy される', () => {
     // 最短寿命 (rng=0 で lifeMs = 1500ms) を選ぶ。
+    // Issue #82: 水面 (y=0) 付近だと水中専用ルールで先に消えてしまうため、
+    // 寿命だけを見るこのテストは深い位置 (y=300) から発生させる。
     const sys = new BubbleParticleSystem(makeRng([0]))
-    sys.emitBubbles({ x: 0, y: 0, kind: 'spawn', count: 1 })
+    sys.emitBubbles({ x: 0, y: 300, kind: 'land', count: 1 })
     expect(sys.activeCount).toBe(1)
     sys.update(1499)
     expect(sys.activeCount).toBe(1)
@@ -56,7 +58,7 @@ describe('BubbleParticleSystem', () => {
 
   it('deltaMS が 0 または負値の場合は no-op', () => {
     const sys = new BubbleParticleSystem(makeRng([0.5]))
-    sys.emitBubbles({ x: 0, y: 0, kind: 'spawn', count: 2 })
+    sys.emitBubbles({ x: 0, y: 0, kind: 'land', count: 2 })
     sys.update(0)
     sys.update(-50)
     expect(sys.activeCount).toBe(2)
@@ -75,7 +77,7 @@ describe('BubbleParticleSystem', () => {
   // --------------------------------------------------------------------
 
   describe("kind: 'clear' (Issue #19)", () => {
-    it("'clear' は 'land' / 'spawn' より遅い上昇速度", () => {
+    it("'clear' は 'land' より遅い上昇速度", () => {
       // RNG=0.5 固定で比較する。
       // 'land':  vy = -30 + 0.5 * -40 = -50 px/s
       // 'clear': vy = -25 + 0.5 * -20 = -35 px/s (絶対値が小さい = 遅い)
@@ -114,9 +116,11 @@ describe('BubbleParticleSystem', () => {
     })
 
     it("'clear' は寿命 1500..2500ms でフェードして消える", () => {
+      // Issue #82: 水面付近だと水中専用ルールで先に消えてしまうため、
+      // 寿命だけを見るこのテストは深い位置 (y=300) から発生させる。
       // rng=0 で lifeMs = 1500 (最短)。
       const minSys = new BubbleParticleSystem(makeRng([0]))
-      minSys.emitBubbles({ x: 0, y: 0, kind: 'clear', count: 1 })
+      minSys.emitBubbles({ x: 0, y: 300, kind: 'clear', count: 1 })
       minSys.update(1499)
       expect(minSys.activeCount).toBe(1)
       minSys.update(2)
@@ -124,7 +128,7 @@ describe('BubbleParticleSystem', () => {
 
       // rng=0.999 で lifeMs ≈ 2499 (最長付近)。
       const maxSys = new BubbleParticleSystem(makeRng([0.999]))
-      maxSys.emitBubbles({ x: 0, y: 0, kind: 'clear', count: 1 })
+      maxSys.emitBubbles({ x: 0, y: 300, kind: 'clear', count: 1 })
       maxSys.update(1500)
       // まだ生きている (max 寿命なので)。
       expect(maxSys.activeCount).toBe(1)

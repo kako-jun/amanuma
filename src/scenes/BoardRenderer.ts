@@ -37,6 +37,12 @@ import {
   GLASS_TEXTURE_LOGICAL_SIZE,
 } from './effects/glassBlock'
 import {
+  getBubbleTextures,
+  getCrackTextures,
+  getGlowTextures,
+  pickEffectTexture,
+} from '../assets/effects'
+import {
   BLOCK_COLORS,
   BOARD_BORDER_WIDTH,
   CELL_SIZE,
@@ -197,6 +203,14 @@ export class BoardRenderer extends Container {
    * スプライトより手前に描く必要があるため、draw の末尾で最前面へ
    * 並べ替える。 */
   private readonly fxGraphics: Graphics
+  /** ゴーストのアートワークスプライト (ヒビ/発光/泡、Issue #82) 専用レイヤー。
+   * fxGraphics (破片・微粒子) より手前に描くため、draw の末尾で
+   * fxGraphics の直後へ並べ替える。 */
+  private readonly fxSpriteLayer: Container
+  /** fx スプライトプール (使い回し)。毎フレーム先頭から割り当てる。 */
+  private readonly fxSpritePool: Sprite[] = []
+  /** 今フレームに割り当て済みの fx スプライト数。 */
+  private fxSpriteCursor = 0
   private readonly options: BoardRendererOptions
   private state: GameState | null = null
   /** 着水セル横揺れの登録テーブル (Issue #17)。`update()` 内で時刻フィルタする。 */
@@ -225,6 +239,8 @@ export class BoardRenderer extends Container {
     this.addChild(this.graphics)
     this.fxGraphics = new Graphics()
     this.addChild(this.fxGraphics)
+    this.fxSpriteLayer = new Container()
+    this.addChild(this.fxSpriteLayer)
     this.textPool = []
     this.now = now
     this.setState(state)
@@ -373,11 +389,16 @@ export class BoardRenderer extends Container {
     }
 
     // ゴースト描画 (相変化: 崩壊 → 気化 → 泡化。drawGhost 参照)。
+    this.fxSpriteCursor = 0
     this.ghosts = this.ghosts.filter(
       gh => nowMs - gh.startMs < GHOST_DURATION_MS
     )
     for (const gh of this.ghosts) {
       this.drawGhost(gh, nowMs)
+    }
+    // 今フレーム使わなかった fx スプライトは隠す。
+    for (let i = this.fxSpriteCursor; i < this.fxSpritePool.length; i++) {
+      this.fxSpritePool[i].visible = false
     }
 
     // 描画したテキストインデックス。残りは visible=false で隠す。
@@ -565,19 +586,36 @@ export class BoardRenderer extends Container {
     }
     // 相変化エフェクト (ヒビ・破片・光・泡) は最前面に描く。
     this.addChild(this.fxGraphics)
+    this.addChild(this.fxSpriteLayer)
+  }
+
+  /** fx スプライトプールから次の 1 枚を取り出す (必要なら生成する)。 */
+  private nextFxSprite(): Sprite {
+    let sprite = this.fxSpritePool[this.fxSpriteCursor]
+    if (!sprite) {
+      sprite = new Sprite()
+      sprite.visible = false
+      this.fxSpriteLayer.addChild(sprite)
+      this.fxSpritePool.push(sprite)
+    }
+    this.fxSpriteCursor++
+    return sprite
   }
 
   /**
    * 消去ゴースト 1 個を「ブロックが泡になる」3 段階の相変化で描く。
    *
-   * - 崩壊 (p 0〜0.38): 本体が小刻みに震え、ヒビ (線) が走り、
-   *   ガラス片 (小さな多角形) が外側へはらりと落ちる。本体は
-   *   少しずつ縮み、α が下がり始める。
+   * - 崩壊 (p 0〜0.38): 本体が小刻みに震え、ヒビ (写実アートワークの
+   *   スプライト、Issue #82) が走り、ガラス片 (小さな多角形) が
+   *   外側へはらりと落ちる。本体は少しずつ縮み、α が下がり始める。
    * - 気化 (p 0.30〜0.68): 本体は膨らみながら α が 0 へ溶け、
-   *   代わりにブロック色の光 (層状の円 + 白い芯) が sin カーブで
-   *   明るくなってから衰える。光る微粒子が雲の中でゆっくり漂う。
-   * - 泡化 (p 0.55〜1.0): 光の雲の位置から泡 (輪 + ハイライト点) が
-   *   5 個生まれ、揺れながら水面方向へ上昇し、薄くなって消える。
+   *   代わりにブロック色の光 (アートワークスプライト + 白い芯) が
+   *   sin カーブで明るくなってから衰える。光る微粒子が雲の中で
+   *   ゆっくり漂う。
+   * - 泡化 (p 0.55〜1.0): 光の雲の位置から泡 (アートワークスプライト)
+   *   が 5 個生まれ、揺れながら水面方向へ上昇し、薄くなって消える。
+   *   泡は水面 (y=0) を越えない: 水面へ近づくとフェードし、
+   *   上端が水面に達したら描かない (Issue #82、水中専用ルール)。
    *   BoardEffects の上昇泡はこの最終段階と重なり、「泡になった」
    *   着地までを連続して見せる。
    *
@@ -615,25 +653,41 @@ export class BoardRenderer extends Container {
       const crackAlpha =
         Math.min(p / 0.15, 1) * (1 - Math.max(p - 0.32, 0) / 0.13)
       if (crackAlpha > 0.01) {
-        // ヒビ: 中心から放射状に 5 本、途中で 1 回だけ小さく折れる
-        // 細い折れ線。ガラスのヒビらしく「暗い溝 + 白い縁」の 2 度描き。
-        for (let i = 0; i < 5; i++) {
-          const a = ghostRand(seed + i * 3.1) * Math.PI * 2
-          const r1 = cellSize * (0.1 + 0.08 * ghostRand(seed + i * 5.7))
-          const r2 = r1 + cellSize * (0.1 + 0.09 * ghostRand(seed + i * 7.3))
-          const bend = (ghostRand(seed + i * 11.1) - 0.5) * 0.5
-          const mx = gh.cx + Math.cos(a) * r1
-          const my = gh.cy + Math.sin(a) * r1
-          const ex = gh.cx + Math.cos(a + bend) * r2
-          const ey = gh.cy + Math.sin(a + bend) * r2
-          fx.moveTo(gh.cx, gh.cy)
-            .lineTo(mx, my)
-            .lineTo(ex, ey)
-            .stroke({ color: 0x0a1420, width: 1.7, alpha: 0.35 * crackAlpha })
-          fx.moveTo(gh.cx, gh.cy)
-            .lineTo(mx, my)
-            .lineTo(ex, ey)
-            .stroke({ color: 0xffffff, width: 0.9, alpha: 0.6 * crackAlpha })
+        // ヒビ: 写実アートワークのスプライト (Issue #82)。ベクターの
+        // 放射線は「パターン」に見えるため廃止し、生成画像のヒビを
+        // バリアント/回転/反転/スケールを ghostRand で散らして貼る。
+        // ガラスらしく「暗い溝 + 白い縁」の 2 度描きは、暗色 tint を
+        // 少し大きく・ずらした下地 + 白 tint の本描きで再現する。
+        // テクスチャが無い環境ではヒビ自体を描かない (フォールバックなし)。
+        const crackTex = pickEffectTexture(
+          getCrackTextures(),
+          ghostRand(seed + 101)
+        )
+        if (crackTex) {
+          const rot = ghostRand(seed + 103) * Math.PI * 2
+          const flip = ghostRand(seed + 105) < 0.5 ? -1 : 1
+          const size = cellSize * (1.35 + 0.3 * ghostRand(seed + 107))
+          const denom = Math.max(crackTex.width, crackTex.height)
+          const dark = this.nextFxSprite()
+          dark.texture = crackTex
+          dark.anchor.set(0.5)
+          dark.x = gh.cx + 0.8
+          dark.y = gh.cy + 0.8
+          dark.rotation = rot
+          dark.scale.set((flip * size * 1.05) / denom, (size * 1.05) / denom)
+          dark.tint = 0x0a1420
+          dark.alpha = 0.55 * crackAlpha
+          dark.visible = true
+          const light = this.nextFxSprite()
+          light.texture = crackTex
+          light.anchor.set(0.5)
+          light.x = gh.cx
+          light.y = gh.cy
+          light.rotation = rot
+          light.scale.set((flip * size) / denom, size / denom)
+          light.tint = 0xffffff
+          light.alpha = 0.9 * crackAlpha
+          light.visible = true
         }
       }
       // 破片: p=0.08 から外側へ飛び、下へ落ちながら回転して消える。
@@ -671,14 +725,38 @@ export class BoardRenderer extends Container {
       const gp = (p - 0.28) / 0.47
       const glow = Math.sin(gp * Math.PI) // 0→1→0
       const r = cellSize * (0.35 + 0.5 * gp)
-      // 層状の円で柔らかい光にする (外→内へ α を上げる)。
-      fx.circle(gh.cx, gh.cy, r).fill({ color, alpha: 0.1 * glow })
-      fx.circle(gh.cx, gh.cy, r * 0.66).fill({ color, alpha: 0.16 * glow })
-      fx.circle(gh.cx, gh.cy, r * 0.4).fill({ color, alpha: 0.22 * glow })
-      fx.circle(gh.cx, gh.cy, r * 0.18).fill({
-        color: 0xffffff,
-        alpha: 0.5 * glow,
-      })
+      // 発光: アートワークスプライト (Issue #82)。層状のベクター円は
+      // 「丸のパターン」に見えるため廃止し、生成画像の柔らかい光を
+      // ブロック色 tint で貼る。白い芯は同スプライトの小さい白 tint
+      // 重ねで残す。テクスチャが無い環境では発光自体を描かない。
+      const glowTex = pickEffectTexture(
+        getGlowTextures(),
+        ghostRand(seed + 111)
+      )
+      if (glowTex) {
+        const denom = Math.max(glowTex.width, glowTex.height)
+        const diameter = r * 2 * 1.15
+        const halo = this.nextFxSprite()
+        halo.texture = glowTex
+        halo.anchor.set(0.5)
+        halo.x = gh.cx
+        halo.y = gh.cy
+        halo.rotation = ghostRand(seed + 113) * Math.PI * 2
+        halo.scale.set(diameter / denom)
+        halo.tint = color
+        halo.alpha = 0.6 * glow
+        halo.visible = true
+        const core = this.nextFxSprite()
+        core.texture = glowTex
+        core.anchor.set(0.5)
+        core.x = gh.cx
+        core.y = gh.cy
+        core.rotation = halo.rotation
+        core.scale.set((diameter * 0.45) / denom)
+        core.tint = 0xffffff
+        core.alpha = 0.5 * glow
+        core.visible = true
+      }
       // 光る微粒子: 雲の中で漂いながら明滅する。
       for (let i = 0; i < 6; i++) {
         const a = ghostRand(seed + 51 + i * 3.3) * Math.PI * 2
@@ -707,17 +785,31 @@ export class BoardRenderer extends Container {
         const x = gh.cx + ox + wobble
         const y = gh.cy + oy - rise
         const radius = 2 + 3.2 * local + ghostRand(seed + 91 + i) * 1.6
-        const alpha = Math.sin(Math.min(local * 1.15, 1) * Math.PI) * 0.9
-        fx.circle(x, y, radius).fill({ color: 0xffffff, alpha: 0.07 * alpha })
-        fx.circle(x, y, radius).stroke({
-          color: 0xffffff,
-          width: 1,
-          alpha: 0.75 * alpha,
-        })
-        fx.circle(x - radius * 0.35, y - radius * 0.35, radius * 0.22).fill({
-          color: 0xffffff,
-          alpha: 0.85 * alpha,
-        })
+        // 水中専用 (Issue #82): 泡の上端が水面 (盤面 y=0) を越えては
+        // ならない。水面へ近づいたらフェードし、上端が水面に達した
+        // 泡は描かない (row 0 のゴーストは上昇量が大きいため必須)。
+        const clearance = y - radius
+        if (clearance <= 0) continue
+        const surfaceFade = Math.min(1, clearance / (cellSize * 0.45))
+        const alpha =
+          Math.sin(Math.min(local * 1.15, 1) * Math.PI) * 0.9 * surfaceFade
+        // 泡: アートワークスプライト (Issue #82)。ベクターの輪+点は廃止。
+        // テクスチャが無い環境では泡自体を描かない (フォールバックなし)。
+        const bubbleTex = pickEffectTexture(
+          getBubbleTextures(),
+          ghostRand(seed + 121 + i * 1.7)
+        )
+        if (!bubbleTex) continue
+        const s = this.nextFxSprite()
+        s.texture = bubbleTex
+        s.anchor.set(0.5)
+        s.x = x
+        s.y = y
+        s.rotation = ghostRand(seed + 131 + i * 2.3) * Math.PI * 2
+        s.scale.set((radius * 2) / Math.max(bubbleTex.width, bubbleTex.height))
+        s.tint = 0xffffff
+        s.alpha = alpha
+        s.visible = true
       }
     }
   }

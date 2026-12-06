@@ -12,6 +12,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { BoardEffects, type ShakeTarget } from './BoardEffects'
 import type { BubbleParticleSystem, EmitOptions } from './BubbleParticleSystem'
+import type {
+  SplashDropletSystem,
+  EmitDropletOptions,
+} from './SplashDropletSystem'
 import type { WaterSurface } from './WaterSurface'
 import { CELL_SIZE } from '../../constants/colors'
 
@@ -30,6 +34,8 @@ interface Harness {
   waterUpdate: ReturnType<typeof vi.fn>
   emitBubbles: ReturnType<typeof vi.fn>
   bubblesUpdate: ReturnType<typeof vi.fn>
+  emitDroplets: ReturnType<typeof vi.fn>
+  dropletsUpdate: ReturnType<typeof vi.fn>
   shake: ReturnType<typeof vi.fn>
 }
 
@@ -38,6 +44,8 @@ function makeHarness(cols = 5): Harness {
   const waterUpdate = vi.fn()
   const emitBubbles = vi.fn()
   const bubblesUpdate = vi.fn()
+  const emitDroplets = vi.fn()
+  const dropletsUpdate = vi.fn()
   const shake = vi.fn()
 
   const water = {
@@ -48,29 +56,43 @@ function makeHarness(cols = 5): Harness {
     emitBubbles,
     update: bubblesUpdate,
   } as unknown as BubbleParticleSystem
+  const droplets = {
+    emitDroplets,
+    update: dropletsUpdate,
+  } as unknown as SplashDropletSystem
   const shakeTarget: ShakeTarget = { shake }
 
-  const effects = new BoardEffects(water, bubbles, shakeTarget, cols)
-  return { effects, splash, waterUpdate, emitBubbles, bubblesUpdate, shake }
+  const effects = new BoardEffects(water, bubbles, droplets, shakeTarget, cols)
+  return {
+    effects,
+    splash,
+    waterUpdate,
+    emitBubbles,
+    bubblesUpdate,
+    emitDroplets,
+    dropletsUpdate,
+    shake,
+  }
 }
 
 describe('BoardEffects.onEnterWater', () => {
-  it('控えめ波紋 (0.7) + 着水泡 3 個を col 中心 y=0 で発火する', () => {
+  it('控えめ波紋 (0.7) + 水滴 8 個を col 中心 y=0 で発火し、泡は出さない (Issue #82)', () => {
     const h = makeHarness()
     h.effects.onEnterWater(2)
 
     expect(h.splash).toHaveBeenCalledTimes(1)
     expect(h.splash).toHaveBeenCalledWith(cx(2), 0.7)
 
-    expect(h.emitBubbles).toHaveBeenCalledTimes(1)
-    expect(h.emitBubbles).toHaveBeenCalledWith({
+    // Issue #82: 着水は水面より上の現象なので泡ではなく水滴で表現する。
+    expect(h.emitDroplets).toHaveBeenCalledTimes(1)
+    expect(h.emitDroplets).toHaveBeenCalledWith({
       x: cx(2),
       y: 0,
-      kind: 'spawn',
-      count: 3,
-    } satisfies EmitOptions)
+      count: 8,
+    } satisfies EmitDropletOptions)
+    expect(h.emitBubbles).not.toHaveBeenCalled()
 
-    // spawn ではシェイクしない。
+    // 着水ではシェイクしない。
     expect(h.shake).not.toHaveBeenCalled()
   })
 })
@@ -131,19 +153,22 @@ describe('BoardEffects.onClear', () => {
 })
 
 describe('BoardEffects.update', () => {
-  it('毎フレーム water.update() と bubbles.update(deltaMS) を呼ぶ', () => {
+  it('毎フレーム water.update() と bubbles.update(deltaMS) と droplets.update(deltaMS) を呼ぶ', () => {
     const h = makeHarness()
     h.effects.update(16.6)
     expect(h.waterUpdate).toHaveBeenCalledTimes(1)
     expect(h.bubblesUpdate).toHaveBeenCalledTimes(1)
     expect(h.bubblesUpdate).toHaveBeenCalledWith(16.6)
+    expect(h.dropletsUpdate).toHaveBeenCalledTimes(1)
+    expect(h.dropletsUpdate).toHaveBeenCalledWith(16.6)
   })
 })
 
 describe('BoardEffects.destroy', () => {
-  it('所有する water / bubbles を破棄し、shakeTarget は破棄しない', () => {
+  it('所有する water / bubbles / droplets を破棄し、shakeTarget は破棄しない', () => {
     const waterDestroy = vi.fn()
     const bubblesDestroy = vi.fn()
+    const dropletsDestroy = vi.fn()
     const water = {
       update: vi.fn(),
       splash: vi.fn(),
@@ -154,15 +179,22 @@ describe('BoardEffects.destroy', () => {
       emitBubbles: vi.fn(),
       destroy: bubblesDestroy,
     } as unknown as BubbleParticleSystem
+    const droplets = {
+      update: vi.fn(),
+      emitDroplets: vi.fn(),
+      destroy: dropletsDestroy,
+    } as unknown as SplashDropletSystem
     const shake = vi.fn()
     // shakeTarget は destroy を持たない (= 所有しない) ことを型レベルで示す。
-    const effects = new BoardEffects(water, bubbles, { shake }, 5)
+    const effects = new BoardEffects(water, bubbles, droplets, { shake }, 5)
 
     effects.destroy({ children: true })
     expect(waterDestroy).toHaveBeenCalledTimes(1)
     expect(waterDestroy).toHaveBeenCalledWith({ children: true })
     expect(bubblesDestroy).toHaveBeenCalledTimes(1)
     expect(bubblesDestroy).toHaveBeenCalledWith({ children: true })
+    expect(dropletsDestroy).toHaveBeenCalledTimes(1)
+    expect(dropletsDestroy).toHaveBeenCalledWith({ children: true })
   })
 })
 

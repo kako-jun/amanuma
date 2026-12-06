@@ -1,26 +1,34 @@
 /**
- * 泡パーティクル (Issue #17)。
+ * 泡パーティクル (Issue #17、スプライト化は Issue #82)。
  *
- * 着水時 (`'land'`) / Next スポーン時 (`'spawn'`) / 消去時 (`'clear'`, #19 で使用予定)
- * の 3 種類の発生源から、小さな半透明白円が上方へゆっくり立ち上がる。
+ * 着地時 (`'land'`) / 消去時 (`'clear'`) の水中イベントから、小さな泡が
+ * 上方へゆっくり立ち上がる。旧 `'spawn'` (着水) 種別は Issue #82 で廃止:
+ * 着水は水面より上の現象なので泡ではなく水滴 (`SplashDropletSystem`) で
+ * 表現し、泡は水中専用にした。
  *
- * - PIXI v8 の `Graphics.circle().fill()` をパーティクル 1 個ずつに 1 つ持たせる
- *   (5x10 盤面で同時数十個以下を想定。プールするほどではない)。
+ * - パーティクルは泡アートワーク (`assets/effects.ts`、写実生成 →
+ *   輝度 alpha 化) の `Sprite`。バリアント選択・回転・スケールは
+ *   注入 rng でパーティクルごとに散らす (スタンプ感の回避)。
+ *   テクスチャが null (テスト/読み込み失敗) でも Sprite 自体は作り、
+ *   個数・位置のライフサイクルは同一に保つ (見た目だけが無い)。
  * - `update(deltaMS)` を `Application.ticker` から毎フレーム呼ぶ。
- * - `emit({ x, y, kind, count })` で n 個のパーティクルを一気に発生させる。
- * - ライフサイクル末期 (`ageMs >= lifeMs`) に `graphic.destroy()` してリストから外す。
+ * - `emitBubbles({ x, y, kind, count })` で n 個のパーティクルを一気に発生させる。
+ * - ライフサイクル末期 (`ageMs >= lifeMs`) に `sprite.destroy()` してリストから外す。
+ * - **水中専用ルール (Issue #82)**: 泡の上端 (y - radius) が水面 (y=0) に
+ *   達した泡は、水面で弾けるものとしてその場で消す。全 kind 共通。
  *
  * 座標は **本 Container ローカル座標 (= 盤面ピクセル座標)**。
  * `GameScene` が `BoardRenderer` と同じ position に重ねて配置する想定。
  */
 
-import { Container, Graphics } from 'pixi.js'
+import { Container, Sprite } from 'pixi.js'
+import { getBubbleTextures, pickEffectTexture } from '../../assets/effects'
 
 /** パーティクルの発生種別。視覚パラメータは同じだが、呼び出し元の意図を明示する。 */
-export type BubbleKind = 'spawn' | 'land' | 'clear'
+export type BubbleKind = 'land' | 'clear'
 
 interface Bubble {
-  graphic: Graphics
+  sprite: Sprite
   /** ローカル x [px]、横揺れで毎フレーム書き換える基準値 */
   baseX: number
   /** ローカル y [px] */
@@ -34,6 +42,8 @@ interface Bubble {
   kind: BubbleKind
   /** 横揺れ振幅 [px] (バリアント由来、update 時に毎フレーム参照する)。 */
   swayAmplitudePx: number
+  /** 基本 alpha (バリアント由来)。update で寿命フェードと乗算する。 */
+  baseAlpha: number
 }
 
 export interface EmitOptions {
@@ -69,29 +79,18 @@ interface BubbleVariantParams {
   spawnSpreadPx: number
   /** 横揺れの振幅 [px]。 */
   swayAmplitudePx: number
-  /** Graphics の塗り alpha (0..1)。 */
+  /** Sprite の基本 alpha (0..1)。 */
   alpha: number
 }
 
 /**
  * バリアントごとのパラメータ。
  *
- * - `'spawn'` / `'land'` (#17): 着水点・スポーン点から立ち上がる泡。
+ * - `'land'` (#17): 着地セルから立ち上がる泡。
  * - `'clear'` (#19): 消去セルから「水中で気泡になってほどける」演出。
  *   寿命長め・半径少しバラつき・ゆっくり上昇。
  */
 const VARIANT_PARAMS: Record<BubbleKind, BubbleVariantParams> = {
-  spawn: {
-    lifeMsMin: 1500,
-    lifeMsRange: 1000,
-    radiusMin: 2,
-    radiusRange: 4,
-    vyMin: -30,
-    vyRange: -40,
-    spawnSpreadPx: 12,
-    swayAmplitudePx: 8,
-    alpha: 0.6,
-  },
   land: {
     lifeMsMin: 1500,
     lifeMsRange: 1000,
@@ -117,7 +116,7 @@ const VARIANT_PARAMS: Record<BubbleKind, BubbleVariantParams> = {
     spawnSpreadPx: 20,
     // 横揺れ振幅 ±10 px。
     swayAmplitudePx: 10,
-    // 水中の白い気泡感 (半透明白)。
+    // 水中の気泡感 (半透明)。
     alpha: 0.55,
   },
 }
@@ -153,7 +152,8 @@ export class BubbleParticleSystem extends Container {
    *
    * - `deltaMS` は PIXI の `Ticker.deltaMS` (前フレームからの経過 ms) を想定。
    * - 0 以下・NaN は no-op。
-   * - 寿命到達したパーティクルは `destroy()` してリストから外す。
+   * - 寿命到達、または泡の上端が水面 (y=0) に達したパーティクルは
+   *   `destroy()` してリストから外す (水中専用ルール、Issue #82)。
    */
   update(deltaMS: number): void {
     if (!Number.isFinite(deltaMS) || deltaMS <= 0) return
@@ -167,15 +167,17 @@ export class BubbleParticleSystem extends Container {
 
       // 横揺れ (基準 x からの sin オフセット)、振幅はバリアント依存。
       const sway = Math.sin(b.ageMs / SWAY_PERIOD_DIV) * b.swayAmplitudePx
-      b.graphic.x = b.baseX + sway
-      b.graphic.y = b.y
+      b.sprite.x = b.baseX + sway
+      b.sprite.y = b.y
 
       // ライフサイクル末期にフェードアウト (線形)。
       const t = b.ageMs / b.lifeMs
-      b.graphic.alpha = Math.max(0, 1 - t)
+      b.sprite.alpha = b.baseAlpha * Math.max(0, 1 - t)
 
-      if (b.ageMs >= b.lifeMs) {
-        b.graphic.destroy()
+      // 水中専用: 上端が水面に達した泡は水面で弾けて消える。
+      const reachedSurface = b.y - b.radius <= 0
+      if (b.ageMs >= b.lifeMs || reachedSurface) {
+        b.sprite.destroy()
         this.bubbles.splice(i, 1)
       }
     }
@@ -187,7 +189,7 @@ export class BubbleParticleSystem extends Container {
   }
 
   /**
-   * Container 破棄。生存中の Graphics も明示的に destroy する。
+   * Container 破棄。生存中の Sprite も明示的に destroy する。
    * Pixi の destroy({ children: true }) でも回収されるが、bubbles 配列を
    * 整合した状態に戻すために自前でクリアする。
    */
@@ -197,7 +199,7 @@ export class BubbleParticleSystem extends Container {
       | { children?: boolean; texture?: boolean; textureSource?: boolean }
   ): void {
     for (const b of this.bubbles) {
-      b.graphic.destroy()
+      b.sprite.destroy()
     }
     this.bubbles.length = 0
     super.destroy(options)
@@ -210,27 +212,29 @@ export class BubbleParticleSystem extends Container {
   private spawnBubble(x: number, y: number, kind: BubbleKind): void {
     const params = VARIANT_PARAMS[kind]
     const radius = params.radiusMin + this.rng() * params.radiusRange
-    const g = new Graphics()
-    // v2: ベタ塗り円ではなく「膜 + 輪 + ハイライト点」で気泡らしく描く。
-    // 写真プレートの上に乗っても平たく浮かないための最小限の質感付け。
-    g.circle(0, 0, radius)
-      .fill({ color: 0xbfefff, alpha: params.alpha * 0.22 })
-      .stroke({ color: 0xffffff, alpha: params.alpha, width: 1 })
-    g.circle(-radius * 0.32, -radius * 0.32, Math.max(0.6, radius * 0.26)).fill(
-      { color: 0xffffff, alpha: params.alpha * 0.9 }
-    )
+    // 泡アートワークのバリアントを rng で選び、回転も散らす。
+    // テクスチャが無い環境 (テスト等) では無地 Sprite になり見た目だけ消える。
+    const tex = pickEffectTexture(getBubbleTextures(), this.rng())
+    const sprite = new Sprite(tex ?? undefined)
+    sprite.anchor.set(0.5)
+    if (tex && tex.width > 0) {
+      // radius はスプライトの半径に写す (直径 = テクスチャ長辺 × scale)。
+      sprite.scale.set((radius * 2) / Math.max(tex.width, tex.height))
+    }
+    sprite.rotation = this.rng() * Math.PI * 2
+    sprite.alpha = params.alpha
 
     // 発生位置のジッタ (中心 ± spawnSpreadPx/2)。
     const baseX = x + (this.rng() - 0.5) * params.spawnSpreadPx
-    g.x = baseX
-    g.y = y
-    this.addChild(g)
+    sprite.x = baseX
+    sprite.y = y
+    this.addChild(sprite)
 
     const vy = params.vyMin + this.rng() * params.vyRange
     const lifeMs = params.lifeMsMin + this.rng() * params.lifeMsRange
 
     this.bubbles.push({
-      graphic: g,
+      sprite,
       baseX,
       y,
       vy,
@@ -239,6 +243,7 @@ export class BubbleParticleSystem extends Container {
       lifeMs,
       kind,
       swayAmplitudePx: params.swayAmplitudePx,
+      baseAlpha: params.alpha,
     })
   }
 }

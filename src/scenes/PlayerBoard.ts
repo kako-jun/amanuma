@@ -33,6 +33,7 @@ import { BeakerFrame } from './effects/BeakerFrame'
 import { BeakerPlate } from './effects/BeakerPlate'
 import { BoardEffects } from './effects/BoardEffects'
 import { BubbleParticleSystem } from './effects/BubbleParticleSystem'
+import { SplashDropletSystem } from './effects/SplashDropletSystem'
 import { WaterSurface } from './effects/WaterSurface'
 import { stepUnderwaterPhysics } from '../physics/UnderwaterPhysics'
 import {
@@ -222,7 +223,20 @@ export class PlayerBoard extends Container {
     bubbles.y = 0
     this.addChild(bubbles)
 
-    this.boardEffects = new BoardEffects(water, bubbles, renderer, state.cols)
+    // 水滴しぶき (Issue #82): 着水時に水面より上へ跳ねる水滴専用レイヤー。
+    // 泡レイヤーの直後 (ビーカー前面より下) に重ねる。
+    const droplets = new SplashDropletSystem()
+    droplets.x = 0
+    droplets.y = 0
+    this.addChild(droplets)
+
+    this.boardEffects = new BoardEffects(
+      water,
+      bubbles,
+      droplets,
+      renderer,
+      state.cols
+    )
 
     // コースティクス (v2): 写真の光の網目をブロックの上に薄く流す。
     const caustics = plate.getCausticsOverlay()
