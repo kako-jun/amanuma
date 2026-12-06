@@ -212,6 +212,27 @@ describe('描画範囲 (extent) での盤面外保証 (Issue #82 レビュー M1
     sys.destroy()
   })
 
+  it('S1: 右帯のスポーンは最大半径でクランプされ、描画範囲が盤面へ食み出さない', () => {
+    const rng = scriptedRng(
+      // 帯=right、x は盤面際 (0)、サイズ/成長は最大寄り (0.99)。
+      [0, 0.99, 0.5, 0.99, 0.99, 0.5, 0, 0.5, 0.5],
+      0.5
+    )
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+    sys.update(1400)
+    expect(sys.activeCount).toBe(1)
+    const size = 9 + 0.99 * 7
+    const growth = 1.3 + 0.99 * 0.3
+    const maxHalf = condensationMaxHalfExtents(size, growth)
+    const [pos] = sys.dropletPositions()
+    expect(pos.x).toBeGreaterThanOrEqual(BOARD_W + maxHalf.halfWidth)
+    expect(pos.x).toBeCloseTo(BOARD_W + maxHalf.halfWidth, 5)
+    const [ext] = sys.dropletExtents()
+    expect(ext.x - ext.halfWidth).toBeGreaterThanOrEqual(BOARD_W)
+    expect(extentIntersectsBoard(ext)).toBe(false)
+    sys.destroy()
+  })
+
   it('M1: 上帯から流れ始めた滴は盤面矩形へ入る前に消え、全滴の描画範囲が常時盤面外', () => {
     const rng = scriptedRng(
       // 1 滴目: 帯=top、x は盤面上空 (0.5)、成長時間は最短 (0)。
