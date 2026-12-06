@@ -1136,3 +1136,312 @@ describe('PlayerBoard の空中タイマー復元 (Issue #75 境界)', () => {
     expect(state.fallingBlock?.row).toBeGreaterThan(SPAWN_ROW)
   })
 })
+
+/**
+ * cleared 撤去とスコア制への是正 (Issue #83、デシジョンテーブル DT-1)。
+ *
+ * 合計 7 の消去は得点にのみ効き、ターゲット 7 を全消ししてもゲームは
+ * 終わらない。終了条件は水面ルール (はみ出し残存) のみ。DT-1 行3 / 行4
+ * (はみ出し残存 → gameover) は GOV-05 / GOV-02 が既にカバーするため、
+ * ここでは行1 / 行2 (はみ出し無し → playing 継続) とその周辺を固定する。
+ * 消去ステップがあるシナリオは runChain の実 delay (250ms × 2 / step) を
+ * 実時間で待つ (GOV 系と同じ流儀)。
+ */
+describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  /**
+   * kako 再現局面の土台: 盤面の 7 は col=2 の縦 3 連続 (7+7+7 特別消去)
+   * だけ。はみ出しは無し。着地ブロック (値 1) は空の col=4 の最下段へ。
+   */
+  function sevenOnlyState(): GameState {
+    const state = freshState()
+    state.board[7][2] = 7
+    state.board[8][2] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    return state
+  }
+
+  it('QA83-01: 盤面のみの 7+7+7 特別消去 (はみ出し無し) で連鎖解決後も status は playing のまま', async () => {
+    const onGameOver = vi.fn()
+    const state = sevenOnlyState()
+    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16)) // 着地 → 連鎖 (7+7+7 消去)。
+    await wait(900) // runChain 1 step (250ms × 2) + 継続。
+
+    // 連鎖は実際に走り、盤面の 7 は全て消えている。
+    expect(state.board.flat().filter(c => c === 7)).toHaveLength(0)
+    // それでも cleared にはならず (終了条件ではない)、gameover でもない。
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+  })
+
+  it('QA83-02: 7 全消しの連鎖解決後も次ブロックが SPAWN_ROW にスポーンし Next キューが 1 つ進む', async () => {
+    const state = sevenOnlyState()
+    state.nextBlocks = [4, 5]
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16))
+    await wait(900)
+
+    expect(state.status).toBe('playing')
+    // キュー先頭 (4) が空中へスポーンし、キューは [5, 補充] に進む。
+    expect(state.fallingBlock?.value).toBe(4)
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+    expect(state.nextBlocks[0]).toBe(5)
+    expect(state.nextBlocks).toHaveLength(2)
+  })
+
+  it('QA83-03: 7 全消しでは score に 消去数×10 + 連鎖段数×50 だけが加算される', async () => {
+    const state = sevenOnlyState()
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16))
+    await wait(900)
+
+    // 3 セル消去 × 10 + 1 連鎖 × 50 = 80。終了ボーナス等は無い。
+    expect(state.score).toBe(80)
+    expect(state.chainCount).toBe(1)
+    expect(state.status).toBe('playing')
+  })
+
+  it('QA83-04: 7 全消し時に puzzle-cleared SFX が鳴らない', async () => {
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    const state = sevenOnlyState()
+    pb = new PlayerBoard({}, soundManager, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16))
+    await wait(900)
+
+    // 連鎖自体は走っている (block-clear が 1 回鳴る)。
+    expect(
+      playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'block-clear')
+    ).toHaveLength(1)
+    // cleared 撤去により puzzle-cleared は一切鳴らない。
+    expect(
+      playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'puzzle-cleared')
+    ).toHaveLength(0)
+    expect(state.status).toBe('playing')
+  })
+
+  it('QA83-05: 残り 7 が 1 個の局面で連鎖解決しても playing 継続・スポーンする (境界+1)', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    state.board[0][0] = 7 // 消えずに残る唯一の 7。
+    state.board[9][1] = 3
+    state.board[9][2] = 4 // 3+4=7 で消える (7 そのものは消えない)。
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16))
+    await wait(900)
+
+    expect(state.board.flat().filter(c => c === 7)).toHaveLength(1) // 7 は 1 個残ったまま (重力で落下はする)。
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+  })
+
+  it('QA83-06: 初期盤面に 7 が 1 個も無い局面で着地→消去なし連鎖でも終了せずスポーンする', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState() // 空盤面 (7 は 0 個)。
+    state.fallingBlock = { value: 1, col: 2, row: 8.99, velocity: 5 }
+    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16)) // 着地 → 連鎖 (消去なし) → 次スポーン。
+    await wait(50)
+
+    expect(state.board[9][2]).toBe(1) // 着地ブロックは盤面に残る。
+    expect(state.score).toBe(0)
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+  })
+})
+
+/**
+ * お邪魔加算と onChain 発火の順序 (Issue #83、デシジョンテーブル DT-2)。
+ *
+ * VersusScene の transferGarbage は onChain の中で consumePendingGarbage()
+ * を即時排出するため、「そのステップの floor(N/3) が onChain 時点で既に
+ * pending に含まれている」ことが順序の芯になる。ここでは実連鎖経由で
+ * onChain コールバック内から consume し、境界値 N ごとの量を固定する。
+ * 既存の VersusScene.transferGarbage テストは pending を直接積むため
+ * この順序は検出できない。
+ */
+describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  /**
+   * onChain の内側で consumePendingGarbage() を呼ぶ盤面を作る。
+   * consumed にはステップごとの consume 結果が順に記録される。
+   */
+  function boardRecordingConsume(state: GameState): {
+    board: PlayerBoard
+    consumed: number[]
+  } {
+    const consumed: number[] = []
+    const board = new PlayerBoard(
+      {
+        onChain: () => {
+          consumed.push(board.consumePendingGarbage())
+        },
+      },
+      null,
+      { rng: () => 0 }
+    )
+    board.initWithState(state)
+    pb = board
+    return { board, consumed }
+  }
+
+  /** 着地ブロック (値 1、空の col=4 の最下段へ) を持たせる。 */
+  function withLanding(state: GameState): GameState {
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    return state
+  }
+
+  it('QA83-07: onChain コールバック内の consume にそのステップ分の floor(N/3) が既に含まれ、二重 consume は 0', async () => {
+    // N=6 の局面 (QA83-11 と同じ土台)。onChain 内で 2 回 consume し、
+    // 1 回目に全量が取れて 2 回目が 0 になることで「発火前に加算済み」
+    // かつ「滞留・二重計上なし」を同時に固定する。
+    const state = freshState()
+    for (const r of [7, 8, 9]) {
+      state.board[r][1] = 7
+      state.board[r][3] = 7
+    }
+    withLanding(state)
+    const consumed: number[] = []
+    const secondConsumed: number[] = []
+    const board = new PlayerBoard(
+      {
+        onChain: () => {
+          consumed.push(board.consumePendingGarbage())
+          secondConsumed.push(board.consumePendingGarbage())
+        },
+      },
+      null,
+      { rng: () => 0 }
+    )
+    pb = board
+    board.initWithState(state)
+
+    board.update(ticker(16))
+    await wait(900)
+
+    expect(consumed).toEqual([2]) // floor(6/3) が発火時点で既に入っている。
+    expect(secondConsumed).toEqual([0])
+    // 連鎖終了後も pending は 0 (滞留なし)。
+    expect(board.consumePendingGarbage()).toBe(0)
+  })
+
+  it('QA83-08: N=3 の消去では onChain 時点の consume が 1 (floor(3/3))', async () => {
+    const state = freshState()
+    state.board[7][2] = 7
+    state.board[8][2] = 7
+    state.board[9][2] = 7
+    withLanding(state)
+    const { consumed } = boardRecordingConsume(state)
+
+    pb!.update(ticker(16))
+    await wait(900)
+
+    expect(consumed).toEqual([1])
+  })
+
+  it('QA83-09: N=2 の消去では onChain 時点の consume が 0 (floor(2/3)、境界下)', async () => {
+    const state = freshState()
+    state.board[9][0] = 3
+    state.board[9][1] = 4 // 3+4=7 で 2 セル消去。
+    withLanding(state)
+    const { consumed } = boardRecordingConsume(state)
+
+    pb!.update(ticker(16))
+    await wait(900)
+
+    expect(consumed).toEqual([0])
+  })
+
+  it('QA83-10: N=5 の消去では onChain 時点の consume が 1 (floor(5/3))', async () => {
+    const state = freshState()
+    // 縦 7+7+7 (3 セル) + 横 3+4 (2 セル) が同一ステップで消える。
+    state.board[7][2] = 7
+    state.board[8][2] = 7
+    state.board[9][2] = 7
+    state.board[9][0] = 3
+    state.board[9][1] = 4
+    withLanding(state)
+    const { consumed } = boardRecordingConsume(state)
+
+    pb!.update(ticker(16))
+    await wait(900)
+
+    expect(consumed).toEqual([1])
+  })
+
+  it('QA83-11: N=6 の消去では onChain 時点の consume が 2 (floor(6/3))', async () => {
+    const state = freshState()
+    for (const r of [7, 8, 9]) {
+      state.board[r][1] = 7
+      state.board[r][3] = 7
+    }
+    withLanding(state)
+    const { consumed } = boardRecordingConsume(state)
+
+    pb!.update(ticker(16))
+    await wait(900)
+
+    expect(consumed).toEqual([2])
+  })
+
+  it('QA83-12: N=9 の消去では onChain 時点の consume が 3 (floor(9/3))', async () => {
+    const state = freshState()
+    for (const r of [7, 8, 9]) {
+      state.board[r][0] = 7
+      state.board[r][1] = 7
+      state.board[r][3] = 7
+    }
+    withLanding(state)
+    const { consumed } = boardRecordingConsume(state)
+
+    pb!.update(ticker(16))
+    await wait(900)
+
+    expect(consumed).toEqual([3])
+  })
+})

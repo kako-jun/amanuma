@@ -391,3 +391,247 @@ describe('VersusScene の水面ルール実配線 (Issue #71)', () => {
     expect(onP2Win).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * お邪魔送信タイミングの実配線 (Issue #83、デシジョンテーブル DT-2)。
+ *
+ * 既存の transferGarbage テストは pendingGarbageOut を直接積むため、
+ * 「加算 → onChain → 即時排出」の順序は検出できない。ここでは
+ * VersusScene の実配線 (PlayerBoard の実連鎖 → onChain → transferGarbage)
+ * を通し、各ステップ分がそのステップで相手に届くこと、連鎖終了後に
+ * 送信側 pending が滞留しないこと、受信側が受け取れない状態では
+ * 送信分が破棄されつつ送信側 pending は消費済みになることを固定する。
+ * VS-04 (Issue #71) は総量 1 の到達のみで、途中時点の到達や Σfloor の
+ * 一致は見ていない。
+ */
+describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2)', () => {
+  let scene: VersusScene | null = null
+
+  afterEach(() => {
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  /** P2 盤面に置かれたお邪魔ブロックの個数 (初期盤面は空前提)。 */
+  function garbageCount(state: GameState): number {
+    return state.board.flat().filter(c => c !== null).length
+  }
+
+  /** 1 ステップで 7+7+7 (N=3) が消える局面。着地ブロックは col=4。 */
+  function oneStepChainState(): GameState {
+    const state = freshState()
+    state.board[7][2] = 7
+    state.board[8][2] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    return state
+  }
+
+  /**
+   * 2 ステップ連鎖の局面。1 段目: col=1 の 7+7+7 (N=3)。重力で col=3 の
+   * 浮いた 7 が沈み、2 段目: col=3 の 7+7+7 (N=3)。Σfloor(Ni/3) = 2。
+   */
+  function twoStepChainState(): GameState {
+    const state = freshState()
+    state.board[7][1] = 7
+    state.board[8][1] = 7
+    state.board[9][1] = 7
+    state.board[0][3] = 7 // 重力で row=7 へ沈み 2 段目を作る。
+    state.board[8][3] = 7
+    state.board[9][3] = 7
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    return state
+  }
+
+  it('QA83-13: 2 ステップ連鎖で相手への付与総量が Σfloor(Ni/3) に一致し、連鎖終了後に送信側 pending が 0', async () => {
+    scene = new VersusScene({})
+    const p1State = twoStepChainState()
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+
+    scene.p1.update(ticker(16)) // P1 着地 → 2 ステップ連鎖開始。
+    await wait(1800) // runChain 2 step (250ms × 2 × 2) + 転送 + 次スポーン。
+
+    // floor(3/3) + floor(3/3) = 2 個が相手に届いている。
+    expect(garbageCount(p2State)).toBe(2)
+    // 最終ステップ分も含め全て排出済みで、送信側に滞留はない。
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+    expect(p1State.status).toBe('playing')
+    expect(p2State.status).toBe('playing')
+  })
+
+  it('QA83-14: 1 ステップのみの連鎖でもそのステップ分が相手に届く', async () => {
+    scene = new VersusScene({})
+    const p1State = oneStepChainState()
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+
+    scene.p1.update(ticker(16))
+    await wait(1000) // runChain 1 step (250ms × 2) + 転送 + 次スポーン。
+
+    // 旧順序 (onChain 後に加算) では最終ステップ分が届かなかった局面。
+    expect(garbageCount(p2State)).toBe(1)
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+    expect(p1State.status).toBe('playing')
+  })
+
+  it('QA83-15: 2 ステップ連鎖の 1 ステップ目終了時点で既に相手へ 1 ステップ分が届いている', async () => {
+    scene = new VersusScene({})
+    const p1State = twoStepChainState()
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+
+    scene.p1.update(ticker(16))
+    // 1 段目の onClear は約 250ms。2 段目の onClear (約 750ms) より前に
+    // 観測する。
+    await wait(450)
+    expect(garbageCount(p2State)).toBe(1)
+
+    await wait(1400) // 連鎖完了まで。
+    expect(garbageCount(p2State)).toBe(2)
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+  })
+
+  it('QA83-16: 受信側が連鎖中の統合ケースでは送信分が破棄され、送信側 pending も消費済み (再送なし)', async () => {
+    scene = new VersusScene({})
+    const p1State = oneStepChainState() // N=3 → 1 個送る側。
+    const p2State = freshState()
+    // P2 側も実連鎖中にする (3+4 の 1 ステップ連鎖)。
+    p2State.board[9][0] = 3
+    p2State.board[9][1] = 4
+    p2State.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    scene.initWithStates(p1State, p2State)
+
+    scene.p2.update(ticker(16)) // 先に P2 の連鎖を開始する。
+    scene.p1.update(ticker(16)) // 直後に P1 の連鎖 (送信は P2 連鎖中に届く)。
+    await wait(1300) // 両連鎖の完了 + 次スポーンまで。
+
+    // P2 盤面に残るのは自力で着地した 1 個だけ (お邪魔は破棄された)。
+    expect(garbageCount(p2State)).toBe(1)
+    expect(p2State.board[9][4]).toBe(1)
+    expect(p2State.status).toBe('playing')
+    // 破棄されても送信側 pending は消費済みで、再送は起きない。
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+  })
+
+  it('QA83-17: 受信側が終端状態の統合ケースでも送信分が破棄され、送信側 pending は消費済み', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    scene = new VersusScene({ onP1Win, onP2Win })
+    const p1State = oneStepChainState()
+    const p2State = freshState()
+    p2State.status = 'gameover' // 既に終端している受信側。
+    scene.initWithStates(p1State, p2State)
+
+    scene.p1.update(ticker(16))
+    await wait(1000)
+
+    expect(garbageCount(p2State)).toBe(0) // 終端の盤面には入らない。
+    expect(p2State.status).toBe('gameover')
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+    // status を直接 gameover にしただけでは勝敗コールバックは発火しない。
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * Versus 勝敗の一本化 (Issue #83、デシジョンテーブル DT-3)。
+ *
+ * cleared 撤去により、7 の全消しは勝敗を決めない。勝敗は相手の
+ * gameover のみで確定する。handleEnd 単体と settled ガードは S12 が
+ * 既にカバーするため、ここでは実連鎖経由の「全消しのみでは settled
+ * しない」ことと、その後の gameover で初めて確定することを固定する。
+ */
+describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
+  let scene: VersusScene | null = null
+
+  afterEach(() => {
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  /** 盤面の 7 が 7+7+7 で全て消える局面 (QA83-13 系と同型)。 */
+  function sevenAllClearState(): GameState {
+    const state = freshState()
+    state.board[7][2] = 7
+    state.board[8][2] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    return state
+  }
+
+  it('QA83-18: 両盤面とも実連鎖で 7 を全消ししても settled せず勝敗コールバックは 0 回', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    scene = new VersusScene({ onP1Win, onP2Win })
+    const p1State = sevenAllClearState()
+    const p2State = sevenAllClearState()
+    scene.initWithStates(p1State, p2State)
+
+    scene.p1.update(ticker(16))
+    scene.p2.update(ticker(16))
+    await wait(1200) // 両連鎖の完了 + 次スポーンまで。
+
+    // 両者とも 7 は全消しされたが、対戦は続行する。
+    expect(p1State.board.flat().filter(c => c === 7)).toHaveLength(0)
+    expect(p2State.board.flat().filter(c => c === 7)).toHaveLength(0)
+    expect(p1State.status).toBe('playing')
+    expect(p2State.status).toBe('playing')
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+    expect((scene as unknown as { settled: boolean }).settled).toBe(false)
+  })
+
+  it('QA83-19: 片側が 7 全消ししても確定せず、その後 gameover した時点で初めて相手の勝ちが確定する', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    scene = new VersusScene({ onP1Win, onP2Win })
+    const p1State = sevenAllClearState()
+    const p2State = freshState()
+    // P2: はみ出しが連鎖で救済されず残る水面ルール局面 (まだ駆動しない)。
+    // 第 1 段階で P1 のお邪魔が飛んでくるが、paused の間は garbageReceived
+    // が破棄するため局面は汚れない (値依存の消去事故を避ける決定的化)。
+    p2State.status = 'paused'
+    p2State.overflowBlock = { value: 2, col: 1 }
+    for (let r = 0; r < p2State.rows; r++) p2State.board[r][1] = 6
+    p2State.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    scene.initWithStates(p1State, p2State)
+
+    // 第 1 段階: P1 が 7 を全消しする。勝敗は確定しない。
+    scene.p1.update(ticker(16))
+    await wait(1000)
+    expect(p1State.status).toBe('playing')
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+    // P1 のお邪魔は paused の P2 に破棄され、盤面は初期のまま。
+    expect(p2State.board.flat().filter(c => c !== null)).toHaveLength(
+      p2State.rows
+    )
+
+    // 第 2 段階: P2 を再開して駆動すると gameover になり、初めて
+    // P1 勝ちが確定する。
+    scene.p2.togglePause()
+    scene.p2.update(ticker(16))
+    await wait(300)
+    expect(p2State.status).toBe('gameover')
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+    expect(onP2Win).not.toHaveBeenCalled()
+  })
+})
