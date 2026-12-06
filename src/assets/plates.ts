@@ -162,7 +162,10 @@ function createRefractedEnvTexture(env: Texture | null): Texture | null {
     canvas.height = resource.height
     const ctx = canvas.getContext('2d')
     if (!ctx) return null
-    // filter 未対応環境では代入が無視され blur なしコピーになる (許容)。
+    // Canvas 2D filter 未対応環境 (Safari 17 以前等) では代入が無視され、
+    // blur なしの鮮明なコピーが屈折として重なってしまう (ずれた二重像に
+    // なる)。未対応なら屈折テクスチャ自体を作らない (doc コメント通り)。
+    if (typeof ctx.filter !== 'string') return null
     ctx.filter = `blur(${REFRACTION_BLUR_PX}px)`
     ctx.drawImage(resource, 0, 0)
     return Texture.from(canvas)

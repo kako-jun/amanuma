@@ -708,6 +708,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
     /** env 成功時に source.resource として渡す画像 (null で resource 無し)。 */
     envResource?: { width: number; height: number } | null
     featherFail?: boolean
+    filterUnsupported?: boolean
     ctxNull?: boolean
     drawImageThrow?: boolean
     textureFromThrow?: boolean
@@ -771,6 +772,11 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
         putImageData: (image: FakeImage) => {
           rec.putImages.push(image)
         },
+      }
+      if (options.filterUnsupported) {
+        // Canvas 2D filter 未対応環境を再現する: filter プロパティ自体を
+        // 持たない ctx にする (読み出すと undefined になる)。
+        delete (ctx as { filter?: string }).filter
       }
       const canvas = {
         get width() {
@@ -1057,6 +1063,24 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
     try {
       await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
       expect(s.fresh.getRefractedEnvTexture()).toBeNull()
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  it('P79-33 (レビュー S1): ctx.filter 未対応環境では屈折は null で Texture.from は呼ばれず、loadPlates は reject しない', async () => {
+    const s = await setupFreshPlates({
+      assets: { env: true },
+      envResource: { width: 640, height: 480 },
+      featherFail: true,
+      filterUnsupported: true,
+      withDocument: true,
+    })
+    try {
+      await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
+      // 鮮明な blur なしコピーを屈折として作らない (doc コメント通りの挙動)。
+      expect(s.fresh.getRefractedEnvTexture()).toBeNull()
+      expect(s.fromCalls).toHaveLength(0)
     } finally {
       s.cleanup()
     }
