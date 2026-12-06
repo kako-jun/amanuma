@@ -13,6 +13,7 @@
  */
 import { Application, Sprite } from 'pixi.js'
 import { getEnvTexture, loadPlates } from './assets/plates'
+import { loadEffectTextures } from './assets/effects'
 import { GameScene } from './scenes/GameScene'
 import { SceneManager, type SceneKey } from './scenes/SceneManager'
 import { TitleScene, type TitleAction } from './scenes/TitleScene'
@@ -94,6 +95,9 @@ async function bootstrap(): Promise<void> {
   // 「場所」にする (真っ黒な虚空に浮かせない)。タイトル画面は
   // TitleScene 側でも同じ写真を全面に持つ。
   await loadPlates()
+  // エフェクトアートワーク (Issue #82: ヒビ/発光/泡/水滴) も装飾レイヤー。
+  // 失敗した点は null のままで、利用側はその要素を描かないだけ。
+  await loadEffectTextures()
   const envTex = getEnvTexture()
   let backdrop: Sprite | null = null
   if (envTex) {
