@@ -19,15 +19,26 @@ vi.mock('pixi.js', () => ({
 }))
 
 import {
+  BASE_GLASS_MAX_ALPHA,
+  BASE_GLASS_RISE_RATIO,
   BEAKER_INNER,
+  REFRACTION_BLUR_PX,
+  REFRACTION_OFFSET_X_PX,
+  REFRACTION_OFFSET_Y_PX,
   WATER_MASK_ALPHA,
   WATER_MASK_EDGE_BLUR_PX,
+  baseGlassFactor,
+  getBaseGlassTexture,
   getBeakerTexture,
   getCausticsTexture,
+  getContactShadowTexture,
   getEnvTexture,
   getFeatherTexture,
+  getRefractedEnvTexture,
+  getWaterRegionMaskTexture,
   loadPlates,
   waterMaskAlphaFactor,
+  waterRegionFactor,
 } from './plates'
 
 describe('plates', () => {
@@ -493,5 +504,664 @@ describe('createFeatherTexture (Canvas スタブ, Issue #77)', () => {
     })
     expect(stub.texture).toBeNull()
     expect(stub.putImages).toHaveLength(0)
+  })
+})
+
+/**
+ * ガラスの物理的な実在感 (Issue #79) のテスト。テスト設計の観点番号
+ * (P79-*) と対応付けてある。
+ *
+ * 前提数値: BEAKER_INNER = {left .128, top .134, right .900, bottom .918}、
+ * マスク 256×512、blurU = 8/256 = 0.03125、blurV = 8/512 = 0.015625、
+ * 底ガラス帯開始 v0 = 0.918 − 0.02 = 0.898、帯幅 1 − v0 = 0.102。
+ * waterRegionFactor は waterMaskAlphaFactor の係数 s そのもの
+ * (戻り値 = s、waterMask 側は 1 − 0.15・s)。
+ */
+describe('waterRegionFactor (Issue #79)', () => {
+  it('P79-01: 水域の中心 (0.514, 0.526) では 1', () => {
+    expect(waterRegionFactor(0.514, 0.526)).toBe(1)
+  })
+
+  it('P79-02: 水域から十分外側 (0,0) / (1,1) では 0', () => {
+    expect(waterRegionFactor(0, 0)).toBe(0)
+    expect(waterRegionFactor(1, 1)).toBe(0)
+  })
+
+  it('P79-03: 恒等式 waterMaskAlphaFactor === 1 − 0.15 × waterRegionFactor が格子全域で成立する', () => {
+    for (let i = 0; i <= 20; i++) {
+      for (let j = 0; j <= 20; j++) {
+        const u = i / 20
+        const v = j / 20
+        expect(waterMaskAlphaFactor(u, v)).toBeCloseTo(
+          1 - (1 - WATER_MASK_ALPHA) * waterRegionFactor(u, v),
+          12
+        )
+      }
+    }
+  })
+
+  it('P79-04〜06: 左辺の縁3点 (縁−1px / 縁 / 縁+1px, 1px = 1/256)', () => {
+    expect(waterRegionFactor(0.12409375, 0.526)).toBeCloseTo(0.31640625, 10)
+    expect(waterRegionFactor(0.128, 0.526)).toBe(0.5)
+    expect(waterRegionFactor(0.13190625, 0.526)).toBeCloseTo(0.68359375, 10)
+  })
+
+  it('P79-07: 左辺の帯内端3点 (内端−1px / 内端 / 内端+1px はクランプで 1)', () => {
+    expect(waterRegionFactor(0.13971875, 0.526)).toBeCloseTo(0.95703125, 10)
+    expect(waterRegionFactor(0.143625, 0.526)).toBe(1)
+    expect(waterRegionFactor(0.14753125, 0.526)).toBe(1)
+  })
+
+  it('P79-08: 左辺の帯外端3点 (外端−1px はクランプで 0 / 外端 / 外端+1px)', () => {
+    expect(waterRegionFactor(0.10846875, 0.526)).toBe(0)
+    expect(waterRegionFactor(0.112375, 0.526)).toBe(0)
+    expect(waterRegionFactor(0.11628125, 0.526)).toBeCloseTo(0.04296875, 10)
+  })
+
+  it('P79-09: 上辺 +1/512 の値が左辺 +1/256 と一致する (blurV が blurU の半分であることの検出)', () => {
+    const fromTop = waterRegionFactor(0.514, BEAKER_INNER.top + 1 / 512)
+    expect(fromTop).toBeCloseTo(0.68359375, 10)
+    expect(fromTop).toBeCloseTo(waterRegionFactor(0.13190625, 0.526), 10)
+  })
+
+  it('P79-10: 角の min 支配 — 左上角ちょうどは 0.5、角の内側対角は 1、外側対角は 0', () => {
+    expect(waterRegionFactor(BEAKER_INNER.left, BEAKER_INNER.top)).toBe(0.5)
+    expect(waterRegionFactor(0.143625, BEAKER_INNER.top + 4 / 512)).toBe(1)
+    expect(waterRegionFactor(0.112375, BEAKER_INNER.top - 4 / 512)).toBe(0)
+  })
+
+  it('P79-11: 帯を横切る直線上で単調非減少 (外端→内端)', () => {
+    let prev = Number.NEGATIVE_INFINITY
+    for (let k = 0; k <= 16; k++) {
+      const value = waterRegionFactor(0.112375 + k * (0.03125 / 16), 0.526)
+      expect(value).toBeGreaterThanOrEqual(prev)
+      prev = value
+    }
+    expect(prev).toBe(1)
+  })
+
+  it('P79-12: 戻り値域は [0,1]² 全域で [0,1]', () => {
+    for (let i = 0; i <= 50; i++) {
+      for (let j = 0; j <= 50; j++) {
+        const value = waterRegionFactor(i / 50, j / 50)
+        expect(value).toBeGreaterThanOrEqual(0)
+        expect(value).toBeLessThanOrEqual(1)
+      }
+    }
+  })
+
+  it('P79-13: 純粋性 — 同一入力では常に同一値を返し、他の呼び出しに影響されない', () => {
+    const first = waterRegionFactor(0.13190625, 0.526)
+    waterRegionFactor(0.514, 0.526)
+    waterRegionFactor(0, 0)
+    expect(waterRegionFactor(0.13190625, 0.526)).toBe(first)
+    expect(waterRegionFactor(0.13190625, 0.526)).toBe(first)
+  })
+
+  it('P79-14: NaN は NaN として伝播する (現行挙動の固定)', () => {
+    expect(waterRegionFactor(Number.NaN, 0.526)).toBeNaN()
+    expect(waterRegionFactor(0.514, Number.NaN)).toBeNaN()
+  })
+
+  it('P79-15: UV 域外 (−0.5 / 1.5) でも例外なく 0', () => {
+    expect(waterRegionFactor(-0.5, 0.526)).toBe(0)
+    expect(waterRegionFactor(1.5, 0.526)).toBe(0)
+    expect(waterRegionFactor(0.514, -0.5)).toBe(0)
+    expect(waterRegionFactor(0.514, 1.5)).toBe(0)
+  })
+
+  it('P79-16: 定数固定 REFRACTION_BLUR_PX=6 / OFFSET_X=+3 / OFFSET_Y=+2 (符号含む)', () => {
+    expect(REFRACTION_BLUR_PX).toBe(6)
+    expect(REFRACTION_OFFSET_X_PX).toBe(3)
+    expect(REFRACTION_OFFSET_Y_PX).toBe(2)
+  })
+})
+
+describe('baseGlassFactor (Issue #79)', () => {
+  const V0 = 0.898 // BEAKER_INNER.bottom (0.918) − BASE_GLASS_RISE_RATIO (0.02)
+
+  it('P79-17: 下側閾値3点 — v=0.897/0.898 は 0、v=0.899 は ≈0.000286 で 0 より大', () => {
+    expect(baseGlassFactor(0.897)).toBe(0)
+    expect(baseGlassFactor(V0)).toBe(0)
+    const just = baseGlassFactor(0.899)
+    expect(just).toBeCloseTo(0.000286, 5)
+    expect(just).toBeGreaterThan(0)
+  })
+
+  it('P79-18: 上側閾値3点 — v=0.999 は ≈0.999714 で 1 未満、v=1/1.001 は 1 (クランプ)', () => {
+    const just = baseGlassFactor(0.999)
+    expect(just).toBeCloseTo(0.999714, 5)
+    expect(just).toBeLessThan(1)
+    expect(baseGlassFactor(1)).toBe(1)
+    expect(baseGlassFactor(1.001)).toBe(1)
+  })
+
+  it('P79-19: 中点 v=0.949 は 0.5、1/4 点 (t=0.25/0.75) は 0.15625 / 0.84375', () => {
+    expect(baseGlassFactor(0.949)).toBeCloseTo(0.5, 10)
+    expect(baseGlassFactor(V0 + 0.25 * 0.102)).toBeCloseTo(0.15625, 10)
+    expect(baseGlassFactor(V0 + 0.75 * 0.102)).toBeCloseTo(0.84375, 10)
+  })
+
+  it('P79-20: 範囲外クランプと単調性 — v=0/−1/−∞ は 0、v=2/+∞ は 1、[v0,1] で単調非減少かつ値域 [0,1]', () => {
+    expect(baseGlassFactor(0)).toBe(0)
+    expect(baseGlassFactor(-1)).toBe(0)
+    expect(baseGlassFactor(Number.NEGATIVE_INFINITY)).toBe(0)
+    expect(baseGlassFactor(2)).toBe(1)
+    expect(baseGlassFactor(Number.POSITIVE_INFINITY)).toBe(1)
+    let prev = Number.NEGATIVE_INFINITY
+    for (let k = 0; k <= 102; k++) {
+      const value = baseGlassFactor(V0 + (k / 102) * (1 - V0))
+      expect(value).toBeGreaterThanOrEqual(prev)
+      expect(value).toBeGreaterThanOrEqual(0)
+      expect(value).toBeLessThanOrEqual(1)
+      prev = value
+    }
+    expect(prev).toBe(1)
+  })
+
+  it('P79-21: baseGlassFactor(NaN) は NaN が伝播する (現行挙動の固定)', () => {
+    expect(baseGlassFactor(Number.NaN)).toBeNaN()
+  })
+
+  it('P79-22: 定数固定 BASE_GLASS_RISE_RATIO=0.02 / MAX_ALPHA=0.45、帯開始 v0 は BEAKER_INNER.bottom − ratio の導出位置', () => {
+    expect(BASE_GLASS_RISE_RATIO).toBe(0.02)
+    expect(BASE_GLASS_MAX_ALPHA).toBe(0.45)
+    const v0 = BEAKER_INNER.bottom - BASE_GLASS_RISE_RATIO
+    expect(v0).toBeCloseTo(0.898, 12)
+    expect(baseGlassFactor(v0)).toBe(0)
+    expect(baseGlassFactor(v0 + 0.001)).toBeGreaterThan(0)
+    expect(baseGlassFactor(v0 - 0.001)).toBe(0)
+  })
+})
+
+/**
+ * Issue #79 の生成テクスチャ / アセット単位フォールバック (P79-23〜32)。
+ *
+ * #29〜#38 と同じ流儀で、テスト内で完結する Canvas 2D スタブを
+ * globalThis.document に差し込み、loadPlates / 遅延 getter 経由の生成を
+ * 捕捉する。Assets.load と Texture.from はファイル冒頭の pixi モックを
+ * テストごとに差し替える (vi.resetModules で plates を読み直す)。
+ *
+ * 遅延3種 (水域マスク / 接地影 / 底ガラス) は loadPlates に依存しない
+ * 現行挙動を仕様として固定する: document 無し環境では null、Canvas が
+ * あれば loadPlates 未実行でも生成される。
+ */
+describe('Issue #79: 生成テクスチャとフォールバック (Canvas スタブ)', () => {
+  interface FakeImage {
+    data: Uint8ClampedArray
+    width: number
+    height: number
+  }
+
+  interface CanvasRec {
+    canvas: { width: number; height: number }
+    ctx: { filter: string; fillStyle: unknown }
+    fillRectCalls: { style: unknown; args: number[] }[]
+    drawImageCalls: unknown[][]
+    createImageDataArgs: [number, number][]
+    putImages: FakeImage[]
+    radialStops: [number, string][]
+  }
+
+  interface SetupOptions {
+    assets?: { beaker?: boolean; env?: boolean; caustics?: boolean }
+    /** env 成功時に source.resource として渡す画像 (null で resource 無し)。 */
+    envResource?: { width: number; height: number } | null
+    featherFail?: boolean
+    ctxNull?: boolean
+    drawImageThrow?: boolean
+    textureFromThrow?: boolean
+    withDocument?: boolean
+  }
+
+  async function setupFreshPlates(options: SetupOptions = {}) {
+    const created: CanvasRec[] = []
+    const fromCalls: unknown[] = []
+    const makeCanvas = () => {
+      const rec: CanvasRec = {
+        canvas: { width: 0, height: 0 },
+        ctx: { filter: '', fillStyle: '' },
+        fillRectCalls: [],
+        drawImageCalls: [],
+        createImageDataArgs: [],
+        putImages: [],
+        radialStops: [],
+      }
+      const ctx = {
+        get filter() {
+          return rec.ctx.filter
+        },
+        set filter(value: string) {
+          rec.ctx.filter = value
+        },
+        get fillStyle() {
+          return rec.ctx.fillStyle
+        },
+        set fillStyle(value: unknown) {
+          rec.ctx.fillStyle = value
+        },
+        globalCompositeOperation: '',
+        save: () => undefined,
+        restore: () => undefined,
+        translate: () => undefined,
+        scale: () => undefined,
+        fillRect: (...args: number[]) => {
+          rec.fillRectCalls.push({ style: rec.ctx.fillStyle, args })
+        },
+        drawImage: (...args: unknown[]) => {
+          if (options.drawImageThrow) throw new Error('drawImage failed')
+          rec.drawImageCalls.push(args)
+        },
+        createLinearGradient: () => ({ addColorStop: () => undefined }),
+        createRadialGradient: () => ({
+          addColorStop: (offset: number, color: string) => {
+            rec.radialStops.push([offset, color])
+          },
+        }),
+        getImageData: (...args: number[]) => {
+          if (options.featherFail) throw new Error('getImageData failed')
+          const w = args[2]
+          const h = args[3]
+          return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h }
+        },
+        createImageData: (w: number, h: number) => {
+          rec.createImageDataArgs.push([w, h])
+          return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h }
+        },
+        putImageData: (image: FakeImage) => {
+          rec.putImages.push(image)
+        },
+      }
+      const canvas = {
+        get width() {
+          return rec.canvas.width
+        },
+        set width(value: number) {
+          rec.canvas.width = value
+        },
+        get height() {
+          return rec.canvas.height
+        },
+        set height(value: number) {
+          rec.canvas.height = value
+        },
+        getContext: () => (options.ctxNull ? null : ctx),
+      }
+      created.push(rec)
+      return canvas
+    }
+    const globalRef = globalThis as { document?: unknown }
+    const installDocument = () => {
+      globalRef.document = {
+        createElement: (tag: string) => {
+          if (tag !== 'canvas') throw new Error(`unexpected element: ${tag}`)
+          return makeCanvas()
+        },
+      }
+    }
+    if (options.withDocument) installDocument()
+
+    vi.resetModules()
+    const pixi = await import('pixi.js')
+    const loadMock = pixi.Assets.load as unknown as ReturnType<typeof vi.fn>
+    const fromMock = pixi.Texture.from as unknown as ReturnType<typeof vi.fn>
+    const beakerTex = { source: { wrapMode: '' } }
+    const causticsTex = { source: { wrapMode: '' } }
+    const envTex = {
+      source:
+        options.envResource === null || options.envResource === undefined
+          ? {}
+          : { resource: options.envResource },
+    }
+    loadMock.mockImplementation((url: string) => {
+      const assets = options.assets ?? {}
+      if (String(url).includes('beaker')) {
+        return assets.beaker
+          ? Promise.resolve(beakerTex)
+          : Promise.reject(new Error('beaker load failed'))
+      }
+      if (String(url).includes('caustics')) {
+        return assets.caustics
+          ? Promise.resolve(causticsTex)
+          : Promise.reject(new Error('caustics load failed'))
+      }
+      return assets.env
+        ? Promise.resolve(envTex)
+        : Promise.reject(new Error('env load failed'))
+    })
+    fromMock.mockImplementation((canvas: unknown) => {
+      if (options.textureFromThrow) throw new Error('Texture.from failed')
+      fromCalls.push(canvas)
+      return { __canvas: canvas, source: { wrapMode: '' } }
+    })
+    const fresh = await import('./plates')
+    return {
+      fresh,
+      created,
+      fromCalls,
+      beakerTex,
+      causticsTex,
+      envTex,
+      installDocument,
+      cleanup: () => {
+        delete globalRef.document
+      },
+    }
+  }
+
+  it('P79-23: 読み込み前は新規4 getter (屈折 / 水域マスク / 接地影 / 底ガラス) も null', () => {
+    // トップレベルモジュールは先行テストで loadPlates (全失敗) 済みだが、
+    // 屈折は生成されておらず、遅延3種も document 無し環境では null。
+    expect(getRefractedEnvTexture()).toBeNull()
+    expect(getWaterRegionMaskTexture()).toBeNull()
+    expect(getContactShadowTexture()).toBeNull()
+    expect(getBaseGlassTexture()).toBeNull()
+  })
+
+  it('P79-24 (DT-6 行1): beaker/env/caustics 全失敗では全 getter が null で、loadPlates は reject せず console.error も呼ばない', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const s = await setupFreshPlates({ assets: {} })
+    try {
+      await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
+      expect(s.fresh.getBeakerTexture()).toBeNull()
+      expect(s.fresh.getEnvTexture()).toBeNull()
+      expect(s.fresh.getCausticsTexture()).toBeNull()
+      expect(s.fresh.getFeatherTexture()).toBeNull()
+      expect(s.fresh.getRefractedEnvTexture()).toBeNull()
+      // document 無し環境では遅延3種も null (loadPlates 非依存の現行仕様)。
+      expect(s.fresh.getWaterRegionMaskTexture()).toBeNull()
+      expect(s.fresh.getContactShadowTexture()).toBeNull()
+      expect(s.fresh.getBaseGlassTexture()).toBeNull()
+      expect(errorSpy).not.toHaveBeenCalled()
+    } finally {
+      s.cleanup()
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('P79-24 (DT-6 行2): env だけ失敗では beaker / caustics は生き、env と屈折だけ null', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const s = await setupFreshPlates({
+      assets: { beaker: true, caustics: true },
+    })
+    try {
+      await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
+      expect(s.fresh.getBeakerTexture()).toBe(s.beakerTex)
+      expect(s.fresh.getCausticsTexture()).toBe(s.causticsTex)
+      expect(s.fresh.getEnvTexture()).toBeNull()
+      expect(s.fresh.getRefractedEnvTexture()).toBeNull()
+      expect(errorSpy).not.toHaveBeenCalled()
+    } finally {
+      s.cleanup()
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('P79-24 (DT-6 行3): beaker / caustics が失敗でも env (resource 有) があれば屈折は生成される', async () => {
+    const s = await setupFreshPlates({
+      assets: { env: true },
+      envResource: { width: 100, height: 50 },
+      withDocument: true,
+    })
+    try {
+      await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
+      expect(s.fresh.getBeakerTexture()).toBeNull()
+      expect(s.fresh.getCausticsTexture()).toBeNull()
+      expect(s.fresh.getEnvTexture()).toBe(s.envTex)
+      expect(s.fresh.getRefractedEnvTexture()).not.toBeNull()
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  it('P79-24 (DT-6 行4): env の resource が無ければ屈折のみ null で、beaker / caustics は生きる', async () => {
+    const s = await setupFreshPlates({
+      assets: { beaker: true, env: true, caustics: true },
+      envResource: null,
+      withDocument: true,
+    })
+    try {
+      await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
+      expect(s.fresh.getBeakerTexture()).toBe(s.beakerTex)
+      expect(s.fresh.getCausticsTexture()).toBe(s.causticsTex)
+      expect(s.fresh.getEnvTexture()).toBe(s.envTex)
+      expect(s.fresh.getRefractedEnvTexture()).toBeNull()
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  it("P79-25 (DT-4 行7): 屈折 canvas は resource 寸法で作られ、ctx.filter は 'blur(6px)'、drawImage(resource, 0, 0) がちょうど1回", async () => {
+    const resource = { width: 640, height: 480 }
+    const s = await setupFreshPlates({
+      assets: { env: true },
+      envResource: resource,
+      withDocument: true,
+    })
+    try {
+      await s.fresh.loadPlates()
+      const rec = s.created.find(c => c.canvas.width === 640)
+      expect(rec).toBeDefined()
+      expect(rec!.canvas.height).toBe(480)
+      expect(rec!.ctx.filter).toBe('blur(6px)')
+      expect(rec!.drawImageCalls).toHaveLength(1)
+      expect(rec!.drawImageCalls[0][0]).toBe(resource)
+      expect(rec!.drawImageCalls[0].slice(1)).toEqual([0, 0])
+      const refracted = s.fresh.getRefractedEnvTexture() as unknown as {
+        __canvas: unknown
+      }
+      // Texture.from には 640×480 の canvas 要素そのものが渡される。
+      const passedCanvas = s.fromCalls.find(
+        c => (c as { width: number }).width === 640
+      )
+      expect(passedCanvas).toBeDefined()
+      expect(refracted.__canvas).toBe(passedCanvas)
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  // P79-26 (DT-4 行3・4): featherFail でフェザー側の Texture.from を止め、
+  // Texture.from 呼び出し回数を屈折経路だけに帰属させる。
+  async function refractedForResource(
+    resource: { width: number; height: number } | null
+  ) {
+    const s = await setupFreshPlates({
+      assets: { env: true },
+      envResource: resource,
+      featherFail: true,
+      withDocument: true,
+    })
+    try {
+      await s.fresh.loadPlates()
+      return {
+        refracted: s.fresh.getRefractedEnvTexture(),
+        fromCount: s.fromCalls.length,
+      }
+    } finally {
+      s.cleanup()
+    }
+  }
+
+  it('P79-26 (DT-4 行3): env の resource が無ければ屈折は null で Texture.from は呼ばれない', async () => {
+    const r = await refractedForResource(null)
+    expect(r.refracted).toBeNull()
+    expect(r.fromCount).toBe(0)
+  })
+
+  it('P79-26 (DT-4 行4): resource.width = 0 では屈折は null で Texture.from は呼ばれない', async () => {
+    const r = await refractedForResource({ width: 0, height: 480 })
+    expect(r.refracted).toBeNull()
+    expect(r.fromCount).toBe(0)
+  })
+
+  it('P79-26 (DT-4 行4): resource.height = 0 では屈折は null で Texture.from は呼ばれない', async () => {
+    const r = await refractedForResource({ width: 640, height: 0 })
+    expect(r.refracted).toBeNull()
+    expect(r.fromCount).toBe(0)
+  })
+
+  it('P79-26 (DT-4 行4): resource の負寸法では屈折は null で Texture.from は呼ばれない', async () => {
+    const r = await refractedForResource({ width: -10, height: 480 })
+    expect(r.refracted).toBeNull()
+    expect(r.fromCount).toBe(0)
+  })
+
+  it('P79-26 (DT-4 行4): resource が最小寸法 1×1 では屈折が生成される', async () => {
+    const r = await refractedForResource({ width: 1, height: 1 })
+    expect(r.refracted).not.toBeNull()
+    expect(r.fromCount).toBe(1)
+  })
+
+  it('P79-27 (DT-4 行5): ctx が取得できない (null) と屈折は null で、loadPlates は reject しない', async () => {
+    const s = await setupFreshPlates({
+      assets: { env: true },
+      envResource: { width: 640, height: 480 },
+      ctxNull: true,
+      withDocument: true,
+    })
+    try {
+      await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
+      expect(s.fresh.getRefractedEnvTexture()).toBeNull()
+      expect(s.fromCalls).toHaveLength(0)
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  it('P79-27 (DT-4 行6): drawImage が例外を投げると屈折は null で、loadPlates は reject しない', async () => {
+    const s = await setupFreshPlates({
+      assets: { env: true },
+      envResource: { width: 640, height: 480 },
+      featherFail: true,
+      drawImageThrow: true,
+      withDocument: true,
+    })
+    try {
+      await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
+      expect(s.fresh.getRefractedEnvTexture()).toBeNull()
+      expect(s.fromCalls).toHaveLength(0)
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  it('P79-27 (DT-4 行6): Texture.from が例外を投げると屈折は null で、loadPlates は reject しない', async () => {
+    const s = await setupFreshPlates({
+      assets: { env: true },
+      envResource: { width: 640, height: 480 },
+      featherFail: true,
+      textureFromThrow: true,
+      withDocument: true,
+    })
+    try {
+      await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
+      expect(s.fresh.getRefractedEnvTexture()).toBeNull()
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  it('P79-28: 水域マスク生成 — canvas 256×512、RGB 全画素 255、alpha は画素中心サンプリングで深部=255・隅=0', async () => {
+    const s = await setupFreshPlates({ withDocument: true })
+    try {
+      // loadPlates 未実行でも遅延生成される (loadPlates 非依存の現行仕様)。
+      const tex = s.fresh.getWaterRegionMaskTexture()
+      expect(tex).not.toBeNull()
+      expect(s.created).toHaveLength(1)
+      const rec = s.created[0]
+      expect(rec.canvas.width).toBe(256)
+      expect(rec.canvas.height).toBe(512)
+      expect(rec.createImageDataArgs).toEqual([[256, 512]])
+      const image = rec.putImages[0]
+      expect(image).toBeDefined()
+      for (let i = 0; i < image.data.length; i += 4) {
+        expect(image.data[i]).toBe(255)
+        expect(image.data[i + 1]).toBe(255)
+        expect(image.data[i + 2]).toBe(255)
+      }
+      const alphaAt = (x: number, y: number) =>
+        image.data[(y * 256 + x) * 4 + 3]
+      expect(alphaAt(128, 256)).toBe(255) // 深部 (画素中心が水域内側)
+      expect(alphaAt(0, 0)).toBe(0) // 隅 (水域の十分外側)
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  it('P79-29: 遅延 getter のキャッシュ — 2回目で同一インスタンスを返し、Texture.from は1回だけ', async () => {
+    const s = await setupFreshPlates({ withDocument: true })
+    try {
+      const first = s.fresh.getWaterRegionMaskTexture()
+      const second = s.fresh.getWaterRegionMaskTexture()
+      expect(first).not.toBeNull()
+      expect(second).toBe(first)
+      expect(s.fromCalls).toHaveLength(1)
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  it('P79-30: 遅延 getter の失敗はキャッシュされない — document 無しで null の後、スタブ差し込みで次回生成される', async () => {
+    const s = await setupFreshPlates({})
+    try {
+      expect(s.fresh.getWaterRegionMaskTexture()).toBeNull()
+      s.installDocument()
+      const tex = s.fresh.getWaterRegionMaskTexture()
+      expect(tex).not.toBeNull()
+      expect(s.fresh.getWaterRegionMaskTexture()).toBe(tex)
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  it('P79-31: 接地影テクスチャ — canvas 256×64、放射グラデーション停止点は紺紫系で純黒を含まない', async () => {
+    const s = await setupFreshPlates({ withDocument: true })
+    try {
+      const tex = s.fresh.getContactShadowTexture()
+      expect(tex).not.toBeNull()
+      expect(s.created).toHaveLength(1)
+      const rec = s.created[0]
+      expect(rec.canvas.width).toBe(256)
+      expect(rec.canvas.height).toBe(64)
+      expect(rec.radialStops).toEqual([
+        [0, 'rgba(10,8,28,0.9)'],
+        [0.55, 'rgba(10,8,28,0.45)'],
+        [1, 'rgba(10,8,28,0)'],
+      ])
+      for (const [, color] of rec.radialStops) {
+        expect(color).not.toContain('rgba(0,0,0')
+        expect(color).not.toContain('rgb(0,0,0)')
+      }
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  it('P79-32: 底ガラステクスチャ — canvas 1×256、全行 fillRect(0,y,1,1)、色は rgb(13,16,44)、alpha は最上行≈0・最下行≈0.45・単調非減少・中行≈0.223', async () => {
+    const s = await setupFreshPlates({ withDocument: true })
+    try {
+      const tex = s.fresh.getBaseGlassTexture()
+      expect(tex).not.toBeNull()
+      expect(s.created).toHaveLength(1)
+      const rec = s.created[0]
+      expect(rec.canvas.width).toBe(1)
+      expect(rec.canvas.height).toBe(256)
+      expect(rec.fillRectCalls).toHaveLength(256)
+      const alphas = rec.fillRectCalls.map((call, y) => {
+        expect(call.args).toEqual([0, y, 1, 1])
+        const m = /^rgba\(13,16,44,([\d.]+)\)$/.exec(String(call.style))
+        expect(m).not.toBeNull()
+        return Number(m![1])
+      })
+      expect(alphas[0]).toBeLessThanOrEqual(0.001)
+      expect(alphas[255]).toBeCloseTo(0.45, 3)
+      expect(alphas[127]).toBeCloseTo(0.223, 2)
+      for (let y = 1; y < 256; y++) {
+        expect(alphas[y]).toBeGreaterThanOrEqual(alphas[y - 1])
+      }
+    } finally {
+      s.cleanup()
+    }
   })
 })

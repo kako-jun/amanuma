@@ -137,6 +137,44 @@ describe('glassBlock', () => {
     expect(rec.ctx.font).toContain(`${28 * 4}px`)
   })
 
+  it('G79-01: 本体透過の定数は 0.50/0.44/0.60 で、順序 MID < TOP < BOTTOM、全て旧値 (0.58/0.52/0.68) より小さい (Issue #79)', async () => {
+    const mod = await import('./glassBlock')
+    expect(mod.GLASS_BODY_ALPHA_TOP).toBe(0.5)
+    expect(mod.GLASS_BODY_ALPHA_MID).toBe(0.44)
+    expect(mod.GLASS_BODY_ALPHA_BOTTOM).toBe(0.6)
+    for (const a of [
+      mod.GLASS_BODY_ALPHA_TOP,
+      mod.GLASS_BODY_ALPHA_MID,
+      mod.GLASS_BODY_ALPHA_BOTTOM,
+    ]) {
+      expect(a).toBeGreaterThan(0)
+      expect(a).toBeLessThan(1)
+    }
+    expect(mod.GLASS_BODY_ALPHA_MID).toBeLessThan(mod.GLASS_BODY_ALPHA_TOP)
+    expect(mod.GLASS_BODY_ALPHA_TOP).toBeLessThan(mod.GLASS_BODY_ALPHA_BOTTOM)
+    expect(mod.GLASS_BODY_ALPHA_TOP).toBeLessThan(0.58)
+    expect(mod.GLASS_BODY_ALPHA_MID).toBeLessThan(0.52)
+    expect(mod.GLASS_BODY_ALPHA_BOTTOM).toBeLessThan(0.68)
+  })
+
+  it('G79-02: 本体グラデーションの停止点オフセットは 0 / 0.45 / 1 のまま不変 (Issue #79)', async () => {
+    const rec = makeCtxRecorder()
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: vi.fn(() => rec.ctx),
+    }
+    vi.spyOn(document, 'createElement').mockImplementation(
+      () => canvas as unknown as HTMLElement
+    )
+    const mod = await import('./glassBlock')
+    expect(mod.getGlassBlockTexture(1)).not.toBeNull()
+    // 最初の線形グラデーションが本体。
+    expect(rec.gradients[0].stops.map(([offset]) => offset)).toEqual([
+      0, 0.45, 1,
+    ])
+  })
+
   it('テクスチャは値ごとにキャッシュされ、再取得で同じものを返す', async () => {
     const rec = makeCtxRecorder()
     const canvas = {

@@ -1,0 +1,393 @@
+/**
+ * BeakerPlate / PlayerBoard のガラス実在感レイヤー (Issue #79) のテスト。
+ * テスト設計の観点番号 (B79-*) と対応付けてある。
+ *
+ * plates モジュールはモックし、getter の戻り (テクスチャ有無) を
+ * テストごとに差し替える (DT-1〜DT-3 の条件表を直接制御するため)。
+ * テクスチャ実物は jsdom の canvas から作る実 Texture で、Sprite の
+ * 幾何 (scale / width / height) が実挙動で検証できるようにする。
+ * 定数・純粋関数 (BEAKER_INNER 等) は importOriginal で実物を残すため、
+ * layout.ts 経由の幾何も実値で動く。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Container, Texture, type Application } from 'pixi.js'
+
+const texState = vi.hoisted(() => ({
+  beaker: null as Texture | null,
+  feather: null as Texture | null,
+  refracted: null as Texture | null,
+  waterMask: null as Texture | null,
+  shadow: null as Texture | null,
+  baseGlass: null as Texture | null,
+}))
+
+vi.mock('../../assets/plates', async importOriginal => {
+  const orig = await importOriginal<typeof import('../../assets/plates')>()
+  return {
+    ...orig,
+    getBeakerTexture: () => texState.beaker,
+    getFeatherTexture: () => texState.feather,
+    getCausticsTexture: () => null,
+    getRefractedEnvTexture: () => texState.refracted,
+    getWaterRegionMaskTexture: () => texState.waterMask,
+    getContactShadowTexture: () => texState.shadow,
+    getBaseGlassTexture: () => texState.baseGlass,
+  }
+})
+
+import { BeakerPlate, CONTACT_SHADOW_ALPHA } from './BeakerPlate'
+import { PlayerBoard } from '../PlayerBoard'
+import { VersusScene } from '../VersusScene'
+import { GameScene } from '../GameScene'
+import {
+  contactShadowRect,
+  refractionSpritePlacement,
+  type BackdropContext,
+} from '../layout'
+import { createInitialGameState } from '../../types/GameState'
+
+const BOARD_W = 240
+const BOARD_H = 480
+const CTX: BackdropContext = {
+  boardViewX: 280,
+  boardViewY: 103.7959,
+  viewW: 800,
+  viewH: 650,
+}
+
+function makeTexture(width: number, height: number): Texture {
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  return Texture.from(canvas)
+}
+
+function plateOf(pb: PlayerBoard): BeakerPlate {
+  return (pb as unknown as { plate: BeakerPlate }).plate
+}
+
+describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
+  const disposables: { destroy: () => void }[] = []
+
+  beforeEach(() => {
+    texState.beaker = makeTexture(504, 1064)
+    texState.feather = makeTexture(256, 512)
+    texState.refracted = makeTexture(1024, 1024)
+    texState.waterMask = makeTexture(256, 512)
+    texState.shadow = makeTexture(256, 64)
+    texState.baseGlass = makeTexture(1, 256)
+  })
+
+  afterEach(() => {
+    for (const d of disposables.splice(0)) {
+      try {
+        d.destroy()
+      } catch {
+        // 破棄済みでも後片付けは続ける。
+      }
+    }
+  })
+
+  function makePlate(): BeakerPlate {
+    const plate = new BeakerPlate(BOARD_W, BOARD_H)
+    disposables.push(plate)
+    return plate
+  }
+
+  function makeBoard(): PlayerBoard {
+    const pb = new PlayerBoard({}, null, { rng: () => 0 })
+    disposables.push({
+      destroy: () => {
+        if (!pb.destroyed) pb.destroy()
+      },
+    })
+    return pb
+  }
+
+  // ------------------------------------------------------------------
+  // DT-1 屈折スプライト
+  // ------------------------------------------------------------------
+
+  it('B79-01 (DT-1 行1): backdropContext 未設定では屈折 sprite / mask ともに null', () => {
+    const plate = makePlate()
+    expect(plate.getRefractionSprite()).toBeNull()
+    expect(plate.getRefractionMask()).toBeNull()
+  })
+
+  it('B79-02 (DT-1 行2): 屈折テクスチャが無ければ context を設定しても sprite / mask ともに null', () => {
+    texState.refracted = null
+    const plate = makePlate()
+    plate.setBackdropContext(CTX)
+    expect(plate.getRefractionSprite()).toBeNull()
+    expect(plate.getRefractionMask()).toBeNull()
+  })
+
+  it('B79-03 (DT-1 行3): beaker テクスチャが無く plateTransform が無ければ sprite / mask ともに null', () => {
+    texState.beaker = null
+    const plate = makePlate()
+    plate.setBackdropContext(CTX)
+    expect(plate.getRefractionSprite()).toBeNull()
+    expect(plate.getRefractionMask()).toBeNull()
+  })
+
+  it('B79-04 (DT-1 行4): 水域マスク生成が失敗すると sprite も null のまま (原子性)', () => {
+    texState.waterMask = null
+    const plate = makePlate()
+    plate.setBackdropContext(CTX)
+    expect(plate.getRefractionSprite()).toBeNull()
+    expect(plate.getRefractionMask()).toBeNull()
+  })
+
+  it('B79-05 (DT-1 行5): 条件が揃うと sprite / mask が生成され、sprite.mask === mask、配置は refractionSpritePlacement と一致する', () => {
+    const plate = makePlate()
+    plate.setBackdropContext(CTX)
+    const sprite = plate.getRefractionSprite()
+    const mask = plate.getRefractionMask()
+    expect(sprite).not.toBeNull()
+    expect(mask).not.toBeNull()
+    expect(sprite!.mask).toBe(mask)
+    const placement = refractionSpritePlacement({
+      boardViewX: CTX.boardViewX,
+      boardViewY: CTX.boardViewY,
+      viewW: CTX.viewW,
+      viewH: CTX.viewH,
+      envWidth: 1024,
+      envHeight: 1024,
+    })
+    expect(sprite!.x).toBeCloseTo(placement.x, 10)
+    expect(sprite!.y).toBeCloseTo(placement.y, 10)
+    expect(sprite!.scale.x).toBeCloseTo(placement.scale, 10)
+    expect(sprite!.scale.y).toBeCloseTo(placement.scale, 10)
+    // マスク変換は plateTransform (back スプライトの変換) と一致する。
+    const back = plate.getBackSprite()!
+    expect(mask!.x).toBeCloseTo(back.x, 10)
+    expect(mask!.y).toBeCloseTo(back.y, 10)
+    expect(mask!.width).toBeCloseTo(back.width, 6)
+    expect(mask!.height).toBeCloseTo(back.height, 6)
+  })
+
+  it('B79-06: 屈折マスクの x/y/width/height は back のフェザーマスクと同一変換', () => {
+    const plate = makePlate()
+    plate.setBackdropContext(CTX)
+    const mask = plate.getRefractionMask()!
+    const featherMask = plate.getBackMask()!
+    expect(mask.x).toBeCloseTo(featherMask.x, 10)
+    expect(mask.y).toBeCloseTo(featherMask.y, 10)
+    expect(mask.width).toBeCloseTo(featherMask.width, 6)
+    expect(mask.height).toBeCloseTo(featherMask.height, 6)
+  })
+
+  it('B79-07: setBackdropContext を異なる原点で2回呼ぶと、sprite は同一インスタンスのまま配置だけ更新される', () => {
+    const plate = makePlate()
+    plate.setBackdropContext(CTX)
+    const sprite = plate.getRefractionSprite()!
+    const mask = plate.getRefractionMask()!
+    const firstX = sprite.x
+    const firstY = sprite.y
+    plate.setBackdropContext({ ...CTX, boardViewX: CTX.boardViewX + 40 })
+    expect(plate.getRefractionSprite()).toBe(sprite)
+    expect(plate.getRefractionMask()).toBe(mask)
+    expect(sprite.x).toBeCloseTo(firstX - 40, 10)
+    expect(sprite.y).toBeCloseTo(firstY, 10)
+  })
+
+  // ------------------------------------------------------------------
+  // DT-2 接地影
+  // ------------------------------------------------------------------
+
+  it('B79-08 (DT-2 行1): beaker テクスチャが無ければ接地影は null', () => {
+    texState.beaker = null
+    const plate = makePlate()
+    expect(plate.getShadowSprite()).toBeNull()
+  })
+
+  it('B79-09 (DT-2 行2): 影テクスチャが生成できなければ接地影は null', () => {
+    texState.shadow = null
+    const plate = makePlate()
+    expect(plate.getShadowSprite()).toBeNull()
+  })
+
+  it('B79-10 (DT-2 行3): 接地影は contactShadowRect の矩形で alpha 0.5', () => {
+    const plate = makePlate()
+    const sprite = plate.getShadowSprite()
+    expect(sprite).not.toBeNull()
+    const rect = contactShadowRect(BOARD_W, BOARD_H)
+    expect(sprite!.x).toBeCloseTo(rect.x, 6)
+    expect(sprite!.y).toBeCloseTo(rect.y, 6)
+    expect(sprite!.width).toBeCloseTo(rect.width, 6)
+    expect(sprite!.height).toBeCloseTo(rect.height, 6)
+    expect(CONTACT_SHADOW_ALPHA).toBe(0.5)
+    expect(sprite!.alpha).toBe(0.5)
+  })
+
+  it('B79-11 (DT-2 行4): 接地影はキャッシュされ、2回目は同一インスタンスを返す', () => {
+    const plate = makePlate()
+    const first = plate.getShadowSprite()
+    expect(first).not.toBeNull()
+    expect(plate.getShadowSprite()).toBe(first)
+  })
+
+  // ------------------------------------------------------------------
+  // DT-3 厚い底ガラス
+  // ------------------------------------------------------------------
+
+  it('B79-12 (DT-3 行1): beaker テクスチャが無ければ底ガラスは null', () => {
+    texState.beaker = null
+    const plate = makePlate()
+    expect(plate.getBaseGlassSprite()).toBeNull()
+  })
+
+  it('B79-13 (DT-3 行2): 底ガラステクスチャが生成できなければ底ガラスは null', () => {
+    texState.baseGlass = null
+    const plate = makePlate()
+    expect(plate.getBaseGlassSprite()).toBeNull()
+  })
+
+  it('B79-14 (DT-3 行3): 底ガラス帯の幾何 — x=plateX、width=plateWidth、y=plateY+0.898×plateHeight、height=0.102×plateHeight', () => {
+    const plate = makePlate()
+    const sprite = plate.getBaseGlassSprite()
+    expect(sprite).not.toBeNull()
+    const back = plate.getBackSprite()!
+    expect(sprite!.x).toBeCloseTo(back.x, 6)
+    expect(sprite!.width).toBeCloseTo(back.width, 6)
+    expect(sprite!.y).toBeCloseTo(back.y + 0.898 * back.height, 6)
+    expect(sprite!.height).toBeCloseTo(0.102 * back.height, 6)
+  })
+
+  it('B79-15 (DT-3 行4): 底ガラスはキャッシュされ、2回目は同一インスタンスを返す', () => {
+    const plate = makePlate()
+    const first = plate.getBaseGlassSprite()
+    expect(first).not.toBeNull()
+    expect(plate.getBaseGlassSprite()).toBe(first)
+  })
+
+  // ------------------------------------------------------------------
+  // PlayerBoard 統合
+  // ------------------------------------------------------------------
+
+  it('B79-16: 積層順 — PlayerBoard の子順序は 接地影 → 屈折 → 屈折マスク → plateBack → plateMask → 底ガラス の相対順', () => {
+    const pb = makeBoard()
+    pb.initWithState(createInitialGameState())
+    pb.setBackdropContext(CTX)
+    const plate = plateOf(pb)
+    const order = [
+      plate.getShadowSprite()!,
+      plate.getRefractionSprite()!,
+      plate.getRefractionMask()!,
+      plate.getBackSprite()!,
+      plate.getBackMask()!,
+      plate.getBaseGlassSprite()!,
+    ]
+    for (const child of order) expect(child).not.toBeNull()
+    const indices = order.map(child => pb.getChildIndex(child))
+    for (let i = 1; i < indices.length; i++) {
+      expect(indices[i]).toBeGreaterThan(indices[i - 1])
+    }
+  })
+
+  it('B79-17: PlayerBoard.setBackdropContext を2回呼んでも子の総数は増えない (装着は1回だけ)', () => {
+    const pb = makeBoard()
+    pb.initWithState(createInitialGameState())
+    pb.setBackdropContext(CTX)
+    const countAfterFirst = pb.children.length
+    expect(plateOf(pb).getRefractionSprite()).not.toBeNull()
+    pb.setBackdropContext({ ...CTX, boardViewX: CTX.boardViewX + 10 })
+    expect(pb.children.length).toBe(countAfterFirst)
+    // 配置は2回目の context で更新される。
+    const placement = refractionSpritePlacement({
+      boardViewX: CTX.boardViewX + 10,
+      boardViewY: CTX.boardViewY,
+      viewW: CTX.viewW,
+      viewH: CTX.viewH,
+      envWidth: 1024,
+      envHeight: 1024,
+    })
+    expect(plateOf(pb).getRefractionSprite()!.x).toBeCloseTo(placement.x, 10)
+  })
+
+  it('B79-18: 初期化前 (plate が null) の setBackdropContext は例外なく no-op', () => {
+    const pb = makeBoard()
+    expect(() => pb.setBackdropContext(CTX)).not.toThrow()
+    expect(pb.children.length).toBe(0)
+  })
+
+  it('B79-19: 再初期化後は refractionAttached がリセットされ、屈折を再装着できる', () => {
+    const pb = makeBoard()
+    pb.initWithState(createInitialGameState())
+    pb.setBackdropContext(CTX)
+    const first = plateOf(pb).getRefractionSprite()!
+    expect(pb.children).toContain(first)
+
+    pb.initWithState(createInitialGameState())
+    pb.setBackdropContext(CTX)
+    const second = plateOf(pb).getRefractionSprite()!
+    expect(second).not.toBe(first)
+    expect(pb.children).toContain(second)
+    expect(pb.children).not.toContain(first)
+  })
+
+  it('B79-20: destroy は冪等で (2回呼んでも例外なし)、共有テクスチャを壊さない', () => {
+    const plate = makePlate()
+    plate.setBackdropContext(CTX)
+    plate.getShadowSprite()
+    plate.getBaseGlassSprite()
+    expect(() => {
+      plate.destroy()
+      plate.destroy()
+    }).not.toThrow()
+    expect(texState.beaker!.destroyed).toBe(false)
+    expect(texState.refracted!.destroyed).toBe(false)
+    expect(texState.shadow!.destroyed).toBe(false)
+    expect(texState.baseGlass!.destroyed).toBe(false)
+  })
+
+  it('B79-21: VersusScene.initWithStates 後、両盤面に屈折が装着され sprite の x が P1/P2 で 336 異なる', () => {
+    const scene = new VersusScene({})
+    disposables.push({
+      destroy: () => {
+        if (!scene.destroyed) scene.destroy()
+      },
+    })
+    scene.initWithStates(createInitialGameState(), createInitialGameState())
+    const s1 = plateOf(scene.p1).getRefractionSprite()
+    const s2 = plateOf(scene.p2).getRefractionSprite()
+    expect(s1).not.toBeNull()
+    expect(s2).not.toBeNull()
+    expect(scene.p1.children).toContain(s1)
+    expect(scene.p2.children).toContain(s2)
+    expect(Math.abs(s2!.x - s1!.x)).toBeCloseTo(336, 6)
+    expect(s2!.y).toBeCloseTo(s1!.y, 10)
+  })
+
+  it('B79-22: GameScene 互換 initWithState で盤面が配置され、屈折が装着される (現行挙動の固定)', () => {
+    const stage = new Container()
+    const app = {
+      stage,
+      screen: { width: 800, height: 650 },
+      ticker: { add: vi.fn() },
+    } as unknown as Application
+    const scene = new GameScene(app)
+    disposables.push({
+      destroy: () => {
+        if (!scene.board.destroyed) scene.board.destroy()
+      },
+    })
+    scene.initWithState(createInitialGameState())
+    // 旧互換モード: 横中央寄せ (280) + 縦下端アンカー (≈103.7959)。
+    expect(scene.board.x).toBe(280)
+    expect(scene.board.y).toBeCloseTo(103.7959, 4)
+    const sprite = plateOf(scene.board).getRefractionSprite()
+    expect(sprite).not.toBeNull()
+    expect(scene.board.children).toContain(sprite)
+    const placement = refractionSpritePlacement({
+      boardViewX: 280,
+      boardViewY: scene.board.y,
+      viewW: 800,
+      viewH: 650,
+      envWidth: 1024,
+      envHeight: 1024,
+    })
+    expect(sprite!.x).toBeCloseTo(placement.x, 6)
+    expect(sprite!.y).toBeCloseTo(placement.y, 6)
+  })
+})

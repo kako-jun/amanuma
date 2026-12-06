@@ -10,6 +10,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   BEAKER_BOTTOM_MARGIN_PX,
+  CONTACT_SHADOW_HEIGHT_PX,
+  CONTACT_SHADOW_WIDTH_RATIO,
   NEXT_PANEL_GAP_PX,
   NEXT_PANEL_WIDTH_PX,
   PORTRAIT_VIEW_H,
@@ -18,14 +20,22 @@ import {
   VIEW_W,
   beakerPlateBottomOverflowPx,
   beakerPlateLeftOverflowPx,
+  beakerPlateRightOverflowPx,
+  beakerPlateWidthPx,
   boardTopForBottomAnchor,
+  contactShadowRect,
   layoutModeForScene,
   layoutModeForWindow,
+  refractionSpritePlacement,
   singleLayout,
   versusLayout,
   viewSizeForMode,
 } from './layout'
-import { BEAKER_INNER } from '../assets/plates'
+import {
+  BEAKER_INNER,
+  REFRACTION_OFFSET_X_PX,
+  REFRACTION_OFFSET_Y_PX,
+} from '../assets/plates'
 import { SceneManager } from './SceneManager'
 import { VersusScene } from './VersusScene'
 import { createInitialGameState } from '../types/GameState'
@@ -238,5 +248,228 @@ describe('VersusScene: P2 パネル・ラベルのビュー内収まり (Issue #
     const p2LabelLeftView = internals.p2Label.x + VIEW_W / 2
     expect(p2LabelLeftView).toBe(422)
     expect(p2LabelLeftView + 40).toBeLessThanOrEqual(VIEW_W)
+  })
+})
+
+/**
+ * ガラスの実在感 (Issue #79) のレイアウト幾何。テスト設計の観点番号
+ * (L79-*) と対応付けてある。L79-18 (env 寸法 0 / 負での戻り値固定) は
+ * Infinity / NaN の現行挙動を仕様として固定するのが不自然なため見送り。
+ */
+describe('layout: プレート幅と接地影 (Issue #79)', () => {
+  it('L79-01: beakerPlateRightOverflowPx(240) ≈ 31.0880829 で、導出式 240×(1−right)/(right−left) と一致する', () => {
+    const expected =
+      (BOARD_W * (1 - BEAKER_INNER.right)) /
+      (BEAKER_INNER.right - BEAKER_INNER.left)
+    expect(beakerPlateRightOverflowPx(BOARD_W)).toBeCloseTo(expected, 10)
+    expect(beakerPlateRightOverflowPx(BOARD_W)).toBeCloseTo(31.0880829, 6)
+  })
+
+  it('L79-02: beakerPlateWidthPx(240) ≈ 310.8808290 で、左はみ出し + 240 + 右はみ出し = 240/(right−left)', () => {
+    expect(beakerPlateWidthPx(BOARD_W)).toBeCloseTo(310.880829, 6)
+    expect(beakerPlateWidthPx(BOARD_W)).toBeCloseTo(
+      beakerPlateLeftOverflowPx(BOARD_W) +
+        BOARD_W +
+        beakerPlateRightOverflowPx(BOARD_W),
+      10
+    )
+    expect(beakerPlateWidthPx(BOARD_W)).toBeCloseTo(
+      BOARD_W / (BEAKER_INNER.right - BEAKER_INNER.left),
+      10
+    )
+  })
+
+  it('L79-03: contactShadowRect(240, 480) の実値', () => {
+    const rect = contactShadowRect(BOARD_W, BOARD_H)
+    expect(rect.x).toBeCloseTo(-52.2279793, 6)
+    expect(rect.y).toBeCloseTo(514.2040816, 6)
+    expect(rect.width).toBeCloseTo(335.7512953, 6)
+    expect(rect.height).toBe(32)
+  })
+
+  it('L79-04: 影の中心線 (rect.y + height/2) はプレート底面 = 480 + 下はみ出し ≈ 530.2040816', () => {
+    const rect = contactShadowRect(BOARD_W, BOARD_H)
+    expect(rect.y + rect.height / 2).toBeCloseTo(
+      BOARD_H + beakerPlateBottomOverflowPx(BOARD_H),
+      10
+    )
+    expect(rect.y + rect.height / 2).toBeCloseTo(530.2040816, 6)
+  })
+
+  it('L79-05: 影の中心 x ≈ 115.6476684 で、盤面中心 120 とは一致しない (プレート中心基準)', () => {
+    const rect = contactShadowRect(BOARD_W, BOARD_H)
+    const centerX = rect.x + rect.width / 2
+    expect(centerX).toBeCloseTo(115.6476684, 6)
+    expect(centerX).not.toBeCloseTo(BOARD_W / 2, 6)
+  })
+
+  it('L79-06: 定数固定 CONTACT_SHADOW_WIDTH_RATIO=1.08 / CONTACT_SHADOW_HEIGHT_PX=32', () => {
+    expect(CONTACT_SHADOW_WIDTH_RATIO).toBe(1.08)
+    expect(CONTACT_SHADOW_HEIGHT_PX).toBe(32)
+  })
+
+  it('L79-07: 線形性 — 盤面2倍で影の width は2倍、height は 32 のまま', () => {
+    const base = contactShadowRect(BOARD_W, BOARD_H)
+    const doubled = contactShadowRect(BOARD_W * 2, BOARD_H * 2)
+    expect(doubled.width).toBeCloseTo(base.width * 2, 10)
+    expect(doubled.height).toBe(32)
+    expect(base.height).toBe(32)
+  })
+
+  it('L79-08: 退化入力 contactShadowRect(0, 0) は width 0・x 0・y −16 (現行挙動の固定)', () => {
+    const rect = contactShadowRect(0, 0)
+    expect(rect.width).toBe(0)
+    expect(rect.x).toBe(0)
+    expect(rect.y).toBe(-16)
+    expect(rect.height).toBe(32)
+  })
+})
+
+describe('layout: refractionSpritePlacement (Issue #79)', () => {
+  const BOARD_Y_LANDSCAPE = 103.7959 // boardTopForBottomAnchor(650, 480) の実値
+
+  it('L79-09: 横長シングル実値 — board (280, 103.7959)、view 800×650、env 1024×1024 で scale 0.78125、x=−277、y≈−176.7959', () => {
+    const p = refractionSpritePlacement({
+      boardViewX: 280,
+      boardViewY: BOARD_Y_LANDSCAPE,
+      viewW: VIEW_W,
+      viewH: VIEW_H,
+      envWidth: 1024,
+      envHeight: 1024,
+    })
+    expect(p.scale).toBe(0.78125)
+    expect(p.x).toBe(-277)
+    expect(p.y).toBeCloseTo(-176.7959, 4)
+  })
+
+  it('L79-10: オフセット分離 — cover のみの幾何との差が x で +3、y で +2', () => {
+    const p = refractionSpritePlacement({
+      boardViewX: 280,
+      boardViewY: BOARD_Y_LANDSCAPE,
+      viewW: VIEW_W,
+      viewH: VIEW_H,
+      envWidth: 1024,
+      envHeight: 1024,
+    })
+    const coverScale = Math.max(VIEW_W / 1024, VIEW_H / 1024)
+    const coverX = VIEW_W / 2 - (1024 * coverScale) / 2 - 280
+    const coverY = VIEW_H / 2 - (1024 * coverScale) / 2 - BOARD_Y_LANDSCAPE
+    expect(p.x - coverX).toBe(REFRACTION_OFFSET_X_PX)
+    expect(p.x - coverX).toBe(3)
+    expect(p.y - coverY).toBeCloseTo(REFRACTION_OFFSET_Y_PX, 10)
+    expect(p.y - coverY).toBeCloseTo(2, 10)
+  })
+
+  it('L79-11 (DT-5 行1): 幅比 > 高さ比では scale は幅比 — env 900×1600 で scale ≈0.88889、x=−277、y≈−487.9070', () => {
+    const p = refractionSpritePlacement({
+      boardViewX: 280,
+      boardViewY: BOARD_Y_LANDSCAPE,
+      viewW: VIEW_W,
+      viewH: VIEW_H,
+      envWidth: 900,
+      envHeight: 1600,
+    })
+    expect(p.scale).toBeCloseTo(800 / 900, 10)
+    expect(p.scale).toBeCloseTo(0.88889, 4)
+    expect(p.x).toBeCloseTo(-277, 6)
+    expect(p.y).toBeCloseTo(-487.907, 3)
+  })
+
+  it('L79-12 (DT-5 行2): 幅比 < 高さ比では scale は高さ比 — env 1600×900 で scale ≈0.72222、x≈−454.7778、y≈−101.7959', () => {
+    const p = refractionSpritePlacement({
+      boardViewX: 280,
+      boardViewY: BOARD_Y_LANDSCAPE,
+      viewW: VIEW_W,
+      viewH: VIEW_H,
+      envWidth: 1600,
+      envHeight: 900,
+    })
+    expect(p.scale).toBeCloseTo(650 / 900, 10)
+    expect(p.scale).toBeCloseTo(0.72222, 4)
+    expect(p.x).toBeCloseTo(-454.7778, 3)
+    expect(p.y).toBeCloseTo(-101.7959, 4)
+  })
+
+  it('L79-13 (DT-5 行3): 幅比 = 高さ比では scale = 1 — env 800×650 で x=−boardViewX+3、y=−boardViewY+2', () => {
+    const p = refractionSpritePlacement({
+      boardViewX: 280,
+      boardViewY: BOARD_Y_LANDSCAPE,
+      viewW: VIEW_W,
+      viewH: VIEW_H,
+      envWidth: 800,
+      envHeight: 650,
+    })
+    expect(p.scale).toBe(1)
+    expect(p.x).toBe(-280 + 3)
+    expect(p.y).toBeCloseTo(-BOARD_Y_LANDSCAPE + 2, 10)
+  })
+
+  it('L79-14: portrait 実値 — view 420×740、board (64, 193.7959)、env 1024×1024 で scale 0.72265625、x=−221、y≈−191.7959', () => {
+    const p = refractionSpritePlacement({
+      boardViewX: 64,
+      boardViewY: 193.7959,
+      viewW: PORTRAIT_VIEW_W,
+      viewH: PORTRAIT_VIEW_H,
+      envWidth: 1024,
+      envHeight: 1024,
+    })
+    expect(p.scale).toBe(0.72265625)
+    expect(p.x).toBe(-221)
+    expect(p.y).toBeCloseTo(-191.7959, 4)
+  })
+
+  it('L79-15: 対戦の原点分離 — p1 (x=86) と p2 (x=422) の配置 x の差は −336、y は一致する', () => {
+    const layout = versusLayout(BOARD_W, BOARD_H)
+    expect(layout.p1BoardX).toBe(86)
+    expect(layout.p2BoardX).toBe(422)
+    const base = {
+      boardViewY: layout.boardY,
+      viewW: VIEW_W,
+      viewH: VIEW_H,
+      envWidth: 1024,
+      envHeight: 1024,
+    }
+    const p1 = refractionSpritePlacement({ ...base, boardViewX: layout.p1BoardX })
+    const p2 = refractionSpritePlacement({ ...base, boardViewX: layout.p2BoardX })
+    expect(p2.x - p1.x).toBe(-336)
+    expect(p2.y).toBe(p1.y)
+  })
+
+  it('L79-16: 原点感度 — boardViewX +10 で x が −10、boardViewY +10 で y が −10', () => {
+    const base = {
+      boardViewX: 280,
+      boardViewY: BOARD_Y_LANDSCAPE,
+      viewW: VIEW_W,
+      viewH: VIEW_H,
+      envWidth: 1024,
+      envHeight: 1024,
+    }
+    const p0 = refractionSpritePlacement(base)
+    const px = refractionSpritePlacement({ ...base, boardViewX: 290 })
+    const py = refractionSpritePlacement({ ...base, boardViewY: BOARD_Y_LANDSCAPE + 10 })
+    expect(px.x - p0.x).toBe(-10)
+    expect(px.y).toBe(p0.y)
+    expect(py.y - p0.y).toBeCloseTo(-10, 10)
+    expect(py.x).toBe(p0.x)
+  })
+
+  it('L79-17: ステージ背景との整合 invariant — placement + 原点 − オフセットがビュー中心基準の cover 左上に一致する', () => {
+    const args = {
+      boardViewX: 280,
+      boardViewY: BOARD_Y_LANDSCAPE,
+      viewW: VIEW_W,
+      viewH: VIEW_H,
+      envWidth: 1024,
+      envHeight: 1024,
+    }
+    const p = refractionSpritePlacement(args)
+    expect(p.x + args.boardViewX - REFRACTION_OFFSET_X_PX).toBeCloseTo(
+      args.viewW / 2 - (args.envWidth * p.scale) / 2,
+      10
+    )
+    expect(p.y + args.boardViewY - REFRACTION_OFFSET_Y_PX).toBeCloseTo(
+      args.viewH / 2 - (args.envHeight * p.scale) / 2,
+      10
+    )
   })
 })
