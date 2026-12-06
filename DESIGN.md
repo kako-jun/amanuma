@@ -5,7 +5,7 @@
 A PixiJS-based web puzzle game in the Puyo Puyo tradition, set in a beaker of water in a night-time laboratory / aquarium room. The visual design adopted in the visual-upgrade adoption (v1–v4, finalised as v4) rests on one division of labour:
 
 - **Photorealistic plates carry the texture.** The environment, the beaker, the water and the caustic light are AI-generated photographic images (`src/assets/`), not vector shapes. Flat Graphics rectangles/gradients that read as obvious rectangular combinations for water and light are explicitly rejected.
-- **Code draws only simple shapes and motion on top of the plates.** Blocks, bubbles and the water-surface line are simple geometry, animated p5.js-style: spring interpolation, sine drift, afterimages and organic easing — never linear tweens.
+- **Code draws only simple shapes and motion on top of the plates.** Blocks and the water-surface line are simple geometry, animated p5.js-style: spring interpolation, sine drift, afterimages and organic easing — never linear tweens. Effect artwork that must read as a physical material (glass cracks, gas glow, bubbles, splash droplets) is generated photographic artwork shown as sprites, not vector geometry (Issue #82, see "Effect Artwork" below).
 - **The background is never pitch black.** Behind and around the beaker there is always a visible environment with ambience and depth (glowing tank, shelves of bottles, a rainy window, a wet stone table).
 
 Violet and cyan remain the accent colours of the HTML shell and score UI, and the deep-navy grade of the plates is matched to them. The interface balances a polished game feel with functional touch controls for mobile play. The HTML UI layer is styled with vanilla CSS.
@@ -69,6 +69,23 @@ Inter is used throughout for its clean legibility at both large and small sizes,
 - Plates are loaded once in the `main.ts` bootstrap. If loading fails or is unavailable (e.g. jsdom tests), every layer falls back to null and the game runs plate-less as before; plates are a decorative layer, never a gameplay dependency.
 - Do not re-introduce vector stand-ins that compete with the photos (the v1 beaker frame bands, board background + violet frame lines, rectangular water glints were all removed for this reason). The water-surface line is the one exception: drawn thin over the photo's waterline at low alpha, with glints following the wave shape.
 
+### Effect Artwork (`src/assets/fx-*.png`, `src/assets/effects.ts`, Issue #82)
+
+Clear/entry effects are photographic artwork sprites, generated for this purpose — vector stand-ins (radial crack strokes, layered glow circles, ring-and-dot bubbles) read as flat "round patterns" and were rejected in playtest. All artwork is generated on a **pure black background with a bright subject only**, then post-processed with PIL: **luminance is converted to alpha** (black → transparent, bright → opaque, RGB kept as-is), the result is trimmed to the content bounding box and downscaled. Because alpha comes from luminance, the artwork composites over the plates with no visible box or edge.
+
+| Asset | Content | Size | Variants |
+|---|---|---|---|
+| `fx-crack-{1..4}.png` | Realistic radial glass-crack patterns (impact core, branching fractures, concentric arcs), white lines | 160×160, ≈34–47 KB each | 4 |
+| `fx-glow-{1,2}.png` | Soft radial light glow / halo ring of light, white | 160×160, ≈33–36 KB each | 2 |
+| `fx-bubble-{1..4}.png` | A single photorealistic soap/water bubble: bright rim, specular highlight, subtle iridescence | ≤96×96, ≈15–22 KB each | 4 |
+| `fx-droplet-{1,2}.png` | A small cluster / crown of splash water droplets and streaks | ≤96×96, ≈14–21 KB each | 2 |
+
+Total added weight ≈347 KB for all 12 files. Loading follows the plates pattern (`loadEffectTextures()` awaited in the `main.ts` bootstrap alongside `loadPlates()`); a texture that fails to load stays null and that artwork element is simply not drawn — there is no fallback to the old vector drawing.
+
+- **Variation scheme (no stamped look)**: every use picks a variant, rotation, horizontal flip and scale from a seeded rng — `ghostRand(seed)` per clear ghost in `BoardRenderer.drawGhost`, the injected rng per particle in `BubbleParticleSystem` / `SplashDropletSystem`. The crack is drawn twice (a dark-tinted, slightly larger and offset pass under a white-tinted pass) to keep the "dark groove + white edge" read of real glass cracks; the gas glow is one block-colour-tinted glow sprite plus a smaller white core pass.
+- **Bubbles are underwater-only**: a bubble whose top reaches the water surface (board y=0) pops and disappears, in both the ghost bubble-ify stage (fade-out as it nears the surface, never drawn above it) and `BubbleParticleSystem` (removed at surface contact, all kinds). Nothing bubble-shaped may ever appear in the air above the water.
+- **Water entry is droplets, not bubbles**: at entry the surface shows the ripple (unchanged) plus 8 small droplet sprites (`SplashDropletSystem`) launched upward from y=0 with gravity (380 px/s²), living only above the surface (y≤0) and dying when they fall back to it — water drops in the air are the physically right read for a splash.
+
 ### Glass Blocks (`src/scenes/effects/glassBlock.ts`)
 
 Blocks are translucent coloured glass dice, pre-rendered per value (1–7) to Canvas textures at 4× supersampling (192 px per 48 px cell) and shown as sprites:
@@ -86,8 +103,8 @@ Game logic, grid and physics are untouched; only drawn positions are interpolate
 - **Spawn from above the beaker (Issue #68, gap redefined in #75)**: a new block appears in the sky at board y=-2..-1 (`SPAWN_ROW = -2`), so its bottom face hovers exactly one cell (48 px) above the waterline, and falls in from there — it does not pop in at the water surface. While its centre is above the waterline it free-falls (gravity only, no buoyancy/drag; ≈0.41 s to water entry at ≈7.3 row/s, close to the underwater terminal velocity ≈7.5 row/s, so the short fall does not feel drawn out). The falling block's interpolation state is tied to that block object; when a new block spawns, the interpolation restarts at the spawn position instead of springing back from the previous block's landing position (no pop-back).
 - **Air phase (Issue #71)**: the spawned block first hovers in the air (at `SPAWN_ROW = -2`, one cell of clear space under it, Issue #75) for `AIR_PHASE_MS` (2000 ms) — no underwater physics, its logical row stays at the spawn row while the existing sine sway keeps it alive visually, and the player picks a column. Only after the timer (or a ↓ press, which ends the phase immediately) does it start falling. The hover is a logic phase, not a new visual treatment: no extra graphics are drawn for it.
 - **Overflow block above the waterline (Issue #71)**: a block that lands on a full column rests one cell above the waterline (board y=-1) instead of overwriting the top cell. It is drawn with the same spring interpolation as settled blocks, so a block visibly sitting above the water-surface line is itself the "above this line is out" cue — no additional marker is drawn (the water-surface line remains the only sanctioned vector cue, and extra bands would compete with the photographic plates).
-- **Water-entry splash (Issue #68)**: nothing splashes at spawn time. The splash fires when the falling block's centre crosses the water surface (board y=0): a restrained ripple (intensity 0.7) plus 3 bubbles — quieter than the landing splash (intensity 1.0, 4 bubbles).
-- **Clear = phase change into bubbles**: a cleared block crumbles/collapses in place, emits light as it gasifies (layered glowing orbs with a white core on a sine curve), then becomes a column of rising bubbles from the same position. It must read as "the block turns into bubbles", not as a plain fade-out.
+- **Water-entry splash (Issue #68, droplets since #82)**: nothing splashes at spawn time. The splash fires when the falling block's centre crosses the water surface (board y=0): a restrained ripple (intensity 0.7) plus 8 splash droplets arcing above the surface — quieter than the landing splash (intensity 1.0, 4 underwater bubbles). Entry never emits bubbles: bubbles rising into the air above the surface read as physically wrong.
+- **Clear = phase change into bubbles**: a cleared block crumbles/collapses in place (photographic crack sprite + polygon shards), emits light as it gasifies (photographic glow sprite tinted with the block colour, brightness on a sine curve), then becomes a column of rising photographic bubbles from the same position, which fade out before they can cross the water surface. It must read as "the block turns into bubbles", not as a plain fade-out.
 
 ### Next Panel (`src/scenes/NextPanel.ts`, Issue #68)
 
@@ -214,6 +231,7 @@ When building new UI elements for amanuma:
 - **Background**: Photorealistic environment plate in-canvas (never pitch black); `#0f0f1a` is the page colour and the grade the plates are matched to
 - **Plates**: `env-room.jpg` / `beaker.jpg` / `caustics.jpg` in `src/assets/`; align the beaker via `BEAKER_INNER` in `plates.ts`, feather its edges, and always keep a null-fallback so the game works without plates
 - **Blocks**: Translucent glass textures from `glassBlock.ts` — see-through body, dark embossed numbers, 1.5 px gaps; never flat opaque Graphics blocks
+- **Effects**: Photographic artwork sprites from `src/assets/effects.ts` (cracks / glow / bubbles / droplets, generated on black → luminance-to-alpha); never vector crack strokes, layered glow circles or ring-and-dot bubbles. Bubbles stay underwater (pop at the surface); water entry throws droplets above the surface, never bubbles
 - **Motion**: Springs and sine drift on drawn positions only; clears are crumble → glowing gas → rising bubbles
 - **Title screen**: Full-bleed plate, two-tier logo with waterline motif, plain text menu (no button frames), minimal explanatory text
 - **Primary accent**: `#7c3aed` (violet) for borders, glows, active states
