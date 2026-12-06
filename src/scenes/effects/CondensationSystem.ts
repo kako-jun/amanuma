@@ -6,6 +6,10 @@
  * 滴はビーカー写真 (プレート) の上、水域 (= 盤面矩形) の外側だけに
  * 置く: 左右のガラス余白と水面より上のガラス帯が置き場所で、
  * ブロック・数字・水面ラインの可読性には一切触れない。
+ * あわせて Issue #92: 滴の描画範囲の全域がビーカーの実シルエット
+ * (プレート画像から実測した外形プロファイル) の内側に収まること
+ * も保証する。プレート矩形の内側でもシルエットの外 (左右上隅や
+ * 薄い右壁の外側など) には置かず、流下中も壁の輪郭に沿わせる。
  * この「外側」は滴の中心ではなくスプライトの描画範囲 (extent) で
  * 保証する: スポーン位置は滴ごとの最大半径でクランプし、上帯から
  * 流れ始めた滴は盤面矩形の上端 (y=0) に描画範囲が届く前に消す
@@ -32,7 +36,11 @@ import {
   getCondensationTextures,
   pickEffectTexture,
 } from '../../assets/effects'
-import { BEAKER_INNER } from '../../assets/plates'
+import {
+  BEAKER_INNER,
+  BEAKER_SILHOUETTE_PROFILE,
+  beakerSilhouetteAt,
+} from '../../assets/plates'
 import type { RandomSource } from './BubbleParticleSystem'
 
 /** 同時に存在する結露滴の最大数。 */
@@ -163,6 +171,46 @@ export function condensationMaxHalfExtents(
 }
 
 /**
+ * 滴の中心 x の許容範囲 (純粋関数、Issue #92): 中心 y・描画範囲の
+ * 半分 (halfWidth / halfHeight) に対して、描画範囲の全域が
+ * ビーカー外形シルエット ({@link beakerSilhouetteAt}) の内側に
+ * 収まる中心 x の範囲を返す。収まる位置が無い (範囲の高さに
+ * ガラスが無い、または滴がその高さのガラス幅より大きい) 場合は null。
+ *
+ * シルエットは v 方向に形が変わる (底の丸み) ため、範囲の上下端と
+ * その間にあるプロファイル節点すべてで左右端を評価し、最も内側の
+ * 値 (左端は最大、右端は最小) で判定する。
+ */
+export function silhouetteCentreRangeX(
+  boardWidth: number,
+  boardHeight: number,
+  y: number,
+  halfWidth: number,
+  halfHeight: number
+): { minX: number; maxX: number } | null {
+  if (halfWidth < 0 || halfHeight < 0) return null
+  const plate = plateOuterRect(boardWidth, boardHeight)
+  const vTop = (y - halfHeight - plate.y) / plate.height
+  const vBottom = (y + halfHeight - plate.y) / plate.height
+  const vs = [vTop, vBottom]
+  for (const knot of BEAKER_SILHOUETTE_PROFILE) {
+    if (knot.v > vTop && knot.v < vBottom) vs.push(knot.v)
+  }
+  let leftMax = -Infinity
+  let rightMin = Infinity
+  for (const v of vs) {
+    const s = beakerSilhouetteAt(v)
+    if (!s) return null
+    leftMax = Math.max(leftMax, s.left)
+    rightMin = Math.min(rightMin, s.right)
+  }
+  const minX = plate.x + leftMax * plate.width + halfWidth
+  const maxX = plate.x + rightMin * plate.width - halfWidth
+  if (minX > maxX) return null
+  return { minX, maxX }
+}
+
+/**
  * 滴を置ける 3 つの帯 (純粋関数): プレート内側かつ盤面矩形の外側。
  * - left / right: 盤面の左右のガラス余白 (縦は水面下も含む全域)。
  * - top: 水面より上のガラス帯 (横はプレート全幅)。
@@ -240,6 +288,8 @@ export class CondensationSystem extends Container {
   private readonly plateBottomY: number
   /** 盤面矩形の幅 [px]。流れガードの「盤面上空か」判定に使う。 */
   private readonly boardWidth: number
+  /** 盤面矩形の高さ [px]。シルエット追随の判定に使う (Issue #92)。 */
+  private readonly boardHeightPx: number
   private spawnTimerMs: number
 
   constructor(
@@ -251,6 +301,7 @@ export class CondensationSystem extends Container {
     this.rng = rng
     this.regions = condensationRegions(boardWidth, boardHeight)
     this.boardWidth = boardWidth
+    this.boardHeightPx = boardHeight
     const plate = plateOuterRect(boardWidth, boardHeight)
     this.plateBottomY = plate.y + plate.height - CONDENSATION_PLATE_MARGIN_PX
     this.spawnTimerMs = this.nextSpawnIntervalMs()
@@ -352,23 +403,52 @@ export class CondensationSystem extends Container {
           widthPx,
           elongate
         )
-        // 盤面上空の滴 (描画範囲が盤面の x 範囲と重なる = 上帯由来) は、
-        // 描画範囲の下端が盤面矩形の上端 (y=0) に届く前に消す
-        // (移動はコミットしない)。左右のガラス余白の滴は描画範囲が
-        // 盤面の x 範囲と重ならないためこの条件に掛からず、従来通り
-        // 余白を流れ下る。
+        // 盤面上空の滴 (移動前の描画範囲の下端が盤面矩形の上端
+        // y=0 以下にあり、かつ描画範囲が盤面の x 範囲と重なる =
+        // 上帯由来) は、描画範囲の下端が y=0 に届く前に消す
+        // (移動はコミットしない)。移動前の下端が既に y=0 より下の
+        // 滴 (底ガラス帯など、#92 のシルエットクランプで中心 x が
+        // 盤面範囲内に入る左右帯の滴を含む) は対象外で、下方向へ
+        // 流れる滴が盤面に入ることはないため、従来通り余白を
+        // プレート下部まで流れ下る。
         const overBoard =
           d.x + halfWidth > 0 && d.x - halfWidth < this.boardWidth
-        if (overBoard && d.y + dy + halfHeight > 0) {
+        const wasAboveBoard = d.y + halfHeight <= 0
+        if (overBoard && wasAboveBoard && d.y + dy + halfHeight > 0) {
           remove = true
         } else {
-          d.y += dy
-          d.runDistancePx += dy
-          if (
-            d.runDistancePx >= CONDENSATION_RUN_MAX_DISTANCE_PX ||
-            d.y >= this.plateBottomY
-          ) {
+          // ビーカー外形シルエットに沿わせる (Issue #92): 流下先の
+          // 高さで描画範囲がシルエットに収まる中心範囲を求め、
+          // x をその範囲へ追随させる (底の丸みで壁が内側へ寄る
+          // 区間では滴も内側へ寄る)。収まる位置が無い高さまで
+          // 流れたら、シルエットの外に出す前に消す。
+          const range = silhouetteCentreRangeX(
+            this.boardWidth,
+            this.boardHeightPx,
+            d.y + dy,
+            halfWidth,
+            halfHeight
+          )
+          if (!range) {
             remove = true
+          } else {
+            d.y += dy
+            d.runDistancePx += dy
+            d.x = Math.min(range.maxX, Math.max(range.minX, d.x))
+            // 底の丸みで内側へ寄せた結果、描画範囲が盤面矩形に
+            // 入ってしまう場合も盤面外保証を優先して消す。
+            const intersectsBoard =
+              d.x + halfWidth > 0 &&
+              d.x - halfWidth < this.boardWidth &&
+              d.y + halfHeight > 0 &&
+              d.y - halfHeight < this.boardHeightPx
+            if (
+              intersectsBoard ||
+              d.runDistancePx >= CONDENSATION_RUN_MAX_DISTANCE_PX ||
+              d.y >= this.plateBottomY
+            ) {
+              remove = true
+            }
           }
         }
       }
@@ -439,7 +519,7 @@ export class CondensationSystem extends Container {
 
   private spawnDroplet(): void {
     if (this.regions.length === 0) return
-    const region =
+    const chosen =
       this.regions[
         Math.min(
           this.regions.length - 1,
@@ -455,20 +535,56 @@ export class CondensationSystem extends Container {
     const growMs =
       CONDENSATION_GROW_MS_MIN +
       this.rng() * (CONDENSATION_GROW_MS_MAX - CONDENSATION_GROW_MS_MIN)
-    let x = region.x + this.rng() * region.width
-    let y = region.y + this.rng() * region.height
+    // 帯内の相対位置 (0..1)。帯を変えて再試行するときも同じ
+    // 相対位置を使い、帯フォールバックでは rng の消費回数は
+    // 変わらない (ただし全帯失敗時はスポーン自体をしないため、
+    // その先のテクスチャ選択分の rng は消費しない)。
+    const fracX = this.rng()
+    const fracY = this.rng()
     // 描画範囲 (extent) でも盤面矩形の外側に置くため、滴ごとの
     // 最大半径でスポーン位置を帯の内側へクランプする。中心だけの
     // 余白 (BOARD/WATERLINE_MARGIN) では最大 25.6px 幅の滴が
     // 約 10px 食み出すため、この半径クランプが実効保証になる。
     const maxHalf = condensationMaxHalfExtents(baseSizePx, growthTarget)
-    if (region.side === 'left') {
-      x = Math.min(x, -maxHalf.halfWidth)
-    } else if (region.side === 'right') {
-      x = Math.max(x, this.boardWidth + maxHalf.halfWidth)
-    } else {
-      y = Math.min(y, -maxHalf.halfHeight)
+    // さらに Issue #92: 描画範囲の全域がビーカー外形シルエットの
+    // 内側に収まること。プレート矩形の内側でも、シルエットの外
+    // (例: 右壁は盤面換算で数 px しか幅が無く、大きな滴はそもそも
+    // 収まらない) には置かない。選んだ帯に収まらなければ他の帯を
+    // 順に試し、どの帯にも収まらなければ今回はスポーンしない。
+    const candidates = [chosen, ...this.regions.filter(r => r !== chosen)]
+    let placed: { x: number; y: number } | null = null
+    for (const region of candidates) {
+      let x = region.x + fracX * region.width
+      let y = region.y + fracY * region.height
+      if (region.side === 'left') {
+        x = Math.min(x, -maxHalf.halfWidth)
+      } else if (region.side === 'right') {
+        x = Math.max(x, this.boardWidth + maxHalf.halfWidth)
+      } else {
+        y = Math.min(y, -maxHalf.halfHeight)
+      }
+      const range = silhouetteCentreRangeX(
+        this.boardWidth,
+        this.boardHeightPx,
+        y,
+        maxHalf.halfWidth,
+        maxHalf.halfHeight
+      )
+      if (!range) continue
+      x = Math.min(range.maxX, Math.max(range.minX, x))
+      // シルエット側へ寄せた結果、描画範囲が盤面矩形に入る帯
+      // (底の丸みで壁が盤面側へ寄る高さの左右帯など) は使わない。
+      const intersectsBoard =
+        x + maxHalf.halfWidth > 0 &&
+        x - maxHalf.halfWidth < this.boardWidth &&
+        y + maxHalf.halfHeight > 0 &&
+        y - maxHalf.halfHeight < this.boardHeightPx
+      if (intersectsBoard) continue
+      placed = { x, y }
+      break
     }
+    if (!placed) return
+    const { x, y } = placed
     const tex = pickEffectTexture(getCondensationTextures(), this.rng())
     const sprite = new Sprite(tex ?? undefined)
     sprite.anchor.set(0.5)
