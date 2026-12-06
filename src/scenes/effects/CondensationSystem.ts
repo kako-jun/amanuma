@@ -188,6 +188,7 @@ export function silhouetteCentreRangeX(
   halfWidth: number,
   halfHeight: number
 ): { minX: number; maxX: number } | null {
+  if (halfWidth < 0 || halfHeight < 0) return null
   const plate = plateOuterRect(boardWidth, boardHeight)
   const vTop = (y - halfHeight - plate.y) / plate.height
   const vBottom = (y + halfHeight - plate.y) / plate.height
@@ -535,7 +536,9 @@ export class CondensationSystem extends Container {
       CONDENSATION_GROW_MS_MIN +
       this.rng() * (CONDENSATION_GROW_MS_MAX - CONDENSATION_GROW_MS_MIN)
     // 帯内の相対位置 (0..1)。帯を変えて再試行するときも同じ
-    // 相対位置を使い、rng の消費回数を帯の成否に依存させない。
+    // 相対位置を使い、帯フォールバックでは rng の消費回数は
+    // 変わらない (ただし全帯失敗時はスポーン自体をしないため、
+    // その先のテクスチャ選択分の rng は消費しない)。
     const fracX = this.rng()
     const fracY = this.rng()
     // 描画範囲 (extent) でも盤面矩形の外側に置くため、滴ごとの
