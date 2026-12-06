@@ -191,20 +191,26 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(sprite.y).toBeCloseTo(firstY, 10)
   })
 
-  it('B79-23 (レビュー N3): 再設定では sprite は同一インスタンスのままテクスチャが差し替わり、生成失敗時は既存 sprite が維持される', () => {
+  it('B79-23 (レビュー N3): 再設定では sprite / mask は同一インスタンスのままテクスチャが差し替わり、生成失敗時は既存 sprite / mask が維持される', () => {
     const plate = makePlate()
     plate.setBackdropContext(CTX)
     const sprite = plate.getRefractionSprite()!
     const mask = plate.getRefractionMask()!
     const firstTex = texState.refracted
+    const firstMaskTex = texState.waterMask
     expect(sprite.texture).toBe(firstTex)
+    expect(mask.texture).toBe(firstMaskTex)
 
     // loadPlates() 再実行相当: テクスチャが差し替わったら追随する。
     const secondTex = makeTexture(512, 512)
+    const secondMaskTex = makeTexture(128, 256)
     texState.refracted = secondTex
+    texState.waterMask = secondMaskTex
     plate.setBackdropContext(CTX)
     expect(plate.getRefractionSprite()).toBe(sprite)
     expect(sprite.texture).toBe(secondTex)
+    expect(plate.getRefractionMask()).toBe(mask)
+    expect(mask.texture).toBe(secondMaskTex)
 
     // 生成失敗時は参照を落とさず、装着済み sprite が孤児化しない。
     texState.refracted = null
@@ -212,6 +218,7 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(plate.getRefractionSprite()).toBe(sprite)
     expect(plate.getRefractionMask()).toBe(mask)
     expect(sprite.texture).toBe(secondTex)
+    expect(mask.texture).toBe(secondMaskTex)
   })
 
   // ------------------------------------------------------------------
