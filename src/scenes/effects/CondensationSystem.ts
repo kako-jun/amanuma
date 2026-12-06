@@ -402,14 +402,18 @@ export class CondensationSystem extends Container {
           widthPx,
           elongate
         )
-        // 盤面上空の滴 (描画範囲が盤面の x 範囲と重なる = 上帯由来) は、
-        // 描画範囲の下端が盤面矩形の上端 (y=0) に届く前に消す
-        // (移動はコミットしない)。左右のガラス余白の滴は描画範囲が
-        // 盤面の x 範囲と重ならないためこの条件に掛からず、従来通り
-        // 余白を流れ下る。
+        // 盤面上空の滴 (移動前の描画範囲の下端が盤面矩形の上端
+        // y=0 以下にあり、かつ描画範囲が盤面の x 範囲と重なる =
+        // 上帯由来) は、描画範囲の下端が y=0 に届く前に消す
+        // (移動はコミットしない)。移動前の下端が既に y=0 より下の
+        // 滴 (底ガラス帯など、#92 のシルエットクランプで中心 x が
+        // 盤面範囲内に入る左右帯の滴を含む) は対象外で、下方向へ
+        // 流れる滴が盤面に入ることはないため、従来通り余白を
+        // プレート下部まで流れ下る。
         const overBoard =
           d.x + halfWidth > 0 && d.x - halfWidth < this.boardWidth
-        if (overBoard && d.y + dy + halfHeight > 0) {
+        const wasAboveBoard = d.y + halfHeight <= 0
+        if (overBoard && wasAboveBoard && d.y + dy + halfHeight > 0) {
           remove = true
         } else {
           // ビーカー外形シルエットに沿わせる (Issue #92): 流下先の
