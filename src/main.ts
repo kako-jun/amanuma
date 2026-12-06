@@ -15,6 +15,7 @@ import { Application, Sprite } from 'pixi.js'
 import { getEnvTexture, loadPlates } from './assets/plates'
 import { loadEffectTextures } from './assets/effects'
 import { GameScene } from './scenes/GameScene'
+import { MoonlightRays } from './scenes/effects/MoonlightRays'
 import { SceneManager, type SceneKey } from './scenes/SceneManager'
 import { TitleScene, type TitleAction } from './scenes/TitleScene'
 import { VersusScene } from './scenes/VersusScene'
@@ -105,6 +106,12 @@ async function bootstrap(): Promise<void> {
     backdrop.anchor.set(0.5)
     app.stage.addChild(backdrop)
   }
+  // 月明かり (Issue #82 第2期、selona 移植): 環境プレートの真上、
+  // シーン (world) より下の背景レイヤー。全シーン共通の背景経路に
+  // 1 つだけ置くことで single / portrait / versus / title の全てに
+  // 同じ時計で差し込む。ビュー寸法は refreshLayout() が設定する。
+  const moonlight = new MoonlightRays()
+  app.stage.addChild(moonlight)
   // 現在のレイアウト状態 (Issue #75)。ビュー寸法はモードで変わる:
   // 横長は従来の 800×650、縦持ちシングルプレイ時のみ縦フレーム
   // (420×740) になる。実際の再配置は refreshLayout() が担い、
@@ -289,6 +296,7 @@ async function bootstrap(): Promise<void> {
     app.canvas.style.height = `${displayH}px`
 
     sceneManager.setViewport(viewW, viewH)
+    moonlight.setViewSize(viewW, viewH)
 
     if (backdrop && envTex) {
       const coverScale = Math.max(viewW / envTex.width, viewH / envTex.height)
@@ -322,6 +330,8 @@ async function bootstrap(): Promise<void> {
     titleScene.update(ticker.deltaMS)
     gameScene.update(ticker)
     versusScene.update(ticker)
+    // 月明かりはシーン・ゲーム状態と無関係に自律で進める (背景演出)。
+    moonlight.update(ticker.deltaMS)
   })
 
   // --------------------------------------------------------------------

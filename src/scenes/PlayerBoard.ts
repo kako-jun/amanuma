@@ -33,6 +33,7 @@ import { BeakerFrame } from './effects/BeakerFrame'
 import { BeakerPlate } from './effects/BeakerPlate'
 import { BoardEffects } from './effects/BoardEffects'
 import { BubbleParticleSystem } from './effects/BubbleParticleSystem'
+import { CondensationSystem } from './effects/CondensationSystem'
 import { SplashDropletSystem } from './effects/SplashDropletSystem'
 import { WaterSurface } from './effects/WaterSurface'
 import { stepUnderwaterPhysics } from '../physics/UnderwaterPhysics'
@@ -87,6 +88,12 @@ export class PlayerBoard extends Container {
    * PlayerBoard 側から emitBubbles / splash / shake を直叩きしない。
    */
   private boardEffects: BoardEffects | null = null
+  /**
+   * ビーカー外側ガラスの結露 (Issue #82 第2期)。プレート前面より前に
+   * 重ねる装飾レイヤーで、盤面ロジックとは無関係に自律で動く。
+   * プレート写真が無い環境 (テスト等) では生成しない。
+   */
+  private condensation: CondensationSystem | null = null
   /** Next 表示 (Issue #68)。盤面右側に次の 2 つをラベルなしで出す (Issue #73)。 */
   private nextPanel: NextPanel | null = null
   /**
@@ -166,6 +173,10 @@ export class PlayerBoard extends Container {
       this.plate.destroy()
       this.plate = null
     }
+    if (this.condensation) {
+      this.condensation.destroy({ children: true })
+      this.condensation = null
+    }
 
     const boardWidthPx = state.cols * CELL_SIZE
     const boardHeightPx = state.rows * CELL_SIZE
@@ -235,7 +246,8 @@ export class PlayerBoard extends Container {
       bubbles,
       droplets,
       renderer,
-      state.cols
+      state.cols,
+      { rows: state.rows }
     )
 
     // コースティクス (v2): 写真の光の網目をブロックの上に薄く流す。
@@ -247,6 +259,18 @@ export class PlayerBoard extends Container {
     beakerFront.x = 0
     beakerFront.y = 0
     this.addChild(beakerFront)
+
+    // 結露 (Issue #82 第2期): ビーカーの外側のガラス面 (観る側) に付く
+    // ものなので、プレート前面・ガラス輪郭よりさらに前に重ねる。
+    // 滴の置き場所は盤面矩形の外側だけ (CondensationSystem 側で保証)。
+    // プレート写真が無い環境ではビーカー自体が無いので生成しない。
+    if (plateBack) {
+      const condensation = new CondensationSystem(boardWidthPx, boardHeightPx)
+      condensation.x = 0
+      condensation.y = 0
+      this.addChild(condensation)
+      this.condensation = condensation
+    }
 
     // Next 表示 (Issue #68): 盤面の右外に次の 2 つをラベルなしで縦に並べる
     // (Issue #73)。対戦時は P1 のパネルが 2 盤面間の余白 (VERSUS_BOARD_GAP_PX = 96px、
@@ -313,8 +337,12 @@ export class PlayerBoard extends Container {
   /** 1 フレームぶんの更新。Ticker から呼ばれる。 */
   update(ticker: Ticker): void {
     this.plate?.update(ticker.deltaMS)
+    this.condensation?.update(ticker.deltaMS)
     if (this.state) this.nextPanel?.setQueue(this.state.nextBlocks)
     const state = this.state
+    // 環境泡 (Issue #82 第2期) はプレイ中だけ新規発生させる。
+    // ポーズ・終了後は既存の泡の上昇・消滅だけが続く。
+    this.boardEffects?.setAmbientActive(state?.status === 'playing')
     if (state === null) {
       this.renderer?.update()
       this.boardEffects?.update(ticker.deltaMS)
@@ -559,12 +587,14 @@ export class PlayerBoard extends Container {
   override destroy(options?: Parameters<Container['destroy']>[0]): void {
     this.boardEffects?.destroy(options)
     this.plate?.destroy()
+    this.condensation?.destroy(options)
     super.destroy(options)
     this.state = null
     this.renderer = null
     this.boardEffects = null
     this.beaker = null
     this.plate = null
+    this.condensation = null
     this.nextPanel = null
   }
 }
