@@ -32,7 +32,11 @@ import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_BG, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 import { getEnvTexture } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
-import { VIEW_H, VIEW_W } from './layout'
+import {
+  optionsLayout,
+  type LayoutMode,
+  type OptionsLayout,
+} from './layout'
 
 export interface OptionsSceneOptions {
   /** タイトルへ戻る通知。 */
@@ -45,11 +49,11 @@ export interface OptionsSceneOptions {
   soundManager?: SoundManager | null
 }
 
-/** 見出し・設定行・もどる行の y (OptionsScene ローカル座標、中心 = 画面中心)。 */
-const HEADING_Y = -110
-const SOUND_ROW_Y = 0
-const BACK_ROW_Y = 64
-const ROW_HEIGHT = 46
+interface RowEntry {
+  text: Text
+  hitArea: Rectangle
+  centerY: number
+}
 
 const rowBaseStyle = new TextStyle({
   fontFamily: 'Inter, system-ui, sans-serif',
@@ -81,27 +85,31 @@ export class OptionsScene extends Container {
   private readonly soundText: Text
   private readonly underline: Graphics
   private readonly unsubMute: (() => void) | null
+  /** 現在適用中のレイアウト (配置は layout.ts の純粋関数で決まる)。 */
+  private layout: OptionsLayout = optionsLayout('landscape')
+  private envSprite: Sprite | null = null
+  private grade: Graphics | null = null
+  private readonly heading: Text
+  private soundRow: RowEntry | null = null
+  private backRow: RowEntry | null = null
 
   constructor(opts: OptionsSceneOptions) {
     super()
     this.opts = opts
     this.soundManager = opts.soundManager ?? null
+    const layout = this.layout
 
     // --- 全面写真 (full-bleed、TitleScene と同じ手法) ---
     const envTex = getEnvTexture()
     if (envTex) {
       const env = new Sprite(envTex)
-      const scale = Math.max(VIEW_W / envTex.width, VIEW_H / envTex.height)
-      env.scale.set(scale)
       env.anchor.set(0.5)
       env.x = 0
       env.y = 0
       this.addChild(env)
-      const grade = new Graphics()
-      grade
-        .rect(-VIEW_W / 2, -VIEW_H / 2, VIEW_W, VIEW_H)
-        .fill({ color: UI_BG, alpha: 0.28 })
-      this.addChild(grade)
+      this.envSprite = env
+      this.grade = new Graphics()
+      this.addChild(this.grade)
     }
 
     // --- 見出し (最小限) ---
@@ -119,7 +127,7 @@ export class OptionsScene extends Container {
     heading.anchor.set(0.5)
     heading.alpha = 0.78
     heading.x = 7 // letterSpacing の右余りを相殺して光学中央へ (TitleScene と同じ)
-    heading.y = HEADING_Y
+    this.heading = heading
     this.addChild(heading)
 
     // --- hover 下線 (TitleScene と同じ応答) ---
@@ -128,11 +136,17 @@ export class OptionsScene extends Container {
     this.addChild(this.underline)
 
     // --- サウンド行 ---
-    this.soundText = this.addRow(SOUND_ROW_Y, () => this.toggleSound())
+    const soundRow = this.addRow(layout.soundRowY, () => this.toggleSound())
+    this.soundRow = soundRow
+    this.soundText = soundRow.text
     this.refreshSoundLabel()
 
     // --- もどる行 ---
-    this.addRow(BACK_ROW_Y, () => this.back(), 'もどる')
+    this.backRow = this.addRow(layout.backRowY, () => this.back(), 'もどる')
+
+    // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
+    // main.ts が applyLayout() を呼ぶ。
+    this.applyLayout('landscape')
 
     // MuteButton 等の外部からの切替にも表示を追随させる。
     this.unsubMute = this.soundManager
@@ -187,26 +201,71 @@ export class OptionsScene extends Container {
   }
 
   /**
+   * レイアウトモードに応じた配置を適用する (Issue #85)。
+   *
+   * 配置の数値は layout.ts の `optionsLayout` (純粋関数) が決め、
+   * ここは表示オブジェクトへ反映するだけ。状態は持たない。
+   */
+  applyLayout(mode: LayoutMode): void {
+    const layout = optionsLayout(mode)
+    this.layout = layout
+
+    if (this.envSprite) {
+      const tex = this.envSprite.texture
+      const scale = Math.max(layout.viewW / tex.width, layout.viewH / tex.height)
+      this.envSprite.scale.set(scale)
+    }
+    if (this.grade) {
+      this.grade.clear()
+      this.grade
+        .rect(-layout.viewW / 2, -layout.viewH / 2, layout.viewW, layout.viewH)
+        .fill({ color: UI_BG, alpha: 0.28 })
+    }
+    this.heading.y = layout.headingY
+    if (this.soundRow) this.placeRow(this.soundRow, layout.soundRowY, layout)
+    if (this.backRow) this.placeRow(this.backRow, layout.backRowY, layout)
+  }
+
+  private placeRow(
+    row: RowEntry,
+    cy: number,
+    layout: OptionsLayout
+  ): void {
+    row.centerY = cy
+    row.text.y = cy
+    row.hitArea.y = -layout.rowHeight / 2
+    row.hitArea.height = layout.rowHeight
+  }
+
+  /**
    * 素のテキスト行を追加する。hover でグロー + 下線、タップ判定は行全体。
    * `label` 省略時は表示テキストを呼び出し側が管理する (サウンド行)。
    */
-  private addRow(cy: number, onTap: () => void, label?: string): Text {
+  private addRow(cy: number, onTap: () => void, label?: string): RowEntry {
     const text = new Text({ text: label ?? '', style: rowBaseStyle })
     text.anchor.set(0.5)
     text.x = 3 // letterSpacing 分の光学補正 (TitleScene と同じ)
     text.y = cy
     text.eventMode = 'static'
     text.cursor = 'pointer'
-    text.hitArea = new Rectangle(-110, -ROW_HEIGHT / 2, 220, ROW_HEIGHT)
+    const hitArea = new Rectangle(
+      -110,
+      -this.layout.rowHeight / 2,
+      220,
+      this.layout.rowHeight
+    )
+    text.hitArea = hitArea
     this.addChild(text)
+
+    const entry: RowEntry = { text, hitArea, centerY: cy }
 
     text.on('pointerover', () => {
       text.style = rowHoverStyle
       const w = text.width
       this.underline.clear()
       this.underline
-        .moveTo(-w / 2, cy + 17)
-        .lineTo(w / 2, cy + 17)
+        .moveTo(-w / 2, entry.centerY + 17)
+        .lineTo(w / 2, entry.centerY + 17)
         .stroke({ color: UI_SECONDARY, alpha: 0.9, width: 1 })
       this.underline.alpha = 0.85
     })
@@ -215,7 +274,7 @@ export class OptionsScene extends Container {
       this.underline.alpha = 0
     })
     text.on('pointertap', onTap)
-    return text
+    return entry
   }
 
   override destroy(options?: Parameters<Container['destroy']>[0]): void {
