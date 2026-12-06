@@ -135,6 +135,13 @@ export interface CrackMaskRect {
  * ベクター経路と一致する (テクスチャ内の落影は本体の外へ滲むが、
  * それは影であってガラス面ではないためマスクには含めない)。
  * よって両経路ともこの矩形が「見えているガラス」の輪郭そのものになる。
+ *
+ * ただしこの一致が成り立つのは `cellSize === CELL_SIZE (48)` のときに
+ * 限る: ガラス経路の inset はテクスチャの論理サイズ 48 を基準に決まり、
+ * ベクター経路の inset は `sizePx / cellSize` を基準に決まるため、
+ * cellSize が 48 以外だと両者の比率がずれる。本番では PlayerBoard が
+ * 常に `cellSize: CELL_SIZE` でレンダラを構築する (PlayerBoard.ts) ため
+ * この前提は満たされる。
  */
 export function crackMaskRect(
   cx: number,
@@ -812,6 +819,13 @@ export class BoardRenderer extends Container {
         // ブロックの輪郭でヒビ模様が断ち切られる見え方が狙い通り。
         // マスクの割り当ては ghostRand を消費せず、fx プールの貸し出し
         // 順も変えないため、従来の決定性 (BR-03) は保たれる。
+        // マスクは両パスで幾何が同一でもパスごとに別個体を割り当てる:
+        // Pixi のレンダラがマスクに紐づく状態を個体単位で持つ可能性に
+        // 対する防御で、共有化による結合を避ける。プールのコストは
+        // 同時ゴースト 1 個あたり 2 個で上限が決まるため問題にならない。
+        // ヒビはガラスの中の傷なので、スプライトの中心もゴースト中心
+        // ではなく、そのフレームで描いた本体の中心 (震え込み) に置く:
+        // 暗パスは本体中心から +0.8 の溝ずらしを保つ。
         const crackTex = pickEffectTexture(
           getCrackTextures(),
           ghostRand(seed + 101)
@@ -824,8 +838,8 @@ export class BoardRenderer extends Container {
           const dark = this.nextFxSprite()
           dark.texture = crackTex
           dark.anchor.set(0.5)
-          dark.x = gh.cx + 0.8
-          dark.y = gh.cy + 0.8
+          dark.x = bodyCx + 0.8
+          dark.y = bodyCy + 0.8
           dark.rotation = rot
           dark.scale.set((flip * size * 1.05) / denom, (size * 1.05) / denom)
           dark.tint = 0x0a1420
@@ -835,8 +849,8 @@ export class BoardRenderer extends Container {
           const light = this.nextFxSprite()
           light.texture = crackTex
           light.anchor.set(0.5)
-          light.x = gh.cx
-          light.y = gh.cy
+          light.x = bodyCx
+          light.y = bodyCy
           light.rotation = rot
           light.scale.set((flip * size) / denom, size / denom)
           light.tint = 0xffffff

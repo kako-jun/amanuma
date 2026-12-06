@@ -788,15 +788,21 @@ describe('BoardRenderer のゴーストスプライト描画 (Issue #82)', () =>
     // 2 枚とも同じヒビテクスチャ (バリアント選択はゴースト単位で 1 回)。
     expect(texIn(getCrackTextures(), dark.texture)).toBe(true)
     expect(light.texture).toBe(dark.texture)
-    // 暗パス: 暗色 tint、中心から (+0.8, +0.8) ずれ、alpha は 0.55 系。
+    // ヒビはガラスの中の傷なので、中心はゴースト中心ではなくその
+    // フレームの本体中心 (震え込み) に付く (Nit 3)。本体中心は
+    // expectedMaskRect の矩形中心と一致する。
+    const maskRect = expectedMaskRect(ghost, 225)
+    const bodyCx = maskRect.x + maskRect.width / 2
+    const bodyCy = maskRect.y + maskRect.height / 2
+    // 暗パス: 暗色 tint、本体中心から (+0.8, +0.8) ずれ、alpha は 0.55 系。
     expect(dark.tint).toBe(0x0a1420)
-    expect(dark.x).toBeCloseTo(ghost.cx + 0.8, 10)
-    expect(dark.y).toBeCloseTo(ghost.cy + 0.8, 10)
+    expect(dark.x).toBeCloseTo(bodyCx + 0.8, 10)
+    expect(dark.y).toBeCloseTo(bodyCy + 0.8, 10)
     expect(dark.alpha).toBeCloseTo(0.55, 10)
-    // 白パス: 白 tint、中心ちょうど、alpha は 0.9 系。
+    // 白パス: 白 tint、本体中心ちょうど、alpha は 0.9 系。
     expect(light.tint).toBe(0xffffff)
-    expect(light.x).toBeCloseTo(ghost.cx, 10)
-    expect(light.y).toBeCloseTo(ghost.cy, 10)
+    expect(light.x).toBeCloseTo(bodyCx, 10)
+    expect(light.y).toBeCloseTo(bodyCy, 10)
     expect(light.alpha).toBeCloseTo(0.9, 10)
     expect(dark.alpha / light.alpha).toBeCloseTo(0.55 / 0.9, 10)
     // 回転は共通、暗パスは白パスの 1.05 倍の大きさ。
@@ -875,9 +881,7 @@ describe('BoardRenderer のゴーストスプライト描画 (Issue #82)', () =>
         maskIndex: internals.crackMaskPool.indexOf(
           s.mask as { visible: boolean; destroyed: boolean }
         ),
-        maskVisible: s.mask
-          ? (s.mask as { visible: boolean }).visible
-          : false,
+        maskVisible: s.mask ? (s.mask as { visible: boolean }).visible : false,
       }))
     }
     const propsA = props(a.renderer)
@@ -1255,9 +1259,7 @@ describe('BoardRenderer の保留お邪魔表示 (Issue #83)', () => {
     clock.advance(16)
     renderer.update()
 
-    const visible = pendingInternals(renderer).textPool.filter(
-      t => t.visible
-    )
+    const visible = pendingInternals(renderer).textPool.filter(t => t.visible)
     // プール順 = 描画順: 保留 → はみ出し → 落下ブロック。はみ出しは
     // 保留と同じ列 (col 0) に重なるが、後から割り当てられるため
     // 保留スプライトに隠れない。
@@ -1320,6 +1322,11 @@ type RectTuple = [number, number, number, number, number]
  * drawGhost の本体変換 (Issue #98 §0.4) を複製し、そのフレームで
  * ヒビマスクに期待される矩形を返す。BR-04 が発光エンベロープを
  * 複製するのと同じ流儀で、sin の震え値をハードコードしない。
+ *
+ * 役割分担: 数式そのものは CM-GEO-01〜08 と CM-B-06 がハードコード
+ * した値で固定している。本ヘルパーは crackMaskRect を呼ぶため数式の
+ * 検証にはならず、検証しているのは配線 — プールされたマスク Graphics
+ * が実際に本体変換の矩形で描かれていること — である。
  */
 function expectedMaskRect(
   gh: GhostView,
@@ -1329,12 +1336,10 @@ function expectedMaskRect(
   const nowMs = gh.startMs + elapsedMs
   const p = elapsedMs / 1500
   const crumble = Math.min(p / 0.38, 1)
-  const jitter =
-    crumble * crumble * 2.2 * Math.sin(nowMs * 0.09 + gh.phase * 9)
+  const jitter = crumble * crumble * 2.2 * Math.sin(nowMs * 0.09 + gh.phase * 9)
   const gasFade = p < 0.3 ? 0 : Math.min((p - 0.3) / 0.32, 1)
   const bodyScale =
-    (1 - 0.1 * crumble) * (1 + 0.1 * gasFade) -
-    0.05 * Math.max(p - 0.6, 0)
+    (1 - 0.1 * crumble) * (1 + 0.1 * gasFade) - 0.05 * Math.max(p - 0.6, 0)
   return crackMaskRect(
     gh.cx + jitter,
     gh.cy + jitter * 0.6,
@@ -1468,7 +1473,13 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
   it('CM-B-06: sizePx 47 / 48 / 49 の 3 点で pad と半径が線形に変わる', () => {
     // 期待値は crackMaskRect の定義式 (pad = 0.75 × sizePx/cellSize)
     // から算出したもの。
-    const cases: { size: number; x: number; y: number; w: number; rad: number }[] = [
+    const cases: {
+      size: number
+      x: number
+      y: number
+      w: number
+      rad: number
+    }[] = [
       { size: 47, x: 1.234375, y: 433.234375, w: 45.53125, rad: 7.8333333333 },
       { size: 48, x: 0.75, y: 432.75, w: 46.5, rad: 8 },
       { size: 49, x: 0.265625, y: 432.265625, w: 47.46875, rad: 8.1666666667 },
@@ -1540,9 +1551,7 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
     renderer.update()
     const bubbles = visibleFxSprites(renderer)
     expect(bubbles.length).toBeGreaterThan(0)
-    expect(bubbles.every(s => texIn(getBubbleTextures(), s.texture))).toBe(
-      true
-    )
+    expect(bubbles.every(s => texIn(getBubbleTextures(), s.texture))).toBe(true)
     for (const s of bubbles) expect(s.mask == null).toBe(true)
     expect(fxInternals(renderer).crackMaskCursor).toBe(0)
 
@@ -1671,9 +1680,7 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
     const sole = original[1]
     fxMock.crack = [null, sole, null, null] as typeof original
     try {
-      const { clock, renderer } = makeGhostScene([
-        { row: 9, col: 0, value: 3 },
-      ])
+      const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
       clock.advance(225)
       renderer.update()
       const visible = visibleFxSprites(renderer)
@@ -1696,9 +1703,7 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
     fxMock.glow = [null, null] as unknown as typeof originalGlow
     fxMock.bubble = [null, null, null, null] as unknown as typeof originalBubble
     try {
-      const { clock, renderer } = makeGhostScene([
-        { row: 9, col: 0, value: 3 },
-      ])
+      const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
       clock.advance(225)
       renderer.update()
       const crack = visibleFxSprites(renderer)
@@ -1915,14 +1920,15 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
     const crackSprites = visible.filter(s =>
       texIn(getCrackTextures(), s.texture)
     )
-    const glowSprites = visible.filter(s =>
-      texIn(getGlowTextures(), s.texture)
-    )
+    const glowSprites = visible.filter(s => texIn(getGlowTextures(), s.texture))
     expect(crackSprites).toHaveLength(2)
     expect(glowSprites).toHaveLength(2)
     const expectedB = expectedMaskRect(ghB, 225)
+    // ヒビの中心はゴースト中心ではなく B の本体中心 (震え込み、
+    // マスク矩形の中心) に付き、暗パスはそこから +0.8 ずれる (Nit 3)。
+    const bodyCxB = expectedB.x + expectedB.width / 2
     for (const s of crackSprites) {
-      expect(Math.abs(s.x - ghB.cx)).toBeLessThan(1)
+      expect(Math.abs(s.x - bodyCxB)).toBeLessThan(1)
       expect(s.mask).toBeTruthy()
       const tuples = roundRectTuplesFor(spy, s.mask)
       expect(tuples).toHaveLength(1)
@@ -1953,12 +1959,14 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
     const masks = new Set(visible.map(s => s.mask))
     expect(masks.size).toBe(4)
     // 割当順 (ゴースト順 × 暗→白) でグループ化し、各ゴーストの
-    // 本体矩形と一致すること。スプライト位置もゴースト中心に付く。
+    // 本体矩形と一致すること。スプライト位置も各ゴーストの本体中心
+    // (震え込み、マスク矩形の中心) に付き、暗パスは +0.8 ずれる (Nit 3)。
     for (let k = 0; k < 2; k++) {
       const gh = internals.ghosts[k]
       const expected = expectedMaskRect(gh, 225)
+      const bodyCx = expected.x + expected.width / 2
       for (const s of [visible[k * 2], visible[k * 2 + 1]]) {
-        expect(Math.abs(s.x - gh.cx)).toBeLessThan(1)
+        expect(Math.abs(s.x - bodyCx)).toBeLessThan(1)
         expect(s.mask).toBeTruthy()
         const tuples = roundRectTuplesFor(spy, s.mask)
         expect(tuples).toHaveLength(1)
@@ -1999,7 +2007,9 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
     for (const s of bubbleSprites) expect(s.mask == null).toBe(true)
     for (const s of crackSprites) expect(s.mask).toBeTruthy()
     // A (先に描画 = 低インデックス) の泡より後に B のヒビが割り当てられる。
-    const lastBubbleIdx = Math.max(...bubbleSprites.map(s => visible.indexOf(s)))
+    const lastBubbleIdx = Math.max(
+      ...bubbleSprites.map(s => visible.indexOf(s))
+    )
     const firstCrackIdx = Math.min(...crackSprites.map(s => visible.indexOf(s)))
     expect(firstCrackIdx).toBeGreaterThan(lastBubbleIdx)
     expect(fxInternals(renderer).crackMaskCursor).toBe(2)
@@ -2071,9 +2081,7 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
       scene.clock.advance(ms)
       scene.renderer.update()
       const visible = visibleFxSprites(scene.renderer)
-      const cracks = visible.filter(s =>
-        texIn(getCrackTextures(), s.texture)
-      )
+      const cracks = visible.filter(s => texIn(getCrackTextures(), s.texture))
       const glows = visible.filter(s => texIn(getGlowTextures(), s.texture))
       expect(glows.length).toBeGreaterThan(0)
       for (const s of glows) expect(s.mask == null).toBe(true)
@@ -2108,9 +2116,7 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
       scene.clock.advance(ms)
       scene.renderer.update()
       const visible = visibleFxSprites(scene.renderer)
-      const cracks = visible.filter(s =>
-        texIn(getCrackTextures(), s.texture)
-      )
+      const cracks = visible.filter(s => texIn(getCrackTextures(), s.texture))
       const glows = visible.filter(s => texIn(getGlowTextures(), s.texture))
       expect(cracks).toHaveLength(2)
       for (const s of cracks) expect(s.mask).toBeTruthy()
@@ -2136,7 +2142,9 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
       const scene = makeGhostScene([{ row: 9, col: 0, value: 3 }])
       scene.clock.advance(225)
       scene.renderer.update()
-      expect(fxInternals(scene.renderer).crackMaskPool.length).toBeGreaterThan(0)
+      expect(fxInternals(scene.renderer).crackMaskPool.length).toBeGreaterThan(
+        0
+      )
       scene.clock.advance(total - 225)
       scene.renderer.update()
       expect(scene.renderer.activeGhostCount).toBe(0)
@@ -2219,9 +2227,7 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
         scaleX: s.scale.x,
         scaleY: s.scale.y,
         mask: s.mask,
-        maskTuple: s.mask
-          ? roundRectTuplesFor(spy, s.mask).slice(-1)[0]
-          : null,
+        maskTuple: s.mask ? roundRectTuplesFor(spy, s.mask).slice(-1)[0] : null,
       }))
     const first = snap()
     expect(first).toHaveLength(4)
