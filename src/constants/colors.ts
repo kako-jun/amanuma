@@ -16,7 +16,7 @@ import type { BlockValue } from '../types/GameState'
  * ブロック値 (1..7) → 色 (0x...) のマッピング。
  *
  * 値の順序自体はゲームバランス上の意味を持たないが、
- * `7` はクリア対象 (ターゲット) ブロックなので、
+ * `7` はお題のターゲットブロックなので、
  * もっとも目立つ Magenta を割り当てている。
  */
 export const BLOCK_COLORS: Record<BlockValue, number> = {

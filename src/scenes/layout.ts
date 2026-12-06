@@ -170,6 +170,40 @@ export function boardTopForBottomAnchor(
   )
 }
 
+/**
+ * スコア表示 (Issue #83) の上端マージン [px] (ビュー左上原点)。
+ * ミュートボタン (main.ts が上端 8px に配置) と上端を揃える。
+ */
+export const SCORE_TOP_PX = 8
+
+/**
+ * スコア表示の右端からビュー右端までの距離 [px] (Issue #83)。
+ *
+ * ビュー右上にはミュートボタン (32px、本体右端から 8px マージン =
+ * 右端から 40px の帯を占有) が固定配置されるため、スコアの右端は
+ * そこからさらに 8px の間隔を空けた位置 (= 右端から 48px) に置く。
+ */
+export const SCORE_RIGHT_CLEARANCE_PX = 48
+
+/**
+ * スコア表示のアンカー点 (右上) の PlayerBoard ローカル座標 (Issue #83)。
+ *
+ * スコア表示はシングルの盤面 (PlayerBoard) の子として world に載るため、
+ * ビュー右上の絶対位置を盤面ローカル座標へ変換して返す。盤面のビュー
+ * 座標は main.ts のレイアウト再計算が動かすので、再計算のたびに本関数で
+ * 引き直すことで横長 / 縦長のどちらのビューでも右上を保つ。
+ */
+export function scoreDisplayAnchor(
+  viewWidthPx: number,
+  boardViewX: number,
+  boardViewY: number
+): { x: number; y: number } {
+  return {
+    x: viewWidthPx - SCORE_RIGHT_CLEARANCE_PX - boardViewX,
+    y: SCORE_TOP_PX - boardViewY,
+  }
+}
+
 /** 縦長ビューの論理サイズ (縦持ちシングルプレイ専用, Issue #75)。 */
 export const PORTRAIT_VIEW_W = 420
 export const PORTRAIT_VIEW_H = 740
@@ -193,14 +227,33 @@ export function layoutModeForWindow(
  * `SceneKeySyncCheck` が型レベルで表明しており、片方だけ変えると
  * コンパイルエラーになる。
  */
-export type LayoutSceneKey = 'title' | 'single' | 'versus' | 'result'
+export type LayoutSceneKey =
+  | 'title'
+  | 'single'
+  | 'versus'
+  | 'result'
+  | 'options'
 
 /**
- * 実際に使うレイアウトモードを判定する (Issue #75)。
+ * portrait レイアウトを持つシーン (Issue #75 / #85)。
  *
- * 縦長ウィンドウでも portrait になるのはシングルプレイ中のみで、
- * タイトル / 対戦 / リザルトは横長ビューのまま表示する (対戦の
- * 縦レイアウトは対象外)。横長ウィンドウでは常に landscape。
+ * - single: 縦フレーム盤面レイアウト (#75)
+ * - title / options: 縦フレーム構図 (#85 追加スコープ)
+ *
+ * 対戦 / リザルトは縦レイアウトの対象外で、縦長ウィンドウでも
+ * 横長ビューのまま表示する。
+ */
+const PORTRAIT_SCENES: readonly LayoutSceneKey[] = [
+  'single',
+  'title',
+  'options',
+]
+
+/**
+ * 実際に使うレイアウトモードを判定する (Issue #75 / #85)。
+ *
+ * 縦長ウィンドウで portrait になるのは {@link PORTRAIT_SCENES} の
+ * シーンのみ。横長ウィンドウでは常に landscape。
  */
 export function layoutModeForScene(
   windowWidthPx: number,
@@ -208,7 +261,7 @@ export function layoutModeForScene(
   sceneKey: LayoutSceneKey
 ): LayoutMode {
   return layoutModeForWindow(windowWidthPx, windowHeightPx) === 'portrait' &&
-    sceneKey === 'single'
+    PORTRAIT_SCENES.includes(sceneKey)
     ? 'portrait'
     : 'landscape'
 }
@@ -346,6 +399,103 @@ export function singleLayout(
     boardY,
     nextPanelX: boardX + boardWidthPx + NEXT_PANEL_GAP_PX,
     nextPanelY: boardY,
+  }
+}
+
+/**
+ * タイトル画面のレイアウト一式 (Issue #85 追加スコープ)。
+ *
+ * 座標は TitleScene ローカル座標 (中心 = 画面中心) で返す。
+ * landscape は 800×650 構図で、ロゴ組・ヒーローは従来通りだが、
+ * メニューは 4 項目化に伴い開始位置 (222 → 186) と行間 (46 → 42) を
+ * 変更している。portrait は 420×740 の縦フレーム向けに、
+ * ロゴ組を上部へ、ヒーロービーカーを中央へ、メニュー 4 項目を
+ * その下へ縦に積む構図。全面写真の cover 計算はこの viewW / viewH を
+ * 使うため、縦フレームでも写真がフレーム全体を覆う。
+ */
+export interface TitleLayout {
+  mode: LayoutMode
+  viewW: number
+  viewH: number
+  /** 小さな「アマヌマ」ラベルの y。 */
+  jpLabelY: number
+  /** `amanuma` ワードマークの y。 */
+  logoY: number
+  /** ロゴ下の水面ラインの y。 */
+  waterlineY: number
+  /** 水面ラインの半幅 [px]。 */
+  waterlineHalfW: number
+  /** ヒーロービーカー (写真) の表示高さ [px]。 */
+  heroHeight: number
+  /** ヒーロービーカーの中心 y。 */
+  heroCenterY: number
+  /** メニュー先頭項目の中心 y。 */
+  menuStartY: number
+  /** メニュー行間 (= タップ判定の行高) [px]。 */
+  menuLineHeight: number
+  /** 環境泡が昇る範囲の上端 (ヒーローの水域に合わせる)。 */
+  bubbleTopY: number
+  /** 環境泡が昇る範囲の下端。 */
+  bubbleBottomY: number
+}
+
+/** タイトル画面のレイアウトを計算する (純粋関数)。 */
+export function titleLayout(mode: LayoutMode): TitleLayout {
+  const { width: viewW, height: viewH } = viewSizeForMode(mode)
+  const heroHeight = mode === 'portrait' ? 320 : 292
+  const heroCenterY = mode === 'portrait' ? -30 : 30
+  return {
+    mode,
+    viewW,
+    viewH,
+    jpLabelY: mode === 'portrait' ? -318 : -252,
+    logoY: mode === 'portrait' ? -258 : -192,
+    waterlineY: mode === 'portrait' ? -212 : -146,
+    waterlineHalfW: 168,
+    heroHeight,
+    heroCenterY,
+    menuStartY: mode === 'portrait' ? 180 : 186,
+    menuLineHeight: mode === 'portrait' ? 46 : 42,
+    // 泡の範囲はヒーローの水域から導出する (TitleScene の従来式と同じ)。
+    bubbleTopY: heroCenterY - heroHeight / 2 + 52,
+    bubbleBottomY: heroCenterY + heroHeight / 2 - 14,
+  }
+}
+
+/**
+ * 設定画面のレイアウト一式 (Issue #85 追加スコープ)。
+ *
+ * 座標は OptionsScene ローカル座標 (中心 = 画面中心) で返す。
+ * landscape は 800×650 構図 (設定画面自体が #85 の新設のため、
+ * 従来値との一致ではなく新規に定めた配置)。portrait は 420×740 の
+ * 縦フレームで、見出し・サウンド行・もどる行を縦に間隔を取って
+ * 配置し、行高 (タップ判定) は横長と同じ 46px を保つ。
+ */
+export interface OptionsLayout {
+  mode: LayoutMode
+  viewW: number
+  viewH: number
+  /** 見出し「設定」の y。 */
+  headingY: number
+  /** サウンド行の中心 y。 */
+  soundRowY: number
+  /** もどる行の中心 y。 */
+  backRowY: number
+  /** 行高 (= タップ判定の高さ) [px]。 */
+  rowHeight: number
+}
+
+/** 設定画面のレイアウトを計算する (純粋関数)。 */
+export function optionsLayout(mode: LayoutMode): OptionsLayout {
+  const { width: viewW, height: viewH } = viewSizeForMode(mode)
+  return {
+    mode,
+    viewW,
+    viewH,
+    headingY: mode === 'portrait' ? -216 : -110,
+    soundRowY: mode === 'portrait' ? -32 : 0,
+    backRowY: mode === 'portrait' ? 48 : 64,
+    rowHeight: 46,
   }
 }
 

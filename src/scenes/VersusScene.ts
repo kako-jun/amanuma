@@ -7,7 +7,7 @@
  *
  * MVP 仕様 (Issue #21):
  * - お邪魔送信レート: `floor(消去数 / 3)` (PlayerBoard 側で決定)。
- * - 勝敗判定: 先に cleared または相手が gameover で勝ち。
+ * - 勝敗判定: 相手が gameover になったら勝ち (Issue #83 で一本化)。
  * - スコアの集計は本 Issue では行わない (将来の課題)。
  *
  * 入力割り当て:
@@ -39,7 +39,7 @@ export interface VersusSceneCallbacks {
 }
 
 // 引き分け (onDraw) は提供しない (Issue #60)。
-// 各 PlayerBoard の cleared / gameover は `runChain(...).then(...)` という
+// 各 PlayerBoard の gameover は `runChain(...).then(...)` という
 // 非同期継続の中で「`state.status` を確定 → コールバック発火」を 1 継続内で
 // 不可分に行う。2 つの盤面の継続は単一スレッドのイベントループ上で必ず逐次
 // 実行されるため、先に走った継続が `settled` を立て、後続の handleEnd は
@@ -49,7 +49,9 @@ export interface VersusSceneCallbacks {
 // 残すと「決して発火しない分岐」を足す別種の dead code になる。引き分けを真に
 // 表現するには status 確定とコールバックの分離 + ポーリングによる終了検知の
 // 作り直しが必要で、本 Issue の範囲を超える。よって onDraw は撤去し、勝敗は
-// 先着確定 (cleared→自分勝ち / 相手 gameover→自分勝ち) の二分岐に統一する。
+// 先着確定 (相手 gameover→自分勝ち) に統一する。
+// Issue #83: スコア制への是正で cleared 終了自体が無くなったため、勝敗は
+// 相手の gameover のみで決まる。
 
 export class VersusScene extends Container {
   readonly p1: PlayerBoard
@@ -62,7 +64,8 @@ export class VersusScene extends Container {
 
   constructor(
     callbacks: VersusSceneCallbacks = {},
-    soundManager: SoundManager | null = null
+    soundManager: SoundManager | null = null,
+    options: { chainStepDelayMs?: number } = {}
   ) {
     super()
     this.callbacks = callbacks
@@ -93,21 +96,23 @@ export class VersusScene extends Container {
     this.p2Label.y = -28
     this.addChild(this.p2Label)
 
+    // chainStepDelayMs は両盤面へそのまま貫通させる (テスト用 DI。
+    // 未指定なら PlayerBoard 側のデフォルトのまま)。
     this.p1 = new PlayerBoard(
       {
         onChain: () => this.transferGarbage(this.p1, this.p2),
-        onCleared: () => this.handleEnd('p1', 'cleared'),
-        onGameOver: () => this.handleEnd('p1', 'gameover'),
+        onGameOver: () => this.handleEnd('p1'),
       },
-      soundManager
+      soundManager,
+      { chainStepDelayMs: options.chainStepDelayMs }
     )
     this.p2 = new PlayerBoard(
       {
         onChain: () => this.transferGarbage(this.p2, this.p1),
-        onCleared: () => this.handleEnd('p2', 'cleared'),
-        onGameOver: () => this.handleEnd('p2', 'gameover'),
+        onGameOver: () => this.handleEnd('p2'),
       },
-      soundManager
+      soundManager,
+      { chainStepDelayMs: options.chainStepDelayMs }
     )
 
     // 仮配置 (initWithStates で再配置する)。
@@ -256,19 +261,19 @@ export class VersusScene extends Container {
   }
 
   /**
-   * 片方の終了 (cleared / gameover) を受けて勝敗を確定する。
+   * 片方の gameover を受けて勝敗を確定する (Issue #83: 勝敗は相手の
+   * gameover のみで決まる)。
    *
-   * - cleared: その側の勝ち (相手の状態に関わらず先に消し切った方の勝利)。
-   * - gameover: 相手の勝ち。
+   * - gameover になった側の相手が勝ち。
    *
    * 既に確定済みなら no-op。引き分けは扱わない (Issue #60。`VersusSceneCallbacks`
    * 付近のコメント参照: 2 盤面の終了通知はイベントループ上で必ず逐次発火するため
    * 先着で勝者が確定し、同時終了は構造的に観測できない)。
    */
-  private handleEnd(side: 'p1' | 'p2', kind: 'cleared' | 'gameover'): void {
+  private handleEnd(side: 'p1' | 'p2'): void {
     if (this.settled) return
     this.settled = true
-    const winner = kind === 'cleared' ? side : side === 'p1' ? 'p2' : 'p1'
+    const winner = side === 'p1' ? 'p2' : 'p1'
     if (winner === 'p1') this.callbacks.onP1Win?.()
     else this.callbacks.onP2Win?.()
   }

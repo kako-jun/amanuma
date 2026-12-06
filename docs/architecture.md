@@ -1,7 +1,9 @@
 # amanuma - 技術アーキテクチャ
 
 > ⚠️ Issue #11 (Phaser → PixiJS 移植) 完了時点の構成。
-> ゲームデザインも Issue #10 で「水中落ち物パズル / お題型」に刷新予定。
+> ゲームデザインは Issue #10 で「水中落ち物パズル / お題型」への刷新が決まり、
+> Phase 3 で刷新済み (お題は初期盤面として残る)。さらに Issue #83 で進行は
+> スコア制に是正された (「お題型クリア」終了は撤去、終了条件は水面ルールのみ)。
 > シーン・ロジック構造は後続 Issue (#13〜#21) で再構築される。
 > Issue #14 でお題データ構造とローダーを追加した。
 > Issue #15 で `BoardRenderer` によるボード・ブロック描画を追加した。
@@ -40,14 +42,19 @@ src/
 │   ├── PlayerBoard.ts      # 1 プレイヤー分の物理・連鎖・スポーン + レイアウト統括 (演出は BoardEffects に委譲, Issue #21/#57)
 │   ├── GameScene.ts        # シングル用シーン (PlayerBoard を 1 個保持する薄いラッパ)
 │   ├── VersusScene.ts      # 対戦用シーン (PlayerBoard を 2 個 + お邪魔送信 MVP, Issue #21)
-│   ├── TitleScene.ts       # タイトル画面 (グラスボタン 3 種, Issue #21)
+│   ├── TitleScene.ts       # タイトル画面 (素のテキストメニュー 4 項目, Issue #21 / #85)
 │   ├── ResultScene.ts      # リザルト画面 (cleared/gameover/win/lose 表示, Issue #21)
+│   ├── OptionsScene.ts     # 設定画面 (サウンド ON/OFF のみ、タイトルから開く, Issue #85)
 │   ├── BoardRenderer.ts    # PIXI.Graphics でボード・ブロック描画 + 斜光ライティング + shake API
 │   ├── NextPanel.ts        # Next 表示パネル (盤面右外に次の 2 つをラベルなしで縦 2 段表示, Issue #68 / #73)
 │   └── effects/
-│       ├── BoardEffects.ts         # 盤面演出の統括 (enterWater/land/clear イベント → 波紋・泡・シェイク発火, Issue #57/#68)
+│       ├── BoardEffects.ts         # 盤面演出の統括 (enterWater/land/clear イベント → 波紋・泡・水滴・シェイク発火, Issue #57/#68/#82)
 │       ├── BeakerFrame.ts          # ビーカー (口広・底細台形) ガラス枠 + 水中青み overlay (Issue #31)
-│       ├── BubbleParticleSystem.ts # 泡パーティクル (spawn/land/clear, Issue #17/#19)
+│       ├── BubbleParticleSystem.ts # 泡パーティクル (land/clear/ambient, スプライト化・水中専用は Issue #82, 元は #17/#19)
+│       ├── SplashDropletSystem.ts  # 着水時の水滴しぶき (水面より上専用, Issue #82)
+│       ├── CondensationSystem.ts   # ビーカー外側ガラスの結露 (盤面矩形の外のみ, Issue #82 第2期)
+│       ├── MoonlightRays.ts        # 背景の月明かり光条 (selona 移植, Issue #82 第2期)
+│       ├── moonlightParams.ts      # 月明かりの出現パラメータ・姿勢計算 (純粋関数, selona 移植)
 │       └── WaterSurface.ts         # 水面 sin 波 + 局所波紋 + 光の筋 (Issue #17/#31)
 ├── physics/
 │   └── UnderwaterPhysics.ts # 水中物理ステップ関数 (重力 - 浮力 - 粘性減衰)
@@ -112,7 +119,7 @@ public/
       ],
       "nextBlocks": [3, 4, 2], // 任意。最初に降ってくるブロックのキュー (初期 Next キューに使うのは先頭 2 つ)
       "targetBlocks": [
-        // 任意。クリアに必要な 7 ブロックの位置 (情報用途)
+        // 任意。お題の 7 ブロックの位置 (情報用途)
         { "row": 8, "col": 2 }, //   row / col は GameState 座標 (0 = 最上段)
       ],
     },
@@ -246,8 +253,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 3. `findLandingRow(state)` で着地 row を取得し、現在の `fallingBlock.row` がそれ以上なら着地と判定。満杯列では着地 row は `-1` (はみ出し着地)。
 4. 着地時は row をスナップして `lockFallingBlock(state)` → `runChain()` を起動 (`isChaining = true`)。
 5. `runChain` が解決したら:
-   - `countSevens(state) === 0` なら `state.status = 'cleared'` (= 全ての 7 を消したら勝ち)。
-   - そうでなければ水面ルール (Issue #71): はみ出しブロック (`state.overflowBlock`) が残っていれば `state.status = 'gameover'`。
+   - 水面ルール (Issue #71): はみ出しブロック (`state.overflowBlock`) が残っていれば `state.status = 'gameover'`。合計 7 の消去は得点のみで、ターゲット 7 全消しでは終了しない (Issue #83 でスコア制に是正し、`cleared` 遷移は撤去)。
    - どちらでもなければ `spawnNextBlock(state)` (`src/game/spawn.ts`) でスポーンする: Next キュー `state.nextBlocks` (常に 2 個、`NEXT_QUEUE_LENGTH = 2`。[0] = 次に落ちるブロック、[1] = その次) の先頭を新しい `fallingBlock` (スポーン行 `SPAWN_ROW = -2`、中央列) にセットし、キューを 1 つ進めて末尾を `generateBlockValue()` で補充する。スポーンは空中へ常に行うため、スポーン不能による `gameover` は無い。
 6. `isChaining = false` に戻して通常ループに復帰。
 
@@ -271,7 +277,18 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 配置計算は `src/scenes/layout.ts` の純粋関数に集約し、シーン側は結果を適用するだけにする。
 
 - **ビーカー下寄せ**: ゲーム画面 (シングル / 対戦共通) の縦配置は下端アンカー。余白は盤面矩形ではなくプレート写真の見た目の底面から測る定数 `BEAKER_BOTTOM_MARGIN_PX = 16` で定義する。プレート写真は盤面矩形より下に約 50.2px はみ出す (`beakerPlateBottomOverflowPx`: 盤面高さ × (1 - BEAKER_INNER.bottom) / (BEAKER_INNER.bottom - BEAKER_INNER.top)) ため、横長 800×650 では盤面上端は y≈103.8 (変更前は中央寄せで y=85、プレート底面〜画面下端は約 34.8px → 16px)。水面・ブロック・エフェクト・Next パネルは盤面にアンカーされ一体で追従する。対戦は `VersusScene` が同じアンカーを使い、P1/P2 ラベルは盤面上端の 28px 上に追従する。
-- **縦持ち 1 人用レイアウト**: ウィンドウが縦長でシングルプレイ中のときだけ、ビューが縦フレーム 420×740 (`PORTRAIT_VIEW_W` × `PORTRAIT_VIEW_H`) になり、`singleLayout('portrait', ...)` が盤面 + Next パネル (コンテンツ幅 292px) を中央寄せ + 下端アンカーで配置する (盤面左上 = (64, 約 193.8)、Next パネルはその右 12px)。レターボックス縮小ではないため盤面は等倍でプレイできる。タイトル / 対戦 / リザルトは縦長ウィンドウでも従来の横長ビュー (800×650) のまま表示する (対戦の縦レイアウトは対象外)。切り替えは `main.ts` の `refreshLayout()` がリサイズ / シーン遷移のたびにビュー寸法・`SceneManager.setViewport()`・背景プレート・ミュートボタン・シングル盤面位置を再計算するだけで、GameState には触らない。
+- **縦持ち 1 人用レイアウト**: ウィンドウが縦長でシングルプレイ中のときだけ、ビューが縦フレーム 420×740 (`PORTRAIT_VIEW_W` × `PORTRAIT_VIEW_H`) になり、`singleLayout('portrait', ...)` が盤面 + Next パネル (コンテンツ幅 292px) を中央寄せ + 下端アンカーで配置する (盤面左上 = (64, 約 193.8)、Next パネルはその右 12px)。レターボックス縮小ではないため盤面は等倍でプレイできる。対戦 / リザルトは縦長ウィンドウでも従来の横長ビュー (800×650) のまま表示する (対戦の縦レイアウトは対象外)。タイトルは #75 時点では横長ビューのままだったが、#85 で portrait 対象になった (設定画面も同様。詳細は直後の #85 節)。切り替えは `main.ts` の `refreshLayout()` がリサイズ / シーン遷移のたびにビュー寸法・`SceneManager.setViewport()`・背景プレート・ミュートボタン・シングル盤面位置に加え、タイトル / 設定シーンの再配置 (`applyLayout`) も再計算するだけで、GameState には触らない。
+- **縦持ちタイトル / 設定レイアウト (Issue #85)**: #85 の追加スコープでタイトル画面と設定画面も portrait 対象になった。シーン別モード表は次の通り (`layoutModeForScene` が純粋関数として決定する)。
+
+  | シーン | 横長ウィンドウ | 縦長ウィンドウ |
+  |---|---|---|
+  | title | landscape (800×650) | portrait (420×740) |
+  | single | landscape (800×650) | portrait (420×740) |
+  | versus | landscape (800×650) | landscape (800×650、レターボックス) |
+  | result | landscape (800×650) | landscape (800×650、レターボックス) |
+  | options | landscape (800×650) | portrait (420×740) |
+
+  タイトル / 設定の配置も `layout.ts` の純粋関数 (`titleLayout(mode)` / `optionsLayout(mode)`、シーン中心原点の座標を返す) が決め、`TitleScene.applyLayout(mode)` / `OptionsScene.applyLayout(mode)` が表示オブジェクトへ反映するだけにする。`refreshLayout()` はアクティブシーンのモードでビュー寸法を決めるのに加え、タイトル / 設定には各シーン自身のゲーティングで求めたモードを毎回適用する (シーンごとに独立、状態は持たず配置だけ再計算)。全面写真は各シーンが自ビューの寸法で cover 計算し直すため、縦フレームでもフレーム全体を覆う。リザルト画面は対象外で、TitleScene と構図コードも共有していない (独自の中心原点定数のみ)。
 
 ### 空中フェーズ (Issue #71)
 
@@ -288,7 +305,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 - **着地**: `findLandingRow` は満杯列 (最上段 row 0 が占有) で `-1` を返す。`lockFallingBlock` は row -1 を盤面に入れず `GameState.overflowBlock` (`{ value, col }`、同時に 1 つだけ) へ固定し、盤面の占有セルへ上書きすることは二度とない (旧仕様の「0 を返して上書き」は廃止。これにより #70 の上書き着地経路は解消)。
 - **連鎖参加**: `findClearablePositions` ははみ出しを自列の縦セグメントでのみ row 0 と連続として扱う (キーは `OVERFLOW_POSITION_KEY = -1`)。例: 上 2 + 下 5 = 7 で両方消える。横セグメントでははみ出しは単独のみ (同時に存在しうるはみ出しは 1 つだけ) で、単独では合計 7 になり得ないため横走査には含めない。`countSevens` もはみ出しの 7 を数える。
 - **重力**: `applyGravity` ははみ出しを自列の最上段より上の値として詰め直しに参加させる。連鎖で自列の下が消えれば盤面内へ沈み込み `overflowBlock` は解消する。列が満杯のままなら残る。
-- **gameover 判定**: 終端 status の確定は従来通り `PlayerBoard.startChainSequence` の runChain 継続内でのみ行う (VersusScene の settled 先着不変条件が依存)。順序は cleared (残 7 が 0) → 水面ルール (はみ出しが残っていれば gameover) → 次スポーン。シングル / 対戦共通で、VersusScene の `onGameOver` も新ルールで発火する。
+- **gameover 判定**: 終端 status の確定は従来通り `PlayerBoard.startChainSequence` の runChain 継続内でのみ行う (VersusScene の settled 先着不変条件が依存)。順序は 水面ルール (はみ出しが残っていれば gameover) → 次スポーン (Issue #83 で cleared 判定を撤去し一本化)。シングル / 対戦共通で、VersusScene の `onGameOver` も新ルールで発火する。
 - **描画**: `BoardRenderer` がはみ出しブロックを積みブロックと同じバネ補間で row -1 に描く。消去時は `notifyCleared` が `OVERFLOW_POSITION_KEY` からゴーストを生成する (泡は盤面外キーを復元できないため BoardEffects 側では出さない)。はみ出し着地では着水スプラッシュ (`onLand`) は出さない (水面より上で水に触れていないため)。
 - **セーブ形式**: `overflowBlock` は gameStateCodec が任意項目として検証・復元する (無ければ「はみ出し無し」)。追加項目のみで破壊的変更ではないため `GAME_STATE_FORMAT_VERSION` は 2 のまま据え置く。
 - **連鎖途中でセーブされたはみ出しの復元セマンティクス (現状仕様)**: 連鎖の途中でセーブされ復元されたはみ出しブロックは、それを生んだ連鎖の確定判定 (沈み込み・消去・水面ルールでの gameover 判定) を受けないまま持ち越され、次のブロックの連鎖が終了した時点で水面ルールにより判定される (その連鎖で自列の下が消えて沈み込めば解消し、残っていれば gameover)。また、連鎖ステップ内の `clearCells` 後・`applyGravity` 前の窓でセーブされた場合は、自列に空きがあってもはみ出しが row -1 に浮いたまま描画される期間が生じ得る (重力は次ブロックの連鎖で消去ステップが実際に回る場合に限って適用される。その連鎖で消去が無ければ重力は適用されず、はみ出しはそのまま残り、連鎖終了後の水面ルール判定を受ける)。いずれの場合もソフトロックにはならない: 次ブロックは通常通りスポーンされ、ゲームは進行する。
@@ -301,7 +318,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 - **接地影**: `PlayerBoard` の最背面に `BeakerPlate.getShadowSprite()` を置く。テクスチャは `plates.ts` の `getContactShadowTexture` (放射グラデーション、紺紫系 `rgb(10,8,28)`、共有 1 枚)、矩形は `layout.ts` の純粋関数 `contactShadowRect` (プレート底面を中心線、幅 = プレート幅 × `CONTACT_SHADOW_WIDTH_RATIO`、高さ `CONTACT_SHADOW_HEIGHT_PX`)、alpha は `CONTACT_SHADOW_ALPHA`。タイトル画面のヒーロービーカーは `BeakerPlate` を使わないため対象外。
 - **厚い底ガラス**: `BeakerPlate.getBaseGlassSprite()` を plate back の直後 (ブロック・コースティクスより前) に重ねる。係数は `plates.ts` の純粋関数 `baseGlassFactor(v)` (バンド開始 = `BEAKER_INNER.bottom` − `BASE_GLASS_RISE_RATIO`、v=1 で 1 の smoothstep)、テクスチャは `getBaseGlassTexture` (2D テクスチャに `baseGlassAlpha(u, v)` を画素ごとに焼き込み、alpha = factor × `BASE_GLASS_MAX_ALPHA` × `baseGlassEdgeFactor` — 左右・下端にフェザーマスクと同じ 12% の縁フェードを含むため、無マスクで重ねても帯の矩形の縁が見えない)。
 - **ブロック内部の透過**: `glassBlock.ts` の本体 α 停止点を名前付き定数 `GLASS_BODY_ALPHA_TOP/MID/BOTTOM` (0.50/0.44/0.60) に切り出し一段下げた。数字レイヤーと表面層は不変。
-- **積層順 (PlayerBoard 内)**: 接地影 → 屈折スプライト (+水域マスク) → ビーカー写真 (+フェザーマスク) → 底ガラス帯 → BeakerFrame back → BoardRenderer → 水面 → 泡 → コースティクス → BeakerFrame front → Next。
+- **積層順 (PlayerBoard 内)**: 接地影 → 屈折スプライト (+水域マスク) → ビーカー写真 (+フェザーマスク) → 底ガラス帯 → BeakerFrame back → BoardRenderer → 水面 → 泡 → 水滴 (Issue #82) → コースティクス → BeakerFrame front → 結露 (Issue #82) → Next。
 - **監視点 (単一責務)**: `BeakerPlate` の保持スプライトは 7 種 (back / backMask / overlay / 屈折 / 屈折マスク / 接地影 / 底ガラス) になった。現状は凝集の範囲内で許容するが、次にプレート系レイヤーを足すときは別ホルダへの分離を検討する。
 
 ### 水面ラインの可読性 (Issue #71 の判断)
@@ -361,23 +378,24 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 | 要素                                      | 役割                                                                          |
 | ----------------------------------------- | ----------------------------------------------------------------------------- |
 | `WaterSurface` (`y=0` 水面)               | 常時 sin 波で揺らぎ、`splash(x, intensity)` で局所波紋を 500ms 発生           |
-| `BubbleParticleSystem` (盤面と同レイヤー) | 半透明白円を上方向にゆっくり立ち上がらせるパーティクル管理 (#19 でも共用予定) |
+| `BubbleParticleSystem` (盤面と同レイヤー) | 泡アートワークのスプライトを上方向にゆっくり立ち上がらせるパーティクル管理 (Issue #82 でスプライト化、#19 でも共用) |
+| `SplashDropletSystem` (盤面と同レイヤー) | 着水時に水面から跳ね上がる水滴しぶき (水面より上専用、Issue #82) |
 | `BoardRenderer.shake(row, col)`           | 着水セルだけを 600ms の減衰横揺れ (`sin(2π·12Hz·t) · (1−age) · 3px`)          |
 
 ### 呼び出しタイミング (`GameScene`)
 
-1. **ブロックが水面を通過したとき** (Issue #68 で変更): スポーンはビーカー上空 (`SPAWN_ROW = -2`) で起きるため、スポーン時点では波紋・泡は出さない (旧 `onSpawn` のスポーン時点スプラッシュは廃止。SFX `block-spawn` はスポーン時に従来通り鳴る)。落下中ブロックの中心が水面 (`board y=0`) を下向きに跨いだフレーム (純粋関数 `enteredWater`: row が -0.5 を跨ぐ) で `PlayerBoard` が `BoardEffects.onEnterWater(col)` を呼ぶ。
+1. **ブロックが水面を通過したとき** (Issue #68 で変更、Issue #82 で水滴化): スポーンはビーカー上空 (`SPAWN_ROW = -2`) で起きるため、スポーン時点では波紋・水滴は出さない (旧 `onSpawn` のスポーン時点スプラッシュは廃止。SFX `block-spawn` はスポーン時に従来通り鳴る)。落下中ブロックの中心が水面 (`board y=0`) を下向きに跨いだフレーム (純粋関数 `enteredWater`: row が -0.5 を跨ぐ) で `PlayerBoard` が `BoardEffects.onEnterWater(col)` を呼ぶ。
    - `WaterSurface.splash(x, 0.7)`: 控えめな波紋。
-   - `BubbleParticleSystem.emitBubbles({ x, y: 0, kind: 'spawn', count: 3 })`: 3 個の泡。
+   - `SplashDropletSystem.emitDroplets({ x, y: 0, count: 8 })`: 8 個の水滴しぶき (Issue #82)。旧 `kind: 'spawn'` の着水泡 3 個は、泡が水面より上へ昇って見える物理的におかしい絵になっていたため廃止し、水面より上は水滴で表現する。
 2. **ブロックが盤面下部 (積層) に着水したとき** (= `tick` 内で `landingRow` に到達した瞬間): `BoardEffects.onLand(row, col)` を呼ぶ。
    - `WaterSurface.splash(x, 1.0)`: 強めの波紋。
    - `BubbleParticleSystem.emitBubbles({ x, y: row*CELL_SIZE + CELL_SIZE/2, kind: 'land', count: 4 })`: 4 個の泡。
    - `BoardRenderer.shake(row, col)`: 着水セルの横揺れ (0.6 秒で減衰)。
-3. **毎フレーム**: `WaterSurface.update()` と `BubbleParticleSystem.update(deltaMS)` を Ticker から呼ぶ (`state.status` に関わらず常駐アニメは続ける)。
+3. **毎フレーム**: `WaterSurface.update()` と `BubbleParticleSystem.update(deltaMS)` と `SplashDropletSystem.update(deltaMS)` を Ticker から呼ぶ (`state.status` に関わらず常駐アニメは続ける)。
 
-### `BubbleKind` の区別 (`spawn` / `land` / `clear`)
+### `BubbleKind` の区別 (`land` / `clear`)
 
-呼び出し元の意図を `kind` で明示する。`spawn` / `land` は #17 で同じパラメータを共有し、`clear` は #19 で別パラメータを持つ (下記)。
+呼び出し元の意図を `kind` で明示する。`land` は #17 由来、`clear` は #19 で別パラメータを持つ (下記)。旧 `spawn` (着水) は Issue #82 で廃止し、水滴 (`SplashDropletSystem`) に置き換えた。
 
 ### 命名注: `emitBubbles`
 
@@ -402,11 +420,11 @@ PIXI の `Container` は `EventEmitter` を継承するため、`emit()` 名は�
 | パラメータ | 値                | 備考                                              |
 | ---------- | ----------------- | ------------------------------------------------- |
 | 個数       | 4 (固定)          | `GameScene.emitClearBubbles` で `count: 4` を渡す |
-| 上昇速度   | -25..-45 px/s     | `'land'` / `'spawn'` (-30..-70) よりも遅め        |
+| 上昇速度   | -25..-45 px/s     | `'land'` (-30..-70) よりも遅め                    |
 | 寿命       | 1500..2500 ms     | 水面に向けてゆっくり昇る尺                        |
 | 半径       | 2..5 px           | 元ブロック (48px 矩形) よりかなり小さい           |
 | 横揺れ     | ±10 px sin        | 周期は他バリアントと共通 (`sin(ageMs / 200)`)     |
-| 色 / alpha | `0xffffff` / 0.55 | 半透明白で水中の気泡感                            |
+| 見た目     | 泡アートワークのスプライト / 基本 alpha 0.55 | Issue #82 でベクター円から写実スプライトに置換 |
 
 ### 呼び出しタイミング (`GameScene`)
 
@@ -428,15 +446,35 @@ dev-doctrine 監査 (規律3: 単一責務) で、`PlayerBoard` が物理・連�
 
 - **API はゲームイベント語彙**: `onEnterWater(col)` (Issue #68 で `onSpawn(col)` から置換。スポーン時ではなく水面通過時に発火) / `onLand(row, col)` / `onClear(positions)` / `update(deltaMS)` / `destroy(options)`。`PlayerBoard` は演出が要る局面で `this.boardEffects?.onXxx(...)` を呼ぶだけで、`emitBubbles` / `splash` / `shake` を直叩きしない (互換ラッパは残さない)。
 - **座標変換は BoardEffects 側**: 「col → セル中心ピクセル (`col*CELL_SIZE + CELL_SIZE/2`)」「clear positions の key (`row*cols+col`) 復元」など演出固有の計算は BoardEffects が持つ。`CELL_SIZE` 依存は BoardEffects に閉じる。
-- **所有権の移譲**: `WaterSurface` / `BubbleParticleSystem` の生成・破棄 (所有) を BoardEffects に移す。`PlayerBoard.initWithState` は両者を生成して addChild (= レイヤー順の制御は統括責務として PlayerBoard が保持) した直後に BoardEffects へ引き渡し、`destroy` 時は `boardEffects.destroy(options)` で破棄する。
+- **所有権の移譲**: `WaterSurface` / `BubbleParticleSystem` / `SplashDropletSystem` (Issue #82 で追加) の生成・破棄 (所有) を BoardEffects に移す。`PlayerBoard.initWithState` は各者を生成して addChild (= レイヤー順の制御は統括責務として PlayerBoard が保持) した直後に BoardEffects へ引き渡し、`destroy` 時は `boardEffects.destroy(options)` で破棄する。
 - **`BoardRenderer` は所有しない**: 盤面・ブロック描画は別責務なので BoardEffects は `BoardRenderer` を持たず、シェイクだけを `ShakeTarget { shake(row, col) }` インターフェース越しに委譲する (循環依存も回避)。
 - **SFX はスコープ外**: `SoundManager` はゲームイベント音であり視覚演出層とは別概念のため BoardEffects に含めない。`block-spawn` / `block-land` 等の SFX 発火は引き続き `PlayerBoard` が演出イベント呼び出しと同じ箇所で行う (Issue #57 はあくまで視覚演出の切り出し)。
 
 挙動は完全不変: 同じイベントで同じ引数 (intensity / count / kind / 座標) の演出が出る。`BoardEffects.test.ts` が各 API → 下位サブシステムの引数を縛り、`PlayerBoard.test.ts` / `VersusScene.test.ts` / `ChainRunner.order.test.ts` が進行ロジックの安全網になる。
 
+## エフェクトアートワーク (Issue #82)
+
+kako のプレイテスト指摘 (ベクターのヒビ・層状の円の発光・輪+点の泡が「丸のパターン」に見える / 着水泡が水面より上に上がるのは物理的におかしい) を受け、消去・泡・着水の見た目を写実アートワークのスプライトに置き換えた。ゲームルール・タイミング (ゴースト 3 段階の境界、`GHOST_DURATION_MS = 1500`) は不変。
+
+- **アセット**: `src/assets/effects.ts` が `fx-crack-{1..4}.png` / `fx-glow-{1,2}.png` / `fx-bubble-{1..4}.png` / `fx-droplet-{1,2}.png` をプレートと同じ流儀で読み込む (生成・加工方法は DESIGN.md §4)。`main.ts` の bootstrap で `loadPlates()` と並べて `loadEffectTextures()` を await する。テクスチャが null (テスト/失敗) のときは、そのアートワーク要素を描かないだけ (旧ベクター描画へのフォールバックはしない)。
+- **消去ゴースト (`BoardRenderer.drawGhost`)**: 崩壊段階のヒビはベクター放射線 → ヒビスプライト (バリアント/回転/反転/スケールは `ghostRand(seed)` で決定的に散らす。暗色 tint の下地 + 白 tint の本描きで「暗い溝 + 白い縁」を再現)。気化段階の発光は層状円 → 発光スプライト (ブロック色 tint + 白芯の小さい重ね)。泡化段階の泡はベクター円 → 泡スプライト。破片 (多角形) と発光微粒子 (小さい点) は従来通り Graphics。
+- **泡は水中専用**: `BubbleParticleSystem` は Graphics から泡スプライトに置換 (バリアント/回転は注入 rng でパーティクルごとに散らす。radius がスプライト半径に写る)。泡の上端 (`y - radius`) が水面 (`y = 0`) に達した泡は水面で弾けるものとして即座に消す (全 kind 共通)。ゴースト側の泡も同様に、水面へ近づくとフェードし上端が水面に達したら描かない。
+- **着水は水滴**: `BoardEffects.onEnterWater` は波紋 (0.7、従来通り) + `SplashDropletSystem` の水滴 8 個。水滴は水面 (y=0) から上向き初速 (-80..-170 px/s) + 重力 (380 px/s²) の放物線で、中心 (軌跡) は水面より上 (y<=0) だけを飛び、水面に戻った瞬間に消える (スポーン直後はスプライトの下半分が水面を跨ぐことがあるが、これは実際のしぶきが半分水に浸かる見た目として許容する)。泡の旧 `'spawn'` kind は廃止した。
+
+## アンビエンス (Issue #82 第2期)
+
+ゲームイベントに紐付かない常駐の「気配」を 3 系統追加した。いずれも装飾スプライトの alpha/scale アニメーションのみで、ルール・物理・スコア・幾何には触れない。
+
+- **環境泡 (所有: `BoardEffects`)**: `BubbleParticleSystem` に kind `'ambient'` (半径 1.5〜3.5px、alpha 0.35、上昇 -20..-34 px/s、寿命 9〜15 秒) を追加し、`BoardEffects` 内のスケジューラが 2.5〜6 秒間隔 (`AMBIENT_BUBBLE_INTERVAL_MIN/MAX_MS`) でランダムな列の最下行中心から 1〜3 個 (`AMBIENT_BUBBLE_COUNT_MIN/MAX`) を発火する。スケジューラは専用 rng とタイマーを持ち、`BoardEffects.update` から進める。新規発生はプレイ中のみ: `PlayerBoard.update` が毎フレーム `setAmbientActive(state.status === 'playing')` を設定し、ポーズ・終了後はタイマーが止まる (既存の泡の上昇・消滅は継続)。対戦では盤面ごとに `BoardEffects` があるため自動で盤面単位になる。水中専用ルール (水面で弾けて消える) は全 kind 共通で環境泡にもそのまま適用される。なおプレート写真に焼き込まれた泡は Issue #82 時点では残置だったが、Issue #92 でプレートを編集再生成して除去した (後述の結露の節も参照)。現在、水中の泡は環境泡のみである。
+- **結露 (所有: `PlayerBoard`、`CondensationSystem`)**: ビーカーの外側のガラス面に付く滴。`PlayerBoard.initWithState` がプレート写真のある場合のみ生成し、`BeakerFrame` front より前 (観る側のガラス表面) に addChild する。所有・破棄は `PlayerBoard` (再初期化時と `destroy` で破棄)。置き場所は `condensationRegions(boardWidth, boardHeight)` (純粋関数) が返す 3 帯のみ: プレート外形矩形 (比率のみから `plateOuterRect` で導出、`BeakerPlate` の逆算と同じ) の内側かつ盤面矩形の外側 (左右のガラス余白 + 水面より上の帯)。「外側」は滴の中心ではなく描画範囲 (extent) で保証する: スポーン位置は滴ごとの最大半径 (`condensationMaxHalfExtents`、最悪で横半分 12.8px / 縦半分 25.6px) で帯の内側へクランプし、上帯から流れ始めた滴は描画範囲の下端が盤面矩形の上端 (y=0) に届く前に消す (左右のガラス余白を流れる滴は描画範囲が盤面の x 範囲と重ならないため、従来通りプレート下部まで流れる)。Issue #92 で追加した制約: 描画範囲の全域がビーカーの実シルエットの内側に収まること。シルエットは `src/assets/plates.ts` の `BEAKER_SILHOUETTE_PROFILE` (純粋データ) として持つ: プレート画像の各行で水平方向の輝度勾配が最大になる列をガラス外形の縁として実測した値で、本体 (v ≤ 0.92) は左 0.083 / 右 0.915 の直線、底は v ≈ 0.92 から丸く窄まり `BEAKER_SILHOUETTE_BOTTOM_V` = 0.965 が底面の下端。`beakerSilhouetteAt(v)` (純粋関数) が節点間を線形補間し、`CondensationSystem.silhouetteCentreRangeX` (純粋関数) が滴の高さ範囲における最内側の左右端から中心 x の許容範囲を導く。スポーン時は選んだ帯で許容範囲へクランプし、シルエットへ寄せた結果が盤面矩形に入る帯は使わない。どの帯にも収まらない滴 (例: 右壁は盤面 240px 換算で約 5px 幅しかなく最小の滴も収まらない) は他の帯を順に試し、それでも収まらなければスポーン自体をしない。流下中は毎フレーム流下先の高さで許容範囲を求めて x を追随させ (底の丸みのテーパーに沿う)、収まる位置が無い高さに達した滴はシルエットの外に出る前に消す。なお Issue #92 ではプレート自体も編集再生成し、焼き込まれていた泡・水滴状の斑点を除去した (構図・水面ライン・シルエットは不変で、`BEAKER_INNER` と上記プロファイルの実測照合済み)。ライフサイクルは growing (4〜9 秒で 1.3〜1.6 倍) → sitting (1 秒ごとの抽選で確率 0.16 で流れ開始、最大 14 秒でフェードアウト) → running (300 px/s² で加速、150px 流れるかプレート下部で消滅、上帯由来は上記の盤面上端ガードが先に効く)。最大同時 6 個、スポーン間隔 1.4〜3.8 秒。シングル (横長・縦持ち) / 対戦とも `PlayerBoard` 経由で出る。旧 `GameScene` 互換モード (app あり) も同じ `PlayerBoard` を使うため結露は出るが、月明かり (下記) は `main.ts` の stage 配線のため互換モード単体では出ない。
+- **シルエットプロファイルの再計測手順 (Issue #92 レビュー S1)**: `BEAKER_SILHOUETTE_PROFILE` は beaker.jpg の実測値であり、プレートを再生成・差し替えたら必ず再照合する。手順: (1) まず寸法が 504×1064 のままかを確認する (`plates.test.ts` の S1 テストが JPEG の SOF マーカーから寸法を検証しており、寸法が変わっていればそこで落ちる。寸法自体が変わった場合は比率の前提が崩れるため、以下の計測を全行やり直す)。(2) 画像をデコードし、各行 y (v = y / 1064) について画素の輝度 (RGB の平均等、行内で一貫した単一の指標) を列ごとに求め、隣接列との輝度差の絶対値 (水平輝度勾配) を取る。その行の左半分で勾配が最大になる列を左の外形縁、右半分で最大になる列を右の外形縁とし、それぞれ画像幅で割って比率 (u) にする。これがその v における {left, right} の生値になる。(3) 節点は、生値を v 方向に並べたときの折れ点に置く: 左右端がほぼ一定の区間 (本体の直線部) は区間の両端だけを節点とし (現行では v=0 と v=0.92)、底の丸みで内側へ寄り始めてからは寄り方 (傾き) が変わる v ごとに節点を置き (現行では v=0.93 / 0.94 / 0.95)、底面の平坦部に入った節点と、ガラスの縁が消える下端の v (= `BEAKER_SILHOUETTE_BOTTOM_V`、現行 0.965) を最後の節点とする。節点値はその v の行の生値を基本とし、近傍行のばらつき (現行の縁測定で 1〜4px 程度) を平滑化するため前後数行の中央値を採る。(4) 測り直した節点列で `BEAKER_SILHOUETTE_PROFILE` を差し替え、`beakerSilhouetteAt` の節点・補間テスト (plates.test.ts の A1〜A11) と結露のシルエット制約テストの期待値を新しい節点に合わせて更新する。計測自体は JPEG デコードを伴うためリポ内のテストでは行わず (寸法の SOF 検証だけをテストに残す)、計測は使い捨てのスクリプトで実施して結果の節点値だけをコードに残す。
+- **月明かり (所有: `main.ts` の stage、`MoonlightRays` + `moonlightParams`)**: selona (kako 自身の別プロジェクト) の `lib/shared/widgets/museum/moonlight/` からの移植。パラメータ系は `moonlightParams.ts` の純粋関数群 (間隔 30〜120 秒、出現長・ピークの重み付き抽選、包絡、姿勢、`moonlightTint`) に切り出し、selona の `Random` は `RandomSource` (`() => number`) に読み替えた。`MoonlightRays` は最大 2 枚のスプライト (blendMode `'screen'`、tint = HSV(215°, 彩度, 1)) を使い回す Container で、待機中はタイマー減算のみ。配線は共有背景経路: `main.ts` が stage に環境プレート (backdrop) の直後・`SceneManager.world` の直前に 1 個だけ置き、ビュー寸法は `refreshLayout()` が `setViewSize` で渡す (portrait 切替時も再設定)。これにより stage の backdrop が見えているシーン (single / portrait / versus / result) では、ビーカーより下の背景レイヤーに、ゲームイベントと無同期で差し込む。タイトル画面は `TitleScene` 自身が全面の環境スプライトを world 内に持つため stage の月明かりはその下に隠れる (スケジューラ自体は動き続ける)。素材は selona の `ray1..4.webp` を 512×768 に縮小した `fx-ray-{1..4}.webp` を `effects.ts` の ray 種別として読み込む。
+
+レイヤー順のまとめ: stage 上は 環境プレート → 月明かり → world (シーン群)。`PlayerBoard` 内は従来順の最後尾側に 結露 (BeakerFrame front の直後、Next パネルの前) が加わる。
+
 ## テスト (Issue #18 / #20 / #17 / #19 / #21 / #22 / #31 / #57)
 
-Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`src/input/**`、`src/scenes/**`、`src/audio/**`** を jsdom 環境、それ以外は Node 環境で動かす (純粋コア `src/persistence/gameStateCodec.test.ts` は Node、localStorage/URL を使う `src/persistence/saveStorage.test.ts` はファイル冒頭の `// @vitest-environment jsdom` ディレクティブで個別に jsdom 指定)。**現状 271 tests passing (14 files)**。
+Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`src/input/**`、`src/scenes/**`、`src/audio/**`** を jsdom 環境、それ以外は Node 環境で動かす (純粋コア `src/persistence/gameStateCodec.test.ts` は Node、localStorage/URL を使う `src/persistence/saveStorage.test.ts` はファイル冒頭の `// @vitest-environment jsdom` ディレクティブで個別に jsdom 指定)。**現状 901 tests passing (35 files)**。
 
 テスト対象:
 
@@ -450,7 +488,7 @@ Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`s
 - `src/scenes/effects/BeakerFrame.test.ts` — `getBackLayer` / `getFrontLayer` の取得、`destroy` 後の二重破棄耐性、デフォルト/カスタムオプションでの生成 (jsdom)。
 - `src/scenes/SceneManager.test.ts` — `navigateTo` の即時スナップ (await 前にカメラが目的地に一致し、時間経過なしに Promise が解決すること)、連続 navigateTo、`applyCamera` の world 座標を検証。
 - `src/scenes/TitleScene.test.ts` — `attachInputs(KeyboardManager)` 経由で 1 / 2 / Escape / Enter が `onSelect('single' / 'versus' / 'exit' / 'single')` を発火することを検証 (jsdom)。
-- `src/scenes/ResultScene.test.ts` — R / Enter で `onRestart`、Escape で `onTitle` が呼ばれること、全 kind (cleared/gameover/win/lose) でコンストラクタが通ること、unsubscribe 後はキーが無効になることを検証 (jsdom)。
+- `src/scenes/ResultScene.test.ts` — R / Enter で `onRestart`、Escape で `onTitle` が呼ばれること、全 kind (cleared/gameover/win/lose) でコンストラクタが通ること、unsubscribe 後はキーが無効になることを検証 (jsdom)。入力猶予期間 (Issue #83、QA83-R 系) は DI した `now` を進める方式で、表示後 999ms の pointertap / Esc / R / Enter / Space が無発火、ちょうど 1000ms 以降は発火、入力なしでは時刻を進めても何も起きない (自動遷移なし) ことを固定。
 - `src/audio/SoundManager.test.ts` — ミュート状態の persist/load、404 graceful、`playSfx` のクローン再生、`playBgm` の loop / cross-fade、`unlock` の AudioContext.resume と再 play を検証 (jsdom + HTMLAudioElement モック)。
 - `src/persistence/gameStateCodec.test.ts` — serialize→deserialize の往復同一性 (空盤 / 全セル / float row / 負速度 / 各 status / 最小盤、参照非共有)、URL セーフ性 (生 `{}"`空白なし)、`deserializeGameState` の検証分岐をデシジョンテーブルで網羅 (壊れ JSON / バージョン不一致 / 寸法不整合 / セル値 0・8 / fallingBlock の col・row 境界 -1/境界/+1 / velocity 負値は受理 / status 妥当性) し不正は null 返却。再開可能性の純粋述語も検証 (`isResumableStatus`: playing/paused→true・cleared/gameover→false、`pickResumableState`: URL 優先→localStorage フォールバック→終端棄却の順序)。冪等・無副作用も検証 (Node、92 ケース)。
 - `src/persistence/saveStorage.test.ts` — localStorage 単一スロットの save/load 往復・キー非衝突・空/壊れ/検証 NG スロット → null、`setItem`/`getItem`/`removeItem` の throw 握りつぶし、`readGameStateFromUrl` の抽出・欠落・先頭 `?` 有無、`toStateQueryParam` の二重 encode なし結合 round-trip を検証 (jsdom、20 ケース)。
@@ -466,7 +504,7 @@ PIXI.Graphics の WebGL/Canvas 描画自体は jsdom では動かない (`Not im
 
 ## カラーマッピング
 
-DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピングしたもの (`src/constants/colors.ts`)。Hex 値は DESIGN.md と完全一致させる。7 はクリア対象ブロックなので、もっとも目立つ Magenta を割り当てている。
+DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピングしたもの (`src/constants/colors.ts`)。Hex 値は DESIGN.md と完全一致させる。7 はお題のターゲットブロックなので、もっとも目立つ Magenta を割り当てている。
 
 | BlockValue | DESIGN.md カラー名 | Hex       |
 | ---------- | ------------------ | --------- |
@@ -482,16 +520,17 @@ DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピン
 
 ## シーン構成 (Issue #21)
 
-タイトル / シングル / 対戦 / リザルトの 4 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する。画面切り替えは即時で、カメラは対象シーンの座標へアニメーションなしにスナップする (旧実装の `cubicInOut` tween によるパン&ズーム遷移は kako の指示で撤去)。
+タイトル / シングル / 対戦 / リザルト / 設定の 5 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する。画面切り替えは即時で、カメラは対象シーンの座標へアニメーションなしにスナップする (旧実装の `cubicInOut` tween によるパン&ズーム遷移は kako の指示で撤去)。
 
 ### 誌面上のシーン配置 (`main.ts`)
 
 | シーン | 誌面ローカル (x, y) | scale | コンポーネント                                                   |
 | ------ | ------------------- | ----- | ---------------------------------------------------------------- |
-| title  | (400, 325)          | 1.0   | `TitleScene` (ロゴ + シングル/対戦/終了の 3 ボタン)              |
+| title  | (400, 325)          | 1.0   | `TitleScene` (ロゴ + シングル/対戦/設定/終了の素のテキストメニュー) |
 | single | (1500, 325)         | 1.0   | `GameScene.board` (シングル用 `PlayerBoard`)                     |
 | versus | (2700, 325)         | 1.0   | `VersusScene` (2 つの `PlayerBoard` を横並び)                    |
 | result | (2000, 1200)        | 1.0   | `ResultScene` (cleared/gameover/win/lose に応じた見出し + score) |
+| options | (400, 1200)        | 1.0   | `OptionsScene` (サウンド ON/OFF 切替 + もどる, Issue #85)        |
 
 座標は誌面ローカル (= world Container の子としての位置)。`SceneManager(VIEW_W, VIEW_H)` がカメラ中心 → ビューポート中心への変換 (`world.x/y/scale`) を担う。
 
@@ -519,15 +558,22 @@ class SceneManager {
 | ------ | ------------------ | ---------------------------------------------------------- |
 | Title  | `1`                | シングル開始 (= single へ navigate)                        |
 | Title  | `2`                | 対戦開始 (= versus へ navigate)                            |
+| Title  | `3`                | 設定 (= options へ navigate, Issue #85)                    |
 | Title  | `Escape` / `Enter` | 終了 (ブラウザでは no-op) / シングル開始                   |
+| Options | `Escape`          | タイトルへ戻る (= title へ navigate)                       |
+| Options | `Enter` / `Space` | サウンド切替 (`SoundManager.toggleMute()`)                 |
 | Single | `← → ↓ P R`        | 既存の GameScene と同じ。タッチも有効                      |
-| Single | (cleared/gameover) | ResultScene へ自動遷移                                     |
+| Single | (gameover) | ResultScene へ自動遷移                                     |
 | Versus | `← → ↓`            | P1 のみ操作可。P2 は本 Issue では待機                      |
 | Result | `R` / `Enter`      | onRestart (シングルなら startSingle、対戦なら startVersus) |
 | Result | `Escape`           | onTitle (タイトルへ navigate)                              |
 
 `KeyboardCommand` に Issue #21 で `select1` / `select2` / `cancel` / `confirm` を追加。
-タイトル/リザルトの選択や戻る操作に使う。
+タイトル/リザルトの選択や戻る操作に使う。Issue #85 で `select3` (キー `3`) を追加し、
+タイトルで「設定」を開くのに使う。設定画面 (`OptionsScene`) は BGM を切り替えず、
+`setActiveScene('options')` は `playBgm` を呼ばない (タイトルの `bgm-title` が鳴り続ける)。
+
+**ResultScene の入力猶予期間 (Issue #83)**: リザルトはゲームオーバーと同瞬間に表示され、プレイ中の連続タップがそのままボタンに当たると意図せず遷移してしまう。そのため `ResultScene` は表示開始から `RESULT_INPUT_GRACE_MS = 1000` ms の間、ボタンの `pointertap` と `attachInputs` の全コマンドを無視する (hover 描画と自動遷移なしは従来通り)。表示開始時刻はコンストラクタで記録し、時刻ソースは `ResultSceneOptions.now` で DI できる (既定 `performance.now()`、`BoardRenderer` / `WaterSurface` と同じ流儀)。シングル / 対戦とも同じ `ResultScene` を使うため追加配線は無く、`main.ts` の `showResult` は `now` を渡さない (既定で動作)。
 
 ## 対戦モード (Issue #21)
 
@@ -546,18 +592,23 @@ VersusScene.transferGarbage(from, to)  ← onChain で呼ばれる
   └─ to.garbageReceived(from.consumePendingGarbage())
 
 PlayerBoard.garbageReceived(count)
-  └─ 上から null セルを探して 1..6 のランダムブロックを最大 count 個埋める
+  └─ 盤面へは書かず、受け側の保留キュー (pendingGarbageIn) に値を確定して積む
+PlayerBoard.startChainSequence (受け側のターン境界)
+  └─ 自分の連鎖解決後・次スポーン前に保留お邪魔を盤面へ落下 → 連鎖解決 →
+     確定盤面でのみ水面判定 (はみ出し残存 / 未配置お邪魔残存で gameover)
 ```
 
 - レート: 連鎖 1 段の消去数の `floor(N / 3)` を相手に送る (= 3 個消すごとに 1 個降る)。
 - 送信タイミング: `onChain` フックは連鎖の各段で呼ばれるので、連鎖中じわじわ相手に降っていく絵になる。
-- 内容: 1..6 のランダム (= ターゲット `7` は送らない。テンポを崩さないため)。
-- 受信側が `playing` 以外 / 連鎖中なら受け取りを破棄する (= バランス調整は後続課題)。
+- 内容: 1..6 のランダム (= ターゲット `7` は送らない。テンポを崩さないため)。値は受け取り時に確定し、保留表示と実際の落下で一致する。
+- 保留キュー (Issue #83、ぷよぷよ式): `pendingGarbageIn` は GameState に入れない PlayerBoard のランタイム状態で、codec の対象外、`initWithState` でリセットする (`pendingGarbageOut` と同じ扱い)。保留中は盤面セルではないため着地・連鎖・水面の各判定に関与しない。受け取りは終端状態 (gameover / cleared) でのみ無視し、連鎖中・ポーズ中でも破棄しない。
+- 落下の配分: キューの順に列 0, 1, 2, … を巡回して 1 個ずつ割り当て、各列のスタック最上部に着地させる決定的方式。満杯列で入らない分は未配置として保持し、お邪魔連鎖の重力で空きができれば再配置する (配置試行は保留総数 + 1 回までの有界ループ)。
+- settle の対象範囲: `settlePendingGarbage` は開始時点の保留分のみをスナップショットとして対象にし、settle 自身の連鎖中に `garbageReceived` で届いた分は対象に含めず保留キューに残して次のターン境界へ持ち越す。新規到着分は配置試行されていないため未配置には数えない。
+- 表示: `BoardRenderer.setPendingGarbage` で同期し、水面のすぐ上 (row -1) に受け取り順で並べ、列数超過分は 1 段ずつ上へ折り返す。落下中ブロックより先に描くため、保留表示は落下ブロックの下に重なる。
 
 ### 勝敗判定
 
-- `cleared` (= 残 7 が 0): **その側の勝ち** (先に消し切った方の勝利)。
-- `gameover` (= 水面ルール: はみ出しブロックが連鎖確定後も残った、Issue #71): **相手の勝ち**。
+- `gameover` (= 水面ルール: はみ出しブロックが連鎖確定後も残った、Issue #71): **相手の勝ち**。勝敗はこれのみで決まる (Issue #83 で cleared 勝利を撤去し一本化)。
 - どちらかが確定したら `settled = true` で以後のコールバックを抑止する。
 - **引き分けは扱わない** (Issue #60 で `onDraw` 撤去)。2 盤面の終了通知は単一スレッドのイベントループ上で必ず逐次発火し、先に走った継続が `settled` を立てて先着で勝者を確定する。「同一フレーム同時終了」は構造的に観測不能なため、引き分け分岐は決して発火しない dead code になる (詳細は `VersusScene.ts` 冒頭コメント)。
 
@@ -598,7 +649,7 @@ PlayerBoard.garbageReceived(count)
 | `block-spawn`    | `PlayerBoard` のスポーン処理 (= 新ブロック投入時。視覚スプラッシュは水面通過時の `onEnterWater`, Issue #68) |
 | `block-clear`    | `runChain` の `onClear` (連鎖各段の消去音)                       |
 | `chain-up`       | 2 連鎖目以降に `block-clear` と重ねて発火                        |
-| `puzzle-cleared` | `state.status = 'cleared'` 遷移時 / 対戦 win 時                  |
+| `puzzle-cleared` | 対戦 win 時 (Issue #83 以降は cleared 遷移自体が無い)                  |
 | `game-over`      | `state.status = 'gameover'` 遷移時 / 対戦 lose 時                |
 | `ui-select`      | タイトル / リザルトのボタン操作 + キーボード confirm/cancel など |
 
@@ -665,8 +716,9 @@ amanuma の盤面は四角い枠ではなく、**ビーカー (理科実験用�
 1. `BeakerFrame.getBackLayer()` — 内部の薄い青 (Cyan) overlay (alpha ~0.10) + 上下の擬似 gradient
 2. `BoardRenderer` — 盤面のブロック (斜光ハイライト・影込み)
 3. `WaterSurface` — 水面の sin 波 + 局所波紋 + 光の筋
-4. `BubbleParticleSystem` — 泡パーティクル (spawn / land / clear)
-5. `BeakerFrame.getFrontLayer()` — ガラスの輪郭 + 口のリップ + 反射ハイライト + 影
+4. `BubbleParticleSystem` — 泡パーティクル (land / clear)
+5. `SplashDropletSystem` — 着水時の水滴しぶき (Issue #82)
+6. `BeakerFrame.getFrontLayer()` — ガラスの輪郭 + 口のリップ + 反射ハイライト + 影
 
 `BeakerFrame` は `Container` 派生だが内部に `back` / `front` を child として持たず、
 それぞれを `getBackLayer()` / `getFrontLayer()` 経由で取り出し、呼び出し側 (PlayerBoard) が

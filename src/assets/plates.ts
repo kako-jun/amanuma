@@ -43,6 +43,65 @@ export const BEAKER_INNER = {
 } as const
 
 /**
+ * ビーカー写真の外形シルエット (Issue #92): 高さ方向の比率 v ごとに、
+ * ガラス外形の左端・右端 (0..1 の比率) を実測したプロファイル。
+ *
+ * 実測方法 (2026-12-06、プレート再生成後も再照合済み): 各行の
+ * 水平方向の輝度勾配が最大になる列を外形の縁として読み取った。
+ * 本体 (v ≤ 0.92) はほぼ直線の円筒で左 0.083 / 右 0.915、底は
+ * v ≈ 0.92 から丸く窄まり、v = {@link BEAKER_SILHOUETTE_BOTTOM_V}
+ * がガラス底面の下端 (これより下は台の反射でガラスは無い)。
+ * 右壁は写真上も薄く (内壁 0.9 に対し外形 0.915)、左壁 (0.128 に
+ * 対し 0.083) より薄いのは実測どおりの非対称性。
+ *
+ * プレート写真は矩形だが、ビーカーの実シルエットはこのプロファイル
+ * の内側だけにある。結露 (CondensationSystem) は滴の描画範囲が
+ * この内側に収まることを保証するために使う。
+ */
+export const BEAKER_SILHOUETTE_PROFILE: readonly {
+  v: number
+  left: number
+  right: number
+}[] = [
+  { v: 0, left: 0.083, right: 0.915 },
+  { v: 0.92, left: 0.083, right: 0.915 },
+  { v: 0.93, left: 0.12, right: 0.88 },
+  { v: 0.94, left: 0.14, right: 0.855 },
+  { v: 0.95, left: 0.19, right: 0.81 },
+  { v: 0.965, left: 0.19, right: 0.81 },
+]
+
+/** ガラス底面の下端の v。これより下にガラス外形は無い (Issue #92)。 */
+export const BEAKER_SILHOUETTE_BOTTOM_V = 0.965
+
+/**
+ * v におけるビーカー外形の左右端 (純粋関数、Issue #92)。
+ * プロファイルの節点間は線形補間する。v が [0, BOTTOM_V] の外なら
+ * null (その高さにガラスは無い)。
+ */
+export function beakerSilhouetteAt(
+  v: number
+): { left: number; right: number } | null {
+  if (!Number.isFinite(v) || v < 0 || v > BEAKER_SILHOUETTE_BOTTOM_V) {
+    return null
+  }
+  const p = BEAKER_SILHOUETTE_PROFILE
+  for (let i = 0; i < p.length - 1; i++) {
+    const a = p[i]
+    const b = p[i + 1]
+    if (v <= b.v) {
+      const t = b.v === a.v ? 0 : (v - a.v) / (b.v - a.v)
+      return {
+        left: a.left + (b.left - a.left) * t,
+        right: a.right + (b.right - a.right) * t,
+      }
+    }
+  }
+  const last = p[p.length - 1]
+  return { left: last.left, right: last.right }
+}
+
+/**
  * 水域だけを透かすときのマスク alpha (Issue #77)。
  *
  * ビーカーは透明なガラスなので、水部分も背後の環境プレートが

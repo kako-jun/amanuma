@@ -4,7 +4,7 @@
  * - 1 個の `Application` (PixiJS) を初期化
  * - 1 個の `KeyboardManager` を window に attach (全シーンで共有)
  * - `SceneManager` の world を stage に追加し、その中に Title / Single / Versus /
- *   Result の 4 シーンを誌面ローカル座標で配置
+ *   Result / Options の 5 シーンを誌面ローカル座標で配置
  * - シーン遷移は `SceneManager.navigateTo()` で即時切り替え (遷移アニメーションなし)
  *
  * 入力フォワーディング:
@@ -13,11 +13,14 @@
  */
 import { Application, Sprite } from 'pixi.js'
 import { getEnvTexture, loadPlates } from './assets/plates'
+import { loadEffectTextures } from './assets/effects'
 import { GameScene } from './scenes/GameScene'
+import { MoonlightRays } from './scenes/effects/MoonlightRays'
 import { SceneManager, type SceneKey } from './scenes/SceneManager'
 import { TitleScene, type TitleAction } from './scenes/TitleScene'
 import { VersusScene } from './scenes/VersusScene'
 import { ResultScene, type ResultKind } from './scenes/ResultScene'
+import { OptionsScene } from './scenes/OptionsScene'
 import { KeyboardManager } from './input/KeyboardManager'
 import { TouchManager } from './input/TouchManager'
 import { createInitialGameState } from './types/GameState'
@@ -72,6 +75,7 @@ const SCENE_TRANSFORMS = {
   single: { x: 1500, y: 325, scale: 1 },
   versus: { x: 2700, y: 325, scale: 1 },
   result: { x: 2000, y: 1200, scale: 1 },
+  options: { x: 400, y: 1200, scale: 1 },
 } as const
 
 async function bootstrap(): Promise<void> {
@@ -96,6 +100,9 @@ async function bootstrap(): Promise<void> {
   // 「場所」にする (真っ黒な虚空に浮かせない)。タイトル画面は
   // TitleScene 側でも同じ写真を全面に持つ。
   await loadPlates()
+  // エフェクトアートワーク (Issue #82: ヒビ/発光/泡/水滴) も装飾レイヤー。
+  // 失敗した点は null のままで、利用側はその要素を描かないだけ。
+  await loadEffectTextures()
   const envTex = getEnvTexture()
   let backdrop: Sprite | null = null
   if (envTex) {
@@ -103,6 +110,12 @@ async function bootstrap(): Promise<void> {
     backdrop.anchor.set(0.5)
     app.stage.addChild(backdrop)
   }
+  // 月明かり (Issue #82 第2期、selona 移植): 環境プレートの真上、
+  // シーン (world) より下の背景レイヤー。全シーン共通の背景経路に
+  // 1 つだけ置くことで single / portrait / versus / title の全てに
+  // 同じ時計で差し込む。ビュー寸法は refreshLayout() が設定する。
+  const moonlight = new MoonlightRays()
+  app.stage.addChild(moonlight)
   // 現在のレイアウト状態 (Issue #75)。ビュー寸法はモードで変わる:
   // 横長は従来の 800×650、縦持ちシングルプレイ時のみ縦フレーム
   // (420×740) になる。実際の再配置は refreshLayout() が担い、
@@ -214,9 +227,6 @@ async function bootstrap(): Promise<void> {
   // 盤面幅/高さの半分だけ左上にオフセットする (initWithState 後に再計算する)。
   sceneManager.world.addChild(gameScene.board)
 
-  gameScene.onCleared = (): void => {
-    showResult({ kind: 'cleared', score: gameScene.getState()?.score })
-  }
   gameScene.onGameOver = (): void => {
     showResult({ kind: 'gameover', score: gameScene.getState()?.score })
   }
@@ -233,13 +243,28 @@ async function bootstrap(): Promise<void> {
   versusScene.y = SCENE_TRANSFORMS.versus.y
   sceneManager.world.addChild(versusScene)
 
+  // --- Options (Issue #85) ---
+  const optionsScene = new OptionsScene({
+    soundManager: sound,
+    onBack: () => {
+      setActiveScene('title')
+      void sceneManager.navigateTo('title')
+    },
+  })
+  optionsScene.x = SCENE_TRANSFORMS.options.x
+  optionsScene.y = SCENE_TRANSFORMS.options.y
+  sceneManager.world.addChild(optionsScene)
+
   // ---------------------------------------------------------------------
-  // レイアウト再計算 (Issue #75)
+  // レイアウト再計算 (Issue #75 / #85)
   // ---------------------------------------------------------------------
-  // ビュー寸法は「ウィンドウが縦長」かつ「シングルプレイ中」のときだけ
-  // 縦フレーム (portrait) になり、それ以外 (タイトル / 対戦 / リザルト、
-  // および横長ウィンドウ) は従来の横長ビューのまま。対戦の縦レイアウトは
+  // ビュー寸法は「ウィンドウが縦長」かつ「portrait レイアウトを持つ
+  // シーン (シングル / タイトル / 設定) がアクティブ」のときだけ
+  // 縦フレーム (portrait) になり、それ以外 (対戦 / リザルト、および
+  // 横長ウィンドウ) は従来の横長ビューのまま。対戦の縦レイアウトは
   // 対象外で、縦長ウィンドウでも横長表示 (レターボックス) を維持する。
+  // タイトル / 設定の内部配置はシーンごとに独立に決まるため、
+  // refreshLayout のたびに各シーン自身のゲーティングで再適用する。
   // 再計算は配置の再計算のみで、GameState には一切触らないため、
   // リサイズ / 回転の途中でゲーム状態は壊れない。
   let layoutMode: LayoutMode = 'landscape'
@@ -254,6 +279,9 @@ async function bootstrap(): Promise<void> {
     const layout = singleLayout(layoutMode, bw, bh)
     gameScene.board.x = SCENE_TRANSFORMS.single.x - viewW / 2 + layout.boardX
     gameScene.board.y = SCENE_TRANSFORMS.single.y - viewH / 2 + layout.boardY
+    // スコア表示 (Issue #83): 盤面の子なので、再配置のたびにビュー右上に
+    // 来るよう盤面ローカル座標を引き直す。
+    gameScene.layoutScoreDisplay(viewW, layout.boardX, layout.boardY)
     // 屈折 (Issue #79): リサイズ毎に盤面のビュー原点を配線し直す。
     gameScene.board.setBackdropContext({
       boardViewX: layout.boardX,
@@ -287,6 +315,7 @@ async function bootstrap(): Promise<void> {
     app.canvas.style.height = `${displayH}px`
 
     sceneManager.setViewport(viewW, viewH)
+    moonlight.setViewSize(viewW, viewH)
 
     if (backdrop && envTex) {
       const coverScale = Math.max(viewW / envTex.width, viewH / envTex.height)
@@ -298,6 +327,15 @@ async function bootstrap(): Promise<void> {
     muteButton.y = MUTE_MARGIN
 
     placeSingleBoard()
+    // タイトル / 設定はシーンごとに独立にレイアウトが決まる (Issue #85):
+    // アクティブでない間も自シーンのモードで配置し直しておくことで、
+    // 遷移した瞬間に正しい構図で表示される。
+    titleScene.applyLayout(
+      layoutModeForScene(window.innerWidth, window.innerHeight, 'title')
+    )
+    optionsScene.applyLayout(
+      layoutModeForScene(window.innerWidth, window.innerHeight, 'options')
+    )
   }
   refreshLayout()
   window.addEventListener('resize', refreshLayout)
@@ -307,6 +345,7 @@ async function bootstrap(): Promise<void> {
   sceneManager.registerScene('single', SCENE_TRANSFORMS.single)
   sceneManager.registerScene('versus', SCENE_TRANSFORMS.versus)
   sceneManager.registerScene('result', SCENE_TRANSFORMS.result)
+  sceneManager.registerScene('options', SCENE_TRANSFORMS.options)
   // 初期カメラは title にスナップ。
   void sceneManager.navigateTo('title')
   setActiveScene('title')
@@ -320,6 +359,8 @@ async function bootstrap(): Promise<void> {
     titleScene.update(ticker.deltaMS)
     gameScene.update(ticker)
     versusScene.update(ticker)
+    // 月明かりはシーン・ゲーム状態と無関係に自律で進める (背景演出)。
+    moonlight.update(ticker.deltaMS)
   })
 
   // --------------------------------------------------------------------
@@ -432,9 +473,13 @@ async function bootstrap(): Promise<void> {
         // result は短い曲なのでループしない。
         sound.playBgm('bgm-result', { fadeMs: 500, loop: false })
         break
+      case 'options':
+        activeUnsub = optionsScene.attachInputs(keyboard)
+        // BGM は切り替えない (タイトルの bgm-title をそのまま鳴らし続ける)。
+        break
     }
     // シーンが変わると縦レイアウトの適用可否も変わるため再計算する
-    // (Issue #75: portrait はシングルプレイ中のみ)。
+    // (Issue #75 / #85: portrait はシングル / タイトル / 設定のみ)。
     refreshLayout()
   }
 
@@ -445,6 +490,10 @@ async function bootstrap(): Promise<void> {
         break
       case 'versus':
         startVersus()
+        break
+      case 'options':
+        setActiveScene('options')
+        void sceneManager.navigateTo('options')
         break
       case 'exit':
         // ブラウザでは閉じられないので no-op (実装方針通り)。
@@ -553,6 +602,9 @@ async function bootstrap(): Promise<void> {
       soundManager: sound,
       onRestart: () => {
         // 直前のモードを判定する: cleared/gameover ならシングル、win/lose なら対戦。
+        // 注 (Issue #83): 'cleared' はスコア制への是正で現行ルールからは
+        // 発生しないが、GameStatus / ResultKind の 'cleared' 温存 (将来の
+        // パズルモード用 + codec 互換) と同じ方針で、この分岐も意図的に残す。
         if (opts.kind === 'cleared' || opts.kind === 'gameover') {
           startSingle()
         } else {

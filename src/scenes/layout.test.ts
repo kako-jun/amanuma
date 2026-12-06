@@ -16,6 +16,8 @@ import {
   NEXT_PANEL_WIDTH_PX,
   PORTRAIT_VIEW_H,
   PORTRAIT_VIEW_W,
+  SCORE_RIGHT_CLEARANCE_PX,
+  SCORE_TOP_PX,
   VIEW_H,
   VIEW_W,
   beakerPlateBottomOverflowPx,
@@ -26,7 +28,10 @@ import {
   contactShadowRect,
   layoutModeForScene,
   layoutModeForWindow,
+  optionsLayout,
   refractionSpritePlacement,
+  scoreDisplayAnchor,
+  titleLayout,
   singleLayout,
   versusLayout,
   viewSizeForMode,
@@ -131,14 +136,30 @@ describe('layout: layoutModeForScene のシーン別ゲーティング (Issue #7
     expect(layoutModeForScene(400, 800, 'single')).toBe('portrait')
   })
 
-  it('L6b: 縦長ウィンドウでもタイトル / 対戦 / リザルトは landscape', () => {
-    expect(layoutModeForScene(400, 800, 'title')).toBe('landscape')
+  it('L6b: 縦長ウィンドウでも対戦 / リザルトは landscape', () => {
     expect(layoutModeForScene(400, 800, 'versus')).toBe('landscape')
     expect(layoutModeForScene(400, 800, 'result')).toBe('landscape')
   })
 
   it('L6c: 横長ウィンドウではシングルプレイ中でも landscape', () => {
     expect(layoutModeForScene(800, 400, 'single')).toBe('landscape')
+  })
+
+  // Issue #85 追加スコープで title / options も portrait 対象になった
+  // (従来は landscape 固定だった期待値を仕様変更に合わせて更新)。
+  it('L6d: 縦長ウィンドウではタイトルも portrait、正方形 (H=W) では landscape (Issue #85)', () => {
+    expect(layoutModeForScene(400, 800, 'title')).toBe('portrait')
+    expect(layoutModeForScene(500, 500, 'title')).toBe('landscape')
+    expect(layoutModeForScene(800, 400, 'title')).toBe('landscape')
+  })
+
+  it('TC-L-01: 縦長ウィンドウでは options も portrait、正方形 (H=W) では landscape (Issue #85)', () => {
+    expect(layoutModeForScene(400, 800, 'options')).toBe('portrait')
+    expect(layoutModeForScene(500, 500, 'options')).toBe('landscape')
+  })
+
+  it('TC-L-02: 横長ウィンドウでも options は landscape (Issue #85)', () => {
+    expect(layoutModeForScene(800, 400, 'options')).toBe('landscape')
   })
 })
 
@@ -480,5 +501,232 @@ describe('layout: refractionSpritePlacement (Issue #79)', () => {
       args.viewH / 2 - (args.envHeight * p.scale) / 2,
       10
     )
+  })
+})
+
+/**
+ * スコア表示の幾何 (Issue #83、DESIGN.md §3 の Scores 規約に基づく配置)。
+ *
+ * スコア表示は盤面 (PlayerBoard) の子としてビュー右上に置かれるため、
+ * `scoreDisplayAnchor` はビュー絶対位置 (右端 = viewW - 48、上端 = 8) を
+ * 盤面ローカル座標へ変換する。盤面 240×480 前提の実値を両モードで固定する。
+ */
+describe('layout: スコア表示アンカー (Issue #83)', () => {
+  it('QA83-20: landscape 実値 → ローカル (472, -95.796)、絶対右端 752・上端 8', () => {
+    const layout = singleLayout('landscape', BOARD_W, BOARD_H)
+    expect(layout.viewW).toBe(800)
+    expect(layout.boardX).toBe(280)
+    expect(layout.boardY).toBeCloseTo(103.796, 3)
+
+    const pos = scoreDisplayAnchor(layout.viewW, layout.boardX, layout.boardY)
+    expect(pos.x).toBe(472)
+    expect(pos.y).toBeCloseTo(-95.796, 3)
+    // 盤面ローカル → ビュー絶対に戻すと右端 752 (= 800 - 48)、上端 8。
+    expect(layout.boardX + pos.x).toBe(752)
+    expect(layout.boardX + pos.x).toBe(layout.viewW - SCORE_RIGHT_CLEARANCE_PX)
+    expect(layout.boardY + pos.y).toBeCloseTo(SCORE_TOP_PX, 10)
+  })
+
+  it('QA83-21: portrait 実値 → ローカル (308, -185.796)、絶対右端 372・上端 8', () => {
+    const layout = singleLayout('portrait', BOARD_W, BOARD_H)
+    expect(layout.viewW).toBe(420)
+    expect(layout.boardX).toBe(64)
+    expect(layout.boardY).toBeCloseTo(193.796, 3)
+
+    const pos = scoreDisplayAnchor(layout.viewW, layout.boardX, layout.boardY)
+    expect(pos.x).toBe(308)
+    expect(pos.y).toBeCloseTo(-185.796, 3)
+    expect(layout.boardX + pos.x).toBe(372)
+    expect(layout.boardX + pos.x).toBe(layout.viewW - SCORE_RIGHT_CLEARANCE_PX)
+    expect(layout.boardY + pos.y).toBeCloseTo(SCORE_TOP_PX, 10)
+  })
+
+  it('QA83-22: 定数 SCORE_TOP_PX=8 / SCORE_RIGHT_CLEARANCE_PX=48 (ミュート帯 40px との間隔 8px)', () => {
+    expect(SCORE_TOP_PX).toBe(8)
+    expect(SCORE_RIGHT_CLEARANCE_PX).toBe(48)
+    // ミュートボタンの占有帯は本体 32px + 右端マージン 8px = 40px。
+    // スコア右端はその帯からさらに 8px 空けた位置になる。
+    const muteBandPx = 32 + 8
+    expect(SCORE_RIGHT_CLEARANCE_PX - muteBandPx).toBe(8)
+  })
+
+  it('QA83-23: boardViewX +10 で x が -10、boardViewY +10 で y が -10 ずれる', () => {
+    const base = scoreDisplayAnchor(800, 280, 100)
+    expect(scoreDisplayAnchor(800, 290, 100).x).toBe(base.x - 10)
+    expect(scoreDisplayAnchor(800, 280, 110).y).toBe(base.y - 10)
+    // ずらしていない軸は不変。
+    expect(scoreDisplayAnchor(800, 290, 100).y).toBe(base.y)
+    expect(scoreDisplayAnchor(800, 280, 110).x).toBe(base.x)
+  })
+
+  it('QA83-24: viewW=48 / 0 の退化入力でも例外なく現行の線形挙動を返す', () => {
+    // viewW=48: 右端クリアランスとちょうど相殺し x = -boardViewX。
+    expect(scoreDisplayAnchor(48, 0, 0)).toEqual({ x: 0, y: 8 })
+    expect(scoreDisplayAnchor(48, 30, 10)).toEqual({ x: -30, y: -2 })
+    // viewW=0: クランプ等は無く、式どおり負値になる (現行挙動の固定)。
+    expect(scoreDisplayAnchor(0, 0, 0)).toEqual({ x: -48, y: 8 })
+  })
+
+  it('QA83-25: layoutScoreDisplay 相当の再計算は冪等 (同一引数で同位置)', () => {
+    const a = scoreDisplayAnchor(800, 280, 103.796)
+    const b = scoreDisplayAnchor(800, 280, 103.796)
+    expect(b).toEqual(a)
+  })
+})
+
+/**
+ * タイトル／設定画面の縦持ち対応 (Issue #85 追加スコープ) のレイアウト固定。
+ * titleLayout / optionsLayout の実値を固定するテストはここが初出。
+ * landscape は「無変更」ではない: title はロゴ組・ヒーローが従来値で、
+ * メニューは 4 項目化後の値 (開始位置 186・行間 42) に変わっており、
+ * options は #85 で新設した画面として新規に定めた値である。
+ * その実態に合う形で、両モードの実値をここで固定する。
+ */
+describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () => {
+  it('TC-85-L-10: titleLayout(landscape) はロゴ組・ヒーローが従来値、メニューが 4 項目化後の値 (開始位置 186・行間 42) で固定される', () => {
+    expect(titleLayout('landscape')).toEqual({
+      mode: 'landscape',
+      viewW: 800,
+      viewH: 650,
+      jpLabelY: -252,
+      logoY: -192,
+      waterlineY: -146,
+      waterlineHalfW: 168,
+      heroHeight: 292,
+      heroCenterY: 30,
+      menuStartY: 186,
+      menuLineHeight: 42,
+      bubbleTopY: -64,
+      bubbleBottomY: 162,
+    })
+  })
+
+  it('TC-85-L-11: titleLayout(portrait) の全フィールドが 420×740 縦フレーム構図の実値と一致する', () => {
+    expect(titleLayout('portrait')).toEqual({
+      mode: 'portrait',
+      viewW: 420,
+      viewH: 740,
+      jpLabelY: -318,
+      logoY: -258,
+      waterlineY: -212,
+      waterlineHalfW: 168,
+      heroHeight: 320,
+      heroCenterY: -30,
+      menuStartY: 180,
+      menuLineHeight: 46,
+      bubbleTopY: -138,
+      bubbleBottomY: 116,
+    })
+  })
+
+  it('TC-85-L-12: portrait では全要素がフレーム (半高 370) 内に収まる', () => {
+    const layout = titleLayout('portrait')
+    const halfH = layout.viewH / 2
+    // 最後尾メニュー (4 項目目) の中心と、その hitArea 下端。
+    const lastCenterY = layout.menuStartY + 3 * layout.menuLineHeight
+    expect(lastCenterY).toBe(318)
+    expect(lastCenterY + layout.menuLineHeight / 2).toBe(341)
+    expect(lastCenterY + layout.menuLineHeight / 2).toBeLessThanOrEqual(halfH)
+    // ロゴ組の最上端 (jpLabel) もフレーム内。
+    expect(layout.jpLabelY).toBe(-318)
+    expect(layout.jpLabelY).toBeGreaterThanOrEqual(-halfH)
+    // 全メニュー項目の中心がフレーム内にある。
+    for (let i = 0; i < 4; i++) {
+      const cy = layout.menuStartY + i * layout.menuLineHeight
+      expect(Math.abs(cy)).toBeLessThanOrEqual(halfH)
+    }
+  })
+
+  it('TC-85-L-13: 泡範囲は両モードとも heroCenterY ± heroHeight/2 からの導出式を満たし top < bottom', () => {
+    for (const mode of ['landscape', 'portrait'] as const) {
+      const layout = titleLayout(mode)
+      expect(layout.bubbleTopY).toBe(
+        layout.heroCenterY - layout.heroHeight / 2 + 52
+      )
+      expect(layout.bubbleBottomY).toBe(
+        layout.heroCenterY + layout.heroHeight / 2 - 14
+      )
+      expect(layout.bubbleTopY).toBeLessThan(layout.bubbleBottomY)
+    }
+  })
+
+  it('TC-85-L-14: optionsLayout(landscape) の全フィールドが新規に定めた 800×650 構図の実値と一致する', () => {
+    expect(optionsLayout('landscape')).toEqual({
+      mode: 'landscape',
+      viewW: 800,
+      viewH: 650,
+      headingY: -110,
+      soundRowY: 0,
+      backRowY: 64,
+      rowHeight: 46,
+    })
+  })
+
+  it('TC-85-L-15: optionsLayout(portrait) の全フィールドが縦フレーム構図の実値と一致する', () => {
+    expect(optionsLayout('portrait')).toEqual({
+      mode: 'portrait',
+      viewW: 420,
+      viewH: 740,
+      headingY: -216,
+      soundRowY: -32,
+      backRowY: 48,
+      rowHeight: 46,
+    })
+  })
+
+  it('TC-85-L-16: options portrait の 2 行は重ならず 34px の死域が残り、rowHeight 46 は両モード不変', () => {
+    const portrait = optionsLayout('portrait')
+    const soundTop = portrait.soundRowY - portrait.rowHeight / 2
+    const soundBottom = portrait.soundRowY + portrait.rowHeight / 2
+    const backTop = portrait.backRowY - portrait.rowHeight / 2
+    const backBottom = portrait.backRowY + portrait.rowHeight / 2
+    expect([soundTop, soundBottom]).toEqual([-55, -9])
+    expect([backTop, backBottom]).toEqual([25, 71])
+    expect(backTop - soundBottom).toBe(34)
+    expect(portrait.rowHeight).toBe(46)
+    expect(optionsLayout('landscape').rowHeight).toBe(46)
+  })
+
+  it('TC-85-L-17: titleLayout / optionsLayout は決定的で、戻りオブジェクトの破壊が次回結果に影響しない', () => {
+    const t1 = titleLayout('portrait')
+    expect(titleLayout('portrait')).toEqual(t1)
+    const o1 = optionsLayout('portrait')
+    expect(optionsLayout('portrait')).toEqual(o1)
+    // 戻り値を破壊しても次の呼び出しは元の実値を返す (共有オブジェクトでない)。
+    t1.menuStartY = 9999
+    o1.soundRowY = 9999
+    expect(titleLayout('portrait').menuStartY).toBe(180)
+    expect(optionsLayout('portrait').soundRowY).toBe(-32)
+  })
+})
+
+describe('layout: layoutModeForScene の境界補完 (Issue #85)', () => {
+  it('TC-85-L-20: 境界+1 (500×501) で title / options / single が portrait', () => {
+    expect(layoutModeForScene(500, 501, 'title')).toBe('portrait')
+    expect(layoutModeForScene(500, 501, 'options')).toBe('portrait')
+    expect(layoutModeForScene(500, 501, 'single')).toBe('portrait')
+  })
+
+  it('TC-85-L-21: 境界+1 (500×501) でも versus / result は landscape', () => {
+    expect(layoutModeForScene(500, 501, 'versus')).toBe('landscape')
+    expect(layoutModeForScene(500, 501, 'result')).toBe('landscape')
+  })
+
+  it('TC-85-L-22: 境界−1 (501×500) では全 5 シーン landscape', () => {
+    for (const scene of [
+      'single',
+      'title',
+      'options',
+      'versus',
+      'result',
+    ] as const) {
+      expect(layoutModeForScene(501, 500, scene)).toBe('landscape')
+    }
+  })
+
+  it('TC-85-L-23: 正方形 (500×500) では single / versus / result が landscape', () => {
+    expect(layoutModeForScene(500, 500, 'single')).toBe('landscape')
+    expect(layoutModeForScene(500, 500, 'versus')).toBe('landscape')
+    expect(layoutModeForScene(500, 500, 'result')).toBe('landscape')
   })
 })

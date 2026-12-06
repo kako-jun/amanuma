@@ -7,6 +7,7 @@
  * ままになる (フォールバック) ことと、ビーカー内側矩形
  * BEAKER_INNER の幾何学的な妥当性を固定する。
  */
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('pixi.js', () => ({
@@ -23,6 +24,9 @@ import {
   BASE_GLASS_MAX_ALPHA,
   BASE_GLASS_RISE_RATIO,
   BEAKER_INNER,
+  BEAKER_SILHOUETTE_BOTTOM_V,
+  BEAKER_SILHOUETTE_PROFILE,
+  beakerSilhouetteAt,
   REFRACTION_BLUR_PX,
   REFRACTION_OFFSET_X_PX,
   REFRACTION_OFFSET_Y_PX,
@@ -1232,5 +1236,150 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
     } finally {
       s.cleanup()
     }
+  })
+})
+
+/**
+ * ビーカー外形シルエット (Issue #92) のテスト。テスト設計の観点番号
+ * (A1〜A11) と対応付けてある。
+ *
+ * プロファイル節点: v=0 / 0.92 は本体平坦部 {0.083, 0.915}、0.93 は
+ * {0.12, 0.88}、0.94 は {0.14, 0.855}、0.95 / 0.965 は底平坦部
+ * {0.19, 0.81}。節点間は線形補間、[0, 0.965] の外は null。
+ */
+describe('beakerSilhouetteAt / BEAKER_SILHOUETTE_PROFILE (Issue #92)', () => {
+  function expectSilhouette(v: number, left: number, right: number): void {
+    const s = beakerSilhouetteAt(v)
+    expect(s).not.toBeNull()
+    expect(s!.left).toBeCloseTo(left, 9)
+    expect(s!.right).toBeCloseTo(right, 9)
+  }
+
+  it('A1: 本体平坦部 (v=0.5) では節点値 {0.083, 0.915} のまま', () => {
+    expectSilhouette(0.5, 0.083, 0.915)
+  })
+
+  it('A2: 補間中点 v=0.925 / 0.935 / 0.945 は隣接節点の線形補間値', () => {
+    // 0.92〜0.93 の中点: {0.083+0.037/2, 0.915−0.035/2}
+    expectSilhouette(0.925, 0.1015, 0.8975)
+    // 0.93〜0.94 の中点: {0.12+0.02/2, 0.88−0.025/2}
+    expectSilhouette(0.935, 0.13, 0.8675)
+    // 0.94〜0.95 の中点: {0.14+0.05/2, 0.855−0.045/2}
+    expectSilhouette(0.945, 0.165, 0.8325)
+  })
+
+  it('A3: 底平坦部 (v=0.9575) では節点値 {0.19, 0.81} のまま一定', () => {
+    expectSilhouette(0.9575, 0.19, 0.81)
+  })
+
+  it('A4: 境界 v=0 — 直前 (−0.001) は null、0 と直後 (0.001) は平坦部の値', () => {
+    expect(beakerSilhouetteAt(-0.001)).toBeNull()
+    expectSilhouette(0, 0.083, 0.915)
+    expectSilhouette(0.001, 0.083, 0.915)
+  })
+
+  it('A5: 境界 v=0.92 — 直前 (0.919) と 0.92 は平坦部、直後 (0.921) は補間が始まる', () => {
+    expectSilhouette(0.919, 0.083, 0.915)
+    expectSilhouette(0.92, 0.083, 0.915)
+    // 0.92〜0.93 区間の t=0.1: {0.083+0.037×0.1, 0.915−0.035×0.1}
+    expectSilhouette(0.921, 0.0867, 0.9115)
+  })
+
+  it('A6: 境界 v=0.93 — 直前 (0.929) は補間値、0.93 は節点値、直後 (0.931) は次区間の補間値', () => {
+    // 0.92〜0.93 区間の t=0.9
+    expectSilhouette(0.929, 0.1163, 0.8835)
+    expectSilhouette(0.93, 0.12, 0.88)
+    // 0.93〜0.94 区間の t=0.1: {0.12+0.02×0.1, 0.88−0.025×0.1}
+    expectSilhouette(0.931, 0.122, 0.8775)
+  })
+
+  it('A7: 境界 v=0.95 — 直前 (0.949) は補間値、0.95 と直後 (0.951) は底平坦部の値', () => {
+    // 0.94〜0.95 区間の t=0.9: {0.14+0.05×0.9, 0.855−0.045×0.9}
+    expectSilhouette(0.949, 0.185, 0.8145)
+    expectSilhouette(0.95, 0.19, 0.81)
+    expectSilhouette(0.951, 0.19, 0.81)
+  })
+
+  it('A8: 境界 v=0.965 (= BOTTOM_V) — 直前 (0.964) と 0.965 は底平坦部、直後 (0.966) は null', () => {
+    expectSilhouette(0.964, 0.19, 0.81)
+    expectSilhouette(0.965, 0.19, 0.81)
+    expect(beakerSilhouetteAt(0.966)).toBeNull()
+  })
+
+  it('A9: v=NaN / +Infinity / −Infinity では例外なく null', () => {
+    expect(() => beakerSilhouetteAt(Number.NaN)).not.toThrow()
+    expect(beakerSilhouetteAt(Number.NaN)).toBeNull()
+    expect(beakerSilhouetteAt(Number.POSITIVE_INFINITY)).toBeNull()
+    expect(beakerSilhouetteAt(Number.NEGATIVE_INFINITY)).toBeNull()
+  })
+
+  it('A10: PROFILE は節点数 6・v 昇順・全節点 left<right・先頭 v=0・末尾 v=BOTTOM_V=0.965', () => {
+    const p = BEAKER_SILHOUETTE_PROFILE
+    expect(p).toHaveLength(6)
+    expect(BEAKER_SILHOUETTE_BOTTOM_V).toBe(0.965)
+    expect(p[0].v).toBe(0)
+    expect(p[p.length - 1].v).toBe(BEAKER_SILHOUETTE_BOTTOM_V)
+    for (let i = 0; i < p.length; i++) {
+      expect(p[i].left).toBeLessThan(p[i].right)
+      if (i > 0) expect(p[i].v).toBeGreaterThan(p[i - 1].v)
+    }
+  })
+
+  it('A11: 純粋性 — 繰り返し呼び出しは同値で、返却オブジェクトの改変は次回に影響しない', () => {
+    const first = beakerSilhouetteAt(0.935)
+    expect(first).not.toBeNull()
+    first!.left = -999
+    first!.right = 999
+    const second = beakerSilhouetteAt(0.935)
+    expect(second).not.toBe(first)
+    expect(second!.left).toBeCloseTo(0.13, 9)
+    expect(second!.right).toBeCloseTo(0.8675, 9)
+    expect(beakerSilhouetteAt(0.935)).toEqual(second)
+  })
+})
+
+/**
+ * beaker.jpg の実寸とシルエットプロファイルの結びつき (Issue #92 レビュー S1)。
+ *
+ * BEAKER_SILHOUETTE_PROFILE / BEAKER_INNER は beaker.jpg (504×1064) の
+ * 実測値であり、プレートを再生成・差し替えると無言に陳腐化する。
+ * 寸法が変われば実測の前提自体が崩れるため、ファイルのバイト列から
+ * JPEG の SOF (Start Of Frame) マーカーを直接読み、寸法を固定する
+ * (JPEG デコードは不要で、追加依存も無い)。寸法が変わった場合は
+ * docs/architecture.md の再計測手順でプロファイルを測り直すこと。
+ */
+describe('beaker.jpg の寸法 (Issue #92 レビュー S1)', () => {
+  /** JPEG バイト列から SOF0/1/2 マーカーの寸法 (幅・高さ) を読む。 */
+  function jpegDimensions(bytes: Uint8Array): {
+    width: number
+    height: number
+  } {
+    expect(bytes[0]).toBe(0xff)
+    expect(bytes[1]).toBe(0xd8) // SOI
+    let offset = 2
+    while (offset + 1 < bytes.length) {
+      expect(bytes[offset]).toBe(0xff)
+      const marker = bytes[offset + 1]
+      // SOF0 (0xC0) / SOF1 (0xC1) / SOF2 (0xC2): セグメント長 (2) の
+      // 次に精度 (1)・高さ (2)・幅 (2) がビッグエンディアンで並ぶ。
+      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+        const height = (bytes[offset + 5] << 8) | bytes[offset + 6]
+        const width = (bytes[offset + 7] << 8) | bytes[offset + 8]
+        return { width, height }
+      }
+      // スタンドアロンマーカー (長さフィールド無し) は 2 バイトで進む。
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) {
+        offset += 2
+        continue
+      }
+      const segmentLength = (bytes[offset + 2] << 8) | bytes[offset + 3]
+      offset += 2 + segmentLength
+    }
+    throw new Error('SOF マーカーが見つからない')
+  }
+
+  it('S1: beaker.jpg は 504×1064 (シルエット実測の前提寸法)', () => {
+    const bytes = readFileSync(new URL('./beaker.jpg', import.meta.url))
+    expect(jpegDimensions(bytes)).toEqual({ width: 504, height: 1064 })
   })
 })

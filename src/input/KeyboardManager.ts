@@ -14,6 +14,7 @@
  *   r / R      → 'restart'
  *   1          → 'select1'        (Issue #21: タイトル画面で「シングル」)
  *   2          → 'select2'        (Issue #21: タイトル画面で「対戦」)
+ *   3          → 'select3'        (Issue #85: タイトル画面で「設定」)
  *   Escape     → 'cancel'         (Issue #21: タイトル/リザルトで「キャンセル / タイトルへ」)
  *   Enter / 空白 → 'confirm'       (Issue #21: リザルト等での「もう一度」)
  *   m / M      → 'mute'           (Issue #22: ミュート切替)
@@ -32,6 +33,7 @@ export type KeyboardCommand =
   | 'restart'
   | 'select1'
   | 'select2'
+  | 'select3'
   | 'cancel'
   | 'confirm'
   | 'mute'
@@ -115,6 +117,8 @@ export class KeyboardManager {
         return 'select1'
       case '2':
         return 'select2'
+      case '3':
+        return 'select3'
       case 'Escape':
         return 'cancel'
       case 'Enter':
