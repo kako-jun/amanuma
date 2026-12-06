@@ -214,9 +214,6 @@ async function bootstrap(): Promise<void> {
   // 盤面幅/高さの半分だけ左上にオフセットする (initWithState 後に再計算する)。
   sceneManager.world.addChild(gameScene.board)
 
-  gameScene.onCleared = (): void => {
-    showResult({ kind: 'cleared', score: gameScene.getState()?.score })
-  }
   gameScene.onGameOver = (): void => {
     showResult({ kind: 'gameover', score: gameScene.getState()?.score })
   }
@@ -269,6 +266,9 @@ async function bootstrap(): Promise<void> {
     const layout = singleLayout(layoutMode, bw, bh)
     gameScene.board.x = SCENE_TRANSFORMS.single.x - viewW / 2 + layout.boardX
     gameScene.board.y = SCENE_TRANSFORMS.single.y - viewH / 2 + layout.boardY
+    // スコア表示 (Issue #83): 盤面の子なので、再配置のたびにビュー右上に
+    // 来るよう盤面ローカル座標を引き直す。
+    gameScene.layoutScoreDisplay(viewW, layout.boardX, layout.boardY)
     // 屈折 (Issue #79): リサイズ毎に盤面のビュー原点を配線し直す。
     gameScene.board.setBackdropContext({
       boardViewX: layout.boardX,
@@ -538,6 +538,9 @@ async function bootstrap(): Promise<void> {
       soundManager: sound,
       onRestart: () => {
         // 直前のモードを判定する: cleared/gameover ならシングル、win/lose なら対戦。
+        // 注 (Issue #83): 'cleared' はスコア制への是正で現行ルールからは
+        // 発生しないが、GameStatus / ResultKind の 'cleared' 温存 (将来の
+        // パズルモード用 + codec 互換) と同じ方針で、この分岐も意図的に残す。
         if (opts.kind === 'cleared' || opts.kind === 'gameover') {
           startSingle()
         } else {

@@ -170,6 +170,40 @@ export function boardTopForBottomAnchor(
   )
 }
 
+/**
+ * スコア表示 (Issue #83) の上端マージン [px] (ビュー左上原点)。
+ * ミュートボタン (main.ts が上端 8px に配置) と上端を揃える。
+ */
+export const SCORE_TOP_PX = 8
+
+/**
+ * スコア表示の右端からビュー右端までの距離 [px] (Issue #83)。
+ *
+ * ビュー右上にはミュートボタン (32px、本体右端から 8px マージン =
+ * 右端から 40px の帯を占有) が固定配置されるため、スコアの右端は
+ * そこからさらに 8px の間隔を空けた位置 (= 右端から 48px) に置く。
+ */
+export const SCORE_RIGHT_CLEARANCE_PX = 48
+
+/**
+ * スコア表示のアンカー点 (右上) の PlayerBoard ローカル座標 (Issue #83)。
+ *
+ * スコア表示はシングルの盤面 (PlayerBoard) の子として world に載るため、
+ * ビュー右上の絶対位置を盤面ローカル座標へ変換して返す。盤面のビュー
+ * 座標は main.ts のレイアウト再計算が動かすので、再計算のたびに本関数で
+ * 引き直すことで横長 / 縦長のどちらのビューでも右上を保つ。
+ */
+export function scoreDisplayAnchor(
+  viewWidthPx: number,
+  boardViewX: number,
+  boardViewY: number
+): { x: number; y: number } {
+  return {
+    x: viewWidthPx - SCORE_RIGHT_CLEARANCE_PX - boardViewX,
+    y: SCORE_TOP_PX - boardViewY,
+  }
+}
+
 /** 縦長ビューの論理サイズ (縦持ちシングルプレイ専用, Issue #75)。 */
 export const PORTRAIT_VIEW_W = 420
 export const PORTRAIT_VIEW_H = 740
