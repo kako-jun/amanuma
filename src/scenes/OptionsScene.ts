@@ -32,11 +32,7 @@ import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_BG, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 import { getEnvTexture } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
-import {
-  optionsLayout,
-  type LayoutMode,
-  type OptionsLayout,
-} from './layout'
+import { optionsLayout, type LayoutMode, type OptionsLayout } from './layout'
 
 export interface OptionsSceneOptions {
   /** タイトルへ戻る通知。 */
@@ -212,7 +208,10 @@ export class OptionsScene extends Container {
 
     if (this.envSprite) {
       const tex = this.envSprite.texture
-      const scale = Math.max(layout.viewW / tex.width, layout.viewH / tex.height)
+      const scale = Math.max(
+        layout.viewW / tex.width,
+        layout.viewH / tex.height
+      )
       this.envSprite.scale.set(scale)
     }
     if (this.grade) {
@@ -226,11 +225,7 @@ export class OptionsScene extends Container {
     if (this.backRow) this.placeRow(this.backRow, layout.backRowY, layout)
   }
 
-  private placeRow(
-    row: RowEntry,
-    cy: number,
-    layout: OptionsLayout
-  ): void {
+  private placeRow(row: RowEntry, cy: number, layout: OptionsLayout): void {
     row.centerY = cy
     row.text.y = cy
     row.hitArea.y = -layout.rowHeight / 2

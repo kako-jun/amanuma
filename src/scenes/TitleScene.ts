@@ -34,11 +34,7 @@ import {
   getFeatherTexture,
 } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
-import {
-  titleLayout,
-  type LayoutMode,
-  type TitleLayout,
-} from './layout'
+import { titleLayout, type LayoutMode, type TitleLayout } from './layout'
 
 export type TitleAction = 'single' | 'versus' | 'options' | 'exit'
 
@@ -200,8 +196,7 @@ export class TitleScene extends Container {
         baseX: ((i * 104729) % 120) - 60,
         y:
           layout.bubbleTopY +
-          (((i * 31) % 100) / 100) *
-            (layout.bubbleBottomY - layout.bubbleTopY),
+          (((i * 31) % 100) / 100) * (layout.bubbleBottomY - layout.bubbleTopY),
         radius,
         speed: 4 + ((i * 13) % 7), // 4..10 px/s
         phase: i * 1.93,
@@ -250,7 +245,10 @@ export class TitleScene extends Container {
 
     if (this.envSprite) {
       const tex = this.envSprite.texture
-      const scale = Math.max(layout.viewW / tex.width, layout.viewH / tex.height)
+      const scale = Math.max(
+        layout.viewW / tex.width,
+        layout.viewH / tex.height
+      )
       this.envSprite.scale.set(scale)
     }
     if (this.grade) {
@@ -276,8 +274,7 @@ export class TitleScene extends Container {
     const prevSpan = prev.bubbleBottomY - prev.bubbleTopY
     for (const b of this.bubbles) {
       const p = prevSpan > 0 ? (b.y - prev.bubbleTopY) / prevSpan : 0
-      b.y =
-        layout.bubbleTopY + p * (layout.bubbleBottomY - layout.bubbleTopY)
+      b.y = layout.bubbleTopY + p * (layout.bubbleBottomY - layout.bubbleTopY)
       b.g.y = b.y
     }
 
