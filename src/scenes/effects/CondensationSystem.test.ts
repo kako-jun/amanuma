@@ -1767,7 +1767,7 @@ describe('スポーン間隔と流れ確率の境界 (Issue #94)', () => {
 })
 
 /**
- * ケース29/30/33 共通シナリオ: 上帯の滴 B (60, −11.7) が流れ落ち、
+ * ケース30/33 共通シナリオ: 上帯の滴 B (60, −11.7) が流れ落ち、
  * 前面で成長中の滴 A (60, 30) へ接近する。B は先にスポーンし
  * 成長時間を最長にして A のスポーン (t=14000) までは流れ始めない。
  * B が running になるのは t≈16950 で、その後は 1ms 刻みで
@@ -1859,6 +1859,98 @@ function observeApproach(): {
 }
 
 /**
+ * ケース29 シナリオ (接線通過): 前面の滴 R (100, 60) が流れ落ち、
+ * 前面で成長中の滴 G (119.26, 90) の脇をかすめて通る。
+ *
+ * 正面接近 (ケース30/33 のシナリオ) では成長上限が観測できない:
+ * 成長上限の発動条件 (距離 < 自分の無頭打ち半径 + 相手半径 + gap) と
+ * 流下滴の干渉消去の発動条件は同じ不等式で、成長側は相手の
+ * 前フレームの形状で上限を計算するため、接近中の相手は上限が
+ * 効く前に自らの干渉判定で消えてしまう。接線通過では最接近点で
+ * 距離の時間変化がほぼ 0 になるため、相手が消去されずに済んだ
+ * 最接近フレームの形状に対して次のフレームで上限が効き、
+ * 「1 フレーム分の成長量 − 最接近時の gap 余裕」だけの deficit が
+ * 観測できる (実測: 最接近時の gap 余裕 ≈0.0003px、deficit
+ * ≈0.0695px、G の 1 フレーム成長量は ≈0.0698px)。
+ *
+ * R は成長時間を最長 (8950ms) にして G のスポーン (t=14000) 後も
+ * しばらく静止し、t=17000 から流れ始める。G は成長時間が最短
+ * (4000ms) で、R の通過 (G の年齢 3200〜3300ms) 時も成長中。
+ * 観測は 100ms 刻み (deficit は 1 フレームの成長量で決まるため、
+ * 刻みが粗いほど大きく観測できる)。
+ */
+interface TangentialStep {
+  gRadius: number
+  /** G の年齢から計算した、頭打ちが無い場合の G の半径。 */
+  gUncappedRadius: number
+  /** R が生存しているステップでは中心間距離、消滅後は null。 */
+  distance: number | null
+  rRadius: number | null
+  gPhase: string
+}
+
+function observeTangentialPass(): {
+  steps: TangentialStep[]
+  rGone: boolean
+} {
+  const rng = scriptedRng(
+    [
+      0,
+      0,
+      0.9,
+      0.99,
+      0.99,
+      0.99,
+      100 / 240,
+      60 / 480,
+      0.5, // R: front (100, 60)
+      0,
+      0.9,
+      0.99,
+      0.99,
+      0,
+      119.26 / 240,
+      90 / 480,
+      0.5, // G: front (119.26, 90)
+    ],
+    0 // 以降は流れ抽選に常時当たる列
+  )
+  const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+  const steps: TangentialStep[] = []
+  let rGone = false
+  // G のスポーンは 140 フレーム目 (100ms × 140 = 14000ms)。
+  // 185 フレーム (G の年齢 4600ms、成長完了後) まで観測する。
+  for (let frame = 1; frame <= 185; frame++) {
+    sys.update(100)
+    if (frame < 140) continue
+    const positions = sys.dropletPositions()
+    const extents = sys.dropletExtents()
+    const phases = sys.dropletPhases()
+    // スポーン順は R (index 0)、G (index 1)。R 消滅後は G が
+    // index 0 に繰り上がる。G は静止滴なので位置では判別しない。
+    const gIdx = positions.length === 2 ? 1 : 0
+    if (positions.length < 2) rGone = true
+    const gAgeMs = 100 * (frame - 139)
+    steps.push({
+      gRadius: radiusOf(extents[gIdx]),
+      gUncappedRadius:
+        (7.485 * 1.25 * (1 + 0.597 * Math.min(1, gAgeMs / 4000))) / 2,
+      distance:
+        positions.length === 2
+          ? Math.hypot(
+              positions[0].x - positions[1].x,
+              positions[0].y - positions[1].y
+            )
+          : null,
+      rRadius: positions.length === 2 ? radiusOf(extents[0]) : null,
+      gPhase: phases[gIdx],
+    })
+  }
+  sys.destroy()
+  return { steps, rGone }
+}
+
+/**
  * ケース34/35 共通シナリオ: 前面の滴 B (60, 40) が流れ落ち、
  * 前面の滴 A (60, 100) へ接近する。B は伸びながら加速するため、
  * 干渉判定には伸びで増えた半径が効く。
@@ -1933,40 +2025,45 @@ function observeFrontApproach(): {
 }
 
 describe('成長頭打ちと流下干渉 (Issue #94)', () => {
-  it('ケース29: 正面接近では成長上限より干渉消去が先行し、pairwise 不変条件が常に保たれる', () => {
-    // 観点の正確化 (司令塔判断): 当初は「流下滴の接近で成長中の滴が
-    // condensationGrowthLimit で頭打ちする」ことの観測を狙ったが、
-    // 実測では頭打ちは発動しなかった。理由は構造的で、成長上限の
-    // 閾値 (距離 − 相手半径 − gap) と流下滴の干渉消去の閾値が一致し、
-    // かつ両者が同じフレームの保存済み半径で判定されるため、
-    // 上限が効く前に干渉消去が常に先行する (発動窓は相手半径の
-    // 1 フレーム分の成長量 ≈0.0003px しかない)。接線通過シナリオ
-    // (最接近距離を 0.01px 刻みで走査) でも、通過できる条件では
-    // deficit は全域 0、最大でも消去フレームの 0.00024px だった。
-    // したがって成長上限そのものは純粋関数 condensationGrowthLimit
-    // の単体テスト (ケース12〜14) で担保し、システムレベルでは
-    // 「スポーン時の最大半径分離 + 干渉消去により pairwise の
-    // 非重なり不変条件が常に保たれる」ことをここで固定する。
-    const { steps, bGone, aRadiiAfterBGone } = observeApproach()
-    expect(bGone).toBe(true)
+  it('ケース29: 接線通過する流下滴の脇では成長中の滴が頭打ちし、通過後に成長を再開する', () => {
+    // 当初は正面接近シナリオで頭打ちの観測を狙ったが、そちらでは
+    // 成長上限の閾値と流下滴の干渉消去の閾値が一致し、消去が
+    // 常に先行して deficit は ≈0 だった (ケース30/33 がその
+    // シナリオで不変条件側を固定している)。接線通過では最接近点で
+    // 距離の時間変化がほぼ 0 になり、相手が消去されずに済むため、
+    // システムレベルでも上限の発動が観測できる。シナリオの詳細と
+    // 実測値は observeTangentialPass のコメント参照。
+    const { steps, rGone } = observeTangentialPass()
     expect(steps.length).toBeGreaterThan(0)
-    // 全ステップで pairwise の gap 3 が保たれる (不変条件)。
+    expect(rGone).toBe(true)
+    // R が G の脇をかすめる最接近フレーム (gap 余裕 ≈0.0003px) の
+    // 形状に対して次のフレームで成長上限が効き、G の半径は
+    // 「頭打ちなしの成長曲線」を明確に下回る (実測 deficit
+    // ≈0.0695px = 1 フレーム成長量 ≈0.0698px − gap 余裕)。
+    const deficits = steps.map(s => s.gUncappedRadius - s.gRadius)
+    const maxDeficit = Math.max(...deficits)
+    expect(maxDeficit).toBeGreaterThan(0.05)
+    // 頭打ちは最接近直後の 1 フレームだけに局在する。
+    expect(deficits.filter(d => d > 0.01).length).toBe(1)
+    // 頭打ちしたフレームを境に、G は成長を再開して頭打ち時の
+    // 半径を超え、最終的に目標倍率の半径 (7.485 × 1.597 ×
+    // 1.25 / 2 ≈ 7.471) まで育つ。
+    const cappedIdx = deficits.indexOf(maxDeficit)
+    const cappedRadius = steps[cappedIdx].gRadius
+    expect(steps[cappedIdx].gPhase).toBe('growing')
+    const after = steps.slice(cappedIdx + 1)
+    expect(Math.max(...after.map(s => s.gRadius))).toBeGreaterThan(
+      cappedRadius + 0.05
+    )
+    expect(steps[steps.length - 1].gRadius).toBeCloseTo(7.471, 2)
+    // 全ステップで pairwise の gap 3 が保たれる (頭打ちは上限側が
+    // gap を割り込む前に効いている)。
     for (const s of steps) {
+      if (s.distance === null || s.rRadius === null) continue
       expect(s.distance).toBeGreaterThanOrEqual(
-        s.aRadius + s.bRadius + CONDENSATION_MIN_GAP_PX - 1e-9
+        s.gRadius + s.rRadius + CONDENSATION_MIN_GAP_PX - 1e-9
       )
     }
-    // A の半径は接近の全期間、頭打ちなしの成長曲線と一致する
-    // (成長上限は発動せず、干渉消去が先行したことの実測ピン)。
-    const maxDeficit = Math.max(
-      ...steps.map(s => s.aUncappedRadius - s.aRadius)
-    )
-    expect(maxDeficit).toBeLessThan(1e-9)
-    // B は running のまま干渉消去され、A はその後も成長を続ける。
-    expect(steps[steps.length - 1].bPhase).toBe('running')
-    const lastBefore = steps[steps.length - 1].aRadius
-    expect(aRadiiAfterBGone.length).toBeGreaterThan(1)
-    expect(Math.max(...aRadiiAfterBGone)).toBeGreaterThan(lastBefore)
   })
 
   it('ケース30: 接近シナリオの全ステップで pairwise の gap 3 が保たれる', () => {
