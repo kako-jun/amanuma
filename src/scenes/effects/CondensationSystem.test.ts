@@ -32,7 +32,7 @@ import {
   plateOuterRect,
   silhouetteCentreRangeX,
 } from './CondensationSystem'
-import type { CondensationRegion } from './CondensationSystem'
+import type { CondensationRegion, PlateRect } from './CondensationSystem'
 import {
   BEAKER_INNER,
   BEAKER_SILHOUETTE_PROFILE,
@@ -1357,6 +1357,34 @@ describe('純粋関数の単体 (Issue #94)', () => {
     }
   })
 
+  it('ケース62: condensationGrowthLimit は既に干渉圏内にある隣接滴では負値を返さず 0 にクランプされる (下限クランプの固定)', () => {
+    // baseSize 10 → 単位半径 6.25。相手半径 5・gap 3 なので、生の上限が
+    // 負になるのは中心間距離 < 5 + 3 = 8 の配置 (既に干渉圏内)。
+    const self = { x: 0, y: 0, baseSizePx: 10 }
+    // 距離 5: 生の上限 (5 − 5 − 3) / 6.25 = −0.48 → 0 にクランプ。
+    expect(
+      condensationGrowthLimit(self, [{ x: 5, y: 0, radiusPx: 5 }])
+    ).toBe(0)
+    // 同位置 (距離 0): 生の上限 (0 − 5 − 3) / 6.25 = −1.28 → 0。
+    expect(
+      condensationGrowthLimit(self, [{ x: 0, y: 0, radiusPx: 5 }])
+    ).toBe(0)
+    // 複数隣接でも、最小の生上限が負なら結果は 0 (負にはならない)。
+    const limit = condensationGrowthLimit(self, [
+      { x: 100, y: 0, radiusPx: 5 },
+      { x: 3, y: 4, radiusPx: 5 },
+    ])
+    expect(limit).toBe(0)
+    expect(limit).toBeGreaterThanOrEqual(0)
+    // ケース15 との整合: baseSizePx<=0・NaN では単位半径が正でないため
+    // クランプ以前に早期 return で Infinity になり、0 にはならない。
+    expect(
+      condensationGrowthLimit({ x: 0, y: 0, baseSizePx: 0 }, [
+        { x: 0, y: 0, radiusPx: 5 },
+      ])
+    ).toBe(Infinity)
+  })
+
   it('ケース16: pickCondensationRegion は空配列で null', () => {
     expect(pickCondensationRegion([], 0.5)).toBeNull()
   })
@@ -1395,6 +1423,29 @@ describe('純粋関数の単体 (Issue #94)', () => {
   it('ケース19: pickCondensationRegion は roll=1.0 (契約外) で最終要素を返す現行フォールスルーを固定する', () => {
     const regions = condensationRegions(BOARD_W, BOARD_H)
     expect(pickCondensationRegion(regions, 1.0)?.side).toBe('front')
+  })
+
+  it('ケース61: pickCondensationRegion は負値 roll で先頭要素、NaN roll で最終要素を返す現行挙動を固定する', () => {
+    const regions = condensationRegions(BOARD_W, BOARD_H)
+    // 定義順 [left(2), right(1), top(2), front(5)]、total=10。
+    // 負値 roll: rest = roll × total が負で始まり、最初の帯の重みを
+    // 引いても rest < 0 のままなので、即座に先頭要素を返す。
+    expect(pickCondensationRegion(regions, -0.5)?.side).toBe('left')
+    expect(pickCondensationRegion(regions, -1)?.side).toBe('left')
+    expect(pickCondensationRegion(regions, -100)?.side).toBe('left')
+    // NaN roll: rest が NaN になり、NaN < 0 は全帯で false のため
+    // ループを素通りし、フォールスルーで最終要素を返す。
+    expect(pickCondensationRegion(regions, Number.NaN)?.side).toBe('front')
+    // 「先頭／最終」は重み順ではなく配列順であることの固定:
+    // front 先頭の並べ替えでは負値 → front、NaN → 最終要素の top。
+    const reordered: CondensationRegion[] = [
+      regions[3],
+      regions[0],
+      regions[1],
+      regions[2],
+    ]
+    expect(pickCondensationRegion(reordered, -0.5)?.side).toBe('front')
+    expect(pickCondensationRegion(reordered, Number.NaN)?.side).toBe('top')
   })
 })
 
@@ -2592,6 +2643,30 @@ describe('頻度 (Issue #94)', () => {
   })
 })
 
+/**
+ * {@link expectExtentWithinSilhouette} の任意寸法版 (ケース60 用)。
+ * プレート外形を引数の寸法から導出し、extent の上下端とその間の
+ * 全節点でシルエット内側にあることを検証する。
+ */
+function expectExtentWithinSilhouetteFor(plate: PlateRect, e: Extent): void {
+  const vTop = (e.y - e.halfHeight - plate.y) / plate.height
+  const vBottom = (e.y + e.halfHeight - plate.y) / plate.height
+  const vs = [vTop, vBottom]
+  for (const knot of BEAKER_SILHOUETTE_PROFILE) {
+    if (knot.v > vTop && knot.v < vBottom) vs.push(knot.v)
+  }
+  for (const v of vs) {
+    const s = beakerSilhouetteAt(v)
+    expect(s).not.toBeNull()
+    expect(e.x - e.halfWidth).toBeGreaterThanOrEqual(
+      plate.x + s!.left * plate.width - 1e-9
+    )
+    expect(e.x + e.halfWidth).toBeLessThanOrEqual(
+      plate.x + s!.right * plate.width + 1e-9
+    )
+  }
+}
+
 describe('ライフサイクル横断シミュレーション (Issue #94)', () => {
   it('ケース54/55/56: 長時間 sim の全ステップで pairwise・シルエット・front 上限が保たれ、全フェーズと front 滴が現れる', () => {
     const phasesSeen = new Set<string>()
@@ -2640,6 +2715,70 @@ describe('ライフサイクル横断シミュレーション (Issue #94)', () =
       }
       sys.destroy()
     }
+    expect(frontSeen).toBe(true)
+    expect(phasesSeen).toContain('growing')
+    expect(phasesSeen).toContain('sitting')
+    expect(phasesSeen).toContain('running')
+    expect(phasesSeen).toContain('fading')
+  })
+
+  it('ケース60: 小寸法 120×640 でも長時間 sim の全ステップで pairwise・シルエット・front 上限が保たれる', () => {
+    // ケース54/55/56 の寸法違い版。本番の盤面は 5×10 セル × 48px =
+    // 240×480 固定で縦持ち・対戦でも寸法は変わらないが、小幅では
+    // left/right 帯が細り front 比率が上がるため、小寸法でも同じ
+    // 不変条件がライフサイクル全期間で保たれることを固定する。
+    const W = 120
+    const H = 640
+    const plate = plateOuterRect(W, H)
+    const phasesSeen = new Set<string>()
+    let frontSeen = false
+    const sys = new CondensationSystem(W, H, lcg(42))
+    // 前ステップで盤面と重なっていた滴の位置 (移行フレームの
+    // 幅上限の例外判定用、ケース54/55/56 と同じ)。
+    let prevBoardPositions: Array<{ x: number; y: number }> = []
+    for (let step = 0; step < 1500; step++) {
+      sys.update(100)
+      const extents = sys.dropletExtents()
+      const phases = sys.dropletPhases()
+      for (const p of phases) phasesSeen.add(p)
+      // 全滴の extent がシルエット内。
+      for (const ext of extents) expectExtentWithinSilhouetteFor(plate, ext)
+      // 全ペアで gap 3 が保たれる。
+      for (let i = 0; i < extents.length; i++) {
+        for (let j = i + 1; j < extents.length; j++) {
+          const d = Math.hypot(
+            extents[i].x - extents[j].x,
+            extents[i].y - extents[j].y
+          )
+          expect(d).toBeGreaterThanOrEqual(
+            radiusOf(extents[i]) + radiusOf(extents[j]) + 3 - 1e-9
+          )
+        }
+      }
+      // 盤面と重なる滴は front 扱い (alpha ≤ 0.5) でなければならず、
+      // 前ステップから盤面内に居た滴は表示幅も 12px 以下
+      // (移行フレームのみ例外、ケース54/55/56 と同じ)。
+      const boardPositions: Array<{ x: number; y: number }> = []
+      extents.forEach((ext, i) => {
+        const intersectsBoard =
+          ext.x + ext.halfWidth > 0 &&
+          ext.x - ext.halfWidth < W &&
+          ext.y + ext.halfHeight > 0 &&
+          ext.y - ext.halfHeight < H
+        if (!intersectsBoard) return
+        frontSeen = true
+        boardPositions.push({ x: ext.x, y: ext.y })
+        expect(spriteAlpha(sys, i)).toBeLessThanOrEqual(0.5 + 1e-9)
+        const wasOnBoard = prevBoardPositions.some(
+          p => Math.hypot(p.x - ext.x, p.y - ext.y) < 35
+        )
+        if (wasOnBoard) {
+          expect(displayWidthOf(ext)).toBeLessThanOrEqual(12 + 1e-9)
+        }
+      })
+      prevBoardPositions = boardPositions
+    }
+    sys.destroy()
     expect(frontSeen).toBe(true)
     expect(phasesSeen).toContain('growing')
     expect(phasesSeen).toContain('sitting')
