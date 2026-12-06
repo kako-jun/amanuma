@@ -4,6 +4,10 @@
  * - 「クリア!」「ゲームオーバー」「あなたの勝ち」「あなたの負け」と score を表示
  * - 「もう一度」「タイトルへ」のグラスボタン (DESIGN.md 準拠)
  * - キーボード R / Enter で「もう一度」、Escape で「タイトルへ」
+ * - 表示開始から `RESULT_INPUT_GRACE_MS` の間は入力を一切受け付けない
+ *   (Issue #83: ゲームオーバーと同瞬間に表示されるため、プレイ中の
+ *   連続タップがボタンに当たって意図せず遷移するのを防ぐ)。
+ *   自動遷移は無く、猶予が過ぎても入力が無ければ何も起きない。
  */
 import { Container, Graphics, Text } from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
@@ -31,7 +35,22 @@ export interface ResultSceneOptions {
    * (`cleared` は Issue #83 以降は将来のパズルモード用に残置。)
    */
   soundManager?: SoundManager | null
+  /**
+   * 任意の時刻ソース注入 (Issue #83)。
+   * 表示開始時刻の記録と入力猶予期間の判定に使う。
+   * 既定は `performance.now()` (BoardRenderer / WaterSurface と同じ流儀)。
+   * テストでは実時間を使わず、この関数が返す値を進めて猶予を再現する。
+   */
+  now?: () => number
 }
+
+/**
+ * リザルト画面の入力猶予期間 [ms] (Issue #83)。
+ * 表示開始からこの時間が経つまでは、ボタンの pointertap と
+ * キーボード入力 (attachInputs の全コマンド) を一切受け付けない。
+ * hover の見た目だけは猶予中も妨げない。
+ */
+export const RESULT_INPUT_GRACE_MS = 1000
 
 interface ButtonAction {
   key: 'restart' | 'title'
@@ -68,11 +87,16 @@ export class ResultScene extends Container {
   private readonly opts: ResultSceneOptions
   private readonly buttons: ButtonAction[] = []
   private readonly soundManager: SoundManager | null
+  private readonly now: () => number
+  /** 表示開始時刻 (`now()` 基準、Issue #83)。 */
+  private readonly shownAt: number
 
   constructor(opts: ResultSceneOptions) {
     super()
     this.opts = opts
     this.soundManager = opts.soundManager ?? null
+    this.now = opts.now ?? (() => performance.now())
+    this.shownAt = this.now()
 
     // 表示と同時に kind 別 SFX。
     // S8: シングル (gameover) は PlayerBoard で既に発火しているため、
@@ -148,6 +172,8 @@ export class ResultScene extends Container {
    */
   attachInputs(keyboard: KeyboardManager): () => void {
     const handler = (cmd: KeyboardCommand): void => {
+      // 入力猶予期間中は全コマンドを無視する (Issue #83)。
+      if (this.isInInputGracePeriod()) return
       switch (cmd) {
         case 'restart':
         case 'confirm':
@@ -211,10 +237,18 @@ export class ResultScene extends Container {
       this.drawButton(entry)
     })
     g.on('pointertap', () => {
+      // 入力猶予期間中は発火しない (SFX も発火とセットで抑止、Issue #83)。
+      // pointerover / pointerout の hover 描画は猶予中も妨げない。
+      if (this.isInInputGracePeriod()) return
       this.soundManager?.playSfx('ui-select')
       if (entry.key === 'restart') this.opts.onRestart()
       else this.opts.onTitle()
     })
+  }
+
+  /** 表示開始から `RESULT_INPUT_GRACE_MS` 未経過なら true (Issue #83)。 */
+  private isInInputGracePeriod(): boolean {
+    return this.now() - this.shownAt < RESULT_INPUT_GRACE_MS
   }
 
   private drawButton(entry: ButtonAction): void {
