@@ -64,7 +64,8 @@ export class VersusScene extends Container {
 
   constructor(
     callbacks: VersusSceneCallbacks = {},
-    soundManager: SoundManager | null = null
+    soundManager: SoundManager | null = null,
+    options: { chainStepDelayMs?: number } = {}
   ) {
     super()
     this.callbacks = callbacks
@@ -95,19 +96,23 @@ export class VersusScene extends Container {
     this.p2Label.y = -28
     this.addChild(this.p2Label)
 
+    // chainStepDelayMs は両盤面へそのまま貫通させる (テスト用 DI。
+    // 未指定なら PlayerBoard 側のデフォルトのまま)。
     this.p1 = new PlayerBoard(
       {
         onChain: () => this.transferGarbage(this.p1, this.p2),
         onGameOver: () => this.handleEnd('p1'),
       },
-      soundManager
+      soundManager,
+      { chainStepDelayMs: options.chainStepDelayMs }
     )
     this.p2 = new PlayerBoard(
       {
         onChain: () => this.transferGarbage(this.p2, this.p1),
         onGameOver: () => this.handleEnd('p2'),
       },
-      soundManager
+      soundManager,
+      { chainStepDelayMs: options.chainStepDelayMs }
     )
 
     // 仮配置 (initWithStates で再配置する)。

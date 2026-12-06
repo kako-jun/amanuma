@@ -119,14 +119,24 @@ export class PlayerBoard extends Container {
    */
   private readonly rng: () => number
 
+  /**
+   * 連鎖 1 ステップごとの待機時間 (ms) の上書き (任意注入)。
+   *
+   * 未指定なら `runChain` のデフォルト (`CHAIN_STEP_DELAY_MS`) のまま。
+   * テストで実時間待ちに依存せず連鎖を即時完了させるためのフックで、
+   * 本番経路 (GameScene / VersusScene の通常生成) では指定しない。
+   */
+  private readonly chainStepDelayMs: number | undefined
+
   constructor(
     private readonly callbacks: PlayerBoardCallbacks = {},
     soundManager: SoundManager | null = null,
-    options: { rng?: () => number } = {}
+    options: { rng?: () => number; chainStepDelayMs?: number } = {}
   ) {
     super()
     this.soundManager = soundManager
     this.rng = options.rng ?? Math.random
+    this.chainStepDelayMs = options.chainStepDelayMs
   }
 
   /** SoundManager を後から差し替える。null で音呼出を無効化。 */
@@ -379,6 +389,8 @@ export class PlayerBoard extends Container {
 
     this.isChaining = true
     void runChain(state, {
+      // テスト用 DI (未指定なら runChain 側のデフォルト CHAIN_STEP_DELAY_MS)。
+      stepDelayMs: this.chainStepDelayMs,
       // S13: ChainRunner が chainLevel (increment 後の値) を渡してくれる。
       // 旧実装の `state.chainCount + 1` 推定 (clearCells 前は chainCount が未更新)
       // は脆かったため、引数で受け取る方式に統一。
