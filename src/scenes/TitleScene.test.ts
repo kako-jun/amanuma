@@ -6,8 +6,9 @@
  * `attachInputs` 経由のコールバック発火だけは確認できる。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Text, type FederatedPointerEvent } from 'pixi.js'
+import { Graphics, Text, type FederatedPointerEvent } from 'pixi.js'
 import { TitleScene, type TitleAction } from './TitleScene'
+import { OptionsScene } from './OptionsScene'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { VIEW_H } from './layout'
 
@@ -174,5 +175,285 @@ describe('TitleScene', () => {
     expect(spy).toHaveBeenCalledWith('single')
     u2()
     s2.destroy()
+  })
+})
+
+/**
+ * TitleScene.applyLayout のユニットテスト (Issue #85 追加スコープ)。
+ *
+ * 配置の実値は layout.ts の titleLayout が決める (layout.test.ts で固定)。
+ * ここでは「シーン側がその値を表示オブジェクトへ正しく反映し、往復や
+ * 連続適用でも壊れないこと」を守る。内部状態 (entries / bubbles /
+ * underline) は private のため、テスト用に型を緩めて参照する。
+ */
+describe('TitleScene.applyLayout (Issue #85)', () => {
+  interface EntryShape {
+    text: Text
+    centerY: number
+    hitArea: { y: number; height: number }
+  }
+  interface BubbleShape {
+    y: number
+    g: { y: number }
+  }
+  interface TitleInternals {
+    entries: EntryShape[]
+    bubbles: BubbleShape[]
+    underline: Graphics
+    envSprite: unknown
+    hero: unknown
+    heroMask: unknown
+  }
+  const internals = (s: TitleScene): TitleInternals =>
+    s as unknown as TitleInternals
+
+  let scene: TitleScene
+  afterEach(() => {
+    if (!scene.destroyed) scene.destroy()
+  })
+
+  function makeScene(): TitleScene {
+    scene = new TitleScene(() => {})
+    return scene
+  }
+
+  /** Text.width は jsdom では canvas 計測が例外になるため固定値で差し替える。 */
+  function stubWidth(text: Text, w = 120): void {
+    Object.defineProperty(text, 'width', {
+      configurable: true,
+      get: () => w,
+    })
+  }
+
+  /** 下線 Graphics に描かれた線の y (線幅 1 のため bounds 中心)。 */
+  function underlineLineY(s: TitleScene): number {
+    const b = internals(s).underline.getLocalBounds()
+    return (b.minY + b.maxY) / 2
+  }
+
+  it('TC-85-T-10: portrait 適用で全メニュー項目の centerY / text.y が 180,226,272,318、hitArea は height 46・y −23', () => {
+    const s = makeScene()
+    s.applyLayout('portrait')
+    const { entries } = internals(s)
+    expect(entries.map(e => e.centerY)).toEqual([180, 226, 272, 318])
+    expect(entries.map(e => e.text.y)).toEqual([180, 226, 272, 318])
+    for (const e of entries) {
+      expect(e.hitArea.height).toBe(46)
+      expect(e.hitArea.y).toBe(-23)
+    }
+  })
+
+  it('TC-85-T-11: landscape→portrait→landscape の往復で全項目の y・hitArea が初期値に完全復帰する', () => {
+    const s = makeScene()
+    s.applyLayout('portrait')
+    s.applyLayout('landscape')
+    const { entries } = internals(s)
+    entries.forEach((e, i) => {
+      expect(e.centerY).toBe(186 + i * 42)
+      expect(e.text.y).toBe(186 + i * 42)
+      expect(e.hitArea.height).toBe(42)
+      expect(e.hitArea.y).toBe(-21)
+    })
+  })
+
+  it('TC-85-T-12: update() で泡を動かした後に portrait を適用しても、各泡の相対位置 (y−top)/(bottom−top) が保存される', () => {
+    const s = makeScene()
+    s.update(50) // 泡を実際に動かしてから適用する (生成直後の整列状態ではない)
+    const { bubbles } = internals(s)
+    const LANDSCAPE_TOP = -64
+    const LANDSCAPE_BOTTOM = 162
+    const before = bubbles.map(
+      b => (b.y - LANDSCAPE_TOP) / (LANDSCAPE_BOTTOM - LANDSCAPE_TOP)
+    )
+    s.applyLayout('portrait')
+    const PORTRAIT_TOP = -138
+    const PORTRAIT_BOTTOM = 116
+    bubbles.forEach((b, i) => {
+      const after = (b.y - PORTRAIT_TOP) / (PORTRAIT_BOTTOM - PORTRAIT_TOP)
+      expect(after).toBeCloseTo(before[i], 10)
+      expect(b.g.y).toBe(b.y) // 表示オブジェクトにも反映されている
+    })
+  })
+
+  it('TC-85-T-13: portrait→landscape の往復後も泡の相対位置が保存される', () => {
+    const s = makeScene()
+    s.applyLayout('portrait')
+    const { bubbles } = internals(s)
+    const PORTRAIT_TOP = -138
+    const PORTRAIT_BOTTOM = 116
+    const before = bubbles.map(
+      b => (b.y - PORTRAIT_TOP) / (PORTRAIT_BOTTOM - PORTRAIT_TOP)
+    )
+    s.applyLayout('landscape')
+    const LANDSCAPE_TOP = -64
+    const LANDSCAPE_BOTTOM = 162
+    bubbles.forEach((b, i) => {
+      const after = (b.y - LANDSCAPE_TOP) / (LANDSCAPE_BOTTOM - LANDSCAPE_TOP)
+      expect(after).toBeCloseTo(before[i], 10)
+    })
+  })
+
+  it('TC-85-T-14: 同モード (portrait) の連続適用は冪等で、要素の二重追加もない', () => {
+    const s = makeScene()
+    s.applyLayout('portrait')
+    const { entries, bubbles } = internals(s)
+    const snapshot = {
+      centers: entries.map(e => e.centerY),
+      bubbleYs: bubbles.map(b => b.y),
+      childCount: s.children.length,
+    }
+    s.applyLayout('portrait')
+    expect(entries.map(e => e.centerY)).toEqual(snapshot.centers)
+    expect(bubbles.map(b => b.y)).toEqual(snapshot.bubbleYs)
+    expect(s.children.length).toBe(snapshot.childCount)
+  })
+
+  it('TC-85-T-15: hover 中に applyLayout しても、次回 update() で下線が新しい centerY+17 に描かれる', () => {
+    const s = makeScene()
+    const { entries } = internals(s)
+    const entry = entries[2] // 「設定」: landscape 中心 270 → portrait 272
+    stubWidth(entry.text)
+    entry.text.emit('pointerover', {} as FederatedPointerEvent)
+    s.applyLayout('portrait')
+    s.update(16)
+    expect(underlineLineY(s)).toBeCloseTo(272 + 17, 5)
+  })
+
+  it('TC-85-T-16: env / hero テクスチャ null 環境で applyLayout(portrait) が例外なく完了する', () => {
+    const s = makeScene()
+    // テスト環境では plates のテクスチャは未生成 (前提条件の明示)。
+    expect(internals(s).envSprite).toBeNull()
+    expect(internals(s).hero).toBeNull()
+    expect(() => s.applyLayout('portrait')).not.toThrow()
+    expect(internals(s).entries.map(e => e.centerY)).toEqual([
+      180, 226, 272, 318,
+    ])
+  })
+
+  it('TC-85-T-17: applyLayout 前後で console.error / warn が増えない', () => {
+    const s = makeScene()
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      s.applyLayout('portrait')
+      s.applyLayout('landscape')
+      expect(errSpy).not.toHaveBeenCalled()
+      expect(warnSpy).not.toHaveBeenCalled()
+    } finally {
+      errSpy.mockRestore()
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('TC-85-T-18: 生成直後に applyLayout(portrait) を 1 回呼ぶだけで portrait 配置になる', () => {
+    const s = makeScene()
+    s.applyLayout('portrait')
+    const { entries } = internals(s)
+    expect(entries.map(e => e.centerY)).toEqual([180, 226, 272, 318])
+    // 泡も portrait 範囲 [-138, 116] の中へ写っている。
+    for (const b of internals(s).bubbles) {
+      expect(b.y).toBeGreaterThanOrEqual(-138)
+      expect(b.y).toBeLessThanOrEqual(116)
+    }
+  })
+})
+
+/**
+ * シーン独立性と cover / hero 追随 (Issue #85 観点 E)。
+ *
+ * TC-85-X-02 / X-03: 実テクスチャは plates モジュール内部の private 変数で、
+ * 差し替え手段が公開されていないため単体テストからは注入できない。
+ * 代わりに applyLayout が参照する private フィールド (envSprite / hero /
+ * heroMask) へ寸法を持つスタブを差し込み、applyLayout の cover 計算と
+ * hero 追随そのものを検証する (実テクスチャでの見た目は実機確認の範囲)。
+ */
+describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
+  const scenes: (TitleScene | OptionsScene)[] = []
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  it('TC-85-X-01: Title に portrait・Options に landscape を (逆順でも) 適用しても互いの配置に影響がない', () => {
+    const title = new TitleScene(() => {})
+    const options = new OptionsScene({ onBack: () => {} })
+    scenes.push(title, options)
+    const titleEntries = (
+      title as unknown as { entries: { centerY: number }[] }
+    ).entries
+    const opt = options as unknown as {
+      heading: Text
+      soundRow: { centerY: number }
+      backRow: { centerY: number }
+    }
+
+    // 先に Options (landscape)、後から Title (portrait) の順で適用。
+    options.applyLayout('landscape')
+    title.applyLayout('portrait')
+    expect(titleEntries.map(e => e.centerY)).toEqual([180, 226, 272, 318])
+    expect(opt.heading.y).toBe(-110)
+    expect(opt.soundRow.centerY).toBe(0)
+    expect(opt.backRow.centerY).toBe(64)
+
+    // 逆順 (Title を先に landscape、Options を後に portrait) でも独立。
+    title.applyLayout('landscape')
+    options.applyLayout('portrait')
+    expect(titleEntries.map(e => e.centerY)).toEqual([186, 228, 270, 312])
+    expect(opt.heading.y).toBe(-216)
+    expect(opt.soundRow.centerY).toBe(-32)
+    expect(opt.backRow.centerY).toBe(48)
+  })
+
+  it('TC-85-X-02: envSprite の cover スケールは portrait で max(420/texW, 740/texH) になりフレーム全体を覆う', () => {
+    const title = new TitleScene(() => {})
+    scenes.push(title)
+    const applied: number[] = []
+    const fakeEnv = {
+      texture: { width: 200, height: 100 },
+      scale: {
+        set: (s: number) => {
+          applied.push(s)
+        },
+      },
+    }
+    ;(title as unknown as { envSprite: unknown }).envSprite = fakeEnv
+    title.applyLayout('portrait')
+    const scale = applied[applied.length - 1]
+    expect(scale).toBe(Math.max(420 / 200, 740 / 100))
+    expect(scale).toBeCloseTo(7.4, 10)
+    // cover の担保: 拡大後のテクスチャがフレームの両辺以上を覆う。
+    expect(200 * scale).toBeGreaterThanOrEqual(420)
+    expect(100 * scale).toBeGreaterThanOrEqual(740)
+  })
+
+  it('TC-85-X-03: hero / heroMask が portrait で heroHeight 320 に追随し、マスクとヒーローの中心 y (−30) が一致する', () => {
+    const title = new TitleScene(() => {})
+    scenes.push(title)
+    const heroScales: number[] = []
+    const fakeHero = {
+      texture: { width: 100, height: 200 },
+      y: 0,
+      scale: {
+        set: (s: number) => {
+          heroScales.push(s)
+        },
+      },
+    }
+    const fakeMask = { y: 0, width: 0, height: 0 }
+    const internals = title as unknown as {
+      hero: unknown
+      heroMask: unknown
+    }
+    internals.hero = fakeHero
+    internals.heroMask = fakeMask
+    title.applyLayout('portrait')
+    // heroHeight 320 / テクスチャ高 200 = 1.6 倍。
+    expect(heroScales[heroScales.length - 1]).toBeCloseTo(320 / 200, 10)
+    expect(fakeHero.y).toBe(-30)
+    expect(fakeMask.y).toBe(-30)
+    expect(fakeMask.y).toBe(fakeHero.y)
+    expect(fakeMask.height).toBeCloseTo(320 * 1.05, 10)
+    expect(fakeMask.width).toBeCloseTo(100 * (320 / 200) * 1.08, 10)
   })
 })
