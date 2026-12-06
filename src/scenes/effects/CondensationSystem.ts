@@ -315,7 +315,10 @@ export function condensationGrowthLimit(
       (distance - o.radiusPx - CONDENSATION_MIN_GAP_PX) / unitRadiusPx
     )
   }
-  return limit
+  // 防御的な下限クランプ: 隣接滴と既に重なっている等の到達不能な
+  // 状態でも負値を返さない。負の倍率が表示幅を負にしてスプライトを
+  // 反転させる事故を、純粋関数側で構造的に防ぐ。
+  return Math.max(0, limit)
 }
 
 /**
@@ -549,12 +552,18 @@ export class CondensationSystem extends Container {
       }
 
       let growth = 1
-      if (d.phase === 'growing') {
-        const t = Math.min(1, d.ageMs / d.growMs)
-        growth = 1 + (d.growthTarget - 1) * t
+      if (d.phase === 'growing' || d.phase === 'sitting') {
+        if (d.phase === 'growing') {
+          const t = Math.min(1, d.ageMs / d.growMs)
+          growth = 1 + (d.growthTarget - 1) * t
+        } else {
+          growth = d.growthTarget
+        }
         // Issue #94: 隣接滴に触れる手前で成長を頭打ちにする。
         // スポーン時に最大半径同士で間隔を保証しているため、
         // 静止した滴同士では通常この上限は目標倍率以上になる。
+        // sitting でも同じ上限を効かせるのは到達不能経路への防御で、
+        // 到達可能な経路 (上限が目標倍率以上) の挙動は変わらない。
         const others: CondensationCircle[] = []
         for (const o of this.droplets) {
           if (o === d) continue
