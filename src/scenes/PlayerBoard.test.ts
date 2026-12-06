@@ -1825,6 +1825,65 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     expect(state.board.flat().filter(c => c === 6)).toHaveLength(48)
   })
 
+  it('QA83-G13: settle 中の表示・観測は合算 — 未配置残分が連鎖ステップ中も getPendingGarbageIn と表示同期から消えず、新規到着分と合算される (レビュー N-1)', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // QA83-G07b と同じ局面: col=0 は満杯 (6 で統一)、col=1 最下段の 3 は
+    // お邪魔 4 と消える。お邪魔 [6, 4] のうち 6 は初回配置で未配置になり、
+    // settle の連鎖ステップ中も再配置待ちの残分として残る。
+    for (let r = 0; r < state.rows; r++) state.board[r][0] = 6
+    state.board[9][1] = 3
+    state.fallingBlock = { value: 2, col: 4, row: 8.99, velocity: 5 }
+    const setPendingSpy = vi.spyOn(
+      BoardRenderer.prototype,
+      'setPendingGarbage'
+    )
+    let observed = false
+    let pendingDuringSettle: readonly BlockValue[] = []
+    let pendingAfterArrival: readonly BlockValue[] = []
+    let displayAfterUpdate: readonly BlockValue[] = []
+    const board = boardWith(
+      state,
+      {
+        onGameOver,
+        onChain: () => {
+          // settle の連鎖ステップ中 (未配置残分 6 が再配置待ち) に観測する。
+          // 自連鎖では消去が起きないため、発火は settle の連鎖が最初。
+          if (observed) return
+          observed = true
+          pendingDuringSettle = board.getPendingGarbageIn()
+          // settle 中の新規到着 (rng 3 回目 0.2 → 2)。
+          board.garbageReceived(1)
+          pendingAfterArrival = board.getPendingGarbageIn()
+          // Ticker 経由の表示同期が合算を上書きで消さないことも見る。
+          setPendingSpy.mockClear()
+          board.update(ticker(16))
+          displayAfterUpdate = setPendingSpy.mock.calls.at(-1)?.[0] ?? []
+        },
+      },
+      // rng: スナップショット分は 0.99→6, 0.5→4、新規到着分は 0.2→2。
+      { rng: rngSeq([0.99, 0.5, 0.2]), chainStepDelayMs: 100 }
+    )
+    board.garbageReceived(2)
+    expect(board.getPendingGarbageIn()).toEqual([6, 4])
+
+    board.update(ticker(16)) // 着地 → 自連鎖なし → ターン境界 (settle)。
+    await waitForCondition(() => state.status === 'gameover')
+
+    expect(observed).toBe(true)
+    // settle 中、未配置残分 6 は保留観測から消えない (旧実装は新規到着分
+    // のみを返し、残分が見えなくなっていた)。
+    expect(pendingDuringSettle).toEqual([6])
+    // 新規到着分は残分の後ろに合算される。
+    expect(pendingAfterArrival).toEqual([6, 2])
+    // update() の表示同期も合算で呼ばれる。
+    expect(displayAfterUpdate).toEqual([6, 2])
+    // settle 終了後は残分がキュー先頭へ戻り、新規到着分と合わせて残る。
+    // 未配置が残るため確定盤面で gameover (QA83-G07b と同じ帰結)。
+    expect(board.getPendingGarbageIn()).toEqual([6, 2])
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+  })
+
   it('QA83-G09: 保留中のお邪魔は連鎖判定に参加しない — 盤面と合わせて合計 7 になる値でも保留のままでは消去が起きず、境界で落ちて初めて消える', async () => {
     const state = freshState()
     state.board[9][0] = 3 // 保留の 4 と縦に合わされば 4+3=7 になる配置。

@@ -115,6 +115,20 @@ export class PlayerBoard extends Container {
    * ターン境界のみ (startChainSequence の継続内)。
    */
   private pendingGarbageIn: BlockValue[] = []
+  /**
+   * settle 中に盤内へ入り切らず再配置待ちになっている対象分 (Issue #83
+   * レビュー N-1)。
+   *
+   * `settlePendingGarbage` は開始時点のスナップショットを `pendingGarbageIn`
+   * から切り離すため、settle 中の `pendingGarbageIn` は新規到着分のみになる。
+   * 未配置の残分はこちらに保持し、表示同期と `getPendingGarbageIn()` は
+   * 「残分 + 新規到着分」の合算を返すよう統一する (残分を保持しないと、
+   * 連鎖ステップの合間に `update()` の表示同期が残分を上書きで消してしまう)。
+   * settle 終了時 (未配置分をキュー先頭へ戻した後) にクリアする。
+   * `initWithState` でもリセットするため、state 差し替えで settle が中断
+   * されても旧残分が新しい盤面へ残留しない。
+   */
+  private settleRemaining: BlockValue[] = []
 
   /**
    * 音マネージャ (Issue #22)。任意注入。null の場合は音呼出を完全にスキップする。
@@ -161,6 +175,9 @@ export class PlayerBoard extends Container {
     this.isChaining = false
     this.pendingGarbageOut = 0
     this.pendingGarbageIn = []
+    // settle 中の残分もリセットする (state 差し替えで中断された settle の
+    // 残分が新しい盤面に残留しないように)。
+    this.settleRemaining = []
     // 空中フェーズの復元 (Issue #71): row <= SPAWN_ROW の fallingBlock は
     // 空中フェーズとしてタイマー全量で再開し、水中なら落下フェーズ。
     this.airPhaseRemainingMs =
@@ -316,10 +333,20 @@ export class PlayerBoard extends Container {
     }
   }
 
+  /**
+   * 保留表示・観測用の合算キュー (Issue #83 レビュー N-1)。
+   * settle 中は「未配置の対象残分 + 新規到着分」、通常時は新規到着分のみ
+   * (= 残分は空) を返す。
+   */
+  private combinedPendingGarbage(): BlockValue[] {
+    return [...this.settleRemaining, ...this.pendingGarbageIn]
+  }
+
   /** 1 フレームぶんの更新。Ticker から呼ばれる。 */
   update(ticker: Ticker): void {
     // 保留お邪魔の表示同期 (Issue #83)。判定には関与しない描画専用データ。
-    this.renderer?.setPendingGarbage(this.pendingGarbageIn)
+    // settle 中も残分が表示から消えないよう合算で同期する。
+    this.renderer?.setPendingGarbage(this.combinedPendingGarbage())
     this.plate?.update(ticker.deltaMS)
     if (this.state) this.nextPanel?.setQueue(this.state.nextBlocks)
     const state = this.state
@@ -454,17 +481,18 @@ export class PlayerBoard extends Container {
     // 新規到着は保留キュー側に積まれるようにする。
     const snapshot = this.pendingGarbageIn
     this.pendingGarbageIn = []
+    // 未配置の残分は settleRemaining に保持し、表示同期と
+    // getPendingGarbageIn() が合算を返すようにする (レビュー N-1)。
+    this.settleRemaining = snapshot
     let remaining = snapshot
     const maxAttempts = snapshot.length + 1
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (remaining.length === 0) break
       const result = this.dropPendingGarbage(state, remaining)
       remaining = result.unplaced
+      this.settleRemaining = remaining
       // 保留表示は「未配置の対象分 + 新規到着分」の合算で同期する。
-      this.renderer?.setPendingGarbage([
-        ...remaining,
-        ...this.pendingGarbageIn,
-      ])
+      this.renderer?.setPendingGarbage(this.combinedPendingGarbage())
       if (result.placed === 0) break
       // お邪魔自身も通常セルとして連鎖に参加する。連鎖・重力で空きが
       // できれば、次イテレーションで未配置分を再配置する。
@@ -473,10 +501,13 @@ export class PlayerBoard extends Container {
     }
     if (this.state === state) {
       // 未配置の対象分は新規到着分より受け取りが先なので、キューの
-      // 先頭側へ戻して受け取り順を保つ。
+      // 先頭側へ戻して受け取り順を保つ。マージ完了後に残分をクリアする。
       this.pendingGarbageIn = [...remaining, ...this.pendingGarbageIn]
+      this.settleRemaining = []
       this.renderer?.setPendingGarbage(this.pendingGarbageIn)
     }
+    // state が差し替わって中断した場合は initWithState が残分をリセット
+    // 済みのため、ここでは触らない (新しい盤面の settle 残分を消さない)。
     return remaining.length
   }
 
@@ -648,9 +679,13 @@ export class PlayerBoard extends Container {
     return n
   }
 
-  /** 保留中のお邪魔 (値の並び、受け取り順)。表示・テスト観測用。 */
+  /**
+   * 保留中のお邪魔 (値の並び、受け取り順)。表示・テスト観測用。
+   * settle 中は未配置の対象残分も保留の一部として先頭側に含める
+   * (「残分 + 新規到着分」の合算、Issue #83 レビュー N-1)。
+   */
   getPendingGarbageIn(): readonly BlockValue[] {
-    return [...this.pendingGarbageIn]
+    return this.combinedPendingGarbage()
   }
 
   /**
@@ -677,7 +712,8 @@ export class PlayerBoard extends Container {
       const v = (Math.floor(this.rng() * 6) + 1) as BlockValue
       this.pendingGarbageIn.push(v)
     }
-    this.renderer?.setPendingGarbage(this.pendingGarbageIn)
+    // settle 中の到着でも残分が表示から消えないよう合算で同期する。
+    this.renderer?.setPendingGarbage(this.combinedPendingGarbage())
   }
 
   /** PIXI の destroy をオーバーライドして state を解放する。 */
@@ -686,6 +722,7 @@ export class PlayerBoard extends Container {
     this.plate?.destroy()
     super.destroy(options)
     this.state = null
+    this.settleRemaining = []
     this.renderer = null
     this.boardEffects = null
     this.beaker = null
