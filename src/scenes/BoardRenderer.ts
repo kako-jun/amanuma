@@ -113,6 +113,46 @@ function ghostRand(seed: number): number {
   const v = Math.sin(seed * 127.1 + 311.7) * 43758.5453
   return v - Math.floor(v)
 }
+
+/** ヒビマスクの角丸矩形 (盤面座標, px)。 */
+export interface CrackMaskRect {
+  x: number
+  y: number
+  width: number
+  height: number
+  radius: number
+}
+
+/**
+ * ヒビをブロックの輪郭内に閉じ込めるマスク矩形を返す純粋関数 (Issue #98)。
+ *
+ * 幾何は `drawBlockShape` のベクター経路と同一: 中心 (cx, cy)・一辺
+ * sizePx の正方形から pad = 0.75 × (sizePx / cellSize) を内側へ取り、
+ * 角半径は 8 × (sizePx / cellSize)。ガラス経路のテクスチャも実測で
+ * 同一である: `glassBlock.ts` はテクスチャ (論理 48px = 1 セル) の
+ * pad 0.75px・本体 46.5px・角半径 8px で本体を描くため、sizePx で
+ * 描いたときの可視ガラスの内側余白は 0.75 × (sizePx / 48) となり
+ * ベクター経路と一致する (テクスチャ内の落影は本体の外へ滲むが、
+ * それは影であってガラス面ではないためマスクには含めない)。
+ * よって両経路ともこの矩形が「見えているガラス」の輪郭そのものになる。
+ */
+export function crackMaskRect(
+  cx: number,
+  cy: number,
+  sizePx: number,
+  cellSize: number
+): CrackMaskRect {
+  const ratio = sizePx / cellSize
+  const pad = 0.75 * ratio
+  const inner = sizePx - pad * 2
+  return {
+    x: cx - sizePx / 2 + pad,
+    y: cy - sizePx / 2 + pad,
+    width: inner,
+    height: inner,
+    radius: 8 * ratio,
+  }
+}
 /** 落下残像: 何フレーム前を引くか (60fps 想定で約 70ms / 140ms 前)。 */
 const TRAIL_OFFSETS = [4, 8]
 const TRAIL_ALPHAS = [0.1, 0.05]
@@ -211,6 +251,14 @@ export class BoardRenderer extends Container {
   private readonly fxSpritePool: Sprite[] = []
   /** 今フレームに割り当て済みの fx スプライト数。 */
   private fxSpriteCursor = 0
+  /** ヒビ専用マスクのプール (Issue #98)。fx スプライトプールと同じ流儀で
+   * 毎フレーム先頭から割り当て、ヒビ以外の用途では使わない。マスクは
+   * fxSpriteLayer の子として保持し (マスクは被マスク対象と同じ階層に
+   * 置くのが PixiJS の流儀で、本リポの BeakerPlate 等も同じ)、
+   * destroy() で明示的に破棄する。 */
+  private readonly crackMaskPool: Graphics[] = []
+  /** 今フレームに割り当て済みのヒビマスク数。 */
+  private crackMaskCursor = 0
   private readonly options: BoardRendererOptions
   private state: GameState | null = null
   /** 着水セル横揺れの登録テーブル (Issue #17)。`update()` 内で時刻フィルタする。 */
@@ -418,15 +466,24 @@ export class BoardRenderer extends Container {
 
     // ゴースト描画 (相変化: 崩壊 → 気化 → 泡化。drawGhost 参照)。
     this.fxSpriteCursor = 0
+    this.crackMaskCursor = 0
     this.ghosts = this.ghosts.filter(
       gh => nowMs - gh.startMs < GHOST_DURATION_MS
     )
     for (const gh of this.ghosts) {
       this.drawGhost(gh, nowMs)
     }
-    // 今フレーム使わなかった fx スプライトは隠す。
+    // 今フレーム使わなかった fx スプライトは隠す。ヒビマスクが残った
+    // まま再利用されると発光・泡まで切り抜いてしまうため、マスクも
+    // ここで外す (Issue #98、プールの衛生)。
     for (let i = this.fxSpriteCursor; i < this.fxSpritePool.length; i++) {
       this.fxSpritePool[i].visible = false
+      this.fxSpritePool[i].mask = null
+    }
+    // 今フレーム使わなかったヒビマスクは隠す (次フレームの割り当て時に
+    // nextCrackMask が形状を作り直す)。
+    for (let i = this.crackMaskCursor; i < this.crackMaskPool.length; i++) {
+      this.crackMaskPool[i].visible = false
     }
 
     // 描画したテキストインデックス。残りは visible=false で隠す。
@@ -648,7 +705,48 @@ export class BoardRenderer extends Container {
       this.fxSpritePool.push(sprite)
     }
     this.fxSpriteCursor++
+    // 前フレームにヒビで使われた個体が発光・泡へ回ってもマスクを
+    // 引き継がないよう、貸し出し時に必ず外す (Issue #98)。ヒビ側は
+    // 貸し出し後に改めてマスクを付ける。
+    sprite.mask = null
     return sprite
+  }
+
+  /**
+   * ヒビ専用マスクをプールから 1 個取り出し、本体と同じ変換 (中心・
+   * サイズ) の角丸矩形に作り直して返す (Issue #98)。マスクの幾何は
+   * 純粋関数 crackMaskRect が決める。ゴーストが終われば次フレームの
+   * draw() が未使用分を隠し、スプライト側の参照は nextFxSprite の
+   * 貸し出しと未使用分の掃除で外れるため、マスクが他の演出へ漏れない。
+   */
+  private nextCrackMask(cx: number, cy: number, sizePx: number): Graphics {
+    let mask = this.crackMaskPool[this.crackMaskCursor]
+    if (!mask) {
+      mask = new Graphics()
+      mask.visible = false
+      this.fxSpriteLayer.addChild(mask)
+      this.crackMaskPool.push(mask)
+    }
+    this.crackMaskCursor++
+    const rect = crackMaskRect(cx, cy, sizePx, this.options.cellSize)
+    mask.clear()
+    mask
+      .roundRect(rect.x, rect.y, rect.width, rect.height, rect.radius)
+      .fill({ color: 0xffffff, alpha: 1 })
+    mask.visible = true
+    return mask
+  }
+
+  /** 破棄時にヒビマスクを確実に始末する (Issue #98)。 */
+  override destroy(options?: Parameters<Container['destroy']>[0]): void {
+    for (const sprite of this.fxSpritePool) {
+      sprite.mask = null
+    }
+    for (const mask of this.crackMaskPool) {
+      mask.destroy()
+    }
+    this.crackMaskPool.length = 0
+    super.destroy(options)
   }
 
   /**
@@ -687,14 +785,13 @@ export class BoardRenderer extends Container {
     const bodyAlpha = (1 - crumble * 0.35) * (1 - gasFade) * 0.95
     const bodyScale =
       (1 - 0.1 * crumble) * (1 + 0.1 * gasFade) - 0.05 * Math.max(p - 0.6, 0)
+    // 本体の変換 (中心は震え込み、サイズは bodyScale 倍)。ヒビマスクも
+    // この同じ変換に追随させる (Issue #98)。
+    const bodyCx = gh.cx + jitter
+    const bodyCy = gh.cy + jitter * 0.6
+    const bodySize = cellSize * bodyScale
     if (bodyAlpha > 0.01) {
-      this.drawBlockShape(
-        gh.cx + jitter,
-        gh.cy + jitter * 0.6,
-        cellSize * bodyScale,
-        gh.value,
-        bodyAlpha
-      )
+      this.drawBlockShape(bodyCx, bodyCy, bodySize, gh.value, bodyAlpha)
     }
 
     // --- 崩壊: ヒビと破片 ----------------------------------------------
@@ -708,6 +805,13 @@ export class BoardRenderer extends Container {
         // ガラスらしく「暗い溝 + 白い縁」の 2 度描きは、暗色 tint を
         // 少し大きく・ずらした下地 + 白 tint の本描きで再現する。
         // テクスチャが無い環境ではヒビ自体を描かない (フォールバックなし)。
+        // Issue #98: ヒビはブロックの表面を走るものなので、輪郭の外へ
+        // はみ出してはならない (kako プレイテスト指摘)。テクスチャの
+        // 拡大率 (1.35〜1.65 倍) と回転・反転の散らしはそのままに、
+        // 両パスとも本体の輪郭 (crackMaskRect) でマスクして切り抜く。
+        // ブロックの輪郭でヒビ模様が断ち切られる見え方が狙い通り。
+        // マスクの割り当ては ghostRand を消費せず、fx プールの貸し出し
+        // 順も変えないため、従来の決定性 (BR-03) は保たれる。
         const crackTex = pickEffectTexture(
           getCrackTextures(),
           ghostRand(seed + 101)
@@ -726,6 +830,7 @@ export class BoardRenderer extends Container {
           dark.scale.set((flip * size * 1.05) / denom, (size * 1.05) / denom)
           dark.tint = 0x0a1420
           dark.alpha = 0.55 * crackAlpha
+          dark.mask = this.nextCrackMask(bodyCx, bodyCy, bodySize)
           dark.visible = true
           const light = this.nextFxSprite()
           light.texture = crackTex
@@ -736,6 +841,7 @@ export class BoardRenderer extends Container {
           light.scale.set((flip * size) / denom, size / denom)
           light.tint = 0xffffff
           light.alpha = 0.9 * crackAlpha
+          light.mask = this.nextCrackMask(bodyCx, bodyCy, bodySize)
           light.visible = true
         }
       }
