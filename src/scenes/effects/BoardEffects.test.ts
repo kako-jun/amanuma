@@ -382,6 +382,39 @@ describe('BoardEffects 環境泡 (Issue #82 第2期)', () => {
     expect(emitBubbles).toHaveBeenCalledTimes(1)
   })
 
+  it('AM-08: rng が 1.0 を返しても個数は最大値にクランプされ、スケジューラは動き続ける', () => {
+    const { effects, emitBubbles } = makeAmbientHarness(() => 1.0)
+    effects.setAmbientActive(true)
+    // 間隔は最大値 6000ms、列は最終列、個数は生抽選では 4 になるが
+    // 最大 3 にクランプされる。
+    effects.update(6000)
+    expect(emitBubbles).toHaveBeenCalledTimes(1)
+    expect(emitBubbles).toHaveBeenCalledWith({
+      x: cx(4),
+      y: 10 * CELL_SIZE - CELL_SIZE / 2,
+      kind: 'ambient',
+      count: 3,
+    } satisfies EmitOptions)
+    effects.update(6000)
+    expect(emitBubbles).toHaveBeenCalledTimes(2)
+  })
+
+  it('AM-09: rng が NaN を返してもタイマーが毒されず、範囲内の個数で出し続ける', () => {
+    const { effects, emitBubbles } = makeAmbientHarness(() => Number.NaN)
+    effects.setAmbientActive(true)
+    // 非有限値は中央値 0.5 に落ちる: 間隔 4250ms、列 2、個数 2。
+    effects.update(4250)
+    expect(emitBubbles).toHaveBeenCalledTimes(1)
+    expect(emitBubbles).toHaveBeenCalledWith({
+      x: cx(2),
+      y: 10 * CELL_SIZE - CELL_SIZE / 2,
+      kind: 'ambient',
+      count: 2,
+    } satisfies EmitOptions)
+    effects.update(4250)
+    expect(emitBubbles).toHaveBeenCalledTimes(2)
+  })
+
   it('AM-07: 実 BubbleParticleSystem でも環境泡が水中を昇る', () => {
     const water = new WaterSurface(5 * CELL_SIZE)
     const bubbles = new BubbleParticleSystem(() => 0.5)

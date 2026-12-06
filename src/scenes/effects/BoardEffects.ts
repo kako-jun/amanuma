@@ -133,11 +133,22 @@ export class BoardEffects {
     this.updateAmbient(deltaMS)
   }
 
+  /**
+   * 環境泡スケジューラ用の単位抽選。`pickEffectTexture` と同じ防御:
+   * 非有限値は中央値 0.5 に落とし、有限値も [0, 1] にクランプする
+   * (rng が 1.0 を返しても範囲外の間隔・個数にならないように)。
+   */
+  private drawAmbientUnit(): number {
+    const r = this.ambientRng()
+    if (!Number.isFinite(r)) return 0.5
+    return Math.min(1, Math.max(0, r))
+  }
+
   /** 次の環境泡までの間隔を抽選する [ms]。 */
   private nextAmbientIntervalMs(): number {
     return (
       AMBIENT_BUBBLE_INTERVAL_MIN_MS +
-      this.ambientRng() *
+      this.drawAmbientUnit() *
         (AMBIENT_BUBBLE_INTERVAL_MAX_MS - AMBIENT_BUBBLE_INTERVAL_MIN_MS)
     )
   }
@@ -157,14 +168,21 @@ export class BoardEffects {
     this.ambientTimerMs = this.nextAmbientIntervalMs()
     const col = Math.min(
       this.cols - 1,
-      Math.max(0, Math.floor(this.ambientRng() * this.cols))
+      Math.max(0, Math.floor(this.drawAmbientUnit() * this.cols))
     )
-    const count =
-      AMBIENT_BUBBLE_COUNT_MIN +
-      Math.floor(
-        this.ambientRng() *
-          (AMBIENT_BUBBLE_COUNT_MAX - AMBIENT_BUBBLE_COUNT_MIN + 1)
+    // 個数は抽選後に [MIN, MAX] へ明示クランプする (単位抽選が 1.0 の
+    // とき floor で MAX+1 になるため、抽選側の防御だけでは足りない)。
+    const count = Math.min(
+      AMBIENT_BUBBLE_COUNT_MAX,
+      Math.max(
+        AMBIENT_BUBBLE_COUNT_MIN,
+        AMBIENT_BUBBLE_COUNT_MIN +
+          Math.floor(
+            this.drawAmbientUnit() *
+              (AMBIENT_BUBBLE_COUNT_MAX - AMBIENT_BUBBLE_COUNT_MIN + 1)
+          )
       )
+    )
     this.bubbles.emitBubbles({
       x: col * CELL_SIZE + CELL_SIZE / 2,
       y: this.rows * CELL_SIZE - CELL_SIZE / 2,
