@@ -7,6 +7,7 @@
  * ままになる (フォールバック) ことと、ビーカー内側矩形
  * BEAKER_INNER の幾何学的な妥当性を固定する。
  */
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('pixi.js', () => ({
@@ -1334,5 +1335,51 @@ describe('beakerSilhouetteAt / BEAKER_SILHOUETTE_PROFILE (Issue #92)', () => {
     expect(second!.left).toBeCloseTo(0.13, 9)
     expect(second!.right).toBeCloseTo(0.8675, 9)
     expect(beakerSilhouetteAt(0.935)).toEqual(second)
+  })
+})
+
+/**
+ * beaker.jpg の実寸とシルエットプロファイルの結びつき (Issue #92 レビュー S1)。
+ *
+ * BEAKER_SILHOUETTE_PROFILE / BEAKER_INNER は beaker.jpg (504×1064) の
+ * 実測値であり、プレートを再生成・差し替えると無言に陳腐化する。
+ * 寸法が変われば実測の前提自体が崩れるため、ファイルのバイト列から
+ * JPEG の SOF (Start Of Frame) マーカーを直接読み、寸法を固定する
+ * (JPEG デコードは不要で、追加依存も無い)。寸法が変わった場合は
+ * docs/architecture.md の再計測手順でプロファイルを測り直すこと。
+ */
+describe('beaker.jpg の寸法 (Issue #92 レビュー S1)', () => {
+  /** JPEG バイト列から SOF0/1/2 マーカーの寸法 (幅・高さ) を読む。 */
+  function jpegDimensions(bytes: Uint8Array): {
+    width: number
+    height: number
+  } {
+    expect(bytes[0]).toBe(0xff)
+    expect(bytes[1]).toBe(0xd8) // SOI
+    let offset = 2
+    while (offset + 1 < bytes.length) {
+      expect(bytes[offset]).toBe(0xff)
+      const marker = bytes[offset + 1]
+      // SOF0 (0xC0) / SOF1 (0xC1) / SOF2 (0xC2): セグメント長 (2) の
+      // 次に精度 (1)・高さ (2)・幅 (2) がビッグエンディアンで並ぶ。
+      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+        const height = (bytes[offset + 5] << 8) | bytes[offset + 6]
+        const width = (bytes[offset + 7] << 8) | bytes[offset + 8]
+        return { width, height }
+      }
+      // スタンドアロンマーカー (長さフィールド無し) は 2 バイトで進む。
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) {
+        offset += 2
+        continue
+      }
+      const segmentLength = (bytes[offset + 2] << 8) | bytes[offset + 3]
+      offset += 2 + segmentLength
+    }
+    throw new Error('SOF マーカーが見つからない')
+  }
+
+  it('S1: beaker.jpg は 504×1064 (シルエット実測の前提寸法)', () => {
+    const bytes = readFileSync(new URL('./beaker.jpg', import.meta.url))
+    expect(jpegDimensions(bytes)).toEqual({ width: 504, height: 1064 })
   })
 })
