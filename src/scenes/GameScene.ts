@@ -262,6 +262,9 @@ export class GameScene {
       case 'drop':
         this.board.tryDrop()
         break
+      case 'hardDrop':
+        this.board.tryHardDrop()
+        break
       case 'togglePause':
         this.board.togglePause()
         break
@@ -288,6 +291,9 @@ export class GameScene {
         break
       case 'drop':
         this.board.tryDrop()
+        break
+      case 'hardDrop':
+        this.board.tryHardDrop()
         break
     }
   }

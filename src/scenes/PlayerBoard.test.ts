@@ -23,7 +23,7 @@ import { WaterSurface } from './effects/WaterSurface'
 import { AIR_PHASE_MS, SPAWN_ROW } from '../game/spawn'
 import { findClearablePositions, findLandingRow } from '../game/board'
 import type { SoundManager } from '../audio/SoundManager'
-import { DROP_BOOST_VELOCITY } from '../input/constants'
+import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
 import { CELL_SIZE } from '../constants/colors'
 import {
   createInitialGameState,
@@ -1889,8 +1889,7 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
 
     board.update(ticker(16)) // 着地 → 自連鎖なし → ターン境界 (settle)。
     await waitForCondition(
-      () =>
-        state.fallingBlock !== null && state.fallingBlock.row === SPAWN_ROW
+      () => state.fallingBlock !== null && state.fallingBlock.row === SPAWN_ROW
     )
 
     expect(injected).toBe(true)
@@ -1915,10 +1914,7 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     for (let r = 0; r < state.rows; r++) state.board[r][0] = 6
     state.board[9][1] = 3
     state.fallingBlock = { value: 2, col: 4, row: 8.99, velocity: 5 }
-    const setPendingSpy = vi.spyOn(
-      BoardRenderer.prototype,
-      'setPendingGarbage'
-    )
+    const setPendingSpy = vi.spyOn(BoardRenderer.prototype, 'setPendingGarbage')
     let observed = false
     let pendingDuringSettle: readonly BlockValue[] = []
     let pendingAfterArrival: readonly BlockValue[] = []
@@ -2069,5 +2065,726 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     expect(state.board).toEqual(boardBefore)
     expect(state.fallingBlock).toBeNull()
     expect(onGameOver).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * ハードドロップ (Issue #84)。
+ *
+ * tryHardDrop は落下ブロックを着地行まで瞬間移動させ、あとは通常着地
+ * パスと同一の結果 (着水・着地演出・SFX・連鎖起動) になることを固定する。
+ * 演出は BoardEffects.prototype の spy と SoundManager モックで観測し、
+ * 連鎖は chainStepDelayMs=0 の DI で即時完了させる。
+ */
+describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  /** private fastFallLatched の読み書き補助。 */
+  function getLatch(board: PlayerBoard): boolean {
+    return (board as unknown as { fastFallLatched: boolean }).fastFallLatched
+  }
+  function setLatch(board: PlayerBoard, v: boolean): void {
+    ;(board as unknown as { fastFallLatched: boolean }).fastFallLatched = v
+  }
+  function getChaining(board: PlayerBoard): boolean {
+    return (board as unknown as { isChaining: boolean }).isChaining
+  }
+
+  /** soundManager モック付きで初期化し、playSfx モックを返す。 */
+  function makeBoard(
+    state: GameState,
+    callbacks: { onGameOver?: () => void } = {}
+  ): ReturnType<typeof vi.fn> {
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    pb = new PlayerBoard(callbacks, soundManager, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+    return playSfx
+  }
+
+  function landSfxCount(playSfx: ReturnType<typeof vi.fn>): number {
+    return playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'block-land')
+      .length
+  }
+
+  /** 空盤面 + 落下ブロックの state (board[0][0]=7 は cleared 抑止の常套)。 */
+  function fallingState(falling: {
+    value: BlockValue
+    col: number
+    row: number
+    velocity: number
+  }): GameState {
+    const state = freshState()
+    state.board[0][0] = 7
+    state.fallingBlock = { ...falling }
+    return state
+  }
+
+  it('HD-01: 空中から tryHardDrop すると同期的に着地・固定され、onEnterWater / onLand / block-land が各 1 回出る', async () => {
+    const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
+    const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
+    const state = fallingState({
+      value: 1,
+      col: 2,
+      row: SPAWN_ROW,
+      velocity: 0,
+    })
+    const playSfx = makeBoard(state)
+
+    pb!.tryHardDrop()
+
+    // 同期的完了: await を挟まずに着地・固定まで終わっている。
+    expect(state.board[9][2]).toBe(1)
+    expect(state.fallingBlock).toBeNull()
+    expect(onEnterWater).toHaveBeenCalledTimes(1)
+    expect(onEnterWater).toHaveBeenCalledWith(2)
+    expect(onLand).toHaveBeenCalledTimes(1)
+    expect(onLand).toHaveBeenCalledWith(9, 2)
+    expect(landSfxCount(playSfx)).toBe(1)
+
+    // 連鎖継続で次ブロックがスポーンする。
+    await wait(10)
+    expect(state.status).toBe('playing')
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+  })
+
+  it('HD-02: row=-0.51 (水面より上) からでは onEnterWater が 1 回出る', () => {
+    const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
+    const state = fallingState({ value: 1, col: 2, row: -0.51, velocity: 0 })
+    makeBoard(state)
+
+    pb!.tryHardDrop()
+
+    expect(state.board[9][2]).toBe(1)
+    expect(onEnterWater).toHaveBeenCalledTimes(1)
+  })
+
+  it('HD-03: row=-0.5 ちょうど (水面跨ぎなし) では onEnterWater が出ない', () => {
+    const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
+    const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
+    const state = fallingState({ value: 1, col: 2, row: -0.5, velocity: 0 })
+    makeBoard(state)
+
+    pb!.tryHardDrop()
+
+    expect(state.board[9][2]).toBe(1)
+    expect(onEnterWater).not.toHaveBeenCalled()
+    expect(onLand).toHaveBeenCalledTimes(1)
+  })
+
+  it('HD-04: 水中 row=3.5 からでは onEnterWater は出ず、onLand / block-land が各 1 回出る', () => {
+    const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
+    const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
+    const state = fallingState({ value: 1, col: 2, row: 3.5, velocity: 0 })
+    const playSfx = makeBoard(state)
+
+    pb!.tryHardDrop()
+
+    expect(state.board[9][2]).toBe(1)
+    expect(onEnterWater).not.toHaveBeenCalled()
+    expect(onLand).toHaveBeenCalledTimes(1)
+    expect(landSfxCount(playSfx)).toBe(1)
+  })
+
+  it('HD-05: 満杯列でははみ出しとして固定され、onEnterWater / onLand は出ないが block-land は 1 回出る (Q2: 現行挙動の固定)', () => {
+    const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
+    const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
+    const state = freshState()
+    for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
+    state.board[9][0] = 7
+    state.fallingBlock = { value: 2, col: 1, row: 8.99, velocity: 5 }
+    const playSfx = makeBoard(state)
+
+    pb!.tryHardDrop()
+
+    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.fallingBlock).toBeNull()
+    expect(onEnterWater).not.toHaveBeenCalled()
+    expect(onLand).not.toHaveBeenCalled()
+    expect(landSfxCount(playSfx)).toBe(1)
+  })
+
+  it('HD-06: HD-05 の継続 — 連鎖継続後にはみ出しが残存し gameover が確定する', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
+    state.board[9][0] = 7
+    state.fallingBlock = { value: 2, col: 1, row: 8.99, velocity: 5 }
+    makeBoard(state, { onGameOver })
+
+    pb!.tryHardDrop()
+    await wait(10)
+
+    expect(state.status).toBe('gameover')
+    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+  })
+
+  it('HD-07: 既存はみ出し + 満杯列 (lock no-op) では fallingBlock が row=-1 で残り、演出・SFX・onEnterWater は全て 0 回で連鎖は起動する', () => {
+    const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
+    const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
+    const state = freshState()
+    for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
+    state.overflowBlock = { value: 2, col: 1 }
+    for (let r = 0; r < state.rows; r++) state.board[r][3] = 6
+    state.board[9][0] = 7
+    state.fallingBlock = { value: 3, col: 3, row: 8.99, velocity: 5 }
+    const playSfx = makeBoard(state)
+
+    pb!.tryHardDrop()
+
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.fallingBlock?.col).toBe(3)
+    expect(state.fallingBlock?.row).toBe(-1)
+    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(onEnterWater).not.toHaveBeenCalled()
+    expect(onLand).not.toHaveBeenCalled()
+    expect(landSfxCount(playSfx)).toBe(0)
+    // startChainSequence は lock no-op でも起動する (通常パスと同じ規則)。
+    expect(getChaining(pb!)).toBe(true)
+  })
+
+  it('HD-08: HD-07 の後、次フレーム update でも onEnterWater が誤発火しない', async () => {
+    const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
+    const state = freshState()
+    for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
+    state.overflowBlock = { value: 2, col: 1 }
+    for (let r = 0; r < state.rows; r++) state.board[r][3] = 6
+    state.board[9][0] = 7
+    state.fallingBlock = { value: 3, col: 3, row: 8.99, velocity: 5 }
+    makeBoard(state)
+
+    pb!.tryHardDrop()
+    // prevFallingRow が着地行 (-1) に同期されているため、row=-1 の残存
+    // ブロックに対して着水判定が誤発火しない。
+    pb!.update(ticker(16))
+    pb!.update(ticker(16))
+    await wait(10)
+    pb!.update(ticker(16))
+
+    expect(onEnterWater).not.toHaveBeenCalled()
+  })
+
+  it('HD-09: HD-01 の後、次スポーンのブロックの着水で onEnterWater がちょうど 1 回増える', async () => {
+    const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
+    const state = fallingState({
+      value: 1,
+      col: 2,
+      row: SPAWN_ROW,
+      velocity: 0,
+    })
+    makeBoard(state)
+
+    pb!.tryHardDrop()
+    expect(onEnterWater).toHaveBeenCalledTimes(1)
+    await wait(10)
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+
+    // 次ブロックを自然落下させ、着水の瞬間に止める。
+    for (let i = 0; i < 200 && onEnterWater.mock.calls.length < 2; i++) {
+      pb!.update(ticker(50))
+    }
+    expect(onEnterWater).toHaveBeenCalledTimes(2)
+  })
+
+  it('HD-10: findLandingRow が null (col 範囲外) では row・盤面・演出・連鎖・空中タイマー・ラッチすべて不変 (Q1 修正の固定)', () => {
+    const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
+    const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
+    const state = freshState()
+    state.fallingBlock = { value: 2, col: 99, row: SPAWN_ROW, velocity: 0 }
+    const playSfx = makeBoard(state)
+    setLatch(pb!, true)
+    const boardBefore = JSON.stringify(state.board)
+    const overflowBefore = state.overflowBlock
+
+    pb!.tryHardDrop()
+
+    expect(state.fallingBlock).toEqual({
+      value: 2,
+      col: 99,
+      row: SPAWN_ROW,
+      velocity: 0,
+    })
+    expect(JSON.stringify(state.board)).toBe(boardBefore)
+    expect(state.overflowBlock).toBe(overflowBefore)
+    expect(onEnterWater).not.toHaveBeenCalled()
+    expect(onLand).not.toHaveBeenCalled()
+    expect(landSfxCount(playSfx)).toBe(0)
+    expect(getChaining(pb!)).toBe(false)
+    expect(getLatch(pb!)).toBe(true)
+    // 空中タイマーも消費されていない: 1999ms では落下が始まらない。
+    pb!.update(ticker(1999))
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+  })
+
+  it('HD-11: paused では no-op', () => {
+    const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
+    const state = fallingState({ value: 1, col: 2, row: 3.5, velocity: 0 })
+    makeBoard(state)
+    pb!.togglePause()
+    expect(state.status).toBe('paused')
+
+    pb!.tryHardDrop()
+
+    expect(state.fallingBlock?.row).toBe(3.5)
+    expect(state.board[9][2]).toBeNull()
+    expect(onLand).not.toHaveBeenCalled()
+  })
+
+  it('HD-12a: cleared では no-op', () => {
+    const state = fallingState({ value: 1, col: 2, row: 3.5, velocity: 0 })
+    state.status = 'cleared'
+    makeBoard(state)
+
+    pb!.tryHardDrop()
+
+    expect(state.fallingBlock?.row).toBe(3.5)
+    expect(state.board[9][2]).toBeNull()
+  })
+
+  it('HD-12b: gameover では no-op', () => {
+    const state = fallingState({ value: 1, col: 2, row: 3.5, velocity: 0 })
+    state.status = 'gameover'
+    makeBoard(state)
+
+    pb!.tryHardDrop()
+
+    expect(state.fallingBlock?.row).toBe(3.5)
+    expect(state.board[9][2]).toBeNull()
+  })
+
+  it('HD-13: 連鎖中では no-op', () => {
+    const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
+    const state = fallingState({ value: 1, col: 2, row: 3.5, velocity: 0 })
+    makeBoard(state)
+    setChaining(pb!, true)
+
+    pb!.tryHardDrop()
+
+    expect(state.fallingBlock?.row).toBe(3.5)
+    expect(state.board[9][2]).toBeNull()
+    expect(onLand).not.toHaveBeenCalled()
+  })
+
+  it('HD-14: fallingBlock が null では no-op (例外なし)', () => {
+    const state = freshState()
+    makeBoard(state)
+
+    expect(() => pb!.tryHardDrop()).not.toThrow()
+    expect(state.board.flat().every(c => c === null)).toBe(true)
+  })
+
+  it('HD-15: initWithState 前では例外なく no-op', () => {
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    expect(() => pb!.tryHardDrop()).not.toThrow()
+    expect(pb.getState()).toBeNull()
+  })
+
+  it('HD-16: tryHardDrop を 2 回連続で呼んでも 1 回分だけ (2 回目は連鎖中ガード)', () => {
+    const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
+    const state = fallingState({
+      value: 1,
+      col: 2,
+      row: SPAWN_ROW,
+      velocity: 0,
+    })
+    const playSfx = makeBoard(state)
+
+    pb!.tryHardDrop()
+    pb!.tryHardDrop()
+
+    expect(state.board[9][2]).toBe(1)
+    expect(onLand).toHaveBeenCalledTimes(1)
+    expect(landSfxCount(playSfx)).toBe(1)
+  })
+
+  it('HD-17: 対照 — 同一盤面で自然着地と tryHardDrop の最終盤面・overflow・演出回数が一致する', async () => {
+    const setup = (): GameState =>
+      fallingState({ value: 1, col: 2, row: 8.99, velocity: 5 })
+
+    // 自然着地パス。
+    const onEnterWaterA = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
+    const onLandA = vi.spyOn(BoardEffects.prototype, 'onLand')
+    const stateA = setup()
+    const playSfxA = makeBoard(stateA)
+    pb!.update(ticker(16))
+    await wait(10)
+    const resultA = {
+      board: JSON.stringify(stateA.board),
+      overflow: stateA.overflowBlock,
+      enterWater: onEnterWaterA.mock.calls.length,
+      land: onLandA.mock.calls.length,
+      landSfx: landSfxCount(playSfxA),
+    }
+    pb!.destroy()
+    pb = null
+    vi.restoreAllMocks()
+
+    // ハードドロップパス。
+    const onEnterWaterB = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
+    const onLandB = vi.spyOn(BoardEffects.prototype, 'onLand')
+    const stateB = setup()
+    const playSfxB = makeBoard(stateB)
+    pb!.tryHardDrop()
+    await wait(10)
+    const resultB = {
+      board: JSON.stringify(stateB.board),
+      overflow: stateB.overflowBlock,
+      enterWater: onEnterWaterB.mock.calls.length,
+      land: onLandB.mock.calls.length,
+      landSfx: landSfxCount(playSfxB),
+    }
+
+    expect(resultB).toEqual(resultA)
+    // 対照が空転していないこと (実際に着地が起きた盤面であること)。
+    expect(stateB.board[9][2]).toBe(1)
+    expect(resultB.land).toBe(1)
+  })
+
+  it('HD-18: tryDrop (ラッチ ON) → tryHardDrop の後、次ブロックは通常速度 (velocity が 12 に引き上げられない)', async () => {
+    const state = fallingState({ value: 1, col: 2, row: 3.5, velocity: 0 })
+    makeBoard(state)
+
+    pb!.tryDrop()
+    expect(getLatch(pb!)).toBe(true)
+    pb!.tryHardDrop()
+    expect(getLatch(pb!)).toBe(false)
+
+    await wait(10)
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+    pb!.update(ticker(AIR_PHASE_MS)) // 空中満了フレーム。
+    pb!.update(ticker(16)) // 初回落下ステップ。
+    expect(state.fallingBlock!.velocity).toBeGreaterThan(0)
+    expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+  })
+
+  it('HD-19: HD-01 のフロー通しで console.error / warn が出ない', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const state = fallingState({
+      value: 1,
+      col: 2,
+      row: SPAWN_ROW,
+      velocity: 0,
+    })
+    makeBoard(state)
+
+    pb!.tryHardDrop()
+    await wait(10)
+    pb!.update(ticker(16))
+
+    // jsdom の canvas 未実装通知 (canvas テクスチャ生成経路が叩く
+    // getContext) は環境ノイズでありアプリのログではないため除外し、
+    // それ以外の console.error / warn が無いことを固定する
+    // (GameScene QA83-34 と同じ流儀。ノイズが実際に来た場合でも、
+    // フィルタ後のリストが空であることを assert するので検証は有効)。
+    const isJsdomCanvasNoise = (c: unknown[]): boolean =>
+      String(c[0]).includes("Not implemented: HTMLCanvasElement's getContext()")
+    const appErrors = errSpy.mock.calls.filter(
+      (c: unknown[]) => !isJsdomCanvasNoise(c)
+    )
+    const appWarns = warnSpy.mock.calls.filter(
+      (c: unknown[]) => !isJsdomCanvasNoise(c)
+    )
+    expect(appErrors).toHaveLength(0)
+    expect(appWarns).toHaveLength(0)
+  })
+})
+
+/**
+ * fast-fall ラッチ (Issue #84)。
+ *
+ * tryDrop で立つラッチは、着地・スポーン・initWithState で解除されるまで
+ * 毎 update の物理ステップ前に velocity を FAST_FALL_VELOCITY (12.0) へ
+ * 引き上げる。ステップ後の velocity は水中物理 (重力・浮力・抵抗) で
+ * 決まるため、引き上げの観測は物理式からの期待値で行う:
+ * - 深水 (row=3.0、ENTRY_DRAG ゾーン外): a = 18-6-1.6v。
+ *   v=12 → 1 ステップ (16ms) 後は 12 + (12-19.2)*0.016 = 11.8848。
+ */
+describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  function getLatch(board: PlayerBoard): boolean {
+    return (board as unknown as { fastFallLatched: boolean }).fastFallLatched
+  }
+  function setLatch(board: PlayerBoard, v: boolean): void {
+    ;(board as unknown as { fastFallLatched: boolean }).fastFallLatched = v
+  }
+
+  function makeBoard(state: GameState): void {
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb.initWithState(state)
+  }
+
+  function fallingState(
+    falling: { value: BlockValue; col: number; row: number; velocity: number },
+    withSentinel = true
+  ): GameState {
+    const state = freshState()
+    if (withSentinel) state.board[0][0] = 7
+    state.fallingBlock = { ...falling }
+    return state
+  }
+
+  /** 落下ブロックが固定されるまで 16ms ステップを回す。 */
+  function fallUntilLanded(state: GameState, maxSteps = 500): void {
+    for (let i = 0; i < maxSteps && state.fallingBlock !== null; i++) {
+      pb!.update(ticker(16))
+    }
+    expect(state.fallingBlock).toBeNull()
+  }
+
+  it('FF-01: 落下中に tryDrop すると、以後 (空中区間) の各 update でステップ後 velocity が 12.0 を下回らない', () => {
+    const state = fallingState({ value: 2, col: 2, row: -1.5, velocity: 0 })
+    makeBoard(state)
+
+    pb!.tryDrop()
+    expect(getLatch(pb!)).toBe(true)
+
+    // 空中区間 (row < -0.5) では加速度が正なので、ステップ前に 12.0 へ
+    // 引き上げられた velocity はクランプ上限の 12.0 のまま観測される。
+    let prevRow = state.fallingBlock!.row
+    for (let i = 0; i < 4; i++) {
+      pb!.update(ticker(16))
+      expect(state.fallingBlock!.velocity).toBe(FAST_FALL_VELOCITY)
+      expect(state.fallingBlock!.row).toBeGreaterThan(prevRow)
+      prevRow = state.fallingBlock!.row
+    }
+    expect(getLatch(pb!)).toBe(true)
+  })
+
+  it('FF-02a: 境界 — velocity 11.99 はステップ前に 12.0 へ引き上げられる (ステップ後 11.8848)', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 11.99 })
+    makeBoard(state)
+    setLatch(pb!, true)
+
+    pb!.update(ticker(16))
+
+    expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
+  })
+
+  it('FF-02b: 境界 — velocity 12.0 は不変 (ステップ後 11.8848)', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 12.0 })
+    makeBoard(state)
+    setLatch(pb!, true)
+
+    pb!.update(ticker(16))
+
+    expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
+  })
+
+  it('FF-02c: 境界 — velocity 12.01 は引き下げられない (ステップ後 11.894544)', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 12.01 })
+    makeBoard(state)
+    setLatch(pb!, true)
+
+    pb!.update(ticker(16))
+
+    expect(state.fallingBlock!.velocity).toBeCloseTo(11.894544, 4)
+  })
+
+  it('FF-03: 着地でラッチが解除され、次ブロックは通常落下する', async () => {
+    const state = fallingState({ value: 1, col: 2, row: 8.5, velocity: 0 })
+    makeBoard(state)
+
+    pb!.tryDrop()
+    fallUntilLanded(state)
+    expect(getLatch(pb!)).toBe(false)
+
+    await wait(10)
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+    pb!.update(ticker(AIR_PHASE_MS))
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeGreaterThan(0)
+    expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+  })
+
+  it('FF-04: 連鎖を挟んだスポーンにもラッチは持ち越されない', async () => {
+    const state = freshState()
+    state.board[9][1] = 4 // 落下ブロック (3) と隣接して 3+4=7 の消去連鎖になる。
+    state.fallingBlock = { value: 3, col: 2, row: 8.5, velocity: 0 }
+    makeBoard(state)
+
+    pb!.tryDrop()
+    fallUntilLanded(state)
+    await wait(10)
+
+    // 連鎖で 4 と 3 が消え、次ブロックがスポーンしている。
+    expect(state.board[9][1]).toBeNull()
+    expect(state.board[9][2]).toBeNull()
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+    expect(getLatch(pb!)).toBe(false)
+
+    pb!.update(ticker(AIR_PHASE_MS))
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+  })
+
+  it('FF-05: initWithState の差し替えでラッチが解除される', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    makeBoard(state)
+    pb!.tryDrop()
+    expect(getLatch(pb!)).toBe(true)
+
+    const next = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    pb!.initWithState(next)
+    expect(getLatch(pb!)).toBe(false)
+
+    // ラッチが漏れていれば 11.8848 になるはずが、通常加速の 0.192 に留まる。
+    pb!.update(ticker(16))
+    expect(next.fallingBlock!.velocity).toBeCloseTo(0.192, 3)
+  })
+
+  it('FF-07: ラッチ中でも ENTRY_DRAG ゾーン通過時のステップ後 velocity は 12.0 未満に落ちる (クッション共存)', () => {
+    const state = fallingState({ value: 2, col: 2, row: -0.4, velocity: 0 })
+    makeBoard(state)
+    setLatch(pb!, true)
+
+    pb!.update(ticker(16))
+
+    // ステップ前に 12.0 へ引き上げられても、入水ゾーンの追加抵抗で
+    // ステップ後は約 11.127 まで減速する (物理式からの期待値)。
+    expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+    expect(state.fallingBlock!.velocity).toBeCloseTo(11.1266, 3)
+  })
+
+  it('FF-08: ラッチ中の tryMove でラッチが維持され、移動先の列で高速落下が継続する', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    makeBoard(state)
+
+    pb!.tryDrop()
+    pb!.tryMove(1)
+    expect(state.fallingBlock?.col).toBe(3)
+    expect(getLatch(pb!)).toBe(true)
+
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
+    // 次のステップでも再び 12.0 へ引き上げられてから物理が進む。
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
+    expect(state.fallingBlock?.col).toBe(3)
+  })
+
+  it('FF-09: tryDrop を連打してもラッチは単一で、着地で 1 回だけ解除される', async () => {
+    const state = fallingState({ value: 1, col: 2, row: 8.5, velocity: 0 })
+    makeBoard(state)
+
+    pb!.tryDrop()
+    pb!.tryDrop()
+    pb!.tryDrop()
+    expect(getLatch(pb!)).toBe(true)
+
+    fallUntilLanded(state)
+    expect(getLatch(pb!)).toBe(false)
+
+    await wait(10)
+    pb!.update(ticker(AIR_PHASE_MS))
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+  })
+
+  it('FF-10: 落下時間 — tryDrop 1 回の着地ステップ数 M は無入力 N の 0.8 倍未満で、絶対レンジ 45〜75 に収まる', () => {
+    function countSteps(useDrop: boolean): number {
+      const state = fallingState(
+        { value: 2, col: 2, row: -1.5, velocity: 0 },
+        false
+      )
+      const board = new PlayerBoard({}, null, {
+        rng: () => 0,
+        chainStepDelayMs: 0,
+      })
+      board.initWithState(state)
+      if (useDrop) board.tryDrop()
+      let n = 0
+      while (state.fallingBlock !== null && n < 1000) {
+        board.update(ticker(16))
+        n++
+      }
+      board.destroy()
+      return n
+    }
+
+    const n = countSteps(false)
+    const m = countSteps(true)
+    expect(m).toBeLessThan(n * 0.8)
+    expect(m).toBeGreaterThanOrEqual(45)
+    expect(m).toBeLessThanOrEqual(75)
+  })
+
+  it('FF-11: ポーズを挟んでもラッチは維持され、再開後も高速落下する', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    makeBoard(state)
+
+    pb!.tryDrop()
+    pb!.togglePause()
+    pb!.update(ticker(16))
+    pb!.update(ticker(16))
+    // ポーズ中は落下もラッチ解除も起きない。
+    expect(state.fallingBlock?.row).toBe(3.0)
+    expect(getLatch(pb!)).toBe(true)
+
+    pb!.togglePause()
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
+  })
+
+  it('FF-12a: 連鎖中の tryDrop はラッチを立てない', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    makeBoard(state)
+    setChaining(pb!, true)
+
+    pb!.tryDrop()
+
+    expect(getLatch(pb!)).toBe(false)
+    expect(state.fallingBlock?.velocity).toBe(0)
+  })
+
+  it('FF-12b: paused 中の tryDrop はラッチを立てない', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    makeBoard(state)
+    pb!.togglePause()
+
+    pb!.tryDrop()
+
+    expect(getLatch(pb!)).toBe(false)
+    expect(state.fallingBlock?.velocity).toBe(0)
+  })
+
+  it('FF-12c: fallingBlock が無いときの tryDrop はラッチを立てない', () => {
+    const state = freshState()
+    makeBoard(state)
+
+    pb!.tryDrop()
+
+    expect(getLatch(pb!)).toBe(false)
   })
 })

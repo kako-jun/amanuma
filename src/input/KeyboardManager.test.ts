@@ -184,3 +184,130 @@ describe('KeyboardManager', () => {
     expect(spy).toHaveBeenNthCalledWith(1, 'drop')
   })
 })
+
+/**
+ * Issue #84 の追加マッピング: ArrowUp、テンキー (e.code) の空間マッピング、
+ * 数字キーの空間マッピング。
+ *
+ * テンキーは e.key では数字キーと区別できないため e.code が優先される。
+ * そのため各テンキーテストでは e.key に数字キーの文字 ('1' など) を入れ、
+ * code 優先で空間マッピングに倒れることも同時に固定する。
+ */
+describe('KeyboardManager の Issue #84 追加マッピング', () => {
+  let manager: KeyboardManager
+  let received: KeyboardCommand[]
+
+  beforeEach(() => {
+    manager = new KeyboardManager()
+    received = []
+    manager.onCommand(cmd => received.push(cmd))
+    manager.attach(window)
+  })
+
+  afterEach(() => {
+    manager.detach()
+  })
+
+  function fireKey(key: string, code = ''): KeyboardEvent {
+    const ev = new KeyboardEvent('keydown', {
+      key,
+      code,
+      bubbles: true,
+      cancelable: true,
+    })
+    window.dispatchEvent(ev)
+    return ev
+  }
+
+  it('KB-01: ArrowUp → hardDrop', () => {
+    fireKey('ArrowUp')
+    expect(received).toEqual(['hardDrop'])
+  })
+
+  it('KB-02: ArrowUp は preventDefault される', () => {
+    const ev = fireKey('ArrowUp')
+    expect(ev.defaultPrevented).toBe(true)
+  })
+
+  it('KB-N01: Numpad1 (key="1") → left (code 優先で select1 にならない)', () => {
+    fireKey('1', 'Numpad1')
+    expect(received).toEqual(['left'])
+  })
+
+  it('KB-N02: Numpad2 (key="2") → drop (code 優先で select2 にならない)', () => {
+    fireKey('2', 'Numpad2')
+    expect(received).toEqual(['drop'])
+  })
+
+  it('KB-N03: Numpad3 (key="3") → right (code 優先で select3 にならない)', () => {
+    fireKey('3', 'Numpad3')
+    expect(received).toEqual(['right'])
+  })
+
+  it('KB-N04: Numpad4 → left', () => {
+    fireKey('4', 'Numpad4')
+    expect(received).toEqual(['left'])
+  })
+
+  it('KB-N05: Numpad5 は通知なし・preventDefault なし (中央 = 無アクション)', () => {
+    const ev = fireKey('5', 'Numpad5')
+    expect(received).toEqual([])
+    expect(ev.defaultPrevented).toBe(false)
+  })
+
+  it('KB-N06: Numpad6 → right', () => {
+    fireKey('6', 'Numpad6')
+    expect(received).toEqual(['right'])
+  })
+
+  it('KB-N07: Numpad7 → left', () => {
+    fireKey('7', 'Numpad7')
+    expect(received).toEqual(['left'])
+  })
+
+  it('KB-N08: Numpad8 → hardDrop', () => {
+    fireKey('8', 'Numpad8')
+    expect(received).toEqual(['hardDrop'])
+  })
+
+  it('KB-N09: Numpad9 → right', () => {
+    fireKey('9', 'Numpad9')
+    expect(received).toEqual(['right'])
+  })
+
+  it('KB-N10: NumpadEnter は従来通り confirm に落ちる', () => {
+    fireKey('Enter', 'NumpadEnter')
+    expect(received).toEqual(['confirm'])
+  })
+
+  it('KB-D01: 数字キー 4 → left', () => {
+    fireKey('4')
+    expect(received).toEqual(['left'])
+  })
+
+  it('KB-D02: 数字キー 7 → left', () => {
+    fireKey('7')
+    expect(received).toEqual(['left'])
+  })
+
+  it('KB-D03: 数字キー 6 → right', () => {
+    fireKey('6')
+    expect(received).toEqual(['right'])
+  })
+
+  it('KB-D04: 数字キー 9 → right', () => {
+    fireKey('9')
+    expect(received).toEqual(['right'])
+  })
+
+  it('KB-D05: 数字キー 8 → hardDrop', () => {
+    fireKey('8')
+    expect(received).toEqual(['hardDrop'])
+  })
+
+  it('KB-D06: 数字キー 5 は無アクション (通知なし・preventDefault なし)', () => {
+    const ev = fireKey('5')
+    expect(received).toEqual([])
+    expect(ev.defaultPrevented).toBe(false)
+  })
+})

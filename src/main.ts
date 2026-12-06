@@ -39,12 +39,14 @@ import {
 import { spawnNextBlock } from './game/spawn'
 import { SoundManager } from './audio/SoundManager'
 import { MuteButton } from './audio/MuteButton'
-import { UI_BG } from './constants/colors'
+import { CELL_SIZE, UI_BG } from './constants/colors'
 import {
   VIEW_H,
   VIEW_W,
+  fallingBlockTapRect,
   layoutModeForScene,
   singleLayout,
+  versusLayout,
   viewSizeForMode,
   type LayoutMode,
   type LayoutSceneKey,
@@ -399,10 +401,35 @@ async function bootstrap(): Promise<void> {
     activeSceneKey = key
     switch (key) {
       case 'title':
+        touch.setTapSplitProvider(null)
         activeUnsub = titleScene.attachInputs(keyboard)
         sound.playBgm('bgm-title', { fadeMs: 500 })
         break
       case 'single':
+        // タップ左右判定は落下ブロック基準にする (Issue #84)。provider は
+        // pointerup 時に評価される closure なので、layoutMode / viewW は
+        // placeSingleBoard と同じ可変変数を参照し、リサイズ・レイアウト
+        // モード変更に自動で追従する。fallingBlock が無ければ null を返し、
+        // そのタップは画面半分ルールにフォールバックする。
+        touch.setTapSplitProvider((canvasCssWidthPx, canvasCssHeightPx) => {
+          const falling = gameScene.board.getState()?.fallingBlock ?? null
+          if (falling === null) return null
+          const { width: boardW, height: boardH } =
+            gameScene.board.getBoardSize()
+          if (boardW === 0 || boardH === 0) return null
+          const layout = singleLayout(layoutMode, boardW, boardH)
+          return fallingBlockTapRect({
+            boardViewXPx: layout.boardX,
+            boardViewYPx: layout.boardY,
+            col: falling.col,
+            row: falling.row,
+            cellSizePx: CELL_SIZE,
+            viewWPx: viewW,
+            viewHPx: viewH,
+            canvasCssWidthPx,
+            canvasCssHeightPx,
+          })
+        })
         activeUnsub = gameScene.attachInputs(keyboard, touch, () => {
           // S5/S6: Esc でタイトルへ戻る。
           setActiveScene('title')
@@ -411,6 +438,28 @@ async function bootstrap(): Promise<void> {
         sound.playBgm('bgm-game', { fadeMs: 500 })
         break
       case 'versus':
+        // 対戦のタッチは P1 のみ (既存) なので、P1 盤面の落下ブロックを
+        // 基準にする (Issue #84)。対戦は横長ビュー専用なので viewW は
+        // VIEW_W 固定。
+        touch.setTapSplitProvider((canvasCssWidthPx, canvasCssHeightPx) => {
+          const falling = versusScene.p1.getState()?.fallingBlock ?? null
+          if (falling === null) return null
+          const { width: boardW, height: boardH } =
+            versusScene.p1.getBoardSize()
+          if (boardW === 0 || boardH === 0) return null
+          const layout = versusLayout(boardW, boardH)
+          return fallingBlockTapRect({
+            boardViewXPx: layout.p1BoardX,
+            boardViewYPx: layout.boardY,
+            col: falling.col,
+            row: falling.row,
+            cellSizePx: CELL_SIZE,
+            viewWPx: VIEW_W,
+            viewHPx: VIEW_H,
+            canvasCssWidthPx,
+            canvasCssHeightPx,
+          })
+        })
         activeUnsub = versusScene.attachInputs(keyboard, touch, () => {
           // S5/S6: Esc でタイトルへ戻る。
           setActiveScene('title')
@@ -419,11 +468,13 @@ async function bootstrap(): Promise<void> {
         sound.playBgm('bgm-versus', { fadeMs: 500 })
         break
       case 'result':
+        touch.setTapSplitProvider(null)
         if (resultScene) activeUnsub = resultScene.attachInputs(keyboard)
         // result は短い曲なのでループしない。
         sound.playBgm('bgm-result', { fadeMs: 500, loop: false })
         break
       case 'options':
+        touch.setTapSplitProvider(null)
         activeUnsub = optionsScene.attachInputs(keyboard)
         // BGM は切り替えない (タイトルの bgm-title をそのまま鳴らし続ける)。
         break

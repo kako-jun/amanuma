@@ -49,7 +49,7 @@ import {
   enteredWater,
   spawnNextBlock,
 } from '../game/spawn'
-import { DROP_BOOST_VELOCITY } from '../input/constants'
+import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
 import { NEXT_PANEL_GAP_PX, type BackdropContext } from './layout'
 import type { SoundManager } from '../audio/SoundManager'
 
@@ -109,6 +109,15 @@ export class PlayerBoard extends Container {
    * 減らすため、ポーズ中・連鎖中は自然に止まる。
    */
   private airPhaseRemainingMs: number = 0
+  /**
+   * fast-fall ラッチ (Issue #84)。tryDrop で立ち、着地・スポーン・
+   * 初期化で解除される。立っている間は毎 update の物理ステップ前に
+   * fallingBlock.velocity が FAST_FALL_VELOCITY を下回らないよう
+   * 引き上げる。解除漏れがあると次のブロックが勝手に高速落下する
+   * ため、解除箇所は着地パス (update / tryHardDrop) とスポーン継続、
+   * initWithState に限定して管理する。
+   */
+  private fastFallLatched: boolean = false
   private isChaining: boolean = false
   /** 連鎖中に「あとで送るお邪魔」のキュー。対戦時に相手に伝えるための一時バッファ。 */
   private pendingGarbageOut: number = 0
@@ -181,6 +190,7 @@ export class PlayerBoard extends Container {
   initWithState(state: GameState): void {
     this.state = state
     this.isChaining = false
+    this.fastFallLatched = false
     this.pendingGarbageOut = 0
     this.pendingGarbageIn = []
     // settle 中の残分もリセットする (state 差し替えで中断された settle の
@@ -418,6 +428,15 @@ export class PlayerBoard extends Container {
       }
 
       const prevRow = this.prevFallingRow ?? state.fallingBlock.row
+      // fast-fall ラッチ (Issue #84): 物理ステップ「前」に velocity を
+      // 引き上げる。stepUnderwaterPhysics 自体 (着水クッション
+      // ENTRY_DRAG を含む) には手を入れない。
+      if (
+        this.fastFallLatched &&
+        state.fallingBlock.velocity < FAST_FALL_VELOCITY
+      ) {
+        state.fallingBlock.velocity = FAST_FALL_VELOCITY
+      }
       stepUnderwaterPhysics(state, ticker.deltaMS)
 
       // 着水 (Issue #68): ブロック中心が水面 (board y=0) を跨いだ瞬間に
@@ -438,6 +457,8 @@ export class PlayerBoard extends Container {
       ) {
         const landedCol = state.fallingBlock.col
         state.fallingBlock.row = landingRow
+        // 着地で fast-fall ラッチを解除する (Issue #84)。
+        this.fastFallLatched = false
         lockFallingBlock(state)
         // lock の成否は fallingBlock の有無の変化で判定する (Issue #71
         // レビュー N3)。既にはみ出しがある状態で別の満杯列に着地すると
@@ -648,6 +669,8 @@ export class PlayerBoard extends Container {
         // (着水は水面通過時に onEnterWater で発火する, Issue #68)。
         // 着水検知の前回行は新しいブロックのスポーン行でリセットする。
         this.prevFallingRow = state.fallingBlock?.row ?? null
+        // 新ブロックへ fast-fall ラッチを持ち越さない (Issue #84)。
+        this.fastFallLatched = false
         // 新ブロックは空中フェーズから始まる (Issue #71)。
         this.airPhaseRemainingMs = AIR_PHASE_MS
         this.soundManager?.playSfx('block-spawn')
@@ -678,11 +701,18 @@ export class PlayerBoard extends Container {
   }
 
   /**
-   * ↓ 高速落下。velocity を加速する。
+   * ↓ ソフトドロップ (高速落下)。fast-fall ラッチを立てる (Issue #84)。
    *
    * 空中フェーズ中 (Issue #71) はフェーズを即時終了して落下を開始する
    * (既存の「高速落下」操作の意味を空中でも維持する解釈。新規操作の追加
-   * ではない)。落下開始と同時に通常通り velocity も加速する。
+   * ではない)。即時応答として従来の一発ブーストも併用し、さらに
+   * fast-fall ラッチを立てる: ラッチ中は着地 (または次のスポーン) まで
+   * 毎 update の物理ステップ前に velocity が FAST_FALL_VELOCITY を
+   * 下回らないよう引き上げられる。一発ブーストだけでは水中抗力で
+   * 終端速度へすぐ減衰し体感が鈍かったための作り替え (Issue #84)。
+   *
+   * キーボード ↓ もタッチの下スワイプ / 下タップも同じ tryDrop を通る
+   * ため、入力経路によらず同じ体感になる。
    */
   tryDrop(): void {
     const state = this.state
@@ -693,6 +723,62 @@ export class PlayerBoard extends Container {
     if (falling === null) return
     if (this.airPhaseRemainingMs > 0) this.airPhaseRemainingMs = 0
     falling.velocity += DROP_BOOST_VELOCITY
+    this.fastFallLatched = true
+  }
+
+  /**
+   * ハードドロップ (Issue #84)。落下ブロックを着地行まで瞬間移動させ、
+   * あとは通常着地パス (update 内) と同一の結果にする。
+   *
+   * 「移動だけが瞬間」で、着水スプラッシュ・着地演出・音・連鎖起動の
+   * 規則は通常着地と揃える:
+   *   - 現在 row → 着地行で水面を跨ぎ、着地行が盤面内 (>= 0) の場合のみ
+   *     onEnterWater を 1 回発火する (既に水中なら発火しない。着地行が
+   *     -1 = はみ出しでも発火しない)。
+   *   - lockFallingBlock が実際に固定した場合 (fallingBlock が消えた
+   *     場合) のみ、着地行 >= 0 で onLand と block-land SFX を出す
+   *     (通常パスの「lock が no-op のとき演出・音を出さない」規則)。
+   *   - startChainSequence は lock が no-op でも起動する (通常パスと
+   *     同じ現行規則。終端 status の確定は従来通り連鎖継続内のみ)。
+   *   - fast-fall ラッチは着地で解除する。
+   */
+  tryHardDrop(): void {
+    const state = this.state
+    if (state === null) return
+    if (state.status !== 'playing') return
+    if (this.isChaining) return
+    const falling = state.fallingBlock
+    if (falling === null) return
+    // 着地行が求まらない場合は完全に no-op (空中フェーズも消費しない、
+    // ラッチ・prevFallingRow も触らない)。副作用は着地が確定してから。
+    const landingRow = findLandingRow(state)
+    if (landingRow === null) return
+    // 空中フェーズ中なら終了させる (落下を経ずに直接着地する)。
+    if (this.airPhaseRemainingMs > 0) this.airPhaseRemainingMs = 0
+    const prevRow = falling.row
+    const landedCol = falling.col
+    // 着水スプラッシュ: update の enteredWater 判定を「現在 row →
+    // 着地行」に対して適用する。
+    if (enteredWater(prevRow, landingRow) && landingRow >= 0) {
+      this.boardEffects?.onEnterWater(landedCol)
+    }
+    falling.row = landingRow
+    // 着地で fast-fall ラッチを解除する (Issue #84)。
+    this.fastFallLatched = false
+    lockFallingBlock(state)
+    const locked = state.fallingBlock === null
+    if (locked) {
+      // はみ出し着地 (landingRow = -1) は通常パスと同様 onLand を出さない。
+      if (landingRow >= 0) {
+        this.boardEffects?.onLand(landingRow, landedCol)
+      }
+      this.soundManager?.playSfx('block-land')
+    }
+    // 着水検知の前回行を通常パスと矛盾しないよう同期する (lock 成功時は
+    // スポーン継続が新ブロックの行で上書きする。no-op 時は着地行が
+    // 次フレームの prevRow になり、着水の誤発火・不発火を防ぐ)。
+    this.prevFallingRow = state.fallingBlock?.row ?? null
+    this.startChainSequence()
   }
 
   /** P: playing ↔ paused 切替。終端状態 (gameover 等) では無視。 */

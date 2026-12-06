@@ -17,6 +17,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Application, Text, Ticker } from 'pixi.js'
 import { GameScene } from './GameScene'
+import { PlayerBoard } from './PlayerBoard'
+import { KeyboardManager } from '../input/KeyboardManager'
+import { TouchManager } from '../input/TouchManager'
 import { SCORE_TOP_PX, scoreDisplayAnchor, singleLayout } from './layout'
 import { UI_TEXT_PRIMARY } from '../constants/colors'
 import { SPAWN_ROW } from '../game/spawn'
@@ -249,5 +252,155 @@ describe('GameScene のスコア表示 (Issue #83)', () => {
     )
     expect(appErrors).toHaveLength(0)
     expect(warnSpy).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * GameScene の hardDrop 配線 (Issue #84)。
+ *
+ * キーボード / タッチどちらの 'hardDrop' コマンドも board.tryHardDrop へ
+ * 転送されることと、既存コマンド (left / right / drop) の転送が壊れて
+ * いないことを、実 Manager 経由で固定する。
+ */
+describe('GameScene の hardDrop 配線 (Issue #84)', () => {
+  let scene: GameScene | null = null
+  let keyboard: KeyboardManager | null = null
+  let touch: TouchManager | null = null
+  let canvas: HTMLCanvasElement | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (touch) touch.detach()
+    touch = null
+    if (keyboard) keyboard.detach()
+    keyboard = null
+    if (canvas) canvas.remove()
+    canvas = null
+    if (scene) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function fireKey(key: string): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    )
+  }
+
+  function makeTouchCanvas(): HTMLCanvasElement {
+    const el = document.createElement('canvas')
+    el.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+    document.body.appendChild(el)
+    return el
+  }
+
+  function firePointer(
+    type: 'pointerdown' | 'pointermove' | 'pointerup',
+    x: number,
+    y: number
+  ): void {
+    canvas!.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        clientX: x,
+        clientY: y,
+      })
+    )
+  }
+
+  /** 上スワイプ (= hardDrop ジェスチャ)。 */
+  function swipeUp(): void {
+    firePointer('pointerdown', 100, 300)
+    firePointer('pointermove', 100, 200)
+    firePointer('pointerup', 100, 200)
+  }
+
+  function setupScene(): void {
+    scene = new GameScene(null)
+    scene.initWithState(freshState())
+  }
+
+  it('GS-01: キーボード hardDrop (ArrowUp) で board.tryHardDrop が呼ばれる', () => {
+    const tryHardDrop = vi.spyOn(PlayerBoard.prototype, 'tryHardDrop')
+    setupScene()
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene!.attachInputs(keyboard, null)
+
+    fireKey('ArrowUp')
+
+    expect(tryHardDrop).toHaveBeenCalledTimes(1)
+  })
+
+  it('GS-02: タッチ hardDrop (上スワイプ) で board.tryHardDrop が呼ばれる', () => {
+    const tryHardDrop = vi.spyOn(PlayerBoard.prototype, 'tryHardDrop')
+    setupScene()
+    canvas = makeTouchCanvas()
+    touch = new TouchManager()
+    touch.attach(canvas)
+    unsub = scene!.attachInputs(null, touch)
+
+    swipeUp()
+
+    expect(tryHardDrop).toHaveBeenCalledTimes(1)
+  })
+
+  it('GS-03: キーボード left / right / drop の転送が従来通り (回帰)', () => {
+    const tryMove = vi.spyOn(PlayerBoard.prototype, 'tryMove')
+    const tryDrop = vi.spyOn(PlayerBoard.prototype, 'tryDrop')
+    setupScene()
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene!.attachInputs(keyboard, null)
+
+    fireKey('ArrowLeft')
+    fireKey('ArrowRight')
+    fireKey('ArrowDown')
+
+    expect(tryMove).toHaveBeenCalledTimes(2)
+    expect(tryMove).toHaveBeenNthCalledWith(1, -1)
+    expect(tryMove).toHaveBeenNthCalledWith(2, 1)
+    expect(tryDrop).toHaveBeenCalledTimes(1)
+  })
+
+  it('GS-04: タッチ left / right / drop の転送が従来通り (回帰)', () => {
+    const tryMove = vi.spyOn(PlayerBoard.prototype, 'tryMove')
+    const tryDrop = vi.spyOn(PlayerBoard.prototype, 'tryDrop')
+    setupScene()
+    canvas = makeTouchCanvas()
+    touch = new TouchManager()
+    touch.attach(canvas)
+    unsub = scene!.attachInputs(null, touch)
+
+    // 左半分タップ → left、右半分タップ → right、下スワイプ → drop。
+    firePointer('pointerdown', 50, 100)
+    firePointer('pointerup', 50, 100)
+    firePointer('pointerdown', 300, 100)
+    firePointer('pointerup', 300, 100)
+    firePointer('pointerdown', 100, 100)
+    firePointer('pointermove', 100, 200)
+    firePointer('pointerup', 100, 200)
+
+    expect(tryMove).toHaveBeenCalledTimes(2)
+    expect(tryMove).toHaveBeenNthCalledWith(1, -1)
+    expect(tryMove).toHaveBeenNthCalledWith(2, 1)
+    expect(tryDrop).toHaveBeenCalledTimes(1)
   })
 })
