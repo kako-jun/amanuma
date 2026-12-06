@@ -1774,6 +1774,57 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     expect(onGameOver).toHaveBeenCalledTimes(1)
   })
 
+  it('QA83-G10: settle 中の新規到着は未配置に数えない — settle 開始後に届いたお邪魔は配置試行されず保留のまま次ターンへ持ち越され、gameover にならない', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // col=1..4 は 6 で満杯。col=0 は rows 2..9 が 6 で、落下ブロック (3) が
+    // row=1 に着地する。
+    for (const c of [1, 2, 3, 4]) {
+      for (let r = 0; r < state.rows; r++) state.board[r][c] = 6
+    }
+    for (let r = 2; r < state.rows; r++) state.board[r][0] = 6
+    state.fallingBlock = { value: 3, col: 0, row: 8.99, velocity: 5 }
+    let injected = false
+    const board = boardWith(
+      state,
+      {
+        onGameOver,
+        onChain: () => {
+          // settle 中のお邪魔連鎖の最中に、対戦相手から新規お邪魔が到着
+          // する状況を再現する (Versus の 2 盤面は並行連鎖するのが通常)。
+          // 自連鎖では消去が起きないため、発火は settle の連鎖が最初。
+          if (injected) return
+          injected = true
+          board.garbageReceived(3)
+        },
+      },
+      // rng: スナップショット分は 0.5→4、新規到着分は 0.99→6。
+      { rng: rngSeq([0.5, 0.99]) }
+    )
+    // settle の対象 (スナップショット) は 1 個 (値 4)。col=0 の row=0 に
+    // 落ち、row=1 の 3 と 4+3=7 で消える。
+    board.garbageReceived(1)
+    expect(board.getPendingGarbageIn()).toEqual([4])
+
+    board.update(ticker(16)) // 着地 → 自連鎖なし → ターン境界 (settle)。
+    await waitForCondition(
+      () =>
+        state.fallingBlock !== null && state.fallingBlock.row === SPAWN_ROW
+    )
+
+    expect(injected).toBe(true)
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+    // スナップショット分 (4) は配置され、落下ブロック (3) と一緒に消えた。
+    expect(state.board[0][0]).toBeNull()
+    expect(state.board[1][0]).toBeNull()
+    expect(state.board[2][0]).toBe(6)
+    // settle 中に届いた 3 個は一度も配置試行されず盤面にも書かれず、
+    // 保留キューのまま次のターン境界へ持ち越される (未配置に数えない)。
+    expect(board.getPendingGarbageIn()).toEqual([6, 6, 6])
+    expect(state.board.flat().filter(c => c === 6)).toHaveLength(48)
+  })
+
   it('QA83-G09: 保留中のお邪魔は連鎖判定に参加しない — 盤面と合わせて合計 7 になる値でも保留のままでは消去が起きず、境界で落ちて初めて消える', async () => {
     const state = freshState()
     state.board[9][0] = 3 // 保留の 4 と縦に合わされば 4+3=7 になる配置。

@@ -438,31 +438,56 @@ export class PlayerBoard extends Container {
    *   入らないお邪魔は未配置として保留キューに残す。
    * - 盤内に入ったお邪魔で連鎖が起きれば解決し、重力で空きができれば
    *   未配置分を再配置する。配置が 1 個も進まなければ打ち切る (有界ループ:
-   *   配置試行は「保留総数 + 1」回まで)。
+   *   配置試行は「対象総数 + 1」回まで)。
    *
-   * 戻り値: 未配置のまま残ったお邪魔の個数。
+   * 対象は開始時点の保留分のみ (スナップショット)。連鎖解決中の
+   * `garbageReceived` で新規に到着した分は今回の対象に含めず、保留キュー
+   * に残して次のターン境界へ持ち越す。新規到着分は一度も配置試行されて
+   * いないため、未配置には数えない (数えると、到着タイミングだけで
+   * 何もできないうちに gameover が確定してしまう)。
+   *
+   * 戻り値: 対象 (スナップショット分) のうち、配置を試行したが盤内に
+   * 入らなかったお邪魔の個数。settle 中の新規到着分は含まない。
    */
   private async settlePendingGarbage(state: GameState): Promise<number> {
-    const maxAttempts = this.pendingGarbageIn.length + 1
+    // スナップショット: 開始時点の保留分を対象として切り離し、以降の
+    // 新規到着は保留キュー側に積まれるようにする。
+    const snapshot = this.pendingGarbageIn
+    this.pendingGarbageIn = []
+    let remaining = snapshot
+    const maxAttempts = snapshot.length + 1
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      if (this.pendingGarbageIn.length === 0) break
-      const placed = this.dropPendingGarbage(state)
-      if (placed === 0) break
+      if (remaining.length === 0) break
+      const result = this.dropPendingGarbage(state, remaining)
+      remaining = result.unplaced
+      // 保留表示は「未配置の対象分 + 新規到着分」の合算で同期する。
+      this.renderer?.setPendingGarbage([
+        ...remaining,
+        ...this.pendingGarbageIn,
+      ])
+      if (result.placed === 0) break
       // お邪魔自身も通常セルとして連鎖に参加する。連鎖・重力で空きが
       // できれば、次イテレーションで未配置分を再配置する。
       await this.runBoardChain(state)
       if (this.state !== state) break
     }
-    this.renderer?.setPendingGarbage(this.pendingGarbageIn)
-    return this.pendingGarbageIn.length
+    if (this.state === state) {
+      // 未配置の対象分は新規到着分より受け取りが先なので、キューの
+      // 先頭側へ戻して受け取り順を保つ。
+      this.pendingGarbageIn = [...remaining, ...this.pendingGarbageIn]
+      this.renderer?.setPendingGarbage(this.pendingGarbageIn)
+    }
+    return remaining.length
   }
 
   /**
-   * 保留キューの先頭から、列巡回で盤面へ落下させる (mutate)。
-   * 戻り値: 盤内に入った個数。入らなかった分はキューに残る。
+   * 渡されたキューの先頭から、列巡回で盤面へ落下させる (mutate)。
+   * 戻り値: 盤内に入った個数と、入らなかった分 (順序保持)。
    */
-  private dropPendingGarbage(state: GameState): number {
-    const queue = this.pendingGarbageIn
+  private dropPendingGarbage(
+    state: GameState,
+    queue: readonly BlockValue[]
+  ): { placed: number; unplaced: BlockValue[] } {
     const unplaced: BlockValue[] = []
     let placed = 0
     queue.forEach((value, i) => {
@@ -487,8 +512,7 @@ export class PlayerBoard extends Container {
       state.board[landingRow][col] = value
       placed++
     })
-    this.pendingGarbageIn = unplaced
-    return placed
+    return { placed, unplaced }
   }
 
   /**
