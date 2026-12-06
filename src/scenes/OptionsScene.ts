@@ -20,7 +20,14 @@
  *
  * キーボード: `cancel` (Esc) → もどる、`confirm` (Enter) → サウンド切替。
  */
-import { Container, Graphics, Rectangle, Sprite, Text, TextStyle } from 'pixi.js'
+import {
+  Container,
+  Graphics,
+  Rectangle,
+  Sprite,
+  Text,
+  TextStyle,
+} from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_BG, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 import { getEnvTexture } from '../assets/plates'

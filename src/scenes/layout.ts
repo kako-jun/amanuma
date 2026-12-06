@@ -193,7 +193,12 @@ export function layoutModeForWindow(
  * `SceneKeySyncCheck` が型レベルで表明しており、片方だけ変えると
  * コンパイルエラーになる。
  */
-export type LayoutSceneKey = 'title' | 'single' | 'versus' | 'result' | 'options'
+export type LayoutSceneKey =
+  | 'title'
+  | 'single'
+  | 'versus'
+  | 'result'
+  | 'options'
 
 /**
  * 実際に使うレイアウトモードを判定する (Issue #75)。
