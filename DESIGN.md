@@ -109,8 +109,18 @@ Highly crafted yet simple: a full-bleed generated image, a logo, one beaker moti
 - Full-bleed environment plate with a thin navy grade (α0.28) for text legibility.
 - Logo in two tiers: small 「アマヌマ」 (15 px, letter-spacing 14, cap-like) above the `amanuma` wordmark (60 px, letter-spacing 8), optically centred by compensating the trailing letter-spacing. A 1 px cyan waterline runs under the wordmark with exactly two bubble rings at its right end; the line breathes (alpha ±0.25).
 - One hero beaker (same photo, feather-masked) in the centre with ~10 ambient bubbles rising slowly inside it; generous empty space around it.
-- **Menu items are plain text, not button-like buttons**: 「シングル / 対戦 / 終了」 at 20 px, letter-spacing 6, no frames or fills. Only on hover do a cyan glow and underline fade in. The tap target is the full row (220×46).
+- **Menu items are plain text, not button-like buttons**: 「シングル / 対戦 / 設定 / 終了」 at 20 px, letter-spacing 6, no frames or fills. Only on hover do a cyan glow and underline fade in. The tap target is the full row (220×42; the row height was tightened from 46 px in Issue #85 so all four items fit inside the 650 px view below the hero beaker).
 - Explanatory text is kept to a minimum: no subtitle and no key hints on the title screen (keyboard controls still work).
+
+### Options Screen (`src/scenes/OptionsScene.ts`, Issue #85)
+
+Opened from the title menu's 「設定」. It exists because the in-game MuteButton's bare "ON" label did not say what it toggles; the options screen names the setting instead. Same design language as the title screen, nothing more:
+
+- Full-bleed environment plate with the same thin navy grade (α0.28) for text legibility; no hero beaker, no logo.
+- Heading is minimal: a small 「設定」 only (15 px, letter-spacing 14, like the title's Japanese cap label). No explanatory text.
+- **The only player-changeable setting is the sound mute.** The single setting row 「サウンド ON / OFF」 is plain text in the title-menu style (20 px, letter-spacing 6, no frames or fills, hover glow + underline, full-row tap target 220×46) and toggles `SoundManager.toggleMute()`; its label re-renders from `SoundManager.onMuteChange`, so it always shows the current state. Do not invent further settings here — none exist.
+- A 「もどる」 row in the same plain-text style returns to the title screen. The title BGM (`bgm-title`) keeps playing across the options screen; no BGM switch happens.
+- The MuteButton is unchanged and stays as the in-game quick toggle: it and this screen share the same `SoundManager` state (persisted as `amanuma_muted`), so changing one immediately updates the other's display via `onMuteChange`.
 
 ### Glass Buttons (HTML shell only)
 - Background: linear gradient with semi-transparent violet
