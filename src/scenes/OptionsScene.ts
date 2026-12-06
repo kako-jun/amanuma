@@ -88,6 +88,8 @@ export class OptionsScene extends Container {
   private readonly heading: Text
   private soundRow: RowEntry | null = null
   private backRow: RowEntry | null = null
+  /** 現在 hover 中の行 (下線の追随先)。hover が無ければ null。 */
+  private hoveredRow: RowEntry | null = null
 
   constructor(opts: OptionsSceneOptions) {
     super()
@@ -223,6 +225,20 @@ export class OptionsScene extends Container {
     this.heading.y = layout.headingY
     if (this.soundRow) this.placeRow(this.soundRow, layout.soundRowY, layout)
     if (this.backRow) this.placeRow(this.backRow, layout.backRowY, layout)
+    // hover 中の行があれば、下線をその行の新しい位置へ描き直す
+    // (再配置前の位置に残留させない)。
+    if (this.hoveredRow) this.drawUnderline(this.hoveredRow)
+  }
+
+  /** hover 下線を指定行の現在位置に描く。 */
+  private drawUnderline(entry: RowEntry): void {
+    const w = entry.text.width
+    this.underline.clear()
+    this.underline
+      .moveTo(-w / 2, entry.centerY + 17)
+      .lineTo(w / 2, entry.centerY + 17)
+      .stroke({ color: UI_SECONDARY, alpha: 0.9, width: 1 })
+    this.underline.alpha = 0.85
   }
 
   private placeRow(row: RowEntry, cy: number, layout: OptionsLayout): void {
@@ -256,16 +272,12 @@ export class OptionsScene extends Container {
 
     text.on('pointerover', () => {
       text.style = rowHoverStyle
-      const w = text.width
-      this.underline.clear()
-      this.underline
-        .moveTo(-w / 2, entry.centerY + 17)
-        .lineTo(w / 2, entry.centerY + 17)
-        .stroke({ color: UI_SECONDARY, alpha: 0.9, width: 1 })
-      this.underline.alpha = 0.85
+      this.hoveredRow = entry
+      this.drawUnderline(entry)
     })
     text.on('pointerout', () => {
       text.style = rowBaseStyle
+      if (this.hoveredRow === entry) this.hoveredRow = null
       this.underline.alpha = 0
     })
     text.on('pointertap', onTap)
