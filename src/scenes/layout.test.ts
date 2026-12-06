@@ -503,11 +503,14 @@ describe('layout: refractionSpritePlacement (Issue #79)', () => {
 
 /**
  * タイトル／設定画面の縦持ち対応 (Issue #85 追加スコープ) のレイアウト固定。
- * titleLayout / optionsLayout の実値を固定するテストはここが初出で、
- * landscape の実値固定が「横長は無変更」の担保になる。
+ * titleLayout / optionsLayout の実値を固定するテストはここが初出。
+ * landscape は「無変更」ではない: title はロゴ組・ヒーローが従来値で、
+ * メニューは 4 項目化後の値 (開始位置 186・行間 42) に変わっており、
+ * options は #85 で新設した画面として新規に定めた値である。
+ * その実態に合う形で、両モードの実値をここで固定する。
  */
 describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () => {
-  it('TC-85-L-10: titleLayout(landscape) の全フィールドが従来の 800×650 構図の実値と一致する', () => {
+  it('TC-85-L-10: titleLayout(landscape) はロゴ組・ヒーローが従来値、メニューが 4 項目化後の値 (開始位置 186・行間 42) で固定される', () => {
     expect(titleLayout('landscape')).toEqual({
       mode: 'landscape',
       viewW: 800,
@@ -574,7 +577,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     }
   })
 
-  it('TC-85-L-14: optionsLayout(landscape) の全フィールドが従来構図の実値と一致する', () => {
+  it('TC-85-L-14: optionsLayout(landscape) の全フィールドが新規に定めた 800×650 構図の実値と一致する', () => {
     expect(optionsLayout('landscape')).toEqual({
       mode: 'landscape',
       viewW: 800,
