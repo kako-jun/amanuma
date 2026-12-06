@@ -1926,9 +1926,20 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
     const expectedB = expectedMaskRect(ghB, 225)
     // ヒビの中心はゴースト中心ではなく B の本体中心 (震え込み、
     // マスク矩形の中心) に付き、暗パスはそこから +0.8 ずれる (Nit 3)。
+    // 中心は 10 桁精度で厳密に assert し、本体中心への追随を
+    // ゴーストごとに固定する (BR-01 と同じ流儀)。
     const bodyCxB = expectedB.x + expectedB.width / 2
+    const bodyCyB = expectedB.y + expectedB.height / 2
+    // パスの同定は tint で行う (暗パス 0x0a1420 / 白パス 0xffffff)。
+    const darkB = crackSprites.find(s => s.tint === 0x0a1420)
+    const lightB = crackSprites.find(s => s.tint === 0xffffff)
+    expect(darkB).toBeDefined()
+    expect(lightB).toBeDefined()
+    expect(darkB!.x).toBeCloseTo(bodyCxB + 0.8, 10)
+    expect(darkB!.y).toBeCloseTo(bodyCyB + 0.8, 10)
+    expect(lightB!.x).toBeCloseTo(bodyCxB, 10)
+    expect(lightB!.y).toBeCloseTo(bodyCyB, 10)
     for (const s of crackSprites) {
-      expect(Math.abs(s.x - bodyCxB)).toBeLessThan(1)
       expect(s.mask).toBeTruthy()
       const tuples = roundRectTuplesFor(spy, s.mask)
       expect(tuples).toHaveLength(1)
@@ -1961,12 +1972,22 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
     // 割当順 (ゴースト順 × 暗→白) でグループ化し、各ゴーストの
     // 本体矩形と一致すること。スプライト位置も各ゴーストの本体中心
     // (震え込み、マスク矩形の中心) に付き、暗パスは +0.8 ずれる (Nit 3)。
+    // 中心は 10 桁精度で厳密に assert し、本体中心への追随を
+    // ゴーストごとに固定する (BR-01 と同じ流儀)。
     for (let k = 0; k < 2; k++) {
       const gh = internals.ghosts[k]
       const expected = expectedMaskRect(gh, 225)
       const bodyCx = expected.x + expected.width / 2
-      for (const s of [visible[k * 2], visible[k * 2 + 1]]) {
-        expect(Math.abs(s.x - bodyCx)).toBeLessThan(1)
+      const bodyCy = expected.y + expected.height / 2
+      const dark = visible[k * 2]
+      const light = visible[k * 2 + 1]
+      expect(dark.tint).toBe(0x0a1420)
+      expect(dark.x).toBeCloseTo(bodyCx + 0.8, 10)
+      expect(dark.y).toBeCloseTo(bodyCy + 0.8, 10)
+      expect(light.tint).toBe(0xffffff)
+      expect(light.x).toBeCloseTo(bodyCx, 10)
+      expect(light.y).toBeCloseTo(bodyCy, 10)
+      for (const s of [dark, light]) {
         expect(s.mask).toBeTruthy()
         const tuples = roundRectTuplesFor(spy, s.mask)
         expect(tuples).toHaveLength(1)
