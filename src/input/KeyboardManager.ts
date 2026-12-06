@@ -9,6 +9,7 @@
  *   ArrowLeft  → 'left'
  *   ArrowRight → 'right'
  *   ArrowDown  → 'drop'           (押すたびに 1 回通知、長押しの連続落下は呼び出し側が解釈)
+ *   ArrowUp    → 'hardDrop'       (Issue #84: ハードドロップ。既存マッピングと衝突なし)
  *   p / P      → 'togglePause'
  *   r / R      → 'restart'
  *   1          → 'select1'        (Issue #21: タイトル画面で「シングル」)
@@ -26,6 +27,7 @@ export type KeyboardCommand =
   | 'left'
   | 'right'
   | 'drop'
+  | 'hardDrop'
   | 'togglePause'
   | 'restart'
   | 'select1'
@@ -101,6 +103,8 @@ export class KeyboardManager {
         return 'right'
       case 'ArrowDown':
         return 'drop'
+      case 'ArrowUp':
+        return 'hardDrop'
       case 'p':
       case 'P':
         return 'togglePause'

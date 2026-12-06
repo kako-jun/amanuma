@@ -202,6 +202,9 @@ export class VersusScene extends Container {
         case 'drop':
           this.p1.tryDrop()
           break
+        case 'hardDrop':
+          this.p1.tryHardDrop()
+          break
         case 'togglePause':
           this.p1.togglePause()
           this.p2.togglePause()
