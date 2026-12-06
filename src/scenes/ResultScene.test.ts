@@ -2,7 +2,7 @@
  * ResultScene のユニットテスト (Issue #21)。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Graphics } from 'pixi.js'
+import { Graphics, type FederatedPointerEvent } from 'pixi.js'
 import {
   RESULT_INPUT_GRACE_MS,
   ResultScene,
@@ -129,6 +129,9 @@ describe('ResultScene 入力猶予期間 (Issue #83)', () => {
     window.dispatchEvent(ev)
   }
 
+  // ハンドラは引数を使わないため、イベントオブジェクトはスタブで足りる。
+  const stubPointerEvent = {} as FederatedPointerEvent
+
   /** ボタンの Graphics を [restart, title] の順で返す。 */
   function buttonGraphics(s: ResultScene): Graphics[] {
     return s.children.filter((c): c is Graphics => c instanceof Graphics)
@@ -161,8 +164,8 @@ describe('ResultScene 入力猶予期間 (Issue #83)', () => {
   it('QA83-R01: 猶予期間内 (表示後 999ms) のボタン pointertap では onRestart / onTitle も ui-select も発火しない', () => {
     t = RESULT_INPUT_GRACE_MS - 1
     const [restartBtn, titleBtn] = buttonGraphics(graceScene)
-    restartBtn.emit('pointertap')
-    titleBtn.emit('pointertap')
+    restartBtn.emit('pointertap', stubPointerEvent)
+    titleBtn.emit('pointertap', stubPointerEvent)
     expect(graceOnRestart).not.toHaveBeenCalled()
     expect(graceOnTitle).not.toHaveBeenCalled()
     expect(gracePlaySfx).not.toHaveBeenCalledWith('ui-select')
@@ -190,10 +193,10 @@ describe('ResultScene 入力猶予期間 (Issue #83)', () => {
   it('QA83-R04: 境界 (表示後ちょうど 1000ms) 以降はボタン pointertap が発火する', () => {
     t = RESULT_INPUT_GRACE_MS
     const [restartBtn, titleBtn] = buttonGraphics(graceScene)
-    titleBtn.emit('pointertap')
+    titleBtn.emit('pointertap', stubPointerEvent)
     expect(graceOnTitle).toHaveBeenCalledTimes(1)
     expect(gracePlaySfx).toHaveBeenCalledWith('ui-select')
-    restartBtn.emit('pointertap')
+    restartBtn.emit('pointertap', stubPointerEvent)
     expect(graceOnRestart).toHaveBeenCalledTimes(1)
   })
 
@@ -208,8 +211,8 @@ describe('ResultScene 入力猶予期間 (Issue #83)', () => {
     t = RESULT_INPUT_GRACE_MS - 1
     const [restartBtn] = buttonGraphics(graceScene)
     expect(() => {
-      restartBtn.emit('pointerover')
-      restartBtn.emit('pointerout')
+      restartBtn.emit('pointerover', stubPointerEvent)
+      restartBtn.emit('pointerout', stubPointerEvent)
     }).not.toThrow()
     expect(graceOnRestart).not.toHaveBeenCalled()
     expect(graceOnTitle).not.toHaveBeenCalled()
