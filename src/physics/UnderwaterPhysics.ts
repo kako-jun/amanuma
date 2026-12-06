@@ -31,7 +31,7 @@ import { SPAWN_ROW, WATER_ENTRY_ROW } from '../game/spawn'
  * 入水ゾーン (Issue #81): 水中に入った直後の深さ
  * `ENTRY_DRAG_DEPTH_ROWS` (1.5 row) の区間では、通常の粘性抵抗に加えて
  * `ENTRY_DRAG` の追加抵抗が働き、ブロックは着水速度 (約 7.3 row/s) から
- * 約 5.0 row/s まで「ほわっと」減速してから、ゾーンを抜けた後に水中
+ * 約 5.2 row/s まで「ほわっと」減速してから、ゾーンを抜けた後に水中
  * 終端速度 (約 7.5 row/s) へ再加速して沈む。追加抵抗の係数 (fade) は
  * 水面で最大 (1) になり、深さに対する smoothstep
  * (`fade = 1 - (3t^2 - 2t^3)`, `t = 深さ / ENTRY_DRAG_DEPTH_ROWS`) で
@@ -50,9 +50,11 @@ export const MAX_VELOCITY = 12.0
 /**
  * 入水ゾーン内の追加抵抗係数 (0〜1) をブロック中心の深さから導出する。
  *
- * `row` が水面 (`WATER_ENTRY_ROW`) から `ENTRY_DRAG_DEPTH_ROWS` の深さに
- * ある間だけ 0 より大きく、水面で 1、ゾーン下端で 0。smoothstep で
- * 補間するため下端の前後で加速度が不連続に跳ねない (Issue #81)。
+ * 水面 (`WATER_ENTRY_ROW`) で 1、ゾーン下端 (`ENTRY_DRAG_DEPTH_ROWS` の
+ * 深さ) で 0 になり、その間は 0〜1 を取る。水面以浅 (`depth <= 0`) でも
+ * 1 を返すが、呼び出しは水中分岐内でのみ行われるため空中区間の計算には
+ * 影響しない。smoothstep で補間するため下端の前後で加速度が不連続に
+ * 跳ねない (Issue #81)。
  */
 function entryDragFade(row: number): number {
   const depth = row - WATER_ENTRY_ROW
