@@ -104,6 +104,17 @@ export const CONDENSATION_FRONT_SIZE_MAX_PX = 7.5
  * 合わせて縮める。
  */
 export const CONDENSATION_FRONT_MAX_DISPLAY_PX = 12
+/**
+ * 前面表示幅の境界比較に使う浮動小数点誤差の許容幅 [px] (Issue #94)。
+ * 成長倍率は `1.3 + roll × (1.6 − 1.3)` で計算され、`1.6 − 1.3` が
+ * 0.30000000000000004 になるため、数学的にちょうど 12px の滴
+ * (例: 基準サイズ 9px × 倍率 4/3) が 12.000000000000002px と
+ * 計算され、`> 12` だけで判定すると誤って棄却・縮小してしまう。
+ * 仕様 (DT-A) は「12.0 は可、> 12 のみ不可」なので、浮動小数点誤差
+ * (この規模では 1e-12px 程度) より十分大きく、仕様上の最小の
+ * 超過幅 (12.001px の 0.001px) より十分小さい 1e-9px を許容する。
+ */
+export const CONDENSATION_FRONT_DISPLAY_EPSILON_PX = 1e-9
 /** 前面の滴の alpha 上限 (Issue #94)。基本 alpha (0.85) より低く控えめにする。 */
 export const CONDENSATION_FRONT_ALPHA = 0.5
 /** プレート外周から滴の中心を離す余白 [px]。 */
@@ -611,8 +622,13 @@ export class CondensationSystem extends Container {
             d.onFront = true
             if (
               d.baseSizePx * d.growthTarget >
-              CONDENSATION_FRONT_MAX_DISPLAY_PX
+              CONDENSATION_FRONT_MAX_DISPLAY_PX +
+                CONDENSATION_FRONT_DISPLAY_EPSILON_PX
             ) {
+              // 縮小後の再計算 (baseSizePx × growthTarget) が浮動
+              // 小数点誤差で上限を僅かに超えることがあるが、その
+              // 誤差は epsilon 以内であり、以後の表示幅に上限判定は
+              // 無い (front 移行は一度きり) ため問題にならない。
               d.baseSizePx = CONDENSATION_FRONT_MAX_DISPLAY_PX / d.growthTarget
             }
           }
@@ -768,7 +784,9 @@ export class CondensationSystem extends Container {
       // (前面帯を直接選んだ場合はサイズ抽選の時点で上限内)。
       if (
         region.side === 'front' &&
-        baseSizePx * growthTarget > CONDENSATION_FRONT_MAX_DISPLAY_PX
+        baseSizePx * growthTarget >
+          CONDENSATION_FRONT_MAX_DISPLAY_PX +
+            CONDENSATION_FRONT_DISPLAY_EPSILON_PX
       ) {
         continue
       }
