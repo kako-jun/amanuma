@@ -680,11 +680,14 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     state.board[9][2] = 7
     // 着地して連鎖を起動するブロック (col=4 の最下段へ)。
     state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
-    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
+    pb = new PlayerBoard({ onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(900) // runChain 1 step (250ms × 2) + 継続。
+    await wait(10) // chainStepDelayMs=0 (DI) のため連鎖は Promise 解決のみで完了する。
 
     // 7 全消しは得点のみで終了条件ではない (スコア制)。はみ出しが残るため
     // 水面ルールで gameover になる。
@@ -700,11 +703,14 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     state.board[0][1] = 7
     state.board[1][1] = 7
     state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
-    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
+    pb = new PlayerBoard({ onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(900)
+    await wait(10)
 
     expect(state.status).toBe('playing')
     expect(state.overflowBlock).toBeNull()
@@ -721,11 +727,14 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     state.board[9][1] = 4 // 3+4=7 で消え、はみ出しが最下段へ沈む。
     state.board[0][0] = 7 // 7 が残っているので cleared にならない。
     state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
-    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
+    pb = new PlayerBoard({ onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(900)
+    await wait(10)
 
     expect(state.status).toBe('playing')
     expect(onGameOver).not.toHaveBeenCalled()
@@ -744,11 +753,14 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     state.board[9][3] = 4 // 他列 (col=3) の消去だけが起きる。
     state.board[0][0] = 7 // 7 が残っているので cleared にならない。
     state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
-    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
+    pb = new PlayerBoard({ onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(900)
+    await wait(10)
 
     expect(state.status).toBe('gameover')
     expect(onGameOver).toHaveBeenCalledTimes(1)
@@ -758,7 +770,10 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
   it('GOV-06: gameover 確定後に update を繰り返しても onGameOver は増えず、スポーンもしない', async () => {
     const onGameOver = vi.fn()
     const state = overflowLandingState()
-    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
+    pb = new PlayerBoard({ onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
     pb.initWithState(state)
 
     pb.update(ticker(16)) // はみ出し着地 → 連鎖 (消去なし) → gameover。
@@ -775,7 +790,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
   it('GOV-08: はみ出し着地では BoardEffects.onLand が呼ばれない', async () => {
     const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
     const state = overflowLandingState()
-    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(state)
 
     pb.update(ticker(16)) // 満杯列の上へ着地 (landingRow=-1)。
@@ -788,7 +803,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
 
   it('GOV-09: gameover 時も overflowBlock は state に保持されたままになる', async () => {
     const state = overflowLandingState()
-    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(state)
 
     pb.update(ticker(16))
@@ -803,7 +818,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     state.board[0][0] = 7 // cleared にならないための残 7。
     state.nextBlocks = [4, 5]
     state.fallingBlock = { value: 1, col: 2, row: 8.99, velocity: 5 }
-    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(state)
 
     pb.update(ticker(16)) // 着地 → 連鎖 (消去なし) → スポーン。
@@ -825,7 +840,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
       velocity: 0,
     }
     state.overflowBlock = { value: 3, col: 1 }
-    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(state)
 
     expect(() => pb!.garbageReceived(3)).not.toThrow()
@@ -840,7 +855,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     const first = freshState()
     first.fallingBlock = { value: 2, col: 2, row: SPAWN_ROW, velocity: 0 }
     first.overflowBlock = { value: 3, col: 1 }
-    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(first)
     pb.update(ticker(1500)) // 空中タイマーを途中まで消費。
 
@@ -861,7 +876,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
     state.board[9][0] = 7
     state.fallingBlock = { value: 2, col: 1, row: SPAWN_ROW, velocity: 0 }
-    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(state)
 
     pb.update(ticker(AIR_PHASE_MS)) // 空中満了。
@@ -1179,11 +1194,14 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
   it('QA83-01: 盤面のみの 7+7+7 特別消去 (はみ出し無し) で連鎖解決後も status は playing のまま', async () => {
     const onGameOver = vi.fn()
     const state = sevenOnlyState()
-    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
+    pb = new PlayerBoard({ onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
     pb.initWithState(state)
 
     pb.update(ticker(16)) // 着地 → 連鎖 (7+7+7 消去)。
-    await wait(900) // runChain 1 step (250ms × 2) + 継続。
+    await wait(10) // chainStepDelayMs=0 (DI) のため連鎖は Promise 解決のみで完了する。
 
     // 連鎖は実際に走り、盤面の 7 は全て消えている。
     expect(state.board.flat().filter(c => c === 7)).toHaveLength(0)
@@ -1195,11 +1213,11 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
   it('QA83-02: 7 全消しの連鎖解決後も次ブロックが SPAWN_ROW にスポーンし Next キューが 1 つ進む', async () => {
     const state = sevenOnlyState()
     state.nextBlocks = [4, 5]
-    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(900)
+    await wait(10)
 
     expect(state.status).toBe('playing')
     // キュー先頭 (4) が空中へスポーンし、キューは [5, 補充] に進む。
@@ -1211,11 +1229,11 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
 
   it('QA83-03: 7 全消しでは score に 消去数×10 + 連鎖段数×50 だけが加算される', async () => {
     const state = sevenOnlyState()
-    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(900)
+    await wait(10)
 
     // 3 セル消去 × 10 + 1 連鎖 × 50 = 80。終了ボーナス等は無い。
     expect(state.score).toBe(80)
@@ -1227,11 +1245,14 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
     const playSfx = vi.fn()
     const soundManager = { playSfx } as unknown as SoundManager
     const state = sevenOnlyState()
-    pb = new PlayerBoard({}, soundManager, { rng: () => 0 })
+    pb = new PlayerBoard({}, soundManager, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(900)
+    await wait(10)
 
     // 連鎖自体は走っている (block-clear が 1 回鳴る)。
     expect(
@@ -1251,11 +1272,14 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
     state.board[9][1] = 3
     state.board[9][2] = 4 // 3+4=7 で消える (7 そのものは消えない)。
     state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
-    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
+    pb = new PlayerBoard({ onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(900)
+    await wait(10)
 
     expect(state.board.flat().filter(c => c === 7)).toHaveLength(1) // 7 は 1 個残ったまま (重力で落下はする)。
     expect(state.status).toBe('playing')
@@ -1267,7 +1291,10 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
     const onGameOver = vi.fn()
     const state = freshState() // 空盤面 (7 は 0 個)。
     state.fallingBlock = { value: 1, col: 2, row: 8.99, velocity: 5 }
-    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
+    pb = new PlayerBoard({ onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
     pb.initWithState(state)
 
     pb.update(ticker(16)) // 着地 → 連鎖 (消去なし) → 次スポーン。
@@ -1323,7 +1350,7 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
         },
       },
       null,
-      { rng: () => 0 }
+      { rng: () => 0, chainStepDelayMs: 0 }
     )
     board.initWithState(state)
     pb = board
@@ -1356,13 +1383,13 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
         },
       },
       null,
-      { rng: () => 0 }
+      { rng: () => 0, chainStepDelayMs: 0 }
     )
     pb = board
     board.initWithState(state)
 
     board.update(ticker(16))
-    await wait(900)
+    await wait(10)
 
     expect(consumed).toEqual([2]) // floor(6/3) が発火時点で既に入っている。
     expect(secondConsumed).toEqual([0])
@@ -1379,7 +1406,7 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     const { consumed } = boardRecordingConsume(state)
 
     pb!.update(ticker(16))
-    await wait(900)
+    await wait(10)
 
     expect(consumed).toEqual([1])
   })
@@ -1392,7 +1419,7 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     const { consumed } = boardRecordingConsume(state)
 
     pb!.update(ticker(16))
-    await wait(900)
+    await wait(10)
 
     expect(consumed).toEqual([0])
   })
@@ -1409,7 +1436,7 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     const { consumed } = boardRecordingConsume(state)
 
     pb!.update(ticker(16))
-    await wait(900)
+    await wait(10)
 
     expect(consumed).toEqual([1])
   })
@@ -1424,7 +1451,7 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     const { consumed } = boardRecordingConsume(state)
 
     pb!.update(ticker(16))
-    await wait(900)
+    await wait(10)
 
     expect(consumed).toEqual([2])
   })
@@ -1440,7 +1467,7 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     const { consumed } = boardRecordingConsume(state)
 
     pb!.update(ticker(16))
-    await wait(900)
+    await wait(10)
 
     expect(consumed).toEqual([3])
   })
