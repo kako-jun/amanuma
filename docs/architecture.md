@@ -168,6 +168,8 @@ npm run format    # Prettier
 a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 ```
 
+ただし入水ゾーン内 (水面から `ENTRY_DRAG_DEPTH_ROWS` の深さ) では、抵抗係数に `ENTRY_DRAG * fade` が加わる (詳細は下記「入水ゾーンの減速 (Issue #81)」参照)。
+
 | 定数                    | 値     | 単位   | 役割                                                 |
 | ----------------------- | ------ | ------ | ---------------------------------------------------- |
 | `WATER_GRAVITY`         | `18.0` | row/s² | 下向き重力加速度。通常重力より弱め                   |
