@@ -462,9 +462,30 @@ export class BoardRenderer extends Container {
       }
     }
 
+    // 保留お邪魔 (Issue #83): 水面のすぐ上 (row -1) に受け取り順で左から
+    // 並べ、列数を超えた分は 1 段ずつ上へ折り返す。盤面セルではないため
+    // バネ補間・漂いの対象にせず、そのままの位置に描く。はみ出しブロック
+    // と落下中ブロックより先に描くことで、重なった場合はそちらが上に
+    // 見える (= 保留表示がはみ出しの値・存在や落下ブロックの視認・操作を
+    // 妨げない)。
+    for (let i = 0; i < this.pendingGarbage.length; i++) {
+      const col = i % state.cols
+      const row = -1 - Math.floor(i / state.cols)
+      this.drawBlock(
+        col * cellSize,
+        row * cellSize,
+        0,
+        this.pendingGarbage[i],
+        textIndex
+      )
+      textIndex++
+    }
+
     // はみ出しブロック (Issue #71): 満杯列の上 (row -1 = 水面より上) に
     // 乗った 1 個を、積みブロックと同じバネ補間で描く。水面ラインより上に
-    // 見えること自体が「ここから上がアウト」の視覚キューになる。
+    // 見えること自体が「ここから上がアウト」の視覚キューになる。保留お邪魔
+    // も同じ row -1 に描かれるため、保留より後 (手前) に描いて、同列に
+    // 保留の先頭段があってもはみ出しの値・存在が隠れないようにする。
     const overflow = state.overflowBlock ?? null
     if (overflow) {
       const key = OVERFLOW_POSITION_KEY
@@ -509,24 +530,6 @@ export class BoardRenderer extends Container {
         visual.y,
         visual.squash,
         overflow.value,
-        textIndex
-      )
-      textIndex++
-    }
-
-    // 保留お邪魔 (Issue #83): 水面のすぐ上 (row -1) に受け取り順で左から
-    // 並べ、列数を超えた分は 1 段ずつ上へ折り返す。盤面セルではないため
-    // バネ補間・漂いの対象にせず、そのままの位置に描く。落下中ブロック
-    // より先に描くことで、重なった場合は落下ブロックが上に見える
-    // (= 保留表示が落下ブロックの視認・操作を妨げない)。
-    for (let i = 0; i < this.pendingGarbage.length; i++) {
-      const col = i % state.cols
-      const row = -1 - Math.floor(i / state.cols)
-      this.drawBlock(
-        col * cellSize,
-        row * cellSize,
-        0,
-        this.pendingGarbage[i],
         textIndex
       )
       textIndex++

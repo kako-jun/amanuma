@@ -646,8 +646,9 @@ describe('BoardRenderer の3者共存描画 (Issue #71 レビュー S1)', () => 
  * 保留お邪魔の表示 (Issue #83 QA83-G08)。
  *
  * 保留は水面のすぐ上 (row -1) に受け取り順で左から並び、列数を超えた分は
- * 1 段ずつ上 (row -2, …) へ折り返す。描画順は盤面 → はみ出し → 保留 →
- * 落下ブロックで、保留が落下ブロックより背面になる。
+ * 1 段ずつ上 (row -2, …) へ折り返す。描画順は盤面 → 保留 → はみ出し →
+ * 落下ブロックで、保留がはみ出し・落下ブロックより背面になる (同列で
+ * 重なってもはみ出しの値・存在が保留に隠れない)。
  *
  * jsdom ではガラススプライトが使えずフォールバック (textPool) 経路になる
  * ため、段構造と描画順は textPool の割当順・表示テキスト・座標で固定する。
@@ -708,6 +709,29 @@ describe('BoardRenderer の保留お邪魔表示 (Issue #83)', () => {
     // 落下ブロックは最後 (最前面)。y は自身の論理位置の中心。
     expect(visible[7].text).toBe('5')
     expect(visible[7].y).toBe(3 * CELL_SIZE + CELL_SIZE / 2)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('QA83-G08c: 同列 (col 0, row -1) に保留の先頭段があっても、はみ出しブロックは保留より後 (手前) に割り当てられる', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.overflowBlock = { value: 2, col: 0 }
+    state.fallingBlock = { value: 5, col: 2, row: 3, velocity: 0 }
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    renderer.setPendingGarbage([1])
+    clock.advance(16)
+    renderer.update()
+
+    const visible = pendingInternals(renderer).textPool.filter(
+      t => t.visible
+    )
+    // プール順 = 描画順: 保留 → はみ出し → 落下ブロック。はみ出しは
+    // 保留と同じ列 (col 0) に重なるが、後から割り当てられるため
+    // 保留スプライトに隠れない。
+    expect(visible.map(t => t.text)).toEqual(['1', '2', '5'])
+    expect(visible[0].x).toBe(0 * CELL_SIZE + CELL_SIZE / 2)
+    expect(visible[1].x).toBe(visible[0].x)
 
     renderer.destroy({ children: true })
   })
