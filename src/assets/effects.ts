@@ -33,16 +33,33 @@ import bubble3Url from './fx-bubble-3.png'
 import bubble4Url from './fx-bubble-4.png'
 import droplet1Url from './fx-droplet-1.png'
 import droplet2Url from './fx-droplet-2.png'
+import condensation1Url from './fx-condensation-1.png'
+import condensation2Url from './fx-condensation-2.png'
+import condensation3Url from './fx-condensation-3.png'
+import ray1Url from './fx-ray-1.webp'
+import ray2Url from './fx-ray-2.webp'
+import ray3Url from './fx-ray-3.webp'
+import ray4Url from './fx-ray-4.webp'
 
 const CRACK_URLS = [crack1Url, crack2Url, crack3Url, crack4Url]
 const GLOW_URLS = [glow1Url, glow2Url]
 const BUBBLE_URLS = [bubble1Url, bubble2Url, bubble3Url, bubble4Url]
 const DROPLET_URLS = [droplet1Url, droplet2Url]
+const CONDENSATION_URLS = [condensation1Url, condensation2Url, condensation3Url]
+/**
+ * 月明かりの光条 (Issue #82 第2期)。kako 自身の別プロジェクト selona の
+ * `assets/museum/moonlight/ray1..4.webp` (1024×1536) を 512×768 に
+ * 縮小して再利用したもの。パラメータ系も selona から移植している
+ * (`src/scenes/effects/moonlightParams.ts`)。
+ */
+const RAY_URLS = [ray1Url, ray2Url, ray3Url, ray4Url]
 
 let crackTextures: (Texture | null)[] = CRACK_URLS.map(() => null)
 let glowTextures: (Texture | null)[] = GLOW_URLS.map(() => null)
 let bubbleTextures: (Texture | null)[] = BUBBLE_URLS.map(() => null)
 let dropletTextures: (Texture | null)[] = DROPLET_URLS.map(() => null)
+let condensationTextures: (Texture | null)[] = CONDENSATION_URLS.map(() => null)
+let rayTextures: (Texture | null)[] = RAY_URLS.map(() => null)
 
 /**
  * エフェクトアートワーク全点を読み込む。失敗しても例外を投げず、
@@ -59,13 +76,21 @@ export async function loadEffectTextures(): Promise<void> {
   }
   const loadAll = (urls: string[]): Promise<(Texture | null)[]> =>
     Promise.all(urls.map(loadOrNull))
-  ;[crackTextures, glowTextures, bubbleTextures, dropletTextures] =
-    await Promise.all([
-      loadAll(CRACK_URLS),
-      loadAll(GLOW_URLS),
-      loadAll(BUBBLE_URLS),
-      loadAll(DROPLET_URLS),
-    ])
+  ;[
+    crackTextures,
+    glowTextures,
+    bubbleTextures,
+    dropletTextures,
+    condensationTextures,
+    rayTextures,
+  ] = await Promise.all([
+    loadAll(CRACK_URLS),
+    loadAll(GLOW_URLS),
+    loadAll(BUBBLE_URLS),
+    loadAll(DROPLET_URLS),
+    loadAll(CONDENSATION_URLS),
+    loadAll(RAY_URLS),
+  ])
 }
 
 /** ヒビアートワーク 4 バリアント (未読み込み・失敗は null)。 */
@@ -86,6 +111,16 @@ export function getBubbleTextures(): readonly (Texture | null)[] {
 /** 水滴アートワーク 2 バリアント (未読み込み・失敗は null)。 */
 export function getDropletTextures(): readonly (Texture | null)[] {
   return dropletTextures
+}
+
+/** 結露アートワーク 3 バリアント (未読み込み・失敗は null、Issue #82 第2期)。 */
+export function getCondensationTextures(): readonly (Texture | null)[] {
+  return condensationTextures
+}
+
+/** 月明かり光条アートワーク 4 バリアント (selona 再利用、未読み込み・失敗は null)。 */
+export function getRayTextures(): readonly (Texture | null)[] {
+  return rayTextures
 }
 
 /**

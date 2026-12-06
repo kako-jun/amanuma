@@ -24,9 +24,11 @@ vi.mock('pixi.js', () => ({
 
 import {
   getBubbleTextures,
+  getCondensationTextures,
   getCrackTextures,
   getDropletTextures,
   getGlowTextures,
+  getRayTextures,
   loadEffectTextures,
   pickEffectTexture,
 } from './effects'
@@ -103,11 +105,15 @@ describe('effect texture getters / loadEffectTextures (Issue #82)', () => {
     expect(getGlowTextures()).toHaveLength(2)
     expect(getBubbleTextures()).toHaveLength(4)
     expect(getDropletTextures()).toHaveLength(2)
+    expect(getCondensationTextures()).toHaveLength(3)
+    expect(getRayTextures()).toHaveLength(4)
     for (const textures of [
       getCrackTextures(),
       getGlowTextures(),
       getBubbleTextures(),
       getDropletTextures(),
+      getCondensationTextures(),
+      getRayTextures(),
     ]) {
       expect(textures.every(t => t === null)).toBe(true)
     }
@@ -120,6 +126,8 @@ describe('effect texture getters / loadEffectTextures (Issue #82)', () => {
       getGlowTextures(),
       getBubbleTextures(),
       getDropletTextures(),
+      getCondensationTextures(),
+      getRayTextures(),
     ]) {
       expect(textures.every(t => t === null)).toBe(true)
     }
@@ -153,6 +161,8 @@ describe('effect texture getters / loadEffectTextures (Issue #82)', () => {
       fresh.getGlowTextures(),
       fresh.getBubbleTextures(),
       fresh.getDropletTextures(),
+      fresh.getCondensationTextures(),
+      fresh.getRayTextures(),
     ]) {
       expect(textures.every(t => t !== null)).toBe(true)
     }
