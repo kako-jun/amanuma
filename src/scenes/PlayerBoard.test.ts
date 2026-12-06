@@ -1870,4 +1870,63 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     expect(state.board[8][0]).toBeNull()
     expect(state.status).toBe('playing')
   })
+
+  it('QA83-G11: ポーズ中の受け取り — paused で届いたお邪魔が破棄されずキューに入り、ポーズ中は落ちず、再開後のターン境界で盤面へ落ちる', async () => {
+    const state = freshState()
+    state.status = 'paused'
+    state.fallingBlock = { value: 2, col: 4, row: 8.99, velocity: 5 }
+    // rng=0 → 値 1。単体テスト (冒頭 describe) は「paused でもキューに
+    // 入る」までしか見ていないため、ここでは再開→境界落下の通しを固定する。
+    const board = boardWith(state, {}, { rng: () => 0 })
+
+    // ポーズ中に受け取る: 破棄されずキューに入り、盤面には現れない。
+    board.garbageReceived(2)
+    expect(board.getPendingGarbageIn()).toEqual([1, 1])
+    expect(state.board.flat().every(c => c === null)).toBe(true)
+
+    // ポーズ中の update では落下ブロックも保留も一切進まない。
+    board.update(ticker(16))
+    expect(state.status).toBe('paused')
+    expect(state.fallingBlock?.row).toBe(8.99)
+    expect(board.getPendingGarbageIn()).toEqual([1, 1])
+    expect(state.board.flat().every(c => c === null)).toBe(true)
+
+    // 再開すると通常通り着地し、そのターン境界で保留が落ちる。
+    board.togglePause()
+    expect(state.status).toBe('playing')
+    board.update(ticker(16)) // 着地 → 連鎖なし → ターン境界。
+    await waitForCondition(
+      () =>
+        state.fallingBlock !== null && board.getPendingGarbageIn().length === 0
+    )
+    expect(state.board[9][0]).toBe(1) // col=0: 空列の最下段。
+    expect(state.board[9][1]).toBe(1) // col=1: 空列の最下段。
+    expect(state.board[9][4]).toBe(2) // 自ブロックの着地先。
+    expect(state.status).toBe('playing')
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+  })
+
+  it('QA83-G12: 終端状態での無視 — gameover で届いたお邪魔はキューにも入らず、update を回しても盤面に現れない', () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    state.status = 'gameover'
+    state.board[9][0] = 3
+    const boardBefore = state.board.map(row => [...row])
+    // 単体テスト (冒頭 describe) は受け取り直後のキュー空までしか見て
+    // いないため、ここでは update 後も完全に無視されることを固定する。
+    const board = boardWith(state, { onGameOver }, { rng: () => 0 })
+
+    board.garbageReceived(3)
+    expect(board.getPendingGarbageIn()).toEqual([])
+    expect(state.board).toEqual(boardBefore)
+
+    // 終端では update を回しても保留の落下・再判定は起きない。
+    board.update(ticker(16))
+    board.update(ticker(16))
+    expect(state.status).toBe('gameover')
+    expect(board.getPendingGarbageIn()).toEqual([])
+    expect(state.board).toEqual(boardBefore)
+    expect(state.fallingBlock).toBeNull()
+    expect(onGameOver).not.toHaveBeenCalled()
+  })
 })
