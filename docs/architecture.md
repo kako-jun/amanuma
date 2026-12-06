@@ -272,7 +272,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 配置計算は `src/scenes/layout.ts` の純粋関数に集約し、シーン側は結果を適用するだけにする。
 
 - **ビーカー下寄せ**: ゲーム画面 (シングル / 対戦共通) の縦配置は下端アンカー。余白は盤面矩形ではなくプレート写真の見た目の底面から測る定数 `BEAKER_BOTTOM_MARGIN_PX = 16` で定義する。プレート写真は盤面矩形より下に約 50.2px はみ出す (`beakerPlateBottomOverflowPx`: 盤面高さ × (1 - BEAKER_INNER.bottom) / (BEAKER_INNER.bottom - BEAKER_INNER.top)) ため、横長 800×650 では盤面上端は y≈103.8 (変更前は中央寄せで y=85、プレート底面〜画面下端は約 34.8px → 16px)。水面・ブロック・エフェクト・Next パネルは盤面にアンカーされ一体で追従する。対戦は `VersusScene` が同じアンカーを使い、P1/P2 ラベルは盤面上端の 28px 上に追従する。
-- **縦持ち 1 人用レイアウト**: ウィンドウが縦長でシングルプレイ中のときだけ、ビューが縦フレーム 420×740 (`PORTRAIT_VIEW_W` × `PORTRAIT_VIEW_H`) になり、`singleLayout('portrait', ...)` が盤面 + Next パネル (コンテンツ幅 292px) を中央寄せ + 下端アンカーで配置する (盤面左上 = (64, 約 193.8)、Next パネルはその右 12px)。レターボックス縮小ではないため盤面は等倍でプレイできる。タイトル / 対戦 / リザルトは縦長ウィンドウでも従来の横長ビュー (800×650) のまま表示する (対戦の縦レイアウトは対象外)。切り替えは `main.ts` の `refreshLayout()` がリサイズ / シーン遷移のたびにビュー寸法・`SceneManager.setViewport()`・背景プレート・ミュートボタン・シングル盤面位置を再計算するだけで、GameState には触らない。
+- **縦持ち 1 人用レイアウト**: ウィンドウが縦長でシングルプレイ中のときだけ、ビューが縦フレーム 420×740 (`PORTRAIT_VIEW_W` × `PORTRAIT_VIEW_H`) になり、`singleLayout('portrait', ...)` が盤面 + Next パネル (コンテンツ幅 292px) を中央寄せ + 下端アンカーで配置する (盤面左上 = (64, 約 193.8)、Next パネルはその右 12px)。レターボックス縮小ではないため盤面は等倍でプレイできる。対戦 / リザルトは縦長ウィンドウでも従来の横長ビュー (800×650) のまま表示する (対戦の縦レイアウトは対象外)。タイトルは #75 時点では横長ビューのままだったが、#85 で portrait 対象になった (設定画面も同様。詳細は直後の #85 節)。切り替えは `main.ts` の `refreshLayout()` がリサイズ / シーン遷移のたびにビュー寸法・`SceneManager.setViewport()`・背景プレート・ミュートボタン・シングル盤面位置に加え、タイトル / 設定シーンの再配置 (`applyLayout`) も再計算するだけで、GameState には触らない。
 - **縦持ちタイトル / 設定レイアウト (Issue #85)**: #85 の追加スコープでタイトル画面と設定画面も portrait 対象になった。シーン別モード表は次の通り (`layoutModeForScene` が純粋関数として決定する)。
 
   | シーン | 横長ウィンドウ | 縦長ウィンドウ |
@@ -535,7 +535,7 @@ class SceneManager {
 | Title  | `3`                | 設定 (= options へ navigate, Issue #85)                    |
 | Title  | `Escape` / `Enter` | 終了 (ブラウザでは no-op) / シングル開始                   |
 | Options | `Escape`          | タイトルへ戻る (= title へ navigate)                       |
-| Options | `Enter`           | サウンド切替 (`SoundManager.toggleMute()`)                 |
+| Options | `Enter` / `Space` | サウンド切替 (`SoundManager.toggleMute()`)                 |
 | Single | `← → ↓ P R`        | 既存の GameScene と同じ。タッチも有効                      |
 | Single | (cleared/gameover) | ResultScene へ自動遷移                                     |
 | Versus | `← → ↓`            | P1 のみ操作可。P2 は本 Issue では待機                      |

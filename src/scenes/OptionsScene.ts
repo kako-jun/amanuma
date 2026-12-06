@@ -18,7 +18,7 @@
  * (MuteButton と同じ同期方式。設定画面で切り替えると MuteButton の
  * 表示も同じ通知で追随する)。
  *
- * キーボード: `cancel` (Esc) → もどる、`confirm` (Enter) → サウンド切替。
+ * キーボード: `cancel` (Esc) → もどる、`confirm` (Enter / Space) → サウンド切替。
  */
 import {
   Container,
@@ -159,7 +159,12 @@ export class OptionsScene extends Container {
    * KeyboardManager のコマンドを subscribe する。
    * 戻り値は unsubscribe。
    * - cancel (Esc) → もどる
-   * - confirm (Enter) → サウンド切替
+   * - confirm (Enter / Space) → サウンド切替
+   *
+   * 長押しのオートリピートについて (現行仕様): KeyboardManager は
+   * keydown のリピートを素通しする既存設計 (他シーンも同じ前提) のため、
+   * Enter / Space を長押しすると confirm がリピート回数分発火し、
+   * ミュートもその回数分反転する。これは現行仕様として固定する。
    */
   attachInputs(keyboard: KeyboardManager): () => void {
     const handler = (cmd: KeyboardCommand): void => {
