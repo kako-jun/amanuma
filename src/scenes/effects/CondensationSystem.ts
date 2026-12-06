@@ -139,10 +139,7 @@ export function condensationRegions(
       x: innerLeft,
       y: innerTop,
       width: Math.max(0, innerRight - innerLeft),
-      height: Math.max(
-        0,
-        -CONDENSATION_WATERLINE_MARGIN_PX - innerTop
-      ),
+      height: Math.max(0, -CONDENSATION_WATERLINE_MARGIN_PX - innerTop),
     },
   ]
   return regions.filter(r => r.width > 4 && r.height > 4)

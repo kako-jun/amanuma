@@ -224,14 +224,19 @@ export function moonlightPoseAt(args: {
   const s = layer.scale * (1 + 0.06 * u)
   const fl = layer.flip ? -1 : 1
   const angleDeg = layer.baseAngleDeg + layer.swingDeg * (ease(u) - 0.5)
-  const travel =
-    view.width * 0.2 * Math.min(1.2, Math.max(0, dur / 9))
+  const travel = view.width * 0.2 * Math.min(1.2, Math.max(0, dur / 9))
   const dx = layer.travelDir * travel * (u - 0.5)
   const dy =
-    layer.travelDir * view.width * MOONLIGHT_VERTICAL_DRIFT_FACTOR * (u - 0.5) * 2
+    layer.travelDir *
+    view.width *
+    MOONLIGHT_VERTICAL_DRIFT_FACTOR *
+    (u - 0.5) *
+    2
   const pivx = MOONLIGHT_PIVOT_X[layer.imageIndex] * w
-  const px = view.width / 2 + layer.offsetX * view.width + dx + s * fl * (pivx - w / 2)
-  const py = view.height / 2 + dy + layer.offsetY * view.height + s * (0 - h / 2)
+  const px =
+    view.width / 2 + layer.offsetX * view.width + dx + s * fl * (pivx - w / 2)
+  const py =
+    view.height / 2 + dy + layer.offsetY * view.height + s * (0 - h / 2)
   return {
     pivot: { x: px, y: py },
     angleRad: (angleDeg * Math.PI) / 180,
@@ -239,10 +244,7 @@ export function moonlightPoseAt(args: {
     scaleY: s,
     alpha: Math.min(
       MOONLIGHT_MAX_PEAK,
-      Math.max(
-        0,
-        appearance.peak * moonlightEnvelope(tSec, dur) * layer.gain
-      )
+      Math.max(0, appearance.peak * moonlightEnvelope(tSec, dur) * layer.gain)
     ),
     imageWidth: w,
     imageHeight: h,

@@ -27,10 +27,7 @@
 
 import { CELL_SIZE } from '../../constants/colors'
 import { OVERFLOW_POSITION_KEY } from '../../game/board'
-import type {
-  BubbleParticleSystem,
-  RandomSource,
-} from './BubbleParticleSystem'
+import type { BubbleParticleSystem, RandomSource } from './BubbleParticleSystem'
 import type { SplashDropletSystem } from './SplashDropletSystem'
 import type { WaterSurface } from './WaterSurface'
 

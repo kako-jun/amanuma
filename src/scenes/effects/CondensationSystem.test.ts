@@ -24,10 +24,7 @@ describe('plateOuterRect', () => {
     expect(plate.x + plate.width * BEAKER_INNER.left).toBeCloseTo(0, 5)
     expect(plate.x + plate.width * BEAKER_INNER.right).toBeCloseTo(BOARD_W, 5)
     expect(plate.y + plate.height * BEAKER_INNER.top).toBeCloseTo(0, 5)
-    expect(plate.y + plate.height * BEAKER_INNER.bottom).toBeCloseTo(
-      BOARD_H,
-      5
-    )
+    expect(plate.y + plate.height * BEAKER_INNER.bottom).toBeCloseTo(BOARD_H, 5)
     // 外形は盤面より大きい (ガラス余白がある)。
     expect(plate.x).toBeLessThan(0)
     expect(plate.y).toBeLessThan(0)
@@ -66,8 +63,7 @@ describe('CondensationSystem のライフサイクル', () => {
     sys.update(1)
     expect(sys.activeCount).toBe(1)
     const [pos] = sys.dropletPositions()
-    const outside =
-      pos.x < 0 || pos.x > BOARD_W || pos.y < 0 || pos.y > BOARD_H
+    const outside = pos.x < 0 || pos.x > BOARD_W || pos.y < 0 || pos.y > BOARD_H
     expect(outside).toBe(true)
     sys.destroy()
   })

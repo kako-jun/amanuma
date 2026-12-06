@@ -44,9 +44,7 @@ export interface MoonlightRaysOptions {
 
 export class MoonlightRays extends Container {
   private readonly rng: RandomSource
-  private readonly appearanceFactory: (
-    rng: RandomSource
-  ) => MoonlightAppearance
+  private readonly appearanceFactory: (rng: RandomSource) => MoonlightAppearance
   private readonly texturesFn: () => readonly (Texture | null)[]
   /** レイヤー用スプライト (最大 2 枚、生成は一度だけ)。 */
   private readonly sprites: Sprite[] = []
@@ -62,7 +60,8 @@ export class MoonlightRays extends Container {
   constructor(options: MoonlightRaysOptions = {}) {
     super()
     this.rng = options.rng ?? Math.random
-    this.appearanceFactory = options.appearanceFactory ?? randomMoonlightAppearance
+    this.appearanceFactory =
+      options.appearanceFactory ?? randomMoonlightAppearance
     this.texturesFn = options.textures ?? getRayTextures
     this.waitSec = options.firstDelaySec ?? nextMoonlightIntervalSec(this.rng)
     for (let i = 0; i < 2; i++) {
