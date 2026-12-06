@@ -4,9 +4,24 @@
  * 親 Issue #10 の方針:
  *   - バーチャルパッドは採用しない (kako-jun 明示拒否)
  *   - 画面エリアに意味を持たせる
- *     - 右半分タップ → 'right'
- *     - 左半分タップ → 'left'
+ *     - 落下ブロックより左のタップ → 'left'
+ *     - 落下ブロックより右のタップ → 'right'
  *     - 下スワイプ (>= 50px) → 'drop'
+ *
+ * 左右判定の分割基準 (Issue #84):
+ *   - 既定は落下ブロック自体を基準にする。呼び出し側が
+ *     `setTapSplitProvider` で落下ブロックの横スパン (canvas CSS px
+ *     座標系) を返す provider を設定し、provider が非 null のスパンを
+ *     返したタップはブロック基準で判定する。
+ *     - x < span.startPx → 'left'
+ *     - x > span.endPx → 'right'
+ *     - スパン内 (ブロック自身の横幅の範囲内, 左端〜右端) → 移動しない
+ *       (コマンドなし)
+ *   - provider 未設定、または provider が null を返したとき (落下
+ *     ブロックが存在しない場面) は、従来の画面 (canvas) 半分ルールに
+ *     フォールバックする。
+ *     - x < (canvas.clientWidth / 2) → 'left'
+ *     - else → 'right'
  *
  * PointerEvent (pointerdown / pointermove / pointerup) を購読し、
  * touchstart / mousedown を統一して扱う。
@@ -14,8 +29,7 @@
  * 判定アルゴリズム (pointerup 時):
  *   - 縦移動 dy >= swipeThresholdPx かつ |dy| > |dx| → 'drop'
  *   - それ以外 (移動量が小さい or 横優勢) → 開始時の x で左右判定
- *     - x < (canvas.clientWidth / 2) → 'left'
- *     - else → 'right'
+ *     (ブロック基準、無ければ画面半分ルール。上記参照)
  *
  * 注: pointerup を見て判定するため、長押しで指を離した時点で発火する。
  * ドラッグ中の予測発火はしない (誤動作回避)。
@@ -27,6 +41,24 @@ export interface TouchManagerOptions {
   /** 下スワイプ判定の最小縦距離 (px)。既定 50。 */
   swipeThresholdPx?: number
 }
+
+/** 落下ブロックの横スパン (canvas CSS px 座標系, Issue #84)。 */
+export interface TapSplitSpan {
+  /** ブロックの左端 [px]。 */
+  startPx: number
+  /** ブロックの右端 [px]。 */
+  endPx: number
+}
+
+/**
+ * タップ左右判定の分割スパン provider (Issue #84)。
+ *
+ * 引数は canvas の CSS 幅 [px]。落下ブロックが存在すればその横スパンを
+ * 返し、存在しなければ null を返す (null のときは画面半分ルールに
+ * フォールバックする)。pointerup のたびに評価されるため、呼び出し側は
+ * 最新の状態を参照する closure を渡せばよい。
+ */
+export type TapSplitProvider = (canvasWidthPx: number) => TapSplitSpan | null
 
 interface ActivePointer {
   id: number
@@ -40,6 +72,7 @@ export class TouchManager {
   private readonly handlers: Set<(cmd: TouchCommand) => void> = new Set()
   private canvas: HTMLCanvasElement | null = null
   private active: ActivePointer | null = null
+  private tapSplitProvider: TapSplitProvider | null = null
   private readonly swipeThresholdPx: number
 
   constructor(options: TouchManagerOptions = {}) {
@@ -144,6 +177,16 @@ export class TouchManager {
     this.active = null
   }
 
+  /**
+   * タップ左右判定の分割スパン provider を設定する (Issue #84)。
+   *
+   * シーン切り替え時に呼び出し側 (main.ts) が設定する。null を渡すと
+   * provider を解除し、左右判定は画面半分ルールに戻る。
+   */
+  setTapSplitProvider(provider: TapSplitProvider | null): void {
+    this.tapSplitProvider = provider
+  }
+
   onCommand(handler: (cmd: TouchCommand) => void): () => void {
     this.handlers.add(handler)
     return () => {
@@ -163,9 +206,12 @@ export class TouchManager {
    *
    * - 下スワイプ判定: dy >= threshold かつ |dy| > |dx|
    *   (上スワイプはコマンドなし。横優勢ならタップ扱いに倒す。)
-   * - それ以外: 開始 x の左右でタップ方向を決める。
-   *   - x が左半分 (canvas 幅の半分未満) → 'left'
-   *   - 右半分 → 'right'
+   * - それ以外: 開始 x の左右でタップ方向を決める (Issue #84)。
+   *   - provider が落下ブロックのスパンを返したらブロック基準:
+   *     スパンより左 → 'left'、右 → 'right'、スパン内 (ブロック自身の
+   *     横幅の範囲内) → null (移動しない)
+   *   - provider 未設定 / null 返却時は画面半分ルールにフォールバック:
+   *     x が左半分 (canvas 幅の半分未満) → 'left'、右半分 → 'right'
    *
    * canvas 幅が取れない場合 (rect 未取得) は null を返す。
    */
@@ -179,6 +225,14 @@ export class TouchManager {
     }
     const rect = this.getRect()
     if (rect === null) return null
+    if (this.tapSplitProvider !== null) {
+      const span = this.tapSplitProvider(rect.width)
+      if (span !== null) {
+        if (startX < span.startPx) return 'left'
+        if (startX > span.endPx) return 'right'
+        return null
+      }
+    }
     const halfWidth = rect.width / 2
     return startX < halfWidth ? 'left' : 'right'
   }

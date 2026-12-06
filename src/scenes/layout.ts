@@ -366,3 +366,34 @@ export function singleBoardPosition(
     y: boardTopForBottomAnchor(viewHeightPx, boardHeightPx),
   }
 }
+
+/**
+ * 落下ブロックの横スパンを canvas CSS px 座標系で返す (Issue #84)。
+ *
+ * タップ移動の左右判定は画面半分ではなく落下ブロックを基準にするため、
+ * ビュー座標 (論理 px) で表したブロックの列位置を、canvas の実表示幅に
+ * 合わせてスケールする。ビュー幅と canvas CSS 幅の比がそのまま拡大率に
+ * なる (canvas はビュー全体を等倍率で表示する)。
+ *
+ * 返り値の startPx〜endPx がブロック自身の横幅の範囲で、この範囲内の
+ * タップは移動しない (TouchManager 側の判定)。
+ */
+export function fallingBlockTapSpan(args: {
+  /** 盤面の左端 [px] (ビュー左上原点)。 */
+  boardViewXPx: number
+  /** 落下ブロックの列インデックス (0..cols-1)。 */
+  col: number
+  /** 1 セルの一辺 [px] (ビュー座標)。 */
+  cellSizePx: number
+  /** ビューの論理幅 [px]。 */
+  viewWPx: number
+  /** canvas の CSS 幅 [px]。 */
+  canvasCssWidthPx: number
+}): { startPx: number; endPx: number } {
+  const startViewPx = args.boardViewXPx + args.col * args.cellSizePx
+  const scale = args.canvasCssWidthPx / args.viewWPx
+  return {
+    startPx: startViewPx * scale,
+    endPx: (startViewPx + args.cellSizePx) * scale,
+  }
+}
