@@ -244,7 +244,7 @@ export class PlayerBoard extends Container {
     renderer.y = 0
     this.addChild(renderer)
     this.renderer = renderer
-    renderer.setPendingGarbage(this.pendingGarbageIn)
+    renderer.setPendingGarbage(this.combinedPendingGarbage())
 
     // 演出レイヤー (水面 → 泡) は盤面の上、ビーカー前面の下に重ねる。
     // レイヤー配置 (addChild 順) は統括責務として PlayerBoard が持ち、
