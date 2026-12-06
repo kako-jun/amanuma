@@ -72,6 +72,21 @@ describe('GameScene のスコア表示 (Issue #83)', () => {
     expect(scene.board.children).toContain(text)
   })
 
+  it('QA83-35: initWithState 後は scoreText が盤面の最前面 (最後の子) に固定される', () => {
+    scene = new GameScene(null)
+    const text = scoreTextOf(scene)
+    // コンストラクタ時点では最初の子 (最下層)。盤面の子は initWithState で
+    // 後から追加されるため、このままでは背面に埋もれる。
+    expect(scene.board.children[0]).toBe(text)
+
+    scene.initWithState(freshState())
+
+    // セットアップ完了後は末尾 = 最前面に来る (Issue #83 レビュー nit)。
+    const children = scene.board.children
+    expect(children.length).toBeGreaterThan(1)
+    expect(children[children.length - 1]).toBe(text)
+  })
+
   it('QA83-27: スコア帯 (上端 8 〜 約 32) は Next パネル上端と重ならない (幾何のみ)', () => {
     // Text の実幅・実高は jsdom で測れないため、ここではフォントサイズ
     // 24px を帯の高さとする幾何だけを固定する (実幅は目視確認に分離)。

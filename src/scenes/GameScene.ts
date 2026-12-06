@@ -129,6 +129,12 @@ export class GameScene {
    */
   initWithState(state: GameState): void {
     this.board.initWithState(state)
+    // スコア表示を最前面に固定する (Issue #83 レビュー nit): scoreText は
+    // コンストラクタで盤面の最初の子として追加されるが、initWithState が
+    // プレートや盤面描画などの子を後から追加するため、そのままだと背面に
+    // 埋もれる。addChild し直すと末尾 (= 最前面) へ移動するので、盤面の
+    // セットアップが終わったここで意図を固定する。
+    this.board.addChild(this.scoreText)
     // スコア表示は新しい state の値から出し直す (Issue #83)。
     this.lastShownScore = null
     this.refreshScoreText()
