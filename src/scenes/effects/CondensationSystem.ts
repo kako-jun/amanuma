@@ -137,8 +137,7 @@ export function condensationHalfExtents(
 ): { halfWidth: number; halfHeight: number } {
   return {
     halfWidth: widthPx / Math.sqrt(elongate) / 2,
-    halfHeight:
-      (widthPx * CONDENSATION_TEXTURE_MAX_ASPECT * elongate) / 2,
+    halfHeight: (widthPx * CONDENSATION_TEXTURE_MAX_ASPECT * elongate) / 2,
   }
 }
 
