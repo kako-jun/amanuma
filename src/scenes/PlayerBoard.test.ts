@@ -2493,8 +2493,23 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
     await wait(10)
     pb!.update(ticker(16))
 
-    expect(errSpy).not.toHaveBeenCalled()
-    expect(warnSpy).not.toHaveBeenCalled()
+    // jsdom の canvas 未実装通知 (canvas テクスチャ生成経路が叩く
+    // getContext) は環境ノイズでありアプリのログではないため除外し、
+    // それ以外の console.error / warn が無いことを固定する
+    // (GameScene QA83-34 と同じ流儀。ノイズが実際に来た場合でも、
+    // フィルタ後のリストが空であることを assert するので検証は有効)。
+    const isJsdomCanvasNoise = (c: unknown[]): boolean =>
+      String(c[0]).includes(
+        "Not implemented: HTMLCanvasElement's getContext()"
+      )
+    const appErrors = errSpy.mock.calls.filter(
+      (c: unknown[]) => !isJsdomCanvasNoise(c)
+    )
+    const appWarns = warnSpy.mock.calls.filter(
+      (c: unknown[]) => !isJsdomCanvasNoise(c)
+    )
+    expect(appErrors).toHaveLength(0)
+    expect(appWarns).toHaveLength(0)
   })
 })
 
