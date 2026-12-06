@@ -193,16 +193,20 @@ describe('描画範囲 (extent) での盤面外保証 (Issue #82 レビュー M1
   })
 
   it('S1: 左帯のスポーンは最大半径でクランプされ、描画範囲が盤面へ食み出さない', () => {
+    // Issue #92 で最小限の修正: 最大サイズの滴は左ガラス余白
+    // (シルエット内幅) に描画範囲が収まらないため、サイズ/成長は
+    // 最小 (0) に変更した。最大寄りの滴は別帯へフォールバックする
+    // 挙動になる (右帯テスト参照)。
     const rng = scriptedRng(
-      // 帯=left、x は盤面際 (0.99)、サイズ/成長は最大寄り (0.99)。
-      [0, 0.99, 0, 0.99, 0.99, 0.5, 0.99, 0.5, 0.5],
+      // 帯=left、x は盤面際 (0.99)、サイズ/成長は最小 (0)。
+      [0, 0.99, 0, 0, 0, 0.5, 0.99, 0.5, 0.5],
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
     sys.update(1400)
     expect(sys.activeCount).toBe(1)
-    const size = 9 + 0.99 * 7
-    const growth = 1.3 + 0.99 * 0.3
+    const size = 9
+    const growth = 1.3
     const maxHalf = condensationMaxHalfExtents(size, growth)
     const [pos] = sys.dropletPositions()
     expect(pos.x).toBeCloseTo(-maxHalf.halfWidth, 5)
@@ -212,23 +216,29 @@ describe('描画範囲 (extent) での盤面外保証 (Issue #82 レビュー M1
     sys.destroy()
   })
 
-  it('S1: 右帯のスポーンは最大半径でクランプされ、描画範囲が盤面へ食み出さない', () => {
+  it('S1/#92: 右帯はシルエット内幅が最小の滴より狭く収まらないため、左帯へフォールバックする', () => {
+    // Issue #92 で書き換え (最小限の修正): 右壁は実測で盤面換算
+    // 約 5px しか幅が無く、最小サイズの滴でも描画範囲がシルエット
+    // 内に収まらない。スポーンは収まる帯 (左帯) へフォールバックし、
+    // 描画範囲はシルエットの内側かつ盤面の外側に収まる。
     const rng = scriptedRng(
-      // 帯=right、x は盤面際 (0)、サイズ/成長は最大寄り (0.99)。
-      [0, 0.99, 0.5, 0.99, 0.99, 0.5, 0, 0.5, 0.5],
+      // 帯=right、x は盤面際 (0)、サイズ/成長は最小 (0)。
+      [0, 0.99, 0.5, 0, 0, 0.5, 0, 0.5, 0.5],
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
     sys.update(1400)
     expect(sys.activeCount).toBe(1)
-    const size = 9 + 0.99 * 7
-    const growth = 1.3 + 0.99 * 0.3
+    const size = 9
+    const growth = 1.3
     const maxHalf = condensationMaxHalfExtents(size, growth)
+    const plate = plateOuterRect(BOARD_W, BOARD_H)
+    // シルエット左端 (u=0.083) の盤面ローカル x。
+    const silhouetteLeftX = plate.x + plate.width * 0.083
     const [pos] = sys.dropletPositions()
-    expect(pos.x).toBeGreaterThanOrEqual(BOARD_W + maxHalf.halfWidth)
-    expect(pos.x).toBeCloseTo(BOARD_W + maxHalf.halfWidth, 5)
+    expect(pos.x).toBeCloseTo(silhouetteLeftX + maxHalf.halfWidth, 5)
     const [ext] = sys.dropletExtents()
-    expect(ext.x - ext.halfWidth).toBeGreaterThanOrEqual(BOARD_W)
+    expect(ext.x - ext.halfWidth).toBeGreaterThanOrEqual(silhouetteLeftX - 1e-9)
     expect(extentIntersectsBoard(ext)).toBe(false)
     sys.destroy()
   })
