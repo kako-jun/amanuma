@@ -168,14 +168,33 @@ npm run format    # Prettier
 a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 ```
 
-| 定数             | 値     | 単位   | 役割                                                 |
-| ---------------- | ------ | ------ | ---------------------------------------------------- |
-| `WATER_GRAVITY`  | `18.0` | row/s² | 下向き重力加速度。通常重力より弱め                   |
-| `WATER_BUOYANCY` | `6.0`  | row/s² | 上向き浮力。重力の約 1/3 なのでブロックは沈む        |
-| `WATER_DRAG`     | `1.6`  | 1/s    | 粘性抵抗係数 (速度比例)。終端速度を決める            |
-| `MAX_VELOCITY`   | `12.0` | row/s  | 終端速度の安全上限 (パラメータ調整・dt スパイク防御) |
+ただし入水ゾーン内 (水面から `ENTRY_DRAG_DEPTH_ROWS` の深さ) では、抵抗係数に `ENTRY_DRAG * fade` が加わる (詳細は下記「入水ゾーンの減速 (Issue #81)」参照)。
+
+| 定数                    | 値     | 単位   | 役割                                                 |
+| ----------------------- | ------ | ------ | ---------------------------------------------------- |
+| `WATER_GRAVITY`         | `18.0` | row/s² | 下向き重力加速度。通常重力より弱め                   |
+| `WATER_BUOYANCY`        | `6.0`  | row/s² | 上向き浮力。重力の約 1/3 なのでブロックは沈む        |
+| `WATER_DRAG`            | `1.6`  | 1/s    | 粘性抵抗係数 (速度比例)。終端速度を決める            |
+| `ENTRY_DRAG`            | `4.0`  | 1/s    | 入水ゾーンで上乗せされる追加の粘性抵抗係数 (#81)     |
+| `ENTRY_DRAG_DEPTH_ROWS` | `1.5`  | row    | 入水ゾーンの深さ (水面からこの深さまで追加抵抗)      |
+| `MAX_VELOCITY`          | `12.0` | row/s  | 終端速度の安全上限 (パラメータ調整・dt スパイク防御) |
 
 積分は semi-implicit Euler (`v` を先に更新してから `row` を更新)。`deltaMS` は内部で `50ms` にクランプし、タブ非アクティブ復帰時の位置ジャンプを防ぐ。
+
+### 入水ゾーンの減速 (Issue #81)
+
+着水直後はほわっと減速してから再加速する手触りにするため、水面 (`WATER_ENTRY_ROW`) から深さ `ENTRY_DRAG_DEPTH_ROWS` (1.5 row) の入水ゾーンでは、水中式の抵抗係数に追加抵抗を上乗せする:
+
+```
+a = WATER_GRAVITY - WATER_BUOYANCY - (WATER_DRAG + ENTRY_DRAG * fade) * velocity
+fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン下端で 0)
+```
+
+- fade は深さに対する smoothstep (`3t² - 2t³`) で、ゾーン下端で 0 に滑らかに消えるため、ゾーン退出時に加速度は不連続に跳ねない。
+- 追加抵抗は状態を持たずブロック中心の深さだけから導出する。フェーズ等の状態フィールドは持たないため、セーブ形式 (codec) は不変で、復元時も row から同じ挙動が再現される。
+- 着水判定 (`enteredWater`) とスプラッシュ発火タイミングは従来通り (ステップ後に中心が水面を跨いだかで判定)。
+
+速度プロファイル実測 (スポーン row=-2・静止から 16ms ステップでシミュレーション): 着水速度 約 7.5 row/s (自由落下の理論値 約 7.3 row/s、離散ステップ誤差込み) → 着水後 約 0.18 秒で谷 約 5.2 row/s (着水速度の約 70%) まで減速 → ゾーン通過は着水後 約 0.26 秒 → 通過 0.5 秒後には 約 6.6 row/s まで戻り、終端速度 7.5 row/s へ単調に近づく。底 (row=9) までの総沈降時間は 約 1.89 秒で、入水抵抗なしの従来式 (約 1.68 秒) 比 約 +12% に収まる。
 
 ### row 単位で計算する設計理由
 
@@ -243,7 +262,7 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 - **Next キュー**: `GameState.nextBlocks: BlockValue[]` は常に `NEXT_QUEUE_LENGTH` (= 2) 個を保持する。[0] が次に落ちるブロック、[1] がその次で、表示は `src/scenes/NextPanel.ts` (盤面右外に縦 2 段) が担う。表示にラベルは付けず、順序はサイズ・alpha・位置の階層のみで伝える (Issue #73)。お題からは `buildGameStateFromPuzzle` が先頭 2 つを初期キューにする。
 - **キュー長の不変条件と防御 (Issue #68)**: `GameState.nextBlocks` は常に `NEXT_QUEUE_LENGTH` (= 2) 個であることが不変条件で、生成元 (`loadPuzzle` の `buildGameStateFromPuzzle` / `gameStateCodec` の deserialize 検証) が保証する。一方、`spawnNextBlock` の `?? generateBlockValue(rng)` フォールバックと `NextPanel.setQueue` の長さ違いへの寛容な扱いは、`initWithState` 等で任意局面が渡された場合の防御として意図的に残す (通常経路では発火しない)。
 - **スポーン**: `spawnNextBlock` はキューの先頭を消費して `fallingBlock` にし (列 = 盤面中央、行 = `SPAWN_ROW`、速度 0)、キューを 1 つ進めて末尾を `generateBlockValue(rng)` で補充する。既に `fallingBlock` がある場合のみ何もせず `false` を返す。スポーン位置の占有はスポーンを妨げない (Issue #71 で `isSpawnBlocked` / `ignoreSpawnBlocked` を廃止)。
-- **スポーン位置**: `SPAWN_ROW = -2` (ビーカー上空, Issue #75 で -1 から再定義)。ブロックは row -2 の 1 セルを占め、その底面 (board y=-1) と水面 (board y=0) の間隔はちょうど 1 セル (48px)。はみ出しブロックが乗る row -1 とは重ならない。ブロックはここで空中フェーズ (Issue #71、下記) を過ごしてから落ち、水面 (`row = 0`) を通過する (上端クランプは `SPAWN_ROW`、上記「境界処理」参照)。落下のうち中心が水面より上にある空中区間は浮力・粘性抵抗なしの自由落下 (加速度 = `WATER_GRAVITY` = 18 row/s^2) で、スポーン位置から着水まで約 0.41 秒・着水速度 約 7.3 row/s と、水中終端速度 (約 7.5 row/s) にほぼ揃うため間延びしない (Issue #75)。
+- **スポーン位置**: `SPAWN_ROW = -2` (ビーカー上空, Issue #75 で -1 から再定義)。ブロックは row -2 の 1 セルを占め、その底面 (board y=-1) と水面 (board y=0) の間隔はちょうど 1 セル (48px)。はみ出しブロックが乗る row -1 とは重ならない。ブロックはここで空中フェーズ (Issue #71、下記) を過ごしてから落ち、水面 (`row = 0`) を通過する (上端クランプは `SPAWN_ROW`、上記「境界処理」参照)。落下のうち中心が水面より上にある空中区間は浮力・粘性抵抗なしの自由落下 (加速度 = `WATER_GRAVITY` = 18 row/s^2) で、スポーン位置から着水まで約 0.41 秒・着水速度 約 7.5 row/s (理論値 約 7.3 row/s) の短い落下になる (Issue #75)。着水後は Issue #81 の入水ゾーン抵抗で一旦 約 5.2 row/s までほわっと減速してから水中終端速度 (約 7.5 row/s) へ再加速する (上記「入水ゾーンの減速」参照)。
 - **ポップバック修正**: `BoardRenderer` の落下ブロック描画補間 (`FallingVisual`) は追随対象の `FallingBlock` 参照 (`owner`) を保持し、オブジェクトが変われば (= 新しいブロックがスポーンされれば) 補間状態を作り直す。旧実装は列一致だけで前ブロックの補間状態を引き継ぎ、新ブロックが着地位置からスポーン位置へバネで跳ね戻って見えていた。
 - **セーブ形式のバージョン (Issue #68)**: `nextBlock` (単一) から `nextBlocks` キューへの変更は破壊的なため、`src/persistence/gameStateCodec.ts` の `GAME_STATE_FORMAT_VERSION` を 1 → 2 に上げた。v1 形式のセーブデータ / `?state=` URL は破棄される (deserialize で null になり、復元されず通常のお題ロードに進む)。
 
