@@ -1889,8 +1889,7 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
 
     board.update(ticker(16)) // 着地 → 自連鎖なし → ターン境界 (settle)。
     await waitForCondition(
-      () =>
-        state.fallingBlock !== null && state.fallingBlock.row === SPAWN_ROW
+      () => state.fallingBlock !== null && state.fallingBlock.row === SPAWN_ROW
     )
 
     expect(injected).toBe(true)
@@ -1915,10 +1914,7 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     for (let r = 0; r < state.rows; r++) state.board[r][0] = 6
     state.board[9][1] = 3
     state.fallingBlock = { value: 2, col: 4, row: 8.99, velocity: 5 }
-    const setPendingSpy = vi.spyOn(
-      BoardRenderer.prototype,
-      'setPendingGarbage'
-    )
+    const setPendingSpy = vi.spyOn(BoardRenderer.prototype, 'setPendingGarbage')
     let observed = false
     let pendingDuringSettle: readonly BlockValue[] = []
     let pendingAfterArrival: readonly BlockValue[] = []
@@ -2499,9 +2495,7 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
     // (GameScene QA83-34 と同じ流儀。ノイズが実際に来た場合でも、
     // フィルタ後のリストが空であることを assert するので検証は有効)。
     const isJsdomCanvasNoise = (c: unknown[]): boolean =>
-      String(c[0]).includes(
-        "Not implemented: HTMLCanvasElement's getContext()"
-      )
+      String(c[0]).includes("Not implemented: HTMLCanvasElement's getContext()")
     const appErrors = errSpy.mock.calls.filter(
       (c: unknown[]) => !isJsdomCanvasNoise(c)
     )
