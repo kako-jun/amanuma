@@ -26,6 +26,7 @@ import {
   beakerPlateWidthPx,
   boardTopForBottomAnchor,
   contactShadowRect,
+  fallingBlockTapRect,
   layoutModeForScene,
   layoutModeForWindow,
   optionsLayout,
@@ -728,5 +729,90 @@ describe('layout: layoutModeForScene の境界補完 (Issue #85)', () => {
     expect(layoutModeForScene(500, 500, 'single')).toBe('landscape')
     expect(layoutModeForScene(500, 500, 'versus')).toBe('landscape')
     expect(layoutModeForScene(500, 500, 'result')).toBe('landscape')
+  })
+})
+
+describe('layout: fallingBlockTapRect (Issue #84)', () => {
+  /** scale=1 (view 800×650 = canvas 800×650) の基準引数。 */
+  const base = {
+    boardViewXPx: 40,
+    boardViewYPx: 100,
+    col: 2,
+    row: 3,
+    cellSizePx: 48,
+    viewWPx: 800,
+    viewHPx: 650,
+    canvasCssWidthPx: 800,
+    canvasCssHeightPx: 650,
+  }
+
+  it('TM-L01: scale=1 で startPx=boardX+col*48, endPx=+48, topPx=boardY+row*48, bottomPx=+48', () => {
+    const rect = fallingBlockTapRect(base)
+    expect(rect.startPx).toBe(40 + 2 * 48)
+    expect(rect.endPx).toBe(40 + 2 * 48 + 48)
+    expect(rect.topPx).toBe(100 + 3 * 48)
+    expect(rect.bottomPx).toBe(100 + 3 * 48 + 48)
+  })
+
+  it('TM-L02: col=0 では startPx=boardX ちょうど', () => {
+    const rect = fallingBlockTapRect({ ...base, col: 0 })
+    expect(rect.startPx).toBe(40)
+    expect(rect.endPx).toBe(88)
+  })
+
+  it('TM-L03: col=4 (最終列) でも線形に右へずれる', () => {
+    const rect = fallingBlockTapRect({ ...base, col: 4 })
+    expect(rect.startPx).toBe(40 + 4 * 48)
+    expect(rect.endPx).toBe(40 + 5 * 48)
+  })
+
+  it('TM-L04: scaleX≠scaleY (view 800×650 → canvas 400×650) では横のみ 0.5 倍', () => {
+    const rect = fallingBlockTapRect({ ...base, canvasCssWidthPx: 400 })
+    expect(rect.startPx).toBe((40 + 2 * 48) * 0.5)
+    expect(rect.endPx).toBe((40 + 3 * 48) * 0.5)
+    expect(rect.topPx).toBe(100 + 3 * 48)
+    expect(rect.bottomPx).toBe(100 + 4 * 48)
+  })
+
+  it('TM-L05: portrait (view 420×740 → canvas 420×370) では縦のみ 0.5 倍', () => {
+    const rect = fallingBlockTapRect({
+      boardViewXPx: 64,
+      boardViewYPx: 194,
+      col: 1,
+      row: 2,
+      cellSizePx: 48,
+      viewWPx: 420,
+      viewHPx: 740,
+      canvasCssWidthPx: 420,
+      canvasCssHeightPx: 370,
+    })
+    expect(rect.startPx).toBe(64 + 48)
+    expect(rect.endPx).toBe(64 + 96)
+    expect(rect.topPx).toBe((194 + 96) * 0.5)
+    expect(rect.bottomPx).toBe((194 + 144) * 0.5)
+  })
+
+  it('TM-L06: row=-2, boardY=0 では topPx=-96*scaleY, bottomPx=-48*scaleY (負値)', () => {
+    const rect = fallingBlockTapRect({ ...base, boardViewYPx: 0, row: -2 })
+    expect(rect.topPx).toBe(-96)
+    expect(rect.bottomPx).toBe(-48)
+  })
+
+  it('TM-L07: row=-2, boardY=103.8 では topPx が小さな正値 (7.8) になる', () => {
+    const rect = fallingBlockTapRect({ ...base, boardViewYPx: 103.8, row: -2 })
+    expect(rect.topPx).toBeCloseTo(7.8, 10)
+    expect(rect.bottomPx).toBeCloseTo(55.8, 10)
+  })
+
+  it('TM-L08: row=2.5 (小数行) でも線形に追従する', () => {
+    const rect = fallingBlockTapRect({ ...base, row: 2.5 })
+    expect(rect.topPx).toBe(100 + 2.5 * 48)
+    expect(rect.bottomPx).toBe(100 + 3.5 * 48)
+  })
+
+  it('TM-L09: 不変条件 — 幅 = 48*scaleX、高さ = 48*scaleY (非等倍スケールでも)', () => {
+    const rect = fallingBlockTapRect({ ...base, canvasCssWidthPx: 400 })
+    expect(rect.endPx - rect.startPx).toBe(48 * 0.5)
+    expect(rect.bottomPx - rect.topPx).toBe(48 * 1)
   })
 })

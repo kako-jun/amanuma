@@ -22,6 +22,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Ticker } from 'pixi.js'
 import { VersusScene } from './VersusScene'
 import { PlayerBoard } from './PlayerBoard'
+import { KeyboardManager } from '../input/KeyboardManager'
+import { TouchManager } from '../input/TouchManager'
 import { spawnNextBlock } from '../game/spawn'
 import {
   createInitialGameState,
@@ -706,5 +708,116 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
     expect(p2State.status).toBe('gameover')
     expect(onP1Win).toHaveBeenCalledTimes(1)
     expect(onP2Win).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * VersusScene の hardDrop 配線 (Issue #84)。
+ *
+ * キーボード / タッチどちらの 'hardDrop' も P1 の盤面にだけ届き、P2 の
+ * state が完全不変であることを実 Manager 経由で固定する。
+ * (テスト名の VS-HD は既存の VS-01 / VS-04 との混同回避のための接頭辞。)
+ */
+describe('VersusScene の hardDrop 配線 (Issue #84)', () => {
+  let scene: VersusScene | null = null
+  let keyboard: KeyboardManager | null = null
+  let touch: TouchManager | null = null
+  let canvas: HTMLCanvasElement | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (touch) touch.detach()
+    touch = null
+    if (keyboard) keyboard.detach()
+    keyboard = null
+    if (canvas) canvas.remove()
+    canvas = null
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  /** P1 は水中落下中、P2 も水中落下中の局面を作る。 */
+  function setupStates(): { p1State: GameState; p2State: GameState } {
+    const p1State = freshState()
+    p1State.board[0][0] = 7
+    p1State.fallingBlock = { value: 1, col: 2, row: 3.5, velocity: 0 }
+    const p2State = freshState()
+    p2State.board[0][0] = 7
+    p2State.fallingBlock = { value: 4, col: 1, row: 2.5, velocity: 1 }
+    scene = new VersusScene({})
+    scene.initWithStates(p1State, p2State)
+    return { p1State, p2State }
+  }
+
+  it('VS-HD01: キーボード hardDrop (ArrowUp) は P1 にだけ届き、P2 の state は完全不変', () => {
+    const { p1State, p2State } = setupStates()
+    const p2Before = JSON.stringify(p2State)
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene!.attachInputs(keyboard, null)
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'ArrowUp',
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+
+    // P1 は即着地・固定された。
+    expect(p1State.board[9][2]).toBe(1)
+    expect(p1State.fallingBlock).toBeNull()
+    // P2 は一切変化していない。
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('VS-HD02: タッチ hardDrop (上スワイプ) は P1 にだけ届き、P2 の state は完全不変', () => {
+    const { p1State, p2State } = setupStates()
+    const p2Before = JSON.stringify(p2State)
+    canvas = document.createElement('canvas')
+    canvas.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+    document.body.appendChild(canvas)
+    touch = new TouchManager()
+    touch.attach(canvas)
+    unsub = scene!.attachInputs(new KeyboardManager(), touch)
+
+    const firePointer = (
+      type: 'pointerdown' | 'pointermove' | 'pointerup',
+      x: number,
+      y: number
+    ): void => {
+      canvas!.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 1,
+          clientX: x,
+          clientY: y,
+        })
+      )
+    }
+    firePointer('pointerdown', 100, 300)
+    firePointer('pointermove', 100, 200)
+    firePointer('pointerup', 100, 200)
+
+    expect(p1State.board[9][2]).toBe(1)
+    expect(p1State.fallingBlock).toBeNull()
+    expect(JSON.stringify(p2State)).toBe(p2Before)
   })
 })
