@@ -1,0 +1,497 @@
+/**
+ * ビーカー外側ガラスの結露 (Issue #82 第2期)。
+ *
+ * ゲームプレイとは無関係の「生活感」: 容器の外側のガラス面に小さな
+ * 水滴が現れて少しずつ育ち、たまに 1 つがガラスを伝って流れ落ちる。
+ * 滴はビーカー写真 (プレート) の上、水域 (= 盤面矩形) の外側だけに
+ * 置く: 左右のガラス余白と水面より上のガラス帯が置き場所で、
+ * ブロック・数字・水面ラインの可読性には一切触れない。
+ * この「外側」は滴の中心ではなくスプライトの描画範囲 (extent) で
+ * 保証する: スポーン位置は滴ごとの最大半径でクランプし、上帯から
+ * 流れ始めた滴は盤面矩形の上端 (y=0) に描画範囲が届く前に消す
+ * (左右のガラス余白を流れる滴は従来通りプレート下部まで流れる)。
+ *
+ * 座標は盤面ローカル (盤面左上 = (0,0)、水面 = y=0)。プレートの
+ * 外形矩形は `BeakerPlate` と同じ逆算 (プレート写真の水域
+ * {@link BEAKER_INNER} が盤面矩形に一致) で比率だけから導くため、
+ * テクスチャ実寸には依存しない。
+ *
+ * ライフサイクル (滴ごと):
+ * - 出現: 小さくフェード/スケールインする。
+ * - 成長: 数秒かけて 1.3〜1.6 倍までゆっくり育つ。
+ * - 静止: そのまま留まる。一定間隔の抽選で「流れ」が始まることがある。
+ * - 流れ: 重力で加速しながら下へ滑り、少し伸びて薄くなり、
+ *   一定距離を流れるかプレート下部に達したら消える。
+ * - 流れなかった滴は最大静止時間を過ぎるとフェードアウトして消える。
+ *
+ * スポーン間隔・位置はすべて乱数で、ループして見えないようにしている。
+ * RNG は決定論的テストのため差し替え可能 (`Math.random` 互換)。
+ */
+import { Container, Sprite } from 'pixi.js'
+import {
+  getCondensationTextures,
+  pickEffectTexture,
+} from '../../assets/effects'
+import { BEAKER_INNER } from '../../assets/plates'
+import type { RandomSource } from './BubbleParticleSystem'
+
+/** 同時に存在する結露滴の最大数。 */
+export const CONDENSATION_MAX_ALIVE = 6
+/** スポーン間隔 [ms] の範囲。 */
+export const CONDENSATION_SPAWN_INTERVAL_MIN_MS = 1400
+export const CONDENSATION_SPAWN_INTERVAL_MAX_MS = 3800
+/** 滴の表示幅 [px] の範囲 (成長前の基準サイズ)。 */
+export const CONDENSATION_SIZE_MIN_PX = 9
+export const CONDENSATION_SIZE_MAX_PX = 16
+/** 成長倍率の範囲 (基準サイズ × この倍率まで育つ)。 */
+export const CONDENSATION_GROWTH_MIN = 1.3
+export const CONDENSATION_GROWTH_MAX = 1.6
+/** 成長にかかる時間 [ms] の範囲。 */
+export const CONDENSATION_GROW_MS_MIN = 4000
+export const CONDENSATION_GROW_MS_MAX = 9000
+/** 出現時のフェードイン時間 [ms]。 */
+export const CONDENSATION_FADE_IN_MS = 800
+/** 「流れ」抽選の間隔 [ms] と、1 回あたりの開始確率。 */
+export const CONDENSATION_RUN_CHECK_INTERVAL_MS = 1000
+export const CONDENSATION_RUN_CHANCE_PER_CHECK = 0.16
+/** 静止の最大時間 [ms]。過ぎたら (流れなくても) フェードアウトする。 */
+export const CONDENSATION_SIT_MAX_MS = 14000
+/** フェードアウト時間 [ms]。 */
+export const CONDENSATION_FADE_OUT_MS = 900
+/** 流れの加速度 [px/s^2] と初速 [px/s]。 */
+export const CONDENSATION_RUN_ACCEL_PX_PER_S2 = 300
+export const CONDENSATION_RUN_INITIAL_VY_PX_PER_S = 12
+/** 流れの最大距離 [px]。これだけ流れたら消える。 */
+export const CONDENSATION_RUN_MAX_DISTANCE_PX = 150
+/** 流れ中の縦伸び倍率の上限。 */
+export const CONDENSATION_RUN_MAX_ELONGATE = 1.6
+/**
+ * 結露アートワークの縦横比 (高さ/幅) の最大値。実測は最大で
+ * 96/77 ≈ 1.247 (fx-condensation-2.png) で、これを上回る保守値。
+ * 描画範囲 (extent) の縦半分は「表示幅 × 本比 × 伸び倍率 / 2」で見積もる。
+ */
+export const CONDENSATION_TEXTURE_MAX_ASPECT = 1.25
+/** 滴の基本 alpha。 */
+export const CONDENSATION_BASE_ALPHA = 0.85
+/** プレート外周から滴の中心を離す余白 [px]。 */
+export const CONDENSATION_PLATE_MARGIN_PX = 6
+/**
+ * 水面ライン (y=0) から上帯の滴の中心を離す最小余白 [px]。
+ * 描画範囲での保証はスポーン時の半径クランプが上乗せする
+ * ({@link CondensationSystem} の spawnDroplet 参照)。
+ */
+export const CONDENSATION_WATERLINE_MARGIN_PX = 6
+/**
+ * 盤面矩形の左右端から滴の中心を離す最小余白 [px] (ガラス余白の
+ * 内側境界)。描画範囲での保証はスポーン時の半径クランプが上乗せする。
+ */
+export const CONDENSATION_BOARD_MARGIN_PX = 3
+
+export interface PlateRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/**
+ * プレート写真の外形矩形 (盤面ローカル、純粋関数)。
+ * `BeakerPlate` がスプライトに適用するのと同じ逆算を比率だけで行う:
+ * 写真の水域 (BEAKER_INNER) が盤面矩形 (boardWidth × boardHeight) に
+ * 一致するので、外形は盤面を 1/(right-left) 倍・1/(bottom-top) 倍に
+ * 広げ、左上を (-left, -top) 分ずらした矩形になる。
+ */
+export function plateOuterRect(
+  boardWidth: number,
+  boardHeight: number
+): PlateRect {
+  const width = boardWidth / (BEAKER_INNER.right - BEAKER_INNER.left)
+  const height = boardHeight / (BEAKER_INNER.bottom - BEAKER_INNER.top)
+  return {
+    x: -BEAKER_INNER.left * width,
+    y: -BEAKER_INNER.top * height,
+    width,
+    height,
+  }
+}
+
+/** 滴を置ける帯 (盤面ローカル矩形)。 */
+export interface CondensationRegion {
+  x: number
+  y: number
+  width: number
+  height: number
+  /** 帯の種類。スポーン時の半径クランプの方向を決める。 */
+  side: 'left' | 'right' | 'top'
+}
+
+/**
+ * 滴の描画範囲の半分 [px] (純粋関数)。
+ * 表示幅 `widthPx` のスプライトは横が `1/sqrt(elongate)` 倍・縦が
+ * テクスチャ縦横比 × `elongate` 倍に描かれる (update のスケール計算と
+ * 同じ式) ため、中心からの食み出しはこの半分ずつになる。
+ */
+export function condensationHalfExtents(
+  widthPx: number,
+  elongate: number
+): { halfWidth: number; halfHeight: number } {
+  return {
+    halfWidth: widthPx / Math.sqrt(elongate) / 2,
+    halfHeight: (widthPx * CONDENSATION_TEXTURE_MAX_ASPECT * elongate) / 2,
+  }
+}
+
+/**
+ * 滴が生涯で取りうる描画範囲の半分の最大値 (純粋関数)。
+ * 横は伸び無し (elongate=1) が最大、縦は流れ中の最大伸び
+ * ({@link CONDENSATION_RUN_MAX_ELONGATE}) が最大。スポーン位置の
+ * クランプはこの最悪値で効かせる。
+ */
+export function condensationMaxHalfExtents(
+  baseSizePx: number,
+  growthTarget: number
+): { halfWidth: number; halfHeight: number } {
+  const widthPx = baseSizePx * growthTarget
+  return {
+    halfWidth: widthPx / 2,
+    halfHeight:
+      (widthPx *
+        CONDENSATION_TEXTURE_MAX_ASPECT *
+        CONDENSATION_RUN_MAX_ELONGATE) /
+      2,
+  }
+}
+
+/**
+ * 滴を置ける 3 つの帯 (純粋関数): プレート内側かつ盤面矩形の外側。
+ * - left / right: 盤面の左右のガラス余白 (縦は水面下も含む全域)。
+ * - top: 水面より上のガラス帯 (横はプレート全幅)。
+ */
+export function condensationRegions(
+  boardWidth: number,
+  boardHeight: number
+): CondensationRegion[] {
+  const plate = plateOuterRect(boardWidth, boardHeight)
+  const m = CONDENSATION_PLATE_MARGIN_PX
+  const innerLeft = plate.x + m
+  const innerRight = plate.x + plate.width - m
+  const innerTop = plate.y + m
+  const innerBottom = plate.y + plate.height - m
+  const regions: CondensationRegion[] = [
+    {
+      x: innerLeft,
+      y: innerTop,
+      width: Math.max(0, -CONDENSATION_BOARD_MARGIN_PX - innerLeft),
+      height: Math.max(0, innerBottom - innerTop),
+      side: 'left',
+    },
+    {
+      x: boardWidth + CONDENSATION_BOARD_MARGIN_PX,
+      y: innerTop,
+      width: Math.max(
+        0,
+        innerRight - (boardWidth + CONDENSATION_BOARD_MARGIN_PX)
+      ),
+      height: Math.max(0, innerBottom - innerTop),
+      side: 'right',
+    },
+    {
+      x: innerLeft,
+      y: innerTop,
+      width: Math.max(0, innerRight - innerLeft),
+      height: Math.max(0, -CONDENSATION_WATERLINE_MARGIN_PX - innerTop),
+      side: 'top',
+    },
+  ]
+  return regions.filter(r => r.width > 4 && r.height > 4)
+}
+
+type DropletPhase = 'growing' | 'sitting' | 'running' | 'fading'
+
+interface CondensationDroplet {
+  sprite: Sprite
+  x: number
+  y: number
+  /** 基準表示幅 [px] (成長倍率を掛ける前の幅)。 */
+  baseSizePx: number
+  /** 成長倍率の目標 (1.3〜1.6)。 */
+  growthTarget: number
+  growMs: number
+  ageMs: number
+  phase: DropletPhase
+  /** 次の「流れ」抽選までの残り [ms]。 */
+  runCheckMs: number
+  /** 流れの現在速度 [px/s]。 */
+  vy: number
+  /** 流れた距離 [px]。 */
+  runDistancePx: number
+  /** フェードアウト経過 [ms]。 */
+  fadeMs: number
+  /** 現在の描画範囲の横半分 [px] (毎フレーム更新、テスト用)。 */
+  halfWidthPx: number
+  /** 現在の描画範囲の縦半分 [px] (毎フレーム更新、テスト用)。 */
+  halfHeightPx: number
+}
+
+export class CondensationSystem extends Container {
+  private readonly droplets: CondensationDroplet[] = []
+  private readonly rng: RandomSource
+  private readonly regions: CondensationRegion[]
+  private readonly plateBottomY: number
+  /** 盤面矩形の幅 [px]。流れガードの「盤面上空か」判定に使う。 */
+  private readonly boardWidth: number
+  private spawnTimerMs: number
+
+  constructor(
+    boardWidth: number,
+    boardHeight: number,
+    rng: RandomSource = Math.random
+  ) {
+    super()
+    this.rng = rng
+    this.regions = condensationRegions(boardWidth, boardHeight)
+    this.boardWidth = boardWidth
+    const plate = plateOuterRect(boardWidth, boardHeight)
+    this.plateBottomY = plate.y + plate.height - CONDENSATION_PLATE_MARGIN_PX
+    this.spawnTimerMs = this.nextSpawnIntervalMs()
+  }
+
+  /** 現在生存中の滴数 (テスト用)。 */
+  get activeCount(): number {
+    return this.droplets.length
+  }
+
+  /** 滴の現在位置のスナップショット (テスト用)。 */
+  dropletPositions(): { x: number; y: number }[] {
+    return this.droplets.map(d => ({ x: d.x, y: d.y }))
+  }
+
+  /** 滴の現在のフェーズ列 (テスト用)。 */
+  dropletPhases(): DropletPhase[] {
+    return this.droplets.map(d => d.phase)
+  }
+
+  /**
+   * 滴の描画範囲 (中心 + 半分の広がり) のスナップショット (テスト用)。
+   * 「盤面矩形の外側」の保証はこの範囲で検証する。
+   */
+  dropletExtents(): {
+    x: number
+    y: number
+    halfWidth: number
+    halfHeight: number
+  }[] {
+    return this.droplets.map(d => ({
+      x: d.x,
+      y: d.y,
+      halfWidth: d.halfWidthPx,
+      halfHeight: d.halfHeightPx,
+    }))
+  }
+
+  /**
+   * 全滴を 1 フレーム進め、スポーンも管理する。
+   * 0 以下・非有限の deltaMS は no-op。
+   */
+  update(deltaMS: number): void {
+    if (!Number.isFinite(deltaMS) || deltaMS <= 0) return
+    const dt = deltaMS / 1000
+
+    this.spawnTimerMs -= deltaMS
+    if (this.spawnTimerMs <= 0) {
+      this.spawnTimerMs = this.nextSpawnIntervalMs()
+      if (this.droplets.length < CONDENSATION_MAX_ALIVE) {
+        this.spawnDroplet()
+      }
+    }
+
+    for (let i = this.droplets.length - 1; i >= 0; i--) {
+      const d = this.droplets[i]
+      d.ageMs += deltaMS
+      let remove = false
+
+      if (d.phase === 'growing' && d.ageMs >= d.growMs) {
+        d.phase = 'sitting'
+        d.runCheckMs = CONDENSATION_RUN_CHECK_INTERVAL_MS
+      }
+      if (d.phase === 'sitting') {
+        d.runCheckMs -= deltaMS
+        if (d.runCheckMs <= 0) {
+          d.runCheckMs = CONDENSATION_RUN_CHECK_INTERVAL_MS
+          if (this.rng() < CONDENSATION_RUN_CHANCE_PER_CHECK) {
+            d.phase = 'running'
+            d.vy = CONDENSATION_RUN_INITIAL_VY_PX_PER_S
+          }
+        }
+        if (
+          d.phase === 'sitting' &&
+          d.ageMs - d.growMs >= CONDENSATION_SIT_MAX_MS
+        ) {
+          d.phase = 'fading'
+          d.fadeMs = 0
+        }
+      }
+
+      let growth = 1
+      if (d.phase === 'growing') {
+        const t = Math.min(1, d.ageMs / d.growMs)
+        growth = 1 + (d.growthTarget - 1) * t
+      } else {
+        growth = d.growthTarget
+      }
+
+      const widthPx = d.baseSizePx * growth
+
+      let elongate = 1
+      if (d.phase === 'running') {
+        d.vy += CONDENSATION_RUN_ACCEL_PX_PER_S2 * dt
+        const dy = d.vy * dt
+        // 速くなるほど少し縦に伸びる (上限は名前付き定数)。
+        elongate = Math.min(CONDENSATION_RUN_MAX_ELONGATE, 1 + d.vy / 400)
+        const { halfWidth, halfHeight } = condensationHalfExtents(
+          widthPx,
+          elongate
+        )
+        // 盤面上空の滴 (描画範囲が盤面の x 範囲と重なる = 上帯由来) は、
+        // 描画範囲の下端が盤面矩形の上端 (y=0) に届く前に消す
+        // (移動はコミットしない)。左右のガラス余白の滴は描画範囲が
+        // 盤面の x 範囲と重ならないためこの条件に掛からず、従来通り
+        // 余白を流れ下る。
+        const overBoard =
+          d.x + halfWidth > 0 && d.x - halfWidth < this.boardWidth
+        if (overBoard && d.y + dy + halfHeight > 0) {
+          remove = true
+        } else {
+          d.y += dy
+          d.runDistancePx += dy
+          if (
+            d.runDistancePx >= CONDENSATION_RUN_MAX_DISTANCE_PX ||
+            d.y >= this.plateBottomY
+          ) {
+            remove = true
+          }
+        }
+      }
+      if (d.phase === 'fading') {
+        d.fadeMs += deltaMS
+        if (d.fadeMs >= CONDENSATION_FADE_OUT_MS) remove = true
+      }
+
+      const extents = condensationHalfExtents(widthPx, elongate)
+      d.halfWidthPx = extents.halfWidth
+      d.halfHeightPx = extents.halfHeight
+
+      d.sprite.x = d.x
+      d.sprite.y = d.y
+      // 表示幅が widthPx になる一様スケールを基準に、流れ中は縦に
+      // 伸ばし (elongate)、横はその平方根で少し細くする。
+      const texW = d.sprite.texture?.width || 96
+      const baseScale = widthPx / texW
+      d.sprite.scale.set(baseScale / Math.sqrt(elongate), baseScale * elongate)
+
+      let alpha = CONDENSATION_BASE_ALPHA
+      if (d.ageMs < CONDENSATION_FADE_IN_MS) {
+        alpha *= d.ageMs / CONDENSATION_FADE_IN_MS
+      }
+      if (d.phase === 'running') {
+        alpha *= Math.max(
+          0,
+          1 - d.runDistancePx / CONDENSATION_RUN_MAX_DISTANCE_PX
+        )
+      }
+      if (d.phase === 'fading') {
+        alpha *= Math.max(0, 1 - d.fadeMs / CONDENSATION_FADE_OUT_MS)
+      }
+      d.sprite.alpha = alpha
+
+      if (remove) {
+        d.sprite.destroy()
+        this.droplets.splice(i, 1)
+      }
+    }
+  }
+
+  /** Container 破棄。生存中の Sprite も明示的に destroy する。 */
+  destroy(
+    options?:
+      | boolean
+      | { children?: boolean; texture?: boolean; textureSource?: boolean }
+  ): void {
+    for (const d of this.droplets) {
+      d.sprite.destroy()
+    }
+    this.droplets.length = 0
+    super.destroy(options)
+  }
+
+  // ----------------------------------------------------------------------
+  // private
+  // ----------------------------------------------------------------------
+
+  private nextSpawnIntervalMs(): number {
+    return (
+      CONDENSATION_SPAWN_INTERVAL_MIN_MS +
+      this.rng() *
+        (CONDENSATION_SPAWN_INTERVAL_MAX_MS -
+          CONDENSATION_SPAWN_INTERVAL_MIN_MS)
+    )
+  }
+
+  private spawnDroplet(): void {
+    if (this.regions.length === 0) return
+    const region =
+      this.regions[
+        Math.min(
+          this.regions.length - 1,
+          Math.floor(this.rng() * this.regions.length)
+        )
+      ]
+    const baseSizePx =
+      CONDENSATION_SIZE_MIN_PX +
+      this.rng() * (CONDENSATION_SIZE_MAX_PX - CONDENSATION_SIZE_MIN_PX)
+    const growthTarget =
+      CONDENSATION_GROWTH_MIN +
+      this.rng() * (CONDENSATION_GROWTH_MAX - CONDENSATION_GROWTH_MIN)
+    const growMs =
+      CONDENSATION_GROW_MS_MIN +
+      this.rng() * (CONDENSATION_GROW_MS_MAX - CONDENSATION_GROW_MS_MIN)
+    let x = region.x + this.rng() * region.width
+    let y = region.y + this.rng() * region.height
+    // 描画範囲 (extent) でも盤面矩形の外側に置くため、滴ごとの
+    // 最大半径でスポーン位置を帯の内側へクランプする。中心だけの
+    // 余白 (BOARD/WATERLINE_MARGIN) では最大 25.6px 幅の滴が
+    // 約 10px 食み出すため、この半径クランプが実効保証になる。
+    const maxHalf = condensationMaxHalfExtents(baseSizePx, growthTarget)
+    if (region.side === 'left') {
+      x = Math.min(x, -maxHalf.halfWidth)
+    } else if (region.side === 'right') {
+      x = Math.max(x, this.boardWidth + maxHalf.halfWidth)
+    } else {
+      y = Math.min(y, -maxHalf.halfHeight)
+    }
+    const tex = pickEffectTexture(getCondensationTextures(), this.rng())
+    const sprite = new Sprite(tex ?? undefined)
+    sprite.anchor.set(0.5)
+    sprite.x = x
+    sprite.y = y
+    sprite.alpha = 0
+    this.addChild(sprite)
+    const initialHalf = condensationHalfExtents(baseSizePx, 1)
+    this.droplets.push({
+      sprite,
+      x,
+      y,
+      baseSizePx,
+      growthTarget,
+      growMs,
+      ageMs: 0,
+      phase: 'growing',
+      runCheckMs: CONDENSATION_RUN_CHECK_INTERVAL_MS,
+      vy: 0,
+      runDistancePx: 0,
+      fadeMs: 0,
+      halfWidthPx: initialHalf.halfWidth,
+      halfHeightPx: initialHalf.halfHeight,
+    })
+  }
+}

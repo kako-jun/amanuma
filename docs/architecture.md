@@ -48,9 +48,13 @@ src/
 │   ├── BoardRenderer.ts    # PIXI.Graphics でボード・ブロック描画 + 斜光ライティング + shake API
 │   ├── NextPanel.ts        # Next 表示パネル (盤面右外に次の 2 つをラベルなしで縦 2 段表示, Issue #68 / #73)
 │   └── effects/
-│       ├── BoardEffects.ts         # 盤面演出の統括 (enterWater/land/clear イベント → 波紋・泡・シェイク発火, Issue #57/#68)
+│       ├── BoardEffects.ts         # 盤面演出の統括 (enterWater/land/clear イベント → 波紋・泡・水滴・シェイク発火, Issue #57/#68/#82)
 │       ├── BeakerFrame.ts          # ビーカー (口広・底細台形) ガラス枠 + 水中青み overlay (Issue #31)
-│       ├── BubbleParticleSystem.ts # 泡パーティクル (spawn/land/clear, Issue #17/#19)
+│       ├── BubbleParticleSystem.ts # 泡パーティクル (land/clear/ambient, スプライト化・水中専用は Issue #82, 元は #17/#19)
+│       ├── SplashDropletSystem.ts  # 着水時の水滴しぶき (水面より上専用, Issue #82)
+│       ├── CondensationSystem.ts   # ビーカー外側ガラスの結露 (盤面矩形の外のみ, Issue #82 第2期)
+│       ├── MoonlightRays.ts        # 背景の月明かり光条 (selona 移植, Issue #82 第2期)
+│       ├── moonlightParams.ts      # 月明かりの出現パラメータ・姿勢計算 (純粋関数, selona 移植)
 │       └── WaterSurface.ts         # 水面 sin 波 + 局所波紋 + 光の筋 (Issue #17/#31)
 ├── physics/
 │   └── UnderwaterPhysics.ts # 水中物理ステップ関数 (重力 - 浮力 - 粘性減衰)
@@ -314,7 +318,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 - **接地影**: `PlayerBoard` の最背面に `BeakerPlate.getShadowSprite()` を置く。テクスチャは `plates.ts` の `getContactShadowTexture` (放射グラデーション、紺紫系 `rgb(10,8,28)`、共有 1 枚)、矩形は `layout.ts` の純粋関数 `contactShadowRect` (プレート底面を中心線、幅 = プレート幅 × `CONTACT_SHADOW_WIDTH_RATIO`、高さ `CONTACT_SHADOW_HEIGHT_PX`)、alpha は `CONTACT_SHADOW_ALPHA`。タイトル画面のヒーロービーカーは `BeakerPlate` を使わないため対象外。
 - **厚い底ガラス**: `BeakerPlate.getBaseGlassSprite()` を plate back の直後 (ブロック・コースティクスより前) に重ねる。係数は `plates.ts` の純粋関数 `baseGlassFactor(v)` (バンド開始 = `BEAKER_INNER.bottom` − `BASE_GLASS_RISE_RATIO`、v=1 で 1 の smoothstep)、テクスチャは `getBaseGlassTexture` (2D テクスチャに `baseGlassAlpha(u, v)` を画素ごとに焼き込み、alpha = factor × `BASE_GLASS_MAX_ALPHA` × `baseGlassEdgeFactor` — 左右・下端にフェザーマスクと同じ 12% の縁フェードを含むため、無マスクで重ねても帯の矩形の縁が見えない)。
 - **ブロック内部の透過**: `glassBlock.ts` の本体 α 停止点を名前付き定数 `GLASS_BODY_ALPHA_TOP/MID/BOTTOM` (0.50/0.44/0.60) に切り出し一段下げた。数字レイヤーと表面層は不変。
-- **積層順 (PlayerBoard 内)**: 接地影 → 屈折スプライト (+水域マスク) → ビーカー写真 (+フェザーマスク) → 底ガラス帯 → BeakerFrame back → BoardRenderer → 水面 → 泡 → コースティクス → BeakerFrame front → Next。
+- **積層順 (PlayerBoard 内)**: 接地影 → 屈折スプライト (+水域マスク) → ビーカー写真 (+フェザーマスク) → 底ガラス帯 → BeakerFrame back → BoardRenderer → 水面 → 泡 → 水滴 (Issue #82) → コースティクス → BeakerFrame front → 結露 (Issue #82) → Next。
 - **監視点 (単一責務)**: `BeakerPlate` の保持スプライトは 7 種 (back / backMask / overlay / 屈折 / 屈折マスク / 接地影 / 底ガラス) になった。現状は凝集の範囲内で許容するが、次にプレート系レイヤーを足すときは別ホルダへの分離を検討する。
 
 ### 水面ラインの可読性 (Issue #71 の判断)
@@ -374,23 +378,24 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 | 要素                                      | 役割                                                                          |
 | ----------------------------------------- | ----------------------------------------------------------------------------- |
 | `WaterSurface` (`y=0` 水面)               | 常時 sin 波で揺らぎ、`splash(x, intensity)` で局所波紋を 500ms 発生           |
-| `BubbleParticleSystem` (盤面と同レイヤー) | 半透明白円を上方向にゆっくり立ち上がらせるパーティクル管理 (#19 でも共用予定) |
+| `BubbleParticleSystem` (盤面と同レイヤー) | 泡アートワークのスプライトを上方向にゆっくり立ち上がらせるパーティクル管理 (Issue #82 でスプライト化、#19 でも共用) |
+| `SplashDropletSystem` (盤面と同レイヤー) | 着水時に水面から跳ね上がる水滴しぶき (水面より上専用、Issue #82) |
 | `BoardRenderer.shake(row, col)`           | 着水セルだけを 600ms の減衰横揺れ (`sin(2π·12Hz·t) · (1−age) · 3px`)          |
 
 ### 呼び出しタイミング (`GameScene`)
 
-1. **ブロックが水面を通過したとき** (Issue #68 で変更): スポーンはビーカー上空 (`SPAWN_ROW = -2`) で起きるため、スポーン時点では波紋・泡は出さない (旧 `onSpawn` のスポーン時点スプラッシュは廃止。SFX `block-spawn` はスポーン時に従来通り鳴る)。落下中ブロックの中心が水面 (`board y=0`) を下向きに跨いだフレーム (純粋関数 `enteredWater`: row が -0.5 を跨ぐ) で `PlayerBoard` が `BoardEffects.onEnterWater(col)` を呼ぶ。
+1. **ブロックが水面を通過したとき** (Issue #68 で変更、Issue #82 で水滴化): スポーンはビーカー上空 (`SPAWN_ROW = -2`) で起きるため、スポーン時点では波紋・水滴は出さない (旧 `onSpawn` のスポーン時点スプラッシュは廃止。SFX `block-spawn` はスポーン時に従来通り鳴る)。落下中ブロックの中心が水面 (`board y=0`) を下向きに跨いだフレーム (純粋関数 `enteredWater`: row が -0.5 を跨ぐ) で `PlayerBoard` が `BoardEffects.onEnterWater(col)` を呼ぶ。
    - `WaterSurface.splash(x, 0.7)`: 控えめな波紋。
-   - `BubbleParticleSystem.emitBubbles({ x, y: 0, kind: 'spawn', count: 3 })`: 3 個の泡。
+   - `SplashDropletSystem.emitDroplets({ x, y: 0, count: 8 })`: 8 個の水滴しぶき (Issue #82)。旧 `kind: 'spawn'` の着水泡 3 個は、泡が水面より上へ昇って見える物理的におかしい絵になっていたため廃止し、水面より上は水滴で表現する。
 2. **ブロックが盤面下部 (積層) に着水したとき** (= `tick` 内で `landingRow` に到達した瞬間): `BoardEffects.onLand(row, col)` を呼ぶ。
    - `WaterSurface.splash(x, 1.0)`: 強めの波紋。
    - `BubbleParticleSystem.emitBubbles({ x, y: row*CELL_SIZE + CELL_SIZE/2, kind: 'land', count: 4 })`: 4 個の泡。
    - `BoardRenderer.shake(row, col)`: 着水セルの横揺れ (0.6 秒で減衰)。
-3. **毎フレーム**: `WaterSurface.update()` と `BubbleParticleSystem.update(deltaMS)` を Ticker から呼ぶ (`state.status` に関わらず常駐アニメは続ける)。
+3. **毎フレーム**: `WaterSurface.update()` と `BubbleParticleSystem.update(deltaMS)` と `SplashDropletSystem.update(deltaMS)` を Ticker から呼ぶ (`state.status` に関わらず常駐アニメは続ける)。
 
-### `BubbleKind` の区別 (`spawn` / `land` / `clear`)
+### `BubbleKind` の区別 (`land` / `clear`)
 
-呼び出し元の意図を `kind` で明示する。`spawn` / `land` は #17 で同じパラメータを共有し、`clear` は #19 で別パラメータを持つ (下記)。
+呼び出し元の意図を `kind` で明示する。`land` は #17 由来、`clear` は #19 で別パラメータを持つ (下記)。旧 `spawn` (着水) は Issue #82 で廃止し、水滴 (`SplashDropletSystem`) に置き換えた。
 
 ### 命名注: `emitBubbles`
 
@@ -415,11 +420,11 @@ PIXI の `Container` は `EventEmitter` を継承するため、`emit()` 名は�
 | パラメータ | 値                | 備考                                              |
 | ---------- | ----------------- | ------------------------------------------------- |
 | 個数       | 4 (固定)          | `GameScene.emitClearBubbles` で `count: 4` を渡す |
-| 上昇速度   | -25..-45 px/s     | `'land'` / `'spawn'` (-30..-70) よりも遅め        |
+| 上昇速度   | -25..-45 px/s     | `'land'` (-30..-70) よりも遅め                    |
 | 寿命       | 1500..2500 ms     | 水面に向けてゆっくり昇る尺                        |
 | 半径       | 2..5 px           | 元ブロック (48px 矩形) よりかなり小さい           |
 | 横揺れ     | ±10 px sin        | 周期は他バリアントと共通 (`sin(ageMs / 200)`)     |
-| 色 / alpha | `0xffffff` / 0.55 | 半透明白で水中の気泡感                            |
+| 見た目     | 泡アートワークのスプライト / 基本 alpha 0.55 | Issue #82 でベクター円から写実スプライトに置換 |
 
 ### 呼び出しタイミング (`GameScene`)
 
@@ -441,15 +446,34 @@ dev-doctrine 監査 (規律3: 単一責務) で、`PlayerBoard` が物理・連�
 
 - **API はゲームイベント語彙**: `onEnterWater(col)` (Issue #68 で `onSpawn(col)` から置換。スポーン時ではなく水面通過時に発火) / `onLand(row, col)` / `onClear(positions)` / `update(deltaMS)` / `destroy(options)`。`PlayerBoard` は演出が要る局面で `this.boardEffects?.onXxx(...)` を呼ぶだけで、`emitBubbles` / `splash` / `shake` を直叩きしない (互換ラッパは残さない)。
 - **座標変換は BoardEffects 側**: 「col → セル中心ピクセル (`col*CELL_SIZE + CELL_SIZE/2`)」「clear positions の key (`row*cols+col`) 復元」など演出固有の計算は BoardEffects が持つ。`CELL_SIZE` 依存は BoardEffects に閉じる。
-- **所有権の移譲**: `WaterSurface` / `BubbleParticleSystem` の生成・破棄 (所有) を BoardEffects に移す。`PlayerBoard.initWithState` は両者を生成して addChild (= レイヤー順の制御は統括責務として PlayerBoard が保持) した直後に BoardEffects へ引き渡し、`destroy` 時は `boardEffects.destroy(options)` で破棄する。
+- **所有権の移譲**: `WaterSurface` / `BubbleParticleSystem` / `SplashDropletSystem` (Issue #82 で追加) の生成・破棄 (所有) を BoardEffects に移す。`PlayerBoard.initWithState` は各者を生成して addChild (= レイヤー順の制御は統括責務として PlayerBoard が保持) した直後に BoardEffects へ引き渡し、`destroy` 時は `boardEffects.destroy(options)` で破棄する。
 - **`BoardRenderer` は所有しない**: 盤面・ブロック描画は別責務なので BoardEffects は `BoardRenderer` を持たず、シェイクだけを `ShakeTarget { shake(row, col) }` インターフェース越しに委譲する (循環依存も回避)。
 - **SFX はスコープ外**: `SoundManager` はゲームイベント音であり視覚演出層とは別概念のため BoardEffects に含めない。`block-spawn` / `block-land` 等の SFX 発火は引き続き `PlayerBoard` が演出イベント呼び出しと同じ箇所で行う (Issue #57 はあくまで視覚演出の切り出し)。
 
 挙動は完全不変: 同じイベントで同じ引数 (intensity / count / kind / 座標) の演出が出る。`BoardEffects.test.ts` が各 API → 下位サブシステムの引数を縛り、`PlayerBoard.test.ts` / `VersusScene.test.ts` / `ChainRunner.order.test.ts` が進行ロジックの安全網になる。
 
+## エフェクトアートワーク (Issue #82)
+
+kako のプレイテスト指摘 (ベクターのヒビ・層状の円の発光・輪+点の泡が「丸のパターン」に見える / 着水泡が水面より上に上がるのは物理的におかしい) を受け、消去・泡・着水の見た目を写実アートワークのスプライトに置き換えた。ゲームルール・タイミング (ゴースト 3 段階の境界、`GHOST_DURATION_MS = 1500`) は不変。
+
+- **アセット**: `src/assets/effects.ts` が `fx-crack-{1..4}.png` / `fx-glow-{1,2}.png` / `fx-bubble-{1..4}.png` / `fx-droplet-{1,2}.png` をプレートと同じ流儀で読み込む (生成・加工方法は DESIGN.md §4)。`main.ts` の bootstrap で `loadPlates()` と並べて `loadEffectTextures()` を await する。テクスチャが null (テスト/失敗) のときは、そのアートワーク要素を描かないだけ (旧ベクター描画へのフォールバックはしない)。
+- **消去ゴースト (`BoardRenderer.drawGhost`)**: 崩壊段階のヒビはベクター放射線 → ヒビスプライト (バリアント/回転/反転/スケールは `ghostRand(seed)` で決定的に散らす。暗色 tint の下地 + 白 tint の本描きで「暗い溝 + 白い縁」を再現)。気化段階の発光は層状円 → 発光スプライト (ブロック色 tint + 白芯の小さい重ね)。泡化段階の泡はベクター円 → 泡スプライト。破片 (多角形) と発光微粒子 (小さい点) は従来通り Graphics。
+- **泡は水中専用**: `BubbleParticleSystem` は Graphics から泡スプライトに置換 (バリアント/回転は注入 rng でパーティクルごとに散らす。radius がスプライト半径に写る)。泡の上端 (`y - radius`) が水面 (`y = 0`) に達した泡は水面で弾けるものとして即座に消す (全 kind 共通)。ゴースト側の泡も同様に、水面へ近づくとフェードし上端が水面に達したら描かない。
+- **着水は水滴**: `BoardEffects.onEnterWater` は波紋 (0.7、従来通り) + `SplashDropletSystem` の水滴 8 個。水滴は水面 (y=0) から上向き初速 (-80..-170 px/s) + 重力 (380 px/s²) の放物線で、中心 (軌跡) は水面より上 (y<=0) だけを飛び、水面に戻った瞬間に消える (スポーン直後はスプライトの下半分が水面を跨ぐことがあるが、これは実際のしぶきが半分水に浸かる見た目として許容する)。泡の旧 `'spawn'` kind は廃止した。
+
+## アンビエンス (Issue #82 第2期)
+
+ゲームイベントに紐付かない常駐の「気配」を 3 系統追加した。いずれも装飾スプライトの alpha/scale アニメーションのみで、ルール・物理・スコア・幾何には触れない。
+
+- **環境泡 (所有: `BoardEffects`)**: `BubbleParticleSystem` に kind `'ambient'` (半径 1.5〜3.5px、alpha 0.35、上昇 -20..-34 px/s、寿命 9〜15 秒) を追加し、`BoardEffects` 内のスケジューラが 2.5〜6 秒間隔 (`AMBIENT_BUBBLE_INTERVAL_MIN/MAX_MS`) でランダムな列の最下行中心から 1〜3 個 (`AMBIENT_BUBBLE_COUNT_MIN/MAX`) を発火する。スケジューラは専用 rng とタイマーを持ち、`BoardEffects.update` から進める。新規発生はプレイ中のみ: `PlayerBoard.update` が毎フレーム `setAmbientActive(state.status === 'playing')` を設定し、ポーズ・終了後はタイマーが止まる (既存の泡の上昇・消滅は継続)。対戦では盤面ごとに `BoardEffects` があるため自動で盤面単位になる。水中専用ルール (水面で弾けて消える) は全 kind 共通で環境泡にもそのまま適用される。なおプレート写真に焼き込まれた泡は Issue #82 のコメント通り残置であり、環境泡はその「生きている代替」として上に重なるもので、プレート自体は編集しない。
+- **結露 (所有: `PlayerBoard`、`CondensationSystem`)**: ビーカーの外側のガラス面に付く滴。`PlayerBoard.initWithState` がプレート写真のある場合のみ生成し、`BeakerFrame` front より前 (観る側のガラス表面) に addChild する。所有・破棄は `PlayerBoard` (再初期化時と `destroy` で破棄)。置き場所は `condensationRegions(boardWidth, boardHeight)` (純粋関数) が返す 3 帯のみ: プレート外形矩形 (比率のみから `plateOuterRect` で導出、`BeakerPlate` の逆算と同じ) の内側かつ盤面矩形の外側 (左右のガラス余白 + 水面より上の帯)。「外側」は滴の中心ではなく描画範囲 (extent) で保証する: スポーン位置は滴ごとの最大半径 (`condensationMaxHalfExtents`、最悪で横半分 12.8px / 縦半分 25.6px) で帯の内側へクランプし、上帯から流れ始めた滴は描画範囲の下端が盤面矩形の上端 (y=0) に届く前に消す (左右のガラス余白を流れる滴は描画範囲が盤面の x 範囲と重ならないため、従来通りプレート下部まで流れる)。ライフサイクルは growing (4〜9 秒で 1.3〜1.6 倍) → sitting (1 秒ごとの抽選で確率 0.16 で流れ開始、最大 14 秒でフェードアウト) → running (300 px/s² で加速、150px 流れるかプレート下部で消滅、上帯由来は上記の盤面上端ガードが先に効く)。最大同時 6 個、スポーン間隔 1.4〜3.8 秒。シングル (横長・縦持ち) / 対戦とも `PlayerBoard` 経由で出る。旧 `GameScene` 互換モード (app あり) も同じ `PlayerBoard` を使うため結露は出るが、月明かり (下記) は `main.ts` の stage 配線のため互換モード単体では出ない。
+- **月明かり (所有: `main.ts` の stage、`MoonlightRays` + `moonlightParams`)**: selona (kako 自身の別プロジェクト) の `lib/shared/widgets/museum/moonlight/` からの移植。パラメータ系は `moonlightParams.ts` の純粋関数群 (間隔 30〜120 秒、出現長・ピークの重み付き抽選、包絡、姿勢、`moonlightTint`) に切り出し、selona の `Random` は `RandomSource` (`() => number`) に読み替えた。`MoonlightRays` は最大 2 枚のスプライト (blendMode `'screen'`、tint = HSV(215°, 彩度, 1)) を使い回す Container で、待機中はタイマー減算のみ。配線は共有背景経路: `main.ts` が stage に環境プレート (backdrop) の直後・`SceneManager.world` の直前に 1 個だけ置き、ビュー寸法は `refreshLayout()` が `setViewSize` で渡す (portrait 切替時も再設定)。これにより stage の backdrop が見えているシーン (single / portrait / versus / result) では、ビーカーより下の背景レイヤーに、ゲームイベントと無同期で差し込む。タイトル画面は `TitleScene` 自身が全面の環境スプライトを world 内に持つため stage の月明かりはその下に隠れる (スケジューラ自体は動き続ける)。素材は selona の `ray1..4.webp` を 512×768 に縮小した `fx-ray-{1..4}.webp` を `effects.ts` の ray 種別として読み込む。
+
+レイヤー順のまとめ: stage 上は 環境プレート → 月明かり → world (シーン群)。`PlayerBoard` 内は従来順の最後尾側に 結露 (BeakerFrame front の直後、Next パネルの前) が加わる。
+
 ## テスト (Issue #18 / #20 / #17 / #19 / #21 / #22 / #31 / #57)
 
-Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`src/input/**`、`src/scenes/**`、`src/audio/**`** を jsdom 環境、それ以外は Node 環境で動かす (純粋コア `src/persistence/gameStateCodec.test.ts` は Node、localStorage/URL を使う `src/persistence/saveStorage.test.ts` はファイル冒頭の `// @vitest-environment jsdom` ディレクティブで個別に jsdom 指定)。**現状 271 tests passing (14 files)**。
+Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`src/input/**`、`src/scenes/**`、`src/audio/**`** を jsdom 環境、それ以外は Node 環境で動かす (純粋コア `src/persistence/gameStateCodec.test.ts` は Node、localStorage/URL を使う `src/persistence/saveStorage.test.ts` はファイル冒頭の `// @vitest-environment jsdom` ディレクティブで個別に jsdom 指定)。**現状 901 tests passing (35 files)**。
 
 テスト対象:
 
@@ -691,8 +715,9 @@ amanuma の盤面は四角い枠ではなく、**ビーカー (理科実験用�
 1. `BeakerFrame.getBackLayer()` — 内部の薄い青 (Cyan) overlay (alpha ~0.10) + 上下の擬似 gradient
 2. `BoardRenderer` — 盤面のブロック (斜光ハイライト・影込み)
 3. `WaterSurface` — 水面の sin 波 + 局所波紋 + 光の筋
-4. `BubbleParticleSystem` — 泡パーティクル (spawn / land / clear)
-5. `BeakerFrame.getFrontLayer()` — ガラスの輪郭 + 口のリップ + 反射ハイライト + 影
+4. `BubbleParticleSystem` — 泡パーティクル (land / clear)
+5. `SplashDropletSystem` — 着水時の水滴しぶき (Issue #82)
+6. `BeakerFrame.getFrontLayer()` — ガラスの輪郭 + 口のリップ + 反射ハイライト + 影
 
 `BeakerFrame` は `Container` 派生だが内部に `back` / `front` を child として持たず、
 それぞれを `getBackLayer()` / `getFrontLayer()` 経由で取り出し、呼び出し側 (PlayerBoard) が

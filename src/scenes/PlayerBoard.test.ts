@@ -18,6 +18,7 @@ import { PlayerBoard } from './PlayerBoard'
 import { BoardRenderer } from './BoardRenderer'
 import { BoardEffects } from './effects/BoardEffects'
 import { BubbleParticleSystem } from './effects/BubbleParticleSystem'
+import { SplashDropletSystem } from './effects/SplashDropletSystem'
 import { WaterSurface } from './effects/WaterSurface'
 import { AIR_PHASE_MS, SPAWN_ROW } from '../game/spawn'
 import { findClearablePositions, findLandingRow } from '../game/board'
@@ -183,13 +184,13 @@ describe('PlayerBoard.consumePendingGarbage', () => {
 /**
  * 着水スプラッシュの発火タイミング (Issue #68)。
  *
- * スポーンはビーカー上空 (row=SPAWN_ROW=-2) で起き、その時点では波紋も泡も出ない。
+ * スポーンはビーカー上空 (row=SPAWN_ROW=-2) で起き、その時点では波紋も水滴も出ない。
  * ブロック中心が水面 (row=-0.5 の閾値) を下向きに跨いだフレームでだけ
  * `BoardEffects.onEnterWater` 経由の控えめなスプラッシュ (0.7) と
- * kind:'spawn' の泡 3 個が 1 回だけ出ることを縛る。
+ * 水滴 8 個が 1 回だけ出ることを縛る (Issue #82: 着水泡は廃止し水滴に置換)。
  *
- * 下位演出は WaterSurface / BubbleParticleSystem の prototype spy で観測し、
- * Ticker は { deltaMS } スタブで手動駆動する。
+ * 下位演出は WaterSurface / BubbleParticleSystem / SplashDropletSystem の
+ * prototype spy で観測し、Ticker は { deltaMS } スタブで手動駆動する。
  */
 describe('PlayerBoard の着水スプラッシュ (Issue #68)', () => {
   let pb: PlayerBoard | null = null
@@ -207,17 +208,19 @@ describe('PlayerBoard の着水スプラッシュ (Issue #68)', () => {
   function spyEffects(): {
     splash: ReturnType<typeof vi.spyOn>
     emitBubbles: ReturnType<typeof vi.spyOn>
+    emitDroplets: ReturnType<typeof vi.spyOn>
     shake: ReturnType<typeof vi.spyOn>
   } {
     return {
       splash: vi.spyOn(WaterSurface.prototype, 'splash'),
       emitBubbles: vi.spyOn(BubbleParticleSystem.prototype, 'emitBubbles'),
+      emitDroplets: vi.spyOn(SplashDropletSystem.prototype, 'emitDroplets'),
       shake: vi.spyOn(BoardRenderer.prototype, 'shake'),
     }
   }
 
-  it('F1: row=-0.55 から水面を跨ぐ update で splash (0.7) 1 回と spawn 泡 3 個が出て、シェイクは増えない', () => {
-    const { splash, emitBubbles, shake } = spyEffects()
+  it('F1: row=-0.55 から水面を跨ぐ update で splash (0.7) 1 回と水滴 8 個が出て、泡とシェイクは出ない', () => {
+    const { splash, emitBubbles, emitDroplets, shake } = spyEffects()
     const state = freshState()
     // 下向き速度 5: 50ms で row=-0.55 → -0.29 と閾値 -0.5 を跨ぐ。
     state.fallingBlock = { value: 2, col: 2, row: -0.55, velocity: 5 }
@@ -228,18 +231,19 @@ describe('PlayerBoard の着水スプラッシュ (Issue #68)', () => {
 
     expect(splash).toHaveBeenCalledTimes(1)
     expect(splash).toHaveBeenCalledWith(2 * 48 + 24, 0.7)
-    expect(emitBubbles).toHaveBeenCalledTimes(1)
-    expect(emitBubbles).toHaveBeenCalledWith({
+    // Issue #82: 着水では泡は出さず、水滴しぶきを出す。
+    expect(emitBubbles).not.toHaveBeenCalled()
+    expect(emitDroplets).toHaveBeenCalledTimes(1)
+    expect(emitDroplets).toHaveBeenCalledWith({
       x: 2 * 48 + 24,
       y: 0,
-      kind: 'spawn',
-      count: 3,
+      count: 8,
     })
     expect(shake).not.toHaveBeenCalled()
   })
 
   it('F2: 水面通過後も update を続けても splash は増えない (1 回だけ)', () => {
-    const { splash, emitBubbles } = spyEffects()
+    const { splash, emitDroplets } = spyEffects()
     const state = freshState()
     state.fallingBlock = { value: 2, col: 2, row: -0.55, velocity: 5 }
     pb = new PlayerBoard({}, null, { rng: () => 0 })
@@ -249,7 +253,7 @@ describe('PlayerBoard の着水スプラッシュ (Issue #68)', () => {
     for (let i = 0; i < 5; i++) pb.update(ticker(50))
 
     expect(splash).toHaveBeenCalledTimes(1)
-    expect(emitBubbles).toHaveBeenCalledTimes(1)
+    expect(emitDroplets).toHaveBeenCalledTimes(1)
   })
 
   it('F3: 復元直後から既に水中 (row=1.0) のブロックでは splash が出ない', () => {
@@ -266,8 +270,8 @@ describe('PlayerBoard の着水スプラッシュ (Issue #68)', () => {
     expect(emitBubbles).not.toHaveBeenCalled()
   })
 
-  it('F4: 連鎖完了後の次スポーン経路では着水スプラッシュ (0.7 / spawn 泡) は出ない', async () => {
-    const { splash, emitBubbles } = spyEffects()
+  it('F4: 連鎖完了後の次スポーン経路では着水スプラッシュ (0.7 / 水滴) は出ない', async () => {
+    const { splash, emitDroplets } = spyEffects()
     const state = freshState()
     state.board[0][0] = 7 // 7 が残っているので cleared にならない。
     // 着地寸前 (landingRow=9) のブロック。着水判定の対象外の行から始まる。
@@ -288,10 +292,8 @@ describe('PlayerBoard の着水スプラッシュ (Issue #68)', () => {
       (c: unknown[]) => c[1] === 0.7
     )
     expect(enterWaterSplashes).toHaveLength(0)
-    const spawnBubbles = emitBubbles.mock.calls.filter(
-      (c: unknown[]) => (c[0] as { kind: string }).kind === 'spawn'
-    )
-    expect(spawnBubbles).toHaveLength(0)
+    // Issue #82: 着水の水滴も出ない (スポーン自体は無演出)。
+    expect(emitDroplets).not.toHaveBeenCalled()
   })
 
   it('F5: 満杯列の上のはみ出しブロックが連鎖確定後も残ると gameover に遷移し onGameOver が 1 回呼ばれる (Issue #71 水面ルール)', async () => {
@@ -476,21 +478,21 @@ describe('PlayerBoard の空中フェーズ (Issue #71)', () => {
   it('AIR-13: 空中明けの落下で enteredWater スプラッシュがちょうど 1 回だけ出る (スポーン時 0 回・着水時 1 回)', () => {
     const splash = vi.spyOn(WaterSurface.prototype, 'splash')
     const emitBubbles = vi.spyOn(BubbleParticleSystem.prototype, 'emitBubbles')
+    const emitDroplets = vi.spyOn(SplashDropletSystem.prototype, 'emitDroplets')
     const state = initAirborne()
     pb!.update(ticker(AIR_PHASE_MS)) // 空中満了フレーム。
-    // スポーン〜空中フェーズではスプラッシュも泡も出ない。
+    // スポーン〜空中フェーズではスプラッシュも泡も水滴も出ない。
     expect(splash).not.toHaveBeenCalled()
     expect(emitBubbles).not.toHaveBeenCalled()
+    expect(emitDroplets).not.toHaveBeenCalled()
 
     for (let i = 0; i < 30; i++) pb!.update(ticker(50))
     const enterWaterSplashes = splash.mock.calls.filter(
       (c: unknown[]) => c[1] === 0.7
     )
     expect(enterWaterSplashes).toHaveLength(1)
-    const spawnBubbles = emitBubbles.mock.calls.filter(
-      (c: unknown[]) => (c[0] as { kind: string }).kind === 'spawn'
-    )
-    expect(spawnBubbles).toHaveLength(1)
+    // Issue #82: 着水では泡ではなく水滴がちょうど 1 回出る。
+    expect(emitDroplets).toHaveBeenCalledTimes(1)
     expect(state.fallingBlock?.row).toBeGreaterThan(SPAWN_ROW)
   })
 
@@ -1133,6 +1135,85 @@ describe('PlayerBoard の空中タイマー復元 (Issue #75 境界)', () => {
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
     pb!.update(ticker(16))
     expect(state.fallingBlock?.row).toBeGreaterThan(SPAWN_ROW)
+  })
+})
+
+/**
+/**
+ * 水滴サブシステムの配線 (Issue #82、RG-05)。
+ *
+ * PlayerBoard が BoardEffects 経由で所有する SplashDropletSystem は、
+ * 毎フレームの update と、PlayerBoard.destroy 時の destroy が
+ * prototype レベルで実際に届くことを固定する。
+ */
+describe('PlayerBoard の水滴配線 (Issue #82 RG-05)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  it('RG-05: pb.update で SplashDropletSystem.update が呼ばれ、pb.destroy で destroy が呼ばれる', () => {
+    const update = vi.spyOn(SplashDropletSystem.prototype, 'update')
+    const destroy = vi.spyOn(SplashDropletSystem.prototype, 'destroy')
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(freshState())
+
+    pb.update(ticker(16))
+    expect(update).toHaveBeenCalled()
+    expect(update.mock.calls.some(c => c[0] === 16)).toBe(true)
+
+    pb.destroy()
+    expect(destroy).toHaveBeenCalled()
+  })
+})
+
+/**
+ * null テクスチャ環境での全ループ (Issue #82、NF-04)。
+ *
+ * 本ファイルは assets/effects をモックしないため、jsdom では全エフェクト
+ * テクスチャが null のまま (未読み込み状態)。その環境でも
+ * 着水 → 着地 → 連鎖消去の一連が例外なく進むことを固定する。
+ */
+describe('PlayerBoard の null テクスチャ全ループ (Issue #82 NF-04)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  it('NF-04: テクスチャ無しでも 着水→着地→消去 の一連が例外なく進み、消去が成立する', async () => {
+    const state = freshState()
+    state.board[0][4] = 7 // 別列に 7 が残っているので cleared にならない。
+    state.board[9][0] = 3 // 落下ブロック (4) と合計 7 で消える。
+    // 空中を終え、水面を跨いで着地するブロック。
+    state.fallingBlock = { value: 4, col: 0, row: -0.55, velocity: 5 }
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    // 着水 → 落下 → 着地まで進める (例外が出ないこと)。
+    expect(() => {
+      for (let i = 0; i < 40; i++) pb!.update(ticker(50))
+    }).not.toThrow()
+    // 連鎖シーケンス (実 delay) が消去まで進むのを待つ。
+    await new Promise(resolve => setTimeout(resolve, 900))
+
+    // 3 + 4 のペアは消去され、次ブロックがスポーンして playing が続く。
+    expect(state.board[9][0]).toBeNull()
+    expect(state.status).toBe('playing')
+    expect(state.fallingBlock).not.toBeNull()
   })
 })
 

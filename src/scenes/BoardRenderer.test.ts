@@ -12,7 +12,8 @@
  * Canvas 2D が使えずガラススプライトは null フォールバックになるが、
  * ゴーストの生存数 (activeGhostCount) は描画経路に依存しない。
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Graphics, Texture } from 'pixi.js'
 import { BoardRenderer } from './BoardRenderer'
 import { applyGravity, clearCells } from '../game/board'
 import {
@@ -21,7 +22,50 @@ import {
   type FallingBlock,
   type GameState,
 } from '../types/GameState'
-import { CELL_SIZE } from '../constants/colors'
+import { BLOCK_COLORS, CELL_SIZE } from '../constants/colors'
+
+/**
+ * エフェクトアートワークの差し込み (Issue #82 の BR / NG 系テスト用)。
+ *
+ * `src/assets/effects.ts` の getter はモジュール状態を持ち setter が無いため、
+ * テクスチャ差し込みは `vi.mock` 経由で行う (観点表の指定)。
+ * `pickEffectTexture` は実物を残し (importOriginal)、getter だけを
+ * hoisted フラグで切り替える: enabled=false の間は all-null を返し、
+ * 従来テストと NF-01 は「テクスチャ未読み込み」環境のまま走る。
+ * フェイクテクスチャは種別ごとに distinct な {width:96, height:96} で、
+ * sprite.texture への直接代入 (drawGhost の経路) ではそのまま保持される。
+ */
+const fxMock = vi.hoisted(() => {
+  const mk = (): { width: number; height: number } => ({
+    width: 96,
+    height: 96,
+  })
+  return {
+    enabled: false,
+    crack: [mk(), mk(), mk(), mk()],
+    glow: [mk(), mk()],
+    bubble: [mk(), mk(), mk(), mk()],
+    droplet: [mk(), mk()],
+  }
+})
+
+vi.mock('../assets/effects', async importOriginal => {
+  const actual = await importOriginal<typeof import('../assets/effects')>()
+  const nulls = (n: number): null[] => Array.from({ length: n }, () => null)
+  return {
+    ...actual,
+    getCrackTextures: () => (fxMock.enabled ? fxMock.crack : nulls(4)),
+    getGlowTextures: () => (fxMock.enabled ? fxMock.glow : nulls(2)),
+    getBubbleTextures: () => (fxMock.enabled ? fxMock.bubble : nulls(4)),
+    getDropletTextures: () => (fxMock.enabled ? fxMock.droplet : nulls(2)),
+  }
+})
+
+import {
+  getBubbleTextures,
+  getCrackTextures,
+  getGlowTextures,
+} from '../assets/effects'
 
 /** 決定論的な時刻ソース。 */
 function makeClock(startMs = 1000): {
@@ -637,6 +681,440 @@ describe('BoardRenderer の3者共存描画 (Issue #71 レビュー S1)', () => 
     const total = state.cols * state.rows + 2
     expect(internals.textPool).toHaveLength(total)
     expect(internals.textPool.filter(t => t.visible)).toHaveLength(total)
+
+    renderer.destroy({ children: true })
+  })
+})
+
+/**
+/**
+ * ゴーストのスプライト描画 (Issue #82、観点 BR-01〜BR-09 / NG-01〜NG-03 /
+ * NF-01)。
+ *
+ * ヒビ・発光・泡はベクター描画ではなく生成アートワークのスプライトで
+ * 描かれる。フェイクテクスチャを差し込んだ環境 (fxMock.enabled=true) で
+ * fx スプライトプールの状態を internals cast で読み、段階分離・バリアント
+ * の散らし・水中専用ルールを固定する。GHOST_DURATION_MS = 1500、
+ * seed = phase * 13.7 + value * 7.3、phase = key * 1.37。
+ */
+interface FxSpriteView {
+  visible: boolean
+  texture: Texture | null
+  tint: number
+  alpha: number
+  x: number
+  y: number
+  rotation: number
+  scale: { x: number; y: number }
+  anchor: { x: number; y: number }
+}
+interface FxInternals {
+  fxSpritePool: FxSpriteView[]
+  fxSpriteCursor: number
+  fxSpriteLayer: unknown
+  fxGraphics: Graphics
+  ghosts: { cx: number; cy: number; value: BlockValue }[]
+}
+function fxInternals(r: BoardRenderer): FxInternals {
+  return r as unknown as FxInternals
+}
+
+/** 今フレームに使われ、かつ表示中の fx スプライト。 */
+function visibleFxSprites(r: BoardRenderer): FxSpriteView[] {
+  const internals = fxInternals(r)
+  return internals.fxSpritePool
+    .slice(0, internals.fxSpriteCursor)
+    .filter(s => s.visible)
+}
+
+function texIn(set: readonly (Texture | null)[], tex: Texture | null): boolean {
+  return set.some(t => t === tex)
+}
+
+/**
+ * セルを置いてバネを収束させてから消去通知 → clearCells の順で
+ * ゴーストを発生させる (ゴースト中心 = セル中心に一致させるため)。
+ */
+function makeGhostScene(
+  cells: { row: number; col: number; value: BlockValue }[]
+): {
+  clock: ReturnType<typeof makeClock>
+  state: GameState
+  renderer: BoardRenderer
+} {
+  const clock = makeClock()
+  const state = emptyState()
+  for (const cell of cells) state.board[cell.row][cell.col] = cell.value
+  const renderer = new BoardRenderer(state, {}, clock.now)
+  settle(renderer, clock)
+  const positions = new Set<number>(
+    cells.map(cell => cell.row * state.cols + cell.col)
+  )
+  renderer.notifyCleared(positions)
+  clearCells(state, positions)
+  return { clock, state, renderer }
+}
+
+describe('BoardRenderer のゴーストスプライト描画 (Issue #82)', () => {
+  beforeEach(() => {
+    fxMock.enabled = true
+  })
+  afterEach(() => {
+    fxMock.enabled = false
+    vi.restoreAllMocks()
+  })
+
+  it('BR-01: ヒビ段階 (p≈0.15) では暗パス + 白パスの 2 枚がヒビテクスチャで描かれる', () => {
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    clock.advance(225) // p = 225 / 1500 = 0.15、crackAlpha = 1
+    renderer.update()
+
+    const visible = visibleFxSprites(renderer)
+    expect(visible).toHaveLength(2)
+    const [dark, light] = visible
+    const ghost = fxInternals(renderer).ghosts[0]
+    // 2 枚とも同じヒビテクスチャ (バリアント選択はゴースト単位で 1 回)。
+    expect(texIn(getCrackTextures(), dark.texture)).toBe(true)
+    expect(light.texture).toBe(dark.texture)
+    // 暗パス: 暗色 tint、中心から (+0.8, +0.8) ずれ、alpha は 0.55 系。
+    expect(dark.tint).toBe(0x0a1420)
+    expect(dark.x).toBeCloseTo(ghost.cx + 0.8, 10)
+    expect(dark.y).toBeCloseTo(ghost.cy + 0.8, 10)
+    expect(dark.alpha).toBeCloseTo(0.55, 10)
+    // 白パス: 白 tint、中心ちょうど、alpha は 0.9 系。
+    expect(light.tint).toBe(0xffffff)
+    expect(light.x).toBeCloseTo(ghost.cx, 10)
+    expect(light.y).toBeCloseTo(ghost.cy, 10)
+    expect(light.alpha).toBeCloseTo(0.9, 10)
+    expect(dark.alpha / light.alpha).toBeCloseTo(0.55 / 0.9, 10)
+    // 回転は共通、暗パスは白パスの 1.05 倍の大きさ。
+    expect(dark.rotation).toBe(light.rotation)
+    expect(Math.abs(dark.scale.x)).toBeCloseTo(
+      Math.abs(light.scale.x) * 1.05,
+      10
+    )
+    expect(Math.abs(dark.scale.y)).toBeCloseTo(
+      Math.abs(light.scale.y) * 1.05,
+      10
+    )
+
+    renderer.destroy({ children: true })
+  })
+
+  it('BR-02: ゴーストが違えばヒビの回転・テクスチャ・反転・大きさが散る', () => {
+    const { clock, renderer } = makeGhostScene([
+      { row: 9, col: 0, value: 3 },
+      { row: 9, col: 1, value: 4 },
+      { row: 9, col: 2, value: 5 },
+      { row: 9, col: 3, value: 2 },
+    ])
+    clock.advance(225)
+    renderer.update()
+
+    const visible = visibleFxSprites(renderer)
+    expect(visible).toHaveLength(8) // 4 ゴースト × 2 パス
+    const lightPasses = visible.filter(s => s.tint === 0xffffff)
+    expect(lightPasses).toHaveLength(4)
+    const rotations = lightPasses.map(s => s.rotation)
+    expect(new Set(rotations).size).toBeGreaterThan(1)
+    const textureKinds = new Set(lightPasses.map(s => s.texture))
+    const flipSigns = new Set(lightPasses.map(s => Math.sign(s.scale.x)))
+    expect(
+      textureKinds.size > 1 || (flipSigns.has(1) && flipSigns.has(-1))
+    ).toBe(true)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('BR-03: 決定性 — 同一状態・同一時刻の 2 台と、同台の再描画で fx スプライトが完全一致する', () => {
+    const a = makeGhostScene([{ row: 9, col: 1, value: 4 }])
+    const b = makeGhostScene([{ row: 9, col: 1, value: 4 }])
+    a.clock.advance(225)
+    b.clock.advance(225)
+    a.renderer.update()
+    b.renderer.update()
+
+    const props = (r: BoardRenderer) =>
+      visibleFxSprites(r).map(s => ({
+        texture: s.texture,
+        tint: s.tint,
+        alpha: s.alpha,
+        x: s.x,
+        y: s.y,
+        rotation: s.rotation,
+        scaleX: s.scale.x,
+        scaleY: s.scale.y,
+      }))
+    const propsA = props(a.renderer)
+    const propsB = props(b.renderer)
+    expect(propsA).toHaveLength(2)
+    expect(propsB).toHaveLength(propsA.length)
+    propsA.forEach((pa, i) => {
+      expect(propsB[i].texture).toBe(pa.texture)
+      expect(propsB[i].tint).toBe(pa.tint)
+      expect(propsB[i].alpha).toBe(pa.alpha)
+      expect(propsB[i].x).toBe(pa.x)
+      expect(propsB[i].y).toBe(pa.y)
+      expect(propsB[i].rotation).toBe(pa.rotation)
+      expect(propsB[i].scaleX).toBe(pa.scaleX)
+      expect(propsB[i].scaleY).toBe(pa.scaleY)
+    })
+
+    // 同じ nowMs での再描画でも値は再現される。
+    a.renderer.update()
+    expect(props(a.renderer)).toEqual(propsA)
+
+    a.renderer.destroy({ children: true })
+    b.renderer.destroy({ children: true })
+  })
+
+  it('BR-04: 発光段階 (p≈0.5) ではブロック色ハロー + 白い芯の 2 枚になる', () => {
+    const value: BlockValue = 5
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value }])
+    clock.advance(750) // p = 0.5
+    renderer.update()
+
+    const visible = visibleFxSprites(renderer)
+    expect(visible).toHaveLength(2)
+    const [halo, core] = visible
+    expect(texIn(getGlowTextures(), halo.texture)).toBe(true)
+    expect(core.texture).toBe(halo.texture)
+    expect(halo.tint).toBe(BLOCK_COLORS[value])
+    expect(core.tint).toBe(0xffffff)
+    expect(core.rotation).toBe(halo.rotation)
+    // 芯はハローの 0.45 倍、alpha は sin(gp*π) のエンベロープに従う。
+    expect(core.scale.x).toBeCloseTo(halo.scale.x * 0.45, 10)
+    const gp = (0.5 - 0.28) / 0.47
+    const glow = Math.sin(gp * Math.PI)
+    expect(halo.alpha).toBeCloseTo(0.6 * glow, 10)
+    expect(core.alpha).toBeCloseTo(0.5 * glow, 10)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('BR-05: 段階分離 — ヒビ段階はヒビのみ、発光段階にヒビは無く、泡段階は泡のみ', () => {
+    const cracks = getCrackTextures()
+    const glows = getGlowTextures()
+    const bubbles = getBubbleTextures()
+
+    const crackScene = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    crackScene.clock.advance(225) // p = 0.15
+    crackScene.renderer.update()
+    const crackVisible = visibleFxSprites(crackScene.renderer)
+    expect(crackVisible.length).toBeGreaterThan(0)
+    expect(crackVisible.every(s => texIn(cracks, s.texture))).toBe(true)
+    crackScene.renderer.destroy({ children: true })
+
+    const glowScene = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    glowScene.clock.advance(750) // p = 0.5
+    glowScene.renderer.update()
+    const glowVisible = visibleFxSprites(glowScene.renderer)
+    expect(glowVisible.some(s => texIn(glows, s.texture))).toBe(true)
+    expect(glowVisible.every(s => !texIn(cracks, s.texture))).toBe(true)
+    glowScene.renderer.destroy({ children: true })
+
+    const bubbleScene = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    bubbleScene.clock.advance(1125) // p = 0.75
+    bubbleScene.renderer.update()
+    const bubbleVisible = visibleFxSprites(bubbleScene.renderer)
+    expect(bubbleVisible.some(s => texIn(bubbles, s.texture))).toBe(true)
+    expect(bubbleVisible.every(s => !texIn(cracks, s.texture))).toBe(true)
+    bubbleScene.renderer.destroy({ children: true })
+  })
+
+  it('BR-06: 泡段階 (最下段ゴースト, p≈0.7) の泡は 1 ゴーストあたり 5 個以下で、白 tint・中心アンカー', () => {
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    clock.advance(1050) // p = 0.7
+    renderer.update()
+
+    const bubbles = visibleFxSprites(renderer).filter(s =>
+      texIn(getBubbleTextures(), s.texture)
+    )
+    expect(bubbles.length).toBeGreaterThan(0)
+    expect(bubbles.length).toBeLessThanOrEqual(5)
+    for (const s of bubbles) {
+      expect(s.tint).toBe(0xffffff)
+      expect(s.anchor.x).toBe(0.5)
+      expect(s.anchor.y).toBe(0.5)
+    }
+
+    renderer.destroy({ children: true })
+  })
+
+  it('BR-07: row 0 ゴーストの泡は、泡段階の全フレームで上端が水面 (y=0) より下にある', () => {
+    const { clock, renderer } = makeGhostScene([{ row: 0, col: 0, value: 3 }])
+    clock.advance(825) // p = 0.55 (泡段階の開始)
+    renderer.update()
+    let seen = 0
+    for (let elapsed = 825; elapsed < 1500; elapsed += 16) {
+      clock.advance(16)
+      renderer.update()
+      for (const s of visibleFxSprites(renderer)) {
+        if (!texIn(getBubbleTextures(), s.texture)) continue
+        seen++
+        const tex = s.texture as { width: number; height: number }
+        // 半径は scale * テクスチャ長辺 / 2 で復元する。
+        const radius = (s.scale.y * tex.height) / 2
+        expect(s.y - radius).toBeGreaterThan(0)
+      }
+    }
+    // 不変条件が空転していないこと (泡が実際に現れたフレームがある)。
+    expect(seen).toBeGreaterThan(0)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('BR-08: row 0 ゴースト終盤では泡が水面フェードで減り、はみ出しゴーストでは泡が一切出ない', () => {
+    const { clock, renderer } = makeGhostScene([{ row: 0, col: 0, value: 3 }])
+    clock.advance(1350) // p = 0.9
+    renderer.update()
+    const bubbles = visibleFxSprites(renderer).filter(s =>
+      texIn(getBubbleTextures(), s.texture)
+    )
+    expect(bubbles.length).toBeLessThan(5)
+    // 見えている泡も未フェードの上限 0.9 には達しない。
+    for (const s of bubbles) expect(s.alpha).toBeLessThan(0.9)
+    renderer.destroy({ children: true })
+
+    // はみ出しゴースト (中心 cy = -CELL_SIZE/2) では泡段階でも泡 0。
+    const clock2 = makeClock()
+    const state2 = emptyState()
+    state2.overflowBlock = { value: 3, col: 2 }
+    const renderer2 = new BoardRenderer(state2, {}, clock2.now)
+    settle(renderer2, clock2)
+    renderer2.notifyCleared(new Set([-1]))
+    clock2.advance(1050) // p = 0.7 (泡段階)
+    renderer2.update()
+    const overflowBubbles = visibleFxSprites(renderer2).filter(s =>
+      texIn(getBubbleTextures(), s.texture)
+    )
+    expect(overflowBubbles).toHaveLength(0)
+    renderer2.destroy({ children: true })
+  })
+
+  it('BR-09: ゴースト失効後はプールの全スプライトが不可視になり、プールはそれ以上増えない', () => {
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    clock.advance(225)
+    renderer.update()
+    const poolSize = fxInternals(renderer).fxSpritePool.length
+    expect(poolSize).toBeGreaterThan(0)
+
+    clock.advance(1600) // 寿命超過
+    renderer.update()
+    expect(renderer.activeGhostCount).toBe(0)
+    for (const s of fxInternals(renderer).fxSpritePool) {
+      expect(s.visible).toBe(false)
+    }
+    for (let i = 0; i < 5; i++) {
+      clock.advance(16)
+      renderer.update()
+    }
+    expect(fxInternals(renderer).fxSpritePool).toHaveLength(poolSize)
+
+    renderer.destroy({ children: true })
+  })
+})
+
+describe('BoardRenderer のゴーストにベクター描画が残っていないこと (Issue #82)', () => {
+  beforeEach(() => {
+    fxMock.enabled = true
+  })
+  afterEach(() => {
+    fxMock.enabled = false
+    vi.restoreAllMocks()
+  })
+
+  /** ゴースト全寿命を 16ms 刻みで描画し、その間 spy を観測する。 */
+  function sweepGhostLifetime(
+    renderer: BoardRenderer,
+    clock: ReturnType<typeof makeClock>,
+    onFrame?: (p: number) => void
+  ): void {
+    renderer.update()
+    onFrame?.(0)
+    for (let elapsed = 16; elapsed <= 1500; elapsed += 16) {
+      clock.advance(16)
+      renderer.update()
+      onFrame?.(elapsed / 1500)
+    }
+  }
+
+  it('NG-01: 全寿命を通じて fxGraphics.stroke / moveTo / lineTo は呼ばれない', () => {
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    const fx = fxInternals(renderer).fxGraphics
+    const stroke = vi.spyOn(fx, 'stroke')
+    const moveTo = vi.spyOn(fx, 'moveTo')
+    const lineTo = vi.spyOn(fx, 'lineTo')
+
+    sweepGhostLifetime(renderer, clock)
+
+    expect(stroke).not.toHaveBeenCalled()
+    expect(moveTo).not.toHaveBeenCalled()
+    expect(lineTo).not.toHaveBeenCalled()
+    renderer.destroy({ children: true })
+  })
+
+  it('NG-02: fxGraphics.circle は微粒子の半径 1.6 でだけ呼ばれ、少なくとも 1 回は呼ばれる', () => {
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    const fx = fxInternals(renderer).fxGraphics
+    const circle = vi.spyOn(fx, 'circle')
+
+    sweepGhostLifetime(renderer, clock)
+
+    expect(circle.mock.calls.length).toBeGreaterThan(0)
+    for (const call of circle.mock.calls) {
+      expect(call[2]).toBe(1.6)
+    }
+    renderer.destroy({ children: true })
+  })
+
+  it('NG-03 (正の対照): 崩壊段階 (0.08 < p < 0.55) では破片の fxGraphics.poly が呼ばれる', () => {
+    const { clock, renderer } = makeGhostScene([{ row: 9, col: 0, value: 3 }])
+    const fx = fxInternals(renderer).fxGraphics
+    const poly = vi.spyOn(fx, 'poly')
+    let polyCallsInCrumble = 0
+    let prevCalls = 0
+
+    sweepGhostLifetime(renderer, clock, p => {
+      const now = poly.mock.calls.length
+      if (p > 0.08 && p < 0.55) polyCallsInCrumble += now - prevCalls
+      prevCalls = now
+    })
+
+    expect(polyCallsInCrumble).toBeGreaterThan(0)
+    renderer.destroy({ children: true })
+  })
+})
+
+describe('BoardRenderer の null テクスチャ fallback (Issue #82)', () => {
+  afterEach(() => {
+    fxMock.enabled = false
+  })
+
+  it('NF-01: テクスチャが無い環境でもゴーストのライフサイクルは変わらず、fx スプライトは一切出ない', () => {
+    fxMock.enabled = false // all-null (未読み込み) 環境を明示する。
+    const clock = makeClock()
+    const state = emptyState()
+    state.board[9][0] = 3
+    state.board[9][1] = 4
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    settle(renderer, clock)
+
+    const positions = new Set<number>([9 * state.cols + 0, 9 * state.cols + 1])
+    renderer.notifyCleared(positions)
+    expect(renderer.activeGhostCount).toBe(2)
+    clearCells(state, positions)
+
+    // 全寿命 + 失効後まで 16ms 刻みで回し、例外なく、プールが
+    // 作られない (スプライト自体が出ない) ことを固定する。
+    for (let elapsed = 16; elapsed <= 1600; elapsed += 16) {
+      clock.advance(16)
+      renderer.update()
+      expect(fxInternals(renderer).fxSpritePool).toHaveLength(0)
+      expect(fxInternals(renderer).fxSpriteCursor).toBe(0)
+      if (elapsed < 1500) expect(renderer.activeGhostCount).toBe(2)
+    }
+    expect(renderer.activeGhostCount).toBe(0)
 
     renderer.destroy({ children: true })
   })
