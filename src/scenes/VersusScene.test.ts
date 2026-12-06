@@ -182,11 +182,14 @@ describe('VersusScene.transferGarbage 送信量計算 (S12)', () => {
 
     // from の保留は消費されて 0。
     expect(from.consumePendingGarbage()).toBe(0)
-    // to の盤面に 4 個のお邪魔 (値 1) が積まれている。
-    const board = to.getState()!.board
-    const placed = board.flat().filter(c => c !== null)
-    expect(placed.length).toBe(4)
-    expect(placed.every(v => v === 1)).toBe(true)
+    // Issue #83: to の盤面へは即書き込みされず、保留キューに 4 個 (値 1) 積まれる。
+    expect(to.getPendingGarbageIn()).toEqual([1, 1, 1, 1])
+    expect(
+      to
+        .getState()!
+        .board.flat()
+        .every(c => c === null)
+    ).toBe(true)
   })
 
   it('溜まりが 0 のときは to.garbageReceived を呼ばない (盤面不変)', () => {
@@ -397,17 +400,19 @@ describe('VersusScene の水面ルール実配線 (Issue #71)', () => {
     await waitForCondition(
       () =>
         p1State.fallingBlock !== null &&
-        p2State.board.flat().filter(c => c !== null).length === 1
+        scene!.p2.getPendingGarbageIn().length === 1
     )
 
     // P1 は playing のまま次ブロックがスポーンされている。
     expect(p1State.status).toBe('playing')
     expect(p1State.fallingBlock).not.toBeNull()
-    // P2 にはお邪魔が 1 個届いている。
-    const placed = p2State.board.flat().filter(c => c !== null)
-    expect(placed).toHaveLength(1)
-    expect(placed[0]).toBeGreaterThanOrEqual(1)
-    expect(placed[0]).toBeLessThanOrEqual(6)
+    // P2 にはお邪魔が 1 個届いている (Issue #83: 盤面ではなく保留キューへ。
+    // 空中フェーズ中の盤面には一切書き込まれない)。
+    expect(p2State.board.flat().every(c => c === null)).toBe(true)
+    const queued = scene.p2.getPendingGarbageIn()
+    expect(queued).toHaveLength(1)
+    expect(queued[0]).toBeGreaterThanOrEqual(1)
+    expect(queued[0]).toBeLessThanOrEqual(6)
     // P2 の空中ブロックは影響を受けていない。
     expect(p2State.fallingBlock?.row).toBe(-1)
     expect(p2State.fallingBlock?.col).toBe(2)
@@ -425,8 +430,10 @@ describe('VersusScene の水面ルール実配線 (Issue #71)', () => {
  * 「加算 → onChain → 即時排出」の順序は検出できない。ここでは
  * VersusScene の実配線 (PlayerBoard の実連鎖 → onChain → transferGarbage)
  * を通し、各ステップ分がそのステップで相手に届くこと、連鎖終了後に
- * 送信側 pending が滞留しないこと、受信側が受け取れない状態では
- * 送信分が破棄されつつ送信側 pending は消費済みになることを固定する。
+ * 送信側 pending が滞留しないことを固定する。Issue #83 の保留キュー化で
+ * 「届く」先は相手の保留キュー (盤面へは相手のターン境界で落ちる)。
+ * 受信側が連鎖中でも破棄されずキューに入り (QA83-16)、終端状態では
+ * 破棄されつつ送信側 pending は消費済みになる (QA83-17)。
  * VS-04 (Issue #71) は総量 1 の到達のみで、途中時点の到達や Σfloor の
  * 一致は見ていない。
  */
@@ -483,11 +490,14 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     scene.p1.update(ticker(16)) // P1 着地 → 2 ステップ連鎖開始。
     // stepDelayMs=0 (DI) で連鎖は即時完了する。完了は状態変化で待つ。
     await waitForCondition(
-      () => garbageCount(p2State) === 2 && p1State.fallingBlock !== null
+      () =>
+        scene!.p2.getPendingGarbageIn().length === 2 &&
+        p1State.fallingBlock !== null
     )
 
-    // floor(3/3) + floor(3/3) = 2 個が相手に届いている。
-    expect(garbageCount(p2State)).toBe(2)
+    // floor(3/3) + floor(3/3) = 2 個が相手の保留キューに届いている。
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(2)
+    expect(garbageCount(p2State)).toBe(0) // 盤面へはまだ落ちていない。
     // 最終ステップ分も含め全て排出済みで、送信側に滞留はない。
     expect(scene.p1.consumePendingGarbage()).toBe(0)
     expect(p1State.status).toBe('playing')
@@ -502,11 +512,14 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
 
     scene.p1.update(ticker(16))
     await waitForCondition(
-      () => garbageCount(p2State) === 1 && p1State.fallingBlock !== null
+      () =>
+        scene!.p2.getPendingGarbageIn().length === 1 &&
+        p1State.fallingBlock !== null
     )
 
     // 旧順序 (onChain 後に加算) では最終ステップ分が届かなかった局面。
-    expect(garbageCount(p2State)).toBe(1)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(1)
+    expect(garbageCount(p2State)).toBe(0) // 盤面へはまだ落ちていない。
     expect(scene.p1.consumePendingGarbage()).toBe(0)
     expect(p1State.status).toBe('playing')
   })
@@ -522,17 +535,19 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     // 2 段目は 3 ステップ境界まで発火しない。1 段目分の到達を状態変化で
     // 待ち、その時点 (ステップ境界) で 2 段目分がまだ届いていないことを
     // 見る (主張を実時間ではなくステップ境界に置く)。
-    await waitForCondition(() => garbageCount(p2State) === 1)
-    expect(garbageCount(p2State)).toBe(1)
+    await waitForCondition(() => scene!.p2.getPendingGarbageIn().length === 1)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(1)
 
     await waitForCondition(
-      () => garbageCount(p2State) === 2 && p1State.fallingBlock !== null
+      () =>
+        scene!.p2.getPendingGarbageIn().length === 2 &&
+        p1State.fallingBlock !== null
     )
-    expect(garbageCount(p2State)).toBe(2)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(2)
     expect(scene.p1.consumePendingGarbage()).toBe(0)
   })
 
-  it('QA83-16: 受信側が連鎖中の統合ケースでは送信分が破棄され、送信側 pending も消費済み (再送なし)', async () => {
+  it('QA83-16: 受信側が連鎖中でも送信分は破棄されず保留され、受け側のターン境界で盤面へ落ちる (送信側 pending は消費済み)', async () => {
     scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
     const p1State = oneStepChainState() // N=3 → 1 個送る側。
     const p2State = freshState()
@@ -551,11 +566,17 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
       () => p1State.fallingBlock !== null && p2State.fallingBlock !== null
     )
 
-    // P2 盤面に残るのは自力で着地した 1 個だけ (お邪魔は破棄された)。
-    expect(garbageCount(p2State)).toBe(1)
+    // Issue #83: お邪魔は P2 連鎖中でも破棄されず保留キューに入り、
+    // P2 自身のターン境界 (自連鎖の解決後) で盤面へ落ちる。列巡回の
+    // 最初の列 (col=0) の最下段に着地し、自力で着地した 1 個と合わせて
+    // 盤面には 2 個残る。保留キューは空になっている。
+    expect(garbageCount(p2State)).toBe(2)
     expect(p2State.board[9][4]).toBe(1)
+    expect(p2State.board[9][0]).toBeGreaterThanOrEqual(1)
+    expect(p2State.board[9][0]).toBeLessThanOrEqual(6)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
     expect(p2State.status).toBe('playing')
-    // 破棄されても送信側 pending は消費済みで、再送は起きない。
+    // 送信側 pending は消費済みで、再送は起きない。
     expect(scene.p1.consumePendingGarbage()).toBe(0)
   })
 
@@ -574,6 +595,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     await waitForCondition(() => p1State.fallingBlock !== null)
 
     expect(garbageCount(p2State)).toBe(0) // 終端の盤面には入らない。
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0) // キューにも入らない。
     expect(p2State.status).toBe('gameover')
     expect(scene.p1.consumePendingGarbage()).toBe(0)
     // status を直接 gameover にしただけでは勝敗コールバックは発火しない。
@@ -650,11 +672,18 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
     const p1State = sevenAllClearState()
     const p2State = freshState()
     // P2: はみ出しが連鎖で救済されず残る水面ルール局面 (まだ駆動しない)。
-    // 第 1 段階で P1 のお邪魔が飛んでくるが、paused の間は garbageReceived
-    // が破棄するため局面は汚れない (値依存の消去事故を避ける決定的化)。
+    // 第 1 段階で P1 のお邪魔が飛んでくるが、Issue #83 の保留キュー化により
+    // paused 中でも盤面へは書かれずキューに積まれるだけなので、盤面の局面は
+    // 汚れない。第 2 段階で P2 がターンを終えると保留分が落ちてくるが、
+    // はみ出しが残るため結果 (gameover) は変わらない。
     p2State.status = 'paused'
     p2State.overflowBlock = { value: 2, col: 1 }
     for (let r = 0; r < p2State.rows; r++) p2State.board[r][1] = 6
+    // Issue #83: 第 2 段階で保留お邪魔がターン境界で落ちてくる。列巡回の
+    // 最初の列 (col=0) も満杯にしておくことで、お邪魔は盤内に入れず
+    // (未配置 → gameover) かつ値依存の消去で overflow が沈み込む事故も
+    // 起きない決定的な局面にする。
+    for (let r = 0; r < p2State.rows; r++) p2State.board[r][0] = 6
     p2State.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
     scene.initWithStates(p1State, p2State)
 
@@ -664,9 +693,9 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
     expect(p1State.status).toBe('playing')
     expect(onP1Win).not.toHaveBeenCalled()
     expect(onP2Win).not.toHaveBeenCalled()
-    // P1 のお邪魔は paused の P2 に破棄され、盤面は初期のまま。
+    // P1 のお邪魔は paused の P2 の保留キューに入り、盤面は初期のまま。
     expect(p2State.board.flat().filter(c => c !== null)).toHaveLength(
-      p2State.rows
+      p2State.rows * 2
     )
 
     // 第 2 段階: P2 を再開して駆動すると gameover になり、初めて
