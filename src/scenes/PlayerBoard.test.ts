@@ -1858,7 +1858,8 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
           // Ticker 経由の表示同期が合算を上書きで消さないことも見る。
           setPendingSpy.mockClear()
           board.update(ticker(16))
-          displayAfterUpdate = setPendingSpy.mock.calls.at(-1)?.[0] ?? []
+          const calls = setPendingSpy.mock.calls
+          displayAfterUpdate = calls[calls.length - 1]?.[0] ?? []
         },
       },
       // rng: スナップショット分は 0.99→6, 0.5→4、新規到着分は 0.2→2。
