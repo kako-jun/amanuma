@@ -97,6 +97,20 @@ describe('OptionsScene', () => {
     )
   }
 
+  /** 長押しのオートリピートを模した keydown (repeat: true) を times 回発火する。 */
+  function fireRepeat(key: string, times: number): void {
+    for (let i = 0; i < times; i++) {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key,
+          repeat: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    }
+  }
+
   function rowText(scene: OptionsScene, y: number): Text {
     const t = scene.children.find(c => c instanceof Text && c.y === y)
     if (!t) throw new Error(`y=${y} の行テキストが見つからない`)
@@ -295,6 +309,24 @@ describe('OptionsScene', () => {
     expect(sm.isMuted()).toBe(false)
   })
 
+  it('TC-85-O-20: confirm の keydown リピートは素通しされる現行仕様 — リピート回数分だけミュートが反転し、奇数回で反転したまま・偶数回で元に戻る', () => {
+    const sm = new SoundManager()
+    const { scene } = makeScene({ soundManager: sm, attach: true })
+
+    // KeyboardManager はリピートを抑止しないため、長押しで confirm が
+    // 3 回発火すればミュートも 3 回反転する (奇数回 = 反転したまま)。
+    fireRepeat('Enter', 3)
+    expect(sm.isMuted()).toBe(true)
+    expect(soundRow(scene).text).toBe('サウンド OFF')
+    expect(localStorage.getItem('amanuma_muted')).toBe('1')
+
+    // もう 1 回 (累計 4 回 = 偶数回) で元に戻る。
+    fireRepeat('Enter', 1)
+    expect(sm.isMuted()).toBe(false)
+    expect(soundRow(scene).text).toBe('サウンド ON')
+    expect(localStorage.getItem('amanuma_muted')).toBe('0')
+  })
+
   // --------------------------------------------------------------------
   // 境界値・描画・ライフサイクル
   // --------------------------------------------------------------------
@@ -355,6 +387,75 @@ describe('OptionsScene', () => {
     expect(underline.alpha).toBeCloseTo(0.85)
     back.emit('pointerout', {} as FederatedPointerEvent)
     expect(underline.alpha).toBe(0)
+  })
+
+  /**
+   * ラベル依存の Text.width スタブ (jsdom では canvas 計測が例外になるため)。
+   * 「サウンド ON」= 120、「サウンド OFF」= 150 とし、切替で幅が変わる
+   * 状況を再現する。下線の bounds は線幅 1 の stroke 分だけ両側に
+   * 0.5 ずつ広がる (中心・幅の観測は TC-85-O-12 と同じ getLocalBounds)。
+   */
+  function stubWidthByLabel(text: Text): void {
+    Object.defineProperty(text, 'width', {
+      configurable: true,
+      get: () => (text.text.includes('OFF') ? 150 : 120),
+    })
+  }
+
+  function underlineOf(scene: OptionsScene): Graphics {
+    const g = scene.children.find(c => c instanceof Graphics)
+    if (!g) throw new Error('下線 Graphics が見つからない')
+    return g as Graphics
+  }
+
+  it('TC-85-O-18: サウンド行を hover 中にタップで切り替えると、下線が切替後ラベル (サウンド OFF) の幅で描き直される', () => {
+    const sm = new SoundManager()
+    const { scene } = makeScene({ soundManager: sm })
+    const sound = soundRow(scene)
+    stubWidthByLabel(sound)
+    const underline = underlineOf(scene)
+
+    sound.emit('pointerover', {} as FederatedPointerEvent)
+    // 前提: 下線は ON ラベル幅 120 (stroke 込みで ±60.5)、行位置 y=17。
+    let b = underline.getLocalBounds()
+    expect(underline.alpha).toBeCloseTo(0.85)
+    expect(b.minX).toBeCloseTo(-60.5, 5)
+    expect(b.maxX).toBeCloseTo(60.5, 5)
+    expect((b.minY + b.maxY) / 2).toBeCloseTo(17, 5)
+
+    sound.emit('pointertap', {} as FederatedPointerEvent)
+
+    // ラベルは OFF に変わり、下線は旧幅 (120) でなく OFF ラベル幅 150
+    // (stroke 込みで ±75.5) で描き直され、位置・表示状態は維持される。
+    expect(sound.text).toBe('サウンド OFF')
+    b = underline.getLocalBounds()
+    expect(underline.alpha).toBeCloseTo(0.85)
+    expect(b.minX).toBeCloseTo(-75.5, 5)
+    expect(b.maxX).toBeCloseTo(75.5, 5)
+    expect((b.minY + b.maxY) / 2).toBeCloseTo(17, 5)
+  })
+
+  it('TC-85-O-19: サウンド行を hover 中に外部から toggleMute で切り替えると、下線が切替後ラベル (サウンド OFF) の幅で描き直される', () => {
+    const sm = new SoundManager()
+    const { scene } = makeScene({ soundManager: sm })
+    const sound = soundRow(scene)
+    stubWidthByLabel(sound)
+    const underline = underlineOf(scene)
+
+    sound.emit('pointerover', {} as FederatedPointerEvent)
+    let b = underline.getLocalBounds()
+    expect(b.minX).toBeCloseTo(-60.5, 5)
+    expect(b.maxX).toBeCloseTo(60.5, 5)
+
+    // MuteButton 等、シーン外からの切替 (onMuteChange 経由の再描画)。
+    sm.toggleMute()
+
+    expect(sound.text).toBe('サウンド OFF')
+    b = underline.getLocalBounds()
+    expect(underline.alpha).toBeCloseTo(0.85)
+    expect(b.minX).toBeCloseTo(-75.5, 5)
+    expect(b.maxX).toBeCloseTo(75.5, 5)
+    expect((b.minY + b.maxY) / 2).toBeCloseTo(17, 5)
   })
 
   it('TC-O-18: 環境テクスチャが null の環境でも生成が落ちない', () => {
