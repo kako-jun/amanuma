@@ -503,6 +503,9 @@ async function bootstrap(): Promise<void> {
       soundManager: sound,
       onRestart: () => {
         // 直前のモードを判定する: cleared/gameover ならシングル、win/lose なら対戦。
+        // 注 (Issue #83): 'cleared' はスコア制への是正で現行ルールからは
+        // 発生しないが、GameStatus / ResultKind の 'cleared' 温存 (将来の
+        // パズルモード用 + codec 互換) と同じ方針で、この分岐も意図的に残す。
         if (opts.kind === 'cleared' || opts.kind === 'gameover') {
           startSingle()
         } else {
