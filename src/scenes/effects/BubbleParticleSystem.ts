@@ -25,7 +25,7 @@ import { Container, Sprite } from 'pixi.js'
 import { getBubbleTextures, pickEffectTexture } from '../../assets/effects'
 
 /** パーティクルの発生種別。視覚パラメータは同じだが、呼び出し元の意図を明示する。 */
-export type BubbleKind = 'land' | 'clear'
+export type BubbleKind = 'land' | 'clear' | 'ambient'
 
 interface Bubble {
   sprite: Sprite
@@ -118,6 +118,23 @@ const VARIANT_PARAMS: Record<BubbleKind, BubbleVariantParams> = {
     swayAmplitudePx: 10,
     // 水中の気泡感 (半透明)。
     alpha: 0.55,
+  },
+  ambient: {
+    // 環境泡 (Issue #82 第2期): ゲームイベントに紐付かない常駐の気配。
+    // land/clear より小さく・薄く・ゆっくり。水底近くから水面まで
+    // 昇り切れるよう寿命は長め (9..15 s)。alpha は寿命で線形に
+    // フェードするため、中盤でも基本値の半分程度にしかならない。
+    lifeMsMin: 9000,
+    lifeMsRange: 6000,
+    // 半径 1.5..3.5 px (land/clear の下限より小さい)。
+    radiusMin: 1.5,
+    radiusRange: 2,
+    // 上昇速度 -20..-34 px/s (land/clear より遅い)。
+    vyMin: -20,
+    vyRange: -14,
+    spawnSpreadPx: 12,
+    swayAmplitudePx: 6,
+    alpha: 0.35,
   },
 }
 

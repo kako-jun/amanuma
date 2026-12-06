@@ -27,7 +27,10 @@
 
 import { CELL_SIZE } from '../../constants/colors'
 import { OVERFLOW_POSITION_KEY } from '../../game/board'
-import type { BubbleParticleSystem } from './BubbleParticleSystem'
+import type {
+  BubbleParticleSystem,
+  RandomSource,
+} from './BubbleParticleSystem'
 import type { SplashDropletSystem } from './SplashDropletSystem'
 import type { WaterSurface } from './WaterSurface'
 
@@ -52,6 +55,17 @@ const LAND_BUBBLE_COUNT = 4
 /** clear 1 セルあたりの泡個数。 */
 const CLEAR_BUBBLE_COUNT_PER_CELL = 4
 
+/**
+ * 環境泡 (Issue #82 第2期) の発生間隔 [ms]。何も起きていない時間にも
+ * 水中に「気配」を出すための常駐エミッタ。2.5〜6 秒に 1 回と疎にし、
+ * ゲームイベントの泡と混同されない密度に抑える。
+ */
+export const AMBIENT_BUBBLE_INTERVAL_MIN_MS = 2500
+export const AMBIENT_BUBBLE_INTERVAL_MAX_MS = 6000
+/** 環境泡 1 回あたりの発生個数の範囲 (1〜3 個)。 */
+export const AMBIENT_BUBBLE_COUNT_MIN = 1
+export const AMBIENT_BUBBLE_COUNT_MAX = 3
+
 export class BoardEffects {
   private readonly water: WaterSurface
   private readonly bubbles: BubbleParticleSystem
@@ -59,6 +73,18 @@ export class BoardEffects {
   private readonly shakeTarget: ShakeTarget
   /** clear イベントで key (= row*cols+col) を (row, col) に戻すための列数。 */
   private readonly cols: number
+  /** 盤面の行数。環境泡の発生位置 (水底近く) の導出に使う。 */
+  private readonly rows: number
+  /** 環境泡スケジューラ専用の rng (泡パーティクル側の rng とは独立)。 */
+  private readonly ambientRng: RandomSource
+  /** 次の環境泡までの残り時間 [ms]。 */
+  private ambientTimerMs: number
+  /**
+   * 環境泡を出してよいか (プレイ中のみ true)。
+   * `PlayerBoard` が毎フレーム state.status から設定する。既定は false:
+   * 明示的にプレイ中と伝えられた盤面だけが環境泡を出す (安全側)。
+   */
+  private ambientActive = false
 
   /**
    * @param water     水面演出 (PlayerBoard が生成・addChild 済みのものを渡す)。
@@ -66,30 +92,88 @@ export class BoardEffects {
    * @param droplets  水滴しぶき演出 (同上、Issue #82)。
    * @param shakeTarget セルシェイクの委譲先 (= BoardRenderer)。
    * @param cols      盤面の列数。clear positions の key 復元に使う。
+   * @param options   rows: 盤面の行数 (環境泡の発生位置用)。
+   *                  ambientRng: 環境泡スケジューラの rng (テスト用に注入可)。
    */
   constructor(
     water: WaterSurface,
     bubbles: BubbleParticleSystem,
     droplets: SplashDropletSystem,
     shakeTarget: ShakeTarget,
-    cols: number
+    cols: number,
+    options: { rows?: number; ambientRng?: RandomSource } = {}
   ) {
     this.water = water
     this.bubbles = bubbles
     this.droplets = droplets
     this.shakeTarget = shakeTarget
     this.cols = cols
+    this.rows = options.rows ?? 0
+    this.ambientRng = options.ambientRng ?? Math.random
+    this.ambientTimerMs = this.nextAmbientIntervalMs()
+  }
+
+  /** 環境泡の有効/無効を切り替える (PlayerBoard がプレイ状態から毎フレーム設定)。 */
+  setAmbientActive(active: boolean): void {
+    this.ambientActive = active
+  }
+
+  /** 環境泡が有効か (テスト用)。 */
+  get isAmbientActive(): boolean {
+    return this.ambientActive
   }
 
   /**
    * 常駐アニメ更新。Ticker から毎フレーム呼ぶ。
    * `state.status` に関わらず水面・泡・水滴の更新は続ける
-   * (PlayerBoard 側の判断と一致)。
+   * (PlayerBoard 側の判断と一致)。環境泡の新規発生だけは
+   * プレイ中 (`setAmbientActive(true)`) の間だけ行う。
    */
   update(deltaMS: number): void {
     this.water.update()
     this.bubbles.update(deltaMS)
     this.droplets.update(deltaMS)
+    this.updateAmbient(deltaMS)
+  }
+
+  /** 次の環境泡までの間隔を抽選する [ms]。 */
+  private nextAmbientIntervalMs(): number {
+    return (
+      AMBIENT_BUBBLE_INTERVAL_MIN_MS +
+      this.ambientRng() *
+        (AMBIENT_BUBBLE_INTERVAL_MAX_MS - AMBIENT_BUBBLE_INTERVAL_MIN_MS)
+    )
+  }
+
+  /**
+   * 環境泡スケジューラ (Issue #82 第2期)。
+   * プレイ中のみタイマーを進め、満了したらランダムな列の水底近く
+   * (最下行の中心) から 1〜3 個の小さな泡を出す。泡の上昇・水面での
+   * 消滅は `BubbleParticleSystem` の水中専用ルールにそのまま従う。
+   */
+  private updateAmbient(deltaMS: number): void {
+    if (!this.ambientActive) return
+    if (this.rows <= 0 || this.cols <= 0) return
+    if (!Number.isFinite(deltaMS) || deltaMS <= 0) return
+    this.ambientTimerMs -= deltaMS
+    if (this.ambientTimerMs > 0) return
+    this.ambientTimerMs = this.nextAmbientIntervalMs()
+    const col = Math.min(
+      this.cols - 1,
+      Math.max(0, Math.floor(this.ambientRng() * this.cols))
+    )
+    const count =
+      AMBIENT_BUBBLE_COUNT_MIN +
+      Math.floor(
+        this.ambientRng() *
+          (AMBIENT_BUBBLE_COUNT_MAX - AMBIENT_BUBBLE_COUNT_MIN + 1)
+      )
+    this.bubbles.emitBubbles({
+      x: col * CELL_SIZE + CELL_SIZE / 2,
+      y: this.rows * CELL_SIZE - CELL_SIZE / 2,
+      kind: 'ambient',
+      count,
+    })
   }
 
   /**

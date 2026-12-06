@@ -10,7 +10,11 @@
  * CELL_SIZE 依存はテスト内で再計算して期待値を作る (定数変更に追従)。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { BoardEffects, type ShakeTarget } from './BoardEffects'
+import {
+  AMBIENT_BUBBLE_INTERVAL_MIN_MS,
+  BoardEffects,
+  type ShakeTarget,
+} from './BoardEffects'
 import { BubbleParticleSystem, type EmitOptions } from './BubbleParticleSystem'
 import {
   SplashDropletSystem,
@@ -312,5 +316,90 @@ describe('BoardEffects.onClear (Issue #71 はみ出しキー)', () => {
       kind: 'clear',
       count: 4,
     } satisfies EmitOptions)
+  })
+})
+
+describe('BoardEffects 環境泡 (Issue #82 第2期)', () => {
+  function makeAmbientHarness(rng: () => number = () => 0) {
+    const emitBubbles = vi.fn()
+    const water = {
+      splash: vi.fn(),
+      update: vi.fn(),
+      destroy: vi.fn(),
+    } as unknown as WaterSurface
+    const bubbles = {
+      emitBubbles,
+      update: vi.fn(),
+      destroy: vi.fn(),
+    } as unknown as BubbleParticleSystem
+    const droplets = {
+      emitDroplets: vi.fn(),
+      update: vi.fn(),
+      destroy: vi.fn(),
+    } as unknown as SplashDropletSystem
+    const effects = new BoardEffects(
+      water,
+      bubbles,
+      droplets,
+      { shake: vi.fn() },
+      5,
+      { rows: 10, ambientRng: rng }
+    )
+    return { effects, emitBubbles }
+  }
+
+  it('AM-04: 既定 (未有効化) では時間が過ぎても環境泡は出ない', () => {
+    const { effects, emitBubbles } = makeAmbientHarness()
+    effects.update(60000)
+    expect(emitBubbles).not.toHaveBeenCalled()
+  })
+
+  it('AM-05: 有効化すると最小間隔 (rng 0 → 2500ms) で水底近くから ambient 泡が出る', () => {
+    const { effects, emitBubbles } = makeAmbientHarness(() => 0)
+    effects.setAmbientActive(true)
+    effects.update(AMBIENT_BUBBLE_INTERVAL_MIN_MS - 1)
+    expect(emitBubbles).not.toHaveBeenCalled()
+    effects.update(1)
+    expect(emitBubbles).toHaveBeenCalledTimes(1)
+    // rng 0: col=0、count=1、y = 最下行の中心。
+    expect(emitBubbles).toHaveBeenCalledWith({
+      x: cx(0),
+      y: 10 * CELL_SIZE - CELL_SIZE / 2,
+      kind: 'ambient',
+      count: 1,
+    } satisfies EmitOptions)
+  })
+
+  it('AM-06: 無効化するとタイマーが止まり、再有効化で再開する', () => {
+    const { effects, emitBubbles } = makeAmbientHarness(() => 0)
+    effects.setAmbientActive(true)
+    effects.update(2000)
+    effects.setAmbientActive(false)
+    effects.update(60000)
+    expect(emitBubbles).not.toHaveBeenCalled()
+    effects.setAmbientActive(true)
+    effects.update(500)
+    expect(emitBubbles).toHaveBeenCalledTimes(1)
+  })
+
+  it('AM-07: 実 BubbleParticleSystem でも環境泡が水中を昇る', () => {
+    const water = new WaterSurface(5 * CELL_SIZE)
+    const bubbles = new BubbleParticleSystem(() => 0.5)
+    const droplets = new SplashDropletSystem(() => 0.5)
+    const effects = new BoardEffects(
+      water,
+      bubbles,
+      droplets,
+      { shake: vi.fn() },
+      5,
+      { rows: 10, ambientRng: () => 0 }
+    )
+    effects.setAmbientActive(true)
+    effects.update(AMBIENT_BUBBLE_INTERVAL_MIN_MS)
+    expect(bubbles.activeCount).toBe(1)
+    const y0 = (bubbles.children[0] as { y: number }).y
+    effects.update(500)
+    expect((bubbles.children[0] as { y: number }).y).toBeLessThan(y0)
+    effects.destroy({ children: true })
   })
 })

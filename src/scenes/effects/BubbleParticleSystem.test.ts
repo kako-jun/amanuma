@@ -256,3 +256,34 @@ describe('BubbleParticleSystem', () => {
     })
   })
 })
+
+describe('BubbleParticleSystem ambient (Issue #82 第2期 環境泡)', () => {
+  it('AM-01: ambient は land より遅く上昇する (rng 0.5 で vy=-27 px/s)', () => {
+    const sys = new BubbleParticleSystem(makeRng([0.5]))
+    sys.emitBubbles({ x: 0, y: 400, kind: 'ambient', count: 1 })
+    sys.update(1000)
+    // y = 400 - 27 = 373 (land の rng 0.5 は -50 px/s で 350 まで進む)。
+    expect((sys.children[0] as { y: number }).y).toBeCloseTo(373, 1)
+    sys.destroy()
+  })
+
+  it('AM-02: ambient も水中専用ルールで水面に達したら消える', () => {
+    const sys = new BubbleParticleSystem(makeRng([0.5]))
+    sys.emitBubbles({ x: 0, y: 60, kind: 'ambient', count: 1 })
+    // vy=-27 px/s・半径 2.5px: 上端が y=0 に達するのは約 2.2 秒後。
+    // 寿命 (12 秒) より先に水面ポップで消える。
+    for (let i = 0; i < 30 && sys.activeCount > 0; i++) {
+      sys.update(100)
+    }
+    expect(sys.activeCount).toBe(0)
+    sys.destroy()
+  })
+
+  it('AM-03: ambient は land/clear より薄い (基本 alpha 0.35)', () => {
+    const sys = new BubbleParticleSystem(makeRng([0.5]))
+    sys.emitBubbles({ x: 0, y: 400, kind: 'ambient', count: 1 })
+    const sprite = sys.children[0] as unknown as { alpha: number }
+    expect(sprite.alpha).toBeCloseTo(0.35, 5)
+    sys.destroy()
+  })
+})
