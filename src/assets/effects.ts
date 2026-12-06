@@ -91,6 +91,9 @@ export function getDropletTextures(): readonly (Texture | null)[] {
 /**
  * バリアント配列から `r` (0..1) で 1 点を選ぶ純粋関数。
  * 全点 null のときは null を返す (利用側は描画をスキップする)。
+ * 非有限の `r` (NaN / ±Infinity) も null を返す: インデックス計算に
+ * 流すと NaN インデックスで undefined を返し、戻り値型
+ * `Texture | null` の契約を破るため、入口で弾く。
  * 決定的 rng (ghostRand / 注入 rng) から呼ばれる前提で、
  * 「スタンプ感」を消すためのバリアント選択をここに集約する。
  */
@@ -98,6 +101,7 @@ export function pickEffectTexture(
   textures: readonly (Texture | null)[],
   r: number
 ): Texture | null {
+  if (!Number.isFinite(r)) return null
   const available = textures.filter((t): t is Texture => t !== null)
   if (available.length === 0) return null
   const idx = Math.min(
