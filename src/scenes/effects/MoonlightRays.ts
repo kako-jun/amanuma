@@ -32,11 +32,11 @@ import {
 } from './moonlightParams'
 
 export interface MoonlightRaysOptions {
-  /** rng (テスト・撮影用に注入可)。既定は Math.random。 */
+  /** rng (テスト・撮影用に注入可、selona 原典と同じ注入点)。既定は Math.random。 */
   rng?: RandomSource
-  /** 最初の出現までの待ち [秒] を固定する (テスト・撮影用)。 */
+  /** 最初の出現までの待ち [秒] を固定する (テスト・撮影用、selona 原典と同じ注入点)。 */
   firstDelaySec?: number
-  /** 出現の内容を決める関数 (テスト・撮影用)。 */
+  /** 出現の内容を決める関数 (テスト・撮影用、selona 原典と同じ注入点)。 */
   appearanceFactory?: (rng: RandomSource) => MoonlightAppearance
   /** レイテクスチャの供給元 (テスト用)。既定は effects の getter。 */
   textures?: () => readonly (Texture | null)[]
