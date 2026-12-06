@@ -39,6 +39,16 @@ import { Texture } from 'pixi.js'
 import type { BlockValue } from '../../types/GameState'
 import { BLOCK_COLORS, CELL_SIZE } from '../../constants/colors'
 
+/**
+ * 本体グラデーションの α 停止点 (Issue #79)。
+ * #77 以前の 0.58 / 0.52 / 0.68 から一段下げ、ブロック外周だけでなく
+ * 内部まで透け感を広げた。数字 (darken 0.74・α1.0) と表面層は不変で、
+ * 水越しでも数字が潰れないことを before/after キャプチャで確認済み。
+ */
+export const GLASS_BODY_ALPHA_TOP = 0.5
+export const GLASS_BODY_ALPHA_MID = 0.44
+export const GLASS_BODY_ALPHA_BOTTOM = 0.6
+
 /** テクスチャ 1 枚が表す論理サイズ (= 1 セル分, px)。 */
 export const GLASS_TEXTURE_LOGICAL_SIZE = CELL_SIZE
 /** スーパーサンプリング倍率。 */
@@ -138,13 +148,14 @@ function createGlassBlockTexture(value: BlockValue): Texture | null {
   ctx.restore()
 
   // --- 2. 本体: 色が中に住む半透明グラデーション ----------------------
-  // v4: α を 0.94/0.92/0.96 → 0.58/0.52/0.68 へ。本体の向こうの水・
+  // v4: α を 0.94/0.92/0.96 → 0.58/0.52/0.68 へ、#79 で 0.50/0.44/0.60 へ
+  // さらに一段下げた (GLASS_BODY_ALPHA_*)。本体の向こうの水・
   // コースティクス・後ろのブロックが色付いて透ける。下ほど α と色を
   // 深くして、ガラスの「重さ」と数字の台座になる暗さを残す。
   const bodyGrad = ctx.createLinearGradient(0, pad, 0, pad + body)
-  bodyGrad.addColorStop(0, rgba(lighten(color, 0.3), 0.58))
-  bodyGrad.addColorStop(0.45, rgba(darken(color, 0.02), 0.52))
-  bodyGrad.addColorStop(1, rgba(darken(color, 0.42), 0.68))
+  bodyGrad.addColorStop(0, rgba(lighten(color, 0.3), GLASS_BODY_ALPHA_TOP))
+  bodyGrad.addColorStop(0.45, rgba(darken(color, 0.02), GLASS_BODY_ALPHA_MID))
+  bodyGrad.addColorStop(1, rgba(darken(color, 0.42), GLASS_BODY_ALPHA_BOTTOM))
   roundRectPath(ctx, pad, pad, body, body, radius)
   ctx.fillStyle = bodyGrad
   ctx.fill()

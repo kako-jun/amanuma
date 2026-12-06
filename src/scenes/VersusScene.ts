@@ -145,6 +145,20 @@ export class VersusScene extends Container {
     this.p1.y = boardY
     this.p2.y = boardY
 
+    // 屈折 (Issue #79): 両盤面にビュー原点から背景コンテキストを配線する。
+    this.p1.setBackdropContext({
+      boardViewX: layout.p1BoardX,
+      boardViewY: layout.boardY,
+      viewW: layout.viewW,
+      viewH: layout.viewH,
+    })
+    this.p2.setBackdropContext({
+      boardViewX: layout.p2BoardX,
+      boardViewY: layout.boardY,
+      viewW: layout.viewW,
+      viewH: layout.viewH,
+    })
+
     // ラベルは各盤面の左上に。
     this.p1Label.x = this.p1.x
     this.p2Label.x = this.p2.x

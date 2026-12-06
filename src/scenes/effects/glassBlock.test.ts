@@ -5,7 +5,7 @@
  * - Canvas が使えない環境では null を返し、呼び出し側の
  *   Graphics フォールバックに委ねること
  * - Canvas 2D コンテキストをスタブした場合に、kako の仕様
- *   (本体 α 0.58/0.52/0.68 の半透明、数字は darken 0.74・不透明の
+ *   (本体 α 0.5/0.44/0.6 の半透明、数字は darken 0.74・不透明の
  *   エンボス 3 度描き、28px への大型化、セル 48px の 4 倍生成)
  *   通りのパラメータで描画されること
  * を固定する。Texture.from はモックし、描画呼び出しだけを記録する。
@@ -105,7 +105,7 @@ describe('glassBlock', () => {
     expect(mod.glassBlocksAvailable()).toBe(false)
   })
 
-  it('本体グラデーションは半透明 α (0.58 / 0.52 / 0.68) で、数字は濃色不透明のエンボスで描かれる', async () => {
+  it('本体グラデーションは半透明 α (0.5 / 0.44 / 0.6) で、数字は濃色不透明のエンボスで描かれる', async () => {
     const rec = makeCtxRecorder()
     const canvas = {
       width: 0,
@@ -124,9 +124,9 @@ describe('glassBlock', () => {
     // 最初の線形グラデーションが本体。背後が透ける α であること。
     const body = rec.gradients[0]
     expect(body.stops.map(([, color]) => color)).toEqual([
-      expect.stringContaining(',0.58)'),
-      expect.stringContaining(',0.52)'),
-      expect.stringContaining(',0.68)'),
+      expect.stringContaining(',0.5)'),
+      expect.stringContaining(',0.44)'),
+      expect.stringContaining(',0.6)'),
     ])
     // 数字は光 rim / 影 rim / 彫り本体の 3 度描きで、本体は
     // Rose #ff6b9d を darken 0.74 した不透明色になる。
@@ -135,6 +135,44 @@ describe('glassBlock', () => {
     expect(rec.fillTexts[1].fillStyle).toBe('rgba(6,2,16,0.85)')
     expect(rec.fillTexts[2].fillStyle).toBe('rgba(66,28,41,1)')
     expect(rec.ctx.font).toContain(`${28 * 4}px`)
+  })
+
+  it('G79-01: 本体透過の定数は 0.50/0.44/0.60 で、順序 MID < TOP < BOTTOM、全て旧値 (0.58/0.52/0.68) より小さい (Issue #79)', async () => {
+    const mod = await import('./glassBlock')
+    expect(mod.GLASS_BODY_ALPHA_TOP).toBe(0.5)
+    expect(mod.GLASS_BODY_ALPHA_MID).toBe(0.44)
+    expect(mod.GLASS_BODY_ALPHA_BOTTOM).toBe(0.6)
+    for (const a of [
+      mod.GLASS_BODY_ALPHA_TOP,
+      mod.GLASS_BODY_ALPHA_MID,
+      mod.GLASS_BODY_ALPHA_BOTTOM,
+    ]) {
+      expect(a).toBeGreaterThan(0)
+      expect(a).toBeLessThan(1)
+    }
+    expect(mod.GLASS_BODY_ALPHA_MID).toBeLessThan(mod.GLASS_BODY_ALPHA_TOP)
+    expect(mod.GLASS_BODY_ALPHA_TOP).toBeLessThan(mod.GLASS_BODY_ALPHA_BOTTOM)
+    expect(mod.GLASS_BODY_ALPHA_TOP).toBeLessThan(0.58)
+    expect(mod.GLASS_BODY_ALPHA_MID).toBeLessThan(0.52)
+    expect(mod.GLASS_BODY_ALPHA_BOTTOM).toBeLessThan(0.68)
+  })
+
+  it('G79-02: 本体グラデーションの停止点オフセットは 0 / 0.45 / 1 のまま不変 (Issue #79)', async () => {
+    const rec = makeCtxRecorder()
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: vi.fn(() => rec.ctx),
+    }
+    vi.spyOn(document, 'createElement').mockImplementation(
+      () => canvas as unknown as HTMLElement
+    )
+    const mod = await import('./glassBlock')
+    expect(mod.getGlassBlockTexture(1)).not.toBeNull()
+    // 最初の線形グラデーションが本体。
+    expect(rec.gradients[0].stops.map(([offset]) => offset)).toEqual([
+      0, 0.45, 1,
+    ])
   })
 
   it('テクスチャは値ごとにキャッシュされ、再取得で同じものを返す', async () => {

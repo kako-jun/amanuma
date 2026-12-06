@@ -11,7 +11,11 @@
  * が 1 未満のため) ので、盤面矩形基準で余白を取ると写真の底が画面下端に
  * 近づかない。
  */
-import { BEAKER_INNER } from '../assets/plates'
+import {
+  BEAKER_INNER,
+  REFRACTION_OFFSET_X_PX,
+  REFRACTION_OFFSET_Y_PX,
+} from '../assets/plates'
 
 /** 横長ビューの論理サイズ (従来の誌面ページサイズ)。 */
 export const VIEW_W = 800
@@ -50,14 +54,102 @@ export function beakerPlateBottomOverflowPx(boardHeightPx: number): number {
 /**
  * プレート写真が盤面矩形の左にはみ出す量 [px] (同上の横方向版)。
  *
- * 本番コードからは未使用で、テスト / 幾何検証 (プレート左右端が
- * ビュー内に収まることの確認) のために export している。
+ * 本番経路でも使う: {@link beakerPlateWidthPx} がプレート幅の導出に、
+ * {@link contactShadowRect} が接地影の配置導出に使う。テスト / 幾何検証
+ * (プレート左右端がビュー内に収まることの確認) からも参照される。
  */
 export function beakerPlateLeftOverflowPx(boardWidthPx: number): number {
   return (
     (boardWidthPx * BEAKER_INNER.left) /
     (BEAKER_INNER.right - BEAKER_INNER.left)
   )
+}
+
+/** プレート写真が盤面矩形の右にはみ出す量 [px] (左版の対称)。 */
+export function beakerPlateRightOverflowPx(boardWidthPx: number): number {
+  return (
+    (boardWidthPx * (1 - BEAKER_INNER.right)) /
+    (BEAKER_INNER.right - BEAKER_INNER.left)
+  )
+}
+
+/** プレート写真全体の幅 [px] (左はみ出し + 盤面幅 + 右はみ出し)。 */
+export function beakerPlateWidthPx(boardWidthPx: number): number {
+  return (
+    beakerPlateLeftOverflowPx(boardWidthPx) +
+    boardWidthPx +
+    beakerPlateRightOverflowPx(boardWidthPx)
+  )
+}
+
+/** 接地影の楕円の高さ [px] (Issue #79)。 */
+export const CONTACT_SHADOW_HEIGHT_PX = 32
+/** 接地影の幅 = プレート幅 × この比率 (Issue #79)。 */
+export const CONTACT_SHADOW_WIDTH_RATIO = 1.08
+
+/**
+ * 接地影の矩形 (Issue #79、PlayerBoard ローカル座標、純粋関数)。
+ * プレート底面 (盤面下端 + 下はみ出し) を中心線として地面に沿う。
+ */
+export function contactShadowRect(
+  boardWidthPx: number,
+  boardHeightPx: number
+): { x: number; y: number; width: number; height: number } {
+  const plateWidth = beakerPlateWidthPx(boardWidthPx)
+  const width = plateWidth * CONTACT_SHADOW_WIDTH_RATIO
+  const plateLeft = -beakerPlateLeftOverflowPx(boardWidthPx)
+  const centerX = plateLeft + plateWidth / 2
+  const groundY = boardHeightPx + beakerPlateBottomOverflowPx(boardHeightPx)
+  return {
+    x: centerX - width / 2,
+    y: groundY - CONTACT_SHADOW_HEIGHT_PX / 2,
+    width,
+    height: CONTACT_SHADOW_HEIGHT_PX,
+  }
+}
+
+export interface BackdropContext {
+  /** 盤面のビュー左上原点 [px]。 */
+  boardViewX: number
+  boardViewY: number
+  viewW: number
+  viewH: number
+}
+
+/**
+ * 屈折スプライトの配置 (Issue #79、純粋関数)。
+ *
+ * 屈折スプライトは env テクスチャ全体をステージ背景と同じ cover 変換
+ * (coverScale = max(viewW/envW, viewH/envH)、中心 = ビュー中心) で表示
+ * する。PlayerBoard ローカル座標 (盤面左上が原点、anchor 0 前提) で
+ * 背景と位置が一致する左上位置と一様スケールを返し、最後に屈折の
+ * ずらし (REFRACTION_OFFSET_X/Y_PX) を加える。
+ */
+export function refractionSpritePlacement(args: {
+  boardViewX: number
+  boardViewY: number
+  viewW: number
+  viewH: number
+  envWidth: number
+  envHeight: number
+}): { x: number; y: number; scale: number } {
+  const coverScale = Math.max(
+    args.viewW / args.envWidth,
+    args.viewH / args.envHeight
+  )
+  return {
+    x:
+      args.viewW / 2 -
+      (args.envWidth * coverScale) / 2 -
+      args.boardViewX +
+      REFRACTION_OFFSET_X_PX,
+    y:
+      args.viewH / 2 -
+      (args.envHeight * coverScale) / 2 -
+      args.boardViewY +
+      REFRACTION_OFFSET_Y_PX,
+    scale: coverScale,
+  }
 }
 
 /**

@@ -81,6 +81,15 @@ export const WATER_MASK_EDGE_BLUR_PX = 8
  * Canvas に依存しない純粋関数 (マスク生成とテストが共有する)。
  */
 export function waterMaskAlphaFactor(u: number, v: number): number {
+  return 1 - (1 - WATER_MASK_ALPHA) * waterRegionFactor(u, v)
+}
+
+/**
+ * UV 座標に対する水域係数 (Issue #79): BEAKER_INNER の内側で 1、
+ * 外で 0、縁は {@link WATER_MASK_EDGE_BLUR_PX} の帯で smoothstep 遷移。
+ * 屈折スプライトのマスク生成とテストが共有する純粋関数。
+ */
+export function waterRegionFactor(u: number, v: number): number {
   const blurU = WATER_MASK_EDGE_BLUR_PX / FEATHER_MASK_WIDTH
   const blurV = WATER_MASK_EDGE_BLUR_PX / FEATHER_MASK_HEIGHT
   // 矩形の内側への距離 (UV)。負なら矩形の外。
@@ -92,14 +101,217 @@ export function waterMaskAlphaFactor(u: number, v: number): number {
   )
   // inside: -0.5 (帯の外端) .. 0.5 (帯の内端) を 0..1 に正規化して smoothstep。
   const t = Math.min(1, Math.max(0, inside + 0.5))
-  const s = t * t * (3 - 2 * t)
-  return 1 - (1 - WATER_MASK_ALPHA) * s
+  return t * t * (3 - 2 * t)
+}
+
+/** 屈折用に env をぼかす量 [env テクスチャ px] (Issue #79、読み込み時事前計算)。 */
+export const REFRACTION_BLUR_PX = 6
+/** 屈折スプライトのビュー論理 px でのずらし量 (Issue #79)。レンズで位置がずれる見え方。 */
+export const REFRACTION_OFFSET_X_PX = 3
+export const REFRACTION_OFFSET_Y_PX = 2
+
+/**
+ * 底ガラスバンドの開始位置: BEAKER_INNER.bottom からプレート高さ比で
+ * この分だけ上からバンドが始まる (Issue #79)。
+ */
+export const BASE_GLASS_RISE_RATIO = 0.02
+/** 底ガラスバンドの最大 alpha (プレート底面 v=1 でこの値、Issue #79)。 */
+export const BASE_GLASS_MAX_ALPHA = 0.45
+
+/**
+ * プレート UV の v に対する底ガラス係数 (Issue #79、純粋関数)。
+ * バンド開始 (bottom - BASE_GLASS_RISE_RATIO) より上は 0、そこから
+ * v=1 (プレート底面) で 1 になるよう smoothstep する。
+ */
+export function baseGlassFactor(v: number): number {
+  const v0 = BEAKER_INNER.bottom - BASE_GLASS_RISE_RATIO
+  if (v <= v0) return 0
+  if (v >= 1) return 1
+  const t = (v - v0) / (1 - v0)
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * 底ガラス帯の縁フェード幅 (UV 比、Issue #79 レビュー S2)。
+ * フェザーマスクの外周フェード (各辺 12%) と同じ値で、帯の左右端と
+ * 下端が写真の溶け方と揃ってフェードするよう、テクスチャ生成時に
+ * alpha へ焼き込む (帯はプレートの下端 12% 帯とほぼ重なるため)。
+ */
+export const BASE_GLASS_EDGE_FADE_RATIO = 0.12
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value))
+}
+
+/**
+ * 底ガラス帯の縁係数 (Issue #79、純粋関数): 左右端と下端で
+ * {@link BASE_GLASS_EDGE_FADE_RATIO} の幅だけ直線フェードする。
+ * フェザーマスクが destination-out グラデーションを辺ごとに順に
+ * 掛けるのと同じく、各辺の係数の積で表す。帯の上端側は
+ * {@link baseGlassFactor} の smoothstep が 0 から立ち上がるため
+ * 縦方向のフェードは下端のみ。
+ */
+export function baseGlassEdgeFactor(u: number, v: number): number {
+  const r = BASE_GLASS_EDGE_FADE_RATIO
+  return clamp01(u / r) * clamp01((1 - u) / r) * clamp01((1 - v) / r)
+}
+
+/**
+ * プレート UV に対する底ガラス帯の alpha (Issue #79、純粋関数)。
+ * 縦方向の濃さ ({@link baseGlassFactor} × {@link BASE_GLASS_MAX_ALPHA})
+ * に縁係数 ({@link baseGlassEdgeFactor}) を掛けたもの。テクスチャ生成と
+ * テストが共有する。
+ */
+export function baseGlassAlpha(u: number, v: number): number {
+  return baseGlassFactor(v) * BASE_GLASS_MAX_ALPHA * baseGlassEdgeFactor(u, v)
 }
 
 let beakerTexture: Texture | null = null
 let envTexture: Texture | null = null
 let causticsTexture: Texture | null = null
 let featherTexture: Texture | null = null
+let refractedEnvTexture: Texture | null = null
+let waterRegionMaskTexture: Texture | null = null
+let contactShadowTexture: Texture | null = null
+let baseGlassTexture: Texture | null = null
+
+/**
+ * env 画像を Canvas に描き blur を掛けた屈折用テクスチャ (Issue #79)。
+ * 読み込み時に一度だけ事前生成し、毎フレームの処理は使わない。
+ * 描画可能な画像ソースが無い・例外時は null (blur なしコピーも作らない:
+ * 鮮明なコピーを重ねても屈折にはならず無駄なため)。
+ */
+function createRefractedEnvTexture(env: Texture | null): Texture | null {
+  try {
+    if (!env || typeof document === 'undefined') return null
+    const resource = (
+      env.source as unknown as {
+        resource?: CanvasImageSource & { width: number; height: number }
+      }
+    )?.resource
+    if (!resource || !(resource.width > 0) || !(resource.height > 0)) {
+      return null
+    }
+    const canvas = document.createElement('canvas')
+    canvas.width = resource.width
+    canvas.height = resource.height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    // Canvas 2D filter 対応の有無はプロパティの存在で判定する
+    // (未対応環境 = Safari 17 以前等では ctx.filter 自体が無い)。
+    // 未対応なら blur なしの鮮明なコピーが屈折として重なってしまう
+    // (ずれた二重像になる) ため、屈折テクスチャ自体を作らない
+    // (doc コメント通り)。
+    if (typeof ctx.filter !== 'string') return null
+    ctx.filter = `blur(${REFRACTION_BLUR_PX}px)`
+    ctx.drawImage(resource, 0, 0)
+    return Texture.from(canvas)
+  } catch {
+    return null
+  }
+}
+
+/** 水域だけを抜くマスク (屈折スプライト用、フェザーマスクと同じ流儀)。 */
+function createWaterRegionMaskTexture(): Texture | null {
+  try {
+    if (typeof document === 'undefined') return null
+    const width = FEATHER_MASK_WIDTH
+    const height = FEATHER_MASK_HEIGHT
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    const image = ctx.createImageData(width, height)
+    const data = image.data
+    for (let y = 0; y < height; y++) {
+      const v = (y + 0.5) / height
+      for (let x = 0; x < width; x++) {
+        const u = (x + 0.5) / width
+        const i = (y * width + x) * 4
+        data[i] = 255
+        data[i + 1] = 255
+        data[i + 2] = 255
+        data[i + 3] = Math.round(255 * waterRegionFactor(u, v))
+      }
+    }
+    ctx.putImageData(image, 0, 0)
+    return Texture.from(canvas)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 接地影テクスチャ (Issue #79): 放射グラデーションの柔らかい楕円影。
+ * 色は DESIGN.md §6/§7 の規約で純黒を使わず紺紫系の濃色にする。
+ */
+function createContactShadowTexture(): Texture | null {
+  try {
+    if (typeof document === 'undefined') return null
+    const canvas = document.createElement('canvas')
+    canvas.width = 256
+    canvas.height = 64
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    ctx.save()
+    ctx.translate(128, 32)
+    ctx.scale(1, 64 / 256)
+    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, 128)
+    grad.addColorStop(0, 'rgba(10,8,28,0.9)')
+    grad.addColorStop(0.55, 'rgba(10,8,28,0.45)')
+    grad.addColorStop(1, 'rgba(10,8,28,0)')
+    ctx.fillStyle = grad
+    ctx.fillRect(-128, -128, 256, 256)
+    ctx.restore()
+    return Texture.from(canvas)
+  } catch {
+    return null
+  }
+}
+
+/** 底ガラステクスチャの寸法 (Issue #79)。縁フェードを焼き込むため 2D にする。 */
+const BASE_GLASS_TEXTURE_WIDTH = 256
+const BASE_GLASS_TEXTURE_HEIGHT = 64
+
+/**
+ * 底ガラスバンド用テクスチャ (Issue #79): 濃色 rgb(13,16,44) の全面に、
+ * {@link baseGlassAlpha} を画素ごとに alpha として焼き込む。縦の濃さに
+ * 加え左右・下端の縁フェードも含むため、帯を無マスクで重ねても矩形の
+ * 硬い縁が写真の外側に出ない (レビュー S2)。
+ */
+function createBaseGlassTexture(): Texture | null {
+  try {
+    if (typeof document === 'undefined') return null
+    const width = BASE_GLASS_TEXTURE_WIDTH
+    const height = BASE_GLASS_TEXTURE_HEIGHT
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    // バンド帯 [v0, 1] の範囲で使うため、テクスチャ全体がその帯に
+    // 対応するよう v を帯範囲に写して係数を評価する。
+    const v0 = BEAKER_INNER.bottom - BASE_GLASS_RISE_RATIO
+    const image = ctx.createImageData(width, height)
+    const data = image.data
+    for (let y = 0; y < height; y++) {
+      const v = v0 + ((y + 0.5) / height) * (1 - v0)
+      for (let x = 0; x < width; x++) {
+        const u = (x + 0.5) / width
+        const i = (y * width + x) * 4
+        data[i] = 13
+        data[i + 1] = 16
+        data[i + 2] = 44
+        data[i + 3] = Math.round(255 * baseGlassAlpha(u, v))
+      }
+    }
+    ctx.putImageData(image, 0, 0)
+    return Texture.from(canvas)
+  } catch {
+    return null
+  }
+}
 
 /**
  * 写真プレートの縁を溶かすためのフェザーマスク (矩形フェザー)。
@@ -205,6 +417,10 @@ export async function loadPlates(): Promise<void> {
   }
   // フェザーマスクはコード生成 (Canvas) で画像読み込みとは独立。
   featherTexture = createFeatherTexture()
+  // 屈折用テクスチャも読み込み時に事前生成する (Issue #79)。
+  // 水域マスク / 接地影 / 底ガラスは各 getter の初回アクセス時に
+  // 遅延生成する (生成は一度きりで毎フレームではない)。
+  refractedEnvTexture = createRefractedEnvTexture(envTexture)
 }
 
 export function getBeakerTexture(): Texture | null {
@@ -221,4 +437,33 @@ export function getCausticsTexture(): Texture | null {
 
 export function getFeatherTexture(): Texture | null {
   return featherTexture
+}
+
+/** 屈折用に事前ぼかしした env テクスチャ (Issue #79)。未生成時は null。 */
+export function getRefractedEnvTexture(): Texture | null {
+  return refractedEnvTexture
+}
+
+/** 水域マスク (屈折スプライト用、Issue #79)。遅延生成・null 安全。 */
+export function getWaterRegionMaskTexture(): Texture | null {
+  if (!waterRegionMaskTexture) {
+    waterRegionMaskTexture = createWaterRegionMaskTexture()
+  }
+  return waterRegionMaskTexture
+}
+
+/** 接地影の共有テクスチャ (Issue #79)。遅延生成・null 安全。 */
+export function getContactShadowTexture(): Texture | null {
+  if (!contactShadowTexture) {
+    contactShadowTexture = createContactShadowTexture()
+  }
+  return contactShadowTexture
+}
+
+/** 底ガラスバンドの共有テクスチャ (Issue #79)。遅延生成・null 安全。 */
+export function getBaseGlassTexture(): Texture | null {
+  if (!baseGlassTexture) {
+    baseGlassTexture = createBaseGlassTexture()
+  }
+  return baseGlassTexture
 }

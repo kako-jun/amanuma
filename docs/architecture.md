@@ -274,6 +274,17 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 - **セーブ形式**: `overflowBlock` は gameStateCodec が任意項目として検証・復元する (無ければ「はみ出し無し」)。追加項目のみで破壊的変更ではないため `GAME_STATE_FORMAT_VERSION` は 2 のまま据え置く。
 - **連鎖途中でセーブされたはみ出しの復元セマンティクス (現状仕様)**: 連鎖の途中でセーブされ復元されたはみ出しブロックは、それを生んだ連鎖の確定判定 (沈み込み・消去・水面ルールでの gameover 判定) を受けないまま持ち越され、次のブロックの連鎖が終了した時点で水面ルールにより判定される (その連鎖で自列の下が消えて沈み込めば解消し、残っていれば gameover)。また、連鎖ステップ内の `clearCells` 後・`applyGravity` 前の窓でセーブされた場合は、自列に空きがあってもはみ出しが row -1 に浮いたまま描画される期間が生じ得る (重力は次ブロックの連鎖で消去ステップが実際に回る場合に限って適用される。その連鎖で消去が無ければ重力は適用されず、はみ出しはそのまま残り、連鎖終了後の水面ルール判定を受ける)。いずれの場合もソフトロックにはならない: 次ブロックは通常通りスポーンされ、ゲームは進行する。
 
+### ガラスの実在感レイヤー (Issue #79)
+
+描画のみの追加で、GameState・物理・ルールには触らない。係数と幾何はすべて純粋関数 + 名前付き定数に切り出し、共有描画経路 (`PlayerBoard` / `BeakerPlate`) でシングル (横長・縦持ち) / 対戦に一貫適用する。
+
+- **屈折**: `plates.ts` が読み込み時に env 画像へ Canvas `filter: blur(REFRACTION_BLUR_PX = 6)` を掛けた屈折用テクスチャを事前生成する (`getRefractedEnvTexture`、毎フレーム処理なし、例外・未対応時は null)。`filter` 対応の有無は `typeof ctx.filter !== 'string'` で検出する (プロパティの存在検出であり、プロパティを公開しつつ適用しない実装では鮮明なコピーが通ってしまうが、対象は通常の 2D canvas・出荷ブラウザで、その範囲では正しく機能する)。未対応環境 (Safari 17 以前等) では blur なしの鮮明なコピーを作らず null に落とす (鮮明なコピーをずらして重ねると屈折ではなく二重像になるため)。`BeakerPlate.setBackdropContext({ boardViewX, boardViewY, viewW, viewH })` が設定された場合のみ、`layout.ts` の純粋関数 `refractionSpritePlacement` (ステージ背景と同じ cover 変換 + `REFRACTION_OFFSET_X/Y_PX` = +3/+2) で配置した屈折スプライトと、水域マスク (`waterRegionFactor` から生成、変換は back のフェザーマスクと同一) を返す。`PlayerBoard.setBackdropContext` がパススルーし、スプライトを plate back の直前に差し込む。配線は `main.ts` の `placeSingleBoard()` (リサイズ毎、シングル横長・縦持ち)、`VersusScene.initWithStates` (versusLayout の p1/p2 原点)、`GameScene` 旧互換モードの `initWithState` (singleBoardPosition)。未配線の経路は屈折なしで従来通り動く。
+- **接地影**: `PlayerBoard` の最背面に `BeakerPlate.getShadowSprite()` を置く。テクスチャは `plates.ts` の `getContactShadowTexture` (放射グラデーション、紺紫系 `rgb(10,8,28)`、共有 1 枚)、矩形は `layout.ts` の純粋関数 `contactShadowRect` (プレート底面を中心線、幅 = プレート幅 × `CONTACT_SHADOW_WIDTH_RATIO`、高さ `CONTACT_SHADOW_HEIGHT_PX`)、alpha は `CONTACT_SHADOW_ALPHA`。タイトル画面のヒーロービーカーは `BeakerPlate` を使わないため対象外。
+- **厚い底ガラス**: `BeakerPlate.getBaseGlassSprite()` を plate back の直後 (ブロック・コースティクスより前) に重ねる。係数は `plates.ts` の純粋関数 `baseGlassFactor(v)` (バンド開始 = `BEAKER_INNER.bottom` − `BASE_GLASS_RISE_RATIO`、v=1 で 1 の smoothstep)、テクスチャは `getBaseGlassTexture` (2D テクスチャに `baseGlassAlpha(u, v)` を画素ごとに焼き込み、alpha = factor × `BASE_GLASS_MAX_ALPHA` × `baseGlassEdgeFactor` — 左右・下端にフェザーマスクと同じ 12% の縁フェードを含むため、無マスクで重ねても帯の矩形の縁が見えない)。
+- **ブロック内部の透過**: `glassBlock.ts` の本体 α 停止点を名前付き定数 `GLASS_BODY_ALPHA_TOP/MID/BOTTOM` (0.50/0.44/0.60) に切り出し一段下げた。数字レイヤーと表面層は不変。
+- **積層順 (PlayerBoard 内)**: 接地影 → 屈折スプライト (+水域マスク) → ビーカー写真 (+フェザーマスク) → 底ガラス帯 → BeakerFrame back → BoardRenderer → 水面 → 泡 → コースティクス → BeakerFrame front → Next。
+- **監視点 (単一責務)**: `BeakerPlate` の保持スプライトは 7 種 (back / backMask / overlay / 屈折 / 屈折マスク / 接地影 / 底ガラス) になった。現状は凝集の範囲内で許容するが、次にプレート系レイヤーを足すときは別ホルダへの分離を検討する。
+
 ### 水面ラインの可読性 (Issue #71 の判断)
 
 水面は `WaterSurface` が既に薄く低 alpha で描画している (DESIGN.md 公認の例外)。プレイ中に「ここから上がアウト」と読めるかについては、追加のベクター描画は行わないと判断した。理由: (1) はみ出しブロックと落下中ブロックは水面ラインの上に実際に描かれるため、ラインを跨ぐ/上に乗る見た目自体が境界のキューになる。(2) 落下ブロックは全て水面より上 (空中フェーズ) から現れるため、水面が「入ってはいけない側」の境界として繰り返し提示される。(3) これ以上のマーカーや帯は写真プレートと競合し、DESIGN.md の「コードは単純形状だけを描く」原則と最小キューの方針に反する。
