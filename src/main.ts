@@ -474,6 +474,7 @@ async function bootstrap(): Promise<void> {
         sound.playBgm('bgm-result', { fadeMs: 500, loop: false })
         break
       case 'options':
+        touch.setTapSplitProvider(null)
         activeUnsub = optionsScene.attachInputs(keyboard)
         // BGM は切り替えない (タイトルの bgm-title をそのまま鳴らし続ける)。
         break
