@@ -8,11 +8,15 @@
  * - step 後に row < -2 になる場合だけ row=-2 にクランプし、
  *   上向き速度を -v * 0.5 に反転する。row=-2 ちょうどでは何も起きない。
  * - 空中区間 (中心が水面より上, Issue #75) は浮力・抵抗なしの自由落下
- *   (a = 18)。水中では従来式 a = 12 - 1.6 * v。v は ±12 にクランプ、
- *   dt は最大 50ms。
+ *   (a = 18)。水中では従来式 a = 12 - 1.6 * v。ただし入水ゾーン
+ *   (水面から ENTRY_DRAG_DEPTH_ROWS の深さ, Issue #81) では追加抵抗
+ *   ENTRY_DRAG * fade (fade は深さの smoothstep、水面で 1 → 下端で 0) が
+ *   抵抗係数に上乗せされる。v は ±12 にクランプ、dt は最大 50ms。
  */
 import { describe, expect, it } from 'vitest'
 import {
+  ENTRY_DRAG,
+  ENTRY_DRAG_DEPTH_ROWS,
   WATER_BUOYANCY,
   WATER_DRAG,
   WATER_GRAVITY,
@@ -196,7 +200,7 @@ describe('stepUnderwaterPhysics の空中フェーズ間隔と着水 (Issue #75 
     expect(state.fallingBlock!.velocity).toBeCloseTo(5 + WATER_GRAVITY * 0.016)
   })
 
-  it('E3b: WATER_ENTRY_ROW ちょうど (row=-0.5) では水中式 a = g - b - c*v に切り替わる', () => {
+  it('E3b: WATER_ENTRY_ROW ちょうど (row=-0.5) では水中式に切り替わり、入水抵抗が最大 (fade=1) で効く', () => {
     const state = makeState({
       value: 1,
       col: 2,
@@ -204,13 +208,14 @@ describe('stepUnderwaterPhysics の空中フェーズ間隔と着水 (Issue #75 
       velocity: 5,
     })
     stepUnderwaterPhysics(state, 16)
-    const a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * 5
+    // Issue #81: 水面では fade=1 のため抵抗係数は WATER_DRAG + ENTRY_DRAG。
+    const a = WATER_GRAVITY - WATER_BUOYANCY - (WATER_DRAG + ENTRY_DRAG) * 5
     expect(state.fallingBlock!.velocity).toBeCloseTo(5 + a * 0.016)
     // 自由落下だった場合の速度より小さい (切り替わったことの裏付け)。
     expect(state.fallingBlock!.velocity).toBeLessThan(5 + WATER_GRAVITY * 0.016)
   })
 
-  it('E3c: WATER_ENTRY_ROW の直下 (row=-0.49) でも水中式が維持される', () => {
+  it('E3c: WATER_ENTRY_ROW の直下 (row=-0.49) でも水中式 + 入水抵抗 (fade≈1) が維持される', () => {
     const state = makeState({
       value: 1,
       col: 2,
@@ -218,7 +223,11 @@ describe('stepUnderwaterPhysics の空中フェーズ間隔と着水 (Issue #75 
       velocity: 5,
     })
     stepUnderwaterPhysics(state, 16)
-    const a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * 5
+    // Issue #81: 深さ 0.01 では fade = 1 - smoothstep(0.01 / DEPTH) ≈ 1。
+    const t = 0.01 / ENTRY_DRAG_DEPTH_ROWS
+    const fade = 1 - t * t * (3 - 2 * t)
+    const a =
+      WATER_GRAVITY - WATER_BUOYANCY - (WATER_DRAG + ENTRY_DRAG * fade) * 5
     expect(state.fallingBlock!.velocity).toBeCloseTo(5 + a * 0.016)
   })
 })

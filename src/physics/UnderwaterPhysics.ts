@@ -17,20 +17,51 @@ import { SPAWN_ROW, WATER_ENTRY_ROW } from '../game/spawn'
  * - WATER_GRAVITY: 下向き重力加速度 [row/s^2]。通常重力より弱め。
  * - WATER_BUOYANCY: 上向き浮力 [row/s^2]。重力の約 1/3 で、ブロックは沈む方向。
  * - WATER_DRAG: 粘性抵抗係数 [1/s]。速度に比例した減衰、大きいほどブレーキ強。
+ * - ENTRY_DRAG: 入水ゾーンで追加される粘性抵抗係数 [1/s] (Issue #81)。
+ * - ENTRY_DRAG_DEPTH_ROWS: 入水ゾーンの深さ [row] (Issue #81)。
  * - MAX_VELOCITY: 終端速度の安全上限 [row/s]。
  *
  * 空中区間 (Issue #75): ブロック中心が水面より上 (`row < WATER_ENTRY_ROW`)
  * にある間は水の中ではないため、浮力・粘性抵抗を適用せず重力のみの
  * 自由落下にする (加速度 = WATER_GRAVITY = 18 row/s^2)。スポーン位置
  * (row=-2) から中心が水面を跨ぐ (row=-0.5) までの 1.5 セルを静止から
- * 落ちると約 0.41 秒・着水速度 約 7.3 row/s で、水中物理の終端速度
- * (約 7.5 row/s) とほぼ揃うため、着水で急に減速せず「間延びしない短い
- * 落下」になる。水中に入ったステップから従来の浮力・抵抗モデルに戻る。
+ * 落ちると約 0.41 秒・着水速度 約 7.3 row/s で、「間延びしない短い落下」
+ * になる。
+ *
+ * 入水ゾーン (Issue #81): 水中に入った直後の深さ
+ * `ENTRY_DRAG_DEPTH_ROWS` (1.5 row) の区間では、通常の粘性抵抗に加えて
+ * `ENTRY_DRAG` の追加抵抗が働き、ブロックは着水速度 (約 7.3 row/s) から
+ * 約 5.0 row/s まで「ほわっと」減速してから、ゾーンを抜けた後に水中
+ * 終端速度 (約 7.5 row/s) へ再加速して沈む。追加抵抗の係数 (fade) は
+ * 水面で最大 (1) になり、深さに対する smoothstep
+ * (`fade = 1 - (3t^2 - 2t^3)`, `t = 深さ / ENTRY_DRAG_DEPTH_ROWS`) で
+ * ゾーン下端で 0 に滑らかに消えるため、ゾーン退出時に加速度は跳ねない。
+ * 状態は持たず深さだけから導出するので、セーブ復元 (row から導出) の
+ * 設計には影響しない。ゾーンより深い水中では従来の浮力・抵抗モデルに
+ * 戻る。
  */
 export const WATER_GRAVITY = 18.0
 export const WATER_BUOYANCY = 6.0
 export const WATER_DRAG = 1.6
+export const ENTRY_DRAG = 4.0
+export const ENTRY_DRAG_DEPTH_ROWS = 1.5
 export const MAX_VELOCITY = 12.0
+
+/**
+ * 入水ゾーン内の追加抵抗係数 (0〜1) をブロック中心の深さから導出する。
+ *
+ * `row` が水面 (`WATER_ENTRY_ROW`) から `ENTRY_DRAG_DEPTH_ROWS` の深さに
+ * ある間だけ 0 より大きく、水面で 1、ゾーン下端で 0。smoothstep で
+ * 補間するため下端の前後で加速度が不連続に跳ねない (Issue #81)。
+ */
+function entryDragFade(row: number): number {
+  const depth = row - WATER_ENTRY_ROW
+  if (depth <= 0) return 1
+  if (depth >= ENTRY_DRAG_DEPTH_ROWS) return 0
+  const t = depth / ENTRY_DRAG_DEPTH_ROWS
+  const smoothstep = t * t * (3 - 2 * t)
+  return 1 - smoothstep
+}
 
 /** タブ非アクティブ復帰時などのスパイク対策で、1 ステップで許容する最大 deltaMS。 */
 const MAX_STEP_MS = 50
@@ -65,6 +96,9 @@ export function stepUnderwaterPhysics(state: GameState, deltaMS: number): void {
 
   // semi-implicit Euler: velocity を先に更新してから row を更新する。
   // 水中: a = g - b - c * v  (符号は下向きを + として定義)。
+  // 入水ゾーン (Issue #81): 水面から ENTRY_DRAG_DEPTH_ROWS の深さまでは
+  // 抵抗係数に ENTRY_DRAG * fade (fade は深さの smoothstep) を上乗せし、
+  // 着水直後だけほわっと減速させる。状態を持たず深さから導出する。
   // 空中 (中心が水面より上, Issue #75): 浮力・抵抗なしの自由落下 a = g。
   // 区間の判定はステップ開始時点の row で行う (意図した設計)。そのため
   // 速度が大きいステップ (最大 12 row/s × 50ms = 0.6 セル) では、水面を
@@ -74,7 +108,10 @@ export function stepUnderwaterPhysics(state: GameState, deltaMS: number): void {
   const aNet =
     falling.row < WATER_ENTRY_ROW
       ? WATER_GRAVITY
-      : WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * falling.velocity
+      : WATER_GRAVITY -
+        WATER_BUOYANCY -
+        (WATER_DRAG + ENTRY_DRAG * entryDragFade(falling.row)) *
+          falling.velocity
   let nextVelocity = falling.velocity + aNet * dt
 
   // 終端速度の安全上限。物理パラメータ的にも MAX_VELOCITY を超えないはずだが、
