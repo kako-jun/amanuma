@@ -249,6 +249,9 @@ async function bootstrap(): Promise<void> {
     const layout = singleLayout(layoutMode, bw, bh)
     gameScene.board.x = SCENE_TRANSFORMS.single.x - viewW / 2 + layout.boardX
     gameScene.board.y = SCENE_TRANSFORMS.single.y - viewH / 2 + layout.boardY
+    // スコア表示 (Issue #83): 盤面の子なので、再配置のたびにビュー右上に
+    // 来るよう盤面ローカル座標を引き直す。
+    gameScene.layoutScoreDisplay(viewW, layout.boardX, layout.boardY)
     // 屈折 (Issue #79): リサイズ毎に盤面のビュー原点を配線し直す。
     gameScene.board.setBackdropContext({
       boardViewX: layout.boardX,
