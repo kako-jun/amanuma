@@ -100,12 +100,12 @@ describe('TouchManager', () => {
     expect(received).toEqual(['left'])
   })
 
-  it('上スワイプはコマンドなし扱いでタップに倒れる', () => {
+  it('上スワイプ (>= 50px、縦支配) → hardDrop (Issue #84 で追加)', () => {
     fire('pointerdown', { clientX: 50, clientY: 400 })
     fire('pointermove', { clientX: 50, clientY: 100 })
     fire('pointerup', { clientX: 50, clientY: 100 })
-    // dy が負なので drop ではない。タップ扱いで left (開始 x=50 が左半分)。
-    expect(received).toEqual(['left'])
+    // Issue #84 以前はコマンドなしでタップに倒れていた方向。
+    expect(received).toEqual(['hardDrop'])
   })
 
   it('横優勢のスワイプは drop にならない (タップ扱いで開始位置の左右で判定)', () => {

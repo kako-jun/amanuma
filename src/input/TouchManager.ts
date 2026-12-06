@@ -4,19 +4,25 @@
  * 親 Issue #10 の方針:
  *   - バーチャルパッドは採用しない (kako-jun 明示拒否)
  *   - 画面エリアに意味を持たせる
- *     - 落下ブロックより左のタップ → 'left'
- *     - 落下ブロックより右のタップ → 'right'
- *     - 下スワイプ (>= 50px) → 'drop'
  *
- * 左右判定の分割基準 (Issue #84):
+ * ジェスチャとコマンドの対応 (Issue #84 で 4 方向化):
+ *   - 下スワイプ (>= 50px、縦支配) → 'drop' (ソフトドロップ)
+ *   - 上スワイプ (>= 50px、縦支配) → 'hardDrop' (ハードドロップ)
+ *   - タップは落下ブロックの矩形を基準に分類する (下記)。
+ *
+ * タップ分類の基準 (Issue #84):
  *   - 既定は落下ブロック自体を基準にする。呼び出し側が
- *     `setTapSplitProvider` で落下ブロックの横スパン (canvas CSS px
- *     座標系) を返す provider を設定し、provider が非 null のスパンを
+ *     `setTapSplitProvider` で落下ブロックの矩形 (canvas CSS px
+ *     座標系) を返す provider を設定し、provider が非 null の矩形を
  *     返したタップはブロック基準で判定する。
- *     - x < span.startPx → 'left'
- *     - x > span.endPx → 'right'
- *     - スパン内 (ブロック自身の横幅の範囲内, 左端〜右端) → 移動しない
- *       (コマンドなし)
+ *     - x < rect.startPx → 'left'
+ *     - x > rect.endPx → 'right'
+ *     - 列ストリップ内 (startPx <= x <= endPx):
+ *       - y < rect.topPx → 'hardDrop'
+ *       - y > rect.bottomPx → 'drop'
+ *       - 矩形内 (ブロック自身の上) → 移動しない (コマンドなし)
+ *     上下ゾーンは列ストリップ内のみに存在する (誤爆防止の確定仕様)。
+ *     ストリップ外のタップは上下位置によらず左右移動になる。
  *   - provider 未設定、または provider が null を返したとき (落下
  *     ブロックが存在しない場面) は、従来の画面 (canvas) 半分ルールに
  *     フォールバックする。provider が例外を投げた場合も同様に、
@@ -25,44 +31,53 @@
  *     左右移動が失われてはならないため)。
  *     - x < (canvas.clientWidth / 2) → 'left'
  *     - else → 'right'
+ *   - スワイプ判定は provider 評価より優先する (フォールバック時も同じ)。
  *
  * PointerEvent (pointerdown / pointermove / pointerup) を購読し、
  * touchstart / mousedown を統一して扱う。
  *
  * 判定アルゴリズム (pointerup 時):
  *   - 縦移動 dy >= swipeThresholdPx かつ |dy| > |dx| → 'drop'
- *   - それ以外 (移動量が小さい or 横優勢) → 開始時の x で左右判定
+ *   - 縦移動 dy <= -swipeThresholdPx かつ |dy| > |dx| → 'hardDrop'
+ *   - それ以外 (移動量が小さい or 横優勢) → 開始位置でタップ分類
  *     (ブロック基準、無ければ画面半分ルール。上記参照)
  *
  * 注: pointerup を見て判定するため、長押しで指を離した時点で発火する。
  * ドラッグ中の予測発火はしない (誤動作回避)。
  */
 
-export type TouchCommand = 'left' | 'right' | 'drop'
+export type TouchCommand = 'left' | 'right' | 'drop' | 'hardDrop'
 
 export interface TouchManagerOptions {
   /** 下スワイプ判定の最小縦距離 (px)。既定 50。 */
   swipeThresholdPx?: number
 }
 
-/** 落下ブロックの横スパン (canvas CSS px 座標系, Issue #84)。 */
-export interface TapSplitSpan {
+/** 落下ブロックの矩形 (canvas CSS px 座標系, Issue #84)。 */
+export interface TapSplitRect {
   /** ブロックの左端 [px]。 */
   startPx: number
   /** ブロックの右端 [px]。 */
   endPx: number
+  /** ブロックの上端 [px]。空中フェーズでは負値になりうる。 */
+  topPx: number
+  /** ブロックの下端 [px]。 */
+  bottomPx: number
 }
 
 /**
- * タップ左右判定の分割スパン provider (Issue #84)。
+ * タップ分類の基準矩形 provider (Issue #84)。
  *
- * 引数は canvas の CSS 幅 [px]。落下ブロックが存在すればその横スパンを
- * 返し、存在しなければ null を返す (null のときは画面半分ルールに
+ * 引数は canvas の CSS 幅・高 [px]。落下ブロックが存在すればその矩形を
+ * 返し、存在しなければ null を返す (null のときはタップが画面半分ルールに
  * フォールバックする)。provider が例外を投げた場合も、null を返した
  * ものとして画面半分ルールにフォールバックする。pointerup のたびに
  * 評価されるため、呼び出し側は最新状態を参照する closure を渡せばよい。
  */
-export type TapSplitProvider = (canvasWidthPx: number) => TapSplitSpan | null
+export type TapSplitProvider = (
+  canvasWidthPx: number,
+  canvasHeightPx: number
+) => TapSplitRect | null
 
 interface ActivePointer {
   id: number
@@ -143,7 +158,7 @@ export class TouchManager {
 
     this.active = null
 
-    const cmd = this.classifyGesture(active.startX, dx, dy)
+    const cmd = this.classifyGesture(active.startX, active.startY, dx, dy)
     if (cmd === null) return
     for (const h of [...this.handlers]) {
       h(cmd)
@@ -182,7 +197,7 @@ export class TouchManager {
   }
 
   /**
-   * タップ左右判定の分割スパン provider を設定する (Issue #84)。
+   * タップ分類の基準矩形 provider を設定する (Issue #84)。
    *
    * シーン切り替え時に呼び出し側 (main.ts) が設定する。null を渡すと
    * provider を解除し、左右判定は画面半分ルールに戻る。
@@ -208,12 +223,14 @@ export class TouchManager {
   /**
    * ジェスチャ分類。
    *
-   * - 下スワイプ判定: dy >= threshold かつ |dy| > |dx|
-   *   (上スワイプはコマンドなし。横優勢ならタップ扱いに倒す。)
-   * - それ以外: 開始 x の左右でタップ方向を決める (Issue #84)。
-   *   - provider が落下ブロックのスパンを返したらブロック基準:
-   *     スパンより左 → 'left'、右 → 'right'、スパン内 (ブロック自身の
-   *     横幅の範囲内) → null (移動しない)
+   * - 下スワイプ: dy >= threshold かつ |dy| > |dx| → 'drop'
+   * - 上スワイプ: dy <= -threshold かつ |dy| > |dx| → 'hardDrop'
+   *   (Issue #84 で追加。従来はコマンドなしだった方向)
+   * - それ以外はタップとして開始位置で分類する (Issue #84):
+   *   - provider が落下ブロックの矩形を返したらブロック基準:
+   *     矩形より左 → 'left'、右 → 'right'、列ストリップ内で矩形より
+   *     上 → 'hardDrop'、下 → 'drop'、矩形内 → null (移動しない)。
+   *     上下ゾーンは列ストリップ内のみ (ストリップ外は上下によらず左右)。
    *   - provider 未設定 / null 返却時、および provider が例外を投げた
    *     場合は画面半分ルールにフォールバック:
    *     x が左半分 (canvas 幅の半分未満) → 'left'、右半分 → 'right'
@@ -222,26 +239,33 @@ export class TouchManager {
    */
   private classifyGesture(
     startX: number,
+    startY: number,
     dx: number,
     dy: number
   ): TouchCommand | null {
     if (dy >= this.swipeThresholdPx && Math.abs(dy) > Math.abs(dx)) {
       return 'drop'
     }
+    if (dy <= -this.swipeThresholdPx && Math.abs(dy) > Math.abs(dx)) {
+      return 'hardDrop'
+    }
     const rect = this.getRect()
     if (rect === null) return null
     if (this.tapSplitProvider !== null) {
-      let span: TapSplitSpan | null = null
+      let blockRect: TapSplitRect | null = null
       try {
-        span = this.tapSplitProvider(rect.width)
+        blockRect = this.tapSplitProvider(rect.width, rect.height)
       } catch {
         // provider は任意の拡張なので、その例外で基本入力 (左右移動) を
         // 失わせない。例外は null 返却として扱い、下の半分ルールに落とす。
-        span = null
+        blockRect = null
       }
-      if (span !== null) {
-        if (startX < span.startPx) return 'left'
-        if (startX > span.endPx) return 'right'
+      if (blockRect !== null) {
+        if (startX < blockRect.startPx) return 'left'
+        if (startX > blockRect.endPx) return 'right'
+        // 列ストリップ内: 上下ゾーンはここでのみ判定する (誤爆防止)。
+        if (startY < blockRect.topPx) return 'hardDrop'
+        if (startY > blockRect.bottomPx) return 'drop'
         return null
       }
     }
