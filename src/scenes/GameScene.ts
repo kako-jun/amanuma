@@ -47,8 +47,8 @@ export class GameScene {
    *
    * 盤面 (PlayerBoard) の子として world に載せ、ビュー右上に来るよう
    * 盤面ローカル座標で配置する。配置の引き直しは `layoutScoreDisplay`。
-   * スタイルは DESIGN.md の Scores 規約 (Inter 24px / weight 700 /
-   * text-primary)。
+   * スタイルは DESIGN.md §3 Typography の表の Scores 規約
+   * (Inter 24px / weight 700 / text-primary)。
    */
   private readonly scoreText: Text
   /** 最後に表示したスコア。変化したフレームだけ文字列を再生成する。 */
@@ -165,7 +165,11 @@ export class GameScene {
       // Ticker は最初の一度だけ登録。
       if (!this.tickerFn) {
         this.tickerFn = (ticker: Ticker): void => {
-          this.board.update(ticker)
+          // 互換モードではこの内部 Ticker が唯一の進行経路なので、
+          // update 経由にし、スコア表示の追従 (refreshScoreText) も
+          // 外部統合モードと揃える。外部から update を併用すると
+          // 二重に進むのでしないこと (update の注意書き参照)。
+          this.update(ticker)
         }
         this.app.ticker.add(this.tickerFn)
       }
