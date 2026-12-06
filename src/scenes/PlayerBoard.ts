@@ -493,9 +493,13 @@ export class PlayerBoard extends Container {
   // ----------------------------------------------------------------------
 
   /**
-   * 1 連鎖完結後に「これだけ相手に送る」量を消費して返す。
+   * 現在までに溜まった「相手に送るお邪魔」の量を消費して返す。
    *
-   * 呼び出し側 (`VersusScene`) は本値を相手の `garbageReceived(n)` に流し込む。
+   * 保留量は消去ステップごとに `floor(消去数 / 3)` ずつ加算され
+   * (startChainSequence の onClear 参照)、呼び出し側 (`VersusScene` の
+   * transferGarbage) は各ステップの `onChain` 発火の中で本メソッドを呼び、
+   * そのステップ分を即時に相手の `garbageReceived(n)` へ流し込む。
+   * 連鎖の完結を待ってまとめて消費する方式ではない。
    */
   consumePendingGarbage(): number {
     const n = this.pendingGarbageOut
