@@ -429,8 +429,14 @@ describe('layout: refractionSpritePlacement (Issue #79)', () => {
       envWidth: 1024,
       envHeight: 1024,
     }
-    const p1 = refractionSpritePlacement({ ...base, boardViewX: layout.p1BoardX })
-    const p2 = refractionSpritePlacement({ ...base, boardViewX: layout.p2BoardX })
+    const p1 = refractionSpritePlacement({
+      ...base,
+      boardViewX: layout.p1BoardX,
+    })
+    const p2 = refractionSpritePlacement({
+      ...base,
+      boardViewX: layout.p2BoardX,
+    })
     expect(p2.x - p1.x).toBe(-336)
     expect(p2.y).toBe(p1.y)
   })
@@ -446,7 +452,10 @@ describe('layout: refractionSpritePlacement (Issue #79)', () => {
     }
     const p0 = refractionSpritePlacement(base)
     const px = refractionSpritePlacement({ ...base, boardViewX: 290 })
-    const py = refractionSpritePlacement({ ...base, boardViewY: BOARD_Y_LANDSCAPE + 10 })
+    const py = refractionSpritePlacement({
+      ...base,
+      boardViewY: BOARD_Y_LANDSCAPE + 10,
+    })
     expect(px.x - p0.x).toBe(-10)
     expect(px.y).toBe(p0.y)
     expect(py.y - p0.y).toBeCloseTo(-10, 10)
