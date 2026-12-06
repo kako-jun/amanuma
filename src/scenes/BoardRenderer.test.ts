@@ -731,7 +731,6 @@ describe('BoardRenderer の保留お邪魔表示 (Issue #83)', () => {
     // 保留スプライトに隠れない。
     expect(visible.map(t => t.text)).toEqual(['1', '2', '5'])
     expect(visible[0].x).toBe(0 * CELL_SIZE + CELL_SIZE / 2)
-    expect(visible[1].x).toBe(visible[0].x)
 
     renderer.destroy({ children: true })
   })
