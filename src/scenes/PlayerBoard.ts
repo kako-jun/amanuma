@@ -515,6 +515,59 @@ export class PlayerBoard extends Container {
     this.fastFallLatched = true
   }
 
+  /**
+   * ハードドロップ (Issue #84)。落下ブロックを着地行まで瞬間移動させ、
+   * あとは通常着地パス (update 内) と同一の結果にする。
+   *
+   * 「移動だけが瞬間」で、着水スプラッシュ・着地演出・音・連鎖起動の
+   * 規則は通常着地と揃える:
+   *   - 現在 row → 着地行で水面を跨ぎ、着地行が盤面内 (>= 0) の場合のみ
+   *     onEnterWater を 1 回発火する (既に水中なら発火しない。着地行が
+   *     -1 = はみ出しでも発火しない)。
+   *   - lockFallingBlock が実際に固定した場合 (fallingBlock が消えた
+   *     場合) のみ、着地行 >= 0 で onLand と block-land SFX を出す
+   *     (通常パスの「lock が no-op のとき演出・音を出さない」規則)。
+   *   - startChainSequence は lock が no-op でも起動する (通常パスと
+   *     同じ現行規則。終端 status の確定は従来通り連鎖継続内のみ)。
+   *   - fast-fall ラッチは着地で解除する。
+   */
+  tryHardDrop(): void {
+    const state = this.state
+    if (state === null) return
+    if (state.status !== 'playing') return
+    if (this.isChaining) return
+    const falling = state.fallingBlock
+    if (falling === null) return
+    // 空中フェーズ中なら終了させる (落下を経ずに直接着地する)。
+    if (this.airPhaseRemainingMs > 0) this.airPhaseRemainingMs = 0
+    const landingRow = findLandingRow(state)
+    if (landingRow === null) return
+    const prevRow = falling.row
+    const landedCol = falling.col
+    // 着水スプラッシュ: update の enteredWater 判定を「現在 row →
+    // 着地行」に対して適用する。
+    if (enteredWater(prevRow, landingRow) && landingRow >= 0) {
+      this.boardEffects?.onEnterWater(landedCol)
+    }
+    falling.row = landingRow
+    // 着地で fast-fall ラッチを解除する (Issue #84)。
+    this.fastFallLatched = false
+    lockFallingBlock(state)
+    const locked = state.fallingBlock === null
+    if (locked) {
+      // はみ出し着地 (landingRow = -1) は通常パスと同様 onLand を出さない。
+      if (landingRow >= 0) {
+        this.boardEffects?.onLand(landingRow, landedCol)
+      }
+      this.soundManager?.playSfx('block-land')
+    }
+    // 着水検知の前回行を通常パスと矛盾しないよう同期する (lock 成功時は
+    // スポーン継続が新ブロックの行で上書きする。no-op 時は着地行が
+    // 次フレームの prevRow になり、着水の誤発火・不発火を防ぐ)。
+    this.prevFallingRow = state.fallingBlock?.row ?? null
+    this.startChainSequence()
+  }
+
   /** P: playing ↔ paused 切替。cleared / gameover では無視。 */
   togglePause(): void {
     const state = this.state

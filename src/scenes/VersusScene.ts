@@ -226,6 +226,9 @@ export class VersusScene extends Container {
           case 'drop':
             this.p1.tryDrop()
             break
+          case 'hardDrop':
+            this.p1.tryHardDrop()
+            break
         }
       }
       unsubs.push(touch.onCommand(touchHandler))
