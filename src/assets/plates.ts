@@ -131,6 +131,41 @@ export function baseGlassFactor(v: number): number {
   return t * t * (3 - 2 * t)
 }
 
+/**
+ * 底ガラス帯の縁フェード幅 (UV 比、Issue #79 レビュー S2)。
+ * フェザーマスクの外周フェード (各辺 12%) と同じ値で、帯の左右端と
+ * 下端が写真の溶け方と揃ってフェードするよう、テクスチャ生成時に
+ * alpha へ焼き込む (帯はプレートの下端 12% 帯とほぼ重なるため)。
+ */
+export const BASE_GLASS_EDGE_FADE_RATIO = 0.12
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value))
+}
+
+/**
+ * 底ガラス帯の縁係数 (Issue #79、純粋関数): 左右端と下端で
+ * {@link BASE_GLASS_EDGE_FADE_RATIO} の幅だけ直線フェードする。
+ * フェザーマスクが destination-out グラデーションを辺ごとに順に
+ * 掛けるのと同じく、各辺の係数の積で表す。帯の上端側は
+ * {@link baseGlassFactor} の smoothstep が 0 から立ち上がるため
+ * 縦方向のフェードは下端のみ。
+ */
+export function baseGlassEdgeFactor(u: number, v: number): number {
+  const r = BASE_GLASS_EDGE_FADE_RATIO
+  return clamp01(u / r) * clamp01((1 - u) / r) * clamp01((1 - v) / r)
+}
+
+/**
+ * プレート UV に対する底ガラス帯の alpha (Issue #79、純粋関数)。
+ * 縦方向の濃さ ({@link baseGlassFactor} × {@link BASE_GLASS_MAX_ALPHA})
+ * に縁係数 ({@link baseGlassEdgeFactor}) を掛けたもの。テクスチャ生成と
+ * テストが共有する。
+ */
+export function baseGlassAlpha(u: number, v: number): number {
+  return baseGlassFactor(v) * BASE_GLASS_MAX_ALPHA * baseGlassEdgeFactor(u, v)
+}
+
 let beakerTexture: Texture | null = null
 let envTexture: Texture | null = null
 let causticsTexture: Texture | null = null
@@ -233,25 +268,43 @@ function createContactShadowTexture(): Texture | null {
   }
 }
 
-/** 底ガラスバンド用テクスチャ (Issue #79): 縦 1×256 のグラデーション。 */
+/** 底ガラステクスチャの寸法 (Issue #79)。縁フェードを焼き込むため 2D にする。 */
+const BASE_GLASS_TEXTURE_WIDTH = 256
+const BASE_GLASS_TEXTURE_HEIGHT = 64
+
+/**
+ * 底ガラスバンド用テクスチャ (Issue #79): 濃色 rgb(13,16,44) の全面に、
+ * {@link baseGlassAlpha} を画素ごとに alpha として焼き込む。縦の濃さに
+ * 加え左右・下端の縁フェードも含むため、帯を無マスクで重ねても矩形の
+ * 硬い縁が写真の外側に出ない (レビュー S2)。
+ */
 function createBaseGlassTexture(): Texture | null {
   try {
     if (typeof document === 'undefined') return null
-    const height = 256
+    const width = BASE_GLASS_TEXTURE_WIDTH
+    const height = BASE_GLASS_TEXTURE_HEIGHT
     const canvas = document.createElement('canvas')
-    canvas.width = 1
+    canvas.width = width
     canvas.height = height
     const ctx = canvas.getContext('2d')
     if (!ctx) return null
     // バンド帯 [v0, 1] の範囲で使うため、テクスチャ全体がその帯に
     // 対応するよう v を帯範囲に写して係数を評価する。
     const v0 = BEAKER_INNER.bottom - BASE_GLASS_RISE_RATIO
+    const image = ctx.createImageData(width, height)
+    const data = image.data
     for (let y = 0; y < height; y++) {
       const v = v0 + ((y + 0.5) / height) * (1 - v0)
-      const a = baseGlassFactor(v) * BASE_GLASS_MAX_ALPHA
-      ctx.fillStyle = `rgba(13,16,44,${a})`
-      ctx.fillRect(0, y, 1, 1)
+      for (let x = 0; x < width; x++) {
+        const u = (x + 0.5) / width
+        const i = (y * width + x) * 4
+        data[i] = 13
+        data[i + 1] = 16
+        data[i + 2] = 44
+        data[i + 3] = Math.round(255 * baseGlassAlpha(u, v))
+      }
     }
+    ctx.putImageData(image, 0, 0)
     return Texture.from(canvas)
   } catch {
     return null

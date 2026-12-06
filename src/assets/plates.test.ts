@@ -19,6 +19,7 @@ vi.mock('pixi.js', () => ({
 }))
 
 import {
+  BASE_GLASS_EDGE_FADE_RATIO,
   BASE_GLASS_MAX_ALPHA,
   BASE_GLASS_RISE_RATIO,
   BEAKER_INNER,
@@ -27,6 +28,8 @@ import {
   REFRACTION_OFFSET_Y_PX,
   WATER_MASK_ALPHA,
   WATER_MASK_EDGE_BLUR_PX,
+  baseGlassAlpha,
+  baseGlassEdgeFactor,
   baseGlassFactor,
   getBaseGlassTexture,
   getBeakerTexture,
@@ -674,6 +677,31 @@ describe('baseGlassFactor (Issue #79)', () => {
   })
 })
 
+describe('baseGlassEdgeFactor / baseGlassAlpha (Issue #79 レビュー S2)', () => {
+  it('P79-34: 縁係数 — 中央は 1、左右端と下端で 0、フェード中点は 0.5、角は積で 0.25', () => {
+    expect(BASE_GLASS_EDGE_FADE_RATIO).toBe(0.12)
+    expect(baseGlassEdgeFactor(0.5, 0.5)).toBe(1)
+    expect(baseGlassEdgeFactor(0, 0.5)).toBe(0)
+    expect(baseGlassEdgeFactor(1, 0.5)).toBe(0)
+    expect(baseGlassEdgeFactor(0.5, 1)).toBe(0)
+    expect(baseGlassEdgeFactor(0.06, 0.5)).toBeCloseTo(0.5, 12)
+    expect(baseGlassEdgeFactor(0.94, 0.5)).toBeCloseTo(0.5, 12)
+    expect(baseGlassEdgeFactor(0.5, 0.94)).toBeCloseTo(0.5, 12)
+    // 角では左端と下端の係数が掛け合わさる (フェザーの辺ごと適用と同じ)。
+    expect(baseGlassEdgeFactor(0.06, 0.94)).toBeCloseTo(0.25, 12)
+  })
+
+  it('P79-35: baseGlassAlpha は縦の濃さ × 縁係数 — 帯中点の中央列 ≈0.0956、縁と v=1 では 0', () => {
+    // v=0.949: factor 0.5 × 0.45 × 下端係数 (1−0.949)/0.12 = 0.425。
+    expect(baseGlassAlpha(0.5, 0.949)).toBeCloseTo(0.5 * 0.45 * 0.425, 10)
+    expect(baseGlassAlpha(0, 0.949)).toBe(0)
+    expect(baseGlassAlpha(1, 0.949)).toBe(0)
+    expect(baseGlassAlpha(0.5, 1)).toBe(0)
+    // 帯より上では縦係数自体が 0。
+    expect(baseGlassAlpha(0.5, 0.5)).toBe(0)
+  })
+})
+
 /**
  * Issue #79 の生成テクスチャ / アセット単位フォールバック (P79-23〜32)。
  *
@@ -1162,28 +1190,45 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
     }
   })
 
-  it('P79-32: 底ガラステクスチャ — canvas 1×256、全行 fillRect(0,y,1,1)、色は rgb(13,16,44)、alpha は最上行≈0・最下行≈0.45・単調非減少・中行≈0.223', async () => {
+  // P79-32 は前提が変わったため書き換えた: レビュー S2 対応で底ガラス
+  // テクスチャは縦 1×256 の fillRect グラデーションから、左右・下端の
+  // 縁フェード (フェザーマスクと同じ 12%) を alpha に焼き込む 2D
+  // (256×64) の ImageData 生成に変わった。
+  it('P79-32: 底ガラステクスチャ — canvas 256×64、RGB 全画素 (13,16,44)、alpha は baseGlassAlpha の画素中心サンプリングで縁が 0 に落ちる', async () => {
     const s = await setupFreshPlates({ withDocument: true })
     try {
       const tex = s.fresh.getBaseGlassTexture()
       expect(tex).not.toBeNull()
       expect(s.created).toHaveLength(1)
       const rec = s.created[0]
-      expect(rec.canvas.width).toBe(1)
-      expect(rec.canvas.height).toBe(256)
-      expect(rec.fillRectCalls).toHaveLength(256)
-      const alphas = rec.fillRectCalls.map((call, y) => {
-        expect(call.args).toEqual([0, y, 1, 1])
-        const m = /^rgba\(13,16,44,([\d.]+)\)$/.exec(String(call.style))
-        expect(m).not.toBeNull()
-        return Number(m![1])
-      })
-      expect(alphas[0]).toBeLessThanOrEqual(0.001)
-      expect(alphas[255]).toBeCloseTo(0.45, 3)
-      expect(alphas[127]).toBeCloseTo(0.223, 2)
-      for (let y = 1; y < 256; y++) {
-        expect(alphas[y]).toBeGreaterThanOrEqual(alphas[y - 1])
+      expect(rec.canvas.width).toBe(256)
+      expect(rec.canvas.height).toBe(64)
+      expect(rec.createImageDataArgs).toEqual([[256, 64]])
+      const image = rec.putImages[0]
+      expect(image).toBeDefined()
+      for (let i = 0; i < image.data.length; i += 4) {
+        expect(image.data[i]).toBe(13)
+        expect(image.data[i + 1]).toBe(16)
+        expect(image.data[i + 2]).toBe(44)
       }
+      const alphaAt = (x: number, y: number) =>
+        image.data[(y * 256 + x) * 4 + 3]
+      const v0 = BEAKER_INNER.bottom - BASE_GLASS_RISE_RATIO
+      // 全画素が純粋関数 baseGlassAlpha の画素中心サンプリングと一致する。
+      for (let y = 0; y < 64; y++) {
+        const v = v0 + ((y + 0.5) / 64) * (1 - v0)
+        for (let x = 0; x < 256; x++) {
+          const u = (x + 0.5) / 256
+          expect(alphaAt(x, y)).toBe(Math.round(255 * baseGlassAlpha(u, v)))
+        }
+      }
+      // 縁フェードの固定値: 最上行 (帯開始直後) と最下行 (下端フェードで
+      // ほぼ 0)、左右端の列は中央列より薄い。
+      expect(alphaAt(128, 0)).toBe(0)
+      expect(alphaAt(128, 63)).toBeLessThanOrEqual(1)
+      expect(alphaAt(128, 32)).toBeGreaterThan(0)
+      expect(alphaAt(0, 32)).toBeLessThan(alphaAt(128, 32))
+      expect(alphaAt(255, 32)).toBeLessThan(alphaAt(128, 32))
     } finally {
       s.cleanup()
     }
