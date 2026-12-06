@@ -19,7 +19,10 @@
  *       (コマンドなし)
  *   - provider 未設定、または provider が null を返したとき (落下
  *     ブロックが存在しない場面) は、従来の画面 (canvas) 半分ルールに
- *     フォールバックする。
+ *     フォールバックする。provider が例外を投げた場合も同様に、
+ *     provider が null を返したものとして半分ルールにフォールバック
+ *     する (provider は任意の拡張であり、その失敗で基本入力である
+ *     左右移動が失われてはならないため)。
  *     - x < (canvas.clientWidth / 2) → 'left'
  *     - else → 'right'
  *
@@ -55,8 +58,9 @@ export interface TapSplitSpan {
  *
  * 引数は canvas の CSS 幅 [px]。落下ブロックが存在すればその横スパンを
  * 返し、存在しなければ null を返す (null のときは画面半分ルールに
- * フォールバックする)。pointerup のたびに評価されるため、呼び出し側は
- * 最新の状態を参照する closure を渡せばよい。
+ * フォールバックする)。provider が例外を投げた場合も、null を返した
+ * ものとして画面半分ルールにフォールバックする。pointerup のたびに
+ * 評価されるため、呼び出し側は最新状態を参照する closure を渡せばよい。
  */
 export type TapSplitProvider = (canvasWidthPx: number) => TapSplitSpan | null
 
@@ -210,7 +214,8 @@ export class TouchManager {
    *   - provider が落下ブロックのスパンを返したらブロック基準:
    *     スパンより左 → 'left'、右 → 'right'、スパン内 (ブロック自身の
    *     横幅の範囲内) → null (移動しない)
-   *   - provider 未設定 / null 返却時は画面半分ルールにフォールバック:
+   *   - provider 未設定 / null 返却時、および provider が例外を投げた
+   *     場合は画面半分ルールにフォールバック:
    *     x が左半分 (canvas 幅の半分未満) → 'left'、右半分 → 'right'
    *
    * canvas 幅が取れない場合 (rect 未取得) は null を返す。
@@ -226,7 +231,14 @@ export class TouchManager {
     const rect = this.getRect()
     if (rect === null) return null
     if (this.tapSplitProvider !== null) {
-      const span = this.tapSplitProvider(rect.width)
+      let span: TapSplitSpan | null = null
+      try {
+        span = this.tapSplitProvider(rect.width)
+      } catch {
+        // provider は任意の拡張なので、その例外で基本入力 (左右移動) を
+        // 失わせない。例外は null 返却として扱い、下の半分ルールに落とす。
+        span = null
+      }
       if (span !== null) {
         if (startX < span.startPx) return 'left'
         if (startX > span.endPx) return 'right'
