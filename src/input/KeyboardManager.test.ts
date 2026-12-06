@@ -75,6 +75,11 @@ describe('KeyboardManager', () => {
     expect(received).toEqual(['select2'])
   })
 
+  it('3 → select3 (Issue #85)', () => {
+    fire('3')
+    expect(received).toEqual(['select3'])
+  })
+
   it('Escape → cancel', () => {
     fire('Escape')
     expect(received).toEqual(['cancel'])

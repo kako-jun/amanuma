@@ -15,7 +15,8 @@
  *   微かに明滅する (p5 的な静けさ)。`update(deltaMS)` を main の
  *   Ticker から呼ぶ。
  *
- * キーボード操作 (1 / 2 / Esc / Enter) は従来通り。
+ * キーボード操作 (1 / 2 / 3 / Esc / Enter) は従来通り。
+ * 3 は Issue #85 で追加した「設定」(OptionsScene へ)。
  */
 import {
   Container,
@@ -35,7 +36,7 @@ import {
 import type { SoundManager } from '../audio/SoundManager'
 import { VIEW_H, VIEW_W } from './layout'
 
-export type TitleAction = 'single' | 'versus' | 'exit'
+export type TitleAction = 'single' | 'versus' | 'options' | 'exit'
 
 /** ロゴ組のレイアウト (TitleScene ローカル座標、中心 = 画面中心)。 */
 const JP_LABEL_Y = -252
@@ -45,9 +46,13 @@ const WATERLINE_HALF_W = 168
 /** ヒーロービーカー (写真) の表示高さと中心。 */
 const HERO_HEIGHT = 292
 const HERO_CENTER_Y = 30
-/** メニュー (テキストのみ) の開始 y と行間。 */
-const MENU_START_Y = 222
-const MENU_LINE_HEIGHT = 46
+/**
+ * メニュー (テキストのみ) の開始 y と行間。
+ * Issue #85 で 4 項目 (シングル / 対戦 / 設定 / 終了) になったため、
+ * 画面下端 (中心原点で +325) に収まるよう開始位置と行間を詰めた。
+ */
+const MENU_START_Y = 186
+const MENU_LINE_HEIGHT = 42
 
 interface MenuEntry {
   action: TitleAction
@@ -227,6 +232,7 @@ export class TitleScene extends Container {
     const defs: { action: TitleAction; label: string }[] = [
       { action: 'single', label: 'シングル' },
       { action: 'versus', label: '対戦' },
+      { action: 'options', label: '設定' },
       { action: 'exit', label: '終了' },
     ]
     for (let i = 0; i < defs.length; i++) {
@@ -290,6 +296,9 @@ export class TitleScene extends Container {
           break
         case 'select2':
           this.fireSelect('versus')
+          break
+        case 'select3':
+          this.fireSelect('options')
           break
         case 'cancel':
           this.fireSelect('exit')

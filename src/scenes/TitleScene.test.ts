@@ -64,9 +64,14 @@ describe('TitleScene', () => {
     expect(selected).toEqual(['single'])
   })
 
+  it('3 キーで "options" が選択される (Issue #85)', () => {
+    fire('3')
+    expect(selected).toEqual(['options'])
+  })
+
   it('未対応キーは発火しない', () => {
     fire('a')
-    fire('3')
+    fire('4')
     fire('p')
     expect(selected).toEqual([])
   })
