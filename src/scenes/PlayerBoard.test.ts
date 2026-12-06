@@ -634,10 +634,11 @@ describe('PlayerBoard の空中タイマー復元 (Issue #71)', () => {
 })
 
 /**
- * 水面ルールの gameover 優先順位 (Issue #71、デシジョンテーブル B2)。
+ * 水面ルールの gameover 判定 (Issue #71、デシジョンテーブル B2)。
  *
- * 判定は runChain 継続内のみで、順序は ① cleared (残 7 ゼロ。はみ出し 7 も
- * 計数) → ② 水面ルール (overflowBlock 残存) → ③ 次スポーン。
+ * 判定は runChain 継続内のみで、順序は ① 水面ルール (overflowBlock 残存)
+ * → ② 次スポーン。Issue #83 で cleared 終了は撤去され、合計 7 の消去は
+ * 得点のみ (GOV-02 / GOV-03 がその回帰防止)。
  * 消去ステップがあるシナリオは runChain の実 delay (250ms × 2 / step) を
  * 実時間で待つ。
  */
@@ -666,8 +667,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     return state
   }
 
-  it('GOV-02 (最優先): はみ出し (値≠7) が残存しても、盤面の 7 が連鎖で全て消えれば cleared が先行する', async () => {
-    const onCleared = vi.fn()
+  it('GOV-02 (Issue #83): 盤面の 7 が連鎖で全て消えても cleared にならず、残ったはみ出しで水面ルールの gameover になる', async () => {
     const onGameOver = vi.fn()
     const state = freshState()
     state.overflowBlock = { value: 2, col: 1 }
@@ -680,37 +680,37 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     state.board[9][2] = 7
     // 着地して連鎖を起動するブロック (col=4 の最下段へ)。
     state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
-    pb = new PlayerBoard({ onCleared, onGameOver }, null, { rng: () => 0 })
+    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
     pb.initWithState(state)
 
     pb.update(ticker(16))
     await wait(900) // runChain 1 step (250ms × 2) + 継続。
 
-    expect(state.status).toBe('cleared')
-    expect(onCleared).toHaveBeenCalledTimes(1)
-    expect(onGameOver).not.toHaveBeenCalled()
-    // はみ出し自体は消えずに残っている (cleared が先行した証拠)。
+    // 7 全消しは得点のみで終了条件ではない (スコア制)。はみ出しが残るため
+    // 水面ルールで gameover になる。
+    expect(state.status).toBe('gameover')
+    expect(onGameOver).toHaveBeenCalledTimes(1)
     expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
   })
 
-  it('GOV-03: はみ出し 7 が最後の 7 として連鎖消去されれば cleared になる', async () => {
-    const onCleared = vi.fn()
+  it('GOV-03 (Issue #83): はみ出し 7 が最後の 7 として連鎖消去されても cleared にならず、次スポーンして playing が続く', async () => {
     const onGameOver = vi.fn()
     const state = freshState()
     state.overflowBlock = { value: 7, col: 1 }
     state.board[0][1] = 7
     state.board[1][1] = 7
     state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
-    pb = new PlayerBoard({ onCleared, onGameOver }, null, { rng: () => 0 })
+    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
     pb.initWithState(state)
 
     pb.update(ticker(16))
     await wait(900)
 
-    expect(state.status).toBe('cleared')
+    expect(state.status).toBe('playing')
     expect(state.overflowBlock).toBeNull()
-    expect(onCleared).toHaveBeenCalledTimes(1)
     expect(onGameOver).not.toHaveBeenCalled()
+    // 次ブロックが空中へスポーンされている。
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
   })
 
   it('GOV-04: はみ出しの下が消えて盤面内へ沈み込めば gameover にならず、次スポーンして playing が続く', async () => {

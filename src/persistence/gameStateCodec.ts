@@ -57,7 +57,7 @@ const VALID_STATUSES: readonly GameStatus[] = [
  *
  * `'playing'` / `'paused'` は中断局面として再開可能なので true。
  * `'cleared'` / `'gameover'` は終端状態であり、復元しても fallingBlock が落ちず
- * onCleared / onGameOver も再発火しないため操作不能に固まる (Issue #56 の must#1)。
+ * onGameOver も再発火しないため操作不能に固まる (Issue #56 の must#1)。
  * よって false を返し、呼び出し側 (自動セーブ・復元起動) が終端を除外できるようにする。
  *
  * DOM / localStorage / window に一切依存しない純粋関数。

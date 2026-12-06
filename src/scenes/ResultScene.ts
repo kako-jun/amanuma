@@ -10,6 +10,8 @@ import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_PRIMARY, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 import type { SoundManager } from '../audio/SoundManager'
 
+// Issue #83: スコア制への是正で現行ルールから 'cleared' 結果は発生しなくなったが、
+// 将来のパズルモード用に kind としては残す (GameStatus の 'cleared' と同じ理由)。
 export type ResultKind = 'cleared' | 'gameover' | 'win' | 'lose'
 
 export interface ResultSceneOptions {
@@ -22,10 +24,11 @@ export interface ResultSceneOptions {
    * 注入があれば、表示時に kind に応じた SFX (`puzzle-cleared` / `game-over`) を
    * 鳴らし、ボタン操作時に `ui-select` を鳴らす。
    *
-   * 注 (S8): シングル (`cleared` / `gameover`) では PlayerBoard 側で既に
-   * `puzzle-cleared` / `game-over` を鳴らしているため、ResultScene からは
+   * 注 (S8): シングル (`gameover`) では PlayerBoard 側で既に
+   * `game-over` を鳴らしているため、ResultScene からは
    * 鳴らさない (二重発火を防ぐ)。対戦 (`win` / `lose`) は VersusScene →
    * ResultScene 遷移で初めて勝敗が確定するため、ResultScene 側でのみ鳴らす。
+   * (`cleared` は Issue #83 以降は将来のパズルモード用に残置。)
    */
   soundManager?: SoundManager | null
 }
@@ -72,7 +75,7 @@ export class ResultScene extends Container {
     this.soundManager = opts.soundManager ?? null
 
     // 表示と同時に kind 別 SFX。
-    // S8: シングル (cleared / gameover) は PlayerBoard で既に発火しているため、
+    // S8: シングル (gameover) は PlayerBoard で既に発火しているため、
     // ResultScene からは対戦結果 (win / lose) のみ鳴らす (二重発火回避)。
     if (this.soundManager) {
       switch (opts.kind) {

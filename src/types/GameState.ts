@@ -36,6 +36,11 @@ export interface FallingBlock {
  * ゲーム状態。
  * - `playing` ↔ `paused` の双方向遷移を想定
  * - `cleared` / `gameover` は終端状態 (再遊技時は新規 state を作る)
+ *
+ * 注 (Issue #83): スコア制への是正で、現行ルールでは `cleared` へは遷移しない
+ * (合計 7 の消去は得点のみで、終了条件は水面ルールの gameover のみ)。
+ * `'cleared'` リテラルは将来のパズルモード用と、セーブ codec
+ * (gameStateCodec) の形式互換のために残す。
  */
 export type GameStatus = 'playing' | 'paused' | 'cleared' | 'gameover'
 

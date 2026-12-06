@@ -12,12 +12,12 @@
  * - 演出 (波紋・泡・横揺れ) は `BoardEffects` に委譲し、意味のあるイベント
  *   (`onEnterWater` / `onLand` / `onClear`) を発火するだけにする (Issue #57 / #68)
  * - 連鎖時の clear 演出フックと、(対戦用) 消去数の通知
- * - cleared / gameover への遷移検知
+ * - gameover への遷移検知 (終了条件は水面ルールのみ、Issue #83 でスコア制に是正)
  *
  * 外部 (`GameScene` / `VersusScene`) は次を行う:
  * - `update(deltaMS)` を毎フレーム呼ぶ
  * - `attachInputs` で 1 プレイヤー分の入力 (left/right/drop) を流す
- * - `onCleared` / `onGameOver` / `onChain` でゲーム進行を観測する
+ * - `onGameOver` / `onChain` でゲーム進行を観測する
  * - `destroy()` で後片付け
  *
  * `Container` を継承するのは BoardRenderer / WaterSurface / BubbleParticleSystem を
@@ -37,7 +37,6 @@ import { WaterSurface } from './effects/WaterSurface'
 import { stepUnderwaterPhysics } from '../physics/UnderwaterPhysics'
 import {
   canMoveFallingTo,
-  countSevens,
   findLandingRow,
   lockFallingBlock,
 } from '../game/board'
@@ -59,8 +58,6 @@ export interface PlayerBoardCallbacks {
    * 着水演出側で十分な精度。対戦のお邪魔送信に使う)。
    */
   onChain?: (clearedCount: number, chainLevel: number) => void
-  /** 残 7 が 0 になり cleared 遷移した直後に呼ばれる。 */
-  onCleared?: () => void
   /**
    * gameover (= 水面ルール: はみ出しブロックが連鎖確定後も残った) 遷移した
    * 直後に呼ばれる (対戦の敗北通知用)。
@@ -374,7 +371,7 @@ export class PlayerBoard extends Container {
 
   /**
    * 着水後の連鎖を起動 (mutate)。
-   * 連鎖完了後にクリア判定 → 次ブロックスポーン。
+   * 連鎖完了後に水面ルール判定 → 次ブロックスポーン。
    */
   private startChainSequence(): void {
     const state = this.state
@@ -393,9 +390,13 @@ export class PlayerBoard extends Container {
         this.renderer?.notifyCleared(positions)
         this.boardEffects?.onClear(positions)
         const cleared = positions.size
-        this.callbacks.onChain?.(cleared, chainLevel)
         // お邪魔送信 MVP: floor(clearedCount / 3)。
+        // Issue #83: 加算は onChain 発火より前に行う。VersusScene の
+        // transferGarbage は onChain の中で consumePendingGarbage() を
+        // 即時排出するため、後から加算すると各ステップのお邪魔が
+        // 1 ステップ遅れ、連鎖の最終ステップ分が相手に届かなくなる。
         this.pendingGarbageOut += Math.floor(cleared / 3)
+        this.callbacks.onChain?.(cleared, chainLevel)
         // 音 (Issue #22):
         //   - 各消去ステップで block-clear。
         //   - 2 連鎖目以降は chain-up を重ねる (盛り上げ用)。
@@ -408,17 +409,12 @@ export class PlayerBoard extends Container {
         return
       }
 
-      // 終端 status (cleared / gameover) の確定はこの runChain 継続内でのみ行う。
+      // 終端 status (gameover) の確定はこの runChain 継続内でのみ行う。
       // VersusScene の settled 先着不変条件 (引き分け不在・Issue #60) がこれに
       // 依存しているため、同期的な gameover パス等を足すときは onDraw 撤去判断を
       // 再検討すること。
-      if (countSevens(state) === 0) {
-        state.status = 'cleared'
-        this.isChaining = false
-        this.soundManager?.playSfx('puzzle-cleared')
-        this.callbacks.onCleared?.()
-        return
-      }
+      // Issue #83: 合計 7 の消去は得点にのみ効き、ターゲット 7 を全消ししても
+      // ゲームは終わらない (スコア制)。終了条件は下の水面ルールのみ。
 
       // 水面ルール (Issue #71): 連鎖が全て解決し盤面が確定した時点で、
       // はみ出しブロックが残っていれば gameover。連鎖で自列の下が消えて
@@ -484,7 +480,7 @@ export class PlayerBoard extends Container {
     falling.velocity += DROP_BOOST_VELOCITY
   }
 
-  /** P: playing ↔ paused 切替。cleared / gameover では無視。 */
+  /** P: playing ↔ paused 切替。終端状態 (gameover 等) では無視。 */
   togglePause(): void {
     const state = this.state
     if (state === null) return
@@ -513,7 +509,7 @@ export class PlayerBoard extends Container {
    * MVP 仕様 (Issue #21):
    * - 最上段から下に向かって null セルを探し、ランダム値 1..6 のブロックを最大 `count` 個入れる。
    * - 上が詰まったらそこで打ち切り (gameover にはしない、本実装では妥協)。
-   * - 連鎖中・cleared/gameover では消費せず捨てる (本 Issue では簡易化)。
+   * - 連鎖中・終端状態 (playing 以外) では消費せず捨てる (本 Issue では簡易化)。
    *
    * バランスは後続 Issue で調整する。
    */

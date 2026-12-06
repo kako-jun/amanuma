@@ -38,8 +38,7 @@ export class GameScene {
   private restartSource: RestartSource | null = null
   private inputUnsubscribers: (() => void)[] = []
   private onExitToTitle: (() => void) | null = null
-  /** クリア / ゲームオーバー通知 (Issue #21、ResultScene 遷移用)。 */
-  onCleared: (() => void) | null = null
+  /** ゲームオーバー通知 (Issue #21、ResultScene 遷移用)。 */
   onGameOver: (() => void) | null = null
 
   /**
@@ -53,7 +52,6 @@ export class GameScene {
     this.app = app
     this.board = new PlayerBoard(
       {
-        onCleared: () => this.onCleared?.(),
         onGameOver: () => this.onGameOver?.(),
       },
       soundManager

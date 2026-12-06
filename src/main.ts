@@ -212,9 +212,6 @@ async function bootstrap(): Promise<void> {
   // 盤面幅/高さの半分だけ左上にオフセットする (initWithState 後に再計算する)。
   sceneManager.world.addChild(gameScene.board)
 
-  gameScene.onCleared = (): void => {
-    showResult({ kind: 'cleared', score: gameScene.getState()?.score })
-  }
   gameScene.onGameOver = (): void => {
     showResult({ kind: 'gameover', score: gameScene.getState()?.score })
   }
