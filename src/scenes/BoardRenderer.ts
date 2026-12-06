@@ -203,6 +203,12 @@ export class BoardRenderer extends Container {
   private shakes: ShakeEntry[] = []
   /** 積みブロックの描画補間状態 (key = row * cols + col)。 */
   private visuals = new Map<number, CellVisual>()
+  /**
+   * 保留お邪魔の値の並び (Issue #83)。GameState には含まれない描画専用
+   * データで、PlayerBoard が `setPendingGarbage` で同期する。判定には
+   * 一切使わない。
+   */
+  private pendingGarbage: BlockValue[] = []
   private fallingVisual: FallingVisual | null = null
   private ghosts: Ghost[] = []
   /** 前回 draw の時刻 [ms]。dt 算出用 (0 = 未初期化)。 */
@@ -264,6 +270,28 @@ export class BoardRenderer extends Container {
    */
   shake(row: number, col: number): void {
     this.shakes.push({ row, col, startMs: this.now() })
+  }
+
+  /**
+   * 保留お邪魔の表示データを同期する (Issue #83)。
+   *
+   * 並びは受け取り順。水面のすぐ上 (row -1 相当) に左から並べ、盤面の
+   * 列数を超えた分はさらに 1 段上へ折り返す。落下中ブロックより先に
+   * 描くため、保留表示が落下ブロックに重なっても落下側が上に見える。
+   */
+  setPendingGarbage(values: readonly BlockValue[]): void {
+    this.pendingGarbage = [...values]
+    if (this.state) {
+      // 盤面 + はみ出し + falling + 保留分までテキストプールを確保する。
+      this.ensureTextPool(
+        this.state.cols * this.state.rows + 2 + this.pendingGarbage.length
+      )
+    }
+  }
+
+  /** テスト用: 現在表示中の保留お邪魔。 */
+  get pendingGarbageValues(): readonly BlockValue[] {
+    return this.pendingGarbage
   }
 
   /** テスト用: 現在生存中の shake 数。 */
@@ -481,6 +509,24 @@ export class BoardRenderer extends Container {
         visual.y,
         visual.squash,
         overflow.value,
+        textIndex
+      )
+      textIndex++
+    }
+
+    // 保留お邪魔 (Issue #83): 水面のすぐ上 (row -1) に受け取り順で左から
+    // 並べ、列数を超えた分は 1 段ずつ上へ折り返す。盤面セルではないため
+    // バネ補間・漂いの対象にせず、そのままの位置に描く。落下中ブロック
+    // より先に描くことで、重なった場合は落下ブロックが上に見える
+    // (= 保留表示が落下ブロックの視認・操作を妨げない)。
+    for (let i = 0; i < this.pendingGarbage.length; i++) {
+      const col = i % state.cols
+      const row = -1 - Math.floor(i / state.cols)
+      this.drawBlock(
+        col * cellSize,
+        row * cellSize,
+        0,
+        this.pendingGarbage[i],
         textIndex
       )
       textIndex++
