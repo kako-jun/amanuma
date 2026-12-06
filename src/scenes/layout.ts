@@ -54,8 +54,9 @@ export function beakerPlateBottomOverflowPx(boardHeightPx: number): number {
 /**
  * プレート写真が盤面矩形の左にはみ出す量 [px] (同上の横方向版)。
  *
- * 本番コードからは未使用で、テスト / 幾何検証 (プレート左右端が
- * ビュー内に収まることの確認) のために export している。
+ * 本番経路でも使う: {@link beakerPlateWidthPx} がプレート幅の導出に、
+ * {@link contactShadowRect} が接地影の配置導出に使う。テスト / 幾何検証
+ * (プレート左右端がビュー内に収まることの確認) からも参照される。
  */
 export function beakerPlateLeftOverflowPx(boardWidthPx: number): number {
   return (

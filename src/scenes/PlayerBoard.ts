@@ -173,7 +173,7 @@ export class PlayerBoard extends Container {
     // スプライトを最背面に置く (未読み込み時は null で何も置かない)。
     const plate = new BeakerPlate(boardWidthPx, boardHeightPx)
     this.refractionAttached = false
-    // 接地影 (Issue #79): 全レイヤーの一番前に置き、ビーカーを地面に座らせる。
+    // 接地影 (Issue #79): 最背面に置き、ビーカーを地面に座らせる。
     const shadow = plate.getShadowSprite()
     if (shadow) this.addChild(shadow)
     const plateBack = plate.getBackSprite()
