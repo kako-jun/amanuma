@@ -65,8 +65,17 @@ describe('condensationRegions', () => {
   it('全ての帯がプレート内側かつ盤面矩形の外側にある', () => {
     const plate = plateOuterRect(BOARD_W, BOARD_H)
     const regions = condensationRegions(BOARD_W, BOARD_H)
-    expect(regions.length).toBe(3)
+    // Issue #94 で front 帯が加わり 4 帯になった。
+    expect(regions.length).toBe(4)
     for (const r of regions) {
+      if (r.side === 'front') {
+        // front は盤面矩形そのもの = 水域の前面ガラス (Issue #94)。
+        expect(r.x).toBe(0)
+        expect(r.y).toBe(0)
+        expect(r.width).toBe(BOARD_W)
+        expect(r.height).toBe(BOARD_H)
+        continue
+      }
       // プレート内側。
       expect(r.x).toBeGreaterThanOrEqual(plate.x)
       expect(r.y).toBeGreaterThanOrEqual(plate.y)
@@ -83,10 +92,11 @@ describe('condensationRegions', () => {
 
 describe('CondensationSystem のライフサイクル', () => {
   it('スポーン間隔を過ぎると滴が現れ、置き場所は盤面矩形の外側', () => {
-    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.5)
+    // rng 0.3: スポーン間隔 = 7000 + 0.3*9000 = 9700ms (Issue #94)。
+    // 帯は重み付き抽選で top になる列 (0.5 では front になってしまう)。
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.3)
     expect(sys.activeCount).toBe(0)
-    // rng 0.5: スポーン間隔 = 7000 + 0.5*9000 = 11500ms (Issue #94)。
-    sys.update(11499)
+    sys.update(9699)
     expect(sys.activeCount).toBe(0)
     sys.update(1)
     expect(sys.activeCount).toBe(1)
@@ -182,8 +192,9 @@ describe('描画範囲 (extent) での盤面外保証 (Issue #82 レビュー M1
   // サイズ → 成長倍率 → 成長時間 → x → y → テクスチャ。
   it('S1: 上帯のスポーンは最大半径でクランプされ、描画範囲が水面を越えない', () => {
     const rng = scriptedRng(
-      // 帯=top、サイズ/成長は最大寄り (0.99)、y は水面際 (0.99)。
-      [0, 0.99, 0.99, 0.99, 0.99, 0.5, 0.5, 0.99, 0.5],
+      // 帯=top (重み付き抽選で top になる roll 0.4)、サイズ/成長は
+      // 最大寄り (0.99)、y は水面際 (0.99)。
+      [0, 0.99, 0.4, 0.99, 0.99, 0.5, 0.5, 0.99, 0.5],
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
@@ -231,8 +242,9 @@ describe('描画範囲 (extent) での盤面外保証 (Issue #82 レビュー M1
     // 内に収まらない。スポーンは収まる帯 (左帯) へフォールバックし、
     // 描画範囲はシルエットの内側かつ盤面の外側に収まる。
     const rng = scriptedRng(
-      // 帯=right、x は盤面際 (0)、サイズ/成長は最小 (0)。
-      [0, 0.99, 0.5, 0, 0, 0.5, 0, 0.5, 0.5],
+      // 帯=right (重み付き抽選で right になる roll 0.25)、x は盤面際 (0)、
+      // サイズ/成長は最小 (0)。
+      [0, 0.99, 0.25, 0, 0, 0.5, 0, 0.5, 0.5],
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
@@ -252,24 +264,32 @@ describe('描画範囲 (extent) での盤面外保証 (Issue #82 レビュー M1
     sys.destroy()
   })
 
-  it('M1: 上帯から流れ始めた滴は盤面矩形へ入る前に消え、全滴の描画範囲が常時盤面外', () => {
+  it('M1: 上帯から流れ始めた滴は水面ラインを越えて前面へ移り (Issue #94)、全滴の描画範囲が常時シルエット内', () => {
+    // Issue #94 で仕様変更: 従来は「盤面矩形へ入る前に消える」ことを
+    // 検証していたが、上帯→前面は同一ガラス面のため移行を許可する
+    // ようになった。ここでは移行が起き、前面でもシルエット制約が
+    // 保たれ、やがて消えることを検証する。
     const rng = scriptedRng(
-      // 1 滴目: 帯=top、x は盤面上空 (0.5)、成長時間は最短 (0)。
+      // 1 滴目: 帯=top (重み付き抽選で top になる roll 0.4)、x は
+      // 盤面上空 (0.5)、成長時間は最短 (0)。
       // 以降の抽選は fallback 0 (左帯スポーン、流れ抽選は常時当たり)。
-      [0, 0.99, 0.99, 0.5, 0.5, 0, 0.5, 0.9, 0.5],
+      [0, 0.99, 0.4, 0.5, 0.5, 0, 0.5, 0.9, 0.5],
       0
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
     let sawTopDroplet = false
     let sawRunningOverBoard = false
-    let topDropletGone = false
+    let sawFrontDroplet = false
+    let frontDropletGone = false
     for (let step = 0; step < 400; step++) {
       sys.update(100)
       const positions = sys.dropletPositions()
       const phases = sys.dropletPhases()
-      // どのステップでも、どの滴も描画範囲が盤面矩形と重ならない。
+      // どのステップでも、どの滴も描画範囲がシルエット内にある
+      // (前面の滴は盤面矩形の内側が居場所なので、盤面との重なり
+      // 自体は Issue #94 以降は前面でのみ起こりうる)。
       for (const ext of sys.dropletExtents()) {
-        expect(extentIntersectsBoard(ext)).toBe(false)
+        expectExtentWithinSilhouette(ext)
       }
       const overBoardIdx = positions.findIndex(
         p => p.x > 0 && p.x < BOARD_W && p.y < 0
@@ -277,14 +297,22 @@ describe('描画範囲 (extent) での盤面外保証 (Issue #82 レビュー M1
       if (overBoardIdx >= 0) {
         sawTopDroplet = true
         if (phases[overBoardIdx] === 'running') sawRunningOverBoard = true
-      } else if (sawTopDroplet) {
-        topDropletGone = true
+      }
+      const frontIdx = positions.findIndex(
+        p => p.x > 0 && p.x < BOARD_W && p.y > 0
+      )
+      if (frontIdx >= 0) {
+        sawFrontDroplet = true
+      } else if (sawFrontDroplet) {
+        frontDropletGone = true
       }
     }
-    // 上帯の滴が現れ、流れフェーズに入り、盤面へ入らずに消えた。
+    // 上帯の滴が現れ、流れフェーズに入り、水面ラインを越えて
+    // 前面へ移り、前面を流れ下って消えた。
     expect(sawTopDroplet).toBe(true)
     expect(sawRunningOverBoard).toBe(true)
-    expect(topDropletGone).toBe(true)
+    expect(sawFrontDroplet).toBe(true)
+    expect(frontDropletGone).toBe(true)
     sys.destroy()
   })
 })
@@ -540,8 +568,9 @@ describe('スポーン帯フォールバック (Issue #92, デシジョンテー
 
   it('C4 (DT-4′): 右帯選択・最大寄りの滴は右帯も左帯も盤面重なりで不成立となり、候補順どおり上帯へフォールバックする', () => {
     const rng = scriptedRng(
-      // 帯=right (0.5)、サイズ/成長は最大寄り (0.99)。
-      [0, 0, 0.5, 0.99, 0.99, 0.5, 0.5, 0.5, 0.5],
+      // 帯=right (重み付き抽選で right になる roll 0.25)、
+      // サイズ/成長は最大寄り (0.99)。
+      [0, 0, 0.25, 0.99, 0.99, 0.5, 0.5, 0.5, 0.5],
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
@@ -557,15 +586,20 @@ describe('スポーン帯フォールバック (Issue #92, デシジョンテー
     sys.destroy()
   })
 
-  it('C5 (DT-3/DT-5): 全帯不成立のときスポーンせず例外も出ない (微小な盤面高さで固定)', () => {
-    // 本番寸法 (240×480) では上帯が常時成立するため「全帯不成立」は
-    // 到達不能な防御経路になる。盤面高さ 60px では上帯が帯として
-    // 成立せず (高さ不足で regions から除外)、左右帯は最大寄りの滴が
-    // シルエット側へ寄せられた結果つねに盤面と重なるため、全候補が
-    // 不成立になることをここで固定する。
-    expect(condensationRegions(BOARD_W, 60)).toHaveLength(2)
+  it('C5 (DT-3/DT-5): 全帯不成立のときスポーンせず例外も出ない (微小な盤面幅で固定)', () => {
+    // 本番寸法 (240×480) では上帯・前面帯が常時成立するため
+    // 「全帯不成立」は到達不能な防御経路になる。盤面幅 20px では
+    // 左右帯が帯として成立せず (幅不足で regions から除外)、
+    // シルエット幅自体が最大寄りの滴より狭いため top / front の
+    // 両帯とも silhouetteCentreRangeX が null になり、全候補が
+    // 不成立になることをここで固定する (Issue #94 で front 帯が
+    // 増えたため、従来の盤面高さ 60px の固定は盤面幅に変更した)。
+    // 盤面幅 8px では左右帯・上帯が幅不足で成立せず、残る front
+    // 帯もシルエット幅が約 8.6px しかなく、前面の最小の滴
+    // (最大 halfWidth 約 4.9px) の直径にも満たないため収まらない。
+    expect(condensationRegions(8, BOARD_H)).toHaveLength(1)
     const rng = scriptedRng([0, 0, 0, 0.99, 0.99, 0.5, 0.5, 0.5], 0.5)
-    const sys = new CondensationSystem(BOARD_W, 60, rng)
+    const sys = new CondensationSystem(8, BOARD_H, rng)
     expect(() => {
       for (let i = 0; i < 10; i++) sys.update(7000)
     }).not.toThrow()
@@ -575,9 +609,10 @@ describe('スポーン帯フォールバック (Issue #92, デシジョンテー
 
   it('C6 回帰 R1: 右帯・最大滴を指定しても生成位置の extent 右端がシルエット右端 (244.663) を超えない', () => {
     const rng = scriptedRng(
-      // 帯=right、サイズ/成長は最大寄り、fracX=0 (旧実装では
+      // 帯=right (重み付き抽選で right になる roll 0.25)、
+      // サイズ/成長は最大寄り、fracX=0 (旧実装では
       // x≈252.7 に置かれ extent 右端がシルエット外へ出ていた)。
-      [0, 0, 0.5, 0.99, 0.99, 0.5, 0, 0.5, 0.5],
+      [0, 0, 0.25, 0.99, 0.99, 0.5, 0, 0.5, 0.5],
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
@@ -593,8 +628,9 @@ describe('スポーン帯フォールバック (Issue #92, デシジョンテー
 
   it('C7 回帰 R2: 上帯 fracX=0 の旧位置 x≈−33.8 はシルエット左端の内側へクランプされる', () => {
     const rng = scriptedRng(
-      // 帯=top、最小滴、fracX=0 (帯の左端 = プレート内側左端)。
-      [0, 0, 0.99, 0, 0, 0.5, 0, 0.99, 0.5],
+      // 帯=top (重み付き抽選で top になる roll 0.4)、最小滴、
+      // fracX=0 (帯の左端 = プレート内側左端)。
+      [0, 0, 0.4, 0, 0, 0.5, 0, 0.99, 0.5],
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
@@ -611,7 +647,7 @@ describe('スポーン帯フォールバック (Issue #92, デシジョンテー
   })
 
   it('C7 回帰 R2: 上帯 fracX=1 (右上隅) も対称にシルエット右端の内側へクランプされる', () => {
-    const rng = scriptedRng([0, 0, 0.99, 0, 0, 0.5, 1, 0.99, 0.5], 0.5)
+    const rng = scriptedRng([0, 0, 0.4, 0, 0, 0.5, 1, 0.99, 0.5], 0.5)
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
     sys.update(7000)
     expect(sys.activeCount).toBe(1)
@@ -646,9 +682,10 @@ describe('スポーン帯フォールバック (Issue #92, デシジョンテー
 describe('ライフサイクルを通したシルエット不変条件 (Issue #92)', () => {
   it('D1: 複数の rng で長時間 update を刻んでも、全滴の extent が常時シルエット内かつ盤面外 (全フェーズ通過)', () => {
     // rng 0.05: 左帯スポーン→成長→静止→流れ→消滅 (流れ抽選 0.08 未満)。
-    // rng 0.5: 上帯スポーン→成長→静止→フェードアウト消滅。
+    // rng 0.3: 上帯スポーン (重み付き抽選で top、0.5 では front に
+    // なってしまう) →成長→静止→フェードアウト消滅。
     const phasesSeen = new Set<string>()
-    for (const constant of [0.05, 0.5]) {
+    for (const constant of [0.05, 0.3]) {
       const sys = new CondensationSystem(BOARD_W, BOARD_H, () => constant)
       for (let step = 0; step < 600; step++) {
         sys.update(100)
@@ -940,8 +977,9 @@ describe('rng 消費と決定論 (Issue #92)', () => {
   it('F1: 帯フォールバックが発生しても rng 消費回数は第1候補成立時と同一で、後続スポーンが一致する', () => {
     // A: 左帯選択で第1候補が成立する列。
     const a = countingRng([0, 0, 0, 0, 0, 0.5, 0.99, 0.5, 0.5], 0.5)
-    // B: 右帯選択で左帯へフォールバックする列 (それ以外は A と同値)。
-    const b = countingRng([0, 0, 0.5, 0, 0, 0.5, 0, 0.5, 0.5], 0.5)
+    // B: 右帯選択 (重み付き抽選で right になる roll 0.25) で左帯へ
+    // フォールバックする列 (それ以外は A と同値)。
+    const b = countingRng([0, 0, 0.25, 0, 0, 0.5, 0, 0.5, 0.5], 0.5)
     const sysA = new CondensationSystem(BOARD_W, BOARD_H, a.rng)
     const sysB = new CondensationSystem(BOARD_W, BOARD_H, b.rng)
     // スポーン間隔 7000ms を 100ms 刻みで進める (単発 update では
@@ -1065,11 +1103,12 @@ describe('その他の防御 (Issue #92)', () => {
       ok.update(7000)
       expect(ok.activeCount).toBe(1)
       ok.destroy()
-      // フォールバック (右帯→左帯)。
+      // フォールバック (右帯→左帯、帯 roll は重み付き抽選で
+      // right になる 0.25)。
       const fb = new CondensationSystem(
         BOARD_W,
         BOARD_H,
-        scriptedRng([0, 0, 0.5, 0, 0, 0.5, 0, 0.5, 0.5], 0.5)
+        scriptedRng([0, 0, 0.25, 0, 0, 0.5, 0, 0.5, 0.5], 0.5)
       )
       fb.update(7000)
       expect(fb.activeCount).toBe(1)
