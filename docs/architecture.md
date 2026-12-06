@@ -112,7 +112,7 @@ public/
       ],
       "nextBlocks": [3, 4, 2], // 任意。最初に降ってくるブロックのキュー (初期 Next キューに使うのは先頭 2 つ)
       "targetBlocks": [
-        // 任意。クリアに必要な 7 ブロックの位置 (情報用途)
+        // 任意。お題の 7 ブロックの位置 (情報用途)
         { "row": 8, "col": 2 }, //   row / col は GameState 座標 (0 = 最上段)
       ],
     },
@@ -227,8 +227,7 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 3. `findLandingRow(state)` で着地 row を取得し、現在の `fallingBlock.row` がそれ以上なら着地と判定。満杯列では着地 row は `-1` (はみ出し着地)。
 4. 着地時は row をスナップして `lockFallingBlock(state)` → `runChain()` を起動 (`isChaining = true`)。
 5. `runChain` が解決したら:
-   - `countSevens(state) === 0` なら `state.status = 'cleared'` (= 全ての 7 を消したら勝ち)。
-   - そうでなければ水面ルール (Issue #71): はみ出しブロック (`state.overflowBlock`) が残っていれば `state.status = 'gameover'`。
+   - 水面ルール (Issue #71): はみ出しブロック (`state.overflowBlock`) が残っていれば `state.status = 'gameover'`。合計 7 の消去は得点のみで、ターゲット 7 全消しでは終了しない (Issue #83 でスコア制に是正し、`cleared` 遷移は撤去)。
    - どちらでもなければ `spawnNextBlock(state)` (`src/game/spawn.ts`) でスポーンする: Next キュー `state.nextBlocks` (常に 2 個、`NEXT_QUEUE_LENGTH = 2`。[0] = 次に落ちるブロック、[1] = その次) の先頭を新しい `fallingBlock` (スポーン行 `SPAWN_ROW = -2`、中央列) にセットし、キューを 1 つ進めて末尾を `generateBlockValue()` で補充する。スポーンは空中へ常に行うため、スポーン不能による `gameover` は無い。
 6. `isChaining = false` に戻して通常ループに復帰。
 
@@ -269,7 +268,7 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 - **着地**: `findLandingRow` は満杯列 (最上段 row 0 が占有) で `-1` を返す。`lockFallingBlock` は row -1 を盤面に入れず `GameState.overflowBlock` (`{ value, col }`、同時に 1 つだけ) へ固定し、盤面の占有セルへ上書きすることは二度とない (旧仕様の「0 を返して上書き」は廃止。これにより #70 の上書き着地経路は解消)。
 - **連鎖参加**: `findClearablePositions` ははみ出しを自列の縦セグメントでのみ row 0 と連続として扱う (キーは `OVERFLOW_POSITION_KEY = -1`)。例: 上 2 + 下 5 = 7 で両方消える。横セグメントでははみ出しは単独のみ (同時に存在しうるはみ出しは 1 つだけ) で、単独では合計 7 になり得ないため横走査には含めない。`countSevens` もはみ出しの 7 を数える。
 - **重力**: `applyGravity` ははみ出しを自列の最上段より上の値として詰め直しに参加させる。連鎖で自列の下が消えれば盤面内へ沈み込み `overflowBlock` は解消する。列が満杯のままなら残る。
-- **gameover 判定**: 終端 status の確定は従来通り `PlayerBoard.startChainSequence` の runChain 継続内でのみ行う (VersusScene の settled 先着不変条件が依存)。順序は cleared (残 7 が 0) → 水面ルール (はみ出しが残っていれば gameover) → 次スポーン。シングル / 対戦共通で、VersusScene の `onGameOver` も新ルールで発火する。
+- **gameover 判定**: 終端 status の確定は従来通り `PlayerBoard.startChainSequence` の runChain 継続内でのみ行う (VersusScene の settled 先着不変条件が依存)。順序は 水面ルール (はみ出しが残っていれば gameover) → 次スポーン (Issue #83 で cleared 判定を撤去し一本化)。シングル / 対戦共通で、VersusScene の `onGameOver` も新ルールで発火する。
 - **描画**: `BoardRenderer` がはみ出しブロックを積みブロックと同じバネ補間で row -1 に描く。消去時は `notifyCleared` が `OVERFLOW_POSITION_KEY` からゴーストを生成する (泡は盤面外キーを復元できないため BoardEffects 側では出さない)。はみ出し着地では着水スプラッシュ (`onLand`) は出さない (水面より上で水に触れていないため)。
 - **セーブ形式**: `overflowBlock` は gameStateCodec が任意項目として検証・復元する (無ければ「はみ出し無し」)。追加項目のみで破壊的変更ではないため `GAME_STATE_FORMAT_VERSION` は 2 のまま据え置く。
 - **連鎖途中でセーブされたはみ出しの復元セマンティクス (現状仕様)**: 連鎖の途中でセーブされ復元されたはみ出しブロックは、それを生んだ連鎖の確定判定 (沈み込み・消去・水面ルールでの gameover 判定) を受けないまま持ち越され、次のブロックの連鎖が終了した時点で水面ルールにより判定される (その連鎖で自列の下が消えて沈み込めば解消し、残っていれば gameover)。また、連鎖ステップ内の `clearCells` 後・`applyGravity` 前の窓でセーブされた場合は、自列に空きがあってもはみ出しが row -1 に浮いたまま描画される期間が生じ得る (重力は次ブロックの連鎖で消去ステップが実際に回る場合に限って適用される。その連鎖で消去が無ければ重力は適用されず、はみ出しはそのまま残り、連鎖終了後の水面ルール判定を受ける)。いずれの場合もソフトロックにはならない: 次ブロックは通常通りスポーンされ、ゲームは進行する。
@@ -447,7 +446,7 @@ PIXI.Graphics の WebGL/Canvas 描画自体は jsdom では動かない (`Not im
 
 ## カラーマッピング
 
-DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピングしたもの (`src/constants/colors.ts`)。Hex 値は DESIGN.md と完全一致させる。7 はクリア対象ブロックなので、もっとも目立つ Magenta を割り当てている。
+DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピングしたもの (`src/constants/colors.ts`)。Hex 値は DESIGN.md と完全一致させる。7 はお題のターゲットブロックなので、もっとも目立つ Magenta を割り当てている。
 
 | BlockValue | DESIGN.md カラー名 | Hex       |
 | ---------- | ------------------ | --------- |
@@ -502,7 +501,7 @@ class SceneManager {
 | Title  | `2`                | 対戦開始 (= versus へ navigate)                            |
 | Title  | `Escape` / `Enter` | 終了 (ブラウザでは no-op) / シングル開始                   |
 | Single | `← → ↓ P R`        | 既存の GameScene と同じ。タッチも有効                      |
-| Single | (cleared/gameover) | ResultScene へ自動遷移                                     |
+| Single | (gameover) | ResultScene へ自動遷移                                     |
 | Versus | `← → ↓`            | P1 のみ操作可。P2 は本 Issue では待機                      |
 | Result | `R` / `Enter`      | onRestart (シングルなら startSingle、対戦なら startVersus) |
 | Result | `Escape`           | onTitle (タイトルへ navigate)                              |
@@ -537,8 +536,7 @@ PlayerBoard.garbageReceived(count)
 
 ### 勝敗判定
 
-- `cleared` (= 残 7 が 0): **その側の勝ち** (先に消し切った方の勝利)。
-- `gameover` (= 水面ルール: はみ出しブロックが連鎖確定後も残った、Issue #71): **相手の勝ち**。
+- `gameover` (= 水面ルール: はみ出しブロックが連鎖確定後も残った、Issue #71): **相手の勝ち**。勝敗はこれのみで決まる (Issue #83 で cleared 勝利を撤去し一本化)。
 - どちらかが確定したら `settled = true` で以後のコールバックを抑止する。
 - **引き分けは扱わない** (Issue #60 で `onDraw` 撤去)。2 盤面の終了通知は単一スレッドのイベントループ上で必ず逐次発火し、先に走った継続が `settled` を立てて先着で勝者を確定する。「同一フレーム同時終了」は構造的に観測不能なため、引き分け分岐は決して発火しない dead code になる (詳細は `VersusScene.ts` 冒頭コメント)。
 
@@ -579,7 +577,7 @@ PlayerBoard.garbageReceived(count)
 | `block-spawn`    | `PlayerBoard` のスポーン処理 (= 新ブロック投入時。視覚スプラッシュは水面通過時の `onEnterWater`, Issue #68) |
 | `block-clear`    | `runChain` の `onClear` (連鎖各段の消去音)                       |
 | `chain-up`       | 2 連鎖目以降に `block-clear` と重ねて発火                        |
-| `puzzle-cleared` | `state.status = 'cleared'` 遷移時 / 対戦 win 時                  |
+| `puzzle-cleared` | 対戦 win 時 (Issue #83 以降は cleared 遷移自体が無い)                  |
 | `game-over`      | `state.status = 'gameover'` 遷移時 / 対戦 lose 時                |
 | `ui-select`      | タイトル / リザルトのボタン操作 + キーボード confirm/cancel など |
 
