@@ -309,7 +309,8 @@ export class PlayerBoard extends Container {
 
     // 結露 (Issue #82 第2期): ビーカーの外側のガラス面 (観る側) に付く
     // ものなので、プレート前面・ガラス輪郭よりさらに前に重ねる。
-    // 滴の置き場所は盤面矩形の外側だけ (CondensationSystem 側で保証)。
+    // 滴の置き場所はガラス余白・水面より上の帯・水域の前面ガラス
+    // (前面は小さく薄く上限付き、Issue #94。CondensationSystem 側で保証)。
     // プレート写真が無い環境ではビーカー自体が無いので生成しない。
     if (plateBack) {
       const condensation = new CondensationSystem(boardWidthPx, boardHeightPx)

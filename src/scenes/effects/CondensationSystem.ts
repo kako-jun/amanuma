@@ -3,17 +3,22 @@
  *
  * ゲームプレイとは無関係の「生活感」: 容器の外側のガラス面に小さな
  * 水滴が現れて少しずつ育ち、たまに 1 つがガラスを伝って流れ落ちる。
- * 滴はビーカー写真 (プレート) の上、水域 (= 盤面矩形) の外側だけに
- * 置く: 左右のガラス余白と水面より上のガラス帯が置き場所で、
- * ブロック・数字・水面ラインの可読性には一切触れない。
+ * 置き場所は Issue #94 で見直した: 結露は冷たい部分 = 水に触れている
+ * ガラス面に付くので、水域の前面ガラス (盤面矩形の内側 = 容器の
+ * 外側表面) が主な置き場所で、左右のガラス余白と水面より上の
+ * ガラス帯にも出る。前面の滴は小さく・薄く抑え (専用上限)、
+ * ブロック・数字・水面ラインの可読性を損なわない。
  * あわせて Issue #92: 滴の描画範囲の全域がビーカーの実シルエット
  * (プレート画像から実測した外形プロファイル) の内側に収まること
  * も保証する。プレート矩形の内側でもシルエットの外 (左右上隅や
  * 薄い右壁の外側など) には置かず、流下中も壁の輪郭に沿わせる。
- * この「外側」は滴の中心ではなくスプライトの描画範囲 (extent) で
- * 保証する: スポーン位置は滴ごとの最大半径でクランプし、上帯から
- * 流れ始めた滴は盤面矩形の上端 (y=0) に描画範囲が届く前に消す
- * (左右のガラス余白を流れる滴は従来通りプレート下部まで流れる)。
+ * シルエット制約は滴の中心ではなくスプライトの描画範囲 (extent)
+ * で保証する: スポーン位置は滴ごとの最大半径でクランプする。
+ * 上帯から流れ始めた滴は同一ガラス面の続きとして水面ライン
+ * (y=0) を越えて前面へ移ってよい (Issue #94 で許可に変更。従来は
+ * y=0 手前で消していた) が、越えた時点で前面側の扱い (サイズ・
+ * alpha 上限と前面の消去条件) に切り替える。前面を流下する滴は
+ * 表面に沿って下り、ビーカー底部のシルエットを越える前に消す。
  *
  * 座標は盤面ローカル (盤面左上 = (0,0)、水面 = y=0)。プレートの
  * 外形矩形は `BeakerPlate` と同じ逆算 (プレート写真の水域
@@ -43,11 +48,17 @@ import {
 } from '../../assets/plates'
 import type { RandomSource } from './BubbleParticleSystem'
 
-/** 同時に存在する結露滴の最大数。 */
-export const CONDENSATION_MAX_ALIVE = 6
-/** スポーン間隔 [ms] の範囲。 */
-export const CONDENSATION_SPAWN_INTERVAL_MIN_MS = 1400
-export const CONDENSATION_SPAWN_INTERVAL_MAX_MS = 3800
+/**
+ * 同時に存在する結露滴の最大数。
+ * Issue #94: 実プレイで「頻度が高すぎる」との指摘を受け 6 → 3 に削減。
+ */
+export const CONDENSATION_MAX_ALIVE = 3
+/**
+ * スポーン間隔 [ms] の範囲。
+ * Issue #94: 1400〜3800 → 7000〜16000 と大幅に間引いた (まばらな regime)。
+ */
+export const CONDENSATION_SPAWN_INTERVAL_MIN_MS = 7000
+export const CONDENSATION_SPAWN_INTERVAL_MAX_MS = 16000
 /** 滴の表示幅 [px] の範囲 (成長前の基準サイズ)。 */
 export const CONDENSATION_SIZE_MIN_PX = 9
 export const CONDENSATION_SIZE_MAX_PX = 16
@@ -61,7 +72,8 @@ export const CONDENSATION_GROW_MS_MAX = 9000
 export const CONDENSATION_FADE_IN_MS = 800
 /** 「流れ」抽選の間隔 [ms] と、1 回あたりの開始確率。 */
 export const CONDENSATION_RUN_CHECK_INTERVAL_MS = 1000
-export const CONDENSATION_RUN_CHANCE_PER_CHECK = 0.16
+/** Issue #94: 流れ開始もレアに (0.16 → 0.08)。 */
+export const CONDENSATION_RUN_CHANCE_PER_CHECK = 0.08
 /** 静止の最大時間 [ms]。過ぎたら (流れなくても) フェードアウトする。 */
 export const CONDENSATION_SIT_MAX_MS = 14000
 /** フェードアウト時間 [ms]。 */
@@ -81,6 +93,30 @@ export const CONDENSATION_RUN_MAX_ELONGATE = 1.6
 export const CONDENSATION_TEXTURE_MAX_ASPECT = 1.25
 /** 滴の基本 alpha。 */
 export const CONDENSATION_BASE_ALPHA = 0.85
+/** 前面 (水域の前面ガラス) の滴の基準サイズ [px] の範囲 (Issue #94)。 */
+export const CONDENSATION_FRONT_SIZE_MIN_PX = 6
+export const CONDENSATION_FRONT_SIZE_MAX_PX = 7.5
+/**
+ * 前面の滴の表示幅の上限 [px] (Issue #94): 基準サイズ × 成長倍率の
+ * 最大値。前面帯の基準サイズ上限 × 成長上限 (7.5 × 1.6 = 12) と
+ * 一致する。他帯からフォールバックしてきた滴がこの上限を超える
+ * 場合は前面に置かず、上帯の滴が流下して前面へ移る際もこの上限に
+ * 合わせて縮める。
+ */
+export const CONDENSATION_FRONT_MAX_DISPLAY_PX = 12
+/**
+ * 前面表示幅の境界比較に使う浮動小数点誤差の許容幅 [px] (Issue #94)。
+ * 成長倍率は `1.3 + roll × (1.6 − 1.3)` で計算され、`1.6 − 1.3` が
+ * 0.30000000000000004 になるため、数学的にちょうど 12px の滴
+ * (例: 基準サイズ 9px × 倍率 4/3) が 12.000000000000002px と
+ * 計算され、`> 12` だけで判定すると誤って棄却・縮小してしまう。
+ * 仕様 (DT-A) は「12.0 は可、> 12 のみ不可」なので、浮動小数点誤差
+ * (この規模では 1e-12px 程度) より十分大きく、仕様上の最小の
+ * 超過幅 (12.001px の 0.001px) より十分小さい 1e-9px を許容する。
+ */
+export const CONDENSATION_FRONT_DISPLAY_EPSILON_PX = 1e-9
+/** 前面の滴の alpha 上限 (Issue #94)。基本 alpha (0.85) より低く控えめにする。 */
+export const CONDENSATION_FRONT_ALPHA = 0.5
 /** プレート外周から滴の中心を離す余白 [px]。 */
 export const CONDENSATION_PLATE_MARGIN_PX = 6
 /**
@@ -130,7 +166,41 @@ export interface CondensationRegion {
   width: number
   height: number
   /** 帯の種類。スポーン時の半径クランプの方向を決める。 */
-  side: 'left' | 'right' | 'top'
+  side: 'left' | 'right' | 'top' | 'front'
+}
+
+/**
+ * 帯抽選の重み (Issue #94)。結露は冷たい面 = 水に触れている前面
+ * ガラスに付くという物理観から front を最も重くする。
+ */
+export const CONDENSATION_REGION_WEIGHTS: Readonly<
+  Record<CondensationRegion['side'], number>
+> = {
+  front: 5,
+  top: 2,
+  left: 2,
+  right: 1,
+}
+
+/**
+ * 重み付きで帯を 1 つ選ぶ (純粋関数、Issue #94)。
+ * `roll` は [0, 1) の乱数。帯が無ければ null。
+ */
+export function pickCondensationRegion(
+  regions: readonly CondensationRegion[],
+  roll: number
+): CondensationRegion | null {
+  if (regions.length === 0) return null
+  const total = regions.reduce(
+    (sum, r) => sum + CONDENSATION_REGION_WEIGHTS[r.side],
+    0
+  )
+  let rest = roll * total
+  for (const region of regions) {
+    rest -= CONDENSATION_REGION_WEIGHTS[region.side]
+    if (rest < 0) return region
+  }
+  return regions[regions.length - 1]
 }
 
 /**
@@ -168,6 +238,87 @@ export function condensationMaxHalfExtents(
         CONDENSATION_RUN_MAX_ELONGATE) /
       2,
   }
+}
+
+/**
+ * 滴同士の最小間隔 [px] (Issue #94)。任意の 2 滴について
+ * 「中心間距離 >= r_i + r_j + 本値」がライフサイクル全期間で成り立つ
+ * ことを、スポーン時・成長時・流下時の 3 か所で保証する。
+ */
+export const CONDENSATION_MIN_GAP_PX = 3
+
+/** 非重なり判定に使う滴の円近似 (中心 + 半径)。 */
+export interface CondensationCircle {
+  x: number
+  y: number
+  radiusPx: number
+}
+
+/**
+ * 滴の「半径」[px] (純粋関数、Issue #94): 現在の描画範囲の
+ * 最大半分 (max(halfWidth, halfHeight)) とする保守的な円近似。
+ */
+export function condensationRadiusPx(
+  halfWidth: number,
+  halfHeight: number
+): number {
+  return Math.max(halfWidth, halfHeight)
+}
+
+/**
+ * 滴が生涯で取りうる半径の最大値 [px] (純粋関数、Issue #94):
+ * {@link condensationMaxHalfExtents} の最大半分。スポーン時の
+ * 干渉チェックはこの最悪値で効かせる。
+ */
+export function condensationMaxRadiusPx(
+  baseSizePx: number,
+  growthTarget: number
+): number {
+  const half = condensationMaxHalfExtents(baseSizePx, growthTarget)
+  return condensationRadiusPx(half.halfWidth, half.halfHeight)
+}
+
+/**
+ * 2 つの円が最小間隔を保って離れているか (純粋関数、Issue #94)。
+ * 中心間距離 >= r_a + r_b + gapPx のとき true。
+ */
+export function condensationCirclesClear(
+  a: CondensationCircle,
+  b: CondensationCircle,
+  gapPx: number = CONDENSATION_MIN_GAP_PX
+): boolean {
+  const dx = a.x - b.x
+  const dy = a.y - b.y
+  const minDistance = a.radiusPx + b.radiusPx + gapPx
+  return dx * dx + dy * dy >= minDistance * minDistance
+}
+
+/**
+ * 成長の上限倍率 (純粋関数、Issue #94): 位置固定の滴が、現在の
+ * 半径を持つ他の滴に触れる手前で成長を頭打ちにするための上限。
+ * 成長中の滴の半径は「基準サイズ × 倍率 × テクスチャ縦横比 / 2」
+ * (伸び無し elongate=1 で縦半分が支配的) と比例するため、
+ * 各隣接滴について (距離 − 相手の半径 − 最小間隔) / 単位半径 の
+ * 最小値が上限になる。隣接滴が無ければ Infinity。
+ */
+export function condensationGrowthLimit(
+  self: { x: number; y: number; baseSizePx: number },
+  others: readonly CondensationCircle[]
+): number {
+  const unitRadiusPx = (self.baseSizePx * CONDENSATION_TEXTURE_MAX_ASPECT) / 2
+  if (!(unitRadiusPx > 0)) return Infinity
+  let limit = Infinity
+  for (const o of others) {
+    const distance = Math.hypot(self.x - o.x, self.y - o.y)
+    limit = Math.min(
+      limit,
+      (distance - o.radiusPx - CONDENSATION_MIN_GAP_PX) / unitRadiusPx
+    )
+  }
+  // 防御的な下限クランプ: 隣接滴と既に重なっている等の到達不能な
+  // 状態でも負値を返さない。負の倍率が表示幅を負にしてスプライトを
+  // 反転させる事故を、純粋関数側で構造的に防ぐ。
+  return Math.max(0, limit)
 }
 
 /**
@@ -211,9 +362,13 @@ export function silhouetteCentreRangeX(
 }
 
 /**
- * 滴を置ける 3 つの帯 (純粋関数): プレート内側かつ盤面矩形の外側。
+ * 滴を置ける 4 つの帯 (純粋関数):
  * - left / right: 盤面の左右のガラス余白 (縦は水面下も含む全域)。
  * - top: 水面より上のガラス帯 (横はプレート全幅)。
+ * - front: 盤面矩形の内側 = 水域の前面ガラス (Issue #94)。容器の
+ *   「外側表面」であり盤面の上への重なりではない (描画は従来通り
+ *   BeakerFrame front より前)。シルエット制約は extent 全域に
+ *   従来通り適用される。
  */
 export function condensationRegions(
   boardWidth: number,
@@ -250,6 +405,13 @@ export function condensationRegions(
       height: Math.max(0, -CONDENSATION_WATERLINE_MARGIN_PX - innerTop),
       side: 'top',
     },
+    {
+      x: 0,
+      y: 0,
+      width: boardWidth,
+      height: boardHeight,
+      side: 'front',
+    },
   ]
   return regions.filter(r => r.width > 4 && r.height > 4)
 }
@@ -275,6 +437,12 @@ interface CondensationDroplet {
   runDistancePx: number
   /** フェードアウト経過 [ms]。 */
   fadeMs: number
+  /**
+   * 前面ガラス上の滴か (Issue #94)。前面スポーンで true になり、
+   * 上帯の滴が流下して水面ラインを越えた時点でも true に切り替わる。
+   * true の間はサイズ・alpha 上限と消去条件が前面側の扱いになる。
+   */
+  onFront: boolean
   /** 現在の描画範囲の横半分 [px] (毎フレーム更新、テスト用)。 */
   halfWidthPx: number
   /** 現在の描画範囲の縦半分 [px] (毎フレーム更新、テスト用)。 */
@@ -384,9 +552,28 @@ export class CondensationSystem extends Container {
       }
 
       let growth = 1
-      if (d.phase === 'growing') {
-        const t = Math.min(1, d.ageMs / d.growMs)
-        growth = 1 + (d.growthTarget - 1) * t
+      if (d.phase === 'growing' || d.phase === 'sitting') {
+        if (d.phase === 'growing') {
+          const t = Math.min(1, d.ageMs / d.growMs)
+          growth = 1 + (d.growthTarget - 1) * t
+        } else {
+          growth = d.growthTarget
+        }
+        // Issue #94: 隣接滴に触れる手前で成長を頭打ちにする。
+        // スポーン時に最大半径同士で間隔を保証しているため、
+        // 静止した滴同士では通常この上限は目標倍率以上になる。
+        // sitting でも同じ上限を効かせるのは到達不能経路への防御で、
+        // 到達可能な経路 (上限が目標倍率以上) の挙動は変わらない。
+        const others: CondensationCircle[] = []
+        for (const o of this.droplets) {
+          if (o === d) continue
+          others.push({
+            x: o.x,
+            y: o.y,
+            radiusPx: condensationRadiusPx(o.halfWidthPx, o.halfHeightPx),
+          })
+        }
+        growth = Math.min(growth, condensationGrowthLimit(d, others))
       } else {
         growth = d.growthTarget
       }
@@ -403,52 +590,91 @@ export class CondensationSystem extends Container {
           widthPx,
           elongate
         )
-        // 盤面上空の滴 (移動前の描画範囲の下端が盤面矩形の上端
-        // y=0 以下にあり、かつ描画範囲が盤面の x 範囲と重なる =
-        // 上帯由来) は、描画範囲の下端が y=0 に届く前に消す
-        // (移動はコミットしない)。移動前の下端が既に y=0 より下の
-        // 滴 (底ガラス帯など、#92 のシルエットクランプで中心 x が
-        // 盤面範囲内に入る左右帯の滴を含む) は対象外で、下方向へ
-        // 流れる滴が盤面に入ることはないため、従来通り余白を
-        // プレート下部まで流れ下る。
-        const overBoard =
-          d.x + halfWidth > 0 && d.x - halfWidth < this.boardWidth
+        // 移動前の描画範囲の下端が水面ライン (y=0) 以下にあったか。
+        // 上帯由来の滴が前面へ移る判定 (後述) に使う。移動前の
+        // 下端が既に y=0 より下の滴 (底ガラス帯など、#92 の
+        // シルエットクランプで中心 x が盤面範囲内に入る左右帯の
+        // 滴を含む) は対象外。
         const wasAboveBoard = d.y + halfHeight <= 0
-        if (overBoard && wasAboveBoard && d.y + dy + halfHeight > 0) {
+        // ビーカー外形シルエットに沿わせる (Issue #92): 流下先の
+        // 高さで描画範囲がシルエットに収まる中心範囲を求め、
+        // x をその範囲へ追随させる (底の丸みで壁が内側へ寄る
+        // 区間では滴も内側へ寄る)。収まる位置が無い高さまで
+        // 流れたら、シルエットの外に出す前に消す。前面を流下する
+        // 滴もこの経路で底部シルエット (BEAKER_SILHOUETTE_BOTTOM_V)
+        // を越える前に消える。
+        const range = silhouetteCentreRangeX(
+          this.boardWidth,
+          this.boardHeightPx,
+          d.y + dy,
+          halfWidth,
+          halfHeight
+        )
+        if (!range) {
           remove = true
         } else {
-          // ビーカー外形シルエットに沿わせる (Issue #92): 流下先の
-          // 高さで描画範囲がシルエットに収まる中心範囲を求め、
-          // x をその範囲へ追随させる (底の丸みで壁が内側へ寄る
-          // 区間では滴も内側へ寄る)。収まる位置が無い高さまで
-          // 流れたら、シルエットの外に出す前に消す。
-          const range = silhouetteCentreRangeX(
-            this.boardWidth,
-            this.boardHeightPx,
-            d.y + dy,
-            halfWidth,
-            halfHeight
-          )
-          if (!range) {
-            remove = true
-          } else {
-            d.y += dy
-            d.runDistancePx += dy
-            d.x = Math.min(range.maxX, Math.max(range.minX, d.x))
-            // 底の丸みで内側へ寄せた結果、描画範囲が盤面矩形に
-            // 入ってしまう場合も盤面外保証を優先して消す。
-            const intersectsBoard =
-              d.x + halfWidth > 0 &&
-              d.x - halfWidth < this.boardWidth &&
-              d.y + halfHeight > 0 &&
-              d.y - halfHeight < this.boardHeightPx
+          d.y += dy
+          d.runDistancePx += dy
+          d.x = Math.min(range.maxX, Math.max(range.minX, d.x))
+          // Issue #94: 上帯の滴が水面ラインを越えて前面へ移る扱い。
+          // 同一ガラス面の続きなので許可し、越えた時点で前面側の
+          // 扱い (サイズ・alpha 上限、盤面重なりを理由に消さない)
+          // に切り替える。従来 (#92 まで) は y=0 手前で消していた。
+          const overBoard =
+            d.x + halfWidth > 0 && d.x - halfWidth < this.boardWidth
+          if (
+            !d.onFront &&
+            overBoard &&
+            wasAboveBoard &&
+            d.y + halfHeight > 0
+          ) {
+            d.onFront = true
             if (
-              intersectsBoard ||
-              d.runDistancePx >= CONDENSATION_RUN_MAX_DISTANCE_PX ||
-              d.y >= this.plateBottomY
+              d.baseSizePx * d.growthTarget >
+              CONDENSATION_FRONT_MAX_DISPLAY_PX +
+                CONDENSATION_FRONT_DISPLAY_EPSILON_PX
             ) {
-              remove = true
+              // 縮小後の再計算 (baseSizePx × growthTarget) が浮動
+              // 小数点誤差で上限を僅かに超えることがあるが、その
+              // 誤差は epsilon 以内であり、以後の表示幅に上限判定は
+              // 無い (front 移行は一度きり) ため問題にならない。
+              d.baseSizePx = CONDENSATION_FRONT_MAX_DISPLAY_PX / d.growthTarget
             }
+          }
+          // 底の丸みで内側へ寄せた結果、描画範囲が盤面矩形に
+          // 入ってしまう場合も盤面外保証を優先して消す (前面の
+          // 滴は盤面の内側が居場所なので対象外)。
+          const intersectsBoard =
+            !d.onFront &&
+            d.x + halfWidth > 0 &&
+            d.x - halfWidth < this.boardWidth &&
+            d.y + halfHeight > 0 &&
+            d.y - halfHeight < this.boardHeightPx
+          // Issue #94: 伸びと移動で他の滴と干渉しそうになったら、
+          // 重なる前に消す (シルエット消去ガードと同じ流儀)。
+          // 判定は移動コミット後の位置・範囲で行うが、remove 時は
+          // スプライト位置を同期しないため干渉した姿は描画されない。
+          const selfCircle: CondensationCircle = {
+            x: d.x,
+            y: d.y,
+            radiusPx: condensationRadiusPx(halfWidth, halfHeight),
+          }
+          const hitsOther = this.droplets.some(
+            o =>
+              o !== d &&
+              !condensationCirclesClear(selfCircle, {
+                x: o.x,
+                y: o.y,
+                radiusPx: condensationRadiusPx(o.halfWidthPx, o.halfHeightPx),
+              })
+          )
+          if (
+            intersectsBoard ||
+            hitsOther ||
+            d.runDistancePx >= CONDENSATION_RUN_MAX_DISTANCE_PX ||
+            d.y >= this.plateBottomY
+          ) {
+            remove = true
           }
         }
       }
@@ -469,7 +695,8 @@ export class CondensationSystem extends Container {
       const baseScale = widthPx / texW
       d.sprite.scale.set(baseScale / Math.sqrt(elongate), baseScale * elongate)
 
-      let alpha = CONDENSATION_BASE_ALPHA
+      // Issue #94: 前面の滴は alpha 上限も控えめにする。
+      let alpha = d.onFront ? CONDENSATION_FRONT_ALPHA : CONDENSATION_BASE_ALPHA
       if (d.ageMs < CONDENSATION_FADE_IN_MS) {
         alpha *= d.ageMs / CONDENSATION_FADE_IN_MS
       }
@@ -519,16 +746,20 @@ export class CondensationSystem extends Container {
 
   private spawnDroplet(): void {
     if (this.regions.length === 0) return
-    const chosen =
-      this.regions[
-        Math.min(
-          this.regions.length - 1,
-          Math.floor(this.rng() * this.regions.length)
-        )
-      ]
-    const baseSizePx =
-      CONDENSATION_SIZE_MIN_PX +
-      this.rng() * (CONDENSATION_SIZE_MAX_PX - CONDENSATION_SIZE_MIN_PX)
+    // Issue #94: 帯は重み付き抽選 (front が最も重い)。
+    const chosen = pickCondensationRegion(this.regions, this.rng())
+    if (!chosen) return
+    // 前面帯を選んだ場合は前面専用の小さいサイズ範囲で抽選する
+    // (rng の消費回数は帯によらず同じ)。
+    const sizeMinPx =
+      chosen.side === 'front'
+        ? CONDENSATION_FRONT_SIZE_MIN_PX
+        : CONDENSATION_SIZE_MIN_PX
+    const sizeMaxPx =
+      chosen.side === 'front'
+        ? CONDENSATION_FRONT_SIZE_MAX_PX
+        : CONDENSATION_SIZE_MAX_PX
+    const baseSizePx = sizeMinPx + this.rng() * (sizeMaxPx - sizeMinPx)
     const growthTarget =
       CONDENSATION_GROWTH_MIN +
       this.rng() * (CONDENSATION_GROWTH_MAX - CONDENSATION_GROWTH_MIN)
@@ -552,15 +783,29 @@ export class CondensationSystem extends Container {
     // 収まらない) には置かない。選んだ帯に収まらなければ他の帯を
     // 順に試し、どの帯にも収まらなければ今回はスポーンしない。
     const candidates = [chosen, ...this.regions.filter(r => r !== chosen)]
-    let placed: { x: number; y: number } | null = null
+    let placed: {
+      x: number
+      y: number
+      side: CondensationRegion['side']
+    } | null = null
     for (const region of candidates) {
+      // Issue #94: 前面には前面の表示幅上限を超える滴は置かない
+      // (前面帯を直接選んだ場合はサイズ抽選の時点で上限内)。
+      if (
+        region.side === 'front' &&
+        baseSizePx * growthTarget >
+          CONDENSATION_FRONT_MAX_DISPLAY_PX +
+            CONDENSATION_FRONT_DISPLAY_EPSILON_PX
+      ) {
+        continue
+      }
       let x = region.x + fracX * region.width
       let y = region.y + fracY * region.height
       if (region.side === 'left') {
         x = Math.min(x, -maxHalf.halfWidth)
       } else if (region.side === 'right') {
         x = Math.max(x, this.boardWidth + maxHalf.halfWidth)
-      } else {
+      } else if (region.side === 'top') {
         y = Math.min(y, -maxHalf.halfHeight)
       }
       const range = silhouetteCentreRangeX(
@@ -574,13 +819,31 @@ export class CondensationSystem extends Container {
       x = Math.min(range.maxX, Math.max(range.minX, x))
       // シルエット側へ寄せた結果、描画範囲が盤面矩形に入る帯
       // (底の丸みで壁が盤面側へ寄る高さの左右帯など) は使わない。
+      // front 帯は盤面矩形の内側そのものが置き場所なので対象外。
       const intersectsBoard =
+        region.side !== 'front' &&
         x + maxHalf.halfWidth > 0 &&
         x - maxHalf.halfWidth < this.boardWidth &&
         y + maxHalf.halfHeight > 0 &&
         y - maxHalf.halfHeight < this.boardHeightPx
       if (intersectsBoard) continue
-      placed = { x, y }
+      // Issue #94: 既存滴との非重なり。将来の最大成長まで見込んだ
+      // 半径同士で最小間隔が保てなければこの帯は使わない。
+      const candidateCircle: CondensationCircle = {
+        x,
+        y,
+        radiusPx: condensationMaxRadiusPx(baseSizePx, growthTarget),
+      }
+      const blocked = this.droplets.some(
+        o =>
+          !condensationCirclesClear(candidateCircle, {
+            x: o.x,
+            y: o.y,
+            radiusPx: condensationMaxRadiusPx(o.baseSizePx, o.growthTarget),
+          })
+      )
+      if (blocked) continue
+      placed = { x, y, side: region.side }
       break
     }
     if (!placed) return
@@ -606,6 +869,7 @@ export class CondensationSystem extends Container {
       vy: 0,
       runDistancePx: 0,
       fadeMs: 0,
+      onFront: placed.side === 'front',
       halfWidthPx: initialHalf.halfWidth,
       halfHeightPx: initialHalf.halfHeight,
     })
