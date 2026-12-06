@@ -170,7 +170,7 @@ describe('stepUnderwaterPhysics の空中フェーズ間隔と着水 (Issue #75 
     expect(CELL_SIZE).toBe(48)
   })
 
-  it('E2: row=-2 静止から落下すると enteredWater はちょうど 1 回だけ発火し、着水速度は約 7.3 row/s', () => {
+  it('E2: row=-2 静止から落下すると enteredWater はちょうど 1 回だけ発火し、着水速度は理論値 約 7.3 row/s', () => {
     const state = makeState({ value: 1, col: 2, row: SPAWN_ROW, velocity: 0 })
     let entries = 0
     let entryVelocity: number | null = null
