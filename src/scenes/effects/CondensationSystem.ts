@@ -6,6 +6,10 @@
  * 滴はビーカー写真 (プレート) の上、水域 (= 盤面矩形) の外側だけに
  * 置く: 左右のガラス余白と水面より上のガラス帯が置き場所で、
  * ブロック・数字・水面ラインの可読性には一切触れない。
+ * この「外側」は滴の中心ではなくスプライトの描画範囲 (extent) で
+ * 保証する: スポーン位置は滴ごとの最大半径でクランプし、上帯から
+ * 流れ始めた滴は盤面矩形の上端 (y=0) に描画範囲が届く前に消す
+ * (左右のガラス余白を流れる滴は従来通りプレート下部まで流れる)。
  *
  * 座標は盤面ローカル (盤面左上 = (0,0)、水面 = y=0)。プレートの
  * 外形矩形は `BeakerPlate` と同じ逆算 (プレート写真の水域
@@ -59,13 +63,28 @@ export const CONDENSATION_RUN_ACCEL_PX_PER_S2 = 300
 export const CONDENSATION_RUN_INITIAL_VY_PX_PER_S = 12
 /** 流れの最大距離 [px]。これだけ流れたら消える。 */
 export const CONDENSATION_RUN_MAX_DISTANCE_PX = 150
+/** 流れ中の縦伸び倍率の上限。 */
+export const CONDENSATION_RUN_MAX_ELONGATE = 1.6
+/**
+ * 結露アートワークの縦横比 (高さ/幅) の最大値。実測は最大で
+ * 96/77 ≈ 1.247 (fx-condensation-2.png) で、これを上回る保守値。
+ * 描画範囲 (extent) の縦半分は「表示幅 × 本比 × 伸び倍率 / 2」で見積もる。
+ */
+export const CONDENSATION_TEXTURE_MAX_ASPECT = 1.25
 /** 滴の基本 alpha。 */
 export const CONDENSATION_BASE_ALPHA = 0.85
-/** プレート外周から滴を離す余白 [px]。 */
+/** プレート外周から滴の中心を離す余白 [px]。 */
 export const CONDENSATION_PLATE_MARGIN_PX = 6
-/** 水面ライン (y=0) から上帯の滴を離す余白 [px]。 */
+/**
+ * 水面ライン (y=0) から上帯の滴の中心を離す最小余白 [px]。
+ * 描画範囲での保証はスポーン時の半径クランプが上乗せする
+ * ({@link CondensationSystem} の spawnDroplet 参照)。
+ */
 export const CONDENSATION_WATERLINE_MARGIN_PX = 6
-/** 盤面矩形の左右端から滴を離す余白 [px] (ガラス余白の内側境界)。 */
+/**
+ * 盤面矩形の左右端から滴の中心を離す最小余白 [px] (ガラス余白の
+ * 内側境界)。描画範囲での保証はスポーン時の半径クランプが上乗せする。
+ */
 export const CONDENSATION_BOARD_MARGIN_PX = 3
 
 export interface PlateRect {
@@ -102,6 +121,46 @@ export interface CondensationRegion {
   y: number
   width: number
   height: number
+  /** 帯の種類。スポーン時の半径クランプの方向を決める。 */
+  side: 'left' | 'right' | 'top'
+}
+
+/**
+ * 滴の描画範囲の半分 [px] (純粋関数)。
+ * 表示幅 `widthPx` のスプライトは横が `1/sqrt(elongate)` 倍・縦が
+ * テクスチャ縦横比 × `elongate` 倍に描かれる (update のスケール計算と
+ * 同じ式) ため、中心からの食み出しはこの半分ずつになる。
+ */
+export function condensationHalfExtents(
+  widthPx: number,
+  elongate: number
+): { halfWidth: number; halfHeight: number } {
+  return {
+    halfWidth: widthPx / Math.sqrt(elongate) / 2,
+    halfHeight:
+      (widthPx * CONDENSATION_TEXTURE_MAX_ASPECT * elongate) / 2,
+  }
+}
+
+/**
+ * 滴が生涯で取りうる描画範囲の半分の最大値 (純粋関数)。
+ * 横は伸び無し (elongate=1) が最大、縦は流れ中の最大伸び
+ * ({@link CONDENSATION_RUN_MAX_ELONGATE}) が最大。スポーン位置の
+ * クランプはこの最悪値で効かせる。
+ */
+export function condensationMaxHalfExtents(
+  baseSizePx: number,
+  growthTarget: number
+): { halfWidth: number; halfHeight: number } {
+  const widthPx = baseSizePx * growthTarget
+  return {
+    halfWidth: widthPx / 2,
+    halfHeight:
+      (widthPx *
+        CONDENSATION_TEXTURE_MAX_ASPECT *
+        CONDENSATION_RUN_MAX_ELONGATE) /
+      2,
+  }
 }
 
 /**
@@ -125,6 +184,7 @@ export function condensationRegions(
       y: innerTop,
       width: Math.max(0, -CONDENSATION_BOARD_MARGIN_PX - innerLeft),
       height: Math.max(0, innerBottom - innerTop),
+      side: 'left',
     },
     {
       x: boardWidth + CONDENSATION_BOARD_MARGIN_PX,
@@ -134,12 +194,14 @@ export function condensationRegions(
         innerRight - (boardWidth + CONDENSATION_BOARD_MARGIN_PX)
       ),
       height: Math.max(0, innerBottom - innerTop),
+      side: 'right',
     },
     {
       x: innerLeft,
       y: innerTop,
       width: Math.max(0, innerRight - innerLeft),
       height: Math.max(0, -CONDENSATION_WATERLINE_MARGIN_PX - innerTop),
+      side: 'top',
     },
   ]
   return regions.filter(r => r.width > 4 && r.height > 4)
@@ -166,6 +228,10 @@ interface CondensationDroplet {
   runDistancePx: number
   /** フェードアウト経過 [ms]。 */
   fadeMs: number
+  /** 現在の描画範囲の横半分 [px] (毎フレーム更新、テスト用)。 */
+  halfWidthPx: number
+  /** 現在の描画範囲の縦半分 [px] (毎フレーム更新、テスト用)。 */
+  halfHeightPx: number
 }
 
 export class CondensationSystem extends Container {
@@ -173,6 +239,8 @@ export class CondensationSystem extends Container {
   private readonly rng: RandomSource
   private readonly regions: CondensationRegion[]
   private readonly plateBottomY: number
+  /** 盤面矩形の幅 [px]。流れガードの「盤面上空か」判定に使う。 */
+  private readonly boardWidth: number
   private spawnTimerMs: number
 
   constructor(
@@ -183,6 +251,7 @@ export class CondensationSystem extends Container {
     super()
     this.rng = rng
     this.regions = condensationRegions(boardWidth, boardHeight)
+    this.boardWidth = boardWidth
     const plate = plateOuterRect(boardWidth, boardHeight)
     this.plateBottomY = plate.y + plate.height - CONDENSATION_PLATE_MARGIN_PX
     this.spawnTimerMs = this.nextSpawnIntervalMs()
@@ -201,6 +270,24 @@ export class CondensationSystem extends Container {
   /** 滴の現在のフェーズ列 (テスト用)。 */
   dropletPhases(): DropletPhase[] {
     return this.droplets.map(d => d.phase)
+  }
+
+  /**
+   * 滴の描画範囲 (中心 + 半分の広がり) のスナップショット (テスト用)。
+   * 「盤面矩形の外側」の保証はこの範囲で検証する。
+   */
+  dropletExtents(): {
+    x: number
+    y: number
+    halfWidth: number
+    halfHeight: number
+  }[] {
+    return this.droplets.map(d => ({
+      x: d.x,
+      y: d.y,
+      halfWidth: d.halfWidthPx,
+      halfHeight: d.halfHeightPx,
+    }))
   }
 
   /**
@@ -254,19 +341,36 @@ export class CondensationSystem extends Container {
         growth = d.growthTarget
       }
 
+      const widthPx = d.baseSizePx * growth
+
       let elongate = 1
       if (d.phase === 'running') {
         d.vy += CONDENSATION_RUN_ACCEL_PX_PER_S2 * dt
         const dy = d.vy * dt
-        d.y += dy
-        d.runDistancePx += dy
-        // 速くなるほど少し縦に伸びる (上限 1.6 倍)。
-        elongate = Math.min(1.6, 1 + d.vy / 400)
-        if (
-          d.runDistancePx >= CONDENSATION_RUN_MAX_DISTANCE_PX ||
-          d.y >= this.plateBottomY
-        ) {
+        // 速くなるほど少し縦に伸びる (上限は名前付き定数)。
+        elongate = Math.min(CONDENSATION_RUN_MAX_ELONGATE, 1 + d.vy / 400)
+        const { halfWidth, halfHeight } = condensationHalfExtents(
+          widthPx,
+          elongate
+        )
+        // 盤面上空の滴 (描画範囲が盤面の x 範囲と重なる = 上帯由来) は、
+        // 描画範囲の下端が盤面矩形の上端 (y=0) に届く前に消す
+        // (移動はコミットしない)。左右のガラス余白の滴は描画範囲が
+        // 盤面の x 範囲と重ならないためこの条件に掛からず、従来通り
+        // 余白を流れ下る。
+        const overBoard =
+          d.x + halfWidth > 0 && d.x - halfWidth < this.boardWidth
+        if (overBoard && d.y + dy + halfHeight > 0) {
           remove = true
+        } else {
+          d.y += dy
+          d.runDistancePx += dy
+          if (
+            d.runDistancePx >= CONDENSATION_RUN_MAX_DISTANCE_PX ||
+            d.y >= this.plateBottomY
+          ) {
+            remove = true
+          }
         }
       }
       if (d.phase === 'fading') {
@@ -274,7 +378,10 @@ export class CondensationSystem extends Container {
         if (d.fadeMs >= CONDENSATION_FADE_OUT_MS) remove = true
       }
 
-      const widthPx = d.baseSizePx * growth
+      const extents = condensationHalfExtents(widthPx, elongate)
+      d.halfWidthPx = extents.halfWidth
+      d.halfHeightPx = extents.halfHeight
+
       d.sprite.x = d.x
       d.sprite.y = d.y
       // 表示幅が widthPx になる一様スケールを基準に、流れ中は縦に
@@ -340,8 +447,29 @@ export class CondensationSystem extends Container {
           Math.floor(this.rng() * this.regions.length)
         )
       ]
-    const x = region.x + this.rng() * region.width
-    const y = region.y + this.rng() * region.height
+    const baseSizePx =
+      CONDENSATION_SIZE_MIN_PX +
+      this.rng() * (CONDENSATION_SIZE_MAX_PX - CONDENSATION_SIZE_MIN_PX)
+    const growthTarget =
+      CONDENSATION_GROWTH_MIN +
+      this.rng() * (CONDENSATION_GROWTH_MAX - CONDENSATION_GROWTH_MIN)
+    const growMs =
+      CONDENSATION_GROW_MS_MIN +
+      this.rng() * (CONDENSATION_GROW_MS_MAX - CONDENSATION_GROW_MS_MIN)
+    let x = region.x + this.rng() * region.width
+    let y = region.y + this.rng() * region.height
+    // 描画範囲 (extent) でも盤面矩形の外側に置くため、滴ごとの
+    // 最大半径でスポーン位置を帯の内側へクランプする。中心だけの
+    // 余白 (BOARD/WATERLINE_MARGIN) では最大 25.6px 幅の滴が
+    // 約 10px 食み出すため、この半径クランプが実効保証になる。
+    const maxHalf = condensationMaxHalfExtents(baseSizePx, growthTarget)
+    if (region.side === 'left') {
+      x = Math.min(x, -maxHalf.halfWidth)
+    } else if (region.side === 'right') {
+      x = Math.max(x, this.boardWidth + maxHalf.halfWidth)
+    } else {
+      y = Math.min(y, -maxHalf.halfHeight)
+    }
     const tex = pickEffectTexture(getCondensationTextures(), this.rng())
     const sprite = new Sprite(tex ?? undefined)
     sprite.anchor.set(0.5)
@@ -349,25 +477,22 @@ export class CondensationSystem extends Container {
     sprite.y = y
     sprite.alpha = 0
     this.addChild(sprite)
+    const initialHalf = condensationHalfExtents(baseSizePx, 1)
     this.droplets.push({
       sprite,
       x,
       y,
-      baseSizePx:
-        CONDENSATION_SIZE_MIN_PX +
-        this.rng() * (CONDENSATION_SIZE_MAX_PX - CONDENSATION_SIZE_MIN_PX),
-      growthTarget:
-        CONDENSATION_GROWTH_MIN +
-        this.rng() * (CONDENSATION_GROWTH_MAX - CONDENSATION_GROWTH_MIN),
-      growMs:
-        CONDENSATION_GROW_MS_MIN +
-        this.rng() * (CONDENSATION_GROW_MS_MAX - CONDENSATION_GROW_MS_MIN),
+      baseSizePx,
+      growthTarget,
+      growMs,
       ageMs: 0,
       phase: 'growing',
       runCheckMs: CONDENSATION_RUN_CHECK_INTERVAL_MS,
       vy: 0,
       runDistancePx: 0,
       fadeMs: 0,
+      halfWidthPx: initialHalf.halfWidth,
+      halfHeightPx: initialHalf.halfHeight,
     })
   }
 }
