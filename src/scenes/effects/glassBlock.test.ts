@@ -5,7 +5,7 @@
  * - Canvas が使えない環境では null を返し、呼び出し側の
  *   Graphics フォールバックに委ねること
  * - Canvas 2D コンテキストをスタブした場合に、kako の仕様
- *   (本体 α 0.58/0.52/0.68 の半透明、数字は darken 0.74・不透明の
+ *   (本体 α 0.5/0.44/0.6 の半透明、数字は darken 0.74・不透明の
  *   エンボス 3 度描き、28px への大型化、セル 48px の 4 倍生成)
  *   通りのパラメータで描画されること
  * を固定する。Texture.from はモックし、描画呼び出しだけを記録する。
@@ -105,7 +105,7 @@ describe('glassBlock', () => {
     expect(mod.glassBlocksAvailable()).toBe(false)
   })
 
-  it('本体グラデーションは半透明 α (0.58 / 0.52 / 0.68) で、数字は濃色不透明のエンボスで描かれる', async () => {
+  it('本体グラデーションは半透明 α (0.5 / 0.44 / 0.6) で、数字は濃色不透明のエンボスで描かれる', async () => {
     const rec = makeCtxRecorder()
     const canvas = {
       width: 0,
@@ -124,9 +124,9 @@ describe('glassBlock', () => {
     // 最初の線形グラデーションが本体。背後が透ける α であること。
     const body = rec.gradients[0]
     expect(body.stops.map(([, color]) => color)).toEqual([
-      expect.stringContaining(',0.58)'),
-      expect.stringContaining(',0.52)'),
-      expect.stringContaining(',0.68)'),
+      expect.stringContaining(',0.5)'),
+      expect.stringContaining(',0.44)'),
+      expect.stringContaining(',0.6)'),
     ])
     // 数字は光 rim / 影 rim / 彫り本体の 3 度描きで、本体は
     // Rose #ff6b9d を darken 0.74 した不透明色になる。
