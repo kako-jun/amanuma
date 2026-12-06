@@ -43,11 +43,17 @@ import {
 } from '../../assets/plates'
 import type { RandomSource } from './BubbleParticleSystem'
 
-/** 同時に存在する結露滴の最大数。 */
-export const CONDENSATION_MAX_ALIVE = 6
-/** スポーン間隔 [ms] の範囲。 */
-export const CONDENSATION_SPAWN_INTERVAL_MIN_MS = 1400
-export const CONDENSATION_SPAWN_INTERVAL_MAX_MS = 3800
+/**
+ * 同時に存在する結露滴の最大数。
+ * Issue #94: 実プレイで「頻度が高すぎる」との指摘を受け 6 → 3 に削減。
+ */
+export const CONDENSATION_MAX_ALIVE = 3
+/**
+ * スポーン間隔 [ms] の範囲。
+ * Issue #94: 1400〜3800 → 7000〜16000 と大幅に間引いた (まばらな regime)。
+ */
+export const CONDENSATION_SPAWN_INTERVAL_MIN_MS = 7000
+export const CONDENSATION_SPAWN_INTERVAL_MAX_MS = 16000
 /** 滴の表示幅 [px] の範囲 (成長前の基準サイズ)。 */
 export const CONDENSATION_SIZE_MIN_PX = 9
 export const CONDENSATION_SIZE_MAX_PX = 16
@@ -61,7 +67,8 @@ export const CONDENSATION_GROW_MS_MAX = 9000
 export const CONDENSATION_FADE_IN_MS = 800
 /** 「流れ」抽選の間隔 [ms] と、1 回あたりの開始確率。 */
 export const CONDENSATION_RUN_CHECK_INTERVAL_MS = 1000
-export const CONDENSATION_RUN_CHANCE_PER_CHECK = 0.16
+/** Issue #94: 流れ開始もレアに (0.16 → 0.08)。 */
+export const CONDENSATION_RUN_CHANCE_PER_CHECK = 0.08
 /** 静止の最大時間 [ms]。過ぎたら (流れなくても) フェードアウトする。 */
 export const CONDENSATION_SIT_MAX_MS = 14000
 /** フェードアウト時間 [ms]。 */

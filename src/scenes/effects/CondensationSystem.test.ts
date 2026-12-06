@@ -85,8 +85,8 @@ describe('CondensationSystem のライフサイクル', () => {
   it('スポーン間隔を過ぎると滴が現れ、置き場所は盤面矩形の外側', () => {
     const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.5)
     expect(sys.activeCount).toBe(0)
-    // rng 0.5: スポーン間隔 = 1400 + 0.5*2400 = 2600ms。
-    sys.update(2599)
+    // rng 0.5: スポーン間隔 = 7000 + 0.5*9000 = 11500ms (Issue #94)。
+    sys.update(11499)
     expect(sys.activeCount).toBe(0)
     sys.update(1)
     expect(sys.activeCount).toBe(1)
@@ -98,7 +98,10 @@ describe('CondensationSystem のライフサイクル', () => {
 
   it('滴は時間とともに成長する (スプライトのスケールが増える)', () => {
     const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.5)
-    sys.update(2600) // スポーン
+    // スポーン (rng 0.5 の間隔 11500ms、Issue #94)。単発の大きな
+    // update ではスポーンしたフレームで滴が老化してしまうため刻む。
+    sys.update(11499)
+    sys.update(1)
     sys.update(100)
     const early = (sys.children[0] as { scale: { x: number } }).scale.x
     sys.update(3000)
@@ -117,8 +120,8 @@ describe('CondensationSystem のライフサイクル', () => {
   })
 
   it('流れ始めた滴は下へ移動する', () => {
-    // rng 0.1: 流れ抽選 (0.16) に当たり続ける列。
-    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.1)
+    // rng 0.05: 流れ抽選 (0.08、Issue #94 で 0.16 から引き下げ) に当たり続ける列。
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.05)
     let runningIndex = -1
     let startY = 0
     for (let i = 0; i < 200 && runningIndex < 0; i++) {
@@ -184,7 +187,7 @@ describe('描画範囲 (extent) での盤面外保証 (Issue #82 レビュー M1
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
-    sys.update(1400) // スポーン間隔 (rng 0 → 1400ms) 到達
+    sys.update(7000) // スポーン間隔 (rng 0 → 7000ms、Issue #94 で間引き) 到達
     expect(sys.activeCount).toBe(1)
     const size = 9 + 0.99 * 7
     const growth = 1.3 + 0.99 * 0.3
@@ -209,7 +212,7 @@ describe('描画範囲 (extent) での盤面外保証 (Issue #82 レビュー M1
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
-    sys.update(1400)
+    sys.update(7000)
     expect(sys.activeCount).toBe(1)
     const size = 9
     const growth = 1.3
@@ -233,7 +236,7 @@ describe('描画範囲 (extent) での盤面外保証 (Issue #82 レビュー M1
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
-    sys.update(1400)
+    sys.update(7000)
     expect(sys.activeCount).toBe(1)
     const size = 9
     const growth = 1.3
@@ -502,7 +505,7 @@ describe('スポーン帯フォールバック (Issue #92, デシジョンテー
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
-    sys.update(1400)
+    sys.update(7000)
     expect(sys.activeCount).toBe(1)
     const maxHalf = condensationMaxHalfExtents(9, 1.3)
     const [pos] = sys.dropletPositions()
@@ -522,7 +525,7 @@ describe('スポーン帯フォールバック (Issue #92, デシジョンテー
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
-    sys.update(1400)
+    sys.update(7000)
     expect(sys.activeCount).toBe(1)
     const [pos] = sys.dropletPositions()
     // 上帯に落ちた: 中心は盤面の x 範囲内かつ水面より上。
@@ -542,7 +545,7 @@ describe('スポーン帯フォールバック (Issue #92, デシジョンテー
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
-    sys.update(1400)
+    sys.update(7000)
     expect(sys.activeCount).toBe(1)
     const [pos] = sys.dropletPositions()
     expect(pos.x).toBeGreaterThan(0)
@@ -564,7 +567,7 @@ describe('スポーン帯フォールバック (Issue #92, デシジョンテー
     const rng = scriptedRng([0, 0, 0, 0.99, 0.99, 0.5, 0.5, 0.5], 0.5)
     const sys = new CondensationSystem(BOARD_W, 60, rng)
     expect(() => {
-      for (let i = 0; i < 10; i++) sys.update(1400)
+      for (let i = 0; i < 10; i++) sys.update(7000)
     }).not.toThrow()
     expect(sys.activeCount).toBe(0)
     sys.destroy()
@@ -578,7 +581,7 @@ describe('スポーン帯フォールバック (Issue #92, デシジョンテー
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
-    sys.update(1400)
+    sys.update(7000)
     expect(sys.activeCount).toBe(1)
     const [pos] = sys.dropletPositions()
     expect(pos.x).not.toBeCloseTo(252.7, 0)
@@ -595,7 +598,7 @@ describe('スポーン帯フォールバック (Issue #92, デシジョンテー
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
-    sys.update(1400)
+    sys.update(7000)
     expect(sys.activeCount).toBe(1)
     const maxHalf = condensationMaxHalfExtents(9, 1.3)
     const [pos] = sys.dropletPositions()
@@ -610,7 +613,7 @@ describe('スポーン帯フォールバック (Issue #92, デシジョンテー
   it('C7 回帰 R2: 上帯 fracX=1 (右上隅) も対称にシルエット右端の内側へクランプされる', () => {
     const rng = scriptedRng([0, 0, 0.99, 0, 0, 0.5, 1, 0.99, 0.5], 0.5)
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
-    sys.update(1400)
+    sys.update(7000)
     expect(sys.activeCount).toBe(1)
     const maxHalf = condensationMaxHalfExtents(9, 1.3)
     const [pos] = sys.dropletPositions()
@@ -627,7 +630,7 @@ describe('スポーン帯フォールバック (Issue #92, デシジョンテー
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
-    sys.update(1400)
+    sys.update(7000)
     expect(sys.activeCount).toBe(1)
     const maxHalf = condensationMaxHalfExtents(9, 1.3)
     const [pos] = sys.dropletPositions()
@@ -642,10 +645,10 @@ describe('スポーン帯フォールバック (Issue #92, デシジョンテー
 
 describe('ライフサイクルを通したシルエット不変条件 (Issue #92)', () => {
   it('D1: 複数の rng で長時間 update を刻んでも、全滴の extent が常時シルエット内かつ盤面外 (全フェーズ通過)', () => {
-    // rng 0.1: 左帯スポーン→成長→静止→流れ→消滅。
+    // rng 0.05: 左帯スポーン→成長→静止→流れ→消滅 (流れ抽選 0.08 未満)。
     // rng 0.5: 上帯スポーン→成長→静止→フェードアウト消滅。
     const phasesSeen = new Set<string>()
-    for (const constant of [0.1, 0.5]) {
+    for (const constant of [0.05, 0.5]) {
       const sys = new CondensationSystem(BOARD_W, BOARD_H, () => constant)
       for (let step = 0; step < 600; step++) {
         sys.update(100)
@@ -684,7 +687,8 @@ describe('ライフサイクルを通したシルエット不変条件 (Issue #9
   })
 
   it('D3: sitting→running 遷移の最初のフレームでも extent がシルエット外・盤面内に出ない', () => {
-    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.1)
+    // rng 0.05: 流れ抽選 (0.08) に当たる列 (Issue #94 で確率引き下げ)。
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.05)
     let prevPhase: string | undefined
     let sawTransition = false
     for (let step = 0; step < 300 && !sawTransition; step++) {
@@ -717,7 +721,9 @@ function observeTaperRun(): { steps: Extent[]; removed: boolean } {
   )
   const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
   const steps: Extent[] = []
-  sys.update(1400)
+  // スポーン間隔 7000ms を 100ms 刻みで進める (単発 update では
+  // スポーンしたフレームで滴が 7000ms 分老化してしまうため)。
+  for (let i = 0; i < 70; i++) sys.update(100)
   const first = sys.dropletExtents()[0]
   if (first) steps.push(first)
   // 成長→静止→流れ開始まで 100ms 刻み。
@@ -779,7 +785,9 @@ function observeBottomBandRun(): {
   const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
   const steps: Extent[] = []
   const runningSteps: Extent[] = []
-  sys.update(1400)
+  // スポーン間隔 7000ms を 100ms 刻みで進める (単発 update では
+  // スポーンしたフレームで滴が 7000ms 分老化してしまうため)。
+  for (let i = 0; i < 70; i++) sys.update(100)
   const spawn = sys.dropletExtents()[0]
   if (spawn) steps.push(spawn)
   // 成長→静止→流下開始まで 100ms 刻み。running へ遷移した
@@ -936,8 +944,12 @@ describe('rng 消費と決定論 (Issue #92)', () => {
     const b = countingRng([0, 0, 0.5, 0, 0, 0.5, 0, 0.5, 0.5], 0.5)
     const sysA = new CondensationSystem(BOARD_W, BOARD_H, a.rng)
     const sysB = new CondensationSystem(BOARD_W, BOARD_H, b.rng)
-    sysA.update(1400)
-    sysB.update(1400)
+    // スポーン間隔 7000ms を 100ms 刻みで進める (単発 update では
+    // スポーンしたフレームで滴が老化し抽選の rng を余分に消費する)。
+    for (let i = 0; i < 70; i++) {
+      sysA.update(100)
+      sysB.update(100)
+    }
     expect(sysA.activeCount).toBe(1)
     expect(sysB.activeCount).toBe(1)
     // コンストラクタ間隔 1 + 次間隔 1 + スポーン 7 (帯・サイズ・
@@ -945,7 +957,8 @@ describe('rng 消費と決定論 (Issue #92)', () => {
     expect(a.calls()).toBe(9)
     expect(b.calls()).toBe(9)
     // 後続スポーン (fallback 列で生成) の位置・フェーズも一致する。
-    for (let step = 0; step < 30; step++) {
+    // 次のスポーン間隔も 7000ms (script 0) のため 80 ステップ進める。
+    for (let step = 0; step < 80; step++) {
       sysA.update(100)
       sysB.update(100)
       expect(sysB.activeCount).toBe(sysA.activeCount)
@@ -984,12 +997,12 @@ describe('rng 消費と決定論 (Issue #92)', () => {
       0.5
     )
     const sys = new CondensationSystem(BOARD_W, 60, counter.rng)
-    sys.update(1400)
+    sys.update(7000)
     expect(sys.activeCount).toBe(0)
     // 1 (コンストラクタ) + 1 (間隔) + 6 (スポーン試行) = 8 回。
     // テクスチャ選択の 1 回は消費されていない。
     expect(counter.calls()).toBe(8)
-    sys.update(1400)
+    sys.update(7000)
     expect(sys.activeCount).toBe(1)
     const [pos] = sys.dropletPositions()
     // 2 回目は script の想定位置どおり (帯=left、fracX=0.99 で
@@ -1031,7 +1044,7 @@ describe('その他の防御 (Issue #92)', () => {
     expect(getCondensationTextures().every(t => t === null)).toBe(true)
     const rng = scriptedRng([0, 0, 0, 0, 0, 0.5, 0.99, 0.5, 0.5], 0.5)
     const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
-    expect(() => sys.update(1400)).not.toThrow()
+    expect(() => sys.update(7000)).not.toThrow()
     expect(sys.activeCount).toBe(1)
     const [ext] = sys.dropletExtents()
     expectExtentWithinSilhouette(ext)
@@ -1049,7 +1062,7 @@ describe('その他の防御 (Issue #92)', () => {
         BOARD_H,
         scriptedRng([0, 0, 0, 0, 0, 0.5, 0.99, 0.5, 0.5], 0.5)
       )
-      ok.update(1400)
+      ok.update(7000)
       expect(ok.activeCount).toBe(1)
       ok.destroy()
       // フォールバック (右帯→左帯)。
@@ -1058,7 +1071,7 @@ describe('その他の防御 (Issue #92)', () => {
         BOARD_H,
         scriptedRng([0, 0, 0.5, 0, 0, 0.5, 0, 0.5, 0.5], 0.5)
       )
-      fb.update(1400)
+      fb.update(7000)
       expect(fb.activeCount).toBe(1)
       fb.destroy()
       // 全帯失敗 (微小な盤面高さ)。
@@ -1067,7 +1080,7 @@ describe('その他の防御 (Issue #92)', () => {
         60,
         scriptedRng([0, 0, 0, 0.99, 0.99, 0.5, 0.5, 0.5], 0.5)
       )
-      fail.update(1400)
+      fail.update(7000)
       expect(fail.activeCount).toBe(0)
       fail.destroy()
       // 流下消去 (テーパーシナリオ一巡)。
