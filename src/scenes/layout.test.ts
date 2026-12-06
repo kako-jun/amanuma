@@ -140,6 +140,15 @@ describe('layout: layoutModeForScene のシーン別ゲーティング (Issue #7
   it('L6c: 横長ウィンドウではシングルプレイ中でも landscape', () => {
     expect(layoutModeForScene(800, 400, 'single')).toBe('landscape')
   })
+
+  it('TC-L-01: 縦長ウィンドウでも options は landscape、正方形 (H=W) でも landscape (Issue #85)', () => {
+    expect(layoutModeForScene(400, 800, 'options')).toBe('landscape')
+    expect(layoutModeForScene(500, 500, 'options')).toBe('landscape')
+  })
+
+  it('TC-L-02: 横長ウィンドウでも options は landscape (Issue #85)', () => {
+    expect(layoutModeForScene(800, 400, 'options')).toBe('landscape')
+  })
 })
 
 describe('SceneManager.setViewport (Issue #75 方針2)', () => {

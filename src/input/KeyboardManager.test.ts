@@ -80,6 +80,19 @@ describe('KeyboardManager', () => {
     expect(received).toEqual(['select3'])
   })
 
+  it('TC-K-02: 3 のオートリピート (keydown 連発) では連発分だけ select3 が通知される', () => {
+    fire('3')
+    fire('3')
+    fire('3')
+    expect(received).toEqual(['select3', 'select3', 'select3'])
+  })
+
+  it('TC-K-03: Shift+3 (key="#") と全角『３』は select3 にならない (現行仕様の固定)', () => {
+    fire('#')
+    fire('３')
+    expect(received).toEqual([])
+  })
+
   it('Escape → cancel', () => {
     fire('Escape')
     expect(received).toEqual(['cancel'])
