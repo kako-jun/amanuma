@@ -7,13 +7,32 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import {
+  CONDENSATION_BASE_ALPHA,
+  CONDENSATION_FRONT_ALPHA,
+  CONDENSATION_FRONT_MAX_DISPLAY_PX,
+  CONDENSATION_FRONT_SIZE_MAX_PX,
+  CONDENSATION_FRONT_SIZE_MIN_PX,
+  CONDENSATION_GROWTH_MAX,
   CONDENSATION_MAX_ALIVE,
+  CONDENSATION_MIN_GAP_PX,
+  CONDENSATION_REGION_WEIGHTS,
+  CONDENSATION_RUN_CHANCE_PER_CHECK,
+  CONDENSATION_SIZE_MAX_PX,
+  CONDENSATION_SIZE_MIN_PX,
+  CONDENSATION_SPAWN_INTERVAL_MAX_MS,
+  CONDENSATION_SPAWN_INTERVAL_MIN_MS,
   CondensationSystem,
+  condensationCirclesClear,
+  condensationGrowthLimit,
   condensationMaxHalfExtents,
+  condensationMaxRadiusPx,
+  condensationRadiusPx,
   condensationRegions,
+  pickCondensationRegion,
   plateOuterRect,
   silhouetteCentreRangeX,
 } from './CondensationSystem'
+import type { CondensationRegion } from './CondensationSystem'
 import {
   BEAKER_INNER,
   BEAKER_SILHOUETTE_PROFILE,
@@ -1148,6 +1167,1432 @@ describe('その他の防御 (Issue #92)', () => {
       }).not.toThrow()
       expect(sys.activeCount).toBe(0)
       sys.destroy()
+    }
+  })
+})
+
+// ======================================================================
+// Issue #94 追加テスト (頻度・重なり・分布)。
+// デシジョンテーブル DT-A (スポーン候補帯の採否) / DT-B (流下中
+// フレーム) / DT-C (帯抽選の roll 帯域) と境界値を、既存の
+// scripted rng 方式で固定する。
+// ======================================================================
+
+/** extent から流下中の伸び倍率を逆算する (hh/hw = 1.25 * e^1.5)。 */
+function elongateOf(e: Extent): number {
+  return Math.pow(e.halfHeight / (1.25 * e.halfWidth), 2 / 3)
+}
+
+/** extent から表示幅 widthPx を逆算する (width = 2*hw*sqrt(e))。 */
+function displayWidthOf(e: Extent): number {
+  return 2 * e.halfWidth * Math.sqrt(elongateOf(e))
+}
+
+/** extent の円近似半径 (実装の condensationRadiusPx と同じ max)。 */
+function radiusOf(e: Extent): number {
+  return Math.max(e.halfWidth, e.halfHeight)
+}
+
+/** i 番目の滴スプライトの alpha。 */
+function spriteAlpha(sys: CondensationSystem, i: number): number {
+  return (sys.children[i] as unknown as { alpha: number }).alpha
+}
+
+/** 決定的な疑似乱数 (LCG)。長時間シミュレーション用。 */
+function lcg(seed: number): () => number {
+  let s = seed >>> 0
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0
+    return s / 4294967296
+  }
+}
+
+/** 呼び出し回数を数える rng (スポーン失敗時の消費検証用)。 */
+function makeCountingRng(script: number[], fallback = 0) {
+  const base = scriptedRng(script, fallback)
+  let calls = 0
+  return {
+    rng: () => {
+      calls++
+      return base()
+    },
+    calls: () => calls,
+  }
+}
+
+describe('定数ピン留め (Issue #94)', () => {
+  it('ケース1: CONDENSATION_MAX_ALIVE は 3', () => {
+    expect(CONDENSATION_MAX_ALIVE).toBe(3)
+  })
+
+  it('ケース2: スポーン間隔は 7000〜16000ms', () => {
+    expect(CONDENSATION_SPAWN_INTERVAL_MIN_MS).toBe(7000)
+    expect(CONDENSATION_SPAWN_INTERVAL_MAX_MS).toBe(16000)
+  })
+
+  it('ケース3: 流れ開始確率は 1 チェックあたり 0.08', () => {
+    expect(CONDENSATION_RUN_CHANCE_PER_CHECK).toBe(0.08)
+  })
+
+  it('ケース4: 滴同士の最小間隔 MIN_GAP は 3px', () => {
+    expect(CONDENSATION_MIN_GAP_PX).toBe(3)
+  })
+
+  it('ケース5: 帯の重みは {front:5, top:2, left:2, right:1} と完全一致', () => {
+    expect(CONDENSATION_REGION_WEIGHTS).toEqual({
+      front: 5,
+      top: 2,
+      left: 2,
+      right: 1,
+    })
+  })
+
+  it('ケース6: 前面のサイズ帯 6〜7.5px・表示幅上限 12px・alpha 0.5', () => {
+    expect(CONDENSATION_FRONT_SIZE_MIN_PX).toBe(6)
+    expect(CONDENSATION_FRONT_SIZE_MAX_PX).toBe(7.5)
+    expect(CONDENSATION_FRONT_MAX_DISPLAY_PX).toBe(12)
+    expect(CONDENSATION_FRONT_ALPHA).toBe(0.5)
+  })
+
+  it('ケース7: 不変回帰ピン — 基本 alpha 0.85、通常サイズ 9〜16px、7.5×1.6=前面上限 12', () => {
+    expect(CONDENSATION_BASE_ALPHA).toBe(0.85)
+    expect(CONDENSATION_SIZE_MIN_PX).toBe(9)
+    expect(CONDENSATION_SIZE_MAX_PX).toBe(16)
+    expect(
+      CONDENSATION_FRONT_SIZE_MAX_PX * CONDENSATION_GROWTH_MAX
+    ).toBeCloseTo(CONDENSATION_FRONT_MAX_DISPLAY_PX, 9)
+  })
+})
+
+describe('純粋関数の単体 (Issue #94)', () => {
+  it('ケース8: condensationRadiusPx は halfWidth/halfHeight の大きい方を返す', () => {
+    expect(condensationRadiusPx(3, 5)).toBe(5)
+    expect(condensationRadiusPx(5, 3)).toBe(5)
+    expect(condensationRadiusPx(4, 4)).toBe(4)
+  })
+
+  it('ケース9: condensationMaxRadiusPx(7.5, 1.6) は前面上限と同じ 12', () => {
+    expect(condensationMaxRadiusPx(7.5, 1.6)).toBeCloseTo(12, 9)
+  })
+
+  it('ケース10: condensationCirclesClear は距離 = r和+3 で true、未満で false (3-4-5 三角形)', () => {
+    const a = { x: 0, y: 0, radiusPx: 1 }
+    // 距離ちょうど 5 = 1+1+3 → clear。
+    expect(condensationCirclesClear(a, { x: 3, y: 4, radiusPx: 1 })).toBe(true)
+    // 距離 5−ε → 干渉。
+    const eps = 1e-6
+    expect(
+      condensationCirclesClear(a, {
+        x: 3 * (1 - eps),
+        y: 4 * (1 - eps),
+        radiusPx: 1,
+      })
+    ).toBe(false)
+    // 距離 5+ε → clear。
+    expect(
+      condensationCirclesClear(a, {
+        x: 3 * (1 + eps),
+        y: 4 * (1 + eps),
+        radiusPx: 1,
+      })
+    ).toBe(true)
+    // 同中心 (距離 0) は干渉。
+    expect(condensationCirclesClear(a, { x: 0, y: 0, radiusPx: 1 })).toBe(false)
+  })
+
+  it('ケース11: condensationCirclesClear は gap=0 では距離 = r和ちょうどで true', () => {
+    const a = { x: 0, y: 0, radiusPx: 2 }
+    expect(condensationCirclesClear(a, { x: 3, y: 4, radiusPx: 3 }, 0)).toBe(
+      true
+    )
+    expect(
+      condensationCirclesClear(
+        a,
+        { x: 3 * (1 - 1e-6), y: 4 * (1 - 1e-6), radiusPx: 3 },
+        0
+      )
+    ).toBe(false)
+  })
+
+  it('ケース12: condensationGrowthLimit は隣接滴が無ければ Infinity', () => {
+    expect(condensationGrowthLimit({ x: 0, y: 0, baseSizePx: 10 }, [])).toBe(
+      Infinity
+    )
+  })
+
+  it('ケース13: condensationGrowthLimit は単一隣接で境界ちょうど目標倍率を返し、前後で未満・超になる', () => {
+    // baseSize 10 → 単位半径 6.25。相手半径 5・gap 3 なので
+    // 上限 1.6 になる距離は 5+3+6.25*1.6 = 18。
+    const self = { x: 0, y: 0, baseSizePx: 10 }
+    expect(
+      condensationGrowthLimit(self, [{ x: 18, y: 0, radiusPx: 5 }])
+    ).toBeCloseTo(1.6, 12)
+    expect(
+      condensationGrowthLimit(self, [{ x: 18 - 0.625, y: 0, radiusPx: 5 }])
+    ).toBeCloseTo(1.5, 12)
+    expect(
+      condensationGrowthLimit(self, [{ x: 18 + 0.625, y: 0, radiusPx: 5 }])
+    ).toBeCloseTo(1.7, 12)
+  })
+
+  it('ケース14: condensationGrowthLimit は複数隣接では最小の上限が支配する', () => {
+    const self = { x: 0, y: 0, baseSizePx: 10 }
+    const limit = condensationGrowthLimit(self, [
+      { x: 100, y: 0, radiusPx: 5 },
+      { x: 18, y: 0, radiusPx: 5 },
+      { x: 50, y: 0, radiusPx: 5 },
+    ])
+    expect(limit).toBeCloseTo(1.6, 12)
+  })
+
+  it('ケース15: condensationGrowthLimit は baseSizePx=0・負値・NaN でも例外なく Infinity (現行挙動の固定)', () => {
+    const other = [{ x: 10, y: 0, radiusPx: 5 }]
+    for (const baseSizePx of [0, -3, Number.NaN]) {
+      expect(() =>
+        condensationGrowthLimit({ x: 0, y: 0, baseSizePx }, other)
+      ).not.toThrow()
+      expect(condensationGrowthLimit({ x: 0, y: 0, baseSizePx }, other)).toBe(
+        Infinity
+      )
+    }
+  })
+
+  it('ケース16: pickCondensationRegion は空配列で null', () => {
+    expect(pickCondensationRegion([], 0.5)).toBeNull()
+  })
+
+  it('ケース17 (DT-C): pickCondensationRegion は配列順に累積し、境界は次帯に入る', () => {
+    const regions = condensationRegions(BOARD_W, BOARD_H)
+    // 定義順 [left(2), right(1), top(2), front(5)]、total=10。
+    expect(regions.map(r => r.side)).toEqual(['left', 'right', 'top', 'front'])
+    expect(pickCondensationRegion(regions, 0)?.side).toBe('left')
+    expect(pickCondensationRegion(regions, 0.2 - 1e-9)?.side).toBe('left')
+    expect(pickCondensationRegion(regions, 0.2)?.side).toBe('right')
+    expect(pickCondensationRegion(regions, 0.3)?.side).toBe('top')
+    expect(pickCondensationRegion(regions, 0.5)?.side).toBe('front')
+    expect(pickCondensationRegion(regions, 1 - 1e-9)?.side).toBe('front')
+    // 配列順を変えれば境界も変わる (重み順ではない): front 先頭では
+    // [0, 0.5) が front。
+    const reordered: CondensationRegion[] = [
+      regions[3],
+      regions[0],
+      regions[1],
+      regions[2],
+    ]
+    expect(pickCondensationRegion(reordered, 0.4)?.side).toBe('front')
+    expect(pickCondensationRegion(reordered, 0.5)?.side).toBe('left')
+  })
+
+  it('ケース18: pickCondensationRegion は front のみの部分集合では roll 全域で front', () => {
+    const frontOnly = condensationRegions(BOARD_W, BOARD_H).filter(
+      r => r.side === 'front'
+    )
+    for (const roll of [0, 0.25, 0.5, 0.99]) {
+      expect(pickCondensationRegion(frontOnly, roll)?.side).toBe('front')
+    }
+  })
+
+  it('ケース19: pickCondensationRegion は roll=1.0 (契約外) で最終要素を返す現行フォールスルーを固定する', () => {
+    const regions = condensationRegions(BOARD_W, BOARD_H)
+    expect(pickCondensationRegion(regions, 1.0)?.side).toBe('front')
+  })
+})
+
+/**
+ * ケース21/25/27 共通シナリオ: 上帯に最小滴 (117, −11.7) が居て、
+ * 次に左帯抽選・最大寄りの滴 (表示幅 ≈25.4px) が来る。
+ * 左帯・右帯は盤面重なり、上帯は既存滴と最大半径同士で干渉、
+ * front は表示幅上限超えで棄却され、全候補が不成立になる。
+ */
+function buildAllBlockedSystem() {
+  const counter = makeCountingRng(
+    [
+      0, // コンストラクタ間隔
+      0, // 1滴目: 次間隔
+      0.4, // 帯=top
+      0, // サイズ最小
+      0, // 成長倍率最小
+      0.99, // 成長時間は最長 (流れ抽選を消費させない)
+      0.5, // fracX
+      0.99, // fracY
+      0.5, // テクスチャ
+      0, // 2回目: 次間隔
+      0, // 帯=left
+      0.99, // サイズ最大寄り
+      0.99, // 成長倍率最大寄り
+      0.5, // 成長時間
+      0.5, // fracX
+      0.5, // fracY (ここで失敗しテクスチャは消費されない)
+    ],
+    0.5
+  )
+  const sys = new CondensationSystem(BOARD_W, BOARD_H, counter.rng)
+  for (let i = 0; i < 140; i++) sys.update(100)
+  return { sys, counter }
+}
+
+/**
+ * ケース26・前面表示幅境界共通シナリオ: 左帯候補位置 (−7.99, 464) と
+ * 上帯候補位置 (115.6, −13) を既存滴 2 つで塞ぎ、右帯は盤面重なりで
+ * 常に不成立にしておく。候補 (基準サイズ 9px、成長倍率は引数) の
+ * 行き先は front の可否だけが決める (front 候補は (120, 432))。
+ * 候補のスポーンは t=21000ms。既存滴1 の流れ抽選がその前に
+ * 5 回 (t=16950〜20950) 走るため、script にダミー 0.5 を挟む。
+ */
+function buildFrontGateSystem(growthRoll: number) {
+  const rng = scriptedRng(
+    [
+      0, // コンストラクタ間隔
+      0, // 既存滴1: 次間隔
+      0, // 帯=left
+      0, // サイズ最小
+      0, // 成長倍率最小
+      0.99, // 成長時間は最長
+      0.99, // fracX (左帯クランプ位置へ)
+      0.9, // fracY (y≈464、候補の左帯位置と一致)
+      0.5, // テクスチャ
+      0, // 既存滴2: 次間隔
+      0.4, // 帯=top
+      0, // サイズ最小
+      0, // 成長倍率最小
+      0.99, // 成長時間は最長
+      0.5, // fracX (x≈117)
+      0.99, // fracY (上帯クランプ位置へ)
+      0.5, // テクスチャ
+      0.5, // 既存滴1 の流れ抽選 ×5 (全て外れ)
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0, // 候補: 次間隔
+      0, // 帯=left
+      0, // サイズ最小 (9px)
+      growthRoll, // 成長倍率 (表示幅を決める)
+      0.5, // 成長時間
+      0.5, // fracX
+      0.9, // fracY (左帯は既存滴1、上帯は既存滴2 と重なる)
+      0.5, // テクスチャ (front 成立時のみ消費)
+    ],
+    0.5
+  )
+  const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+  for (let i = 0; i < 211; i++) sys.update(100)
+  return sys
+}
+
+/**
+ * 成長倍率 roll から候補の表示幅 (9px × 倍率) を逆算する。
+ * 実装と同じ演算順 (1.3 + roll × (1.6 − 1.3)) で浮動小数点の
+ * 振る舞いまで一致させる。
+ */
+function frontGateDisplayPx(growthRoll: number): number {
+  return 9 * (1.3 + growthRoll * (1.6 - 1.3))
+}
+
+describe('スポーン時非重なり (Issue #94, DT-A)', () => {
+  it('ケース20 (A4): 抽選帯 (front) の候補が既存滴と最大半径同士で干渉すると、他帯へフォールバックしてスポーンする', () => {
+    // rng 0.5: 1滴目は front (120, 240)。2滴目も front を引くが
+    // 同位置で干渉するため、候補順の次 (left) に落ちる。
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.5)
+    for (let i = 0; i < 230; i++) sys.update(100)
+    expect(sys.activeCount).toBe(2)
+    const positions = sys.dropletPositions()
+    expect(positions[0]).toEqual({ x: 120, y: 240 })
+    expect(positions[1].x).toBeLessThan(0)
+    sys.destroy()
+  })
+
+  it('ケース21 (A6): 全帯が干渉・盤面重なり・前面上限でブロックされるとスポーンせず例外も出ない', () => {
+    const { sys } = buildAllBlockedSystem()
+    expect(sys.activeCount).toBe(1)
+    expect(() => {
+      for (let i = 0; i < 50; i++) sys.update(100)
+    }).not.toThrow()
+    expect(sys.activeCount).toBe(1)
+    sys.destroy()
+  })
+
+  it('ケース22: 既存滴が成長途中 (現在半径では clear) でも、将来の最大半径同士では干渉する候補は置かれない', () => {
+    // 既存滴: front (120, 240)、サイズ 7.485・倍率 1.597
+    // (最大半径 ≈11.95、成長途中の現在半径は ≈6.9)。
+    // 候補: front (140, 240)、サイズ 6・倍率 1.3 (最大半径 7.8)。
+    // 距離 20 は現在半径同士 (6.9+3.75+3≈13.6) では clear だが
+    // 最大半径同士 (11.95+7.8+3≈22.8) では干渉する。
+    const rng = scriptedRng(
+      [
+        0,
+        0,
+        0.9,
+        0.99,
+        0.99,
+        0.99,
+        0.5,
+        0.5,
+        0.5, // 既存滴 (front)
+        0,
+        0.9,
+        0,
+        0,
+        0.5,
+        140 / 240,
+        0.5,
+        0.5, // 候補 (front → left)
+      ],
+      0.5
+    )
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+    for (let i = 0; i < 140; i++) sys.update(100)
+    expect(sys.activeCount).toBe(2)
+    const positions = sys.dropletPositions()
+    // 候補は front (140, 240) には置かれず left へフォールバックした。
+    expect(positions[1].x).toBeLessThan(0)
+    expect(
+      positions.some(p => Math.abs(p.x - 140) < 1 && Math.abs(p.y - 240) < 1)
+    ).toBe(false)
+    sys.destroy()
+  })
+
+  it('ケース23: 候補側の最大半径が大きいと、現在半径同士では clear な距離でも置かれない', () => {
+    // 既存滴: front (12, 100)、サイズ 6・倍率 1.3 (最大半径 7.8、
+    // 成長途中の現在半径 ≈4.6)。候補: left (−5.85, 100)、サイズ 9・
+    // 倍率 1.3 (最大半径 11.7、スポーン直後の現在半径 5.625)。
+    // 距離 17.85 は現在半径同士 (≈13.3) では clear だが最大半径
+    // 同士 (7.8+11.7+3=22.5) では干渉する。
+    const rng = scriptedRng(
+      [
+        0,
+        0,
+        0.9,
+        0,
+        0,
+        0.99,
+        0.05,
+        100 / 480,
+        0.5, // 既存滴 (front)
+        0,
+        0,
+        0,
+        0,
+        0.5,
+        0.99,
+        (100 + 76.041) / 606.276,
+        0.5, // 候補
+      ],
+      0.5
+    )
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+    for (let i = 0; i < 140; i++) sys.update(100)
+    expect(sys.activeCount).toBe(2)
+    const positions = sys.dropletPositions()
+    // left は干渉で不成立、right は盤面重なりで不成立となり、
+    // top (右上) へフォールバックした。
+    expect(positions[1].y).toBeLessThan(0)
+    expect(positions[1].x).toBeGreaterThan(200)
+    sys.destroy()
+  })
+
+  it('ケース24: 干渉判定はシルエットクランプ後の座標で行われる (raw では clear でもクランプで寄せられて干渉すればブロック)', () => {
+    // 既存滴: front (0, 240)、最大半径 7.8。
+    // 候補: left、raw 位置は (−33.79, 240) で距離 33.79 > 22.5 と
+    // clear だが、シルエットクランプで x=−8.14 へ寄せられると
+    // 距離 8.14 < 11.7+7.8+3=22.5 で干渉し、left は使われない。
+    const rng = scriptedRng(
+      [
+        0,
+        0,
+        0.9,
+        0,
+        0,
+        0.99,
+        0,
+        0.5,
+        0.5, // 既存滴 (front, x=0)
+        0,
+        0,
+        0,
+        0,
+        0.5,
+        0,
+        (240 + 76.041) / 606.276,
+        0.5, // 候補 (left)
+      ],
+      0.5
+    )
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+    for (let i = 0; i < 140; i++) sys.update(100)
+    expect(sys.activeCount).toBe(2)
+    const positions = sys.dropletPositions()
+    // left (y≈240) ではなく top (y<0) へフォールバックした。
+    expect(positions[1].y).toBeLessThan(0)
+    sys.destroy()
+  })
+
+  it('ケース25 (A3): 表示幅が 12px を超える滴は、他の全帯が不成立でも front へはフォールバックしない', () => {
+    const { sys } = buildAllBlockedSystem()
+    // 候補の表示幅は 15.93×1.597 ≈ 25.4px。front が残り唯一の
+    // 候補だったが、上限超えのためスポーン自体が無かった。
+    expect(sys.activeCount).toBe(1)
+    sys.destroy()
+  })
+
+  it('ケース26 (A3境界): 表示幅ちょうど 12px の滴は front へフォールバックできる', () => {
+    // 倍率 roll 1/9 は数学的には 9px × 4/3 = 12px ちょうど。
+    // 実装の浮動小数点演算では表示幅が 12.000000000000002 になるが、
+    // 境界比較に epsilon が導入されたため (修正コミット 37213dd)
+    // ちょうど 12px として front に配置できる。
+    const growthRoll = 1 / 9
+    expect(frontGateDisplayPx(growthRoll)).toBeLessThanOrEqual(12 + 1e-9)
+    const sys = buildFrontGateSystem(growthRoll)
+    expect(sys.activeCount).toBe(3)
+    const positions = sys.dropletPositions()
+    // 候補は front (120, 432) に置かれた。
+    expect(positions[2]).toEqual({ x: 120, y: 432 })
+    sys.destroy()
+  })
+
+  it('前面表示幅境界: 表示幅 11.999px の滴は front へフォールバックできる', () => {
+    const growthRoll = (11.999 / 9 - 1.3) / 0.3
+    expect(frontGateDisplayPx(growthRoll)).toBeCloseTo(11.999, 9)
+    const sys = buildFrontGateSystem(growthRoll)
+    expect(sys.activeCount).toBe(3)
+    expect(sys.dropletPositions()[2]).toEqual({ x: 120, y: 432 })
+    sys.destroy()
+  })
+
+  it('前面表示幅境界: 表示幅 12.001px の滴は front が棄却されスポーンしない', () => {
+    const growthRoll = (12.001 / 9 - 1.3) / 0.3
+    expect(frontGateDisplayPx(growthRoll)).toBeCloseTo(12.001, 9)
+    const sys = buildFrontGateSystem(growthRoll)
+    expect(sys.activeCount).toBe(2)
+    sys.destroy()
+  })
+
+  it('ケース27 (A6): スポーン失敗時はテクスチャ選択の rng を消費しない', () => {
+    const { sys, counter } = buildAllBlockedSystem()
+    // 1 (コンストラクタ) + 8 (1滴目スポーン一式) + 1 (次間隔) +
+    // 6 (失敗したスポーン試行: 帯・サイズ・倍率・成長時間・frac×2)
+    // = 16 回。テクスチャ分の 1 回は消費されていない。
+    expect(counter.calls()).toBe(16)
+    sys.destroy()
+  })
+
+  // ケース28 (フォールバック成功時の rng 消費回数は第1候補成立時と
+  // 同一) は既存テスト F1 で固定済みのため、ここでは重複作成しない。
+})
+
+describe('スポーン間隔と流れ確率の境界 (Issue #94)', () => {
+  it('境界: rng=0 では累計 6999ms で 0 滴、7000ms でスポーン試行が起きる', () => {
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0)
+    sys.update(6999)
+    expect(sys.activeCount).toBe(0)
+    sys.update(1)
+    expect(sys.activeCount).toBe(1)
+    sys.destroy()
+  })
+
+  it('境界: スポーン間隔超えの delta を 1 回の update にまとめてもスポーンは 1 回だけ', () => {
+    // rng=0.5 (間隔 11500ms) で 11501ms を 1 回にまとめる。
+    // タイマーは 1 回の update で 1 回だけ発火する。
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.5)
+    sys.update(11501)
+    expect(sys.activeCount).toBe(1)
+    sys.destroy()
+  })
+
+  it('境界: rng=0.5 ではスポーン間隔が 11500ms になる', () => {
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.5)
+    sys.update(11499)
+    expect(sys.activeCount).toBe(0)
+    sys.update(1)
+    expect(sys.activeCount).toBe(1)
+    sys.destroy()
+  })
+
+  it('ケース50: 定数 rng での初回スポーン時刻は常に [7000, 16000] 内で理論値と一致する', () => {
+    for (const r of [0, 0.25, 0.5, 0.75, 0.99]) {
+      const sys = new CondensationSystem(BOARD_W, BOARD_H, () => r)
+      const expected = 7000 + r * 9000
+      let t = 0
+      while (sys.activeCount === 0 && t <= 16000) {
+        sys.update(1)
+        t++
+      }
+      expect(t).toBeGreaterThanOrEqual(7000)
+      expect(t).toBeLessThanOrEqual(16000)
+      expect(Math.abs(t - expected)).toBeLessThanOrEqual(1)
+      sys.destroy()
+    }
+  })
+
+  it('境界: 流れ抽選 rng=0.079 では sitting から running へ遷移する', () => {
+    const rng = scriptedRng(
+      // 帯=top、成長時間は最短 (0)。以降は fallback 0.079
+      // (流れ抽選に当たる列)。
+      [0, 0, 0.4, 0, 0, 0, 0.5, 0.99, 0.5],
+      0.079
+    )
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+    let sawRunning = false
+    for (let i = 0; i < 200 && !sawRunning; i++) {
+      sys.update(100)
+      if (sys.dropletPhases()[0] === 'running') sawRunning = true
+    }
+    expect(sawRunning).toBe(true)
+    sys.destroy()
+  })
+
+  it('ケース53: 流れ抽選 rng=0.08 ちょうどでは running へ遷移せず、滴はフェードアウトで消える', () => {
+    const rng = scriptedRng([0, 0, 0.4, 0, 0, 0, 0.5, 0.99, 0.5], 0.08)
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+    let sawRunning = false
+    let sawFading = false
+    let droplet0Gone = false
+    for (let i = 0; i < 400; i++) {
+      sys.update(100)
+      const phases = sys.dropletPhases()
+      if (phases.length === 0) continue
+      if (phases[0] === 'running') sawRunning = true
+      if (phases[0] === 'fading') {
+        sawFading = true
+      } else if (sawFading) {
+        // 先頭が fading でなくなった = 1滴目が消えて別滴が先頭に来た。
+        droplet0Gone = true
+      }
+    }
+    expect(sawRunning).toBe(false)
+    expect(sawFading).toBe(true)
+    expect(droplet0Gone).toBe(true)
+    sys.destroy()
+  })
+})
+
+/**
+ * ケース29/30/33 共通シナリオ: 上帯の滴 B (60, −11.7) が流れ落ち、
+ * 前面で成長中の滴 A (60, 30) へ接近する。B は先にスポーンし
+ * 成長時間を最長にして A のスポーン (t=14000) までは流れ始めない。
+ * B が running になるのは t≈16950 で、その後は 1ms 刻みで
+ * B が消えるまで観測する。
+ */
+interface ApproachStep {
+  aRadius: number
+  /** A の年齢から計算した、頭打ちが無い場合の A の半径。 */
+  aUncappedRadius: number
+  bRadius: number
+  distance: number
+  aPhase: string
+  bPhase: string
+  bY: number
+  aY: number
+}
+
+function observeApproach(): {
+  steps: ApproachStep[]
+  bGone: boolean
+  aRadiiAfterBGone: number[]
+} {
+  const rng = scriptedRng(
+    [
+      0,
+      0,
+      0.4,
+      0,
+      0,
+      0.99,
+      0.3108,
+      0.99,
+      0.5, // B: top (60, −11.7)
+      0,
+      0.9,
+      0.99,
+      0.99,
+      0.99,
+      0.25,
+      0.0625,
+      0.5, // A: front (60, 30)
+    ],
+    0 // 以降は流れ抽選に常時当たる列
+  )
+  const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+  for (let i = 0; i < 140; i++) sys.update(100)
+  const steps: ApproachStep[] = []
+  let bGone = false
+  for (let i = 0; i < 8000; i++) {
+    sys.update(1)
+    const positions = sys.dropletPositions()
+    const extents = sys.dropletExtents()
+    const phases = sys.dropletPhases()
+    if (positions.length < 2) {
+      bGone = true
+      break
+    }
+    // スポーン順は B (index 0)、A (index 1) で安定。
+    // A の年齢: スポーンフレームで 100ms、以降 1ms 刻みで加算。
+    const aAgeMs = 101 + steps.length
+    const aUncappedRadius =
+      (7.485 * 1.25 * (1 + 0.597 * Math.min(1, aAgeMs / 8950))) / 2
+    steps.push({
+      aRadius: radiusOf(extents[1]),
+      aUncappedRadius,
+      bRadius: radiusOf(extents[0]),
+      distance: Math.hypot(
+        positions[0].x - positions[1].x,
+        positions[0].y - positions[1].y
+      ),
+      aPhase: phases[1],
+      bPhase: phases[0],
+      bY: positions[0].y,
+      aY: positions[1].y,
+    })
+  }
+  // B 消滅後も A (単独になる) の半径を 4 秒分観測する。
+  const aRadiiAfterBGone: number[] = []
+  if (bGone) {
+    for (let i = 0; i < 4000; i++) {
+      sys.update(1)
+      const ext = sys.dropletExtents()[0]
+      if (!ext) break
+      aRadiiAfterBGone.push(radiusOf(ext))
+    }
+  }
+  sys.destroy()
+  return { steps, bGone, aRadiiAfterBGone }
+}
+
+/**
+ * ケース34/35 共通シナリオ: 前面の滴 B (60, 40) が流れ落ち、
+ * 前面の滴 A (60, 100) へ接近する。B は伸びながら加速するため、
+ * 干渉判定には伸びで増えた半径が効く。
+ */
+interface ElongationStep {
+  distance: number
+  bElongate: number
+  bRadius: number
+  bUnelongatedRadius: number
+  aRadius: number
+  bPhase: string
+}
+
+function observeFrontApproach(): {
+  steps: ElongationStep[]
+  bGone: boolean
+  aAlive: boolean
+} {
+  const rng = scriptedRng(
+    [
+      0,
+      0,
+      0.9,
+      0.99,
+      0.99,
+      0.99,
+      0.25,
+      40 / 480,
+      0.5, // B: front (60, 40)
+      0,
+      0.9,
+      0.99,
+      0.99,
+      0.99,
+      0.25,
+      100 / 480,
+      0.5, // A: front (60, 100)
+    ],
+    0
+  )
+  const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+  for (let i = 0; i < 140; i++) sys.update(100)
+  const steps: ElongationStep[] = []
+  let bGone = false
+  let aAlive = false
+  for (let i = 0; i < 12000; i++) {
+    sys.update(1)
+    const positions = sys.dropletPositions()
+    const extents = sys.dropletExtents()
+    const phases = sys.dropletPhases()
+    if (positions.length < 2) {
+      bGone = true
+      aAlive = positions.length === 1
+      break
+    }
+    const bExt = extents[0]
+    const widthPx = displayWidthOf(bExt)
+    steps.push({
+      distance: Math.hypot(
+        positions[0].x - positions[1].x,
+        positions[0].y - positions[1].y
+      ),
+      bElongate: elongateOf(bExt),
+      bRadius: radiusOf(bExt),
+      bUnelongatedRadius: (widthPx * 1.25) / 2,
+      aRadius: radiusOf(extents[1]),
+      bPhase: phases[0],
+    })
+  }
+  sys.destroy()
+  return { steps, bGone, aAlive }
+}
+
+describe('成長頭打ちと流下干渉 (Issue #94)', () => {
+  it('ケース29: 正面接近では成長上限より干渉消去が先行し、pairwise 不変条件が常に保たれる', () => {
+    // 観点の正確化 (司令塔判断): 当初は「流下滴の接近で成長中の滴が
+    // condensationGrowthLimit で頭打ちする」ことの観測を狙ったが、
+    // 実測では頭打ちは発動しなかった。理由は構造的で、成長上限の
+    // 閾値 (距離 − 相手半径 − gap) と流下滴の干渉消去の閾値が一致し、
+    // かつ両者が同じフレームの保存済み半径で判定されるため、
+    // 上限が効く前に干渉消去が常に先行する (発動窓は相手半径の
+    // 1 フレーム分の成長量 ≈0.0003px しかない)。接線通過シナリオ
+    // (最接近距離を 0.01px 刻みで走査) でも、通過できる条件では
+    // deficit は全域 0、最大でも消去フレームの 0.00024px だった。
+    // したがって成長上限そのものは純粋関数 condensationGrowthLimit
+    // の単体テスト (ケース12〜14) で担保し、システムレベルでは
+    // 「スポーン時の最大半径分離 + 干渉消去により pairwise の
+    // 非重なり不変条件が常に保たれる」ことをここで固定する。
+    const { steps, bGone, aRadiiAfterBGone } = observeApproach()
+    expect(bGone).toBe(true)
+    expect(steps.length).toBeGreaterThan(0)
+    // 全ステップで pairwise の gap 3 が保たれる (不変条件)。
+    for (const s of steps) {
+      expect(s.distance).toBeGreaterThanOrEqual(
+        s.aRadius + s.bRadius + CONDENSATION_MIN_GAP_PX - 1e-9
+      )
+    }
+    // A の半径は接近の全期間、頭打ちなしの成長曲線と一致する
+    // (成長上限は発動せず、干渉消去が先行したことの実測ピン)。
+    const maxDeficit = Math.max(
+      ...steps.map(s => s.aUncappedRadius - s.aRadius)
+    )
+    expect(maxDeficit).toBeLessThan(1e-9)
+    // B は running のまま干渉消去され、A はその後も成長を続ける。
+    expect(steps[steps.length - 1].bPhase).toBe('running')
+    const lastBefore = steps[steps.length - 1].aRadius
+    expect(aRadiiAfterBGone.length).toBeGreaterThan(1)
+    expect(Math.max(...aRadiiAfterBGone)).toBeGreaterThan(lastBefore)
+  })
+
+  it('ケース30: 接近シナリオの全ステップで pairwise の gap 3 が保たれる', () => {
+    const { steps } = observeApproach()
+    expect(steps.length).toBeGreaterThan(0)
+    for (const s of steps) {
+      expect(s.distance).toBeGreaterThanOrEqual(
+        s.aRadius + s.bRadius + CONDENSATION_MIN_GAP_PX - 1e-9
+      )
+    }
+  })
+
+  it('ケース31: 遠方の滴は頭打ちせず目標倍率まで成長する', () => {
+    // rng 0.5 の単独滴: 基準 6.75px × 倍率 1.45 = 9.7875px が目標。
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.5)
+    let maxWidth = 0
+    for (let i = 0; i < 200; i++) {
+      sys.update(100)
+      const ext = sys.dropletExtents()[0]
+      if (ext) maxWidth = Math.max(maxWidth, displayWidthOf(ext))
+    }
+    expect(maxWidth).toBeCloseTo(9.7875, 2)
+    sys.destroy()
+  })
+
+  it('ケース32 (Q1 実測): 同時に growing な近接 2 滴でもフレーム末の pairwise が保たれる', () => {
+    // front 2 滴をスポーン可能な最小距離付近 (28px) に置く。
+    // 両方とも最大半径 12 で、28 >= 12+12+3=27 を満たす。
+    const rng = scriptedRng(
+      [
+        0,
+        0,
+        0.9,
+        0.99,
+        0.99,
+        0.99,
+        0.25,
+        0.5,
+        0.5, // A: front (60, 240)
+        0,
+        0.9,
+        0.99,
+        0.99,
+        0.99,
+        88 / 240,
+        0.5,
+        0.5, // B: front (88, 240)
+      ],
+      0.5
+    )
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+    let sawBothGrowing = false
+    for (let i = 0; i < 160; i++) {
+      sys.update(100)
+      const extents = sys.dropletExtents()
+      const phases = sys.dropletPhases()
+      if (extents.length === 2) {
+        if (phases[0] === 'growing' && phases[1] === 'growing') {
+          sawBothGrowing = true
+        }
+        const d = Math.hypot(
+          extents[0].x - extents[1].x,
+          extents[0].y - extents[1].y
+        )
+        expect(d).toBeGreaterThanOrEqual(
+          radiusOf(extents[0]) + radiusOf(extents[1]) + 3 - 1e-9
+        )
+      }
+    }
+    expect(sawBothGrowing).toBe(true)
+    sys.destroy()
+  })
+
+  it('ケース33: running 滴が静止滴へ接近すると、干渉する姿が観測されずに running 側が消える', () => {
+    const { steps, bGone } = observeApproach()
+    expect(bGone).toBe(true)
+    expect(steps.length).toBeGreaterThan(0)
+    for (const s of steps) {
+      expect(s.distance).toBeGreaterThanOrEqual(
+        s.aRadius + s.bRadius + CONDENSATION_MIN_GAP_PX - 1e-9
+      )
+    }
+    // B は A を追い越さず (最後まで A の上)、running のまま消えた。
+    const last = steps[steps.length - 1]
+    expect(last.bPhase).toBe('running')
+    expect(last.bY).toBeLessThan(last.aY)
+  })
+
+  it('ケース34: 流下の伸びで増えた半径による干渉でも滴は消える (伸びなし半径ではまだ clear な距離で消える)', () => {
+    const { steps, bGone } = observeFrontApproach()
+    expect(bGone).toBe(true)
+    const running = steps.filter(s => s.bPhase === 'running')
+    expect(running.length).toBeGreaterThan(0)
+    const last = running[running.length - 1]
+    // 消去直前 (1ms 刻み) では十分に伸びていて、伸びを除いた
+    // 半径同士なら gap 3 を保てたはずの距離で消えている。
+    expect(last.bElongate).toBeGreaterThan(1.3)
+    expect(last.distance).toBeGreaterThan(
+      last.aRadius + last.bUnelongatedRadius + CONDENSATION_MIN_GAP_PX - 0.5
+    )
+    expect(last.distance).toBeLessThan(
+      last.aRadius + last.bRadius + CONDENSATION_MIN_GAP_PX + 0.5
+    )
+  })
+
+  it('ケース35: front を流下する滴も他滴との干渉で消える', () => {
+    const { steps, bGone, aAlive } = observeFrontApproach()
+    expect(bGone).toBe(true)
+    expect(aAlive).toBe(true)
+    const last = steps[steps.length - 1]
+    expect(last.bPhase).toBe('running')
+    for (const s of steps) {
+      expect(s.distance).toBeGreaterThanOrEqual(
+        s.aRadius + s.bRadius + CONDENSATION_MIN_GAP_PX - 1e-9
+      )
+    }
+  })
+})
+
+describe('front スポーン (Issue #94)', () => {
+  it('ケース36: 重み抽選で front を引くと中心が盤面矩形内で extent がシルエット内にスポーンする', () => {
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.5)
+    for (let i = 0; i < 115; i++) sys.update(100)
+    expect(sys.activeCount).toBe(1)
+    const [pos] = sys.dropletPositions()
+    expect(pos.x).toBeGreaterThan(0)
+    expect(pos.x).toBeLessThan(BOARD_W)
+    expect(pos.y).toBeGreaterThan(0)
+    expect(pos.y).toBeLessThan(BOARD_H)
+    const [ext] = sys.dropletExtents()
+    expectExtentWithinSilhouette(ext)
+    sys.destroy()
+  })
+
+  it('ケース37: front 滴の基準サイズは 6〜7.5px 帯に入る', () => {
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.5)
+    for (let i = 0; i < 115; i++) sys.update(100)
+    const [ext] = sys.dropletExtents()
+    // スポーン直後 (成長ほぼ 1 倍) の表示幅が基準サイズ。
+    // rng 0.5 では 6.75px になる。
+    const width = displayWidthOf(ext)
+    expect(width).toBeGreaterThanOrEqual(6)
+    expect(width).toBeLessThanOrEqual(7.5)
+    expect(width).toBeCloseTo(6.75, 1)
+    sys.destroy()
+  })
+
+  it('ケース38: front 滴は全ライフサイクルで表示幅 12px を超えない', () => {
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.5)
+    let sawDroplet = false
+    for (let i = 0; i < 340; i++) {
+      sys.update(100)
+      const ext = sys.dropletExtents()[0]
+      if (!ext) {
+        if (sawDroplet) break
+        continue
+      }
+      sawDroplet = true
+      expect(displayWidthOf(ext)).toBeLessThanOrEqual(12 + 1e-9)
+    }
+    expect(sawDroplet).toBe(true)
+    sys.destroy()
+  })
+
+  it('ケース39: front 滴はフェードイン完了後 alpha ちょうど 0.5 で、全フレーム 0.5 を超えない', () => {
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0.5)
+    let sawFullAlpha = false
+    for (let i = 0; i < 200; i++) {
+      sys.update(100)
+      if (sys.activeCount === 0) continue
+      const alpha = spriteAlpha(sys, 0)
+      expect(alpha).toBeLessThanOrEqual(0.5 + 1e-9)
+      // スポーン (t=11500) から 800ms 経過後はちょうど 0.5。
+      if (i >= 123 && sys.dropletPhases()[0] === 'growing') {
+        expect(alpha).toBe(0.5)
+        sawFullAlpha = true
+      }
+    }
+    expect(sawFullAlpha).toBe(true)
+    sys.destroy()
+  })
+
+  it('ケース40: front 滴は running になっても盤面重なりでは消えず、底部シルエットの手前 (range=null) で消える', () => {
+    const rng = scriptedRng(
+      // front (120, 432)、成長時間は最短。以降 fallback 0 で
+      // 流れ抽選に常時当たる。
+      [0, 0, 0.9, 0.5, 0.5, 0, 0.5, 0.9, 0.5],
+      0
+    )
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+    for (let i = 0; i < 70; i++) sys.update(100)
+    expect(sys.activeCount).toBe(1)
+    // running 開始まで 100ms 刻み。
+    for (let i = 0; i < 200 && sys.dropletPhases()[0] !== 'running'; i++) {
+      sys.update(100)
+    }
+    expect(sys.dropletPhases()[0]).toBe('running')
+    // 流下中は 1ms 刻みで追跡する。
+    let last: Extent | null = null
+    let lastPhase: string | undefined
+    let gone = false
+    for (let i = 0; i < 20000; i++) {
+      lastPhase = sys.dropletPhases()[0]
+      sys.update(1)
+      const ext = sys.dropletExtents()[0]
+      if (!ext) {
+        gone = true
+        break
+      }
+      last = ext
+      // 中心が盤面矩形の内側にある間は、盤面重なりを理由に
+      // 消えていない (extent は盤面と重なり続けている)。
+      if (ext.y < BOARD_H) {
+        expect(extentIntersectsBoard(ext)).toBe(true)
+      }
+    }
+    expect(gone).toBe(true)
+    expect(lastPhase).toBe('running')
+    expect(last).not.toBeNull()
+    // 消去は流下距離 150px 上限 (y≈582) より手前で起き、直前の
+    // extent はシルエット下端の間際 (vBottom > 0.96) にあり、
+    // 1px 先では範囲が null になる = range=null 経路の消去。
+    expect(last!.y - 432).toBeLessThan(150)
+    expect(extentVBottom(last!)).toBeGreaterThan(0.96)
+    expect(
+      silhouetteCentreRangeX(
+        BOARD_W,
+        BOARD_H,
+        last!.y + 1,
+        last!.halfWidth,
+        last!.halfHeight
+      )
+    ).toBeNull()
+    sys.destroy()
+  })
+
+  it('ケース41: front スポーンでも extent がシルエット外に出ない (四隅の frac でも)', () => {
+    for (const [fracX, fracY] of [
+      [0, 0],
+      [1, 1],
+      [0, 1],
+      [1, 0],
+    ] as const) {
+      const rng = scriptedRng(
+        [0, 0, 0.9, 0.5, 0.5, 0.5, fracX, fracY, 0.5],
+        0.5
+      )
+      const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+      sys.update(7000)
+      expect(sys.activeCount).toBe(1)
+      const [ext] = sys.dropletExtents()
+      expectExtentWithinSilhouette(ext)
+      sys.destroy()
+    }
+  })
+
+  it('ケース42: 複数 seed の長時間 sim で front スポーンが実際に発生する', () => {
+    let frontSpawns = 0
+    for (const seed of [1, 42, 12345]) {
+      const sys = new CondensationSystem(BOARD_W, BOARD_H, lcg(seed))
+      let prev = 0
+      for (let i = 0; i < 1800; i++) {
+        sys.update(100)
+        const count = sys.activeCount
+        if (count > prev) {
+          // 新規スポーン (末尾) の中心が盤面矩形内なら front スポーン。
+          const pos = sys.dropletPositions()[count - 1]
+          if (pos.x > 0 && pos.x < BOARD_W && pos.y > 0 && pos.y < BOARD_H) {
+            frontSpawns++
+          }
+        }
+        prev = count
+      }
+      sys.destroy()
+    }
+    expect(frontSpawns).toBeGreaterThan(0)
+  })
+})
+
+/**
+ * ケース43〜46/48 共通シナリオ: 上帯の滴が流れ落ちて水面ラインを
+ * 越え、前面へ移行するまでを 10ms 刻みで観測する。
+ * 成長時間は最短で、流れ抽選は fallback 0 で常時当たる。
+ */
+interface TransitionStep {
+  y: number
+  halfHeight: number
+  alpha: number
+  widthPx: number
+  phase: string
+}
+
+function observeTransition(
+  sizeRoll: number,
+  growthRoll: number
+): { steps: TransitionStep[]; gone: boolean } {
+  const rng = scriptedRng(
+    [0, 0, 0.4, sizeRoll, growthRoll, 0, 0.5, 0.9, 0.5],
+    0
+  )
+  const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+  for (let i = 0; i < 70; i++) sys.update(100)
+  const steps: TransitionStep[] = []
+  let gone = false
+  for (let i = 0; i < 3000; i++) {
+    sys.update(10)
+    const ext = sys.dropletExtents()[0]
+    if (!ext) {
+      gone = true
+      break
+    }
+    steps.push({
+      y: ext.y,
+      halfHeight: ext.halfHeight,
+      alpha: spriteAlpha(sys, 0),
+      widthPx: displayWidthOf(ext),
+      phase: sys.dropletPhases()[0],
+    })
+  }
+  sys.destroy()
+  return { steps, gone }
+}
+
+/** 移行フレーム (下端が初めて y=0 を超えたステップ) の index。 */
+function transitionIndex(steps: TransitionStep[]): number {
+  return steps.findIndex(s => s.y + s.halfHeight > 0)
+}
+
+describe('top→front 移行 (Issue #94, DT-B B2)', () => {
+  it('ケース43: 移行フレームで alpha が 0.85 系から 0.5 系へ切り替わる', () => {
+    const { steps } = observeTransition(0, 0)
+    const idx = transitionIndex(steps)
+    expect(idx).toBeGreaterThan(0)
+    expect(steps[idx - 1].alpha).toBeGreaterThan(0.5)
+    expect(steps[idx].alpha).toBeLessThanOrEqual(0.5)
+  })
+
+  it('ケース44: 表示幅 12px 超の top 滴が移行すると、移行翌フレーム以降の表示幅は 12px 以下に縮む', () => {
+    const { steps } = observeTransition(0.99, 0.99)
+    const idx = transitionIndex(steps)
+    expect(idx).toBeGreaterThan(0)
+    // 移行前は 12px を超えている。
+    expect(steps[idx - 1].widthPx).toBeGreaterThan(12)
+    // 移行フレーム自体は上限の例外 (司令塔判断 Q2)。翌フレーム
+    // 以降は全て 12px 以下。
+    for (const s of steps.slice(idx + 1)) {
+      expect(s.widthPx).toBeLessThanOrEqual(12 + 1e-9)
+    }
+  })
+
+  it('ケース45: 移行した滴は盤面内を理由に消えず、前面の流下として継続して running のまま消える', () => {
+    const { steps, gone } = observeTransition(0, 0)
+    const idx = transitionIndex(steps)
+    expect(idx).toBeGreaterThan(0)
+    // 移行後も盤面の奥 (y>50) まで流れ続けた。
+    expect(steps.some(s => s.y > 50)).toBe(true)
+    expect(gone).toBe(true)
+    expect(steps[steps.length - 1].phase).toBe('running')
+    // 移行後の alpha は 0.5 系のまま。
+    for (const s of steps.slice(idx)) {
+      expect(s.alpha).toBeLessThanOrEqual(0.5 + 1e-9)
+    }
+  })
+
+  it('ケース46: 移動後の下端がちょうど 0 以下のフレームでは移行しない (alpha は 0.85 系のまま)', () => {
+    const { steps } = observeTransition(0, 0)
+    // running 中、下端 <= 0 の全フレームで alpha は 0.85 系
+    // (流下フェードを差し引いても 0.55 を下回らない)。
+    const runningAbove = steps.filter(
+      s => s.phase === 'running' && s.y + s.halfHeight <= 0
+    )
+    expect(runningAbove.length).toBeGreaterThan(0)
+    for (const s of runningAbove) {
+      expect(s.alpha).toBeGreaterThan(0.55)
+    }
+    // 最初の下端 > 0 のフレームで初めて 0.5 系になる。
+    const idx = transitionIndex(steps)
+    expect(steps[idx].alpha).toBeLessThanOrEqual(0.5)
+  })
+
+  it('ケース47: 底ガラス帯由来の滴は front 扱いにならない (流下開始フレームでも alpha は 0.85 系)', () => {
+    const rng = scriptedRng(
+      // 左帯・底ガラス帯 (fracY=0.95) にスポーンする E2 系の滴。
+      [0, 0, 0, 0, 0, 0, 0.5, 0.95, 0.5],
+      0
+    )
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+    for (let i = 0; i < 70; i++) sys.update(100)
+    let firstRunningAlpha: number | null = null
+    for (let i = 0; i < 200 && firstRunningAlpha === null; i++) {
+      sys.update(100)
+      if (sys.dropletPhases()[0] === 'running') {
+        firstRunningAlpha = spriteAlpha(sys, 0)
+      }
+    }
+    expect(firstRunningAlpha).not.toBeNull()
+    expect(firstRunningAlpha!).toBeGreaterThan(0.8)
+    sys.destroy()
+  })
+
+  it('ケース48: onFront は一方向 — 移行後に alpha が 0.85 系へ戻ることはない', () => {
+    const { steps } = observeTransition(0, 0)
+    const idx = transitionIndex(steps)
+    expect(idx).toBeGreaterThan(0)
+    for (const s of steps.slice(idx)) {
+      expect(s.alpha).toBeLessThanOrEqual(0.5 + 1e-9)
+    }
+  })
+})
+
+describe('頻度 (Issue #94)', () => {
+  it('ケース49: 複数 rng の長時間 sim で activeCount は全ステップ 3 以下', () => {
+    const rngs: Array<() => number> = [
+      () => 0,
+      () => 0.5,
+      () => 0.99,
+      lcg(7),
+      lcg(99),
+    ]
+    for (const rng of rngs) {
+      const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+      for (let i = 0; i < 600; i++) {
+        sys.update(100)
+        expect(sys.activeCount).toBeLessThanOrEqual(3)
+      }
+      sys.destroy()
+    }
+  })
+
+  it('ケース51: 上限 (3滴) 到達中に間隔が経過しても滞留せず、滴が消えた直後にバーストスポーンしない', () => {
+    // 上帯に最小滴を 7000ms 間隔で 3 つ並べる (成長時間は最長、
+    // 流れ抽選は fallback 0.5 で常時外れ)。
+    // 既存滴1 の流れ抽選が 3 滴目のスポーン前に 5 回走るため
+    // script にダミー 0.5 を挟む。
+    const rng = scriptedRng(
+      [
+        0,
+        0,
+        0.4,
+        0,
+        0,
+        0.99,
+        0.5,
+        0.99,
+        0.5, // 1滴目 (117, −11.7)
+        0,
+        0.4,
+        0,
+        0,
+        0.99,
+        0.1,
+        0.99,
+        0.5, // 2滴目 (−3.6, −11.7)
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.5, // 1滴目の流れ抽選 ×5
+        0,
+        0.4,
+        0,
+        0,
+        0.99,
+        0.9,
+        0.99,
+        0.5, // 3滴目 (237.7, −11.7)
+      ],
+      0.5
+    )
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+    const spawnTimes: number[] = []
+    let prev = 0
+    let maxCount = 0
+    let countAt28000 = -1
+    let firstDeathTime = -1
+    for (let step = 1; step <= 450; step++) {
+      sys.update(100)
+      const t = step * 100
+      const count = sys.activeCount
+      if (count > prev) spawnTimes.push(t)
+      if (count < prev && firstDeathTime < 0) firstDeathTime = t
+      if (t === 28000) countAt28000 = count
+      maxCount = Math.max(maxCount, count)
+      prev = count
+    }
+    // 2滴 → 3滴へのスポーンは起き (t=21000)、3 滴到達が上限。
+    expect(spawnTimes.slice(0, 3)).toEqual([7000, 14000, 21000])
+    expect(maxCount).toBe(3)
+    // t=28000 のタイマー発火時点では上限到達中のため増えない。
+    expect(countAt28000).toBe(3)
+    // 1滴目が消えた (t≈30900) 直後には湧かず、次のスポーンは
+    // タイマー再設定 (11500ms) を経た t=39500 以降。
+    expect(firstDeathTime).toBeGreaterThan(28000)
+    const afterDeath = spawnTimes.filter(t => t > firstDeathTime)
+    expect(afterDeath.length).toBeGreaterThan(0)
+    expect(afterDeath[0]).toBeGreaterThanOrEqual(39500 - 100)
+    sys.destroy()
+  })
+
+  it('ケース52: 大きな delta (32000ms を 1 回) でもスポーンは最大 1 回で、タイマーは負に滞留しない', () => {
+    const sys = new CondensationSystem(BOARD_W, BOARD_H, () => 0)
+    sys.update(32000)
+    expect(sys.activeCount).toBeLessThanOrEqual(1)
+    const afterBig = sys.activeCount
+    // タイマーは 7000ms に再設定されている: 6999ms では増えず、
+    // +1ms で次のスポーン試行が起きる。
+    sys.update(6999)
+    expect(sys.activeCount).toBe(afterBig)
+    sys.update(1)
+    expect(sys.activeCount).toBe(1)
+    sys.destroy()
+  })
+
+  it('ケース59: 2 つの CondensationSystem インスタンスは独立している (上限は盤面ごと 3)', () => {
+    const a = new CondensationSystem(BOARD_W, BOARD_H, () => 0.5)
+    const b = new CondensationSystem(BOARD_W, BOARD_H, () => 0.5)
+    for (let i = 0; i < 120; i++) a.update(100)
+    expect(a.activeCount).toBe(1)
+    expect(b.activeCount).toBe(0)
+    a.destroy()
+    expect(b.activeCount).toBe(0)
+    // a の破棄後も b は独立に動作する。
+    for (let i = 0; i < 120; i++) b.update(100)
+    expect(b.activeCount).toBe(1)
+    b.destroy()
+  })
+})
+
+describe('ライフサイクル横断シミュレーション (Issue #94)', () => {
+  it('ケース54/55/56: 長時間 sim の全ステップで pairwise・シルエット・front 上限が保たれ、全フェーズと front 滴が現れる', () => {
+    const phasesSeen = new Set<string>()
+    let frontSeen = false
+    for (const seed of [42, 7]) {
+      const sys = new CondensationSystem(BOARD_W, BOARD_H, lcg(seed))
+      // 前ステップで盤面と重なっていた滴の位置 (移行フレームの
+      // 幅上限の例外判定用)。
+      let prevBoardPositions: Array<{ x: number; y: number }> = []
+      for (let step = 0; step < 1500; step++) {
+        sys.update(100)
+        const extents = sys.dropletExtents()
+        const phases = sys.dropletPhases()
+        for (const p of phases) phasesSeen.add(p)
+        // ケース55 (前半): 全滴の extent がシルエット内。
+        for (const ext of extents) expectExtentWithinSilhouette(ext)
+        // ケース54: 全ペアで gap 3 が保たれる。
+        for (let i = 0; i < extents.length; i++) {
+          for (let j = i + 1; j < extents.length; j++) {
+            const d = Math.hypot(
+              extents[i].x - extents[j].x,
+              extents[i].y - extents[j].y
+            )
+            expect(d).toBeGreaterThanOrEqual(
+              radiusOf(extents[i]) + radiusOf(extents[j]) + 3 - 1e-9
+            )
+          }
+        }
+        // ケース55 (後半) / 56: 盤面と重なる滴は front 扱い
+        // (alpha ≤ 0.5) でなければならず、前ステップから盤面内に
+        // 居た滴は表示幅も 12px 以下 (移行フレームのみ例外、Q2)。
+        const boardPositions: Array<{ x: number; y: number }> = []
+        extents.forEach((ext, i) => {
+          if (!extentIntersectsBoard(ext)) return
+          frontSeen = true
+          boardPositions.push({ x: ext.x, y: ext.y })
+          expect(spriteAlpha(sys, i)).toBeLessThanOrEqual(0.5 + 1e-9)
+          const wasOnBoard = prevBoardPositions.some(
+            p => Math.hypot(p.x - ext.x, p.y - ext.y) < 35
+          )
+          if (wasOnBoard) {
+            expect(displayWidthOf(ext)).toBeLessThanOrEqual(12 + 1e-9)
+          }
+        })
+        prevBoardPositions = boardPositions
+      }
+      sys.destroy()
+    }
+    expect(frontSeen).toBe(true)
+    expect(phasesSeen).toContain('growing')
+    expect(phasesSeen).toContain('sitting')
+    expect(phasesSeen).toContain('running')
+    expect(phasesSeen).toContain('fading')
+  })
+})
+
+describe('ログ汚染と盤面寸法 (Issue #94)', () => {
+  it('ケース57: front スポーン成功／干渉ブロック／干渉消去／top→front 移行の各経路で console.error・warn が呼ばれない', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      // front スポーン成功。
+      const front = new CondensationSystem(BOARD_W, BOARD_H, () => 0.5)
+      for (let i = 0; i < 115; i++) front.update(100)
+      expect(front.activeCount).toBe(1)
+      front.destroy()
+      // 干渉ブロックによる見送り。
+      const { sys: blocked } = buildAllBlockedSystem()
+      expect(blocked.activeCount).toBe(1)
+      blocked.destroy()
+      // 干渉消去 (流下滴が成長中の滴へ接近して消える)。
+      const { bGone } = observeApproach()
+      expect(bGone).toBe(true)
+      // top→front 移行。
+      const { steps } = observeTransition(0, 0)
+      expect(transitionIndex(steps)).toBeGreaterThan(0)
+      expect(errorSpy).not.toHaveBeenCalled()
+      expect(warnSpy).not.toHaveBeenCalled()
+    } finally {
+      errorSpy.mockRestore()
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('ケース58: condensationRegions は盤面幅 4 で front が除外され、5 で front が含まれる', () => {
+    // 帯フィルタは width/height > 4 (厳密)。
+    const narrow = condensationRegions(4, BOARD_H)
+    expect(narrow.some(r => r.side === 'front')).toBe(false)
+    const five = condensationRegions(5, BOARD_H)
+    expect(five.some(r => r.side === 'front')).toBe(true)
+    // 縦持ち寸法・対戦用の小寸法でも front を含む想定帯が返る。
+    for (const [w, h] of [
+      [120, 640],
+      [120, 240],
+    ] as const) {
+      const regions = condensationRegions(w, h)
+      expect(regions.some(r => r.side === 'front')).toBe(true)
+      expect(regions.length).toBeGreaterThanOrEqual(2)
     }
   })
 })
