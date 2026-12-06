@@ -17,6 +17,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ENTRY_DRAG,
   ENTRY_DRAG_DEPTH_ROWS,
+  MAX_VELOCITY,
   WATER_BUOYANCY,
   WATER_DRAG,
   WATER_GRAVITY,
@@ -229,5 +230,362 @@ describe('stepUnderwaterPhysics の空中フェーズ間隔と着水 (Issue #75 
     const a =
       WATER_GRAVITY - WATER_BUOYANCY - (WATER_DRAG + ENTRY_DRAG * fade) * 5
     expect(state.fallingBlock!.velocity).toBeCloseTo(5 + a * 0.016)
+  })
+})
+
+describe('stepUnderwaterPhysics の入水ゾーン減速 (Issue #81)', () => {
+  /** ゾーン下端の row (深さ = ENTRY_DRAG_DEPTH_ROWS)。 */
+  const ZONE_END_ROW = WATER_ENTRY_ROW + ENTRY_DRAG_DEPTH_ROWS
+
+  /** 実装と同じ smoothstep で fade を再現する (期待値の式書き用)。 */
+  function fadeAt(row: number): number {
+    const depth = row - WATER_ENTRY_ROW
+    if (depth <= 0) return 1
+    if (depth >= ENTRY_DRAG_DEPTH_ROWS) return 0
+    const t = depth / ENTRY_DRAG_DEPTH_ROWS
+    return 1 - t * t * (3 - 2 * t)
+  }
+
+  /** (row, velocity) から 1 ステップ後の velocity を返す。 */
+  function velocityAfter(row: number, velocity: number, deltaMS = 16): number {
+    const state = makeState({ value: 1, col: 2, row, velocity })
+    stepUnderwaterPhysics(state, deltaMS)
+    return state.fallingBlock!.velocity
+  }
+
+  /** (row, velocity) から 1 ステップの加速度 [row/s^2] を返す。 */
+  function accelAfter(row: number, velocity: number, deltaMS = 16): number {
+    const dt = deltaMS / 1000
+    return (velocityAfter(row, velocity, deltaMS) - velocity) / dt
+  }
+
+  /** 期待加速度: a = G - B - (WATER_DRAG + ENTRY_DRAG * fade) * v。 */
+  function expectedAccel(row: number, velocity: number): number {
+    return (
+      WATER_GRAVITY -
+      WATER_BUOYANCY -
+      (WATER_DRAG + ENTRY_DRAG * fadeAt(row)) * velocity
+    )
+  }
+
+  /** 従来式 (入水抵抗なし) の期待加速度: a = G - B - WATER_DRAG * v。 */
+  function conventionalAccel(velocity: number): number {
+    return WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
+  }
+
+  type Sample = { t: number; row: number; velocity: number }
+
+  /**
+   * row=SPAWN_ROW・静止から底 (row=rows-1) に届くまで進めた軌跡と、
+   * 着水 (enteredWater) したサンプルの index を返す。
+   */
+  function simulate(deltaMS: number): {
+    samples: Sample[]
+    entryIndex: number
+  } {
+    const state = makeState({ value: 1, col: 2, row: SPAWN_ROW, velocity: 0 })
+    const dt = deltaMS / 1000
+    const samples: Sample[] = []
+    let entryIndex = -1
+    for (let i = 0; i < 1000; i++) {
+      const prevRow = state.fallingBlock!.row
+      stepUnderwaterPhysics(state, deltaMS)
+      const f = state.fallingBlock!
+      samples.push({ t: (i + 1) * dt, row: f.row, velocity: f.velocity })
+      if (entryIndex === -1 && enteredWater(prevRow, f.row)) {
+        entryIndex = samples.length - 1
+      }
+      if (f.row >= state.rows - 1) break
+    }
+    return { samples, entryIndex }
+  }
+
+  /** 着水からゾーン退出までの区間で最小速度 (谷) のサンプルを返す。 */
+  function valleyOf(samples: Sample[], entryIndex: number): Sample {
+    const exitIndex = samples.findIndex(
+      (s, i) => i >= entryIndex && s.row >= ZONE_END_ROW
+    )
+    const zoneSamples = samples.slice(entryIndex, exitIndex + 1)
+    return zoneSamples.reduce((min, s) => (s.velocity < min.velocity ? s : min))
+  }
+
+  it('N-P1: 谷の存在と深さ: 着水後の最小速度は着水速度の85%以下まで下がる', () => {
+    const { samples, entryIndex } = simulate(16)
+    const entry = samples[entryIndex]
+    const valley = valleyOf(samples, entryIndex)
+    // 実測: 着水 約7.49 row/s → 谷 約5.19 row/s (比 約70%)。
+    expect(valley.velocity).toBeLessThan(entry.velocity)
+    expect(valley.velocity).toBeLessThanOrEqual(entry.velocity * 0.85)
+  })
+
+  it('N-P2: 谷の下限: 最小速度は 2.5 row/s を下回らない (減速しすぎて止まらない)', () => {
+    const { samples, entryIndex } = simulate(16)
+    const valley = valleyOf(samples, entryIndex)
+    // 実測の谷は 約5.19 row/s。2.5 はそれを大きく下回る安全側の下限。
+    expect(valley.velocity).toBeGreaterThanOrEqual(2.5)
+  })
+
+  it('N-P3: 谷のタイミング: 谷到達は着水後 0.10〜0.30 秒の許容帯内', () => {
+    const { samples, entryIndex } = simulate(16)
+    const entry = samples[entryIndex]
+    const valley = valleyOf(samples, entryIndex)
+    // 実測 約0.176 秒。
+    expect(valley.t - entry.t).toBeGreaterThanOrEqual(0.1)
+    expect(valley.t - entry.t).toBeLessThanOrEqual(0.3)
+  })
+
+  it('N-P4: ゾーン通過時間: 着水からゾーン下端 (row=1.0) 到達まで 0.15〜0.40 秒の許容帯内', () => {
+    const { samples, entryIndex } = simulate(16)
+    const entry = samples[entryIndex]
+    const exit = samples.find(
+      (s, i) => i >= entryIndex && s.row >= ZONE_END_ROW
+    )!
+    // 実測 約0.256 秒。
+    expect(exit.t - entry.t).toBeGreaterThanOrEqual(0.15)
+    expect(exit.t - entry.t).toBeLessThanOrEqual(0.4)
+  })
+
+  it('N-P5: ゾーン通過後の再加速: 速度は単調増加し終端速度を超えず下から近づく', () => {
+    const { samples, entryIndex } = simulate(16)
+    const exitIndex = samples.findIndex(
+      (s, i) => i >= entryIndex && s.row >= ZONE_END_ROW
+    )
+    // 底クランプで velocity=0 になる最終サンプルは除く。
+    const afterExit = samples.slice(exitIndex + 1).filter(s => s.row < 9)
+    const terminal = (WATER_GRAVITY - WATER_BUOYANCY) / WATER_DRAG // 7.5 row/s
+    expect(afterExit.length).toBeGreaterThan(0)
+    for (let i = 1; i < afterExit.length; i++) {
+      expect(afterExit[i].velocity).toBeGreaterThan(afterExit[i - 1].velocity)
+    }
+    for (const s of afterExit) {
+      expect(s.velocity).toBeLessThanOrEqual(terminal)
+    }
+    // 下から近づく: 最後のサンプルは終端速度の近くまで上がっている。
+    const last = afterExit[afterExit.length - 1]
+    expect(last.velocity).toBeGreaterThan(afterExit[0].velocity)
+    expect(last.velocity).toBeGreaterThan(7.0)
+    expect(last.velocity).toBeLessThan(terminal)
+  })
+
+  it('N-P6: 総沈降時間の上限: row=-2 静止から底到達まで 1.7〜2.1 秒の許容帯内', () => {
+    const { samples } = simulate(16)
+    const bottom = samples[samples.length - 1]
+    expect(bottom.row).toBe(9)
+    // 実測 約1.888 秒。
+    expect(bottom.t).toBeGreaterThanOrEqual(1.7)
+    expect(bottom.t).toBeLessThanOrEqual(2.1)
+  })
+
+  it('N-P7: ストールしない: 着水後〜底到達まで velocity > 0 で row が毎ステップ厳密に増加する', () => {
+    const { samples, entryIndex } = simulate(16)
+    const afterEntry = samples.slice(entryIndex)
+    // 底クランプの最終サンプルだけ velocity=0 になるため、速度の正は
+    // それより前のサンプルで固定する。row の増加は最終サンプルも含む。
+    for (const s of afterEntry.slice(0, -1)) {
+      expect(s.velocity).toBeGreaterThan(0)
+    }
+    for (let i = 1; i < afterEntry.length; i++) {
+      expect(afterEntry[i].row).toBeGreaterThan(afterEntry[i - 1].row)
+    }
+  })
+
+  it('N-P8: 着水速度 (16ms版): 約7.49 row/s の許容帯内', () => {
+    const { samples, entryIndex } = simulate(16)
+    // 実測 約7.49 row/s。E2 (50ms版) と同じ ±0.6 の幅で固定する。
+    expect(samples[entryIndex].velocity).toBeGreaterThan(7.49 - 0.6)
+    expect(samples[entryIndex].velocity).toBeLessThan(7.49 + 0.6)
+  })
+
+  it('N-B1: ゾーン下端 境界-1 (row=0.99) では fade>0 側の式と一致し抵抗係数が WATER_DRAG より僅かに大きい', () => {
+    const a = accelAfter(0.99, 5)
+    expect(a).toBeCloseTo(expectedAccel(0.99, 5))
+    // fade>0 のため従来式より加速度が小さい (抵抗が強い) 側にずれる。
+    expect(a).toBeLessThan(conventionalAccel(5))
+  })
+
+  it('N-B2: ゾーン下端 境界 (row=1.00) では従来式と完全一致する', () => {
+    expect(accelAfter(ZONE_END_ROW, 5)).toBeCloseTo(conventionalAccel(5))
+    expect(velocityAfter(ZONE_END_ROW, 5)).toBeCloseTo(
+      5 + conventionalAccel(5) * 0.016
+    )
+  })
+
+  it('N-B3: ゾーン下端 境界+1 (row=1.01) でも従来式と完全一致する', () => {
+    expect(accelAfter(ZONE_END_ROW + 0.01, 5)).toBeCloseTo(conventionalAccel(5))
+  })
+
+  it('N-B4: ゾーン中点 (row=0.25, 深さ0.75) では fade=0.5 で抵抗係数が WATER_DRAG + ENTRY_DRAG*0.5 になる', () => {
+    const midRow = WATER_ENTRY_ROW + ENTRY_DRAG_DEPTH_ROWS / 2
+    const a =
+      WATER_GRAVITY - WATER_BUOYANCY - (WATER_DRAG + ENTRY_DRAG * 0.5) * 5
+    expect(accelAfter(midRow, 5)).toBeCloseTo(a)
+  })
+
+  it('N-B5: fade の単調減少: 深いほど (同一速度で) 減速が弱まる単調関係になる', () => {
+    const depths = [0, 0.375, 0.75, 1.125, 1.5]
+    const accels = depths.map(d => accelAfter(WATER_ENTRY_ROW + d, 5))
+    for (let i = 1; i < accels.length; i++) {
+      expect(accels[i]).toBeGreaterThan(accels[i - 1])
+    }
+  })
+
+  it('N-B6: ゾーン退出の連続性: row=0.99 と row=1.00 の加速度差は微小で跳ねない', () => {
+    const diff = Math.abs(accelAfter(0.99, 5) - accelAfter(ZONE_END_ROW, 5))
+    expect(diff).toBeLessThan(0.1)
+  })
+
+  it('N-O1: 深水 (row=3) では従来式と完全一致する', () => {
+    expect(accelAfter(3, 5)).toBeCloseTo(conventionalAccel(5))
+    expect(velocityAfter(3, 5)).toBeCloseTo(5 + conventionalAccel(5) * 0.016)
+  })
+
+  it('N-C1: ゾーン内・上向き (row=-0.5, v=-3) では入水抵抗で上向きが強く減速され符号反転して暴走しない', () => {
+    const v = velocityAfter(WATER_ENTRY_ROW, -3)
+    expect(v).toBeCloseTo(-3 + expectedAccel(WATER_ENTRY_ROW, -3) * 0.016)
+    // 上向き速度の絶対値は小さくなり、1ステップでは符号反転しない。
+    expect(v).toBeGreaterThan(-3)
+    expect(v).toBeLessThan(0)
+    expect(Math.abs(v)).toBeLessThan(3)
+  })
+
+  it('N-C2: ゾーン内・静止 (row=0, v=0) では a = G - B で沈み始める', () => {
+    const state = makeState({ value: 1, col: 2, row: 0, velocity: 0 })
+    stepUnderwaterPhysics(state, 16)
+    const f = state.fallingBlock!
+    // v=0 では抵抗項が消えるため fade の値によらず a = G - B = 12。
+    expect(f.velocity).toBeCloseTo((WATER_GRAVITY - WATER_BUOYANCY) * 0.016)
+    expect(f.row).toBeGreaterThan(0)
+  })
+
+  it('N-C3: 深水・上向き (row=3, v=-3) では従来式と一致する', () => {
+    expect(velocityAfter(3, -3)).toBeCloseTo(-3 + conventionalAccel(-3) * 0.016)
+  })
+
+  it('N-C4: ステップ跨ぎ (i): 開始 row が空中のステップは終了 row がゾーン内でも自由落下 (a=G) で計算される', () => {
+    const state = makeState({
+      value: 1,
+      col: 2,
+      row: WATER_ENTRY_ROW - 0.01,
+      velocity: 5,
+    })
+    stepUnderwaterPhysics(state, 16)
+    const f = state.fallingBlock!
+    expect(f.velocity).toBeCloseTo(5 + WATER_GRAVITY * 0.016)
+    // 終了 row はゾーン内 (水面以上・ゾーン下端未満) に入っている。
+    expect(f.row).toBeGreaterThanOrEqual(WATER_ENTRY_ROW)
+    expect(f.row).toBeLessThan(ZONE_END_ROW)
+  })
+
+  it('N-C5: ステップ跨ぎ (ii): 開始 row がゾーン内で終了 row が深水のステップは開始時点の fade で計算される', () => {
+    const startRow = 0.5
+    const v = velocityAfter(startRow, MAX_VELOCITY, 50)
+    expect(v).toBeCloseTo(
+      MAX_VELOCITY + expectedAccel(startRow, MAX_VELOCITY) * 0.05
+    )
+    // 終了 row はゾーン下端を超えて深水側にあり、深水式で計算した場合
+    // (fade=0) とは速度が異なる = 開始時点の fade が使われた裏付け。
+    const state = makeState({
+      value: 1,
+      col: 2,
+      row: startRow,
+      velocity: MAX_VELOCITY,
+    })
+    stepUnderwaterPhysics(state, 50)
+    expect(state.fallingBlock!.row).toBeGreaterThanOrEqual(ZONE_END_ROW)
+    expect(v).not.toBeCloseTo(
+      MAX_VELOCITY + conventionalAccel(MAX_VELOCITY) * 0.05,
+      2
+    )
+  })
+
+  it('N-S1: 復元整合: ゾーン中途の (row, velocity) で新規 state を作って続けると連続シミュレーションと軌跡が完全一致する', () => {
+    const continuous = makeState({
+      value: 1,
+      col: 2,
+      row: SPAWN_ROW,
+      velocity: 0,
+    })
+    // ゾーン中途 (row が最初に 0.25 以上になる時点) まで進める。
+    for (let i = 0; i < 1000; i++) {
+      stepUnderwaterPhysics(continuous, 16)
+      if (continuous.fallingBlock!.row >= 0.25) break
+    }
+    const snap = { ...continuous.fallingBlock! }
+    const restored = makeState({
+      value: snap.value,
+      col: snap.col,
+      row: snap.row,
+      velocity: snap.velocity,
+    })
+    const trajContinuous: Array<[number, number]> = []
+    const trajRestored: Array<[number, number]> = []
+    for (let i = 0; i < 80; i++) {
+      stepUnderwaterPhysics(continuous, 16)
+      stepUnderwaterPhysics(restored, 16)
+      trajContinuous.push([
+        continuous.fallingBlock!.row,
+        continuous.fallingBlock!.velocity,
+      ])
+      trajRestored.push([
+        restored.fallingBlock!.row,
+        restored.fallingBlock!.velocity,
+      ])
+    }
+    expect(trajRestored).toEqual(trajContinuous)
+  })
+
+  it('N-S2: 決定的再実行: 同一初期状態で2回独立に回すと全ステップの (row, velocity) 列が完全一致する', () => {
+    const run = (): Array<[number, number]> => {
+      const state = makeState({
+        value: 1,
+        col: 2,
+        row: SPAWN_ROW,
+        velocity: 0,
+      })
+      const traj: Array<[number, number]> = []
+      for (let i = 0; i < 200; i++) {
+        stepUnderwaterPhysics(state, 16)
+        traj.push([state.fallingBlock!.row, state.fallingBlock!.velocity])
+      }
+      return traj
+    }
+    expect(run()).toEqual(run())
+  })
+
+  it('N-D1: 33msステップでも谷が存在しストールせず総沈降時間が大きく外れない', () => {
+    const { samples, entryIndex } = simulate(33)
+    const entry = samples[entryIndex]
+    const valley = valleyOf(samples, entryIndex)
+    expect(valley.velocity).toBeLessThan(entry.velocity)
+    const afterEntry = samples.slice(entryIndex)
+    for (const s of afterEntry.slice(0, -1)) {
+      expect(s.velocity).toBeGreaterThan(0)
+    }
+    for (let i = 1; i < afterEntry.length; i++) {
+      expect(afterEntry[i].row).toBeGreaterThan(afterEntry[i - 1].row)
+    }
+    // 実測 約1.98 秒 (16ms版の 約1.888 秒から大きく外れない)。
+    const bottom = samples[samples.length - 1]
+    expect(bottom.row).toBe(9)
+    expect(bottom.t).toBeGreaterThanOrEqual(1.7)
+    expect(bottom.t).toBeLessThanOrEqual(2.2)
+  })
+
+  it('N-D2: ゾーン飛び越し不能: 最悪条件でも1ステップ移動量がゾーン幅未満でゾーン内を始点とするステップが最低1回存在する', () => {
+    // 理論上限: 最大速度 × 最大ステップ = 12 * 0.05 = 0.6 row < ゾーン幅 1.5 row。
+    expect(MAX_VELOCITY * (50 / 1000)).toBeLessThan(ENTRY_DRAG_DEPTH_ROWS)
+    // 実測でも、50msステップの通しシミュレーションでゾーン内を始点と
+    // するステップが存在する (飛び越して素通りしない)。
+    const state = makeState({ value: 1, col: 2, row: SPAWN_ROW, velocity: 0 })
+    let zoneStartSteps = 0
+    for (let i = 0; i < 1000; i++) {
+      const startRow = state.fallingBlock!.row
+      if (startRow >= WATER_ENTRY_ROW && startRow < ZONE_END_ROW) {
+        zoneStartSteps++
+      }
+      stepUnderwaterPhysics(state, 50)
+      if (state.fallingBlock!.row >= state.rows - 1) break
+    }
+    expect(zoneStartSteps).toBeGreaterThanOrEqual(1)
   })
 })
