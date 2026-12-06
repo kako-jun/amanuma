@@ -1,7 +1,9 @@
 # amanuma - 技術アーキテクチャ
 
 > ⚠️ Issue #11 (Phaser → PixiJS 移植) 完了時点の構成。
-> ゲームデザインも Issue #10 で「水中落ち物パズル / お題型」に刷新予定。
+> ゲームデザインは Issue #10 で「水中落ち物パズル / お題型」への刷新が決まり、
+> Phase 3 で刷新済み (お題は初期盤面として残る)。さらに Issue #83 で進行は
+> スコア制に是正された (「お題型クリア」終了は撤去、終了条件は水面ルールのみ)。
 > シーン・ロジック構造は後続 Issue (#13〜#21) で再構築される。
 > Issue #14 でお題データ構造とローダーを追加した。
 > Issue #15 で `BoardRenderer` によるボード・ブロック描画を追加した。
@@ -117,7 +119,7 @@ public/
       ],
       "nextBlocks": [3, 4, 2], // 任意。最初に降ってくるブロックのキュー (初期 Next キューに使うのは先頭 2 つ)
       "targetBlocks": [
-        // 任意。クリアに必要な 7 ブロックの位置 (情報用途)
+        // 任意。お題の 7 ブロックの位置 (情報用途)
         { "row": 8, "col": 2 }, //   row / col は GameState 座標 (0 = 最上段)
       ],
     },
@@ -251,8 +253,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 3. `findLandingRow(state)` で着地 row を取得し、現在の `fallingBlock.row` がそれ以上なら着地と判定。満杯列では着地 row は `-1` (はみ出し着地)。
 4. 着地時は row をスナップして `lockFallingBlock(state)` → `runChain()` を起動 (`isChaining = true`)。
 5. `runChain` が解決したら:
-   - `countSevens(state) === 0` なら `state.status = 'cleared'` (= 全ての 7 を消したら勝ち)。
-   - そうでなければ水面ルール (Issue #71): はみ出しブロック (`state.overflowBlock`) が残っていれば `state.status = 'gameover'`。
+   - 水面ルール (Issue #71): はみ出しブロック (`state.overflowBlock`) が残っていれば `state.status = 'gameover'`。合計 7 の消去は得点のみで、ターゲット 7 全消しでは終了しない (Issue #83 でスコア制に是正し、`cleared` 遷移は撤去)。
    - どちらでもなければ `spawnNextBlock(state)` (`src/game/spawn.ts`) でスポーンする: Next キュー `state.nextBlocks` (常に 2 個、`NEXT_QUEUE_LENGTH = 2`。[0] = 次に落ちるブロック、[1] = その次) の先頭を新しい `fallingBlock` (スポーン行 `SPAWN_ROW = -2`、中央列) にセットし、キューを 1 つ進めて末尾を `generateBlockValue()` で補充する。スポーンは空中へ常に行うため、スポーン不能による `gameover` は無い。
 6. `isChaining = false` に戻して通常ループに復帰。
 
@@ -304,7 +305,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 - **着地**: `findLandingRow` は満杯列 (最上段 row 0 が占有) で `-1` を返す。`lockFallingBlock` は row -1 を盤面に入れず `GameState.overflowBlock` (`{ value, col }`、同時に 1 つだけ) へ固定し、盤面の占有セルへ上書きすることは二度とない (旧仕様の「0 を返して上書き」は廃止。これにより #70 の上書き着地経路は解消)。
 - **連鎖参加**: `findClearablePositions` ははみ出しを自列の縦セグメントでのみ row 0 と連続として扱う (キーは `OVERFLOW_POSITION_KEY = -1`)。例: 上 2 + 下 5 = 7 で両方消える。横セグメントでははみ出しは単独のみ (同時に存在しうるはみ出しは 1 つだけ) で、単独では合計 7 になり得ないため横走査には含めない。`countSevens` もはみ出しの 7 を数える。
 - **重力**: `applyGravity` ははみ出しを自列の最上段より上の値として詰め直しに参加させる。連鎖で自列の下が消えれば盤面内へ沈み込み `overflowBlock` は解消する。列が満杯のままなら残る。
-- **gameover 判定**: 終端 status の確定は従来通り `PlayerBoard.startChainSequence` の runChain 継続内でのみ行う (VersusScene の settled 先着不変条件が依存)。順序は cleared (残 7 が 0) → 水面ルール (はみ出しが残っていれば gameover) → 次スポーン。シングル / 対戦共通で、VersusScene の `onGameOver` も新ルールで発火する。
+- **gameover 判定**: 終端 status の確定は従来通り `PlayerBoard.startChainSequence` の runChain 継続内でのみ行う (VersusScene の settled 先着不変条件が依存)。順序は 水面ルール (はみ出しが残っていれば gameover) → 次スポーン (Issue #83 で cleared 判定を撤去し一本化)。シングル / 対戦共通で、VersusScene の `onGameOver` も新ルールで発火する。
 - **描画**: `BoardRenderer` がはみ出しブロックを積みブロックと同じバネ補間で row -1 に描く。消去時は `notifyCleared` が `OVERFLOW_POSITION_KEY` からゴーストを生成する (泡は盤面外キーを復元できないため BoardEffects 側では出さない)。はみ出し着地では着水スプラッシュ (`onLand`) は出さない (水面より上で水に触れていないため)。
 - **セーブ形式**: `overflowBlock` は gameStateCodec が任意項目として検証・復元する (無ければ「はみ出し無し」)。追加項目のみで破壊的変更ではないため `GAME_STATE_FORMAT_VERSION` は 2 のまま据え置く。
 - **連鎖途中でセーブされたはみ出しの復元セマンティクス (現状仕様)**: 連鎖の途中でセーブされ復元されたはみ出しブロックは、それを生んだ連鎖の確定判定 (沈み込み・消去・水面ルールでの gameover 判定) を受けないまま持ち越され、次のブロックの連鎖が終了した時点で水面ルールにより判定される (その連鎖で自列の下が消えて沈み込めば解消し、残っていれば gameover)。また、連鎖ステップ内の `clearCells` 後・`applyGravity` 前の窓でセーブされた場合は、自列に空きがあってもはみ出しが row -1 に浮いたまま描画される期間が生じ得る (重力は次ブロックの連鎖で消去ステップが実際に回る場合に限って適用される。その連鎖で消去が無ければ重力は適用されず、はみ出しはそのまま残り、連鎖終了後の水面ルール判定を受ける)。いずれの場合もソフトロックにはならない: 次ブロックは通常通りスポーンされ、ゲームは進行する。
@@ -472,7 +473,7 @@ kako のプレイテスト指摘 (ベクターのヒビ・層状の円の発光�
 
 ## テスト (Issue #18 / #20 / #17 / #19 / #21 / #22 / #31 / #57)
 
-Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`src/input/**`、`src/scenes/**`、`src/audio/**`** を jsdom 環境、それ以外は Node 環境で動かす (純粋コア `src/persistence/gameStateCodec.test.ts` は Node、localStorage/URL を使う `src/persistence/saveStorage.test.ts` はファイル冒頭の `// @vitest-environment jsdom` ディレクティブで個別に jsdom 指定)。**現状 845 tests passing (34 files)**。
+Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`src/input/**`、`src/scenes/**`、`src/audio/**`** を jsdom 環境、それ以外は Node 環境で動かす (純粋コア `src/persistence/gameStateCodec.test.ts` は Node、localStorage/URL を使う `src/persistence/saveStorage.test.ts` はファイル冒頭の `// @vitest-environment jsdom` ディレクティブで個別に jsdom 指定)。**現状 901 tests passing (35 files)**。
 
 テスト対象:
 
@@ -486,7 +487,7 @@ Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`s
 - `src/scenes/effects/BeakerFrame.test.ts` — `getBackLayer` / `getFrontLayer` の取得、`destroy` 後の二重破棄耐性、デフォルト/カスタムオプションでの生成 (jsdom)。
 - `src/scenes/SceneManager.test.ts` — `navigateTo` の即時スナップ (await 前にカメラが目的地に一致し、時間経過なしに Promise が解決すること)、連続 navigateTo、`applyCamera` の world 座標を検証。
 - `src/scenes/TitleScene.test.ts` — `attachInputs(KeyboardManager)` 経由で 1 / 2 / Escape / Enter が `onSelect('single' / 'versus' / 'exit' / 'single')` を発火することを検証 (jsdom)。
-- `src/scenes/ResultScene.test.ts` — R / Enter で `onRestart`、Escape で `onTitle` が呼ばれること、全 kind (cleared/gameover/win/lose) でコンストラクタが通ること、unsubscribe 後はキーが無効になることを検証 (jsdom)。
+- `src/scenes/ResultScene.test.ts` — R / Enter で `onRestart`、Escape で `onTitle` が呼ばれること、全 kind (cleared/gameover/win/lose) でコンストラクタが通ること、unsubscribe 後はキーが無効になることを検証 (jsdom)。入力猶予期間 (Issue #83、QA83-R 系) は DI した `now` を進める方式で、表示後 999ms の pointertap / Esc / R / Enter / Space が無発火、ちょうど 1000ms 以降は発火、入力なしでは時刻を進めても何も起きない (自動遷移なし) ことを固定。
 - `src/audio/SoundManager.test.ts` — ミュート状態の persist/load、404 graceful、`playSfx` のクローン再生、`playBgm` の loop / cross-fade、`unlock` の AudioContext.resume と再 play を検証 (jsdom + HTMLAudioElement モック)。
 - `src/persistence/gameStateCodec.test.ts` — serialize→deserialize の往復同一性 (空盤 / 全セル / float row / 負速度 / 各 status / 最小盤、参照非共有)、URL セーフ性 (生 `{}"`空白なし)、`deserializeGameState` の検証分岐をデシジョンテーブルで網羅 (壊れ JSON / バージョン不一致 / 寸法不整合 / セル値 0・8 / fallingBlock の col・row 境界 -1/境界/+1 / velocity 負値は受理 / status 妥当性) し不正は null 返却。再開可能性の純粋述語も検証 (`isResumableStatus`: playing/paused→true・cleared/gameover→false、`pickResumableState`: URL 優先→localStorage フォールバック→終端棄却の順序)。冪等・無副作用も検証 (Node、92 ケース)。
 - `src/persistence/saveStorage.test.ts` — localStorage 単一スロットの save/load 往復・キー非衝突・空/壊れ/検証 NG スロット → null、`setItem`/`getItem`/`removeItem` の throw 握りつぶし、`readGameStateFromUrl` の抽出・欠落・先頭 `?` 有無、`toStateQueryParam` の二重 encode なし結合 round-trip を検証 (jsdom、20 ケース)。
@@ -502,7 +503,7 @@ PIXI.Graphics の WebGL/Canvas 描画自体は jsdom では動かない (`Not im
 
 ## カラーマッピング
 
-DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピングしたもの (`src/constants/colors.ts`)。Hex 値は DESIGN.md と完全一致させる。7 はクリア対象ブロックなので、もっとも目立つ Magenta を割り当てている。
+DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピングしたもの (`src/constants/colors.ts`)。Hex 値は DESIGN.md と完全一致させる。7 はお題のターゲットブロックなので、もっとも目立つ Magenta を割り当てている。
 
 | BlockValue | DESIGN.md カラー名 | Hex       |
 | ---------- | ------------------ | --------- |
@@ -561,7 +562,7 @@ class SceneManager {
 | Options | `Escape`          | タイトルへ戻る (= title へ navigate)                       |
 | Options | `Enter` / `Space` | サウンド切替 (`SoundManager.toggleMute()`)                 |
 | Single | `← → ↓ P R`        | 既存の GameScene と同じ。タッチも有効                      |
-| Single | (cleared/gameover) | ResultScene へ自動遷移                                     |
+| Single | (gameover) | ResultScene へ自動遷移                                     |
 | Versus | `← → ↓`            | P1 のみ操作可。P2 は本 Issue では待機                      |
 | Result | `R` / `Enter`      | onRestart (シングルなら startSingle、対戦なら startVersus) |
 | Result | `Escape`           | onTitle (タイトルへ navigate)                              |
@@ -570,6 +571,8 @@ class SceneManager {
 タイトル/リザルトの選択や戻る操作に使う。Issue #85 で `select3` (キー `3`) を追加し、
 タイトルで「設定」を開くのに使う。設定画面 (`OptionsScene`) は BGM を切り替えず、
 `setActiveScene('options')` は `playBgm` を呼ばない (タイトルの `bgm-title` が鳴り続ける)。
+
+**ResultScene の入力猶予期間 (Issue #83)**: リザルトはゲームオーバーと同瞬間に表示され、プレイ中の連続タップがそのままボタンに当たると意図せず遷移してしまう。そのため `ResultScene` は表示開始から `RESULT_INPUT_GRACE_MS = 1000` ms の間、ボタンの `pointertap` と `attachInputs` の全コマンドを無視する (hover 描画と自動遷移なしは従来通り)。表示開始時刻はコンストラクタで記録し、時刻ソースは `ResultSceneOptions.now` で DI できる (既定 `performance.now()`、`BoardRenderer` / `WaterSurface` と同じ流儀)。シングル / 対戦とも同じ `ResultScene` を使うため追加配線は無く、`main.ts` の `showResult` は `now` を渡さない (既定で動作)。
 
 ## 対戦モード (Issue #21)
 
@@ -588,18 +591,23 @@ VersusScene.transferGarbage(from, to)  ← onChain で呼ばれる
   └─ to.garbageReceived(from.consumePendingGarbage())
 
 PlayerBoard.garbageReceived(count)
-  └─ 上から null セルを探して 1..6 のランダムブロックを最大 count 個埋める
+  └─ 盤面へは書かず、受け側の保留キュー (pendingGarbageIn) に値を確定して積む
+PlayerBoard.startChainSequence (受け側のターン境界)
+  └─ 自分の連鎖解決後・次スポーン前に保留お邪魔を盤面へ落下 → 連鎖解決 →
+     確定盤面でのみ水面判定 (はみ出し残存 / 未配置お邪魔残存で gameover)
 ```
 
 - レート: 連鎖 1 段の消去数の `floor(N / 3)` を相手に送る (= 3 個消すごとに 1 個降る)。
 - 送信タイミング: `onChain` フックは連鎖の各段で呼ばれるので、連鎖中じわじわ相手に降っていく絵になる。
-- 内容: 1..6 のランダム (= ターゲット `7` は送らない。テンポを崩さないため)。
-- 受信側が `playing` 以外 / 連鎖中なら受け取りを破棄する (= バランス調整は後続課題)。
+- 内容: 1..6 のランダム (= ターゲット `7` は送らない。テンポを崩さないため)。値は受け取り時に確定し、保留表示と実際の落下で一致する。
+- 保留キュー (Issue #83、ぷよぷよ式): `pendingGarbageIn` は GameState に入れない PlayerBoard のランタイム状態で、codec の対象外、`initWithState` でリセットする (`pendingGarbageOut` と同じ扱い)。保留中は盤面セルではないため着地・連鎖・水面の各判定に関与しない。受け取りは終端状態 (gameover / cleared) でのみ無視し、連鎖中・ポーズ中でも破棄しない。
+- 落下の配分: キューの順に列 0, 1, 2, … を巡回して 1 個ずつ割り当て、各列のスタック最上部に着地させる決定的方式。満杯列で入らない分は未配置として保持し、お邪魔連鎖の重力で空きができれば再配置する (配置試行は保留総数 + 1 回までの有界ループ)。
+- settle の対象範囲: `settlePendingGarbage` は開始時点の保留分のみをスナップショットとして対象にし、settle 自身の連鎖中に `garbageReceived` で届いた分は対象に含めず保留キューに残して次のターン境界へ持ち越す。新規到着分は配置試行されていないため未配置には数えない。
+- 表示: `BoardRenderer.setPendingGarbage` で同期し、水面のすぐ上 (row -1) に受け取り順で並べ、列数超過分は 1 段ずつ上へ折り返す。落下中ブロックより先に描くため、保留表示は落下ブロックの下に重なる。
 
 ### 勝敗判定
 
-- `cleared` (= 残 7 が 0): **その側の勝ち** (先に消し切った方の勝利)。
-- `gameover` (= 水面ルール: はみ出しブロックが連鎖確定後も残った、Issue #71): **相手の勝ち**。
+- `gameover` (= 水面ルール: はみ出しブロックが連鎖確定後も残った、Issue #71): **相手の勝ち**。勝敗はこれのみで決まる (Issue #83 で cleared 勝利を撤去し一本化)。
 - どちらかが確定したら `settled = true` で以後のコールバックを抑止する。
 - **引き分けは扱わない** (Issue #60 で `onDraw` 撤去)。2 盤面の終了通知は単一スレッドのイベントループ上で必ず逐次発火し、先に走った継続が `settled` を立てて先着で勝者を確定する。「同一フレーム同時終了」は構造的に観測不能なため、引き分け分岐は決して発火しない dead code になる (詳細は `VersusScene.ts` 冒頭コメント)。
 
@@ -640,7 +648,7 @@ PlayerBoard.garbageReceived(count)
 | `block-spawn`    | `PlayerBoard` のスポーン処理 (= 新ブロック投入時。視覚スプラッシュは水面通過時の `onEnterWater`, Issue #68) |
 | `block-clear`    | `runChain` の `onClear` (連鎖各段の消去音)                       |
 | `chain-up`       | 2 連鎖目以降に `block-clear` と重ねて発火                        |
-| `puzzle-cleared` | `state.status = 'cleared'` 遷移時 / 対戦 win 時                  |
+| `puzzle-cleared` | 対戦 win 時 (Issue #83 以降は cleared 遷移自体が無い)                  |
 | `game-over`      | `state.status = 'gameover'` 遷移時 / 対戦 lose 時                |
 | `ui-select`      | タイトル / リザルトのボタン操作 + キーボード confirm/cancel など |
 

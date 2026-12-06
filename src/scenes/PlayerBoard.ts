@@ -12,12 +12,12 @@
  * - 演出 (波紋・泡・横揺れ) は `BoardEffects` に委譲し、意味のあるイベント
  *   (`onEnterWater` / `onLand` / `onClear`) を発火するだけにする (Issue #57 / #68)
  * - 連鎖時の clear 演出フックと、(対戦用) 消去数の通知
- * - cleared / gameover への遷移検知
+ * - gameover への遷移検知 (終了条件は水面ルールのみ、Issue #83 でスコア制に是正)
  *
  * 外部 (`GameScene` / `VersusScene`) は次を行う:
  * - `update(deltaMS)` を毎フレーム呼ぶ
  * - `attachInputs` で 1 プレイヤー分の入力 (left/right/drop) を流す
- * - `onCleared` / `onGameOver` / `onChain` でゲーム進行を観測する
+ * - `onGameOver` / `onChain` でゲーム進行を観測する
  * - `destroy()` で後片付け
  *
  * `Container` を継承するのは BoardRenderer / WaterSurface / BubbleParticleSystem を
@@ -25,7 +25,7 @@
  */
 import type { Ticker } from 'pixi.js'
 import { Container } from 'pixi.js'
-import type { GameState } from '../types/GameState'
+import type { BlockValue, GameState } from '../types/GameState'
 import { CELL_SIZE } from '../constants/colors'
 import { BoardRenderer } from './BoardRenderer'
 import { NextPanel } from './NextPanel'
@@ -39,7 +39,6 @@ import { WaterSurface } from './effects/WaterSurface'
 import { stepUnderwaterPhysics } from '../physics/UnderwaterPhysics'
 import {
   canMoveFallingTo,
-  countSevens,
   findLandingRow,
   lockFallingBlock,
 } from '../game/board'
@@ -61,8 +60,6 @@ export interface PlayerBoardCallbacks {
    * 着水演出側で十分な精度。対戦のお邪魔送信に使う)。
    */
   onChain?: (clearedCount: number, chainLevel: number) => void
-  /** 残 7 が 0 になり cleared 遷移した直後に呼ばれる。 */
-  onCleared?: () => void
   /**
    * gameover (= 水面ルール: はみ出しブロックが連鎖確定後も残った) 遷移した
    * 直後に呼ばれる (対戦の敗北通知用)。
@@ -115,6 +112,31 @@ export class PlayerBoard extends Container {
   private isChaining: boolean = false
   /** 連鎖中に「あとで送るお邪魔」のキュー。対戦時に相手に伝えるための一時バッファ。 */
   private pendingGarbageOut: number = 0
+  /**
+   * 受け取ったお邪魔の保留キュー (Issue #83、ぷよぷよ式)。
+   *
+   * `garbageReceived` は盤面へ即書き込みせず、値を確定したうえでここへ積む。
+   * GameState には入れないランタイム状態 (pendingGarbageOut と同じ扱いで
+   * codec の対象外、`initWithState` でリセットする)。保留中は盤面セルでは
+   * ないため、着地計算・連鎖判定・水面判定のいずれにも関与しない。
+   * 実際に盤面へ落ちるのは、自分のブロックの連鎖解決後・次スポーン前の
+   * ターン境界のみ (startChainSequence の継続内)。
+   */
+  private pendingGarbageIn: BlockValue[] = []
+  /**
+   * settle 中に盤内へ入り切らず再配置待ちになっている対象分 (Issue #83
+   * レビュー N-1)。
+   *
+   * `settlePendingGarbage` は開始時点のスナップショットを `pendingGarbageIn`
+   * から切り離すため、settle 中の `pendingGarbageIn` は新規到着分のみになる。
+   * 未配置の残分はこちらに保持し、表示同期と `getPendingGarbageIn()` は
+   * 「残分 + 新規到着分」の合算を返すよう統一する (残分を保持しないと、
+   * 連鎖ステップの合間に `update()` の表示同期が残分を上書きで消してしまう)。
+   * settle 終了時 (未配置分をキュー先頭へ戻した後) にクリアする。
+   * `initWithState` でもリセットするため、state 差し替えで settle が中断
+   * されても旧残分が新しい盤面へ残留しない。
+   */
+  private settleRemaining: BlockValue[] = []
 
   /**
    * 音マネージャ (Issue #22)。任意注入。null の場合は音呼出を完全にスキップする。
@@ -130,14 +152,24 @@ export class PlayerBoard extends Container {
    */
   private readonly rng: () => number
 
+  /**
+   * 連鎖 1 ステップごとの待機時間 (ms) の上書き (任意注入)。
+   *
+   * 未指定なら `runChain` のデフォルト (`CHAIN_STEP_DELAY_MS`) のまま。
+   * テストで実時間待ちに依存せず連鎖を即時完了させるためのフックで、
+   * 本番経路 (GameScene / VersusScene の通常生成) では指定しない。
+   */
+  private readonly chainStepDelayMs: number | undefined
+
   constructor(
     private readonly callbacks: PlayerBoardCallbacks = {},
     soundManager: SoundManager | null = null,
-    options: { rng?: () => number } = {}
+    options: { rng?: () => number; chainStepDelayMs?: number } = {}
   ) {
     super()
     this.soundManager = soundManager
     this.rng = options.rng ?? Math.random
+    this.chainStepDelayMs = options.chainStepDelayMs
   }
 
   /** SoundManager を後から差し替える。null で音呼出を無効化。 */
@@ -150,6 +182,10 @@ export class PlayerBoard extends Container {
     this.state = state
     this.isChaining = false
     this.pendingGarbageOut = 0
+    this.pendingGarbageIn = []
+    // settle 中の残分もリセットする (state 差し替えで中断された settle の
+    // 残分が新しい盤面に残留しないように)。
+    this.settleRemaining = []
     // 空中フェーズの復元 (Issue #71): row <= SPAWN_ROW の fallingBlock は
     // 空中フェーズとしてタイマー全量で再開し、水中なら落下フェーズ。
     this.airPhaseRemainingMs =
@@ -220,6 +256,7 @@ export class PlayerBoard extends Container {
     renderer.y = 0
     this.addChild(renderer)
     this.renderer = renderer
+    renderer.setPendingGarbage(this.combinedPendingGarbage())
 
     // 演出レイヤー (水面 → 泡) は盤面の上、ビーカー前面の下に重ねる。
     // レイヤー配置 (addChild 順) は統括責務として PlayerBoard が持ち、
@@ -334,8 +371,20 @@ export class PlayerBoard extends Container {
     }
   }
 
+  /**
+   * 保留表示・観測用の合算キュー (Issue #83 レビュー N-1)。
+   * settle 中は「未配置の対象残分 + 新規到着分」、通常時は新規到着分のみ
+   * (= 残分は空) を返す。
+   */
+  private combinedPendingGarbage(): BlockValue[] {
+    return [...this.settleRemaining, ...this.pendingGarbageIn]
+  }
+
   /** 1 フレームぶんの更新。Ticker から呼ばれる。 */
   update(ticker: Ticker): void {
+    // 保留お邪魔の表示同期 (Issue #83)。判定には関与しない描画専用データ。
+    // settle 中も残分が表示から消えないよう合算で同期する。
+    this.renderer?.setPendingGarbage(this.combinedPendingGarbage())
     this.plate?.update(ticker.deltaMS)
     this.condensation?.update(ticker.deltaMS)
     if (this.state) this.nextPanel?.setQueue(this.state.nextBlocks)
@@ -415,15 +464,13 @@ export class PlayerBoard extends Container {
   }
 
   /**
-   * 着水後の連鎖を起動 (mutate)。
-   * 連鎖完了後にクリア判定 → 次ブロックスポーン。
+   * 盤面の連鎖を 1 回解決する (mutate)。現在のブロック分と、ターン境界で
+   * 落としたお邪魔分で共用する。
    */
-  private startChainSequence(): void {
-    const state = this.state
-    if (state === null) return
-
-    this.isChaining = true
-    void runChain(state, {
+  private runBoardChain(state: GameState): Promise<void> {
+    return runChain(state, {
+      // テスト用 DI (未指定なら runChain 側のデフォルト CHAIN_STEP_DELAY_MS)。
+      stepDelayMs: this.chainStepDelayMs,
       // S13: ChainRunner が chainLevel (increment 後の値) を渡してくれる。
       // 旧実装の `state.chainCount + 1` 推定 (clearCells 前は chainCount が未更新)
       // は脆かったため、引数で受け取る方式に統一。
@@ -435,60 +482,181 @@ export class PlayerBoard extends Container {
         this.renderer?.notifyCleared(positions)
         this.boardEffects?.onClear(positions)
         const cleared = positions.size
-        this.callbacks.onChain?.(cleared, chainLevel)
         // お邪魔送信 MVP: floor(clearedCount / 3)。
+        // Issue #83: 加算は onChain 発火より前に行う。VersusScene の
+        // transferGarbage は onChain の中で consumePendingGarbage() を
+        // 即時排出するため、後から加算すると各ステップのお邪魔が
+        // 1 ステップ遅れ、連鎖の最終ステップ分が相手に届かなくなる。
         this.pendingGarbageOut += Math.floor(cleared / 3)
+        this.callbacks.onChain?.(cleared, chainLevel)
         // 音 (Issue #22):
         //   - 各消去ステップで block-clear。
         //   - 2 連鎖目以降は chain-up を重ねる (盛り上げ用)。
         this.soundManager?.playSfx('block-clear')
         if (chainLevel >= 2) this.soundManager?.playSfx('chain-up')
       },
-    }).then(() => {
-      if (this.state !== state) {
-        this.isChaining = false
-        return
-      }
+    }).then(() => undefined)
+  }
 
-      // 終端 status (cleared / gameover) の確定はこの runChain 継続内でのみ行う。
-      // VersusScene の settled 先着不変条件 (引き分け不在・Issue #60) がこれに
-      // 依存しているため、同期的な gameover パス等を足すときは onDraw 撤去判断を
-      // 再検討すること。
-      if (countSevens(state) === 0) {
-        state.status = 'cleared'
-        this.isChaining = false
-        this.soundManager?.playSfx('puzzle-cleared')
-        this.callbacks.onCleared?.()
-        return
-      }
+  /**
+   * 保留お邪魔を盤面へ落下させ、連鎖が起きれば解決する (Issue #83)。
+   *
+   * - 各お邪魔はキューの順に、列 0, 1, 2, … を巡回して 1 個ずつ割り当て、
+   *   その列のスタック最上部 (最も上にある占有セルの 1 つ上) に着地する。
+   * - 割り当て列が満杯 (row 0 占有、または自列にはみ出しが居る) で盤内に
+   *   入らないお邪魔は未配置として保留キューに残す。
+   * - 盤内に入ったお邪魔で連鎖が起きれば解決し、重力で空きができれば
+   *   未配置分を再配置する。配置が 1 個も進まなければ打ち切る (有界ループ:
+   *   配置試行は「対象総数 + 1」回まで)。
+   *
+   * 対象は開始時点の保留分のみ (スナップショット)。連鎖解決中の
+   * `garbageReceived` で新規に到着した分は今回の対象に含めず、保留キュー
+   * に残して次のターン境界へ持ち越す。新規到着分は一度も配置試行されて
+   * いないため、未配置には数えない (数えると、到着タイミングだけで
+   * 何もできないうちに gameover が確定してしまう)。
+   *
+   * 戻り値: 対象 (スナップショット分) のうち、配置を試行したが盤内に
+   * 入らなかったお邪魔の個数。settle 中の新規到着分は含まない。
+   */
+  private async settlePendingGarbage(state: GameState): Promise<number> {
+    // スナップショット: 開始時点の保留分を対象として切り離し、以降の
+    // 新規到着は保留キュー側に積まれるようにする。
+    const snapshot = this.pendingGarbageIn
+    this.pendingGarbageIn = []
+    // 未配置の残分は settleRemaining に保持し、表示同期と
+    // getPendingGarbageIn() が合算を返すようにする (レビュー N-1)。
+    this.settleRemaining = snapshot
+    let remaining = snapshot
+    const maxAttempts = snapshot.length + 1
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (remaining.length === 0) break
+      const result = this.dropPendingGarbage(state, remaining)
+      remaining = result.unplaced
+      this.settleRemaining = remaining
+      // 保留表示は「未配置の対象分 + 新規到着分」の合算で同期する。
+      this.renderer?.setPendingGarbage(this.combinedPendingGarbage())
+      if (result.placed === 0) break
+      // お邪魔自身も通常セルとして連鎖に参加する。連鎖・重力で空きが
+      // できれば、次イテレーションで未配置分を再配置する。
+      await this.runBoardChain(state)
+      if (this.state !== state) break
+    }
+    if (this.state === state) {
+      // 未配置の対象分は新規到着分より受け取りが先なので、キューの
+      // 先頭側へ戻して受け取り順を保つ。マージ完了後に残分をクリアする。
+      this.pendingGarbageIn = [...remaining, ...this.pendingGarbageIn]
+      this.settleRemaining = []
+      this.renderer?.setPendingGarbage(this.pendingGarbageIn)
+    }
+    // state が差し替わって中断した場合は initWithState が残分をリセット
+    // 済みのため、ここでは触らない (新しい盤面の settle 残分を消さない)。
+    return remaining.length
+  }
 
-      // 水面ルール (Issue #71): 連鎖が全て解決し盤面が確定した時点で、
-      // はみ出しブロックが残っていれば gameover。連鎖で自列の下が消えて
-      // 盤面内へ沈み込んでいれば (overflowBlock が解消していれば) 続行する。
-      if (state.overflowBlock) {
-        state.status = 'gameover'
-        this.isChaining = false
-        this.soundManager?.playSfx('game-over')
-        this.callbacks.onGameOver?.()
+  /**
+   * 渡されたキューの先頭から、列巡回で盤面へ落下させる (mutate)。
+   * 戻り値: 盤内に入った個数と、入らなかった分 (順序保持)。
+   */
+  private dropPendingGarbage(
+    state: GameState,
+    queue: readonly BlockValue[]
+  ): { placed: number; unplaced: BlockValue[] } {
+    const unplaced: BlockValue[] = []
+    let placed = 0
+    queue.forEach((value, i) => {
+      const col = i % state.cols
+      // 自列にはみ出しが居る列は、row 0 の上に既に 1 個乗っているため満杯扱い。
+      if (state.overflowBlock && state.overflowBlock.col === col) {
+        unplaced.push(value)
         return
       }
-
-      // スポーンは空中へ常に行う (スポーン不能による gameover は廃止)。
-      // fallingBlock が残っている異常系でのみ false になりうるが、その場合は
-      // スポーンせず通常ループへ戻す (終端 status はここでは確定しない)。
-      if (!spawnNextBlock(state)) {
-        this.isChaining = false
+      let topRow = -1
+      for (let r = 0; r < state.rows; r++) {
+        if (state.board[r][col] !== null) {
+          topRow = r
+          break
+        }
+      }
+      const landingRow = topRow === -1 ? state.rows - 1 : topRow - 1
+      if (landingRow < 0) {
+        unplaced.push(value)
         return
       }
-      // スポーンはビーカー上空で起きるため、ここでは波紋・泡は出さない
-      // (着水は水面通過時に onEnterWater で発火する, Issue #68)。
-      // 着水検知の前回行は新しいブロックのスポーン行でリセットする。
-      this.prevFallingRow = state.fallingBlock?.row ?? null
-      // 新ブロックは空中フェーズから始まる (Issue #71)。
-      this.airPhaseRemainingMs = AIR_PHASE_MS
-      this.soundManager?.playSfx('block-spawn')
-      this.isChaining = false
+      state.board[landingRow][col] = value
+      placed++
     })
+    return { placed, unplaced }
+  }
+
+  /**
+   * 着水後の連鎖を起動 (mutate)。
+   * 連鎖完了 → 保留お邪魔の落下・連鎖解決 → 確定盤面での水面ルール判定
+   * → 次ブロックスポーン。
+   */
+  private startChainSequence(): void {
+    const state = this.state
+    if (state === null) return
+
+    this.isChaining = true
+    void this.runBoardChain(state)
+      .then(async () => {
+        if (this.state !== state) {
+          this.isChaining = false
+          return
+        }
+
+        // ターン境界 (Issue #83): 現在のブロックの連鎖解決後・次スポーン前に、
+        // 保留お邪魔を盤面へ落下させ、その連鎖まで解決する。保留中のお邪魔は
+        // ここに来るまで盤面セルではないため、着地・連鎖・水面の各判定には
+        // 一切関与しない。
+        const unplaced = await this.settlePendingGarbage(state)
+        if (this.state !== state) {
+          this.isChaining = false
+          return
+        }
+
+        // 終端 status (gameover) の確定はこの連鎖継続内でのみ行う。
+        // VersusScene の settled 先着不変条件 (引き分け不在・Issue #60) がこれに
+        // 依存しているため、同期的な gameover パス等を足すときは onDraw 撤去判断を
+        // 再検討すること。
+        // Issue #83: 合計 7 の消去は得点にのみ効き、ターゲット 7 を全消ししても
+        // ゲームは終わらない (スコア制)。終了条件は下の水面ルールのみ。
+
+        // 水面ルール (Issue #71 + #83): お邪魔の落下・連鎖解決まで全て終わり
+        // 盤面が確定した時点で判定する。はみ出しブロックが残っているか、
+        // 盤内に入り切らなかった未配置のお邪魔が残っていれば gameover。
+        // 連鎖で自列の下が消えて盤面内へ沈み込んでいれば (overflowBlock が
+        // 解消していれば) 続行する。お邪魔由来の連鎖で現在ブロックのはみ出しが
+        // 沈み込む救済も、この確定盤面での判定に含まれる。
+        if (state.overflowBlock || unplaced > 0) {
+          state.status = 'gameover'
+          this.isChaining = false
+          this.soundManager?.playSfx('game-over')
+          this.callbacks.onGameOver?.()
+          return
+        }
+
+        // スポーンは空中へ常に行う (スポーン不能による gameover は廃止)。
+        // fallingBlock が残っている異常系でのみ false になりうるが、その場合は
+        // スポーンせず通常ループへ戻す (終端 status はここでは確定しない)。
+        if (!spawnNextBlock(state)) {
+          this.isChaining = false
+          return
+        }
+        // スポーンはビーカー上空で起きるため、ここでは波紋・泡は出さない
+        // (着水は水面通過時に onEnterWater で発火する, Issue #68)。
+        // 着水検知の前回行は新しいブロックのスポーン行でリセットする。
+        this.prevFallingRow = state.fallingBlock?.row ?? null
+        // 新ブロックは空中フェーズから始まる (Issue #71)。
+        this.airPhaseRemainingMs = AIR_PHASE_MS
+        this.soundManager?.playSfx('block-spawn')
+        this.isChaining = false
+      })
+      .catch(() => {
+        // runChain は通常 reject しない。万一の例外でも連鎖中フラグを
+        // 残して盤面を固まらせない (終端 status は確定しない)。
+        this.isChaining = false
+      })
   }
 
   // ----------------------------------------------------------------------
@@ -526,7 +694,7 @@ export class PlayerBoard extends Container {
     falling.velocity += DROP_BOOST_VELOCITY
   }
 
-  /** P: playing ↔ paused 切替。cleared / gameover では無視。 */
+  /** P: playing ↔ paused 切替。終端状態 (gameover 等) では無視。 */
   togglePause(): void {
     const state = this.state
     if (state === null) return
@@ -539,9 +707,13 @@ export class PlayerBoard extends Container {
   // ----------------------------------------------------------------------
 
   /**
-   * 1 連鎖完結後に「これだけ相手に送る」量を消費して返す。
+   * 現在までに溜まった「相手に送るお邪魔」の量を消費して返す。
    *
-   * 呼び出し側 (`VersusScene`) は本値を相手の `garbageReceived(n)` に流し込む。
+   * 保留量は消去ステップごとに `floor(消去数 / 3)` ずつ加算され
+   * (startChainSequence の onClear 参照)、呼び出し側 (`VersusScene` の
+   * transferGarbage) は各ステップの `onChain` 発火の中で本メソッドを呼び、
+   * そのステップ分を即時に相手の `garbageReceived(n)` へ流し込む。
+   * 連鎖の完結を待ってまとめて消費する方式ではない。
    */
   consumePendingGarbage(): number {
     const n = this.pendingGarbageOut
@@ -550,37 +722,40 @@ export class PlayerBoard extends Container {
   }
 
   /**
-   * 相手から送られたお邪魔ブロックを受け取る (MVP)。
+   * 保留中のお邪魔 (値の並び、受け取り順)。表示・テスト観測用。
+   * settle 中は未配置の対象残分も保留の一部として先頭側に含める
+   * (「残分 + 新規到着分」の合算、Issue #83 レビュー N-1)。
+   */
+  getPendingGarbageIn(): readonly BlockValue[] {
+    return this.combinedPendingGarbage()
+  }
+
+  /**
+   * 相手から送られたお邪魔ブロックを受け取る (Issue #83、保留キュー化)。
    *
-   * MVP 仕様 (Issue #21):
-   * - 最上段から下に向かって null セルを探し、ランダム値 1..6 のブロックを最大 `count` 個入れる。
-   * - 上が詰まったらそこで打ち切り (gameover にはしない、本実装では妥協)。
-   * - 連鎖中・cleared/gameover では消費せず捨てる (本 Issue では簡易化)。
-   *
-   * バランスは後続 Issue で調整する。
+   * - 盤面へは即書き込みせず、保留キュー (`pendingGarbageIn`) に積むだけ。
+   *   値 (1..6) は受け取り時に `this.rng` で確定して保持し、保留表示と
+   *   実際の落下で同じ値を使う。お邪魔は 7 にはならない。
+   * - 受け取り条件は「state があり、status が終端 (gameover / cleared) で
+   *   ないこと」のみ。連鎖中・ポーズ中でも破棄せずキューに入れる。
+   * - 保留中のお邪魔は盤面セルではないため、着地計算・連鎖判定・水面判定
+   *   には一切関与しない。盤面へ落ちるのは自分のターンの境界
+   *   (連鎖解決後・次スポーン前) のみで、その確定盤面でのみ水面判定する。
    */
   garbageReceived(count: number): void {
     const state = this.state
     if (state === null) return
-    if (state.status !== 'playing') return
-    if (this.isChaining) return
+    if (state.status === 'gameover' || state.status === 'cleared') return
     if (count <= 0) return
 
-    const { cols, rows, board } = state
-    let placed = 0
-    // 上から走査して null セルに詰める (上から積まれる絵)。
-    outer: for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        if (board[r][c] === null) {
-          // 1..6 の中からランダム (お邪魔は 7 にはならない、テンポを崩さない範囲)。
-          // S7: RNG は DI 可能 (this.rng)。既定は Math.random。
-          const v = (Math.floor(this.rng() * 6) + 1) as 1 | 2 | 3 | 4 | 5 | 6
-          board[r][c] = v
-          placed++
-          if (placed >= count) break outer
-        }
-      }
+    for (let i = 0; i < count; i++) {
+      // 1..6 の中からランダム (お邪魔は 7 にはならない、テンポを崩さない範囲)。
+      // S7: RNG は DI 可能 (this.rng)。既定は Math.random。
+      const v = (Math.floor(this.rng() * 6) + 1) as BlockValue
+      this.pendingGarbageIn.push(v)
     }
+    // settle 中の到着でも残分が表示から消えないよう合算で同期する。
+    this.renderer?.setPendingGarbage(this.combinedPendingGarbage())
   }
 
   /** PIXI の destroy をオーバーライドして state を解放する。 */
@@ -590,6 +765,7 @@ export class PlayerBoard extends Container {
     this.condensation?.destroy(options)
     super.destroy(options)
     this.state = null
+    this.settleRemaining = []
     this.renderer = null
     this.boardEffects = null
     this.beaker = null

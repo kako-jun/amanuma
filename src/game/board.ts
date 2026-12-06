@@ -329,7 +329,8 @@ export function canMoveFallingTo(state: GameState, newCol: number): boolean {
  * 盤面に残っている 7 ブロックの個数を返す。
  *
  * - mutate しない。
- * - クリア判定 (= 残 7 が 0) で使う。
+ * - Issue #83 でスコア制に是正したため、現行ルールのクリア判定には使わない。
+ *   はみ出し計数込みの純粋関数として、将来のパズルモード用に残す。
  */
 export function countSevens(state: GameState): number {
   const { rows, cols, board } = state
@@ -339,8 +340,7 @@ export function countSevens(state: GameState): number {
       if (board[r][c] === 7) n++
     }
   }
-  // はみ出しブロック (Issue #71) も盤面上の 7 として数える
-  // (残っていれば cleared にはならない)。
+  // はみ出しブロック (Issue #71) も盤面上の 7 として数える。
   if (state.overflowBlock?.value === 7) n++
   return n
 }

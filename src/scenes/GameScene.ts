@@ -11,12 +11,14 @@
  * Issue #20 以前の API (`setRestartSource` / `initWithState`) は互換のため残す。
  */
 import type { Application, Ticker } from 'pixi.js'
+import { Text } from 'pixi.js'
 import type { GameState } from '../types/GameState'
 import { PlayerBoard } from './PlayerBoard'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import { spawnNextBlock } from '../game/spawn'
-import { singleBoardPosition } from './layout'
+import { scoreDisplayAnchor, singleBoardPosition, singleLayout } from './layout'
+import { UI_TEXT_PRIMARY } from '../constants/colors'
 import type { SoundManager } from '../audio/SoundManager'
 
 export interface RestartSource {
@@ -38,9 +40,19 @@ export class GameScene {
   private restartSource: RestartSource | null = null
   private inputUnsubscribers: (() => void)[] = []
   private onExitToTitle: (() => void) | null = null
-  /** クリア / ゲームオーバー通知 (Issue #21、ResultScene 遷移用)。 */
-  onCleared: (() => void) | null = null
+  /** ゲームオーバー通知 (Issue #21、ResultScene 遷移用)。 */
   onGameOver: (() => void) | null = null
+  /**
+   * プレイ中のスコア表示 (Issue #83、スコア制)。
+   *
+   * 盤面 (PlayerBoard) の子として world に載せ、ビュー右上に来るよう
+   * 盤面ローカル座標で配置する。配置の引き直しは `layoutScoreDisplay`。
+   * スタイルは DESIGN.md §3 Typography の表の Scores 規約
+   * (Inter 24px / weight 700 / text-primary)。
+   */
+  private readonly scoreText: Text
+  /** 最後に表示したスコア。変化したフレームだけ文字列を再生成する。 */
+  private lastShownScore: number | null = null
 
   /**
    * @param app `Application` を渡すと旧 API 互換モード (Ticker と stage 追加を自動でやる)。
@@ -53,14 +65,53 @@ export class GameScene {
     this.app = app
     this.board = new PlayerBoard(
       {
-        onCleared: () => this.onCleared?.(),
         onGameOver: () => this.onGameOver?.(),
       },
       soundManager
     )
+    this.scoreText = new Text({
+      text: 'SCORE: 0',
+      style: {
+        fontFamily: 'Inter, system-ui, sans-serif',
+        fontSize: 24,
+        fontWeight: '700',
+        fill: UI_TEXT_PRIMARY, // text-primary (#ffffff)
+      },
+    })
+    // 右上アンカー: x はテキストの右端、y は上端に合わせる。
+    this.scoreText.anchor.set(1, 0)
+    this.board.addChild(this.scoreText)
     if (app !== null) {
       app.stage.addChild(this.board)
     }
+  }
+
+  /**
+   * スコア表示をビュー右上に配置し直す (Issue #83)。
+   *
+   * 盤面のビュー座標 (レイアウト再計算の結果) を受け取り、盤面ローカル
+   * 座標へ変換する。main.ts 統合モードでは `placeSingleBoard` が盤面を
+   * 動かすたびに呼ばれ、横長 / 縦長どちらのビューでも右上を保つ。
+   * 右端はミュートボタン (ビュー右上の固定配置) と重ならない位置になる
+   * (`scoreDisplayAnchor` 参照)。Next パネルは盤面右横・盤面上端付近で、
+   * ビュー右上隅のスコアとは重ならない。
+   */
+  layoutScoreDisplay(
+    viewWidthPx: number,
+    boardViewX: number,
+    boardViewY: number
+  ): void {
+    const pos = scoreDisplayAnchor(viewWidthPx, boardViewX, boardViewY)
+    this.scoreText.x = pos.x
+    this.scoreText.y = pos.y
+  }
+
+  /** スコア表示を現在の `state.score` に追従させる (変化時のみ再生成)。 */
+  private refreshScoreText(): void {
+    const score = this.board.getState()?.score
+    if (score === undefined || score === this.lastShownScore) return
+    this.lastShownScore = score
+    this.scoreText.text = `SCORE: ${score}`
   }
 
   setRestartSource(source: RestartSource | null): void {
@@ -78,6 +129,23 @@ export class GameScene {
    */
   initWithState(state: GameState): void {
     this.board.initWithState(state)
+    // スコア表示を最前面に固定する (Issue #83 レビュー nit): scoreText は
+    // コンストラクタで盤面の最初の子として追加されるが、initWithState が
+    // プレートや盤面描画などの子を後から追加するため、そのままだと背面に
+    // 埋もれる。addChild し直すと末尾 (= 最前面) へ移動するので、盤面の
+    // セットアップが終わったここで意図を固定する。
+    this.board.addChild(this.scoreText)
+    // スコア表示は新しい state の値から出し直す (Issue #83)。
+    this.lastShownScore = null
+    this.refreshScoreText()
+
+    if (this.app === null) {
+      // 外部統合モード: 既定は横長レイアウトで置き、main.ts の
+      // レイアウト再計算 (placeSingleBoard) が実ビューで引き直す。
+      const { width, height } = this.board.getBoardSize()
+      const layout = singleLayout('landscape', width, height)
+      this.layoutScoreDisplay(layout.viewW, layout.boardX, layout.boardY)
+    }
 
     if (this.app !== null) {
       // 旧 API: 横中央寄せ + 縦下端アンカー (Issue #75)。
@@ -90,6 +158,8 @@ export class GameScene {
       )
       this.board.x = pos.x
       this.board.y = pos.y
+      // スコア表示 (Issue #83): 旧互換モードでもビュー右上に置く。
+      this.layoutScoreDisplay(this.app.screen.width, pos.x, pos.y)
       // 屈折 (Issue #79): 旧互換モードでも盤面のビュー原点から配線する。
       this.board.setBackdropContext({
         boardViewX: pos.x,
@@ -101,7 +171,11 @@ export class GameScene {
       // Ticker は最初の一度だけ登録。
       if (!this.tickerFn) {
         this.tickerFn = (ticker: Ticker): void => {
-          this.board.update(ticker)
+          // 互換モードではこの内部 Ticker が唯一の進行経路なので、
+          // update 経由にし、スコア表示の追従 (refreshScoreText) も
+          // 外部統合モードと揃える。外部から update を併用すると
+          // 二重に進むのでしないこと (update の注意書き参照)。
+          this.update(ticker)
         }
         this.app.ticker.add(this.tickerFn)
       }
@@ -119,6 +193,7 @@ export class GameScene {
    */
   update(ticker: Ticker): void {
     this.board.update(ticker)
+    this.refreshScoreText()
   }
 
   /**

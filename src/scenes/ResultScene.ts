@@ -4,12 +4,18 @@
  * - 「クリア!」「ゲームオーバー」「あなたの勝ち」「あなたの負け」と score を表示
  * - 「もう一度」「タイトルへ」のグラスボタン (DESIGN.md 準拠)
  * - キーボード R / Enter で「もう一度」、Escape で「タイトルへ」
+ * - 表示開始から `RESULT_INPUT_GRACE_MS` の間は入力を一切受け付けない
+ *   (Issue #83: ゲームオーバーと同瞬間に表示されるため、プレイ中の
+ *   連続タップがボタンに当たって意図せず遷移するのを防ぐ)。
+ *   自動遷移は無く、猶予が過ぎても入力が無ければ何も起きない。
  */
 import { Container, Graphics, Text } from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_PRIMARY, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 import type { SoundManager } from '../audio/SoundManager'
 
+// Issue #83: スコア制への是正で現行ルールから 'cleared' 結果は発生しなくなったが、
+// 将来のパズルモード用に kind としては残す (GameStatus の 'cleared' と同じ理由)。
 export type ResultKind = 'cleared' | 'gameover' | 'win' | 'lose'
 
 export interface ResultSceneOptions {
@@ -22,13 +28,29 @@ export interface ResultSceneOptions {
    * 注入があれば、表示時に kind に応じた SFX (`puzzle-cleared` / `game-over`) を
    * 鳴らし、ボタン操作時に `ui-select` を鳴らす。
    *
-   * 注 (S8): シングル (`cleared` / `gameover`) では PlayerBoard 側で既に
-   * `puzzle-cleared` / `game-over` を鳴らしているため、ResultScene からは
+   * 注 (S8): シングル (`gameover`) では PlayerBoard 側で既に
+   * `game-over` を鳴らしているため、ResultScene からは
    * 鳴らさない (二重発火を防ぐ)。対戦 (`win` / `lose`) は VersusScene →
    * ResultScene 遷移で初めて勝敗が確定するため、ResultScene 側でのみ鳴らす。
+   * (`cleared` は Issue #83 以降は将来のパズルモード用に残置。)
    */
   soundManager?: SoundManager | null
+  /**
+   * 任意の時刻ソース注入 (Issue #83)。
+   * 表示開始時刻の記録と入力猶予期間の判定に使う。
+   * 既定は `performance.now()` (BoardRenderer / WaterSurface と同じ流儀)。
+   * テストでは実時間を使わず、この関数が返す値を進めて猶予を再現する。
+   */
+  now?: () => number
 }
+
+/**
+ * リザルト画面の入力猶予期間 [ms] (Issue #83)。
+ * 表示開始からこの時間が経つまでは、ボタンの pointertap と
+ * キーボード入力 (attachInputs の全コマンド) を一切受け付けない。
+ * hover の見た目だけは猶予中も妨げない。
+ */
+export const RESULT_INPUT_GRACE_MS = 1000
 
 interface ButtonAction {
   key: 'restart' | 'title'
@@ -65,14 +87,19 @@ export class ResultScene extends Container {
   private readonly opts: ResultSceneOptions
   private readonly buttons: ButtonAction[] = []
   private readonly soundManager: SoundManager | null
+  private readonly now: () => number
+  /** 表示開始時刻 (`now()` 基準、Issue #83)。 */
+  private readonly shownAt: number
 
   constructor(opts: ResultSceneOptions) {
     super()
     this.opts = opts
     this.soundManager = opts.soundManager ?? null
+    this.now = opts.now ?? (() => performance.now())
+    this.shownAt = this.now()
 
     // 表示と同時に kind 別 SFX。
-    // S8: シングル (cleared / gameover) は PlayerBoard で既に発火しているため、
+    // S8: シングル (gameover) は PlayerBoard で既に発火しているため、
     // ResultScene からは対戦結果 (win / lose) のみ鳴らす (二重発火回避)。
     if (this.soundManager) {
       switch (opts.kind) {
@@ -145,6 +172,8 @@ export class ResultScene extends Container {
    */
   attachInputs(keyboard: KeyboardManager): () => void {
     const handler = (cmd: KeyboardCommand): void => {
+      // 入力猶予期間中は全コマンドを無視する (Issue #83)。
+      if (this.isInInputGracePeriod()) return
       switch (cmd) {
         case 'restart':
         case 'confirm':
@@ -208,10 +237,18 @@ export class ResultScene extends Container {
       this.drawButton(entry)
     })
     g.on('pointertap', () => {
+      // 入力猶予期間中は発火しない (SFX も発火とセットで抑止、Issue #83)。
+      // pointerover / pointerout の hover 描画は猶予中も妨げない。
+      if (this.isInInputGracePeriod()) return
       this.soundManager?.playSfx('ui-select')
       if (entry.key === 'restart') this.opts.onRestart()
       else this.opts.onTitle()
     })
+  }
+
+  /** 表示開始から `RESULT_INPUT_GRACE_MS` 未経過なら true (Issue #83)。 */
+  private isInInputGracePeriod(): boolean {
+    return this.now() - this.shownAt < RESULT_INPUT_GRACE_MS
   }
 
   private drawButton(entry: ButtonAction): void {

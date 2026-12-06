@@ -16,6 +16,8 @@ import {
   NEXT_PANEL_WIDTH_PX,
   PORTRAIT_VIEW_H,
   PORTRAIT_VIEW_W,
+  SCORE_RIGHT_CLEARANCE_PX,
+  SCORE_TOP_PX,
   VIEW_H,
   VIEW_W,
   beakerPlateBottomOverflowPx,
@@ -28,6 +30,7 @@ import {
   layoutModeForWindow,
   optionsLayout,
   refractionSpritePlacement,
+  scoreDisplayAnchor,
   titleLayout,
   singleLayout,
   versusLayout,
@@ -498,6 +501,76 @@ describe('layout: refractionSpritePlacement (Issue #79)', () => {
       args.viewH / 2 - (args.envHeight * p.scale) / 2,
       10
     )
+  })
+})
+
+/**
+ * スコア表示の幾何 (Issue #83、DESIGN.md §3 の Scores 規約に基づく配置)。
+ *
+ * スコア表示は盤面 (PlayerBoard) の子としてビュー右上に置かれるため、
+ * `scoreDisplayAnchor` はビュー絶対位置 (右端 = viewW - 48、上端 = 8) を
+ * 盤面ローカル座標へ変換する。盤面 240×480 前提の実値を両モードで固定する。
+ */
+describe('layout: スコア表示アンカー (Issue #83)', () => {
+  it('QA83-20: landscape 実値 → ローカル (472, -95.796)、絶対右端 752・上端 8', () => {
+    const layout = singleLayout('landscape', BOARD_W, BOARD_H)
+    expect(layout.viewW).toBe(800)
+    expect(layout.boardX).toBe(280)
+    expect(layout.boardY).toBeCloseTo(103.796, 3)
+
+    const pos = scoreDisplayAnchor(layout.viewW, layout.boardX, layout.boardY)
+    expect(pos.x).toBe(472)
+    expect(pos.y).toBeCloseTo(-95.796, 3)
+    // 盤面ローカル → ビュー絶対に戻すと右端 752 (= 800 - 48)、上端 8。
+    expect(layout.boardX + pos.x).toBe(752)
+    expect(layout.boardX + pos.x).toBe(layout.viewW - SCORE_RIGHT_CLEARANCE_PX)
+    expect(layout.boardY + pos.y).toBeCloseTo(SCORE_TOP_PX, 10)
+  })
+
+  it('QA83-21: portrait 実値 → ローカル (308, -185.796)、絶対右端 372・上端 8', () => {
+    const layout = singleLayout('portrait', BOARD_W, BOARD_H)
+    expect(layout.viewW).toBe(420)
+    expect(layout.boardX).toBe(64)
+    expect(layout.boardY).toBeCloseTo(193.796, 3)
+
+    const pos = scoreDisplayAnchor(layout.viewW, layout.boardX, layout.boardY)
+    expect(pos.x).toBe(308)
+    expect(pos.y).toBeCloseTo(-185.796, 3)
+    expect(layout.boardX + pos.x).toBe(372)
+    expect(layout.boardX + pos.x).toBe(layout.viewW - SCORE_RIGHT_CLEARANCE_PX)
+    expect(layout.boardY + pos.y).toBeCloseTo(SCORE_TOP_PX, 10)
+  })
+
+  it('QA83-22: 定数 SCORE_TOP_PX=8 / SCORE_RIGHT_CLEARANCE_PX=48 (ミュート帯 40px との間隔 8px)', () => {
+    expect(SCORE_TOP_PX).toBe(8)
+    expect(SCORE_RIGHT_CLEARANCE_PX).toBe(48)
+    // ミュートボタンの占有帯は本体 32px + 右端マージン 8px = 40px。
+    // スコア右端はその帯からさらに 8px 空けた位置になる。
+    const muteBandPx = 32 + 8
+    expect(SCORE_RIGHT_CLEARANCE_PX - muteBandPx).toBe(8)
+  })
+
+  it('QA83-23: boardViewX +10 で x が -10、boardViewY +10 で y が -10 ずれる', () => {
+    const base = scoreDisplayAnchor(800, 280, 100)
+    expect(scoreDisplayAnchor(800, 290, 100).x).toBe(base.x - 10)
+    expect(scoreDisplayAnchor(800, 280, 110).y).toBe(base.y - 10)
+    // ずらしていない軸は不変。
+    expect(scoreDisplayAnchor(800, 290, 100).y).toBe(base.y)
+    expect(scoreDisplayAnchor(800, 280, 110).x).toBe(base.x)
+  })
+
+  it('QA83-24: viewW=48 / 0 の退化入力でも例外なく現行の線形挙動を返す', () => {
+    // viewW=48: 右端クリアランスとちょうど相殺し x = -boardViewX。
+    expect(scoreDisplayAnchor(48, 0, 0)).toEqual({ x: 0, y: 8 })
+    expect(scoreDisplayAnchor(48, 30, 10)).toEqual({ x: -30, y: -2 })
+    // viewW=0: クランプ等は無く、式どおり負値になる (現行挙動の固定)。
+    expect(scoreDisplayAnchor(0, 0, 0)).toEqual({ x: -48, y: 8 })
+  })
+
+  it('QA83-25: layoutScoreDisplay 相当の再計算は冪等 (同一引数で同位置)', () => {
+    const a = scoreDisplayAnchor(800, 280, 103.796)
+    const b = scoreDisplayAnchor(800, 280, 103.796)
+    expect(b).toEqual(a)
   })
 })
 
