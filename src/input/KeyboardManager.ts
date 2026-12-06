@@ -15,6 +15,13 @@
  *   1          → 'select1'        (Issue #21: タイトル画面で「シングル」)
  *   2          → 'select2'        (Issue #21: タイトル画面で「対戦」)
  *   3          → 'select3'        (Issue #85: タイトル画面で「設定」)
+ *   4 / 7      → 'left'           (Issue #84: テンキー配置の空間マッピングを数字キーにも適用。
+ *   6 / 9      → 'right'           2 は select2 と衝突するため割り当てない。5 は中央 = 無アクション)
+ *   8          → 'hardDrop'
+ *   テンキー (e.code = Numpad1..9) → タップの 4 方向マッピングを空間的に写した配置 (Issue #84):
+ *     Numpad4 / Numpad1 / Numpad7 → 'left'   (斜めは横成分が勝つ)
+ *     Numpad6 / Numpad3 / Numpad9 → 'right'
+ *     Numpad2 → 'drop' / Numpad8 → 'hardDrop' / Numpad5 → 無アクション (中央)
  *   Escape     → 'cancel'         (Issue #21: タイトル/リザルトで「キャンセル / タイトルへ」)
  *   Enter / 空白 → 'confirm'       (Issue #21: リザルト等での「もう一度」)
  *   m / M      → 'mute'           (Issue #22: ミュート切替)
@@ -56,10 +63,26 @@ export class KeyboardManager {
     // attach 先によって event の具象型が KeyboardEvent ではない可能性があるため
     // 最小限のダックタイピングで判定する。
     const e = event as KeyboardEvent
+    // テンキーの数字は e.key では数字キーと区別できないため、先に e.code で
+    // 判定する (Issue #84)。テンキー以外では undefined が返り、通常の
+    // e.key 判定へフォールスルーする。
+    const numpadCmd = this.mapNumpadCodeToCommand(e.code)
+    if (numpadCmd !== undefined) {
+      // Numpad5 (中央) は無アクション: 未対応キーと同じ扱いで
+      // preventDefault もしない。
+      if (numpadCmd === null) return
+      e.preventDefault()
+      this.dispatch(numpadCmd)
+      return
+    }
     const cmd = this.mapKeyToCommand(e.key)
     if (cmd === null) return
     e.preventDefault()
-    // ハンドラのスナップショットで反復 (呼び出し中に subscribe/unsubscribe されても安全)。
+    this.dispatch(cmd)
+  }
+
+  /** 登録ハンドラ全員へコマンドを通知する (スナップショットで反復し、呼び出し中の subscribe/unsubscribe に安全)。 */
+  private dispatch(cmd: KeyboardCommand): void {
     for (const h of [...this.handlers]) {
       h(cmd)
     }
@@ -119,6 +142,16 @@ export class KeyboardManager {
         return 'select2'
       case '3':
         return 'select3'
+      // 数字キー側の空間マッピング (Issue #84)。2 は select2 と衝突するため
+      // 割り当てず、5 は中央 = 無アクション (未対応のまま)。
+      case '4':
+      case '7':
+        return 'left'
+      case '6':
+      case '9':
+        return 'right'
+      case '8':
+        return 'hardDrop'
       case 'Escape':
         return 'cancel'
       case 'Enter':
@@ -129,6 +162,40 @@ export class KeyboardManager {
         return 'mute'
       default:
         return null
+    }
+  }
+
+  /**
+   * テンキー (e.code = 'Numpad1'..'Numpad9') の空間マッピング (Issue #84)。
+   *
+   * タップの 4 方向マッピングをテンキー配置へ写したもの: 4 = 左、6 = 右、
+   * 2 = ソフトドロップ、8 = ハードドロップ。斜めはタップの斜め規則と一致
+   * させ、横成分が勝つ (1 / 7 = 左、3 / 9 = 右)。
+   *
+   * 戻り値: テンキー数字でなければ undefined (呼び出し側は e.key 判定へ
+   * フォールスルー)、Numpad5 (中央 = 無アクション) は null、それ以外は
+   * 対応コマンド。
+   */
+  private mapNumpadCodeToCommand(
+    code: string
+  ): KeyboardCommand | null | undefined {
+    switch (code) {
+      case 'Numpad4':
+      case 'Numpad1':
+      case 'Numpad7':
+        return 'left'
+      case 'Numpad6':
+      case 'Numpad3':
+      case 'Numpad9':
+        return 'right'
+      case 'Numpad2':
+        return 'drop'
+      case 'Numpad8':
+        return 'hardDrop'
+      case 'Numpad5':
+        return null
+      default:
+        return undefined
     }
   }
 }
