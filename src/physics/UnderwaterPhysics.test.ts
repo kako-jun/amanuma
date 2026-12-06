@@ -24,6 +24,10 @@ import {
   stepUnderwaterPhysics,
 } from './UnderwaterPhysics'
 import { SPAWN_ROW, WATER_ENTRY_ROW, enteredWater } from '../game/spawn'
+import {
+  deserializeGameState,
+  serializeGameState,
+} from '../persistence/gameStateCodec'
 import { CELL_SIZE } from '../constants/colors'
 import {
   createEmptyBoard,
@@ -439,7 +443,7 @@ describe('stepUnderwaterPhysics の入水ゾーン減速 (Issue #81)', () => {
     expect(velocityAfter(3, 5)).toBeCloseTo(5 + conventionalAccel(5) * 0.016)
   })
 
-  it('N-C1: ゾーン内・上向き (row=-0.5, v=-3) では入水抵抗で上向きが強く減速され符号反転して暴走しない', () => {
+  it('N-C1: ゾーン内・上向き (row=-0.5, v=-3) では入水抵抗で上向き速度が符号反転せず減速される', () => {
     const v = velocityAfter(WATER_ENTRY_ROW, -3)
     expect(v).toBeCloseTo(-3 + expectedAccel(WATER_ENTRY_ROW, -3) * 0.016)
     // 上向き速度の絶対値は小さくなり、1ステップでは符号反転しない。
@@ -498,7 +502,7 @@ describe('stepUnderwaterPhysics の入水ゾーン減速 (Issue #81)', () => {
     )
   })
 
-  it('N-S1: 復元整合: ゾーン中途の (row, velocity) で新規 state を作って続けると連続シミュレーションと軌跡が完全一致する', () => {
+  it('N-S1: 復元整合: ゾーン中途の状態を gameStateCodec の serialize→deserialize 往復で復元して続けると連続シミュレーションと軌跡が完全一致する', () => {
     const continuous = makeState({
       value: 1,
       col: 2,
@@ -510,25 +514,23 @@ describe('stepUnderwaterPhysics の入水ゾーン減速 (Issue #81)', () => {
       stepUnderwaterPhysics(continuous, 16)
       if (continuous.fallingBlock!.row >= 0.25) break
     }
-    const snap = { ...continuous.fallingBlock! }
-    const restored = makeState({
-      value: snap.value,
-      col: snap.col,
-      row: snap.row,
-      velocity: snap.velocity,
-    })
+    // 中途状態を codec 往復で復元する (row / velocity が往復で保存される
+    // こと自体は gameStateCodec.test.ts でも固定されている)。
+    const restored = deserializeGameState(serializeGameState(continuous))
+    expect(restored).not.toBeNull()
+    const restoredState = restored!
     const trajContinuous: Array<[number, number]> = []
     const trajRestored: Array<[number, number]> = []
     for (let i = 0; i < 80; i++) {
       stepUnderwaterPhysics(continuous, 16)
-      stepUnderwaterPhysics(restored, 16)
+      stepUnderwaterPhysics(restoredState, 16)
       trajContinuous.push([
         continuous.fallingBlock!.row,
         continuous.fallingBlock!.velocity,
       ])
       trajRestored.push([
-        restored.fallingBlock!.row,
-        restored.fallingBlock!.velocity,
+        restoredState.fallingBlock!.row,
+        restoredState.fallingBlock!.velocity,
       ])
     }
     expect(trajRestored).toEqual(trajContinuous)
