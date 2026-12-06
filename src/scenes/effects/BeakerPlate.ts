@@ -153,19 +153,24 @@ export class BeakerPlate {
   private updateRefractionSprites(): void {
     const ctx = this.backdropContext
     const refractedTex = getRefractedEnvTexture()
+    // 生成失敗時は既存 sprite を維持する (レビュー N3)。現行フローでは
+    // loadPlates() の再実行後にここが失敗する経路は到達不能だが、参照を
+    // null に落とすと装着済み sprite が孤児化し (PlayerBoard の
+    // refractionAttached が true のまま再装着されず、destroy() からも
+    // 漏れる) ため、失敗では何も変えない。
     if (!ctx || !refractedTex || !this.plateTransform) {
-      this.refractionSprite = null
-      this.refractionMask = null
       return
     }
     const maskTex = getWaterRegionMaskTexture()
     if (!maskTex) {
-      this.refractionSprite = null
-      this.refractionMask = null
       return
     }
     if (!this.refractionSprite) {
       this.refractionSprite = new Sprite(refractedTex)
+    } else {
+      // テクスチャも再設定する: loadPlates() 再実行で差し替わった
+      // テクスチャ参照に追随する。
+      this.refractionSprite.texture = refractedTex
     }
     const placement = refractionSpritePlacement({
       boardViewX: ctx.boardViewX,
@@ -180,6 +185,8 @@ export class BeakerPlate {
     this.refractionSprite.scale.set(placement.scale)
     if (!this.refractionMask) {
       this.refractionMask = new Sprite(maskTex)
+    } else {
+      this.refractionMask.texture = maskTex
     }
     // マスクの変換は back のフェザーマスクと同一 (プレート矩形に一致)。
     this.refractionMask.x = this.plateTransform.x
