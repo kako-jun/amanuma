@@ -469,6 +469,22 @@ describe('silhouetteCentreRangeX (Issue #92)', () => {
     expect(range!.maxX).toBeCloseTo(PLATE.x + PLATE.width * 0.81 - 5, 5)
     expect(range!.maxX - range!.minX).toBeCloseTo(192.746 - 10, 3)
   })
+
+  it('B12: halfWidth が負では例外なく null (レビュー N1 の防御)', () => {
+    expect(() =>
+      silhouetteCentreRangeX(BOARD_W, BOARD_H, 100, -1, 10)
+    ).not.toThrow()
+    expect(silhouetteCentreRangeX(BOARD_W, BOARD_H, 100, -1, 10)).toBeNull()
+    expect(silhouetteCentreRangeX(BOARD_W, BOARD_H, 100, -0.001, 10)).toBeNull()
+  })
+
+  it('B13: halfHeight が負では例外なく null (レビュー N1 の防御)', () => {
+    expect(() =>
+      silhouetteCentreRangeX(BOARD_W, BOARD_H, 100, 5, -1)
+    ).not.toThrow()
+    expect(silhouetteCentreRangeX(BOARD_W, BOARD_H, 100, 5, -1)).toBeNull()
+    expect(silhouetteCentreRangeX(BOARD_W, BOARD_H, 100, 5, -0.001)).toBeNull()
+  })
 })
 
 describe('スポーン帯フォールバック (Issue #92, デシジョンテーブル)', () => {
@@ -732,6 +748,76 @@ function observeTaperRun(): { steps: Extent[]; removed: boolean } {
   return { steps, removed }
 }
 
+/**
+ * E2 系共通の観測シナリオ: 左帯の下部・底ガラス帯 (y≈494、
+ * スポーン時の extent の vBottom≈0.95) にスポーンした滴を、
+ * 成長・静止・流下・消去まで追跡する。
+ *
+ * レビュー M1 修正後の実態: この滴は中心 x がシルエットクランプで
+ * 盤面の x 範囲内に入るが、移動前の描画範囲の下端が既に y=0 より
+ * 下にあるため盤面上空ガード (wasAboveBoard) の対象外となり、
+ * 流下開始の最初のフレームでは消えない。実際に流下を続け、
+ * 流下先の extent の vBottom が 0.965 を超えて
+ * silhouetteCentreRangeX が null を返すフレームで消える。
+ *
+ * 後続スポーンは fallback 0 の列では全帯不成立となり発生しない
+ * ため、生存中の滴は常にこの 1 つだけ (index 0) である。
+ */
+function observeBottomBandRun(): {
+  steps: Extent[]
+  firstRunning: Extent | null
+  runningSteps: Extent[]
+  removed: boolean
+  lastPhaseBeforeRemoval: string | undefined
+} {
+  const rng = scriptedRng(
+    // 帯=left、最小滴、fracY=0.95: 盤面の下 (底ガラス帯) に
+    // スポーンする。以降は fallback 0 (流れ抽選は常時当たり)。
+    [0, 0, 0, 0, 0, 0, 0.5, 0.95, 0.5],
+    0
+  )
+  const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
+  const steps: Extent[] = []
+  const runningSteps: Extent[] = []
+  sys.update(1400)
+  const spawn = sys.dropletExtents()[0]
+  if (spawn) steps.push(spawn)
+  // 成長→静止→流下開始まで 100ms 刻み。running へ遷移した
+  // update が流下開始の最初のフレームで、その extent を
+  // firstRunning とする (旧ガードではこのフレームで消えていた)。
+  let firstRunning: Extent | null = null
+  for (let i = 0; i < 200 && !firstRunning; i++) {
+    sys.update(100)
+    const ext = sys.dropletExtents()[0]
+    if (!ext) break
+    steps.push(ext)
+    if (sys.dropletPhases()[0] === 'running') {
+      firstRunning = ext
+      runningSteps.push(ext)
+    }
+  }
+  // 流下中は 1ms 刻みで追跡する (vBottom が 0.965 を超えるまでの
+  // 残りは数 px しかなく、100ms 刻みでは次の 1 フレームで
+  // 消えてしまう)。
+  let removed = false
+  let lastPhaseBeforeRemoval: string | undefined
+  if (firstRunning) {
+    for (let i = 0; i < 20000; i++) {
+      lastPhaseBeforeRemoval = sys.dropletPhases()[0]
+      sys.update(1)
+      const ext = sys.dropletExtents()[0]
+      if (!ext) {
+        removed = true
+        break
+      }
+      steps.push(ext)
+      runningSteps.push(ext)
+    }
+  }
+  sys.destroy()
+  return { steps, firstRunning, runningSteps, removed, lastPhaseBeforeRemoval }
+}
+
 describe('流下中のシルエット追随 (Issue #92)', () => {
   it('E1: 左帯の滴がテーパー区間 (v>0.92) へ流下すると x が内側へ寄り、extent 左端がシルエット左端以上を維持する', () => {
     const { steps } = observeTaperRun()
@@ -762,50 +848,70 @@ describe('流下中のシルエット追随 (Issue #92)', () => {
     expect(last.x).toBeGreaterThan(steps[0].x)
   })
 
-  it('E2: 底ガラス帯 (vBottom≈0.96) の滴は、vBottom > 0.965 の姿が描画されることなく消える', () => {
-    // 観測上の注意: この滴は盤面の x 範囲の真下 (底ガラス帯) にあり、
-    // 流下を始めた最初のフレームで盤面上空ガード (overBoard) に
-    // よって消去されるため、「流下して vBottom>0.965 に達し
-    // シルエット範囲 null で消える」経路には到達しない (実測で
-    // 確認)。ここでは QA 観点の本質である「シルエット外・盤面内に
-    // 描画されないまま消える」ことを、消去前ステップまでの
-    // 不変条件として固定する。
-    const rng = scriptedRng(
-      // 帯=left、最小滴、fracY=0.95: 盤面の下 (底ガラス帯) に
-      // スポーンする。以降は fallback 0 (流れ抽選は常時当たり)。
-      [0, 0, 0, 0, 0, 0, 0.5, 0.95, 0.5],
-      0
-    )
-    const sys = new CondensationSystem(BOARD_W, BOARD_H, rng)
-    sys.update(1400)
-    expect(sys.activeCount).toBeGreaterThanOrEqual(1)
-    // 滴 0 (y≈494) が先頭にある間、10ms 刻みで追跡する。先頭が
-    // 別の滴に替わる (y が大きく跳ぶ) か消えれば消去とみなす。
-    const steps: Extent[] = []
-    let lastPhase: string | undefined
-    let removed = false
-    for (let i = 0; i < 5000; i++) {
-      const ext = sys.dropletExtents()[0]
-      if (!ext || ext.y < 400) {
-        removed = true
-        break
-      }
-      steps.push(ext)
-      lastPhase = sys.dropletPhases()[0]
-      sys.update(10)
+  it('E2-1: 底ガラス帯の滴は流下開始の最初のフレームでは消えない (レビュー M1 の旧ガード誤作動の回帰防止)', () => {
+    const { steps, firstRunning } = observeBottomBandRun()
+    // スポーン位置は盤面の下 (底ガラス帯) にある。
+    expect(steps.length).toBeGreaterThan(0)
+    expect(steps[0].y).toBeGreaterThan(BOARD_H)
+    // 旧ガードでは running へ遷移した最初のフレームで、移動前の
+    // 描画範囲の下端が y=0 より下にあるにもかかわらず盤面上空の
+    // 滴として消去されていた。M1 修正後はそのフレームを生き残り、
+    // 移動がコミットされた extent が観測できる。
+    expect(firstRunning).not.toBeNull()
+    expect(firstRunning!.y).toBeGreaterThan(steps[0].y)
+  })
+
+  it('E2-2: 底ガラス帯の滴は複数フレームにわたって実際に流下する (y が単調に増え続ける)', () => {
+    const { runningSteps } = observeBottomBandRun()
+    // 流下開始フレーム + 1ms 刻みの追跡で、多数のフレームが
+    // 観測できる (100ms 刻みでは 1 フレームで終わる進み方ではない)。
+    expect(runningSteps.length).toBeGreaterThanOrEqual(10)
+    for (let i = 1; i < runningSteps.length; i++) {
+      expect(runningSteps[i].y).toBeGreaterThan(runningSteps[i - 1].y)
     }
+    // 流下開始から消去直前までに 1px 以上流れ下っている。
+    const first = runningSteps[0]
+    const last = runningSteps[runningSteps.length - 1]
+    expect(last.y - first.y).toBeGreaterThan(1)
+  })
+
+  it('E2-3: 底ガラス帯の滴はシルエット下端 (vBottom=0.965) の手前で、流下中に null 経路で消える', () => {
+    const { steps, removed, lastPhaseBeforeRemoval } = observeBottomBandRun()
     expect(removed).toBe(true)
-    // 成長 (4000ms) と静止を経てから消えた (スポーン直後の消滅ではない)。
-    expect(steps.length).toBeGreaterThan(100)
-    expect(lastPhase === 'sitting' || lastPhase === 'running').toBe(true)
-    // 消去前に観測された全ステップで不変条件が保たれ、vBottom が
-    // 0.965 を超えた姿は一度も観測されない。
+    // フェードアウトではなく流下中の消去である。
+    expect(lastPhaseBeforeRemoval).toBe('running')
+    expect(steps.length).toBeGreaterThan(0)
+    // 消去時点まで全ステップで extent がシルエット内かつ盤面外に
+    // 保たれ、vBottom が 0.965 を超えた姿は一度も描画されない。
     for (const ext of steps) {
       expectExtentWithinSilhouette(ext)
       expect(extentIntersectsBoard(ext)).toBe(false)
       expect(extentVBottom(ext)).toBeLessThanOrEqual(0.965 + 1e-9)
     }
-    sys.destroy()
+    // 消去直前の観測はシルエット下端の間際 (vBottom > 0.96) まで
+    // 流れ下っており、その位置では範囲がまだ存在する一方、
+    // 1px 先では vBottom が 0.965 を超え範囲が null になる —
+    // つまり消去は silhouetteCentreRangeX の null 経路による。
+    const last = steps[steps.length - 1]
+    expect(extentVBottom(last)).toBeGreaterThan(0.96)
+    expect(
+      silhouetteCentreRangeX(
+        BOARD_W,
+        BOARD_H,
+        last.y,
+        last.halfWidth,
+        last.halfHeight
+      )
+    ).not.toBeNull()
+    expect(
+      silhouetteCentreRangeX(
+        BOARD_W,
+        BOARD_H,
+        last.y + 1,
+        last.halfWidth,
+        last.halfHeight
+      )
+    ).toBeNull()
   })
 })
 
