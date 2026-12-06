@@ -90,6 +90,13 @@ export class GameScene {
       )
       this.board.x = pos.x
       this.board.y = pos.y
+      // 屈折 (Issue #79): 旧互換モードでも盤面のビュー原点から配線する。
+      this.board.setBackdropContext({
+        boardViewX: pos.x,
+        boardViewY: pos.y,
+        viewW: this.app.screen.width,
+        viewH: this.app.screen.height,
+      })
 
       // Ticker は最初の一度だけ登録。
       if (!this.tickerFn) {

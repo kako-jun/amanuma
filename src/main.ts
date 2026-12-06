@@ -252,6 +252,13 @@ async function bootstrap(): Promise<void> {
     const layout = singleLayout(layoutMode, bw, bh)
     gameScene.board.x = SCENE_TRANSFORMS.single.x - viewW / 2 + layout.boardX
     gameScene.board.y = SCENE_TRANSFORMS.single.y - viewH / 2 + layout.boardY
+    // 屈折 (Issue #79): リサイズ毎に盤面のビュー原点を配線し直す。
+    gameScene.board.setBackdropContext({
+      boardViewX: layout.boardX,
+      boardViewY: layout.boardY,
+      viewW,
+      viewH,
+    })
   }
 
   /** ウィンドウ寸法とアクティブシーンからビュー寸法と配置を再計算する。 */

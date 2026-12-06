@@ -20,11 +20,24 @@
  */
 import { Sprite, TilingSprite } from 'pixi.js'
 import {
+  BASE_GLASS_RISE_RATIO,
   BEAKER_INNER,
+  getBaseGlassTexture,
   getBeakerTexture,
   getCausticsTexture,
+  getContactShadowTexture,
   getFeatherTexture,
+  getRefractedEnvTexture,
+  getWaterRegionMaskTexture,
 } from '../../assets/plates'
+import {
+  contactShadowRect,
+  refractionSpritePlacement,
+  type BackdropContext,
+} from '../layout'
+
+/** 接地影スプライトの alpha (Issue #79)。 */
+export const CONTACT_SHADOW_ALPHA = 0.5
 
 /** コースティクスの基本 alpha。呼吸で ±CAUSTICS_ALPHA_SWING 揺れる。 */
 const CAUSTICS_ALPHA = 0.11
@@ -39,9 +52,25 @@ export class BeakerPlate {
   private readonly back: Sprite | null
   private readonly backMask: Sprite | null
   private readonly overlay: TilingSprite | null
+  private readonly boardWidth: number
+  private readonly boardHeight: number
+  /** プレート写真の変換 (底ガラス帯・屈折マスクの配置導出用)。 */
+  private readonly plateTransform: {
+    x: number
+    y: number
+    width: number
+    height: number
+  } | null
+  private backdropContext: BackdropContext | null = null
+  private refractionSprite: Sprite | null = null
+  private refractionMask: Sprite | null = null
+  private shadowSprite: Sprite | null = null
+  private baseGlassSprite: Sprite | null = null
   private elapsedSec = 0
 
   constructor(boardWidth: number, boardHeight: number) {
+    this.boardWidth = boardWidth
+    this.boardHeight = boardHeight
     const beakerTex = getBeakerTexture()
     if (beakerTex) {
       const sprite = new Sprite(beakerTex)
@@ -53,6 +82,12 @@ export class BeakerPlate {
       sprite.x = -BEAKER_INNER.left * beakerTex.width * scaleX
       sprite.y = -BEAKER_INNER.top * beakerTex.height * scaleY
       this.back = sprite
+      this.plateTransform = {
+        x: sprite.x,
+        y: sprite.y,
+        width: beakerTex.width * scaleX,
+        height: beakerTex.height * scaleY,
+      }
 
       // 写真の矩形の縁が環境との境界に出ないよう、フェザーマスクで溶かす。
       const featherTex = getFeatherTexture()
@@ -69,6 +104,7 @@ export class BeakerPlate {
     } else {
       this.back = null
       this.backMask = null
+      this.plateTransform = null
     }
 
     const causticsTex = getCausticsTexture()
@@ -105,6 +141,101 @@ export class BeakerPlate {
     return this.overlay
   }
 
+  /**
+   * 背景コンテキスト (盤面のビュー原点とビュー寸法) を設定する (Issue #79)。
+   * 屈折スプライトの配置計算に使う。未設定なら屈折は出ない (従来動作)。
+   */
+  setBackdropContext(context: BackdropContext): void {
+    this.backdropContext = context
+    this.updateRefractionSprites()
+  }
+
+  private updateRefractionSprites(): void {
+    const ctx = this.backdropContext
+    const refractedTex = getRefractedEnvTexture()
+    if (!ctx || !refractedTex || !this.plateTransform) {
+      this.refractionSprite = null
+      this.refractionMask = null
+      return
+    }
+    const maskTex = getWaterRegionMaskTexture()
+    if (!maskTex) {
+      this.refractionSprite = null
+      this.refractionMask = null
+      return
+    }
+    if (!this.refractionSprite) {
+      this.refractionSprite = new Sprite(refractedTex)
+    }
+    const placement = refractionSpritePlacement({
+      boardViewX: ctx.boardViewX,
+      boardViewY: ctx.boardViewY,
+      viewW: ctx.viewW,
+      viewH: ctx.viewH,
+      envWidth: refractedTex.width,
+      envHeight: refractedTex.height,
+    })
+    this.refractionSprite.x = placement.x
+    this.refractionSprite.y = placement.y
+    this.refractionSprite.scale.set(placement.scale)
+    if (!this.refractionMask) {
+      this.refractionMask = new Sprite(maskTex)
+    }
+    // マスクの変換は back のフェザーマスクと同一 (プレート矩形に一致)。
+    this.refractionMask.x = this.plateTransform.x
+    this.refractionMask.y = this.plateTransform.y
+    this.refractionMask.width = this.plateTransform.width
+    this.refractionMask.height = this.plateTransform.height
+    this.refractionSprite.mask = this.refractionMask
+  }
+
+  /** 屈折スプライト (back より前に置く)。コンテキスト未設定時は null。 */
+  getRefractionSprite(): Sprite | null {
+    return this.refractionSprite
+  }
+
+  /** 屈折スプライト用の水域マスク。スプライトと同じ階層に置く。 */
+  getRefractionMask(): Sprite | null {
+    return this.refractionMask
+  }
+
+  /** 接地影スプライト (Issue #79、最背面に置く)。未生成時は null。 */
+  getShadowSprite(): Sprite | null {
+    if (this.shadowSprite) return this.shadowSprite
+    // プレート写真が無い環境 (テスト等) では影も出さない (装飾レイヤー)。
+    if (!this.plateTransform) return null
+    const tex = getContactShadowTexture()
+    if (!tex) return null
+    const sprite = new Sprite(tex)
+    const rect = contactShadowRect(this.boardWidth, this.boardHeight)
+    sprite.x = rect.x
+    sprite.y = rect.y
+    sprite.width = rect.width
+    sprite.height = rect.height
+    sprite.alpha = CONTACT_SHADOW_ALPHA
+    this.shadowSprite = sprite
+    return sprite
+  }
+
+  /**
+   * 厚い底ガラス帯スプライト (Issue #79)。プレート矩形のうち
+   * v ∈ [バンド開始, 1] の帯に底ガラステクスチャを引き伸ばして重ねる。
+   */
+  getBaseGlassSprite(): Sprite | null {
+    if (this.baseGlassSprite) return this.baseGlassSprite
+    if (!this.plateTransform) return null
+    const tex = getBaseGlassTexture()
+    if (!tex) return null
+    const v0 = BEAKER_INNER.bottom - BASE_GLASS_RISE_RATIO
+    const sprite = new Sprite(tex)
+    sprite.x = this.plateTransform.x
+    sprite.y = this.plateTransform.y + v0 * this.plateTransform.height
+    sprite.width = this.plateTransform.width
+    sprite.height = (1 - v0) * this.plateTransform.height
+    this.baseGlassSprite = sprite
+    return sprite
+  }
+
   /** 毎フレーム: コースティクスをゆっくり流し、alpha を呼吸させる。 */
   update(deltaMS: number): void {
     if (!this.overlay) return
@@ -121,5 +252,17 @@ export class BeakerPlate {
     if (this.back && !this.back.destroyed) this.back.destroy()
     if (this.backMask && !this.backMask.destroyed) this.backMask.destroy()
     if (this.overlay && !this.overlay.destroyed) this.overlay.destroy()
+    if (this.refractionSprite && !this.refractionSprite.destroyed) {
+      this.refractionSprite.destroy()
+    }
+    if (this.refractionMask && !this.refractionMask.destroyed) {
+      this.refractionMask.destroy()
+    }
+    if (this.shadowSprite && !this.shadowSprite.destroyed) {
+      this.shadowSprite.destroy()
+    }
+    if (this.baseGlassSprite && !this.baseGlassSprite.destroyed) {
+      this.baseGlassSprite.destroy()
+    }
   }
 }

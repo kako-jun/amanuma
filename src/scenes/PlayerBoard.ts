@@ -49,7 +49,7 @@ import {
   spawnNextBlock,
 } from '../game/spawn'
 import { DROP_BOOST_VELOCITY } from '../input/constants'
-import { NEXT_PANEL_GAP_PX } from './layout'
+import { NEXT_PANEL_GAP_PX, type BackdropContext } from './layout'
 import type { SoundManager } from '../audio/SoundManager'
 
 export interface PlayerBoardCallbacks {
@@ -172,6 +172,10 @@ export class PlayerBoard extends Container {
     // 写実プレート (v2)。写真の水域が盤面矩形に一致するよう配置済みの
     // スプライトを最背面に置く (未読み込み時は null で何も置かない)。
     const plate = new BeakerPlate(boardWidthPx, boardHeightPx)
+    this.refractionAttached = false
+    // 接地影 (Issue #79): 全レイヤーの一番前に置き、ビーカーを地面に座らせる。
+    const shadow = plate.getShadowSprite()
+    if (shadow) this.addChild(shadow)
     const plateBack = plate.getBackSprite()
     if (plateBack) {
       this.addChild(plateBack)
@@ -181,6 +185,9 @@ export class PlayerBoard extends Container {
         plateBack.mask = plateMask
       }
     }
+    // 厚い底ガラス帯 (Issue #79): plate back の直後、ブロックより前に重ねる。
+    const baseGlass = plate.getBaseGlassSprite()
+    if (baseGlass) this.addChild(baseGlass)
     this.plate = plate
 
     // ビーカー (Issue #31)。盤面の前後にレイヤーを挟むため、
@@ -253,6 +260,30 @@ export class PlayerBoard extends Container {
   /** 現在の state (参照)。 */
   getState(): GameState | null {
     return this.state
+  }
+
+  private refractionAttached = false
+
+  /**
+   * 背景コンテキストのパススルー (Issue #79)。
+   * 屈折スプライト (+水域マスク) を plate back より前に差し込む。
+   * コンテキスト未設定の経路では呼ばれず、屈折なしで従来通り動く。
+   */
+  setBackdropContext(context: BackdropContext): void {
+    if (!this.plate) return
+    this.plate.setBackdropContext(context)
+    if (this.refractionAttached) return
+    const sprite = this.plate.getRefractionSprite()
+    const mask = this.plate.getRefractionMask()
+    if (!sprite || !mask) return
+    // plate back の直前に置く (接地影がある場合はその後ろ)。
+    const back = this.plate.getBackSprite()
+    const backIndex = back ? this.getChildIndex(back) : 0
+    const index = Math.max(0, backIndex)
+    this.addChildAt(sprite, index)
+    this.addChildAt(mask, index + 1)
+    sprite.mask = mask
+    this.refractionAttached = true
   }
 
   /** 盤面サイズ (px)。外部 (VersusScene 等) の配置計算で使う。 */
