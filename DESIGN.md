@@ -83,7 +83,7 @@ Game logic, grid and physics are untouched; only drawn positions are interpolate
 
 - Spring follow (stiffness K=210, damping ratio 0.82) from logical to drawn position, with landing squash on a second spring (K=320, damping ratio 0.42).
 - Falling blocks drift on a sine (≈2.4 px, ≈3.5 s period) and leave faint afterimages; settled blocks breathe ±0.7 px with per-cell phase.
-- **Spawn from above the beaker (Issue #68, gap redefined in #75)**: a new block appears in the sky at board y=-2..-1 (`SPAWN_ROW = -2`), so its bottom face hovers exactly one cell (48 px) above the waterline, and falls in from there — it does not pop in at the water surface. While its centre is above the waterline it free-falls (gravity only, no buoyancy/drag; ≈0.41 s to water entry at ≈7.3 row/s, close to the underwater terminal velocity ≈7.5 row/s, so the short fall does not feel drawn out). The falling block's interpolation state is tied to that block object; when a new block spawns, the interpolation restarts at the spawn position instead of springing back from the previous block's landing position (no pop-back).
+- **Spawn from above the beaker (Issue #68, gap redefined in #75)**: a new block appears in the sky at board y=-2..-1 (`SPAWN_ROW = -2`), so its bottom face hovers exactly one cell (48 px) above the waterline, and falls in from there — it does not pop in at the water surface. While its centre is above the waterline it free-falls (gravity only, no buoyancy/drag; ≈0.41 s to water entry at ≈7.5 row/s (theoretical ≈7.3 row/s)). On water entry, the entry zone (the top `ENTRY_DRAG_DEPTH_ROWS` = 1.5 rows, with extra drag `ENTRY_DRAG` fading out by smoothstep) slows it softly to ≈5.2 row/s before it re-accelerates toward the underwater terminal velocity ≈7.5 row/s (Issue #81). The falling block's interpolation state is tied to that block object; when a new block spawns, the interpolation restarts at the spawn position instead of springing back from the previous block's landing position (no pop-back).
 - **Air phase (Issue #71)**: the spawned block first hovers in the air (at `SPAWN_ROW = -2`, one cell of clear space under it, Issue #75) for `AIR_PHASE_MS` (2000 ms) — no underwater physics, its logical row stays at the spawn row while the existing sine sway keeps it alive visually, and the player picks a column. Only after the timer (or a ↓ press, which ends the phase immediately) does it start falling. The hover is a logic phase, not a new visual treatment: no extra graphics are drawn for it.
 - **Overflow block above the waterline (Issue #71)**: a block that lands on a full column rests one cell above the waterline (board y=-1) instead of overwriting the top cell. It is drawn with the same spring interpolation as settled blocks, so a block visibly sitting above the water-surface line is itself the "above this line is out" cue — no additional marker is drawn (the water-surface line remains the only sanctioned vector cue, and extra bands would compete with the photographic plates).
 - **Water-entry splash (Issue #68)**: nothing splashes at spawn time. The splash fires when the falling block's centre crosses the water surface (board y=0): a restrained ripple (intensity 0.7) plus 3 bubbles — quieter than the landing splash (intensity 1.0, 4 bubbles).
@@ -109,8 +109,20 @@ Highly crafted yet simple: a full-bleed generated image, a logo, one beaker moti
 - Full-bleed environment plate with a thin navy grade (α0.28) for text legibility.
 - Logo in two tiers: small 「アマヌマ」 (15 px, letter-spacing 14, cap-like) above the `amanuma` wordmark (60 px, letter-spacing 8), optically centred by compensating the trailing letter-spacing. A 1 px cyan waterline runs under the wordmark with exactly two bubble rings at its right end; the line breathes (alpha ±0.25).
 - One hero beaker (same photo, feather-masked) in the centre with ~10 ambient bubbles rising slowly inside it; generous empty space around it.
-- **Menu items are plain text, not button-like buttons**: 「シングル / 対戦 / 終了」 at 20 px, letter-spacing 6, no frames or fills. Only on hover do a cyan glow and underline fade in. The tap target is the full row (220×46).
+- **Menu items are plain text, not button-like buttons**: 「シングル / 対戦 / 設定 / 終了」 at 20 px, letter-spacing 6, no frames or fills. Only on hover do a cyan glow and underline fade in. The tap target is the full row (220×42; the row height was tightened from 46 px in Issue #85 so all four items' text fits inside the 650 px view below the hero beaker). Two accepted exceptions in landscape: the 42 px row height is below the 48 px minimum tap-target principle, and the last row's tap target (「終了」, centre y +312, half-height 21 px) extends 8 px past the bottom edge of the view's half-height (333 vs 325) — the text itself fits, only the tap area overflows, which is harmless in practice and locked in by tests.
 - Explanatory text is kept to a minimum: no subtitle and no key hints on the title screen (keyboard controls still work).
+- **Portrait composition (Issue #85)**: in a portrait window the title screen uses the dedicated portrait view (420×740, see §8) instead of the letterboxed landscape view. The same design language applies unchanged — the environment plate covers the whole portrait frame (cover), and the composition is re-stacked vertically: logo group in the upper area, the hero beaker (320 px tall) in the centre, and the four menu items below it at a 46 px row pitch (full-row tap target 220×46). All positions come from the pure `titleLayout` function in `src/scenes/layout.ts`. In landscape the logo group and hero beaker are as before, but the menu's start position and row pitch were changed for the four-item menu (start 222 → 186, pitch 46 → 42).
+
+### Options Screen (`src/scenes/OptionsScene.ts`, Issue #85)
+
+Opened from the title menu's 「設定」. It exists because the in-game MuteButton's bare "ON" label did not say what it toggles; the options screen names the setting instead. Same design language as the title screen, nothing more:
+
+- Full-bleed environment plate with the same thin navy grade (α0.28) for text legibility; no hero beaker, no logo.
+- Heading is minimal: a small 「設定」 only (15 px, letter-spacing 14, like the title's Japanese cap label). No explanatory text.
+- **The only player-changeable setting is the sound mute.** The single setting row 「サウンド ON / OFF」 is plain text in the title-menu style (20 px, letter-spacing 6, no frames or fills, hover glow + underline, full-row tap target 220×46) and toggles `SoundManager.toggleMute()`; its label re-renders from `SoundManager.onMuteChange`, so it always shows the current state. Do not invent further settings here — none exist.
+- A 「もどる」 row in the same plain-text style returns to the title screen. The title BGM (`bgm-title`) keeps playing across the options screen; no BGM switch happens.
+- **Portrait composition (Issue #85)**: in a portrait window the options screen also uses the portrait view (420×740, see §8). The environment plate covers the whole portrait frame (cover); the heading, sound row and back row are spread vertically (heading −216, sound row −32, back row +48 in centre-origin coordinates) with the row height kept at 46 px so every row stays comfortably tappable. Positions come from the pure `optionsLayout` function in `src/scenes/layout.ts`; the landscape composition is the 800×650 layout newly defined for this screen in Issue #85 (the options screen itself is new, so there is no earlier composition it could keep).
+- The MuteButton is unchanged and stays as the in-game quick toggle: it and this screen share the same `SoundManager` state (persisted as `amanuma_muted`), so changing one immediately updates the other's display via `onMuteChange`.
 
 ### Glass Buttons (HTML shell only)
 - Background: linear gradient with semi-transparent violet
@@ -128,7 +140,7 @@ Highly crafted yet simple: a full-bleed generated image, a logo, one beaker moti
 - Minimum tap target maintained at 48px
 
 ### Game Canvas
-- Size: `800px` wide x `650px` tall (landscape view; portrait single-play view is `420px` x `740px`, see §8)
+- Size: `800px` wide x `650px` tall (landscape view; the portrait view for single play / title / options is `420px` x `740px`, see §8)
 - Beaker bottom anchoring (Issue #75): in game scenes (single and versus) the board is anchored to the bottom of the view, not vertically centred. The margin is defined from the beaker plate's visible bottom edge — the plate extends ≈50.2 px below the board rectangle (`BEAKER_INNER` bottom .918) — as `BEAKER_BOTTOM_MARGIN_PX = 16` px (`src/scenes/layout.ts`). In the landscape view the board top sits at y≈103.8 (was 85 centred; plate-bottom margin was ≈34.8 px). Everything anchored to the board (waterline, blocks, effects, Next panel) follows as one unit.
 - Border: 2px solid `#7c3aed`
 - Glow: `box-shadow: 0 0 20px rgba(124,58,237,0.4)`
@@ -146,7 +158,7 @@ Highly crafted yet simple: a full-bleed generated image, a logo, one beaker moti
 
 ## 5. Layout Principles
 
-- Scene switching (title / single / versus / result) is instant — no slide, pan or zoom transition animation
+- Scene switching (title / single / versus / result / options) is instant — no slide, pan or zoom transition animation
 - Game canvas is the centerpiece, all UI radiates outward
 - Score panels flank the canvas on desktop (left P1, right P2)
 - Touch controls positioned below the canvas on mobile
@@ -199,10 +211,10 @@ In-canvas depth comes from the photographs themselves and from the glass blocks'
 | Orientation / Size | Behavior |
 |---|---|
 | Desktop landscape | Canvas centered, P1/P2 panels on sides, controls below or keyboard |
-| Portrait mobile | Single play switches to a dedicated portrait layout (420×740 logical view: board + Next panel composed for one player, board at full scale, bottom-anchored); title / versus / result keep the landscape 800×650 view letterboxed (Issue #75) |
+| Portrait mobile | Single play switches to a dedicated portrait layout (420×740 logical view: board + Next panel composed for one player, board at full scale, bottom-anchored); title and options also switch to dedicated portrait compositions in the same 420×740 view (Issue #85); versus / result keep the landscape 800×650 view letterboxed (Issue #75) |
 | Landscape mobile | Canvas on one side, controls on the other side |
 
-- The logical view size depends on the layout mode: 800×650 in landscape, and 420×740 when a portrait window is showing single play (`layoutModeForScene` / `viewSizeForMode` in `src/scenes/layout.ts`). Title / versus / result keep the 800×650 landscape view even in a portrait window.
+- The logical view size depends on the layout mode: 800×650 in landscape, and 420×740 when a portrait window is showing single play, the title screen or the options screen (`layoutModeForScene` / `viewSizeForMode` in `src/scenes/layout.ts`). Versus / result keep the 800×650 landscape view even in a portrait window. Layout is recomputed on every resize with no state kept, so title / options follow window-shape changes immediately, independently per scene.
 - Canvas scaling is done in JavaScript, not CSS: `refreshLayout()` in `src/main.ts` — run on window `resize` and on scene changes — fits the current view into the window while preserving its aspect ratio (800:650 or 420:740), resizes the renderer (`app.renderer.resize(displayW, displayH)`), scales the stage (`app.stage.scale.set(displayW / viewW)`), and writes the display size to the canvas element's style width/height. No CSS `max-width` rule or media query scales the canvas.
 - Touch buttons shrink from 64px to 52px on mobile
 - Score panels move from beside the canvas to above it on portrait mobile

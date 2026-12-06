@@ -42,8 +42,9 @@ src/
 │   ├── PlayerBoard.ts      # 1 プレイヤー分の物理・連鎖・スポーン + レイアウト統括 (演出は BoardEffects に委譲, Issue #21/#57)
 │   ├── GameScene.ts        # シングル用シーン (PlayerBoard を 1 個保持する薄いラッパ)
 │   ├── VersusScene.ts      # 対戦用シーン (PlayerBoard を 2 個 + お邪魔送信 MVP, Issue #21)
-│   ├── TitleScene.ts       # タイトル画面 (グラスボタン 3 種, Issue #21)
+│   ├── TitleScene.ts       # タイトル画面 (素のテキストメニュー 4 項目, Issue #21 / #85)
 │   ├── ResultScene.ts      # リザルト画面 (cleared/gameover/win/lose 表示, Issue #21)
+│   ├── OptionsScene.ts     # 設定画面 (サウンド ON/OFF のみ、タイトルから開く, Issue #85)
 │   ├── BoardRenderer.ts    # PIXI.Graphics でボード・ブロック描画 + 斜光ライティング + shake API
 │   ├── NextPanel.ts        # Next 表示パネル (盤面右外に次の 2 つをラベルなしで縦 2 段表示, Issue #68 / #73)
 │   └── effects/
@@ -170,14 +171,33 @@ npm run format    # Prettier
 a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 ```
 
-| 定数             | 値     | 単位   | 役割                                                 |
-| ---------------- | ------ | ------ | ---------------------------------------------------- |
-| `WATER_GRAVITY`  | `18.0` | row/s² | 下向き重力加速度。通常重力より弱め                   |
-| `WATER_BUOYANCY` | `6.0`  | row/s² | 上向き浮力。重力の約 1/3 なのでブロックは沈む        |
-| `WATER_DRAG`     | `1.6`  | 1/s    | 粘性抵抗係数 (速度比例)。終端速度を決める            |
-| `MAX_VELOCITY`   | `12.0` | row/s  | 終端速度の安全上限 (パラメータ調整・dt スパイク防御) |
+ただし入水ゾーン内 (水面から `ENTRY_DRAG_DEPTH_ROWS` の深さ) では、抵抗係数に `ENTRY_DRAG * fade` が加わる (詳細は下記「入水ゾーンの減速 (Issue #81)」参照)。
+
+| 定数                    | 値     | 単位   | 役割                                                 |
+| ----------------------- | ------ | ------ | ---------------------------------------------------- |
+| `WATER_GRAVITY`         | `18.0` | row/s² | 下向き重力加速度。通常重力より弱め                   |
+| `WATER_BUOYANCY`        | `6.0`  | row/s² | 上向き浮力。重力の約 1/3 なのでブロックは沈む        |
+| `WATER_DRAG`            | `1.6`  | 1/s    | 粘性抵抗係数 (速度比例)。終端速度を決める            |
+| `ENTRY_DRAG`            | `4.0`  | 1/s    | 入水ゾーンで上乗せされる追加の粘性抵抗係数 (#81)     |
+| `ENTRY_DRAG_DEPTH_ROWS` | `1.5`  | row    | 入水ゾーンの深さ (水面からこの深さまで追加抵抗)      |
+| `MAX_VELOCITY`          | `12.0` | row/s  | 終端速度の安全上限 (パラメータ調整・dt スパイク防御) |
 
 積分は semi-implicit Euler (`v` を先に更新してから `row` を更新)。`deltaMS` は内部で `50ms` にクランプし、タブ非アクティブ復帰時の位置ジャンプを防ぐ。
+
+### 入水ゾーンの減速 (Issue #81)
+
+着水直後はほわっと減速してから再加速する手触りにするため、水面 (`WATER_ENTRY_ROW`) から深さ `ENTRY_DRAG_DEPTH_ROWS` (1.5 row) の入水ゾーンでは、水中式の抵抗係数に追加抵抗を上乗せする:
+
+```
+a = WATER_GRAVITY - WATER_BUOYANCY - (WATER_DRAG + ENTRY_DRAG * fade) * velocity
+fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン下端で 0)
+```
+
+- fade は深さに対する smoothstep (`3t² - 2t³`) で、ゾーン下端で 0 に滑らかに消えるため、ゾーン退出時に加速度は不連続に跳ねない。
+- 追加抵抗は状態を持たずブロック中心の深さだけから導出する。フェーズ等の状態フィールドは持たないため、セーブ形式 (codec) は不変で、復元時も row から同じ挙動が再現される。
+- 着水判定 (`enteredWater`) とスプラッシュ発火タイミングは従来通り (ステップ後に中心が水面を跨いだかで判定)。
+
+速度プロファイル実測 (スポーン row=-2・静止から 16ms ステップでシミュレーション): 着水速度 約 7.5 row/s (自由落下の理論値 約 7.3 row/s、離散ステップ誤差込み) → 着水後 約 0.18 秒で谷 約 5.2 row/s (着水速度の約 70%) まで減速 → ゾーン通過は着水後 約 0.26 秒 → 通過 0.5 秒後には 約 6.6 row/s まで戻り、終端速度 7.5 row/s へ単調に近づく。底 (row=9) までの総沈降時間は 約 1.89 秒で、入水抵抗なしの従来式 (約 1.68 秒) 比 約 +12% に収まる。
 
 ### row 単位で計算する設計理由
 
@@ -244,7 +264,7 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 - **Next キュー**: `GameState.nextBlocks: BlockValue[]` は常に `NEXT_QUEUE_LENGTH` (= 2) 個を保持する。[0] が次に落ちるブロック、[1] がその次で、表示は `src/scenes/NextPanel.ts` (盤面右外に縦 2 段) が担う。表示にラベルは付けず、順序はサイズ・alpha・位置の階層のみで伝える (Issue #73)。お題からは `buildGameStateFromPuzzle` が先頭 2 つを初期キューにする。
 - **キュー長の不変条件と防御 (Issue #68)**: `GameState.nextBlocks` は常に `NEXT_QUEUE_LENGTH` (= 2) 個であることが不変条件で、生成元 (`loadPuzzle` の `buildGameStateFromPuzzle` / `gameStateCodec` の deserialize 検証) が保証する。一方、`spawnNextBlock` の `?? generateBlockValue(rng)` フォールバックと `NextPanel.setQueue` の長さ違いへの寛容な扱いは、`initWithState` 等で任意局面が渡された場合の防御として意図的に残す (通常経路では発火しない)。
 - **スポーン**: `spawnNextBlock` はキューの先頭を消費して `fallingBlock` にし (列 = 盤面中央、行 = `SPAWN_ROW`、速度 0)、キューを 1 つ進めて末尾を `generateBlockValue(rng)` で補充する。既に `fallingBlock` がある場合のみ何もせず `false` を返す。スポーン位置の占有はスポーンを妨げない (Issue #71 で `isSpawnBlocked` / `ignoreSpawnBlocked` を廃止)。
-- **スポーン位置**: `SPAWN_ROW = -2` (ビーカー上空, Issue #75 で -1 から再定義)。ブロックは row -2 の 1 セルを占め、その底面 (board y=-1) と水面 (board y=0) の間隔はちょうど 1 セル (48px)。はみ出しブロックが乗る row -1 とは重ならない。ブロックはここで空中フェーズ (Issue #71、下記) を過ごしてから落ち、水面 (`row = 0`) を通過する (上端クランプは `SPAWN_ROW`、上記「境界処理」参照)。落下のうち中心が水面より上にある空中区間は浮力・粘性抵抗なしの自由落下 (加速度 = `WATER_GRAVITY` = 18 row/s^2) で、スポーン位置から着水まで約 0.41 秒・着水速度 約 7.3 row/s と、水中終端速度 (約 7.5 row/s) にほぼ揃うため間延びしない (Issue #75)。
+- **スポーン位置**: `SPAWN_ROW = -2` (ビーカー上空, Issue #75 で -1 から再定義)。ブロックは row -2 の 1 セルを占め、その底面 (board y=-1) と水面 (board y=0) の間隔はちょうど 1 セル (48px)。はみ出しブロックが乗る row -1 とは重ならない。ブロックはここで空中フェーズ (Issue #71、下記) を過ごしてから落ち、水面 (`row = 0`) を通過する (上端クランプは `SPAWN_ROW`、上記「境界処理」参照)。落下のうち中心が水面より上にある空中区間は浮力・粘性抵抗なしの自由落下 (加速度 = `WATER_GRAVITY` = 18 row/s^2) で、スポーン位置から着水まで約 0.41 秒・着水速度 約 7.5 row/s (理論値 約 7.3 row/s) の短い落下になる (Issue #75)。着水後は Issue #81 の入水ゾーン抵抗で一旦 約 5.2 row/s までほわっと減速してから水中終端速度 (約 7.5 row/s) へ再加速する (上記「入水ゾーンの減速」参照)。
 - **ポップバック修正**: `BoardRenderer` の落下ブロック描画補間 (`FallingVisual`) は追随対象の `FallingBlock` 参照 (`owner`) を保持し、オブジェクトが変われば (= 新しいブロックがスポーンされれば) 補間状態を作り直す。旧実装は列一致だけで前ブロックの補間状態を引き継ぎ、新ブロックが着地位置からスポーン位置へバネで跳ね戻って見えていた。
 - **セーブ形式のバージョン (Issue #68)**: `nextBlock` (単一) から `nextBlocks` キューへの変更は破壊的なため、`src/persistence/gameStateCodec.ts` の `GAME_STATE_FORMAT_VERSION` を 1 → 2 に上げた。v1 形式のセーブデータ / `?state=` URL は破棄される (deserialize で null になり、復元されず通常のお題ロードに進む)。
 
@@ -253,7 +273,18 @@ a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 配置計算は `src/scenes/layout.ts` の純粋関数に集約し、シーン側は結果を適用するだけにする。
 
 - **ビーカー下寄せ**: ゲーム画面 (シングル / 対戦共通) の縦配置は下端アンカー。余白は盤面矩形ではなくプレート写真の見た目の底面から測る定数 `BEAKER_BOTTOM_MARGIN_PX = 16` で定義する。プレート写真は盤面矩形より下に約 50.2px はみ出す (`beakerPlateBottomOverflowPx`: 盤面高さ × (1 - BEAKER_INNER.bottom) / (BEAKER_INNER.bottom - BEAKER_INNER.top)) ため、横長 800×650 では盤面上端は y≈103.8 (変更前は中央寄せで y=85、プレート底面〜画面下端は約 34.8px → 16px)。水面・ブロック・エフェクト・Next パネルは盤面にアンカーされ一体で追従する。対戦は `VersusScene` が同じアンカーを使い、P1/P2 ラベルは盤面上端の 28px 上に追従する。
-- **縦持ち 1 人用レイアウト**: ウィンドウが縦長でシングルプレイ中のときだけ、ビューが縦フレーム 420×740 (`PORTRAIT_VIEW_W` × `PORTRAIT_VIEW_H`) になり、`singleLayout('portrait', ...)` が盤面 + Next パネル (コンテンツ幅 292px) を中央寄せ + 下端アンカーで配置する (盤面左上 = (64, 約 193.8)、Next パネルはその右 12px)。レターボックス縮小ではないため盤面は等倍でプレイできる。タイトル / 対戦 / リザルトは縦長ウィンドウでも従来の横長ビュー (800×650) のまま表示する (対戦の縦レイアウトは対象外)。切り替えは `main.ts` の `refreshLayout()` がリサイズ / シーン遷移のたびにビュー寸法・`SceneManager.setViewport()`・背景プレート・ミュートボタン・シングル盤面位置を再計算するだけで、GameState には触らない。
+- **縦持ち 1 人用レイアウト**: ウィンドウが縦長でシングルプレイ中のときだけ、ビューが縦フレーム 420×740 (`PORTRAIT_VIEW_W` × `PORTRAIT_VIEW_H`) になり、`singleLayout('portrait', ...)` が盤面 + Next パネル (コンテンツ幅 292px) を中央寄せ + 下端アンカーで配置する (盤面左上 = (64, 約 193.8)、Next パネルはその右 12px)。レターボックス縮小ではないため盤面は等倍でプレイできる。対戦 / リザルトは縦長ウィンドウでも従来の横長ビュー (800×650) のまま表示する (対戦の縦レイアウトは対象外)。タイトルは #75 時点では横長ビューのままだったが、#85 で portrait 対象になった (設定画面も同様。詳細は直後の #85 節)。切り替えは `main.ts` の `refreshLayout()` がリサイズ / シーン遷移のたびにビュー寸法・`SceneManager.setViewport()`・背景プレート・ミュートボタン・シングル盤面位置に加え、タイトル / 設定シーンの再配置 (`applyLayout`) も再計算するだけで、GameState には触らない。
+- **縦持ちタイトル / 設定レイアウト (Issue #85)**: #85 の追加スコープでタイトル画面と設定画面も portrait 対象になった。シーン別モード表は次の通り (`layoutModeForScene` が純粋関数として決定する)。
+
+  | シーン | 横長ウィンドウ | 縦長ウィンドウ |
+  |---|---|---|
+  | title | landscape (800×650) | portrait (420×740) |
+  | single | landscape (800×650) | portrait (420×740) |
+  | versus | landscape (800×650) | landscape (800×650、レターボックス) |
+  | result | landscape (800×650) | landscape (800×650、レターボックス) |
+  | options | landscape (800×650) | portrait (420×740) |
+
+  タイトル / 設定の配置も `layout.ts` の純粋関数 (`titleLayout(mode)` / `optionsLayout(mode)`、シーン中心原点の座標を返す) が決め、`TitleScene.applyLayout(mode)` / `OptionsScene.applyLayout(mode)` が表示オブジェクトへ反映するだけにする。`refreshLayout()` はアクティブシーンのモードでビュー寸法を決めるのに加え、タイトル / 設定には各シーン自身のゲーティングで求めたモードを毎回適用する (シーンごとに独立、状態は持たず配置だけ再計算)。全面写真は各シーンが自ビューの寸法で cover 計算し直すため、縦フレームでもフレーム全体を覆う。リザルト画面は対象外で、TitleScene と構図コードも共有していない (独自の中心原点定数のみ)。
 
 ### 空中フェーズ (Issue #71)
 
@@ -464,16 +495,17 @@ DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピン
 
 ## シーン構成 (Issue #21)
 
-タイトル / シングル / 対戦 / リザルトの 4 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する。画面切り替えは即時で、カメラは対象シーンの座標へアニメーションなしにスナップする (旧実装の `cubicInOut` tween によるパン&ズーム遷移は kako の指示で撤去)。
+タイトル / シングル / 対戦 / リザルト / 設定の 5 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する。画面切り替えは即時で、カメラは対象シーンの座標へアニメーションなしにスナップする (旧実装の `cubicInOut` tween によるパン&ズーム遷移は kako の指示で撤去)。
 
 ### 誌面上のシーン配置 (`main.ts`)
 
 | シーン | 誌面ローカル (x, y) | scale | コンポーネント                                                   |
 | ------ | ------------------- | ----- | ---------------------------------------------------------------- |
-| title  | (400, 325)          | 1.0   | `TitleScene` (ロゴ + シングル/対戦/終了の 3 ボタン)              |
+| title  | (400, 325)          | 1.0   | `TitleScene` (ロゴ + シングル/対戦/設定/終了の素のテキストメニュー) |
 | single | (1500, 325)         | 1.0   | `GameScene.board` (シングル用 `PlayerBoard`)                     |
 | versus | (2700, 325)         | 1.0   | `VersusScene` (2 つの `PlayerBoard` を横並び)                    |
 | result | (2000, 1200)        | 1.0   | `ResultScene` (cleared/gameover/win/lose に応じた見出し + score) |
+| options | (400, 1200)        | 1.0   | `OptionsScene` (サウンド ON/OFF 切替 + もどる, Issue #85)        |
 
 座標は誌面ローカル (= world Container の子としての位置)。`SceneManager(VIEW_W, VIEW_H)` がカメラ中心 → ビューポート中心への変換 (`world.x/y/scale`) を担う。
 
@@ -501,7 +533,10 @@ class SceneManager {
 | ------ | ------------------ | ---------------------------------------------------------- |
 | Title  | `1`                | シングル開始 (= single へ navigate)                        |
 | Title  | `2`                | 対戦開始 (= versus へ navigate)                            |
+| Title  | `3`                | 設定 (= options へ navigate, Issue #85)                    |
 | Title  | `Escape` / `Enter` | 終了 (ブラウザでは no-op) / シングル開始                   |
+| Options | `Escape`          | タイトルへ戻る (= title へ navigate)                       |
+| Options | `Enter` / `Space` | サウンド切替 (`SoundManager.toggleMute()`)                 |
 | Single | `← → ↓ P R`        | 既存の GameScene と同じ。タッチも有効                      |
 | Single | (gameover) | ResultScene へ自動遷移                                     |
 | Versus | `← → ↓`            | P1 のみ操作可。P2 は本 Issue では待機                      |
@@ -509,7 +544,9 @@ class SceneManager {
 | Result | `Escape`           | onTitle (タイトルへ navigate)                              |
 
 `KeyboardCommand` に Issue #21 で `select1` / `select2` / `cancel` / `confirm` を追加。
-タイトル/リザルトの選択や戻る操作に使う。
+タイトル/リザルトの選択や戻る操作に使う。Issue #85 で `select3` (キー `3`) を追加し、
+タイトルで「設定」を開くのに使う。設定画面 (`OptionsScene`) は BGM を切り替えず、
+`setActiveScene('options')` は `playBgm` を呼ばない (タイトルの `bgm-title` が鳴り続ける)。
 
 **ResultScene の入力猶予期間 (Issue #83)**: リザルトはゲームオーバーと同瞬間に表示され、プレイ中の連続タップがそのままボタンに当たると意図せず遷移してしまう。そのため `ResultScene` は表示開始から `RESULT_INPUT_GRACE_MS = 1000` ms の間、ボタンの `pointertap` と `attachInputs` の全コマンドを無視する (hover 描画と自動遷移なしは従来通り)。表示開始時刻はコンストラクタで記録し、時刻ソースは `ResultSceneOptions.now` で DI できる (既定 `performance.now()`、`BoardRenderer` / `WaterSurface` と同じ流儀)。シングル / 対戦とも同じ `ResultScene` を使うため追加配線は無く、`main.ts` の `showResult` は `now` を渡さない (既定で動作)。
 

@@ -28,8 +28,10 @@ import {
   contactShadowRect,
   layoutModeForScene,
   layoutModeForWindow,
+  optionsLayout,
   refractionSpritePlacement,
   scoreDisplayAnchor,
+  titleLayout,
   singleLayout,
   versusLayout,
   viewSizeForMode,
@@ -134,14 +136,30 @@ describe('layout: layoutModeForScene のシーン別ゲーティング (Issue #7
     expect(layoutModeForScene(400, 800, 'single')).toBe('portrait')
   })
 
-  it('L6b: 縦長ウィンドウでもタイトル / 対戦 / リザルトは landscape', () => {
-    expect(layoutModeForScene(400, 800, 'title')).toBe('landscape')
+  it('L6b: 縦長ウィンドウでも対戦 / リザルトは landscape', () => {
     expect(layoutModeForScene(400, 800, 'versus')).toBe('landscape')
     expect(layoutModeForScene(400, 800, 'result')).toBe('landscape')
   })
 
   it('L6c: 横長ウィンドウではシングルプレイ中でも landscape', () => {
     expect(layoutModeForScene(800, 400, 'single')).toBe('landscape')
+  })
+
+  // Issue #85 追加スコープで title / options も portrait 対象になった
+  // (従来は landscape 固定だった期待値を仕様変更に合わせて更新)。
+  it('L6d: 縦長ウィンドウではタイトルも portrait、正方形 (H=W) では landscape (Issue #85)', () => {
+    expect(layoutModeForScene(400, 800, 'title')).toBe('portrait')
+    expect(layoutModeForScene(500, 500, 'title')).toBe('landscape')
+    expect(layoutModeForScene(800, 400, 'title')).toBe('landscape')
+  })
+
+  it('TC-L-01: 縦長ウィンドウでは options も portrait、正方形 (H=W) では landscape (Issue #85)', () => {
+    expect(layoutModeForScene(400, 800, 'options')).toBe('portrait')
+    expect(layoutModeForScene(500, 500, 'options')).toBe('landscape')
+  })
+
+  it('TC-L-02: 横長ウィンドウでも options は landscape (Issue #85)', () => {
+    expect(layoutModeForScene(800, 400, 'options')).toBe('landscape')
   })
 })
 
@@ -553,5 +571,162 @@ describe('layout: スコア表示アンカー (Issue #83)', () => {
     const a = scoreDisplayAnchor(800, 280, 103.796)
     const b = scoreDisplayAnchor(800, 280, 103.796)
     expect(b).toEqual(a)
+  })
+})
+
+/**
+ * タイトル／設定画面の縦持ち対応 (Issue #85 追加スコープ) のレイアウト固定。
+ * titleLayout / optionsLayout の実値を固定するテストはここが初出。
+ * landscape は「無変更」ではない: title はロゴ組・ヒーローが従来値で、
+ * メニューは 4 項目化後の値 (開始位置 186・行間 42) に変わっており、
+ * options は #85 で新設した画面として新規に定めた値である。
+ * その実態に合う形で、両モードの実値をここで固定する。
+ */
+describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () => {
+  it('TC-85-L-10: titleLayout(landscape) はロゴ組・ヒーローが従来値、メニューが 4 項目化後の値 (開始位置 186・行間 42) で固定される', () => {
+    expect(titleLayout('landscape')).toEqual({
+      mode: 'landscape',
+      viewW: 800,
+      viewH: 650,
+      jpLabelY: -252,
+      logoY: -192,
+      waterlineY: -146,
+      waterlineHalfW: 168,
+      heroHeight: 292,
+      heroCenterY: 30,
+      menuStartY: 186,
+      menuLineHeight: 42,
+      bubbleTopY: -64,
+      bubbleBottomY: 162,
+    })
+  })
+
+  it('TC-85-L-11: titleLayout(portrait) の全フィールドが 420×740 縦フレーム構図の実値と一致する', () => {
+    expect(titleLayout('portrait')).toEqual({
+      mode: 'portrait',
+      viewW: 420,
+      viewH: 740,
+      jpLabelY: -318,
+      logoY: -258,
+      waterlineY: -212,
+      waterlineHalfW: 168,
+      heroHeight: 320,
+      heroCenterY: -30,
+      menuStartY: 180,
+      menuLineHeight: 46,
+      bubbleTopY: -138,
+      bubbleBottomY: 116,
+    })
+  })
+
+  it('TC-85-L-12: portrait では全要素がフレーム (半高 370) 内に収まる', () => {
+    const layout = titleLayout('portrait')
+    const halfH = layout.viewH / 2
+    // 最後尾メニュー (4 項目目) の中心と、その hitArea 下端。
+    const lastCenterY = layout.menuStartY + 3 * layout.menuLineHeight
+    expect(lastCenterY).toBe(318)
+    expect(lastCenterY + layout.menuLineHeight / 2).toBe(341)
+    expect(lastCenterY + layout.menuLineHeight / 2).toBeLessThanOrEqual(halfH)
+    // ロゴ組の最上端 (jpLabel) もフレーム内。
+    expect(layout.jpLabelY).toBe(-318)
+    expect(layout.jpLabelY).toBeGreaterThanOrEqual(-halfH)
+    // 全メニュー項目の中心がフレーム内にある。
+    for (let i = 0; i < 4; i++) {
+      const cy = layout.menuStartY + i * layout.menuLineHeight
+      expect(Math.abs(cy)).toBeLessThanOrEqual(halfH)
+    }
+  })
+
+  it('TC-85-L-13: 泡範囲は両モードとも heroCenterY ± heroHeight/2 からの導出式を満たし top < bottom', () => {
+    for (const mode of ['landscape', 'portrait'] as const) {
+      const layout = titleLayout(mode)
+      expect(layout.bubbleTopY).toBe(
+        layout.heroCenterY - layout.heroHeight / 2 + 52
+      )
+      expect(layout.bubbleBottomY).toBe(
+        layout.heroCenterY + layout.heroHeight / 2 - 14
+      )
+      expect(layout.bubbleTopY).toBeLessThan(layout.bubbleBottomY)
+    }
+  })
+
+  it('TC-85-L-14: optionsLayout(landscape) の全フィールドが新規に定めた 800×650 構図の実値と一致する', () => {
+    expect(optionsLayout('landscape')).toEqual({
+      mode: 'landscape',
+      viewW: 800,
+      viewH: 650,
+      headingY: -110,
+      soundRowY: 0,
+      backRowY: 64,
+      rowHeight: 46,
+    })
+  })
+
+  it('TC-85-L-15: optionsLayout(portrait) の全フィールドが縦フレーム構図の実値と一致する', () => {
+    expect(optionsLayout('portrait')).toEqual({
+      mode: 'portrait',
+      viewW: 420,
+      viewH: 740,
+      headingY: -216,
+      soundRowY: -32,
+      backRowY: 48,
+      rowHeight: 46,
+    })
+  })
+
+  it('TC-85-L-16: options portrait の 2 行は重ならず 34px の死域が残り、rowHeight 46 は両モード不変', () => {
+    const portrait = optionsLayout('portrait')
+    const soundTop = portrait.soundRowY - portrait.rowHeight / 2
+    const soundBottom = portrait.soundRowY + portrait.rowHeight / 2
+    const backTop = portrait.backRowY - portrait.rowHeight / 2
+    const backBottom = portrait.backRowY + portrait.rowHeight / 2
+    expect([soundTop, soundBottom]).toEqual([-55, -9])
+    expect([backTop, backBottom]).toEqual([25, 71])
+    expect(backTop - soundBottom).toBe(34)
+    expect(portrait.rowHeight).toBe(46)
+    expect(optionsLayout('landscape').rowHeight).toBe(46)
+  })
+
+  it('TC-85-L-17: titleLayout / optionsLayout は決定的で、戻りオブジェクトの破壊が次回結果に影響しない', () => {
+    const t1 = titleLayout('portrait')
+    expect(titleLayout('portrait')).toEqual(t1)
+    const o1 = optionsLayout('portrait')
+    expect(optionsLayout('portrait')).toEqual(o1)
+    // 戻り値を破壊しても次の呼び出しは元の実値を返す (共有オブジェクトでない)。
+    t1.menuStartY = 9999
+    o1.soundRowY = 9999
+    expect(titleLayout('portrait').menuStartY).toBe(180)
+    expect(optionsLayout('portrait').soundRowY).toBe(-32)
+  })
+})
+
+describe('layout: layoutModeForScene の境界補完 (Issue #85)', () => {
+  it('TC-85-L-20: 境界+1 (500×501) で title / options / single が portrait', () => {
+    expect(layoutModeForScene(500, 501, 'title')).toBe('portrait')
+    expect(layoutModeForScene(500, 501, 'options')).toBe('portrait')
+    expect(layoutModeForScene(500, 501, 'single')).toBe('portrait')
+  })
+
+  it('TC-85-L-21: 境界+1 (500×501) でも versus / result は landscape', () => {
+    expect(layoutModeForScene(500, 501, 'versus')).toBe('landscape')
+    expect(layoutModeForScene(500, 501, 'result')).toBe('landscape')
+  })
+
+  it('TC-85-L-22: 境界−1 (501×500) では全 5 シーン landscape', () => {
+    for (const scene of [
+      'single',
+      'title',
+      'options',
+      'versus',
+      'result',
+    ] as const) {
+      expect(layoutModeForScene(501, 500, scene)).toBe('landscape')
+    }
+  })
+
+  it('TC-85-L-23: 正方形 (500×500) では single / versus / result が landscape', () => {
+    expect(layoutModeForScene(500, 500, 'single')).toBe('landscape')
+    expect(layoutModeForScene(500, 500, 'versus')).toBe('landscape')
+    expect(layoutModeForScene(500, 500, 'result')).toBe('landscape')
   })
 })

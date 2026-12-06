@@ -56,6 +56,23 @@ describe('SceneManager', () => {
     expect(sm.current).toBe('result')
   })
 
+  it('TC-M-01: options を (400,1200) で登録し navigateTo するとカメラが一致し current が options になる (Issue #85)', async () => {
+    const sm = makeSm()
+    sm.registerScene('options', { x: 400, y: 1200, scale: 1 })
+    await sm.navigateTo('options')
+    expect(sm.getCamera()).toEqual({ x: 400, y: 1200, scale: 1 })
+    expect(sm.current).toBe('options')
+  })
+
+  it('TC-M-02: title→options→title の連続 navigate で最終先 (title) に一致する (Issue #85)', async () => {
+    const sm = makeSm()
+    sm.registerScene('options', { x: 400, y: 1200, scale: 1 })
+    await sm.navigateTo('options')
+    await sm.navigateTo('title')
+    expect(sm.getCamera()).toEqual({ x: 400, y: 325, scale: 1 })
+    expect(sm.current).toBe('title')
+  })
+
   it('未登録の key へ navigateTo しても throw しない (即解決)', async () => {
     const sm = new SceneManager(VIEW_W, VIEW_H)
     await sm.navigateTo('single')
