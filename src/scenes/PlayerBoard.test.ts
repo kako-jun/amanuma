@@ -1138,3 +1138,81 @@ describe('PlayerBoard の空中タイマー復元 (Issue #75 境界)', () => {
     expect(state.fallingBlock?.row).toBeGreaterThan(SPAWN_ROW)
   })
 })
+
+/**
+ * 水滴サブシステムの配線 (Issue #82、RG-05)。
+ *
+ * PlayerBoard が BoardEffects 経由で所有する SplashDropletSystem は、
+ * 毎フレームの update と、PlayerBoard.destroy 時の destroy が
+ * prototype レベルで実際に届くことを固定する。
+ */
+describe('PlayerBoard の水滴配線 (Issue #82 RG-05)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  it('RG-05: pb.update で SplashDropletSystem.update が呼ばれ、pb.destroy で destroy が呼ばれる', () => {
+    const update = vi.spyOn(SplashDropletSystem.prototype, 'update')
+    const destroy = vi.spyOn(SplashDropletSystem.prototype, 'destroy')
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(freshState())
+
+    pb.update(ticker(16))
+    expect(update).toHaveBeenCalled()
+    expect(update.mock.calls.some(c => c[0] === 16)).toBe(true)
+
+    pb.destroy()
+    expect(destroy).toHaveBeenCalled()
+  })
+})
+
+/**
+ * null テクスチャ環境での全ループ (Issue #82、NF-04)。
+ *
+ * 本ファイルは assets/effects をモックしないため、jsdom では全エフェクト
+ * テクスチャが null のまま (未読み込み状態)。その環境でも
+ * 着水 → 着地 → 連鎖消去の一連が例外なく進むことを固定する。
+ */
+describe('PlayerBoard の null テクスチャ全ループ (Issue #82 NF-04)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  it('NF-04: テクスチャ無しでも 着水→着地→消去 の一連が例外なく進み、消去が成立する', async () => {
+    const state = freshState()
+    state.board[0][4] = 7 // 別列に 7 が残っているので cleared にならない。
+    state.board[9][0] = 3 // 落下ブロック (4) と合計 7 で消える。
+    // 空中を終え、水面を跨いで着地するブロック。
+    state.fallingBlock = { value: 4, col: 0, row: -0.55, velocity: 5 }
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    // 着水 → 落下 → 着地まで進める (例外が出ないこと)。
+    expect(() => {
+      for (let i = 0; i < 40; i++) pb!.update(ticker(50))
+    }).not.toThrow()
+    // 連鎖シーケンス (実 delay) が消去まで進むのを待つ。
+    await new Promise(resolve => setTimeout(resolve, 900))
+
+    // 3 + 4 のペアは消去され、次ブロックがスポーンして playing が続く。
+    expect(state.board[9][0]).toBeNull()
+    expect(state.status).toBe('playing')
+    expect(state.fallingBlock).not.toBeNull()
+  })
+})
