@@ -20,6 +20,7 @@ import { BoardEffects } from './effects/BoardEffects'
 import { BubbleParticleSystem } from './effects/BubbleParticleSystem'
 import { WaterSurface } from './effects/WaterSurface'
 import { AIR_PHASE_MS, SPAWN_ROW } from '../game/spawn'
+import { findClearablePositions, findLandingRow } from '../game/board'
 import type { SoundManager } from '../audio/SoundManager'
 import { DROP_BOOST_VELOCITY } from '../input/constants'
 import { CELL_SIZE } from '../constants/colors'
@@ -1453,5 +1454,369 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     await wait(10)
 
     expect(consumed).toEqual([3])
+  })
+})
+
+/**
+ * 対戦お邪魔の保留キュー化 (Issue #83、ぷよぷよ式) のターン境界まわり。
+ *
+ * 既存の garbageReceived 単体テスト (冒頭の describe) は「キューに積む」
+ * までしか見ておらず、VersusScene の QA83-16 は実配線経由の到達を見る。
+ * ここでは PlayerBoard 単体で、保留が盤面セルでないこと (着地・連鎖・
+ * 水面判定への不関与) と、ターン境界での落下・救済・再配置・確定
+ * gameover を固定する。連鎖は chainStepDelayMs DI で制御し、完了待ちは
+ * 実時間ではなく状態変化 (waitForCondition) で行う。
+ */
+describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  /** 状態変化ベースの完了待ち (VersusScene.test.ts の waitForCondition と同型)。 */
+  async function waitForCondition(cond: () => boolean): Promise<void> {
+    const deadline = Date.now() + 5000
+    while (!cond()) {
+      if (Date.now() > deadline) {
+        throw new Error('waitForCondition: 条件が満たされなかった')
+      }
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+  }
+
+  /** rng を順に返すスタブ。尽きたら最後の値を繰り返す。 */
+  function rngSeq(seq: number[]): () => number {
+    let i = 0
+    return () => seq[Math.min(i++, seq.length - 1)]
+  }
+
+  function boardWith(
+    state: GameState,
+    callbacks: { onGameOver?: () => void; onChain?: () => void } = {},
+    options: { rng?: () => number; chainStepDelayMs?: number } = {}
+  ): PlayerBoard {
+    const board = new PlayerBoard(callbacks, null, {
+      rng: options.rng ?? (() => 0),
+      chainStepDelayMs: options.chainStepDelayMs ?? 0,
+    })
+    board.initWithState(state)
+    pb = board
+    return board
+  }
+
+  it('QA83-G01: 落下ブロックの列の最上段を埋めるお邪魔 2 個を空中・落下中に受けても gameover にならず、着地計算に影響しない (kako 再現)', () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // col=2 のスタック (最上段 row=2)。即書き込み仕様なら保留 2 個が
+    // row=1, row=0 を埋めて列が満杯になり、落下ブロックははみ出して
+    // gameover になりうる局面。
+    for (let r = 2; r < state.rows; r++) state.board[r][2] = 6
+    state.fallingBlock = { value: 2, col: 2, row: SPAWN_ROW, velocity: 0 }
+    const board = boardWith(state, { onGameOver }, { rng: () => 0 })
+
+    // 空中フェーズ (操作中) に受け取る。
+    board.garbageReceived(2)
+    expect(board.getPendingGarbageIn()).toEqual([1, 1])
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+    // 保留は盤面セルではない: 最上段の上の 2 セルは空のまま。
+    expect(state.board[0][2]).toBeNull()
+    expect(state.board[1][2]).toBeNull()
+    expect(state.board.flat().filter(c => c !== null)).toHaveLength(8)
+    // 着地計算は保留を数えず、スタック最上部の 1 つ上 (row=1) のまま。
+    expect(findLandingRow(state)).toBe(1)
+
+    // 操作 (左右移動) も保留の影響を受けない。
+    board.tryMove(1)
+    expect(state.fallingBlock?.col).toBe(3)
+    board.tryMove(-1)
+    expect(state.fallingBlock?.col).toBe(2)
+
+    // 空中満了後の落下中も同じ: まだ落ち切らず、判定は一切変わらない。
+    board.update(ticker(AIR_PHASE_MS))
+    board.update(ticker(50))
+    board.update(ticker(50))
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.fallingBlock!.row).toBeGreaterThan(SPAWN_ROW)
+    expect(state.fallingBlock!.row).toBeLessThan(1)
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+    expect(board.getPendingGarbageIn()).toEqual([1, 1])
+    expect(state.board[1][2]).toBeNull()
+    expect(findLandingRow(state)).toBe(1)
+  })
+
+  it('QA83-G02: ターン境界での落下 — 自連鎖の解決が終わるまで盤面に現れず、解決後に列巡回で各列スタック最上部へ、受け取り時に確定した値で落ちる', async () => {
+    const state = freshState()
+    // 自ブロックの連鎖で消えるペア (3+4) と、お邪魔の着地先になる
+    // col=2 のスタック。
+    state.board[9][0] = 3
+    state.board[9][1] = 4
+    state.board[9][2] = 6
+    state.fallingBlock = { value: 2, col: 4, row: 8.99, velocity: 5 }
+    // rng: 0.2→2, 0.4→3, 0.5→4。受け取り時に値が確定する。
+    const board = boardWith(
+      state,
+      {},
+      { rng: rngSeq([0.2, 0.4, 0.5]), chainStepDelayMs: 100 }
+    )
+    board.garbageReceived(3)
+    const confirmed = board.getPendingGarbageIn()
+    expect(confirmed).toEqual([2, 3, 4])
+    // 受け取り時点では盤面に現れない。
+    expect(state.board[8][2]).toBeNull()
+    expect(state.board[9][1]).toBe(4)
+
+    board.update(ticker(16)) // 着地 → 自連鎖開始 (stepDelay 100ms)。
+    // 自連鎖の消去が起きた時点でも、保留分はまだ盤面に現れていない。
+    await waitForCondition(() => state.board[9][0] === null)
+    expect(board.getPendingGarbageIn()).toEqual([2, 3, 4])
+    expect(state.board[9][1]).toBeNull() // お邪魔 3 の着地先 (消えた 4 の跡)。
+    expect(state.board[8][2]).toBeNull() // お邪魔 4 の着地先。
+
+    // ターン境界まで進むと、列巡回 (0,1,2) でスタック最上部へ落ちる。
+    await waitForCondition(
+      () =>
+        state.fallingBlock !== null && board.getPendingGarbageIn().length === 0
+    )
+    expect(state.board[9][0]).toBe(confirmed[0]) // col=0: 空列の最下段。
+    expect(state.board[9][1]).toBe(confirmed[1]) // col=1: 空列の最下段。
+    expect(state.board[8][2]).toBe(confirmed[2]) // col=2: 6 の上 (row=8)。
+    expect(state.board[9][2]).toBe(6)
+    expect(state.status).toBe('playing')
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+  })
+
+  it('QA83-G03: 確定お邪魔による正当な gameover — 全列満杯で未配置が残れば確定盤面でのみ gameover になり、保留のままではならない', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // col=0,1,3,4 は満杯。col=2 は row=0 だけ空き、落下ブロックが
+    // そこへ着地して全列満杯になる。
+    for (const c of [0, 1, 3, 4]) {
+      for (let r = 0; r < state.rows; r++) state.board[r][c] = 6
+    }
+    for (let r = 1; r < state.rows; r++) state.board[r][2] = 6
+    state.fallingBlock = { value: 2, col: 2, row: 8.99, velocity: 5 }
+    // rng: 0.34→3。
+    const board = boardWith(state, { onGameOver }, { rng: () => 0.34 })
+    board.garbageReceived(3)
+
+    // 保留のままでは gameover にならない (対の確認)。
+    expect(board.getPendingGarbageIn()).toEqual([3, 3, 3])
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+
+    board.update(ticker(16)) // 着地 → 連鎖なし → ターン境界。
+    await waitForCondition(() => state.status === 'gameover')
+
+    // 落下先の列 (0,1,2) は全て満杯で 1 個も入らず、未配置が残るため
+    // 確定盤面で gameover。お邪魔自体は盤面に書かれずキューに残る。
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+    expect(board.getPendingGarbageIn()).toEqual([3, 3, 3])
+    expect(state.board.flat().filter(c => c === 3)).toHaveLength(0)
+    expect(state.fallingBlock).toBeNull()
+  })
+
+  it('QA83-G04: お邪魔連鎖での救済 — 落としたお邪魔の連鎖で自列の下が消え、現在ブロックの overflowBlock が沈み込めば gameover にならず次スポーンする', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // col=1 は満杯 (下段だけ 3、他は 6)。落下ブロックははみ出しになる。
+    for (let r = 0; r < state.rows - 1; r++) state.board[r][1] = 6
+    state.board[9][1] = 3
+    state.fallingBlock = { value: 2, col: 1, row: 8.99, velocity: 5 }
+    // お邪魔 [4,5,6]: 4 が col=0 最下段、6 が col=2 最下段に落ち、
+    // 4+3 (col=1 最下段) の横連鎖で col=1 の下が消える。5 は col=1 が
+    // はみ出し占有で初回は未配置になり、沈み込み後の再配置で落ちる。
+    const board = boardWith(
+      state,
+      { onGameOver },
+      { rng: rngSeq([0.5, 0.7, 0.99]) }
+    )
+    board.garbageReceived(3)
+    expect(board.getPendingGarbageIn()).toEqual([4, 5, 6])
+
+    board.update(ticker(16)) // はみ出し着地 → 自連鎖なし → ターン境界。
+    await waitForCondition(
+      () =>
+        state.fallingBlock !== null && board.getPendingGarbageIn().length === 0
+    )
+
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+    // はみ出しは盤面内へ沈み込んで解消した (col=1 の最上段に値 2)。
+    expect(state.overflowBlock ?? null).toBeNull()
+    expect(state.board[0][1]).toBe(2)
+    // 再配置された 5 は col=0 最下段 (連鎖で空いた先頭列) に落ちている。
+    expect(state.board[9][0]).toBe(5)
+    expect(state.board[9][2]).toBe(6)
+    // 次ブロックがスポーンしている。
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+  })
+
+  it('QA83-G05: 救済されないケース — お邪魔連鎖が他列だけで起きても overflowBlock は沈まず gameover になる', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // col=1 は満杯 (6 で統一)。落下ブロックははみ出しになる。
+    for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
+    // col=0 最下段の 3 は、お邪魔 4 が上に落ちると 4+3 で消える (他列連鎖)。
+    state.board[9][0] = 3
+    state.fallingBlock = { value: 2, col: 1, row: 8.99, velocity: 5 }
+    const board = boardWith(state, { onGameOver }, { rng: () => 0.5 })
+    board.garbageReceived(1)
+    expect(board.getPendingGarbageIn()).toEqual([4])
+
+    board.update(ticker(16))
+    await waitForCondition(() => state.status === 'gameover')
+
+    // お邪魔連鎖自体は起きた (col=0 が消去され、スコアが付いた)。
+    expect(state.board[8][0]).toBeNull()
+    expect(state.board[9][0]).toBeNull()
+    expect(state.score).toBe(70) // 2 セル消去 ×10 + 1 連鎖 ×50。
+    expect(board.getPendingGarbageIn()).toEqual([])
+    // しかし col=1 には触れていないため、はみ出しは沈まず残る。
+    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+  })
+
+  it('QA83-G06: 連鎖中の受け取り — 連鎖中に届いたお邪魔が破棄されずキューに入り、そのターンの境界で落ちる (PlayerBoard 単体)', async () => {
+    const state = freshState()
+    state.board[9][0] = 3
+    state.board[9][1] = 4 // 自連鎖で消えるペア。
+    state.fallingBlock = { value: 2, col: 4, row: 8.99, velocity: 5 }
+    // rng: 0.2→2, 0.4→3。
+    const board = boardWith(
+      state,
+      {},
+      { rng: rngSeq([0.2, 0.4]), chainStepDelayMs: 100 }
+    )
+
+    board.update(ticker(16)) // 着地 → 連鎖開始 (stepDelay 100ms で連鎖中)。
+    expect((board as unknown as { isChaining: boolean }).isChaining).toBe(true)
+    // 連鎖の真っ最中に受け取る: 破棄されずキューに入り、盤面には出ない。
+    board.garbageReceived(2)
+    expect(board.getPendingGarbageIn()).toEqual([2, 3])
+    expect(state.board[9][0]).toBe(3) // 自連鎖の消去もまだ起きていない。
+
+    // そのターンの境界で、消去で空いた col=0 / col=1 の最下段へ落ちる。
+    await waitForCondition(
+      () =>
+        state.fallingBlock !== null && board.getPendingGarbageIn().length === 0
+    )
+    expect(state.board[9][0]).toBe(2)
+    expect(state.board[9][1]).toBe(3)
+    expect(state.status).toBe('playing')
+  })
+
+  it('QA83-G07: 再配置ループ — お邪魔連鎖の重力で満杯列に空きができ、未配置分が再配置される', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // col=0 は満杯 (下段だけ 3、他は 6)。お邪魔の初回配分では col=0 に
+    // 入らないが、col=1 に落ちた 4 と最下段 3 の横連鎖 (3+4) で
+    // col=0 の下が消え、重力で最上段に空きができる。
+    for (let r = 0; r < state.rows - 1; r++) state.board[r][0] = 6
+    state.board[9][0] = 3
+    state.fallingBlock = { value: 2, col: 4, row: 8.99, velocity: 5 }
+    // お邪魔 [5,4,6]: 5 が未配置 → 連鎖後 col=0 の空きへ再配置される。
+    const board = boardWith(
+      state,
+      { onGameOver },
+      { rng: rngSeq([0.7, 0.5, 0.99]) }
+    )
+    board.garbageReceived(3)
+    expect(board.getPendingGarbageIn()).toEqual([5, 4, 6])
+
+    board.update(ticker(16))
+    await waitForCondition(
+      () =>
+        state.fallingBlock !== null && board.getPendingGarbageIn().length === 0
+    )
+
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+    // 再配置された 5 は col=0 の最上段 (重力で空いた row=0) にある。
+    expect(state.board[0][0]).toBe(5)
+    expect(state.board[9][0]).toBe(6) // 沈んだスタックの最下段。
+    expect(state.board[9][1]).toBeNull() // 連鎖で消えた 4 の跡。
+    expect(state.board[9][2]).toBe(6)
+  })
+
+  it('QA83-G07b: 再配置ループの打ち切り — 空きができなければ未配置として残り、確定盤面で gameover になる', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // col=0 は満杯 (6 で統一)。お邪魔連鎖は col=1 だけで起き、col=0 には
+    // 空きができない。
+    for (let r = 0; r < state.rows; r++) state.board[r][0] = 6
+    state.board[9][1] = 3
+    state.fallingBlock = { value: 2, col: 4, row: 8.99, velocity: 5 }
+    // お邪魔 [6,4]: 6 は col=0 満杯で未配置。4 は col=1 の 3 の上に
+    // 落ちて 4+3 で消えるが、col=0 は満杯のままなので再配置は進まず
+    // 有界に打ち切られる。
+    const board = boardWith(state, { onGameOver }, { rng: rngSeq([0.99, 0.5]) })
+    board.garbageReceived(2)
+    expect(board.getPendingGarbageIn()).toEqual([6, 4])
+
+    board.update(ticker(16))
+    await waitForCondition(() => state.status === 'gameover')
+
+    // お邪魔連鎖は起きた (col=1 が空き、スコアが付いた)。
+    expect(state.board[9][1]).toBeNull()
+    expect(state.score).toBe(70)
+    // 未配置の 6 はキューに残ったまま、確定盤面で gameover。
+    expect(board.getPendingGarbageIn()).toEqual([6])
+    expect(state.board.flat().filter(c => c === 6)).toHaveLength(10)
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+  })
+
+  it('QA83-G09: 保留中のお邪魔は連鎖判定に参加しない — 盤面と合わせて合計 7 になる値でも保留のままでは消去が起きず、境界で落ちて初めて消える', async () => {
+    const state = freshState()
+    state.board[9][0] = 3 // 保留の 4 と縦に合わされば 4+3=7 になる配置。
+    state.fallingBlock = { value: 2, col: 4, row: 8.99, velocity: 5 }
+    // 自連鎖の観測用: col=2 の縦ペア (3+4) が自ターンで消える。
+    const snapshots: { col0: unknown; pending: number[] }[] = []
+    const board = boardWith(
+      state,
+      {
+        onChain: () => {
+          snapshots.push({
+            col0: state.board[9][0],
+            pending: [...board.getPendingGarbageIn()],
+          })
+        },
+      },
+      { rng: () => 0.5 } // 0.5→4。
+    )
+    board.garbageReceived(1)
+    expect(board.getPendingGarbageIn()).toEqual([4])
+
+    // 保留は GameState の外にあるため、消去判定の対象にそもそも入らない。
+    expect(findClearablePositions(state).size).toBe(0)
+    expect(state.board[9][0]).toBe(3)
+
+    // 自連鎖 (col=2 のペア消去) が走るターンでも、保留中の 4 は
+    // col=0 の 3 と合わさって消去を起こさない。
+    state.board[8][2] = 3
+    state.board[9][2] = 4
+    board.update(ticker(16))
+    await waitForCondition(
+      () =>
+        state.fallingBlock !== null && board.getPendingGarbageIn().length === 0
+    )
+
+    // 1 ステップ目 (自連鎖) の発火時点では col=0 の 3 は残り、保留も
+    // そのままだった。
+    expect(snapshots.length).toBeGreaterThanOrEqual(1)
+    expect(snapshots[0].col0).toBe(3)
+    expect(snapshots[0].pending).toEqual([4])
+    // 境界で 4 が盤面セルになって初めて 4+3 の消去が起き、col=0 は空く。
+    expect(state.board[9][0]).toBeNull()
+    expect(state.board[8][0]).toBeNull()
+    expect(state.status).toBe('playing')
   })
 })
