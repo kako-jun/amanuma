@@ -544,10 +544,7 @@ export class CondensationSystem extends Container {
     // (例: 右壁は盤面換算で数 px しか幅が無く、大きな滴はそもそも
     // 収まらない) には置かない。選んだ帯に収まらなければ他の帯を
     // 順に試し、どの帯にも収まらなければ今回はスポーンしない。
-    const candidates = [
-      chosen,
-      ...this.regions.filter(r => r !== chosen),
-    ]
+    const candidates = [chosen, ...this.regions.filter(r => r !== chosen)]
     let placed: { x: number; y: number } | null = null
     for (const region of candidates) {
       let x = region.x + fracX * region.width
