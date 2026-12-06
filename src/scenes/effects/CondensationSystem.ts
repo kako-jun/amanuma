@@ -178,6 +178,85 @@ export function condensationMaxHalfExtents(
 }
 
 /**
+ * 滴同士の最小間隔 [px] (Issue #94)。任意の 2 滴について
+ * 「中心間距離 >= r_i + r_j + 本値」がライフサイクル全期間で成り立つ
+ * ことを、スポーン時・成長時・流下時の 3 か所で保証する。
+ */
+export const CONDENSATION_MIN_GAP_PX = 3
+
+/** 非重なり判定に使う滴の円近似 (中心 + 半径)。 */
+export interface CondensationCircle {
+  x: number
+  y: number
+  radiusPx: number
+}
+
+/**
+ * 滴の「半径」[px] (純粋関数、Issue #94): 現在の描画範囲の
+ * 最大半分 (max(halfWidth, halfHeight)) とする保守的な円近似。
+ */
+export function condensationRadiusPx(
+  halfWidth: number,
+  halfHeight: number
+): number {
+  return Math.max(halfWidth, halfHeight)
+}
+
+/**
+ * 滴が生涯で取りうる半径の最大値 [px] (純粋関数、Issue #94):
+ * {@link condensationMaxHalfExtents} の最大半分。スポーン時の
+ * 干渉チェックはこの最悪値で効かせる。
+ */
+export function condensationMaxRadiusPx(
+  baseSizePx: number,
+  growthTarget: number
+): number {
+  const half = condensationMaxHalfExtents(baseSizePx, growthTarget)
+  return condensationRadiusPx(half.halfWidth, half.halfHeight)
+}
+
+/**
+ * 2 つの円が最小間隔を保って離れているか (純粋関数、Issue #94)。
+ * 中心間距離 >= r_a + r_b + gapPx のとき true。
+ */
+export function condensationCirclesClear(
+  a: CondensationCircle,
+  b: CondensationCircle,
+  gapPx: number = CONDENSATION_MIN_GAP_PX
+): boolean {
+  const dx = a.x - b.x
+  const dy = a.y - b.y
+  const minDistance = a.radiusPx + b.radiusPx + gapPx
+  return dx * dx + dy * dy >= minDistance * minDistance
+}
+
+/**
+ * 成長の上限倍率 (純粋関数、Issue #94): 位置固定の滴が、現在の
+ * 半径を持つ他の滴に触れる手前で成長を頭打ちにするための上限。
+ * 成長中の滴の半径は「基準サイズ × 倍率 × テクスチャ縦横比 / 2」
+ * (伸び無し elongate=1 で縦半分が支配的) と比例するため、
+ * 各隣接滴について (距離 − 相手の半径 − 最小間隔) / 単位半径 の
+ * 最小値が上限になる。隣接滴が無ければ Infinity。
+ */
+export function condensationGrowthLimit(
+  self: { x: number; y: number; baseSizePx: number },
+  others: readonly CondensationCircle[]
+): number {
+  const unitRadiusPx =
+    (self.baseSizePx * CONDENSATION_TEXTURE_MAX_ASPECT) / 2
+  if (!(unitRadiusPx > 0)) return Infinity
+  let limit = Infinity
+  for (const o of others) {
+    const distance = Math.hypot(self.x - o.x, self.y - o.y)
+    limit = Math.min(
+      limit,
+      (distance - o.radiusPx - CONDENSATION_MIN_GAP_PX) / unitRadiusPx
+    )
+  }
+  return limit
+}
+
+/**
  * 滴の中心 x の許容範囲 (純粋関数、Issue #92): 中心 y・描画範囲の
  * 半分 (halfWidth / halfHeight) に対して、描画範囲の全域が
  * ビーカー外形シルエット ({@link beakerSilhouetteAt}) の内側に
@@ -394,6 +473,19 @@ export class CondensationSystem extends Container {
       if (d.phase === 'growing') {
         const t = Math.min(1, d.ageMs / d.growMs)
         growth = 1 + (d.growthTarget - 1) * t
+        // Issue #94: 隣接滴に触れる手前で成長を頭打ちにする。
+        // スポーン時に最大半径同士で間隔を保証しているため、
+        // 静止した滴同士では通常この上限は目標倍率以上になる。
+        const others: CondensationCircle[] = []
+        for (const o of this.droplets) {
+          if (o === d) continue
+          others.push({
+            x: o.x,
+            y: o.y,
+            radiusPx: condensationRadiusPx(o.halfWidthPx, o.halfHeightPx),
+          })
+        }
+        growth = Math.min(growth, condensationGrowthLimit(d, others))
       } else {
         growth = d.growthTarget
       }
@@ -449,8 +541,30 @@ export class CondensationSystem extends Container {
               d.x - halfWidth < this.boardWidth &&
               d.y + halfHeight > 0 &&
               d.y - halfHeight < this.boardHeightPx
+            // Issue #94: 伸びと移動で他の滴と干渉しそうになったら、
+            // 重なる前に消す (シルエット消去ガードと同じ流儀)。
+            // 判定は移動コミット後の位置・範囲で行うが、remove 時は
+            // スプライト位置を同期しないため干渉した姿は描画されない。
+            const selfCircle: CondensationCircle = {
+              x: d.x,
+              y: d.y,
+              radiusPx: condensationRadiusPx(halfWidth, halfHeight),
+            }
+            const hitsOther = this.droplets.some(
+              o =>
+                o !== d &&
+                !condensationCirclesClear(selfCircle, {
+                  x: o.x,
+                  y: o.y,
+                  radiusPx: condensationRadiusPx(
+                    o.halfWidthPx,
+                    o.halfHeightPx
+                  ),
+                })
+            )
             if (
               intersectsBoard ||
+              hitsOther ||
               d.runDistancePx >= CONDENSATION_RUN_MAX_DISTANCE_PX ||
               d.y >= this.plateBottomY
             ) {
@@ -587,6 +701,22 @@ export class CondensationSystem extends Container {
         y + maxHalf.halfHeight > 0 &&
         y - maxHalf.halfHeight < this.boardHeightPx
       if (intersectsBoard) continue
+      // Issue #94: 既存滴との非重なり。将来の最大成長まで見込んだ
+      // 半径同士で最小間隔が保てなければこの帯は使わない。
+      const candidateCircle: CondensationCircle = {
+        x,
+        y,
+        radiusPx: condensationMaxRadiusPx(baseSizePx, growthTarget),
+      }
+      const blocked = this.droplets.some(
+        o =>
+          !condensationCirclesClear(candidateCircle, {
+            x: o.x,
+            y: o.y,
+            radiusPx: condensationMaxRadiusPx(o.baseSizePx, o.growthTarget),
+          })
+      )
+      if (blocked) continue
       placed = { x, y }
       break
     }
