@@ -538,10 +538,12 @@ export class PlayerBoard extends Container {
     if (this.isChaining) return
     const falling = state.fallingBlock
     if (falling === null) return
-    // 空中フェーズ中なら終了させる (落下を経ずに直接着地する)。
-    if (this.airPhaseRemainingMs > 0) this.airPhaseRemainingMs = 0
+    // 着地行が求まらない場合は完全に no-op (空中フェーズも消費しない、
+    // ラッチ・prevFallingRow も触らない)。副作用は着地が確定してから。
     const landingRow = findLandingRow(state)
     if (landingRow === null) return
+    // 空中フェーズ中なら終了させる (落下を経ずに直接着地する)。
+    if (this.airPhaseRemainingMs > 0) this.airPhaseRemainingMs = 0
     const prevRow = falling.row
     const landedCol = falling.col
     // 着水スプラッシュ: update の enteredWater 判定を「現在 row →
