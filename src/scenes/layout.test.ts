@@ -131,8 +131,7 @@ describe('layout: layoutModeForScene のシーン別ゲーティング (Issue #7
     expect(layoutModeForScene(400, 800, 'single')).toBe('portrait')
   })
 
-  it('L6b: 縦長ウィンドウでもタイトル / 対戦 / リザルトは landscape', () => {
-    expect(layoutModeForScene(400, 800, 'title')).toBe('landscape')
+  it('L6b: 縦長ウィンドウでも対戦 / リザルトは landscape', () => {
     expect(layoutModeForScene(400, 800, 'versus')).toBe('landscape')
     expect(layoutModeForScene(400, 800, 'result')).toBe('landscape')
   })
@@ -141,8 +140,16 @@ describe('layout: layoutModeForScene のシーン別ゲーティング (Issue #7
     expect(layoutModeForScene(800, 400, 'single')).toBe('landscape')
   })
 
-  it('TC-L-01: 縦長ウィンドウでも options は landscape、正方形 (H=W) でも landscape (Issue #85)', () => {
-    expect(layoutModeForScene(400, 800, 'options')).toBe('landscape')
+  // Issue #85 追加スコープで title / options も portrait 対象になった
+  // (従来は landscape 固定だった期待値を仕様変更に合わせて更新)。
+  it('L6d: 縦長ウィンドウではタイトルも portrait、正方形 (H=W) では landscape (Issue #85)', () => {
+    expect(layoutModeForScene(400, 800, 'title')).toBe('portrait')
+    expect(layoutModeForScene(500, 500, 'title')).toBe('landscape')
+    expect(layoutModeForScene(800, 400, 'title')).toBe('landscape')
+  })
+
+  it('TC-L-01: 縦長ウィンドウでは options も portrait、正方形 (H=W) では landscape (Issue #85)', () => {
+    expect(layoutModeForScene(400, 800, 'options')).toBe('portrait')
     expect(layoutModeForScene(500, 500, 'options')).toBe('landscape')
   })
 
