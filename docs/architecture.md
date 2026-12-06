@@ -47,8 +47,11 @@ src/
 │   └── effects/
 │       ├── BoardEffects.ts         # 盤面演出の統括 (enterWater/land/clear イベント → 波紋・泡・水滴・シェイク発火, Issue #57/#68/#82)
 │       ├── BeakerFrame.ts          # ビーカー (口広・底細台形) ガラス枠 + 水中青み overlay (Issue #31)
-│       ├── BubbleParticleSystem.ts # 泡パーティクル (land/clear, スプライト化・水中専用は Issue #82, 元は #17/#19)
+│       ├── BubbleParticleSystem.ts # 泡パーティクル (land/clear/ambient, スプライト化・水中専用は Issue #82, 元は #17/#19)
 │       ├── SplashDropletSystem.ts  # 着水時の水滴しぶき (水面より上専用, Issue #82)
+│       ├── CondensationSystem.ts   # ビーカー外側ガラスの結露 (盤面矩形の外のみ, Issue #82 第2期)
+│       ├── MoonlightRays.ts        # 背景の月明かり光条 (selona 移植, Issue #82 第2期)
+│       ├── moonlightParams.ts      # 月明かりの出現パラメータ・姿勢計算 (純粋関数, selona 移植)
 │       └── WaterSurface.ts         # 水面 sin 波 + 局所波紋 + 光の筋 (Issue #17/#31)
 ├── physics/
 │   └── UnderwaterPhysics.ts # 水中物理ステップ関数 (重力 - 浮力 - 粘性減衰)
@@ -425,6 +428,16 @@ kako のプレイテスト指摘 (ベクターのヒビ・層状の円の発光�
 - **消去ゴースト (`BoardRenderer.drawGhost`)**: 崩壊段階のヒビはベクター放射線 → ヒビスプライト (バリアント/回転/反転/スケールは `ghostRand(seed)` で決定的に散らす。暗色 tint の下地 + 白 tint の本描きで「暗い溝 + 白い縁」を再現)。気化段階の発光は層状円 → 発光スプライト (ブロック色 tint + 白芯の小さい重ね)。泡化段階の泡はベクター円 → 泡スプライト。破片 (多角形) と発光微粒子 (小さい点) は従来通り Graphics。
 - **泡は水中専用**: `BubbleParticleSystem` は Graphics から泡スプライトに置換 (バリアント/回転は注入 rng でパーティクルごとに散らす。radius がスプライト半径に写る)。泡の上端 (`y - radius`) が水面 (`y = 0`) に達した泡は水面で弾けるものとして即座に消す (全 kind 共通)。ゴースト側の泡も同様に、水面へ近づくとフェードし上端が水面に達したら描かない。
 - **着水は水滴**: `BoardEffects.onEnterWater` は波紋 (0.7、従来通り) + `SplashDropletSystem` の水滴 8 個。水滴は水面 (y=0) から上向き初速 (-80..-170 px/s) + 重力 (380 px/s²) の放物線で、水面より上 (y<=0) だけを飛び、水面に戻った瞬間に消える。泡の旧 `'spawn'` kind は廃止した。
+
+## アンビエンス (Issue #82 第2期)
+
+ゲームイベントに紐付かない常駐の「気配」を 3 系統追加した。いずれも装飾スプライトの alpha/scale アニメーションのみで、ルール・物理・スコア・幾何には触れない。
+
+- **環境泡 (所有: `BoardEffects`)**: `BubbleParticleSystem` に kind `'ambient'` (半径 1.5〜3.5px、alpha 0.35、上昇 -20..-34 px/s、寿命 9〜15 秒) を追加し、`BoardEffects` 内のスケジューラが 2.5〜6 秒間隔 (`AMBIENT_BUBBLE_INTERVAL_MIN/MAX_MS`) でランダムな列の最下行中心から 1〜3 個 (`AMBIENT_BUBBLE_COUNT_MIN/MAX`) を発火する。スケジューラは専用 rng とタイマーを持ち、`BoardEffects.update` から進める。新規発生はプレイ中のみ: `PlayerBoard.update` が毎フレーム `setAmbientActive(state.status === 'playing')` を設定し、ポーズ・終了後はタイマーが止まる (既存の泡の上昇・消滅は継続)。対戦では盤面ごとに `BoardEffects` があるため自動で盤面単位になる。水中専用ルール (水面で弾けて消える) は全 kind 共通で環境泡にもそのまま適用される。なおプレート写真に焼き込まれた泡は Issue #82 のコメント通り残置であり、環境泡はその「生きている代替」として上に重なるもので、プレート自体は編集しない。
+- **結露 (所有: `PlayerBoard`、`CondensationSystem`)**: ビーカーの外側のガラス面に付く滴。`PlayerBoard.initWithState` がプレート写真のある場合のみ生成し、`BeakerFrame` front より前 (観る側のガラス表面) に addChild する。所有・破棄は `PlayerBoard` (再初期化時と `destroy` で破棄)。置き場所は `condensationRegions(boardWidth, boardHeight)` (純粋関数) が返す 3 帯のみ: プレート外形矩形 (比率のみから `plateOuterRect` で導出、`BeakerPlate` の逆算と同じ) の内側かつ盤面矩形の外側 (左右のガラス余白 + 水面より上の帯)。ライフサイクルは growing (4〜9 秒で 1.3〜1.6 倍) → sitting (1 秒ごとの抽選で確率 0.16 で流れ開始、最大 14 秒でフェードアウト) → running (300 px/s² で加速、150px 流れるかプレート下部で消滅)。最大同時 6 個、スポーン間隔 1.4〜3.8 秒。シングル (横長・縦持ち) / 対戦とも `PlayerBoard` 経由で出る。旧 `GameScene` 互換モード (app あり) も同じ `PlayerBoard` を使うため結露は出るが、月明かり (下記) は `main.ts` の stage 配線のため互換モード単体では出ない。
+- **月明かり (所有: `main.ts` の stage、`MoonlightRays` + `moonlightParams`)**: selona (kako 自身の別プロジェクト) の `lib/shared/widgets/museum/moonlight/` からの移植。パラメータ系は `moonlightParams.ts` の純粋関数群 (間隔 30〜120 秒、出現長・ピークの重み付き抽選、包絡、姿勢、`moonlightTint`) に切り出し、selona の `Random` は `RandomSource` (`() => number`) に読み替えた。`MoonlightRays` は最大 2 枚のスプライト (blendMode `'screen'`、tint = HSV(215°, 彩度, 1)) を使い回す Container で、待機中はタイマー減算のみ。配線は共有背景経路: `main.ts` が stage に環境プレート (backdrop) の直後・`SceneManager.world` の直前に 1 個だけ置き、ビュー寸法は `refreshLayout()` が `setViewSize` で渡す (portrait 切替時も再設定)。これにより stage の backdrop が見えているシーン (single / portrait / versus / result) では、ビーカーより下の背景レイヤーに、ゲームイベントと無同期で差し込む。タイトル画面は `TitleScene` 自身が全面の環境スプライトを world 内に持つため stage の月明かりはその下に隠れる (スケジューラ自体は動き続ける)。素材は selona の `ray1..4.webp` を 512×768 に縮小した `fx-ray-{1..4}.webp` を `effects.ts` の ray 種別として読み込む。
+
+レイヤー順のまとめ: stage 上は 環境プレート → 月明かり → world (シーン群)。`PlayerBoard` 内は従来順の最後尾側に 結露 (BeakerFrame front の直後、Next パネルの前) が加わる。
 
 ## テスト (Issue #18 / #20 / #17 / #19 / #21 / #22 / #31 / #57)
 
