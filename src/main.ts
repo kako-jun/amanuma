@@ -246,12 +246,15 @@ async function bootstrap(): Promise<void> {
   sceneManager.world.addChild(optionsScene)
 
   // ---------------------------------------------------------------------
-  // レイアウト再計算 (Issue #75)
+  // レイアウト再計算 (Issue #75 / #85)
   // ---------------------------------------------------------------------
-  // ビュー寸法は「ウィンドウが縦長」かつ「シングルプレイ中」のときだけ
-  // 縦フレーム (portrait) になり、それ以外 (タイトル / 対戦 / リザルト、
-  // および横長ウィンドウ) は従来の横長ビューのまま。対戦の縦レイアウトは
+  // ビュー寸法は「ウィンドウが縦長」かつ「portrait レイアウトを持つ
+  // シーン (シングル / タイトル / 設定) がアクティブ」のときだけ
+  // 縦フレーム (portrait) になり、それ以外 (対戦 / リザルト、および
+  // 横長ウィンドウ) は従来の横長ビューのまま。対戦の縦レイアウトは
   // 対象外で、縦長ウィンドウでも横長表示 (レターボックス) を維持する。
+  // タイトル / 設定の内部配置はシーンごとに独立に決まるため、
+  // refreshLayout のたびに各シーン自身のゲーティングで再適用する。
   // 再計算は配置の再計算のみで、GameState には一切触らないため、
   // リサイズ / 回転の途中でゲーム状態は壊れない。
   let layoutMode: LayoutMode = 'landscape'
@@ -310,6 +313,15 @@ async function bootstrap(): Promise<void> {
     muteButton.y = MUTE_MARGIN
 
     placeSingleBoard()
+    // タイトル / 設定はシーンごとに独立にレイアウトが決まる (Issue #85):
+    // アクティブでない間も自シーンのモードで配置し直しておくことで、
+    // 遷移した瞬間に正しい構図で表示される。
+    titleScene.applyLayout(
+      layoutModeForScene(window.innerWidth, window.innerHeight, 'title')
+    )
+    optionsScene.applyLayout(
+      layoutModeForScene(window.innerWidth, window.innerHeight, 'options')
+    )
   }
   refreshLayout()
   window.addEventListener('resize', refreshLayout)
@@ -403,7 +415,7 @@ async function bootstrap(): Promise<void> {
         break
     }
     // シーンが変わると縦レイアウトの適用可否も変わるため再計算する
-    // (Issue #75: portrait はシングルプレイ中のみ)。
+    // (Issue #75 / #85: portrait はシングル / タイトル / 設定のみ)。
     refreshLayout()
   }
 
