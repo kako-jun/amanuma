@@ -185,6 +185,11 @@ export class OptionsScene extends Container {
   private refreshSoundLabel(): void {
     const muted = this.soundManager?.isMuted() ?? false
     this.soundText.text = muted ? 'サウンド OFF' : 'サウンド ON'
+    // hover 中にラベルが変わると幅も変わるため、下線を現在の
+    // ラベル幅で描き直す (旧ラベル幅の下線が残らないように)。
+    if (this.soundRow && this.hoveredRow === this.soundRow) {
+      this.drawUnderline(this.soundRow)
+    }
   }
 
   private toggleSound(): void {
