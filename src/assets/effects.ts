@@ -14,7 +14,7 @@
  * - 内容の bounding box でトリミングし、ヒビ/発光は長辺 160px、
  *   泡/水滴は長辺 96px へ縮小して PNG 化する (全 12 点で約 347 KB)。
  * - 第2期 (アンビエンス) で結露 3 点 (同じパイプライン、≤96px、約 44 KB) と
- *   月明かり光条 4 点 (selona の ray1..4.webp を 512×768 に縮小、約 52 KB) を
+ *   月明かり光条 4 点 (自作の別プロジェクトの画像を 512×768 に縮小、約 52 KB) を
  *   追加し、全 19 点で約 442 KB。
  *
  * 読み込みは `main.ts` の bootstrap で {@link loadEffectTextures} を
@@ -50,9 +50,9 @@ const BUBBLE_URLS = [bubble1Url, bubble2Url, bubble3Url, bubble4Url]
 const DROPLET_URLS = [droplet1Url, droplet2Url]
 const CONDENSATION_URLS = [condensation1Url, condensation2Url, condensation3Url]
 /**
- * 月明かりの光条 (Issue #82 第2期)。kako 自身の別プロジェクト selona の
- * `assets/museum/moonlight/ray1..4.webp` (1024×1536) を 512×768 に
- * 縮小して再利用したもの。パラメータ系も selona から移植している
+ * 月明かりの光条 (Issue #82 第2期)。kako 自作の別プロジェクトの
+ * 画像 (1024×1536) を 512×768 に縮小して再利用したもの。
+ * パラメータ系も同じプロジェクトから移植している
  * (`src/scenes/effects/moonlightParams.ts`)。
  */
 const RAY_URLS = [ray1Url, ray2Url, ray3Url, ray4Url]
@@ -121,7 +121,7 @@ export function getCondensationTextures(): readonly (Texture | null)[] {
   return condensationTextures
 }
 
-/** 月明かり光条アートワーク 4 バリアント (selona 再利用、未読み込み・失敗は null)。 */
+/** 月明かり光条アートワーク 4 バリアント (別プロジェクトから再利用、未読み込み・失敗は null)。 */
 export function getRayTextures(): readonly (Texture | null)[] {
   return rayTextures
 }

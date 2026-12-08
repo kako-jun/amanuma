@@ -110,7 +110,7 @@ async function bootstrap(): Promise<void> {
     backdrop.anchor.set(0.5)
     app.stage.addChild(backdrop)
   }
-  // 月明かり (Issue #82 第2期、selona 移植): 環境プレートの真上、
+  // 月明かり (Issue #82 第2期、別プロジェクトから移植): 環境プレートの真上、
   // シーン (world) より下の背景レイヤー。全シーン共通の背景経路に
   // 1 つだけ置くことで single / portrait / versus / title の全てに
   // 同じ時計で差し込む。ビュー寸法は refreshLayout() が設定する。

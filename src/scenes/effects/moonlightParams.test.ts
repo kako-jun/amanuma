@@ -1,7 +1,7 @@
 /**
- * moonlightParams (selona 移植) の単体テスト (Issue #82 第2期)。
+ * moonlightParams (別プロジェクトから移植) の単体テスト (Issue #82 第2期)。
  *
- * selona の `moonlight_params.dart` の重み付き抽選・包絡・姿勢計算を
+ * 移植した重み付き抽選・包絡・姿勢計算を
  * 固定 rng 列で検証する。
  */
 import { describe, expect, it } from 'vitest'
@@ -82,7 +82,7 @@ describe('randomMoonlightAppearance', () => {
     expect(ap.layers[0].gain).toBe(1)
   })
 
-  it('レイヤーパラメータが selona の範囲内に収まる', () => {
+  it('レイヤーパラメータが移植元の範囲内に収まる', () => {
     const ap = randomMoonlightAppearance(makeRng([0.3, 0.7, 0.2, 0.8]))
     for (const layer of ap.layers) {
       expect(layer.imageIndex).toBeGreaterThanOrEqual(0)
