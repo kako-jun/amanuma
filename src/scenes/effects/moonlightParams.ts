@@ -1,26 +1,25 @@
 /**
  * 月明かりの出現パラメータ決定と、時刻ごとの姿勢の計算 (Issue #82 第2期)。
  *
- * kako 自身の別プロジェクト selona の
- * `lib/shared/widgets/museum/moonlight/moonlight_params.dart` からの移植。
+ * kako 自作の別プロジェクトからの移植。
  * 乱数は `() => number` (このコードベースの `RandomSource` 互換) で受け、
- * selona の `Random.nextDouble / nextInt / nextBool` はそれぞれ
- * `rng()` / `floor(rng() * n)` / `rng() < 0.5` に読み替えている。
+ * 実数・整数・真偽の抽選はそれぞれ
+ * `rng()` / `floor(rng() * n)` / `rng() < 0.5` で行う。
  * 描画・タイマーはここに持たない (純粋関数だけ)。スケジューリングと
  * Pixi 描画は {@link MoonlightRays} が担う。
  *
- * selona 側にあって amanuma へ移植していないもの:
- * - テキストの多い画面向けのピーク上限 (`kMoonlightTextHeavy*`):
+ * 移植元にあって amanuma へ移植していないもの:
+ * - テキストの多い画面向けのピーク上限:
  *   amanuma には該当画面が無いため省略。
- * - 色行列 (`moonlightColorMatrix`): selona は Canvas の色行列で
+ * - 色行列: 移植元は色行列で
  *   合成していたが、amanuma では Pixi の tint × screen 合成で等価に
  *   表現するため、`moonlightTint` の RGB 係数だけを移植する。
  */
 import type { RandomSource } from './BubbleParticleSystem'
 
-/** 素材 (`fx-ray-{1..4}.webp`、selona の ray1..4) の枚数。 */
+/** 素材 (`fx-ray-{1..4}.webp`) の枚数。 */
 export const MOONLIGHT_IMAGE_COUNT = 4
-/** 各画像の光の根元の x 位置 (幅比、y = 0)。selona `kMoonlightPivotX`。 */
+/** 各画像の光の根元の x 位置 (幅比、y = 0)。 */
 export const MOONLIGHT_PIVOT_X = [0.9, 0.93, 0.95, 0.88] as const
 /** 画像の縦横比 (高さ / 幅)。素材は 1024×1536 (縮小後も 512×768 で不変)。 */
 export const MOONLIGHT_IMAGE_ASPECT = 1.5
@@ -204,7 +203,7 @@ export interface MoonlightPose {
 }
 
 /**
- * 出現開始から `tSec` 秒後の、1 枚の姿勢 (selona の `moonlightPoseAt`)。
+ * 出現開始から `tSec` 秒後の、1 枚の姿勢。
  *
  * 回転・拡大は根元 (画像の上端付近) を軸にする。横移動は速さ一定
  * (約 9 秒でビュー幅の 20% 動く速さ × 出現長/9、クランプ 1.2) で、

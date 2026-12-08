@@ -1,10 +1,9 @@
 /**
- * 背景の月明かり (Issue #82 第2期、selona からの移植)。
+ * 背景の月明かり (Issue #82 第2期、自作の別プロジェクトからの移植)。
  *
  * 環境プレートの上・ビーカーより下の背景レイヤーに、青い光条を
  * たまに (30〜120 秒に 1 回、2〜11 秒だけ) 差し込む常駐演出。
- * パラメータ系は {@link ./moonlightParams} (selona
- * `lib/shared/widgets/museum/moonlight/` の移植) に従い、
+ * パラメータ系は {@link ./moonlightParams} (移植したもの) に従い、
  * ゲームイベントとは一切同期しない独立した時計で動く。
  *
  * - スプライトは最大 2 枚 (出現あたりのレイヤー数) を使い回す。
@@ -32,11 +31,11 @@ import {
 } from './moonlightParams'
 
 export interface MoonlightRaysOptions {
-  /** rng (テスト・撮影用に注入可、selona 原典と同じ注入点)。既定は Math.random。 */
+  /** rng (テスト・撮影用に注入可、移植元と同じ注入点)。既定は Math.random。 */
   rng?: RandomSource
-  /** 最初の出現までの待ち [秒] を固定する (テスト・撮影用、selona 原典と同じ注入点)。 */
+  /** 最初の出現までの待ち [秒] を固定する (テスト・撮影用、移植元と同じ注入点)。 */
   firstDelaySec?: number
-  /** 出現の内容を決める関数 (テスト・撮影用、selona 原典と同じ注入点)。 */
+  /** 出現の内容を決める関数 (テスト・撮影用、移植元と同じ注入点)。 */
   appearanceFactory?: (rng: RandomSource) => MoonlightAppearance
   /** レイテクスチャの供給元 (テスト用)。既定は effects の getter。 */
   textures?: () => readonly (Texture | null)[]
