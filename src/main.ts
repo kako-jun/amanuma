@@ -112,8 +112,9 @@ async function bootstrap(): Promise<void> {
   }
   // 月明かり (Issue #82 第2期、別プロジェクトから移植): 環境プレートの真上、
   // シーン (world) より下の背景レイヤー。全シーン共通の背景経路に
-  // 1 つだけ置くことで single / portrait / versus / title の全てに
-  // 同じ時計で差し込む。ビュー寸法は refreshLayout() が設定する。
+  // 1 つだけ置く。single / portrait / versus / result で見える
+  // (title と options は各シーン自身の環境スプライトに隠れる。時計は
+  // 動き続ける)。ビュー寸法は refreshLayout() が設定する。
   const moonlight = new MoonlightRays()
   app.stage.addChild(moonlight)
   // 現在のレイアウト状態 (Issue #75)。ビュー寸法はモードで変わる:
