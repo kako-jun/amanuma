@@ -673,7 +673,7 @@ PlayerBoard.startChainSequence (受け側のターン境界)
   補間でクロスフェード。
 - `unlock()` を初回ユーザー操作 (pointerdown / keydown / touchstart) で呼ぶと
   Safari/iOS のオートプレイポリシーを解除できる (`AudioContext.resume()`)。
-- ミュート状態は `localStorage` (key: `amanuma_muted`) に永続化、
+- ミュート状態は `localStorage` (key: `amanuma:muted`) に永続化、
   `setMuted`/`toggleMute` 時に自動保存。
 - PixiJS のリソース管理とは独立。シーン遷移で勝手に停止されない。
 

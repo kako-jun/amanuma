@@ -135,7 +135,7 @@ describe('OptionsScene', () => {
 
     expect(sm.isMuted()).toBe(true)
     expect(soundRow(scene).text).toBe('サウンド OFF')
-    expect(localStorage.getItem('amanuma_muted')).toBe('1')
+    expect(localStorage.getItem('amanuma:muted')).toBe('1')
     // 切替音は鳴らさない (ミュート直後に鳴らしても聞こえないため意図的に無音)。
     expect(playSpy).not.toHaveBeenCalled()
   })
@@ -148,7 +148,7 @@ describe('OptionsScene', () => {
 
     expect(sm.isMuted()).toBe(false)
     expect(soundRow(scene).text).toBe('サウンド ON')
-    expect(localStorage.getItem('amanuma_muted')).toBe('0')
+    expect(localStorage.getItem('amanuma:muted')).toBe('0')
   })
 
   it('TC-O-03: Enter (confirm) でサウンドが OFF になる', () => {
@@ -200,7 +200,7 @@ describe('OptionsScene', () => {
 
     expect(sm.isMuted()).toBe(false)
     expect(soundRow(scene).text).toBe('サウンド ON')
-    expect(localStorage.getItem('amanuma_muted')).toBe('0')
+    expect(localStorage.getItem('amanuma:muted')).toBe('0')
   })
 
   it('TC-O-08: SoundManager が null でもタップで例外なく、ラベルは ON 固定で永続化されない', () => {
@@ -210,7 +210,7 @@ describe('OptionsScene', () => {
       soundRow(scene).emit('pointertap', {} as FederatedPointerEvent)
     ).not.toThrow()
     expect(soundRow(scene).text).toBe('サウンド ON')
-    expect(localStorage.getItem('amanuma_muted')).toBeNull()
+    expect(localStorage.getItem('amanuma:muted')).toBeNull()
   })
 
   it('TC-O-09: SoundManager 引数省略でも Enter で例外なく、ラベルは ON 固定', () => {
@@ -249,7 +249,7 @@ describe('OptionsScene', () => {
 
     expect(sm.isMuted()).toBe(false)
     expect(soundRow(scene).text).toBe('サウンド ON')
-    expect(localStorage.getItem('amanuma_muted')).toBe('0')
+    expect(localStorage.getItem('amanuma:muted')).toBe('0')
   })
 
   // --------------------------------------------------------------------
@@ -318,13 +318,13 @@ describe('OptionsScene', () => {
     fireRepeat('Enter', 3)
     expect(sm.isMuted()).toBe(true)
     expect(soundRow(scene).text).toBe('サウンド OFF')
-    expect(localStorage.getItem('amanuma_muted')).toBe('1')
+    expect(localStorage.getItem('amanuma:muted')).toBe('1')
 
     // もう 1 回 (累計 4 回 = 偶数回) で元に戻る。
     fireRepeat('Enter', 1)
     expect(sm.isMuted()).toBe(false)
     expect(soundRow(scene).text).toBe('サウンド ON')
-    expect(localStorage.getItem('amanuma_muted')).toBe('0')
+    expect(localStorage.getItem('amanuma:muted')).toBe('0')
   })
 
   // --------------------------------------------------------------------
@@ -503,7 +503,7 @@ describe('OptionsScene', () => {
     const sm = new SoundManager()
     const { scene } = makeScene({ soundManager: sm })
     soundRow(scene).emit('pointertap', {} as FederatedPointerEvent)
-    expect(localStorage.getItem('amanuma_muted')).toBe('1')
+    expect(localStorage.getItem('amanuma:muted')).toBe('1')
 
     const sm2 = new SoundManager()
     sm2.loadPersisted()
@@ -514,28 +514,28 @@ describe('OptionsScene', () => {
 
   describe('TC-S-06: localStorage 値の同値分割 (loadPersisted)', () => {
     it("'1' → ミュート (OFF)", () => {
-      localStorage.setItem('amanuma_muted', '1')
+      localStorage.setItem('amanuma:muted', '1')
       const sm = new SoundManager()
       sm.loadPersisted()
       expect(sm.isMuted()).toBe(true)
     })
 
     it("'0' → ミュート解除 (ON)", () => {
-      localStorage.setItem('amanuma_muted', '0')
+      localStorage.setItem('amanuma:muted', '0')
       const sm = new SoundManager({ muted: true })
       sm.loadPersisted()
       expect(sm.isMuted()).toBe(false)
     })
 
     it("'2' → 初期値のまま (ON)", () => {
-      localStorage.setItem('amanuma_muted', '2')
+      localStorage.setItem('amanuma:muted', '2')
       const sm = new SoundManager()
       sm.loadPersisted()
       expect(sm.isMuted()).toBe(false)
     })
 
     it("'' (空文字) → 初期値のまま (ON)", () => {
-      localStorage.setItem('amanuma_muted', '')
+      localStorage.setItem('amanuma:muted', '')
       const sm = new SoundManager()
       sm.loadPersisted()
       expect(sm.isMuted()).toBe(false)

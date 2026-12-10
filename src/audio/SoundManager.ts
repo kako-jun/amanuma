@@ -13,7 +13,7 @@
  *   再生終了後の片付けはブラウザ側の GC に任せる。
  * - BGM は 1 個の `HTMLAudioElement` を使い回し、`fadeMs` を指定された場合は
  *   `volume` 補間でクロスフェードする。
- * - ミュート状態は `localStorage` (key: `amanuma_muted`) に永続化する。
+ * - ミュート状態は `localStorage` (key: `amanuma:muted`) に永続化する。
  *   `loadPersisted()` で復元、`setMuted` / `toggleMute` で更新時に自動保存。
  * - `unlock()` を初回ユーザー操作時に呼ぶと、Safari/iOS 系のオートプレイ
  *   ポリシーを回避できる (空の `AudioContext` を resume するだけ)。
@@ -45,7 +45,7 @@ export interface SoundManagerOptions {
 }
 
 /** localStorage キー。 */
-const STORAGE_KEY = 'amanuma_muted'
+const STORAGE_KEY = 'amanuma:muted'
 
 /**
  * BGM のフェード補間で使う最小タイマー間隔 (ms)。
