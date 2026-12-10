@@ -136,7 +136,7 @@ describe('SoundManager', () => {
     it('persist は muted=false を 0 として書き込む', () => {
       const sm = new SoundManager({ muted: true })
       sm.setMuted(false)
-      expect(localStorage.getItem('amanuma_muted')).toBe('0')
+      expect(localStorage.getItem('amanuma:muted')).toBe('0')
     })
   })
 

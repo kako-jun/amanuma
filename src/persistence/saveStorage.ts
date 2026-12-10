@@ -8,7 +8,7 @@
  *
  * 提供する出入口:
  * - localStorage 単一スロット save/load (キー `amanuma:save:v1`)
- *   既存の mute キー (`amanuma_muted`) とは衝突しない名前にしている。
+ *   既存の mute キー (`amanuma:muted`) とは衝突しない名前にしている。
  *   キーの `v1` はスロット識別子であり、セーブ形式のバージョン
  *   (`GAME_STATE_FORMAT_VERSION`、現在 2) とは別物である。
  * - URL クエリ `?state=...` の読み取り

@@ -5,7 +5,7 @@
  * jsdom 環境を使う (localStorage / URLSearchParams を実物で動かす)。
  * 観点:
  * - localStorage 単一スロットの save / load / clear 往復
- * - キー名 (`amanuma:save:v1`) が mute キー (`amanuma_muted`) と衝突しない
+ * - キー名 (`amanuma:save:v1`) が mute キー (`amanuma:muted`) と衝突しない
  * - 例外 (SecurityError / QuotaExceededError) を握りつぶす
  * - readGameStateFromUrl の抽出
  * - toStateQueryParam (二重 encode していないこと)
@@ -70,11 +70,11 @@ describe('saveStorage', () => {
       expect(loadGameState()).toEqual(state)
     })
 
-    it('保存キーは amanuma:save:v1 で、mute キー amanuma_muted と衝突しない', () => {
+    it('保存キーは amanuma:save:v1 で、mute キー amanuma:muted と衝突しない', () => {
       expect(SAVE_STORAGE_KEY).toBe('amanuma:save:v1')
       saveGameState(makeState())
       expect(localStorage.getItem(SAVE_STORAGE_KEY)).not.toBeNull()
-      expect(localStorage.getItem('amanuma_muted')).toBeNull()
+      expect(localStorage.getItem('amanuma:muted')).toBeNull()
     })
 
     it('空スロットなら load は null', () => {
