@@ -28,9 +28,13 @@
  *   Enter / 空白 → 'confirm'       (Issue #21: リザルト等での「もう一度」)
  *   m / M      → 'mute'           (Issue #22: ミュート切替)
  *
- * 長押し対応: keydown のイベントは OS のオートリピートで連発されるため、
- * 'drop' は事実上「押している間に連続発火」する形になる。明示的な keyup
- * との対管理は本 Issue では実装しない (将来の高速落下強化で必要なら拡張)。
+ * 長押し対応: keydown のイベントは OS のオートリピートで連発される。
+ * 左右移動などは「押している間に連続発火」が従来仕様だが、'drop' /
+ * 'hardDrop' のリピートは通知しない (Issue #129: 1 回の押下 = 対象
+ * ブロックへの 1 回の操作であり、リピートがブロック交代を跨ぐと次
+ * ブロックが意図せず高速落下 / 即着地してしまう。drop の高速落下は
+ * 呼び出し側のラッチが着地まで持続させるため、現在のブロックにも
+ * リピートは不要)。明示的な keyup との対管理は実装しない。
  */
 
 export type KeyboardCommand =
@@ -75,13 +79,31 @@ export class KeyboardManager {
       // Numpad5 (中央) は無アクション: 未対応キーと同じ扱いで
       // preventDefault もしない。
       if (numpadCmd === null) return
-      e.preventDefault()
-      this.dispatch(numpadCmd)
+      this.dispatchKeyCommand(e, numpadCmd)
       return
     }
     const cmd = this.mapKeyToCommand(e.key)
     if (cmd === null) return
+    this.dispatchKeyCommand(e, cmd)
+  }
+
+  /**
+   * 解決済みコマンドの通知 (preventDefault 込み)。
+   *
+   * Issue #129: OS オートリピート (e.repeat) は新しい押下ではないため、
+   * 'drop' / 'hardDrop' に限り通知しない。これらは「1 回の押下 = 対象
+   * ブロックへの 1 回の操作」が意味論であり (drop は着地まで持続する
+   * ラッチ + ブーストで、現在のブロックにはリピート不要。hardDrop は
+   * 即時着地)、リピートを素通しすると、前ブロック宛てに押し続けた
+   * キーの残りがスポーン直後の次ブロックへ効いてしまう (スポーン直後の
+   * 初速が速くなる / 次ブロックが即着地する)。preventDefault は維持し、
+   * 押し続けでページがスクロールしない従来挙動は変えない。
+   * 左右移動など他のコマンドは、長押し = リピートでの連続発火が
+   * 従来仕様のため対象外。
+   */
+  private dispatchKeyCommand(e: KeyboardEvent, cmd: KeyboardCommand): void {
     e.preventDefault()
+    if (e.repeat && (cmd === 'drop' || cmd === 'hardDrop')) return
     this.dispatch(cmd)
   }
 
