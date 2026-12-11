@@ -513,8 +513,9 @@ export function canMoveFallingTo(state: GameState, newCol: number): boolean {
  * 盤面に残っている 7 ブロックの個数を返す。
  *
  * - mutate しない。
- * - Issue #83 でスコア制に是正したため、現行ルールのクリア判定には使わない。
- *   はみ出し計数込みの純粋関数として、将来のパズルモード用に残す。
+ * - Issue #148: タイムアタック (= お題ゲーム) のクリア判定
+ *   (`isTimeAttackCleared` in `src/game/mode.ts`) が使う。はみ出しセルも
+ *   盤面上の 7 として数える。
  */
 export function countSevens(state: GameState): number {
   const { rows, cols, board } = state
