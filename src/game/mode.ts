@@ -120,6 +120,13 @@ export function is777Clear(
       let r = coord.row
       let c = coord.col
       while (true) {
+        // keyOf(r, c) = r * cols + c は範囲外の座標では単射でない:
+        // 例えば (8, 5) のキーは (9, 0) と衝突し、横の連続が行境界を
+        // 跨いでしまう。キーを計算する前に座標の範囲を必ず検証する
+        // (横: col が [0, cols) 内、縦: row が盤面内。はみ出しの
+        // row -1 は自列の縦方向でのみ有効で、次は row 0 に進む)。
+        if (c < 0 || c >= cols) break
+        if (r !== -1 && (r < 0 || r >= state.rows)) break
         const k = keyOf(r, c)
         if (!positions.has(k) || valueAt(k) !== 7) break
         run++
