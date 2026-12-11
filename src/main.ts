@@ -778,9 +778,12 @@ async function bootstrap(): Promise<void> {
     // should#3 / immutable 規約の例外: s1/s2 は buildGameStateFromPuzzle か
     // createInitialGameState がここで新規生成した別オブジェクトなので、破壊的 mutate
     // しても外部の共有 state を書き換えない (GameState.ts の immutable 規約に抵触しない)。
-    for (const s of [s1, s2]) {
-      spawnNextBlock(s, Math.random)
-    }
+    // Issue #147: 新規対戦では共有列のシードを引き直してから、両者の
+    // 初期スポーンも共有ピース列で引く (両者同一内容になる)。スポーンの
+    // 実体は VersusScene 側が持ち、main は順序 (引き直し → 補充 →
+    // 初期化) だけを担う。
+    versusScene.beginNewMatch()
+    versusScene.spawnInitialBlocks(s1, s2)
     versusScene.initWithStates(s1, s2)
     // VersusScene は (versus.x, versus.y) を「中心」と見做すよう自身の中で
     // 中央寄せしているので、シーン位置のままで OK。
