@@ -51,3 +51,40 @@ describe('buildGameStateFromPuzzle の Next キュー (Issue #68)', () => {
     if (result.ok) expect(result.state.nextBlocks).toEqual([2, 6])
   })
 })
+
+describe('buildGameStateFromPuzzle の state 独立性 (Issue #87)', () => {
+  it('I5: 同じお題への 2 回の呼び出しは盤面配列を共有しない独立した state を返す', () => {
+    const puzzle = makePuzzle({
+      board: [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '12345',
+      ],
+      nextBlocks: [3, 5],
+    })
+    const a = buildGameStateFromPuzzle(puzzle)
+    const b = buildGameStateFromPuzzle(puzzle)
+    expect(a.ok).toBe(true)
+    expect(b.ok).toBe(true)
+    if (!a.ok || !b.ok) return
+
+    expect(a.state).not.toBe(b.state)
+    expect(a.state.board).not.toBe(b.state.board)
+    expect(a.state.board[9]).not.toBe(b.state.board[9])
+    expect(a.state.nextBlocks).not.toBe(b.state.nextBlocks)
+    expect(a.state.board).toEqual(b.state.board)
+
+    // 片方への書き換えがもう片方に見えないこと。
+    a.state.board[9][0] = 7
+    a.state.nextBlocks[0] = 7
+    expect(b.state.board[9][0]).toBe(1)
+    expect(b.state.nextBlocks).toEqual([3, 5])
+  })
+})
