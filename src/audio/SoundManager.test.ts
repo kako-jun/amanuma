@@ -13,6 +13,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SoundManager } from './SoundManager'
+import { PITCH_JITTER } from './sfxSynth'
 
 // vitest の jsdom 環境では HTMLAudioElement は存在するが、play() は
 // 「Not implemented」例外を投げることがある。play を no-op に差し替える。
@@ -276,7 +277,11 @@ describe('SoundManager', () => {
 describe('SoundManager 合成 SFX (Issue #106)', () => {
   interface OscRec {
     type: string
-    frequency: { value: number }
+    frequency: {
+      value: number
+      setValueAtTime: ReturnType<typeof vi.fn>
+      exponentialRampToValueAtTime: ReturnType<typeof vi.fn>
+    }
   }
   interface CtxRec {
     oscillators: OscRec[]
@@ -304,7 +309,11 @@ describe('SoundManager 合成 SFX (Issue #106)', () => {
     createOscillator(): unknown {
       const osc = {
         type: 'sine',
-        frequency: { value: 0 },
+        frequency: {
+          value: 0,
+          setValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+        },
         connect: vi.fn(),
         start: vi.fn(),
         stop: vi.fn(),
@@ -366,10 +375,12 @@ describe('SoundManager 合成 SFX (Issue #106)', () => {
     // 主打撃 3 パーシャル + 副打撃 3 パーシャル。
     const oscs = ctxInstances[0].oscillators
     expect(oscs.length).toBe(6)
-    // rand = 0 → 基本周波数 2400Hz、比 1 / 2.76 / 5.40。
-    expect(oscs[0].frequency.value).toBeCloseTo(2400)
-    expect(oscs[1].frequency.value).toBeCloseTo(2400 * 2.76)
-    expect(oscs[2].frequency.value).toBeCloseTo(2400 * 5.4)
+    // rand = 0 → バリアント 0 の基本周波数 2400Hz にピッチ下限
+    // (1 − PITCH_JITTER, Issue #131) が掛かり、比 1 / 2.76 / 5.40。
+    const pitched = 2400 * (1 - PITCH_JITTER)
+    expect(oscs[0].frequency.value).toBeCloseTo(pitched)
+    expect(oscs[1].frequency.value).toBeCloseTo(pitched * 2.76)
+    expect(oscs[2].frequency.value).toBeCloseTo(pitched * 5.4)
   })
 
   it('block-land は注入乱数で毎回の音程が変わる', () => {
@@ -379,7 +390,9 @@ describe('SoundManager 合成 SFX (Issue #106)', () => {
     b.playSfx('block-land')
     const freqA = ctxInstances[0].oscillators[0].frequency.value
     const freqB = ctxInstances[1].oscillators[0].frequency.value
-    expect(freqA).toBeCloseTo(2400)
+    // rand = 0 はピッチ下限が掛かる。rand = 0.5 はバリアント 1 の
+    // 中間値 2850Hz でピッチ係数ちょうど 1。
+    expect(freqA).toBeCloseTo(2400 * (1 - PITCH_JITTER))
     expect(freqB).toBeCloseTo(2850)
     expect(freqA).not.toBe(freqB)
   })
@@ -392,13 +405,33 @@ describe('SoundManager 合成 SFX (Issue #106)', () => {
     // 主バースト + 追随バースト = ノイズ 2 本、スナップの正弦 1 本。
     expect(ctx.bufferSources.length).toBe(2)
     expect(ctx.oscillators.length).toBe(1)
-    expect(ctx.oscillators[0].frequency.value).toBeCloseTo(1600)
+    // rand = 0 → スナップ 1600Hz にピッチ下限 (1 − PITCH_JITTER) が掛かる。
+    expect(ctx.oscillators[0].frequency.value).toBeCloseTo(
+      1600 * (1 - PITCH_JITTER)
+    )
+  })
+
+  it('block-splash は Audio 要素を作らず WebAudio 合成で鳴る (Issue #131)', () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playSfx('block-splash')
+    expect(created.length).toBe(0)
+    expect(ctxInstances.length).toBe(1)
+    const ctx = ctxInstances[0]
+    // ブリップの正弦 1 本 + 水しぶきノイズ 1 本。
+    expect(ctx.oscillators.length).toBe(1)
+    expect(ctx.bufferSources.length).toBe(1)
+    // rand = 0 → バリアント 0 の開始周波数 560Hz にピッチ下限が掛かる。
+    expect(ctx.oscillators[0].frequency.setValueAtTime).toHaveBeenCalledWith(
+      expect.closeTo(560 * (1 - PITCH_JITTER), 6),
+      0
+    )
   })
 
   it('ミュート時は合成も鳴らない (AudioContext 自体を作らない)', () => {
     const sm = new SoundManager({ muted: true, random: () => 0 })
     sm.playSfx('block-land')
     sm.playSfx('block-clear')
+    sm.playSfx('block-splash')
     expect(ctxInstances.length).toBe(0)
     expect(created.length).toBe(0)
   })
@@ -802,10 +835,13 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
     const oscs = richInstances[0].oscillators
     expect(oscs).toHaveLength(12)
     expect(oscs[6].frequency.value).not.toBe(oscs[0].frequency.value)
-    expect(oscs[0].frequency.value).toBeGreaterThanOrEqual(2400)
-    expect(oscs[0].frequency.value).toBeLessThan(3300)
-    expect(oscs[6].frequency.value).toBeGreaterThanOrEqual(2400)
-    expect(oscs[6].frequency.value).toBeLessThan(3300)
+    // 再生周波数 = 基本周波数 (2400〜3300) × ピッチ係数 (Issue #131)。
+    const lo = 2400 * (1 - PITCH_JITTER)
+    const hi = 3300 * (1 + PITCH_JITTER)
+    expect(oscs[0].frequency.value).toBeGreaterThanOrEqual(lo)
+    expect(oscs[0].frequency.value).toBeLessThan(hi)
+    expect(oscs[6].frequency.value).toBeGreaterThanOrEqual(lo)
+    expect(oscs[6].frequency.value).toBeLessThan(hi)
   })
 
   it('観点21: 既定 RNG (Math.random) でも両合成キーがエラーなく鳴る', () => {
@@ -835,5 +871,299 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
     expect(created).toHaveLength(1)
     expect(created[0].src).toContain('chain-up.mp3')
     expect(ctx.bufferSources).toHaveLength(10)
+  })
+})
+
+/**
+ * 着水音の SoundManager 統合追加観点 (Issue #131 テスト設計)。
+ *
+ * ゲイン値・周波数パラメータ呼び出し・開始失敗まで記録できるモックで、
+ * 連続再生のバリエーション (観点37)、共有ストリーム (観点38)、
+ * 音量 0 / 0.5 のマスターゲイン (観点43 残り)、二重再生防止 (観点47)、
+ * ファイルフォールバック (観点48)、既定 RNG と context 再利用 (観点49 残り)
+ * を固定する。
+ */
+describe('SoundManager 着水音の追加観点 (#131)', () => {
+  interface GainRec {
+    gain: {
+      value: number
+      setValueAtTime: ReturnType<typeof vi.fn>
+      setTargetAtTime: ReturnType<typeof vi.fn>
+    }
+    connect: ReturnType<typeof vi.fn>
+  }
+  interface OscRec {
+    type: string
+    frequency: {
+      value: number
+      setValueAtTime: ReturnType<typeof vi.fn>
+      exponentialRampToValueAtTime: ReturnType<typeof vi.fn>
+    }
+    connect: ReturnType<typeof vi.fn>
+    start: ReturnType<typeof vi.fn>
+    stop: ReturnType<typeof vi.fn>
+  }
+  interface SrcRec {
+    buffer: unknown
+    connect: ReturnType<typeof vi.fn>
+    start: ReturnType<typeof vi.fn>
+  }
+  interface SplashCtx {
+    gains: GainRec[]
+    oscillators: OscRec[]
+    bufferSources: SrcRec[]
+    resume: ReturnType<typeof vi.fn>
+    state: string
+  }
+  let instances: SplashCtx[] = []
+  let savedAudioContext: unknown
+  let savedWebkitAudioContext: unknown
+
+  function lcg(seed: number): () => number {
+    let s = seed >>> 0
+    return () => {
+      s = (s * 1664525 + 1013904223) >>> 0
+      return s / 0x100000000
+    }
+  }
+
+  function makeCtxClass(
+    opts: {
+      state?: string
+      throwOnBufferSource?: boolean
+      throwOnSrcStart?: boolean
+    } = {}
+  ): new () => SplashCtx {
+    return class MockSplashContext {
+      currentTime = 0
+      sampleRate = 48000
+      state = opts.state ?? 'running'
+      destination = { kind: 'destination' }
+      gains: GainRec[] = []
+      oscillators: OscRec[] = []
+      bufferSources: SrcRec[] = []
+      resume: ReturnType<typeof vi.fn> = vi.fn(() => Promise.resolve())
+      constructor() {
+        instances.push(this as unknown as SplashCtx)
+      }
+      close(): Promise<void> {
+        return Promise.resolve()
+      }
+      createGain(): GainRec {
+        const node: GainRec = {
+          gain: {
+            value: 0,
+            setValueAtTime: vi.fn(),
+            setTargetAtTime: vi.fn(),
+          },
+          connect: vi.fn(),
+        }
+        this.gains.push(node)
+        return node
+      }
+      createOscillator(): OscRec {
+        const node: OscRec = {
+          type: 'sine',
+          frequency: {
+            value: 0,
+            setValueAtTime: vi.fn(),
+            exponentialRampToValueAtTime: vi.fn(),
+          },
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        }
+        this.oscillators.push(node)
+        return node
+      }
+      createBufferSource(): SrcRec {
+        if (opts.throwOnBufferSource) {
+          throw new Error('buffer source unavailable')
+        }
+        const node: SrcRec = {
+          buffer: null,
+          connect: vi.fn(),
+          start: vi.fn(() => {
+            if (opts.throwOnSrcStart) {
+              throw new Error('buffer source start failed')
+            }
+          }),
+        }
+        this.bufferSources.push(node)
+        return node
+      }
+      createBuffer(
+        _channels: number,
+        len: number
+      ): { getChannelData: () => Float32Array } {
+        return { getChannelData: () => new Float32Array(len) }
+      }
+      createBiquadFilter(): unknown {
+        return {
+          type: 'lowpass',
+          frequency: { value: 0 },
+          Q: { value: 0 },
+          connect: vi.fn(),
+        }
+      }
+    } as unknown as new () => SplashCtx
+  }
+
+  function setContexts(ac: unknown, webkit: unknown): void {
+    const w = window as unknown as Record<string, unknown>
+    if (ac === undefined) delete w.AudioContext
+    else w.AudioContext = ac
+    if (webkit === undefined) delete w.webkitAudioContext
+    else w.webkitAudioContext = webkit
+  }
+
+  beforeEach(() => {
+    setupAudioMock()
+    instances = []
+    const w = window as unknown as Record<string, unknown>
+    savedAudioContext = w.AudioContext
+    savedWebkitAudioContext = w.webkitAudioContext
+  })
+
+  afterEach(() => {
+    restoreAudioMock()
+    setContexts(savedAudioContext, savedWebkitAudioContext)
+  })
+
+  it('観点37 (i): 連続する block-splash はブリップ開始周波数が変わり、全バリアント×ピッチ帯域内に収まる', () => {
+    setContexts(makeCtxClass(), undefined)
+    const sm = new SoundManager({ random: lcg(12345) })
+    sm.playSfx('block-splash')
+    sm.playSfx('block-splash')
+    expect(instances).toHaveLength(1)
+    expect(created).toHaveLength(0)
+    const oscs = instances[0].oscillators
+    expect(oscs).toHaveLength(2)
+    const freqs = oscs.map(
+      o => o.frequency.setValueAtTime.mock.calls[0][0] as number
+    )
+    expect(freqs[1]).not.toBe(freqs[0])
+    for (const f of freqs) {
+      expect(f).toBeGreaterThanOrEqual(430 * (1 - PITCH_JITTER))
+      expect(f).toBeLessThan(840 * (1 + PITCH_JITTER))
+    }
+  })
+
+  it('観点37 (ii): 連続する block-clear はスナップ周波数が変わり、帯域内に収まる', () => {
+    setContexts(makeCtxClass(), undefined)
+    const sm = new SoundManager({ random: lcg(12345) })
+    sm.playSfx('block-clear')
+    sm.playSfx('block-clear')
+    expect(instances).toHaveLength(1)
+    expect(created).toHaveLength(0)
+    const oscs = instances[0].oscillators
+    // crack は 1 回あたりスナップ osc 1 本。
+    expect(oscs).toHaveLength(2)
+    const freqs = oscs.map(o => o.frequency.value)
+    expect(freqs[1]).not.toBe(freqs[0])
+    for (const f of freqs) {
+      expect(f).toBeGreaterThanOrEqual(1600 * (1 - PITCH_JITTER))
+      expect(f).toBeLessThan(2200 * (1 + PITCH_JITTER))
+    }
+  })
+
+  it('観点38: 1 本の共有ストリームで land → crack → splash → land が単一 context に全ノードを作り、2 回の land は周波数が違う', () => {
+    setContexts(makeCtxClass(), undefined)
+    const sm = new SoundManager({ random: lcg(999) })
+    expect(() => {
+      sm.playSfx('block-land')
+      sm.playSfx('block-clear')
+      sm.playSfx('block-splash')
+      sm.playSfx('block-land')
+    }).not.toThrow()
+    expect(instances).toHaveLength(1)
+    expect(created).toHaveLength(0)
+    const ctx = instances[0]
+    // osc: land 6 + crack スナップ 1 + splash ブリップ 1 + land 6。
+    expect(ctx.oscillators).toHaveLength(14)
+    // ノイズ: land クリック 1 + crack バースト 2 + splash 1 + land 1。
+    expect(ctx.bufferSources).toHaveLength(5)
+    // 2 回目の land の主打撃 (index 8) は 1 回目 (index 0) と周波数が違う。
+    expect(ctx.oscillators[8].frequency.value).not.toBe(
+      ctx.oscillators[0].frequency.value
+    )
+  })
+
+  it('観点43 (残り): splash は sfxVolume = 0 でマスターゲイン 0 のままノードが作られ、0.5 では 0.5 × gain になる', () => {
+    setContexts(makeCtxClass(), undefined)
+    const sm0 = new SoundManager({ sfxVolume: 0, random: () => 0 })
+    sm0.playSfx('block-splash')
+    expect(instances).toHaveLength(1)
+    expect(instances[0].gains[0].gain.value).toBe(0)
+    // 無音でもノード集合は通常通り作られる。
+    expect(instances[0].oscillators).toHaveLength(1)
+    expect(instances[0].bufferSources).toHaveLength(1)
+    expect(created).toHaveLength(0)
+
+    // rand = 0 → splashParams の gain は 0.85。マスターは 0.5 × 0.85。
+    const smHalf = new SoundManager({ sfxVolume: 0.5, random: () => 0 })
+    smHalf.playSfx('block-splash')
+    expect(instances).toHaveLength(2)
+    expect(instances[1].gains[0].gain.value).toBeCloseTo(0.5 * 0.85, 12)
+  })
+
+  it('観点47 (i): splash 生成中に createBufferSource が投げると mp3 フォールバックがちょうど 1 回だけ走り、例外は漏れない', () => {
+    setContexts(makeCtxClass({ throwOnBufferSource: true }), undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    expect(() => sm.playSfx('block-splash')).not.toThrow()
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toBe('/sounds/block-splash.mp3')
+    expect(created[0].play).toHaveBeenCalledTimes(1)
+  })
+
+  it('観点47 (ii): splash のノイズ start() がブリップ開始後に投げても Audio 要素は作られない (二重再生防止)', () => {
+    setContexts(makeCtxClass({ throwOnSrcStart: true }), undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    expect(() => sm.playSfx('block-splash')).not.toThrow()
+    // ブリップは鳴り始めているので合成は再生済み扱いになり、ファイルへ落ちない。
+    expect(instances[0].oscillators).toHaveLength(1)
+    expect(instances[0].oscillators[0].start).toHaveBeenCalledTimes(1)
+    expect(created).toHaveLength(0)
+  })
+
+  it('観点48: block-splash のファイルフォールバック — AudioContext 不在と suspended の両方で mp3 が 1 回再生される', () => {
+    // AudioContext が作れない環境。
+    setContexts(undefined, undefined)
+    const smNoCtx = new SoundManager({ random: () => 0 })
+    smNoCtx.playSfx('block-splash')
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toBe('/sounds/block-splash.mp3')
+    expect(created[0].play).toHaveBeenCalledTimes(1)
+
+    // suspended のまま resume しても running にならない context。
+    setContexts(makeCtxClass({ state: 'suspended' }), undefined)
+    const smSuspended = new SoundManager({ random: () => 0 })
+    expect(() => smSuspended.playSfx('block-splash')).not.toThrow()
+    expect(instances).toHaveLength(1)
+    expect(instances[0].resume).toHaveBeenCalled()
+    // 凍った currentTime へはノードをスケジュールしない。
+    expect(instances[0].oscillators).toHaveLength(0)
+    expect(created).toHaveLength(2)
+    expect(created[1].src).toBe('/sounds/block-splash.mp3')
+    expect(created[1].play).toHaveBeenCalledTimes(1)
+  })
+
+  it('観点49 (残り): 既定 RNG (Math.random) でも block-splash がエラーなく合成され、splash を含む連続再生でも context は 1 個', () => {
+    setContexts(makeCtxClass(), undefined)
+    const sm = new SoundManager()
+    expect(() => sm.playSfx('block-splash')).not.toThrow()
+    expect(created).toHaveLength(0)
+    expect(instances).toHaveLength(1)
+    expect(instances[0].oscillators).toHaveLength(1)
+    expect(instances[0].bufferSources).toHaveLength(1)
+
+    const sm2 = new SoundManager({ random: () => 0 })
+    sm2.playSfx('block-land')
+    sm2.playSfx('block-splash')
+    sm2.playSfx('block-clear')
+    sm2.playSfx('block-splash')
+    // sm2 用の context が 1 個だけ増える (合計 2 個)。
+    expect(instances).toHaveLength(2)
+    expect(created).toHaveLength(0)
   })
 })
