@@ -3425,3 +3425,130 @@ describe('PlayerBoard の Next 飛行連携 (Issue #103)', () => {
     expect(suppressedOf(pb)).toBe(false)
   })
 })
+
+/**
+ * 飛行とドロップ操作の干渉・シグナル消費順序
+ * (Issue #103 レビュー round 2 should-2 / nit-1)。
+ *
+ * - ソフトドロップでブロックがスポーン行から降下したら、飛行の到達点は
+ *   実際のブロック位置へ追随し、多セル分の引き継ぎジャンプは出ない。
+ * - ハードドロップでブロックがロックされたら、飛行と描画抑止はその場で
+ *   終わり、ロックされたブロックは確定セルとして 1 つだけ描かれる
+ *   (飛行プレビューとの二重表示なし)。
+ * - キューが不完全なフレームでは進行シグナルを消費せず、キューが
+ *   揃ったフレームで飛行が始まる。
+ */
+describe('PlayerBoard の飛行とドロップの干渉 (Issue #103 レビュー round 2)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+  })
+
+  function panelOf(board: PlayerBoard): NextPanel {
+    const panel = pb103(board).nextPanel
+    if (!panel) throw new Error('nextPanel が初期化されていない')
+    return panel
+  }
+
+  it('C12: 飛行中のソフトドロップで到達点が降下中のブロックへ追随し、多セルジャンプなく引き継ぐ (should-2)', () => {
+    const state = freshState()
+    state.nextBlocks = [3, 5]
+    state.fallingBlock = null
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+    const panel = panelOf(pb)
+
+    expect(spawnNextBlock(state, () => 0)).toBe(true)
+    pb.update(ticker103(16))
+    expect(panel.isFlightActive()).toBe(true)
+    expect(suppressedOf(pb)).toBe(true)
+
+    // 飛行中にソフトドロップ: 空中フェーズが終わり高速落下が始まる。
+    pb.tryDrop()
+    pb.update(ticker103(16))
+    pb.update(ticker103(16))
+    const falling = pb.getState()?.fallingBlock ?? null
+    expect(falling).not.toBeNull()
+    // ブロックはスポーン行から降下している。
+    expect(falling!.row).toBeGreaterThan(SPAWN_ROW)
+    // 到達点は降下したブロックの現在行へ追随している (スポーン行の
+    // まま固定されていたら、多セル分の引き継ぎジャンプになる)。
+    const spawnPose = (panel as unknown as Panel103Internals).spawnPose
+    expect(spawnPose.y).toBeGreaterThan(SPAWN_ROW * CELL_SIZE)
+    // 同期は物理ステップ前に行うため最大 1 フレーム分のラグはあるが、
+    // 現在行との差は 1 セル未満に収まる。
+    expect(Math.abs(spawnPose.y - falling!.row * CELL_SIZE)).toBeLessThan(
+      CELL_SIZE
+    )
+
+    // 飛行が終わるまで進める: 抑止は完了と同時に解け、ブロックは
+    // まだ落下中 (着地・ロックしていない) のまま引き継がれる。
+    for (let i = 0; i < 20; i++) pb.update(ticker103(16))
+    expect(panel.isFlightActive()).toBe(false)
+    expect(suppressedOf(pb)).toBe(false)
+    const fallingAfter = pb.getState()?.fallingBlock ?? null
+    expect(fallingAfter).not.toBeNull()
+    expect(fallingAfter!.row).toBeGreaterThan(SPAWN_ROW + 1)
+  })
+
+  it('C13: 飛行中のハードドロップで飛行と抑止が即時に終わり、二重表示にならない (should-2)', () => {
+    const state = freshState()
+    state.nextBlocks = [3, 5]
+    state.fallingBlock = null
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+    const panel = panelOf(pb)
+
+    expect(spawnNextBlock(state, () => 0)).toBe(true)
+    pb.update(ticker103(16))
+    expect(panel.isFlightActive()).toBe(true)
+    expect(suppressedOf(pb)).toBe(true)
+
+    const col = state.fallingBlock!.col
+    const landingRow = findLandingRow(state)
+    expect(landingRow).not.toBeNull()
+    pb.tryHardDrop()
+
+    // ロックは同期的: ブロックは確定セルになり、飛行と抑止は
+    // 次の update を待たずその場で終わっている。
+    expect(state.fallingBlock).toBeNull()
+    expect(state.board[landingRow!][col]).toBe(3)
+    expect(panel.isFlightActive()).toBe(false)
+    expect(suppressedOf(pb)).toBe(false)
+
+    // 次の update でも飛行は再開せず、抑止も戻らない (stale な飛行なし)。
+    pb.update(ticker103(16))
+    expect(panel.isFlightActive()).toBe(false)
+    expect(suppressedOf(pb)).toBe(false)
+  })
+
+  it('C14: 不完全なキューではシグナルを消費せず、キューが揃ったフレームで飛行が始まる (nit-1)', () => {
+    const state = freshState()
+    state.nextBlocks = [3, 5]
+    state.fallingBlock = null
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+    const panel = panelOf(pb)
+
+    expect(spawnNextBlock(state, () => 0)).toBe(true)
+    expect(state.nextBlocks).toEqual([5, 7])
+    // スポーン直後にキューが一時的に不完全になった状況を模す:
+    // setQueue は要素不足を no-op で弾くが、シグナルまで失われては
+    // そのスポーンは二度と飛ばなくなる。
+    state.nextBlocks = [5]
+    pb.update(ticker103(16))
+    expect(panel.isFlightActive()).toBe(false)
+    expect(suppressedOf(pb)).toBe(false)
+
+    // キューが揃ったフレームで、保持されていたシグナルにより飛行が始まる。
+    state.nextBlocks = [5, 7]
+    pb.update(ticker103(16))
+    expect(panel.isFlightActive()).toBe(true)
+    expect(suppressedOf(pb)).toBe(true)
+    pb.update(ticker103(300))
+    expect(panel.isFlightActive()).toBe(false)
+    expect(suppressedOf(pb)).toBe(false)
+  })
+})

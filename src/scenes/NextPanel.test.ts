@@ -814,3 +814,109 @@ describe('NextPanel の明示シグナルと堅牢性 (Issue #103 レビュー)'
     expect(() => panel.destroy()).not.toThrow()
   })
 })
+
+/**
+ * 飛行の連続リターゲットと飛行キャンセル
+ * (Issue #103 レビュー round 2 should-1 / should-2)。
+ *
+ * - リターゲットは飛行区間のリベースで行う: 到達点が変わっても
+ *   ポーズは単一フレームで跳ばず、残り時間で新しい到達点へ着地する。
+ * - cancelFlight は飛行だけを即座に終え、両スロットを定位置へ戻す
+ *   (落下ブロックがロックされたときの二重表示防止)。
+ */
+describe('NextPanel の飛行リベースとキャンセル (Issue #103 レビュー round 2)', () => {
+  it('R2: 飛行中のリターゲット前後でポーズは連続する (10ms 刻みで単一フレームの跳びなし)', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    advanceQueue(panel, [5, 7])
+    let prevX = p.fly.sprite.x
+    let prevY = p.fly.sprite.y
+    let maxStep = 0
+    const step = (): void => {
+      panel.update(10)
+      maxStep = Math.max(
+        maxStep,
+        Math.abs(p.fly.sprite.x - prevX),
+        Math.abs(p.fly.sprite.y - prevY)
+      )
+      prevX = p.fly.sprite.x
+      prevY = p.fly.sprite.y
+    }
+    // 150ms 進めてから、1 列分 (+48px) 右の到達点へリターゲットする。
+    for (let i = 0; i < 15; i++) step()
+    panel.setSpawnTarget({ ...SPAWN_POSE, x: SPAWN_POSE.x + 48 })
+    // リターゲット操作自体ではポーズは 1px も動かない (リベース)。
+    expect(p.fly.sprite.x).toBe(prevX)
+    expect(p.fly.sprite.y).toBe(prevY)
+    for (let i = 0; i < 14; i++) step()
+    // 全フレームを通して単一フレームの移動量は 48px の半分未満。
+    // 旧実装 (stateless 再計算) ではリターゲットフレームに
+    // 48 × eased-t ≈ 42px 跳んでいた。
+    expect(maxStep).toBeLessThan(24)
+    expect(maxStep).toBeGreaterThan(0)
+    // 終端では新しい到達点へ着地して通常どおり完了する。
+    panel.update(10)
+    expect(p.animation).toBeNull()
+    expect(p.flyAttached).toBe(false)
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+    panel.destroy({ children: true })
+  })
+
+  it('R3: リターゲット後の飛行は新しい到達点へ寄っていく (旧到達点へは戻らない)', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    advanceQueue(panel, [5, 7])
+    panel.update(150)
+    const atRetarget = p.fly.sprite.x
+    panel.setSpawnTarget({ ...SPAWN_POSE, x: SPAWN_POSE.x + 48 })
+    panel.update(75)
+    // 新しい到達点 (-108) 方向へ進み、旧到達点 (-156) からは遠ざかる。
+    expect(p.fly.sprite.x).toBeGreaterThan(atRetarget)
+    expect(p.fly.sprite.x).toBeLessThan(-108)
+    panel.destroy({ children: true })
+  })
+
+  it('B27: cancelFlight は飛行を即座に終え、両スロットを定位置へ戻す', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    advanceQueue(panel, [5, 7])
+    panel.update(150)
+    expect(panel.isFlightActive()).toBe(true)
+    panel.cancelFlight()
+    expect(p.animation).toBeNull()
+    expect(panel.isFlightActive()).toBe(false)
+    expect(p.flyAttached).toBe(false)
+    expect(panel.children.length).toBe(6)
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+    expect(collectTexts(panel)).toEqual(['5', '7'])
+    // 終了後に update を続けても飛行は再開しない (stale な飛行なし)。
+    panel.update(300)
+    expect(p.animation).toBeNull()
+    expect(p.flyAttached).toBe(false)
+    panel.destroy({ children: true })
+  })
+
+  it('B28: cancelFlight は静止時・enterSecond では no-op', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    expect(() => panel.cancelFlight()).not.toThrow()
+    expect(p.animation).toBeNull()
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+
+    panel.setQueue([3, 7])
+    expect(p.animation?.kind).toBe('enterSecond')
+    panel.cancelFlight()
+    // enterSecond は飛行ではないためキャンセルされない。
+    expect(p.animation?.kind).toBe('enterSecond')
+    panel.update(300)
+    expect(p.animation).toBeNull()
+    expectPose(p.slot2, SECOND_POSE)
+    panel.destroy({ children: true })
+  })
+})
