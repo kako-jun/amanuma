@@ -10,10 +10,11 @@
  * layout.ts 経由の幾何も実値で動く。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Container, Texture, type Application } from 'pixi.js'
+import { Container, Texture, TilingSprite, type Application } from 'pixi.js'
 
 const texState = vi.hoisted(() => ({
   beaker: null as Texture | null,
+  caustics: null as Texture | null,
   feather: null as Texture | null,
   refracted: null as Texture | null,
   waterMask: null as Texture | null,
@@ -27,7 +28,7 @@ vi.mock('../../assets/plates', async importOriginal => {
     ...orig,
     getBeakerTexture: () => texState.beaker,
     getFeatherTexture: () => texState.feather,
-    getCausticsTexture: () => null,
+    getCausticsTexture: () => texState.caustics,
     getRefractedEnvTexture: () => texState.refracted,
     getWaterRegionMaskTexture: () => texState.waterMask,
     getContactShadowTexture: () => texState.shadow,
@@ -71,6 +72,7 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
 
   beforeEach(() => {
     texState.beaker = makeTexture(504, 1064)
+    texState.caustics = makeTexture(768, 768)
     texState.feather = makeTexture(256, 512)
     texState.refracted = makeTexture(1024, 1024)
     texState.waterMask = makeTexture(256, 512)
@@ -419,5 +421,88 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     })
     expect(sprite!.x).toBeCloseTo(placement.x, 6)
     expect(sprite!.y).toBeCloseTo(placement.y, 6)
+  })
+
+  // ------------------------------------------------------------------
+  // コースティクス overlay (Issue #104)
+  //
+  // CAUSTICS_* 定数は BeakerPlate のモジュール private のため、値は
+  // TilingSprite の観測可能なプロパティ (tileScale / tilePosition /
+  // alpha / blendMode) 経由でのみ固定する。update() は dt を 50ms に
+  // クランプするため、ステップは必ず 50ms 以下で刻む。
+  // ------------------------------------------------------------------
+
+  it('C104-01: コースティクステクスチャがあれば overlay は TilingSprite、無ければ null', () => {
+    const plate = makePlate()
+    const overlay = plate.getCausticsOverlay()
+    expect(overlay).not.toBeNull()
+    expect(overlay).toBeInstanceOf(TilingSprite)
+
+    texState.caustics = null
+    const bare = makePlate()
+    expect(bare.getCausticsOverlay()).toBeNull()
+  })
+
+  it('C104-02: overlay の幾何と合成 — 盤面 240×480、tileScale 0.55、blendMode add', () => {
+    const overlay = makePlate().getCausticsOverlay()!
+    expect(overlay.width).toBe(BOARD_W)
+    expect(overlay.height).toBe(BOARD_H)
+    expect(overlay.tileScale.x).toBeCloseTo(0.55, 10)
+    expect(overlay.tileScale.y).toBeCloseTo(0.55, 10)
+    expect(overlay.blendMode).toBe('add')
+  })
+
+  it('C104-03: alpha は初期 0.11、呼吸で [0.08, 0.14] の範囲内、1 秒後は 0.11 + 0.03・sin(0.45)', () => {
+    const plate = makePlate()
+    const overlay = plate.getCausticsOverlay()!
+    expect(overlay.alpha).toBeCloseTo(0.11, 10)
+    for (let i = 0; i < 20; i++) {
+      plate.update(50)
+      expect(overlay.alpha).toBeGreaterThanOrEqual(0.08)
+      expect(overlay.alpha).toBeLessThanOrEqual(0.14)
+    }
+    // 20 × 50ms = 1 秒経過: alpha = 0.11 + 0.03・sin(1.0 × 0.45) ≈ 0.1231。
+    expect(overlay.alpha).toBeCloseTo(0.11 + 0.03 * Math.sin(0.45), 6)
+  })
+
+  it('C104-04: 流れ — update(50) 1 回で tilePosition は (+0.16, −0.085)、1 秒で (+3.2, −1.7)', () => {
+    const plate = makePlate()
+    const overlay = plate.getCausticsOverlay()!
+    plate.update(50)
+    expect(overlay.tilePosition.x).toBeCloseTo(0.16, 6)
+    expect(overlay.tilePosition.y).toBeCloseTo(-0.085, 6)
+    for (let i = 0; i < 19; i++) plate.update(50)
+    expect(overlay.tilePosition.x).toBeCloseTo(3.2, 6)
+    expect(overlay.tilePosition.y).toBeCloseTo(-1.7, 6)
+  })
+
+  it('C104-05: ガード — update(0 / 負 / NaN / Infinity) は tilePosition と alpha を変えず、overlay 無しでも例外なし', () => {
+    const plate = makePlate()
+    const overlay = plate.getCausticsOverlay()!
+    plate.update(50)
+    const x = overlay.tilePosition.x
+    const y = overlay.tilePosition.y
+    const alpha = overlay.alpha
+    for (const bad of [0, -16, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => plate.update(bad)).not.toThrow()
+      expect(overlay.tilePosition.x).toBe(x)
+      expect(overlay.tilePosition.y).toBe(y)
+      expect(overlay.alpha).toBe(alpha)
+    }
+
+    texState.caustics = null
+    const bare = makePlate()
+    expect(bare.getCausticsOverlay()).toBeNull()
+    expect(() => bare.update(16)).not.toThrow()
+  })
+
+  it('C104-06: destroy は冪等で (2回呼んでも例外なし)、共有コースティクステクスチャを壊さない (B79-20 と同じ)', () => {
+    const plate = makePlate()
+    expect(plate.getCausticsOverlay()).not.toBeNull()
+    expect(() => {
+      plate.destroy()
+      plate.destroy()
+    }).not.toThrow()
+    expect(texState.caustics!.destroyed).toBe(false)
   })
 })

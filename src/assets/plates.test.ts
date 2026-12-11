@@ -999,6 +999,20 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
     }
   })
 
+  it('P104-01: caustics だけ失敗では beaker / env は生き、caustics だけ null (アセット単位フォールバック, Issue #104)', async () => {
+    const s = await setupFreshPlates({
+      assets: { beaker: true, env: true, caustics: false },
+    })
+    try {
+      await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
+      expect(s.fresh.getBeakerTexture()).toBe(s.beakerTex)
+      expect(s.fresh.getEnvTexture()).toBe(s.envTex)
+      expect(s.fresh.getCausticsTexture()).toBeNull()
+    } finally {
+      s.cleanup()
+    }
+  })
+
   // P79-26 (DT-4 行3・4): featherFail でフェザー側の Texture.from を止め、
   // Texture.from 呼び出し回数を屈折経路だけに帰属させる。
   async function refractedForResource(
@@ -1338,6 +1352,35 @@ describe('beakerSilhouetteAt / BEAKER_SILHOUETTE_PROFILE (Issue #92)', () => {
   })
 })
 
+/** JPEG バイト列から SOF0/1/2 マーカーの寸法 (幅・高さ) を読む。 */
+function jpegDimensions(bytes: Uint8Array): {
+  width: number
+  height: number
+} {
+  expect(bytes[0]).toBe(0xff)
+  expect(bytes[1]).toBe(0xd8) // SOI
+  let offset = 2
+  while (offset + 1 < bytes.length) {
+    expect(bytes[offset]).toBe(0xff)
+    const marker = bytes[offset + 1]
+    // SOF0 (0xC0) / SOF1 (0xC1) / SOF2 (0xC2): セグメント長 (2) の
+    // 次に精度 (1)・高さ (2)・幅 (2) がビッグエンディアンで並ぶ。
+    if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+      const height = (bytes[offset + 5] << 8) | bytes[offset + 6]
+      const width = (bytes[offset + 7] << 8) | bytes[offset + 8]
+      return { width, height }
+    }
+    // スタンドアロンマーカー (長さフィールド無し) は 2 バイトで進む。
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) {
+      offset += 2
+      continue
+    }
+    const segmentLength = (bytes[offset + 2] << 8) | bytes[offset + 3]
+    offset += 2 + segmentLength
+  }
+  throw new Error('SOF マーカーが見つからない')
+}
+
 /**
  * beaker.jpg の実寸とシルエットプロファイルの結びつき (Issue #92 レビュー S1)。
  *
@@ -1349,37 +1392,41 @@ describe('beakerSilhouetteAt / BEAKER_SILHOUETTE_PROFILE (Issue #92)', () => {
  * docs/architecture.md の再計測手順でプロファイルを測り直すこと。
  */
 describe('beaker.jpg の寸法 (Issue #92 レビュー S1)', () => {
-  /** JPEG バイト列から SOF0/1/2 マーカーの寸法 (幅・高さ) を読む。 */
-  function jpegDimensions(bytes: Uint8Array): {
-    width: number
-    height: number
-  } {
-    expect(bytes[0]).toBe(0xff)
-    expect(bytes[1]).toBe(0xd8) // SOI
-    let offset = 2
-    while (offset + 1 < bytes.length) {
-      expect(bytes[offset]).toBe(0xff)
-      const marker = bytes[offset + 1]
-      // SOF0 (0xC0) / SOF1 (0xC1) / SOF2 (0xC2): セグメント長 (2) の
-      // 次に精度 (1)・高さ (2)・幅 (2) がビッグエンディアンで並ぶ。
-      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
-        const height = (bytes[offset + 5] << 8) | bytes[offset + 6]
-        const width = (bytes[offset + 7] << 8) | bytes[offset + 8]
-        return { width, height }
-      }
-      // スタンドアロンマーカー (長さフィールド無し) は 2 バイトで進む。
-      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) {
-        offset += 2
-        continue
-      }
-      const segmentLength = (bytes[offset + 2] << 8) | bytes[offset + 3]
-      offset += 2 + segmentLength
-    }
-    throw new Error('SOF マーカーが見つからない')
-  }
-
   it('S1: beaker.jpg は 504×1064 (シルエット実測の前提寸法)', () => {
     const bytes = readFileSync(new URL('./beaker.jpg', import.meta.url))
     expect(jpegDimensions(bytes)).toEqual({ width: 504, height: 1064 })
+  })
+})
+
+/**
+ * caustics.jpg の実寸と形式 (Issue #104)。
+ *
+ * コースティクス素材は 768×768 を前提に BeakerPlate が TilingSprite で
+ * 敷く (tileScale は 768px 基準)。シームレス化 (tools/
+ * make-caustics-seamless.py) で再生成・差し替えされても寸法と形式が
+ * 変わらないことを、上の beaker S1 と同じく JPEG の SOF マーカーから
+ * 固定する。画素レベルの継ぎ目検証は Node では JPEG をデコードできない
+ * ため、Python 側のゲート (tools/test_make_caustics_seamless.py、CI の
+ * caustics-gate ジョブでも実行) が担う。ここでは寸法・形式・サイズの
+ * 範囲だけを固定する。
+ */
+describe('caustics.jpg の寸法と形式 (Issue #104)', () => {
+  const loadBytes = () =>
+    readFileSync(new URL('./caustics.jpg', import.meta.url))
+
+  it('caustics.jpg は 768×768 (タイリング前提寸法)', () => {
+    expect(jpegDimensions(loadBytes())).toEqual({ width: 768, height: 768 })
+  })
+
+  it('caustics.jpg は JPEG 形式 (SOI マジックバイト FF D8)', () => {
+    const bytes = loadBytes()
+    expect(bytes[0]).toBe(0xff)
+    expect(bytes[1]).toBe(0xd8)
+  })
+
+  it('caustics.jpg のバイト長は 50KB〜250KB の範囲内', () => {
+    const bytes = loadBytes()
+    expect(bytes.length).toBeGreaterThanOrEqual(50 * 1024)
+    expect(bytes.length).toBeLessThanOrEqual(250 * 1024)
   })
 })
