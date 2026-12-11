@@ -4,6 +4,8 @@
  *
  * - カウンタは本番ホスト名でだけ数える (開発・localhost・pages.dev で水増ししない)。
  * - 取得失敗・非数字は非表示のまま。ゲームの動作には一切影響させない。
+ * - フッター自体の表示はタイトル画面のみ (Issue #132)。カウンタの
+ *   取得・表示 (本モジュール) とは独立に、シーン側が切り替える。
  */
 
 /** カウンタの設定はここだけ。Nostalgic の ID は https://amanuma.llll-ll.com に紐づく。 */
@@ -20,6 +22,29 @@ export function shouldCountVisit(hostname: string): boolean {
 export function visitCounterUrl(): string {
   const { apiBase, id } = VISIT_COUNTER_CONFIG
   return `${apiBase}/visit?action=increment&id=${id}&format=text`
+}
+
+/**
+ * フッターを表示するシーンかどうか (Issue #132)。
+ * フッター (カウンタ / バージョン) はタイトル画面だけに出し、ゲーム中など
+ * 他のシーンでは隠す。シーン側に依存しないよう文字列で受け取る純粋関数にする。
+ */
+export function isFooterVisibleForScene(scene: string): boolean {
+  return scene === 'title'
+}
+
+/**
+ * `.footer-meta` 要素の表示 / 非表示を切り替える (Issue #132)。
+ * `hidden` 属性で切り替える (CSS 側で `.footer-meta[hidden]` を
+ * `display: none` にしないと `display: flex` に負ける点に注意)。
+ * 要素が無ければ何もしない。子要素 `#visit-counter` 自身の `hidden`
+ * (読み込み完了まで隠す) とは独立で、そちらには触らない。
+ */
+export function setFooterMetaVisible(visible: boolean): void {
+  if (typeof document === 'undefined') return
+  const footer = document.querySelector<HTMLElement>('.footer-meta')
+  if (!footer) return
+  footer.hidden = !visible
 }
 
 /** 表示文字列 (`1,234 views`) を返す。表示すべきでなければ null。 */

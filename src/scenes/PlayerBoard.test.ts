@@ -276,6 +276,41 @@ describe('PlayerBoard の着水スプラッシュ (Issue #68)', () => {
     expect(emitBubbles).not.toHaveBeenCalled()
   })
 
+  it('F6: 着水の瞬間に着水音 (block-splash) が 1 回だけ鳴り、通過後も増えない (Issue #131)', () => {
+    spyEffects()
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    const state = freshState()
+    state.fallingBlock = { value: 2, col: 2, row: -0.55, velocity: 5 }
+    pb = new PlayerBoard({}, soundManager, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(50)) // 着水フレーム。
+    const splashCalls = (): unknown[][] =>
+      playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'block-splash')
+    expect(splashCalls()).toHaveLength(1)
+
+    for (let i = 0; i < 5; i++) pb.update(ticker(50))
+    expect(splashCalls()).toHaveLength(1)
+  })
+
+  it('F7: 復元直後から既に水中のブロックでは着水音は鳴らない (Issue #131)', () => {
+    spyEffects()
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    const state = freshState()
+    state.fallingBlock = { value: 2, col: 2, row: 1.0, velocity: 0 }
+    pb = new PlayerBoard({}, soundManager, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16))
+    pb.update(ticker(16))
+
+    expect(
+      playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'block-splash')
+    ).toHaveLength(0)
+  })
+
   it('F4: 連鎖完了後の次スポーン経路では着水スプラッシュ (0.7 / 水滴) は出ない', async () => {
     const { splash, emitDroplets } = spyEffects()
     const state = freshState()
@@ -2254,6 +2289,22 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
     await wait(10)
     expect(state.status).toBe('playing')
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+  })
+
+  it('HD-01b: ハードドロップの着水でも着水音 (block-splash) が 1 回出る (Issue #131)', () => {
+    const state = fallingState({
+      value: 1,
+      col: 2,
+      row: SPAWN_ROW,
+      velocity: 0,
+    })
+    const playSfx = makeBoard(state)
+
+    pb!.tryHardDrop()
+
+    expect(
+      playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'block-splash')
+    ).toHaveLength(1)
   })
 
   it('HD-02: row=-0.51 (水面より上) からでは onEnterWater が 1 回出る', () => {
@@ -4388,5 +4439,385 @@ describe('PlayerBoard の飛行到達点の描画位置導出 (Issue #103 S-1 �
       alpha: 1,
     })
     expect(posesOf(pb!).spawnPose.y).toBe(SPAWN_ROW * CELL_SIZE)
+  })
+})
+
+/**
+ * 着水音 (block-splash) の境界・ラッチ共有の追加観点 (Issue #131 テスト設計)。
+ *
+ * 視覚スプラッシュで固定済みの境界 (HD-02〜HD-05)・多セルピース・
+ * 回転再跨ぎ・経路間ラッチ共有について、音側の発火回数を mock
+ * SoundManager で固定する。あわせて initWithState リセット、着水前
+ * の無音、soundManager = null、複数盤面の独立性も固定する。
+ */
+describe('PlayerBoard の着水音の追加観点 (Issue #131)', () => {
+  const boards: PlayerBoard[] = []
+
+  afterEach(() => {
+    while (boards.length > 0) {
+      const b = boards.pop()!
+      if (!b.destroyed) b.destroy()
+    }
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  /** soundManager モック付きの盤面を作り、playSfx モックを返す。 */
+  function makeBoard(state: GameState): ReturnType<typeof vi.fn> {
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    const board = new PlayerBoard({}, soundManager, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    boards.push(board)
+    board.initWithState(state)
+    return playSfx
+  }
+
+  function sfxCount(playSfx: ReturnType<typeof vi.fn>, key: string): number {
+    return playSfx.mock.calls.filter((c: unknown[]) => c[0] === key).length
+  }
+  const splashSfxCount = (playSfx: ReturnType<typeof vi.fn>): number =>
+    sfxCount(playSfx, 'block-splash')
+  const landSfxCount = (playSfx: ReturnType<typeof vi.fn>): number =>
+    sfxCount(playSfx, 'block-land')
+
+  /** 着水の視覚スプラッシュ (強さ 0.7) の発火回数。着地の 1.0 と区別する。 */
+  function enterWaterVisualCount(
+    splash: ReturnType<typeof vi.spyOn>
+  ): number {
+    return splash.mock.calls.filter((c: unknown[]) => c[1] === 0.7).length
+  }
+
+  /** 空盤面 + 落下ブロックの state (board[0][0]=7 は cleared 抑止の常套)。 */
+  function fallingState(falling: {
+    value: BlockValue
+    col: number
+    row: number
+    velocity: number
+  }): GameState {
+    const state = freshState()
+    state.board[0][0] = 7
+    state.fallingBlock = { ...falling }
+    return state
+  }
+
+  it('観点25 (HD-02 対応): row=-0.51 から tryHardDrop すると着水音がちょうど 1 回出る', () => {
+    const state = fallingState({ value: 1, col: 2, row: -0.51, velocity: 0 })
+    const playSfx = makeBoard(state)
+    const board = boards[boards.length - 1]
+
+    board.tryHardDrop()
+
+    expect(state.board[9][2]).toBe(1)
+    expect(splashSfxCount(playSfx)).toBe(1)
+  })
+
+  it('観点25 (HD-03 対応): row=-0.5 ちょうどでは着水音は出ないが block-land は鳴る', () => {
+    const state = fallingState({ value: 1, col: 2, row: -0.5, velocity: 0 })
+    const playSfx = makeBoard(state)
+    const board = boards[boards.length - 1]
+
+    board.tryHardDrop()
+
+    expect(state.board[9][2]).toBe(1)
+    expect(splashSfxCount(playSfx)).toBe(0)
+    expect(landSfxCount(playSfx)).toBe(1)
+  })
+
+  it('観点25 (HD-04 対応): 既に水中の row=3.5 からでは着水音は出ず、block-land が 1 回出る', () => {
+    const state = fallingState({ value: 1, col: 2, row: 3.5, velocity: 0 })
+    const playSfx = makeBoard(state)
+    const board = boards[boards.length - 1]
+
+    board.tryHardDrop()
+
+    expect(state.board[9][2]).toBe(1)
+    expect(splashSfxCount(playSfx)).toBe(0)
+    expect(landSfxCount(playSfx)).toBe(1)
+  })
+
+  it('観点25 (HD-05 対応): 満杯列へのハードドロップ (着地行が盤面外) では着水音は出ない', () => {
+    const state = freshState()
+    for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
+    state.board[9][0] = 7
+    state.fallingBlock = { value: 2, col: 1, row: 8.99, velocity: 5 }
+    const playSfx = makeBoard(state)
+    const board = boards[boards.length - 1]
+
+    board.tryHardDrop()
+
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
+    expect(splashSfxCount(playSfx)).toBe(0)
+    expect(landSfxCount(playSfx)).toBe(1)
+  })
+
+  it('観点26: 多セルピース (L) はアンカーが水面より上でも最下セルが 1 フレームで跨げば着水音と視覚が各 1 回出る', () => {
+    const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
+    const state = freshState()
+    state.board[0][0] = 7
+    // 縦向き L (最下セル dRow=1)。アンカー -1.55 は水面閾値 (-0.5) より
+    // 上だが、最下セル行 -0.55 が 1 回の update で閾値を跨ぐ。
+    state.fallingBlock = {
+      value: 1,
+      col: 2,
+      row: -1.55,
+      velocity: 5,
+      cells: [
+        { value: 1, dCol: 0, dRow: 0 },
+        { value: 2, dCol: 0, dRow: 1 },
+        { value: 3, dCol: 1, dRow: 1 },
+      ],
+    }
+    const playSfx = makeBoard(state)
+    const board = boards[boards.length - 1]
+
+    board.update(ticker(50))
+
+    expect(splashSfxCount(playSfx)).toBe(1)
+    expect(onEnterWater).toHaveBeenCalledTimes(1)
+  })
+
+  it('観点27: 回転で最下セルが水面より上へ戻って再び跨いでも、視覚・着水音とも 1 回のまま (EW3-1 の音版)', () => {
+    const splash = vi.spyOn(WaterSurface.prototype, 'splash')
+    const state = freshState()
+    state.board[0][0] = 7
+    state.fallingBlock = {
+      value: 1,
+      col: 2,
+      row: -1.55,
+      velocity: 5,
+      cells: [
+        { value: 1, dCol: 0, dRow: 0 },
+        { value: 2, dCol: 0, dRow: 1 },
+        { value: 3, dCol: 1, dRow: 1 },
+      ],
+    }
+    const playSfx = makeBoard(state)
+    const board = boards[boards.length - 1]
+
+    board.update(ticker(50)) // 着水フレーム。
+    expect(enterWaterVisualCount(splash)).toBe(1)
+    expect(splashSfxCount(playSfx)).toBe(1)
+
+    // CCW 回転で平たくし、最下セルを水面より上へ戻す。
+    board.tryRotate('left')
+    const flat = state.fallingBlock!
+    expect(Math.max(...flat.cells!.map(c => c.dRow))).toBe(0)
+    expect(flat.row).toBeLessThan(-0.5)
+
+    // 再び落下して跨ぎ直しても、同じピースでは視覚・音とも増えない。
+    for (let i = 0; i < 5; i++) board.update(ticker(50))
+    expect(state.fallingBlock).toBe(flat)
+    expect(flat.row).toBeGreaterThan(-0.5) // 跨ぎ直したことの裏付け。
+    expect(enterWaterVisualCount(splash)).toBe(1)
+    expect(splashSfxCount(playSfx)).toBe(1)
+  })
+
+  it('観点28 (i): update で着水した同じピースを tryHardDrop しても着水音は 1 回のまま (経路間ラッチ共有)', () => {
+    const state = fallingState({ value: 2, col: 2, row: -0.55, velocity: 5 })
+    const playSfx = makeBoard(state)
+    const board = boards[boards.length - 1]
+
+    board.update(ticker(50)) // 着水フレーム。
+    expect(splashSfxCount(playSfx)).toBe(1)
+
+    board.tryHardDrop()
+    expect(state.fallingBlock).toBeNull() // ロックされた。
+    expect(splashSfxCount(playSfx)).toBe(1)
+    expect(landSfxCount(playSfx)).toBe(1)
+  })
+
+  it('観点28 (ii): ハードドロップで着水・固定したピースは、連鎖解決と次スポーン後の update でも余分に鳴らない', async () => {
+    const state = fallingState({
+      value: 1,
+      col: 2,
+      row: SPAWN_ROW,
+      velocity: 0,
+    })
+    const playSfx = makeBoard(state)
+    const board = boards[boards.length - 1]
+
+    board.tryHardDrop()
+    expect(splashSfxCount(playSfx)).toBe(1)
+    expect(state.fallingBlock).toBeNull()
+
+    await wait(10) // 連鎖継続で次ピースがスポーンする。
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+
+    // 次ピースの空中フェーズの間、固定済みピース由来の着水音は出ない。
+    board.update(ticker(50))
+    board.update(ticker(50))
+    board.update(ticker(50))
+    expect(splashSfxCount(playSfx)).toBe(1)
+  })
+
+  it('観点29: ラッチは次のピースに持ち越されない (ピース 2 の着水で合計ちょうど 2 回)', async () => {
+    const state = fallingState({ value: 2, col: 2, row: -0.55, velocity: 5 })
+    const playSfx = makeBoard(state)
+    const board = boards[boards.length - 1]
+
+    board.update(ticker(50)) // ピース 1 の着水。
+    expect(splashSfxCount(playSfx)).toBe(1)
+    const firstPiece = state.fallingBlock
+
+    board.tryHardDrop() // ピース 1 を固定。
+    await wait(10)
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.fallingBlock).not.toBe(firstPiece)
+
+    // ピース 2 を空中フェーズ明けから落下させ、着水させる。
+    board.update(ticker(AIR_PHASE_MS))
+    for (
+      let i = 0;
+      i < 200 && splashSfxCount(playSfx) < 2;
+      i++
+    ) {
+      board.update(ticker(50))
+    }
+    expect(splashSfxCount(playSfx)).toBe(2)
+    // その後も同じピースでは増えない。
+    board.update(ticker(50))
+    board.update(ticker(50))
+    expect(splashSfxCount(playSfx)).toBe(2)
+  })
+
+  it('観点30: initWithState でラッチがリセットされる (新規ピースは鳴り、水中ピースは鳴らない)', () => {
+    const first = fallingState({ value: 2, col: 2, row: -0.55, velocity: 5 })
+    const playSfx = makeBoard(first)
+    const board = boards[boards.length - 1]
+
+    board.update(ticker(50))
+    expect(splashSfxCount(playSfx)).toBe(1)
+
+    // (i) 水面より上の新規ピースで再初期化すると、跨いだときに 1 回だけ鳴る。
+    const second = fallingState({ value: 3, col: 3, row: -0.55, velocity: 5 })
+    board.initWithState(second)
+    board.update(ticker(50))
+    expect(splashSfxCount(playSfx)).toBe(2)
+    board.update(ticker(50))
+    expect(splashSfxCount(playSfx)).toBe(2)
+
+    // (ii) 既に水中のピースで再初期化すると鳴らない。
+    const third = fallingState({ value: 4, col: 2, row: 1.0, velocity: 0 })
+    board.initWithState(third)
+    board.update(ticker(16))
+    board.update(ticker(16))
+    expect(splashSfxCount(playSfx)).toBe(2)
+  })
+
+  it('観点31: 跨ぐ前は着水音が出ない (init で block-spawn 1 回、空中・水面上落下中は 0 回、跨いだフレームで 1 回)', () => {
+    const state = fallingState({
+      value: 2,
+      col: 2,
+      row: SPAWN_ROW,
+      velocity: 0,
+    })
+    const playSfx = makeBoard(state)
+    const board = boards[boards.length - 1]
+
+    // init 時点: スポーン音は 1 回、着水音は 0 回。
+    expect(sfxCount(playSfx, 'block-spawn')).toBe(1)
+    expect(splashSfxCount(playSfx)).toBe(0)
+
+    board.update(ticker(AIR_PHASE_MS)) // 空中フェーズ満了フレーム。
+    expect(splashSfxCount(playSfx)).toBe(0)
+    board.update(ticker(50)) // 落下開始直後もまだ水面より上。
+    expect(splashSfxCount(playSfx)).toBe(0)
+    expect(state.fallingBlock?.row).toBeLessThan(-0.5)
+
+    for (
+      let i = 0;
+      i < 200 && splashSfxCount(playSfx) < 1;
+      i++
+    ) {
+      board.update(ticker(50))
+    }
+    expect(splashSfxCount(playSfx)).toBe(1)
+  })
+
+  it('観点32 (i): soundManager = null でも着水→着地の全周期が例外なく進み、視覚 onEnterWater は 1 回出る', () => {
+    const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
+    const state = fallingState({ value: 2, col: 2, row: -0.55, velocity: 5 })
+    const board = new PlayerBoard({}, null, { rng: () => 0 })
+    boards.push(board)
+    board.initWithState(state)
+
+    let guard = 0
+    while (state.fallingBlock !== null && guard < 300) {
+      board.update(ticker(50))
+      guard++
+    }
+    expect(state.fallingBlock).toBeNull() // 着地・固定まで進んだ。
+    expect(onEnterWater).toHaveBeenCalledTimes(1)
+  })
+
+  it('観点32 (ii): 水中から復元されたピースが着地すると block-land は鳴るが block-splash は鳴らない', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.5, velocity: 5 })
+    const playSfx = makeBoard(state)
+    const board = boards[boards.length - 1]
+
+    let guard = 0
+    while (state.fallingBlock !== null && guard < 300) {
+      board.update(ticker(50))
+      guard++
+    }
+    expect(state.fallingBlock).toBeNull()
+    expect(landSfxCount(playSfx)).toBe(1)
+    expect(splashSfxCount(playSfx)).toBe(0)
+  })
+
+  it('観点33: 2 つの盤面を交互に update しても、着水音は跨いだ盤面のマネージャにだけ記録される', () => {
+    const playA = vi.fn()
+    const playB = vi.fn()
+    const boardA = new PlayerBoard(
+      {},
+      { playSfx: playA } as unknown as SoundManager,
+      { rng: () => 0, chainStepDelayMs: 0 }
+    )
+    const boardB = new PlayerBoard(
+      {},
+      { playSfx: playB } as unknown as SoundManager,
+      { rng: () => 0, chainStepDelayMs: 0 }
+    )
+    boards.push(boardA, boardB)
+    const stateA = fallingState({ value: 2, col: 2, row: -0.55, velocity: 5 })
+    const stateB = fallingState({
+      value: 3,
+      col: 3,
+      row: SPAWN_ROW,
+      velocity: 0,
+    })
+    boardA.initWithState(stateA)
+    boardB.initWithState(stateB)
+
+    // 交互に進める: A だけが水面を跨ぐ。
+    boardA.update(ticker(50))
+    boardB.update(ticker(50))
+    boardA.update(ticker(50))
+    boardB.update(ticker(50))
+    expect(splashSfxCount(playA)).toBe(1)
+    expect(splashSfxCount(playB)).toBe(0)
+
+    // 次に B を空中明けから落下させて跨がせる (A も交互に進め続ける)。
+    boardB.update(ticker(AIR_PHASE_MS))
+    for (
+      let i = 0;
+      i < 200 && splashSfxCount(playB) < 1;
+      i++
+    ) {
+      boardB.update(ticker(50))
+      boardA.update(ticker(50))
+    }
+    expect(splashSfxCount(playB)).toBe(1)
+    expect(splashSfxCount(playA)).toBe(1)
   })
 })
