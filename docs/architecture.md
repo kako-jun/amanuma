@@ -969,4 +969,4 @@ ShaderFilter / displacement のような重い処理は本 Issue では使わず
 
 シングル盤面 (`GameScene.board`) は SceneManager の world に直接載り、対戦の表示器 3 つ (各プレイヤーのスコア + 共有の経過時間) と両盤面は `VersusScene` コンテナの子である。これらの可視切り替えはフッター (#132)・戻るボタン (#134) と同じく `setActiveScene(key)` に集約し、`gameScene.board.visible = key === 'single'` / `versusScene.visible = key === 'versus'` で、対応するゲーム画面がアクティブな間だけ表示する。
 
-背景: 修正前は盤面コンテナの visible を制御する仕組みが無く、ゲーム未開始 (起動直後) の盤面は `placeSingleBoard` が盤面サイズ 0 で早期 return するため world 原点 (0, 0) に残り、タイトル画面のカメラ (world 原点を画面左上に写す) に盤面の子のニキシー管スコア表示だけが入り込んで、タイトルロゴの左に見えていた。表示器だけを隠す対症はせず、盤面コンテナ自体を隠すのが本筋である。配置系 (`placeSingleBoard` / `refreshLayout`) は visible を触らないため、リサイズ・再配置で隠れた盤面が非ゲーム画面に蘇ることはない。再現は `src/scenes/titleScoreLeak146.test.ts` (最小版) に固定した。
+背景: 修正前は盤面コンテナの visible を制御する仕組みが無く、ゲーム未開始 (起動直後) の盤面は `placeSingleBoard` が盤面サイズ 0 で早期 return するため world 原点 (0, 0) に残り、タイトル画面のカメラ (world 原点を画面左上に写す) に盤面の子のニキシー管スコア表示だけが入り込んで、タイトルロゴの左に見えていた。表示器だけを隠す対症はせず、盤面コンテナ自体を隠すのが本筋である。配置系 (`placeSingleBoard` / `refreshLayout`) は visible を触らないため、リサイズ・再配置で隠れた盤面が非ゲーム画面に蘇ることはない。再現とコンテナ可視のシーンレベル回帰テスト ([C] 群) は `src/scenes/titleScoreLeak146.test.ts` に、配線側の静的ガード (T146 [S] 群) は `src/main.test.ts` に固定した。

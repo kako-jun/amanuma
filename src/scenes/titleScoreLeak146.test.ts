@@ -13,9 +13,11 @@
  *   無かった (Issue #132 のフッター / #134 の戻るボタンと同じく、
  *   `setActiveScene` に集約すべきライフサイクル制御の欠落)。
  *
- * 本ファイルは最小の再現であり、回帰テストの本編は別途追加される前提。
- * `main.ts` の bootstrap は import して実行できないため、配線の固定は
- * `main.test.ts` (Issue #134) と同じ静的ガード方式で行う。
+ * 本ファイルは機構の再現テストと、コンテナ可視のシーンレベル回帰
+ * テスト本編 ([C] 群) を収める。配線側の回帰は `src/main.test.ts` の
+ * T146 [S] 群が静的ガードで固定する。`main.ts` の bootstrap は import
+ * して実行できないため、配線の固定は `main.test.ts` (Issue #134) と
+ * 同じ静的ガード方式で行う。
  */
 import { describe, expect, it } from 'vitest'
 import type { Container } from 'pixi.js'
@@ -162,24 +164,21 @@ describe('Issue #146 [C]: コンテナ可視のシーンレベル回帰', () => 
     expect(gameScene.board.getBoardSize()).toEqual({ width: 0, height: 0 })
   })
 
-  it('T146-G3 [C]: 未初期化盤面 ({0,0}) では配置の早期 return 条件が成立し、visible はどちらの事前状態でも変わらない', () => {
-    // placeSingleBoard は bootstrap のクロージャ内にあり直接呼べないため、
-    // ここでは実物の盤面に対する早期 return の前提 (getBoardSize が 0) と、
-    // その分岐が visible に触れないことの等価物を固定する。[S] 側の
-    // 呼び出し順序は main.test.ts の T146-G3 が固定する。
-    for (const preState of [true, false]) {
-      const gameScene = new GameScene(null)
-      gameScene.board.visible = preState
-      const { width, height } = gameScene.board.getBoardSize()
-      expect({ width, height }).toEqual({ width: 0, height: 0 })
-      // placeSingleBoard の早期 return 条件そのもの。
-      const earlyReturn = width === 0 || height === 0
-      expect(earlyReturn).toBe(true)
-      // 早期 return では配置も可視も一切変わらない。
-      expect(gameScene.board.visible).toBe(preState)
-      expect(gameScene.board.x).toBe(0)
-      expect(gameScene.board.y).toBe(0)
-    }
+  it('T146-G3 [C]: 未初期化盤面の getBoardSize は {0,0} で、早期 return 条件 (width===0 || height===0) が成立する前提を固定する', () => {
+    // このテストは placeSingleBoard を呼ばない (bootstrap のクロージャ
+    // 内にあり直接呼べない)。固定するのは、その早期 return の前提条件
+    // の意味だけである: 構築直後の盤面は getBoardSize() が {0,0} を
+    // 返し、そこから導く width === 0 || height === 0 が true になる。
+    // placeSingleBoard が visible に触れないこと自体は、本テストでは
+    // なく src/main.test.ts の静的ガード T146-G1 が固定し、呼び出し
+    // 順序は同ファイルの T146-G3 [S] が固定する。
+    const gameScene = new GameScene(null)
+    const { width, height } = gameScene.board.getBoardSize()
+    expect({ width, height }).toEqual({ width: 0, height: 0 })
+    const earlyReturn = width === 0 || height === 0
+    expect(earlyReturn).toBe(true)
+    expect(gameScene.board.x).toBe(0)
+    expect(gameScene.board.y).toBe(0)
   })
 
   it('T146-G4: VersusScene.initWithStates はコンテナの visible を変えない (true/false 両方)', () => {
