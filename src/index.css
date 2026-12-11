@@ -66,6 +66,12 @@ body {
   display: none;
 }
 
+/* フッター自体の hidden (Issue #132: タイトル画面以外では隠す)。
+   .footer-meta の display: flex に hidden 属性が負けるため明示する。 */
+.footer-meta[hidden] {
+  display: none;
+}
+
 /* カウンタが非表示でもバージョンは常に右端 */
 .footer-meta #build-version {
   margin-left: auto;
