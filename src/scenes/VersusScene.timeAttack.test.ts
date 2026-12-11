@@ -1,0 +1,537 @@
+/**
+ * タイムアタック対戦の勝敗テスト (Issue #108)。
+ *
+ * 先に 777 を達成した側が勝ち、専用コールバック
+ * (onP1TimeAttackWin / onP2TimeAttackWin) が発火する。
+ * スコアアタック対戦は従来通り相手の gameover のみで決まるため、
+ * 777 消去では勝敗が確定しないことも確認する。
+ * あわせて共有の経過時間表示 (Issue #109) が、タイムアタックでは
+ * 両盤面の `state.elapsedMs` の最大値に同期し (state 駆動)、
+ * それ以外では従来通り表示器の内部時計で free-run することも固定する。
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Ticker } from 'pixi.js'
+import { VersusScene } from './VersusScene'
+import { createInitialGameState, type GameState } from '../types/GameState'
+import {
+  deserializeGameState,
+  serializeGameState,
+} from '../persistence/gameStateCodec'
+
+function ticker(deltaMS: number): Ticker {
+  return { deltaMS } as unknown as Ticker
+}
+
+const wait = (ms: number): Promise<void> =>
+  new Promise(resolve => setTimeout(resolve, ms))
+
+/** 着地で col2 に縦 777 が成立する盤面 (PlayerBoard.timeAttack テストと同型)。 */
+function sevenSetup(mode: GameState['mode']): GameState {
+  const state = createInitialGameState()
+  state.mode = mode
+  state.board[7][2] = 7
+  state.board[8][2] = 7
+  state.board[9][2] = 1
+  state.fallingBlock = { value: 7, col: 2, row: 6, velocity: 0 }
+  return state
+}
+
+function idleState(mode: GameState['mode']): GameState {
+  const state = createInitialGameState()
+  state.mode = mode
+  // 空中フェーズ (SPAWN_ROW) のまま止めておく (テスト中に着地しない)。
+  state.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
+  return state
+}
+
+/** はみ出しが残る着地でトップアウトする盤面 (消去は起きない)。 */
+function topOutSetup(mode: GameState['mode'], score = 0): GameState {
+  const state = createInitialGameState()
+  state.mode = mode
+  state.score = score
+  // はみ出しは自列が満杯でないと重力で沈んでしまうため col0 を満たす
+  // (値 2 の列は合計 7 の部分列を作らない)。
+  for (let r = 0; r < 10; r++) state.board[r][0] = 2
+  state.overflowCells = [{ value: 2, col: 0, row: -1 }]
+  state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+  return state
+}
+
+/**
+ * P2 のお邪魔 settle で 777 が成立する盤面 (TD108-VS-02)。
+ * col2 は 7,7,3,(空),7 で、値 4 のお邪魔が col3 の row7 に落ちると
+ * 3+4 が消え、重力で 777 が揃う。自分の落下ブロックは消去を起こさない。
+ */
+function garbage777SetupP2(): GameState {
+  const state = createInitialGameState()
+  state.mode = 'timeAttack'
+  state.board[5][2] = 7
+  state.board[6][2] = 7
+  state.board[7][2] = 3
+  state.board[9][2] = 7
+  state.board[8][3] = 1
+  state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+  return state
+}
+
+/**
+ * 1 ステップで大量消去してお邪魔を送る P1 盤面 (TD108-VS-02)。
+ * 3 行とも 77734: 横の特別消去 + 3+4 と、縦の 777 が同時に成立する。
+ * P1 自身が勝ってしまわないよう、P1 側はスコアアタックの state にする
+ * (盤面ごとにモードは独立、TD108-SER-09 と同じ前提)。
+ */
+function garbageSenderSetupP1(): GameState {
+  const state = createInitialGameState()
+  state.mode = 'scoreAttack'
+  for (const r of [7, 8, 9]) {
+    state.board[r] = [7, 7, 7, 3, 4]
+  }
+  state.fallingBlock = { value: 1, col: 0, row: 6, velocity: 0 }
+  return state
+}
+
+describe('VersusScene のタイムアタック (Issue #108)', () => {
+  let vs: VersusScene | null = null
+  afterEach(() => {
+    if (vs && !vs.destroyed) vs.destroy()
+    vs = null
+    vi.restoreAllMocks()
+  })
+
+  it('VS108-01: P1 が先に 777 を達成すると P1 のタイムアタック勝ちになる', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    const onP1TimeAttackWin = vi.fn()
+    const onP2TimeAttackWin = vi.fn()
+    vs = new VersusScene(
+      { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
+      null,
+      { chainStepDelayMs: 0 }
+    )
+    const p1 = sevenSetup('timeAttack')
+    const p2 = idleState('timeAttack')
+    vs.initWithStates(p1, p2)
+
+    vs.p1.update(ticker(16))
+    await wait(10)
+
+    expect(onP1TimeAttackWin).toHaveBeenCalledTimes(1)
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+    expect(onP2TimeAttackWin).not.toHaveBeenCalled()
+    expect(p1.status).toBe('cleared')
+  })
+
+  it('VS108-02: スコアアタックでは 777 消去でも勝敗は確定しない', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    const onP1TimeAttackWin = vi.fn()
+    vs = new VersusScene({ onP1Win, onP2Win, onP1TimeAttackWin }, null, {
+      chainStepDelayMs: 0,
+    })
+    const p1 = sevenSetup('scoreAttack')
+    const p2 = idleState('scoreAttack')
+    vs.initWithStates(p1, p2)
+
+    vs.p1.update(ticker(16))
+    await wait(10)
+
+    expect(onP1TimeAttackWin).not.toHaveBeenCalled()
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+    expect(p1.status).toBe('playing')
+  })
+
+  it('TD108-VS-01: P2 が先に 777 を達成すると P2 のタイムアタック勝ちになる (VS108-01 の対称)', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    const onP1TimeAttackWin = vi.fn()
+    const onP2TimeAttackWin = vi.fn()
+    vs = new VersusScene(
+      { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
+      null,
+      { chainStepDelayMs: 0 }
+    )
+    const p1 = idleState('timeAttack')
+    const p2 = sevenSetup('timeAttack')
+    vs.initWithStates(p1, p2)
+
+    vs.p2.update(ticker(16))
+    await wait(20)
+
+    expect(onP2TimeAttackWin).toHaveBeenCalledTimes(1)
+    expect(onP1TimeAttackWin).not.toHaveBeenCalled()
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+    expect(p2.status).toBe('cleared')
+    expect(p1.status).toBe('playing')
+  })
+
+  it('TD108-VS-02: P2 が受けたお邪魔の settle 連鎖で 777 が成立すると P2 の勝ちになる', async () => {
+    // お邪魔の値を全て 4 に固定する (PlayerBoard の rng は Math.random)。
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    const onP1TimeAttackWin = vi.fn()
+    const onP2TimeAttackWin = vi.fn()
+    vs = new VersusScene(
+      { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
+      null,
+      { chainStepDelayMs: 0 }
+    )
+    const p1 = garbageSenderSetupP1()
+    const p2 = garbage777SetupP2()
+    vs.initWithStates(p1, p2)
+
+    // P1 の大消去 → お邪魔が P2 の保留キューへ届く。
+    vs.p1.update(ticker(16))
+    await wait(30)
+    expect(vs.p2.getPendingGarbageIn().length).toBeGreaterThanOrEqual(4)
+    expect(p1.status).toBe('playing')
+
+    // P2 の着地 → settle 連鎖で 777 が成立する。
+    vs.p2.update(ticker(16))
+    await wait(30)
+
+    expect(onP2TimeAttackWin).toHaveBeenCalledTimes(1)
+    expect(onP1TimeAttackWin).not.toHaveBeenCalled()
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+    expect(p2.status).toBe('cleared')
+  })
+
+  it('TD108-VS-03: settle で未配置のお邪魔が残っても 777 が成立すれば勝ち (gameover にならない)', async () => {
+    // お邪魔の値を全て 4 に固定する (構築前に stub し、PlayerBoard の
+    // rng = Math.random が spy を掴むようにする)。
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    const onP2TimeAttackWin = vi.fn()
+    vs = new VersusScene({ onP1Win, onP2Win, onP2TimeAttackWin }, null, {
+      chainStepDelayMs: 0,
+    })
+    const p1 = idleState('timeAttack')
+    const p2 = garbage777SetupP2()
+    // col0 は満杯 (値 2 の列は合計 7 の部分列を作らない)。
+    for (let r = 0; r < 10; r++) p2.board[r][0] = 2
+    vs.initWithStates(p1, p2)
+    // 列巡回で 1 個目は満杯の col0 へ向かい未配置になる。
+    vs.p2.garbageReceived(4)
+
+    vs.p2.update(ticker(16))
+    await wait(30)
+
+    // col0 へ向かった 1 個は未配置のまま残るが、777 達成が優先される。
+    expect(p2.status).toBe('cleared')
+    expect(onP2TimeAttackWin).toHaveBeenCalledTimes(1)
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+  })
+
+  it('TD108-VS-04a: P1 の TA 勝ちで確定した後は P2 が gameover しても追加通知は無い', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    const onP1TimeAttackWin = vi.fn()
+    const onP2TimeAttackWin = vi.fn()
+    vs = new VersusScene(
+      { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
+      null,
+      { chainStepDelayMs: 0 }
+    )
+    const p1 = sevenSetup('timeAttack')
+    const p2 = idleState('timeAttack')
+    vs.initWithStates(p1, p2)
+
+    vs.p1.update(ticker(16))
+    await wait(20)
+    expect(onP1TimeAttackWin).toHaveBeenCalledTimes(1)
+
+    // 勝敗確定後に P2 をトップアウトさせても、何も追加で発火しない。
+    const p2b = topOutSetup('timeAttack')
+    vs.p2.initWithState(p2b)
+    vs.p2.update(ticker(16))
+    await wait(20)
+
+    expect(p2b.status).toBe('gameover')
+    expect(onP1TimeAttackWin).toHaveBeenCalledTimes(1)
+    expect(onP2TimeAttackWin).not.toHaveBeenCalled()
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+  })
+
+  it('TD108-VS-04b: P2 の gameover で P1 の通常勝ちが確定した後は P1 が 777 を達成しても TA 勝ち通知は無い', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    const onP1TimeAttackWin = vi.fn()
+    vs = new VersusScene({ onP1Win, onP2Win, onP1TimeAttackWin }, null, {
+      chainStepDelayMs: 0,
+    })
+    const p1 = idleState('timeAttack')
+    const p2 = topOutSetup('timeAttack')
+    vs.initWithStates(p1, p2)
+
+    vs.p2.update(ticker(16))
+    await wait(20)
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+
+    const p1b = sevenSetup('timeAttack')
+    vs.p1.initWithState(p1b)
+    vs.p1.update(ticker(16))
+    await wait(20)
+
+    expect(p1b.status).toBe('cleared')
+    expect(onP1TimeAttackWin).not.toHaveBeenCalled()
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+    expect(onP2Win).not.toHaveBeenCalled()
+  })
+
+  it('TD108-VS-05: 両盤面が同じ tick で 777 を達成すると勝者は P1 で通知は 1 回だけ', async () => {
+    const onP1TimeAttackWin = vi.fn()
+    const onP2TimeAttackWin = vi.fn()
+    vs = new VersusScene({ onP1TimeAttackWin, onP2TimeAttackWin }, null, {
+      chainStepDelayMs: 0,
+    })
+    const p1 = sevenSetup('timeAttack')
+    const p2 = sevenSetup('timeAttack')
+    vs.initWithStates(p1, p2)
+
+    vs.update(ticker(16))
+    await wait(30)
+
+    expect(p1.status).toBe('cleared')
+    expect(p2.status).toBe('cleared')
+    expect(onP1TimeAttackWin).toHaveBeenCalledTimes(1)
+    expect(onP2TimeAttackWin).not.toHaveBeenCalled()
+  })
+
+  it('TD108-VS-06: スコアアタック対戦は高スコア側がトップアウトしても相手の勝ち (スコア比較なし)', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    const onP1TimeAttackWin = vi.fn()
+    const onP2TimeAttackWin = vi.fn()
+    vs = new VersusScene(
+      { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
+      null,
+      { chainStepDelayMs: 0 }
+    )
+    const p1 = topOutSetup('scoreAttack', 9999)
+    const p2 = idleState('scoreAttack')
+    p2.score = 10
+    vs.initWithStates(p1, p2)
+
+    vs.p1.update(ticker(16))
+    await wait(20)
+
+    expect(onP2Win).toHaveBeenCalledTimes(1)
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP1TimeAttackWin).not.toHaveBeenCalled()
+    expect(onP2TimeAttackWin).not.toHaveBeenCalled()
+  })
+
+  it('TD108-VS-06 (鏡像): スコアアタック対戦で P2 がトップアウトすると P1 の勝ち', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    vs = new VersusScene({ onP1Win, onP2Win }, null, {
+      chainStepDelayMs: 0,
+    })
+    const p1 = idleState('scoreAttack')
+    const p2 = topOutSetup('scoreAttack', 9999)
+    p1.score = 10
+    vs.initWithStates(p1, p2)
+
+    vs.p2.update(ticker(16))
+    await wait(20)
+
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+    expect(onP2Win).not.toHaveBeenCalled()
+  })
+
+  it('TD108-VS-07: タイムアタック対戦のトップアウトは通常勝ちで、TA 勝ち通知は出ない', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    const onP1TimeAttackWin = vi.fn()
+    const onP2TimeAttackWin = vi.fn()
+    vs = new VersusScene(
+      { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
+      null,
+      { chainStepDelayMs: 0 }
+    )
+    const p1 = topOutSetup('timeAttack')
+    const p2 = idleState('timeAttack')
+    vs.initWithStates(p1, p2)
+
+    vs.p1.update(ticker(16))
+    await wait(20)
+
+    expect(onP2Win).toHaveBeenCalledTimes(1)
+    expect(onP2TimeAttackWin).not.toHaveBeenCalled()
+    expect(onP1TimeAttackWin).not.toHaveBeenCalled()
+    expect(onP1Win).not.toHaveBeenCalled()
+  })
+
+  it('TD108-VS-08: お題モード対戦では 777 消去でも勝敗は確定しない', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    const onP1TimeAttackWin = vi.fn()
+    vs = new VersusScene({ onP1Win, onP2Win, onP1TimeAttackWin }, null, {
+      chainStepDelayMs: 0,
+    })
+    const p1 = sevenSetup('puzzle')
+    const p2 = idleState('puzzle')
+    vs.initWithStates(p1, p2)
+
+    vs.p1.update(ticker(16))
+    await wait(20)
+
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+    expect(onP1TimeAttackWin).not.toHaveBeenCalled()
+    expect(p1.status).toBe('playing')
+    expect(p1.fallingBlock).not.toBeNull()
+  })
+
+  it('TD108-VS-09: onP1TimeAttackWin 未指定時は onP1Win で代替される', async () => {
+    const onP1Win = vi.fn()
+    vs = new VersusScene({ onP1Win }, null, { chainStepDelayMs: 0 })
+    const p1 = sevenSetup('timeAttack')
+    const p2 = idleState('timeAttack')
+    vs.initWithStates(p1, p2)
+
+    vs.p1.update(ticker(16))
+    await wait(20)
+
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+    expect(p1.status).toBe('cleared')
+  })
+
+  it('TD108-VS-09 (鏡像): onP2TimeAttackWin 未指定時は onP2Win で代替される', async () => {
+    const onP2Win = vi.fn()
+    vs = new VersusScene({ onP2Win }, null, { chainStepDelayMs: 0 })
+    const p1 = idleState('timeAttack')
+    const p2 = sevenSetup('timeAttack')
+    vs.initWithStates(p1, p2)
+
+    vs.p2.update(ticker(16))
+    await wait(20)
+
+    expect(onP2Win).toHaveBeenCalledTimes(1)
+    expect(p2.status).toBe('cleared')
+  })
+})
+
+describe('VersusScene の共有経過時間表示 (Issue #108 × #109)', () => {
+  let vs: VersusScene | null = null
+  afterEach(() => {
+    if (vs && !vs.destroyed) vs.destroy()
+    vs = null
+    vi.restoreAllMocks()
+  })
+
+  function timeDisplayOf(s: VersusScene) {
+    return (
+      s as unknown as {
+        timeDisplay: import('./NixieScoreDisplay').NixieScoreDisplay
+      }
+    ).timeDisplay
+  }
+
+  it('VS108-TIME-01: 復元したタイムアタック対戦は update 前から両盤面 elapsedMs の最大値を表示する', () => {
+    vs = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1 = idleState('timeAttack')
+    p1.elapsedMs = 30_000
+    const p2 = idleState('timeAttack')
+    p2.elapsedMs = 65_000
+    vs.initWithStates(p1, p2)
+
+    // initWithStates の reset → 最大値への同期で、update 前から 01:05。
+    expect(timeDisplayOf(vs).getElapsedMs()).toBe(65_000)
+    expect(timeDisplayOf(vs).getTimeString()).toBe('01:05')
+  })
+
+  it('VS108-TIME-02: 片方の盤面が終端して elapsedMs が凍結しても、共有表示はプレイ中の盤面 (最大値) に追随する', () => {
+    vs = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    // P1 は終端済み: elapsedMs は 90 秒で凍結している。
+    const p1 = idleState('timeAttack')
+    p1.elapsedMs = 90_000
+    p1.status = 'gameover'
+    // P2 はプレイ中: elapsedMs は 0 から進む。
+    const p2 = idleState('timeAttack')
+    p2.elapsedMs = 0
+    vs.initWithStates(p1, p2)
+    expect(timeDisplayOf(vs).getElapsedMs()).toBe(90_000)
+
+    // P2 が 10 秒進んでも最大値は凍結した P1 の 90 秒のまま。
+    // 表示器の内部時計が free-run していたら 90 + 10 = 100 秒になる。
+    vs.update(ticker(10_000))
+    expect(p2.elapsedMs).toBe(10_000)
+    expect(p1.elapsedMs).toBe(90_000)
+    expect(timeDisplayOf(vs).getElapsedMs()).toBe(90_000)
+    expect(timeDisplayOf(vs).getTimeString()).toBe('01:30')
+
+    // プレイ中の P2 が P1 を追い越したら、表示は P2 に追随する。
+    p2.elapsedMs = 95_000
+    vs.update(ticker(16))
+    expect(p2.elapsedMs).toBe(95_016)
+    expect(timeDisplayOf(vs).getElapsedMs()).toBe(95_016)
+    expect(timeDisplayOf(vs).getTimeString()).toBe('01:35')
+  })
+
+  it('VS108-TIME-03: タイムアタック以外 (スコアアタック) の対戦では共有表示は従来通り内部時計で free-run する', () => {
+    vs = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1 = idleState('scoreAttack')
+    p1.elapsedMs = 60_000
+    const p2 = idleState('scoreAttack')
+    p2.elapsedMs = 60_000
+    vs.initWithStates(p1, p2)
+
+    // state.elapsedMs へは同期せず、表示器の内部時計は 0 から始まる。
+    expect(timeDisplayOf(vs).getElapsedMs()).toBe(0)
+    expect(timeDisplayOf(vs).getTimeString()).toBe('00:00')
+
+    // フレーム時間ぶんだけ内部時計が進む (state 側は 65 秒になるが、
+    // 表示はそちらには同期しない)。
+    vs.update(ticker(5_000))
+    expect(p1.elapsedMs).toBe(65_000)
+    expect(timeDisplayOf(vs).getElapsedMs()).toBe(5_000)
+    expect(timeDisplayOf(vs).getTimeString()).toBe('00:05')
+  })
+})
+
+describe('VersusScene の再開時の盤面独立性 (TD108, Issue #108)', () => {
+  let vs: VersusScene | null = null
+  afterEach(() => {
+    if (vs && !vs.destroyed) vs.destroy()
+    vs = null
+  })
+
+  it('TD108-SER-09: 対戦の再開では盤面ごとに異なるモードの state をそのまま使える', async () => {
+    const onP1TimeAttackWin = vi.fn()
+    const onP2TimeAttackWin = vi.fn()
+    vs = new VersusScene({ onP1TimeAttackWin, onP2TimeAttackWin }, null, {
+      chainStepDelayMs: 0,
+    })
+    // P1 はタイムアタック、P2 はスコアアタックという不一致な組で再開する。
+    const p1 = sevenSetup('timeAttack')
+    const p2 = sevenSetup('scoreAttack')
+    const r1 = deserializeGameState(serializeGameState(p1))
+    const r2 = deserializeGameState(serializeGameState(p2))
+    expect(r1).not.toBeNull()
+    expect(r2).not.toBeNull()
+    if (!r1 || !r2) return
+    vs.initWithStates(r1, r2)
+
+    // P2 (スコアアタック) が先に 777 を消しても勝敗は確定しない。
+    vs.p2.update(ticker(16))
+    await wait(20)
+    expect(r2.status).toBe('playing')
+    expect(onP2TimeAttackWin).not.toHaveBeenCalled()
+    expect(onP1TimeAttackWin).not.toHaveBeenCalled()
+
+    // P1 (タイムアタック) の 777 は P1 の勝ちになる。
+    vs.p1.update(ticker(16))
+    await wait(20)
+    expect(r1.status).toBe('cleared')
+    expect(onP1TimeAttackWin).toHaveBeenCalledTimes(1)
+    expect(onP2TimeAttackWin).not.toHaveBeenCalled()
+  })
+})

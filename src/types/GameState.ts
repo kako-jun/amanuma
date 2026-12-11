@@ -85,6 +85,28 @@ export interface FallingBlock {
 export type GameStatus = 'playing' | 'paused' | 'cleared' | 'gameover'
 
 /**
+ * ゲームモード (Issue #108)。直交する 3 軸のうちの 1 つ:
+ * モード / シングル・対戦 / 難易度は互いに独立に選べる。
+ *
+ * - `puzzle`: 従来のお題モード (スコア制、水面ルールのみで終了)。
+ * - `timeAttack`: タイムアタック。7 を 3 つ以上連続させた消去 (777) を
+ *   初めて成立させた時点でラン終了。シングルは経過時間が結果、
+ *   対戦は先に達成した側の勝ち。
+ * - `scoreAttack`: スコアアタック。エンドレス (お題のターゲットは無効)、
+ *   水面ルールでトップアウトするまでスコアを競う。対戦も従来通り
+ *   先にトップアウトした側の負け (スコア比較はしない — 既存の対戦
+ *   勝敗形式との一貫性を優先した判断、docs/rules.md 参照)。
+ */
+export type GameMode = 'puzzle' | 'timeAttack' | 'scoreAttack'
+
+/**
+ * 難易度 (Issue #108)。お題の難易度分類 (Issue #53 の
+ * `PuzzleDifficulty` と同じ値域) をラン設定として保持するための型。
+ * 開始盤面はこの難易度に分類されたお題プールから選ぶ。
+ */
+export type GameDifficulty = 'easy' | 'normal' | 'hard'
+
+/**
  * はみ出しセル 1 個 (Issue #71 の `OverflowBlock` を Issue #110 で一般化)。
  *
  * 満杯列 (最上段 row 0 が占有) の上に着地したセルは盤面に入らず、
@@ -127,6 +149,25 @@ export interface GameState {
   score: number
   chainCount: number
   status: GameStatus
+  /**
+   * ゲームモード (Issue #108)。任意項目: 無い場合は `'puzzle'` として
+   * 扱う (Issue #108 以前の state / セーブとの後方互換。純粋関数
+   * `gameModeOf` が正規化する)。プリミティブのみで保持するため
+   * GameState の直列化可能性は保たれる (codec は任意項目として検証する)。
+   */
+  mode?: GameMode
+  /**
+   * 難易度 (Issue #108)。任意項目: 無い場合は `'easy'` として扱う
+   * (`gameDifficultyOf` が正規化)。モードとは直交し、開始盤面プールの
+   * 選択にだけ効く。
+   */
+  difficulty?: GameDifficulty
+  /**
+   * プレイ経過時間 [ms] (Issue #108)。タイムアタックの結果。
+   * `status === 'playing'` の間だけ PlayerBoard が加算し、ポーズ中・
+   * 終端後は止まる。任意項目: 無い場合は 0 として扱う。
+   */
+  elapsedMs?: number
 }
 
 export const DEFAULT_COLS = 5
@@ -166,5 +207,8 @@ export function createInitialGameState(): GameState {
     score: 0,
     chainCount: 0,
     status: 'playing',
+    mode: 'puzzle',
+    difficulty: 'easy',
+    elapsedMs: 0,
   }
 }

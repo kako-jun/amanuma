@@ -14,6 +14,8 @@ import type {
   BlockValue,
   BoardCell,
   GameState,
+  GameDifficulty,
+  GameMode,
   QueuedPiece,
 } from '../types/GameState'
 import { createEmptyBoard } from '../types/GameState'
@@ -99,8 +101,21 @@ function formatClassificationValue(value: unknown): string {
  *
  * 不正な場合は `{ ok: false, error }` を返す (throw しない)。
  */
+/**
+ * ラン設定 (Issue #108)。モードと難易度は直交する軸として
+ * 別々に渡す。省略時は従来通り `puzzle` / `easy` (既定値) になる。
+ * 開始盤面そのもの (board / nextBlocks) はモードによらずお題のまま:
+ * スコアアタックでも開始盤面は難易度プールのお題を使い、
+ * `targetBlocks` は全モードで情報用途のみ (ターゲットとしては無効)。
+ */
+export interface RunConfig {
+  mode?: GameMode
+  difficulty?: GameDifficulty
+}
+
 export function buildGameStateFromPuzzle(
-  puzzle: PuzzleDefinition
+  puzzle: PuzzleDefinition,
+  run?: RunConfig
 ): PuzzleLoadResult {
   if (!Number.isInteger(puzzle.cols) || puzzle.cols <= 0) {
     return {
@@ -221,6 +236,10 @@ export function buildGameStateFromPuzzle(
     score: 0,
     chainCount: 0,
     status: 'playing',
+    // ラン設定 (Issue #108): プリミティブのみで保持し、直列化可能に保つ。
+    mode: run?.mode ?? 'puzzle',
+    difficulty: run?.difficulty ?? 'easy',
+    elapsedMs: 0,
   }
 
   return { ok: true, state, puzzle }

@@ -110,6 +110,76 @@ describe('ResultScene', () => {
   })
 })
 
+describe('ResultScene の経過時間表示 (TD108-TIME-05, Issue #108)', () => {
+  interface ResultInternals {
+    headline: Text
+    scoreText: Text | null
+  }
+  const internals = (s: ResultScene): ResultInternals =>
+    s as unknown as ResultInternals
+
+  const scenes: ResultScene[] = []
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  function build(opts: {
+    kind: ResultKind
+    score?: number
+    elapsedMs?: number
+  }): ResultScene {
+    const s = new ResultScene({
+      ...opts,
+      onRestart: () => {},
+      onTitle: () => {},
+    })
+    scenes.push(s)
+    return s
+  }
+
+  function allTexts(s: ResultScene): string[] {
+    return s.children
+      .filter((c): c is Text => c instanceof Text)
+      .map(c => c.text)
+  }
+
+  it('TD108-TIME-05a: timeAttack は見出し「777達成!」と TIME: 1:01.001 を出す', () => {
+    const s = build({ kind: 'timeAttack', elapsedMs: 61001 })
+    expect(internals(s).headline.text).toBe('777達成!')
+    expect(internals(s).scoreText?.text).toBe('TIME: 1:01.001')
+  })
+
+  it('TD108-TIME-05b: gameover でも elapsedMs があれば TIME 行になる (SCORE ではない)', () => {
+    const s = build({ kind: 'gameover', elapsedMs: 5000 })
+    expect(internals(s).headline.text).toBe('ゲームオーバー')
+    expect(internals(s).scoreText?.text).toBe('TIME: 0:05.000')
+    expect(allTexts(s).some(t => t.startsWith('SCORE:'))).toBe(false)
+  })
+
+  it('TD108-TIME-05c: win / lose でも elapsedMs があれば TIME 行になる', () => {
+    const win = build({ kind: 'win', elapsedMs: 5000 })
+    expect(internals(win).headline.text).toBe('あなたの勝ち')
+    expect(internals(win).scoreText?.text).toBe('TIME: 0:05.000')
+    const lose = build({ kind: 'lose', elapsedMs: 5000 })
+    expect(internals(lose).headline.text).toBe('あなたの負け')
+    expect(internals(lose).scoreText?.text).toBe('TIME: 0:05.000')
+  })
+
+  it('TD108-TIME-05d: score と elapsedMs の両方があれば TIME が優先される', () => {
+    const s = build({ kind: 'gameover', score: 999, elapsedMs: 5000 })
+    expect(internals(s).scoreText?.text).toBe('TIME: 0:05.000')
+    expect(allTexts(s).some(t => t.startsWith('SCORE:'))).toBe(false)
+  })
+
+  it('TD108-TIME-05e: gameover で score だけなら SCORE 行のみで TIME は出ない', () => {
+    const s = build({ kind: 'gameover', score: 1234 })
+    expect(internals(s).scoreText?.text).toBe('SCORE: 1234')
+    expect(allTexts(s).some(t => t.startsWith('TIME:'))).toBe(false)
+  })
+})
+
 describe('ResultScene 入力猶予期間 (Issue #83)', () => {
   // DI した now を進める方式 (実時間 wait は使わない)。
   let t = 0

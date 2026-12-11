@@ -18,14 +18,22 @@ import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_PRIMARY, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 import type { SoundManager } from '../audio/SoundManager'
 import { resultLayout, type LayoutMode, type ResultLayout } from './layout'
+import { formatElapsedMs } from '../game/mode'
 
 // Issue #83: スコア制への是正で現行ルールから 'cleared' 結果は発生しなくなったが、
 // 将来のパズルモード用に kind としては残す (GameStatus の 'cleared' と同じ理由)。
-export type ResultKind = 'cleared' | 'gameover' | 'win' | 'lose'
+// Issue #108: 'timeAttack' はタイムアタックの 777 達成結果 (経過時間を表示)。
+export type ResultKind = 'cleared' | 'gameover' | 'win' | 'lose' | 'timeAttack'
 
 export interface ResultSceneOptions {
   kind: ResultKind
   score?: number
+  /**
+   * 経過時間 [ms] (Issue #108)。渡された場合はスコア行の位置に
+   * `TIME: M:SS.mmm` を表示する。score と両方渡された場合は
+   * 経過時間を優先する (タイムアタックの結果は時間)。
+   */
+  elapsedMs?: number
   onRestart: () => void
   onTitle: () => void
   /**
@@ -82,6 +90,8 @@ function headlineText(kind: ResultKind): string {
       return 'あなたの勝ち'
     case 'lose':
       return 'あなたの負け'
+    case 'timeAttack':
+      return '777達成!'
   }
 }
 
@@ -117,6 +127,7 @@ export class ResultScene extends Container {
           break
         case 'cleared':
         case 'gameover':
+        case 'timeAttack':
           // PlayerBoard 側で発火済み。ここでは鳴らさない。
           break
       }
@@ -146,10 +157,17 @@ export class ResultScene extends Container {
     this.headline = headline
     this.addChild(headline)
 
-    // スコア (任意)。
-    if (opts.score !== undefined) {
+    // スコア / 経過時間 (任意)。表示文はモードで決まる: タイムアタックは
+    // 経過時間、それ以外はスコア (Issue #108)。位置・スタイルは共通。
+    const detailText =
+      opts.elapsedMs !== undefined
+        ? `TIME: ${formatElapsedMs(opts.elapsedMs)}`
+        : opts.score !== undefined
+          ? `SCORE: ${opts.score}`
+          : null
+    if (detailText !== null) {
       const score = new Text({
-        text: `SCORE: ${opts.score}`,
+        text: detailText,
         style: {
           fontFamily: 'Inter, system-ui, sans-serif',
           fontSize: 24,
