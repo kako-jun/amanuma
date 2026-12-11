@@ -17,7 +17,10 @@ Method: band-limited periodic cross-fade plus a global tone restore.
    boundary are neighbouring pixels of the original photo, so the wrap
    is exactly as continuous as the image interior. The shifted copies'
    own wrap discontinuities sit at distance S from the seam, where
-   their weight is 0 (S is kept >= BAND_PX).
+   their weight is 0 for the shifts used here, and <= ~0.0002 in the
+   worst boundary case (S = BAND_PX, where the discontinuity spans
+   indices S-1/S and index S-1 carries weight
+   cos^2(pi * 127/256) ~= 0.00015). (S is kept >= BAND_PX.)
 2. The shifts are chosen per axis as the ones whose seam line (the
    neighbour pair the wrap lands on) has the smallest mean absolute
    difference in the source, so the residual wrap step is minimal.
@@ -29,12 +32,33 @@ Method: band-limited periodic cross-fade plus a global tone restore.
    simply scale by the same factor as interior differences).
 
 Usage:
-    python3 tools/make-caustics-seamless.py
+    python3 tools/make-caustics-seamless.py [input] [output] [--force]
 
-Reads src/assets/caustics.jpg, prints seam metrics before and after, and
-overwrites it in place as JPEG quality 92. Requires: Pillow, numpy.
+With no arguments, reads src/assets/caustics.jpg and overwrites it in
+place as JPEG quality 92; [input] defaults to that asset and [output]
+defaults to [input]. Seam metrics are printed before and after.
+
+REGENERATION PRECONDITION: the input must be the ORIGINAL,
+not-yet-seamless photo. The committed asset is already this script's
+output, and re-processing it silently degrades it (a second blend plus
+another lossy JPEG generation) while still passing every gate. To
+regenerate, first restore the original pre-#104 asset from git history,
+then run the script on it:
+
+    git show <pre-#104-commit>:src/assets/caustics.jpg > /tmp/caustics-orig.jpg
+    python3 tools/make-caustics-seamless.py /tmp/caustics-orig.jpg src/assets/caustics.jpg
+
+Guard: if the input already satisfies the seamless bound
+(wrapX <= 1.5 * interiorX and wrapY <= 1.5 * interiorY), the script
+prints a warning and exits non-zero WITHOUT writing anything. Pass
+--force to override (e.g. for tests); the result is degraded relative
+to a single pass over the original.
+
+Requires: Pillow, numpy.
 """
 
+import argparse
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -107,7 +131,9 @@ def make_seamless(rgb: np.ndarray, gray: np.ndarray) -> np.ndarray:
 
     # Global affine restore of the source's grayscale mean/std. The same
     # scale/offset is applied to every channel, so the grayscale of the
-    # result is exactly s * (grayscale of the blend) + t before clipping.
+    # result is s * (grayscale of the blend) + t, modulo the uint8
+    # rounding/clipping of the round-trip used to compute blended_gray
+    # (and any clipping of the final result).
     blended_gray = np.asarray(
         Image.fromarray(np.clip(np.rint(out), 0, 255).astype(np.uint8)).convert("L"),
         dtype=np.float64,
@@ -117,20 +143,76 @@ def make_seamless(rgb: np.ndarray, gray: np.ndarray) -> np.ndarray:
     return out * scale + offset
 
 
-def main() -> None:
-    img = Image.open(ASSET).convert("RGB")
+def looks_seamless(m: dict) -> bool:
+    """True when the wrap discontinuities already satisfy the seamless
+    bound used by the regression gate (wrap <= 1.5x interior, per axis)."""
+    return m["wrapX"] <= 1.5 * m["interiorX"] and m["wrapY"] <= 1.5 * m["interiorY"]
+
+
+def parse_args(argv=None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Make a caustics photo tile seamlessly (Issue #104). "
+        "The input must be the original, not-yet-seamless photo; see the "
+        "module docstring for the regeneration precondition."
+    )
+    parser.add_argument(
+        "input",
+        nargs="?",
+        type=Path,
+        default=ASSET,
+        help="input image (default: src/assets/caustics.jpg)",
+    )
+    parser.add_argument(
+        "output",
+        nargs="?",
+        type=Path,
+        default=None,
+        help="output image (default: same as input, overwritten in place)",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="process even if the input already looks seamless "
+        "(degrades the asset: double blend + another lossy JPEG "
+        "generation; only for tests or deliberate re-processing)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    src = args.input
+    dst = args.output if args.output is not None else src
+
+    img = Image.open(src).convert("RGB")
     rgb = np.asarray(img, dtype=np.float64)
     gray_before = np.asarray(img.convert("L"), dtype=np.float64)
-    print_metrics("before", seam_metrics(gray_before))
+    before = seam_metrics(gray_before)
+    print_metrics("before", before)
+
+    if looks_seamless(before) and not args.force:
+        print(
+            "warning: input already looks seamless "
+            f"(wrapX={before['wrapX']:.2f} <= 1.5 * interiorX="
+            f"{1.5 * before['interiorX']:.2f}, wrapY={before['wrapY']:.2f} "
+            f"<= 1.5 * interiorY={1.5 * before['interiorY']:.2f}); "
+            "re-processing would degrade it (double blend + another lossy "
+            "JPEG generation), so nothing was written. To regenerate, "
+            "first restore the original pre-#104 asset from git history "
+            "(see the module docstring). Pass --force to process anyway.",
+            file=sys.stderr,
+        )
+        return 1
 
     out = make_seamless(rgb, gray_before)
     out_u8 = np.clip(np.rint(out), 0, 255).astype(np.uint8)
-    Image.fromarray(out_u8, mode="RGB").save(ASSET, format="JPEG", quality=92)
+    Image.fromarray(out_u8, mode="RGB").save(dst, format="JPEG", quality=92)
 
     # Re-read the saved JPEG so the "after" metrics reflect the actual asset.
-    saved_gray = np.asarray(Image.open(ASSET).convert("L"), dtype=np.float64)
+    saved_gray = np.asarray(Image.open(dst).convert("L"), dtype=np.float64)
     print_metrics("after ", seam_metrics(saved_gray))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

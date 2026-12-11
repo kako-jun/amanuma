@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Regression tests for tools/make-caustics-seamless.py (Issue #104).
 
-MANUAL / PRE-MERGE GATE ONLY: this file is NOT wired into CI.
-CI for this repo is Node-only (vitest), so these Python tests never run
-there; run them by hand before merging changes to the caustics asset or
-to the generator script:
+This gate runs in CI (the `caustics-gate` job in
+.github/workflows/ci.yml) and can also be run by hand before merging
+changes to the caustics asset or to the generator script:
 
     python3 tools/test_make_caustics_seamless.py
 
@@ -22,9 +21,16 @@ What is pinned here:
      are exactly the affine-mapped originals.
   5. Idempotence: re-processing the already-seamless asset keeps it
      within the same bounds (in memory only; the file is not touched).
+  6. Regeneration guard: the generator CLI refuses an already-seamless
+     input without --force (file left byte-identical, non-zero exit)
+     and processes a copy normally with --force.
 """
 
 import importlib.util
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -32,6 +38,7 @@ import numpy as np
 from PIL import Image
 
 TOOLS_DIR = Path(__file__).resolve().parent
+SCRIPT = TOOLS_DIR / "make-caustics-seamless.py"
 ASSET = TOOLS_DIR.parent / "src" / "assets" / "caustics.jpg"
 BAND_PX = 128
 
@@ -177,6 +184,43 @@ class MakeSeamlessEndToEnd(unittest.TestCase):
         self.assertGreater(scale, 0.0)
         residuals = np.abs(centre_out - (scale * centre_in + offset))
         self.assertLess(float(residuals.max()), 1.0)
+
+
+class AlreadySeamlessGuard(unittest.TestCase):
+    """The generator must not silently re-process its own output: the
+    committed asset is already seamless, so the CLI has to refuse it
+    without --force and leave the file byte-identical."""
+
+    def _run_cli(self, *argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *argv],
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+
+    def test_cli_refuses_already_seamless_input_without_force(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "caustics.jpg"
+            shutil.copyfile(ASSET, copy)
+            before_bytes = copy.read_bytes()
+            proc = self._run_cli(str(copy))
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("already looks seamless", proc.stderr)
+            self.assertEqual(copy.read_bytes(), before_bytes)
+
+    def test_cli_force_processes_a_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "caustics.jpg"
+            shutil.copyfile(ASSET, copy)
+            before_bytes = copy.read_bytes()
+            proc = self._run_cli(str(copy), "--force")
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertNotEqual(copy.read_bytes(), before_bytes)
+            gray = np.asarray(
+                Image.open(copy).convert("L"), dtype=np.float64
+            )
+            assert_seamless(self, gen.seam_metrics(gray))
 
 
 if __name__ == "__main__":
