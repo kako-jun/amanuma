@@ -709,6 +709,12 @@ export class BoardRenderer extends Container {
           )
         }
         this.drawBlock(fv.x + sway, fv.y, 0, falling.value, textIndex)
+      } else {
+        // 抑止中も textIndex は進める (スロット予約) が、末尾の未使用
+        // テキスト掃除は textIndex 以降しか隠さないため、予約した
+        // スロットはここで明示的に隠す。前フレームの数字が残ると
+        // 非ガラス経路で二重表示になる。
+        this.textPool[textIndex].visible = false
       }
       textIndex++
     } else {
