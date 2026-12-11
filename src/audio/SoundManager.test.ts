@@ -265,3 +265,157 @@ describe('SoundManager', () => {
     })
   })
 })
+
+/**
+ * 合成 SFX の統合テスト (Issue #106)。
+ *
+ * AudioContext を最小限モックし、block-land / block-clear が mp3 ファイル
+ * ではなく WebAudio 合成で鳴ること、注入した乱数で音程が変わること、
+ * 他キーは従来通りファイル再生であることを検証する。
+ */
+describe('SoundManager 合成 SFX (Issue #106)', () => {
+  interface OscRec {
+    type: string
+    frequency: { value: number }
+  }
+  interface CtxRec {
+    oscillators: OscRec[]
+    bufferSources: unknown[]
+  }
+  let ctxInstances: CtxRec[] = []
+  let originalAudioContext: unknown
+
+  class MockAudioContext {
+    currentTime = 0
+    sampleRate = 48000
+    state = 'running'
+    destination = {}
+    oscillators: OscRec[] = []
+    bufferSources: unknown[] = []
+    constructor() {
+      ctxInstances.push(this)
+    }
+    resume(): Promise<void> {
+      return Promise.resolve()
+    }
+    close(): Promise<void> {
+      return Promise.resolve()
+    }
+    createOscillator(): unknown {
+      const osc = {
+        type: 'sine',
+        frequency: { value: 0 },
+        connect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+      }
+      this.oscillators.push(osc)
+      return osc
+    }
+    createGain(): unknown {
+      return {
+        gain: {
+          value: 0,
+          setValueAtTime: vi.fn(),
+          setTargetAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+      }
+    }
+    createBufferSource(): unknown {
+      const src = { buffer: null, connect: vi.fn(), start: vi.fn() }
+      this.bufferSources.push(src)
+      return src
+    }
+    createBuffer(
+      _channels: number,
+      len: number
+    ): { getChannelData: () => Float32Array } {
+      return { getChannelData: () => new Float32Array(len) }
+    }
+    createBiquadFilter(): unknown {
+      return {
+        type: 'lowpass',
+        frequency: { value: 0 },
+        Q: { value: 0 },
+        connect: vi.fn(),
+      }
+    }
+  }
+
+  beforeEach(() => {
+    setupAudioMock()
+    ctxInstances = []
+    originalAudioContext = (window as unknown as { AudioContext?: unknown })
+      .AudioContext
+    ;(window as unknown as { AudioContext: unknown }).AudioContext =
+      MockAudioContext
+  })
+
+  afterEach(() => {
+    restoreAudioMock()
+    ;(window as unknown as { AudioContext?: unknown }).AudioContext =
+      originalAudioContext
+  })
+
+  it('block-land は Audio 要素を作らず WebAudio 合成で鳴る', () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playSfx('block-land')
+    expect(created.length).toBe(0)
+    expect(ctxInstances.length).toBe(1)
+    // 主打撃 3 パーシャル + 副打撃 3 パーシャル。
+    const oscs = ctxInstances[0].oscillators
+    expect(oscs.length).toBe(6)
+    // rand = 0 → 基本周波数 2400Hz、比 1 / 2.76 / 5.40。
+    expect(oscs[0].frequency.value).toBeCloseTo(2400)
+    expect(oscs[1].frequency.value).toBeCloseTo(2400 * 2.76)
+    expect(oscs[2].frequency.value).toBeCloseTo(2400 * 5.4)
+  })
+
+  it('block-land は注入乱数で毎回の音程が変わる', () => {
+    const a = new SoundManager({ random: () => 0 })
+    a.playSfx('block-land')
+    const b = new SoundManager({ random: () => 0.5 })
+    b.playSfx('block-land')
+    const freqA = ctxInstances[0].oscillators[0].frequency.value
+    const freqB = ctxInstances[1].oscillators[0].frequency.value
+    expect(freqA).toBeCloseTo(2400)
+    expect(freqB).toBeCloseTo(2850)
+    expect(freqA).not.toBe(freqB)
+  })
+
+  it('block-clear はノイズバースト主体で鳴り、Audio 要素は作らない', () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playSfx('block-clear')
+    expect(created.length).toBe(0)
+    const ctx = ctxInstances[0]
+    // 主バースト + 追随バースト = ノイズ 2 本、スナップの正弦 1 本。
+    expect(ctx.bufferSources.length).toBe(2)
+    expect(ctx.oscillators.length).toBe(1)
+    expect(ctx.oscillators[0].frequency.value).toBeCloseTo(1600)
+  })
+
+  it('ミュート時は合成も鳴らない (AudioContext 自体を作らない)', () => {
+    const sm = new SoundManager({ muted: true, random: () => 0 })
+    sm.playSfx('block-land')
+    sm.playSfx('block-clear')
+    expect(ctxInstances.length).toBe(0)
+    expect(created.length).toBe(0)
+  })
+
+  it('合成対象外のキーは AudioContext があっても従来通りファイル再生', () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playSfx('ui-select')
+    expect(created.length).toBe(1)
+    expect(created[0].src).toContain('ui-select.mp3')
+    expect(ctxInstances.length).toBe(0)
+  })
+
+  it('連続再生でも AudioContext は 1 個を使い回す', () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playSfx('block-land')
+    sm.playSfx('block-clear')
+    sm.playSfx('block-land')
+    expect(ctxInstances.length).toBe(1)
+  })
+})
