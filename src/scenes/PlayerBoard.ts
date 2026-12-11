@@ -51,6 +51,7 @@ import {
   SPAWN_ROW,
   WATER_ENTRY_ROW,
   enteredWater,
+  spawnColumn,
   spawnNextBlock,
 } from '../game/spawn'
 import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
@@ -355,6 +356,18 @@ export class PlayerBoard extends Container {
     const nextPanel = new NextPanel()
     nextPanel.x = boardWidthPx + NEXT_PANEL_GAP_PX
     nextPanel.y = 0
+    // 飛行の到達点 (Issue #103): 落下ブロックのスポーン位置をパネル
+    // ローカル座標へ変換して注入する。BoardRenderer が fallingBlock を
+    // 描く位置 (col * CELL_SIZE, SPAWN_ROW * CELL_SIZE, 一辺 CELL_SIZE)
+    // と一致させることで、飛行完了時の引き継ぎにジャンプが出ない。
+    nextPanel.setSpawnTarget({
+      x:
+        spawnColumn(state.cols) * CELL_SIZE -
+        (boardWidthPx + NEXT_PANEL_GAP_PX),
+      y: SPAWN_ROW * CELL_SIZE,
+      size: CELL_SIZE,
+      alpha: 1,
+    })
     nextPanel.setQueue(state.nextBlocks)
     this.addChild(nextPanel)
     this.nextPanel = nextPanel
@@ -424,6 +437,13 @@ export class PlayerBoard extends Container {
     this.plate?.update(ticker.deltaMS)
     this.condensation?.update(ticker.deltaMS)
     if (this.state) this.nextPanel?.setQueue(this.state.nextBlocks)
+    // Next パネルのアニメーション駆動 (Issue #103)。飛行中は実物の
+    // fallingBlock 描画を抑止し、パネル側の飛行プレビューと二重表示に
+    // ならないようにする (抑止の解除 = 飛行完了と同フレームで起きる)。
+    this.nextPanel?.update(ticker.deltaMS)
+    this.renderer?.setFallingBlockSuppressed(
+      this.nextPanel?.isFlightActive() ?? false
+    )
     const state = this.state
     // 環境泡 (Issue #82 第2期) はプレイ中だけ新規発生させる。
     // ポーズ・終了後は既存の泡の上昇・消滅だけが続く。

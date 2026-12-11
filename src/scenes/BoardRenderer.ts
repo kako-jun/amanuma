@@ -279,6 +279,15 @@ export class BoardRenderer extends Container {
    */
   private pendingGarbage: BlockValue[] = []
   private fallingVisual: FallingVisual | null = null
+  /**
+   * fallingBlock 描画の抑止 (Issue #103)。Next パネルの旧 1 つ目が
+   * スポーン位置へ飛行している間だけ PlayerBoard が立て、実物の落下
+   * ブロックと飛行中プレビューの二重表示を防ぐ。補間状態の追随自体は
+   * 抑止中も続ける (スポーン位置で生成され、目標へバネ追随する) ため、
+   * 抑止を解いた瞬間にブロックはスポーン位置にそのまま現れ、引き継ぎに
+   * ジャンプは出ない。抑止されるのは残像・本体の描画だけ。
+   */
+  private fallingSuppressed = false
   private ghosts: Ghost[] = []
   /** 前回 draw の時刻 [ms]。dt 算出用 (0 = 未初期化)。 */
   private lastDrawMs = 0
@@ -358,6 +367,15 @@ export class BoardRenderer extends Container {
         this.state.cols * this.state.rows + 2 + this.pendingGarbage.length
       )
     }
+  }
+
+  /**
+   * fallingBlock の描画抑止を切り替える (Issue #103)。
+   * Next パネルからの飛行アニメーションの引き継ぎ専用で、論理状態には
+   * 一切触れない。
+   */
+  setFallingBlockSuppressed(suppressed: boolean): void {
+    this.fallingSuppressed = suppressed
   }
 
   /** テスト用: 現在表示中の保留お邪魔。 */
@@ -673,14 +691,25 @@ export class BoardRenderer extends Container {
       const cy = fv.y + cellSize / 2
       fv.history.push({ x: cx, y: cy })
       if (fv.history.length > 12) fv.history.shift()
-      // 残像 (古い順に薄く)。
-      for (let i = 0; i < TRAIL_OFFSETS.length; i++) {
-        const idx = fv.history.length - 1 - TRAIL_OFFSETS[i]
-        if (idx < 0) continue
-        const h = fv.history[idx]
-        this.drawBlockShape(h.x, h.y, cellSize, falling.value, TRAIL_ALPHAS[i])
+      // 描画抑止中 (Issue #103 の飛行引き継ぎ) は残像・本体とも描かない。
+      // 補間状態の追随は上で済んでいるため、解除時はスポーン位置に
+      // そのまま現れる。
+      if (!this.fallingSuppressed) {
+        // 残像 (古い順に薄く)。
+        for (let i = 0; i < TRAIL_OFFSETS.length; i++) {
+          const idx = fv.history.length - 1 - TRAIL_OFFSETS[i]
+          if (idx < 0) continue
+          const h = fv.history[idx]
+          this.drawBlockShape(
+            h.x,
+            h.y,
+            cellSize,
+            falling.value,
+            TRAIL_ALPHAS[i]
+          )
+        }
+        this.drawBlock(fv.x + sway, fv.y, 0, falling.value, textIndex)
       }
-      this.drawBlock(fv.x + sway, fv.y, 0, falling.value, textIndex)
       textIndex++
     } else {
       // 着地したブロックの補間引き継ぎ (spawnCellVisual) は、この draw の
