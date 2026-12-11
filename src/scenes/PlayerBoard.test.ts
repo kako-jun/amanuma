@@ -3580,3 +3580,342 @@ describe('PlayerBoard の飛行とドロップの干渉 (Issue #103 レビュー
     expect(suppressedOf(pb)).toBe(false)
   })
 })
+
+/**
+ * 飛行到達点 = レンダラ描画位置の導出の精密検証
+ * (Issue #103 レビュー S-1 の修正ラウンド)。
+ *
+ * spawnTargetPose は BoardRenderer.fallingBlockDrawnPosition (バネ追随 +
+ * sin 横揺れ込みの実際に描く左上) を優先し、描画位置がまだ無いフレーム
+ * だけ論理位置へフォールバックする。本 describe はその優先・フォール
+ * バック・切り替えの連続性と、高速降下 (バネ遅れが大きい状況) でも
+ * 引き継ぎが描画位置に一致することを固定する。
+ *
+ * レンダラは実時刻 (performance.now) で駆動されるため、テスト内の
+ * 連続 update ではレンダラの dt はほぼ 0 になりバネはほぼ動かない。
+ * 一方 PlayerBoard の物理はフェイク Ticker の deltaMS で進む。この
+ * 非対称がバネ遅れを決定論的に作る (M1 の前提条件で明示的に検証する)。
+ */
+interface Panel103FlightInternals {
+  spawnPose: PreviewPose
+  flyPose: PreviewPose
+}
+
+describe('PlayerBoard の飛行到達点の描画位置導出 (Issue #103 S-1 修正ラウンド)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+  })
+
+  function panelOf(board: PlayerBoard): NextPanel {
+    const panel = pb103(board).nextPanel
+    if (!panel) throw new Error('nextPanel が初期化されていない')
+    return panel
+  }
+
+  function rendererOf(board: PlayerBoard): BoardRenderer {
+    const renderer = pb103(board).renderer
+    if (!renderer) throw new Error('renderer が初期化されていない')
+    return renderer
+  }
+
+  function posesOf(board: PlayerBoard): Panel103FlightInternals {
+    return panelOf(board) as unknown as Panel103FlightInternals
+  }
+
+  /** パネルローカル → 盤面ローカル変換の x オフセット (cols*48 + 12)。 */
+  function panelOffsetX(state: GameState): number {
+    return state.cols * CELL_SIZE + 12
+  }
+
+  /** M1 系の土台: 空盤面 + キュー [3, 5] + 実スポーンで飛行を開始する。 */
+  function setupFlight(): GameState {
+    const state = freshState()
+    state.nextBlocks = [3, 5]
+    state.fallingBlock = null
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+    expect(spawnNextBlock(state, () => 0)).toBe(true)
+    return state
+  }
+
+  it('M1: 高速降下中の飛行は論理位置ではなく描画位置で引き継がれる', () => {
+    const state = setupFlight()
+    const panel = panelOf(pb!)
+    const renderer = rendererOf(pb!)
+
+    pb!.update(ticker103(16)) // 飛行開始 + 抑止開始 (経過 16ms)。
+    expect(panel.isFlightActive()).toBe(true)
+    expect(suppressedOf(pb!)).toBe(true)
+
+    // C12 の軌跡: 飛行中にソフトドロップし、空盤面を高速降下させる
+    // (約 20 フレームでは着地・ロックしない)。
+    pb!.tryDrop()
+
+    // 経過 288ms (18 フレーム目) まで進める。前提条件を毎フレーム確認し、
+    // テストが空転して通ることを防ぐ: 抑止中も描画位置は生きており、
+    // バネ遅れが 20px を超えるフレームが実在する。
+    let sawLagOver20 = false
+    for (let frame = 2; frame <= 18; frame++) {
+      pb!.update(ticker103(16))
+      const drawn = renderer.fallingBlockDrawnPosition
+      expect(drawn).not.toBeNull()
+      expect(suppressedOf(pb!)).toBe(true)
+      const falling = state.fallingBlock
+      expect(falling).not.toBeNull()
+      if (Math.abs(drawn!.y - falling!.row * CELL_SIZE) > 20) {
+        sawLagOver20 = true
+      }
+    }
+    expect(sawLagOver20).toBe(true)
+    expect(panel.isFlightActive()).toBe(true)
+
+    // 完了直前フレーム (経過 288ms) の飛行ポーズと到達点を捕捉する。
+    const { spawnPose, flyPose } = posesOf(pb!)
+    const targetPose = { ...spawnPose }
+    // 飛行ポーズ自体も到達点へほぼ収束している (残り 12ms)。
+    expect(Math.abs(flyPose.x - targetPose.x)).toBeLessThanOrEqual(2)
+    expect(Math.abs(flyPose.y - targetPose.y)).toBeLessThanOrEqual(2)
+
+    // 完了フレーム (経過 304ms)。
+    pb!.update(ticker103(16))
+    expect(panel.isFlightActive()).toBe(false)
+    expect(suppressedOf(pb!)).toBe(false)
+
+    // Assertion A: 最終到達点は、そのフレームにレンダラが実際に描く
+    // 位置と一致する (パネル → 盤面へ戻した座標で両軸 ≤2px)。
+    const drawnAtCompletion = renderer.fallingBlockDrawnPosition
+    expect(drawnAtCompletion).not.toBeNull()
+    expect(
+      Math.abs(targetPose.x + panelOffsetX(state) - drawnAtCompletion!.x)
+    ).toBeLessThanOrEqual(2)
+    expect(Math.abs(targetPose.y - drawnAtCompletion!.y)).toBeLessThanOrEqual(2)
+
+    // Assertion B (反回帰): 最終到達点は論理位置から 20px 以上離れて
+    // おり、旧・論理位置導出のポーズとは一致しない。
+    const falling = state.fallingBlock
+    expect(falling).not.toBeNull()
+    const logicalPose: PreviewPose = {
+      x: falling!.col * CELL_SIZE - panelOffsetX(state),
+      y: falling!.row * CELL_SIZE,
+      size: CELL_SIZE,
+      alpha: 1,
+    }
+    expect(Math.abs(targetPose.y - logicalPose.y)).toBeGreaterThanOrEqual(20)
+    expect(targetPose).not.toEqual(logicalPose)
+  })
+
+  it('PB1: バネ遅れがある状況では毎フレーム描画位置由来のポーズが注入される', () => {
+    const state = setupFlight()
+    const renderer = rendererOf(pb!)
+    pb!.update(ticker103(16))
+    pb!.tryDrop()
+    pb!.update(ticker103(16))
+    // 連続 3 フレームで、注入済み到達点がそのフレームの描画位置と
+    // 両軸 <1px で一致する (注入は前フレームの描画位置を読むが、
+    // レンダラの実時刻 dt≈0 のため描画位置はほぼ不動)。
+    for (let i = 0; i < 3; i++) {
+      pb!.update(ticker103(16))
+      const drawn = renderer.fallingBlockDrawnPosition
+      expect(drawn).not.toBeNull()
+      const { spawnPose } = posesOf(pb!)
+      expect(
+        Math.abs(spawnPose.x + panelOffsetX(state) - drawn!.x)
+      ).toBeLessThan(1)
+      expect(Math.abs(spawnPose.y - drawn!.y)).toBeLessThan(1)
+    }
+  })
+
+  it('PB2: スポーン直後の最初のフレームは論理位置へフォールバックする', () => {
+    const state = setupFlight()
+    // レンダラは新ブロックをまだ描いていない (init の draw は
+    // fallingBlock=null の盤面だった) ため、描画位置は無い。
+    expect(rendererOf(pb!).fallingBlockDrawnPosition).toBeNull()
+    // 注入は update の先頭 (物理ステップ前) に行われるため、比較は
+    // スポーン時点の論理位置とする (update 後は物理で row が進む)。
+    const fallingAtSpawn = state.fallingBlock
+    expect(fallingAtSpawn).not.toBeNull()
+    const spawnCol = fallingAtSpawn!.col
+    const spawnRow = fallingAtSpawn!.row
+    pb!.update(ticker103(16))
+    expect(posesOf(pb!).spawnPose).toEqual({
+      x: spawnCol * CELL_SIZE - panelOffsetX(state),
+      y: spawnRow * CELL_SIZE,
+      size: CELL_SIZE,
+      alpha: 1,
+    })
+    expect(posesOf(pb!).spawnPose).toEqual({
+      x: 2 * CELL_SIZE - (5 * CELL_SIZE + 12),
+      y: SPAWN_ROW * CELL_SIZE,
+      size: CELL_SIZE,
+      alpha: 1,
+    })
+  })
+
+  it('PB3: フォールバック → 描画位置への切り替えでポーズは跳ばない', () => {
+    const state = setupFlight()
+    const renderer = rendererOf(pb!)
+    pb!.update(ticker103(16))
+    const fallbackPose = { ...posesOf(pb!).spawnPose }
+    // このフレームの終わりにレンダラが初めて新ブロックを描いた。
+    const drawn = renderer.fallingBlockDrawnPosition
+    expect(drawn).not.toBeNull()
+
+    pb!.update(ticker103(16))
+    const switchedPose = posesOf(pb!).spawnPose
+    // 描画位置由来の値へ切り替わっている。
+    expect(
+      Math.abs(switchedPose.x + panelOffsetX(state) - drawn!.x)
+    ).toBeLessThan(1)
+    expect(Math.abs(switchedPose.y - drawn!.y)).toBeLessThan(1)
+    // フォールバックからの移動は横揺れ振幅 (2.4px) + バネ 1 ステップ
+    // 以内 (生成直後の補間状態は論理位置そのものから始まるため、
+    // 実質の差は横揺れだけ)。
+    expect(Math.abs(switchedPose.x - fallbackPose.x)).toBeLessThanOrEqual(
+      2.4 + 1
+    )
+    expect(Math.abs(switchedPose.y - fallbackPose.y)).toBeLessThanOrEqual(
+      2.4 + 1
+    )
+  })
+
+  it('PB4: fallingBlock が無い間はスポーン列・スポーン行の導出のまま再注入されない', () => {
+    const state = freshState()
+    state.nextBlocks = [3, 5]
+    state.fallingBlock = null
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+    const expected: PreviewPose = {
+      x: spawnColumn(state.cols) * CELL_SIZE - panelOffsetX(state),
+      y: SPAWN_ROW * CELL_SIZE,
+      size: CELL_SIZE,
+      alpha: 1,
+    }
+    expect(posesOf(pb!).spawnPose).toEqual(expected)
+    for (let i = 0; i < 5; i++) {
+      pb!.update(ticker103(16))
+      expect(state.fallingBlock).toBeNull()
+      expect(posesOf(pb!).spawnPose).toEqual(expected)
+    }
+  })
+
+  it('REG1: 通常 (非ドロップ) の引き継ぎでは到達点が描画位置とも論理位置とも一致する', () => {
+    const state = setupFlight()
+    const panel = panelOf(pb!)
+    const renderer = rendererOf(pb!)
+    // 直接スポーンでは空中タイマーが立たないため、空中フェーズを
+    // 内部状態へ戻して「空中で飛行が終わる」通常経路を再現する。
+    ;(pb as unknown as { airPhaseRemainingMs: number }).airPhaseRemainingMs =
+      AIR_PHASE_MS
+
+    let targetPose: PreviewPose | null = null
+    for (let frame = 1; frame <= 19; frame++) {
+      pb!.update(ticker103(16))
+      if (frame === 18) targetPose = { ...posesOf(pb!).spawnPose }
+    }
+    expect(panel.isFlightActive()).toBe(false)
+    expect(suppressedOf(pb!)).toBe(false)
+    // ブロックは空中フェーズのまま (スポーン行に留まる)。
+    const falling = state.fallingBlock
+    expect(falling).not.toBeNull()
+    expect(falling!.row).toBe(SPAWN_ROW)
+
+    const drawn = renderer.fallingBlockDrawnPosition
+    expect(drawn).not.toBeNull()
+    // 到達点 vs 描画位置: 両軸 ≤2px。
+    expect(
+      Math.abs(targetPose!.x + panelOffsetX(state) - drawn!.x)
+    ).toBeLessThanOrEqual(2)
+    expect(Math.abs(targetPose!.y - drawn!.y)).toBeLessThanOrEqual(2)
+    // 到達点 vs 論理位置: 横揺れ (±2.4px) + 小さい epsilon 以内。
+    expect(
+      Math.abs(targetPose!.x - (falling!.col * CELL_SIZE - panelOffsetX(state)))
+    ).toBeLessThanOrEqual(2.4 + 0.01)
+    expect(
+      Math.abs(targetPose!.y - falling!.row * CELL_SIZE)
+    ).toBeLessThanOrEqual(2.4 + 0.01)
+  })
+
+  it('REG2: 飛行中の物理ステップでロックすると同じサイクルで飛行と抑止が終わる', () => {
+    const state = setupFlight()
+    const panel = panelOf(pb!)
+    pb!.update(ticker103(16))
+    expect(panel.isFlightActive()).toBe(true)
+    expect(suppressedOf(pb!)).toBe(true)
+
+    // 着地行 (空盤面では最下段) の 1 ステップ上まで落とし、ソフト
+    // ドロップのラッチで次の物理ステップで確実に着地させる。
+    const falling = state.fallingBlock
+    expect(falling).not.toBeNull()
+    const col = falling!.col
+    const landingRow = findLandingRow(state)
+    expect(landingRow).toBe(state.rows - 1)
+    falling!.row = landingRow! - 0.1
+    pb!.tryDrop()
+
+    pb!.update(ticker103(16))
+    // ロックした同じ update の直後で全て終わっている。
+    expect(state.fallingBlock).toBeNull()
+    expect(panel.isFlightActive()).toBe(false)
+    expect(suppressedOf(pb!)).toBe(false)
+    expect(state.board[landingRow!][col]).toBe(3)
+  })
+
+  it('REG3: 降下中のリターゲットでも飛行ポーズは連続し、到達点 y は毎フレーム動く', () => {
+    setupFlight()
+    pb!.update(ticker103(16))
+    pb!.tryDrop()
+    let prevFly = { ...posesOf(pb!).flyPose }
+    let prevTargetY = posesOf(pb!).spawnPose.y
+    for (let frame = 2; frame <= 18; frame++) {
+      pb!.update(ticker103(16))
+      const { flyPose, spawnPose } = posesOf(pb!)
+      if (frame >= 3) {
+        // 最初の区間を過ぎたら、連続フレーム間の飛行ポーズ移動は
+        // 1 セルの半分未満 (NextPanel R2/R3 と同じ流儀の連続性 bound)。
+        expect(Math.abs(flyPose.x - prevFly.x)).toBeLessThan(CELL_SIZE / 2)
+        expect(Math.abs(flyPose.y - prevFly.y)).toBeLessThan(CELL_SIZE / 2)
+      }
+      // 到達点は降下する描画位置へ毎フレーム追随する (単調に増加)。
+      expect(spawnPose.y).toBeGreaterThan(prevTargetY)
+      prevFly = { ...flyPose }
+      prevTargetY = spawnPose.y
+    }
+  })
+
+  it('B3: 前ブロックの描画が残っていても、新ブロックの初回到達点はその論理位置になる', () => {
+    const state = setupFlight()
+    const panel = panelOf(pb!)
+    const renderer = rendererOf(pb!)
+    pb!.update(ticker103(16))
+    pb!.update(ticker103(16))
+    expect(panel.isFlightActive()).toBe(true)
+    // 前ブロック (A) はレンダラに描画済みで、描画位置が存在する。
+    const drawnA = renderer.fallingBlockDrawnPosition
+    expect(drawnA).not.toBeNull()
+
+    // 同じ inter-update ギャップで A をハードドロップでロックし、
+    // 次ブロック (B) をスポーンする。レンダラの補間状態はまだ A の
+    // もの (owner が A) で、B は一度も描かれていない。
+    pb!.tryHardDrop()
+    expect(state.fallingBlock).toBeNull()
+    expect(spawnNextBlock(state, () => 0)).toBe(true)
+    const fallingB = state.fallingBlock
+    expect(fallingB).not.toBeNull()
+    expect(fallingB!.value).toBe(5)
+
+    pb!.update(ticker103(16))
+    // B の飛行が始まり、その初回到達点は B の論理位置 (フォール
+    // バック) そのもので、A の最後の描画位置ではない。
+    expect(panel.isFlightActive()).toBe(true)
+    expect(posesOf(pb!).spawnPose).toEqual({
+      x: fallingB!.col * CELL_SIZE - panelOffsetX(state),
+      y: fallingB!.row * CELL_SIZE,
+      size: CELL_SIZE,
+      alpha: 1,
+    })
+    expect(posesOf(pb!).spawnPose.y).toBe(SPAWN_ROW * CELL_SIZE)
+  })
+})

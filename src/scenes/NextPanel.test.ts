@@ -920,3 +920,60 @@ describe('NextPanel の飛行リベースとキャンセル (Issue #103 レビ�
     panel.destroy({ children: true })
   })
 })
+
+/**
+ * 移動する到達点への追随 (Issue #103 S-1 修正ラウンド)。
+ *
+ * 高速降下中は PlayerBoard が毎フレーム新しい到達点 (降下していく
+ * 描画位置) を注入する。その状況でも飛行ポーズが区間補間の bound を
+ * 超えず、終了直前には最後の到達点へ一致することを固定する。
+ */
+describe('NextPanel の移動ターゲット追随 (Issue #103 S-1 修正ラウンド)', () => {
+  it('M2: 降下し続ける到達点へ毎フレーム注入しても飛行は連続し、299ms で最終到達点に一致する', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    const easeOutCubicLocal = (t: number): number => 1 - Math.pow(1 - t, 3)
+
+    let target: PreviewPose = { ...SPAWN_POSE }
+    panel.setSpawnTarget(target)
+    advanceQueue(panel, [5, 7])
+    expect(panel.isFlightActive()).toBe(true)
+
+    // 到達点が変わるたび飛行区間はリベースされるため、1 ステップの
+    // 移動量は「現在のポーズから到達点までの距離 × 区間の ease 進行
+    // 分」ちょうどになる。その bound を毎ステップ検証する。
+    const stepAndCheck = (dtMs: number): void => {
+      const prevX = p.fly.sprite.x
+      const prevY = p.fly.sprite.y
+      const elapsedBefore = p.animation?.elapsedMs ?? 0
+      const remainingMs = 300 - elapsedBefore
+      panel.update(dtMs)
+      const boundX =
+        Math.abs(target.x - prevX) * easeOutCubicLocal(dtMs / remainingMs)
+      const boundY =
+        Math.abs(target.y - prevY) * easeOutCubicLocal(dtMs / remainingMs)
+      expect(Math.abs(p.fly.sprite.x - prevX)).toBeLessThanOrEqual(
+        boundX + 1e-9
+      )
+      expect(Math.abs(p.fly.sprite.y - prevY)).toBeLessThanOrEqual(
+        boundY + 1e-9
+      )
+    }
+
+    // 到達点を毎 update の前に +1px ずつ降ろす (29 回で +29px)。
+    for (let i = 1; i <= 29; i++) {
+      target = { ...SPAWN_POSE, y: SPAWN_POSE.y + i }
+      panel.setSpawnTarget(target)
+      stepAndCheck(10)
+    }
+    // 経過 290ms。最終到達点 (+30px) を注入し、299ms まで進める。
+    target = { ...SPAWN_POSE, y: SPAWN_POSE.y + 30 }
+    panel.setSpawnTarget(target)
+    stepAndCheck(9)
+    expect(p.animation).not.toBeNull()
+    // 299ms 時点の飛行ポーズは最後に注入した到達点の ≤1px 以内。
+    expect(Math.abs(p.fly.sprite.x - target.x)).toBeLessThanOrEqual(1)
+    expect(Math.abs(p.fly.sprite.y - target.y)).toBeLessThanOrEqual(1)
+    panel.destroy({ children: true })
+  })
+})
