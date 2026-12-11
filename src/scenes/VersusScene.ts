@@ -234,6 +234,13 @@ export class VersusScene extends Container {
           case 'drop':
             this.p1.tryDrop()
             break
+          case 'dropStart':
+            // ブロック下の長押し: 押している間だけ加速 (Issue #105)。
+            this.p1.startFastFall()
+            break
+          case 'dropEnd':
+            this.p1.endFastFall()
+            break
           case 'hardDrop':
             this.p1.tryHardDrop()
             break

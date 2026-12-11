@@ -292,6 +292,13 @@ export class GameScene {
       case 'drop':
         this.board.tryDrop()
         break
+      case 'dropStart':
+        // ブロック下の長押し: 押している間だけ加速 (Issue #105)。
+        this.board.startFastFall()
+        break
+      case 'dropEnd':
+        this.board.endFastFall()
+        break
       case 'hardDrop':
         this.board.tryHardDrop()
         break

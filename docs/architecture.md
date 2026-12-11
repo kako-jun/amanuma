@@ -389,6 +389,15 @@ Issue #84 で一発ブースト方式からラッチ式に作り替えた。
 - 実測 (空盤面 5×10、スポーン→着地、16ms ステップ模擬): 旧方式の `tryDrop` 1 回で落下時間 1424ms だったものが、ラッチ併用で 944ms (約 34% 短縮)。
 - キーボード `↓`、タッチの下スワイプ / 列ストリップ内の下タップはすべて同じ `tryDrop` を通るため、入力経路によらず体感は同じ。
 
+### 長押しソフトドロップ (Issue #105、`TouchManager` の `dropStart` / `dropEnd`、`PlayerBoard.startFastFall` / `endFastFall`)
+
+タッチの「ブロックより下を押している間だけ加速」はラッチでは実現できない (発火が pointerup のみで、加速が着地まで持続してしまう) ため、対コマンドで実装した。
+
+- `TouchManager` は pointerdown から `dropHoldDelayMs` (既定 100ms) の間、開始位置からスワイプ閾値以上動かずに押され続けた場合に、開始位置をタップ分類して 'drop' ゾーンなら `dropStart` を発火する。ポインタ終了 (pointerup / pointercancel / window blur / detach) で `dropEnd` を発火する。provider は pointerdown では呼ばず (既存の評価回数仕様を維持)、長押し判定のタイマー満了時にだけ追加で評価する。
+- `dropStart` が発火したジェスチャでは、pointerup のタップ分類が 'drop' でも再発火しない (長押し区間にラッチを重ねない)。下スワイプの 'drop' は従来通り発火する。上ゾーンの長押しでは何も発火せず、ハードドロップは pointerup の 1 回だけ。
+- `PlayerBoard.startFastFall` は開始時点の落下ブロックに束縛された長押し状態 (`fastFallHeld` / `fastFallHeldBlock`) を立て、`endFastFall` で解除する。着地・スポーン・初期化でも解除される。
+- ラッチ (`fastFallLatched`) も Issue #105 で対象ブロックの参照 (`fastFallLatchBlock`) と対で記録するようになり、`update` は参照が一致するブロックにだけ速度下限を適用する。別ブロックの参照が残っていたら持ち越しとして解除するため、解除経路の取りこぼしがあっても次のブロックへは漏れない。
+
 ### ハードドロップ (`PlayerBoard.tryHardDrop`)
 
 Issue #84 で新設。キーボード `↑` / テンキー・数字キー `8`、タッチの上スワイプ / 列ストリップ内の上タップから発火する。

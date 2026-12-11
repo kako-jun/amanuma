@@ -42,15 +42,50 @@
  *   - それ以外 (移動量が小さい or 横優勢) → 開始位置でタップ分類
  *     (ブロック基準、無ければ画面半分ルール。上記参照)
  *
- * 注: pointerup を見て判定するため、長押しで指を離した時点で発火する。
- * ドラッグ中の予測発火はしない (誤動作回避)。
+ * 注: 通常コマンドは pointerup を見て判定するため、指を離した時点で
+ * 発火する。ドラッグ中の予測発火はしない (誤動作回避)。
+ *
+ * 長押しソフトドロップ (Issue #105):
+ *   - ブロックより下のゾーンを押したままにすると「押している間だけ
+ *     加速」しなければならないが、pointerup 判定だけでは押下中は何も
+ *     起きず、離した瞬間に 1 回だけ 'drop' が発火して着地まで加速が
+ *     持続してしまう (ラッチ式 tryDrop のため)。これが Issue #105 の
+ *     「長押し加速が効かない」現象。
+ *   - 対策として、pointerdown から `dropHoldDelayMs` の間、開始位置から
+ *     スワイプ閾値以上動かずに押され続けた場合に限り、開始位置を
+ *     タップ分類 (dx = dy = 0) して 'drop' ゾーンなら 'dropStart' を
+ *     発火し、ポインタ終了 (up / cancel / blur / detach) で 'dropEnd'
+ *     を発火する対コマンドにする。受け手 (PlayerBoard) は dropStart /
+ *     dropEnd の間だけ、その落下ブロックに対して高速落下を適用する。
+ *   - provider の評価回数・タイミングに関する既存仕様 (pointerup ごとに
+ *     1 回、up 時点の矩形で分類) を壊さないため、provider は pointerdown
+ *     では呼ばない。長押し判定はタイマー経由でのみ provider を評価する
+ *     (通常のタップ/スワイプはタイマー満了前に終わるため評価回数は
+ *     従来通り pointerup の 1 回だけ)。
+ *   - dropStart が発火したジェスチャでは、pointerup 時のタップ分類が
+ *     'drop' になっても再発火しない (長押しで既に加速済みの区間に
+ *     着地まで持続するラッチを重ねないため)。下スワイプとして分類
+ *     された場合は従来通り 'drop' を発火する (スワイプは離散操作)。
+ *   - 上ゾーンの長押しでは dropStart は発火しない。ハードドロップは
+ *     従来通り pointerup で 1 回だけ発火し、長押しで連発しない。
  */
 
-export type TouchCommand = 'left' | 'right' | 'drop' | 'hardDrop'
+export type TouchCommand =
+  | 'left'
+  | 'right'
+  | 'drop'
+  | 'hardDrop'
+  | 'dropStart'
+  | 'dropEnd'
 
 export interface TouchManagerOptions {
   /** 下スワイプ判定の最小縦距離 (px)。既定 50。 */
   swipeThresholdPx?: number
+  /**
+   * 長押しソフトドロップの開始までの押下時間 (ms, Issue #105)。
+   * 既定 100。この時間だけ開始位置付近で押され続けると 'dropStart'。
+   */
+  dropHoldDelayMs?: number
 }
 
 /** 落下ブロックの矩形 (canvas CSS px 座標系, Issue #84)。 */
@@ -72,7 +107,8 @@ export interface TapSplitRect {
  * 返し、存在しなければ null を返す (null のときはタップが画面半分ルールに
  * フォールバックする)。provider が例外を投げた場合も、null を返した
  * ものとして画面半分ルールにフォールバックする。pointerup のたびに
- * 評価されるため、呼び出し側は最新状態を参照する closure を渡せばよい。
+ * 評価されるため、呼び出し側は最新状態を参照する closure を渡せばよい
+ * (Issue #105 以降は長押し判定のタイマー満了時にも評価されうる)。
  */
 export type TapSplitProvider = (
   canvasWidthPx: number,
@@ -85,6 +121,8 @@ interface ActivePointer {
   startY: number
   currentX: number
   currentY: number
+  /** 長押しソフトドロップ中か (Issue #105)。dropStart 発火済みなら true。 */
+  dropHold: boolean
 }
 
 export class TouchManager {
@@ -93,9 +131,15 @@ export class TouchManager {
   private active: ActivePointer | null = null
   private tapSplitProvider: TapSplitProvider | null = null
   private readonly swipeThresholdPx: number
+  private readonly dropHoldDelayMs: number
+  /** 長押し判定タイマー (Issue #105)。押下中のみ存在する。 */
+  private holdTimer: ReturnType<typeof setTimeout> | null = null
+  /** blur 監視先の window (attach 中のみ, Issue #105)。 */
+  private blurWindow: Window | null = null
 
   constructor(options: TouchManagerOptions = {}) {
     this.swipeThresholdPx = options.swipeThresholdPx ?? 50
+    this.dropHoldDelayMs = options.dropHoldDelayMs ?? 100
   }
 
   // ---- ハンドラ群 ----
@@ -114,6 +158,7 @@ export class TouchManager {
       startY: y,
       currentX: x,
       currentY: y,
+      dropHold: false,
     }
     // canvas が pointer capture 対応してれば取得 (テスト環境では未定義の場合がある)。
     if (
@@ -126,6 +171,8 @@ export class TouchManager {
         // capture 不可な環境では無視。
       }
     }
+    // 長押しソフトドロップの判定タイマーを開始する (Issue #105)。
+    this.startHoldTimer(e.pointerId)
   }
 
   private readonly onPointerMove = (event: Event): void => {
@@ -135,12 +182,25 @@ export class TouchManager {
     if (rect === null) return
     this.active.currentX = e.clientX - rect.left
     this.active.currentY = e.clientY - rect.top
+    // 開始位置からスワイプ閾値以上動いたら「長押し」ではなく
+    // スワイプ/ドラッグとして扱い、長押し判定を取り消す (Issue #105)。
+    // dropStart 発火後の移動は取り消さない (離すまで加速が続く)。
+    if (
+      this.holdTimer !== null &&
+      (Math.abs(this.active.currentX - this.active.startX) >=
+        this.swipeThresholdPx ||
+        Math.abs(this.active.currentY - this.active.startY) >=
+          this.swipeThresholdPx)
+    ) {
+      this.clearHoldTimer()
+    }
   }
 
   private readonly onPointerUp = (event: Event): void => {
     const e = event as PointerEvent
     const active = this.active
     if (active === null || active.id !== e.pointerId) return
+    this.clearHoldTimer()
     // capture 解放 (失敗しても気にしない)。
     if (
       this.canvas !== null &&
@@ -155,20 +215,94 @@ export class TouchManager {
 
     const dx = active.currentX - active.startX
     const dy = active.currentY - active.startY
+    const wasDropHold = active.dropHold
 
     this.active = null
 
+    // 長押し中だった場合は先に加速を止める (Issue #105)。
+    if (wasDropHold) this.dispatch('dropEnd')
+
     const cmd = this.classifyGesture(active.startX, active.startY, dx, dy)
     if (cmd === null) return
-    for (const h of [...this.handlers]) {
-      h(cmd)
-    }
+    // 長押しで加速済みのタップを、離した瞬間の 'drop' (着地まで持続する
+    // ラッチ) として再発火しない。下スワイプの 'drop' は離散操作として
+    // 従来通り発火する (Issue #105)。
+    const isDownSwipe =
+      dy >= this.swipeThresholdPx && Math.abs(dy) > Math.abs(dx)
+    if (wasDropHold && cmd === 'drop' && !isDownSwipe) return
+    this.dispatch(cmd)
   }
 
   private readonly onPointerCancel = (event: Event): void => {
     const e = event as PointerEvent
     if (this.active !== null && this.active.id === e.pointerId) {
-      this.active = null
+      this.endActivePointer()
+    }
+  }
+
+  /**
+   * ウィンドウのフォーカス喪失 (Issue #105)。
+   *
+   * blur 中は pointerup が届かないことがあり、長押し加速が付いたまま
+   * 残るのを防ぐため、追跡中ポインタを pointercancel と同等に打ち切る。
+   */
+  private readonly onWindowBlur = (): void => {
+    if (this.active !== null) {
+      this.endActivePointer()
+    }
+  }
+
+  /** 登録ハンドラ全員へコマンドを通知する (スナップショットで反復)。 */
+  private dispatch(cmd: TouchCommand): void {
+    for (const h of [...this.handlers]) {
+      h(cmd)
+    }
+  }
+
+  /**
+   * 追跡中ポインタを打ち切る (Issue #105)。
+   * 長押し中なら 'dropEnd' を発火してから追跡を解除する。
+   */
+  private endActivePointer(): void {
+    this.clearHoldTimer()
+    const wasDropHold = this.active?.dropHold ?? false
+    this.active = null
+    if (wasDropHold) this.dispatch('dropEnd')
+  }
+
+  /**
+   * 長押しソフトドロップの判定タイマーを開始する (Issue #105)。
+   *
+   * 満了時点で同じポインタが開始位置付近に留まっていれば、開始位置を
+   * タップ分類 (dx = dy = 0) し、'drop' ゾーンのときだけ 'dropStart'
+   * を発火する。provider の評価はこのタイミングでのみ追加される
+   * (pointerdown では呼ばない。既存仕様の評価回数を保つため)。
+   */
+  private startHoldTimer(pointerId: number): void {
+    this.clearHoldTimer()
+    this.holdTimer = setTimeout(() => {
+      this.holdTimer = null
+      const active = this.active
+      if (active === null || active.id !== pointerId) return
+      if (active.dropHold) return
+      // 開始位置から大きく動いていたら長押しではない (スワイプ途中)。
+      if (
+        Math.abs(active.currentX - active.startX) >= this.swipeThresholdPx ||
+        Math.abs(active.currentY - active.startY) >= this.swipeThresholdPx
+      ) {
+        return
+      }
+      const cmd = this.classifyGesture(active.startX, active.startY, 0, 0)
+      if (cmd !== 'drop') return
+      active.dropHold = true
+      this.dispatch('dropStart')
+    }, this.dropHoldDelayMs)
+  }
+
+  private clearHoldTimer(): void {
+    if (this.holdTimer !== null) {
+      clearTimeout(this.holdTimer)
+      this.holdTimer = null
     }
   }
 
@@ -183,15 +317,33 @@ export class TouchManager {
     canvas.addEventListener('pointermove', this.onPointerMove)
     canvas.addEventListener('pointerup', this.onPointerUp)
     canvas.addEventListener('pointercancel', this.onPointerCancel)
+    // フォーカス喪失で長押し加速が残らないよう blur も監視する
+    // (Issue #105)。window が取れない環境では監視なしで従来通り動く。
+    const win = canvas.ownerDocument?.defaultView ?? null
+    if (win !== null && typeof win.addEventListener === 'function') {
+      win.addEventListener('blur', this.onWindowBlur)
+      this.blurWindow = win
+    }
   }
 
   detach(): void {
     const canvas = this.canvas
     if (canvas === null) return
+    // detach 時点で長押し中なら先に 'dropEnd' を発火し、加速を残さない
+    // (Issue #105)。endActivePointer はタイマー掃除も兼ねる。
+    if (this.active !== null) {
+      this.endActivePointer()
+    } else {
+      this.clearHoldTimer()
+    }
     canvas.removeEventListener('pointerdown', this.onPointerDown)
     canvas.removeEventListener('pointermove', this.onPointerMove)
     canvas.removeEventListener('pointerup', this.onPointerUp)
     canvas.removeEventListener('pointercancel', this.onPointerCancel)
+    if (this.blurWindow !== null) {
+      this.blurWindow.removeEventListener('blur', this.onWindowBlur)
+      this.blurWindow = null
+    }
     this.canvas = null
     this.active = null
   }
