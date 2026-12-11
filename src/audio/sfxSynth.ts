@@ -154,20 +154,35 @@ function makeNoiseBuffer(
   const buffer = ctx.createBuffer(1, len, ctx.sampleRate)
   const data = buffer.getChannelData(0)
   for (let i = 0; i < len; i++) {
-    data[i] = rand() * 2 - 1
+    // パラメータ計算と同じ防御的クランプを通し、範囲外の注入 rand でも
+    // サンプルが [-1, 1] を超えないようにする。
+    data[i] = unit(rand) * 2 - 1
   }
   return buffer
 }
 
-/** 指数減衰する正弦パーシャル列を 1 打撃ぶん鳴らす。 */
-function strike(
+/**
+ * 再生層は「ノード生成」と「接続・開始」を分ける (生成フェーズ → 開始フェーズ)。
+ * 生成が途中で投げた場合、まだ何も start() されていないので部分的に
+ * スケジュールされた音が残らず、呼び出し側のファイルフォールバックと
+ * 二重再生にならない。
+ */
+interface StrikeVoice {
+  osc: OscillatorNode
+  g: GainNode
+  startAt: number
+  stopAt: number
+}
+
+/** 指数減衰する正弦パーシャル列 1 打撃ぶんのノードを生成する (開始しない)。 */
+function createStrike(
   ctx: AudioContext,
-  out: GainNode,
   startAt: number,
   baseFreq: number,
   partials: readonly SynthPartial[],
   gainScale: number
-): void {
+): StrikeVoice[] {
+  const voices: StrikeVoice[] = []
   for (const p of partials) {
     const osc = ctx.createOscillator()
     osc.type = 'sine'
@@ -177,23 +192,36 @@ function strike(
     g.gain.setValueAtTime(peak, startAt)
     // τ = decay/3 とし、decaySec 経過時点でほぼ聞こえなくなる。
     g.gain.setTargetAtTime(0, startAt, p.decaySec / 3)
-    osc.connect(g)
-    g.connect(out)
-    osc.start(startAt)
-    osc.stop(startAt + p.decaySec * 4)
+    voices.push({ osc, g, startAt, stopAt: startAt + p.decaySec * 4 })
+  }
+  return voices
+}
+
+function startStrike(voices: readonly StrikeVoice[], out: GainNode): void {
+  for (const v of voices) {
+    v.osc.connect(v.g)
+    v.g.connect(out)
+    v.osc.start(v.startAt)
+    v.osc.stop(v.stopAt)
   }
 }
 
-/** ハイパス付きノイズクリックを鳴らす (接触音)。 */
-function click(
+interface ClickVoice {
+  src: AudioBufferSourceNode
+  hp: BiquadFilterNode
+  g: GainNode
+  startAt: number
+}
+
+/** ハイパス付きノイズクリック (接触音) のノードを生成する (開始しない)。 */
+function createClick(
   ctx: AudioContext,
-  out: GainNode,
   startAt: number,
   durationSec: number,
   gainValue: number,
   highpassHz: number,
   rand: RandFn
-): void {
+): ClickVoice {
   const src = ctx.createBufferSource()
   src.buffer = makeNoiseBuffer(ctx, durationSec, rand)
   const hp = ctx.createBiquadFilter()
@@ -202,10 +230,14 @@ function click(
   const g = ctx.createGain()
   g.gain.setValueAtTime(gainValue, startAt)
   g.gain.setTargetAtTime(0, startAt, durationSec / 3)
-  src.connect(hp)
-  hp.connect(g)
-  g.connect(out)
-  src.start(startAt)
+  return { src, hp, g, startAt }
+}
+
+function startClick(voice: ClickVoice, out: GainNode): void {
+  voice.src.connect(voice.hp)
+  voice.hp.connect(voice.g)
+  voice.g.connect(out)
+  voice.src.start(voice.startAt)
 }
 
 /** 着地音を再生する。`volume` は SoundManager の sfxVolume をそのまま受ける。 */
@@ -217,26 +249,29 @@ export function playGlassLand(
 ): void {
   const out = ctx.createGain()
   out.gain.value = volume * params.gain
-  out.connect(ctx.destination)
   const t = ctx.currentTime
-  strike(ctx, out, t, params.baseFreq, params.partials, 0.5)
-  click(
+  // 生成フェーズ: 全ノードを先に作る。ここで投げれば何も鳴らない。
+  const mainStrike = createStrike(ctx, t, params.baseFreq, params.partials, 0.5)
+  const clickVoice = createClick(
     ctx,
-    out,
     t,
     params.clickDurationSec,
     params.clickGain,
     params.clickHighpassHz,
     rand
   )
-  strike(
+  const echoStrike = createStrike(
     ctx,
-    out,
     t + params.echoDelaySec,
     params.echoBaseFreq,
     params.partials,
     0.5 * params.echoGainScale
   )
+  // 開始フェーズ: 生成が全て成功してから接続・開始する。
+  out.connect(ctx.destination)
+  startStrike(mainStrike, out)
+  startClick(clickVoice, out)
+  startStrike(echoStrike, out)
 }
 
 /** 消去音を再生する。 */
@@ -248,14 +283,20 @@ export function playGlassCrack(
 ): void {
   const out = ctx.createGain()
   out.gain.value = volume * params.gain
-  out.connect(ctx.destination)
   const t = ctx.currentTime
 
-  const burst = (
+  interface BurstVoice {
+    src: AudioBufferSourceNode
+    bp: BiquadFilterNode
+    g: GainNode
+    startAt: number
+  }
+  // 生成フェーズ: バーストのノードを作る (開始しない)。
+  const createBurst = (
     startAt: number,
     durationSec: number,
     gainValue: number
-  ): void => {
+  ): BurstVoice => {
     const src = ctx.createBufferSource()
     src.buffer = makeNoiseBuffer(ctx, durationSec, rand)
     const bp = ctx.createBiquadFilter()
@@ -265,25 +306,31 @@ export function playGlassCrack(
     const g = ctx.createGain()
     g.gain.setValueAtTime(gainValue, startAt)
     g.gain.setTargetAtTime(0, startAt, durationSec / 4)
-    src.connect(bp)
-    bp.connect(g)
-    g.connect(out)
-    src.start(startAt)
+    return { src, bp, g, startAt }
   }
-  burst(t, params.durationSec, 0.9)
-  burst(
+  const mainBurst = createBurst(t, params.durationSec, 0.9)
+  const followBurst = createBurst(
     t + params.followDelaySec,
     params.followDurationSec,
     0.9 * params.followGainScale
   )
 
-  // 硬いスナップ: ごく短い正弦共鳴を薄く重ねる。
+  // 硬いスナップ: ごく短い正弦共鳴を薄く重ねる (生成のみ)。
   const osc = ctx.createOscillator()
   osc.type = 'sine'
   osc.frequency.value = params.snapFreq
   const g = ctx.createGain()
   g.gain.setValueAtTime(params.snapGain, t)
   g.gain.setTargetAtTime(0, t, params.snapDecaySec / 3)
+
+  // 開始フェーズ: 生成が全て成功してから接続・開始する。
+  out.connect(ctx.destination)
+  for (const b of [mainBurst, followBurst]) {
+    b.src.connect(b.bp)
+    b.bp.connect(b.g)
+    b.g.connect(out)
+    b.src.start(b.startAt)
+  }
   osc.connect(g)
   g.connect(out)
   osc.start(t)

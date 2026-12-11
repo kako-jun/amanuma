@@ -434,19 +434,14 @@ describe('playGlassLand 再生層 (#106)', () => {
     // 主 = partial.gain × 0.5、副 = partial.gain × 0.5 × echoGainScale。
     params.partials.forEach((p, i) => {
       const mainGain = ctx.gains[1 + i]
-      expect(mainGain.gain.setValueAtTime).toHaveBeenCalledWith(
-        p.gain * 0.5,
-        t
-      )
+      expect(mainGain.gain.setValueAtTime).toHaveBeenCalledWith(p.gain * 0.5, t)
       const echoGain = ctx.gains[5 + i]
       expect(echoGain.gain.setValueAtTime).toHaveBeenCalledWith(
         p.gain * 0.5 * params.echoGainScale,
         t + params.echoDelaySec
       )
       // stop = start + decaySec × 4、τ = decaySec / 3。
-      expect(ctx.oscillators[i].stop).toHaveBeenCalledWith(
-        t + p.decaySec * 4
-      )
+      expect(ctx.oscillators[i].stop).toHaveBeenCalledWith(t + p.decaySec * 4)
       expect(ctx.oscillators[i + 3].stop).toHaveBeenCalledWith(
         t + params.echoDelaySec + p.decaySec * 4
       )
@@ -487,6 +482,37 @@ describe('playGlassLand 再生層 (#106)', () => {
       params.clickGain,
       0
     )
+  })
+
+  it('観点9b: 範囲外の rand でもノイズサンプルは [-1, 1] を超えない (unit クランプ)', () => {
+    const ctx = new RecordingAudioContext()
+    const params = glassLandParams(() => 0)
+    playGlassLand(asCtx(ctx), params, 1, () => 2)
+    for (const v of ctx.buffers[0].data) {
+      expect(v).toBeLessThanOrEqual(1)
+      expect(v).toBeCloseTo(1, 6)
+    }
+    const ctx2 = new RecordingAudioContext()
+    playGlassLand(asCtx(ctx2), params, 1, () => -1)
+    for (const v of ctx2.buffers[0].data) {
+      expect(v).toBeGreaterThanOrEqual(-1)
+      expect(v).toBeCloseTo(-1, 6)
+    }
+  })
+
+  it('観点9c: 生成途中の失敗では何も start() されない (部分スケジュール防止)', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.createBufferSource = () => {
+      throw new Error('buffer source unavailable')
+    }
+    const params = glassLandParams(() => 0)
+    expect(() => playGlassLand(asCtx(ctx), params, 1, () => 0.5)).toThrow()
+    // 主打撃の osc は生成済みでも、クリック生成の失敗時点で未開始。
+    expect(ctx.oscillators.length).toBeGreaterThan(0)
+    for (const osc of ctx.oscillators) {
+      expect(osc.start).not.toHaveBeenCalled()
+    }
+    expect(ctx.bufferSources).toHaveLength(0)
   })
 
   it('観点11 (land): currentTime = 12.5 のとき全 start/stop が 12.5 オフセットされる', () => {
@@ -562,6 +588,19 @@ describe('playGlassCrack 再生層 (#106)', () => {
       params.snapGain,
       0
     )
+  })
+
+  it('観点10b (crack): スナップ生成の失敗ではバーストも start() されない (部分スケジュール防止)', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.createOscillator = () => {
+      throw new Error('oscillator unavailable')
+    }
+    const params = glassCrackParams(() => 0)
+    expect(() => playGlassCrack(asCtx(ctx), params, 1, () => 0.5)).toThrow()
+    expect(ctx.bufferSources).toHaveLength(2)
+    for (const src of ctx.bufferSources) {
+      expect(src.start).not.toHaveBeenCalled()
+    }
   })
 
   it('観点11 (crack): currentTime = 12.5 のとき全 start/stop が 12.5 オフセットされる', () => {

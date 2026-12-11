@@ -77,7 +77,11 @@ export class SoundManager {
   private bgmVolume: number
   private basePath: string
   private readonly random: RandFn
-  /** Safari/iOS のオートプレイ解除用。null のままでも SFX 自体は鳴る (= HTMLAudio で再生)。 */
+  /**
+   * Safari/iOS のオートプレイ解除と合成 SFX (block-land / block-clear) の
+   * 再生に使う。ファイル再生の SFX/BGM は HTMLAudio で鳴るが、合成キーには
+   * この context が必須で、作れない環境ではファイル再生にフォールバックする。
+   */
   private ctx: AudioContext | null = null
   private currentBgm: HTMLAudioElement | null = null
   private currentBgmKey: BgmKey | null = null
@@ -97,14 +101,17 @@ export class SoundManager {
   /**
    * 初回ユーザー操作 (pointerdown / keydown) で呼ぶ。
    * - `AudioContext` を作って `resume()` する (オートプレイ解除)。
-   * - 既に作成済みなら no-op。
+   * - 既に作成済みでも `ensureContext()` を必ず通し、suspended なら
+   *   `resume()` を再試行してから BGM 再試行を行う。合成 SFX が先に
+   *   context を作っている場合でも、ここで resume / BGM 再試行が
+   *   スキップされないようにするため。
    *
-   * SFX/BGM 自体は HTMLAudioElement 経由なので AudioContext は厳密には
-   * 必要ない。ただし「ユーザー操作直後」というフラグを作っておくと、
-   * 続く HTMLAudio.play() も許可される (主にモバイル Safari 対策)。
+   * ファイル再生の SFX/BGM 自体は HTMLAudioElement 経由なので
+   * AudioContext は厳密には必要ない。ただし「ユーザー操作直後」という
+   * フラグを作っておくと、続く HTMLAudio.play() も許可される
+   * (主にモバイル Safari 対策)。
    */
   unlock(): void {
-    if (this.ctx !== null) return
     this.ensureContext()
     // unlock 直後に BGM の play() が許可される可能性があるので、
     // currentBgm が pause 状態 (= 前回 play 失敗) なら再度試す。
@@ -387,6 +394,11 @@ export class SoundManager {
     if (key !== 'block-land' && key !== 'block-clear') return false
     const ctx = this.ensureContext()
     if (ctx === null) return false
+    // suspended のままでは音は出ない。resume を試みても (ensureContext 内)
+    // まだ suspended なら、凍った currentTime に対してノードを
+    // スケジュールしない (後から一斉に鳴るのを防ぐ)。鳴らせたことにせず
+    // false を返し、ファイル再生にフォールバックさせる。
+    if (ctx.state === 'suspended') return false
     try {
       if (key === 'block-land') {
         playGlassLand(

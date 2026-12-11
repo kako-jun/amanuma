@@ -631,7 +631,11 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
     expect(created[0].src).toContain('block-clear.mp3')
   })
 
-  it('観点17: suspended な context では再生ごとに resume() を呼び、拒否されても飲み込む', async () => {
+  it('観点17: suspended な context では resume() を呼ぶが、拒否されればノードをスケジュールせずファイルへ落ちる', async () => {
+    // 旧契約 (resume 拒否でもノードをスケジュールする) は破棄した:
+    // suspended のままスケジュールすると、凍った currentTime に溜まった
+    // ノードが後から一斉に鳴ってしまうため、合成は失敗扱いにして
+    // ファイル再生にフォールバックするのが新しい契約。
     setContexts(
       makeRichContextClass({
         state: 'suspended',
@@ -643,13 +647,19 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
     expect(() => sm.playSfx('block-land')).not.toThrow()
     const ctx = richInstances[0]
     expect(ctx.resume).toHaveBeenCalledTimes(1)
-    // resume が拒否されてもノードはスケジュールされる。
-    expect(ctx.oscillators.length).toBe(6)
-    // suspended のまま 2 回目を再生すると resume は再度呼ばれる。
+    // suspended のままではノードはスケジュールされない。
+    expect(ctx.oscillators.length).toBe(0)
+    expect(ctx.bufferSources.length).toBe(0)
+    // 代わりにファイル再生へフォールバックする。
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toContain('block-land.mp3')
+    expect(created[0].play).toHaveBeenCalledTimes(1)
+    // suspended のまま 2 回目を再生すると resume は再度呼ばれ、再度ファイルへ落ちる。
     sm.playSfx('block-land')
     expect(ctx.resume).toHaveBeenCalledTimes(2)
-    expect(ctx.oscillators.length).toBe(12)
-    // 未処理拒否があれば Vitest が検出する。マイクロタスクを流す。
+    expect(ctx.oscillators.length).toBe(0)
+    expect(created).toHaveLength(2)
+    // resume の拒否は飲み込まれる (未処理拒否があれば Vitest が検出する)。
     await Promise.resolve()
     await Promise.resolve()
   })
@@ -674,6 +684,28 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
     setContexts(ThrowingContext, undefined)
     const c = new SoundManager()
     expect(() => c.unlock()).not.toThrow()
+  })
+
+  it('観点18b: 合成再生が先に context を作った後でも unlock() が resume と BGM 再試行を行い、context は増えない', () => {
+    setContexts(makeRichContextClass({ state: 'suspended' }), undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    // 先に BGM を開始するが、オートプレイ拒否で paused のまま残る想定。
+    sm.playBgm('bgm-title')
+    const bgm = created[0]
+    expect(bgm.play).toHaveBeenCalledTimes(1)
+    bgm.paused = true
+    // 合成再生が context を先に作る (suspended なので resume が 1 回試みられ、
+    // 合成自体はファイルへフォールバックする)。
+    sm.playSfx('block-land')
+    expect(richInstances).toHaveLength(1)
+    const ctx = richInstances[0]
+    expect(ctx.resume).toHaveBeenCalledTimes(1)
+    // その後の unlock() でも context は使い回され、resume が再試行され、
+    // paused な BGM の再生も再試行される (旧実装はここで early-return していた)。
+    sm.unlock()
+    expect(richInstances).toHaveLength(1)
+    expect(ctx.resume).toHaveBeenCalledTimes(2)
+    expect(bgm.play).toHaveBeenCalledTimes(2)
   })
 
   it('観点19: context 生成後にミュートすると、それ以降の合成再生はノードを作らない', () => {

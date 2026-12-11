@@ -1091,9 +1091,7 @@ export class BoardRenderer extends Container {
     const pad = 0.75
     const radius = 8
     const innerSize = cellSize - pad * 2
-    const w = innerSize
-    const h = innerSize
-    const drawX = x + cellSize / 2 - w / 2
+    const drawX = x + cellSize / 2 - innerSize / 2
     const drawY = y + pad
 
     // v3: ガラススプライトが使える場合は、事前レンダリング済みの
@@ -1108,31 +1106,37 @@ export class BoardRenderer extends Container {
         (GLASS_TEXTURE_LOGICAL_SIZE - pad * 2) / GLASS_TEXTURE_LOGICAL_SIZE
       sprite.anchor.set(0.5, (pad + innerSize) / GLASS_TEXTURE_LOGICAL_SIZE)
       sprite.x = x + cellSize / 2
-      sprite.y = drawY + h
-      sprite.width = w / bodyFraction
-      sprite.height = h / bodyFraction
+      sprite.y = drawY + innerSize
+      sprite.width = innerSize / bodyFraction
+      sprite.height = innerSize / bodyFraction
       sprite.alpha = 1
       sprite.visible = true
       return
     }
 
     const g = this.graphics
-    g.roundRect(drawX, drawY, w, h, radius).fill({ color })
+    g.roundRect(drawX, drawY, innerSize, innerSize, radius).fill({ color })
 
     // 斜光ライティング (Issue #31)。左上から光源が当たっている想定で:
     //   - 全体に薄い白ハイライト (ガラス越しの光の散乱)
     //   - 上半分に追加の白ハイライト (上面が明るい)
     //   - 下半分に薄い黒の影 (下面が暗い)
     // DESIGN.md の Block Colors を変えずに、alpha を控えめにして識別性を保つ。
-    g.roundRect(drawX, drawY, w, h, radius).fill({
+    g.roundRect(drawX, drawY, innerSize, innerSize, radius).fill({
       color: 0xffffff,
       alpha: 0.08,
     })
-    g.roundRect(drawX, drawY, w, h / 2, radius).fill({
+    g.roundRect(drawX, drawY, innerSize, innerSize / 2, radius).fill({
       color: 0xffffff,
       alpha: 0.1,
     })
-    g.roundRect(drawX, drawY + h / 2, w, h / 2, radius).fill({
+    g.roundRect(
+      drawX,
+      drawY + innerSize / 2,
+      innerSize,
+      innerSize / 2,
+      radius
+    ).fill({
       color: 0x000000,
       alpha: 0.18,
     })
@@ -1141,7 +1145,7 @@ export class BoardRenderer extends Container {
     const text = this.textPool[textIndex]
     text.text = String(value)
     text.x = x + cellSize / 2
-    text.y = drawY + h / 2
+    text.y = drawY + innerSize / 2
     text.scale.set(1)
     text.visible = true
   }
