@@ -1005,6 +1005,63 @@ describe('gameStateCodec の overflowCells (Issue #110)', () => {
   it('CDC-13: GAME_STATE_FORMAT_VERSION は 3 (Issue #110 でピース化)', () => {
     expect(GAME_STATE_FORMAT_VERSION).toBe(3)
   })
+
+  it('CDC-14a: row=-rows-1 は全体が null になる (はみ出し行の下限, PR #127 レビュー)', () => {
+    // makeState の rows=4。正規のはみ出し行は -rows 以上であり、それより
+    // 深い行を受理すると findClearablePositions がその行から走査して
+    // 凍結しうるため弾く。
+    expect(
+      deserializeGameState(encodeWithOverflow([{ value: 3, col: 1, row: -5 }]))
+    ).toBeNull()
+    expect(
+      deserializeGameState(
+        encodeWithOverflow([{ value: 3, col: 1, row: -100000000 }])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-14b: row=-rows (下限ちょうど) は受理される', () => {
+    const restored = deserializeGameState(
+      encodeWithOverflow([{ value: 3, col: 1, row: -4 }])
+    )
+    expect(restored?.overflowCells).toEqual([{ value: 3, col: 1, row: -4 }])
+  })
+
+  it('CDC-14c: overflowCells の件数は cols*rows が上限 (上限ちょうどは受理、上限+1 は null)', () => {
+    // makeState は cols=3, rows=4 で上限 12。(col, row) の組は
+    // row -1..-4 × col 0..2 の 12 通りが最大で、13 件目は行の下限も
+    // 越えるため、件数上限と合わせて全体が null になることを固定する。
+    const atCap: { value: number; col: number; row: number }[] = []
+    for (let row = -1; row >= -4; row--) {
+      for (let col = 0; col < 3; col++) {
+        atCap.push({ value: (atCap.length % 7) + 1, col, row })
+      }
+    }
+    expect(atCap).toHaveLength(12)
+    const restored = deserializeGameState(encodeWithOverflow(atCap))
+    expect(restored?.overflowCells).toHaveLength(12)
+    expect(
+      deserializeGameState(
+        encodeWithOverflow([...atCap, { value: 1, col: 0, row: -5 }])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-15: overflowCells と overflowBlock の混在では overflowCells が勝つ (PR #127 レビュー)', () => {
+    // 混在ペイロードは手作りでしか起きない (正規の v2 セーブは
+    // overflowCells を持たない)。現行形式の overflowCells を優先し、
+    // overflowBlock は無視されることを固定する。
+    const state = {
+      ...makeState(),
+      overflowCells: [{ value: 3, col: 2, row: -1 }],
+      overflowBlock: { value: 6, col: 1 },
+    }
+    const restored = deserializeGameState(
+      encodeRaw({ v: GAME_STATE_FORMAT_VERSION, state })
+    )
+    expect(restored?.overflowCells).toEqual([{ value: 3, col: 2, row: -1 }])
+    expect(restored && 'overflowBlock' in restored).toBe(false)
+  })
 })
 
 /**
@@ -1333,6 +1390,111 @@ describe('gameStateCodec のピース検証 (Issue #110)', () => {
       { value: 2, dCol: 0, dRow: 1 },
       { value: 4, dCol: 1, dRow: 1 },
     ])
+  })
+
+  it('CDC-M7a: falling のセルが左壁の外 (col 0 + dCol -1) なら全体が null (PR #127 レビュー)', () => {
+    // col とオフセットが個別には妥当でも、絶対位置が盤外のピースは
+    // 着地できずソフトロックするため弾く。
+    expect(
+      deserializeGameState(
+        encodeWithFalling({
+          value: 1,
+          col: 0,
+          row: 0,
+          velocity: 0,
+          cells: [
+            { value: 1, dCol: 0, dRow: 0 },
+            { value: 2, dCol: -1, dRow: 0 },
+          ],
+        })
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M7b: falling のセルが右壁の外 (col=cols-1 + dCol 1) なら全体が null', () => {
+    // makeState の cols=3。
+    expect(
+      deserializeGameState(
+        encodeWithFalling({
+          value: 1,
+          col: 2,
+          row: 0,
+          velocity: 0,
+          cells: [
+            { value: 1, dCol: 0, dRow: 0 },
+            { value: 2, dCol: 1, dRow: 0 },
+          ],
+        })
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M7c: 両壁に張り付くピース (左端 straight / 右端 j) は受理される', () => {
+    const straight = deserializeGameState(
+      encodeWithFalling({
+        value: 1,
+        col: 0,
+        row: 1,
+        velocity: 0,
+        cells: [
+          { value: 1, dCol: 0, dRow: 0 },
+          { value: 2, dCol: 1, dRow: 0 },
+          { value: 3, dCol: 2, dRow: 0 },
+        ],
+      })
+    )
+    expect(straight?.fallingBlock?.cells).toHaveLength(3)
+    const j = deserializeGameState(
+      encodeWithFalling({
+        value: 1,
+        col: 2,
+        row: 0,
+        velocity: 0,
+        cells: [
+          { value: 1, dCol: 0, dRow: 0 },
+          { value: 2, dCol: 0, dRow: 1 },
+          { value: 3, dCol: -1, dRow: 1 },
+        ],
+      })
+    )
+    expect(j?.fallingBlock?.cells).toHaveLength(3)
+  })
+
+  it('CDC-M7d: falling のセル行が盤面の下 (row + dRow >= rows) なら全体が null', () => {
+    // makeState の rows=4。アンカー行 3 は妥当でも dRow 1 のセルは行 4。
+    expect(
+      deserializeGameState(
+        encodeWithFalling({
+          value: 1,
+          col: 1,
+          row: 3,
+          velocity: 0,
+          cells: [
+            { value: 1, dCol: 0, dRow: 0 },
+            { value: 2, dCol: 0, dRow: 1 },
+          ],
+        })
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M7e: falling のセル行が下限未満 (row + dRow < MIN_FALLING_ROW) なら全体が null', () => {
+    // アンカー行 -4 (= SPAWN_ROW - 2, 下限ちょうど) でも dRow -1 の
+    // セルは行 -5 になり、アンカー行と同じ下限で弾く。
+    expect(
+      deserializeGameState(
+        encodeWithFalling({
+          value: 1,
+          col: 1,
+          row: -4,
+          velocity: 0,
+          cells: [
+            { value: 1, dCol: 0, dRow: 0 },
+            { value: 2, dCol: 0, dRow: -1 },
+          ],
+        })
+      )
+    ).toBeNull()
   })
 
   it('CDC-M5 (意図的な固定): v3 エンベロープでも数値キュー要素は 1 セルピースとして復元される', () => {

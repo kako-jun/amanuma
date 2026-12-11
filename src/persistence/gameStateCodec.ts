@@ -350,6 +350,22 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
       if (validatedCells === null) return null
       cells = validatedCells
     }
+    // 全セルの絶対位置も検証する (PR #127 レビュー)。col とオフセットを
+    // 個別に見るだけでは、col 0 + dCol -2 のような「壁の外にセルを持つ
+    // ピース」が通り、着地計算 (findLandingRow) が null を返し続けて
+    // 二度と着地できないソフトロック局面を復元できてしまう。行も
+    // アンカー行と同じ範囲 (MIN_FALLING_ROW 以上 rows 未満) で各セルを
+    // 見る: スポーン行は SPAWN_ROW - maxDRow で、回転後の最上セルでも
+    // MIN_FALLING_ROW を下回らず、最下セルは着地行の制約で rows 未満に
+    // 収まるため、正規の局面は全てこの範囲に入る。
+    const effectiveCells: readonly PieceCell[] =
+      cells ?? [{ value: fb.value, dCol: 0, dRow: 0 }]
+    for (const cell of effectiveCells) {
+      const absCol = (fb.col as number) + cell.dCol
+      if (absCol < 0 || absCol >= colsN) return null
+      const absRow = (fb.row as number) + cell.dRow
+      if (absRow < MIN_FALLING_ROW || absRow >= rowsN) return null
+    }
     validatedFalling = {
       value: cells
         ? cells.find(c => c.dCol === 0 && c.dRow === 0)!.value
@@ -367,9 +383,21 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
   // `overflowBlock` オブジェクトは row -1 のはみ出しセル 1 個へ移行する。
   // 検証に通った場合のみ復元結果に含める (無い状態の往復同一性を保つため、
   // 空のときはフィールド自体を持たせない)。
+  // 優先順位 (PR #127 レビュー): overflowCells と overflowBlock の両方を
+  // 持つペイロードでは overflowCells が勝ち、overflowBlock は無視される
+  // (下の else if に落ちない)。正規の v2 セーブは overflowCells を
+  // 持ちえないため、else if に来るのは v2 の overflowBlock 単独のとき
+  // だけであり、混在は手作りペイロードでしか起きない (テスト CDC-15
+  // で固定)。
   const validatedOverflow: OverflowCell[] = []
   if (overflowCells !== undefined && overflowCells !== null) {
     if (!Array.isArray(overflowCells)) return null
+    // 件数の上限 (PR #127 レビュー): はみ出しは重力で自列に詰め直される
+    // ため、正規の局面では 1 列あたり盤面の行数を超えることはなく、
+    // 全体でも cols * rows 個が上限になる。無制限に受理すると、後段の
+    // findClearablePositions が最深のはみ出し行から走査を始めて
+    // 異常な件数・行で凍結しうる (下の row 下限と対の防御)。
+    if (overflowCells.length > colsN * rowsN) return null
     const seen = new Set<string>()
     for (const entry of overflowCells) {
       if (entry === null || typeof entry !== 'object') return null
@@ -382,7 +410,18 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
       ) {
         return null
       }
-      if (!Number.isInteger(oc.row) || (oc.row as number) > -1) return null
+      // row の下限 (PR #127 レビュー): 正規のはみ出し行は -rows 以上
+      // (1 列に積めるのは盤面行数までで、重力の詰め直しでもそれ以下には
+      // ならない)。row = -1e8 のようなペイロードを受理すると
+      // findClearablePositions がその行から rows まで走査して凍結する
+      // ため、盤面に結びついた下限で弾く。
+      if (
+        !Number.isInteger(oc.row) ||
+        (oc.row as number) > -1 ||
+        (oc.row as number) < -rowsN
+      ) {
+        return null
+      }
       const key = `${oc.col},${oc.row}`
       if (seen.has(key)) return null
       seen.add(key)
