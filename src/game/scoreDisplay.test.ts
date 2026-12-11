@@ -1,0 +1,267 @@
+/**
+ * ニキシー管スコア表示の純粋ロジック (Issue #109)。
+ *
+ * - `formatScoreDigits`: 0 埋め 6 桁、桁あふれは伸ばす、異常値の防御。
+ * - `formatElapsedMs`: MM:SS と 1 時間以上の H:MM:SS、境界の固定。
+ * - 差分 (`deltaAfterGain` / `isDeltaVisible` / `deltaAlphaAt`): 窓の
+ *   内側では合算して張り直し、外側では新規開始、フェード曲線。
+ * - `scoreGainForClear` の一本化: `runChain` の実加点と必ず一致する
+ *   ことを、実際の連鎖 (2 段) を回して固定する。
+ * - 寸法 (`nixieUnitLayout` / `nixieRowWidthPx`): モード別の構図と
+ *   scale の線形性。
+ */
+import { describe, expect, it } from 'vitest'
+import type { BlockValue, BoardCell, GameState } from '../types/GameState'
+import { runChain } from './ChainRunner'
+import { singleCellPiece } from './piece'
+import {
+  DELTA_DIGIT_COUNT,
+  DELTA_FADE_IN_MS,
+  DELTA_FADE_OUT_MS,
+  DELTA_VISIBLE_MS,
+  deltaAfterGain,
+  deltaAlphaAt,
+  formatElapsedMs,
+  formatScoreDigits,
+  isDeltaVisible,
+  nixieRowWidthPx,
+  nixieUnitLayout,
+  scoreGainForClear,
+  type ScoreDelta,
+} from './scoreDisplay'
+
+describe('formatScoreDigits (Issue #109)', () => {
+  it('NX-01: 0 埋めで 6 桁に揃える', () => {
+    expect(formatScoreDigits(0)).toBe('000000')
+    expect(formatScoreDigits(80)).toBe('000080')
+    expect(formatScoreDigits(123456)).toBe('123456')
+  })
+
+  it('NX-02: 6 桁を超えたら切り捨てずに伸ばす', () => {
+    expect(formatScoreDigits(1234567)).toBe('1234567')
+  })
+
+  it('NX-03: 負値・非有限値・小数は防御的に丸める', () => {
+    expect(formatScoreDigits(-5)).toBe('000000')
+    expect(formatScoreDigits(Number.NaN)).toBe('000000')
+    expect(formatScoreDigits(Number.POSITIVE_INFINITY)).toBe('000000')
+    expect(formatScoreDigits(80.9)).toBe('000080')
+  })
+
+  it('NX-04: 桁数は引数で変えられる', () => {
+    expect(formatScoreDigits(7, 3)).toBe('007')
+    expect(formatScoreDigits(1234, 3)).toBe('1234')
+  })
+
+  it('NX-21: 6 桁ちょうどの境界と、桁あふれ開始点の境界ペア', () => {
+    expect(formatScoreDigits(999999)).toBe('999999')
+    expect(formatScoreDigits(1000000)).toBe('1000000')
+  })
+})
+
+describe('formatElapsedMs (Issue #109)', () => {
+  it('NX-05: 1 時間未満は MM:SS (秒未満は切り捨て)', () => {
+    expect(formatElapsedMs(0)).toBe('00:00')
+    expect(formatElapsedMs(999)).toBe('00:00')
+    expect(formatElapsedMs(1000)).toBe('00:01')
+    expect(formatElapsedMs(61_000)).toBe('01:01')
+    expect(formatElapsedMs(599_000)).toBe('09:59')
+    expect(formatElapsedMs(3_599_000)).toBe('59:59')
+  })
+
+  it('NX-06: 1 時間以上は H:MM:SS (時は 0 埋めしない)', () => {
+    expect(formatElapsedMs(3_600_000)).toBe('1:00:00')
+    expect(formatElapsedMs(3_661_000)).toBe('1:01:01')
+    expect(formatElapsedMs(36_000_000)).toBe('10:00:00')
+  })
+
+  it('NX-07: 負値・非有限値は 00:00', () => {
+    expect(formatElapsedMs(-1000)).toBe('00:00')
+    expect(formatElapsedMs(Number.NaN)).toBe('00:00')
+  })
+})
+
+describe('差分表示の窓 (Issue #109)', () => {
+  const at = (value: number, shownAtMs: number): ScoreDelta => ({
+    value,
+    shownAtMs,
+  })
+
+  it('NX-08: 初回の加点をそのまま差分にする', () => {
+    expect(deltaAfterGain(null, 80, 1000)).toEqual(at(80, 1000))
+  })
+
+  it('NX-09: 窓の内側の加点は合算して窓を張り直す', () => {
+    const prev = at(80, 1000)
+    expect(deltaAfterGain(prev, 120, 2500)).toEqual(at(200, 2500))
+  })
+
+  it('NX-24: 窓の内側では連鎖を越えて合算し、1 連鎖の上限 (16,760) へは丸めない', () => {
+    // DELTA_DIGIT_COUNT のコメントの範囲注記の固定: 証明済みの上限は
+    // 1 連鎖あたりのもので、表示中の差分は窓の内側なら連鎖を越えて
+    // 合算される (実プレイで 5 桁に収まる理由はコメント側に書く)。
+    // ここでは上限相当の加点が 2 回続いた場合に、合計が切り捨て・
+    // 丸めされずそのまま蓄積されることだけを固定する。
+    const first = deltaAfterGain(null, 16760, 1000)
+    expect(first).toEqual(at(16760, 1000))
+    expect(deltaAfterGain(first, 16760, 2000)).toEqual(at(33520, 2000))
+  })
+
+  it('NX-10: 窓が切れた後の加点は合算せず新規に始める', () => {
+    const prev = at(80, 1000)
+    const t = 1000 + DELTA_VISIBLE_MS
+    expect(deltaAfterGain(prev, 120, t)).toEqual(at(120, t))
+  })
+
+  it('NX-11: 加点 0 以下・非有限では状態を変えない', () => {
+    const prev = at(80, 1000)
+    expect(deltaAfterGain(prev, 0, 1500)).toBe(prev)
+    expect(deltaAfterGain(prev, -10, 1500)).toBe(prev)
+    expect(deltaAfterGain(null, 0, 1500)).toBeNull()
+  })
+
+  it('NX-22: NaN / Infinity の加点は prev を参照のまま返し、時刻が巻き戻ったら合算せず新規に始める', () => {
+    const prev = at(80, 1000)
+    expect(deltaAfterGain(prev, Number.NaN, 1500)).toBe(prev)
+    expect(deltaAfterGain(prev, Number.POSITIVE_INFINITY, 1500)).toBe(prev)
+    // nowMs < shownAtMs では表示窓の内側とはみなさない (isDeltaVisible は
+    // age < 0 を false とする) ため、合算 (200) ではなく新規 (120) になる。
+    expect(deltaAfterGain(prev, 120, 500)).toEqual(at(120, 500))
+  })
+
+  it('NX-12: 表示窓の境界 (開始含む、終了含まない)', () => {
+    const d = at(80, 1000)
+    expect(isDeltaVisible(d, 999)).toBe(false)
+    expect(isDeltaVisible(d, 1000)).toBe(true)
+    expect(isDeltaVisible(d, 1000 + DELTA_VISIBLE_MS - 1)).toBe(true)
+    expect(isDeltaVisible(d, 1000 + DELTA_VISIBLE_MS)).toBe(false)
+    expect(isDeltaVisible(null, 1000)).toBe(false)
+    expect(isDeltaVisible(at(0, 1000), 1000)).toBe(false)
+  })
+
+  it('NX-13: alpha は入り際フェードイン、末尾フェードアウト、中央は 1', () => {
+    const d = at(80, 0)
+    expect(deltaAlphaAt(d, 0)).toBe(0)
+    expect(deltaAlphaAt(d, DELTA_FADE_IN_MS)).toBe(1)
+    expect(deltaAlphaAt(d, 1500)).toBe(1)
+    expect(deltaAlphaAt(d, DELTA_VISIBLE_MS - DELTA_FADE_OUT_MS)).toBe(1)
+    const fading = deltaAlphaAt(d, DELTA_VISIBLE_MS - DELTA_FADE_OUT_MS / 2)
+    expect(fading).toBeCloseTo(0.5, 5)
+    expect(deltaAlphaAt(d, DELTA_VISIBLE_MS)).toBe(0)
+    expect(deltaAlphaAt(null, 0)).toBe(0)
+  })
+})
+
+describe('scoreGainForClear の一本化 (Issue #109)', () => {
+  it('NX-14: 式は 消去数×10 + 連鎖段数×50', () => {
+    expect(scoreGainForClear(0, 1)).toBe(50)
+    expect(scoreGainForClear(2, 1)).toBe(70)
+    expect(scoreGainForClear(3, 2)).toBe(130)
+    expect(scoreGainForClear(10, 3)).toBe(250)
+  })
+
+  function makeState(rows: string[]): GameState {
+    const cols = rows[0]?.length ?? 0
+    const board: BoardCell[][] = rows.map(line => {
+      const row: BoardCell[] = []
+      for (let i = 0; i < cols; i++) {
+        const ch = line[i]
+        if (ch === '.') row.push(null)
+        else row.push(parseInt(ch, 10) as BlockValue)
+      }
+      return row
+    })
+    return {
+      cols,
+      rows: rows.length,
+      board,
+      fallingBlock: null,
+      nextBlocks: [singleCellPiece(1), singleCellPiece(2)],
+      score: 0,
+      chainCount: 0,
+      status: 'playing',
+    }
+  }
+
+  it('NX-15: runChain の実加点は onClear ごとの scoreGainForClear の合計と一致する', async () => {
+    // ChainRunner.test.ts で検証済みの 2 連鎖盤面 (スコア 190)。
+    const state = makeState(['..3..', '..4..', '..2..', '.5...'])
+    const gains: number[] = []
+    const before = state.score
+    await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+      onClear: (positions, chainLevel) => {
+        gains.push(scoreGainForClear(positions.size, chainLevel))
+      },
+    })
+    // 1 段目 (2 セル, 段 1) = 70、2 段目 (2 セル, 段 2) = 120。
+    expect(gains).toEqual([70, 120])
+    expect(state.score - before).toBe(190)
+    expect(state.score - before).toBe(gains.reduce((sum, g) => sum + g, 0))
+  })
+})
+
+describe('nixieUnitLayout (Issue #109)', () => {
+  it('NX-16: 行幅は グリフ幅×本数 + 間隔×(本数-1)', () => {
+    // グリフ高さ 30 → 幅 20、間隔 2.4。6 本で 120 + 12 = 132。
+    expect(nixieRowWidthPx(6, 30)).toBeCloseTo(132, 10)
+    expect(nixieRowWidthPx(1, 30)).toBeCloseTo(20, 10)
+    expect(nixieRowWidthPx(0, 30)).toBe(0)
+  })
+
+  it('NX-17: full はスコア行幅以上で、下行は最長形 (差分+間隔+H:MM:SS 7 グリフ) で見積もる', () => {
+    const layout = nixieUnitLayout(1, 'full')
+    const scoreRowWidth = nixieRowWidthPx(6, 40)
+    expect(layout.width).toBeGreaterThanOrEqual(scoreRowWidth)
+    // 下行の下限 = 差分 (+5 桁 = 6 グリフ) + 間隔 16 + 時間 7 グリフ。
+    // 1 時間以上で時間行が左へ伸びても差分行と重ならないための見積もりで、
+    // 現行寸法ではスコア行より広く、ユニット幅はこの下限で決まる。
+    const bottomRowWidth = nixieRowWidthPx(6, 22) + 16 + nixieRowWidthPx(7, 22)
+    expect(bottomRowWidth).toBeGreaterThan(scoreRowWidth)
+    expect(layout.width).toBeCloseTo(bottomRowWidth + 16, 10)
+    expect(layout.scoreRow).not.toBeNull()
+    // 台座は小表示行の下端に食い込み、ユニット下端 = 台座下端。
+    expect(layout.base.y).toBeLessThan(
+      layout.smallRow.y + layout.smallRow.height
+    )
+    expect(layout.height).toBeCloseTo(layout.base.y + layout.base.height, 10)
+  })
+
+  it('NX-18: score モードは full より幅が狭くならない (スコア行が同じ)', () => {
+    const full = nixieUnitLayout(1, 'full')
+    const score = nixieUnitLayout(1, 'score')
+    // full の下限は下行の合計幅で決まることがあるため、score は
+    // それ以下になりうるが、スコア行幅 + 両パディングは下回らない。
+    expect(score.width).toBeGreaterThanOrEqual(nixieRowWidthPx(6, 40) + 16)
+    expect(full.width).toBeGreaterThanOrEqual(score.width)
+  })
+
+  it('NX-19: time モードはスコア行が無く、最長形 H:MM:SS 7 グリフ分の幅', () => {
+    const layout = nixieUnitLayout(1, 'time')
+    expect(layout.scoreRow).toBeNull()
+    expect(layout.width).toBeCloseTo(nixieRowWidthPx(7, 22) + 16, 10)
+    expect(layout.smallRow.y).toBeCloseTo(4, 10)
+  })
+
+  it('NX-23: 差分の桁数予算は 5 桁で、証明済み上限 16,760 の導出と一致する', () => {
+    // 導出 (scoreDisplay.ts の DELTA_DIGIT_COUNT のコメントが正本):
+    // 消去セルは最大 51 (盤面 50 + はみ出し 1)、各ステップ最低 2 セル
+    // 消去のため段数は最大 25。加点上限 = 51×10 + 50×(1+…+25)。
+    const maxGain = 51 * 10 + 50 * ((25 * 26) / 2)
+    expect(maxGain).toBe(16760)
+    expect(String(maxGain)).toHaveLength(DELTA_DIGIT_COUNT)
+    // full の下行予算は符号 + 5 桁 = 6 グリフで見積もられている。
+    const layout = nixieUnitLayout(1, 'full')
+    const bottomRowWidth =
+      nixieRowWidthPx(DELTA_DIGIT_COUNT + 1, 22) + 16 + nixieRowWidthPx(7, 22)
+    expect(layout.width).toBeCloseTo(bottomRowWidth + 16, 10)
+  })
+
+  it('NX-20: 寸法は scale に線形', () => {
+    const a = nixieUnitLayout(1, 'full')
+    const b = nixieUnitLayout(0.5, 'full')
+    expect(b.width).toBeCloseTo(a.width / 2, 10)
+    expect(b.height).toBeCloseTo(a.height / 2, 10)
+  })
+})

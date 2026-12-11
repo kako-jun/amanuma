@@ -16,6 +16,7 @@ import {
   REFRACTION_OFFSET_X_PX,
   REFRACTION_OFFSET_Y_PX,
 } from '../assets/plates'
+import { nixieUnitLayout } from '../game/scoreDisplay'
 
 /** 横長ビューの論理サイズ (従来の誌面ページサイズ)。 */
 export const VIEW_W = 800
@@ -201,6 +202,98 @@ export function scoreDisplayAnchor(
   return {
     x: viewWidthPx - SCORE_RIGHT_CLEARANCE_PX - boardViewX,
     y: SCORE_TOP_PX - boardViewY,
+  }
+}
+
+/**
+ * シングル表示器を「盤面上端より上の帯」に収めるためのフィット
+ * スケール (純粋関数、Issue #109)。
+ *
+ * 表示器は上端 {@link SCORE_TOP_PX} から吊るすため、使える帯は
+ * `boardTop - SCORE_TOP_PX` しかない。ユニットの自然高さ (scale 1)
+ * が帯を超える場合は帯にちょうど収まるよう縮小し、帯が十分に
+ * 広い場合は 1 (等倍) のままにする: `min(1, band / unitHeight)`。
+ * landscape (帯 ≈ 95.80px、自然高さ ≈ 103.07px) では ≈ 0.929 に
+ * なり、portrait (帯 ≈ 185.80px) では 1 のまま変わらない。
+ *
+ * 退化した帯 (0 以下) では 0 を返す: 表示器は高さ 0 に潰れて
+ * 見えなくなるが、帯を超えて盤面側へはみ出すより正しい、という
+ * 判断でこの床に決める (実際のビュー寸法では起きない)。
+ * 自然高さが 0 以下・非有限の場合も同様に 0 を返す。
+ */
+export function scoreDisplayFitScale(
+  unitHeightPx: number,
+  bandHeightPx: number
+): number {
+  if (!(unitHeightPx > 0) || !(bandHeightPx > 0)) return 0
+  return Math.min(1, bandHeightPx / unitHeightPx)
+}
+
+/**
+ * 対戦のニキシー管スコア表示のスケール (Issue #109)。
+ *
+ * 対戦は盤面 2 つ + Next パネルで横幅いっぱい (コンテンツ 628px) を
+ * 使うため、シングルと同じ寸法の表示器は置けない。各プレイヤーの
+ * 表示 (スコア + 差分) は 0.62 倍に縮小して各盤面の真上 (盤面上端と
+ * P1/P2 ラベルの間ではなく、ビュー上端の帯) に置き、経過時間は
+ * 対戦全体で 1 つを共有して上端中央に 0.8 倍で置く
+ * ({@link versusNixieLayout})。
+ */
+export const VERSUS_NIXIE_SCALE = 0.62
+/** 対戦の共有経過時間表示のスケール (Issue #109)。 */
+export const VERSUS_NIXIE_TIME_SCALE = 0.8
+
+/** 対戦のニキシー管表示のレイアウト一式 (ビュー左上原点、Issue #109)。 */
+export interface VersusNixieLayout {
+  /** P1 表示 (スコア + 差分) の左上。 */
+  p1Score: { x: number; y: number }
+  /** P2 表示 (スコア + 差分) の左上。 */
+  p2Score: { x: number; y: number }
+  /** 共有の経過時間表示の左上。 */
+  time: { x: number; y: number }
+  /** 各プレイヤー表示の寸法 [px]。 */
+  scoreUnitWidth: number
+  scoreUnitHeight: number
+  /** 経過時間表示の寸法 [px]。 */
+  timeUnitWidth: number
+  timeUnitHeight: number
+}
+
+/**
+ * 対戦のニキシー管表示の配置を計算する (純粋関数、Issue #109)。
+ *
+ * 置き場所の根拠:
+ * - 各プレイヤー表示は自盤面の右端に右寄せし、ビュー上端
+ *   ({@link SCORE_TOP_PX}) から吊るす。盤面上端 (下端アンカーで
+ *   y ≈ 103.8) と P1/P2 ラベル (盤面上端の 28px 上) のどちらにも
+ *   重ならず、盤面・Next パネルとも干渉しない。
+ * - 経過時間は対戦で 1 つだけ共有し、上端中央に置く。中央の帯は
+ *   2 盤面の間の空き (96px) の真上にあたり、両プレイヤー表示の
+ *   間にも収まる。
+ * - ミュートボタン (ビュー右上 32px + マージン 8px) とは、P2 表示の
+ *   右端 (= P2 盤面右端) が十分に離れているため重ならない。
+ */
+export function versusNixieLayout(
+  boardWidthPx: number,
+  boardHeightPx: number
+): VersusNixieLayout {
+  const versus = versusLayout(boardWidthPx, boardHeightPx)
+  const scoreUnit = nixieUnitLayout(VERSUS_NIXIE_SCALE, 'score')
+  const timeUnit = nixieUnitLayout(VERSUS_NIXIE_TIME_SCALE, 'time')
+  return {
+    p1Score: {
+      x: versus.p1BoardX + boardWidthPx - scoreUnit.width,
+      y: SCORE_TOP_PX,
+    },
+    p2Score: {
+      x: versus.p2BoardX + boardWidthPx - scoreUnit.width,
+      y: SCORE_TOP_PX,
+    },
+    time: { x: VIEW_W / 2 - timeUnit.width / 2, y: SCORE_TOP_PX },
+    scoreUnitWidth: scoreUnit.width,
+    scoreUnitHeight: scoreUnit.height,
+    timeUnitWidth: timeUnit.width,
+    timeUnitHeight: timeUnit.height,
   }
 }
 

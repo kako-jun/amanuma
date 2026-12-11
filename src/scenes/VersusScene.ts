@@ -8,7 +8,9 @@
  * MVP 仕様 (Issue #21):
  * - お邪魔送信レート: `floor(消去数 / 3)` (PlayerBoard 側で決定)。
  * - 勝敗判定: 相手が gameover になったら勝ち (Issue #83 で一本化)。
- * - スコアの集計は本 Issue では行わない (将来の課題)。
+ * - スコアは `runChain` が両盤面とも集計しており (GameState.score)、
+ *   Issue #109 で各プレイヤーのニキシー管表示 (スコア + 差分) と
+ *   共有の経過時間表示を追加した。
  *
  * 入力割り当て:
  * - P1: KeyboardCommand (← → ↓) → 左の盤面
@@ -28,8 +30,17 @@ import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import type { GameState } from '../types/GameState'
 import { spawnNextBlock } from '../game/spawn'
+import { scoreGainForClear } from '../game/scoreDisplay'
 import { UI_P1, UI_P2 } from '../constants/colors'
-import { VIEW_W, versusLayout } from './layout'
+import {
+  VERSUS_NIXIE_SCALE,
+  VERSUS_NIXIE_TIME_SCALE,
+  VIEW_H,
+  VIEW_W,
+  versusLayout,
+  versusNixieLayout,
+} from './layout'
+import { NixieScoreDisplay } from './NixieScoreDisplay'
 import type { SoundManager } from '../audio/SoundManager'
 
 export interface VersusSceneCallbacks {
@@ -70,6 +81,19 @@ export interface VersusRestartSource {
 export class VersusScene extends Container {
   readonly p1: PlayerBoard
   readonly p2: PlayerBoard
+  /**
+   * 各プレイヤーのニキシー管スコア表示 (Issue #109、スコア + 差分)。
+   *
+   * 対戦は盤面 2 つ + Next パネルで横幅いっぱいのため、シングルと同じ
+   * 寸法の表示器は置けない。各盤面の真上 (ビュー上端の帯) に縮小版を
+   * 置き、経過時間は {@link timeDisplay} を対戦全体で共有する
+   * (配置計算は `versusNixieLayout`)。識別色の帯で P1 緑 / P2 アンバー
+   * を表示器側にも持たせる。
+   */
+  private readonly p1Display: NixieScoreDisplay
+  private readonly p2Display: NixieScoreDisplay
+  /** 対戦共有の経過時間表示 (Issue #109)。 */
+  private readonly timeDisplay: NixieScoreDisplay
   private readonly p1Label: Text
   private readonly p2Label: Text
   private readonly callbacks: VersusSceneCallbacks
@@ -112,11 +136,36 @@ export class VersusScene extends Container {
     this.p2Label.y = -28
     this.addChild(this.p2Label)
 
+    // ニキシー管表示 (Issue #109)。仮配置で、initWithStates で
+    // versusNixieLayout の位置へ置き直す。
+    this.p1Display = new NixieScoreDisplay({
+      mode: 'score',
+      scale: VERSUS_NIXIE_SCALE,
+      accentColor: UI_P1,
+    })
+    this.p2Display = new NixieScoreDisplay({
+      mode: 'score',
+      scale: VERSUS_NIXIE_SCALE,
+      accentColor: UI_P2,
+    })
+    this.timeDisplay = new NixieScoreDisplay({
+      mode: 'time',
+      scale: VERSUS_NIXIE_TIME_SCALE,
+    })
+    this.addChild(this.p1Display)
+    this.addChild(this.p2Display)
+    this.addChild(this.timeDisplay)
+
     // chainStepDelayMs は両盤面へそのまま貫通させる (テスト用 DI。
     // 未指定なら PlayerBoard 側のデフォルトのまま)。
+    // onChain では差分表示への通知も行う (Issue #109): 加点の式は
+    // ChainRunner と共有の `scoreGainForClear` で、実加点と一致する。
     this.p1 = new PlayerBoard(
       {
-        onChain: () => this.transferGarbage(this.p1, this.p2),
+        onChain: (clearedCount, chainLevel) => {
+          this.p1Display.notifyGain(scoreGainForClear(clearedCount, chainLevel))
+          this.transferGarbage(this.p1, this.p2)
+        },
         onGameOver: () => this.handleEnd('p1'),
       },
       soundManager,
@@ -124,7 +173,10 @@ export class VersusScene extends Container {
     )
     this.p2 = new PlayerBoard(
       {
-        onChain: () => this.transferGarbage(this.p2, this.p1),
+        onChain: (clearedCount, chainLevel) => {
+          this.p2Display.notifyGain(scoreGainForClear(clearedCount, chainLevel))
+          this.transferGarbage(this.p2, this.p1)
+        },
         onGameOver: () => this.handleEnd('p2'),
       },
       soundManager,
@@ -185,6 +237,23 @@ export class VersusScene extends Container {
     this.p2Label.x = this.p2.x
     this.p1Label.y = boardY - 28
     this.p2Label.y = boardY - 28
+
+    // ニキシー管表示 (Issue #109): 配置は versusNixieLayout (ビュー左上
+    // 原点) で計算し、本シーンの中心原点へ変換する。経過時間の起点は
+    // GameScene と同じく初期化時点 (initWithStates) とし、リスタート
+    // (restart → initWithStates) でも 0 から始まる。
+    const nixie = versusNixieLayout(boardW, boardH)
+    this.p1Display.x = nixie.p1Score.x - VIEW_W / 2
+    this.p1Display.y = nixie.p1Score.y - VIEW_H / 2
+    this.p2Display.x = nixie.p2Score.x - VIEW_W / 2
+    this.p2Display.y = nixie.p2Score.y - VIEW_H / 2
+    this.timeDisplay.x = nixie.time.x - VIEW_W / 2
+    this.timeDisplay.y = nixie.time.y - VIEW_H / 2
+    this.p1Display.reset()
+    this.p2Display.reset()
+    this.timeDisplay.reset()
+    this.p1Display.setScore(p1State.score)
+    this.p2Display.setScore(p2State.score)
   }
 
   /** R (restart) 用の state 供給源を差し替える (Issue #87)。null で無効化。 */
@@ -196,6 +265,21 @@ export class VersusScene extends Container {
   update(ticker: Ticker): void {
     this.p1.update(ticker)
     this.p2.update(ticker)
+    // スコア表示の追従 (Issue #109)。setScore は変化時のみ再描画する。
+    const p1Score = this.p1.getState()?.score
+    if (p1Score !== undefined) this.p1Display.setScore(p1Score)
+    const p2Score = this.p2.getState()?.score
+    if (p2Score !== undefined) this.p2Display.setScore(p2Score)
+    // 差分のフェードは各表示器の内部時計で進める (経過時間は持たない)。
+    this.p1Display.update(ticker.deltaMS, false)
+    this.p2Display.update(ticker.deltaMS, false)
+    // 共有の経過時間は、勝敗が未確定でどちらかの盤面がプレイ中の間
+    // だけ進む (両盤面ポーズ中・決着後は止まる)。
+    const running =
+      !this.settled &&
+      (this.p1.getState()?.status === 'playing' ||
+        this.p2.getState()?.status === 'playing')
+    this.timeDisplay.update(ticker.deltaMS, running)
   }
 
   /**

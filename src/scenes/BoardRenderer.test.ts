@@ -2770,3 +2770,450 @@ describe('BoardRenderer の多セルピース描画 (Issue #110)', () => {
     renderer.destroy({ children: true })
   })
 })
+
+/**
+ * fallingBlock 描画抑止 (Issue #103) のテスト。
+ *
+ * Next パネルの旧 1 つ目がスポーン位置へ飛行している間、実物の落下
+ * ブロックは描かない。ただし補間状態 (fallingVisual) の追随自体は
+ * 抑止中も続けるため、抑止を解いた瞬間にブロックは描かれている
+ * 位置へ現れる。引き継ぎの基準は最後に完了した draw 時点の描画
+ * 位置なので、最終フレーム (群) 分の移動差 (高速落下が続く場合で
+ * y 方向に最大 ~10–19px 程度) は残りうる。本テスト群はその契約を
+ * 固定する。
+ *
+ * スポーン位置: col=2, row=SPAWN_ROW(-2) → (2*48, -2*48) = (96, -96)。
+ */
+import { SPAWN_ROW } from '../game/spawn'
+
+interface SuppressionInternals {
+  fallingSuppressed: boolean
+  fallingVisual: FallingVisualView | null
+  textPool: { visible: boolean; text: string }[]
+}
+
+function suppressionInternals(r: BoardRenderer): SuppressionInternals {
+  return r as unknown as SuppressionInternals
+}
+
+function spawnState(): GameState {
+  const state = emptyState()
+  state.fallingBlock = { value: 3, col: 2, row: SPAWN_ROW, velocity: 0 }
+  return state
+}
+
+describe('BoardRenderer の fallingBlock 描画抑止 (Issue #103)', () => {
+  it('D4: 抑止の既定値は false', () => {
+    const clock = makeClock()
+    const renderer = new BoardRenderer(spawnState(), {}, clock.now)
+    expect(suppressionInternals(renderer).fallingSuppressed).toBe(false)
+    renderer.destroy({ children: true })
+  })
+
+  it('C5: 抑止中も fallingVisual は生成・追随し履歴が伸びるが、本体の数字 Text は描かれない', () => {
+    const clock = makeClock()
+    const renderer = new BoardRenderer(spawnState(), {}, clock.now)
+    const p = suppressionInternals(renderer)
+    // 空盤面では落下ブロックの Text はプールの先頭スロットを使う。
+    const fallingText = p.textPool[0]
+    expect(fallingText.visible).toBe(true) // 抑止前は通常どおり描かれている。
+
+    renderer.setFallingBlockSuppressed(true)
+    const historyBefore = p.fallingVisual?.history.length ?? 0
+    for (let i = 0; i < 3; i++) {
+      clock.advance(16)
+      renderer.update()
+    }
+    const fv = p.fallingVisual
+    expect(fv).not.toBeNull()
+    // 補間状態はスポーン目標 (col*48, SPAWN_ROW*48) へ追随し続ける。
+    expect(fv?.x).toBeCloseTo(2 * CELL_SIZE)
+    expect(fv?.y).toBeCloseTo(SPAWN_ROW * CELL_SIZE)
+    expect(fv?.history.length).toBeGreaterThan(historyBefore)
+    // 描画だけが抑止される: 落下ブロックの数字 Text は見えない。
+    expect(fallingText.visible).toBe(false)
+    renderer.destroy({ children: true })
+  })
+
+  it('C6: 抑止を解いても fallingVisual の同一性と位置は連続する (ジャンプなし)', () => {
+    const clock = makeClock()
+    const renderer = new BoardRenderer(spawnState(), {}, clock.now)
+    const p = suppressionInternals(renderer)
+    renderer.setFallingBlockSuppressed(true)
+    for (let i = 0; i < 3; i++) {
+      clock.advance(16)
+      renderer.update()
+    }
+    const before = p.fallingVisual
+    expect(before).not.toBeNull()
+    const xBefore = before?.x ?? NaN
+    const yBefore = before?.y ?? NaN
+
+    renderer.setFallingBlockSuppressed(false)
+    clock.advance(16)
+    renderer.update()
+    expect(p.fallingVisual).toBe(before)
+    expect(p.fallingVisual?.x).toBeCloseTo(xBefore, 10)
+    expect(p.fallingVisual?.y).toBeCloseTo(yBefore, 10)
+    // 描画は再開される。
+    expect(p.textPool[0].visible).toBe(true)
+    renderer.destroy({ children: true })
+  })
+
+  it('C7: 抑止の切替は論理状態と fallingVisual 履歴に触れず、冪等である', () => {
+    const clock = makeClock()
+    const state = spawnState()
+    const falling = state.fallingBlock
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    const p = suppressionInternals(renderer)
+    clock.advance(16)
+    renderer.update()
+    const fv = p.fallingVisual
+    const historyBefore = fv?.history.length ?? 0
+
+    renderer.setFallingBlockSuppressed(true)
+    renderer.setFallingBlockSuppressed(true)
+    clock.advance(16)
+    renderer.update()
+    renderer.setFallingBlockSuppressed(false)
+    renderer.setFallingBlockSuppressed(false)
+    clock.advance(16)
+    renderer.update()
+
+    expect(state.fallingBlock).toBe(falling)
+    expect(p.fallingVisual).toBe(fv)
+    // 履歴はクリアされず、フレームぶん伸びている。
+    expect(p.fallingVisual?.history.length).toBeGreaterThan(historyBefore)
+    renderer.destroy({ children: true })
+  })
+
+  it('C8: fallingBlock が null のまま抑止しても throw せず fallingVisual は生まれない', () => {
+    const clock = makeClock()
+    const renderer = new BoardRenderer(emptyState(), {}, clock.now)
+    const p = suppressionInternals(renderer)
+    renderer.setFallingBlockSuppressed(true)
+    expect(() => {
+      clock.advance(16)
+      renderer.update()
+    }).not.toThrow()
+    expect(p.fallingVisual).toBeNull()
+    renderer.destroy({ children: true })
+  })
+})
+
+/**
+ * fallingBlockDrawnPosition の契約 (Issue #103 レビュー S-1)。
+ *
+ * getter は「直近の draw で落下ブロックを描いた (抑止中は描くはず
+ * だった) 左上座標」= {x: fv.x + sin(nowMs*0.0018 + fv.phase*7)*2.4,
+ * y: fv.y} を返し、落下ブロックが無い・補間状態の所有者が現在の
+ * fallingBlock でない・setState 直後では null を返す。Next パネルの
+ * 飛行到達点はこの値に一致させることで、引き継ぎの差を最終フレー
+ * ム (群) 分の移動量以下に収める (最後に完了した draw 以後の移動
+ * 差は残りうる)。
+ */
+interface FallingVisualFullView {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  col: number
+  phase: number
+  owner: FallingBlock
+}
+interface BoardRendererDrawnInternals {
+  fallingVisual: FallingVisualFullView | null
+}
+function drawnInternals(r: BoardRenderer): BoardRendererDrawnInternals {
+  return r as unknown as BoardRendererDrawnInternals
+}
+
+/** getter の期待値を補間状態と時刻から再計算する (BR1 の導出)。 */
+function expectedDrawn(
+  fv: FallingVisualFullView,
+  nowMs: number
+): { x: number; y: number } {
+  return {
+    x: fv.x + Math.sin(nowMs * 0.0018 + fv.phase * 7) * 2.4,
+    y: fv.y,
+  }
+}
+
+describe('BoardRenderer の fallingBlockDrawnPosition (Issue #103 S-1)', () => {
+  it('BR1: getter は補間状態と時計から再計算した描画位置と高精度で一致する', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.fallingBlock = { value: 3, col: 2, row: 3, velocity: 0 }
+    const renderer = new BoardRenderer(state, {}, clock.now)
+
+    const fv = drawnInternals(renderer).fallingVisual
+    expect(fv).not.toBeNull()
+    const pos = renderer.fallingBlockDrawnPosition
+    expect(pos).not.toBeNull()
+    const expected = expectedDrawn(fv!, 1000)
+    expect(pos!.x).toBeCloseTo(expected.x, 10)
+    expect(pos!.y).toBeCloseTo(expected.y, 10)
+    expect(pos!.y).toBe(fv!.y)
+
+    // 時刻を進めて再描画しても、再計算と一致し続ける。
+    clock.advance(16)
+    renderer.update()
+    const fv2 = drawnInternals(renderer).fallingVisual
+    const pos2 = renderer.fallingBlockDrawnPosition
+    expect(pos2).not.toBeNull()
+    const expected2 = expectedDrawn(fv2!, 1016)
+    expect(pos2!.x).toBeCloseTo(expected2.x, 10)
+    expect(pos2!.y).toBeCloseTo(expected2.y, 10)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('BR2: 論理行を +3 セル跳ばすと getter y は単調に追随し、遅れを経て論理位置へ収束する', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.fallingBlock = { value: 3, col: 2, row: 2, velocity: 0 }
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    const startY = 2 * CELL_SIZE
+    expect(renderer.fallingBlockDrawnPosition?.y).toBe(startY)
+
+    // 同一オブジェクトの row をインプレースで +3 セル跳ばす。
+    state.fallingBlock.row += 3
+    const targetY = 5 * CELL_SIZE
+
+    clock.advance(16)
+    renderer.update()
+    const firstStepY = renderer.fallingBlockDrawnPosition?.y
+    expect(firstStepY).not.toBeUndefined()
+    // 最初のステップではまだ遅れが残る (旧位置と論理位置の間)。
+    expect(firstStepY!).toBeGreaterThan(startY)
+    expect(firstStepY!).toBeLessThan(targetY)
+
+    // 以後も単調に論理位置へ近づく。
+    let prevY = firstStepY!
+    for (let i = 0; i < 60; i++) {
+      clock.advance(16)
+      renderer.update()
+      const y = renderer.fallingBlockDrawnPosition!.y
+      expect(y).toBeGreaterThanOrEqual(prevY)
+      expect(y).toBeLessThanOrEqual(targetY)
+      prevY = y
+    }
+    // 十分なステップで論理位置へ収束する。y には横揺れが乗らない
+    // ため、getter y は補間状態の y そのものと常時一致する。
+    for (let i = 0; i < 240; i++) {
+      clock.advance(16)
+      renderer.update()
+    }
+    const fv = drawnInternals(renderer).fallingVisual
+    const settled = renderer.fallingBlockDrawnPosition
+    expect(settled).not.toBeNull()
+    expect(settled!.y).toBe(fv!.y)
+    expect(Math.abs(settled!.y - targetY)).toBeLessThan(1e-9)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('BR3: 描画抑止中も getter は生きていて毎 draw 更新される', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.fallingBlock = { value: 3, col: 2, row: 2, velocity: 0 }
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    renderer.setFallingBlockSuppressed(true)
+
+    state.fallingBlock.row += 3
+    const targetY = 5 * CELL_SIZE
+    let prevY = renderer.fallingBlockDrawnPosition?.y ?? Number.NaN
+    expect(Number.isNaN(prevY)).toBe(false)
+    for (let i = 0; i < 10; i++) {
+      clock.advance(16)
+      renderer.update()
+      const pos = renderer.fallingBlockDrawnPosition
+      // 抑止中でも null にならず、バネ追随が進んで y が更新される。
+      expect(pos).not.toBeNull()
+      expect(pos!.y).toBeGreaterThan(prevY)
+      expect(pos!.y).toBeLessThan(targetY)
+      prevY = pos!.y
+    }
+
+    renderer.destroy({ children: true })
+  })
+
+  it('BR4: 落下ブロックが無い状態では draw の前後とも null で、ロック後も残らない', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.fallingBlock = null
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    expect(renderer.fallingBlockDrawnPosition).toBeNull()
+    clock.advance(16)
+    renderer.update()
+    expect(renderer.fallingBlockDrawnPosition).toBeNull()
+
+    // ブロックを置いて描いた後、ロックされて fallingBlock=null に
+    // なった draw では、最後の位置を持ち越さず null に戻る。
+    state.fallingBlock = { value: 3, col: 2, row: 4, velocity: 0 }
+    clock.advance(16)
+    renderer.update()
+    expect(renderer.fallingBlockDrawnPosition).not.toBeNull()
+    state.board[9][2] = 3
+    state.fallingBlock = null
+    clock.advance(16)
+    renderer.update()
+    expect(renderer.fallingBlockDrawnPosition).toBeNull()
+
+    renderer.destroy({ children: true })
+  })
+
+  it('BR5: 所有者が stale な間は null を返し、次の draw で新ブロックの描画位置になる', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    const fallingA: FallingBlock = { value: 3, col: 2, row: 4, velocity: 0 }
+    state.fallingBlock = fallingA
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    expect(renderer.fallingBlockDrawnPosition).not.toBeNull()
+
+    // draw を挟まずに別オブジェクトへ差し替える: 補間状態の所有者は
+    // まだ A のため、B の位置としては返さない。
+    const fallingB: FallingBlock = { value: 5, col: 4, row: 1, velocity: 0 }
+    state.fallingBlock = fallingB
+    expect(renderer.fallingBlockDrawnPosition).toBeNull()
+
+    clock.advance(16)
+    renderer.update()
+    const fv = drawnInternals(renderer).fallingVisual
+    expect(fv?.owner).toBe(fallingB)
+    const pos = renderer.fallingBlockDrawnPosition
+    expect(pos).not.toBeNull()
+    const expected = expectedDrawn(fv!, 1016)
+    expect(pos!.x).toBeCloseTo(expected.x, 10)
+    expect(pos!.y).toBe(1 * CELL_SIZE)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('BR6: setState は描画位置をクリアし、新しい state の draw で再記録する', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.fallingBlock = { value: 3, col: 2, row: 4, velocity: 0 }
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    expect(renderer.fallingBlockDrawnPosition).not.toBeNull()
+
+    // 落下ブロックの無い state へ切り替えると null。
+    const empty = emptyState()
+    empty.fallingBlock = null
+    renderer.setState(empty)
+    expect(renderer.fallingBlockDrawnPosition).toBeNull()
+
+    // 落下ブロックのある state へ切り替えると、setState 内の draw で
+    // そのブロックの論理位置 + 横揺れが記録される。
+    const withFalling = emptyState()
+    withFalling.fallingBlock = { value: 5, col: 1, row: 2, velocity: 0 }
+    renderer.setState(withFalling)
+    const fv = drawnInternals(renderer).fallingVisual
+    expect(fv).not.toBeNull()
+    expect(fv!.x).toBe(1 * CELL_SIZE)
+    expect(fv!.y).toBe(2 * CELL_SIZE)
+    const pos = renderer.fallingBlockDrawnPosition
+    expect(pos).not.toBeNull()
+    const expected = expectedDrawn(fv!, 1000)
+    expect(pos!.x).toBeCloseTo(expected.x, 10)
+    expect(pos!.y).toBe(2 * CELL_SIZE)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('BR7: getter の戻り値は防御的コピーで、書き換えても次の取得に影響しない', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.fallingBlock = { value: 3, col: 2, row: 3, velocity: 0 }
+    const renderer = new BoardRenderer(state, {}, clock.now)
+
+    const first = renderer.fallingBlockDrawnPosition
+    expect(first).not.toBeNull()
+    const originalX = first!.x
+    const originalY = first!.y
+    first!.x = -9999
+    first!.y = -9999
+
+    const second = renderer.fallingBlockDrawnPosition
+    expect(second).not.toBeNull()
+    expect(second!.x).toBe(originalX)
+    expect(second!.y).toBe(originalY)
+    expect(second).not.toBe(first)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('B1: 横揺れは ±2.4px 以内で実際に振幅へ達し、y は常時補間状態そのもの', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.fallingBlock = { value: 3, col: 2, row: 2, velocity: 0 }
+    const renderer = new BoardRenderer(state, {}, clock.now)
+
+    let maxSway = 0
+    for (let i = 0; i < 250; i++) {
+      clock.advance(7)
+      renderer.update()
+      const fv = drawnInternals(renderer).fallingVisual
+      const pos = renderer.fallingBlockDrawnPosition
+      expect(fv).not.toBeNull()
+      expect(pos).not.toBeNull()
+      const sway = Math.abs(pos!.x - fv!.x)
+      expect(sway).toBeLessThanOrEqual(2.4)
+      expect(pos!.y).toBe(fv!.y)
+      if (sway > maxSway) maxSway = sway
+    }
+    // 揺れが実際にほぼ全振幅まで達している (位相の掃引確認)。
+    expect(maxSway).toBeGreaterThan(2.3)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('B2: dt=0 のフレームでは getter は不変で、setState 直後の初回 draw は論理位置に生成される', () => {
+    const clock = makeClock(1000)
+    const state = emptyState()
+    state.fallingBlock = { value: 3, col: 3, row: 5, velocity: 0 }
+    const renderer = new BoardRenderer(state, {}, clock.now)
+
+    // setState 内の初回 draw は dt が 0 に強制され、補間状態は論理
+    // 位置そのものに生成される (x は横揺れぶんだけずれる)。
+    const fv = drawnInternals(renderer).fallingVisual
+    expect(fv).not.toBeNull()
+    expect(fv!.x).toBe(3 * CELL_SIZE)
+    expect(fv!.y).toBe(5 * CELL_SIZE)
+
+    // 時計を進めずに draw を繰り返しても getter は同一値を返す。
+    const first = renderer.fallingBlockDrawnPosition
+    for (let i = 0; i < 5; i++) {
+      renderer.update()
+      expect(renderer.fallingBlockDrawnPosition).toEqual(first)
+    }
+
+    renderer.destroy({ children: true })
+  })
+
+  it('B4: 同一オブジェクトのインプレース変更では getter は null にならず追随する', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    const falling: FallingBlock = { value: 3, col: 2, row: 2, velocity: 0 }
+    state.fallingBlock = falling
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    expect(renderer.fallingBlockDrawnPosition).not.toBeNull()
+
+    // BR5 と対照的に、同一オブジェクトのまま row/col を変えると
+    // 所有者は本人のままなので getter は生き続け、draw ごとに
+    // 新しい論理位置へ追随する。
+    falling.row = 4
+    falling.col = 3
+    expect(renderer.fallingBlockDrawnPosition).not.toBeNull()
+    clock.advance(16)
+    renderer.update()
+    const pos = renderer.fallingBlockDrawnPosition
+    expect(pos).not.toBeNull()
+    expect(drawnInternals(renderer).fallingVisual?.owner).toBe(falling)
+    // y は旧位置 (2 セル) と新しい論理位置 (4 セル) の間から追随する。
+    expect(pos!.y).toBeGreaterThan(2 * CELL_SIZE)
+    expect(pos!.y).toBeLessThan(4 * CELL_SIZE)
+
+    renderer.destroy({ children: true })
+  })
+})

@@ -13,6 +13,12 @@
 
 import type { BlockValue, GameState } from './GameState'
 
+/** お題の難易度分類。やさしい / ふつう / むずかしい に対応する。 */
+export type PuzzleDifficulty = 'easy' | 'normal' | 'hard'
+
+/** お題の用途分類。シングルプレイ用 / 対戦用 に対応する。 */
+export type PuzzleMode = 'single' | 'versus'
+
 /** 初期盤面 1 つ分の定義 (お題)。 */
 export interface PuzzleDefinition {
   id: string
@@ -33,6 +39,16 @@ export interface PuzzleDefinition {
    * 現時点では情報用途のみ (将来 #21 でターゲット表示に使う想定)。
    */
   targetBlocks?: { row: number; col: number }[]
+  /**
+   * 難易度分類 (任意)。後方互換のため任意としているが、
+   * `puzzles.json` の全お題は必ず指定する。
+   */
+  difficulty?: PuzzleDifficulty
+  /**
+   * 用途分類 (任意)。後方互換のため任意としているが、
+   * `puzzles.json` の全お題は必ず指定する。
+   */
+  mode?: PuzzleMode
 }
 
 /** お題コレクション (JSON ファイルが取りうる構造)。 */

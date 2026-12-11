@@ -19,7 +19,9 @@
         "11211"
       ],
       "nextBlocks": [3, 4, 2, 1, 5],
-      "targetBlocks": [{ "row": 8, "col": 2 }]
+      "targetBlocks": [{ "row": 8, "col": 2 }],
+      "difficulty": "easy",
+      "mode": "single"
     },
     {
       "id": "tutorial-02",
@@ -43,7 +45,9 @@
         { "row": 6, "col": 2 },
         { "row": 7, "col": 2 },
         { "row": 9, "col": 2 }
-      ]
+      ],
+      "difficulty": "normal",
+      "mode": "single"
     },
     {
       "id": "tutorial-03",
@@ -66,7 +70,156 @@
       "targetBlocks": [
         { "row": 6, "col": 2 },
         { "row": 8, "col": 2 }
-      ]
+      ],
+      "difficulty": "normal",
+      "mode": "versus"
+    },
+    {
+      "id": "easy-01",
+      "title": "やさしい",
+      "cols": 5,
+      "rows": 10,
+      "board": [
+        ".....",
+        ".....",
+        ".....",
+        ".....",
+        ".....",
+        ".....",
+        ".....",
+        ".121.",
+        "12721",
+        "11211"
+      ],
+      "nextBlocks": [2, 3, 1, 4, 2],
+      "targetBlocks": [{ "row": 8, "col": 2 }],
+      "difficulty": "easy",
+      "mode": "single"
+    },
+    {
+      "id": "easy-02",
+      "title": "やさしい対戦",
+      "cols": 5,
+      "rows": 10,
+      "board": [
+        ".....",
+        ".....",
+        ".....",
+        ".....",
+        ".....",
+        ".....",
+        "..2..",
+        ".211.",
+        "12121",
+        "21712"
+      ],
+      "nextBlocks": [1, 2, 3, 1, 2, 4],
+      "targetBlocks": [{ "row": 9, "col": 2 }],
+      "difficulty": "easy",
+      "mode": "versus"
+    },
+    {
+      "id": "normal-01",
+      "title": "ふつう",
+      "cols": 5,
+      "rows": 10,
+      "board": [
+        ".....",
+        ".....",
+        ".....",
+        ".....",
+        "..1..",
+        ".121.",
+        "12721",
+        "11211",
+        "21712",
+        "11211"
+      ],
+      "nextBlocks": [3, 1, 2, 4, 1, 2, 5],
+      "targetBlocks": [
+        { "row": 6, "col": 2 },
+        { "row": 8, "col": 2 }
+      ],
+      "difficulty": "normal",
+      "mode": "single"
+    },
+    {
+      "id": "normal-02",
+      "title": "ふつう対戦",
+      "cols": 5,
+      "rows": 10,
+      "board": [
+        ".....",
+        ".....",
+        ".....",
+        ".....",
+        ".1.1.",
+        "12121",
+        "21712",
+        "11211",
+        "12721",
+        "21112"
+      ],
+      "nextBlocks": [2, 1, 4, 3, 2, 1],
+      "targetBlocks": [
+        { "row": 6, "col": 2 },
+        { "row": 8, "col": 2 }
+      ],
+      "difficulty": "normal",
+      "mode": "versus"
+    },
+    {
+      "id": "hard-01",
+      "title": "むずかしい",
+      "cols": 5,
+      "rows": 10,
+      "board": [
+        ".....",
+        ".....",
+        ".2...",
+        "21.2.",
+        "12.11",
+        "12721",
+        "17211",
+        "21712",
+        "12121",
+        "11271"
+      ],
+      "nextBlocks": [1, 3, 2, 5, 4, 1, 2],
+      "targetBlocks": [
+        { "row": 5, "col": 2 },
+        { "row": 6, "col": 1 },
+        { "row": 7, "col": 2 },
+        { "row": 9, "col": 3 }
+      ],
+      "difficulty": "hard",
+      "mode": "single"
+    },
+    {
+      "id": "hard-02",
+      "title": "むずかしい対戦",
+      "cols": 5,
+      "rows": 10,
+      "board": [
+        ".....",
+        ".....",
+        ".....",
+        "2...2",
+        "21.12",
+        "12.21",
+        "12721",
+        "11211",
+        "21712",
+        "12171"
+      ],
+      "nextBlocks": [4, 2, 1, 3, 5, 2],
+      "targetBlocks": [
+        { "row": 6, "col": 2 },
+        { "row": 8, "col": 2 },
+        { "row": 9, "col": 3 }
+      ],
+      "difficulty": "hard",
+      "mode": "versus"
     }
   ]
 }

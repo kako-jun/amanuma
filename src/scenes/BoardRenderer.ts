@@ -282,6 +282,30 @@ export class BoardRenderer extends Container {
    */
   private pendingGarbage: BlockValue[] = []
   private fallingVisual: FallingVisual | null = null
+  /**
+   * fallingBlock 描画の抑止 (Issue #103)。Next パネルの旧 1 つ目が
+   * スポーン位置へ飛行している間だけ PlayerBoard が立て、実物の落下
+   * ブロックと飛行中プレビューの二重表示を防ぐ。補間状態の追随自体は
+   * 抑止中も続ける (スポーン位置で生成され、目標へバネ追随する) ため、
+   * 抑止を解いた瞬間にブロックはその時点の描画位置に現れる。引き継ぎの
+   * 到達点は最後に完了した draw 時点の描画位置を追うため、残差は
+   * 最終フレーム (群) の移動量以下に収まる (ゼロとは限らない)。
+   * 抑止されるのは残像・本体の描画だけ。
+   */
+  private fallingSuppressed = false
+  /**
+   * 直近の draw で落下中ブロックを描いた左上座標 (盤面ローカル px、
+   * Issue #103 レビュー S-1)。本体描画に使う `fv.x + sway, fv.y`
+   * そのものを記録する。描画抑止中は本体こそ描かないが、補間追随と
+   * sway の算出は行うため、その場合は「描くはずだった」左上座標を
+   * 記録する (飛行の到達点はこの座標 — 最後に完了した draw 時点の
+   * 描画位置 — を追うため、抑止解除時の引き継ぎにバネの遅れ・
+   * 横揺れぶんのジャンプは出ない。ただし完了フレームで新たに
+   * ステップした描画位置との間には、最終フレーム (群) の移動量
+   * ぶん以下の残差が残りうる)。
+   * 落下中ブロックが無い draw では null に戻す。
+   */
+  private lastFallingDrawnPosition: { x: number; y: number } | null = null
   private ghosts: Ghost[] = []
   /** 前回 draw の時刻 [ms]。dt 算出用 (0 = 未初期化)。 */
   private lastDrawMs = 0
@@ -316,6 +340,7 @@ export class BoardRenderer extends Container {
     // 補間状態は state ごとに作り直す (別盤面の残像を持ち込まない)。
     this.visuals = new Map()
     this.fallingVisual = null
+    this.lastFallingDrawnPosition = null
     this.ghosts = []
     this.lastDrawMs = 0
     // テキストプールは実際に描く数 (占有盤面セル + はみ出し + 落下
@@ -381,6 +406,37 @@ export class BoardRenderer extends Container {
       count += fallingCells(state.fallingBlock).length
     }
     return count
+  }
+
+  /**
+   * fallingBlock の描画抑止を切り替える (Issue #103)。
+   * Next パネルからの飛行アニメーションの引き継ぎ専用で、論理状態には
+   * 一切触れない。
+   */
+  setFallingBlockSuppressed(suppressed: boolean): void {
+    this.fallingSuppressed = suppressed
+  }
+
+  /**
+   * 現在の落下中ブロックを直近の draw で描いた左上座標 (盤面ローカル
+   * px、Issue #103 レビュー S-1)。論理位置ではなく、バネ追随後の位置に
+   * sin 横揺れを重ねた「実際に描かれる位置」を返すため、高速落下で
+   * バネが論理位置から遅れていても描画と一致する。Next パネルの飛行
+   * 到達点の導出に使う。
+   *
+   * 次のいずれかでは null を返す (呼び出し側は論理位置へフォール
+   * バックすること。生成直後の補間状態は論理位置そのものから始まる
+   * ため、フォールバックしても連続性は保たれる):
+   * - 落下中ブロックが無い、またはまだ一度も draw されていない
+   * - 補間状態が現在の fallingBlock 本人のものではない (スポーン直後で
+   *   次の draw がまだ済んでおらず、前ブロックの座標が残っている場合)
+   */
+  get fallingBlockDrawnPosition(): { x: number; y: number } | null {
+    const fv = this.fallingVisual
+    const falling = this.state?.fallingBlock ?? null
+    if (!fv || falling === null || fv.owner !== falling) return null
+    if (this.lastFallingDrawnPosition === null) return null
+    return { ...this.lastFallingDrawnPosition }
   }
 
   /** テスト用: 現在表示中の保留お邪魔。 */
@@ -680,6 +736,10 @@ export class BoardRenderer extends Container {
       fv.lastSeenMs = nowMs
       const sway =
         Math.sin(nowMs * FALLING_SWAY_SPEED + fv.phase * 7) * FALLING_SWAY_PX
+      // 本体描画 (および抑止中に描くはずだった位置) の左上を記録する
+      // (Issue #103 レビュー S-1)。下の drawBlock 呼び出しと必ず同じ
+      // 値を使うこと。
+      this.lastFallingDrawnPosition = { x: fv.x + sway, y: fv.y }
       const cx = fv.x + sway + cellSize / 2
       const cy = fv.y + cellSize / 2
       fv.history.push({ x: cx, y: cy })
@@ -687,36 +747,54 @@ export class BoardRenderer extends Container {
       // ピースの全セルを描く (Issue #110)。アンカーの補間位置 + セル
       // オフセットで各セルを配置し、セルごとの値でガラスブロックを描く。
       const cells = fallingCells(falling)
-      // 残像 (古い順に薄く)。履歴はアンカー中心なので、セル中心は
-      // オフセットぶんずらす。
-      for (let i = 0; i < TRAIL_OFFSETS.length; i++) {
-        const idx = fv.history.length - 1 - TRAIL_OFFSETS[i]
-        if (idx < 0) continue
-        const h = fv.history[idx]
-        for (const cell of cells) {
-          this.drawBlockShape(
-            h.x + cell.dCol * cellSize,
-            h.y + cell.dRow * cellSize,
-            cellSize,
-            cell.value,
-            TRAIL_ALPHAS[i]
-          )
+      // 描画抑止中 (Issue #103 の飛行引き継ぎ) は残像・本体とも描かない。
+      // 補間状態の追随は上で済んでいるため、解除時はその時点の
+      // 描画位置にそのまま現れる。
+      if (!this.fallingSuppressed) {
+        // 残像 (古い順に薄く)。履歴はアンカー中心なので、セル中心は
+        // オフセットぶんずらす。
+        for (let i = 0; i < TRAIL_OFFSETS.length; i++) {
+          const idx = fv.history.length - 1 - TRAIL_OFFSETS[i]
+          if (idx < 0) continue
+          const h = fv.history[idx]
+          for (const cell of cells) {
+            this.drawBlockShape(
+              h.x + cell.dCol * cellSize,
+              h.y + cell.dRow * cellSize,
+              cellSize,
+              cell.value,
+              TRAIL_ALPHAS[i]
+            )
+          }
         }
-      }
-      for (const cell of cells) {
-        this.drawBlock(
-          fv.x + sway + cell.dCol * cellSize,
-          fv.y + cell.dRow * cellSize,
-          cell.value,
-          textIndex
-        )
-        textIndex++
+        for (const cell of cells) {
+          this.drawBlock(
+            fv.x + sway + cell.dCol * cellSize,
+            fv.y + cell.dRow * cellSize,
+            cell.value,
+            textIndex
+          )
+          textIndex++
+        }
+      } else {
+        // 抑止中も textIndex はセルごとに進める (スロット予約) が、末尾の
+        // 未使用テキスト掃除は textIndex 以降しか隠さないため、予約した
+        // スロットはここで明示的に隠す。前フレームの数字が残ると
+        // 非ガラス経路で二重表示になる。プールが想定より短い場合でも
+        // この分岐は安全な no-op になるようガードする (Issue #103
+        // レビュー nit-3)。
+        for (let i = 0; i < cells.length; i++) {
+          const suppressedText = this.textPool[textIndex]
+          if (suppressedText) suppressedText.visible = false
+          textIndex++
+        }
       }
     } else {
       // 着地したブロックの補間引き継ぎ (spawnCellVisual) は、この draw の
       // 盤面ループ側で既に済んでいる。ここで即座に破棄し、次ブロックの
       // スポーン時に前ブロックの補間状態が残らないようにする (Issue #68)。
       this.fallingVisual = null
+      this.lastFallingDrawnPosition = null
     }
 
     // 使わなかったテキストは隠す (ガラス描画時はテキスト自体を使わない)。

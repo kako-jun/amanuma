@@ -58,6 +58,27 @@ export interface RunChainOptions {
   onClear?: (positions: Set<number>, chainLevel: number) => void
 }
 
+/** スコア: 消去 1 セルあたりの点数 (Issue #109 で式を一本化)。 */
+export const SCORE_PER_CLEARED_BLOCK = 10
+/** スコア: 連鎖 1 段あたりの点数 (Issue #109 で式を一本化)。 */
+export const SCORE_PER_CHAIN_LEVEL = 50
+
+/**
+ * 1 消去ステップの加点 (純粋関数、Issue #109)。
+ *
+ * `runChain` の加点と、スコア表示側の差分表示 (`src/game/scoreDisplay.ts`)
+ * は必ずこの式を共有する。式を別々に書くと表示だけずれる事故になるため、
+ * 加点が必要な箇所はすべてここを通すこと。
+ */
+export function scoreGainForClear(
+  clearedCount: number,
+  chainLevel: number
+): number {
+  return (
+    clearedCount * SCORE_PER_CLEARED_BLOCK + chainLevel * SCORE_PER_CHAIN_LEVEL
+  )
+}
+
 function delay(ms: number): Promise<void> {
   if (ms <= 0) return Promise.resolve()
   return new Promise(resolve => setTimeout(resolve, ms))
@@ -103,7 +124,7 @@ export async function runChain(
 
     const cleared = clearCells(state, positions)
     totalClears += cleared
-    state.score += cleared * 10 + chainLevel * 50
+    state.score += scoreGainForClear(cleared, chainLevel)
     state.chainCount = chainLevel
 
     // 重力の直前に 1 ステップ wait (= 爆発演出の見せ場)。
