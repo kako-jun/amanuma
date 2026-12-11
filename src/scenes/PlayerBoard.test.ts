@@ -3505,8 +3505,9 @@ describe('PlayerBoard の飛行とドロップの干渉 (Issue #103 レビュー
     // まま固定されていたら、多セル分の引き継ぎジャンプになる)。
     const spawnPose = (panel as unknown as Panel103Internals).spawnPose
     expect(spawnPose.y).toBeGreaterThan(SPAWN_ROW * CELL_SIZE)
-    // 同期は物理ステップ前に行うため最大 1 フレーム分のラグはあるが、
-    // 現在行との差は 1 セル未満に収まる。
+    // 同期は物理ステップ前に行うため、到達点は最後に完了した draw
+    // 時点の描画位置に基づいており最終フレーム (群) 分の移動差は
+    // 残りうるが、現在行との差は 1 セル未満に収まる。
     expect(Math.abs(spawnPose.y - falling!.row * CELL_SIZE)).toBeLessThan(
       CELL_SIZE
     )
