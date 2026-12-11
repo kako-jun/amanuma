@@ -46,7 +46,7 @@ const hoverStyle = new TextStyle({
 })
 
 /** ラベルの左端の光学補正 [px] (letterSpacing 分、TitleScene と同じ流儀)。 */
-const LABEL_X = 3
+export const LABEL_X = 3
 /** hover 下線の、ラベル中心からの縦オフセット [px] (OptionsScene と同じ)。 */
 const UNDERLINE_OFFSET_Y = 17
 /**

@@ -50,6 +50,7 @@ import {
   REFRACTION_OFFSET_X_PX,
   REFRACTION_OFFSET_Y_PX,
 } from '../assets/plates'
+import { LABEL_X } from './BackButton'
 import { nixieUnitLayout } from '../game/scoreDisplay'
 import { SceneManager } from './SceneManager'
 import { VersusScene } from './VersusScene'
@@ -1285,19 +1286,20 @@ describe('layout: 戻るボタン (Issue #134)', () => {
   })
 
   it('BB134-03: 戻るボタンの占有帯はシングル / 対戦の盤面と重ならない', () => {
-    // 行の左上隅がどちらのレイアウトでも盤面より左上にあり、行の高さ
-    // (46px) を足しても盤面上端に届かない (= 帯全体が盤面の上) ことを固定する。
-    const pos = backButtonPosition()
+    // 判定矩形 (backButtonRect、下の定義参照) がどちらのレイアウトでも
+    // 盤面より左上にあり、その下端も盤面上端に届かない (= 帯全体が
+    // 盤面の上) ことを固定する。
+    const rect = backButtonRect()
     const single = singleLayout('landscape', BOARD_W, BOARD_H)
-    expect(pos.y + BACK_BUTTON_ROW_HEIGHT_PX).toBeLessThan(single.boardY)
-    expect(pos.x).toBeLessThan(single.boardX)
-    expect(pos.y).toBeLessThan(single.boardY)
+    expect(rect.y + rect.h).toBeLessThan(single.boardY)
+    expect(rect.x).toBeLessThan(single.boardX)
+    expect(rect.y).toBeLessThan(single.boardY)
     const versus = versusLayout(BOARD_W, BOARD_H)
-    expect(pos.x).toBeLessThan(versus.p1BoardX)
-    expect(pos.y).toBeLessThan(versus.boardY)
+    expect(rect.x).toBeLessThan(versus.p1BoardX)
+    expect(rect.y).toBeLessThan(versus.boardY)
     const portrait = singleLayout('portrait', BOARD_W, BOARD_H)
-    expect(pos.x).toBeLessThan(portrait.boardX)
-    expect(pos.y).toBeLessThan(portrait.boardY)
+    expect(rect.x).toBeLessThan(portrait.boardX)
+    expect(rect.y).toBeLessThan(portrait.boardY)
   })
 
   /** 矩形同士が面積を持って重なるか (辺の接触は重なりに数えない)。 */
@@ -1310,11 +1312,19 @@ describe('layout: 戻るボタン (Issue #134)', () => {
     )
   }
 
-  /** 戻るボタンのタップ判定矩形 (ビュー左上原点)。 */
+  /**
+   * 戻るボタンのタップ判定矩形 (ビュー左上原点)。
+   *
+   * backButtonPosition() はボタン コンテナの原点を返す。ラベルは
+   * コンテナ内で x = LABEL_X (BackButton.ts) に置かれ、hitArea は
+   * ラベルローカル座標で x = 0 起点なので、ビュー座標の x は
+   * pos.x + LABEL_X になる。y はラベルの y (行高の半分) と
+   * hitArea の y (-行高の半分) が相殺し、pos.y と一致する。
+   */
   function backButtonRect(): { x: number; y: number; w: number; h: number } {
     const pos = backButtonPosition()
     return {
-      x: pos.x,
+      x: pos.x + LABEL_X,
       y: pos.y,
       w: BACK_BUTTON_HIT_WIDTH_PX,
       h: BACK_BUTTON_ROW_HEIGHT_PX,

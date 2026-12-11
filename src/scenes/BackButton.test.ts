@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Graphics, Rectangle, Text, type FederatedPointerEvent } from 'pixi.js'
-import { BackButton, LABEL_WIDTH_PX } from './BackButton'
+import { BackButton, LABEL_WIDTH_PX, LABEL_X } from './BackButton'
 import { BACK_BUTTON_HIT_WIDTH_PX, BACK_BUTTON_ROW_HEIGHT_PX } from './layout'
 import { UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 
@@ -94,6 +94,9 @@ describe('BackButton (Issue #134)', () => {
     expect(hit?.y).toBe(-BACK_BUTTON_ROW_HEIGHT_PX / 2)
     expect(label.anchor.x).toBe(0)
     expect(label.anchor.y).toBe(0.5)
+    // LABEL_X の実値をここで固定する (layout.test.ts の判定矩形モデルが
+    // この値に依存するため、公開値がずれれば本テストで検出する)。
+    expect(LABEL_X).toBe(3)
     expect(label.x).toBe(3)
     expect(label.y).toBe(BACK_BUTTON_ROW_HEIGHT_PX / 2)
   })
