@@ -932,3 +932,49 @@ describe('gameStateCodec の overflowBlock (Issue #71)', () => {
     expect(GAME_STATE_FORMAT_VERSION).toBe(2)
   })
 })
+
+describe('gameStateCodec のラン設定 (Issue #108)', () => {
+  it('CM-01: mode / difficulty / elapsedMs が往復で保持される', () => {
+    const state = makeState({
+      mode: 'timeAttack',
+      difficulty: 'hard',
+      elapsedMs: 12345.5,
+    })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+  })
+
+  it('CM-02: ラン設定が無い旧形式はそのまま受理され、フィールドは付かない', () => {
+    const state = makeState()
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+    expect(restored?.mode).toBeUndefined()
+    expect(restored?.difficulty).toBeUndefined()
+    expect(restored?.elapsedMs).toBeUndefined()
+  })
+
+  it('CM-03: 不正な mode は全体が null になる', () => {
+    const state = makeState({
+      mode: 'endless' as GameState['mode'],
+    })
+    expect(deserializeGameState(serializeGameState(state))).toBeNull()
+  })
+
+  it('CM-04: 不正な difficulty は全体が null になる', () => {
+    const state = makeState({
+      difficulty: 'extreme' as GameState['difficulty'],
+    })
+    expect(deserializeGameState(serializeGameState(state))).toBeNull()
+  })
+
+  it('CM-05: 負の elapsedMs は全体が null になる', () => {
+    const state = makeState({ elapsedMs: -1 })
+    expect(deserializeGameState(serializeGameState(state))).toBeNull()
+  })
+
+  it('CM-06: elapsedMs=0 は境界値として受理される', () => {
+    const state = makeState({ elapsedMs: 0 })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored?.elapsedMs).toBe(0)
+  })
+})

@@ -303,7 +303,9 @@ describe('収録お題データの整合性 (Issue #53)', () => {
     )
     for (let i = 0; i < byDifficulty.length; i++) {
       for (let j = i + 1; j < byDifficulty.length; j++) {
-        expect(byDifficulty[i].filter(id => byDifficulty[j].includes(id))).toEqual([])
+        expect(
+          byDifficulty[i].filter(id => byDifficulty[j].includes(id))
+        ).toEqual([])
       }
     }
     expect(new Set(byDifficulty.flat())).toEqual(new Set(EXPECTED_IDS))
@@ -318,8 +320,10 @@ describe('収録お題データの整合性 (Issue #53)', () => {
   })
 
   it('D9: 難易度 x 用途のクロス集計が期待通りである', () => {
-    const cross = (difficulty: 'easy' | 'normal' | 'hard', mode: 'single' | 'versus') =>
-      listPuzzlesByDifficulty(difficulty).filter(p => p.mode === mode).length
+    const cross = (
+      difficulty: 'easy' | 'normal' | 'hard',
+      mode: 'single' | 'versus'
+    ) => listPuzzlesByDifficulty(difficulty).filter(p => p.mode === mode).length
     expect(cross('easy', 'single')).toBe(2)
     expect(cross('easy', 'versus')).toBe(1)
     expect(cross('normal', 'single')).toBe(2)
@@ -449,7 +453,8 @@ describe('収録お題データの整合性 (Issue #53)', () => {
     listPuzzles().forEach((puzzle, idx) => {
       const result = buildGameStateFromPuzzle(puzzle)
       expect(result.ok).toBe(true)
-      if (result.ok) expect(result.state.nextBlocks).toEqual(EXPECTED_NEXT_BLOCKS[idx])
+      if (result.ok)
+        expect(result.state.nextBlocks).toEqual(EXPECTED_NEXT_BLOCKS[idx])
     })
   })
 
@@ -466,7 +471,9 @@ describe('収録お題データの整合性 (Issue #53)', () => {
       'hard-02': [4, 2, 1, 3, 5, 2],
     }
     const puzzles = listPuzzles()
-    expect(puzzles.map(p => p.id)).toEqual(Object.keys(EXPECTED_FULL_NEXT_BLOCKS))
+    expect(puzzles.map(p => p.id)).toEqual(
+      Object.keys(EXPECTED_FULL_NEXT_BLOCKS)
+    )
     for (const puzzle of puzzles) {
       expect(puzzle.nextBlocks).toEqual(EXPECTED_FULL_NEXT_BLOCKS[puzzle.id])
       for (const value of puzzle.nextBlocks ?? []) {
@@ -764,6 +771,46 @@ describe('分類の後方互換と検証の厳密さ (Issue #53)', () => {
     expect(modeResult?.ok).toBe(false)
     if (modeResult && !modeResult.ok) {
       expect(modeResult.error).toContain('(unprintable value)')
+    }
+  })
+})
+
+describe('buildGameStateFromPuzzle のラン設定 (Issue #108)', () => {
+  it('R1: ラン設定を渡すと mode / difficulty / elapsedMs=0 が state に載る', () => {
+    const r = buildGameStateFromPuzzle(makePuzzle(), {
+      mode: 'timeAttack',
+      difficulty: 'hard',
+    })
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.state.mode).toBe('timeAttack')
+      expect(r.state.difficulty).toBe('hard')
+      expect(r.state.elapsedMs).toBe(0)
+    }
+  })
+
+  it('R2: ラン設定を省略すると既定値 (puzzle / easy) になる', () => {
+    const r = buildGameStateFromPuzzle(makePuzzle())
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.state.mode).toBe('puzzle')
+      expect(r.state.difficulty).toBe('easy')
+      expect(r.state.elapsedMs).toBe(0)
+    }
+  })
+
+  it('R3: モードを変えても開始盤面は同じお題のまま (直交性)', () => {
+    const a = buildGameStateFromPuzzle(makePuzzle(), { mode: 'puzzle' })
+    const b = buildGameStateFromPuzzle(makePuzzle(), {
+      mode: 'scoreAttack',
+      difficulty: 'normal',
+    })
+    expect(a.ok && b.ok).toBe(true)
+    if (a.ok && b.ok) {
+      expect(b.state.board).toEqual(a.state.board)
+      expect(b.state.nextBlocks).toEqual(a.state.nextBlocks)
+      expect(b.state.mode).toBe('scoreAttack')
+      expect(b.state.difficulty).toBe('normal')
     }
   })
 })

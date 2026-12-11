@@ -56,6 +56,15 @@ export interface RunChainOptions {
    * 何も消去がないステップ (ループ終了条件) では呼ばれない。
    */
   onClear?: (positions: Set<number>, chainLevel: number) => void
+  /**
+   * 1 ステップの消去 + 重力解決が終わった直後に呼ばれ、true を返すと
+   * そのステップで連鎖を打ち切る (Issue #108)。
+   *
+   * タイムアタックの 777 達成終了に使う: 達成したステップは最後まで
+   * 解決し (消去・得点・重力は通常通り)、それ以降の連鎖ステップには
+   * 進まない。引数はそのステップの消去位置と連鎖段。
+   */
+  shouldStopAfterStep?: (positions: Set<number>, chainLevel: number) => boolean
 }
 
 function delay(ms: number): Promise<void> {
@@ -115,6 +124,10 @@ export async function runChain(
     while (applyGravityStep(state)) {
       await delay(gravityStepDelayMs)
     }
+
+    // Issue #108: 打ち切り判定 (タイムアタックの 777 達成など)。
+    // ステップの解決が完了したこの時点でだけ判定し、途中では止めない。
+    if (opts.shouldStopAfterStep?.(positions, chainLevel)) break
   }
 
   return { totalClears, chainLevel }
