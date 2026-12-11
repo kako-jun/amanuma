@@ -1053,3 +1053,344 @@ describe('gameStateCodec の旧形式 v2 移行 (Issue #110)', () => {
     ).toBeNull()
   })
 })
+
+/**
+ * ピース形式の検証と移行の詳細 (Issue #110)。
+ *
+ * キュー / 落下ピースのセル集合検証 (形状・セル数・アンカー・値域・
+ * オフセット域) と、v3 エンベロープ内での旧要素の寛容な受理
+ * (CDC-M5 / M6 は意図的な lenient-decode の固定)、3 形式同時移行。
+ */
+describe('gameStateCodec のピース検証 (Issue #110)', () => {
+  /** v3 エンベロープに任意の nextBlocks を差し込んでエンコードする。 */
+  function encodeWithQueue(nextBlocks: unknown): string {
+    const state = { ...makeState(), nextBlocks }
+    return encodeRaw({ v: GAME_STATE_FORMAT_VERSION, state })
+  }
+
+  /** v3 エンベロープに任意の fallingBlock を差し込んでエンコードする。 */
+  function encodeWithFalling(fallingBlock: unknown): string {
+    const state = { ...makeState(), fallingBlock }
+    return encodeRaw({ v: GAME_STATE_FORMAT_VERSION, state })
+  }
+
+  it('CDC-M1: falling L + 同列 2 はみ出し + キュー [straight, j] の複合局面が往復で同一', () => {
+    const state = makeState({
+      cols: 5,
+      rows: 10,
+      board: emptyBoard(10, 5),
+      fallingBlock: {
+        value: 2,
+        col: 2,
+        row: 3.5,
+        velocity: 0.5,
+        cells: [
+          { value: 2, dCol: 0, dRow: 0 },
+          { value: 3, dCol: 0, dRow: 1 },
+          { value: 4, dCol: 1, dRow: 1 },
+        ],
+      },
+      overflowCells: [
+        { value: 5, col: 2, row: -2 },
+        { value: 6, col: 2, row: -1 },
+      ],
+      nextBlocks: [
+        {
+          shape: 'straight',
+          cells: [
+            { value: 5, dCol: 0, dRow: 0 },
+            { value: 6, dCol: 1, dRow: 0 },
+            { value: 7, dCol: 2, dRow: 0 },
+          ],
+        },
+        {
+          shape: 'j',
+          cells: [
+            { value: 1, dCol: 0, dRow: 0 },
+            { value: 2, dCol: 0, dRow: 1 },
+            { value: 3, dCol: -1, dRow: 1 },
+          ],
+        },
+      ],
+    })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+  })
+
+  it('CDC-M2a: 未知の形状名 (t) のキューピースは全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          { shape: 't', cells: [{ value: 1, dCol: 0, dRow: 0 }] },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2b: オフセットが重複するキューピースは全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          {
+            shape: 'domino',
+            cells: [
+              { value: 1, dCol: 1, dRow: 0 },
+              { value: 2, dCol: 1, dRow: 0 },
+            ],
+          },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2c: アンカーセル (0,0) を含まないキューピースは全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          {
+            shape: 'domino',
+            cells: [
+              { value: 1, dCol: 1, dRow: 0 },
+              { value: 2, dCol: 2, dRow: 0 },
+            ],
+          },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2d: アンカーセルが 2 つあるキューピースは全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          {
+            shape: 'l',
+            cells: [
+              { value: 1, dCol: 0, dRow: 0 },
+              { value: 2, dCol: 0, dRow: 0 },
+              { value: 3, dCol: 1, dRow: 0 },
+            ],
+          },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2e: 形状とセル数が一致しないキューピース (domino に 3 セル) は全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          {
+            shape: 'domino',
+            cells: [
+              { value: 1, dCol: 0, dRow: 0 },
+              { value: 2, dCol: 1, dRow: 0 },
+              { value: 3, dCol: 2, dRow: 0 },
+            ],
+          },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2f: 形状とセル数が一致しないキューピース (single に 2 セル) は全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          {
+            shape: 'single',
+            cells: [
+              { value: 1, dCol: 0, dRow: 0 },
+              { value: 2, dCol: 1, dRow: 0 },
+            ],
+          },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2g: セル値 8 のキューピースは全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          { shape: 'single', cells: [{ value: 8, dCol: 0, dRow: 0 }] },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2h: オフセット成分 3 のキューピースは全体が null (許容域は -2..2)', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          {
+            shape: 'domino',
+            cells: [
+              { value: 1, dCol: 0, dRow: 0 },
+              { value: 2, dCol: 3, dRow: 0 },
+            ],
+          },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2i: 非整数オフセットのキューピースは全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          {
+            shape: 'domino',
+            cells: [
+              { value: 1, dCol: 0, dRow: 0 },
+              { value: 2, dCol: 0.5, dRow: 0 },
+            ],
+          },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M3a: オフセットが重複する falling cells は全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithFalling({
+          value: 1,
+          col: 1,
+          row: 0,
+          velocity: 0,
+          cells: [
+            { value: 1, dCol: 0, dRow: 0 },
+            { value: 2, dCol: 0, dRow: 0 },
+          ],
+        })
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M3b: アンカーセルを欠く falling cells は全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithFalling({
+          value: 1,
+          col: 1,
+          row: 0,
+          velocity: 0,
+          cells: [
+            { value: 1, dCol: 1, dRow: 0 },
+            { value: 2, dCol: 2, dRow: 0 },
+          ],
+        })
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M3c: 4 セルの falling cells は全体が null (上限 3 セル)', () => {
+    expect(
+      deserializeGameState(
+        encodeWithFalling({
+          value: 1,
+          col: 1,
+          row: 0,
+          velocity: 0,
+          cells: [
+            { value: 1, dCol: 0, dRow: 0 },
+            { value: 2, dCol: 1, dRow: 0 },
+            { value: 3, dCol: 0, dRow: 1 },
+            { value: 4, dCol: 1, dRow: 1 },
+          ],
+        })
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M4: falling の value はアンカーセルの値が正で、ペイロードの value は上書きされる', () => {
+    const restored = deserializeGameState(
+      encodeWithFalling({
+        value: 5,
+        col: 1,
+        row: 0,
+        velocity: 0,
+        cells: [
+          { value: 3, dCol: 0, dRow: 0 },
+          { value: 2, dCol: 0, dRow: 1 },
+          { value: 4, dCol: 1, dRow: 1 },
+        ],
+      })
+    )
+    expect(restored?.fallingBlock?.value).toBe(3)
+    expect(restored?.fallingBlock?.cells).toEqual([
+      { value: 3, dCol: 0, dRow: 0 },
+      { value: 2, dCol: 0, dRow: 1 },
+      { value: 4, dCol: 1, dRow: 1 },
+    ])
+  })
+
+  it('CDC-M5 (意図的な固定): v3 エンベロープでも数値キュー要素は 1 セルピースとして復元される', () => {
+    // Deliberate pin (CDC-M5): validateQueuedPiece はバージョンによらず
+    // 数値要素を singleCellPiece へ移行する寛容なデコードが現行仕様。
+    // v3 だからといって数値要素を弾く厳格化は行われていないことを固定する。
+    const state = { ...makeState(), nextBlocks: [3, 5] }
+    const restored = deserializeGameState(
+      encodeRaw({ v: GAME_STATE_FORMAT_VERSION, state })
+    )
+    expect(restored?.nextBlocks).toEqual([
+      singleCellPiece(3),
+      singleCellPiece(5),
+    ])
+  })
+
+  it('CDC-M6 (意図的な固定): 形状名とオフセット形が一致しないキューピースもセル数だけ見て受理される', () => {
+    // Deliberate pin (CDC-M6): 検証は「セル数が形状定義と一致すること」
+    // までで、オフセットの形そのもの (straight なのに L 形) は照合しない
+    // 寛容なデコードが現行仕様。そのまま受理されることを固定する。
+    const oddPiece = {
+      shape: 'straight',
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 4, dCol: 1, dRow: 1 },
+      ],
+    }
+    const restored = deserializeGameState(
+      encodeWithQueue([oddPiece, singleCellPiece(1)])
+    )
+    expect(restored?.nextBlocks[0]).toEqual(oddPiece)
+  })
+
+  it('MIG-M1: v2 の数値キュー + overflowBlock + cells 無し fallingBlock が 1 つの局面で同時に移行される', () => {
+    const legacy = {
+      ...makeState(),
+      nextBlocks: [3, 5],
+      overflowBlock: { value: 6, col: 1 },
+      fallingBlock: { value: 4, col: 1, row: -2, velocity: 0 },
+    }
+    const restored = deserializeGameState(encodeRaw({ v: 2, state: legacy }))
+    expect(restored).not.toBeNull()
+    // 数値キュー → 1 セルピース。
+    expect(restored?.nextBlocks).toEqual([
+      singleCellPiece(3),
+      singleCellPiece(5),
+    ])
+    // 単一はみ出し → row -1 のはみ出しセル。
+    expect(restored?.overflowCells).toEqual([{ value: 6, col: 1, row: -1 }])
+    // cells 無し fallingBlock は cells を持たないまま。
+    expect(restored?.fallingBlock).toEqual({
+      value: 4,
+      col: 1,
+      row: -2,
+      velocity: 0,
+    })
+    // 旧キー overflowBlock は復元結果に残らない。
+    expect(restored && 'overflowBlock' in restored).toBe(false)
+  })
+})

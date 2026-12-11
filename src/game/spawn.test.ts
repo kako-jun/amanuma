@@ -22,12 +22,14 @@
  */
 import { describe, expect, it } from 'vitest'
 import { SPAWN_ROW, enteredWater, spawnColumn, spawnNextBlock } from './spawn'
-import { singleCellPiece } from './piece'
+import { SHAPE_CELL_OFFSETS, singleCellPiece } from './piece'
 import {
   createEmptyBoard,
   type BlockValue,
   type FallingBlock,
   type GameState,
+  type PieceCell,
+  type PieceShape,
   type QueuedPiece,
 } from '../types/GameState'
 
@@ -272,5 +274,83 @@ describe('spawnNextBlock (Issue #71 はみ出しとの共存)', () => {
     state.overflowCells = [{ value: 3, col: 2, row: -1 }]
     expect(spawnNextBlock(state, () => 0.99)).toBe(true)
     expect(state.overflowCells).toEqual([{ value: 3, col: 2, row: -1 }])
+  })
+})
+
+describe('spawnNextBlock (Issue #110 多セルピースのスポーン形状)', () => {
+  /** 形状の正規オフセットに、アンカーだけ distinct な値を割り当てる。 */
+  function pieceOf(shape: PieceShape, values: BlockValue[]): QueuedPiece {
+    return {
+      shape,
+      cells: SHAPE_CELL_OFFSETS[shape].map((offset, i) => ({
+        value: values[i],
+        dCol: offset.dCol,
+        dRow: offset.dRow,
+      })),
+    }
+  }
+
+  it('SPN-M1: 全形状で anchor 列は中央 (2)、row は底面基準、falling.value はアンカーセルの値', () => {
+    const cases: { shape: PieceShape; values: BlockValue[]; row: number }[] = [
+      { shape: 'single', values: [4], row: -2 },
+      { shape: 'domino', values: [4, 2], row: -2 },
+      { shape: 'straight', values: [4, 2, 3], row: -2 },
+      { shape: 'l', values: [4, 2, 3], row: -3 },
+      { shape: 'j', values: [4, 2, 3], row: -3 },
+    ]
+    for (const { shape, values, row } of cases) {
+      const piece = pieceOf(shape, values)
+      const state = makeState({ nextBlocks: [piece, singleCellPiece(5)] })
+      expect(spawnNextBlock(state, () => 0.1)).toBe(true)
+      const falling = state.fallingBlock
+      expect(falling?.col).toBe(2)
+      expect(falling?.row).toBe(row)
+      // 全セルの絶対列が盤面幅 [0, 5) に収まる。
+      for (const cell of falling?.cells ?? []) {
+        const absCol = (falling?.col ?? 0) + cell.dCol
+        expect(absCol).toBeGreaterThanOrEqual(0)
+        expect(absCol).toBeLessThan(5)
+      }
+      // アンカーセルの値 (4、他セルと distinct) が falling.value になる。
+      expect(falling?.value).toBe(4)
+      // セル集合はキューのピースと深く等しいが、参照は共有しない。
+      expect(falling?.cells).toEqual(piece.cells)
+      expect(falling?.cells).not.toBe(piece.cells)
+      for (let i = 0; i < piece.cells.length; i++) {
+        expect(falling?.cells?.[i]).not.toBe(piece.cells[i])
+      }
+    }
+  })
+
+  it('SPN-M3: spawn→lock を繰り返してもキュー長 2 と要素の妥当性が保たれ、スポーン順はキューの先頭順', () => {
+    const lPiece = pieceOf('l', [2, 3, 4] as BlockValue[])
+    const jPiece = pieceOf('j', [5, 6, 7] as BlockValue[])
+    const state = makeState({ nextBlocks: [lPiece, jPiece] })
+    const validShapes: PieceShape[] = ['single', 'domino', 'l', 'j', 'straight']
+    const assertValidQueue = (): void => {
+      expect(state.nextBlocks).toHaveLength(2)
+      for (const piece of state.nextBlocks) {
+        expect(validShapes).toContain(piece.shape)
+        expect(piece.cells).toHaveLength(SHAPE_CELL_OFFSETS[piece.shape].length)
+        expect(
+          piece.cells.filter(c => c.dCol === 0 && c.dRow === 0)
+        ).toHaveLength(1)
+      }
+    }
+    const spawnedCells: (PieceCell[] | undefined)[] = []
+    for (let turn = 0; turn < 3; turn++) {
+      // 補充は rng=0.1 で常に single(1)。
+      expect(spawnNextBlock(state, () => 0.1)).toBe(true)
+      spawnedCells.push(state.fallingBlock?.cells)
+      assertValidQueue()
+      // lock 模擬: fallingBlock が固定されて消える。
+      state.fallingBlock = null
+    }
+    // スポーンされたピースは元のキューの先頭から順に現れる。
+    expect(spawnedCells[0]).toEqual(lPiece.cells)
+    expect(spawnedCells[1]).toEqual(jPiece.cells)
+    // 3 つ目は 1 回目のスポーンで補充された single(1)。
+    expect(spawnedCells[2]).toEqual(singleCellPiece(1).cells)
+    assertValidQueue()
   })
 })

@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest'
 import type { BlockValue, BoardCell, GameState } from '../types/GameState'
 import { runChain } from './ChainRunner'
-import { overflowPositionKey } from './board'
+import { lockFallingBlock, overflowPositionKey } from './board'
 import { singleCellPiece } from './piece'
 
 function makeState(rows: string[]): GameState {
@@ -339,5 +339,67 @@ describe('runChain (Issue #107 重力ステップ)', () => {
     }
     expect(steppedResult).toEqual(instantResult)
     expect(stepped.board).toEqual(instant.board)
+  })
+})
+
+/**
+ * 多セルピースの固定から始まる連鎖 (Issue #110)。
+ *
+ * ピースのセルは固定後は通常の盤面セルとして消去・連鎖に参加する。
+ * スコア式は従来通り `消去数 * 10 + 連鎖段数 * 50` (段ごとに加算)。
+ */
+describe('runChain (Issue #110 多セルピース)', () => {
+  it('CHN-M1: 固定した straight トロミノ (1+2+4) だけが消える単発連鎖', async () => {
+    const state = makeState(['.....', '.....', '.....'])
+    state.fallingBlock = {
+      value: 1,
+      col: 0,
+      row: 2,
+      velocity: 0,
+      cells: [
+        { value: 1, dCol: 0, dRow: 0 },
+        { value: 2, dCol: 1, dRow: 0 },
+        { value: 4, dCol: 2, dRow: 0 },
+      ],
+    }
+    lockFallingBlock(state)
+    expect(state.board[2]).toEqual([1, 2, 4, null, null])
+
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    expect(result.totalClears).toBe(3)
+    expect(result.chainLevel).toBe(1)
+    expect(state.chainCount).toBe(1)
+    // スコア: 3*10 + 1*50 = 80。
+    expect(state.score).toBe(80)
+    expect(state.board.flat().every(c => c === null)).toBe(true)
+  })
+
+  it('CHN-M2: 2 列に跨る L の固定セルが作る消去 → 重力で 2 連鎖', async () => {
+    // 盤面 (5 列 × 5 行):
+    //   row 0: . . . . .
+    //   row 1: . . 1 2 .   ← 1 は固定済み L のアンカーセル、2 は浮いたセル
+    //   row 2: . 3 1 3 .   ← 3 は別セル、1 / 3 は L の縦セル / 足セル
+    //   row 3: . . . . .
+    //   row 4: . . . 5 .
+    // 1 段目: row2 の横 [3, 1, 3] = 7 が消える (n1 = 3)。L のセルは
+    // col2 / col3 の 2 列に跨り、その消去に参加する。
+    // 重力: col2 の 1 (L のアンカー) → (4,2)、col3 の 2 → (3,3)。
+    // 2 段目: col3 の縦 [2, 5] = 7 が消える (n2 = 2)。
+    const state = makeState(['.....', '..12.', '.313.', '.....', '...5.'])
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    expect(result.chainLevel).toBe(2)
+    expect(state.chainCount).toBe(2)
+    expect(result.totalClears).toBe(5)
+    // スコア: (3*10 + 1*50) + (2*10 + 2*50) = 80 + 120 = 200。
+    expect(state.score).toBe(200)
+    // 残るのは L のアンカーセル 1 だけ (重力で最下段へ落ちた)。
+    expect(state.board[4][2]).toBe(1)
+    expect(state.board.flat().filter(c => c !== null)).toHaveLength(1)
   })
 })

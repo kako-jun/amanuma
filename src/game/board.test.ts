@@ -4,8 +4,14 @@
  * 消去判定 (合計 = 7、7+7+7 のみ消える)、重力、着地計算、消去実行を検証する。
  */
 import { describe, expect, it } from 'vitest'
-import type { BlockValue, BoardCell, GameState } from '../types/GameState'
+import type {
+  BlockValue,
+  BoardCell,
+  GameState,
+  PieceCell,
+} from '../types/GameState'
 import {
+  decodeOverflowPositionKey,
   overflowPositionKey,
   applyGravity,
   applyGravityStep,
@@ -972,5 +978,335 @@ describe('applyGravityStep (Issue #107)', () => {
     expect(withNull.overflowCells ?? []).toEqual(
       withUndefined.overflowCells ?? []
     )
+  })
+})
+
+/**
+ * 多セルピースの盤面ロジック (Issue #110)。
+ *
+ * 着地・固定・横移動・消去・重力・はみ出しキーを、複数セルを持つ
+ * ピース / 同列複数はみ出しの局面で固定する。盤面は 5×10 の文字列で
+ * 構築する (makeState の行数が rows になる)。
+ */
+describe('多セルピースの着地と固定 (Issue #110)', () => {
+  const empty10 = (): string[] => Array.from({ length: 10 }, () => '.....')
+
+  it('LND-M1: 高さの違う 2 列に跨る L は高い方のスタック基準で着地し、全セルが固定される', () => {
+    const rows = empty10()
+    // col2: top row 5、col3: top row 8 (値 6 のスタック)。
+    for (let r = 5; r < 10; r++) rows[r] = '..6..'
+    rows[8] = '..66.'
+    rows[9] = '..66.'
+    const cells: PieceCell[] = [
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: 1 },
+      { value: 4, dCol: 1, dRow: 1 },
+    ]
+    const state = makeState(rows, {
+      fallingBlock: { value: 2, col: 2, row: 0, velocity: 0, cells },
+    })
+    // col2 の寄与: 5-1-1=3、col3 の寄与: 8-1-1=6 → 最小の 3。
+    expect(findLandingRow(state)).toBe(3)
+    state.fallingBlock!.row = 3
+    lockFallingBlock(state)
+    expect(state.board[3][2]).toBe(2)
+    expect(state.board[4][2]).toBe(3)
+    expect(state.board[4][3]).toBe(4)
+    expect(state.fallingBlock).toBeNull()
+    // 既存 7 セル + ピース 3 セル = 10 セルが盤面にある。
+    expect(state.board.flat().filter(c => c !== null)).toHaveLength(10)
+  })
+
+  it('LND-M2: 満杯列への縦ドミノ着地は landing=-2 で、2 セルともはみ出しに固定される', () => {
+    const rows = Array.from({ length: 10 }, () => '..6..')
+    const cells: PieceCell[] = [
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: 1 },
+    ]
+    const state = makeState(rows, {
+      fallingBlock: { value: 2, col: 2, row: 0, velocity: 0, cells },
+    })
+    const boardBefore = JSON.stringify(state.board)
+    // 満杯列の寄与: 0-1-1 = -2。
+    expect(findLandingRow(state)).toBe(-2)
+    state.fallingBlock!.row = -2
+    lockFallingBlock(state)
+    // locked 順 (セル配列順) に (2,-2) → (2,-1) と積まれる。
+    expect(state.overflowCells).toEqual([
+      { value: 2, col: 2, row: -2 },
+      { value: 3, col: 2, row: -1 },
+    ])
+    expect(JSON.stringify(state.board)).toBe(boardBefore)
+    expect(state.fallingBlock).toBeNull()
+  })
+
+  it('LCK-M1: 回転した L の 1 セルだけがはみ出し、残り 2 セルは盤面へ (セル喪失・重複なし)', () => {
+    const cells: PieceCell[] = [
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: 1 },
+      { value: 4, dCol: -1, dRow: 1 },
+    ]
+    const state = makeState(empty10(), {
+      fallingBlock: { value: 2, col: 2, row: -1, velocity: 0, cells },
+    })
+    lockFallingBlock(state)
+    expect(state.overflowCells).toEqual([{ value: 2, col: 2, row: -1 }])
+    expect(state.board[0][2]).toBe(3)
+    expect(state.board[0][1]).toBe(4)
+    expect(state.fallingBlock).toBeNull()
+    const total =
+      state.board.flat().filter(c => c !== null).length +
+      (state.overflowCells?.length ?? 0)
+    expect(total).toBe(3)
+  })
+
+  it('LCK-M2: 固定先のはみ出しが既にあるセルは二重に置かず、他セルは固定される', () => {
+    const cells: PieceCell[] = [
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: 1 },
+      { value: 4, dCol: 1, dRow: 1 },
+    ]
+    const state = makeState(empty10(), {
+      fallingBlock: { value: 2, col: 2, row: -1, velocity: 0, cells },
+    })
+    // アンカーセルの固定先 (2,-1) には既にはみ出しがある。
+    state.overflowCells = [{ value: 6, col: 2, row: -1 }]
+    lockFallingBlock(state)
+    expect(state.overflowCells).toEqual([{ value: 6, col: 2, row: -1 }])
+    expect(state.board[0][2]).toBe(3)
+    expect(state.board[0][3]).toBe(4)
+    expect(state.fallingBlock).toBeNull()
+  })
+
+  it('LCK-M2b: 全セルが固定できない場合は falling が残り、盤面・はみ出しはバイト同一', () => {
+    const rows = empty10()
+    rows[0] = '..66.'
+    const cells: PieceCell[] = [
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: 1 },
+      { value: 4, dCol: 1, dRow: 1 },
+    ]
+    const state = makeState(rows, {
+      fallingBlock: { value: 2, col: 2, row: -1, velocity: 0, cells },
+    })
+    state.overflowCells = [{ value: 6, col: 2, row: -1 }]
+    const before = JSON.stringify(state)
+    lockFallingBlock(state)
+    expect(state.fallingBlock).not.toBeNull()
+    expect(JSON.stringify(state)).toBe(before)
+  })
+
+  it('MOV-M1: canMoveFallingTo はピースの全セルで壁・固定済みセルとの衝突を見る', () => {
+    const domino: PieceCell[] = [
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 1, dRow: 0 },
+    ]
+    // (4,4) に固定済みセル。col2 のドミノが col3 へ動くと第 2 セルが重なる。
+    const rowsA = empty10()
+    rowsA[4] = '....6'
+    const stateA = makeState(rowsA, {
+      fallingBlock: { value: 2, col: 2, row: 4, velocity: 0, cells: domino },
+    })
+    expect(canMoveFallingTo(stateA, 3)).toBe(false)
+    expect(canMoveFallingTo(stateA, 1)).toBe(true)
+
+    // col3 のドミノが col4 へ動くと第 2 セルが右壁の外へ出る。
+    const stateB = makeState(empty10(), {
+      fallingBlock: { value: 2, col: 3, row: 4, velocity: 0, cells: domino },
+    })
+    expect(canMoveFallingTo(stateB, 4)).toBe(false)
+
+    // col0 のドミノは左壁の外へ出られない。
+    const stateC = makeState(empty10(), {
+      fallingBlock: { value: 2, col: 0, row: 4, velocity: 0, cells: domino },
+    })
+    expect(canMoveFallingTo(stateC, -1)).toBe(false)
+
+    // 幅 3 の straight が col2 → col3 では右端セルが盤外へ出る。
+    const straight: PieceCell[] = [
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 1, dRow: 0 },
+      { value: 4, dCol: 2, dRow: 0 },
+    ]
+    const stateD = makeState(empty10(), {
+      fallingBlock: {
+        value: 2,
+        col: 2,
+        row: 4,
+        velocity: 0,
+        cells: straight,
+      },
+    })
+    expect(canMoveFallingTo(stateD, 3)).toBe(false)
+    expect(canMoveFallingTo(stateD, 2)).toBe(true)
+  })
+})
+
+describe('多セルピースの消去判定 (Issue #110)', () => {
+  const empty10 = (): string[] => Array.from({ length: 10 }, () => '.....')
+  const key = (row: number, col: number): number => row * 5 + col
+
+  it('CLR-M1: L の縦 2 セルが列の既存セルと合計 7 を作り、足セルは消去に含まれない', () => {
+    const rows = empty10()
+    rows[8] = '..1..'
+    rows[9] = '..2..'
+    const cells: PieceCell[] = [
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 2, dCol: 0, dRow: 1 },
+      { value: 3, dCol: 1, dRow: 1 },
+    ]
+    const state = makeState(rows, {
+      fallingBlock: { value: 2, col: 2, row: 6, velocity: 0, cells },
+    })
+    lockFallingBlock(state)
+    // col2 は rows 6..9 が [2, 2, 1, 2] で合計 7。足 (3,7)=3 は対象外。
+    const positions = findClearablePositions(state)
+    expect(positions).toEqual(
+      new Set([key(6, 2), key(7, 2), key(8, 2), key(9, 2)])
+    )
+    expect(positions.has(key(7, 3))).toBe(false)
+  })
+
+  it('CLR-M2: 最下段でドミノが既存 2 セルと横に合計 7 を作る', () => {
+    const rows = empty10()
+    rows[9] = '12...'
+    const cells: PieceCell[] = [
+      { value: 3, dCol: 0, dRow: 0 },
+      { value: 1, dCol: 1, dRow: 0 },
+    ]
+    const state = makeState(rows, {
+      fallingBlock: { value: 3, col: 2, row: 9, velocity: 0, cells },
+    })
+    lockFallingBlock(state)
+    // row9 は [1, 2, 3, 1] で合計 7 (全体の部分列)。
+    expect(findClearablePositions(state)).toEqual(
+      new Set([key(9, 0), key(9, 1), key(9, 2), key(9, 3)])
+    )
+  })
+
+  it('CLR-M3a: 横 straight の 7,7,7 は 3 セル全てが消去対象', () => {
+    const state = makeState(['777..'])
+    expect(findClearablePositions(state)).toEqual(new Set([0, 1, 2]))
+  })
+
+  it('CLR-M3b: ドミノの 7,7 は消去対象にならない', () => {
+    const state = makeState(['77...'])
+    expect(findClearablePositions(state).size).toBe(0)
+  })
+
+  it('CLR-M3c: L の全セル 7 でも、一直線の連続区間でなければ消えない', () => {
+    // (2,0),(2,1),(3,1) の L。縦の連続は 2 個、横の連続も 2 個までで、
+    // 777 ルール (同一セグメントで 3 連続) を満たさない。
+    const state = makeState(['..7..', '..77.'])
+    expect(findClearablePositions(state).size).toBe(0)
+  })
+
+  it('CLR-M3d: 縦 straight の 7,7,7 は 3 セル全てが消去対象', () => {
+    const state = makeState(['..7..', '..7..', '..7..'])
+    expect(findClearablePositions(state)).toEqual(new Set([2, 7, 12]))
+  })
+
+  it('CLR-M4: 同列 2 はみ出し + row0 が合計 7 で全て消え、clearCells がはみ出しを空にする', () => {
+    const state = makeState(['..2..', '.....'])
+    state.overflowCells = [
+      { value: 2, col: 2, row: -2 },
+      { value: 3, col: 2, row: -1 },
+    ]
+    // col2 の縦セグメントは [2(行-2), 3(行-1), 2(行0)] で合計 7。
+    const positions = findClearablePositions(state)
+    expect(positions).toEqual(
+      new Set([
+        overflowPositionKey(2, -2),
+        overflowPositionKey(2, -1),
+        key(0, 2),
+      ])
+    )
+    expect(clearCells(state, positions)).toBe(3)
+    expect(state.overflowCells ?? []).toEqual([])
+    expect(state.board[0][2]).toBeNull()
+  })
+
+  it('CLR-M4b: 同列 2 はみ出し 7,7 + row0 の 7 は 777 ルールで 3 セル全てが対象', () => {
+    const state = makeState(['..7..', '.....'])
+    state.overflowCells = [
+      { value: 7, col: 2, row: -2 },
+      { value: 7, col: 2, row: -1 },
+    ]
+    expect(findClearablePositions(state)).toEqual(
+      new Set([
+        overflowPositionKey(2, -2),
+        overflowPositionKey(2, -1),
+        key(0, 2),
+      ])
+    )
+  })
+})
+
+describe('同列複数はみ出しの重力 (Issue #110)', () => {
+  it('GRV-M1: 2 はみ出しはステップごとに 1 セルずつ沈み、収束先は applyGravity と一致する', () => {
+    const rows = Array.from({ length: 10 }, (_, r) =>
+      r >= 2 ? '.6...' : '.....'
+    )
+    const state = makeState(rows)
+    state.overflowCells = [
+      { value: 2, col: 1, row: -2 },
+      { value: 3, col: 1, row: -1 },
+    ]
+    const gravityClone = JSON.parse(JSON.stringify(state)) as GameState
+    applyGravity(gravityClone)
+
+    // 1 ステップ: 下のはみ出し (3) だけが row0 へ入り、上 (2) は row -1 へ。
+    expect(applyGravityStep(state)).toBe(true)
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
+    expect(state.board[0][1]).toBe(3)
+
+    // 収束までステップする (有界ループ)。
+    for (let i = 0; i < 20 && applyGravityStep(state); i++) {
+      // 収束待ち。
+    }
+    expect(state.board[0][1]).toBe(2)
+    expect(state.board[1][1]).toBe(3)
+    expect(state.overflowCells ?? []).toEqual([])
+    expect(state.board).toEqual(gravityClone.board)
+    expect(state.overflowCells ?? []).toEqual(
+      gravityClone.overflowCells ?? []
+    )
+  })
+
+  it('GRV-M2: 空き 1 つの列では下のはみ出しだけが入り、上は row -1 に詰め直される', () => {
+    const rows = Array.from({ length: 10 }, (_, r) =>
+      r === 0 ? '.....' : '..6..'
+    )
+    const state = makeState(rows)
+    state.overflowCells = [
+      { value: 2, col: 2, row: -2 },
+      { value: 3, col: 2, row: -1 },
+    ]
+    expect(applyGravity(state)).toBe(true)
+    // row -1 の値 3 が row0 へ。row -2 の値 2 は唯一のはみ出しとして
+    // row -1 に詰め直される。
+    expect(state.board[0][2]).toBe(3)
+    expect(state.overflowCells).toEqual([{ value: 2, col: 2, row: -1 }])
+  })
+
+  it('KEY-1: はみ出しキーは負で一意、盤面キーと衝突せず、decode で (col, row) に戻る', () => {
+    const cases: [number, number][] = [
+      [0, -1],
+      [4, -1],
+      [2, -2],
+      [3, -3],
+    ]
+    const keys = cases.map(([col, row]) => overflowPositionKey(col, row))
+    for (const k of keys) expect(k).toBeLessThan(0)
+    expect(new Set(keys).size).toBe(cases.length)
+    // 盤面キー (0..49、5×10) とは衝突しない。
+    const boardKeys = new Set<number>()
+    for (let r = 0; r < 10; r++) {
+      for (let c = 0; c < 5; c++) boardKeys.add(r * 5 + c)
+    }
+    for (const k of keys) expect(boardKeys.has(k)).toBe(false)
+    cases.forEach(([col, row], i) => {
+      expect(decodeOverflowPositionKey(keys[i])).toEqual({ col, row })
+    })
   })
 })
