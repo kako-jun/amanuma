@@ -318,6 +318,20 @@ describe('stepUnderwaterPhysics の異常系と下端 (回帰)', () => {
     expect(a.fallingBlock).toEqual(b.fallingBlock)
   })
 
+  it('D5e: スポーン状態 (SPAWN_ROW・静止) でも巨大な deltaMS は 50ms クランプと等価で、絶対値も自由落下の理論通り', () => {
+    // Issue #129 の dt スパイク観点: スポーン直後の静止ブロックがタブ復帰
+    // などの巨大 deltaMS で跳ねないことを、D5d (落下中ブロック) とは別に
+    // スポーン状態で固定する。空中区間は自由落下 a=18 のため、50ms では
+    // v = 18 * 0.05 = 0.9、row = -2 + 0.9 * 0.05 = -1.955 (semi-implicit)。
+    const a = makeState({ value: 1, col: 2, row: SPAWN_ROW, velocity: 0 })
+    const b = makeState({ value: 1, col: 2, row: SPAWN_ROW, velocity: 0 })
+    stepUnderwaterPhysics(a, 100000)
+    stepUnderwaterPhysics(b, 50)
+    expect(a.fallingBlock).toEqual(b.fallingBlock)
+    expect(a.fallingBlock!.velocity).toBeCloseTo(0.9, 10)
+    expect(a.fallingBlock!.row).toBeCloseTo(-1.955, 10)
+  })
+
   it('D6: 下端では row=rows-1 にクランプされ速度が 0 になる (不変の回帰)', () => {
     const state = makeState({ value: 1, col: 2, row: 8.99, velocity: 12 })
     stepUnderwaterPhysics(state, 50)
