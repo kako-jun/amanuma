@@ -152,6 +152,18 @@ describe('PlayerBoard.garbageReceived (S7 RNG DI / Issue #83 保留キュー)', 
     pb = new PlayerBoard({}, null, { rng: () => 0 })
     expect(() => pb!.garbageReceived(3)).not.toThrow()
   })
+
+  it('リザルト凍結中 (Issue #150) は status が playing でも受け取らない', () => {
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(freshState())
+    pb.garbageReceived(2)
+    pb.freezeForResult()
+    // 勝者側は status='playing' のまま凍結される。決着後の到着分が
+    // 保留キュー (と保留表示) を変えてはならない。
+    expect(pb.getState()!.status).toBe('playing')
+    pb.garbageReceived(3)
+    expect(pb.getPendingGarbageIn()).toEqual([1, 1])
+  })
 })
 
 describe('PlayerBoard.consumePendingGarbage', () => {
@@ -184,6 +196,18 @@ describe('PlayerBoard.consumePendingGarbage', () => {
     // 再初期化すると pendingGarbageOut=0 に戻る。
     pb.initWithState(freshState())
     expect(pb.consumePendingGarbage()).toBe(0)
+  })
+
+  it('リザルト凍結中 (Issue #150) は 0 を返し、保留量を排出しない', () => {
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(freshState())
+    setPending(pb, 5)
+    pb.freezeForResult()
+    // 唯一の呼び出し側 (VersusScene.transferGarbage) は戻り値を
+    // 「今すぐ相手へ流す量」として使うため、凍結中は 0 を返して
+    // 転送自体を起こさず、保留量も凍結時点のまま保持する。
+    expect(pb.consumePendingGarbage()).toBe(0)
+    expect(getPending(pb)).toBe(5)
   })
 })
 

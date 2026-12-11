@@ -1121,7 +1121,10 @@ export class PlayerBoard extends Container {
    * 長押しソフトドロップの終了 (Issue #105)。
    *
    * ポインタを離した/キャンセルされた時点で呼ばれる。どの状態から
-   * 呼ばれても安全な no-op になりうるよう、ガードは設けない。
+   * 呼ばれても安全な no-op になりうるよう、ガードは設けない
+   * (凍結中だけは例外: `freezeForResult` が fast-fall 状態を解除済み
+   * なので、早期 return でも解除漏れにはならず、落下ブロックの
+   * velocity を凍結後に触らないことを構造的に保証する)。
    *
    * 速度の戻し方は区間で異なる:
    * - 水中: 速度そのものは触らない。水中物理の粘性抵抗が終端速度へ
@@ -1134,6 +1137,7 @@ export class PlayerBoard extends Container {
    *   クランプして通常速度へ戻す。
    */
   endFastFall(): void {
+    if (this.frozenForResult) return
     const falling = this.state?.fallingBlock ?? null
     if (
       this.fastFallHeld &&
@@ -1289,7 +1293,9 @@ export class PlayerBoard extends Container {
    * ない (勝者の 'playing' を終端扱いにすると結果表示や経過時間の
    * 意味が変わるため、凍結はランタイムフラグで表す)。fast-fall 状態は
    * その場で解除し、以後 update は描画のみ、入力 API は全て no-op に
-   * なる。解除は `initWithState` (リスタート / 新規開始) でのみ行う。
+   * なる。お邪魔の授受 (`garbageReceived` / `consumePendingGarbage`) と
+   * `endFastFall` も同じく凍結中はゲーム状態を変えない。解除は
+   * `initWithState` (リスタート / 新規開始) でのみ行う。
    */
   freezeForResult(): void {
     this.frozenForResult = true
@@ -1319,6 +1325,13 @@ export class PlayerBoard extends Container {
    * 連鎖の完結を待ってまとめて消費する方式ではない。
    */
   consumePendingGarbage(): number {
+    // リザルト表示中の凍結 (Issue #150): 凍結した盤面の保留量は
+    // 排出 (クリア) しない。戻り値は 0 にする — 唯一の呼び出し側
+    // (`VersusScene.transferGarbage`) は戻り値を「今すぐ相手へ流す量」
+    // として使うため、実量を返すと凍結後も転送が試みられてしまう。
+    // 0 なら転送自体が起きず、保留量も凍結時点のまま保持される
+    // (解除は initWithState のリセットのみ)。
+    if (this.frozenForResult) return 0
     const n = this.pendingGarbageOut
     this.pendingGarbageOut = 0
     return n
@@ -1340,7 +1353,9 @@ export class PlayerBoard extends Container {
    *   値 (1..6) は受け取り時に `this.rng` で確定して保持し、保留表示と
    *   実際の落下で同じ値を使う。お邪魔は 7 にはならない。
    * - 受け取り条件は「state があり、status が終端 (gameover / cleared) で
-   *   ないこと」のみ。連鎖中・ポーズ中でも破棄せずキューに入れる。
+   *   なく、リザルト凍結中でないこと」のみ。連鎖中・ポーズ中でも破棄せず
+   *   キューに入れる。凍結中 (Issue #150) は勝者側の status が 'playing'
+   *   のままなので、終端条件だけでは決着後の最終盤面が変わってしまう。
    * - 保留中のお邪魔は盤面セルではないため、着地計算・連鎖判定・水面判定
    *   には一切関与しない。盤面へ落ちるのは自分のターンの境界
    *   (連鎖解決後・次スポーン前) のみで、その確定盤面でのみ水面判定する。
@@ -1348,6 +1363,11 @@ export class PlayerBoard extends Container {
   garbageReceived(count: number): void {
     const state = this.state
     if (state === null) return
+    // リザルト表示中の凍結 (Issue #150): 勝者側は status が 'playing'
+    // のまま凍結されるため、終端チェックだけでは決着後の到着分が
+    // 保留キューへ積まれ、保留表示まで変わってしまう。凍結中は
+    // 他の入力 API と同様に完全な no-op にする。
+    if (this.frozenForResult) return
     if (state.status === 'gameover' || state.status === 'cleared') return
     if (count <= 0) return
 
