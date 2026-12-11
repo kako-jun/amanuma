@@ -44,8 +44,9 @@ import {
   canMoveFallingTo,
   findLandingRow,
   lockFallingBlock,
+  type LockedCell,
 } from '../game/board'
-import { runChain } from '../game/ChainRunner'
+import { runChain, settleAfterLock } from '../game/ChainRunner'
 import { advanceElapsedMs, is777Clear, isTimeAttack } from '../game/mode'
 import {
   fallingCells,
@@ -149,6 +150,16 @@ export class PlayerBoard extends Container {
    * initWithState でリセットする。
    */
   private enteredWaterBlock: FallingBlock | null = null
+  /**
+   * ロック直後の settle 対象セル (Issue #143)。
+   *
+   * `lockFallingBlock` が固定したセルの位置一覧を着地パス (update /
+   * tryHardDrop) がここへ記録し、`runBoardChain` が連鎖開始前に消費して
+   * `settleAfterLock` へ渡す。GameState には持たせない実行時情報
+   * (codec 対象外) で、initWithState でリセットする。lock が no-op
+   * だった場合は記録されず、settle も起きない。
+   */
+  private pendingSettleCells: LockedCell[] | null = null
   /**
    * 空中フェーズの残り時間 (ms, Issue #71)。
    *
@@ -440,6 +451,8 @@ export class PlayerBoard extends Container {
     // 着水ラッチ (enteredWaterBlock) も前盤面のピースを持ち越さないよう
     // ここでリセットする。
     this.enteredWaterBlock = null
+    // ロック直後 settle の対象 (Issue #143) も前盤面のものを持ち越さない。
+    this.pendingSettleCells = null
     this.prevFallingRow =
       state.fallingBlock !== null
         ? fallingLowestRow(state.fallingBlock)
@@ -717,7 +730,9 @@ export class PlayerBoard extends Container {
         state.fallingBlock.row = landingRow
         // 着地で fast-fall 状態 (ラッチ・長押し) を解除する (Issue #84 / #105)。
         this.clearFastFall()
-        lockFallingBlock(state)
+        // Issue #143: 固定されたセル一覧を settle 対象として記録する
+        // (runBoardChain が連鎖開始前に消費する)。no-op 時は null。
+        this.pendingSettleCells = lockFallingBlock(state)
         // lock の成否は fallingBlock の有無の変化で判定する (Issue #71
         // レビュー N3)。既にはみ出しがある状態で別の満杯列に着地すると
         // lockFallingBlock は no-op になり fallingBlock が残る。その場合、
@@ -751,8 +766,35 @@ export class PlayerBoard extends Container {
   /**
    * 盤面の連鎖を 1 回解決する (mutate)。現在のブロック分と、ターン境界で
    * 落としたお邪魔分で共用する。
+   *
+   * Issue #143: ロックで固定されたセルが記録されている場合、`runChain`
+   * の前に `settleAfterLock` を実行し、接地していないセルをセル単位で
+   * 落とし切る (ピースの連結はロックの瞬間に解ける)。これにより消去
+   * 判定は、ロックしたセルについては常に接地した盤面だけを見て、
+   * 落下途中のセルは接地するまで判定されない。本メソッドは実運用で
+   * `runChain` を呼ぶ唯一の経路 (通常着地・ハードドロップの両ロック
+   * 経路は `startChainSequence` 経由でここへ来る。対戦も VersusScene
+   * が PlayerBoard 経由。お邪魔 settle からの再呼び出しもここ) なので、
+   * ここで settle すれば全経路で不変条件が成立する。記録は最初の
+   * 呼び出しで消費する: お邪魔経路の再呼び出しでは対象が無く、settle
+   * は起きない (お邪魔はスタックの上に接地して置かれるため元々不要。
+   * 理由の詳細は `settleAfterLock` の JSDoc 参照)。
    */
-  private runBoardChain(state: GameState): Promise<void> {
+  private async runBoardChain(state: GameState): Promise<void> {
+    const settleCells = this.pendingSettleCells
+    this.pendingSettleCells = null
+    if (settleCells !== null && settleCells.length > 0) {
+      // 重力ステップ間の待機は runChain 側と同じ DI に追随させる
+      // (未指定なら settleAfterLock / runChain 側のデフォルト
+      // GRAVITY_STEP_DELAY_MS)。
+      await settleAfterLock(state, settleCells, {
+        gravityStepDelayMs: this.chainStepDelayMs,
+      })
+      // settle 中に state が差し替わっても、旧 state に対する連鎖は
+      // 従来通り旧 state の上で完走させる (QA83-33 の契約)。新 state への
+      // 副作用の漏れは onClear の同一性ガードと startChainSequence の
+      // 継続側チェックが既に抑止しているため、ここで打ち切らない。
+    }
     return runChain(state, {
       // テスト用 DI (未指定なら runChain 側のデフォルト CHAIN_STEP_DELAY_MS)。
       stepDelayMs: this.chainStepDelayMs,
@@ -1206,7 +1248,8 @@ export class PlayerBoard extends Container {
     falling.row = landingRow
     // 着地で fast-fall 状態 (ラッチ・長押し) を解除する (Issue #84 / #105)。
     this.clearFastFall()
-    lockFallingBlock(state)
+    // Issue #143: 通常着地パスと同じく、固定されたセルを settle 対象に記録。
+    this.pendingSettleCells = lockFallingBlock(state)
     const locked = state.fallingBlock === null
     if (locked) {
       // はみ出し着地 (最下セルが盤面より上) は通常パスと同様 onLand を出さない。
