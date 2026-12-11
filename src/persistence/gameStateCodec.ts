@@ -30,6 +30,8 @@ import type {
   BlockValue,
   BoardCell,
   FallingBlock,
+  GameDifficulty,
+  GameMode,
   GameState,
   GameStatus,
   OverflowBlock,
@@ -175,6 +177,9 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     score,
     chainCount,
     status,
+    mode,
+    difficulty,
+    elapsedMs,
   } = obj
 
   // cols / rows: 正の整数。
@@ -282,6 +287,45 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     return null
   }
 
+  // ラン設定 (Issue #108): mode / difficulty / elapsedMs は任意項目。
+  // 無い場合はフィールド自体を持たせない (往復同一性を保つ)。ある場合は
+  // 妥当な値でなければ全体を棄却する (不正なモードのまま復元すると
+  // 終了条件が変わってしまうため)。なお明示的な null は「無い」とは
+  // 扱わず不正値として棄却する — null を「無し」として受け入れるのは
+  // overflowBlock のみであり、ラン設定 3 フィールドとは方針が異なる
+  // (TD108-SER-02 で固定)。
+  const VALID_MODES: readonly GameMode[] = [
+    'puzzle',
+    'timeAttack',
+    'scoreAttack',
+  ]
+  const VALID_DIFFICULTIES: readonly GameDifficulty[] = [
+    'easy',
+    'normal',
+    'hard',
+  ]
+  if (
+    mode !== undefined &&
+    (typeof mode !== 'string' || !VALID_MODES.includes(mode as GameMode))
+  ) {
+    return null
+  }
+  if (
+    difficulty !== undefined &&
+    (typeof difficulty !== 'string' ||
+      !VALID_DIFFICULTIES.includes(difficulty as GameDifficulty))
+  ) {
+    return null
+  }
+  if (
+    elapsedMs !== undefined &&
+    (typeof elapsedMs !== 'number' ||
+      !Number.isFinite(elapsedMs) ||
+      elapsedMs < 0)
+  ) {
+    return null
+  }
+
   const restored: GameState = {
     cols: colsN,
     rows: rowsN,
@@ -293,5 +337,10 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     status: status as GameStatus,
   }
   if (validatedOverflow !== null) restored.overflowBlock = validatedOverflow
+  if (mode !== undefined) restored.mode = mode as GameMode
+  if (difficulty !== undefined) {
+    restored.difficulty = difficulty as GameDifficulty
+  }
+  if (elapsedMs !== undefined) restored.elapsedMs = elapsedMs as number
   return restored
 }

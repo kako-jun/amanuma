@@ -32,6 +32,8 @@ import {
 import { nixieUnitLayout } from '../game/scoreDisplay'
 import { SPAWN_ROW } from '../game/spawn'
 import { createInitialGameState, type GameState } from '../types/GameState'
+import { buildGameStateFromPuzzle } from '../data/loadPuzzle'
+import type { PuzzleDefinition } from '../types/Puzzle'
 
 function freshState(): GameState {
   return createInitialGameState()
@@ -798,5 +800,167 @@ describe('GameScene の長押し配線 (Issue #105)', () => {
     // detach 後の pointerup では二重に届かない。
     firePointer('pointerup', BELOW.x, BELOW.y)
     expect(end).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('GameScene のモード別 HUD とリスタート (TD108, Issue #108)', () => {
+  let scene: GameScene | null = null
+  let keyboard: KeyboardManager | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    unsub?.()
+    unsub = null
+    keyboard?.detach()
+    keyboard = null
+    if (scene) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  /**
+   * 表示器のフォールバック Text 群へアクセスするための補助。
+   *
+   * Issue #109 との統合 (マージ解消): HUD は plain text の `scoreText`
+   * ではなくニキシー管表示器が担うため、TD108 の観測点も表示器側へ
+   * 移した。タイムアタックでは表示器が `time` モード (経過時間のみ、
+   * スコア行なし) に切り替わり、時刻は `state.elapsedMs` 駆動になる。
+   * ゲーム中 HUD の時刻整形は表示器の `MM:SS` (ミリ秒の精度は
+   * ResultScene の `TIME: M:SS.mmm` 表示が担う)。
+   */
+  function fallbackRowsOf(s: GameScene): {
+    score: Text | null
+    time: Text | null
+  } {
+    const display = scoreDisplayOf(s) as unknown as {
+      fallbackScore: Text | null
+      fallbackTime: Text | null
+    }
+    return { score: display.fallbackScore, time: display.fallbackTime }
+  }
+
+  it('TD108-TIME-06: HUD はタイムアタックでニキシー管 time モード (経過時間のみ)、お題/スコアアタックで full モード (スコア) になる', () => {
+    scene = new GameScene(null)
+
+    const ta = freshState()
+    ta.mode = 'timeAttack'
+    ta.elapsedMs = 0
+    ta.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
+    scene.initWithState(ta)
+    // タイムアタック: 表示器は time モードでスコア行を持たず、
+    // 経過時間は state.elapsedMs (0) から出す。
+    expect(fallbackRowsOf(scene).score).toBeNull()
+    expect(fallbackRowsOf(scene).time?.text).toBe('00:00')
+    expect(scoreDisplayOf(scene).getTimeString()).toBe('00:00')
+
+    // 経過時間が進むと表示も追随する (state.elapsedMs 駆動)。
+    scene.update(ticker(1500))
+    expect(scene.getState()?.elapsedMs).toBe(1500)
+    expect(scoreDisplayOf(scene).getElapsedMs()).toBe(1500)
+    expect(scoreDisplayOf(scene).getTimeString()).toBe('00:01')
+    expect(fallbackRowsOf(scene).time?.text).toBe('00:01')
+
+    const puzzle = freshState()
+    puzzle.mode = 'puzzle'
+    puzzle.score = 0
+    scene.initWithState(puzzle)
+    // お題: 表示器は full モードに戻り、スコアを出す。
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 0')
+    expect(scoreDisplayOf(scene).getScoreString()).toBe('000000')
+
+    const sa = freshState()
+    sa.mode = 'scoreAttack'
+    sa.score = 250
+    scene.initWithState(sa)
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 250')
+    expect(scoreDisplayOf(scene).getScoreString()).toBe('000250')
+  })
+
+  it('TD108-TIME-07: 復元したタイムアタックは update 前から保存済み elapsedMs を表示する', () => {
+    scene = new GameScene(null)
+
+    const restored = freshState()
+    restored.mode = 'timeAttack'
+    restored.elapsedMs = 65_000
+    restored.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
+    scene.initWithState(restored)
+
+    // update() を一切呼ばなくても、initWithState の reset → refresh
+    // 同期で表示器は保存時点の経過時間 (65 秒 = 01:05) を出している。
+    expect(scoreDisplayOf(scene).getElapsedMs()).toBe(65_000)
+    expect(scoreDisplayOf(scene).getTimeString()).toBe('01:05')
+    expect(fallbackRowsOf(scene).time?.text).toBe('01:05')
+  })
+
+  it('TD108-SER-08: シングルのリスタートはお題とラン設定を保持し、計測をリセットする', () => {
+    const puzzle: PuzzleDefinition = {
+      id: 'td108-fixed',
+      title: 'td108',
+      cols: 5,
+      rows: 10,
+      board: [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '12345',
+      ],
+      difficulty: 'hard',
+      mode: 'single',
+      nextBlocks: [3, 5],
+    }
+    const build = (): GameState | null => {
+      const r = buildGameStateFromPuzzle(puzzle, {
+        mode: 'timeAttack',
+        difficulty: 'hard',
+      })
+      return r.ok ? r.state : null
+    }
+    const expected = build()
+    expect(expected).not.toBeNull()
+    if (!expected) return
+
+    scene = new GameScene(null)
+    scene.setRestartSource({ build })
+    const first = build()
+    if (!first) return
+    scene.initWithState(first)
+
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene.attachInputs(keyboard, null)
+    const fireR = (): void => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'r',
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    }
+
+    fireR()
+    const afterFirst = scene.board.getState()
+    expect(afterFirst).not.toBe(first)
+    expect(afterFirst?.board).toEqual(expected.board)
+    expect(afterFirst?.mode).toBe('timeAttack')
+    expect(afterFirst?.difficulty).toBe('hard')
+    expect(afterFirst?.elapsedMs).toBe(0)
+    expect(afterFirst?.score).toBe(0)
+
+    fireR()
+    const afterSecond = scene.board.getState()
+    expect(afterSecond).not.toBe(afterFirst)
+    expect(afterSecond?.board).toEqual(expected.board)
+    expect(afterSecond?.board).not.toBe(afterFirst?.board)
+    expect(afterSecond?.mode).toBe('timeAttack')
+    expect(afterSecond?.difficulty).toBe('hard')
+    expect(afterSecond?.elapsedMs).toBe(0)
+    expect(afterSecond?.score).toBe(0)
   })
 })

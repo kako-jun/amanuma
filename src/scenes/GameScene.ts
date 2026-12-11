@@ -16,7 +16,8 @@ import { PlayerBoard } from './PlayerBoard'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import { spawnNextBlock } from '../game/spawn'
-import { scoreGainForClear } from '../game/scoreDisplay'
+import { isTimeAttack } from '../game/mode'
+import { scoreGainForClear, type NixieDisplayMode } from '../game/scoreDisplay'
 import {
   SCORE_TOP_PX,
   scoreDisplayAnchor,
@@ -47,6 +48,8 @@ export class GameScene {
   private onExitToTitle: (() => void) | null = null
   /** ゲームオーバー通知 (Issue #21、ResultScene 遷移用)。 */
   onGameOver: (() => void) | null = null
+  /** タイムアタック 777 達成通知 (Issue #108、ResultScene 遷移用)。 */
+  onTimeAttackComplete: (() => void) | null = null
   /**
    * プレイ中のスコア表示 (Issue #83 で plain text として導入、Issue #109
    * でニキシー管表示へ置き換え)。
@@ -56,8 +59,16 @@ export class GameScene {
    * 合計スコア・差分・経過時間を 1 つの表示器コンポーネント
    * (`NixieScoreDisplay`) が担い、本クラスは state の score の追従と
    * 消去通知 (差分) の配線だけを行う。
+   *
+   * タイムアタック (Issue #108) では結果が経過時間になるため、表示器を
+   * `time` モード (経過時間のみ) に切り替える。切替は `initWithState`
+   * のたびに state のモードと表示器のモードを突き合わせる
+   * (`syncScoreDisplayMode`)。その場合の時刻は表示器の内部時計では
+   * なく `state.elapsedMs` (結果・保存の正典) を表示する。
    */
-  private readonly scoreDisplay: NixieScoreDisplay
+  private scoreDisplay: NixieScoreDisplay
+  /** 現在の表示器のモード (`syncScoreDisplayMode` が管理)。 */
+  private scoreDisplayMode: NixieDisplayMode = 'full'
   /** 最後に表示へ渡したスコア。変化したフレームだけ渡す。 */
   private lastShownScore: number | null = null
 
@@ -74,12 +85,14 @@ export class GameScene {
     this.board = new PlayerBoard(
       {
         onGameOver: () => this.onGameOver?.(),
+        onTimeAttackComplete: () => this.onTimeAttackComplete?.(),
         // 差分表示 (Issue #109): 消去ステップごとに、その段の加点を
         // 表示器へ通知する。加点の式は ChainRunner と共有の
         // `scoreGainForClear` (scoreDisplay.ts 経由で再エクスポート)。
         // PlayerBoard の onChain は runChain の onClear 内 (= score が
         // 加算されるのと同じステップ) で呼ばれるため、差分は実加点と
-        // 必ず一致する。
+        // 必ず一致する。表示器はモード切替で差し替わることがあるため、
+        // 参照は呼び出し時点の `this.scoreDisplay` で解決する。
         onChain: (clearedCount, chainLevel) => {
           this.scoreDisplay.notifyGain(
             scoreGainForClear(clearedCount, chainLevel)
@@ -125,10 +138,43 @@ export class GameScene {
     this.scoreDisplay.y = pos.y
   }
 
-  /** スコア表示を現在の `state.score` に追従させる (変化時のみ渡す)。 */
+  /**
+   * 表示器のモードを state のゲームモードに合わせる (Issue #108 × #109)。
+   *
+   * タイムアタックでは表示器を `time` モード (経過時間のみ) に、それ
+   * 以外 (お題 / スコアアタック) では `full` モード (スコア + 差分 +
+   * 経過時間) にする。モードが違うときだけ表示器を作り直して盤面へ
+   * 載せ替える (作り直しは `initWithState` の経路でのみ起きる)。
+   */
+  private syncScoreDisplayMode(state: GameState): void {
+    const mode: NixieDisplayMode = isTimeAttack(state) ? 'time' : 'full'
+    if (mode === this.scoreDisplayMode) return
+    const old = this.scoreDisplay
+    this.board.removeChild(old)
+    old.destroy({ children: true })
+    this.scoreDisplayMode = mode
+    this.scoreDisplay = new NixieScoreDisplay({ mode, scale: 1 })
+    this.board.addChild(this.scoreDisplay)
+  }
+
+  /**
+   * 表示を現在の state に追従させる (変化時のみ渡す)。
+   *
+   * お題 / スコアアタックは `state.score` を表示器へ渡す (Issue #109)。
+   * タイムアタック (Issue #108) では結果が経過時間のため、スコアでは
+   * なく `state.elapsedMs` を表示器へ同期する — 表示器の内部時計では
+   * なく、PlayerBoard が加算し ResultScene が結果として使う正典値を
+   * そのまま出す (復元したランでも保存時点の経過時間から表示される)。
+   */
   private refreshScoreDisplay(): void {
-    const score = this.board.getState()?.score
-    if (score === undefined || score === this.lastShownScore) return
+    const state = this.board.getState()
+    if (state === null) return
+    if (isTimeAttack(state)) {
+      this.scoreDisplay.setElapsedMs(state.elapsedMs ?? 0)
+      return
+    }
+    const score = state.score
+    if (score === this.lastShownScore) return
     this.lastShownScore = score
     this.scoreDisplay.setScore(score)
   }
@@ -148,6 +194,10 @@ export class GameScene {
    */
   initWithState(state: GameState): void {
     this.board.initWithState(state)
+    // 表示器のモードを state に合わせる (Issue #108 × #109): タイム
+    // アタックなら `time` モードへ、それ以外なら `full` モードへ。
+    // モードが変わった場合はここで表示器が載せ替わる。
+    this.syncScoreDisplayMode(state)
     // スコア表示を最前面に固定する (Issue #83 レビュー nit): 表示器は
     // コンストラクタで盤面の最初の子として追加されるが、initWithState が
     // プレートや盤面描画などの子を後から追加するため、そのままだと背面に
@@ -156,11 +206,12 @@ export class GameScene {
     this.board.addChild(this.scoreDisplay)
     // スコア表示は新しい state の値から出し直す (Issue #83)。
     this.lastShownScore = null
-    // 経過時間の起点 (Issue #109): 「開始」は initWithState の呼び出し
-    // 時点とする。R リスタートも復元起動もこの経路を通るため、どちらも
-    // 時計は 0 から始まる。GameState には経過時間を持たせない (保存
-    // 形式を変えない) ので、復元した局面の時計が保存前の続きから始まる
-    // ことはない — これは仕様としてここに固定する。
+    // 経過時間の起点 (Issue #109): お題 / スコアアタックでは「開始」は
+    // initWithState の呼び出し時点とし、表示器の内部時計は 0 から始まる
+    // (R リスタートも復元起動もこの経路を通る)。タイムアタック
+    // (Issue #108) では reset の直後に refreshScoreDisplay が
+    // `state.elapsedMs` を同期するため、復元したランは保存時点の
+    // 経過時間から表示される (結果の正典が GameState 側にあるため)。
     this.scoreDisplay.reset()
     this.refreshScoreDisplay()
 
@@ -221,8 +272,15 @@ export class GameScene {
     this.refreshScoreDisplay()
     // 経過時間はプレイ中 (status === 'playing') だけ進む。ポーズ中は
     // 盤面の物理と同じく止まる (Issue #109)。
-    const status = this.board.getState()?.status
-    this.scoreDisplay.update(ticker.deltaMS, status === 'playing')
+    // タイムアタック (Issue #108) では表示器の時刻は `state.elapsedMs`
+    // 駆動 (board.update で加算され、refreshScoreDisplay が同期する)
+    // なので、表示器の内部時計は進めない (二重加算の防止)。
+    const state = this.board.getState()
+    const drivenByState = state !== null && isTimeAttack(state)
+    this.scoreDisplay.update(
+      ticker.deltaMS,
+      state?.status === 'playing' && !drivenByState
+    )
   }
 
   /**

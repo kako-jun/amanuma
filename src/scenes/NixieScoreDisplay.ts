@@ -21,7 +21,9 @@
  * 時刻の扱い: 壁時計 (Date) には依存せず、`update(deltaMS, running)` で
  * 渡されるフレーム時間だけを蓄積する。経過時間は `running` の間だけ
  * 進む (ポーズ中は止まる)。差分のフェード判定用の内部時計は常時進む。
- * GameState には時刻を持たせない (シーン層のランタイム状態)。
+ * 時刻はシーン層のランタイム状態として持ち GameState には入れない。
+ * 例外はタイムアタック (Issue #108): そちらは `GameState.elapsedMs`
+ * が正典であり、本表示器は `setElapsedMs` でその値に同期される。
  */
 import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
 import {
@@ -414,6 +416,25 @@ export class NixieScoreDisplay extends Container {
     if (next === this.scoreString) return
     this.scoreString = next
     this.refreshScoreRow()
+  }
+
+  /**
+   * 経過時間を外部の正典値で設定する (Issue #108 タイムアタック用)。
+   *
+   * タイムアタックでは経過時間が結果そのものであり、`GameState` の
+   * `elapsedMs` (PlayerBoard が加算し、codec で往復する) が正典になる。
+   * その場合の時刻表示は内部時計ではなく本メソッドで毎フレーム同期し、
+   * 呼び出し側は `update` の `running` を false にして内部時計側の
+   * 加算を止める (二重加算防止)。それ以外のモードでは従来通り内部
+   * 時計 (`update` の蓄積) が時刻を持つ。文字列が変わったときだけ
+   * 再描画する。
+   */
+  setElapsedMs(ms: number): void {
+    this.elapsedMs = Number.isFinite(ms) && ms > 0 ? ms : 0
+    const next = formatElapsedMs(this.elapsedMs)
+    if (next === this.timeString) return
+    this.timeString = next
+    this.refreshTimeRow()
   }
 
   /**
