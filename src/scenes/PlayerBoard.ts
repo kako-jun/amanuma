@@ -696,6 +696,9 @@ export class PlayerBoard extends Container {
         this.boardEffects?.onEnterWater(
           falling.col + pieceBottomCell(fallingCells(falling)).dCol
         )
+        // 着水音 (Issue #131): 視覚スプラッシュと同じラッチ・同じ瞬間に
+        // 鳴らす (ピースごとに 1 回だけ、復元直後の水中ブロックでは鳴らない)。
+        this.soundManager?.playSfx('block-splash')
       }
       this.prevFallingRow =
         state.fallingBlock !== null
@@ -1197,6 +1200,8 @@ export class PlayerBoard extends Container {
     ) {
       this.enteredWaterBlock = falling
       this.boardEffects?.onEnterWater(landedCol + bottomCell.dCol)
+      // 着水音 (Issue #131): update 側と同じくラッチ共有で 1 回だけ鳴らす。
+      this.soundManager?.playSfx('block-splash')
     }
     falling.row = landingRow
     // 着地で fast-fall 状態 (ラッチ・長押し) を解除する (Issue #84 / #105)。

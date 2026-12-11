@@ -8,12 +8,17 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   glassCrackParams,
   glassLandParams,
+  pickVariation,
+  PITCH_JITTER,
   playGlassCrack,
   playGlassLand,
+  playSplash,
+  splashParams,
   SynthPartialPlaybackError,
   type GlassCrackParams,
   type GlassLandParams,
   type RandFn,
+  type SplashParams,
 } from './sfxSynth'
 
 /** 決定的な LCG (テスト専用)。 */
@@ -22,6 +27,22 @@ function lcg(seed: number): RandFn {
   return () => {
     s = (s * 1664525 + 1013904223) >>> 0
     return s / 0x100000000
+  }
+}
+
+/**
+ * スクリプト列 rand (テスト専用, Issue #131 追加観点)。
+ *
+ * 呼び出しごとに配列の値を順に返し、枯渇したら最後の値を繰り返す。
+ * バリアント選択 (1 回目の抽選)・ピッチ (2 回目)・バリアント内 lerp
+ * (3 回目以降) を独立に制御できるので、抽選順序や閾値を固定できる。
+ */
+function scriptedRand(values: readonly number[]): RandFn {
+  let i = 0
+  return () => {
+    const v = values[Math.min(i, values.length - 1)]
+    i++
+    return v
   }
 }
 
@@ -252,7 +273,7 @@ describe('glassLandParams / glassCrackParams 追加観点 (#106)', () => {
     }
   })
 
-  it('観点5: rand 消費回数は land = 7 回、crack = 6 回ちょうど', () => {
+  it('観点5: rand 消費回数は land = 9 回、crack = 8 回、splash = 6 回ちょうど (バリエーション選択 2 回 + 従来分)', () => {
     let n = 0
     const counting: RandFn = () => {
       n++
@@ -260,9 +281,12 @@ describe('glassLandParams / glassCrackParams 追加観点 (#106)', () => {
     }
     n = 0
     glassLandParams(counting)
-    expect(n).toBe(7)
+    expect(n).toBe(9)
     n = 0
     glassCrackParams(counting)
+    expect(n).toBe(8)
+    n = 0
+    splashParams(counting)
     expect(n).toBe(6)
   })
 
@@ -297,7 +321,11 @@ interface RecGain {
 interface RecOsc {
   kind: 'osc'
   type: string
-  frequency: { value: number }
+  frequency: {
+    value: number
+    setValueAtTime: ReturnType<typeof vi.fn>
+    exponentialRampToValueAtTime: ReturnType<typeof vi.fn>
+  }
   connect: ReturnType<typeof vi.fn>
   start: ReturnType<typeof vi.fn>
   stop: ReturnType<typeof vi.fn>
@@ -354,7 +382,11 @@ class RecordingAudioContext {
     const node: RecOsc = {
       kind: 'osc',
       type: 'sine',
-      frequency: { value: 0 },
+      frequency: {
+        value: 0,
+        setValueAtTime: vi.fn(),
+        exponentialRampToValueAtTime: vi.fn(),
+      },
       connect: vi.fn(),
       start: vi.fn(() => {
         if (this.oscStartThrowIndex === idx) {
@@ -419,12 +451,16 @@ describe('playGlassLand 再生層 (#106)', () => {
     expect(master.gain.value).toBeCloseTo(0.7 * 0.85, 12)
     expect(master.connect).toHaveBeenCalledTimes(1)
     expect(master.connect).toHaveBeenCalledWith(ctx.destination)
-    // パーシャル周波数 = baseFreq × ratio (主打撃 3 + 副打撃 3)、全て sine。
+    // パーシャル周波数 = baseFreq × pitchFactor × ratio (主打撃 3 + 副打撃 3)、
+    // 全て sine。ピッチ係数 (Issue #131) が実際に乗算されることを固定する。
     const ratios = [1, 2.76, 5.4]
     ctx.oscillators.forEach((osc, i) => {
       expect(osc.type).toBe('sine')
       const base = i < 3 ? params.baseFreq : params.echoBaseFreq
-      expect(osc.frequency.value).toBeCloseTo(base * ratios[i % 3], 8)
+      expect(osc.frequency.value).toBeCloseTo(
+        base * params.pitchFactor * ratios[i % 3],
+        8
+      )
     })
     // volume = 0 ではマスターゲイン 0。
     const ctx2 = new RecordingAudioContext()
@@ -490,7 +526,10 @@ describe('playGlassLand 再生層 (#106)', () => {
     }
     const hp = ctx.filters[0]
     expect(hp.type).toBe('highpass')
-    expect(hp.frequency.value).toBe(params.clickHighpassHz)
+    expect(hp.frequency.value).toBeCloseTo(
+      params.clickHighpassHz * params.pitchFactor,
+      8
+    )
     // クリックのゲインピークは clickGain。
     const clickGainNode = ctx.gains[4]
     expect(clickGainNode.gain.setValueAtTime).toHaveBeenCalledWith(
@@ -611,7 +650,11 @@ describe('playGlassCrack 再生層 (#106)', () => {
     expect(ctx.filters).toHaveLength(2)
     for (const f of ctx.filters) {
       expect(f.type).toBe('bandpass')
-      expect(f.frequency.value).toBe(params.filterFreq)
+      // ピッチ係数 (Issue #131) がバンドパスにも乗算される。
+      expect(f.frequency.value).toBeCloseTo(
+        params.filterFreq * params.pitchFactor,
+        8
+      )
       expect(f.Q.value).toBe(params.filterQ)
     }
     // ゲイン順: [master, 主バースト, 追随バースト, スナップ]。
@@ -622,11 +665,14 @@ describe('playGlassCrack 再生層 (#106)', () => {
       0.9 * params.followGainScale,
       params.followDelaySec
     )
-    // スナップ: snapFreq の正弦、stop = t + snapDecaySec × 4。
+    // スナップ: snapFreq × pitchFactor の正弦、stop = t + snapDecaySec × 4。
     expect(ctx.oscillators).toHaveLength(1)
     const snap = ctx.oscillators[0]
     expect(snap.type).toBe('sine')
-    expect(snap.frequency.value).toBe(params.snapFreq)
+    expect(snap.frequency.value).toBeCloseTo(
+      params.snapFreq * params.pitchFactor,
+      8
+    )
     expect(snap.start).toHaveBeenCalledWith(0)
     expect(snap.stop).toHaveBeenCalledWith(params.snapDecaySec * 4)
     expect(ctx.gains[3].gain.setValueAtTime).toHaveBeenCalledWith(
@@ -692,5 +738,959 @@ describe('playGlassCrack 再生層 (#106)', () => {
     for (const s of ctx.bufferSources.slice(2)) {
       expect(firstSrcs).not.toContain(s)
     }
+  })
+})
+
+/**
+ * バリエーション機構 (Issue #131): バリアント選択 + ピッチ係数。
+ * 全サウンド共通の `pickVariation` と、各 params が variantIndex /
+ * pitchFactor を帯域内で返すことを検証する。
+ */
+describe('pickVariation / バリエーション機構 (#131)', () => {
+  it('rand = 0 でバリアント 0 とピッチ下限 (1 − PITCH_JITTER) になる', () => {
+    const v = pickVariation(() => 0, 3)
+    expect(v.variantIndex).toBe(0)
+    expect(v.pitchFactor).toBeCloseTo(1 - PITCH_JITTER, 12)
+  })
+
+  it('rand ≈ 1 で最終バリアントとピッチ上限近傍 (ただし上限未満) になる', () => {
+    const v = pickVariation(() => 0.999999, 3)
+    expect(v.variantIndex).toBe(2)
+    expect(v.pitchFactor).toBeCloseTo(1 + PITCH_JITTER, 4)
+    expect(v.pitchFactor).toBeLessThan(1 + PITCH_JITTER)
+  })
+
+  it('LCG スイープで全バリアントが出現し、ピッチ係数は常に対称帯域内にある', () => {
+    // 1 本のストリームを連続消費する (シードを振った LCG の初回値は
+    // 近接して偏るため、バリアント出現の検証には向かない)。
+    const stream = lcg(12345)
+    const seen = new Set<number>()
+    for (let i = 0; i < 100; i++) {
+      const v = pickVariation(stream, 3)
+      expect(v.variantIndex).toBeGreaterThanOrEqual(0)
+      expect(v.variantIndex).toBeLessThan(3)
+      expect(v.pitchFactor).toBeGreaterThanOrEqual(1 - PITCH_JITTER)
+      expect(v.pitchFactor).toBeLessThan(1 + PITCH_JITTER)
+      seen.add(v.variantIndex)
+    }
+    expect(seen).toEqual(new Set([0, 1, 2]))
+  })
+
+  it('異常な rand / variantCount でも安全側に丸まる', () => {
+    for (const { rand } of BAD_RANDS) {
+      const v = pickVariation(rand, 3)
+      expect(Number.isFinite(v.pitchFactor)).toBe(true)
+      expect(v.variantIndex).toBeGreaterThanOrEqual(0)
+      expect(v.variantIndex).toBeLessThan(3)
+    }
+    expect(pickVariation(() => 0.5, 0).variantIndex).toBe(0)
+    expect(pickVariation(() => 0.5, NaN).variantIndex).toBe(0)
+  })
+
+  it('全 params 関数が variantIndex (0〜2) と帯域内の pitchFactor を返す', () => {
+    for (let seed = 1; seed <= 100; seed++) {
+      for (const p of [
+        glassLandParams(lcg(seed)),
+        glassCrackParams(lcg(seed)),
+        splashParams(lcg(seed)),
+      ]) {
+        expect(p.variantIndex).toBeGreaterThanOrEqual(0)
+        expect(p.variantIndex).toBeLessThanOrEqual(2)
+        expect(p.pitchFactor).toBeGreaterThanOrEqual(1 - PITCH_JITTER)
+        expect(p.pitchFactor).toBeLessThan(1 + PITCH_JITTER)
+      }
+    }
+    // バリアントは実際に全種が出現する (固定されていない)。
+    // 1 本のストリームを連続消費して集める (理由は pickVariation の
+    // スイープテストと同じ)。
+    const collect = (
+      fn: (rand: RandFn) => { variantIndex: number }
+    ): Set<number> => {
+      const stream = lcg(777)
+      const seen = new Set<number>()
+      for (let i = 0; i < 100; i++) seen.add(fn(stream).variantIndex)
+      return seen
+    }
+    expect(collect(glassLandParams)).toEqual(new Set([0, 1, 2]))
+    expect(collect(glassCrackParams)).toEqual(new Set([0, 1, 2]))
+    expect(collect(splashParams)).toEqual(new Set([0, 1, 2]))
+  })
+})
+
+describe('splashParams (着水: ぽちゃん, #131)', () => {
+  it('rand = 0 でバリアント 0 の下限値になる', () => {
+    const p = splashParams(() => 0)
+    expect(p.variantIndex).toBe(0)
+    expect(p.pitchFactor).toBeCloseTo(1 - PITCH_JITTER, 12)
+    expect(p.startFreq).toBe(560)
+    expect(p.endFreq).toBe(210)
+    expect(p.durationSec).toBeCloseTo(0.2)
+    expect(p.noiseDurationSec).toBeCloseTo(0.12)
+    expect(p.gain).toBeCloseTo(0.85)
+  })
+
+  it('同じ rand 列では決定的に同じパラメータになる', () => {
+    expect(splashParams(lcg(21))).toEqual(splashParams(lcg(21)))
+  })
+
+  it('常に下降スイープで、全長は 0.15〜0.35 s の範囲内にある', () => {
+    for (let seed = 1; seed <= 100; seed++) {
+      const p = splashParams(lcg(seed))
+      expect(p.endFreq).toBeLessThan(p.startFreq)
+      expect(p.startFreq).toBeGreaterThanOrEqual(430)
+      expect(p.startFreq).toBeLessThan(840)
+      expect(p.durationSec).toBeGreaterThanOrEqual(0.15)
+      expect(p.durationSec).toBeLessThan(0.35)
+      expect(p.noiseDurationSec).toBeCloseTo(p.durationSec * 0.6, 12)
+      expect(p.noiseGain).toBeGreaterThan(0)
+      expect(p.blipGain).toBeGreaterThan(0)
+      expect(p.gain).toBeGreaterThanOrEqual(0.85)
+      expect(p.gain).toBeLessThanOrEqual(1)
+    }
+  })
+
+  it('悪性 rand でも全フィールドが有限で帯域内', () => {
+    for (const { rand } of BAD_RANDS) {
+      const p = splashParams(rand)
+      for (const v of [
+        p.startFreq,
+        p.endFreq,
+        p.durationSec,
+        p.noiseDurationSec,
+        p.noiseLowpassHz,
+        p.noiseGain,
+        p.blipGain,
+        p.gain,
+        p.pitchFactor,
+      ]) {
+        expect(Number.isFinite(v)).toBe(true)
+      }
+      expect(p.endFreq).toBeLessThan(p.startFreq)
+    }
+  })
+})
+
+describe('playSplash 再生層 (#131)', () => {
+  it('ノードグラフ — osc 1 本 + ノイズ 1 本、マスターゲインは volume×gain で destination へ', () => {
+    const ctx = new RecordingAudioContext()
+    const params = splashParams(() => 0) // gain 0.85
+    playSplash(asCtx(ctx), params, 0.7, () => 0.5)
+    expect(ctx.oscillators).toHaveLength(1)
+    expect(ctx.bufferSources).toHaveLength(1)
+    const master = ctx.gains[0]
+    expect(master.gain.value).toBeCloseTo(0.7 * 0.85, 12)
+    expect(master.connect).toHaveBeenCalledWith(ctx.destination)
+    // ブリップは startFreq×pitch → endFreq×pitch へ下降スイープする。
+    const osc = ctx.oscillators[0]
+    expect(osc.type).toBe('sine')
+    expect(osc.frequency.setValueAtTime).toHaveBeenCalledWith(
+      params.startFreq * params.pitchFactor,
+      0
+    )
+    expect(osc.frequency.exponentialRampToValueAtTime).toHaveBeenCalledWith(
+      params.endFreq * params.pitchFactor,
+      params.durationSec
+    )
+    expect(osc.start).toHaveBeenCalledWith(0)
+    expect(osc.stop).toHaveBeenCalledWith(params.durationSec * 2)
+    // ノイズはローパス (lowpassHz × pitch) を通る。
+    expect(ctx.filters).toHaveLength(1)
+    expect(ctx.filters[0].type).toBe('lowpass')
+    expect(ctx.filters[0].frequency.value).toBeCloseTo(
+      params.noiseLowpassHz * params.pitchFactor,
+      8
+    )
+    expect(ctx.bufferSources[0].start).toHaveBeenCalledWith(0)
+    // ゲイン順: [master, ブリップ, ノイズ]。ピークは params 通り。
+    expect(ctx.gains[1].gain.setValueAtTime).toHaveBeenCalledWith(
+      params.blipGain,
+      0
+    )
+    expect(ctx.gains[2].gain.setValueAtTime).toHaveBeenCalledWith(
+      params.noiseGain,
+      0
+    )
+  })
+
+  it('生成途中の失敗では何も start() されない (部分スケジュール防止)', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.createBufferSource = () => {
+      throw new Error('buffer source unavailable')
+    }
+    const params = splashParams(() => 0)
+    expect(() => playSplash(asCtx(ctx), params, 1, () => 0.5)).toThrow()
+    expect(ctx.oscillators).toHaveLength(1)
+    expect(ctx.oscillators[0].start).not.toHaveBeenCalled()
+  })
+
+  it('ノイズ側の start() 失敗は SynthPartialPlaybackError になる (ブリップ開始済み)', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.srcStartThrowIndex = 0
+    const params = splashParams(() => 0)
+    let caught: unknown = null
+    try {
+      playSplash(asCtx(ctx), params, 1, () => 0.5)
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBeInstanceOf(SynthPartialPlaybackError)
+    expect(ctx.oscillators[0].start).toHaveBeenCalledTimes(1)
+  })
+
+  it('params は再生で変更されない', () => {
+    const ctx = new RecordingAudioContext()
+    const params = splashParams(lcg(31))
+    const snapshot = JSON.parse(JSON.stringify(params)) as SplashParams
+    playSplash(asCtx(ctx), params, 0.8, lcg(32))
+    expect(params).toEqual(snapshot)
+  })
+})
+
+/**
+ * バリエーション機構の追加観点 (Issue #131 テスト設計):
+ * バリアント閾値の境界、抽選順序、分布、縮退した variantCount、
+ * ピッチ係数の正確な写像と悪性 rand の縮退を固定する。
+ */
+describe('pickVariation 追加観点 (#131)', () => {
+  it('観点3: バリアント閾値の境界は floor 意味論 (1/3, 2/3 ちょうどで次へ進む)', () => {
+    const EPS = 1e-9
+    const cases: { draw: number; index: number }[] = [
+      { draw: 0, index: 0 },
+      { draw: 1 / 3 - EPS, index: 0 },
+      { draw: 1 / 3, index: 1 },
+      { draw: 2 / 3 - EPS, index: 1 },
+      { draw: 2 / 3, index: 2 },
+      { draw: 1 - EPS, index: 2 },
+    ]
+    for (const { draw, index } of cases) {
+      expect(pickVariation(scriptedRand([draw, 0.5]), 3).variantIndex).toBe(
+        index
+      )
+    }
+  })
+
+  it('観点4: 抽選順序は 1 回目 = バリアント、2 回目 = ピッチ (入れ替えると落ちる)', () => {
+    const fns = [glassLandParams, glassCrackParams, splashParams]
+    for (const fn of fns) {
+      // 1 回目が大きく 2 回目が 0: 最終バリアント + ピッチ下限。
+      // 抽選が入れ替わっていたら variantIndex は 0 になる。
+      const hiFirst = fn(scriptedRand([0.99, 0, 0.5]))
+      expect(hiFirst.variantIndex).toBe(2)
+      expect(hiFirst.pitchFactor).toBeCloseTo(1 - PITCH_JITTER, 12)
+      // 鏡像: 1 回目が 0 で 2 回目が大きい: バリアント 0 + ピッチ帯域の上端寄り。
+      const loFirst = fn(scriptedRand([0, 0.99, 0.5]))
+      expect(loFirst.variantIndex).toBe(0)
+      expect(loFirst.pitchFactor).toBeCloseTo(
+        1 + (0.99 * 2 - 1) * PITCH_JITTER,
+        12
+      )
+      expect(loFirst.pitchFactor).toBeGreaterThan(1 + PITCH_JITTER / 2)
+    }
+  })
+
+  it('観点8: 分布の健全性 — 3000 回で各バリアントが 25%〜42%、ピッチは両半分に広がる', () => {
+    const N = 3000
+    const stream = lcg(12345)
+    const counts = [0, 0, 0]
+    const pitches = new Set<number>()
+    let below = 0
+    let aboveOrEqual = 0
+    for (let i = 0; i < N; i++) {
+      const v = pickVariation(stream, 3)
+      counts[v.variantIndex]++
+      pitches.add(v.pitchFactor)
+      if (v.pitchFactor < 1) below++
+      else aboveOrEqual++
+    }
+    for (const c of counts) {
+      expect(c).toBeGreaterThanOrEqual(N * 0.25)
+      expect(c).toBeLessThanOrEqual(N * 0.42)
+    }
+    // ピッチ係数は連続値として十分に多様で、帯域の両半分に分布する。
+    expect(pitches.size).toBeGreaterThan(500)
+    expect(below).toBeGreaterThan(500)
+    expect(aboveOrEqual).toBeGreaterThan(500)
+
+    // 各 params 関数でも同じ分布になる (1 本のストリームを連続消費)。
+    for (const fn of [glassLandParams, glassCrackParams, splashParams]) {
+      const s = lcg(12345)
+      const fnCounts = [0, 0, 0]
+      for (let i = 0; i < N; i++) fnCounts[fn(s).variantIndex]++
+      for (const c of fnCounts) {
+        expect(c).toBeGreaterThanOrEqual(N * 0.25)
+        expect(c).toBeLessThanOrEqual(N * 0.42)
+      }
+    }
+  })
+
+  it('観点9: 縮退した variantCount (1 / 負値 / 小数 / 2 / 4) でも安全で、ピッチは帯域内', () => {
+    // variantCount = 1: 常に index 0 だが、ピッチは抽選で変わる。
+    expect(pickVariation(scriptedRand([0.99, 0]), 1).variantIndex).toBe(0)
+    expect(pickVariation(scriptedRand([0.99, 0.99]), 1).variantIndex).toBe(0)
+    const pLow = pickVariation(scriptedRand([0.5, 0]), 1).pitchFactor
+    const pHigh = pickVariation(scriptedRand([0.5, 0.99]), 1).pitchFactor
+    expect(pLow).toBeCloseTo(1 - PITCH_JITTER, 12)
+    expect(pHigh).toBeGreaterThan(pLow)
+    // 負値 (-5) は 1 として扱われる。
+    expect(pickVariation(scriptedRand([0.99, 0.5]), -5).variantIndex).toBe(0)
+    // 小数 (2.9) は 2 として扱われ、index 2 には決してならない。
+    const fracStream = lcg(4242)
+    const fracSeen = new Set<number>()
+    for (let i = 0; i < 200; i++) {
+      fracSeen.add(pickVariation(fracStream, 2.9).variantIndex)
+    }
+    expect(fracSeen).toEqual(new Set([0, 1]))
+    // variantCount = 2 / 4 では全 index に到達できる。
+    expect(pickVariation(scriptedRand([0.49, 0.5]), 2).variantIndex).toBe(0)
+    expect(pickVariation(scriptedRand([0.5, 0.5]), 2).variantIndex).toBe(1)
+    const fourSeen = new Set(
+      [0, 0.25, 0.5, 0.75, 0.99].map(
+        d => pickVariation(scriptedRand([d, 0.5]), 4).variantIndex
+      )
+    )
+    expect(fourSeen).toEqual(new Set([0, 1, 2, 3]))
+    // どの縮退ケースでもピッチ係数は帯域内にある。
+    for (const count of [1, -5, 2.9, 2, 4]) {
+      for (const { rand } of BAD_RANDS) {
+        const v = pickVariation(rand, count)
+        expect(v.pitchFactor).toBeGreaterThanOrEqual(1 - PITCH_JITTER)
+        expect(v.pitchFactor).toBeLessThan(1 + PITCH_JITTER)
+      }
+      const v = pickVariation(scriptedRand([0.99, 0.99]), count)
+      expect(v.pitchFactor).toBeGreaterThanOrEqual(1 - PITCH_JITTER)
+      expect(v.pitchFactor).toBeLessThan(1 + PITCH_JITTER)
+    }
+  })
+
+  it('観点11 (残り): splashParams は 1 本のストリームの連続呼出で毎回変わる', () => {
+    const stream = lcg(2024)
+    const seq = [splashParams(stream), splashParams(stream), splashParams(stream)]
+    for (let i = 1; i < seq.length; i++) {
+      const changed =
+        seq[i].startFreq !== seq[i - 1].startFreq ||
+        seq[i].pitchFactor !== seq[i - 1].pitchFactor
+      expect(changed).toBe(true)
+    }
+  })
+
+  it('観点12: PITCH_JITTER は 0.04 ちょうど', () => {
+    expect(PITCH_JITTER).toBe(0.04)
+  })
+
+  it('観点14: ピッチ写像の内点は正確 (2 回目の抽選 0.25 / 0.5 / 0.75)', () => {
+    const cases: { draw: number; pitch: number }[] = [
+      { draw: 0.25, pitch: 1 - PITCH_JITTER / 2 },
+      { draw: 0.5, pitch: 1 },
+      { draw: 0.75, pitch: 1 + PITCH_JITTER / 2 },
+    ]
+    for (const { draw, pitch } of cases) {
+      const v = pickVariation(scriptedRand([0, draw]), 3)
+      expect(v.pitchFactor).toBeCloseTo(pitch, 12)
+    }
+  })
+
+  it('観点16 (残り): rand = 1 / 0.999999 でも上限に届かず、非有限 rand は rand = 0 の挙動に縮退する', () => {
+    for (const rand of [() => 1, () => 0.999999]) {
+      const land = glassLandParams(rand)
+      expect(land.baseFreq).toBeLessThan(3300)
+      expect(land.pitchFactor).toBeLessThan(1 + PITCH_JITTER)
+      const splash = splashParams(rand)
+      expect(splash.startFreq).toBeLessThan(840)
+      expect(splash.durationSec).toBeLessThan(0.35)
+      expect(splash.pitchFactor).toBeLessThan(1 + PITCH_JITTER)
+    }
+    // NaN / ±Infinity は unit() で 0 に潰れる: バリアント 0 + ピッチ下限。
+    for (const rand of [() => NaN, () => Infinity, () => -Infinity]) {
+      const v = pickVariation(rand, 3)
+      expect(v.variantIndex).toBe(0)
+      expect(v.pitchFactor).toBeCloseTo(1 - PITCH_JITTER, 12)
+    }
+  })
+})
+
+/**
+ * バリアント別プリセットの追加観点 (Issue #131 テスト設計)。
+ * スクリプト列 rand でバリアントを強制し、残りの抽選を両端に寄せて、
+ * バリアントごとの帯域と離散フィールドを固定する。
+ */
+describe('バリアント別プリセット (#131)', () => {
+  const VARIANT_DRAWS = [0, 0.5, 0.99] // → variantIndex 0 / 1 / 2
+  const HI = 0.999999
+
+  it('観点5: land のバリアント別プリセット (基本周波数帯・パーシャルゲイン・減衰スケール帯)', () => {
+    const bases = [0.16, 0.1, 0.055]
+    const table = [
+      { freq: [2400, 2700], gains: [1, 0.55, 0.28], decay: [0.9, 1.05] },
+      { freq: [2700, 3000], gains: [1, 0.65, 0.35], decay: [0.85, 1.0] },
+      { freq: [3000, 3300], gains: [1, 0.45, 0.2], decay: [1.0, 1.15] },
+    ]
+    table.forEach((row, variant) => {
+      const draw = VARIANT_DRAWS[variant]
+      // 残りの抽選を全て 0: 各 lerp は下限ちょうどになる。
+      const lo = glassLandParams(scriptedRand([draw, 0.5, 0]))
+      expect(lo.variantIndex).toBe(variant)
+      expect(lo.baseFreq).toBe(row.freq[0])
+      expect(lo.partials.map(x => x.gain)).toEqual(row.gains)
+      lo.partials.forEach((partial, i) => {
+        expect(partial.decaySec / bases[i]).toBeCloseTo(row.decay[0], 12)
+      })
+      // 残りの抽選を全て 1−ε: 上限未満で上限近傍になる。
+      const hi = glassLandParams(scriptedRand([draw, 0.5, HI]))
+      expect(hi.variantIndex).toBe(variant)
+      expect(hi.baseFreq).toBeGreaterThan(row.freq[0])
+      expect(hi.baseFreq).toBeLessThan(row.freq[1])
+      expect(hi.baseFreq).toBeCloseTo(row.freq[1], 0)
+      expect(hi.partials.map(x => x.gain)).toEqual(row.gains)
+      hi.partials.forEach((partial, i) => {
+        const scale = partial.decaySec / bases[i]
+        expect(scale).toBeGreaterThan(row.decay[0])
+        expect(scale).toBeLessThan(row.decay[1])
+        expect(scale).toBeCloseTo(row.decay[1], 3)
+      })
+    })
+  })
+
+  it('観点6: crack のバリアント別プリセット (長さ・バンドパス・スナップの帯)', () => {
+    const table = [
+      { duration: [0.05, 0.065], filter: [2500, 3200], snap: [1600, 1800] },
+      { duration: [0.055, 0.075], filter: [3200, 3900], snap: [1800, 2000] },
+      { duration: [0.06, 0.08], filter: [3900, 4500], snap: [2000, 2200] },
+    ]
+    table.forEach((row, variant) => {
+      const draw = VARIANT_DRAWS[variant]
+      const lo = glassCrackParams(scriptedRand([draw, 0.5, 0]))
+      expect(lo.variantIndex).toBe(variant)
+      expect(lo.durationSec).toBeCloseTo(row.duration[0], 12)
+      expect(lo.filterFreq).toBe(row.filter[0])
+      expect(lo.snapFreq).toBe(row.snap[0])
+      const hi = glassCrackParams(scriptedRand([draw, 0.5, HI]))
+      expect(hi.variantIndex).toBe(variant)
+      for (const [value, min, max] of [
+        [hi.durationSec, row.duration[0], row.duration[1]],
+        [hi.filterFreq, row.filter[0], row.filter[1]],
+        [hi.snapFreq, row.snap[0], row.snap[1]],
+      ] as const) {
+        expect(value).toBeGreaterThan(min)
+        expect(value).toBeLessThan(max)
+        expect(value).toBeCloseTo(max, 0)
+      }
+    })
+  })
+
+  it('観点7: splash のバリアント別プリセット (スイープ帯・長さ帯・離散フィールド)', () => {
+    const table = [
+      {
+        start: [560, 680],
+        end: [210, 270],
+        duration: [0.2, 0.26],
+        lowpass: 900,
+        noiseGain: 0.25,
+        blipGain: 0.5,
+      },
+      {
+        start: [700, 840],
+        end: [280, 360],
+        duration: [0.15, 0.2],
+        lowpass: 1200,
+        noiseGain: 0.18,
+        blipGain: 0.45,
+      },
+      {
+        start: [430, 520],
+        end: [150, 200],
+        duration: [0.26, 0.35],
+        lowpass: 700,
+        noiseGain: 0.32,
+        blipGain: 0.55,
+      },
+    ]
+    table.forEach((row, variant) => {
+      const draw = VARIANT_DRAWS[variant]
+      const lo = splashParams(scriptedRand([draw, 0.5, 0]))
+      expect(lo.variantIndex).toBe(variant)
+      expect(lo.startFreq).toBe(row.start[0])
+      expect(lo.endFreq).toBe(row.end[0])
+      expect(lo.durationSec).toBeCloseTo(row.duration[0], 12)
+      // 離散フィールドは抽選によらずバリアントの定数ちょうど。
+      expect(lo.noiseLowpassHz).toBe(row.lowpass)
+      expect(lo.noiseGain).toBe(row.noiseGain)
+      expect(lo.blipGain).toBe(row.blipGain)
+      const hi = splashParams(scriptedRand([draw, 0.5, HI]))
+      expect(hi.variantIndex).toBe(variant)
+      for (const [value, min, max] of [
+        [hi.startFreq, row.start[0], row.start[1]],
+        [hi.endFreq, row.end[0], row.end[1]],
+        [hi.durationSec, row.duration[0], row.duration[1]],
+      ] as const) {
+        expect(value).toBeGreaterThan(min)
+        expect(value).toBeLessThan(max)
+        expect(value).toBeCloseTo(max, 0)
+      }
+      expect(hi.noiseLowpassHz).toBe(row.lowpass)
+      expect(hi.noiseGain).toBe(row.noiseGain)
+      expect(hi.blipGain).toBe(row.blipGain)
+    })
+  })
+})
+
+/**
+ * splashParams の帯域ヘルパー (Issue #131 テスト設計観点40)。
+ * land / crack の expectLandInBand / expectCrackInBand と対になる形で、
+ * 着水音の全帯域と離散フィールドの取りうる値を固定する。
+ */
+function expectSplashInBand(p: SplashParams): void {
+  for (const v of [
+    p.startFreq,
+    p.endFreq,
+    p.durationSec,
+    p.noiseDurationSec,
+    p.noiseLowpassHz,
+    p.noiseGain,
+    p.blipGain,
+    p.gain,
+    p.pitchFactor,
+  ]) {
+    expect(Number.isFinite(v)).toBe(true)
+  }
+  expect(p.endFreq).toBeGreaterThanOrEqual(150)
+  expect(p.endFreq).toBeLessThan(360)
+  expect(p.endFreq).toBeLessThan(p.startFreq)
+  expect([700, 900, 1200]).toContain(p.noiseLowpassHz)
+  expect([0.18, 0.25, 0.32]).toContain(p.noiseGain)
+  expect([0.45, 0.5, 0.55]).toContain(p.blipGain)
+  // rand = 1 でも全長 0.35s に厳密に届かない。
+  expect(p.durationSec).toBeLessThan(0.35)
+}
+
+describe('splashParams 帯域ヘルパー (#131)', () => {
+  it('観点40: LCG シード 1〜100 と全 BAD_RANDS で splash が帯域内にある', () => {
+    for (let seed = 1; seed <= 100; seed++) {
+      expectSplashInBand(splashParams(lcg(seed)))
+    }
+    for (const { rand } of BAD_RANDS) {
+      expectSplashInBand(splashParams(rand))
+    }
+  })
+})
+
+/**
+ * ピッチ分離の差分配信 (Issue #131 テスト設計観点20 / 21)。
+ * 手組み params を pitchFactor だけ変えて 2 回再生し、周波数を持つ
+ * ノード値だけが正確に 1.04 / 0.96 倍され、それ以外 (時刻・ゲイン・
+ * Q・長さ) が完全一致することを固定する。
+ */
+describe('ピッチ分離の差分配信 (#131)', () => {
+  const P_LO = 0.96
+  const P_HI = 1.04
+  const RATIO = P_HI / P_LO
+
+  function expectSameNonFrequency(
+    a: RecordingAudioContext,
+    b: RecordingAudioContext
+  ): void {
+    expect(b.oscillators).toHaveLength(a.oscillators.length)
+    a.oscillators.forEach((osc, i) => {
+      expect(b.oscillators[i].start.mock.calls).toEqual(osc.start.mock.calls)
+      expect(b.oscillators[i].stop.mock.calls).toEqual(osc.stop.mock.calls)
+    })
+    expect(b.bufferSources).toHaveLength(a.bufferSources.length)
+    a.bufferSources.forEach((src, i) => {
+      expect(b.bufferSources[i].start.mock.calls).toEqual(src.start.mock.calls)
+    })
+    expect(b.buffers.map(x => x.length)).toEqual(a.buffers.map(x => x.length))
+    expect(b.gains).toHaveLength(a.gains.length)
+    a.gains.forEach((g, i) => {
+      expect(b.gains[i].gain.value).toBe(g.gain.value)
+      expect(b.gains[i].gain.setValueAtTime.mock.calls).toEqual(
+        g.gain.setValueAtTime.mock.calls
+      )
+      expect(b.gains[i].gain.setTargetAtTime.mock.calls).toEqual(
+        g.gain.setTargetAtTime.mock.calls
+      )
+    })
+  }
+
+  it('観点20 (land): pitchFactor だけ変えると全周波数が 1.04/0.96 倍、それ以外は一致', () => {
+    const base: GlassLandParams = {
+      variantIndex: 0,
+      pitchFactor: P_LO,
+      baseFreq: 2500,
+      partials: [
+        { ratio: 1, gain: 1, decaySec: 0.16 },
+        { ratio: 2.76, gain: 0.55, decaySec: 0.1 },
+        { ratio: 5.4, gain: 0.28, decaySec: 0.055 },
+      ],
+      clickDurationSec: 0.012,
+      clickGain: 0.4,
+      clickHighpassHz: 4000,
+      echoDelaySec: 0.05,
+      echoBaseFreq: 2800,
+      echoGainScale: 0.4,
+      gain: 0.9,
+    }
+    const ctxLo = new RecordingAudioContext()
+    playGlassLand(asCtx(ctxLo), base, 0.7, () => 0.5)
+    const ctxHi = new RecordingAudioContext()
+    playGlassLand(asCtx(ctxHi), { ...base, pitchFactor: P_HI }, 0.7, () => 0.5)
+    ctxLo.oscillators.forEach((osc, i) => {
+      expect(ctxHi.oscillators[i].frequency.value).toBeCloseTo(
+        osc.frequency.value * RATIO,
+        6
+      )
+    })
+    // クリックのハイパス周波数もピッチでスケールする。
+    expect(ctxHi.filters[0].frequency.value).toBeCloseTo(
+      ctxLo.filters[0].frequency.value * RATIO,
+      6
+    )
+    expectSameNonFrequency(ctxLo, ctxHi)
+  })
+
+  it('観点20 (crack): バンドパスとスナップだけがスケールし、Q・時刻・ゲインは一致', () => {
+    const base: GlassCrackParams = {
+      variantIndex: 1,
+      pitchFactor: P_LO,
+      durationSec: 0.06,
+      filterFreq: 3000,
+      filterQ: 0.9,
+      followDelaySec: 0.03,
+      followDurationSec: 0.03,
+      followGainScale: 0.4,
+      snapFreq: 1800,
+      snapDecaySec: 0.03,
+      snapGain: 0.25,
+      gain: 0.95,
+    }
+    const ctxLo = new RecordingAudioContext()
+    playGlassCrack(asCtx(ctxLo), base, 0.6, () => 0.5)
+    const ctxHi = new RecordingAudioContext()
+    playGlassCrack(asCtx(ctxHi), { ...base, pitchFactor: P_HI }, 0.6, () => 0.5)
+    ctxLo.filters.forEach((f, i) => {
+      expect(ctxHi.filters[i].frequency.value).toBeCloseTo(
+        f.frequency.value * RATIO,
+        6
+      )
+      // Q は周波数ではないので変わらない。
+      expect(ctxHi.filters[i].Q.value).toBe(f.Q.value)
+    })
+    expect(ctxHi.oscillators[0].frequency.value).toBeCloseTo(
+      ctxLo.oscillators[0].frequency.value * RATIO,
+      6
+    )
+    expectSameNonFrequency(ctxLo, ctxHi)
+  })
+
+  it('観点20 (splash): スイープ両端とローパスだけがスケールし、ランプ終了時刻・ゲインは一致', () => {
+    const base: SplashParams = {
+      variantIndex: 0,
+      pitchFactor: P_LO,
+      startFreq: 600,
+      endFreq: 240,
+      durationSec: 0.22,
+      noiseDurationSec: 0.132,
+      noiseLowpassHz: 900,
+      noiseGain: 0.25,
+      blipGain: 0.5,
+      gain: 0.9,
+    }
+    const ctxLo = new RecordingAudioContext()
+    playSplash(asCtx(ctxLo), base, 0.7, () => 0.5)
+    const ctxHi = new RecordingAudioContext()
+    playSplash(asCtx(ctxHi), { ...base, pitchFactor: P_HI }, 0.7, () => 0.5)
+    const oscLo = ctxLo.oscillators[0]
+    const oscHi = ctxHi.oscillators[0]
+    const startLo = oscLo.frequency.setValueAtTime.mock.calls[0] as [
+      number,
+      number,
+    ]
+    const startHi = oscHi.frequency.setValueAtTime.mock.calls[0] as [
+      number,
+      number,
+    ]
+    expect(startHi[0]).toBeCloseTo(startLo[0] * RATIO, 6)
+    expect(startHi[1]).toBe(startLo[1]) // 開始時刻は不変。
+    const rampLo = oscLo.frequency.exponentialRampToValueAtTime.mock
+      .calls[0] as [number, number]
+    const rampHi = oscHi.frequency.exponentialRampToValueAtTime.mock
+      .calls[0] as [number, number]
+    expect(rampHi[0]).toBeCloseTo(rampLo[0] * RATIO, 6)
+    expect(rampHi[1]).toBe(rampLo[1]) // ランプ終了時刻は不変。
+    expect(ctxHi.filters[0].frequency.value).toBeCloseTo(
+      ctxLo.filters[0].frequency.value * RATIO,
+      6
+    )
+    expectSameNonFrequency(ctxLo, ctxHi)
+  })
+
+  it('観点21: splash の終了周波数は pitch を掛けても 1 未満にならない (exponentialRamp の下限クランプ)', () => {
+    const params: SplashParams = {
+      variantIndex: 2,
+      pitchFactor: P_LO,
+      startFreq: 430,
+      endFreq: 0.5,
+      durationSec: 0.3,
+      noiseDurationSec: 0.18,
+      noiseLowpassHz: 700,
+      noiseGain: 0.32,
+      blipGain: 0.55,
+      gain: 0.9,
+    }
+    const ctx = new RecordingAudioContext()
+    playSplash(asCtx(ctx), params, 1, () => 0.5)
+    // endFreq × pitch = 0.48 だが、ランプ目標は Math.max(1, ...) = 1 になる。
+    expect(
+      ctx.oscillators[0].frequency.exponentialRampToValueAtTime
+    ).toHaveBeenCalledWith(1, params.durationSec)
+    const target = (
+      ctx.oscillators[0].frequency.exponentialRampToValueAtTime.mock
+        .calls[0] as [number, number]
+    )[0]
+    expect(target).toBeGreaterThan(0)
+  })
+})
+
+/**
+ * 部分再生の境界とエラーペイロード (Issue #131 テスト設計観点45 / 46)。
+ * 「最初のノードの start() 失敗 = 通常エラー (フォールバック可)」と
+ * 「開始後の失敗 = SynthPartialPlaybackError」の境界を、残りの
+ * ノード位置についても固定し、cause が元のエラーオブジェクト
+ * そのものであることを確認する。
+ */
+describe('部分再生境界とエラーペイロード (#131)', () => {
+  it('観点45 (splash): ブリップ (最初のノード) の start() 失敗は通常エラー', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.oscStartThrowIndex = 0
+    const params = splashParams(() => 0)
+    let caught: unknown = null
+    try {
+      playSplash(asCtx(ctx), params, 1, () => 0.5)
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBeInstanceOf(Error)
+    expect(caught).not.toBeInstanceOf(SynthPartialPlaybackError)
+    // ノイズ側は開始されていない。
+    expect(ctx.bufferSources[0].start).not.toHaveBeenCalled()
+  })
+
+  it('観点45 (crack): 両バースト開始後のスナップ start() 失敗は SynthPartialPlaybackError', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.oscStartThrowIndex = 0 // スナップは crack で唯一の osc。
+    const params = glassCrackParams(() => 0)
+    let caught: unknown = null
+    try {
+      playGlassCrack(asCtx(ctx), params, 1, () => 0.5)
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBeInstanceOf(SynthPartialPlaybackError)
+    expect(ctx.bufferSources[0].start).toHaveBeenCalledTimes(1)
+    expect(ctx.bufferSources[1].start).toHaveBeenCalledTimes(1)
+  })
+
+  it('観点45 (land): 主打撃開始後のクリック start() 失敗は SynthPartialPlaybackError', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.srcStartThrowIndex = 0 // クリックは land で唯一の buffer source。
+    const params = glassLandParams(() => 0)
+    let caught: unknown = null
+    try {
+      playGlassLand(asCtx(ctx), params, 1, () => 0.5)
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBeInstanceOf(SynthPartialPlaybackError)
+    // 主打撃 3 本は開始済み。
+    for (let i = 0; i < 3; i++) {
+      expect(ctx.oscillators[i].start).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('観点45 (crack): 最初のバーストの start() 失敗は通常エラー', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.srcStartThrowIndex = 0
+    const params = glassCrackParams(() => 0)
+    let caught: unknown = null
+    try {
+      playGlassCrack(asCtx(ctx), params, 1, () => 0.5)
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBeInstanceOf(Error)
+    expect(caught).not.toBeInstanceOf(SynthPartialPlaybackError)
+    expect(ctx.bufferSources[1].start).not.toHaveBeenCalled()
+    expect(ctx.oscillators[0].start).not.toHaveBeenCalled()
+  })
+
+  it('観点46: SynthPartialPlaybackError は name と元のエラーオブジェクト (cause) を保持する', () => {
+    // land: 2 本目の osc の start で既知のエラーオブジェクトを投げる。
+    const landBoom = new Error('land boom')
+    const landCtx = new RecordingAudioContext()
+    const origLandOsc = landCtx.createOscillator.bind(landCtx)
+    let landOscCount = 0
+    landCtx.createOscillator = () => {
+      const node = origLandOsc()
+      landOscCount++
+      if (landOscCount === 2) {
+        node.start = vi.fn(() => {
+          throw landBoom
+        })
+      }
+      return node
+    }
+    let caught: unknown = null
+    try {
+      playGlassLand(asCtx(landCtx), glassLandParams(() => 0), 1, () => 0.5)
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBeInstanceOf(SynthPartialPlaybackError)
+    expect((caught as Error).name).toBe('SynthPartialPlaybackError')
+    expect((caught as SynthPartialPlaybackError).cause).toBe(landBoom)
+
+    // crack: スナップの start で投げる (両バースト開始後)。
+    const crackBoom = new Error('crack boom')
+    const crackCtx = new RecordingAudioContext()
+    const origCrackOsc = crackCtx.createOscillator.bind(crackCtx)
+    crackCtx.createOscillator = () => {
+      const node = origCrackOsc()
+      node.start = vi.fn(() => {
+        throw crackBoom
+      })
+      return node
+    }
+    caught = null
+    try {
+      playGlassCrack(asCtx(crackCtx), glassCrackParams(() => 0), 1, () => 0.5)
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBeInstanceOf(SynthPartialPlaybackError)
+    expect((caught as Error).name).toBe('SynthPartialPlaybackError')
+    expect((caught as SynthPartialPlaybackError).cause).toBe(crackBoom)
+
+    // splash: ノイズの start で投げる (ブリップ開始後)。
+    const splashBoom = new Error('splash boom')
+    const splashCtx = new RecordingAudioContext()
+    const origSplashSrc = splashCtx.createBufferSource.bind(splashCtx)
+    splashCtx.createBufferSource = () => {
+      const node = origSplashSrc()
+      node.start = vi.fn(() => {
+        throw splashBoom
+      })
+      return node
+    }
+    caught = null
+    try {
+      playSplash(asCtx(splashCtx), splashParams(() => 0), 1, () => 0.5)
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBeInstanceOf(SynthPartialPlaybackError)
+    expect((caught as Error).name).toBe('SynthPartialPlaybackError')
+    expect((caught as SynthPartialPlaybackError).cause).toBe(splashBoom)
+  })
+})
+
+/**
+ * playSplash の再生衛生 (Issue #131 テスト設計観点50)。
+ * land / crack で固定済みの衛生観点 (互いに素なノード集合・時刻
+ * オフセット・バッファ長とサンプル範囲・エンベロープ・接続グラフ)
+ * を着水音についても固定する。
+ */
+describe('playSplash 再生衛生 (#131)', () => {
+  it('観点50 (i): 2 回の再生は互いに素なノード集合を作る', () => {
+    const ctx = new RecordingAudioContext()
+    const params = splashParams(lcg(41))
+    playSplash(asCtx(ctx), params, 0.8, lcg(42))
+    const firstOscs = [...ctx.oscillators]
+    const firstSrcs = [...ctx.bufferSources]
+    const firstGains = [...ctx.gains]
+    const firstFilters = [...ctx.filters]
+    playSplash(asCtx(ctx), params, 0.8, lcg(43))
+    expect(ctx.oscillators).toHaveLength(2)
+    expect(ctx.bufferSources).toHaveLength(2)
+    expect(firstOscs).not.toContain(ctx.oscillators[1])
+    expect(firstSrcs).not.toContain(ctx.bufferSources[1])
+    for (const g of ctx.gains.slice(firstGains.length)) {
+      expect(firstGains).not.toContain(g)
+    }
+    for (const f of ctx.filters.slice(firstFilters.length)) {
+      expect(firstFilters).not.toContain(f)
+    }
+  })
+
+  it('観点50 (ii): currentTime = 12.5 のときブリップ開始/停止・ランプ終了・ノイズ開始が 12.5 オフセットされる', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.currentTime = 12.5
+    const params = splashParams(() => 0)
+    playSplash(asCtx(ctx), params, 1, () => 0.5)
+    const osc = ctx.oscillators[0]
+    expect(osc.start).toHaveBeenCalledWith(12.5)
+    expect(osc.stop).toHaveBeenCalledWith(12.5 + params.durationSec * 2)
+    expect(osc.frequency.setValueAtTime).toHaveBeenCalledWith(
+      params.startFreq * params.pitchFactor,
+      12.5
+    )
+    expect(osc.frequency.exponentialRampToValueAtTime).toHaveBeenCalledWith(
+      params.endFreq * params.pitchFactor,
+      12.5 + params.durationSec
+    )
+    expect(ctx.bufferSources[0].start).toHaveBeenCalledWith(12.5)
+  })
+
+  it('観点50 (iii): ノイズバッファ長は floor(sampleRate × noiseDurationSec)、サンプルは [-1, 1] 内', () => {
+    const params = splashParams(() => 0)
+    const cases: { rand: RandFn; sample: number }[] = [
+      { rand: () => 0.75, sample: 0.5 },
+      { rand: () => 2, sample: 1 },
+      { rand: () => -1, sample: -1 },
+    ]
+    for (const { rand, sample } of cases) {
+      const ctx = new RecordingAudioContext()
+      playSplash(asCtx(ctx), params, 1, rand)
+      expect(ctx.buffers).toHaveLength(1)
+      const buf = ctx.buffers[0]
+      expect(buf.length).toBe(
+        Math.floor(ctx.sampleRate * params.noiseDurationSec)
+      )
+      for (const v of buf.data) {
+        expect(v).toBeGreaterThanOrEqual(-1)
+        expect(v).toBeLessThanOrEqual(1)
+        expect(v).toBeCloseTo(sample, 6)
+      }
+    }
+  })
+
+  it('観点50 (iv): ゲインエンベロープ — ブリップは durationSec/3、ノイズは noiseDurationSec/3 の τ で減衰する', () => {
+    const ctx = new RecordingAudioContext()
+    const params = splashParams(() => 0)
+    playSplash(asCtx(ctx), params, 1, () => 0.5)
+    // ゲイン順: [master, ブリップ, ノイズ]。
+    expect(ctx.gains[1].gain.setTargetAtTime).toHaveBeenCalledWith(
+      0,
+      0,
+      params.durationSec / 3
+    )
+    expect(ctx.gains[2].gain.setTargetAtTime).toHaveBeenCalledWith(
+      0,
+      0,
+      params.noiseDurationSec / 3
+    )
+  })
+
+  it('観点50 (v): 接続グラフ — osc → ブリップゲイン → master、source → ローパス → ノイズゲイン → master', () => {
+    const ctx = new RecordingAudioContext()
+    const params = splashParams(() => 0)
+    playSplash(asCtx(ctx), params, 1, () => 0.5)
+    const master = ctx.gains[0]
+    const blipGain = ctx.gains[1]
+    const noiseGain = ctx.gains[2]
+    const lp = ctx.filters[0]
+    expect(ctx.oscillators[0].connect).toHaveBeenCalledWith(blipGain)
+    expect(blipGain.connect).toHaveBeenCalledWith(master)
+    expect(ctx.bufferSources[0].connect).toHaveBeenCalledWith(lp)
+    expect(lp.connect).toHaveBeenCalledWith(noiseGain)
+    expect(noiseGain.connect).toHaveBeenCalledWith(master)
+    expect(master.connect).toHaveBeenCalledWith(ctx.destination)
   })
 })
