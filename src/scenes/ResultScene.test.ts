@@ -9,7 +9,6 @@ import {
   type ResultKind,
 } from './ResultScene'
 import { KeyboardManager } from '../input/KeyboardManager'
-import { coverScaleForView } from './layout'
 import type { SoundManager } from '../audio/SoundManager'
 
 describe('ResultScene', () => {
@@ -222,24 +221,20 @@ describe('ResultScene 入力猶予期間 (Issue #83)', () => {
 
 describe('ResultScene.applyLayout (Issue #97)', () => {
   // ResultScene.ts のボタン寸法 (TitleScene.test.ts 流に実値をハードコード)。
-  // BUTTON_HEIGHT = 56、ボタン間隔 (step) = BUTTON_HEIGHT + BUTTON_GAP(24) = 80、
-  // BUTTON_WIDTH = 220。
+  // BUTTON_HEIGHT = 56、ボタン間隔 (step) = BUTTON_HEIGHT + BUTTON_GAP(24) = 80。
   const BUTTON_HEIGHT = 56
   const BUTTON_STEP = 80
-  const BUTTON_WIDTH = 220
 
   interface ResultInternals {
     headline: Text
     scoreText: Text | null
     buttons: { centerY: number; text: Text; graphics: Graphics }[]
-    envSprite: unknown
-    grade: unknown
   }
   const internals = (s: ResultScene): ResultInternals =>
     s as unknown as ResultInternals
 
-  // jsdom では getEnvTexture() が null を返すため、通常構築した
-  // ResultScene には背景レイヤーが無い (envSprite / grade ともに null)。
+  // ResultScene は背景レイヤーを一切持たない (背景はステージの
+  // backdrop が担う)。子は headline / score / ボタンだけで構成される。
   let t = 0
   const scenes: ResultScene[] = []
 
@@ -310,9 +305,7 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
       expect(b.text.y).toBe(b.centerY)
     }
     // ボタン間隔は BUTTON_HEIGHT + GAP = 80。
-    expect(ints.buttons[1].centerY - ints.buttons[0].centerY).toBe(
-      BUTTON_STEP
-    )
+    expect(ints.buttons[1].centerY - ints.buttons[0].centerY).toBe(BUTTON_STEP)
   })
 
   it('TC-97-R-02: applyLayout(portrait) で headline −260 / score −180 / ボタン中心 [110, 190] になる', () => {
@@ -346,20 +339,18 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     expect(ints.buttons[0].centerY - score.y).toBeGreaterThan(
       24 / 2 + BUTTON_HEIGHT / 2
     )
-    // ボタン同士の間隔 80 はボタン高 56 より大きい。
-    expect(ints.buttons[1].centerY - ints.buttons[0].centerY).toBe(
-      BUTTON_STEP
+    // ボタン同士の間隔 (シーンの実値から計算した 80) はボタン高 56 より大きい。
+    expect(ints.buttons[1].centerY - ints.buttons[0].centerY).toBe(BUTTON_STEP)
+    expect(ints.buttons[1].centerY - ints.buttons[0].centerY).toBeGreaterThan(
+      BUTTON_HEIGHT
     )
-    expect(BUTTON_STEP).toBeGreaterThan(BUTTON_HEIGHT)
     // フレーム収まり (半フレーム 370)。
     expect(ints.buttons[1].centerY + BUTTON_HEIGHT / 2).toBe(218)
-    expect(
-      ints.buttons[1].centerY + BUTTON_HEIGHT / 2
-    ).toBeLessThanOrEqual(370)
+    expect(ints.buttons[1].centerY + BUTTON_HEIGHT / 2).toBeLessThanOrEqual(370)
     expect(ints.buttons[0].centerY - BUTTON_HEIGHT / 2).toBe(82)
-    expect(
-      ints.buttons[0].centerY - BUTTON_HEIGHT / 2
-    ).toBeGreaterThanOrEqual(-370)
+    expect(ints.buttons[0].centerY - BUTTON_HEIGHT / 2).toBeGreaterThanOrEqual(
+      -370
+    )
     expect(ints.headline.y - 48 / 2).toBe(-284)
     expect(ints.headline.y - 48 / 2).toBeGreaterThanOrEqual(-370)
     // ボタン描画の実 bounds: getLocalBounds() は 1px の stroke を含むため
@@ -429,77 +420,29 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     }).not.toThrow()
   })
 
-  it('TC-97-R-08: jsdom 前提 (envSprite / grade は null) でも applyLayout(portrait) は例外なく、children[0] は headline', () => {
+  it('TC-97-R-08: 背景レイヤーは持たず、構築・両モードの applyLayout 後も children は headline / score / ボタンだけ (children[0] は headline)', () => {
     const s = build('cleared', 1200)
     const ints = internals(s)
-    // テスト環境では plates のテクスチャは未生成 (前提条件の明示)。
-    expect(ints.envSprite).toBeNull()
-    expect(ints.grade).toBeNull()
+    // ResultScene は背景 (全面写真 + グレード) を自前では持たない。
+    // 背景はステージの backdrop (main.ts の refreshLayout がビュー
+    // 寸法へ cover) が担うため、子は headline + score + ボタン
+    // (Graphics + ラベル Text) × 2 の 6 個だけ。
+    const expectChildSet = (): void => {
+      expect(s.children[0]).toBe(ints.headline)
+      expect(s.children[0]).toBeInstanceOf(Text)
+      expect(s.children.length).toBe(6)
+      expect(s.children.filter(c => c instanceof Text).length).toBe(4)
+      expect(s.children.filter(c => c instanceof Graphics).length).toBe(2)
+    }
+    expectChildSet()
     expect(() => s.applyLayout('portrait')).not.toThrow()
-    // 背景レイヤーが無いため、先頭の子は headline の Text そのもの。
-    expect(s.children[0]).toBe(ints.headline)
-    expect(s.children[0]).toBeInstanceOf(Text)
+    expectChildSet()
+    expect(() => s.applyLayout('landscape')).not.toThrow()
+    expectChildSet()
   })
 
-  it('TC-97-R-09: スタブ注入した envSprite / grade は applyLayout の cover 計算と全面 rect 再描画に追随する', () => {
-    const s = build('cleared', 1200)
-    const ints = internals(s)
-    const applied: number[] = []
-    ints.envSprite = {
-      texture: { width: 200, height: 100 },
-      scale: {
-        set: (v: number) => {
-          applied.push(v)
-        },
-      },
-    }
-    const gradeCalls: { method: string; args: unknown[] }[] = []
-    const fakeGrade = {
-      clear(): void {
-        gradeCalls.push({ method: 'clear', args: [] })
-      },
-      rect(...args: number[]): typeof fakeGrade {
-        gradeCalls.push({ method: 'rect', args })
-        return fakeGrade
-      },
-      fill(...args: unknown[]): typeof fakeGrade {
-        gradeCalls.push({ method: 'fill', args })
-        return fakeGrade
-      },
-    }
-    ints.grade = fakeGrade
-
-    s.applyLayout('portrait')
-    expect(applied[applied.length - 1]).toBe(
-      coverScaleForView(420, 740, 200, 100)
-    )
-    expect(applied[applied.length - 1]).toBe(7.4)
-    const rectsAfterPortrait = gradeCalls
-      .filter(c => c.method === 'rect')
-      .map(c => c.args)
-    expect(rectsAfterPortrait[rectsAfterPortrait.length - 1]).toEqual([
-      -210, -370, 420, 740,
-    ])
-
-    s.applyLayout('landscape')
-    expect(applied[applied.length - 1]).toBe(
-      coverScaleForView(800, 650, 200, 100)
-    )
-    expect(applied[applied.length - 1]).toBe(6.5)
-    const rects = gradeCalls
-      .filter(c => c.method === 'rect')
-      .map(c => c.args)
-    expect(rects[rects.length - 1]).toEqual([-400, -325, 800, 650])
-    // 再適用時は clear() が再描画 (rect) より前に呼ばれる。
-    expect(gradeCalls.map(c => c.method)).toEqual([
-      'clear',
-      'rect',
-      'fill',
-      'clear',
-      'rect',
-      'fill',
-    ])
-  })
+  // TC-97-R-09 (envSprite / grade のスタブ注入追随テスト) は、ResultScene
+  // がシーン所有の背景レイヤーを持たなくなったため削除した。
 
   it('TC-97-R-10: applyLayout は入力猶予期間をリセットしない (適用後も 999ms は遮断、1000ms で発火)', () => {
     t = 0
@@ -550,6 +493,26 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
       unsub()
       kb.detach()
     }
+  })
+
+  it('TC-97-R-11b: portrait ではボタンの当たり判定形状 (Graphics.containsPoint) も新しい中心へ移り、旧 landscape 中心には当たらない', () => {
+    // emit による発火確認 (R-11) は Pixi のヒットテストを経由しないため、
+    // ここでは描画形状そのものが新しい座標にあることを固定する。
+    // ラベルだけ動いて形状が旧座標に残る回帰はこのテストで落ちる。
+    // ボタンの Graphics はシーン直下の子で、形状はシーンローカル座標
+    // (中心原点) で centerY を中心に描かれる。
+    const s = build('cleared', 1200)
+    const [restartBtn, titleBtn] = buttonGraphics(s)
+    // landscape: 先頭ボタンの中心 (0, 40) に当たる。
+    expect(restartBtn.containsPoint({ x: 0, y: 40 })).toBe(true)
+    s.applyLayout('portrait')
+    // portrait: 新しい中心 (0, 110) / (0, 190) に当たる。
+    expect(restartBtn.containsPoint({ x: 0, y: 110 })).toBe(true)
+    expect(titleBtn.containsPoint({ x: 0, y: 190 })).toBe(true)
+    // 旧 landscape の先頭ボタン中心 (0, 40) は、どちらのボタンにも
+    // 当たらなくなっている (形状が追随して移動した証拠)。
+    expect(restartBtn.containsPoint({ x: 0, y: 40 })).toBe(false)
+    expect(titleBtn.containsPoint({ x: 0, y: 40 })).toBe(false)
   })
 
   it('TC-97-R-12: headline の文言は kind ごとに固定される', () => {
