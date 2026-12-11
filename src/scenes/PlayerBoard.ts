@@ -46,6 +46,11 @@ import {
   lockFallingBlock,
 } from '../game/board'
 import { runChain } from '../game/ChainRunner'
+import {
+  lockDelayOnRestore,
+  refreshLockDelayOnAction,
+  stepLockDelay,
+} from '../game/lockDelay'
 import { advanceElapsedMs, is777Clear, isTimeAttack } from '../game/mode'
 import {
   fallingCells,
@@ -160,6 +165,33 @@ export class PlayerBoard extends Container {
    * 減らすため、ポーズ中・連鎖中は自然に止まる。
    */
   private airPhaseRemainingMs: number = 0
+  /**
+   * ロックディレイの残り時間 (ms, Issue #141)。
+   *
+   * 着地しても即固定せず、このタイマーが尽きるまで固定を遅らせる。
+   * 進行・リセット・キャンセルの計算は純粋関数 (`src/game/lockDelay.ts`)
+   * に委ね、ここでは「残り時間」と「対象ブロックの参照」の保持だけを行う。
+   *
+   * 空中フェーズタイマーと同じく GameState には持たせないランタイム状態。
+   * 復元時は `initWithState` が `lockDelayOnRestore` で導出する (着地済み
+   * なら全量で再開 = 安全側)。対象ブロック (`lockDelayBlock`) への束縛は
+   * fast-fall ラッチ (Issue #105) と同じ考え方で、ブロックが差し替わったら
+   * update 側の照合で持ち越しを解除するため、次のピースへタイマーが
+   * 漏れることは構造的にない。
+   */
+  private lockDelayRemainingMs: number | null = null
+  /** ロックディレイが対象とする落下ブロックの参照 (Issue #141)。 */
+  private lockDelayBlock: FallingBlock | null = null
+  /**
+   * 復元で導出されたタイマーの着地フィードバックが未発火か (Issue #141)。
+   *
+   * `initWithState` で着地済みと導出されたピースは、タイマーが始動済みの
+   * 状態で復元されるため `stepLockDelay` の `justGrounded` が立たない。
+   * そのままだと着地音・着地演出が永久に発火しないため、復元時に本
+   * フラグを立て、最初の接地 update で着地フィードバックを 1 回だけ
+   * 発火させる (タイマー全量での再開 = 安全側、という復元方針と対)。
+   */
+  private lockDelayClickPending: boolean = false
   /**
    * fast-fall ラッチ (Issue #84)。tryDrop で立ち、着地・スポーン・
    * 初期化で解除される。立っている間は毎 update の物理ステップ前に
@@ -296,6 +328,13 @@ export class PlayerBoard extends Container {
       state.fallingBlock !== null && state.fallingBlock.row <= SPAWN_ROW
         ? AIR_PHASE_MS
         : 0
+    // ロックディレイの復元 (Issue #141): 着地済みのピースは残り時間が
+    // 分からないため全量で再開し (即固定しない安全側)、浮いていれば
+    // タイマー無し。導出は純粋関数 lockDelayOnRestore に委ねる。
+    this.lockDelayRemainingMs = lockDelayOnRestore(state)
+    this.lockDelayBlock =
+      this.lockDelayRemainingMs !== null ? state.fallingBlock : null
+    this.lockDelayClickPending = this.lockDelayRemainingMs !== null
 
     if (this.renderer) {
       this.renderer.destroy({ children: true })
@@ -441,9 +480,7 @@ export class PlayerBoard extends Container {
     // ここでリセットする。
     this.enteredWaterBlock = null
     this.prevFallingRow =
-      state.fallingBlock !== null
-        ? fallingLowestRow(state.fallingBlock)
-        : null
+      state.fallingBlock !== null ? fallingLowestRow(state.fallingBlock) : null
 
     if (state.fallingBlock !== null) {
       this.soundManager?.playSfx('block-spawn')
@@ -705,39 +742,84 @@ export class PlayerBoard extends Container {
           ? fallingLowestRow(state.fallingBlock)
           : null
 
-      const landingRow = findLandingRow(state)
+      // ロックディレイ (Issue #141): 着地しても即固定せず、タイマー
+      // (LOCK_DELAY_MS) が尽きてから従来の固定パスへ進む。タイマーの
+      // 進行・始動・満了・キャンセルの判定は純粋関数 stepLockDelay に
+      // 委ね、ここでは残り時間と対象ブロック参照の保持、着地位置への
+      // 静止、演出・音の発火、満了時の固定だけを行う。
+      //
+      // 対象ブロック束縛 (fast-fall ラッチ Issue #105 と同じ最終防衛線):
+      // 残り時間が別ブロックのものなら持ち越しとみなして捨てる。
       if (
-        landingRow !== null &&
-        state.fallingBlock !== null &&
-        state.fallingBlock.row >= landingRow
+        this.lockDelayRemainingMs !== null &&
+        this.lockDelayBlock !== state.fallingBlock
       ) {
-        const landedFalling = state.fallingBlock
-        const landedCol = landedFalling.col
-        const bottomCell = pieceBottomCell(fallingCells(landedFalling))
-        state.fallingBlock.row = landingRow
-        // 着地で fast-fall 状態 (ラッチ・長押し) を解除する (Issue #84 / #105)。
-        this.clearFastFall()
-        lockFallingBlock(state)
-        // lock の成否は fallingBlock の有無の変化で判定する (Issue #71
-        // レビュー N3)。既にはみ出しがある状態で別の満杯列に着地すると
-        // lockFallingBlock は no-op になり fallingBlock が残る。その場合、
-        // 固定されていないのに着地音・着水演出を出すのは不正確なので、
-        // block-land SFX と onLand は実際に固定できた場合にだけ出す。
-        const locked = state.fallingBlock === null
-        if (locked) {
-          // はみ出し着地 (最下セルが盤面より上, Issue #71) は水面より上で
-          // 水に触れていないため、着水スプラッシュ (onLand) は出さない。
-          // 多セルピースでは最下セルの着地位置を代表点にする (Issue #110)。
-          const bottomRow = landingRow + bottomCell.dRow
+        this.clearLockDelay()
+      }
+      const lockStep = stepLockDelay(
+        state,
+        this.lockDelayRemainingMs,
+        ticker.deltaMS
+      )
+      this.lockDelayRemainingMs = lockStep.remainingMs
+      if (lockStep.justGrounded) this.lockDelayBlock = state.fallingBlock
+      const groundedNow =
+        lockStep.justGrounded ||
+        lockStep.expired ||
+        lockStep.remainingMs !== null
+      // 復元で着地済みと導出されたピースは justGrounded が立たないため、
+      // 未発火フラグが残っていれば最初の接地 update を着地として扱う。
+      // 浮いた (タイマーがキャンセルされた) 場合はフラグも捨てる。
+      const touchdown =
+        lockStep.justGrounded || (this.lockDelayClickPending && groundedNow)
+      if (!groundedNow) this.lockDelayClickPending = false
+      if (groundedNow && state.fallingBlock !== null) {
+        // 着地中は着地行に静止させる。物理ステップが毎フレーム row を
+        // 着地行より下へ進めようとするため、ここで位置と速度を確定し、
+        // 猶予中のピースがめり込んだり速度を溜め込んだりしないように
+        // する (支えを失って再落下するときは速度 0 から落ち直す)。
+        const landingRow = findLandingRow(state)
+        if (landingRow !== null) {
+          state.fallingBlock.row = landingRow
+          state.fallingBlock.velocity = 0
+        }
+        if (touchdown) {
+          this.lockDelayClickPending = false
+          this.lockDelayBlock = state.fallingBlock
+          const landedFalling = state.fallingBlock
+          const landedCol = landedFalling.col
+          const bottomCell = pieceBottomCell(fallingCells(landedFalling))
+          // 着地で fast-fall 状態 (ラッチ・長押し) を解除する
+          // (Issue #84 / #105)。固定の瞬間ではなく着地の瞬間が解除点
+          // になる (猶予中に速度下限を持ち越さないため)。
+          this.clearFastFall()
+          // 着地音 (block-land) と着地演出 (onLand) は Issue #141 で
+          // 「着地の瞬間」に一本化した。旧仕様 (固定できた場合にだけ
+          // 出す、Issue #71 レビュー N3) とは変わるが、クリック音は
+          // 接地のフィードバックであり、固定の成否 (はみ出し重複での
+          // lock no-op 等) を待つと猶予ぶん遅れて不自然になるため。
+          // はみ出し着地 (最下セルが盤面より上, Issue #71) は水面より
+          // 上で水に触れていないため、着水スプラッシュ (onLand) は
+          // 従来通り出さない。多セルピースでは最下セルの着地位置を
+          // 代表点にする (Issue #110)。
+          const bottomRow = (landingRow ?? landedFalling.row) + bottomCell.dRow
           if (bottomRow >= 0) {
             this.boardEffects?.onLand(bottomRow, landedCol + bottomCell.dCol)
           }
           this.soundManager?.playSfx('block-land')
         }
-        // startChainSequence は lock が no-op でも起動する (現状維持)。
-        // 既存はみ出しの解消 (沈み込み) や水面ルールでの gameover 確定は
-        // この連鎖継続に依存しており、止めると自己回復が壊れるため。
-        this.startChainSequence()
+        if (lockStep.expired) {
+          this.clearLockDelay()
+          // 固定は従来の lock パスそのまま (連鎖・着水/水面判定の
+          // at-lock 意味論は変えない)。対戦のお邪魔 settle も従来通り
+          // この固定後の連鎖シーケンス内でのみ起きるため、ターン境界の
+          // 規則は保たれる (固定が LOCK_DELAY_MS ぶん遅れるだけ)。
+          lockFallingBlock(state)
+          // startChainSequence は lock が no-op でも起動する (現状維持)。
+          // 既存はみ出しの解消 (沈み込み) や水面ルールでの gameover 確定は
+          // この連鎖継続に依存しており、止めると自己回復が壊れるため。
+          this.startChainSequence()
+        }
       }
     }
 
@@ -997,6 +1079,8 @@ export class PlayerBoard extends Container {
             : null
         // 新ブロックへ fast-fall 状態を持ち越さない (Issue #84 / #105)。
         this.clearFastFall()
+        // 新ブロックへロックディレイを持ち越さない (Issue #141)。
+        this.clearLockDelay()
         // 新ブロックは空中フェーズから始まる (Issue #71)。
         this.airPhaseRemainingMs = AIR_PHASE_MS
         this.soundManager?.playSfx('block-spawn')
@@ -1024,6 +1108,9 @@ export class PlayerBoard extends Container {
     const newCol = falling.col + deltaCol
     if (!canMoveFallingTo(state, newCol)) return
     falling.col = newCol
+    // ロックディレイ (Issue #141): 接地中の成功した移動はタイマーを
+    // リセットする。移動で支えを失った場合はキャンセルされる。
+    this.refreshLockDelayAfterAction()
   }
 
   /**
@@ -1113,6 +1200,34 @@ export class PlayerBoard extends Container {
     }
     this.fastFallHeld = false
     this.fastFallHeldBlock = null
+  }
+
+  /** ロックディレイのタイマーと対象ブロック参照を解除する (Issue #141)。 */
+  private clearLockDelay(): void {
+    this.lockDelayRemainingMs = null
+    this.lockDelayBlock = null
+    this.lockDelayClickPending = false
+  }
+
+  /**
+   * 接地中に成功した移動・回転の後のタイマー調整 (Issue #141)。
+   *
+   * 計算は純粋関数 refreshLockDelayOnAction に委ねる: 接地したままなら
+   * 全量リセット (上限なし)、支えを失って浮いたらキャンセル。タイマーが
+   * 動いていない (未着地) ときは何もしない — 着地の始動と着地音は
+   * update 側の stepLockDelay が担う。
+   */
+  private refreshLockDelayAfterAction(): void {
+    const state = this.state
+    if (state === null || this.lockDelayRemainingMs === null) return
+    this.lockDelayRemainingMs = refreshLockDelayOnAction(
+      state,
+      this.lockDelayRemainingMs
+    )
+    if (this.lockDelayRemainingMs === null) {
+      this.lockDelayBlock = null
+      this.lockDelayClickPending = false
+    }
   }
 
   /** fast-fall 状態 (ラッチ・長押し) を対象ブロック参照ごと全て解除する。 */
@@ -1206,6 +1321,10 @@ export class PlayerBoard extends Container {
     falling.row = landingRow
     // 着地で fast-fall 状態 (ラッチ・長押し) を解除する (Issue #84 / #105)。
     this.clearFastFall()
+    // ハードドロップはロックディレイ (Issue #141) を経由せず即固定する。
+    // 接地中でタイマーが回っているピースへのハードドロップも同様で、
+    // タイマーはここで破棄する (固定後のピースに残さない)。
+    this.clearLockDelay()
     lockFallingBlock(state)
     const locked = state.fallingBlock === null
     if (locked) {
@@ -1219,9 +1338,7 @@ export class PlayerBoard extends Container {
     // スポーン継続が新ピースの行で上書きする。no-op 時は着地行が
     // 次フレームの prevRow になり、着水の誤発火・不発火を防ぐ)。
     this.prevFallingRow =
-      state.fallingBlock !== null
-        ? fallingLowestRow(state.fallingBlock)
-        : null
+      state.fallingBlock !== null ? fallingLowestRow(state.fallingBlock) : null
     this.startChainSequence()
     // 飛行中のハードドロップは、その場で飛行と描画抑止を終える
     // (Issue #103 レビュー round 2 should-2)。ロックされたブロックは
@@ -1244,7 +1361,12 @@ export class PlayerBoard extends Container {
     if (state.status !== 'playing') return
     if (this.isChaining) return
     if (state.fallingBlock === null) return
-    rotateFallingBlock(state, direction)
+    // ロックディレイ (Issue #141): 接地中の成功した回転はタイマーを
+    // リセットする。回転で支えを失った場合はキャンセルされる。
+    // 回転に失敗した場合はタイマーに触れない。
+    if (rotateFallingBlock(state, direction)) {
+      this.refreshLockDelayAfterAction()
+    }
   }
 
   /** P: playing ↔ paused 切替。終端状態 (gameover 等) では無視。 */
@@ -1314,6 +1436,7 @@ export class PlayerBoard extends Container {
   /** PIXI の destroy をオーバーライドして state を解放する。 */
   override destroy(options?: Parameters<Container['destroy']>[0]): void {
     this.clearFastFall()
+    this.clearLockDelay()
     this.boardEffects?.destroy(options)
     this.plate?.destroy()
     this.condensation?.destroy(options)

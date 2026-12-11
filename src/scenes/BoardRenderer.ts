@@ -31,7 +31,17 @@
  */
 
 import { Container, Graphics, Sprite, Text } from 'pixi.js'
-import type { BlockValue, FallingBlock, GameState } from '../types/GameState'
+import type {
+  BlockValue,
+  FallingBlock,
+  GameState,
+  PieceCell,
+} from '../types/GameState'
+import {
+  detectRotationDirection,
+  rotateOffsetByDeg,
+  rotationVisualAngleDeg,
+} from '../game/rotationAnimation'
 import {
   decodeOverflowPositionKey,
   isOverflowPositionKey,
@@ -195,6 +205,20 @@ interface FallingVisual {
    * 観測・assert するためのミラーとして残す。
    */
   col: number
+  /**
+   * 前回 draw 時点のセル集合 (Issue #141)。論理回転の検知に使う。
+   * 回転はセル集合の変化として現れるため、描画側は入力イベントを
+   * 知らなくても「いつ・どちら向きに回ったか」を復元できる。
+   */
+  prevCells: readonly PieceCell[]
+  /**
+   * 回転アニメーションの開始相対角 [deg] と開始時刻 (Issue #141)。
+   * 相対角は論理セル配置に対する見かけのずれで、回転直後は ∓90°
+   * (旧向き) から 0° (論理向き) へ補間される。連続回転時は現在の
+   * 相対角を引き継いで再始動するため、見かけの角度は跳ばない。
+   */
+  rotFromDeg: number
+  rotStartMs: number
   phase: number
   /** 残像用: 直近フレームの描画中心履歴 (新しい順ではない、時系列順)。 */
   history: { x: number; y: number }[]
@@ -306,6 +330,8 @@ export class BoardRenderer extends Container {
    * 落下中ブロックが無い draw では null に戻す。
    */
   private lastFallingDrawnPosition: { x: number; y: number } | null = null
+  /** 直近の draw で落下中ピースに適用した回転相対角 [deg] (Issue #141)。 */
+  private lastFallingRotAngleDeg = 0
   private ghosts: Ghost[] = []
   /** 前回 draw の時刻 [ms]。dt 算出用 (0 = 未初期化)。 */
   private lastDrawMs = 0
@@ -341,6 +367,7 @@ export class BoardRenderer extends Container {
     this.visuals = new Map()
     this.fallingVisual = null
     this.lastFallingDrawnPosition = null
+    this.lastFallingRotAngleDeg = 0
     this.ghosts = []
     this.lastDrawMs = 0
     // テキストプールは実際に描く数 (占有盤面セル + はみ出し + 落下
@@ -442,6 +469,15 @@ export class BoardRenderer extends Container {
   /** テスト用: 現在表示中の保留お邪魔。 */
   get pendingGarbageValues(): readonly BlockValue[] {
     return this.pendingGarbage
+  }
+
+  /**
+   * テスト用: 直近の draw で落下中ピースに適用した回転相対角 [deg]
+   * (Issue #141)。落下中ピースが無い / 回転アニメーションが収束して
+   * いれば 0。
+   */
+  get fallingRotationAngleDeg(): number {
+    return this.lastFallingRotAngleDeg
   }
 
   /** テスト用: 現在生存中の shake 数。 */
@@ -701,6 +737,9 @@ export class BoardRenderer extends Container {
           targetX,
           targetY,
           col: falling.col,
+          prevCells: fallingCells(falling),
+          rotFromDeg: 0,
+          rotStartMs: nowMs,
           phase: nowMs * 0.001,
           history: [],
           lastSeenMs: nowMs,
@@ -747,6 +786,36 @@ export class BoardRenderer extends Container {
       // ピースの全セルを描く (Issue #110)。アンカーの補間位置 + セル
       // オフセットで各セルを配置し、セルごとの値でガラスブロックを描く。
       const cells = fallingCells(falling)
+      // 回転アニメーション (Issue #141): セル集合の変化から論理回転を
+      // 検知し、見かけのセル配置を旧向きから新しい論理向きへ
+      // ROTATION_ANIMATION_MS かけて補間する。論理回転は入力の瞬間に
+      // 適用済みで、ここは描画専用 (衝突判定は一切しない)。
+      // - 連続回転: 現在の見かけ相対角を引き継ぎ、そこへ新しい回転ぶん
+      //   (∓90°) を加えた角度から補間を再始動する (角度は跳ばない)。
+      // - 横移動: 論理位置 (col) は即時適用され、アンカーのバネ追随が
+      //   そのまま見た目に反映される。回転補間はセルオフセットだけに
+      //   掛かるため、移動と回転のアニメーションは干渉しない。
+      // - 1 セルピースはセル集合が変わらないため検知されず、従来通り
+      //   回転して見えない (コードパスは形状によらず一様)。
+      const rotationDir = detectRotationDirection(fv.prevCells, cells)
+      if (rotationDir !== null) {
+        const currentDeg = rotationVisualAngleDeg(
+          nowMs - fv.rotStartMs,
+          fv.rotFromDeg
+        )
+        fv.rotFromDeg = currentDeg + (rotationDir === 'right' ? -90 : 90)
+        fv.rotStartMs = nowMs
+      }
+      fv.prevCells = cells
+      const rotAngleDeg = rotationVisualAngleDeg(
+        nowMs - fv.rotStartMs,
+        fv.rotFromDeg
+      )
+      this.lastFallingRotAngleDeg = rotAngleDeg
+      // このフレームで使う描画用セルオフセット (回転補間適用後)。
+      const cellOffsets = cells.map(cell =>
+        rotateOffsetByDeg(cell.dCol, cell.dRow, rotAngleDeg)
+      )
       // 描画抑止中 (Issue #103 の飛行引き継ぎ) は残像・本体とも描かない。
       // 補間状態の追随は上で済んでいるため、解除時はその時点の
       // 描画位置にそのまま現れる。
@@ -757,21 +826,21 @@ export class BoardRenderer extends Container {
           const idx = fv.history.length - 1 - TRAIL_OFFSETS[i]
           if (idx < 0) continue
           const h = fv.history[idx]
-          for (const cell of cells) {
+          for (let ci = 0; ci < cells.length; ci++) {
             this.drawBlockShape(
-              h.x + cell.dCol * cellSize,
-              h.y + cell.dRow * cellSize,
+              h.x + cellOffsets[ci].x * cellSize,
+              h.y + cellOffsets[ci].y * cellSize,
               cellSize,
-              cell.value,
+              cells[ci].value,
               TRAIL_ALPHAS[i]
             )
           }
         }
-        for (const cell of cells) {
+        for (let ci = 0; ci < cells.length; ci++) {
           this.drawBlock(
-            fv.x + sway + cell.dCol * cellSize,
-            fv.y + cell.dRow * cellSize,
-            cell.value,
+            fv.x + sway + cellOffsets[ci].x * cellSize,
+            fv.y + cellOffsets[ci].y * cellSize,
+            cells[ci].value,
             textIndex
           )
           textIndex++
@@ -795,6 +864,7 @@ export class BoardRenderer extends Container {
       // スポーン時に前ブロックの補間状態が残らないようにする (Issue #68)。
       this.fallingVisual = null
       this.lastFallingDrawnPosition = null
+      this.lastFallingRotAngleDeg = 0
     }
 
     // 使わなかったテキストは隠す (ガラス描画時はテキスト自体を使わない)。
