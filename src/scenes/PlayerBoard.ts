@@ -55,6 +55,7 @@ import {
   spawnNextBlock,
 } from '../game/spawn'
 import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
+import type { PreviewPose } from '../game/nextAnimation'
 import { NEXT_PANEL_GAP_PX, type BackdropContext } from './layout'
 import type { SoundManager } from '../audio/SoundManager'
 
@@ -98,6 +99,20 @@ export class PlayerBoard extends Container {
   private condensation: CondensationSystem | null = null
   /** Next 表示 (Issue #68)。盤面右側に次の 2 つをラベルなしで出す (Issue #73)。 */
   private nextPanel: NextPanel | null = null
+  /**
+   * Next キュー進行シグナルを既に伝えた落下ブロック (Issue #103 レビュー
+   * must-1)。
+   *
+   * キューが進んだかどうかはキューの値からは判別できない (`[v, v] →
+   * [v, v]` のような同値進行がありうる) ため、update が「新しい
+   * fallingBlock オブジェクトが現れた = spawnNextBlock が実際に
+   * スポーンした」ことを検知して NextPanel.setQueue へ `advanced` で
+   * 明示的に伝える。本フィールドはシグナル済みのブロックを記録し、
+   * 同じブロックに対して二重にシグナルしない (毎フレームの setQueue で
+   * アニメーションが再始動しないための保証)。initWithState で初期
+   * ブロックにリセットするため、初期表示が進行と誤認されることもない。
+   */
+  private advanceSignalledFor: FallingBlock | null = null
   /**
    * 着水検知用: 前フレームの fallingBlock.row (Issue #68)。
    * スポーン / 初期化のたびに現在行でリセットし、水面通過を一度だけ検知する。
@@ -356,18 +371,13 @@ export class PlayerBoard extends Container {
     const nextPanel = new NextPanel()
     nextPanel.x = boardWidthPx + NEXT_PANEL_GAP_PX
     nextPanel.y = 0
-    // 飛行の到達点 (Issue #103): 落下ブロックのスポーン位置をパネル
-    // ローカル座標へ変換して注入する。BoardRenderer が fallingBlock を
-    // 描く位置 (col * CELL_SIZE, SPAWN_ROW * CELL_SIZE, 一辺 CELL_SIZE)
-    // と一致させることで、飛行完了時の引き継ぎにジャンプが出ない。
-    nextPanel.setSpawnTarget({
-      x:
-        spawnColumn(state.cols) * CELL_SIZE -
-        (boardWidthPx + NEXT_PANEL_GAP_PX),
-      y: SPAWN_ROW * CELL_SIZE,
-      size: CELL_SIZE,
-      alpha: 1,
-    })
+    // 飛行の到達点 (Issue #103): 落下ブロックの位置をパネルローカル
+    // 座標へ変換して注入する。初期値はスポーン列から導くが、update が
+    // 毎フレーム現在の列で注入し直す (リターゲット、下記 update 参照)。
+    nextPanel.setSpawnTarget(this.spawnTargetPose(state))
+    // 初期ブロックはキュー進行ではないため、進行シグナルの記録も
+    // ここで合わせておく (最初の update で誤って進行扱いしない)。
+    this.advanceSignalledFor = state.fallingBlock
     nextPanel.setQueue(state.nextBlocks)
     this.addChild(nextPanel)
     this.nextPanel = nextPanel
@@ -421,6 +431,27 @@ export class PlayerBoard extends Container {
   }
 
   /**
+   * Next パネル飛行の到達点 (パネルローカル座標、Issue #103)。
+   *
+   * BoardRenderer が fallingBlock を描くセル (col * CELL_SIZE,
+   * SPAWN_ROW * CELL_SIZE, 一辺 CELL_SIZE) をパネルローカルへ変換した
+   * もの。列は落下ブロックの「現在」の列 (無ければスポーン列) を使う:
+   * update が毎フレーム呼び直すことで、飛行中にプレイヤーが列を動かして
+   * も到達点が追随する (レビュー should-1)。なお BoardRenderer は落下
+   * ブロックへ sin 横揺れ (±2.4px) を重ねるが、到達点には含めない
+   * (その分の横ずれは引き継ぎ時に残る。DESIGN.md 参照)。
+   */
+  private spawnTargetPose(state: GameState): PreviewPose {
+    const col = state.fallingBlock?.col ?? spawnColumn(state.cols)
+    return {
+      x: col * CELL_SIZE - (state.cols * CELL_SIZE + NEXT_PANEL_GAP_PX),
+      y: SPAWN_ROW * CELL_SIZE,
+      size: CELL_SIZE,
+      alpha: 1,
+    }
+  }
+
+  /**
    * 保留表示・観測用の合算キュー (Issue #83 レビュー N-1)。
    * settle 中は「未配置の対象残分 + 新規到着分」、通常時は新規到着分のみ
    * (= 残分は空) を返す。
@@ -436,7 +467,20 @@ export class PlayerBoard extends Container {
     this.renderer?.setPendingGarbage(this.combinedPendingGarbage())
     this.plate?.update(ticker.deltaMS)
     this.condensation?.update(ticker.deltaMS)
-    if (this.state) this.nextPanel?.setQueue(this.state.nextBlocks)
+    if (this.state) {
+      // Next 表示の同期 (Issue #103)。キュー進行は値から推測せず、
+      // 新しい fallingBlock の出現 (= spawnNextBlock が実際にスポーン
+      // したこと) を検知して明示シグナルで伝える (レビュー must-1)。
+      // あわせて飛行の到達点を現在の列で毎フレーム注入し直し、飛行中の
+      // 左右移動へ追随させる (レビュー should-1)。
+      const falling = this.state.fallingBlock
+      const advanced = falling !== null && falling !== this.advanceSignalledFor
+      if (falling !== null) this.advanceSignalledFor = falling
+      if (falling !== null) {
+        this.nextPanel?.setSpawnTarget(this.spawnTargetPose(this.state))
+      }
+      this.nextPanel?.setQueue(this.state.nextBlocks, { advanced })
+    }
     // Next パネルのアニメーション駆動 (Issue #103)。飛行中は実物の
     // fallingBlock 描画を抑止し、パネル側の飛行プレビューと二重表示に
     // ならないようにする (抑止の解除 = 飛行完了と同フレームで起きる)。
@@ -1004,6 +1048,7 @@ export class PlayerBoard extends Container {
     this.condensation?.destroy(options)
     super.destroy(options)
     this.state = null
+    this.advanceSignalledFor = null
     this.settleRemaining = []
     this.renderer = null
     this.boardEffects = null

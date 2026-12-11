@@ -713,8 +713,11 @@ export class BoardRenderer extends Container {
         // 抑止中も textIndex は進める (スロット予約) が、末尾の未使用
         // テキスト掃除は textIndex 以降しか隠さないため、予約した
         // スロットはここで明示的に隠す。前フレームの数字が残ると
-        // 非ガラス経路で二重表示になる。
-        this.textPool[textIndex].visible = false
+        // 非ガラス経路で二重表示になる。プールが想定より短い場合でも
+        // この分岐は安全な no-op になるようガードする (Issue #103
+        // レビュー nit-3)。
+        const suppressedText = this.textPool[textIndex]
+        if (suppressedText) suppressedText.visible = false
       }
       textIndex++
     } else {

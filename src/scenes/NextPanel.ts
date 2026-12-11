@@ -23,11 +23,17 @@
  *   補間しながら 1 つ目へ昇格し、新しい 2 つ目は少し下・透明から
  *   定位置へ入ってくる。補間計算は純粋関数モジュール
  *   `src/game/nextAnimation.ts` が担い、本クラスはポーズの適用だけを行う。
+ * - 「キューが進んだ」ことは値からは推測せず、{@link NextPanel.setQueue}
+ *   の `advanced` シグナルで明示的に受け取る (値だけでは `[v, v] → [v, v]`
+ *   のような進行と、同値の書き換えを区別できないため)。
  * - 飛行の到達点は {@link NextPanel.setSpawnTarget} で注入される
- *   スポーン位置ポーズで、実物の fallingBlock 描画 (BoardRenderer) が
- *   現れる位置・サイズと一致する。飛行中は PlayerBoard が BoardRenderer
- *   側の fallingBlock 描画を抑止し、飛行完了と同時に抑止を解くことで
- *   ジャンプのない引き継ぎにする。
+ *   スポーン位置ポーズで、実物の fallingBlock が現れるセル位置・サイズと
+ *   一致する。到達点は毎フレーム注入し直され、飛行中にプレイヤーが列を
+ *   動かしても飛行は現在の列へ追随する。ただし BoardRenderer が落下
+ *   ブロックへ重ねる sin 横揺れ (±2.4px) は飛行側では再現しないため、
+ *   引き継ぎ時にその分だけの横ずれは残る。飛行中は PlayerBoard が
+ *   BoardRenderer 側の fallingBlock 描画を抑止し、飛行完了と同時に
+ *   抑止を解くことで二重表示のない引き継ぎにする。
  * - 駆動は PlayerBoard.update からの {@link NextPanel.update} 呼び出し
  *   のみで、Ticker への購読は持たない (破棄時に漏れる購読が無い)。
  * - アニメーション中に次のキュー変化が来たら、現在のアニメーションを
@@ -104,18 +110,9 @@ interface PanelAnimation {
 }
 
 export class NextPanel extends Container {
-  private readonly nextSprite: Sprite
-  private readonly next2Sprite: Sprite
-  private readonly nextFallback: Graphics
-  private readonly next2Fallback: Graphics
-  private readonly nextText: Text
-  private readonly next2Text: Text
-  /** 飛行用 (旧 1 つ目) の表示一式。アニメーション中だけ見える。 */
-  private readonly flySprite: Sprite
-  private readonly flyFallback: Graphics
-  private readonly flyText: Text
   private readonly slot1: PreviewTrio
   private readonly slot2: PreviewTrio
+  /** 飛行用 (旧 1 つ目) の表示一式。アニメーション中だけ見える。 */
   private readonly fly: PreviewTrio
   /** 現在表示中のキュー (差し替え判定用)。 */
   private shown: [BlockValue, BlockValue] | null = null
@@ -129,48 +126,14 @@ export class NextPanel extends Container {
 
   constructor() {
     super()
-    const slot1 = this.makeTrio(NEXT_SIZE_PX)
-    this.nextSprite = slot1.sprite
-    this.nextFallback = slot1.fallback
-    this.nextText = slot1.text
-    this.slot1 = {
-      sprite: this.nextSprite,
-      fallback: this.nextFallback,
-      text: this.nextText,
-      baseSize: slot1.baseSize,
-      fallbackDrawnSize: 0,
-      useTexture: false,
-      value: null,
-    }
-    const slot2 = this.makeTrio(NEXT2_SIZE_PX)
-    this.next2Sprite = slot2.sprite
-    this.next2Fallback = slot2.fallback
-    this.next2Text = slot2.text
-    this.slot2 = {
-      sprite: this.next2Sprite,
-      fallback: this.next2Fallback,
-      text: this.next2Text,
-      baseSize: slot2.baseSize,
-      fallbackDrawnSize: 0,
-      useTexture: false,
-      value: null,
-    }
+    // makeTrio は完全な PreviewTrio を返すため、そのまま採用する
+    // (Issue #103 レビュー nit-4)。
+    this.slot1 = this.makeTrio(NEXT_SIZE_PX)
+    this.slot2 = this.makeTrio(NEXT2_SIZE_PX)
     // 飛行用は生成だけしておき、飛行が始まるまで子に加えない
     // (静止時の表示オブジェクト構成は従来の 2 プレビューのままにする)。
     // 飛行開始時に最後へ足して最前面に描く。
-    const fly = this.makeTrio(NEXT_SIZE_PX, false)
-    this.flySprite = fly.sprite
-    this.flyFallback = fly.fallback
-    this.flyText = fly.text
-    this.fly = {
-      sprite: this.flySprite,
-      fallback: this.flyFallback,
-      text: this.flyText,
-      baseSize: fly.baseSize,
-      fallbackDrawnSize: 0,
-      useTexture: false,
-      value: null,
-    }
+    this.fly = this.makeTrio(NEXT_SIZE_PX, false)
     this.setTrioPose(this.slot1, FIRST_POSE)
     this.setTrioPose(this.slot2, SECOND_POSE)
     this.setTrioPose(this.fly, FIRST_POSE)
@@ -183,14 +146,14 @@ export class NextPanel extends Container {
   /** 飛行用プレビューを最前面の子として付ける (冪等)。 */
   private attachFly(): void {
     if (this.flyAttached) return
-    this.addChild(this.flySprite, this.flyFallback, this.flyText)
+    this.addChild(this.fly.sprite, this.fly.fallback, this.fly.text)
     this.flyAttached = true
   }
 
   /** 飛行用プレビューを子から外す (冪等)。破棄はしない (再利用する)。 */
   private detachFly(): void {
     if (!this.flyAttached) return
-    this.removeChild(this.flySprite, this.flyFallback, this.flyText)
+    this.removeChild(this.fly.sprite, this.fly.fallback, this.fly.text)
     this.flyAttached = false
   }
 
@@ -198,6 +161,12 @@ export class NextPanel extends Container {
    * 飛行の到達点 (落下ブロックのスポーン位置、パネルローカル座標) を
    * 設定する。実物の fallingBlock が現れる位置・サイズと一致させること
    * (引き継ぎ時にジャンプが出ないための契約)。
+   *
+   * 飛行中でも差し替え可能で、ポーズ適用のたびに最新の到達点を読むため、
+   * そのままリターゲットになる。PlayerBoard は毎フレーム、落下ブロックの
+   * 現在の列から導いた到達点を注入し直す: 空中フェーズ (2000ms) の間に
+   * プレイヤーが列を動かしても、飛行 (300ms) は実際にブロックが居る列へ
+   * 着地する (Issue #103 レビュー should-1)。
    */
   setSpawnTarget(pose: PreviewPose): void {
     this.spawnPose = { ...pose }
@@ -212,18 +181,40 @@ export class NextPanel extends Container {
    * 表示キューを更新する。値が変わっていない場合は何もしない。
    * `nextBlocks[0]` = 次に落ちるブロック、`nextBlocks[1]` = その次のブロック。
    *
+   * キュー進行 (スポーン) の判定は値からは推測しない (Issue #103 レビュー
+   * must-1)。`[v, v] → [v, w]` や `[v, v] → [v, v]` のように値だけでは
+   * 進行と区別できないケースがあり、逆にスポーンでない書き換えが偶然
+   * 進行パターンに一致すると誤って飛行してしまうため、進行は呼び出し側が
+   * `options.advanced` で明示的に伝える。PlayerBoard は spawnNextBlock が
+   * 実際にキューを進めたとき (新しい fallingBlock が現れたとき) だけ
+   * `advanced: true` を渡す。
+   *
    * 変化の種類で遷移が決まる:
    * - 初回表示: アニメーションなしで即座に定位置へ置く。
-   * - キュー進行 (旧 2 つ目が新 1 つ目になる): 飛行 + 昇格 + 入場の
-   *   アニメーションを開始する。
-   * - 1 つ目が同じで 2 つ目だけ変化: 2 つ目の入場だけをアニメーションする。
+   * - キュー進行 (`advanced: true`): 値の組み合わせによらず、飛行 + 昇格 +
+   *   入場のアニメーションを開始する。キュー値が前回と同一
+   *   (`[v, v] → [v, v]`) でも開始する。
+   * - 1 つ目が同じで 2 つ目だけ変化 (シグナルなし): 2 つ目の入場だけを
+   *   アニメーションする。
    * - それ以外 (無関係な局面への差し替え): 即座に定位置へ置く。
+   *   値がたまたま進行パターンに見えても、シグナルが無ければ飛ばない。
+   *
+   * 同じキューの再設定 (PlayerBoard が毎フレーム呼ぶ) は、シグナルが
+   * 無ければ何もしないため、進行中のアニメーションは再始動しない。
    */
-  setQueue(nextBlocks: readonly BlockValue[]): void {
+  setQueue(
+    nextBlocks: readonly BlockValue[],
+    options: { advanced?: boolean } = {}
+  ): void {
     const first = nextBlocks[0]
     const second = nextBlocks[1]
     if (first === undefined || second === undefined) return
-    if (this.shown && this.shown[0] === first && this.shown[1] === second)
+    if (
+      this.shown &&
+      this.shown[0] === first &&
+      this.shown[1] === second &&
+      !options.advanced
+    )
       return
     const prev = this.shown
     this.shown = [first, second]
@@ -234,9 +225,9 @@ export class NextPanel extends Container {
     // 進行中のアニメーションは終端ポーズへ確定させてから新しい変化を
     // 評価する (割り込みでポーズ・値が中途半端に残らないように)。
     if (this.animation) this.finishAnimation()
-    if (prev[1] === first && prev[0] !== first) {
+    if (options.advanced) {
       // キュー進行: 旧 1 つ目が飛び、旧 2 つ目 (= 新 1 つ目) が昇格し、
-      // 新 2 つ目が入ってくる。
+      // 新 2 つ目が入ってくる。値が全て同じでも飛ぶ (シグナルが根拠)。
       this.setTrioValue(this.fly, prev[0])
       this.setTrioValue(this.slot1, first)
       this.setTrioValue(this.slot2, second)
@@ -269,18 +260,31 @@ export class NextPanel extends Container {
     this.applyAnimationPoses(progress)
   }
 
-  /** 破棄時はアニメーション状態を捨てる (購読は持たないため解除不要)。 */
+  /** destroy 済みか (二重 destroy のガード、Issue #103 レビュー nit-2)。 */
+  private destroyDone = false
+
+  /**
+   * 破棄時はアニメーション状態を捨てる (購読は持たないため解除不要)。
+   *
+   * 自前のプレビュー一式 (両スロット + 飛行用) は、`{ children: true }` の
+   * 有無によらずここで明示的に破棄する (Issue #103 レビュー nit-2)。
+   * 飛行用は子に付いていないことがあり、スロットも children フラグなしの
+   * destroy では親から外れるだけで破棄されないため、super に委ねない。
+   * 明示破棄で各オブジェクトは親から外れるため、その後の
+   * super.destroy({ children: true }) が二重に破棄することはない。
+   * destroy 自体も冪等で、二度目の呼び出しは何もしない。
+   */
   override destroy(options?: Parameters<Container['destroy']>[0]): void {
+    if (this.destroyDone) return
+    this.destroyDone = true
     this.animation = null
-    // 子に付いていない飛行用プレビューは親の destroy では破棄されない
-    // ため、ここで明示的に破棄する (付いている場合は super 側で破棄済み)。
-    const flyWasAttached = this.flyAttached
-    super.destroy(options)
-    if (!flyWasAttached) {
-      this.fly.sprite.destroy()
-      this.fly.fallback.destroy()
-      this.fly.text.destroy()
+    for (const trio of [this.slot1, this.slot2, this.fly]) {
+      trio.sprite.destroy()
+      trio.fallback.destroy()
+      trio.text.destroy()
     }
+    this.flyAttached = false
+    super.destroy(options)
   }
 
   /** アニメーションなしで両プレビューを定位置へ置く。 */

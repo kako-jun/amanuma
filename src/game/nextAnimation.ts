@@ -86,7 +86,9 @@ export interface QueueAdvancePoses {
  * `progress` は 0..1 の生の進行率で、イージングは本関数が適用する。
  * `spawnPose` は 1 つ目の到達点 = 落下ブロックのスポーン位置
  * (パネルローカル座標)。到達点で実物の落下ブロック描画へ引き継ぐため、
- * 呼び出し側はスポーン位置と正確に一致するポーズを渡すこと。
+ * 呼び出し側は落下ブロックのセル位置・サイズに一致するポーズを渡すこと
+ * (BoardRenderer が重ねる sin 横揺れ ±2.4px はポーズには含めないため、
+ * 引き継ぎ時にその分だけの横ずれは残る)。
  */
 export function queueAdvancePoses(
   progress: number,
