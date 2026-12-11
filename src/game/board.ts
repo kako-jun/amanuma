@@ -108,6 +108,20 @@ export function findLandingRow(state: GameState): number | null {
 }
 
 /**
+ * ロックで固定されたセルの位置 (Issue #143)。
+ *
+ * `lockFallingBlock` が固定した各セルの (value, col, row)。row < 0 は
+ * はみ出しセル。ロック直後の settle (`applyLockedCellsGravityStep`) が
+ * 「ピースのセル」を識別するための実行時情報であり、GameState には
+ * 保存しない (シリアライズ対象外)。
+ */
+export interface LockedCell {
+  value: BlockValue
+  col: number
+  row: number
+}
+
+/**
  * fallingBlock を固定し、`state.fallingBlock` を null にする。
  *
  * - mutate する。
@@ -130,20 +144,6 @@ export function findLandingRow(state: GameState): number | null {
  *   呼び出し側はこれをロック直後の settle に渡し、固定されたセルの
  *   うち接地していないものをセル単位で落とす。
  */
-/**
- * ロックで固定されたセルの位置 (Issue #143)。
- *
- * `lockFallingBlock` が固定した各セルの (value, col, row)。row < 0 は
- * はみ出しセル。ロック直後の settle (`applyLockedCellsGravityStep`) が
- * 「ピースのセル」を識別するための実行時情報であり、GameState には
- * 保存しない (シリアライズ対象外)。
- */
-export interface LockedCell {
-  value: BlockValue
-  col: number
-  row: number
-}
-
 export function lockFallingBlock(state: GameState): LockedCell[] | null {
   const falling = state.fallingBlock
   if (falling === null) return null
