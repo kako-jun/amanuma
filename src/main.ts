@@ -19,6 +19,7 @@ import { MoonlightRays } from './scenes/effects/MoonlightRays'
 import { SceneManager, type SceneKey } from './scenes/SceneManager'
 import { TitleScene, type TitleAction } from './scenes/TitleScene'
 import { VersusScene } from './scenes/VersusScene'
+import { createVersusRestartSource } from './scenes/versusRestartSource'
 import { ResultScene, type ResultKind } from './scenes/ResultScene'
 import { OptionsScene } from './scenes/OptionsScene'
 import { KeyboardManager } from './input/KeyboardManager'
@@ -589,6 +590,16 @@ async function bootstrap(): Promise<void> {
     versusScene.initWithStates(s1, s2)
     // VersusScene は (versus.x, versus.y) を「中心」と見做すよう自身の中で
     // 中央寄せしているので、シーン位置のままで OK。
+
+    // R (restart) 用の再初期化ソース (Issue #87)。startSingle の
+    // setRestartSource と対で、現在のお題から 2 つの独立した state を
+    // 作り直す。どちらか失敗したら null を返し、リスタートは行われない
+    // (シングル側 build の失敗時と同じ扱い)。fallingBlock の補充は
+    // VersusScene.restart 側で行う。build の実体は単体テスト可能な
+    // ファクトリ (versusRestartSource.ts) に切り出してある (レビュー S3)。
+    versusScene.setRestartSource(
+      createVersusRestartSource(() => buildStateFromCurrentPuzzle())
+    )
 
     setActiveScene('versus')
     void sceneManager.navigateTo('versus')

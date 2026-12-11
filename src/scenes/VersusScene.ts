@@ -27,6 +27,7 @@ import { PlayerBoard } from './PlayerBoard'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import type { GameState } from '../types/GameState'
+import { spawnNextBlock } from '../game/spawn'
 import { UI_P1, UI_P2 } from '../constants/colors'
 import { VIEW_W, versusLayout } from './layout'
 import type { SoundManager } from '../audio/SoundManager'
@@ -36,6 +37,19 @@ export interface VersusSceneCallbacks {
   onP1Win?: () => void
   /** P2 が勝った直後に呼ばれる。 */
   onP2Win?: () => void
+}
+
+/**
+ * R (restart) 用の state 供給源 (Issue #87)。GameScene の `RestartSource`
+ * の対戦版で、両プレイヤー分の新規 state を 1 組で返す。
+ *
+ * state は 2 つとも **独立した参照** であること (`initWithStates` の注意と
+ * 同じ)。構築に失敗したら null を返し、リスタートは行われない。
+ * fallingBlock の補充は VersusScene 側の restart が行うため、build は
+ * 未補充の state を返してよい。
+ */
+export interface VersusRestartSource {
+  build(): { p1State: GameState; p2State: GameState } | null
 }
 
 // 引き分け (onDraw) は提供しない (Issue #60)。
@@ -61,6 +75,8 @@ export class VersusScene extends Container {
   private readonly callbacks: VersusSceneCallbacks
   /** 勝敗が確定したら true (以後の通知は抑止)。 */
   private settled: boolean = false
+  /** R (restart) 用の state 供給源 (Issue #87)。未注入なら R は無視。 */
+  private restartSource: VersusRestartSource | null = null
 
   constructor(
     callbacks: VersusSceneCallbacks = {},
@@ -171,6 +187,11 @@ export class VersusScene extends Container {
     this.p2Label.y = boardY - 28
   }
 
+  /** R (restart) 用の state 供給源を差し替える (Issue #87)。null で無効化。 */
+  setRestartSource(source: VersusRestartSource | null): void {
+    this.restartSource = source
+  }
+
   /** 1 フレームぶんの更新。両プレイヤーを進める。 */
   update(ticker: Ticker): void {
     this.p1.update(ticker)
@@ -213,6 +234,9 @@ export class VersusScene extends Container {
         case 'togglePause':
           this.p1.togglePause()
           this.p2.togglePause()
+          break
+        case 'restart':
+          this.restart()
           break
         case 'cancel':
           onExitToTitle?.()
@@ -263,6 +287,30 @@ export class VersusScene extends Container {
   // ----------------------------------------------------------------------
   // private
   // ----------------------------------------------------------------------
+
+  /**
+   * R: 現在のお題で対戦を最初からやり直す (Issue #87)。
+   *
+   * GameScene.restart と同じ型: 供給源が無ければ no-op、build が null を
+   * 返しても no-op。成功時は両 state に fallingBlock を補充してから
+   * `initWithStates` で再初期化する。再初期化で両盤面・送受信お邪魔の
+   * 保留 (PlayerBoard.initWithState がリセット) と `settled` がすべて
+   * 初期状態に戻る = 新規の対戦開始と等価。再初期化時点で旧盤面の連鎖が
+   * 走っていても、その継続の副作用は PlayerBoard 側の state 同一性
+   * ガードで抑止される (Issue #87 レビュー M1)。
+   */
+  private restart(): void {
+    const source = this.restartSource
+    if (source === null) return
+    const next = source.build()
+    if (next === null) return
+    // スポーン処理は src/game/spawn.ts に一本化 (Issue #68)。スポーンは
+    // 空中へ常に行うため、リスタート直後も無条件に補充できる
+    // (GameScene.restart と同じ扱い)。
+    spawnNextBlock(next.p1State, Math.random)
+    spawnNextBlock(next.p2State, Math.random)
+    this.initWithStates(next.p1State, next.p2State)
+  }
 
   /**
    * `from` が溜めたお邪魔を `to` に流す。

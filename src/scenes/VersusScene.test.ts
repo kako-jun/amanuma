@@ -22,6 +22,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Ticker } from 'pixi.js'
 import { VersusScene } from './VersusScene'
 import { PlayerBoard } from './PlayerBoard'
+import { BoardRenderer } from './BoardRenderer'
+import type { SoundManager } from '../audio/SoundManager'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { TouchManager } from '../input/TouchManager'
 import { AIR_PHASE_MS, SPAWN_ROW, spawnNextBlock } from '../game/spawn'
@@ -820,6 +822,794 @@ describe('VersusScene の hardDrop 配線 (Issue #84)', () => {
     expect(p1State.board[9][2]).toBe(1)
     expect(p1State.fallingBlock).toBeNull()
     expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+})
+
+/**
+ * VersusScene の R (restart) 配線 (Issue #87)。
+ *
+ * GameScene にはあった restart が Versus には無く、R を押しても何も起き
+ * なかった。実 KeyboardManager 経由で 'r' を送り、setRestartSource で
+ * 注入した供給源の新規 state で両盤面・お邪魔保留・settled がすべて
+ * 初期状態に戻ること、供給源が無い / build が null のときは no-op で
+ * あることを固定する。
+ */
+describe('VersusScene の restart 配線 (Issue #87)', () => {
+  let scene: VersusScene | null = null
+  let keyboard: KeyboardManager | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (keyboard) keyboard.detach()
+    keyboard = null
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function pressR(): void {
+    pressKey('r')
+  }
+
+  function pressKey(key: string): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  }
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  /** PlayerBoard の private isChaining を観測する補助。 */
+  function isChaining(board: PlayerBoard): boolean {
+    return (board as unknown as { isChaining: boolean }).isChaining
+  }
+
+  /**
+   * 2 ステップ連鎖の局面 (レビュー S1)。1 段目: col=0 の 7+7+7 (3 個)。
+   * 重力で col=2 の浮いた 7 が沈み、2 段目: col=2 の 7+7+7 (3 個)。
+   * 各段とも floor(3/3)=1 個のお邪魔が発生する。着地ブロックは col=4。
+   */
+  function twoStepChainState(): GameState {
+    const state = freshState()
+    state.board[7][0] = 7
+    state.board[8][0] = 7
+    state.board[9][0] = 7
+    state.board[0][2] = 7 // 重力で row=7 へ沈み 2 段目を作る。
+    state.board[8][2] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    return state
+  }
+
+  /**
+   * 旧連鎖の残りの継続が全て実行された後にだけ解決する待ち (レビュー S4)。
+   *
+   * 固定長の sleep で「もう終わったはず」と祈るのではなく、旧継続の残り
+   * タイマーの累計上限より長いセンチネルタイマーを張り、その発火を
+   * waitForCondition で観測する。旧継続のタイマーはすべてセンチネルより
+   * 先に発火する累計時刻で予約されるため、センチネル発火時点で旧継続の
+   * タイマー処理とそのマイクロタスク継続は完了していることが保証される。
+   *
+   * @param ms センチネルの長さ。呼び出し側で「旧継続の残り遅延の累計
+   *           上限 + 余裕」になるよう指定する。
+   */
+  async function waitForStaleTail(ms: number): Promise<void> {
+    let fired = false
+    setTimeout(() => {
+      fired = true
+    }, ms)
+    await waitForCondition(() => fired)
+  }
+
+  function attach(): void {
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene!.attachInputs(keyboard, null)
+  }
+
+  it('VS87-01: R で両盤面・お邪魔保留・settled が初期状態に戻り、供給源の state で再開する', () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    scene = new VersusScene({ onP1Win, onP2Win })
+    const p1State = freshState()
+    const p2State = freshState()
+    // 進行済みの局面にする: P1 盤面にブロック、P2 に保留お邪魔、
+    // P1 に送信保留、そして勝敗確定 (settled) 済み。スコアと連鎖数も
+    // 汚しておき、リセットを検証する (レビュー N1)。
+    p1State.board[9][0] = 3
+    p1State.score = 1230
+    p1State.chainCount = 2
+    p2State.score = 450
+    p2State.chainCount = 1
+    scene.initWithStates(p1State, p2State)
+    scene.p2.garbageReceived(2)
+    ;(scene.p1 as unknown as { pendingGarbageOut: number }).pendingGarbageOut =
+      5
+    internals(scene).handleEnd('p2')
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(2)
+
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    nextP1.nextBlocks = [5, 6]
+    nextP2.nextBlocks = [2, 3]
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+
+    expect(build).toHaveBeenCalledTimes(1)
+    // 両盤面とも供給源の state に差し替わり、内容は初期状態。
+    expect(scene.p1.getState()).toBe(nextP1)
+    expect(scene.p2.getState()).toBe(nextP2)
+    expect(nextP1.board.flat().every(c => c === null)).toBe(true)
+    expect(nextP2.board.flat().every(c => c === null)).toBe(true)
+    expect(nextP1.status).toBe('playing')
+    expect(nextP2.status).toBe('playing')
+    // スコア・連鎖数も初期値に戻っている (レビュー N1)。
+    expect(nextP1.score).toBe(0)
+    expect(nextP1.chainCount).toBe(0)
+    expect(nextP2.score).toBe(0)
+    expect(nextP2.chainCount).toBe(0)
+    // fallingBlock は restart 側で補充される (空中スポーン)。
+    expect(nextP1.fallingBlock).not.toBeNull()
+    expect(nextP2.fallingBlock).not.toBeNull()
+    // お邪魔の保留は送受信ともクリアされる。
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
+    // settled がリセットされ、次の局面でも勝敗判定できる。
+    internals(scene).handleEnd('p1')
+    expect(onP2Win).toHaveBeenCalledTimes(1)
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+  })
+
+  it('VS87-02: restart source 未注入なら R は no-op (両 state 不変)', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    p1State.board[9][0] = 3
+    scene.initWithStates(p1State, p2State)
+    attach()
+
+    pressR()
+
+    expect(scene.p1.getState()).toBe(p1State)
+    expect(scene.p2.getState()).toBe(p2State)
+    expect(p1State.board[9][0]).toBe(3)
+  })
+
+  it('VS87-03: build が null を返したら R は no-op (両 state 不変)', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+    const build = vi.fn(() => null)
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+
+    expect(build).toHaveBeenCalledTimes(1)
+    expect(scene.p1.getState()).toBe(p1State)
+    expect(scene.p2.getState()).toBe(p2State)
+  })
+
+  it('VS87-04: 2 ステップ連鎖のステップ間で R を押すと、旧連鎖 2 段目の消去・お邪魔・勝敗が新盤面に漏れない (レビュー M1/S1)', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    // 演出・音の漏れを直接観測する (レビュー round2 NIT-2): スタブ
+    // SoundManager を注入し、BoardRenderer.notifyCleared を prototype
+    // スパイで見る (PlayerBoard.test.ts のスタブ流儀に倣う)。
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    const notifyCleared = vi.spyOn(BoardRenderer.prototype, 'notifyCleared')
+    scene = new VersusScene({ onP1Win, onP2Win }, soundManager, {
+      chainStepDelayMs: 100,
+    })
+    const p1State = twoStepChainState()
+    // はみ出し: 旧連鎖が最後まで走れば、はみ出しが残って gameover
+    // (P2 勝ち) が確定する局面にする。
+    p1State.overflowBlock = { value: 2, col: 1 }
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+
+    scene.p1.update(ticker(16)) // 着地 → 2 ステップ連鎖開始。
+    // 1 段目の onClear が発火し、お邪魔 1 個が旧 P2 へ届いた時点で
+    // runChain はまだステップ間 (重力前の delay) にいる。2 段目の
+    // onClear はこの後 (重力 delay + 消去前 delay = 約 200ms) まで
+    // 発火しないため、ここで押す R は確実にステップ間になる。
+    await waitForCondition(() => scene!.p2.getPendingGarbageIn().length === 1)
+    expect(isChaining(scene.p1)).toBe(true)
+    expect(p1State.fallingBlock).toBeNull() // 次スポーンはまだ。
+
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    nextP1.nextBlocks = [5, 6]
+    nextP2.nextBlocks = [2, 3]
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR() // 連鎖の継続が残ったまま restart する。
+
+    expect(build).toHaveBeenCalledTimes(1)
+    expect(scene.p1.getState()).toBe(nextP1)
+    expect(scene.p2.getState()).toBe(nextP2)
+    // ここから先は「R の後に旧連鎖が出す副作用」だけを観測する:
+    // 1 段目の正当な発火や restart 自体の発火を数えないよう、両スパイを
+    // R の直後にリセットする (レビュー round2 NIT-2)。
+    playSfx.mockClear()
+    notifyCleared.mockClear()
+    const spawnedP1 = nextP1.fallingBlock
+    const spawnedP2 = nextP2.fallingBlock
+    const queueP1 = nextP1.nextBlocks
+    const queueP2 = nextP2.nextBlocks
+    const queueP1Copy = [...queueP1]
+    const queueP2Copy = [...queueP2]
+
+    // 旧連鎖の残り: 重力 delay (100) + 2 段目の消去前 delay (100) +
+    // 消去後 delay (100) が累計上限。これを超えるセンチネルで、旧継続が
+    // 全て流れたことを保証してから主張する (レビュー S4)。
+    await waitForStaleTail(600)
+
+    // 新盤面へ余分なスポーンは起きていない: fallingBlock は restart が
+    // スポーンしたそのもので、Next キューも 2 度目は進んでいない。
+    expect(nextP1.fallingBlock).toBe(spawnedP1)
+    expect(nextP2.fallingBlock).toBe(spawnedP2)
+    expect(nextP1.nextBlocks).toBe(queueP1)
+    expect(nextP2.nextBlocks).toBe(queueP2)
+    expect(nextP1.nextBlocks).toEqual(queueP1Copy)
+    expect(nextP2.nextBlocks).toEqual(queueP2Copy)
+    // 旧盤面側にもスポーンされていない (継続は state 不一致で打ち切り)。
+    expect(p1State.fallingBlock).toBeNull()
+    // 旧連鎖 2 段目 (3 個消去 → お邪魔 1 個) は新盤面へ転送されていない。
+    // ガードが無ければ onClear 経由で新 P2 の保留キューに 1 個入る局面。
+    expect(scene.p1.getPendingGarbageIn()).toHaveLength(0)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+    expect(scene.p2.consumePendingGarbage()).toBe(0)
+    expect(nextP2.board.flat().every(c => c === null)).toBe(true)
+    // 旧連鎖自体は旧 state の上では完走している (chainCount=2、
+    // QA83-33 の契約通り)。漏れなかったのは副作用だけである。
+    expect(p1State.chainCount).toBe(2)
+    // 旧盤面のはみ出し由来の勝敗コールバックは発火していない。
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+    expect(nextP1.status).toBe('playing')
+    expect(nextP2.status).toBe('playing')
+    // 旧連鎖 2 段目の消去ステップは、新盤面の renderer への消去通知も
+    // SFX (block-clear / chain-up を含む全キー) も一切出していない
+    // (間接観測ではなくスパイで直接縛る。レビュー round2 NIT-2)。
+    expect(notifyCleared).not.toHaveBeenCalled()
+    expect(playSfx).not.toHaveBeenCalled()
+    // 新盤面は連鎖中ではなく、操作を受け付ける。
+    expect(isChaining(scene.p1)).toBe(false)
+    expect(isChaining(scene.p2)).toBe(false)
+    const colBefore = nextP1.fallingBlock!.col
+    scene.p1.tryMove(-1)
+    expect(nextP1.fallingBlock!.col).toBe(colBefore - 1)
+  })
+
+  it('VS87-05: settle 中の連鎖のステップ間で R を押すと、旧 settle の 2 段目お邪魔・残分・gameover が新盤面に漏れない (レビュー M1/S1)', async () => {
+    // お邪魔の値を決定的にする (0.5 → お邪魔 4)。
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    scene = new VersusScene({ onP1Win, onP2Win }, null, {
+      chainStepDelayMs: 100,
+    })
+    const p1State = freshState()
+    // col=0 最下段の 3: settle で落ちるお邪魔 4 が row=8 に着地し、
+    // settle 内連鎖の 1 段目で 4+3=7 (2 個) が消える。
+    p1State.board[9][0] = 3
+    // col=2: 浮いた 7 + 下の 7x2。1 段目の後の重力で 7 が沈み、
+    // 2 段目で 7+7+7 (3 個) が消える = お邪魔 1 個が発生する局面。
+    // (旧 VS87-05 は settle 連鎖が 2 個消去のみで floor(2/3)=0 だったため、
+    // onClear の漏れを検出できなかった。レビュー S1 で 2 段目 >= 3 個に強化。)
+    p1State.board[0][2] = 7
+    p1State.board[8][2] = 7
+    p1State.board[9][2] = 7
+    // col=3 はみ出し: 旧 settle が最後まで走れば gameover が確定する。
+    p1State.overflowBlock = { value: 2, col: 3 }
+    p1State.fallingBlock = { value: 2, col: 4, row: 8.99, velocity: 5 }
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+    scene.p1.garbageReceived(1)
+    expect(scene.p1.getPendingGarbageIn()).toEqual([4])
+
+    scene.p1.update(ticker(16)) // 着地 → 自連鎖なし → settle 開始。
+    // お邪魔が盤面へ落ちた (= settle の中に入った) ことを観測して待つ。
+    await waitForCondition(() => p1State.board[8][0] === 4)
+    expect(isChaining(scene.p1)).toBe(true)
+    // settle 内連鎖の 1 段目 (4+3) が消去されるまで待つ。この時点で
+    // 2 段目の onClear は約 200ms 先なので、R は確実にステップ間になる。
+    await waitForCondition(() => p1State.board[9][0] === null)
+
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+
+    expect(build).toHaveBeenCalledTimes(1)
+    expect(scene.p1.getState()).toBe(nextP1)
+
+    // 旧 settle の残り: settle 内連鎖の残り遅延 (累計上限 約 300ms) +
+    // settle ループの再配置試行分を超えるセンチネルで、旧継続が全て
+    // 流れたことを保証してから主張する (レビュー S4)。
+    await waitForStaleTail(700)
+
+    // 新盤面の保留お邪魔は空のまま (旧 settle 残分が戻されていない)。
+    expect(scene.p1.getPendingGarbageIn()).toHaveLength(0)
+    // 旧 settle 連鎖 2 段目 (3 個消去 → お邪魔 1 個) は新 P2 へ漏れていない。
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+    expect(scene.p2.consumePendingGarbage()).toBe(0)
+    // 旧 settle 由来の gameover / 勝敗は発火していない。
+    expect(nextP1.status).toBe('playing')
+    expect(nextP2.status).toBe('playing')
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+    expect(isChaining(scene.p1)).toBe(false)
+  })
+
+  it('VS87-20: P2 の 2 ステップ連鎖のステップ間で R を押すと、旧連鎖 2 段目のお邪魔が新 P1 に漏れない (レビュー N4)', async () => {
+    // VS87-04 の対称ケース。onChain クロージャは盤面ごとに独立している
+    // ため、P2 → P1 方向も実配線で固定する。
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    scene = new VersusScene({ onP1Win, onP2Win }, null, {
+      chainStepDelayMs: 100,
+    })
+    const p1State = freshState()
+    const p2State = twoStepChainState()
+    p2State.overflowBlock = { value: 2, col: 1 }
+    scene.initWithStates(p1State, p2State)
+
+    scene.p2.update(ticker(16)) // P2 着地 → 2 ステップ連鎖開始。
+    // 1 段目のお邪魔 1 個が旧 P1 へ届いた時点でステップ間に入る。
+    await waitForCondition(() => scene!.p1.getPendingGarbageIn().length === 1)
+    expect(isChaining(scene.p2)).toBe(true)
+
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+
+    expect(build).toHaveBeenCalledTimes(1)
+    expect(scene.p1.getState()).toBe(nextP1)
+    expect(scene.p2.getState()).toBe(nextP2)
+
+    // 旧連鎖の残り遅延の累計上限 (約 300ms) を超えるセンチネル (S4)。
+    await waitForStaleTail(600)
+
+    // 旧連鎖 2 段目 (お邪魔 1 個) は新 P1 へ転送されていない。
+    expect(scene.p1.getPendingGarbageIn()).toHaveLength(0)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+    expect(scene.p2.consumePendingGarbage()).toBe(0)
+    expect(nextP1.board.flat().every(c => c === null)).toBe(true)
+    // 旧連鎖自体は旧 state の上では完走している (chainCount=2)。
+    expect(p2State.chainCount).toBe(2)
+    expect(p2State.fallingBlock).toBeNull()
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+    expect(nextP1.status).toBe('playing')
+    expect(nextP2.status).toBe('playing')
+    expect(isChaining(scene.p1)).toBe(false)
+    expect(isChaining(scene.p2)).toBe(false)
+  })
+
+  it('VS87-21: restart 後に新盤面で始まった連鎖の isChaining を、旧連鎖の継続が落とさない (レビュー S2)', async () => {
+    scene = new VersusScene({}, null, { chainStepDelayMs: 100 })
+    const p1State = twoStepChainState()
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+
+    scene.p1.update(ticker(16)) // 旧連鎖開始。
+    await waitForCondition(() => scene!.p2.getPendingGarbageIn().length === 1)
+
+    // 新盤面は着地寸前のブロックを持つ 2 ステップ連鎖局面にする
+    // (restart の spawnNextBlock は fallingBlock 既存なら no-op)。
+    const nextP1 = twoStepChainState()
+    const nextP2 = freshState()
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+    expect(scene.p1.getState()).toBe(nextP1)
+
+    // 新盤面の連鎖を即座に開始する (合計約 400ms 走る)。
+    scene.p1.update(ticker(16))
+    expect(isChaining(scene.p1)).toBe(true)
+
+    // 旧連鎖は旧 state の上で完走する。ただし chainCount=2 の観測だけでは
+    // 旧継続の実行は保証できない (レビュー round2 SHOULD-1): ChainRunner は
+    // 最終ステップの clearCells 直後に chainCount を割り当てるため、その
+    // 時点では runChain はまだ最終ステップの残り delay (stepDelay 1 回分)
+    // の中にいて、stale な .then 継続はその delay が明けて runChain が
+    // 解決した後に走る。
+    await waitForCondition(() => p1State.chainCount === 2)
+    // 旧連鎖の残り delay (100ms) + 余裕を超えるセンチネルを待ち、旧継続が
+    // 確実に実行された後で主張する。この時点でも新連鎖はまだ走っている
+    // (開始から約 350ms 地点で総時間は約 400ms。次スポーンがまだ無い
+    // ことがその証拠)。endChainSequence が所有権を見ずに無条件で
+    // isChaining を落とす実装だと、ここで false になって検出できる。
+    await waitForStaleTail(150)
+    expect(nextP1.fallingBlock).toBeNull()
+    expect(isChaining(scene.p1)).toBe(true)
+
+    // 新連鎖は最後まで正常に完了する: お邪魔 2 個が新 P2 へ届き、
+    // 次ブロックがスポーンしてフラグが落ちる。
+    await waitForCondition(
+      () =>
+        !isChaining(scene!.p1) &&
+        nextP1.fallingBlock !== null &&
+        scene!.p2.getPendingGarbageIn().length === 2
+    )
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(2)
+    expect(nextP1.status).toBe('playing')
+  })
+
+  it('VS87-07: R 直後のスポーンは供給源の nextBlocks 先頭・SPAWN_ROW・中央列・速度 0 で、キューは 1 つだけ進む', () => {
+    scene = new VersusScene({})
+    scene.initWithStates(freshState(), freshState())
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    nextP1.nextBlocks = [5, 6]
+    nextP2.nextBlocks = [2, 3]
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+
+    const centre = Math.floor(nextP1.cols / 2)
+    expect(nextP1.fallingBlock).not.toBeNull()
+    expect(nextP1.fallingBlock!.value).toBe(5)
+    expect(nextP1.fallingBlock!.row).toBe(SPAWN_ROW)
+    expect(nextP1.fallingBlock!.col).toBe(centre)
+    expect(nextP1.fallingBlock!.velocity).toBe(0)
+    expect(nextP1.nextBlocks).toHaveLength(2)
+    expect(nextP1.nextBlocks[0]).toBe(6)
+
+    expect(nextP2.fallingBlock).not.toBeNull()
+    expect(nextP2.fallingBlock!.value).toBe(2)
+    expect(nextP2.fallingBlock!.row).toBe(SPAWN_ROW)
+    expect(nextP2.fallingBlock!.col).toBe(Math.floor(nextP2.cols / 2))
+    expect(nextP2.fallingBlock!.velocity).toBe(0)
+    expect(nextP2.nextBlocks).toHaveLength(2)
+    expect(nextP2.nextBlocks[0]).toBe(3)
+  })
+
+  it('VS87-08: R 後の P1 / P2 の state は非共有で、P1 への変更が P2 に見えない', () => {
+    scene = new VersusScene({})
+    scene.initWithStates(freshState(), freshState())
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+
+    expect(scene.p1.getState()).toBe(nextP1)
+    expect(scene.p2.getState()).toBe(nextP2)
+    expect(nextP1).not.toBe(nextP2)
+    expect(nextP1.board).not.toBe(nextP2.board)
+    expect(nextP1.board[0]).not.toBe(nextP2.board[0])
+    expect(nextP1.nextBlocks).not.toBe(nextP2.nextBlocks)
+
+    // P1 側だけを書き換えても P2 側は不変。
+    const p2FallingCol = nextP2.fallingBlock!.col
+    nextP1.board[9][0] = 7
+    scene.p1.tryMove(-1)
+    expect(nextP2.board[9][0]).toBeNull()
+    expect(nextP2.fallingBlock!.col).toBe(p2FallingCol)
+  })
+
+  it('VS87-09: R を 2 回押すと build は 2 回呼ばれ、2 組目の state で汚れのない盤面になり settled も再武装する', () => {
+    const onP1Win = vi.fn()
+    scene = new VersusScene({ onP1Win })
+    scene.initWithStates(freshState(), freshState())
+    const pairs: { p1State: GameState; p2State: GameState }[] = []
+    const build = vi.fn(() => {
+      const p1State = freshState()
+      const p2State = freshState()
+      pairs.push({ p1State, p2State })
+      return { p1State, p2State }
+    })
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+    expect(scene.p1.getState()).toBe(pairs[0].p1State)
+    // 1 組目を汚す: 盤面セル・保留お邪魔 (in / out)。
+    pairs[0].p1State.board[9][0] = 3
+    pairs[0].p2State.board[9][1] = 4
+    scene.p1.garbageReceived(2)
+    scene.p2.garbageReceived(1)
+    ;(scene.p1 as unknown as { pendingGarbageOut: number }).pendingGarbageOut =
+      4
+    ;(scene.p2 as unknown as { pendingGarbageOut: number }).pendingGarbageOut =
+      2
+    expect(scene.p1.getPendingGarbageIn()).toHaveLength(2)
+
+    pressR()
+
+    expect(build).toHaveBeenCalledTimes(2)
+    expect(scene.p1.getState()).toBe(pairs[1].p1State)
+    expect(scene.p2.getState()).toBe(pairs[1].p2State)
+    expect(pairs[1].p1State.board.flat().every(c => c === null)).toBe(true)
+    expect(pairs[1].p2State.board.flat().every(c => c === null)).toBe(true)
+    expect(scene.p1.getPendingGarbageIn()).toHaveLength(0)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+    expect(scene.p2.consumePendingGarbage()).toBe(0)
+    // settled が再武装している: 再度 handleEnd がコールバックを発火する。
+    internals(scene).handleEnd('p2')
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+  })
+
+  it('VS87-10: gameover 状態から R で両盤面とも playing に戻り、P1 の新ブロックが動かせる', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    p1State.status = 'gameover'
+    p2State.status = 'gameover'
+    scene.initWithStates(p1State, p2State)
+
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+
+    expect(nextP1.status).toBe('playing')
+    expect(nextP2.status).toBe('playing')
+    const colBefore = nextP1.fallingBlock!.col
+    scene.p1.tryMove(-1)
+    expect(nextP1.fallingBlock!.col).toBe(colBefore - 1)
+  })
+
+  it('VS87-11: paused 状態から R で両盤面とも playing に戻り、P1 の新ブロックが動かせる', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    p1State.status = 'paused'
+    p2State.status = 'paused'
+    scene.initWithStates(p1State, p2State)
+
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+
+    expect(nextP1.status).toBe('playing')
+    expect(nextP2.status).toBe('playing')
+    const colBefore = nextP1.fallingBlock!.col
+    scene.p1.tryMove(1)
+    expect(nextP1.fallingBlock!.col).toBe(colBefore + 1)
+  })
+
+  it('VS87-12: 落下中に fast-fall をラッチして R を押しても、新ブロックの velocity は FAST_FALL_VELOCITY に引き上げられない', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    // 水中落下中 (空中フェーズなし) のブロックに ↓ でラッチを立てる。
+    p1State.fallingBlock = { value: 1, col: 2, row: 3.5, velocity: 0 }
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressKey('ArrowDown') // 実キーパスで P1 に tryDrop (ラッチ) を届ける。
+    expect(
+      (scene.p1 as unknown as { fastFallLatched: boolean }).fastFallLatched
+    ).toBe(true)
+    scene.p1.update(ticker(16))
+    // ラッチで下限まで引き上げられた速度が物理ステップの抗力で僅かに
+    // 減衰した値 (FAST_FALL_VELOCITY 付近) になっている。
+    expect(p1State.fallingBlock!.velocity).toBeGreaterThan(
+      FAST_FALL_VELOCITY - 1
+    )
+
+    pressR()
+    expect(scene.p1.getState()).toBe(nextP1)
+    expect(nextP1.fallingBlock!.velocity).toBe(0)
+
+    // 空中フェーズを抜けて数 tick 進めても、旧ラッチは新ブロックに
+    // 漏れず velocity は fast-fall 下限まで引き上げられない。
+    scene.p1.update(ticker(AIR_PHASE_MS))
+    for (let i = 0; i < 5; i++) scene.p1.update(ticker(16))
+    expect(nextP1.fallingBlock).not.toBeNull()
+    expect(nextP1.fallingBlock!.velocity).toBeGreaterThan(0)
+    expect(nextP1.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+  })
+
+  it('VS87-13: お邪魔保留は P2 側の out / P1 側の in を seed しても R で全てクリアされる (VS87-01 の対称ケース)', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+    // VS87-01 と逆向き: P2 に送信保留、P1 に受信保留を積む。
+    ;(scene.p2 as unknown as { pendingGarbageOut: number }).pendingGarbageOut =
+      3
+    scene.p1.garbageReceived(2)
+    expect(scene.p1.getPendingGarbageIn()).toHaveLength(2)
+    expect(scene.p2.consumePendingGarbage()).toBe(3)
+    ;(scene.p2 as unknown as { pendingGarbageOut: number }).pendingGarbageOut =
+      3
+
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+
+    expect(scene.p1.getPendingGarbageIn()).toHaveLength(0)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+    expect(scene.p2.consumePendingGarbage()).toBe(0)
+  })
+
+  it('VS87-22: settle 中の残分 (settleRemaining) を seed しても R でクリアされる (レビュー round2 NIT-1)', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+    // settle 中断時の未配置残分を直接 seed する (settleRemaining は
+    // private)。実経路で残分を作るには settle の途中への介入が要り
+    // 非決定的になるため、ここではフィールド seed で initWithState の
+    // リセット契約だけを縛る (レビュー round2 NIT-1 で許容された方式)。
+    const p1Internals = scene.p1 as unknown as {
+      settleRemaining: BlockValue[]
+    }
+    p1Internals.settleRemaining = [4, 5]
+    // seed が観測系 (残分 + 新規到着分の合算キュー) にも見えている
+    // ことを確認してから R を押す。
+    expect(scene.p1.getPendingGarbageIn()).toEqual([4, 5])
+
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+
+    expect(build).toHaveBeenCalledTimes(1)
+    expect(scene.p1.getState()).toBe(nextP1)
+    // initWithState の `settleRemaining = []` が消えると残分が新盤面へ
+    // 残留し、合算キューにも [4, 5] が見え続けるため検出できる。
+    expect(p1Internals.settleRemaining).toEqual([])
+    expect(scene.p1.getPendingGarbageIn()).toHaveLength(0)
+  })
+
+  it('VS87-14: attachInputs の unsubscribe 後は R は no-op (build は呼ばれず state 不変)', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+    const build = vi.fn(() => ({
+      p1State: freshState(),
+      p2State: freshState(),
+    }))
+    scene.setRestartSource({ build })
+    attach()
+
+    unsub!()
+    pressR()
+
+    expect(build).not.toHaveBeenCalled()
+    expect(scene.p1.getState()).toBe(p1State)
+    expect(scene.p2.getState()).toBe(p2State)
+  })
+
+  it('VS87-15: setRestartSource(null) で restart は無効化される (build は呼ばれない)', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+    const build = vi.fn(() => ({
+      p1State: freshState(),
+      p2State: freshState(),
+    }))
+    scene.setRestartSource({ build })
+    scene.setRestartSource(null)
+    attach()
+
+    pressR()
+
+    expect(build).not.toHaveBeenCalled()
+    expect(scene.p1.getState()).toBe(p1State)
+    expect(scene.p2.getState()).toBe(p2State)
+  })
+
+  it('VS87-16: restart source を A → B と差し替えると B だけが使われる', () => {
+    scene = new VersusScene({})
+    scene.initWithStates(freshState(), freshState())
+    const buildA = vi.fn(() => ({
+      p1State: freshState(),
+      p2State: freshState(),
+    }))
+    const bP1 = freshState()
+    const bP2 = freshState()
+    const buildB = vi.fn(() => ({ p1State: bP1, p2State: bP2 }))
+    scene.setRestartSource({ build: buildA })
+    scene.setRestartSource({ build: buildB })
+    attach()
+
+    pressR()
+
+    expect(buildA).not.toHaveBeenCalled()
+    expect(buildB).toHaveBeenCalledTimes(1)
+    expect(scene.p1.getState()).toBe(bP1)
+    expect(scene.p2.getState()).toBe(bP2)
+  })
+
+  it('VS87-17: R の後に ArrowLeft を押すと P1 の新しい fallingBlock が 1 列左へ動く', () => {
+    scene = new VersusScene({})
+    scene.initWithStates(freshState(), freshState())
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+    const colBefore = nextP1.fallingBlock!.col
+    const p2ColBefore = nextP2.fallingBlock!.col
+
+    pressKey('ArrowLeft')
+
+    expect(nextP1.fallingBlock!.col).toBe(colBefore - 1)
+    expect(nextP2.fallingBlock!.col).toBe(p2ColBefore)
+  })
+
+  it("VS87-19: 大文字 'R' の keydown でも restart する", () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressKey('R')
+
+    expect(build).toHaveBeenCalledTimes(1)
+    expect(scene.p1.getState()).toBe(nextP1)
+    expect(scene.p2.getState()).toBe(nextP2)
+    expect(nextP1.fallingBlock).not.toBeNull()
+    expect(nextP2.fallingBlock).not.toBeNull()
   })
 })
 
