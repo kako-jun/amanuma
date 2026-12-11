@@ -6,11 +6,16 @@
  * 検証ロジックを再実装してはならない。
  *
  * シリアライズ形式はバージョンフィールド付きエンベロープ:
- *   `{ v: 2, state: GameState }` を JSON 化したもの。
+ *   `{ v: 3, state: GameState }` を JSON 化したもの。
  * 将来 GameState の形式が変わってもバージョンで弾けるようにしている。
  * Issue #68 で `nextBlock` (単一) を `nextBlocks` キューに変えたため
  * バージョンを 1 → 2 に上げた。v1 形式のセーブ / URL は破棄される
  * (deserialize で null になる)。
+ * Issue #110 で Next キューが「値」から「ピース」になり、はみ出しが
+ * 単一 `overflowBlock` から `overflowCells` リストに一般化されたため
+ * バージョンを 2 → 3 に上げた。v2 形式は破棄せず、読み込み時に新形式へ
+ * 移行する (数値キュー → 1 セルピース、単一はみ出し → row -1 の
+ * はみ出しセル 1 個、cells を持たない fallingBlock → 1 セルピース)。
  *
  * URL クエリ (`?state=...`) に載せる前提のため、出力は `encodeURIComponent` 済みの
  * URL セーフな文字列にする。`deserializeGameState` は対称に `decodeURIComponent` する。
@@ -19,7 +24,7 @@
  * - cols / rows が正の整数か
  * - board の行数が rows、各行長が cols と一致するか
  * - 各セルが null または BlockValue (1〜7) か
- * - nextBlocks (Next キュー) が BlockValue × NEXT_QUEUE_LENGTH か / fallingBlock.value が BlockValue か
+ * - nextBlocks (Next キュー) がピース × NEXT_QUEUE_LENGTH か (旧形式の数値要素は移行) / fallingBlock.value が BlockValue か
  * - fallingBlock の col / row / velocity が妥当か
  * - status が GameStatus のいずれかか
  * - score / chainCount が非負の有限数か
@@ -32,12 +37,34 @@ import type {
   FallingBlock,
   GameState,
   GameStatus,
-  OverflowBlock,
+  OverflowCell,
+  PieceCell,
+  PieceShape,
+  QueuedPiece,
 } from '../types/GameState'
 import { NEXT_QUEUE_LENGTH, SPAWN_ROW } from '../game/spawn'
+import { SHAPE_CELL_OFFSETS, singleCellPiece } from '../game/piece'
 
 /** 現行のシリアライズ形式バージョン。形式を破壊的に変えたら上げる。 */
-export const GAME_STATE_FORMAT_VERSION = 2 as const
+export const GAME_STATE_FORMAT_VERSION = 3 as const
+
+/** 移行して読み込める旧形式のバージョン (Issue #110)。 */
+const LEGACY_FORMAT_VERSION = 2
+
+/**
+ * fallingBlock.row の下限。スポーン時のアンカー行は
+ * `SPAWN_ROW - pieceMaxDRow` で、最も背の高いピース (縦向き直線 3 セル、
+ * 回転後を含む) では SPAWN_ROW - 2 まで下がりうる (Issue #110)。
+ */
+const MIN_FALLING_ROW = SPAWN_ROW - 2
+
+const VALID_SHAPES: readonly PieceShape[] = [
+  'single',
+  'domino',
+  'l',
+  'j',
+  'straight',
+]
 
 /** 永続化エンベロープ (JSON 化対象)。 */
 interface GameStateEnvelope {
@@ -103,6 +130,75 @@ function isBoardCell(v: unknown): v is BoardCell {
 }
 
 /**
+ * ピースのセル集合を検証する (Issue #110)。
+ *
+ * - 1〜3 セル、各セルは BlockValue と整数オフセット (-2〜2)
+ * - アンカーセル (0, 0) をちょうど 1 つ含み、オフセットの重複が無い
+ * 妥当なら正規化したセル配列、そうでなければ null。
+ */
+function validatePieceCells(raw: unknown): PieceCell[] | null {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 3) return null
+  const cells: PieceCell[] = []
+  const seen = new Set<string>()
+  let anchors = 0
+  for (const entry of raw) {
+    if (entry === null || typeof entry !== 'object') return null
+    const cell = entry as Record<string, unknown>
+    if (!isBlockValue(cell.value)) return null
+    if (
+      !Number.isInteger(cell.dCol) ||
+      (cell.dCol as number) < -2 ||
+      (cell.dCol as number) > 2
+    ) {
+      return null
+    }
+    if (
+      !Number.isInteger(cell.dRow) ||
+      (cell.dRow as number) < -2 ||
+      (cell.dRow as number) > 2
+    ) {
+      return null
+    }
+    const key = `${cell.dCol},${cell.dRow}`
+    if (seen.has(key)) return null
+    seen.add(key)
+    if (cell.dCol === 0 && cell.dRow === 0) anchors++
+    cells.push({
+      value: cell.value,
+      dCol: cell.dCol as number,
+      dRow: cell.dRow as number,
+    })
+  }
+  if (anchors !== 1) return null
+  return cells
+}
+
+/**
+ * Next キューの 1 要素を検証する (Issue #110)。
+ *
+ * 現行形式はピースオブジェクト `{ shape, cells }`。旧形式 (v2) の
+ * 数値要素は 1 セルピースへ移行する。
+ */
+function validateQueuedPiece(raw: unknown): QueuedPiece | null {
+  if (isBlockValue(raw)) return singleCellPiece(raw)
+  if (raw === null || typeof raw !== 'object') return null
+  const piece = raw as Record<string, unknown>
+  if (
+    typeof piece.shape !== 'string' ||
+    !VALID_SHAPES.includes(piece.shape as PieceShape)
+  ) {
+    return null
+  }
+  const cells = validatePieceCells(piece.cells)
+  if (cells === null) return null
+  // セル数は形状の定義と一致すること (single=1 / domino=2 / 3 セル形状=3)。
+  if (cells.length !== SHAPE_CELL_OFFSETS[piece.shape as PieceShape].length) {
+    return null
+  }
+  return { shape: piece.shape as PieceShape, cells }
+}
+
+/**
  * GameState を URL セーフな文字列にシリアライズする。
  *
  * @param state プレーンな GameState (PixiJS オブジェクトや関数を含まないこと)。
@@ -151,9 +247,15 @@ export function deserializeGameState(input: string): GameState | null {
   }
 
   // 2) エンベロープ構造とバージョン検証。
+  // v2 (旧形式) は検証・移行して受理する (Issue #110)。
   if (raw === null || typeof raw !== 'object') return null
   const env = raw as Record<string, unknown>
-  if (env.v !== GAME_STATE_FORMAT_VERSION) return null
+  if (
+    env.v !== GAME_STATE_FORMAT_VERSION &&
+    env.v !== LEGACY_FORMAT_VERSION
+  ) {
+    return null
+  }
   if (env.state === null || typeof env.state !== 'object') return null
 
   // 3) GameState 本体の検証。
@@ -171,6 +273,7 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     board,
     fallingBlock,
     overflowBlock,
+    overflowCells,
     nextBlocks,
     score,
     chainCount,
@@ -198,13 +301,15 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     validatedBoard.push(validatedRow)
   }
 
-  // nextBlocks: Next キュー (Issue #68)。NEXT_QUEUE_LENGTH 個の BlockValue 配列。
+  // nextBlocks: Next キュー (Issue #68 / #110)。NEXT_QUEUE_LENGTH 個の
+  // ピース配列。旧形式の数値要素は 1 セルピースへ移行する。
   if (!Array.isArray(nextBlocks) || nextBlocks.length !== NEXT_QUEUE_LENGTH)
     return null
-  const validatedNextBlocks: BlockValue[] = []
+  const validatedNextBlocks: QueuedPiece[] = []
   for (const v of nextBlocks) {
-    if (!isBlockValue(v)) return null
-    validatedNextBlocks.push(v)
+    const piece = validateQueuedPiece(v)
+    if (piece === null) return null
+    validatedNextBlocks.push(piece)
   }
 
   // fallingBlock: null または妥当な FallingBlock。
@@ -222,12 +327,11 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
       return null
     }
     // row: 有限の数 (浮力で浮動小数になりうる) かつ妥当範囲。
-    // 下限はスポーン位置 SPAWN_ROW (ビーカー上空, Issue #68 / #75 で -2)。
-    // SPAWN_ROW 定数を参照するため、スポーン再定義には自動で追従する。
+    // 下限は最も背の高いピースのスポーン時アンカー行 (MIN_FALLING_ROW)。
     if (
       typeof fb.row !== 'number' ||
       !Number.isFinite(fb.row) ||
-      fb.row < SPAWN_ROW ||
+      fb.row < MIN_FALLING_ROW ||
       fb.row >= rowsN
     ) {
       return null
@@ -236,20 +340,59 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     if (typeof fb.velocity !== 'number' || !Number.isFinite(fb.velocity)) {
       return null
     }
+    // cells (Issue #110): 任意項目。無い場合 (旧形式) はアンカーセルのみの
+    // 1 セルピースとして解釈される (fallingCells の防御) ため、往復同一性を
+    // 保つようフィールド自体は持たせない。ある場合は検証し、アンカー
+    // セルの値を `value` の正とする。
+    let cells: PieceCell[] | undefined
+    if (fb.cells !== undefined) {
+      const validatedCells = validatePieceCells(fb.cells)
+      if (validatedCells === null) return null
+      cells = validatedCells
+    }
     validatedFalling = {
-      value: fb.value,
+      value: cells
+        ? cells.find(c => c.dCol === 0 && c.dRow === 0)!.value
+        : fb.value,
       col: fb.col as number,
       row: fb.row,
       velocity: fb.velocity,
+      ...(cells ? { cells } : {}),
     }
   }
 
-  // overflowBlock (Issue #71): 任意項目。無い / null なら「はみ出し無し」。
-  // ある場合は value が BlockValue、col が 0..cols-1 の整数であること。
+  // はみ出しセル (Issue #71 / #110): 任意項目。無いなら「はみ出し無し」。
+  // 現行形式は `overflowCells` 配列 (各要素は value / col 0..cols-1 /
+  // row -1 以下の整数、(col, row) の重複なし)。旧形式の単一
+  // `overflowBlock` オブジェクトは row -1 のはみ出しセル 1 個へ移行する。
   // 検証に通った場合のみ復元結果に含める (無い状態の往復同一性を保つため、
-  // null のときはフィールド自体を持たせない)。
-  let validatedOverflow: OverflowBlock | null = null
-  if (overflowBlock !== undefined && overflowBlock !== null) {
+  // 空のときはフィールド自体を持たせない)。
+  const validatedOverflow: OverflowCell[] = []
+  if (overflowCells !== undefined && overflowCells !== null) {
+    if (!Array.isArray(overflowCells)) return null
+    const seen = new Set<string>()
+    for (const entry of overflowCells) {
+      if (entry === null || typeof entry !== 'object') return null
+      const oc = entry as Record<string, unknown>
+      if (!isBlockValue(oc.value)) return null
+      if (
+        !Number.isInteger(oc.col) ||
+        (oc.col as number) < 0 ||
+        (oc.col as number) >= colsN
+      ) {
+        return null
+      }
+      if (!Number.isInteger(oc.row) || (oc.row as number) > -1) return null
+      const key = `${oc.col},${oc.row}`
+      if (seen.has(key)) return null
+      seen.add(key)
+      validatedOverflow.push({
+        value: oc.value,
+        col: oc.col as number,
+        row: oc.row as number,
+      })
+    }
+  } else if (overflowBlock !== undefined && overflowBlock !== null) {
     if (typeof overflowBlock !== 'object') return null
     const ob = overflowBlock as Record<string, unknown>
     if (!isBlockValue(ob.value)) return null
@@ -260,7 +403,11 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     ) {
       return null
     }
-    validatedOverflow = { value: ob.value, col: ob.col as number }
+    validatedOverflow.push({
+      value: ob.value,
+      col: ob.col as number,
+      row: -1,
+    })
   }
 
   // score / chainCount: 非負の有限数。
@@ -292,6 +439,6 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     chainCount,
     status: status as GameStatus,
   }
-  if (validatedOverflow !== null) restored.overflowBlock = validatedOverflow
+  if (validatedOverflow.length > 0) restored.overflowCells = validatedOverflow
   return restored
 }

@@ -10,8 +10,14 @@
  */
 
 import puzzlesData from './puzzles.json'
-import type { BlockValue, BoardCell, GameState } from '../types/GameState'
+import type {
+  BlockValue,
+  BoardCell,
+  GameState,
+  QueuedPiece,
+} from '../types/GameState'
 import { createEmptyBoard } from '../types/GameState'
+import { singleCellPiece } from '../game/piece'
 import type {
   PuzzleCollection,
   PuzzleDefinition,
@@ -136,12 +142,15 @@ export function buildGameStateFromPuzzle(
     }
   }
 
-  // Next キュー (Issue #68): お題キューの先頭 2 つを次に落ちるブロックとその次のブロックとする。
+  // Next キュー (Issue #68 / #110): お題キューの先頭 2 つを次に落ちるピースとその次のピースとする。
+  // お題データのキューは従来通り「値」の並びで、各値は 1 セルピースへ
+  // 変換して初期キューにする (お題は初期盤面の定義であり、ランダムな
+  // 多セルピースはスポーン時の補充から現れる)。
   // 要素が無い場合は `1` 固定にフォールバックする
   // (Issue #18 で確定の MVP 仕様。1〜6 のランダム生成は将来のお題拡張時に検討)。
-  const nextBlocks: BlockValue[] = [
-    puzzle.nextBlocks?.[0] ?? 1,
-    puzzle.nextBlocks?.[1] ?? 1,
+  const nextBlocks: QueuedPiece[] = [
+    singleCellPiece(puzzle.nextBlocks?.[0] ?? 1),
+    singleCellPiece(puzzle.nextBlocks?.[1] ?? 1),
   ]
 
   const state: GameState = {

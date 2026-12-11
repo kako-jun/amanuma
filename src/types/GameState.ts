@@ -14,12 +14,45 @@ export type BlockValue = 1 | 2 | 3 | 4 | 5 | 6 | 7
 export type BoardCell = BlockValue | null
 
 /**
- * 落下中のブロック。
+ * ピースを構成する 1 セル (Issue #110)。
+ *
+ * ピースは「アンカーセル + 相対オフセットを持つセル集合」として表す。
+ * 各セルは固有の値を持ち、固定後は通常の盤面セルになる。
+ */
+export interface PieceCell {
+  /** このセルの値 (出現分布は `generateBlockValue` と同一)。 */
+  value: BlockValue
+  /** アンカー列からの相対オフセット (整数)。 */
+  dCol: number
+  /** アンカー行からの相対オフセット (整数)。 */
+  dRow: number
+}
+
+/** ピースの形状種別 (Issue #110)。 */
+export type PieceShape = 'single' | 'domino' | 'l' | 'j' | 'straight'
+
+/**
+ * Next キューに積まれるピース (Issue #110)。
+ *
+ * 形状と各セルの値・オフセットを持つプレーンなデータ。スポーン時に
+ * `cells` がそのまま落下ピースのセル集合になる。
+ */
+export interface QueuedPiece {
+  shape: PieceShape
+  /** セル集合。アンカーセル (dCol = 0, dRow = 0) を必ず 1 つ含む。 */
+  cells: PieceCell[]
+}
+
+/**
+ * 落下中のブロック (ピース)。
  *
  * 水中物理 (Issue #16) で `row` が浮力により浮動小数で揺れる想定のため、
- * `row` は number、`col` は整数 (0..cols-1) で保持する。
+ * `row` は number、`col` は整数 (0..cols-1) で保持する。`col` / `row` /
+ * `velocity` はアンカーセルのもので、ピース全体は `cells` のオフセットで
+ * 表す (Issue #110)。
  */
 export interface FallingBlock {
+  /** アンカーセルの値 (`cells` のアンカーセルと同値に保つ)。 */
   value: BlockValue
   /** 列インデックス (整数、0..cols-1) */
   col: number
@@ -30,6 +63,13 @@ export interface FallingBlock {
    * 単位は row/s (= 1 秒あたりの行進行量、Issue #16 にて確定済み)。
    */
   velocity: number
+  /**
+   * セル集合 (Issue #110)。スポーン経路は必ずセットする。
+   * 任意局面の直接構築 (テスト・デバッグ) で欠けている場合は
+   * `fallingCells()` (`src/game/piece.ts`) がアンカーセルのみの
+   * 1 セルピースとして解釈する。
+   */
+  cells?: PieceCell[]
 }
 
 /**
@@ -45,20 +85,21 @@ export interface FallingBlock {
 export type GameStatus = 'playing' | 'paused' | 'cleared' | 'gameover'
 
 /**
- * はみ出しブロック (Issue #71)。
+ * はみ出しセル 1 個 (Issue #71 の `OverflowBlock` を Issue #110 で一般化)。
  *
- * 満杯列 (最上段 row 0 が占有) の上に着地したブロックは盤面に入らず、
- * 水面より上 (row -1 相当) に乗ったまま連鎖判定に参加する。盤面配列には
- * 入れないため、専用フィールドで 1 個だけ保持する (同時に存在しうる
- * はみ出しは 1 つだけ)。連鎖で自列の下が消えれば重力で盤面内へ沈み、
- * 連鎖解決後も残っていれば gameover になる (水面ルール)。
- *
- * フィールドが無い / null の場合は「はみ出し無し」。
+ * 満杯列 (最上段 row 0 が占有) の上に着地したセルは盤面に入らず、
+ * 水面より上 (row <= -1) に乗ったまま連鎖判定に参加する。盤面配列には
+ * 入れないため、専用フィールドで保持する。多セルピースの固定では複数
+ * セルが同時にはみ出しうる (同列に複数もありうる) ため、リストで保持し、
+ * 各セルが自分の列と行を持つ。連鎖で自列の下が消えれば重力で盤面内へ
+ * 沈み、連鎖解決後も残っていれば gameover になる (水面ルール)。
  */
-export interface OverflowBlock {
+export interface OverflowCell {
   value: BlockValue
   /** 列インデックス (整数、0..cols-1) */
   col: number
+  /** 行位置 (整数、-1 以下。-1 が水面のすぐ上)。 */
+  row: number
 }
 
 /**
@@ -72,17 +113,17 @@ export interface GameState {
   board: BoardCell[][]
   fallingBlock: FallingBlock | null
   /**
-   * はみ出しブロック (Issue #71)。満杯列の上に乗ったブロック 1 個。
-   * 無い場合は undefined / null (生成元が常にセットするわけではないため
-   * optional とし、参照側は `?? null` で正規化する)。
+   * はみ出しセル (Issue #71 / #110)。盤面に入らず水面より上に乗った
+   * セルのリスト。無い場合は undefined / 空配列 (生成元が常にセットする
+   * わけではないため optional とし、参照側は `?? []` で正規化する)。
    */
-  overflowBlock?: OverflowBlock | null
+  overflowCells?: OverflowCell[]
   /**
-   * Next キュー (Issue #68)。常に `NEXT_QUEUE_LENGTH` (= 2) 個を保持する:
-   * `[0]` = 次に落ちるブロック、`[1]` = その次のブロック。スポーンで 1 つ進み、
+   * Next キュー (Issue #68 / #110)。常に `NEXT_QUEUE_LENGTH` (= 2) 個を保持する:
+   * `[0]` = 次に落ちるピース、`[1]` = その次のピース。スポーンで 1 つ進み、
    * 末尾は `spawnNextBlock` が補充する。
    */
-  nextBlocks: BlockValue[]
+  nextBlocks: QueuedPiece[]
   score: number
   chainCount: number
   status: GameStatus
@@ -118,7 +159,10 @@ export function createInitialGameState(): GameState {
     rows: DEFAULT_ROWS,
     board: createEmptyBoard(),
     fallingBlock: null,
-    nextBlocks: [1, 2],
+    nextBlocks: [
+      { shape: 'single', cells: [{ value: 1, dCol: 0, dRow: 0 }] },
+      { shape: 'single', cells: [{ value: 2, dCol: 0, dRow: 0 }] },
+    ],
     score: 0,
     chainCount: 0,
     status: 'playing',

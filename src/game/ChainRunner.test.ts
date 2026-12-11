@@ -10,7 +10,8 @@
 import { describe, expect, it } from 'vitest'
 import type { BlockValue, BoardCell, GameState } from '../types/GameState'
 import { runChain } from './ChainRunner'
-import { OVERFLOW_POSITION_KEY } from './board'
+import { overflowPositionKey } from './board'
+import { singleCellPiece } from './piece'
 
 function makeState(rows: string[]): GameState {
   const cols = rows[0]?.length ?? 0
@@ -28,7 +29,7 @@ function makeState(rows: string[]): GameState {
     rows: rows.length,
     board,
     fallingBlock: null,
-    nextBlocks: [1, 2],
+    nextBlocks: [singleCellPiece(1), singleCellPiece(2)],
     score: 0,
     chainCount: 0,
     status: 'playing',
@@ -237,67 +238,69 @@ describe('runChain', () => {
 describe('runChain (Issue #71 はみ出し)', () => {
   it('CHN-01: はみ出し本人を含む消去では totalClears にはみ出し分が入り、score にも反映される', async () => {
     const state = makeState(['.5...', '.....', '.....'])
-    state.overflowBlock = { value: 2, col: 1 }
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
     const result = await runChain(state, { stepDelayMs: 0 })
     // はみ出し 2 + row0 の 5 = 7 で 2 個消去。
     expect(result.totalClears).toBe(2)
     expect(result.chainLevel).toBe(1)
     // スコア: 2 * 10 + 1 * 50 = 70。
     expect(state.score).toBe(70)
-    expect(state.overflowBlock).toBeNull()
+    expect(state.overflowCells ?? []).toEqual([])
     expect(state.board[0][1]).toBeNull()
   })
 
   it('CHN-02: 本人を含まない自列下部の消去では、はみ出しが沈み込んで連鎖判定が継続する', async () => {
     // col=1: row1=3, row2=4 が消え、はみ出し 6 は最下段へ沈む。
     const state = makeState(['...', '.3.', '.4.', '...'])
-    state.overflowBlock = { value: 6, col: 1 }
+    state.overflowCells = [{ value: 6, col: 1, row: -1 }]
     const result = await runChain(state, { stepDelayMs: 0 })
     expect(result.totalClears).toBe(2)
     expect(result.chainLevel).toBe(1)
-    expect(state.overflowBlock).toBeNull()
+    expect(state.overflowCells ?? []).toEqual([])
     expect(state.board[3][1]).toBe(6)
   })
 
-  it('CHN-03: onClear の positions に -1 が含まれ、通知時点ではまだ消去されていない (従来の通知順序契約)', async () => {
+  it('CHN-03: onClear の positions にはみ出しキーが含まれ、通知時点ではまだ消去されていない (従来の通知順序契約)', async () => {
     const state = makeState(['.5...', '.....'])
-    state.overflowBlock = { value: 2, col: 1 }
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
     const seen: { positions: Set<number>; overflowAtNotify: unknown }[] = []
     await runChain(state, {
       stepDelayMs: 0,
       onClear: positions => {
         seen.push({
           positions: new Set(positions),
-          overflowAtNotify: state.overflowBlock,
+          // 配列は clearCells がインプレースで変更するため、通知時点の
+          // スナップショット (コピー) を取る。
+          overflowAtNotify: state.overflowCells?.map(o => ({ ...o })),
         })
       },
     })
     expect(seen).toHaveLength(1)
-    expect(seen[0].positions.has(OVERFLOW_POSITION_KEY)).toBe(true)
+    expect(seen[0].positions.has(overflowPositionKey(1, -1))).toBe(true)
     // onClear は clearCells の直前に呼ばれるため、通知時点では、はみ出しは
     // まだ state に残っている。
-    expect(seen[0].overflowAtNotify).toEqual({ value: 2, col: 1 })
+    expect(seen[0].overflowAtNotify).toEqual([{ value: 2, col: 1, row: -1 }])
   })
 
   it('CHN-04: 消去なし + はみ出しでは runChain は即終了し、はみ出しは残留する', async () => {
     const state = makeState(['.....', '.....'])
-    state.overflowBlock = { value: 2, col: 1 }
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
     const result = await runChain(state, { stepDelayMs: 0 })
     expect(result.totalClears).toBe(0)
     expect(result.chainLevel).toBe(0)
-    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
   })
 
   it('CHN-05: 沈み込み後に盤面内で再消去が起きると chainLevel=2 になる', async () => {
     // col=1: [はみ出し 2, 6, 1] のうち 6+1=7 が先に消え、はみ出し 2 が
     // 最下段へ沈むと row2 の横 [5, 2]=7 が成立して 2 段目が消える。
     const state = makeState(['.6.', '.1.', '5..'])
-    state.overflowBlock = { value: 2, col: 1 }
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
     const result = await runChain(state, { stepDelayMs: 0 })
     expect(result.chainLevel).toBe(2)
     expect(state.chainCount).toBe(2)
     expect(result.totalClears).toBe(4)
-    expect(state.overflowBlock).toBeNull()
+    expect(state.overflowCells ?? []).toEqual([])
     expect(state.board[2][0]).toBeNull()
     expect(state.board[2][1]).toBeNull()
   })

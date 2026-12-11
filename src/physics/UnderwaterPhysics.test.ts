@@ -35,6 +35,7 @@ import {
   type FallingBlock,
   type GameState,
 } from '../types/GameState'
+import { singleCellPiece } from '../game/piece'
 
 function makeState(falling: FallingBlock | null): GameState {
   return {
@@ -42,7 +43,7 @@ function makeState(falling: FallingBlock | null): GameState {
     rows: 10,
     board: createEmptyBoard(10, 5),
     fallingBlock: falling,
-    nextBlocks: [1, 2],
+    nextBlocks: [singleCellPiece(1), singleCellPiece(2)],
     score: 0,
     chainCount: 0,
     status: 'playing',

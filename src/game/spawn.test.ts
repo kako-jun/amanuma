@@ -1,5 +1,5 @@
 /**
- * スポーンと Next キュー進行のユニットテスト (Issue #68)。
+ * スポーンと Next キュー進行のユニットテスト (Issue #68、ピース化は Issue #110)。
  *
  * 対象: `src/game/spawn.ts` の関数群 (判定系の純粋関数と、渡された
  * `state` を進める mutate 関数 `spawnNextBlock`)。
@@ -10,27 +10,35 @@
  *   (prev は < 厳密、next は >=) を固定する。
  * - `spawnColumn`: 中央列の同値分割。
  *
- * RNG は全てスタブ差し替えで決定論化する。`generateBlockValue` の写像:
- * r < 0.02 → 7、それ以外は [0.02, 1) を 6 等分して 1〜6
- * (r=0 → 7、r=0.5 → 3、r=0.99 → 6)。
+ * Issue #110: キュー要素はピースになった。補充ピースの生成
+ * (`generatePiece`) は「形状抽選 1 回 + セルごとの値抽選」で RNG を
+ * 消費するため、旧来の「RNG ちょうど 1 回」契約はピース単位の消費回数
+ * (1 セルピースで 2 回) に読み替える。RNG は全てスタブ差し替えで
+ * 決定論化する。`generateBlockValue` の写像: r < 0.02 → 7、それ以外は
+ * [0.02, 1) を 6 等分して 1〜6 (r=0 → 7、r=0.5 → 3、r=0.99 → 6)。
+ * 形状抽選の写像 (PIECE_SHAPE_WEIGHTS): r < 0.5 → single、
+ * 0.5 <= r < 0.7 → domino、0.7 <= r < 0.8 → l、0.8 <= r < 0.9 → j、
+ * 0.9 <= r → straight。
  */
 import { describe, expect, it } from 'vitest'
 import { SPAWN_ROW, enteredWater, spawnColumn, spawnNextBlock } from './spawn'
+import { singleCellPiece } from './piece'
 import {
   createEmptyBoard,
   type BlockValue,
   type FallingBlock,
   type GameState,
+  type QueuedPiece,
 } from '../types/GameState'
 
-/** 空盤面の GameState (nextBlocks は [3, 5] を既定にする)。 */
+/** 空盤面の GameState (nextBlocks は [3, 5] の 1 セルピースを既定にする)。 */
 function makeState(overrides: Partial<GameState> = {}): GameState {
   return {
     cols: 5,
     rows: 10,
     board: createEmptyBoard(10, 5),
     fallingBlock: null,
-    nextBlocks: [3, 5],
+    nextBlocks: [singleCellPiece(3), singleCellPiece(5)],
     score: 0,
     chainCount: 0,
     status: 'playing',
@@ -53,6 +61,12 @@ function countingRng(value: number): {
   }
 }
 
+/** 決まった列を順に返す RNG スタブ (形状抽選と値抽選を分けて制御する)。 */
+function sequenceRng(values: number[]): () => number {
+  let i = 0
+  return () => values[Math.min(i++, values.length - 1)]
+}
+
 describe('spawnNextBlock', () => {
   it('A1: キュー先頭が value・中央列・row=SPAWN_ROW・velocity=0 の fallingBlock になり true を返す', () => {
     const state = makeState()
@@ -63,20 +77,23 @@ describe('spawnNextBlock', () => {
       col: 2,
       row: SPAWN_ROW,
       velocity: 0,
+      cells: [{ value: 3, dCol: 0, dRow: 0 }],
     })
     expect(SPAWN_ROW).toBe(-2)
   })
 
-  it('A2: キューが [旧[1], RNG生成値] に前進して長さ2を維持し、RNG はちょうど1回呼ばれる', () => {
+  it('A2: キューが [旧[1], RNG生成ピース] に前進して長さ2を維持し、RNG はピース生成ぶん (形状+値 = 2 回) 呼ばれる', () => {
     const state = makeState()
-    const { rng, calls } = countingRng(0.99) // 生成値 6
+    // r=0.1: 形状は single、値は 1 (generateBlockValue(0.1) = 1)。
+    const { rng, calls } = countingRng(0.1)
     expect(spawnNextBlock(state, rng)).toBe(true)
-    expect(state.nextBlocks).toEqual([5, 6])
+    expect(state.nextBlocks).toEqual([singleCellPiece(5), singleCellPiece(1)])
     expect(state.nextBlocks).toHaveLength(2)
-    expect(calls()).toBe(1)
+    expect(calls()).toBe(2)
   })
 
-  it('A3: 末尾の補充値は RNG スタブの写像 (generateBlockValue) 通りに決まる', () => {
+  it('A3: 末尾の補充ピースのセル値は RNG スタブの写像 (generateBlockValue) 通りに決まる', () => {
+    // 形状抽選は先頭の 0.1 で single に固定し、値抽選 r で写像を見る。
     // r=0 → 7、r=0.5 → 3、r=0.99 → 6。
     const cases: [number, BlockValue][] = [
       [0, 7],
@@ -85,8 +102,8 @@ describe('spawnNextBlock', () => {
     ]
     for (const [r, expected] of cases) {
       const state = makeState()
-      expect(spawnNextBlock(state, () => r)).toBe(true)
-      expect(state.nextBlocks[1]).toBe(expected)
+      expect(spawnNextBlock(state, sequenceRng([0.1, r]))).toBe(true)
+      expect(state.nextBlocks[1]).toEqual(singleCellPiece(expected))
     }
   })
 
@@ -104,51 +121,55 @@ describe('spawnNextBlock', () => {
   it('A5: スポーン位置 (最上段・中央列) が占有されていても空中へスポーンする (Issue #71 でスポーン不能を廃止)', () => {
     const state = makeState()
     state.board[0][2] = 4
-    const { rng, calls } = countingRng(0.99)
+    const { rng, calls } = countingRng(0.1)
     expect(spawnNextBlock(state, rng)).toBe(true)
     expect(state.fallingBlock).toEqual({
       value: 3,
       col: 2,
       row: SPAWN_ROW,
       velocity: 0,
+      cells: [{ value: 3, dCol: 0, dRow: 0 }],
     })
-    expect(state.nextBlocks).toEqual([5, 6])
-    expect(calls()).toBe(1)
+    expect(state.nextBlocks).toEqual([singleCellPiece(5), singleCellPiece(1)])
+    expect(calls()).toBe(2)
   })
 
   // 旧 A6 (ignoreSpawnBlocked:true で無条件スポーン) は、Issue #71 で
   // スポーン不能の概念自体を廃止しオプションを削除したため削除した。
   // 「占有されていてもスポーンする」挙動は A5 が引き継ぐ。
 
-  it('A9 (現挙動固定・防御経路の仕様): キュー長1では不足ぶんと末尾ぶんで RNG が 2 回呼ばれる', () => {
+  it('A9 (現挙動固定・防御経路の仕様): キュー長1では不足ぶんと末尾ぶんでピース生成が 2 回走る', () => {
     // 防御経路の仕様: nextBlocks は常に長さ2が不変条件 (生成元が保証) で、
     // これはキュー長不足の任意局面が渡された場合のフォールバックを固定する。
+    // r=0.1 の生成ピースは single(1) で、1 回の生成につき RNG 2 回。
     const state = makeState({
-      nextBlocks: [4] as unknown as BlockValue[],
+      nextBlocks: [singleCellPiece(4)] as unknown as QueuedPiece[],
     })
-    const { rng, calls } = countingRng(0.5) // 生成値 3
+    const { rng, calls } = countingRng(0.1)
     expect(spawnNextBlock(state, rng)).toBe(true)
     expect(state.fallingBlock?.value).toBe(4)
-    expect(state.nextBlocks).toEqual([3, 3])
-    expect(calls()).toBe(2)
+    expect(state.nextBlocks).toEqual([singleCellPiece(1), singleCellPiece(1)])
+    expect(calls()).toBe(4)
   })
 
-  it('A10 (現挙動固定・防御経路の仕様): キュー長0では先頭・2番目・末尾ぶんで RNG が 3 回呼ばれる', () => {
+  it('A10 (現挙動固定・防御経路の仕様): キュー長0では先頭・2番目・末尾ぶんでピース生成が 3 回走る', () => {
     // 防御経路の仕様: A9 と同じく、キュー長0の任意局面へのフォールバックを固定する。
-    const state = makeState({ nextBlocks: [] as unknown as BlockValue[] })
-    const { rng, calls } = countingRng(0.5) // 生成値 3
+    const state = makeState({ nextBlocks: [] as unknown as QueuedPiece[] })
+    const { rng, calls } = countingRng(0.1)
     expect(spawnNextBlock(state, rng)).toBe(true)
-    expect(state.fallingBlock?.value).toBe(3)
-    expect(state.nextBlocks).toEqual([3, 3])
-    expect(calls()).toBe(3)
+    expect(state.fallingBlock?.value).toBe(1)
+    expect(state.nextBlocks).toEqual([singleCellPiece(1), singleCellPiece(1)])
+    expect(calls()).toBe(6)
   })
 
   it('A11: スポーン→着地模擬→再スポーンでキューが通算2つ前進する', () => {
-    const state = makeState({ nextBlocks: [1, 2] })
-    const { rng } = countingRng(0.99) // 補充値は常に 6
+    const state = makeState({
+      nextBlocks: [singleCellPiece(1), singleCellPiece(2)],
+    })
+    const { rng } = countingRng(0.1) // 補充ピースは常に single(1)
     expect(spawnNextBlock(state, rng)).toBe(true)
     expect(state.fallingBlock?.value).toBe(1)
-    expect(state.nextBlocks).toEqual([2, 6])
+    expect(state.nextBlocks).toEqual([singleCellPiece(2), singleCellPiece(1)])
 
     // 着地模擬: fallingBlock が固定されて消える。
     state.fallingBlock = null
@@ -158,23 +179,25 @@ describe('spawnNextBlock', () => {
     const respawned: FallingBlock | null =
       state.fallingBlock as FallingBlock | null
     expect(respawned?.value).toBe(2)
-    expect(state.nextBlocks).toEqual([6, 6])
+    expect(state.nextBlocks).toEqual([singleCellPiece(1), singleCellPiece(1)])
   })
 
   it('A12: 生成された fallingBlock と新キューは入力オブジェクトと参照を共有しない', () => {
-    const queue: BlockValue[] = [3, 5]
+    const queue: QueuedPiece[] = [singleCellPiece(3), singleCellPiece(5)]
     const state = makeState({ nextBlocks: queue })
-    expect(spawnNextBlock(state, () => 0.99)).toBe(true)
+    expect(spawnNextBlock(state, () => 0.1)).toBe(true)
     // キューは新しい配列に差し替わる (入力配列そのものは書き換えられない)。
     expect(state.nextBlocks).not.toBe(queue)
-    expect(queue).toEqual([3, 5])
-    // fallingBlock は新規オブジェクト。
+    expect(queue).toEqual([singleCellPiece(3), singleCellPiece(5)])
+    // fallingBlock は新規オブジェクトで、セルもキューのセルと参照を共有しない。
     expect(state.fallingBlock).toEqual({
       value: 3,
       col: 2,
       row: SPAWN_ROW,
       velocity: 0,
+      cells: [{ value: 3, dCol: 0, dRow: 0 }],
     })
+    expect(state.fallingBlock?.cells).not.toBe(queue[0].cells)
   })
 })
 
@@ -238,16 +261,16 @@ describe('spawnNextBlock (Issue #71 はみ出しとの共存)', () => {
     for (let r = 0; r < state.rows; r++) {
       for (let c = 0; c < state.cols; c++) state.board[r][c] = 6
     }
-    state.overflowBlock = { value: 2, col: 0 }
+    state.overflowCells = [{ value: 2, col: 0, row: -1 }]
     expect(spawnNextBlock(state, () => 0.99)).toBe(true)
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
     expect(state.fallingBlock?.value).toBe(3)
   })
 
-  it('SPN-03: スポーンは既存の overflowBlock を消したり上書きしたりしない', () => {
+  it('SPN-03: スポーンは既存の overflowCells を消したり上書きしたりしない', () => {
     const state = makeState()
-    state.overflowBlock = { value: 3, col: 2 }
+    state.overflowCells = [{ value: 3, col: 2, row: -1 }]
     expect(spawnNextBlock(state, () => 0.99)).toBe(true)
-    expect(state.overflowBlock).toEqual({ value: 3, col: 2 })
+    expect(state.overflowCells).toEqual([{ value: 3, col: 2, row: -1 }])
   })
 })

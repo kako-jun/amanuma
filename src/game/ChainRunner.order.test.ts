@@ -23,6 +23,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BlockValue, BoardCell, GameState } from '../types/GameState'
 import { GRAVITY_STEP_DELAY_MS, runChain } from './ChainRunner'
+import { singleCellPiece } from './piece'
 
 function makeState(rows: string[]): GameState {
   const cols = rows[0]?.length ?? 0
@@ -40,7 +41,7 @@ function makeState(rows: string[]): GameState {
     rows: rows.length,
     board,
     fallingBlock: null,
-    nextBlocks: [1, 2],
+    nextBlocks: [singleCellPiece(1), singleCellPiece(2)],
     score: 0,
     chainCount: 0,
     status: 'playing',
@@ -504,7 +505,7 @@ describe('runChain 重力ステップ順序 (Issue #107, フェイクタイマ�
   it('CHN-16: はみ出しの沈み込みも runChain では 1 セルずつ段階的に進む', async () => {
     // CHN-02 と同じ盤面: col1 の 3+4 が消え、はみ出し 6 が最下段まで沈む。
     const state = makeState(['...', '.3.', '.4.', '...'])
-    state.overflowBlock = { value: 6, col: 1 }
+    state.overflowCells = [{ value: 6, col: 1, row: -1 }]
     const promise = runChain(state, {
       stepDelayMs: STEP_MS,
       gravityStepDelayMs: GRAVITY_MS,
@@ -516,7 +517,7 @@ describe('runChain 重力ステップ順序 (Issue #107, フェイクタイマ�
     expect(state.board[2][1]).toBeNull()
     // gravity 前 delay の解決でステップ 1: はみ出しは row0 に入っただけ。
     await vi.advanceTimersByTimeAsync(STEP_MS)
-    expect(state.overflowBlock).toBeNull()
+    expect(state.overflowCells ?? []).toEqual([])
     expect(state.board[0][1]).toBe(6)
     expect(tracker.resolved).toBe(false)
     // 残り 3 ステップで最下段へ。最後のステップ直後はまだ未解決。
@@ -528,6 +529,6 @@ describe('runChain 重力ステップ順序 (Issue #107, フェイクタイマ�
 
     const result = await promise
     expect(result).toEqual({ totalClears: 2, chainLevel: 1 })
-    expect(state.overflowBlock).toBeNull()
+    expect(state.overflowCells ?? []).toEqual([])
   })
 })

@@ -17,7 +17,12 @@
  * 瞬間に着水スプラッシュが出る ({@link enteredWater})。
  */
 import type { GameState } from '../types/GameState'
-import { generateBlockValue } from './randomBlocks'
+import {
+  anchorCellValue,
+  generatePiece,
+  pieceMaxDRow,
+  pieceSpawnColumn,
+} from './piece'
 
 /** Next キューに保持するブロック数 (次に落ちるブロックとその次のブロック)。 */
 export const NEXT_QUEUE_LENGTH = 2
@@ -78,15 +83,19 @@ export function spawnNextBlock(
   // initWithState 等で任意局面 (キュー長不足) が渡された場合に落とさない
   // ための防御であり、通常経路では発火しない (方針は docs/architecture.md
   // 「スポーンと Next キュー」参照)。
-  const first = state.nextBlocks[0] ?? generateBlockValue(rng)
-  const second = state.nextBlocks[1] ?? generateBlockValue(rng)
+  const first = state.nextBlocks[0] ?? generatePiece(rng)
+  const second = state.nextBlocks[1] ?? generatePiece(rng)
   state.fallingBlock = {
-    value: first,
-    col: spawnColumn(state.cols),
-    row: SPAWN_ROW,
+    value: anchorCellValue(first.cells),
+    // スポーン列・行はピース全体が盤面の横幅に収まり、ピースの底面が
+    // 1 セルピースと同じ高さ (底面 = board y=-1) でホバーするように
+    // 決める (Issue #110)。
+    col: pieceSpawnColumn(state.cols, first.cells, spawnColumn(state.cols)),
+    row: SPAWN_ROW - pieceMaxDRow(first.cells),
     velocity: 0,
+    cells: first.cells.map(cell => ({ ...cell })),
   }
-  state.nextBlocks = [second, generateBlockValue(rng)]
+  state.nextBlocks = [second, generatePiece(rng)]
   return true
 }
 
@@ -97,6 +106,10 @@ export function spawnNextBlock(
  * スポーン直後 (row = SPAWN_ROW) は中心がまだ上空にあるため false で、
  * 復元された落下中ブロック (既に水中) でも prevRow を初期値として
  * 渡せば誤発火しない。
+ *
+ * Issue #110: 多セルピースでは呼び出し側がアンカー行ではなくピースの
+ * 最も下のセルの行 (`fallingLowestRow`) を渡す。1 セルピースでは
+ * 従来と同一になる。
  */
 export function enteredWater(prevRow: number, nextRow: number): boolean {
   return prevRow < WATER_ENTRY_ROW && nextRow >= WATER_ENTRY_ROW
