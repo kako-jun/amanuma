@@ -231,6 +231,12 @@ export class VersusScene extends Container {
         case 'hardDrop':
           this.p1.tryHardDrop()
           break
+        case 'rotateLeft':
+          this.p1.tryRotate('left')
+          break
+        case 'rotateRight':
+          this.p1.tryRotate('right')
+          break
         case 'togglePause':
           this.p1.togglePause()
           this.p2.togglePause()
@@ -267,6 +273,12 @@ export class VersusScene extends Container {
             break
           case 'hardDrop':
             this.p1.tryHardDrop()
+            break
+          case 'rotateLeft':
+            this.p1.tryRotate('left')
+            break
+          case 'rotateRight':
+            this.p1.tryRotate('right')
             break
         }
       }

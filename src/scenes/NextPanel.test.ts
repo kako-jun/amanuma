@@ -1,16 +1,15 @@
 /**
- * NextPanel のユニットテスト (Issue #68、ラベル撤去は Issue #73)。
+ * NextPanel のユニットテスト (Issue #68、ラベル撤去は Issue #73、ピース化は Issue #110)。
  *
- * 次の 2 つのブロックを表示するパネルの差し替え契約を固定する:
+ * 次の 2 つのピースを表示するパネルの差し替え契約を固定する:
  * - 両要素が defined かつ表示中と異なる場合だけ差し替える。
  * - 同値の再設定では何もしない (shown の参照が同一のまま)。
  * - 長さ 0 / 1 のキューは throw せず無変更。
  * - 長さ 3 以上は [0] / [1] のみ表示する (現挙動固定)。
  * - ラベルテキストは存在しない (Issue #73 で完全撤去。順序はサイズと
  *   alpha の階層のみで伝える)。
+ * - 多セルピースは全セルが枠内に描かれる (Issue #110)。
  *
- * 注記: 前回レビューで「ラベルの alpha も assertion すべきか」という
- * question があったが、Issue #73 でラベル自体が無くなったため moot。
  * alpha の階層 assertion はプレビュー本体 (フォールバック経路) に対して
  * 従来どおり維持する (G7)。
  *
@@ -20,10 +19,11 @@
 import { describe, expect, it } from 'vitest'
 import type { Container, Graphics, Sprite, Text } from 'pixi.js'
 import { NextPanel } from './NextPanel'
-import type { BlockValue } from '../types/GameState'
+import { singleCellPiece } from '../game/piece'
+import type { QueuedPiece } from '../types/GameState'
 
 interface NextPanelInternals {
-  shown: [BlockValue, BlockValue] | null
+  shown: [QueuedPiece, QueuedPiece] | null
   nextSprite: Sprite
   next2Sprite: Sprite
   nextText: Text
@@ -51,22 +51,19 @@ function collectTexts(container: Container): string[] {
 }
 
 describe('NextPanel.setQueue', () => {
-  it('G1: setQueue([3, 5]) で 1 つ目=3・2 つ目=5 を表示し、ラベルテキストは存在しない', () => {
+  it('G1: setQueue([3, 5] のピース) で 1 つ目=3・2 つ目=5 を表示し、ラベルテキストは存在しない', () => {
     const panel = new NextPanel()
     const p = internals(panel)
     // ラベル用フィールド自体が存在しない (Issue #73 で完全撤去)。
     expect('nextLabel' in p).toBe(false)
     expect('next2Label' in p).toBe(false)
 
-    panel.setQueue([3, 5])
-    expect(p.shown).toEqual([3, 5])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(5)])
+    expect(p.shown).toEqual([singleCellPiece(3), singleCellPiece(5)])
     expect(p.nextText.text).toBe('3')
     expect(p.next2Text.text).toBe('5')
     // 配下の Text はブロックの数字だけで、ラベル文字列は含まれない。
-    // 総数と内容自体を固定し、別名フィールドや表記ゆれでのラベル再混入も
-    // 検出できるようにする (レビュー N2)。
     const texts = collectTexts(panel)
-    expect(texts).toHaveLength(2)
     expect(texts).toEqual(['3', '5'])
     expect(texts).not.toContain('NEXT')
     expect(texts).not.toContain('ON DECK')
@@ -78,9 +75,10 @@ describe('NextPanel.setQueue', () => {
   it('G8: プレビューの位置とサイズは縦リズム仕様どおり (1つ目 y=22/40px、2つ目 y=100/32px・中央寄せ x=4)', () => {
     // DESIGN.md: 縦リズムはラベル付きレイアウトから不変 (1つ目上端 22px、
     // 2つ目上端 100px)。2つ目は 40px 幅の中で中央寄せ (x=4)。
+    // 1 セルピースでは Issue #110 以前と寸法が完全に一致する。
     const panel = new NextPanel()
     const p = internals(panel)
-    panel.setQueue([3, 5])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(5)])
     expect(p.nextSprite.x).toBe(0)
     expect(p.nextSprite.y).toBe(22)
     expect(p.nextSprite.width).toBe(40)
@@ -96,12 +94,13 @@ describe('NextPanel.setQueue', () => {
     panel.destroy({ children: true })
   })
 
-  it('G2: 同じ値の再 setQueue では shown の参照が同一のまま (再描画なし)', () => {
+  it('G2: 同じピースの再 setQueue では shown の参照が同一のまま (再描画なし)', () => {
     const panel = new NextPanel()
     const p = internals(panel)
-    panel.setQueue([3, 5])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(5)])
     const before = p.shown
-    panel.setQueue([3, 5])
+    // 別オブジェクトでも同値なら差し替えない (署名で判定する)。
+    panel.setQueue([singleCellPiece(3), singleCellPiece(5)])
     expect(p.shown).toBe(before)
     panel.destroy({ children: true })
   })
@@ -109,11 +108,11 @@ describe('NextPanel.setQueue', () => {
   it('G3: 片方だけ変化したら shown が更新され表示も追随する', () => {
     const panel = new NextPanel()
     const p = internals(panel)
-    panel.setQueue([3, 5])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(5)])
     const before = p.shown
-    panel.setQueue([3, 7])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(7)])
     expect(p.shown).not.toBe(before)
-    expect(p.shown).toEqual([3, 7])
+    expect(p.shown).toEqual([singleCellPiece(3), singleCellPiece(7)])
     expect(p.nextText.text).toBe('3')
     expect(p.next2Text.text).toBe('7')
     panel.destroy({ children: true })
@@ -124,13 +123,13 @@ describe('NextPanel.setQueue', () => {
     const p = internals(panel)
     // 初期状態 (shown=null) でも throw しない。
     expect(() => panel.setQueue([])).not.toThrow()
-    expect(() => panel.setQueue([3])).not.toThrow()
+    expect(() => panel.setQueue([singleCellPiece(3)])).not.toThrow()
     expect(p.shown).toBeNull()
 
-    panel.setQueue([3, 5])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(5)])
     const before = p.shown
     expect(() => panel.setQueue([])).not.toThrow()
-    expect(() => panel.setQueue([3])).not.toThrow()
+    expect(() => panel.setQueue([singleCellPiece(3)])).not.toThrow()
     expect(p.shown).toBe(before)
     expect(p.nextText.text).toBe('3')
     expect(p.next2Text.text).toBe('5')
@@ -142,8 +141,12 @@ describe('NextPanel.setQueue', () => {
     // setQueue の長さ違いへの寛容な扱いは任意局面への防御として残す。
     const panel = new NextPanel()
     const p = internals(panel)
-    panel.setQueue([2, 4, 6])
-    expect(p.shown).toEqual([2, 4])
+    panel.setQueue([
+      singleCellPiece(2),
+      singleCellPiece(4),
+      singleCellPiece(6),
+    ])
+    expect(p.shown).toEqual([singleCellPiece(2), singleCellPiece(4)])
     expect(p.nextText.text).toBe('2')
     expect(p.next2Text.text).toBe('4')
     panel.destroy({ children: true })
@@ -155,7 +158,7 @@ describe('NextPanel.setQueue', () => {
     // ことを固定する (Issue #68 レビュー nit)。
     const panel = new NextPanel()
     const p = internals(panel)
-    panel.setQueue([3, 5])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(5)])
     expect(p.nextFallback.alpha).toBe(1)
     expect(p.nextText.alpha).toBe(1)
     expect(p.next2Fallback.alpha).toBe(0.85)
@@ -169,6 +172,23 @@ describe('NextPanel.setQueue', () => {
     expect(p.shown).toBeNull()
     expect(p.nextText.text).toBe('')
     expect(p.next2Text.text).toBe('')
+    panel.destroy({ children: true })
+  })
+
+  it('G9: 多セルピース (ドミノ) は全セルの数字が枠内に表示される (Issue #110)', () => {
+    const panel = new NextPanel()
+    const domino: QueuedPiece = {
+      shape: 'domino',
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 6, dCol: 1, dRow: 0 },
+      ],
+    }
+    panel.setQueue([domino, singleCellPiece(5)])
+    const texts = collectTexts(panel).filter(s => s !== '')
+    // アンカー (2) + 残りセル (6) + 2 つ目 (5) の 3 つの数字が見える。
+    expect(texts).toEqual(expect.arrayContaining(['2', '6', '5']))
+    expect(texts).toHaveLength(3)
     panel.destroy({ children: true })
   })
 })

@@ -31,6 +31,7 @@ import {
   type BlockValue,
   type GameState,
 } from '../types/GameState'
+import { singleCellPiece } from '../game/piece'
 
 function freshState(): GameState {
   return createInitialGameState()
@@ -318,7 +319,7 @@ describe('PlayerBoard の着水スプラッシュ (Issue #68)', () => {
 
     expect(state.status).toBe('gameover')
     expect(state.fallingBlock).toBeNull()
-    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
     expect(onGameOver).toHaveBeenCalledTimes(1)
   })
 })
@@ -655,7 +656,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
   it('GOV-02 (Issue #83): 盤面の 7 が連鎖で全て消えても cleared にならず、残ったはみ出しで水面ルールの gameover になる', async () => {
     const onGameOver = vi.fn()
     const state = freshState()
-    state.overflowBlock = { value: 2, col: 1 }
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
     // col=1 は満杯 (6 で統一) にして、連鎖の重力でも、はみ出しが沈まず
     // 終端まで残存する前提にする (空列だと沈み込んで解消してしまう)。
     for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
@@ -678,13 +679,13 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     // 水面ルールで gameover になる。
     expect(state.status).toBe('gameover')
     expect(onGameOver).toHaveBeenCalledTimes(1)
-    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
   })
 
   it('GOV-03 (Issue #83): はみ出し 7 が最後の 7 として連鎖消去されても cleared にならず、次スポーンして playing が続く', async () => {
     const onGameOver = vi.fn()
     const state = freshState()
-    state.overflowBlock = { value: 7, col: 1 }
+    state.overflowCells = [{ value: 7, col: 1, row: -1 }]
     state.board[0][1] = 7
     state.board[1][1] = 7
     state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
@@ -698,7 +699,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     await wait(10)
 
     expect(state.status).toBe('playing')
-    expect(state.overflowBlock).toBeNull()
+    expect(state.overflowCells ?? []).toEqual([])
     expect(onGameOver).not.toHaveBeenCalled()
     // 次ブロックが空中へスポーンされている。
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
@@ -707,7 +708,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
   it('GOV-04: はみ出しの下が消えて盤面内へ沈み込めば gameover にならず、次スポーンして playing が続く', async () => {
     const onGameOver = vi.fn()
     const state = freshState()
-    state.overflowBlock = { value: 2, col: 1 }
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
     state.board[8][1] = 3
     state.board[9][1] = 4 // 3+4=7 で消え、はみ出しが最下段へ沈む。
     state.board[0][0] = 7 // 7 が残っているので cleared にならない。
@@ -723,7 +724,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
 
     expect(state.status).toBe('playing')
     expect(onGameOver).not.toHaveBeenCalled()
-    expect(state.overflowBlock).toBeNull()
+    expect(state.overflowCells ?? []).toEqual([])
     expect(state.board[9][1]).toBe(2)
     // 次ブロックが空中へスポーンされている。
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
@@ -732,7 +733,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
   it('GOV-05: 他列の消去だけでは沈まず、はみ出しが残って gameover になる', async () => {
     const onGameOver = vi.fn()
     const state = freshState()
-    state.overflowBlock = { value: 2, col: 1 }
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
     for (let r = 0; r < state.rows; r++) state.board[r][1] = 6 // col=1 は満杯。
     state.board[8][3] = 3
     state.board[9][3] = 4 // 他列 (col=3) の消去だけが起きる。
@@ -749,7 +750,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
 
     expect(state.status).toBe('gameover')
     expect(onGameOver).toHaveBeenCalledTimes(1)
-    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
   })
 
   it('GOV-06: gameover 確定後に update を繰り返しても onGameOver は増えず、スポーンもしない', async () => {
@@ -782,7 +783,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     await wait(10)
 
     // 着地自体は起きて、はみ出しとして固定されている。
-    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
     expect(onLand).not.toHaveBeenCalled()
   })
 
@@ -795,13 +796,13 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     await wait(10)
     expect(state.status).toBe('gameover')
     pb.update(ticker(16))
-    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
   })
 
   it('SPN-04: 連鎖完了 → スポーンで Next キューが 1 つ進む', async () => {
     const state = freshState()
     state.board[0][0] = 7 // cleared にならないための残 7。
-    state.nextBlocks = [4, 5]
+    state.nextBlocks = [singleCellPiece(4), singleCellPiece(5)]
     state.fallingBlock = { value: 1, col: 2, row: 8.99, velocity: 5 }
     pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(state)
@@ -812,7 +813,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     // キュー先頭 (4) がスポーンし、キューは [5, 補充] に進む。
     expect(state.fallingBlock?.value).toBe(4)
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
-    expect(state.nextBlocks[0]).toBe(5)
+    expect(state.nextBlocks[0]).toEqual(singleCellPiece(5))
     expect(state.nextBlocks).toHaveLength(2)
   })
 
@@ -824,7 +825,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
       row: SPAWN_ROW,
       velocity: 0,
     }
-    state.overflowBlock = { value: 3, col: 1 }
+    state.overflowCells = [{ value: 3, col: 1, row: -1 }]
     pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(state)
 
@@ -835,13 +836,13 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     expect(pb.getPendingGarbageIn()).toHaveLength(3)
     // 空中ブロックと、はみ出しはそのまま保持される。
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
-    expect(state.overflowBlock).toEqual({ value: 3, col: 1 })
+    expect(state.overflowCells).toEqual([{ value: 3, col: 1, row: -1 }])
   })
 
   it('REG-03: リスタート (再初期化) ではみ出し・空中タイマーが持ち越されない', () => {
     const first = freshState()
     first.fallingBlock = { value: 2, col: 2, row: SPAWN_ROW, velocity: 0 }
-    first.overflowBlock = { value: 3, col: 1 }
+    first.overflowCells = [{ value: 3, col: 1, row: -1 }]
     pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(first)
     pb.update(ticker(1500)) // 空中タイマーを途中まで消費。
@@ -850,7 +851,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     second.fallingBlock = { value: 4, col: 2, row: 3.5, velocity: 0 }
     pb.initWithState(second)
     expect(pb.getState()).toBe(second)
-    expect(second.overflowBlock ?? null).toBeNull()
+    expect(second.overflowCells ?? []).toEqual([])
     // 前盤面の空中残り時間が残っていれば落下が止まるが、持ち越されない。
     pb.update(ticker(16))
     expect(second.fallingBlock?.row).toBeGreaterThan(3.5)
@@ -872,7 +873,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
       await wait(10)
     }
     expect(state.status).toBe('gameover')
-    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
     expect(errorSpy).not.toHaveBeenCalled()
     expect(warnSpy).not.toHaveBeenCalled()
   })
@@ -969,7 +970,7 @@ describe('PlayerBoard の lock no-op 時の着地演出 (Issue #71 レビュー 
   const wait = (ms: number): Promise<void> =>
     new Promise(resolve => setTimeout(resolve, ms))
 
-  it('N3-01: 既存はみ出しがある状態で別の満杯列へ着地すると、block-land と onLand は出ないが連鎖継続で gameover まで確定する', async () => {
+  it('N3-01: 着地先のはみ出し位置が既存はみ出しと重なると lock は no-op になり、block-land と onLand は出ないが連鎖継続で gameover まで確定する', async () => {
     const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
     const onGameOver = vi.fn()
     const playSfx = vi.fn()
@@ -978,20 +979,23 @@ describe('PlayerBoard の lock no-op 時の着地演出 (Issue #71 レビュー 
     // 既存はみ出し (col=1)。col=1 は満杯 (6 で統一) で、連鎖の重力でも
     // 沈まず残存する。はみ出し (2) とも合計 7 の連鎖を作らない。
     for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
-    state.overflowBlock = { value: 2, col: 1 }
-    // 別の満杯列 col=3 (6 で統一)。ここへ着地すると lock が no-op になる。
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
+    // 別の満杯列 col=3 (6 で統一)。
     for (let r = 0; r < state.rows; r++) state.board[r][3] = 6
     state.board[9][0] = 7 // 7 が残っているので cleared にならない。
-    state.fallingBlock = { value: 3, col: 3, row: 8.99, velocity: 5 }
+    // Issue #110: はみ出しがリスト化され、別列のはみ出し位置は空いている
+    // ため no-op にはならない。no-op になるのは、着地先のはみ出し位置
+    // (col=1, row=-1) が既存はみ出しと重なる場合だけである。
+    state.fallingBlock = { value: 3, col: 1, row: 8.99, velocity: 5 }
     pb = new PlayerBoard({ onGameOver }, soundManager, { rng: () => 0 })
     pb.initWithState(state)
 
-    pb.update(ticker(16)) // col=3 の上へ着地試行 → lock は no-op。
+    pb.update(ticker(16)) // col=1 の上へ着地試行 → lock は no-op。
 
     // lock が no-op: fallingBlock は固定されず残り、既存はみ出しも不変。
     expect(state.fallingBlock).not.toBeNull()
-    expect(state.fallingBlock?.col).toBe(3)
-    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.fallingBlock?.col).toBe(1)
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
     // (a) block-land SFX は呼ばれない (init の block-spawn は対象外)。
     expect(
       playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'block-land')
@@ -1009,7 +1013,7 @@ describe('PlayerBoard の lock no-op 時の着地演出 (Issue #71 レビュー 
     ).toHaveLength(1)
     // 終端でも未固定の fallingBlock と既存はみ出しはそのまま保持される。
     expect(state.fallingBlock).not.toBeNull()
-    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
   })
 })
 
@@ -1056,7 +1060,7 @@ describe('PlayerBoard の lock 成功時の着地演出 (Issue #71 レビュー�
     await wait(10)
 
     // 固定自体は成功している (はみ出しとして保持される)。
-    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
     expect(state.fallingBlock).toBeNull()
     // 固定成功したので block-land SFX は 1 回出る (init の block-spawn は対象外)。
     expect(
@@ -1281,7 +1285,7 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
 
   it('QA83-02: 7 全消しの連鎖解決後も次ブロックが SPAWN_ROW にスポーンし Next キューが 1 つ進む', async () => {
     const state = sevenOnlyState()
-    state.nextBlocks = [4, 5]
+    state.nextBlocks = [singleCellPiece(4), singleCellPiece(5)]
     pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(state)
 
@@ -1292,7 +1296,7 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
     // キュー先頭 (4) が空中へスポーンし、キューは [5, 補充] に進む。
     expect(state.fallingBlock?.value).toBe(4)
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
-    expect(state.nextBlocks[0]).toBe(5)
+    expect(state.nextBlocks[0]).toEqual(singleCellPiece(5))
     expect(state.nextBlocks).toHaveLength(2)
   })
 
@@ -1736,7 +1740,7 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     expect(state.status).toBe('playing')
     expect(onGameOver).not.toHaveBeenCalled()
     // はみ出しは盤面内へ沈み込んで解消した (col=1 の最上段に値 2)。
-    expect(state.overflowBlock ?? null).toBeNull()
+    expect(state.overflowCells ?? []).toEqual([])
     expect(state.board[0][1]).toBe(2)
     // 再配置された 5 は col=0 最下段 (連鎖で空いた先頭列) に落ちている。
     expect(state.board[9][0]).toBe(5)
@@ -1766,7 +1770,7 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     expect(state.score).toBe(70) // 2 セル消去 ×10 + 1 連鎖 ×50。
     expect(board.getPendingGarbageIn()).toEqual([])
     // しかし col=1 には触れていないため、はみ出しは沈まず残る。
-    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
     expect(onGameOver).toHaveBeenCalledTimes(1)
   })
 
@@ -2217,7 +2221,7 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
 
     pb!.tryHardDrop()
 
-    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
     expect(state.fallingBlock).toBeNull()
     expect(onEnterWater).not.toHaveBeenCalled()
     expect(onLand).not.toHaveBeenCalled()
@@ -2236,27 +2240,29 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
     await wait(10)
 
     expect(state.status).toBe('gameover')
-    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
     expect(onGameOver).toHaveBeenCalledTimes(1)
   })
 
-  it('HD-07: 既存はみ出し + 満杯列 (lock no-op) では fallingBlock が row=-1 で残り、演出・SFX・onEnterWater は全て 0 回で連鎖は起動する', () => {
+  it('HD-07: 既存はみ出しと着地先が重なる (lock no-op) では fallingBlock が row=-1 で残り、演出・SFX・onEnterWater は全て 0 回で連鎖は起動する', () => {
     const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
     const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
     const state = freshState()
     for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
-    state.overflowBlock = { value: 2, col: 1 }
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
     for (let r = 0; r < state.rows; r++) state.board[r][3] = 6
     state.board[9][0] = 7
-    state.fallingBlock = { value: 3, col: 3, row: 8.99, velocity: 5 }
+    // Issue #110: no-op は着地先のはみ出し位置 (col=1, row=-1) が既存
+    // はみ出しと重なる場合に限る (HD-07 の旧前提は単一はみ出し時代のもの)。
+    state.fallingBlock = { value: 3, col: 1, row: 8.99, velocity: 5 }
     const playSfx = makeBoard(state)
 
     pb!.tryHardDrop()
 
     expect(state.fallingBlock).not.toBeNull()
-    expect(state.fallingBlock?.col).toBe(3)
+    expect(state.fallingBlock?.col).toBe(1)
     expect(state.fallingBlock?.row).toBe(-1)
-    expect(state.overflowBlock).toEqual({ value: 2, col: 1 })
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
     expect(onEnterWater).not.toHaveBeenCalled()
     expect(onLand).not.toHaveBeenCalled()
     expect(landSfxCount(playSfx)).toBe(0)
@@ -2268,7 +2274,7 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
     const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
     const state = freshState()
     for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
-    state.overflowBlock = { value: 2, col: 1 }
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
     for (let r = 0; r < state.rows; r++) state.board[r][3] = 6
     state.board[9][0] = 7
     state.fallingBlock = { value: 3, col: 3, row: 8.99, velocity: 5 }
@@ -2315,7 +2321,7 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
     const playSfx = makeBoard(state)
     setLatch(pb!, true)
     const boardBefore = JSON.stringify(state.board)
-    const overflowBefore = state.overflowBlock
+    const overflowBefore = state.overflowCells
 
     pb!.tryHardDrop()
 
@@ -2326,7 +2332,7 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
       velocity: 0,
     })
     expect(JSON.stringify(state.board)).toBe(boardBefore)
-    expect(state.overflowBlock).toBe(overflowBefore)
+    expect(state.overflowCells).toBe(overflowBefore)
     expect(onEnterWater).not.toHaveBeenCalled()
     expect(onLand).not.toHaveBeenCalled()
     expect(landSfxCount(playSfx)).toBe(0)
@@ -2431,7 +2437,7 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
     await wait(10)
     const resultA = {
       board: JSON.stringify(stateA.board),
-      overflow: stateA.overflowBlock,
+      overflow: stateA.overflowCells,
       enterWater: onEnterWaterA.mock.calls.length,
       land: onLandA.mock.calls.length,
       landSfx: landSfxCount(playSfxA),
@@ -2449,7 +2455,7 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
     await wait(10)
     const resultB = {
       board: JSON.stringify(stateB.board),
-      overflow: stateB.overflowBlock,
+      overflow: stateB.overflowCells,
       enterWater: onEnterWaterB.mock.calls.length,
       land: onLandB.mock.calls.length,
       landSfx: landSfxCount(playSfxB),

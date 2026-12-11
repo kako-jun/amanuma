@@ -272,6 +272,12 @@ export class GameScene {
       case 'hardDrop':
         this.board.tryHardDrop()
         break
+      case 'rotateLeft':
+        this.board.tryRotate('left')
+        break
+      case 'rotateRight':
+        this.board.tryRotate('right')
+        break
       case 'togglePause':
         this.board.togglePause()
         break
@@ -308,6 +314,12 @@ export class GameScene {
         break
       case 'hardDrop':
         this.board.tryHardDrop()
+        break
+      case 'rotateLeft':
+        this.board.tryRotate('left')
+        break
+      case 'rotateRight':
+        this.board.tryRotate('right')
         break
     }
   }
