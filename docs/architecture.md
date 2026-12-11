@@ -69,6 +69,8 @@ src/
 │   ├── scoreDisplay.ts     # ニキシー管表示の純粋ロジック (数字 / 経過時間の整形、差分の表示窓、ユニット寸法。scoreGainForClear を再エクスポート, Issue #109)
 │   ├── randomBlocks.ts     # 1〜7 のブロック生成 (7 は 2%、1〜6 は残り 98% を等分)
 │   ├── piece.ts            # ピースモデル (形・出現率・生成・回転・落下セル列挙) (Issue #110)
+│   ├── lockDelay.ts        # ロックディレイの純粋関数群 (接地判定・タイマー進行・復元導出、LOCK_DELAY_MS) (Issue #141)
+│   ├── rotationAnimation.ts # 回転アニメーションの描画専用補間計算 (回転検知・相対角・オフセット回転、ROTATION_ANIMATION_MS) (Issue #141)
 │   └── spawn.ts            # スポーン処理の一本化 + Next キュー進行 + 着水判定 enteredWater (Issue #68)
 ├── input/                  # Issue #20
 │   ├── KeyboardManager.ts  # キーマップ → KeyboardCommand へ変換、handler に通知
@@ -315,7 +317,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 1. `state.status !== 'playing'` または `isChaining` なら描画のみ。
 2. `fallingBlock` が空中フェーズ (Issue #71) なら物理を進めずタイマーだけ減らす (下記「空中フェーズ」参照)。落下フェーズなら `stepUnderwaterPhysics(state, deltaMS)` で物理を進める。
 3. `findLandingRow(state)` で着地 row (アンカー行) を取得し、アンカー行 (`fallingBlock.row`) がそれ以上なら着地と判定。満杯列では着地 row は負になり得る (はみ出し着地)。
-4. 着地時は row をスナップして `lockFallingBlock(state)` → `runChain()` を起動 (`isChaining = true`)。
+4. 着地時は即固定せず、ロックディレイ (Issue #141、下記「ロックディレイと回転アニメーション」参照) が始まる: 着地音・着地演出はこの着地の瞬間に発火し、タイマー (`LOCK_DELAY_MS` = 500ms) が尽きてから row をスナップして `lockFallingBlock(state)` → `runChain()` を起動 (`isChaining = true`) する従来の固定パスへ進む。
 5. `runChain` が解決したら:
    - 水面ルール (Issue #71): はみ出しセル (`state.overflowCells`) が 1 つでも残っていれば `state.status = 'gameover'`。合計 7 の消去は得点のみで、ターゲット 7 全消しでは終了しない (Issue #83 でスコア制に是正し、`cleared` 遷移は撤去)。
    - どちらでもなければ `spawnNextBlock(state)` (`src/game/spawn.ts`) でスポーンする: Next キュー `state.nextBlocks` (常に 2 個、`NEXT_QUEUE_LENGTH = 2`。[0] = 次に落ちるピース、[1] = その次) の先頭ピースを新しい `fallingBlock` にセットし、キューを 1 つ進めて末尾を `generatePiece()` で補充する。スポーンは空中へ常に行うため、スポーン不能による `gameover` は無い。
@@ -389,9 +391,22 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 - **ピースモデル** (`src/game/piece.ts`): `FallingBlock` はアンカー (`col` / `row` / `velocity` / `value` = アンカーセルの値) に加え、セル集合 `cells: { value, dCol, dRow }[]` (アンカーからの相対オフセット) を持つ。`cells` を持たない `fallingBlock` は 1 セルピースとして解釈する (`fallingCells()` が単一アンカーセルへフォールバックする)。形は `PieceShape` (single / domino / l / j / straight) で、既定の向きのオフセット表 `SHAPE_CELL_OFFSETS` と出現率 `PIECE_SHAPE_WEIGHTS` (single 50% / domino 20% / 3 セル各 10%) は `piece.ts` の定数が唯一の定義場所。`generatePiece(rng)` が形を抽選し、セルごとに `generateBlockValue(rng)` で値を引く。
 - **移動・着地の一般化** (`src/game/board.ts`): `canMoveFallingTo` は全セルを対象列で検証する (行は従来通り floor / ceil の両方)。`findLandingRow` はピースが跨ぐ列ごとに「その列で一番下のセル」が当たる位置を求め、最小の (= 最初に接する) アンカー行を返す。`lockFallingBlock` はセルごとに盤面 / はみ出しへ振り分ける (上記「はみ出しセル」参照)。
-- **回転** (`rotateFallingBlock(state, direction)`、`src/game/piece.ts` の純粋関数): オフセットをアンカー中心に 90° 回転 (CW: `(dCol, dRow) → (-dRow, dCol)`)。全セルが列範囲内・盤面行未満で、確定済みセルと重ならなければ成立。水面より上 (row < 0) は重なり判定の対象外。不成立ならアンカー列キック `[0, -1, +1]` の順に試し、全滅なら state を変えずに失敗を返す。入力はキーボード Z (左) / X (右) とタッチの 2 本指ひねり (累積 ±45°、`src/input/TouchManager.ts`)。空中フェーズでも回転でき、タイマーはリセットされない。
+- **回転** (`rotateFallingBlock(state, direction)`、`src/game/piece.ts` の純粋関数): オフセットをアンカー中心に 90° 回転 (CW: `(dCol, dRow) → (-dRow, dCol)`)。全セルが列範囲内・盤面行未満で、確定済みセルと重ならなければ成立。水面より上 (row < 0) は重なり判定の対象外。不成立ならアンカー列キック `[0, -1, +1]` の順に試し、全滅なら state を変えずに失敗を返す。入力はキーボード Z (左) / X (右) とタッチの 2 本指ひねり (累積 ±45°、`src/input/TouchManager.ts`)。空中フェーズでも回転でき、タイマーはリセットされない。Issue #141 で、可否は回転後の最終配置のみで判定すること (掃引経路は判定しない) を明記し、描画側に 100ms の回転アニメーションを追加した (下記「ロックディレイと回転アニメーション」参照)。
 - **物理・描画**: 水中物理は従来通りアンカー (`row` / `velocity`) だけを進める。着水判定 (`enteredWater`) はピースの一番下のセルの行で判定する。`BoardRenderer` は落下ピースの全セルをはみ出しセルと同様にガラスブロック + 数字で描き、着地セルの visual はピース全体が rigid に沈み込むようアンカーの補間状態からセルごとの差分を足して引き継ぐ。テキストプールは実際の描画数 (占有盤面セル + はみ出し + 落下ピースのセル + 保留お邪魔) ちょうどまで拡張される。
 - **対戦**: 両プレイヤーとも同じスポーン経路 (`spawnNextBlock`) でピースを引く。P2 は自動落下のみで回転コマンドは発行されない。保留お邪魔は従来通り 1 セルずつ盤面へ落ち、確定したセルは通常セルとして扱われる (保留中は着地・連鎖・水面の各判定に参加しない)。
+
+### ロックディレイと回転アニメーション (Issue #141)
+
+着地の即時固定を廃止し、テトリス式のロックディレイと、それに伴う回転の判定・アニメーションの整理を行った。計算は純粋モジュール 2 本 (`src/game/lockDelay.ts` / `src/game/rotationAnimation.ts`) に寄せ、ランタイム状態は `PlayerBoard` が保持する (GameState には持たせない)。
+
+- **純粋モジュール `lockDelay.ts`**: 定数 `LOCK_DELAY_MS = 500` と、GameState と「残り時間 (プリミティブ)」だけに依存する純粋関数群。`isPieceGrounded(state)` は従来の即時固定パスと同一の判定 (`findLandingRow` が求まり、アンカー行が着地行以上) で接地を判定する (水中物理で row が振動して一時的に着地行を下回れば「浮いた」扱い)。`stepLockDelay(state, remainingMs, deltaMs)` がタイマーの始動 (`justGrounded`、始動ステップでは残り時間を減らさない)・進行・満了 (`expired`)・浮上時のキャンセルを返し、`refreshLockDelayOnAction(state, remainingMs)` が接地中の成功した移動・回転後の値 (接地したままなら全量リセット = 上限なし、支えを失えば null = キャンセル) を返す。負・非有限の `deltaMs` は 0 として扱う防御を含む。
+- **タイマーの保持場所**: `PlayerBoard` のランタイム状態 `lockDelayRemainingMs` / `lockDelayBlock` (対象ブロック参照) / `lockDelayClickPending` (復元時の着地フィードバック未発火フラグ)。空中フェーズタイマー `airPhaseRemainingMs` と同じ扱いで、**GameState には持たせない**ため gameStateCodec の形式は不変。対象ブロック参照への束縛は fast-fall ラッチ (Issue #105) と同じ考え方で、ブロックが差し替わったら update 側の照合で持ち越しを解除し、スポーン継続・初期化・破棄でも `clearLockDelay()` する。タイマーの進行は `update` 内 (`status='playing'` かつ非連鎖時のみ進む経路) でのみ行うため、**ポーズ中はタイマーも自然に止まる**。
+- **着地 (touchdown) と固定 (lock) の分離**: 着地したフレームではピースを着地行に静止させ (row = 着地行、velocity = 0。猶予中にめり込んだり速度を溜め込んだりしない)、**着地音 (`block-land`) と着地演出 (`BoardEffects.onLand`) は固定時から着地時へ移した**。これは Issue #71 レビュー N3 の旧規則 (実際に固定できた場合にだけ出す) からの意図的な変更で、クリック音は接地のフィードバックであり、固定の成否 (はみ出し重複での lock no-op 等) を待つと猶予ぶん遅れて不自然になるため。はみ出し着地で `onLand` (着水スプラッシュ) を出さない規則は従来通り。あわせて **fast-fall ラッチの解除点も固定時から着地時へ移した** (猶予中に速度下限を持ち越さないため)。
+- **満了と固定**: タイマーが尽き、かつ着地したままなら、従来の固定パスそのまま (`lockFallingBlock(state)` → `startChainSequence()`) へ進む。連鎖・着水/水面判定の at-lock 意味論は変えない。**ハードドロップはディレイを経由しない**: `tryHardDrop` はタイマーが回っていても破棄 (`clearLockDelay()`) して即固定する。
+- **復元 (`lockDelayOnRestore`)**: `initWithState` は純粋関数 `lockDelayOnRestore(state)` でタイマーを導出し直す。着地済みのピースは残り時間が分からないため全量 (`LOCK_DELAY_MS`) で再開する (即固定しない安全側、空中フェーズ復元の Issue #71 方針と同じ)。浮いている / ピースが無ければ null。この場合タイマーは始動済みの状態で復元されるため `stepLockDelay` の `justGrounded` が立たず、そのままだと着地音・着地演出が永久に発火しない。そこで `lockDelayClickPending` フラグを対で立て、最初の接地 update で着地フィードバックを 1 回だけ発火させる (浮いてタイマーがキャンセルされた場合はフラグも捨てる)。
+- **結果のみで判定する回転**: `rotateFallingBlock` (`src/game/piece.ts`) の可否判定は回転後の最終セル配置 (`canPlaceCells`) に対してだけ行い、回転途中の掃引経路 (中間姿勢) は一切衝突判定しない (監査で確認し、`piece.ts` の JSDoc に明記)。キックは従来通りアンカー列 `[0, -1, +1]`。論理回転は入力の瞬間に即時確定する。
+- **回転アニメーション (描画専用、`rotationAnimation.ts` + `BoardRenderer`)**: 定数 `ROTATION_ANIMATION_MS = 100`。論理回転は即時適用済みのため、描画側は入力イベントを知らずに済むよう、セル集合の変化から回転を検知する純粋関数 `detectRotationDirection(prevCells, nextCells)` (`rotateCells(prev, dir)` と完全一致するときだけその向きを返す。それ以外の変化 = スポーン・固定・差し替えでは null) を使う。`BoardRenderer` の `FallingVisual` が前回 draw のセル集合 (`prevCells`) と補間状態 (`rotFromDeg` / `rotStartMs`) を保持し、回転が検知されたら相対角を旧向き (∓90°) から 0° へ `rotationVisualAngleDeg` (easeOutCubic) で補間しながら、各セルの描画オフセットを `rotateOffsetByDeg` でアンカーまわりに回して描く。連続回転 (逆向きを含む) では現在の見かけ相対角を求め、そこへ新しい回転ぶんの ∓90° を加えた角度から再始動するため、見かけの角度は決して跳ばない。横移動は論理位置 (col) が即時適用されアンカーのバネ追随がそのまま反映される (補間はセルオフセットだけに掛かるため移動と干渉しない)。1 セルピースはセル集合が変わらないため検知されず、従来通り回転して見えない (コードパスは形状によらず一様)。アニメーションは描画専用で、論理状態・衝突判定へは一切干渉しない。
+- **対戦への影響**: 固定が `LOCK_DELAY_MS` ぶん遅れるだけで、連鎖シーケンス内のターン境界の規則は不変。お邪魔の settle / 送信は従来通り固定後の連鎖シーケンス内でのみ起きるため、ディレイの窓の間は連鎖も送信も settle も起きず、届いたお邪魔は受け側の保留に留まる。各盤面のディレイは独立に進む。
 
 ### ガラスの実在感レイヤー (Issue #79)
 
@@ -491,6 +506,7 @@ Issue #84 で新設。キーボード `↑` / テンキー・数字キー `8`、
 
 - 落下ブロックを `findLandingRow` の着地行まで瞬間移動させる。着地行が求まらない (`null`) 場合は完全に no-op (空中フェーズも消費せず、ラッチ・着水検知の前回行も触らない)。
 - 移動だけが瞬間で、着地・固定・連鎖判定・水面ルールは通常着地と同一の規則で処理する (実装は `update` 内の着地パスを再利用するのではなく、`tryHardDrop` が規則を揃えて再実装した並行パスであり、等価性は対照テスト HD-17 (自然着地との比較) で固定している): 現在 row → 着地行で水面を跨ぎ着地行が盤面内なら着水スプラッシュ (`onEnterWater`) を 1 回発火し、`lockFallingBlock` が実際に固定した場合のみ着地演出・音を出し、`startChainSequence` は lock が no-op でも起動する。空中フェーズ中ならフェーズを終了して直接着地する。fast-fall 状態 (ラッチ・長押しとも) は着地で解除する。
+- ロックディレイ (Issue #141、上記「ロックディレイと回転アニメーション」参照) は経由しない: 接地中でタイマーが回っているピースへのハードドロップも同様で、タイマーはその場で破棄して即固定する (固定後のピースにタイマーを残さない)。
 
 ### 入力封じ (`GameScene` で集中管理)
 
