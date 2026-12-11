@@ -60,9 +60,24 @@ describe('KeyboardManager', () => {
 
   it('未対応キーは通知されない', () => {
     fire('a')
-    fire('z')
+    fire('q')
     fire('F1')
     expect(received).toEqual([])
+  })
+
+  it('z → rotateLeft / x → rotateRight (Issue #110)', () => {
+    fire('z')
+    expect(received).toEqual(['rotateLeft'])
+    fire('x')
+    expect(received).toEqual(['rotateLeft', 'rotateRight'])
+    fire('Z')
+    fire('X')
+    expect(received).toEqual([
+      'rotateLeft',
+      'rotateRight',
+      'rotateLeft',
+      'rotateRight',
+    ])
   })
 
   it('1 → select1', () => {

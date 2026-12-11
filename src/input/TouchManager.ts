@@ -9,6 +9,11 @@
  *   - 下スワイプ (>= 50px、縦支配) → 'drop' (ソフトドロップ)
  *   - 上スワイプ (>= 50px、縦支配) → 'hardDrop' (ハードドロップ)
  *   - タップは落下ブロックの矩形を基準に分類する (下記)。
+ *   - 2 本指のひねり (Issue #110): 2 点間ベクトルの累積角度変化が
+ *     +45° を超えたら 'rotateRight'、-45° を下回ったら 'rotateLeft' を
+ *     1 回発火し、基準を取り直す。2 本指の間は単独タッチのタップ /
+ *     スワイプ分類を抑止し、残りの指も全て離れるまで単独ジェスチャへ
+ *     復帰させない。
  *
  * タップ分類の基準 (Issue #84):
  *   - 既定は落下ブロック自体を基準にする。呼び出し側が
@@ -77,6 +82,15 @@ export type TouchCommand =
   | 'hardDrop'
   | 'dropStart'
   | 'dropEnd'
+  | 'rotateLeft'
+  | 'rotateRight'
+
+/**
+ * 2 本指ひねりの回転発火閾値 [rad] (Issue #110)。
+ * 2 点間ベクトルの累積角度変化が ±45° を超えたら、その方向へ 1 回転
+ * 発火し、基準角度を取り直す。
+ */
+export const TWIST_ROTATE_THRESHOLD_RAD = Math.PI / 4
 
 export interface TouchManagerOptions {
   /** 下スワイプ判定の最小縦距離 (px)。既定 50。 */
@@ -125,10 +139,29 @@ interface ActivePointer {
   dropHold: boolean
 }
 
+/** ひねり判定中の 2 本指の現在位置 (canvas 座標系, Issue #110)。 */
+interface TwistPointers {
+  /** ひねりの組をなす 2 本の pointerId (押下順)。 */
+  ids: [number, number]
+  /** 直近に観測した 2 点間ベクトルの角度 [rad]。 */
+  lastAngle: number
+  /** 基準角度からの累積角度変化 [rad] (画面座標系で + が時計回り)。 */
+  cumulative: number
+}
+
 export class TouchManager {
   private readonly handlers: Set<(cmd: TouchCommand) => void> = new Set()
   private canvas: HTMLCanvasElement | null = null
   private active: ActivePointer | null = null
+  /**
+   * マルチタッチ中か (Issue #110)。2 本目が押された時点から、全ポインタが
+   * 離れるまで true。この間は単独タッチのタップ/スワイプ分類を抑止する。
+   */
+  private multiTouch: boolean = false
+  /** 現在押下中の全ポインタの現在位置 (マルチタッチ追跡用, Issue #110)。 */
+  private downPointers = new Map<number, { x: number; y: number }>()
+  /** 2 本指ひねりの判定状態 (Issue #110)。2 本未満では null。 */
+  private twist: TwistPointers | null = null
   private tapSplitProvider: TapSplitProvider | null = null
   private readonly swipeThresholdPx: number
   private readonly dropHoldDelayMs: number
@@ -146,12 +179,23 @@ export class TouchManager {
 
   private readonly onPointerDown = (event: Event): void => {
     const e = event as PointerEvent
-    // 既に追跡中のポインタがあれば 2 本目以降は無視 (ピンチ等を解釈しない)。
-    if (this.active !== null) return
     const rect = this.getRect()
     if (rect === null) return
     const x = e.clientX - rect.left
     const y = e.clientY - rect.top
+    // マルチタッチ追跡 (Issue #110): 押下中のポインタは全て記録する。
+    this.downPointers.set(e.pointerId, { x, y })
+    if (this.downPointers.size >= 2) {
+      // 2 本目以降: 単独タッチの分類を抑止し、ひねり判定へ移る。
+      // 進行中の単独ジェスチャ (長押し含む) はここで打ち切る。
+      if (this.active !== null) this.endActivePointer()
+      this.multiTouch = true
+      this.refreshTwistPair()
+      return
+    }
+    if (this.multiTouch) return
+    // 既に追跡中のポインタがあれば単独ジェスチャとしては扱わない。
+    if (this.active !== null) return
     this.active = {
       id: e.pointerId,
       startX: x,
@@ -177,11 +221,21 @@ export class TouchManager {
 
   private readonly onPointerMove = (event: Event): void => {
     const e = event as PointerEvent
-    if (this.active === null || this.active.id !== e.pointerId) return
     const rect = this.getRect()
     if (rect === null) return
-    this.active.currentX = e.clientX - rect.left
-    this.active.currentY = e.clientY - rect.top
+    const x = e.clientX - rect.left
+    const y = e.clientY - rect.top
+    // マルチタッチ中はひねり判定だけを進める (Issue #110)。
+    if (this.downPointers.has(e.pointerId)) {
+      this.downPointers.set(e.pointerId, { x, y })
+      if (this.multiTouch) {
+        this.updateTwist()
+        return
+      }
+    }
+    if (this.active === null || this.active.id !== e.pointerId) return
+    this.active.currentX = x
+    this.active.currentY = y
     // 開始位置からスワイプ閾値以上動いたら「長押し」ではなく
     // スワイプ/ドラッグとして扱い、長押し判定を取り消す (Issue #105)。
     // dropStart 発火後の移動は取り消さない (離すまで加速が続く)。
@@ -198,6 +252,15 @@ export class TouchManager {
 
   private readonly onPointerUp = (event: Event): void => {
     const e = event as PointerEvent
+    // マルチタッチ中の pointerup は分類しない (Issue #110)。残りの
+    // ポインタも単独ジェスチャには復帰させず、全て離れたら通常へ戻る。
+    const wasMultiTouch = this.multiTouch
+    if (this.downPointers.has(e.pointerId)) {
+      this.downPointers.delete(e.pointerId)
+      if (this.downPointers.size < 2) this.twist = null
+      if (this.downPointers.size === 0) this.multiTouch = false
+    }
+    if (wasMultiTouch) return
     const active = this.active
     if (active === null || active.id !== e.pointerId) return
     this.clearHoldTimer()
@@ -235,6 +298,11 @@ export class TouchManager {
 
   private readonly onPointerCancel = (event: Event): void => {
     const e = event as PointerEvent
+    if (this.downPointers.has(e.pointerId)) {
+      this.downPointers.delete(e.pointerId)
+      if (this.downPointers.size < 2) this.twist = null
+      if (this.downPointers.size === 0) this.multiTouch = false
+    }
     if (this.active !== null && this.active.id === e.pointerId) {
       this.endActivePointer()
     }
@@ -249,6 +317,58 @@ export class TouchManager {
   private readonly onWindowBlur = (): void => {
     if (this.active !== null) {
       this.endActivePointer()
+    }
+    this.downPointers.clear()
+    this.twist = null
+    this.multiTouch = false
+  }
+
+  /**
+   * ひねりの組 (押下順の最初の 2 本) を現在位置から作り直す (Issue #110)。
+   * 2 本目の押下時に呼ばれ、基準角度はその時点の 2 点間ベクトルで取る。
+   */
+  private refreshTwistPair(): void {
+    const ids = [...this.downPointers.keys()]
+    if (ids.length < 2) {
+      this.twist = null
+      return
+    }
+    const pair: [number, number] = [ids[0], ids[1]]
+    const a = this.downPointers.get(pair[0])!
+    const b = this.downPointers.get(pair[1])!
+    this.twist = {
+      ids: pair,
+      lastAngle: Math.atan2(b.y - a.y, b.x - a.x),
+      cumulative: 0,
+    }
+  }
+
+  /**
+   * ひねりの角度変化を進める (Issue #110)。
+   *
+   * 2 点間ベクトルの角度の増分を累積し、+45° 超で 'rotateRight'
+   * (画面上時計回り)、-45° 未満で 'rotateLeft' を 1 回発火して
+   * 累積をリセットする (基準角度の取り直し)。角度の増分は
+   * [-π, π] へ丸めて ±180° 付近の巻き戻しを誤検出しない。
+   */
+  private updateTwist(): void {
+    const twist = this.twist
+    if (twist === null) return
+    const a = this.downPointers.get(twist.ids[0])
+    const b = this.downPointers.get(twist.ids[1])
+    if (a === undefined || b === undefined) return
+    const angle = Math.atan2(b.y - a.y, b.x - a.x)
+    let delta = angle - twist.lastAngle
+    while (delta > Math.PI) delta -= Math.PI * 2
+    while (delta < -Math.PI) delta += Math.PI * 2
+    twist.lastAngle = angle
+    twist.cumulative += delta
+    if (twist.cumulative > TWIST_ROTATE_THRESHOLD_RAD) {
+      twist.cumulative = 0
+      this.dispatch('rotateRight')
+    } else if (twist.cumulative < -TWIST_ROTATE_THRESHOLD_RAD) {
+      twist.cumulative = 0
+      this.dispatch('rotateLeft')
     }
   }
 
@@ -336,6 +456,9 @@ export class TouchManager {
     } else {
       this.clearHoldTimer()
     }
+    this.downPointers.clear()
+    this.twist = null
+    this.multiTouch = false
     canvas.removeEventListener('pointerdown', this.onPointerDown)
     canvas.removeEventListener('pointermove', this.onPointerMove)
     canvas.removeEventListener('pointerup', this.onPointerUp)

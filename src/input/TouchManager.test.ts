@@ -145,14 +145,18 @@ describe('TouchManager', () => {
     custom.detach()
   })
 
-  it('2 本目のポインタは無視 (1 本目の追跡を維持)', () => {
+  it('2 本目のポインタが押されたら単独タッチの分類は抑止される (Issue #110)', () => {
     fire('pointerdown', { pointerId: 1, clientX: 50, clientY: 100 })
     fire('pointerdown', { pointerId: 2, clientX: 350, clientY: 100 })
-    // 1 本目の up でコマンドが出る。
+    // 2 本指の間はタップ/スワイプとして解釈しない (ひねり専用)。
     fire('pointerup', { pointerId: 1, clientX: 50, clientY: 100 })
-    expect(received).toEqual(['left'])
-    // 2 本目の up は無視される (もう active=null)。
+    expect(received).toEqual([])
+    // 残りの 1 本も単独ジェスチャへは復帰しない。
     fire('pointerup', { pointerId: 2, clientX: 350, clientY: 100 })
+    expect(received).toEqual([])
+    // 全て離れた後は通常の単独タッチに戻る。
+    fire('pointerdown', { pointerId: 3, clientX: 50, clientY: 100 })
+    fire('pointerup', { pointerId: 3, clientX: 50, clientY: 100 })
     expect(received).toEqual(['left'])
   })
 
@@ -810,13 +814,17 @@ describe('TouchManager の長押しソフトドロップ (Issue #105)', () => {
     expect(received).toEqual(['hardDrop'])
   })
 
-  it('TM105-18: 2 本目のポインタは 1 本目の長押しを乱さない (start/end は 1 組だけ)', () => {
+  it('TM105-18: 2 本目のポインタは進行中の長押しを打ち切る (start/end は 1 組だけ、Issue #110)', () => {
+    // Issue #110: 2 本指はひねり専用になり、単独ジェスチャは抑止される。
+    // 長押し開始「前」に 2 本目が来たら長押しは始まらず、開始「後」に
+    // 来たらその時点で dropEnd を出して打ち切る (加速を残さない)。
     down(BELOW, 1)
-    down({ x: 100, y: 100 }, 2)
     vi.advanceTimersByTime(100)
     expect(received).toEqual(['dropStart'])
+    down({ x: 100, y: 100 }, 2)
+    expect(received).toEqual(['dropStart', 'dropEnd'])
     up({ x: 100, y: 100 }, 2)
-    expect(received).toEqual(['dropStart'])
+    expect(received).toEqual(['dropStart', 'dropEnd'])
     up(BELOW, 1)
     expect(received).toEqual(['dropStart', 'dropEnd'])
   })
