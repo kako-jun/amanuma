@@ -1,27 +1,35 @@
 /**
- * GameScene のスコア表示テスト (Issue #83、スコア制)。
+ * GameScene のスコア表示テスト (Issue #83 で導入、Issue #109 で
+ * ニキシー管表示 `NixieScoreDisplay` へ置き換え)。
  *
  * 対象:
- * - スコア Text の初期文言・スタイル (DESIGN.md §3 Typography の Scores
- *   規約: Inter 24px / weight 700 / text-primary)。
- * - `refreshScoreText` の追従規則 (DT-4): 未初期化では何もしない、
- *   score 不変では再代入しない、変化時のみ 1 回再代入する、
- *   initWithState で lastShownScore がリセットされ同値でも再代入する。
+ * - 表示器の初期表示と盤面への載せ方 (子として最前面)。
+ * - score の追従規則: 未初期化では何もしない、score 不変では再代入
+ *   しない、変化時のみ再代入する、initWithState で同値でも再代入する。
+ * - 消去時の差分表示 (+N) が PlayerBoard の onChain 経由で届くこと。
+ * - 経過時間: initWithState を起点にプレイ中だけ進み、再初期化で 0。
  * - 旧互換モード (app 有) の内部 Ticker 経路でも表示が追従すること。
  * - 連鎖継続中の state 差し替え race と、GameScene 経由フローのログ不在。
  *
- * jsdom 環境。PIXI.Text は canvas 無しでも構築できる (VersusScene.test.ts
- * と同じ前提)。Text の再代入回数は `text` setter のスパイで数える
- * (スパイ下では getter が読めなくなるため、文言は setter の呼出引数で見る)。
+ * jsdom 環境ではアートワークが読めないため表示器は plain text
+ * フォールバックになり、文言は fallback の Text で観測する。再代入
+ * 回数は `text` setter のスパイで数える (スパイ下では getter が
+ * 読めなくなるため、文言は setter の呼出引数で見る)。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Application, Text, Ticker } from 'pixi.js'
+import { Text, type Application, type Ticker } from 'pixi.js'
 import { GameScene } from './GameScene'
 import { PlayerBoard } from './PlayerBoard'
+import { NixieScoreDisplay } from './NixieScoreDisplay'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { TouchManager } from '../input/TouchManager'
-import { SCORE_TOP_PX, scoreDisplayAnchor, singleLayout } from './layout'
-import { UI_TEXT_PRIMARY } from '../constants/colors'
+import {
+  SCORE_RIGHT_CLEARANCE_PX,
+  SCORE_TOP_PX,
+  scoreDisplayAnchor,
+  singleLayout,
+} from './layout'
+import { nixieUnitLayout } from '../game/scoreDisplay'
 import { SPAWN_ROW } from '../game/spawn'
 import { createInitialGameState, type GameState } from '../types/GameState'
 import { buildGameStateFromPuzzle } from '../data/loadPuzzle'
@@ -38,9 +46,26 @@ function ticker(deltaMS: number): Ticker {
 const wait = (ms: number): Promise<void> =>
   new Promise(resolve => setTimeout(resolve, ms))
 
-/** private scoreText へアクセスするための補助。 */
-function scoreTextOf(scene: GameScene): Text {
-  return (scene as unknown as { scoreText: Text }).scoreText
+/** 状態変化ベースの完了待ち (VersusScene.test.ts の waitForCondition と同型)。 */
+async function waitForCondition(cond: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5000
+  while (!cond()) {
+    if (Date.now() > deadline) {
+      throw new Error('waitForCondition: 条件が満たされなかった')
+    }
+    await wait(5)
+  }
+}
+
+/** private scoreDisplay へアクセスするための補助。 */
+function scoreDisplayOf(scene: GameScene): NixieScoreDisplay {
+  return (scene as unknown as { scoreDisplay: NixieScoreDisplay }).scoreDisplay
+}
+
+/** フォールバック表示のスコア Text へアクセスするための補助。 */
+function fallbackScoreTextOf(scene: GameScene): Text {
+  return (scoreDisplayOf(scene) as unknown as { fallbackScore: Text })
+    .fallbackScore
 }
 
 /** 盤面のみの 7+7+7 が消える局面 (PlayerBoard.test.ts の QA83 系と同型)。 */
@@ -53,7 +78,22 @@ function sevenOnlyState(): GameState {
   return state
 }
 
-describe('GameScene のスコア表示 (Issue #83)', () => {
+/**
+ * 2 連鎖で 190 点になる局面 (NX-15 の盤面を 5×10 盤の下部へ移したもの)。
+ * 1 段目: col=2 の 3+4 (70 点)。重力で 2 が最下段へ落ち、2 段目:
+ * 最下段の 2+5 (120 点)。落下ブロック (値 1) は空列へ着地するだけ。
+ */
+function twoChainState(): GameState {
+  const state = freshState()
+  state.board[6][2] = 3
+  state.board[7][2] = 4
+  state.board[8][2] = 2
+  state.board[9][1] = 5
+  state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+  return state
+}
+
+describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
   let scene: GameScene | null = null
 
   afterEach(() => {
@@ -62,124 +102,163 @@ describe('GameScene のスコア表示 (Issue #83)', () => {
     vi.restoreAllMocks()
   })
 
-  it('QA83-26: 初期文言は SCORE: 0 で、anchor (1, 0) と Inter / 24px / 700 / text-primary のスタイルを持つ', () => {
+  it('QA109-26: 初期表示は SCORE: 0 (フォールバック) で、表示器は盤面の子として載る', () => {
     scene = new GameScene(null)
-    const text = scoreTextOf(scene)
-
-    expect(text.text).toBe('SCORE: 0')
-    expect(text.anchor.x).toBe(1)
-    expect(text.anchor.y).toBe(0)
-    expect(text.style.fontFamily).toContain('Inter')
-    expect(text.style.fontSize).toBe(24)
-    expect(text.style.fontWeight).toBe('700')
-    expect(text.style.fill).toBe(UI_TEXT_PRIMARY)
+    const display = scoreDisplayOf(scene)
+    // jsdom ではアートワークが読めないためフォールバックになる。
+    expect(display.renderMode).toBe('fallback')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 0')
+    expect(display.getScoreString()).toBe('000000')
+    expect(display.getTimeString()).toBe('00:00')
+    expect(display.getDeltaString()).toBeNull()
     // スコア表示は盤面の子として載る (盤面ローカル座標で右上を保つため)。
-    expect(scene.board.children).toContain(text)
+    expect(scene.board.children).toContain(display)
   })
 
-  it('QA83-35: initWithState 後は scoreText が盤面の最前面 (最後の子) に固定される', () => {
+  it('QA109-35: initWithState 後は表示器が盤面の最前面 (最後の子) に固定される', () => {
     scene = new GameScene(null)
-    const text = scoreTextOf(scene)
+    const display = scoreDisplayOf(scene)
     // コンストラクタ時点では最初の子 (最下層)。盤面の子は initWithState で
     // 後から追加されるため、このままでは背面に埋もれる。
-    expect(scene.board.children[0]).toBe(text)
+    expect(scene.board.children[0]).toBe(display)
 
     scene.initWithState(freshState())
 
     // セットアップ完了後は末尾 = 最前面に来る (Issue #83 レビュー nit)。
     const children = scene.board.children
     expect(children.length).toBeGreaterThan(1)
-    expect(children[children.length - 1]).toBe(text)
+    expect(children[children.length - 1]).toBe(display)
   })
 
-  it('QA83-27: スコア帯 (上端 8 〜 約 32) は Next パネル上端と重ならない (幾何のみ)', () => {
-    // Text の実幅・実高は jsdom で測れないため、ここではフォントサイズ
-    // 24px を帯の高さとする幾何だけを固定する (実幅は目視確認に分離)。
+  it('QA109-27: 表示器の帯 (上端 8 〜 ユニット下端) は Next パネル上端と重ならない (幾何のみ)', () => {
+    scene = new GameScene(null)
     for (const mode of ['landscape', 'portrait'] as const) {
       const layout = singleLayout(mode, 240, 480)
+      // 実配置を通すことで帯フィットが効いた状態の実効高さで測る。
+      scene.layoutScoreDisplay(layout.viewW, layout.boardX, layout.boardY)
+      const unitHeight = scoreDisplayOf(scene).unitHeight
       const pos = scoreDisplayAnchor(layout.viewW, layout.boardX, layout.boardY)
       const scoreTopAbs = layout.boardY + pos.y
       expect(scoreTopAbs).toBeCloseTo(SCORE_TOP_PX, 10)
-      const scoreBandBottomAbs = scoreTopAbs + 24
+      const scoreBandBottomAbs = scoreTopAbs + unitHeight
       // Next パネルの上端は盤面上端 (nextPanelY = boardY) と一致する。
       expect(layout.nextPanelY).toBeCloseTo(layout.boardY, 10)
-      expect(scoreBandBottomAbs).toBeLessThan(layout.nextPanelY)
+      expect(scoreBandBottomAbs).toBeLessThanOrEqual(layout.nextPanelY + 1e-9)
     }
   })
 
-  it('QA83-28: score 不変の update 繰り返しでは再代入せず、変化後の update で 1 回だけ SCORE: {n} に更新する', () => {
+  it('QA109-43: landscape では帯フィットで実効高さが帯と一致し、portrait では等倍のまま', () => {
     scene = new GameScene(null)
-    const setSpy = vi.spyOn(scoreTextOf(scene), 'text', 'set')
+    const display = scoreDisplayOf(scene)
+    const naturalHeight = nixieUnitLayout(1, 'full').height
+
+    const landscape = singleLayout('landscape', 240, 480)
+    scene.layoutScoreDisplay(
+      landscape.viewW,
+      landscape.boardX,
+      landscape.boardY
+    )
+    const band = landscape.boardY - SCORE_TOP_PX
+    // スケールは帯 / 自然高さ (実定数からの式で固定する)。
+    expect(display.scale.x).toBeCloseTo(band / naturalHeight, 10)
+    expect(display.scale.y).toBeCloseTo(band / naturalHeight, 10)
+    // 実効高さは帯で頭打ちになり、下端は盤面上端にちょうど一致する。
+    expect(display.unitHeight).toBeCloseTo(band, 6)
+    expect(landscape.boardY + display.y + display.unitHeight).toBeCloseTo(
+      landscape.boardY,
+      6
+    )
+    // 右端は縮小後もビュー右端 − SCORE_RIGHT_CLEARANCE_PX のまま。
+    expect(display.x + display.unitWidth + landscape.boardX).toBeCloseTo(
+      landscape.viewW - SCORE_RIGHT_CLEARANCE_PX,
+      10
+    )
+
+    const portrait = singleLayout('portrait', 240, 480)
+    scene.layoutScoreDisplay(portrait.viewW, portrait.boardX, portrait.boardY)
+    // portrait は帯が十分に広いため等倍に戻り、寸法は自然寸法のまま。
+    expect(display.scale.x).toBe(1)
+    expect(display.unitHeight).toBeCloseTo(naturalHeight, 10)
+    expect(portrait.boardY + display.y + display.unitHeight).toBeLessThan(
+      portrait.boardY
+    )
+  })
+
+  it('QA109-28: score 不変の update 繰り返しでは再代入せず、変化後の update で SCORE: {n} に更新する', () => {
+    scene = new GameScene(null)
+    const setSpy = vi.spyOn(fallbackScoreTextOf(scene), 'text', 'set')
     const state = freshState()
     state.score = 10
     scene.initWithState(state)
-    // initWithState 時点で新しい state の値が 1 回だけ設定される。
-    expect(setSpy).toHaveBeenCalledTimes(1)
-    expect(setSpy.mock.calls[setSpy.mock.calls.length - 1][0]).toBe('SCORE: 10')
+    // initWithState 時点で新しい state の値が最後に設定される
+    // (reset の出し直しを含むため、回数ではなく最終値で見る)。
+    const callsAfterInit = setSpy.mock.calls.length
+    expect(callsAfterInit).toBeGreaterThanOrEqual(1)
+    expect(setSpy.mock.calls[callsAfterInit - 1][0]).toBe('SCORE: 10')
 
     scene.update(ticker(16))
     scene.update(ticker(16))
     scene.update(ticker(16))
-    expect(setSpy).toHaveBeenCalledTimes(1) // 不変なら再代入なし。
+    expect(setSpy).toHaveBeenCalledTimes(callsAfterInit) // 不変なら再代入なし。
 
     state.score = 20
     scene.update(ticker(16))
-    expect(setSpy).toHaveBeenCalledTimes(2)
+    expect(setSpy).toHaveBeenCalledTimes(callsAfterInit + 1)
     expect(setSpy.mock.calls[setSpy.mock.calls.length - 1][0]).toBe('SCORE: 20')
 
     scene.update(ticker(16))
-    expect(setSpy).toHaveBeenCalledTimes(2)
+    expect(setSpy).toHaveBeenCalledTimes(callsAfterInit + 1)
   })
 
-  it('QA83-29: state 未初期化で update しても例外なく初期文言を維持する', () => {
+  it('QA109-29: state 未初期化で update しても例外なく初期文言を維持する', () => {
     scene = new GameScene(null)
     expect(scene.getState()).toBeNull()
     expect(() => scene!.update(ticker(16))).not.toThrow()
-    expect(scoreTextOf(scene).text).toBe('SCORE: 0')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 0')
   })
 
-  it('QA83-30: 前局面と同 score 値の新 state で initWithState しても表示が再設定される', () => {
+  it('QA109-30: 前局面と同 score 値の新 state で initWithState しても表示が再設定される', () => {
     scene = new GameScene(null)
-    const setSpy = vi.spyOn(scoreTextOf(scene), 'text', 'set')
+    const setSpy = vi.spyOn(fallbackScoreTextOf(scene), 'text', 'set')
 
     const first = freshState()
     first.score = 100
     scene.initWithState(first)
-    expect(setSpy).toHaveBeenCalledTimes(1)
-    expect(setSpy.mock.calls[setSpy.mock.calls.length - 1][0]).toBe(
-      'SCORE: 100'
-    )
+    const callsAfterFirst = setSpy.mock.calls.length
+    expect(setSpy.mock.calls[callsAfterFirst - 1][0]).toBe('SCORE: 100')
 
-    // 同値 (100) の別 state に差し替えても、lastShownScore のリセットに
-    // より表示は出し直される。
+    // 同値 (100) の別 state に差し替えても、表示器のリセットにより
+    // 表示は出し直される。
     const second = freshState()
     second.score = 100
     scene.initWithState(second)
-    expect(setSpy).toHaveBeenCalledTimes(2)
+    expect(setSpy.mock.calls.length).toBeGreaterThan(callsAfterFirst)
     expect(setSpy.mock.calls[setSpy.mock.calls.length - 1][0]).toBe(
       'SCORE: 100'
     )
   })
 
-  it('QA83-31: score が桁増加 (0 → 100000) しても右アンカー x は不変で文言が正しく更新される', () => {
+  it('QA109-31: score が桁増加 (0 → 100000) しても表示器の右端 x は不変で表示が正しく更新される', () => {
     scene = new GameScene(null)
     const state = freshState()
     scene.initWithState(state)
-    const text = scoreTextOf(scene)
-    // 外部統合モードの既定 (landscape) 配置: x は盤面ローカル 472。
-    const anchorX = text.x
-    expect(anchorX).toBe(472)
+    const display = scoreDisplayOf(scene)
+    // 外部統合モードの既定 (landscape) 配置: 右端は盤面ローカル 472。
+    const rightEdge = display.x + display.unitWidth
+    expect(rightEdge).toBe(472)
+    const displayX = display.x
 
     state.score = 100000
     scene.update(ticker(16))
 
-    expect(text.text).toBe('SCORE: 100000')
-    // 右端アンカーなので、文言が長くなっても x (右端位置) は動かない。
-    expect(text.x).toBe(anchorX)
-    expect(text.anchor.x).toBe(1)
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 100000')
+    expect(display.getScoreString()).toBe('100000')
+    // 右上アンカーなので、桁が増えても表示器の位置は動かない。
+    expect(display.x).toBe(displayX)
+    expect(display.x + display.unitWidth).toBe(rightEdge)
   })
 
-  it('QA83-32: 旧互換モード (app 有) の内部 Ticker 経路でプレイ中の score 変化が表示へ反映される', () => {
+  it('QA109-32: 旧互換モード (app 有) の内部 Ticker 経路でプレイ中の score 変化が表示へ反映される', () => {
     const tickerCallbacks: ((t: Ticker) => void)[] = []
     const app = {
       stage: { addChild: vi.fn() },
@@ -197,12 +276,37 @@ describe('GameScene のスコア表示 (Issue #83)', () => {
 
     // 互換モードでは内部 Ticker が 1 本だけ登録され、それが唯一の進行経路。
     expect(tickerCallbacks).toHaveLength(1)
-    expect(scoreTextOf(scene).text).toBe('SCORE: 0')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 0')
 
     // 外部から update を呼ばず、内部 Ticker だけで進めても追従する。
     state.score = 777
     tickerCallbacks[0](ticker(16))
-    expect(scoreTextOf(scene).text).toBe('SCORE: 777')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 777')
+  })
+
+  it('QA109-36: 経過時間は initWithState を起点にプレイ中だけ進み、ポーズで止まり、再初期化で 0 に戻る', () => {
+    scene = new GameScene(null)
+    const state = freshState()
+    scene.initWithState(state)
+    const display = scoreDisplayOf(scene)
+    expect(display.getElapsedMs()).toBe(0)
+
+    scene.update(ticker(61_000))
+    expect(display.getTimeString()).toBe('01:01')
+
+    // ポーズ中は進まない (盤面の物理と同じ規則)。
+    scene.board.togglePause()
+    scene.update(ticker(10_000))
+    expect(display.getTimeString()).toBe('01:01')
+    scene.board.togglePause()
+
+    scene.update(ticker(1000))
+    expect(display.getTimeString()).toBe('01:02')
+
+    // 再初期化 (R リスタート・復元起動と同じ経路) で 0 に戻る。
+    scene.initWithState(freshState())
+    expect(display.getElapsedMs()).toBe(0)
+    expect(display.getTimeString()).toBe('00:00')
   })
 
   it('QA83-33: 連鎖継続中に initWithState で別 state へ差し替えても、旧連鎖の継続が新 state を gameover にしたりスポーンしたりしない', async () => {
@@ -231,7 +335,7 @@ describe('GameScene のスコア表示 (Issue #83)', () => {
     expect(onGameOver).not.toHaveBeenCalled()
   })
 
-  it('QA83-34: GameScene 経由 (スコア Text 付き) の一連フローで console.error / warn が出ない', async () => {
+  it('QA109-34: GameScene 経由 (ニキシー管表示付き) の一連フローで console.error / warn が出ない', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
     scene = new GameScene(null)
@@ -243,8 +347,12 @@ describe('GameScene のスコア表示 (Issue #83)', () => {
     scene.update(ticker(16)) // 完了後のフレームでスコア表示を追従させる。
 
     expect(state.status).toBe('playing')
-    // スコア表示まで含めたフローが完走している。
-    expect(scoreTextOf(scene).text).toBe('SCORE: 80')
+    // スコア表示まで含めたフローが完走している (3 個消去・1 段 = 80 点)。
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 80')
+    expect(scoreDisplayOf(scene).getScoreString()).toBe('000080')
+    // 差分表示にも同じ加点が届いている (表示器の内部時計は update の
+    // deltaMS でしか進まないため、この時点ではまだ窓の内側)。
+    expect(scoreDisplayOf(scene).getDeltaString()).toBe('+80')
     // jsdom の canvas 未実装通知 (PIXI.Text の計測が叩く getContext) は
     // 環境ノイズでありアプリのログではないため除外し、それ以外の
     // console.error / warn が無いことを固定する (REG-06 の対)。
@@ -254,6 +362,121 @@ describe('GameScene のスコア表示 (Issue #83)', () => {
     )
     expect(appErrors).toHaveLength(0)
     expect(warnSpy).not.toHaveBeenCalled()
+  })
+
+  it('QA109-37: 実配線 (PlayerBoard→GameScene) の 2 連鎖で score 190 / 差分 +190 / 表示 000190 になる', async () => {
+    scene = new GameScene(null)
+    const state = twoChainState()
+    scene.initWithState(state)
+    const display = scoreDisplayOf(scene)
+
+    scene.update(ticker(16)) // 着地 → 連鎖開始。
+    await waitForCondition(
+      () => state.score === 190 && state.fallingBlock !== null
+    )
+    scene.update(ticker(16)) // 完了後のフレームでスコア表示を追従させる。
+
+    expect(state.score).toBe(190)
+    // 差分は 2 段分 (70 + 120) が窓内で合算された合計になる。
+    expect(display.getDeltaString()).toBe('+190')
+    expect(display.getScoreString()).toBe('000190')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 190')
+  })
+
+  it('QA109-38: 連鎖継続中に initWithState で差し替えると、旧連鎖の差分は新 state の表示へ漏れない', async () => {
+    scene = new GameScene(null)
+    const oldState = sevenOnlyState()
+    scene.initWithState(oldState)
+    scene.update(ticker(16)) // 着地 → 連鎖開始 (解決は約 500ms 後)。
+
+    // 連鎖の継続が返る前に別 state へ差し替える (QA83-33 と同じ setup)。
+    const newState = freshState()
+    newState.fallingBlock = { value: 3, col: 2, row: SPAWN_ROW, velocity: 0 }
+    scene.initWithState(newState)
+
+    await wait(1200) // 旧連鎖の継続が全て返るまで。
+    scene.update(ticker(16))
+
+    const display = scoreDisplayOf(scene)
+    expect(display.getDeltaString()).toBeNull()
+    expect(display.getScoreString()).toBe('000000')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 0')
+  })
+
+  it('QA109-39: 終端 status (gameover / cleared) では経過時間が凍結する', () => {
+    scene = new GameScene(null)
+    const display = scoreDisplayOf(scene)
+
+    const state = freshState()
+    scene.initWithState(state)
+    scene.update(ticker(30_000))
+    expect(display.getTimeString()).toBe('00:30')
+    expect(display.getElapsedMs()).toBe(30_000)
+
+    state.status = 'gameover'
+    scene.update(ticker(30_000))
+    expect(display.getTimeString()).toBe('00:30')
+    expect(display.getElapsedMs()).toBe(30_000)
+
+    // cleared でも同じく凍結する。
+    const clearedState = freshState()
+    scene.initWithState(clearedState)
+    scene.update(ticker(30_000))
+    expect(display.getTimeString()).toBe('00:30')
+
+    clearedState.status = 'cleared'
+    scene.update(ticker(30_000))
+    expect(display.getTimeString()).toBe('00:30')
+    expect(display.getElapsedMs()).toBe(30_000)
+  })
+
+  it('QA109-40: score 500 の復元 state で initWithState すると時計は 0 から、スコアは 500 で表示される', () => {
+    scene = new GameScene(null)
+    scene.initWithState(freshState())
+    scene.update(ticker(61_000)) // 先に時計を進めておく。
+    const display = scoreDisplayOf(scene)
+    expect(display.getTimeString()).toBe('01:01')
+
+    const restored = freshState()
+    restored.score = 500
+    scene.initWithState(restored)
+
+    expect(display.getTimeString()).toBe('00:00')
+    expect(display.getElapsedMs()).toBe(0)
+    expect(display.getScoreString()).toBe('000500')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 500')
+  })
+
+  it('QA109-41: portrait では表示器の右端がビュー右端 − SCORE_RIGHT_CLEARANCE_PX に収まり、左端もビュー内にある', () => {
+    scene = new GameScene(null)
+    const layout = singleLayout('portrait', 240, 480)
+    scene.layoutScoreDisplay(420, layout.boardX, layout.boardY)
+    const display = scoreDisplayOf(scene)
+    // ビュー座標での右端 = 盤面ローカル x + 盤面のビュー x + ユニット幅。
+    const rightEdgeView = display.x + layout.boardX + display.unitWidth
+    expect(rightEdgeView).toBeCloseTo(420 - SCORE_RIGHT_CLEARANCE_PX, 10)
+    // 左端もビュー内 (ビュー座標で 0 以上 = 盤面ローカルで −boardX 以上)。
+    expect(display.x).toBeGreaterThanOrEqual(-layout.boardX)
+  })
+
+  it('QA109-42: 旧 plain text スコアは撤去され、盤面の表示器は NixieScoreDisplay 1 点だけ', () => {
+    scene = new GameScene(null)
+    scene.initWithState(freshState())
+    // 旧実装の scoreText フィールドは存在しない。
+    expect(
+      (scene as unknown as Record<string, unknown>).scoreText
+    ).toBeUndefined()
+    // 盤面直下の表示器は NixieScoreDisplay がちょうど 1 点。
+    const displays = scene.board.children.filter(
+      c => c instanceof NixieScoreDisplay
+    )
+    expect(displays).toHaveLength(1)
+    // 盤面直下に `SCORE:` で始まる plain text は無い (表示器内部の
+    // フォールバック Text は盤面の直接の子ではない)。
+    const scoreTexts = scene.board.children.filter(
+      c => c instanceof Text && c.text.startsWith('SCORE:')
+    )
+    expect(scoreTexts).toHaveLength(0)
   })
 })
 
@@ -595,8 +818,25 @@ describe('GameScene のモード別 HUD とリスタート (TD108, Issue #108)',
     vi.restoreAllMocks()
   })
 
-  function scoreTextOfLocal(s: GameScene): Text {
-    return (s as unknown as { scoreText: Text }).scoreText
+  /**
+   * 表示器のフォールバック Text 群へアクセスするための補助。
+   *
+   * Issue #109 との統合 (マージ解消): HUD は plain text の `scoreText`
+   * ではなくニキシー管表示器が担うため、TD108 の観測点も表示器側へ
+   * 移した。タイムアタックでは表示器が `time` モード (経過時間のみ、
+   * スコア行なし) に切り替わり、時刻は `state.elapsedMs` 駆動になる。
+   * ゲーム中 HUD の時刻整形は表示器の `MM:SS` (ミリ秒の精度は
+   * ResultScene の `TIME: M:SS.mmm` 表示が担う)。
+   */
+  function fallbackRowsOf(s: GameScene): {
+    score: Text | null
+    time: Text | null
+  } {
+    const display = scoreDisplayOf(s) as unknown as {
+      fallbackScore: Text | null
+      fallbackTime: Text | null
+    }
+    return { score: display.fallbackScore, time: display.fallbackTime }
   }
 
   it('TD108-TIME-06: HUD はタイムアタックで TIME、お題/スコアアタックで SCORE を出す', () => {
@@ -607,23 +847,33 @@ describe('GameScene のモード別 HUD とリスタート (TD108, Issue #108)',
     ta.elapsedMs = 0
     ta.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
     scene.initWithState(ta)
-    expect(scoreTextOfLocal(scene).text).toBe('TIME: 0:00.000')
+    // タイムアタック: 表示器は time モードでスコア行を持たず、
+    // 経過時間は state.elapsedMs (0) から出す。
+    expect(fallbackRowsOf(scene).score).toBeNull()
+    expect(fallbackRowsOf(scene).time?.text).toBe('00:00')
+    expect(scoreDisplayOf(scene).getTimeString()).toBe('00:00')
 
-    // 経過時間が進むと表示も追随する。
+    // 経過時間が進むと表示も追随する (state.elapsedMs 駆動)。
     scene.update(ticker(1500))
-    expect(scoreTextOfLocal(scene).text).toBe('TIME: 0:01.500')
+    expect(scene.getState()?.elapsedMs).toBe(1500)
+    expect(scoreDisplayOf(scene).getElapsedMs()).toBe(1500)
+    expect(scoreDisplayOf(scene).getTimeString()).toBe('00:01')
+    expect(fallbackRowsOf(scene).time?.text).toBe('00:01')
 
     const puzzle = freshState()
     puzzle.mode = 'puzzle'
     puzzle.score = 0
     scene.initWithState(puzzle)
-    expect(scoreTextOfLocal(scene).text).toBe('SCORE: 0')
+    // お題: 表示器は full モードに戻り、スコアを出す。
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 0')
+    expect(scoreDisplayOf(scene).getScoreString()).toBe('000000')
 
     const sa = freshState()
     sa.mode = 'scoreAttack'
     sa.score = 250
     scene.initWithState(sa)
-    expect(scoreTextOfLocal(scene).text).toBe('SCORE: 250')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 250')
+    expect(scoreDisplayOf(scene).getScoreString()).toBe('000250')
   })
 
   it('TD108-SER-08: シングルのリスタートはお題とラン設定を保持し、計測をリセットする', () => {

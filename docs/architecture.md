@@ -14,6 +14,7 @@
 > Issue #21 で `SceneManager` + `TitleScene` / `VersusScene` / `ResultScene` / `PlayerBoard` を追加した (当初は誌面パン&ズーム演出付き。遷移アニメーションは kako の指示で後に撤去し、現在は即時切り替え)。
 > Issue #31 で `BeakerFrame` を追加し、盤面をビーカー型ガラス容器のシルエットで囲み、斜光ライティング (上面ハイライト・下面影・水面の光の筋) を導入した。
 > Issue #56 で `src/persistence/` (GameState シリアライズ/復元 codec + localStorage/URL アダプタ) を追加し、URL クエリ `?state=` とセーブデータからの任意局面復元・タブ非表示時の自動セーブを導入した。復元・自動セーブの対象は再開可能な status (`playing` / `paused`) のみで、終端状態 (`cleared` / `gameover`) は純粋述語 `isResumableStatus` / `pickResumableState` で弾く (復元すると操作不能に固まるため)。URL `?state=` からの復元成功後は `history.replaceState` で param を除去し、以降は localStorage を正本にする。
+> Issue #109 でスコア表示を右上の plain text (Inter) から生成アートワークのニキシー管表示 (`src/scenes/NixieScoreDisplay.ts`) へ置き換え、対戦にも表示した。表示の純粋ロジックは `src/game/scoreDisplay.ts`、読み込みは `src/assets/nixie.ts` (プレート / エフェクトと同じ装飾レイヤー契約)。詳細は下記「スコア表示 (Issue #109)」参照。
 
 ## 技術スタック
 
@@ -41,6 +42,7 @@ src/
 │   ├── SceneManager.ts     # 巨大誌面 (world) と navigateTo() による即時シーン切り替え (Issue #21)
 │   ├── PlayerBoard.ts      # 1 プレイヤー分の物理・連鎖・スポーン + レイアウト統括 (演出は BoardEffects に委譲, Issue #21/#57)
 │   ├── GameScene.ts        # シングル用シーン (PlayerBoard を 1 個保持する薄いラッパ)
+│   ├── NixieScoreDisplay.ts # ニキシー管スコア表示コンポーネント (合計点 / 差分 / 経過時間、テクスチャ欠け時は Inter plain text へフォールバック, Issue #109)
 │   ├── VersusScene.ts      # 対戦用シーン (PlayerBoard を 2 個 + お邪魔送信 MVP, Issue #21)
 │   ├── TitleScene.ts       # タイトル画面 (素のテキストメニュー 4 項目, Issue #21 / #85)
 │   ├── ResultScene.ts      # リザルト画面 (cleared/gameover/win/lose 表示, Issue #21)
@@ -60,8 +62,9 @@ src/
 │   └── UnderwaterPhysics.ts # 水中物理ステップ関数 (重力 - 浮力 - 粘性減衰)
 ├── game/
 │   ├── board.ts            # 着地計算 / ブロック固定 / 消去判定 / 重力 / 7 個数集計 / 横移動衝突判定
-│   ├── ChainRunner.ts      # 着水後の消去・重力・再判定を Promise チェーンで実行 (onClear フック)
+│   ├── ChainRunner.ts      # 着水後の消去・重力・再判定を Promise チェーンで実行 (onClear フック、加点式 scoreGainForClear の唯一の定義)
 │   ├── mode.ts             # ゲームモード/難易度の純粋ロジック: 777 判定・経過時間・開始盤面選択 (Issue #108)
+│   ├── scoreDisplay.ts     # ニキシー管表示の純粋ロジック (数字 / 経過時間の整形、差分の表示窓、ユニット寸法。scoreGainForClear を再エクスポート, Issue #109)
 │   ├── randomBlocks.ts     # 1〜7 のブロック生成 (7 は 2%、1〜6 は残り 98% を等分)
 │   └── spawn.ts            # スポーン処理の一本化 + Next キュー進行 + 着水判定 enteredWater (Issue #68)
 ├── input/                  # Issue #20
@@ -286,7 +289,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 `applyGravityStep` は `board.ts` の純粋関数で、各ブロックを `applyGravity` が一括で置く最終位置へ向けて 1 セルだけ進める。繰り返し適用すると `applyGravity` 1 回と **完全に同じ最終盤面に収束** し、収束後は false を返して何も変えない (冪等)。はみ出しブロック (Issue #71) も自列の最上段より上のブロックとして参加し、1 ステップに 1 セルずつ沈む。`applyGravity` 自体は一括版として残る。
 
-スコアリングは旧スリーセブン準拠で `消去数 * 10 + 連鎖段数 * 50`。何も消えなければ `chainCount` を 0 にリセットして即解決する。
+スコアリングは旧スリーセブン準拠で `消去数 * 10 + 連鎖段数 * 50`。式は Issue #109 で `ChainRunner.ts` の `scoreGainForClear(cleared, chainLevel)` に一本化し、ニキシー管表示の差分表示も同じ関数を使うため、表示と実加点がずれることはない。何も消えなければ `chainCount` を 0 にリセットして即解決する。
 
 テスト時は `runChain(state, { stepDelayMs: 0, gravityStepDelayMs: 0 })` で待機を消せる。
 
@@ -335,6 +338,15 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
   | options | landscape (800×650) | portrait (420×740) |
 
   タイトル / 設定の配置は `layout.ts` の純粋関数 (`titleLayout(viewW, viewH)` / `optionsLayout(viewW, viewH)`、シーン中心原点の座標を返す) が決める (Issue #99)。両関数は受け取ったビュー寸法のアスペクトから構図 (縦長 = portrait) を導出し、各配置をビュー寸法へのアンカー式で返す: タイトルはロゴ組が上端アンカー (jpLabel は上端から portrait 52 / landscape 73px、logo はその 60px 下、水面ラインはさらに 46px 下)、ヒーローが中心アンカー (中心オフセット・表示高さは構図ごとの定数)、メニュー先頭がヒーロー下端アンカー (portrait 50 / landscape 10px 下)。設定は見出し・サウンド行・もどる行が上端アンカーの連鎖 (見出しは上端から portrait 154 / landscape 215px、各行間は構図ごとの定数)。標準寸法 (800×650 / 420×740) では #85 までの固定値と全値が数値的に一致する。リザルトの配置は従来通り `resultLayout(mode)` が決める。`TitleScene.applyLayout(viewW, viewH)` / `OptionsScene.applyLayout(viewW, viewH)` / `ResultScene.applyLayout(mode)` が表示オブジェクトへ反映するだけにする。`refreshLayout()` はアクティブシーンのモードでビュー寸法を決めるのに加え、タイトル / 設定には各シーン自身のゲーティング (`layoutModeForScene`) で求めたモードのビュー寸法 (`viewSizeForMode`) を、リザルトにはモードを毎回適用する (シーンごとに独立、状態は持たず配置だけ再計算)。全面写真はタイトル / 設定が自ビューの寸法で cover 計算し直すため、縦フレームでもフレーム全体を覆う (cover スケール計算は純粋関数 `coverScaleForView` に共通化)。リザルトは全面写真をシーン自身では持たず、シングルプレイと同じくステージの backdrop (環境プレート + 月明かり) を背景に使う。backdrop は `refreshLayout()` がビュー寸法へ cover し直すため、縦フレームでもフレーム全体を覆う。リザルトの portrait 構図は横長構図の縮小・中央寄せではなく、420×740 フレーム全体に見出し (y=-260)・スコア (y=-180)・ボタン (先頭 y=110) を縦に広げて配置する。シングル / 対戦とも同じ `ResultScene` を使うため、両方のリザルトが portrait 対象になる。入力猶予期間 (`RESULT_INPUT_GRACE_MS`、Issue #83) や Enter / クリック / タップの再試行経路は再配置では変更しない。
+
+### スコア表示 (Issue #109)
+
+スコア表示は Issue #83 で付けた右上の plain text (`SCORE: {score}`、Inter 24px) を廃止し、机上のニキシー管表示器を模した `src/scenes/NixieScoreDisplay.ts` に置き換えた。数字はフォントではなく生成アートワークのスプライト合成 (数字 0〜9 / `+` / `:` / 台座の全 13 点、生成は純黒背景 → PIL で輝度を alpha に変換し管ごとに切り分けて 96×144 の共通キャンバスへ統一、台座のみビーカー写真と同じ矩形フェザー。生成スクリプトは `tools/make-nixie-assets.py`)。読み込みは `src/assets/nixie.ts` の `loadNixieTextures()` がプレート / エフェクトと同じパターンで担い、`main.ts` の bootstrap で await する。数字テクスチャ 10 点のうち 1 点でも欠けたら、そのユニットは従来の Inter plain text 表示へフォールバックする (装飾レイヤーの契約: 表示の失敗でゲームは壊れない)。`+` / `:` / 台座の欠けではフォールバックせずアートワーク表示のままで、欠けた記号はスロット幅を保持したまま描画を省き、台座は単に描かない。
+
+- **3 つの表示**: 合計スコア (大きい管、6 桁 0 埋め。桁を超えたら切り捨てず管を増やす)、差分 (最新の消去・連鎖の加点を `+N` で小さい管に出す)、経過時間 (小さい管、`MM:SS`、1 時間以上は `H:MM:SS`)。整形・差分の表示窓・ユニット寸法はすべて `src/game/scoreDisplay.ts` の純粋関数で、時刻は引数注入のためテストで全挙動を固定できる。
+- **差分の表示窓**: 加点から 3 秒間 (`DELTA_VISIBLE_MS`) 表示し、窓の内側で次の加点が来たら合算して窓をその時点から張り直す (連鎖の各段が個別に点滅せず、連鎖全体の加点として読める)。入り際 120ms でフェードイン、末尾 600ms でフェードアウトする。加点の値は `scoreGainForClear` (上記「消去・連鎖ロジック」参照) で実加点と一本化している。
+- **経過時間の時計**: 開始点は `GameScene.initWithState` / `VersusScene.initWithStates` で、リスタート (再初期化) で 0 に戻る。復元した局面でも 0 から始まる (`GameState` は経過時間を持たないため、セーブ形式は不変)。進むのはプレイ中 (`status === 'playing'`、対戦は勝敗が未確定 (`!settled`) でどちらか一方が playing) のフレーム時間だけであり、ポーズ中は止まる。差分のフェード判定用の内部時計は常時進む。
+- **配置**: シングルは盤面上端より上の帯に吊るし、帯に収まるフィットスケール (`layout.ts` の `scoreDisplayFitScale`、`min(1, 帯 / 自然高さ)`: 横長 ≈0.929、縦持ち 1.0) を掛ける。対戦はモードを分ける: 各プレイヤー用は `score` モード (スコア + 差分のみ) を 0.62 倍 (`VERSUS_NIXIE_SCALE`) で自盤面の真上に右寄せし、台座下端にプレイヤー色のアクセント帯 (P1 `#10b981` / P2 `#f59e0b`) を引く。対戦のコンパクトユニットでもスコアが 7 桁になると行は右端アンカーのまま左へ伸び、台座の左端から ≈14px はみ出す (ユニット幅は変わらない。full ユニットで公認されたのと同じ成長方向)。経過時間は `time` モードの共有ユニット 1 つを 0.8 倍 (`VERSUS_NIXIE_TIME_SCALE`) で上端中央に置く (配置は純粋関数 `versusNixieLayout`)。
 
 ### 空中フェーズ (Issue #71)
 
