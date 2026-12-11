@@ -17,6 +17,7 @@ import { PlayerBoard } from './PlayerBoard'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import { spawnNextBlock } from '../game/spawn'
+import { formatElapsedMs, isTimeAttack } from '../game/mode'
 import { scoreDisplayAnchor, singleBoardPosition, singleLayout } from './layout'
 import { UI_TEXT_PRIMARY } from '../constants/colors'
 import type { SoundManager } from '../audio/SoundManager'
@@ -42,6 +43,8 @@ export class GameScene {
   private onExitToTitle: (() => void) | null = null
   /** ゲームオーバー通知 (Issue #21、ResultScene 遷移用)。 */
   onGameOver: (() => void) | null = null
+  /** タイムアタック 777 達成通知 (Issue #108、ResultScene 遷移用)。 */
+  onTimeAttackComplete: (() => void) | null = null
   /**
    * プレイ中のスコア表示 (Issue #83、スコア制)。
    *
@@ -53,6 +56,8 @@ export class GameScene {
   private readonly scoreText: Text
   /** 最後に表示したスコア。変化したフレームだけ文字列を再生成する。 */
   private lastShownScore: number | null = null
+  /** 最後に表示した表示文字列全体 (タイムアタックの TIME 表示用)。 */
+  private lastShownText: string | null = null
 
   /**
    * @param app `Application` を渡すと旧 API 互換モード (Ticker と stage 追加を自動でやる)。
@@ -66,6 +71,7 @@ export class GameScene {
     this.board = new PlayerBoard(
       {
         onGameOver: () => this.onGameOver?.(),
+        onTimeAttackComplete: () => this.onTimeAttackComplete?.(),
       },
       soundManager
     )
@@ -106,12 +112,28 @@ export class GameScene {
     this.scoreText.y = pos.y
   }
 
-  /** スコア表示を現在の `state.score` に追従させる (変化時のみ再生成)。 */
+  /**
+   * スコア表示を現在の state に追従させる (変化時のみ再生成)。
+   *
+   * Issue #108: タイムアタックでは結果が経過時間のため、同じ右上表示を
+   * `TIME: M:SS.mmm` に切り替える (表示位置・スタイルはスコアと共通)。
+   * お題 / スコアアタックは従来通りスコア表示。
+   */
   private refreshScoreText(): void {
-    const score = this.board.getState()?.score
-    if (score === undefined || score === this.lastShownScore) return
+    const state = this.board.getState()
+    if (state === null) return
+    if (isTimeAttack(state)) {
+      const text = `TIME: ${formatElapsedMs(state.elapsedMs ?? 0)}`
+      if (text === this.lastShownText) return
+      this.lastShownText = text
+      this.scoreText.text = text
+      return
+    }
+    const score = state.score
+    if (score === this.lastShownScore) return
     this.lastShownScore = score
-    this.scoreText.text = `SCORE: ${score}`
+    this.lastShownText = `SCORE: ${score}`
+    this.scoreText.text = this.lastShownText
   }
 
   setRestartSource(source: RestartSource | null): void {
@@ -137,6 +159,7 @@ export class GameScene {
     this.board.addChild(this.scoreText)
     // スコア表示は新しい state の値から出し直す (Issue #83)。
     this.lastShownScore = null
+    this.lastShownText = null
     this.refreshScoreText()
 
     if (this.app === null) {

@@ -17,7 +17,11 @@ import { loadEffectTextures } from './assets/effects'
 import { GameScene } from './scenes/GameScene'
 import { MoonlightRays } from './scenes/effects/MoonlightRays'
 import { SceneManager, type SceneKey } from './scenes/SceneManager'
-import { TitleScene, type TitleAction } from './scenes/TitleScene'
+import {
+  TitleScene,
+  type RunSelection,
+  type TitleAction,
+} from './scenes/TitleScene'
 import { VersusScene } from './scenes/VersusScene'
 import { createVersusRestartSource } from './scenes/versusRestartSource'
 import { ResultScene, type ResultKind } from './scenes/ResultScene'
@@ -26,7 +30,13 @@ import { KeyboardManager } from './input/KeyboardManager'
 import { TouchManager } from './input/TouchManager'
 import { createInitialGameState } from './types/GameState'
 import type { GameState } from './types/GameState'
-import { PuzzleRotation, buildGameStateFromPuzzle } from './data/loadPuzzle'
+import {
+  PuzzleRotation,
+  buildGameStateFromPuzzle,
+  listPuzzles,
+} from './data/loadPuzzle'
+import { chooseStartingPuzzle } from './game/mode'
+import type { PuzzleDefinition } from './types/Puzzle'
 import {
   readGameStateFromUrl,
   loadGameState,
@@ -184,13 +194,41 @@ async function bootstrap(): Promise<void> {
   let resultScene: ResultScene | null = null
 
   /**
-   * 現在のお題から GameState を作る。失敗時は空盤面にフォールバック。
+   * 現在のラン設定 (Issue #108)。タイトル画面の選択段で決まり、
+   * 開始・リスタートを通じて保持される。モードと難易度は直交する
+   * 軸として別々に保持し、片方を変えても他方は変わらない。
+   * 開始盤面 (`runPuzzle`) は開始時に難易度プールから 1 件選び、
+   * リスタートでは同じ盤面を同じ設定で再構築する (R キーの意味を
+   * 「同じランをやり直す」に保つ)。
+   */
+  let runSelection: RunSelection = { mode: 'puzzle', difficulty: 'easy' }
+  let runPuzzle: PuzzleDefinition | null = null
+
+  /**
+   * 現在のラン (お題 + ラン設定) から GameState を作る。
+   * 失敗時は空盤面にフォールバック (呼び出し側)。
    * 最初の fallingBlock 未設定なら Next ベースで補充する。
    */
   function buildStateFromCurrentPuzzle(): ReturnType<
     typeof buildGameStateFromPuzzle
   > {
-    return buildGameStateFromPuzzle(rotation.current())
+    return buildGameStateFromPuzzle(runPuzzle ?? rotation.current(), {
+      mode: runSelection.mode,
+      difficulty: runSelection.difficulty,
+    })
+  }
+
+  /** タイトルで開始が確定したときのラン設定と開始盤面を確定する。 */
+  function beginRun(kind: 'single' | 'versus', selection: RunSelection): void {
+    runSelection = { ...selection }
+    runPuzzle = chooseStartingPuzzle(
+      listPuzzles(),
+      selection.difficulty,
+      kind === 'versus',
+      Math.random
+    )
+    if (kind === 'single') startSingle()
+    else startVersus()
   }
   /**
    * fallingBlock 未設定の state に Next ベースで 1 個補充する (破壊的)。
@@ -216,7 +254,11 @@ async function bootstrap(): Promise<void> {
   }
 
   // --- Title ---
-  const titleScene = new TitleScene(action => onTitleAction(action), sound)
+  const titleScene = new TitleScene(
+    action => onTitleAction(action),
+    sound,
+    (kind, selection) => beginRun(kind, selection)
+  )
   // SceneManager 座標系: title は (400, 325) に置く。
   titleScene.x = SCENE_TRANSFORMS.title.x
   titleScene.y = SCENE_TRANSFORMS.title.y
@@ -230,7 +272,20 @@ async function bootstrap(): Promise<void> {
   sceneManager.world.addChild(gameScene.board)
 
   gameScene.onGameOver = (): void => {
-    showResult({ kind: 'gameover', score: gameScene.getState()?.score })
+    const state = gameScene.getState()
+    // タイムアタックでトップアウトした場合は経過時間も併せて出す
+    // (ResultScene は elapsedMs を優先表示する)。
+    if (state?.mode === 'timeAttack') {
+      showResult({ kind: 'gameover', elapsedMs: state.elapsedMs ?? 0 })
+    } else {
+      showResult({ kind: 'gameover', score: state?.score })
+    }
+  }
+  gameScene.onTimeAttackComplete = (): void => {
+    showResult({
+      kind: 'timeAttack',
+      elapsedMs: gameScene.getState()?.elapsedMs ?? 0,
+    })
   }
 
   // --- Versus ---
@@ -238,6 +293,17 @@ async function bootstrap(): Promise<void> {
     {
       onP1Win: () => showResult({ kind: 'win' }),
       onP2Win: () => showResult({ kind: 'lose' }),
+      // タイムアタック対戦 (Issue #108): 勝者の経過時間を表示する。
+      onP1TimeAttackWin: () =>
+        showResult({
+          kind: 'win',
+          elapsedMs: versusScene.p1.getState()?.elapsedMs ?? 0,
+        }),
+      onP2TimeAttackWin: () =>
+        showResult({
+          kind: 'lose',
+          elapsedMs: versusScene.p2.getState()?.elapsedMs ?? 0,
+        }),
     },
     sound
   )
@@ -560,6 +626,15 @@ async function bootstrap(): Promise<void> {
   function startSingle(restoreState?: GameState): void {
     // 復元 state があればそれを優先。fallingBlock 未設定なら Next で補充する点は
     // 通常起動と同じ扱いにする。
+    // Issue #108: 復元 state がラン設定を持つ場合はそれを引き継ぎ、
+    // R リスタートでも同じモード/難易度で再構築されるようにする
+    // (開始盤面は復元元が不明なため現在のお題にフォールバック)。
+    if (restoreState) {
+      runSelection = {
+        mode: restoreState.mode ?? 'puzzle',
+        difficulty: restoreState.difficulty ?? 'easy',
+      }
+    }
     const state = restoreState
       ? ensureFalling(restoreState)
       : ensureFallingState()
@@ -618,20 +693,29 @@ async function bootstrap(): Promise<void> {
     void sceneManager.navigateTo('versus')
   }
 
-  function showResult(opts: { kind: ResultKind; score?: number }): void {
+  function showResult(opts: {
+    kind: ResultKind
+    score?: number
+    elapsedMs?: number
+  }): void {
     if (resultScene && !resultScene.destroyed) {
       resultScene.destroy()
     }
     resultScene = new ResultScene({
       kind: opts.kind,
       score: opts.score,
+      elapsedMs: opts.elapsedMs,
       soundManager: sound,
       onRestart: () => {
         // 直前のモードを判定する: cleared/gameover ならシングル、win/lose なら対戦。
         // 注 (Issue #83): 'cleared' はスコア制への是正で現行ルールからは
         // 発生しないが、GameStatus / ResultKind の 'cleared' 温存 (将来の
         // パズルモード用 + codec 互換) と同じ方針で、この分岐も意図的に残す。
-        if (opts.kind === 'cleared' || opts.kind === 'gameover') {
+        if (
+          opts.kind === 'cleared' ||
+          opts.kind === 'gameover' ||
+          opts.kind === 'timeAttack'
+        ) {
           startSingle()
         } else {
           startVersus()

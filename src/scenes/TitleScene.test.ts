@@ -47,13 +47,23 @@ describe('TitleScene', () => {
     expect(scene.children.length).toBeGreaterThanOrEqual(3)
   })
 
-  it('1 キーで "single" が選択される', () => {
+  it('1 キーで "single" の選択段へ進む (Issue #108、即開始はしない)', () => {
     fire('1')
+    expect(selected).toEqual([])
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getPendingKind()).toBe('single')
+    // 選択段で Enter を押すと開始する (onStartGame 未注入時は onSelect へ)。
+    fire('Enter')
     expect(selected).toEqual(['single'])
+    expect(scene.getStage()).toBe('main')
   })
 
-  it('2 キーで "versus" が選択される', () => {
+  it('2 キーで "versus" の選択段へ進む (Issue #108)', () => {
     fire('2')
+    expect(selected).toEqual([])
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getPendingKind()).toBe('versus')
+    fire('Enter')
     expect(selected).toEqual(['versus'])
   })
 
@@ -62,9 +72,19 @@ describe('TitleScene', () => {
     expect(selected).toEqual(['exit'])
   })
 
-  it('Enter (confirm) で "single" にフォールバックする', () => {
+  it('Enter (confirm) で "single" の選択段へ進む (Issue #108)', () => {
     fire('Enter')
-    expect(selected).toEqual(['single'])
+    expect(selected).toEqual([])
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getPendingKind()).toBe('single')
+  })
+
+  it('選択段で Escape を押すとメイン段へ戻り、開始しない (Issue #108)', () => {
+    fire('1')
+    expect(scene.getStage()).toBe('setup')
+    fire('Escape')
+    expect(scene.getStage()).toBe('main')
+    expect(selected).toEqual([])
   })
 
   it('3 キーで "options" が選択される (Issue #85)', () => {
@@ -86,8 +106,11 @@ describe('TitleScene', () => {
   })
 
   it('複数キー連続 → 複数回コールバック', () => {
+    // Issue #108: 1 / 2 は選択段へ進むため、開始は Enter で確定する。
     fire('1')
+    fire('Enter')
     fire('2')
+    fire('Enter')
     fire('Escape')
     expect(selected).toEqual(['single', 'versus', 'exit'])
   })
@@ -110,8 +133,9 @@ describe('TitleScene', () => {
   })
 
   it('TC-T-05: メニュー 4 項目の並び順とラベルが シングル／対戦／設定／終了 の順 (Issue #85)', () => {
+    // Issue #108: 選択段の行も同じ y に重なるため、表示中の行だけを見る。
     const labels = scene.children
-      .filter((c): c is Text => c instanceof Text && c.y >= 186)
+      .filter((c): c is Text => c instanceof Text && c.y >= 186 && c.visible)
       .sort((a, b) => a.y - b.y)
       .map(c => c.text)
     expect(labels).toEqual(['シングル', '対戦', '設定', '終了'])
@@ -170,11 +194,110 @@ describe('TitleScene', () => {
     const spy = vi.fn<(action: TitleAction) => void>()
     const s2 = new TitleScene(spy)
     const u2 = s2.attachInputs(keyboard)
+    // Issue #108: 1 は選択段へ進むだけ。開始 (Enter) で初めて発火する。
     fire('1')
+    expect(spy).not.toHaveBeenCalled()
+    fire('Enter')
     expect(spy).toHaveBeenCalledTimes(1)
     expect(spy).toHaveBeenCalledWith('single')
     u2()
     s2.destroy()
+  })
+})
+
+/**
+ * モード / 難易度選択段のテスト (Issue #108)。
+ *
+ * - 既定は お題 / やさしい。モード行・難易度行のタップで循環し、
+ *   片方を変えても他方は変わらない (直交性)。
+ * - 「はじめる」で onStartGame に種別と選択が渡る。
+ */
+describe('TitleScene のモード/難易度選択 (Issue #108)', () => {
+  let scene: TitleScene
+  let started: { kind: string; mode: string; difficulty: string }[]
+
+  beforeEach(() => {
+    started = []
+    scene = new TitleScene(
+      () => undefined,
+      null,
+      (kind, selection) =>
+        started.push({
+          kind,
+          mode: selection.mode,
+          difficulty: selection.difficulty,
+        })
+    )
+  })
+
+  afterEach(() => {
+    if (!scene.destroyed) scene.destroy()
+  })
+
+  function menuText(label: string): Text {
+    const t = scene.children.find(c => c instanceof Text && c.text === label)
+    if (!t) throw new Error(`メニュー行「${label}」が見つからない`)
+    return t as Text
+  }
+
+  function tap(label: string): void {
+    menuText(label).emit('pointertap', {} as FederatedPointerEvent)
+  }
+
+  it('TM-01: 既定の選択は お題 / やさしい で、シングル開始にそのまま渡る', () => {
+    tap('シングル')
+    expect(scene.getStage()).toBe('setup')
+    tap('はじめる')
+    expect(started).toEqual([
+      { kind: 'single', mode: 'puzzle', difficulty: 'easy' },
+    ])
+  })
+
+  it('TM-02: モード行のタップで お題→タイムアタック→スコアアタック→お題 と循環する', () => {
+    tap('対戦')
+    tap('モード：お題')
+    expect(scene.getSelection().mode).toBe('timeAttack')
+    tap('モード：タイムアタック')
+    expect(scene.getSelection().mode).toBe('scoreAttack')
+    tap('モード：スコアアタック')
+    expect(scene.getSelection().mode).toBe('puzzle')
+    tap('はじめる')
+    expect(started).toEqual([
+      { kind: 'versus', mode: 'puzzle', difficulty: 'easy' },
+    ])
+  })
+
+  it('TM-03: 難易度行のタップで循環し、モードには影響しない (直交性)', () => {
+    tap('シングル')
+    tap('モード：お題') // timeAttack にしておく
+    tap('難易度：やさしい')
+    expect(scene.getSelection()).toEqual({
+      mode: 'timeAttack',
+      difficulty: 'normal',
+    })
+    tap('難易度：ふつう')
+    expect(scene.getSelection()).toEqual({
+      mode: 'timeAttack',
+      difficulty: 'hard',
+    })
+    tap('はじめる')
+    expect(started).toEqual([
+      { kind: 'single', mode: 'timeAttack', difficulty: 'hard' },
+    ])
+  })
+
+  it('TM-04: 「もどる」でメイン段へ戻り、開始しない', () => {
+    tap('シングル')
+    tap('もどる')
+    expect(scene.getStage()).toBe('main')
+    expect(started).toEqual([])
+  })
+
+  it('TM-05: 選択段ではメイン段の行が隠れ、選択段の行だけが見える', () => {
+    tap('シングル')
+    expect(menuText('シングル').visible).toBe(false)
+    expect(menuText('はじめる').visible).toBe(true)
+    expect(menuText('モード：お題').visible).toBe(true)
   })
 })
 

@@ -37,6 +37,13 @@ export interface VersusSceneCallbacks {
   onP1Win?: () => void
   /** P2 が勝った直後に呼ばれる。 */
   onP2Win?: () => void
+  /**
+   * タイムアタックで P1 が先に 777 を達成して勝った直後に呼ばれる
+   * (Issue #108)。未指定なら `onP1Win` で代替する。
+   */
+  onP1TimeAttackWin?: () => void
+  /** タイムアタックで P2 が先に 777 を達成して勝った直後に呼ばれる。 */
+  onP2TimeAttackWin?: () => void
 }
 
 /**
@@ -118,6 +125,8 @@ export class VersusScene extends Container {
       {
         onChain: () => this.transferGarbage(this.p1, this.p2),
         onGameOver: () => this.handleEnd('p1'),
+        // タイムアタック対戦 (Issue #108): 先に 777 を達成した側の勝ち。
+        onTimeAttackComplete: () => this.handleTimeAttackWin('p1'),
       },
       soundManager,
       { chainStepDelayMs: options.chainStepDelayMs }
@@ -126,6 +135,7 @@ export class VersusScene extends Container {
       {
         onChain: () => this.transferGarbage(this.p2, this.p1),
         onGameOver: () => this.handleEnd('p2'),
+        onTimeAttackComplete: () => this.handleTimeAttackWin('p2'),
       },
       soundManager,
       { chainStepDelayMs: options.chainStepDelayMs }
@@ -338,6 +348,24 @@ export class VersusScene extends Container {
     const winner = side === 'p1' ? 'p2' : 'p1'
     if (winner === 'p1') this.callbacks.onP1Win?.()
     else this.callbacks.onP2Win?.()
+  }
+
+  /**
+   * タイムアタックの 777 先着達成で勝敗を確定する (Issue #108)。
+   *
+   * gameover の先着確定と同じく、2 盤面の終了通知はイベントループ上で
+   * 逐次発火するため先着で勝者が確定し、同時達成は観測できない
+   * (Issue #60 の不変条件と同じ)。スコアアタック対戦は本経路を使わず、
+   * 従来通り相手の gameover のみで決まる。
+   */
+  private handleTimeAttackWin(winner: 'p1' | 'p2'): void {
+    if (this.settled) return
+    this.settled = true
+    if (winner === 'p1') {
+      ;(this.callbacks.onP1TimeAttackWin ?? this.callbacks.onP1Win)?.()
+    } else {
+      ;(this.callbacks.onP2TimeAttackWin ?? this.callbacks.onP2Win)?.()
+    }
   }
 
   override destroy(options?: Parameters<Container['destroy']>[0]): void {

@@ -15,8 +15,10 @@
  *   微かに明滅する (p5 的な静けさ)。`update(deltaMS)` を main の
  *   Ticker から呼ぶ。
  *
- * キーボード操作 (1 / 2 / 3 / Esc / Enter) は従来通り。
- * 3 は Issue #85 で追加した「設定」(OptionsScene へ)。
+ * キーボード操作: メイン段は 1 / 2 / 3 / Esc / Enter
+ * (1 / 2 / Enter は Issue #108 で即開始ではなく選択段へ進む)。
+ * 選択段では 1 = モード循環、2 = 難易度循環、Enter = はじめる、
+ * Esc = メイン段へもどる。3 は Issue #85 で追加した「設定」。
  */
 import {
   Container,
@@ -34,6 +36,7 @@ import {
   getFeatherTexture,
 } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
+import type { GameDifficulty, GameMode } from '../types/GameState'
 import {
   VIEW_H,
   VIEW_W,
@@ -44,6 +47,46 @@ import {
 
 export type TitleAction = 'single' | 'versus' | 'options' | 'exit'
 
+/**
+ * ラン設定 (Issue #108)。モードと難易度は直交する 2 軸で、
+ * タイトル画面の選択段で別々に選ぶ。
+ */
+export interface RunSelection {
+  mode: GameMode
+  difficulty: GameDifficulty
+}
+
+/** ゲーム開始通知 (モード/難易度選択つき、Issue #108)。 */
+export type TitleStartHandler = (
+  kind: 'single' | 'versus',
+  selection: RunSelection
+) => void
+
+/** モードの表示名 (Issue #108)。 */
+export const GAME_MODE_LABELS: Record<GameMode, string> = {
+  puzzle: 'お題',
+  timeAttack: 'タイムアタック',
+  scoreAttack: 'スコアアタック',
+}
+
+/** 難易度の表示名 (Issue #53 の分類表示と同じ語)。 */
+export const GAME_DIFFICULTY_LABELS: Record<GameDifficulty, string> = {
+  easy: 'やさしい',
+  normal: 'ふつう',
+  hard: 'むずかしい',
+}
+
+const GAME_MODE_ORDER: readonly GameMode[] = [
+  'puzzle',
+  'timeAttack',
+  'scoreAttack',
+]
+const GAME_DIFFICULTY_ORDER: readonly GameDifficulty[] = [
+  'easy',
+  'normal',
+  'hard',
+]
+
 interface MenuEntry {
   action: TitleAction
   label: string
@@ -51,6 +94,10 @@ interface MenuEntry {
   hitArea: Rectangle
   centerY: number
   hovered: boolean
+  /** 選択段の行の役割 (Issue #108)。メイン段の行では undefined。 */
+  setupRole?: 'mode' | 'difficulty' | 'start' | 'back'
+  /** タップ時の個別ハンドラ (選択段の行用)。あれば action より優先。 */
+  onTap?: () => void
 }
 
 interface AmbientBubble {
@@ -90,8 +137,22 @@ const menuHoverStyle = new TextStyle({
 
 export class TitleScene extends Container {
   private readonly entries: MenuEntry[] = []
+  /** モード/難易度選択段の行 (Issue #108)。メイン段と表示を切り替える。 */
+  private readonly setupEntries: MenuEntry[] = []
   private readonly onSelect: (action: TitleAction) => void
+  private readonly onStartGame: TitleStartHandler | null
   private readonly soundManager: SoundManager | null
+  /**
+   * 現在の段 (Issue #108): 'main' = シングル/対戦/設定/終了、
+   * 'setup' = モード/難易度選択。シングル/対戦を選ぶと即開始せず
+   * 選択段へ進み、「はじめる」で初めて開始する (タイトル画面の
+   * 項目数を 4 行のまま保ち、レイアウト寸法を変えないための判断)。
+   */
+  private stage: 'main' | 'setup' = 'main'
+  /** 選択段で開始待ちの種別 (シングル / 対戦)。 */
+  private pendingKind: 'single' | 'versus' = 'single'
+  /** 現在のラン設定 (Issue #108)。既定は お題 / やさしい。 */
+  private selection: RunSelection = { mode: 'puzzle', difficulty: 'easy' }
   private readonly waterline: Graphics | null
   private readonly bubbles: AmbientBubble[] = []
   private readonly underline: Graphics
@@ -107,10 +168,12 @@ export class TitleScene extends Container {
 
   constructor(
     onSelect: (action: TitleAction) => void,
-    soundManager: SoundManager | null = null
+    soundManager: SoundManager | null = null,
+    onStartGame: TitleStartHandler | null = null
   ) {
     super()
     this.onSelect = onSelect
+    this.onStartGame = onStartGame
     this.soundManager = soundManager
     const layout = this.layout
 
@@ -229,6 +292,43 @@ export class TitleScene extends Container {
       this.addMenuItem(defs[i].action, defs[i].label, cy)
     }
 
+    // --- 選択段 (Issue #108): モード / 難易度 / はじめる / もどる ---
+    // メイン段と同じ 4 行の寸法に収め、素のテキスト + タップで循環する
+    // 形式にする (ボタン枠は付けない、DESIGN.md のタイトル規則)。
+    // モード行・難易度行はタップするたびに次の値へ循環する。
+    const setupDefs: {
+      role: NonNullable<MenuEntry['setupRole']>
+      label: string
+      onTap: () => void
+    }[] = [
+      {
+        role: 'mode',
+        label: '',
+        onTap: () => this.cycleMode(),
+      },
+      {
+        role: 'difficulty',
+        label: '',
+        onTap: () => this.cycleDifficulty(),
+      },
+      { role: 'start', label: 'はじめる', onTap: () => this.startGame() },
+      { role: 'back', label: 'もどる', onTap: () => this.showMain() },
+    ]
+    for (let i = 0; i < setupDefs.length; i++) {
+      const cy = layout.menuStartY + i * layout.menuLineHeight
+      const entry = this.addMenuItem(
+        'single',
+        setupDefs[i].label,
+        cy,
+        this.setupEntries,
+        360
+      )
+      entry.setupRole = setupDefs[i].role
+      entry.onTap = setupDefs[i].onTap
+      entry.text.visible = false
+    }
+    this.refreshSetupLabels()
+
     // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
     // main.ts が applyLayout() を呼ぶ。
     this.applyLayout(layout.viewW, layout.viewH)
@@ -294,6 +394,96 @@ export class TitleScene extends Container {
       entry.hitArea.y = -layout.menuLineHeight / 2
       entry.hitArea.height = layout.menuLineHeight
     }
+    // 選択段の行もメイン段と同じ行配置に追随する (Issue #108)。
+    for (let i = 0; i < this.setupEntries.length; i++) {
+      const entry = this.setupEntries[i]
+      entry.centerY = layout.menuStartY + i * layout.menuLineHeight
+      entry.text.y = entry.centerY
+      entry.hitArea.y = -layout.menuLineHeight / 2
+      entry.hitArea.height = layout.menuLineHeight
+    }
+  }
+
+  /** 現在の段 (Issue #108)。テスト・観測用。 */
+  getStage(): 'main' | 'setup' {
+    return this.stage
+  }
+
+  /** 現在のラン設定のコピー (Issue #108)。 */
+  getSelection(): RunSelection {
+    return { ...this.selection }
+  }
+
+  /** 選択段で開始待ちの種別 (Issue #108)。 */
+  getPendingKind(): 'single' | 'versus' {
+    return this.pendingKind
+  }
+
+  /** シングル / 対戦の選択段へ進む (Issue #108)。即開始はしない。 */
+  private openSetup(kind: 'single' | 'versus'): void {
+    this.soundManager?.playSfx('ui-select')
+    this.pendingKind = kind
+    this.stage = 'setup'
+    this.applyStageVisibility()
+  }
+
+  /** 選択段からメイン段へ戻る (Issue #108)。 */
+  private showMain(): void {
+    this.stage = 'main'
+    this.applyStageVisibility()
+  }
+
+  private applyStageVisibility(): void {
+    const setup = this.stage === 'setup'
+    for (const e of this.entries) e.text.visible = !setup
+    for (const e of this.setupEntries) e.text.visible = setup
+  }
+
+  /** モードを次の値へ循環させる (Issue #108)。 */
+  private cycleMode(): void {
+    const i = GAME_MODE_ORDER.indexOf(this.selection.mode)
+    this.selection = {
+      ...this.selection,
+      mode: GAME_MODE_ORDER[(i + 1) % GAME_MODE_ORDER.length],
+    }
+    this.refreshSetupLabels()
+  }
+
+  /** 難易度を次の値へ循環させる (Issue #108)。モードには影響しない。 */
+  private cycleDifficulty(): void {
+    const i = GAME_DIFFICULTY_ORDER.indexOf(this.selection.difficulty)
+    this.selection = {
+      ...this.selection,
+      difficulty: GAME_DIFFICULTY_ORDER[(i + 1) % GAME_DIFFICULTY_ORDER.length],
+    }
+    this.refreshSetupLabels()
+  }
+
+  /** 選択段の動的ラベル (モード / 難易度の現在値) を反映する。 */
+  private refreshSetupLabels(): void {
+    for (const e of this.setupEntries) {
+      if (e.setupRole === 'mode') {
+        e.label = `モード：${GAME_MODE_LABELS[this.selection.mode]}`
+        e.text.text = e.label
+      } else if (e.setupRole === 'difficulty') {
+        e.label = `難易度：${GAME_DIFFICULTY_LABELS[this.selection.difficulty]}`
+        e.text.text = e.label
+      }
+    }
+  }
+
+  /**
+   * 「はじめる」: 現在のラン設定で開始する (Issue #108)。
+   * onStartGame 未注入の場合は従来の onSelect (種別のみ) にフォールバック。
+   */
+  private startGame(): void {
+    if (this.onStartGame) {
+      this.onStartGame(this.pendingKind, { ...this.selection })
+    } else {
+      this.onSelect(this.pendingKind)
+    }
+    // 次回タイトル表示時はメイン段から始める。
+    this.showMain()
   }
 
   /**
@@ -323,7 +513,9 @@ export class TitleScene extends Container {
     }
 
     // hover 中の項目に下線を追随させる (フェード)。
-    const hovered = this.entries.find(e => e.hovered)
+    const hovered =
+      this.entries.find(e => e.hovered) ??
+      this.setupEntries.find(e => e.hovered)
     const target = hovered ? 0.85 : 0
     this.underline.alpha +=
       (target - this.underline.alpha) * Math.min(1, dt * 10)
@@ -343,12 +535,37 @@ export class TitleScene extends Container {
    */
   attachInputs(keyboard: KeyboardManager): () => void {
     const handler = (cmd: KeyboardCommand): void => {
+      // 選択段 (Issue #108): 1 = モード循環、2 = 難易度循環、
+      // Enter/Space = はじめる、Esc = メイン段へもどる。
+      if (this.stage === 'setup') {
+        switch (cmd) {
+          case 'select1':
+            this.soundManager?.playSfx('ui-select')
+            this.cycleMode()
+            break
+          case 'select2':
+            this.soundManager?.playSfx('ui-select')
+            this.cycleDifficulty()
+            break
+          case 'confirm':
+            this.soundManager?.playSfx('ui-select')
+            this.startGame()
+            break
+          case 'cancel':
+            this.soundManager?.playSfx('ui-select')
+            this.showMain()
+            break
+          default:
+            break
+        }
+        return
+      }
       switch (cmd) {
         case 'select1':
-          this.fireSelect('single')
+          this.openSetup('single')
           break
         case 'select2':
-          this.fireSelect('versus')
+          this.openSetup('versus')
           break
         case 'select3':
           this.fireSelect('options')
@@ -357,8 +574,8 @@ export class TitleScene extends Container {
           this.fireSelect('exit')
           break
         case 'confirm':
-          // Enter / Space はデフォルトで「シングル」開始。
-          this.fireSelect('single')
+          // Enter / Space はデフォルトで「シングル」の選択段へ。
+          this.openSetup('single')
           break
         default:
           break
@@ -399,7 +616,13 @@ export class TitleScene extends Container {
     })
   }
 
-  private addMenuItem(action: TitleAction, label: string, cy: number): void {
+  private addMenuItem(
+    action: TitleAction,
+    label: string,
+    cy: number,
+    target: MenuEntry[] = this.entries,
+    hitWidth = 220
+  ): MenuEntry {
     const text = new Text({ text: label, style: menuBaseStyle })
     text.anchor.set(0.5)
     text.x = 3 // letterSpacing 分の光学補正
@@ -408,9 +631,9 @@ export class TitleScene extends Container {
     text.cursor = 'pointer'
     // タップ判定は文字より広く取る (行全体)。
     const hitArea = new Rectangle(
-      -110,
+      -hitWidth / 2,
       -this.layout.menuLineHeight / 2,
-      220,
+      hitWidth,
       this.layout.menuLineHeight
     )
     text.hitArea = hitArea
@@ -423,7 +646,7 @@ export class TitleScene extends Container {
       centerY: cy,
       hovered: false,
     }
-    this.entries.push(entry)
+    target.push(entry)
     this.addChild(text)
 
     text.on('pointerover', () => {
@@ -435,8 +658,24 @@ export class TitleScene extends Container {
       text.style = menuBaseStyle
     })
     text.on('pointertap', () => {
+      // メイン段の行は従来通り onSelect へ。ただし シングル / 対戦 は
+      // Issue #108 で選択段へ進むだけ (開始は「はじめる」)。
+      if (entry.onTap) {
+        this.soundManager?.playSfx('ui-select')
+        entry.onTap()
+        return
+      }
+      if (target === this.entries && entry.action === 'single') {
+        this.openSetup('single')
+        return
+      }
+      if (target === this.entries && entry.action === 'versus') {
+        this.openSetup('versus')
+        return
+      }
       this.fireSelect(entry.action)
     })
+    return entry
   }
 
   /** PIXI.Container.destroy をオーバーライドして children も解放。 */
