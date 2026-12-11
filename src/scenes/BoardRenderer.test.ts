@@ -2300,3 +2300,130 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
     expect(warnSpy).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * fallingBlock 描画抑止 (Issue #103) のテスト。
+ *
+ * Next パネルの旧 1 つ目がスポーン位置へ飛行している間、実物の落下
+ * ブロックは描かない。ただし補間状態 (fallingVisual) の追随自体は
+ * 抑止中も続けるため、抑止を解いた瞬間にブロックはスポーン位置へ
+ * ジャンプなく現れる。本テスト群はその契約を固定する。
+ *
+ * スポーン位置: col=2, row=SPAWN_ROW(-2) → (2*48, -2*48) = (96, -96)。
+ */
+import { SPAWN_ROW } from '../game/spawn'
+
+interface SuppressionInternals {
+  fallingSuppressed: boolean
+  fallingVisual: FallingVisualView | null
+  textPool: { visible: boolean; text: string }[]
+}
+
+function suppressionInternals(r: BoardRenderer): SuppressionInternals {
+  return r as unknown as SuppressionInternals
+}
+
+function spawnState(): GameState {
+  const state = emptyState()
+  state.fallingBlock = { value: 3, col: 2, row: SPAWN_ROW, velocity: 0 }
+  return state
+}
+
+describe('BoardRenderer の fallingBlock 描画抑止 (Issue #103)', () => {
+  it('D4: 抑止の既定値は false', () => {
+    const clock = makeClock()
+    const renderer = new BoardRenderer(spawnState(), {}, clock.now)
+    expect(suppressionInternals(renderer).fallingSuppressed).toBe(false)
+    renderer.destroy({ children: true })
+  })
+
+  it('C5: 抑止中も fallingVisual は生成・追随し履歴が伸びるが、本体の数字 Text は描かれない', () => {
+    const clock = makeClock()
+    const renderer = new BoardRenderer(spawnState(), {}, clock.now)
+    const p = suppressionInternals(renderer)
+    // 空盤面では落下ブロックの Text はプールの先頭スロットを使う。
+    const fallingText = p.textPool[0]
+    expect(fallingText.visible).toBe(true) // 抑止前は通常どおり描かれている。
+
+    renderer.setFallingBlockSuppressed(true)
+    const historyBefore = p.fallingVisual?.history.length ?? 0
+    for (let i = 0; i < 3; i++) {
+      clock.advance(16)
+      renderer.update()
+    }
+    const fv = p.fallingVisual
+    expect(fv).not.toBeNull()
+    // 補間状態はスポーン目標 (col*48, SPAWN_ROW*48) へ追随し続ける。
+    expect(fv?.x).toBeCloseTo(2 * CELL_SIZE)
+    expect(fv?.y).toBeCloseTo(SPAWN_ROW * CELL_SIZE)
+    expect(fv?.history.length).toBeGreaterThan(historyBefore)
+    // 描画だけが抑止される: 落下ブロックの数字 Text は見えない。
+    expect(fallingText.visible).toBe(false)
+    renderer.destroy({ children: true })
+  })
+
+  it('C6: 抑止を解いても fallingVisual の同一性と位置は連続する (ジャンプなし)', () => {
+    const clock = makeClock()
+    const renderer = new BoardRenderer(spawnState(), {}, clock.now)
+    const p = suppressionInternals(renderer)
+    renderer.setFallingBlockSuppressed(true)
+    for (let i = 0; i < 3; i++) {
+      clock.advance(16)
+      renderer.update()
+    }
+    const before = p.fallingVisual
+    expect(before).not.toBeNull()
+    const xBefore = before?.x ?? NaN
+    const yBefore = before?.y ?? NaN
+
+    renderer.setFallingBlockSuppressed(false)
+    clock.advance(16)
+    renderer.update()
+    expect(p.fallingVisual).toBe(before)
+    expect(p.fallingVisual?.x).toBeCloseTo(xBefore, 10)
+    expect(p.fallingVisual?.y).toBeCloseTo(yBefore, 10)
+    // 描画は再開される。
+    expect(p.textPool[0].visible).toBe(true)
+    renderer.destroy({ children: true })
+  })
+
+  it('C7: 抑止の切替は論理状態と fallingVisual 履歴に触れず、冪等である', () => {
+    const clock = makeClock()
+    const state = spawnState()
+    const falling = state.fallingBlock
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    const p = suppressionInternals(renderer)
+    clock.advance(16)
+    renderer.update()
+    const fv = p.fallingVisual
+    const historyBefore = fv?.history.length ?? 0
+
+    renderer.setFallingBlockSuppressed(true)
+    renderer.setFallingBlockSuppressed(true)
+    clock.advance(16)
+    renderer.update()
+    renderer.setFallingBlockSuppressed(false)
+    renderer.setFallingBlockSuppressed(false)
+    clock.advance(16)
+    renderer.update()
+
+    expect(state.fallingBlock).toBe(falling)
+    expect(p.fallingVisual).toBe(fv)
+    // 履歴はクリアされず、フレームぶん伸びている。
+    expect(p.fallingVisual?.history.length).toBeGreaterThan(historyBefore)
+    renderer.destroy({ children: true })
+  })
+
+  it('C8: fallingBlock が null のまま抑止しても throw せず fallingVisual は生まれない', () => {
+    const clock = makeClock()
+    const renderer = new BoardRenderer(emptyState(), {}, clock.now)
+    const p = suppressionInternals(renderer)
+    renderer.setFallingBlockSuppressed(true)
+    expect(() => {
+      clock.advance(16)
+      renderer.update()
+    }).not.toThrow()
+    expect(p.fallingVisual).toBeNull()
+    renderer.destroy({ children: true })
+  })
+})

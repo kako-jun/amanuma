@@ -27,10 +27,14 @@ import type { SoundManager } from '../audio/SoundManager'
 import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
 import { CELL_SIZE } from '../constants/colors'
 import {
+  createEmptyBoard,
   createInitialGameState,
   type BlockValue,
   type GameState,
 } from '../types/GameState'
+import { spawnColumn } from '../game/spawn'
+import type { PreviewPose } from '../game/nextAnimation'
+import type { NextPanel } from './NextPanel'
 
 function freshState(): GameState {
   return createInitialGameState()
@@ -3218,5 +3222,143 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
     pb!.update(ticker(16))
     expect(state.fallingBlock!.velocity).toBeCloseTo(expected + 18 * 0.016, 6)
     expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+  })
+})
+
+/**
+ * Next パネル飛行アニメーションと PlayerBoard の連携 (Issue #103)。
+ *
+ * - スポーン到達点の注入式: パネルローカル x = spawnColumn(cols) * CELL_SIZE
+ *   - (盤面幅 + NEXT_PANEL_GAP_PX)、y = SPAWN_ROW * CELL_SIZE、size = CELL_SIZE。
+ * - 飛行中だけ BoardRenderer の fallingBlock 描画が抑止され、完了と
+ *   同フレームで解除される。enterSecond では抑止されない。
+ */
+interface PlayerBoard103Internals {
+  nextPanel: NextPanel | null
+  renderer: BoardRenderer | null
+}
+
+interface Renderer103Internals {
+  fallingSuppressed: boolean
+}
+
+interface Panel103Internals {
+  spawnPose: PreviewPose
+}
+
+function pb103(pb: PlayerBoard): PlayerBoard103Internals {
+  return pb as unknown as PlayerBoard103Internals
+}
+
+function ticker103(deltaMS: number): Ticker {
+  return { deltaMS } as unknown as Ticker
+}
+
+function suppressedOf(pb: PlayerBoard): boolean {
+  const renderer = pb103(pb).renderer
+  if (!renderer) throw new Error('renderer が初期化されていない')
+  return (renderer as unknown as Renderer103Internals).fallingSuppressed
+}
+
+describe('PlayerBoard の Next 飛行連携 (Issue #103)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+  })
+
+  it('C1: スポーン到達点は盤面列数から導かれる (cols=5 → x=-156、4 → -108、7 → -204)', () => {
+    const cases: [number, number][] = [
+      [5, -156],
+      [4, -108],
+      [7, -204],
+    ]
+    for (const [cols, expectedX] of cases) {
+      const state = freshState()
+      state.cols = cols
+      state.board = createEmptyBoard(state.rows, cols)
+      state.nextBlocks = [3, 5]
+      const board = new PlayerBoard({}, null, { rng: () => 0 })
+      board.initWithState(state)
+      const panel = pb103(board).nextPanel
+      if (!panel) throw new Error('nextPanel が初期化されていない')
+      const spawnPose = (panel as unknown as Panel103Internals).spawnPose
+      expect(spawnPose).toEqual({
+        x: spawnColumn(cols) * CELL_SIZE - (cols * CELL_SIZE + 12),
+        y: SPAWN_ROW * CELL_SIZE,
+        size: CELL_SIZE,
+        alpha: 1,
+      })
+      expect(spawnPose.x).toBe(expectedX)
+      expect(spawnPose.y).toBe(-96)
+      board.destroy()
+    }
+  })
+
+  it('C2: 飛行中は毎フレーム抑止され、累積 300ms に達したフレームで解除される', () => {
+    const state = freshState()
+    state.nextBlocks = [3, 5]
+    state.fallingBlock = null
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+    expect(suppressedOf(pb)).toBe(false)
+
+    // キュー進行 (スポーン) を模す: 次フレームの表示同期で飛行が始まる。
+    state.nextBlocks = [5, 7]
+    pb.update(ticker103(150))
+    expect(suppressedOf(pb)).toBe(true)
+    pb.update(ticker103(150))
+    // 累積 300ms に達したこのフレームで飛行完了と同時に抑止が解ける。
+    expect(suppressedOf(pb)).toBe(false)
+  })
+
+  it('C3: enterSecond (2 つ目だけの変化) では一度も抑止されない', () => {
+    const state = freshState()
+    state.nextBlocks = [3, 5]
+    state.fallingBlock = null
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    state.nextBlocks = [3, 7]
+    for (let i = 0; i < 4; i++) {
+      pb.update(ticker103(150))
+      expect(suppressedOf(pb)).toBe(false)
+    }
+  })
+
+  it('C4: キューが変化しなければ 300ms を超えて update を続けても抑止されない', () => {
+    const state = freshState()
+    state.nextBlocks = [3, 5]
+    state.fallingBlock = null
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+    for (let i = 0; i < 5; i++) {
+      pb.update(ticker103(200))
+      expect(suppressedOf(pb)).toBe(false)
+    }
+  })
+
+  it('C9: 対戦分離 — P1 の飛行・抑止は P2 のレンダラへ伝播しない', () => {
+    const state1 = freshState()
+    state1.nextBlocks = [3, 5]
+    state1.fallingBlock = null
+    const state2 = freshState()
+    state2.nextBlocks = [3, 5]
+    state2.fallingBlock = null
+    const p1 = new PlayerBoard({}, null, { rng: () => 0 })
+    const p2 = new PlayerBoard({}, null, { rng: () => 0 })
+    p1.initWithState(state1)
+    p2.initWithState(state2)
+    try {
+      state1.nextBlocks = [5, 7]
+      p1.update(ticker103(150))
+      p2.update(ticker103(150))
+      expect(suppressedOf(p1)).toBe(true)
+      expect(suppressedOf(p2)).toBe(false)
+    } finally {
+      p1.destroy()
+      p2.destroy()
+    }
   })
 })

@@ -172,3 +172,464 @@ describe('NextPanel.setQueue', () => {
     panel.destroy({ children: true })
   })
 })
+
+/**
+ * NextPanel のキュー進行アニメーション (Issue #103)。
+ *
+ * 純粋関数 (`src/game/nextAnimation.ts`) のポーズが、スプライト /
+ * フォールバック Graphics / 数字 Text の 3 点セットへ正しく適用され、
+ * アニメーションの開始・完了・割り込み (スナップ)・破棄が契約どおりに
+ * 振る舞うことを固定する。定位置ポーズは DESIGN.md の仕様:
+ * 1 つ目 {x:0, y:22, size:40, alpha:1}、2 つ目 {x:4, y:100, size:32, alpha:0.85}。
+ * スポーン到達点は既定盤面の {x:-156, y:-96, size:48, alpha:1} を注入する。
+ */
+import type { PreviewPose } from '../game/nextAnimation'
+
+const FIRST_POSE: PreviewPose = { x: 0, y: 22, size: 40, alpha: 1 }
+const SECOND_POSE: PreviewPose = { x: 4, y: 100, size: 32, alpha: 0.85 }
+const SPAWN_POSE: PreviewPose = { x: -156, y: -96, size: 48, alpha: 1 }
+/** 2 つ目の入場開始ポーズ (定位置の 20px 下・透明)。 */
+const ENTER_START_POSE: PreviewPose = { x: 4, y: 120, size: 32, alpha: 0 }
+
+interface TrioView {
+  sprite: Sprite
+  fallback: Graphics
+  text: Text
+  baseSize: number
+  fallbackDrawnSize: number
+  value: BlockValue | null
+}
+
+interface NextPanelAnimInternals {
+  animation: { kind: 'advance' | 'enterSecond'; elapsedMs: number } | null
+  flyAttached: boolean
+  spawnPose: PreviewPose
+  slot1: TrioView
+  slot2: TrioView
+  fly: TrioView
+}
+
+function animInternals(panel: NextPanel): NextPanelAnimInternals {
+  return panel as unknown as NextPanelAnimInternals
+}
+
+/** ポーズがスプライト・フォールバック・数字 Text の全てに適用されていること。 */
+function expectPose(trio: TrioView, pose: PreviewPose): void {
+  expect(trio.sprite.x).toBe(pose.x)
+  expect(trio.sprite.y).toBe(pose.y)
+  expect(trio.sprite.width).toBe(pose.size)
+  expect(trio.sprite.height).toBe(pose.size)
+  expect(trio.sprite.alpha).toBeCloseTo(pose.alpha, 10)
+  expect(trio.fallback.x).toBe(pose.x)
+  expect(trio.fallback.y).toBe(pose.y)
+  expect(trio.fallback.alpha).toBeCloseTo(pose.alpha, 10)
+  // 数字 Text はブロックの中心に置かれる。
+  expect(trio.text.x).toBe(pose.x + pose.size / 2)
+  expect(trio.text.y).toBe(pose.y + pose.size / 2)
+  expect(trio.text.alpha).toBeCloseTo(pose.alpha, 10)
+}
+
+/** 静止状態の新規パネル ([3, 5] 表示済み)。 */
+function restingPanel(): NextPanel {
+  const panel = new NextPanel()
+  panel.setQueue([3, 5])
+  return panel
+}
+
+/** ポーズのスナップショット (ミュータブルな表示オブジェクトから値を抜く)。 */
+function snapshotPose(trio: TrioView): {
+  x: number
+  y: number
+  size: number
+  alpha: number
+  textX: number
+  textY: number
+} {
+  return {
+    x: trio.sprite.x,
+    y: trio.sprite.y,
+    size: trio.sprite.width,
+    alpha: trio.sprite.alpha,
+    textX: trio.text.x,
+    textY: trio.text.y,
+  }
+}
+
+describe('NextPanel のキュー進行アニメーション (Issue #103)', () => {
+  it('B1: 初回表示は即時で、アニメーションなし・飛行用は未接続・両スロット定位置', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    expect(p.animation).toBeNull()
+    expect(panel.isFlightActive()).toBe(false)
+    expect(p.flyAttached).toBe(false)
+    expect(panel.children.length).toBe(6)
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+    expect(p.slot1.text.text).toBe('3')
+    expect(p.slot2.text.text).toBe('5')
+    panel.destroy({ children: true })
+  })
+
+  it('B2/D2: キュー進行で advance が始まり、飛行用が最前面に付き、Text は 3 つになる', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    expect(p.animation?.kind).toBe('advance')
+    expect(panel.isFlightActive()).toBe(true)
+    expect(p.flyAttached).toBe(true)
+    expect(panel.children.length).toBe(9)
+    // 飛行用 3 点セットが最後の子 (最前面)。
+    expect(panel.children[6]).toBe(p.fly.sprite)
+    expect(panel.children[7]).toBe(p.fly.fallback)
+    expect(panel.children[8]).toBe(p.fly.text)
+    expect(p.fly.text.text).toBe('3')
+    expect(p.slot1.text.text).toBe('5')
+    expect(p.slot2.text.text).toBe('7')
+    // D2: パネル配下の Text は静止時 2 → 飛行中 3。
+    expect(collectTexts(panel)).toHaveLength(3)
+    panel.destroy({ children: true })
+  })
+
+  it('B3: 進行開始直後 (progress=0) は 3 者とも開始ポーズ', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    expectPose(p.fly, FIRST_POSE)
+    expectPose(p.slot1, SECOND_POSE)
+    expectPose(p.slot2, ENTER_START_POSE)
+    panel.destroy({ children: true })
+  })
+
+  it('B4: 2 つ目だけの変化は enterSecond で、飛行用は付かず 1 つ目は不変', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    panel.setQueue([3, 7])
+    expect(p.animation?.kind).toBe('enterSecond')
+    expect(panel.isFlightActive()).toBe(false)
+    expect(p.flyAttached).toBe(false)
+    expect(panel.children.length).toBe(6)
+    expectPose(p.slot1, FIRST_POSE)
+    expect(p.slot1.text.text).toBe('3')
+    expectPose(p.slot2, ENTER_START_POSE)
+    expect(p.slot2.text.text).toBe('7')
+    panel.destroy({ children: true })
+  })
+
+  it('B5: 無関係な差し替えは即座に定位置へ置く (アニメーションなし)', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    panel.setQueue([7, 2])
+    expect(p.animation).toBeNull()
+    expect(p.flyAttached).toBe(false)
+    expect(panel.children.length).toBe(6)
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+    expect(p.slot1.text.text).toBe('7')
+    expect(p.slot2.text.text).toBe('2')
+    panel.destroy({ children: true })
+  })
+
+  it('B6: 1 つ目だけ無関係に変わり 2 つ目が同じ場合も即時', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    panel.setQueue([7, 5])
+    expect(p.animation).toBeNull()
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+    expect(p.slot1.text.text).toBe('7')
+    expect(p.slot2.text.text).toBe('5')
+    panel.destroy({ children: true })
+  })
+
+  it('B7: 同値ガード — [3,3]→[3,7] は進行ではなく enterSecond になる', () => {
+    const panel = new NextPanel()
+    const p = animInternals(panel)
+    panel.setQueue([3, 3])
+    panel.setQueue([3, 7])
+    expect(p.animation?.kind).toBe('enterSecond')
+    expect(panel.isFlightActive()).toBe(false)
+    expect(p.flyAttached).toBe(false)
+    panel.destroy({ children: true })
+  })
+
+  it('B8: [3,5]→[5,5] は advance になる', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    panel.setQueue([5, 5])
+    expect(p.animation?.kind).toBe('advance')
+    expect(panel.isFlightActive()).toBe(true)
+    expect(p.fly.text.text).toBe('3')
+    expect(p.slot1.text.text).toBe('5')
+    expect(p.slot2.text.text).toBe('5')
+    panel.destroy({ children: true })
+  })
+
+  it('B9: 150ms 時点のポーズは eased t=0.875 の補間値 (3 者 × 3 経路)', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    panel.update(150)
+    expectPose(p.fly, { x: -136.5, y: -81.25, size: 47, alpha: 1 })
+    expectPose(p.slot1, { x: 0.5, y: 31.75, size: 39, alpha: 0.98125 })
+    expectPose(p.slot2, { x: 4, y: 102.5, size: 32, alpha: 0.74375 })
+    // 数字 Text の拡縮率はポーズ size / 基準 size。
+    expect(p.fly.text.scale.x).toBe(47 / 40)
+    expect(p.slot1.text.scale.x).toBe(39 / 40)
+    expect(p.slot2.text.scale.x).toBe(32 / 32)
+    panel.destroy({ children: true })
+  })
+
+  it('B10/D2: 300ms 一括で完了し、飛行用は外れ、両スロットが定位置に戻る', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    panel.update(300)
+    expect(p.animation).toBeNull()
+    expect(panel.isFlightActive()).toBe(false)
+    expect(p.flyAttached).toBe(false)
+    expect(panel.children.length).toBe(6)
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+    // D2: 完了後は Text は 2 つに戻り、新しい値になっている。
+    expect(collectTexts(panel)).toEqual(['5', '7'])
+    panel.destroy({ children: true })
+  })
+
+  it('B11: 完了境界は正確 (299ms では継続、+1ms で完了)', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    panel.update(299)
+    expect(p.animation?.kind).toBe('advance')
+    expect(panel.isFlightActive()).toBe(true)
+    panel.update(1)
+    expect(p.animation).toBeNull()
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+    panel.destroy({ children: true })
+  })
+
+  it('B12: 10000ms の一括 update でも同じ終端状態に着地する', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    panel.update(10000)
+    expect(p.animation).toBeNull()
+    expect(p.flyAttached).toBe(false)
+    expect(panel.children.length).toBe(6)
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+    panel.destroy({ children: true })
+  })
+
+  it('B13: 経過時間は累積し、200ms のポーズは 150ms と終端の間にある', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    panel.update(100)
+    panel.update(100)
+    expect(p.animation?.kind).toBe('advance')
+    // 飛行 x: 150ms 時点 -136.5 → 終端 -156 の間。
+    expect(p.fly.sprite.x).toBeLessThan(-136.5)
+    expect(p.fly.sprite.x).toBeGreaterThan(-156)
+    panel.update(100)
+    expect(p.animation).toBeNull()
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+    panel.destroy({ children: true })
+  })
+
+  it('B14: アニメーションなしの update は no-op、開始直後の update(0) は開始ポーズのまま', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    expect(() => panel.update(100)).not.toThrow()
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+
+    panel.setQueue([5, 7])
+    panel.update(0)
+    expect(p.animation?.kind).toBe('advance')
+    expectPose(p.fly, FIRST_POSE)
+    expectPose(p.slot1, SECOND_POSE)
+    expectPose(p.slot2, ENTER_START_POSE)
+    panel.destroy({ children: true })
+  })
+
+  it('B15: 負の deltaMS では巻き戻らない', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    panel.update(150)
+    const flyBefore = snapshotPose(p.fly)
+    const slot1Before = snapshotPose(p.slot1)
+    const slot2Before = snapshotPose(p.slot2)
+    panel.update(-1000)
+    expect(snapshotPose(p.fly)).toEqual(flyBefore)
+    expect(snapshotPose(p.slot1)).toEqual(slot1Before)
+    expect(snapshotPose(p.slot2)).toEqual(slot2Before)
+    expect(p.animation?.elapsedMs).toBe(150)
+    panel.destroy({ children: true })
+  })
+
+  it('B16: enterSecond は飛行用を一切付けず、2 つ目だけが入って定位置に着地する', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    panel.setQueue([3, 7])
+    panel.update(150)
+    expect(p.flyAttached).toBe(false)
+    expect(panel.children.length).toBe(6)
+    expectPose(p.slot2, { x: 4, y: 102.5, size: 32, alpha: 0.74375 })
+    expectPose(p.slot1, FIRST_POSE)
+    panel.update(150)
+    expect(p.animation).toBeNull()
+    expect(p.flyAttached).toBe(false)
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+    panel.destroy({ children: true })
+  })
+
+  it('B17: アニメーション中の無関係な差し替えはスナップして即座に定位置へ', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    panel.update(150)
+    panel.setQueue([2, 4])
+    expect(p.animation).toBeNull()
+    expect(p.flyAttached).toBe(false)
+    expect(panel.children.length).toBe(6)
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+    expect(p.slot1.text.text).toBe('2')
+    expect(p.slot2.text.text).toBe('4')
+    panel.destroy({ children: true })
+  })
+
+  it('B18: アニメーション中の次の進行は、確定した定位置から新たに始まる', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    panel.update(150)
+    panel.setQueue([7, 6])
+    expect(p.animation?.kind).toBe('advance')
+    expect(p.fly.text.text).toBe('5')
+    expectPose(p.fly, FIRST_POSE)
+    expect(p.slot1.text.text).toBe('7')
+    expectPose(p.slot1, SECOND_POSE)
+    expect(p.slot2.text.text).toBe('6')
+    expectPose(p.slot2, ENTER_START_POSE)
+    panel.destroy({ children: true })
+  })
+
+  it('B19: アニメーション中の 2 つ目だけの変化は enterSecond へ degrade する', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    panel.update(150)
+    panel.setQueue([5, 6])
+    expect(p.animation?.kind).toBe('enterSecond')
+    expect(p.flyAttached).toBe(false)
+    expect(panel.children.length).toBe(6)
+    expect(p.slot1.text.text).toBe('5')
+    expectPose(p.slot1, FIRST_POSE)
+    expect(p.slot2.text.text).toBe('6')
+    panel.destroy({ children: true })
+  })
+
+  it('B20: アニメーション中に同じキューを再設定しても再始動せず、合計 300ms で完了する', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    panel.update(150)
+    panel.setQueue([5, 7])
+    expect(p.animation?.kind).toBe('advance')
+    expect(p.animation?.elapsedMs).toBe(150)
+    panel.update(150)
+    expect(p.animation).toBeNull()
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+    panel.destroy({ children: true })
+  })
+
+  it('B21: アニメーション中の不完全なキューではスナップもキャンセルもしない', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    panel.update(150)
+    const flyBefore = snapshotPose(p.fly)
+    panel.setQueue([])
+    panel.setQueue([5])
+    expect(p.animation?.kind).toBe('advance')
+    expect(snapshotPose(p.fly)).toEqual(flyBefore)
+    panel.destroy({ children: true })
+  })
+
+  it('B22: スポーン到達点未注入でも飛行はその場で完結し、終端状態は通常と同じ', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    expect(p.spawnPose).toEqual(FIRST_POSE)
+    panel.setQueue([5, 7])
+    panel.update(300)
+    expect(p.animation).toBeNull()
+    expect(p.flyAttached).toBe(false)
+    expect(panel.children.length).toBe(6)
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+    panel.destroy({ children: true })
+  })
+
+  it('B23: setSpawnTarget は渡されたポーズのコピーを保持する', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    const target = { ...SPAWN_POSE }
+    panel.setSpawnTarget(target)
+    target.x = 9999
+    target.y = 9999
+    target.size = 1
+    target.alpha = 0
+    expect(p.spawnPose).toEqual(SPAWN_POSE)
+    panel.destroy({ children: true })
+  })
+
+  it('B24: 静止時の destroy は throw せず、未接続の飛行用も明示的に破棄される', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    expect(() => panel.destroy({ children: true })).not.toThrow()
+    expect(p.fly.sprite.destroyed).toBe(true)
+    expect(p.fly.fallback.destroyed).toBe(true)
+    expect(p.fly.text.destroyed).toBe(true)
+  })
+
+  it('B25: 飛行中の destroy は throw せず、アニメーション状態がクリアされる', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    panel.update(150)
+    expect(() => panel.destroy({ children: true })).not.toThrow()
+    expect(p.animation).toBeNull()
+    expect(p.fly.sprite.destroyed).toBe(true)
+    expect(p.fly.text.destroyed).toBe(true)
+  })
+
+  it('B26: フォールバック図形はサイズ変化に追随して描き直される', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    panel.update(150)
+    expect(p.fly.fallbackDrawnSize).toBe(47)
+    expect(p.slot1.fallbackDrawnSize).toBe(39)
+    panel.destroy({ children: true })
+  })
+})
