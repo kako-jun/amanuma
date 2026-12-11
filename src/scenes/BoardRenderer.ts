@@ -318,10 +318,11 @@ export class BoardRenderer extends Container {
     this.fallingVisual = null
     this.ghosts = []
     this.lastDrawMs = 0
-    // 盤面セル数 + はみ出しセル・落下ピースのセルぶん (同時に存在しうる)。
-    // お邪魔ブロック等が増えても上限が読みやすいように board セル数を
-    // 基準にし、多セル分 (最大 3 + はみ出し余裕) を上乗せする (Issue #110)。
-    this.ensureTextPool(state.cols * state.rows + 8)
+    // テキストプールは実際に描く数 (占有盤面セル + はみ出し + 落下
+    // ピースのセル + 保留お邪魔) ちょうどまで拡張する (PR #127
+    // レビュー)。盤面寸法からの概算式では、手作り state の多量の
+    // はみ出しで不足し drawBlock がプール外を引いて例外になりうる。
+    this.ensureTextPool(this.requiredTextCount(state))
     this.draw()
   }
 
@@ -356,11 +357,30 @@ export class BoardRenderer extends Container {
   setPendingGarbage(values: readonly BlockValue[]): void {
     this.pendingGarbage = [...values]
     if (this.state) {
-      // 盤面 + はみ出し + falling + 保留分までテキストプールを確保する。
-      this.ensureTextPool(
-        this.state.cols * this.state.rows + 8 + this.pendingGarbage.length
-      )
+      // 保留分を含めた実際の描画数までテキストプールを確保する。
+      this.ensureTextPool(this.requiredTextCount(this.state))
     }
+  }
+
+  /**
+   * このフレームに数字テキストが必要な数 (PR #127 レビュー)。
+   *
+   * drawBlock の呼び出し回数そのもの: 占有盤面セル + 保留お邪魔 +
+   * はみ出しセル + 落下ピースの全セル。プールはこの数ちょうどまで
+   * 拡張すれば不足しない (ゴースト・残像は drawBlockShape で
+   * テキストを使わない)。
+   */
+  private requiredTextCount(state: GameState): number {
+    let count = this.pendingGarbage.length + overflowCellsOf(state).length
+    for (const row of state.board) {
+      for (const cell of row) {
+        if (cell !== null) count++
+      }
+    }
+    if (state.fallingBlock !== null) {
+      count += fallingCells(state.fallingBlock).length
+    }
+    return count
   }
 
   /** テスト用: 現在表示中の保留お邪魔。 */
@@ -445,6 +465,11 @@ export class BoardRenderer extends Container {
   private draw(): void {
     const state = this.state
     if (!state) return
+
+    // setState を経ずに state が書き換えられた場合 (手作り state の
+    // はみ出し追加など) でもプール不足で例外にしないよう、描画の
+    // たびに実際の必要数まで拡張する (PR #127 レビュー)。
+    this.ensureTextPool(this.requiredTextCount(state))
 
     const { cellSize } = this.options
     const nowMs = this.now()
@@ -1023,18 +1048,27 @@ export class BoardRenderer extends Container {
     // から引き継ぐ (ピース全体が rigid に沈み込む)。アンカーの着地目標は
     // 列が owner.col (整数で正確)、行は最後の落下目標を最寄りのセルへ
     // 丸めたもの (着地時に row は着地行へスナップされるため、最後の
-    // 描画目標との差は 1 セル未満)。差分がピースの広がり (最大 2 セル)
-    // を超えるセルは着地ピースのセルではないため引き継がない。
-    // 1 セルピースではアンカーセルの差分が 0 になり、従来の引き継ぎと
-    // 完全に一致する。
+    // 描画目標との差は 1 セル未満)。
+    // 引き継ぎ先は着地ピースの実セル位置 (アンカー着地目標 + その
+    // セルオフセット) に一致するセルだけに限る (PR #127 レビュー)。
+    // 範囲だけで判定すると、着地フレームにたまたま近傍 (2 セル以内)
+    // へ現れた無関係なセル (重力落下など) まで落下ピースの補間位置・
+    // 速度を引き継いでしまう。1 セルピースではアンカーセル (差分 0)
+    // のみが一致し、従来の引き継ぎと完全に一致する。
     if (fv && fv.owner !== currentFalling) {
       const cellSize = this.options.cellSize
       const anchorTargetX = fv.owner.col * cellSize
       const anchorTargetY = Math.round(fv.targetY / cellSize) * cellSize
       const dx = targetX - anchorTargetX
       const dy = targetY - anchorTargetY
-      const limit = cellSize * 2
-      if (Math.abs(dx) <= limit && Math.abs(dy) <= limit) {
+      // targetX には着水横揺れ (数 px) が乗りうるため、セル単位へ
+      // 丸めてからピースのセルオフセットと照合する。
+      const dCol = Math.round(dx / cellSize)
+      const dRow = Math.round(dy / cellSize)
+      const isPieceCell = fallingCells(fv.owner).some(
+        cell => cell.dCol === dCol && cell.dRow === dRow
+      )
+      if (isPieceCell) {
         return {
           x: fv.x + dx,
           y: fv.y + dy,

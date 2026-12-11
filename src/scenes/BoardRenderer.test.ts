@@ -475,6 +475,41 @@ describe('BoardRenderer のポップバック回帰 (Issue #68)', () => {
 
     renderer.destroy({ children: true })
   })
+
+  it('E9: 着地フレームに近傍へ現れた無関係なセルは falling の補間状態を引き継がない (PR #127 レビュー)', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    const fallingA: FallingBlock = { value: 3, col: 2, row: 8.6, velocity: 0 }
+    state.fallingBlock = fallingA
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    clock.advance(16)
+    renderer.update()
+    const fallingY = rendererInternals(renderer).fallingVisual!.y
+    expect(fallingY).toBeCloseTo(8.6 * CELL_SIZE)
+
+    // 1 セルピースが (9, 2) に着地するのと同一フレームで、隣 (9, 3) に
+    // 無関係なセルが現れる (重力落下の模擬)。(9, 3) はアンカー着地
+    // 目標から 1 セル以内だが、ピースの実セル位置ではない。
+    state.board[9][2] = 3
+    state.board[9][3] = 5
+    state.fallingBlock = null
+    clock.advance(16)
+    renderer.update()
+
+    const landed = rendererInternals(renderer).visuals.get(9 * state.cols + 2)
+    expect(landed).toBeDefined()
+    // 着地セル本人は従来通り falling の位置 (≈412.8) を引き継ぐ。
+    expect(Math.abs(landed!.y - fallingY)).toBeLessThan(5)
+
+    const other = rendererInternals(renderer).visuals.get(9 * state.cols + 3)
+    expect(other).toBeDefined()
+    // 無関係なセルは引き継がず、既定の生成位置 (targetY-14 = 418) から
+    // バネで落ち着く途中であること (引き継いでいれば ≈412.8 になる)。
+    expect(other!.y).toBeGreaterThan(417)
+    expect(Math.abs(other!.y - fallingY)).toBeGreaterThan(5)
+
+    renderer.destroy({ children: true })
+  })
 })
 
 /**
@@ -668,9 +703,9 @@ describe('BoardRenderer のはみ出し描画 (Issue #71)', () => {
 /**
  * 盤面 + はみ出し + fallingBlock の 3 者共存描画 (Issue #71 レビュー S1)。
  *
- * textPool は setState で `cols*rows + 8` 本まで拡張される (盤面 +
- * はみ出し + falling の 3 者共存に Issue #110 の多セルピース / 複数
- * はみ出し分を加えた容量)。フォールバック描画 (ガラス不可環境) では
+ * textPool は実際に描く数 (占有盤面セル + はみ出し + falling のセル数)
+ * ちょうどまで拡張される (PR #127 レビューで盤面寸法ベースの概算式
+ * から実数ベースへ変更)。フォールバック描画 (ガラス不可環境) では
  * drawBlock が textPool[textIndex] を引くため、容量不足だと例外になる。
  * 従来の RND 系テストは共存ケースを描画していなかったため、満杯盤面で
  * 実際に描かせて固定する。jsdom ではガラススプライトが null になり、
@@ -715,13 +750,51 @@ describe('BoardRenderer の3者共存描画 (Issue #71 レビュー S1)', () => 
     // はみ出しと falling の両方が visual として存在すること。
     expect(internals.visuals.has(overflowPositionKey(2, -1))).toBe(true)
     expect(internals.fallingVisual?.owner).toBe(falling)
-    // プールは Issue #110 で多セルピース (最大 3 セル) と複数のはみ出しに
-    // 備えて cols*rows + 8 本まで拡張される。この局面で表示されるのは
-    // 盤面 cols*rows + はみ出し 1 + falling 1 = 62 本で、容量不足の例外は
-    // 出ない。
-    expect(internals.textPool).toHaveLength(state.cols * state.rows + 8)
+    // プールは実際の描画数ちょうど (盤面 cols*rows + はみ出し 1 +
+    // falling 1 = 52 本) まで拡張され、全て使い切る (PR #127 レビュー)。
+    expect(internals.textPool).toHaveLength(state.cols * state.rows + 2)
     expect(internals.textPool.filter(t => t.visible)).toHaveLength(
       state.cols * state.rows + 2
+    )
+
+    renderer.destroy({ children: true })
+  })
+
+  it('RND-13: 満杯盤面 + はみ出し 8 個でもプールが実数ぶん拡張され例外なく描ける (PR #127 レビュー)', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    for (let r = 0; r < state.rows; r++) {
+      for (let c = 0; c < state.cols; c++) {
+        state.board[r][c] = (((r + c) % 6) + 1) as BlockValue
+      }
+    }
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    // setState の後に手作りではみ出しを 8 個追加する (概算式ベースの
+    // 旧プールでは 50 + 8 = 58 本ちょうどで際どく、行が深い分は
+    // 数え方次第で不足しえた。実数ベースでは描画時に拡張される)。
+    state.overflowCells = [
+      { value: 1, col: 0, row: -1 },
+      { value: 2, col: 0, row: -2 },
+      { value: 3, col: 1, row: -1 },
+      { value: 4, col: 1, row: -2 },
+      { value: 5, col: 2, row: -1 },
+      { value: 6, col: 2, row: -2 },
+      { value: 7, col: 3, row: -1 },
+      { value: 1, col: 4, row: -1 },
+    ]
+    expect(() => {
+      for (let i = 0; i < 10; i++) {
+        clock.advance(16)
+        renderer.update()
+      }
+    }).not.toThrow()
+
+    const internals = coexistInternals(renderer)
+    expect(internals.useGlass).toBe(false)
+    // 盤面 50 + はみ出し 8 = 58 本がプールちょうどで全て表示される。
+    expect(internals.textPool).toHaveLength(state.cols * state.rows + 8)
+    expect(internals.textPool.filter(t => t.visible)).toHaveLength(
+      state.cols * state.rows + 8
     )
 
     renderer.destroy({ children: true })
@@ -1256,11 +1329,9 @@ describe('BoardRenderer の保留お邪魔表示 (Issue #83)', () => {
     renderer.update()
 
     const internals = pendingInternals(renderer)
-    // プールは「盤面 + はみ出し/falling 分 (Issue #110 で多セル対応の
-    // +8) + 保留分」まで拡張される。
-    expect(internals.textPool).toHaveLength(
-      state.cols * state.rows + 8 + values.length
-    )
+    // プールは実際の描画数ちょうど (占有盤面 0 + 保留 7 + falling 1)
+    // まで拡張される (PR #127 レビューで実数ベースへ変更)。
+    expect(internals.textPool).toHaveLength(values.length + 1)
     const visible = internals.textPool.filter(t => t.visible)
     // 表示は保留 7 個 + 落下ブロック 1 個。プール順 = 描画順なので、
     // 保留 (先) が落下ブロック (後 = 手前) より背面に描かれる。
