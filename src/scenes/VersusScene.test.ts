@@ -24,7 +24,8 @@ import { VersusScene } from './VersusScene'
 import { PlayerBoard } from './PlayerBoard'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { TouchManager } from '../input/TouchManager'
-import { spawnNextBlock } from '../game/spawn'
+import { AIR_PHASE_MS, SPAWN_ROW, spawnNextBlock } from '../game/spawn'
+import { FAST_FALL_VELOCITY } from '../input/constants'
 import {
   createInitialGameState,
   type BlockValue,
@@ -818,6 +819,144 @@ describe('VersusScene の hardDrop 配線 (Issue #84)', () => {
 
     expect(p1State.board[9][2]).toBe(1)
     expect(p1State.fallingBlock).toBeNull()
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+})
+
+/**
+ * VersusScene の長押しソフトドロップ配線 (Issue #105)。
+ *
+ * タッチの 'dropStart' / 'dropEnd' は P1 の盤面にだけ届き、P2 の state は
+ * 完全不変であることを実 Manager 経由で固定する (VS-HD の対)。シーン
+ * 単体テストでは tap split provider は既定では設定されないため、main.ts
+ * と同様に provider を明示設定する (固定矩形で分類する)。fake timers は
+ * この describe 内に閉じて使う。
+ */
+describe('VersusScene の長押し配線 (Issue #105)', () => {
+  let scene: VersusScene | null = null
+  let touch: TouchManager | null = null
+  let canvas: HTMLCanvasElement | null = null
+  let unsub: (() => void) | null = null
+
+  const RECT = { startPx: 160, endPx: 208, topPx: 200, bottomPx: 248 }
+  const BELOW = { x: 184, y: 300 }
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (touch) touch.detach()
+    touch = null
+    if (canvas) canvas.remove()
+    canvas = null
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  function firePointer(
+    type: 'pointerdown' | 'pointermove' | 'pointerup',
+    x: number,
+    y: number
+  ): void {
+    canvas!.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        clientX: x,
+        clientY: y,
+      })
+    )
+  }
+
+  /** P1 は落下中 (row は引数)、P2 も落下中の局面を作り、タッチを配線する。 */
+  function setup(p1Row: number): { p1State: GameState; p2State: GameState } {
+    vi.useFakeTimers()
+    const p1State = freshState()
+    p1State.board[0][0] = 7
+    p1State.fallingBlock = { value: 1, col: 2, row: p1Row, velocity: 0 }
+    const p2State = freshState()
+    p2State.board[0][0] = 7
+    p2State.fallingBlock = { value: 4, col: 1, row: 2.5, velocity: 1 }
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene.initWithStates(p1State, p2State)
+
+    canvas = document.createElement('canvas')
+    canvas.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+    document.body.appendChild(canvas)
+    touch = new TouchManager()
+    touch.attach(canvas)
+    // main.ts と同様、シーン側で tap split provider を明示設定する。
+    touch.setTapSplitProvider(() => RECT)
+    unsub = scene.attachInputs(new KeyboardManager(), touch)
+    return { p1State, p2State }
+  }
+
+  it('VS105-01: 下ゾーン長押しで P1 に start/end が 1 回ずつ届き、P2 の state は完全不変', () => {
+    const { p2State } = setup(3.5)
+    const p2Before = JSON.stringify(p2State)
+    const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
+    const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
+
+    firePointer('pointerdown', BELOW.x, BELOW.y)
+    expect(start).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(100)
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(end).not.toHaveBeenCalled()
+
+    firePointer('pointerup', BELOW.x, BELOW.y)
+    expect(end).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('VS105-02: 長押しを保持したまま着地・スポーンを跨いでも新ブロックは加速せず、離した時に tryDrop も出ない (P2 不変)', async () => {
+    const { p1State, p2State } = setup(8.5)
+    const p2Before = JSON.stringify(p2State)
+    const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
+    const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
+    const tryDrop = vi.spyOn(PlayerBoard.prototype, 'tryDrop')
+
+    firePointer('pointerdown', BELOW.x, BELOW.y)
+    vi.advanceTimersByTime(100)
+    expect(start).toHaveBeenCalledTimes(1)
+
+    // 指を離さないまま P1 を駆動して着地させる。
+    for (let i = 0; i < 500 && p1State.fallingBlock !== null; i++) {
+      scene!.p1.update(ticker(16))
+    }
+    expect(p1State.fallingBlock).toBeNull()
+    // 連鎖継続 (タイマー駆動) を流して次ブロックをスポーンさせる。
+    await vi.advanceTimersByTimeAsync(100)
+    expect(p1State.fallingBlock?.row).toBe(SPAWN_ROW)
+
+    // まだ押し続けているが、新ブロックは長押し加速を受けない。
+    scene!.p1.update(ticker(AIR_PHASE_MS))
+    scene!.p1.update(ticker(16))
+    expect(p1State.fallingBlock!.velocity).toBeGreaterThan(0)
+    expect(p1State.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+
+    // ここで離す: dropEnd は届くが、ラッチ式 tryDrop は重ねない。
+    firePointer('pointerup', BELOW.x, BELOW.y)
+    expect(end).toHaveBeenCalledTimes(1)
+    expect(tryDrop).not.toHaveBeenCalled()
     expect(JSON.stringify(p2State)).toBe(p2Before)
   })
 })
