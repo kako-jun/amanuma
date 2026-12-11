@@ -3223,3 +3223,53 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
     expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
   })
 })
+
+/**
+ * 重力ステップ delay の DI 受け渡し (Issue #107)。
+ *
+ * PlayerBoard は chainStepDelayMs を runChain の stepDelayMs だけでなく
+ * gravityStepDelayMs にも渡す。渡し忘れると重力 1 セルごとにデフォルト
+ * 50ms かかり、落下距離の大きい連鎖は wait(10) の窓では終わらない。
+ * ここでは落下距離 9 の盤面で、間接的に受け渡しを固定する
+ * (経過時間そのものは測らない)。
+ */
+describe('PlayerBoard の重力ステップ DI (Issue #107)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  it('PB-107-01: chainStepDelayMs: 0 では落下距離 9 の重力も短い窓で完了し、次ブロックがスポーンする', async () => {
+    const state = freshState()
+    // 着地ブロック (4) と (8,0) の 3 で 3+4=7 の消去が成立する。
+    state.board[8][0] = 3
+    // 別列の 7 は消去後、最上段から最下段まで 9 セル落ちる。
+    state.board[0][4] = 7
+    state.fallingBlock = { value: 4, col: 0, row: 8.99, velocity: 5 }
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16)) // 着地 → 連鎖シーケンス開始。
+    await wait(10)
+
+    // 重力ステップ (9 セル分) まで完了し、7 が最下段へ落ち切っている。
+    expect(state.board[9][4]).toBe(7)
+    expect(state.chainCount).toBe(1)
+    // 連鎖が完了して次ブロックが空中へスポーンされている。
+    // gravityStepDelayMs へ渡し忘れると 9 * 50ms 以上かかり、
+    // この窓では fallingBlock は null のままになる。
+    expect(state.status).toBe('playing')
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+  })
+})

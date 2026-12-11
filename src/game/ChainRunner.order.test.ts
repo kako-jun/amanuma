@@ -22,7 +22,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BlockValue, BoardCell, GameState } from '../types/GameState'
-import { runChain } from './ChainRunner'
+import { GRAVITY_STEP_DELAY_MS, runChain } from './ChainRunner'
 
 function makeState(rows: string[]): GameState {
   const cols = rows[0]?.length ?? 0
@@ -223,5 +223,311 @@ describe('runChain ステップ順序 (S14, フェイクタイマー)', () => {
     await vi.advanceTimersByTimeAsync(STEP_MS)
     expect(vi.getTimerCount()).toBe(0)
     await promise
+  })
+})
+
+/**
+ * 段階重力のステップ順序 (Issue #107)。
+ *
+ * 重力は `applyGravityStep` で 1 セルずつ進み、ステップ間に
+ * `gravityStepDelayMs` の delay が挟まる。落下途中の盤面・解決タイミング・
+ * 総所要時間をフェイクタイマーで 1ms 単位に縛る。
+ */
+describe('runChain 重力ステップ順序 (Issue #107, フェイクタイマー)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const GRAVITY_MS = 50
+
+  /**
+   * 消去後に値 1 のブロックが 3 セル落ちる盤面。
+   * col2 の 3+4=7 が消え、1 が row0 → row3 へ 3 ステップで落ちる。
+   */
+  function fallState(): GameState {
+    return makeState(['..1..', '..3..', '..4..', '.....'])
+  }
+
+  /** promise の解決をフラグで観測する。 */
+  function trackResolution(promise: Promise<unknown>): { resolved: boolean } {
+    const tracker = { resolved: false }
+    void promise.then(() => {
+      tracker.resolved = true
+    })
+    return tracker
+  }
+
+  it('CHN-06: 重力ステップは gravityStepDelayMs 間隔で 1 セルずつ進み、最後のステップの delay が終わるまで解決しない', async () => {
+    const state = fallState()
+    const promise = runChain(state, {
+      stepDelayMs: STEP_MS,
+      gravityStepDelayMs: GRAVITY_MS,
+    })
+    const tracker = trackResolution(promise)
+
+    // clear 前 delay → onClear → clear 反映。1 はまだ row0。
+    await vi.advanceTimersByTimeAsync(STEP_MS)
+    expect(state.board[1][2]).toBeNull()
+    expect(state.board[2][2]).toBeNull()
+    expect(state.board[0][2]).toBe(1)
+
+    // gravity 前 delay → ステップ 1 が即適用され、1 は 1 セル落ちている。
+    await vi.advanceTimersByTimeAsync(STEP_MS)
+    expect(state.board[0][2]).toBeNull()
+    expect(state.board[1][2]).toBe(1)
+
+    // +49ms では動かず、+50ms でステップ 2。
+    await vi.advanceTimersByTimeAsync(GRAVITY_MS - 1)
+    expect(state.board[1][2]).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(state.board[1][2]).toBeNull()
+    expect(state.board[2][2]).toBe(1)
+
+    // +50ms でステップ 3 (最終行)。ただし promise はまだ解決しない
+    // (最後のステップ後の delay が残っている)。
+    await vi.advanceTimersByTimeAsync(GRAVITY_MS)
+    expect(state.board[3][2]).toBe(1)
+    expect(tracker.resolved).toBe(false)
+    await vi.advanceTimersByTimeAsync(GRAVITY_MS - 1)
+    expect(tracker.resolved).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(tracker.resolved).toBe(true)
+
+    const result = await promise
+    expect(result).toEqual({ totalClears: 2, chainLevel: 1 })
+  })
+
+  it('CHN-07: 総所要時間は 2*stepDelayMs + ステップ数*gravityStepDelayMs ちょうど', async () => {
+    const state = fallState()
+    const promise = runChain(state, {
+      stepDelayMs: STEP_MS,
+      gravityStepDelayMs: GRAVITY_MS,
+    })
+    const tracker = trackResolution(promise)
+    const total = 2 * STEP_MS + 3 * GRAVITY_MS
+
+    await vi.advanceTimersByTimeAsync(total - 1)
+    expect(tracker.resolved).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(tracker.resolved).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+    await promise
+  })
+
+  it('CHN-08: gravityStepDelayMs の上書きが効く (stepDelayMs と独立)', async () => {
+    const state = fallState()
+    const promise = runChain(state, {
+      stepDelayMs: STEP_MS,
+      gravityStepDelayMs: 10,
+    })
+
+    await vi.advanceTimersByTimeAsync(STEP_MS) // clear 反映。
+    await vi.advanceTimersByTimeAsync(STEP_MS) // ステップ 1。
+    expect(state.board[1][2]).toBe(1)
+    // stepDelayMs (250) ではなく gravityStepDelayMs (10) でステップ 2 が来る。
+    await vi.advanceTimersByTimeAsync(9)
+    expect(state.board[1][2]).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(state.board[2][2]).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(1000)
+    const result = await promise
+    expect(result.chainLevel).toBe(1)
+    expect(state.board[3][2]).toBe(1)
+  })
+
+  it('CHN-09: gravityStepDelayMs 0 では重力タイマーを張らずに収束して解決する', async () => {
+    const state = fallState()
+    const promise = runChain(state, {
+      stepDelayMs: STEP_MS,
+      gravityStepDelayMs: 0,
+    })
+
+    await vi.advanceTimersByTimeAsync(STEP_MS) // clear 反映。
+    // gravity 前 delay の解決と同時に全ステップが進み、盤面が収束する。
+    await vi.advanceTimersByTimeAsync(STEP_MS)
+    expect(state.board[3][2]).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
+    const result = await promise
+    expect(result).toEqual({ totalClears: 2, chainLevel: 1 })
+  })
+
+  it('CHN-10: GRAVITY_STEP_DELAY_MS は 50 で、未指定時はその間隔でステップする', async () => {
+    expect(GRAVITY_STEP_DELAY_MS).toBe(50)
+    const state = fallState()
+    const promise = runChain(state, { stepDelayMs: STEP_MS })
+
+    await vi.advanceTimersByTimeAsync(STEP_MS) // clear 反映。
+    await vi.advanceTimersByTimeAsync(STEP_MS) // ステップ 1。
+    expect(state.board[1][2]).toBe(1)
+    // デフォルト 50ms: +49 では動かず、+50 でステップ 2。
+    await vi.advanceTimersByTimeAsync(49)
+    expect(state.board[1][2]).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(state.board[2][2]).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(1000)
+    await promise
+  })
+
+  it('CHN-11: 2 段目はブロックが落ち切って初めて成立し、途中ステップでは onClear は 1 回だけ', async () => {
+    // col2 の 3+4 が消え、2 が 4 セル落ちて最下段で 5+2=7 を作る。
+    // 途中位置 (row1〜row3) では 2 段目は成立しない。
+    const rows = ['..2..', '..3..', '..4..', '.....', '.5...']
+    const state = makeState(rows)
+    const levels: number[] = []
+    const promise = runChain(state, {
+      stepDelayMs: STEP_MS,
+      gravityStepDelayMs: GRAVITY_MS,
+      onClear: (_positions, level) => {
+        levels.push(level)
+      },
+    })
+
+    await vi.advanceTimersByTimeAsync(STEP_MS) // 1 段目 clear。
+    expect(levels).toEqual([1])
+    // 重力ステップ 2 回分進めても (2 は row2)、2 段目はまだ成立しない。
+    await vi.advanceTimersByTimeAsync(STEP_MS + GRAVITY_MS)
+    expect(state.board[2][2]).toBe(2)
+    expect(levels).toEqual([1])
+    // 落ち切った (row4) 後も、次の clear 前 delay が終わるまでは未発火。
+    await vi.advanceTimersByTimeAsync(2 * GRAVITY_MS)
+    expect(state.board[4][2]).toBe(2)
+    expect(levels).toEqual([1])
+    await vi.advanceTimersByTimeAsync(GRAVITY_MS + STEP_MS - 1)
+    expect(levels).toEqual([1])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(levels).toEqual([1, 2])
+
+    await vi.advanceTimersByTimeAsync(STEP_MS) // 2 段目の gravity 前 delay。
+    const result = await promise
+    expect(result.chainLevel).toBe(2)
+
+    // 合計は一括重力 (両 delay 0) の実行と一致する。
+    const instant = makeState(rows)
+    const instantResult = await runChain(instant, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    expect(result).toEqual(instantResult)
+    expect(state.score).toBe(instant.score)
+    expect(state.board).toEqual(instant.board)
+  })
+
+  it('CHN-13: 落ちるものが無ければ 2*stepDelayMs ちょうどで解決し、重力 delay は挟まらない', async () => {
+    // 最下段の横 3+4=7 の単発消去。重力で動くブロックは無い。
+    const state = makeState(['.....', '.....', '.34..'])
+    const promise = runChain(state, {
+      stepDelayMs: STEP_MS,
+      gravityStepDelayMs: GRAVITY_MS,
+    })
+    const tracker = trackResolution(promise)
+
+    await vi.advanceTimersByTimeAsync(2 * STEP_MS - 1)
+    expect(tracker.resolved).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(tracker.resolved).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+    const result = await promise
+    expect(result).toEqual({ totalClears: 2, chainLevel: 1 })
+  })
+
+  it('CHN-14: 消去が全く無ければタイマーは 1 本も張られず onClear も呼ばれない', async () => {
+    const state = makeState(['.....', '.1.1.', '..2..'])
+    let onClearCalls = 0
+    const promise = runChain(state, {
+      stepDelayMs: STEP_MS,
+      gravityStepDelayMs: GRAVITY_MS,
+      onClear: () => {
+        onClearCalls++
+      },
+    })
+    expect(vi.getTimerCount()).toBe(0)
+    const result = await promise
+    expect(result).toEqual({ totalClears: 0, chainLevel: 0 })
+    expect(onClearCalls).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('CHN-15: 2 つの重力フェーズは独立にステップし、2 段目の onClear はフェーズ 1 の収束後にだけ来る', async () => {
+    // フェーズ 1: col2 の 3+4 が消え、2 が 4 ステップ落ちて 5+2=7 (2 段目)。
+    //   その際 col1 の 1 は row2→row3 へ 1 ステップだけ動く (フェーズ 1 は 4 ステップ)。
+    // フェーズ 2: 5+2 が消え、col1 の 1 が row3→row4 へ 1 ステップ落ちる。
+    // 総所要時間 = 2*(2*STEP_MS) + (4+1)*GRAVITY_MS。
+    const state = makeState(['..2..', '..3..', '.14..', '.....', '.5...'])
+    const levels: number[] = []
+    const promise = runChain(state, {
+      stepDelayMs: STEP_MS,
+      gravityStepDelayMs: GRAVITY_MS,
+      onClear: (_positions, level) => {
+        levels.push(level)
+      },
+    })
+    const tracker = trackResolution(promise)
+
+    await vi.advanceTimersByTimeAsync(STEP_MS) // 1 段目 clear。
+    expect(levels).toEqual([1])
+    // フェーズ 1 ステップ 1: 2 は row1、1 は row3 へ。
+    await vi.advanceTimersByTimeAsync(STEP_MS)
+    expect(state.board[1][2]).toBe(2)
+    expect(state.board[3][1]).toBe(1)
+    // ステップ 3 まで進んでも 2 段目は未発火。
+    await vi.advanceTimersByTimeAsync(2 * GRAVITY_MS)
+    expect(state.board[3][2]).toBe(2)
+    expect(levels).toEqual([1])
+    // ステップ 4 で 2 が落ち切り、clear 前 delay を経て 2 段目が発火する。
+    await vi.advanceTimersByTimeAsync(GRAVITY_MS)
+    expect(state.board[4][2]).toBe(2)
+    await vi.advanceTimersByTimeAsync(GRAVITY_MS + STEP_MS - 1)
+    expect(levels).toEqual([1])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(levels).toEqual([1, 2])
+    expect(state.board[4][1]).toBeNull()
+    expect(state.board[4][2]).toBeNull()
+    // フェーズ 2 の重力: 1 が 1 ステップで最下段へ。
+    await vi.advanceTimersByTimeAsync(STEP_MS)
+    expect(state.board[4][1]).toBe(1)
+    // 最後のステップ後の delay が終わるちょうどで解決する。
+    await vi.advanceTimersByTimeAsync(GRAVITY_MS - 1)
+    expect(tracker.resolved).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(tracker.resolved).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+
+    const result = await promise
+    expect(result).toEqual({ totalClears: 4, chainLevel: 2 })
+  })
+
+  it('CHN-16: はみ出しの沈み込みも runChain では 1 セルずつ段階的に進む', async () => {
+    // CHN-02 と同じ盤面: col1 の 3+4 が消え、はみ出し 6 が最下段まで沈む。
+    const state = makeState(['...', '.3.', '.4.', '...'])
+    state.overflowBlock = { value: 6, col: 1 }
+    const promise = runChain(state, {
+      stepDelayMs: STEP_MS,
+      gravityStepDelayMs: GRAVITY_MS,
+    })
+    const tracker = trackResolution(promise)
+
+    await vi.advanceTimersByTimeAsync(STEP_MS) // clear 反映。
+    expect(state.board[1][1]).toBeNull()
+    expect(state.board[2][1]).toBeNull()
+    // gravity 前 delay の解決でステップ 1: はみ出しは row0 に入っただけ。
+    await vi.advanceTimersByTimeAsync(STEP_MS)
+    expect(state.overflowBlock).toBeNull()
+    expect(state.board[0][1]).toBe(6)
+    expect(tracker.resolved).toBe(false)
+    // 残り 3 ステップで最下段へ。最後のステップ直後はまだ未解決。
+    await vi.advanceTimersByTimeAsync(3 * GRAVITY_MS)
+    expect(state.board[3][1]).toBe(6)
+    expect(tracker.resolved).toBe(false)
+    await vi.advanceTimersByTimeAsync(GRAVITY_MS)
+    expect(tracker.resolved).toBe(true)
+
+    const result = await promise
+    expect(result).toEqual({ totalClears: 2, chainLevel: 1 })
+    expect(state.overflowBlock).toBeNull()
   })
 })
