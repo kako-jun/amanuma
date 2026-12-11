@@ -315,7 +315,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 1. `state.status !== 'playing'` または `isChaining` なら描画のみ。
 2. `fallingBlock` が空中フェーズ (Issue #71) なら物理を進めずタイマーだけ減らす (下記「空中フェーズ」参照)。落下フェーズなら `stepUnderwaterPhysics(state, deltaMS)` で物理を進める。
 3. `findLandingRow(state)` で着地 row (アンカー行) を取得し、アンカー行 (`fallingBlock.row`) がそれ以上なら着地と判定。満杯列では着地 row は負になり得る (はみ出し着地)。
-4. 着地時は row をスナップして `lockFallingBlock(state)` → `runChain()` を起動 (`isChaining = true`)。
+4. 着地時は row をスナップして `lockFallingBlock(state)` → `runChain()` を起動 (`isChaining = true`)。Issue #143 以降、`lockFallingBlock` は固定したセルの位置一覧を返し、`PlayerBoard.runBoardChain` が `runChain` の前に `settleAfterLock` (50ms ごとに 1 セル、`applyLockedCellsGravityStep`) でそのセルだけを落とし切る: ピースの連結はロックの瞬間に解け、接地していないセルはセル単位で落ちてから初めて消去判定に参加する。対象はロックしたセルだけに限定し、既存セルに対する判定 → 消去 → 重力の順序 (`runChain` の契約) は変えない。
 5. `runChain` が解決したら:
    - 水面ルール (Issue #71): はみ出しセル (`state.overflowCells`) が 1 つでも残っていれば `state.status = 'gameover'`。合計 7 の消去は得点のみで、ターゲット 7 全消しでは終了しない (Issue #83 でスコア制に是正し、`cleared` 遷移は撤去)。
    - どちらでもなければ `spawnNextBlock(state)` (`src/game/spawn.ts`) でスポーンする: Next キュー `state.nextBlocks` (常に 2 個、`NEXT_QUEUE_LENGTH = 2`。[0] = 次に落ちるピース、[1] = その次) の先頭ピースを新しい `fallingBlock` にセットし、キューを 1 つ進めて末尾を `generatePiece()` で補充する。スポーンは空中へ常に行うため、スポーン不能による `gameover` は無い。
