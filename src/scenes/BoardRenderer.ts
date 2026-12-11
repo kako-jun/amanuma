@@ -284,7 +284,7 @@ export class BoardRenderer extends Container {
    * スポーン位置へ飛行している間だけ PlayerBoard が立て、実物の落下
    * ブロックと飛行中プレビューの二重表示を防ぐ。補間状態の追随自体は
    * 抑止中も続ける (スポーン位置で生成され、目標へバネ追随する) ため、
-   * 抑止を解いた瞬間にブロックはスポーン位置付近に現れる。引き継ぎの
+   * 抑止を解いた瞬間にブロックはその時点の描画位置に現れる。引き継ぎの
    * 到達点は最後に完了した draw 時点の描画位置を追うため、残差は
    * 最終フレーム (群) の移動量以下に収まる (ゼロとは限らない)。
    * 抑止されるのは残像・本体の描画だけ。
@@ -734,8 +734,8 @@ export class BoardRenderer extends Container {
       fv.history.push({ x: cx, y: cy })
       if (fv.history.length > 12) fv.history.shift()
       // 描画抑止中 (Issue #103 の飛行引き継ぎ) は残像・本体とも描かない。
-      // 補間状態の追随は上で済んでいるため、解除時はスポーン位置に
-      // そのまま現れる。
+      // 補間状態の追随は上で済んでいるため、解除時はその時点の
+      // 描画位置にそのまま現れる。
       if (!this.fallingSuppressed) {
         // 残像 (古い順に薄く)。
         for (let i = 0; i < TRAIL_OFFSETS.length; i++) {
