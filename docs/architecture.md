@@ -239,11 +239,13 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 3. `await delay(stepDelayMs)` (デフォルト 250ms) — 後続 Issue で着水・爆発エフェクトの間に挟むタイミング合わせ。
 4. `clearCells(state, positions)` で実際に null 化。`state.score` と `state.chainCount` を更新。
 5. `await delay(stepDelayMs)` — 爆発演出の見せ場用。
-6. `applyGravity(state)` で重力適用 → ループ先頭に戻る。
+6. 重力適用 (Issue #107 で段階適用に変更): `applyGravityStep(state)` を繰り返し呼び、各ブロックが最終位置へ **最大 1 セルずつ** 進む。ステップ間に `await delay(gravityStepDelayMs)` (デフォルト 50ms、`GRAVITY_STEP_DELAY_MS`、`RunChainOptions.gravityStepDelayMs` で変更可) を挟み、`applyGravityStep` が false を返す (= もう動かない) 段階では待機せずループ先頭に戻る。盤面内ブロックでは最悪 9 セルで約 450ms、はみ出しブロックが空の列へ落ちる場合は 10 ステップで約 500ms が最悪となり、典型的な 1〜3 セルでは 50〜150ms かかり、落下と連鎖の成立過程が目で追える速さになる。
+
+`applyGravityStep` は `board.ts` の純粋関数で、各ブロックを `applyGravity` が一括で置く最終位置へ向けて 1 セルだけ進める。繰り返し適用すると `applyGravity` 1 回と **完全に同じ最終盤面に収束** し、収束後は false を返して何も変えない (冪等)。はみ出しブロック (Issue #71) も自列の最上段より上のブロックとして参加し、1 ステップに 1 セルずつ沈む。`applyGravity` 自体は一括版として残る。
 
 スコアリングは旧スリーセブン準拠で `消去数 * 10 + 連鎖段数 * 50`。何も消えなければ `chainCount` を 0 にリセットして即解決する。
 
-テスト時は `runChain(state, { stepDelayMs: 0 })` で待機を消せる。
+テスト時は `runChain(state, { stepDelayMs: 0, gravityStepDelayMs: 0 })` で待機を消せる。
 
 ### 着水 → 連鎖 → スポーンのフロー (`GameScene`)
 
@@ -305,11 +307,11 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 - **着地**: `findLandingRow` は満杯列 (最上段 row 0 が占有) で `-1` を返す。`lockFallingBlock` は row -1 を盤面に入れず `GameState.overflowBlock` (`{ value, col }`、同時に 1 つだけ) へ固定し、盤面の占有セルへ上書きすることは二度とない (旧仕様の「0 を返して上書き」は廃止。これにより #70 の上書き着地経路は解消)。
 - **連鎖参加**: `findClearablePositions` ははみ出しを自列の縦セグメントでのみ row 0 と連続として扱う (キーは `OVERFLOW_POSITION_KEY = -1`)。例: 上 2 + 下 5 = 7 で両方消える。横セグメントでははみ出しは単独のみ (同時に存在しうるはみ出しは 1 つだけ) で、単独では合計 7 になり得ないため横走査には含めない。`countSevens` もはみ出しの 7 を数える。
-- **重力**: `applyGravity` ははみ出しを自列の最上段より上の値として詰め直しに参加させる。連鎖で自列の下が消えれば盤面内へ沈み込み `overflowBlock` は解消する。列が満杯のままなら残る。
+- **重力**: `applyGravity` ははみ出しを自列の最上段より上の値として詰め直しに参加させる。連鎖で自列の下が消えれば盤面内へ沈み込み `overflowBlock` は解消する。列が満杯のままなら残る。`runChain` 内では `applyGravityStep` (Issue #107) が同じ詰め直しを 1 セルずつ進めるため、はみ出しの沈み込みも 1 ステップに 1 セルずつ進み、最終盤面は一括適用と一致する。
 - **gameover 判定**: 終端 status の確定は従来通り `PlayerBoard.startChainSequence` の runChain 継続内でのみ行う (VersusScene の settled 先着不変条件が依存)。順序は 水面ルール (はみ出しが残っていれば gameover) → 次スポーン (Issue #83 で cleared 判定を撤去し一本化)。シングル / 対戦共通で、VersusScene の `onGameOver` も新ルールで発火する。
 - **描画**: `BoardRenderer` がはみ出しブロックを積みブロックと同じバネ補間で row -1 に描く。消去時は `notifyCleared` が `OVERFLOW_POSITION_KEY` からゴーストを生成する (泡は盤面外キーを復元できないため BoardEffects 側では出さない)。はみ出し着地では着水スプラッシュ (`onLand`) は出さない (水面より上で水に触れていないため)。
 - **セーブ形式**: `overflowBlock` は gameStateCodec が任意項目として検証・復元する (無ければ「はみ出し無し」)。追加項目のみで破壊的変更ではないため `GAME_STATE_FORMAT_VERSION` は 2 のまま据え置く。
-- **連鎖途中でセーブされたはみ出しの復元セマンティクス (現状仕様)**: 連鎖の途中でセーブされ復元されたはみ出しブロックは、それを生んだ連鎖の確定判定 (沈み込み・消去・水面ルールでの gameover 判定) を受けないまま持ち越され、次のブロックの連鎖が終了した時点で水面ルールにより判定される (その連鎖で自列の下が消えて沈み込めば解消し、残っていれば gameover)。また、連鎖ステップ内の `clearCells` 後・`applyGravity` 前の窓でセーブされた場合は、自列に空きがあってもはみ出しが row -1 に浮いたまま描画される期間が生じ得る (重力は次ブロックの連鎖で消去ステップが実際に回る場合に限って適用される。その連鎖で消去が無ければ重力は適用されず、はみ出しはそのまま残り、連鎖終了後の水面ルール判定を受ける)。いずれの場合もソフトロックにはならない: 次ブロックは通常通りスポーンされ、ゲームは進行する。
+- **連鎖途中でセーブされたはみ出しの復元セマンティクス (現状仕様)**: 連鎖の途中でセーブされ復元されたはみ出しブロックは、それを生んだ連鎖の確定判定 (沈み込み・消去・水面ルールでの gameover 判定) を受けないまま持ち越され、次のブロックの連鎖が終了した時点で水面ルールにより判定される (その連鎖で自列の下が消えて沈み込めば解消し、残っていれば gameover)。また、連鎖ステップ内の `clearCells` 後・重力適用前 (Issue #107 以降は `applyGravityStep` の段階適用の途中を含む) の窓でセーブされた場合は、自列に空きがあってもはみ出しが row -1 に浮いたまま描画される期間が生じ得る (重力は次ブロックの連鎖で消去ステップが実際に回る場合に限って適用される。その連鎖で消去が無ければ重力は適用されず、はみ出しはそのまま残り、連鎖終了後の水面ルール判定を受ける)。いずれの場合もソフトロックにはならない: 次ブロックは通常通りスポーンされ、ゲームは進行する。
 
 ### ガラスの実在感レイヤー (Issue #79)
 

@@ -520,6 +520,9 @@ export class PlayerBoard extends Container {
     return runChain(state, {
       // テスト用 DI (未指定なら runChain 側のデフォルト CHAIN_STEP_DELAY_MS)。
       stepDelayMs: this.chainStepDelayMs,
+      // Issue #107: 重力ステップ間の待機も同じ DI に追随させる。未指定なら
+      // runChain 側のデフォルト (GRAVITY_STEP_DELAY_MS) のまま。
+      gravityStepDelayMs: this.chainStepDelayMs,
       // S13: ChainRunner が chainLevel (increment 後の値) を渡してくれる。
       // 旧実装の `state.chainCount + 1` 推定 (clearCells 前は chainCount が未更新)
       // は脆かったため、引数で受け取る方式に統一。
