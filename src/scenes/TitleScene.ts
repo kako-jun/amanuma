@@ -34,7 +34,12 @@ import {
   getFeatherTexture,
 } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
-import { titleLayout, type LayoutMode, type TitleLayout } from './layout'
+import {
+  coverScaleForView,
+  titleLayout,
+  type LayoutMode,
+  type TitleLayout,
+} from './layout'
 
 export type TitleAction = 'single' | 'versus' | 'options' | 'exit'
 
@@ -245,9 +250,11 @@ export class TitleScene extends Container {
 
     if (this.envSprite) {
       const tex = this.envSprite.texture
-      const scale = Math.max(
-        layout.viewW / tex.width,
-        layout.viewH / tex.height
+      const scale = coverScaleForView(
+        layout.viewW,
+        layout.viewH,
+        tex.width,
+        tex.height
       )
       this.envSprite.scale.set(scale)
     }

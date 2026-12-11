@@ -32,7 +32,12 @@ import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_BG, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 import { getEnvTexture } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
-import { optionsLayout, type LayoutMode, type OptionsLayout } from './layout'
+import {
+  coverScaleForView,
+  optionsLayout,
+  type LayoutMode,
+  type OptionsLayout,
+} from './layout'
 
 export interface OptionsSceneOptions {
   /** タイトルへ戻る通知。 */
@@ -220,9 +225,11 @@ export class OptionsScene extends Container {
 
     if (this.envSprite) {
       const tex = this.envSprite.texture
-      const scale = Math.max(
-        layout.viewW / tex.width,
-        layout.viewH / tex.height
+      const scale = coverScaleForView(
+        layout.viewW,
+        layout.viewH,
+        tex.width,
+        tex.height
       )
       this.envSprite.scale.set(scale)
     }

@@ -8,11 +8,27 @@
  *   (Issue #83: ゲームオーバーと同瞬間に表示されるため、プレイ中の
  *   連続タップがボタンに当たって意図せず遷移するのを防ぐ)。
  *   自動遷移は無く、猶予が過ぎても入力が無ければ何も起きない。
+ * - 縦長ウィンドウでは縦フレーム (420×740) の portrait 構図になる
+ *   (Issue #97)。配置は `layout.ts` の `resultLayout` が決め、
+ *   `applyLayout(mode)` が反映する。シングル / 対戦とも同じ
+ *   本シーンを使うため、両方のリザルトが portrait 対象になる。
  */
-import { Container, Graphics, Text } from 'pixi.js'
+import { Container, Graphics, Sprite, Text } from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
-import { UI_PRIMARY, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import {
+  UI_BG,
+  UI_PRIMARY,
+  UI_SECONDARY,
+  UI_TEXT_PRIMARY,
+} from '../constants/colors'
+import { getEnvTexture } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
+import {
+  coverScaleForView,
+  resultLayout,
+  type LayoutMode,
+  type ResultLayout,
+} from './layout'
 
 // Issue #83: スコア制への是正で現行ルールから 'cleared' 結果は発生しなくなったが、
 // 将来のパズルモード用に kind としては残す (GameStatus の 'cleared' と同じ理由)。
@@ -58,6 +74,7 @@ interface ButtonAction {
   centerX: number
   centerY: number
   graphics: Graphics
+  text: Text
   hovered: boolean
 }
 
@@ -65,10 +82,6 @@ const BUTTON_WIDTH = 220
 const BUTTON_HEIGHT = 56
 const BUTTON_GAP = 24
 const BUTTON_RADIUS = 8
-
-const HEADLINE_OFFSET_Y = -120
-const SCORE_OFFSET_Y = -40
-const BUTTONS_START_Y = 40
 
 function headlineText(kind: ResultKind): string {
   switch (kind) {
@@ -90,6 +103,12 @@ export class ResultScene extends Container {
   private readonly now: () => number
   /** 表示開始時刻 (`now()` 基準、Issue #83)。 */
   private readonly shownAt: number
+  /** 現在適用中のレイアウト (配置は layout.ts の純粋関数で決まる)。 */
+  private layout: ResultLayout = resultLayout('landscape')
+  private envSprite: Sprite | null = null
+  private grade: Graphics | null = null
+  private readonly headline: Text
+  private readonly scoreText: Text | null = null
 
   constructor(opts: ResultSceneOptions) {
     super()
@@ -116,6 +135,26 @@ export class ResultScene extends Container {
       }
     }
 
+    const layout = this.layout
+
+    // --- 全面写真 (full-bleed、TitleScene / OptionsScene と同じ手法、Issue #97) ---
+    // 背景レイヤーは 1 つの Container にまとめ、最背面に置く。
+    // プレートが無い環境 (テスト等) ではレイヤー自体を作らない。
+    const envTex = getEnvTexture()
+    if (envTex) {
+      const bgLayer = new Container()
+      const env = new Sprite(envTex)
+      env.anchor.set(0.5)
+      env.x = 0
+      env.y = 0
+      bgLayer.addChild(env)
+      this.envSprite = env
+      // 文字の可読性のための薄い紺のグレード (タイトル / 設定と同じ α0.28)。
+      this.grade = new Graphics()
+      bgLayer.addChild(this.grade)
+      this.addChild(bgLayer)
+    }
+
     // 見出し。
     const headline = new Text({
       text: headlineText(opts.kind),
@@ -129,7 +168,8 @@ export class ResultScene extends Container {
     })
     headline.anchor.set(0.5)
     headline.x = 0
-    headline.y = HEADLINE_OFFSET_Y
+    headline.y = layout.headlineY
+    this.headline = headline
     this.addChild(headline)
 
     // スコア (任意)。
@@ -147,7 +187,8 @@ export class ResultScene extends Container {
       score.anchor.set(0.5)
       score.alpha = 0.85
       score.x = 0
-      score.y = SCORE_OFFSET_Y
+      score.y = layout.scoreY
+      this.scoreText = score
       this.addChild(score)
     }
 
@@ -157,12 +198,52 @@ export class ResultScene extends Container {
       { key: 'title', label: 'タイトルへ (Esc)' },
     ]
     for (let i = 0; i < defs.length; i++) {
-      const cy = BUTTONS_START_Y + i * (BUTTON_HEIGHT + BUTTON_GAP)
+      const cy = layout.buttonsStartY + i * (BUTTON_HEIGHT + BUTTON_GAP)
       this.addButton(defs[i].key, defs[i].label, 0, cy)
     }
 
+    // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
+    // main.ts が applyLayout() を呼ぶ。
+    this.applyLayout('landscape')
+
     this.eventMode = 'static'
     this.cursor = 'default'
+  }
+
+  /**
+   * レイアウトモードに応じた配置を適用する (Issue #97)。
+   *
+   * 配置の数値は layout.ts の `resultLayout` (純粋関数) が決め、
+   * ここは表示オブジェクトへ反映するだけ。背景写真は自ビューの
+   * 寸法で cover 計算し直すため、縦フレーム (420×740) でも
+   * フレーム全体を覆い、見出し・スコア・ボタンは縦フレーム
+   * 全体に広がって配置される。入力猶予期間やボタンの発火条件には
+   * 一切触らない (再配置のみ)。
+   */
+  applyLayout(mode: LayoutMode): void {
+    const layout = resultLayout(mode)
+    this.layout = layout
+
+    if (this.envSprite) {
+      const tex = this.envSprite.texture
+      this.envSprite.scale.set(
+        coverScaleForView(layout.viewW, layout.viewH, tex.width, tex.height)
+      )
+    }
+    if (this.grade) {
+      this.grade.clear()
+      this.grade
+        .rect(-layout.viewW / 2, -layout.viewH / 2, layout.viewW, layout.viewH)
+        .fill({ color: UI_BG, alpha: 0.28 })
+    }
+    this.headline.y = layout.headlineY
+    if (this.scoreText) this.scoreText.y = layout.scoreY
+    for (let i = 0; i < this.buttons.length; i++) {
+      const entry = this.buttons[i]
+      entry.centerY = layout.buttonsStartY + i * (BUTTON_HEIGHT + BUTTON_GAP)
+      entry.text.y = entry.centerY
+      this.drawButton(entry)
+    }
   }
 
   /**
@@ -221,6 +302,7 @@ export class ResultScene extends Container {
       centerX: cx,
       centerY: cy,
       graphics: g,
+      text,
       hovered: false,
     }
     this.buttons.push(entry)
