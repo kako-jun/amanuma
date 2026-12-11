@@ -192,3 +192,83 @@ describe('NextPanel.setQueue', () => {
     panel.destroy({ children: true })
   })
 })
+
+describe('NextPanel の多セルピース表示 (Issue #110)', () => {
+  /** パネル配下の表示中 Text を {text, x, y} で集める。 */
+  function collectVisibleTexts(
+    container: Container
+  ): { text: string; x: number; y: number }[] {
+    const out: { text: string; x: number; y: number }[] = []
+    for (const child of container.children) {
+      const maybeText = child as unknown as Partial<Text> & {
+        visible?: boolean
+        x?: number
+        y?: number
+      }
+      if (
+        typeof maybeText.text === 'string' &&
+        maybeText.text !== '' &&
+        maybeText.visible === true
+      ) {
+        out.push({
+          text: maybeText.text,
+          x: maybeText.x ?? 0,
+          y: maybeText.y ?? 0,
+        })
+      }
+      const maybeContainer = child as unknown as Partial<Container>
+      if (Array.isArray(maybeContainer.children)) {
+        out.push(...collectVisibleTexts(child))
+      }
+    }
+    return out
+  }
+
+  it('NP-M1: キュー [l, straight] の全 6 セルの数字が各プレビュー枠内に表示される', () => {
+    const panel = new NextPanel()
+    const lPiece: QueuedPiece = {
+      shape: 'l',
+      cells: [
+        { value: 1, dCol: 0, dRow: 0 },
+        { value: 2, dCol: 0, dRow: 1 },
+        { value: 3, dCol: 1, dRow: 1 },
+      ],
+    }
+    const straightPiece: QueuedPiece = {
+      shape: 'straight',
+      cells: [
+        { value: 4, dCol: 0, dRow: 0 },
+        { value: 5, dCol: 1, dRow: 0 },
+        { value: 6, dCol: 2, dRow: 0 },
+      ],
+    }
+    panel.setQueue([lPiece, straightPiece])
+
+    const texts = collectVisibleTexts(panel)
+    // 6 セル全ての数字 (互いに distinct) がちょうど 1 つずつ見える。
+    expect(texts.map(t => t.text).sort()).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+      '6',
+    ])
+    // 枠外にはみ出た数字は無い: 1 つ目の枠は x∈[0,40] / y∈[22,62]、
+    // 2 つ目の枠は x∈[4,36] / y∈[100,132] (G8 の縦リズム仕様)。
+    for (const t of texts) {
+      if (t.y < 80) {
+        expect(t.x).toBeGreaterThanOrEqual(0)
+        expect(t.x).toBeLessThanOrEqual(40)
+        expect(t.y).toBeGreaterThanOrEqual(22)
+        expect(t.y).toBeLessThanOrEqual(62)
+      } else {
+        expect(t.x).toBeGreaterThanOrEqual(4)
+        expect(t.x).toBeLessThanOrEqual(36)
+        expect(t.y).toBeGreaterThanOrEqual(100)
+        expect(t.y).toBeLessThanOrEqual(132)
+      }
+    }
+    panel.destroy({ children: true })
+  })
+})

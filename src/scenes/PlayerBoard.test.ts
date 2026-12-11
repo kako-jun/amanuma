@@ -3308,3 +3308,298 @@ describe('PlayerBoard の重力ステップ DI (Issue #107)', () => {
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
   })
 })
+
+/**
+ * 多セルピースの着地・回転・お邪魔の統合 (Issue #110)。
+ *
+ * PlayerBoard の実フロー (update の着地 → 連鎖 → 水面ルール判定 /
+ * tryHardDrop / tryRotate / お邪魔のターン境界) を多セルピースで固定する。
+ */
+describe('PlayerBoard の多セルピース統合 (Issue #110)', () => {
+  let pb: PlayerBoard | null = null
+  let pb2: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    if (pb2 && !pb2.destroyed) pb2.destroy()
+    pb = null
+    pb2 = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  async function waitForCondition(cond: () => boolean): Promise<void> {
+    const deadline = Date.now() + 5000
+    while (!cond()) {
+      if (Date.now() > deadline) {
+        throw new Error('waitForCondition: 条件が満たされなかった')
+      }
+      await wait(5)
+    }
+  }
+
+  function boardWith(
+    state: GameState,
+    callbacks: { onGameOver?: () => void } = {},
+    options: { rng?: () => number } = {}
+  ): PlayerBoard {
+    const board = new PlayerBoard(callbacks, null, {
+      rng: options.rng ?? (() => 0),
+      chainStepDelayMs: 0,
+    })
+    board.initWithState(state)
+    pb = board
+    return board
+  }
+
+  it('GOV-M1: 満杯列への縦ドミノ着地は 2 セルともはみ出しになり、消去が無ければ gameover が 1 回だけ確定する', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    for (let r = 0; r < state.rows; r++) state.board[r][2] = 6
+    state.fallingBlock = {
+      value: 2,
+      col: 2,
+      row: 8.99,
+      velocity: 5,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+      ],
+    }
+    const board = boardWith(state, { onGameOver })
+
+    board.update(ticker(16)) // 着地 (landing=-2) → 連鎖 (消去なし)。
+    await waitForCondition(() => state.status === 'gameover')
+
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+    // 両はみ出しセルが確定盤面に残っていることが gameover の根拠。
+    expect(state.overflowCells).toEqual([
+      { value: 2, col: 2, row: -2 },
+      { value: 3, col: 2, row: -1 },
+    ])
+    expect(state.fallingBlock).toBeNull()
+  })
+
+  it('GOV-M2: 別列のはみ出しのうち、直下で消去が起きた列のものだけが沈み、残った方で gameover になる', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // col1 は満杯 (全部 6)。col3 は row0=2 / row1=5 の下に 6 のスタック。
+    for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
+    state.board[0][3] = 2
+    state.board[1][3] = 5
+    for (let r = 2; r < state.rows; r++) state.board[r][3] = 6
+    // 横ドミノが row=-1 に着地し、(1,-1) と (3,-1) にはみ出す。
+    state.fallingBlock = {
+      value: 4,
+      col: 1,
+      row: -0.99,
+      velocity: 5,
+      cells: [
+        { value: 4, dCol: 0, dRow: 0 },
+        { value: 5, dCol: 2, dRow: 0 },
+      ],
+    }
+    const board = boardWith(state, { onGameOver })
+
+    board.update(ticker(16))
+    await waitForCondition(() => state.status === 'gameover')
+
+    // col3 でははみ出し 5 + row0 の 2 (+ row1 の 5) が消え、はみ出しは
+    // 解消する。col1 のはみ出し 4 は消去が無く残るため gameover。
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+    expect(state.overflowCells).toEqual([{ value: 4, col: 1, row: -1 }])
+    expect(state.board[0][3]).toBeNull()
+    expect(state.board[1][3]).toBeNull()
+    expect(state.board[2][3]).toBe(6)
+  })
+
+  it('HD-M1: 多セルピース (L) の自然着地と tryHardDrop で最終盤面・スコア・演出回数が一致する', async () => {
+    const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
+    const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
+
+    // 高さの違う 2 列 (col2 top=7、col3 top=5) の上に L が着地する局面。
+    function fixture(): GameState {
+      const state = freshState()
+      for (let r = 7; r < 10; r++) state.board[r][2] = 6
+      for (let r = 5; r < 10; r++) state.board[r][3] = 6
+      state.fallingBlock = {
+        value: 2,
+        col: 2,
+        row: 3.9,
+        velocity: 5,
+        cells: [
+          { value: 2, dCol: 0, dRow: 0 },
+          { value: 3, dCol: 0, dRow: 1 },
+          { value: 5, dCol: 1, dRow: 1 },
+        ],
+      }
+      return state
+    }
+
+    // 自然着地: landing=3 に既に差し掛かっているため次の update で着地。
+    const naturalState = fixture()
+    const natural = boardWith(naturalState)
+    natural.update(ticker(16))
+    await wait(10)
+    const naturalSplash = onEnterWater.mock.calls.length
+    const naturalLand = onLand.mock.calls.length
+
+    // ハードドロップ: 同じ初期局面から tryHardDrop。
+    const dropState = fixture()
+    pb2 = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb2.initWithState(dropState)
+    pb2.tryHardDrop()
+    await wait(10)
+
+    expect(dropState.board).toEqual(naturalState.board)
+    expect(dropState.overflowCells ?? []).toEqual(
+      naturalState.overflowCells ?? []
+    )
+    expect(dropState.score).toBe(naturalState.score)
+    // 着地セルは両経路とも (2,3)=2 / (2,4)=3 / (3,4)=5。
+    expect(naturalState.board[3][2]).toBe(2)
+    expect(naturalState.board[4][2]).toBe(3)
+    expect(naturalState.board[4][3]).toBe(5)
+    // 水中からの着地なので着水は両経路とも 0 回、着地演出は各 1 回。
+    expect(naturalSplash).toBe(0)
+    expect(onEnterWater.mock.calls.length).toBe(0)
+    expect(naturalLand).toBe(1)
+    expect(onLand.mock.calls.length).toBe(2)
+  })
+
+  it('PB-R1a: ポーズ中の tryRotate は state を変えない', () => {
+    const state = freshState()
+    state.fallingBlock = {
+      value: 2,
+      col: 2,
+      row: 3,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 4, dCol: 1, dRow: 1 },
+      ],
+    }
+    const board = boardWith(state)
+    board.togglePause()
+    expect(state.status).toBe('paused')
+    const before = JSON.stringify(state)
+    board.tryRotate('right')
+    board.tryRotate('left')
+    expect(JSON.stringify(state)).toBe(before)
+  })
+
+  it('PB-R1b: 連鎖中の tryRotate は state を変えない', () => {
+    const state = freshState()
+    state.fallingBlock = {
+      value: 2,
+      col: 2,
+      row: 3,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 4, dCol: 1, dRow: 1 },
+      ],
+    }
+    const board = boardWith(state)
+    setChaining(board, true)
+    const before = JSON.stringify(state)
+    board.tryRotate('right')
+    expect(JSON.stringify(state)).toBe(before)
+  })
+
+  it('PB-R1c: fallingBlock が null の tryRotate は throw しない', () => {
+    const state = freshState()
+    state.fallingBlock = null
+    const board = boardWith(state)
+    expect(() => board.tryRotate('right')).not.toThrow()
+    expect(() => board.tryRotate('left')).not.toThrow()
+  })
+
+  it('PB-R1d: 空中フェーズでの回転成功は空中タイマーをリセットしない (AIR-02 と同じ境界)', () => {
+    const state = freshState()
+    state.fallingBlock = {
+      value: 2,
+      col: 2,
+      row: SPAWN_ROW,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 4, dCol: 1, dRow: 1 },
+      ],
+    }
+    const board = boardWith(state)
+    // t=0 で回転が成功する (セル配置が CW 写像になる)。
+    board.tryRotate('right')
+    const pairs = (state.fallingBlock?.cells ?? []).map(
+      c => `${c.dCol},${c.dRow}`
+    )
+    expect(pairs).toEqual(['0,0', '-1,0', '-1,1'])
+    // タイマーがリセットされていなければ、累積 1999ms では落ちない。
+    board.update(ticker(1999))
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+    // 累積 2000ms のフレームも空中として消費され、その次で落ち始める。
+    board.update(ticker(1))
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+    board.update(ticker(16))
+    expect(state.fallingBlock?.row).toBeGreaterThan(SPAWN_ROW)
+  })
+
+  it('VS-G1: 空中フェーズの多セルピース飛行中に受けたお邪魔は、着地・連鎖解決後のターン境界でだけ盤面へ落ちる', async () => {
+    // お邪魔の値は rng で確定する: 0.2 → 2、0.4 → 3。
+    const seq = [0.2, 0.4]
+    let i = 0
+    const rng = (): number => seq[Math.min(i++, seq.length - 1)]
+    const state = freshState()
+    state.board[8][0] = 6
+    state.board[9][0] = 6
+    // 空中フェーズ (スポーン直後) の L ピース。
+    state.fallingBlock = {
+      value: 2,
+      col: 2,
+      row: -3,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 6, dCol: 1, dRow: 1 },
+      ],
+    }
+    const board = boardWith(state, {}, { rng })
+    // セル総数の基準: 盤面 2 + 落下ピース 3 + お邪魔 2 = 7。
+    board.garbageReceived(2)
+    expect(board.getPendingGarbageIn()).toEqual([2, 3])
+
+    // ハードドロップで即着地させる。lock 自体は保留お邪魔に触れない。
+    board.tryHardDrop()
+    expect(state.fallingBlock).toBeNull()
+    expect(board.getPendingGarbageIn()).toEqual([2, 3])
+    expect(state.board[7][0]).toBeNull()
+
+    // 連鎖解決 (消去なし) → ターン境界でお邪魔が列巡回で落ちる。
+    await waitForCondition(() => state.fallingBlock !== null)
+    expect(board.getPendingGarbageIn()).toEqual([])
+    // お邪魔 2 は col0 のスタック (top row8) の上 = row7 へ。
+    expect(state.board[7][0]).toBe(2)
+    // お邪魔 3 は col1 (空列) の最下段へ。
+    expect(state.board[9][1]).toBe(3)
+    // ピースのセルも盤面にある。
+    expect(state.board[8][2]).toBe(2)
+    expect(state.board[9][2]).toBe(3)
+    expect(state.board[9][3]).toBe(6)
+    // セル総数 (盤面 + はみ出し) は保存される。
+    const total =
+      state.board.flat().filter(c => c !== null).length +
+      (state.overflowCells?.length ?? 0)
+    expect(total).toBe(7)
+    expect(state.status).toBe('playing')
+  })
+})

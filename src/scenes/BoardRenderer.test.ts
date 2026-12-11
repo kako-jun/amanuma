@@ -2628,3 +2628,74 @@ describe('BoardRenderer の硬いガラス幾何 (Issue #106)', () => {
     expect(offenders).toEqual([])
   })
 })
+
+/**
+ * 多セルピースの描画 (Issue #110)。
+ *
+ * 落下ピースは全セルがアンカー + オフセットの位置にセルごとの値で
+ * 描かれ、同列複数のはみ出しは行ごとに異なる y に描かれる。
+ * jsdom ではガラスが使えないため、数字テキスト (textPool) の位置と
+ * はみ出し visual の目標位置で固定する。
+ */
+describe('BoardRenderer の多セルピース描画 (Issue #110)', () => {
+  interface TextPoolView {
+    textPool: { text: string; x: number; y: number; visible: boolean }[]
+  }
+
+  it('BR-M1: 落下 L の 3 セルが正しい位置・値で描かれ、同列 2 はみ出しは行ごとに別の y に描かれる', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.fallingBlock = {
+      value: 2,
+      col: 2,
+      row: 4,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 4, dCol: 1, dRow: 1 },
+      ],
+    }
+    state.overflowCells = [
+      { value: 5, col: 2, row: -1 },
+      { value: 6, col: 2, row: -2 },
+    ]
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    settle(renderer, clock)
+
+    // 落下セルの数字テキスト: 中心は (col*48+24, row*48+24)。
+    // 横揺れ (sway ±2.4px) の範囲で一致を見る。
+    const texts = (
+      renderer as unknown as TextPoolView
+    ).textPool.filter(t => t.visible)
+    const expected: { value: string; cx: number; cy: number }[] = [
+      { value: '2', cx: 2 * CELL_SIZE + 24, cy: 4 * CELL_SIZE + 24 },
+      { value: '3', cx: 2 * CELL_SIZE + 24, cy: 5 * CELL_SIZE + 24 },
+      { value: '4', cx: 3 * CELL_SIZE + 24, cy: 5 * CELL_SIZE + 24 },
+    ]
+    for (const e of expected) {
+      const found = texts.find(
+        t =>
+          t.text === e.value &&
+          Math.abs(t.x - e.cx) <= 6 &&
+          Math.abs(t.y - e.cy) <= 6
+      )
+      expect(found).toBeDefined()
+    }
+
+    // 同列のはみ出し 2 個は行 -1 / -2 で異なる y に visual が来る。
+    const v1 = overflowInternals(renderer).visuals.get(
+      overflowPositionKey(2, -1)
+    )
+    const v2 = overflowInternals(renderer).visuals.get(
+      overflowPositionKey(2, -2)
+    )
+    expect(v1).toBeDefined()
+    expect(v2).toBeDefined()
+    expect(Math.abs(v1!.y - -CELL_SIZE)).toBeLessThan(2)
+    expect(Math.abs(v2!.y - -2 * CELL_SIZE)).toBeLessThan(2)
+    expect(v1!.y).not.toBe(v2!.y)
+
+    renderer.destroy({ children: true })
+  })
+})

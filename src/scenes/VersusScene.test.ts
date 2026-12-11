@@ -1795,3 +1795,141 @@ describe('VersusScene の長押し配線 (Issue #105)', () => {
     expect(JSON.stringify(p2State)).toBe(p2Before)
   })
 })
+
+/**
+ * VersusScene の回転配線 (Issue #110)。
+ *
+ * キーボード 'x' (rotateRight) とタッチの 2 本指ひねり (rotateRight) が
+ * P1 の盤面にだけ届き、P2 の state が完全不変であることを実 Manager
+ * 経由で固定する (VS-HD01 / 02 と同じ型)。
+ */
+describe('VersusScene の回転配線 (Issue #110)', () => {
+  let scene: VersusScene | null = null
+  let keyboard: KeyboardManager | null = null
+  let touch: TouchManager | null = null
+  let canvas: HTMLCanvasElement | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (touch) touch.detach()
+    touch = null
+    if (keyboard) keyboard.detach()
+    keyboard = null
+    if (canvas) canvas.remove()
+    canvas = null
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  /** P1 は L ピースが水中落下中、P2 も落下中の局面を作る。 */
+  function setupStates(): { p1State: GameState; p2State: GameState } {
+    const p1State = freshState()
+    p1State.board[0][0] = 7
+    p1State.fallingBlock = {
+      value: 2,
+      col: 2,
+      row: 3.5,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 4, dCol: 1, dRow: 1 },
+      ],
+    }
+    const p2State = freshState()
+    p2State.board[0][0] = 7
+    p2State.fallingBlock = { value: 4, col: 1, row: 2.5, velocity: 1 }
+    scene = new VersusScene({})
+    scene.initWithStates(p1State, p2State)
+    return { p1State, p2State }
+  }
+
+  function offsetPairs(state: GameState): string[] {
+    return (state.fallingBlock?.cells ?? []).map(c => `${c.dCol},${c.dRow}`)
+  }
+
+  it('VS-R1a: キーボード x (rotateRight) は P1 のピースだけを回し、P2 の state は完全不変', () => {
+    const { p1State, p2State } = setupStates()
+    const p2Before = JSON.stringify(p2State)
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene!.attachInputs(keyboard, null)
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'x',
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+
+    // P1 の L は CW 写像 [(0,0), (-1,0), (-1,1)] になる。
+    expect(offsetPairs(p1State)).toEqual(['0,0', '-1,0', '-1,1'])
+    expect(p1State.fallingBlock?.col).toBe(2)
+    // P2 は一切変化していない。
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('VS-R1b: タッチの 2 本指ひねり (rotateRight) は P1 のピースだけを回し、P2 の state は完全不変', () => {
+    const { p1State, p2State } = setupStates()
+    const p2Before = JSON.stringify(p2State)
+    canvas = document.createElement('canvas')
+    canvas.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+    document.body.appendChild(canvas)
+    touch = new TouchManager()
+    touch.attach(canvas)
+    unsub = scene!.attachInputs(new KeyboardManager(), touch)
+
+    const firePointer = (
+      type: 'pointerdown' | 'pointermove' | 'pointerup',
+      pointerId: number,
+      x: number,
+      y: number
+    ): void => {
+      canvas!.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId,
+          clientX: x,
+          clientY: y,
+        })
+      )
+    }
+    // VersusScene が購読する TouchManager へ実ジェスチャとしてひねりを
+    // 流す (シーンの配線経路そのものを使う)。
+    firePointer('pointerdown', 1, 100, 300)
+    firePointer('pointerdown', 2, 200, 300)
+    // pointer2 を pointer1 中心に +50° (画面時計回り) まで小刻みに回す。
+    for (const deg of [10, 20, 30, 40, 50]) {
+      const rad = (deg * Math.PI) / 180
+      firePointer(
+        'pointermove',
+        2,
+        100 + 100 * Math.cos(rad),
+        300 + 100 * Math.sin(rad)
+      )
+    }
+    firePointer('pointerup', 2, 100, 300)
+    firePointer('pointerup', 1, 100, 300)
+
+    expect(offsetPairs(p1State)).toEqual(['0,0', '-1,0', '-1,1'])
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+})

@@ -843,3 +843,196 @@ describe('TouchManager の長押しソフトドロップ (Issue #105)', () => {
     expect(received).toEqual(['dropStart', 'dropEnd'])
   })
 })
+
+/**
+ * 2 本指ひねりの回転判定 (Issue #110)。
+ *
+ * ひねりは「2 点間ベクトルの角度」の累積変化で判定する:
+ * - 累積が +45° を超えたら rotateRight、-45° を下回ったら rotateLeft を
+ *   1 回発火し、累積はリセットされる (連続ひねりで繰り返し発火)。
+ * - ちょうど ±45° では発火しない (厳密に超えたときだけ)。
+ * - 角度は [-π, π] へ丸めて累積するため、±180° の巻き戻しを回転と
+ *   誤検出しない。
+ * - ひねりの指を離した後の残りの指は、単独ジェスチャへ復帰しない。
+ *
+ * 配置: pointer1 を (100, 300) に固定し、pointer2 を半径 100 の円弧上で
+ * 角度指定して動かす。画面座標 (y 下向き) では正の角度変化が時計回り。
+ */
+describe('TouchManager の 2 本指ひねり (Issue #110)', () => {
+  let canvas: HTMLCanvasElement
+  let manager: TouchManager
+  let received: TouchCommand[]
+
+  function mockRect(el: HTMLElement): void {
+    el.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+  }
+
+  function fire(
+    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+    pointerId: number,
+    x: number,
+    y: number
+  ): void {
+    const ev = new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId,
+      clientX: x,
+      clientY: y,
+    })
+    canvas.dispatchEvent(ev)
+  }
+
+  const P1 = { x: 100, y: 300 }
+  /** pointer1 を中心に半径 100・角度 deg (画面座標で時計回りが正) の点。 */
+  function arc(deg: number): { x: number; y: number } {
+    const rad = (deg * Math.PI) / 180
+    return {
+      x: P1.x + 100 * Math.cos(rad),
+      y: P1.y + 100 * Math.sin(rad),
+    }
+  }
+
+  /** ひねり開始 (2 本指を置く)。pointer2 は角度 0° の位置。 */
+  function startTwist(): void {
+    fire('pointerdown', 1, P1.x, P1.y)
+    const start = arc(0)
+    fire('pointerdown', 2, start.x, start.y)
+  }
+
+  /** pointer2 を指定角度まで小刻みに動かす。 */
+  function moveP2To(deg: number): void {
+    const p = arc(deg)
+    fire('pointermove', 2, p.x, p.y)
+  }
+
+  function releaseAll(): void {
+    fire('pointerup', 2, P1.x, P1.y)
+    fire('pointerup', 1, P1.x, P1.y)
+  }
+
+  beforeEach(() => {
+    canvas = document.createElement('canvas')
+    document.body.appendChild(canvas)
+    mockRect(canvas)
+    manager = new TouchManager()
+    received = []
+    manager.onCommand(cmd => received.push(cmd))
+    manager.attach(canvas)
+  })
+
+  afterEach(() => {
+    manager.detach()
+    canvas.remove()
+  })
+
+  it('TW-1: pointer2 を合計 +50° 回すと rotateRight がちょうど 1 回だけ出る', () => {
+    startTwist()
+    for (const deg of [10, 20, 30, 40, 50]) moveP2To(deg)
+    expect(received).toEqual(['rotateRight'])
+    // 指を離してもタップ / スワイプ等の追加コマンドは出ない。
+    releaseAll()
+    expect(received).toEqual(['rotateRight'])
+  })
+
+  it('TW-2: pointer2 を合計 -50° 回すと rotateLeft がちょうど 1 回だけ出る', () => {
+    startTwist()
+    for (const deg of [-10, -20, -30, -40, -50]) moveP2To(deg)
+    expect(received).toEqual(['rotateLeft'])
+    releaseAll()
+    expect(received).toEqual(['rotateLeft'])
+  })
+
+  it('TW-3: 累積ちょうど +45° では発火せず、+1° 追加で rotateRight が 1 回出る', () => {
+    startTwist()
+    // 相対ベクトル (100, 100) = ちょうど 45°。閾値は「超えたら」なので不発。
+    fire('pointermove', 2, P1.x + 100, P1.y + 100)
+    expect(received).toEqual([])
+    moveP2To(46)
+    expect(received).toEqual(['rotateRight'])
+    releaseAll()
+  })
+
+  it('TW-4: 発火ごとに累積がリセットされ、残りの角度は次の発火へ持ち越される', () => {
+    startTwist()
+    moveP2To(20)
+    moveP2To(40)
+    expect(received).toEqual([])
+    // 3 歩目で累積 60° > 45° → 1 回目が発火し、累積は 0 に戻る。
+    moveP2To(60)
+    expect(received).toEqual(['rotateRight'])
+    // +30° だけでは 2 回目は出ない。
+    moveP2To(90)
+    expect(received).toEqual(['rotateRight'])
+    // さらに +20° で累積 50° → 2 回目。
+    moveP2To(110)
+    expect(received).toEqual(['rotateRight', 'rotateRight'])
+    releaseAll()
+  })
+
+  it('TW-5: pointer2 だけの円弧移動でも、下向き弧は rotateRight・上向き弧は rotateLeft', () => {
+    // pointer1 は静止したまま、pointer2 が下向き (画面時計回り) に弧を描く。
+    startTwist()
+    for (const deg of [15, 30, 45, 60]) moveP2To(deg)
+    expect(received).toEqual(['rotateRight'])
+    releaseAll()
+
+    received = []
+    // 上向き (反時計回り) の弧。
+    startTwist()
+    for (const deg of [-15, -30, -45, -60]) moveP2To(deg)
+    expect(received).toEqual(['rotateLeft'])
+    releaseAll()
+  })
+
+  it('TW-6: ±180° の巻き戻しを跨ぐ微小回転 (+2° 相当) では発火しない', () => {
+    // pointer2 は約 179° から出発し、-x 軸を跨いで約 -179° へ小刻みに
+    // 動く。真の回転は +2° 程度で、角度の不連続を回転と誤検出しない。
+    fire('pointerdown', 1, P1.x, P1.y)
+    const start = arc(179)
+    fire('pointerdown', 2, start.x, start.y)
+    for (const deg of [179.7, -179.6, -179.2, -178.8]) moveP2To(deg)
+    expect(received).toEqual([])
+    releaseAll()
+    expect(received).toEqual([])
+  })
+
+  it('TW-7: ひねりの片指を離した後の残りの指では何も発火せず、その後の単独タップは通常通り', () => {
+    startTwist()
+    moveP2To(20) // 閾値未満 (発火なし)。
+    fire('pointerup', 2, P1.x, P1.y)
+    // 残りの指を動かして離しても、タップ / スワイプ / 回転は出ない。
+    fire('pointermove', 1, 150, 350)
+    fire('pointerup', 1, 150, 350)
+    expect(received).toEqual([])
+    // 全て離れた後の通常の単独タップは復帰する。
+    fire('pointerdown', 3, 50, 100)
+    fire('pointerup', 3, 50, 100)
+    expect(received).toEqual(['left'])
+  })
+
+  it('TW-8: ひねりの片指が pointercancel でも TW-7 と同じく残りの指は無発火', () => {
+    startTwist()
+    moveP2To(20)
+    fire('pointercancel', 2, P1.x, P1.y)
+    fire('pointermove', 1, 150, 350)
+    fire('pointerup', 1, 150, 350)
+    expect(received).toEqual([])
+    fire('pointerdown', 3, 50, 100)
+    fire('pointerup', 3, 50, 100)
+    expect(received).toEqual(['left'])
+  })
+})
