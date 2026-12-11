@@ -302,3 +302,39 @@ describe('runChain (Issue #71 はみ出し)', () => {
     expect(state.board[2][1]).toBeNull()
   })
 })
+
+/**
+ * 段階重力 (Issue #107) の機能面。
+ *
+ * 重力を 1 セルずつ適用しても、消去・連鎖・スコアの結果は一括重力と
+ * 完全に一致しなければならない。ステップ間の時間経過そのものは
+ * ChainRunner.order.test.ts のフェイクタイマー側で縛る。
+ */
+describe('runChain (Issue #107 重力ステップ)', () => {
+  it('CHN-12: 既存 2 連鎖盤面で gravityStepDelayMs 0 と非 0 の結果が完全に一致する', async () => {
+    const fixture = ['..3..', '..4..', '..2..', '.5...']
+    const instant = makeState(fixture)
+    const instantResult = await runChain(instant, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    const stepped = makeState(fixture)
+    const steppedResult = await runChain(stepped, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 1,
+    })
+
+    for (const [state, result] of [
+      [instant, instantResult],
+      [stepped, steppedResult],
+    ] as const) {
+      expect(result.totalClears).toBe(4)
+      expect(result.chainLevel).toBe(2)
+      // スコア: 1 段目 (2*10 + 1*50) + 2 段目 (2*10 + 2*50) = 190。
+      expect(state.score).toBe(190)
+      expect(state.chainCount).toBe(2)
+    }
+    expect(steppedResult).toEqual(instantResult)
+    expect(stepped.board).toEqual(instant.board)
+  })
+})
