@@ -114,14 +114,16 @@ export function findLandingRow(state: GameState): number | null {
  * - アンカー row は `Math.round` で整数化してから、各セルを
  *   (col + dCol, row + dRow) へ固定する (Issue #110)。
  * - row < 0 のセルは盤面に入れず `state.overflowCells` へはみ出しセル
- *   として固定する (Issue #71 / #110)。同一 (col, row) のはみ出しが
- *   既にある場合は二重に置かない。
- * - 固定先の盤面セルが既に占有されているセルは上書きせずスキップする。
- *   占有セルへの上書き着地は二度としない (#70)。着地計算
- *   (`findLandingRow`) が固定先の空きを保証するため、通常経路では
- *   スキップは起きない (防御的な扱い)。
- * - 1 セルも固定できなかった場合は `fallingBlock` を残す (従来の
- *   no-op 意味論)。1 セルでも固定できれば `fallingBlock` を null にする。
+ *   として固定する (Issue #71 / #110)。
+ * - 固定は全セル一括 (PR #127 レビュー): 先に全セルの固定先を検証し、
+ *   1 セルでも固定できないセル (盤面範囲外 / 既に占有された盤面セル /
+ *   既存はみ出しと同一 (col, row)) があれば、1 セルも置かず
+ *   `fallingBlock` を残す (全体 no-op)。部分的に固定して残りのセルの
+ *   値を黙って失うことはしない。占有セルへの上書き着地は二度と
+ *   しない (#70)。
+ * - 通常経路では着地計算 (`findLandingRow`) が固定先の空きを保証する
+ *   ため、この全体 no-op は防御的な扱いに留まり、通常プレイの着地が
+ *   部分固定になることは元々なかった。
  *   呼び出し側で `findLandingRow` の戻り値を使って row を確定してから呼ぶことを推奨。
  */
 export function lockFallingBlock(state: GameState): void {
@@ -129,26 +131,43 @@ export function lockFallingBlock(state: GameState): void {
   if (falling === null) return
   const anchorRow = Math.round(falling.row)
   const cells = fallingCells(falling)
-  let placed = false
-  for (const cell of cells) {
-    const col = falling.col + cell.dCol
-    const row = anchorRow + cell.dRow
-    if (col < 0 || col >= state.cols) continue
-    if (row < 0) {
-      // 盤面より上ははみ出しセルとして固定する (Issue #71 / #110)。
-      // 同一 (col, row) にはみ出しが既にある場合は二重に置かない。
-      const list = (state.overflowCells ??= [])
-      if (list.some(o => o.col === col && o.row === row)) continue
-      list.push({ value: cell.value, col, row })
-      placed = true
+  const targets = cells.map(cell => ({
+    value: cell.value,
+    col: falling.col + cell.dCol,
+    row: anchorRow + cell.dRow,
+  }))
+  // 事前検証: 全セルの固定先が空いていること。はみ出し同士の重複
+  // (同一ピース内の 2 セルが同じ (col, row) を指す) はオフセットの
+  // 一意性から起きないが、既存はみ出しとの重複はありうる。
+  const existingOverflow = state.overflowCells ?? []
+  for (const target of targets) {
+    if (target.col < 0 || target.col >= state.cols) return
+    if (target.row < 0) {
+      if (
+        existingOverflow.some(
+          o => o.col === target.col && o.row === target.row
+        )
+      ) {
+        return
+      }
       continue
     }
-    if (row >= state.rows) continue
-    if (state.board[row][col] !== null) continue
-    state.board[row][col] = cell.value
-    placed = true
+    if (target.row >= state.rows) return
+    if (state.board[target.row][target.col] !== null) return
   }
-  if (placed) state.fallingBlock = null
+  for (const target of targets) {
+    if (target.row < 0) {
+      // 盤面より上ははみ出しセルとして固定する (Issue #71 / #110)。
+      ;(state.overflowCells ??= []).push({
+        value: target.value,
+        col: target.col,
+        row: target.row,
+      })
+      continue
+    }
+    state.board[target.row][target.col] = target.value
+  }
+  state.fallingBlock = null
 }
 
 /**

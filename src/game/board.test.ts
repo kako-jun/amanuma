@@ -1060,7 +1060,10 @@ describe('多セルピースの着地と固定 (Issue #110)', () => {
     expect(total).toBe(3)
   })
 
-  it('LCK-M2: 固定先のはみ出しが既にあるセルは二重に置かず、他セルは固定される', () => {
+  it('LCK-M2: 固定先のはみ出しが既にあるセルがあると、全体が no-op で falling が残る (PR #127 レビュー)', () => {
+    // 旧期待は「重なるセルだけスキップして他セルは固定される」部分固定
+    // だったが、固定できなかったセルの値が黙って失われるため、全セル
+    // 事前検証で 1 セルでも固定できなければ何も置かない意味論に変更した。
     const cells: PieceCell[] = [
       { value: 2, dCol: 0, dRow: 0 },
       { value: 3, dCol: 0, dRow: 1 },
@@ -1071,11 +1074,29 @@ describe('多セルピースの着地と固定 (Issue #110)', () => {
     })
     // アンカーセルの固定先 (2,-1) には既にはみ出しがある。
     state.overflowCells = [{ value: 6, col: 2, row: -1 }]
+    const before = JSON.stringify(state)
     lockFallingBlock(state)
-    expect(state.overflowCells).toEqual([{ value: 6, col: 2, row: -1 }])
-    expect(state.board[0][2]).toBe(3)
-    expect(state.board[0][3]).toBe(4)
-    expect(state.fallingBlock).toBeNull()
+    expect(state.fallingBlock).not.toBeNull()
+    expect(JSON.stringify(state)).toBe(before)
+  })
+
+  it('LCK-M3: 盤面セルの固定先が占有されていると、空いている他セルも固定されず全体が no-op', () => {
+    const cells: PieceCell[] = [
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: 1 },
+      { value: 4, dCol: 1, dRow: 1 },
+    ]
+    const rows = empty10()
+    rows[1] = '..6..'
+    const state = makeState(rows, {
+      fallingBlock: { value: 2, col: 2, row: 0, velocity: 0, cells },
+    })
+    // 第 2 セルの固定先 (2,1) は占有済み。第 1 / 第 3 セルの固定先は
+    // 空いているが、部分固定はしない。
+    const before = JSON.stringify(state)
+    lockFallingBlock(state)
+    expect(state.fallingBlock).not.toBeNull()
+    expect(JSON.stringify(state)).toBe(before)
   })
 
   it('LCK-M2b: 全セルが固定できない場合は falling が残り、盤面・はみ出しはバイト同一', () => {
