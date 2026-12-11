@@ -346,7 +346,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 | 数字キー `6` / `9`            | `right`       | 同上                                                                                                                                    |
 | 数字キー `8`                  | `hardDrop`    | 同上。数字キー `2` は `select2` と衝突するため割り当てなし、`1` / `2` / `3` はタイトル選択のまま、`5` は無アクション                   |
 | `P` / `p`                     | `togglePause` | `playing` ↔ `paused` を切替 (`cleared` / `gameover` では無視)                                                                           |
-| `R` / `r`                     | `restart`     | `RestartSource.build()` で現在のお題を再構築して `initWithState`                                                                        |
+| `R` / `r`                     | `restart`     | `RestartSource.build()` で現在のお題を再構築して `initWithState` (対戦では `VersusRestartSource.build()` で両盤面分を再構築して `initWithStates`、Issue #87) |
 
 テンキーは `e.key` では数字キーと区別できないため、`e.code` (`Numpad1`..`Numpad9`) を先に判定し、テンキーでなければ通常の `e.key` 判定へフォールスルーする。
 
@@ -415,11 +415,13 @@ Issue #84 で新設。キーボード `↑` / テンキー・数字キー `8`、
 - `state.status !== 'playing'` (= `paused` / `cleared` / `gameover`) のとき: `left` / `right` / `drop` / `hardDrop` を無視
 - `isChaining = true` のとき: `left` / `right` / `drop` / `hardDrop` を無視
 - `togglePause`: `playing` ↔ `paused` のみ。`cleared` / `gameover` (終端状態) では無視
-- `restart`: 常時有効 (`cleared` / `gameover` からの復帰に必要)。`setRestartSource()` 未設定なら no-op
+- `restart`: 常時有効 (`cleared` / `gameover` からの復帰に必要)。`setRestartSource()` 未設定なら no-op (対戦でも同じ扱い。下記「リスタートソース」参照)
 
 ### リスタートソース (`RestartSource`)
 
 `GameScene.setRestartSource({ build(): GameState | null })` で注入する。`main.ts` では `PuzzleRotation.current()` + `buildGameStateFromPuzzle` を `build` に渡す。タイトル画面 (#21) 実装時は別ソースに差し替えることで「タイトルへ戻る」も同じ仕組みで作れる。
+
+対戦版 (Issue #87) も同じ仕組みで、`VersusScene.setRestartSource({ build(): { p1State, p2State } | null })` (`VersusRestartSource`) で注入する。`main.ts` の `startVersus()` が現在のお題から独立した 2 つの state を作る `build` を渡し (どちらか失敗したらエラーをログして `null` を返し、リスタートは行われない)、`VersusScene` 側は両 state に `spawnNextBlock` で `fallingBlock` を補充してから `initWithStates` で両盤面を再初期化する。再初期化で送受信お邪魔の保留とシーンの `settled` フラグも初期状態に戻るため、新規の対戦開始と等価になる。
 
 ## 着水エフェクト (Issue #17)
 
@@ -616,7 +618,7 @@ class SceneManager {
 | Options | `Enter` / `Space` | サウンド切替 (`SoundManager.toggleMute()`)                 |
 | Single | `← → ↓ ↑ P R`      | 既存の GameScene と同じ。タッチも有効                      |
 | Single | (gameover) | ResultScene へ自動遷移                                     |
-| Versus | `← → ↓ ↑`          | P1 のみ操作可。P2 は本 Issue では待機                      |
+| Versus | `← → ↓ ↑ R`        | P1 のみ操作可。P2 は本 Issue では待機。`R` は両盤面リスタート (Issue #87) |
 | Result | `R` / `Enter`      | onRestart (シングルなら startSingle、対戦なら startVersus) |
 | Result | `Escape`           | onTitle (タイトルへ navigate)                              |
 
