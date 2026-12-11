@@ -51,9 +51,11 @@ import {
   SPAWN_ROW,
   WATER_ENTRY_ROW,
   enteredWater,
+  spawnColumn,
   spawnNextBlock,
 } from '../game/spawn'
 import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
+import type { PreviewPose } from '../game/nextAnimation'
 import { NEXT_PANEL_GAP_PX, type BackdropContext } from './layout'
 import type { SoundManager } from '../audio/SoundManager'
 
@@ -97,6 +99,20 @@ export class PlayerBoard extends Container {
   private condensation: CondensationSystem | null = null
   /** Next 表示 (Issue #68)。盤面右側に次の 2 つをラベルなしで出す (Issue #73)。 */
   private nextPanel: NextPanel | null = null
+  /**
+   * Next キュー進行シグナルを既に伝えた落下ブロック (Issue #103 レビュー
+   * must-1)。
+   *
+   * キューが進んだかどうかはキューの値からは判別できない (`[v, v] →
+   * [v, v]` のような同値進行がありうる) ため、update が「新しい
+   * fallingBlock オブジェクトが現れた = spawnNextBlock が実際に
+   * スポーンした」ことを検知して NextPanel.setQueue へ `advanced` で
+   * 明示的に伝える。本フィールドはシグナル済みのブロックを記録し、
+   * 同じブロックに対して二重にシグナルしない (毎フレームの setQueue で
+   * アニメーションが再始動しないための保証)。initWithState で初期
+   * ブロックにリセットするため、初期表示が進行と誤認されることもない。
+   */
+  private advanceSignalledFor: FallingBlock | null = null
   /**
    * 着水検知用: 前フレームの fallingBlock.row (Issue #68)。
    * スポーン / 初期化のたびに現在行でリセットし、水面通過を一度だけ検知する。
@@ -370,6 +386,13 @@ export class PlayerBoard extends Container {
     const nextPanel = new NextPanel()
     nextPanel.x = boardWidthPx + NEXT_PANEL_GAP_PX
     nextPanel.y = 0
+    // 飛行の到達点 (Issue #103): 落下ブロックの描画位置をパネル
+    // ローカル座標へ変換して注入する。update が毎フレーム現在の
+    // 描画位置で注入し直す (リターゲット、下記 update 参照)。
+    nextPanel.setSpawnTarget(this.spawnTargetPose(state))
+    // 初期ブロックはキュー進行ではないため、進行シグナルの記録も
+    // ここで合わせておく (最初の update で誤って進行扱いしない)。
+    this.advanceSignalledFor = state.fallingBlock
     nextPanel.setQueue(state.nextBlocks)
     this.addChild(nextPanel)
     this.nextPanel = nextPanel
@@ -423,6 +446,80 @@ export class PlayerBoard extends Container {
   }
 
   /**
+   * Next パネル飛行の到達点 (パネルローカル座標、Issue #103)。
+   *
+   * 原則として、BoardRenderer が fallingBlock を実際に描く位置
+   * ({@link BoardRenderer.fallingBlockDrawnPosition}: バネ追随後の
+   * 左上座標に sin 横揺れ (±2.4px) を重ねたもの、一辺 CELL_SIZE) を
+   * パネルローカルへ変換したものを使う (レビュー S-1)。論理位置
+   * (col / row) から導くと、高速落下・ソフトドロップ時にバネが論理
+   * 位置から遅れるぶん (実測で最大 ≈35px) と横揺れぶんが引き継ぎ時の
+   * ジャンプとして残るため、描画位置そのものを到達点にする。
+   * update が毎フレーム呼び直すことで、飛行中にプレイヤーが列を
+   * 動かしても、ソフトドロップでブロックがスポーン行から降下しても、
+   * 到達点が描画位置へ追随する (レビュー should-1、round 2 should-2)。
+   * 到達点の変化は NextPanel 側で飛行区間のリベースとして処理され、
+   * ポーズが単一フレームで跳ぶこともない (round 2 should-1)。
+   *
+   * ただし到達点は「最後に完了した draw 時点の描画位置」である:
+   * 本関数はフレーム冒頭で、前フレーム末尾の renderer.update() が
+   * 記録した位置を注入し、完了フレームではレンダラはそのフレームで
+   * 新たにステップした位置に描く。そのため引き継ぎ時の残差はゼロ
+   * ではなく、最終フレーム (群) におけるブロックの移動量以下に
+   * 収まる (バネ遅れではなく最終フレーム (群) 分の移動で束縛される小さな
+   * 差。高速落下が続く場合は y で ~10–19px 程度になりうる)。
+   *
+   * レンダラに描画位置がまだ無い場合 (スポーン直後で最初の draw の
+   * 前など) は、従来通り論理位置 (無ければスポーン列・スポーン行)
+   * から導くフォールバックを使う。補間状態は生成時に論理位置その
+   * ものから始まるため y は最初の描画位置と一致するが、x は
+   * フォールバックが純粋に論理的なのに対し最初の描画位置には
+   * 横揺れが含まれるため、横揺れぶん (≤2.4px) だけ異なる。
+   * 飛行は描画位置へ連続的にリベースされるため、切り替わりで
+   * 目に見えるジャンプは出ない。
+   */
+  private spawnTargetPose(state: GameState): PreviewPose {
+    const panelOffsetX = state.cols * CELL_SIZE + NEXT_PANEL_GAP_PX
+    const drawn =
+      state.fallingBlock !== null
+        ? this.renderer?.fallingBlockDrawnPosition
+        : null
+    if (drawn) {
+      return {
+        x: drawn.x - panelOffsetX,
+        y: drawn.y,
+        size: CELL_SIZE,
+        alpha: 1,
+      }
+    }
+    const col = state.fallingBlock?.col ?? spawnColumn(state.cols)
+    const row = state.fallingBlock?.row ?? SPAWN_ROW
+    return {
+      x: col * CELL_SIZE - panelOffsetX,
+      y: row * CELL_SIZE,
+      size: CELL_SIZE,
+      alpha: 1,
+    }
+  }
+
+  /**
+   * 飛行中に落下ブロックがロックされていたら、飛行と描画抑止を即座に
+   * 終える (Issue #103 レビュー round 2 should-2)。
+   *
+   * ロックされたブロックは確定セルとして描かれ、確定セルは fallingBlock
+   * 描画抑止の対象外であるため、飛行が続くとパネル側の飛行プレビューと
+   * 同じブロックが二重に見えてしまう。ハードドロップ (tryHardDrop 内で
+   * 同期的にロック) と通常着地 (update の物理ステップ内でロック) の
+   * 双方の経路から、ロックを検知した同じ処理サイクルで呼ぶ。
+   */
+  private endFlightIfBlockLocked(): void {
+    if (!this.nextPanel?.isFlightActive()) return
+    if (this.state?.fallingBlock != null) return
+    this.nextPanel.cancelFlight()
+    this.renderer?.setFallingBlockSuppressed(false)
+  }
+
+  /**
    * 保留表示・観測用の合算キュー (Issue #83 レビュー N-1)。
    * settle 中は「未配置の対象残分 + 新規到着分」、通常時は新規到着分のみ
    * (= 残分は空) を返す。
@@ -438,7 +535,42 @@ export class PlayerBoard extends Container {
     this.renderer?.setPendingGarbage(this.combinedPendingGarbage())
     this.plate?.update(ticker.deltaMS)
     this.condensation?.update(ticker.deltaMS)
-    if (this.state) this.nextPanel?.setQueue(this.state.nextBlocks)
+    if (this.state) {
+      // Next 表示の同期 (Issue #103)。キュー進行は値から推測せず、
+      // 新しい fallingBlock の出現 (= spawnNextBlock が実際にスポーン
+      // したこと) を検知して明示シグナルで伝える (レビュー must-1)。
+      // あわせて飛行の到達点をレンダラの現在の描画位置で毎フレーム
+      // 注入し直し、飛行中の左右移動・降下へ追随させる
+      // (レビュー should-1 / S-1)。
+      const falling = this.state.fallingBlock
+      // シグナルはキューが完全なときだけ消費する (Issue #103 レビュー
+      // round 2 nit-1)。setQueue は要素不足のキューを no-op で弾くため、
+      // ここで先に記録してしまうと、そのスポーンのシグナルが黙って
+      // 失われ二度と飛ばなくなる。キューが揃ったフレームで改めて
+      // シグナルすれば、飛行は遅れてでも正しく始まる。
+      const queueComplete =
+        this.state.nextBlocks[0] !== undefined &&
+        this.state.nextBlocks[1] !== undefined
+      const advanced =
+        falling !== null &&
+        queueComplete &&
+        falling !== this.advanceSignalledFor
+      if (advanced) this.advanceSignalledFor = falling
+      if (falling !== null) {
+        this.nextPanel?.setSpawnTarget(this.spawnTargetPose(this.state))
+      }
+      this.nextPanel?.setQueue(this.state.nextBlocks, { advanced })
+      // 前フレームまでにロックされていた場合の飛行終了 (ハードドロップは
+      // tryHardDrop 内でも即時に終えるが、検知漏れのないようここでも見る)。
+      this.endFlightIfBlockLocked()
+    }
+    // Next パネルのアニメーション駆動 (Issue #103)。飛行中は実物の
+    // fallingBlock 描画を抑止し、パネル側の飛行プレビューと二重表示に
+    // ならないようにする (抑止の解除 = 飛行完了と同フレームで起きる)。
+    this.nextPanel?.update(ticker.deltaMS)
+    this.renderer?.setFallingBlockSuppressed(
+      this.nextPanel?.isFlightActive() ?? false
+    )
     const state = this.state
     // 環境泡 (Issue #82 第2期) はプレイ中だけ新規発生させる。
     // ポーズ・終了後は既存の泡の上昇・消滅だけが続く。
@@ -523,6 +655,9 @@ export class PlayerBoard extends Container {
       }
     }
 
+    // 物理ステップ内でロックされた場合も、描画前に飛行を終える
+    // (Issue #103 レビュー round 2 should-2)。
+    this.endFlightIfBlockLocked()
     this.renderer?.update()
     this.boardEffects?.update(ticker.deltaMS)
   }
@@ -949,6 +1084,11 @@ export class PlayerBoard extends Container {
     // 次フレームの prevRow になり、着水の誤発火・不発火を防ぐ)。
     this.prevFallingRow = state.fallingBlock?.row ?? null
     this.startChainSequence()
+    // 飛行中のハードドロップは、その場で飛行と描画抑止を終える
+    // (Issue #103 レビュー round 2 should-2)。ロックされたブロックは
+    // 確定セルとして描かれるため、飛行プレビューとの二重表示を防ぐ。
+    // lock が no-op の場合は fallingBlock が残るため何も起きない。
+    this.endFlightIfBlockLocked()
   }
 
   /** P: playing ↔ paused 切替。終端状態 (gameover 等) では無視。 */
@@ -1023,6 +1163,7 @@ export class PlayerBoard extends Container {
     this.condensation?.destroy(options)
     super.destroy(options)
     this.state = null
+    this.advanceSignalledFor = null
     this.chainSeq = 0
     this.isChaining = false
     this.settleRemaining = []
