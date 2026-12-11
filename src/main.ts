@@ -49,6 +49,13 @@ import {
   pickResumableState,
 } from './persistence/gameStateCodec'
 import { spawnNextBlock } from './game/spawn'
+import {
+  fallingCells,
+  pieceMaxDCol,
+  pieceMaxDRow,
+  pieceMinDCol,
+  pieceMinDRow,
+} from './game/piece'
 import { SoundManager } from './audio/SoundManager'
 import { MuteButton } from './audio/MuteButton'
 import { CELL_SIZE, UI_BG } from './constants/colors'
@@ -518,11 +525,14 @@ async function bootstrap(): Promise<void> {
             gameScene.board.getBoardSize()
           if (boardW === 0 || boardH === 0) return null
           const layout = singleLayout(layoutMode, boardW, boardH)
+          const cells = fallingCells(falling)
           return fallingBlockTapRect({
             boardViewXPx: layout.boardX,
             boardViewYPx: layout.boardY,
-            col: falling.col,
-            row: falling.row,
+            col: falling.col + pieceMinDCol(cells),
+            row: falling.row + pieceMinDRow(cells),
+            colSpan: pieceMaxDCol(cells) - pieceMinDCol(cells) + 1,
+            rowSpan: pieceMaxDRow(cells) - pieceMinDRow(cells) + 1,
             cellSizePx: CELL_SIZE,
             viewWPx: viewW,
             viewHPx: viewH,
@@ -548,11 +558,14 @@ async function bootstrap(): Promise<void> {
             versusScene.p1.getBoardSize()
           if (boardW === 0 || boardH === 0) return null
           const layout = versusLayout(boardW, boardH)
+          const cells = fallingCells(falling)
           return fallingBlockTapRect({
             boardViewXPx: layout.p1BoardX,
             boardViewYPx: layout.boardY,
-            col: falling.col,
-            row: falling.row,
+            col: falling.col + pieceMinDCol(cells),
+            row: falling.row + pieceMinDRow(cells),
+            colSpan: pieceMaxDCol(cells) - pieceMinDCol(cells) + 1,
+            rowSpan: pieceMaxDRow(cells) - pieceMinDRow(cells) + 1,
             cellSizePx: CELL_SIZE,
             viewWPx: VIEW_W,
             viewHPx: VIEW_H,

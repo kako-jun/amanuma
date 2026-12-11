@@ -33,7 +33,12 @@
  * 本モジュールは PixiJS / DOM / Math.random / Date.now に依存しない
  * 純粋関数のみ (乱数は引数で注入する)。
  */
-import { OVERFLOW_POSITION_KEY } from './board'
+import {
+  decodeOverflowPositionKey,
+  isOverflowPositionKey,
+  overflowCellsOf,
+  overflowPositionKey,
+} from './board'
 import type { GameDifficulty, GameMode, GameState } from '../types/GameState'
 import type { PuzzleDefinition, PuzzleMode } from '../types/Puzzle'
 
@@ -70,8 +75,9 @@ export function isTimeAttack(state: GameState): boolean {
  *   PlayerBoard はその時点で本関数を呼ぶ)。
  * - 縦・横どちらの連続でもよい。連続は消去位置集合の中で途切れない
  *   並びとして数える (消去されない 7 が間に入る並びは連続ではない)。
- * - はみ出しブロック (`OVERFLOW_POSITION_KEY`) は自列の row -1 として
- *   縦の連続に参加する (既存の消去判定と同じ扱い)。
+ * - はみ出しセル (キー `overflowPositionKey(col, row)`) は自列の
+ *   自分の行 (row <= -1) として縦の連続に参加する (既存の消去判定と
+ *   同じ扱い)。横の連続には参加しない。
  * - 合計 7 の通常消去に 7 が 1 個含まれるだけでは false
  *   (単独の 7 は特別消去ではない)。
  */
@@ -81,22 +87,22 @@ export function is777Clear(
 ): boolean {
   if (positions.size < 3) return false
   const { cols } = state
-  // key → 座標 (row, col)。はみ出しは row = -1。
-  const coordOf = (key: number): { row: number; col: number } | null => {
-    if (key === OVERFLOW_POSITION_KEY) {
-      const overflow = state.overflowBlock ?? null
-      return overflow === null ? null : { row: -1, col: overflow.col }
-    }
-    if (key < 0) return null
+  // key → 座標 (row, col)。はみ出しセルは (col, row) ごとに一意な
+  // 負のキーで表され、row は -1 以下 (Issue #110 のエンコーディング)。
+  const coordOf = (key: number): { row: number; col: number } => {
+    if (isOverflowPositionKey(key)) return decodeOverflowPositionKey(key)
     return { row: Math.floor(key / cols), col: key % cols }
   }
   const keyOf = (row: number, col: number): number =>
-    row === -1 ? OVERFLOW_POSITION_KEY : row * cols + col
+    row < 0 ? overflowPositionKey(col, row) : row * cols + col
   const valueAt = (key: number): number | null => {
-    if (key === OVERFLOW_POSITION_KEY) {
-      return state.overflowBlock?.value ?? null
+    if (isOverflowPositionKey(key)) {
+      const { col, row } = decodeOverflowPositionKey(key)
+      return (
+        overflowCellsOf(state).find(o => o.col === col && o.row === row)
+          ?.value ?? null
+      )
     }
-    if (key < 0) return null
     const row = Math.floor(key / cols)
     const col = key % cols
     if (row < 0 || row >= state.rows || col < 0 || col >= cols) return null
@@ -106,16 +112,14 @@ export function is777Clear(
   for (const key of positions) {
     if (valueAt(key) !== 7) continue
     const coord = coordOf(key)
-    if (coord === null) continue
     // 横方向と縦方向に、このセルから始まる連続を数える。
     for (const [dr, dc] of [
       [0, 1],
       [1, 0],
     ] as const) {
-      // はみ出し (row -1) は横方向では単独 (既存の消去判定と同じ)。
-      // keyOf が row -1 を番兵キー 1 つに潰すため、横へ辿ると同じ
-      // キーを無限に数えてしまう。横方向は長さ 1 として打ち切る。
-      if (coord.row === -1 && dr === 0) continue
+      // はみ出し (row < 0) は横方向の連続には参加しない (既存の
+      // 消去判定と同じ: 横セグメントは盤面行だけ)。横方向は打ち切る。
+      if (coord.row < 0 && dr === 0) continue
       let run = 0
       let r = coord.row
       let c = coord.col
@@ -124,9 +128,10 @@ export function is777Clear(
         // 例えば (8, 5) のキーは (9, 0) と衝突し、横の連続が行境界を
         // 跨いでしまう。キーを計算する前に座標の範囲を必ず検証する
         // (横: col が [0, cols) 内、縦: row が盤面内。はみ出しの
-        // row -1 は自列の縦方向でのみ有効で、次は row 0 に進む)。
+        // 負の row は自列の縦方向でのみ有効で、row を増やしていくと
+        // row 0 (盤面最上段) へ進む)。
         if (c < 0 || c >= cols) break
-        if (r !== -1 && (r < 0 || r >= state.rows)) break
+        if (r >= state.rows) break
         const k = keyOf(r, c)
         if (!positions.has(k) || valueAt(k) !== 7) break
         run++

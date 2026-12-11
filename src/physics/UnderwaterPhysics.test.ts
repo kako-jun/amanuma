@@ -24,7 +24,12 @@ import {
   freeFallVelocityAtRow,
   stepUnderwaterPhysics,
 } from './UnderwaterPhysics'
-import { SPAWN_ROW, WATER_ENTRY_ROW, enteredWater } from '../game/spawn'
+import {
+  SPAWN_ROW,
+  WATER_ENTRY_ROW,
+  enteredWater,
+  spawnNextBlock,
+} from '../game/spawn'
 import {
   deserializeGameState,
   serializeGameState,
@@ -34,7 +39,26 @@ import {
   createEmptyBoard,
   type FallingBlock,
   type GameState,
+  type QueuedPiece,
 } from '../types/GameState'
+import {
+  SHAPE_CELL_OFFSETS,
+  pieceMaxDRow,
+  rotateFallingBlock,
+  singleCellPiece,
+} from '../game/piece'
+
+/** 形状定義から QueuedPiece を作る (値はセル順に 1, 2, 3...)。 */
+function queuedPiece(shape: QueuedPiece['shape']): QueuedPiece {
+  return {
+    shape,
+    cells: SHAPE_CELL_OFFSETS[shape].map((offset, i) => ({
+      value: (i + 1) as QueuedPiece['cells'][number]['value'],
+      dCol: offset.dCol,
+      dRow: offset.dRow,
+    })),
+  }
+}
 
 function makeState(falling: FallingBlock | null): GameState {
   return {
@@ -42,7 +66,7 @@ function makeState(falling: FallingBlock | null): GameState {
     rows: 10,
     board: createEmptyBoard(10, 5),
     fallingBlock: falling,
-    nextBlocks: [1, 2],
+    nextBlocks: [singleCellPiece(1), singleCellPiece(2)],
     score: 0,
     chainCount: 0,
     status: 'playing',
@@ -101,6 +125,126 @@ describe('stepUnderwaterPhysics の上端 (スポーン位置)', () => {
     expect(f.row).toBeGreaterThan(-2)
     expect(f.row).toBeCloseTo(-1.995392)
     expect(f.velocity).toBeCloseTo(0.288)
+  })
+})
+
+describe('stepUnderwaterPhysics のピース依存の上端クランプ (Issue #110 レビュー round2 / round3)', () => {
+  it('P110-C1: spawnNextBlock で出した L ピース (アンカー row=-3) は 1 ステップで -2 へ瞬間移動しない', () => {
+    const state = makeState(null)
+    state.nextBlocks = [queuedPiece('l'), singleCellPiece(2)]
+    expect(spawnNextBlock(state, () => 0)).toBe(true)
+    const spawned = state.fallingBlock!
+    expect(spawned.row).toBe(SPAWN_ROW - 1) // -3: 底面が 1 セルピースと同じ高さ
+    stepUnderwaterPhysics(state, 16)
+    const f = state.fallingBlock!
+    // 空中自由落下のみ: v = 18 * 0.016 = 0.288、row = -3 + 0.288 * 0.016。
+    // クランプによる 1 セルジャンプがあれば row は -2 ちょうどになる。
+    expect(f.velocity).toBeCloseTo(0.288)
+    expect(f.row).toBeGreaterThan(-3 - Number.EPSILON)
+    expect(f.row).toBeLessThan(-2)
+    expect(f.row).toBeCloseTo(-2.995392)
+  })
+
+  it('P110-C2: spawnNextBlock で出した J ピース (アンカー row=-3) は 1 ステップで -2 へ瞬間移動しない', () => {
+    const state = makeState(null)
+    state.nextBlocks = [queuedPiece('j'), singleCellPiece(2)]
+    expect(spawnNextBlock(state, () => 0)).toBe(true)
+    const spawned = state.fallingBlock!
+    expect(spawned.row).toBe(SPAWN_ROW - 1) // -3
+    stepUnderwaterPhysics(state, 16)
+    const f = state.fallingBlock!
+    expect(f.velocity).toBeCloseTo(0.288)
+    expect(f.row).toBeGreaterThan(-3 - Number.EPSILON)
+    expect(f.row).toBeLessThan(-2)
+    expect(f.row).toBeCloseTo(-2.995392)
+  })
+
+  it('P110-C3: 1 セルブロックが天井より上 (row=-3) に手構築された場合は従来通り -2 にクランプされる', () => {
+    const state = makeState({ value: 1, col: 2, row: -3, velocity: 0 })
+    stepUnderwaterPhysics(state, 16)
+    const f = state.fallingBlock!
+    expect(f.row).toBe(SPAWN_ROW) // -2
+    // 下向き速度は反発対象ではないためそのまま残る。
+    expect(f.velocity).toBeCloseTo(0.288)
+  })
+
+  it('P110-C4: L ピースが自ピースの天井より上 (row=-4) に手構築された場合は天井 -3 までだけ引き下げられる', () => {
+    const l = queuedPiece('l')
+    const state = makeState({
+      value: 1,
+      col: 2,
+      row: -4,
+      velocity: 0,
+      cells: l.cells.map(cell => ({ ...cell })),
+    })
+    stepUnderwaterPhysics(state, 16)
+    const f = state.fallingBlock!
+    expect(f.row).toBe(SPAWN_ROW - 1) // -3 (= L の天井。-2 まで押し込まれない)
+    expect(f.velocity).toBeCloseTo(0.288)
+  })
+
+  it('P110-C5: アンカー -3 の L を CCW 回転で平たく (maxDRow 1→0) しても、最初の物理ステップで -2 へクランプ瞬間移動しない (Issue #110 レビュー round3)', () => {
+    const l = queuedPiece('l')
+    const state = makeState({
+      value: 1,
+      col: 2,
+      row: SPAWN_ROW - 1, // -3 (L のスポーンアンカー)
+      velocity: 0,
+      cells: l.cells.map(cell => ({ ...cell })),
+    })
+    // 空中フェーズ相当: 物理を進めずに回転だけ行う。平たくなり
+    // 現在の maxDRow は 0 になるが、天井は回転不変 (サイクル最大 1)
+    // なので -3 のまま変わらない。
+    expect(rotateFallingBlock(state, 'left')).toBe(true)
+    expect(pieceMaxDRow(state.fallingBlock!.cells!)).toBe(0)
+    stepUnderwaterPhysics(state, 16)
+    const f = state.fallingBlock!
+    // 物理のみの移動: v = 18 * 0.016 = 0.288、row = -3 + 0.288 * 0.016。
+    // 現在の maxDRow から天井を導出する旧実装では -2 へ引き上げられた。
+    expect(f.velocity).toBeCloseTo(0.288)
+    expect(f.row).toBeCloseTo(-2.995392)
+    expect(f.row).not.toBe(SPAWN_ROW)
+  })
+
+  it('P110-C6: アンカー -3 の J を CW 回転で平たく (maxDRow 1→0) しても、最初の物理ステップで -2 へクランプ瞬間移動しない (Issue #110 レビュー round3)', () => {
+    const j = queuedPiece('j')
+    const state = makeState({
+      value: 1,
+      col: 2,
+      row: SPAWN_ROW - 1, // -3 (J のスポーンアンカー)
+      velocity: 0,
+      cells: j.cells.map(cell => ({ ...cell })),
+    })
+    // C5 の鏡像: J は CW 回転で平たくなる。
+    expect(rotateFallingBlock(state, 'right')).toBe(true)
+    expect(pieceMaxDRow(state.fallingBlock!.cells!)).toBe(0)
+    stepUnderwaterPhysics(state, 16)
+    const f = state.fallingBlock!
+    expect(f.velocity).toBeCloseTo(0.288)
+    expect(f.row).toBeCloseTo(-2.995392)
+    expect(f.row).not.toBe(SPAWN_ROW)
+  })
+
+  it('P110-C7: 手構築の縦 straight をアンカー -3 に置いても -2 へクランプされない (回転不変の天井 -4 の内側。手構築状態の挙動が round2 以前と変わるのは回転不変化による設計通り)', () => {
+    // 縦向き straight (現在の maxDRow = 2)。回転サイクル最大も 2 で
+    // 天井は -4。アンカー -3 はその内側なので、旧来の一律 SPAWN_ROW
+    // (-2) クランプのような引き下げは起きず、物理のみで落ちる。
+    const state = makeState({
+      value: 1,
+      col: 2,
+      row: -3,
+      velocity: 0,
+      cells: [
+        { value: 1, dCol: 0, dRow: 0 },
+        { value: 2, dCol: 0, dRow: 1 },
+        { value: 3, dCol: 0, dRow: 2 },
+      ],
+    })
+    stepUnderwaterPhysics(state, 16)
+    const f = state.fallingBlock!
+    expect(f.velocity).toBeCloseTo(0.288)
+    expect(f.row).toBeCloseTo(-2.995392)
+    expect(f.row).not.toBe(SPAWN_ROW)
   })
 })
 

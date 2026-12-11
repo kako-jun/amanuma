@@ -52,7 +52,7 @@ function topOutSetup(mode: GameState['mode'], score = 0): GameState {
   // はみ出しは自列が満杯でないと重力で沈んでしまうため col0 を満たす
   // (値 2 の列は合計 7 の部分列を作らない)。
   for (let r = 0; r < 10; r++) state.board[r][0] = 2
-  state.overflowBlock = { value: 2, col: 0 }
+  state.overflowCells = [{ value: 2, col: 0, row: -1 }]
   state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
   return state
 }

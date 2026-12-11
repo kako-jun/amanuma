@@ -66,6 +66,7 @@ src/
 │   ├── mode.ts             # ゲームモード/難易度の純粋ロジック: 777 判定・経過時間・開始盤面選択 (Issue #108)
 │   ├── scoreDisplay.ts     # ニキシー管表示の純粋ロジック (数字 / 経過時間の整形、差分の表示窓、ユニット寸法。scoreGainForClear を再エクスポート, Issue #109)
 │   ├── randomBlocks.ts     # 1〜7 のブロック生成 (7 は 2%、1〜6 は残り 98% を等分)
+│   ├── piece.ts            # ピースモデル (形・出現率・生成・回転・落下セル列挙) (Issue #110)
 │   └── spawn.ts            # スポーン処理の一本化 + Next キュー進行 + 着水判定 enteredWater (Issue #68)
 ├── input/                  # Issue #20
 │   ├── KeyboardManager.ts  # キーマップ → KeyboardCommand へ変換、handler に通知
@@ -172,7 +173,7 @@ public/
 
 モード / シングル・対戦 / 難易度を直交する 3 軸として追加した (#125 の選択 UI 配線を本 Issue に統合)。
 
-- **ラン設定の保持場所**: `GameState` の任意フィールド `mode` (`'puzzle' | 'timeAttack' | 'scoreAttack'`) / `difficulty` (`'easy' | 'normal' | 'hard'`) / `elapsedMs` (number)。いずれもプリミティブのみで、GameState の直列化可能性を保つ。定義データ (`PuzzleDefinition`) には可変のラン設定を入れない。未指定の旧 state は純粋関数 `gameModeOf` / `gameDifficultyOf` (`src/game/mode.ts`) が既定値 (`puzzle` / `easy`) に正規化する。codec (`gameStateCodec`) は 3 フィールドを任意項目として検証し、不正値なら全体を棄却する (形式バージョンは 2 のまま据え置き — 追加項目のみの非破壊変更という点は `overflowBlock` と同じ。ただし明示的な null の扱いは異なり、`overflowBlock` は null を「無し」として受け入れるのに対し、ラン設定 3 フィールドは null を不正値として全体を棄却する)。
+- **ラン設定の保持場所**: `GameState` の任意フィールド `mode` (`'puzzle' | 'timeAttack' | 'scoreAttack'`) / `difficulty` (`'easy' | 'normal' | 'hard'`) / `elapsedMs` (number)。いずれもプリミティブのみで、GameState の直列化可能性を保つ。定義データ (`PuzzleDefinition`) には可変のラン設定を入れない。未指定の旧 state は純粋関数 `gameModeOf` / `gameDifficultyOf` (`src/game/mode.ts`) が既定値 (`puzzle` / `easy`) に正規化する。codec (`gameStateCodec`) は 3 フィールドを任意項目として検証し、不正値なら全体を棄却する (#108 自体は形式バージョンを上げず任意フィールドとして追加した — 現行の v3 形式 (Issue #110) にもそのまま相乗りし、v2 セーブのラン設定も移行読み込みで保持される。追加項目のみの非破壊変更という点は、はみ出し系フィールドと同じ。ただし明示的な null の扱いは異なり、はみ出し系フィールド (`overflowCells` / 旧 `overflowBlock`) は null を「無し」として受け入れるのに対し、ラン設定 3 フィールドは null を不正値として全体を棄却する)。
 - **純粋ロジックは `src/game/mode.ts`**: 777 判定 `is777Clear(state, positions)` (消去前の盤面 + `findClearablePositions` の消去位置集合に対して、7 の 3 つ以上の連続が消去に含まれるかを判定。はみ出しは自列 row -1 として縦連続に参加)、経過時間 `advanceElapsedMs` / `formatElapsedMs`、開始盤面選択 `chooseStartingPuzzle(puzzles, difficulty, versus, rng)` (難易度 × 用途の一致プール → 難易度のみ一致 → 全件のフォールバック付き、RNG 注入可能)。いずれも PixiJS / DOM / Math.random / Date.now 非依存で境界値テストを持つ。
 - **777 達成終了の配線**: `ChainRunner.runChain` に `shouldStopAfterStep` フックを追加し、達成したステップの消去・重力解決が終わった時点で連鎖を打ち切る。`PlayerBoard` は `onClear` (clearCells 直前 = 消去前の盤面が読める時点) で `is777Clear` を評価してフラグを立て、連鎖シーケンス継続側が お邪魔 settle・水面判定・次スポーンより前に `status = 'cleared'` を確定して `onTimeAttackComplete` を発火する (達成は水面ルールより優先)。お邪魔由来の連鎖で成立した場合も、settle 後の同じチェックで終了する。
 - **経過時間**: `PlayerBoard.update` が `status === 'playing'` の間だけ `advanceElapsedMs` で `state.elapsedMs` を進める (ポーズ・終端では止まる)。シングルの右上表示は `GameScene` がタイムアタック時に表示器を `time` モードへ切り替え、`state.elapsedMs` を `MM:SS` (1 時間以上は `H:MM:SS`) で表示する (`TIME:` 接頭辞やミリ秒は付けない。ミリ秒精度の `TIME: M:SS.mmm` 表示は ResultScene のリザルト表示のみ)。
@@ -299,11 +300,11 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 1. `state.status !== 'playing'` または `isChaining` なら描画のみ。
 2. `fallingBlock` が空中フェーズ (Issue #71) なら物理を進めずタイマーだけ減らす (下記「空中フェーズ」参照)。落下フェーズなら `stepUnderwaterPhysics(state, deltaMS)` で物理を進める。
-3. `findLandingRow(state)` で着地 row を取得し、現在の `fallingBlock.row` がそれ以上なら着地と判定。満杯列では着地 row は `-1` (はみ出し着地)。
+3. `findLandingRow(state)` で着地 row (アンカー行) を取得し、アンカー行 (`fallingBlock.row`) がそれ以上なら着地と判定。満杯列では着地 row は負になり得る (はみ出し着地)。
 4. 着地時は row をスナップして `lockFallingBlock(state)` → `runChain()` を起動 (`isChaining = true`)。
 5. `runChain` が解決したら:
-   - 水面ルール (Issue #71): はみ出しブロック (`state.overflowBlock`) が残っていれば `state.status = 'gameover'`。合計 7 の消去は得点のみで、ターゲット 7 全消しでは終了しない (Issue #83 でスコア制に是正し、`cleared` 遷移は撤去)。
-   - どちらでもなければ `spawnNextBlock(state)` (`src/game/spawn.ts`) でスポーンする: Next キュー `state.nextBlocks` (常に 2 個、`NEXT_QUEUE_LENGTH = 2`。[0] = 次に落ちるブロック、[1] = その次) の先頭を新しい `fallingBlock` (スポーン行 `SPAWN_ROW = -2`、中央列) にセットし、キューを 1 つ進めて末尾を `generateBlockValue()` で補充する。スポーンは空中へ常に行うため、スポーン不能による `gameover` は無い。
+   - 水面ルール (Issue #71): はみ出しセル (`state.overflowCells`) が 1 つでも残っていれば `state.status = 'gameover'`。合計 7 の消去は得点のみで、ターゲット 7 全消しでは終了しない (Issue #83 でスコア制に是正し、`cleared` 遷移は撤去)。
+   - どちらでもなければ `spawnNextBlock(state)` (`src/game/spawn.ts`) でスポーンする: Next キュー `state.nextBlocks` (常に 2 個、`NEXT_QUEUE_LENGTH = 2`。[0] = 次に落ちるピース、[1] = その次) の先頭ピースを新しい `fallingBlock` にセットし、キューを 1 つ進めて末尾を `generatePiece()` で補充する。スポーンは空中へ常に行うため、スポーン不能による `gameover` は無い。
 6. `isChaining = false` に戻して通常ループに復帰。
 
 ### ブロック出現確率 (`randomBlocks.ts`)
@@ -314,12 +315,13 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 スポーン処理は `src/game/spawn.ts` の `spawnNextBlock(state, rng, opts)` に一本化した (旧実装は `PlayerBoard` / `GameScene` / `main.ts` に重複していた)。
 
-- **Next キュー**: `GameState.nextBlocks: BlockValue[]` は常に `NEXT_QUEUE_LENGTH` (= 2) 個を保持する。[0] が次に落ちるブロック、[1] がその次で、表示は `src/scenes/NextPanel.ts` (盤面右外に縦 2 段) が担う。表示にラベルは付けず、順序はサイズ・alpha・位置の階層のみで伝える (Issue #73)。お題からは `buildGameStateFromPuzzle` が先頭 2 つを初期キューにする。
-- **キュー長の不変条件と防御 (Issue #68)**: `GameState.nextBlocks` は常に `NEXT_QUEUE_LENGTH` (= 2) 個であることが不変条件で、生成元 (`loadPuzzle` の `buildGameStateFromPuzzle` / `gameStateCodec` の deserialize 検証) が保証する。一方、`spawnNextBlock` の `?? generateBlockValue(rng)` フォールバックと `NextPanel.setQueue` の長さ違いへの寛容な扱いは、`initWithState` 等で任意局面が渡された場合の防御として意図的に残す (通常経路では発火しない)。
-- **スポーン**: `spawnNextBlock` はキューの先頭を消費して `fallingBlock` にし (列 = 盤面中央、行 = `SPAWN_ROW`、速度 0)、キューを 1 つ進めて末尾を `generateBlockValue(rng)` で補充する。既に `fallingBlock` がある場合のみ何もせず `false` を返す。スポーン位置の占有はスポーンを妨げない (Issue #71 で `isSpawnBlocked` / `ignoreSpawnBlocked` を廃止)。
+- **Next キュー**: `GameState.nextBlocks: QueuedPiece[]` (Issue #110 でピース化) は常に `NEXT_QUEUE_LENGTH` (= 2) 個を保持する。[0] が次に落ちるピース、[1] がその次で、表示は `src/scenes/NextPanel.ts` (盤面右外に縦 2 段) が担う。プレビューはピース全体を枠内に収めて描く。表示にラベルは付けず、順序はサイズ・alpha・位置の階層のみで伝える (Issue #73)。お題からは `buildGameStateFromPuzzle` が先頭 2 つを 1 セルピースに変換して初期キューにする (お題定義側の `nextBlocks` は従来通り数値のまま)。
+- **キュー長の不変条件と防御 (Issue #68)**: `GameState.nextBlocks` は常に `NEXT_QUEUE_LENGTH` (= 2) 個であることが不変条件で、生成元 (`loadPuzzle` の `buildGameStateFromPuzzle` / `gameStateCodec` の deserialize 検証) が保証する。一方、`spawnNextBlock` の `?? generatePiece(rng)` フォールバックと `NextPanel.setQueue` の長さ違いへの寛容な扱いは、`initWithState` 等で任意局面が渡された場合の防御として意図的に残す (通常経路では発火しない)。
+- **スポーン**: `spawnNextBlock` はキューの先頭ピースを消費して `fallingBlock` にし (列 = ピース全体が盤面内に収まる中央寄せ、行 = ピースの一番下のセルが従来の 1 セルと同じ高さに浮く `SPAWN_ROW` 基準、速度 0)、キューを 1 つ進めて末尾を `generatePiece(rng)` で補充する。既に `fallingBlock` がある場合のみ何もせず `false` を返す。スポーン位置の占有はスポーンを妨げない (Issue #71 で `isSpawnBlocked` / `ignoreSpawnBlocked` を廃止)。
 - **スポーン位置**: `SPAWN_ROW = -2` (ビーカー上空, Issue #75 で -1 から再定義)。ブロックは row -2 の 1 セルを占め、その底面 (board y=-1) と水面 (board y=0) の間隔はちょうど 1 セル (48px)。はみ出しブロックが乗る row -1 とは重ならない。ブロックはここで空中フェーズ (Issue #71、下記) を過ごしてから落ち、水面 (`row = 0`) を通過する (上端クランプは `SPAWN_ROW`、上記「境界処理」参照)。落下のうち中心が水面より上にある空中区間は浮力・粘性抵抗なしの自由落下 (加速度 = `WATER_GRAVITY` = 18 row/s^2) で、スポーン位置から着水まで約 0.41 秒・着水速度 約 7.5 row/s (理論値 約 7.3 row/s) の短い落下になる (Issue #75)。着水後は Issue #81 の入水ゾーン抵抗で一旦 約 5.2 row/s までほわっと減速してから水中終端速度 (約 7.5 row/s) へ再加速する (上記「入水ゾーンの減速」参照)。
 - **ポップバック修正**: `BoardRenderer` の落下ブロック描画補間 (`FallingVisual`) は追随対象の `FallingBlock` 参照 (`owner`) を保持し、オブジェクトが変われば (= 新しいブロックがスポーンされれば) 補間状態を作り直す。旧実装は列一致だけで前ブロックの補間状態を引き継ぎ、新ブロックが着地位置からスポーン位置へバネで跳ね戻って見えていた。
 - **セーブ形式のバージョン (Issue #68)**: `nextBlock` (単一) から `nextBlocks` キューへの変更は破壊的なため、`src/persistence/gameStateCodec.ts` の `GAME_STATE_FORMAT_VERSION` を 1 → 2 に上げた。v1 形式のセーブデータ / `?state=` URL は破棄される (deserialize で null になり、復元されず通常のお題ロードに進む)。
+- **ピースモデルとセーブ形式 (Issue #110)**: キューのピース化・はみ出しのリスト化に伴い `GAME_STATE_FORMAT_VERSION` を 2 → 3 に上げた。v2 のセーブ / URL は破棄せず、deserialize 時に移行する (数値キュー → 1 セルピース、単一 `overflowBlock` → row -1 のはみ出しセル、`cells` を持たない `fallingBlock` → 1 セルとして解釈)。詳細は下記「多セルピースと回転 (Issue #110)」参照。
 
 ### ゲーム画面レイアウト (Issue #75)
 
@@ -358,15 +360,24 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 - **タイマーの保持場所**: `PlayerBoard.airPhaseRemainingMs` (GameState には持たせない)。`update` は `status='playing'` かつ非連鎖時のみ物理・タイマーを進めるため、ポーズ中・連鎖中は自然に止まる。
 - **復元**: gameStateCodec の形式は変えない。復元・初期化 (`initWithState`) 時、fallingBlock が `row <= SPAWN_ROW` なら空中フェーズ (タイマーは全量 `AIR_PHASE_MS` にリセット = 安全側)、水中 (`row > SPAWN_ROW`) なら落下フェーズ (タイマー 0) として導出する。なお Issue #75 で `SPAWN_ROW` が -1 → -2 に変わったため、導出式は不変でも境界値の変化で分類が変わる: #75 以前のセーブで空中ホバー中だった `fallingBlock.row = -1` は、従来は空中フェーズとして復元されたが、新コードでは落下フェーズとして再開される (形式バージョンは据え置きで受理される)。
 
-### はみ出しブロックと水面 gameover (Issue #71)
+### はみ出しセルと水面 gameover (Issue #71、一般化は Issue #110)
 
-- **着地**: `findLandingRow` は満杯列 (最上段 row 0 が占有) で `-1` を返す。`lockFallingBlock` は row -1 を盤面に入れず `GameState.overflowBlock` (`{ value, col }`、同時に 1 つだけ) へ固定し、盤面の占有セルへ上書きすることは二度とない (旧仕様の「0 を返して上書き」は廃止。これにより #70 の上書き着地経路は解消)。
-- **連鎖参加**: `findClearablePositions` ははみ出しを自列の縦セグメントでのみ row 0 と連続として扱う (キーは `OVERFLOW_POSITION_KEY = -1`)。例: 上 2 + 下 5 = 7 で両方消える。横セグメントでははみ出しは単独のみ (同時に存在しうるはみ出しは 1 つだけ) で、単独では合計 7 になり得ないため横走査には含めない。`countSevens` もはみ出しの 7 を数える。
-- **重力**: `applyGravity` ははみ出しを自列の最上段より上の値として詰め直しに参加させる。連鎖で自列の下が消えれば盤面内へ沈み込み `overflowBlock` は解消する。列が満杯のままなら残る。`runChain` 内では `applyGravityStep` (Issue #107) が同じ詰め直しを 1 セルずつ進めるため、はみ出しの沈み込みも 1 ステップに 1 セルずつ進み、最終盤面は一括適用と一致する。
-- **gameover 判定**: 終端 status の確定は従来通り `PlayerBoard.startChainSequence` の runChain 継続内でのみ行う (VersusScene の settled 先着不変条件が依存)。順序は 水面ルール (はみ出しが残っていれば gameover) → 次スポーン (Issue #83 で cleared 判定を撤去し一本化)。シングル / 対戦共通で、VersusScene の `onGameOver` も新ルールで発火する。
-- **描画**: `BoardRenderer` がはみ出しブロックを積みブロックと同じバネ補間で row -1 に描く。消去時は `notifyCleared` が `OVERFLOW_POSITION_KEY` からゴーストを生成する (泡は盤面外キーを復元できないため BoardEffects 側では出さない)。はみ出し着地では着水スプラッシュ (`onLand`) は出さない (水面より上で水に触れていないため)。
-- **セーブ形式**: `overflowBlock` は gameStateCodec が任意項目として検証・復元する (無ければ「はみ出し無し」)。追加項目のみで破壊的変更ではないため `GAME_STATE_FORMAT_VERSION` は 2 のまま据え置く。
-- **連鎖途中でセーブされたはみ出しの復元セマンティクス (現状仕様)**: 連鎖の途中でセーブされ復元されたはみ出しブロックは、それを生んだ連鎖の確定判定 (沈み込み・消去・水面ルールでの gameover 判定) を受けないまま持ち越され、次のブロックの連鎖が終了した時点で水面ルールにより判定される (その連鎖で自列の下が消えて沈み込めば解消し、残っていれば gameover)。また、連鎖ステップ内の `clearCells` 後・重力適用前 (Issue #107 以降は `applyGravityStep` の段階適用の途中を含む) の窓でセーブされた場合は、自列に空きがあってもはみ出しが row -1 に浮いたまま描画される期間が生じ得る (重力は次ブロックの連鎖で消去ステップが実際に回る場合に限って適用される。その連鎖で消去が無ければ重力は適用されず、はみ出しはそのまま残り、連鎖終了後の水面ルール判定を受ける)。いずれの場合もソフトロックにはならない: 次ブロックは通常通りスポーンされ、ゲームは進行する。
+- **着地**: `findLandingRow` は満杯列 (最上段 row 0 が占有) ではみ出し側の着地行 (負) を返す。`lockFallingBlock` は盤面に収まるセルを盤面へ、row < 0 のセルを `GameState.overflowCells` (`{ value, col, row }` のリスト、row <= -1) へ固定し、盤面の占有セルへ上書きすることは二度とない (旧仕様の「0 を返して上書き」は廃止。これにより #70 の上書き着地経路は解消)。Issue #110 以前は単一の `overflowBlock` (`{ value, col }`) だったが、多セルピースでは複数セルが同時にはみ出し、同列に積み重なることもあるためリストへ一般化した。固定は全セル一括で、`lockFallingBlock` は事前検証で 1 セルでも固定先が塞がっていれば (盤面の占有セル・既存はみ出しとの重複・範囲外) 1 セルも置かずピース自体が固定されない (全-or-無しの防御的 no-op、従来の lock no-op の一般化。部分固定でセルの値を失うことはしない)。
+- **位置キー**: 盤面セルのキーは従来通り `row * cols + col` (>= 0)。はみ出しセルのキーは `overflowPositionKey(col, row) = -1 - ((-row - 1) * 1024 + col)` で、(col, row) ごとに一意な負数になる (`isOverflowPositionKey` / `decodeOverflowPositionKey` が対)。`clearCells` はこのキーで盤面セルとはみ出しセルを区別して除去する。
+- **連鎖参加**: `findClearablePositions` ははみ出しセルを自列の縦セグメントでのみ row 0 側と連続として扱う (行順に並べ、盤面との間に空きがあれば別セグメント)。例: 上 2 + 下 5 = 7 で両方消える。横セグメントにははみ出しセルを含めない。`countSevens` もはみ出しセルの 7 を全て数える。
+- **重力**: `applyGravity` / `applyGravityStep` ははみ出しセルを自列の行座標 (負) にある値として詰め直しに参加させる。連鎖で自列の下が消えれば行順のまま盤面内へ沈み込み、列が満杯のままなら残る。`runChain` 内では `applyGravityStep` (Issue #107) が同じ詰め直しを 1 セルずつ進めるため、はみ出しの沈み込みも 1 ステップに 1 セルずつ進み、最終盤面は一括適用と一致する。
+- **gameover 判定**: 終端 status の確定は従来通り `PlayerBoard.startChainSequence` の runChain 継続内でのみ行う (VersusScene の settled 先着不変条件が依存)。順序は 水面ルール (はみ出しセルが 1 つでも残っていれば gameover) → 次スポーン (Issue #83 で cleared 判定を撤去し一本化)。シングル / 対戦共通で、VersusScene の `onGameOver` も新ルールで発火する。
+- **描画**: `BoardRenderer` がはみ出しセルを積みブロックと同じバネ補間で各行 (row × cellSize) に描く。消去時は `notifyCleared` がはみ出しキーから該当セルのゴーストを生成する (泡は盤面外キーを復元できないため BoardEffects 側では出さない)。はみ出し着地では着水スプラッシュ (`onLand`) は出さない (水面より上で水に触れていないため)。
+- **セーブ形式**: `overflowCells` は gameStateCodec が任意項目として検証・復元する (無ければ「はみ出し無し」)。Issue #110 で形式バージョンを 3 に上げ、v2 の単一 `overflowBlock` は読み込み時に row -1 のはみ出しセルへ移行する。
+- **連鎖途中でセーブされたはみ出しの復元セマンティクス (現状仕様)**: 連鎖の途中でセーブされ復元されたはみ出しセルは、それを生んだ連鎖の確定判定 (沈み込み・消去・水面ルールでの gameover 判定) を受けないまま持ち越され、次のブロックの連鎖が終了した時点で水面ルールにより判定される (その連鎖で自列の下が消えて沈み込めば解消し、残っていれば gameover)。また、連鎖ステップ内の `clearCells` 後・重力適用前 (Issue #107 以降は `applyGravityStep` の段階適用の途中を含む) の窓でセーブされた場合は、自列に空きがあってもはみ出しが row -1 に浮いたまま描画される期間が生じ得る (重力は次ブロックの連鎖で消去ステップが実際に回る場合に限って適用される。その連鎖で消去が無ければ重力は適用されず、はみ出しはそのまま残り、連鎖終了後の水面ルール判定を受ける)。いずれの場合もソフトロックにはならない: 次ブロックは通常通りスポーンされ、ゲームは進行する。
+
+### 多セルピースと回転 (Issue #110)
+
+- **ピースモデル** (`src/game/piece.ts`): `FallingBlock` はアンカー (`col` / `row` / `velocity` / `value` = アンカーセルの値) に加え、セル集合 `cells: { value, dCol, dRow }[]` (アンカーからの相対オフセット) を持つ。`cells` を持たない `fallingBlock` は 1 セルピースとして解釈する (`fallingCells()` が単一アンカーセルへフォールバックする)。形は `PieceShape` (single / domino / l / j / straight) で、既定の向きのオフセット表 `SHAPE_CELL_OFFSETS` と出現率 `PIECE_SHAPE_WEIGHTS` (single 50% / domino 20% / 3 セル各 10%) は `piece.ts` の定数が唯一の定義場所。`generatePiece(rng)` が形を抽選し、セルごとに `generateBlockValue(rng)` で値を引く。
+- **移動・着地の一般化** (`src/game/board.ts`): `canMoveFallingTo` は全セルを対象列で検証する (行は従来通り floor / ceil の両方)。`findLandingRow` はピースが跨ぐ列ごとに「その列で一番下のセル」が当たる位置を求め、最小の (= 最初に接する) アンカー行を返す。`lockFallingBlock` はセルごとに盤面 / はみ出しへ振り分ける (上記「はみ出しセル」参照)。
+- **回転** (`rotateFallingBlock(state, direction)`、`src/game/piece.ts` の純粋関数): オフセットをアンカー中心に 90° 回転 (CW: `(dCol, dRow) → (-dRow, dCol)`)。全セルが列範囲内・盤面行未満で、確定済みセルと重ならなければ成立。水面より上 (row < 0) は重なり判定の対象外。不成立ならアンカー列キック `[0, -1, +1]` の順に試し、全滅なら state を変えずに失敗を返す。入力はキーボード Z (左) / X (右) とタッチの 2 本指ひねり (累積 ±45°、`src/input/TouchManager.ts`)。空中フェーズでも回転でき、タイマーはリセットされない。
+- **物理・描画**: 水中物理は従来通りアンカー (`row` / `velocity`) だけを進める。着水判定 (`enteredWater`) はピースの一番下のセルの行で判定する。`BoardRenderer` は落下ピースの全セルをはみ出しセルと同様にガラスブロック + 数字で描き、着地セルの visual はピース全体が rigid に沈み込むようアンカーの補間状態からセルごとの差分を足して引き継ぐ。テキストプールは実際の描画数 (占有盤面セル + はみ出し + 落下ピースのセル + 保留お邪魔) ちょうどまで拡張される。
+- **対戦**: 両プレイヤーとも同じスポーン経路 (`spawnNextBlock`) でピースを引く。P2 は自動落下のみで回転コマンドは発行されない。保留お邪魔は従来通り 1 セルずつ盤面へ落ち、確定したセルは通常セルとして扱われる (保留中は着地・連鎖・水面の各判定に参加しない)。
 
 ### ガラスの実在感レイヤー (Issue #79)
 

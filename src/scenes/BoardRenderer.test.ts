@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Graphics, Texture } from 'pixi.js'
 import { Graphics as PixiGraphics } from 'pixi.js'
 import { BoardRenderer, crackMaskRect } from './BoardRenderer'
-import { applyGravity, clearCells } from '../game/board'
+import { applyGravity, clearCells, overflowPositionKey } from '../game/board'
 import {
   createInitialGameState,
   type BlockValue,
@@ -475,15 +475,50 @@ describe('BoardRenderer のポップバック回帰 (Issue #68)', () => {
 
     renderer.destroy({ children: true })
   })
+
+  it('E9: 着地フレームに近傍へ現れた無関係なセルは falling の補間状態を引き継がない (PR #127 レビュー)', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    const fallingA: FallingBlock = { value: 3, col: 2, row: 8.6, velocity: 0 }
+    state.fallingBlock = fallingA
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    clock.advance(16)
+    renderer.update()
+    const fallingY = rendererInternals(renderer).fallingVisual!.y
+    expect(fallingY).toBeCloseTo(8.6 * CELL_SIZE)
+
+    // 1 セルピースが (9, 2) に着地するのと同一フレームで、隣 (9, 3) に
+    // 無関係なセルが現れる (重力落下の模擬)。(9, 3) はアンカー着地
+    // 目標から 1 セル以内だが、ピースの実セル位置ではない。
+    state.board[9][2] = 3
+    state.board[9][3] = 5
+    state.fallingBlock = null
+    clock.advance(16)
+    renderer.update()
+
+    const landed = rendererInternals(renderer).visuals.get(9 * state.cols + 2)
+    expect(landed).toBeDefined()
+    // 着地セル本人は従来通り falling の位置 (≈412.8) を引き継ぐ。
+    expect(Math.abs(landed!.y - fallingY)).toBeLessThan(5)
+
+    const other = rendererInternals(renderer).visuals.get(9 * state.cols + 3)
+    expect(other).toBeDefined()
+    // 無関係なセルは引き継がず、既定の生成位置 (targetY-14 = 418) から
+    // バネで落ち着く途中であること (引き継いでいれば ≈412.8 になる)。
+    expect(other!.y).toBeGreaterThan(417)
+    expect(Math.abs(other!.y - fallingY)).toBeGreaterThan(5)
+
+    renderer.destroy({ children: true })
+  })
 })
 
 /**
  * はみ出しブロックの描画 (Issue #71)。
  *
- * はみ出しは盤面外キー (OVERFLOW_POSITION_KEY = -1) の visual として
- * 水面より上 (y=-CELL_SIZE) に描かれ、消去通知では overflowBlock の
- * 値・位置からゴーストが決まる。沈み込み (overflowBlock の null 化) では
- * ゴーストを出さずに visual だけが掃除される。
+ * はみ出しは盤面外キー (overflowPositionKey(col, row)、負数) の visual
+ * として水面より上 (y=row×CELL_SIZE) に描かれ、消去通知でははみ出し
+ * セルの値・位置からゴーストが決まる。沈み込み (overflowCells の空化)
+ * ではゴーストを出さずに visual だけが掃除される。
  */
 interface OverflowRendererInternals {
   visuals: Map<number, CellVisualView>
@@ -505,14 +540,16 @@ function settle(
 }
 
 describe('BoardRenderer のはみ出し描画 (Issue #71)', () => {
-  it('RND-01: overflowBlock 有りで update するとキー -1 の visual が目標位置 (col×cellSize, -cellSize) に来る', () => {
+  it('RND-01: overflowCells 有りで update するとはみ出しキーの visual が目標位置 (col×cellSize, -cellSize) に来る', () => {
     const clock = makeClock()
     const state = emptyState()
-    state.overflowBlock = { value: 3, col: 2 }
+    state.overflowCells = [{ value: 3, col: 2, row: -1 }]
     const renderer = new BoardRenderer(state, {}, clock.now)
     settle(renderer, clock)
 
-    const visual = overflowInternals(renderer).visuals.get(-1)
+    const visual = overflowInternals(renderer).visuals.get(
+      overflowPositionKey(2, -1)
+    )
     expect(visual).toBeDefined()
     expect(Math.abs(visual!.x - 2 * CELL_SIZE)).toBeLessThan(2)
     expect(Math.abs(visual!.y - -CELL_SIZE)).toBeLessThan(2)
@@ -520,13 +557,14 @@ describe('BoardRenderer のはみ出し描画 (Issue #71)', () => {
     renderer.destroy({ children: true })
   })
 
-  it('RND-02: 複数フレーム update してもキー -1 の visual は 1 個のまま (同一オブジェクト)', () => {
+  it('RND-02: 複数フレーム update してもはみ出しキーの visual は 1 個のまま (同一オブジェクト)', () => {
     const clock = makeClock()
     const state = emptyState()
-    state.overflowBlock = { value: 3, col: 2 }
+    state.overflowCells = [{ value: 3, col: 2, row: -1 }]
     const renderer = new BoardRenderer(state, {}, clock.now)
+    const key = overflowPositionKey(2, -1)
     renderer.update()
-    const first = overflowInternals(renderer).visuals.get(-1)
+    const first = overflowInternals(renderer).visuals.get(key)
     expect(first).toBeDefined()
 
     for (let i = 0; i < 10; i++) {
@@ -534,22 +572,22 @@ describe('BoardRenderer のはみ出し描画 (Issue #71)', () => {
       renderer.update()
     }
     const keys = [...overflowInternals(renderer).visuals.keys()].filter(
-      k => k === -1
+      k => k === key
     )
     expect(keys).toHaveLength(1)
-    expect(overflowInternals(renderer).visuals.get(-1)).toBe(first)
+    expect(overflowInternals(renderer).visuals.get(key)).toBe(first)
 
     renderer.destroy({ children: true })
   })
 
-  it('RND-03: notifyCleared({-1}) でゴーストが 1 個出て、寿命 (1500ms) 後に 0 になる', () => {
+  it('RND-03: notifyCleared({はみ出しキー}) でゴーストが 1 個出て、寿命 (1500ms) 後に 0 になる', () => {
     const clock = makeClock()
     const state = emptyState()
-    state.overflowBlock = { value: 3, col: 2 }
+    state.overflowCells = [{ value: 3, col: 2, row: -1 }]
     const renderer = new BoardRenderer(state, {}, clock.now)
     renderer.update()
 
-    renderer.notifyCleared(new Set([-1]))
+    renderer.notifyCleared(new Set([overflowPositionKey(2, -1)]))
     expect(renderer.activeGhostCount).toBe(1)
 
     clock.advance(1600)
@@ -562,11 +600,11 @@ describe('BoardRenderer のはみ出し描画 (Issue #71)', () => {
   it('RND-04: ゴーストの値・位置は、はみ出しの value / col から決まる', () => {
     const clock = makeClock()
     const state = emptyState()
-    state.overflowBlock = { value: 5, col: 3 }
+    state.overflowCells = [{ value: 5, col: 3, row: -1 }]
     const renderer = new BoardRenderer(state, {}, clock.now)
     settle(renderer, clock)
 
-    renderer.notifyCleared(new Set([-1]))
+    renderer.notifyCleared(new Set([overflowPositionKey(3, -1)]))
     const ghosts = overflowInternals(renderer).ghosts
     expect(ghosts).toHaveLength(1)
     expect(ghosts[0].value).toBe(5)
@@ -589,21 +627,25 @@ describe('BoardRenderer のはみ出し描画 (Issue #71)', () => {
     renderer.destroy({ children: true })
   })
 
-  it('RND-06: 沈み込み (overflowBlock が null 化) 後の update でキー -1 の visual が掃除され、ゴーストは出ない', () => {
+  it('RND-06: 沈み込み (overflowCells が空に) 後の update ではみ出し visual が掃除され、ゴーストは出ない', () => {
     const clock = makeClock()
     const state = emptyState()
-    state.overflowBlock = { value: 2, col: 1 }
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
     const renderer = new BoardRenderer(state, {}, clock.now)
     renderer.update()
-    expect(overflowInternals(renderer).visuals.has(-1)).toBe(true)
+    expect(
+      overflowInternals(renderer).visuals.has(overflowPositionKey(1, -1))
+    ).toBe(true)
 
-    // 沈み込みの模擬: notifyCleared を経由せず overflowBlock だけが消える。
-    state.overflowBlock = null
+    // 沈み込みの模擬: notifyCleared を経由せず overflowCells だけが消える。
+    state.overflowCells = []
     state.board[9][1] = 2
     clock.advance(16)
     renderer.update()
 
-    expect(overflowInternals(renderer).visuals.has(-1)).toBe(false)
+    expect(
+      overflowInternals(renderer).visuals.has(overflowPositionKey(1, -1))
+    ).toBe(false)
     expect(renderer.activeGhostCount).toBe(0)
 
     renderer.destroy({ children: true })
@@ -614,37 +656,45 @@ describe('BoardRenderer のはみ出し描画 (Issue #71)', () => {
     const state = emptyState()
     // col=1: 最下段に 5 だけがあり、はみ出し 2 がその上へ沈む余地がある。
     state.board[9][1] = 5
-    state.overflowBlock = { value: 2, col: 1 }
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
     const renderer = new BoardRenderer(state, {}, clock.now)
     renderer.update()
-    expect(overflowInternals(renderer).visuals.has(-1)).toBe(true)
+    expect(
+      overflowInternals(renderer).visuals.has(overflowPositionKey(1, -1))
+    ).toBe(true)
 
     // 重力で、はみ出しが盤面内 (row=8) へ沈み込む。
     applyGravity(state)
-    expect(state.overflowBlock).toBeNull()
+    expect(state.overflowCells ?? []).toEqual([])
     expect(state.board[8][1]).toBe(2)
 
     clock.advance(16)
     renderer.update()
-    expect(overflowInternals(renderer).visuals.has(-1)).toBe(false)
+    expect(
+      overflowInternals(renderer).visuals.has(overflowPositionKey(1, -1))
+    ).toBe(false)
     const sunk = overflowInternals(renderer).visuals.get(8 * state.cols + 1)
     expect(sunk).toBeDefined()
 
     renderer.destroy({ children: true })
   })
 
-  it('RND-11: はみ出し表示中に setState で別盤面へ切り替えると、キー -1 の visual は持ち越されない', () => {
+  it('RND-11: はみ出し表示中に setState で別盤面へ切り替えると、はみ出し visual は持ち越されない', () => {
     const clock = makeClock()
     const stateA = emptyState()
-    stateA.overflowBlock = { value: 2, col: 1 }
+    stateA.overflowCells = [{ value: 2, col: 1, row: -1 }]
     const renderer = new BoardRenderer(stateA, {}, clock.now)
     renderer.update()
-    expect(overflowInternals(renderer).visuals.has(-1)).toBe(true)
+    expect(
+      overflowInternals(renderer).visuals.has(overflowPositionKey(1, -1))
+    ).toBe(true)
 
     const stateB = emptyState()
     renderer.setState(stateB)
     renderer.update()
-    expect(overflowInternals(renderer).visuals.has(-1)).toBe(false)
+    expect(
+      overflowInternals(renderer).visuals.has(overflowPositionKey(1, -1))
+    ).toBe(false)
 
     renderer.destroy({ children: true })
   })
@@ -653,13 +703,13 @@ describe('BoardRenderer のはみ出し描画 (Issue #71)', () => {
 /**
  * 盤面 + はみ出し + fallingBlock の 3 者共存描画 (Issue #71 レビュー S1)。
  *
- * textPool は setState で `cols*rows + 2` 本まで拡張される (盤面 + はみ出し
- * + falling の 3 者共存対応)。フォールバック描画 (ガラス不可環境) では
- * drawBlock が textPool[textIndex] を引くため、3 者が共存して textIndex が
- * 上限 (cols*rows+1) に達したとき、容量不足だと例外になる。従来の RND 系
- * テストは共存ケースを描画していなかったため、満杯盤面で上限を実際に
- * 踏ませて固定する。jsdom ではガラススプライトが null になり、常に
- * フォールバック経路になる。
+ * textPool は実際に描く数 (占有盤面セル + はみ出し + falling のセル数)
+ * ちょうどまで拡張される (PR #127 レビューで盤面寸法ベースの概算式
+ * から実数ベースへ変更)。フォールバック描画 (ガラス不可環境) では
+ * drawBlock が textPool[textIndex] を引くため、容量不足だと例外になる。
+ * 従来の RND 系テストは共存ケースを描画していなかったため、満杯盤面で
+ * 実際に描かせて固定する。jsdom ではガラススプライトが null になり、
+ * 常にフォールバック経路になる。
  */
 interface CoexistRendererInternals {
   visuals: Map<number, CellVisualView>
@@ -681,7 +731,7 @@ describe('BoardRenderer の3者共存描画 (Issue #71 レビュー S1)', () => 
         state.board[r][c] = (((r + c) % 6) + 1) as BlockValue
       }
     }
-    state.overflowBlock = { value: 3, col: 2 }
+    state.overflowCells = [{ value: 3, col: 2, row: -1 }]
     const falling: FallingBlock = { value: 4, col: 1, row: 3.5, velocity: 0 }
     state.fallingBlock = falling
     const renderer = new BoardRenderer(state, {}, clock.now)
@@ -697,15 +747,55 @@ describe('BoardRenderer の3者共存描画 (Issue #71 レビュー S1)', () => 
     const internals = coexistInternals(renderer)
     // jsdom ではガラスが使えず、textPool を使うフォールバック経路であること。
     expect(internals.useGlass).toBe(false)
-    // はみ出し (キー -1) と falling の両方が visual として存在すること。
-    expect(internals.visuals.has(-1)).toBe(true)
+    // はみ出しと falling の両方が visual として存在すること。
+    expect(internals.visuals.has(overflowPositionKey(2, -1))).toBe(true)
     expect(internals.fallingVisual?.owner).toBe(falling)
-    // プールは 3 者共存の上限 (盤面 cols*rows + はみ出し 1 + falling 1)
-    // ちょうどで、全本が表示に使われている (= 上限の textIndex まで
-    // 到達している)。
-    const total = state.cols * state.rows + 2
-    expect(internals.textPool).toHaveLength(total)
-    expect(internals.textPool.filter(t => t.visible)).toHaveLength(total)
+    // プールは実際の描画数ちょうど (盤面 cols*rows + はみ出し 1 +
+    // falling 1 = 52 本) まで拡張され、全て使い切る (PR #127 レビュー)。
+    expect(internals.textPool).toHaveLength(state.cols * state.rows + 2)
+    expect(internals.textPool.filter(t => t.visible)).toHaveLength(
+      state.cols * state.rows + 2
+    )
+
+    renderer.destroy({ children: true })
+  })
+
+  it('RND-13: 満杯盤面 + はみ出し 8 個でもプールが実数ぶん拡張され例外なく描ける (PR #127 レビュー)', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    for (let r = 0; r < state.rows; r++) {
+      for (let c = 0; c < state.cols; c++) {
+        state.board[r][c] = (((r + c) % 6) + 1) as BlockValue
+      }
+    }
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    // setState の後に手作りではみ出しを 8 個追加する (概算式ベースの
+    // 旧プールでは 50 + 8 = 58 本ちょうどで際どく、行が深い分は
+    // 数え方次第で不足しえた。実数ベースでは描画時に拡張される)。
+    state.overflowCells = [
+      { value: 1, col: 0, row: -1 },
+      { value: 2, col: 0, row: -2 },
+      { value: 3, col: 1, row: -1 },
+      { value: 4, col: 1, row: -2 },
+      { value: 5, col: 2, row: -1 },
+      { value: 6, col: 2, row: -2 },
+      { value: 7, col: 3, row: -1 },
+      { value: 1, col: 4, row: -1 },
+    ]
+    expect(() => {
+      for (let i = 0; i < 10; i++) {
+        clock.advance(16)
+        renderer.update()
+      }
+    }).not.toThrow()
+
+    const internals = coexistInternals(renderer)
+    expect(internals.useGlass).toBe(false)
+    // 盤面 50 + はみ出し 8 = 58 本がプールちょうどで全て表示される。
+    expect(internals.textPool).toHaveLength(state.cols * state.rows + 8)
+    expect(internals.textPool.filter(t => t.visible)).toHaveLength(
+      state.cols * state.rows + 8
+    )
 
     renderer.destroy({ children: true })
   })
@@ -1044,10 +1134,10 @@ describe('BoardRenderer のゴーストスプライト描画 (Issue #82)', () =>
     // はみ出しゴースト (中心 cy = -CELL_SIZE/2) では泡段階でも泡 0。
     const clock2 = makeClock()
     const state2 = emptyState()
-    state2.overflowBlock = { value: 3, col: 2 }
+    state2.overflowCells = [{ value: 3, col: 2, row: -1 }]
     const renderer2 = new BoardRenderer(state2, {}, clock2.now)
     settle(renderer2, clock2)
-    renderer2.notifyCleared(new Set([-1]))
+    renderer2.notifyCleared(new Set([overflowPositionKey(2, -1)]))
     clock2.advance(1050) // p = 0.7 (泡段階)
     renderer2.update()
     const overflowBubbles = visibleFxSprites(renderer2).filter(s =>
@@ -1239,10 +1329,9 @@ describe('BoardRenderer の保留お邪魔表示 (Issue #83)', () => {
     renderer.update()
 
     const internals = pendingInternals(renderer)
-    // プールは「盤面 + はみ出し + falling + 保留分」まで拡張される。
-    expect(internals.textPool).toHaveLength(
-      state.cols * state.rows + 2 + values.length
-    )
+    // プールは実際の描画数ちょうど (占有盤面 0 + 保留 7 + falling 1)
+    // まで拡張される (PR #127 レビューで実数ベースへ変更)。
+    expect(internals.textPool).toHaveLength(values.length + 1)
     const visible = internals.textPool.filter(t => t.visible)
     // 表示は保留 7 個 + 落下ブロック 1 個。プール順 = 描画順なので、
     // 保留 (先) が落下ブロック (後 = 手前) より背面に描かれる。
@@ -1276,7 +1365,7 @@ describe('BoardRenderer の保留お邪魔表示 (Issue #83)', () => {
   it('QA83-G08c: 同列 (col 0, row -1) に保留の先頭段があっても、はみ出しブロックは保留より後 (手前) に割り当てられる', () => {
     const clock = makeClock()
     const state = emptyState()
-    state.overflowBlock = { value: 2, col: 0 }
+    state.overflowCells = [{ value: 2, col: 0, row: -1 }]
     state.fallingBlock = { value: 5, col: 2, row: 3, velocity: 0 }
     const renderer = new BoardRenderer(state, {}, clock.now)
     renderer.setPendingGarbage([1])
@@ -1617,10 +1706,10 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
     const spy = vi.spyOn(PixiGraphics.prototype, 'roundRect')
     const clock = makeClock()
     const state = emptyState()
-    state.overflowBlock = { value: 3, col: 2 }
+    state.overflowCells = [{ value: 3, col: 2, row: -1 }]
     const renderer = new BoardRenderer(state, {}, clock.now)
     settle(renderer, clock)
-    renderer.notifyCleared(new Set([-1]))
+    renderer.notifyCleared(new Set([overflowPositionKey(2, -1)]))
     clock.advance(225)
     renderer.update()
 
@@ -2481,7 +2570,7 @@ describe('BoardRenderer の硬いガラス幾何 (Issue #106)', () => {
     const clock = makeClock()
     const state = emptyState()
     state.board[9][0] = 3
-    state.overflowBlock = { value: 2, col: 1 }
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
     const renderer = new BoardRenderer(state, {}, clock.now)
     const internals = squareInternals(renderer)
     for (let i = 0; i < 10; i++) {
@@ -2492,7 +2581,7 @@ describe('BoardRenderer の硬いガラス幾何 (Issue #106)', () => {
       expect(visual).not.toHaveProperty('squash')
       expect(visual).not.toHaveProperty('vSquash')
     }
-    expect(internals.visuals.has(-1)).toBe(true)
+    expect(internals.visuals.has(overflowPositionKey(1, -1))).toBe(true)
 
     renderer.destroy({ children: true })
   })
@@ -2501,7 +2590,7 @@ describe('BoardRenderer の硬いガラス幾何 (Issue #106)', () => {
     const spy = vi.spyOn(PixiGraphics.prototype, 'roundRect')
     const clock = makeClock()
     const state = emptyState()
-    state.overflowBlock = { value: 2, col: 1 }
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
     const renderer = new BoardRenderer(state, {}, clock.now)
     renderer.setPendingGarbage([1, 2] as BlockValue[])
     spy.mockClear()
@@ -2525,7 +2614,7 @@ describe('BoardRenderer の硬いガラス幾何 (Issue #106)', () => {
     expect(mains[1][0]).toBeCloseTo(CELL_SIZE + 0.75, 10)
     expect(mains[1][1]).toBeCloseTo(-CELL_SIZE + 0.75, 10)
     // はみ出しは visual のバネ位置 + 0.75 (x は漂い込みで近傍判定)。
-    const overflowVisual = internals.visuals.get(-1)
+    const overflowVisual = internals.visuals.get(overflowPositionKey(1, -1))
     expect(overflowVisual).toBeDefined()
     expect(mains[2][1]).toBeCloseTo(overflowVisual!.y + 0.75, 10)
     expect(
@@ -2608,6 +2697,77 @@ describe('BoardRenderer の硬いガラス幾何 (Issue #106)', () => {
       }
     }
     expect(offenders).toEqual([])
+  })
+})
+
+/**
+ * 多セルピースの描画 (Issue #110)。
+ *
+ * 落下ピースは全セルがアンカー + オフセットの位置にセルごとの値で
+ * 描かれ、同列複数のはみ出しは行ごとに異なる y に描かれる。
+ * jsdom ではガラスが使えないため、数字テキスト (textPool) の位置と
+ * はみ出し visual の目標位置で固定する。
+ */
+describe('BoardRenderer の多セルピース描画 (Issue #110)', () => {
+  interface TextPoolView {
+    textPool: { text: string; x: number; y: number; visible: boolean }[]
+  }
+
+  it('BR-M1: 落下 L の 3 セルが正しい位置・値で描かれ、同列 2 はみ出しは行ごとに別の y に描かれる', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.fallingBlock = {
+      value: 2,
+      col: 2,
+      row: 4,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 4, dCol: 1, dRow: 1 },
+      ],
+    }
+    state.overflowCells = [
+      { value: 5, col: 2, row: -1 },
+      { value: 6, col: 2, row: -2 },
+    ]
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    settle(renderer, clock)
+
+    // 落下セルの数字テキスト: 中心は (col*48+24, row*48+24)。
+    // 横揺れ (sway ±2.4px) の範囲で一致を見る。
+    const texts = (
+      renderer as unknown as TextPoolView
+    ).textPool.filter(t => t.visible)
+    const expected: { value: string; cx: number; cy: number }[] = [
+      { value: '2', cx: 2 * CELL_SIZE + 24, cy: 4 * CELL_SIZE + 24 },
+      { value: '3', cx: 2 * CELL_SIZE + 24, cy: 5 * CELL_SIZE + 24 },
+      { value: '4', cx: 3 * CELL_SIZE + 24, cy: 5 * CELL_SIZE + 24 },
+    ]
+    for (const e of expected) {
+      const found = texts.find(
+        t =>
+          t.text === e.value &&
+          Math.abs(t.x - e.cx) <= 6 &&
+          Math.abs(t.y - e.cy) <= 6
+      )
+      expect(found).toBeDefined()
+    }
+
+    // 同列のはみ出し 2 個は行 -1 / -2 で異なる y に visual が来る。
+    const v1 = overflowInternals(renderer).visuals.get(
+      overflowPositionKey(2, -1)
+    )
+    const v2 = overflowInternals(renderer).visuals.get(
+      overflowPositionKey(2, -2)
+    )
+    expect(v1).toBeDefined()
+    expect(v2).toBeDefined()
+    expect(Math.abs(v1!.y - -CELL_SIZE)).toBeLessThan(2)
+    expect(Math.abs(v2!.y - -2 * CELL_SIZE)).toBeLessThan(2)
+    expect(v1!.y).not.toBe(v2!.y)
+
+    renderer.destroy({ children: true })
   })
 })
 

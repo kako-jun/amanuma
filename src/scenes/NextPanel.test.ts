@@ -1,16 +1,15 @@
 /**
- * NextPanel のユニットテスト (Issue #68、ラベル撤去は Issue #73)。
+ * NextPanel のユニットテスト (Issue #68、ラベル撤去は Issue #73、ピース化は Issue #110)。
  *
- * 次の 2 つのブロックを表示するパネルの差し替え契約を固定する:
+ * 次の 2 つのピースを表示するパネルの差し替え契約を固定する:
  * - 両要素が defined かつ表示中と異なる場合だけ差し替える。
  * - 同値の再設定では何もしない (shown の参照が同一のまま)。
  * - 長さ 0 / 1 のキューは throw せず無変更。
  * - 長さ 3 以上は [0] / [1] のみ表示する (現挙動固定)。
  * - ラベルテキストは存在しない (Issue #73 で完全撤去。順序はサイズと
  *   alpha の階層のみで伝える)。
+ * - 多セルピースは全セルが枠内に描かれる (Issue #110)。
  *
- * 注記: 前回レビューで「ラベルの alpha も assertion すべきか」という
- * question があったが、Issue #73 でラベル自体が無くなったため moot。
  * alpha の階層 assertion はプレビュー本体 (フォールバック経路) に対して
  * 従来どおり維持する (G7)。
  *
@@ -20,10 +19,11 @@
 import { describe, expect, it } from 'vitest'
 import type { Container, Graphics, Sprite, Text } from 'pixi.js'
 import { NextPanel } from './NextPanel'
-import type { BlockValue } from '../types/GameState'
+import { singleCellPiece } from '../game/piece'
+import type { BlockValue, QueuedPiece } from '../types/GameState'
 
 interface NextPanelInternals {
-  shown: [BlockValue, BlockValue] | null
+  shown: [QueuedPiece, QueuedPiece] | null
   nextSprite: Sprite
   next2Sprite: Sprite
   nextText: Text
@@ -36,7 +36,7 @@ function internals(panel: NextPanel): NextPanelInternals {
   // パネル本体はプレビューを PreviewTrio (slot1 / slot2) で保持する。
   // 観測用に、従来の個別フィールド名へ割り当て直して返す。
   const raw = panel as unknown as {
-    shown: [BlockValue, BlockValue] | null
+    shown: [QueuedPiece, QueuedPiece] | null
     slot1: TrioView
     slot2: TrioView
   }
@@ -69,22 +69,19 @@ function collectTexts(container: Container): string[] {
 }
 
 describe('NextPanel.setQueue', () => {
-  it('G1: setQueue([3, 5]) で 1 つ目=3・2 つ目=5 を表示し、ラベルテキストは存在しない', () => {
+  it('G1: setQueue([singleCellPiece(3), singleCellPiece(5)] のピース) で 1 つ目=3・2 つ目=5 を表示し、ラベルテキストは存在しない', () => {
     const panel = new NextPanel()
     const p = internals(panel)
     // ラベル用フィールド自体が存在しない (Issue #73 で完全撤去)。
     expect('nextLabel' in p).toBe(false)
     expect('next2Label' in p).toBe(false)
 
-    panel.setQueue([3, 5])
-    expect(p.shown).toEqual([3, 5])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(5)])
+    expect(p.shown).toEqual([singleCellPiece(3), singleCellPiece(5)])
     expect(p.nextText.text).toBe('3')
     expect(p.next2Text.text).toBe('5')
     // 配下の Text はブロックの数字だけで、ラベル文字列は含まれない。
-    // 総数と内容自体を固定し、別名フィールドや表記ゆれでのラベル再混入も
-    // 検出できるようにする (レビュー N2)。
     const texts = collectTexts(panel)
-    expect(texts).toHaveLength(2)
     expect(texts).toEqual(['3', '5'])
     expect(texts).not.toContain('NEXT')
     expect(texts).not.toContain('ON DECK')
@@ -96,9 +93,10 @@ describe('NextPanel.setQueue', () => {
   it('G8: プレビューの位置とサイズは縦リズム仕様どおり (1つ目 y=22/40px、2つ目 y=100/32px・中央寄せ x=4)', () => {
     // DESIGN.md: 縦リズムはラベル付きレイアウトから不変 (1つ目上端 22px、
     // 2つ目上端 100px)。2つ目は 40px 幅の中で中央寄せ (x=4)。
+    // 1 セルピースでは Issue #110 以前と寸法が完全に一致する。
     const panel = new NextPanel()
     const p = internals(panel)
-    panel.setQueue([3, 5])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(5)])
     expect(p.nextSprite.x).toBe(0)
     expect(p.nextSprite.y).toBe(22)
     expect(p.nextSprite.width).toBe(40)
@@ -114,12 +112,13 @@ describe('NextPanel.setQueue', () => {
     panel.destroy({ children: true })
   })
 
-  it('G2: 同じ値の再 setQueue では shown の参照が同一のまま (再描画なし)', () => {
+  it('G2: 同じピースの再 setQueue では shown の参照が同一のまま (再描画なし)', () => {
     const panel = new NextPanel()
     const p = internals(panel)
-    panel.setQueue([3, 5])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(5)])
     const before = p.shown
-    panel.setQueue([3, 5])
+    // 別オブジェクトでも同値なら差し替えない (署名で判定する)。
+    panel.setQueue([singleCellPiece(3), singleCellPiece(5)])
     expect(p.shown).toBe(before)
     panel.destroy({ children: true })
   })
@@ -127,28 +126,28 @@ describe('NextPanel.setQueue', () => {
   it('G3: 片方だけ変化したら shown が更新され表示も追随する', () => {
     const panel = new NextPanel()
     const p = internals(panel)
-    panel.setQueue([3, 5])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(5)])
     const before = p.shown
-    panel.setQueue([3, 7])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(7)])
     expect(p.shown).not.toBe(before)
-    expect(p.shown).toEqual([3, 7])
+    expect(p.shown).toEqual([singleCellPiece(3), singleCellPiece(7)])
     expect(p.nextText.text).toBe('3')
     expect(p.next2Text.text).toBe('7')
     panel.destroy({ children: true })
   })
 
-  it('G4: setQueue([]) と setQueue([3]) は throw せず表示は不変', () => {
+  it('G4: setQueue([]) と setQueue([singleCellPiece(3)]) は throw せず表示は不変', () => {
     const panel = new NextPanel()
     const p = internals(panel)
     // 初期状態 (shown=null) でも throw しない。
     expect(() => panel.setQueue([])).not.toThrow()
-    expect(() => panel.setQueue([3])).not.toThrow()
+    expect(() => panel.setQueue([singleCellPiece(3)])).not.toThrow()
     expect(p.shown).toBeNull()
 
-    panel.setQueue([3, 5])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(5)])
     const before = p.shown
     expect(() => panel.setQueue([])).not.toThrow()
-    expect(() => panel.setQueue([3])).not.toThrow()
+    expect(() => panel.setQueue([singleCellPiece(3)])).not.toThrow()
     expect(p.shown).toBe(before)
     expect(p.nextText.text).toBe('3')
     expect(p.next2Text.text).toBe('5')
@@ -160,8 +159,12 @@ describe('NextPanel.setQueue', () => {
     // setQueue の長さ違いへの寛容な扱いは任意局面への防御として残す。
     const panel = new NextPanel()
     const p = internals(panel)
-    panel.setQueue([2, 4, 6])
-    expect(p.shown).toEqual([2, 4])
+    panel.setQueue([
+      singleCellPiece(2),
+      singleCellPiece(4),
+      singleCellPiece(6),
+    ])
+    expect(p.shown).toEqual([singleCellPiece(2), singleCellPiece(4)])
     expect(p.nextText.text).toBe('2')
     expect(p.next2Text.text).toBe('4')
     panel.destroy({ children: true })
@@ -173,7 +176,7 @@ describe('NextPanel.setQueue', () => {
     // ことを固定する (Issue #68 レビュー nit)。
     const panel = new NextPanel()
     const p = internals(panel)
-    panel.setQueue([3, 5])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(5)])
     expect(p.nextFallback.alpha).toBe(1)
     expect(p.nextText.alpha).toBe(1)
     expect(p.next2Fallback.alpha).toBe(0.85)
@@ -187,6 +190,103 @@ describe('NextPanel.setQueue', () => {
     expect(p.shown).toBeNull()
     expect(p.nextText.text).toBe('')
     expect(p.next2Text.text).toBe('')
+    panel.destroy({ children: true })
+  })
+
+  it('G9: 多セルピース (ドミノ) は全セルの数字が枠内に表示される (Issue #110)', () => {
+    const panel = new NextPanel()
+    const domino: QueuedPiece = {
+      shape: 'domino',
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 6, dCol: 1, dRow: 0 },
+      ],
+    }
+    panel.setQueue([domino, singleCellPiece(5)])
+    const texts = collectTexts(panel).filter(s => s !== '')
+    // アンカー (2) + 残りセル (6) + 2 つ目 (5) の 3 つの数字が見える。
+    expect(texts).toEqual(expect.arrayContaining(['2', '6', '5']))
+    expect(texts).toHaveLength(3)
+    panel.destroy({ children: true })
+  })
+})
+
+describe('NextPanel の多セルピース表示 (Issue #110)', () => {
+  /** パネル配下の表示中 Text を {text, x, y} で集める。 */
+  function collectVisibleTexts(
+    container: Container
+  ): { text: string; x: number; y: number }[] {
+    const out: { text: string; x: number; y: number }[] = []
+    for (const child of container.children) {
+      const maybeText = child as unknown as Partial<Text> & {
+        visible?: boolean
+        x?: number
+        y?: number
+      }
+      if (
+        typeof maybeText.text === 'string' &&
+        maybeText.text !== '' &&
+        maybeText.visible === true
+      ) {
+        out.push({
+          text: maybeText.text,
+          x: maybeText.x ?? 0,
+          y: maybeText.y ?? 0,
+        })
+      }
+      const maybeContainer = child as unknown as Partial<Container>
+      if (Array.isArray(maybeContainer.children)) {
+        out.push(...collectVisibleTexts(child))
+      }
+    }
+    return out
+  }
+
+  it('NP-M1: キュー [l, straight] の全 6 セルの数字が各プレビュー枠内に表示される', () => {
+    const panel = new NextPanel()
+    const lPiece: QueuedPiece = {
+      shape: 'l',
+      cells: [
+        { value: 1, dCol: 0, dRow: 0 },
+        { value: 2, dCol: 0, dRow: 1 },
+        { value: 3, dCol: 1, dRow: 1 },
+      ],
+    }
+    const straightPiece: QueuedPiece = {
+      shape: 'straight',
+      cells: [
+        { value: 4, dCol: 0, dRow: 0 },
+        { value: 5, dCol: 1, dRow: 0 },
+        { value: 6, dCol: 2, dRow: 0 },
+      ],
+    }
+    panel.setQueue([lPiece, straightPiece])
+
+    const texts = collectVisibleTexts(panel)
+    // 6 セル全ての数字 (互いに distinct) がちょうど 1 つずつ見える。
+    expect(texts.map(t => t.text).sort()).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+      '6',
+    ])
+    // 枠外にはみ出た数字は無い: 1 つ目の枠は x∈[0,40] / y∈[22,62]、
+    // 2 つ目の枠は x∈[4,36] / y∈[100,132] (G8 の縦リズム仕様)。
+    for (const t of texts) {
+      if (t.y < 80) {
+        expect(t.x).toBeGreaterThanOrEqual(0)
+        expect(t.x).toBeLessThanOrEqual(40)
+        expect(t.y).toBeGreaterThanOrEqual(22)
+        expect(t.y).toBeLessThanOrEqual(62)
+      } else {
+        expect(t.x).toBeGreaterThanOrEqual(4)
+        expect(t.x).toBeLessThanOrEqual(36)
+        expect(t.y).toBeGreaterThanOrEqual(100)
+        expect(t.y).toBeLessThanOrEqual(132)
+      }
+    }
     panel.destroy({ children: true })
   })
 })
@@ -226,7 +326,7 @@ interface NextPanelAnimInternals {
   animation: { kind: 'advance' | 'enterSecond'; elapsedMs: number } | null
   flyAttached: boolean
   spawnPose: PreviewPose
-  shown: [BlockValue, BlockValue] | null
+  shown: [QueuedPiece, QueuedPiece] | null
   slot1: TrioView
   slot2: TrioView
   fly: TrioView
@@ -255,7 +355,7 @@ function expectPose(trio: TrioView, pose: PreviewPose): void {
 /** 静止状態の新規パネル ([3, 5] 表示済み)。 */
 function restingPanel(): NextPanel {
   const panel = new NextPanel()
-  panel.setQueue([3, 5])
+  panel.setQueue([singleCellPiece(3), singleCellPiece(5)])
   return panel
 }
 
@@ -267,7 +367,7 @@ function restingPanel(): NextPanel {
  * 飛ばない (S 系テストで固定)。
  */
 function advanceQueue(panel: NextPanel, queue: BlockValue[]): void {
-  panel.setQueue(queue, { advanced: true })
+  panel.setQueue(queue.map(v => singleCellPiece(v)), { advanced: true })
 }
 
 /** ポーズのスナップショット (ミュータブルな表示オブジェクトから値を抜く)。 */
@@ -337,7 +437,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
   it('B4: 2 つ目だけの変化は enterSecond で、飛行用は付かず 1 つ目は不変', () => {
     const panel = restingPanel()
     const p = animInternals(panel)
-    panel.setQueue([3, 7])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(7)])
     expect(p.animation?.kind).toBe('enterSecond')
     expect(panel.isFlightActive()).toBe(false)
     expect(p.flyAttached).toBe(false)
@@ -352,7 +452,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
   it('B5: 無関係な差し替えは即座に定位置へ置く (アニメーションなし)', () => {
     const panel = restingPanel()
     const p = animInternals(panel)
-    panel.setQueue([7, 2])
+    panel.setQueue([singleCellPiece(7), singleCellPiece(2)])
     expect(p.animation).toBeNull()
     expect(p.flyAttached).toBe(false)
     expect(panel.children.length).toBe(6)
@@ -366,7 +466,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
   it('B6: 1 つ目だけ無関係に変わり 2 つ目が同じ場合も即時', () => {
     const panel = restingPanel()
     const p = animInternals(panel)
-    panel.setQueue([7, 5])
+    panel.setQueue([singleCellPiece(7), singleCellPiece(5)])
     expect(p.animation).toBeNull()
     expectPose(p.slot1, FIRST_POSE)
     expectPose(p.slot2, SECOND_POSE)
@@ -381,7 +481,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     // 明示シグナルがあれば同値混じりでも正しく飛ぶ。
     const panel = new NextPanel()
     const p = animInternals(panel)
-    panel.setQueue([3, 3])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(3)])
     advanceQueue(panel, [3, 7])
     expect(p.animation?.kind).toBe('advance')
     expect(panel.isFlightActive()).toBe(true)
@@ -395,8 +495,8 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
   it('B7b: [3,3]→[3,7] はシグナルが無ければ enterSecond のまま (スポーンでない書き換え)', () => {
     const panel = new NextPanel()
     const p = animInternals(panel)
-    panel.setQueue([3, 3])
-    panel.setQueue([3, 7])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(3)])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(7)])
     expect(p.animation?.kind).toBe('enterSecond')
     expect(panel.isFlightActive()).toBe(false)
     expect(p.flyAttached).toBe(false)
@@ -531,7 +631,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
   it('B16: enterSecond は飛行用を一切付けず、2 つ目だけが入って定位置に着地する', () => {
     const panel = restingPanel()
     const p = animInternals(panel)
-    panel.setQueue([3, 7])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(7)])
     panel.update(150)
     expect(p.flyAttached).toBe(false)
     expect(panel.children.length).toBe(6)
@@ -551,7 +651,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const p = animInternals(panel)
     advanceQueue(panel, [5, 7])
     panel.update(150)
-    panel.setQueue([2, 4])
+    panel.setQueue([singleCellPiece(2), singleCellPiece(4)])
     expect(p.animation).toBeNull()
     expect(p.flyAttached).toBe(false)
     expect(panel.children.length).toBe(6)
@@ -585,7 +685,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const p = animInternals(panel)
     advanceQueue(panel, [5, 7])
     panel.update(150)
-    panel.setQueue([5, 6])
+    panel.setQueue([singleCellPiece(5), singleCellPiece(6)])
     expect(p.animation?.kind).toBe('enterSecond')
     expect(p.flyAttached).toBe(false)
     expect(panel.children.length).toBe(6)
@@ -601,7 +701,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const p = animInternals(panel)
     advanceQueue(panel, [5, 7])
     panel.update(150)
-    panel.setQueue([5, 7])
+    panel.setQueue([singleCellPiece(5), singleCellPiece(7)])
     expect(p.animation?.kind).toBe('advance')
     expect(p.animation?.elapsedMs).toBe(150)
     panel.update(150)
@@ -619,7 +719,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     panel.update(150)
     const flyBefore = snapshotPose(p.fly)
     panel.setQueue([])
-    panel.setQueue([5])
+    panel.setQueue([singleCellPiece(5)])
     expect(p.animation?.kind).toBe('advance')
     expect(snapshotPose(p.fly)).toEqual(flyBefore)
     panel.destroy({ children: true })
@@ -701,7 +801,7 @@ describe('NextPanel の明示シグナルと堅牢性 (Issue #103 レビュー)'
     const panel = new NextPanel()
     panel.setSpawnTarget(SPAWN_POSE)
     const p = animInternals(panel)
-    panel.setQueue([3, 3])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(3)])
     advanceQueue(panel, [3, 3])
     expect(p.animation?.kind).toBe('advance')
     expect(panel.isFlightActive()).toBe(true)
@@ -720,9 +820,9 @@ describe('NextPanel の明示シグナルと堅牢性 (Issue #103 レビュー)'
   it('S2: [3,3]→[3,3] はシグナルが無ければ完全な no-op (shown の参照も不変)', () => {
     const panel = new NextPanel()
     const p = animInternals(panel)
-    panel.setQueue([3, 3])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(3)])
     const before = p.shown
-    panel.setQueue([3, 3])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(3)])
     expect(p.shown).toBe(before)
     expect(p.animation).toBeNull()
     expect(panel.isFlightActive()).toBe(false)
@@ -733,7 +833,7 @@ describe('NextPanel の明示シグナルと堅牢性 (Issue #103 レビュー)'
   it('S3: [3,5]→[5,7] はシグナルが無ければ進行とみなさず即座に定位置へ置く (誤飛行防止)', () => {
     const panel = restingPanel()
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    panel.setQueue([singleCellPiece(5), singleCellPiece(7)])
     expect(p.animation).toBeNull()
     expect(panel.isFlightActive()).toBe(false)
     expect(p.flyAttached).toBe(false)
@@ -752,9 +852,9 @@ describe('NextPanel の明示シグナルと堅牢性 (Issue #103 レビュー)'
     advanceQueue(panel, [5, 7])
     panel.update(100)
     // PlayerBoard.update が毎フレーム行う同値 setQueue を模す。
-    panel.setQueue([5, 7])
-    panel.setQueue([5, 7])
-    panel.setQueue([5, 7])
+    panel.setQueue([singleCellPiece(5), singleCellPiece(7)])
+    panel.setQueue([singleCellPiece(5), singleCellPiece(7)])
+    panel.setQueue([singleCellPiece(5), singleCellPiece(7)])
     expect(p.animation?.kind).toBe('advance')
     expect(p.animation?.elapsedMs).toBe(100)
     panel.update(200)
@@ -909,7 +1009,7 @@ describe('NextPanel の飛行リベースとキャンセル (Issue #103 レビ�
     expectPose(p.slot1, FIRST_POSE)
     expectPose(p.slot2, SECOND_POSE)
 
-    panel.setQueue([3, 7])
+    panel.setQueue([singleCellPiece(3), singleCellPiece(7)])
     expect(p.animation?.kind).toBe('enterSecond')
     panel.cancelFlight()
     // enterSecond は飛行ではないためキャンセルされない。

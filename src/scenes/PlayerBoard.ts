@@ -48,6 +48,17 @@ import {
 import { runChain } from '../game/ChainRunner'
 import { advanceElapsedMs, is777Clear, isTimeAttack } from '../game/mode'
 import {
+  fallingCells,
+  fallingLowestRow,
+  pieceBottomCell,
+  pieceMaxDCol,
+  pieceMaxDRow,
+  pieceMinDCol,
+  pieceMinDRow,
+  rotateFallingBlock,
+  type RotateDirection,
+} from '../game/piece'
+import {
   AIR_PHASE_MS,
   SPAWN_ROW,
   WATER_ENTRY_ROW,
@@ -122,10 +133,22 @@ export class PlayerBoard extends Container {
    */
   private advanceSignalledFor: FallingBlock | null = null
   /**
-   * 着水検知用: 前フレームの fallingBlock.row (Issue #68)。
+   * 着水検知用: 前フレームのピース最下セルの行 (Issue #68 / #110)。
    * スポーン / 初期化のたびに現在行でリセットし、水面通過を一度だけ検知する。
+   * 多セルピースではアンカー行ではなく最も下のセルの行で判定する。
    */
   private prevFallingRow: number | null = null
+  /**
+   * 着水スプラッシュを発火済みの落下ブロックの参照 (Issue #110 レビュー
+   * round3)。着水判定は最下セルの行のエッジ検知だが、着水後に回転で
+   * 最下セルが水面より上へ戻る (L/J の縦→平たい回転) と、再び跨いだ
+   * ときに同じピースで二重に発火してしまう。そのため発火はピース
+   * (オブジェクト参照) ごとに最大 1 回にラッチする。スポーンされる
+   * ピースは毎回新しいオブジェクトなので、次のピースでは自然に
+   * 再び発火できる (fast-fall ラッチの参照束縛と同じ考え方, Issue #105)。
+   * initWithState でリセットする。
+   */
+  private enteredWaterBlock: FallingBlock | null = null
   /**
    * 空中フェーズの残り時間 (ms, Issue #71)。
    *
@@ -414,7 +437,13 @@ export class PlayerBoard extends Container {
 
     // 着水検知 (Issue #68) の前回行を初期化する。復元された落下中ブロックが
     // 既に水中にある場合、ここを起点にすることで着水スプラッシュは出ない。
-    this.prevFallingRow = state.fallingBlock?.row ?? null
+    // 着水ラッチ (enteredWaterBlock) も前盤面のピースを持ち越さないよう
+    // ここでリセットする。
+    this.enteredWaterBlock = null
+    this.prevFallingRow =
+      state.fallingBlock !== null
+        ? fallingLowestRow(state.fallingBlock)
+        : null
 
     if (state.fallingBlock !== null) {
       this.soundManager?.playSfx('block-spawn')
@@ -495,24 +524,40 @@ export class PlayerBoard extends Container {
    */
   private spawnTargetPose(state: GameState): PreviewPose {
     const panelOffsetX = state.cols * CELL_SIZE + NEXT_PANEL_GAP_PX
-    const drawn =
-      state.fallingBlock !== null
-        ? this.renderer?.fallingBlockDrawnPosition
-        : null
-    if (drawn) {
+    const falling = state.fallingBlock
+    if (falling === null) {
       return {
-        x: drawn.x - panelOffsetX,
-        y: drawn.y,
+        x: spawnColumn(state.cols) * CELL_SIZE - panelOffsetX,
+        y: SPAWN_ROW * CELL_SIZE,
         size: CELL_SIZE,
         alpha: 1,
       }
     }
-    const col = state.fallingBlock?.col ?? spawnColumn(state.cols)
-    const row = state.fallingBlock?.row ?? SPAWN_ROW
+    // Issue #110: 到達点はピース全体の枠 (バウンディングボックスを収める
+    // 正方形) で表す。NextPanel は枠内にバウンディングボックスを中央寄せ
+    // して全セルを描くため、枠の位置は「アンカーセルの描画位置から、
+    // バウンディングボックスの最小オフセットと中央寄せぶんを差し引いた
+    // 位置」にする。これにより飛行プレビューの全セルが、実物の落下
+    // ピースの全セルの描画位置へ一致して着地する。1 セルピースでは
+    // 従来 (Issue #103) のポーズと完全に一致する。
+    const cells = fallingCells(falling)
+    const minDCol = pieceMinDCol(cells)
+    const minDRow = pieceMinDRow(cells)
+    const boxCols = pieceMaxDCol(cells) - minDCol + 1
+    const boxRows = pieceMaxDRow(cells) - minDRow + 1
+    const size = Math.max(boxCols, boxRows) * CELL_SIZE
+    const drawn = this.renderer?.fallingBlockDrawnPosition ?? null
+    // 描画位置が無い場合は論理位置 (アンカー) から導くフォールバック。
+    const anchorX = drawn ? drawn.x : falling.col * CELL_SIZE
+    const anchorY = drawn ? drawn.y : falling.row * CELL_SIZE
     return {
-      x: col * CELL_SIZE - panelOffsetX,
-      y: row * CELL_SIZE,
-      size: CELL_SIZE,
+      x:
+        anchorX +
+        minDCol * CELL_SIZE -
+        (size - boxCols * CELL_SIZE) / 2 -
+        panelOffsetX,
+      y: anchorY + minDRow * CELL_SIZE - (size - boxRows * CELL_SIZE) / 2,
+      size,
       alpha: 1,
     }
   }
@@ -615,13 +660,14 @@ export class PlayerBoard extends Container {
       // 左右移動 (tryMove) はこの間も有効。
       if (this.airPhaseRemainingMs > 0) {
         this.airPhaseRemainingMs -= ticker.deltaMS
-        this.prevFallingRow = state.fallingBlock.row
+        this.prevFallingRow = fallingLowestRow(state.fallingBlock)
         this.renderer?.update()
         this.boardEffects?.update(ticker.deltaMS)
         return
       }
 
-      const prevRow = this.prevFallingRow ?? state.fallingBlock.row
+      const prevRow =
+        this.prevFallingRow ?? fallingLowestRow(state.fallingBlock)
       // fast-fall (Issue #84 ラッチ / Issue #105 長押し): 物理ステップ
       // 「前」に velocity を引き上げる。stepUnderwaterPhysics 自体
       // (着水クッション ENTRY_DRAG を含む) には手を入れない。
@@ -635,15 +681,26 @@ export class PlayerBoard extends Container {
       }
       stepUnderwaterPhysics(state, ticker.deltaMS)
 
-      // 着水 (Issue #68): ブロック中心が水面 (board y=0) を跨いだ瞬間に
-      // 一度だけスプラッシュを発火する。判定は純粋関数 enteredWater。
+      // 着水 (Issue #68 / #110): ピースの最も下のセルが水面 (board y=0) を
+      // 跨いだ瞬間に一度だけスプラッシュを発火する。判定は純粋関数
+      // enteredWater に最下セルの行を渡す。発火はピースごとに最大 1 回
+      // (enteredWaterBlock ラッチ, Issue #110 レビュー round3): 着水後の
+      // 回転で最下セルが水面より上へ戻って再び跨いでも二重発火しない。
       if (
         state.fallingBlock !== null &&
-        enteredWater(prevRow, state.fallingBlock.row)
+        this.enteredWaterBlock !== state.fallingBlock &&
+        enteredWater(prevRow, fallingLowestRow(state.fallingBlock))
       ) {
-        this.boardEffects?.onEnterWater(state.fallingBlock.col)
+        const falling = state.fallingBlock
+        this.enteredWaterBlock = falling
+        this.boardEffects?.onEnterWater(
+          falling.col + pieceBottomCell(fallingCells(falling)).dCol
+        )
       }
-      this.prevFallingRow = state.fallingBlock?.row ?? null
+      this.prevFallingRow =
+        state.fallingBlock !== null
+          ? fallingLowestRow(state.fallingBlock)
+          : null
 
       const landingRow = findLandingRow(state)
       if (
@@ -651,7 +708,9 @@ export class PlayerBoard extends Container {
         state.fallingBlock !== null &&
         state.fallingBlock.row >= landingRow
       ) {
-        const landedCol = state.fallingBlock.col
+        const landedFalling = state.fallingBlock
+        const landedCol = landedFalling.col
+        const bottomCell = pieceBottomCell(fallingCells(landedFalling))
         state.fallingBlock.row = landingRow
         // 着地で fast-fall 状態 (ラッチ・長押し) を解除する (Issue #84 / #105)。
         this.clearFastFall()
@@ -663,10 +722,12 @@ export class PlayerBoard extends Container {
         // block-land SFX と onLand は実際に固定できた場合にだけ出す。
         const locked = state.fallingBlock === null
         if (locked) {
-          // はみ出し着地 (landingRow = -1, Issue #71) は水面より上で水に
-          // 触れていないため、着水スプラッシュ (onLand) は出さない。
-          if (landingRow >= 0) {
-            this.boardEffects?.onLand(landingRow, landedCol)
+          // はみ出し着地 (最下セルが盤面より上, Issue #71) は水面より上で
+          // 水に触れていないため、着水スプラッシュ (onLand) は出さない。
+          // 多セルピースでは最下セルの着地位置を代表点にする (Issue #110)。
+          const bottomRow = landingRow + bottomCell.dRow
+          if (bottomRow >= 0) {
+            this.boardEffects?.onLand(bottomRow, landedCol + bottomCell.dCol)
           }
           this.soundManager?.playSfx('block-land')
         }
@@ -807,8 +868,8 @@ export class PlayerBoard extends Container {
     let placed = 0
     queue.forEach((value, i) => {
       const col = i % state.cols
-      // 自列にはみ出しが居る列は、row 0 の上に既に 1 個乗っているため満杯扱い。
-      if (state.overflowBlock && state.overflowBlock.col === col) {
+      // 自列にはみ出しが居る列は、row 0 の上に既に乗っているため満杯扱い。
+      if ((state.overflowCells ?? []).some(o => o.col === col)) {
         unplaced.push(value)
         return
       }
@@ -906,10 +967,10 @@ export class PlayerBoard extends Container {
         // 水面ルール (Issue #71 + #83): お邪魔の落下・連鎖解決まで全て終わり
         // 盤面が確定した時点で判定する。はみ出しブロックが残っているか、
         // 盤内に入り切らなかった未配置のお邪魔が残っていれば gameover。
-        // 連鎖で自列の下が消えて盤面内へ沈み込んでいれば (overflowBlock が
+        // 連鎖で自列の下が消えて盤面内へ沈み込んでいれば (overflowCells が
         // 解消していれば) 続行する。お邪魔由来の連鎖で現在ブロックのはみ出しが
         // 沈み込む救済も、この確定盤面での判定に含まれる。
-        if (state.overflowBlock || unplaced > 0) {
+        if ((state.overflowCells?.length ?? 0) > 0 || unplaced > 0) {
           state.status = 'gameover'
           this.endChainSequence(seq)
           this.soundManager?.playSfx('game-over')
@@ -926,8 +987,11 @@ export class PlayerBoard extends Container {
         }
         // スポーンはビーカー上空で起きるため、ここでは波紋・泡は出さない
         // (着水は水面通過時に onEnterWater で発火する, Issue #68)。
-        // 着水検知の前回行は新しいブロックのスポーン行でリセットする。
-        this.prevFallingRow = state.fallingBlock?.row ?? null
+        // 着水検知の前回行は新しいピースの最下セルのスポーン行でリセットする。
+        this.prevFallingRow =
+          state.fallingBlock !== null
+            ? fallingLowestRow(state.fallingBlock)
+            : null
         // 新ブロックへ fast-fall 状態を持ち越さない (Issue #84 / #105)。
         this.clearFastFall()
         // 新ブロックは空中フェーズから始まる (Issue #71)。
@@ -1118,12 +1182,21 @@ export class PlayerBoard extends Container {
     if (landingRow === null) return
     // 空中フェーズ中なら終了させる (落下を経ずに直接着地する)。
     if (this.airPhaseRemainingMs > 0) this.airPhaseRemainingMs = 0
-    const prevRow = falling.row
+    const bottomCell = pieceBottomCell(fallingCells(falling))
+    const prevLowestRow = fallingLowestRow(falling)
     const landedCol = falling.col
-    // 着水スプラッシュ: update の enteredWater 判定を「現在 row →
-    // 着地行」に対して適用する。
-    if (enteredWater(prevRow, landingRow) && landingRow >= 0) {
-      this.boardEffects?.onEnterWater(landedCol)
+    const bottomRow = landingRow + bottomCell.dRow
+    // 着水スプラッシュ: update の enteredWater 判定を「現在の最下セル行 →
+    // 着地時の最下セル行」に対して適用する (Issue #110)。update 側と
+    // 同じくピースごとのラッチ (enteredWaterBlock) を共有し、既に着水
+    // 済みのピースでは再発火しない (Issue #110 レビュー round3)。
+    if (
+      this.enteredWaterBlock !== falling &&
+      enteredWater(prevLowestRow, bottomRow) &&
+      bottomRow >= 0
+    ) {
+      this.enteredWaterBlock = falling
+      this.boardEffects?.onEnterWater(landedCol + bottomCell.dCol)
     }
     falling.row = landingRow
     // 着地で fast-fall 状態 (ラッチ・長押し) を解除する (Issue #84 / #105)。
@@ -1131,22 +1204,42 @@ export class PlayerBoard extends Container {
     lockFallingBlock(state)
     const locked = state.fallingBlock === null
     if (locked) {
-      // はみ出し着地 (landingRow = -1) は通常パスと同様 onLand を出さない。
-      if (landingRow >= 0) {
-        this.boardEffects?.onLand(landingRow, landedCol)
+      // はみ出し着地 (最下セルが盤面より上) は通常パスと同様 onLand を出さない。
+      if (bottomRow >= 0) {
+        this.boardEffects?.onLand(bottomRow, landedCol + bottomCell.dCol)
       }
       this.soundManager?.playSfx('block-land')
     }
     // 着水検知の前回行を通常パスと矛盾しないよう同期する (lock 成功時は
-    // スポーン継続が新ブロックの行で上書きする。no-op 時は着地行が
+    // スポーン継続が新ピースの行で上書きする。no-op 時は着地行が
     // 次フレームの prevRow になり、着水の誤発火・不発火を防ぐ)。
-    this.prevFallingRow = state.fallingBlock?.row ?? null
+    this.prevFallingRow =
+      state.fallingBlock !== null
+        ? fallingLowestRow(state.fallingBlock)
+        : null
     this.startChainSequence()
     // 飛行中のハードドロップは、その場で飛行と描画抑止を終える
     // (Issue #103 レビュー round 2 should-2)。ロックされたブロックは
     // 確定セルとして描かれるため、飛行プレビューとの二重表示を防ぐ。
     // lock が no-op の場合は fallingBlock が残るため何も起きない。
     this.endFlightIfBlockLocked()
+  }
+
+  /**
+   * 回転 (Issue #110)。Z = 左回転 / X = 右回転、タッチは 2 本指ひねり。
+   *
+   * 回転自体は純粋関数 `rotateFallingBlock` (src/game/piece.ts) に委譲し、
+   * ここでは入力封じ (status / 連鎖) だけを見る。空中フェーズ・落下
+   * フェーズの両方で有効で、回転しても空中フェーズのタイマーは
+   * リセットしない。
+   */
+  tryRotate(direction: RotateDirection): void {
+    const state = this.state
+    if (state === null) return
+    if (state.status !== 'playing') return
+    if (this.isChaining) return
+    if (state.fallingBlock === null) return
+    rotateFallingBlock(state, direction)
   }
 
   /** P: playing ↔ paused 切替。終端状態 (gameover 等) では無視。 */

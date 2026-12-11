@@ -13,6 +13,7 @@
 import { describe, expect, it } from 'vitest'
 import type { BlockValue, BoardCell, GameState } from '../types/GameState'
 import { runChain } from './ChainRunner'
+import { singleCellPiece } from './piece'
 import {
   DELTA_DIGIT_COUNT,
   DELTA_FADE_IN_MS,
@@ -175,7 +176,7 @@ describe('scoreGainForClear の一本化 (Issue #109)', () => {
       rows: rows.length,
       board,
       fallingBlock: null,
-      nextBlocks: [1, 2],
+      nextBlocks: [singleCellPiece(1), singleCellPiece(2)],
       score: 0,
       chainCount: 0,
       status: 'playing',

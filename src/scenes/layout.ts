@@ -710,10 +710,14 @@ export function fallingBlockTapRect(args: {
   boardViewXPx: number
   /** 盤面の上端 [px] (ビュー左上原点)。 */
   boardViewYPx: number
-  /** 落下ブロックの列インデックス (0..cols-1)。 */
+  /** 落下ブロックの列インデックス (0..cols-1)。多セルピースでは最も左のセルの列 (Issue #110)。 */
   col: number
-  /** 落下ブロックの行 (論理 row。空中フェーズでは SPAWN_ROW)。 */
+  /** 落下ブロックの行 (論理 row。空中フェーズでは SPAWN_ROW)。多セルピースでは最も上のセルの行 (Issue #110)。 */
   row: number
+  /** ピースの横幅 [セル] (Issue #110)。省略時は 1。 */
+  colSpan?: number
+  /** ピースの縦幅 [セル] (Issue #110)。省略時は 1。 */
+  rowSpan?: number
   /** 1 セルの一辺 [px] (ビュー座標)。 */
   cellSizePx: number
   /** ビューの論理幅 [px]。 */
@@ -725,14 +729,16 @@ export function fallingBlockTapRect(args: {
   /** canvas の CSS 高 [px]。 */
   canvasCssHeightPx: number
 }): { startPx: number; endPx: number; topPx: number; bottomPx: number } {
+  const colSpan = args.colSpan ?? 1
+  const rowSpan = args.rowSpan ?? 1
   const startViewPx = args.boardViewXPx + args.col * args.cellSizePx
   const topViewPx = args.boardViewYPx + args.row * args.cellSizePx
   const scaleX = args.canvasCssWidthPx / args.viewWPx
   const scaleY = args.canvasCssHeightPx / args.viewHPx
   return {
     startPx: startViewPx * scaleX,
-    endPx: (startViewPx + args.cellSizePx) * scaleX,
+    endPx: (startViewPx + args.cellSizePx * colSpan) * scaleX,
     topPx: topViewPx * scaleY,
-    bottomPx: (topViewPx + args.cellSizePx) * scaleY,
+    bottomPx: (topViewPx + args.cellSizePx * rowSpan) * scaleY,
   }
 }

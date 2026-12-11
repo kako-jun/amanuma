@@ -145,7 +145,7 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
   function overflowSevenSetup(mode: GameState['mode']): GameState {
     const state = sevenSetup(mode)
     for (let r = 0; r < 10; r++) state.board[r][0] = 2
-    state.overflowBlock = { value: 2, col: 0 }
+    state.overflowCells = [{ value: 2, col: 0, row: -1 }]
     return state
   }
 
@@ -156,7 +156,7 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     state.board[9][0] = 3
     for (let r = 0; r < 10; r++) state.board[r][4] = 2
     state.fallingBlock = { value: 4, col: 1, row: 9, velocity: 0 }
-    state.overflowBlock = { value: 2, col: 4 }
+    state.overflowCells = [{ value: 2, col: 4, row: -1 }]
     return state
   }
 
@@ -218,7 +218,7 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
     expect(onGameOver).not.toHaveBeenCalled()
     // はみ出しは最終盤面に残ったまま (水面判定より前に終了した証拠)。
-    expect(state.overflowBlock).toEqual({ value: 2, col: 0 })
+    expect(state.overflowCells).toEqual([{ value: 2, col: 0, row: -1 }])
   })
 
   it('TD108-777-03: 777 でない消去 + 残るはみ出しでは gameover になる', async () => {

@@ -2,7 +2,7 @@
  * お題 → GameState 変換の Next キューテスト (Issue #68)。
  *
  * お題の `nextBlocks` から GameState の Next キュー (長さ 2) が
- * どう作られるかを固定する:
+ * どう作られるかを固定する (Issue #110 で各値は 1 セルピースになる):
  * - 2 要素あればそのまま「次に落ちるブロック」「その次のブロック」になる。
  * - 1 要素しかなければ 2 番目は `1` にフォールバックする。
  * - 省略時は [1, 1]。
@@ -17,6 +17,8 @@ import {
   PuzzleRotation,
 } from './loadPuzzle'
 import type { PuzzleDefinition } from '../types/Puzzle'
+import type { BlockValue } from '../types/GameState'
+import { singleCellPiece } from '../game/piece'
 import { chooseStartingPuzzle } from '../game/mode'
 import {
   deserializeGameState,
@@ -42,19 +44,28 @@ describe('buildGameStateFromPuzzle の Next キュー (Issue #68)', () => {
   it('I1: nextBlocks が 2 要素あればそのままキューになる', () => {
     const result = buildGameStateFromPuzzle(makePuzzle({ nextBlocks: [3, 5] }))
     expect(result.ok).toBe(true)
-    if (result.ok) expect(result.state.nextBlocks).toEqual([3, 5])
+    if (result.ok) expect(result.state.nextBlocks).toEqual([
+        singleCellPiece(3),
+        singleCellPiece(5),
+      ])
   })
 
   it('I2: nextBlocks が 1 要素だけなら 2 番目は 1 にフォールバックする', () => {
     const result = buildGameStateFromPuzzle(makePuzzle({ nextBlocks: [4] }))
     expect(result.ok).toBe(true)
-    if (result.ok) expect(result.state.nextBlocks).toEqual([4, 1])
+    if (result.ok) expect(result.state.nextBlocks).toEqual([
+        singleCellPiece(4),
+        singleCellPiece(1),
+      ])
   })
 
   it('I3: nextBlocks 省略時は [1, 1] になる', () => {
     const result = buildGameStateFromPuzzle(makePuzzle())
     expect(result.ok).toBe(true)
-    if (result.ok) expect(result.state.nextBlocks).toEqual([1, 1])
+    if (result.ok) expect(result.state.nextBlocks).toEqual([
+        singleCellPiece(1),
+        singleCellPiece(1),
+      ])
   })
 
   it('I4: nextBlocks が 3 要素あっても先頭 2 つだけが使われる', () => {
@@ -62,7 +73,10 @@ describe('buildGameStateFromPuzzle の Next キュー (Issue #68)', () => {
       makePuzzle({ nextBlocks: [2, 6, 7] })
     )
     expect(result.ok).toBe(true)
-    if (result.ok) expect(result.state.nextBlocks).toEqual([2, 6])
+    if (result.ok) expect(result.state.nextBlocks).toEqual([
+        singleCellPiece(2),
+        singleCellPiece(6),
+      ])
   })
 })
 
@@ -97,9 +111,12 @@ describe('buildGameStateFromPuzzle の state 独立性 (Issue #87)', () => {
 
     // 片方への書き換えがもう片方に見えないこと。
     a.state.board[9][0] = 7
-    a.state.nextBlocks[0] = 7
+    a.state.nextBlocks[0] = singleCellPiece(7)
     expect(b.state.board[9][0]).toBe(1)
-    expect(b.state.nextBlocks).toEqual([3, 5])
+    expect(b.state.nextBlocks).toEqual([
+      singleCellPiece(3),
+      singleCellPiece(5),
+    ])
   })
 })
 
@@ -182,6 +199,7 @@ describe('収録お題データの整合性 (Issue #53)', () => {
   const EXPECTED_TARGET_COUNTS = [1, 3, 2, 1, 1, 2, 2, 4, 3]
   const EXPECTED_FILLED_ROWS = [4, 6, 5, 3, 4, 6, 6, 8, 7]
   const EXPECTED_FILLED_CELLS = [14, 24, 22, 13, 14, 24, 27, 33, 30]
+  // お題の nextBlocks (値) は構築時に 1 セルピースへ変換される (Issue #110)。
   const EXPECTED_NEXT_BLOCKS = [
     [3, 4],
     [2, 1],
@@ -192,7 +210,10 @@ describe('収録お題データの整合性 (Issue #53)', () => {
     [2, 1],
     [1, 3],
     [4, 2],
-  ]
+  ].map(([first, second]) => [
+    singleCellPiece(first as BlockValue),
+    singleCellPiece(second as BlockValue),
+  ])
 
   it('D1: id は一意で期待セットと一致し、listPuzzles() は宣言順に全 9 件を返す', () => {
     const puzzles = listPuzzles()
@@ -718,9 +739,12 @@ describe('分類の後方互換と検証の厳密さ (Issue #53)', () => {
     expect(a.state.board[9]).not.toBe(b.state.board[9])
     expect(a.state.nextBlocks).not.toBe(b.state.nextBlocks)
     a.state.board[9][0] = 7
-    a.state.nextBlocks[0] = 7
+    a.state.nextBlocks[0] = singleCellPiece(7)
     expect(b.state.board[9][0]).toBe(1)
-    expect(b.state.nextBlocks).toEqual([3, 5])
+    expect(b.state.nextBlocks).toEqual([
+      singleCellPiece(3),
+      singleCellPiece(5),
+    ])
 
     const shortRow = buildGameStateFromPuzzle(
       makePuzzle({

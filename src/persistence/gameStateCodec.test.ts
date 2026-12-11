@@ -12,7 +12,8 @@
  * - 冪等・純粋 (入力を破壊しない)
  */
 import { describe, expect, it } from 'vitest'
-import type { BlockValue, BoardCell, GameState } from '../types/GameState'
+import type { BoardCell, GameState } from '../types/GameState'
+import { singleCellPiece } from '../game/piece'
 import {
   GAME_STATE_FORMAT_VERSION,
   serializeGameState,
@@ -39,7 +40,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     rows: 4,
     board: emptyBoard(4, 3),
     fallingBlock: null,
-    nextBlocks: [1, 2],
+    nextBlocks: [singleCellPiece(1), singleCellPiece(2)],
     score: 0,
     chainCount: 0,
     status: 'playing',
@@ -71,7 +72,10 @@ describe('gameStateCodec', () => {
         [7, 1, 2],
         [3, 4, 5],
       ]
-      const state = makeState({ board, nextBlocks: [7, 1] })
+      const state = makeState({
+        board,
+        nextBlocks: [singleCellPiece(7), singleCellPiece(1)],
+      })
       const restored = deserializeGameState(serializeGameState(state))
       expect(restored).toEqual(state)
     })
@@ -145,7 +149,10 @@ describe('gameStateCodec', () => {
     })
 
     it('?state= に連結 → URLSearchParams で抜き戻して deserialize が一致する', () => {
-      const state = makeState({ score: 42, nextBlocks: [3, 1] })
+      const state = makeState({
+        score: 42,
+        nextBlocks: [singleCellPiece(3), singleCellPiece(1)],
+      })
       const encoded = serializeGameState(state)
       const params = new URLSearchParams(`?state=${encoded}`)
       const back = params.get('state')
@@ -200,9 +207,9 @@ describe('gameStateCodec', () => {
       expect(deserializeGameState(encodeURIComponent('5'))).toBeNull()
     })
 
-    it('env.v=3 (バージョン不一致) → null', () => {
+    it('env.v=4 (バージョン不一致) → null', () => {
       expect(
-        deserializeGameState(encodeRaw({ v: 3, state: makeState() }))
+        deserializeGameState(encodeRaw({ v: 4, state: makeState() }))
       ).toBeNull()
     })
 
@@ -270,7 +277,7 @@ describe('gameStateCodec', () => {
           rows: 4,
           board: emptyBoard(4, 3),
           fallingBlock: null,
-          nextBlocks: [1, 2],
+          nextBlocks: [singleCellPiece(1), singleCellPiece(2)],
           score: 0,
           chainCount: 0,
           status: 'playing',
@@ -485,12 +492,22 @@ describe('gameStateCodec', () => {
       ).toBeNull()
     })
 
-    it('row=-2.0001 → null (下限境界未満)', () => {
+    it('row=-4.0001 → null (下限境界未満)', () => {
+      // Issue #110: 下限は最も背の高いピースのスポーン時アンカー行
+      // (SPAWN_ROW - 2 = -4) まで広がった。
       expect(
         deserializeGameState(
-          withFalling({ value: 1, col: 0, row: -2.0001, velocity: 0 })
+          withFalling({ value: 1, col: 0, row: -4.0001, velocity: 0 })
         )
       ).toBeNull()
+    })
+
+    it('row=-4 ちょうどは受理される (Issue #110 の新下限境界)', () => {
+      const restored = deserializeGameState(
+        withFalling({ value: 1, col: 0, row: -4, velocity: 0 })
+      )
+      expect(restored).not.toBeNull()
+      expect(restored?.fallingBlock?.row).toBe(-4)
     })
 
     it('C1: row=-2 ちょうど (SPAWN_ROW) は受理される (下限境界, Issue #68 / #75)', () => {
@@ -644,7 +661,7 @@ describe('gameStateCodec', () => {
           rows: 4,
           board: emptyBoard(4, 3),
           fallingBlock: null,
-          nextBlocks: [1, 2],
+          nextBlocks: [singleCellPiece(1), singleCellPiece(2)],
           score: 0,
           chainCount: 0,
         },
@@ -745,30 +762,43 @@ describe('gameStateCodec', () => {
 })
 
 describe('gameStateCodec nextBlocks の往復 (Issue #68)', () => {
-  it('C7: 往復で nextBlocks の値と順序が保存される', () => {
-    const state = makeState({ nextBlocks: [7, 3] })
+  it('C7: 往復で nextBlocks のピースと順序が保存される', () => {
+    const state = makeState({
+      nextBlocks: [singleCellPiece(7), singleCellPiece(3)],
+    })
     const restored = deserializeGameState(serializeGameState(state))
-    expect(restored?.nextBlocks).toEqual([7, 3])
+    expect(restored?.nextBlocks).toEqual([
+      singleCellPiece(7),
+      singleCellPiece(3),
+    ])
   })
 
   it('C8: 復元された nextBlocks は元の配列と参照を共有しない', () => {
-    const state = makeState({ nextBlocks: [2, 6] })
+    const state = makeState({
+      nextBlocks: [singleCellPiece(2), singleCellPiece(6)],
+    })
     const encoded = serializeGameState(state)
     // シリアライズ後に元を書き換えても、復元結果には影響しない。
-    state.nextBlocks[0] = 5 as BlockValue
+    state.nextBlocks[0] = singleCellPiece(5)
     const restored = deserializeGameState(encoded)
-    expect(restored?.nextBlocks).toEqual([2, 6])
+    expect(restored?.nextBlocks).toEqual([
+      singleCellPiece(2),
+      singleCellPiece(6),
+    ])
     expect(restored?.nextBlocks).not.toBe(state.nextBlocks)
     // 2 回復元しても互いに別参照。
     const restored2 = deserializeGameState(encoded)
-    expect(restored2?.nextBlocks).toEqual([2, 6])
+    expect(restored2?.nextBlocks).toEqual([
+      singleCellPiece(2),
+      singleCellPiece(6),
+    ])
     expect(restored2?.nextBlocks).not.toBe(restored?.nextBlocks)
   })
 
   it('C9: row=-2 (スポーン位置) の fallingBlock を含む往復で欠落しない', () => {
     const state = makeState({
       fallingBlock: { value: 4, col: 1, row: -2, velocity: 0 },
-      nextBlocks: [1, 7],
+      nextBlocks: [singleCellPiece(1), singleCellPiece(7)],
     })
     const restored = deserializeGameState(serializeGameState(state))
     expect(restored).toEqual(state)
@@ -777,159 +807,753 @@ describe('gameStateCodec nextBlocks の往復 (Issue #68)', () => {
 })
 
 /**
- * overflowBlock の永続化 (Issue #71)。
+ * overflowCells の永続化 (Issue #71 の overflowBlock を Issue #110 で一般化)。
  *
- * 任意項目として追加され、形式バージョンは 2 のまま据え置く。欠落 / null は
- * 「はみ出し無し」で、復元結果にプロパティ自体を持たせない。不正な値が
- * 入った場合は、はみ出しだけを落とすのではなく全体を null で弾く
- * (既存フィールドと同じ検証方針)。
+ * 任意項目として追加され、欠落 / 空は「はみ出し無し」で、復元結果に
+ * プロパティ自体を持たせない。不正な値が入った場合は、はみ出しだけを
+ * 落とすのではなく全体を null で弾く (既存フィールドと同じ検証方針)。
  */
-describe('gameStateCodec の overflowBlock (Issue #71)', () => {
-  /** 生の state オブジェクトに overflowBlock を差し込んでエンコードする。 */
-  function encodeWithOverflow(overflowBlock: unknown): string {
-    const state = { ...makeState(), overflowBlock }
+describe('gameStateCodec の overflowCells (Issue #110)', () => {
+  /** 生の state オブジェクトに overflowCells を差し込んでエンコードする。 */
+  function encodeWithOverflow(overflowCells: unknown): string {
+    const state = { ...makeState(), overflowCells }
     return encodeRaw({ v: GAME_STATE_FORMAT_VERSION, state })
   }
 
-  it('CDC-01: overflowBlock={value:3, col:2} が往復で同一に復元される', () => {
-    const state = makeState({ overflowBlock: { value: 3, col: 2 } })
+  it('CDC-01: overflowCells=[{value:3, col:2, row:-1}] が往復で同一に復元される', () => {
+    const state = makeState({
+      overflowCells: [{ value: 3, col: 2, row: -1 }],
+    })
     const restored = deserializeGameState(serializeGameState(state))
     expect(restored).toEqual(state)
-    expect(restored?.overflowBlock).toEqual({ value: 3, col: 2 })
+    expect(restored?.overflowCells).toEqual([{ value: 3, col: 2, row: -1 }])
   })
 
-  it('CDC-02: 旧 v2 (overflowBlock 項目欠落) は復元成功し、結果に overflowBlock プロパティが無い', () => {
+  it('CDC-01b: 同列に複数のはみ出し (row -1 / -2) も往復で同一に復元される', () => {
+    const state = makeState({
+      overflowCells: [
+        { value: 3, col: 2, row: -2 },
+        { value: 4, col: 2, row: -1 },
+        { value: 5, col: 0, row: -1 },
+      ],
+    })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+  })
+
+  it('CDC-02: overflowCells 項目欠落は復元成功し、結果に overflowCells プロパティが無い', () => {
     const restored = deserializeGameState(
       encodeRaw({ v: GAME_STATE_FORMAT_VERSION, state: makeState() })
     )
     expect(restored).not.toBeNull()
-    expect(restored && 'overflowBlock' in restored).toBe(false)
+    expect(restored && 'overflowCells' in restored).toBe(false)
   })
 
-  it('CDC-03: overflowBlock:null の往復では「無し」として扱われ、プロパティが付かない', () => {
-    const state = makeState({ overflowBlock: null })
+  it('CDC-03: overflowCells:[] の往復では「無し」として扱われ、プロパティが付かない', () => {
+    const state = makeState({ overflowCells: [] })
     const restored = deserializeGameState(serializeGameState(state))
     expect(restored).not.toBeNull()
-    expect(restored && 'overflowBlock' in restored).toBe(false)
-    expect(restored?.overflowBlock ?? null).toBeNull()
+    expect(restored && 'overflowCells' in restored).toBe(false)
+    expect(restored?.overflowCells ?? []).toEqual([])
   })
 
   it('CDC-04a: value=0 は不正で全体が null になる', () => {
     expect(
-      deserializeGameState(encodeWithOverflow({ value: 0, col: 1 }))
+      deserializeGameState(encodeWithOverflow([{ value: 0, col: 1, row: -1 }]))
     ).toBeNull()
   })
 
   it('CDC-04b: value=8 は不正で全体が null になる', () => {
     expect(
-      deserializeGameState(encodeWithOverflow({ value: 8, col: 1 }))
+      deserializeGameState(encodeWithOverflow([{ value: 8, col: 1, row: -1 }]))
     ).toBeNull()
   })
 
   it('CDC-05a: value=1 (下限) は受理される', () => {
     const restored = deserializeGameState(
-      encodeWithOverflow({ value: 1, col: 1 })
+      encodeWithOverflow([{ value: 1, col: 1, row: -1 }])
     )
-    expect(restored?.overflowBlock).toEqual({ value: 1, col: 1 })
+    expect(restored?.overflowCells).toEqual([{ value: 1, col: 1, row: -1 }])
   })
 
   it('CDC-05b: value=7 (上限) は受理される', () => {
     const restored = deserializeGameState(
-      encodeWithOverflow({ value: 7, col: 1 })
+      encodeWithOverflow([{ value: 7, col: 1, row: -1 }])
     )
-    expect(restored?.overflowBlock).toEqual({ value: 7, col: 1 })
+    expect(restored?.overflowCells).toEqual([{ value: 7, col: 1, row: -1 }])
   })
 
   it('CDC-06a: value=1.5 (非整数) は全体が null になる', () => {
     expect(
-      deserializeGameState(encodeWithOverflow({ value: 1.5, col: 1 }))
+      deserializeGameState(
+        encodeWithOverflow([{ value: 1.5, col: 1, row: -1 }])
+      )
     ).toBeNull()
   })
 
   it('CDC-06b: value="7" (文字列) は全体が null になる', () => {
     expect(
-      deserializeGameState(encodeWithOverflow({ value: '7', col: 1 }))
+      deserializeGameState(
+        encodeWithOverflow([{ value: '7', col: 1, row: -1 }])
+      )
     ).toBeNull()
   })
 
   it('CDC-06c: value 欠落は全体が null になる', () => {
-    expect(deserializeGameState(encodeWithOverflow({ col: 1 }))).toBeNull()
+    expect(
+      deserializeGameState(encodeWithOverflow([{ col: 1, row: -1 }]))
+    ).toBeNull()
   })
 
   it('CDC-07a: col=-1 は全体が null になる', () => {
     expect(
-      deserializeGameState(encodeWithOverflow({ value: 3, col: -1 }))
+      deserializeGameState(encodeWithOverflow([{ value: 3, col: -1, row: -1 }]))
     ).toBeNull()
   })
 
   it('CDC-07b: col=cols は全体が null になる', () => {
     // makeState の cols=3。
     expect(
-      deserializeGameState(encodeWithOverflow({ value: 3, col: 3 }))
+      deserializeGameState(encodeWithOverflow([{ value: 3, col: 3, row: -1 }]))
     ).toBeNull()
   })
 
   it('CDC-08a: col=0 (下限) は受理される', () => {
     const restored = deserializeGameState(
-      encodeWithOverflow({ value: 3, col: 0 })
+      encodeWithOverflow([{ value: 3, col: 0, row: -1 }])
     )
-    expect(restored?.overflowBlock).toEqual({ value: 3, col: 0 })
+    expect(restored?.overflowCells).toEqual([{ value: 3, col: 0, row: -1 }])
   })
 
   it('CDC-08b: col=cols-1 (上限) は受理される', () => {
     const restored = deserializeGameState(
-      encodeWithOverflow({ value: 3, col: 2 })
+      encodeWithOverflow([{ value: 3, col: 2, row: -1 }])
     )
-    expect(restored?.overflowBlock).toEqual({ value: 3, col: 2 })
+    expect(restored?.overflowCells).toEqual([{ value: 3, col: 2, row: -1 }])
   })
 
   it('CDC-09a: col=1.5 (非整数) は全体が null になる', () => {
     expect(
-      deserializeGameState(encodeWithOverflow({ value: 3, col: 1.5 }))
+      deserializeGameState(
+        encodeWithOverflow([{ value: 3, col: 1.5, row: -1 }])
+      )
     ).toBeNull()
   })
 
   it('CDC-09b: col="1" (文字列) は全体が null になる', () => {
     expect(
-      deserializeGameState(encodeWithOverflow({ value: 3, col: '1' }))
+      deserializeGameState(
+        encodeWithOverflow([{ value: 3, col: '1', row: -1 }])
+      )
     ).toBeNull()
   })
 
   it('CDC-09c: col 欠落は全体が null になる', () => {
-    expect(deserializeGameState(encodeWithOverflow({ value: 3 }))).toBeNull()
+    expect(
+      deserializeGameState(encodeWithOverflow([{ value: 3, row: -1 }]))
+    ).toBeNull()
   })
 
-  it('CDC-10a: overflowBlock が数値だと全体が null になる', () => {
+  it('CDC-09d: row=0 は全体が null になる (はみ出しは row <= -1)', () => {
+    expect(
+      deserializeGameState(encodeWithOverflow([{ value: 3, col: 1, row: 0 }]))
+    ).toBeNull()
+  })
+
+  it('CDC-09e: (col, row) の重複は全体が null になる', () => {
+    expect(
+      deserializeGameState(
+        encodeWithOverflow([
+          { value: 3, col: 1, row: -1 },
+          { value: 4, col: 1, row: -1 },
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-10a: overflowCells が数値だと全体が null になる', () => {
     expect(deserializeGameState(encodeWithOverflow(5))).toBeNull()
   })
 
-  it('CDC-10b: overflowBlock が文字列だと全体が null になる', () => {
+  it('CDC-10b: overflowCells が文字列だと全体が null になる', () => {
     expect(deserializeGameState(encodeWithOverflow('x'))).toBeNull()
   })
 
-  it('CDC-10c: overflowBlock が配列だと全体が null になる', () => {
-    expect(deserializeGameState(encodeWithOverflow([]))).toBeNull()
+  it('CDC-10c: overflowCells が非配列オブジェクトだと全体が null になる', () => {
+    expect(
+      deserializeGameState(encodeWithOverflow({ value: 3, col: 1, row: -1 }))
+    ).toBeNull()
   })
 
-  it('CDC-11: 余分なプロパティ付きでも受理され、{value, col} のみが復元される', () => {
+  it('CDC-11: 余分なプロパティ付きでも受理され、{value, col, row} のみが復元される', () => {
     const restored = deserializeGameState(
-      encodeWithOverflow({ value: 3, col: 1, extra: 'x', row: -1 })
+      encodeWithOverflow([{ value: 3, col: 1, row: -1, extra: 'x' }])
     )
-    expect(restored?.overflowBlock).toEqual({ value: 3, col: 1 })
+    expect(restored?.overflowCells).toEqual([{ value: 3, col: 1, row: -1 }])
   })
 
   it('CDC-12: はみ出し有り + status=paused は復元対象として従来通り扱われる', () => {
     const state = makeState({
       status: 'paused',
-      overflowBlock: { value: 4, col: 0 },
+      overflowCells: [{ value: 4, col: 0, row: -1 }],
     })
     const restored = deserializeGameState(serializeGameState(state))
     expect(restored).toEqual(state)
     expect(restored && isResumableStatus(restored.status)).toBe(true)
   })
 
-  it('CDC-13: GAME_STATE_FORMAT_VERSION は 2 のまま据え置かれる', () => {
-    expect(GAME_STATE_FORMAT_VERSION).toBe(2)
+  it('CDC-13: GAME_STATE_FORMAT_VERSION は 3 (Issue #110 でピース化)', () => {
+    expect(GAME_STATE_FORMAT_VERSION).toBe(3)
+  })
+
+  it('CDC-14a: row=-rows-1 は全体が null になる (はみ出し行の下限, PR #127 レビュー)', () => {
+    // makeState の rows=4。正規のはみ出し行は -rows 以上であり、それより
+    // 深い行を受理すると findClearablePositions がその行から走査して
+    // 凍結しうるため弾く。
+    expect(
+      deserializeGameState(encodeWithOverflow([{ value: 3, col: 1, row: -5 }]))
+    ).toBeNull()
+    expect(
+      deserializeGameState(
+        encodeWithOverflow([{ value: 3, col: 1, row: -100000000 }])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-14b: row=-rows (下限ちょうど) は受理される', () => {
+    const restored = deserializeGameState(
+      encodeWithOverflow([{ value: 3, col: 1, row: -4 }])
+    )
+    expect(restored?.overflowCells).toEqual([{ value: 3, col: 1, row: -4 }])
+  })
+
+  it('CDC-14c: overflowCells の件数は cols*rows が上限 (上限ちょうどは受理、上限+1 は null)', () => {
+    // makeState は cols=3, rows=4 で上限 12。(col, row) の組は
+    // row -1..-4 × col 0..2 の 12 通りが最大で、13 件目は行の下限も
+    // 越えるため、件数上限と合わせて全体が null になることを固定する。
+    const atCap: { value: number; col: number; row: number }[] = []
+    for (let row = -1; row >= -4; row--) {
+      for (let col = 0; col < 3; col++) {
+        atCap.push({ value: (atCap.length % 7) + 1, col, row })
+      }
+    }
+    expect(atCap).toHaveLength(12)
+    const restored = deserializeGameState(encodeWithOverflow(atCap))
+    expect(restored?.overflowCells).toHaveLength(12)
+    expect(
+      deserializeGameState(
+        encodeWithOverflow([...atCap, { value: 1, col: 0, row: -5 }])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-15: overflowCells と overflowBlock の混在では overflowCells が勝つ (PR #127 レビュー)', () => {
+    // 混在ペイロードは手作りでしか起きない (正規の v2 セーブは
+    // overflowCells を持たない)。現行形式の overflowCells を優先し、
+    // overflowBlock は無視されることを固定する。
+    const state = {
+      ...makeState(),
+      overflowCells: [{ value: 3, col: 2, row: -1 }],
+      overflowBlock: { value: 6, col: 1 },
+    }
+    const restored = deserializeGameState(
+      encodeRaw({ v: GAME_STATE_FORMAT_VERSION, state })
+    )
+    expect(restored?.overflowCells).toEqual([{ value: 3, col: 2, row: -1 }])
+    expect(restored && 'overflowBlock' in restored).toBe(false)
+  })
+})
+
+/**
+ * 旧形式 (v2) の移行 (Issue #110)。
+ *
+ * v2 のセーブ / URL は破棄せず、読み込み時に新形式へ移行する:
+ * 数値の Next キュー → 1 セルピース、単一 overflowBlock → row -1 の
+ * はみ出しセル、cells を持たない fallingBlock → そのまま (読み出し側が
+ * 1 セルピースとして解釈する)。
+ */
+describe('gameStateCodec の旧形式 v2 移行 (Issue #110)', () => {
+  it('MIG-01: v2 の数値キュー [3, 5] は 1 セルピースのキューへ移行される', () => {
+    const legacy = { ...makeState(), nextBlocks: [3, 5] }
+    const restored = deserializeGameState(encodeRaw({ v: 2, state: legacy }))
+    expect(restored?.nextBlocks).toEqual([
+      singleCellPiece(3),
+      singleCellPiece(5),
+    ])
+  })
+
+  it('MIG-02: v2 の overflowBlock={value:3, col:2} は row -1 のはみ出しセルへ移行される', () => {
+    const legacy = { ...makeState(), overflowBlock: { value: 3, col: 2 } }
+    const restored = deserializeGameState(encodeRaw({ v: 2, state: legacy }))
+    expect(restored?.overflowCells).toEqual([{ value: 3, col: 2, row: -1 }])
+    expect(restored && 'overflowBlock' in restored).toBe(false)
+  })
+
+  it('MIG-03: v2 の fallingBlock (cells 無し) は cells を持たないまま復元される', () => {
+    const legacy = {
+      ...makeState(),
+      fallingBlock: { value: 4, col: 1, row: -2, velocity: 0 },
+    }
+    const restored = deserializeGameState(encodeRaw({ v: 2, state: legacy }))
+    expect(restored?.fallingBlock).toEqual({
+      value: 4,
+      col: 1,
+      row: -2,
+      velocity: 0,
+    })
+  })
+
+  it('MIG-04: v2 でも不正な overflowBlock (value=0) は全体が null になる', () => {
+    const legacy = { ...makeState(), overflowBlock: { value: 0, col: 1 } }
+    expect(
+      deserializeGameState(encodeRaw({ v: 2, state: legacy }))
+    ).toBeNull()
+  })
+})
+
+/**
+ * ピース形式の検証と移行の詳細 (Issue #110)。
+ *
+ * キュー / 落下ピースのセル集合検証 (形状・セル数・アンカー・値域・
+ * オフセット域) と、v3 エンベロープ内での旧要素の寛容な受理
+ * (CDC-M5 / M6 は意図的な lenient-decode の固定)、3 形式同時移行。
+ */
+describe('gameStateCodec のピース検証 (Issue #110)', () => {
+  /** v3 エンベロープに任意の nextBlocks を差し込んでエンコードする。 */
+  function encodeWithQueue(nextBlocks: unknown): string {
+    const state = { ...makeState(), nextBlocks }
+    return encodeRaw({ v: GAME_STATE_FORMAT_VERSION, state })
+  }
+
+  /** v3 エンベロープに任意の fallingBlock を差し込んでエンコードする。 */
+  function encodeWithFalling(fallingBlock: unknown): string {
+    const state = { ...makeState(), fallingBlock }
+    return encodeRaw({ v: GAME_STATE_FORMAT_VERSION, state })
+  }
+
+  it('CDC-M1: falling L + 同列 2 はみ出し + キュー [straight, j] の複合局面が往復で同一', () => {
+    const state = makeState({
+      cols: 5,
+      rows: 10,
+      board: emptyBoard(10, 5),
+      fallingBlock: {
+        value: 2,
+        col: 2,
+        row: 3.5,
+        velocity: 0.5,
+        cells: [
+          { value: 2, dCol: 0, dRow: 0 },
+          { value: 3, dCol: 0, dRow: 1 },
+          { value: 4, dCol: 1, dRow: 1 },
+        ],
+      },
+      overflowCells: [
+        { value: 5, col: 2, row: -2 },
+        { value: 6, col: 2, row: -1 },
+      ],
+      nextBlocks: [
+        {
+          shape: 'straight',
+          cells: [
+            { value: 5, dCol: 0, dRow: 0 },
+            { value: 6, dCol: 1, dRow: 0 },
+            { value: 7, dCol: 2, dRow: 0 },
+          ],
+        },
+        {
+          shape: 'j',
+          cells: [
+            { value: 1, dCol: 0, dRow: 0 },
+            { value: 2, dCol: 0, dRow: 1 },
+            { value: 3, dCol: -1, dRow: 1 },
+          ],
+        },
+      ],
+    })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+  })
+
+  it('CDC-M2a: 未知の形状名 (t) のキューピースは全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          { shape: 't', cells: [{ value: 1, dCol: 0, dRow: 0 }] },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2b: オフセットが重複するキューピースは全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          {
+            shape: 'domino',
+            cells: [
+              { value: 1, dCol: 1, dRow: 0 },
+              { value: 2, dCol: 1, dRow: 0 },
+            ],
+          },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2c: アンカーセル (0,0) を含まないキューピースは全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          {
+            shape: 'domino',
+            cells: [
+              { value: 1, dCol: 1, dRow: 0 },
+              { value: 2, dCol: 2, dRow: 0 },
+            ],
+          },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2d: アンカーセルが 2 つあるキューピースは全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          {
+            shape: 'l',
+            cells: [
+              { value: 1, dCol: 0, dRow: 0 },
+              { value: 2, dCol: 0, dRow: 0 },
+              { value: 3, dCol: 1, dRow: 0 },
+            ],
+          },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2e: 形状とセル数が一致しないキューピース (domino に 3 セル) は全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          {
+            shape: 'domino',
+            cells: [
+              { value: 1, dCol: 0, dRow: 0 },
+              { value: 2, dCol: 1, dRow: 0 },
+              { value: 3, dCol: 2, dRow: 0 },
+            ],
+          },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2f: 形状とセル数が一致しないキューピース (single に 2 セル) は全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          {
+            shape: 'single',
+            cells: [
+              { value: 1, dCol: 0, dRow: 0 },
+              { value: 2, dCol: 1, dRow: 0 },
+            ],
+          },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2g: セル値 8 のキューピースは全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          { shape: 'single', cells: [{ value: 8, dCol: 0, dRow: 0 }] },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2h: オフセット成分 3 のキューピースは全体が null (許容域は -2..2)', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          {
+            shape: 'domino',
+            cells: [
+              { value: 1, dCol: 0, dRow: 0 },
+              { value: 2, dCol: 3, dRow: 0 },
+            ],
+          },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M2i: 非整数オフセットのキューピースは全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithQueue([
+          {
+            shape: 'domino',
+            cells: [
+              { value: 1, dCol: 0, dRow: 0 },
+              { value: 2, dCol: 0.5, dRow: 0 },
+            ],
+          },
+          singleCellPiece(1),
+        ])
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M3a: オフセットが重複する falling cells は全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithFalling({
+          value: 1,
+          col: 1,
+          row: 0,
+          velocity: 0,
+          cells: [
+            { value: 1, dCol: 0, dRow: 0 },
+            { value: 2, dCol: 0, dRow: 0 },
+          ],
+        })
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M3b: アンカーセルを欠く falling cells は全体が null', () => {
+    expect(
+      deserializeGameState(
+        encodeWithFalling({
+          value: 1,
+          col: 1,
+          row: 0,
+          velocity: 0,
+          cells: [
+            { value: 1, dCol: 1, dRow: 0 },
+            { value: 2, dCol: 2, dRow: 0 },
+          ],
+        })
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M3c: 4 セルの falling cells は全体が null (上限 3 セル)', () => {
+    expect(
+      deserializeGameState(
+        encodeWithFalling({
+          value: 1,
+          col: 1,
+          row: 0,
+          velocity: 0,
+          cells: [
+            { value: 1, dCol: 0, dRow: 0 },
+            { value: 2, dCol: 1, dRow: 0 },
+            { value: 3, dCol: 0, dRow: 1 },
+            { value: 4, dCol: 1, dRow: 1 },
+          ],
+        })
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M4: falling の value はアンカーセルの値が正で、ペイロードの value は上書きされる', () => {
+    const restored = deserializeGameState(
+      encodeWithFalling({
+        value: 5,
+        col: 1,
+        row: 0,
+        velocity: 0,
+        cells: [
+          { value: 3, dCol: 0, dRow: 0 },
+          { value: 2, dCol: 0, dRow: 1 },
+          { value: 4, dCol: 1, dRow: 1 },
+        ],
+      })
+    )
+    expect(restored?.fallingBlock?.value).toBe(3)
+    expect(restored?.fallingBlock?.cells).toEqual([
+      { value: 3, dCol: 0, dRow: 0 },
+      { value: 2, dCol: 0, dRow: 1 },
+      { value: 4, dCol: 1, dRow: 1 },
+    ])
+  })
+
+  it('CDC-M7a: falling のセルが左壁の外 (col 0 + dCol -1) なら全体が null (PR #127 レビュー)', () => {
+    // col とオフセットが個別には妥当でも、絶対位置が盤外のピースは
+    // 着地できずソフトロックするため弾く。
+    expect(
+      deserializeGameState(
+        encodeWithFalling({
+          value: 1,
+          col: 0,
+          row: 0,
+          velocity: 0,
+          cells: [
+            { value: 1, dCol: 0, dRow: 0 },
+            { value: 2, dCol: -1, dRow: 0 },
+          ],
+        })
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M7b: falling のセルが右壁の外 (col=cols-1 + dCol 1) なら全体が null', () => {
+    // makeState の cols=3。
+    expect(
+      deserializeGameState(
+        encodeWithFalling({
+          value: 1,
+          col: 2,
+          row: 0,
+          velocity: 0,
+          cells: [
+            { value: 1, dCol: 0, dRow: 0 },
+            { value: 2, dCol: 1, dRow: 0 },
+          ],
+        })
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M7c: 両壁に張り付くピース (左端 straight / 右端 j) は受理される', () => {
+    const straight = deserializeGameState(
+      encodeWithFalling({
+        value: 1,
+        col: 0,
+        row: 1,
+        velocity: 0,
+        cells: [
+          { value: 1, dCol: 0, dRow: 0 },
+          { value: 2, dCol: 1, dRow: 0 },
+          { value: 3, dCol: 2, dRow: 0 },
+        ],
+      })
+    )
+    expect(straight?.fallingBlock?.cells).toHaveLength(3)
+    const j = deserializeGameState(
+      encodeWithFalling({
+        value: 1,
+        col: 2,
+        row: 0,
+        velocity: 0,
+        cells: [
+          { value: 1, dCol: 0, dRow: 0 },
+          { value: 2, dCol: 0, dRow: 1 },
+          { value: 3, dCol: -1, dRow: 1 },
+        ],
+      })
+    )
+    expect(j?.fallingBlock?.cells).toHaveLength(3)
+  })
+
+  it('CDC-M7d: falling のセル行が盤面の下 (row + dRow >= rows) なら全体が null', () => {
+    // makeState の rows=4。アンカー行 3 は妥当でも dRow 1 のセルは行 4。
+    expect(
+      deserializeGameState(
+        encodeWithFalling({
+          value: 1,
+          col: 1,
+          row: 3,
+          velocity: 0,
+          cells: [
+            { value: 1, dCol: 0, dRow: 0 },
+            { value: 2, dCol: 0, dRow: 1 },
+          ],
+        })
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M7e: falling のセル行が下限未満 (row + dRow < MIN_FALLING_ROW) なら全体が null', () => {
+    // アンカー行 -4 (= SPAWN_ROW - 2, 下限ちょうど) でも dRow -1 の
+    // セルは行 -5 になり、アンカー行と同じ下限で弾く。
+    expect(
+      deserializeGameState(
+        encodeWithFalling({
+          value: 1,
+          col: 1,
+          row: -4,
+          velocity: 0,
+          cells: [
+            { value: 1, dCol: 0, dRow: 0 },
+            { value: 2, dCol: 0, dRow: -1 },
+          ],
+        })
+      )
+    ).toBeNull()
+  })
+
+  it('CDC-M5 (意図的な固定): v3 エンベロープでも数値キュー要素は 1 セルピースとして復元される', () => {
+    // Deliberate pin (CDC-M5): validateQueuedPiece はバージョンによらず
+    // 数値要素を singleCellPiece へ移行する寛容なデコードが現行仕様。
+    // v3 だからといって数値要素を弾く厳格化は行われていないことを固定する。
+    const state = { ...makeState(), nextBlocks: [3, 5] }
+    const restored = deserializeGameState(
+      encodeRaw({ v: GAME_STATE_FORMAT_VERSION, state })
+    )
+    expect(restored?.nextBlocks).toEqual([
+      singleCellPiece(3),
+      singleCellPiece(5),
+    ])
+  })
+
+  it('CDC-M6 (意図的な固定): 形状名とオフセット形が一致しないキューピースもセル数だけ見て受理される', () => {
+    // Deliberate pin (CDC-M6): 検証は「セル数が形状定義と一致すること」
+    // までで、オフセットの形そのもの (straight なのに L 形) は照合しない
+    // 寛容なデコードが現行仕様。そのまま受理されることを固定する。
+    const oddPiece = {
+      shape: 'straight',
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 4, dCol: 1, dRow: 1 },
+      ],
+    }
+    const restored = deserializeGameState(
+      encodeWithQueue([oddPiece, singleCellPiece(1)])
+    )
+    expect(restored?.nextBlocks[0]).toEqual(oddPiece)
+  })
+
+  it('MIG-M1: v2 の数値キュー + overflowBlock + cells 無し fallingBlock が 1 つの局面で同時に移行される', () => {
+    const legacy = {
+      ...makeState(),
+      nextBlocks: [3, 5],
+      overflowBlock: { value: 6, col: 1 },
+      fallingBlock: { value: 4, col: 1, row: -2, velocity: 0 },
+    }
+    const restored = deserializeGameState(encodeRaw({ v: 2, state: legacy }))
+    expect(restored).not.toBeNull()
+    // 数値キュー → 1 セルピース。
+    expect(restored?.nextBlocks).toEqual([
+      singleCellPiece(3),
+      singleCellPiece(5),
+    ])
+    // 単一はみ出し → row -1 のはみ出しセル。
+    expect(restored?.overflowCells).toEqual([{ value: 6, col: 1, row: -1 }])
+    // cells 無し fallingBlock は cells を持たないまま。
+    expect(restored?.fallingBlock).toEqual({
+      value: 4,
+      col: 1,
+      row: -2,
+      velocity: 0,
+    })
+    // 旧キー overflowBlock は復元結果に残らない。
+    expect(restored && 'overflowBlock' in restored).toBe(false)
   })
 })
 

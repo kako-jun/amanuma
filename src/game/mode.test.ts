@@ -11,7 +11,7 @@ import {
   type GameState,
 } from '../types/GameState'
 import type { PuzzleDefinition } from '../types/Puzzle'
-import { OVERFLOW_POSITION_KEY } from './board'
+import { overflowPositionKey } from './board'
 import { runChain } from './ChainRunner'
 import {
   advanceElapsedMs,
@@ -167,9 +167,12 @@ describe('is777Clear (Issue #108)', () => {
       '.....',
       '.....',
     ])
-    s.overflowBlock = { value: 7, col: 2 }
+    s.overflowCells = [{ value: 7, col: 2, row: -1 }]
     expect(
-      is777Clear(s, new Set([OVERFLOW_POSITION_KEY, key(0, 2), key(1, 2)]))
+      is777Clear(
+        s,
+        new Set([overflowPositionKey(2, -1), key(0, 2), key(1, 2)])
+      )
     ).toBe(true)
   })
 
@@ -246,10 +249,10 @@ describe('is777Clear 追加観点 (TD108, Issue #108)', () => {
     const rows = [...empty]
     rows[0] = '..7..'
     const s = stateWith(rows)
-    s.overflowBlock = { value: 7, col: 2 }
-    expect(is777Clear(s, new Set([OVERFLOW_POSITION_KEY, key(0, 2)]))).toBe(
-      false
-    )
+    s.overflowCells = [{ value: 7, col: 2, row: -1 }]
+    expect(
+      is777Clear(s, new Set([overflowPositionKey(2, -1), key(0, 2)]))
+    ).toBe(false)
   })
 
   it('TD108-777-07b: はみ出しの列が盤面の 7 の列とずれていれば false', () => {
@@ -257,9 +260,12 @@ describe('is777Clear 追加観点 (TD108, Issue #108)', () => {
     rows[0] = '..7..'
     rows[1] = '..7..'
     const s = stateWith(rows)
-    s.overflowBlock = { value: 7, col: 3 }
+    s.overflowCells = [{ value: 7, col: 3, row: -1 }]
     expect(
-      is777Clear(s, new Set([OVERFLOW_POSITION_KEY, key(0, 2), key(1, 2)]))
+      is777Clear(
+        s,
+        new Set([overflowPositionKey(3, -1), key(0, 2), key(1, 2)])
+      )
     ).toBe(false)
   })
 
@@ -268,9 +274,12 @@ describe('is777Clear 追加観点 (TD108, Issue #108)', () => {
     rows[0] = '..7..'
     rows[1] = '..7..'
     const s = stateWith(rows)
-    s.overflowBlock = { value: 3, col: 2 }
+    s.overflowCells = [{ value: 3, col: 2, row: -1 }]
     expect(
-      is777Clear(s, new Set([OVERFLOW_POSITION_KEY, key(0, 2), key(1, 2)]))
+      is777Clear(
+        s,
+        new Set([overflowPositionKey(2, -1), key(0, 2), key(1, 2)])
+      )
     ).toBe(false)
   })
 
@@ -278,9 +287,12 @@ describe('is777Clear 追加観点 (TD108, Issue #108)', () => {
     const rows = [...empty]
     rows[0] = '..77.'
     const s = stateWith(rows)
-    s.overflowBlock = { value: 7, col: 2 }
+    s.overflowCells = [{ value: 7, col: 2, row: -1 }]
     expect(
-      is777Clear(s, new Set([OVERFLOW_POSITION_KEY, key(0, 2), key(0, 3)]))
+      is777Clear(
+        s,
+        new Set([overflowPositionKey(2, -1), key(0, 2), key(0, 3)])
+      )
     ).toBe(false)
   })
 

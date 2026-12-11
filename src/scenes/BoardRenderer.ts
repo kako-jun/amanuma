@@ -32,7 +32,13 @@
 
 import { Container, Graphics, Sprite, Text } from 'pixi.js'
 import type { BlockValue, FallingBlock, GameState } from '../types/GameState'
-import { OVERFLOW_POSITION_KEY } from '../game/board'
+import {
+  decodeOverflowPositionKey,
+  isOverflowPositionKey,
+  overflowCellsOf,
+  overflowPositionKey,
+} from '../game/board'
+import { fallingCells } from '../game/piece'
 import {
   getGlassBlockTexture,
   GLASS_TEXTURE_LOGICAL_SIZE,
@@ -177,6 +183,10 @@ interface FallingVisual {
   y: number
   vx: number
   vy: number
+  /** 現在の追随目標 (アンカーセルの論理位置, px)。着地引き継ぎで
+   * 各セルの目標との差分を求めるために保持する (Issue #110)。 */
+  targetX: number
+  targetY: number
   /**
    * 現在追随中の列のミラー (毎フレーム owner.col から同期)。
    * 着地引き継ぎの列判定には使わない (陳腐化しうるため、判定は
@@ -333,10 +343,11 @@ export class BoardRenderer extends Container {
     this.lastFallingDrawnPosition = null
     this.ghosts = []
     this.lastDrawMs = 0
-    // 盤面セル数 + はみ出しブロック 1 個 + fallingBlock 1 個ぶん
-    // (3 者が同時に存在しうる)。お邪魔ブロック等が増えても
-    // 上限が読みやすいように board セル数を基準にしている。
-    this.ensureTextPool(state.cols * state.rows + 2)
+    // テキストプールは実際に描く数 (占有盤面セル + はみ出し + 落下
+    // ピースのセル + 保留お邪魔) ちょうどまで拡張する (PR #127
+    // レビュー)。盤面寸法からの概算式では、手作り state の多量の
+    // はみ出しで不足し drawBlock がプール外を引いて例外になりうる。
+    this.ensureTextPool(this.requiredTextCount(state))
     this.draw()
   }
 
@@ -371,11 +382,30 @@ export class BoardRenderer extends Container {
   setPendingGarbage(values: readonly BlockValue[]): void {
     this.pendingGarbage = [...values]
     if (this.state) {
-      // 盤面 + はみ出し + falling + 保留分までテキストプールを確保する。
-      this.ensureTextPool(
-        this.state.cols * this.state.rows + 2 + this.pendingGarbage.length
-      )
+      // 保留分を含めた実際の描画数までテキストプールを確保する。
+      this.ensureTextPool(this.requiredTextCount(this.state))
     }
+  }
+
+  /**
+   * このフレームに数字テキストが必要な数 (PR #127 レビュー)。
+   *
+   * drawBlock の呼び出し回数そのもの: 占有盤面セル + 保留お邪魔 +
+   * はみ出しセル + 落下ピースの全セル。プールはこの数ちょうどまで
+   * 拡張すれば不足しない (ゴースト・残像は drawBlockShape で
+   * テキストを使わない)。
+   */
+  private requiredTextCount(state: GameState): number {
+    let count = this.pendingGarbage.length + overflowCellsOf(state).length
+    for (const row of state.board) {
+      for (const cell of row) {
+        if (cell !== null) count++
+      }
+    }
+    if (state.fallingBlock !== null) {
+      count += fallingCells(state.fallingBlock).length
+    }
+    return count
   }
 
   /**
@@ -443,17 +473,22 @@ export class BoardRenderer extends Container {
     const { cellSize } = this.options
     const nowMs = this.now()
     for (const key of positions) {
-      // はみ出しブロック (Issue #71) は盤面外キーで通知される。
-      // 対象セルの値・描画位置は overflowBlock から確定する。
-      if (key === OVERFLOW_POSITION_KEY) {
-        const overflow = state.overflowBlock ?? null
-        if (overflow === null) continue
+      // はみ出しセル (Issue #71 / #110) は盤面外キーで通知される。
+      // 対象セルの値・描画位置は overflowCells から確定する。
+      if (isOverflowPositionKey(key)) {
+        const { col, row } = decodeOverflowPositionKey(key)
+        const overflow = overflowCellsOf(state).find(
+          o => o.col === col && o.row === row
+        )
+        if (overflow === undefined) continue
         const visual = this.visuals.get(key)
         this.ghosts.push({
           cx: visual
             ? visual.x + cellSize / 2
             : overflow.col * cellSize + cellSize / 2,
-          cy: visual ? visual.y + cellSize / 2 : -cellSize / 2,
+          cy: visual
+            ? visual.y + cellSize / 2
+            : overflow.row * cellSize + cellSize / 2,
           value: overflow.value,
           startMs: nowMs,
           phase: key * 1.37,
@@ -487,6 +522,11 @@ export class BoardRenderer extends Container {
     const state = this.state
     if (!state) return
 
+    // setState を経ずに state が書き換えられた場合 (手作り state の
+    // はみ出し追加など) でもプール不足で例外にしないよう、描画の
+    // たびに実際の必要数まで拡張する (PR #127 レビュー)。
+    this.ensureTextPool(this.requiredTextCount(state))
+
     const { cellSize } = this.options
     const nowMs = this.now()
     const dtSec =
@@ -510,9 +550,13 @@ export class BoardRenderer extends Container {
     // だけが作る。重力で下へ動いたブロックは旧セルの visual がここで
     // 落ち、着地セルで新規 visual が生まれる (spawnCellVisual)。
     for (const key of this.visuals.keys()) {
-      // はみ出しブロックの visual は盤面セルではないため個別に掃除する。
-      if (key === OVERFLOW_POSITION_KEY) {
-        if (!state.overflowBlock) this.visuals.delete(key)
+      // はみ出しセルの visual は盤面セルではないため個別に掃除する。
+      if (isOverflowPositionKey(key)) {
+        const { col, row } = decodeOverflowPositionKey(key)
+        const exists = overflowCellsOf(state).some(
+          o => o.col === col && o.row === row
+        )
+        if (!exists) this.visuals.delete(key)
         continue
       }
       const r = Math.floor(key / state.cols)
@@ -600,18 +644,17 @@ export class BoardRenderer extends Container {
       textIndex++
     }
 
-    // はみ出しブロック (Issue #71): 満杯列の上 (row -1 = 水面より上) に
-    // 乗った 1 個を、積みブロックと同じバネ補間で描く。水面ラインより上に
+    // はみ出しセル (Issue #71 / #110): 満杯列の上 (row <= -1 = 水面より上)
+    // に乗ったセルを、積みブロックと同じバネ補間で描く。水面ラインより上に
     // 見えること自体が「ここから上がアウト」の視覚キューになる。保留お邪魔
-    // も同じ row -1 に描かれるため、保留より後 (手前) に描いて、同列に
+    // も同じ row -1 帯に描かれるため、保留より後 (手前) に描いて、同列に
     // 保留の先頭段があってもはみ出しの値・存在が隠れないようにする。
-    const overflow = state.overflowBlock ?? null
-    if (overflow) {
-      const key = OVERFLOW_POSITION_KEY
+    for (const overflow of overflowCellsOf(state)) {
+      const key = overflowPositionKey(overflow.col, overflow.row)
       const targetX =
         overflow.col * cellSize +
-        this.computeShakeOffset(-1, overflow.col, nowMs)
-      const targetY = -cellSize
+        this.computeShakeOffset(overflow.row, overflow.col, nowMs)
+      const targetY = overflow.row * cellSize
       let visual = this.visuals.get(key)
       if (!visual) {
         visual = this.spawnCellVisual(overflow.col, targetX, targetY)
@@ -655,6 +698,8 @@ export class BoardRenderer extends Container {
           y: targetY,
           vx: 0,
           vy: 0,
+          targetX,
+          targetY,
           col: falling.col,
           phase: nowMs * 0.001,
           history: [],
@@ -663,6 +708,8 @@ export class BoardRenderer extends Container {
         }
         this.fallingVisual = fv
       }
+      fv.targetX = targetX
+      fv.targetY = targetY
       // tryMove は同一オブジェクトの col をインプレースで変える。
       // 着地引き継ぎの列判定 (spawnCellVisual) はこのキャッシュではなく
       // fv.owner.col を直接見るため、同期のタイミングには依存しない。
@@ -697,35 +744,51 @@ export class BoardRenderer extends Container {
       const cy = fv.y + cellSize / 2
       fv.history.push({ x: cx, y: cy })
       if (fv.history.length > 12) fv.history.shift()
+      // ピースの全セルを描く (Issue #110)。アンカーの補間位置 + セル
+      // オフセットで各セルを配置し、セルごとの値でガラスブロックを描く。
+      const cells = fallingCells(falling)
       // 描画抑止中 (Issue #103 の飛行引き継ぎ) は残像・本体とも描かない。
       // 補間状態の追随は上で済んでいるため、解除時はその時点の
       // 描画位置にそのまま現れる。
       if (!this.fallingSuppressed) {
-        // 残像 (古い順に薄く)。
+        // 残像 (古い順に薄く)。履歴はアンカー中心なので、セル中心は
+        // オフセットぶんずらす。
         for (let i = 0; i < TRAIL_OFFSETS.length; i++) {
           const idx = fv.history.length - 1 - TRAIL_OFFSETS[i]
           if (idx < 0) continue
           const h = fv.history[idx]
-          this.drawBlockShape(
-            h.x,
-            h.y,
-            cellSize,
-            falling.value,
-            TRAIL_ALPHAS[i]
-          )
+          for (const cell of cells) {
+            this.drawBlockShape(
+              h.x + cell.dCol * cellSize,
+              h.y + cell.dRow * cellSize,
+              cellSize,
+              cell.value,
+              TRAIL_ALPHAS[i]
+            )
+          }
         }
-        this.drawBlock(fv.x + sway, fv.y, falling.value, textIndex)
+        for (const cell of cells) {
+          this.drawBlock(
+            fv.x + sway + cell.dCol * cellSize,
+            fv.y + cell.dRow * cellSize,
+            cell.value,
+            textIndex
+          )
+          textIndex++
+        }
       } else {
-        // 抑止中も textIndex は進める (スロット予約) が、末尾の未使用
-        // テキスト掃除は textIndex 以降しか隠さないため、予約した
+        // 抑止中も textIndex はセルごとに進める (スロット予約) が、末尾の
+        // 未使用テキスト掃除は textIndex 以降しか隠さないため、予約した
         // スロットはここで明示的に隠す。前フレームの数字が残ると
         // 非ガラス経路で二重表示になる。プールが想定より短い場合でも
         // この分岐は安全な no-op になるようガードする (Issue #103
         // レビュー nit-3)。
-        const suppressedText = this.textPool[textIndex]
-        if (suppressedText) suppressedText.visible = false
+        for (let i = 0; i < cells.length; i++) {
+          const suppressedText = this.textPool[textIndex]
+          if (suppressedText) suppressedText.visible = false
+          textIndex++
+        }
       }
-      textIndex++
     } else {
       // 着地したブロックの補間引き継ぎ (spawnCellVisual) は、この draw の
       // 盤面ループ側で既に済んでいる。ここで即座に破棄し、次ブロックの
@@ -1056,25 +1119,41 @@ export class BoardRenderer extends Container {
   ): CellVisual {
     const fv = this.fallingVisual
     // 引き継ぎは「着地した前ブロック」の補間状態からのみ行う。
-    // 現在落下中の別ブロックの補間状態は、同じ列でも対象外 (Issue #68)。
+    // 現在落下中の別ブロックの補間状態は対象外 (Issue #68)。
     const currentFalling = this.state?.fallingBlock ?? null
-    // 列判定はキャッシュした fv.col ではなく owner (FallingBlock 本人) の
-    // 現在の列を見る。tryMove は owner.col をインプレースで書き換えるため
-    // 常に最新であり、最後の描画更新の後に横移動して着地したケースでも
-    // (着地した draw では落下区間が走らず fv.col が陳腐化したままになる)
-    // 引き継ぎが外れない。
-    if (
-      fv &&
-      fv.owner.col === col &&
-      fv.owner !== currentFalling &&
-      Math.abs(fv.y - targetY) < this.options.cellSize * 3
-    ) {
-      return {
-        x: fv.x,
-        y: fv.y,
-        vx: fv.vx,
-        vy: fv.vy,
-        phase: col * 2.39 + targetY * 0.013,
+    // 多セルピース (Issue #110): 着地したピースの各セルは、アンカーの
+    // 補間位置に「自分の目標 − アンカーの着地目標」の差分を足した位置
+    // から引き継ぐ (ピース全体が rigid に沈み込む)。アンカーの着地目標は
+    // 列が owner.col (整数で正確)、行は最後の落下目標を最寄りのセルへ
+    // 丸めたもの (着地時に row は着地行へスナップされるため、最後の
+    // 描画目標との差は 1 セル未満)。
+    // 引き継ぎ先は着地ピースの実セル位置 (アンカー着地目標 + その
+    // セルオフセット) に一致するセルだけに限る (PR #127 レビュー)。
+    // 範囲だけで判定すると、着地フレームにたまたま近傍 (2 セル以内)
+    // へ現れた無関係なセル (重力落下など) まで落下ピースの補間位置・
+    // 速度を引き継いでしまう。1 セルピースではアンカーセル (差分 0)
+    // のみが一致し、従来の引き継ぎと完全に一致する。
+    if (fv && fv.owner !== currentFalling) {
+      const cellSize = this.options.cellSize
+      const anchorTargetX = fv.owner.col * cellSize
+      const anchorTargetY = Math.round(fv.targetY / cellSize) * cellSize
+      const dx = targetX - anchorTargetX
+      const dy = targetY - anchorTargetY
+      // targetX には着水横揺れ (数 px) が乗りうるため、セル単位へ
+      // 丸めてからピースのセルオフセットと照合する。
+      const dCol = Math.round(dx / cellSize)
+      const dRow = Math.round(dy / cellSize)
+      const isPieceCell = fallingCells(fv.owner).some(
+        cell => cell.dCol === dCol && cell.dRow === dRow
+      )
+      if (isPieceCell) {
+        return {
+          x: fv.x + dx,
+          y: fv.y + dy,
+          vx: fv.vx,
+          vy: fv.vy,
+          phase: col * 2.39 + targetY * 0.013,
+        }
       }
     }
     return {

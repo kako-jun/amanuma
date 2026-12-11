@@ -28,6 +28,7 @@ import {
   readGameStateFromUrl,
   toStateQueryParam,
 } from './saveStorage'
+import { singleCellPiece } from '../game/piece'
 
 function emptyBoard(rows: number, cols: number): BoardCell[][] {
   const board: BoardCell[][] = []
@@ -45,7 +46,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     rows: 4,
     board: emptyBoard(4, 3),
     fallingBlock: null,
-    nextBlocks: [1, 2],
+    nextBlocks: [singleCellPiece(1), singleCellPiece(2)],
     score: 0,
     chainCount: 0,
     status: 'playing',
@@ -65,7 +66,7 @@ describe('saveStorage', () => {
 
   describe('localStorage 往復', () => {
     it('save → load で deep-equal、save の戻りは true', () => {
-      const state = makeState({ score: 50, nextBlocks: [4, 1] })
+      const state = makeState({ score: 50, nextBlocks: [singleCellPiece(4), singleCellPiece(1)] })
       expect(saveGameState(state)).toBe(true)
       expect(loadGameState()).toEqual(state)
     })
