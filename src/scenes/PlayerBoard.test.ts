@@ -772,9 +772,13 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     return state
   }
 
-  it('GOV-02 (Issue #83): 盤面の 7 が連鎖で全て消えても cleared にならず、残ったはみ出しで水面ルールの gameover になる', async () => {
+  it('SA-02 (旧 GOV-02, Issue #83 / #148): スコアアタックでは盤面の 7 が連鎖で全て消えても cleared にならず、残ったはみ出しで水面ルールの gameover になる', async () => {
     const onGameOver = vi.fn()
     const state = freshState()
+    // Issue #148: 既定モードが timeAttack に変わったため、この局面の
+    // 意図 (エンドレスでの水面ルール) を保つには scoreAttack を明示する。
+    // 同じ盤面の timeAttack 版は EDGE-03 (PlayerBoard.timeAttack.test.ts)。
+    state.mode = 'scoreAttack'
     state.overflowCells = [{ value: 2, col: 1, row: -1 }]
     // col=1 は満杯 (6 で統一) にして、連鎖の重力でも、はみ出しが沈まず
     // 終端まで残存する前提にする (空列だと沈み込んで解消してしまう)。
@@ -801,9 +805,12 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
   })
 
-  it('GOV-03 (Issue #83): はみ出し 7 が最後の 7 として連鎖消去されても cleared にならず、次スポーンして playing が続く', async () => {
+  it('GOV-03 (Issue #83, #148 で scoreAttack 明示): はみ出し 7 が最後の 7 として連鎖消去されても cleared にならず、次スポーンして playing が続く', async () => {
     const onGameOver = vi.fn()
     const state = freshState()
+    // Issue #148: timeAttack ではこの局面はクリアになる (EDGE-05)。
+    // エンドレスの意図を保つため scoreAttack を明示する。
+    state.mode = 'scoreAttack'
     state.overflowCells = [{ value: 7, col: 1, row: -1 }]
     state.board[0][1] = 7
     state.board[1][1] = 7
@@ -1376,6 +1383,10 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
    */
   function sevenOnlyState(): GameState {
     const state = freshState()
+    // Issue #148: DT-1 の意図は「7 全消しでも終わらないエンドレス」。
+    // 既定モードが timeAttack になったため scoreAttack を明示する
+    // (timeAttack では同じ盤面がクリアになる — 777-03 が固定する)。
+    state.mode = 'scoreAttack'
     state.board[7][2] = 7
     state.board[8][2] = 7
     state.board[9][2] = 7

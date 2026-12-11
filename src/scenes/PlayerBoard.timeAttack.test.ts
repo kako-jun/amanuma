@@ -1,16 +1,26 @@
 /**
- * タイムアタック / スコアアタックの PlayerBoard 統合テスト (Issue #108)。
+ * タイムアタック / スコアアタックの PlayerBoard 統合テスト
+ * (Issue #108、Issue #148 で全面改訂)。
  *
- * - タイムアタック: 777 を形成する消去ステップでランが終了する
+ * Issue #148 の新仕様:
+ * - タイムアタック = お題のゲームそのもの。連鎖 (とお邪魔 settle) が
+ *   解決した時点で盤面 + はみ出しの 7 が 0 になっていればクリア
  *   (status='cleared'、onTimeAttackComplete 発火、次スポーンなし)。
- * - お題モードで同じ消去をしても終了しない (モード直交性)。
- * - 経過時間は playing の間だけ進み、ポーズで止まる。
+ *   ただしシーケンス開始時点で 7 が無かった盤面はクリアにならない
+ *   (ゲート: startChainSequence が固定後に取るスナップショット)。
+ * - 777 (7 の 3 連続特別消去) は通常のゲーム内メカニクスに戻った。
+ *   777 を消しても最後の 7 が残ればランは続くし、連鎖は 777 の
+ *   ステップで打ち切られない。
+ * - スコアアタックはエンドレス: 7 を消し切っても終わらず、終了は
+ *   水面ルールのトップアウトのみ。
  * 連鎖は chainStepDelayMs=0 の DI で即時完了させる (既存テストと同じ流儀)。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Ticker } from 'pixi.js'
 import { PlayerBoard } from './PlayerBoard'
 import { createInitialGameState, type GameState } from '../types/GameState'
+import { countSevens } from '../game/board'
+import { singleCellPiece } from '../game/piece'
 import {
   deserializeGameState,
   serializeGameState,
@@ -25,7 +35,8 @@ const wait = (ms: number): Promise<void> =>
 
 /**
  * col2 の row7/row8 に 7 があり、落下中の 7 が row6 に着地すると
- * 縦に 777 が成立する盤面。
+ * 縦に 777 が成立する盤面。盤面の 7 はこの 3 個だけなので、777 消去は
+ * 同時に「最後の 7 の消去」でもある (777-03 の境界ケース)。
  */
 function sevenSetup(mode: GameState['mode']): GameState {
   const state = createInitialGameState()
@@ -38,17 +49,28 @@ function sevenSetup(mode: GameState['mode']): GameState {
   return state
 }
 
-describe('PlayerBoard のゲームモード (Issue #108)', () => {
+/**
+ * sevenSetup + 離れた位置 (col0 最下段) の 4 個目の 7。777 消去の後も
+ * この 7 が残るため、777 と「最後の 7 の消去」を分離できる (777-01)。
+ */
+function sevenSetupWithSurvivor(mode: GameState['mode']): GameState {
+  const state = sevenSetup(mode)
+  state.board[9][0] = 7
+  return state
+}
+
+describe('PlayerBoard のゲームモード (Issue #148)', () => {
   let pb: PlayerBoard | null = null
   afterEach(() => {
     if (pb && !pb.destroyed) pb.destroy()
     pb = null
   })
 
-  it('TA-01: タイムアタックで 777 を成立させるとランが終了する', async () => {
+  it('TA-01: タイムアタックで最後の 7 を消すとクリアで終了する', async () => {
     const onTimeAttackComplete = vi.fn()
     const onGameOver = vi.fn()
     const state = sevenSetup('timeAttack')
+    state.elapsedMs = 12345 // 経過時間は引き継がれた値から進む。
     pb = new PlayerBoard({ onTimeAttackComplete, onGameOver }, null, {
       rng: () => 0,
       chainStepDelayMs: 0,
@@ -56,21 +78,26 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(10)
+    await wait(20)
 
     expect(state.status).toBe('cleared')
     expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
     expect(onGameOver).not.toHaveBeenCalled()
     // 終了後は次スポーンしない (fallingBlock は消えたまま)。
     expect(state.fallingBlock).toBeNull()
-    // 777 は消えている。
-    expect(state.board[7][2]).toBeNull()
-    expect(state.board[8][2]).toBeNull()
+    // 盤面 + はみ出しの 7 は 0。
+    expect(countSevens(state)).toBe(0)
+    // 消去のスコアは通常通り付く (3 セル・1 段 = 80)。
+    expect(state.score).toBe(80)
+    expect(state.elapsedMs ?? 0).toBeGreaterThanOrEqual(12345)
   })
 
-  it('TA-02: お題モードで同じ 777 消去をしても終了せず、次スポーンして続く', async () => {
+  it('777-03 (境界): sevenSetup では 777 消去がそのまま最後の 7 の消去になるためクリアになる (原因は countSevens===0)', async () => {
+    // 777-01 と対になる境界ケース: このフィクスチャでは 777 の 3 個が
+    // 盤面の全ての 7 なので、クリアの原因は「777 を作ったこと」では
+    // なく「countSevens が 0 になったこと」である。
     const onTimeAttackComplete = vi.fn()
-    const state = sevenSetup('puzzle')
+    const state = sevenSetup('timeAttack')
     pb = new PlayerBoard({ onTimeAttackComplete }, null, {
       rng: () => 0,
       chainStepDelayMs: 0,
@@ -78,14 +105,69 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(10)
+    await wait(20)
 
+    expect(countSevens(state)).toBe(0)
+    expect(state.status).toBe('cleared')
+    expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
+  })
+
+  it('777-01 (分離): 777 を消しても離れた 7 が残ればランは続き、次スポーンする', async () => {
+    const onTimeAttackComplete = vi.fn()
+    const onGameOver = vi.fn()
+    const state = sevenSetupWithSurvivor('timeAttack')
+    pb = new PlayerBoard({ onTimeAttackComplete, onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+
+    pb.update(ticker(16))
+    await wait(20)
+
+    // 777 は消えてスコアが付くが、最後の 7 ではないので終了しない。
+    expect(state.score).toBe(80)
+    expect(countSevens(state)).toBe(1)
+    expect(state.status).toBe('playing')
+    expect(onTimeAttackComplete).not.toHaveBeenCalled()
+    expect(onGameOver).not.toHaveBeenCalled()
+    expect(state.fallingBlock).not.toBeNull()
+  })
+
+  it('777-02: 連鎖は 777 のステップで打ち切られず、後続ステップも実行される', async () => {
+    const onTimeAttackComplete = vi.fn()
+    const state = createInitialGameState()
+    state.mode = 'timeAttack'
+    // 1 段目: col2 の縦 777 (row7-9)。その上の 3 (row6) は 1 段目では
+    // 消えず、重力で最下段へ落ちて (9,3) の 4 と 2 段目を作る。
+    state.board[6][2] = 3
+    state.board[7][2] = 7
+    state.board[8][2] = 7
+    state.board[9][2] = 7
+    state.board[9][3] = 4
+    // 残存する 7 (どちらのステップにも参加しない)。
+    state.board[9][0] = 7
+    // 着地しても自分では消えないブロックで連鎖シーケンスを起動する。
+    state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+    pb = new PlayerBoard({ onTimeAttackComplete }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+
+    pb.update(ticker(16))
+    await wait(30)
+
+    // 両ステップが実行された: 1 段目 3*10+1*50=80、2 段目 2*10+2*50=120。
+    expect(state.chainCount).toBe(2)
+    expect(state.score).toBe(200)
+    expect(countSevens(state)).toBe(1)
     expect(state.status).toBe('playing')
     expect(onTimeAttackComplete).not.toHaveBeenCalled()
     expect(state.fallingBlock).not.toBeNull()
   })
 
-  it('TA-03: スコアアタックで 777 消去をしても終了しない (エンドレス)', async () => {
+  it('SA-01: スコアアタックで全ての 7 を消してもランは終わらず、次スポーンして続く', async () => {
     const onTimeAttackComplete = vi.fn()
     const state = sevenSetup('scoreAttack')
     pb = new PlayerBoard({ onTimeAttackComplete }, null, {
@@ -95,19 +177,42 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(10)
+    await wait(20)
 
+    expect(countSevens(state)).toBe(0)
     expect(state.status).toBe('playing')
     expect(onTimeAttackComplete).not.toHaveBeenCalled()
     expect(state.fallingBlock).not.toBeNull()
   })
 
-  it('TA-04: タイムアタックで 777 でない消去では終了しない', async () => {
+  it('TA-03: 時間が経つだけではタイムアタックは終わらない', async () => {
     const onTimeAttackComplete = vi.fn()
     const state = createInitialGameState()
     state.mode = 'timeAttack'
-    // 3+4 の通常消去が着地で成立する盤面。
+    state.board[9][4] = 7 // 消されない 7。
+    state.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
+    pb = new PlayerBoard({ onTimeAttackComplete }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+
+    for (let i = 0; i < 10; i++) {
+      pb.update(ticker(60000))
+      await wait(5)
+    }
+
+    expect(state.status).toBe('playing')
+    expect(onTimeAttackComplete).not.toHaveBeenCalled()
+    expect(state.elapsedMs).toBe(600000)
+  })
+
+  it('TA-04: スコアが伸びるだけ (7 でない合計 7 消去 + 残存 7) では終わらない', async () => {
+    const onTimeAttackComplete = vi.fn()
+    const state = createInitialGameState()
+    state.mode = 'timeAttack'
     state.board[9][0] = 3
+    state.board[9][4] = 7 // 残存する 7 (消去に参加しない)。
     state.fallingBlock = { value: 4, col: 1, row: 9, velocity: 0 }
     pb = new PlayerBoard({ onTimeAttackComplete }, null, {
       rng: () => 0,
@@ -116,11 +221,13 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(10)
+    await wait(20)
 
+    expect(state.score).toBeGreaterThan(0)
+    expect(countSevens(state)).toBe(1)
     expect(state.status).toBe('playing')
     expect(onTimeAttackComplete).not.toHaveBeenCalled()
-    expect(state.score).toBeGreaterThan(0)
+    expect(state.fallingBlock).not.toBeNull()
   })
 
   /** 1 段目 (3+4) の重力で縦 777 が揃い、2 段目で初めて 777 になる盤面。 */
@@ -161,9 +268,9 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
   }
 
   /**
-   * お邪魔 settle で 777 が成立する盤面 (TD108-VS-02 の単盤版)。
+   * お邪魔 settle で最後の 7 が消える盤面 (EDGE-06B)。
    * col2 は 7,7,3,(空),7。値 4 のお邪魔が col3 の row7 に落ちると
-   * row7 の 3+4 が消え、重力で col2 の 7 が縦に 3 つ揃う。
+   * row7 の 3+4 が消え、重力で col2 の 7 が縦に 3 つ揃って消える。
    * 自分の落下ブロック (col4 の 1) 自体は消去を起こさない。
    */
   function garbage777Setup(mode: GameState['mode']): GameState {
@@ -178,7 +285,7 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     return state
   }
 
-  it('TD108-777-01: 777 が連鎖 2 段目で初めて成立してもランが終了する', async () => {
+  it('TD108-777-01 (改訂): 最後の 7 が連鎖 2 段目で初めて消えてもクリアになる', async () => {
     const onTimeAttackComplete = vi.fn()
     const onGameOver = vi.fn()
     const state = chain777Setup('timeAttack')
@@ -197,11 +304,11 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     expect(state.chainCount).toBe(2)
     // スコアは両ステップ分: 1 段目 2*10+1*50=70、2 段目 3*10+2*50=130。
     expect(state.score).toBe(200)
-    // 3 段目には進まず、次スポーンもしない。
+    // 次スポーンはしない。
     expect(state.fallingBlock).toBeNull()
   })
 
-  it('TD108-777-02: 777 と水面超過が同じ連鎖で起きると 777 達成が優先される', async () => {
+  it('EDGE-03 (旧 TD108-777-02): クリアは水面ルールより優先される (全 7 消去 + はみ出し残存でも cleared)', async () => {
     const onTimeAttackComplete = vi.fn()
     const onGameOver = vi.fn()
     const state = overflowSevenSetup('timeAttack')
@@ -221,10 +328,11 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     expect(state.overflowCells).toEqual([{ value: 2, col: 0, row: -1 }])
   })
 
-  it('TD108-777-03: 777 でない消去 + 残るはみ出しでは gameover になる', async () => {
+  it('TA-05 (旧 TD108-TIME-03): 7 が残るタイムアタックのトップアウトは gameover で、クリアにはならない', async () => {
     const onTimeAttackComplete = vi.fn()
     const onGameOver = vi.fn()
     const state = nonSevenOverflowSetup('timeAttack')
+    state.board[0][2] = 7 // 残存する 7 (重力で最下段へ落ちるが消えない)。
     pb = new PlayerBoard({ onTimeAttackComplete, onGameOver }, null, {
       rng: () => 0,
       chainStepDelayMs: 0,
@@ -234,12 +342,17 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     pb.update(ticker(16))
     await wait(20)
 
+    expect(countSevens(state)).toBe(1)
     expect(state.status).toBe('gameover')
     expect(onGameOver).toHaveBeenCalledTimes(1)
     expect(onTimeAttackComplete).not.toHaveBeenCalled()
+    // 経過時間は gameover の瞬間に凍結される。
+    const frozen = state.elapsedMs
+    pb.update(ticker(1000))
+    expect(state.elapsedMs).toBe(frozen)
   })
 
-  it('TD108-777-10: スコアアタックはトップアウトでランが終了する', async () => {
+  it('SA-02 (変種, 旧 TD108-777-10): スコアアタックは 777 消去 + はみ出し残存でトップアウトする', async () => {
     const onTimeAttackComplete = vi.fn()
     const onGameOver = vi.fn()
     const state = overflowSevenSetup('scoreAttack')
@@ -252,29 +365,14 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     pb.update(ticker(16))
     await wait(20)
 
-    // 777 は消えるがランは終わらず、残ったはみ出しで gameover。
+    // 7 は全て消えるがランは終わらず、残ったはみ出しで gameover。
+    expect(countSevens(state)).toBe(0)
     expect(state.status).toBe('gameover')
     expect(onGameOver).toHaveBeenCalledTimes(1)
     expect(onTimeAttackComplete).not.toHaveBeenCalled()
   })
 
-  it('TD108-777-11: お題モードで 777 消去 + はみ出しが残れば gameover になる', async () => {
-    const onGameOver = vi.fn()
-    const state = overflowSevenSetup('puzzle')
-    pb = new PlayerBoard({ onGameOver }, null, {
-      rng: () => 0,
-      chainStepDelayMs: 0,
-    })
-    pb.initWithState(state)
-
-    pb.update(ticker(16))
-    await wait(20)
-
-    expect(state.status).toBe('gameover')
-    expect(onGameOver).toHaveBeenCalledTimes(1)
-  })
-
-  it('TD108-VS-02 (単盤版): 保留お邪魔の settle 連鎖で 777 が成立すると終了する', async () => {
+  it('EDGE-06B (旧 TD108-VS-02 単盤版): お邪魔 settle の連鎖で最後の 7 が消えるとクリアになる', async () => {
     const onTimeAttackComplete = vi.fn()
     const onGameOver = vi.fn()
     const state = garbage777Setup('timeAttack')
@@ -290,12 +388,194 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     pb.update(ticker(16))
     await wait(30)
 
+    expect(countSevens(state)).toBe(0)
     expect(state.status).toBe('cleared')
     expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
     expect(onGameOver).not.toHaveBeenCalled()
   })
 
-  it('TD108-SER-05: 再開したタイムアタック state で 777 を達成でき、経過時間を引き継ぐ', async () => {
+  // 注 (Issue #148 テスト設計 EDGE-06): 本テストは設計通りの期待値で
+  // 書かれているが、現行の production 実装では失敗する。
+  // PlayerBoard.startChainSequence は finishTimeAttackIfCleared を
+  // 自連鎖の直後 (settlePendingGarbage より前) にも呼ぶため、自連鎖で
+  // 一時的に 7 が 0 になった時点でクリアが確定し、お邪魔の 7 は
+  // 盤面に落ちない。「確定盤面でのみ判定する」という設計と実装の
+  // 乖離であり、テスト側では回避せず production 側の判断を仰ぐ。
+  it('EDGE-06A: 自連鎖で一時的に 7 が 0 になっても、settle で 7 のお邪魔が落ちればクリアにならない (確定盤面でのみ判定)', async () => {
+    const onTimeAttackComplete = vi.fn()
+    const state = createInitialGameState()
+    state.mode = 'timeAttack'
+    // 盤面の 7 は col2 の縦 777 だけ。自連鎖で全て消える。
+    state.board[7][2] = 7
+    state.board[8][2] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+    pb = new PlayerBoard({ onTimeAttackComplete }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+    // 保留お邪魔に値 7 を直接積む (VS109-05 と同じ private キュー方式)。
+    // settle で col0 の最下段へ落ち、確定盤面には 7 が 1 個残る。
+    ;(pb as unknown as { pendingGarbageIn: number[] }).pendingGarbageIn = [7]
+
+    pb.update(ticker(16))
+    await wait(30)
+
+    expect(countSevens(state)).toBe(1)
+    expect(state.status).toBe('playing')
+    expect(onTimeAttackComplete).not.toHaveBeenCalled()
+    expect(state.fallingBlock).not.toBeNull()
+  })
+
+  it('EDGE-01: 7 が最初から無い盤面は、消去があっても無くてもクリアにならない (空虚クリアのゲート)', async () => {
+    // 変種 A: 合計 7 の消去は起きるが、7 は最初から 1 個も無い。
+    const onCompleteA = vi.fn()
+    const a = createInitialGameState()
+    a.mode = 'timeAttack'
+    a.board[9][0] = 3
+    a.fallingBlock = { value: 4, col: 1, row: 9, velocity: 0 }
+    const boardA = new PlayerBoard({ onTimeAttackComplete: onCompleteA }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    try {
+      boardA.initWithState(a)
+      boardA.update(ticker(16))
+      await wait(20)
+      expect(a.score).toBeGreaterThan(0)
+      expect(a.status).toBe('playing')
+      expect(onCompleteA).not.toHaveBeenCalled()
+      expect(a.fallingBlock).not.toBeNull()
+    } finally {
+      boardA.destroy()
+    }
+
+    // 変種 B: 消去なしの着地でもクリアにならない。
+    const onCompleteB = vi.fn()
+    const b = createInitialGameState()
+    b.mode = 'timeAttack'
+    b.fallingBlock = { value: 1, col: 2, row: 9, velocity: 0 }
+    pb = new PlayerBoard({ onTimeAttackComplete: onCompleteB }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(b)
+
+    pb.update(ticker(16))
+    await wait(20)
+
+    expect(b.board[9][2]).toBe(1)
+    expect(b.status).toBe('playing')
+    expect(onCompleteB).not.toHaveBeenCalled()
+    expect(b.fallingBlock).not.toBeNull()
+  })
+
+  it('EDGE-02: ゲートのスナップショットは固定後 (startChainSequence) に取られる — 落下中の 7 が固定されてもクリアにならない', async () => {
+    // 開始時点では盤面に 7 は無く、落下中の 7 がそのまま固定される。
+    // スナップショットが固定前に取られていれば「7 ゼロ → ゼロ」の
+    // 空虚クリアになりうるが、固定後 (countSevens=1) に取るため
+    // ゲート (開始時 > 0) を満たさず、そもそも判定対象にならない。
+    // あわせて、固定された 7 は消えずに残る。
+    const onTimeAttackComplete = vi.fn()
+    const state = createInitialGameState()
+    state.mode = 'timeAttack'
+    state.fallingBlock = { value: 7, col: 0, row: 9, velocity: 0 }
+    pb = new PlayerBoard({ onTimeAttackComplete }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+
+    pb.update(ticker(16))
+    await wait(20)
+
+    expect(state.board[9][0]).toBe(7)
+    expect(countSevens(state)).toBe(1)
+    expect(state.status).toBe('playing')
+    expect(onTimeAttackComplete).not.toHaveBeenCalled()
+    expect(state.fallingBlock).not.toBeNull()
+  })
+
+  it('EDGE-04: はみ出しの 7 が残れば、盤面の 7 を消し切ってもクリアにならない (はみ出しも数える)', async () => {
+    const onTimeAttackComplete = vi.fn()
+    const onGameOver = vi.fn()
+    const state = createInitialGameState()
+    state.mode = 'timeAttack'
+    // col1 は満杯 (6 で統一) で、はみ出し 7 は沈まず残る。
+    for (let r = 0; r < 10; r++) state.board[r][1] = 6
+    state.overflowCells = [{ value: 7, col: 1, row: -1 }]
+    // 盤面の 7 は col2 の縦 777 だけ (連鎖で全て消える)。
+    state.board[7][2] = 7
+    state.board[8][2] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+    pb = new PlayerBoard({ onTimeAttackComplete, onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+
+    pb.update(ticker(16))
+    await wait(20)
+
+    expect(countSevens(state)).toBe(1) // はみ出しの 7 だけが残る。
+    expect(state.status).toBe('gameover') // クリアではなく水面ルール。
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+    expect(onTimeAttackComplete).not.toHaveBeenCalled()
+    expect(state.overflowCells).toEqual([{ value: 7, col: 1, row: -1 }])
+  })
+
+  it('EDGE-05: 最後の 7 がはみ出し 7 で、それが連鎖消去されればクリアになる (GOV-03 の timeAttack 版)', async () => {
+    const onTimeAttackComplete = vi.fn()
+    const onGameOver = vi.fn()
+    const state = createInitialGameState()
+    state.mode = 'timeAttack'
+    state.overflowCells = [{ value: 7, col: 1, row: -1 }]
+    state.board[0][1] = 7
+    state.board[1][1] = 7
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    pb = new PlayerBoard({ onTimeAttackComplete, onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+
+    pb.update(ticker(16))
+    await wait(20)
+
+    expect(countSevens(state)).toBe(0)
+    expect(state.overflowCells ?? []).toEqual([])
+    expect(state.status).toBe('cleared')
+    expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
+    expect(onGameOver).not.toHaveBeenCalled()
+    expect(state.fallingBlock).toBeNull() // 次スポーンしない。
+  })
+
+  it('EDGE-07: 落下中 / Next の 7 は数えない — 盤面の最後の 7 が消えれば、Next に 7 があってもクリアになる', async () => {
+    const onTimeAttackComplete = vi.fn()
+    const state = createInitialGameState()
+    state.mode = 'timeAttack'
+    state.board[7][2] = 7
+    state.board[8][2] = 7
+    state.board[9][2] = 7
+    state.nextBlocks = [singleCellPiece(7), singleCellPiece(1)]
+    state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+    pb = new PlayerBoard({ onTimeAttackComplete }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+
+    pb.update(ticker(16))
+    await wait(20)
+
+    expect(countSevens(state)).toBe(0)
+    expect(state.status).toBe('cleared')
+    expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
+  })
+
+  it('TD108-SER-05: 再開したタイムアタック state で最後の 7 を消してクリアでき、経過時間を引き継ぐ', async () => {
     const onTimeAttackComplete = vi.fn()
     const original = sevenSetup('timeAttack')
     original.elapsedMs = 5000
@@ -317,7 +597,7 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     expect(restored.elapsedMs ?? 0).toBeGreaterThanOrEqual(5000)
   })
 
-  it('TD108-SER-05 (旧形式): モード項目が無い state の 777 消去ではランは終わらない', async () => {
+  it('TD148-SER-05 (旧形式): モード項目が無い state は既定の timeAttack として扱われ、最後の 7 を消すとクリアになる', async () => {
     const onTimeAttackComplete = vi.fn()
     const legacy = sevenSetup('timeAttack')
     delete legacy.mode
@@ -337,10 +617,11 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     pb.update(ticker(16))
     await wait(20)
 
-    // 既定モード (お題) として扱われ、777 が消えても続行する。
-    expect(restored.status).toBe('playing')
-    expect(onTimeAttackComplete).not.toHaveBeenCalled()
-    expect(restored.fallingBlock).not.toBeNull()
+    // Issue #148: 既定モードは timeAttack (旧 puzzle ではない) ため、
+    // 最後の 7 の消去でクリアになる (SAVE-05 の振る舞い側)。
+    expect(restored.status).toBe('cleared')
+    expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
+    expect(restored.fallingBlock).toBeNull()
   })
 
   it('TD108-SER-06: ポーズで復元した state は経過時間が進まず、再開で進む', () => {
@@ -364,7 +645,7 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     expect(restored.elapsedMs).toBe(1734)
   })
 
-  it('TD108-TIME-01: 経過時間は 777 達成の瞬間に凍結される', async () => {
+  it('TD108-TIME-01: 経過時間はクリアの瞬間に凍結される', async () => {
     const state = sevenSetup('timeAttack')
     let elapsedAtComplete: number | null = null
     const onTimeAttackComplete = vi.fn(() => {
@@ -388,7 +669,7 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
   })
 
-  it('TD108-TIME-02: 経過時間は連鎖解決中も進み、達成後に凍結される', async () => {
+  it('TD108-TIME-02: 経過時間は連鎖解決中も進み、クリア後に凍結される', async () => {
     const onTimeAttackComplete = vi.fn()
     const state = chain777Setup('timeAttack')
     pb = new PlayerBoard({ onTimeAttackComplete }, null, {
@@ -412,27 +693,6 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     expect(state.elapsedMs).toBe(frozen)
   })
 
-  it('TD108-TIME-03: タイムアタックのトップアウトでは経過時間が凍結される', async () => {
-    const onTimeAttackComplete = vi.fn()
-    const onGameOver = vi.fn()
-    const state = nonSevenOverflowSetup('timeAttack')
-    pb = new PlayerBoard({ onTimeAttackComplete, onGameOver }, null, {
-      rng: () => 0,
-      chainStepDelayMs: 0,
-    })
-    pb.initWithState(state)
-
-    pb.update(ticker(16))
-    await wait(20)
-
-    expect(state.status).toBe('gameover')
-    expect(onGameOver).toHaveBeenCalledTimes(1)
-    expect(onTimeAttackComplete).not.toHaveBeenCalled()
-    const frozen = state.elapsedMs
-    pb.update(ticker(1000))
-    expect(state.elapsedMs).toBe(frozen)
-  })
-
   it('TD108-TIME-07: 経過時間はスコアアタックでも加算される (現行挙動の固定)', () => {
     const state = createInitialGameState()
     state.mode = 'scoreAttack'
@@ -444,8 +704,56 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     expect(state.elapsedMs).toBe(120)
   })
 
-  it('TD108-DIFF-06: 難易度は物理にも得点にも影響しない', async () => {
-    // 物理: 同一初期状態で easy / hard とも落下行と速度が毎フレーム一致。
+  it('DIFF-03: 終了条件は難易度に依らない — TA は全難易度でクリアし、SA は全難易度で続き、スコアも一致する', async () => {
+    const difficulties = ['easy', 'normal', 'hard'] as const
+
+    const taScores: number[] = []
+    for (const difficulty of difficulties) {
+      const onTimeAttackComplete = vi.fn()
+      const s = sevenSetup('timeAttack')
+      s.difficulty = difficulty
+      const board = new PlayerBoard({ onTimeAttackComplete }, null, {
+        rng: () => 0,
+        chainStepDelayMs: 0,
+      })
+      try {
+        board.initWithState(s)
+        board.update(ticker(16))
+        await wait(20)
+        expect(s.status).toBe('cleared')
+        expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
+        taScores.push(s.score)
+      } finally {
+        board.destroy()
+      }
+    }
+    expect(taScores).toEqual([80, 80, 80])
+
+    const saScores: number[] = []
+    for (const difficulty of difficulties) {
+      const onTimeAttackComplete = vi.fn()
+      const s = sevenSetup('scoreAttack')
+      s.difficulty = difficulty
+      const board = new PlayerBoard({ onTimeAttackComplete }, null, {
+        rng: () => 0,
+        chainStepDelayMs: 0,
+      })
+      try {
+        board.initWithState(s)
+        board.update(ticker(16))
+        await wait(20)
+        expect(s.status).toBe('playing')
+        expect(onTimeAttackComplete).not.toHaveBeenCalled()
+        expect(s.fallingBlock).not.toBeNull()
+        saScores.push(s.score)
+      } finally {
+        board.destroy()
+      }
+    }
+    expect(saScores).toEqual([80, 80, 80])
+  })
+
+  it('TD108-DIFF-06: 難易度は物理にも影響しない (落下行と速度が毎フレーム一致)', () => {
     const mkFalling = (difficulty: GameState['difficulty']): GameState => {
       const s = createInitialGameState()
       s.mode = 'timeAttack'
@@ -478,53 +786,9 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
       easyBoard.destroy()
       hardBoard.destroy()
     }
-
-    // 得点: TA-01 と同じ 777 盤面で、終了・スコア・通知回数が一致。
-    const results: { score: number; calls: number; status: string }[] = []
-    for (const difficulty of ['easy', 'hard'] as const) {
-      const onTimeAttackComplete = vi.fn()
-      const s = sevenSetup('timeAttack')
-      s.difficulty = difficulty
-      const board = new PlayerBoard({ onTimeAttackComplete }, null, {
-        rng: () => 0,
-        chainStepDelayMs: 0,
-      })
-      try {
-        board.initWithState(s)
-        board.update(ticker(16))
-        await wait(20)
-        results.push({
-          score: s.score,
-          calls: onTimeAttackComplete.mock.calls.length,
-          status: s.status,
-        })
-      } finally {
-        board.destroy()
-      }
-    }
-    expect(results[0].status).toBe('cleared')
-    expect(results[1]).toEqual(results[0])
   })
 
-  it('TD108-DIFF-07: スコアアタック + hard でも 777 盤面は続行する', async () => {
-    const onTimeAttackComplete = vi.fn()
-    const state = sevenSetup('scoreAttack')
-    state.difficulty = 'hard'
-    pb = new PlayerBoard({ onTimeAttackComplete }, null, {
-      rng: () => 0,
-      chainStepDelayMs: 0,
-    })
-    pb.initWithState(state)
-
-    pb.update(ticker(16))
-    await wait(20)
-
-    expect(state.status).toBe('playing')
-    expect(onTimeAttackComplete).not.toHaveBeenCalled()
-    expect(state.fallingBlock).not.toBeNull()
-  })
-
-  it('TA-05: 経過時間は playing の間だけ進み、ポーズ中は止まる', () => {
+  it('TD148-TIME-PAUSE (旧 TA-05): 経過時間は playing の間だけ進み、ポーズ中は止まる', () => {
     const state = createInitialGameState()
     state.mode = 'timeAttack'
     state.fallingBlock = { value: 1, col: 0, row: 5, velocity: 0 }

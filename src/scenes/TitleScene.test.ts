@@ -12,7 +12,7 @@ import {
   Text,
   type FederatedPointerEvent,
 } from 'pixi.js'
-import { TitleScene, type TitleAction } from './TitleScene'
+import { GAME_MODE_LABELS, TitleScene, type TitleAction } from './TitleScene'
 import { OptionsScene } from './OptionsScene'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { VIEW_H } from './layout'
@@ -213,7 +213,7 @@ describe('TitleScene', () => {
 /**
  * モード / 難易度選択段のテスト (Issue #108)。
  *
- * - 既定は お題 / やさしい。モード行・難易度行のタップで循環し、
+ * - 既定は タイムアタック / やさしい。モード行・難易度行のタップで循環し、
  *   片方を変えても他方は変わらない (直交性)。
  * - 「はじめる」で onStartGame に種別と選択が渡る。
  */
@@ -249,32 +249,60 @@ describe('TitleScene のモード/難易度選択 (Issue #108)', () => {
     menuText(label).emit('pointertap', {} as FederatedPointerEvent)
   }
 
-  it('TM-01: 既定の選択は お題 / やさしい で、シングル開始にそのまま渡る', () => {
+  it('DEF-03 (旧 TM-01): 既定の選択は タイムアタック / やさしい で、モード行ラベルもその表示になり、シングル開始にそのまま渡る', () => {
+    expect(scene.getSelection()).toEqual({
+      mode: 'timeAttack',
+      difficulty: 'easy',
+    })
     tap('シングル')
     expect(scene.getStage()).toBe('setup')
+    expect(menuText('モード：タイムアタック').visible).toBe(true)
     tap('はじめる')
     expect(started).toEqual([
-      { kind: 'single', mode: 'puzzle', difficulty: 'easy' },
+      { kind: 'single', mode: 'timeAttack', difficulty: 'easy' },
     ])
   })
 
-  it('TM-02: モード行のタップで お題→タイムアタック→スコアアタック→お題 と循環する', () => {
+  it('MODE-01: GAME_MODE_LABELS のキーはちょうど [timeAttack, scoreAttack] で、ラベルは タイムアタック / スコアアタック (お題 は無い)', () => {
+    expect(Object.keys(GAME_MODE_LABELS)).toEqual([
+      'timeAttack',
+      'scoreAttack',
+    ])
+    expect(GAME_MODE_LABELS.timeAttack).toBe('タイムアタック')
+    expect(GAME_MODE_LABELS.scoreAttack).toBe('スコアアタック')
+    expect(Object.values(GAME_MODE_LABELS)).not.toContain('お題')
+  })
+
+  it('MODE-02 (旧 TM-02): モード行のタップは周期 2 で タイムアタック→スコアアタック→タイムアタック… と循環し、「モード：お題」は決して現れない', () => {
     tap('対戦')
-    tap('モード：お題')
-    expect(scene.getSelection().mode).toBe('timeAttack')
-    tap('モード：タイムアタック')
-    expect(scene.getSelection().mode).toBe('scoreAttack')
-    tap('モード：スコアアタック')
-    expect(scene.getSelection().mode).toBe('puzzle')
+    const allTexts = (): string[] =>
+      scene.children
+        .filter((c): c is Text => c instanceof Text)
+        .map(c => c.text)
+    const sequence: string[] = [scene.getSelection().mode]
+    expect(allTexts()).not.toContain('モード：お題')
+    // 4 回タップして周期 2 (timeAttack → scoreAttack → timeAttack → …) を見る。
+    for (let i = 0; i < 4; i++) {
+      tap(`モード：${GAME_MODE_LABELS[scene.getSelection().mode]}`)
+      sequence.push(scene.getSelection().mode)
+      expect(allTexts()).not.toContain('モード：お題')
+    }
+    expect(sequence).toEqual([
+      'timeAttack',
+      'scoreAttack',
+      'timeAttack',
+      'scoreAttack',
+      'timeAttack',
+    ])
     tap('はじめる')
     expect(started).toEqual([
-      { kind: 'versus', mode: 'puzzle', difficulty: 'easy' },
+      { kind: 'versus', mode: 'timeAttack', difficulty: 'easy' },
     ])
   })
 
   it('TM-03: 難易度行のタップで循環し、モードには影響しない (直交性)', () => {
     tap('シングル')
-    tap('モード：お題') // timeAttack にしておく
+    // 既定モードは timeAttack (Issue #148)。難易度だけを回す。
     tap('難易度：やさしい')
     expect(scene.getSelection()).toEqual({
       mode: 'timeAttack',
@@ -302,7 +330,7 @@ describe('TitleScene のモード/難易度選択 (Issue #108)', () => {
     tap('シングル')
     expect(menuText('シングル').visible).toBe(false)
     expect(menuText('はじめる').visible).toBe(true)
-    expect(menuText('モード：お題').visible).toBe(true)
+    expect(menuText('モード：タイムアタック').visible).toBe(true)
   })
 })
 
@@ -347,7 +375,6 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
   }
 
   const MODE_LABEL: Record<string, string> = {
-    puzzle: 'モード：お題',
     timeAttack: 'モード：タイムアタック',
     scoreAttack: 'モード：スコアアタック',
   }
@@ -356,7 +383,7 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
     normal: '難易度：ふつう',
     hard: '難易度：むずかしい',
   }
-  const MODES = ['puzzle', 'timeAttack', 'scoreAttack'] as const
+  const MODES = ['timeAttack', 'scoreAttack'] as const
   const DIFFICULTIES = ['easy', 'normal', 'hard'] as const
 
   function cycleMode(scene: TitleScene, times: number): void {
@@ -374,7 +401,7 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
   it('TD108-SEL-03: もどるで選択が保持され、対戦の選択段にも引き継がれる', () => {
     const { scene, started } = makeScene()
     tap(scene, 'シングル')
-    cycleMode(scene, 2) // scoreAttack
+    cycleMode(scene, 1) // 既定 timeAttack から 1 タップで scoreAttack
     cycleDifficulty(scene, 2) // hard
     expect(scene.getSelection()).toEqual({
       mode: 'scoreAttack',
@@ -399,7 +426,7 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
     ])
   })
 
-  it('TD108-SEL-01: 3 モード × 3 難易度 × 2 種別 (18 通り) の開始マトリクス', () => {
+  it('DIFF-01 (旧 TD108-SEL-01): 2 モード × 3 難易度 × 2 種別 (12 通り) の開始マトリクスで onStartGame が正確な {kind, mode, difficulty} を受け取る', () => {
     for (const kindLabel of ['シングル', '対戦'] as const) {
       const kind = kindLabel === 'シングル' ? 'single' : 'versus'
       MODES.forEach((mode, mi) => {
@@ -418,7 +445,7 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
   it('TD108-SEL-04: 開始が完了しても選択は保持される', () => {
     const { scene, started } = makeScene()
     tap(scene, 'シングル')
-    cycleMode(scene, 2)
+    cycleMode(scene, 1) // scoreAttack (既定から 1 タップ)
     cycleDifficulty(scene, 2)
     tap(scene, 'はじめる')
     expect(started).toHaveLength(1)
@@ -489,22 +516,22 @@ describe('TitleScene の選択段キーボード操作 (TD108, Issue #108)', () 
     )
   }
 
-  it('TD108-SEL-02: 選択段では 1 = モード循環、2 = 難易度循環で、軸は独立し、3 / 未対応キーは何もしない', () => {
+  it('MODE-03 (旧 TD108-SEL-02): 選択段では 1 = モード循環 (周期 2)、2 = 難易度循環で、軸は独立し、3 / 未対応キーは何もしない', () => {
     fire('1') // メイン段: シングルの選択段へ
     expect(scene.getStage()).toBe('setup')
     expect(scene.getSelection()).toEqual({
-      mode: 'puzzle',
+      mode: 'timeAttack',
       difficulty: 'easy',
     })
 
-    // モードは wrap する (お題→タイムアタック→スコアアタック→お題)。
+    // モードは周期 2 で wrap する (timeAttack → scoreAttack → timeAttack → scoreAttack)。
+    fire('1')
+    expect(scene.getSelection().mode).toBe('scoreAttack')
     fire('1')
     expect(scene.getSelection().mode).toBe('timeAttack')
     fire('1')
     expect(scene.getSelection().mode).toBe('scoreAttack')
-    fire('1')
-    expect(scene.getSelection().mode).toBe('puzzle')
-    // モードを回しても難易度は変わらない。
+    // モードを回しても難易度は easy のまま。
     expect(scene.getSelection().difficulty).toBe('easy')
 
     // 難易度も wrap し、モードには影響しない。
@@ -514,13 +541,13 @@ describe('TitleScene の選択段キーボード操作 (TD108, Issue #108)', () 
     expect(scene.getSelection().difficulty).toBe('hard')
     fire('2')
     expect(scene.getSelection().difficulty).toBe('easy')
-    expect(scene.getSelection().mode).toBe('puzzle')
+    expect(scene.getSelection().mode).toBe('scoreAttack')
 
     // 3 / 未対応キーは選択を変えず、開始もしない。
     fire('3')
     fire('a')
     expect(scene.getSelection()).toEqual({
-      mode: 'puzzle',
+      mode: 'scoreAttack',
       difficulty: 'easy',
     })
     expect(scene.getStage()).toBe('setup')
@@ -1154,7 +1181,6 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
   }
 
   const MODE_LABEL: Record<string, string> = {
-    puzzle: 'モード：お題',
     timeAttack: 'モード：タイムアタック',
     scoreAttack: 'モード：スコアアタック',
   }
@@ -1193,18 +1219,18 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     const { scene, rec } = makeScene()
     scene.setContinueAvailable(true)
     tap(scene, 'シングル')
-    tap(scene, MODE_LABEL[scene.getSelection().mode]) // → timeAttack
+    tap(scene, MODE_LABEL[scene.getSelection().mode]) // 既定 timeAttack → scoreAttack
     tap(scene, DIFFICULTY_LABEL[scene.getSelection().difficulty]) // → normal
     tap(scene, DIFFICULTY_LABEL[scene.getSelection().difficulty]) // → hard
     expect(scene.getSelection()).toEqual({
-      mode: 'timeAttack',
+      mode: 'scoreAttack',
       difficulty: 'hard',
     })
     tap(scene, 'もどる')
     tap(scene, 'つづきから')
     expect(rec.continued).toBe(1)
     expect(scene.getSelection()).toEqual({
-      mode: 'timeAttack',
+      mode: 'scoreAttack',
       difficulty: 'hard',
     })
     expect(scene.getStage()).toBe('main')
@@ -1221,7 +1247,7 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     )
     tap(single.scene, 'はじめる')
     expect(single.rec.started).toEqual([
-      { kind: 'single', mode: 'timeAttack', difficulty: 'normal' },
+      { kind: 'single', mode: 'scoreAttack', difficulty: 'normal' },
     ])
     expect(single.rec.continued).toBe(0)
     expect(single.rec.selected).toEqual([])
@@ -1231,7 +1257,7 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     tap(versus.scene, '対戦')
     tap(versus.scene, 'はじめる')
     expect(versus.rec.started).toEqual([
-      { kind: 'versus', mode: 'puzzle', difficulty: 'easy' },
+      { kind: 'versus', mode: 'timeAttack', difficulty: 'easy' },
     ])
     expect(versus.rec.continued).toBe(0)
     expect(versus.rec.selected).toEqual([])
