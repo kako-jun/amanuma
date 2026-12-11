@@ -5295,3 +5295,58 @@ describe('PlayerBoard のピース崩壊 (Issue #143 追加観点)', () => {
     expect(state.status).toBe('playing')
   })
 })
+
+/**
+ * PlayerBoard.tryRotate の終端状態ガード (Issue #142)。
+ *
+ * PB-R1a (ポーズ) / PB-R1b (連鎖中) と同じ入力封じが、終端状態
+ * (gameover / cleared) と未初期化 (state === null) でも効くことを固定する。
+ */
+describe('PlayerBoard の tryRotate 終端ガード (Issue #142)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function fallingLState(): GameState {
+    const state = freshState()
+    state.fallingBlock = {
+      value: 2,
+      col: 2,
+      row: 3,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 4, dCol: 1, dRow: 1 },
+      ],
+    }
+    return state
+  }
+
+  it('PB-R2: gameover / cleared の tryRotate は両方向とも state を変えない', () => {
+    for (const status of ['gameover', 'cleared'] as const) {
+      const state = fallingLState()
+      pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+      pb.initWithState(state)
+      state.status = status
+      const before = JSON.stringify(state)
+      pb.tryRotate('right')
+      pb.tryRotate('left')
+      expect(JSON.stringify(state)).toBe(before)
+      pb.destroy()
+      pb = null
+    }
+  })
+
+  it('PB-R3: state 未初期化 (null) の tryRotate は両方向とも throw せず no-op', () => {
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    expect(pb.getState()).toBeNull()
+    expect(() => pb!.tryRotate('right')).not.toThrow()
+    expect(() => pb!.tryRotate('left')).not.toThrow()
+    expect(pb.getState()).toBeNull()
+  })
+})
