@@ -13,7 +13,9 @@
  * - 1 セルピース: 回転しても角度は付かない。
  */
 import { describe, expect, it } from 'vitest'
+import type { Ticker } from 'pixi.js'
 import { BoardRenderer } from './BoardRenderer'
+import { PlayerBoard } from './PlayerBoard'
 import { rotateFallingBlock } from '../game/piece'
 import { ROTATION_ANIMATION_MS } from '../game/rotationAnimation'
 import { CELL_SIZE } from '../constants/colors'
@@ -122,6 +124,139 @@ describe('BoardRenderer の回転アニメーション (Issue #141)', () => {
     renderer.destroy()
   })
 
+  it('RA-V01: 多点サンプリング — 角度は単調に 0 へ近づき、中間点は (-90, 0) の内側に厳密に入る', () => {
+    let now = 1000
+    const state = dominoState()
+    const renderer = new BoardRenderer(
+      state,
+      { cellSize: CELL_SIZE },
+      () => now
+    )
+    renderer.update()
+
+    expect(rotateFallingBlock(state, 'right')).toBe(true)
+    const samples: number[] = []
+    for (const elapsed of [0, 25, 50, 75, 100, 150]) {
+      now = 1000 + elapsed
+      renderer.update()
+      samples.push(renderer.fallingRotationAngleDeg)
+    }
+    // easeOutCubic: t=0.25 → -90*(0.75^3)、t=0.5 → -11.25、t=0.75 → -90*(0.25^3)。
+    expect(samples[0]).toBe(-90)
+    expect(samples[1]).toBeCloseTo(-90 * 0.421875, 6)
+    expect(samples[2]).toBeCloseTo(-11.25, 6)
+    expect(samples[3]).toBeCloseTo(-90 * 0.015625, 6)
+    expect(samples[4]).toBe(0)
+    expect(samples[5]).toBe(0)
+    // 中間点は区間の内側に厳密に入り、単調に 0 へ近づく。
+    for (let i = 1; i <= 3; i++) {
+      expect(samples[i]).toBeGreaterThan(-90)
+      expect(samples[i]).toBeLessThan(0)
+      expect(samples[i]).toBeGreaterThan(samples[i - 1])
+    }
+    renderer.destroy()
+  })
+
+  it('RA-V04: アニメーション途中の逆方向回転は現在の見かけ角から再始動し (+78.75°)、跳ばずに 0 へ収束する', () => {
+    let now = 1000
+    const state = dominoState()
+    const renderer = new BoardRenderer(
+      state,
+      { cellSize: CELL_SIZE },
+      () => now
+    )
+    renderer.update()
+
+    expect(rotateFallingBlock(state, 'right')).toBe(true) // CW。
+    renderer.update()
+    now += ROTATION_ANIMATION_MS / 2
+    renderer.update()
+    expect(renderer.fallingRotationAngleDeg).toBeCloseTo(-11.25, 6)
+
+    expect(rotateFallingBlock(state, 'left')).toBe(true) // 逆方向 (CCW) へ戻す。
+    renderer.update() // 再始動した draw: 現在角 (-11.25°) + 90° から始まる。
+    expect(renderer.fallingRotationAngleDeg).toBeCloseTo(78.75, 6)
+
+    now += ROTATION_ANIMATION_MS / 2
+    renderer.update()
+    expect(renderer.fallingRotationAngleDeg).toBeCloseTo(78.75 * 0.125, 6)
+
+    now += ROTATION_ANIMATION_MS / 2
+    renderer.update()
+    expect(renderer.fallingRotationAngleDeg).toBe(0)
+    renderer.destroy()
+  })
+
+  it('RA-V06: アニメーション途中で固定され次ピースがスポーンすると、新ピースの角度は 0 (傾きを引き継がない)', () => {
+    let now = 1000
+    const state = dominoState()
+    const renderer = new BoardRenderer(
+      state,
+      { cellSize: CELL_SIZE },
+      () => now
+    )
+    renderer.update()
+
+    expect(rotateFallingBlock(state, 'right')).toBe(true)
+    renderer.update()
+    now += ROTATION_ANIMATION_MS / 2
+    renderer.update()
+    expect(renderer.fallingRotationAngleDeg).toBeCloseTo(-11.25, 6)
+
+    // ハードドロップ相当の遷移: 落下ピースが消え (固定)、次ピースが現れる。
+    state.fallingBlock = null
+    renderer.update()
+    expect(renderer.fallingRotationAngleDeg).toBe(0)
+    state.fallingBlock = {
+      value: 5,
+      col: 2,
+      row: -2,
+      velocity: 0,
+      cells: [
+        { value: 5, dCol: 0, dRow: 0 },
+        { value: 6, dCol: 1, dRow: 0 },
+      ],
+    }
+    renderer.update()
+    expect(renderer.fallingRotationAngleDeg).toBe(0)
+    now += ROTATION_ANIMATION_MS / 2
+    renderer.update()
+    expect(renderer.fallingRotationAngleDeg).toBe(0)
+    renderer.destroy()
+  })
+
+  it('RA-V06b: ディレイ満了で固定される遷移でも、次ピースの角度は 0 になる', () => {
+    let now = 1000
+    const state = dominoState()
+    const renderer = new BoardRenderer(
+      state,
+      { cellSize: CELL_SIZE },
+      () => now
+    )
+    renderer.update()
+
+    expect(rotateFallingBlock(state, 'right')).toBe(true)
+    renderer.update()
+    now += 30 // アニメーション途中 (まだ角度が残っている)。
+    renderer.update()
+    expect(renderer.fallingRotationAngleDeg).toBeLessThan(0)
+    expect(renderer.fallingRotationAngleDeg).toBeGreaterThan(-90)
+
+    // 満了固定相当の遷移: 落下ピースが消え、次ピースが現れる。
+    state.fallingBlock = null
+    renderer.update()
+    state.fallingBlock = {
+      value: 4,
+      col: 2,
+      row: -2,
+      velocity: 0,
+      cells: [{ value: 4, dCol: 0, dRow: 0 }],
+    }
+    renderer.update()
+    expect(renderer.fallingRotationAngleDeg).toBe(0)
+    renderer.destroy()
+  })
+
   it('RA-05: 1 セルピースの回転では角度が付かない (コードパスは一様)', () => {
     let now = 1000
     const state = createInitialGameState()
@@ -140,5 +275,52 @@ describe('BoardRenderer の回転アニメーション (Issue #141)', () => {
     renderer.update()
     expect(renderer.fallingRotationAngleDeg).toBe(0)
     renderer.destroy()
+  })
+})
+
+describe('回転アニメーション中のポーズ (Issue #141)', () => {
+  it('PS-V02: 回転アニメーション途中でポーズしても角度は [-90, 0] の範囲を出ず、再開後に 0 へ収束し、論理状態は影響を受けない', async () => {
+    const state = dominoState()
+    const pb = new PlayerBoard({}, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+    const ticker = (deltaMS: number): Ticker =>
+      ({ deltaMS }) as unknown as Ticker
+    const rendererOf = (): BoardRenderer =>
+      (pb as unknown as { renderer: BoardRenderer }).renderer
+
+    pb.update(ticker(16))
+    pb.tryRotate('right') // CW 回転 (論理状態は即時適用)。
+    pb.update(ticker(16)) // レンダラが回転を検知した draw。
+    expect(rendererOf().fallingRotationAngleDeg).toBe(-90)
+    const cellsAfterRotate = JSON.stringify(state.fallingBlock?.cells)
+
+    pb.togglePause()
+    expect(state.status).toBe('paused')
+    // ポーズ中の描画更新でも角度は範囲を出ず、やがて 0 に収束する
+    // (アニメーションは実時間駆動で、ポーズで固着も跳躍もしない)。
+    let lastAngle = -90
+    for (let i = 0; i < 8; i++) {
+      await new Promise(resolve => setTimeout(resolve, 30))
+      pb.update(ticker(16))
+      const angle = rendererOf().fallingRotationAngleDeg
+      expect(angle).toBeGreaterThanOrEqual(-90)
+      expect(angle).toBeLessThanOrEqual(0)
+      expect(angle).toBeGreaterThanOrEqual(lastAngle) // 逆行しない。
+      lastAngle = angle
+    }
+    expect(lastAngle).toBe(0)
+
+    // 論理状態はポーズ前後で変わらない (固定も落下もしていない)。
+    expect(JSON.stringify(state.fallingBlock?.cells)).toBe(cellsAfterRotate)
+    expect(state.fallingBlock?.col).toBe(2)
+    expect(state.board.flat().every(c => c === null)).toBe(true)
+
+    pb.togglePause()
+    pb.update(ticker(16))
+    expect(rendererOf().fallingRotationAngleDeg).toBe(0)
+    pb.destroy()
   })
 })
