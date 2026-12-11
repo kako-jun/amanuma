@@ -32,7 +32,7 @@ import {
   type BlockValue,
   type GameState,
 } from '../types/GameState'
-import { spawnColumn } from '../game/spawn'
+import { spawnColumn, spawnNextBlock } from '../game/spawn'
 import type { PreviewPose } from '../game/nextAnimation'
 import type { NextPanel } from './NextPanel'
 
@@ -3232,6 +3232,14 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
  *   - (盤面幅 + NEXT_PANEL_GAP_PX)、y = SPAWN_ROW * CELL_SIZE、size = CELL_SIZE。
  * - 飛行中だけ BoardRenderer の fallingBlock 描画が抑止され、完了と
  *   同フレームで解除される。enterSecond では抑止されない。
+ * - キュー進行のシグナルは値から推測せず、実際の spawnNextBlock で
+ *   新しい fallingBlock が生成されたこと (オブジェクト同一性の変化) で
+ *   伝える (Issue #103 レビュー must-1)。そのため C 系の進行テストは
+ *   nextBlocks の直接書き換えではなく、本物の spawnNextBlock を駆動する。
+ *   直接書き換えは「スポーンでない書き換え」として飛行しないことも
+ *   C3 が固定する。
+ * - 到達点は毎フレーム、落下ブロックの現在の列で注入し直される
+ *   (レビュー should-1、C11)。
  */
 interface PlayerBoard103Internals {
   nextPanel: NextPanel | null
@@ -3304,8 +3312,11 @@ describe('PlayerBoard の Next 飛行連携 (Issue #103)', () => {
     pb.initWithState(state)
     expect(suppressedOf(pb)).toBe(false)
 
-    // キュー進行 (スポーン) を模す: 次フレームの表示同期で飛行が始まる。
-    state.nextBlocks = [5, 7]
+    // 実際のスポーンでキューを進める (rng=0 の補充値は 7)。
+    // 新しい fallingBlock の出現が進行シグナルになり、次フレームの
+    // 表示同期で飛行が始まる。
+    expect(spawnNextBlock(state, () => 0)).toBe(true)
+    expect(state.nextBlocks).toEqual([5, 7])
     pb.update(ticker103(150))
     expect(suppressedOf(pb)).toBe(true)
     pb.update(ticker103(150))
@@ -3320,6 +3331,8 @@ describe('PlayerBoard の Next 飛行連携 (Issue #103)', () => {
     pb = new PlayerBoard({}, null, { rng: () => 0 })
     pb.initWithState(state)
 
+    // スポーンを伴わないキューの直接書き換え (2 つ目だけの変化)。
+    // 進行シグナルは立たないため enterSecond になり、抑止は起きない。
     state.nextBlocks = [3, 7]
     for (let i = 0; i < 4; i++) {
       pb.update(ticker103(150))
@@ -3351,7 +3364,8 @@ describe('PlayerBoard の Next 飛行連携 (Issue #103)', () => {
     p1.initWithState(state1)
     p2.initWithState(state2)
     try {
-      state1.nextBlocks = [5, 7]
+      // P1 だけ実際にスポーンしてキューを進める。
+      expect(spawnNextBlock(state1, () => 0)).toBe(true)
       p1.update(ticker103(150))
       p2.update(ticker103(150))
       expect(suppressedOf(p1)).toBe(true)
@@ -3360,5 +3374,54 @@ describe('PlayerBoard の Next 飛行連携 (Issue #103)', () => {
       p1.destroy()
       p2.destroy()
     }
+  })
+
+  it('C10: 同値進行 [3,3]→[3,3] でも実際のスポーンなら飛行し抑止される (must-1)', () => {
+    const state = freshState()
+    state.nextBlocks = [3, 3]
+    state.fallingBlock = null
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+    expect(suppressedOf(pb)).toBe(false)
+
+    // 補充値が 3 になる rng (0.4 → 3) で、キュー値が全く変わらない
+    // スポーンを行う。値推測では検出不能だったケース。
+    expect(spawnNextBlock(state, () => 0.4)).toBe(true)
+    expect(state.nextBlocks).toEqual([3, 3])
+    pb.update(ticker103(150))
+    expect(suppressedOf(pb)).toBe(true)
+    pb.update(ticker103(150))
+    expect(suppressedOf(pb)).toBe(false)
+  })
+
+  it('C11: 飛行中に列を動かすと到達点が現在の列へリターゲットされる (should-1)', () => {
+    const state = freshState()
+    state.nextBlocks = [3, 5]
+    state.fallingBlock = null
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    expect(spawnNextBlock(state, () => 0)).toBe(true)
+    // スポーン列は中央 (cols=5 → col 2)。
+    expect(pb.getState()?.fallingBlock?.col).toBe(2)
+    pb.update(ticker103(16))
+    expect(suppressedOf(pb)).toBe(true)
+    const panel = pb103(pb).nextPanel
+    if (!panel) throw new Error('nextPanel が初期化されていない')
+    expect((panel as unknown as Panel103Internals).spawnPose.x).toBe(
+      2 * CELL_SIZE - (state.cols * CELL_SIZE + 12)
+    )
+
+    // 空中フェーズの間にプレイヤーが 1 列右へ動かす。
+    pb.tryMove(1)
+    expect(pb.getState()?.fallingBlock?.col).toBe(3)
+    pb.update(ticker103(16))
+    // 到達点は新しい列 (col 3) を指し、飛行は継続している。
+    expect((panel as unknown as Panel103Internals).spawnPose.x).toBe(
+      3 * CELL_SIZE - (state.cols * CELL_SIZE + 12)
+    )
+    expect(suppressedOf(pb)).toBe(true)
+    pb.update(ticker103(300))
+    expect(suppressedOf(pb)).toBe(false)
   })
 })

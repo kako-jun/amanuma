@@ -33,7 +33,25 @@ interface NextPanelInternals {
 }
 
 function internals(panel: NextPanel): NextPanelInternals {
-  return panel as unknown as NextPanelInternals
+  // パネル本体はプレビューを PreviewTrio (slot1 / slot2) で保持する。
+  // 観測用に、従来の個別フィールド名へ割り当て直して返す。
+  const raw = panel as unknown as {
+    shown: [BlockValue, BlockValue] | null
+    slot1: TrioView
+    slot2: TrioView
+  }
+  return {
+    // shown は setQueue のたびに差し替わるため、getter でライブに読む。
+    get shown() {
+      return raw.shown
+    },
+    nextSprite: raw.slot1.sprite,
+    next2Sprite: raw.slot2.sprite,
+    nextText: raw.slot1.text,
+    next2Text: raw.slot2.text,
+    nextFallback: raw.slot1.fallback,
+    next2Fallback: raw.slot2.fallback,
+  }
 }
 
 /** パネル配下の全 Text の文字列を集める (ラベル不在の確認用)。 */
@@ -182,6 +200,10 @@ describe('NextPanel.setQueue', () => {
  * 振る舞うことを固定する。定位置ポーズは DESIGN.md の仕様:
  * 1 つ目 {x:0, y:22, size:40, alpha:1}、2 つ目 {x:4, y:100, size:32, alpha:0.85}。
  * スポーン到達点は既定盤面の {x:-156, y:-96, size:48, alpha:1} を注入する。
+ *
+ * キュー進行は値から推測せず、setQueue の `advanced` シグナルでのみ
+ * 開始する (Issue #103 レビュー must-1)。飛行を期待するテストは
+ * `advanceQueue` ヘルパー経由でシグナルを渡す。
  */
 import type { PreviewPose } from '../game/nextAnimation'
 
@@ -204,6 +226,7 @@ interface NextPanelAnimInternals {
   animation: { kind: 'advance' | 'enterSecond'; elapsedMs: number } | null
   flyAttached: boolean
   spawnPose: PreviewPose
+  shown: [BlockValue, BlockValue] | null
   slot1: TrioView
   slot2: TrioView
   fly: TrioView
@@ -234,6 +257,17 @@ function restingPanel(): NextPanel {
   const panel = new NextPanel()
   panel.setQueue([3, 5])
   return panel
+}
+
+/**
+ * キュー進行 (スポーン) を伴う setQueue (Issue #103 レビュー must-1)。
+ * 進行は値から推測せず `advanced` シグナルで明示するのが現在の契約で、
+ * 飛行を期待するテストは全てこの経路を通す。シグナルなしの setQueue は
+ * スポーンでない書き換えとして扱われ、値が進行パターンに見えても
+ * 飛ばない (S 系テストで固定)。
+ */
+function advanceQueue(panel: NextPanel, queue: BlockValue[]): void {
+  panel.setQueue(queue, { advanced: true })
 }
 
 /** ポーズのスナップショット (ミュータブルな表示オブジェクトから値を抜く)。 */
@@ -273,7 +307,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
   it('B2/D2: キュー進行で advance が始まり、飛行用が最前面に付き、Text は 3 つになる', () => {
     const panel = restingPanel()
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     expect(p.animation?.kind).toBe('advance')
     expect(panel.isFlightActive()).toBe(true)
     expect(p.flyAttached).toBe(true)
@@ -293,7 +327,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
   it('B3: 進行開始直後 (progress=0) は 3 者とも開始ポーズ', () => {
     const panel = restingPanel()
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     expectPose(p.fly, FIRST_POSE)
     expectPose(p.slot1, SECOND_POSE)
     expectPose(p.slot2, ENTER_START_POSE)
@@ -341,7 +375,24 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     panel.destroy({ children: true })
   })
 
-  it('B7: 同値ガード — [3,3]→[3,7] は進行ではなく enterSecond になる', () => {
+  it('B7: [3,3]→[3,7] はシグナルがあれば値が曖昧でも advance になる (旧同値ガードの廃止)', () => {
+    // 旧契約は値推測で [3,3]→[3,7] を進行と認めず enterSecond に
+    // degrade していたが、それがレビュー must-1 のバグそのもの。
+    // 明示シグナルがあれば同値混じりでも正しく飛ぶ。
+    const panel = new NextPanel()
+    const p = animInternals(panel)
+    panel.setQueue([3, 3])
+    advanceQueue(panel, [3, 7])
+    expect(p.animation?.kind).toBe('advance')
+    expect(panel.isFlightActive()).toBe(true)
+    expect(p.flyAttached).toBe(true)
+    expect(p.fly.text.text).toBe('3')
+    expect(p.slot1.text.text).toBe('3')
+    expect(p.slot2.text.text).toBe('7')
+    panel.destroy({ children: true })
+  })
+
+  it('B7b: [3,3]→[3,7] はシグナルが無ければ enterSecond のまま (スポーンでない書き換え)', () => {
     const panel = new NextPanel()
     const p = animInternals(panel)
     panel.setQueue([3, 3])
@@ -352,10 +403,10 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     panel.destroy({ children: true })
   })
 
-  it('B8: [3,5]→[5,5] は advance になる', () => {
+  it('B8: [3,5]→[5,5] はシグナル付きで advance になる', () => {
     const panel = restingPanel()
     const p = animInternals(panel)
-    panel.setQueue([5, 5])
+    advanceQueue(panel, [5, 5])
     expect(p.animation?.kind).toBe('advance')
     expect(panel.isFlightActive()).toBe(true)
     expect(p.fly.text.text).toBe('3')
@@ -368,7 +419,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const panel = restingPanel()
     panel.setSpawnTarget(SPAWN_POSE)
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     panel.update(150)
     expectPose(p.fly, { x: -136.5, y: -81.25, size: 47, alpha: 1 })
     expectPose(p.slot1, { x: 0.5, y: 31.75, size: 39, alpha: 0.98125 })
@@ -384,7 +435,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const panel = restingPanel()
     panel.setSpawnTarget(SPAWN_POSE)
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     panel.update(300)
     expect(p.animation).toBeNull()
     expect(panel.isFlightActive()).toBe(false)
@@ -401,7 +452,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const panel = restingPanel()
     panel.setSpawnTarget(SPAWN_POSE)
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     panel.update(299)
     expect(p.animation?.kind).toBe('advance')
     expect(panel.isFlightActive()).toBe(true)
@@ -416,7 +467,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const panel = restingPanel()
     panel.setSpawnTarget(SPAWN_POSE)
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     panel.update(10000)
     expect(p.animation).toBeNull()
     expect(p.flyAttached).toBe(false)
@@ -430,7 +481,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const panel = restingPanel()
     panel.setSpawnTarget(SPAWN_POSE)
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     panel.update(100)
     panel.update(100)
     expect(p.animation?.kind).toBe('advance')
@@ -451,7 +502,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     expectPose(p.slot1, FIRST_POSE)
     expectPose(p.slot2, SECOND_POSE)
 
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     panel.update(0)
     expect(p.animation?.kind).toBe('advance')
     expectPose(p.fly, FIRST_POSE)
@@ -464,7 +515,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const panel = restingPanel()
     panel.setSpawnTarget(SPAWN_POSE)
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     panel.update(150)
     const flyBefore = snapshotPose(p.fly)
     const slot1Before = snapshotPose(p.slot1)
@@ -498,7 +549,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const panel = restingPanel()
     panel.setSpawnTarget(SPAWN_POSE)
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     panel.update(150)
     panel.setQueue([2, 4])
     expect(p.animation).toBeNull()
@@ -515,9 +566,9 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const panel = restingPanel()
     panel.setSpawnTarget(SPAWN_POSE)
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     panel.update(150)
-    panel.setQueue([7, 6])
+    advanceQueue(panel, [7, 6])
     expect(p.animation?.kind).toBe('advance')
     expect(p.fly.text.text).toBe('5')
     expectPose(p.fly, FIRST_POSE)
@@ -532,7 +583,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const panel = restingPanel()
     panel.setSpawnTarget(SPAWN_POSE)
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     panel.update(150)
     panel.setQueue([5, 6])
     expect(p.animation?.kind).toBe('enterSecond')
@@ -548,7 +599,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const panel = restingPanel()
     panel.setSpawnTarget(SPAWN_POSE)
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     panel.update(150)
     panel.setQueue([5, 7])
     expect(p.animation?.kind).toBe('advance')
@@ -564,7 +615,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const panel = restingPanel()
     panel.setSpawnTarget(SPAWN_POSE)
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     panel.update(150)
     const flyBefore = snapshotPose(p.fly)
     panel.setQueue([])
@@ -578,7 +629,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const panel = restingPanel()
     const p = animInternals(panel)
     expect(p.spawnPose).toEqual(FIRST_POSE)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     panel.update(300)
     expect(p.animation).toBeNull()
     expect(p.flyAttached).toBe(false)
@@ -614,7 +665,7 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const panel = restingPanel()
     panel.setSpawnTarget(SPAWN_POSE)
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     panel.update(150)
     expect(() => panel.destroy({ children: true })).not.toThrow()
     expect(p.animation).toBeNull()
@@ -626,10 +677,140 @@ describe('NextPanel のキュー進行アニメーション (Issue #103)', () =>
     const panel = restingPanel()
     panel.setSpawnTarget(SPAWN_POSE)
     const p = animInternals(panel)
-    panel.setQueue([5, 7])
+    advanceQueue(panel, [5, 7])
     panel.update(150)
     expect(p.fly.fallbackDrawnSize).toBe(47)
     expect(p.slot1.fallbackDrawnSize).toBe(39)
     panel.destroy({ children: true })
+  })
+})
+
+/**
+ * 明示シグナル契約・飛行のリターゲット・破棄の堅牢性
+ * (Issue #103 レビュー must-1 / should-1 / nit-2)。
+ *
+ * - 進行は値ではなく `advanced` シグナルだけで決まる: 同値進行
+ *   `[v, v] → [v, v]` でもシグナルがあれば飛び、進行パターンに見える
+ *   書き換えでもシグナルが無ければ飛ばない。
+ * - 飛行の到達点は飛行中でも差し替えでき、飛行は最新の到達点へ着地する。
+ * - destroy は children フラグなしでも自前のプレビュー一式を破棄し、
+ *   二重呼び出しでも throw しない。
+ */
+describe('NextPanel の明示シグナルと堅牢性 (Issue #103 レビュー)', () => {
+  it('S1: [3,3]→[3,3] はシグナルがあれば advance になり、300ms で通常どおり完了する', () => {
+    const panel = new NextPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    panel.setQueue([3, 3])
+    advanceQueue(panel, [3, 3])
+    expect(p.animation?.kind).toBe('advance')
+    expect(panel.isFlightActive()).toBe(true)
+    expect(p.flyAttached).toBe(true)
+    expect(p.fly.text.text).toBe('3')
+    expect(p.slot1.text.text).toBe('3')
+    expect(p.slot2.text.text).toBe('3')
+    panel.update(300)
+    expect(p.animation).toBeNull()
+    expect(panel.isFlightActive()).toBe(false)
+    expect(p.flyAttached).toBe(false)
+    expect(collectTexts(panel)).toEqual(['3', '3'])
+    panel.destroy({ children: true })
+  })
+
+  it('S2: [3,3]→[3,3] はシグナルが無ければ完全な no-op (shown の参照も不変)', () => {
+    const panel = new NextPanel()
+    const p = animInternals(panel)
+    panel.setQueue([3, 3])
+    const before = p.shown
+    panel.setQueue([3, 3])
+    expect(p.shown).toBe(before)
+    expect(p.animation).toBeNull()
+    expect(panel.isFlightActive()).toBe(false)
+    expect(p.flyAttached).toBe(false)
+    panel.destroy({ children: true })
+  })
+
+  it('S3: [3,5]→[5,7] はシグナルが無ければ進行とみなさず即座に定位置へ置く (誤飛行防止)', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    panel.setQueue([5, 7])
+    expect(p.animation).toBeNull()
+    expect(panel.isFlightActive()).toBe(false)
+    expect(p.flyAttached).toBe(false)
+    expect(panel.children.length).toBe(6)
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+    expect(p.slot1.text.text).toBe('5')
+    expect(p.slot2.text.text).toBe('7')
+    panel.destroy({ children: true })
+  })
+
+  it('S4: シグナルで始まった飛行は、毎フレームの同値再設定 (シグナルなし) で再始動しない', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    advanceQueue(panel, [5, 7])
+    panel.update(100)
+    // PlayerBoard.update が毎フレーム行う同値 setQueue を模す。
+    panel.setQueue([5, 7])
+    panel.setQueue([5, 7])
+    panel.setQueue([5, 7])
+    expect(p.animation?.kind).toBe('advance')
+    expect(p.animation?.elapsedMs).toBe(100)
+    panel.update(200)
+    expect(p.animation).toBeNull()
+    expectPose(p.slot1, FIRST_POSE)
+    expectPose(p.slot2, SECOND_POSE)
+    panel.destroy({ children: true })
+  })
+
+  it('R1: 飛行中の到達点差し替えで、飛行は新しい到達点へ着地する (リターゲット)', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    advanceQueue(panel, [5, 7])
+    panel.update(150)
+    expect(p.fly.sprite.x).toBeCloseTo(-136.5, 10)
+    // プレイヤーが列を動かした想定で到達点を差し替える。
+    const moved: PreviewPose = { x: -60, y: -96, size: 48, alpha: 1 }
+    panel.setSpawnTarget(moved)
+    expect(p.spawnPose).toEqual(moved)
+    panel.update(149)
+    // progress 299/300: イージング後は新しい到達点のほぼそのものに居る
+    // (旧到達点 -156 へ向かっていたら取り得ない位置)。
+    expect(p.fly.sprite.x).toBeCloseTo(-60, 3)
+    expect(p.fly.sprite.x).toBeGreaterThan(-100)
+    panel.update(1)
+    expect(p.animation).toBeNull()
+    panel.destroy({ children: true })
+  })
+
+  it('D1: 飛行中の destroy() (children フラグなし) で全プレビューが破棄され、二重 destroy も安全', () => {
+    const panel = restingPanel()
+    panel.setSpawnTarget(SPAWN_POSE)
+    const p = animInternals(panel)
+    advanceQueue(panel, [5, 7])
+    panel.update(150)
+    expect(p.flyAttached).toBe(true)
+    expect(() => panel.destroy()).not.toThrow()
+    for (const trio of [p.slot1, p.slot2, p.fly]) {
+      expect(trio.sprite.destroyed).toBe(true)
+      expect(trio.fallback.destroyed).toBe(true)
+      expect(trio.text.destroyed).toBe(true)
+    }
+    expect(() => panel.destroy()).not.toThrow()
+    expect(() => panel.destroy({ children: true })).not.toThrow()
+  })
+
+  it('D2: 静止時の destroy() (children フラグなし) でも両スロットが破棄される', () => {
+    const panel = restingPanel()
+    const p = animInternals(panel)
+    expect(() => panel.destroy()).not.toThrow()
+    for (const trio of [p.slot1, p.slot2, p.fly]) {
+      expect(trio.sprite.destroyed).toBe(true)
+      expect(trio.fallback.destroyed).toBe(true)
+      expect(trio.text.destroyed).toBe(true)
+    }
+    expect(() => panel.destroy()).not.toThrow()
   })
 })
