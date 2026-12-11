@@ -542,9 +542,10 @@ export function resultLayout(mode: LayoutMode): ResultLayout {
  * 全面写真 (full-bleed) の cover スケール (純粋関数)。
  *
  * テクスチャがビュー全体を覆うために必要な一様スケール
- * (= max(viewW / texW, viewH / texH))。タイトル / 設定 / リザルトの
- * 各シーンが自ビューの寸法で全面写真を敷く際の共通計算で、
+ * (= max(viewW / texW, viewH / texH))。タイトル / 設定の各シーンが
+ * 自ビューの寸法で全面写真を敷く際の共通計算で、
  * シーン側はこの結果をスプライトへ反映するだけにする。
+ * (リザルト画面は全面写真を持たず、ステージの backdrop を使う。)
  */
 export function coverScaleForView(
   viewWidthPx: number,
