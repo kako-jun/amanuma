@@ -313,7 +313,7 @@ export class SoundManager {
     this.setMuted(!this.muted)
   }
 
-  /** ミュート切替の通知を受け取る (MuteButton 等の UI 用)。 */
+  /** ミュート切替の通知を受け取る (設定画面等の UI 用)。 */
   onMuteChange(listener: (muted: boolean) => void): () => void {
     this.muteListeners.add(listener)
     return () => {

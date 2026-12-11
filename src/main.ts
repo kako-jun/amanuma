@@ -55,11 +55,12 @@ import {
   pieceMinDRow,
 } from './game/piece'
 import { SoundManager } from './audio/SoundManager'
-import { MuteButton } from './audio/MuteButton'
+import { BackButton } from './scenes/BackButton'
 import { CELL_SIZE, UI_BG } from './constants/colors'
 import {
   VIEW_H,
   VIEW_W,
+  backButtonPosition,
   fallingBlockTapRect,
   layoutModeForScene,
   singleLayout,
@@ -193,13 +194,19 @@ async function bootstrap(): Promise<void> {
   const sceneManager = new SceneManager(VIEW_W, VIEW_H)
   app.stage.addChild(sceneManager.world)
 
-  // ミュートボタンは canvas 右上に固定 (world ではなく stage 直下)。
-  // world の外 (stage 直下) なので、シーン切り替えに影響されず常に同じ位置に表示される。
-  const muteButton = new MuteButton(sound, 32)
-  const MUTE_MARGIN = 8
-  muteButton.x = VIEW_W - 32 - MUTE_MARGIN
-  muteButton.y = MUTE_MARGIN
-  app.stage.addChild(muteButton)
+  // 戻るボタンは canvas 左上に固定 (world ではなく stage 直下、Issue #134)。
+  // world の外 (stage 直下) なのでシーンの誌面座標に影響されず、表示位置は
+  // ビュー左上で固定する。表示するのはゲーム画面 (シングル / 対戦) のみで、
+  // 可視切り替えは setActiveScene が行う (タイトル画面自身には出さない。
+  // リザルトには「タイトルへ」、設定には「もどる」が既にあるため出さない)。
+  // 右上の MuteButton オーバーレイは Issue #134 で撤去した (音の ON/OFF は
+  // 設定画面のサウンド行と M キーが担う)。
+  const backButton = new BackButton(() => exitGameToTitle())
+  const backPos = backButtonPosition()
+  backButton.x = backPos.x
+  backButton.y = backPos.y
+  backButton.visible = false
+  app.stage.addChild(backButton)
 
   const rotation = new PuzzleRotation()
 
@@ -431,9 +438,6 @@ async function bootstrap(): Promise<void> {
       backdrop.x = viewW / 2
       backdrop.y = viewH / 2
     }
-    muteButton.x = viewW - 32 - MUTE_MARGIN
-    muteButton.y = MUTE_MARGIN
-
     placeSingleBoard()
     // タイトル / 設定はシーンごとに独立にレイアウトが決まる (Issue #85):
     // アクティブでない間も自シーンのゲーティングで決まるビュー寸法で
@@ -510,10 +514,7 @@ async function bootstrap(): Promise<void> {
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'hidden') return
-      const state = gameScene.getState()
-      if (state !== null && isResumableStatus(state.status)) {
-        saveGameState(state)
-      }
+      persistSingleRunIfResumable()
     })
   }
 
@@ -521,10 +522,45 @@ async function bootstrap(): Promise<void> {
   // シーン遷移ハンドラ
   // --------------------------------------------------------------------
 
+  /**
+   * シングルプレイ中の現局面を自動セーブと同じ条件で保存する (Issue #56)。
+   *
+   * 保存対象は再開可能な状態 (playing / paused) のみで、終端状態
+   * (cleared / gameover) は保存しない (must#1: 保存すると次回起動で
+   * 復元され操作不能に固まる)。ページが隠れる際の自動セーブと、
+   * 戻るボタン / Esc でタイトルへ出る際の保存で共有する。
+   */
+  function persistSingleRunIfResumable(): void {
+    const state = gameScene.getState()
+    if (state !== null && isResumableStatus(state.status)) {
+      saveGameState(state)
+    }
+  }
+
+  /**
+   * ゲーム画面からタイトルへ戻る (Issue #134)。
+   *
+   * 左上の戻るボタンと Esc (`cancel`) で共有する唯一の退出経路。
+   * シングルプレイでは退出前に現局面を自動セーブと同じ条件で保存し、
+   * プレイ中のランを黙って捨てない (保存先は Issue #133 の起動プランが
+   * 読む単一スロット・同じ再開可能条件なので、次回起動時にタイトル画面の
+   * 「つづきから」候補になる)。
+   * 対戦にはセーブ機構が無い (セーブスロットはシングルの GameState 専用)
+   * ため、従来の Esc と同じく保存せずに戻る (シングル側の既存セーブにも
+   * 触らないので、状態が壊れたり混ざったりはしない)。
+   */
+  function exitGameToTitle(): void {
+    if (activeSceneKey === 'single') persistSingleRunIfResumable()
+    setActiveScene('title')
+    void sceneManager.navigateTo('title')
+  }
+
   function setActiveScene(key: SceneKey): void {
     activeUnsub?.()
     activeUnsub = null
     activeSceneKey = key
+    // 戻るボタン (Issue #134) はゲーム画面でのみ表示する。
+    backButton.visible = key === 'single' || key === 'versus'
     // フッター (カウンタ / バージョン) はタイトル画面だけに表示する
     // (Issue #132)。全てのシーン遷移がここを通るので、表示切替も
     // ここに集約する (起動時の 'title' 呼び出しで初期状態も決まる)。
@@ -564,9 +600,8 @@ async function bootstrap(): Promise<void> {
           })
         })
         activeUnsub = gameScene.attachInputs(keyboard, touch, () => {
-          // S5/S6: Esc でタイトルへ戻る。
-          setActiveScene('title')
-          void sceneManager.navigateTo('title')
+          // S5/S6: Esc でタイトルへ戻る (戻るボタンと同一経路、Issue #134)。
+          exitGameToTitle()
         })
         sound.playBgm('bgm-game', { fadeMs: 500 })
         break
@@ -597,9 +632,8 @@ async function bootstrap(): Promise<void> {
           })
         })
         activeUnsub = versusScene.attachInputs(keyboard, touch, () => {
-          // S5/S6: Esc でタイトルへ戻る。
-          setActiveScene('title')
-          void sceneManager.navigateTo('title')
+          // S5/S6: Esc でタイトルへ戻る (戻るボタンと同一経路、Issue #134)。
+          exitGameToTitle()
         })
         sound.playBgm('bgm-versus', { fadeMs: 500 })
         break

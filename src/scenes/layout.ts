@@ -173,18 +173,66 @@ export function boardTopForBottomAnchor(
 
 /**
  * スコア表示 (Issue #83) の上端マージン [px] (ビュー左上原点)。
- * ミュートボタン (main.ts が上端 8px に配置) と上端を揃える。
+ * 左上の戻るボタン (Issue #134、{@link BACK_BUTTON_MARGIN_PX}) と上端を揃える。
  */
 export const SCORE_TOP_PX = 8
 
 /**
  * スコア表示の右端からビュー右端までの距離 [px] (Issue #83)。
  *
- * ビュー右上にはミュートボタン (32px、本体右端から 8px マージン =
- * 右端から 40px の帯を占有) が固定配置されるため、スコアの右端は
- * そこからさらに 8px の間隔を空けた位置 (= 右端から 48px) に置く。
+ * 元はビュー右上に固定配置されていたミュートボタン (32px、本体右端から
+ * 8px マージン = 右端から 40px の帯を占有) からさらに 8px の間隔を空けた
+ * 位置 (= 右端から 48px) として決めた。Issue #134 でミュートボタンは
+ * 撤去されたが、スコア表示の位置を Issue #109 以来変えないため、
+ * このクリアランスは据え置く (右上の帯は空くが表示は動かさない)。
  */
 export const SCORE_RIGHT_CLEARANCE_PX = 48
+
+/**
+ * 戻るボタン (Issue #134) のビュー左上からのマージン [px]。
+ * スコア表示の上端 ({@link SCORE_TOP_PX}) と揃える。
+ */
+export const BACK_BUTTON_MARGIN_PX = 8
+
+/**
+ * 戻るボタンのタップ判定の高さ [px] (Issue #134)。
+ * 設定画面の行高 (46px、{@link optionsLayout}) やタイトル画面の
+ * portrait 行間 (46px) と揃えた、既存の素テキスト行の高さの流儀に
+ * 合わせた値 (DESIGN.md の最小タップターゲットは 48px であり、
+ * 本値はその原則からではなく既存行高との一貫性から決めている)。
+ */
+export const BACK_BUTTON_ROW_HEIGHT_PX = 46
+
+/**
+ * 戻るボタンのタップ判定の幅 [px] (Issue #134)。
+ *
+ * ラベル「戻る」の実測幅には依存しない固定値にする (Text.width の実測は
+ * canvas 計測に依存し、環境によっては例外になるため)。判定矩形は
+ * ラベルローカル座標で x = 0 起点 (BackButton.ts の hitArea 参照) なので、
+ * 左側の余白は無く、ラベル実幅 (全角 2 字 × 20px + 字間の
+ * letter-spacing 6px で約 46px、BackButton.ts の LABEL_WIDTH_PX の
+ * 導出参照) との差分約 64px の余白は実質すべて右側に付く。それでも
+ * なお対戦の P1 表示 (自盤面右寄せ) や盤面には届かない幅に収める。
+ */
+export const BACK_BUTTON_HIT_WIDTH_PX = 110
+
+/**
+ * 戻るボタンの配置 (ビュー左上原点、純粋関数、Issue #134)。
+ *
+ * 戻るボタンは `app.stage` 直下のオーバーレイとしてゲーム画面
+ * (シングル / 対戦) の左上にだけ表示される。返り値はボタン
+ * コンテナ (BackButton) の原点であり、タップ判定行の左上隅そのもの
+ * ではない。実際の判定矩形 (ビュー座標) は、コンテナ内のラベルが
+ * x = LABEL_X (3px、BackButton.ts) に置かれ、その hitArea が
+ * ラベルローカル座標で x = 0 起点のため、x は返り値 + 3px 〜
+ * 返り値 + 3px + {@link BACK_BUTTON_HIT_WIDTH_PX} になる。y は
+ * ラベルの y (= 行高の半分 23px) と hitArea の y (= -23px) が
+ * 相殺するため、返り値と一致する。ビューの寸法 (横長 / 縦長) に
+ * よらず左上マージンで固定する。
+ */
+export function backButtonPosition(): { x: number; y: number } {
+  return { x: BACK_BUTTON_MARGIN_PX, y: BACK_BUTTON_MARGIN_PX }
+}
 
 /**
  * スコア表示のアンカー点 (右上) の PlayerBoard ローカル座標 (Issue #83)。
@@ -270,8 +318,8 @@ export interface VersusNixieLayout {
  * - 経過時間は対戦で 1 つだけ共有し、上端中央に置く。中央の帯は
  *   2 盤面の間の空き (96px) の真上にあたり、両プレイヤー表示の
  *   間にも収まる。
- * - ミュートボタン (ビュー右上 32px + マージン 8px) とは、P2 表示の
- *   右端 (= P2 盤面右端) が十分に離れているため重ならない。
+ * - 左上の戻るボタン (Issue #134) とは、各プレイヤー表示が自盤面の
+ *   右端寄せで盤面左端より右に収まるため重ならない。
  */
 export function versusNixieLayout(
   boardWidthPx: number,

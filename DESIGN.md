@@ -168,14 +168,22 @@ Highly crafted yet simple: a full-bleed generated image, a logo, one beaker moti
 
 ### Options Screen (`src/scenes/OptionsScene.ts`, Issue #85)
 
-Opened from the title menu's 「設定」. It exists because the in-game MuteButton's bare "ON" label did not say what it toggles; the options screen names the setting instead. Same design language as the title screen, nothing more:
+Opened from the title menu's 「設定」. It was created because the in-game mute overlay's bare "ON" label did not say what it toggles; the options screen names the setting instead. Since Issue #134 the overlay is gone entirely, so this screen's sound row is the only visible sound toggle (the M key shortcut toggles the same `SoundManager` state). Same design language as the title screen, nothing more:
 
 - Full-bleed environment plate with the same thin navy grade (α0.28) for text legibility; no hero beaker, no logo.
 - Heading is minimal: a small 「設定」 only (15 px, letter-spacing 14, like the title's Japanese cap label). No explanatory text.
 - **The only player-changeable setting is the sound mute.** The single setting row 「サウンド ON / OFF」 is plain text in the title-menu style (20 px, letter-spacing 6, no frames or fills, hover glow + underline, full-row tap target 220×46) and toggles `SoundManager.toggleMute()`; its label re-renders from `SoundManager.onMuteChange`, so it always shows the current state. Do not invent further settings here — none exist.
 - A 「もどる」 row in the same plain-text style returns to the title screen. The title BGM (`bgm-title`) keeps playing across the options screen; no BGM switch happens.
 - **Portrait composition (Issue #85)**: in a portrait window the options screen also uses the portrait view (420×740, see §8). The environment plate covers the whole portrait frame (cover); the heading, sound row and back row are spread vertically (heading −216, sound row −32, back row +48 in centre-origin coordinates) with the row height kept at 46 px so every row stays comfortably tappable. Positions come from the pure `optionsLayout` function in `src/scenes/layout.ts`; the landscape composition is the 800×650 layout newly defined for this screen in Issue #85 (the options screen itself is new, so there is no earlier composition it could keep).
-- The MuteButton is unchanged and stays as the in-game quick toggle: it and this screen share the same `SoundManager` state (persisted as `amanuma:muted`), so changing one immediately updates the other's display via `onMuteChange`.
+- The mute state is persisted as `amanuma:muted` in `SoundManager`; changes made anywhere (this row, the M key) re-render this row's label via `onMuteChange`.
+
+### Back Button (`src/scenes/BackButton.ts`, Issue #134)
+
+The way out of a run: a plain-text 「戻る」 at the top-left of the game screens, replacing the removed top-right mute overlay.
+
+- **Placement / visibility**: fixed at the view's top-left (8 px margin, aligned with the score band's top) as a stage-level overlay, shown only while the single-player or versus game screen is active. It never appears on the title screen. The result screen (which already has its own 「タイトルへ」 button) and the options screen (which already has its 「もどる」 row) do not get one — every screen keeps exactly one visible way back, in its own idiom.
+- **Look**: the title-menu idiom, not a button — plain text 「戻る」 (Inter 20 px, weight 600, letter-spacing 6, no frame or fill), with the same hover response as the title / options rows (cyan glow + underline). The tap target is a full row of 46 px height and at least the label's width.
+- **Behaviour**: tapping it (or pressing Esc, the same exit path) returns to the title screen. For single play, the in-progress state is first saved under the same rule as the existing auto-save (Issue #56: resumable `playing` / `paused` states only, never terminal states), so leaving does not silently discard a run — the save goes to the same single slot and resumable rule that Issue #133's boot plan reads, so on the next launch the title screen offers it through its explicit 「つづきから」 entry. Versus has no save mechanism (the save slot holds a single `GameState` only), so leaving a versus match saves nothing and leaves any existing single-player save untouched.
 
 ### Glass Buttons (HTML shell only)
 - Background: linear gradient with semi-transparent violet
@@ -212,6 +220,7 @@ Opened from the title menu's 「設定」. It exists because the in-game MuteBut
 ## 5. Layout Principles
 
 - Scene switching (title / single / versus / result / options) is instant — no slide, pan or zoom transition animation
+- The only in-game screen chrome besides the score display is the plain-text 「戻る」 at the top-left of the game screens (Issue #134); there is no mute overlay (sound is toggled on the options screen or with the M key)
 - Game canvas is the centerpiece, all UI radiates outward
 - The Nixie score display sits in the band above the board (single play) or above each board plus a shared time unit top-centre (versus)
 - Touch controls positioned below the canvas on mobile

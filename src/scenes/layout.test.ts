@@ -9,6 +9,9 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  BACK_BUTTON_HIT_WIDTH_PX,
+  BACK_BUTTON_MARGIN_PX,
+  BACK_BUTTON_ROW_HEIGHT_PX,
   BEAKER_BOTTOM_MARGIN_PX,
   CONTACT_SHADOW_HEIGHT_PX,
   CONTACT_SHADOW_WIDTH_RATIO,
@@ -20,6 +23,7 @@ import {
   SCORE_TOP_PX,
   VIEW_H,
   VIEW_W,
+  backButtonPosition,
   beakerPlateBottomOverflowPx,
   beakerPlateLeftOverflowPx,
   beakerPlateRightOverflowPx,
@@ -46,6 +50,7 @@ import {
   REFRACTION_OFFSET_X_PX,
   REFRACTION_OFFSET_Y_PX,
 } from '../assets/plates'
+import { LABEL_X } from './BackButton'
 import { nixieUnitLayout } from '../game/scoreDisplay'
 import { SceneManager } from './SceneManager'
 import { VersusScene } from './VersusScene'
@@ -547,13 +552,14 @@ describe('layout: スコア表示アンカー (Issue #83)', () => {
     expect(layout.boardY + pos.y).toBeCloseTo(SCORE_TOP_PX, 10)
   })
 
-  it('QA83-22: 定数 SCORE_TOP_PX=8 / SCORE_RIGHT_CLEARANCE_PX=48 (ミュート帯 40px との間隔 8px)', () => {
+  it('QA83-22: 定数 SCORE_TOP_PX=8 / SCORE_RIGHT_CLEARANCE_PX=48 (Issue #134 で据え置き)', () => {
     expect(SCORE_TOP_PX).toBe(8)
     expect(SCORE_RIGHT_CLEARANCE_PX).toBe(48)
-    // ミュートボタンの占有帯は本体 32px + 右端マージン 8px = 40px。
-    // スコア右端はその帯からさらに 8px 空けた位置になる。
-    const muteBandPx = 32 + 8
-    expect(SCORE_RIGHT_CLEARANCE_PX - muteBandPx).toBe(8)
+    // 元は右上のミュートボタンの占有帯 (本体 32px + 右端マージン 8px =
+    // 40px) からさらに 8px 空けた位置として決めた。Issue #134 で
+    // ミュートボタンは撤去されたが、表示位置を変えないため据え置く。
+    const formerMuteBandPx = 32 + 8
+    expect(SCORE_RIGHT_CLEARANCE_PX - formerMuteBandPx).toBe(8)
   })
 
   it('QA83-23: boardViewX +10 で x が -10、boardViewY +10 で y が -10 ずれる', () => {
@@ -586,7 +592,7 @@ describe('layout: スコア表示アンカー (Issue #83)', () => {
  * 対戦はコンテンツ 628px で横幅いっぱいのため、表示器は縮小して
  * ビュー上端の帯に置く: 各プレイヤー表示は自盤面の右端に右寄せ、
  * 経過時間は対戦共有で 1 つを上端中央に置く。盤面・Next パネル・
- * P1/P2 ラベル・ミュートボタンのどれとも重ならないことを固定する。
+ * P1/P2 ラベル・左上の戻るボタンのどれとも重ならないことを固定する。
  * 盤面 240×480 前提。
  */
 describe('layout: 対戦ニキシー管表示 (Issue #109)', () => {
@@ -621,9 +627,9 @@ describe('layout: 対戦ニキシー管表示 (Issue #109)', () => {
     expect(nixie.time.y + nixie.timeUnitHeight).toBeLessThan(labelTop)
   })
 
-  it('NX109-L-04: P2 表示はミュートボタン帯 (右端 40px) に届かない', () => {
-    const muteBandLeft = VIEW_W - 40
-    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeLessThan(muteBandLeft)
+  it('NX109-L-04: P2 表示はビュー右端 40px の帯に届かない', () => {
+    const rightBandLeft = VIEW_W - 40
+    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeLessThan(rightBandLeft)
   })
 
   it('NX109-L-05: シングルの表示器は帯フィット後、両モードで盤面上端より上に収まる', () => {
@@ -1260,5 +1266,132 @@ describe('layout: coverScaleForView (Issue #97)', () => {
       const heightExact = Math.abs(texH * scale - viewH) < 1e-9
       expect(widthExact || heightExact).toBe(true)
     }
+  })
+})
+
+describe('layout: 戻るボタン (Issue #134)', () => {
+  it('BB134-01: backButtonPosition は左上マージン (8, 8) で固定', () => {
+    expect(BACK_BUTTON_MARGIN_PX).toBe(8)
+    expect(backButtonPosition()).toEqual({ x: 8, y: 8 })
+    // スコア表示の上端と揃える (同じ帯に並ぶ画面端クローム)。
+    expect(backButtonPosition().y).toBe(SCORE_TOP_PX)
+  })
+
+  it('BB134-02: タップ判定は高さ 46px (設定画面の行高と同じ) × 幅 110px', () => {
+    expect(BACK_BUTTON_HIT_WIDTH_PX).toBe(110)
+    expect(BACK_BUTTON_ROW_HEIGHT_PX).toBe(46)
+    expect(BACK_BUTTON_ROW_HEIGHT_PX).toBe(
+      optionsLayout(VIEW_W, VIEW_H).rowHeight
+    )
+  })
+
+  it('BB134-03: 戻るボタンの占有帯はシングル / 対戦の盤面と重ならない', () => {
+    // 判定矩形 (backButtonRect、下の定義参照) がどちらのレイアウトでも
+    // 盤面より左上にあり、その下端も盤面上端に届かない (= 帯全体が
+    // 盤面の上) ことを固定する。
+    const rect = backButtonRect()
+    const single = singleLayout('landscape', BOARD_W, BOARD_H)
+    expect(rect.y + rect.h).toBeLessThan(single.boardY)
+    expect(rect.x).toBeLessThan(single.boardX)
+    expect(rect.y).toBeLessThan(single.boardY)
+    const versus = versusLayout(BOARD_W, BOARD_H)
+    expect(rect.x).toBeLessThan(versus.p1BoardX)
+    expect(rect.y).toBeLessThan(versus.boardY)
+    const portrait = singleLayout('portrait', BOARD_W, BOARD_H)
+    expect(rect.x).toBeLessThan(portrait.boardX)
+    expect(rect.y).toBeLessThan(portrait.boardY)
+  })
+
+  /** 矩形同士が面積を持って重なるか (辺の接触は重なりに数えない)。 */
+  function rectsIntersect(
+    a: { x: number; y: number; w: number; h: number },
+    b: { x: number; y: number; w: number; h: number }
+  ): boolean {
+    return (
+      a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    )
+  }
+
+  /**
+   * 戻るボタンのタップ判定矩形 (ビュー左上原点)。
+   *
+   * backButtonPosition() はボタン コンテナの原点を返す。ラベルは
+   * コンテナ内で x = LABEL_X (BackButton.ts) に置かれ、hitArea は
+   * ラベルローカル座標で x = 0 起点なので、ビュー座標の x は
+   * pos.x + LABEL_X になる。y はラベルの y (行高の半分) と
+   * hitArea の y (-行高の半分) が相殺し、pos.y と一致する。
+   */
+  function backButtonRect(): { x: number; y: number; w: number; h: number } {
+    const pos = backButtonPosition()
+    return {
+      x: pos.x + LABEL_X,
+      y: pos.y,
+      w: BACK_BUTTON_HIT_WIDTH_PX,
+      h: BACK_BUTTON_ROW_HEIGHT_PX,
+    }
+  }
+
+  it('BB134-04: タップ判定矩形 (110×46) は横長 / 縦長どちらのビューにも収まる', () => {
+    const rect = backButtonRect()
+    for (const [viewW, viewH] of [
+      [VIEW_W, VIEW_H],
+      [PORTRAIT_VIEW_W, PORTRAIT_VIEW_H],
+    ]) {
+      expect(rect.x).toBeGreaterThanOrEqual(0)
+      expect(rect.y).toBeGreaterThanOrEqual(0)
+      expect(rect.x + rect.w).toBeLessThanOrEqual(viewW)
+      expect(rect.y + rect.h).toBeLessThanOrEqual(viewH)
+    }
+  })
+
+  it('BB134-05: 対戦のニキシー表示 (P1 / 共有時間) とシングルのスコア表示に重ならない', () => {
+    const button = backButtonRect()
+    // 対戦: P1 スコアユニットと共有経過時間ユニット (versusNixieLayout)。
+    const versus = versusNixieLayout(BOARD_W, BOARD_H)
+    const p1Unit = {
+      x: versus.p1Score.x,
+      y: versus.p1Score.y,
+      w: versus.scoreUnitWidth,
+      h: versus.scoreUnitHeight,
+    }
+    const timeUnit = {
+      x: versus.time.x,
+      y: versus.time.y,
+      w: versus.timeUnitWidth,
+      h: versus.timeUnitHeight,
+    }
+    expect(rectsIntersect(button, p1Unit)).toBe(false)
+    expect(rectsIntersect(button, timeUnit)).toBe(false)
+    // シングル: スコア表示は右上アンカー (右端 = viewW - 48、上端 = 8) で、
+    // 寸法は full ユニットの自然寸法に帯フィットスケールを掛けたもの
+    // (GameScene.layoutScoreDisplay と同じ導出。full は最も幅広の
+    // モードで左端が最もボタンへ近づくため、この形で重ななければ
+    // 幅の狭い time モードでも重ならない)。
+    for (const mode of ['landscape', 'portrait'] as const) {
+      const layout = singleLayout(mode, BOARD_W, BOARD_H)
+      const unit = nixieUnitLayout(1, 'full')
+      const fit = scoreDisplayFitScale(
+        unit.height,
+        layout.boardY - SCORE_TOP_PX
+      )
+      const scoreRect = {
+        x: layout.viewW - SCORE_RIGHT_CLEARANCE_PX - unit.width * fit,
+        y: SCORE_TOP_PX,
+        w: unit.width * fit,
+        h: unit.height * fit,
+      }
+      expect(rectsIntersect(button, scoreRect)).toBe(false)
+    }
+  })
+
+  it('BB134-06: backButtonPosition は毎回新しい {x:8, y:8} を返し、破壊しても影響しない', () => {
+    const first = backButtonPosition()
+    const second = backButtonPosition()
+    expect(first).toEqual({ x: 8, y: 8 })
+    expect(second).toEqual({ x: 8, y: 8 })
+    expect(first).not.toBe(second)
+    first.x = 999
+    first.y = 999
+    expect(backButtonPosition()).toEqual({ x: 8, y: 8 })
   })
 })
