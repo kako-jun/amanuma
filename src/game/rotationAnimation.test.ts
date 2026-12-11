@@ -1,8 +1,9 @@
 /**
  * 回転アニメーションの純粋関数テスト (Issue #141)。
  *
- * - 回転検知は「セル集合がちょうど 1 回の論理回転と一致する」ときだけ
- *   向きを返し、それ以外の変化 (スポーン・差し替え・不変) では null。
+ * - 回転検知は「セル集合が論理回転 (1 回転、または描画間に 2 回転が
+ *   入った 180° 変化) と一致する」ときだけ向き/回転数を返し、
+ *   それ以外の変化 (スポーン・差し替え・不変) では null。
  * - 相対角は開始角 (∓90°) から 0 へ easeOut で収束する。
  * - オフセット回転は角度 0 で入力と完全一致し、±90° で論理回転
  *   (`rotateCells`) と一致する。
@@ -11,6 +12,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ROTATION_ANIMATION_MS,
   detectRotationDirection,
+  detectRotationQuarterTurns,
   rotateOffsetByDeg,
   rotationVisualAngleDeg,
 } from './rotationAnimation'
@@ -58,9 +60,32 @@ describe('detectRotationDirection', () => {
     expect(detectRotationDirection(domino, [domino[0]])).toBeNull()
   })
 
-  it('RA-P06: 180° 回転 (2 回転ぶんの変化) は 1 回転ではないので null', () => {
+  it('RA-P06: 180° 回転 (2 回転ぶんの変化) は +2 (右回転 2 回分) として検知する', () => {
+    // 契約変更 (Issue #141 レビュー): 以前は「1 回転ではないので null」
+    // だったが、描画間に 2 回転が入った場合に描画が 180° 跳ぶのを防ぐ
+    // ため、180° 変化も検知対象にした。180° の符号は任意のため +2
+    // (右回転 2 回分) に統一し、向き成分は 'right' を返す。
     const twice = rotateCells(rotateCells(domino, 'right'), 'right')
-    expect(detectRotationDirection(domino, twice)).toBeNull()
+    expect(detectRotationQuarterTurns(domino, twice)).toBe(2)
+    expect(detectRotationDirection(domino, twice)).toBe('right')
+    const twiceLeft = rotateCells(rotateCells(domino, 'left'), 'left')
+    expect(detectRotationQuarterTurns(domino, twiceLeft)).toBe(2)
+  })
+
+  it('RA-P06b: 1 回転は ±1、回転でない変化・不変・差し替えでは null (回転数版)', () => {
+    expect(
+      detectRotationQuarterTurns(domino, rotateCells(domino, 'right'))
+    ).toBe(1)
+    expect(detectRotationQuarterTurns(domino, rotateCells(domino, 'left'))).toBe(
+      -1
+    )
+    expect(detectRotationQuarterTurns(domino, domino)).toBeNull()
+    const changed: PieceCell[] = [
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 2, dRow: 0 },
+    ]
+    expect(detectRotationQuarterTurns(domino, changed)).toBeNull()
+    expect(detectRotationQuarterTurns(domino, [domino[0]])).toBeNull()
   })
 })
 

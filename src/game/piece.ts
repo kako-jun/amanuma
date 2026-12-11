@@ -165,7 +165,9 @@ export function pieceMaxDRow(cells: readonly PieceCell[]): number {
  * 形状ごとの値: single 0 / domino 1 / straight 2 / l 1 / j 1。
  * mutate しない。
  */
-export function pieceRotationCycleMaxDRow(cells: readonly PieceCell[]): number {
+export function pieceRotationCycleMaxDRow(
+  cells: readonly PieceCell[]
+): number {
   let max = pieceMaxDRow(cells)
   let rotated = cells
   for (let i = 0; i < 3; i++) {

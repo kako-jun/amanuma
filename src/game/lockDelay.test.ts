@@ -3,7 +3,7 @@
  *
  * - 着地判定 (`isPieceGrounded`) は従来の即時固定パスと同じ条件
  *   (findLandingRow が求まり、アンカー行が着地行以上)。
- * - タイマーは「着地で始動 (その step は減らない) → 減算 → 満了」、
+ * - タイマーは「着地で始動 (着地 step の delta も数える) → 減算 → 満了」、
  *   浮けばキャンセル、接地中の操作成功で全量リセット (上限なし)。
  * - 復元導出は着地済みなら全量 (安全側)。
  */
@@ -55,12 +55,27 @@ describe('isPieceGrounded', () => {
 })
 
 describe('stepLockDelay', () => {
-  it('LD-P06: 着地した step でタイマーが全量始動し、その step では減らない', () => {
+  it('LD-P06: 着地した step でタイマーが始動し、その step の delta も残りから引かれる', () => {
     const step = stepLockDelay(fallingState(9), null, 16)
     expect(step).toEqual({
-      remainingMs: LOCK_DELAY_MS,
+      remainingMs: LOCK_DELAY_MS - 16,
       justGrounded: true,
       expired: false,
+    })
+  })
+
+  it('LD-P06b: 着地 step の delta が全量以上でも残りは 0 で止まり、満了は次の step で返る', () => {
+    const first = stepLockDelay(fallingState(9), null, 600)
+    expect(first).toEqual({
+      remainingMs: 0,
+      justGrounded: true,
+      expired: false,
+    })
+    const second = stepLockDelay(fallingState(9), first.remainingMs, 16)
+    expect(second).toEqual({
+      remainingMs: null,
+      justGrounded: false,
+      expired: true,
     })
   })
 
@@ -121,9 +136,10 @@ describe('stepLockDelay', () => {
         break
       }
     }
-    // 始動 step (16ms) + 500ms ぶんの減算 (32 step で 512ms) 以内に満了。
+    // 着地 step の delta も数えるため、満了は 500ms を 16ms step で
+    // 消化し切る 32 step 目 (512ms) に起きる。
     expect(expiredAt).toBeGreaterThan(LOCK_DELAY_MS)
-    expect(expiredAt).toBeLessThanOrEqual(LOCK_DELAY_MS + 32)
+    expect(expiredAt).toBeLessThanOrEqual(LOCK_DELAY_MS + 16)
   })
 })
 

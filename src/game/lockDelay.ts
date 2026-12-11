@@ -55,8 +55,11 @@ export interface LockDelayStep {
  *
  * - mutate しない (state は読むだけ。残り時間は引数 → 戻り値で受け渡す)。
  * - 落下ピースが無い / 浮いている場合はキャンセル (remainingMs = null)。
- * - 着地していてタイマーが未始動なら全量で始動し `justGrounded` を返す
- *   (このステップでは残り時間を減らさない)。
+ * - 着地していてタイマーが未始動なら始動し `justGrounded` を返す。
+ *   猶予は着地ステップから数えるため、始動ステップの `deltaMs` も
+ *   残り時間から引く (残りは `LOCK_DELAY_MS - deltaMs`、0 未満には
+ *   ならない)。始動ステップで残りが 0 になっても満了は次のステップで
+ *   返す (`justGrounded` と `expired` は同じステップでは両立しない)。
  * - 始動済みなら `deltaMs` ぶん減らし、0 以下になったら `expired`。
  * - `deltaMs` が負・非有限の場合は 0 として扱う (異常系でタイマーが
  *   逆行・即時満了しないための防御)。
@@ -69,10 +72,14 @@ export function stepLockDelay(
   if (!isPieceGrounded(state)) {
     return { remainingMs: null, justGrounded: false, expired: false }
   }
-  if (remainingMs === null) {
-    return { remainingMs: LOCK_DELAY_MS, justGrounded: true, expired: false }
-  }
   const delta = Number.isFinite(deltaMs) && deltaMs > 0 ? deltaMs : 0
+  if (remainingMs === null) {
+    return {
+      remainingMs: Math.max(LOCK_DELAY_MS - delta, 0),
+      justGrounded: true,
+      expired: false,
+    }
+  }
   const next = remainingMs - delta
   if (next <= 0) {
     return { remainingMs: null, justGrounded: false, expired: true }

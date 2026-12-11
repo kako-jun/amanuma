@@ -104,6 +104,33 @@ describe('BoardRenderer の回転アニメーション (Issue #141)', () => {
     renderer.destroy()
   })
 
+  it('RA-03b: 描画間に 2 回転入ると (180° 変化) 0 へ跳ばず -180° から補間が始まり 0 へ収束する', () => {
+    let now = 1000
+    const state = dominoState()
+    const renderer = new BoardRenderer(
+      state,
+      { cellSize: CELL_SIZE },
+      () => now
+    )
+    renderer.update()
+
+    // 2 回の回転入力が 1 回の描画も挟まずに入る (ネット 180° 変化)。
+    expect(rotateFallingBlock(state, 'right')).toBe(true)
+    expect(rotateFallingBlock(state, 'right')).toBe(true)
+    renderer.update() // 変化を検知した draw: -180° から補間が始まる。
+    expect(renderer.fallingRotationAngleDeg).toBe(-180)
+
+    now += ROTATION_ANIMATION_MS / 2
+    renderer.update()
+    // easeOutCubic(0.5) = 0.875 のため残りは -180 * 0.125。
+    expect(renderer.fallingRotationAngleDeg).toBeCloseTo(-22.5, 6)
+
+    now += ROTATION_ANIMATION_MS / 2
+    renderer.update()
+    expect(renderer.fallingRotationAngleDeg).toBe(0)
+    renderer.destroy()
+  })
+
   it('RA-04: アニメーション中の横移動では回転補間はリスタートしない', () => {
     let now = 1000
     const state = dominoState()
@@ -279,7 +306,7 @@ describe('BoardRenderer の回転アニメーション (Issue #141)', () => {
 })
 
 describe('回転アニメーション中のポーズ (Issue #141)', () => {
-  it('PS-V02: 回転アニメーション途中でポーズしても角度は [-90, 0] の範囲を出ず、再開後に 0 へ収束し、論理状態は影響を受けない', async () => {
+  it('PS-V02: ポーズ中も角度は有効範囲 [-90, 0] を出ず論理状態は影響を受けず、再開後に 0 へ収束する', async () => {
     const state = dominoState()
     const pb = new PlayerBoard({}, null, {
       rng: () => 0,
@@ -299,8 +326,11 @@ describe('回転アニメーション中のポーズ (Issue #141)', () => {
 
     pb.togglePause()
     expect(state.status).toBe('paused')
-    // ポーズ中の描画更新でも角度は範囲を出ず、やがて 0 に収束する
-    // (アニメーションは実時間駆動で、ポーズで固着も跳躍もしない)。
+    // 保証範囲: レンダラの時計は実時間 (performance.now) 駆動のため、
+    // ポーズ中にアニメーションが進んで 0 へ収束し切ることはありうる
+    // (ポーズで凍結する保証は無い)。ここで固定するのは「ポーズ中でも
+    // 角度が有効範囲 [-90, 0] を出ず、逆行も跳躍もしない」ことと、
+    // 下の「論理状態が影響を受けない」ことだけである。
     let lastAngle = -90
     for (let i = 0; i < 8; i++) {
       await new Promise(resolve => setTimeout(resolve, 30))

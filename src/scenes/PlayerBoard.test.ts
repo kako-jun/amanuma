@@ -1165,6 +1165,62 @@ describe('PlayerBoard の lock no-op 時の着地演出 (Issue #71 レビュー 
     expect(state.fallingBlock).not.toBeNull()
     expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
   })
+
+  it('N3-04: lock が no-op でも連鎖で既存はみ出しが沈んで救済された場合、同じピースに着地音は二度鳴らず、2 回目の全量ディレイ無しで即座に固定を再試行する (Issue #141 レビュー)', async () => {
+    const onGameOver = vi.fn()
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    const state = freshState()
+    // 既存はみ出し (col=1, row=-1)。着地先のはみ出し位置がこれと重なる
+    // ため、満了時の lock は no-op になる (N3-01 と同じ土台)。
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
+    // col=1: row=0 は 3、row=1..9 は 6。row=0 の 3 は横の 4 (col=2) と
+    // 合計 7 で連鎖消去され、既存はみ出しが row=0 へ沈み込む (救済)。
+    // 縦の部分列では合計 7 は作らない (2+3=5、3+6=9、6 単独・連続とも不可)。
+    state.board[0][1] = 3
+    for (let r = 1; r < state.rows; r++) state.board[r][1] = 6
+    state.board[0][2] = 4
+    state.fallingBlock = { value: 3, col: 1, row: 8.99, velocity: 5 }
+    pb = new PlayerBoard({ onGameOver }, soundManager, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+    const landCount = (): number =>
+      playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'block-land').length
+
+    pb.update(ticker(16)) // col=1 の上 (row=-1) へ着地。
+    expect(landCount()).toBe(1)
+    const piece = state.fallingBlock
+    expect(piece).not.toBeNull()
+
+    // ディレイ満了 → lock は no-op → 連鎖が起動する。
+    for (let i = 0; i < 40; i++) pb.update(ticker(16))
+    await wait(10) // 連鎖完了: row=0 が消え、既存はみ出しが沈む。
+
+    // 救済された: はみ出しは盤内 (row=0) へ沈み、gameover にならない。
+    // 未固定の同じピースが着地行 (row=-1) に残ったまま通常ループへ戻る。
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+    expect(state.overflowCells ?? []).toEqual([])
+    expect(state.board[0][1]).toBe(2)
+    expect(state.fallingBlock).toBe(piece)
+    expect(landCount()).toBe(1)
+
+    // 次の update で固定が再試行される: ピースは一度も支えを失って
+    // いないため、着地音は二度鳴らず、全量 500ms の再ディレイも無い。
+    // はみ出し位置 (col=1, row=-1) は空いたため今度は固定できる。
+    pb.update(ticker(16))
+    expect(state.fallingBlock).toBeNull()
+    expect(state.overflowCells).toEqual([{ value: 3, col: 1, row: -1 }])
+    expect(landCount()).toBe(1)
+
+    // 再試行で固定されたはみ出しは沈まず残るため、連鎖継続で gameover。
+    await wait(10)
+    expect(state.status).toBe('gameover')
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+    expect(landCount()).toBe(1)
+  })
 })
 
 /**

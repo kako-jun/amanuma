@@ -480,7 +480,9 @@ export class PlayerBoard extends Container {
     // ここでリセットする。
     this.enteredWaterBlock = null
     this.prevFallingRow =
-      state.fallingBlock !== null ? fallingLowestRow(state.fallingBlock) : null
+      state.fallingBlock !== null
+        ? fallingLowestRow(state.fallingBlock)
+        : null
 
     if (state.fallingBlock !== null) {
       this.soundManager?.playSfx('block-spawn')
@@ -809,12 +811,30 @@ export class PlayerBoard extends Container {
           this.soundManager?.playSfx('block-land')
         }
         if (lockStep.expired) {
-          this.clearLockDelay()
           // 固定は従来の lock パスそのまま (連鎖・着水/水面判定の
           // at-lock 意味論は変えない)。対戦のお邪魔 settle も従来通り
           // この固定後の連鎖シーケンス内でのみ起きるため、ターン境界の
           // 規則は保たれる (固定が LOCK_DELAY_MS ぶん遅れるだけ)。
+          const expiringBlock = state.fallingBlock
           lockFallingBlock(state)
+          if (
+            state.fallingBlock !== null &&
+            state.fallingBlock === expiringBlock
+          ) {
+            // lock が no-op だった (Issue #71: はみ出し位置が既存はみ出し
+            // と重なる場合)。ピースは着地したままで、支えを失っても
+            // 再着地してもいないため、タイマーを捨ててしまうと次の
+            // update で justGrounded が再発し、着地音が二重に鳴って
+            // 全量の猶予がもう一度課されてしまう。代わりにタイマーを
+            // 尽きた状態 (残り 0・対象ブロック束縛は維持) で保持し、
+            // 連鎖継続の後、次 update で着地音なし・追加の猶予なしに
+            // 固定を再試行させる (残り 0 は次の step で即 expired になる)。
+            this.lockDelayRemainingMs = 0
+            this.lockDelayBlock = expiringBlock
+            this.lockDelayClickPending = false
+          } else {
+            this.clearLockDelay()
+          }
           // startChainSequence は lock が no-op でも起動する (現状維持)。
           // 既存はみ出しの解消 (沈み込み) や水面ルールでの gameover 確定は
           // この連鎖継続に依存しており、止めると自己回復が壊れるため。
@@ -1338,7 +1358,9 @@ export class PlayerBoard extends Container {
     // スポーン継続が新ピースの行で上書きする。no-op 時は着地行が
     // 次フレームの prevRow になり、着水の誤発火・不発火を防ぐ)。
     this.prevFallingRow =
-      state.fallingBlock !== null ? fallingLowestRow(state.fallingBlock) : null
+      state.fallingBlock !== null
+        ? fallingLowestRow(state.fallingBlock)
+        : null
     this.startChainSequence()
     // 飛行中のハードドロップは、その場で飛行と描画抑止を終える
     // (Issue #103 レビュー round 2 should-2)。ロックされたブロックは

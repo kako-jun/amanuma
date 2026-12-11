@@ -31,11 +31,14 @@ function cellsEqual(a: readonly PieceCell[], b: readonly PieceCell[]): boolean {
 }
 
 /**
- * セル集合の変化が 1 回の論理回転かどうかを判定し、向きを返す。
+ * セル集合の変化が論理回転かどうかを判定し、向きを返す。
  *
  * - `rotateCells(prev, dir)` と `next` が完全に一致するときだけ、その
  *   向きを返す。それ以外の変化 (スポーン・固定・手構築の差し替え等)
  *   では null を返し、アニメーションは始動しない。
+ * - 180° 回転 (2 回転ぶんの変化) は {@link detectRotationQuarterTurns}
+ *   が +2 として検知する。本関数はその向き成分として 'right' を返す
+ *   (180° の符号は任意のため、+2 = 右回転 2 回分に統一する)。
  * - 1 セルピースは回転してもセル集合が変わらないため常に null
  *   (見た目の回転が無いことと一致する)。呼び出し側のコードパスは
  *   形状によらず一様でよい。
@@ -46,10 +49,35 @@ export function detectRotationDirection(
   prev: readonly PieceCell[],
   next: readonly PieceCell[]
 ): RotateDirection | null {
+  const quarterTurns = detectRotationQuarterTurns(prev, next)
+  if (quarterTurns === null) return null
+  return quarterTurns > 0 ? 'right' : 'left'
+}
+
+/**
+ * セル集合の変化が論理回転かどうかを判定し、回転量を 1/4 回転単位の
+ * 符号付き整数で返す (右回転 = +1、左回転 = -1、180° 回転 = +2)。
+ *
+ * - 描画間隔の間に 2 回の回転入力が入ると、描画側が観測する変化は
+ *   180° ぶんになる。その場合もアニメーションを始動できるよう、
+ *   2 回転ぶんの一致も検知する (180° の符号は任意のため +2 に統一)。
+ * - それ以外の変化 (スポーン・固定・手構築の差し替え・不変等) では
+ *   null を返し、アニメーションは始動しない。
+ * - 1 セルピースは回転してもセル集合が変わらないため常に null。
+ *
+ * mutate しない。
+ */
+export function detectRotationQuarterTurns(
+  prev: readonly PieceCell[],
+  next: readonly PieceCell[]
+): number | null {
   if (prev.length !== next.length || prev.length <= 1) return null
   if (cellsEqual(prev, next)) return null
-  if (cellsEqual(rotateCells(prev, 'right'), next)) return 'right'
-  if (cellsEqual(rotateCells(prev, 'left'), next)) return 'left'
+  if (cellsEqual(rotateCells(prev, 'right'), next)) return 1
+  if (cellsEqual(rotateCells(prev, 'left'), next)) return -1
+  if (cellsEqual(rotateCells(rotateCells(prev, 'right'), 'right'), next)) {
+    return 2
+  }
   return null
 }
 
@@ -61,8 +89,9 @@ export function detectRotationDirection(
  * `fromDeg`、終了後は 0 にクランプする。
  *
  * 連続回転入力への追随 (呼び出し側の決め事): 新しい回転が検知されたら、
- * 呼び出し側は本関数で現在の相対角を求め、それに新回転ぶんの ∓90° を
- * 加えたものを新しい `fromDeg` としてアニメーションを再始動する。
+ * 呼び出し側は本関数で現在の相対角を求め、それに新回転ぶんの角度
+ * (-90° × 検知した 1/4 回転数。180° 変化なら -180°) を加えたものを
+ * 新しい `fromDeg` としてアニメーションを再始動する。
  * これにより見かけの角度は決して跳ばず、現在の見た目から新しい論理
  * 向きへ滑らかに追いつく。
  */

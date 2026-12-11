@@ -96,15 +96,15 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     expect(landSfxCount(playSfx)).toBe(targetCount)
   }
 
-  it('LD-V03: シーンレベルの正確な境界 — 着地後 499ms では固定されず、+1ms で固定される', () => {
+  it('LD-V03: シーンレベルの正確な境界 — 着地後 499ms では固定されず、+1ms で固定される (着地 step の delta も数える)', () => {
     const state = aboutToLandState()
     makeBoard(state)
 
-    pb!.update(ticker(16)) // 着地 (タイマー始動、その step は減らない)。
-    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS)
+    pb!.update(ticker(16)) // 着地 (タイマー始動、着地 step の 16ms も数える)。
+    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS - 16)
 
     pb!.update(ticker(200))
-    pb!.update(ticker(299)) // 合計 499ms。
+    pb!.update(ticker(283)) // 着地 step から合計 499ms。
     expect(internals().lockDelayRemainingMs).toBe(1)
     expect(state.fallingBlock).not.toBeNull()
     expect(state.board[9][2]).toBeNull()
@@ -174,8 +174,8 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
 
     pb!.update(ticker(16)) // ピース A 着地 (着地音 1 回目)。
     pb!.update(ticker(200)) // タイマーを 200ms だけ消費。
-    expect(internals().lockDelayRemainingMs).toBe(300)
-    pb!.tryHardDrop() // 残り 300ms を抱えたまま固定される。
+    expect(internals().lockDelayRemainingMs).toBe(284)
+    pb!.tryHardDrop() // 残り 284ms を抱えたまま固定される。
     expect(state.board[9][2]).toBe(1)
     expect(state.fallingBlock).toBeNull()
 
@@ -185,9 +185,9 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
 
     const clicksBeforeB = landSfxCount(playSfx)
     dropUntilLandClick(playSfx, clicksBeforeB + 1) // B 自身の着地音はちょうど 1 回。
-    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS)
+    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS - 16)
 
-    pb!.update(ticker(499))
+    pb!.update(ticker(483))
     expect(state.board[8][2]).toBeNull() // A の上にまだ固定されない。
     pb!.update(ticker(1))
     expect(state.board[8][2]).toBe(1)
@@ -198,7 +198,7 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     makeBoard(state)
 
     pb!.update(ticker(16)) // 着地。
-    pb!.update(ticker(400))
+    pb!.update(ticker(384))
     expect(internals().lockDelayRemainingMs).toBe(100)
 
     pb!.tryMove(-1) // 壁で失敗する。
@@ -229,7 +229,7 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     makeBoard(state)
 
     pb!.update(ticker(16)) // 着地 (アンカー row=9)。
-    pb!.update(ticker(400))
+    pb!.update(ticker(384))
     expect(internals().lockDelayRemainingMs).toBe(100)
 
     const before = JSON.stringify({
@@ -277,9 +277,9 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     state.fallingBlock!.velocity = 5
     pb!.update(ticker(16))
     expect(landSfxCount(playSfx)).toBe(1)
-    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS) // 全量。
+    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS - 16) // 着地 step 分を引いた残り。
 
-    pb!.update(ticker(499))
+    pb!.update(ticker(483))
     expect(state.board[9][3]).toBeNull()
     pb!.update(ticker(1))
     expect(state.board[8][3]).toBe(2)
@@ -307,7 +307,7 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     expect(state.fallingBlock?.row).toBe(7)
     expect(landSfxCount(playSfx)).toBe(1)
     pb!.update(ticker(200))
-    expect(internals().lockDelayRemainingMs).toBe(300)
+    expect(internals().lockDelayRemainingMs).toBe(284)
 
     // CW 回転で横向きになると、どちらのセルの下にも足場が無くなる。
     pb!.tryRotate('right')
@@ -324,9 +324,9 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     }
     expect(landSfxCount(playSfx)).toBe(2)
     expect(state.fallingBlock?.row).toBe(8)
-    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS)
+    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS - 16)
 
-    pb!.update(ticker(499))
+    pb!.update(ticker(483))
     expect(state.board[8][2]).toBeNull()
     pb!.update(ticker(1))
     expect(state.board[8][2]).toBe(1)
@@ -352,7 +352,7 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
 
     pb!.update(ticker(16)) // アンカー row=8 で着地 (右セルが支え)。
     expect(state.fallingBlock?.row).toBe(8)
-    pb!.update(ticker(400))
+    pb!.update(ticker(384))
     expect(internals().lockDelayRemainingMs).toBe(100)
 
     // 右へ移動すると支えは左セル (col=3) の下へ移るが、接地したままで、
@@ -385,9 +385,9 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     await flushChain()
     expect(state.fallingBlock).not.toBeNull()
     dropUntilLandClick(playSfx, 2) // 次ピース自身の着地音。
-    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS)
+    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS - 16)
 
-    pb!.update(ticker(499))
+    pb!.update(ticker(483))
     expect(state.board[8][2]).toBeNull()
     pb!.update(ticker(1))
     expect(state.board[8][2]).toBe(1)
@@ -398,7 +398,7 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     makeBoard(state)
 
     pb!.update(ticker(16)) // 着地。
-    pb!.update(ticker(400))
+    pb!.update(ticker(384))
     expect(internals().lockDelayRemainingMs).toBe(100)
 
     pb!.tryDrop() // 猶予中の fast-fall 入力。
@@ -438,7 +438,7 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
 
     pb!.update(ticker(16)) // アンカー row=8 で着地。
     expect(landSfxCount(playSfx)).toBe(1)
-    pb!.update(ticker(400))
+    pb!.update(ticker(384))
     expect(internals().lockDelayRemainingMs).toBe(100)
 
     pb!.tryRotate('left') // 掃引経路はペグと重なるが結果セルのみで成功。
@@ -475,9 +475,9 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     state.fallingBlock!.velocity = 5
     pb!.update(ticker(16))
     expect(landSfxCount(playSfx)).toBe(1)
-    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS)
+    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS - 16)
 
-    pb!.update(ticker(499))
+    pb!.update(ticker(483))
     expect(state.board[9][2]).toBeNull()
     pb!.update(ticker(1))
     expect(state.board[9][2]).toBe(1)
@@ -541,8 +541,8 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     expect(state.fallingBlock).not.toBeNull()
 
     dropUntilLandClick(playSfx, 2) // 1 回目は先のピースの着地音。
-    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS)
-    pb!.update(ticker(499))
+    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS - 16)
+    pb!.update(ticker(483))
     expect(state.fallingBlock).not.toBeNull()
     pb!.update(ticker(1))
     expect(state.fallingBlock).toBeNull() // 満了で固定された。
@@ -569,16 +569,16 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     makeBoard(state)
 
     pb!.update(ticker(16)) // 着地。
-    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS)
+    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS - 16)
 
     for (const bad of [0, -100, NaN, -1e9]) {
       pb!.update(ticker(bad))
-      expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS)
+      expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS - 16)
       expect(state.fallingBlock?.row).toBe(9)
       expect(state.board[9][2]).toBeNull()
     }
 
-    pb!.update(ticker(499))
+    pb!.update(ticker(483))
     expect(state.board[9][2]).toBeNull()
     pb!.update(ticker(1))
     expect(state.board[9][2]).toBe(1)
@@ -589,7 +589,7 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     makeBoard(state)
 
     pb!.update(ticker(16)) // 着地。
-    pb!.update(ticker(400))
+    pb!.update(ticker(384))
     expect(internals().lockDelayRemainingMs).toBe(100)
 
     pb!.tryRotate('right') // 見た目は変わらないが回転は成功する。

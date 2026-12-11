@@ -38,7 +38,7 @@ import type {
   PieceCell,
 } from '../types/GameState'
 import {
-  detectRotationDirection,
+  detectRotationQuarterTurns,
   rotateOffsetByDeg,
   rotationVisualAngleDeg,
 } from '../game/rotationAnimation'
@@ -791,19 +791,22 @@ export class BoardRenderer extends Container {
       // ROTATION_ANIMATION_MS かけて補間する。論理回転は入力の瞬間に
       // 適用済みで、ここは描画専用 (衝突判定は一切しない)。
       // - 連続回転: 現在の見かけ相対角を引き継ぎ、そこへ新しい回転ぶん
-      //   (∓90°) を加えた角度から補間を再始動する (角度は跳ばない)。
+      //   (-90° × 回転数。描画間に 2 回転入れば -180°) を加えた角度から
+      //   補間を再始動する (角度は跳ばない)。
       // - 横移動: 論理位置 (col) は即時適用され、アンカーのバネ追随が
       //   そのまま見た目に反映される。回転補間はセルオフセットだけに
       //   掛かるため、移動と回転のアニメーションは干渉しない。
       // - 1 セルピースはセル集合が変わらないため検知されず、従来通り
       //   回転して見えない (コードパスは形状によらず一様)。
-      const rotationDir = detectRotationDirection(fv.prevCells, cells)
-      if (rotationDir !== null) {
+      const rotationTurns = detectRotationQuarterTurns(fv.prevCells, cells)
+      if (rotationTurns !== null) {
         const currentDeg = rotationVisualAngleDeg(
           nowMs - fv.rotStartMs,
           fv.rotFromDeg
         )
-        fv.rotFromDeg = currentDeg + (rotationDir === 'right' ? -90 : 90)
+        // 描画間に 2 回転入った場合 (180° 変化) も、現在の見かけ角から
+        // -90° × 回転数 (=-180°) を始点に補間する (跳ばない)。
+        fv.rotFromDeg = currentDeg - 90 * rotationTurns
         fv.rotStartMs = nowMs
       }
       fv.prevCells = cells

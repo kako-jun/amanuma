@@ -343,9 +343,15 @@ describe('VersusScene の配置と Next パネル (Issue #68)', () => {
     const draws = [0.1, 0.95]
     let drawIndex = 0
     expect(spawnNextBlock(p1State, () => draws[drawIndex++] ?? 0)).toBe(true)
-    expect(p1State.nextBlocks).toEqual([singleCellPiece(2), singleCellPiece(6)])
+    expect(p1State.nextBlocks).toEqual([
+      singleCellPiece(2),
+      singleCellPiece(6),
+    ])
 
-    expect(p2State.nextBlocks).toEqual([singleCellPiece(3), singleCellPiece(4)])
+    expect(p2State.nextBlocks).toEqual([
+      singleCellPiece(3),
+      singleCellPiece(4),
+    ])
     expect(p2State.fallingBlock).toBeNull()
     expect(panelOf(scene.p2).shown).toEqual([
       singleCellPiece(3),

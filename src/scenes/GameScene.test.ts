@@ -22,7 +22,10 @@ import { GameScene } from './GameScene'
 import { PlayerBoard } from './PlayerBoard'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
 import { KeyboardManager } from '../input/KeyboardManager'
-import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
+import {
+  DROP_BOOST_VELOCITY,
+  FAST_FALL_VELOCITY,
+} from '../input/constants'
 import { TouchManager } from '../input/TouchManager'
 import {
   SCORE_RIGHT_CLEARANCE_PX,
