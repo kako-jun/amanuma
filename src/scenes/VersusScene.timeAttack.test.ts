@@ -168,8 +168,9 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
   })
 
   it('TD108-VS-02: P2 が受けたお邪魔の settle 連鎖で 777 が成立すると P2 の勝ちになる', async () => {
-    // お邪魔の値を全て 4 に固定する (PlayerBoard の rng は Math.random)。
-    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    // お邪魔の値を全て 4 に固定する (Issue #147): 共有列化で Math.random
+    // の stub は盤面へ届かなくなったため、matchSeed: 7086 のピン留めに
+    // 替える (共有お邪魔列の先頭 6 個が全て 4。前提は下の toEqual で縛る)。
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
@@ -177,7 +178,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs = new VersusScene(
       { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
       null,
-      { chainStepDelayMs: 0 }
+      { chainStepDelayMs: 0, matchSeed: 7086 }
     )
     const p1 = garbageSenderSetupP1()
     const p2 = garbage777SetupP2()
@@ -186,7 +187,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     // P1 の大消去 → お邪魔が P2 の保留キューへ届く。
     vs.p1.update(ticker(16))
     await wait(30)
-    expect(vs.p2.getPendingGarbageIn().length).toBeGreaterThanOrEqual(4)
+    expect(vs.p2.getPendingGarbageIn()).toEqual([4, 4, 4, 4, 4])
     expect(p1.status).toBe('playing')
 
     // P2 の着地 → settle 連鎖で 777 が成立する。
@@ -201,14 +202,15 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
   })
 
   it('TD108-VS-03: settle で未配置のお邪魔が残っても 777 が成立すれば勝ち (gameover にならない)', async () => {
-    // お邪魔の値を全て 4 に固定する (構築前に stub し、PlayerBoard の
-    // rng = Math.random が spy を掴むようにする)。
-    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    // お邪魔の値を全て 4 に固定する (Issue #147): 共有列化で Math.random
+    // の stub は盤面へ届かなくなったため、matchSeed: 7086 のピン留めに
+    // 替える (共有お邪魔列の先頭 6 個が全て 4)。
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     const onP2TimeAttackWin = vi.fn()
     vs = new VersusScene({ onP1Win, onP2Win, onP2TimeAttackWin }, null, {
       chainStepDelayMs: 0,
+      matchSeed: 7086,
     })
     const p1 = idleState('timeAttack')
     const p2 = garbage777SetupP2()
@@ -217,6 +219,8 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.initWithStates(p1, p2)
     // 列巡回で 1 個目は満杯の col0 へ向かい未配置になる。
     vs.p2.garbageReceived(4)
+    // 前提条件: 受け取ったお邪魔が想定通り全て 4 である (Issue #147)。
+    expect(vs.p2.getPendingGarbageIn()).toEqual([4, 4, 4, 4])
 
     vs.p2.update(ticker(16))
     await wait(30)

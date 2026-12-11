@@ -120,6 +120,24 @@ describe('buildGameStateFromPuzzle の state 独立性 (Issue #87)', () => {
   })
 })
 
+describe('対戦の公平性の前提 (Issue #147)', () => {
+  it('TD147-02: 対戦お題の構築直後 state は fallingBlock が null で Next キューが 2 つ揃っている', () => {
+    // 公平性は「両 state とも fallingBlock 未設定で開始する」前提の上に
+    // 立つ (spawnInitialBlocks は fallingBlock 済みの state には no-op で、
+    // 片方だけスポーン済みだと消費 index がずれる)。対戦で使うお題は
+    // 全てこの前提を満たすことを固定する。
+    const versusPuzzles = listPuzzlesByMode('versus')
+    expect(versusPuzzles.length).toBeGreaterThan(0)
+    for (const puzzle of versusPuzzles) {
+      const result = buildGameStateFromPuzzle(puzzle)
+      expect(result.ok).toBe(true)
+      if (!result.ok) continue
+      expect(result.state.fallingBlock).toBeNull()
+      expect(result.state.nextBlocks).toHaveLength(2)
+    }
+  })
+})
+
 describe('お題の分類 (Issue #53)', () => {
   it('C1: difficulty が不正な値なら ok: false を返す', () => {
     const result = buildGameStateFromPuzzle(
