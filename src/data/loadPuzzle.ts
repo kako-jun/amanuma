@@ -63,16 +63,32 @@ function parseCellChar(ch: string): BoardCell | undefined {
  *
  * 検証内容:
  * - cols / rows が正の整数か
+ * - difficulty (もしあれば) が `easy` / `normal` / `hard` のいずれかか
+ * - mode (もしあれば) が `single` / `versus` のいずれかか
  * - board の行数が rows と一致するか
  * - 各行の長さが cols と一致するか
  * - 各文字が `.` または `1`〜`7` か
  * - nextBlocks (もしあれば) の各値が 1〜7 か
  * - targetBlocks (もしあれば) の各座標が範囲内かつ盤面の `7` を指しているか
- * - difficulty (もしあれば) が `easy` / `normal` / `hard` のいずれかか
- * - mode (もしあれば) が `single` / `versus` のいずれかか
  *
  * 不正な場合は `{ ok: false, error }` を返す (throw しない)。
  */
+/**
+ * 分類値 (difficulty / mode) をエラーメッセージ用に描画する。
+ * 文字列はそのまま (従来のメッセージ形式を維持)、それ以外は
+ * `JSON.stringify` で描画し (`['easy']` が `easy` と紛れないように)、
+ * stringify が undefined を返す場合 (undefined / 関数 / シンボル等) は
+ * `String(...)` にフォールバックする。
+ */
+function formatClassificationValue(value: unknown): string {
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value) ?? String(value)
+  } catch {
+    return String(value)
+  }
+}
+
 export function buildGameStateFromPuzzle(
   puzzle: PuzzleDefinition
 ): PuzzleLoadResult {
@@ -96,7 +112,7 @@ export function buildGameStateFromPuzzle(
   ) {
     return {
       ok: false,
-      error: `puzzle "${puzzle.id}": invalid difficulty "${puzzle.difficulty}"`,
+      error: `puzzle "${puzzle.id}": invalid difficulty "${formatClassificationValue(puzzle.difficulty)}"`,
     }
   }
   if (
@@ -106,7 +122,7 @@ export function buildGameStateFromPuzzle(
   ) {
     return {
       ok: false,
-      error: `puzzle "${puzzle.id}": invalid mode "${puzzle.mode}"`,
+      error: `puzzle "${puzzle.id}": invalid mode "${formatClassificationValue(puzzle.mode)}"`,
     }
   }
   if (puzzle.board.length !== puzzle.rows) {

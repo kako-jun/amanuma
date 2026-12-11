@@ -268,8 +268,6 @@ describe('収録お題データの整合性 (Issue #53)', () => {
       expect(result.state.chainCount).toBe(0)
       expect(result.state.fallingBlock).toBeNull()
       expect(result.puzzle).toBe(puzzle)
-      expect(result.puzzle.difficulty).toBe(puzzle.difficulty)
-      expect(result.puzzle.mode).toBe(puzzle.mode)
     }
   })
 
@@ -299,7 +297,7 @@ describe('収録お題データの整合性 (Issue #53)', () => {
     ])
   })
 
-  it('D8: 難易度リスト同士・用途リスト同士は素で、合併すると全 9 件になる', () => {
+  it('D8: 難易度リスト同士・用途リスト同士は疎で、合併すると全 9 件になる', () => {
     const byDifficulty = (['easy', 'normal', 'hard'] as const).map(d =>
       listPuzzlesByDifficulty(d).map(p => p.id)
     )
@@ -389,6 +387,21 @@ describe('収録お題データの整合性 (Issue #53)', () => {
     const secondMode = listPuzzlesByMode('versus').map(p => p.id)
     expect(secondMode).toEqual(firstMode)
     expect(listPuzzles().map(p => p.id)).toEqual([...EXPECTED_IDS])
+
+    // フィルタ結果は毎回新しい配列であり、返り値への変更が元に漏れない。
+    const filteredA = listPuzzlesByDifficulty('normal')
+    const filteredB = listPuzzlesByDifficulty('normal')
+    expect(filteredA).not.toBe(filteredB)
+    const filteredModeA = listPuzzlesByMode('versus')
+    const filteredModeB = listPuzzlesByMode('versus')
+    expect(filteredModeA).not.toBe(filteredModeB)
+
+    const mutated = filteredA as unknown as PuzzleDefinition[]
+    mutated.pop()
+    expect(mutated.map(p => p.id)).toHaveLength(3)
+    expect(listPuzzles().map(p => p.id)).toEqual([...EXPECTED_IDS])
+    expect(listPuzzlesByDifficulty('normal').map(p => p.id)).toEqual(first)
+    expect(listPuzzlesByMode('versus').map(p => p.id)).toEqual(firstMode)
   })
 
   it('D12: versus リストのローテーションが順送りで循環する', () => {
@@ -438,6 +451,29 @@ describe('収録お題データの整合性 (Issue #53)', () => {
       expect(result.ok).toBe(true)
       if (result.ok) expect(result.state.nextBlocks).toEqual(EXPECTED_NEXT_BLOCKS[idx])
     })
+  })
+
+  it('D27: 収録お題の nextBlocks 全体が puzzles.json の配列と一致し、全値が 1〜6 の範囲内である', () => {
+    const EXPECTED_FULL_NEXT_BLOCKS: Record<string, number[]> = {
+      'tutorial-01': [3, 4, 2, 1, 5],
+      'tutorial-02': [2, 1, 3, 4, 1, 2, 5],
+      'tutorial-03': [1, 2, 1, 2, 3, 4],
+      'easy-01': [2, 3, 1, 4, 2],
+      'easy-02': [1, 2, 3, 1, 2, 4],
+      'normal-01': [3, 1, 2, 4, 1, 2, 5],
+      'normal-02': [2, 1, 4, 3, 2, 1],
+      'hard-01': [1, 3, 2, 5, 4, 1, 2],
+      'hard-02': [4, 2, 1, 3, 5, 2],
+    }
+    const puzzles = listPuzzles()
+    expect(puzzles.map(p => p.id)).toEqual(Object.keys(EXPECTED_FULL_NEXT_BLOCKS))
+    for (const puzzle of puzzles) {
+      expect(puzzle.nextBlocks).toEqual(EXPECTED_FULL_NEXT_BLOCKS[puzzle.id])
+      for (const value of puzzle.nextBlocks ?? []) {
+        expect(value).toBeGreaterThanOrEqual(1)
+        expect(value).toBeLessThanOrEqual(6)
+      }
+    }
   })
 })
 
