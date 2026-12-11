@@ -70,7 +70,11 @@ import {
   type LayoutMode,
   type LayoutSceneKey,
 } from './scenes/layout'
-import { initFooterMeta } from './lib/visit-counter'
+import {
+  initFooterMeta,
+  isFooterVisibleForScene,
+  setFooterMetaVisible,
+} from './lib/visit-counter'
 import './index.css'
 
 /**
@@ -506,6 +510,10 @@ async function bootstrap(): Promise<void> {
     activeUnsub?.()
     activeUnsub = null
     activeSceneKey = key
+    // フッター (カウンタ / バージョン) はタイトル画面だけに表示する
+    // (Issue #132)。全てのシーン遷移がここを通るので、表示切替も
+    // ここに集約する (起動時の 'title' 呼び出しで初期状態も決まる)。
+    setFooterMetaVisible(isFooterVisibleForScene(key))
     switch (key) {
       case 'title':
         touch.setTapSplitProvider(null)
