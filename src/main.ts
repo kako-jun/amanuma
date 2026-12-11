@@ -14,6 +14,7 @@
 import { Application, Sprite } from 'pixi.js'
 import { getEnvTexture, loadPlates } from './assets/plates'
 import { loadEffectTextures } from './assets/effects'
+import { loadNixieTextures } from './assets/nixie'
 import { GameScene } from './scenes/GameScene'
 import { MoonlightRays } from './scenes/effects/MoonlightRays'
 import { SceneManager, type SceneKey } from './scenes/SceneManager'
@@ -104,6 +105,9 @@ async function bootstrap(): Promise<void> {
   // エフェクトアートワーク (Issue #82: ヒビ/発光/泡/水滴) も装飾レイヤー。
   // 失敗した点は null のままで、利用側はその要素を描かないだけ。
   await loadEffectTextures()
+  // ニキシー管スコア表示のアートワーク (Issue #109) も装飾レイヤー。
+  // 失敗した点は null のままで、表示側は plain text へフォールバックする。
+  await loadNixieTextures()
   const envTex = getEnvTexture()
   let backdrop: Sprite | null = null
   if (envTex) {

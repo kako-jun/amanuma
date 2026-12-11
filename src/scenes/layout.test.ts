@@ -37,6 +37,7 @@ import {
   titleLayout,
   singleLayout,
   versusLayout,
+  versusNixieLayout,
   viewSizeForMode,
 } from './layout'
 import {
@@ -44,6 +45,7 @@ import {
   REFRACTION_OFFSET_X_PX,
   REFRACTION_OFFSET_Y_PX,
 } from '../assets/plates'
+import { nixieUnitLayout } from '../game/scoreDisplay'
 import { SceneManager } from './SceneManager'
 import { VersusScene } from './VersusScene'
 import { createInitialGameState } from '../types/GameState'
@@ -576,6 +578,67 @@ describe('layout: スコア表示アンカー (Issue #83)', () => {
     expect(b).toEqual(a)
   })
 })
+
+/**
+ * 対戦のニキシー管表示の幾何 (Issue #109)。
+ *
+ * 対戦はコンテンツ 628px で横幅いっぱいのため、表示器は縮小して
+ * ビュー上端の帯に置く: 各プレイヤー表示は自盤面の右端に右寄せ、
+ * 経過時間は対戦共有で 1 つを上端中央に置く。盤面・Next パネル・
+ * P1/P2 ラベル・ミュートボタンのどれとも重ならないことを固定する。
+ * 盤面 240×480 前提。
+ */
+describe('layout: 対戦ニキシー管表示 (Issue #109)', () => {
+  const versus = versusLayout(BOARD_W, BOARD_H)
+  const nixie = versusNixieLayout(BOARD_W, BOARD_H)
+
+  it('NX109-L-01: 各表示は自盤面の右端に右寄せされ、上端は SCORE_TOP_PX', () => {
+    expect(nixie.p1Score.y).toBe(SCORE_TOP_PX)
+    expect(nixie.p2Score.y).toBe(SCORE_TOP_PX)
+    expect(nixie.time.y).toBe(SCORE_TOP_PX)
+    expect(nixie.p1Score.x + nixie.scoreUnitWidth).toBeCloseTo(
+      versus.p1BoardX + BOARD_W,
+      10
+    )
+    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeCloseTo(
+      versus.p2BoardX + BOARD_W,
+      10
+    )
+  })
+
+  it('NX109-L-02: 経過時間はビュー中央に置かれ、両プレイヤー表示と重ならない', () => {
+    const timeCenter = nixie.time.x + nixie.timeUnitWidth / 2
+    expect(timeCenter).toBeCloseTo(VIEW_W / 2, 10)
+    expect(nixie.time.x).toBeGreaterThan(nixie.p1Score.x + nixie.scoreUnitWidth)
+    expect(nixie.time.x + nixie.timeUnitWidth).toBeLessThan(nixie.p2Score.x)
+  })
+
+  it('NX109-L-03: 表示器の下端は P1/P2 ラベル帯 (盤面上端 - 28) より上', () => {
+    const labelTop = versus.boardY - 28
+    expect(nixie.p1Score.y + nixie.scoreUnitHeight).toBeLessThan(labelTop)
+    expect(nixie.p2Score.y + nixie.scoreUnitHeight).toBeLessThan(labelTop)
+    expect(nixie.time.y + nixie.timeUnitHeight).toBeLessThan(labelTop)
+  })
+
+  it('NX109-L-04: P2 表示はミュートボタン帯 (右端 40px) に届かない', () => {
+    const muteBandLeft = VIEW_W - 40
+    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeLessThan(muteBandLeft)
+  })
+
+  it('NX109-L-05: シングルの表示器 (scale 1, full) は盤面上端より上に収まる', () => {
+    // GameScene 側の幾何と同じ形: 右上アンカー (scoreDisplayAnchor) に
+    // ユニット高さを足しても盤面上端 (= Next パネル上端) に届かない。
+    const layout = singleLayout('landscape', BOARD_W, BOARD_H)
+    const pos = scoreDisplayAnchor(layout.viewW, layout.boardX, layout.boardY)
+    const unitBottomAbs = layout.boardY + pos.y + nixieHeightOfSingle()
+    expect(unitBottomAbs).toBeLessThan(layout.boardY)
+  })
+})
+
+/** シングル表示器 (scale 1, full) の高さ (scoreDisplay の純粋関数)。 */
+function nixieHeightOfSingle(): number {
+  return nixieUnitLayout(1, 'full').height
+}
 
 /**
  * タイトル／設定画面の縦持ち対応 (Issue #85 追加スコープ) のレイアウト固定。

@@ -22,6 +22,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Ticker } from 'pixi.js'
 import { VersusScene } from './VersusScene'
 import { PlayerBoard } from './PlayerBoard'
+import { NixieScoreDisplay } from './NixieScoreDisplay'
+import { versusNixieLayout } from './layout'
 import { BoardRenderer } from './BoardRenderer'
 import type { SoundManager } from '../audio/SoundManager'
 import { KeyboardManager } from '../input/KeyboardManager'
@@ -1773,5 +1775,120 @@ describe('VersusScene の長押し配線 (Issue #105)', () => {
     firePointer('pointerup', BELOW.x, BELOW.y)
     expect(end).toHaveBeenCalledTimes(1)
     expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+})
+
+/**
+ * VersusScene のニキシー管スコア表示 (Issue #109)。
+ *
+ * - 両プレイヤーの表示器 (スコア + 差分) と共有の経過時間表示が
+ *   シーンの子として載り、initWithStates で versusNixieLayout の
+ *   位置に置かれる。
+ * - スコアは各 state.score に追従し、経過時間は両盤面プレイ中だけ
+ *   進んで勝敗確定で止まる。
+ * - 消去時の差分は PlayerBoard の onChain 経由で自プレイヤーの
+ *   表示器へ届く (実配線は chainStepDelayMs: 0 の連鎖で確認)。
+ */
+describe('VersusScene のニキシー管表示 (Issue #109)', () => {
+  let scene: VersusScene | null = null
+
+  afterEach(() => {
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  interface NixieInternals {
+    p1Display: NixieScoreDisplay
+    p2Display: NixieScoreDisplay
+    timeDisplay: NixieScoreDisplay
+  }
+  function displays(s: VersusScene): NixieInternals {
+    return s as unknown as NixieInternals
+  }
+
+  it('VS109-01: 表示器 3 点が子として載り、レイアウト位置 (中心原点変換) に置かれる', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+
+    const { p1Display, p2Display, timeDisplay } = displays(scene)
+    expect(scene.children).toContain(p1Display)
+    expect(scene.children).toContain(p2Display)
+    expect(scene.children).toContain(timeDisplay)
+
+    const nixie = versusNixieLayout(240, 480)
+    expect(p1Display.x).toBeCloseTo(nixie.p1Score.x - 400, 10)
+    expect(p1Display.y).toBeCloseTo(nixie.p1Score.y - 325, 10)
+    expect(p2Display.x).toBeCloseTo(nixie.p2Score.x - 400, 10)
+    expect(timeDisplay.x).toBeCloseTo(nixie.time.x - 400, 10)
+    expect(timeDisplay.y).toBeCloseTo(nixie.time.y - 325, 10)
+  })
+
+  it('VS109-02: スコアは各 state.score に追従する', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    p1State.score = 1230
+    p2State.score = 450
+    scene.initWithStates(p1State, p2State)
+    const { p1Display, p2Display } = displays(scene)
+    expect(p1Display.getScoreString()).toBe('001230')
+    expect(p2Display.getScoreString()).toBe('000450')
+
+    p1State.score = 1300
+    scene.update(ticker(16))
+    expect(p1Display.getScoreString()).toBe('001300')
+    expect(p2Display.getScoreString()).toBe('000450')
+  })
+
+  it('VS109-03: 共有の経過時間はプレイ中だけ進み、勝敗確定で止まる', () => {
+    scene = new VersusScene({})
+    scene.initWithStates(freshState(), freshState())
+    const { timeDisplay } = displays(scene)
+
+    scene.update(ticker(61_000))
+    expect(timeDisplay.getTimeString()).toBe('01:01')
+
+    // 両盤面ポーズ中は止まる。
+    scene.p1.togglePause()
+    scene.p2.togglePause()
+    scene.update(ticker(10_000))
+    expect(timeDisplay.getTimeString()).toBe('01:01')
+    scene.p1.togglePause()
+    scene.p2.togglePause()
+
+    // 勝敗が確定したら止まる。
+    internals(scene).handleEnd('p1')
+    scene.update(ticker(10_000))
+    expect(timeDisplay.getTimeString()).toBe('01:01')
+  })
+
+  it('VS109-04: 消去すると自プレイヤーの表示器へ差分 (+N) が届く', async () => {
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1State = freshState()
+    const p2State = freshState()
+    // P1: 着地即消去の局面 (7+7+7 の縦 3 つ + 落下ブロック)。
+    p1State.board[7][2] = 7
+    p1State.board[8][2] = 7
+    p1State.board[9][2] = 7
+    p1State.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    scene.initWithStates(p1State, p2State)
+    const { p1Display, p2Display } = displays(scene)
+
+    scene.update(ticker(16)) // 着地 → 連鎖開始。
+    await waitForCondition(() => p1State.score > 0)
+    scene.update(ticker(16))
+
+    // 3 個消去・1 段 = 3*10 + 1*50 = 80。
+    expect(p1State.score).toBe(80)
+    expect(p1Display.getScoreString()).toBe('000080')
+    expect(p1Display.getDeltaString()).toBe('+80')
+    // P2 には届かない。
+    expect(p2Display.getDeltaString()).toBeNull()
   })
 })

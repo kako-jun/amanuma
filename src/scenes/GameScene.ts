@@ -11,14 +11,14 @@
  * Issue #20 以前の API (`setRestartSource` / `initWithState`) は互換のため残す。
  */
 import type { Application, Ticker } from 'pixi.js'
-import { Text } from 'pixi.js'
 import type { GameState } from '../types/GameState'
 import { PlayerBoard } from './PlayerBoard'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import { spawnNextBlock } from '../game/spawn'
+import { scoreGainForClear } from '../game/scoreDisplay'
 import { scoreDisplayAnchor, singleBoardPosition, singleLayout } from './layout'
-import { UI_TEXT_PRIMARY } from '../constants/colors'
+import { NixieScoreDisplay } from './NixieScoreDisplay'
 import type { SoundManager } from '../audio/SoundManager'
 
 export interface RestartSource {
@@ -43,15 +43,17 @@ export class GameScene {
   /** ゲームオーバー通知 (Issue #21、ResultScene 遷移用)。 */
   onGameOver: (() => void) | null = null
   /**
-   * プレイ中のスコア表示 (Issue #83、スコア制)。
+   * プレイ中のスコア表示 (Issue #83 で plain text として導入、Issue #109
+   * でニキシー管表示へ置き換え)。
    *
    * 盤面 (PlayerBoard) の子として world に載せ、ビュー右上に来るよう
    * 盤面ローカル座標で配置する。配置の引き直しは `layoutScoreDisplay`。
-   * スタイルは DESIGN.md §3 Typography の表の Scores 規約
-   * (Inter 24px / weight 700 / text-primary)。
+   * 合計スコア・差分・経過時間を 1 つの表示器コンポーネント
+   * (`NixieScoreDisplay`) が担い、本クラスは state の score の追従と
+   * 消去通知 (差分) の配線だけを行う。
    */
-  private readonly scoreText: Text
-  /** 最後に表示したスコア。変化したフレームだけ文字列を再生成する。 */
+  private readonly scoreDisplay: NixieScoreDisplay
+  /** 最後に表示へ渡したスコア。変化したフレームだけ渡す。 */
   private lastShownScore: number | null = null
 
   /**
@@ -63,24 +65,25 @@ export class GameScene {
     soundManager: SoundManager | null = null
   ) {
     this.app = app
+    this.scoreDisplay = new NixieScoreDisplay({ mode: 'full', scale: 1 })
     this.board = new PlayerBoard(
       {
         onGameOver: () => this.onGameOver?.(),
+        // 差分表示 (Issue #109): 消去ステップごとに、その段の加点を
+        // 表示器へ通知する。加点の式は ChainRunner と共有の
+        // `scoreGainForClear` (scoreDisplay.ts 経由で再エクスポート)。
+        // PlayerBoard の onChain は runChain の onClear 内 (= score が
+        // 加算されるのと同じステップ) で呼ばれるため、差分は実加点と
+        // 必ず一致する。
+        onChain: (clearedCount, chainLevel) => {
+          this.scoreDisplay.notifyGain(
+            scoreGainForClear(clearedCount, chainLevel)
+          )
+        },
       },
       soundManager
     )
-    this.scoreText = new Text({
-      text: 'SCORE: 0',
-      style: {
-        fontFamily: 'Inter, system-ui, sans-serif',
-        fontSize: 24,
-        fontWeight: '700',
-        fill: UI_TEXT_PRIMARY, // text-primary (#ffffff)
-      },
-    })
-    // 右上アンカー: x はテキストの右端、y は上端に合わせる。
-    this.scoreText.anchor.set(1, 0)
-    this.board.addChild(this.scoreText)
+    this.board.addChild(this.scoreDisplay)
     if (app !== null) {
       app.stage.addChild(this.board)
     }
@@ -102,16 +105,18 @@ export class GameScene {
     boardViewY: number
   ): void {
     const pos = scoreDisplayAnchor(viewWidthPx, boardViewX, boardViewY)
-    this.scoreText.x = pos.x
-    this.scoreText.y = pos.y
+    // アンカーは表示器の右上。コンポーネントの原点は左上なので、
+    // ユニット幅だけ左へずらす (寸法は nixieUnitLayout が決める)。
+    this.scoreDisplay.x = pos.x - this.scoreDisplay.unitWidth
+    this.scoreDisplay.y = pos.y
   }
 
-  /** スコア表示を現在の `state.score` に追従させる (変化時のみ再生成)。 */
-  private refreshScoreText(): void {
+  /** スコア表示を現在の `state.score` に追従させる (変化時のみ渡す)。 */
+  private refreshScoreDisplay(): void {
     const score = this.board.getState()?.score
     if (score === undefined || score === this.lastShownScore) return
     this.lastShownScore = score
-    this.scoreText.text = `SCORE: ${score}`
+    this.scoreDisplay.setScore(score)
   }
 
   setRestartSource(source: RestartSource | null): void {
@@ -129,15 +134,21 @@ export class GameScene {
    */
   initWithState(state: GameState): void {
     this.board.initWithState(state)
-    // スコア表示を最前面に固定する (Issue #83 レビュー nit): scoreText は
+    // スコア表示を最前面に固定する (Issue #83 レビュー nit): 表示器は
     // コンストラクタで盤面の最初の子として追加されるが、initWithState が
     // プレートや盤面描画などの子を後から追加するため、そのままだと背面に
     // 埋もれる。addChild し直すと末尾 (= 最前面) へ移動するので、盤面の
     // セットアップが終わったここで意図を固定する。
-    this.board.addChild(this.scoreText)
+    this.board.addChild(this.scoreDisplay)
     // スコア表示は新しい state の値から出し直す (Issue #83)。
     this.lastShownScore = null
-    this.refreshScoreText()
+    // 経過時間の起点 (Issue #109): 「開始」は initWithState の呼び出し
+    // 時点とする。R リスタートも復元起動もこの経路を通るため、どちらも
+    // 時計は 0 から始まる。GameState には経過時間を持たせない (保存
+    // 形式を変えない) ので、復元した局面の時計が保存前の続きから始まる
+    // ことはない — これは仕様としてここに固定する。
+    this.scoreDisplay.reset()
+    this.refreshScoreDisplay()
 
     if (this.app === null) {
       // 外部統合モード: 既定は横長レイアウトで置き、main.ts の
@@ -172,7 +183,7 @@ export class GameScene {
       if (!this.tickerFn) {
         this.tickerFn = (ticker: Ticker): void => {
           // 互換モードではこの内部 Ticker が唯一の進行経路なので、
-          // update 経由にし、スコア表示の追従 (refreshScoreText) も
+          // update 経由にし、スコア表示の追従 (refreshScoreDisplay) も
           // 外部統合モードと揃える。外部から update を併用すると
           // 二重に進むのでしないこと (update の注意書き参照)。
           this.update(ticker)
@@ -193,7 +204,11 @@ export class GameScene {
    */
   update(ticker: Ticker): void {
     this.board.update(ticker)
-    this.refreshScoreText()
+    this.refreshScoreDisplay()
+    // 経過時間はプレイ中 (status === 'playing') だけ進む。ポーズ中は
+    // 盤面の物理と同じく止まる (Issue #109)。
+    const status = this.board.getState()?.status
+    this.scoreDisplay.update(ticker.deltaMS, status === 'playing')
   }
 
   /**
