@@ -3589,12 +3589,17 @@ describe('PlayerBoard の飛行とドロップの干渉 (Issue #103 レビュー
  * sin 横揺れ込みの実際に描く左上) を優先し、描画位置がまだ無いフレーム
  * だけ論理位置へフォールバックする。本 describe はその優先・フォール
  * バック・切り替えの連続性と、高速降下 (バネ遅れが大きい状況) でも
- * 引き継ぎが描画位置に一致することを固定する。
+ * 引き継ぎが描画位置を追うことを固定する。
  *
  * レンダラは実時刻 (performance.now) で駆動されるため、テスト内の
  * 連続 update ではレンダラの dt はほぼ 0 になりバネはほぼ動かない。
  * 一方 PlayerBoard の物理はフェイク Ticker の deltaMS で進む。この
  * 非対称がバネ遅れを決定論的に作る (M1 の前提条件で明示的に検証する)。
+ * 注意: M1 の ≤2px という bound はこのテスト環境 (フェイク Ticker に
+ * 対し実レンダラの dt がほぼ 0) の産物であり、本番の保証ではない。
+ * 本番では到達点は前フレームの draw が記録した位置であり、完了
+ * フレームの描画位置との残差は最終フレーム (群) の移動量以下に
+ * 収まる (高速落下が続く場合は y で ~10–19px 程度になりうる)。
  */
 interface Panel103FlightInternals {
   spawnPose: PreviewPose
@@ -3686,6 +3691,8 @@ describe('PlayerBoard の飛行到達点の描画位置導出 (Issue #103 S-1 �
 
     // Assertion A: 最終到達点は、そのフレームにレンダラが実際に描く
     // 位置と一致する (パネル → 盤面へ戻した座標で両軸 ≤2px)。
+    // この ≤2px はテスト環境固有の bound (上記 describe の注意参照)
+    // であり、本番の引き継ぎ残差の保証ではない。
     const drawnAtCompletion = renderer.fallingBlockDrawnPosition
     expect(drawnAtCompletion).not.toBeNull()
     expect(
