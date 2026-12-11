@@ -75,3 +75,30 @@ describe('createVersusRestartSource (Issue #87 S3)', () => {
     expect(logError).toHaveBeenNthCalledWith(2, 'second failed')
   })
 })
+
+describe('createVersusRestartSource のラン設定 (TD108-SER-08, Issue #108)', () => {
+  it('TD108-SER-08 (対戦版): 両盤面ともラン設定を持ち、参照を共有しない', () => {
+    const buildOne = (): { ok: true; state: GameState } => {
+      const state = createInitialGameState()
+      state.mode = 'timeAttack'
+      state.difficulty = 'hard'
+      state.elapsedMs = 0
+      state.score = 0
+      return { ok: true, state }
+    }
+    const source = createVersusRestartSource(buildOne, vi.fn())
+    const result = source.build()
+    expect(result).not.toBeNull()
+    if (!result) return
+    for (const s of [result.p1State, result.p2State]) {
+      expect(s.mode).toBe('timeAttack')
+      expect(s.difficulty).toBe('hard')
+      expect(s.elapsedMs).toBe(0)
+      expect(s.score).toBe(0)
+    }
+    expect(result.p1State).not.toBe(result.p2State)
+    expect(result.p1State.board).not.toBe(result.p2State.board)
+    result.p1State.board[0][0] = 7
+    expect(result.p2State.board[0][0]).toBeNull()
+  })
+})

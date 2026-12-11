@@ -17,6 +17,12 @@ import {
   PuzzleRotation,
 } from './loadPuzzle'
 import type { PuzzleDefinition } from '../types/Puzzle'
+import { chooseStartingPuzzle } from '../game/mode'
+import {
+  deserializeGameState,
+  serializeGameState,
+} from '../persistence/gameStateCodec'
+import type { GameDifficulty, GameMode } from '../types/GameState'
 
 /** 最小の妥当なお題 (空盤面 5x10)。 */
 function makePuzzle(
@@ -797,6 +803,99 @@ describe('buildGameStateFromPuzzle のラン設定 (Issue #108)', () => {
       expect(r.state.difficulty).toBe('easy')
       expect(r.state.elapsedMs).toBe(0)
     }
+  })
+
+  it('TD108-DIFF-05: 実データでは全 6 通り (難易度 × 用途) で難易度一致のお題が選ばれる', () => {
+    const puzzles = listPuzzles()
+    const difficulties = ['easy', 'normal', 'hard'] as const
+    for (const difficulty of difficulties) {
+      for (const versus of [false, true]) {
+        const usage = versus ? 'versus' : 'single'
+        const exactExists = puzzles.some(
+          p => p.difficulty === difficulty && p.mode === usage
+        )
+        const picked = chooseStartingPuzzle(
+          puzzles,
+          difficulty,
+          versus,
+          () => 0
+        )
+        expect(picked).not.toBeNull()
+        expect(picked?.difficulty).toBe(difficulty)
+        if (exactExists) expect(picked?.mode).toBe(usage)
+      }
+    }
+  })
+
+  it('TD108-SEL-06: 対戦開始の合成では 2 つの state が同じ盤面・同じラン設定で独立している', () => {
+    const puzzle = chooseStartingPuzzle(listPuzzles(), 'hard', true, () => 0)
+    expect(puzzle).not.toBeNull()
+    if (!puzzle) return
+    const run = {
+      mode: 'timeAttack' as GameMode,
+      difficulty: 'hard' as GameDifficulty,
+    }
+    const a = buildGameStateFromPuzzle(puzzle, run)
+    const b = buildGameStateFromPuzzle(puzzle, run)
+    expect(a.ok && b.ok).toBe(true)
+    if (!a.ok || !b.ok) return
+
+    expect(b.state.board).toEqual(a.state.board)
+    expect(b.state.nextBlocks).toEqual(a.state.nextBlocks)
+    for (const s of [a.state, b.state]) {
+      expect(s.mode).toBe('timeAttack')
+      expect(s.difficulty).toBe('hard')
+      expect(s.elapsedMs).toBe(0)
+    }
+    expect(a.state).not.toBe(b.state)
+    a.state.board[0][0] = 7
+    expect(b.state.board[0][0]).not.toBe(7)
+  })
+
+  it('TD108-SER-07: 復元したラン設定で再構築すると設定が引き継がれ、計測はリセットされる', () => {
+    const original = buildGameStateFromPuzzle(makePuzzle(), {
+      mode: 'scoreAttack',
+      difficulty: 'normal',
+    })
+    expect(original.ok).toBe(true)
+    if (!original.ok) return
+    original.state.score = 500
+    original.state.elapsedMs = 9999
+    const restored = deserializeGameState(serializeGameState(original.state))
+    expect(restored).not.toBeNull()
+    if (!restored) return
+
+    const rebuilt = buildGameStateFromPuzzle(makePuzzle(), {
+      mode: restored.mode,
+      difficulty: restored.difficulty,
+    })
+    expect(rebuilt.ok).toBe(true)
+    if (!rebuilt.ok) return
+    expect(rebuilt.state.mode).toBe('scoreAttack')
+    expect(rebuilt.state.difficulty).toBe('normal')
+    expect(rebuilt.state.elapsedMs).toBe(0)
+    expect(rebuilt.state.score).toBe(0)
+
+    // 旧形式 (ラン設定なし) の復元からは既定値で再構築される。
+    const legacy = buildGameStateFromPuzzle(makePuzzle())
+    expect(legacy.ok).toBe(true)
+    if (!legacy.ok) return
+    delete legacy.state.mode
+    delete legacy.state.difficulty
+    delete legacy.state.elapsedMs
+    const legacyRestored = deserializeGameState(
+      serializeGameState(legacy.state)
+    )
+    expect(legacyRestored).not.toBeNull()
+    if (!legacyRestored) return
+    const legacyRebuilt = buildGameStateFromPuzzle(makePuzzle(), {
+      mode: legacyRestored.mode,
+      difficulty: legacyRestored.difficulty,
+    })
+    expect(legacyRebuilt.ok).toBe(true)
+    if (!legacyRebuilt.ok) return
+    expect(legacyRebuilt.state.mode).toBe('puzzle')
+    expect(legacyRebuilt.state.difficulty).toBe('easy')
   })
 
   it('R3: モードを変えても開始盤面は同じお題のまま (直交性)', () => {

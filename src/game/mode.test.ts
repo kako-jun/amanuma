@@ -4,7 +4,7 @@
  * 対象: 777 判定 / 経過時間 / 開始盤面選択 / モード・難易度の正規化。
  * いずれも GameState と引数だけに依存する純粋関数。
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   createEmptyBoard,
   createInitialGameState,
@@ -197,6 +197,154 @@ describe('is777Clear (Issue #108)', () => {
   })
 })
 
+describe('is777Clear 追加観点 (TD108, Issue #108)', () => {
+  const empty = [
+    '.....',
+    '.....',
+    '.....',
+    '.....',
+    '.....',
+    '.....',
+    '.....',
+    '.....',
+    '.....',
+    '.....',
+  ]
+
+  it('TD108-777-04: 7.7.7 のように間が空いた 7 は連続ではない (false)', () => {
+    const rows = [...empty]
+    rows[9] = '7.7.7'
+    const s = stateWith(rows)
+    expect(is777Clear(s, new Set([key(9, 0), key(9, 2), key(9, 4)]))).toBe(
+      false
+    )
+  })
+
+  it('TD108-777-05: L 字 (角 + 横隣 + 縦隣) は連続ではない (false)', () => {
+    const rows = [...empty]
+    rows[8] = '..7..'
+    rows[9] = '..77.'
+    const s = stateWith(rows)
+    expect(is777Clear(s, new Set([key(8, 2), key(9, 2), key(9, 3)]))).toBe(
+      false
+    )
+  })
+
+  it('TD108-777-06: 縦に 7,3,7,7 と 3 が割る並びは false', () => {
+    const rows = [...empty]
+    rows[6] = '..7..'
+    rows[7] = '..3..'
+    rows[8] = '..7..'
+    rows[9] = '..7..'
+    const s = stateWith(rows)
+    expect(
+      is777Clear(s, new Set([key(6, 2), key(7, 2), key(8, 2), key(9, 2)]))
+    ).toBe(false)
+  })
+
+  it('TD108-777-07a: はみ出し 7 (col2) + (0,2) の 7 だけでは false', () => {
+    const rows = [...empty]
+    rows[0] = '..7..'
+    const s = stateWith(rows)
+    s.overflowBlock = { value: 7, col: 2 }
+    expect(is777Clear(s, new Set([OVERFLOW_POSITION_KEY, key(0, 2)]))).toBe(
+      false
+    )
+  })
+
+  it('TD108-777-07b: はみ出しの列が盤面の 7 の列とずれていれば false', () => {
+    const rows = [...empty]
+    rows[0] = '..7..'
+    rows[1] = '..7..'
+    const s = stateWith(rows)
+    s.overflowBlock = { value: 7, col: 3 }
+    expect(
+      is777Clear(s, new Set([OVERFLOW_POSITION_KEY, key(0, 2), key(1, 2)]))
+    ).toBe(false)
+  })
+
+  it('TD108-777-07c: はみ出しの値が 3 では盤面の 7 が 2 つあっても false', () => {
+    const rows = [...empty]
+    rows[0] = '..7..'
+    rows[1] = '..7..'
+    const s = stateWith(rows)
+    s.overflowBlock = { value: 3, col: 2 }
+    expect(
+      is777Clear(s, new Set([OVERFLOW_POSITION_KEY, key(0, 2), key(1, 2)]))
+    ).toBe(false)
+  })
+
+  it('TD108-777-07d: はみ出し経由の横連続は作れない (false)', () => {
+    const rows = [...empty]
+    rows[0] = '..77.'
+    const s = stateWith(rows)
+    s.overflowBlock = { value: 7, col: 2 }
+    expect(
+      is777Clear(s, new Set([OVERFLOW_POSITION_KEY, key(0, 2), key(0, 3)]))
+    ).toBe(false)
+  })
+
+  it('TD108-777-08: 本物の 777 と無関係な合計 7 ペアが混ざっても true', () => {
+    const rows = [...empty]
+    rows[8] = '34...'
+    rows[9] = '777..'
+    const s = stateWith(rows)
+    expect(
+      is777Clear(
+        s,
+        new Set([key(9, 0), key(9, 1), key(9, 2), key(8, 0), key(8, 1)])
+      )
+    ).toBe(true)
+  })
+
+  it('TD108-777-09: 2,2,3 の連続も、散らばった {7,3,4} も false', () => {
+    const rows = [...empty]
+    rows[9] = '223..'
+    const s = stateWith(rows)
+    expect(is777Clear(s, new Set([key(9, 0), key(9, 1), key(9, 2)]))).toBe(
+      false
+    )
+    const rows2 = [...empty]
+    rows2[7] = '7....'
+    rows2[8] = '..3..'
+    rows2[9] = '....4'
+    const s2 = stateWith(rows2)
+    expect(is777Clear(s2, new Set([key(7, 0), key(8, 2), key(9, 4)]))).toBe(
+      false
+    )
+  })
+
+  it('TD108-TIME-04: advanceElapsedMs の Infinity / NaN 境界', () => {
+    // 非有限の蓄積値は 0 として扱い、有限の delta だけが加わる。
+    expect(advanceElapsedMs(Number.POSITIVE_INFINITY, 10)).toBe(10)
+    expect(advanceElapsedMs(Number.NaN, 10)).toBe(10)
+    expect(advanceElapsedMs(Number.NaN, Number.NaN)).toBe(0)
+    // 非有限の delta は無視される。
+    expect(advanceElapsedMs(100, Number.POSITIVE_INFINITY)).toBe(100)
+    expect(advanceElapsedMs(100, Number.NEGATIVE_INFINITY)).toBe(100)
+  })
+})
+
+describe('TD108-BUG-01: 行境界を跨ぐ偽 777 (Issue #108)', () => {
+  it('TD108-BUG-01: (8,3),(8,4),(9,0) の 7 は行を跨ぐため連続ではない (false)', () => {
+    const s = stateWith([
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '...77',
+      '7....',
+    ])
+    expect(is777Clear(s, new Set([key(8, 3), key(8, 4), key(9, 0)]))).toBe(
+      false
+    )
+  })
+})
+
 describe('advanceElapsedMs / formatElapsedMs (Issue #108)', () => {
   it('E1: 通常の加算', () => {
     expect(advanceElapsedMs(100, 16)).toBe(116)
@@ -335,5 +483,116 @@ describe('runChain の shouldStopAfterStep (Issue #108)', () => {
     })
     expect(result.chainLevel).toBe(2)
     expect(s.board.flat().every(c => c === null)).toBe(true)
+  })
+
+  it('TD108-777-12: shouldStopAfterStep はステップごとに異なる位置集合で呼ばれ、消去が無ければ呼ばれない', async () => {
+    const calls: { positions: Set<number>; chainLevel: number }[] = []
+    const s = chainBoard()
+    const result = await runChain(s, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+      shouldStopAfterStep: (positions, chainLevel) => {
+        calls.push({ positions: new Set(positions), chainLevel })
+        return false
+      },
+    })
+    expect(result.chainLevel).toBe(2)
+    expect(calls).toHaveLength(2)
+    expect(calls[0].chainLevel).toBe(1)
+    expect(calls[1].chainLevel).toBe(2)
+    // 1 段目は 3+4 の位置、2 段目は 777 の位置で、集合は相異なる。
+    expect(calls[0].positions).toEqual(new Set([key(8, 2), key(8, 3)]))
+    expect(calls[1].positions).toEqual(
+      new Set([key(7, 2), key(8, 2), key(9, 2)])
+    )
+    expect(calls[0].positions).not.toEqual(calls[1].positions)
+
+    // 消去可能な位置が無い盤面ではフックは呼ばれず、結果は 0 件。
+    const hook = vi.fn(() => false)
+    const empty = stateWith([
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+    ])
+    const none = await runChain(empty, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+      shouldStopAfterStep: hook,
+    })
+    expect(none).toEqual({ chainLevel: 0, totalClears: 0 })
+    expect(hook).not.toHaveBeenCalled()
+  })
+
+  it('TD108-DIFF-01: RNG は厳密プール内でのみ適用される (easy/single の末尾)', () => {
+    const exactPool = [
+      puzzle('easy-single-a', 'easy', 'single'),
+      puzzle('easy-single-b', 'easy', 'single'),
+      puzzle('hard-single-c', 'hard', 'single'),
+    ]
+    expect(chooseStartingPuzzle(exactPool, 'easy', false, () => 0.99)?.id).toBe(
+      'easy-single-b'
+    )
+  })
+
+  it('TD108-DIFF-02: RNG インデックスはフォールバックプール内でも適用される', () => {
+    // 難易度一致フォールバック: hard のお題は versus のみ 2 件。
+    const hardVersus = [
+      puzzle('hard-versus-a', 'hard', 'versus'),
+      puzzle('hard-versus-b', 'hard', 'versus'),
+    ]
+    expect(
+      chooseStartingPuzzle(hardVersus, 'hard', false, () => 0.99)?.id
+    ).toBe('hard-versus-b')
+    // 全お題フォールバック: 要求した難易度のお題が無い。
+    const easyOnly = [
+      puzzle('easy-a', 'easy', 'single'),
+      puzzle('easy-b', 'easy', 'versus'),
+    ]
+    expect(
+      chooseStartingPuzzle(easyOnly, 'normal', false, () => 0.99)?.id
+    ).toBe('easy-b')
+  })
+
+  it('TD108-DIFF-03: 未分類のお題は全お題フォールバックで選ばれうる', () => {
+    const unclassified: PuzzleDefinition[] = [
+      {
+        id: 'plain',
+        title: 'plain',
+        cols: 5,
+        rows: 10,
+        board: Array.from({ length: 10 }, () => '.....'),
+      },
+    ]
+    expect(chooseStartingPuzzle(unclassified, 'hard', true, () => 0)?.id).toBe(
+      'plain'
+    )
+  })
+
+  it('TD108-DIFF-04: 選択は決定的で純粋 (RNG は 1 回だけ呼ばれ、入力は変わらない)', () => {
+    const input = [
+      puzzle('a', 'easy', 'single'),
+      puzzle('b', 'easy', 'single'),
+      puzzle('c', 'hard', 'versus'),
+    ]
+    const snapshot = [...input]
+    let calls = 0
+    const rng = (): number => {
+      calls++
+      return 0.5
+    }
+    const first = chooseStartingPuzzle(input, 'easy', false, rng)
+    expect(calls).toBe(1)
+    const second = chooseStartingPuzzle(input, 'easy', false, rng)
+    expect(calls).toBe(2)
+    expect(second).toBe(first)
+    expect(input).toEqual(snapshot)
+    expect(input.map(p => p.id)).toEqual(['a', 'b', 'c'])
   })
 })

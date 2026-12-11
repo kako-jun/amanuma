@@ -977,4 +977,51 @@ describe('gameStateCodec のラン設定 (Issue #108)', () => {
     const restored = deserializeGameState(serializeGameState(state))
     expect(restored?.elapsedMs).toBe(0)
   })
+
+  it('TD108-SER-01: 全 9 通りの mode × difficulty が elapsedMs=42 で往復する', () => {
+    const modes = ['puzzle', 'timeAttack', 'scoreAttack'] as const
+    const difficulties = ['easy', 'normal', 'hard'] as const
+    for (const mode of modes) {
+      for (const difficulty of difficulties) {
+        const state = makeState({ mode, difficulty, elapsedMs: 42 })
+        expect(deserializeGameState(serializeGameState(state))).toEqual(state)
+      }
+    }
+  })
+
+  it('TD108-SER-02: 明示的な null のラン設定は拒否される', () => {
+    const bad = (override: Record<string, unknown>): string =>
+      encodeRaw({
+        v: GAME_STATE_FORMAT_VERSION,
+        state: { ...makeState(), ...override },
+      })
+    expect(deserializeGameState(bad({ mode: null }))).toBeNull()
+    expect(deserializeGameState(bad({ difficulty: null }))).toBeNull()
+    expect(deserializeGameState(bad({ elapsedMs: null }))).toBeNull()
+  })
+
+  it('TD108-SER-03: 型違い・大文字小文字違いのラン設定は拒否される', () => {
+    const bad = (override: Record<string, unknown>): string =>
+      encodeRaw({
+        v: GAME_STATE_FORMAT_VERSION,
+        state: { ...makeState(), ...override },
+      })
+    expect(deserializeGameState(bad({ mode: 'TimeAttack' }))).toBeNull()
+    expect(deserializeGameState(bad({ mode: 'TIMEATTACK' }))).toBeNull()
+    expect(deserializeGameState(bad({ mode: 1 }))).toBeNull()
+    expect(deserializeGameState(bad({ difficulty: 'Easy' }))).toBeNull()
+    expect(deserializeGameState(bad({ difficulty: 'HARD' }))).toBeNull()
+    expect(deserializeGameState(bad({ difficulty: 2 }))).toBeNull()
+    expect(deserializeGameState(bad({ elapsedMs: '42' }))).toBeNull()
+    expect(deserializeGameState(bad({ elapsedMs: true }))).toBeNull()
+  })
+
+  it('TD108-SER-04: mode だけの state は他のラン設定が無いまま往復する', () => {
+    const state = makeState({ mode: 'scoreAttack' })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+    expect(restored?.mode).toBe('scoreAttack')
+    expect(restored && 'difficulty' in restored).toBe(false)
+    expect(restored && 'elapsedMs' in restored).toBe(false)
+  })
 })

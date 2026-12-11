@@ -302,6 +302,228 @@ describe('TitleScene のモード/難易度選択 (Issue #108)', () => {
 })
 
 /**
+ * モード/難易度選択の追加観点 (TD108, Issue #108)。
+ */
+describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)', () => {
+  const scenes: TitleScene[] = []
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  function makeScene(): {
+    scene: TitleScene
+    started: { kind: string; mode: string; difficulty: string }[]
+  } {
+    const started: { kind: string; mode: string; difficulty: string }[] = []
+    const scene = new TitleScene(
+      () => undefined,
+      null,
+      (kind, selection) =>
+        started.push({
+          kind,
+          mode: selection.mode,
+          difficulty: selection.difficulty,
+        })
+    )
+    scenes.push(scene)
+    return { scene, started }
+  }
+
+  function textOf(scene: TitleScene, label: string): Text {
+    const t = scene.children.find(c => c instanceof Text && c.text === label)
+    if (!t) throw new Error(`メニュー行「${label}」が見つからない`)
+    return t as Text
+  }
+
+  function tap(scene: TitleScene, label: string): void {
+    textOf(scene, label).emit('pointertap', {} as FederatedPointerEvent)
+  }
+
+  const MODE_LABEL: Record<string, string> = {
+    puzzle: 'モード：お題',
+    timeAttack: 'モード：タイムアタック',
+    scoreAttack: 'モード：スコアアタック',
+  }
+  const DIFFICULTY_LABEL: Record<string, string> = {
+    easy: '難易度：やさしい',
+    normal: '難易度：ふつう',
+    hard: '難易度：むずかしい',
+  }
+  const MODES = ['puzzle', 'timeAttack', 'scoreAttack'] as const
+  const DIFFICULTIES = ['easy', 'normal', 'hard'] as const
+
+  function cycleMode(scene: TitleScene, times: number): void {
+    for (let i = 0; i < times; i++) {
+      tap(scene, MODE_LABEL[scene.getSelection().mode])
+    }
+  }
+
+  function cycleDifficulty(scene: TitleScene, times: number): void {
+    for (let i = 0; i < times; i++) {
+      tap(scene, DIFFICULTY_LABEL[scene.getSelection().difficulty])
+    }
+  }
+
+  it('TD108-SEL-03: もどるで選択が保持され、対戦の選択段にも引き継がれる', () => {
+    const { scene, started } = makeScene()
+    tap(scene, 'シングル')
+    cycleMode(scene, 2) // scoreAttack
+    cycleDifficulty(scene, 2) // hard
+    expect(scene.getSelection()).toEqual({
+      mode: 'scoreAttack',
+      difficulty: 'hard',
+    })
+
+    tap(scene, 'もどる')
+    expect(scene.getStage()).toBe('main')
+    expect(started).toEqual([])
+
+    tap(scene, '対戦')
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getPendingKind()).toBe('versus')
+    expect(scene.getSelection()).toEqual({
+      mode: 'scoreAttack',
+      difficulty: 'hard',
+    })
+
+    tap(scene, 'はじめる')
+    expect(started).toEqual([
+      { kind: 'versus', mode: 'scoreAttack', difficulty: 'hard' },
+    ])
+  })
+
+  it('TD108-SEL-01: 3 モード × 3 難易度 × 2 種別 (18 通り) の開始マトリクス', () => {
+    for (const kindLabel of ['シングル', '対戦'] as const) {
+      const kind = kindLabel === 'シングル' ? 'single' : 'versus'
+      MODES.forEach((mode, mi) => {
+        DIFFICULTIES.forEach((difficulty, di) => {
+          const { scene, started } = makeScene()
+          tap(scene, kindLabel)
+          cycleMode(scene, mi)
+          cycleDifficulty(scene, di)
+          tap(scene, 'はじめる')
+          expect(started).toEqual([{ kind, mode, difficulty }])
+        })
+      })
+    }
+  })
+
+  it('TD108-SEL-04: 開始が完了しても選択は保持される', () => {
+    const { scene, started } = makeScene()
+    tap(scene, 'シングル')
+    cycleMode(scene, 2)
+    cycleDifficulty(scene, 2)
+    tap(scene, 'はじめる')
+    expect(started).toHaveLength(1)
+    expect(scene.getStage()).toBe('main')
+    expect(scene.getSelection()).toEqual({
+      mode: 'scoreAttack',
+      difficulty: 'hard',
+    })
+    // 再度選択段を開いても同じ選択から始まる。
+    tap(scene, '対戦')
+    expect(scene.getSelection()).toEqual({
+      mode: 'scoreAttack',
+      difficulty: 'hard',
+    })
+  })
+
+  it('TD108-SEL-05: 選択段の行も portrait レイアウトに追随する', () => {
+    const { scene } = makeScene()
+    scene.applyLayout(420, 740)
+    const internals = scene as unknown as {
+      entries: { centerY: number }[]
+      setupEntries: { centerY: number; text: Text }[]
+    }
+    tap(scene, 'シングル')
+    expect(internals.setupEntries.map(e => e.centerY)).toEqual([
+      180, 226, 272, 318,
+    ])
+    expect(internals.setupEntries.map(e => e.text.y)).toEqual([
+      180, 226, 272, 318,
+    ])
+    expect(internals.entries.map(e => e.centerY)).toEqual([180, 226, 272, 318])
+    for (const e of internals.setupEntries) expect(e.text.visible).toBe(true)
+  })
+})
+
+describe('TitleScene の選択段キーボード操作 (TD108, Issue #108)', () => {
+  let keyboard: KeyboardManager
+  let scene: TitleScene
+  let started: { kind: string; mode: string; difficulty: string }[]
+  let unsub: () => void
+
+  beforeEach(() => {
+    started = []
+    scene = new TitleScene(
+      () => undefined,
+      null,
+      (kind, selection) =>
+        started.push({
+          kind,
+          mode: selection.mode,
+          difficulty: selection.difficulty,
+        })
+    )
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene.attachInputs(keyboard)
+  })
+
+  afterEach(() => {
+    unsub()
+    keyboard.detach()
+    if (!scene.destroyed) scene.destroy()
+  })
+
+  function fire(key: string): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    )
+  }
+
+  it('TD108-SEL-02: 選択段では 1 = モード循環、2 = 難易度循環で、軸は独立し、3 / 未対応キーは何もしない', () => {
+    fire('1') // メイン段: シングルの選択段へ
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getSelection()).toEqual({
+      mode: 'puzzle',
+      difficulty: 'easy',
+    })
+
+    // モードは wrap する (お題→タイムアタック→スコアアタック→お題)。
+    fire('1')
+    expect(scene.getSelection().mode).toBe('timeAttack')
+    fire('1')
+    expect(scene.getSelection().mode).toBe('scoreAttack')
+    fire('1')
+    expect(scene.getSelection().mode).toBe('puzzle')
+    // モードを回しても難易度は変わらない。
+    expect(scene.getSelection().difficulty).toBe('easy')
+
+    // 難易度も wrap し、モードには影響しない。
+    fire('2')
+    expect(scene.getSelection().difficulty).toBe('normal')
+    fire('2')
+    expect(scene.getSelection().difficulty).toBe('hard')
+    fire('2')
+    expect(scene.getSelection().difficulty).toBe('easy')
+    expect(scene.getSelection().mode).toBe('puzzle')
+
+    // 3 / 未対応キーは選択を変えず、開始もしない。
+    fire('3')
+    fire('a')
+    expect(scene.getSelection()).toEqual({
+      mode: 'puzzle',
+      difficulty: 'easy',
+    })
+    expect(scene.getStage()).toBe('setup')
+    expect(started).toEqual([])
+  })
+})
+
+/**
  * TitleScene.applyLayout のユニットテスト (Issue #85 追加スコープ)。
  *
  * 配置の実値は layout.ts の titleLayout が決める (layout.test.ts で固定)。

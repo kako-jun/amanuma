@@ -24,6 +24,8 @@ import { SCORE_TOP_PX, scoreDisplayAnchor, singleLayout } from './layout'
 import { UI_TEXT_PRIMARY } from '../constants/colors'
 import { SPAWN_ROW } from '../game/spawn'
 import { createInitialGameState, type GameState } from '../types/GameState'
+import { buildGameStateFromPuzzle } from '../data/loadPuzzle'
+import type { PuzzleDefinition } from '../types/Puzzle'
 
 function freshState(): GameState {
   return createInitialGameState()
@@ -575,5 +577,124 @@ describe('GameScene の長押し配線 (Issue #105)', () => {
     // detach 後の pointerup では二重に届かない。
     firePointer('pointerup', BELOW.x, BELOW.y)
     expect(end).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('GameScene のモード別 HUD とリスタート (TD108, Issue #108)', () => {
+  let scene: GameScene | null = null
+  let keyboard: KeyboardManager | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    unsub?.()
+    unsub = null
+    keyboard?.detach()
+    keyboard = null
+    if (scene) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function scoreTextOfLocal(s: GameScene): Text {
+    return (s as unknown as { scoreText: Text }).scoreText
+  }
+
+  it('TD108-TIME-06: HUD はタイムアタックで TIME、お題/スコアアタックで SCORE を出す', () => {
+    scene = new GameScene(null)
+
+    const ta = freshState()
+    ta.mode = 'timeAttack'
+    ta.elapsedMs = 0
+    ta.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
+    scene.initWithState(ta)
+    expect(scoreTextOfLocal(scene).text).toBe('TIME: 0:00.000')
+
+    // 経過時間が進むと表示も追随する。
+    scene.update(ticker(1500))
+    expect(scoreTextOfLocal(scene).text).toBe('TIME: 0:01.500')
+
+    const puzzle = freshState()
+    puzzle.mode = 'puzzle'
+    puzzle.score = 0
+    scene.initWithState(puzzle)
+    expect(scoreTextOfLocal(scene).text).toBe('SCORE: 0')
+
+    const sa = freshState()
+    sa.mode = 'scoreAttack'
+    sa.score = 250
+    scene.initWithState(sa)
+    expect(scoreTextOfLocal(scene).text).toBe('SCORE: 250')
+  })
+
+  it('TD108-SER-08: シングルのリスタートはお題とラン設定を保持し、計測をリセットする', () => {
+    const puzzle: PuzzleDefinition = {
+      id: 'td108-fixed',
+      title: 'td108',
+      cols: 5,
+      rows: 10,
+      board: [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '12345',
+      ],
+      difficulty: 'hard',
+      mode: 'single',
+      nextBlocks: [3, 5],
+    }
+    const build = (): GameState | null => {
+      const r = buildGameStateFromPuzzle(puzzle, {
+        mode: 'timeAttack',
+        difficulty: 'hard',
+      })
+      return r.ok ? r.state : null
+    }
+    const expected = build()
+    expect(expected).not.toBeNull()
+    if (!expected) return
+
+    scene = new GameScene(null)
+    scene.setRestartSource({ build })
+    const first = build()
+    if (!first) return
+    scene.initWithState(first)
+
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene.attachInputs(keyboard, null)
+    const fireR = (): void => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'r',
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    }
+
+    fireR()
+    const afterFirst = scene.board.getState()
+    expect(afterFirst).not.toBe(first)
+    expect(afterFirst?.board).toEqual(expected.board)
+    expect(afterFirst?.mode).toBe('timeAttack')
+    expect(afterFirst?.difficulty).toBe('hard')
+    expect(afterFirst?.elapsedMs).toBe(0)
+    expect(afterFirst?.score).toBe(0)
+
+    fireR()
+    const afterSecond = scene.board.getState()
+    expect(afterSecond).not.toBe(afterFirst)
+    expect(afterSecond?.board).toEqual(expected.board)
+    expect(afterSecond?.board).not.toBe(afterFirst?.board)
+    expect(afterSecond?.mode).toBe('timeAttack')
+    expect(afterSecond?.difficulty).toBe('hard')
+    expect(afterSecond?.elapsedMs).toBe(0)
+    expect(afterSecond?.score).toBe(0)
   })
 })
