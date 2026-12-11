@@ -34,9 +34,10 @@
  *   時間で新しい到達点へ補間し直す) ため、ポーズが単一フレームで跳ぶ
  *   ことはない (Issue #103 レビュー round 2 should-1)。落下ブロックが
  *   飛行中にロックされた場合は PlayerBoard が {@link NextPanel.cancelFlight}
- *   を呼び、飛行と描画抑止はその場で終わる (round 2 should-2)。ただし BoardRenderer が落下
- *   ブロックへ重ねる sin 横揺れ (±2.4px) は飛行側では再現しないため、
- *   引き継ぎ時にその分だけの横ずれは残る。飛行中は PlayerBoard が
+ *   を呼び、飛行と描画抑止はその場で終わる (round 2 should-2)。到達点は BoardRenderer が
+ *   落下ブロックを実際に描く位置 (バネ追随 + sin 横揺れ (±2.4px)
+ *   込み) から導かれるため、引き継ぎは描画されたブロックと一致する
+ *   (レビュー S-1)。飛行中は PlayerBoard が
  *   BoardRenderer 側の fallingBlock 描画を抑止し、飛行完了と同時に
  *   抑止を解くことで二重表示のない引き継ぎにする。
  * - 駆動は PlayerBoard.update からの {@link NextPanel.update} 呼び出し

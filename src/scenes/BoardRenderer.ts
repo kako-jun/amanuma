@@ -288,6 +288,16 @@ export class BoardRenderer extends Container {
    * ジャンプは出ない。抑止されるのは残像・本体の描画だけ。
    */
   private fallingSuppressed = false
+  /**
+   * 直近の draw で落下中ブロックを描いた左上座標 (盤面ローカル px、
+   * Issue #103 レビュー S-1)。本体描画に使う `fv.x + sway, fv.y`
+   * そのものを記録する。描画抑止中は本体こそ描かないが、補間追随と
+   * sway の算出は行うため、その場合は「描くはずだった」左上座標を
+   * 記録する (飛行の到達点はこの座標へ一致させることで、抑止解除時の
+   * 引き継ぎにバネの遅れ・横揺れぶんのジャンプが出ない)。
+   * 落下中ブロックが無い draw では null に戻す。
+   */
+  private lastFallingDrawnPosition: { x: number; y: number } | null = null
   private ghosts: Ghost[] = []
   /** 前回 draw の時刻 [ms]。dt 算出用 (0 = 未初期化)。 */
   private lastDrawMs = 0
@@ -322,6 +332,7 @@ export class BoardRenderer extends Container {
     // 補間状態は state ごとに作り直す (別盤面の残像を持ち込まない)。
     this.visuals = new Map()
     this.fallingVisual = null
+    this.lastFallingDrawnPosition = null
     this.ghosts = []
     this.lastDrawMs = 0
     // 盤面セル数 + はみ出しブロック 1 個 + fallingBlock 1 個ぶん
@@ -376,6 +387,28 @@ export class BoardRenderer extends Container {
    */
   setFallingBlockSuppressed(suppressed: boolean): void {
     this.fallingSuppressed = suppressed
+  }
+
+  /**
+   * 現在の落下中ブロックを直近の draw で描いた左上座標 (盤面ローカル
+   * px、Issue #103 レビュー S-1)。論理位置ではなく、バネ追随後の位置に
+   * sin 横揺れを重ねた「実際に描かれる位置」を返すため、高速落下で
+   * バネが論理位置から遅れていても描画と一致する。Next パネルの飛行
+   * 到達点の導出に使う。
+   *
+   * 次のいずれかでは null を返す (呼び出し側は論理位置へフォール
+   * バックすること。生成直後の補間状態は論理位置そのものから始まる
+   * ため、フォールバックしても連続性は保たれる):
+   * - 落下中ブロックが無い、またはまだ一度も draw されていない
+   * - 補間状態が現在の fallingBlock 本人のものではない (スポーン直後で
+   *   次の draw がまだ済んでおらず、前ブロックの座標が残っている場合)
+   */
+  get fallingBlockDrawnPosition(): { x: number; y: number } | null {
+    const fv = this.fallingVisual
+    const falling = this.state?.fallingBlock ?? null
+    if (!fv || falling === null || fv.owner !== falling) return null
+    if (this.lastFallingDrawnPosition === null) return null
+    return { ...this.lastFallingDrawnPosition }
   }
 
   /** テスト用: 現在表示中の保留お邪魔。 */
@@ -687,6 +720,10 @@ export class BoardRenderer extends Container {
       fv.lastSeenMs = nowMs
       const sway =
         Math.sin(nowMs * FALLING_SWAY_SPEED + fv.phase * 7) * FALLING_SWAY_PX
+      // 本体描画 (および抑止中に描くはずだった位置) の左上を記録する
+      // (Issue #103 レビュー S-1)。下の drawBlock 呼び出しと必ず同じ
+      // 値を使うこと。
+      this.lastFallingDrawnPosition = { x: fv.x + sway, y: fv.y }
       const cx = fv.x + sway + cellSize / 2
       const cy = fv.y + cellSize / 2
       fv.history.push({ x: cx, y: cy })
@@ -725,6 +762,7 @@ export class BoardRenderer extends Container {
       // 盤面ループ側で既に済んでいる。ここで即座に破棄し、次ブロックの
       // スポーン時に前ブロックの補間状態が残らないようにする (Issue #68)。
       this.fallingVisual = null
+      this.lastFallingDrawnPosition = null
     }
 
     // 使わなかったテキストは隠す (ガラス描画時はテキスト自体を使わない)。

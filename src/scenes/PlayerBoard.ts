@@ -371,9 +371,9 @@ export class PlayerBoard extends Container {
     const nextPanel = new NextPanel()
     nextPanel.x = boardWidthPx + NEXT_PANEL_GAP_PX
     nextPanel.y = 0
-    // 飛行の到達点 (Issue #103): 落下ブロックの位置をパネルローカル
-    // 座標へ変換して注入する。初期値はスポーン列から導くが、update が
-    // 毎フレーム現在の列で注入し直す (リターゲット、下記 update 参照)。
+    // 飛行の到達点 (Issue #103): 落下ブロックの描画位置をパネル
+    // ローカル座標へ変換して注入する。update が毎フレーム現在の
+    // 描画位置で注入し直す (リターゲット、下記 update 参照)。
     nextPanel.setSpawnTarget(this.spawnTargetPose(state))
     // 初期ブロックはキュー進行ではないため、進行シグナルの記録も
     // ここで合わせておく (最初の update で誤って進行扱いしない)。
@@ -433,24 +433,43 @@ export class PlayerBoard extends Container {
   /**
    * Next パネル飛行の到達点 (パネルローカル座標、Issue #103)。
    *
-   * BoardRenderer が fallingBlock を描くセル (col * CELL_SIZE,
-   * row * CELL_SIZE, 一辺 CELL_SIZE) をパネルローカルへ変換したもの。
-   * 列・行とも落下ブロックの「現在」の位置 (無ければスポーン列・
-   * スポーン行) を使う: update が毎フレーム呼び直すことで、飛行中に
-   * プレイヤーが列を動かしても、ソフトドロップでブロックがスポーン行
-   * から降下しても、到達点が実際のブロック位置へ追随し、引き継ぎ時に
-   * 多セル分のジャンプが出ない (レビュー should-1、round 2 should-2)。
+   * 原則として、BoardRenderer が fallingBlock を実際に描く位置
+   * ({@link BoardRenderer.fallingBlockDrawnPosition}: バネ追随後の
+   * 左上座標に sin 横揺れ (±2.4px) を重ねたもの、一辺 CELL_SIZE) を
+   * パネルローカルへ変換したものを使う (レビュー S-1)。論理位置
+   * (col / row) から導くと、高速落下・ソフトドロップ時にバネが論理
+   * 位置から遅れるぶん (実測で最大 ≈35px) と横揺れぶんが引き継ぎ時の
+   * ジャンプとして残るため、描画位置そのものを到達点にする。
+   * update が毎フレーム呼び直すことで、飛行中にプレイヤーが列を
+   * 動かしても、ソフトドロップでブロックがスポーン行から降下しても、
+   * 到達点が描画位置へ追随する (レビュー should-1、round 2 should-2)。
    * 到達点の変化は NextPanel 側で飛行区間のリベースとして処理され、
-   * ポーズが単一フレームで跳ぶこともない (round 2 should-1)。なお
-   * BoardRenderer は落下ブロックへ sin 横揺れ (±2.4px) を重ねるが、
-   * 到達点には含めない (その分の横ずれは引き継ぎ時に残る。DESIGN.md
-   * 参照)。
+   * ポーズが単一フレームで跳ぶこともない (round 2 should-1)。
+   *
+   * レンダラに描画位置がまだ無い場合 (スポーン直後で最初の draw の
+   * 前など) は、従来通り論理位置 (無ければスポーン列・スポーン行)
+   * から導くフォールバックを使う。補間状態は生成時に論理位置その
+   * ものから始まるため、このフォールバックと最初の描画位置は一致し、
+   * 切り替わりでジャンプは出ない。
    */
   private spawnTargetPose(state: GameState): PreviewPose {
+    const panelOffsetX = state.cols * CELL_SIZE + NEXT_PANEL_GAP_PX
+    const drawn =
+      state.fallingBlock !== null
+        ? this.renderer?.fallingBlockDrawnPosition
+        : null
+    if (drawn) {
+      return {
+        x: drawn.x - panelOffsetX,
+        y: drawn.y,
+        size: CELL_SIZE,
+        alpha: 1,
+      }
+    }
     const col = state.fallingBlock?.col ?? spawnColumn(state.cols)
     const row = state.fallingBlock?.row ?? SPAWN_ROW
     return {
-      x: col * CELL_SIZE - (state.cols * CELL_SIZE + NEXT_PANEL_GAP_PX),
+      x: col * CELL_SIZE - panelOffsetX,
       y: row * CELL_SIZE,
       size: CELL_SIZE,
       alpha: 1,
@@ -494,8 +513,9 @@ export class PlayerBoard extends Container {
       // Next 表示の同期 (Issue #103)。キュー進行は値から推測せず、
       // 新しい fallingBlock の出現 (= spawnNextBlock が実際にスポーン
       // したこと) を検知して明示シグナルで伝える (レビュー must-1)。
-      // あわせて飛行の到達点を現在の列で毎フレーム注入し直し、飛行中の
-      // 左右移動へ追随させる (レビュー should-1)。
+      // あわせて飛行の到達点をレンダラの現在の描画位置で毎フレーム
+      // 注入し直し、飛行中の左右移動・降下へ追随させる
+      // (レビュー should-1 / S-1)。
       const falling = this.state.fallingBlock
       // シグナルはキューが完全なときだけ消費する (Issue #103 レビュー
       // round 2 nit-1)。setQueue は要素不足のキューを no-op で弾くため、
