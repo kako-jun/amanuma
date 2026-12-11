@@ -767,7 +767,9 @@ PlayerBoard.startChainSequence (受け側のターン境界)
   (2) 微妙なピッチ係数を全周波数へ乗算する。選択は共通ヘルパー `pickVariation`
   が担い、ピッチ帯域は `PITCH_JITTER = 0.04` (±4%) が唯一の定義。バリアント内
   でも従来通り連続ジッタが効くため、同じ音は二度と鳴らない。パラメータの
-  再調整は `sfxSynth.ts` の純粋関数側だけで完結する。
+  再調整は `sfxSynth.ts` の純粋関数 (`glassLandParams` / `glassCrackParams` /
+  `splashParams`) とバリアント表 (`GLASS_LAND_VARIANTS` /
+  `GLASS_CRACK_VARIANTS` / `SPLASH_VARIANTS`)、`PITCH_JITTER` だけで完結する。
 - SFX は `new Audio(src)` を毎回作って同時再生に耐える (短いので片付けは GC 任せ)。
 - BGM は 1 個の `HTMLAudioElement` を使い回し、`fadeMs` を渡せば `volume`
   補間でクロスフェード。
@@ -787,7 +789,7 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 | ---------------- | ---------------------------------------------------------------- |
 | `block-land`     | `PlayerBoard` の着地処理 (= 積層への着水時)。WebAudio 合成 (Issue #106) |
 | `block-spawn`    | `PlayerBoard` のスポーン処理 (= 新ブロック投入時。視覚スプラッシュは水面通過時の `onEnterWater`, Issue #68) |
-| `block-splash`   | `PlayerBoard` の着水処理 (水面通過時、`onEnterWater` と同じラッチでピースごとに 1 回。ハードドロップ経路も同じ)。WebAudio 合成 (Issue #131) |
+| `block-splash`   | `PlayerBoard` の着水処理 (水面通過時、`onEnterWater` と同じラッチでピースごとに 1 回。ハードドロップ経路も同じ、復元直後の水中ブロックでは鳴らない)。WebAudio 合成 (Issue #131) |
 | `block-clear`    | `runChain` の `onClear` (連鎖各段の消去音)。WebAudio 合成 (Issue #106) |
 | `chain-up`       | 2 連鎖目以降に `block-clear` と重ねて発火                        |
 | `puzzle-cleared` | 対戦 win 時 (Issue #83 以降は cleared 遷移自体が無い)                  |
