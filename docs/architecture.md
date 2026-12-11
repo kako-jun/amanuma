@@ -69,6 +69,7 @@ src/
 │   ├── scoreDisplay.ts     # ニキシー管表示の純粋ロジック (数字 / 経過時間の整形、差分の表示窓、ユニット寸法。scoreGainForClear を再エクスポート, Issue #109)
 │   ├── randomBlocks.ts     # 1〜7 のブロック生成 (7 は 2%、1〜6 は残り 98% を等分)
 │   ├── piece.ts            # ピースモデル (形・出現率・生成・回転・落下セル列挙) (Issue #110)
+│   ├── sharedSequence.ts   # 対戦用の共有乱数列: シード付き PRNG + 消費者別カーソル (Issue #147)
 │   └── spawn.ts            # スポーン処理の一本化 + Next キュー進行 + 着水判定 enteredWater (Issue #68)
 ├── input/                  # Issue #20
 │   ├── KeyboardManager.ts  # キーマップ → KeyboardCommand へ変換、handler に通知
@@ -721,6 +722,21 @@ Issue #133 で `selectContinue` (キー `C`) を追加し、タイトル画面�
 
 `VersusScene` は 2 個の `PlayerBoard` を横並びに配置する。両プレイヤーは独立した `GameState` (= 同じお題から `buildGameStateFromPuzzle` を 2 回呼ぶ) を持ち、物理・連鎖・スポーンを並行に進める。
 
+### 対戦の共有配布列 (Issue #147)
+
+対戦の配布は、各盤面が独立に `Math.random` を引くのではなく、マッチシードから決まる 1 本の共通列を両盤面が引く形にした (ルール面は rules.md「対戦モード」の配布の公平性を参照)。実装は純粋モジュール `src/game/sharedSequence.ts` (PixiJS / DOM 非依存、`GameState` には関数を持ち込まない):
+
+- **シード付き PRNG**: `mulberry32(seed)` が `[0, 1)` の決定論的な列を生成し、`createSharedStream(seed)` がその値をキャッシュ配列として保持する共有ストリームを作る。
+- **消費者別カーソル (インデックス方式)**: `createConsumer()` が返す rng 関数は消費者ごとに独立したカーソルを持ち、その消費者が n 回目に引く値は共通列の n 番目の値と常に一致する。消費速度の差で相手の列がずれることはない。`reset(seed?)` は生成器とキャッシュを作り直し、全消費者のカーソルを 0 へ戻す (既存の消費者関数そのものは使い続けられる)。
+- **2 本のサブストリーム**: `createVersusSharedStreams(matchSeed)` は、マッチシードから `deriveStreamSeed(matchSeed, index)` (splitmix32 系の整数ミックス) で派生した別シードで、ピース列 (index 0) とお邪魔値列 (index 1) を作る。両者は独立で、お邪魔の受け取りがピース列をずらすことも、ピースの引きがお邪魔値列をずらすこともない。お邪魔については「各プレイヤーの n 個目の値 = 相手の n 個目の値」が成り立つだけで、個数・タイミングは従来通りプレイ由来のままである。
+
+配線は `VersusScene` が所有する:
+
+- コンストラクタで共有ストリーム一式を作り、ピース列・お邪魔値列それぞれから P1 / P2 用の消費者を 1 本ずつ生成して固定する。各 `PlayerBoard` へはピース列消費者を `spawnRng` (連鎖後の `spawnNextBlock(state, this.spawnRng)` の補充用)、お邪魔値列消費者を `rng` (`garbageReceived` の値決め用) としてコンストラクタオプションで渡す。盤面生成後に配り直す場合は `PlayerBoard.setRandomSources({ rng, spawnRng })` を使う。シングルプレイではどちらも既定の `Math.random` のままで、挙動は従来と変わらない。
+- **マッチシードのライフサイクル**: シードは `VersusScene` コンストラクタで決まる (`options.matchSeed`、未指定なら `generateMatchSeed()` = `Math.random` 由来の 32bit 整数。テスト等で固定した場合は引き直さない)。新規対戦では `main.ts` の `startVersus` が `versusScene.beginNewMatch()` → `versusScene.spawnInitialBlocks(s1, s2)` → `versusScene.initWithStates(s1, s2)` の順で呼ぶ: `beginNewMatch()` が (固定時を除き) シードを引き直して `resetVersusSharedStreams` で両ストリームを先頭へ戻し、`spawnInitialBlocks` が各盤面のピース列消費者で初期スポーンを引くことで、両者の最初のピースと Next キュー補充が同一内容になる。初期盤面と初期 Next キュー自体は従来通り `buildGameStateFromPuzzle` がお題から決定論的に作るもので、両者で同一である。
+- **リスタート (R)**: `VersusScene.restart()` は `build()` 成功後にだけ `resetVersusSharedStreams(sharedStreams, matchSeed)` で **同じマッチシード** のまま両ストリームを巻き戻し、各盤面の消費者で初期スポーンを引き直してから `initWithStates` する。したがって開始時と同一の初期盤面・同一の配布列が配り直される (新規開始のシード引き直しとは異なる)。
+- **永続化との関係**: 対戦の state は永続化されない (保存・復元・codec はシングルプレイ専用で、`src/persistence/*` に対戦の扱いは無い)。そのため復元時に配布列の途中位置を再現する必要は無く、codec に列の位置を持たせる仕組みは持たない — これが「復元経路で列の位置をどう保つか」という設計上の問いへの回答である。
+
 ### お邪魔ブロック送信 (MVP)
 
 ```
@@ -742,7 +758,7 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 
 - レート: 連鎖 1 段の消去数の `floor(N / 3)` を相手に送る (= 3 個消すごとに 1 個降る)。
 - 送信タイミング: `onChain` フックは連鎖の各段で呼ばれるので、連鎖中じわじわ相手に降っていく絵になる。
-- 内容: 1..6 のランダム (= ターゲット `7` は送らない。テンポを崩さないため)。値は受け取り時に確定し、保留表示と実際の落下で一致する。
+- 内容: 1..6 の値 (= ターゲット `7` は送らない。テンポを崩さないため)。対戦では値は共有お邪魔値列の消費者 (`PlayerBoard` の `rng`) から引く (Issue #147、上記「対戦の共有配布列」参照)。値は受け取り時に確定し、保留表示と実際の落下で一致する。
 - 保留キュー (Issue #83、ぷよぷよ式): `pendingGarbageIn` は GameState に入れない PlayerBoard のランタイム状態で、codec の対象外、`initWithState` でリセットする (`pendingGarbageOut` と同じ扱い)。保留中は盤面セルではないため着地・連鎖・水面の各判定に関与しない。受け取りは終端状態 (gameover / cleared) でのみ無視し、連鎖中・ポーズ中でも破棄しない。
 - 落下の配分: キューの順に列 0, 1, 2, … を巡回して 1 個ずつ割り当て、各列のスタック最上部に着地させる決定的方式。満杯列で入らない分は未配置として保持し、お邪魔連鎖の重力で空きができれば再配置する (配置試行は保留総数 + 1 回までの有界ループ)。
 - settle の対象範囲: `settlePendingGarbage` は開始時点の保留分のみをスナップショットとして対象にし、settle 自身の連鎖中に `garbageReceived` で届いた分は対象に含めず保留キューに残して次のターン境界へ持ち越す。新規到着分は配置試行されていないため未配置には数えない。
