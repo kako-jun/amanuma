@@ -924,3 +924,5 @@ ShaderFilter / displacement のような重い処理は本 Issue では使わず
 ## フッター (訪問カウンタ・ビルド版)
 
 `index.html` の `.footer-meta` (fixed・最下部・`pointer-events:none`) を `src/lib/visit-counter.ts` が埋める。canvas は viewport 高さいっぱいに広がるためレイアウトに参加させず重ねる。設定 (Nostalgic ID・本番ホスト名) は `VISIT_COUNTER_CONFIG` に集約。ビルド日は `build-date.ts` (JST) を `vite.config.ts` の `define` (`__BUILD_DATE__`) で注入。CSP は未設定のため connect-src 追加は不要。
+
+フッターはタイトル画面でのみ表示する (#132)。表示切り替えはシーン遷移の一本道 `src/main.ts` の `setActiveScene(key)` に集約し、そこで `visit-counter.ts` の純粋関数 `isFooterVisibleForScene(key)` (`'title'` のときだけ true) と適用関数 `setFooterMetaVisible(...)` を呼んで `.footer-meta` 要素の `hidden` プロパティを切り替える。`.footer-meta` は `display: flex` のため、`src/index.css` に `.footer-meta[hidden] { display: none; }` を明示しないと `hidden` が負ける。このフッター全体の表示状態は、カウンタ span (`#visit-counter`) 自身の `hidden` (取得完了まで隠す・取得失敗時は非表示のまま) とは独立で、互いに触らない。カウンタの取得・表示の挙動 (#66) 自体は不変。

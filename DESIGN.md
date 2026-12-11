@@ -195,8 +195,8 @@ Opened from the title menu's 「設定」. It exists because the in-game MuteBut
 ### Game Canvas
 - Size: `800px` wide x `650px` tall (landscape view; the portrait view for single play / title / options / result is `420px` x `740px`, see §8)
 - Beaker bottom anchoring (Issue #75): in game scenes (single and versus) the board is anchored to the bottom of the view, not vertically centred. The margin is defined from the beaker plate's visible bottom edge — the plate extends ≈50.2 px below the board rectangle (`BEAKER_INNER` bottom .918) — as `BEAKER_BOTTOM_MARGIN_PX = 16` px (`src/scenes/layout.ts`). In the landscape view the board top sits at y≈103.8 (was 85 centred; plate-bottom margin was ≈34.8 px). Everything anchored to the board (waterline, blocks, effects, Next panel) follows as one unit.
-- Border: 2px solid `#7c3aed`
-- Glow: `box-shadow: 0 0 20px rgba(124,58,237,0.4)`
+- Border: none — the canvas has no border or frame; the scene artwork is full-bleed
+- Glow: none — no `box-shadow` around the canvas
 - Centered on page
 
 ### Player Indicators
@@ -241,7 +241,7 @@ In-canvas depth comes from the photographs themselves and from the glass blocks'
 - Keep glass blocks genuinely see-through (body α ≈0.44–0.60) with strong surface layers, 1.5 px gaps, and dark opaque embossed numbers
 - Make clears read as a phase change: crumble → glowing gas → rising bubbles
 - Keep the title screen minimal: full-bleed image, crafted logo, plain tappable text menu, almost no explanatory text
-- Apply violet glow (`#7c3aed`) to the game canvas border
+- Keep the game canvas frameless: no border or glow around it, so the scene artwork runs full-bleed to its edges
 - Keep all HTML-shell transitions at `0.15s`
 - Use glass morphism for HTML-shell buttons and panels
 - Ensure touch buttons meet minimum 48px tap targets
@@ -286,7 +286,7 @@ When building new UI elements for amanuma:
 - **Primary accent**: `#7c3aed` (violet) for borders, glows, active states
 - **Secondary accent**: `#06b6d4` (cyan) for highlights, secondary indicators
 - **Glass buttons**: Semi-transparent gradient bg, blur(8px), violet border, 8px radius — HTML shell only
-- **Canvas border**: 2px solid `#7c3aed` with `0 0 20px rgba(124,58,237,0.4)` glow
+- **Canvas border**: none — the game canvas has no border, frame or glow; the scene artwork is full-bleed
 - **Touch targets**: 64px desktop / 52px mobile, never below 48px
 - **Player colors**: P1 = `#10b981`, P2 = `#f59e0b` — use consistently
 - **Block colors**: Rose, coral, gold, mint, sky, purple, magenta — gameplay only

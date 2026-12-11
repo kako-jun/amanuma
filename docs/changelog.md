@@ -18,6 +18,11 @@
   - #56 の復元起動 (起動時に URL `?state=` / localStorage セーブがあれば即座にシングルプレイを復元) を廃止した。起動・リロードは復元候補の有無にかかわらず必ずタイトル画面に着地し、候補は自動開始しない
   - 再開可能なセーブ (status `playing` / `paused`、URL 候補が localStorage 候補に優先) があるときだけ、タイトル画面メイン段の「シングル」の 1 行上に素テキスト行「つづきから」が現れる (セーブが無ければ行自体を出さない。選択段では出ない)。タップまたはキー `C` (タイトル専用の新コマンド `selectContinue`) で選ぶと、保持していた state をそのまま既存の `startSingle(state)` 経路で再開する。不正な候補と終端状態 (`cleared` / `gameover`) のセーブは候補にならない
   - 起動プランの決定は純粋関数 `planBootRestore(urlState, localState)` (`src/persistence/bootPlan.ts`) に集約し、優先順位・終端棄却は既存の `pickResumableState` に委ねた。URL `?state=` の扱いは候補化に変わっただけで、param 除去の規則は従来通り: 採用された候補が URL 由来のときだけ起動時に param を除去し (共有 URL が localStorage の進捗を握り潰し続けないため)、URL 候補が不正 / 終端で localStorage 候補が採用された場合は除去しない。プレイ中の自動セーブは不変
+- ゲーム画面の紫の枠を撤去した (#130)
+  - `src/index.css` の `#root canvas` から violet の border (2px solid `#7c3aed`)・border-radius・box-shadow のグローを削除し、canvas は枠なしでシーンのアートワークが全面表示 (full-bleed) になった。`#7c3aed` はボタンなど他の UI の primary accent としては不変で、canvas の寸法・配置は `refreshLayout()` が window 寸法から決めるためレイアウトへの影響はない
+- フッター (訪問カウンタ・ビルド版) をタイトル画面のみの表示にした (#132)
+  - 従来は全シーンで画面最下部に重なっていた `.footer-meta` を、タイトルシーンがアクティブな間だけ表示するようにした。切り替えはシーン遷移の一本道 `src/main.ts` の `setActiveScene` に集約し、`src/lib/visit-counter.ts` の純粋関数 `isFooterVisibleForScene` (`'title'` のみ true) と適用関数 `setFooterMetaVisible` (要素の `hidden` を切り替え) で行う。`.footer-meta` が `display: flex` のため `src/index.css` に `.footer-meta[hidden] { display: none; }` を追加した
+  - カウンタの取得・表示の挙動 (#66) は不変で、フッター全体の表示状態はカウンタ span 自身の `hidden` (取得完了まで隠す) とは独立
 - 落下ブロックを多セルピース化し、回転操作を追加した (#110)
   - 落下ピースは 1〜3 セルの形 (シングル 50% / ドミノ 20% / L・J・ストレートのトロミノ各 10%) になった。各セルが独立した数字を持ち、固定後は通常の盤面セルとして合計 7 の消去・連鎖・重力の対象になる (消去条件はセル単位で従来通り)。ピース生成は `src/game/piece.ts` の `generatePiece` に集約し、形の出現率は同ファイルの定数が唯一の定義場所
   - 移動・着地・固定をピース全体へ一般化した: 着地位置はピースが跨ぐ列ごとに一番下のセルが当たる位置で決まり、固定はセルごとに盤面 / はみ出しへ振り分ける。Next キューは値ではなくピース (形 + セルごとの値) を保持し、Next パネルはピース全体を枠内に収めてプレビューする
