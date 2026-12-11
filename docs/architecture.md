@@ -389,9 +389,18 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 - **ピースモデル** (`src/game/piece.ts`): `FallingBlock` はアンカー (`col` / `row` / `velocity` / `value` = アンカーセルの値) に加え、セル集合 `cells: { value, dCol, dRow }[]` (アンカーからの相対オフセット) を持つ。`cells` を持たない `fallingBlock` は 1 セルピースとして解釈する (`fallingCells()` が単一アンカーセルへフォールバックする)。形は `PieceShape` (single / domino / l / j / straight) で、既定の向きのオフセット表 `SHAPE_CELL_OFFSETS` と出現率 `PIECE_SHAPE_WEIGHTS` (single 50% / domino 20% / 3 セル各 10%) は `piece.ts` の定数が唯一の定義場所。`generatePiece(rng)` が形を抽選し、セルごとに `generateBlockValue(rng)` で値を引く。
 - **移動・着地の一般化** (`src/game/board.ts`): `canMoveFallingTo` は全セルを対象列で検証する (行は従来通り floor / ceil の両方)。`findLandingRow` はピースが跨ぐ列ごとに「その列で一番下のセル」が当たる位置を求め、最小の (= 最初に接する) アンカー行を返す。`lockFallingBlock` はセルごとに盤面 / はみ出しへ振り分ける (上記「はみ出しセル」参照)。
-- **回転** (`rotateFallingBlock(state, direction)`、`src/game/piece.ts` の純粋関数): オフセットをアンカー中心に 90° 回転 (CW: `(dCol, dRow) → (-dRow, dCol)`)。全セルが列範囲内・盤面行未満で、確定済みセルと重ならなければ成立。水面より上 (row < 0) は重なり判定の対象外。不成立ならアンカー列キック `[0, -1, +1]` の順に試し、全滅なら state を変えずに失敗を返す。入力はキーボード Z (左) / X (右) とタッチの 2 本指ひねり (累積 ±45°、`src/input/TouchManager.ts`)。空中フェーズでも回転でき、タイマーはリセットされない。
+- **回転** (`rotateFallingBlock(state, direction, options?)`、`src/game/piece.ts` の純粋関数): オフセットをアンカー中心に 90° 回転 (CW: `(dCol, dRow) → (-dRow, dCol)`)。全セルが列範囲内・盤面行未満で、確定済みセルと重ならなければ成立。水面より上 (row < 0) は盤面セルとの重なり判定の対象外 (保留お邪魔との干渉は例外、下記 Issue #145 参照)。不成立ならアンカー列キック `[0, -1, +1]` の順に試し、全滅なら state を変えずに失敗を返す。入力はキーボード Z (左) / X (右) とタッチの 2 本指ひねり (累積 ±45°、`src/input/TouchManager.ts`)。空中フェーズでも回転でき、タイマーはリセットされない。
 - **物理・描画**: 水中物理は従来通りアンカー (`row` / `velocity`) だけを進める。着水判定 (`enteredWater`) はピースの一番下のセルの行で判定する。`BoardRenderer` は落下ピースの全セルをはみ出しセルと同様にガラスブロック + 数字で描き、着地セルの visual はピース全体が rigid に沈み込むようアンカーの補間状態からセルごとの差分を足して引き継ぐ。テキストプールは実際の描画数 (占有盤面セル + はみ出し + 落下ピースのセル + 保留お邪魔) ちょうどまで拡張される。
 - **対戦**: 両プレイヤーとも同じスポーン経路 (`spawnNextBlock`) でピースを引く。P2 は自動落下のみで回転コマンドは発行されない。保留お邪魔は従来通り 1 セルずつ盤面へ落ち、確定したセルは通常セルとして扱われる (保留中は着地・連鎖・水面の各判定に参加しない)。
+
+### 空中回転の検証拡張 (Issue #145)
+
+空中フェーズでも回転できることは従来通り end-to-end で成立していた (入力経路・`PlayerBoard.tryRotate` のガード・回転不変の天井クランプに塞ぎは無かった) ため、本 Issue の変更は回転の純粋検証 (`canPlaceCells` / `rotateFallingBlock`、`src/game/piece.ts`) への 2 つの追加条件と、その前提となる保留お邪魔のモデル化である。追加条件はいずれも全キック候補に同じく適用される。
+
+- **保留お邪魔干渉**: 回転後のセルが保留中のお邪魔の占有位置と重なる回転は不可。占有位置は `pendingGarbagePositions(state)` が導出する (index i → `col = i % cols`、`row = -1 - floor(i / cols)`、すなわち row -1 を左から埋め、列数を超えた分は 1 段ずつ上へ折り返す — `BoardRenderer` の描画規則と同一)。行の扱いは盤面衝突と同じく float 行の floor / ceil 両方で見る。保留が無ければこの検査は無条件に通るため、シングル等の挙動は不変。
+- **空中フェーズの沈水ルール**: `rotateFallingBlock` は第 3 引数 `RotationValidationOptions { inAirPhase?: boolean }` を取る。フェーズの所有者は `PlayerBoard` (`airPhaseRemainingMs`) で、純粋関数はタイマーを持たないため `tryRotate` が `inAirPhase: airPhaseRemainingMs > 0` を明示的に渡す (未指定は落下フェーズ扱いで従来の呼び出しは不変)。`inAirPhase` が true のとき、いずれかのセルの float 行が `-0.5` を超える (セル中心 `rowFloat + 0.5` が水面 board y=0 より下になる) 姿勢は不可。閾値は着水判定の `WATER_ENTRY_ROW = -0.5` (`src/game/spawn.ts`) と同値で、循環 import を避けるため `piece.ts` 側に同値定数として置く。落下フェーズでは本ルールは適用せず、通常の入水は従来通り。非対称性がある: ストレートのスポーン (アンカー行 -2) では CW の縦下向きは最下セルが row 0 (中心 +0.5) に届いて不可だが、CCW の縦上向きは沈まないため可。
+- **保留お邪魔のモデル側の置き場**: 検証が読む単一の参照元は `GameState.pendingGarbage?: BlockValue[]` (受け取り順の値だけのプレーンな配列)。運用上のキューは従来通り `PlayerBoard` が保持し (`pendingGarbageIn` + settle 残分 `settleRemaining`)、`PlayerBoard.syncPendingGarbage()` が合算キューを、従来の表示同期と同じタイミング (初期化・毎フレームの `update`・settle 中・`garbageReceived` 時) で `state.pendingGarbage` と `BoardRenderer` の両方へ書き戻す。空のときはフィールド自体を持たせない (`overflowCells` と同じ往復同一性の慣例)。`initWithState` は state が保持分を持っていればそれを運用キューの初期値として引き継ぐ。`BoardRenderer` が `setPendingGarbage` で受け取るコピーは表示専用で、判定には使わない。
+- **セーブ形式**: 形式バージョンは上げず、`pendingGarbage` は gameStateCodec が任意項目として検証・復元する。無い場合は「保留なし」、非空のときだけ復元結果に含める。不正な要素があれば全体を棄却し、明示的な null はラン設定フィールドと同じく不正値として棄却する (はみ出し系フィールドの null = 「無し」とは扱いが異なる)。
 
 ### ガラスの実在感レイヤー (Issue #79)
 
@@ -743,7 +752,7 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 - レート: 連鎖 1 段の消去数の `floor(N / 3)` を相手に送る (= 3 個消すごとに 1 個降る)。
 - 送信タイミング: `onChain` フックは連鎖の各段で呼ばれるので、連鎖中じわじわ相手に降っていく絵になる。
 - 内容: 1..6 のランダム (= ターゲット `7` は送らない。テンポを崩さないため)。値は受け取り時に確定し、保留表示と実際の落下で一致する。
-- 保留キュー (Issue #83、ぷよぷよ式): `pendingGarbageIn` は GameState に入れない PlayerBoard のランタイム状態で、codec の対象外、`initWithState` でリセットする (`pendingGarbageOut` と同じ扱い)。保留中は盤面セルではないため着地・連鎖・水面の各判定に関与しない。受け取りは終端状態 (gameover / cleared) でのみ無視し、連鎖中・ポーズ中でも破棄しない。
+- 保留キュー (Issue #83、ぷよぷよ式): `pendingGarbageIn` は PlayerBoard のランタイム状態で、運用上のキューはこちらが実体 (`pendingGarbageOut` と同じ扱い)。Issue #145 以降は、合算キュー (本キュー + settle 残分) が `GameState.pendingGarbage` へ同期され codec の対象にもなるため「GameState に入れない・codec の対象外」ではなくなった (モデル側の参照元・同期タイミング・codec の扱いは上記「空中回転の検証拡張 (Issue #145)」参照)。`initWithState` では state が保持分を持っていればそれを引き継ぎ、無ければ空で始める。保留中は盤面セルではないため着地・連鎖・水面の各判定に関与しない (関与するのは回転の検証のみ、Issue #145)。受け取りは終端状態 (gameover / cleared) でのみ無視し、連鎖中・ポーズ中でも破棄しない。
 - 落下の配分: キューの順に列 0, 1, 2, … を巡回して 1 個ずつ割り当て、各列のスタック最上部に着地させる決定的方式。満杯列で入らない分は未配置として保持し、お邪魔連鎖の重力で空きができれば再配置する (配置試行は保留総数 + 1 回までの有界ループ)。
 - settle の対象範囲: `settlePendingGarbage` は開始時点の保留分のみをスナップショットとして対象にし、settle 自身の連鎖中に `garbageReceived` で届いた分は対象に含めず保留キューに残して次のターン境界へ持ち越す。新規到着分は配置試行されていないため未配置には数えない。
 - 表示: `BoardRenderer.setPendingGarbage` で同期し、水面のすぐ上 (row -1) に受け取り順で並べ、列数超過分は 1 段ずつ上へ折り返す。落下中ブロックより先に描くため、保留表示は落下ブロックの下に重なる。
