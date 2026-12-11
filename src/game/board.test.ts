@@ -376,6 +376,34 @@ describe('findLandingRow (Issue #71 はみ出し)', () => {
   })
 })
 
+describe('findLandingRow (Issue #149 横穴)', () => {
+  // col2: row1 = 張り出し、row2..3 = 空洞、row4 = 空洞の床 (5 行盤面)。
+  const cavityRows = ['.....', '..1..', '.....', '.....', '..2..']
+
+  it('LND-149-01: 空洞内に居るピースは張り出しを無視し、空洞の床の 1 つ上に着地する', () => {
+    const state = makeState(cavityRows, {
+      fallingBlock: { value: 3, col: 2, row: 2.5, velocity: 0 },
+    })
+    // 旧仕様 (列の最上セル基準) では 0 が返り、row >= 0 で最上部へ
+    // ワープ着地していた。正しくは床 (row4) の 1 つ上 = 3。
+    expect(findLandingRow(state)).toBe(3)
+  })
+
+  it('LND-149-02: 張り出しより上に居るピースは従来通り張り出しの 1 つ上に着地する', () => {
+    const state = makeState(cavityRows, {
+      fallingBlock: { value: 3, col: 2, row: -1, velocity: 0 },
+    })
+    expect(findLandingRow(state)).toBe(0)
+  })
+
+  it('LND-149-03: 空洞の下に床が無ければ盤面の底に着地する', () => {
+    const state = makeState(['.....', '..1..', '.....', '.....', '.....'], {
+      fallingBlock: { value: 3, col: 2, row: 2.5, velocity: 0 },
+    })
+    expect(findLandingRow(state)).toBe(4)
+  })
+})
+
 describe('lockFallingBlock (Issue #71 はみ出し固定)', () => {
   it('LCK-01: row=-1・はみ出し無し → overflowCells に固定され falling は null、盤面は不変', () => {
     const state = makeState(['..6..', '..6..'], {
