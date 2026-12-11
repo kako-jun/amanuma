@@ -1084,6 +1084,8 @@ describe('TitleScene の「つづきから」行 (Issue #133)', () => {
  *   C (大文字) だけがつづきからになること (TC133-09)。
  * - 候補行の hitArea が隣接行と重ならないこと (TC133-11。中心 y 自体は
  *   T133-04 が固定済み)。
+ * - 候補行が専用 action 'continue' で構築され、タップ経路が onTap に
+ *   依存せず 'single' (新規開始) へ流れないこと (TC133-12)。
  */
 describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', () => {
   let keyboard: KeyboardManager
@@ -1289,6 +1291,25 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     fire('C')
     expect(rec.continued).toBe(1)
     expect(rec.started).toEqual([])
+  })
+
+  it("TC133-12: 候補行は専用 action 'continue' で構築され、onTap が無くてもタップは再開経路だけを発火する", () => {
+    const { scene, rec } = makeScene()
+    scene.setContinueAvailable(true)
+    const internals = scene as unknown as {
+      continueEntry: { action: TitleAction; onTap?: () => void } | null
+    }
+    // 専用 action で構築され、'single' ではないこと、経路が onTap に
+    // 依存していないことを固定する (リファクタで onTap 代入が落ちても
+    // 新規開始へ流れないためのピン留め)。
+    expect(internals.continueEntry?.action).toBe('continue')
+    internals.continueEntry!.onTap = undefined
+    tap(scene, 'つづきから')
+    expect(rec.continued).toBe(1)
+    expect(rec.selected).toEqual([])
+    expect(rec.selected).not.toContain('single')
+    expect(rec.started).toEqual([])
+    expect(scene.getStage()).toBe('main')
   })
 
   it('TC133-11: 候補行の hitArea は隣接行と重ならず、既存 4 行の配置も変わらない (landscape / portrait)', () => {

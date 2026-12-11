@@ -50,7 +50,7 @@ import {
   type TitleLayout,
 } from './layout'
 
-export type TitleAction = 'single' | 'versus' | 'options' | 'exit'
+export type TitleAction = 'single' | 'versus' | 'options' | 'exit' | 'continue'
 
 /**
  * ラン設定 (Issue #108)。モードと難易度は直交する 2 軸で、
@@ -354,8 +354,10 @@ export class TitleScene extends Container {
     // 変えない。再開可能なセーブが無い間は非表示 (setContinueAvailable)。
     {
       const cy = layout.menuStartY - layout.menuLineHeight
-      const entry = this.addMenuItem('single', 'つづきから', cy, [])
-      entry.onTap = () => this.fireContinue()
+      // 専用 action 'continue' で構築する: タップ経路は onTap ではなく
+      // action で明示的に振り分ける (addMenuItem の pointertap 参照) ため、
+      // この行が 'single' (新規開始) へ誤って流れることはない。
+      const entry = this.addMenuItem('continue', 'つづきから', cy, [])
       entry.text.visible = false
       this.continueEntry = entry
     }
@@ -742,6 +744,14 @@ export class TitleScene extends Container {
       text.style = menuBaseStyle
     })
     text.on('pointertap', () => {
+      // 「つづきから」は専用 action で最優先に振り分ける (Issue #133)。
+      // onTap の有無に依存しないため、この行が fireSelect('single')
+      // (新規開始) へ流れることは構造的にない。
+      if (entry.action === 'continue') {
+        this.soundManager?.playSfx('ui-select')
+        this.fireContinue()
+        return
+      }
       // メイン段の行は従来通り onSelect へ。ただし シングル / 対戦 は
       // Issue #108 で選択段へ進むだけ (開始は「はじめる」)。
       if (entry.onTap) {

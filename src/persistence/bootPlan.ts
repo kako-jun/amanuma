@@ -21,12 +21,6 @@ import { pickResumableState } from './gameStateCodec'
 /** 起動プラン (Issue #133)。 */
 export interface BootPlan {
   /**
-   * 起動時にタイトル画面を表示するか。Issue #133 以降は復元候補の
-   * 有無にかかわらず常に true (自動復元でゲームに直行しない)。
-   * 将来の分岐に備えた明示フィールドとして残す。
-   */
-  showTitle: true
-  /**
    * タイトル画面の「つづきから」で再開できる保留中の復元候補。
    * 候補が無い / 不正 / 終端状態 (cleared / gameover) のときは null で、
    * その場合は「つづきから」自体を表示しない。
@@ -62,7 +56,6 @@ export function planBootRestore(
 ): BootPlan {
   const picked = pickResumableState(urlState, localState)
   return {
-    showTitle: true,
     pendingContinue: picked,
     continueFromUrl: picked !== null && picked === urlState,
   }

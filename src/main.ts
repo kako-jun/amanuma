@@ -628,6 +628,12 @@ async function bootstrap(): Promise<void> {
       case 'exit':
         // ブラウザでは閉じられないので no-op (実装方針通り)。
         break
+      case 'continue':
+        // 「つづきから」(Issue #133)。通常は TitleScene の onContinue
+        // 経路で届くが、onSelect 経由で届いても新規開始にはせず
+        // 保留候補の再開として扱う。
+        resumePendingContinue()
+        break
     }
   }
 
