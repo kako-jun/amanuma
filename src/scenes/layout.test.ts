@@ -586,8 +586,8 @@ describe('layout: スコア表示アンカー (Issue #83)', () => {
  * その実態に合う形で、両モードの実値をここで固定する。
  */
 describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () => {
-  it('TC-85-L-10: titleLayout(landscape) はロゴ組・ヒーローが従来値、メニューが 4 項目化後の値 (開始位置 186・行間 42) で固定される', () => {
-    expect(titleLayout('landscape')).toEqual({
+  it('TC-85-L-10: titleLayout(800, 650) はロゴ組・ヒーローが従来値、メニューが 4 項目化後の値 (開始位置 186・行間 42) で固定される', () => {
+    expect(titleLayout(800, 650)).toEqual({
       mode: 'landscape',
       viewW: 800,
       viewH: 650,
@@ -604,8 +604,8 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     })
   })
 
-  it('TC-85-L-11: titleLayout(portrait) の全フィールドが 420×740 縦フレーム構図の実値と一致する', () => {
-    expect(titleLayout('portrait')).toEqual({
+  it('TC-85-L-11: titleLayout(420, 740) の全フィールドが 420×740 縦フレーム構図の実値と一致する', () => {
+    expect(titleLayout(420, 740)).toEqual({
       mode: 'portrait',
       viewW: 420,
       viewH: 740,
@@ -623,7 +623,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
   })
 
   it('TC-85-L-12: portrait では全要素がフレーム (半高 370) 内に収まる', () => {
-    const layout = titleLayout('portrait')
+    const layout = titleLayout(420, 740)
     const halfH = layout.viewH / 2
     // 最後尾メニュー (4 項目目) の中心と、その hitArea 下端。
     const lastCenterY = layout.menuStartY + 3 * layout.menuLineHeight
@@ -640,9 +640,12 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     }
   })
 
-  it('TC-85-L-13: 泡範囲は両モードとも heroCenterY ± heroHeight/2 からの導出式を満たし top < bottom', () => {
-    for (const mode of ['landscape', 'portrait'] as const) {
-      const layout = titleLayout(mode)
+  it('TC-85-L-13: 泡範囲は両寸法とも heroCenterY ± heroHeight/2 からの導出式を満たし top < bottom', () => {
+    for (const [viewW, viewH] of [
+      [800, 650],
+      [420, 740],
+    ] as const) {
+      const layout = titleLayout(viewW, viewH)
       expect(layout.bubbleTopY).toBe(
         layout.heroCenterY - layout.heroHeight / 2 + 52
       )
@@ -653,8 +656,8 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     }
   })
 
-  it('TC-85-L-14: optionsLayout(landscape) の全フィールドが新規に定めた 800×650 構図の実値と一致する', () => {
-    expect(optionsLayout('landscape')).toEqual({
+  it('TC-85-L-14: optionsLayout(800, 650) の全フィールドが新規に定めた 800×650 構図の実値と一致する', () => {
+    expect(optionsLayout(800, 650)).toEqual({
       mode: 'landscape',
       viewW: 800,
       viewH: 650,
@@ -665,8 +668,8 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     })
   })
 
-  it('TC-85-L-15: optionsLayout(portrait) の全フィールドが縦フレーム構図の実値と一致する', () => {
-    expect(optionsLayout('portrait')).toEqual({
+  it('TC-85-L-15: optionsLayout(420, 740) の全フィールドが縦フレーム構図の実値と一致する', () => {
+    expect(optionsLayout(420, 740)).toEqual({
       mode: 'portrait',
       viewW: 420,
       viewH: 740,
@@ -678,7 +681,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
   })
 
   it('TC-85-L-16: options portrait の 2 行は重ならず 34px の死域が残り、rowHeight 46 は両モード不変', () => {
-    const portrait = optionsLayout('portrait')
+    const portrait = optionsLayout(420, 740)
     const soundTop = portrait.soundRowY - portrait.rowHeight / 2
     const soundBottom = portrait.soundRowY + portrait.rowHeight / 2
     const backTop = portrait.backRowY - portrait.rowHeight / 2
@@ -687,19 +690,219 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     expect([backTop, backBottom]).toEqual([25, 71])
     expect(backTop - soundBottom).toBe(34)
     expect(portrait.rowHeight).toBe(46)
-    expect(optionsLayout('landscape').rowHeight).toBe(46)
+    expect(optionsLayout(800, 650).rowHeight).toBe(46)
   })
 
   it('TC-85-L-17: titleLayout / optionsLayout は決定的で、戻りオブジェクトの破壊が次回結果に影響しない', () => {
-    const t1 = titleLayout('portrait')
-    expect(titleLayout('portrait')).toEqual(t1)
-    const o1 = optionsLayout('portrait')
-    expect(optionsLayout('portrait')).toEqual(o1)
+    const t1 = titleLayout(420, 740)
+    expect(titleLayout(420, 740)).toEqual(t1)
+    const o1 = optionsLayout(420, 740)
+    expect(optionsLayout(420, 740)).toEqual(o1)
     // 戻り値を破壊しても次の呼び出しは元の実値を返す (共有オブジェクトでない)。
     t1.menuStartY = 9999
     o1.soundRowY = 9999
-    expect(titleLayout('portrait').menuStartY).toBe(180)
-    expect(optionsLayout('portrait').soundRowY).toBe(-32)
+    expect(titleLayout(420, 740).menuStartY).toBe(180)
+    expect(optionsLayout(420, 740).soundRowY).toBe(-32)
+  })
+
+  it('TC-99-L-01: 構図は寸法のアスペクトで決まる (正方形は landscape、縦長は portrait) (Issue #99)', () => {
+    expect(titleLayout(500, 500).mode).toBe('landscape')
+    expect(titleLayout(500, 501).mode).toBe('portrait')
+    expect(optionsLayout(500, 500).mode).toBe('landscape')
+    expect(optionsLayout(500, 501).mode).toBe('portrait')
+  })
+
+  it('TC-99-L-02: 非標準寸法では上端アンカーが viewH に追従し、標準寸法の相対間隔を保つ (Issue #99)', () => {
+    // landscape 構図で高さだけ 650 → 700 に広げると、ロゴ組は
+    // 上端からの距離 (73 / +60 / +46) を保って 25px 下がる。
+    const title = titleLayout(800, 700)
+    expect(title.jpLabelY).toBe(-277)
+    expect(title.logoY).toBe(-217)
+    expect(title.waterlineY).toBe(-171)
+    // ヒーローとメニューは中心・ヒーロー下端アンカーのため不変。
+    expect(title.heroCenterY).toBe(30)
+    expect(title.menuStartY).toBe(186)
+    // 設定も上端アンカー連鎖 (215 / +110 / +64) がそのまま追従する。
+    const options = optionsLayout(800, 700)
+    expect(options.headingY).toBe(-135)
+    expect(options.soundRowY).toBe(-25)
+    expect(options.backRowY).toBe(39)
+  })
+
+  it('TC-99-L-03: portrait 非標準寸法 (420×800) では上端アンカー連鎖がそのまま伸び、landscape の短い寸法 (800×600) ではずれの符号が逆になる (Issue #99)', () => {
+    // portrait 構図で高さだけ 740 → 800 に広げても、連鎖の相対間隔
+    // (title: 上端 +52 / +60 / +46、options: 上端 +154 / +184 / +80) は保たれる。
+    const title = titleLayout(420, 800)
+    expect(title.jpLabelY).toBe(-400 + 52)
+    expect(title.jpLabelY).toBe(-348)
+    expect(title.logoY).toBe(title.jpLabelY + 60)
+    expect(title.waterlineY).toBe(title.logoY + 46)
+    expect([title.logoY, title.waterlineY]).toEqual([-288, -242])
+
+    const options = optionsLayout(420, 800)
+    expect(options.headingY).toBe(-400 + 154)
+    expect(options.headingY).toBe(-246)
+    expect(options.soundRowY).toBe(options.headingY + 184)
+    expect(options.backRowY).toBe(options.soundRowY + 80)
+    expect([options.soundRowY, options.backRowY]).toEqual([-62, 18])
+
+    // 800×600 (標準 650 より 50px 低い): 上端アンカーは -viewH/2 に
+    // 追従するため、標準寸法からのずれは +25 (800×700 の −25 と符号が逆)。
+    const shortTitle = titleLayout(800, 600)
+    expect(shortTitle.jpLabelY).toBe(-227)
+    expect(shortTitle.jpLabelY - titleLayout(800, 650).jpLabelY).toBe(25)
+    expect(
+      shortTitle.jpLabelY - titleLayout(800, 650).jpLabelY
+    ).toBeGreaterThan(0)
+    const shortOptions = optionsLayout(800, 600)
+    expect(shortOptions.headingY).toBe(-85)
+    expect(shortOptions.headingY - optionsLayout(800, 650).headingY).toBe(25)
+  })
+
+  it('TC-99-L-04: 配置は viewW に依存しない — 幅だけ変えても viewW 以外の全フィールドが一致し、viewW / viewH は引数をそのまま返す (Issue #99)', () => {
+    // viewW を除いた浅いコピーを作り、残りの全フィールドを比較する。
+    const withoutViewW = <L extends { viewW: number }>(
+      layout: L
+    ): Omit<L, 'viewW'> => {
+      const copy: Partial<L> = { ...layout }
+      delete copy.viewW
+      return copy as Omit<L, 'viewW'>
+    }
+    expect(withoutViewW(titleLayout(1000, 650))).toEqual(
+      withoutViewW(titleLayout(800, 650))
+    )
+    expect(withoutViewW(titleLayout(300, 740))).toEqual(
+      withoutViewW(titleLayout(420, 740))
+    )
+    expect(withoutViewW(optionsLayout(1000, 650))).toEqual(
+      withoutViewW(optionsLayout(800, 650))
+    )
+    expect(withoutViewW(optionsLayout(300, 740))).toEqual(
+      withoutViewW(optionsLayout(420, 740))
+    )
+
+    // 非標準寸法でも viewW / viewH は引数のエコーである。
+    expect([
+      titleLayout(1000, 650).viewW,
+      titleLayout(1000, 650).viewH,
+    ]).toEqual([1000, 650])
+    expect([titleLayout(300, 740).viewW, titleLayout(300, 740).viewH]).toEqual([
+      300, 740,
+    ])
+    expect([
+      optionsLayout(1000, 650).viewW,
+      optionsLayout(1000, 650).viewH,
+    ]).toEqual([1000, 650])
+    expect([
+      optionsLayout(300, 740).viewW,
+      optionsLayout(300, 740).viewH,
+    ]).toEqual([300, 740])
+  })
+
+  it('TC-99-L-05: ヒーロー由来フィールドは非標準寸法でも同構図の標準値と一致する (Issue #99)', () => {
+    const heroFields = [
+      'bubbleTopY',
+      'bubbleBottomY',
+      'heroHeight',
+      'heroCenterY',
+      'menuStartY',
+      'menuLineHeight',
+    ] as const
+    // landscape 構図: 800×700 は 800×650 とヒーロー由来が全て一致する。
+    const land = titleLayout(800, 700)
+    const landCanon = titleLayout(800, 650)
+    for (const k of heroFields) expect(land[k]).toBe(landCanon[k])
+    expect([land.bubbleTopY, land.bubbleBottomY]).toEqual([-64, 162])
+    expect([land.heroHeight, land.heroCenterY]).toEqual([292, 30])
+    expect([land.menuStartY, land.menuLineHeight]).toEqual([186, 42])
+    // portrait 構図: 420×800 は 420×740 とヒーロー由来が全て一致する。
+    const port = titleLayout(420, 800)
+    const portCanon = titleLayout(420, 740)
+    for (const k of heroFields) expect(port[k]).toBe(portCanon[k])
+    expect([port.bubbleTopY, port.bubbleBottomY]).toEqual([-138, 116])
+    expect([port.heroHeight, port.heroCenterY]).toEqual([320, -30])
+    expect([port.menuStartY, port.menuLineHeight]).toEqual([180, 46])
+  })
+
+  it('TC-99-L-06: モード一貫性スイープ — 境界前後を含む寸法で title / options / layoutModeForWindow の mode が常に一致する (Issue #99)', () => {
+    const cases: [number, number, 'landscape' | 'portrait'][] = [
+      [500, 499, 'landscape'],
+      [501, 500, 'landscape'],
+      [500, 501, 'portrait'],
+      [800, 700, 'landscape'],
+      [700, 800, 'portrait'],
+      [420, 740, 'portrait'],
+      [740, 420, 'landscape'],
+    ]
+    for (const [w, h, expected] of cases) {
+      expect(layoutModeForWindow(w, h)).toBe(expected)
+      expect(titleLayout(w, h).mode).toBe(expected)
+      expect(optionsLayout(w, h).mode).toBe(expected)
+      expect(titleLayout(w, h).mode).toBe(optionsLayout(w, h).mode)
+    }
+  })
+
+  it('TC-99-L-07: 奇数寸法でも丸めは入らない — 800×651 で半端な .5 がそのまま返る (Issue #99)', () => {
+    expect(titleLayout(800, 651).jpLabelY).toBe(-252.5)
+    expect(titleLayout(800, 651).logoY).toBe(-192.5)
+    expect(titleLayout(800, 651).waterlineY).toBe(-146.5)
+    expect(optionsLayout(800, 651).headingY).toBe(-110.5)
+    expect(optionsLayout(800, 651).soundRowY).toBe(-0.5)
+    expect(optionsLayout(800, 651).backRowY).toBe(63.5)
+  })
+
+  it('TC-99-M-01: ゲート合成値の固定 — layoutModeForScene + viewSizeForMode の合成で、縦長ウィンドウでは title / options が {420, 740}、versus は {800, 650}、横長・正方形では全シーン {800, 650}、合成寸法の mode はゲート結果と一致する (Issue #99)', () => {
+    // このテストが固定するのは layoutModeForScene → viewSizeForMode の
+    // 合成値と、合成寸法を layout 関数へ渡したときの mode 一貫性まで。
+    // main.ts の refreshLayout がこの合成を実際に使っているか (配線自体) は
+    // このテストでは検証しておらず、コード読みで確認している。
+    expect(viewSizeForMode(layoutModeForScene(400, 800, 'title'))).toEqual({
+      width: 420,
+      height: 740,
+    })
+    expect(viewSizeForMode(layoutModeForScene(400, 800, 'options'))).toEqual({
+      width: 420,
+      height: 740,
+    })
+    // 対戦は portrait 対象外のため、縦長ウィンドウでも横長サイズが渡る。
+    expect(viewSizeForMode(layoutModeForScene(400, 800, 'versus'))).toEqual({
+      width: 800,
+      height: 650,
+    })
+    for (const [w, h] of [
+      [800, 600],
+      [500, 500],
+    ] as const) {
+      for (const scene of [
+        'single',
+        'title',
+        'options',
+        'versus',
+        'result',
+      ] as const) {
+        expect(viewSizeForMode(layoutModeForScene(w, h, scene))).toEqual({
+          width: 800,
+          height: 650,
+        })
+      }
+    }
+    // 合成した寸法を titleLayout / optionsLayout へ渡すと、返る mode が
+    // ゲート結果 (layoutModeForScene) と一致する。
+    for (const [w, h] of [
+      [400, 800],
+      [800, 600],
+      [500, 500],
+    ] as const) {
+      for (const scene of ['title', 'options'] as const) {
+        const mode = layoutModeForScene(w, h, scene)
+        const size = viewSizeForMode(mode)
+        const layout =
+          scene === 'title'
+            ? titleLayout(size.width, size.height)
+            : optionsLayout(size.width, size.height)
+        expect(layout.mode).toBe(mode)
+      }
+    }
   })
 })
 

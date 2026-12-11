@@ -405,15 +405,25 @@ export function singleLayout(
 }
 
 /**
- * タイトル画面のレイアウト一式 (Issue #85 追加スコープ)。
+ * タイトル画面のレイアウト一式 (Issue #85 追加スコープ、Issue #99 で
+ * 全面表示＋オーバーレイ単一機構へ移行)。
  *
  * 座標は TitleScene ローカル座標 (中心 = 画面中心) で返す。
- * landscape は 800×650 構図で、ロゴ組・ヒーローは従来通りだが、
- * メニューは 4 項目化に伴い開始位置 (222 → 186) と行間 (46 → 42) を
- * 変更している。portrait は 420×740 の縦フレーム向けに、
- * ロゴ組を上部へ、ヒーロービーカーを中央へ、メニュー 4 項目を
- * その下へ縦に積む構図。全面写真の cover 計算はこの viewW / viewH を
- * 使うため、縦フレームでも写真がフレーム全体を覆う。
+ * 受け取った実際のビュー寸法 (viewW / viewH) から構図を決め
+ * (縦長 = portrait、`layoutModeForWindow` と同じ規則)、各配置は
+ * ビュー寸法へのアンカー式で表す。標準寸法 (landscape 800×650 /
+ * portrait 420×740) では #85 までの固定値と数値的に一致する:
+ * - ロゴ組は上端アンカー: jpLabel は上端から (portrait 52 /
+ *   landscape 73) px、logo は jpLabel の 60px 下、waterline は
+ *   logo の 46px 下。
+ * - ヒーロービーカーは中心アンカー: 中心オフセット (portrait -30 /
+ *   landscape 30) と表示高さ (portrait 320 / landscape 292) は
+ *   構図ごとの定数。
+ * - メニューはヒーロー下端アンカー: 先頭項目はヒーロー下端から
+ *   (portrait 50 / landscape 10) px 下、行間は構図ごとの定数
+ *   (portrait 46 / landscape 42)。
+ * 全面写真の cover 計算はこの viewW / viewH を使うため、
+ * どのビュー寸法でも写真がビュー全体を覆う。
  */
 export interface TitleLayout {
   mode: LayoutMode
@@ -441,23 +451,28 @@ export interface TitleLayout {
   bubbleBottomY: number
 }
 
-/** タイトル画面のレイアウトを計算する (純粋関数)。 */
-export function titleLayout(mode: LayoutMode): TitleLayout {
-  const { width: viewW, height: viewH } = viewSizeForMode(mode)
-  const heroHeight = mode === 'portrait' ? 320 : 292
-  const heroCenterY = mode === 'portrait' ? -30 : 30
+/** タイトル画面のレイアウトを計算する (純粋関数、Issue #99)。 */
+export function titleLayout(viewW: number, viewH: number): TitleLayout {
+  const mode = layoutModeForWindow(viewW, viewH)
+  const portrait = mode === 'portrait'
+  const heroHeight = portrait ? 320 : 292
+  const heroCenterY = portrait ? -30 : 30
+  // ロゴ組は上端アンカー (中心原点なので -viewH / 2 が上端)。
+  const jpLabelY = -viewH / 2 + (portrait ? 52 : 73)
+  const logoY = jpLabelY + 60
   return {
     mode,
     viewW,
     viewH,
-    jpLabelY: mode === 'portrait' ? -318 : -252,
-    logoY: mode === 'portrait' ? -258 : -192,
-    waterlineY: mode === 'portrait' ? -212 : -146,
+    jpLabelY,
+    logoY,
+    waterlineY: logoY + 46,
     waterlineHalfW: 168,
     heroHeight,
     heroCenterY,
-    menuStartY: mode === 'portrait' ? 180 : 186,
-    menuLineHeight: mode === 'portrait' ? 46 : 42,
+    // メニュー先頭はヒーロー下端アンカー。
+    menuStartY: heroCenterY + heroHeight / 2 + (portrait ? 50 : 10),
+    menuLineHeight: portrait ? 46 : 42,
     // 泡の範囲はヒーローの水域から導出する (TitleScene の従来式と同じ)。
     bubbleTopY: heroCenterY - heroHeight / 2 + 52,
     bubbleBottomY: heroCenterY + heroHeight / 2 - 14,
@@ -465,13 +480,17 @@ export function titleLayout(mode: LayoutMode): TitleLayout {
 }
 
 /**
- * 設定画面のレイアウト一式 (Issue #85 追加スコープ)。
+ * 設定画面のレイアウト一式 (Issue #85 追加スコープ、Issue #99 で
+ * 全面表示＋オーバーレイ単一機構へ移行)。
  *
  * 座標は OptionsScene ローカル座標 (中心 = 画面中心) で返す。
- * landscape は 800×650 構図 (設定画面自体が #85 の新設のため、
- * 従来値との一致ではなく新規に定めた配置)。portrait は 420×740 の
- * 縦フレームで、見出し・サウンド行・もどる行を縦に間隔を取って
- * 配置し、行高 (タップ判定) は横長と同じ 46px を保つ。
+ * 受け取った実際のビュー寸法 (viewW / viewH) から構図を決め
+ * (縦長 = portrait)、全行を上端アンカーの連鎖で表す: 見出しは
+ * 上端から (portrait 154 / landscape 215) px、サウンド行は見出しの
+ * (portrait 184 / landscape 110) px 下、もどる行はサウンド行の
+ * (portrait 80 / landscape 64) px 下。標準寸法 (landscape 800×650 /
+ * portrait 420×740) では #85 で定めた固定値と数値的に一致する。
+ * 行高 (タップ判定) は寸法によらず 46px を保つ。
  */
 export interface OptionsLayout {
   mode: LayoutMode
@@ -487,16 +506,20 @@ export interface OptionsLayout {
   rowHeight: number
 }
 
-/** 設定画面のレイアウトを計算する (純粋関数)。 */
-export function optionsLayout(mode: LayoutMode): OptionsLayout {
-  const { width: viewW, height: viewH } = viewSizeForMode(mode)
+/** 設定画面のレイアウトを計算する (純粋関数、Issue #99)。 */
+export function optionsLayout(viewW: number, viewH: number): OptionsLayout {
+  const mode = layoutModeForWindow(viewW, viewH)
+  const portrait = mode === 'portrait'
+  // 見出しは上端アンカー (中心原点なので -viewH / 2 が上端)。
+  const headingY = -viewH / 2 + (portrait ? 154 : 215)
+  const soundRowY = headingY + (portrait ? 184 : 110)
   return {
     mode,
     viewW,
     viewH,
-    headingY: mode === 'portrait' ? -216 : -110,
-    soundRowY: mode === 'portrait' ? -32 : 0,
-    backRowY: mode === 'portrait' ? 48 : 64,
+    headingY,
+    soundRowY,
+    backRowY: soundRowY + (portrait ? 80 : 64),
     rowHeight: 46,
   }
 }
