@@ -15,7 +15,9 @@ import { createEmptyBoard } from '../types/GameState'
 import type {
   PuzzleCollection,
   PuzzleDefinition,
+  PuzzleDifficulty,
   PuzzleLoadResult,
+  PuzzleMode,
 } from '../types/Puzzle'
 
 const collection = puzzlesData as PuzzleCollection
@@ -28,6 +30,20 @@ export function listPuzzles(): readonly PuzzleDefinition[] {
 /** id を指定して お題を取得。見つからない場合は undefined。 */
 export function getPuzzleById(id: string): PuzzleDefinition | undefined {
   return collection.puzzles.find(p => p.id === id)
+}
+
+/** 難易度を指定して お題を宣言順で取得。 */
+export function listPuzzlesByDifficulty(
+  difficulty: PuzzleDifficulty
+): readonly PuzzleDefinition[] {
+  return collection.puzzles.filter(p => p.difficulty === difficulty)
+}
+
+/** 用途を指定して お題を宣言順で取得。 */
+export function listPuzzlesByMode(
+  mode: PuzzleMode
+): readonly PuzzleDefinition[] {
+  return collection.puzzles.filter(p => p.mode === mode)
 }
 
 /**
@@ -52,6 +68,8 @@ function parseCellChar(ch: string): BoardCell | undefined {
  * - 各文字が `.` または `1`〜`7` か
  * - nextBlocks (もしあれば) の各値が 1〜7 か
  * - targetBlocks (もしあれば) の各座標が範囲内かつ盤面の `7` を指しているか
+ * - difficulty (もしあれば) が `easy` / `normal` / `hard` のいずれかか
+ * - mode (もしあれば) が `single` / `versus` のいずれかか
  *
  * 不正な場合は `{ ok: false, error }` を返す (throw しない)。
  */
@@ -68,6 +86,27 @@ export function buildGameStateFromPuzzle(
     return {
       ok: false,
       error: `puzzle "${puzzle.id}": rows must be positive integer`,
+    }
+  }
+  if (
+    puzzle.difficulty !== undefined &&
+    puzzle.difficulty !== 'easy' &&
+    puzzle.difficulty !== 'normal' &&
+    puzzle.difficulty !== 'hard'
+  ) {
+    return {
+      ok: false,
+      error: `puzzle "${puzzle.id}": invalid difficulty "${puzzle.difficulty}"`,
+    }
+  }
+  if (
+    puzzle.mode !== undefined &&
+    puzzle.mode !== 'single' &&
+    puzzle.mode !== 'versus'
+  ) {
+    return {
+      ok: false,
+      error: `puzzle "${puzzle.id}": invalid mode "${puzzle.mode}"`,
     }
   }
   if (puzzle.board.length !== puzzle.rows) {

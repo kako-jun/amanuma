@@ -9,11 +9,18 @@
  * - 3 要素以上あっても先頭 2 つだけが使われる。
  */
 import { describe, expect, it } from 'vitest'
-import { buildGameStateFromPuzzle } from './loadPuzzle'
+import {
+  buildGameStateFromPuzzle,
+  listPuzzles,
+  listPuzzlesByDifficulty,
+  listPuzzlesByMode,
+} from './loadPuzzle'
 import type { PuzzleDefinition } from '../types/Puzzle'
 
 /** 最小の妥当なお題 (空盤面 5x10)。 */
-function makePuzzle(overrides: Partial<PuzzleDefinition> = {}): PuzzleDefinition {
+function makePuzzle(
+  overrides: Partial<PuzzleDefinition> = {}
+): PuzzleDefinition {
   return {
     id: 'test-puzzle',
     title: 'テストお題',
@@ -86,5 +93,55 @@ describe('buildGameStateFromPuzzle の state 独立性 (Issue #87)', () => {
     a.state.nextBlocks[0] = 7
     expect(b.state.board[9][0]).toBe(1)
     expect(b.state.nextBlocks).toEqual([3, 5])
+  })
+})
+
+describe('お題の分類 (Issue #53)', () => {
+  it('C1: difficulty が不正な値なら ok: false を返す', () => {
+    const result = buildGameStateFromPuzzle(
+      makePuzzle({
+        difficulty: 'extreme' as PuzzleDefinition['difficulty'],
+      })
+    )
+    expect(result.ok).toBe(false)
+  })
+
+  it('C2: mode が不正な値なら ok: false を返す', () => {
+    const result = buildGameStateFromPuzzle(
+      makePuzzle({ mode: 'coop' as PuzzleDefinition['mode'] })
+    )
+    expect(result.ok).toBe(false)
+  })
+
+  it('C3: difficulty / mode が妥当な値なら ok: true を返す', () => {
+    const result = buildGameStateFromPuzzle(
+      makePuzzle({ difficulty: 'hard', mode: 'versus' })
+    )
+    expect(result.ok).toBe(true)
+  })
+
+  it('C4: 難易度で絞り込める', () => {
+    expect(listPuzzlesByDifficulty('easy').map(p => p.id)).toEqual([
+      'tutorial-01',
+      'easy-01',
+      'easy-02',
+    ])
+    expect(listPuzzlesByDifficulty('normal')).toHaveLength(4)
+    expect(listPuzzlesByDifficulty('hard')).toHaveLength(2)
+  })
+
+  it('C5: 用途で絞り込める', () => {
+    expect(listPuzzlesByMode('single')).toHaveLength(5)
+    expect(listPuzzlesByMode('versus')).toHaveLength(4)
+  })
+
+  it('C6: 収録お題は全て分類を持ち、検証を通る', () => {
+    const puzzles = listPuzzles()
+    expect(puzzles).toHaveLength(9)
+    for (const puzzle of puzzles) {
+      expect(puzzle.difficulty).toBeDefined()
+      expect(puzzle.mode).toBeDefined()
+      expect(buildGameStateFromPuzzle(puzzle).ok).toBe(true)
+    }
   })
 })
