@@ -257,7 +257,14 @@ export class TouchManager {
     const wasMultiTouch = this.multiTouch
     if (this.downPointers.has(e.pointerId)) {
       this.downPointers.delete(e.pointerId)
-      if (this.downPointers.size < 2) this.twist = null
+      // 2 本以上残る場合は組を作り直す (PR #127 レビュー): 組の指が
+      // 離れても残りの指同士でひねりを継続できるようにするため。
+      // refreshTwistPair は組の構成が同じなら累積を保持する。
+      if (this.downPointers.size >= 2) {
+        this.refreshTwistPair()
+      } else {
+        this.twist = null
+      }
       if (this.downPointers.size === 0) this.multiTouch = false
     }
     if (wasMultiTouch) return
@@ -300,7 +307,12 @@ export class TouchManager {
     const e = event as PointerEvent
     if (this.downPointers.has(e.pointerId)) {
       this.downPointers.delete(e.pointerId)
-      if (this.downPointers.size < 2) this.twist = null
+      // pointerup と同じく、2 本以上残れば組を作り直す (PR #127 レビュー)。
+      if (this.downPointers.size >= 2) {
+        this.refreshTwistPair()
+      } else {
+        this.twist = null
+      }
       if (this.downPointers.size === 0) this.multiTouch = false
     }
     if (this.active !== null && this.active.id === e.pointerId) {
@@ -325,7 +337,14 @@ export class TouchManager {
 
   /**
    * ひねりの組 (押下順の最初の 2 本) を現在位置から作り直す (Issue #110)。
-   * 2 本目の押下時に呼ばれ、基準角度はその時点の 2 点間ベクトルで取る。
+   *
+   * 2 本目以降の押下時と、指が離れて 2 本以上残ったときに呼ばれる。
+   * 組の構成が変わった場合だけ基準角度を取り直し累積をリセットする。
+   * 構成が同じなら (3 本目が加わっただけの場合) 累積と基準は保持し、
+   * 進行中のひねりを捨てない (PR #127 レビュー)。逆に、組の指が離れて
+   * 別の指が組に入った場合は、旧組の累積を持ち越さず新しい組の現在
+   * 角度を基準に取り直す (陳腐化した組のまま updateTwist が永久に
+   * early-return するデッドゾーンの解消)。
    */
   private refreshTwistPair(): void {
     const ids = [...this.downPointers.keys()]
@@ -334,6 +353,13 @@ export class TouchManager {
       return
     }
     const pair: [number, number] = [ids[0], ids[1]]
+    if (
+      this.twist !== null &&
+      this.twist.ids[0] === pair[0] &&
+      this.twist.ids[1] === pair[1]
+    ) {
+      return
+    }
     const a = this.downPointers.get(pair[0])!
     const b = this.downPointers.get(pair[1])!
     this.twist = {

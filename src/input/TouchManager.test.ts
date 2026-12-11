@@ -1035,4 +1035,62 @@ describe('TouchManager の 2 本指ひねり (Issue #110)', () => {
     fire('pointerup', 3, 50, 100)
     expect(received).toEqual(['left'])
   })
+
+  it('TW-9: 3 本指で組の指が離れても、残り 2 本でひねりを継続でき回転が発火する (PR #127 レビュー)', () => {
+    // pointer3 は pointer1 から見て角度 -45°・半径 200√2 の位置。
+    const P3 = { x: 300, y: 100 }
+    const R3 = Math.hypot(P3.x - P1.x, P3.y - P1.y)
+    function arc3(deg: number): { x: number; y: number } {
+      const rad = (deg * Math.PI) / 180
+      return {
+        x: P1.x + R3 * Math.cos(rad),
+        y: P1.y + R3 * Math.sin(rad),
+      }
+    }
+    startTwist()
+    // 旧組 (1, 2) で +30° まで進める (未発火)。
+    moveP2To(30)
+    expect(received).toEqual([])
+    // 3 本目を置いてから、組の指である pointer2 を離す。
+    // 組は (1, 3) へ作り直され、基準はその時点の角度 (-45°) で、
+    // 旧組の累積 +30° は持ち越されない。
+    fire('pointerdown', 3, P3.x, P3.y)
+    fire('pointerup', 2, P1.x, P1.y)
+    // 新組で +30° (累積 30°) では発火しない。
+    for (const deg of [-35, -25, -15]) {
+      const p = arc3(deg)
+      fire('pointermove', 3, p.x, p.y)
+    }
+    expect(received).toEqual([])
+    // さらに +21° で累積 51° > 45° → rotateRight が発火する。
+    // (旧実装では組が pointer2 を指したまま陳腐化し、残りの指では
+    // 永遠に回転できなかった。)
+    for (const deg of [-5, 6]) {
+      const p = arc3(deg)
+      fire('pointermove', 3, p.x, p.y)
+    }
+    expect(received).toEqual(['rotateRight'])
+    fire('pointerup', 3, P1.x, P1.y)
+    fire('pointerup', 1, P1.x, P1.y)
+    expect(received).toEqual(['rotateRight'])
+  })
+
+  it('TW-10: ひねりの途中で 3 本目が加わっても、組が同じなら累積は保持される (PR #127 レビュー)', () => {
+    startTwist()
+    // 組 (1, 2) で +30° まで進める (未発火)。
+    moveP2To(30)
+    expect(received).toEqual([])
+    // 3 本目が加わる。組 (1, 2) の構成は変わらないため、累積 30° は
+    // 保持される (旧実装は pointerdown のたびに組を作り直して累積を
+    // リセットしていた)。
+    fire('pointerdown', 3, 300, 100)
+    // +20° 追加で累積 50° > 45° → rotateRight がちょうど 1 回。
+    moveP2To(40)
+    moveP2To(50)
+    expect(received).toEqual(['rotateRight'])
+    fire('pointerup', 3, 300, 100)
+    fire('pointerup', 2, P1.x, P1.y)
+    fire('pointerup', 1, P1.x, P1.y)
+    expect(received).toEqual(['rotateRight'])
+  })
 })
