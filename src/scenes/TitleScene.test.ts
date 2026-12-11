@@ -203,6 +203,9 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     envSprite: unknown
     hero: unknown
     heroMask: unknown
+    jpLabel: Text
+    logo: Text
+    waterline: Graphics
   }
   const internals = (s: TitleScene): TitleInternals =>
     s as unknown as TitleInternals
@@ -356,6 +359,96 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
       expect(b.y).toBeLessThanOrEqual(116)
     }
   })
+
+  it('TC-99-T-01: portrait 適用でロゴ組がシーンへ反映される — jpLabel.y=−318、logo.y=−258、水面ラインは waterlineY=−212 に描かれる (Issue #99)', () => {
+    const s = makeScene()
+    s.applyLayout(420, 740)
+    const t = internals(s)
+    expect(t.jpLabel.y).toBe(-318)
+    expect(t.logo.y).toBe(-258)
+    // 水面ライン Graphics のローカル bounds から線の位置を読む。
+    // 本線は waterlineY=−212 (線幅 1) だが、ライン右端の泡の輪 2 つ
+    // (中心 y = −212−3・半径 4.5 / 中心 y = −212−10・半径 2.4、いずれも
+    // 線幅 1) が線より上下へ広がるため、bounds は
+    // minY = −212 − 10 − 2.4 − 0.5 = −224.9、maxY = −212 − 3 + 4.5 + 0.5 = −210
+    // になる。この 2 値が同時に立つのは線が −212 のときだけである。
+    const b = t.waterline.getLocalBounds()
+    expect(b.minY).toBeCloseTo(-224.9, 5)
+    expect(b.maxY).toBeCloseTo(-210, 5)
+    // 横方向も本線の両端 (−168 ± 線幅/2) と右端の輪 (194 + 2.4 + 0.5) で決まる。
+    expect(b.minX).toBeCloseTo(-168.5, 5)
+    expect(b.maxX).toBeCloseTo(196.9, 5)
+  })
+
+  it('TC-99-T-02: 非標準寸法 (800×700) ではロゴ組だけが −25 ずれ、メニュー・hitArea・泡は 800×650 の状態から不変 (Issue #99)', () => {
+    const s = makeScene()
+    const t = internals(s)
+    // 前提: 生成直後は 800×650 の配置。
+    expect(t.jpLabel.y).toBe(-252)
+    expect(t.logo.y).toBe(-192)
+    const bubbleYsBefore = t.bubbles.map(b => b.y)
+
+    s.applyLayout(800, 700)
+
+    // ロゴ組は上端アンカーのため、viewH の +50 に追従して −25 ずれる
+    // (layout 層の実値は TC-99-L-02 で固定)。
+    expect(t.jpLabel.y).toBe(-277)
+    expect(t.logo.y).toBe(-217)
+    expect(t.jpLabel.y - -252).toBe(-25)
+    expect(t.logo.y - -192).toBe(-25)
+    // メニューはヒーロー下端アンカーのため不変。
+    expect(t.entries.map(e => e.centerY)).toEqual([186, 228, 270, 312])
+    expect(t.entries.map(e => e.text.y)).toEqual([186, 228, 270, 312])
+    for (const e of t.entries) {
+      expect(e.hitArea.height).toBe(42)
+      expect(e.hitArea.y).toBe(-21)
+    }
+    // 泡の範囲も landscape 同士で同一のため、各泡の y は不変。
+    t.bubbles.forEach((b, i) => {
+      expect(b.y).toBeCloseTo(bubbleYsBefore[i], 10)
+      expect(b.g.y).toBe(b.y)
+    })
+  })
+
+  it('TC-99-T-03: 800×650 → 800×700 → 800×650 の往復で全て完全復帰し、800×700 の二重適用は冪等 (Issue #99)', () => {
+    const s = makeScene()
+    const t = internals(s)
+    const snap = () => ({
+      jpLabelY: t.jpLabel.y,
+      logoY: t.logo.y,
+      centers: t.entries.map(e => e.centerY),
+      textYs: t.entries.map(e => e.text.y),
+      hitYs: t.entries.map(e => e.hitArea.y),
+      hitHeights: t.entries.map(e => e.hitArea.height),
+      bubbleYs: t.bubbles.map(b => b.y),
+    })
+    const initial = snap()
+
+    s.applyLayout(800, 700)
+    const mid = snap()
+    expect(mid.jpLabelY).toBe(-277)
+    s.applyLayout(800, 700) // 二重適用
+    const mid2 = snap()
+    expect(mid2.jpLabelY).toBe(mid.jpLabelY)
+    expect(mid2.logoY).toBe(mid.logoY)
+    expect(mid2.centers).toEqual(mid.centers)
+    expect(mid2.textYs).toEqual(mid.textYs)
+    expect(mid2.hitYs).toEqual(mid.hitYs)
+    expect(mid2.hitHeights).toEqual(mid.hitHeights)
+    mid2.bubbleYs.forEach((y, i) => expect(y).toBeCloseTo(mid.bubbleYs[i], 10))
+
+    s.applyLayout(800, 650)
+    const back = snap()
+    expect(back.jpLabelY).toBe(initial.jpLabelY)
+    expect(back.logoY).toBe(initial.logoY)
+    expect(back.centers).toEqual(initial.centers)
+    expect(back.textYs).toEqual(initial.textYs)
+    expect(back.hitYs).toEqual(initial.hitYs)
+    expect(back.hitHeights).toEqual(initial.hitHeights)
+    back.bubbleYs.forEach((y, i) =>
+      expect(y).toBeCloseTo(initial.bubbleYs[i], 10)
+    )
+  })
 })
 
 /**
@@ -455,5 +548,61 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     expect(fakeMask.y).toBe(fakeHero.y)
     expect(fakeMask.height).toBeCloseTo(320 * 1.05, 10)
     expect(fakeMask.width).toBeCloseTo(100 * (320 / 200) * 1.08, 10)
+  })
+
+  it('TC-99-X-04: cover の律速辺が反転する — 正方形テクスチャでは 420×740 で縦辺律速 (7.4)、1000×650 で横辺律速 (10)。800×700 でも hero は 292/texH・中心 y 30 を保つ (Issue #99)', () => {
+    const title = new TitleScene(() => {})
+    scenes.push(title)
+    const envApplied: number[] = []
+    const fakeEnv = {
+      texture: { width: 100, height: 100 },
+      scale: {
+        set: (s: number) => {
+          envApplied.push(s)
+        },
+      },
+    }
+    ;(title as unknown as { envSprite: unknown }).envSprite = fakeEnv
+
+    // portrait: max(420/100, 740/100) = 7.4 (縦辺が律速)。
+    title.applyLayout(420, 740)
+    expect(envApplied[envApplied.length - 1]).toBeCloseTo(
+      Math.max(420 / 100, 740 / 100),
+      10
+    )
+    expect(envApplied[envApplied.length - 1]).toBeCloseTo(7.4, 10)
+    // 幅広の非標準寸法: max(1000/100, 650/100) = 10 (横辺が律速へ反転)。
+    title.applyLayout(1000, 650)
+    expect(envApplied[envApplied.length - 1]).toBeCloseTo(
+      Math.max(1000 / 100, 650 / 100),
+      10
+    )
+    expect(envApplied[envApplied.length - 1]).toBeCloseTo(10, 10)
+
+    // hero は寸法ではなく構図 (landscape) で決まるため、800×700 でも
+    // heroHeight 292 のまま: スケール 292/texH、中心 y は hero / mask とも 30。
+    const heroScales: number[] = []
+    const fakeHero = {
+      texture: { width: 100, height: 200 },
+      y: 0,
+      scale: {
+        set: (s: number) => {
+          heroScales.push(s)
+        },
+      },
+    }
+    const fakeMask = { y: 0, width: 0, height: 0 }
+    const internals = title as unknown as {
+      hero: unknown
+      heroMask: unknown
+    }
+    internals.hero = fakeHero
+    internals.heroMask = fakeMask
+    title.applyLayout(800, 700)
+    expect(heroScales[heroScales.length - 1]).toBeCloseTo(292 / 200, 10)
+    expect(fakeHero.y).toBe(30)
+    expect(fakeMask.y).toBe(30)
+    expect(fakeMask.height).toBeCloseTo(292 * 1.05, 10)
+    expect(fakeMask.width).toBeCloseTo(100 * (292 / 200) * 1.08, 10)
   })
 })

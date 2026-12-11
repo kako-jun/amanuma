@@ -738,5 +738,77 @@ describe('OptionsScene', () => {
       expect(sm.isMuted()).toBe(true)
       expect(o.soundRow.text.text).toBe('サウンド OFF')
     })
+
+    it('TC-99-O-01: envSprite の cover スケールは適用寸法に追従する — 420×740 で max(420/200, 740/100)=7.4、800×700 で max(800/200, 700/100)=7 (Issue #99)', () => {
+      const { scene } = makeScene({ soundManager: new SoundManager() })
+      // TC-85-X-02 と同じ手法: envSprite へ寸法を持つスタブを差し込む。
+      const applied: number[] = []
+      const fakeEnv = {
+        texture: { width: 200, height: 100 },
+        scale: {
+          set: (s: number) => {
+            applied.push(s)
+          },
+        },
+      }
+      ;(scene as unknown as { envSprite: unknown }).envSprite = fakeEnv
+      scene.applyLayout(420, 740)
+      expect(applied[applied.length - 1]).toBeCloseTo(
+        Math.max(420 / 200, 740 / 100),
+        10
+      )
+      expect(applied[applied.length - 1]).toBeCloseTo(7.4, 10)
+      scene.applyLayout(800, 700)
+      expect(applied[applied.length - 1]).toBeCloseTo(
+        Math.max(800 / 200, 700 / 100),
+        10
+      )
+      expect(applied[applied.length - 1]).toBeCloseTo(7, 10)
+    })
+
+    it('TC-99-O-02: 非標準寸法 (800×700) では見出し・両行が上端アンカー連鎖で −135 / −25 / 39 へ移り、hitArea の高さ 46 は不変 (Issue #99)', () => {
+      const { scene } = makeScene({ soundManager: new SoundManager() })
+      scene.applyLayout(800, 700)
+      const o = internals(scene)
+      // layout 層の実値 (TC-99-L-02 で固定) がそのままシーンへ反映される。
+      expect(headingText(scene).y).toBe(-135)
+      expect(o.soundRow.centerY).toBe(-25)
+      expect(o.soundRow.text.y).toBe(-25)
+      expect(o.backRow.centerY).toBe(39)
+      expect(o.backRow.text.y).toBe(39)
+      // 行高 (タップ判定) は寸法によらず 46 を保つ。
+      for (const row of [o.soundRow, o.backRow]) {
+        expect(row.hitArea.height).toBe(46)
+        expect(row.hitArea.y).toBe(-23)
+      }
+    })
+
+    it('TC-99-O-03: 800×650 → 800×700 → 800×650 の往復で見出し・両行・hitArea が完全復帰し、800×700 の二重適用は冪等 (Issue #99)', () => {
+      const { scene } = makeScene({ soundManager: new SoundManager() })
+      const o = internals(scene)
+      const snap = () => ({
+        headingY: headingText(scene).y,
+        soundCenterY: o.soundRow.centerY,
+        soundTextY: o.soundRow.text.y,
+        backCenterY: o.backRow.centerY,
+        backTextY: o.backRow.text.y,
+        hitYs: [o.soundRow.hitArea.y, o.backRow.hitArea.y],
+        hitHeights: [o.soundRow.hitArea.height, o.backRow.hitArea.height],
+        childCount: scene.children.length,
+      })
+      const initial = snap()
+      expect(initial.headingY).toBe(-110)
+
+      scene.applyLayout(800, 700)
+      const mid = snap()
+      expect(mid.headingY).toBe(-135)
+      expect(mid.soundCenterY).toBe(-25)
+      expect(mid.backCenterY).toBe(39)
+      scene.applyLayout(800, 700) // 二重適用は冪等
+      expect(snap()).toEqual(mid)
+
+      scene.applyLayout(800, 650)
+      expect(snap()).toEqual(initial)
+    })
   })
 })
