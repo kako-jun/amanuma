@@ -276,6 +276,41 @@ describe('PlayerBoard の着水スプラッシュ (Issue #68)', () => {
     expect(emitBubbles).not.toHaveBeenCalled()
   })
 
+  it('F6: 着水の瞬間に着水音 (block-splash) が 1 回だけ鳴り、通過後も増えない (Issue #131)', () => {
+    spyEffects()
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    const state = freshState()
+    state.fallingBlock = { value: 2, col: 2, row: -0.55, velocity: 5 }
+    pb = new PlayerBoard({}, soundManager, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(50)) // 着水フレーム。
+    const splashCalls = (): unknown[][] =>
+      playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'block-splash')
+    expect(splashCalls()).toHaveLength(1)
+
+    for (let i = 0; i < 5; i++) pb.update(ticker(50))
+    expect(splashCalls()).toHaveLength(1)
+  })
+
+  it('F7: 復元直後から既に水中のブロックでは着水音は鳴らない (Issue #131)', () => {
+    spyEffects()
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    const state = freshState()
+    state.fallingBlock = { value: 2, col: 2, row: 1.0, velocity: 0 }
+    pb = new PlayerBoard({}, soundManager, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16))
+    pb.update(ticker(16))
+
+    expect(
+      playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'block-splash')
+    ).toHaveLength(0)
+  })
+
   it('F4: 連鎖完了後の次スポーン経路では着水スプラッシュ (0.7 / 水滴) は出ない', async () => {
     const { splash, emitDroplets } = spyEffects()
     const state = freshState()
@@ -2254,6 +2289,22 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
     await wait(10)
     expect(state.status).toBe('playing')
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+  })
+
+  it('HD-01b: ハードドロップの着水でも着水音 (block-splash) が 1 回出る (Issue #131)', () => {
+    const state = fallingState({
+      value: 1,
+      col: 2,
+      row: SPAWN_ROW,
+      velocity: 0,
+    })
+    const playSfx = makeBoard(state)
+
+    pb!.tryHardDrop()
+
+    expect(
+      playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'block-splash')
+    ).toHaveLength(1)
   })
 
   it('HD-02: row=-0.51 (水面より上) からでは onEnterWater が 1 回出る', () => {

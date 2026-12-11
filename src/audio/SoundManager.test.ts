@@ -13,6 +13,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SoundManager } from './SoundManager'
+import { PITCH_JITTER } from './sfxSynth'
 
 // vitest の jsdom 環境では HTMLAudioElement は存在するが、play() は
 // 「Not implemented」例外を投げることがある。play を no-op に差し替える。
@@ -276,7 +277,11 @@ describe('SoundManager', () => {
 describe('SoundManager 合成 SFX (Issue #106)', () => {
   interface OscRec {
     type: string
-    frequency: { value: number }
+    frequency: {
+      value: number
+      setValueAtTime: ReturnType<typeof vi.fn>
+      exponentialRampToValueAtTime: ReturnType<typeof vi.fn>
+    }
   }
   interface CtxRec {
     oscillators: OscRec[]
@@ -304,7 +309,11 @@ describe('SoundManager 合成 SFX (Issue #106)', () => {
     createOscillator(): unknown {
       const osc = {
         type: 'sine',
-        frequency: { value: 0 },
+        frequency: {
+          value: 0,
+          setValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+        },
         connect: vi.fn(),
         start: vi.fn(),
         stop: vi.fn(),
@@ -366,10 +375,12 @@ describe('SoundManager 合成 SFX (Issue #106)', () => {
     // 主打撃 3 パーシャル + 副打撃 3 パーシャル。
     const oscs = ctxInstances[0].oscillators
     expect(oscs.length).toBe(6)
-    // rand = 0 → 基本周波数 2400Hz、比 1 / 2.76 / 5.40。
-    expect(oscs[0].frequency.value).toBeCloseTo(2400)
-    expect(oscs[1].frequency.value).toBeCloseTo(2400 * 2.76)
-    expect(oscs[2].frequency.value).toBeCloseTo(2400 * 5.4)
+    // rand = 0 → バリアント 0 の基本周波数 2400Hz にピッチ下限
+    // (1 − PITCH_JITTER, Issue #131) が掛かり、比 1 / 2.76 / 5.40。
+    const pitched = 2400 * (1 - PITCH_JITTER)
+    expect(oscs[0].frequency.value).toBeCloseTo(pitched)
+    expect(oscs[1].frequency.value).toBeCloseTo(pitched * 2.76)
+    expect(oscs[2].frequency.value).toBeCloseTo(pitched * 5.4)
   })
 
   it('block-land は注入乱数で毎回の音程が変わる', () => {
@@ -379,7 +390,9 @@ describe('SoundManager 合成 SFX (Issue #106)', () => {
     b.playSfx('block-land')
     const freqA = ctxInstances[0].oscillators[0].frequency.value
     const freqB = ctxInstances[1].oscillators[0].frequency.value
-    expect(freqA).toBeCloseTo(2400)
+    // rand = 0 はピッチ下限が掛かる。rand = 0.5 はバリアント 1 の
+    // 中間値 2850Hz でピッチ係数ちょうど 1。
+    expect(freqA).toBeCloseTo(2400 * (1 - PITCH_JITTER))
     expect(freqB).toBeCloseTo(2850)
     expect(freqA).not.toBe(freqB)
   })
@@ -392,13 +405,33 @@ describe('SoundManager 合成 SFX (Issue #106)', () => {
     // 主バースト + 追随バースト = ノイズ 2 本、スナップの正弦 1 本。
     expect(ctx.bufferSources.length).toBe(2)
     expect(ctx.oscillators.length).toBe(1)
-    expect(ctx.oscillators[0].frequency.value).toBeCloseTo(1600)
+    // rand = 0 → スナップ 1600Hz にピッチ下限 (1 − PITCH_JITTER) が掛かる。
+    expect(ctx.oscillators[0].frequency.value).toBeCloseTo(
+      1600 * (1 - PITCH_JITTER)
+    )
+  })
+
+  it('block-splash は Audio 要素を作らず WebAudio 合成で鳴る (Issue #131)', () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playSfx('block-splash')
+    expect(created.length).toBe(0)
+    expect(ctxInstances.length).toBe(1)
+    const ctx = ctxInstances[0]
+    // ブリップの正弦 1 本 + 水しぶきノイズ 1 本。
+    expect(ctx.oscillators.length).toBe(1)
+    expect(ctx.bufferSources.length).toBe(1)
+    // rand = 0 → バリアント 0 の開始周波数 560Hz にピッチ下限が掛かる。
+    expect(ctx.oscillators[0].frequency.setValueAtTime).toHaveBeenCalledWith(
+      expect.closeTo(560 * (1 - PITCH_JITTER), 6),
+      0
+    )
   })
 
   it('ミュート時は合成も鳴らない (AudioContext 自体を作らない)', () => {
     const sm = new SoundManager({ muted: true, random: () => 0 })
     sm.playSfx('block-land')
     sm.playSfx('block-clear')
+    sm.playSfx('block-splash')
     expect(ctxInstances.length).toBe(0)
     expect(created.length).toBe(0)
   })
@@ -802,10 +835,13 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
     const oscs = richInstances[0].oscillators
     expect(oscs).toHaveLength(12)
     expect(oscs[6].frequency.value).not.toBe(oscs[0].frequency.value)
-    expect(oscs[0].frequency.value).toBeGreaterThanOrEqual(2400)
-    expect(oscs[0].frequency.value).toBeLessThan(3300)
-    expect(oscs[6].frequency.value).toBeGreaterThanOrEqual(2400)
-    expect(oscs[6].frequency.value).toBeLessThan(3300)
+    // 再生周波数 = 基本周波数 (2400〜3300) × ピッチ係数 (Issue #131)。
+    const lo = 2400 * (1 - PITCH_JITTER)
+    const hi = 3300 * (1 + PITCH_JITTER)
+    expect(oscs[0].frequency.value).toBeGreaterThanOrEqual(lo)
+    expect(oscs[0].frequency.value).toBeLessThan(hi)
+    expect(oscs[6].frequency.value).toBeGreaterThanOrEqual(lo)
+    expect(oscs[6].frequency.value).toBeLessThan(hi)
   })
 
   it('観点21: 既定 RNG (Math.random) でも両合成キーがエラーなく鳴る', () => {

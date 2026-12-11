@@ -10,10 +10,12 @@
  * - **アセットが無くても落ちない**。`Audio` の `error` イベントは黙って無視する。
  *   将来 `public/sounds/` に音ファイルを置けばそのまま鳴り出す。
  * - 例外: `block-land` (硬いガラスのカラカラ) と `block-clear` (ヒビの
- *   パリッ) は mp3 実音が無いため、WebAudio 合成 (`sfxSynth.ts`) で鳴らす
- *   (Issue #106)。合成には AudioContext が必要で、作れない環境では従来の
- *   ファイル再生にフォールバックする。合成パラメータは注入可能な乱数で
- *   毎回少しずつ変わり、置くたびに同じ音にならない。
+ *   パリッ) と `block-splash` (着水のぽちゃん) は mp3 実音が無いため、
+ *   WebAudio 合成 (`sfxSynth.ts`) で鳴らす (Issue #106 / #131)。合成には
+ *   AudioContext が必要で、作れない環境では従来のファイル再生に
+ *   フォールバックする。合成パラメータは注入可能な乱数で毎回変わる:
+ *   複数バリアントからのランダム選択 + 微妙なピッチ変化 (Issue #131) に
+ *   バリアント内の連続ジッタが重なり、置くたびに同じ音にならない。
  * - 各 SFX 再生はクローン (`new Audio(src)`) を毎回作って同時再生に耐える。
  *   再生終了後の片付けはブラウザ側の GC に任せる。
  * - BGM は 1 個の `HTMLAudioElement` を使い回し、`fadeMs` を指定された場合は
@@ -32,6 +34,8 @@ import {
   glassLandParams,
   playGlassCrack,
   playGlassLand,
+  playSplash,
+  splashParams,
   SynthPartialPlaybackError,
   type RandFn,
 } from './sfxSynth'
@@ -39,6 +43,7 @@ import {
 export type SfxKey =
   | 'block-land'
   | 'block-spawn'
+  | 'block-splash'
   | 'block-clear'
   | 'chain-up'
   | 'puzzle-cleared'
@@ -79,9 +84,10 @@ export class SoundManager {
   private basePath: string
   private readonly random: RandFn
   /**
-   * Safari/iOS のオートプレイ解除と合成 SFX (block-land / block-clear) の
-   * 再生に使う。ファイル再生の SFX/BGM は HTMLAudio で鳴るが、合成キーには
-   * この context が必須で、作れない環境ではファイル再生にフォールバックする。
+   * Safari/iOS のオートプレイ解除と合成 SFX (block-land / block-clear /
+   * block-splash) の再生に使う。ファイル再生の SFX/BGM は HTMLAudio で
+   * 鳴るが、合成キーにはこの context が必須で、作れない環境では
+   * ファイル再生にフォールバックする。
    */
   private ctx: AudioContext | null = null
   private currentBgm: HTMLAudioElement | null = null
@@ -138,8 +144,8 @@ export class SoundManager {
    */
   playSfx(key: SfxKey): void {
     if (this.muted) return
-    // 合成キー (block-land / block-clear) は WebAudio 合成を優先する。
-    // AudioContext が作れない環境ではファイル再生にフォールバックする。
+    // 合成キー (block-land / block-clear / block-splash) は WebAudio 合成を
+    // 優先する。AudioContext が作れない環境ではファイル再生にフォールバックする。
     if (this.playSynth(key)) return
     if (typeof Audio === 'undefined') return
     let audio: HTMLAudioElement
@@ -395,12 +401,13 @@ export class SoundManager {
   }
 
   /**
-   * 合成対象キー (`block-land` / `block-clear`) を WebAudio で鳴らす。
-   * 鳴らせたら true。対象外キー・AudioContext 不在・合成失敗時は false で、
-   * 呼び出し側が従来のファイル再生にフォールバックする。
+   * 合成対象キー (`block-land` / `block-clear` / `block-splash`) を
+   * WebAudio で鳴らす。鳴らせたら true。対象外キー・AudioContext 不在・
+   * 合成失敗時は false で、呼び出し側が従来のファイル再生にフォールバックする。
    */
   private playSynth(key: SfxKey): boolean {
-    if (key !== 'block-land' && key !== 'block-clear') return false
+    if (key !== 'block-land' && key !== 'block-clear' && key !== 'block-splash')
+      return false
     const ctx = this.ensureContext()
     if (ctx === null) return false
     // running でなければ音は出ない。resume を試みても (ensureContext 内)
@@ -416,13 +423,15 @@ export class SoundManager {
           this.sfxVolume,
           this.random
         )
-      } else {
+      } else if (key === 'block-clear') {
         playGlassCrack(
           ctx,
           glassCrackParams(this.random),
           this.sfxVolume,
           this.random
         )
+      } else {
+        playSplash(ctx, splashParams(this.random), this.sfxVolume, this.random)
       }
       return true
     } catch (e) {
