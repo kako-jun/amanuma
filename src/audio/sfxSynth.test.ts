@@ -4,8 +4,16 @@
  * `glassLandParams` / `glassCrackParams` は rand 注入可能な純粋関数なので、
  * 決定的な rand で正確な値を、シード付き LCG で範囲とバリエーションを検証する。
  */
-import { describe, expect, it } from 'vitest'
-import { glassCrackParams, glassLandParams, type RandFn } from './sfxSynth'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  glassCrackParams,
+  glassLandParams,
+  playGlassCrack,
+  playGlassLand,
+  type GlassCrackParams,
+  type GlassLandParams,
+  type RandFn,
+} from './sfxSynth'
 
 /** 決定的な LCG (テスト専用)。 */
 function lcg(seed: number): RandFn {
@@ -107,5 +115,482 @@ describe('glassCrackParams (消去: ヒビのパリッ)', () => {
     const land = glassLandParams(lcg(9))
     // ヒビ音の主バーストは最長の着地パーシャル減衰より短い。
     expect(crack.durationSec).toBeLessThan(land.partials[0].decaySec)
+  })
+})
+
+/**
+ * 追加観点 (Issue #106 テスト設計レビュー): 悪性 rand の全フィールド堅牢化、
+ * フィールド別帯域、rand 不変定数、上限近傍、rand 消費回数、連続呼出の変化。
+ */
+const BAD_RANDS: { name: string; rand: RandFn }[] = [
+  { name: 'NaN', rand: () => NaN },
+  { name: '+Infinity', rand: () => Infinity },
+  { name: '-Infinity', rand: () => -Infinity },
+  { name: '-1', rand: () => -1 },
+  { name: '1', rand: () => 1 },
+  { name: '2', rand: () => 2 },
+]
+
+function expectLandInBand(p: GlassLandParams): void {
+  for (const v of [
+    p.baseFreq,
+    p.clickDurationSec,
+    p.clickGain,
+    p.clickHighpassHz,
+    p.echoDelaySec,
+    p.echoBaseFreq,
+    p.echoGainScale,
+    p.gain,
+    ...p.partials.flatMap(x => [x.ratio, x.gain, x.decaySec]),
+  ]) {
+    expect(Number.isFinite(v)).toBe(true)
+  }
+  expect(p.baseFreq).toBeGreaterThanOrEqual(2400)
+  expect(p.baseFreq).toBeLessThan(3300) // 厳密な上限 (rand=1 でも届かない)
+  expect(p.echoDelaySec).toBeGreaterThanOrEqual(0.03)
+  expect(p.echoDelaySec).toBeLessThan(0.07)
+  expect(p.clickGain).toBeGreaterThanOrEqual(0.35)
+  expect(p.clickGain).toBeLessThanOrEqual(0.5)
+  expect(p.echoGainScale).toBeGreaterThanOrEqual(0.3)
+  expect(p.echoGainScale).toBeLessThanOrEqual(0.45)
+  expect(p.echoBaseFreq / p.baseFreq).toBeGreaterThanOrEqual(1.08)
+  expect(p.echoBaseFreq / p.baseFreq).toBeLessThanOrEqual(1.3)
+  expect(p.gain).toBeGreaterThanOrEqual(0.85)
+  expect(p.gain).toBeLessThanOrEqual(1)
+  const bases = [0.16, 0.1, 0.055]
+  p.partials.forEach((partial, i) => {
+    const scale = partial.decaySec / bases[i]
+    expect(scale).toBeGreaterThanOrEqual(0.85)
+    expect(scale).toBeLessThanOrEqual(1.15)
+  })
+}
+
+function expectCrackInBand(p: GlassCrackParams): void {
+  for (const v of [
+    p.durationSec,
+    p.filterFreq,
+    p.filterQ,
+    p.followDelaySec,
+    p.followDurationSec,
+    p.followGainScale,
+    p.snapFreq,
+    p.snapDecaySec,
+    p.snapGain,
+    p.gain,
+  ]) {
+    expect(Number.isFinite(v)).toBe(true)
+  }
+  expect(p.durationSec).toBeGreaterThanOrEqual(0.05)
+  expect(p.durationSec).toBeLessThan(0.08)
+  expect(p.filterFreq).toBeGreaterThanOrEqual(2500)
+  expect(p.filterFreq).toBeLessThan(4500) // 厳密な上限
+  expect(p.followDelaySec).toBeGreaterThanOrEqual(0.02)
+  expect(p.followDelaySec).toBeLessThan(0.05)
+  expect(p.followGainScale).toBeGreaterThanOrEqual(0.35)
+  expect(p.followGainScale).toBeLessThanOrEqual(0.5)
+  expect(p.snapFreq).toBeGreaterThanOrEqual(1600)
+  expect(p.snapFreq).toBeLessThan(2200)
+  expect(p.gain).toBeGreaterThanOrEqual(0.9)
+  expect(p.gain).toBeLessThanOrEqual(1)
+}
+
+describe('glassLandParams / glassCrackParams 追加観点 (#106)', () => {
+  it('観点1: 悪性 rand でも両関数の全フィールドが有限で帯域内 (厳密な上限付き)', () => {
+    for (const { rand } of BAD_RANDS) {
+      expectLandInBand(glassLandParams(rand))
+      expectCrackInBand(glassCrackParams(rand))
+    }
+  })
+
+  it('観点2: LCG スイープで着地のフィールド別帯域 (decayScale は全パーシャル共通)', () => {
+    const bases = [0.16, 0.1, 0.055]
+    for (let seed = 1; seed <= 100; seed++) {
+      const p = glassLandParams(lcg(seed))
+      expectLandInBand(p)
+      const scales = p.partials.map((x, i) => x.decaySec / bases[i])
+      // decayScale は 1 回だけ引かれ、全パーシャルに同じ倍率が掛かる。
+      expect(scales[1]).toBeCloseTo(scales[0], 12)
+      expect(scales[2]).toBeCloseTo(scales[0], 12)
+    }
+  })
+
+  it('観点3: rand 不変の定数 (land: click 長/HP、crack: Q/追随長/スナップ減衰・ゲイン)', () => {
+    const rands: RandFn[] = [
+      () => 0,
+      () => 0.5,
+      () => 0.999999,
+      () => NaN,
+      lcg(11),
+      lcg(99),
+    ]
+    for (const rand of rands) {
+      const land = glassLandParams(rand)
+      expect(land.clickDurationSec).toBe(0.012)
+      expect(land.clickHighpassHz).toBe(4000)
+      const crack = glassCrackParams(rand)
+      expect(crack.filterQ).toBe(0.9)
+      expect(crack.followDurationSec).toBe(0.03)
+      expect(crack.snapDecaySec).toBe(0.03)
+      expect(crack.snapGain).toBe(0.25)
+    }
+  })
+
+  it('観点4: crack は rand≈1 で上限近傍 (ただし厳密には上限未満) になる', () => {
+    for (const rand of [() => 0.999999, () => 1]) {
+      const p = glassCrackParams(rand)
+      expect(p.durationSec).toBeCloseTo(0.08, 4)
+      expect(p.durationSec).toBeLessThan(0.08)
+      expect(p.filterFreq).toBeCloseTo(4500, 1)
+      expect(p.filterFreq).toBeLessThan(4500)
+      expect(p.snapFreq).toBeCloseTo(2200, 1)
+      expect(p.snapFreq).toBeLessThan(2200)
+      expect(p.followDelaySec).toBeCloseTo(0.05, 4)
+      expect(p.followDelaySec).toBeLessThan(0.05)
+      expect(p.gain).toBeCloseTo(1, 4)
+      expect(p.gain).toBeLessThanOrEqual(1)
+    }
+  })
+
+  it('観点5: rand 消費回数は land = 7 回、crack = 6 回ちょうど', () => {
+    let n = 0
+    const counting: RandFn = () => {
+      n++
+      return 0.42
+    }
+    n = 0
+    glassLandParams(counting)
+    expect(n).toBe(7)
+    n = 0
+    glassCrackParams(counting)
+    expect(n).toBe(6)
+  })
+
+  it('観点6: 1 本のシード付きストリームを連続で使うと呼出ごとに baseFreq が変わる', () => {
+    const stream = lcg(1234)
+    const a = glassLandParams(stream)
+    const b = glassLandParams(stream)
+    const c = glassLandParams(stream)
+    expect(b.baseFreq).not.toBe(a.baseFreq)
+    expect(c.baseFreq).not.toBe(b.baseFreq)
+    const crackStream = lcg(77)
+    const ca = glassCrackParams(crackStream)
+    const cb = glassCrackParams(crackStream)
+    expect(cb.filterFreq).not.toBe(ca.filterFreq)
+  })
+})
+
+/**
+ * 再生層の観点 (Issue #106): 記録モック AudioContext でノードグラフ・
+ * 時刻・ゲイン・エンベロープを固定する。
+ */
+interface RecParam {
+  value: number
+  setValueAtTime: ReturnType<typeof vi.fn>
+  setTargetAtTime: ReturnType<typeof vi.fn>
+}
+interface RecGain {
+  kind: 'gain'
+  gain: RecParam
+  connect: ReturnType<typeof vi.fn>
+}
+interface RecOsc {
+  kind: 'osc'
+  type: string
+  frequency: { value: number }
+  connect: ReturnType<typeof vi.fn>
+  start: ReturnType<typeof vi.fn>
+  stop: ReturnType<typeof vi.fn>
+}
+interface RecSrc {
+  kind: 'src'
+  buffer: { data: Float32Array; length: number } | null
+  connect: ReturnType<typeof vi.fn>
+  start: ReturnType<typeof vi.fn>
+}
+interface RecFilter {
+  kind: 'filter'
+  type: string
+  frequency: { value: number }
+  Q: { value: number }
+  connect: ReturnType<typeof vi.fn>
+}
+
+class RecordingAudioContext {
+  currentTime = 0
+  sampleRate = 48000
+  state = 'running'
+  destination = { kind: 'destination' as const }
+  gains: RecGain[] = []
+  oscillators: RecOsc[] = []
+  bufferSources: RecSrc[] = []
+  filters: RecFilter[] = []
+  buffers: { data: Float32Array; length: number }[] = []
+  resume(): Promise<void> {
+    return Promise.resolve()
+  }
+  close(): Promise<void> {
+    return Promise.resolve()
+  }
+  createGain(): RecGain {
+    const node: RecGain = {
+      kind: 'gain',
+      gain: {
+        value: 0,
+        setValueAtTime: vi.fn(),
+        setTargetAtTime: vi.fn(),
+      },
+      connect: vi.fn(),
+    }
+    this.gains.push(node)
+    return node
+  }
+  createOscillator(): RecOsc {
+    const node: RecOsc = {
+      kind: 'osc',
+      type: 'sine',
+      frequency: { value: 0 },
+      connect: vi.fn(),
+      start: vi.fn(),
+      stop: vi.fn(),
+    }
+    this.oscillators.push(node)
+    return node
+  }
+  createBufferSource(): RecSrc {
+    const node: RecSrc = {
+      kind: 'src',
+      buffer: null,
+      connect: vi.fn(),
+      start: vi.fn(),
+    }
+    this.bufferSources.push(node)
+    return node
+  }
+  createBuffer(
+    _channels: number,
+    len: number,
+    _rate: number
+  ): { getChannelData: () => Float32Array } {
+    const data = new Float32Array(len)
+    const buf = { data, length: len }
+    this.buffers.push(buf)
+    return { getChannelData: () => data }
+  }
+  createBiquadFilter(): RecFilter {
+    const node: RecFilter = {
+      kind: 'filter',
+      type: 'lowpass',
+      frequency: { value: 0 },
+      Q: { value: 0 },
+      connect: vi.fn(),
+    }
+    this.filters.push(node)
+    return node
+  }
+}
+
+function asCtx(c: RecordingAudioContext): AudioContext {
+  return c as unknown as AudioContext
+}
+
+describe('playGlassLand 再生層 (#106)', () => {
+  it('観点7: ノードグラフ — osc 6 本 + buffer 1 本、マスターゲインは volume×gain で destination へ', () => {
+    const ctx = new RecordingAudioContext()
+    const params = glassLandParams(() => 0) // gain 0.85
+    playGlassLand(asCtx(ctx), params, 0.7, () => 0.5)
+    expect(ctx.oscillators).toHaveLength(6)
+    expect(ctx.bufferSources).toHaveLength(1)
+    const master = ctx.gains[0]
+    expect(master.gain.value).toBeCloseTo(0.7 * 0.85, 12)
+    expect(master.connect).toHaveBeenCalledTimes(1)
+    expect(master.connect).toHaveBeenCalledWith(ctx.destination)
+    // パーシャル周波数 = baseFreq × ratio (主打撃 3 + 副打撃 3)、全て sine。
+    const ratios = [1, 2.76, 5.4]
+    ctx.oscillators.forEach((osc, i) => {
+      expect(osc.type).toBe('sine')
+      const base = i < 3 ? params.baseFreq : params.echoBaseFreq
+      expect(osc.frequency.value).toBeCloseTo(base * ratios[i % 3], 8)
+    })
+    // volume = 0 ではマスターゲイン 0。
+    const ctx2 = new RecordingAudioContext()
+    playGlassLand(asCtx(ctx2), params, 0, () => 0.5)
+    expect(ctx2.gains[0].gain.value).toBe(0)
+  })
+
+  it('観点8: 副打撃の時刻・ゲイン倍率、stop 時刻とエンベロープ τ', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.currentTime = 2
+    const params = glassLandParams(() => 0.5)
+    playGlassLand(asCtx(ctx), params, 1, () => 0.5)
+    const t = 2
+    // 主打撃は t、副打撃は t + echoDelaySec に始まる。
+    for (let i = 0; i < 3; i++) {
+      expect(ctx.oscillators[i].start).toHaveBeenCalledWith(t)
+      expect(ctx.oscillators[i + 3].start).toHaveBeenCalledWith(
+        t + params.echoDelaySec
+      )
+    }
+    // ゲインノード順: [master, 主×3, click, 副×3]。ピークは
+    // 主 = partial.gain × 0.5、副 = partial.gain × 0.5 × echoGainScale。
+    params.partials.forEach((p, i) => {
+      const mainGain = ctx.gains[1 + i]
+      expect(mainGain.gain.setValueAtTime).toHaveBeenCalledWith(
+        p.gain * 0.5,
+        t
+      )
+      const echoGain = ctx.gains[5 + i]
+      expect(echoGain.gain.setValueAtTime).toHaveBeenCalledWith(
+        p.gain * 0.5 * params.echoGainScale,
+        t + params.echoDelaySec
+      )
+      // stop = start + decaySec × 4、τ = decaySec / 3。
+      expect(ctx.oscillators[i].stop).toHaveBeenCalledWith(
+        t + p.decaySec * 4
+      )
+      expect(ctx.oscillators[i + 3].stop).toHaveBeenCalledWith(
+        t + params.echoDelaySec + p.decaySec * 4
+      )
+      expect(mainGain.gain.setTargetAtTime).toHaveBeenCalledWith(
+        0,
+        t,
+        p.decaySec / 3
+      )
+      expect(echoGain.gain.setTargetAtTime).toHaveBeenCalledWith(
+        0,
+        t + params.echoDelaySec,
+        p.decaySec / 3
+      )
+    })
+  })
+
+  it('観点9: クリック — バッファ長は floor(sampleRate×duration)、HP 周波数、波形は rand×2−1', () => {
+    const ctx = new RecordingAudioContext()
+    const params = glassLandParams(() => 0)
+    playGlassLand(asCtx(ctx), params, 1, () => 0.75)
+    expect(ctx.buffers).toHaveLength(1)
+    const buf = ctx.buffers[0]
+    expect(buf.length).toBe(
+      Math.floor(ctx.sampleRate * params.clickDurationSec)
+    )
+    // rand = 0.75 → 全サンプル 0.5 (= 0.75×2−1) で [-1, 1] 内。
+    for (const v of buf.data) {
+      expect(v).toBeCloseTo(0.5, 6)
+      expect(v).toBeGreaterThanOrEqual(-1)
+      expect(v).toBeLessThanOrEqual(1)
+    }
+    const hp = ctx.filters[0]
+    expect(hp.type).toBe('highpass')
+    expect(hp.frequency.value).toBe(params.clickHighpassHz)
+    // クリックのゲインピークは clickGain。
+    const clickGainNode = ctx.gains[4]
+    expect(clickGainNode.gain.setValueAtTime).toHaveBeenCalledWith(
+      params.clickGain,
+      0
+    )
+  })
+
+  it('観点11 (land): currentTime = 12.5 のとき全 start/stop が 12.5 オフセットされる', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.currentTime = 12.5
+    const params = glassLandParams(() => 0)
+    playGlassLand(asCtx(ctx), params, 1, () => 0.5)
+    for (const osc of ctx.oscillators) {
+      const startAt = osc.start.mock.calls[0][0] as number
+      const stopAt = osc.stop.mock.calls[0][0] as number
+      expect(startAt).toBeGreaterThanOrEqual(12.5)
+      expect(stopAt).toBeGreaterThan(startAt)
+    }
+    expect(ctx.oscillators[0].start).toHaveBeenCalledWith(12.5)
+    expect(ctx.oscillators[3].start).toHaveBeenCalledWith(
+      12.5 + params.echoDelaySec
+    )
+    expect(ctx.bufferSources[0].start).toHaveBeenCalledWith(12.5)
+  })
+
+  it('観点12: params は再生で変更されず、2 回の再生は互いに素なノード集合を作る', () => {
+    const ctx = new RecordingAudioContext()
+    const params = glassLandParams(lcg(5))
+    const snapshot = JSON.parse(JSON.stringify(params)) as GlassLandParams
+    playGlassLand(asCtx(ctx), params, 0.8, lcg(6))
+    expect(params).toEqual(snapshot)
+    const firstOscs = [...ctx.oscillators]
+    const firstGains = [...ctx.gains]
+    playGlassLand(asCtx(ctx), params, 0.8, lcg(7))
+    expect(params).toEqual(snapshot)
+    expect(ctx.oscillators).toHaveLength(12)
+    for (const osc of ctx.oscillators.slice(6)) {
+      expect(firstOscs).not.toContain(osc)
+    }
+    for (const g of ctx.gains.slice(firstGains.length)) {
+      expect(firstGains).not.toContain(g)
+    }
+  })
+})
+
+describe('playGlassCrack 再生層 (#106)', () => {
+  it('観点10: バースト 2 本 (t / t+followDelay)、帯域と Q、追随ゲイン、スナップの stop', () => {
+    const ctx = new RecordingAudioContext()
+    const params = glassCrackParams(() => 0.5)
+    playGlassCrack(asCtx(ctx), params, 0.6, () => 0.5)
+    expect(ctx.bufferSources).toHaveLength(2)
+    expect(ctx.bufferSources[0].start).toHaveBeenCalledWith(0)
+    expect(ctx.bufferSources[1].start).toHaveBeenCalledWith(
+      params.followDelaySec
+    )
+    expect(ctx.filters).toHaveLength(2)
+    for (const f of ctx.filters) {
+      expect(f.type).toBe('bandpass')
+      expect(f.frequency.value).toBe(params.filterFreq)
+      expect(f.Q.value).toBe(params.filterQ)
+    }
+    // ゲイン順: [master, 主バースト, 追随バースト, スナップ]。
+    expect(ctx.gains[0].gain.value).toBeCloseTo(0.6 * params.gain, 12)
+    expect(ctx.gains[0].connect).toHaveBeenCalledWith(ctx.destination)
+    expect(ctx.gains[1].gain.setValueAtTime).toHaveBeenCalledWith(0.9, 0)
+    expect(ctx.gains[2].gain.setValueAtTime).toHaveBeenCalledWith(
+      0.9 * params.followGainScale,
+      params.followDelaySec
+    )
+    // スナップ: snapFreq の正弦、stop = t + snapDecaySec × 4。
+    expect(ctx.oscillators).toHaveLength(1)
+    const snap = ctx.oscillators[0]
+    expect(snap.type).toBe('sine')
+    expect(snap.frequency.value).toBe(params.snapFreq)
+    expect(snap.start).toHaveBeenCalledWith(0)
+    expect(snap.stop).toHaveBeenCalledWith(params.snapDecaySec * 4)
+    expect(ctx.gains[3].gain.setValueAtTime).toHaveBeenCalledWith(
+      params.snapGain,
+      0
+    )
+  })
+
+  it('観点11 (crack): currentTime = 12.5 のとき全 start/stop が 12.5 オフセットされる', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.currentTime = 12.5
+    const params = glassCrackParams(() => 0)
+    playGlassCrack(asCtx(ctx), params, 1, () => 0.5)
+    expect(ctx.bufferSources[0].start).toHaveBeenCalledWith(12.5)
+    expect(ctx.bufferSources[1].start).toHaveBeenCalledWith(
+      12.5 + params.followDelaySec
+    )
+    expect(ctx.oscillators[0].start).toHaveBeenCalledWith(12.5)
+    expect(ctx.oscillators[0].stop).toHaveBeenCalledWith(
+      12.5 + params.snapDecaySec * 4
+    )
+  })
+
+  it('観点12 (crack): params は変更されず、2 回の再生は互いに素なノード集合を作る', () => {
+    const ctx = new RecordingAudioContext()
+    const params = glassCrackParams(lcg(8))
+    const snapshot = JSON.parse(JSON.stringify(params)) as GlassCrackParams
+    playGlassCrack(asCtx(ctx), params, 1, lcg(9))
+    expect(params).toEqual(snapshot)
+    const firstSrcs = [...ctx.bufferSources]
+    playGlassCrack(asCtx(ctx), params, 1, lcg(10))
+    expect(params).toEqual(snapshot)
+    expect(ctx.bufferSources).toHaveLength(4)
+    for (const s of ctx.bufferSources.slice(2)) {
+      expect(firstSrcs).not.toContain(s)
+    }
   })
 })

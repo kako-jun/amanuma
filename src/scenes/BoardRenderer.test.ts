@@ -62,6 +62,32 @@ vi.mock('../assets/effects', async importOriginal => {
   }
 })
 
+/**
+ * ガラスブロックテクスチャの差し込み (Issue #106 観点24 用)。
+ * fxMock と同じ流儀で、enabled=false の間は null (= jsdom の実挙動) を返し、
+ * enabled=true の間だけフェイクテクスチャを返してスプライト経路を開く。
+ */
+const glassMock = vi.hoisted(() => ({
+  enabled: false,
+  // Sprite.width の setter が texture.orig.width を読むため orig も持たせる。
+  texture: {
+    width: 192,
+    height: 192,
+    orig: { width: 192, height: 192 },
+    frame: { x: 0, y: 0, width: 192, height: 192 },
+  },
+}))
+
+vi.mock('./effects/glassBlock', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('./effects/glassBlock')>()
+  return {
+    ...actual,
+    getGlassBlockTexture: () =>
+      glassMock.enabled ? glassMock.texture : null,
+  }
+})
+
 import {
   getBubbleTextures,
   getCrackTextures,
@@ -2296,5 +2322,291 @@ describe('BoardRenderer のヒビマスク (Issue #98)', () => {
     }).not.toThrow()
     expect(errorSpy).not.toHaveBeenCalled()
     expect(warnSpy).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * 硬いガラスの描画幾何 (Issue #106 追加観点 23〜30)。
+ *
+ * 着地スクアッシュ撤去後、ブロックは全経路で常に正方形のまま、動きは
+ * 位置バネだけで表現されることを、Graphics.roundRect の実引数・
+ * スプライト変換・テキスト変換・バネ軌跡で固定する。
+ */
+interface SquareInternals {
+  visuals: Map<number, CellVisualView>
+  fallingVisual: FallingVisualView | null
+  graphics: Graphics
+  textPool: {
+    visible: boolean
+    text: string
+    x: number
+    y: number
+    scale: { x: number; y: number }
+  }[]
+  spritePool: {
+    visible: boolean
+    width: number
+    height: number
+    x: number
+    y: number
+  }[]
+  useGlass: boolean
+}
+function squareInternals(r: BoardRenderer): SquareInternals {
+  return r as unknown as SquareInternals
+}
+
+describe('BoardRenderer の硬いガラス幾何 (Issue #106)', () => {
+  afterEach(() => {
+    glassMock.enabled = false
+    vi.restoreAllMocks()
+  })
+
+  it('観点23: 積みブロックの本体矩形はスポーン時も後続フレームも正方形 (w=h=cellSize−1.5, y=visual.y+0.75)', () => {
+    const spy = vi.spyOn(PixiGraphics.prototype, 'roundRect')
+    const clock = makeClock()
+    const state = emptyState()
+    state.board[9][0] = 3
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    const internals = squareInternals(renderer)
+    const key = 9 * state.cols + 0
+
+    const checkFrame = (): void => {
+      const visual = internals.visuals.get(key)
+      expect(visual).toBeDefined()
+      const tuples = roundRectTuplesFor(spy, internals.graphics)
+      expect(tuples.length).toBeGreaterThanOrEqual(1)
+      const [x, y, w, h] = tuples[0]
+      expect(w).toBeCloseTo(CELL_SIZE - 1.5, 10)
+      expect(h).toBeCloseTo(CELL_SIZE - 1.5, 10)
+      expect(w).toBe(h)
+      expect(y).toBeCloseTo(visual!.y + 0.75, 10)
+      // x は漂い (最大 0.7px) を含むため、visual.x + 0.75 の近傍にある。
+      expect(Math.abs(x - (visual!.x + 0.75))).toBeLessThanOrEqual(0.71)
+    }
+
+    // スポーンフレーム (constructor の draw、dt=0 で y は生成位置のまま)。
+    checkFrame()
+    // 後続フレーム (バネで沈み込む途中〜収束後) でも正方形のまま。
+    for (let i = 0; i < 30; i++) {
+      spy.mockClear()
+      clock.advance(16)
+      renderer.update()
+      checkFrame()
+    }
+
+    renderer.destroy({ children: true })
+  })
+
+  it('観点24: ガラススプライト経路でも正方形 (width=height=cellSize) で、y は位置バネだけに追随する', () => {
+    glassMock.enabled = true
+    const clock = makeClock()
+    const state = emptyState()
+    state.board[9][0] = 3
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    const internals = squareInternals(renderer)
+    expect(internals.useGlass).toBe(true)
+    const key = 9 * state.cols + 0
+    // 本体占有率で割るため sprite は cellSize ちょうど (46.5 / (46.5/48))。
+    for (let i = 0; i < 30; i++) {
+      const sprite = internals.spritePool[0]
+      const visual = internals.visuals.get(key)
+      expect(sprite).toBeDefined()
+      expect(visual).toBeDefined()
+      expect(sprite.visible).toBe(true)
+      expect(sprite.width).toBeCloseTo(CELL_SIZE, 8)
+      expect(sprite.height).toBeCloseTo(CELL_SIZE, 8)
+      expect(sprite.width).toBe(sprite.height)
+      // sprite.y = drawY + h = visual.y + 0.75 + 46.5 (アンカーは下端)。
+      // バネで y が揺れてもこの関係 (と寸法) は不変 = 変形は無い。
+      expect(sprite.y).toBeCloseTo(visual!.y + 0.75 + (CELL_SIZE - 1.5), 8)
+      clock.advance(16)
+      renderer.update()
+    }
+
+    renderer.destroy({ children: true })
+  })
+
+  it('観点25: 数字テキストは毎フレーム scale (1,1) で、y はセル中心 (drawY + h/2)', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.board[9][1] = 4
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    const internals = squareInternals(renderer)
+    const key = 9 * state.cols + 1
+    for (let i = 0; i < 20; i++) {
+      const visual = internals.visuals.get(key)
+      const text = internals.textPool[0]
+      expect(text.visible).toBe(true)
+      expect(text.text).toBe('4')
+      expect(text.scale.x).toBe(1)
+      expect(text.scale.y).toBe(1)
+      // drawY + h/2 = visual.y + 0.75 + 23.25 = セル中心。
+      expect(text.y).toBeCloseTo(visual!.y + CELL_SIZE / 2, 10)
+      clock.advance(16)
+      renderer.update()
+    }
+
+    renderer.destroy({ children: true })
+  })
+
+  it('観点26: 位置バネの軌跡 — 生成オフセット −14、行き過ぎ、収束、残留振動なし', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.board[9][2] = 5
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    const internals = squareInternals(renderer)
+    const key = 9 * state.cols + 2
+    const targetY = 9 * CELL_SIZE
+
+    const ys: number[] = [internals.visuals.get(key)!.y]
+    // 非落下経路の生成位置は targetY − 14。
+    expect(ys[0]).toBeCloseTo(targetY - 14, 10)
+    for (let i = 0; i < 240; i++) {
+      clock.advance(16)
+      renderer.update()
+      ys.push(internals.visuals.get(key)!.y)
+    }
+    // 減衰比 < 1 のバネなので目標を一度は行き過ぎる。
+    expect(Math.max(...ys)).toBeGreaterThan(targetY)
+    // 十分なフレーム後は収束し、残留振動は無い。
+    const tail = ys.slice(-30)
+    expect(Math.abs(tail[tail.length - 1] - targetY)).toBeLessThan(0.5)
+    expect(Math.max(...tail) - Math.min(...tail)).toBeLessThan(0.5)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('観点27: 非落下スポーン経路の visual にも squash / vSquash は存在しない', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.board[9][0] = 3
+    state.overflowBlock = { value: 2, col: 1 }
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    const internals = squareInternals(renderer)
+    for (let i = 0; i < 10; i++) {
+      clock.advance(16)
+      renderer.update()
+    }
+    for (const visual of internals.visuals.values()) {
+      expect(visual).not.toHaveProperty('squash')
+      expect(visual).not.toHaveProperty('vSquash')
+    }
+    expect(internals.visuals.has(-1)).toBe(true)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('観点28: はみ出しブロックと保留お邪魔も正方形で描かれる', () => {
+    const spy = vi.spyOn(PixiGraphics.prototype, 'roundRect')
+    const clock = makeClock()
+    const state = emptyState()
+    state.overflowBlock = { value: 2, col: 1 }
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    renderer.setPendingGarbage([1, 2] as BlockValue[])
+    spy.mockClear()
+    clock.advance(16)
+    renderer.update()
+
+    const internals = squareInternals(renderer)
+    const tuples = roundRectTuplesFor(spy, internals.graphics)
+    // 描画順: 保留 2 個 → はみ出し 1 個。各 drawBlock は roundRect 4 回
+    // (本体 + ハイライト 3 層) なので本体は 0 / 4 / 8 番目。
+    expect(tuples.length).toBeGreaterThanOrEqual(12)
+    const mains = [tuples[0], tuples[4], tuples[8]]
+    for (const [, , w, h] of mains) {
+      expect(w).toBeCloseTo(CELL_SIZE - 1.5, 10)
+      expect(h).toBeCloseTo(CELL_SIZE - 1.5, 10)
+      expect(w).toBe(h)
+    }
+    // 保留はバネ無しの固定位置: (col×cellSize + 0.75, −cellSize + 0.75)。
+    expect(mains[0][0]).toBeCloseTo(0.75, 10)
+    expect(mains[0][1]).toBeCloseTo(-CELL_SIZE + 0.75, 10)
+    expect(mains[1][0]).toBeCloseTo(CELL_SIZE + 0.75, 10)
+    expect(mains[1][1]).toBeCloseTo(-CELL_SIZE + 0.75, 10)
+    // はみ出しは visual のバネ位置 + 0.75 (x は漂い込みで近傍判定)。
+    const overflowVisual = internals.visuals.get(-1)
+    expect(overflowVisual).toBeDefined()
+    expect(mains[2][1]).toBeCloseTo(overflowVisual!.y + 0.75, 10)
+    expect(
+      Math.abs(mains[2][0] - (overflowVisual!.x + 0.75))
+    ).toBeLessThanOrEqual(0.71)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('観点29: 落下中ブロックも正方形で、x はスウェイ範囲内を揺れ、残像は TRAIL_ALPHAS で描かれる', () => {
+    const roundRectSpy = vi.spyOn(PixiGraphics.prototype, 'roundRect')
+    const fillSpy = vi.spyOn(PixiGraphics.prototype, 'fill')
+    const clock = makeClock()
+    const state = emptyState()
+    const falling: FallingBlock = { value: 3, col: 2, row: 3, velocity: 0 }
+    state.fallingBlock = falling
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    const internals = squareInternals(renderer)
+    const targetX = 2 * CELL_SIZE
+    const targetY = 3 * CELL_SIZE
+
+    const textXs: number[] = []
+    for (let i = 0; i < 40; i++) {
+      clock.advance(16)
+      renderer.update()
+      const visibleTexts = internals.textPool.filter(t => t.visible)
+      expect(visibleTexts).toHaveLength(1)
+      textXs.push(visibleTexts[0].x)
+    }
+    // テキスト中心 x = targetX + cellSize/2 + sway、sway は ±2.4px 以内で変動する。
+    const sways = textXs.map(x => x - (targetX + CELL_SIZE / 2))
+    for (const sway of sways) {
+      expect(Math.abs(sway)).toBeLessThanOrEqual(2.41)
+    }
+    expect(Math.max(...sways) - Math.min(...sways)).toBeGreaterThan(0.5)
+
+    // 本体矩形 (全面サイズのもの) は全て正方形で、y は targetY + 0.75。
+    const tuples = roundRectTuplesFor(roundRectSpy, internals.graphics)
+    const fullSize = tuples.filter(
+      t => Math.abs(t[3] - (CELL_SIZE - 1.5)) < 1e-9
+    )
+    expect(fullSize.length).toBeGreaterThan(0)
+    for (const [x, y, w, h] of fullSize) {
+      expect(w).toBe(h)
+      expect(y).toBeCloseTo(targetY + 0.75, 8)
+      expect(Math.abs(x - (targetX + 0.75))).toBeLessThanOrEqual(2.41)
+    }
+
+    // 残像: drawBlockShape が TRAIL_ALPHAS (0.1 / 0.05) でブロック色を
+    // 塗る (本体の塗りは alpha 無し、ハイライトは白なので区別できる)。
+    const fills = fillSpy.mock.calls.map(
+      c => c[0] as unknown as { color: number; alpha?: number }
+    )
+    const color = BLOCK_COLORS[3]
+    expect(
+      fills.some(f => f.color === color && f.alpha === 0.1)
+    ).toBe(true)
+    expect(
+      fills.some(f => f.color === color && f.alpha === 0.05)
+    ).toBe(true)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('観点30: 静的ガード — src/ の非テストソースに squash 系シンボルが残っていない', () => {
+    const modules = import.meta.glob<string>('../**/*.ts', {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    })
+    const paths = Object.keys(modules)
+    // スキャンが空転していないこと (対象ファイルが実際に読めている)。
+    expect(paths.length).toBeGreaterThan(10)
+    expect(paths.some(p => p.endsWith('BoardRenderer.ts'))).toBe(true)
+    const offenders: string[] = []
+    for (const [path, source] of Object.entries(modules)) {
+      if (path.includes('.test.')) continue
+      if (/squash|SPAWN_SQUASH|SQUASH_K|SQUASH_DAMPING/i.test(source)) {
+        offenders.push(path)
+      }
+    }
+    expect(offenders).toEqual([])
   })
 })
