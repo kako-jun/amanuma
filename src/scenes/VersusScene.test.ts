@@ -22,6 +22,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Ticker } from 'pixi.js'
 import { VersusScene } from './VersusScene'
 import { PlayerBoard } from './PlayerBoard'
+import { BoardRenderer } from './BoardRenderer'
+import type { SoundManager } from '../audio/SoundManager'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { TouchManager } from '../input/TouchManager'
 import { AIR_PHASE_MS, SPAWN_ROW, spawnNextBlock } from '../game/spawn'
@@ -1004,7 +1006,13 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   it('VS87-04: 2 ステップ連鎖のステップ間で R を押すと、旧連鎖 2 段目の消去・お邪魔・勝敗が新盤面に漏れない (レビュー M1/S1)', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win }, null, {
+    // 演出・音の漏れを直接観測する (レビュー round2 NIT-2): スタブ
+    // SoundManager を注入し、BoardRenderer.notifyCleared を prototype
+    // スパイで見る (PlayerBoard.test.ts のスタブ流儀に倣う)。
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    const notifyCleared = vi.spyOn(BoardRenderer.prototype, 'notifyCleared')
+    scene = new VersusScene({ onP1Win, onP2Win }, soundManager, {
       chainStepDelayMs: 100,
     })
     const p1State = twoStepChainState()
@@ -1036,6 +1044,11 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     expect(build).toHaveBeenCalledTimes(1)
     expect(scene.p1.getState()).toBe(nextP1)
     expect(scene.p2.getState()).toBe(nextP2)
+    // ここから先は「R の後に旧連鎖が出す副作用」だけを観測する:
+    // 1 段目の正当な発火や restart 自体の発火を数えないよう、両スパイを
+    // R の直後にリセットする (レビュー round2 NIT-2)。
+    playSfx.mockClear()
+    notifyCleared.mockClear()
     const spawnedP1 = nextP1.fallingBlock
     const spawnedP2 = nextP2.fallingBlock
     const queueP1 = nextP1.nextBlocks
@@ -1073,6 +1086,11 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     expect(onP2Win).not.toHaveBeenCalled()
     expect(nextP1.status).toBe('playing')
     expect(nextP2.status).toBe('playing')
+    // 旧連鎖 2 段目の消去ステップは、新盤面の renderer への消去通知も
+    // SFX (block-clear / chain-up を含む全キー) も一切出していない
+    // (間接観測ではなくスパイで直接縛る。レビュー round2 NIT-2)。
+    expect(notifyCleared).not.toHaveBeenCalled()
+    expect(playSfx).not.toHaveBeenCalled()
     // 新盤面は連鎖中ではなく、操作を受け付ける。
     expect(isChaining(scene.p1)).toBe(false)
     expect(isChaining(scene.p2)).toBe(false)
@@ -1220,12 +1238,20 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     scene.p1.update(ticker(16))
     expect(isChaining(scene.p1)).toBe(true)
 
-    // 旧連鎖は旧 state の上で完走する (chainCount=2 がその完了の観測点)。
-    // その継続 (stale な .then) は runChain 解決直後のマイクロタスクで
-    // 走るため、次のポーリング時点では実行済みであることが保証される。
-    // その時点でも新連鎖 (約 400ms) はまだ進行中であり、旧継続が
-    // フラグを落としていないこと。
+    // 旧連鎖は旧 state の上で完走する。ただし chainCount=2 の観測だけでは
+    // 旧継続の実行は保証できない (レビュー round2 SHOULD-1): ChainRunner は
+    // 最終ステップの clearCells 直後に chainCount を割り当てるため、その
+    // 時点では runChain はまだ最終ステップの残り delay (stepDelay 1 回分)
+    // の中にいて、stale な .then 継続はその delay が明けて runChain が
+    // 解決した後に走る。
     await waitForCondition(() => p1State.chainCount === 2)
+    // 旧連鎖の残り delay (100ms) + 余裕を超えるセンチネルを待ち、旧継続が
+    // 確実に実行された後で主張する。この時点でも新連鎖はまだ走っている
+    // (開始から約 350ms 地点で総時間は約 400ms。次スポーンがまだ無い
+    // ことがその証拠)。endChainSequence が所有権を見ずに無条件で
+    // isChaining を落とす実装だと、ここで false になって検出できる。
+    await waitForStaleTail(150)
+    expect(nextP1.fallingBlock).toBeNull()
     expect(isChaining(scene.p1)).toBe(true)
 
     // 新連鎖は最後まで正常に完了する: お邪魔 2 個が新 P2 へ届き、
@@ -1450,6 +1476,39 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
     expect(scene.p1.consumePendingGarbage()).toBe(0)
     expect(scene.p2.consumePendingGarbage()).toBe(0)
+  })
+
+  it('VS87-22: settle 中の残分 (settleRemaining) を seed しても R でクリアされる (レビュー round2 NIT-1)', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+    // settle 中断時の未配置残分を直接 seed する (settleRemaining は
+    // private)。実経路で残分を作るには settle の途中への介入が要り
+    // 非決定的になるため、ここではフィールド seed で initWithState の
+    // リセット契約だけを縛る (レビュー round2 NIT-1 で許容された方式)。
+    const p1Internals = scene.p1 as unknown as {
+      settleRemaining: BlockValue[]
+    }
+    p1Internals.settleRemaining = [4, 5]
+    // seed が観測系 (残分 + 新規到着分の合算キュー) にも見えている
+    // ことを確認してから R を押す。
+    expect(scene.p1.getPendingGarbageIn()).toEqual([4, 5])
+
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+
+    expect(build).toHaveBeenCalledTimes(1)
+    expect(scene.p1.getState()).toBe(nextP1)
+    // initWithState の `settleRemaining = []` が消えると残分が新盤面へ
+    // 残留し、合算キューにも [4, 5] が見え続けるため検出できる。
+    expect(p1Internals.settleRemaining).toEqual([])
+    expect(scene.p1.getPendingGarbageIn()).toHaveLength(0)
   })
 
   it('VS87-14: attachInputs の unsubscribe 後は R は no-op (build は呼ばれず state 不変)', () => {
