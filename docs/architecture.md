@@ -397,7 +397,9 @@ Issue #84 で一発ブースト方式からラッチ式に作り替えた。
 - `TouchManager` は pointerdown から `dropHoldDelayMs` (既定 100ms) の間、開始位置からスワイプ閾値以上動かずに押され続けた場合に、開始位置をタップ分類して 'drop' ゾーンなら `dropStart` を発火する。ポインタ終了 (pointerup / pointercancel / window blur / detach) で `dropEnd` を発火する。provider は pointerdown では呼ばず (既存の評価回数仕様を維持)、長押し判定のタイマー満了時にだけ追加で評価する。
 - `dropStart` が発火したジェスチャでは、pointerup のタップ分類が 'drop' でも再発火しない (長押し区間にラッチを重ねない)。下スワイプの 'drop' は従来通り発火する。上ゾーンの長押しでは何も発火せず、ハードドロップは pointerup の 1 回だけ。
 - `PlayerBoard.startFastFall` は開始時点の落下ブロックに束縛された長押し状態 (`fastFallHeld` / `fastFallHeldBlock`) を立て、`endFastFall` で解除する。着地・スポーン・初期化でも解除される。
-- ラッチ (`fastFallLatched`) も Issue #105 で対象ブロックの参照 (`fastFallLatchBlock`) と対で記録するようになり、`update` は参照が一致するブロックにだけ速度下限を適用する。別ブロックの参照が残っていたら持ち越しとして解除するため、解除経路の取りこぼしがあっても次のブロックへは漏れない。
+- `endFastFall` の速度の戻し方は区間で異なる: 水中では速度に触らず、水中物理の粘性抵抗が終端速度へ自然に減衰させる。空中 (対象ブロックがまだ落下中で `row < WATER_ENTRY_ROW`) には抵抗が無く自然減衰しないため、スポーン位置から静止で自由落下した場合のその row での速度 (`src/physics/UnderwaterPhysics.ts` の純粋関数 `freeFallVelocityAtRow`) へ明示的にクランプして通常速度へ戻す。
+- シーン切替時の teardown は `TouchManager.detach` を経由しない (本番の `main.ts` は共有 Manager を付けたまま、`attachInputs` の戻り値の unsubscribe だけを呼ぶ) ため、`GameScene` / `VersusScene` (P1) の unsubscribe 自身が `endFastFall` を 1 回だけ呼んで長押しを終わらせる (繰り返し呼び出しは安全)。
+- ラッチ (`fastFallLatched`) も Issue #105 で対象ブロックの参照 (`fastFallLatchBlock`) と対で記録するようになり、`update` は参照が一致するブロックにだけ速度下限を適用する。別ブロックの参照が残っていたら持ち越しとして解除するため、解除経路の取りこぼしがあっても次のブロックへは漏れない。長押し側も同様で、対象参照が現在のブロックと食い違っていたら `update` の判定時点で長押し状態自体を解除する。
 
 ### ハードドロップ (`PlayerBoard.tryHardDrop`)
 
@@ -524,7 +526,7 @@ kako のプレイテスト指摘 (ベクターのヒビ・層状の円の発光�
 
 ## テスト (Issue #18 / #20 / #17 / #19 / #21 / #22 / #31 / #57)
 
-Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`src/input/**`、`src/scenes/**`、`src/audio/**`** を jsdom 環境、それ以外は Node 環境で動かす (純粋コア `src/persistence/gameStateCodec.test.ts` は Node、localStorage/URL を使う `src/persistence/saveStorage.test.ts` はファイル冒頭の `// @vitest-environment jsdom` ディレクティブで個別に jsdom 指定)。**現状 1201 tests passing (35 files)**。
+Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`src/input/**`、`src/scenes/**`、`src/audio/**`** を jsdom 環境、それ以外は Node 環境で動かす (純粋コア `src/persistence/gameStateCodec.test.ts` は Node、localStorage/URL を使う `src/persistence/saveStorage.test.ts` はファイル冒頭の `// @vitest-environment jsdom` ディレクティブで個別に jsdom 指定)。**現状 1207 tests passing (35 files)**。
 
 テスト対象:
 
