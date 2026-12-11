@@ -824,6 +824,125 @@ describe('VersusScene の hardDrop 配線 (Issue #84)', () => {
 })
 
 /**
+ * VersusScene の R (restart) 配線 (Issue #87)。
+ *
+ * GameScene にはあった restart が Versus には無く、R を押しても何も起き
+ * なかった。実 KeyboardManager 経由で 'r' を送り、setRestartSource で
+ * 注入した供給源の新規 state で両盤面・お邪魔保留・settled がすべて
+ * 初期状態に戻ること、供給源が無い / build が null のときは no-op で
+ * あることを固定する。
+ */
+describe('VersusScene の restart 配線 (Issue #87)', () => {
+  let scene: VersusScene | null = null
+  let keyboard: KeyboardManager | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (keyboard) keyboard.detach()
+    keyboard = null
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function pressR(): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'r',
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  }
+
+  function attach(): void {
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene!.attachInputs(keyboard, null)
+  }
+
+  it('VS87-01: R で両盤面・お邪魔保留・settled が初期状態に戻り、供給源の state で再開する', () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    scene = new VersusScene({ onP1Win, onP2Win })
+    const p1State = freshState()
+    const p2State = freshState()
+    // 進行済みの局面にする: P1 盤面にブロック、P2 に保留お邪魔、
+    // P1 に送信保留、そして勝敗確定 (settled) 済み。
+    p1State.board[9][0] = 3
+    scene.initWithStates(p1State, p2State)
+    scene.p2.garbageReceived(2)
+    ;(scene.p1 as unknown as { pendingGarbageOut: number }).pendingGarbageOut =
+      5
+    internals(scene).handleEnd('p2')
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(2)
+
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    nextP1.nextBlocks = [5, 6]
+    nextP2.nextBlocks = [2, 3]
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+
+    expect(build).toHaveBeenCalledTimes(1)
+    // 両盤面とも供給源の state に差し替わり、内容は初期状態。
+    expect(scene.p1.getState()).toBe(nextP1)
+    expect(scene.p2.getState()).toBe(nextP2)
+    expect(nextP1.board.flat().every(c => c === null)).toBe(true)
+    expect(nextP2.board.flat().every(c => c === null)).toBe(true)
+    expect(nextP1.status).toBe('playing')
+    expect(nextP2.status).toBe('playing')
+    // fallingBlock は restart 側で補充される (空中スポーン)。
+    expect(nextP1.fallingBlock).not.toBeNull()
+    expect(nextP2.fallingBlock).not.toBeNull()
+    // お邪魔の保留は送受信ともクリアされる。
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
+    // settled がリセットされ、次の局面でも勝敗判定できる。
+    internals(scene).handleEnd('p1')
+    expect(onP2Win).toHaveBeenCalledTimes(1)
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+  })
+
+  it('VS87-02: restart source 未注入なら R は no-op (両 state 不変)', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    p1State.board[9][0] = 3
+    scene.initWithStates(p1State, p2State)
+    attach()
+
+    pressR()
+
+    expect(scene.p1.getState()).toBe(p1State)
+    expect(scene.p2.getState()).toBe(p2State)
+    expect(p1State.board[9][0]).toBe(3)
+  })
+
+  it('VS87-03: build が null を返したら R は no-op (両 state 不変)', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+    const build = vi.fn(() => null)
+    scene.setRestartSource({ build })
+    attach()
+
+    pressR()
+
+    expect(build).toHaveBeenCalledTimes(1)
+    expect(scene.p1.getState()).toBe(p1State)
+    expect(scene.p2.getState()).toBe(p2State)
+  })
+})
+
+/**
  * VersusScene の長押しソフトドロップ配線 (Issue #105)。
  *
  * タッチの 'dropStart' / 'dropEnd' は P1 の盤面にだけ届き、P2 の state は
