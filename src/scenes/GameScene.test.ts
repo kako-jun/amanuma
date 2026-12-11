@@ -536,7 +536,31 @@ describe('GameScene の長押し配線 (Issue #105)', () => {
     expect(start).not.toHaveBeenCalled()
   })
 
-  it('GS105-04: 長押し中に touch.detach() で teardown すると endFastFall が 1 回だけ届く', () => {
+  it('GS105-04: 長押し中に attachInputs の unsubscribe で teardown すると endFastFall が 1 回だけ届く (レビュー S2)', () => {
+    const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
+    const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
+    setupScene()
+
+    firePointer('pointerdown', BELOW.x, BELOW.y)
+    vi.advanceTimersByTime(100)
+    expect(start).toHaveBeenCalledTimes(1)
+
+    // 本番のシーン切替経路: main.ts は TouchManager.detach ではなく
+    // attachInputs の戻り値 (unsubscribe) を呼ぶだけなので、そちらで
+    // 長押しが終わることを固定する。
+    unsub!()
+    expect(end).toHaveBeenCalledTimes(1)
+
+    // unsubscribe の繰り返し呼び出しは安全で、二重には届かない。
+    expect(() => unsub!()).not.toThrow()
+    expect(end).toHaveBeenCalledTimes(1)
+
+    // 購読解除後の pointerup では二重に届かない。
+    firePointer('pointerup', BELOW.x, BELOW.y)
+    expect(end).toHaveBeenCalledTimes(1)
+  })
+
+  it('GS105-05: 長押し中に touch.detach() で teardown しても endFastFall が 1 回だけ届く', () => {
     const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
     const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
     setupScene()

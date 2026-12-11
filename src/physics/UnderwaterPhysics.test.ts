@@ -21,6 +21,7 @@ import {
   WATER_BUOYANCY,
   WATER_DRAG,
   WATER_GRAVITY,
+  freeFallVelocityAtRow,
   stepUnderwaterPhysics,
 } from './UnderwaterPhysics'
 import { SPAWN_ROW, WATER_ENTRY_ROW, enteredWater } from '../game/spawn'
@@ -100,6 +101,28 @@ describe('stepUnderwaterPhysics の上端 (スポーン位置)', () => {
     expect(f.row).toBeGreaterThan(-2)
     expect(f.row).toBeCloseTo(-1.995392)
     expect(f.velocity).toBeCloseTo(0.288)
+  })
+})
+
+describe('freeFallVelocityAtRow (Issue #105 レビュー S1)', () => {
+  it('FF105-P1: スポーン位置では 0、それより上でも 0 (負にならない)', () => {
+    expect(freeFallVelocityAtRow(SPAWN_ROW)).toBe(0)
+    expect(freeFallVelocityAtRow(SPAWN_ROW - 1)).toBe(0)
+  })
+
+  it('FF105-P2: 水面到達時は sqrt(2 * 18 * 1.5) = 約 7.35 で、通常ブロックの着水速度と一致する', () => {
+    expect(freeFallVelocityAtRow(WATER_ENTRY_ROW)).toBeCloseTo(
+      Math.sqrt(2 * WATER_GRAVITY * 1.5),
+      10
+    )
+    expect(freeFallVelocityAtRow(WATER_ENTRY_ROW)).toBeCloseTo(7.348, 3)
+  })
+
+  it('FF105-P3: row が深いほど単調に増える', () => {
+    expect(freeFallVelocityAtRow(0)).toBeGreaterThan(
+      freeFallVelocityAtRow(WATER_ENTRY_ROW)
+    )
+    expect(freeFallVelocityAtRow(0)).toBeCloseTo(Math.sqrt(72), 10)
   })
 })
 

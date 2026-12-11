@@ -21,6 +21,7 @@ import { BubbleParticleSystem } from './effects/BubbleParticleSystem'
 import { SplashDropletSystem } from './effects/SplashDropletSystem'
 import { WaterSurface } from './effects/WaterSurface'
 import { AIR_PHASE_MS, SPAWN_ROW } from '../game/spawn'
+import { freeFallVelocityAtRow } from '../physics/UnderwaterPhysics'
 import { findClearablePositions, findLandingRow } from '../game/board'
 import type { SoundManager } from '../audio/SoundManager'
 import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
@@ -2815,8 +2816,24 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
     return { deltaMS } as unknown as Ticker
   }
 
-  const wait = (ms: number): Promise<void> =>
-    new Promise(resolve => setTimeout(resolve, ms))
+  /**
+   * 条件が真になるまでポーリングで待つ (Issue #105 レビュー N2)。
+   *
+   * 連鎖・スポーンの完了待ちを固定長の実時間 wait(10) から状態変化の
+   * 観測に移すための補助。タイムアウト時は条件未達として失敗させる。
+   */
+  async function waitFor(
+    condition: () => boolean,
+    timeoutMs = 5000
+  ): Promise<void> {
+    const deadline = Date.now() + timeoutMs
+    while (!condition()) {
+      if (Date.now() > deadline) {
+        throw new Error('waitFor: 条件が満たされなかった')
+      }
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+  }
 
   type Falling = NonNullable<GameState['fallingBlock']>
   interface FastFallInternals {
@@ -2914,7 +2931,7 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
     expect(getHeld(pb!)).toBe(false)
     expect(internals(pb!).fastFallHeldBlock).toBeNull()
 
-    await wait(10)
+    await waitFor(() => state.fallingBlock !== null)
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
     pb!.update(ticker(AIR_PHASE_MS))
     pb!.update(ticker(16))
@@ -2928,7 +2945,7 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
 
     pb!.startFastFall()
     fallUntilLanded(state)
-    await wait(10)
+    await waitFor(() => state.fallingBlock !== null)
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
 
     // 前ブロック宛ての end が遅れて届いても新ブロックには影響しない。
@@ -2950,6 +2967,9 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
     pb!.update(ticker(16))
 
     expect(state.fallingBlock!.velocity).toBeCloseTo(0.192, 3)
+    // 不一致を検出した update が長押し状態そのものも掃除する (レビュー N1)。
+    expect(getHeld(pb!)).toBe(false)
+    expect(internals(pb!).fastFallHeldBlock).toBeNull()
   })
 
   it('FF105-06: ラッチ対象と違うブロックへ直接差し替えると、update が持ち越しを検出してラッチを解除する', () => {
@@ -2990,7 +3010,7 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
     expect(getLatch(pb!)).toBe(false)
     expect(internals(pb!).fastFallLatchBlock).toBeNull()
 
-    await wait(10)
+    await waitFor(() => state.fallingBlock !== null)
     pb!.update(ticker(AIR_PHASE_MS))
     pb!.update(ticker(16))
     expect(state.fallingBlock!.velocity).toBeGreaterThan(0)
@@ -3009,7 +3029,7 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
     expect(getHeld(pb!)).toBe(false)
     expect(getLatch(pb!)).toBe(false)
 
-    await wait(10)
+    await waitFor(() => state.fallingBlock !== null)
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
     pb!.update(ticker(AIR_PHASE_MS))
     pb!.update(ticker(16))
@@ -3127,7 +3147,7 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
     expect(state.fallingBlock).toBeNull()
     expect(getHeld(pb!)).toBe(false)
 
-    await wait(10)
+    await waitFor(() => state.status === 'gameover')
     expect(state.status).toBe('gameover')
     expect(onGameOver).toHaveBeenCalledTimes(1)
     // gameover 後の end は安全な no-op。
@@ -3169,5 +3189,34 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
     pb!.startFastFall()
     expect(() => pb!.destroy()).not.toThrow()
     expect(getHeld(pb!)).toBe(false)
+  })
+
+  it('FF105-17: 空中で endFastFall すると速度はその row の通常自由落下速度へ戻り、12 に張り付かない (レビュー S1)', () => {
+    const state = fallingState({
+      value: 2,
+      col: 2,
+      row: -1.5,
+      velocity: 0,
+    })
+    makeBoard(state)
+
+    pb!.startFastFall()
+    pb!.update(ticker(16))
+    // 保持中は空中でも速度下限が効き 12 に張り付く (FF105-12 の保持中挙動)。
+    expect(state.fallingBlock!.velocity).toBe(FAST_FALL_VELOCITY)
+    expect(state.fallingBlock!.row).toBeLessThan(-0.5)
+
+    pb!.endFastFall()
+    expect(getHeld(pb!)).toBe(false)
+    // 離した row から導かれる通常自由落下速度へ明示的にクランプされる。
+    const expected = freeFallVelocityAtRow(state.fallingBlock!.row)
+    expect(expected).toBeGreaterThan(0)
+    expect(expected).toBeLessThan(FAST_FALL_VELOCITY)
+    expect(state.fallingBlock!.velocity).toBeCloseTo(expected, 10)
+
+    // 以後の update は通常重力で加速し、12 へは戻らない。
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeCloseTo(expected + 18 * 0.016, 6)
+    expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
   })
 })

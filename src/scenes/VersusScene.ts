@@ -248,7 +248,14 @@ export class VersusScene extends Container {
       }
       unsubs.push(touch.onCommand(touchHandler))
     }
+    let unsubscribed = false
     return (): void => {
+      if (unsubscribed) return
+      unsubscribed = true
+      // シーン切替は TouchManager.detach を経由しないため、P1 の長押し
+      // fast-fall は購読解除の時点で終わらせる (Issue #105 レビュー S2)。
+      // 繰り返し呼んでも安全なよう 1 回だけ実行する。
+      this.p1.endFastFall()
       for (const u of unsubs) u()
     }
   }

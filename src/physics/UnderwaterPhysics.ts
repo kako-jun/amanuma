@@ -65,6 +65,19 @@ function entryDragFade(row: number): number {
   return 1 - smoothstep
 }
 
+/**
+ * 空中区間を静止から自由落下したブロックが `row` に達した時点の速度 [row/s]
+ * (Issue #105)。`v = sqrt(2 * WATER_GRAVITY * (row - SPAWN_ROW))` で、
+ * スポーン位置 (`SPAWN_ROW`) 以浅では 0。
+ *
+ * 長押し fast-fall を空中で離したときの「通常速度への復帰」に使う: 空中
+ * 区間には粘性抵抗が無いため速度は自然減衰せず、通常落下で到達しうる
+ * 速度へ明示的にクランプする必要がある (水中では抵抗で自然に減衰する)。
+ */
+export function freeFallVelocityAtRow(row: number): number {
+  return Math.sqrt(2 * WATER_GRAVITY * Math.max(0, row - SPAWN_ROW))
+}
+
 /** タブ非アクティブ復帰時などのスパイク対策で、1 ステップで許容する最大 deltaMS。 */
 const MAX_STEP_MS = 50
 

@@ -959,4 +959,29 @@ describe('VersusScene の長押し配線 (Issue #105)', () => {
     expect(tryDrop).not.toHaveBeenCalled()
     expect(JSON.stringify(p2State)).toBe(p2Before)
   })
+
+  it('VS105-03: 長押し中に attachInputs の unsubscribe で teardown すると P1 の endFastFall が 1 回だけ届き、P2 は不変 (レビュー S2)', () => {
+    const { p2State } = setup(3.5)
+    const p2Before = JSON.stringify(p2State)
+    const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
+    const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
+
+    firePointer('pointerdown', BELOW.x, BELOW.y)
+    vi.advanceTimersByTime(100)
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(end).not.toHaveBeenCalled()
+
+    // 本番のシーン切替経路 (unsubscribe) で P1 の長押しが終わる。
+    unsub!()
+    expect(end).toHaveBeenCalledTimes(1)
+
+    // 繰り返し呼び出しは安全で、二重には届かない。
+    expect(() => unsub!()).not.toThrow()
+    expect(end).toHaveBeenCalledTimes(1)
+
+    // 購読解除後の pointerup では二重に届かない。
+    firePointer('pointerup', BELOW.x, BELOW.y)
+    expect(end).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
 })

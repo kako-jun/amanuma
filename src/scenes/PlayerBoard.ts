@@ -36,7 +36,10 @@ import { BubbleParticleSystem } from './effects/BubbleParticleSystem'
 import { CondensationSystem } from './effects/CondensationSystem'
 import { SplashDropletSystem } from './effects/SplashDropletSystem'
 import { WaterSurface } from './effects/WaterSurface'
-import { stepUnderwaterPhysics } from '../physics/UnderwaterPhysics'
+import {
+  freeFallVelocityAtRow,
+  stepUnderwaterPhysics,
+} from '../physics/UnderwaterPhysics'
 import {
   canMoveFallingTo,
   findLandingRow,
@@ -46,6 +49,7 @@ import { runChain } from '../game/ChainRunner'
 import {
   AIR_PHASE_MS,
   SPAWN_ROW,
+  WATER_ENTRY_ROW,
   enteredWater,
   spawnNextBlock,
 } from '../game/spawn'
@@ -782,12 +786,32 @@ export class PlayerBoard extends Container {
   /**
    * 長押しソフトドロップの終了 (Issue #105)。
    *
-   * ポインタを離した/キャンセルされた時点で呼ばれる。対象ブロックが
-   * まだ落下中なら通常速度へ戻る (速度そのものは水中物理が自然に
-   * 終端速度へ減衰させる)。どの状態から呼ばれても安全な no-op になり
-   * うるよう、ガードは設けない。
+   * ポインタを離した/キャンセルされた時点で呼ばれる。どの状態から
+   * 呼ばれても安全な no-op になりうるよう、ガードは設けない。
+   *
+   * 速度の戻し方は区間で異なる:
+   * - 水中: 速度そのものは触らない。水中物理の粘性抵抗が終端速度へ
+   *   自然に減衰させる。
+   * - 空中 (対象ブロックがまだ落下中で `row < WATER_ENTRY_ROW`):
+   *   空中区間には抵抗が無く速度は自然減衰しないため、離した時点で
+   *   そのままにすると fast-fall 速度 (12 row/s) に張り付いたまま
+   *   着水してしまう。そこで、スポーン位置から静止で自由落下した場合に
+   *   現在の row で到達する速度 (`freeFallVelocityAtRow`) へ明示的に
+   *   クランプして通常速度へ戻す。
    */
   endFastFall(): void {
+    const falling = this.state?.fallingBlock ?? null
+    if (
+      this.fastFallHeld &&
+      falling !== null &&
+      this.fastFallHeldBlock === falling &&
+      falling.row < WATER_ENTRY_ROW
+    ) {
+      falling.velocity = Math.min(
+        falling.velocity,
+        freeFallVelocityAtRow(falling.row)
+      )
+    }
     this.fastFallHeld = false
     this.fastFallHeldBlock = null
   }
@@ -803,7 +827,8 @@ export class PlayerBoard extends Container {
   /**
    * 現在の落下ブロックに fast-fall の速度下限を適用すべきか (Issue #105)。
    *
-   * - 長押し: 対象参照が一致するときだけ true。
+   * - 長押し: 対象参照が一致するときだけ true。食い違っていたら
+   *   持ち越しとみなして長押し状態も解除する (ラッチと同じ最終防衛線)。
    * - ラッチ: 対象参照が一致するときだけ true。対象参照が未記録
    *   (null) のまま立っている場合は現在のブロックを引き継ぐ。別ブロック
    *   の参照が残っていたら持ち越しとみなしてラッチを解除し false
@@ -811,8 +836,15 @@ export class PlayerBoard extends Container {
    *   最終防衛線)。
    */
   private isFastFallActive(falling: FallingBlock): boolean {
-    if (this.fastFallHeld && this.fastFallHeldBlock === falling) {
-      return true
+    if (this.fastFallHeld) {
+      if (this.fastFallHeldBlock === falling) {
+        return true
+      }
+      // 長押し対象が現在のブロックと食い違う = 解除経路の取りこぼし。
+      // ラッチ側と同じく、持ち越し状態はここで掃除して残さない
+      // (Issue #105 レビュー N1)。
+      this.fastFallHeld = false
+      this.fastFallHeldBlock = null
     }
     if (!this.fastFallLatched) return false
     if (this.fastFallLatchBlock === null) {

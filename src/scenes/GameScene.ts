@@ -224,7 +224,14 @@ export class GameScene {
     if (touch) {
       unsubs.push(touch.onCommand(cmd => this.handleTouch(cmd)))
     }
+    let unsubscribed = false
     const unsubAll = (): void => {
+      if (unsubscribed) return
+      unsubscribed = true
+      // シーン切替 (Esc 等) は TouchManager.detach を経由しないため、
+      // 長押し中なら購読解除の時点で fast-fall を終わらせる (Issue #105
+      // レビュー S2)。繰り返し呼んでも安全なよう 1 回だけ実行する。
+      this.board.endFastFall()
       for (const u of unsubs) u()
     }
     this.inputUnsubscribers.push(unsubAll)
