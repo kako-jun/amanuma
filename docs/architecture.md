@@ -421,7 +421,7 @@ Issue #84 で新設。キーボード `↑` / テンキー・数字キー `8`、
 
 `GameScene.setRestartSource({ build(): GameState | null })` で注入する。`main.ts` では `PuzzleRotation.current()` + `buildGameStateFromPuzzle` を `build` に渡す。タイトル画面 (#21) 実装時は別ソースに差し替えることで「タイトルへ戻る」も同じ仕組みで作れる。
 
-対戦版 (Issue #87) も同じ仕組みで、`VersusScene.setRestartSource({ build(): { p1State, p2State } | null })` (`VersusRestartSource`) で注入する。`main.ts` の `startVersus()` が現在のお題から独立した 2 つの state を作る `build` を渡し (どちらか失敗したらエラーをログして `null` を返し、リスタートは行われない)、`VersusScene` 側は両 state に `spawnNextBlock` で `fallingBlock` を補充してから `initWithStates` で両盤面を再初期化する。再初期化で送受信お邪魔の保留とシーンの `settled` フラグも初期状態に戻るため、新規の対戦開始と等価になる。
+対戦版 (Issue #87) も同じ仕組みで、`VersusScene.setRestartSource({ build(): { p1State, p2State } | null })` (`VersusRestartSource`) で注入する。`main.ts` の `startVersus()` は `createVersusRestartSource` (`src/scenes/versusRestartSource.ts`) 経由で現在のお題から独立した 2 つの state を作る `build` を渡し (どちらか失敗したらエラーをログして `null` を返し、リスタートは行われない)、`VersusScene` 側は両 state に `spawnNextBlock` で `fallingBlock` を補充してから `initWithStates` で両盤面を再初期化する。再初期化で送受信お邪魔の保留とシーンの `settled` フラグも初期状態に戻るため、新規の対戦開始と等価になる。再初期化の時点で旧盤面の連鎖がまだ走っていても、その継続は新盤面に漏れない: `PlayerBoard.runBoardChain` の `onClear` は state の同一性が変わっていたら副作用 (描画・エフェクト・音・お邪魔加算・`onChain` 通知) を全て抑止する (旧連鎖自体は旧 state の上でのみ完走し、新 state には触れない)。連鎖中フラグ (`isChaining`) はシーケンス ID で所有者を管理し、旧連鎖の継続が新盤面の連鎖のフラグを落とすこともない (Issue #87 レビュー M1/S2)。この抑止はシングルプレイ側でも同じ経路で効く。
 
 ## 着水エフェクト (Issue #17)
 
