@@ -21,6 +21,7 @@ import {
   isResumableStatus,
   pickResumableState,
 } from './gameStateCodec'
+import { gameModeOf } from '../game/mode'
 
 /** 全セル null の rows×cols 盤面。 */
 function emptyBoard(rows: number, cols: number): BoardCell[][] {
@@ -1568,13 +1569,16 @@ describe('gameStateCodec のラン設定 (Issue #108)', () => {
     expect(restored).toEqual(state)
   })
 
-  it('CM-02: ラン設定が無い旧形式はそのまま受理され、フィールドは付かない', () => {
+  it('CM-02 / SAVE-05: ラン設定が無い旧形式はそのまま受理され、フィールドは付かず、gameModeOf は timeAttack を返す', () => {
     const state = makeState()
     const restored = deserializeGameState(serializeGameState(state))
     expect(restored).toEqual(state)
     expect(restored?.mode).toBeUndefined()
     expect(restored?.difficulty).toBeUndefined()
     expect(restored?.elapsedMs).toBeUndefined()
+    // キーは付かないが、読み取り側の正規化では既定モード timeAttack。
+    expect(restored && 'mode' in restored).toBe(false)
+    expect(restored && gameModeOf(restored)).toBe('timeAttack')
   })
 
   it('CM-03: 不正な mode は全体が null になる', () => {
@@ -1582,6 +1586,9 @@ describe('gameStateCodec のラン設定 (Issue #108)', () => {
       mode: 'endless' as GameState['mode'],
     })
     expect(deserializeGameState(serializeGameState(state))).toBeNull()
+    // 注 (Issue #148): 'puzzle' (小文字) は不正値ではない。旧セーブの
+    // 移行対象として唯一受理され timeAttack へ読み替えられるため、
+    // CM-03 の不正リストには入れない (SAVE-01 / SAVE-03 が固定する)。
   })
 
   it('CM-04: 不正な difficulty は全体が null になる', () => {
@@ -1602,8 +1609,8 @@ describe('gameStateCodec のラン設定 (Issue #108)', () => {
     expect(restored?.elapsedMs).toBe(0)
   })
 
-  it('TD108-SER-01: 全 9 通りの mode × difficulty が elapsedMs=42 で往復する', () => {
-    const modes = ['puzzle', 'timeAttack', 'scoreAttack'] as const
+  it('SAVE-04 (旧 TD108-SER-01): 全 6 通り (2 モード × 3 難易度) が elapsedMs=42 で往復する', () => {
+    const modes = ['timeAttack', 'scoreAttack'] as const
     const difficulties = ['easy', 'normal', 'hard'] as const
     for (const mode of modes) {
       for (const difficulty of difficulties) {
@@ -1611,6 +1618,49 @@ describe('gameStateCodec のラン設定 (Issue #108)', () => {
         expect(deserializeGameState(serializeGameState(state))).toEqual(state)
       }
     }
+  })
+
+  it('SAVE-01: 生の v3 エンベロープの mode=puzzle は timeAttack へ移行し、他フィールドはそのまま保持される', () => {
+    const raw = encodeRaw({
+      v: GAME_STATE_FORMAT_VERSION,
+      state: {
+        ...makeState(),
+        mode: 'puzzle',
+        difficulty: 'hard',
+        elapsedMs: 42,
+      },
+    })
+    const restored = deserializeGameState(raw)
+    expect(restored).not.toBeNull()
+    expect(restored?.mode).toBe('timeAttack')
+    expect(restored?.difficulty).toBe('hard')
+    expect(restored?.elapsedMs).toBe(42)
+    // モード以外のフィールドは入力と完全一致する。
+    expect(restored).toEqual({
+      ...makeState(),
+      mode: 'timeAttack',
+      difficulty: 'hard',
+      elapsedMs: 42,
+    })
+  })
+
+  it('SAVE-02: 移行した state を再エンコードすると puzzle は残らず、再復元は 1 回目と深く一致する', () => {
+    const raw = encodeRaw({
+      v: GAME_STATE_FORMAT_VERSION,
+      state: {
+        ...makeState(),
+        mode: 'puzzle',
+        difficulty: 'hard',
+        elapsedMs: 42,
+      },
+    })
+    const first = deserializeGameState(raw)
+    expect(first).not.toBeNull()
+    if (!first) return
+    const reencoded = serializeGameState(first)
+    expect(reencoded).not.toContain('puzzle')
+    const second = deserializeGameState(reencoded)
+    expect(second).toEqual(first)
   })
 
   it('TD108-SER-02: 明示的な null のラン設定は拒否される', () => {
@@ -1633,6 +1683,13 @@ describe('gameStateCodec のラン設定 (Issue #108)', () => {
     expect(deserializeGameState(bad({ mode: 'TimeAttack' }))).toBeNull()
     expect(deserializeGameState(bad({ mode: 'TIMEATTACK' }))).toBeNull()
     expect(deserializeGameState(bad({ mode: 1 }))).toBeNull()
+    // SAVE-03 (Issue #148): 'puzzle' 小文字だけが移行の免除対象で、
+    // 大文字混じりや他の綴り・型はすべて拒否される。
+    expect(deserializeGameState(bad({ mode: 'endless' }))).toBeNull()
+    expect(deserializeGameState(bad({ mode: 'PUZZLE' }))).toBeNull()
+    expect(deserializeGameState(bad({ mode: 'Puzzle' }))).toBeNull()
+    expect(deserializeGameState(bad({ mode: true }))).toBeNull()
+    expect(deserializeGameState(bad({ mode: null }))).toBeNull()
     expect(deserializeGameState(bad({ difficulty: 'Easy' }))).toBeNull()
     expect(deserializeGameState(bad({ difficulty: 'HARD' }))).toBeNull()
     expect(deserializeGameState(bad({ difficulty: 2 }))).toBeNull()

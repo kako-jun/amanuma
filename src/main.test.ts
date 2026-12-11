@@ -195,6 +195,15 @@ describe('main.ts 静的ガード (Issue #134)', () => {
     )
   })
 
+  it('TD148-S01: 復元時のラン選択は gameModeOf(restoreState) で導出される (SAVE-06 の静的ガード)', () => {
+    // bootstrap は import して単体テストできないため、復元 state の
+    // モード正規化が gameModeOf 経由であることだけを静的に固定する
+    // (振る舞い自体は codec + bootPlan + gameModeOf の各テストが担う)。
+    expect(mainSource).toContain('mode: gameModeOf(restoreState)')
+    expect(mainSource).toMatch(/from '\.\/game\/mode'/)
+    expect(mainSource).toContain('gameModeOf')
+  })
+
   it("BB134-S08: M キー (cmd === 'mute') が sound.toggleMute() に配線されている (G1b)", () => {
     expect(mainSource).toMatch(/cmd === 'mute'\) sound\.toggleMute\(\)/)
     expect(mainSource.match(/sound\.toggleMute\(\)/g)).toHaveLength(1)

@@ -12,6 +12,11 @@
 import { describe, expect, it } from 'vitest'
 import { planBootRestore } from './bootPlan'
 import { createInitialGameState, type GameState } from '../types/GameState'
+import {
+  GAME_STATE_FORMAT_VERSION,
+  deserializeGameState,
+} from './gameStateCodec'
+import { gameModeOf, isTimeAttack } from '../game/mode'
 
 function stateWithStatus(status: GameState['status']): GameState {
   return { ...createInitialGameState(), status }
@@ -70,6 +75,32 @@ describe('planBootRestore (Issue #133)', () => {
     const plan = planBootRestore(url, null)
     expect(plan.pendingContinue).toBe(url)
     expect(plan.continueFromUrl).toBe(true)
+  })
+
+  it('SAVE-06: mode=puzzle の旧セーブは復元候補になり、読み替え後は timeAttack として扱われる', () => {
+    // 生の v3 エンベロープ (codec テストの encodeRaw と同じ流儀)。
+    const raw = encodeURIComponent(
+      JSON.stringify({
+        v: GAME_STATE_FORMAT_VERSION,
+        state: { ...createInitialGameState(), mode: 'puzzle' },
+      })
+    )
+    const restored = deserializeGameState(raw)
+    expect(restored).not.toBeNull()
+    if (!restored) return
+    expect(restored.mode).toBe('timeAttack')
+
+    const plan = planBootRestore(null, restored)
+    expect(plan.pendingContinue).toBe(restored)
+    expect(plan.pendingContinue && gameModeOf(plan.pendingContinue)).toBe(
+      'timeAttack'
+    )
+    expect(plan.pendingContinue && isTimeAttack(plan.pendingContinue)).toBe(
+      true
+    )
+    // 注: main.ts の bootstrap 自体はこのハーネスでは振る舞いテスト
+    // できないため、復元時のラン選択が gameModeOf 経由であることは
+    // main.test.ts の静的ガード (TD148-S01) が固定する。
   })
 
   it('BP-07: 両候補とも終端なら pendingContinue は null', () => {
