@@ -197,10 +197,16 @@ describe('nixieUnitLayout (Issue #109)', () => {
     expect(nixieRowWidthPx(0, 30)).toBe(0)
   })
 
-  it('NX-17: full はスコア行幅が支配的で、下行 (差分+間隔+時間) 以上', () => {
+  it('NX-17: full はスコア行幅以上で、下行は最長形 (差分+間隔+H:MM:SS 7 グリフ) で見積もる', () => {
     const layout = nixieUnitLayout(1, 'full')
     const scoreRowWidth = nixieRowWidthPx(6, 40)
     expect(layout.width).toBeGreaterThanOrEqual(scoreRowWidth)
+    // 下行の下限 = 差分 (+4 桁 = 5 グリフ) + 間隔 16 + 時間 7 グリフ。
+    // 1 時間以上で時間行が左へ伸びても差分行と重ならないための見積もりで、
+    // 現行寸法ではスコア行より広く、ユニット幅はこの下限で決まる。
+    const bottomRowWidth = nixieRowWidthPx(5, 22) + 16 + nixieRowWidthPx(7, 22)
+    expect(bottomRowWidth).toBeGreaterThan(scoreRowWidth)
+    expect(layout.width).toBeCloseTo(bottomRowWidth + 16, 10)
     expect(layout.scoreRow).not.toBeNull()
     // 台座は小表示行の下端に食い込み、ユニット下端 = 台座下端。
     expect(layout.base.y).toBeLessThan(

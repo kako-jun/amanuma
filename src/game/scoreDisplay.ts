@@ -194,7 +194,8 @@ export interface NixieUnitLayout {
  * 構図 (上から): スコア行 → 小表示行 (左に差分、右に経過時間) → 台座
  * (小表示行の下端に少し食い込ませ、管が台座に立つ構図にする)。
  * - `full`: 幅はスコア行 (6 桁) が決める。下行は差分 (+4 桁) と
- *   経過時間 (MM:SS = 5 グリフ) を両端に置くため、その合計幅も下限になる。
+ *   経過時間 (最長形 H:MM:SS = 7 グリフ) を両端に置くため、その合計幅も
+ *   下限になる (1 時間以上で時間行が左へ伸びても差分行と重ならない)。
  * - `score`: 下行は差分だけ (経過時間なし)。
  * - `time`: 経過時間だけの 1 行ユニット。スコア行は無い。
  * 寸法はすべて scale 倍される (対戦のコンパクト表示用)。
@@ -212,6 +213,9 @@ export function nixieUnitLayout(
   const scoreRowWidth = nixieRowWidthPx(SCORE_DIGIT_COUNT, scoreH)
   const deltaRowWidth = nixieRowWidthPx(DELTA_DIGIT_COUNT + 1, smallH)
   const timeRowWidth = nixieRowWidthPx(5, smallH) // "MM:SS"
+  // 1 時間以上の "H:MM:SS" (7 グリフ)。full の下行は右寄せの時間行が
+  // 左へ伸びても差分行と重ならないよう、最長形で幅を見積もる。
+  const timeRowMaxWidth = nixieRowWidthPx(7, smallH)
 
   let contentWidth: number
   if (mode === 'time') {
@@ -221,7 +225,7 @@ export function nixieUnitLayout(
   } else {
     contentWidth = Math.max(
       scoreRowWidth,
-      deltaRowWidth + NIXIE_SMALL_ROW_GAP_PX * s + timeRowWidth
+      deltaRowWidth + NIXIE_SMALL_ROW_GAP_PX * s + timeRowMaxWidth
     )
   }
   const width = contentWidth + padX * 2

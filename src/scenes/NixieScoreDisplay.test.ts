@@ -358,7 +358,7 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     expect(scoreRow!.container.x).toBeGreaterThan(0)
   })
 
-  it('NXD-14: 7 桁へ伸びると行は左へあふれ、ユニット幅は変わらない', () => {
+  it('NXD-14: 7 桁へ伸びてもユニット幅は変わらず、行はユニット内に収まる', () => {
     const display = make({
       mode: 'full',
       scale: 1,
@@ -369,13 +369,15 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     expect(display.getScoreString()).toBe('1000000')
     const { layout, scoreRow } = artworkInternals(display)
     expect(scoreRow!.width).toBeCloseTo(nixieRowWidthPx(7, 40), 10)
-    // 右寄せのまま行幅がユニット幅を超えるため、コンテナ x は負になる
-    // (左方向へのあふれ。ユニット自体は伸びない)。
+    // 右寄せのままユニット内に収まる (コンテナ x >= 0)。ユニット幅は
+    // 下行の最長形 (差分 + H:MM:SS) で決まるため、7 桁のスコア行
+    // (205.87px) より広く、以前の幅前提では左へあふれていた分が解消した。
+    // ユニット自体はスコアの桁では伸びない。
     expect(scoreRow!.container.x).toBeCloseTo(
       display.unitWidth - layout.padX - scoreRow!.width,
       10
     )
-    expect(scoreRow!.container.x).toBeLessThan(0)
+    expect(scoreRow!.container.x).toBeGreaterThanOrEqual(0)
     expect(display.unitWidth).toBe(unitWidthBefore)
   })
 
@@ -395,7 +397,7 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     expect(deltaRight).toBeLessThanOrEqual(timeLeft)
   })
 
-  it('NXD-16: 経過 1 時間以上は H:MM:SS で左へ伸びる (最大差分とは下行で重なる: 実挙動の記録)', () => {
+  it('NXD-16: 経過 1 時間以上は H:MM:SS で左へ伸びても、最大差分と下行で重ならない', () => {
     const display = make({
       mode: 'full',
       scale: 1,
@@ -410,15 +412,13 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
       display.unitWidth - layout.padX,
       10
     )
-    // ⚠ 疑わしい実装欠陥 (要報告): ユニット幅は MM:SS (5 グリフ) 前提で
-    // 決まるため、H:MM:SS (7 グリフ) では時間行が左へ伸び、最大桁の差分
-    // (+9999) と下行で重なる。NXD-15 の「重ならない」は 1 時間未満でのみ
-    // 成立する。ここでは実挙動 (重なること) をそのまま固定する。
+    // ユニット幅は下行を最長形 (差分 +9999 + 間隔 + H:MM:SS 7 グリフ) で
+    // 見積もるため、1 時間以上でも NXD-15 と同じく重ならない。
     display.notifyGain(9999)
     expect(display.getDeltaString()).toBe('+9999')
     const deltaRight = deltaRow!.container.x + deltaRow!.width
     const timeLeft = timeRow!.container.x
-    expect(deltaRight).toBeGreaterThan(timeLeft)
+    expect(deltaRight).toBeLessThanOrEqual(timeLeft)
   })
 
   it('NXD-17: 識別色の帯は P1 緑 / P2 アンバーでユニット下端に 1 本ずつ、無指定では描かれない', () => {

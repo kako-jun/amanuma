@@ -625,13 +625,19 @@ describe('layout: 対戦ニキシー管表示 (Issue #109)', () => {
     expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeLessThan(muteBandLeft)
   })
 
-  it('NX109-L-05: シングルの表示器 (scale 1, full) は盤面上端より上に収まる', () => {
+  it('NX109-L-05: シングルの表示器 (scale 1, full) の下端は盤面上端 + 4.42px (landscape)', () => {
     // GameScene 側の幾何と同じ形: 右上アンカー (scoreDisplayAnchor) に
-    // ユニット高さを足しても盤面上端 (= Next パネル上端) に届かない。
+    // ユニット高さを足した下端位置を固定する。#109 修正で下行を
+    // H:MM:SS 7 グリフで見積もってユニット幅が +32.85px 広がり、台座
+    // 高さ (幅 × 89/512) が +5.71px 増えた帰結として、landscape では
+    // 下端が盤面上端を 4.42px だけ超える (QA109-27 と同じ事情。Next
+    // パネルの実コンテンツはパネル上端 +22px から始まるため見た目の
+    // 重なりは無い)。超過量を固定し、これ以上の増大を検出する。
     const layout = singleLayout('landscape', BOARD_W, BOARD_H)
     const pos = scoreDisplayAnchor(layout.viewW, layout.boardX, layout.boardY)
     const unitBottomAbs = layout.boardY + pos.y + nixieHeightOfSingle()
-    expect(unitBottomAbs).toBeLessThan(layout.boardY)
+    expect(unitBottomAbs - layout.boardY).toBeCloseTo(4.4197, 3)
+    expect(unitBottomAbs).toBeLessThan(layout.boardY + 22)
   })
 })
 

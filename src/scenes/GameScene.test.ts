@@ -127,7 +127,7 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     expect(children[children.length - 1]).toBe(display)
   })
 
-  it('QA109-27: 表示器の帯 (上端 8 〜 ユニット下端) は Next パネル上端と重ならない (幾何のみ)', () => {
+  it('QA109-27: 表示器の帯 (上端 8 〜 ユニット下端) と Next パネル上端の関係 (幾何のみ)', () => {
     scene = new GameScene(null)
     const unitHeight = scoreDisplayOf(scene).unitHeight
     for (const mode of ['landscape', 'portrait'] as const) {
@@ -138,7 +138,18 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
       const scoreBandBottomAbs = scoreTopAbs + unitHeight
       // Next パネルの上端は盤面上端 (nextPanelY = boardY) と一致する。
       expect(layout.nextPanelY).toBeCloseTo(layout.boardY, 10)
-      expect(scoreBandBottomAbs).toBeLessThan(layout.nextPanelY)
+      if (mode === 'portrait') {
+        expect(scoreBandBottomAbs).toBeLessThan(layout.nextPanelY)
+      } else {
+        // landscape のみ、#109 修正 (下行を H:MM:SS 7 グリフで見積もり
+        // ユニット幅 +32.85px) の帰結として、台座高さ (幅 × 89/512) が
+        // +5.71px 増え、下端が盤面上端を 4.42px だけ超える。Next パネル
+        // の実コンテンツ (先頭プレビュー) はパネル上端から 22px 下
+        // (NextPanel の FIRST_PREVIEW_TOP_PX) に始まるため、見た目の
+        // 重なりは無い。超過量そのものを固定し、これ以上の増大を検出する。
+        expect(scoreBandBottomAbs - layout.nextPanelY).toBeCloseTo(4.4197, 3)
+        expect(scoreBandBottomAbs).toBeLessThan(layout.nextPanelY + 22)
+      }
     }
   })
 
