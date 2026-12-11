@@ -964,3 +964,111 @@ describe('GameScene のモード別 HUD とリスタート (TD108, Issue #108)',
     expect(afterSecond?.score).toBe(0)
   })
 })
+
+/**
+ * Issue #129: 「時々いきなり初速が早い落下がある」の再現テスト。
+ *
+ * 原因: ↓ (または ↑) を押し続けると OS のオートリピート keydown
+ * (repeat: true) が連発されるが、KeyboardManager はそれを新しい押下と
+ * 区別せず 'drop' / 'hardDrop' を再通知し続けていた。前ブロックを
+ * 高速落下させるためにキーを押し続け、着地を見て離すまでの間
+ * (反応時間) にスポーンした次ブロックへリピートが届くと、次ブロックは
+ * プレイヤーが意図していないのにスポーン直後から DROP_BOOST + ラッチ
+ * (↑ では即時ハードドロップ) を受けてしまう。着地タイミングと
+ * リピート周期の位相で決まるため間欠的に見える。
+ *
+ * 本 describe は実 KeyboardManager → GameScene.attachInputs → PlayerBoard
+ * の配線で、リピートが次ブロックへ漏れないことを固定する。
+ */
+describe('GameScene の ↓/↑ オートリピートとスポーン直後の初速 (Issue #129)', () => {
+  let scene: GameScene | null = null
+  let keyboard: KeyboardManager | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (keyboard) keyboard.detach()
+    keyboard = null
+    if (scene) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function fireKey(key: string, repeat = false): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key,
+        repeat,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  }
+
+  function setupFalling(state: GameState): void {
+    scene = new GameScene(null)
+    scene.initWithState(state)
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene.attachInputs(keyboard, null)
+  }
+
+  it('GS129-01: ↓ を押し続けて前ブロックを着地させても、リピートで次ブロックが高速落下しない', async () => {
+    const state = freshState()
+    // 着地直前の落下ブロック (空列・消去なし)。row > SPAWN_ROW なので
+    // 空中フェーズではなく落下フェーズから始まる。
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 0 }
+    setupFalling(state)
+    const blockA = state.fallingBlock
+
+    // ↓ の初回押下: A にブースト + ラッチがかかる (意図した高速落下)。
+    fireKey('ArrowDown')
+    expect(state.fallingBlock!.velocity).toBeGreaterThan(0)
+
+    // A を着地させ、連鎖継続で B がスポーンするまで待つ。
+    scene!.update(ticker(16))
+    await waitForCondition(
+      () => state.fallingBlock !== null && state.fallingBlock !== blockA
+    )
+    const blockB = state.fallingBlock!
+    expect(blockB.row).toBe(SPAWN_ROW)
+    expect(blockB.velocity).toBe(0)
+
+    // キーはまだ押し続けられている: オートリピートの keydown が
+    // B のスポーン後に届く (プレイヤーはまだ ↓ を離していない)。
+    fireKey('ArrowDown', true)
+    fireKey('ArrowDown', true)
+
+    // B は空中フェーズのまま静止し続ける (スポーン直後の初速は通常)。
+    scene!.update(ticker(16))
+    scene!.update(ticker(16))
+    expect(state.fallingBlock).toBe(blockB)
+    expect(blockB.velocity).toBe(0)
+    expect(blockB.row).toBe(SPAWN_ROW)
+  })
+
+  it('GS129-02: ↑ を押し続けて前ブロックをハードドロップしても、リピートで次ブロックが即着地しない', async () => {
+    const state = freshState()
+    state.fallingBlock = { value: 1, col: 4, row: 3.0, velocity: 0 }
+    setupFalling(state)
+    const blockA = state.fallingBlock
+
+    // ↑ の初回押下: A が即時着地する (意図したハードドロップ)。
+    fireKey('ArrowUp')
+    expect(state.board[9][4]).toBe(1)
+
+    await waitForCondition(
+      () => state.fallingBlock !== null && state.fallingBlock !== blockA
+    )
+    const blockB = state.fallingBlock!
+    expect(blockB.row).toBe(SPAWN_ROW)
+    expect(blockB.velocity).toBe(0)
+
+    // 押し続けによるリピートが B へ届いても、B はスポーン位置に留まる。
+    fireKey('ArrowUp', true)
+    expect(state.fallingBlock).toBe(blockB)
+    expect(blockB.row).toBe(SPAWN_ROW)
+    expect(blockB.velocity).toBe(0)
+  })
+})
