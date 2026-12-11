@@ -276,9 +276,10 @@ export class BoardRenderer extends Container {
   /** 積みブロックの描画補間状態 (key = row * cols + col)。 */
   private visuals = new Map<number, CellVisual>()
   /**
-   * 保留お邪魔の値の並び (Issue #83)。GameState には含まれない描画専用
-   * データで、PlayerBoard が `setPendingGarbage` で同期する。判定には
-   * 一切使わない。
+   * 保留お邪魔の値の並び (Issue #83)。描画専用コピーで、PlayerBoard が
+   * `setPendingGarbage` で同期する。本コピー自体は判定には使わない
+   * (回転検証が読むモデル側の参照元は `GameState.pendingGarbage` で、
+   * PlayerBoard が同じ並びをそちらへも同期する、Issue #145)。
    */
   private pendingGarbage: BlockValue[] = []
   private fallingVisual: FallingVisual | null = null
