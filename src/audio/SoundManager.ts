@@ -32,6 +32,7 @@ import {
   glassLandParams,
   playGlassCrack,
   playGlassLand,
+  SynthPartialPlaybackError,
   type RandFn,
 } from './sfxSynth'
 
@@ -345,7 +346,7 @@ export class SoundManager {
 
   /**
    * AudioContext を (無ければ作って) 返す。作れない環境では null。
-   * suspended なら resume を試みる (失敗は無視)。
+   * running でなければ resume を試みる (失敗・同期 throw は無視)。
    * unlock() と合成 SFX の両方から使う。
    */
   private ensureContext(): AudioContext | null {
@@ -373,13 +374,21 @@ export class SoundManager {
         return null
       }
     }
-    if (this.ctx.state === 'suspended') {
-      // resume は Promise だが、await 不要 (失敗時の処理は無し)。
-      const r = this.ctx.resume()
-      if (r && typeof r.then === 'function') {
-        r.catch(() => {
-          /* 失敗しても致命的ではないので無視 */
-        })
+    if (this.ctx.state !== 'running') {
+      // 'suspended' だけでなく iOS Safari の 'interrupted' も含め、
+      // running でなければ resume を試みる。resume は Promise だが、
+      // await 不要 (失敗時の処理は無し)。同期的 throw を返す奇妙な
+      // 実装もあるので、呼び出し自体も try/catch で守り、unlock() の
+      // BGM 再試行などが巻き添えで止まらないようにする。
+      try {
+        const r = this.ctx.resume()
+        if (r && typeof r.then === 'function') {
+          r.catch(() => {
+            /* 失敗しても致命的ではないので無視 */
+          })
+        }
+      } catch {
+        /* 同期 throw も致命的ではないので無視 */
       }
     }
     return this.ctx
@@ -394,11 +403,11 @@ export class SoundManager {
     if (key !== 'block-land' && key !== 'block-clear') return false
     const ctx = this.ensureContext()
     if (ctx === null) return false
-    // suspended のままでは音は出ない。resume を試みても (ensureContext 内)
-    // まだ suspended なら、凍った currentTime に対してノードを
-    // スケジュールしない (後から一斉に鳴るのを防ぐ)。鳴らせたことにせず
-    // false を返し、ファイル再生にフォールバックさせる。
-    if (ctx.state === 'suspended') return false
+    // running でなければ音は出ない。resume を試みても (ensureContext 内)
+    // まだ 'suspended' / 'interrupted' なら、凍った currentTime に対して
+    // ノードをスケジュールしない (後から一斉に鳴るのを防ぐ)。鳴らせた
+    // ことにせず false を返し、ファイル再生にフォールバックさせる。
+    if (ctx.state !== 'running') return false
     try {
       if (key === 'block-land') {
         playGlassLand(
@@ -416,7 +425,10 @@ export class SoundManager {
         )
       }
       return true
-    } catch {
+    } catch (e) {
+      // 少なくとも 1 ノードが鳴り始めていれば再生済みとして扱う。
+      // ファイル再生に落とすと二重再生になるため true を返す。
+      if (e instanceof SynthPartialPlaybackError) return true
       return false
     }
   }

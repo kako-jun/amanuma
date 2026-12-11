@@ -434,6 +434,7 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
   }
   interface OscRec2 {
     frequency: { value: number }
+    start: ReturnType<typeof vi.fn>
   }
   interface RichCtx {
     gains: GainRec[]
@@ -452,6 +453,7 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
       resumeImpl?: () => Promise<void>
       throwOnOscillator?: boolean
       throwOnBufferSource?: boolean
+      throwOnOscStartAtIndex?: number
     } = {}
   ): new () => RichCtx {
     return class RichAudioContext {
@@ -473,11 +475,16 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
       }
       createOscillator(): unknown {
         if (opts.throwOnOscillator) throw new Error('oscillator unavailable')
+        const idx = this.oscillators.length
         const osc = {
           type: 'sine',
           frequency: { value: 0 },
           connect: vi.fn(),
-          start: vi.fn(),
+          start: vi.fn(() => {
+            if (opts.throwOnOscStartAtIndex === idx) {
+              throw new Error('oscillator start failed')
+            }
+          }),
           stop: vi.fn(),
         }
         this.oscillators.push(osc)
@@ -662,6 +669,67 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
     // resume の拒否は飲み込まれる (未処理拒否があれば Vitest が検出する)。
     await Promise.resolve()
     await Promise.resolve()
+  })
+
+  it('観点17b: interrupted な context は suspended と同様に扱う (resume 試行・ノード無し・ファイルへ落ちる)', async () => {
+    // iOS Safari の 'interrupted' でも、凍った currentTime へノードを
+    // スケジュールすると後から一斉に鳴るため、suspended と同じ契約にする。
+    setContexts(
+      makeRichContextClass({
+        state: 'interrupted',
+        resumeImpl: () => Promise.reject(new Error('resume denied')),
+      }),
+      undefined
+    )
+    const sm = new SoundManager({ random: () => 0 })
+    expect(() => sm.playSfx('block-land')).not.toThrow()
+    const ctx = richInstances[0]
+    expect(ctx.resume).toHaveBeenCalledTimes(1)
+    expect(ctx.oscillators.length).toBe(0)
+    expect(ctx.bufferSources.length).toBe(0)
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toContain('block-land.mp3')
+    expect(created[0].play).toHaveBeenCalledTimes(1)
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+
+  it('観点17c: resume() が同期的に投げても unlock() は投げず BGM 再試行が走り、playSfx も投げない', () => {
+    setContexts(
+      makeRichContextClass({
+        state: 'suspended',
+        resumeImpl: () => {
+          throw new Error('sync resume throw')
+        },
+      }),
+      undefined
+    )
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playBgm('bgm-title')
+    const bgm = created[0]
+    expect(bgm.play).toHaveBeenCalledTimes(1)
+    bgm.paused = true
+    // resume の同期 throw が ensureContext から漏れると、unlock の
+    // BGM 再試行まで巻き添えで止まってしまう。
+    expect(() => sm.unlock()).not.toThrow()
+    expect(bgm.play).toHaveBeenCalledTimes(2)
+    // 合成キーでも同期 throw は漏れず、ファイル再生へフォールバックする。
+    expect(() => sm.playSfx('block-land')).not.toThrow()
+    expect(created).toHaveLength(2)
+    expect(created[1].src).toContain('block-land.mp3')
+    expect(created[1].play).toHaveBeenCalledTimes(1)
+  })
+
+  it('観点17d: 後続ボイスの start() が投げても、先行ボイスが鳴り始めていればファイルへ落とさない (二重再生防止)', () => {
+    // 主打撃 2 本目 (index 1) の start が失敗する。1 本目は開始済みなので
+    // 合成は再生済み扱いにし、ファイル Audio は作らない。
+    setContexts(makeRichContextClass({ throwOnOscStartAtIndex: 1 }), undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    expect(() => sm.playSfx('block-land')).not.toThrow()
+    const ctx = richInstances[0]
+    expect(ctx.oscillators.length).toBeGreaterThan(1)
+    expect(ctx.oscillators[0].start).toHaveBeenCalledTimes(1)
+    expect(created).toHaveLength(0)
   })
 
   it('観点18: unlock と合成再生は context を 1 個に共有し、生成失敗でも unlock は投げない', () => {

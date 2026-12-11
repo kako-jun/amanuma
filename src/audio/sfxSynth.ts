@@ -16,6 +16,22 @@
 /** 乱数ソース。`Math.random` 互換 (0 以上 1 未満)。 */
 export type RandFn = () => number
 
+/**
+ * 開始フェーズで少なくとも 1 ノードの start() が成功した後に投げられた
+ * 失敗を示す専用エラー。既に鳴り始めているため、呼び出し側はファイル
+ * 再生へフォールバックしてはいけない (二重再生になる)。生成フェーズ
+ * (何も start() されていない段階) の失敗は元のエラーのまま投げられ、
+ * 呼び出し側は従来通りフォールバックできる。
+ */
+export class SynthPartialPlaybackError extends Error {
+  readonly cause: unknown
+  constructor(cause: unknown) {
+    super('synth playback partially started')
+    this.name = 'SynthPartialPlaybackError'
+    this.cause = cause
+  }
+}
+
 /** 正弦波パーシャル 1 本分。 */
 export interface SynthPartial {
   /** 基本周波数に対する比 (非整数比 = 非調和 = ガラスらしい響き)。 */
@@ -197,11 +213,17 @@ function createStrike(
   return voices
 }
 
-function startStrike(voices: readonly StrikeVoice[], out: GainNode): void {
+function startStrike(
+  voices: readonly StrikeVoice[],
+  out: GainNode,
+  markStarted: () => void
+): void {
   for (const v of voices) {
     v.osc.connect(v.g)
     v.g.connect(out)
     v.osc.start(v.startAt)
+    // start() が返った時点でこのノードは鳴り始めている。
+    markStarted()
     v.osc.stop(v.stopAt)
   }
 }
@@ -233,11 +255,16 @@ function createClick(
   return { src, hp, g, startAt }
 }
 
-function startClick(voice: ClickVoice, out: GainNode): void {
+function startClick(
+  voice: ClickVoice,
+  out: GainNode,
+  markStarted: () => void
+): void {
   voice.src.connect(voice.hp)
   voice.hp.connect(voice.g)
   voice.g.connect(out)
   voice.src.start(voice.startAt)
+  markStarted()
 }
 
 /** 着地音を再生する。`volume` は SoundManager の sfxVolume をそのまま受ける。 */
@@ -268,10 +295,21 @@ export function playGlassLand(
     0.5 * params.echoGainScale
   )
   // 開始フェーズ: 生成が全て成功してから接続・開始する。
-  out.connect(ctx.destination)
-  startStrike(mainStrike, out)
-  startClick(clickVoice, out)
-  startStrike(echoStrike, out)
+  // 1 ノードでも start() が成功した後の失敗は SynthPartialPlaybackError
+  // に包み、呼び出し側がファイル再生と二重再生しないようにする。
+  let started = false
+  const markStarted = (): void => {
+    started = true
+  }
+  try {
+    out.connect(ctx.destination)
+    startStrike(mainStrike, out, markStarted)
+    startClick(clickVoice, out, markStarted)
+    startStrike(echoStrike, out, markStarted)
+  } catch (e) {
+    if (started) throw new SynthPartialPlaybackError(e)
+    throw e
+  }
 }
 
 /** 消去音を再生する。 */
@@ -324,15 +362,24 @@ export function playGlassCrack(
   g.gain.setTargetAtTime(0, t, params.snapDecaySec / 3)
 
   // 開始フェーズ: 生成が全て成功してから接続・開始する。
-  out.connect(ctx.destination)
-  for (const b of [mainBurst, followBurst]) {
-    b.src.connect(b.bp)
-    b.bp.connect(b.g)
-    b.g.connect(out)
-    b.src.start(b.startAt)
+  // 着地音と同様、開始後の失敗は SynthPartialPlaybackError に包む。
+  let started = false
+  try {
+    out.connect(ctx.destination)
+    for (const b of [mainBurst, followBurst]) {
+      b.src.connect(b.bp)
+      b.bp.connect(b.g)
+      b.g.connect(out)
+      b.src.start(b.startAt)
+      started = true
+    }
+    osc.connect(g)
+    g.connect(out)
+    osc.start(t)
+    started = true
+    osc.stop(t + params.snapDecaySec * 4)
+  } catch (e) {
+    if (started) throw new SynthPartialPlaybackError(e)
+    throw e
   }
-  osc.connect(g)
-  g.connect(out)
-  osc.start(t)
-  osc.stop(t + params.snapDecaySec * 4)
 }

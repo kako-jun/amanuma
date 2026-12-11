@@ -10,6 +10,7 @@ import {
   glassLandParams,
   playGlassCrack,
   playGlassLand,
+  SynthPartialPlaybackError,
   type GlassCrackParams,
   type GlassLandParams,
   type RandFn,
@@ -325,6 +326,10 @@ class RecordingAudioContext {
   bufferSources: RecSrc[] = []
   filters: RecFilter[] = []
   buffers: { data: Float32Array; length: number }[] = []
+  /** この index の osc の start() を投げさせる (開始フェーズ失敗の再現)。 */
+  oscStartThrowIndex: number | null = null
+  /** この index の buffer source の start() を投げさせる。 */
+  srcStartThrowIndex: number | null = null
   resume(): Promise<void> {
     return Promise.resolve()
   }
@@ -345,23 +350,33 @@ class RecordingAudioContext {
     return node
   }
   createOscillator(): RecOsc {
+    const idx = this.oscillators.length
     const node: RecOsc = {
       kind: 'osc',
       type: 'sine',
       frequency: { value: 0 },
       connect: vi.fn(),
-      start: vi.fn(),
+      start: vi.fn(() => {
+        if (this.oscStartThrowIndex === idx) {
+          throw new Error('oscillator start failed')
+        }
+      }),
       stop: vi.fn(),
     }
     this.oscillators.push(node)
     return node
   }
   createBufferSource(): RecSrc {
+    const idx = this.bufferSources.length
     const node: RecSrc = {
       kind: 'src',
       buffer: null,
       connect: vi.fn(),
-      start: vi.fn(),
+      start: vi.fn(() => {
+        if (this.srcStartThrowIndex === idx) {
+          throw new Error('buffer source start failed')
+        }
+      }),
     }
     this.bufferSources.push(node)
     return node
@@ -515,6 +530,36 @@ describe('playGlassLand 再生層 (#106)', () => {
     expect(ctx.bufferSources).toHaveLength(0)
   })
 
+  it('観点9d: 後続ボイスの start() 失敗は SynthPartialPlaybackError になる (開始済みと区別できる)', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.oscStartThrowIndex = 1 // 主打撃 2 本目で失敗させる
+    const params = glassLandParams(() => 0)
+    let caught: unknown = null
+    try {
+      playGlassLand(asCtx(ctx), params, 1, () => 0.5)
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBeInstanceOf(SynthPartialPlaybackError)
+    // 1 本目は既に鳴り始めている (だからフォールバック禁止)。
+    expect(ctx.oscillators[0].start).toHaveBeenCalledTimes(1)
+    expect(ctx.oscillators[1].start).toHaveBeenCalledTimes(1)
+  })
+
+  it('観点9e: 最初のボイスの start() 失敗は通常エラー (何も鳴っていないのでフォールバック可)', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.oscStartThrowIndex = 0
+    const params = glassLandParams(() => 0)
+    let caught: unknown = null
+    try {
+      playGlassLand(asCtx(ctx), params, 1, () => 0.5)
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBeInstanceOf(Error)
+    expect(caught).not.toBeInstanceOf(SynthPartialPlaybackError)
+  })
+
   it('観点11 (land): currentTime = 12.5 のとき全 start/stop が 12.5 オフセットされる', () => {
     const ctx = new RecordingAudioContext()
     ctx.currentTime = 12.5
@@ -601,6 +646,22 @@ describe('playGlassCrack 再生層 (#106)', () => {
     for (const src of ctx.bufferSources) {
       expect(src.start).not.toHaveBeenCalled()
     }
+  })
+
+  it('観点10c (crack): 追随バーストの start() 失敗は SynthPartialPlaybackError になる', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.srcStartThrowIndex = 1 // 追随バーストで失敗させる
+    const params = glassCrackParams(() => 0)
+    let caught: unknown = null
+    try {
+      playGlassCrack(asCtx(ctx), params, 1, () => 0.5)
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBeInstanceOf(SynthPartialPlaybackError)
+    // 主バーストは既に鳴り始めている。
+    expect(ctx.bufferSources[0].start).toHaveBeenCalledTimes(1)
+    expect(ctx.bufferSources[1].start).toHaveBeenCalledTimes(1)
   })
 
   it('観点11 (crack): currentTime = 12.5 のとき全 start/stop が 12.5 オフセットされる', () => {
