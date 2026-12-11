@@ -4998,3 +4998,300 @@ describe('PlayerBoard の着水音の追加観点 (Issue #131)', () => {
     expect(splashSfxCount(playA)).toBe(1)
   })
 })
+
+/**
+ * ピース崩壊の残り観点 (Issue #143 テスト設計パス)。
+ *
+ * DS143-01 / 02 (架かりドミノの消去成立 / 不成立) と HD-M1 (L の
+ * 自然着地・ハードドロップ一致) で固定済みの観点は再掲しない。
+ * ここでは完全支持ドミノ、架かりドミノでの経路一致とスポーン順序、
+ * 水面ルールの settle 後判定、保留お邪魔との非干渉、消去なし settle の
+ * 簿記 (chainCount / score / お邪魔送信量 / スポーン回数) を固定する。
+ */
+describe('PlayerBoard のピース崩壊 (Issue #143 追加観点)', () => {
+  let pb: PlayerBoard | null = null
+  let pb2: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    if (pb2 && !pb2.destroyed) pb2.destroy()
+    pb = null
+    pb2 = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  async function waitForCondition(cond: () => boolean): Promise<void> {
+    const deadline = Date.now() + 5000
+    while (!cond()) {
+      if (Date.now() > deadline) {
+        throw new Error('waitForCondition: 条件が満たされなかった')
+      }
+      await wait(5)
+    }
+  }
+
+  function boardWith(
+    state: GameState,
+    callbacks: {
+      onGameOver?: () => void
+      onChain?: (clearedCount: number, chainLevel: number) => void
+    } = {}
+  ): PlayerBoard {
+    const board = new PlayerBoard(callbacks, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    board.initWithState(state)
+    pb = board
+    return board
+  }
+
+  it('DS143-03 (観点 3b): 段差のあるスタックに完全支持されたドミノは動かず、消去なしで次スポーンが通常通り来る', async () => {
+    const state = freshState()
+    // col1 は top row 5、col2 は top row 6 の段差スタック。
+    for (let r = 5; r < 10; r++) state.board[r][1] = 6
+    for (let r = 6; r < 10; r++) state.board[r][2] = 6
+    // 段差に沿った形のドミノ: 着地行 4 で (4,1) は col1 の支持に、
+    // (5,2) は col2 の支持に、それぞれ直接接地する。
+    state.fallingBlock = {
+      value: 2,
+      col: 1,
+      row: 0,
+      velocity: 5,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 1, dRow: 1 },
+      ],
+    }
+    const board = boardWith(state)
+    board.tryHardDrop()
+    await waitForCondition(() => state.fallingBlock !== null)
+
+    // 両セルともロック位置のまま (settle で動いていない)。
+    expect(state.board[4][1]).toBe(2)
+    expect(state.board[5][2]).toBe(3)
+    expect(state.score).toBe(0)
+    expect(state.chainCount).toBe(0)
+    expect(state.status).toBe('playing')
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+  })
+
+  it('DS143-04 (観点 7f): 架かりドミノは自然着地とハードドロップで最終盤面・スコア・連鎖数が一致し、スポーンは settle + 判定の後でのみ来る', async () => {
+    const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
+
+    // col2 のスタック (rows 6-9 = 6) に架かる横ドミノ。6 は (5,2) に
+    // 接地し、4 は空の col3 の上 (5,3) に浮いてロックされる。
+    // 4 は (9,3) へ落ちて (9,4) の 3 と 4+3=7 で消える。
+    function fixture(): GameState {
+      const state = freshState()
+      for (let r = 6; r < 10; r++) state.board[r][2] = 6
+      state.board[9][4] = 3
+      state.fallingBlock = {
+        value: 6,
+        col: 2,
+        row: 5.5,
+        velocity: 5,
+        cells: [
+          { value: 6, dCol: 0, dRow: 0 },
+          { value: 4, dCol: 1, dRow: 0 },
+        ],
+      }
+      return state
+    }
+
+    // 自然着地。
+    const naturalState = fixture()
+    const naturalOnChain = vi.fn()
+    const natural = boardWith(naturalState, { onChain: naturalOnChain })
+    natural.update(ticker(16))
+    // ロック直後の同期時点: スポーンはまだ無く、判定もまだ始まらない
+    // (4 は接地位置 (9,3) に到達していない)。
+    expect(naturalState.fallingBlock).toBeNull()
+    expect(naturalState.score).toBe(0)
+    expect(naturalState.board[9][3]).toBeNull()
+    await waitForCondition(() => naturalState.fallingBlock !== null)
+    const naturalLandCalls = onLand.mock.calls.length
+
+    // ハードドロップ。
+    const dropState = fixture()
+    const dropOnChain = vi.fn()
+    pb2 = new PlayerBoard({ onChain: dropOnChain }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb2.initWithState(dropState)
+    pb2.tryHardDrop()
+    expect(dropState.fallingBlock).toBeNull()
+    expect(dropState.score).toBe(0)
+    expect(dropState.board[9][3]).toBeNull()
+    await waitForCondition(() => dropState.fallingBlock !== null)
+
+    // 両経路で最終状態が一致する。
+    expect(dropState.board).toEqual(naturalState.board)
+    expect(dropState.score).toBe(naturalState.score)
+    expect(dropState.score).toBe(70) // 2 セル消去 ×10 + 1 連鎖 ×50。
+    expect(dropState.chainCount).toBe(naturalState.chainCount)
+    expect(dropState.chainCount).toBe(1)
+    // 消去ステップの通知と着地演出は両経路ともちょうど 1 回ずつ。
+    expect(naturalOnChain).toHaveBeenCalledTimes(1)
+    expect(dropOnChain).toHaveBeenCalledTimes(1)
+    expect(naturalLandCalls).toBe(1)
+    expect(onLand.mock.calls.length).toBe(2)
+    // 接地していた 6 は残り、落ちた 4 と相手の 3 は消えている。
+    expect(naturalState.board[5][2]).toBe(6)
+    expect(naturalState.board[9][3]).toBeNull()
+    expect(naturalState.board[9][4]).toBeNull()
+  })
+
+  it('DS143-05 (観点 6d-i): はみ出しセルが settle で盤内へ沈めば水面ルールは発動せず、プレイが続く', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // col1 は row 1 から満杯気味 (top row 1)。col0 は空。
+    for (let r = 1; r < 10; r++) state.board[r][1] = 6
+    // 着地行は col1 基準の -1: (0,-1) と (0,0) の縦 2 セルと、(0,1) の足。
+    // ロック直後は (0,0)=3 と (0,1)=4 で横 3+4=7 が見えるが判定は
+    // settle 後であり、縦 2 セルが col0 の床へ落ちるため消去にも
+    // 水面ルールにもならない。
+    state.fallingBlock = {
+      value: 2,
+      col: 0,
+      row: -1,
+      velocity: 5,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 4, dCol: 1, dRow: 1 },
+      ],
+    }
+    const board = boardWith(state, { onGameOver })
+    board.tryHardDrop()
+    await waitForCondition(() => state.fallingBlock !== null)
+
+    expect(onGameOver).not.toHaveBeenCalled()
+    expect(state.status).toBe('playing')
+    // はみ出しは解消し、縦 2 セルは col0 の床に順序を保って接地した。
+    expect(state.overflowCells ?? []).toEqual([])
+    expect(state.board[8][0]).toBe(2)
+    expect(state.board[9][0]).toBe(3)
+    // 足セルは col1 の支持の上に接地したまま。
+    expect(state.board[0][1]).toBe(4)
+    expect(state.score).toBe(0)
+  })
+
+  it('DS143-06 (観点 6d-ii): settle 後もはみ出しが残れば gameover がちょうど 1 回だけ確定する', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // col1 は完全な満杯列。col0 は空。
+    for (let r = 0; r < 10; r++) state.board[r][1] = 6
+    // 着地行は col1 基準の -2: col0 の縦 2 セルは settle で盤内へ
+    // 沈むが、col1 の足セルは満杯列の上のはみ出しとして残る。
+    state.fallingBlock = {
+      value: 2,
+      col: 0,
+      row: -2,
+      velocity: 5,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 4, dCol: 1, dRow: 1 },
+      ],
+    }
+    const board = boardWith(state, { onGameOver })
+    board.tryHardDrop()
+    await waitForCondition(() => state.status === 'gameover')
+
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+    // settle 自体は完走している (col0 の 2 セルは床に接地)。
+    expect(state.board[8][0]).toBe(2)
+    expect(state.board[9][0]).toBe(3)
+    // 残ったはみ出しだけが gameover の根拠として保持される。
+    expect(state.overflowCells).toEqual([{ value: 4, col: 1, row: -1 }])
+    expect(state.fallingBlock).toBeNull()
+    // 確定後の update でも gameover は再発火しない。
+    board.update(ticker(16))
+    board.update(ticker(16))
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+  })
+
+  it('DS143-07 (観点 6c): 保留お邪魔は支持にならず settle もされず、ターン境界で初めて盤面へ落ちる', async () => {
+    const state = freshState()
+    for (let r = 5; r < 10; r++) state.board[r][2] = 4
+    state.board[9][3] = 6
+    // 横ドミノ (2, 4): 2 は (4,2) に接地し、4 は col3 の上 (4,3) に
+    // 浮いてロックされ、(8,3) へ落ちる。
+    state.fallingBlock = {
+      value: 2,
+      col: 2,
+      row: 0,
+      velocity: 5,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 4, dCol: 1, dRow: 0 },
+      ],
+    }
+    const board = boardWith(state)
+    board.garbageReceived(2)
+    // rng = () => 0 で値は 1。保留中は盤面に現れない。
+    expect(board.getPendingGarbageIn()).toEqual([1, 1])
+    expect(state.board[9][0]).toBeNull()
+
+    board.tryHardDrop()
+    // ロック + settle 開始の同期時点でも、お邪魔は盤面に落ちていない。
+    expect(board.getPendingGarbageIn()).toHaveLength(2)
+    expect(state.board[9][0]).toBeNull()
+
+    await waitForCondition(() => state.fallingBlock !== null)
+    // ターン境界で初めて各列の最下段へ落ち、キューは空になる。
+    expect(state.board[9][0]).toBe(1)
+    expect(state.board[9][1]).toBe(1)
+    expect(board.getPendingGarbageIn()).toHaveLength(0)
+    // 4 は保留お邪魔を支持として扱わず、col3 のスタック上へ接地した。
+    expect(state.board[8][3]).toBe(4)
+    expect(state.board[4][2]).toBe(2)
+    expect(state.status).toBe('playing')
+  })
+
+  it('DS143-08 (観点 7j): 消去なし settle の簿記 — chainCount は 0 に戻り、score と送信量は不変で、次スポーンはちょうど 1 回', async () => {
+    const state = freshState()
+    for (let r = 5; r < 10; r++) state.board[r][2] = 6
+    state.board[9][3] = 6
+    // 前ターンの残値を持たせ、連鎖解決でリセットされることを見る。
+    state.chainCount = 3
+    state.score = 100
+    // DS143-02 と同じ「接地後に崩れる」ドミノ (消去なし)。
+    state.fallingBlock = {
+      value: 3,
+      col: 2,
+      row: 0,
+      velocity: 5,
+      cells: [
+        { value: 3, dCol: 0, dRow: 0 },
+        { value: 4, dCol: 1, dRow: 0 },
+      ],
+    }
+    const headPiece = state.nextBlocks[0]
+    const secondPiece = state.nextBlocks[1]
+    const onChain = vi.fn()
+    const board = boardWith(state, { onChain })
+    board.tryHardDrop()
+    await waitForCondition(() => state.fallingBlock !== null)
+
+    expect(onChain).not.toHaveBeenCalled()
+    expect(state.chainCount).toBe(0)
+    expect(state.score).toBe(100)
+    expect(getPending(board)).toBe(0)
+    // スポーンはちょうど 1 回: キューの先頭ピースが落ちてきて、
+    // キューは 1 つだけ進んでいる。
+    expect(state.fallingBlock?.cells).toEqual(headPiece.cells)
+    expect(state.nextBlocks[0]).toBe(secondPiece)
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+    expect(state.status).toBe('playing')
+  })
+})
