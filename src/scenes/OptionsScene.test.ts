@@ -313,7 +313,8 @@ describe('OptionsScene', () => {
     const sm = new SoundManager()
     const { scene } = makeScene({ soundManager: sm, attach: true })
 
-    // KeyboardManager はリピートを抑止しないため、長押しで confirm が
+    // KeyboardManager は confirm についてはリピートを抑止しないため
+    // (drop / hardDrop のリピートは Issue #129 で抑止)、長押しで confirm が
     // 3 回発火すればミュートも 3 回反転する (奇数回 = 反転したまま)。
     fireRepeat('Enter', 3)
     expect(sm.isMuted()).toBe(true)

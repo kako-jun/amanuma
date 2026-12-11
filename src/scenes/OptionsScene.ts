@@ -168,7 +168,8 @@ export class OptionsScene extends Container {
    * - confirm (Enter / Space) → サウンド切替
    *
    * 長押しのオートリピートについて (現行仕様): KeyboardManager は
-   * keydown のリピートを素通しする既存設計 (他シーンも同じ前提) のため、
+   * confirm / cancel 等については keydown のリピートを素通しする
+   * 既存設計のため (drop / hardDrop のリピートは Issue #129 で抑止)、
    * Enter / Space を長押しすると confirm がリピート回数分発火し、
    * ミュートもその回数分反転する。これは現行仕様として固定する。
    */
