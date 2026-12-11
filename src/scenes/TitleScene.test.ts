@@ -951,3 +951,112 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     expect(fakeMask.width).toBeCloseTo(100 * (292 / 200) * 1.08, 10)
   })
 })
+
+/**
+ * 「つづきから」行のテスト (Issue #133)。
+ *
+ * - 既定 (セーブなし相当) では行は非表示で、タップ / C キーでも発火しない。
+ * - setContinueAvailable(true) でメイン段にだけ行が現れ、タップ / C キーで
+ *   onContinue が発火する。選択段では行は隠れる。
+ * - 行の位置はメイン段先頭行の 1 行上 (同じ行ピッチ)、メイン段 4 行の
+ *   配置は変わらない。
+ */
+describe('TitleScene の「つづきから」行 (Issue #133)', () => {
+  let keyboard: KeyboardManager
+  let scene: TitleScene
+  let continued: number
+  let unsub: () => void
+
+  beforeEach(() => {
+    continued = 0
+    scene = new TitleScene(
+      () => undefined,
+      null,
+      null,
+      () => {
+        continued++
+      }
+    )
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene.attachInputs(keyboard)
+  })
+
+  afterEach(() => {
+    unsub()
+    keyboard.detach()
+    if (!scene.destroyed) scene.destroy()
+  })
+
+  function fire(key: string): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    )
+  }
+
+  function continueText(): Text {
+    const t = scene.children.find(
+      c => c instanceof Text && c.text === 'つづきから'
+    )
+    if (!t) throw new Error('「つづきから」行が見つからない')
+    return t as Text
+  }
+
+  it('T133-01: 既定では「つづきから」行は非表示で、タップ / C キーでも発火しない', () => {
+    expect(scene.getContinueAvailable()).toBe(false)
+    expect(continueText().visible).toBe(false)
+    continueText().emit('pointertap', {} as FederatedPointerEvent)
+    fire('c')
+    expect(continued).toBe(0)
+  })
+
+  it('T133-02: setContinueAvailable(true) で行が現れ、タップで onContinue が発火する', () => {
+    scene.setContinueAvailable(true)
+    expect(scene.getContinueAvailable()).toBe(true)
+    expect(continueText().visible).toBe(true)
+    continueText().emit('pointertap', {} as FederatedPointerEvent)
+    expect(continued).toBe(1)
+  })
+
+  it('T133-03: C キーでも onContinue が発火する (キーボード経路)', () => {
+    scene.setContinueAvailable(true)
+    fire('c')
+    expect(continued).toBe(1)
+  })
+
+  it('T133-04: 「つづきから」行はメイン段先頭の 1 行上で、メイン段 4 行の配置は不変', () => {
+    scene.setContinueAvailable(true)
+    // landscape: メニュー先頭 186、行ピッチ 42 → つづきからは 144。
+    expect(continueText().y).toBe(144)
+    const mainYs = scene.children
+      .filter(
+        (c): c is Text =>
+          c instanceof Text &&
+          ['シングル', '対戦', '設定', '終了'].includes(c.text)
+      )
+      .map(c => c.y)
+      .sort((a, b) => a - b)
+    expect(mainYs).toEqual([186, 228, 270, 312])
+    // portrait でも同じ規則 (先頭 180、ピッチ 46 → 134)。
+    scene.applyLayout(420, 740)
+    expect(continueText().y).toBe(134)
+  })
+
+  it('T133-05: 選択段では「つづきから」行は隠れ、メイン段へ戻ると再び現れる', () => {
+    scene.setContinueAvailable(true)
+    fire('1') // シングルの選択段へ
+    expect(scene.getStage()).toBe('setup')
+    expect(continueText().visible).toBe(false)
+    fire('Escape') // メイン段へもどる
+    expect(scene.getStage()).toBe('main')
+    expect(continueText().visible).toBe(true)
+  })
+
+  it('T133-06: setContinueAvailable(false) で行が消え、発火もしなくなる', () => {
+    scene.setContinueAvailable(true)
+    scene.setContinueAvailable(false)
+    expect(continueText().visible).toBe(false)
+    fire('c')
+    expect(continued).toBe(0)
+  })
+})

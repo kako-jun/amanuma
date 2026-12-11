@@ -17,6 +17,9 @@
  *   1          → 'select1'        (Issue #21: タイトル画面で「シングル」)
  *   2          → 'select2'        (Issue #21: タイトル画面で「対戦」)
  *   3          → 'select3'        (Issue #85: タイトル画面で「設定」)
+ *   c / C      → 'selectContinue' (Issue #133: タイトル画面で「つづきから」。数字キーは
+ *                                  1〜3 が選択用、4 以降は空間マッピング (左/右) に割当済みのため、
+ *                                  Continue の頭文字 c を使う。タイトル以外では無視される)
  *   4 / 7      → 'left'           (Issue #84: テンキー配置の空間マッピングを数字キーにも適用。
  *   6 / 9      → 'right'           2 は select2 と衝突するため割り当てない。5 は中央 = 無アクション)
  *   8          → 'hardDrop'
@@ -45,6 +48,7 @@ export type KeyboardCommand =
   | 'select1'
   | 'select2'
   | 'select3'
+  | 'selectContinue'
   | 'cancel'
   | 'confirm'
   | 'mute'
@@ -152,6 +156,9 @@ export class KeyboardManager {
         return 'select2'
       case '3':
         return 'select3'
+      case 'c':
+      case 'C':
+        return 'selectContinue'
       // 数字キー側の空間マッピング (Issue #84)。2 は select2 と衝突するため
       // 割り当てず、5 は中央 = 無アクション (未対応のまま)。
       case '4':
