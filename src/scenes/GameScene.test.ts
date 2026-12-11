@@ -1259,3 +1259,131 @@ describe('GameScene の復元ラウンドトリップ (TC133, Issue #133)', () =
     expect(scene.getState()).toEqual(original)
   })
 })
+
+/**
+ * GameScene の回転配線 (Issue #110 / #142)。
+ *
+ * 実 TouchManager の 2 本指ひねりが GameScene.attachInputs 経由で
+ * 落下中ピースへ届くこと (CW / CCW 両方向) と、ポーズ中はコマンドが
+ * 発火しても PlayerBoard.tryRotate で拒否されピースが変わらないことを
+ * 固定する (VS-R1b と同じ実ジェスチャ経路)。
+ */
+describe('GameScene の回転配線 (Issue #142)', () => {
+  let scene: GameScene | null = null
+  let touch: TouchManager | null = null
+  let canvas: HTMLCanvasElement | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (touch) touch.detach()
+    touch = null
+    if (canvas) canvas.remove()
+    canvas = null
+    if (scene) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  /** L ピースが水中落下中の局面を作り、実 TouchManager を配線する。 */
+  function setupScene(): GameState {
+    const state = freshState()
+    state.fallingBlock = {
+      value: 2,
+      col: 2,
+      row: 3.5,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 4, dCol: 1, dRow: 1 },
+      ],
+    }
+    scene = new GameScene(null)
+    scene.initWithState(state)
+    canvas = document.createElement('canvas')
+    canvas.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+    document.body.appendChild(canvas)
+    touch = new TouchManager()
+    touch.attach(canvas)
+    unsub = scene.attachInputs(null, touch)
+    return state
+  }
+
+  function firePointer(
+    type: 'pointerdown' | 'pointermove' | 'pointerup',
+    pointerId: number,
+    x: number,
+    y: number
+  ): void {
+    canvas!.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId,
+        clientX: x,
+        clientY: y,
+      })
+    )
+  }
+
+  /** pointer1=(100,300) 中心・半径 100 のひねりを合計 ±50° 流す。 */
+  function twist(totalDegSteps: number[]): void {
+    firePointer('pointerdown', 1, 100, 300)
+    firePointer('pointerdown', 2, 200, 300)
+    for (const deg of totalDegSteps) {
+      const rad = (deg * Math.PI) / 180
+      firePointer(
+        'pointermove',
+        2,
+        100 + 100 * Math.cos(rad),
+        300 + 100 * Math.sin(rad)
+      )
+    }
+    firePointer('pointerup', 2, 100, 300)
+    firePointer('pointerup', 1, 100, 300)
+  }
+
+  function offsetPairs(state: GameState): string[] {
+    return (state.fallingBlock?.cells ?? []).map(c => `${c.dCol},${c.dRow}`)
+  }
+
+  it('GS-R1: 実 TouchManager の +50° ひねりで L ピースが CW 写像になり、アンカー列は不変', () => {
+    const state = setupScene()
+    twist([10, 20, 30, 40, 50])
+    expect(offsetPairs(state)).toEqual(['0,0', '-1,0', '-1,1'])
+    expect(state.fallingBlock?.col).toBe(2)
+  })
+
+  it('GS-R2: 実 TouchManager の -50° ひねりで L ピースが CCW 写像になる', () => {
+    const state = setupScene()
+    twist([-10, -20, -30, -40, -50])
+    // piece.ts rotateCells の CCW 写像: (dCol,dRow) → (dRow,-dCol)。
+    expect(offsetPairs(state)).toEqual(['0,0', '1,0', '1,-1'])
+    expect(state.fallingBlock?.col).toBe(2)
+  })
+
+  it('INT-R1: ポーズ中は +50° ひねりのコマンドが届いてもピースのオフセットは不変 (拒否は PlayerBoard.tryRotate)', () => {
+    const state = setupScene()
+    scene!.board.togglePause()
+    expect(state.status).toBe('paused')
+    const before = JSON.stringify(state.fallingBlock)
+    twist([10, 20, 30, 40, 50])
+    expect(offsetPairs(state)).toEqual(['0,0', '0,1', '1,1'])
+    expect(JSON.stringify(state.fallingBlock)).toBe(before)
+  })
+})
