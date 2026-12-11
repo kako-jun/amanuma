@@ -3238,7 +3238,9 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
  *   nextBlocks の直接書き換えではなく、本物の spawnNextBlock を駆動する。
  *   直接書き換えは「スポーンでない書き換え」として飛行しないことも
  *   C3 が固定する。
- * - 到達点は毎フレーム、落下ブロックの現在の列で注入し直される
+ * - 到達点は毎フレーム、レンダラが落下ブロックを実際に描く位置
+ *   (バネ追随 + sin 横揺れ込み、レビュー S-1) で注入し直される。
+ *   描画位置がまだ無いスポーン直後のフレームだけ論理位置から導く
  *   (レビュー should-1、C11)。
  */
 interface PlayerBoard103Internals {
@@ -3416,11 +3418,37 @@ describe('PlayerBoard の Next 飛行連携 (Issue #103)', () => {
     pb.tryMove(1)
     expect(pb.getState()?.fallingBlock?.col).toBe(3)
     pb.update(ticker103(16))
-    // 到達点は新しい列 (col 3) を指し、飛行は継続している。
-    expect((panel as unknown as Panel103Internals).spawnPose.x).toBe(
-      3 * CELL_SIZE - (state.cols * CELL_SIZE + 12)
-    )
+    // 到達点はレンダラの描画位置から導かれる (レビュー S-1) ため、
+    // 移動直後のフレームではまだ前フレームに描かれた列 (col 2) の
+    // 描画位置 (sin 横揺れ ±2.4px 込み) を指す。論理列へ即座に跳ぶ
+    // ことはない (旧・論理位置導出の期待値から変更)。
+    const poseAfterMove = (panel as unknown as Panel103Internals).spawnPose
+    expect(
+      Math.abs(
+        poseAfterMove.x - (2 * CELL_SIZE - (state.cols * CELL_SIZE + 12))
+      )
+    ).toBeLessThanOrEqual(2.4 + 0.01)
     expect(suppressedOf(pb)).toBe(true)
+    // 到達点は、その時点でレンダラが実際に描いている位置そのものと
+    // 一致する (S-1 の契約)。描画位置はバネで新しい列へ寄っていく
+    // ため、到達点もそれに追随してリターゲットされる (should-1) が、
+    // レンダラの時刻は実時間 (performance.now) でテスト内の連続
+    // update では dt がほぼ 0 になるため、ここでは「描画位置との
+    // 一致」までを固定し、列への収束そのものは固定しない。
+    const renderer = pb103(pb).renderer
+    if (!renderer) throw new Error('renderer が初期化されていない')
+    const drawn = renderer.fallingBlockDrawnPosition
+    expect(drawn).not.toBeNull()
+    expect(
+      Math.abs(
+        poseAfterMove.x +
+          (state.cols * CELL_SIZE + 12) -
+          (drawn?.x ?? Number.NaN)
+      )
+    ).toBeLessThan(1)
+    expect(Math.abs(poseAfterMove.y - (drawn?.y ?? Number.NaN))).toBeLessThan(
+      1
+    )
     pb.update(ticker103(300))
     expect(suppressedOf(pb)).toBe(false)
   })
