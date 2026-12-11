@@ -195,7 +195,6 @@ interface FallingVisualView {
 interface CellVisualView {
   x: number
   y: number
-  squash: number
 }
 interface BoardRendererInternals {
   fallingVisual: FallingVisualView | null
@@ -372,7 +371,7 @@ describe('BoardRenderer のポップバック回帰 (Issue #68)', () => {
     renderer.destroy({ children: true })
   })
 
-  it('E7: 横移動してから着地しても、着地セルは falling の描画位置と沈み込みを引き継ぐ', () => {
+  it('E7: 横移動してから着地しても、着地セルは falling の描画位置を引き継ぐ', () => {
     const clock = makeClock()
     const state = emptyState()
     const fallingA: FallingBlock = { value: 3, col: 2, row: 8.6, velocity: 0 }
@@ -406,9 +405,9 @@ describe('BoardRenderer のポップバック回帰 (Issue #68)', () => {
     expect(Math.abs(cell!.y - fallingY)).toBeLessThan(5)
     expect(cell!.x).toBeGreaterThan(90)
     expect(cell!.x).toBeLessThan(120)
-    // 沈み込みの引き継ぎ: SPAWN_SQUASH (0.26) を 1 ステップ進めた値
-    // (≈0.239)。フォールバック (0.26*0.7 → ≈0.167) ではないこと。
-    expect(cell!.squash).toBeGreaterThan(0.22)
+    // Issue #106: 着地スクアッシュは撤去されたため、visual に変形量は
+    // 存在しない (硬いガラスは潰れない)。
+    expect(cell).not.toHaveProperty('squash')
 
     renderer.destroy({ children: true })
   })
@@ -445,9 +444,8 @@ describe('BoardRenderer のポップバック回帰 (Issue #68)', () => {
     expect(Math.abs(cell!.y - fallingY)).toBeLessThan(5)
     expect(cell!.x).toBeGreaterThan(90)
     expect(cell!.x).toBeLessThan(120)
-    // 沈み込みの引き継ぎ: SPAWN_SQUASH (0.26) を 1 ステップ進めた値
-    // (≈0.239)。フォールバック (0.26*0.7 → ≈0.167) ではないこと。
-    expect(cell!.squash).toBeGreaterThan(0.22)
+    // Issue #106: 着地スクアッシュは撤去済み (変形量を持たない)。
+    expect(cell).not.toHaveProperty('squash')
 
     renderer.destroy({ children: true })
   })

@@ -13,8 +13,9 @@
  * v2 ビジュアル: 盤面の背景・枠線は写実プレート (BeakerPlate) が担うため
  * ここでは描かない。本クラスは「単純な図形のブロック」を、p5.js 的な
  * なめらかな動きでプレートの上に乗せることに専念する:
- * - 論理位置 → 描画位置をバネ (spring) で補間し、着地でわずかに
- *   スクアッシュして沈み込む (オーバーシュート付きで有機的に止まる)
+ * - 論理位置 → 描画位置をバネ (spring) で補間する。ブロックは硬い
+ *   ガラスなので、着地時のスクアッシュ (縦つぶれ変形) は付けない
+ *   (Issue #106)。沈み込みは位置バネの追随だけで表現する
  * - 落下中ブロックは水の中を sin でゆらゆら揺れ、薄い残像を引く
  * - 消去されたブロックは即座に消さず、ゴーストが浮き上がりながら
  *   溶けるようにフェードする (BoardEffects の上昇泡と重なる)。
@@ -86,11 +87,6 @@ const SHAKE_FREQ_HZ = 12 // 12Hz ≈ 0.6 秒で 7 周期、減衰と相まって
 const SPRING_K = 210
 /** 位置バネの減衰比。1 未満でわずかに行き過ぎてから沈み込む。 */
 const SPRING_DAMPING = 0.82
-/** スクアッシュバネ。着地の「むにっ」を作る。減衰比低めで 1〜2 回揺れる。 */
-const SQUASH_K = 320
-const SQUASH_DAMPING = 0.42
-/** 生成直後のスクアッシュ量 (縦につぶれた状態から復元する)。 */
-const SPAWN_SQUASH = 0.26
 /** 落下中ブロックの横揺れ振幅 [px] と角速度 [rad/ms]。 */
 const FALLING_SWAY_PX = 2.4
 const FALLING_SWAY_SPEED = 0.0018
@@ -171,9 +167,6 @@ interface CellVisual {
   y: number
   vx: number
   vy: number
-  /** スクアッシュ量 (0 = 無変形, 正 = 縦つぶれ)。バネで 0 へ戻る。 */
-  squash: number
-  vSquash: number
   /** 漂いの位相 (セルごとにずらす)。 */
   phase: number
 }
@@ -526,23 +519,9 @@ export class BoardRenderer extends Container {
             SPRING_DAMPING,
             dtSec
           )
-          ;[visual.squash, visual.vSquash] = springStep(
-            visual.squash,
-            visual.vSquash,
-            0,
-            SQUASH_K,
-            SQUASH_DAMPING,
-            dtSec
-          )
         }
         const drift = Math.sin(nowMs * 0.0011 + visual.phase) * SETTLED_DRIFT_PX
-        this.drawBlock(
-          visual.x + drift,
-          visual.y,
-          visual.squash,
-          cell,
-          textIndex
-        )
+        this.drawBlock(visual.x + drift, visual.y, cell, textIndex)
         textIndex++
       }
     }
@@ -559,7 +538,6 @@ export class BoardRenderer extends Container {
       this.drawBlock(
         col * cellSize,
         row * cellSize,
-        0,
         this.pendingGarbage[i],
         textIndex
       )
@@ -600,23 +578,9 @@ export class BoardRenderer extends Container {
           SPRING_DAMPING,
           dtSec
         )
-        ;[visual.squash, visual.vSquash] = springStep(
-          visual.squash,
-          visual.vSquash,
-          0,
-          SQUASH_K,
-          SQUASH_DAMPING,
-          dtSec
-        )
       }
       const drift = Math.sin(nowMs * 0.0011 + visual.phase) * SETTLED_DRIFT_PX
-      this.drawBlock(
-        visual.x + drift,
-        visual.y,
-        visual.squash,
-        overflow.value,
-        textIndex
-      )
+      this.drawBlock(visual.x + drift, visual.y, overflow.value, textIndex)
       textIndex++
     }
 
@@ -680,7 +644,7 @@ export class BoardRenderer extends Container {
         const h = fv.history[idx]
         this.drawBlockShape(h.x, h.y, cellSize, falling.value, TRAIL_ALPHAS[i])
       }
-      this.drawBlock(fv.x + sway, fv.y, 0, falling.value, textIndex)
+      this.drawBlock(fv.x + sway, fv.y, falling.value, textIndex)
       textIndex++
     } else {
       // 着地したブロックの補間引き継ぎ (spawnCellVisual) は、この draw の
@@ -1002,7 +966,7 @@ export class BoardRenderer extends Container {
    * - 直前まで落下中だったブロックが同じ列にいれば、その描画位置と
    *   速度を引き継ぐ (着地が「カクッ」と止まらず沈み込む)。
    * - それ以外 (連鎖落下・初期配置) は少し上からバネで落ち着かせる。
-   * いずれも生成直後はスクアッシュを付け、復元バネで有機的に止まる。
+   * 変形 (スクアッシュ) は付けない: 硬いガラスは潰れない (Issue #106)。
    */
   private spawnCellVisual(
     col: number,
@@ -1029,8 +993,6 @@ export class BoardRenderer extends Container {
         y: fv.y,
         vx: fv.vx,
         vy: fv.vy,
-        squash: SPAWN_SQUASH,
-        vSquash: 0,
         phase: col * 2.39 + targetY * 0.013,
       }
     }
@@ -1039,8 +1001,6 @@ export class BoardRenderer extends Container {
       y: targetY - 14,
       vx: 0,
       vy: 0,
-      squash: SPAWN_SQUASH * 0.7,
-      vSquash: 0,
       phase: col * 2.39 + targetY * 0.013,
     }
   }
@@ -1112,13 +1072,13 @@ export class BoardRenderer extends Container {
   }
 
   /**
-   * 単一ブロックを描画する。(x, y) はセル左上、squash は縦つぶれ量。
-   * スクアッシュは下端を基準に効かせる (着地で底に沈む見え方)。
+   * 単一ブロックを描画する。(x, y) はセル左上。
+   * ブロックは変形しない (硬いガラス、Issue #106)。動きは位置の
+   * バネ補間だけで表現し、形は常に正方形のままにする。
    */
   private drawBlock(
     x: number,
     y: number,
-    squash: number,
     value: BlockValue,
     textIndex: number
   ): void {
@@ -1131,15 +1091,15 @@ export class BoardRenderer extends Container {
     const pad = 0.75
     const radius = 8
     const innerSize = cellSize - pad * 2
-    const w = innerSize * (1 + squash * 0.55)
-    const h = innerSize * (1 - squash)
+    const w = innerSize
+    const h = innerSize
     const drawX = x + cellSize / 2 - w / 2
-    const drawY = y + pad + innerSize - h
+    const drawY = y + pad
 
     // v3: ガラススプライトが使える場合は、事前レンダリング済みの
     // 半透明ガラスサイコロテクスチャ (数字のエンボス込み) で表示する。
     // テクスチャ内での本体の占有率 (46.5/48) に合わせて拡縮し、
-    // 本体の下端中心をアンカーにしてスクアッシュを底基準で効かせる。
+    // 本体の下端中心をアンカーにする。
     const texture = this.useGlass ? getGlassBlockTexture(value) : null
     if (texture) {
       const sprite = this.nextSprite()
@@ -1177,12 +1137,12 @@ export class BoardRenderer extends Container {
       alpha: 0.18,
     })
 
-    // 数字テキスト (中央寄せ)。スクアッシュに少しだけ追随させる。
+    // 数字テキスト (中央寄せ)。
     const text = this.textPool[textIndex]
     text.text = String(value)
     text.x = x + cellSize / 2
     text.y = drawY + h / 2
-    text.scale.set(1 - squash * 0.25)
+    text.scale.set(1)
     text.visible = true
   }
 
