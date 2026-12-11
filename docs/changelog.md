@@ -16,7 +16,7 @@
 
 - 消去後の重力を 1 セルずつ段階適用し、落下を目で追える速さにした (#107)
   - 従来は `applyGravity` で一括に詰め直していたため、消去後の落下が瞬間移動に見えた。純粋関数 `applyGravityStep` を新設し、各ブロックが `applyGravity` の最終位置へ最大 1 セルだけ進むようにした。繰り返し適用すれば一括適用と完全に同じ最終盤面に収束し、はみ出しブロック (#71) の盤面内への沈み込みも 1 セルずつ進む
-  - `runChain` の重力フェーズは、消去後の 250ms (`stepDelayMs`) の後に `applyGravityStep` を 50ms (`GRAVITY_STEP_DELAY_MS`、`RunChainOptions.gravityStepDelayMs` で変更可) 間隔で繰り返す。最悪 9 セルで約 450ms、典型的な 1〜3 セルでは 50〜150ms で、落下と連鎖の成立過程が目で追える
+  - `runChain` の重力フェーズは、消去後の 250ms (`stepDelayMs`) の後に `applyGravityStep` を 50ms (`GRAVITY_STEP_DELAY_MS`、`RunChainOptions.gravityStepDelayMs` で変更可) 間隔で繰り返す。盤面内ブロックでは最悪 9 セルで約 450ms、はみ出しブロックが空の列へ落ちる場合は 10 ステップで約 500ms が最悪となり、典型的な 1〜3 セルでは 50〜150ms で、落下と連鎖の成立過程が目で追える
 - コースティクス素材をシームレス化し、繰り返しの継ぎ目を消した (#104)
   - `src/assets/caustics.jpg` は TilingSprite で繰り返し表示されるが、左右端・上下端が一致しておらず (グレースケールの wrap 不連続量 22.75 / 22.70、内部の隣接差分は約 3.8 / 4.1)、繰り返し境界に段差が見えた。継ぎ目から 128px の帯域で、wrap 先の隣接差分が最小になる位置へずらした複製と cos^2 クロスフェードし、全体の明るさ・コントラスト (平均 42.64 / 標準偏差 33.04) をアフィン変換で復元することで、wrap 不連続量を 4.38 / 4.33 (内部の隣接差分と同程度) まで下げた。生成スクリプトは `tools/make-caustics-seamless.py`
   - 表示パラメータ (tileScale 0.55、flow (3.2, -1.7) px/s、alpha 0.11) は不変で、変更は素材のみ

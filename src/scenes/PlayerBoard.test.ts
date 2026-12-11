@@ -3272,4 +3272,33 @@ describe('PlayerBoard の重力ステップ DI (Issue #107)', () => {
     expect(state.fallingBlock).not.toBeNull()
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
   })
+
+  it('PB-107-02: chainStepDelayMs: 40 では非ゼロの重力ステップ delay が効き、約 200ms 時点では連鎖が完了していない', async () => {
+    const state = freshState()
+    // PB-107-01 と同じ盤面: 着地ブロック (4) と (8,0) の 3 で消去が成立し、
+    // 別列の 7 は消去後、最上段から最下段まで 9 セル落ちる。
+    state.board[8][0] = 3
+    state.board[0][4] = 7
+    state.fallingBlock = { value: 4, col: 0, row: 8.99, velocity: 5 }
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 40 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16)) // 着地 → 連鎖シーケンス開始。
+    // 公称値: step delay (40ms × 2) + 重力ステップ (40ms × 9) = 約 440ms。
+    // gravityStepDelayMs が 0 に固定されていたら約 80ms で完了してしまう。
+    // タイマーは早く発火しないため、200ms 時点で未完了であることは
+    // 正しい実装では決して外れない。
+    await wait(200)
+    expect(state.fallingBlock).toBeNull()
+    expect(state.board[9][4]).toBeNull()
+
+    // 余裕を持って待てば (開始から合計約 2500ms、NF-04 と同じ流儀)
+    // 連鎖は完了し、次ブロックがスポーンする。
+    await wait(2300)
+    expect(state.board[9][4]).toBe(7)
+    expect(state.chainCount).toBe(1)
+    expect(state.status).toBe('playing')
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+  })
 })

@@ -238,7 +238,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 3. `await delay(stepDelayMs)` (デフォルト 250ms) — 後続 Issue で着水・爆発エフェクトの間に挟むタイミング合わせ。
 4. `clearCells(state, positions)` で実際に null 化。`state.score` と `state.chainCount` を更新。
 5. `await delay(stepDelayMs)` — 爆発演出の見せ場用。
-6. 重力適用 (Issue #107 で段階適用に変更): `applyGravityStep(state)` を繰り返し呼び、各ブロックが最終位置へ **最大 1 セルずつ** 進む。ステップ間に `await delay(gravityStepDelayMs)` (デフォルト 50ms、`GRAVITY_STEP_DELAY_MS`、`RunChainOptions.gravityStepDelayMs` で変更可) を挟み、`applyGravityStep` が false を返す (= もう動かない) 段階では待機せずループ先頭に戻る。最悪 9 セルで約 450ms、典型的な 1〜3 セルでは 50〜150ms かかり、落下と連鎖の成立過程が目で追える速さになる。
+6. 重力適用 (Issue #107 で段階適用に変更): `applyGravityStep(state)` を繰り返し呼び、各ブロックが最終位置へ **最大 1 セルずつ** 進む。ステップ間に `await delay(gravityStepDelayMs)` (デフォルト 50ms、`GRAVITY_STEP_DELAY_MS`、`RunChainOptions.gravityStepDelayMs` で変更可) を挟み、`applyGravityStep` が false を返す (= もう動かない) 段階では待機せずループ先頭に戻る。盤面内ブロックでは最悪 9 セルで約 450ms、はみ出しブロックが空の列へ落ちる場合は 10 ステップで約 500ms が最悪となり、典型的な 1〜3 セルでは 50〜150ms かかり、落下と連鎖の成立過程が目で追える速さになる。
 
 `applyGravityStep` は `board.ts` の純粋関数で、各ブロックを `applyGravity` が一括で置く最終位置へ向けて 1 セルだけ進める。繰り返し適用すると `applyGravity` 1 回と **完全に同じ最終盤面に収束** し、収束後は false を返して何も変えない (冪等)。はみ出しブロック (Issue #71) も自列の最上段より上のブロックとして参加し、1 ステップに 1 セルずつ沈む。`applyGravity` 自体は一括版として残る。
 
