@@ -1318,6 +1318,17 @@ describe('TouchManager のコンテナ中心タップ分類 (Issue #144)', () =>
     fire('pointerup', { clientX: 210, clientY: 110 })
     expect(received).toEqual(['left'])
   })
+
+  it('TM144-17: 旧形式 (単一矩形) の返却は読み替えず画面半分ルールに落ちる (互換シム廃止)', () => {
+    // エリア分割前の単一矩形をそのまま返しても TapSplitInfo として
+    // 受け付けない。ストリップ {40..88} の上下ゾーンではなく、
+    // 画面半分ルール (x < 200 → left) で分類される。
+    const legacy = STRIP_LEFT as unknown as TapSplitInfo
+    manager.setTapSplitProvider(() => legacy)
+    tap(64, 100)
+    tap(64, 300)
+    expect(received).toEqual(['left', 'left'])
+  })
 })
 
 /**
@@ -1510,6 +1521,57 @@ describe('TouchManager の対戦テリトリー分類 (Issue #144)', () => {
     info = versusInfo(STRIP_P1, null)
     tap(1, 280, 100)
     expect(received).toEqual([['left', 1]])
+  })
+
+  it('TM144V-10: info にエリア 1 が無い場合、そのポインタは他エリアの基準を借りず画面半分ルールで分類される', () => {
+    // エリアは 1 件だけ。エリア 0 のストリップ {160..288} は
+    // テリトリー境界 (200) を跨いでエリア 1 側へ張り出している。
+    info = {
+      areas: [
+        {
+          rect: { startPx: 160, endPx: 288, topPx: 200, bottomPx: 248 },
+          centerPx: 100,
+        },
+      ],
+    }
+    // エリア 0 のポインタは従来通りエリア 0 のストリップで分類される。
+    tap(1, 180, 100)
+    // エリア 1 のポインタはエリアが欠けているため、エリア 0 の
+    // ストリップ (借りれば hardDrop / drop) ではなく画面半分ルール
+    // (x >= 200 → right、ストリップゾーン無し) で分類され、
+    // areaIndex は 1 のまま通知される。
+    tap(1, 260, 100)
+    tap(1, 260, 300)
+    expect(received).toEqual([
+      ['hardDrop', 0],
+      ['right', 1],
+      ['right', 1],
+    ])
+  })
+
+  it('TM144V-11: centerPx が null のエリア (利用不可) はそのポインタだけ画面半分ルールに落ち、健全なエリアは維持される', () => {
+    // 対戦で片方の盤面サイズが未確定のときの表現 (main.ts の provider):
+    // areas はインデックスを揃えたまま、利用不可エリアは
+    // centerPx: null で返る。rect があってもエリアごと無効になる。
+    info = {
+      areas: [
+        { rect: STRIP_P1, centerPx: 100 },
+        { rect: STRIP_P2, centerPx: null },
+      ],
+    }
+    // 健全なエリア 0 は中心 100 / ストリップで従来通り分類される。
+    tap(1, 120, 100)
+    tap(1, 64, 100)
+    // エリア 1 は利用不可: P2 ストリップ {312..360} 内でも上下ゾーンに
+    // ならず、画面半分ルール (x >= 200 → right) で分類される。
+    tap(1, 336, 100)
+    tap(1, 336, 300)
+    expect(received).toEqual([
+      ['right', 0],
+      ['hardDrop', 0],
+      ['right', 1],
+      ['right', 1],
+    ])
   })
 })
 
