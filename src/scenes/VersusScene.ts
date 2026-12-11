@@ -336,8 +336,8 @@ export class VersusScene extends Container {
   /**
    * KeyboardManager / TouchManager の購読。
    *
-   * 本 Issue ではキーボードは P1 のみ操作可能。
-   * P2 はオートプレイなしで待機する (= 1 個目を落とすところまでは見える)。
+   * 本 Issue ではキーボードは P1 のみ操作可能 (P2 はキー未割当)。
+   * P2 はオートプレイなしだが、画面右半分の自領域へのタッチで操作できる。
    *
    * S5/S6: Esc (`cancel`) はゲーム中タイトルへ戻すフックを叩く。
    * N22: TouchManager も任意で受け取り、タッチを通せるようにする。
