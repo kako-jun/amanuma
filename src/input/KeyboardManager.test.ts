@@ -408,4 +408,20 @@ describe('KeyboardManager のオートリピート (Issue #129)', () => {
     fireKey('ArrowDown')
     expect(received).toEqual(['drop', 'drop'])
   })
+
+  it('KM129-07: タップ相当の押下は drop をちょうど 1 回通知し、間のリピートは挟まず、keyup 後の再押下で再び通知する', () => {
+    // 1 回の押下 (keydown 本体 + OS リピート連発) では drop は 1 回だけ。
+    fireKey('ArrowDown')
+    fireKey('ArrowDown', '', true)
+    fireKey('ArrowDown', '', true)
+    expect(received).toEqual(['drop'])
+    // キーを離し (KeyboardManager は keyup を購読しないため、離した事実は
+    // 次の repeat: false の keydown としてだけ現れる)、改めて押すと
+    // 新しい押下として再度通知される。
+    window.dispatchEvent(
+      new KeyboardEvent('keyup', { key: 'ArrowDown', bubbles: true })
+    )
+    fireKey('ArrowDown')
+    expect(received).toEqual(['drop', 'drop'])
+  })
 })

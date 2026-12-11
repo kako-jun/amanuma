@@ -22,6 +22,10 @@ import { GameScene } from './GameScene'
 import { PlayerBoard } from './PlayerBoard'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
 import { KeyboardManager } from '../input/KeyboardManager'
+import {
+  DROP_BOOST_VELOCITY,
+  FAST_FALL_VELOCITY,
+} from '../input/constants'
 import { TouchManager } from '../input/TouchManager'
 import {
   SCORE_RIGHT_CLEARANCE_PX,
@@ -30,7 +34,7 @@ import {
   singleLayout,
 } from './layout'
 import { nixieUnitLayout } from '../game/scoreDisplay'
-import { SPAWN_ROW } from '../game/spawn'
+import { AIR_PHASE_MS, SPAWN_ROW } from '../game/spawn'
 import { createInitialGameState, type GameState } from '../types/GameState'
 import { buildGameStateFromPuzzle } from '../data/loadPuzzle'
 import type { PuzzleDefinition } from '../types/Puzzle'
@@ -1070,5 +1074,76 @@ describe('GameScene の ↓/↑ オートリピートとスポーン直後の初
     expect(state.fallingBlock).toBe(blockB)
     expect(blockB.row).toBe(SPAWN_ROW)
     expect(blockB.velocity).toBe(0)
+  })
+
+  it('GS129-03: ↓ を 1 回だけ押して A を着地させた後、キーイベントが無くても B は静止からの通常落下になる', async () => {
+    const state = freshState()
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 0 }
+    setupFalling(state)
+    const blockA = state.fallingBlock
+
+    // ↓ の初回押下 (repeat: false) 1 回だけ。A には意図通り効く。
+    fireKey('ArrowDown')
+    expect(state.fallingBlock!.velocity).toBeGreaterThan(0)
+
+    scene!.update(ticker(16))
+    await waitForCondition(
+      () => state.fallingBlock !== null && state.fallingBlock !== blockA
+    )
+    const blockB = state.fallingBlock!
+    expect(blockB.row).toBe(SPAWN_ROW)
+    expect(blockB.velocity).toBe(0)
+
+    // 以後キーイベントは一切送らない (GS129-01 の「リピートが届く」場合と
+    // 対になる「何も届かない」場合)。B は空中フェーズ満了までは静止し、
+    // 満了後は静止からの落下曲線をたどり、fast-fall 速度へ引き上げられる
+    // ことはない。
+    scene!.update(ticker(AIR_PHASE_MS)) // 満了フレームは空中として消費。
+    expect(blockB.row).toBe(SPAWN_ROW)
+    expect(blockB.velocity).toBe(0)
+
+    // 初回落下ステップ: 空中区間は自由落下 a=18 → v = 18 * 0.016 = 0.288。
+    scene!.update(ticker(16))
+    expect(blockB.velocity).toBeCloseTo(0.288, 6)
+    expect(blockB.row).toBeGreaterThan(SPAWN_ROW)
+
+    for (let i = 0; i < 20; i++) {
+      scene!.update(ticker(16))
+      expect(state.fallingBlock).toBe(blockB)
+      expect(blockB.velocity).toBeGreaterThan(0)
+      expect(blockB.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+    }
+  })
+
+  it('GS129-04: B のスポーン後に改めて ↓ を押す (repeat: false) と、B に即座にブースト + ラッチがかかる', async () => {
+    const state = freshState()
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 0 }
+    setupFalling(state)
+    const blockA = state.fallingBlock
+
+    fireKey('ArrowDown')
+    scene!.update(ticker(16))
+    await waitForCondition(
+      () => state.fallingBlock !== null && state.fallingBlock !== blockA
+    )
+    const blockB = state.fallingBlock!
+    expect(blockB.row).toBe(SPAWN_ROW)
+    expect(blockB.velocity).toBe(0)
+
+    // 離してから改めて押した相当の新しい押下。リピート抑止が本物の
+    // 再押下まで止めてしまっていないこと (過剰抑止でないこと) を固定する。
+    fireKey('ArrowDown')
+    expect(blockB.velocity).toBe(DROP_BOOST_VELOCITY)
+    const latched = (
+      scene!.board as unknown as { fastFallLatched: boolean }
+    ).fastFallLatched
+    expect(latched).toBe(true)
+
+    // 次のステップではラッチで FAST_FALL_VELOCITY まで引き上げられる
+    // (空中区間の加速度は正だが MAX_VELOCITY クランプで 12.0 に一致)。
+    scene!.update(ticker(16))
+    expect(state.fallingBlock).toBe(blockB)
+    expect(blockB.row).toBeGreaterThan(SPAWN_ROW)
+    expect(blockB.velocity).toBe(FAST_FALL_VELOCITY)
   })
 })

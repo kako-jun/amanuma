@@ -4390,3 +4390,112 @@ describe('PlayerBoard の飛行到達点の描画位置導出 (Issue #103 S-1 �
     expect(posesOf(pb!).spawnPose.y).toBe(SPAWN_ROW * CELL_SIZE)
   })
 })
+
+/**
+ * スポーンサイクル反復の同一性 (Issue #129)。
+ *
+ * FF-03 / FF-04 は「ラッチが次ブロックへ持ち越されない」ことを 1 サイクル
+ * ぶんで固定しているが、サイクルを跨いだ状態漏れは漏れる量・現れ方が
+ * 累積しうる。ここでは無入力でスポーン → 落下 → 着地を 5 回連続させ、
+ * 全サイクルで「スポーン瞬間は row=SPAWN_ROW・velocity=0」「静止からの
+ * 落下軌跡が完全一致」を固定し、跨ぎ漏れを一般形で抑える。
+ *
+ * スポーンは連鎖継続側が `spawnNextBlock(state)` を rng 無しで呼ぶため
+ * キュー末尾の補充は決定論化できない。そのため各サイクルで
+ * `state.nextBlocks` を値 1 の single 2 個に差し替えてから着地させ、
+ * 実際にスポーンするピース (キュー先頭) を全サイクル同一にする。
+ * スポーン列は中央 (col=2) に積み上がるが、値 1 が 5 個までの連結合計は
+ * 最大 5 で消去 (合計 7) には届かない。
+ * 軌跡の記録は row < 4 の区間に限る: 積み上がりで着地行がサイクルごとに
+ * 上がる (最遅サイクルの着地行は 5) ため、それより上では軌跡は着地の
+ * 影響を受けず、静止落下の物理だけで決まる。
+ */
+describe('PlayerBoard のスポーンサイクル反復の同一性 (Issue #129)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  async function waitFor(
+    condition: () => boolean,
+    timeoutMs = 5000
+  ): Promise<void> {
+    const deadline = Date.now() + timeoutMs
+    while (!condition()) {
+      if (Date.now() > deadline) {
+        throw new Error('waitFor: 条件が満たされなかった')
+      }
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+  }
+
+  it('PB129-01: 無入力で 5 回連続スポーン→落下→着地しても、スポーン瞬間は常に velocity=0 で静止落下軌跡が全サイクル同一', async () => {
+    const state = freshState()
+    // 1 サイクル目はスポーン済み相当 (空中フェーズ全量) のブロックから始める。
+    state.fallingBlock = { value: 1, col: 2, row: SPAWN_ROW, velocity: 0 }
+    pb = new PlayerBoard({}, null, { rng: () => 0.1, chainStepDelayMs: 0 })
+    pb.initWithState(state)
+
+    const trajectories: Array<Array<[number, number]>> = []
+    let current = state.fallingBlock
+    for (let cycle = 0; cycle < 5; cycle++) {
+      // スポーン瞬間の不変条件: 位置は SPAWN_ROW、速度は必ず 0。
+      expect(current).not.toBeNull()
+      expect(current!.row).toBe(SPAWN_ROW)
+      expect(current!.velocity).toBe(0)
+
+      // 次にスポーンするピースを全サイクル同一 (値 1 の single) に揃える。
+      state.nextBlocks = [singleCellPiece(1), singleCellPiece(1)]
+
+      // 空中フェーズを満了させる (満了フレームは空中として消費され、
+      // その間も静止のまま)。
+      pb.update(ticker(AIR_PHASE_MS))
+      expect(current!.row).toBe(SPAWN_ROW)
+      expect(current!.velocity).toBe(0)
+
+      // 静止からの落下軌跡を row < 4 の区間だけ記録する。
+      const trajectory: Array<[number, number]> = []
+      let guard = 0
+      while (current!.row < 4) {
+        if (++guard > 1000) throw new Error('PB129-01: 落下が進まない')
+        pb.update(ticker(16))
+        trajectory.push([current!.row, current!.velocity])
+        expect(current!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+      }
+      expect(trajectory.length).toBeGreaterThan(0)
+      trajectories.push(trajectory)
+
+      // 着地まで進める (fallingBlock が null になる)。
+      const landed = current
+      guard = 0
+      while (state.fallingBlock === landed) {
+        if (++guard > 1000) throw new Error('PB129-01: 着地しない')
+        pb.update(ticker(16))
+      }
+      expect(state.fallingBlock).toBeNull()
+
+      // 次サイクルのスポーンを待つ (最終サイクルは着地まででよい)。
+      if (cycle < 4) {
+        await waitFor(
+          () => state.fallingBlock !== null && state.fallingBlock !== landed
+        )
+        current = state.fallingBlock
+      }
+    }
+
+    // 全サイクルの静止落下軌跡が完全一致する。サイクル跨ぎの状態漏れ
+    // (ラッチ・速度・タイマー残り等) があれば、初速か軌跡のどこかに
+    // 差として現れる。
+    expect(trajectories).toHaveLength(5)
+    for (let cycle = 1; cycle < 5; cycle++) {
+      expect(trajectories[cycle]).toEqual(trajectories[0])
+    }
+  })
+})
