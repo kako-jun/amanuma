@@ -113,8 +113,8 @@ export class GameScene {
    * 盤面のビュー座標 (レイアウト再計算の結果) を受け取り、盤面ローカル
    * 座標へ変換する。main.ts 統合モードでは `placeSingleBoard` が盤面を
    * 動かすたびに呼ばれ、横長 / 縦長どちらのビューでも右上を保つ。
-   * 右端はミュートボタン (ビュー右上の固定配置) と重ならない位置になる
-   * (`scoreDisplayAnchor` 参照)。Next パネルは盤面右横・盤面上端付近で、
+   * 右端はビュー右端から `SCORE_RIGHT_CLEARANCE_PX` の余白を空けた位置に
+   * なる (`scoreDisplayAnchor` 参照)。Next パネルは盤面右横・盤面上端付近で、
    * ビュー右上隅のスコアとは重ならない。
    *
    * 表示器は上端 (SCORE_TOP_PX) から盤面上端までの帯に全体が収まら

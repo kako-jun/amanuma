@@ -9,6 +9,9 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  BACK_BUTTON_HIT_WIDTH_PX,
+  BACK_BUTTON_MARGIN_PX,
+  BACK_BUTTON_ROW_HEIGHT_PX,
   BEAKER_BOTTOM_MARGIN_PX,
   CONTACT_SHADOW_HEIGHT_PX,
   CONTACT_SHADOW_WIDTH_RATIO,
@@ -20,6 +23,7 @@ import {
   SCORE_TOP_PX,
   VIEW_H,
   VIEW_W,
+  backButtonPosition,
   beakerPlateBottomOverflowPx,
   beakerPlateLeftOverflowPx,
   beakerPlateRightOverflowPx,
@@ -547,13 +551,14 @@ describe('layout: スコア表示アンカー (Issue #83)', () => {
     expect(layout.boardY + pos.y).toBeCloseTo(SCORE_TOP_PX, 10)
   })
 
-  it('QA83-22: 定数 SCORE_TOP_PX=8 / SCORE_RIGHT_CLEARANCE_PX=48 (ミュート帯 40px との間隔 8px)', () => {
+  it('QA83-22: 定数 SCORE_TOP_PX=8 / SCORE_RIGHT_CLEARANCE_PX=48 (Issue #134 で据え置き)', () => {
     expect(SCORE_TOP_PX).toBe(8)
     expect(SCORE_RIGHT_CLEARANCE_PX).toBe(48)
-    // ミュートボタンの占有帯は本体 32px + 右端マージン 8px = 40px。
-    // スコア右端はその帯からさらに 8px 空けた位置になる。
-    const muteBandPx = 32 + 8
-    expect(SCORE_RIGHT_CLEARANCE_PX - muteBandPx).toBe(8)
+    // 元は右上のミュートボタンの占有帯 (本体 32px + 右端マージン 8px =
+    // 40px) からさらに 8px 空けた位置として決めた。Issue #134 で
+    // ミュートボタンは撤去されたが、表示位置を変えないため据え置く。
+    const formerMuteBandPx = 32 + 8
+    expect(SCORE_RIGHT_CLEARANCE_PX - formerMuteBandPx).toBe(8)
   })
 
   it('QA83-23: boardViewX +10 で x が -10、boardViewY +10 で y が -10 ずれる', () => {
@@ -586,7 +591,7 @@ describe('layout: スコア表示アンカー (Issue #83)', () => {
  * 対戦はコンテンツ 628px で横幅いっぱいのため、表示器は縮小して
  * ビュー上端の帯に置く: 各プレイヤー表示は自盤面の右端に右寄せ、
  * 経過時間は対戦共有で 1 つを上端中央に置く。盤面・Next パネル・
- * P1/P2 ラベル・ミュートボタンのどれとも重ならないことを固定する。
+ * P1/P2 ラベル・左上の戻るボタンのどれとも重ならないことを固定する。
  * 盤面 240×480 前提。
  */
 describe('layout: 対戦ニキシー管表示 (Issue #109)', () => {
@@ -621,9 +626,9 @@ describe('layout: 対戦ニキシー管表示 (Issue #109)', () => {
     expect(nixie.time.y + nixie.timeUnitHeight).toBeLessThan(labelTop)
   })
 
-  it('NX109-L-04: P2 表示はミュートボタン帯 (右端 40px) に届かない', () => {
-    const muteBandLeft = VIEW_W - 40
-    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeLessThan(muteBandLeft)
+  it('NX109-L-04: P2 表示はビュー右端 40px の帯に届かない', () => {
+    const rightBandLeft = VIEW_W - 40
+    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeLessThan(rightBandLeft)
   })
 
   it('NX109-L-05: シングルの表示器は帯フィット後、両モードで盤面上端より上に収まる', () => {
@@ -1260,5 +1265,38 @@ describe('layout: coverScaleForView (Issue #97)', () => {
       const heightExact = Math.abs(texH * scale - viewH) < 1e-9
       expect(widthExact || heightExact).toBe(true)
     }
+  })
+})
+
+describe('layout: 戻るボタン (Issue #134)', () => {
+  it('BB134-01: backButtonPosition は左上マージン (8, 8) で固定', () => {
+    expect(BACK_BUTTON_MARGIN_PX).toBe(8)
+    expect(backButtonPosition()).toEqual({ x: 8, y: 8 })
+    // スコア表示の上端と揃える (同じ帯に並ぶ画面端クローム)。
+    expect(backButtonPosition().y).toBe(SCORE_TOP_PX)
+  })
+
+  it('BB134-02: タップ判定は高さ 46px (設定画面の行高と同じ) × 幅 110px', () => {
+    expect(BACK_BUTTON_HIT_WIDTH_PX).toBe(110)
+    expect(BACK_BUTTON_ROW_HEIGHT_PX).toBe(46)
+    expect(BACK_BUTTON_ROW_HEIGHT_PX).toBe(
+      optionsLayout(VIEW_W, VIEW_H).rowHeight
+    )
+  })
+
+  it('BB134-03: 戻るボタンの占有帯はシングル / 対戦の盤面と重ならない', () => {
+    // 行の左上隅がどちらのレイアウトでも盤面より左上にあり、行の高さ
+    // (46px) を足しても盤面上端に届かない (= 帯全体が盤面の上) ことを固定する。
+    const pos = backButtonPosition()
+    const single = singleLayout('landscape', BOARD_W, BOARD_H)
+    expect(pos.y + BACK_BUTTON_ROW_HEIGHT_PX).toBeLessThan(single.boardY)
+    expect(pos.x).toBeLessThan(single.boardX)
+    expect(pos.y).toBeLessThan(single.boardY)
+    const versus = versusLayout(BOARD_W, BOARD_H)
+    expect(pos.x).toBeLessThan(versus.p1BoardX)
+    expect(pos.y).toBeLessThan(versus.boardY)
+    const portrait = singleLayout('portrait', BOARD_W, BOARD_H)
+    expect(pos.x).toBeLessThan(portrait.boardX)
+    expect(pos.y).toBeLessThan(portrait.boardY)
   })
 })

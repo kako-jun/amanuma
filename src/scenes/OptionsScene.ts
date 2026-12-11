@@ -1,8 +1,11 @@
 /**
  * 設定 (オプション) 画面 (Issue #85)。
  *
- * タイトル画面右上の MuteButton の「ON」が何の切替か分かりにくいという
+ * ゲーム画面右上の MuteButton の「ON」が何の切替か分かりにくいという
  * 指摘を受け、タイトルから開ける設定画面として新設した。
+ * Issue #134 で右上の MuteButton オーバーレイ自体が撤去され、サウンドの
+ * ON/OFF を切り替える見える UI は本画面のサウンド行が唯一になった
+ * (他に M キーのショートカットが同じ状態を切り替える)。
  * プレイヤーが変更できる設定は現状サウンドのミュートのみ
  * (SoundManager が保持し、`amanuma:muted` に永続化する)。
  * 他の設定項目は存在しないので、ここにも足さない。
@@ -15,8 +18,7 @@
  *
  * 状態は持たない: 表示は SoundManager の現在値だけから描き、
  * 変化は `SoundManager.onMuteChange` で受けて即再描画する
- * (MuteButton と同じ同期方式。設定画面で切り替えると MuteButton の
- * 表示も同じ通知で追随する)。
+ * (M キー等、本画面の外からの切替にも同じ通知で追随する)。
  *
  * キーボード: `cancel` (Esc) → もどる、`confirm` (Enter / Space) → サウンド切替。
  */
@@ -152,7 +154,7 @@ export class OptionsScene extends Container {
     // main.ts が applyLayout() を呼ぶ。
     this.applyLayout(layout.viewW, layout.viewH)
 
-    // MuteButton 等の外部からの切替にも表示を追随させる。
+    // M キー等の外部からの切替にも表示を追随させる。
     this.unsubMute = this.soundManager
       ? this.soundManager.onMuteChange(() => this.refreshSoundLabel())
       : null
@@ -204,8 +206,8 @@ export class OptionsScene extends Container {
   }
 
   private toggleSound(): void {
-    // 切替音は鳴らさない (MuteButton のタップと同じ扱い。
-    // ミュートへ切り替えた直後に鳴らしても聞こえないため)。
+    // 切替音は鳴らさない (ミュートへ切り替えた直後に鳴らしても
+    // 聞こえないため)。
     this.soundManager?.toggleMute()
   }
 

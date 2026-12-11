@@ -47,6 +47,7 @@ src/
 │   ├── TitleScene.ts       # タイトル画面 (素のテキストメニュー 4 項目, Issue #21 / #85)
 │   ├── ResultScene.ts      # リザルト画面 (cleared/gameover/win/lose 表示, Issue #21)
 │   ├── OptionsScene.ts     # 設定画面 (サウンド ON/OFF のみ、タイトルから開く, Issue #85)
+│   ├── BackButton.ts       # 左上の「戻る」(素テキスト、ゲーム画面のみ表示, Issue #134)
 │   ├── BoardRenderer.ts    # PIXI.Graphics でボード・ブロック描画 + 斜光ライティング + shake API
 │   ├── NextPanel.ts        # Next 表示パネル (盤面右外に次の 2 つをラベルなしで縦 2 段表示, Issue #68 / #73)
 │   └── effects/
@@ -75,7 +76,7 @@ src/
 ├── audio/                  # Issue #22
 │   ├── SoundManager.ts     # WebAudio + HTMLAudioElement で SFX/BGM、ミュート永続化
 │   ├── sfxSynth.ts         # block-land / block-clear の WebAudio 合成 (パラメータ純粋関数 + 再生, Issue #106)
-│   └── MuteButton.ts       # canvas 右上常駐 (app.stage 直下、SceneManager.world と独立)
+│   └── (MuteButton は Issue #134 で撤去。音の切替は設定画面と M キーのみ)
 └── persistence/            # Issue #56
     ├── gameStateCodec.ts   # GameState ⇄ 文字列 の純粋 codec (バージョンエンベロープ + 検証つき deserialize、DOM 非依存)
     └── saveStorage.ts      # localStorage 単一スロット save/load + URL ?state= 読取 (codec を包む不純アダプタ)
@@ -328,7 +329,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 配置計算は `src/scenes/layout.ts` の純粋関数に集約し、シーン側は結果を適用するだけにする。
 
 - **ビーカー下寄せ**: ゲーム画面 (シングル / 対戦共通) の縦配置は下端アンカー。余白は盤面矩形ではなくプレート写真の見た目の底面から測る定数 `BEAKER_BOTTOM_MARGIN_PX = 16` で定義する。プレート写真は盤面矩形より下に約 50.2px はみ出す (`beakerPlateBottomOverflowPx`: 盤面高さ × (1 - BEAKER_INNER.bottom) / (BEAKER_INNER.bottom - BEAKER_INNER.top)) ため、横長 800×650 では盤面上端は y≈103.8 (変更前は中央寄せで y=85、プレート底面〜画面下端は約 34.8px → 16px)。水面・ブロック・エフェクト・Next パネルは盤面にアンカーされ一体で追従する。対戦は `VersusScene` が同じアンカーを使い、P1/P2 ラベルは盤面上端の 28px 上に追従する。
-- **縦持ち 1 人用レイアウト**: ウィンドウが縦長でシングルプレイ中のときだけ、ビューが縦フレーム 420×740 (`PORTRAIT_VIEW_W` × `PORTRAIT_VIEW_H`) になり、`singleLayout('portrait', ...)` が盤面 + Next パネル (コンテンツ幅 292px) を中央寄せ + 下端アンカーで配置する (盤面左上 = (64, 約 193.8)、Next パネルはその右 12px)。レターボックス縮小ではないため盤面は等倍でプレイできる。対戦は縦長ウィンドウでも従来の横長ビュー (800×650) のまま表示する (対戦の縦レイアウトは対象外)。タイトルは #75 時点では横長ビューのままだったが、#85 で portrait 対象になった (設定画面も同様。詳細は直後の #85 節)。リザルトも #75 / #85 時点では対象外だったが、#97 で portrait 対象になった (詳細は直後の #85 / #97 節)。切り替えは `main.ts` の `refreshLayout()` がリサイズ / シーン遷移のたびにビュー寸法・`SceneManager.setViewport()`・背景プレート・ミュートボタン・シングル盤面位置に加え、タイトル / 設定 / リザルトシーンの再配置 (`applyLayout`) も再計算するだけで、GameState には触らない。
+- **縦持ち 1 人用レイアウト**: ウィンドウが縦長でシングルプレイ中のときだけ、ビューが縦フレーム 420×740 (`PORTRAIT_VIEW_W` × `PORTRAIT_VIEW_H`) になり、`singleLayout('portrait', ...)` が盤面 + Next パネル (コンテンツ幅 292px) を中央寄せ + 下端アンカーで配置する (盤面左上 = (64, 約 193.8)、Next パネルはその右 12px)。レターボックス縮小ではないため盤面は等倍でプレイできる。対戦は縦長ウィンドウでも従来の横長ビュー (800×650) のまま表示する (対戦の縦レイアウトは対象外)。タイトルは #75 時点では横長ビューのままだったが、#85 で portrait 対象になった (設定画面も同様。詳細は直後の #85 節)。リザルトも #75 / #85 時点では対象外だったが、#97 で portrait 対象になった (詳細は直後の #85 / #97 節)。切り替えは `main.ts` の `refreshLayout()` がリサイズ / シーン遷移のたびにビュー寸法・`SceneManager.setViewport()`・背景プレート・シングル盤面位置に加え、タイトル / 設定 / リザルトシーンの再配置 (`applyLayout`) も再計算するだけで、GameState には触らない (左上の戻るボタンはビュー左上固定のため再配置不要で、可視切り替えだけを `setActiveScene` が行う)。
 - **縦持ちタイトル / 設定 / リザルトレイアウト (Issue #85 / #97 / #99)**: #85 の追加スコープでタイトル画面と設定画面が portrait 対象になり、#97 でリザルト画面も portrait 対象になった。#99 ではタイトル / 設定をリザルトと同じ全面表示＋オーバーレイ単一機構へ寄せ、モード別固定フレームから「実際のビュー寸法を受け取ってアンカー配置を返す」方式へ移行した (下記)。portrait レイアウトを持つシーンは title / single / options / result の 4 つで、versus のみ縦長ウィンドウでも横長ビュー (レターボックス) のまま (対戦の縦レイアウトは対象外)。シーン別モード表は次の通り (`layoutModeForScene` が純粋関数として決定する)。この表の寸法はタイトル / 設定では `applyLayout` へ渡すビュー寸法そのものでもある。
 
   | シーン | 横長ウィンドウ | 縦長ウィンドウ |
@@ -800,13 +801,27 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 
 ### ミュート UI
 
-`src/audio/MuteButton.ts` の `MuteButton` (PIXI Container 派生) を **`app.stage` 直下**
-(= `SceneManager.world` の外) に配置する。canvas 右上に固定で表示され、`navigateTo`
-の外なのでシーン切り替えの影響を受けず動かない。
+Issue #134 で右上の `MuteButton` オーバーレイは撤去した。音の ON/OFF の
+見える UI は設定画面 (`OptionsScene`) のサウンド行のみで、M キーの
+ショートカットも同じ `SoundManager` 状態を切り替える。どちらからの
+変更も `SoundManager.onMuteChange()` で設定画面の表示に追随する。
 
-- クリック / タップで `SoundManager.toggleMute()`。
-- ラベルは `ON` / `OFF` のテキスト (emoji 未対応フォントを避ける)。
-- `SoundManager.onMuteChange()` を購読して再描画。
+### 戻るボタン (Issue #134)
+
+`src/scenes/BackButton.ts` の `BackButton` (PIXI Container 派生) を
+**`app.stage` 直下** (= `SceneManager.world` の外) に配置する。ビュー左上に
+固定で、配置は `layout.ts` の純粋関数 `backButtonPosition` が決める。
+表示はゲーム画面 (シングル / 対戦) のアクティブ時のみ (`setActiveScene`
+が可視を切り替える)。タイトル画面には出さない。リザルトには
+「タイトルへ」、設定には「もどる」が既にあるため、そちらにも出さない。
+
+- 見た目は素のテキスト「戻る」(タイトル / 設定の行と同じ 20px・
+  letter-spacing 6、hover でグロー + 下線、タップ判定は高さ 46px の行全体)。
+- タップは Esc (`cancel`) と同じ退出経路 (`exitGameToTitle`) を通る。
+  シングルでは退出前に現局面を自動セーブと同じ条件
+  (`isResumableStatus`: playing / paused のみ) で保存し、プレイ中の
+  ランを黙って捨てない。対戦にはセーブ機構が無いため保存しない
+  (シングル側の既存セーブにも触らない)。
 
 ### キーボードショートカット
 

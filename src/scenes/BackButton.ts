@@ -1,0 +1,107 @@
+/**
+ * 左上の「戻る」ボタン (Issue #134)。
+ *
+ * ゲーム画面 (シングル / 対戦) の左上に置き、タップでタイトル画面へ
+ * 戻るための素のテキスト。右上に常駐していた MuteButton オーバーレイの
+ * 撤去と引き換えに新設した (音の ON/OFF は設定画面のサウンド行が担う)。
+ *
+ * デザインはタイトル / 設定画面の素テキスト行と同じ言語 (DESIGN.md):
+ * - 枠・塗りなしの素のテキスト (Inter 20px、weight 600、letter-spacing 6)。
+ * - hover でシアンのグロー + 下線 (TitleScene / OptionsScene と同じ応答)。
+ * - タップ判定はテキストより広く取る (高さは
+ *   {@link BACK_BUTTON_ROW_HEIGHT_PX} = 46px)。
+ *
+ * 本コンポーネントは表示とタップ通知だけを担い、遷移先の決定や
+ * プレイ中局面の保存は持たない (呼び出し側 `main.ts` の責務)。
+ * 配置は `layout.ts` の純粋関数 `backButtonPosition` が決める。
+ * 親の Container (= `app.stage`) に追加する想定で、表示 / 非表示の
+ * 切り替えも呼び出し側が行う (タイトル画面自身には出さない)。
+ */
+import { Container, Graphics, Rectangle, Text, TextStyle } from 'pixi.js'
+import { UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import { BACK_BUTTON_HIT_WIDTH_PX, BACK_BUTTON_ROW_HEIGHT_PX } from './layout'
+
+const baseStyle = new TextStyle({
+  fontFamily: 'Inter, system-ui, sans-serif',
+  fontSize: 20,
+  fontWeight: '600',
+  fill: UI_TEXT_PRIMARY,
+  align: 'left',
+  letterSpacing: 6,
+})
+const hoverStyle = new TextStyle({
+  fontFamily: 'Inter, system-ui, sans-serif',
+  fontSize: 20,
+  fontWeight: '600',
+  fill: 0xd9fbff,
+  align: 'left',
+  letterSpacing: 6,
+  dropShadow: {
+    color: UI_SECONDARY,
+    alpha: 0.85,
+    blur: 8,
+    angle: 0,
+    distance: 0,
+  },
+})
+
+/** ラベルの左端の光学補正 [px] (letterSpacing 分、TitleScene と同じ流儀)。 */
+const LABEL_X = 3
+/** hover 下線の、ラベル中心からの縦オフセット [px] (OptionsScene と同じ)。 */
+const UNDERLINE_OFFSET_Y = 17
+/**
+ * ラベル「戻る」の想定幅 [px] (下線の長さ用)。
+ * 20px の全角 2 字 + letter-spacing 6px 2 字分 ≒ 52px。Text.width の
+ * 実測は canvas 計測依存で環境により例外になるため使わない。
+ */
+const LABEL_WIDTH_PX = 52
+
+export class BackButton extends Container {
+  private readonly labelText: Text
+  private readonly underline: Graphics
+  private readonly onTap: () => void
+
+  constructor(onTap: () => void) {
+    super()
+    this.onTap = onTap
+
+    this.labelText = new Text({ text: '戻る', style: baseStyle })
+    this.labelText.anchor.set(0, 0.5)
+    this.labelText.x = LABEL_X
+    this.labelText.y = BACK_BUTTON_ROW_HEIGHT_PX / 2
+    this.labelText.eventMode = 'static'
+    this.labelText.cursor = 'pointer'
+    // タップ判定は行全体 (高さ 46px、幅は layout.ts の固定値)。
+    this.labelText.hitArea = new Rectangle(
+      0,
+      -BACK_BUTTON_ROW_HEIGHT_PX / 2,
+      BACK_BUTTON_HIT_WIDTH_PX,
+      BACK_BUTTON_ROW_HEIGHT_PX
+    )
+    this.addChild(this.labelText)
+
+    // hover 下線 (OptionsScene と同じ応答)。
+    this.underline = new Graphics()
+    this.underline.alpha = 0
+    this.underline
+      .moveTo(LABEL_X, BACK_BUTTON_ROW_HEIGHT_PX / 2 + UNDERLINE_OFFSET_Y)
+      .lineTo(
+        LABEL_X + LABEL_WIDTH_PX,
+        BACK_BUTTON_ROW_HEIGHT_PX / 2 + UNDERLINE_OFFSET_Y
+      )
+      .stroke({ color: UI_SECONDARY, alpha: 0.9, width: 1 })
+    this.addChild(this.underline)
+
+    this.labelText.on('pointerover', () => {
+      this.labelText.style = hoverStyle
+      this.underline.alpha = 0.85
+    })
+    this.labelText.on('pointerout', () => {
+      this.labelText.style = baseStyle
+      this.underline.alpha = 0
+    })
+    this.labelText.on('pointertap', () => {
+      this.onTap()
+    })
+  }
+}

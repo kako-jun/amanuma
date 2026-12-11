@@ -447,7 +447,7 @@ describe('OptionsScene', () => {
     expect(b.minX).toBeCloseTo(-60.5, 5)
     expect(b.maxX).toBeCloseTo(60.5, 5)
 
-    // MuteButton 等、シーン外からの切替 (onMuteChange 経由の再描画)。
+    // M キー等、シーン外からの切替 (onMuteChange 経由の再描画)。
     sm.toggleMute()
 
     expect(sound.text).toBe('サウンド OFF')
