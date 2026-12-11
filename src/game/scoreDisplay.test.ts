@@ -95,6 +95,17 @@ describe('差分表示の窓 (Issue #109)', () => {
     expect(deltaAfterGain(prev, 120, 2500)).toEqual(at(200, 2500))
   })
 
+  it('NX-24: 窓の内側では連鎖を越えて合算し、1 連鎖の上限 (16,760) へは丸めない', () => {
+    // DELTA_DIGIT_COUNT のコメントの範囲注記の固定: 証明済みの上限は
+    // 1 連鎖あたりのもので、表示中の差分は窓の内側なら連鎖を越えて
+    // 合算される (実プレイで 5 桁に収まる理由はコメント側に書く)。
+    // ここでは上限相当の加点が 2 回続いた場合に、合計が切り捨て・
+    // 丸めされずそのまま蓄積されることだけを固定する。
+    const first = deltaAfterGain(null, 16760, 1000)
+    expect(first).toEqual(at(16760, 1000))
+    expect(deltaAfterGain(first, 16760, 2000)).toEqual(at(33520, 2000))
+  })
+
   it('NX-10: 窓が切れた後の加点は合算せず新規に始める', () => {
     const prev = at(80, 1000)
     const t = 1000 + DELTA_VISIBLE_MS
