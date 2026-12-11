@@ -195,10 +195,12 @@ export function rotateCells(
   cells: readonly PieceCell[],
   direction: RotateDirection
 ): PieceCell[] {
+  // -dRow / -dCol は元の値が 0 のとき -0 を生むため、各成分に + 0 して
+  // -0 を +0 に正規化する (-0 は Object.is / 深い等価判定で +0 と区別される)。
   return cells.map(cell =>
     direction === 'right'
-      ? { value: cell.value, dCol: -cell.dRow, dRow: cell.dCol }
-      : { value: cell.value, dCol: cell.dRow, dRow: -cell.dCol }
+      ? { value: cell.value, dCol: -cell.dRow + 0, dRow: cell.dCol + 0 }
+      : { value: cell.value, dCol: cell.dRow + 0, dRow: -cell.dCol + 0 }
   )
 }
 

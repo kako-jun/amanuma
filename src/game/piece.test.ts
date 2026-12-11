@@ -28,23 +28,6 @@ import {
   type PieceShape,
 } from '../types/GameState'
 
-/**
- * -0 を +0 に正規化したセル集合を返す。
- *
- * 本番 `rotateCells` は CW で `-dRow` を返すため、dRow=0 のセルでは
- * dCol が -0 になる (CCW の dRow も同様)。-0 は算術的には 0 と同一で
- * JSON 化でも "0" になるため実害は無いが、Vitest の深い等価判定は
- * -0 と +0 を区別する。幾何の比較ではこちらで正規化して扱う
- * (本番側の -0 生成自体は所見として報告済み)。
- */
-function normCells(cells: readonly PieceCell[]): PieceCell[] {
-  return cells.map(c => ({
-    value: c.value,
-    dCol: c.dCol + 0,
-    dRow: c.dRow + 0,
-  }))
-}
-
 /** 形状の正規オフセットに値を割り当てたセル集合を作る。 */
 function shapeCells(shape: PieceShape, values: BlockValue[]): PieceCell[] {
   return SHAPE_CELL_OFFSETS[shape].map((offset, i) => ({
@@ -125,16 +108,16 @@ describe('rotateCells (回転の幾何)', () => {
   it('ROT-G3: domino は CW で横→縦→逆向き横と交互し、CCW では上向き縦になる', () => {
     const spawn = shapeCells('domino', [2, 3])
     const cw1 = rotateCells(spawn, 'right')
-    expect(normCells(cw1)).toEqual([
+    expect(cw1).toEqual([
       { value: 2, dCol: 0, dRow: 0 },
       { value: 3, dCol: 0, dRow: 1 },
     ])
     const cw2 = rotateCells(cw1, 'right')
-    expect(normCells(cw2)).toEqual([
+    expect(cw2).toEqual([
       { value: 2, dCol: 0, dRow: 0 },
       { value: 3, dCol: -1, dRow: 0 },
     ])
-    expect(normCells(rotateCells(spawn, 'left'))).toEqual([
+    expect(rotateCells(spawn, 'left')).toEqual([
       { value: 2, dCol: 0, dRow: 0 },
       { value: 3, dCol: 0, dRow: -1 },
     ])
@@ -142,18 +125,18 @@ describe('rotateCells (回転の幾何)', () => {
 
   it('ROT-G4: L / J のスポーン形の CW・CCW 写像が仕様通り', () => {
     const lSpawn = shapeCells('l', [2, 3, 4])
-    expect(normCells(rotateCells(lSpawn, 'right'))).toEqual([
+    expect(rotateCells(lSpawn, 'right')).toEqual([
       { value: 2, dCol: 0, dRow: 0 },
       { value: 3, dCol: -1, dRow: 0 },
       { value: 4, dCol: -1, dRow: 1 },
     ])
-    expect(normCells(rotateCells(lSpawn, 'left'))).toEqual([
+    expect(rotateCells(lSpawn, 'left')).toEqual([
       { value: 2, dCol: 0, dRow: 0 },
       { value: 3, dCol: 1, dRow: 0 },
       { value: 4, dCol: 1, dRow: -1 },
     ])
     const jSpawn = shapeCells('j', [2, 3, 4])
-    expect(normCells(rotateCells(jSpawn, 'right'))).toEqual([
+    expect(rotateCells(jSpawn, 'right')).toEqual([
       { value: 2, dCol: 0, dRow: 0 },
       { value: 3, dCol: -1, dRow: 0 },
       { value: 4, dCol: -1, dRow: -1 },
@@ -208,7 +191,7 @@ describe('rotateFallingBlock (キックと棄却)', () => {
     expect(rotateFallingBlock(state, 'right')).toBe(true)
     expect(state.fallingBlock?.col).toBe(2)
     expect(state.fallingBlock?.row).toBe(5)
-    expect(normCells(state.fallingBlock?.cells ?? [])).toEqual([
+    expect(state.fallingBlock?.cells ?? []).toEqual([
       { value: 2, dCol: 0, dRow: 0 },
       { value: 3, dCol: -1, dRow: 0 },
       { value: 4, dCol: -1, dRow: 1 },
@@ -232,7 +215,7 @@ describe('rotateFallingBlock (キックと棄却)', () => {
     state.board[6][1] = 6
     expect(rotateFallingBlock(state, 'right')).toBe(true)
     expect(state.fallingBlock?.col).toBe(1)
-    expect(normCells(state.fallingBlock?.cells ?? [])).toEqual([
+    expect(state.fallingBlock?.cells ?? []).toEqual([
       { value: 2, dCol: 0, dRow: 0 },
       { value: 3, dCol: -1, dRow: 0 },
       { value: 4, dCol: -1, dRow: 1 },
@@ -250,7 +233,7 @@ describe('rotateFallingBlock (キックと棄却)', () => {
     })
     expect(rotateFallingBlock(state, 'right')).toBe(true)
     expect(state.fallingBlock?.col).toBe(2)
-    expect(normCells(state.fallingBlock?.cells ?? [])).toEqual([
+    expect(state.fallingBlock?.cells ?? []).toEqual([
       { value: 2, dCol: 0, dRow: 0 },
       { value: 3, dCol: -1, dRow: 0 },
       { value: 4, dCol: -2, dRow: 0 },
@@ -355,7 +338,7 @@ describe('rotateFallingBlock (キックと棄却)', () => {
       },
     })
     expect(rotateFallingBlock(state, 'right')).toBe(true)
-    expect(normCells(state.fallingBlock?.cells ?? [])).toEqual([
+    expect(state.fallingBlock?.cells ?? []).toEqual([
       { value: 2, dCol: 0, dRow: 0 },
       { value: 3, dCol: 0, dRow: 1 },
       { value: 4, dCol: 0, dRow: 2 },
@@ -381,7 +364,7 @@ describe('rotateFallingBlock (キックと棄却)', () => {
     // 空きセルに収まるため、ROTATION_KICKS の順序通り -1 が採用される。
     expect(rotateFallingBlock(state, 'left')).toBe(true)
     expect(state.fallingBlock?.col).toBe(1)
-    expect(normCells(state.fallingBlock?.cells ?? [])).toEqual([
+    expect(state.fallingBlock?.cells ?? []).toEqual([
       { value: 2, dCol: 0, dRow: 0 },
       { value: 3, dCol: 1, dRow: 0 },
       { value: 4, dCol: 1, dRow: 1 },
@@ -400,7 +383,7 @@ describe('rotateFallingBlock (キックと棄却)', () => {
       fallingBlock: { value: 4, col: 2, row: 3, velocity: 0 },
     })
     expect(rotateFallingBlock(state, 'right')).toBe(true)
-    expect(normCells(state.fallingBlock?.cells ?? [])).toEqual([
+    expect(state.fallingBlock?.cells ?? []).toEqual([
       { value: 4, dCol: 0, dRow: 0 },
     ])
     expect(state.fallingBlock?.col).toBe(2)
