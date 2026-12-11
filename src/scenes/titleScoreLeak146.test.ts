@@ -18,11 +18,35 @@
  * `main.test.ts` (Issue #134) と同じ静的ガード方式で行う。
  */
 import { describe, expect, it } from 'vitest'
+import type { Container } from 'pixi.js'
 import { GameScene } from './GameScene'
 import { VersusScene } from './VersusScene'
 import { SceneManager } from './SceneManager'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
 import { VIEW_H, VIEW_W } from './layout'
+import { createInitialGameState } from '../types/GameState'
+
+/** root の子孫にある NixieScoreDisplay を全て集める。 */
+function nixieDescendants(root: Container): NixieScoreDisplay[] {
+  const found: NixieScoreDisplay[] = []
+  const walk = (c: Container): void => {
+    for (const child of c.children) {
+      if (child instanceof NixieScoreDisplay) found.push(child)
+      walk(child as Container)
+    }
+  }
+  walk(root)
+  return found
+}
+
+/** 盤面の子から NixieScoreDisplay を 1 つ取り出す。 */
+function boardDisplay(gameScene: GameScene): NixieScoreDisplay {
+  const display = gameScene.board.children.find(
+    (c): c is NixieScoreDisplay => c instanceof NixieScoreDisplay
+  )
+  expect(display).toBeDefined()
+  return display!
+}
 
 const modules = import.meta.glob<string>('../**/*.ts', {
   query: '?raw',
@@ -103,5 +127,117 @@ describe('Issue #146: タイトル画面へのスコア表示漏れ', () => {
     expect(body).toContain("versusScene.visible = key === 'versus'")
     expect(mainSource.match(/gameScene\.board\.visible =/g)).toHaveLength(1)
     expect(mainSource.match(/versusScene\.visible =/g)).toHaveLength(1)
+  })
+})
+
+describe('Issue #146 [C]: コンテナ可視のシーンレベル回帰', () => {
+  it('T146-B2: 構築直後は盤面・対戦シーンとも visible=true (隠すのはライフサイクルの役目)', () => {
+    expect(new GameScene(null).board.visible).toBe(true)
+    expect(new VersusScene({}).visible).toBe(true)
+  })
+
+  it('T146-B3: board.visible=false で隠しても盤面は (0,0) のまま・表示器の全体位置もサイズも変わらない', () => {
+    const sceneManager = new SceneManager(VIEW_W, VIEW_H)
+    const gameScene = new GameScene(null)
+    sceneManager.world.addChild(gameScene.board)
+    sceneManager.registerScene('title', { x: 400, y: 325, scale: 1 })
+    void sceneManager.navigateTo('title')
+
+    const display = boardDisplay(gameScene)
+    const before = display.getGlobalPosition()
+    // 起動直後の漏れ状態 (タイトル画面内に見えている) を確認してから隠す。
+    expect(before.x).toBeGreaterThanOrEqual(0)
+    expect(before.x).toBeLessThan(VIEW_W)
+    expect(before.y).toBeGreaterThanOrEqual(0)
+    expect(before.y).toBeLessThan(VIEW_H)
+
+    gameScene.board.visible = false
+
+    // 修正は「コンテナを隠す」のであって「盤面を動かす」ことではない。
+    expect(gameScene.board.x).toBe(0)
+    expect(gameScene.board.y).toBe(0)
+    const after = display.getGlobalPosition()
+    expect(after.x).toBe(before.x)
+    expect(after.y).toBe(before.y)
+    expect(gameScene.board.getBoardSize()).toEqual({ width: 0, height: 0 })
+  })
+
+  it('T146-G3 [C]: 未初期化盤面 ({0,0}) では配置の早期 return 条件が成立し、visible はどちらの事前状態でも変わらない', () => {
+    // placeSingleBoard は bootstrap のクロージャ内にあり直接呼べないため、
+    // ここでは実物の盤面に対する早期 return の前提 (getBoardSize が 0) と、
+    // その分岐が visible に触れないことの等価物を固定する。[S] 側の
+    // 呼び出し順序は main.test.ts の T146-G3 が固定する。
+    for (const preState of [true, false]) {
+      const gameScene = new GameScene(null)
+      gameScene.board.visible = preState
+      const { width, height } = gameScene.board.getBoardSize()
+      expect({ width, height }).toEqual({ width: 0, height: 0 })
+      // placeSingleBoard の早期 return 条件そのもの。
+      const earlyReturn = width === 0 || height === 0
+      expect(earlyReturn).toBe(true)
+      // 早期 return では配置も可視も一切変わらない。
+      expect(gameScene.board.visible).toBe(preState)
+      expect(gameScene.board.x).toBe(0)
+      expect(gameScene.board.y).toBe(0)
+    }
+  })
+
+  it('T146-G4: VersusScene.initWithStates はコンテナの visible を変えない (true/false 両方)', () => {
+    // main.ts に対戦盤面専用の配置関数は無く、配置は initWithStates が担う。
+    for (const preState of [true, false]) {
+      const versusScene = new VersusScene({})
+      versusScene.visible = preState
+      versusScene.initWithStates(
+        createInitialGameState(),
+        createInitialGameState()
+      )
+      expect(versusScene.visible).toBe(preState)
+    }
+  })
+
+  it('T146-G5: GameScene.initWithState は board.visible を変えない (true/false 両方)', () => {
+    for (const preState of [true, false]) {
+      const gameScene = new GameScene(null)
+      gameScene.board.visible = preState
+      gameScene.initWithState(createInitialGameState())
+      expect(gameScene.board.visible).toBe(preState)
+    }
+  })
+
+  it('T146-G6: 盤面を隠したまま layoutScoreDisplay を呼んでも board.visible も表示器自身の visible も変わらない', () => {
+    const gameScene = new GameScene(null)
+    gameScene.board.visible = false
+    const display = boardDisplay(gameScene)
+    const displayVisible = display.visible
+    gameScene.layoutScoreDisplay(VIEW_W, 100, 200)
+    expect(gameScene.board.visible).toBe(false)
+    expect(display.visible).toBe(displayVisible)
+  })
+
+  it('T146-H2: board.visible=false だけが機構であり、表示器自身の visible は true のまま', () => {
+    const sceneManager = new SceneManager(VIEW_W, VIEW_H)
+    const gameScene = new GameScene(null)
+    sceneManager.world.addChild(gameScene.board)
+    const display = boardDisplay(gameScene)
+    gameScene.board.visible = false
+    expect(gameScene.board.visible).toBe(false)
+    // 子の表示器は自分では隠れていない (コンテナ側のフラグで隠れる)。
+    expect(display.visible).toBe(true)
+  })
+
+  it('T146-H3: VersusScene の Nixie 表示器は子孫にちょうど 3 つ、versusScene.visible=false でも全員の自身の visible は true のまま', () => {
+    const versusScene = new VersusScene({})
+    const displays = nixieDescendants(versusScene)
+    // P1 スコア / P2 スコア / 共有の経過時間。
+    expect(displays).toHaveLength(3)
+    for (const d of displays) expect(d.parent).toBe(versusScene)
+    expect(versusScene.p1.parent).toBe(versusScene)
+    expect(versusScene.p2.parent).toBe(versusScene)
+
+    versusScene.visible = false
+    expect(versusScene.visible).toBe(false)
+    for (const d of displays) expect(d.visible).toBe(true)
+    expect(versusScene.p1.visible).toBe(true)
+    expect(versusScene.p2.visible).toBe(true)
   })
 })
