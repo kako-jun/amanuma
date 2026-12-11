@@ -235,18 +235,20 @@ export type LayoutSceneKey =
   | 'options'
 
 /**
- * portrait レイアウトを持つシーン (Issue #75 / #85)。
+ * portrait レイアウトを持つシーン (Issue #75 / #85 / #97)。
  *
  * - single: 縦フレーム盤面レイアウト (#75)
  * - title / options: 縦フレーム構図 (#85 追加スコープ)
+ * - result: 縦フレーム構図 (#97 追加スコープ)
  *
- * 対戦 / リザルトは縦レイアウトの対象外で、縦長ウィンドウでも
+ * 対戦は縦レイアウトの対象外で、縦長ウィンドウでも
  * 横長ビューのまま表示する。
  */
 const PORTRAIT_SCENES: readonly LayoutSceneKey[] = [
   'single',
   'title',
   'options',
+  'result',
 ]
 
 /**
@@ -497,6 +499,61 @@ export function optionsLayout(mode: LayoutMode): OptionsLayout {
     backRowY: mode === 'portrait' ? 48 : 64,
     rowHeight: 46,
   }
+}
+
+/**
+ * リザルト画面のレイアウト一式 (Issue #97)。
+ *
+ * 座標は ResultScene ローカル座標 (中心 = 画面中心) で返す。
+ * landscape は従来の 800×650 構図そのまま (見出し -120 / スコア -40 /
+ * ボタン開始 40)。portrait は 420×740 の縦フレーム全体に構図を
+ * 広げる: 見出しを上部へ、スコアをその下へ、ボタンを下半分へ
+ * 縦に間隔を取って配置する (横長構図を縮小して中央に置く
+ * レターボックスではない)。ボタン同士の間隔は ResultScene 側の
+ * ボタン寸法 (高さ + 間隔) が決めるため、ここでは先頭ボタンの
+ * 中心 y のみを返す。
+ */
+export interface ResultLayout {
+  mode: LayoutMode
+  viewW: number
+  viewH: number
+  /** 見出しの y。 */
+  headlineY: number
+  /** スコアの y。 */
+  scoreY: number
+  /** 先頭ボタンの中心 y。 */
+  buttonsStartY: number
+}
+
+/** リザルト画面のレイアウトを計算する (純粋関数)。 */
+export function resultLayout(mode: LayoutMode): ResultLayout {
+  const { width: viewW, height: viewH } = viewSizeForMode(mode)
+  return {
+    mode,
+    viewW,
+    viewH,
+    headlineY: mode === 'portrait' ? -260 : -120,
+    scoreY: mode === 'portrait' ? -180 : -40,
+    buttonsStartY: mode === 'portrait' ? 110 : 40,
+  }
+}
+
+/**
+ * 全面写真 (full-bleed) の cover スケール (純粋関数)。
+ *
+ * テクスチャがビュー全体を覆うために必要な一様スケール
+ * (= max(viewW / texW, viewH / texH))。タイトル / 設定の各シーンが
+ * 自ビューの寸法で全面写真を敷く際の共通計算で、
+ * シーン側はこの結果をスプライトへ反映するだけにする。
+ * (リザルト画面は全面写真を持たず、ステージの backdrop を使う。)
+ */
+export function coverScaleForView(
+  viewWidthPx: number,
+  viewHeightPx: number,
+  textureWidthPx: number,
+  textureHeightPx: number
+): number {
+  return Math.max(viewWidthPx / textureWidthPx, viewHeightPx / textureHeightPx)
 }
 
 /**

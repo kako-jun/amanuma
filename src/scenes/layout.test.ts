@@ -26,11 +26,13 @@ import {
   beakerPlateWidthPx,
   boardTopForBottomAnchor,
   contactShadowRect,
+  coverScaleForView,
   fallingBlockTapRect,
   layoutModeForScene,
   layoutModeForWindow,
   optionsLayout,
   refractionSpritePlacement,
+  resultLayout,
   scoreDisplayAnchor,
   titleLayout,
   singleLayout,
@@ -137,9 +139,9 @@ describe('layout: layoutModeForScene のシーン別ゲーティング (Issue #7
     expect(layoutModeForScene(400, 800, 'single')).toBe('portrait')
   })
 
-  it('L6b: 縦長ウィンドウでも対戦 / リザルトは landscape', () => {
+  it('L6b: 縦長ウィンドウでも対戦は landscape', () => {
     expect(layoutModeForScene(400, 800, 'versus')).toBe('landscape')
-    expect(layoutModeForScene(400, 800, 'result')).toBe('landscape')
+    // result は Issue #97 で portrait 対象になった (TC-97-L-10 で固定)。
   })
 
   it('L6c: 横長ウィンドウではシングルプレイ中でも landscape', () => {
@@ -708,9 +710,9 @@ describe('layout: layoutModeForScene の境界補完 (Issue #85)', () => {
     expect(layoutModeForScene(500, 501, 'single')).toBe('portrait')
   })
 
-  it('TC-85-L-21: 境界+1 (500×501) でも versus / result は landscape', () => {
+  it('TC-85-L-21: 境界+1 (500×501) でも versus は landscape', () => {
     expect(layoutModeForScene(500, 501, 'versus')).toBe('landscape')
-    expect(layoutModeForScene(500, 501, 'result')).toBe('landscape')
+    // result は Issue #97 で portrait 対象になった (TC-97-L-11 で固定)。
   })
 
   it('TC-85-L-22: 境界−1 (501×500) では全 5 シーン landscape', () => {
@@ -814,5 +816,130 @@ describe('layout: fallingBlockTapRect (Issue #84)', () => {
     const rect = fallingBlockTapRect({ ...base, canvasCssWidthPx: 400 })
     expect(rect.endPx - rect.startPx).toBe(48 * 0.5)
     expect(rect.bottomPx - rect.topPx).toBe(48 * 1)
+  })
+})
+
+describe('layout: resultLayout の実値固定 (Issue #97)', () => {
+  it('TC-97-L-01: resultLayout(landscape) は従来の 800×650 構図の実値と一致する', () => {
+    const layout = resultLayout('landscape')
+    expect(layout).toEqual({
+      mode: 'landscape',
+      viewW: 800,
+      viewH: 650,
+      headlineY: -120,
+      scoreY: -40,
+      buttonsStartY: 40,
+    })
+    expect(layout.viewW).toBe(VIEW_W)
+    expect(layout.viewH).toBe(VIEW_H)
+  })
+
+  it('TC-97-L-02: resultLayout(portrait) は 420×740 縦フレーム構図の実値と一致する', () => {
+    const layout = resultLayout('portrait')
+    expect(layout).toEqual({
+      mode: 'portrait',
+      viewW: 420,
+      viewH: 740,
+      headlineY: -260,
+      scoreY: -180,
+      buttonsStartY: 110,
+    })
+    expect(layout.viewW).toBe(PORTRAIT_VIEW_W)
+    expect(layout.viewH).toBe(PORTRAIT_VIEW_H)
+  })
+
+  it('TC-97-L-03: 両モードとも {viewW, viewH} は viewSizeForMode と一致する', () => {
+    for (const mode of ['landscape', 'portrait'] as const) {
+      const layout = resultLayout(mode)
+      const size = viewSizeForMode(mode)
+      expect({ viewW: layout.viewW, viewH: layout.viewH }).toEqual({
+        viewW: size.width,
+        viewH: size.height,
+      })
+    }
+  })
+
+  it('TC-97-L-04: portrait は headline < score < buttons の順で、間隔は 80 / 290 (landscape は 80 / 80)', () => {
+    const portrait = resultLayout('portrait')
+    expect(portrait.headlineY).toBeLessThan(portrait.scoreY)
+    expect(portrait.scoreY).toBeLessThan(portrait.buttonsStartY)
+    expect(portrait.scoreY - portrait.headlineY).toBe(80)
+    expect(portrait.buttonsStartY - portrait.scoreY).toBe(290)
+    const landscape = resultLayout('landscape')
+    expect(landscape.scoreY - landscape.headlineY).toBe(80)
+    expect(landscape.buttonsStartY - landscape.scoreY).toBe(80)
+  })
+
+  it('TC-97-L-05: resultLayout は決定的で、戻りオブジェクトの破壊が次回結果に影響しない', () => {
+    const p1 = resultLayout('portrait')
+    expect(resultLayout('portrait')).toEqual(p1)
+    // 戻り値を破壊しても次の呼び出しは元の実値を返す (共有オブジェクトでない)。
+    p1.headlineY = 9999
+    expect(resultLayout('portrait').headlineY).toBe(-260)
+    expect(resultLayout('landscape').headlineY).toBe(-120)
+  })
+
+  it('TC-97-L-10: 縦長ウィンドウ (400×800) では result も portrait (Issue #97)', () => {
+    expect(layoutModeForScene(400, 800, 'result')).toBe('portrait')
+  })
+
+  it('TC-97-L-11: 境界+1 (500×501) でも result は portrait (Issue #97)', () => {
+    expect(layoutModeForScene(500, 501, 'result')).toBe('portrait')
+  })
+
+  it('TC-97-L-12: 横長ウィンドウ (800×400) では result は landscape', () => {
+    expect(layoutModeForScene(800, 400, 'result')).toBe('landscape')
+  })
+})
+
+describe('layout: coverScaleForView (Issue #97)', () => {
+  // 注: テクスチャ寸法が 0 / 負の縮退入力は本関数の契約外であり、
+  // 意図的に実値を固定しない (呼び出し側は実テクスチャ寸法のみを渡す)。
+
+  it('TC-97-L-20: coverScaleForView(800, 650, 100, 100) は 8 (横辺が律速)', () => {
+    expect(coverScaleForView(800, 650, 100, 100)).toBe(8)
+  })
+
+  it('TC-97-L-21: coverScaleForView(420, 740, 200, 100) は 7.4 (縦辺が律速)', () => {
+    expect(coverScaleForView(420, 740, 200, 100)).toBe(7.4)
+  })
+
+  it('TC-97-L-22: coverScaleForView(420, 740, 840, 1480) は 0.5 (縮小側)', () => {
+    expect(coverScaleForView(420, 740, 840, 1480)).toBe(0.5)
+  })
+
+  it('TC-97-L-23: coverScaleForView(800, 650, 200, 100) は 6.5', () => {
+    expect(coverScaleForView(800, 650, 200, 100)).toBe(6.5)
+  })
+
+  it('TC-97-L-24: 等倍は 1、一辺だけ半分のテクスチャは 2', () => {
+    expect(coverScaleForView(420, 740, 420, 740)).toBe(1)
+    expect(coverScaleForView(420, 740, 420, 370)).toBe(2)
+    expect(coverScaleForView(420, 740, 210, 740)).toBe(2)
+  })
+
+  it('TC-97-L-25: coverScaleForView(800, 650, 333, 222) は 650/222 に一致する (割り切れない寸法)', () => {
+    expect(coverScaleForView(800, 650, 333, 222)).toBeCloseTo(650 / 222, 10)
+  })
+
+  it('TC-97-L-26: cover 不変条件 — 拡大後は両辺を覆い、少なくとも一辺がちょうど一致する', () => {
+    const cases: [number, number, number, number][] = [
+      [800, 650, 100, 100],
+      [420, 740, 200, 100],
+      [420, 740, 840, 1480],
+      [800, 650, 200, 100],
+      [420, 740, 420, 740],
+      [420, 740, 420, 370],
+      [420, 740, 210, 740],
+      [800, 650, 333, 222],
+    ]
+    for (const [viewW, viewH, texW, texH] of cases) {
+      const scale = coverScaleForView(viewW, viewH, texW, texH)
+      expect(texW * scale).toBeGreaterThanOrEqual(viewW)
+      expect(texH * scale).toBeGreaterThanOrEqual(viewH)
+      const widthExact = Math.abs(texW * scale - viewW) < 1e-9
+      const heightExact = Math.abs(texH * scale - viewH) < 1e-9
+      expect(widthExact || heightExact).toBe(true)
+    }
   })
 })

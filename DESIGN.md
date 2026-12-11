@@ -168,7 +168,7 @@ Opened from the title menu's 「設定」. It exists because the in-game MuteBut
 - Minimum tap target maintained at 48px
 
 ### Game Canvas
-- Size: `800px` wide x `650px` tall (landscape view; the portrait view for single play / title / options is `420px` x `740px`, see §8)
+- Size: `800px` wide x `650px` tall (landscape view; the portrait view for single play / title / options / result is `420px` x `740px`, see §8)
 - Beaker bottom anchoring (Issue #75): in game scenes (single and versus) the board is anchored to the bottom of the view, not vertically centred. The margin is defined from the beaker plate's visible bottom edge — the plate extends ≈50.2 px below the board rectangle (`BEAKER_INNER` bottom .918) — as `BEAKER_BOTTOM_MARGIN_PX = 16` px (`src/scenes/layout.ts`). In the landscape view the board top sits at y≈103.8 (was 85 centred; plate-bottom margin was ≈34.8 px). Everything anchored to the board (waterline, blocks, effects, Next panel) follows as one unit.
 - Border: 2px solid `#7c3aed`
 - Glow: `box-shadow: 0 0 20px rgba(124,58,237,0.4)`
@@ -239,10 +239,10 @@ In-canvas depth comes from the photographs themselves and from the glass blocks'
 | Orientation / Size | Behavior |
 |---|---|
 | Desktop landscape | Canvas centered, P1/P2 panels on sides, controls below or keyboard |
-| Portrait mobile | Single play switches to a dedicated portrait layout (420×740 logical view: board + Next panel composed for one player, board at full scale, bottom-anchored); title and options also switch to dedicated portrait compositions in the same 420×740 view (Issue #85); versus / result keep the landscape 800×650 view letterboxed (Issue #75) |
+| Portrait mobile | Single play switches to a dedicated portrait layout (420×740 logical view: board + Next panel composed for one player, board at full scale, bottom-anchored); title and options also switch to dedicated portrait compositions in the same 420×740 view (Issue #85); the result screen also switches to a dedicated portrait composition in the same 420×740 view — heading / score / buttons spread over the full height over the stage backdrop (the shared environment plate + moonlight, re-covered to the view size by `refreshLayout()`; the result scene owns no background layer of its own) (Issue #97); versus keeps the landscape 800×650 view letterboxed (Issue #75) |
 | Landscape mobile | Canvas on one side, controls on the other side |
 
-- The logical view size depends on the layout mode: 800×650 in landscape, and 420×740 when a portrait window is showing single play, the title screen or the options screen (`layoutModeForScene` / `viewSizeForMode` in `src/scenes/layout.ts`). Versus / result keep the 800×650 landscape view even in a portrait window. Layout is recomputed on every resize with no state kept, so title / options follow window-shape changes immediately, independently per scene.
+- The logical view size depends on the layout mode: 800×650 in landscape, and 420×740 when a portrait window is showing single play, the title screen, the options screen or the result screen (`layoutModeForScene` / `viewSizeForMode` in `src/scenes/layout.ts`). Versus keeps the 800×650 landscape view even in a portrait window. Layout is recomputed on every resize with no state kept, so title / options / result follow window-shape changes immediately, independently per scene.
 - Canvas scaling is done in JavaScript, not CSS: `refreshLayout()` in `src/main.ts` — run on window `resize` and on scene changes — fits the current view into the window while preserving its aspect ratio (800:650 or 420:740), resizes the renderer (`app.renderer.resize(displayW, displayH)`), scales the stage (`app.stage.scale.set(displayW / viewW)`), and writes the display size to the canvas element's style width/height. No CSS `max-width` rule or media query scales the canvas.
 - Touch buttons shrink from 64px to 52px on mobile
 - Score panels move from beside the canvas to above it on portrait mobile

@@ -261,8 +261,8 @@ async function bootstrap(): Promise<void> {
   // レイアウト再計算 (Issue #75 / #85)
   // ---------------------------------------------------------------------
   // ビュー寸法は「ウィンドウが縦長」かつ「portrait レイアウトを持つ
-  // シーン (シングル / タイトル / 設定) がアクティブ」のときだけ
-  // 縦フレーム (portrait) になり、それ以外 (対戦 / リザルト、および
+  // シーン (シングル / タイトル / 設定 / リザルト) がアクティブ」の
+  // ときだけ縦フレーム (portrait) になり、それ以外 (対戦、および
   // 横長ウィンドウ) は従来の横長ビューのまま。対戦の縦レイアウトは
   // 対象外で、縦長ウィンドウでも横長表示 (レターボックス) を維持する。
   // タイトル / 設定の内部配置はシーンごとに独立に決まるため、
@@ -337,6 +337,13 @@ async function bootstrap(): Promise<void> {
     )
     optionsScene.applyLayout(
       layoutModeForScene(window.innerWidth, window.innerHeight, 'options')
+    )
+    // リザルトもシーン自身のゲーティングで再配置する (Issue #97)。
+    // ResultScene は showResult のたびに作り直されるため、存在する
+    // ときだけ適用する (遷移直後は setActiveScene 経由の本関数で
+    // アクティブ時点のモードが適用される)。
+    resultScene?.applyLayout(
+      layoutModeForScene(window.innerWidth, window.innerHeight, 'result')
     )
   }
   refreshLayout()
@@ -482,7 +489,8 @@ async function bootstrap(): Promise<void> {
         break
     }
     // シーンが変わると縦レイアウトの適用可否も変わるため再計算する
-    // (Issue #75 / #85: portrait はシングル / タイトル / 設定のみ)。
+    // (Issue #75 / #85 / #97: portrait はシングル / タイトル / 設定 /
+    // リザルト。対戦のみ対象外)。
     refreshLayout()
   }
 
