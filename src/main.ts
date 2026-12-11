@@ -590,6 +590,26 @@ async function bootstrap(): Promise<void> {
     // VersusScene は (versus.x, versus.y) を「中心」と見做すよう自身の中で
     // 中央寄せしているので、シーン位置のままで OK。
 
+    // R (restart) 用の再初期化ソース (Issue #87)。startSingle の
+    // setRestartSource と対で、現在のお題から 2 つの独立した state を
+    // 作り直す。どちらか失敗したら null を返し、リスタートは行われない
+    // (シングル側 build の失敗時と同じ扱い)。fallingBlock の補充は
+    // VersusScene.restart 側で行う。
+    versusScene.setRestartSource({
+      build: () => {
+        const nr1 = buildStateFromCurrentPuzzle()
+        const nr2 = buildStateFromCurrentPuzzle()
+        if (!nr1.ok || !nr2.ok) {
+          if (!nr1.ok)
+            console.error('[amanuma] versus restart failed:', nr1.error)
+          if (!nr2.ok)
+            console.error('[amanuma] versus restart failed:', nr2.error)
+          return null
+        }
+        return { p1State: nr1.state, p2State: nr2.state }
+      },
+    })
+
     setActiveScene('versus')
     void sceneManager.navigateTo('versus')
   }
