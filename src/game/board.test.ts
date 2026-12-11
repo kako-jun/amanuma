@@ -8,6 +8,7 @@ import type { BlockValue, BoardCell, GameState } from '../types/GameState'
 import {
   OVERFLOW_POSITION_KEY,
   applyGravity,
+  applyGravityStep,
   canMoveFallingTo,
   clearCells,
   countSevens,
@@ -664,6 +665,304 @@ describe('overflowBlock の undefined / null 同値性 (Issue #71)', () => {
     expect(countSevens(withNull)).toBe(countSevens(withUndefined))
     expect(applyGravity(withNull)).toBe(applyGravity(withUndefined))
     expect(withNull.board).toEqual(withUndefined.board)
+    expect(withNull.overflowBlock ?? null).toBe(
+      withUndefined.overflowBlock ?? null
+    )
+  })
+})
+
+/**
+ * 段階重力 (Issue #107)。
+ *
+ * `applyGravityStep` は各ブロックを最終位置 (`applyGravity` の下詰め配置)
+ * に向けて最大 1 セルだけ進める。繰り返し呼ぶと `applyGravity` 1 回と
+ * 完全に同じ最終盤面に収束し、収束後は false を返して何も変えない。
+ * はみ出しブロックは拡張座標 (pos 0 = はみ出し位置) で参加し、
+ * 1 ステップごとに 1 セルずつ沈む。
+ */
+describe('applyGravityStep (Issue #107)', () => {
+  /** 盤面を文字列行の配列に戻す (makeState の逆変換、アサート用)。 */
+  function toRows(state: GameState): string[] {
+    return state.board.map(row =>
+      row.map(c => (c === null ? '.' : String(c))).join('')
+    )
+  }
+
+  /** 盤面 + はみ出しの値の多重集合 (ソート済み)。保存則の検証用。 */
+  function valuesOf(state: GameState): number[] {
+    const values: number[] = []
+    for (const row of state.board) {
+      for (const cell of row) if (cell !== null) values.push(cell)
+    }
+    if (state.overflowBlock) values.push(state.overflowBlock.value)
+    return values.sort()
+  }
+
+  /** false になるまでステップを繰り返し、true を返した回数を返す。 */
+  function converge(state: GameState): number {
+    let steps = 0
+    while (applyGravityStep(state)) steps++
+    return steps
+  }
+
+  /** applyGravity を 1 回適用したクローン (収束先の期待値)。 */
+  function gravityResult(
+    rows: string[],
+    overflow?: { value: BlockValue; col: number }
+  ): GameState {
+    const state = makeState(rows)
+    if (overflow) state.overflowBlock = overflow
+    applyGravity(state)
+    return state
+  }
+
+  it('GRVS-01: 1 ステップでは落下距離 3 のブロックが 1 セルだけ落ちる', () => {
+    const state = makeState(['..1..', '.....', '.....', '.....'])
+    expect(applyGravityStep(state)).toBe(true)
+    expect(toRows(state)).toEqual(['.....', '..1..', '.....', '.....'])
+  })
+
+  it('GRVS-02: 床に着いたブロックは最初の呼び出しから false で盤面不変', () => {
+    const state = makeState(['.....', '.....', '.....', '..1..'])
+    const before = toRows(state)
+    expect(applyGravityStep(state)).toBe(false)
+    expect(toRows(state)).toEqual(before)
+  })
+
+  it('GRVS-03: 空盤面では false で不変、例外なし', () => {
+    const state = makeState(['.....', '.....', '.....'])
+    expect(() => {
+      expect(applyGravityStep(state)).toBe(false)
+    }).not.toThrow()
+    expect(toRows(state)).toEqual(['.....', '.....', '.....'])
+    expect(state.overflowBlock ?? null).toBeNull()
+  })
+
+  it('GRVS-04: 各ブロックは最大 1 セルだけ進み、順序を保ち、目標位置のブロックは動かない', () => {
+    // col0 / col2: 値 3 つが不等間隔 (gap 1, 1)。col1: 最下段の 6 のみ (目標位置)。
+    const state = makeState(['1.4', '...', '2.5', '...', '367'])
+    expect(applyGravityStep(state)).toBe(true)
+    expect(toRows(state)).toEqual(['...', '1.4', '...', '2.5', '367'])
+    // 列内の上下順序はステップ前と同一。
+    const columnValues = (s: GameState, col: number) =>
+      s.board.map(r => r[col]).filter(c => c !== null)
+    expect(columnValues(state, 0)).toEqual([1, 2, 3])
+    expect(columnValues(state, 2)).toEqual([4, 5, 7])
+  })
+
+  it('GRVS-05: 下のブロック (距離 1) は最終行で止まり、上のブロック (距離 4) は追い越さず進み続ける', () => {
+    const state = makeState(['1', '.', '.', '.', '2', '.'])
+    // ステップ 1: 2 は最終行 (row5) へ、1 は row1 へ。
+    expect(applyGravityStep(state)).toBe(true)
+    expect(toRows(state)).toEqual(['.', '1', '.', '.', '.', '2'])
+    // ステップ 2 以降: 2 は最終行に留まり、1 だけが 1 セルずつ近づく。
+    expect(applyGravityStep(state)).toBe(true)
+    expect(toRows(state)).toEqual(['.', '.', '1', '.', '.', '2'])
+    expect(applyGravityStep(state)).toBe(true)
+    expect(toRows(state)).toEqual(['.', '.', '.', '1', '.', '2'])
+    expect(applyGravityStep(state)).toBe(true)
+    expect(toRows(state)).toEqual(['.', '.', '.', '.', '1', '2'])
+    expect(applyGravityStep(state)).toBe(false)
+  })
+
+  it('GRVS-06: 複数列が 1 ステップで独立に進む (距離大 / 静止 / 距離 1)', () => {
+    // col0: 距離 3、col1: 最下段で静止、col2: 距離 1。
+    const state = makeState(['1..', '...', '..3', '.2.'])
+    expect(applyGravityStep(state)).toBe(true)
+    expect(toRows(state)).toEqual(['...', '1..', '...', '.23'])
+  })
+
+  it('GRVS-07: 繰り返しステップの収束先は applyGravity 1 回と一致する (疎な列・混合 gap)', () => {
+    const rows = ['1', '.', '2', '.', '.', '3']
+    const stepped = makeState(rows)
+    converge(stepped)
+    const instant = gravityResult(rows)
+    expect(toRows(stepped)).toEqual(toRows(instant))
+    expect(toRows(stepped)).toEqual(['.', '.', '.', '1', '2', '3'])
+    expect(stepped.overflowBlock ?? null).toBe(
+      instant.overflowBlock ?? null
+    )
+  })
+
+  it('GRVS-08: 満杯・静止盤面ではステップも applyGravity も no-op で一致する', () => {
+    const rows = ['123', '456']
+    const stepped = makeState(rows)
+    expect(applyGravityStep(stepped)).toBe(false)
+    const instant = gravityResult(rows)
+    expect(toRows(stepped)).toEqual(toRows(instant))
+    expect(toRows(stepped)).toEqual(rows)
+  })
+
+  it('GRVS-09: 空盤面では収束してもブロックが出現しない', () => {
+    const rows = ['...', '...', '...']
+    const stepped = makeState(rows)
+    expect(converge(stepped)).toBe(0)
+    expect(toRows(stepped)).toEqual(toRows(gravityResult(rows)))
+    expect(valuesOf(stepped)).toEqual([])
+  })
+
+  it('GRVS-10: ステップ回数は最大落下距離と一致する (距離 1 と 3 で 3 回)', () => {
+    const state = makeState(['1..', '...', '..2', '...'])
+    expect(applyGravityStep(state)).toBe(true)
+    expect(applyGravityStep(state)).toBe(true)
+    expect(applyGravityStep(state)).toBe(true)
+    expect(applyGravityStep(state)).toBe(false)
+    expect(toRows(state)).toEqual(['...', '...', '...', '1.2'])
+  })
+
+  it('GRVS-11: 収束後の追加呼び出しは false で、状態はスナップショットと完全一致する (冪等)', () => {
+    const state = makeState(['1', '.', '2', '.', '.', '3'])
+    converge(state)
+    const snapshot = JSON.parse(JSON.stringify(state))
+    expect(applyGravityStep(state)).toBe(false)
+    expect(applyGravityStep(state)).toBe(false)
+    expect(state).toEqual(snapshot)
+  })
+
+  it('GRVS-12: 静止列と落下列が混在すると true を返し、静止列は不変で、最後は false になる', () => {
+    // col1 は最下段の 5 のみで静止。col0 / col2 は落下中。
+    const state = makeState(['1.2', '...', '...', '354'])
+    expect(applyGravityStep(state)).toBe(true)
+    expect(toRows(state)).toEqual(['...', '1.2', '...', '354'])
+    // col1 は収束までずっと不変。
+    expect(state.board.map(r => r[1])).toEqual([null, null, null, 5])
+    converge(state)
+    expect(state.board.map(r => r[1])).toEqual([null, null, null, 5])
+    expect(applyGravityStep(state)).toBe(false)
+  })
+
+  it('GRVS-13: 途中ステップごとに値の多重集合 (盤面 + はみ出し) が保存される', () => {
+    const state = makeState(['1.2', '...', '3..', '...'])
+    state.overflowBlock = { value: 6, col: 0 }
+    const initial = valuesOf(state)
+    expect(initial).toEqual([1, 2, 3, 6])
+    let guard = 0
+    while (applyGravityStep(state)) {
+      expect(valuesOf(state)).toEqual(initial)
+      if (++guard > 20) throw new Error('収束しない')
+    }
+    expect(valuesOf(state)).toEqual(initial)
+  })
+
+  it('GRVS-14: 空き 1 つのはみ出しはステップ 1 で row0 へ入り、収束先は applyGravity と一致する', () => {
+    const rows = ['...', '.5.', '.6.']
+    const state = makeState(rows)
+    state.overflowBlock = { value: 2, col: 1 }
+    expect(applyGravityStep(state)).toBe(true)
+    expect(state.overflowBlock).toBeNull()
+    expect(state.board[0][1]).toBe(2)
+    converge(state)
+    const instant = gravityResult(rows, { value: 2, col: 1 })
+    expect(toRows(state)).toEqual(toRows(instant))
+    expect(state.overflowBlock ?? null).toBeNull()
+  })
+
+  it('GRVS-15: 空き 2 つ以上のはみ出しはステップ 1 で盤面に入り、以後 1 セルずつ沈む', () => {
+    const rows = ['...', '...', '.5.', '.6.']
+    const state = makeState(rows)
+    state.overflowBlock = { value: 2, col: 1 }
+    const initial = valuesOf(state)
+    // ステップ 1: はみ出しが row0 へ入る。
+    expect(applyGravityStep(state)).toBe(true)
+    expect(state.overflowBlock).toBeNull()
+    expect(state.board[0][1]).toBe(2)
+    expect(valuesOf(state)).toEqual(initial)
+    // ステップ 2: ちょうど 1 セルだけ沈む。
+    expect(applyGravityStep(state)).toBe(true)
+    expect(state.board[0][1]).toBeNull()
+    expect(state.board[1][1]).toBe(2)
+    expect(valuesOf(state)).toEqual(initial)
+    // 収束先は applyGravity 1 回と一致する。
+    converge(state)
+    expect(toRows(state)).toEqual(
+      toRows(gravityResult(rows, { value: 2, col: 1 }))
+    )
+    expect(toRows(state)).toEqual(['...', '.2.', '.5.', '.6.'])
+  })
+
+  it('GRVS-16: 空列の上のはみ出しは rows 回のステップで最下段まで沈む', () => {
+    const state = makeState(['.', '.', '.'])
+    state.overflowBlock = { value: 4, col: 0 }
+    expect(applyGravityStep(state)).toBe(true)
+    expect(state.overflowBlock).toBeNull()
+    expect(state.board[0][0]).toBe(4)
+    expect(applyGravityStep(state)).toBe(true)
+    expect(state.board[1][0]).toBe(4)
+    expect(applyGravityStep(state)).toBe(true)
+    expect(state.board[2][0]).toBe(4)
+    expect(applyGravityStep(state)).toBe(false)
+  })
+
+  it('GRVS-17: 満杯列の上のはみ出しは全ステップ false で盤面・はみ出しとも不変', () => {
+    const state = makeState(['6', '6', '6'])
+    state.overflowBlock = { value: 2, col: 0 }
+    for (let i = 0; i < 3; i++) {
+      expect(applyGravityStep(state)).toBe(false)
+    }
+    expect(toRows(state)).toEqual(['6', '6', '6'])
+    expect(state.overflowBlock).toEqual({ value: 2, col: 0 })
+  })
+
+  it('GRVS-18: 満杯の col0 のはみ出しは不変のまま、空きのある col1 だけが収束する', () => {
+    const rows = ['6..', '63.', '6..']
+    const state = makeState(rows)
+    state.overflowBlock = { value: 2, col: 0 }
+    // col1 の 3 が落ちるので全体としては true。
+    expect(applyGravityStep(state)).toBe(true)
+    expect(state.overflowBlock).toEqual({ value: 2, col: 0 })
+    expect(state.board.map(r => r[0])).toEqual([6, 6, 6])
+    expect(applyGravityStep(state)).toBe(false)
+    expect(state.overflowBlock).toEqual({ value: 2, col: 0 })
+    const instant = gravityResult(rows, { value: 2, col: 0 })
+    expect(toRows(state)).toEqual(toRows(instant))
+    expect(instant.overflowBlock).toEqual({ value: 2, col: 0 })
+  })
+
+  it('GRVS-19: はみ出しと gap の下の盤面ブロックが一緒に 1 セルずつ進み、順序を保つ', () => {
+    const state = makeState(['...', '.1.', '...', '.2.', '...'])
+    state.overflowBlock = { value: 6, col: 1 }
+    expect(applyGravityStep(state)).toBe(true)
+    // はみ出し 6 は row0 へ、1 は row1→row2、2 は row3→row4。
+    expect(toRows(state)).toEqual(['.6.', '...', '.1.', '...', '.2.'])
+    expect(state.overflowBlock).toBeNull()
+  })
+
+  it('GRVS-20: fallingBlock / score / chainCount / status には副作用がなく、overflowBlock の undefined / null は同値', () => {
+    const state = makeState(['..1..', '.....', '.....'], {
+      fallingBlock: { value: 3, col: 0, row: 0.5, velocity: 1.5 },
+    })
+    state.score = 123
+    state.chainCount = 4
+    state.status = 'paused'
+    converge(state)
+    expect(state.fallingBlock).toEqual({
+      value: 3,
+      col: 0,
+      row: 0.5,
+      velocity: 1.5,
+    })
+    expect(state.score).toBe(123)
+    expect(state.chainCount).toBe(4)
+    expect(state.status).toBe('paused')
+
+    // REG-01 と同じ流儀: overflowBlock 未設定と null で結果が同一。
+    const withUndefined = makeState(['..1..', '.....'])
+    const withNull = makeState(['..1..', '.....'])
+    withNull.overflowBlock = null
+    const returnsUndefined: boolean[] = []
+    const returnsNull: boolean[] = []
+    let moved = true
+    while (moved) {
+      moved = applyGravityStep(withUndefined)
+      returnsUndefined.push(moved)
+    }
+    moved = true
+    while (moved) {
+      moved = applyGravityStep(withNull)
+      returnsNull.push(moved)
+    }
+    expect(returnsNull).toEqual(returnsUndefined)
+    expect(toRows(withNull)).toEqual(toRows(withUndefined))
     expect(withNull.overflowBlock ?? null).toBe(
       withUndefined.overflowBlock ?? null
     )

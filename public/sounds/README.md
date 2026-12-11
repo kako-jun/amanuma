@@ -8,15 +8,21 @@ amanuma の SFX / BGM 配置先 (Issue #22)。
 ファイルが無くても `SoundManager` は黙って silent (404 警告のみ) になる設計なので、
 **実音は揃え次第ここにコミットする**。
 
+例外: `block-land` と `block-clear` は Issue #106 以降 **WebAudio 合成**
+(`src/audio/sfxSynth.ts`) で鳴らすため、mp3 は不要で、置いても合成が
+優先される。着地音は硬いガラスの「カラカラ」(再生ごとに微バリエーション
+あり)、消去音はヒビの「パリッ」。ファイル再生に戻す場合は合成対象から
+外すこと。
+
 ## 期待されるファイル名
 
 ### SFX (短い効果音)
 
 | ファイル名           | 用途                                              |
 | -------------------- | ------------------------------------------------- |
-| `block-land.mp3`     | ブロック着水。`PlayerBoard.emitLandEffect` で発火 |
+| `block-land.mp3`     | ブロック着水。`PlayerBoard.emitLandEffect` で発火 (**合成音に移行済み、不要**) |
 | `block-spawn.mp3`    | 新ブロックがスポーン (= 水面に投入される) 瞬間    |
-| `block-clear.mp3`    | 連鎖 1 段ぶんの消去音                             |
+| `block-clear.mp3`    | 連鎖 1 段ぶんの消去音 (**合成音に移行済み、不要**) |
 | `chain-up.mp3`       | 2 連鎖目以降に重ねる「盛り上げ」音                |
 | `puzzle-cleared.mp3` | クリア (残 7 が 0) / 対戦勝利時                   |
 | `game-over.mp3`      | ゲームオーバー / 対戦敗北時                       |

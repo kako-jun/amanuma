@@ -265,3 +265,575 @@ describe('SoundManager', () => {
     })
   })
 })
+
+/**
+ * 合成 SFX の統合テスト (Issue #106)。
+ *
+ * AudioContext を最小限モックし、block-land / block-clear が mp3 ファイル
+ * ではなく WebAudio 合成で鳴ること、注入した乱数で音程が変わること、
+ * 他キーは従来通りファイル再生であることを検証する。
+ */
+describe('SoundManager 合成 SFX (Issue #106)', () => {
+  interface OscRec {
+    type: string
+    frequency: { value: number }
+  }
+  interface CtxRec {
+    oscillators: OscRec[]
+    bufferSources: unknown[]
+  }
+  let ctxInstances: CtxRec[] = []
+  let originalAudioContext: unknown
+
+  class MockAudioContext {
+    currentTime = 0
+    sampleRate = 48000
+    state = 'running'
+    destination = {}
+    oscillators: OscRec[] = []
+    bufferSources: unknown[] = []
+    constructor() {
+      ctxInstances.push(this)
+    }
+    resume(): Promise<void> {
+      return Promise.resolve()
+    }
+    close(): Promise<void> {
+      return Promise.resolve()
+    }
+    createOscillator(): unknown {
+      const osc = {
+        type: 'sine',
+        frequency: { value: 0 },
+        connect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+      }
+      this.oscillators.push(osc)
+      return osc
+    }
+    createGain(): unknown {
+      return {
+        gain: {
+          value: 0,
+          setValueAtTime: vi.fn(),
+          setTargetAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+      }
+    }
+    createBufferSource(): unknown {
+      const src = { buffer: null, connect: vi.fn(), start: vi.fn() }
+      this.bufferSources.push(src)
+      return src
+    }
+    createBuffer(
+      _channels: number,
+      len: number
+    ): { getChannelData: () => Float32Array } {
+      return { getChannelData: () => new Float32Array(len) }
+    }
+    createBiquadFilter(): unknown {
+      return {
+        type: 'lowpass',
+        frequency: { value: 0 },
+        Q: { value: 0 },
+        connect: vi.fn(),
+      }
+    }
+  }
+
+  beforeEach(() => {
+    setupAudioMock()
+    ctxInstances = []
+    originalAudioContext = (window as unknown as { AudioContext?: unknown })
+      .AudioContext
+    ;(window as unknown as { AudioContext: unknown }).AudioContext =
+      MockAudioContext
+  })
+
+  afterEach(() => {
+    restoreAudioMock()
+    ;(window as unknown as { AudioContext?: unknown }).AudioContext =
+      originalAudioContext
+  })
+
+  it('block-land は Audio 要素を作らず WebAudio 合成で鳴る', () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playSfx('block-land')
+    expect(created.length).toBe(0)
+    expect(ctxInstances.length).toBe(1)
+    // 主打撃 3 パーシャル + 副打撃 3 パーシャル。
+    const oscs = ctxInstances[0].oscillators
+    expect(oscs.length).toBe(6)
+    // rand = 0 → 基本周波数 2400Hz、比 1 / 2.76 / 5.40。
+    expect(oscs[0].frequency.value).toBeCloseTo(2400)
+    expect(oscs[1].frequency.value).toBeCloseTo(2400 * 2.76)
+    expect(oscs[2].frequency.value).toBeCloseTo(2400 * 5.4)
+  })
+
+  it('block-land は注入乱数で毎回の音程が変わる', () => {
+    const a = new SoundManager({ random: () => 0 })
+    a.playSfx('block-land')
+    const b = new SoundManager({ random: () => 0.5 })
+    b.playSfx('block-land')
+    const freqA = ctxInstances[0].oscillators[0].frequency.value
+    const freqB = ctxInstances[1].oscillators[0].frequency.value
+    expect(freqA).toBeCloseTo(2400)
+    expect(freqB).toBeCloseTo(2850)
+    expect(freqA).not.toBe(freqB)
+  })
+
+  it('block-clear はノイズバースト主体で鳴り、Audio 要素は作らない', () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playSfx('block-clear')
+    expect(created.length).toBe(0)
+    const ctx = ctxInstances[0]
+    // 主バースト + 追随バースト = ノイズ 2 本、スナップの正弦 1 本。
+    expect(ctx.bufferSources.length).toBe(2)
+    expect(ctx.oscillators.length).toBe(1)
+    expect(ctx.oscillators[0].frequency.value).toBeCloseTo(1600)
+  })
+
+  it('ミュート時は合成も鳴らない (AudioContext 自体を作らない)', () => {
+    const sm = new SoundManager({ muted: true, random: () => 0 })
+    sm.playSfx('block-land')
+    sm.playSfx('block-clear')
+    expect(ctxInstances.length).toBe(0)
+    expect(created.length).toBe(0)
+  })
+
+  it('合成対象外のキーは AudioContext があっても従来通りファイル再生', () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playSfx('ui-select')
+    expect(created.length).toBe(1)
+    expect(created[0].src).toContain('ui-select.mp3')
+    expect(ctxInstances.length).toBe(0)
+  })
+
+  it('連続再生でも AudioContext は 1 個を使い回す', () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playSfx('block-land')
+    sm.playSfx('block-clear')
+    sm.playSfx('block-land')
+    expect(ctxInstances.length).toBe(1)
+  })
+})
+
+/**
+ * 合成 SFX のフォールバック / 音量 / ライフサイクル追加観点 (Issue #106)。
+ *
+ * ゲイン値と接続先まで記録するモックで、sfxVolume の伝播、AudioContext
+ * 不在・生成失敗・再生途中失敗時のファイルフォールバック、suspended の
+ * resume、unlock との相互作用、同一マネージャ内のバリエーションを固定する。
+ */
+describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)', () => {
+  interface GainRec {
+    gain: { value: number }
+    connect: ReturnType<typeof vi.fn>
+  }
+  interface OscRec2 {
+    frequency: { value: number }
+    start: ReturnType<typeof vi.fn>
+  }
+  interface RichCtx {
+    gains: GainRec[]
+    oscillators: OscRec2[]
+    bufferSources: unknown[]
+    resume: ReturnType<typeof vi.fn>
+    state: string
+  }
+  let richInstances: RichCtx[] = []
+  let savedAudioContext: unknown
+  let savedWebkitAudioContext: unknown
+
+  function makeRichContextClass(
+    opts: {
+      state?: string
+      resumeImpl?: () => Promise<void>
+      throwOnOscillator?: boolean
+      throwOnBufferSource?: boolean
+      throwOnOscStartAtIndex?: number
+    } = {}
+  ): new () => RichCtx {
+    return class RichAudioContext {
+      currentTime = 0
+      sampleRate = 48000
+      state = opts.state ?? 'running'
+      destination = { kind: 'destination' }
+      gains: GainRec[] = []
+      oscillators: OscRec2[] = []
+      bufferSources: unknown[] = []
+      resume: ReturnType<typeof vi.fn> = vi.fn(
+        opts.resumeImpl ?? (() => Promise.resolve())
+      )
+      constructor() {
+        richInstances.push(this as unknown as RichCtx)
+      }
+      close(): Promise<void> {
+        return Promise.resolve()
+      }
+      createOscillator(): unknown {
+        if (opts.throwOnOscillator) throw new Error('oscillator unavailable')
+        const idx = this.oscillators.length
+        const osc = {
+          type: 'sine',
+          frequency: { value: 0 },
+          connect: vi.fn(),
+          start: vi.fn(() => {
+            if (opts.throwOnOscStartAtIndex === idx) {
+              throw new Error('oscillator start failed')
+            }
+          }),
+          stop: vi.fn(),
+        }
+        this.oscillators.push(osc)
+        return osc
+      }
+      createGain(): unknown {
+        const node: GainRec = {
+          gain: {
+            value: 0,
+            setValueAtTime: vi.fn(),
+            setTargetAtTime: vi.fn(),
+          } as GainRec['gain'],
+          connect: vi.fn(),
+        }
+        this.gains.push(node)
+        return node
+      }
+      createBufferSource(): unknown {
+        if (opts.throwOnBufferSource)
+          throw new Error('buffer source unavailable')
+        const src = { buffer: null, connect: vi.fn(), start: vi.fn() }
+        this.bufferSources.push(src)
+        return src
+      }
+      createBuffer(
+        _channels: number,
+        len: number
+      ): { getChannelData: () => Float32Array } {
+        return { getChannelData: () => new Float32Array(len) }
+      }
+      createBiquadFilter(): unknown {
+        return {
+          type: 'lowpass',
+          frequency: { value: 0 },
+          Q: { value: 0 },
+          connect: vi.fn(),
+        }
+      }
+    } as unknown as new () => RichCtx
+  }
+
+  function setContexts(ac: unknown, webkit: unknown): void {
+    const w = window as unknown as Record<string, unknown>
+    if (ac === undefined) delete w.AudioContext
+    else w.AudioContext = ac
+    if (webkit === undefined) delete w.webkitAudioContext
+    else w.webkitAudioContext = webkit
+  }
+
+  beforeEach(() => {
+    setupAudioMock()
+    richInstances = []
+    const w = window as unknown as Record<string, unknown>
+    savedAudioContext = w.AudioContext
+    savedWebkitAudioContext = w.webkitAudioContext
+  })
+
+  afterEach(() => {
+    restoreAudioMock()
+    setContexts(savedAudioContext, savedWebkitAudioContext)
+  })
+
+  it('観点13: sfxVolume が合成マスターゲインへ届く (0.5 × gain 0.85 = 0.425)', () => {
+    setContexts(makeRichContextClass(), undefined)
+    const sm = new SoundManager({ sfxVolume: 0.5, random: () => 0 })
+    sm.playSfx('block-land')
+    expect(richInstances).toHaveLength(1)
+    const master = richInstances[0].gains[0]
+    expect(master.gain.value).toBeCloseTo(0.425, 12)
+    expect(master.connect).toHaveBeenCalledWith(
+      (richInstances[0] as unknown as { destination: unknown }).destination
+    )
+    // volume = 0 ではマスターゲイン 0 (ノードは作られるが無音)。
+    const sm0 = new SoundManager({ sfxVolume: 0, random: () => 0 })
+    sm0.playSfx('block-land')
+    expect(richInstances[1].gains[0].gain.value).toBe(0)
+    // 範囲外のコンストラクタ音量は clamp01 されてから合成へ渡る。
+    const smOver = new SoundManager({ sfxVolume: 2, random: () => 0 })
+    smOver.playSfx('block-land')
+    expect(richInstances[2].gains[0].gain.value).toBeCloseTo(0.85, 12)
+    const smUnder = new SoundManager({ sfxVolume: -1, random: () => 0 })
+    smUnder.playSfx('block-clear')
+    expect(richInstances[3].gains[0].gain.value).toBe(0)
+  })
+
+  it('観点14: AudioContext が無い環境では mp3 ファイル再生へフォールバックする', () => {
+    setContexts(undefined, undefined)
+    const sm = new SoundManager({ sfxVolume: 0.5, random: () => 0 })
+    sm.playSfx('block-land')
+    sm.playSfx('block-clear')
+    expect(created).toHaveLength(2)
+    expect(created[0].src).toBe('/sounds/block-land.mp3')
+    expect(created[1].src).toBe('/sounds/block-clear.mp3')
+    expect(created[0].volume).toBeCloseTo(0.5)
+    expect(created[1].volume).toBeCloseTo(0.5)
+    expect(created[0].play).toHaveBeenCalledTimes(1)
+    expect(created[1].play).toHaveBeenCalledTimes(1)
+    expect(richInstances).toHaveLength(0)
+  })
+
+  it('観点14b: webkitAudioContext だけがある環境では合成経路が使われる', () => {
+    setContexts(undefined, makeRichContextClass())
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playSfx('block-land')
+    expect(created).toHaveLength(0)
+    expect(richInstances).toHaveLength(1)
+    expect(richInstances[0].oscillators.length).toBe(6)
+  })
+
+  it('観点15: AudioContext 生成が投げるとファイルへ落ち、次回は生成を再試行する', () => {
+    let attempts = 0
+    class ThrowingContext {
+      constructor() {
+        attempts++
+        throw new Error('AudioContext unavailable')
+      }
+    }
+    setContexts(ThrowingContext, undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playSfx('block-land')
+    expect(attempts).toBe(1)
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toContain('block-land.mp3')
+    // 失敗はキャッシュされない: 次の再生でもう一度生成を試みる。
+    sm.playSfx('block-clear')
+    expect(attempts).toBe(2)
+    expect(created).toHaveLength(2)
+    expect(created[1].src).toContain('block-clear.mp3')
+    // 後から生成できるようになれば合成へ復帰する。
+    setContexts(makeRichContextClass(), undefined)
+    sm.playSfx('block-land')
+    expect(richInstances).toHaveLength(1)
+    expect(richInstances[0].oscillators.length).toBe(6)
+    expect(created).toHaveLength(2)
+  })
+
+  it('観点16: 再生途中で createOscillator が投げても同じ呼出内でファイルへ落ち、例外は漏れない', () => {
+    setContexts(makeRichContextClass({ throwOnOscillator: true }), undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    expect(() => sm.playSfx('block-land')).not.toThrow()
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toContain('block-land.mp3')
+    expect(created[0].play).toHaveBeenCalledTimes(1)
+  })
+
+  it('観点16b: block-clear で createBufferSource が投げてもファイルへ落ちる', () => {
+    setContexts(makeRichContextClass({ throwOnBufferSource: true }), undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    expect(() => sm.playSfx('block-clear')).not.toThrow()
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toContain('block-clear.mp3')
+  })
+
+  it('観点17: suspended な context では resume() を呼ぶが、拒否されればノードをスケジュールせずファイルへ落ちる', async () => {
+    // 旧契約 (resume 拒否でもノードをスケジュールする) は破棄した:
+    // suspended のままスケジュールすると、凍った currentTime に溜まった
+    // ノードが後から一斉に鳴ってしまうため、合成は失敗扱いにして
+    // ファイル再生にフォールバックするのが新しい契約。
+    setContexts(
+      makeRichContextClass({
+        state: 'suspended',
+        resumeImpl: () => Promise.reject(new Error('resume denied')),
+      }),
+      undefined
+    )
+    const sm = new SoundManager({ random: () => 0 })
+    expect(() => sm.playSfx('block-land')).not.toThrow()
+    const ctx = richInstances[0]
+    expect(ctx.resume).toHaveBeenCalledTimes(1)
+    // suspended のままではノードはスケジュールされない。
+    expect(ctx.oscillators.length).toBe(0)
+    expect(ctx.bufferSources.length).toBe(0)
+    // 代わりにファイル再生へフォールバックする。
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toContain('block-land.mp3')
+    expect(created[0].play).toHaveBeenCalledTimes(1)
+    // suspended のまま 2 回目を再生すると resume は再度呼ばれ、再度ファイルへ落ちる。
+    sm.playSfx('block-land')
+    expect(ctx.resume).toHaveBeenCalledTimes(2)
+    expect(ctx.oscillators.length).toBe(0)
+    expect(created).toHaveLength(2)
+    // resume の拒否は飲み込まれる (未処理拒否があれば Vitest が検出する)。
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+
+  it('観点17b: interrupted な context は suspended と同様に扱う (resume 試行・ノード無し・ファイルへ落ちる)', async () => {
+    // iOS Safari の 'interrupted' でも、凍った currentTime へノードを
+    // スケジュールすると後から一斉に鳴るため、suspended と同じ契約にする。
+    setContexts(
+      makeRichContextClass({
+        state: 'interrupted',
+        resumeImpl: () => Promise.reject(new Error('resume denied')),
+      }),
+      undefined
+    )
+    const sm = new SoundManager({ random: () => 0 })
+    expect(() => sm.playSfx('block-land')).not.toThrow()
+    const ctx = richInstances[0]
+    expect(ctx.resume).toHaveBeenCalledTimes(1)
+    expect(ctx.oscillators.length).toBe(0)
+    expect(ctx.bufferSources.length).toBe(0)
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toContain('block-land.mp3')
+    expect(created[0].play).toHaveBeenCalledTimes(1)
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+
+  it('観点17c: resume() が同期的に投げても unlock() は投げず BGM 再試行が走り、playSfx も投げない', () => {
+    setContexts(
+      makeRichContextClass({
+        state: 'suspended',
+        resumeImpl: () => {
+          throw new Error('sync resume throw')
+        },
+      }),
+      undefined
+    )
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playBgm('bgm-title')
+    const bgm = created[0]
+    expect(bgm.play).toHaveBeenCalledTimes(1)
+    bgm.paused = true
+    // resume の同期 throw が ensureContext から漏れると、unlock の
+    // BGM 再試行まで巻き添えで止まってしまう。
+    expect(() => sm.unlock()).not.toThrow()
+    expect(bgm.play).toHaveBeenCalledTimes(2)
+    // 合成キーでも同期 throw は漏れず、ファイル再生へフォールバックする。
+    expect(() => sm.playSfx('block-land')).not.toThrow()
+    expect(created).toHaveLength(2)
+    expect(created[1].src).toContain('block-land.mp3')
+    expect(created[1].play).toHaveBeenCalledTimes(1)
+  })
+
+  it('観点17d: 後続ボイスの start() が投げても、先行ボイスが鳴り始めていればファイルへ落とさない (二重再生防止)', () => {
+    // 主打撃 2 本目 (index 1) の start が失敗する。1 本目は開始済みなので
+    // 合成は再生済み扱いにし、ファイル Audio は作らない。
+    setContexts(makeRichContextClass({ throwOnOscStartAtIndex: 1 }), undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    expect(() => sm.playSfx('block-land')).not.toThrow()
+    const ctx = richInstances[0]
+    expect(ctx.oscillators.length).toBeGreaterThan(1)
+    expect(ctx.oscillators[0].start).toHaveBeenCalledTimes(1)
+    expect(created).toHaveLength(0)
+  })
+
+  it('観点18: unlock と合成再生は context を 1 個に共有し、生成失敗でも unlock は投げない', () => {
+    setContexts(makeRichContextClass(), undefined)
+    const a = new SoundManager({ random: () => 0 })
+    a.unlock()
+    a.playSfx('block-land')
+    expect(richInstances).toHaveLength(1)
+
+    const b = new SoundManager({ random: () => 0 })
+    b.playSfx('block-land')
+    b.unlock()
+    expect(richInstances).toHaveLength(2) // b 用の 1 個だけが増える
+
+    class ThrowingContext {
+      constructor() {
+        throw new Error('no context')
+      }
+    }
+    setContexts(ThrowingContext, undefined)
+    const c = new SoundManager()
+    expect(() => c.unlock()).not.toThrow()
+  })
+
+  it('観点18b: 合成再生が先に context を作った後でも unlock() が resume と BGM 再試行を行い、context は増えない', () => {
+    setContexts(makeRichContextClass({ state: 'suspended' }), undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    // 先に BGM を開始するが、オートプレイ拒否で paused のまま残る想定。
+    sm.playBgm('bgm-title')
+    const bgm = created[0]
+    expect(bgm.play).toHaveBeenCalledTimes(1)
+    bgm.paused = true
+    // 合成再生が context を先に作る (suspended なので resume が 1 回試みられ、
+    // 合成自体はファイルへフォールバックする)。
+    sm.playSfx('block-land')
+    expect(richInstances).toHaveLength(1)
+    const ctx = richInstances[0]
+    expect(ctx.resume).toHaveBeenCalledTimes(1)
+    // その後の unlock() でも context は使い回され、resume が再試行され、
+    // paused な BGM の再生も再試行される (旧実装はここで early-return していた)。
+    sm.unlock()
+    expect(richInstances).toHaveLength(1)
+    expect(ctx.resume).toHaveBeenCalledTimes(2)
+    expect(bgm.play).toHaveBeenCalledTimes(2)
+  })
+
+  it('観点19: context 生成後にミュートすると、それ以降の合成再生はノードを作らない', () => {
+    setContexts(makeRichContextClass(), undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playSfx('block-land')
+    expect(richInstances[0].oscillators.length).toBe(6)
+    sm.setMuted(true)
+    sm.playSfx('block-land')
+    sm.playSfx('block-clear')
+    expect(richInstances).toHaveLength(1)
+    expect(richInstances[0].oscillators.length).toBe(6)
+    expect(created).toHaveLength(0)
+  })
+
+  it('観点20: 同一マネージャでも連続する着地音はシード付き乱数で周波数が変わる', () => {
+    setContexts(makeRichContextClass(), undefined)
+    let s = 42 >>> 0
+    const lcg = (): number => {
+      s = (s * 1664525 + 1013904223) >>> 0
+      return s / 0x100000000
+    }
+    const sm = new SoundManager({ random: lcg })
+    sm.playSfx('block-land')
+    sm.playSfx('block-land')
+    const oscs = richInstances[0].oscillators
+    expect(oscs).toHaveLength(12)
+    expect(oscs[6].frequency.value).not.toBe(oscs[0].frequency.value)
+    expect(oscs[0].frequency.value).toBeGreaterThanOrEqual(2400)
+    expect(oscs[0].frequency.value).toBeLessThan(3300)
+    expect(oscs[6].frequency.value).toBeGreaterThanOrEqual(2400)
+    expect(oscs[6].frequency.value).toBeLessThan(3300)
+  })
+
+  it('観点21: 既定 RNG (Math.random) でも両合成キーがエラーなく鳴る', () => {
+    setContexts(makeRichContextClass(), undefined)
+    const sm = new SoundManager()
+    expect(() => {
+      sm.playSfx('block-land')
+      sm.playSfx('block-clear')
+    }).not.toThrow()
+    expect(created).toHaveLength(0)
+    expect(richInstances[0].oscillators.length).toBeGreaterThan(0)
+    expect(richInstances[0].bufferSources.length).toBeGreaterThan(0)
+  })
+
+  it('観点22: 高速な連鎖消去 ×5 は共有 context 上に独立したバースト集合を作る', () => {
+    setContexts(makeRichContextClass(), undefined)
+    const sm = new SoundManager({ random: () => 0.25 })
+    for (let i = 0; i < 5; i++) sm.playSfx('block-clear')
+    expect(richInstances).toHaveLength(1)
+    const ctx = richInstances[0]
+    // 1 回あたりノイズバースト 2 本 + スナップ osc 1 本。
+    expect(ctx.bufferSources).toHaveLength(10)
+    expect(ctx.oscillators).toHaveLength(5)
+    expect(created).toHaveLength(0)
+    // context があっても合成対象外キー (chain-up) は従来通りファイル再生。
+    sm.playSfx('chain-up')
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toContain('chain-up.mp3')
+    expect(ctx.bufferSources).toHaveLength(10)
+  })
+})

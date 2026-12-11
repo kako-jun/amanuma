@@ -33,3 +33,20 @@ jobs:
 
       - name: Test
         run: npm test
+
+  caustics-gate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        run: pip install pillow numpy
+
+      - name: Caustics seamless gate
+        run: python3 tools/test_make_caustics_seamless.py

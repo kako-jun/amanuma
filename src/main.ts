@@ -19,6 +19,7 @@ import { MoonlightRays } from './scenes/effects/MoonlightRays'
 import { SceneManager, type SceneKey } from './scenes/SceneManager'
 import { TitleScene, type TitleAction } from './scenes/TitleScene'
 import { VersusScene } from './scenes/VersusScene'
+import { createVersusRestartSource } from './scenes/versusRestartSource'
 import { ResultScene, type ResultKind } from './scenes/ResultScene'
 import { OptionsScene } from './scenes/OptionsScene'
 import { KeyboardManager } from './input/KeyboardManager'
@@ -260,8 +261,8 @@ async function bootstrap(): Promise<void> {
   // レイアウト再計算 (Issue #75 / #85)
   // ---------------------------------------------------------------------
   // ビュー寸法は「ウィンドウが縦長」かつ「portrait レイアウトを持つ
-  // シーン (シングル / タイトル / 設定) がアクティブ」のときだけ
-  // 縦フレーム (portrait) になり、それ以外 (対戦 / リザルト、および
+  // シーン (シングル / タイトル / 設定 / リザルト) がアクティブ」の
+  // ときだけ縦フレーム (portrait) になり、それ以外 (対戦、および
   // 横長ウィンドウ) は従来の横長ビューのまま。対戦の縦レイアウトは
   // 対象外で、縦長ウィンドウでも横長表示 (レターボックス) を維持する。
   // タイトル / 設定の内部配置はシーンごとに独立に決まるため、
@@ -329,13 +330,25 @@ async function bootstrap(): Promise<void> {
 
     placeSingleBoard()
     // タイトル / 設定はシーンごとに独立にレイアウトが決まる (Issue #85):
-    // アクティブでない間も自シーンのモードで配置し直しておくことで、
-    // 遷移した瞬間に正しい構図で表示される。
-    titleScene.applyLayout(
+    // アクティブでない間も自シーンのゲーティングで決まるビュー寸法で
+    // 配置し直しておくことで、遷移した瞬間に正しい構図で表示される。
+    // Issue #99 でモード渡しから寸法渡し (全面表示＋オーバーレイ単一
+    // 機構) へ移行した: ゲーティング (layoutModeForScene) で自シーンの
+    // モードを求め、そのモードのビュー寸法を applyLayout へ渡す。
+    const titleViewSize = viewSizeForMode(
       layoutModeForScene(window.innerWidth, window.innerHeight, 'title')
     )
-    optionsScene.applyLayout(
+    titleScene.applyLayout(titleViewSize.width, titleViewSize.height)
+    const optionsViewSize = viewSizeForMode(
       layoutModeForScene(window.innerWidth, window.innerHeight, 'options')
+    )
+    optionsScene.applyLayout(optionsViewSize.width, optionsViewSize.height)
+    // リザルトもシーン自身のゲーティングで再配置する (Issue #97)。
+    // ResultScene は showResult のたびに作り直されるため、存在する
+    // ときだけ適用する (遷移直後は setActiveScene 経由の本関数で
+    // アクティブ時点のモードが適用される)。
+    resultScene?.applyLayout(
+      layoutModeForScene(window.innerWidth, window.innerHeight, 'result')
     )
   }
   refreshLayout()
@@ -481,7 +494,8 @@ async function bootstrap(): Promise<void> {
         break
     }
     // シーンが変わると縦レイアウトの適用可否も変わるため再計算する
-    // (Issue #75 / #85: portrait はシングル / タイトル / 設定のみ)。
+    // (Issue #75 / #85 / #97: portrait はシングル / タイトル / 設定 /
+    // リザルト。対戦のみ対象外)。
     refreshLayout()
   }
 
@@ -589,6 +603,16 @@ async function bootstrap(): Promise<void> {
     versusScene.initWithStates(s1, s2)
     // VersusScene は (versus.x, versus.y) を「中心」と見做すよう自身の中で
     // 中央寄せしているので、シーン位置のままで OK。
+
+    // R (restart) 用の再初期化ソース (Issue #87)。startSingle の
+    // setRestartSource と対で、現在のお題から 2 つの独立した state を
+    // 作り直す。どちらか失敗したら null を返し、リスタートは行われない
+    // (シングル側 build の失敗時と同じ扱い)。fallingBlock の補充は
+    // VersusScene.restart 側で行う。build の実体は単体テスト可能な
+    // ファクトリ (versusRestartSource.ts) に切り出してある (レビュー S3)。
+    versusScene.setRestartSource(
+      createVersusRestartSource(() => buildStateFromCurrentPuzzle())
+    )
 
     setActiveScene('versus')
     void sceneManager.navigateTo('versus')

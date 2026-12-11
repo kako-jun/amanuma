@@ -69,6 +69,7 @@ src/
 │   └── constants.ts        # DROP_BOOST_VELOCITY / FAST_FALL_VELOCITY 等の入力解釈用定数
 ├── audio/                  # Issue #22
 │   ├── SoundManager.ts     # WebAudio + HTMLAudioElement で SFX/BGM、ミュート永続化
+│   ├── sfxSynth.ts         # block-land / block-clear の WebAudio 合成 (パラメータ純粋関数 + 再生, Issue #106)
 │   └── MuteButton.ts       # canvas 右上常駐 (app.stage 直下、SceneManager.world と独立)
 └── persistence/            # Issue #56
     ├── gameStateCodec.ts   # GameState ⇄ 文字列 の純粋 codec (バージョンエンベロープ + 検証つき deserialize、DOM 非依存)
@@ -238,11 +239,13 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 3. `await delay(stepDelayMs)` (デフォルト 250ms) — 後続 Issue で着水・爆発エフェクトの間に挟むタイミング合わせ。
 4. `clearCells(state, positions)` で実際に null 化。`state.score` と `state.chainCount` を更新。
 5. `await delay(stepDelayMs)` — 爆発演出の見せ場用。
-6. `applyGravity(state)` で重力適用 → ループ先頭に戻る。
+6. 重力適用 (Issue #107 で段階適用に変更): `applyGravityStep(state)` を繰り返し呼び、各ブロックが最終位置へ **最大 1 セルずつ** 進む。ステップ間に `await delay(gravityStepDelayMs)` (デフォルト 50ms、`GRAVITY_STEP_DELAY_MS`、`RunChainOptions.gravityStepDelayMs` で変更可) を挟み、`applyGravityStep` が false を返す (= もう動かない) 段階では待機せずループ先頭に戻る。盤面内ブロックでは最悪 9 セルで約 450ms、はみ出しブロックが空の列へ落ちる場合は 10 ステップで約 500ms が最悪となり、典型的な 1〜3 セルでは 50〜150ms かかり、落下と連鎖の成立過程が目で追える速さになる。
+
+`applyGravityStep` は `board.ts` の純粋関数で、各ブロックを `applyGravity` が一括で置く最終位置へ向けて 1 セルだけ進める。繰り返し適用すると `applyGravity` 1 回と **完全に同じ最終盤面に収束** し、収束後は false を返して何も変えない (冪等)。はみ出しブロック (Issue #71) も自列の最上段より上のブロックとして参加し、1 ステップに 1 セルずつ沈む。`applyGravity` 自体は一括版として残る。
 
 スコアリングは旧スリーセブン準拠で `消去数 * 10 + 連鎖段数 * 50`。何も消えなければ `chainCount` を 0 にリセットして即解決する。
 
-テスト時は `runChain(state, { stepDelayMs: 0 })` で待機を消せる。
+テスト時は `runChain(state, { stepDelayMs: 0, gravityStepDelayMs: 0 })` で待機を消せる。
 
 ### 着水 → 連鎖 → スポーンのフロー (`GameScene`)
 
@@ -277,18 +280,18 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 配置計算は `src/scenes/layout.ts` の純粋関数に集約し、シーン側は結果を適用するだけにする。
 
 - **ビーカー下寄せ**: ゲーム画面 (シングル / 対戦共通) の縦配置は下端アンカー。余白は盤面矩形ではなくプレート写真の見た目の底面から測る定数 `BEAKER_BOTTOM_MARGIN_PX = 16` で定義する。プレート写真は盤面矩形より下に約 50.2px はみ出す (`beakerPlateBottomOverflowPx`: 盤面高さ × (1 - BEAKER_INNER.bottom) / (BEAKER_INNER.bottom - BEAKER_INNER.top)) ため、横長 800×650 では盤面上端は y≈103.8 (変更前は中央寄せで y=85、プレート底面〜画面下端は約 34.8px → 16px)。水面・ブロック・エフェクト・Next パネルは盤面にアンカーされ一体で追従する。対戦は `VersusScene` が同じアンカーを使い、P1/P2 ラベルは盤面上端の 28px 上に追従する。
-- **縦持ち 1 人用レイアウト**: ウィンドウが縦長でシングルプレイ中のときだけ、ビューが縦フレーム 420×740 (`PORTRAIT_VIEW_W` × `PORTRAIT_VIEW_H`) になり、`singleLayout('portrait', ...)` が盤面 + Next パネル (コンテンツ幅 292px) を中央寄せ + 下端アンカーで配置する (盤面左上 = (64, 約 193.8)、Next パネルはその右 12px)。レターボックス縮小ではないため盤面は等倍でプレイできる。対戦 / リザルトは縦長ウィンドウでも従来の横長ビュー (800×650) のまま表示する (対戦の縦レイアウトは対象外)。タイトルは #75 時点では横長ビューのままだったが、#85 で portrait 対象になった (設定画面も同様。詳細は直後の #85 節)。切り替えは `main.ts` の `refreshLayout()` がリサイズ / シーン遷移のたびにビュー寸法・`SceneManager.setViewport()`・背景プレート・ミュートボタン・シングル盤面位置に加え、タイトル / 設定シーンの再配置 (`applyLayout`) も再計算するだけで、GameState には触らない。
-- **縦持ちタイトル / 設定レイアウト (Issue #85)**: #85 の追加スコープでタイトル画面と設定画面も portrait 対象になった。シーン別モード表は次の通り (`layoutModeForScene` が純粋関数として決定する)。
+- **縦持ち 1 人用レイアウト**: ウィンドウが縦長でシングルプレイ中のときだけ、ビューが縦フレーム 420×740 (`PORTRAIT_VIEW_W` × `PORTRAIT_VIEW_H`) になり、`singleLayout('portrait', ...)` が盤面 + Next パネル (コンテンツ幅 292px) を中央寄せ + 下端アンカーで配置する (盤面左上 = (64, 約 193.8)、Next パネルはその右 12px)。レターボックス縮小ではないため盤面は等倍でプレイできる。対戦は縦長ウィンドウでも従来の横長ビュー (800×650) のまま表示する (対戦の縦レイアウトは対象外)。タイトルは #75 時点では横長ビューのままだったが、#85 で portrait 対象になった (設定画面も同様。詳細は直後の #85 節)。リザルトも #75 / #85 時点では対象外だったが、#97 で portrait 対象になった (詳細は直後の #85 / #97 節)。切り替えは `main.ts` の `refreshLayout()` がリサイズ / シーン遷移のたびにビュー寸法・`SceneManager.setViewport()`・背景プレート・ミュートボタン・シングル盤面位置に加え、タイトル / 設定 / リザルトシーンの再配置 (`applyLayout`) も再計算するだけで、GameState には触らない。
+- **縦持ちタイトル / 設定 / リザルトレイアウト (Issue #85 / #97 / #99)**: #85 の追加スコープでタイトル画面と設定画面が portrait 対象になり、#97 でリザルト画面も portrait 対象になった。#99 ではタイトル / 設定をリザルトと同じ全面表示＋オーバーレイ単一機構へ寄せ、モード別固定フレームから「実際のビュー寸法を受け取ってアンカー配置を返す」方式へ移行した (下記)。portrait レイアウトを持つシーンは title / single / options / result の 4 つで、versus のみ縦長ウィンドウでも横長ビュー (レターボックス) のまま (対戦の縦レイアウトは対象外)。シーン別モード表は次の通り (`layoutModeForScene` が純粋関数として決定する)。この表の寸法はタイトル / 設定では `applyLayout` へ渡すビュー寸法そのものでもある。
 
   | シーン | 横長ウィンドウ | 縦長ウィンドウ |
   |---|---|---|
   | title | landscape (800×650) | portrait (420×740) |
   | single | landscape (800×650) | portrait (420×740) |
   | versus | landscape (800×650) | landscape (800×650、レターボックス) |
-  | result | landscape (800×650) | landscape (800×650、レターボックス) |
+  | result | landscape (800×650) | portrait (420×740) |
   | options | landscape (800×650) | portrait (420×740) |
 
-  タイトル / 設定の配置も `layout.ts` の純粋関数 (`titleLayout(mode)` / `optionsLayout(mode)`、シーン中心原点の座標を返す) が決め、`TitleScene.applyLayout(mode)` / `OptionsScene.applyLayout(mode)` が表示オブジェクトへ反映するだけにする。`refreshLayout()` はアクティブシーンのモードでビュー寸法を決めるのに加え、タイトル / 設定には各シーン自身のゲーティングで求めたモードを毎回適用する (シーンごとに独立、状態は持たず配置だけ再計算)。全面写真は各シーンが自ビューの寸法で cover 計算し直すため、縦フレームでもフレーム全体を覆う。リザルト画面は対象外で、TitleScene と構図コードも共有していない (独自の中心原点定数のみ)。
+  タイトル / 設定の配置は `layout.ts` の純粋関数 (`titleLayout(viewW, viewH)` / `optionsLayout(viewW, viewH)`、シーン中心原点の座標を返す) が決める (Issue #99)。両関数は受け取ったビュー寸法のアスペクトから構図 (縦長 = portrait) を導出し、各配置をビュー寸法へのアンカー式で返す: タイトルはロゴ組が上端アンカー (jpLabel は上端から portrait 52 / landscape 73px、logo はその 60px 下、水面ラインはさらに 46px 下)、ヒーローが中心アンカー (中心オフセット・表示高さは構図ごとの定数)、メニュー先頭がヒーロー下端アンカー (portrait 50 / landscape 10px 下)。設定は見出し・サウンド行・もどる行が上端アンカーの連鎖 (見出しは上端から portrait 154 / landscape 215px、各行間は構図ごとの定数)。標準寸法 (800×650 / 420×740) では #85 までの固定値と全値が数値的に一致する。リザルトの配置は従来通り `resultLayout(mode)` が決める。`TitleScene.applyLayout(viewW, viewH)` / `OptionsScene.applyLayout(viewW, viewH)` / `ResultScene.applyLayout(mode)` が表示オブジェクトへ反映するだけにする。`refreshLayout()` はアクティブシーンのモードでビュー寸法を決めるのに加え、タイトル / 設定には各シーン自身のゲーティング (`layoutModeForScene`) で求めたモードのビュー寸法 (`viewSizeForMode`) を、リザルトにはモードを毎回適用する (シーンごとに独立、状態は持たず配置だけ再計算)。全面写真はタイトル / 設定が自ビューの寸法で cover 計算し直すため、縦フレームでもフレーム全体を覆う (cover スケール計算は純粋関数 `coverScaleForView` に共通化)。リザルトは全面写真をシーン自身では持たず、シングルプレイと同じくステージの backdrop (環境プレート + 月明かり) を背景に使う。backdrop は `refreshLayout()` がビュー寸法へ cover し直すため、縦フレームでもフレーム全体を覆う。リザルトの portrait 構図は横長構図の縮小・中央寄せではなく、420×740 フレーム全体に見出し (y=-260)・スコア (y=-180)・ボタン (先頭 y=110) を縦に広げて配置する。シングル / 対戦とも同じ `ResultScene` を使うため、両方のリザルトが portrait 対象になる。入力猶予期間 (`RESULT_INPUT_GRACE_MS`、Issue #83) や Enter / クリック / タップの再試行経路は再配置では変更しない。
 
 ### 空中フェーズ (Issue #71)
 
@@ -304,11 +307,11 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 - **着地**: `findLandingRow` は満杯列 (最上段 row 0 が占有) で `-1` を返す。`lockFallingBlock` は row -1 を盤面に入れず `GameState.overflowBlock` (`{ value, col }`、同時に 1 つだけ) へ固定し、盤面の占有セルへ上書きすることは二度とない (旧仕様の「0 を返して上書き」は廃止。これにより #70 の上書き着地経路は解消)。
 - **連鎖参加**: `findClearablePositions` ははみ出しを自列の縦セグメントでのみ row 0 と連続として扱う (キーは `OVERFLOW_POSITION_KEY = -1`)。例: 上 2 + 下 5 = 7 で両方消える。横セグメントでははみ出しは単独のみ (同時に存在しうるはみ出しは 1 つだけ) で、単独では合計 7 になり得ないため横走査には含めない。`countSevens` もはみ出しの 7 を数える。
-- **重力**: `applyGravity` ははみ出しを自列の最上段より上の値として詰め直しに参加させる。連鎖で自列の下が消えれば盤面内へ沈み込み `overflowBlock` は解消する。列が満杯のままなら残る。
+- **重力**: `applyGravity` ははみ出しを自列の最上段より上の値として詰め直しに参加させる。連鎖で自列の下が消えれば盤面内へ沈み込み `overflowBlock` は解消する。列が満杯のままなら残る。`runChain` 内では `applyGravityStep` (Issue #107) が同じ詰め直しを 1 セルずつ進めるため、はみ出しの沈み込みも 1 ステップに 1 セルずつ進み、最終盤面は一括適用と一致する。
 - **gameover 判定**: 終端 status の確定は従来通り `PlayerBoard.startChainSequence` の runChain 継続内でのみ行う (VersusScene の settled 先着不変条件が依存)。順序は 水面ルール (はみ出しが残っていれば gameover) → 次スポーン (Issue #83 で cleared 判定を撤去し一本化)。シングル / 対戦共通で、VersusScene の `onGameOver` も新ルールで発火する。
 - **描画**: `BoardRenderer` がはみ出しブロックを積みブロックと同じバネ補間で row -1 に描く。消去時は `notifyCleared` が `OVERFLOW_POSITION_KEY` からゴーストを生成する (泡は盤面外キーを復元できないため BoardEffects 側では出さない)。はみ出し着地では着水スプラッシュ (`onLand`) は出さない (水面より上で水に触れていないため)。
 - **セーブ形式**: `overflowBlock` は gameStateCodec が任意項目として検証・復元する (無ければ「はみ出し無し」)。追加項目のみで破壊的変更ではないため `GAME_STATE_FORMAT_VERSION` は 2 のまま据え置く。
-- **連鎖途中でセーブされたはみ出しの復元セマンティクス (現状仕様)**: 連鎖の途中でセーブされ復元されたはみ出しブロックは、それを生んだ連鎖の確定判定 (沈み込み・消去・水面ルールでの gameover 判定) を受けないまま持ち越され、次のブロックの連鎖が終了した時点で水面ルールにより判定される (その連鎖で自列の下が消えて沈み込めば解消し、残っていれば gameover)。また、連鎖ステップ内の `clearCells` 後・`applyGravity` 前の窓でセーブされた場合は、自列に空きがあってもはみ出しが row -1 に浮いたまま描画される期間が生じ得る (重力は次ブロックの連鎖で消去ステップが実際に回る場合に限って適用される。その連鎖で消去が無ければ重力は適用されず、はみ出しはそのまま残り、連鎖終了後の水面ルール判定を受ける)。いずれの場合もソフトロックにはならない: 次ブロックは通常通りスポーンされ、ゲームは進行する。
+- **連鎖途中でセーブされたはみ出しの復元セマンティクス (現状仕様)**: 連鎖の途中でセーブされ復元されたはみ出しブロックは、それを生んだ連鎖の確定判定 (沈み込み・消去・水面ルールでの gameover 判定) を受けないまま持ち越され、次のブロックの連鎖が終了した時点で水面ルールにより判定される (その連鎖で自列の下が消えて沈み込めば解消し、残っていれば gameover)。また、連鎖ステップ内の `clearCells` 後・重力適用前 (Issue #107 以降は `applyGravityStep` の段階適用の途中を含む) の窓でセーブされた場合は、自列に空きがあってもはみ出しが row -1 に浮いたまま描画される期間が生じ得る (重力は次ブロックの連鎖で消去ステップが実際に回る場合に限って適用される。その連鎖で消去が無ければ重力は適用されず、はみ出しはそのまま残り、連鎖終了後の水面ルール判定を受ける)。いずれの場合もソフトロックにはならない: 次ブロックは通常通りスポーンされ、ゲームは進行する。
 
 ### ガラスの実在感レイヤー (Issue #79)
 
@@ -346,7 +349,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 | 数字キー `6` / `9`            | `right`       | 同上                                                                                                                                    |
 | 数字キー `8`                  | `hardDrop`    | 同上。数字キー `2` は `select2` と衝突するため割り当てなし、`1` / `2` / `3` はタイトル選択のまま、`5` は無アクション                   |
 | `P` / `p`                     | `togglePause` | `playing` ↔ `paused` を切替 (`cleared` / `gameover` では無視)                                                                           |
-| `R` / `r`                     | `restart`     | `RestartSource.build()` で現在のお題を再構築して `initWithState`                                                                        |
+| `R` / `r`                     | `restart`     | `RestartSource.build()` で現在のお題を再構築して `initWithState` (対戦では `VersusRestartSource.build()` で両盤面分を再構築して `initWithStates`、Issue #87) |
 
 テンキーは `e.key` では数字キーと区別できないため、`e.code` (`Numpad1`..`Numpad9`) を先に判定し、テンキーでなければ通常の `e.key` 判定へフォールスルーする。
 
@@ -415,11 +418,13 @@ Issue #84 で新設。キーボード `↑` / テンキー・数字キー `8`、
 - `state.status !== 'playing'` (= `paused` / `cleared` / `gameover`) のとき: `left` / `right` / `drop` / `hardDrop` を無視
 - `isChaining = true` のとき: `left` / `right` / `drop` / `hardDrop` を無視
 - `togglePause`: `playing` ↔ `paused` のみ。`cleared` / `gameover` (終端状態) では無視
-- `restart`: 常時有効 (`cleared` / `gameover` からの復帰に必要)。`setRestartSource()` 未設定なら no-op
+- `restart`: 常時有効 (`cleared` / `gameover` からの復帰に必要)。`setRestartSource()` 未設定なら no-op (対戦でも同じ扱い。下記「リスタートソース」参照)
 
 ### リスタートソース (`RestartSource`)
 
 `GameScene.setRestartSource({ build(): GameState | null })` で注入する。`main.ts` では `PuzzleRotation.current()` + `buildGameStateFromPuzzle` を `build` に渡す。タイトル画面 (#21) 実装時は別ソースに差し替えることで「タイトルへ戻る」も同じ仕組みで作れる。
+
+対戦版 (Issue #87) も同じ仕組みで、`VersusScene.setRestartSource({ build(): { p1State, p2State } | null })` (`VersusRestartSource`) で注入する。`main.ts` の `startVersus()` は `createVersusRestartSource` (`src/scenes/versusRestartSource.ts`) 経由で現在のお題から独立した 2 つの state を作る `build` を渡し (どちらか失敗したらエラーをログして `null` を返し、リスタートは行われない)、`VersusScene` 側は両 state に `spawnNextBlock` で `fallingBlock` を補充してから `initWithStates` で両盤面を再初期化する。再初期化で送受信お邪魔の保留とシーンの `settled` フラグも初期状態に戻るため、新規の対戦開始と等価になる。再初期化の時点で旧盤面の連鎖がまだ走っていても、その継続は新盤面に漏れない: `PlayerBoard.runBoardChain` の `onClear` は state の同一性が変わっていたら副作用 (描画・エフェクト・音・お邪魔加算・`onChain` 通知) を全て抑止する (旧連鎖自体は旧 state の上でのみ完走し、新 state には触れない)。連鎖中フラグ (`isChaining`) はシーケンス ID で所有者を管理し、旧連鎖の継続が新盤面の連鎖のフラグを落とすこともない (Issue #87 レビュー M1/S2)。この抑止はシングルプレイ側でも同じ経路で効く。
 
 ## 着水エフェクト (Issue #17)
 
@@ -541,7 +546,8 @@ Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`s
 - `src/scenes/SceneManager.test.ts` — `navigateTo` の即時スナップ (await 前にカメラが目的地に一致し、時間経過なしに Promise が解決すること)、連続 navigateTo、`applyCamera` の world 座標を検証。
 - `src/scenes/TitleScene.test.ts` — `attachInputs(KeyboardManager)` 経由で 1 / 2 / Escape / Enter が `onSelect('single' / 'versus' / 'exit' / 'single')` を発火することを検証 (jsdom)。
 - `src/scenes/ResultScene.test.ts` — R / Enter で `onRestart`、Escape で `onTitle` が呼ばれること、全 kind (cleared/gameover/win/lose) でコンストラクタが通ること、unsubscribe 後はキーが無効になることを検証 (jsdom)。入力猶予期間 (Issue #83、QA83-R 系) は DI した `now` を進める方式で、表示後 999ms の pointertap / Esc / R / Enter / Space が無発火、ちょうど 1000ms 以降は発火、入力なしでは時刻を進めても何も起きない (自動遷移なし) ことを固定。
-- `src/audio/SoundManager.test.ts` — ミュート状態の persist/load、404 graceful、`playSfx` のクローン再生、`playBgm` の loop / cross-fade、`unlock` の AudioContext.resume と再 play を検証 (jsdom + HTMLAudioElement モック)。
+- `src/audio/SoundManager.test.ts` — ミュート状態の persist/load、404 graceful、`playSfx` のクローン再生、`playBgm` の loop / cross-fade、`unlock` の AudioContext.resume と再 play を検証 (jsdom + HTMLAudioElement モック)。Issue #106 で合成 SFX (AudioContext モックで block-land / block-clear が合成で鳴り、対象外キーはファイル再生のまま) の検証を追加。
+- `src/audio/sfxSynth.test.ts` — 合成 SFX パラメータ純粋関数 (`glassLandParams` / `glassCrackParams`) の決定性・帯域・バリエーション・異常 rand への防御を検証 (jsdom)。
 - `src/persistence/gameStateCodec.test.ts` — serialize→deserialize の往復同一性 (空盤 / 全セル / float row / 負速度 / 各 status / 最小盤、参照非共有)、URL セーフ性 (生 `{}"`空白なし)、`deserializeGameState` の検証分岐をデシジョンテーブルで網羅 (壊れ JSON / バージョン不一致 / 寸法不整合 / セル値 0・8 / fallingBlock の col・row 境界 -1/境界/+1 / velocity 負値は受理 / status 妥当性) し不正は null 返却。再開可能性の純粋述語も検証 (`isResumableStatus`: playing/paused→true・cleared/gameover→false、`pickResumableState`: URL 優先→localStorage フォールバック→終端棄却の順序)。冪等・無副作用も検証 (Node、92 ケース)。
 - `src/persistence/saveStorage.test.ts` — localStorage 単一スロットの save/load 往復・キー非衝突・空/壊れ/検証 NG スロット → null、`setItem`/`getItem`/`removeItem` の throw 握りつぶし、`readGameStateFromUrl` の抽出・欠落・先頭 `?` 有無、`toStateQueryParam` の二重 encode なし結合 round-trip を検証 (jsdom、20 ケース)。
 
@@ -616,7 +622,7 @@ class SceneManager {
 | Options | `Enter` / `Space` | サウンド切替 (`SoundManager.toggleMute()`)                 |
 | Single | `← → ↓ ↑ P R`      | 既存の GameScene と同じ。タッチも有効                      |
 | Single | (gameover) | ResultScene へ自動遷移                                     |
-| Versus | `← → ↓ ↑`          | P1 のみ操作可。P2 は本 Issue では待機                      |
+| Versus | `← → ↓ ↑ R`        | P1 のみ操作可。P2 は本 Issue では待機。`R` は両盤面リスタート (Issue #87) |
 | Result | `R` / `Enter`      | onRestart (シングルなら startSingle、対戦なら startVersus) |
 | Result | `Escape`           | onTitle (タイトルへ navigate)                              |
 
@@ -680,6 +686,15 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 
 - **アセットが無くても落ちない**。`Audio` の `error` イベントは黙って無視し、
   ブラウザコンソールの 404 警告だけが出る。実音は `public/sounds/` に随時投入する。
+- 例外として `block-land` と `block-clear` は WebAudio 合成で鳴らす (Issue #106、
+  `src/audio/sfxSynth.ts`)。mp3 実音が無いこの 2 キーはファイル再生だと無音に
+  なるためで、AudioContext が作れない環境では従来のファイル再生に
+  フォールバックする。パラメータ計算は rand 注入可能な純粋関数
+  (`glassLandParams` / `glassCrackParams`) に分離し、再生ごとに少しずつ
+  音程・減衰・ゲインが変わる (バリエーション)。着地音は硬いガラスの
+  「カラカラ」(2.4〜3.3 kHz の非調和パーシャル + 短いノイズクリック +
+  30〜70 ms 遅れの副打撃)、消去音はヒビの「パリッ」(2.5〜4.5 kHz
+  バンドパスの極短ノイズバースト + 追随バースト + 薄い共鳴スナップ)。
 - SFX は `new Audio(src)` を毎回作って同時再生に耐える (短いので片付けは GC 任せ)。
 - BGM は 1 個の `HTMLAudioElement` を使い回し、`fadeMs` を渡せば `volume`
   補間でクロスフェード。
@@ -697,9 +712,9 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 
 | key              | 発火タイミング                                                   |
 | ---------------- | ---------------------------------------------------------------- |
-| `block-land`     | `PlayerBoard` の着地処理 (= 積層への着水時)                      |
+| `block-land`     | `PlayerBoard` の着地処理 (= 積層への着水時)。WebAudio 合成 (Issue #106) |
 | `block-spawn`    | `PlayerBoard` のスポーン処理 (= 新ブロック投入時。視覚スプラッシュは水面通過時の `onEnterWater`, Issue #68) |
-| `block-clear`    | `runChain` の `onClear` (連鎖各段の消去音)                       |
+| `block-clear`    | `runChain` の `onClear` (連鎖各段の消去音)。WebAudio 合成 (Issue #106) |
 | `chain-up`       | 2 連鎖目以降に `block-clear` と重ねて発火                        |
 | `puzzle-cleared` | 対戦 win 時 (Issue #83 以降は cleared 遷移自体が無い)                  |
 | `game-over`      | `state.status = 'gameover'` 遷移時 / 対戦 lose 時                |
@@ -743,6 +758,10 @@ mute コマンドはシーン非依存で `main.ts` が直接購読する (画�
 2. `public/sounds/{key}.mp3` のファイル名で配置する。詳細は
    [`public/sounds/README.md`](../public/sounds/README.md) を参照。
 3. ビルド不要 (Vite の static asset 経由)。リロードで反映される。
+
+ただし合成対象の `block-land` / `block-clear` は mp3 を置いても合成が
+優先される (Issue #106)。ファイル再生に戻す場合は `sfxSynth.ts` 側の
+対象キーから外すこと。
 
 ### 注入ポリシー (テスト容易性)
 

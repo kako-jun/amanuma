@@ -9,6 +9,11 @@
  *   足りる範囲を意図的に選ぶ。
  * - **アセットが無くても落ちない**。`Audio` の `error` イベントは黙って無視する。
  *   将来 `public/sounds/` に音ファイルを置けばそのまま鳴り出す。
+ * - 例外: `block-land` (硬いガラスのカラカラ) と `block-clear` (ヒビの
+ *   パリッ) は mp3 実音が無いため、WebAudio 合成 (`sfxSynth.ts`) で鳴らす
+ *   (Issue #106)。合成には AudioContext が必要で、作れない環境では従来の
+ *   ファイル再生にフォールバックする。合成パラメータは注入可能な乱数で
+ *   毎回少しずつ変わり、置くたびに同じ音にならない。
  * - 各 SFX 再生はクローン (`new Audio(src)`) を毎回作って同時再生に耐える。
  *   再生終了後の片付けはブラウザ側の GC に任せる。
  * - BGM は 1 個の `HTMLAudioElement` を使い回し、`fadeMs` を指定された場合は
@@ -21,6 +26,15 @@
  * 注意: PixiJS の WebAudio とは独立に動く。Pixi 側のリソース管理に
  * 巻き込まれないので、シーン遷移時に勝手に停止されない。
  */
+
+import {
+  glassCrackParams,
+  glassLandParams,
+  playGlassCrack,
+  playGlassLand,
+  SynthPartialPlaybackError,
+  type RandFn,
+} from './sfxSynth'
 
 export type SfxKey =
   | 'block-land'
@@ -42,6 +56,11 @@ export interface SoundManagerOptions {
   bgmVolume?: number
   /** アセットの配置ルート。既定 `/sounds/`。 */
   basePath?: string
+  /**
+   * 合成 SFX のバリエーション用乱数 (0 以上 1 未満)。既定 `Math.random`。
+   * テストで決定的な値を注入するために使う。
+   */
+  random?: RandFn
 }
 
 /** localStorage キー。 */
@@ -58,7 +77,12 @@ export class SoundManager {
   private sfxVolume: number
   private bgmVolume: number
   private basePath: string
-  /** Safari/iOS のオートプレイ解除用。null のままでも SFX 自体は鳴る (= HTMLAudio で再生)。 */
+  private readonly random: RandFn
+  /**
+   * Safari/iOS のオートプレイ解除と合成 SFX (block-land / block-clear) の
+   * 再生に使う。ファイル再生の SFX/BGM は HTMLAudio で鳴るが、合成キーには
+   * この context が必須で、作れない環境ではファイル再生にフォールバックする。
+   */
   private ctx: AudioContext | null = null
   private currentBgm: HTMLAudioElement | null = null
   private currentBgmKey: BgmKey | null = null
@@ -72,48 +96,24 @@ export class SoundManager {
     this.sfxVolume = clamp01(opts.sfxVolume ?? 0.7)
     this.bgmVolume = clamp01(opts.bgmVolume ?? 0.4)
     this.basePath = opts.basePath ?? '/sounds/'
+    this.random = opts.random ?? Math.random
   }
 
   /**
    * 初回ユーザー操作 (pointerdown / keydown) で呼ぶ。
    * - `AudioContext` を作って `resume()` する (オートプレイ解除)。
-   * - 既に作成済みなら no-op。
+   * - 既に作成済みでも `ensureContext()` を必ず通し、suspended なら
+   *   `resume()` を再試行してから BGM 再試行を行う。合成 SFX が先に
+   *   context を作っている場合でも、ここで resume / BGM 再試行が
+   *   スキップされないようにするため。
    *
-   * SFX/BGM 自体は HTMLAudioElement 経由なので AudioContext は厳密には
-   * 必要ない。ただし「ユーザー操作直後」というフラグを作っておくと、
-   * 続く HTMLAudio.play() も許可される (主にモバイル Safari 対策)。
+   * ファイル再生の SFX/BGM 自体は HTMLAudioElement 経由なので
+   * AudioContext は厳密には必要ない。ただし「ユーザー操作直後」という
+   * フラグを作っておくと、続く HTMLAudio.play() も許可される
+   * (主にモバイル Safari 対策)。
    */
   unlock(): void {
-    if (this.ctx !== null) return
-    try {
-      const Ctor =
-        typeof window !== 'undefined'
-          ? ((
-              window as typeof window & {
-                AudioContext?: typeof AudioContext
-                webkitAudioContext?: typeof AudioContext
-              }
-            ).AudioContext ??
-            (
-              window as typeof window & {
-                webkitAudioContext?: typeof AudioContext
-              }
-            ).webkitAudioContext)
-          : undefined
-      if (Ctor !== undefined) {
-        this.ctx = new Ctor()
-        // resume は Promise だが、await 不要 (失敗時の処理は無し)。
-        const r = this.ctx.resume()
-        if (r && typeof r.then === 'function') {
-          r.catch(() => {
-            /* 失敗しても致命的ではないので無視 */
-          })
-        }
-      }
-    } catch {
-      // AudioContext 作成失敗。SFX/BGM は HTMLAudio で動くので致命的ではない。
-      this.ctx = null
-    }
+    this.ensureContext()
     // unlock 直後に BGM の play() が許可される可能性があるので、
     // currentBgm が pause 状態 (= 前回 play 失敗) なら再度試す。
     if (this.currentBgm && this.currentBgm.paused && !this.muted) {
@@ -138,6 +138,9 @@ export class SoundManager {
    */
   playSfx(key: SfxKey): void {
     if (this.muted) return
+    // 合成キー (block-land / block-clear) は WebAudio 合成を優先する。
+    // AudioContext が作れない環境ではファイル再生にフォールバックする。
+    if (this.playSynth(key)) return
     if (typeof Audio === 'undefined') return
     let audio: HTMLAudioElement
     try {
@@ -340,6 +343,95 @@ export class SoundManager {
   // ----------------------------------------------------------------------
   // 内部ヘルパ
   // ----------------------------------------------------------------------
+
+  /**
+   * AudioContext を (無ければ作って) 返す。作れない環境では null。
+   * running でなければ resume を試みる (失敗・同期 throw は無視)。
+   * unlock() と合成 SFX の両方から使う。
+   */
+  private ensureContext(): AudioContext | null {
+    if (this.ctx === null) {
+      try {
+        const Ctor =
+          typeof window !== 'undefined'
+            ? ((
+                window as typeof window & {
+                  AudioContext?: typeof AudioContext
+                  webkitAudioContext?: typeof AudioContext
+                }
+              ).AudioContext ??
+              (
+                window as typeof window & {
+                  webkitAudioContext?: typeof AudioContext
+                }
+              ).webkitAudioContext)
+            : undefined
+        if (Ctor === undefined) return null
+        this.ctx = new Ctor()
+      } catch {
+        // AudioContext 作成失敗。SFX/BGM は HTMLAudio で動くので致命的ではない。
+        this.ctx = null
+        return null
+      }
+    }
+    if (this.ctx.state !== 'running') {
+      // 'suspended' だけでなく iOS Safari の 'interrupted' も含め、
+      // running でなければ resume を試みる。resume は Promise だが、
+      // await 不要 (失敗時の処理は無し)。同期的 throw を返す奇妙な
+      // 実装もあるので、呼び出し自体も try/catch で守り、unlock() の
+      // BGM 再試行などが巻き添えで止まらないようにする。
+      try {
+        const r = this.ctx.resume()
+        if (r && typeof r.then === 'function') {
+          r.catch(() => {
+            /* 失敗しても致命的ではないので無視 */
+          })
+        }
+      } catch {
+        /* 同期 throw も致命的ではないので無視 */
+      }
+    }
+    return this.ctx
+  }
+
+  /**
+   * 合成対象キー (`block-land` / `block-clear`) を WebAudio で鳴らす。
+   * 鳴らせたら true。対象外キー・AudioContext 不在・合成失敗時は false で、
+   * 呼び出し側が従来のファイル再生にフォールバックする。
+   */
+  private playSynth(key: SfxKey): boolean {
+    if (key !== 'block-land' && key !== 'block-clear') return false
+    const ctx = this.ensureContext()
+    if (ctx === null) return false
+    // running でなければ音は出ない。resume を試みても (ensureContext 内)
+    // まだ 'suspended' / 'interrupted' なら、凍った currentTime に対して
+    // ノードをスケジュールしない (後から一斉に鳴るのを防ぐ)。鳴らせた
+    // ことにせず false を返し、ファイル再生にフォールバックさせる。
+    if (ctx.state !== 'running') return false
+    try {
+      if (key === 'block-land') {
+        playGlassLand(
+          ctx,
+          glassLandParams(this.random),
+          this.sfxVolume,
+          this.random
+        )
+      } else {
+        playGlassCrack(
+          ctx,
+          glassCrackParams(this.random),
+          this.sfxVolume,
+          this.random
+        )
+      }
+      return true
+    } catch (e) {
+      // 少なくとも 1 ノードが鳴り始めていれば再生済みとして扱う。
+      // ファイル再生に落とすと二重再生になるため true を返す。
+      if (e instanceof SynthPartialPlaybackError) return true
+      return false
+    }
+  }
 
   private stopFadeTimer(): void {
     if (this.fadeTimer !== null) {

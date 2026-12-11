@@ -32,7 +32,13 @@ import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_BG, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 import { getEnvTexture } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
-import { optionsLayout, type LayoutMode, type OptionsLayout } from './layout'
+import {
+  VIEW_H,
+  VIEW_W,
+  coverScaleForView,
+  optionsLayout,
+  type OptionsLayout,
+} from './layout'
 
 export interface OptionsSceneOptions {
   /** タイトルへ戻る通知。 */
@@ -82,7 +88,7 @@ export class OptionsScene extends Container {
   private readonly underline: Graphics
   private readonly unsubMute: (() => void) | null
   /** 現在適用中のレイアウト (配置は layout.ts の純粋関数で決まる)。 */
-  private layout: OptionsLayout = optionsLayout('landscape')
+  private layout: OptionsLayout = optionsLayout(VIEW_W, VIEW_H)
   private envSprite: Sprite | null = null
   private grade: Graphics | null = null
   private readonly heading: Text
@@ -144,7 +150,7 @@ export class OptionsScene extends Container {
 
     // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
     // main.ts が applyLayout() を呼ぶ。
-    this.applyLayout('landscape')
+    this.applyLayout(layout.viewW, layout.viewH)
 
     // MuteButton 等の外部からの切替にも表示を追随させる。
     this.unsubMute = this.soundManager
@@ -209,20 +215,23 @@ export class OptionsScene extends Container {
   }
 
   /**
-   * レイアウトモードに応じた配置を適用する (Issue #85)。
+   * ビュー寸法に応じた配置を適用する (Issue #85、Issue #99 で
+   * モード渡しから寸法渡しへ移行)。
    *
    * 配置の数値は layout.ts の `optionsLayout` (純粋関数) が決め、
    * ここは表示オブジェクトへ反映するだけ。状態は持たない。
    */
-  applyLayout(mode: LayoutMode): void {
-    const layout = optionsLayout(mode)
+  applyLayout(viewW: number, viewH: number): void {
+    const layout = optionsLayout(viewW, viewH)
     this.layout = layout
 
     if (this.envSprite) {
       const tex = this.envSprite.texture
-      const scale = Math.max(
-        layout.viewW / tex.width,
-        layout.viewH / tex.height
+      const scale = coverScaleForView(
+        layout.viewW,
+        layout.viewH,
+        tex.width,
+        tex.height
       )
       this.envSprite.scale.set(scale)
     }
