@@ -325,6 +325,86 @@ describe('PlayerBoard の着水スプラッシュ (Issue #68)', () => {
 })
 
 /**
+ * 着水スプラッシュのピース単位ラッチ (Issue #110 レビュー round3)。
+ *
+ * 着水判定は最下セルの行のエッジ検知のため、着水後に回転で最下セルが
+ * 水面より上へ戻る (L/J の縦→平たい回転) と、再び跨いだときに同じ
+ * ピースで二重発火しうる。発火はピースごとに最大 1 回にラッチされ、
+ * ロック後の次ピースでは通常通り発火することを固定する。
+ */
+describe('PlayerBoard の着水スプラッシュのピース単位ラッチ (Issue #110 レビュー round3)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  /** 着水スプラッシュ (強さ 0.7) の発火回数。着地の 1.0 と区別する。 */
+  function enterWaterSplashCount(
+    splash: ReturnType<typeof vi.spyOn>
+  ): number {
+    return splash.mock.calls.filter((c: unknown[]) => c[1] === 0.7).length
+  }
+
+  it('EW3-1: L が着水後に回転で最下セルが水面より上へ戻り再び跨いでも splash は 1 回のまま。ロック後の次ピースは通常通り着水で発火する', async () => {
+    const splash = vi.spyOn(WaterSurface.prototype, 'splash')
+    const state = freshState()
+    // 縦向き L (最下セル dRow=1)。アンカー -1.55 → 最下セル行 -0.55 で、
+    // 水面の閾値 (-0.5) の直上から開始する。
+    state.fallingBlock = {
+      value: 1,
+      col: 2,
+      row: -1.55,
+      velocity: 5,
+      cells: [
+        { value: 1, dCol: 0, dRow: 0 },
+        { value: 2, dCol: 0, dRow: 1 },
+        { value: 3, dCol: 1, dRow: 1 },
+      ],
+    }
+    pb = new PlayerBoard({}, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    // 1 フレームで最下セルが水面を跨ぐ → 着水 splash (0.7) 1 回。
+    pb.update(ticker(50))
+    expect(enterWaterSplashCount(splash)).toBe(1)
+
+    // CCW 回転で平たくする: 最下セルはアンカー行そのものになり、
+    // 水面より上 (閾値 -0.5 未満) へ戻る。
+    pb.tryRotate('left')
+    const flat = state.fallingBlock!
+    expect(Math.max(...flat.cells!.map(c => c.dRow))).toBe(0)
+    expect(flat.row).toBeLessThan(-0.5)
+
+    // 再び落下して水面を跨ぎ直しても、同じピースでは二重発火しない。
+    for (let i = 0; i < 5; i++) pb.update(ticker(50))
+    expect(state.fallingBlock).toBe(flat)
+    expect(flat.row).toBeGreaterThan(-0.5) // 跨ぎ直したことの裏付け。
+    expect(enterWaterSplashCount(splash)).toBe(1)
+
+    // ハードドロップで固定 → 連鎖継続で次ピース (single) がスポーンする。
+    // 既に水中のピースなので、ハードドロップ自体は着水を発火しない。
+    pb.tryHardDrop()
+    expect(enterWaterSplashCount(splash)).toBe(1)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.fallingBlock).not.toBe(flat)
+
+    // 次ピースは空中フェーズ明けに落下し、着水で通常通り発火する
+    // (ラッチはピース単位なので次のピースへは持ち越されない)。
+    pb.update(ticker(AIR_PHASE_MS))
+    for (let i = 0; i < 30; i++) pb.update(ticker(50))
+    expect(enterWaterSplashCount(splash)).toBe(2)
+  })
+})
+
+/**
  * 空中フェーズ (Issue #71)。
  *
  * スポーンしたブロックは AIR_PHASE_MS (2000ms) の間、空中に留まって

@@ -111,6 +111,17 @@ export class PlayerBoard extends Container {
    */
   private prevFallingRow: number | null = null
   /**
+   * 着水スプラッシュを発火済みの落下ブロックの参照 (Issue #110 レビュー
+   * round3)。着水判定は最下セルの行のエッジ検知だが、着水後に回転で
+   * 最下セルが水面より上へ戻る (L/J の縦→平たい回転) と、再び跨いだ
+   * ときに同じピースで二重に発火してしまう。そのため発火はピース
+   * (オブジェクト参照) ごとに最大 1 回にラッチする。スポーンされる
+   * ピースは毎回新しいオブジェクトなので、次のピースでは自然に
+   * 再び発火できる (fast-fall ラッチの参照束縛と同じ考え方, Issue #105)。
+   * initWithState でリセットする。
+   */
+  private enteredWaterBlock: FallingBlock | null = null
+  /**
    * 空中フェーズの残り時間 (ms, Issue #71)。
    *
    * GameState には持たせない。復元時は fallingBlock.row から導出する:
@@ -384,6 +395,9 @@ export class PlayerBoard extends Container {
 
     // 着水検知 (Issue #68) の前回行を初期化する。復元された落下中ブロックが
     // 既に水中にある場合、ここを起点にすることで着水スプラッシュは出ない。
+    // 着水ラッチ (enteredWaterBlock) も前盤面のピースを持ち越さないよう
+    // ここでリセットする。
+    this.enteredWaterBlock = null
     this.prevFallingRow =
       state.fallingBlock !== null
         ? fallingLowestRow(state.fallingBlock)
@@ -495,12 +509,16 @@ export class PlayerBoard extends Container {
 
       // 着水 (Issue #68 / #110): ピースの最も下のセルが水面 (board y=0) を
       // 跨いだ瞬間に一度だけスプラッシュを発火する。判定は純粋関数
-      // enteredWater に最下セルの行を渡す。
+      // enteredWater に最下セルの行を渡す。発火はピースごとに最大 1 回
+      // (enteredWaterBlock ラッチ, Issue #110 レビュー round3): 着水後の
+      // 回転で最下セルが水面より上へ戻って再び跨いでも二重発火しない。
       if (
         state.fallingBlock !== null &&
+        this.enteredWaterBlock !== state.fallingBlock &&
         enteredWater(prevRow, fallingLowestRow(state.fallingBlock))
       ) {
         const falling = state.fallingBlock
+        this.enteredWaterBlock = falling
         this.boardEffects?.onEnterWater(
           falling.col + pieceBottomCell(fallingCells(falling)).dCol
         )
@@ -736,7 +754,7 @@ export class PlayerBoard extends Container {
         // 水面ルール (Issue #71 + #83): お邪魔の落下・連鎖解決まで全て終わり
         // 盤面が確定した時点で判定する。はみ出しブロックが残っているか、
         // 盤内に入り切らなかった未配置のお邪魔が残っていれば gameover。
-        // 連鎖で自列の下が消えて盤面内へ沈み込んでいれば (overflowBlock が
+        // 連鎖で自列の下が消えて盤面内へ沈み込んでいれば (overflowCells が
         // 解消していれば) 続行する。お邪魔由来の連鎖で現在ブロックのはみ出しが
         // 沈み込む救済も、この確定盤面での判定に含まれる。
         if ((state.overflowCells?.length ?? 0) > 0 || unplaced > 0) {
@@ -956,8 +974,15 @@ export class PlayerBoard extends Container {
     const landedCol = falling.col
     const bottomRow = landingRow + bottomCell.dRow
     // 着水スプラッシュ: update の enteredWater 判定を「現在の最下セル行 →
-    // 着地時の最下セル行」に対して適用する (Issue #110)。
-    if (enteredWater(prevLowestRow, bottomRow) && bottomRow >= 0) {
+    // 着地時の最下セル行」に対して適用する (Issue #110)。update 側と
+    // 同じくピースごとのラッチ (enteredWaterBlock) を共有し、既に着水
+    // 済みのピースでは再発火しない (Issue #110 レビュー round3)。
+    if (
+      this.enteredWaterBlock !== falling &&
+      enteredWater(prevLowestRow, bottomRow) &&
+      bottomRow >= 0
+    ) {
+      this.enteredWaterBlock = falling
       this.boardEffects?.onEnterWater(landedCol + bottomCell.dCol)
     }
     falling.row = landingRow
