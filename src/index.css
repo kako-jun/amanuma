@@ -33,12 +33,9 @@ body {
   touch-action: none;
 }
 
-/* DESIGN.md セクション 4: Game Canvas の border + glow */
+/* DESIGN.md セクション 4: Game Canvas は枠なし (border / glow なし、全面表示) */
 #root canvas {
   display: block;
-  border: 2px solid #7c3aed;
-  border-radius: 4px;
-  box-shadow: 0 0 20px rgba(124, 58, 237, 0.4);
 }
 
 /* 訪問カウンタ(左)とビルド日(右)。canvas は viewport 高さいっぱいに広がるため、

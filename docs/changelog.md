@@ -14,6 +14,8 @@
   - P1 の Next パネル横の空きは 52px → 84px になり、英語ラベル「ON DECK」(61.9px 幅) を置いた場合でも P2 盤面まで 22.1px のクリアランスが残る寸法になった (なお #73 の最終決定でラベル自体は撤去された)
 ## Unreleased
 
+- ゲーム画面の紫の枠を撤去した (#130)
+  - `src/index.css` の `#root canvas` から violet の border (2px solid `#7c3aed`)・border-radius・box-shadow のグローを削除し、canvas は枠なしでシーンのアートワークが全面表示 (full-bleed) になった。`#7c3aed` はボタンなど他の UI の primary accent としては不変で、canvas の寸法・配置は `refreshLayout()` が window 寸法から決めるためレイアウトへの影響はない
 - フッター (訪問カウンタ・ビルド版) をタイトル画面のみの表示にした (#132)
   - 従来は全シーンで画面最下部に重なっていた `.footer-meta` を、タイトルシーンがアクティブな間だけ表示するようにした。切り替えはシーン遷移の一本道 `src/main.ts` の `setActiveScene` に集約し、`src/lib/visit-counter.ts` の純粋関数 `isFooterVisibleForScene` (`'title'` のみ true) と適用関数 `setFooterMetaVisible` (要素の `hidden` を切り替え) で行う。`.footer-meta` が `display: flex` のため `src/index.css` に `.footer-meta[hidden] { display: none; }` を追加した
   - カウンタの取得・表示の挙動 (#66) は不変で、フッター全体の表示状態はカウンタ span 自身の `hidden` (取得完了まで隠す) とは独立
