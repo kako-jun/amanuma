@@ -141,6 +141,28 @@ export interface GameState {
    */
   overflowCells?: OverflowCell[]
   /**
+   * 保留中 (待機中) のお邪魔の値の並び (Issue #83 / #145)。受け取り順。
+   *
+   * 対戦で相手から受け取ったがまだ盤面へ落ちていないお邪魔。表示上は
+   * 水面のすぐ上 (row -1) に受け取り順で左から並び、列数を超えた分は
+   * 1 段ずつ上へ折り返す (BoardRenderer の描画規則)。盤面セルではない
+   * ため着地・連鎖・水面の各判定には関与しないが、**回転の検証だけは**
+   * 例外で、この並びが占める位置 (row -1 の段、折り返し含む) と重なる
+   * 回転を不可とする (Issue #145)。
+   *
+   * 保持の設計 (Issue #145): 運用上のキューは PlayerBoard が保持するが、
+   * 本フィールドがモデル側の単一の参照元であり、純粋関数
+   * (`rotateFallingBlock` / `pendingGarbageOf`, src/game/piece.ts) は
+   * ここだけを読む。PlayerBoard は `garbageReceived` / settle /
+   * `initWithState` / 毎フレームの表示同期と同じタイミングで本フィールドへ
+   * 合算キューを書き戻すため、描画 (BoardRenderer への同期) と検証が
+   * 同じ並びを見る。値だけのプレーンな配列なので GameState の直列化
+   * 可能性は保たれ、codec は任意項目として検証・復元する。無い場合は
+   * 「保留お邪魔なし」 (シングル等、従来通り)。空のときは PlayerBoard は
+   * フィールド自体を持たせない (overflowCells と同じ往復同一性の慣例)。
+   */
+  pendingGarbage?: BlockValue[]
+  /**
    * Next キュー (Issue #68 / #110)。常に `NEXT_QUEUE_LENGTH` (= 2) 個を保持する:
    * `[0]` = 次に落ちるピース、`[1]` = その次のピース。スポーンで 1 つ進み、
    * 末尾は `spawnNextBlock` が補充する。

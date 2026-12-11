@@ -276,6 +276,7 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     fallingBlock,
     overflowBlock,
     overflowCells,
+    pendingGarbage,
     nextBlocks,
     score,
     chainCount,
@@ -454,6 +455,21 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     })
   }
 
+  // 保留中のお邪魔 (Issue #145): 任意項目。無い場合は「保留なし」。
+  // ある場合は BlockValue の配列でなければならない (値の並びが回転検証の
+  // 占有位置を決めるため、不正な要素は全体を棄却する)。明示的な null は
+  // ラン設定フィールドと同じく「無い」とは扱わず不正値として棄却する。
+  // 検証に通った場合のみ復元結果に含め、空のときはフィールド自体を
+  // 持たせない (はみ出しと同じ往復同一性の慣例)。
+  const validatedPendingGarbage: BlockValue[] = []
+  if (pendingGarbage !== undefined) {
+    if (!Array.isArray(pendingGarbage)) return null
+    for (const v of pendingGarbage) {
+      if (!isBlockValue(v)) return null
+      validatedPendingGarbage.push(v)
+    }
+  }
+
   // score / chainCount: 非負の有限数。
   if (typeof score !== 'number' || !Number.isFinite(score) || score < 0)
     return null
@@ -523,6 +539,9 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     status: status as GameStatus,
   }
   if (validatedOverflow.length > 0) restored.overflowCells = validatedOverflow
+  if (validatedPendingGarbage.length > 0) {
+    restored.pendingGarbage = validatedPendingGarbage
+  }
   if (mode !== undefined) restored.mode = mode as GameMode
   if (difficulty !== undefined) {
     restored.difficulty = difficulty as GameDifficulty
