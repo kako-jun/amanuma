@@ -254,7 +254,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 1. `state.status !== 'playing'` または `isChaining` なら描画のみ。
 2. `fallingBlock` が空中フェーズ (Issue #71) なら物理を進めずタイマーだけ減らす (下記「空中フェーズ」参照)。落下フェーズなら `stepUnderwaterPhysics(state, deltaMS)` で物理を進める。
-3. `findLandingRow(state)` で着地 row (アンカー行) を取得し、ピースの一番下のセルの行がそれ以上なら着地と判定。満杯列では着地 row は負になり得る (はみ出し着地)。
+3. `findLandingRow(state)` で着地 row (アンカー行) を取得し、アンカー行 (`fallingBlock.row`) がそれ以上なら着地と判定。満杯列では着地 row は負になり得る (はみ出し着地)。
 4. 着地時は row をスナップして `lockFallingBlock(state)` → `runChain()` を起動 (`isChaining = true`)。
 5. `runChain` が解決したら:
    - 水面ルール (Issue #71): はみ出しセル (`state.overflowCells`) が 1 つでも残っていれば `state.status = 'gameover'`。合計 7 の消去は得点のみで、ターゲット 7 全消しでは終了しない (Issue #83 でスコア制に是正し、`cleared` 遷移は撤去)。
@@ -307,7 +307,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 ### はみ出しセルと水面 gameover (Issue #71、一般化は Issue #110)
 
-- **着地**: `findLandingRow` は満杯列 (最上段 row 0 が占有) ではみ出し側の着地行 (負) を返す。`lockFallingBlock` は盤面に収まるセルを盤面へ、row < 0 のセルを `GameState.overflowCells` (`{ value, col, row }` のリスト、row <= -1) へ固定し、盤面の占有セルへ上書きすることは二度とない (旧仕様の「0 を返して上書き」は廃止。これにより #70 の上書き着地経路は解消)。Issue #110 以前は単一の `overflowBlock` (`{ value, col }`) だったが、多セルピースでは複数セルが同時にはみ出し、同列に積み重なることもあるためリストへ一般化した。着地先のはみ出し位置が既存はみ出しと重なるセルは固定されず (防御的 no-op)、全セルが固定できなかった場合はピース自体が固定されない (従来の lock no-op の一般化)。
+- **着地**: `findLandingRow` は満杯列 (最上段 row 0 が占有) ではみ出し側の着地行 (負) を返す。`lockFallingBlock` は盤面に収まるセルを盤面へ、row < 0 のセルを `GameState.overflowCells` (`{ value, col, row }` のリスト、row <= -1) へ固定し、盤面の占有セルへ上書きすることは二度とない (旧仕様の「0 を返して上書き」は廃止。これにより #70 の上書き着地経路は解消)。Issue #110 以前は単一の `overflowBlock` (`{ value, col }`) だったが、多セルピースでは複数セルが同時にはみ出し、同列に積み重なることもあるためリストへ一般化した。固定は全セル一括で、`lockFallingBlock` は事前検証で 1 セルでも固定先が塞がっていれば (盤面の占有セル・既存はみ出しとの重複・範囲外) 1 セルも置かずピース自体が固定されない (全-or-無しの防御的 no-op、従来の lock no-op の一般化。部分固定でセルの値を失うことはしない)。
 - **位置キー**: 盤面セルのキーは従来通り `row * cols + col` (>= 0)。はみ出しセルのキーは `overflowPositionKey(col, row) = -1 - ((-row - 1) * 1024 + col)` で、(col, row) ごとに一意な負数になる (`isOverflowPositionKey` / `decodeOverflowPositionKey` が対)。`clearCells` はこのキーで盤面セルとはみ出しセルを区別して除去する。
 - **連鎖参加**: `findClearablePositions` ははみ出しセルを自列の縦セグメントでのみ row 0 側と連続として扱う (行順に並べ、盤面との間に空きがあれば別セグメント)。例: 上 2 + 下 5 = 7 で両方消える。横セグメントにははみ出しセルを含めない。`countSevens` もはみ出しセルの 7 を全て数える。
 - **重力**: `applyGravity` / `applyGravityStep` ははみ出しセルを自列の行座標 (負) にある値として詰め直しに参加させる。連鎖で自列の下が消えれば行順のまま盤面内へ沈み込み、列が満杯のままなら残る。`runChain` 内では `applyGravityStep` (Issue #107) が同じ詰め直しを 1 セルずつ進めるため、はみ出しの沈み込みも 1 ステップに 1 セルずつ進み、最終盤面は一括適用と一致する。
@@ -319,9 +319,9 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 ### 多セルピースと回転 (Issue #110)
 
 - **ピースモデル** (`src/game/piece.ts`): `FallingBlock` はアンカー (`col` / `row` / `velocity` / `value` = アンカーセルの値) に加え、セル集合 `cells: { value, dCol, dRow }[]` (アンカーからの相対オフセット) を持つ。`cells` を持たない `fallingBlock` は 1 セルピースとして解釈する (`fallingCells()` が単一アンカーセルへフォールバックする)。形は `PieceShape` (single / domino / l / j / straight) で、既定の向きのオフセット表 `SHAPE_CELL_OFFSETS` と出現率 `PIECE_SHAPE_WEIGHTS` (single 50% / domino 20% / 3 セル各 10%) は `piece.ts` の定数が唯一の定義場所。`generatePiece(rng)` が形を抽選し、セルごとに `generateBlockValue(rng)` で値を引く。
-- **移動・着地の一般化** (`src/game/board.ts`): `canMoveFallingTo` は全セルを対象列で検証する (行は従来通り floor / ceil の両方)。`findLandingRow` はピースが跨ぐ列ごとに「その列で一番下のセル」が当たる位置を求め、最も浅い (最大の) アンカー行を返す。`lockFallingBlock` はセルごとに盤面 / はみ出しへ振り分ける (上記「はみ出しセル」参照)。
+- **移動・着地の一般化** (`src/game/board.ts`): `canMoveFallingTo` は全セルを対象列で検証する (行は従来通り floor / ceil の両方)。`findLandingRow` はピースが跨ぐ列ごとに「その列で一番下のセル」が当たる位置を求め、最小の (= 最初に接する) アンカー行を返す。`lockFallingBlock` はセルごとに盤面 / はみ出しへ振り分ける (上記「はみ出しセル」参照)。
 - **回転** (`rotateFallingBlock(state, direction)`、`src/game/piece.ts` の純粋関数): オフセットをアンカー中心に 90° 回転 (CW: `(dCol, dRow) → (-dRow, dCol)`)。全セルが列範囲内・盤面行未満で、確定済みセルと重ならなければ成立。水面より上 (row < 0) は重なり判定の対象外。不成立ならアンカー列キック `[0, -1, +1]` の順に試し、全滅なら state を変えずに失敗を返す。入力はキーボード Z (左) / X (右) とタッチの 2 本指ひねり (累積 ±45°、`src/input/TouchManager.ts`)。空中フェーズでも回転でき、タイマーはリセットされない。
-- **物理・描画**: 水中物理は従来通りアンカー (`row` / `velocity`) だけを進める。着水判定 (`enteredWater`) はピースの一番下のセルの行で判定する。`BoardRenderer` は落下ピースの全セルをはみ出しセルと同様にガラスブロック + 数字で描き、着地セルの visual はピース全体が rigid に沈み込むようアンカーの補間状態からセルごとの差分を足して引き継ぐ。テキストプールは多セルピースと複数のはみ出しに備え `cols * rows + 8 + 保留分` 本まで拡張される。
+- **物理・描画**: 水中物理は従来通りアンカー (`row` / `velocity`) だけを進める。着水判定 (`enteredWater`) はピースの一番下のセルの行で判定する。`BoardRenderer` は落下ピースの全セルをはみ出しセルと同様にガラスブロック + 数字で描き、着地セルの visual はピース全体が rigid に沈み込むようアンカーの補間状態からセルごとの差分を足して引き継ぐ。テキストプールは実際の描画数 (占有盤面セル + はみ出し + 落下ピースのセル + 保留お邪魔) ちょうどまで拡張される。
 - **対戦**: 両プレイヤーとも同じスポーン経路 (`spawnNextBlock`) でピースを引く。P2 は自動落下のみで回転コマンドは発行されない。保留お邪魔は従来通り 1 セルずつ盤面へ落ち、確定したセルは通常セルとして扱われる (保留中は着地・連鎖・水面の各判定に参加しない)。
 
 ### ガラスの実在感レイヤー (Issue #79)
