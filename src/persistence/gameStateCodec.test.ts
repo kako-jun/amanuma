@@ -1649,3 +1649,77 @@ describe('gameStateCodec のラン設定 (Issue #108)', () => {
     expect(restored && 'elapsedMs' in restored).toBe(false)
   })
 })
+
+/**
+ * pendingGarbage の永続化 (Issue #145)。
+ *
+ * 任意項目として追加され、欠落 / 空は「保留なし」で、復元結果に
+ * プロパティ自体を持たせない (overflowCells と同じ慣例)。不正な値
+ * (明示 null・非配列・不正要素) は全体を null で弾く。長さには上限を
+ * 設けない現行挙動を CDC-PG7 で固定する (RISK-4)。
+ */
+describe('gameStateCodec の pendingGarbage (Issue #145)', () => {
+  /** 生の state オブジェクトに pendingGarbage を差し込んでエンコードする。 */
+  function encodeWithPending(pendingGarbage: unknown): string {
+    const state = { ...makeState(), pendingGarbage }
+    return encodeRaw({ v: GAME_STATE_FORMAT_VERSION, state })
+  }
+
+  it('CDC-PG1: pendingGarbage=[3,1,7] が順序・値そのまま往復復元される (1 と 7 は妥当な BlockValue)', () => {
+    const state = makeState({ pendingGarbage: [3, 1, 7] })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+    expect(restored?.pendingGarbage).toEqual([3, 1, 7])
+  })
+
+  it('CDC-PG2: pendingGarbage 項目欠落は復元成功し、結果に pendingGarbage プロパティが無い', () => {
+    const restored = deserializeGameState(
+      encodeRaw({ v: GAME_STATE_FORMAT_VERSION, state: makeState() })
+    )
+    expect(restored).not.toBeNull()
+    expect(restored && 'pendingGarbage' in restored).toBe(false)
+  })
+
+  it('CDC-PG3: pendingGarbage:[] は「無し」として扱われプロパティが付かず、再シリアライズは欠落局面と一致する', () => {
+    const state = makeState({ pendingGarbage: [] })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).not.toBeNull()
+    expect(restored && 'pendingGarbage' in restored).toBe(false)
+    expect(serializeGameState(restored!)).toBe(serializeGameState(makeState()))
+  })
+
+  it('CDC-PG4: pendingGarbage=null (明示) は全体が null になる', () => {
+    expect(deserializeGameState(encodeWithPending(null))).toBeNull()
+  })
+
+  it('CDC-PG5: pendingGarbage が非配列 (3 / "3" / {0:3} / true) は全体が null になる', () => {
+    for (const bad of [3, '3', { 0: 3 }, true]) {
+      expect(deserializeGameState(encodeWithPending(bad))).toBeNull()
+    }
+  })
+
+  it('CDC-PG6: 不正な要素 ([0] / [8] / [1.5] / ["3"] / [null] / [3,0]) は全体が null になる', () => {
+    for (const bad of [[0], [8], [1.5], ['3'], [null], [3, 0]]) {
+      expect(deserializeGameState(encodeWithPending(bad))).toBeNull()
+    }
+  })
+
+  it('CDC-PG7: 長さ 12 の pendingGarbage がそのまま往復復元される (長さ上限なし、現行挙動の固定)', () => {
+    const values: BlockValue[] = [1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5]
+    const state = makeState({ pendingGarbage: values })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored?.pendingGarbage).toEqual(values)
+    expect(restored?.pendingGarbage).toHaveLength(12)
+  })
+
+  it('CDC-PG8: pendingGarbage と overflowCells の両方が往復で保持される', () => {
+    const state = makeState({
+      pendingGarbage: [2, 3],
+      overflowCells: [{ value: 3, col: 2, row: -1 }],
+    })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+    expect(restored?.pendingGarbage).toEqual([2, 3])
+    expect(restored?.overflowCells).toEqual([{ value: 3, col: 2, row: -1 }])
+  })
+})

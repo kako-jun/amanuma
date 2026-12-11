@@ -2234,3 +2234,141 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     expect(timeDisplay.unitHeight).toBe(timeLayout.height)
   })
 })
+
+/**
+ * Issue #145: 対戦での保留お邪魔と回転干渉 (VS-GR*)。
+ *
+ * - VS-GR1: お邪魔を受けた側だけ回転が干渉され、受けていない側は不変。
+ * - VS-GR2: transferGarbage の転送先だけに pendingGarbage が付き、
+ *   送信側自身の state には付かない (outgoing と incoming の分離)。
+ * - VS-GR3: シングル (GameScene) では複数スポーンを経ても
+ *   pendingGarbage は現れず、回転は従来通り成功する。
+ */
+describe('VersusScene の Issue #145 お邪魔回転干渉 (VS-GR*)', () => {
+  let scene: VersusScene | null = null
+
+  afterEach(() => {
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  async function waitForSpawn(state: GameState, prev: unknown): Promise<void> {
+    const deadline = Date.now() + 8000
+    while (!(state.fallingBlock !== null && state.fallingBlock !== prev)) {
+      if (Date.now() > deadline) {
+        throw new Error('waitForSpawn: 次スポーンが来なかった')
+      }
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+  }
+
+  /** 落下フェーズの横ドミノ @ (0,−2) を持つ state (両盤面で同一局面)。 */
+  function dominoState(): GameState {
+    const state = freshState()
+    state.fallingBlock = {
+      value: 2,
+      col: 0,
+      row: -2,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 1, dRow: 0 },
+      ],
+    }
+    return state
+  }
+
+  function zeroAirTimer(pb: PlayerBoard): void {
+    ;(pb as unknown as { airPhaseRemainingMs: number }).airPhaseRemainingMs = 0
+  }
+
+  it('VS-GR1: p2 が garbageReceived(2) を受けた側だけドミノ回転が棄却され、p1 はキック 0 で成功し pendingGarbage も付かない', () => {
+    scene = new VersusScene({})
+    const p1State = dominoState()
+    const p2State = dominoState()
+    scene.initWithStates(p1State, p2State)
+    zeroAirTimer(scene.p1)
+    zeroAirTimer(scene.p2)
+
+    scene.p2.garbageReceived(2)
+    expect(p2State.pendingGarbage).toHaveLength(2)
+    // RISK-3: スナップショットは受け取り (同期トリガ) の後に取る。
+    const p2Before = JSON.stringify(p2State)
+    scene.p2.tryRotate('right')
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+
+    scene.p1.tryRotate('right')
+    expect(p1State.fallingBlock?.col).toBe(0)
+    expect(p1State.fallingBlock?.cells ?? []).toEqual([
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: 1 },
+    ])
+    expect('pendingGarbage' in p1State).toBe(false)
+  })
+
+  it('VS-GR2: transferGarbage で p2 の state.pendingGarbage が転送数ぶん増え、p1 自身の state には付かない', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+    ;(scene.p1 as unknown as { pendingGarbageOut: number }).pendingGarbageOut =
+      3
+
+    internals(scene).transferGarbage(scene.p1, scene.p2)
+
+    expect(p2State.pendingGarbage).toHaveLength(3)
+    expect(
+      (p2State.pendingGarbage ?? []).every(v => v >= 1 && v <= 6)
+    ).toBe(true)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(3)
+    // 送信側の outgoing キューは自分の incoming にはならない。
+    expect('pendingGarbage' in p1State).toBe(false)
+    expect(scene.p1.getPendingGarbageIn()).toEqual([])
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+  })
+
+  it('VS-GR3: シングル (GameScene) では複数スポーンを経ても pendingGarbage は現れず、回転は従来通り成功する', async () => {
+    const { GameScene } = await import('./GameScene')
+    const game = new GameScene(null)
+    try {
+      const state = freshState()
+      state.board[0][0] = 7 // cleared にならないための残 7。
+      // 落下フェーズのドミノで回転が従来通り成功することを先に固定する。
+      state.fallingBlock = {
+        value: 2,
+        col: 2,
+        row: 3,
+        velocity: 0,
+        cells: [
+          { value: 2, dCol: 0, dRow: 0 },
+          { value: 3, dCol: 1, dRow: 0 },
+        ],
+      }
+      game.initWithState(state)
+      game.board.tryRotate('right')
+      expect(state.fallingBlock?.cells ?? []).toEqual([
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+      ])
+      expect('pendingGarbage' in state).toBe(false)
+
+      // 3 回スポーンサイクルを回しても pendingGarbage は現れない。
+      for (let cycle = 0; cycle < 3; cycle++) {
+        state.nextBlocks = [singleCellPiece(1), singleCellPiece(1)]
+        const prev = state.fallingBlock
+        game.board.tryHardDrop()
+        await waitForSpawn(state, prev)
+        expect(state.status).toBe('playing')
+        expect('pendingGarbage' in state).toBe(false)
+        game.update(ticker(16))
+        expect('pendingGarbage' in state).toBe(false)
+      }
+    } finally {
+      game.board.destroy()
+    }
+  })
+})

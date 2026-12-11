@@ -15,6 +15,8 @@ import {
   PIECE_SHAPE_WEIGHTS,
   SHAPE_CELL_OFFSETS,
   generatePiece,
+  pendingGarbageOf,
+  pendingGarbagePositions,
   pieceSpawnColumn,
   rotateCells,
   rotateFallingBlock,
@@ -508,5 +510,381 @@ describe('pieceSpawnColumn (スポーン列クランプ)', () => {
     expect(pieceSpawnColumn(5, asCells('j'), 0)).toBe(1)
     // cols=5 の straight は右に 2 セル伸びるため anchor は 2 以下。
     expect(pieceSpawnColumn(5, asCells('straight'), 4)).toBe(2)
+  })
+})
+
+/**
+ * Issue #145: 空中フェーズの沈水ルールと保留お邪魔干渉の回転検証。
+ *
+ * 幾何の前提 (テスト設計パスで確定):
+ * - CW (dCol,dRow)→(−dRow,dCol)、CCW →(dRow,−dCol)。キック [0,−1,+1] 列のみ。
+ * - スポーン時アンカー行: straight −2 / domino −2 / L −3 / J −3
+ *   (SPAWN_ROW −2 から maxDRow を引いた値)。
+ * - 沈水判定は厳密比較 `rowFloat > -0.5` (セル中心 rowFloat+0.5 が水面 0 を
+ *   超えるとき)。ちょうど −0.5 は沈水ではない (RISK-5)。
+ * - お邪魔位置 (cols=5): index i → (i%5, −1−floor(i/5))。
+ * - 盤面衝突・お邪魔干渉とも、浮動小数行は floor / ceil 両方の整数行で見る。
+ */
+describe('rotateFallingBlock (Issue #145: 沈水ルールと保留お邪魔干渉)', () => {
+  /** 指定形状のピースを (col,row) に置いた空盤面 state。 */
+  function pieceState(
+    shape: PieceShape,
+    col: number,
+    row: number,
+    opts: { garbage?: BlockValue[]; velocity?: number } = {}
+  ): GameState {
+    const values: BlockValue[] = [2, 3, 4]
+    const state = makeState({
+      fallingBlock: {
+        value: 2,
+        col,
+        row,
+        velocity: opts.velocity ?? 0,
+        cells: shapeCells(shape, values),
+      },
+    })
+    if (opts.garbage !== undefined) state.pendingGarbage = [...opts.garbage]
+    return state
+  }
+
+  function garbage(n: number, value: BlockValue = 1): BlockValue[] {
+    return Array.from({ length: n }, () => value)
+  }
+
+  // ---- A. 空中フェーズで回転が成功するケース ----
+
+  it('A1: straight @ (2,−2) CCW は空中フェーズでも成功し、縦上向き [(0,0),(0,−1),(0,−2)] になり row/velocity 不変', () => {
+    const state = pieceState('straight', 2, -2, { velocity: 1.25 })
+    expect(rotateFallingBlock(state, 'left', { inAirPhase: true })).toBe(true)
+    expect(state.fallingBlock?.col).toBe(2)
+    expect(state.fallingBlock?.row).toBe(-2)
+    expect(state.fallingBlock?.velocity).toBe(1.25)
+    expect(state.fallingBlock?.cells ?? []).toEqual([
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: -1 },
+      { value: 4, dCol: 0, dRow: -2 },
+    ])
+  })
+
+  it('A2: domino @ (2,−2) は CW/CCW とも空中フェーズで成功する (CW の最下セル中心はちょうど −0.5)', () => {
+    const cw = pieceState('domino', 2, -2)
+    expect(rotateFallingBlock(cw, 'right', { inAirPhase: true })).toBe(true)
+    expect(cw.fallingBlock?.col).toBe(2)
+    expect(cw.fallingBlock?.cells ?? []).toEqual([
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: 1 },
+    ])
+    const ccw = pieceState('domino', 2, -2)
+    expect(rotateFallingBlock(ccw, 'left', { inAirPhase: true })).toBe(true)
+    expect(ccw.fallingBlock?.cells ?? []).toEqual([
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: -1 },
+    ])
+  })
+
+  it('A3a: L @ (2,−3) CW は空中フェーズで成功する', () => {
+    const state = pieceState('l', 2, -3)
+    expect(rotateFallingBlock(state, 'right', { inAirPhase: true })).toBe(true)
+    expect(state.fallingBlock?.col).toBe(2)
+  })
+
+  it('A3b: L @ (2,−3) CCW は空中フェーズで成功する', () => {
+    const state = pieceState('l', 2, -3)
+    expect(rotateFallingBlock(state, 'left', { inAirPhase: true })).toBe(true)
+    expect(state.fallingBlock?.col).toBe(2)
+  })
+
+  it('A3c: J @ (2,−3) CW は空中フェーズで成功する', () => {
+    const state = pieceState('j', 2, -3)
+    expect(rotateFallingBlock(state, 'right', { inAirPhase: true })).toBe(true)
+    expect(state.fallingBlock?.col).toBe(2)
+  })
+
+  it('A3d: J @ (2,−3) CCW は空中フェーズで成功する', () => {
+    const state = pieceState('j', 2, -3)
+    expect(rotateFallingBlock(state, 'left', { inAirPhase: true })).toBe(true)
+    expect(state.fallingBlock?.col).toBe(2)
+  })
+
+  it('A4: single @ (2,−2) は両方向とも空中フェーズで成功し、セルは [(0,0)] のまま', () => {
+    for (const dir of ['right', 'left'] as const) {
+      const state = pieceState('single', 2, -2)
+      expect(rotateFallingBlock(state, dir, { inAirPhase: true })).toBe(true)
+      expect(state.fallingBlock?.cells ?? []).toEqual([
+        { value: 2, dCol: 0, dRow: 0 },
+      ])
+      expect(state.fallingBlock?.col).toBe(2)
+    }
+  })
+
+  // ---- B. お邪魔干渉 (落下フェーズ) ----
+
+  it('B1: お邪魔 1 個 (0,−1) で domino @ (0,−2) CW はキック +1 で成功し col=1 になる', () => {
+    const state = pieceState('domino', 0, -2, { garbage: garbage(1) })
+    expect(rotateFallingBlock(state, 'right')).toBe(true)
+    expect(state.fallingBlock?.col).toBe(1)
+  })
+
+  it('B2: お邪魔 2 個では全キックが塞がれ false、state はバイト同一 (pendingGarbage 含む)', () => {
+    const state = pieceState('domino', 0, -2, { garbage: garbage(2) })
+    const before = JSON.stringify(state)
+    expect(rotateFallingBlock(state, 'right')).toBe(false)
+    expect(JSON.stringify(state)).toBe(before)
+  })
+
+  it('B3: お邪魔 5 個 (row −1 全列) で domino @ (2,−1) は CW/CCW とも false、state はバイト同一', () => {
+    for (const dir of ['right', 'left'] as const) {
+      const state = pieceState('domino', 2, -1, { garbage: garbage(5) })
+      const before = JSON.stringify(state)
+      expect(rotateFallingBlock(state, dir)).toBe(false)
+      expect(JSON.stringify(state)).toBe(before)
+    }
+  })
+
+  it('B4: お邪魔 2 個でも domino @ (2,−2) CW はキック 0 で成功する (列隣接のニアミス)', () => {
+    const state = pieceState('domino', 2, -2, { garbage: garbage(2) })
+    expect(rotateFallingBlock(state, 'right')).toBe(true)
+    expect(state.fallingBlock?.col).toBe(2)
+  })
+
+  it('B5: お邪魔 5 個でも straight @ (0,−2) CCW は成功する (最下セル (0,−2) は お邪魔 (0,−1) の直上)', () => {
+    const state = pieceState('straight', 0, -2, { garbage: garbage(5) })
+    expect(rotateFallingBlock(state, 'left')).toBe(true)
+    expect(state.fallingBlock?.col).toBe(0)
+    const lState = pieceState('l', 2, -3, { garbage: garbage(5) })
+    expect(rotateFallingBlock(lState, 'right')).toBe(true)
+    expect(lState.fallingBlock?.col).toBe(2)
+  })
+
+  it('B6: お邪魔 5 個でも L @ (2,5) CW は成功する (row >= 0 の回転をお邪魔は塞がない)', () => {
+    const state = pieceState('l', 2, 5, { garbage: garbage(5) })
+    expect(rotateFallingBlock(state, 'right')).toBe(true)
+    expect(state.fallingBlock?.col).toBe(2)
+  })
+
+  it('B7: pendingGarbageOf / pendingGarbagePositions のヘルパーは state を変更しない', () => {
+    const absent = makeState()
+    const absentBefore = JSON.stringify(absent)
+    expect(pendingGarbageOf(absent)).toEqual([])
+    expect(pendingGarbagePositions(absent)).toEqual([])
+    expect(JSON.stringify(absent)).toBe(absentBefore)
+
+    const present = makeState({ pendingGarbage: [3, 1, 7] })
+    const presentBefore = JSON.stringify(present)
+    expect(pendingGarbageOf(present)).toEqual([3, 1, 7])
+    expect(pendingGarbagePositions(present)).toEqual([
+      { col: 0, row: -1 },
+      { col: 1, row: -1 },
+      { col: 2, row: -1 },
+    ])
+    expect(JSON.stringify(present)).toBe(presentBefore)
+  })
+
+  it('B8: お邪魔の値が違っても (B1 は [7]、B2 は異なる 2 値) 結果は件数だけで決まる', () => {
+    const b1 = pieceState('domino', 0, -2, { garbage: [7] })
+    expect(rotateFallingBlock(b1, 'right')).toBe(true)
+    expect(b1.fallingBlock?.col).toBe(1)
+
+    const b2 = pieceState('domino', 0, -2, { garbage: [3, 6] })
+    const before = JSON.stringify(b2)
+    expect(rotateFallingBlock(b2, 'right')).toBe(false)
+    expect(JSON.stringify(b2)).toBe(before)
+  })
+
+  // ---- C. お邪魔の折り返し (count > cols) ----
+
+  it('C1: pendingGarbagePositions は列数を超えると 1 段ずつ上へ折り返す (6→最後 {0,−2}、7→{1,−2} を含む、11→最後 {0,−3})', () => {
+    const p6 = pendingGarbagePositions(makeState({ pendingGarbage: garbage(6) }))
+    expect(p6).toHaveLength(6)
+    expect(p6[p6.length - 1]).toEqual({ col: 0, row: -2 })
+    const p7 = pendingGarbagePositions(makeState({ pendingGarbage: garbage(7) }))
+    expect(p7).toContainEqual({ col: 1, row: -2 })
+    const p11 = pendingGarbagePositions(
+      makeState({ pendingGarbage: garbage(11) })
+    )
+    expect(p11).toHaveLength(11)
+    expect(p11[p11.length - 1]).toEqual({ col: 0, row: -3 })
+  })
+
+  it('C2: お邪魔 6 個で domino @ (0,−3) CW は折り返し (0,−2) を避けてキック +1 で成功し col=1 になる', () => {
+    const state = pieceState('domino', 0, -3, { garbage: garbage(6) })
+    expect(rotateFallingBlock(state, 'right')).toBe(true)
+    expect(state.fallingBlock?.col).toBe(1)
+  })
+
+  it('C3: お邪魔 7 個では domino @ (0,−3) CW は false、state はバイト同一', () => {
+    const state = pieceState('domino', 0, -3, { garbage: garbage(7) })
+    const before = JSON.stringify(state)
+    expect(rotateFallingBlock(state, 'right')).toBe(false)
+    expect(JSON.stringify(state)).toBe(before)
+  })
+
+  it('C4: お邪魔 11 個で straight @ (0,−2) CCW (落下フェーズ) は折り返し行に塞がれ false、state はバイト同一', () => {
+    const state = pieceState('straight', 0, -2, { garbage: garbage(11) })
+    const before = JSON.stringify(state)
+    expect(rotateFallingBlock(state, 'left')).toBe(false)
+    expect(JSON.stringify(state)).toBe(before)
+  })
+
+  // ---- D. floor/ceil 規約 (落下フェーズ、浮動小数行) ----
+
+  it('D1: お邪魔 1 個で domino @ (0,−1.5) CW は ceil −1 の重なりでキック 0 が棄却され、+1 で成功し col=1 になる', () => {
+    const state = pieceState('domino', 0, -1.5, { garbage: garbage(1) })
+    expect(rotateFallingBlock(state, 'right')).toBe(true)
+    expect(state.fallingBlock?.col).toBe(1)
+  })
+
+  it('D2: お邪魔 2 個では domino @ (0,−1.5) CW は false、state はバイト同一', () => {
+    const state = pieceState('domino', 0, -1.5, { garbage: garbage(2) })
+    const before = JSON.stringify(state)
+    expect(rotateFallingBlock(state, 'right')).toBe(false)
+    expect(JSON.stringify(state)).toBe(before)
+  })
+
+  it('D3: お邪魔 1 個で domino @ (0,−0.5) CW は floor −1 の重なりでキック 0 が棄却され、+1 で成功する (落下フェーズの分数行規約)', () => {
+    const state = pieceState('domino', 0, -0.5, { garbage: garbage(1) })
+    expect(rotateFallingBlock(state, 'right', { inAirPhase: false })).toBe(true)
+    expect(state.fallingBlock?.col).toBe(1)
+  })
+
+  it('D3b: お邪魔 2 個では domino @ (0,−0.5) CW は false、state はバイト同一', () => {
+    const state = pieceState('domino', 0, -0.5, { garbage: garbage(2) })
+    const before = JSON.stringify(state)
+    expect(rotateFallingBlock(state, 'right', { inAirPhase: false })).toBe(
+      false
+    )
+    expect(JSON.stringify(state)).toBe(before)
+  })
+
+  it('D4: お邪魔 5 個でも domino @ (2,−2.5) CCW は成功する (floor/ceil どちらも −1 に触れない)', () => {
+    const state = pieceState('domino', 2, -2.5, { garbage: garbage(5) })
+    expect(rotateFallingBlock(state, 'left')).toBe(true)
+    expect(state.fallingBlock?.col).toBe(2)
+  })
+
+  it('D5: お邪魔 3 個で domino @ (2,−2) CW は最下セル rowFloat ちょうど −1 がキック 0/−1 を塞ぎ、+1 で成功し col=3 になる', () => {
+    const state = pieceState('domino', 2, -2, { garbage: garbage(3) })
+    expect(rotateFallingBlock(state, 'right')).toBe(true)
+    expect(state.fallingBlock?.col).toBe(3)
+  })
+
+  // ---- E. 沈水ルール ----
+
+  it('E1: straight @ (2,−2) CW は空中フェーズでは沈水 (最下セル rowFloat 0) で false、state はバイト同一', () => {
+    const state = pieceState('straight', 2, -2)
+    const before = JSON.stringify(state)
+    expect(rotateFallingBlock(state, 'right', { inAirPhase: true })).toBe(false)
+    expect(JSON.stringify(state)).toBe(before)
+  })
+
+  it('E2: straight @ (2,−2) CCW は空中フェーズでも成功する (縦上向きはどのセルも沈水しない、コーディネーター決定)', () => {
+    const state = pieceState('straight', 2, -2)
+    expect(rotateFallingBlock(state, 'left', { inAirPhase: true })).toBe(true)
+    expect(state.fallingBlock?.cells ?? []).toEqual([
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: -1 },
+      { value: 4, dCol: 0, dRow: -2 },
+    ])
+  })
+
+  it('E3: straight @ (2,−2) CW は {inAirPhase:false} / {} / オプション無しのいずれでも成功する (落下フェーズでは沈水ルール無効)', () => {
+    for (const opts of [{ inAirPhase: false }, {}, undefined] as const) {
+      const state = pieceState('straight', 2, -2)
+      const result =
+        opts === undefined
+          ? rotateFallingBlock(state, 'right')
+          : rotateFallingBlock(state, 'right', opts)
+      expect(result).toBe(true)
+      expect(state.fallingBlock?.cells ?? []).toEqual([
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 4, dCol: 0, dRow: 2 },
+      ])
+    }
+  })
+
+  it('E4: domino @ (2,−2) CW は空中フェーズでも成功する (最下セル中心ちょうど −0.5、沈水比較は厳密 > )', () => {
+    const state = pieceState('domino', 2, -2)
+    expect(rotateFallingBlock(state, 'right', { inAirPhase: true })).toBe(true)
+  })
+
+  it('E5a: アンカー −0.5 (最大セル rowFloat ちょうど −0.5) の straight CCW は空中フェーズで成功する (厳密 > の境界内側)', () => {
+    // CCW 後の straight は dRow <= 0 のため、最大セル rowFloat = アンカー行そのもの。
+    const state = pieceState('straight', 2, -0.5)
+    expect(rotateFallingBlock(state, 'left', { inAirPhase: true })).toBe(true)
+    expect(state.fallingBlock?.col).toBe(2)
+  })
+
+  it('E5b: アンカー −0.4 (最大セル rowFloat −0.4 > −0.5) の straight CCW は空中フェーズでは false、state はバイト同一 (厳密 > の境界外側)', () => {
+    const state = pieceState('straight', 2, -0.4)
+    const before = JSON.stringify(state)
+    expect(rotateFallingBlock(state, 'left', { inAirPhase: true })).toBe(false)
+    expect(JSON.stringify(state)).toBe(before)
+  })
+
+  it('E5c: アンカー −0.4 の straight CCW は落下フェーズ (inAirPhase:false) では成功する', () => {
+    const state = pieceState('straight', 2, -0.4)
+    expect(rotateFallingBlock(state, 'left', { inAirPhase: false })).toBe(true)
+    expect(state.fallingBlock?.col).toBe(2)
+  })
+
+  it('E6: L / J @ (2,−3) の CW・CCW は空中フェーズで全て成功する', () => {
+    for (const shape of ['l', 'j'] as const) {
+      for (const dir of ['right', 'left'] as const) {
+        const state = pieceState(shape, 2, -3)
+        expect(rotateFallingBlock(state, dir, { inAirPhase: true })).toBe(true)
+      }
+    }
+  })
+
+  it('E7: L スポーン向き @ (2,−2) は空中フェーズで CW (最大 rowFloat −1) も CCW も成功する', () => {
+    const cw = pieceState('l', 2, -2)
+    expect(rotateFallingBlock(cw, 'right', { inAirPhase: true })).toBe(true)
+    const ccw = pieceState('l', 2, -2)
+    expect(rotateFallingBlock(ccw, 'left', { inAirPhase: true })).toBe(true)
+  })
+
+  it('E8: straight @ (0,−2) CW と @ (4,−2) CW は空中フェーズでは両端でも false、state はバイト同一 (キックで沈水は逃れられない)', () => {
+    for (const col of [0, 4]) {
+      const state = pieceState('straight', col, -2)
+      const before = JSON.stringify(state)
+      expect(rotateFallingBlock(state, 'right', { inAirPhase: true })).toBe(
+        false
+      )
+      expect(JSON.stringify(state)).toBe(before)
+    }
+  })
+
+  it('E9: お邪魔 2 個で domino @ (0,−2) CW は空中フェーズでも false (沈水は許すがお邪魔が全キックを塞ぐ)。お邪魔無しの対照は成功する', () => {
+    const blocked = pieceState('domino', 0, -2, { garbage: garbage(2) })
+    const before = JSON.stringify(blocked)
+    expect(rotateFallingBlock(blocked, 'right', { inAirPhase: true })).toBe(
+      false
+    )
+    expect(JSON.stringify(blocked)).toBe(before)
+
+    const free = pieceState('domino', 0, -2)
+    expect(rotateFallingBlock(free, 'right', { inAirPhase: true })).toBe(true)
+    expect(free.fallingBlock?.col).toBe(0)
+  })
+
+  it('E10: L @ (2,5) に inAirPhase:true を渡すと false (純粋関数は呼び出し側のフラグを信じ、行からフェーズを推測しない)', () => {
+    const state = pieceState('l', 2, 5)
+    const before = JSON.stringify(state)
+    expect(rotateFallingBlock(state, 'right', { inAirPhase: true })).toBe(false)
+    expect(JSON.stringify(state)).toBe(before)
+  })
+
+  // ---- F. 最小回帰 ----
+
+  it('F1: ROT-C1 の局面に pendingGarbage: [] を明示しても結果は同一 (空配列は干渉なし)', () => {
+    const state = pieceState('l', 2, 5, { garbage: [] })
+    expect(rotateFallingBlock(state, 'right')).toBe(true)
+    expect(state.fallingBlock?.col).toBe(2)
+    expect(state.fallingBlock?.cells ?? []).toEqual([
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: -1, dRow: 0 },
+      { value: 4, dCol: -1, dRow: 1 },
+    ])
   })
 })
