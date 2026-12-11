@@ -25,7 +25,7 @@
  */
 import type { Ticker } from 'pixi.js'
 import { Container } from 'pixi.js'
-import type { BlockValue, GameState } from '../types/GameState'
+import type { BlockValue, FallingBlock, GameState } from '../types/GameState'
 import { CELL_SIZE } from '../constants/colors'
 import { BoardRenderer } from './BoardRenderer'
 import { NextPanel } from './NextPanel'
@@ -36,7 +36,10 @@ import { BubbleParticleSystem } from './effects/BubbleParticleSystem'
 import { CondensationSystem } from './effects/CondensationSystem'
 import { SplashDropletSystem } from './effects/SplashDropletSystem'
 import { WaterSurface } from './effects/WaterSurface'
-import { stepUnderwaterPhysics } from '../physics/UnderwaterPhysics'
+import {
+  freeFallVelocityAtRow,
+  stepUnderwaterPhysics,
+} from '../physics/UnderwaterPhysics'
 import {
   canMoveFallingTo,
   findLandingRow,
@@ -46,6 +49,7 @@ import { runChain } from '../game/ChainRunner'
 import {
   AIR_PHASE_MS,
   SPAWN_ROW,
+  WATER_ENTRY_ROW,
   enteredWater,
   spawnNextBlock,
 } from '../game/spawn'
@@ -116,8 +120,29 @@ export class PlayerBoard extends Container {
    * 引き上げる。解除漏れがあると次のブロックが勝手に高速落下する
    * ため、解除箇所は着地パス (update / tryHardDrop) とスポーン継続、
    * initWithState に限定して管理する。
+   *
+   * Issue #105: ラッチは立てた時点の落下ブロック (`fastFallLatchBlock`)
+   * に束縛する。update 側で現在の fallingBlock と参照が一致しない
+   * ラッチは持ち越しとみなして解除するため、どの経路でブロックが
+   * 差し替わっても次のブロックへは構造的に漏れない。
    */
   private fastFallLatched: boolean = false
+  /**
+   * ラッチが対象とする落下ブロックの参照 (Issue #105)。
+   * tryDrop がラッチと対で記録する。null のままラッチが立っている
+   * 場合は (外部からの直接セット等) 現在の落下ブロックを対象として
+   * 引き継ぐ。
+   */
+  private fastFallLatchBlock: FallingBlock | null = null
+  /**
+   * 長押し fast-fall (Issue #105)。startFastFall で立ち、endFastFall
+   * (ポインタを離す/キャンセル) か着地・スポーン・初期化で解除される。
+   * ラッチと違い「押している間だけ」が意味論であり、対象ブロック
+   * (`fastFallHeldBlock`) の参照が変わったら update 側で適用しない。
+   */
+  private fastFallHeld: boolean = false
+  /** 長押し fast-fall が対象とする落下ブロックの参照 (Issue #105)。 */
+  private fastFallHeldBlock: FallingBlock | null = null
   private isChaining: boolean = false
   /** 連鎖中に「あとで送るお邪魔」のキュー。対戦時に相手に伝えるための一時バッファ。 */
   private pendingGarbageOut: number = 0
@@ -190,7 +215,7 @@ export class PlayerBoard extends Container {
   initWithState(state: GameState): void {
     this.state = state
     this.isChaining = false
-    this.fastFallLatched = false
+    this.clearFastFall()
     this.pendingGarbageOut = 0
     this.pendingGarbageIn = []
     // settle 中の残分もリセットする (state 差し替えで中断された settle の
@@ -428,11 +453,13 @@ export class PlayerBoard extends Container {
       }
 
       const prevRow = this.prevFallingRow ?? state.fallingBlock.row
-      // fast-fall ラッチ (Issue #84): 物理ステップ「前」に velocity を
-      // 引き上げる。stepUnderwaterPhysics 自体 (着水クッション
-      // ENTRY_DRAG を含む) には手を入れない。
+      // fast-fall (Issue #84 ラッチ / Issue #105 長押し): 物理ステップ
+      // 「前」に velocity を引き上げる。stepUnderwaterPhysics 自体
+      // (着水クッション ENTRY_DRAG を含む) には手を入れない。
+      // 適用可否は対象ブロックの参照で判定し、別ブロックへ持ち越された
+      // 状態はここで解除する (Issue #105)。
       if (
-        this.fastFallLatched &&
+        this.isFastFallActive(state.fallingBlock) &&
         state.fallingBlock.velocity < FAST_FALL_VELOCITY
       ) {
         state.fallingBlock.velocity = FAST_FALL_VELOCITY
@@ -457,8 +484,8 @@ export class PlayerBoard extends Container {
       ) {
         const landedCol = state.fallingBlock.col
         state.fallingBlock.row = landingRow
-        // 着地で fast-fall ラッチを解除する (Issue #84)。
-        this.fastFallLatched = false
+        // 着地で fast-fall 状態 (ラッチ・長押し) を解除する (Issue #84 / #105)。
+        this.clearFastFall()
         lockFallingBlock(state)
         // lock の成否は fallingBlock の有無の変化で判定する (Issue #71
         // レビュー N3)。既にはみ出しがある状態で別の満杯列に着地すると
@@ -669,8 +696,8 @@ export class PlayerBoard extends Container {
         // (着水は水面通過時に onEnterWater で発火する, Issue #68)。
         // 着水検知の前回行は新しいブロックのスポーン行でリセットする。
         this.prevFallingRow = state.fallingBlock?.row ?? null
-        // 新ブロックへ fast-fall ラッチを持ち越さない (Issue #84)。
-        this.fastFallLatched = false
+        // 新ブロックへ fast-fall 状態を持ち越さない (Issue #84 / #105)。
+        this.clearFastFall()
         // 新ブロックは空中フェーズから始まる (Issue #71)。
         this.airPhaseRemainingMs = AIR_PHASE_MS
         this.soundManager?.playSfx('block-spawn')
@@ -713,6 +740,10 @@ export class PlayerBoard extends Container {
    *
    * キーボード ↓ もタッチの下スワイプ / 下タップも同じ tryDrop を通る
    * ため、入力経路によらず同じ体感になる。
+   *
+   * Issue #105: ラッチは対象ブロックの参照 (`fastFallLatchBlock`) と
+   * 対で記録し、そのブロックにだけ適用する。次ブロックへの持ち越しは
+   * update 側の参照照合で構造的に防ぐ。
    */
   tryDrop(): void {
     const state = this.state
@@ -724,6 +755,106 @@ export class PlayerBoard extends Container {
     if (this.airPhaseRemainingMs > 0) this.airPhaseRemainingMs = 0
     falling.velocity += DROP_BOOST_VELOCITY
     this.fastFallLatched = true
+    this.fastFallLatchBlock = falling
+  }
+
+  /**
+   * 長押しソフトドロップの開始 (Issue #105)。
+   *
+   * タッチの「ブロックより下を押している間だけ加速」専用の入口。
+   * tryDrop のラッチと違い、加速は endFastFall が呼ばれるまで (=
+   * ポインタを離すまで) の間だけ続き、離せば同じブロックが通常速度に
+   * 戻る。対象は開始時点の落下ブロックに束縛され、着地・スポーン・
+   * 初期化でも解除されるため、次ブロックへは漏れない。
+   *
+   * 即時ブーストは行わない (次の update で速度下限が即座に効くため、
+   * 体感の遅延は 1 フレーム以内)。空中フェーズは tryDrop と同様に
+   * 即時終了し、その場から高速落下を始める。
+   */
+  startFastFall(): void {
+    const state = this.state
+    if (state === null) return
+    if (state.status !== 'playing') return
+    if (this.isChaining) return
+    const falling = state.fallingBlock
+    if (falling === null) return
+    if (this.airPhaseRemainingMs > 0) this.airPhaseRemainingMs = 0
+    this.fastFallHeld = true
+    this.fastFallHeldBlock = falling
+  }
+
+  /**
+   * 長押しソフトドロップの終了 (Issue #105)。
+   *
+   * ポインタを離した/キャンセルされた時点で呼ばれる。どの状態から
+   * 呼ばれても安全な no-op になりうるよう、ガードは設けない。
+   *
+   * 速度の戻し方は区間で異なる:
+   * - 水中: 速度そのものは触らない。水中物理の粘性抵抗が終端速度へ
+   *   自然に減衰させる。
+   * - 空中 (対象ブロックがまだ落下中で `row < WATER_ENTRY_ROW`):
+   *   空中区間には抵抗が無く速度は自然減衰しないため、離した時点で
+   *   そのままにすると fast-fall 速度 (12 row/s) に張り付いたまま
+   *   着水してしまう。そこで、スポーン位置から静止で自由落下した場合に
+   *   現在の row で到達する速度 (`freeFallVelocityAtRow`) へ明示的に
+   *   クランプして通常速度へ戻す。
+   */
+  endFastFall(): void {
+    const falling = this.state?.fallingBlock ?? null
+    if (
+      this.fastFallHeld &&
+      falling !== null &&
+      this.fastFallHeldBlock === falling &&
+      falling.row < WATER_ENTRY_ROW
+    ) {
+      falling.velocity = Math.min(
+        falling.velocity,
+        freeFallVelocityAtRow(falling.row)
+      )
+    }
+    this.fastFallHeld = false
+    this.fastFallHeldBlock = null
+  }
+
+  /** fast-fall 状態 (ラッチ・長押し) を対象ブロック参照ごと全て解除する。 */
+  private clearFastFall(): void {
+    this.fastFallLatched = false
+    this.fastFallLatchBlock = null
+    this.fastFallHeld = false
+    this.fastFallHeldBlock = null
+  }
+
+  /**
+   * 現在の落下ブロックに fast-fall の速度下限を適用すべきか (Issue #105)。
+   *
+   * - 長押し: 対象参照が一致するときだけ true。食い違っていたら
+   *   持ち越しとみなして長押し状態も解除する (ラッチと同じ最終防衛線)。
+   * - ラッチ: 対象参照が一致するときだけ true。対象参照が未記録
+   *   (null) のまま立っている場合は現在のブロックを引き継ぐ。別ブロック
+   *   の参照が残っていたら持ち越しとみなしてラッチを解除し false
+   *   (どの解除経路を取りこぼしても次ブロックへ漏らさないための
+   *   最終防衛線)。
+   */
+  private isFastFallActive(falling: FallingBlock): boolean {
+    if (this.fastFallHeld) {
+      if (this.fastFallHeldBlock === falling) {
+        return true
+      }
+      // 長押し対象が現在のブロックと食い違う = 解除経路の取りこぼし。
+      // ラッチ側と同じく、持ち越し状態はここで掃除して残さない
+      // (Issue #105 レビュー N1)。
+      this.fastFallHeld = false
+      this.fastFallHeldBlock = null
+    }
+    if (!this.fastFallLatched) return false
+    if (this.fastFallLatchBlock === null) {
+      this.fastFallLatchBlock = falling
+      return true
+    }
+    if (this.fastFallLatchBlock === falling) return true
+    this.fastFallLatched = false
+    this.fastFallLatchBlock = null
+    return false
   }
 
   /**
@@ -763,8 +894,8 @@ export class PlayerBoard extends Container {
       this.boardEffects?.onEnterWater(landedCol)
     }
     falling.row = landingRow
-    // 着地で fast-fall ラッチを解除する (Issue #84)。
-    this.fastFallLatched = false
+    // 着地で fast-fall 状態 (ラッチ・長押し) を解除する (Issue #84 / #105)。
+    this.clearFastFall()
     lockFallingBlock(state)
     const locked = state.fallingBlock === null
     if (locked) {
@@ -847,6 +978,7 @@ export class PlayerBoard extends Container {
 
   /** PIXI の destroy をオーバーライドして state を解放する。 */
   override destroy(options?: Parameters<Container['destroy']>[0]): void {
+    this.clearFastFall()
     this.boardEffects?.destroy(options)
     this.plate?.destroy()
     this.condensation?.destroy(options)

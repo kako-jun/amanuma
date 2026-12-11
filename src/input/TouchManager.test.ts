@@ -552,3 +552,286 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
     expect(received).toEqual(['right'])
   })
 })
+
+/**
+ * 長押しソフトドロップ (Issue #105)。
+ *
+ * ブロックより下のゾーンを `dropHoldDelayMs` (既定 100ms) 以上、開始位置
+ * からスワイプ閾値未満の移動で押し続けると 'dropStart' が発火し、
+ * ポインタ終了 (up / cancel / blur / detach) で 'dropEnd' が対で発火する。
+ * provider は pointerdown では呼ばれず、タイマー満了時と pointerup 時に
+ * だけ評価される。fake timers はこの describe 内に閉じて使う (既存の
+ * 実タイマー前提テストへ影響させない)。
+ */
+describe('TouchManager の長押しソフトドロップ (Issue #105)', () => {
+  let canvas: HTMLCanvasElement
+  let manager: TouchManager
+  let received: TouchCommand[]
+
+  const RECT = { startPx: 160, endPx: 208, topPx: 200, bottomPx: 248 }
+  /** ストリップ内・矩形より下 = 'drop' ゾーン。 */
+  const BELOW = { x: 184, y: 300 }
+  /** ストリップ内・矩形より上 = 'hardDrop' ゾーン。 */
+  const ABOVE = { x: 184, y: 100 }
+
+  function mockRect(el: HTMLElement, width = 400, height = 600): void {
+    el.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: width,
+        bottom: height,
+        width,
+        height,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+  }
+
+  function fire(
+    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+    options: { pointerId?: number; clientX?: number; clientY?: number } = {}
+  ): void {
+    const ev = new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId: options.pointerId ?? 1,
+      clientX: options.clientX ?? 0,
+      clientY: options.clientY ?? 0,
+    })
+    canvas.dispatchEvent(ev)
+  }
+
+  function down(p: { x: number; y: number }, pointerId = 1): void {
+    fire('pointerdown', { pointerId, clientX: p.x, clientY: p.y })
+  }
+  function up(p: { x: number; y: number }, pointerId = 1): void {
+    fire('pointerup', { pointerId, clientX: p.x, clientY: p.y })
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    canvas = document.createElement('canvas')
+    canvas.width = 400
+    canvas.height = 600
+    document.body.appendChild(canvas)
+    mockRect(canvas)
+    manager = new TouchManager()
+    received = []
+    manager.onCommand(cmd => received.push(cmd))
+    manager.attach(canvas)
+    manager.setTapSplitProvider(() => RECT)
+  })
+
+  afterEach(() => {
+    manager.detach()
+    canvas.remove()
+    vi.useRealTimers()
+  })
+
+  it('TM105-01: 下ゾーンを 99ms で離すと通常タップの drop のみ (start/end なし)', () => {
+    down(BELOW)
+    vi.advanceTimersByTime(99)
+    up(BELOW)
+    expect(received).toEqual(['drop'])
+  })
+
+  it('TM105-02: 下ゾーンで ちょうど 100ms 押し続けると dropStart が 1 回だけ発火し、追加で待っても増えない', () => {
+    down(BELOW)
+    vi.advanceTimersByTime(100)
+    expect(received).toEqual(['dropStart'])
+    vi.advanceTimersByTime(1000)
+    expect(received).toEqual(['dropStart'])
+  })
+
+  it('TM105-03: dropHoldDelayMs を 250 にすると 100ms では発火せず 250ms で dropStart', () => {
+    manager.detach()
+    manager = new TouchManager({ dropHoldDelayMs: 250 })
+    received = []
+    manager.onCommand(cmd => received.push(cmd))
+    manager.attach(canvas)
+    manager.setTapSplitProvider(() => RECT)
+
+    down(BELOW)
+    vi.advanceTimersByTime(100)
+    expect(received).toEqual([])
+    vi.advanceTimersByTime(150)
+    expect(received).toEqual(['dropStart'])
+  })
+
+  it('TM105-04: 150ms 長押しして離すと dropStart → dropEnd で、末尾の drop は再発火しない', () => {
+    down(BELOW)
+    vi.advanceTimersByTime(150)
+    up(BELOW)
+    expect(received).toEqual(['dropStart', 'dropEnd'])
+  })
+
+  it('TM105-05: 長押し中の pointercancel で dropEnd が出て、その後の up は無視される', () => {
+    down(BELOW)
+    vi.advanceTimersByTime(150)
+    fire('pointercancel', { clientX: BELOW.x, clientY: BELOW.y })
+    expect(received).toEqual(['dropStart', 'dropEnd'])
+    up(BELOW)
+    expect(received).toEqual(['dropStart', 'dropEnd'])
+  })
+
+  it('TM105-06: 長押し中の window blur で dropEnd が出て、その後の up は無視される', () => {
+    down(BELOW)
+    vi.advanceTimersByTime(150)
+    window.dispatchEvent(new Event('blur'))
+    expect(received).toEqual(['dropStart', 'dropEnd'])
+    up(BELOW)
+    expect(received).toEqual(['dropStart', 'dropEnd'])
+  })
+
+  it('TM105-07: 長押し中の detach で dropEnd が 1 回だけ出て、detach 後の up / blur は無発火', () => {
+    down(BELOW)
+    vi.advanceTimersByTime(150)
+    manager.detach()
+    expect(received).toEqual(['dropStart', 'dropEnd'])
+    up(BELOW)
+    window.dispatchEvent(new Event('blur'))
+    expect(received).toEqual(['dropStart', 'dropEnd'])
+  })
+
+  it('TM105-08: 100ms 前に dy=49 動いても長押しは維持され、100ms で dropStart、離して dropEnd', () => {
+    down(BELOW)
+    fire('pointermove', { clientX: BELOW.x, clientY: BELOW.y + 49 })
+    vi.advanceTimersByTime(100)
+    expect(received).toEqual(['dropStart'])
+    fire('pointerup', { clientX: BELOW.x, clientY: BELOW.y + 49 })
+    expect(received).toEqual(['dropStart', 'dropEnd'])
+  })
+
+  it('TM105-09: 100ms 前に dy=50 動くと長押しは取り消され、離した時点で下スワイプの drop が 1 回だけ出る', () => {
+    down(BELOW)
+    fire('pointermove', { clientX: BELOW.x, clientY: BELOW.y + 50 })
+    vi.advanceTimersByTime(500)
+    expect(received).toEqual([])
+    fire('pointerup', { clientX: BELOW.x, clientY: BELOW.y + 50 })
+    expect(received).toEqual(['drop'])
+  })
+
+  it('TM105-10: 100ms 前に dx=50 動くと dropStart / dropEnd は出ない (離した時点は開始位置のタップ分類 = 下ゾーンで drop)', () => {
+    // 横移動は #84 仕様でタップ扱いとなり開始位置で分類されるため、
+    // 下ゾーン開始のこのケースでは pointerup で 'drop' が 1 回出る。
+    // ここで固定するのは「長押し対コマンド (dropStart/dropEnd) が
+    // 一切出ない」ことと、分類結果が従来通りであること。
+    down(BELOW)
+    fire('pointermove', { clientX: BELOW.x + 50, clientY: BELOW.y })
+    vi.advanceTimersByTime(500)
+    expect(received).toEqual([])
+    fire('pointerup', { clientX: BELOW.x + 50, clientY: BELOW.y })
+    expect(received).toEqual(['drop'])
+  })
+
+  it('TM105-11: dropStart 発火後の移動は長押しを取り消さず、離した時点の下スワイプは離散操作として drop が出る', () => {
+    down(BELOW)
+    vi.advanceTimersByTime(150)
+    expect(received).toEqual(['dropStart'])
+    fire('pointermove', { clientX: BELOW.x, clientY: BELOW.y + 100 })
+    fire('pointerup', { clientX: BELOW.x, clientY: BELOW.y + 100 })
+    expect(received).toEqual(['dropStart', 'dropEnd', 'drop'])
+  })
+
+  it('TM105-12: タイマー満了前の純粋な下スワイプは drop のみで、その後待っても start/end は出ない', () => {
+    down(BELOW)
+    fire('pointermove', { clientX: BELOW.x, clientY: BELOW.y + 100 })
+    fire('pointerup', { clientX: BELOW.x, clientY: BELOW.y + 100 })
+    expect(received).toEqual(['drop'])
+    vi.advanceTimersByTime(500)
+    expect(received).toEqual(['drop'])
+  })
+
+  it('TM105-13: 上ゾーンを 1000ms 長押ししても保持中は何も出ず、離した時点で hardDrop が 1 回だけ出る', () => {
+    down(ABOVE)
+    vi.advanceTimersByTime(1000)
+    expect(received).toEqual([])
+    up(ABOVE)
+    expect(received).toEqual(['hardDrop'])
+  })
+
+  it('TM105-14: 上ゾーンのクイックタップは hardDrop 1 回で、その後待ってもタイマーは漏れない', () => {
+    down(ABOVE)
+    up(ABOVE)
+    expect(received).toEqual(['hardDrop'])
+    vi.advanceTimersByTime(500)
+    expect(received).toEqual(['hardDrop'])
+  })
+
+  it('TM105-15: 矩形内とストリップ外の長押しでは dropStart は出ず、離した時点の既存コマンドだけが出る', () => {
+    // 矩形内 (無発火ゾーン)。
+    down({ x: 184, y: 224 })
+    vi.advanceTimersByTime(500)
+    up({ x: 184, y: 224 })
+    expect(received).toEqual([])
+    // ストリップ外・左 (上下位置によらず left)。
+    down({ x: 100, y: 590 })
+    vi.advanceTimersByTime(500)
+    up({ x: 100, y: 590 })
+    expect(received).toEqual(['left'])
+    // ストリップ外・右 (上下位置によらず right)。
+    down({ x: 300, y: 10 })
+    vi.advanceTimersByTime(500)
+    up({ x: 300, y: 10 })
+    expect(received).toEqual(['left', 'right'])
+  })
+
+  it('TM105-16: provider 評価回数 — クイックタップは up 時の 1 回、長押しはタイマー満了時 + up 時の 2 回、down 時は 0 回', () => {
+    const provider = vi.fn(() => RECT)
+    manager.setTapSplitProvider(provider)
+
+    down(BELOW)
+    expect(provider).not.toHaveBeenCalled()
+    up(BELOW)
+    expect(provider).toHaveBeenCalledTimes(1)
+
+    provider.mockClear()
+    down(BELOW)
+    expect(provider).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(100)
+    expect(provider).toHaveBeenCalledTimes(1)
+    up(BELOW)
+    expect(provider).toHaveBeenCalledTimes(2)
+  })
+
+  it('TM105-17: 長押し判定はタイマー満了時点の矩形で分類される (down 後に矩形が差し替わると dropStart は出ない)', () => {
+    let current = RECT
+    manager.setTapSplitProvider(() => current)
+    down(BELOW)
+    // 満了前に矩形を差し替える: (184, 300) は新矩形より上 = hardDrop ゾーン。
+    current = { startPx: 160, endPx: 208, topPx: 400, bottomPx: 448 }
+    vi.advanceTimersByTime(500)
+    expect(received).toEqual([])
+    up(BELOW)
+    expect(received).toEqual(['hardDrop'])
+  })
+
+  it('TM105-18: 2 本目のポインタは 1 本目の長押しを乱さない (start/end は 1 組だけ)', () => {
+    down(BELOW, 1)
+    down({ x: 100, y: 100 }, 2)
+    vi.advanceTimersByTime(100)
+    expect(received).toEqual(['dropStart'])
+    up({ x: 100, y: 100 }, 2)
+    expect(received).toEqual(['dropStart'])
+    up(BELOW, 1)
+    expect(received).toEqual(['dropStart', 'dropEnd'])
+  })
+
+  it('TM105-19: 空中フェーズの負矩形 (topPx:-96, bottomPx:-48) でも y=0 の長押しで dropStart / dropEnd が出る', () => {
+    manager.setTapSplitProvider(() => ({
+      startPx: 160,
+      endPx: 208,
+      topPx: -96,
+      bottomPx: -48,
+    }))
+    down({ x: 184, y: 0 })
+    vi.advanceTimersByTime(150)
+    expect(received).toEqual(['dropStart'])
+    up({ x: 184, y: 0 })
+    expect(received).toEqual(['dropStart', 'dropEnd'])
+  })
+})

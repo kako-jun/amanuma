@@ -354,7 +354,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 ### タッチ (`TouchManager`)
 
-`PointerEvent` を購読し、touchstart / mousedown を統一して扱う。判定は `pointerup` 時 (開始位置 + 移動量)。スワイプ判定が最優先で、タップは落下ブロックの矩形を基準に 4 方向へ分類する (Issue #84)。
+`PointerEvent` を購読し、touchstart / mousedown を統一して扱う。通常コマンドの判定は `pointerup` 時 (開始位置 + 移動量)。スワイプ判定が最優先で、タップは落下ブロックの矩形を基準に 4 方向へ分類する (Issue #84)。例外は長押しソフトドロップ (Issue #105) で、pointerdown 後の保持タイマー満了時に `dropStart`、ポインタ終了時に `dropEnd` を発火する (詳細は下記「長押しソフトドロップ」参照)。
 
 | ジェスチャ                                       | コマンド   |
 | ------------------------------------------------ | ---------- |
@@ -364,16 +364,17 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 | タップ: 矩形より右 (x > `rect.endPx`)            | `right`    |
 | タップ: 列ストリップ内かつ矩形より上 (y < `rect.topPx`)    | `hardDrop` |
 | タップ: 列ストリップ内かつ矩形より下 (y > `rect.bottomPx`) | `drop`     |
+| 長押し: 列ストリップ内かつ矩形より下を開始位置からほぼ動かず `dropHoldDelayMs` (既定 100ms) 以上押し続ける | `dropStart` (ポインタ終了で `dropEnd`) |
 | タップ: 矩形内 (4 辺ちょうどを含む)              | (コマンドなし = 無移動) |
 
 - 左右判定は上下位置によらない。上下ゾーンは列ストリップ内 (`startPx <= x <= endPx`) のみに存在し、ストリップ外のタップはブロックより上 / 下でも左右移動になる (斜めタップでの上下誤爆防止)。
 - 横スワイプ・スワイプ未満の微動はタップ扱いに倒れ、開始位置で上表の分類を行う。
-- 2 本目以降のポインタは無視 (`active` で 1 本のみ追跡)。`pointercancel` で追跡解除。
-- スワイプ閾値は `TouchManagerOptions.swipeThresholdPx` で差し替え可能 (既定 50px)。
+- 2 本目以降のポインタは無視 (`active` で 1 本のみ追跡)。`pointercancel` で追跡解除。Issue #105 以降は window の `blur` と `detach()` でも追跡を打ち切り、長押し中なら先に `dropEnd` を発火する (加速が付いたまま残らないようにするため)。
+- スワイプ閾値は `TouchManagerOptions.swipeThresholdPx` で差し替え可能 (既定 50px)。長押し開始までの時間は `TouchManagerOptions.dropHoldDelayMs` で差し替え可能 (既定 100ms、Issue #105)。
 
 #### タップ基準矩形 provider (`TapSplitProvider`)
 
-`TouchManager.setTapSplitProvider(provider)` で、落下ブロックの矩形 (canvas CSS px 座標系の `TapSplitRect { startPx, endPx, topPx, bottomPx }`) を返す provider を差し込める。provider は `pointerup` のたびに評価される。
+`TouchManager.setTapSplitProvider(provider)` で、落下ブロックの矩形 (canvas CSS px 座標系の `TapSplitRect { startPx, endPx, topPx, bottomPx }`) を返す provider を差し込める。provider は `pointerup` のたびに評価される (Issue #105 以降は長押し判定のタイマー満了時にも評価されうる。pointerdown では呼ばない)。
 
 - provider 未設定、provider が `null` を返したとき (落下ブロックが存在しない場面)、および provider が例外を投げたときは、従来の画面半分ルールにフォールバックする (x < canvas 幅 / 2 → `left`、それ以外 → `right`。中央ちょうどは右扱い)。provider は任意の拡張であり、その失敗で基本入力である左右移動を失わせないための設計。
 - 配線は `main.ts` の `setActiveScene` が担う: シングルでは `gameScene.board`、対戦では `versusScene.p1` (対戦のタッチは P1 のみ) の落下ブロックを参照する closure を設定し、タイトル / リザルトでは `null` を渡して解除する。closure は `layoutMode` / `viewW` 等の可変変数を参照するため、リサイズやレイアウトモード変更に自動で追従する。
@@ -385,16 +386,27 @@ Issue #84 で一発ブースト方式からラッチ式に作り替えた。
 
 - `tryDrop()` は即時応答として従来通り `falling.velocity` に `DROP_BOOST_VELOCITY` を加算し (空中フェーズ中はフェーズを即時終了)、あわせて fast-fall ラッチ (`fastFallLatched`) を立てる。
 - ラッチ中は毎 `update` の物理ステップ前に `velocity` が `FAST_FALL_VELOCITY = 12.0` rows/s (`src/input/constants.ts`、水中物理の `MAX_VELOCITY` と同値) を下回らないよう引き上げる。物理ステップ自体 (着水クッションの `ENTRY_DRAG` を含む) には手を入れないため、着水クッション (PR #86) はそのまま効く。
-- ラッチの解除は着地パス (`update` の着地 / `tryHardDrop`)、スポーン継続、`initWithState` に限定して管理する (解除漏れがあると次のブロックが勝手に高速落下するため)。
+- ラッチの解除は着地パス (`update` の着地 / `tryHardDrop`)、スポーン継続、`initWithState` に限定して管理する (解除漏れがあると次のブロックが勝手に高速落下するため)。Issue #105 以降は対象ブロック参照の照合 (次節) と `destroy` でも解除される。
 - 実測 (空盤面 5×10、スポーン→着地、16ms ステップ模擬): 旧方式の `tryDrop` 1 回で落下時間 1424ms だったものが、ラッチ併用で 944ms (約 34% 短縮)。
 - キーボード `↓`、タッチの下スワイプ / 列ストリップ内の下タップはすべて同じ `tryDrop` を通るため、入力経路によらず体感は同じ。
+
+### 長押しソフトドロップ (Issue #105、`TouchManager` の `dropStart` / `dropEnd`、`PlayerBoard.startFastFall` / `endFastFall`)
+
+タッチの「ブロックより下を押している間だけ加速」はラッチでは実現できない (発火が pointerup のみで、加速が着地まで持続してしまう) ため、対コマンドで実装した。
+
+- `TouchManager` は pointerdown から `dropHoldDelayMs` (既定 100ms) の間、開始位置からスワイプ閾値以上動かずに押され続けた場合に、開始位置をタップ分類して 'drop' ゾーンなら `dropStart` を発火する。ポインタ終了 (pointerup / pointercancel / window blur / detach) で `dropEnd` を発火する。provider は pointerdown では呼ばず (既存の評価回数仕様を維持)、長押し判定のタイマー満了時にだけ追加で評価する。
+- `dropStart` が発火したジェスチャでは、pointerup のタップ分類が 'drop' でも再発火しない (長押し区間にラッチを重ねない)。下スワイプの 'drop' は従来通り発火する。上ゾーンの長押しでは何も発火せず、ハードドロップは pointerup の 1 回だけ。
+- `PlayerBoard.startFastFall` は開始時点の落下ブロックに束縛された長押し状態 (`fastFallHeld` / `fastFallHeldBlock`) を立て、`endFastFall` で解除する。着地・スポーン・初期化でも解除される。
+- `endFastFall` の速度の戻し方は区間で異なる: 水中では速度に触らず、水中物理の粘性抵抗が終端速度へ自然に減衰させる。空中 (対象ブロックがまだ落下中で `row < WATER_ENTRY_ROW`) には抵抗が無く自然減衰しないため、スポーン位置から静止で自由落下した場合のその row での速度 (`src/physics/UnderwaterPhysics.ts` の純粋関数 `freeFallVelocityAtRow`) へ明示的にクランプして通常速度へ戻す。
+- シーン切替時の teardown は `TouchManager.detach` を経由しない (本番の `main.ts` は共有 Manager を付けたまま、`attachInputs` の戻り値の unsubscribe だけを呼ぶ) ため、`GameScene` / `VersusScene` (P1) の unsubscribe 自身が `endFastFall` を 1 回だけ呼んで長押しを終わらせる (繰り返し呼び出しは安全)。
+- ラッチ (`fastFallLatched`) も Issue #105 で対象ブロックの参照 (`fastFallLatchBlock`) と対で記録するようになり、`update` は参照が一致するブロックにだけ速度下限を適用する。別ブロックの参照が残っていたら持ち越しとして解除するため、解除経路の取りこぼしがあっても次のブロックへは漏れない。長押し側も同様で、対象参照が現在のブロックと食い違っていたら `update` の判定時点で長押し状態自体を解除する。
 
 ### ハードドロップ (`PlayerBoard.tryHardDrop`)
 
 Issue #84 で新設。キーボード `↑` / テンキー・数字キー `8`、タッチの上スワイプ / 列ストリップ内の上タップから発火する。
 
 - 落下ブロックを `findLandingRow` の着地行まで瞬間移動させる。着地行が求まらない (`null`) 場合は完全に no-op (空中フェーズも消費せず、ラッチ・着水検知の前回行も触らない)。
-- 移動だけが瞬間で、着地・固定・連鎖判定・水面ルールは通常着地と同一の規則で処理する (実装は `update` 内の着地パスを再利用するのではなく、`tryHardDrop` が規則を揃えて再実装した並行パスであり、等価性は対照テスト HD-17 (自然着地との比較) で固定している): 現在 row → 着地行で水面を跨ぎ着地行が盤面内なら着水スプラッシュ (`onEnterWater`) を 1 回発火し、`lockFallingBlock` が実際に固定した場合のみ着地演出・音を出し、`startChainSequence` は lock が no-op でも起動する。空中フェーズ中ならフェーズを終了して直接着地する。fast-fall ラッチは着地で解除する。
+- 移動だけが瞬間で、着地・固定・連鎖判定・水面ルールは通常着地と同一の規則で処理する (実装は `update` 内の着地パスを再利用するのではなく、`tryHardDrop` が規則を揃えて再実装した並行パスであり、等価性は対照テスト HD-17 (自然着地との比較) で固定している): 現在 row → 着地行で水面を跨ぎ着地行が盤面内なら着水スプラッシュ (`onEnterWater`) を 1 回発火し、`lockFallingBlock` が実際に固定した場合のみ着地演出・音を出し、`startChainSequence` は lock が no-op でも起動する。空中フェーズ中ならフェーズを終了して直接着地する。fast-fall 状態 (ラッチ・長押しとも) は着地で解除する。
 
 ### 入力封じ (`GameScene` で集中管理)
 
@@ -514,7 +526,7 @@ kako のプレイテスト指摘 (ベクターのヒビ・層状の円の発光�
 
 ## テスト (Issue #18 / #20 / #17 / #19 / #21 / #22 / #31 / #57)
 
-Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`src/input/**`、`src/scenes/**`、`src/audio/**`** を jsdom 環境、それ以外は Node 環境で動かす (純粋コア `src/persistence/gameStateCodec.test.ts` は Node、localStorage/URL を使う `src/persistence/saveStorage.test.ts` はファイル冒頭の `// @vitest-environment jsdom` ディレクティブで個別に jsdom 指定)。**現状 901 tests passing (35 files)**。
+Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`src/input/**`、`src/scenes/**`、`src/audio/**`** を jsdom 環境、それ以外は Node 環境で動かす (純粋コア `src/persistence/gameStateCodec.test.ts` は Node、localStorage/URL を使う `src/persistence/saveStorage.test.ts` はファイル冒頭の `// @vitest-environment jsdom` ディレクティブで個別に jsdom 指定)。**現状 1207 tests passing (35 files)**。
 
 テスト対象:
 
@@ -522,7 +534,7 @@ Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`s
 - `src/game/randomBlocks.test.ts` — 境界値検証 + 100,000 試行で 7 の出現率が 2% に収束することを確認。
 - `src/game/ChainRunner.test.ts` — 単発消去、重力経由の 2 連鎖、7+7+7 + 重力後の連続消去、消去 0 件で即終了。`stepDelayMs: 0` で実時間 wait を除去。`onClear` フック (#19) の呼び出し回数 / 引数 / 呼び出しタイミング (clearCells 前) も検証。
 - `src/input/KeyboardManager.test.ts` — `KeyboardEvent` 発火でキー → コマンド変換、`preventDefault`、unsubscribe、attach 重複防御を検証 (jsdom)。Issue #84 で `ArrowUp` → `hardDrop`、テンキー (`e.code`) と数字キーの空間マッピング (5 = 無アクション、数字キー 2 は無割当) の検証を追加。
-- `src/input/TouchManager.test.ts` — `PointerEvent` 発火でタップ位置・上下スワイプの分類、閾値カスタム、2 本目無視、`pointercancel` を検証 (jsdom)。Issue #84 で provider によるブロック基準 4 方向分類 (矩形内 = 無移動、ストリップ外の上下 = 左右)、provider 未設定 / null / 例外時の画面半分フォールバックの検証を追加。
+- `src/input/TouchManager.test.ts` — `PointerEvent` 発火でタップ位置・上下スワイプの分類、閾値カスタム、2 本目無視、`pointercancel` を検証 (jsdom)。Issue #84 で provider によるブロック基準 4 方向分類 (矩形内 = 無移動、ストリップ外の上下 = 左右)、provider 未設定 / null / 例外時の画面半分フォールバックの検証を追加。Issue #105 で長押しソフトドロップ (`dropStart` / `dropEnd` の対発火、保持タイマー満了前の移動での取り消し、長押し後の pointerup で `drop` を再発火しないこと、上ゾーン長押しの無発火、pointercancel / window blur / detach での `dropEnd`、provider の評価タイミング) の検証を追加。
 - `src/scenes/effects/BubbleParticleSystem.test.ts` — `emitBubbles` での生成数、`update` の上昇移動、寿命到達での自動削除、`destroy()` のクリア (jsdom + 決定論的 RNG)。`kind: 'clear'` (#19) は `'land'` より上昇速度が遅いこと、速度レンジが -25..-45 px/s、寿命レンジが 1500..2500ms に収まることを検証。
 - `src/scenes/effects/WaterSurface.test.ts` — `splash` での登録、500ms 経過後の自動削除、複数 splash の独立寿命 (jsdom + 手動クロック)。
 - `src/scenes/effects/BeakerFrame.test.ts` — `getBackLayer` / `getFrontLayer` の取得、`destroy` 後の二重破棄耐性、デフォルト/カスタムオプションでの生成 (jsdom)。

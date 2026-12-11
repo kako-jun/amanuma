@@ -14,7 +14,7 @@
  * と同じ前提)。Text の再代入回数は `text` setter のスパイで数える
  * (スパイ下では getter が読めなくなるため、文言は setter の呼出引数で見る)。
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Application, Text, Ticker } from 'pixi.js'
 import { GameScene } from './GameScene'
 import { PlayerBoard } from './PlayerBoard'
@@ -402,5 +402,178 @@ describe('GameScene の hardDrop 配線 (Issue #84)', () => {
     expect(tryMove).toHaveBeenNthCalledWith(1, -1)
     expect(tryMove).toHaveBeenNthCalledWith(2, 1)
     expect(tryDrop).toHaveBeenCalledTimes(1)
+  })
+})
+
+/**
+ * GameScene の長押しソフトドロップ配線 (Issue #105)。
+ *
+ * タッチの 'dropStart' / 'dropEnd' が board.startFastFall / endFastFall へ
+ * 対で転送されることを、実 TouchManager 経由で固定する。シーン単体
+ * テストでは tap split provider は既定では設定されないため、長押し系は
+ * main.ts と同様に provider を明示設定する (固定矩形で分類する)。
+ * fake timers はこの describe 内に閉じて使う。
+ */
+describe('GameScene の長押し配線 (Issue #105)', () => {
+  let scene: GameScene | null = null
+  let touch: TouchManager | null = null
+  let canvas: HTMLCanvasElement | null = null
+  let unsub: (() => void) | null = null
+
+  const RECT = { startPx: 160, endPx: 208, topPx: 200, bottomPx: 248 }
+  const BELOW = { x: 184, y: 300 }
+  const ABOVE = { x: 184, y: 100 }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (touch) touch.detach()
+    touch = null
+    if (canvas) canvas.remove()
+    canvas = null
+    if (scene) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  function firePointer(
+    type: 'pointerdown' | 'pointermove' | 'pointerup',
+    x: number,
+    y: number
+  ): void {
+    canvas!.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        clientX: x,
+        clientY: y,
+      })
+    )
+  }
+
+  function setupScene(): void {
+    scene = new GameScene(null)
+    scene.initWithState(freshState())
+    canvas = document.createElement('canvas')
+    canvas.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+    document.body.appendChild(canvas)
+    touch = new TouchManager()
+    touch.attach(canvas)
+    // main.ts と同様、シーン側で tap split provider を明示設定する。
+    touch.setTapSplitProvider(() => RECT)
+    unsub = scene.attachInputs(null, touch)
+  }
+
+  it('GS105-01: 下ゾーン長押しで startFastFall がタイマー満了時に 1 回、endFastFall が離した時に 1 回呼ばれ、tryDrop は呼ばれない', () => {
+    const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
+    const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
+    const tryDrop = vi.spyOn(PlayerBoard.prototype, 'tryDrop')
+    setupScene()
+
+    firePointer('pointerdown', BELOW.x, BELOW.y)
+    expect(start).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(100)
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(end).not.toHaveBeenCalled()
+
+    firePointer('pointerup', BELOW.x, BELOW.y)
+    expect(end).toHaveBeenCalledTimes(1)
+    expect(tryDrop).not.toHaveBeenCalled()
+  })
+
+  it('GS105-02: 下ゾーンのクイックタップと下スワイプは従来通り tryDrop 1 回ずつで、start/end は呼ばれない', () => {
+    const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
+    const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
+    const tryDrop = vi.spyOn(PlayerBoard.prototype, 'tryDrop')
+    setupScene()
+
+    // クイックタップ (タイマー満了前に離す)。
+    firePointer('pointerdown', BELOW.x, BELOW.y)
+    firePointer('pointerup', BELOW.x, BELOW.y)
+    expect(tryDrop).toHaveBeenCalledTimes(1)
+
+    // 下スワイプ。
+    firePointer('pointerdown', BELOW.x, BELOW.y)
+    firePointer('pointermove', BELOW.x, BELOW.y + 100)
+    firePointer('pointerup', BELOW.x, BELOW.y + 100)
+    expect(tryDrop).toHaveBeenCalledTimes(2)
+
+    expect(start).not.toHaveBeenCalled()
+    expect(end).not.toHaveBeenCalled()
+  })
+
+  it('GS105-03: 上ゾーンを 500ms 長押ししても保持中は何も起きず、離した時点で tryHardDrop が 1 回だけ呼ばれ、start は呼ばれない', () => {
+    const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
+    const tryHardDrop = vi.spyOn(PlayerBoard.prototype, 'tryHardDrop')
+    setupScene()
+
+    firePointer('pointerdown', ABOVE.x, ABOVE.y)
+    vi.advanceTimersByTime(500)
+    expect(tryHardDrop).not.toHaveBeenCalled()
+    expect(start).not.toHaveBeenCalled()
+
+    firePointer('pointerup', ABOVE.x, ABOVE.y)
+    expect(tryHardDrop).toHaveBeenCalledTimes(1)
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('GS105-04: 長押し中に attachInputs の unsubscribe で teardown すると endFastFall が 1 回だけ届く (レビュー S2)', () => {
+    const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
+    const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
+    setupScene()
+
+    firePointer('pointerdown', BELOW.x, BELOW.y)
+    vi.advanceTimersByTime(100)
+    expect(start).toHaveBeenCalledTimes(1)
+
+    // 本番のシーン切替経路: main.ts は TouchManager.detach ではなく
+    // attachInputs の戻り値 (unsubscribe) を呼ぶだけなので、そちらで
+    // 長押しが終わることを固定する。
+    unsub!()
+    expect(end).toHaveBeenCalledTimes(1)
+
+    // unsubscribe の繰り返し呼び出しは安全で、二重には届かない。
+    expect(() => unsub!()).not.toThrow()
+    expect(end).toHaveBeenCalledTimes(1)
+
+    // 購読解除後の pointerup では二重に届かない。
+    firePointer('pointerup', BELOW.x, BELOW.y)
+    expect(end).toHaveBeenCalledTimes(1)
+  })
+
+  it('GS105-05: 長押し中に touch.detach() で teardown しても endFastFall が 1 回だけ届く', () => {
+    const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
+    const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
+    setupScene()
+
+    firePointer('pointerdown', BELOW.x, BELOW.y)
+    vi.advanceTimersByTime(100)
+    expect(start).toHaveBeenCalledTimes(1)
+
+    touch!.detach()
+    expect(end).toHaveBeenCalledTimes(1)
+
+    // detach 後の pointerup では二重に届かない。
+    firePointer('pointerup', BELOW.x, BELOW.y)
+    expect(end).toHaveBeenCalledTimes(1)
   })
 })

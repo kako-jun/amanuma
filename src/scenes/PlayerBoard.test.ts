@@ -21,6 +21,7 @@ import { BubbleParticleSystem } from './effects/BubbleParticleSystem'
 import { SplashDropletSystem } from './effects/SplashDropletSystem'
 import { WaterSurface } from './effects/WaterSurface'
 import { AIR_PHASE_MS, SPAWN_ROW } from '../game/spawn'
+import { freeFallVelocityAtRow } from '../physics/UnderwaterPhysics'
 import { findClearablePositions, findLandingRow } from '../game/board'
 import type { SoundManager } from '../audio/SoundManager'
 import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
@@ -2786,5 +2787,436 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
     pb!.tryDrop()
 
     expect(getLatch(pb!)).toBe(false)
+  })
+})
+
+/**
+ * 長押し fast-fall (Issue #105)。
+ *
+ * `startFastFall` / `endFastFall` は「押している間だけ加速」を担う対 API。
+ * 加速は開始時点の落下ブロックの参照 (`fastFallHeldBlock`) に束縛され、
+ * 着地・スポーン・ハードドロップ・initWithState で解除される。ラッチ
+ * (Issue #84) も対象ブロック参照 (`fastFallLatchBlock`) と対で記録され、
+ * 別ブロックへの持ち越しは update 側の参照照合で解除される。
+ *
+ * 速度オラクル (row=3.0、16ms ステップ、既存 FF 系と同一):
+ * - 速度下限が効いたステップ後: 11.8848
+ * - 下限なし・velocity 0 から: 0.192
+ */
+describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  /**
+   * 条件が真になるまでポーリングで待つ (Issue #105 レビュー N2)。
+   *
+   * 連鎖・スポーンの完了待ちを固定長の実時間 wait(10) から状態変化の
+   * 観測に移すための補助。タイムアウト時は条件未達として失敗させる。
+   */
+  async function waitFor(
+    condition: () => boolean,
+    timeoutMs = 5000
+  ): Promise<void> {
+    const deadline = Date.now() + timeoutMs
+    while (!condition()) {
+      if (Date.now() > deadline) {
+        throw new Error('waitFor: 条件が満たされなかった')
+      }
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+  }
+
+  type Falling = NonNullable<GameState['fallingBlock']>
+  interface FastFallInternals {
+    fastFallLatched: boolean
+    fastFallLatchBlock: Falling | null
+    fastFallHeld: boolean
+    fastFallHeldBlock: Falling | null
+  }
+  function internals(board: PlayerBoard): FastFallInternals {
+    return board as unknown as FastFallInternals
+  }
+  function getLatch(board: PlayerBoard): boolean {
+    return internals(board).fastFallLatched
+  }
+  function setLatch(board: PlayerBoard, v: boolean): void {
+    internals(board).fastFallLatched = v
+  }
+  function getHeld(board: PlayerBoard): boolean {
+    return internals(board).fastFallHeld
+  }
+
+  function makeBoard(
+    state: GameState,
+    callbacks: { onGameOver?: () => void } = {}
+  ): void {
+    pb = new PlayerBoard(callbacks, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+  }
+
+  /** 空盤面 + 落下ブロックの state (board[0][0]=7 は cleared 抑止の常套)。 */
+  function fallingState(falling: {
+    value: BlockValue
+    col: number
+    row: number
+    velocity: number
+  }): GameState {
+    const state = freshState()
+    state.board[0][0] = 7
+    state.fallingBlock = { ...falling }
+    return state
+  }
+
+  /** 落下ブロックが固定されるまで 16ms ステップを回す。 */
+  function fallUntilLanded(state: GameState, maxSteps = 500): void {
+    for (let i = 0; i < maxSteps && state.fallingBlock !== null; i++) {
+      pb!.update(ticker(16))
+    }
+    expect(state.fallingBlock).toBeNull()
+  }
+
+  it('FF105-01: startFastFall は即時ブーストせず、次の update で速度下限が効く (row=3.0 で 11.8848)', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    makeBoard(state)
+
+    pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(true)
+    expect(internals(pb!).fastFallHeldBlock).toBe(state.fallingBlock)
+    // 開始直後は velocity はまだ 0 (ブーストは update のステップ前適用)。
+    expect(state.fallingBlock!.velocity).toBe(0)
+
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
+  })
+
+  it('FF105-02: endFastFall 後は速度下限が外れ、velocity は再引き上げされず減衰する', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    makeBoard(state)
+
+    pb!.startFastFall()
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
+    // 保持中は毎ステップ下限へ戻るため同じ値が続く。
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
+
+    pb!.endFastFall()
+    expect(getHeld(pb!)).toBe(false)
+    expect(internals(pb!).fastFallHeldBlock).toBeNull()
+
+    pb!.update(ticker(16))
+    // 下限が外れたので 12 へは戻らず、水中物理の減衰軌道 (11.7725) を辿る。
+    expect(state.fallingBlock!.velocity).toBeCloseTo(11.7725, 3)
+    expect(state.fallingBlock!.velocity).toBeLessThan(11.8848)
+  })
+
+  it('FF105-03: 着地・スポーンで長押し状態は解除され、次ブロックは通常速度で落下する', async () => {
+    const state = fallingState({ value: 1, col: 2, row: 8.5, velocity: 0 })
+    makeBoard(state)
+
+    pb!.startFastFall()
+    fallUntilLanded(state)
+    expect(getHeld(pb!)).toBe(false)
+    expect(internals(pb!).fastFallHeldBlock).toBeNull()
+
+    await waitFor(() => state.fallingBlock !== null)
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+    pb!.update(ticker(AIR_PHASE_MS))
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeGreaterThan(0)
+    expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+  })
+
+  it('FF105-04: endFastFall を呼ばずに着地・スポーンしても次ブロックへ漏れず、遅れて呼んだ end は安全な no-op', async () => {
+    const state = fallingState({ value: 1, col: 2, row: 8.5, velocity: 0 })
+    makeBoard(state)
+
+    pb!.startFastFall()
+    fallUntilLanded(state)
+    await waitFor(() => state.fallingBlock !== null)
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+
+    // 前ブロック宛ての end が遅れて届いても新ブロックには影響しない。
+    expect(() => pb!.endFastFall()).not.toThrow()
+    pb!.update(ticker(AIR_PHASE_MS))
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeGreaterThan(0)
+    expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+    expect(getHeld(pb!)).toBe(false)
+  })
+
+  it('FF105-05: fallingBlock を直接差し替えると (解除経路の取りこぼし)、長押しは新ブロックに適用されない', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    makeBoard(state)
+    pb!.startFastFall()
+
+    // clearFastFall を通さない直接差し替えで持ち越しを再現する。
+    state.fallingBlock = { value: 2, col: 2, row: 3.0, velocity: 0 }
+    pb!.update(ticker(16))
+
+    expect(state.fallingBlock!.velocity).toBeCloseTo(0.192, 3)
+    // 不一致を検出した update が長押し状態そのものも掃除する (レビュー N1)。
+    expect(getHeld(pb!)).toBe(false)
+    expect(internals(pb!).fastFallHeldBlock).toBeNull()
+  })
+
+  it('FF105-06: ラッチ対象と違うブロックへ直接差し替えると、update が持ち越しを検出してラッチを解除する', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    makeBoard(state)
+    pb!.tryDrop()
+    expect(getLatch(pb!)).toBe(true)
+
+    state.fallingBlock = { value: 2, col: 2, row: 3.0, velocity: 0 }
+    pb!.update(ticker(16))
+
+    expect(state.fallingBlock!.velocity).toBeCloseTo(0.192, 3)
+    expect(getLatch(pb!)).toBe(false)
+    expect(internals(pb!).fastFallLatchBlock).toBeNull()
+  })
+
+  it('FF105-07: 対象参照が未記録 (null) のレガシーラッチは現在のブロックを引き継いで効く (#84 回帰)', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    makeBoard(state)
+    setLatch(pb!, true)
+    expect(internals(pb!).fastFallLatchBlock).toBeNull()
+
+    pb!.update(ticker(16))
+
+    expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
+    expect(internals(pb!).fastFallLatchBlock).toBe(state.fallingBlock)
+  })
+
+  it('FF105-08: tryDrop のラッチは着地で対象参照ごと解除され、次ブロックは通常速度', async () => {
+    const state = fallingState({ value: 1, col: 2, row: 8.5, velocity: 0 })
+    makeBoard(state)
+
+    pb!.tryDrop()
+    expect(getLatch(pb!)).toBe(true)
+    expect(internals(pb!).fastFallLatchBlock).not.toBeNull()
+
+    fallUntilLanded(state)
+    expect(getLatch(pb!)).toBe(false)
+    expect(internals(pb!).fastFallLatchBlock).toBeNull()
+
+    await waitFor(() => state.fallingBlock !== null)
+    pb!.update(ticker(AIR_PHASE_MS))
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeGreaterThan(0)
+    expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+  })
+
+  it('FF105-09: 長押し中の tryHardDrop はその場で着地し、長押し・ラッチとも解除され、次ブロックは通常速度', async () => {
+    const state = fallingState({ value: 1, col: 2, row: 3.5, velocity: 0 })
+    makeBoard(state)
+
+    pb!.startFastFall()
+    pb!.tryHardDrop()
+
+    expect(state.board[9][2]).toBe(1)
+    expect(state.fallingBlock).toBeNull()
+    expect(getHeld(pb!)).toBe(false)
+    expect(getLatch(pb!)).toBe(false)
+
+    await waitFor(() => state.fallingBlock !== null)
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+    pb!.update(ticker(AIR_PHASE_MS))
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeGreaterThan(0)
+    expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+  })
+
+  it('FF105-10: initWithState の差し替えで長押し・ラッチ・対象参照が全て解除される', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    makeBoard(state)
+    pb!.startFastFall()
+    pb!.tryDrop()
+    expect(getHeld(pb!)).toBe(true)
+    expect(getLatch(pb!)).toBe(true)
+
+    const next = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    pb!.initWithState(next)
+
+    expect(getHeld(pb!)).toBe(false)
+    expect(getLatch(pb!)).toBe(false)
+    expect(internals(pb!).fastFallHeldBlock).toBeNull()
+    expect(internals(pb!).fastFallLatchBlock).toBeNull()
+
+    pb!.update(ticker(16))
+    expect(next.fallingBlock!.velocity).toBeCloseTo(0.192, 3)
+  })
+
+  it('FF105-11: ガード — 連鎖中 / ポーズ中 / fallingBlock なし / gameover では startFastFall は何も立てず、後続の end も安全', () => {
+    // 連鎖中。
+    const chainingState = fallingState({
+      value: 2,
+      col: 2,
+      row: 3.0,
+      velocity: 0,
+    })
+    makeBoard(chainingState)
+    setChaining(pb!, true)
+    pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(false)
+    expect(chainingState.fallingBlock!.velocity).toBe(0)
+    expect(() => pb!.endFastFall()).not.toThrow()
+    pb!.destroy()
+    pb = null
+
+    // ポーズ中 (status = 'paused')。
+    const pausedState = fallingState({
+      value: 2,
+      col: 2,
+      row: 3.0,
+      velocity: 0,
+    })
+    makeBoard(pausedState)
+    pb!.togglePause()
+    expect(pausedState.status).toBe('paused')
+    pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(false)
+    expect(pausedState.fallingBlock!.velocity).toBe(0)
+    expect(() => pb!.endFastFall()).not.toThrow()
+    pb!.destroy()
+    pb = null
+
+    // fallingBlock が無い。
+    const emptyState = freshState()
+    makeBoard(emptyState)
+    expect(() => pb!.startFastFall()).not.toThrow()
+    expect(getHeld(pb!)).toBe(false)
+    expect(() => pb!.endFastFall()).not.toThrow()
+    pb!.destroy()
+    pb = null
+
+    // gameover。
+    const overState = fallingState({
+      value: 2,
+      col: 2,
+      row: 3.0,
+      velocity: 0,
+    })
+    overState.status = 'gameover'
+    makeBoard(overState)
+    pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(false)
+    expect(overState.fallingBlock!.velocity).toBe(0)
+    expect(() => pb!.endFastFall()).not.toThrow()
+  })
+
+  it('FF105-12: 空中フェーズで startFastFall すると空中が即時終了し、速度下限つきで落下が始まる', () => {
+    const state = fallingState({
+      value: 2,
+      col: 2,
+      row: SPAWN_ROW,
+      velocity: 0,
+    })
+    makeBoard(state)
+
+    pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(true)
+
+    pb!.update(ticker(16))
+    // 空中タイマーを待たずに落下が始まり、空中区間では下限 12.0 のまま。
+    expect(state.fallingBlock!.row).toBeGreaterThan(SPAWN_ROW)
+    expect(state.fallingBlock!.velocity).toBe(FAST_FALL_VELOCITY)
+  })
+
+  it('FF105-13: 長押し中に満杯列へ着地して gameover になっても長押しは解除され、再初期化後のブロックは通常速度', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
+    state.board[9][0] = 7
+    state.fallingBlock = { value: 2, col: 1, row: 8.99, velocity: 5 }
+    makeBoard(state, { onGameOver })
+
+    pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(true)
+    pb!.update(ticker(16)) // はみ出しとして着地・固定される。
+    expect(state.fallingBlock).toBeNull()
+    expect(getHeld(pb!)).toBe(false)
+
+    await waitFor(() => state.status === 'gameover')
+    expect(state.status).toBe('gameover')
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+    // gameover 後の end は安全な no-op。
+    expect(() => pb!.endFastFall()).not.toThrow()
+
+    // 再初期化 (リスタート相当) 後のブロックへは漏れない。
+    const next = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    pb!.initWithState(next)
+    pb!.update(ticker(16))
+    expect(next.fallingBlock!.velocity).toBeCloseTo(0.192, 3)
+  })
+
+  it('FF105-14: startFastFall を 2 回呼んでも endFastFall 1 回で完全に解除される', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    makeBoard(state)
+
+    pb!.startFastFall()
+    pb!.startFastFall()
+    pb!.endFastFall()
+
+    expect(getHeld(pb!)).toBe(false)
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeCloseTo(0.192, 3)
+  })
+
+  it('FF105-15: start 無しの endFastFall は例外なく、落下は通常軌道のまま', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    makeBoard(state)
+
+    expect(() => pb!.endFastFall()).not.toThrow()
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeCloseTo(0.192, 3)
+  })
+
+  it('FF105-16: startFastFall 後に destroy しても例外は出ない', () => {
+    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
+    makeBoard(state)
+
+    pb!.startFastFall()
+    expect(() => pb!.destroy()).not.toThrow()
+    expect(getHeld(pb!)).toBe(false)
+  })
+
+  it('FF105-17: 空中で endFastFall すると速度はその row の通常自由落下速度へ戻り、12 に張り付かない (レビュー S1)', () => {
+    const state = fallingState({
+      value: 2,
+      col: 2,
+      row: -1.5,
+      velocity: 0,
+    })
+    makeBoard(state)
+
+    pb!.startFastFall()
+    pb!.update(ticker(16))
+    // 保持中は空中でも速度下限が効き 12 に張り付く (FF105-12 の保持中挙動)。
+    expect(state.fallingBlock!.velocity).toBe(FAST_FALL_VELOCITY)
+    expect(state.fallingBlock!.row).toBeLessThan(-0.5)
+
+    pb!.endFastFall()
+    expect(getHeld(pb!)).toBe(false)
+    // 離した row から導かれる通常自由落下速度へ明示的にクランプされる。
+    const expected = freeFallVelocityAtRow(state.fallingBlock!.row)
+    expect(expected).toBeGreaterThan(0)
+    expect(expected).toBeLessThan(FAST_FALL_VELOCITY)
+    expect(state.fallingBlock!.velocity).toBeCloseTo(expected, 10)
+
+    // 以後の update は通常重力で加速し、12 へは戻らない。
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeCloseTo(expected + 18 * 0.016, 6)
+    expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
   })
 })
