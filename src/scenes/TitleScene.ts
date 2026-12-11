@@ -19,6 +19,11 @@
  * (1 / 2 / Enter は Issue #108 で即開始ではなく選択段へ進む)。
  * 選択段では 1 = モード循環、2 = 難易度循環、Enter = はじめる、
  * Esc = メイン段へもどる。3 は Issue #85 で追加した「設定」。
+ *
+ * 「つづきから」(Issue #133): 再開可能なセーブがあるときだけ、
+ * メイン段の先頭 (「シングル」の 1 行上) に同じ素テキスト行として
+ * 現れる。起動時の自動復元は廃止され、再開はこの行の明示的な選択
+ * (タップ / C キー) でのみ行う。セーブが無ければ行自体を出さない。
  */
 import {
   Container,
@@ -45,7 +50,7 @@ import {
   type TitleLayout,
 } from './layout'
 
-export type TitleAction = 'single' | 'versus' | 'options' | 'exit'
+export type TitleAction = 'single' | 'versus' | 'options' | 'exit' | 'continue'
 
 /**
  * ラン設定 (Issue #108)。モードと難易度は直交する 2 軸で、
@@ -61,6 +66,9 @@ export type TitleStartHandler = (
   kind: 'single' | 'versus',
   selection: RunSelection
 ) => void
+
+/** 「つづきから」選択通知 (Issue #133)。再開する state 自体は保持側 (main) が持つ。 */
+export type TitleContinueHandler = () => void
 
 /** モードの表示名 (Issue #108)。 */
 export const GAME_MODE_LABELS: Record<GameMode, string> = {
@@ -141,7 +149,15 @@ export class TitleScene extends Container {
   private readonly setupEntries: MenuEntry[] = []
   private readonly onSelect: (action: TitleAction) => void
   private readonly onStartGame: TitleStartHandler | null
+  private readonly onContinue: TitleContinueHandler | null
   private readonly soundManager: SoundManager | null
+  /**
+   * 「つづきから」行 (Issue #133)。メイン段・選択段とは独立に持ち、
+   * 再開可能なセーブがあるときだけメイン段に表示する。
+   * 行の有無は `setContinueAvailable` で切り替える (state 自体は持たない)。
+   */
+  private continueEntry: MenuEntry | null = null
+  private continueAvailable = false
   /**
    * 現在の段 (Issue #108): 'main' = シングル/対戦/設定/終了、
    * 'setup' = モード/難易度選択。シングル/対戦を選ぶと即開始せず
@@ -169,11 +185,13 @@ export class TitleScene extends Container {
   constructor(
     onSelect: (action: TitleAction) => void,
     soundManager: SoundManager | null = null,
-    onStartGame: TitleStartHandler | null = null
+    onStartGame: TitleStartHandler | null = null,
+    onContinue: TitleContinueHandler | null = null
   ) {
     super()
     this.onSelect = onSelect
     this.onStartGame = onStartGame
+    this.onContinue = onContinue
     this.soundManager = soundManager
     const layout = this.layout
 
@@ -329,6 +347,21 @@ export class TitleScene extends Container {
     }
     this.refreshSetupLabels()
 
+    // --- 「つづきから」行 (Issue #133) ---
+    // メイン段と同じ素テキスト行の寸法・ mechanics (hover グロー + 行全体の
+    // タップ判定) をそのまま使う。配置はメイン段の先頭行の 1 行上
+    // (同じ行ピッチで連続する位置) に置き、メイン段の 4 行の配置は
+    // 変えない。再開可能なセーブが無い間は非表示 (setContinueAvailable)。
+    {
+      const cy = layout.menuStartY - layout.menuLineHeight
+      // 専用 action 'continue' で構築する: タップ経路は onTap ではなく
+      // action で明示的に振り分ける (addMenuItem の pointertap 参照) ため、
+      // この行が 'single' (新規開始) へ誤って流れることはない。
+      const entry = this.addMenuItem('continue', 'つづきから', cy, [])
+      entry.text.visible = false
+      this.continueEntry = entry
+    }
+
     // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
     // main.ts が applyLayout() を呼ぶ。
     this.applyLayout(layout.viewW, layout.viewH)
@@ -402,6 +435,15 @@ export class TitleScene extends Container {
       entry.hitArea.y = -layout.menuLineHeight / 2
       entry.hitArea.height = layout.menuLineHeight
     }
+    // 「つづきから」行も同じ行ピッチでメイン段先頭の 1 行上に追随する
+    // (Issue #133)。
+    if (this.continueEntry) {
+      const entry = this.continueEntry
+      entry.centerY = layout.menuStartY - layout.menuLineHeight
+      entry.text.y = entry.centerY
+      entry.hitArea.y = -layout.menuLineHeight / 2
+      entry.hitArea.height = layout.menuLineHeight
+    }
   }
 
   /** 現在の段 (Issue #108)。テスト・観測用。 */
@@ -437,6 +479,38 @@ export class TitleScene extends Container {
     const setup = this.stage === 'setup'
     for (const e of this.entries) e.text.visible = !setup
     for (const e of this.setupEntries) e.text.visible = setup
+    // 「つづきから」はメイン段でのみ、かつ再開可能なセーブがあるとき
+    // だけ出す (Issue #133)。
+    if (this.continueEntry) {
+      this.continueEntry.text.visible = !setup && this.continueAvailable
+    }
+  }
+
+  /**
+   * 「つづきから」行の表示可否を切り替える (Issue #133)。
+   * 再開する state 自体は保持側 (main) が持ち、ここでは行の有無だけを
+   * 制御する。選択段表示中に切り替えても、行が出るのはメイン段に戻って
+   * から (applyStageVisibility の規則通り)。
+   */
+  setContinueAvailable(available: boolean): void {
+    this.continueAvailable = available
+    this.applyStageVisibility()
+  }
+
+  /** 「つづきから」行が現在有効か (Issue #133)。テスト・観測用。 */
+  getContinueAvailable(): boolean {
+    return this.continueAvailable
+  }
+
+  /**
+   * 「つづきから」の発火 (Issue #133)。行が有効なときだけ通知する。
+   * 再開先の state は保持側 (main) が onContinue の中で解決する。
+   * 音は呼び出し側 (タップ経路は addMenuItem、キー経路は attachInputs)
+   * が既存行と同じく ui-select を鳴らすため、ここでは鳴らさない。
+   */
+  private fireContinue(): void {
+    if (!this.continueAvailable) return
+    this.onContinue?.()
   }
 
   /** モードを次の値へ循環させる (Issue #108)。 */
@@ -518,7 +592,8 @@ export class TitleScene extends Container {
     // hover 中の項目に下線を追随させる (フェード)。
     const hovered =
       this.entries.find(e => e.hovered) ??
-      this.setupEntries.find(e => e.hovered)
+      this.setupEntries.find(e => e.hovered) ??
+      (this.continueEntry?.hovered ? this.continueEntry : undefined)
     const target = hovered ? 0.85 : 0
     this.underline.alpha +=
       (target - this.underline.alpha) * Math.min(1, dt * 10)
@@ -572,6 +647,14 @@ export class TitleScene extends Container {
           break
         case 'select3':
           this.fireSelect('options')
+          break
+        case 'selectContinue':
+          // 「つづきから」(Issue #133): セーブがあるときだけ発火する。
+          // 無いときは何もしない (行自体が出ていないのと同じ扱い)。
+          if (this.continueAvailable) {
+            this.soundManager?.playSfx('ui-select')
+            this.fireContinue()
+          }
           break
         case 'cancel':
           this.fireSelect('exit')
@@ -661,6 +744,14 @@ export class TitleScene extends Container {
       text.style = menuBaseStyle
     })
     text.on('pointertap', () => {
+      // 「つづきから」は専用 action で最優先に振り分ける (Issue #133)。
+      // onTap の有無に依存しないため、この行が fireSelect('single')
+      // (新規開始) へ流れることは構造的にない。
+      if (entry.action === 'continue') {
+        this.soundManager?.playSfx('ui-select')
+        this.fireContinue()
+        return
+      }
       // メイン段の行は従来通り onSelect へ。ただし シングル / 対戦 は
       // Issue #108 で選択段へ進むだけ (開始は「はじめる」)。
       if (entry.onTap) {
