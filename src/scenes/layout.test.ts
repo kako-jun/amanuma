@@ -34,9 +34,11 @@ import {
   refractionSpritePlacement,
   resultLayout,
   scoreDisplayAnchor,
+  scoreDisplayFitScale,
   titleLayout,
   singleLayout,
   versusLayout,
+  versusNixieLayout,
   viewSizeForMode,
 } from './layout'
 import {
@@ -44,6 +46,7 @@ import {
   REFRACTION_OFFSET_X_PX,
   REFRACTION_OFFSET_Y_PX,
 } from '../assets/plates'
+import { nixieUnitLayout } from '../game/scoreDisplay'
 import { SceneManager } from './SceneManager'
 import { VersusScene } from './VersusScene'
 import { createInitialGameState } from '../types/GameState'
@@ -576,6 +579,119 @@ describe('layout: スコア表示アンカー (Issue #83)', () => {
     expect(b).toEqual(a)
   })
 })
+
+/**
+ * 対戦のニキシー管表示の幾何 (Issue #109)。
+ *
+ * 対戦はコンテンツ 628px で横幅いっぱいのため、表示器は縮小して
+ * ビュー上端の帯に置く: 各プレイヤー表示は自盤面の右端に右寄せ、
+ * 経過時間は対戦共有で 1 つを上端中央に置く。盤面・Next パネル・
+ * P1/P2 ラベル・ミュートボタンのどれとも重ならないことを固定する。
+ * 盤面 240×480 前提。
+ */
+describe('layout: 対戦ニキシー管表示 (Issue #109)', () => {
+  const versus = versusLayout(BOARD_W, BOARD_H)
+  const nixie = versusNixieLayout(BOARD_W, BOARD_H)
+
+  it('NX109-L-01: 各表示は自盤面の右端に右寄せされ、上端は SCORE_TOP_PX', () => {
+    expect(nixie.p1Score.y).toBe(SCORE_TOP_PX)
+    expect(nixie.p2Score.y).toBe(SCORE_TOP_PX)
+    expect(nixie.time.y).toBe(SCORE_TOP_PX)
+    expect(nixie.p1Score.x + nixie.scoreUnitWidth).toBeCloseTo(
+      versus.p1BoardX + BOARD_W,
+      10
+    )
+    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeCloseTo(
+      versus.p2BoardX + BOARD_W,
+      10
+    )
+  })
+
+  it('NX109-L-02: 経過時間はビュー中央に置かれ、両プレイヤー表示と重ならない', () => {
+    const timeCenter = nixie.time.x + nixie.timeUnitWidth / 2
+    expect(timeCenter).toBeCloseTo(VIEW_W / 2, 10)
+    expect(nixie.time.x).toBeGreaterThan(nixie.p1Score.x + nixie.scoreUnitWidth)
+    expect(nixie.time.x + nixie.timeUnitWidth).toBeLessThan(nixie.p2Score.x)
+  })
+
+  it('NX109-L-03: 表示器の下端は P1/P2 ラベル帯 (盤面上端 - 28) より上', () => {
+    const labelTop = versus.boardY - 28
+    expect(nixie.p1Score.y + nixie.scoreUnitHeight).toBeLessThan(labelTop)
+    expect(nixie.p2Score.y + nixie.scoreUnitHeight).toBeLessThan(labelTop)
+    expect(nixie.time.y + nixie.timeUnitHeight).toBeLessThan(labelTop)
+  })
+
+  it('NX109-L-04: P2 表示はミュートボタン帯 (右端 40px) に届かない', () => {
+    const muteBandLeft = VIEW_W - 40
+    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeLessThan(muteBandLeft)
+  })
+
+  it('NX109-L-05: シングルの表示器は帯フィット後、両モードで盤面上端より上に収まる', () => {
+    // GameScene 側の幾何と同じ形: 右上アンカー (scoreDisplayAnchor) に
+    // 帯フィット後の実効ユニット高さを足しても、盤面上端 (= Next
+    // パネル上端) に届かない。下行を H:MM:SS 7 グリフで見積もる幅の
+    // ままでも、帯 (盤面上端 − SCORE_TOP_PX) へのフィットで不変条件
+    // 「表示器全体が盤面上端より上」が両モードで保たれる。
+    for (const mode of ['landscape', 'portrait'] as const) {
+      const layout = singleLayout(mode, BOARD_W, BOARD_H)
+      const pos = scoreDisplayAnchor(layout.viewW, layout.boardX, layout.boardY)
+      const band = layout.boardY - SCORE_TOP_PX
+      const scale = scoreDisplayFitScale(nixieHeightOfSingle(), band)
+      const unitBottomAbs =
+        layout.boardY + pos.y + nixieHeightOfSingle() * scale
+      expect(unitBottomAbs).toBeLessThanOrEqual(layout.boardY + 1e-9)
+      if (mode === 'landscape') {
+        // 帯が自然高さより狭いため、フィット後は下端がちょうど
+        // 盤面上端に一致する (帯いっぱいに使う)。
+        expect(scale).toBeLessThan(1)
+        expect(unitBottomAbs).toBeCloseTo(layout.boardY, 6)
+      } else {
+        // portrait は帯が十分に広く、等倍のまま盤面上端より上に収まる。
+        expect(scale).toBe(1)
+        expect(unitBottomAbs).toBeLessThan(layout.boardY)
+      }
+    }
+  })
+})
+
+describe('layout: シングル表示器の帯フィットスケール (Issue #109)', () => {
+  it('NX109-L-06: 帯が自然高さ以上なら 1 (ちょうど等しい場合も 1)', () => {
+    const h = nixieHeightOfSingle()
+    expect(scoreDisplayFitScale(h, h)).toBe(1)
+    expect(scoreDisplayFitScale(h, h * 2)).toBe(1)
+    expect(scoreDisplayFitScale(100, 250)).toBe(1)
+  })
+
+  it('NX109-L-07: 帯が自然高さの半分なら 0.5', () => {
+    const h = nixieHeightOfSingle()
+    expect(scoreDisplayFitScale(h, h / 2)).toBeCloseTo(0.5, 10)
+    expect(scoreDisplayFitScale(100, 50)).toBe(0.5)
+  })
+
+  it('NX109-L-08: landscape の実定数では帯 / 自然高さ (≈0.929) になる', () => {
+    const layout = singleLayout('landscape', BOARD_W, BOARD_H)
+    const band = layout.boardY - SCORE_TOP_PX
+    const h = nixieHeightOfSingle()
+    // 期待値は定数からの式そのもので固定する (小数リテラルで固定しない)。
+    expect(band).toBeLessThan(h)
+    expect(scoreDisplayFitScale(h, band)).toBeCloseTo(band / h, 10)
+    // portrait の実定数では帯が自然高さを超え、ちょうど 1。
+    const portrait = singleLayout('portrait', BOARD_W, BOARD_H)
+    expect(portrait.boardY - SCORE_TOP_PX).toBeGreaterThan(h)
+    expect(scoreDisplayFitScale(h, portrait.boardY - SCORE_TOP_PX)).toBe(1)
+  })
+
+  it('NX109-L-09: 退化した帯 (0 / 負) では床の 0 を返す', () => {
+    const h = nixieHeightOfSingle()
+    expect(scoreDisplayFitScale(h, 0)).toBe(0)
+    expect(scoreDisplayFitScale(h, -10)).toBe(0)
+  })
+})
+
+/** シングル表示器 (scale 1, full) の高さ (scoreDisplay の純粋関数)。 */
+function nixieHeightOfSingle(): number {
+  return nixieUnitLayout(1, 'full').height
+}
 
 /**
  * タイトル／設定画面の縦持ち対応 (Issue #85 追加スコープ) のレイアウト固定。

@@ -8,7 +8,7 @@ A PixiJS-based web puzzle game in the Puyo Puyo tradition, set in a beaker of wa
 - **Code draws only simple shapes and motion on top of the plates.** Blocks and the water-surface line are simple geometry, animated p5.js-style: spring interpolation, sine drift, afterimages and organic easing — never linear tweens. Effect artwork that must read as a physical material (glass cracks, gas glow, bubbles, splash droplets) is generated photographic artwork shown as sprites, not vector geometry (Issue #82, see "Effect Artwork" below).
 - **The background is never pitch black.** Behind and around the beaker there is always a visible environment with ambience and depth (glowing tank, shelves of bottles, a rainy window, a wet stone table).
 
-Violet and cyan remain the accent colours of the HTML shell and score UI, and the deep-navy grade of the plates is matched to them. The interface balances a polished game feel with functional touch controls for mobile play. The HTML UI layer is styled with vanilla CSS.
+Violet and cyan remain the accent colours of the HTML shell, and the deep-navy grade of the plates is matched to them. The in-game score display is the exception: it is a Nixie-tube desk display in glowing orange generated artwork (Issue #109, see "Nixie Score Display" below). The interface balances a polished game feel with functional touch controls for mobile play. The HTML UI layer is styled with vanilla CSS.
 
 ## 2. Color Palette
 
@@ -44,12 +44,12 @@ Block colors are chosen for maximum mutual distinguishability on the dark backgr
 |---|---|---|---|
 | Headings | `Inter` (Google Fonts) | 20–28px | 700 |
 | Body / labels | `Inter` | 14–16px | 400 |
-| Scores | `Inter` | 24px | 700 |
+| Scores (fallback only) | `Inter` | 24px | 700 |
 | Button labels | `Inter` | 14–16px | 600 |
 | Title wordmark | `Inter` | 60px, letter-spacing 8 | 700 |
 | Title menu (plain text) | `Inter` | 20px, letter-spacing 6 | 600 |
 
-Inter is used throughout for its clean legibility at both large and small sizes, critical for score displays and mobile touch labels.
+Inter is used throughout for its clean legibility at both large and small sizes, critical for mobile touch labels. The score display itself is not a font: its digits are generated-artwork sprites (Nixie tubes, Issue #109), and the Inter score row above is only the fallback used when a digit texture fails to load.
 
 ## 4. Component Stylings
 
@@ -96,6 +96,26 @@ Three always-on, gameplay-unrelated ambient systems make the beaker feel alive w
 - **Ambient bubbles**: even during idle play, 1–3 small bubbles occasionally rise through the water. `BoardEffects` runs a scheduler (interval `AMBIENT_BUBBLE_INTERVAL_MIN/MAX_MS` = 2500–6000 ms, count `AMBIENT_BUBBLE_COUNT_MIN/MAX` = 1–3) that emits kind `'ambient'` bubbles from the bottom row of a random column. The ambient variant is smaller (radius 1.5–3.5 px), fainter (alpha 0.35) and slower (−20…−34 px/s, life 9–15 s) than the land/clear variants, and obeys the same underwater-only rule (pops at the surface). Emission happens only while the board is playing (`PlayerBoard` sets `BoardEffects.setAmbientActive` from `state.status` every frame); existing bubbles keep rising after pause/game over, but no new ones spawn. Note: the bubbles that were baked into the beaker plate photo in Issue #82 were removed in Issue #92 (the plate was edit-regenerated clean) — the ambient bubbles are now the only bubbles in the water, layered on top of the clean plate.
 - **Condensation (`CondensationSystem`)**: droplets form on the **outside surface** of the glass — over the plate and, since Issue #92, strictly **inside the beaker's outer silhouette** (the measured glass outline `BEAKER_SILHOUETTE_PROFILE` in `plates.ts`, not the plate's rectangular bounds), for the sprite's drawn extent, not just its centre. Since Issue #94 the placement covers the whole outer surface, weighted toward the **front glass over the water area** (the board rectangle, on a centre basis: a front spawn's **centre** lies inside the board rectangle, while its drawn extent is constrained by the silhouette rather than by the board rectangle — physically, condensation forms on the cold surface in contact with the water): regions are picked by weight (`CONDENSATION_REGION_WEIGHTS`: front 5 / top 2 / left 2 / right 1, via the pure function `pickCondensationRegion`) among the front glass, the glass margins left/right of the board and the glass band above the waterline (the side/top regions keep `CONDENSATION_PLATE_MARGIN_PX` = 6, `CONDENSATION_BOARD_MARGIN_PX` = 3 and `CONDENSATION_WATERLINE_MARGIN_PX` = 6 of centre clearance, plus a per-droplet spawn clamp by the droplet's maximum display radius — `condensationMaxHalfExtents`, worst case 12.8 px half-width / 25.6 px half-height). Droplets on the front glass are kept small and faint so gameplay readability is untouched, but the size band is decided by the region **drawn**, not the region finally placed in, and is kept even when placement falls back to another region (fallback does not change rng consumption): a front draw uses base size 6–7.5 px (`CONDENSATION_FRONT_SIZE_MIN/MAX_PX`), a draw for any other region uses 9–16 px, so a small front-drawn droplet may end up in the left/top regions and a 9 px droplet drawn for another region may end up on the front. The effective constraints on a droplet actually placed on the front are therefore not the 6–7.5 px band but a maximum display width of 12 px (`CONDENSATION_FRONT_MAX_DISPLAY_PX` = base × growth) and alpha capped at `CONDENSATION_FRONT_ALPHA` = 0.5 (vs `CONDENSATION_BASE_ALPHA` = 0.85). A droplet whose drawn extent cannot fit a region inside the silhouette (the right glass wall is only ≈5 px wide at board scale, thinner than any droplet) tries the other regions in turn and is not spawned at all if it fits nowhere. Droplets also **never overlap** (Issue #94): treating each droplet as a circle of radius = max(halfWidth, halfHeight) of its drawn extent, every pair keeps centre distance ≥ r_i + r_j + `CONDENSATION_MIN_GAP_PX` = 3 for its whole lifecycle — enforced at spawn (checked with each droplet's maximum future radius, `condensationMaxRadiusPx`), during growth (growth is capped by the pure function `condensationGrowthLimit` before a droplet can touch a neighbour) and while running (a droplet is removed before its movement/elongation can interfere with another). Droplets in the side margins run down following the glass outline — their x tracks the silhouette's taper at the rounded bottom — and are removed before they can leave the silhouette or enter the board rectangle. A droplet that starts running from the top band may cross the waterline (y=0) onto the front glass (same continuous glass surface; before Issue #94 it was removed at y=0) and from that moment is treated as a front droplet (size/alpha caps and front removal rules apply — with one one-frame exception: the alpha cap switches on that same frame, but the 12 px display-width cap only takes effect from the next frame, so the transition frame itself is exempt from the width cap); front droplets run down along the surface and are removed before crossing the beaker's bottom silhouette (`BEAKER_SILHOUETTE_BOTTOM_V`). At most `CONDENSATION_MAX_ALIVE` = 3 droplets (Issue #94, was 6; spawn every `CONDENSATION_SPAWN_INTERVAL_MIN/MAX_MS` = 7000–16000 ms, was 1400–3800 ms) fade in over 800 ms, grow slowly to 1.3–1.6× over 4–9 s, then sit; every `CONDENSATION_RUN_CHECK_INTERVAL_MS` = 1000 ms each sitting droplet has `CONDENSATION_RUN_CHANCE_PER_CHECK` = 0.08 probability (was 0.16) to start running: it accelerates downward (300 px/s² from 12 px/s), elongates slightly, fades, and is removed after `CONDENSATION_RUN_MAX_DISTANCE_PX` = 150 px or at the plate's lower area. Droplets that never run fade out after `CONDENSATION_SIT_MAX_MS` = 14000 ms of sitting. Spawn timing, region and size are all randomised so it never reads as a loop. The system is attached per board in `PlayerBoard` (front glass surface, above the beaker front layer) wherever a beaker plate is shown — single (landscape/portrait) and versus alike.
 - **Moonlight rays (`MoonlightRays` + `moonlightParams`)**: a port of a "moonlight" ambient effect from another project of kako's own (reuse explicitly permitted). The parameter system is ported faithfully (the scheduling loop is re-expressed as a Pixi `update`): interval 30–120 s uniform; duration weighted (20% → 2–4 s, 15% → 4–6 s, 65% → 6–11 s); peak weighted (10% → 0.06–0.12, 10% → 0.12–0.20, 72% → 0.20–0.35, 8% → 0.35–0.40, capped at 0.40); a second layer with probability 12% (different image, gain 0.65); per layer: image index, flip, base angle ±10°, swing ±(4–9°) smoothstepped, offsetX ±0.34, offsetY −0.13…0, scale 0.9–1.3 (+6% growth over the appearance), saturation 0.08–0.60 at hue 215°, horizontal travel ≈20% of view width per 9 s scaled by duration (clamp 1.2), vertical drift coupled to the travel direction (`0.04 × 0.3` factor); envelope fade-in 22% of duration clamped to 0.6–2.0 s, fade-out 33% clamped to 0.8–3.0 s, smoothstep easing; pivot X per image [0.90, 0.93, 0.95, 0.88]; image aspect 1.5; base width 1.8× view width. Rendering differs from the original only in mechanism: 1–2 sprites with `blendMode: 'screen'`, tint = HSV(215°, saturation, 1) as an RGB colour (Pixi tint multiplies; with screen blending over the dark environment plate this reads as blue shafts), alpha = peak × envelope × gain. Placement is strictly background: one `MoonlightRays` sits on the stage above the environment plate and below the scene world in `main.ts`, so it appears wherever the stage backdrop is the visible background (single/portrait/versus/result) with no synchronisation to game events — it runs on its own clock, and while idle its `update` is only a timer check. One caveat: the title and options screens draw their own full-view environment sprites inside `TitleScene` / `OptionsScene`, which cover the stage layer, so the rays are not visible there (the scheduler keeps running regardless). The ray artwork is the original project's actual files, downscaled from 1024×1536 to 512×768 (≈52 KB total).
+
+### Nixie Score Display (`src/assets/nixie-*.png`, `src/assets/nixie.ts`, `src/scenes/NixieScoreDisplay.ts`, Issue #109)
+
+The score display is scene furniture, not an effect: a Nixie-tube desk display standing in the room — glowing orange filament numerals inside glass tubes, seated in a walnut-and-brass plinth. It replaces the plain-text score (`SCORE: {score}`, Inter 24px) that sat at the top right until Issue #109. The artwork follows the same generation pipeline as the effect artwork (generated on black, PIL luminance→alpha, uniform 96×144 glyph canvas); the plinth is opaque furniture, so it instead gets the beaker plate's feathered-rect alpha treatment. Loading follows the plates/effects pattern (`loadNixieTextures()` in the `main.ts` bootstrap).
+
+| Asset | Content | Size |
+|---|---|---|
+| `nixie-digit-{0..9}.png` | Glowing orange Nixie filament numeral inside a glass tube | 96×144, ≈18–20 KB each |
+| `nixie-plus.png` | `+` sign for the gain delta, same tube treatment | 96×144, ≈31 KB |
+| `nixie-colon.png` | `:` separator for the elapsed time, same tube treatment | 96×144, ≈28 KB |
+| `nixie-base.png` | Walnut + brass plinth the tubes sit in, feathered edges | 512×89, ≈64 KB |
+
+Total added weight ≈313 KB for all 13 files.
+
+- **Three readouts in one unit (single play)**: the total score in the main tubes (6 digits, zero-padded, growing a tube rather than truncating past 6 digits); the latest clear/chain gain as `+N` in smaller tubes below-left — gains arriving within a 3 s window accumulate into one sum and the window restarts, then the delta fades out (120 ms fade-in, 600 ms fade-out at the window's tail); and the elapsed time since start in smaller tubes below-right, `MM:SS`, switching to `H:MM:SS` at ≥1 h.
+- **Fallback**: if any digit texture fails to load, the unit falls back to the old plain Inter text display — the artwork is a decorative layer, never a gameplay dependency.
+- **Single play placement**: the unit hangs in the band above the board, fit-scaled to that band (`scoreDisplayFitScale`: landscape ≈0.929, portrait 1.0) so it never overlaps the board.
+- **Versus**: each player gets a compact score unit (score + delta only, scale 0.62) above their own board, with a thin accent bar under the plinth in the player colour (P1 green `#10b981` / P2 amber `#f59e0b`); one shared elapsed-time unit (scale 0.8) sits top-centre. In the versus compact units, a 7-digit score grows leftward from the unit's right anchor by ≈14 px past the plinth's left edge — the same right-anchored growth the full unit sanctions; the unit width itself does not change.
+- **Glass sheen**: a thin Canvas-generated vertical-gradient sheen sprite is layered over both glyph rows (alpha ≈0.35 over the score row, ≈0.3 over the small row) as the glass tubes' sheen layer — a light layer on the tubes, not a drawn light effect.
+- **Clock semantics**: the elapsed clock starts at scene initialisation (`initWithState` / `initWithStates`), so a restart resets it; a restored state starts at 0 because `GameState` holds no elapsed time. It advances only while playing.
 
 ### Glass Blocks (`src/scenes/effects/glassBlock.ts`)
 
@@ -178,18 +198,18 @@ Opened from the title menu's 「設定」. It exists because the in-game MuteBut
 ### Player Indicators
 - P1: `#10b981` (green) border accent
 - P2: `#f59e0b` (amber) border accent
-- Applied to score panels and side indicators
+- Applied to the accent bar under each versus Nixie score unit's plinth and to side indicators
 
-### Score Panels
-- Glass morphism background
-- Player color accent border on top or left edge
-- Large numeric score in Inter 700
+### Score Display
+- Primary display is the Nixie-tube desk unit (see "Nixie Score Display" above): generated-artwork tube sprites on a walnut + brass plinth — no glass-morphism panel, no font numerals
+- In versus, a thin player-colour accent bar runs under each unit's plinth
+- Fallback only (any digit texture missing): plain numeric score in Inter 700, the pre-#109 display
 
 ## 5. Layout Principles
 
 - Scene switching (title / single / versus / result / options) is instant — no slide, pan or zoom transition animation
 - Game canvas is the centerpiece, all UI radiates outward
-- Score panels flank the canvas on desktop (left P1, right P2)
+- The Nixie score display sits in the band above the board (single play) or above each board plus a shared time unit top-centre (versus)
 - Touch controls positioned below the canvas on mobile
 - Vanilla CSS for the HTML shell
 - PixiJS handles all in-canvas rendering
@@ -203,7 +223,7 @@ Opened from the title menu's 「設定」. It exists because the in-game MuteBut
 | Ground | Contact shadow under the beaker plate (tinted indigo-violet, never pure black), plus the refraction sprite behind the water region | Grounding / glass optics — the beaker sits on the table and the water bends the background |
 | Beaker | Beaker plate, feather-masked edges, caustics flowing over the board | Game area — the visual focus |
 | Blocks | Translucent glass: transparent body layers + strong surface layers (bevel, specular, rim) | Gameplay pieces |
-| UI panels | Glass blur + subtle shadow | Scores, controls |
+| UI panels | Glass blur + subtle shadow (HTML shell); the in-canvas score unit is Nixie artwork on its plinth, not a panel | Controls; score display |
 | Buttons | Glass gradient + border (HTML shell only; the in-canvas title menu is plain text) | Interactive elements |
 | Overlays | Dark semi-transparent bg | Pause screen, game over |
 
@@ -233,7 +253,7 @@ In-canvas depth comes from the photographs themselves and from the glass blocks'
 - Make touch buttons smaller than 52px on mobile
 - Use drop shadows with pure black — always tinted
 - Add competing glow colors to non-canvas elements
-- Use fonts other than Inter
+- Use fonts other than Inter (the Nixie score digits are artwork sprites, not a font — that is what keeps them within this rule)
 
 ## 8. Responsive Behavior
 
@@ -246,7 +266,7 @@ In-canvas depth comes from the photographs themselves and from the glass blocks'
 - The logical view size depends on the layout mode: 800×650 in landscape, and 420×740 when a portrait window is showing single play, the title screen, the options screen or the result screen (`layoutModeForScene` / `viewSizeForMode` in `src/scenes/layout.ts`). Versus keeps the 800×650 landscape view even in a portrait window. Layout is recomputed on every resize with no state kept, so title / options / result follow window-shape changes immediately, independently per scene.
 - Canvas scaling is done in JavaScript, not CSS: `refreshLayout()` in `src/main.ts` — run on window `resize` and on scene changes — fits the current view into the window while preserving its aspect ratio (800:650 or 420:740), resizes the renderer (`app.renderer.resize(displayW, displayH)`), scales the stage (`app.stage.scale.set(displayW / viewW)`), and writes the display size to the canvas element's style width/height. No CSS `max-width` rule or media query scales the canvas.
 - Touch buttons shrink from 64px to 52px on mobile
-- Score panels move from beside the canvas to above it on portrait mobile
+- The Nixie score unit stays in the band above the board in both orientations, fit-scaled to the band (portrait 1.0, landscape ≈0.929)
 
 ## 9. Agent Prompt Guide
 
@@ -255,6 +275,7 @@ When building new UI elements for amanuma:
 - **Background**: Photorealistic environment plate in-canvas (never pitch black); `#0f0f1a` is the page colour and the grade the plates are matched to
 - **Plates**: `env-room.jpg` / `beaker.jpg` / `caustics.jpg` in `src/assets/`; align the beaker via `BEAKER_INNER` in `plates.ts`, feather its edges, and always keep a null-fallback so the game works without plates
 - **Blocks**: Translucent glass textures from `glassBlock.ts` — see-through body, dark embossed numbers, 1.5 px gaps; never flat opaque Graphics blocks
+- **Score display**: Nixie-tube artwork sprites from `src/assets/nixie.ts` (digits / `+` / `:` on a walnut + brass plinth, generated on black → luminance-to-alpha, plinth feathered like the beaker plate); never font numerals or a glass panel for the primary display — plain Inter text is the fallback only when a texture is missing
 - **Effects**: Photographic artwork sprites from `src/assets/effects.ts` (cracks / glow / bubbles / droplets / condensation, generated on black → luminance-to-alpha; moonlight rays are webp light shafts reused from another project of kako's own); never vector crack strokes, layered glow circles or ring-and-dot bubbles. Bubbles stay underwater (pop at the surface); water entry throws droplets above the surface, never bubbles; cracks stay clipped inside the clearing block's silhouette (drawn extent included); condensation stays inside the beaker silhouette (drawn extent included), mostly on the front glass over the water — small, faint and never overlapping there — and on the glass margins and the band above the waterline elsewhere; moonlight rays are background-only and run on their own clock
 - **Motion**: Springs and sine drift on drawn positions only; clears are crumble → glowing gas → rising bubbles
 - **Title screen**: Full-bleed plate, two-tier logo with waterline motif, plain text menu (no button frames), minimal explanatory text
