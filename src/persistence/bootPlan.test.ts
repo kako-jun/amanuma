@@ -62,6 +62,14 @@ describe('planBootRestore (Issue #133)', () => {
     expect(plan.continueFromUrl).toBe(false)
   })
 
+  it('BP-08: URL の paused 候補も pendingContinue になり、continueFromUrl が立つ (TC133-06)', () => {
+    const url = stateWithStatus('paused')
+    const plan = planBootRestore(url, null)
+    expect(plan.showTitle).toBe(true)
+    expect(plan.pendingContinue).toBe(url)
+    expect(plan.continueFromUrl).toBe(true)
+  })
+
   it('BP-07: 両候補とも終端なら pendingContinue は null', () => {
     const plan = planBootRestore(
       stateWithStatus('cleared'),

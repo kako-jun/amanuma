@@ -6,7 +6,12 @@
  * `attachInputs` 経由のコールバック発火だけは確認できる。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Graphics, Text, type FederatedPointerEvent } from 'pixi.js'
+import {
+  Graphics,
+  Rectangle,
+  Text,
+  type FederatedPointerEvent,
+} from 'pixi.js'
 import { TitleScene, type TitleAction } from './TitleScene'
 import { OptionsScene } from './OptionsScene'
 import { KeyboardManager } from '../input/KeyboardManager'
@@ -1058,5 +1063,262 @@ describe('TitleScene の「つづきから」行 (Issue #133)', () => {
     expect(continueText().visible).toBe(false)
     fire('c')
     expect(continued).toBe(0)
+  })
+})
+
+/**
+ * 「つづきから」の追加観点 (TC133, Issue #133)。
+ *
+ * T133-01〜06 (上記) が行の表示・基本発火・配置を固定しているのに対し、
+ * ここでは以下の観点を固定する:
+ * - つづきから発火が onSelect / onStartGame を巻き込まないこと (TC133-01)。
+ * - onContinue 未注入 (フォールバック構成) でも安全で、新規開始もしない
+ *   こと (TC133-02)。
+ * - つづきからが #108 の選択状態 (モード / 難易度) を乱さないこと
+ *   (TC133-03)。
+ * - 候補がある状態で通常開始 (シングル / 対戦) すると、候補ではなく
+ *   選択段で選んだラン設定で onStartGame が発火すること (TC133-04)。
+ * - 候補行がシングル / 対戦どちらの選択段でも隠れ、もどるで戻ること
+ *   (TC133-05、T133-05 はシングル段のみだった分の拡張)。
+ * - キーボード経路: 候補があっても Enter / 1 / 2 / 3 の意味は従来通りで、
+ *   C (大文字) だけがつづきからになること (TC133-09)。
+ * - 候補行の hitArea が隣接行と重ならないこと (TC133-11。中心 y 自体は
+ *   T133-04 が固定済み)。
+ */
+describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', () => {
+  let keyboard: KeyboardManager
+  const scenes: TitleScene[] = []
+  const unsubs: (() => void)[] = []
+
+  beforeEach(() => {
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+  })
+
+  afterEach(() => {
+    for (const u of unsubs.splice(0)) u()
+    keyboard.detach()
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  interface Recorder {
+    selected: TitleAction[]
+    started: { kind: string; mode: string; difficulty: string }[]
+    continued: number
+  }
+
+  function makeScene(
+    opts: { withStart?: boolean; withContinue?: boolean } = {}
+  ): { scene: TitleScene; rec: Recorder } {
+    const rec: Recorder = { selected: [], started: [], continued: 0 }
+    const scene = new TitleScene(
+      action => rec.selected.push(action),
+      null,
+      opts.withStart === false
+        ? null
+        : (kind, selection) =>
+            rec.started.push({
+              kind,
+              mode: selection.mode,
+              difficulty: selection.difficulty,
+            }),
+      opts.withContinue === false
+        ? null
+        : () => {
+            rec.continued++
+          }
+    )
+    scenes.push(scene)
+    unsubs.push(scene.attachInputs(keyboard))
+    return { scene, rec }
+  }
+
+  function fire(key: string): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    )
+  }
+
+  function textOf(scene: TitleScene, label: string): Text {
+    const t = scene.children.find(c => c instanceof Text && c.text === label)
+    if (!t) throw new Error(`メニュー行「${label}」が見つからない`)
+    return t as Text
+  }
+
+  function tap(scene: TitleScene, label: string): void {
+    textOf(scene, label).emit('pointertap', {} as FederatedPointerEvent)
+  }
+
+  const MODE_LABEL: Record<string, string> = {
+    puzzle: 'モード：お題',
+    timeAttack: 'モード：タイムアタック',
+    scoreAttack: 'モード：スコアアタック',
+  }
+  const DIFFICULTY_LABEL: Record<string, string> = {
+    easy: '難易度：やさしい',
+    normal: '難易度：ふつう',
+    hard: '難易度：むずかしい',
+  }
+
+  it('TC133-01: 「つづきから」のタップは onContinue をちょうど 1 回だけ発火し、onSelect / onStartGame は発火しない', () => {
+    const { scene, rec } = makeScene()
+    scene.setContinueAvailable(true)
+    tap(scene, 'つづきから')
+    expect(rec.continued).toBe(1)
+    expect(rec.selected).toEqual([])
+    expect(rec.started).toEqual([])
+    // つづきからは段遷移ではない: メイン段のまま。
+    expect(scene.getStage()).toBe('main')
+  })
+
+  it('TC133-02: onContinue 未注入 (onSelect のみ) でも候補行のタップ / C キーは例外なく、新規開始もしない', () => {
+    const { scene, rec } = makeScene({ withStart: false, withContinue: false })
+    scene.setContinueAvailable(true)
+    // 行自体は候補ありとして表示される (表示可否は setContinueAvailable のみで決まる)。
+    expect(textOf(scene, 'つづきから').visible).toBe(true)
+    expect(() => tap(scene, 'つづきから')).not.toThrow()
+    expect(() => fire('c')).not.toThrow()
+    // フォールバック先は無い: onSelect も呼ばれず、段もメインのまま。
+    expect(rec.selected).toEqual([])
+    expect(rec.started).toEqual([])
+    expect(scene.getStage()).toBe('main')
+    expect(scene.getContinueAvailable()).toBe(true)
+  })
+
+  it('TC133-03: つづきからを選んでも #108 の選択 (モード / 難易度) は変わらず、段はメインのまま', () => {
+    const { scene, rec } = makeScene()
+    scene.setContinueAvailable(true)
+    tap(scene, 'シングル')
+    tap(scene, MODE_LABEL[scene.getSelection().mode]) // → timeAttack
+    tap(scene, DIFFICULTY_LABEL[scene.getSelection().difficulty]) // → normal
+    tap(scene, DIFFICULTY_LABEL[scene.getSelection().difficulty]) // → hard
+    expect(scene.getSelection()).toEqual({
+      mode: 'timeAttack',
+      difficulty: 'hard',
+    })
+    tap(scene, 'もどる')
+    tap(scene, 'つづきから')
+    expect(rec.continued).toBe(1)
+    expect(scene.getSelection()).toEqual({
+      mode: 'timeAttack',
+      difficulty: 'hard',
+    })
+    expect(scene.getStage()).toBe('main')
+  })
+
+  it('TC133-04: 候補があっても通常開始は選択段のラン設定で発火し、候補は消費されない (シングル / 対戦)', () => {
+    const single = makeScene()
+    single.scene.setContinueAvailable(true)
+    tap(single.scene, 'シングル')
+    tap(single.scene, MODE_LABEL[single.scene.getSelection().mode])
+    tap(
+      single.scene,
+      DIFFICULTY_LABEL[single.scene.getSelection().difficulty]
+    )
+    tap(single.scene, 'はじめる')
+    expect(single.rec.started).toEqual([
+      { kind: 'single', mode: 'timeAttack', difficulty: 'normal' },
+    ])
+    expect(single.rec.continued).toBe(0)
+    expect(single.rec.selected).toEqual([])
+
+    const versus = makeScene()
+    versus.scene.setContinueAvailable(true)
+    tap(versus.scene, '対戦')
+    tap(versus.scene, 'はじめる')
+    expect(versus.rec.started).toEqual([
+      { kind: 'versus', mode: 'puzzle', difficulty: 'easy' },
+    ])
+    expect(versus.rec.continued).toBe(0)
+    expect(versus.rec.selected).toEqual([])
+  })
+
+  it('TC133-05: 候補行はシングル / 対戦どちらの選択段でも隠れ、「もどる」でメイン段に戻ると再び現れる', () => {
+    const { scene } = makeScene()
+    scene.setContinueAvailable(true)
+    expect(textOf(scene, 'つづきから').visible).toBe(true)
+
+    tap(scene, 'シングル')
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getPendingKind()).toBe('single')
+    expect(textOf(scene, 'つづきから').visible).toBe(false)
+    tap(scene, 'もどる')
+    expect(scene.getStage()).toBe('main')
+    expect(textOf(scene, 'つづきから').visible).toBe(true)
+
+    tap(scene, '対戦')
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getPendingKind()).toBe('versus')
+    expect(textOf(scene, 'つづきから').visible).toBe(false)
+    tap(scene, 'もどる')
+    expect(scene.getStage()).toBe('main')
+    expect(textOf(scene, 'つづきから').visible).toBe(true)
+  })
+
+  it('TC133-09: 候補があっても Enter / 1 / 2 / 3 は従来通りで、つづきからは C (大文字) のみ', () => {
+    const { scene, rec } = makeScene()
+    scene.setContinueAvailable(true)
+
+    // Enter はつづきからではなくシングルの選択段を開く。
+    fire('Enter')
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getPendingKind()).toBe('single')
+    expect(rec.continued).toBe(0)
+    fire('Escape')
+    expect(scene.getStage()).toBe('main')
+
+    fire('1')
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getPendingKind()).toBe('single')
+    expect(rec.continued).toBe(0)
+    fire('Escape')
+
+    fire('2')
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getPendingKind()).toBe('versus')
+    expect(rec.continued).toBe(0)
+    fire('Escape')
+
+    fire('3')
+    expect(rec.selected).toEqual(['options'])
+    expect(rec.continued).toBe(0)
+
+    // 大文字 C でも selectContinue として発火する。
+    fire('C')
+    expect(rec.continued).toBe(1)
+    expect(rec.started).toEqual([])
+  })
+
+  it('TC133-11: 候補行の hitArea は隣接行と重ならず、既存 4 行の配置も変わらない (landscape / portrait)', () => {
+    const { scene } = makeScene()
+    scene.setContinueAvailable(true)
+
+    // 行の当たり判定の全体 y 範囲 [上端, 下端) を返す。
+    const rangeOf = (label: string): [number, number] => {
+      const t = textOf(scene, label)
+      const ha = t.hitArea as Rectangle | null
+      if (!ha) throw new Error(`「${label}」の hitArea が未設定`)
+      return [t.y + ha.y, t.y + ha.y + ha.height]
+    }
+    const labels = ['つづきから', 'シングル', '対戦', '設定', '終了']
+
+    // landscape: 候補 [123,165)、シングル [165,207) — 接するが重ならない。
+    expect(rangeOf('つづきから')).toEqual([123, 165])
+    expect(rangeOf('シングル')).toEqual([165, 207])
+    const landRanges = labels.map(rangeOf)
+    for (let i = 1; i < landRanges.length; i++) {
+      expect(landRanges[i][0]).toBeGreaterThanOrEqual(landRanges[i - 1][1])
+    }
+
+    // portrait: 行ピッチ 46 でも同じ規則 (候補 [111,157)、シングル [157,203))。
+    scene.applyLayout(420, 740)
+    expect(rangeOf('つづきから')).toEqual([111, 157])
+    expect(rangeOf('シングル')).toEqual([157, 203])
+    const portRanges = labels.map(rangeOf)
+    for (let i = 1; i < portRanges.length; i++) {
+      expect(portRanges[i][0]).toBeGreaterThanOrEqual(portRanges[i - 1][1])
+    }
   })
 })
