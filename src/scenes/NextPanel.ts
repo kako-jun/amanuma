@@ -29,7 +29,12 @@
  * - 飛行の到達点は {@link NextPanel.setSpawnTarget} で注入される
  *   スポーン位置ポーズで、実物の fallingBlock が現れるセル位置・サイズと
  *   一致する。到達点は毎フレーム注入し直され、飛行中にプレイヤーが列を
- *   動かしても飛行は現在の列へ追随する。ただし BoardRenderer が落下
+ *   動かしても飛行は現在の列へ追随する。到達点が飛行中に変わったら、
+ *   飛行区間をリベースする (現在のポーズを新しい区間の始点にし、残り
+ *   時間で新しい到達点へ補間し直す) ため、ポーズが単一フレームで跳ぶ
+ *   ことはない (Issue #103 レビュー round 2 should-1)。落下ブロックが
+ *   飛行中にロックされた場合は PlayerBoard が {@link NextPanel.cancelFlight}
+ *   を呼び、飛行と描画抑止はその場で終わる (round 2 should-2)。ただし BoardRenderer が落下
  *   ブロックへ重ねる sin 横揺れ (±2.4px) は飛行側では再現しないため、
  *   引き継ぎ時にその分だけの横ずれは残る。飛行中は PlayerBoard が
  *   BoardRenderer 側の fallingBlock 描画を抑止し、飛行完了と同時に
@@ -47,8 +52,12 @@ import type { BlockValue } from '../types/GameState'
 import { BLOCK_COLORS, UI_TEXT_PRIMARY } from '../constants/colors'
 import { getGlassBlockTexture } from './effects/glassBlock'
 import {
+  NEXT_QUEUE_ANIMATION_MS,
   animationProgress,
+  clamp01,
+  easeOutCubic,
   enteringSecondPose,
+  interpolatePose,
   queueAdvancePoses,
   type PreviewPose,
 } from '../game/nextAnimation'
@@ -107,6 +116,14 @@ type AnimationKind = 'advance' | 'enterSecond'
 interface PanelAnimation {
   kind: AnimationKind
   elapsedMs: number
+  /**
+   * 飛行区間の始点ポーズ (advance のみ、Issue #103 レビュー round 2
+   * should-1)。飛行開始時は 1 つ目の定位置ポーズ。到達点が飛行中に
+   * 変わるたびに、その時点の飛行ポーズへリベースされる。
+   */
+  flyFrom?: PreviewPose
+  /** 飛行区間が始まった経過時間 [ms] (advance のみ)。リベースで更新される。 */
+  flySegmentStartMs?: number
 }
 
 export class NextPanel extends Container {
@@ -123,6 +140,12 @@ export class NextPanel extends Container {
    * 導出して注入する。未注入時は 1 つ目の定位置 (その場で消える飛行)。
    */
   private spawnPose: PreviewPose = { ...FIRST_POSE }
+  /**
+   * 飛行用プレビューへ最後に適用したポーズ (Issue #103 レビュー round 2
+   * should-1)。到達点のリターゲット時に、このポーズを新しい飛行区間の
+   * 始点としてリベースするために保持する。
+   */
+  private flyPose: PreviewPose = { ...FIRST_POSE }
 
   constructor() {
     super()
@@ -167,14 +190,46 @@ export class NextPanel extends Container {
    * 現在の列から導いた到達点を注入し直す: 空中フェーズ (2000ms) の間に
    * プレイヤーが列を動かしても、飛行 (300ms) は実際にブロックが居る列へ
    * 着地する (Issue #103 レビュー should-1)。
+   *
+   * 到達点が実際に変わった場合は飛行区間をリベースする (Issue #103
+   * レビュー round 2 should-1): 現在の飛行ポーズを新しい区間の始点とし、
+   * アニメーションの残り時間で新しい到達点へ補間し直す。これにより
+   * リターゲット前後でポーズは連続し、単一フレームの跳びは起きない。
+   * 昇格・入場の 2 ポーズは元のタイムラインのまま変わらない。同一ポーズの
+   * 再注入 (PlayerBoard の毎フレーム注入) ではリベースしない。
    */
   setSpawnTarget(pose: PreviewPose): void {
-    this.spawnPose = { ...pose }
+    const next = { ...pose }
+    if (
+      this.animation?.kind === 'advance' &&
+      (next.x !== this.spawnPose.x ||
+        next.y !== this.spawnPose.y ||
+        next.size !== this.spawnPose.size ||
+        next.alpha !== this.spawnPose.alpha)
+    ) {
+      this.animation.flyFrom = { ...this.flyPose }
+      this.animation.flySegmentStartMs = this.animation.elapsedMs
+    }
+    this.spawnPose = next
   }
 
   /** 旧 1 つ目の飛行が進行中か (PlayerBoard の描画抑止判定用)。 */
   isFlightActive(): boolean {
     return this.animation?.kind === 'advance'
+  }
+
+  /**
+   * 進行中の飛行だけを即座に終了し、両スロットを定位置へ戻す
+   * (Issue #103 レビュー round 2 should-2)。
+   *
+   * 落下ブロックが飛行中にロックされた (ハードドロップ等) 場合に
+   * PlayerBoard から呼ばれる。ロックされたブロックは確定セルとして
+   * 描かれるため、飛行プレビューが飛び続けると同じブロックが二重に
+   * 見えてしまう。飛行中でない場合 (静止・enterSecond) は何もしない。
+   */
+  cancelFlight(): void {
+    if (this.animation?.kind !== 'advance') return
+    this.finishAnimation()
   }
 
   /**
@@ -231,7 +286,12 @@ export class NextPanel extends Container {
       this.setTrioValue(this.fly, prev[0])
       this.setTrioValue(this.slot1, first)
       this.setTrioValue(this.slot2, second)
-      this.animation = { kind: 'advance', elapsedMs: 0 }
+      this.animation = {
+        kind: 'advance',
+        elapsedMs: 0,
+        flyFrom: { ...FIRST_POSE },
+        flySegmentStartMs: 0,
+      }
       this.applyAnimationPoses(0)
       return
     }
@@ -290,6 +350,7 @@ export class NextPanel extends Container {
   /** アニメーションなしで両プレビューを定位置へ置く。 */
   private placeStatic(first: BlockValue, second: BlockValue): void {
     this.animation = null
+    this.flyPose = { ...FIRST_POSE }
     this.setTrioValue(this.slot1, first)
     this.setTrioPose(this.slot1, FIRST_POSE)
     this.setTrioValue(this.slot2, second)
@@ -301,6 +362,7 @@ export class NextPanel extends Container {
   /** 進行中アニメーションを終端ポーズへ確定させる。 */
   private finishAnimation(): void {
     this.animation = null
+    this.flyPose = { ...FIRST_POSE }
     this.setTrioPose(this.slot1, FIRST_POSE)
     this.setTrioPose(this.slot2, SECOND_POSE)
     this.refreshTrioVisibility(this.fly, false)
@@ -311,15 +373,35 @@ export class NextPanel extends Container {
   private applyAnimationPoses(progress: number): void {
     if (!this.animation) return
     if (this.animation.kind === 'advance') {
+      // 昇格・入場は元のタイムライン (全体の進行率) のまま。
       const poses = queueAdvancePoses(
         progress,
         FIRST_POSE,
         SECOND_POSE,
         this.spawnPose
       )
+      // 飛行だけは区間ベースで計算する (Issue #103 レビュー round 2
+      // should-1): 区間の始点 (リベースで更新される) から現在の到達点へ、
+      // 残り時間に対する区間進行率を easeOutCubic して補間する。リベース
+      // が無ければ区間 = 全体となり、従来の queueAdvancePoses の飛行と
+      // 完全に一致する。
+      const segmentStartMs = this.animation.flySegmentStartMs ?? 0
+      const segmentDurationMs = NEXT_QUEUE_ANIMATION_MS - segmentStartMs
+      const segmentProgress =
+        segmentDurationMs <= 0
+          ? 1
+          : clamp01(
+              (this.animation.elapsedMs - segmentStartMs) / segmentDurationMs
+            )
+      const flying = interpolatePose(
+        this.animation.flyFrom ?? FIRST_POSE,
+        this.spawnPose,
+        easeOutCubic(segmentProgress)
+      )
+      this.flyPose = flying
       this.attachFly()
       this.refreshTrioVisibility(this.fly, true)
-      this.setTrioPose(this.fly, poses.flying)
+      this.setTrioPose(this.fly, flying)
       this.setTrioPose(this.slot1, poses.promoted)
       this.setTrioPose(this.slot2, poses.entering)
       return
