@@ -751,32 +751,52 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     const shortTitle = titleLayout(800, 600)
     expect(shortTitle.jpLabelY).toBe(-227)
     expect(shortTitle.jpLabelY - titleLayout(800, 650).jpLabelY).toBe(25)
-    expect(shortTitle.jpLabelY - titleLayout(800, 650).jpLabelY).toBeGreaterThan(0)
+    expect(
+      shortTitle.jpLabelY - titleLayout(800, 650).jpLabelY
+    ).toBeGreaterThan(0)
     const shortOptions = optionsLayout(800, 600)
     expect(shortOptions.headingY).toBe(-85)
     expect(shortOptions.headingY - optionsLayout(800, 650).headingY).toBe(25)
   })
 
   it('TC-99-L-04: 配置は viewW に依存しない — 幅だけ変えても viewW 以外の全フィールドが一致し、viewW / viewH は引数をそのまま返す (Issue #99)', () => {
-    const { viewW: _w1, ...titleWide } = titleLayout(1000, 650)
-    const { viewW: _w2, ...titleBase } = titleLayout(800, 650)
-    expect(titleWide).toEqual(titleBase)
-    const { viewW: _w3, ...titleNarrow } = titleLayout(300, 740)
-    const { viewW: _w4, ...titlePortrait } = titleLayout(420, 740)
-    expect(titleNarrow).toEqual(titlePortrait)
-
-    const { viewW: _w5, ...optionsWide } = optionsLayout(1000, 650)
-    const { viewW: _w6, ...optionsBase } = optionsLayout(800, 650)
-    expect(optionsWide).toEqual(optionsBase)
-    const { viewW: _w7, ...optionsNarrow } = optionsLayout(300, 740)
-    const { viewW: _w8, ...optionsPortrait } = optionsLayout(420, 740)
-    expect(optionsNarrow).toEqual(optionsPortrait)
+    // viewW を除いた浅いコピーを作り、残りの全フィールドを比較する。
+    const withoutViewW = <L extends { viewW: number }>(
+      layout: L
+    ): Omit<L, 'viewW'> => {
+      const copy: Partial<L> = { ...layout }
+      delete copy.viewW
+      return copy as Omit<L, 'viewW'>
+    }
+    expect(withoutViewW(titleLayout(1000, 650))).toEqual(
+      withoutViewW(titleLayout(800, 650))
+    )
+    expect(withoutViewW(titleLayout(300, 740))).toEqual(
+      withoutViewW(titleLayout(420, 740))
+    )
+    expect(withoutViewW(optionsLayout(1000, 650))).toEqual(
+      withoutViewW(optionsLayout(800, 650))
+    )
+    expect(withoutViewW(optionsLayout(300, 740))).toEqual(
+      withoutViewW(optionsLayout(420, 740))
+    )
 
     // 非標準寸法でも viewW / viewH は引数のエコーである。
-    expect([titleLayout(1000, 650).viewW, titleLayout(1000, 650).viewH]).toEqual([1000, 650])
-    expect([titleLayout(300, 740).viewW, titleLayout(300, 740).viewH]).toEqual([300, 740])
-    expect([optionsLayout(1000, 650).viewW, optionsLayout(1000, 650).viewH]).toEqual([1000, 650])
-    expect([optionsLayout(300, 740).viewW, optionsLayout(300, 740).viewH]).toEqual([300, 740])
+    expect([
+      titleLayout(1000, 650).viewW,
+      titleLayout(1000, 650).viewH,
+    ]).toEqual([1000, 650])
+    expect([titleLayout(300, 740).viewW, titleLayout(300, 740).viewH]).toEqual([
+      300, 740,
+    ])
+    expect([
+      optionsLayout(1000, 650).viewW,
+      optionsLayout(1000, 650).viewH,
+    ]).toEqual([1000, 650])
+    expect([
+      optionsLayout(300, 740).viewW,
+      optionsLayout(300, 740).viewH,
+    ]).toEqual([300, 740])
   })
 
   it('TC-99-L-05: ヒーロー由来フィールドは非標準寸法でも同構図の標準値と一致する (Issue #99)', () => {
@@ -831,8 +851,11 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     expect(optionsLayout(800, 651).backRowY).toBe(63.5)
   })
 
-  it('TC-99-M-01: ゲート済み寸法の合成固定 — 縦長ウィンドウでは title / options が {420, 740}、versus は {800, 650}、横長・正方形では全シーン {800, 650} (Issue #99)', () => {
-    // main.ts の refreshLayout がシーンへ渡す寸法の合成 (mode 判定 → 論理サイズ)。
+  it('TC-99-M-01: ゲート合成値の固定 — layoutModeForScene + viewSizeForMode の合成で、縦長ウィンドウでは title / options が {420, 740}、versus は {800, 650}、横長・正方形では全シーン {800, 650}、合成寸法の mode はゲート結果と一致する (Issue #99)', () => {
+    // このテストが固定するのは layoutModeForScene → viewSizeForMode の
+    // 合成値と、合成寸法を layout 関数へ渡したときの mode 一貫性まで。
+    // main.ts の refreshLayout がこの合成を実際に使っているか (配線自体) は
+    // このテストでは検証しておらず、コード読みで確認している。
     expect(viewSizeForMode(layoutModeForScene(400, 800, 'title'))).toEqual({
       width: 420,
       height: 740,

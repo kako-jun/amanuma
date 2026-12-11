@@ -694,7 +694,7 @@ describe('OptionsScene', () => {
       expect(backArea.contains(0, 95 - 48)).toBe(false) // 下端 (全体 y=95) は含まない
     })
 
-    it('TC-85-O-15: 同モード (portrait) の連続適用は冪等で、再描画が累積しない', () => {
+    it('TC-85-O-15: applyLayout(420, 740) の連続適用は冪等で、再描画が累積しない', () => {
       const { scene } = makeScene({ soundManager: new SoundManager() })
       scene.applyLayout(420, 740)
       const o = internals(scene)

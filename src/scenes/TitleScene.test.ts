@@ -296,7 +296,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     })
   })
 
-  it('TC-85-T-14: 同モード (portrait) の連続適用は冪等で、要素の二重追加もない', () => {
+  it('TC-85-T-14: applyLayout(420, 740) の連続適用は冪等で、要素の二重追加もない', () => {
     const s = makeScene()
     s.applyLayout(420, 740)
     const { entries, bubbles } = internals(s)
@@ -322,7 +322,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     expect(underlineLineY(s)).toBeCloseTo(272 + 17, 5)
   })
 
-  it('TC-85-T-16: env / hero テクスチャ null 環境で applyLayout(portrait) が例外なく完了する', () => {
+  it('TC-85-T-16: env / hero テクスチャ null 環境で applyLayout(420, 740) が例外なく完了する', () => {
     const s = makeScene()
     // テスト環境では plates のテクスチャは未生成 (前提条件の明示)。
     expect(internals(s).envSprite).toBeNull()
@@ -348,7 +348,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     }
   })
 
-  it('TC-85-T-18: 生成直後に applyLayout(portrait) を 1 回呼ぶだけで portrait 配置になる', () => {
+  it('TC-85-T-18: 生成直後に applyLayout(420, 740) を 1 回呼ぶだけで portrait 配置になる', () => {
     const s = makeScene()
     s.applyLayout(420, 740)
     const { entries } = internals(s)

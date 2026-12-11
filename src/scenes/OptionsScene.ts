@@ -150,7 +150,7 @@ export class OptionsScene extends Container {
 
     // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
     // main.ts が applyLayout() を呼ぶ。
-    this.applyLayout(VIEW_W, VIEW_H)
+    this.applyLayout(layout.viewW, layout.viewH)
 
     // MuteButton 等の外部からの切替にも表示を追随させる。
     this.unsubMute = this.soundManager
