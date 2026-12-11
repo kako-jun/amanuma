@@ -453,14 +453,14 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 - 左右判定は上下位置によらず、そのエリアのコンテナ中心 (`centerPx`) を基準にする (Issue #144)。上下ゾーンは列ストリップ内 (`startPx <= x <= endPx`) のみに存在し、ストリップ外のタップはブロックより上 / 下でも左右移動になる (斜めタップでの上下誤爆防止)。
 - 横スワイプ・スワイプ未満の微動はタップ扱いに倒れ、開始位置で上表の分類を行う。
-- 2 本目以降のポインタは無視 (`active` で 1 本のみ追跡)。`pointercancel` で追跡解除。Issue #105 以降は window の `blur` と `detach()` でも追跡を打ち切り、長押し中なら先に `dropEnd` を発火する (加速が付いたまま残らないようにするため)。
+- ポインタは pointerId ごとに全て独立に追跡する。同じテリトリーの 2 本目が押されると、その 2 本は単独分類をやめてひねり判定へ移り、3 本目以降は同じテリトリー内では分類が抑止される。別のテリトリーのポインタは互いに影響せず、それぞれ独立に分類される (対戦の同時タップは両方とも発火する)。`pointercancel` でそのポインタの追跡を解除する。Issue #105 以降は window の `blur` と `detach()` でも全ポインタの追跡を打ち切り、長押し中なら先に `dropEnd` を発火する (加速が付いたまま残らないようにするため)。
 - スワイプ閾値は `TouchManagerOptions.swipeThresholdPx` で差し替え可能 (既定 50px)。長押し開始までの時間は `TouchManagerOptions.dropHoldDelayMs` で差し替え可能 (既定 100ms、Issue #105)。
 
 #### タップ基準 provider (`TapSplitProvider`)
 
 `TouchManager.setTapSplitProvider(provider, territoryCount?)` で、エリアごとの分類基準 (canvas CSS px 座標系の `TapSplitInfo { areas: [{ rect: TapStripRect | null, centerPx }] }`) を返す provider を差し込める。コマンドはエリア番号付きで通知される (`TouchCommandHandler(cmd, areaIndex)`)。provider は `pointerup` のたびに評価される (Issue #105 以降は長押し判定のタイマー満了時にも評価されうる。pointerdown では呼ばない)。
 
-- 画面半分ルールへのフォールバックは provider が全く設定されていない場合 (と provider が例外を投げた場合) だけである (x < canvas 幅 / 2 → `left`、それ以外 → `right`。中央ちょうどは右扱い)。落下ブロックが無いエリアは rect: null で返され、左右判定はそのエリアのコンテナ中心でそのまま行う。provider は任意の拡張であり、その失敗で基本入力である左右移動を失わせないための設計。
+- 画面半分ルールへのフォールバックは、provider 全体が使えない場合 (provider が全く設定されていない / provider が null を返した / provider が例外を投げた) と、そのポインタのエリアが info に無い・利用不可 (`centerPx: null`) の場合に、そのポインタについてだけ行われる (x < canvas 幅 / 2 → `left`、それ以外 → `right`。中央ちょうどは右扱い)。他エリアの基準を借りることはない。落下ブロックが無いエリアは rect: null で返され、左右判定はそのエリアのコンテナ中心でそのまま行う。対戦では片方の盤面サイズが未確定でも、そのエリアだけが利用不可になり健全な側の分類は維持される。provider は任意の拡張であり、その失敗で基本入力である左右移動を失わせないための設計。
 - 配線は `main.ts` の `setActiveScene` が担う: シングルでは `gameScene.board` (エリア 1 件)、対戦では `versusScene.p1` / `p2` 両方 (エリア 2 件 + テリトリー数 2) の落下ブロックとコンテナ中心を参照する closure を設定し、タイトル / リザルトでは `null` を渡して解除する。closure は `layoutMode` / `viewW` 等の可変変数を参照するため、リサイズやレイアウトモード変更に自動で追従する。
 - テリトリー (対戦, Issue #144): テリトリー数 2 のとき、画面中心 (canvas CSS 幅 / 2) が境界になり、pointerdown 位置で各ポインタのテリトリー (0 = P1 / 1 = P2) が固定される。各ポインタは独立に追跡・分類され (長押しもポインタ単位)、コマンドのエリア番号で `VersusScene` が対応プレイヤーへ振り分ける。ひねり (#110) の組はテリトリー単位で作り、別テリトリーの指同士は組にならず互いの分類も抑止しない。シングル (テリトリー数 1) では全ポインタがエリア 0 で従来通りの挙動になる。
 - 矩形の算出は `src/scenes/layout.ts` の純粋関数 `fallingBlockTapRect` が担う: 盤面原点 + 列・行 × `CELL_SIZE` でビュー座標の矩形を求め、canvas CSS サイズ / ビューサイズの比でスケールする。空中フェーズでは row が `SPAWN_ROW` (-2) のため `topPx` は負値になりうる (盤面より上空の矩形として正しい)。
