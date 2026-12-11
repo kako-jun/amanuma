@@ -35,9 +35,10 @@ import {
 } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
 import {
+  VIEW_H,
+  VIEW_W,
   coverScaleForView,
   titleLayout,
-  type LayoutMode,
   type TitleLayout,
 } from './layout'
 
@@ -95,7 +96,7 @@ export class TitleScene extends Container {
   private readonly bubbles: AmbientBubble[] = []
   private readonly underline: Graphics
   /** 現在適用中のレイアウト (配置は layout.ts の純粋関数で決まる)。 */
-  private layout: TitleLayout = titleLayout('landscape')
+  private layout: TitleLayout = titleLayout(VIEW_W, VIEW_H)
   private envSprite: Sprite | null = null
   private grade: Graphics | null = null
   private hero: Sprite | null = null
@@ -230,22 +231,23 @@ export class TitleScene extends Container {
 
     // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
     // main.ts が applyLayout() を呼ぶ。
-    this.applyLayout(layout.mode)
+    this.applyLayout(layout.viewW, layout.viewH)
 
     this.eventMode = 'static'
     this.cursor = 'default'
   }
 
   /**
-   * レイアウトモードに応じた配置を適用する (Issue #85)。
+   * ビュー寸法に応じた配置を適用する (Issue #85、Issue #99 で
+   * モード渡しから寸法渡しへ移行)。
    *
    * 配置の数値は layout.ts の `titleLayout` (純粋関数) が決め、
    * ここは表示オブジェクトへ反映するだけ。状態は持たない:
    * 泡は旧範囲に対する相対位置を保って新範囲へ写し直す。
    */
-  applyLayout(mode: LayoutMode): void {
+  applyLayout(viewW: number, viewH: number): void {
     const prev = this.layout
-    const layout = titleLayout(mode)
+    const layout = titleLayout(viewW, viewH)
     this.layout = layout
 
     if (this.envSprite) {

@@ -330,14 +330,19 @@ async function bootstrap(): Promise<void> {
 
     placeSingleBoard()
     // タイトル / 設定はシーンごとに独立にレイアウトが決まる (Issue #85):
-    // アクティブでない間も自シーンのモードで配置し直しておくことで、
-    // 遷移した瞬間に正しい構図で表示される。
-    titleScene.applyLayout(
+    // アクティブでない間も自シーンのゲーティングで決まるビュー寸法で
+    // 配置し直しておくことで、遷移した瞬間に正しい構図で表示される。
+    // Issue #99 でモード渡しから寸法渡し (全面表示＋オーバーレイ単一
+    // 機構) へ移行した: ゲーティング (layoutModeForScene) で自シーンの
+    // モードを求め、そのモードのビュー寸法を applyLayout へ渡す。
+    const titleViewSize = viewSizeForMode(
       layoutModeForScene(window.innerWidth, window.innerHeight, 'title')
     )
-    optionsScene.applyLayout(
+    titleScene.applyLayout(titleViewSize.width, titleViewSize.height)
+    const optionsViewSize = viewSizeForMode(
       layoutModeForScene(window.innerWidth, window.innerHeight, 'options')
     )
+    optionsScene.applyLayout(optionsViewSize.width, optionsViewSize.height)
     // リザルトもシーン自身のゲーティングで再配置する (Issue #97)。
     // ResultScene は showResult のたびに作り直されるため、存在する
     // ときだけ適用する (遷移直後は setActiveScene 経由の本関数で
