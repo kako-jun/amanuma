@@ -730,4 +730,40 @@ describe('分類の後方互換と検証の厳密さ (Issue #53)', () => {
     expect(shortRow.ok).toBe(false)
     if (!shortRow.ok) expect(shortRow.error).toContain('has length 4')
   })
+
+  it('D28: toJSON / toString が両方 throw する敵対的な分類値でも throw せず ok: false になる', () => {
+    const hostile = {
+      toJSON() {
+        throw new Error('toJSON throws')
+      },
+      toString() {
+        throw new Error('toString throws')
+      },
+    }
+    let diffResult: ReturnType<typeof buildGameStateFromPuzzle> | undefined
+    expect(() => {
+      diffResult = buildGameStateFromPuzzle(
+        makePuzzle({
+          difficulty: hostile as unknown as PuzzleDefinition['difficulty'],
+        })
+      )
+    }).not.toThrow()
+    expect(diffResult?.ok).toBe(false)
+    if (diffResult && !diffResult.ok) {
+      expect(diffResult.error).toContain('(unprintable value)')
+    }
+
+    let modeResult: ReturnType<typeof buildGameStateFromPuzzle> | undefined
+    expect(() => {
+      modeResult = buildGameStateFromPuzzle(
+        makePuzzle({
+          mode: hostile as unknown as PuzzleDefinition['mode'],
+        })
+      )
+    }).not.toThrow()
+    expect(modeResult?.ok).toBe(false)
+    if (modeResult && !modeResult.ok) {
+      expect(modeResult.error).toContain('(unprintable value)')
+    }
+  })
 })

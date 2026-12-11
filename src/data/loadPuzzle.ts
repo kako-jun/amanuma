@@ -59,6 +59,26 @@ function parseCellChar(ch: string): BoardCell | undefined {
 }
 
 /**
+ * 分類値 (difficulty / mode) をエラーメッセージ用に描画する。
+ * 文字列はそのまま (従来のメッセージ形式を維持)、それ以外は
+ * `JSON.stringify` で描画し (`['easy']` が `easy` と紛れないように)、
+ * stringify が undefined を返す場合 (undefined / 関数 / シンボル等) は
+ * `String(...)` にフォールバックする。
+ */
+function formatClassificationValue(value: unknown): string {
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value) ?? String(value)
+  } catch {
+    try {
+      return String(value)
+    } catch {
+      return '(unprintable value)'
+    }
+  }
+}
+
+/**
  * お題定義から GameState を構築する。
  *
  * 検証内容:
@@ -73,22 +93,6 @@ function parseCellChar(ch: string): BoardCell | undefined {
  *
  * 不正な場合は `{ ok: false, error }` を返す (throw しない)。
  */
-/**
- * 分類値 (difficulty / mode) をエラーメッセージ用に描画する。
- * 文字列はそのまま (従来のメッセージ形式を維持)、それ以外は
- * `JSON.stringify` で描画し (`['easy']` が `easy` と紛れないように)、
- * stringify が undefined を返す場合 (undefined / 関数 / シンボル等) は
- * `String(...)` にフォールバックする。
- */
-function formatClassificationValue(value: unknown): string {
-  if (typeof value === 'string') return value
-  try {
-    return JSON.stringify(value) ?? String(value)
-  } catch {
-    return String(value)
-  }
-}
-
 export function buildGameStateFromPuzzle(
   puzzle: PuzzleDefinition
 ): PuzzleLoadResult {
