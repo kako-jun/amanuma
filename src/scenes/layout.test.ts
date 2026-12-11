@@ -1299,4 +1299,89 @@ describe('layout: 戻るボタン (Issue #134)', () => {
     expect(pos.x).toBeLessThan(portrait.boardX)
     expect(pos.y).toBeLessThan(portrait.boardY)
   })
+
+  /** 矩形同士が面積を持って重なるか (辺の接触は重なりに数えない)。 */
+  function rectsIntersect(
+    a: { x: number; y: number; w: number; h: number },
+    b: { x: number; y: number; w: number; h: number }
+  ): boolean {
+    return (
+      a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    )
+  }
+
+  /** 戻るボタンのタップ判定矩形 (ビュー左上原点)。 */
+  function backButtonRect(): { x: number; y: number; w: number; h: number } {
+    const pos = backButtonPosition()
+    return {
+      x: pos.x,
+      y: pos.y,
+      w: BACK_BUTTON_HIT_WIDTH_PX,
+      h: BACK_BUTTON_ROW_HEIGHT_PX,
+    }
+  }
+
+  it('BB134-04: タップ判定矩形 (110×46) は横長 / 縦長どちらのビューにも収まる', () => {
+    const rect = backButtonRect()
+    for (const [viewW, viewH] of [
+      [VIEW_W, VIEW_H],
+      [PORTRAIT_VIEW_W, PORTRAIT_VIEW_H],
+    ]) {
+      expect(rect.x).toBeGreaterThanOrEqual(0)
+      expect(rect.y).toBeGreaterThanOrEqual(0)
+      expect(rect.x + rect.w).toBeLessThanOrEqual(viewW)
+      expect(rect.y + rect.h).toBeLessThanOrEqual(viewH)
+    }
+  })
+
+  it('BB134-05: 対戦のニキシー表示 (P1 / 共有時間) とシングルのスコア表示に重ならない', () => {
+    const button = backButtonRect()
+    // 対戦: P1 スコアユニットと共有経過時間ユニット (versusNixieLayout)。
+    const versus = versusNixieLayout(BOARD_W, BOARD_H)
+    const p1Unit = {
+      x: versus.p1Score.x,
+      y: versus.p1Score.y,
+      w: versus.scoreUnitWidth,
+      h: versus.scoreUnitHeight,
+    }
+    const timeUnit = {
+      x: versus.time.x,
+      y: versus.time.y,
+      w: versus.timeUnitWidth,
+      h: versus.timeUnitHeight,
+    }
+    expect(rectsIntersect(button, p1Unit)).toBe(false)
+    expect(rectsIntersect(button, timeUnit)).toBe(false)
+    // シングル: スコア表示は右上アンカー (右端 = viewW - 48、上端 = 8) で、
+    // 寸法は full ユニットの自然寸法に帯フィットスケールを掛けたもの
+    // (GameScene.layoutScoreDisplay と同じ導出。full は最も幅広の
+    // モードで左端が最もボタンへ近づくため、この形で重ななければ
+    // 幅の狭い time モードでも重ならない)。
+    for (const mode of ['landscape', 'portrait'] as const) {
+      const layout = singleLayout(mode, BOARD_W, BOARD_H)
+      const unit = nixieUnitLayout(1, 'full')
+      const fit = scoreDisplayFitScale(
+        unit.height,
+        layout.boardY - SCORE_TOP_PX
+      )
+      const scoreRect = {
+        x: layout.viewW - SCORE_RIGHT_CLEARANCE_PX - unit.width * fit,
+        y: SCORE_TOP_PX,
+        w: unit.width * fit,
+        h: unit.height * fit,
+      }
+      expect(rectsIntersect(button, scoreRect)).toBe(false)
+    }
+  })
+
+  it('BB134-06: backButtonPosition は毎回新しい {x:8, y:8} を返し、破壊しても影響しない', () => {
+    const first = backButtonPosition()
+    const second = backButtonPosition()
+    expect(first).toEqual({ x: 8, y: 8 })
+    expect(second).toEqual({ x: 8, y: 8 })
+    expect(first).not.toBe(second)
+    first.x = 999
+    first.y = 999
+    expect(backButtonPosition()).toEqual({ x: 8, y: 8 })
+  })
 })

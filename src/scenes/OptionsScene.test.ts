@@ -240,6 +240,17 @@ describe('OptionsScene', () => {
     expect(soundRow(scene).text).toBe('サウンド OFF')
   })
 
+  it('BB134-O01: 生成後に toggleMute でミュートした SoundManager でも初期ラベルが「サウンド OFF」', () => {
+    // TC-O-11 はコンストラクタ指定、本ケースは実行時の切替経路
+    // (M キー等で生成後にミュートされた状態) から入る場合を固定する。
+    const sm = new SoundManager()
+    sm.toggleMute()
+    const { scene } = makeScene({ soundManager: sm })
+
+    expect(sm.isMuted()).toBe(true)
+    expect(soundRow(scene).text).toBe('サウンド OFF')
+  })
+
   it('TC-O-20: サウンド行の二重タップで偶数回反転し ON に戻る', () => {
     const sm = new SoundManager()
     const { scene } = makeScene({ soundManager: sm })

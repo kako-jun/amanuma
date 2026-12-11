@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Graphics, Rectangle, Text, type FederatedPointerEvent } from 'pixi.js'
 import { BackButton } from './BackButton'
 import { BACK_BUTTON_HIT_WIDTH_PX, BACK_BUTTON_ROW_HEIGHT_PX } from './layout'
+import { UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 
 describe('BackButton (Issue #134)', () => {
   const buttons: BackButton[] = []
@@ -65,5 +66,89 @@ describe('BackButton (Issue #134)', () => {
     expect(underline.alpha).toBeCloseTo(0.85)
     label.emit('pointerout', {} as FederatedPointerEvent)
     expect(underline.alpha).toBe(0)
+  })
+
+  it('BB134-T04: 子はラベル Text と下線 Graphics の 2 つだけ、下線は初期 alpha 0', () => {
+    const { button } = makeButton()
+    expect(button.children).toHaveLength(2)
+    expect(button.children[0]).toBeInstanceOf(Text)
+    expect(button.children[1]).toBeInstanceOf(Graphics)
+    expect(underlineOf(button).alpha).toBe(0)
+  })
+
+  it('BB134-T05: ラベルのスタイルは Inter 20px / weight 600 / letterSpacing 6 / UI_TEXT_PRIMARY', () => {
+    const { button } = makeButton()
+    const style = labelOf(button).style
+    expect(style.fontFamily).toContain('Inter')
+    expect(style.fontSize).toBe(20)
+    expect(style.fontWeight).toBe('600')
+    expect(style.letterSpacing).toBe(6)
+    expect(style.fill).toBe(UI_TEXT_PRIMARY)
+  })
+
+  it('BB134-T06: hitArea は (0, -23) 起点、ラベルは anchor (0, 0.5) で (3, 23)', () => {
+    const { button } = makeButton()
+    const label = labelOf(button)
+    const hit = label.hitArea as Rectangle | null
+    expect(hit?.x).toBe(0)
+    expect(hit?.y).toBe(-BACK_BUTTON_ROW_HEIGHT_PX / 2)
+    expect(label.anchor.x).toBe(0)
+    expect(label.anchor.y).toBe(0.5)
+    expect(label.x).toBe(3)
+    expect(label.y).toBe(BACK_BUTTON_ROW_HEIGHT_PX / 2)
+  })
+
+  it('BB134-T07: 2 回タップすれば onTap は 2 回呼ばれる (デバウンス / ラッチなし)', () => {
+    const { button, onTap } = makeButton()
+    const label = labelOf(button)
+    label.emit('pointertap', {} as FederatedPointerEvent)
+    label.emit('pointertap', {} as FederatedPointerEvent)
+    expect(onTap).toHaveBeenCalledTimes(2)
+  })
+
+  it('BB134-T08: タップを受けるのはラベルだけ (下線は素通り)', () => {
+    const { button, onTap } = makeButton()
+    const label = labelOf(button)
+    const underline = underlineOf(button)
+    expect(label.eventMode).toBe('static')
+    expect(label.cursor).toBe('pointer')
+    expect(underline.listenerCount('pointertap')).toBe(0)
+    underline.emit('pointertap', {} as FederatedPointerEvent)
+    expect(onTap).not.toHaveBeenCalled()
+  })
+
+  it('BB134-T09: hover でラベルがシアングローになり、離れると基本スタイルに戻る', () => {
+    const { button } = makeButton()
+    const label = labelOf(button)
+    expect(label.style.fill).toBe(UI_TEXT_PRIMARY)
+    expect(label.style.dropShadow).toBeNull()
+    label.emit('pointerover', {} as FederatedPointerEvent)
+    expect(label.style.fill).toBe(0xd9fbff)
+    const shadow = label.style.dropShadow as { color?: unknown } | null
+    expect(shadow).not.toBeNull()
+    expect(shadow?.color).toBe(UI_SECONDARY)
+    label.emit('pointerout', {} as FederatedPointerEvent)
+    expect(label.style.fill).toBe(UI_TEXT_PRIMARY)
+    expect(label.style.dropShadow).toBeNull()
+  })
+
+  it('BB134-T10: hover 中のタップ後、離れるとスタイルと下線は初期状態に戻る', () => {
+    const { button, onTap } = makeButton()
+    const label = labelOf(button)
+    const underline = underlineOf(button)
+    label.emit('pointerover', {} as FederatedPointerEvent)
+    label.emit('pointertap', {} as FederatedPointerEvent)
+    label.emit('pointerout', {} as FederatedPointerEvent)
+    expect(onTap).toHaveBeenCalledTimes(1)
+    expect(label.style.fill).toBe(UI_TEXT_PRIMARY)
+    expect(label.style.dropShadow).toBeNull()
+    expect(underline.alpha).toBe(0)
+  })
+
+  it('BB134-T11: 生成と destroy では onTap は呼ばれず、destroy は例外なく完了する', () => {
+    const { button, onTap } = makeButton()
+    expect(onTap).not.toHaveBeenCalled()
+    expect(() => button.destroy()).not.toThrow()
+    expect(onTap).not.toHaveBeenCalled()
   })
 })
