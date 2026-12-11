@@ -954,3 +954,9 @@ ShaderFilter / displacement のような重い処理は本 Issue では使わず
 `index.html` の `.footer-meta` (fixed・最下部・`pointer-events:none`) を `src/lib/visit-counter.ts` が埋める。canvas は viewport 高さいっぱいに広がるためレイアウトに参加させず重ねる。設定 (Nostalgic ID・本番ホスト名) は `VISIT_COUNTER_CONFIG` に集約。ビルド日は `build-date.ts` (JST) を `vite.config.ts` の `define` (`__BUILD_DATE__`) で注入。CSP は未設定のため connect-src 追加は不要。
 
 フッターはタイトル画面でのみ表示する (#132)。表示切り替えはシーン遷移の一本道 `src/main.ts` の `setActiveScene(key)` に集約し、そこで `visit-counter.ts` の純粋関数 `isFooterVisibleForScene(key)` (`'title'` のときだけ true) と適用関数 `setFooterMetaVisible(...)` を呼んで `.footer-meta` 要素の `hidden` プロパティを切り替える。`.footer-meta` は `display: flex` のため、`src/index.css` に `.footer-meta[hidden] { display: none; }` を明示しないと `hidden` が負ける。このフッター全体の表示状態は、カウンタ span (`#visit-counter`) 自身の `hidden` (取得完了まで隠す・取得失敗時は非表示のまま) とは独立で、互いに触らない。カウンタの取得・表示の挙動 (#66) 自体は不変。
+
+## ゲーム盤面コンテナの可視制御 (Issue #146)
+
+シングル盤面 (`GameScene.board`) は SceneManager の world に直接載り、対戦の表示器 3 つ (各プレイヤーのスコア + 共有の経過時間) と両盤面は `VersusScene` コンテナの子である。これらの可視切り替えはフッター (#132)・戻るボタン (#134) と同じく `setActiveScene(key)` に集約し、`gameScene.board.visible = key === 'single'` / `versusScene.visible = key === 'versus'` で、対応するゲーム画面がアクティブな間だけ表示する。
+
+背景: 修正前は盤面コンテナの visible を制御する仕組みが無く、ゲーム未開始 (起動直後) の盤面は `placeSingleBoard` が盤面サイズ 0 で早期 return するため world 原点 (0, 0) に残り、タイトル画面のカメラ (world 原点を画面左上に写す) に盤面の子のニキシー管スコア表示だけが入り込んで、タイトルロゴの左に見えていた。表示器だけを隠す対症はせず、盤面コンテナ自体を隠すのが本筋である。配置系 (`placeSingleBoard` / `refreshLayout`) は visible を触らないため、リサイズ・再配置で隠れた盤面が非ゲーム画面に蘇ることはない。再現は `src/scenes/titleScoreLeak146.test.ts` (最小版) に固定した。
