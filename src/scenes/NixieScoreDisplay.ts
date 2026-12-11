@@ -42,6 +42,7 @@ import {
   getNixieDigitTextures,
   getNixiePlusTexture,
 } from '../assets/nixie'
+import { scoreDisplayFitScale } from './layout'
 import { UI_TEXT_PRIMARY } from '../constants/colors'
 
 /** 表示に使うテクスチャ一式 (テスト時の差し替え用に注入可能にする)。 */
@@ -174,6 +175,13 @@ export class NixieScoreDisplay extends Container {
   private readonly mode: NixieDisplayMode
   private readonly layout: NixieUnitLayout
   private readonly textures: NixieTextureSet
+  /**
+   * 帯フィット用の追加スケール (既定 1、{@link fitToBandHeight} で設定)。
+   * コンストラクタの `scale` (レイアウト寸法そのもの) とは別に、描画側へ
+   * 一様に掛ける係数で、`unitWidth` / `unitHeight` はこれを掛けた
+   * 実効寸法を返す。
+   */
+  private fitScale = 1
   /** アートワーク表示か plain text フォールバックか。 */
   readonly renderMode: 'artwork' | 'fallback'
 
@@ -336,14 +344,28 @@ export class NixieScoreDisplay extends Container {
     this.refreshDeltaRow()
   }
 
-  /** ユニット幅 [px]。 */
-  get unitWidth(): number {
-    return this.layout.width
+  /**
+   * 縦の帯 `bandHeightPx` にユニットが収まるよう追加スケールを
+   * 設定する (シングルプレイ配置専用、Issue #109)。
+   *
+   * 係数は自然高さ (レイアウト寸法) から毎回導出するため、帯の
+   * 異なる配置へ繰り返し呼んでも冪等で、帯が広ければ 1 (等倍) に
+   * 戻る。対戦の表示器は固定スケールで構築され、本メソッドは
+   * 呼ばれない。
+   */
+  fitToBandHeight(bandHeightPx: number): void {
+    this.fitScale = scoreDisplayFitScale(this.layout.height, bandHeightPx)
+    this.scale.set(this.fitScale)
   }
 
-  /** ユニット高さ [px]。 */
+  /** ユニット幅 [px] (帯フィット適用後の実効寸法)。 */
+  get unitWidth(): number {
+    return this.layout.width * this.fitScale
+  }
+
+  /** ユニット高さ [px] (帯フィット適用後の実効寸法)。 */
   get unitHeight(): number {
-    return this.layout.height
+    return this.layout.height * this.fitScale
   }
 
   /** 現在表示しているスコアの数字文字列 (テスト・観測用)。 */

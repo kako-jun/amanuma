@@ -29,6 +29,7 @@ import {
   scoreDisplayAnchor,
   singleLayout,
 } from './layout'
+import { nixieUnitLayout } from '../game/scoreDisplay'
 import { SPAWN_ROW } from '../game/spawn'
 import { createInitialGameState, type GameState } from '../types/GameState'
 
@@ -127,30 +128,58 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     expect(children[children.length - 1]).toBe(display)
   })
 
-  it('QA109-27: 表示器の帯 (上端 8 〜 ユニット下端) と Next パネル上端の関係 (幾何のみ)', () => {
+  it('QA109-27: 表示器の帯 (上端 8 〜 ユニット下端) は Next パネル上端と重ならない (幾何のみ)', () => {
     scene = new GameScene(null)
-    const unitHeight = scoreDisplayOf(scene).unitHeight
     for (const mode of ['landscape', 'portrait'] as const) {
       const layout = singleLayout(mode, 240, 480)
+      // 実配置を通すことで帯フィットが効いた状態の実効高さで測る。
+      scene.layoutScoreDisplay(layout.viewW, layout.boardX, layout.boardY)
+      const unitHeight = scoreDisplayOf(scene).unitHeight
       const pos = scoreDisplayAnchor(layout.viewW, layout.boardX, layout.boardY)
       const scoreTopAbs = layout.boardY + pos.y
       expect(scoreTopAbs).toBeCloseTo(SCORE_TOP_PX, 10)
       const scoreBandBottomAbs = scoreTopAbs + unitHeight
       // Next パネルの上端は盤面上端 (nextPanelY = boardY) と一致する。
       expect(layout.nextPanelY).toBeCloseTo(layout.boardY, 10)
-      if (mode === 'portrait') {
-        expect(scoreBandBottomAbs).toBeLessThan(layout.nextPanelY)
-      } else {
-        // landscape のみ、#109 修正 (下行を H:MM:SS 7 グリフで見積もり
-        // ユニット幅 +32.85px) の帰結として、台座高さ (幅 × 89/512) が
-        // +5.71px 増え、下端が盤面上端を 4.42px だけ超える。Next パネル
-        // の実コンテンツ (先頭プレビュー) はパネル上端から 22px 下
-        // (NextPanel の FIRST_PREVIEW_TOP_PX) に始まるため、見た目の
-        // 重なりは無い。超過量そのものを固定し、これ以上の増大を検出する。
-        expect(scoreBandBottomAbs - layout.nextPanelY).toBeCloseTo(4.4197, 3)
-        expect(scoreBandBottomAbs).toBeLessThan(layout.nextPanelY + 22)
-      }
+      expect(scoreBandBottomAbs).toBeLessThanOrEqual(layout.nextPanelY + 1e-9)
     }
+  })
+
+  it('QA109-43: landscape では帯フィットで実効高さが帯と一致し、portrait では等倍のまま', () => {
+    scene = new GameScene(null)
+    const display = scoreDisplayOf(scene)
+    const naturalHeight = nixieUnitLayout(1, 'full').height
+
+    const landscape = singleLayout('landscape', 240, 480)
+    scene.layoutScoreDisplay(
+      landscape.viewW,
+      landscape.boardX,
+      landscape.boardY
+    )
+    const band = landscape.boardY - SCORE_TOP_PX
+    // スケールは帯 / 自然高さ (実定数からの式で固定する)。
+    expect(display.scale.x).toBeCloseTo(band / naturalHeight, 10)
+    expect(display.scale.y).toBeCloseTo(band / naturalHeight, 10)
+    // 実効高さは帯で頭打ちになり、下端は盤面上端にちょうど一致する。
+    expect(display.unitHeight).toBeCloseTo(band, 6)
+    expect(landscape.boardY + display.y + display.unitHeight).toBeCloseTo(
+      landscape.boardY,
+      6
+    )
+    // 右端は縮小後もビュー右端 − SCORE_RIGHT_CLEARANCE_PX のまま。
+    expect(display.x + display.unitWidth + landscape.boardX).toBeCloseTo(
+      landscape.viewW - SCORE_RIGHT_CLEARANCE_PX,
+      10
+    )
+
+    const portrait = singleLayout('portrait', 240, 480)
+    scene.layoutScoreDisplay(portrait.viewW, portrait.boardX, portrait.boardY)
+    // portrait は帯が十分に広いため等倍に戻り、寸法は自然寸法のまま。
+    expect(display.scale.x).toBe(1)
+    expect(display.unitHeight).toBeCloseTo(naturalHeight, 10)
+    expect(portrait.boardY + display.y + display.unitHeight).toBeLessThan(
+      portrait.boardY
+    )
   })
 
   it('QA109-28: score 不変の update 繰り返しでは再代入せず、変化後の update で SCORE: {n} に更新する', () => {

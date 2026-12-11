@@ -206,6 +206,30 @@ export function scoreDisplayAnchor(
 }
 
 /**
+ * シングル表示器を「盤面上端より上の帯」に収めるためのフィット
+ * スケール (純粋関数、Issue #109)。
+ *
+ * 表示器は上端 {@link SCORE_TOP_PX} から吊るすため、使える帯は
+ * `boardTop - SCORE_TOP_PX` しかない。ユニットの自然高さ (scale 1)
+ * が帯を超える場合は帯にちょうど収まるよう縮小し、帯が十分に
+ * 広い場合は 1 (等倍) のままにする: `min(1, band / unitHeight)`。
+ * landscape (帯 ≈ 95.80px、自然高さ ≈ 100.22px) では ≈ 0.956 に
+ * なり、portrait (帯 ≈ 185.80px) では 1 のまま変わらない。
+ *
+ * 退化した帯 (0 以下) では 0 を返す: 表示器は高さ 0 に潰れて
+ * 見えなくなるが、帯を超えて盤面側へはみ出すより正しい、という
+ * 判断でこの床に決める (実際のビュー寸法では起きない)。
+ * 自然高さが 0 以下・非有限の場合も同様に 0 を返す。
+ */
+export function scoreDisplayFitScale(
+  unitHeightPx: number,
+  bandHeightPx: number
+): number {
+  if (!(unitHeightPx > 0) || !(bandHeightPx > 0)) return 0
+  return Math.min(1, bandHeightPx / unitHeightPx)
+}
+
+/**
  * 対戦のニキシー管スコア表示のスケール (Issue #109)。
  *
  * 対戦は盤面 2 つ + Next パネルで横幅いっぱい (コンテンツ 628px) を

@@ -17,7 +17,12 @@ import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import { spawnNextBlock } from '../game/spawn'
 import { scoreGainForClear } from '../game/scoreDisplay'
-import { scoreDisplayAnchor, singleBoardPosition, singleLayout } from './layout'
+import {
+  SCORE_TOP_PX,
+  scoreDisplayAnchor,
+  singleBoardPosition,
+  singleLayout,
+} from './layout'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
 import type { SoundManager } from '../audio/SoundManager'
 
@@ -98,6 +103,12 @@ export class GameScene {
    * 右端はミュートボタン (ビュー右上の固定配置) と重ならない位置になる
    * (`scoreDisplayAnchor` 参照)。Next パネルは盤面右横・盤面上端付近で、
    * ビュー右上隅のスコアとは重ならない。
+   *
+   * 表示器は上端 (SCORE_TOP_PX) から盤面上端までの帯に全体が収まら
+   * なければならない (Issue #109)。ユニットの自然高さが帯を超える
+   * landscape では、帯にちょうど収まるスケールへ縮小してから置く
+   * (`scoreDisplayFitScale` / `NixieScoreDisplay.fitToBandHeight`)。
+   * portrait では帯が十分に広く、スケールは 1 のままになる。
    */
   layoutScoreDisplay(
     viewWidthPx: number,
@@ -105,8 +116,11 @@ export class GameScene {
     boardViewY: number
   ): void {
     const pos = scoreDisplayAnchor(viewWidthPx, boardViewX, boardViewY)
+    // 帯 = 盤面上端 (boardViewY) − 表示上端 (SCORE_TOP_PX)。
+    this.scoreDisplay.fitToBandHeight(boardViewY - SCORE_TOP_PX)
     // アンカーは表示器の右上。コンポーネントの原点は左上なので、
-    // ユニット幅だけ左へずらす (寸法は nixieUnitLayout が決める)。
+    // ユニット幅だけ左へずらす (寸法は nixieUnitLayout が決める。
+    // unitWidth は帯フィット適用後の実効幅)。
     this.scoreDisplay.x = pos.x - this.scoreDisplay.unitWidth
     this.scoreDisplay.y = pos.y
   }
