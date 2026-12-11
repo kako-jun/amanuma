@@ -332,3 +332,102 @@ describe('KeyboardManager の Issue #84 追加マッピング', () => {
     expect(ev.defaultPrevented).toBe(false)
   })
 })
+
+/**
+ * Issue #129: ↓ / ↑ の OS オートリピート対策。
+ *
+ * 'drop' / 'hardDrop' は「1 回の押下 = 対象ブロックへの 1 回の操作」
+ * (drop は着地まで持続するラッチ + ブースト、hardDrop は即時着地) であり、
+ * キーを押し続けたときに OS が連発するリピート keydown (repeat: true) は
+ * 新しい押下ではない。リピートをそのまま通知すると、前ブロック宛ての
+ * 長押しの残りが、スポーン直後の次ブロックへ DROP_BOOST + ラッチ
+ * (または即時ハードドロップ) として効いてしまい、「スポーン直後の
+ * 初速が速い」バグになる。リピートは drop / hardDrop に限り通知しない。
+ * 左右移動は長押し = リピートでの連続移動が従来仕様のため対象外。
+ */
+describe('KeyboardManager のオートリピート (Issue #129)', () => {
+  let manager: KeyboardManager
+  let received: KeyboardCommand[]
+
+  beforeEach(() => {
+    manager = new KeyboardManager()
+    received = []
+    manager.onCommand(cmd => received.push(cmd))
+    manager.attach(window)
+  })
+
+  afterEach(() => {
+    manager.detach()
+  })
+
+  function fireKey(key: string, code = '', repeat = false): KeyboardEvent {
+    const ev = new KeyboardEvent('keydown', {
+      key,
+      code,
+      repeat,
+      bubbles: true,
+      cancelable: true,
+    })
+    window.dispatchEvent(ev)
+    return ev
+  }
+
+  it('KM129-01: ArrowDown のリピートは drop を再通知しない (初回のみ、preventDefault は維持)', () => {
+    fireKey('ArrowDown')
+    const ev = fireKey('ArrowDown', '', true)
+    fireKey('ArrowDown', '', true)
+    expect(received).toEqual(['drop'])
+    // 通知しなくてもスクロール抑制は維持する (押し続けで画面が動かない)。
+    expect(ev.defaultPrevented).toBe(true)
+  })
+
+  it('KM129-02: ArrowUp のリピートは hardDrop を再通知しない', () => {
+    fireKey('ArrowUp')
+    fireKey('ArrowUp', '', true)
+    fireKey('ArrowUp', '', true)
+    expect(received).toEqual(['hardDrop'])
+  })
+
+  it('KM129-03: テンキー Numpad2 / Numpad8 のリピートも drop / hardDrop を再通知しない', () => {
+    fireKey('2', 'Numpad2')
+    fireKey('2', 'Numpad2', true)
+    fireKey('8', 'Numpad8')
+    fireKey('8', 'Numpad8', true)
+    expect(received).toEqual(['drop', 'hardDrop'])
+  })
+
+  it('KM129-04: 数字キー 8 (hardDrop) のリピートも再通知しない', () => {
+    fireKey('8')
+    fireKey('8', '', true)
+    expect(received).toEqual(['hardDrop'])
+  })
+
+  it('KM129-05: ArrowLeft / ArrowRight のリピートは従来通り通知される (長押し移動の維持)', () => {
+    fireKey('ArrowLeft')
+    fireKey('ArrowLeft', '', true)
+    fireKey('ArrowRight', '', true)
+    expect(received).toEqual(['left', 'left', 'right'])
+  })
+
+  it('KM129-06: リピートでない ArrowDown はその都度 drop を通知する (離して再押下)', () => {
+    fireKey('ArrowDown')
+    fireKey('ArrowDown')
+    expect(received).toEqual(['drop', 'drop'])
+  })
+
+  it('KM129-07: タップ相当の押下は drop をちょうど 1 回通知し、間のリピートは挟まず、keyup 後の再押下で再び通知する', () => {
+    // 1 回の押下 (keydown 本体 + OS リピート連発) では drop は 1 回だけ。
+    fireKey('ArrowDown')
+    fireKey('ArrowDown', '', true)
+    fireKey('ArrowDown', '', true)
+    expect(received).toEqual(['drop'])
+    // キーを離し (KeyboardManager は keyup を購読しないため、離した事実は
+    // 次の repeat: false の keydown としてだけ現れる)、改めて押すと
+    // 新しい押下として再度通知される。
+    window.dispatchEvent(
+      new KeyboardEvent('keyup', { key: 'ArrowDown', bubbles: true })
+    )
+    fireKey('ArrowDown')
+    expect(received).toEqual(['drop', 'drop'])
+  })
+})
