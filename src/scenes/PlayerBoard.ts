@@ -236,6 +236,15 @@ export class PlayerBoard extends Container {
    * 継続が終了処理に使う。initWithState とシーケンス開始時にリセット。
    */
   private timeAttackCompleted: boolean = false
+  /**
+   * リザルト表示中の凍結 (Issue #150)。対戦で勝敗が確定したとき、
+   * VersusScene が両盤面へ立てるランタイムフラグ (GameState には
+   * 持たせない)。勝者側の盤面は status が 'playing' のまま終端しない
+   * ため、status だけでは落下が止まらない。凍結中は update が描画のみ
+   * (終端 status と同じ経路) になり、入力 API も全て無効になる。
+   * `initWithState` で解除される。
+   */
+  private frozenForResult: boolean = false
 
   /**
    * 音マネージャ (Issue #22)。任意注入。null の場合は音呼出を完全にスキップする。
@@ -279,6 +288,7 @@ export class PlayerBoard extends Container {
   /** 任意の GameState で (再) 初期化する。 */
   initWithState(state: GameState): void {
     this.state = state
+    this.frozenForResult = false
     this.timeAttackCompleted = false
     this.isChaining = false
     // 連鎖シーケンスの所有権も手放す (Issue #87 レビュー S2)。旧 state の
@@ -441,9 +451,7 @@ export class PlayerBoard extends Container {
     // ここでリセットする。
     this.enteredWaterBlock = null
     this.prevFallingRow =
-      state.fallingBlock !== null
-        ? fallingLowestRow(state.fallingBlock)
-        : null
+      state.fallingBlock !== null ? fallingLowestRow(state.fallingBlock) : null
 
     if (state.fallingBlock !== null) {
       this.soundManager?.playSfx('block-spawn')
@@ -636,19 +644,24 @@ export class PlayerBoard extends Container {
     // 止まる)。加算規則は純粋関数 advanceElapsedMs に委ね、ここは
     // フレームの delta を渡すだけ。全モードで記録するが、結果として
     // 使うのはタイムアタックのみ。
-    if (state !== null && state.status === 'playing') {
+    if (state !== null && state.status === 'playing' && !this.frozenForResult) {
       state.elapsedMs = advanceElapsedMs(state.elapsedMs ?? 0, ticker.deltaMS)
     }
     // 環境泡 (Issue #82 第2期) はプレイ中だけ新規発生させる。
     // ポーズ・終了後は既存の泡の上昇・消滅だけが続く。
-    this.boardEffects?.setAmbientActive(state?.status === 'playing')
+    this.boardEffects?.setAmbientActive(
+      state?.status === 'playing' && !this.frozenForResult
+    )
     if (state === null) {
       this.renderer?.update()
       this.boardEffects?.update(ticker.deltaMS)
       return
     }
 
-    if (state.status !== 'playing') {
+    // リザルト表示中の凍結 (Issue #150) は終端 status と同じ描画のみ経路。
+    // 対戦の勝者盤面は status が 'playing' のままなので、この分岐が無いと
+    // リザルトの裏で落下・連鎖・スポーンが進み続けてしまう。
+    if (state.status !== 'playing' || this.frozenForResult) {
       this.renderer?.update()
       this.boardEffects?.update(ticker.deltaMS)
       return
@@ -946,12 +959,31 @@ export class PlayerBoard extends Container {
         // 水面判定より優先する。
         if (this.finishTimeAttackIfCompleted(state, seq)) return
 
+        // リザルト表示中の凍結 (Issue #150): 対戦で相手側の決着により
+        // 凍結された盤面は、進行中だった連鎖の継続で settle・水面判定・
+        // 次スポーンへ進まない (最終盤面は決着時点のまま保つ)。ただし
+        // 自盤面の 777 達成の確定 (上の finishTimeAttackIfCompleted) は
+        // 凍結より優先する: 同時達成でも自盤面の status は 'cleared' に
+        // 確定し、勝敗通知だけが VersusScene の先着で抑止される
+        // (TD108-VS-05)。決着を起こした側自身の継続は、コールバック
+        // 発火 (= 凍結) より前に終端分岐へ入るため、ここの検査には
+        // 掛からない。
+        if (this.frozenForResult) {
+          this.endChainSequence(seq)
+          return
+        }
+
         // ターン境界 (Issue #83): 現在のブロックの連鎖解決後・次スポーン前に、
         // 保留お邪魔を盤面へ落下させ、その連鎖まで解決する。保留中のお邪魔は
         // ここに来るまで盤面セルではないため、着地・連鎖・水面の各判定には
         // 一切関与しない。
         const unplaced = await this.settlePendingGarbage(state)
         if (this.state !== state) {
+          this.endChainSequence(seq)
+          return
+        }
+        // settle 中に対戦の決着で凍結された場合も同様に打ち切る (Issue #150)。
+        if (this.frozenForResult) {
           this.endChainSequence(seq)
           return
         }
@@ -1017,6 +1049,7 @@ export class PlayerBoard extends Container {
   tryMove(deltaCol: number): void {
     const state = this.state
     if (state === null) return
+    if (this.frozenForResult) return
     if (state.status !== 'playing') return
     if (this.isChaining) return
     const falling = state.fallingBlock
@@ -1047,6 +1080,7 @@ export class PlayerBoard extends Container {
   tryDrop(): void {
     const state = this.state
     if (state === null) return
+    if (this.frozenForResult) return
     if (state.status !== 'playing') return
     if (this.isChaining) return
     const falling = state.fallingBlock
@@ -1073,6 +1107,7 @@ export class PlayerBoard extends Container {
   startFastFall(): void {
     const state = this.state
     if (state === null) return
+    if (this.frozenForResult) return
     if (state.status !== 'playing') return
     if (this.isChaining) return
     const falling = state.fallingBlock
@@ -1175,6 +1210,7 @@ export class PlayerBoard extends Container {
   tryHardDrop(): void {
     const state = this.state
     if (state === null) return
+    if (this.frozenForResult) return
     if (state.status !== 'playing') return
     if (this.isChaining) return
     const falling = state.fallingBlock
@@ -1219,9 +1255,7 @@ export class PlayerBoard extends Container {
     // スポーン継続が新ピースの行で上書きする。no-op 時は着地行が
     // 次フレームの prevRow になり、着水の誤発火・不発火を防ぐ)。
     this.prevFallingRow =
-      state.fallingBlock !== null
-        ? fallingLowestRow(state.fallingBlock)
-        : null
+      state.fallingBlock !== null ? fallingLowestRow(state.fallingBlock) : null
     this.startChainSequence()
     // 飛行中のハードドロップは、その場で飛行と描画抑止を終える
     // (Issue #103 レビュー round 2 should-2)。ロックされたブロックは
@@ -1241,16 +1275,32 @@ export class PlayerBoard extends Container {
   tryRotate(direction: RotateDirection): void {
     const state = this.state
     if (state === null) return
+    if (this.frozenForResult) return
     if (state.status !== 'playing') return
     if (this.isChaining) return
     if (state.fallingBlock === null) return
     rotateFallingBlock(state, direction)
   }
 
+  /**
+   * リザルト表示用に盤面を凍結する (Issue #150)。
+   *
+   * 対戦の勝敗確定時に VersusScene が両盤面へ呼ぶ。status は書き換え
+   * ない (勝者の 'playing' を終端扱いにすると結果表示や経過時間の
+   * 意味が変わるため、凍結はランタイムフラグで表す)。fast-fall 状態は
+   * その場で解除し、以後 update は描画のみ、入力 API は全て no-op に
+   * なる。解除は `initWithState` (リスタート / 新規開始) でのみ行う。
+   */
+  freezeForResult(): void {
+    this.frozenForResult = true
+    this.clearFastFall()
+  }
+
   /** P: playing ↔ paused 切替。終端状態 (gameover 等) では無視。 */
   togglePause(): void {
     const state = this.state
     if (state === null) return
+    if (this.frozenForResult) return
     if (state.status === 'playing') state.status = 'paused'
     else if (state.status === 'paused') state.status = 'playing'
   }
