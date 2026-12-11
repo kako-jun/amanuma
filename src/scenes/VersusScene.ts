@@ -295,7 +295,9 @@ export class VersusScene extends Container {
    * 返しても no-op。成功時は両 state に fallingBlock を補充してから
    * `initWithStates` で再初期化する。再初期化で両盤面・送受信お邪魔の
    * 保留 (PlayerBoard.initWithState がリセット) と `settled` がすべて
-   * 初期状態に戻る = 新規の対戦開始と等価。
+   * 初期状態に戻る = 新規の対戦開始と等価。再初期化時点で旧盤面の連鎖が
+   * 走っていても、その継続の副作用は PlayerBoard 側の state 同一性
+   * ガードで抑止される (Issue #87 レビュー M1)。
    */
   private restart(): void {
     const source = this.restartSource

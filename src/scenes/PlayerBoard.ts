@@ -144,6 +144,18 @@ export class PlayerBoard extends Container {
   /** 長押し fast-fall が対象とする落下ブロックの参照 (Issue #105)。 */
   private fastFallHeldBlock: FallingBlock | null = null
   private isChaining: boolean = false
+  /**
+   * 現在 `isChaining` を所有している連鎖シーケンスの ID (Issue #87 レビュー S2)。
+   *
+   * `startChainSequence` が起動のたびに単調増加の ID を割り当てて記録し、
+   * 継続側は「自分の ID が現在の所有者であるときだけ」フラグを落とす。
+   * リスタートで state が差し替わった後に旧連鎖の継続が走っても、所有者は
+   * 再初期化で 0 に戻っている (または新 state の連鎖が新しい ID で所有して
+   * いる) ため、旧継続が新連鎖のフラグを誤って落とすことはない。
+   */
+  private chainSeq: number = 0
+  /** 連鎖シーケンス ID の発番カウンタ (0 は「所有者なし」専用)。 */
+  private chainSeqCounter: number = 0
   /** 連鎖中に「あとで送るお邪魔」のキュー。対戦時に相手に伝えるための一時バッファ。 */
   private pendingGarbageOut: number = 0
   /**
@@ -215,6 +227,9 @@ export class PlayerBoard extends Container {
   initWithState(state: GameState): void {
     this.state = state
     this.isChaining = false
+    // 連鎖シーケンスの所有権も手放す (Issue #87 レビュー S2)。旧 state の
+    // 連鎖継続が残っていても、その ID は二度と所有者にならない。
+    this.chainSeq = 0
     this.clearFastFall()
     this.pendingGarbageOut = 0
     this.pendingGarbageIn = []
@@ -524,6 +539,13 @@ export class PlayerBoard extends Container {
       // 旧実装の `state.chainCount + 1` 推定 (clearCells 前は chainCount が未更新)
       // は脆かったため、引数で受け取る方式に統一。
       onClear: (positions, chainLevel) => {
+        // 再初期化ガード (Issue #87 レビュー M1): この連鎖が走っている間に
+        // リスタート等で state が差し替わっていたら、このステップの副作用
+        // (描画・エフェクト・音・お邪魔加算・onChain 通知) はすべて
+        // 抑止する。さもないと旧連鎖の消去が新しい盤面の renderer や
+        // 相手盤面へのお邪魔転送に漏れてしまう。state の同一性で判定する
+        // ため、シングルプレイ側の (見た目だけの) 漏れも同時に防げる。
+        if (this.state !== state) return
         // 相変化ゴースト (Issue #64 must#1): 消去位置は ChainRunner が
         // 既に知っているので、Renderer にはフレーム差分で推測させず
         // ここで明示的に渡す。onClear は clearCells の直前に呼ばれるため、
@@ -638,6 +660,18 @@ export class PlayerBoard extends Container {
   }
 
   /**
+   * 連鎖シーケンスの終了処理 (Issue #87 レビュー S2)。
+   *
+   * `seq` が現在の所有者のときだけ `isChaining` を落とす。旧シーケンスの
+   * 継続が、再初期化後の新しいシーケンスのフラグを落とすことはない。
+   */
+  private endChainSequence(seq: number): void {
+    if (this.chainSeq !== seq) return
+    this.chainSeq = 0
+    this.isChaining = false
+  }
+
+  /**
    * 着水後の連鎖を起動 (mutate)。
    * 連鎖完了 → 保留お邪魔の落下・連鎖解決 → 確定盤面での水面ルール判定
    * → 次ブロックスポーン。
@@ -646,11 +680,13 @@ export class PlayerBoard extends Container {
     const state = this.state
     if (state === null) return
 
+    const seq = ++this.chainSeqCounter
+    this.chainSeq = seq
     this.isChaining = true
     void this.runBoardChain(state)
       .then(async () => {
         if (this.state !== state) {
-          this.isChaining = false
+          this.endChainSequence(seq)
           return
         }
 
@@ -660,7 +696,7 @@ export class PlayerBoard extends Container {
         // 一切関与しない。
         const unplaced = await this.settlePendingGarbage(state)
         if (this.state !== state) {
-          this.isChaining = false
+          this.endChainSequence(seq)
           return
         }
 
@@ -679,7 +715,7 @@ export class PlayerBoard extends Container {
         // 沈み込む救済も、この確定盤面での判定に含まれる。
         if (state.overflowBlock || unplaced > 0) {
           state.status = 'gameover'
-          this.isChaining = false
+          this.endChainSequence(seq)
           this.soundManager?.playSfx('game-over')
           this.callbacks.onGameOver?.()
           return
@@ -689,7 +725,7 @@ export class PlayerBoard extends Container {
         // fallingBlock が残っている異常系でのみ false になりうるが、その場合は
         // スポーンせず通常ループへ戻す (終端 status はここでは確定しない)。
         if (!spawnNextBlock(state)) {
-          this.isChaining = false
+          this.endChainSequence(seq)
           return
         }
         // スポーンはビーカー上空で起きるため、ここでは波紋・泡は出さない
@@ -701,12 +737,12 @@ export class PlayerBoard extends Container {
         // 新ブロックは空中フェーズから始まる (Issue #71)。
         this.airPhaseRemainingMs = AIR_PHASE_MS
         this.soundManager?.playSfx('block-spawn')
-        this.isChaining = false
+        this.endChainSequence(seq)
       })
       .catch(() => {
         // runChain は通常 reject しない。万一の例外でも連鎖中フラグを
         // 残して盤面を固まらせない (終端 status は確定しない)。
-        this.isChaining = false
+        this.endChainSequence(seq)
       })
   }
 
@@ -984,6 +1020,8 @@ export class PlayerBoard extends Container {
     this.condensation?.destroy(options)
     super.destroy(options)
     this.state = null
+    this.chainSeq = 0
+    this.isChaining = false
     this.settleRemaining = []
     this.renderer = null
     this.boardEffects = null
