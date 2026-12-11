@@ -3,8 +3,12 @@
  *
  * `runChain` は各ステップで
  *   await delay(stepDelayMs) → onClear(positions, level) → clearCells
- *   → (score/chainCount 更新) → await delay(stepDelayMs) → applyGravity
- * の順に進む。stepDelayMs:0 では delay が即解決するため「どのコールバックが
+ *   → (score/chainCount 更新) → await delay(stepDelayMs) → 重力
+ * の順に進む。重力は Issue #107 で `applyGravityStep` による 1 セルずつの
+ * 段階適用 (ステップ間に gravityStepDelayMs の delay) に変わったため、
+ * 本テストでは gravityStepDelayMs: 0 を渡し、重力ステップ間の delay を
+ * 即解決させて従来どおり手送りで順序を縛る。
+ * stepDelayMs:0 では delay が即解決するため「どのコールバックが
  * どの delay の前後か」を縛れず、順序検証が薄かった (S14)。
  *
  * 本テストは vitest のフェイクタイマーで `setTimeout` を止め、
@@ -84,9 +88,9 @@ describe('runChain ステップ順序 (S14, フェイクタイマー)', () => {
     log.push('clearApplied')
 
     // この時点では 2 本目の delay (gravity 前) でブロック中。gravity はまだ。
-    // 単発なので board に動くものは無いが、applyGravity 自体はこの後呼ばれる。
+    // 単発なので board に動くものは無いが、applyGravityStep 自体はこの後呼ばれる。
 
-    // --- 2 本目の delay を解決 → applyGravity → 次ループで消去無し → 終了 ---
+    // --- 2 本目の delay を解決 → applyGravityStep → 次ループで消去無し → 終了 ---
     await vi.advanceTimersByTimeAsync(STEP_MS)
     gravityChecked = true
     log.push('gravityApplied')
@@ -137,6 +141,9 @@ describe('runChain ステップ順序 (S14, フェイクタイマー)', () => {
 
     const promise = runChain(state, {
       stepDelayMs: STEP_MS,
+      // Issue #107: 重力ステップ間 delay (デフォルト 50ms) が段間の
+      // タイムラインに割り込むため、この順序テストでは 0 にして即解決させる。
+      gravityStepDelayMs: 0,
       onClear: (_positions, level) => {
         events.push(`onClear#${level}`)
         // 1 段目 onClear の時点では 2 段目の 5 はまだ (3,1) に居る。
@@ -154,7 +161,7 @@ describe('runChain ステップ順序 (S14, フェイクタイマー)', () => {
     expect(state.board[0][2]).toBeNull() // 1 段目 clear 済。
     events.push('clear#1')
 
-    // 段1: delay(gravity前) → applyGravity (5 が (3,1) のまま、2 が (3,2) に落ちて 5+2=7 が成立する盤面に)
+    // 段1: delay(gravity前) → 重力 (applyGravityStep の反復。5 が (3,1) のまま、2 が (3,2) に落ちて 5+2=7 が成立する盤面に)
     await vi.advanceTimersByTimeAsync(STEP_MS)
     events.push('gravity#1')
     // gravity 後、2 段目の onClear はまだ (次ループの delay 待ち)。
@@ -165,7 +172,7 @@ describe('runChain ステップ順序 (S14, フェイクタイマー)', () => {
     expect(events).toEqual(['onClear#1', 'clear#1', 'gravity#1', 'onClear#2'])
     events.push('clear#2')
 
-    // 段2: delay(gravity前) → applyGravity → 次ループ消去無し → 終了
+    // 段2: delay(gravity前) → 重力 (applyGravityStep の反復) → 次ループ消去無し → 終了
     await vi.advanceTimersByTimeAsync(STEP_MS)
     events.push('gravity#2')
 

@@ -1209,7 +1209,10 @@ describe('PlayerBoard の null テクスチャ全ループ (Issue #82 NF-04)', (
       for (let i = 0; i < 40; i++) pb!.update(ticker(50))
     }).not.toThrow()
     // 連鎖シーケンス (実 delay) が消去まで進むのを待つ。
-    await new Promise(resolve => setTimeout(resolve, 900))
+    // Issue #107 で重力が 1 セルずつ (50ms/セル) になったため、別列の 7 が
+    // 9 セル落ちる分 (450ms) を step delay (250ms × 2) に加えた約 950ms が
+    // 公称値。タイマー遅延の実測マージン込みで長めに待つ。
+    await new Promise(resolve => setTimeout(resolve, 2500))
 
     // 3 + 4 のペアは消去され、次ブロックがスポーンして playing が続く。
     expect(state.board[9][0]).toBeNull()

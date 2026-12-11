@@ -5,7 +5,7 @@
  * - 落下ブロックの固定 (`lockFallingBlock`)
  * - 消去判定 (`findClearablePositions`)
  * - 消去実行 (`clearCells`)
- * - 重力適用 (`applyGravity`)
+ * - 重力適用 (`applyGravity` / `applyGravityStep`)
  *
  * 純粋関数を基本とするが、`GameState` を mutate する関数 (lock / clear / gravity) と
  * mutate しない判定関数 (findLandingRow / findClearablePositions) は JSDoc で
@@ -291,6 +291,69 @@ export function applyGravity(state: GameState): boolean {
       }
       // vi >= 0 の場合は列が満杯で、はみ出しはそのまま残る。
     }
+  }
+
+  return moved
+}
+
+/**
+ * 重力を 1 セル分だけ適用する (Issue #107)。
+ *
+ * - mutate する。
+ * - 戻り値: 1 つでもセルが動いたかどうか。呼び出し側は false になるまで
+ *   繰り返し呼ぶことで落下を段階的に進められる。
+ * - 各ブロックは最終位置 (`applyGravity` が一括で置く位置) に向けて
+ *   最大 1 セルだけ進む。繰り返し呼ぶと `applyGravity` 1 回と完全に同じ
+ *   最終盤面に収束し、収束後は false を返して何も変えない (冪等)。
+ * - はみ出しブロック (Issue #71) は自列の最上段より上 (row -1) にある
+ *   ブロックとして参加し、1 ステップごとに 1 セルずつ沈む。自列に空きが
+ *   あれば最終的に盤面内へ入り (`overflowBlock` は解消する)、列が満杯の
+ *   ままならはみ出しとして残る。
+ *
+ * アルゴリズム: 列ごとに拡張座標 (pos 0 = はみ出し位置、pos r+1 = board[r])
+ * でブロックを上から集め、`applyGravity` と同じ下詰め配置での各ブロックの
+ * 目標 pos を求め、目標より上にあるブロックだけを pos + 1 に進める。
+ * 目標 pos はブロック同士の順序を保った等間隔配置なので、1 セル進めても
+ * 衝突 (同一セル占有) は起きない。
+ */
+export function applyGravityStep(state: GameState): boolean {
+  const { rows, cols, board } = state
+  let moved = false
+  const overflow = state.overflowBlock ?? null
+
+  for (let c = 0; c < cols; c++) {
+    // 列内のブロックを拡張座標で上から順に集める (はみ出しは自列の先頭)。
+    const entries: { pos: number; value: BlockValue }[] = []
+    const hasOverflow = overflow !== null && overflow.col === c
+    if (overflow !== null && overflow.col === c) {
+      entries.push({ pos: 0, value: overflow.value })
+    }
+    for (let r = 0; r < rows; r++) {
+      const cell = board[r][c]
+      if (cell !== null) entries.push({ pos: r + 1, value: cell })
+    }
+    if (entries.length === 0) continue
+
+    // applyGravity の下詰め配置では、先頭ブロックの目標 pos はここになる。
+    const targetStart = rows + 1 - entries.length
+    const newPositions = entries.map((entry, i) => {
+      const target = targetStart + i
+      return entry.pos < target ? entry.pos + 1 : entry.pos
+    })
+    if (newPositions.every((pos, i) => pos === entries[i].pos)) continue
+    moved = true
+
+    // 列を一旦空にしてから、1 セル進めた位置へ書き戻す。
+    for (let r = 0; r < rows; r++) board[r][c] = null
+    if (hasOverflow) state.overflowBlock = null
+    entries.forEach((entry, i) => {
+      const pos = newPositions[i]
+      if (pos === 0) {
+        state.overflowBlock = { value: entry.value, col: c }
+      } else {
+        board[pos - 1][c] = entry.value
+      }
+    })
   }
 
   return moved

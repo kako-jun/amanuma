@@ -10,12 +10,20 @@
  * 着水エフェクト (Issue #17) / 水中爆発 (Issue #19) を後付けする際の
  * タイミング合わせのため。本 Issue では描画は変更しないので wait の効果は
  * 見えないが、後続 Issue ですぐ意味を持つ。
+ *
+ * 重力は一括適用ではなく `applyGravityStep` で 1 セルずつ段階的に適用し、
+ * ステップ間に `gravityStepDelayMs` (デフォルト {@link GRAVITY_STEP_DELAY_MS})
+ * の wait を挟む (Issue #107)。落下が目で追える速さになり、連鎖の
+ * 成立過程も見えるようになる。
  */
 import type { GameState } from '../types/GameState'
-import { applyGravity, clearCells, findClearablePositions } from './board'
+import { applyGravityStep, clearCells, findClearablePositions } from './board'
 
 /** 連鎖 1 ステップごとのデフォルト待機時間 (ms)。 */
 export const CHAIN_STEP_DELAY_MS = 250
+
+/** 重力 1 セルごとのデフォルト待機時間 (ms) (Issue #107)。 */
+export const GRAVITY_STEP_DELAY_MS = 50
 
 export interface ChainResult {
   /** 連鎖中に消えたセルの総数。 */
@@ -27,6 +35,11 @@ export interface ChainResult {
 export interface RunChainOptions {
   /** 1 ステップごとの待機時間 (ms)。テスト時に 0 にするためのフック。 */
   stepDelayMs?: number
+  /**
+   * 重力 1 セルごとの待機時間 (ms) (Issue #107)。
+   * テスト時に 0 にするためのフック。
+   */
+  gravityStepDelayMs?: number
   /**
    * 消去が発生する直前 (= clearCells 呼び出しの直前) に呼ばれるコールバック。
    *
@@ -58,12 +71,15 @@ function delay(ms: number): Promise<void> {
  *   何も消えなければ 0 にリセット。
  * - スコアリングは旧スリーセブン準拠: `消去数 * 10 + 連鎖段数 * 50`。
  * - 各ステップ間で `stepDelayMs` 待機する (デフォルト {@link CHAIN_STEP_DELAY_MS})。
+ * - 重力は `applyGravityStep` で 1 セルずつ適用し、ステップ間で
+ *   `gravityStepDelayMs` 待機する (デフォルト {@link GRAVITY_STEP_DELAY_MS})。
  */
 export async function runChain(
   state: GameState,
   opts: RunChainOptions = {}
 ): Promise<ChainResult> {
   const stepDelayMs = opts.stepDelayMs ?? CHAIN_STEP_DELAY_MS
+  const gravityStepDelayMs = opts.gravityStepDelayMs ?? GRAVITY_STEP_DELAY_MS
 
   let chainLevel = 0
   let totalClears = 0
@@ -93,7 +109,12 @@ export async function runChain(
     // 重力の直前に 1 ステップ wait (= 爆発演出の見せ場)。
     await delay(stepDelayMs)
 
-    applyGravity(state)
+    // 重力は 1 セルずつ段階的に適用する (Issue #107)。ステップ間に
+    // gravityStepDelayMs 待機し、動かなくなったステップの後には
+    // 待機しない (次ループの再判定へすぐ進む)。
+    while (applyGravityStep(state)) {
+      await delay(gravityStepDelayMs)
+    }
   }
 
   return { totalClears, chainLevel }
