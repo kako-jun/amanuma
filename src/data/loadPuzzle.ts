@@ -15,7 +15,9 @@ import { createEmptyBoard } from '../types/GameState'
 import type {
   PuzzleCollection,
   PuzzleDefinition,
+  PuzzleDifficulty,
   PuzzleLoadResult,
+  PuzzleMode,
 } from '../types/Puzzle'
 
 const collection = puzzlesData as PuzzleCollection
@@ -28,6 +30,20 @@ export function listPuzzles(): readonly PuzzleDefinition[] {
 /** id を指定して お題を取得。見つからない場合は undefined。 */
 export function getPuzzleById(id: string): PuzzleDefinition | undefined {
   return collection.puzzles.find(p => p.id === id)
+}
+
+/** 難易度を指定して お題を宣言順で取得。 */
+export function listPuzzlesByDifficulty(
+  difficulty: PuzzleDifficulty
+): readonly PuzzleDefinition[] {
+  return collection.puzzles.filter(p => p.difficulty === difficulty)
+}
+
+/** 用途を指定して お題を宣言順で取得。 */
+export function listPuzzlesByMode(
+  mode: PuzzleMode
+): readonly PuzzleDefinition[] {
+  return collection.puzzles.filter(p => p.mode === mode)
 }
 
 /**
@@ -43,10 +59,32 @@ function parseCellChar(ch: string): BoardCell | undefined {
 }
 
 /**
+ * 分類値 (difficulty / mode) をエラーメッセージ用に描画する。
+ * 文字列はそのまま (従来のメッセージ形式を維持)、それ以外は
+ * `JSON.stringify` で描画し (`['easy']` が `easy` と紛れないように)、
+ * stringify が undefined を返す場合 (undefined / 関数 / シンボル等) は
+ * `String(...)` にフォールバックする。
+ */
+function formatClassificationValue(value: unknown): string {
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value) ?? String(value)
+  } catch {
+    try {
+      return String(value)
+    } catch {
+      return '(unprintable value)'
+    }
+  }
+}
+
+/**
  * お題定義から GameState を構築する。
  *
  * 検証内容:
  * - cols / rows が正の整数か
+ * - difficulty (もしあれば) が `easy` / `normal` / `hard` のいずれかか
+ * - mode (もしあれば) が `single` / `versus` のいずれかか
  * - board の行数が rows と一致するか
  * - 各行の長さが cols と一致するか
  * - 各文字が `.` または `1`〜`7` か
@@ -68,6 +106,27 @@ export function buildGameStateFromPuzzle(
     return {
       ok: false,
       error: `puzzle "${puzzle.id}": rows must be positive integer`,
+    }
+  }
+  if (
+    puzzle.difficulty !== undefined &&
+    puzzle.difficulty !== 'easy' &&
+    puzzle.difficulty !== 'normal' &&
+    puzzle.difficulty !== 'hard'
+  ) {
+    return {
+      ok: false,
+      error: `puzzle "${puzzle.id}": invalid difficulty "${formatClassificationValue(puzzle.difficulty)}"`,
+    }
+  }
+  if (
+    puzzle.mode !== undefined &&
+    puzzle.mode !== 'single' &&
+    puzzle.mode !== 'versus'
+  ) {
+    return {
+      ok: false,
+      error: `puzzle "${puzzle.id}": invalid mode "${formatClassificationValue(puzzle.mode)}"`,
     }
   }
   if (puzzle.board.length !== puzzle.rows) {

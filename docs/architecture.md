@@ -33,10 +33,10 @@ src/
 │   └── colors.ts           # DESIGN.md 準拠 BLOCK_COLORS / UI_* + CELL_SIZE / BOARD_BORDER_WIDTH 等
 ├── types/
 │   ├── GameState.ts        # GameState / BlockValue / FallingBlock 型 + ファクトリ
-│   └── Puzzle.ts           # PuzzleDefinition / PuzzleCollection / PuzzleLoadResult 型
+│   └── Puzzle.ts           # PuzzleDefinition / PuzzleCollection / PuzzleLoadResult 型 + PuzzleDifficulty / PuzzleMode 型
 ├── data/
-│   ├── puzzles.json        # お題コレクション (tutorial-01 / 02 / 03 を同梱)
-│   └── loadPuzzle.ts       # listPuzzles / getPuzzleById / buildGameStateFromPuzzle / PuzzleRotation
+│   ├── puzzles.json        # お題コレクション (9 件: tutorial-01〜03 + 難易度別 6 件、全件 difficulty / mode 分類つき)
+│   └── loadPuzzle.ts       # listPuzzles / listPuzzlesByDifficulty / listPuzzlesByMode / getPuzzleById / buildGameStateFromPuzzle / PuzzleRotation
 ├── scenes/
 │   ├── SceneManager.ts     # 巨大誌面 (world) と navigateTo() による即時シーン切り替え (Issue #21)
 │   ├── PlayerBoard.ts      # 1 プレイヤー分の物理・連鎖・スポーン + レイアウト統括 (演出は BoardEffects に委譲, Issue #21/#57)
@@ -119,6 +119,8 @@ public/
         "...",
       ],
       "nextBlocks": [3, 4, 2], // 任意。最初に降ってくるブロックのキュー (初期 Next キューに使うのは先頭 2 つ)
+      "difficulty": "easy", // 任意。難易度分類: "easy" | "normal" | "hard" (下記「難易度・用途分類」参照)
+      "mode": "single", // 任意。用途分類: "single" | "versus" (同上)
       "targetBlocks": [
         // 任意。お題の 7 ブロックの位置 (情報用途)
         { "row": 8, "col": 2 }, //   row / col は GameState 座標 (0 = 最上段)
@@ -134,6 +136,33 @@ public/
 - 行数は `rows` と一致、各行の長さは `cols` と一致 (`buildGameStateFromPuzzle` が検証)
 - **JSON の 0 行目が最上段、最後の行が最下段** (= `GameState.board[r][c]` と同じインデックス)
 - 「下が詰まり、上が空」になるように人間が編集する想定
+
+### 難易度・用途分類 (Issue #53)
+
+`PuzzleDefinition` に任意フィールド `difficulty` (`PuzzleDifficulty`: `'easy'` | `'normal'` | `'hard'`) と `mode` (`PuzzleMode`: `'single'` | `'versus'`) を追加した。後方互換のため型上は任意だが、`puzzles.json` の全お題は必ず両方を指定する。`buildGameStateFromPuzzle` は両フィールドが存在する場合に値の妥当性を検証し、不正値なら従来通り throw せずエラーの `PuzzleLoadResult` を返す。
+
+同梱お題は従来の 3 件 (tutorial-01 / 02 / 03) から 9 件に増えた:
+
+| id          | title        | difficulty | mode   | ターゲット 7 の数 | 積み上がった行数 |
+| ----------- | ------------ | ---------- | ------ | ----------------- | ---------------- |
+| tutorial-01 | 初級         | easy       | single | 1                 | 4                |
+| tutorial-02 | 中級         | normal     | single | 3                 | 6                |
+| tutorial-03 | 対戦標準     | normal     | versus | 2                 | 5                |
+| easy-01     | やさしい     | easy       | single | 1                 | 3                |
+| easy-02     | やさしい対戦 | easy       | versus | 1                 | 4                |
+| normal-01   | ふつう       | normal     | single | 2                 | 6                |
+| normal-02   | ふつう対戦   | normal     | versus | 2                 | 6                |
+| hard-01     | むずかしい   | hard       | single | 4                 | 8                |
+| hard-02     | むずかしい対戦 | hard     | versus | 3                 | 7                |
+
+難易度は easy → normal → hard の順に、ターゲット 7 の数と初期盤面の積み上がり (行数) が増える勾配になっている。分類は難易度 3 段階 × 用途 (single / versus) の組み合わせで付ける。
+
+分類での絞り込みは `src/data/loadPuzzle.ts` の新関数で行う:
+
+- `listPuzzlesByDifficulty(difficulty)` — 指定した難易度のお題だけを返す
+- `listPuzzlesByMode(mode)` — 指定した用途のお題だけを返す
+
+`listPuzzles()` (全件) は従来通りで、`PuzzleRotation` は任意のお題リストを受け取れるため、絞り込んだリストをそのままローテーションに渡せる。なお `main.ts` のローテーションは現状も全件が対象で、難易度・用途による選択 UI は未実装 (将来課題)。
 
 ### ローテーション
 
