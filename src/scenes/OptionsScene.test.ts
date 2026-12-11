@@ -617,7 +617,7 @@ describe('OptionsScene', () => {
 
     it('TC-85-O-10: portrait 適用で heading.y=−216、sound 行 centerY=−32、back 行 centerY=48、両行 hitArea は height 46・y −23', () => {
       const { scene } = makeScene({ soundManager: new SoundManager() })
-      scene.applyLayout('portrait')
+      scene.applyLayout(420, 740)
       const o = internals(scene)
       expect(headingText(scene).y).toBe(-216)
       expect(o.soundRow.centerY).toBe(-32)
@@ -632,8 +632,8 @@ describe('OptionsScene', () => {
 
     it('TC-85-O-11: landscape→portrait→landscape の往復で全行の位置・hitArea が初期値に完全復帰する', () => {
       const { scene } = makeScene({ soundManager: new SoundManager() })
-      scene.applyLayout('portrait')
-      scene.applyLayout('landscape')
+      scene.applyLayout(420, 740)
+      scene.applyLayout(800, 650)
       const o = internals(scene)
       expect(headingText(scene).y).toBe(-110)
       expect(o.soundRow.centerY).toBe(0)
@@ -655,7 +655,7 @@ describe('OptionsScene', () => {
       expect(o.underline.alpha).toBeCloseTo(0.85)
       expect(underlineLineY(scene)).toBeCloseTo(17, 5)
 
-      scene.applyLayout('portrait')
+      scene.applyLayout(420, 740)
 
       // 古い位置 (17) に残留せず、新位置 −15 へ追随するか、消えていること。
       const gone = o.underline.alpha === 0
@@ -666,7 +666,7 @@ describe('OptionsScene', () => {
 
     it('TC-85-O-13: portrait 適用後に pointerover すると下線が新位置 (−32+17) に出る', () => {
       const { scene } = makeScene({ soundManager: new SoundManager() })
-      scene.applyLayout('portrait')
+      scene.applyLayout(420, 740)
       const o = internals(scene)
       stubWidth(o.soundRow.text)
       o.soundRow.text.emit('pointerover', {} as FederatedPointerEvent)
@@ -676,7 +676,7 @@ describe('OptionsScene', () => {
 
     it('TC-85-O-14: portrait 適用後の hitArea 境界 (上端含む／下端含まず／行間死域) が portrait 座標でも成立する', () => {
       const { scene } = makeScene({ soundManager: new SoundManager() })
-      scene.applyLayout('portrait')
+      scene.applyLayout(420, 740)
       const o = internals(scene)
       const soundArea = o.soundRow.text.hitArea
       const backArea = o.backRow.text.hitArea
@@ -696,7 +696,7 @@ describe('OptionsScene', () => {
 
     it('TC-85-O-15: 同モード (portrait) の連続適用は冪等で、再描画が累積しない', () => {
       const { scene } = makeScene({ soundManager: new SoundManager() })
-      scene.applyLayout('portrait')
+      scene.applyLayout(420, 740)
       const o = internals(scene)
       const snapshot = {
         headingY: headingText(scene).y,
@@ -709,7 +709,7 @@ describe('OptionsScene', () => {
           o.underline as unknown as { context: { instructions: unknown[] } }
         ).context.instructions.length,
       }
-      scene.applyLayout('portrait')
+      scene.applyLayout(420, 740)
       expect(headingText(scene).y).toBe(snapshot.headingY)
       expect(o.soundRow.centerY).toBe(snapshot.soundCenterY)
       expect(o.backRow.centerY).toBe(snapshot.backCenterY)
@@ -720,11 +720,11 @@ describe('OptionsScene', () => {
       ).toBe(snapshot.underlineInstructions)
     })
 
-    it('TC-85-O-16: env テクスチャ null 環境で applyLayout(portrait) が例外なく完了する', () => {
+    it('TC-85-O-16: env テクスチャ null 環境で applyLayout(420, 740) が例外なく完了する', () => {
       const { scene } = makeScene({ soundManager: new SoundManager() })
       // テスト環境では plates のテクスチャは未生成 (前提条件の明示)。
       expect(internals(scene).envSprite).toBeNull()
-      expect(() => scene.applyLayout('portrait')).not.toThrow()
+      expect(() => scene.applyLayout(420, 740)).not.toThrow()
       expect(internals(scene).soundRow.centerY).toBe(-32)
     })
 
@@ -733,8 +733,8 @@ describe('OptionsScene', () => {
       const { scene } = makeScene({ soundManager: sm })
       const o = internals(scene)
       expect(o.soundRow.text.text).toBe('サウンド OFF')
-      scene.applyLayout('portrait')
-      scene.applyLayout('landscape')
+      scene.applyLayout(420, 740)
+      scene.applyLayout(800, 650)
       expect(sm.isMuted()).toBe(true)
       expect(o.soundRow.text.text).toBe('サウンド OFF')
     })
