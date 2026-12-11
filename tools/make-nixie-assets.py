@@ -6,7 +6,7 @@
 
 - 数字 0-9 / 記号 (+ / :) : 輝度を alpha に変換し (黒 → 透明、明部 →
   不透明、RGB はそのまま)、管ごとの bounding box で切り分け、全グリフを
-  同一キャンバス (128×192, アスペクト 2:3) に中央配置して PNG 化する。
+  同一キャンバス (96×144, アスペクト 2:3) に中央配置して PNG 化する。
   キャンバス寸法を全グリフで統一するのは、配置計算
   (`src/game/scoreDisplay.ts` の `NIXIE_GLYPH_ASPECT`) がテクスチャ寸法に
   依存せず純粋関数で完結するようにするため。
@@ -31,7 +31,7 @@ from pathlib import Path
 
 from PIL import Image, ImageFilter
 
-# 全グリフ共通のキャンバス寸法 [px]。表示時の実寸 (主表示で高さ 46px) の
+# 全グリフ共通のキャンバス寸法 [px]。表示時の実寸 (主表示で高さ 40px) の
 # 約 2 倍で、src/game/scoreDisplay.ts の NIXIE_GLYPH_ASPECT (= 96 / 144)
 # と一致させること。
 GLYPH_CANVAS_W = 96

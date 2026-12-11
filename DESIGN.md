@@ -112,8 +112,9 @@ Total added weight ≈313 KB for all 13 files.
 
 - **Three readouts in one unit (single play)**: the total score in the main tubes (6 digits, zero-padded, growing a tube rather than truncating past 6 digits); the latest clear/chain gain as `+N` in smaller tubes below-left — gains arriving within a 3 s window accumulate into one sum and the window restarts, then the delta fades out (120 ms fade-in, 600 ms fade-out at the window's tail); and the elapsed time since start in smaller tubes below-right, `MM:SS`, switching to `H:MM:SS` at ≥1 h.
 - **Fallback**: if any digit texture fails to load, the unit falls back to the old plain Inter text display — the artwork is a decorative layer, never a gameplay dependency.
-- **Single play placement**: the unit hangs in the band above the board, fit-scaled to that band (`scoreDisplayFitScale`: landscape ≈0.956, portrait 1.0) so it never overlaps the board.
-- **Versus**: each player gets a compact score unit (score + delta only, scale 0.62) above their own board, with a thin accent bar under the plinth in the player colour (P1 green `#10b981` / P2 amber `#f59e0b`); one shared elapsed-time unit (scale 0.8) sits top-centre.
+- **Single play placement**: the unit hangs in the band above the board, fit-scaled to that band (`scoreDisplayFitScale`: landscape ≈0.929, portrait 1.0) so it never overlaps the board.
+- **Versus**: each player gets a compact score unit (score + delta only, scale 0.62) above their own board, with a thin accent bar under the plinth in the player colour (P1 green `#10b981` / P2 amber `#f59e0b`); one shared elapsed-time unit (scale 0.8) sits top-centre. In the versus compact units, a 7-digit score grows leftward from the unit's right anchor by ≈14 px past the plinth's left edge — the same right-anchored growth the full unit sanctions; the unit width itself does not change.
+- **Glass sheen**: a thin Canvas-generated vertical-gradient sheen sprite is layered over both glyph rows (alpha ≈0.35 over the score row, ≈0.3 over the small row) as the glass tubes' sheen layer — a light layer on the tubes, not a drawn light effect.
 - **Clock semantics**: the elapsed clock starts at scene initialisation (`initWithState` / `initWithStates`), so a restart resets it; a restored state starts at 0 because `GameState` holds no elapsed time. It advances only while playing.
 
 ### Glass Blocks (`src/scenes/effects/glassBlock.ts`)
@@ -264,7 +265,7 @@ In-canvas depth comes from the photographs themselves and from the glass blocks'
 - The logical view size depends on the layout mode: 800×650 in landscape, and 420×740 when a portrait window is showing single play, the title screen, the options screen or the result screen (`layoutModeForScene` / `viewSizeForMode` in `src/scenes/layout.ts`). Versus keeps the 800×650 landscape view even in a portrait window. Layout is recomputed on every resize with no state kept, so title / options / result follow window-shape changes immediately, independently per scene.
 - Canvas scaling is done in JavaScript, not CSS: `refreshLayout()` in `src/main.ts` — run on window `resize` and on scene changes — fits the current view into the window while preserving its aspect ratio (800:650 or 420:740), resizes the renderer (`app.renderer.resize(displayW, displayH)`), scales the stage (`app.stage.scale.set(displayW / viewW)`), and writes the display size to the canvas element's style width/height. No CSS `max-width` rule or media query scales the canvas.
 - Touch buttons shrink from 64px to 52px on mobile
-- The Nixie score unit stays in the band above the board in both orientations, fit-scaled to the band (portrait 1.0, landscape ≈0.956)
+- The Nixie score unit stays in the band above the board in both orientations, fit-scaled to the band (portrait 1.0, landscape ≈0.929)
 
 ## 9. Agent Prompt Guide
 

@@ -381,7 +381,7 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     expect(display.unitWidth).toBe(unitWidthBefore)
   })
 
-  it('NXD-15: full (scale 1) で最大差分 (+9999) と 59:59 が下行で重ならない', () => {
+  it('NXD-15: full (scale 1) で差分 (+9999) と 59:59 が下行で重ならない', () => {
     const display = make({
       mode: 'full',
       scale: 1,
@@ -397,7 +397,7 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     expect(deltaRight).toBeLessThanOrEqual(timeLeft)
   })
 
-  it('NXD-16: 経過 1 時間以上は H:MM:SS で左へ伸びても、最大差分と下行で重ならない', () => {
+  it('NXD-16: 経過 1 時間以上は H:MM:SS で左へ伸びても、差分 (+9999) と下行で重ならない', () => {
     const display = make({
       mode: 'full',
       scale: 1,
@@ -456,6 +456,68 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     expect(fillColorOf(p1Bars[0])).toBe(UI_P1)
     expect(fillColorOf(p2Bars[0])).toBe(UI_P2)
     expect(fillColorOf(p1Bars[0])).not.toBe(fillColorOf(p2Bars[0]))
+  })
+
+  it('NXD-19: 対戦の time ユニット (scale 0.8) は 1:00:00 の行をユニット幅内に収める', () => {
+    const display = make({
+      mode: 'time',
+      scale: 0.8,
+      textures: artworkTextures(),
+    })
+    display.update(3_600_000, true)
+    expect(display.getTimeString()).toBe('1:00:00')
+    const { layout, timeRow } = artworkInternals(display)
+    // 7 グリフの行幅がそのままユニットの内容幅 (= 幅 − 両パディング)。
+    expect(timeRow!.width).toBeCloseTo(nixieRowWidthPx(7, 22 * 0.8), 10)
+    expect(timeRow!.container.x).toBeCloseTo(layout.padX, 10)
+    expect(timeRow!.container.x + timeRow!.width).toBeCloseTo(
+      display.unitWidth - layout.padX,
+      10
+    )
+    expect(timeRow!.container.x + timeRow!.width).toBeLessThanOrEqual(
+      display.unitWidth
+    )
+  })
+
+  it('NXD-20: 最大級の差分 (+16760) と H:MM:SS が下行で重ならない', () => {
+    const display = make({
+      mode: 'full',
+      scale: 1,
+      textures: artworkTextures(),
+    })
+    display.update(3_600_000, true)
+    expect(display.getTimeString()).toBe('1:00:00')
+    display.notifyGain(16760)
+    expect(display.getDeltaString()).toBe('+16760')
+    const { deltaRow, timeRow } = artworkInternals(display)
+    // 差分行は符号 + 5 桁 = 6 グリフ分の幅を持つ。
+    expect(deltaRow!.width).toBeCloseTo(nixieRowWidthPx(6, 22), 10)
+    const deltaRight = deltaRow!.container.x + deltaRow!.width
+    const timeLeft = timeRow!.container.x
+    expect(deltaRight).toBeLessThanOrEqual(timeLeft)
+  })
+
+  it('NXD-21: 対戦 score ユニット (scale 0.62) の 7 桁スコアは右端アンカーのまま左へ伸び、ユニット幅は変わらない', () => {
+    const display = make({
+      mode: 'score',
+      scale: 0.62,
+      textures: artworkTextures(),
+    })
+    const unitWidthBefore = display.unitWidth
+    display.setScore(1000000)
+    expect(display.getScoreString()).toBe('1000000')
+    const { layout, scoreRow } = artworkInternals(display)
+    expect(scoreRow!.width).toBeCloseTo(nixieRowWidthPx(7, 40 * 0.62), 10)
+    // 右寄せ: 行の右端はユニットの右アンカー (幅 − 右パディング) に
+    // 一致したまま、左端だけが台座の左へ ≈13.6px 伸びる (DESIGN.md で
+    // 公認された成長方向)。ユニット幅自体は桁数では変わらない。
+    expect(scoreRow!.container.x + scoreRow!.width).toBeCloseTo(
+      display.unitWidth - layout.padX,
+      10
+    )
+    expect(scoreRow!.container.x).toBeLessThan(0)
+    expect(scoreRow!.container.x).toBeCloseTo(-13.56, 2)
+    expect(display.unitWidth).toBe(unitWidthBefore)
   })
 
   it('NXD-18: artwork のスコア行フリッカーは alpha 0.92〜1.0 の範囲に収まる', () => {

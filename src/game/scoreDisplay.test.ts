@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest'
 import type { BlockValue, BoardCell, GameState } from '../types/GameState'
 import { runChain } from './ChainRunner'
 import {
+  DELTA_DIGIT_COUNT,
   DELTA_FADE_IN_MS,
   DELTA_FADE_OUT_MS,
   DELTA_VISIBLE_MS,
@@ -201,10 +202,10 @@ describe('nixieUnitLayout (Issue #109)', () => {
     const layout = nixieUnitLayout(1, 'full')
     const scoreRowWidth = nixieRowWidthPx(6, 40)
     expect(layout.width).toBeGreaterThanOrEqual(scoreRowWidth)
-    // 下行の下限 = 差分 (+4 桁 = 5 グリフ) + 間隔 16 + 時間 7 グリフ。
+    // 下行の下限 = 差分 (+5 桁 = 6 グリフ) + 間隔 16 + 時間 7 グリフ。
     // 1 時間以上で時間行が左へ伸びても差分行と重ならないための見積もりで、
     // 現行寸法ではスコア行より広く、ユニット幅はこの下限で決まる。
-    const bottomRowWidth = nixieRowWidthPx(5, 22) + 16 + nixieRowWidthPx(7, 22)
+    const bottomRowWidth = nixieRowWidthPx(6, 22) + 16 + nixieRowWidthPx(7, 22)
     expect(bottomRowWidth).toBeGreaterThan(scoreRowWidth)
     expect(layout.width).toBeCloseTo(bottomRowWidth + 16, 10)
     expect(layout.scoreRow).not.toBeNull()
@@ -224,11 +225,25 @@ describe('nixieUnitLayout (Issue #109)', () => {
     expect(full.width).toBeGreaterThanOrEqual(score.width)
   })
 
-  it('NX-19: time モードはスコア行が無く、MM:SS 5 グリフ分の幅', () => {
+  it('NX-19: time モードはスコア行が無く、最長形 H:MM:SS 7 グリフ分の幅', () => {
     const layout = nixieUnitLayout(1, 'time')
     expect(layout.scoreRow).toBeNull()
-    expect(layout.width).toBeCloseTo(nixieRowWidthPx(5, 22) + 16, 10)
+    expect(layout.width).toBeCloseTo(nixieRowWidthPx(7, 22) + 16, 10)
     expect(layout.smallRow.y).toBeCloseTo(4, 10)
+  })
+
+  it('NX-23: 差分の桁数予算は 5 桁で、証明済み上限 16,760 の導出と一致する', () => {
+    // 導出 (scoreDisplay.ts の DELTA_DIGIT_COUNT のコメントが正本):
+    // 消去セルは最大 51 (盤面 50 + はみ出し 1)、各ステップ最低 2 セル
+    // 消去のため段数は最大 25。加点上限 = 51×10 + 50×(1+…+25)。
+    const maxGain = 51 * 10 + 50 * ((25 * 26) / 2)
+    expect(maxGain).toBe(16760)
+    expect(String(maxGain)).toHaveLength(DELTA_DIGIT_COUNT)
+    // full の下行予算は符号 + 5 桁 = 6 グリフで見積もられている。
+    const layout = nixieUnitLayout(1, 'full')
+    const bottomRowWidth =
+      nixieRowWidthPx(DELTA_DIGIT_COUNT + 1, 22) + 16 + nixieRowWidthPx(7, 22)
+    expect(layout.width).toBeCloseTo(bottomRowWidth + 16, 10)
   })
 
   it('NX-20: 寸法は scale に線形', () => {

@@ -32,6 +32,7 @@ import {
   isDeltaVisible,
   nixieUnitLayout,
   NIXIE_GLYPH_ASPECT,
+  NIXIE_GLYPH_GAP_RATIO,
   type NixieDisplayMode,
   type NixieUnitLayout,
   type ScoreDelta,
@@ -132,7 +133,7 @@ class GlyphRow {
     if (text === this.currentText && this.sprites.length > 0) return
     this.currentText = text
     const glyphW = glyphHeightPx * NIXIE_GLYPH_ASPECT
-    const gap = glyphHeightPx * 0.08
+    const gap = glyphHeightPx * NIXIE_GLYPH_GAP_RATIO
     let x = 0
     for (let i = 0; i < text.length; i++) {
       let sprite = this.sprites[i]

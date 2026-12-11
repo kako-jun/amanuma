@@ -155,8 +155,16 @@ export const NIXIE_BASE_OVERLAP_PX = 10
 /** 差分と経過時間の間隔 [px] (scale = 1 のとき、full 表示の下行)。 */
 export const NIXIE_SMALL_ROW_GAP_PX = 16
 
-/** 差分表示の最大桁数 (`+` + 4 桁。加点は現行ルールでは 4 桁に収まる)。 */
-export const DELTA_DIGIT_COUNT = 4
+/**
+ * 差分表示の最大桁数 (`+` + 5 桁)。
+ *
+ * 上限の導出: 1 回の連鎖で消せるのは盤面 5×10 = 50 セル + はみ出し
+ * 1 セルの最大 51 セルまで。各ステップは最低 2 セル消える (合計 7 の
+ * 最小セグメントは 2 セル、7 単独は 3 個必要なため単独消去はない)
+ * ため、連鎖段数は最大 floor(51 / 2) = 25 段。よって 1 連鎖の加点は
+ * 最大で 51×10 + 50×(1+…+25) = 510 + 16,250 = 16,760 (5 桁) に収まる。
+ */
+export const DELTA_DIGIT_COUNT = 5
 
 /**
  * 表示モード。
@@ -193,11 +201,13 @@ export interface NixieUnitLayout {
  *
  * 構図 (上から): スコア行 → 小表示行 (左に差分、右に経過時間) → 台座
  * (小表示行の下端に少し食い込ませ、管が台座に立つ構図にする)。
- * - `full`: 幅はスコア行 (6 桁) が決める。下行は差分 (+4 桁) と
+ * - `full`: 幅はスコア行 (6 桁) が決める。下行は差分 (+5 桁) と
  *   経過時間 (最長形 H:MM:SS = 7 グリフ) を両端に置くため、その合計幅も
  *   下限になる (1 時間以上で時間行が左へ伸びても差分行と重ならない)。
  * - `score`: 下行は差分だけ (経過時間なし)。
- * - `time`: 経過時間だけの 1 行ユニット。スコア行は無い。
+ * - `time`: 経過時間だけの 1 行ユニット。スコア行は無い。幅は `full`
+ *   と同じく最長形 H:MM:SS (7 グリフ) で見積もる (1 時間以上でも
+ *   時間行が台座からはみ出さないため)。
  * 寸法はすべて scale 倍される (対戦のコンパクト表示用)。
  */
 export function nixieUnitLayout(
@@ -212,14 +222,14 @@ export function nixieUnitLayout(
 
   const scoreRowWidth = nixieRowWidthPx(SCORE_DIGIT_COUNT, scoreH)
   const deltaRowWidth = nixieRowWidthPx(DELTA_DIGIT_COUNT + 1, smallH)
-  const timeRowWidth = nixieRowWidthPx(5, smallH) // "MM:SS"
   // 1 時間以上の "H:MM:SS" (7 グリフ)。full の下行は右寄せの時間行が
-  // 左へ伸びても差分行と重ならないよう、最長形で幅を見積もる。
+  // 左へ伸びても差分行と重ならないよう、また 'time' 単独ユニットでは
+  // 時間行が台座からはみ出さないよう、最長形で幅を見積もる。
   const timeRowMaxWidth = nixieRowWidthPx(7, smallH)
 
   let contentWidth: number
   if (mode === 'time') {
-    contentWidth = timeRowWidth
+    contentWidth = timeRowMaxWidth
   } else if (mode === 'score') {
     contentWidth = Math.max(scoreRowWidth, deltaRowWidth)
   } else {

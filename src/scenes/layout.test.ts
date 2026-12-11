@@ -668,7 +668,7 @@ describe('layout: シングル表示器の帯フィットスケール (Issue #10
     expect(scoreDisplayFitScale(100, 50)).toBe(0.5)
   })
 
-  it('NX109-L-08: landscape の実定数では帯 / 自然高さ (≈0.956) になる', () => {
+  it('NX109-L-08: landscape の実定数では帯 / 自然高さ (≈0.929) になる', () => {
     const layout = singleLayout('landscape', BOARD_W, BOARD_H)
     const band = layout.boardY - SCORE_TOP_PX
     const h = nixieHeightOfSingle()
