@@ -10,8 +10,7 @@
  * 注意: `MuteButton` という単語自体は main.ts / BackButton.ts /
  * OptionsScene.ts の散文コメントに正当に現れる。禁止するのは
  * import と生成 (`new MuteButton(`) のみで、単語そのものではない
- * (BB134-S01 でコメント側の存在も併せて固定し、スキャンが意図的に
- * 絞られていることを示す)。
+ * (散文コメントの存在は固定しない: コメント整理で壊れる固定はしない)。
  */
 import { describe, expect, it } from 'vitest'
 
@@ -59,8 +58,6 @@ describe('main.ts 静的ガード (Issue #134)', () => {
       if (/new\s+MuteButton\s*\(/.test(source)) offenders.push(path)
     }
     expect(offenders).toEqual([])
-    // 単語自体は散文コメントに正当に残る (禁止対象でないことの固定)。
-    expect(mainSource).toContain('MuteButton')
   })
 
   it('BB134-S02: main.ts に muteButton 識別子と MUTE_MARGIN が無い (A3)', () => {
@@ -109,6 +106,20 @@ describe('main.ts 静的ガード (Issue #134)', () => {
     expect(mainSource.match(/addChild\(backButton\)/g)).toHaveLength(1)
     expect(mainSource).toContain('app.stage.addChild(backButton)')
     expect(mainSource).not.toContain('world.addChild(backButton)')
+    // 配置の適用: 生成時に backButtonPosition() の結果を x/y へ代入する。
+    // この代入が消えるとボタンは (0, 0) に残るため、呼び出しと代入の
+    // 形そのものを固定する (refreshLayout 側で付け直す形でもない)。
+    expect(mainSource).toContain('const backPos = backButtonPosition()')
+    expect(mainSource).toMatch(/backButton\.x = backPos\.x/)
+    expect(mainSource).toMatch(/backButton\.y = backPos\.y/)
+    // 代入は生成直後・stage へ載せる前に行われる。
+    const constructed = mainSource.indexOf('new BackButton(')
+    const assignedX = mainSource.indexOf('backButton.x = backPos.x')
+    const assignedY = mainSource.indexOf('backButton.y = backPos.y')
+    const added = mainSource.indexOf('app.stage.addChild(backButton)')
+    expect(assignedX).toBeGreaterThan(constructed)
+    expect(assignedY).toBeGreaterThan(assignedX)
+    expect(added).toBeGreaterThan(assignedY)
     const body = functionBody(mainSource, 'function refreshLayout(): void')
     expect(body).not.toMatch(/backButton\.(x|y)\s*=/)
   })

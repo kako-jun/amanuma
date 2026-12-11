@@ -50,11 +50,23 @@ const LABEL_X = 3
 /** hover 下線の、ラベル中心からの縦オフセット [px] (OptionsScene と同じ)。 */
 const UNDERLINE_OFFSET_Y = 17
 /**
- * ラベル「戻る」の想定幅 [px] (下線の長さ用)。
- * 20px の全角 2 字 + letter-spacing 6px 2 字分 ≒ 52px。Text.width の
- * 実測は canvas 計測依存で環境により例外になるため使わない。
+ * ラベル「戻る」の想定幅 [px] (下線の長さ用、推定値)。
+ *
+ * OptionsScene / TitleScene の下線は `Text.width` の実測から長さを
+ * 決めるが、ここでは使えない: 本コンポーネントは生成時に一度だけ
+ * 下線を引くため、生成時に実測すると canvas 計測に依存し、計測環境
+ * (テスト環境では canvas が無く例外になる) で落ちる。そこで実測と
+ * 同じ式で推定を組み立てる:
+ * - 全角 2 字 (戻・る) の送りは各 1em = 20px → 40px。
+ * - letter-spacing 6px は、Pixi の計測 (CanvasTextMetrics) では
+ *   字間 (grapheme 数 − 1 = 1 箇所) にだけ乗り、末尾には乗らない
+ *   → +6px (旧値 52 は末尾分も数えた二重計上で、誤りだった)。
+ * 合計 46px。フォールバック先フォントによって送りが僅かにずれる
+ * 可能性は残る推定値であり、実測値ではない (hover 装飾の下線なので、
+ * 誤差の影響は見た目の数 px に留まる)。値の固定は BackButton.test.ts
+ * の BB134-T12 が担う。
  */
-const LABEL_WIDTH_PX = 52
+export const LABEL_WIDTH_PX = 46
 
 export class BackButton extends Container {
   private readonly labelText: Text

@@ -196,8 +196,10 @@ export const BACK_BUTTON_MARGIN_PX = 8
 
 /**
  * 戻るボタンのタップ判定の高さ [px] (Issue #134)。
- * 設定画面の行高 (46px、{@link optionsLayout}) と揃え、DESIGN.md の
- * 最小タップターゲット原則に沿う。
+ * 設定画面の行高 (46px、{@link optionsLayout}) やタイトル画面の
+ * portrait 行間 (46px) と揃えた、既存の素テキスト行の高さの流儀に
+ * 合わせた値 (DESIGN.md の最小タップターゲットは 48px であり、
+ * 本値はその原則からではなく既存行高との一貫性から決めている)。
  */
 export const BACK_BUTTON_ROW_HEIGHT_PX = 46
 
@@ -206,7 +208,8 @@ export const BACK_BUTTON_ROW_HEIGHT_PX = 46
  *
  * ラベル「戻る」の実測幅には依存しない固定値にする (Text.width の実測は
  * canvas 計測に依存し、環境によっては例外になるため)。ラベル実幅
- * (20px × 2 字 + letter-spacing で約 52px) の両側に十分な余白を取り、
+ * (全角 2 字 × 20px + 字間の letter-spacing 6px で約 46px、
+ * BackButton.ts の LABEL_WIDTH_PX の導出参照) の両側に十分な余白を取り、
  * なお対戦の P1 表示 (自盤面右寄せ) や盤面には届かない幅に収める。
  */
 export const BACK_BUTTON_HIT_WIDTH_PX = 110

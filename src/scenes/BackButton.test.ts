@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Graphics, Rectangle, Text, type FederatedPointerEvent } from 'pixi.js'
-import { BackButton } from './BackButton'
+import { BackButton, LABEL_WIDTH_PX } from './BackButton'
 import { BACK_BUTTON_HIT_WIDTH_PX, BACK_BUTTON_ROW_HEIGHT_PX } from './layout'
 import { UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 
@@ -150,5 +150,25 @@ describe('BackButton (Issue #134)', () => {
     expect(onTap).not.toHaveBeenCalled()
     expect(() => button.destroy()).not.toThrow()
     expect(onTap).not.toHaveBeenCalled()
+  })
+
+  it('BB134-T12: 下線は (3, 行中心+17) から LABEL_WIDTH_PX の長さで引かれる', () => {
+    const { button } = makeButton()
+    const underline = underlineOf(button)
+    // LABEL_WIDTH_PX は推定値: 全角 2 字 × 20px + 字間の letter-spacing
+    // 6px × 1 箇所 = 46 (BackButton.ts の導出コメント参照)。ラベルや
+    // スタイルを変えたら、この値と下線の追随を意図的に見直すこと。
+    expect(LABEL_WIDTH_PX).toBe(46)
+    // 線幅 1 の stroke は bounds を両側へ 0.5 ずつ広げる
+    // (OptionsScene.test.ts の下線 bounds 観測と同じ流儀)。
+    const b = underline.getLocalBounds()
+    const lineY = BACK_BUTTON_ROW_HEIGHT_PX / 2 + 17
+    expect(b.minX).toBeCloseTo(3 - 0.5, 5)
+    expect(b.maxX).toBeCloseTo(3 + LABEL_WIDTH_PX + 0.5, 5)
+    // stroke 分を除いた線そのものの長さが LABEL_WIDTH_PX に一致する。
+    expect(b.maxX - b.minX - 1).toBeCloseTo(LABEL_WIDTH_PX, 5)
+    expect(b.minY).toBeCloseTo(lineY - 0.5, 5)
+    expect(b.maxY).toBeCloseTo(lineY + 0.5, 5)
+    expect((b.minY + b.maxY) / 2).toBeCloseTo(lineY, 5)
   })
 })
