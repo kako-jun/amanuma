@@ -33,8 +33,11 @@
  *   - コンテナ中心は落下ブロックとは独立にレイアウトから決まるため、
  *     落下ブロックが無いエリアでも左右判定はコンテナ中心で行う
  *     (そのエリアの rect は null になり、ストリップゾーンだけが無い)。
- *     画面半分ルールへのフォールバックは provider が全く設定されて
- *     いない場合 (と provider が例外を投げた場合) だけに残る。
+ *     画面半分ルールへのフォールバックは、provider 全体が使えない
+ *     場合 (provider が全く設定されていない / provider が null を
+ *     返した / provider が例外を投げた) と、そのポインタのエリアが
+ *     info に無い・利用不可 (centerPx が null) の場合に、その
+ *     ポインタについてだけ残る (他エリアの基準は借りない)。
  *     - x < (canvas.clientWidth / 2) → 'left'
  *     - else → 'right'
  *   - スワイプ判定は provider 評価より優先する (フォールバック時も同じ)。
@@ -170,13 +173,15 @@ export type TapSplitRect = TapStripRect
  * ブロックが存在しない場合は null (その場合ストリップ内の上下
  * ゾーンは無く、左右判定だけが残る)。centerPx はそのエリアの
  * コンテナ (ビーカー) の中心で、落下ブロックの有無によらず
- * レイアウトから常に供給される。
+ * レイアウトから供給される。エリア自体が利用できない場合
+ * (盤面サイズ未確定など) は centerPx を null とし、そのエリアの
+ * ポインタは画面半分ルールで分類される (rect も無効になる)。
  */
 export interface TapAreaSplit {
   /** 落下ブロックの列ストリップ矩形。無ければ null。 */
   rect: TapStripRect | null
-  /** コンテナの中心 [px] (左右判定の基準)。 */
-  centerPx: number
+  /** コンテナの中心 [px] (左右判定の基準)。エリア利用不可なら null。 */
+  centerPx: number | null
 }
 
 /**
@@ -194,11 +199,13 @@ export interface TapSplitInfo {
  * 引数は canvas の CSS 幅・高 [px]。エリアごとの分類基準
  * ({@link TapSplitInfo}) を返す。落下ブロックが無いエリアは
  * rect: null で返し、centerPx は常に返すため、provider が設定
- * されている限り画面半分ルールには落ちない。null を返したときと
- * provider が例外を投げたときだけ、画面半分ルールにフォールバック
- * する。分類のたび (pointerup / 長押しタイマー満了時) に評価される
- * ため、呼び出し側は最新状態を参照する closure を渡せばよい
- * (pointerdown では呼ばない)。
+ * されている限り画面半分ルールには落ちない。provider 全体が
+ * null を返したときと例外を投げたときは全ポインタが画面半分
+ * ルールにフォールバックし、個別のエリアが areas に無い /
+ * そのエリアの centerPx が null (利用不可) のときは、そのエリアの
+ * ポインタだけが画面半分ルールにフォールバックする。分類のたび
+ * (pointerup / 長押しタイマー満了時) に評価されるため、呼び出し側は
+ * 最新状態を参照する closure を渡せばよい (pointerdown では呼ばない)。
  */
 export type TapSplitProvider = (
   canvasWidthPx: number,
@@ -630,42 +637,27 @@ export class TouchManager {
   // ---- private ----
 
   /**
-   * provider を 1 回評価し、結果を {@link TapSplitInfo} に正規化する。
+   * provider を 1 回評価する。
    *
-   * provider 未設定 / null 返却 / 例外のときは null を返す (呼び出し側が
-   * 画面半分ルールにフォールバックする)。provider は任意の拡張であり、
-   * その失敗で基本入力である左右移動を失わせてはならないため、例外は
-   * null 返却として扱う。旧形式 (エリア分割前の単一矩形 + centerPx)
-   * を返した場合は、互換のため単一エリアとして読み替える。
+   * provider 未設定 / null 返却 / 例外 / {@link TapSplitInfo} 形式で
+   * ない返却のときは null を返す (呼び出し側が画面半分ルールに
+   * フォールバックする)。provider は任意の拡張であり、その失敗で
+   * 基本入力である左右移動を失わせてはならないため、例外は
+   * null 返却として扱う。
    */
   private evaluateTapSplit(
     canvasWidthPx: number,
     canvasHeightPx: number
   ): TapSplitInfo | null {
     if (this.tapSplitProvider === null) return null
-    let raw: unknown
+    let info: TapSplitInfo | null
     try {
-      raw = this.tapSplitProvider(canvasWidthPx, canvasHeightPx)
+      info = this.tapSplitProvider(canvasWidthPx, canvasHeightPx)
     } catch {
       return null
     }
-    if (raw === null || typeof raw !== 'object') return null
-    const info = raw as TapSplitInfo
-    if (Array.isArray(info.areas)) return info
-    const legacy = raw as TapStripRect & { centerPx?: number }
-    if (typeof legacy.startPx === 'number') {
-      return {
-        areas: [
-          {
-            rect: legacy,
-            centerPx: Number.isFinite(legacy.centerPx)
-              ? (legacy.centerPx as number)
-              : canvasWidthPx / 2,
-          },
-        ],
-      }
-    }
-    return null
+    if (info === null || !Array.isArray(info.areas)) return null
+    return info
   }
 
   /**
@@ -682,7 +674,10 @@ export class TouchManager {
    *     中心以上 → 'right'。
    *     上下ゾーンは列ストリップ内のみ (ストリップ外は上下によらず左右)。
    *   - provider 未設定 / null 返却時、および provider が例外を投げた
-   *     場合は画面半分ルールにフォールバック:
+   *     場合は画面半分ルールにフォールバックする。そのポインタの
+   *     エリアが info に無い / centerPx が null (利用不可) の場合も、
+   *     そのポインタだけ同じくフォールバックする (他エリアの基準は
+   *     借りず、ストリップゾーンも無い):
    *     x が左半分 (canvas 幅の半分未満) → 'left'、右半分 → 'right'
    *
    * canvas 幅が取れない場合 (rect 未取得) は null を返す。
@@ -703,8 +698,11 @@ export class TouchManager {
     if (rect === null) return null
     const info = this.evaluateTapSplit(rect.width, rect.height)
     if (info !== null) {
-      const area = info.areas[pointer.areaIndex] ?? info.areas[0]
-      if (area !== undefined) {
+      // そのポインタのエリアだけを見る。他エリアの基準を借りない:
+      // エリアが欠けている / 利用不可 (centerPx が null) のポインタは
+      // このまま下の画面半分ルールへ落ちる (ストリップゾーンも無い)。
+      const area = info.areas[pointer.areaIndex]
+      if (area !== undefined && area.centerPx !== null) {
         const strip = area.rect
         if (
           strip !== null &&
@@ -718,13 +716,8 @@ export class TouchManager {
         }
         // ストリップ外の左右はそのエリアのコンテナ中心を基準にする
         // (Issue #144)。中心ちょうどは右扱いで、画面半分フォール
-        // バックの境界規則と揃える。centerPx が有限でない場合は
-        // canvas 中心にフォールバックする (型上は必須だが、JS 経由の
-        // 呼び出しでも左右移動を失わせないため)。
-        const centerPx = Number.isFinite(area.centerPx)
-          ? area.centerPx
-          : rect.width / 2
-        return pointer.startX < centerPx ? 'left' : 'right'
+        // バックの境界規則と揃える。
+        return pointer.startX < area.centerPx ? 'left' : 'right'
       }
     }
     const halfWidth = rect.width / 2

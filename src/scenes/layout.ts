@@ -739,24 +739,6 @@ export function singleBoardPosition(
 }
 
 /**
- * 落下ブロックの矩形を canvas CSS px 座標系で返す (Issue #84)。
- *
- * タップ移動の判定は画面半分ではなく落下ブロックを基準にするため、
- * ビュー座標 (論理 px) で表したブロックの位置 (列・行) を、canvas の
- * 実表示サイズに合わせてスケールする。横はビュー幅と canvas CSS 幅の
- * 比、縦はビュー高と canvas CSS 高の比がそのまま拡大率になる (canvas は
- * ビュー全体を等倍率で表示する)。
- *
- * 返り値の startPx〜endPx がブロック自身の横幅 (列ストリップ)、
- * topPx〜bottomPx がブロック自身の縦幅の範囲で、TouchManager 側は
- * この矩形を基準にタップの上下ゾーンを分類する。左右判定の基準
- * (コンテナ中心) は本関数の返り値には含めず、呼び出し側が
- * {@link containerCenterPx} で求めて矩形と合わせて provider から
- * 返す (Issue #144)。row は落下ブロックの
- * 論理 row で、空中フェーズでは SPAWN_ROW (-2) になるため topPx は
- * 負値になりうる (盤面より上空の矩形として正しい)。
- */
-/**
  * コンテナ (ビーカー) の中心 [px] (canvas CSS px 座標系、Issue #144)。
  *
  * タップ左右判定の基準は、落下ブロックでも画面 (canvas) の中心でも
@@ -791,6 +773,25 @@ export function containerCenterPx(args: {
   return centerViewPx * scaleX
 }
 
+/**
+ * 落下ブロックの矩形を canvas CSS px 座標系で返す (Issue #84)。
+ *
+ * 本関数の矩形が供給するのはタップ分類の列ストリップ (上下ゾーン)
+ * の基準だけである (左右判定はコンテナ中心基準、Issue #144)。
+ * ビュー座標 (論理 px) で表したブロックの位置 (列・行) を、canvas の
+ * 実表示サイズに合わせてスケールする。横はビュー幅と canvas CSS 幅の
+ * 比、縦はビュー高と canvas CSS 高の比がそのまま拡大率になる (canvas は
+ * ビュー全体を等倍率で表示する)。
+ *
+ * 返り値の startPx〜endPx がブロック自身の横幅 (列ストリップ)、
+ * topPx〜bottomPx がブロック自身の縦幅の範囲で、TouchManager 側は
+ * この矩形を基準にタップの上下ゾーンを分類する。左右判定の基準
+ * (コンテナ中心) は本関数の返り値には含めず、呼び出し側が
+ * {@link containerCenterPx} で求めて矩形と合わせて provider から
+ * 返す (Issue #144)。row は落下ブロックの
+ * 論理 row で、空中フェーズでは SPAWN_ROW (-2) になるため topPx は
+ * 負値になりうる (盤面より上空の矩形として正しい)。
+ */
 export function fallingBlockTapRect(args: {
   /** 盤面の左端 [px] (ビュー左上原点)。 */
   boardViewXPx: number

@@ -632,8 +632,10 @@ async function bootstrap(): Promise<void> {
         // 左右はそのプレイヤーのコンテナ (ビーカー) 中心基準。
         // コンテナ中心はレイアウトから常に供給されるため、片方に
         // fallingBlock が無くてもその側の左右判定は成立する
-        // (rect だけが null になる)。対戦は横長ビュー専用なので
-        // viewW は VIEW_W 固定。
+        // (rect だけが null になる)。盤面サイズが未確定 (0) の盤面は
+        // そのエリアだけを利用不可 (centerPx: null) として返し、
+        // 健全な側の分類は維持する (provider 全体は落とさない)。
+        // 対戦は横長ビュー専用なので viewW は VIEW_W 固定。
         touch.setTapSplitProvider((canvasCssWidthPx, canvasCssHeightPx) => {
           const areaFor = (
             board: typeof versusScene.p1,
@@ -641,7 +643,11 @@ async function bootstrap(): Promise<void> {
             boardViewYPx: number
           ) => {
             const { width: boardW, height: boardH } = board.getBoardSize()
-            if (boardW === 0 || boardH === 0) return null
+            // サイズ未確定のエリアは利用不可として返す: このエリアの
+            // ポインタは TouchManager 側で画面半分ルールに落ちる。
+            if (boardW === 0 || boardH === 0) {
+              return { rect: null, centerPx: null }
+            }
             const falling = board.getState()?.fallingBlock ?? null
             const cells = falling === null ? null : fallingCells(falling)
             return {
@@ -669,12 +675,17 @@ async function bootstrap(): Promise<void> {
               }),
             }
           }
+          // レイアウトは両盤面共通の寸法から求める。片方のサイズが
+          // 未確定なら健全な方を使い、両方とも未確定のときだけ
+          // provider 全体を null にする (画面半分ルール)。
           const p1Size = versusScene.p1.getBoardSize()
-          if (p1Size.width === 0 || p1Size.height === 0) return null
-          const layout = versusLayout(p1Size.width, p1Size.height)
+          const p2Size = versusScene.p2.getBoardSize()
+          const size =
+            p1Size.width !== 0 && p1Size.height !== 0 ? p1Size : p2Size
+          if (size.width === 0 || size.height === 0) return null
+          const layout = versusLayout(size.width, size.height)
           const p1 = areaFor(versusScene.p1, layout.p1BoardX, layout.boardY)
           const p2 = areaFor(versusScene.p2, layout.p2BoardX, layout.boardY)
-          if (p1 === null || p2 === null) return null
           return { areas: [p1, p2] }
         }, 2)
         activeUnsub = versusScene.attachInputs(keyboard, touch, () => {
