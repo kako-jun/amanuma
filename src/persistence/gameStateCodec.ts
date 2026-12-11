@@ -288,9 +288,12 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
   }
 
   // ラン設定 (Issue #108): mode / difficulty / elapsedMs は任意項目。
-  // overflowBlock と同じ方針で、無い場合はフィールド自体を持たせない
-  // (往復同一性を保つ)。ある場合は妥当な値でなければ全体を棄却する
-  // (不正なモードのまま復元すると終了条件が変わってしまうため)。
+  // 無い場合はフィールド自体を持たせない (往復同一性を保つ)。ある場合は
+  // 妥当な値でなければ全体を棄却する (不正なモードのまま復元すると
+  // 終了条件が変わってしまうため)。なお明示的な null は「無い」とは
+  // 扱わず不正値として棄却する — null を「無し」として受け入れるのは
+  // overflowBlock のみであり、ラン設定 3 フィールドとは方針が異なる
+  // (TD108-SER-02 で固定)。
   const VALID_MODES: readonly GameMode[] = [
     'puzzle',
     'timeAttack',

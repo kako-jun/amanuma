@@ -480,6 +480,9 @@ export class TitleScene extends Container {
     if (this.onStartGame) {
       this.onStartGame(this.pendingKind, { ...this.selection })
     } else {
+      // フォールバック (互換) モード: onSelect は種別しか受け取れないため、
+      // 選択段で選んだモード / 難易度はここでは意図的に破棄され、
+      // 受け側 (コンシューマ) の既定値が適用される。
       this.onSelect(this.pendingKind)
     }
     // 次回タイトル表示時はメイン段から始める。

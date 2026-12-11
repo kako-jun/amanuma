@@ -35,7 +35,7 @@ import {
   buildGameStateFromPuzzle,
   listPuzzles,
 } from './data/loadPuzzle'
-import { chooseStartingPuzzle } from './game/mode'
+import { chooseStartingPuzzle, isTimeAttack } from './game/mode'
 import type { PuzzleDefinition } from './types/Puzzle'
 import {
   readGameStateFromUrl,
@@ -291,8 +291,24 @@ async function bootstrap(): Promise<void> {
   // --- Versus ---
   const versusScene = new VersusScene(
     {
-      onP1Win: () => showResult({ kind: 'win' }),
-      onP2Win: () => showResult({ kind: 'lose' }),
+      // トップアウト決着でも、タイムアタック対戦では勝者の経過時間を
+      // 表示する (docs/rules.md)。勝者側の state でモードを判定する。
+      onP1Win: () => {
+        const state = versusScene.p1.getState()
+        if (state && isTimeAttack(state)) {
+          showResult({ kind: 'win', elapsedMs: state.elapsedMs ?? 0 })
+        } else {
+          showResult({ kind: 'win' })
+        }
+      },
+      onP2Win: () => {
+        const state = versusScene.p2.getState()
+        if (state && isTimeAttack(state)) {
+          showResult({ kind: 'lose', elapsedMs: state.elapsedMs ?? 0 })
+        } else {
+          showResult({ kind: 'lose' })
+        }
+      },
       // タイムアタック対戦 (Issue #108): 勝者の経過時間を表示する。
       onP1TimeAttackWin: () =>
         showResult({

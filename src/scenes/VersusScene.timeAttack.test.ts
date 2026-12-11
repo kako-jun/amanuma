@@ -400,6 +400,20 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     expect(onP1Win).toHaveBeenCalledTimes(1)
     expect(p1.status).toBe('cleared')
   })
+
+  it('TD108-VS-09 (鏡像): onP2TimeAttackWin 未指定時は onP2Win で代替される', async () => {
+    const onP2Win = vi.fn()
+    vs = new VersusScene({ onP2Win }, null, { chainStepDelayMs: 0 })
+    const p1 = idleState('timeAttack')
+    const p2 = sevenSetup('timeAttack')
+    vs.initWithStates(p1, p2)
+
+    vs.p2.update(ticker(16))
+    await wait(20)
+
+    expect(onP2Win).toHaveBeenCalledTimes(1)
+    expect(p2.status).toBe('cleared')
+  })
 })
 
 describe('VersusScene の再開時の盤面独立性 (TD108, Issue #108)', () => {
