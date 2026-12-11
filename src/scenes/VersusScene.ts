@@ -336,14 +336,17 @@ export class VersusScene extends Container {
   /**
    * KeyboardManager / TouchManager の購読。
    *
-   * 本 Issue では P1 のみ操作可能 (キーボード ← → ↓ / タップ・スワイプ)。
+   * 本 Issue ではキーボードは P1 のみ操作可能。
    * P2 はオートプレイなしで待機する (= 1 個目を落とすところまでは見える)。
    *
    * S5/S6: Esc (`cancel`) はゲーム中タイトルへ戻すフックを叩く。
-   * N22: TouchManager も任意で受け取り、P1 の盤面操作にタッチを通せるようにする。
+   * N22: TouchManager も任意で受け取り、タッチを通せるようにする。
+   * Issue #142: タッチは領域 (regionId) で振り分ける。'p2' は P2 の盤面、
+   * それ以外 (既定領域・'p1') は P1 の盤面へ送るため、画面右半分への
+   * タッチで P2 を操作できる。
    *
    * @param keyboard キーボード入力 Manager。
-   * @param touch 任意の TouchManager (P1 用)。null で無効化。
+   * @param touch 任意の TouchManager。null で無効化。
    * @param onExitToTitle Esc でタイトルへ戻すコールバック。未指定なら Esc は無視。
    */
   attachInputs(
@@ -387,33 +390,42 @@ export class VersusScene extends Container {
       }
     }
     unsubs.push(keyboard.onCommand(keyHandler))
+    // P2 が長押し fast-fall 中か (配線経由の dropStart / dropEnd で追跡
+    // する)。購読解除時の後始末で使う (下記)。
+    let p2FastFallHeld = false
     if (touch) {
-      const touchHandler = (cmd: TouchCommand): void => {
+      const touchHandler = (cmd: TouchCommand, regionId: string): void => {
+        // 領域で対象盤面を決める (Issue #142): 'p2' のみ P2、それ以外
+        // (既定領域・'p1') は P1。既定領域を P1 に倒すことで、領域を
+        // 使わない従来の配線・テストもそのまま P1 操作になる。
+        const board = regionId === 'p2' ? this.p2 : this.p1
         switch (cmd) {
           case 'left':
-            this.p1.tryMove(-1)
+            board.tryMove(-1)
             break
           case 'right':
-            this.p1.tryMove(+1)
+            board.tryMove(+1)
             break
           case 'drop':
-            this.p1.tryDrop()
+            board.tryDrop()
             break
           case 'dropStart':
             // ブロック下の長押し: 押している間だけ加速 (Issue #105)。
-            this.p1.startFastFall()
+            if (board === this.p2) p2FastFallHeld = true
+            board.startFastFall()
             break
           case 'dropEnd':
-            this.p1.endFastFall()
+            if (board === this.p2) p2FastFallHeld = false
+            board.endFastFall()
             break
           case 'hardDrop':
-            this.p1.tryHardDrop()
+            board.tryHardDrop()
             break
           case 'rotateLeft':
-            this.p1.tryRotate('left')
+            board.tryRotate('left')
             break
           case 'rotateRight':
-            this.p1.tryRotate('right')
+            board.tryRotate('right')
             break
         }
       }
@@ -423,10 +435,14 @@ export class VersusScene extends Container {
     return (): void => {
       if (unsubscribed) return
       unsubscribed = true
-      // シーン切替は TouchManager.detach を経由しないため、P1 の長押し
+      // シーン切替は TouchManager.detach を経由しないため、両盤面の長押し
       // fast-fall は購読解除の時点で終わらせる (Issue #105 レビュー S2)。
       // 繰り返し呼んでも安全なよう 1 回だけ実行する。
+      // P2 側は長押し中 (dropStart 受信済み) のときだけ endFastFall を
+      // 呼ぶ: PlayerBoard.endFastFall は長押し中でなければ完全な no-op
+      // (保持参照の解除のみ) なので、効果は無条件呼び出しと同一。
       this.p1.endFastFall()
+      if (p2FastFallHeld) this.p2.endFastFall()
       for (const u of unsubs) u()
     }
   }

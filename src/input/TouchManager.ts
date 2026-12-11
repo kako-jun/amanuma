@@ -81,6 +81,28 @@
  *     された場合は従来通り 'drop' を発火する (スワイプは離散操作)。
  *   - 上ゾーンの長押しでは dropStart は発火しない。ハードドロップは
  *     従来通り pointerup で 1 回だけ発火し、長押しで連発しない。
+ *
+ * 領域 (リージョン) 分割 (Issue #142、対戦のローカル 2 人プレイ):
+ *   - `setRegionResolver` で「押下位置 → 領域 id」の解決関数を設定すると、
+ *     ポインタは押下時に領域へ固定され、以後そのポインタの move / up /
+ *     cancel は押下時の領域のまま処理される (途中で境界を跨いでも
+ *     変わらない)。
+ *   - ジェスチャ状態 (単独ポインタ、マルチタッチ、ひねり、長押し
+ *     タイマー) は領域ごとに独立したコンテキストで保持する。そのため
+ *     2 本指の組は同一領域内でのみ成立し、別領域のポインタ同士が組に
+ *     なることはない。異なる領域の単独ジェスチャは同時並行で進む。
+ *   - コマンドは `handler(cmd, regionId)` の形で通知される。領域を
+ *     使わない呼び出し側は第 2 引数を無視すれば従来通り動く。
+ *   - resolver 未設定 / resolver が null を返す / resolver が例外を
+ *     投げる場合は既定領域 (`DEFAULT_TOUCH_REGION`) に倒す (provider と
+ *     同じフェイルセーフ方針: 解決関数の失敗で基本入力を失わせない)。
+ *   - タップ分類 provider も領域ごとに登録できる
+ *     (`setTapSplitProviderForRegion`)。`setTapSplitProvider` は既定
+ *     領域の provider を設定する従来 API のまま。
+ *   - `setRegionResolver(null)` は全領域の状態 (コンテキスト、ポインタ
+ *     割り当て、領域別 provider) をリセットする。シーン切り替え時の
+ *     漏れ防止用で、長押し中の領域には 'dropEnd' を発火してから消す
+ *     (blur と同じ扱い)。
  */
 
 export type TouchCommand =
@@ -106,6 +128,23 @@ export const TWIST_ROTATE_THRESHOLD_RAD = Math.PI / 4
  * 1 回転発火し、基準重心を取り直す。
  */
 export const TWIST_DRAG_THRESHOLD_PX = 50
+
+/** 領域 resolver が未設定 / 解決不能なときに使う既定の領域 id。 */
+export const DEFAULT_TOUCH_REGION = 'default'
+
+/**
+ * 押下位置から領域 id を解決する関数 (Issue #142)。
+ *
+ * 引数は canvas CSS px 座標系の押下位置と canvas の CSS 幅・高。
+ * 領域 id を返せばその領域、null を返せば既定領域に倒す。例外を
+ * 投げた場合も既定領域として扱う。
+ */
+export type TouchRegionResolver = (
+  x: number,
+  y: number,
+  canvasWidthPx: number,
+  canvasHeightPx: number
+) => string | null
 
 export interface TouchManagerOptions {
   /** 下スワイプ判定の最小縦距離 (px)。既定 50。 */
@@ -168,30 +207,97 @@ interface TwistPointers {
   dragCumulative: number
 }
 
-export class TouchManager {
-  private readonly handlers: Set<(cmd: TouchCommand) => void> = new Set()
-  private canvas: HTMLCanvasElement | null = null
-  private active: ActivePointer | null = null
+/**
+ * 領域ごとのジェスチャ状態 (Issue #142)。
+ *
+ * 従来は TouchManager 全体で 1 組だけ持っていた状態を、領域ごとに
+ * 切り分けたもの。領域を跨いだポインタ同士は互いに影響しない。
+ */
+interface RegionContext {
+  active: ActivePointer | null
   /**
    * マルチタッチ中か (Issue #110)。2 本目が押された時点から、全ポインタが
    * 離れるまで true。この間は単独タッチのタップ/スワイプ分類を抑止する。
    */
-  private multiTouch: boolean = false
+  multiTouch: boolean
   /** 現在押下中の全ポインタの現在位置 (マルチタッチ追跡用, Issue #110)。 */
-  private downPointers = new Map<number, { x: number; y: number }>()
+  downPointers: Map<number, { x: number; y: number }>
   /** 2 本指ひねりの判定状態 (Issue #110)。2 本未満では null。 */
-  private twist: TwistPointers | null = null
-  private tapSplitProvider: TapSplitProvider | null = null
+  twist: TwistPointers | null
+  /** 長押し判定タイマー (Issue #105)。押下中のみ存在する。 */
+  holdTimer: ReturnType<typeof setTimeout> | null
+}
+
+function createRegionContext(): RegionContext {
+  return {
+    active: null,
+    multiTouch: false,
+    downPointers: new Map(),
+    twist: null,
+    holdTimer: null,
+  }
+}
+
+export class TouchManager {
+  private readonly handlers: Set<
+    (cmd: TouchCommand, regionId: string) => void
+  > = new Set()
+  private canvas: HTMLCanvasElement | null = null
+  /** 領域 id → ジェスチャ状態 (遅延生成, Issue #142)。 */
+  private readonly contexts = new Map<string, RegionContext>()
+  /** pointerId → 押下時に固定された領域 id (Issue #142)。 */
+  private readonly pointerRegions = new Map<number, string>()
+  /** 領域 id → タップ分類 provider (Issue #142)。 */
+  private readonly tapSplitProviders = new Map<string, TapSplitProvider>()
+  private regionResolver: TouchRegionResolver | null = null
   private readonly swipeThresholdPx: number
   private readonly dropHoldDelayMs: number
-  /** 長押し判定タイマー (Issue #105)。押下中のみ存在する。 */
-  private holdTimer: ReturnType<typeof setTimeout> | null = null
   /** blur 監視先の window (attach 中のみ, Issue #105)。 */
   private blurWindow: Window | null = null
 
   constructor(options: TouchManagerOptions = {}) {
     this.swipeThresholdPx = options.swipeThresholdPx ?? 50
     this.dropHoldDelayMs = options.dropHoldDelayMs ?? 100
+  }
+
+  // ---- 領域まわり ----
+
+  /** 領域のコンテキストを取得する (無ければ作る)。 */
+  private contextFor(regionId: string): RegionContext {
+    let ctx = this.contexts.get(regionId)
+    if (ctx === undefined) {
+      ctx = createRegionContext()
+      this.contexts.set(regionId, ctx)
+    }
+    return ctx
+  }
+
+  /**
+   * 押下位置から領域 id を解決する (Issue #142)。
+   * resolver 未設定 / null 返却 / 例外のいずれでも既定領域に倒す。
+   */
+  private resolveRegion(x: number, y: number, rect: DOMRect): string {
+    if (this.regionResolver === null) return DEFAULT_TOUCH_REGION
+    try {
+      return this.regionResolver(x, y, rect.width, rect.height) ??
+        DEFAULT_TOUCH_REGION
+    } catch {
+      // resolver は任意の拡張なので、その例外で基本入力を失わせない。
+      return DEFAULT_TOUCH_REGION
+    }
+  }
+
+  /**
+   * 全領域のジェスチャ状態を破棄する (Issue #142)。
+   * 長押し中の領域には先に 'dropEnd' を発火し、加速を残さない
+   * (Issue #105 の blur / detach と同じ扱い)。provider は消さない。
+   */
+  private clearAllContexts(): void {
+    for (const [regionId, ctx] of [...this.contexts]) {
+      this.endActivePointer(ctx, regionId)
+    }
+    this.contexts.clear()
+    this.pointerRegions.clear()
   }
 
   // ---- ハンドラ群 ----
@@ -202,20 +308,24 @@ export class TouchManager {
     if (rect === null) return
     const x = e.clientX - rect.left
     const y = e.clientY - rect.top
+    // 領域は押下時に固定し、ポインタが生きている間は変えない (Issue #142)。
+    const regionId = this.resolveRegion(x, y, rect)
+    this.pointerRegions.set(e.pointerId, regionId)
+    const ctx = this.contextFor(regionId)
     // マルチタッチ追跡 (Issue #110): 押下中のポインタは全て記録する。
-    this.downPointers.set(e.pointerId, { x, y })
-    if (this.downPointers.size >= 2) {
+    ctx.downPointers.set(e.pointerId, { x, y })
+    if (ctx.downPointers.size >= 2) {
       // 2 本目以降: 単独タッチの分類を抑止し、ひねり判定へ移る。
       // 進行中の単独ジェスチャ (長押し含む) はここで打ち切る。
-      if (this.active !== null) this.endActivePointer()
-      this.multiTouch = true
-      this.refreshTwistPair()
+      if (ctx.active !== null) this.endActivePointer(ctx, regionId)
+      ctx.multiTouch = true
+      this.refreshTwistPair(ctx)
       return
     }
-    if (this.multiTouch) return
+    if (ctx.multiTouch) return
     // 既に追跡中のポインタがあれば単独ジェスチャとしては扱わない。
-    if (this.active !== null) return
-    this.active = {
+    if (ctx.active !== null) return
+    ctx.active = {
       id: e.pointerId,
       startX: x,
       startY: y,
@@ -235,61 +345,74 @@ export class TouchManager {
       }
     }
     // 長押しソフトドロップの判定タイマーを開始する (Issue #105)。
-    this.startHoldTimer(e.pointerId)
+    this.startHoldTimer(ctx, regionId, e.pointerId)
   }
 
   private readonly onPointerMove = (event: Event): void => {
     const e = event as PointerEvent
+    const regionId = this.pointerRegions.get(e.pointerId)
+    if (regionId === undefined) return
+    const ctx = this.contexts.get(regionId)
+    if (ctx === undefined) return
     const rect = this.getRect()
     if (rect === null) return
     const x = e.clientX - rect.left
     const y = e.clientY - rect.top
     // マルチタッチ中はひねり判定だけを進める (Issue #110)。
-    if (this.downPointers.has(e.pointerId)) {
-      this.downPointers.set(e.pointerId, { x, y })
-      if (this.multiTouch) {
-        this.updateTwist()
+    if (ctx.downPointers.has(e.pointerId)) {
+      ctx.downPointers.set(e.pointerId, { x, y })
+      if (ctx.multiTouch) {
+        this.updateTwist(ctx, regionId)
         return
       }
     }
-    if (this.active === null || this.active.id !== e.pointerId) return
-    this.active.currentX = x
-    this.active.currentY = y
+    if (ctx.active === null || ctx.active.id !== e.pointerId) return
+    ctx.active.currentX = x
+    ctx.active.currentY = y
     // 開始位置からスワイプ閾値以上動いたら「長押し」ではなく
     // スワイプ/ドラッグとして扱い、長押し判定を取り消す (Issue #105)。
     // dropStart 発火後の移動は取り消さない (離すまで加速が続く)。
     if (
-      this.holdTimer !== null &&
-      (Math.abs(this.active.currentX - this.active.startX) >=
+      ctx.holdTimer !== null &&
+      (Math.abs(ctx.active.currentX - ctx.active.startX) >=
         this.swipeThresholdPx ||
-        Math.abs(this.active.currentY - this.active.startY) >=
+        Math.abs(ctx.active.currentY - ctx.active.startY) >=
           this.swipeThresholdPx)
     ) {
-      this.clearHoldTimer()
+      this.clearHoldTimer(ctx)
     }
   }
 
   private readonly onPointerUp = (event: Event): void => {
     const e = event as PointerEvent
+    const regionId = this.pointerRegions.get(e.pointerId)
+    if (regionId === undefined) return
+    const ctx = this.contexts.get(regionId)
+    if (ctx === undefined) {
+      this.pointerRegions.delete(e.pointerId)
+      return
+    }
+    // pointerup はそのポインタの終端なので、領域割り当てはここで外す。
+    this.pointerRegions.delete(e.pointerId)
     // マルチタッチ中の pointerup は分類しない (Issue #110)。残りの
     // ポインタも単独ジェスチャには復帰させず、全て離れたら通常へ戻る。
-    const wasMultiTouch = this.multiTouch
-    if (this.downPointers.has(e.pointerId)) {
-      this.downPointers.delete(e.pointerId)
+    const wasMultiTouch = ctx.multiTouch
+    if (ctx.downPointers.has(e.pointerId)) {
+      ctx.downPointers.delete(e.pointerId)
       // 2 本以上残る場合は組を作り直す (PR #127 レビュー): 組の指が
       // 離れても残りの指同士でひねりを継続できるようにするため。
       // refreshTwistPair は組の構成が同じなら累積を保持する。
-      if (this.downPointers.size >= 2) {
-        this.refreshTwistPair()
+      if (ctx.downPointers.size >= 2) {
+        this.refreshTwistPair(ctx)
       } else {
-        this.twist = null
+        ctx.twist = null
       }
-      if (this.downPointers.size === 0) this.multiTouch = false
+      if (ctx.downPointers.size === 0) ctx.multiTouch = false
     }
     if (wasMultiTouch) return
-    const active = this.active
+    const active = ctx.active
     if (active === null || active.id !== e.pointerId) return
-    this.clearHoldTimer()
+    this.clearHoldTimer(ctx)
     // capture 解放 (失敗しても気にしない)。
     if (
       this.canvas !== null &&
@@ -306,12 +429,18 @@ export class TouchManager {
     const dy = active.currentY - active.startY
     const wasDropHold = active.dropHold
 
-    this.active = null
+    ctx.active = null
 
     // 長押し中だった場合は先に加速を止める (Issue #105)。
-    if (wasDropHold) this.dispatch('dropEnd')
+    if (wasDropHold) this.dispatch('dropEnd', regionId)
 
-    const cmd = this.classifyGesture(active.startX, active.startY, dx, dy)
+    const cmd = this.classifyGesture(
+      regionId,
+      active.startX,
+      active.startY,
+      dx,
+      dy
+    )
     if (cmd === null) return
     // 長押しで加速済みのタップを、離した瞬間の 'drop' (着地まで持続する
     // ラッチ) として再発火しない。下スワイプの 'drop' は離散操作として
@@ -319,23 +448,28 @@ export class TouchManager {
     const isDownSwipe =
       dy >= this.swipeThresholdPx && Math.abs(dy) > Math.abs(dx)
     if (wasDropHold && cmd === 'drop' && !isDownSwipe) return
-    this.dispatch(cmd)
+    this.dispatch(cmd, regionId)
   }
 
   private readonly onPointerCancel = (event: Event): void => {
     const e = event as PointerEvent
-    if (this.downPointers.has(e.pointerId)) {
-      this.downPointers.delete(e.pointerId)
+    const regionId = this.pointerRegions.get(e.pointerId)
+    if (regionId === undefined) return
+    const ctx = this.contexts.get(regionId)
+    this.pointerRegions.delete(e.pointerId)
+    if (ctx === undefined) return
+    if (ctx.downPointers.has(e.pointerId)) {
+      ctx.downPointers.delete(e.pointerId)
       // pointerup と同じく、2 本以上残れば組を作り直す (PR #127 レビュー)。
-      if (this.downPointers.size >= 2) {
-        this.refreshTwistPair()
+      if (ctx.downPointers.size >= 2) {
+        this.refreshTwistPair(ctx)
       } else {
-        this.twist = null
+        ctx.twist = null
       }
-      if (this.downPointers.size === 0) this.multiTouch = false
+      if (ctx.downPointers.size === 0) ctx.multiTouch = false
     }
-    if (this.active !== null && this.active.id === e.pointerId) {
-      this.endActivePointer()
+    if (ctx.active !== null && ctx.active.id === e.pointerId) {
+      this.endActivePointer(ctx, regionId)
     }
   }
 
@@ -344,14 +478,10 @@ export class TouchManager {
    *
    * blur 中は pointerup が届かないことがあり、長押し加速が付いたまま
    * 残るのを防ぐため、追跡中ポインタを pointercancel と同等に打ち切る。
+   * 領域分割 (Issue #142) 後は全領域のコンテキストを破棄する。
    */
   private readonly onWindowBlur = (): void => {
-    if (this.active !== null) {
-      this.endActivePointer()
-    }
-    this.downPointers.clear()
-    this.twist = null
-    this.multiTouch = false
+    this.clearAllContexts()
   }
 
   /**
@@ -365,23 +495,23 @@ export class TouchManager {
    * 角度を基準に取り直す (陳腐化した組のまま updateTwist が永久に
    * early-return するデッドゾーンの解消)。
    */
-  private refreshTwistPair(): void {
-    const ids = [...this.downPointers.keys()]
+  private refreshTwistPair(ctx: RegionContext): void {
+    const ids = [...ctx.downPointers.keys()]
     if (ids.length < 2) {
-      this.twist = null
+      ctx.twist = null
       return
     }
     const pair: [number, number] = [ids[0], ids[1]]
     if (
-      this.twist !== null &&
-      this.twist.ids[0] === pair[0] &&
-      this.twist.ids[1] === pair[1]
+      ctx.twist !== null &&
+      ctx.twist.ids[0] === pair[0] &&
+      ctx.twist.ids[1] === pair[1]
     ) {
       return
     }
-    const a = this.downPointers.get(pair[0])!
-    const b = this.downPointers.get(pair[1])!
-    this.twist = {
+    const a = ctx.downPointers.get(pair[0])!
+    const b = ctx.downPointers.get(pair[1])!
+    ctx.twist = {
       ids: pair,
       lastAngle: Math.atan2(b.y - a.y, b.x - a.x),
       cumulative: 0,
@@ -408,11 +538,11 @@ export class TouchManager {
    * 最大 1 回になる。組以外の指の move では組の位置が変わらないため、
    * 角度にも重心にも寄与しない。
    */
-  private updateTwist(): void {
-    const twist = this.twist
+  private updateTwist(ctx: RegionContext, regionId: string): void {
+    const twist = ctx.twist
     if (twist === null) return
-    const a = this.downPointers.get(twist.ids[0])
-    const b = this.downPointers.get(twist.ids[1])
+    const a = ctx.downPointers.get(twist.ids[0])
+    const b = ctx.downPointers.get(twist.ids[1])
     if (a === undefined || b === undefined) return
     const angle = Math.atan2(b.y - a.y, b.x - a.x)
     let delta = angle - twist.lastAngle
@@ -426,26 +556,26 @@ export class TouchManager {
     if (twist.cumulative > TWIST_ROTATE_THRESHOLD_RAD) {
       twist.cumulative = 0
       twist.dragCumulative = 0
-      this.dispatch('rotateRight')
+      this.dispatch('rotateRight', regionId)
     } else if (twist.cumulative < -TWIST_ROTATE_THRESHOLD_RAD) {
       twist.cumulative = 0
       twist.dragCumulative = 0
-      this.dispatch('rotateLeft')
+      this.dispatch('rotateLeft', regionId)
     } else if (twist.dragCumulative > TWIST_DRAG_THRESHOLD_PX) {
       twist.cumulative = 0
       twist.dragCumulative = 0
-      this.dispatch('rotateRight')
+      this.dispatch('rotateRight', regionId)
     } else if (twist.dragCumulative < -TWIST_DRAG_THRESHOLD_PX) {
       twist.cumulative = 0
       twist.dragCumulative = 0
-      this.dispatch('rotateLeft')
+      this.dispatch('rotateLeft', regionId)
     }
   }
 
   /** 登録ハンドラ全員へコマンドを通知する (スナップショットで反復)。 */
-  private dispatch(cmd: TouchCommand): void {
+  private dispatch(cmd: TouchCommand, regionId: string): void {
     for (const h of [...this.handlers]) {
-      h(cmd)
+      h(cmd, regionId)
     }
   }
 
@@ -453,11 +583,11 @@ export class TouchManager {
    * 追跡中ポインタを打ち切る (Issue #105)。
    * 長押し中なら 'dropEnd' を発火してから追跡を解除する。
    */
-  private endActivePointer(): void {
-    this.clearHoldTimer()
-    const wasDropHold = this.active?.dropHold ?? false
-    this.active = null
-    if (wasDropHold) this.dispatch('dropEnd')
+  private endActivePointer(ctx: RegionContext, regionId: string): void {
+    this.clearHoldTimer(ctx)
+    const wasDropHold = ctx.active?.dropHold ?? false
+    ctx.active = null
+    if (wasDropHold) this.dispatch('dropEnd', regionId)
   }
 
   /**
@@ -468,11 +598,15 @@ export class TouchManager {
    * を発火する。provider の評価はこのタイミングでのみ追加される
    * (pointerdown では呼ばない。既存仕様の評価回数を保つため)。
    */
-  private startHoldTimer(pointerId: number): void {
-    this.clearHoldTimer()
-    this.holdTimer = setTimeout(() => {
-      this.holdTimer = null
-      const active = this.active
+  private startHoldTimer(
+    ctx: RegionContext,
+    regionId: string,
+    pointerId: number
+  ): void {
+    this.clearHoldTimer(ctx)
+    ctx.holdTimer = setTimeout(() => {
+      ctx.holdTimer = null
+      const active = ctx.active
       if (active === null || active.id !== pointerId) return
       if (active.dropHold) return
       // 開始位置から大きく動いていたら長押しではない (スワイプ途中)。
@@ -482,17 +616,23 @@ export class TouchManager {
       ) {
         return
       }
-      const cmd = this.classifyGesture(active.startX, active.startY, 0, 0)
+      const cmd = this.classifyGesture(
+        regionId,
+        active.startX,
+        active.startY,
+        0,
+        0
+      )
       if (cmd !== 'drop') return
       active.dropHold = true
-      this.dispatch('dropStart')
+      this.dispatch('dropStart', regionId)
     }, this.dropHoldDelayMs)
   }
 
-  private clearHoldTimer(): void {
-    if (this.holdTimer !== null) {
-      clearTimeout(this.holdTimer)
-      this.holdTimer = null
+  private clearHoldTimer(ctx: RegionContext): void {
+    if (ctx.holdTimer !== null) {
+      clearTimeout(ctx.holdTimer)
+      ctx.holdTimer = null
     }
   }
 
@@ -520,15 +660,8 @@ export class TouchManager {
     const canvas = this.canvas
     if (canvas === null) return
     // detach 時点で長押し中なら先に 'dropEnd' を発火し、加速を残さない
-    // (Issue #105)。endActivePointer はタイマー掃除も兼ねる。
-    if (this.active !== null) {
-      this.endActivePointer()
-    } else {
-      this.clearHoldTimer()
-    }
-    this.downPointers.clear()
-    this.twist = null
-    this.multiTouch = false
+    // (Issue #105)。全領域のコンテキストを破棄する (Issue #142)。
+    this.clearAllContexts()
     canvas.removeEventListener('pointerdown', this.onPointerDown)
     canvas.removeEventListener('pointermove', this.onPointerMove)
     canvas.removeEventListener('pointerup', this.onPointerUp)
@@ -538,7 +671,23 @@ export class TouchManager {
       this.blurWindow = null
     }
     this.canvas = null
-    this.active = null
+  }
+
+  /**
+   * 領域 resolver を設定する (Issue #142)。
+   *
+   * シーン切り替え時に呼び出し側 (main.ts) が設定する。null を渡すと
+   * resolver を解除するだけでなく、全領域の状態 (コンテキスト、
+   * ポインタ割り当て、領域別 provider) をリセットし、以後すべての
+   * ポインタは既定領域で処理される。リセット時、長押し中の領域には
+   * 'dropEnd' を発火してから状態を消す (blur と同じ扱い)。
+   */
+  setRegionResolver(resolver: TouchRegionResolver | null): void {
+    this.regionResolver = resolver
+    if (resolver === null) {
+      this.clearAllContexts()
+      this.tapSplitProviders.clear()
+    }
   }
 
   /**
@@ -546,12 +695,35 @@ export class TouchManager {
    *
    * シーン切り替え時に呼び出し側 (main.ts) が設定する。null を渡すと
    * provider を解除し、左右判定は画面半分ルールに戻る。
+   * 既定領域 (`DEFAULT_TOUCH_REGION`) の provider を設定する従来 API で、
+   * 実体は `setTapSplitProviderForRegion` への委譲。
    */
   setTapSplitProvider(provider: TapSplitProvider | null): void {
-    this.tapSplitProvider = provider
+    this.setTapSplitProviderForRegion(DEFAULT_TOUCH_REGION, provider)
   }
 
-  onCommand(handler: (cmd: TouchCommand) => void): () => void {
+  /**
+   * 領域ごとのタップ分類 provider を設定する (Issue #142)。
+   *
+   * その領域のジェスチャのタップ分類はこの provider で行い、provider が
+   * 無い領域は従来通り provider 未設定として扱う (画面半分ルールへの
+   * フォールバック。半分ルールの式自体は従来と変えない)。null を渡すと
+   * その領域の provider を解除する。
+   */
+  setTapSplitProviderForRegion(
+    regionId: string,
+    provider: TapSplitProvider | null
+  ): void {
+    if (provider === null) {
+      this.tapSplitProviders.delete(regionId)
+    } else {
+      this.tapSplitProviders.set(regionId, provider)
+    }
+  }
+
+  onCommand(
+    handler: (cmd: TouchCommand, regionId: string) => void
+  ): () => void {
     this.handlers.add(handler)
     return () => {
       this.handlers.delete(handler)
@@ -580,9 +752,11 @@ export class TouchManager {
    *     場合は画面半分ルールにフォールバック:
    *     x が左半分 (canvas 幅の半分未満) → 'left'、右半分 → 'right'
    *
+   * provider はジェスチャの領域に登録されたものを使う (Issue #142)。
    * canvas 幅が取れない場合 (rect 未取得) は null を返す。
    */
   private classifyGesture(
+    regionId: string,
     startX: number,
     startY: number,
     dx: number,
@@ -596,10 +770,11 @@ export class TouchManager {
     }
     const rect = this.getRect()
     if (rect === null) return null
-    if (this.tapSplitProvider !== null) {
+    const provider = this.tapSplitProviders.get(regionId) ?? null
+    if (provider !== null) {
       let blockRect: TapSplitRect | null = null
       try {
-        blockRect = this.tapSplitProvider(rect.width, rect.height)
+        blockRect = provider(rect.width, rect.height)
       } catch {
         // provider は任意の拡張なので、その例外で基本入力 (左右移動) を
         // 失わせない。例外は null 返却として扱い、下の半分ルールに落とす。
