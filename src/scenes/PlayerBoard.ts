@@ -43,6 +43,7 @@ import {
 } from '../physics/UnderwaterPhysics'
 import {
   canMoveFallingTo,
+  countSevens,
   findLandingRow,
   lockFallingBlock,
 } from '../game/board'
@@ -903,7 +904,15 @@ export class PlayerBoard extends Container {
    * 優先される — 同じ連鎖で両方が起きてもクリアの勝ち/記録として
    * 終了する。Issue #83 以前のクリア判定と同じ優先順位)。
    */
-  private finishTimeAttackIfCleared(state: GameState, seq: number): boolean {
+  private finishTimeAttackIfCleared(
+    state: GameState,
+    seq: number,
+    sevensAtSequenceStart: number
+  ): boolean {
+    // シーケンス開始時点で 7 が無かった盤面はクリアにしない
+    // (isTimeAttackCleared のコメント参照: 最後の 7 が消えた瞬間が
+    // クリアであり、最初から無いのはお題として成立していない)。
+    if (sevensAtSequenceStart <= 0) return false
     if (!isTimeAttackCleared(state)) return false
     state.status = 'cleared'
     this.endChainSequence(seq)
@@ -915,6 +924,11 @@ export class PlayerBoard extends Container {
   private startChainSequence(): void {
     const state = this.state
     if (state === null) return
+    // クリア判定のゲート用: このシーケンス開始時点 (落下ブロックは
+    // 固定済み) の残り 7 の個数。連鎖・settle の消去でしか 7 は
+    // 減らないため、終了時に 0 なら「このシーケンスで最後の 7 が
+    // 消えた」と言える。
+    const sevensAtSequenceStart = countSevens(state)
 
     const seq = ++this.chainSeqCounter
     this.chainSeq = seq
@@ -928,7 +942,8 @@ export class PlayerBoard extends Container {
 
         // タイムアタック (Issue #148): 自分の連鎖で盤面の 7 をすべて
         // 消していたらクリアで終了。お邪魔 settle や水面判定より優先する。
-        if (this.finishTimeAttackIfCleared(state, seq)) return
+        if (this.finishTimeAttackIfCleared(state, seq, sevensAtSequenceStart))
+          return
 
         // ターン境界 (Issue #83): 現在のブロックの連鎖解決後・次スポーン前に、
         // 保留お邪魔を盤面へ落下させ、その連鎖まで解決する。保留中のお邪魔は
@@ -942,7 +957,8 @@ export class PlayerBoard extends Container {
 
         // お邪魔由来の連鎖で最後の 7 が消えた場合も同じくクリアで
         // 終了する (Issue #148。自盤面で起きた消去である点は変わらない)。
-        if (this.finishTimeAttackIfCleared(state, seq)) return
+        if (this.finishTimeAttackIfCleared(state, seq, sevensAtSequenceStart))
+          return
 
         // 終端 status (cleared / gameover) の確定はこの連鎖継続内でのみ行う。
         // VersusScene の settled 先着不変条件 (引き分け不在・Issue #60) がこれに
