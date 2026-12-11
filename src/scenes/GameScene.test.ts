@@ -839,7 +839,7 @@ describe('GameScene のモード別 HUD とリスタート (TD108, Issue #108)',
     return { score: display.fallbackScore, time: display.fallbackTime }
   }
 
-  it('TD108-TIME-06: HUD はタイムアタックで TIME、お題/スコアアタックで SCORE を出す', () => {
+  it('TD108-TIME-06: HUD はタイムアタックでニキシー管 time モード (経過時間のみ)、お題/スコアアタックで full モード (スコア) になる', () => {
     scene = new GameScene(null)
 
     const ta = freshState()
@@ -874,6 +874,22 @@ describe('GameScene のモード別 HUD とリスタート (TD108, Issue #108)',
     scene.initWithState(sa)
     expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 250')
     expect(scoreDisplayOf(scene).getScoreString()).toBe('000250')
+  })
+
+  it('TD108-TIME-07: 復元したタイムアタックは update 前から保存済み elapsedMs を表示する', () => {
+    scene = new GameScene(null)
+
+    const restored = freshState()
+    restored.mode = 'timeAttack'
+    restored.elapsedMs = 65_000
+    restored.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
+    scene.initWithState(restored)
+
+    // update() を一切呼ばなくても、initWithState の reset → refresh
+    // 同期で表示器は保存時点の経過時間 (65 秒 = 01:05) を出している。
+    expect(scoreDisplayOf(scene).getElapsedMs()).toBe(65_000)
+    expect(scoreDisplayOf(scene).getTimeString()).toBe('01:05')
+    expect(fallbackRowsOf(scene).time?.text).toBe('01:05')
   })
 
   it('TD108-SER-08: シングルのリスタートはお題とラン設定を保持し、計測をリセットする', () => {

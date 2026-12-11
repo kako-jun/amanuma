@@ -8,6 +8,8 @@
  * - setScore の追従と再描画 (同値では fallback text を書き換えない)。
  * - notifyGain → 差分の出現、窓内の合算、窓切れでの消滅。
  * - 経過時間は running の間だけ進み、reset で 0 に戻る。
+ * - setElapsedMs (Issue #108 の state 駆動同期): 値の設定と変化時の
+ *   再描画、非有限・負の 0 クランプ、同値での再描画なし。
  * を固定する。アートワーク表示時のグリフ配置は純粋関数
  * (scoreDisplay.ts の nixieUnitLayout) のテストで寸法を固定し、
  * 実機の見た目は目視確認に分離する。
@@ -228,6 +230,67 @@ describe('NixieScoreDisplay (Issue #109)', () => {
     display.update(100, true)
     expect(display.getElapsedMs()).toBe(100)
     expect(display.getDeltaString()).toBe('+80')
+  })
+
+  it('NXD-22: setElapsedMs は値を設定し、表示文字列が変わったときだけ再描画する', () => {
+    display = new NixieScoreDisplay({ mode: 'full' })
+    const text = internals(display).fallbackTime!
+    const setSpy = vi.spyOn(text, 'text', 'set')
+
+    display.setElapsedMs(65_000)
+    expect(display.getElapsedMs()).toBe(65_000)
+    expect(display.getTimeString()).toBe('01:05')
+    expect(setSpy).toHaveBeenCalledTimes(1)
+    expect(setSpy.mock.calls[0][0]).toBe('01:05')
+
+    // 同じ秒の範囲内 (01:05 のまま) では値は更新されるが再描画しない。
+    display.setElapsedMs(65_500)
+    expect(display.getElapsedMs()).toBe(65_500)
+    expect(display.getTimeString()).toBe('01:05')
+    expect(setSpy).toHaveBeenCalledTimes(1)
+
+    display.setElapsedMs(66_000)
+    expect(display.getElapsedMs()).toBe(66_000)
+    expect(display.getTimeString()).toBe('01:06')
+    expect(setSpy).toHaveBeenCalledTimes(2)
+    expect(setSpy.mock.calls[1][0]).toBe('01:06')
+  })
+
+  it('NXD-23: setElapsedMs は非有限・負の値を 0 にクランプする', () => {
+    display = new NixieScoreDisplay({ mode: 'full' })
+    display.setElapsedMs(65_000)
+    expect(display.getElapsedMs()).toBe(65_000)
+
+    display.setElapsedMs(-100)
+    expect(display.getElapsedMs()).toBe(0)
+    expect(display.getTimeString()).toBe('00:00')
+    expect(internals(display).fallbackTime?.text).toBe('00:00')
+
+    display.setElapsedMs(65_000)
+    display.setElapsedMs(Number.NaN)
+    expect(display.getElapsedMs()).toBe(0)
+    expect(display.getTimeString()).toBe('00:00')
+
+    display.setElapsedMs(65_000)
+    display.setElapsedMs(Number.POSITIVE_INFINITY)
+    expect(display.getElapsedMs()).toBe(0)
+    expect(display.getTimeString()).toBe('00:00')
+  })
+
+  it('NXD-24: setElapsedMs は同値 (表示文字列が不変) では再描画しない', () => {
+    display = new NixieScoreDisplay({ mode: 'full' })
+    const text = internals(display).fallbackTime!
+    const setSpy = vi.spyOn(text, 'text', 'set')
+
+    // 初期表示 (00:00) と同値では書き換えない。
+    display.setElapsedMs(0)
+    expect(setSpy).not.toHaveBeenCalled()
+
+    display.setElapsedMs(65_000)
+    expect(setSpy).toHaveBeenCalledTimes(1)
+    display.setElapsedMs(65_000)
+    expect(setSpy).toHaveBeenCalledTimes(1)
+    expect(display.getElapsedMs()).toBe(65_000)
   })
 
   it('NXD-10: 数字テクスチャが 1 点 (添字 5) だけ欠けると fallback になり、文言が追従する', () => {

@@ -5,6 +5,9 @@
  * (onP1TimeAttackWin / onP2TimeAttackWin) が発火する。
  * スコアアタック対戦は従来通り相手の gameover のみで決まるため、
  * 777 消去では勝敗が確定しないことも確認する。
+ * あわせて共有の経過時間表示 (Issue #109) が、タイムアタックでは
+ * 両盤面の `state.elapsedMs` の最大値に同期し (state 駆動)、
+ * それ以外では従来通り表示器の内部時計で free-run することも固定する。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Ticker } from 'pixi.js'
@@ -413,6 +416,84 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
 
     expect(onP2Win).toHaveBeenCalledTimes(1)
     expect(p2.status).toBe('cleared')
+  })
+})
+
+describe('VersusScene の共有経過時間表示 (Issue #108 × #109)', () => {
+  let vs: VersusScene | null = null
+  afterEach(() => {
+    if (vs && !vs.destroyed) vs.destroy()
+    vs = null
+    vi.restoreAllMocks()
+  })
+
+  function timeDisplayOf(s: VersusScene) {
+    return (
+      s as unknown as {
+        timeDisplay: import('./NixieScoreDisplay').NixieScoreDisplay
+      }
+    ).timeDisplay
+  }
+
+  it('VS108-TIME-01: 復元したタイムアタック対戦は update 前から両盤面 elapsedMs の最大値を表示する', () => {
+    vs = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1 = idleState('timeAttack')
+    p1.elapsedMs = 30_000
+    const p2 = idleState('timeAttack')
+    p2.elapsedMs = 65_000
+    vs.initWithStates(p1, p2)
+
+    // initWithStates の reset → 最大値への同期で、update 前から 01:05。
+    expect(timeDisplayOf(vs).getElapsedMs()).toBe(65_000)
+    expect(timeDisplayOf(vs).getTimeString()).toBe('01:05')
+  })
+
+  it('VS108-TIME-02: 片方の盤面が終端して elapsedMs が凍結しても、共有表示はプレイ中の盤面 (最大値) に追随する', () => {
+    vs = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    // P1 は終端済み: elapsedMs は 90 秒で凍結している。
+    const p1 = idleState('timeAttack')
+    p1.elapsedMs = 90_000
+    p1.status = 'gameover'
+    // P2 はプレイ中: elapsedMs は 0 から進む。
+    const p2 = idleState('timeAttack')
+    p2.elapsedMs = 0
+    vs.initWithStates(p1, p2)
+    expect(timeDisplayOf(vs).getElapsedMs()).toBe(90_000)
+
+    // P2 が 10 秒進んでも最大値は凍結した P1 の 90 秒のまま。
+    // 表示器の内部時計が free-run していたら 90 + 10 = 100 秒になる。
+    vs.update(ticker(10_000))
+    expect(p2.elapsedMs).toBe(10_000)
+    expect(p1.elapsedMs).toBe(90_000)
+    expect(timeDisplayOf(vs).getElapsedMs()).toBe(90_000)
+    expect(timeDisplayOf(vs).getTimeString()).toBe('01:30')
+
+    // プレイ中の P2 が P1 を追い越したら、表示は P2 に追随する。
+    p2.elapsedMs = 95_000
+    vs.update(ticker(16))
+    expect(p2.elapsedMs).toBe(95_016)
+    expect(timeDisplayOf(vs).getElapsedMs()).toBe(95_016)
+    expect(timeDisplayOf(vs).getTimeString()).toBe('01:35')
+  })
+
+  it('VS108-TIME-03: タイムアタック以外 (スコアアタック) の対戦では共有表示は従来通り内部時計で free-run する', () => {
+    vs = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1 = idleState('scoreAttack')
+    p1.elapsedMs = 60_000
+    const p2 = idleState('scoreAttack')
+    p2.elapsedMs = 60_000
+    vs.initWithStates(p1, p2)
+
+    // state.elapsedMs へは同期せず、表示器の内部時計は 0 から始まる。
+    expect(timeDisplayOf(vs).getElapsedMs()).toBe(0)
+    expect(timeDisplayOf(vs).getTimeString()).toBe('00:00')
+
+    // フレーム時間ぶんだけ内部時計が進む (state 側は 65 秒になるが、
+    // 表示はそちらには同期しない)。
+    vs.update(ticker(5_000))
+    expect(p1.elapsedMs).toBe(65_000)
+    expect(timeDisplayOf(vs).getElapsedMs()).toBe(5_000)
+    expect(timeDisplayOf(vs).getTimeString()).toBe('00:05')
   })
 })
 

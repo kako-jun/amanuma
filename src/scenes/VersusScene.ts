@@ -41,6 +41,7 @@ import {
   versusNixieLayout,
 } from './layout'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
+import { isTimeAttack } from '../game/mode'
 import type { SoundManager } from '../audio/SoundManager'
 
 export interface VersusSceneCallbacks {
@@ -250,8 +251,11 @@ export class VersusScene extends Container {
 
     // ニキシー管表示 (Issue #109): 配置は versusNixieLayout (ビュー左上
     // 原点) で計算し、本シーンの中心原点へ変換する。経過時間の起点は
-    // GameScene と同じく初期化時点 (initWithStates) とし、リスタート
-    // (restart → initWithStates) でも 0 から始まる。
+    // タイムアタック以外では GameScene と同じく初期化時点
+    // (initWithStates) とし、リスタート (restart → initWithStates)
+    // でも 0 から始まる。タイムアタック (Issue #108) では各盤面の
+    // `state.elapsedMs` が正典のため、reset の直後に両盤面の最大値へ
+    // 同期し、復元したランは保存時点の経過時間から表示される。
     const nixie = versusNixieLayout(boardW, boardH)
     this.p1Display.x = nixie.p1Score.x - VIEW_W / 2
     this.p1Display.y = nixie.p1Score.y - VIEW_H / 2
@@ -262,8 +266,29 @@ export class VersusScene extends Container {
     this.p1Display.reset()
     this.p2Display.reset()
     this.timeDisplay.reset()
+    if (isTimeAttack(p1State) || isTimeAttack(p2State)) {
+      this.timeDisplay.setElapsedMs(
+        Math.max(p1State.elapsedMs ?? 0, p2State.elapsedMs ?? 0)
+      )
+    }
     this.p1Display.setScore(p1State.score)
     this.p2Display.setScore(p2State.score)
+  }
+
+  /**
+   * どちらかの盤面がタイムアタックか (Issue #108)。
+   *
+   * 盤面ごとにモードは独立であり得る (再開時の不一致な組も許容する)
+   * ため、共有の経過時間表示は「どちらか一方でもタイムアタックなら
+   * state 駆動」に倒す。
+   */
+  private isTimeAttackVersus(): boolean {
+    const p1State = this.p1.getState()
+    const p2State = this.p2.getState()
+    return (
+      (p1State !== null && isTimeAttack(p1State)) ||
+      (p2State !== null && isTimeAttack(p2State))
+    )
   }
 
   /** R (restart) 用の state 供給源を差し替える (Issue #87)。null で無効化。 */
@@ -283,6 +308,22 @@ export class VersusScene extends Container {
     // 差分のフェードは各表示器の内部時計で進める (経過時間は持たない)。
     this.p1Display.update(ticker.deltaMS, false)
     this.p2Display.update(ticker.deltaMS, false)
+    if (this.isTimeAttackVersus()) {
+      // タイムアタック (Issue #108): 共有表示は各盤面の
+      // `state.elapsedMs` (PlayerBoard が playing の間だけ加算する正典値)
+      // の最大値へ毎フレーム同期する。片方の盤面が終端してその
+      // elapsedMs が凍結しても、もう一方がプレイ中なら最大値はそちらに
+      // 追随する。表示器の内部時計は進めない (running = false、二重加算
+      // の防止。シングルの GameScene と同じ方式)。
+      this.timeDisplay.setElapsedMs(
+        Math.max(
+          this.p1.getState()?.elapsedMs ?? 0,
+          this.p2.getState()?.elapsedMs ?? 0
+        )
+      )
+      this.timeDisplay.update(ticker.deltaMS, false)
+      return
+    }
     // 共有の経過時間は、勝敗が未確定でどちらかの盤面がプレイ中の間
     // だけ進む (両盤面ポーズ中・決着後は止まる)。
     const running =
