@@ -61,6 +61,7 @@ import {
   VIEW_H,
   VIEW_W,
   backButtonPosition,
+  containerCenterPx,
   fallingBlockTapRect,
   layoutModeForScene,
   singleLayout,
@@ -572,32 +573,49 @@ async function bootstrap(): Promise<void> {
         sound.playBgm('bgm-title', { fadeMs: 500 })
         break
       case 'single':
-        // タップ左右判定は落下ブロック基準にする (Issue #84)。provider は
-        // pointerup 時に評価される closure なので、layoutMode / viewW は
-        // placeSingleBoard と同じ可変変数を参照し、リサイズ・レイアウト
-        // モード変更に自動で追従する。fallingBlock が無ければ null を返し、
-        // そのタップは画面半分ルールにフォールバックする。
+        // タップ分類の上下ゾーンは落下ブロック基準 (Issue #84)、左右は
+        // コンテナ (ビーカー) の中心基準にする (Issue #144)。コンテナ
+        // 中心は落下ブロックとは独立にレイアウトから決まるため、
+        // fallingBlock が無くても provider は中心を返し、左右判定は
+        // 画面半分ルールに落ちない (rect だけが null になる)。
+        // provider は pointerup 時に評価される closure なので、
+        // layoutMode / viewW は placeSingleBoard と同じ可変変数を参照し、
+        // リサイズ・レイアウトモード変更に自動で追従する。
         touch.setTapSplitProvider((canvasCssWidthPx, canvasCssHeightPx) => {
-          const falling = gameScene.board.getState()?.fallingBlock ?? null
-          if (falling === null) return null
           const { width: boardW, height: boardH } =
             gameScene.board.getBoardSize()
           if (boardW === 0 || boardH === 0) return null
           const layout = singleLayout(layoutMode, boardW, boardH)
-          const cells = fallingCells(falling)
-          return fallingBlockTapRect({
-            boardViewXPx: layout.boardX,
-            boardViewYPx: layout.boardY,
-            col: falling.col + pieceMinDCol(cells),
-            row: falling.row + pieceMinDRow(cells),
-            colSpan: pieceMaxDCol(cells) - pieceMinDCol(cells) + 1,
-            rowSpan: pieceMaxDRow(cells) - pieceMinDRow(cells) + 1,
-            cellSizePx: CELL_SIZE,
-            viewWPx: viewW,
-            viewHPx: viewH,
-            canvasCssWidthPx,
-            canvasCssHeightPx,
-          })
+          const falling = gameScene.board.getState()?.fallingBlock ?? null
+          const cells = falling === null ? null : fallingCells(falling)
+          return {
+            areas: [
+              {
+                rect:
+                  falling === null || cells === null
+                    ? null
+                    : fallingBlockTapRect({
+                        boardViewXPx: layout.boardX,
+                        boardViewYPx: layout.boardY,
+                        col: falling.col + pieceMinDCol(cells),
+                        row: falling.row + pieceMinDRow(cells),
+                        colSpan: pieceMaxDCol(cells) - pieceMinDCol(cells) + 1,
+                        rowSpan: pieceMaxDRow(cells) - pieceMinDRow(cells) + 1,
+                        cellSizePx: CELL_SIZE,
+                        viewWPx: viewW,
+                        viewHPx: viewH,
+                        canvasCssWidthPx,
+                        canvasCssHeightPx,
+                      }),
+                centerPx: containerCenterPx({
+                  boardViewXPx: layout.boardX,
+                  boardWidthPx: boardW,
+                  viewWPx: viewW,
+                  canvasCssWidthPx,
+                }),
+              },
+            ],
+          }
         })
         activeUnsub = gameScene.attachInputs(keyboard, touch, () => {
           // S5/S6: Esc でタイトルへ戻る (戻るボタンと同一経路、Issue #134)。
@@ -606,31 +624,59 @@ async function bootstrap(): Promise<void> {
         sound.playBgm('bgm-game', { fadeMs: 500 })
         break
       case 'versus':
-        // 対戦のタッチは P1 のみ (既存) なので、P1 盤面の落下ブロックを
-        // 基準にする (Issue #84)。対戦は横長ビュー専用なので viewW は
-        // VIEW_W 固定。
+        // 対戦は 1 画面のローカル 2 人プレイ (Issue #144): 画面中心を
+        // 境界に、左テリトリー = P1 / 右テリトリー = P2 として両者が
+        // 同時にタップできる。provider は両盤面分 (P1 / P2 の順) の
+        // 分類基準を返し、テリトリー数 2 を併せて登録する。各エリアの
+        // 上下ゾーンはそのプレイヤーの落下ブロック基準 (Issue #84)、
+        // 左右はそのプレイヤーのコンテナ (ビーカー) 中心基準。
+        // コンテナ中心はレイアウトから常に供給されるため、片方に
+        // fallingBlock が無くてもその側の左右判定は成立する
+        // (rect だけが null になる)。対戦は横長ビュー専用なので
+        // viewW は VIEW_W 固定。
         touch.setTapSplitProvider((canvasCssWidthPx, canvasCssHeightPx) => {
-          const falling = versusScene.p1.getState()?.fallingBlock ?? null
-          if (falling === null) return null
-          const { width: boardW, height: boardH } =
-            versusScene.p1.getBoardSize()
-          if (boardW === 0 || boardH === 0) return null
-          const layout = versusLayout(boardW, boardH)
-          const cells = fallingCells(falling)
-          return fallingBlockTapRect({
-            boardViewXPx: layout.p1BoardX,
-            boardViewYPx: layout.boardY,
-            col: falling.col + pieceMinDCol(cells),
-            row: falling.row + pieceMinDRow(cells),
-            colSpan: pieceMaxDCol(cells) - pieceMinDCol(cells) + 1,
-            rowSpan: pieceMaxDRow(cells) - pieceMinDRow(cells) + 1,
-            cellSizePx: CELL_SIZE,
-            viewWPx: VIEW_W,
-            viewHPx: VIEW_H,
-            canvasCssWidthPx,
-            canvasCssHeightPx,
-          })
-        })
+          const areaFor = (
+            board: typeof versusScene.p1,
+            boardViewXPx: number,
+            boardViewYPx: number
+          ) => {
+            const { width: boardW, height: boardH } = board.getBoardSize()
+            if (boardW === 0 || boardH === 0) return null
+            const falling = board.getState()?.fallingBlock ?? null
+            const cells = falling === null ? null : fallingCells(falling)
+            return {
+              rect:
+                falling === null || cells === null
+                  ? null
+                  : fallingBlockTapRect({
+                      boardViewXPx,
+                      boardViewYPx,
+                      col: falling.col + pieceMinDCol(cells),
+                      row: falling.row + pieceMinDRow(cells),
+                      colSpan: pieceMaxDCol(cells) - pieceMinDCol(cells) + 1,
+                      rowSpan: pieceMaxDRow(cells) - pieceMinDRow(cells) + 1,
+                      cellSizePx: CELL_SIZE,
+                      viewWPx: VIEW_W,
+                      viewHPx: VIEW_H,
+                      canvasCssWidthPx,
+                      canvasCssHeightPx,
+                    }),
+              centerPx: containerCenterPx({
+                boardViewXPx,
+                boardWidthPx: boardW,
+                viewWPx: VIEW_W,
+                canvasCssWidthPx,
+              }),
+            }
+          }
+          const p1Size = versusScene.p1.getBoardSize()
+          if (p1Size.width === 0 || p1Size.height === 0) return null
+          const layout = versusLayout(p1Size.width, p1Size.height)
+          const p1 = areaFor(versusScene.p1, layout.p1BoardX, layout.boardY)
+          const p2 = areaFor(versusScene.p2, layout.p2BoardX, layout.boardY)
+          if (p1 === null || p2 === null) return null
+          return { areas: [p1, p2] }
+        }, 2)
         activeUnsub = versusScene.attachInputs(keyboard, touch, () => {
           // S5/S6: Esc でタイトルへ戻る (戻るボタンと同一経路、Issue #134)。
           exitGameToTitle()

@@ -13,11 +13,11 @@
  *   共有の経過時間表示を追加した。
  *
  * 入力割り当て:
- * - P1: KeyboardCommand (← → ↓) → 左の盤面
- * - P2: 物理キーが足りないので、本 Issue ではキーボード制御は P1 のみ。
- *   P2 にもタイマー駆動の物理は流すため、操作なしだとブロックは自然落下で
- *   沈み続け、最終的に列が埋まって `gameover` → P1 の不戦勝になる。
- *   2 盤面が並ぶ絵の確認用 MVP であり、ゲームバランスとしては未完成。
+ * - キーボード: KeyboardCommand (← → ↓) → P1 の盤面のみ (P2 の
+ *   キーバインドは無い)。
+ * - タッチ: Issue #144 でローカル 2 人プレイ対応。画面中心を境界と
+ *   するテリトリー (左 = P1 / 右 = P2) ごとに独立に分類され、
+ *   各プレイヤーが自分の盤面を操作する (詳細は `attachInputs`)。
  *
  * 将来 (Phase 3 後):
  * - P2 キーバインド (WASD) もしくは CPU AI / ネット対戦
@@ -336,14 +336,18 @@ export class VersusScene extends Container {
   /**
    * KeyboardManager / TouchManager の購読。
    *
-   * 本 Issue では P1 のみ操作可能 (キーボード ← → ↓ / タップ・スワイプ)。
-   * P2 はオートプレイなしで待機する (= 1 個目を落とすところまでは見える)。
+   * キーボードは P1 のみ操作可能 (← → ↓ 等)。P2 はキーボードでは
+   * 操作できない。
+   * タッチは Issue #144 でローカル 2 人プレイ対応になった: TouchManager
+   * が画面中心を境界とするテリトリー (エリア 0 = P1 / エリア 1 = P2)
+   * 付きでコマンドを通知し、ここでエリアに対応するプレイヤーの盤面へ
+   * 振り分ける。両テリトリーの同時タップは独立に届く。
    *
    * S5/S6: Esc (`cancel`) はゲーム中タイトルへ戻すフックを叩く。
-   * N22: TouchManager も任意で受け取り、P1 の盤面操作にタッチを通せるようにする。
+   * N22: TouchManager も任意で受け取り、タッチを盤面操作に通せるようにする。
    *
    * @param keyboard キーボード入力 Manager。
-   * @param touch 任意の TouchManager (P1 用)。null で無効化。
+   * @param touch 任意の TouchManager。null で無効化。
    * @param onExitToTitle Esc でタイトルへ戻すコールバック。未指定なら Esc は無視。
    */
   attachInputs(
@@ -388,32 +392,35 @@ export class VersusScene extends Container {
     }
     unsubs.push(keyboard.onCommand(keyHandler))
     if (touch) {
-      const touchHandler = (cmd: TouchCommand): void => {
+      // タッチはエリア (テリトリー) に対応するプレイヤーへ振り分ける
+      // (Issue #144)。エリア 0 = P1、エリア 1 = P2。
+      const touchHandler = (cmd: TouchCommand, areaIndex: number): void => {
+        const board = areaIndex === 1 ? this.p2 : this.p1
         switch (cmd) {
           case 'left':
-            this.p1.tryMove(-1)
+            board.tryMove(-1)
             break
           case 'right':
-            this.p1.tryMove(+1)
+            board.tryMove(+1)
             break
           case 'drop':
-            this.p1.tryDrop()
+            board.tryDrop()
             break
           case 'dropStart':
             // ブロック下の長押し: 押している間だけ加速 (Issue #105)。
-            this.p1.startFastFall()
+            board.startFastFall()
             break
           case 'dropEnd':
-            this.p1.endFastFall()
+            board.endFastFall()
             break
           case 'hardDrop':
-            this.p1.tryHardDrop()
+            board.tryHardDrop()
             break
           case 'rotateLeft':
-            this.p1.tryRotate('left')
+            board.tryRotate('left')
             break
           case 'rotateRight':
-            this.p1.tryRotate('right')
+            board.tryRotate('right')
             break
         }
       }
@@ -423,10 +430,12 @@ export class VersusScene extends Container {
     return (): void => {
       if (unsubscribed) return
       unsubscribed = true
-      // シーン切替は TouchManager.detach を経由しないため、P1 の長押し
-      // fast-fall は購読解除の時点で終わらせる (Issue #105 レビュー S2)。
+      // シーン切替は TouchManager.detach を経由しないため、両プレイヤーの
+      // 長押し fast-fall は購読解除の時点で終わらせる (Issue #105
+      // レビュー S2、Issue #144 で P2 のタッチ長押しも対象になった)。
       // 繰り返し呼んでも安全なよう 1 回だけ実行する。
       this.p1.endFastFall()
+      this.p2.endFastFall()
       for (const u of unsubs) u()
     }
   }

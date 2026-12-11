@@ -749,10 +749,48 @@ export function singleBoardPosition(
  *
  * 返り値の startPx〜endPx がブロック自身の横幅 (列ストリップ)、
  * topPx〜bottomPx がブロック自身の縦幅の範囲で、TouchManager 側は
- * この矩形を基準にタップを 4 方向へ分類する。row は落下ブロックの
+ * この矩形を基準にタップの上下ゾーンを分類する。左右判定の基準
+ * (コンテナ中心) は本関数の返り値には含めず、呼び出し側が
+ * {@link containerCenterPx} で求めて矩形と合わせて provider から
+ * 返す (Issue #144)。row は落下ブロックの
  * 論理 row で、空中フェーズでは SPAWN_ROW (-2) になるため topPx は
  * 負値になりうる (盤面より上空の矩形として正しい)。
  */
+/**
+ * コンテナ (ビーカー) の中心 [px] (canvas CSS px 座標系、Issue #144)。
+ *
+ * タップ左右判定の基準は、落下ブロックでも画面 (canvas) の中心でも
+ * 盤面の中心でもなく、コンテナ = ビーカー (プレート写真) の中心で
+ * ある。幾何は描画が使うものと同一: プレート幅は
+ * {@link beakerPlateWidthPx}、プレート左端は盤面左端から
+ * {@link beakerPlateLeftOverflowPx} だけ左、中心は
+ * {@link contactShadowRect} の centerX と同じ導出 (プレート左端 +
+ * プレート幅 / 2)。ビュー座標の中心を、`fallingBlockTapRect` の横
+ * スケールと同じ `canvasCssWidthPx / viewWPx` で canvas CSS px へ
+ * 変換する。
+ *
+ * 盤面幅 240px の場合: 左はみ出し ≈ 39.79px、プレート幅 ≈ 310.88px、
+ * 中心は盤面左端 + 約 115.65px (盤面中心の +120px とは異なる)。
+ * シングル・対戦の各盤面で共用する (対戦は P1 / P2 それぞれの盤面
+ * 左端を渡す)。
+ */
+export function containerCenterPx(args: {
+  /** 盤面の左端 [px] (ビュー左上原点)。 */
+  boardViewXPx: number
+  /** 盤面の幅 [px] (ビュー座標)。 */
+  boardWidthPx: number
+  /** ビューの論理幅 [px]。 */
+  viewWPx: number
+  /** canvas の CSS 幅 [px]。 */
+  canvasCssWidthPx: number
+}): number {
+  const plateLeftPx =
+    args.boardViewXPx - beakerPlateLeftOverflowPx(args.boardWidthPx)
+  const centerViewPx = plateLeftPx + beakerPlateWidthPx(args.boardWidthPx) / 2
+  const scaleX = args.canvasCssWidthPx / args.viewWPx
+  return centerViewPx * scaleX
+}
+
 export function fallingBlockTapRect(args: {
   /** 盤面の左端 [px] (ビュー左上原点)。 */
   boardViewXPx: number

@@ -8,44 +8,76 @@
  * ジェスチャとコマンドの対応 (Issue #84 で 4 方向化):
  *   - 下スワイプ (>= 50px、縦支配) → 'drop' (ソフトドロップ)
  *   - 上スワイプ (>= 50px、縦支配) → 'hardDrop' (ハードドロップ)
- *   - タップは落下ブロックの矩形を基準に分類する (下記)。
+ *   - タップは下記の基準で分類する。
  *   - 2 本指のひねり (Issue #110): 2 点間ベクトルの累積角度変化が
  *     +45° を超えたら 'rotateRight'、-45° を下回ったら 'rotateLeft' を
- *     1 回発火し、基準を取り直す。2 本指の間は単独タッチのタップ /
- *     スワイプ分類を抑止し、残りの指も全て離れるまで単独ジェスチャへ
- *     復帰させない。
+ *     1 回発火し、基準を取り直す。ひねりの組は下記の通りテリトリー
+ *     単位で作る。
  *
- * タップ分類の基準 (Issue #84):
- *   - 既定は落下ブロック自体を基準にする。呼び出し側が
- *     `setTapSplitProvider` で落下ブロックの矩形 (canvas CSS px
- *     座標系) を返す provider を設定し、provider が非 null の矩形を
- *     返したタップはブロック基準で判定する。
- *     - x < rect.startPx → 'left'
- *     - x > rect.endPx → 'right'
- *     - 列ストリップ内 (startPx <= x <= endPx):
+ * タップ分類の基準 (Issue #84、左右は Issue #144 で変更):
+ *   - 呼び出し側が `setTapSplitProvider` で、エリアごとの「落下
+ *     ブロックの列ストリップ矩形」と「コンテナ (ビーカー) の中心」
+ *     (どちらも canvas CSS px 座標系) を返す provider を設定する。
+ *     分類はエリア単位に行い、優先順は次の通り。
+ *     1. 列ストリップ内 (rect.startPx <= x <= rect.endPx): 上下
+ *        ゾーンはブロック基準 (Issue #84)。
  *       - y < rect.topPx → 'hardDrop'
  *       - y > rect.bottomPx → 'drop'
  *       - 矩形内 (ブロック自身の上) → 移動しない (コマンドなし)
+ *     2. ストリップ外: 左右はそのエリアのコンテナ中心
+ *        (area.centerPx) を基準に判定する (Issue #144)。
+ *       - x < centerPx → 'left'
+ *       - x >= centerPx → 'right'
  *     上下ゾーンは列ストリップ内のみに存在する (誤爆防止の確定仕様)。
  *     ストリップ外のタップは上下位置によらず左右移動になる。
- *   - provider 未設定、または provider が null を返したとき (落下
- *     ブロックが存在しない場面) は、従来の画面 (canvas) 半分ルールに
- *     フォールバックする。provider が例外を投げた場合も同様に、
- *     provider が null を返したものとして半分ルールにフォールバック
- *     する (provider は任意の拡張であり、その失敗で基本入力である
- *     左右移動が失われてはならないため)。
+ *   - コンテナ中心は落下ブロックとは独立にレイアウトから決まるため、
+ *     落下ブロックが無いエリアでも左右判定はコンテナ中心で行う
+ *     (そのエリアの rect は null になり、ストリップゾーンだけが無い)。
+ *     画面半分ルールへのフォールバックは provider が全く設定されて
+ *     いない場合 (と provider が例外を投げた場合) だけに残る。
  *     - x < (canvas.clientWidth / 2) → 'left'
  *     - else → 'right'
  *   - スワイプ判定は provider 評価より優先する (フォールバック時も同じ)。
+ *   - タップは画面のどこでも有効な入力であり、コンテナの外側だから
+ *     といって無効化はしない。
+ *
+ * コンテナ中心 (Issue #144):
+ *   左右の基準は落下ブロックでも画面 (canvas) の中心でもなく、
+ *   コンテナ = ビーカー (プレート写真) の中心である。算出は
+ *   layout.ts の純粋関数 `containerCenterPx` が担う (プレート左端 =
+ *   盤面左端 − プレート左はみ出し、中心 = 左端 + プレート幅 / 2 を
+ *   canvas CSS px へスケール)。盤面中心とは一致しない。
+ *
+ * テリトリー (対戦, Issue #144):
+ *   対戦は 1 画面のローカル 2 人プレイで、両プレイヤーが同時に
+ *   タップする。provider 登録時にテリトリー数 2 を渡すと、画面中心
+ *   (canvas CSS 幅 / 2) がテリトリー境界になる: pointerdown 位置が
+ *   境界より左のポインタはエリア 0 (P1)、右はエリア 1 (P2) に属し、
+ *   テリトリーはジェスチャ全体を通じて pointerdown 時点で固定する。
+ *   各ポインタは独立に追跡・分類され、両テリトリーの同時タップは
+ *   どちらも発火する。コマンドはエリア番号付きで通知され、受け手
+ *   (VersusScene) がエリア → プレイヤーへ振り分ける。シングル
+ *   (テリトリー数 1) では全ポインタがエリア 0 で、従来通り動く。
+ *
+ * ひねりとマルチタッチ (Issue #110 / #144):
+ *   ひねりの組はテリトリー単位で作る。同じテリトリーの 2 本目が
+ *   押された時点で、その 2 本は単独分類をやめてひねり判定へ移る
+ *   (進行中の単独ジェスチャ・長押しは打ち切る)。3 本目以降は同じ
+ *   テリトリー内では分類を抑止される。別のテリトリーのポインタは
+ *   互いに影響しない: 組にはならず、分類も抑止しない。組の指が
+ *   離れて同じテリトリーに 2 本以上残れば残りの指で組を作り直し、
+ *   1 本だけ残った指は単独ジェスチャへは復帰しない (全て離れる
+ *   まで抑止が続く)。シングルではテリトリーが 1 つしかないため、
+ *   従来のマルチタッチ挙動と等価になる。
  *
  * PointerEvent (pointerdown / pointermove / pointerup) を購読し、
  * touchstart / mousedown を統一して扱う。
  *
- * 判定アルゴリズム (pointerup 時):
+ * 判定アルゴリズム (pointerup 時、ポインタごと):
  *   - 縦移動 dy >= swipeThresholdPx かつ |dy| > |dx| → 'drop'
  *   - 縦移動 dy <= -swipeThresholdPx かつ |dy| > |dx| → 'hardDrop'
  *   - それ以外 (移動量が小さい or 横優勢) → 開始位置でタップ分類
- *     (ブロック基準、無ければ画面半分ルール。上記参照)
+ *     (そのポインタのテリトリーのエリア基準。上記参照)
  *
  * 注: 通常コマンドは pointerup を見て判定するため、指を離した時点で
  * 発火する。ドラッグ中の予測発火はしない (誤動作回避)。
@@ -62,11 +94,13 @@
  *     発火し、ポインタ終了 (up / cancel / blur / detach) で 'dropEnd'
  *     を発火する対コマンドにする。受け手 (PlayerBoard) は dropStart /
  *     dropEnd の間だけ、その落下ブロックに対して高速落下を適用する。
- *   - provider の評価回数・タイミングに関する既存仕様 (pointerup ごとに
- *     1 回、up 時点の矩形で分類) を壊さないため、provider は pointerdown
- *     では呼ばない。長押し判定はタイマー経由でのみ provider を評価する
- *     (通常のタップ/スワイプはタイマー満了前に終わるため評価回数は
- *     従来通り pointerup の 1 回だけ)。
+ *     長押しはポインタ単位・テリトリー単位で独立に判定し、コマンド
+ *     にはそのポインタのエリア番号が付く (Issue #144)。
+ *   - provider の評価回数・タイミングに関する既存仕様 (分類ごとに
+ *     1 回、up 時点の矩形で分類) を壊さないため、provider は
+ *     pointerdown では呼ばない。長押し判定はタイマー経由でのみ
+ *     provider を評価する (通常のタップ/スワイプはタイマー満了前に
+ *     終わるため評価回数は従来通り pointerup の 1 回だけ)。
  *   - dropStart が発火したジェスチャでは、pointerup 時のタップ分類が
  *     'drop' になっても再発火しない (長押しで既に加速済みの区間に
  *     着地まで持続するラッチを重ねないため)。下スワイプとして分類
@@ -86,6 +120,15 @@ export type TouchCommand =
   | 'rotateRight'
 
 /**
+ * コマンドハンドラ (Issue #144)。
+ *
+ * 第 2 引数はコマンドが発生したエリア (テリトリー) の番号。
+ * シングルでは常に 0、対戦では 0 = P1 / 1 = P2。エリアを区別しない
+ * 受け手は第 1 引数だけ見ればよい。
+ */
+export type TouchCommandHandler = (cmd: TouchCommand, areaIndex: number) => void
+
+/**
  * 2 本指ひねりの回転発火閾値 [rad] (Issue #110)。
  * 2 点間ベクトルの累積角度変化が ±45° を超えたら、その方向へ 1 回転
  * 発火し、基準角度を取り直す。
@@ -102,8 +145,8 @@ export interface TouchManagerOptions {
   dropHoldDelayMs?: number
 }
 
-/** 落下ブロックの矩形 (canvas CSS px 座標系, Issue #84)。 */
-export interface TapSplitRect {
+/** 落下ブロックの列ストリップ矩形 (canvas CSS px 座標系, Issue #84)。 */
+export interface TapStripRect {
   /** ブロックの左端 [px]。 */
   startPx: number
   /** ブロックの右端 [px]。 */
@@ -115,31 +158,72 @@ export interface TapSplitRect {
 }
 
 /**
- * タップ分類の基準矩形 provider (Issue #84)。
+ * 互換用の旧名 (Issue #84)。列ストリップ矩形そのものを指す。
+ * @deprecated {@link TapStripRect} を使うこと。
+ */
+export type TapSplitRect = TapStripRect
+
+/**
+ * 1 エリア (プレイヤー) 分のタップ分類基準 (Issue #144)。
  *
- * 引数は canvas の CSS 幅・高 [px]。落下ブロックが存在すればその矩形を
- * 返し、存在しなければ null を返す (null のときはタップが画面半分ルールに
- * フォールバックする)。provider が例外を投げた場合も、null を返した
- * ものとして画面半分ルールにフォールバックする。pointerup のたびに
- * 評価されるため、呼び出し側は最新状態を参照する closure を渡せばよい
- * (Issue #105 以降は長押し判定のタイマー満了時にも評価されうる)。
+ * rect はそのエリアの落下ブロックの列ストリップ矩形で、落下
+ * ブロックが存在しない場合は null (その場合ストリップ内の上下
+ * ゾーンは無く、左右判定だけが残る)。centerPx はそのエリアの
+ * コンテナ (ビーカー) の中心で、落下ブロックの有無によらず
+ * レイアウトから常に供給される。
+ */
+export interface TapAreaSplit {
+  /** 落下ブロックの列ストリップ矩形。無ければ null。 */
+  rect: TapStripRect | null
+  /** コンテナの中心 [px] (左右判定の基準)。 */
+  centerPx: number
+}
+
+/**
+ * タップ分類の基準一式 (Issue #144)。
+ *
+ * areas はエリア番号順 (シングルは 1 件、対戦は P1 / P2 の 2 件)。
+ */
+export interface TapSplitInfo {
+  areas: readonly TapAreaSplit[]
+}
+
+/**
+ * タップ分類の基準 provider (Issue #84 / #144)。
+ *
+ * 引数は canvas の CSS 幅・高 [px]。エリアごとの分類基準
+ * ({@link TapSplitInfo}) を返す。落下ブロックが無いエリアは
+ * rect: null で返し、centerPx は常に返すため、provider が設定
+ * されている限り画面半分ルールには落ちない。null を返したときと
+ * provider が例外を投げたときだけ、画面半分ルールにフォールバック
+ * する。分類のたび (pointerup / 長押しタイマー満了時) に評価される
+ * ため、呼び出し側は最新状態を参照する closure を渡せばよい
+ * (pointerdown では呼ばない)。
  */
 export type TapSplitProvider = (
   canvasWidthPx: number,
   canvasHeightPx: number
-) => TapSplitRect | null
+) => TapSplitInfo | null
 
-interface ActivePointer {
+/** ポインタのジェスチャ種別 (テリトリー内での役割)。 */
+type PointerMode = 'single' | 'twist' | 'suppressed'
+
+interface TrackedPointer {
   id: number
   startX: number
   startY: number
   currentX: number
   currentY: number
+  /** pointerdown 時点で固定されたテリトリー (エリア番号)。 */
+  areaIndex: number
+  mode: PointerMode
   /** 長押しソフトドロップ中か (Issue #105)。dropStart 発火済みなら true。 */
   dropHold: boolean
+  /** 長押し判定タイマー (Issue #105)。このポインタ専用。 */
+  holdTimer: ReturnType<typeof setTimeout> | null
 }
 
-/** ひねり判定中の 2 本指の現在位置 (canvas 座標系, Issue #110)。 */
+/** ひねり判定中の 2 本指の状態 (テリトリーごと, Issue #110 / #144)。 */
 interface TwistPointers {
   /** ひねりの組をなす 2 本の pointerId (押下順)。 */
   ids: [number, number]
@@ -150,23 +234,17 @@ interface TwistPointers {
 }
 
 export class TouchManager {
-  private readonly handlers: Set<(cmd: TouchCommand) => void> = new Set()
+  private readonly handlers: Set<TouchCommandHandler> = new Set()
   private canvas: HTMLCanvasElement | null = null
-  private active: ActivePointer | null = null
-  /**
-   * マルチタッチ中か (Issue #110)。2 本目が押された時点から、全ポインタが
-   * 離れるまで true。この間は単独タッチのタップ/スワイプ分類を抑止する。
-   */
-  private multiTouch: boolean = false
-  /** 現在押下中の全ポインタの現在位置 (マルチタッチ追跡用, Issue #110)。 */
-  private downPointers = new Map<number, { x: number; y: number }>()
-  /** 2 本指ひねりの判定状態 (Issue #110)。2 本未満では null。 */
-  private twist: TwistPointers | null = null
+  /** 現在押下中の全ポインタ (pointerId → 状態、押下順)。 */
+  private pointers = new Map<number, TrackedPointer>()
+  /** テリトリーごとのひねり判定状態。2 本未満のテリトリーには無い。 */
+  private twists = new Map<number, TwistPointers>()
   private tapSplitProvider: TapSplitProvider | null = null
+  /** テリトリー数 (1 = シングル、2 = 対戦)。provider 登録時に決まる。 */
+  private territoryCount: 1 | 2 = 1
   private readonly swipeThresholdPx: number
   private readonly dropHoldDelayMs: number
-  /** 長押し判定タイマー (Issue #105)。押下中のみ存在する。 */
-  private holdTimer: ReturnType<typeof setTimeout> | null = null
   /** blur 監視先の window (attach 中のみ, Issue #105)。 */
   private blurWindow: Window | null = null
 
@@ -181,29 +259,21 @@ export class TouchManager {
     const e = event as PointerEvent
     const rect = this.getRect()
     if (rect === null) return
+    if (this.pointers.has(e.pointerId)) return
     const x = e.clientX - rect.left
     const y = e.clientY - rect.top
-    // マルチタッチ追跡 (Issue #110): 押下中のポインタは全て記録する。
-    this.downPointers.set(e.pointerId, { x, y })
-    if (this.downPointers.size >= 2) {
-      // 2 本目以降: 単独タッチの分類を抑止し、ひねり判定へ移る。
-      // 進行中の単独ジェスチャ (長押し含む) はここで打ち切る。
-      if (this.active !== null) this.endActivePointer()
-      this.multiTouch = true
-      this.refreshTwistPair()
-      return
-    }
-    if (this.multiTouch) return
-    // 既に追跡中のポインタがあれば単独ジェスチャとしては扱わない。
-    if (this.active !== null) return
-    this.active = {
+    const pointer: TrackedPointer = {
       id: e.pointerId,
       startX: x,
       startY: y,
       currentX: x,
       currentY: y,
+      areaIndex: this.areaIndexFor(x, rect.width),
+      mode: 'single',
       dropHold: false,
+      holdTimer: null,
     }
+    this.pointers.set(e.pointerId, pointer)
     // canvas が pointer capture 対応してれば取得 (テスト環境では未定義の場合がある)。
     if (
       this.canvas !== null &&
@@ -215,62 +285,64 @@ export class TouchManager {
         // capture 不可な環境では無視。
       }
     }
-    // 長押しソフトドロップの判定タイマーを開始する (Issue #105)。
-    this.startHoldTimer(e.pointerId)
+    // 同じテリトリーの先行ポインタがいるか (Issue #144: ひねりは
+    // テリトリー単位。別テリトリーのポインタは数えない)。
+    const siblings = this.pointersInArea(pointer.areaIndex).filter(
+      p => p.id !== pointer.id
+    )
+    if (siblings.length === 0) {
+      // 長押しソフトドロップの判定タイマーを開始する (Issue #105)。
+      this.startHoldTimer(pointer)
+      return
+    }
+    if (this.twists.has(pointer.areaIndex)) {
+      // 既にひねりが進行中のテリトリーへの 3 本目以降は分類を抑止する。
+      pointer.mode = 'suppressed'
+      this.refreshTwistPair(pointer.areaIndex)
+      return
+    }
+    // 同じテリトリーの 2 本目: 先行ポインタの単独ジェスチャ (長押し
+    // 含む) を打ち切り、2 本でひねり判定へ移る (Issue #110)。
+    const first = siblings[0]
+    this.cancelSingleGesture(first)
+    first.mode = 'twist'
+    pointer.mode = 'twist'
+    this.twists.set(pointer.areaIndex, {
+      ids: [first.id, pointer.id],
+      lastAngle: Math.atan2(y - first.currentY, x - first.currentX),
+      cumulative: 0,
+    })
   }
 
   private readonly onPointerMove = (event: Event): void => {
     const e = event as PointerEvent
     const rect = this.getRect()
     if (rect === null) return
-    const x = e.clientX - rect.left
-    const y = e.clientY - rect.top
-    // マルチタッチ中はひねり判定だけを進める (Issue #110)。
-    if (this.downPointers.has(e.pointerId)) {
-      this.downPointers.set(e.pointerId, { x, y })
-      if (this.multiTouch) {
-        this.updateTwist()
-        return
-      }
+    const pointer = this.pointers.get(e.pointerId)
+    if (pointer === undefined) return
+    pointer.currentX = e.clientX - rect.left
+    pointer.currentY = e.clientY - rect.top
+    if (pointer.mode === 'twist') {
+      this.updateTwist(pointer.areaIndex)
+      return
     }
-    if (this.active === null || this.active.id !== e.pointerId) return
-    this.active.currentX = x
-    this.active.currentY = y
+    if (pointer.mode !== 'single') return
     // 開始位置からスワイプ閾値以上動いたら「長押し」ではなく
     // スワイプ/ドラッグとして扱い、長押し判定を取り消す (Issue #105)。
     // dropStart 発火後の移動は取り消さない (離すまで加速が続く)。
     if (
-      this.holdTimer !== null &&
-      (Math.abs(this.active.currentX - this.active.startX) >=
-        this.swipeThresholdPx ||
-        Math.abs(this.active.currentY - this.active.startY) >=
-          this.swipeThresholdPx)
+      pointer.holdTimer !== null &&
+      (Math.abs(pointer.currentX - pointer.startX) >= this.swipeThresholdPx ||
+        Math.abs(pointer.currentY - pointer.startY) >= this.swipeThresholdPx)
     ) {
-      this.clearHoldTimer()
+      this.clearHoldTimer(pointer)
     }
   }
 
   private readonly onPointerUp = (event: Event): void => {
     const e = event as PointerEvent
-    // マルチタッチ中の pointerup は分類しない (Issue #110)。残りの
-    // ポインタも単独ジェスチャには復帰させず、全て離れたら通常へ戻る。
-    const wasMultiTouch = this.multiTouch
-    if (this.downPointers.has(e.pointerId)) {
-      this.downPointers.delete(e.pointerId)
-      // 2 本以上残る場合は組を作り直す (PR #127 レビュー): 組の指が
-      // 離れても残りの指同士でひねりを継続できるようにするため。
-      // refreshTwistPair は組の構成が同じなら累積を保持する。
-      if (this.downPointers.size >= 2) {
-        this.refreshTwistPair()
-      } else {
-        this.twist = null
-      }
-      if (this.downPointers.size === 0) this.multiTouch = false
-    }
-    if (wasMultiTouch) return
-    const active = this.active
-    if (active === null || active.id !== e.pointerId) return
-    this.clearHoldTimer()
+    const pointer = this.pointers.get(e.pointerId)
+    if (pointer === undefined) return
     // capture 解放 (失敗しても気にしない)。
     if (
       this.canvas !== null &&
@@ -282,17 +354,25 @@ export class TouchManager {
         // 無視。
       }
     }
+    if (pointer.mode !== 'single') {
+      // ひねり / 抑止中の pointerup は分類しない (Issue #110)。同じ
+      // テリトリーに 2 本以上残れば組を作り直し、1 本だけ残った指は
+      // 単独ジェスチャへ復帰させない。
+      this.pointers.delete(e.pointerId)
+      this.refreshTwistPair(pointer.areaIndex)
+      return
+    }
+    this.clearHoldTimer(pointer)
+    this.pointers.delete(e.pointerId)
 
-    const dx = active.currentX - active.startX
-    const dy = active.currentY - active.startY
-    const wasDropHold = active.dropHold
-
-    this.active = null
+    const dx = pointer.currentX - pointer.startX
+    const dy = pointer.currentY - pointer.startY
+    const wasDropHold = pointer.dropHold
 
     // 長押し中だった場合は先に加速を止める (Issue #105)。
-    if (wasDropHold) this.dispatch('dropEnd')
+    if (wasDropHold) this.dispatch('dropEnd', pointer.areaIndex)
 
-    const cmd = this.classifyGesture(active.startX, active.startY, dx, dy)
+    const cmd = this.classifyGesture(pointer, dx, dy)
     if (cmd === null) return
     // 長押しで加速済みのタップを、離した瞬間の 'drop' (着地まで持続する
     // ラッチ) として再発火しない。下スワイプの 'drop' は離散操作として
@@ -300,108 +380,53 @@ export class TouchManager {
     const isDownSwipe =
       dy >= this.swipeThresholdPx && Math.abs(dy) > Math.abs(dx)
     if (wasDropHold && cmd === 'drop' && !isDownSwipe) return
-    this.dispatch(cmd)
+    this.dispatch(cmd, pointer.areaIndex)
   }
 
   private readonly onPointerCancel = (event: Event): void => {
     const e = event as PointerEvent
-    if (this.downPointers.has(e.pointerId)) {
-      this.downPointers.delete(e.pointerId)
-      // pointerup と同じく、2 本以上残れば組を作り直す (PR #127 レビュー)。
-      if (this.downPointers.size >= 2) {
-        this.refreshTwistPair()
-      } else {
-        this.twist = null
-      }
-      if (this.downPointers.size === 0) this.multiTouch = false
+    const pointer = this.pointers.get(e.pointerId)
+    if (pointer === undefined) return
+    if (pointer.mode === 'single') {
+      this.endSinglePointer(pointer)
+      return
     }
-    if (this.active !== null && this.active.id === e.pointerId) {
-      this.endActivePointer()
-    }
+    this.pointers.delete(e.pointerId)
+    this.refreshTwistPair(pointer.areaIndex)
   }
 
   /**
    * ウィンドウのフォーカス喪失 (Issue #105)。
    *
    * blur 中は pointerup が届かないことがあり、長押し加速が付いたまま
-   * 残るのを防ぐため、追跡中ポインタを pointercancel と同等に打ち切る。
+   * 残るのを防ぐため、追跡中ポインタを全て打ち切る。
    */
   private readonly onWindowBlur = (): void => {
-    if (this.active !== null) {
-      this.endActivePointer()
+    this.endAllPointers()
+  }
+
+  /** テリトリーの境界でエリア番号を決める (pointerdown 時に固定)。 */
+  private areaIndexFor(x: number, canvasWidthPx: number): number {
+    if (this.territoryCount === 2) {
+      return x < canvasWidthPx / 2 ? 0 : 1
     }
-    this.downPointers.clear()
-    this.twist = null
-    this.multiTouch = false
+    return 0
+  }
+
+  /** 指定エリアで押下中のポインタを押下順に返す。 */
+  private pointersInArea(areaIndex: number): TrackedPointer[] {
+    return [...this.pointers.values()].filter(p => p.areaIndex === areaIndex)
   }
 
   /**
-   * ひねりの組 (押下順の最初の 2 本) を現在位置から作り直す (Issue #110)。
-   *
-   * 2 本目以降の押下時と、指が離れて 2 本以上残ったときに呼ばれる。
-   * 組の構成が変わった場合だけ基準角度を取り直し累積をリセットする。
-   * 構成が同じなら (3 本目が加わっただけの場合) 累積と基準は保持し、
-   * 進行中のひねりを捨てない (PR #127 レビュー)。逆に、組の指が離れて
-   * 別の指が組に入った場合は、旧組の累積を持ち越さず新しい組の現在
-   * 角度を基準に取り直す (陳腐化した組のまま updateTwist が永久に
-   * early-return するデッドゾーンの解消)。
+   * 単独ジェスチャを取り消す (ひねりへの移行時)。
+   * 長押しタイマーを止め、長押し中なら 'dropEnd' を発火する。
    */
-  private refreshTwistPair(): void {
-    const ids = [...this.downPointers.keys()]
-    if (ids.length < 2) {
-      this.twist = null
-      return
-    }
-    const pair: [number, number] = [ids[0], ids[1]]
-    if (
-      this.twist !== null &&
-      this.twist.ids[0] === pair[0] &&
-      this.twist.ids[1] === pair[1]
-    ) {
-      return
-    }
-    const a = this.downPointers.get(pair[0])!
-    const b = this.downPointers.get(pair[1])!
-    this.twist = {
-      ids: pair,
-      lastAngle: Math.atan2(b.y - a.y, b.x - a.x),
-      cumulative: 0,
-    }
-  }
-
-  /**
-   * ひねりの角度変化を進める (Issue #110)。
-   *
-   * 2 点間ベクトルの角度の増分を累積し、+45° 超で 'rotateRight'
-   * (画面上時計回り)、-45° 未満で 'rotateLeft' を 1 回発火して
-   * 累積をリセットする (基準角度の取り直し)。角度の増分は
-   * [-π, π] へ丸めて ±180° 付近の巻き戻しを誤検出しない。
-   */
-  private updateTwist(): void {
-    const twist = this.twist
-    if (twist === null) return
-    const a = this.downPointers.get(twist.ids[0])
-    const b = this.downPointers.get(twist.ids[1])
-    if (a === undefined || b === undefined) return
-    const angle = Math.atan2(b.y - a.y, b.x - a.x)
-    let delta = angle - twist.lastAngle
-    while (delta > Math.PI) delta -= Math.PI * 2
-    while (delta < -Math.PI) delta += Math.PI * 2
-    twist.lastAngle = angle
-    twist.cumulative += delta
-    if (twist.cumulative > TWIST_ROTATE_THRESHOLD_RAD) {
-      twist.cumulative = 0
-      this.dispatch('rotateRight')
-    } else if (twist.cumulative < -TWIST_ROTATE_THRESHOLD_RAD) {
-      twist.cumulative = 0
-      this.dispatch('rotateLeft')
-    }
-  }
-
-  /** 登録ハンドラ全員へコマンドを通知する (スナップショットで反復)。 */
-  private dispatch(cmd: TouchCommand): void {
-    for (const h of [...this.handlers]) {
-      h(cmd)
+  private cancelSingleGesture(pointer: TrackedPointer): void {
+    this.clearHoldTimer(pointer)
+    if (pointer.dropHold) {
+      pointer.dropHold = false
+      this.dispatch('dropEnd', pointer.areaIndex)
     }
   }
 
@@ -409,11 +434,95 @@ export class TouchManager {
    * 追跡中ポインタを打ち切る (Issue #105)。
    * 長押し中なら 'dropEnd' を発火してから追跡を解除する。
    */
-  private endActivePointer(): void {
-    this.clearHoldTimer()
-    const wasDropHold = this.active?.dropHold ?? false
-    this.active = null
-    if (wasDropHold) this.dispatch('dropEnd')
+  private endSinglePointer(pointer: TrackedPointer): void {
+    this.cancelSingleGesture(pointer)
+    this.pointers.delete(pointer.id)
+  }
+
+  /** 全ポインタを打ち切る (blur / detach 用)。 */
+  private endAllPointers(): void {
+    for (const pointer of [...this.pointers.values()]) {
+      this.cancelSingleGesture(pointer)
+    }
+    this.pointers.clear()
+    this.twists.clear()
+  }
+
+  /**
+   * ひねりの組をそのテリトリーの残りポインタから作り直す
+   * (Issue #110 / #144)。
+   *
+   * 指が離れて 2 本以上残ったときに呼ぶ。組の構成が変わった場合だけ
+   * 基準角度を取り直し累積をリセットする。構成が同じなら (3 本目が
+   * 加わっただけの場合) 累積と基準は保持し、進行中のひねりを捨て
+   * ない (PR #127 レビュー)。1 本以下しか残らなければ組は解散し、
+   * 残った指は 'suppressed' のまま単独ジェスチャへは復帰しない。
+   */
+  private refreshTwistPair(areaIndex: number): void {
+    const candidates = this.pointersInArea(areaIndex).filter(
+      p => p.mode === 'twist' || p.mode === 'suppressed'
+    )
+    if (candidates.length < 2) {
+      this.twists.delete(areaIndex)
+      for (const p of candidates) p.mode = 'suppressed'
+      return
+    }
+    const pair: [number, number] = [candidates[0].id, candidates[1].id]
+    candidates.forEach((p, i) => {
+      p.mode = i < 2 ? 'twist' : 'suppressed'
+    })
+    const existing = this.twists.get(areaIndex)
+    if (
+      existing !== undefined &&
+      existing.ids[0] === pair[0] &&
+      existing.ids[1] === pair[1]
+    ) {
+      return
+    }
+    const a = candidates[0]
+    const b = candidates[1]
+    this.twists.set(areaIndex, {
+      ids: pair,
+      lastAngle: Math.atan2(b.currentY - a.currentY, b.currentX - a.currentX),
+      cumulative: 0,
+    })
+  }
+
+  /**
+   * ひねりの角度変化を進める (Issue #110、テリトリー単位)。
+   *
+   * 2 点間ベクトルの角度の増分を累積し、+45° 超で 'rotateRight'
+   * (画面上時計回り)、-45° 未満で 'rotateLeft' を 1 回発火して
+   * 累積をリセットする (基準角度の取り直し)。発火にはその
+   * テリトリーのエリア番号が付く。角度の増分は [-π, π] へ丸めて
+   * ±180° 付近の巻き戻しを誤検出しない。
+   */
+  private updateTwist(areaIndex: number): void {
+    const twist = this.twists.get(areaIndex)
+    if (twist === undefined) return
+    const a = this.pointers.get(twist.ids[0])
+    const b = this.pointers.get(twist.ids[1])
+    if (a === undefined || b === undefined) return
+    const angle = Math.atan2(b.currentY - a.currentY, b.currentX - a.currentX)
+    let delta = angle - twist.lastAngle
+    while (delta > Math.PI) delta -= Math.PI * 2
+    while (delta < -Math.PI) delta += Math.PI * 2
+    twist.lastAngle = angle
+    twist.cumulative += delta
+    if (twist.cumulative > TWIST_ROTATE_THRESHOLD_RAD) {
+      twist.cumulative = 0
+      this.dispatch('rotateRight', areaIndex)
+    } else if (twist.cumulative < -TWIST_ROTATE_THRESHOLD_RAD) {
+      twist.cumulative = 0
+      this.dispatch('rotateLeft', areaIndex)
+    }
+  }
+
+  /** 登録ハンドラ全員へコマンドを通知する (スナップショットで反復)。 */
+  private dispatch(cmd: TouchCommand, areaIndex: number): void {
+    for (const h of [...this.handlers]) {
+      h(cmd, areaIndex)
+    }
   }
 
   /**
@@ -423,32 +532,32 @@ export class TouchManager {
    * タップ分類 (dx = dy = 0) し、'drop' ゾーンのときだけ 'dropStart'
    * を発火する。provider の評価はこのタイミングでのみ追加される
    * (pointerdown では呼ばない。既存仕様の評価回数を保つため)。
+   * タイマーはポインタごとに独立する (Issue #144)。
    */
-  private startHoldTimer(pointerId: number): void {
-    this.clearHoldTimer()
-    this.holdTimer = setTimeout(() => {
-      this.holdTimer = null
-      const active = this.active
-      if (active === null || active.id !== pointerId) return
-      if (active.dropHold) return
+  private startHoldTimer(pointer: TrackedPointer): void {
+    this.clearHoldTimer(pointer)
+    pointer.holdTimer = setTimeout(() => {
+      pointer.holdTimer = null
+      if (this.pointers.get(pointer.id) !== pointer) return
+      if (pointer.mode !== 'single' || pointer.dropHold) return
       // 開始位置から大きく動いていたら長押しではない (スワイプ途中)。
       if (
-        Math.abs(active.currentX - active.startX) >= this.swipeThresholdPx ||
-        Math.abs(active.currentY - active.startY) >= this.swipeThresholdPx
+        Math.abs(pointer.currentX - pointer.startX) >= this.swipeThresholdPx ||
+        Math.abs(pointer.currentY - pointer.startY) >= this.swipeThresholdPx
       ) {
         return
       }
-      const cmd = this.classifyGesture(active.startX, active.startY, 0, 0)
+      const cmd = this.classifyGesture(pointer, 0, 0)
       if (cmd !== 'drop') return
-      active.dropHold = true
-      this.dispatch('dropStart')
+      pointer.dropHold = true
+      this.dispatch('dropStart', pointer.areaIndex)
     }, this.dropHoldDelayMs)
   }
 
-  private clearHoldTimer(): void {
-    if (this.holdTimer !== null) {
-      clearTimeout(this.holdTimer)
-      this.holdTimer = null
+  private clearHoldTimer(pointer: TrackedPointer): void {
+    if (pointer.holdTimer !== null) {
+      clearTimeout(pointer.holdTimer)
+      pointer.holdTimer = null
     }
   }
 
@@ -476,15 +585,8 @@ export class TouchManager {
     const canvas = this.canvas
     if (canvas === null) return
     // detach 時点で長押し中なら先に 'dropEnd' を発火し、加速を残さない
-    // (Issue #105)。endActivePointer はタイマー掃除も兼ねる。
-    if (this.active !== null) {
-      this.endActivePointer()
-    } else {
-      this.clearHoldTimer()
-    }
-    this.downPointers.clear()
-    this.twist = null
-    this.multiTouch = false
+    // (Issue #105)。
+    this.endAllPointers()
     canvas.removeEventListener('pointerdown', this.onPointerDown)
     canvas.removeEventListener('pointermove', this.onPointerMove)
     canvas.removeEventListener('pointerup', this.onPointerUp)
@@ -494,20 +596,26 @@ export class TouchManager {
       this.blurWindow = null
     }
     this.canvas = null
-    this.active = null
   }
 
   /**
-   * タップ分類の基準矩形 provider を設定する (Issue #84)。
+   * タップ分類の基準 provider を設定する (Issue #84 / #144)。
    *
    * シーン切り替え時に呼び出し側 (main.ts) が設定する。null を渡すと
    * provider を解除し、左右判定は画面半分ルールに戻る。
+   *
+   * @param territoryCount テリトリー数。対戦 (画面中心で P1 / P2 に
+   * 分割) では 2 を渡す。既定 1 (シングル: 全画面が 1 エリア)。
    */
-  setTapSplitProvider(provider: TapSplitProvider | null): void {
+  setTapSplitProvider(
+    provider: TapSplitProvider | null,
+    territoryCount: 1 | 2 = 1
+  ): void {
     this.tapSplitProvider = provider
+    this.territoryCount = provider === null ? 1 : territoryCount
   }
 
-  onCommand(handler: (cmd: TouchCommand) => void): () => void {
+  onCommand(handler: TouchCommandHandler): () => void {
     this.handlers.add(handler)
     return () => {
       this.handlers.delete(handler)
@@ -522,25 +630,66 @@ export class TouchManager {
   // ---- private ----
 
   /**
-   * ジェスチャ分類。
+   * provider を 1 回評価し、結果を {@link TapSplitInfo} に正規化する。
+   *
+   * provider 未設定 / null 返却 / 例外のときは null を返す (呼び出し側が
+   * 画面半分ルールにフォールバックする)。provider は任意の拡張であり、
+   * その失敗で基本入力である左右移動を失わせてはならないため、例外は
+   * null 返却として扱う。旧形式 (エリア分割前の単一矩形 + centerPx)
+   * を返した場合は、互換のため単一エリアとして読み替える。
+   */
+  private evaluateTapSplit(
+    canvasWidthPx: number,
+    canvasHeightPx: number
+  ): TapSplitInfo | null {
+    if (this.tapSplitProvider === null) return null
+    let raw: unknown
+    try {
+      raw = this.tapSplitProvider(canvasWidthPx, canvasHeightPx)
+    } catch {
+      return null
+    }
+    if (raw === null || typeof raw !== 'object') return null
+    const info = raw as TapSplitInfo
+    if (Array.isArray(info.areas)) return info
+    const legacy = raw as TapStripRect & { centerPx?: number }
+    if (typeof legacy.startPx === 'number') {
+      return {
+        areas: [
+          {
+            rect: legacy,
+            centerPx: Number.isFinite(legacy.centerPx)
+              ? (legacy.centerPx as number)
+              : canvasWidthPx / 2,
+          },
+        ],
+      }
+    }
+    return null
+  }
+
+  /**
+   * ジェスチャ分類 (ポインタ単位)。
    *
    * - 下スワイプ: dy >= threshold かつ |dy| > |dx| → 'drop'
    * - 上スワイプ: dy <= -threshold かつ |dy| > |dx| → 'hardDrop'
    *   (Issue #84 で追加。従来はコマンドなしだった方向)
-   * - それ以外はタップとして開始位置で分類する (Issue #84):
-   *   - provider が落下ブロックの矩形を返したらブロック基準:
-   *     矩形より左 → 'left'、右 → 'right'、列ストリップ内で矩形より
-   *     上 → 'hardDrop'、下 → 'drop'、矩形内 → null (移動しない)。
+   * - それ以外はタップとして開始位置で分類する (Issue #84 / #144):
+   *   - そのポインタのテリトリーのエリア基準が provider から得られたら:
+   *     列ストリップ内で矩形より上 → 'hardDrop'、下 → 'drop'、
+   *     矩形内 → null (移動しない)。ストリップ外 (または落下ブロック
+   *     無し) はそのエリアのコンテナ中心 (centerPx) より左 → 'left'、
+   *     中心以上 → 'right'。
    *     上下ゾーンは列ストリップ内のみ (ストリップ外は上下によらず左右)。
    *   - provider 未設定 / null 返却時、および provider が例外を投げた
    *     場合は画面半分ルールにフォールバック:
    *     x が左半分 (canvas 幅の半分未満) → 'left'、右半分 → 'right'
    *
    * canvas 幅が取れない場合 (rect 未取得) は null を返す。
+   * provider の評価は本メソッド 1 回につき最大 1 回。
    */
   private classifyGesture(
-    startX: number,
-    startY: number,
+    pointer: TrackedPointer,
     dx: number,
     dy: number
   ): TouchCommand | null {
@@ -552,26 +701,34 @@ export class TouchManager {
     }
     const rect = this.getRect()
     if (rect === null) return null
-    if (this.tapSplitProvider !== null) {
-      let blockRect: TapSplitRect | null = null
-      try {
-        blockRect = this.tapSplitProvider(rect.width, rect.height)
-      } catch {
-        // provider は任意の拡張なので、その例外で基本入力 (左右移動) を
-        // 失わせない。例外は null 返却として扱い、下の半分ルールに落とす。
-        blockRect = null
-      }
-      if (blockRect !== null) {
-        if (startX < blockRect.startPx) return 'left'
-        if (startX > blockRect.endPx) return 'right'
-        // 列ストリップ内: 上下ゾーンはここでのみ判定する (誤爆防止)。
-        if (startY < blockRect.topPx) return 'hardDrop'
-        if (startY > blockRect.bottomPx) return 'drop'
-        return null
+    const info = this.evaluateTapSplit(rect.width, rect.height)
+    if (info !== null) {
+      const area = info.areas[pointer.areaIndex] ?? info.areas[0]
+      if (area !== undefined) {
+        const strip = area.rect
+        if (
+          strip !== null &&
+          pointer.startX >= strip.startPx &&
+          pointer.startX <= strip.endPx
+        ) {
+          // 列ストリップ内: 上下ゾーンはここでのみ判定する (誤爆防止)。
+          if (pointer.startY < strip.topPx) return 'hardDrop'
+          if (pointer.startY > strip.bottomPx) return 'drop'
+          return null
+        }
+        // ストリップ外の左右はそのエリアのコンテナ中心を基準にする
+        // (Issue #144)。中心ちょうどは右扱いで、画面半分フォール
+        // バックの境界規則と揃える。centerPx が有限でない場合は
+        // canvas 中心にフォールバックする (型上は必須だが、JS 経由の
+        // 呼び出しでも左右移動を失わせないため)。
+        const centerPx = Number.isFinite(area.centerPx)
+          ? area.centerPx
+          : rect.width / 2
+        return pointer.startX < centerPx ? 'left' : 'right'
       }
     }
     const halfWidth = rect.width / 2
-    return startX < halfWidth ? 'left' : 'right'
+    return pointer.startX < halfWidth ? 'left' : 'right'
   }
 
   /** canvas の表示矩形を取得。canvas 未 attach なら null。 */
