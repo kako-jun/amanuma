@@ -36,6 +36,10 @@ import {
 import { nixieUnitLayout } from '../game/scoreDisplay'
 import { AIR_PHASE_MS, SPAWN_ROW } from '../game/spawn'
 import { createInitialGameState, type GameState } from '../types/GameState'
+import {
+  deserializeGameState,
+  serializeGameState,
+} from '../persistence/gameStateCodec'
 import { buildGameStateFromPuzzle } from '../data/loadPuzzle'
 import type { PuzzleDefinition } from '../types/Puzzle'
 
@@ -1145,5 +1149,47 @@ describe('GameScene の ↓/↑ オートリピートとスポーン直後の初
     expect(state.fallingBlock).toBe(blockB)
     expect(blockB.row).toBeGreaterThan(SPAWN_ROW)
     expect(blockB.velocity).toBe(FAST_FALL_VELOCITY)
+  })
+})
+
+/**
+ * 復元ラウンドトリップ (TC133, Issue #133)。
+ *
+ * codec 単体の往復同一性は gameStateCodec.test.ts が固定している。ここでは
+ * 「つづきから」の実経路 — serialize 済みセーブを deserialize し、
+ * GameScene.initWithState に渡した結果、getState() が元の state と深く
+ * 一致する (初期化で欠落・正規化・補充が起きない) ことを固定する。
+ */
+describe('GameScene の復元ラウンドトリップ (TC133, Issue #133)', () => {
+  let scene: GameScene | null = null
+
+  afterEach(() => {
+    if (scene) scene.destroy()
+    scene = null
+  })
+
+  it('TC133-08: deserialize(serialize(S)) → initWithState → getState() が S と深く一致する (fallingBlock あり)', () => {
+    const original = createInitialGameState()
+    // 特徴的な盤面 / スコア / ラン設定を持つ局面にする。
+    original.board[9][0] = 3
+    original.board[9][1] = 4
+    original.board[8][1] = 2
+    original.fallingBlock = { value: 5, col: 2, row: 3.5, velocity: -1.25 }
+    original.score = 12340
+    original.chainCount = 2
+    original.status = 'paused'
+    original.mode = 'timeAttack'
+    original.difficulty = 'hard'
+    original.elapsedMs = 65_000
+
+    const restored = deserializeGameState(serializeGameState(original))
+    if (!restored) throw new Error('deserializeGameState が null を返した')
+    expect(restored).toEqual(original)
+    expect(restored).not.toBe(original)
+
+    scene = new GameScene(null)
+    scene.initWithState(restored)
+    // update() を回さない初期化直後の観測: 復元した局面がそのまま保持される。
+    expect(scene.getState()).toEqual(original)
   })
 })

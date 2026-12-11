@@ -13,7 +13,8 @@
 > Issue #17 で着水エフェクト (`src/scenes/effects/`) を追加した。
 > Issue #21 で `SceneManager` + `TitleScene` / `VersusScene` / `ResultScene` / `PlayerBoard` を追加した (当初は誌面パン&ズーム演出付き。遷移アニメーションは kako の指示で後に撤去し、現在は即時切り替え)。
 > Issue #31 で `BeakerFrame` を追加し、盤面をビーカー型ガラス容器のシルエットで囲み、斜光ライティング (上面ハイライト・下面影・水面の光の筋) を導入した。
-> Issue #56 で `src/persistence/` (GameState シリアライズ/復元 codec + localStorage/URL アダプタ) を追加し、URL クエリ `?state=` とセーブデータからの任意局面復元・タブ非表示時の自動セーブを導入した。復元・自動セーブの対象は再開可能な status (`playing` / `paused`) のみで、終端状態 (`cleared` / `gameover`) は純粋述語 `isResumableStatus` / `pickResumableState` で弾く (復元すると操作不能に固まるため)。URL `?state=` からの復元成功後は `history.replaceState` で param を除去し、以降は localStorage を正本にする。
+> Issue #56 で `src/persistence/` (GameState シリアライズ/復元 codec + localStorage/URL アダプタ) を追加し、URL クエリ `?state=` とセーブデータからの任意局面復元・タブ非表示時の自動セーブを導入した。復元・自動セーブの対象は再開可能な status (`playing` / `paused`) のみで、終端状態 (`cleared` / `gameover`) は純粋述語 `isResumableStatus` / `pickResumableState` で弾く (復元すると操作不能に固まるため)。URL `?state=` 由来の候補を採用した後は `history.replaceState` で param を除去し、以降は localStorage を正本にする (採用時の扱いは Issue #133 でも維持。下記参照)。
+> Issue #133 で起動時の自動復元を廃止した: 起動・リロードは復元候補の有無にかかわらず必ずタイトル画面に着地し、候補は自動開始せずタイトル画面の「つづきから」候補として保持するだけにした。起動プランの決定は純粋関数 `planBootRestore` (`src/persistence/bootPlan.ts`) が担い、再開は「つづきから」の明示的な選択時に既存の `startSingle(state)` 経路でのみ行う。詳細は下記「起動プランと『つづきから』(Issue #133)」参照。
 > Issue #109 でスコア表示を右上の plain text (Inter) から生成アートワークのニキシー管表示 (`src/scenes/NixieScoreDisplay.ts`) へ置き換え、対戦にも表示した。表示の純粋ロジックは `src/game/scoreDisplay.ts`、読み込みは `src/assets/nixie.ts` (プレート / エフェクトと同じ装飾レイヤー契約)。詳細は下記「スコア表示 (Issue #109)」参照。
 
 ## 技術スタック
@@ -44,7 +45,7 @@ src/
 │   ├── GameScene.ts        # シングル用シーン (PlayerBoard を 1 個保持する薄いラッパ)
 │   ├── NixieScoreDisplay.ts # ニキシー管スコア表示コンポーネント (合計点 / 差分 / 経過時間、テクスチャ欠け時は Inter plain text へフォールバック, Issue #109)
 │   ├── VersusScene.ts      # 対戦用シーン (PlayerBoard を 2 個 + お邪魔送信 MVP, Issue #21)
-│   ├── TitleScene.ts       # タイトル画面 (素のテキストメニュー 4 項目, Issue #21 / #85)
+│   ├── TitleScene.ts       # タイトル画面 (素のテキストメニュー 4 項目 + 条件付き「つづきから」行, Issue #21 / #85 / #133)
 │   ├── ResultScene.ts      # リザルト画面 (cleared/gameover/win/lose 表示, Issue #21)
 │   ├── OptionsScene.ts     # 設定画面 (サウンド ON/OFF のみ、タイトルから開く, Issue #85)
 │   ├── BoardRenderer.ts    # PIXI.Graphics でボード・ブロック描画 + 斜光ライティング + shake API
@@ -74,10 +75,11 @@ src/
 │   └── constants.ts        # DROP_BOOST_VELOCITY / FAST_FALL_VELOCITY 等の入力解釈用定数
 ├── audio/                  # Issue #22
 │   ├── SoundManager.ts     # WebAudio + HTMLAudioElement で SFX/BGM、ミュート永続化
-│   ├── sfxSynth.ts         # block-land / block-clear の WebAudio 合成 (パラメータ純粋関数 + 再生, Issue #106)
+│   ├── sfxSynth.ts         # block-land / block-clear / block-splash の WebAudio 合成 (パラメータ純粋関数 + 再生, Issue #106 / #131)
 │   └── MuteButton.ts       # canvas 右上常駐 (app.stage 直下、SceneManager.world と独立)
 └── persistence/            # Issue #56
     ├── gameStateCodec.ts   # GameState ⇄ 文字列 の純粋 codec (バージョンエンベロープ + 検証つき deserialize、DOM 非依存)
+    ├── bootPlan.ts         # 起動プランの純粋決定 (常時タイトル着地 + 「つづきから」候補, Issue #133)
     └── saveStorage.ts      # localStorage 単一スロット save/load + URL ?state= 読取 (codec を包む不純アダプタ)
 index.html                  # <div id="root"></div> に canvas をマウント (+ Inter Web フォント読込)
 public/
@@ -100,6 +102,17 @@ public/
 6. `GameScene` を生成し、その state を `initWithState` に流し込んで起動
 
 `GameScene.initWithState(state)` は任意の `GameState` から起動できる設計 (デバッグ・テスト容易化のため、後続 Issue でテストや任意局面再現に使う)。
+
+### 起動プランと「つづきから」(Issue #133)
+
+Issue #56 では起動時に復元候補があれば即座にシングルプレイを復元起動していたが、Issue #133 で仕様を変更した。現行の起動フローは次の通り:
+
+- **起動は必ずタイトル画面に着地する**: 起動・リロードのいずれでも、復元候補の有無にかかわらず自動ではゲームを開始しない (上の起動シーケンスの title スナップがそのまま初期画面になる)。
+- **起動プランの決定は純粋関数 `planBootRestore(urlState, localState)`** (`src/persistence/bootPlan.ts`、I/O なし) が担う。候補の読み取り (URL クエリ `?state=` / localStorage) は `main.ts` 側の薄いラッパ `resolveBootPlan()` が `saveStorage` 経由で行い、優先順位・終端棄却の判定そのものは既存の純粋コア `pickResumableState` に委ねる (URL 候補が localStorage 候補に優先。再開可能な status は `playing` / `paused` のみで、不正な候補と終端状態 (`cleared` / `gameover`) は採用しない)。
+- **候補は「つづきから」として保持するだけ**: 採用された候補は `main.ts` がセッション中の保留候補 (`pendingContinue`) として保持し、`TitleScene.setContinueAvailable(true)` でタイトル画面メイン段の「シングル」の 1 行上に素テキスト行「つづきから」を出す。候補が無い場合は行自体を表示しない。
+- **再開は明示的な選択でのみ**: 「つづきから」のタップ、またはタイトル画面専用の新コマンド `selectContinue` (キー `C`、`KeyboardManager` が発行しタイトル以外では無視される) で初めて、保持していた state を既存の `startSingle(state)` 経路で再開する。再開した候補は消費され、行も消える。
+- **URL param の除去は従来通り**: 採用された候補が URL `?state=` 由来のときだけ、起動時に param を除去する (Issue #56 の rationale — 共有 URL が毎リロード localStorage の進捗を握り潰し続けないようにする — は #133 でも維持。変わるのは「捕捉 = 自動開始」ではなく「捕捉 = つづきから候補」という点だけ)。URL 候補が不正 / 終端で localStorage 候補が採用された場合は、従来通り param は除去しない。
+- **プレイ中の自動セーブは不変**: タブ非表示時などに現局面を localStorage へ保存する Issue #56 の自動セーブは変更しない。変わるのは保存された局面の使われ方 (自動復元 → タイトル経由の再開) のみ。
 
 ## お題データ
 
@@ -178,8 +191,8 @@ public/
 - **777 達成終了の配線**: `ChainRunner.runChain` に `shouldStopAfterStep` フックを追加し、達成したステップの消去・重力解決が終わった時点で連鎖を打ち切る。`PlayerBoard` は `onClear` (clearCells 直前 = 消去前の盤面が読める時点) で `is777Clear` を評価してフラグを立て、連鎖シーケンス継続側が お邪魔 settle・水面判定・次スポーンより前に `status = 'cleared'` を確定して `onTimeAttackComplete` を発火する (達成は水面ルールより優先)。お邪魔由来の連鎖で成立した場合も、settle 後の同じチェックで終了する。
 - **経過時間**: `PlayerBoard.update` が `status === 'playing'` の間だけ `advanceElapsedMs` で `state.elapsedMs` を進める (ポーズ・終端では止まる)。シングルの右上表示は `GameScene` がタイムアタック時に表示器を `time` モードへ切り替え、`state.elapsedMs` を `MM:SS` (1 時間以上は `H:MM:SS`) で表示する (`TIME:` 接頭辞やミリ秒は付けない。ミリ秒精度の `TIME: M:SS.mmm` 表示は ResultScene のリザルト表示のみ)。
 - **対戦**: `VersusScene` は各盤面の `onTimeAttackComplete` を先着確定 (`settled`、Issue #60 の不変条件と同じ逐次発火の前提) で勝敗に変換し、専用コールバック `onP1TimeAttackWin` / `onP2TimeAttackWin` (未指定なら通常の勝ちコールバック) を発火する。スコアアタック対戦は新経路を使わず、従来通り相手の gameover のみで決まる。
-- **タイトル選択段**: `TitleScene` は 2 段構成になった。メイン段 (シングル / 対戦 / 設定 / 終了) でシングル / 対戦を選ぶと選択段 (モード循環行 / 難易度循環行 / はじめる / もどる) へ進む。両段とも素テキスト 4 行で、行配置は従来の `titleLayout` の寸法をそのまま使う (レイアウト寸法は不変)。開始は `onStartGame(kind, selection)` で `main.ts` へ通知される。
-- **開始とリスタート**: `main.ts` は `runSelection` (モード + 難易度) と `runPuzzle` (開始時に `chooseStartingPuzzle` で選んだお題) を保持し、`buildGameStateFromPuzzle(puzzle, { mode, difficulty })` で state を構築する。リスタート (R / リザルトの「もう一度」) は同じお題・同じ設定で再構築するため、選択したモード/難易度が維持される。復元起動 (`?state=` / セーブ) の場合は state 自身のラン設定を引き継ぐ。
+- **タイトル選択段**: `TitleScene` は 2 段構成になった。メイン段 (シングル / 対戦 / 設定 / 終了) でシングル / 対戦を選ぶと選択段 (モード循環行 / 難易度循環行 / はじめる / もどる) へ進む。両段とも素テキスト 4 行で、行配置は従来の `titleLayout` の寸法をそのまま使う (レイアウト寸法は不変)。開始は `onStartGame(kind, selection)` で `main.ts` へ通知される。Issue #133 以降は、再開可能なセーブがあるときだけメイン段の先頭 (「シングル」の 1 行上) に「つづきから」行が同じ素テキスト行として加わる (選択段では出ない。詳細は上記「起動プランと『つづきから』(Issue #133)」参照)。
+- **開始とリスタート**: `main.ts` は `runSelection` (モード + 難易度) と `runPuzzle` (開始時に `chooseStartingPuzzle` で選んだお題) を保持し、`buildGameStateFromPuzzle(puzzle, { mode, difficulty })` で state を構築する。リスタート (R / リザルトの「もう一度」) は同じお題・同じ設定で再構築するため、選択したモード/難易度が維持される。「つづきから」で再開する場合 (Issue #133、旧来の復元起動) は state 自身のラン設定を引き継ぐ。
 - **リザルト**: `ResultScene` に kind `'timeAttack'` (見出し「777達成!」) と `elapsedMs` オプションを追加した。`elapsedMs` がある場合はスコア行の位置に `TIME:` を優先表示する。モード別の表示分岐は rules.md「リザルト表示」参照。
 
 ### ローテーション
@@ -414,6 +427,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 | 数字キー `4` / `7`            | `left`        | 数字キー側の空間マッピング (Issue #84)                                                                                                  |
 | 数字キー `6` / `9`            | `right`       | 同上                                                                                                                                    |
 | 数字キー `8`                  | `hardDrop`    | 同上。数字キー `2` は `select2` と衝突するため割り当てなし、`1` / `2` / `3` はタイトル選択のまま、`5` は無アクション                   |
+| `C` / `c`                     | `selectContinue` | タイトル画面で「つづきから」(Issue #133)。数字キーは 1〜3 が選択用、4 以降は空間マッピングに割当済みのため Continue の頭文字を使う。タイトル以外では無視される |
 | `P` / `p`                     | `togglePause` | `playing` ↔ `paused` を切替 (`cleared` / `gameover` では無視)                                                                           |
 | `R` / `r`                     | `restart`     | `RestartSource.build()` で現在のお題を再構築して `initWithState` (対戦では `VersusRestartSource.build()` で両盤面分を再構築して `initWithStates`、Issue #87) |
 
@@ -612,10 +626,11 @@ Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`s
 - `src/scenes/SceneManager.test.ts` — `navigateTo` の即時スナップ (await 前にカメラが目的地に一致し、時間経過なしに Promise が解決すること)、連続 navigateTo、`applyCamera` の world 座標を検証。
 - `src/scenes/TitleScene.test.ts` — `attachInputs(KeyboardManager)` 経由で 1 / 2 / Escape / Enter が `onSelect('single' / 'versus' / 'exit' / 'single')` を発火することを検証 (jsdom)。
 - `src/scenes/ResultScene.test.ts` — R / Enter で `onRestart`、Escape で `onTitle` が呼ばれること、全 kind (cleared/gameover/win/lose) でコンストラクタが通ること、unsubscribe 後はキーが無効になることを検証 (jsdom)。入力猶予期間 (Issue #83、QA83-R 系) は DI した `now` を進める方式で、表示後 999ms の pointertap / Esc / R / Enter / Space が無発火、ちょうど 1000ms 以降は発火、入力なしでは時刻を進めても何も起きない (自動遷移なし) ことを固定。
-- `src/audio/SoundManager.test.ts` — ミュート状態の persist/load、404 graceful、`playSfx` のクローン再生、`playBgm` の loop / cross-fade、`unlock` の AudioContext.resume と再 play を検証 (jsdom + HTMLAudioElement モック)。Issue #106 で合成 SFX (AudioContext モックで block-land / block-clear が合成で鳴り、対象外キーはファイル再生のまま) の検証を追加。
-- `src/audio/sfxSynth.test.ts` — 合成 SFX パラメータ純粋関数 (`glassLandParams` / `glassCrackParams`) の決定性・帯域・バリエーション・異常 rand への防御を検証 (jsdom)。
+- `src/audio/SoundManager.test.ts` — ミュート状態の persist/load、404 graceful、`playSfx` のクローン再生、`playBgm` の loop / cross-fade、`unlock` の AudioContext.resume と再 play を検証 (jsdom + HTMLAudioElement モック)。Issue #106 で合成 SFX (AudioContext モックで block-land / block-clear が合成で鳴り、対象外キーはファイル再生のまま) の検証を追加。Issue #131 で block-splash の合成再生とピッチ係数の伝播を追加。
+- `src/audio/sfxSynth.test.ts` — 合成 SFX パラメータ純粋関数 (`glassLandParams` / `glassCrackParams` / `splashParams`) の決定性・帯域・バリエーション・異常 rand への防御を検証 (jsdom)。Issue #131 でバリエーション機構 (`pickVariation` のバリアント選択・ピッチ帯域) と着水音の検証を追加。
 - `src/persistence/gameStateCodec.test.ts` — serialize→deserialize の往復同一性 (空盤 / 全セル / float row / 負速度 / 各 status / 最小盤、参照非共有)、URL セーフ性 (生 `{}"`空白なし)、`deserializeGameState` の検証分岐をデシジョンテーブルで網羅 (壊れ JSON / バージョン不一致 / 寸法不整合 / セル値 0・8 / fallingBlock の col・row 境界 -1/境界/+1 / velocity 負値は受理 / status 妥当性) し不正は null 返却。再開可能性の純粋述語も検証 (`isResumableStatus`: playing/paused→true・cleared/gameover→false、`pickResumableState`: URL 優先→localStorage フォールバック→終端棄却の順序)。冪等・無副作用も検証 (Node、92 ケース)。
 - `src/persistence/saveStorage.test.ts` — localStorage 単一スロットの save/load 往復・キー非衝突・空/壊れ/検証 NG スロット → null、`setItem`/`getItem`/`removeItem` の throw 握りつぶし、`readGameStateFromUrl` の抽出・欠落・先頭 `?` 有無、`toStateQueryParam` の二重 encode なし結合 round-trip を検証 (jsdom、20 ケース)。
+- `src/persistence/bootPlan.test.ts` — 起動プランの純粋関数 `planBootRestore` を検証 (Issue #133): プランは `pendingContinue` / `continueFromUrl` のみで構成され (タイトル表示は呼び出し側の固定挙動)、URL 候補優先 → localStorage フォールバック、不正 / 終端状態 (`cleared` / `gameover`) の候補は `pendingContinue: null`、URL 由来の採用時のみ `continueFromUrl: true` (Node)。
 
 **カバー済み** (Phase 3 review の should 指摘を #54 / #55 で解消): VersusScene の対戦ロジック (お邪魔送信 `transferGarbage`、勝敗判定 `handleEnd`)、`PlayerBoard` の `consumePendingGarbage` / `garbageReceived`、ChainRunner の `onClear` 順序を `VersusScene.test.ts` / `PlayerBoard.test.ts` / `ChainRunner.order.test.ts` でカバー (#54 / #55)。
 
@@ -650,7 +665,7 @@ DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピン
 
 | シーン | 誌面ローカル (x, y) | scale | コンポーネント                                                   |
 | ------ | ------------------- | ----- | ---------------------------------------------------------------- |
-| title  | (400, 325)          | 1.0   | `TitleScene` (ロゴ + シングル/対戦/設定/終了の素のテキストメニュー) |
+| title  | (400, 325)          | 1.0   | `TitleScene` (ロゴ + シングル/対戦/設定/終了の素のテキストメニュー。再開可能なセーブがあるときだけ「つづきから」行が先頭に加わる, Issue #133) |
 | single | (1500, 325)         | 1.0   | `GameScene.board` (シングル用 `PlayerBoard`)                     |
 | versus | (2700, 325)         | 1.0   | `VersusScene` (2 つの `PlayerBoard` を横並び)                    |
 | result | (2000, 1200)        | 1.0   | `ResultScene` (cleared/gameover/win/lose に応じた見出し + score) |
@@ -681,6 +696,7 @@ class SceneManager {
 | シーン | キー               | 動作                                                       |
 | ------ | ------------------ | ---------------------------------------------------------- |
 | Title  | `1`                | シングル開始 (= single へ navigate)                        |
+| Title  | `C`                | 「つづきから」(再開可能なセーブがあるときだけ、その state で再開。Issue #133) |
 | Title  | `2`                | 対戦開始 (= versus へ navigate)                            |
 | Title  | `3`                | 設定 (= options へ navigate, Issue #85)                    |
 | Title  | `Escape` / `Enter` | 終了 (ブラウザでは no-op) / シングル開始                   |
@@ -696,6 +712,7 @@ class SceneManager {
 タイトル/リザルトの選択や戻る操作に使う。Issue #84 で `hardDrop` コマンド (キーボード `↑` / テンキー・数字キー `8`、タッチの上スワイプ / 上タップ) とテンキー・数字キーの空間マッピングを追加した (マッピング自体は `KeyboardManager` 内で完結し、`left` / `right` / `drop` / `hardDrop` に変換されてからシーンへ届く)。タッチの基準矩形 provider も `setActiveScene` がシーンごとに差し替える (詳細は「タップ基準矩形 provider」参照)。Issue #85 で `select3` (キー `3`) を追加し、
 タイトルで「設定」を開くのに使う。設定画面 (`OptionsScene`) は BGM を切り替えず、
 `setActiveScene('options')` は `playBgm` を呼ばない (タイトルの `bgm-title` が鳴り続ける)。
+Issue #133 で `selectContinue` (キー `C`) を追加し、タイトル画面で再開可能なセーブがあるときだけ「つづきから」を発火するのに使う (セーブが無いときは何もしない)。
 
 **ResultScene の入力猶予期間 (Issue #83)**: リザルトはゲームオーバーと同瞬間に表示され、プレイ中の連続タップがそのままボタンに当たると意図せず遷移してしまう。そのため `ResultScene` は表示開始から `RESULT_INPUT_GRACE_MS = 1000` ms の間、ボタンの `pointertap` と `attachInputs` の全コマンドを無視する (hover 描画と自動遷移なしは従来通り)。表示開始時刻はコンストラクタで記録し、時刻ソースは `ResultSceneOptions.now` で DI できる (既定 `performance.now()`、`BoardRenderer` / `WaterSurface` と同じ流儀)。シングル / 対戦とも同じ `ResultScene` を使うため追加配線は無く、`main.ts` の `showResult` は `now` を渡さない (既定で動作)。
 
@@ -752,15 +769,24 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 
 - **アセットが無くても落ちない**。`Audio` の `error` イベントは黙って無視し、
   ブラウザコンソールの 404 警告だけが出る。実音は `public/sounds/` に随時投入する。
-- 例外として `block-land` と `block-clear` は WebAudio 合成で鳴らす (Issue #106、
-  `src/audio/sfxSynth.ts`)。mp3 実音が無いこの 2 キーはファイル再生だと無音に
-  なるためで、AudioContext が作れない環境では従来のファイル再生に
-  フォールバックする。パラメータ計算は rand 注入可能な純粋関数
-  (`glassLandParams` / `glassCrackParams`) に分離し、再生ごとに少しずつ
-  音程・減衰・ゲインが変わる (バリエーション)。着地音は硬いガラスの
-  「カラカラ」(2.4〜3.3 kHz の非調和パーシャル + 短いノイズクリック +
-  30〜70 ms 遅れの副打撃)、消去音はヒビの「パリッ」(2.5〜4.5 kHz
-  バンドパスの極短ノイズバースト + 追随バースト + 薄い共鳴スナップ)。
+- 例外として `block-land` と `block-clear` と `block-splash` は WebAudio 合成で
+  鳴らす (Issue #106 / #131、`src/audio/sfxSynth.ts`)。mp3 実音が無いこの
+  3 キーはファイル再生だと無音になるためで、AudioContext が作れない環境では
+  従来のファイル再生にフォールバックする。パラメータ計算は rand 注入可能な
+  純粋関数 (`glassLandParams` / `glassCrackParams` / `splashParams`) に分離する。
+  着地音は硬いガラスの「カラカラ」(2.4〜3.3 kHz の非調和パーシャル + 短い
+  ノイズクリック + 30〜70 ms 遅れの副打撃)、消去音はヒビの「パリッ」
+  (2.5〜4.5 kHz バンドパスの極短ノイズバースト + 追随バースト + 薄い共鳴
+  スナップ)、着水音は水の「ぽちゃん」(下降スイープする正弦ブリップ +
+  ローパスした柔らかい水しぶきノイズ、0.15〜0.35 s)。
+- **バリエーション機構 (Issue #131)**: 合成音は全て、再生ごとに (1) 各サウンドが
+  持つ 3 つのバリアント (キャラクタープリセット) から 1 つをランダムに選び、
+  (2) 微妙なピッチ係数を全周波数へ乗算する。選択は共通ヘルパー `pickVariation`
+  が担い、ピッチ帯域は `PITCH_JITTER = 0.04` (±4%) が唯一の定義。バリアント内
+  でも従来通り連続ジッタが効くため、同じ音は二度と鳴らない。パラメータの
+  再調整は `sfxSynth.ts` の純粋関数 (`glassLandParams` / `glassCrackParams` /
+  `splashParams`) とバリアント表 (`GLASS_LAND_VARIANTS` /
+  `GLASS_CRACK_VARIANTS` / `SPLASH_VARIANTS`)、`PITCH_JITTER` だけで完結する。
 - SFX は `new Audio(src)` を毎回作って同時再生に耐える (短いので片付けは GC 任せ)。
 - BGM は 1 個の `HTMLAudioElement` を使い回し、`fadeMs` を渡せば `volume`
   補間でクロスフェード。
@@ -780,6 +806,7 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 | ---------------- | ---------------------------------------------------------------- |
 | `block-land`     | `PlayerBoard` の着地処理 (= 積層への着水時)。WebAudio 合成 (Issue #106) |
 | `block-spawn`    | `PlayerBoard` のスポーン処理 (= 新ブロック投入時。視覚スプラッシュは水面通過時の `onEnterWater`, Issue #68) |
+| `block-splash`   | `PlayerBoard` の着水処理 (水面通過時、`onEnterWater` と同じラッチでピースごとに 1 回。ハードドロップ経路も同じ、復元直後の水中ブロックでは鳴らない)。WebAudio 合成 (Issue #131) |
 | `block-clear`    | `runChain` の `onClear` (連鎖各段の消去音)。WebAudio 合成 (Issue #106) |
 | `chain-up`       | 2 連鎖目以降に `block-clear` と重ねて発火                        |
 | `puzzle-cleared` | 対戦 win 時 (Issue #83 以降は cleared 遷移自体が無い)                  |
@@ -825,9 +852,9 @@ mute コマンドはシーン非依存で `main.ts` が直接購読する (画�
    [`public/sounds/README.md`](../public/sounds/README.md) を参照。
 3. ビルド不要 (Vite の static asset 経由)。リロードで反映される。
 
-ただし合成対象の `block-land` / `block-clear` は mp3 を置いても合成が
-優先される (Issue #106)。ファイル再生に戻す場合は `sfxSynth.ts` 側の
-対象キーから外すこと。
+ただし合成対象の `block-land` / `block-clear` / `block-splash` は mp3 を
+置いても合成が優先される (Issue #106 / #131)。ファイル再生に戻す場合は
+`sfxSynth.ts` 側の対象キーから外すこと。
 
 ### 注入ポリシー (テスト容易性)
 
@@ -907,3 +934,5 @@ ShaderFilter / displacement のような重い処理は本 Issue では使わず
 ## フッター (訪問カウンタ・ビルド版)
 
 `index.html` の `.footer-meta` (fixed・最下部・`pointer-events:none`) を `src/lib/visit-counter.ts` が埋める。canvas は viewport 高さいっぱいに広がるためレイアウトに参加させず重ねる。設定 (Nostalgic ID・本番ホスト名) は `VISIT_COUNTER_CONFIG` に集約。ビルド日は `build-date.ts` (JST) を `vite.config.ts` の `define` (`__BUILD_DATE__`) で注入。CSP は未設定のため connect-src 追加は不要。
+
+フッターはタイトル画面でのみ表示する (#132)。表示切り替えはシーン遷移の一本道 `src/main.ts` の `setActiveScene(key)` に集約し、そこで `visit-counter.ts` の純粋関数 `isFooterVisibleForScene(key)` (`'title'` のときだけ true) と適用関数 `setFooterMetaVisible(...)` を呼んで `.footer-meta` 要素の `hidden` プロパティを切り替える。`.footer-meta` は `display: flex` のため、`src/index.css` に `.footer-meta[hidden] { display: none; }` を明示しないと `hidden` が負ける。このフッター全体の表示状態は、カウンタ span (`#visit-counter`) 自身の `hidden` (取得完了まで隠す・取得失敗時は非表示のまま) とは独立で、互いに触らない。カウンタの取得・表示の挙動 (#66) 自体は不変。

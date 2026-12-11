@@ -44,10 +44,8 @@ import {
   saveGameState,
   STATE_QUERY_PARAM,
 } from './persistence/saveStorage'
-import {
-  isResumableStatus,
-  pickResumableState,
-} from './persistence/gameStateCodec'
+import { isResumableStatus } from './persistence/gameStateCodec'
+import { planBootRestore, type BootPlan } from './persistence/bootPlan'
 import { spawnNextBlock } from './game/spawn'
 import {
   fallingCells,
@@ -70,7 +68,11 @@ import {
   type LayoutMode,
   type LayoutSceneKey,
 } from './scenes/layout'
-import { initFooterMeta } from './lib/visit-counter'
+import {
+  initFooterMeta,
+  isFooterVisibleForScene,
+  setFooterMetaVisible,
+} from './lib/visit-counter'
 import './index.css'
 
 /**
@@ -216,6 +218,16 @@ async function bootstrap(): Promise<void> {
   let runPuzzle: PuzzleDefinition | null = null
 
   /**
+   * このセッションの「つづきから」候補 (Issue #133)。起動時に復元候補
+   * (URL `?state=` / localStorage セーブ) があれば捕捉して保持するが、
+   * 自動では開始しない。タイトル画面で「つづきから」が明示的に選ばれた
+   * ときだけ `startSingle(pendingContinue)` で再開し、消費したら
+   * null に戻す (再開後の state はゲーム側で生き続けるため、同じ
+   * オブジェクトを二重に差し出さない)。
+   */
+  let pendingContinue: GameState | null = null
+
+  /**
    * 現在のラン (お題 + ラン設定) から GameState を作る。
    * 失敗時は空盤面にフォールバック (呼び出し側)。
    * 最初の fallingBlock 未設定なら Next ベースで補充する。
@@ -268,7 +280,8 @@ async function bootstrap(): Promise<void> {
   const titleScene = new TitleScene(
     action => onTitleAction(action),
     sound,
-    (kind, selection) => beginRun(kind, selection)
+    (kind, selection) => beginRun(kind, selection),
+    () => resumePendingContinue()
   )
   // SceneManager 座標系: title は (400, 325) に置く。
   titleScene.x = SCENE_TRANSFORMS.title.x
@@ -471,18 +484,24 @@ async function bootstrap(): Promise<void> {
   })
 
   // --------------------------------------------------------------------
-  // 復元起動 + 自動セーブ (Issue #56)
+  // 起動プラン + 自動セーブ (Issue #56 / #133)
   // --------------------------------------------------------------------
-  // 起動時に URL クエリ `?state=` または localStorage セーブが「有効なときだけ」
-  // シングルプレイを復元起動する。無効 / 不在 / 終端状態なら上の title スナップのまま。
-  const restore = resolveRestoreState()
-  if (restore.state !== null) {
-    startSingle(restore.state)
-    // should#2 / question#5: URL `?state=` からの復元に成功したら、その param だけ
-    // 除去して以降は localStorage を正本にする。これをしないと共有 URL が毎リロード
-    // 優先され続け、その間の localStorage 進捗を握り潰してしまう。
-    if (restore.fromUrl) stripStateQueryParam()
-  }
+  // Issue #133: 起動・リロードは復元候補の有無にかかわらず必ずタイトル
+  // 画面に着地する (上の title スナップのまま)。URL クエリ `?state=` /
+  // localStorage セーブの復元候補は自動開始せず、このセッションの
+  // 「つづきから」候補として捕捉し、タイトル画面で明示的に選ばれた
+  // ときだけ再開する。候補が無効 / 不在 / 終端状態なら候補自体が無く、
+  // 「つづきから」行は表示されない。
+  const bootPlan = resolveBootPlan()
+  pendingContinue = bootPlan.pendingContinue
+  titleScene.setContinueAvailable(pendingContinue !== null)
+  // should#2 / question#5 (Issue #56 の rationale を #133 でも維持):
+  // URL `?state=` 由来の候補を捕捉したら、その param だけ除去して以降は
+  // localStorage を正本にする。これをしないと共有 URL が毎リロード
+  // 優先され続け、その間の localStorage 進捗を握り潰してしまう。
+  // #133 で変わるのは「捕捉 = 自動開始」ではなく「捕捉 = つづきから候補」
+  // という点だけであり、param 除去の扱いは従来通り。
+  if (bootPlan.continueFromUrl) stripStateQueryParam()
 
   // 最小限の保存トリガ: ページが非表示になる直前に、シングルプレイ中の
   // 現局面を localStorage に自動セーブする。入力体系・UI は変更しない。
@@ -506,6 +525,10 @@ async function bootstrap(): Promise<void> {
     activeUnsub?.()
     activeUnsub = null
     activeSceneKey = key
+    // フッター (カウンタ / バージョン) はタイトル画面だけに表示する
+    // (Issue #132)。全てのシーン遷移がここを通るので、表示切替も
+    // ここに集約する (起動時の 'title' 呼び出しで初期状態も決まる)。
+    setFooterMetaVisible(isFooterVisibleForScene(key))
     switch (key) {
       case 'title':
         touch.setTapSplitProvider(null)
@@ -613,26 +636,42 @@ async function bootstrap(): Promise<void> {
       case 'exit':
         // ブラウザでは閉じられないので no-op (実装方針通り)。
         break
+      case 'continue':
+        // 「つづきから」(Issue #133)。通常は TitleScene の onContinue
+        // 経路で届くが、onSelect 経由で届いても新規開始にはせず
+        // 保留候補の再開として扱う。
+        resumePendingContinue()
+        break
     }
   }
 
   /**
-   * 復元用の GameState を解決する (Issue #56)。I/O を担う薄いラッパで、
-   * 優先順位・終端棄却の判定そのものは純粋コアの `pickResumableState` に委ねる。
+   * 起動プランを解決する (Issue #56 / #133)。I/O (URL / localStorage の
+   * 読み取り) を担う薄いラッパで、優先順位・終端棄却・プラン決定の
+   * 判定そのものは純粋関数の `planBootRestore` (persistence/bootPlan.ts)
+   * に委ねる。
    *
    * 優先順位: URL クエリ `?state=` → localStorage セーブスロット。
    * 終端状態 (cleared / gameover) は採用しない (must#1)。検証も永続化層に委ねている。
-   *
-   * @returns 採用した state (なければ null) と、それが URL 由来か (URL 除去判定用)。
+   * 採用された候補は自動開始せず、BootPlan.pendingContinue として
+   * 「つづきから」候補になる (Issue #133)。
    */
-  function resolveRestoreState(): {
-    state: GameState | null
-    fromUrl: boolean
-  } {
-    const urlState = readGameStateFromUrl()
-    const localState = loadGameState()
-    const picked = pickResumableState(urlState, localState)
-    return { state: picked, fromUrl: picked !== null && picked === urlState }
+  function resolveBootPlan(): BootPlan {
+    return planBootRestore(readGameStateFromUrl(), loadGameState())
+  }
+
+  /**
+   * タイトル画面で「つづきから」が選ばれたときの再開 (Issue #133)。
+   * 捕捉済みの候補をそのまま `startSingle(state)` の既存経路で再開する。
+   * 消費した候補は破棄し、「つづきから」行も消す (再開後の state は
+   * ゲーム側のライブな状態になるため、同じ参照を再び差し出さない)。
+   */
+  function resumePendingContinue(): void {
+    if (pendingContinue === null) return
+    const state = pendingContinue
+    pendingContinue = null
+    titleScene.setContinueAvailable(false)
+    startSingle(state)
   }
 
   /**

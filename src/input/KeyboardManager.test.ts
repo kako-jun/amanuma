@@ -95,6 +95,12 @@ describe('KeyboardManager', () => {
     expect(received).toEqual(['select3'])
   })
 
+  it('c / C → selectContinue (Issue #133)', () => {
+    fire('c')
+    fire('C')
+    expect(received).toEqual(['selectContinue', 'selectContinue'])
+  })
+
   it('TC-K-02: 3 のオートリピート (keydown 連発) では連発分だけ select3 が通知される', () => {
     fire('3')
     fire('3')
