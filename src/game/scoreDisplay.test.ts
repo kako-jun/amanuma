@@ -50,6 +50,11 @@ describe('formatScoreDigits (Issue #109)', () => {
     expect(formatScoreDigits(7, 3)).toBe('007')
     expect(formatScoreDigits(1234, 3)).toBe('1234')
   })
+
+  it('NX-21: 6 桁ちょうどの境界と、桁あふれ開始点の境界ペア', () => {
+    expect(formatScoreDigits(999999)).toBe('999999')
+    expect(formatScoreDigits(1000000)).toBe('1000000')
+  })
 })
 
 describe('formatElapsedMs (Issue #109)', () => {
@@ -100,6 +105,15 @@ describe('差分表示の窓 (Issue #109)', () => {
     expect(deltaAfterGain(prev, 0, 1500)).toBe(prev)
     expect(deltaAfterGain(prev, -10, 1500)).toBe(prev)
     expect(deltaAfterGain(null, 0, 1500)).toBeNull()
+  })
+
+  it('NX-22: NaN / Infinity の加点は prev を参照のまま返し、時刻が巻き戻ったら合算せず新規に始める', () => {
+    const prev = at(80, 1000)
+    expect(deltaAfterGain(prev, Number.NaN, 1500)).toBe(prev)
+    expect(deltaAfterGain(prev, Number.POSITIVE_INFINITY, 1500)).toBe(prev)
+    // nowMs < shownAtMs では表示窓の内側とはみなさない (isDeltaVisible は
+    // age < 0 を false とする) ため、合算 (200) ではなく新規 (120) になる。
+    expect(deltaAfterGain(prev, 120, 500)).toEqual(at(120, 500))
   })
 
   it('NX-12: 表示窓の境界 (開始含む、終了含まない)', () => {

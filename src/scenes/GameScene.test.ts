@@ -17,13 +17,18 @@
  * 読めなくなるため、文言は setter の呼出引数で見る)。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Application, Text, Ticker } from 'pixi.js'
+import { Text, type Application, type Ticker } from 'pixi.js'
 import { GameScene } from './GameScene'
 import { PlayerBoard } from './PlayerBoard'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { TouchManager } from '../input/TouchManager'
-import { SCORE_TOP_PX, scoreDisplayAnchor, singleLayout } from './layout'
+import {
+  SCORE_RIGHT_CLEARANCE_PX,
+  SCORE_TOP_PX,
+  scoreDisplayAnchor,
+  singleLayout,
+} from './layout'
 import { SPAWN_ROW } from '../game/spawn'
 import { createInitialGameState, type GameState } from '../types/GameState'
 
@@ -37,6 +42,17 @@ function ticker(deltaMS: number): Ticker {
 
 const wait = (ms: number): Promise<void> =>
   new Promise(resolve => setTimeout(resolve, ms))
+
+/** 状態変化ベースの完了待ち (VersusScene.test.ts の waitForCondition と同型)。 */
+async function waitForCondition(cond: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5000
+  while (!cond()) {
+    if (Date.now() > deadline) {
+      throw new Error('waitForCondition: 条件が満たされなかった')
+    }
+    await wait(5)
+  }
+}
 
 /** private scoreDisplay へアクセスするための補助。 */
 function scoreDisplayOf(scene: GameScene): NixieScoreDisplay {
@@ -55,6 +71,21 @@ function sevenOnlyState(): GameState {
   state.board[7][2] = 7
   state.board[8][2] = 7
   state.board[9][2] = 7
+  state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+  return state
+}
+
+/**
+ * 2 連鎖で 190 点になる局面 (NX-15 の盤面を 5×10 盤の下部へ移したもの)。
+ * 1 段目: col=2 の 3+4 (70 点)。重力で 2 が最下段へ落ち、2 段目:
+ * 最下段の 2+5 (120 点)。落下ブロック (値 1) は空列へ着地するだけ。
+ */
+function twoChainState(): GameState {
+  const state = freshState()
+  state.board[6][2] = 3
+  state.board[7][2] = 4
+  state.board[8][2] = 2
+  state.board[9][1] = 5
   state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
   return state
 }
@@ -289,6 +320,121 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     )
     expect(appErrors).toHaveLength(0)
     expect(warnSpy).not.toHaveBeenCalled()
+  })
+
+  it('QA109-37: 実配線 (PlayerBoard→GameScene) の 2 連鎖で score 190 / 差分 +190 / 表示 000190 になる', async () => {
+    scene = new GameScene(null)
+    const state = twoChainState()
+    scene.initWithState(state)
+    const display = scoreDisplayOf(scene)
+
+    scene.update(ticker(16)) // 着地 → 連鎖開始。
+    await waitForCondition(
+      () => state.score === 190 && state.fallingBlock !== null
+    )
+    scene.update(ticker(16)) // 完了後のフレームでスコア表示を追従させる。
+
+    expect(state.score).toBe(190)
+    // 差分は 2 段分 (70 + 120) が窓内で合算された合計になる。
+    expect(display.getDeltaString()).toBe('+190')
+    expect(display.getScoreString()).toBe('000190')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 190')
+  })
+
+  it('QA109-38: 連鎖継続中に initWithState で差し替えると、旧連鎖の差分は新 state の表示へ漏れない', async () => {
+    scene = new GameScene(null)
+    const oldState = sevenOnlyState()
+    scene.initWithState(oldState)
+    scene.update(ticker(16)) // 着地 → 連鎖開始 (解決は約 500ms 後)。
+
+    // 連鎖の継続が返る前に別 state へ差し替える (QA83-33 と同じ setup)。
+    const newState = freshState()
+    newState.fallingBlock = { value: 3, col: 2, row: SPAWN_ROW, velocity: 0 }
+    scene.initWithState(newState)
+
+    await wait(1200) // 旧連鎖の継続が全て返るまで。
+    scene.update(ticker(16))
+
+    const display = scoreDisplayOf(scene)
+    expect(display.getDeltaString()).toBeNull()
+    expect(display.getScoreString()).toBe('000000')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 0')
+  })
+
+  it('QA109-39: 終端 status (gameover / cleared) では経過時間が凍結する', () => {
+    scene = new GameScene(null)
+    const display = scoreDisplayOf(scene)
+
+    const state = freshState()
+    scene.initWithState(state)
+    scene.update(ticker(30_000))
+    expect(display.getTimeString()).toBe('00:30')
+    expect(display.getElapsedMs()).toBe(30_000)
+
+    state.status = 'gameover'
+    scene.update(ticker(30_000))
+    expect(display.getTimeString()).toBe('00:30')
+    expect(display.getElapsedMs()).toBe(30_000)
+
+    // cleared でも同じく凍結する。
+    const clearedState = freshState()
+    scene.initWithState(clearedState)
+    scene.update(ticker(30_000))
+    expect(display.getTimeString()).toBe('00:30')
+
+    clearedState.status = 'cleared'
+    scene.update(ticker(30_000))
+    expect(display.getTimeString()).toBe('00:30')
+    expect(display.getElapsedMs()).toBe(30_000)
+  })
+
+  it('QA109-40: score 500 の復元 state で initWithState すると時計は 0 から、スコアは 500 で表示される', () => {
+    scene = new GameScene(null)
+    scene.initWithState(freshState())
+    scene.update(ticker(61_000)) // 先に時計を進めておく。
+    const display = scoreDisplayOf(scene)
+    expect(display.getTimeString()).toBe('01:01')
+
+    const restored = freshState()
+    restored.score = 500
+    scene.initWithState(restored)
+
+    expect(display.getTimeString()).toBe('00:00')
+    expect(display.getElapsedMs()).toBe(0)
+    expect(display.getScoreString()).toBe('000500')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 500')
+  })
+
+  it('QA109-41: portrait では表示器の右端がビュー右端 − SCORE_RIGHT_CLEARANCE_PX に収まり、左端もビュー内にある', () => {
+    scene = new GameScene(null)
+    const layout = singleLayout('portrait', 240, 480)
+    scene.layoutScoreDisplay(420, layout.boardX, layout.boardY)
+    const display = scoreDisplayOf(scene)
+    // ビュー座標での右端 = 盤面ローカル x + 盤面のビュー x + ユニット幅。
+    const rightEdgeView = display.x + layout.boardX + display.unitWidth
+    expect(rightEdgeView).toBeCloseTo(420 - SCORE_RIGHT_CLEARANCE_PX, 10)
+    // 左端もビュー内 (ビュー座標で 0 以上 = 盤面ローカルで −boardX 以上)。
+    expect(display.x).toBeGreaterThanOrEqual(-layout.boardX)
+  })
+
+  it('QA109-42: 旧 plain text スコアは撤去され、盤面の表示器は NixieScoreDisplay 1 点だけ', () => {
+    scene = new GameScene(null)
+    scene.initWithState(freshState())
+    // 旧実装の scoreText フィールドは存在しない。
+    expect(
+      (scene as unknown as Record<string, unknown>).scoreText
+    ).toBeUndefined()
+    // 盤面直下の表示器は NixieScoreDisplay がちょうど 1 点。
+    const displays = scene.board.children.filter(
+      c => c instanceof NixieScoreDisplay
+    )
+    expect(displays).toHaveLength(1)
+    // 盤面直下に `SCORE:` で始まる plain text は無い (表示器内部の
+    // フォールバック Text は盤面の直接の子ではない)。
+    const scoreTexts = scene.board.children.filter(
+      c => c instanceof Text && c.text.startsWith('SCORE:')
+    )
+    expect(scoreTexts).toHaveLength(0)
   })
 })
 

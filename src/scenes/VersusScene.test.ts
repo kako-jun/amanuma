@@ -19,11 +19,17 @@
  * 構築できる (描画はしないので測定が劣化するだけ)。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Ticker } from 'pixi.js'
+import { Graphics, type Ticker } from 'pixi.js'
 import { VersusScene } from './VersusScene'
 import { PlayerBoard } from './PlayerBoard'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
-import { versusNixieLayout } from './layout'
+import {
+  VERSUS_NIXIE_SCALE,
+  VERSUS_NIXIE_TIME_SCALE,
+  versusNixieLayout,
+} from './layout'
+import { nixieUnitLayout, scoreGainForClear } from '../game/scoreDisplay'
+import { UI_P1, UI_P2 } from '../constants/colors'
 import { BoardRenderer } from './BoardRenderer'
 import type { SoundManager } from '../audio/SoundManager'
 import { KeyboardManager } from '../input/KeyboardManager'
@@ -1890,5 +1896,183 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     expect(p1Display.getDeltaString()).toBe('+80')
     // P2 には届かない。
     expect(p2Display.getDeltaString()).toBeNull()
+  })
+
+  /** 表示器直下の Graphics 子 (= 識別色の帯) を返す (NXD-17 と同じ見方)。 */
+  function accentBarsOf(d: NixieScoreDisplay): Graphics[] {
+    return d.children.filter((c): c is Graphics => c instanceof Graphics)
+  }
+
+  /** Graphics の塗り色を内部状態 (context の fillStyle) から読む。 */
+  function fillColorOf(g: Graphics): number | null {
+    const anyG = g as unknown as {
+      context?: { _fillStyle?: { color?: number } }
+      fillStyle?: { color?: number }
+    }
+    return anyG.context?._fillStyle?.color ?? anyG.fillStyle?.color ?? null
+  }
+
+  it('VS109-05: P2 の保留お邪魔が着地して合計 7 を作ると、P2 のスコアと差分だけが増える', async () => {
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1State = freshState()
+    const p2State = freshState()
+    // P2: 最下段 col=0 の 3 の上へお邪魔 4 が落ちると 3+4 で消える。
+    p2State.board[9][0] = 3
+    p2State.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    scene.initWithStates(p1State, p2State)
+    const { p1Display, p2Display } = displays(scene)
+    // 保留キューへ直接 4 を積む (VersusScene 経由では rng を差し替え
+    // られないため、PlayerBoard の private キューで値を確定させる)。
+    ;(
+      scene.p2 as unknown as { pendingGarbageIn: BlockValue[] }
+    ).pendingGarbageIn = [4]
+
+    scene.update(ticker(16)) // P2 着地 → 自連鎖なし → ターン境界でお邪魔落下。
+    await waitForCondition(
+      () => p2State.score > 0 && p2State.fallingBlock !== null
+    )
+    scene.update(ticker(16))
+
+    // お邪魔分 (2 セル・1 段) の加点は scoreGainForClear と一致する。
+    const expected = scoreGainForClear(2, 1)
+    expect(p2State.score).toBe(expected)
+    expect(p2Display.getScoreString()).toBe('000070')
+    expect(p2Display.getDeltaString()).toBe(`+${expected}`)
+    // P1 には届かない。
+    expect(p1Display.getDeltaString()).toBeNull()
+    expect(p1State.score).toBe(0)
+  })
+
+  it('VS109-06: P2 の消去では P2 の表示器だけに差分 (+80) が届く (VS109-04 の鏡像)', async () => {
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1State = freshState()
+    const p2State = freshState()
+    // P2: 着地即消去の局面 (7+7+7 の縦 3 つ + 落下ブロック)。
+    p2State.board[7][2] = 7
+    p2State.board[8][2] = 7
+    p2State.board[9][2] = 7
+    p2State.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    scene.initWithStates(p1State, p2State)
+    const { p1Display, p2Display } = displays(scene)
+
+    scene.update(ticker(16)) // 着地 → 連鎖開始。
+    await waitForCondition(() => p2State.score > 0)
+    scene.update(ticker(16))
+
+    expect(p2State.score).toBe(80)
+    expect(p2Display.getScoreString()).toBe('000080')
+    expect(p2Display.getDeltaString()).toBe('+80')
+    // P1 には届かない。
+    expect(p1Display.getDeltaString()).toBeNull()
+    expect(p1Display.getScoreString()).toBe('000000')
+  })
+
+  it('VS109-07: 共有時計は片方だけのポーズでは進み続け、両方ポーズで止まる (OR 意味論)', () => {
+    scene = new VersusScene({})
+    scene.initWithStates(freshState(), freshState())
+    const { timeDisplay } = displays(scene)
+
+    // P1 だけポーズしても、P2 がプレイ中なら共有時計は進む。
+    scene.p1.togglePause()
+    scene.update(ticker(61_000))
+    expect(timeDisplay.getTimeString()).toBe('01:01')
+    expect(timeDisplay.getElapsedMs()).toBe(61_000)
+
+    // 両方ポーズすると止まる。
+    scene.p2.togglePause()
+    scene.update(ticker(10_000))
+    expect(timeDisplay.getTimeString()).toBe('01:01')
+    expect(timeDisplay.getElapsedMs()).toBe(61_000)
+  })
+
+  it('VS109-08: initWithStates で 3 表示すべて (時計・両差分・両スコア) が新しい state へ初期化される', async () => {
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1State = freshState()
+    const p2State = freshState()
+    p1State.board[7][2] = 7
+    p1State.board[8][2] = 7
+    p1State.board[9][2] = 7
+    p1State.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    scene.initWithStates(p1State, p2State)
+    const { p1Display, p2Display, timeDisplay } = displays(scene)
+
+    scene.update(ticker(16)) // P1 着地 → 連鎖開始。
+    await waitForCondition(() => p1State.score > 0)
+    scene.update(ticker(1000)) // 差分が出て、共有時計も進んだ状態にする。
+    expect(p1Display.getDeltaString()).toBe('+80')
+    expect(timeDisplay.getElapsedMs()).toBeGreaterThan(0)
+
+    const newP1 = freshState()
+    newP1.score = 70
+    const newP2 = freshState()
+    scene.initWithStates(newP1, newP2)
+
+    expect(timeDisplay.getTimeString()).toBe('00:00')
+    expect(timeDisplay.getElapsedMs()).toBe(0)
+    expect(p1Display.getDeltaString()).toBeNull()
+    expect(p2Display.getDeltaString()).toBeNull()
+    expect(p1Display.getScoreString()).toBe('000070')
+    expect(p2Display.getScoreString()).toBe('000000')
+  })
+
+  it('VS109-09: 差分は表示窓 (3 秒) を過ぎると自プレイヤーの表示器から消える', async () => {
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1State = freshState()
+    const p2State = freshState()
+    p1State.board[7][2] = 7
+    p1State.board[8][2] = 7
+    p1State.board[9][2] = 7
+    p1State.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    scene.initWithStates(p1State, p2State)
+    const { p1Display } = displays(scene)
+
+    scene.update(ticker(16))
+    await waitForCondition(() => p1State.score > 0)
+    scene.update(ticker(16))
+    expect(p1Display.getDeltaString()).toBe('+80')
+
+    // 表示器の内部時計で 3 秒進めると窓が切れて消える。
+    scene.update(ticker(3000))
+    expect(p1Display.getDeltaString()).toBeNull()
+  })
+
+  it('VS109-10: シーンレベルでも P1 表示には緑、P2 表示にはアンバーの識別帯が付く', () => {
+    scene = new VersusScene({})
+    scene.initWithStates(freshState(), freshState())
+    const { p1Display, p2Display } = displays(scene)
+
+    const p1Bars = accentBarsOf(p1Display)
+    const p2Bars = accentBarsOf(p2Display)
+    expect(p1Bars).toHaveLength(1)
+    expect(p2Bars).toHaveLength(1)
+    expect(fillColorOf(p1Bars[0])).toBe(UI_P1)
+    expect(fillColorOf(p2Bars[0])).toBe(UI_P2)
+    // 帯は各ユニットの下端にある (scale 0.62 では barH = max(2, 3*0.62) = 2)。
+    // getBounds はシーン座標 (表示器の配置分を含む) で返るため、表示器の
+    // 位置を差し引いてユニットローカル座標で見る。
+    for (const [display, bars] of [
+      [p1Display, p1Bars],
+      [p2Display, p2Bars],
+    ] as const) {
+      const bounds = bars[0].getBounds()
+      expect(bounds.minY - display.y).toBeCloseTo(display.unitHeight - 2, 10)
+      expect(bounds.maxY - display.y).toBeCloseTo(display.unitHeight, 10)
+    }
+  })
+
+  it('VS109-11: シーンの表示器寸法は nixieUnitLayout (対戦スケール) と一致する', () => {
+    scene = new VersusScene({})
+    scene.initWithStates(freshState(), freshState())
+    const { p1Display, p2Display, timeDisplay } = displays(scene)
+
+    const scoreLayout = nixieUnitLayout(VERSUS_NIXIE_SCALE, 'score')
+    expect(p1Display.unitWidth).toBe(scoreLayout.width)
+    expect(p1Display.unitHeight).toBe(scoreLayout.height)
+    expect(p2Display.unitWidth).toBe(scoreLayout.width)
+    expect(p2Display.unitHeight).toBe(scoreLayout.height)
+
+    const timeLayout = nixieUnitLayout(VERSUS_NIXIE_TIME_SCALE, 'time')
+    expect(timeDisplay.unitWidth).toBe(timeLayout.width)
+    expect(timeDisplay.unitHeight).toBe(timeLayout.height)
   })
 })

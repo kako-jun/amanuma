@@ -13,9 +13,20 @@
  * 実機の見た目は目視確認に分離する。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Text } from 'pixi.js'
-import { NixieScoreDisplay } from './NixieScoreDisplay'
-import { DELTA_VISIBLE_MS } from '../game/scoreDisplay'
+import {
+  Graphics,
+  Sprite,
+  type Container,
+  type Text,
+  type Texture,
+} from 'pixi.js'
+import { NixieScoreDisplay, type NixieTextureSet } from './NixieScoreDisplay'
+import {
+  DELTA_VISIBLE_MS,
+  nixieRowWidthPx,
+  type NixieUnitLayout,
+} from '../game/scoreDisplay'
+import { UI_P1, UI_P2 } from '../constants/colors'
 
 interface Internals {
   fallbackScore: Text | null
@@ -25,6 +36,71 @@ interface Internals {
 
 function internals(d: NixieScoreDisplay): Internals {
   return d as unknown as Internals
+}
+
+/**
+ * アートワーク表示用の偽テクスチャ。Sprite の幅/高さ設定が参照する
+ * `orig` / `frame` を備えた最小限のスタブで、`label` でグリフを識別する。
+ */
+function fakeTexture(label: string): Texture {
+  return {
+    label,
+    width: 96,
+    height: 144,
+    frame: { x: 0, y: 0, width: 96, height: 144 },
+    orig: { x: 0, y: 0, width: 96, height: 144 },
+    rotate: 0,
+    dynamic: false,
+  } as unknown as Texture
+}
+
+/** 全点そろったテクスチャ一式 (数字は `digit-N` のラベル付き)。 */
+function artworkTextures(): NixieTextureSet {
+  return {
+    digits: Array.from({ length: 10 }, (_, i) => fakeTexture(`digit-${i}`)),
+    plus: fakeTexture('plus'),
+    colon: fakeTexture('colon'),
+    base: fakeTexture('base'),
+  }
+}
+
+interface GlyphRowInternals {
+  container: Container
+  width: number
+}
+
+interface ArtworkInternals {
+  layout: NixieUnitLayout
+  scoreRow: GlyphRowInternals | null
+  deltaRow: GlyphRowInternals | null
+  timeRow: GlyphRowInternals | null
+}
+
+function artworkInternals(d: NixieScoreDisplay): ArtworkInternals {
+  return d as unknown as ArtworkInternals
+}
+
+/** 行の表示中スプライト (visible なもの) を左から順に返す。 */
+function visibleSprites(row: GlyphRowInternals): Sprite[] {
+  return (row.container.children as Sprite[]).filter(s => s.visible)
+}
+
+function textureLabel(s: Sprite): string {
+  return (s.texture as unknown as { label: string }).label
+}
+
+/** 表示器直下の Graphics 子 (= 識別色の帯) を返す。NXD-17 / VS109-10 共通の見方。 */
+function accentBarsOf(d: NixieScoreDisplay): Graphics[] {
+  return d.children.filter((c): c is Graphics => c instanceof Graphics)
+}
+
+/** Graphics の塗り色を内部状態 (context の fillStyle) から読む。 */
+function fillColorOf(g: Graphics): number | null {
+  const anyG = g as unknown as {
+    context?: { _fillStyle?: { color?: number } }
+    fillStyle?: { color?: number }
+  }
+  return anyG.context?._fillStyle?.color ?? anyG.fillStyle?.color ?? null
 }
 
 describe('NixieScoreDisplay (Issue #109)', () => {
@@ -139,6 +215,31 @@ describe('NixieScoreDisplay (Issue #109)', () => {
     timeOnly.destroy({ children: true })
   })
 
+  it('NXD-09: update(NaN) / update(負値) は例外なく、経過時間も差分の時計も進めない', () => {
+    display = new NixieScoreDisplay({ mode: 'full' })
+    display.notifyGain(80)
+    expect(() => display!.update(Number.NaN, true)).not.toThrow()
+    expect(() => display!.update(-100, true)).not.toThrow()
+    expect(display.getElapsedMs()).toBe(0)
+    expect(display.getTimeString()).toBe('00:00')
+    // 差分の内部時計も進んでいないため、差分はまだ窓の内側にある。
+    expect(display.getDeltaString()).toBe('+80')
+    // その後の正常な update では正味の分だけ進む。
+    display.update(100, true)
+    expect(display.getElapsedMs()).toBe(100)
+    expect(display.getDeltaString()).toBe('+80')
+  })
+
+  it('NXD-10: 数字テクスチャが 1 点 (添字 5) だけ欠けると fallback になり、文言が追従する', () => {
+    const textures = artworkTextures()
+    textures.digits = textures.digits.map((t, i) => (i === 5 ? null : t))
+    display = new NixieScoreDisplay({ mode: 'full', textures })
+    expect(display.renderMode).toBe('fallback')
+    display.setScore(55)
+    expect(display.getScoreString()).toBe('000055')
+    expect(internals(display).fallbackScore?.text).toBe('SCORE: 55')
+  })
+
   it('NXD-08: scale でユニット寸法が比例する', () => {
     const full = new NixieScoreDisplay({ mode: 'full', scale: 1 })
     const half = new NixieScoreDisplay({ mode: 'full', scale: 0.5 })
@@ -146,5 +247,230 @@ describe('NixieScoreDisplay (Issue #109)', () => {
     expect(half.unitHeight).toBeCloseTo(full.unitHeight / 2, 10)
     full.destroy({ children: true })
     half.destroy({ children: true })
+  })
+})
+
+/**
+ * NixieScoreDisplay のアートワーク表示 (Issue #109、テクスチャ注入時)。
+ *
+ * 偽テクスチャ (ラベル付きスタブ) を注入して artwork モードにし、
+ * グリフ配置・欠けた記号のスロット保持・台座欠け・識別色の帯・
+ * 行同士の重なりを、スプライトの実配置から固定する。
+ */
+describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
+  let displays: NixieScoreDisplay[] = []
+
+  afterEach(() => {
+    for (const d of displays) d.destroy({ children: true })
+    displays = []
+    vi.restoreAllMocks()
+  })
+
+  function make(
+    options: ConstructorParameters<typeof NixieScoreDisplay>[0]
+  ): NixieScoreDisplay {
+    const d = new NixieScoreDisplay(options)
+    displays.push(d)
+    return d
+  }
+
+  it('NXD-11: plus が欠けても artwork のまま、差分文言は正しく、+ のスロット幅が保持される (colon も同様)', () => {
+    const withPlus = make({ mode: 'full', textures: artworkTextures() })
+    const noPlusTextures = artworkTextures()
+    noPlusTextures.plus = null
+    const noPlus = make({ mode: 'full', textures: noPlusTextures })
+    expect(noPlus.renderMode).toBe('artwork')
+
+    withPlus.notifyGain(80)
+    noPlus.notifyGain(80)
+    expect(noPlus.getDeltaString()).toBe('+80')
+    const rowWith = artworkInternals(withPlus).deltaRow!
+    const rowWithout = artworkInternals(noPlus).deltaRow!
+    const spritesWith = rowWith.container.children as Sprite[]
+    const spritesWithout = rowWithout.container.children as Sprite[]
+    // + のスプライトだけが不可視になり、数字 8 の x は両者で一致する
+    // (= スロット幅が保持され桁位置がずれない)。
+    expect(spritesWith[0].visible).toBe(true)
+    expect(spritesWithout[0].visible).toBe(false)
+    expect(textureLabel(spritesWithout[1])).toBe('digit-8')
+    expect(spritesWithout[1].x).toBe(spritesWith[1].x)
+    expect(rowWithout.width).toBe(rowWith.width)
+
+    // colon の欠けも同様: 時間行で colon だけ不可視、後続の桁位置は不変。
+    const withColon = make({ mode: 'full', textures: artworkTextures() })
+    const noColonTextures = artworkTextures()
+    noColonTextures.colon = null
+    const noColon = make({ mode: 'full', textures: noColonTextures })
+    expect(noColon.renderMode).toBe('artwork')
+    withColon.update(61_000, true)
+    noColon.update(61_000, true)
+    expect(noColon.getTimeString()).toBe('01:01')
+    const tWith = artworkInternals(withColon).timeRow!.container
+      .children as Sprite[]
+    const tWithout = artworkInternals(noColon).timeRow!.container
+      .children as Sprite[]
+    expect(tWith[2].visible).toBe(true)
+    expect(tWithout[2].visible).toBe(false)
+    expect(tWithout[3].x).toBe(tWith[3].x)
+    expect(artworkInternals(noColon).timeRow!.width).toBe(
+      artworkInternals(withColon).timeRow!.width
+    )
+  })
+
+  it('NXD-12: 台座が欠けても例外なく artwork で構築され、台座スプライトは無く、識別色の帯は描かれる', () => {
+    const noBaseTextures = artworkTextures()
+    noBaseTextures.base = null
+    let noBase: NixieScoreDisplay | null = null
+    expect(() => {
+      noBase = make({
+        mode: 'full',
+        textures: noBaseTextures,
+        accentColor: UI_P1,
+      })
+    }).not.toThrow()
+    expect(noBase!.renderMode).toBe('artwork')
+    // 直下の Sprite 子 (台座) が無い (艶は jsdom では生成されない)。
+    expect(noBase!.children.filter(c => c instanceof Sprite)).toHaveLength(0)
+    // 対照: 台座ありでは直下の Sprite 子がちょうど 1 点。
+    const withBase = make({ mode: 'full', textures: artworkTextures() })
+    expect(withBase.children.filter(c => c instanceof Sprite)).toHaveLength(1)
+    // 識別色の帯は台座が無くても描かれる。
+    expect(accentBarsOf(noBase!)).toHaveLength(1)
+  })
+
+  it('NXD-13: artwork ではスコアのグリフが数字どおり並び、行は右寄せされる', () => {
+    const display = make({
+      mode: 'full',
+      scale: 1,
+      textures: artworkTextures(),
+    })
+    display.setScore(120)
+    const { layout, scoreRow } = artworkInternals(display)
+    const labels = visibleSprites(scoreRow!).map(s =>
+      Number(textureLabel(s).replace('digit-', ''))
+    )
+    expect(labels).toEqual([0, 0, 0, 1, 2, 0])
+    // 右寄せ: 行コンテナ x = ユニット幅 − 右パディング − 行幅 (> 0)。
+    expect(scoreRow!.container.x).toBeCloseTo(
+      display.unitWidth - layout.padX - scoreRow!.width,
+      10
+    )
+    expect(scoreRow!.container.x).toBeGreaterThan(0)
+  })
+
+  it('NXD-14: 7 桁へ伸びると行は左へあふれ、ユニット幅は変わらない', () => {
+    const display = make({
+      mode: 'full',
+      scale: 1,
+      textures: artworkTextures(),
+    })
+    const unitWidthBefore = display.unitWidth
+    display.setScore(1000000)
+    expect(display.getScoreString()).toBe('1000000')
+    const { layout, scoreRow } = artworkInternals(display)
+    expect(scoreRow!.width).toBeCloseTo(nixieRowWidthPx(7, 40), 10)
+    // 右寄せのまま行幅がユニット幅を超えるため、コンテナ x は負になる
+    // (左方向へのあふれ。ユニット自体は伸びない)。
+    expect(scoreRow!.container.x).toBeCloseTo(
+      display.unitWidth - layout.padX - scoreRow!.width,
+      10
+    )
+    expect(scoreRow!.container.x).toBeLessThan(0)
+    expect(display.unitWidth).toBe(unitWidthBefore)
+  })
+
+  it('NXD-15: full (scale 1) で最大差分 (+9999) と 59:59 が下行で重ならない', () => {
+    const display = make({
+      mode: 'full',
+      scale: 1,
+      textures: artworkTextures(),
+    })
+    display.update(3_599_000, true) // 経過時間を 59:59 まで進める。
+    display.notifyGain(9999)
+    expect(display.getTimeString()).toBe('59:59')
+    expect(display.getDeltaString()).toBe('+9999')
+    const { deltaRow, timeRow } = artworkInternals(display)
+    const deltaRight = deltaRow!.container.x + deltaRow!.width
+    const timeLeft = timeRow!.container.x
+    expect(deltaRight).toBeLessThanOrEqual(timeLeft)
+  })
+
+  it('NXD-16: 経過 1 時間以上は H:MM:SS で左へ伸びる (最大差分とは下行で重なる: 実挙動の記録)', () => {
+    const display = make({
+      mode: 'full',
+      scale: 1,
+      textures: artworkTextures(),
+    })
+    display.update(3_600_000, true)
+    expect(display.getTimeString()).toBe('1:00:00')
+    const { layout, deltaRow, timeRow } = artworkInternals(display)
+    // 時間行は右寄せのまま、7 グリフ分へ左方向に伸びる。
+    expect(timeRow!.width).toBeCloseTo(nixieRowWidthPx(7, 22), 10)
+    expect(timeRow!.container.x + timeRow!.width).toBeCloseTo(
+      display.unitWidth - layout.padX,
+      10
+    )
+    // ⚠ 疑わしい実装欠陥 (要報告): ユニット幅は MM:SS (5 グリフ) 前提で
+    // 決まるため、H:MM:SS (7 グリフ) では時間行が左へ伸び、最大桁の差分
+    // (+9999) と下行で重なる。NXD-15 の「重ならない」は 1 時間未満でのみ
+    // 成立する。ここでは実挙動 (重なること) をそのまま固定する。
+    display.notifyGain(9999)
+    expect(display.getDeltaString()).toBe('+9999')
+    const deltaRight = deltaRow!.container.x + deltaRow!.width
+    const timeLeft = timeRow!.container.x
+    expect(deltaRight).toBeGreaterThan(timeLeft)
+  })
+
+  it('NXD-17: 識別色の帯は P1 緑 / P2 アンバーでユニット下端に 1 本ずつ、無指定では描かれない', () => {
+    const barH = 3 // scale 1: max(2, 3 * scale)。
+    const p1 = make({
+      mode: 'full',
+      scale: 1,
+      textures: artworkTextures(),
+      accentColor: UI_P1,
+    })
+    const p2 = make({
+      mode: 'full',
+      scale: 1,
+      textures: artworkTextures(),
+      accentColor: UI_P2,
+    })
+    const plain = make({ mode: 'full', scale: 1, textures: artworkTextures() })
+
+    const p1Bars = accentBarsOf(p1)
+    const p2Bars = accentBarsOf(p2)
+    expect(p1Bars).toHaveLength(1)
+    expect(p2Bars).toHaveLength(1)
+    expect(accentBarsOf(plain)).toHaveLength(0)
+
+    for (const [display, bars] of [
+      [p1, p1Bars],
+      [p2, p2Bars],
+    ] as const) {
+      const bounds = bars[0].getBounds()
+      expect(bounds.minX).toBeCloseTo(0, 10)
+      expect(bounds.maxX).toBeCloseTo(display.unitWidth, 10)
+      expect(bounds.minY).toBeCloseTo(display.unitHeight - barH, 10)
+      expect(bounds.maxY).toBeCloseTo(display.unitHeight, 10)
+    }
+    expect(fillColorOf(p1Bars[0])).toBe(UI_P1)
+    expect(fillColorOf(p2Bars[0])).toBe(UI_P2)
+    expect(fillColorOf(p1Bars[0])).not.toBe(fillColorOf(p2Bars[0]))
+  })
+
+  it('NXD-18: artwork のスコア行フリッカーは alpha 0.92〜1.0 の範囲に収まる', () => {
+    const display = make({
+      mode: 'full',
+      scale: 1,
+      textures: artworkTextures(),
+    })
+    const { scoreRow } = artworkInternals(display)
+    const alphas: number[] = []
+    for (let i = 0; i < 100; i++) {
+      display.update(16, false)
+      alphas.push(scoreRow!.container.alpha)
+    }
+    expect(Math.min(...alphas)).toBeGreaterThanOrEqual(0.92)
+    expect(Math.max(...alphas)).toBeLessThanOrEqual(1.0)
   })
 })
