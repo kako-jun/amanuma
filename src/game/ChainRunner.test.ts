@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { BlockValue, BoardCell, GameState } from '../types/GameState'
-import { runChain } from './ChainRunner'
+import { runChain, settleAfterLock } from './ChainRunner'
 import { lockFallingBlock, overflowPositionKey } from './board'
 import { singleCellPiece } from './piece'
 
@@ -226,6 +226,83 @@ describe('runChain', () => {
       expect(state.board[2][1]).toBeNull()
       expect(state.board[2][2]).toBeNull()
     })
+  })
+})
+
+/**
+ * ロック直後の settle (Issue #143)。
+ *
+ * `settleAfterLock` はロックしたセルだけを落とし切り、その後の
+ * `runChain` の判定は接地した盤面から始まる。
+ */
+describe('settleAfterLock (Issue #143)', () => {
+  it('STL-01: 接地済みの盤面では即 false で盤面不変・遅延なし', async () => {
+    const state = makeState(['.....', '.....', '.34..'])
+    const cells = [
+      { value: 3 as BlockValue, col: 1, row: 2 },
+      { value: 4 as BlockValue, col: 2, row: 2 },
+    ]
+    await expect(
+      settleAfterLock(state, cells, { gravityStepDelayMs: 0 })
+    ).resolves.toBe(false)
+    expect(state.board[2][1]).toBe(3)
+    expect(state.board[2][2]).toBe(4)
+  })
+
+  it('STL-02: 架かったセルが接地してから判定が始まり、落下先で初めて消去が成立する', async () => {
+    // col2 のスタック (row2-3 = 6) の上にドミノが架かる局面:
+    //   row 0: . . . . .
+    //   row 1: . 6 4 . .   ← ロック位置 (6 は col1 のスタック上に接地、
+    //   row 2: . 6 . . .       4 は col2 の空きの上に浮いている)
+    //   row 3: . 6 . . 3
+    // 浮いた 4 が最下段へ落ちると (3,3) の 3 と 4+3=7 で初めて消える。
+    // ロック位置のまま判定すると row1 の 6+4=10 で消去は成立しない。
+    const state = makeState(['.....', '.64..', '.6...', '.6.3.'])
+    const cells = [
+      { value: 6 as BlockValue, col: 1, row: 1 },
+      { value: 4 as BlockValue, col: 2, row: 1 },
+    ]
+    await expect(
+      settleAfterLock(state, cells, { gravityStepDelayMs: 0 })
+    ).resolves.toBe(true)
+    expect(state.board[3][2]).toBe(4)
+    expect(state.board[1][2]).toBeNull()
+    expect(cells[1].row).toBe(3)
+
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    expect(result.totalClears).toBe(2)
+    expect(result.chainLevel).toBe(1)
+    expect(state.board[3][2]).toBeNull()
+    expect(state.board[3][3]).toBeNull()
+    // 接地していた 6 は消去に参加せず残る。
+    expect(state.board[1][1]).toBe(6)
+  })
+
+  it('STL-03: 浮いた位置では消える組み合わせでも、接地後は消えなければ runChain は消去 0 で終わる', async () => {
+    // ロック位置では横 3+4=7 だが、4 が落ちると組み合わせが崩れる局面:
+    //   row 1: . 3 4 . .   ← ロック位置 (3 は col1 のスタック上に接地)
+    //   row 3: . 6 . 6 .   ← 4 の落下先は (3,2)、下は床ではなく (3,3)=6 と
+    //                          横並びだが 4+6=10 で消えない
+    const state = makeState(['.....', '.34..', '.6...', '.6.6.'])
+    const cells = [
+      { value: 3 as BlockValue, col: 1, row: 1 },
+      { value: 4 as BlockValue, col: 2, row: 1 },
+    ]
+    await settleAfterLock(state, cells, { gravityStepDelayMs: 0 })
+    // col2 に支持は無いので 4 は最下段 (3,2) へ接地する。
+    expect(state.board[3][2]).toBe(4)
+    expect(state.board[1][2]).toBeNull()
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    expect(result.totalClears).toBe(0)
+    expect(result.chainLevel).toBe(0)
+    expect(state.board[1][1]).toBe(3)
+    expect(state.board[3][2]).toBe(4)
   })
 })
 

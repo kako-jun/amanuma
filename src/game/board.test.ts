@@ -15,6 +15,7 @@ import {
   overflowPositionKey,
   applyGravity,
   applyGravityStep,
+  applyLockedCellsGravityStep,
   canMoveFallingTo,
   clearCells,
   countSevens,
@@ -1329,5 +1330,120 @@ describe('同列複数はみ出しの重力 (Issue #110)', () => {
     cases.forEach(([col, row], i) => {
       expect(decodeOverflowPositionKey(keys[i])).toEqual({ col, row })
     })
+  })
+})
+
+/**
+ * ロックしたセルのみの段階重力 (Issue #143)。
+ *
+ * ロックで連結が解けたピースのセルだけが対象で、対象外のセルは
+ * 浮いていても動かない (既存セルの落下順序は runChain の重力が担う)。
+ */
+describe('applyLockedCellsGravityStep (Issue #143)', () => {
+  const empty10 = (): string[] => Array.from({ length: 10 }, () => '.....')
+
+  it('DSG-01: 架かったセルだけが 1 セルずつ落ち、接地したセルと対象外の浮いたセルは動かない', () => {
+    const rows = empty10()
+    // col2: top row 5、col3: top row 8 (値 6 のスタック)。LND-M1 と同じ局面。
+    for (let r = 5; r < 10; r++) rows[r] = '..6..'
+    rows[8] = '..66.'
+    rows[9] = '..66.'
+    const state = makeState(rows, {
+      fallingBlock: {
+        value: 2,
+        col: 2,
+        row: 3,
+        velocity: 0,
+        cells: [
+          { value: 2, dCol: 0, dRow: 0 },
+          { value: 3, dCol: 0, dRow: 1 },
+          { value: 4, dCol: 1, dRow: 1 },
+        ],
+      },
+    })
+    // 対象外の浮いたセル (col0 の row0)。settle では動かないことの対照。
+    state.board[0][0] = 1
+    const locked = lockFallingBlock(state)
+    expect(locked).toEqual([
+      { value: 2, col: 2, row: 3 },
+      { value: 3, col: 2, row: 4 },
+      { value: 4, col: 3, row: 4 },
+    ])
+
+    // 1 ステップ: col2 の 2 セルはスタック (top row 5) に接地済みで
+    // 動かず、col3 の 4 だけが 1 セル落ちる (目標はスタック top row 8
+    // の上の row 7)。
+    expect(applyLockedCellsGravityStep(state, locked!)).toBe(true)
+    expect(state.board[3][2]).toBe(2)
+    expect(state.board[4][2]).toBe(3)
+    expect(state.board[5][3]).toBe(4)
+    expect(state.board[0][0]).toBe(1) // 対象外は不動。
+
+    // 収束まで: 4 は (7,3) へ落ち着き、col2 の 2 セルは元の位置のまま。
+    for (let i = 0; i < 20 && applyLockedCellsGravityStep(state, locked!); i++) {
+      // 収束待ち。
+    }
+    expect(state.board[3][2]).toBe(2)
+    expect(state.board[4][2]).toBe(3)
+    expect(state.board[7][3]).toBe(4)
+    expect(locked!.map(c => c.row)).toEqual([3, 4, 7])
+    // 収束後は冪等 (false で盤面不変)。
+    const snapshot = JSON.stringify(state.board)
+    expect(applyLockedCellsGravityStep(state, locked!)).toBe(false)
+    expect(JSON.stringify(state.board)).toBe(snapshot)
+    expect(state.board[0][0]).toBe(1)
+  })
+
+  it('DSG-02: 1 セルピースのロックは接地済みで、ステップは即 false (従来通り no-op)', () => {
+    const state = makeState(empty10(), {
+      fallingBlock: { value: 1, col: 2, row: 9, velocity: 0 },
+    })
+    const locked = lockFallingBlock(state)
+    expect(locked).toEqual([{ value: 1, col: 2, row: 9 }])
+    expect(applyLockedCellsGravityStep(state, locked!)).toBe(false)
+    expect(state.board[9][2]).toBe(1)
+  })
+
+  it('DSG-03: 満杯列へのはみ出しドミノは動かず残り、空きのある列のはみ出しは沈む', () => {
+    const rows = Array.from({ length: 10 }, () => '..6..')
+    const state = makeState(rows, {
+      fallingBlock: {
+        value: 2,
+        col: 2,
+        row: -2,
+        velocity: 0,
+        cells: [
+          { value: 2, dCol: 0, dRow: 0 },
+          { value: 3, dCol: 0, dRow: 1 },
+        ],
+      },
+    })
+    const locked = lockFallingBlock(state)
+    // 満杯列の上では支持が row 0 なので目標 = 現在行。動かない。
+    expect(applyLockedCellsGravityStep(state, locked!)).toBe(false)
+    expect(state.overflowCells).toEqual([
+      { value: 2, col: 2, row: -2 },
+      { value: 3, col: 2, row: -1 },
+    ])
+
+    // 空きのある列: はみ出し 1 セルが盤面内へ 1 セルずつ沈む。
+    const state2 = makeState(empty10())
+    state2.board[9][1] = 6
+    state2.overflowCells = [{ value: 5, col: 1, row: -1 }]
+    const cells2 = [{ value: 5 as BlockValue, col: 1, row: -1 }]
+    expect(applyLockedCellsGravityStep(state2, cells2)).toBe(true)
+    expect(state2.overflowCells ?? []).toEqual([])
+    expect(state2.board[0][1]).toBe(5)
+    for (let i = 0; i < 20 && applyLockedCellsGravityStep(state2, cells2); i++) {
+      // 収束待ち。
+    }
+    expect(state2.board[8][1]).toBe(5) // (9,1) の 6 の上に接地。
+    expect(cells2[0].row).toBe(8)
+  })
+
+  it('DSG-04: lock が no-op のとき戻り値は null で、対象なしステップは false', () => {
+    const state = makeState(empty10())
+    expect(lockFallingBlock(state)).toBeNull()
+    expect(applyLockedCellsGravityStep(state, [])).toBe(false)
   })
 })

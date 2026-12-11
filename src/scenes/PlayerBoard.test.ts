@@ -3597,15 +3597,83 @@ describe('PlayerBoard の多セルピース統合 (Issue #110)', () => {
       naturalState.overflowCells ?? []
     )
     expect(dropState.score).toBe(naturalState.score)
-    // 着地セルは両経路とも (2,3)=2 / (2,4)=3 / (3,4)=5。
-    expect(naturalState.board[3][2]).toBe(2)
-    expect(naturalState.board[4][2]).toBe(3)
+    // 着地セルは両経路とも同じ最終位置に落ち着く。Issue #143 以前は
+    // ロック位置 (2,3)=2 / (2,4)=3 / (3,4)=5 の剛体のままだったが、
+    // ロックで連結が解けるため、col2 の 2 セルは隙間 (rows 5-6) へ
+    // セル単位で落ちて (5,2)=2 / (6,2)=3 になり、接地している
+    // (4,3)=5 だけがその場に残る。
+    expect(naturalState.board[5][2]).toBe(2)
+    expect(naturalState.board[6][2]).toBe(3)
     expect(naturalState.board[4][3]).toBe(5)
+    expect(naturalState.board[3][2]).toBeNull()
+    expect(naturalState.board[4][2]).toBeNull()
     // 水中からの着地なので着水は両経路とも 0 回、着地演出は各 1 回。
     expect(naturalSplash).toBe(0)
     expect(onEnterWater.mock.calls.length).toBe(0)
     expect(naturalLand).toBe(1)
     expect(onLand.mock.calls.length).toBe(2)
+  })
+
+  it('DS143-01: 架かったドミノの浮いたセルは接地してから判定され、落下先で初めて消去が成立する (Issue #143)', async () => {
+    const state = freshState()
+    // col2 のスタック (rows 5-9 = 6) と、最下段 col4 の 3。
+    for (let r = 5; r < 10; r++) state.board[r][2] = 6
+    state.board[9][4] = 3
+    // 横ドミノ (6, 4): 着地行は col2 基準の 4 で、6 は (4,2) に接地するが
+    // 4 は空の col3 の上 (4,3) に浮いたままロックされる。
+    state.fallingBlock = {
+      value: 6,
+      col: 2,
+      row: 0,
+      velocity: 5,
+      cells: [
+        { value: 6, dCol: 0, dRow: 0 },
+        { value: 4, dCol: 1, dRow: 0 },
+      ],
+    }
+    const board = boardWith(state)
+    board.tryHardDrop()
+    // 連鎖解決が終わり次ピースがスポーンするまで待つ。
+    await waitForCondition(() => state.fallingBlock !== null)
+
+    // 4 は最下段 (9,3) へ落ちてから判定され、(9,4) の 3 と 4+3=7 で消えた。
+    // ロック位置 (4,3) のまま判定されていたら消去は成立しない (6+4=10)。
+    expect(state.score).toBe(70) // 2 セル消去 ×10 + 1 連鎖 ×50。
+    expect(state.chainCount).toBe(1)
+    expect(state.board[9][3]).toBeNull()
+    expect(state.board[9][4]).toBeNull()
+    // 接地していた 6 は消去に参加せず (4,2) に残る。
+    expect(state.board[4][2]).toBe(6)
+    expect(state.status).toBe('playing')
+  })
+
+  it('DS143-02: 浮いた位置では合計 7 でも、接地後に崩れる組み合わせは消えない (Issue #143)', async () => {
+    const state = freshState()
+    for (let r = 5; r < 10; r++) state.board[r][2] = 6
+    state.board[9][3] = 6
+    // 横ドミノ (3, 4): ロック位置 (4,2)=3 / (4,3)=4 のままなら横 3+4=7
+    // で消えるが、4 は col3 のスタック (top row 9) の上 (8,3) へ落ちる。
+    state.fallingBlock = {
+      value: 3,
+      col: 2,
+      row: 0,
+      velocity: 5,
+      cells: [
+        { value: 3, dCol: 0, dRow: 0 },
+        { value: 4, dCol: 1, dRow: 0 },
+      ],
+    }
+    const board = boardWith(state)
+    board.tryHardDrop()
+    await waitForCondition(() => state.fallingBlock !== null)
+
+    // 落下途中のセルは判定されないため消去は起きず、両セルとも残る。
+    expect(state.score).toBe(0)
+    expect(state.chainCount).toBe(0)
+    expect(state.board[4][2]).toBe(3)
+    expect(state.board[4][3]).toBeNull()
+    expect(state.board[8][3]).toBe(4)
+    expect(state.status).toBe('playing')
   })
 
   it('PB-R1a: ポーズ中の tryRotate は state を変えない', () => {
