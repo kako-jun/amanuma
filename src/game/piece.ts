@@ -152,6 +152,32 @@ export function pieceMaxDRow(cells: readonly PieceCell[]): number {
 }
 
 /**
+ * セル集合を 4 方向すべてに回したときの dRow 最大値の最大値
+ * (Issue #110 レビュー round3)。
+ *
+ * 物理の上端クランプの天井を「現在の向き」ではなく回転サイクル全体から
+ * 導出するために使う。現在のセルの maxDRow から天井を決めると、空中
+ * フェーズ中や落下途中の回転で天井そのものが動き、ピースがクランプで
+ * 瞬間移動してしまう。サイクル最大値は回転不変なので、天井はピース
+ * ごとに固定になる。形状名ではなくセル集合そのものから計算するため、
+ * 手構築のセル集合でもそのまま使える。
+ *
+ * 形状ごとの値: single 0 / domino 1 / straight 2 / l 1 / j 1。
+ * mutate しない。
+ */
+export function pieceRotationCycleMaxDRow(
+  cells: readonly PieceCell[]
+): number {
+  let max = pieceMaxDRow(cells)
+  let rotated = cells
+  for (let i = 0; i < 3; i++) {
+    rotated = rotateCells(rotated, 'right')
+    max = Math.max(max, pieceMaxDRow(rotated))
+  }
+  return max
+}
+
+/**
  * ピースの最も下にあるセル 1 つを返す (同点は配列順で先のもの)。
  * 着水・着地演出の代表点の算出に使う。mutate しない。
  */

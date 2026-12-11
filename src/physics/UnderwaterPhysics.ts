@@ -1,6 +1,6 @@
 import type { GameState } from '../types/GameState'
 import { SPAWN_ROW, WATER_ENTRY_ROW } from '../game/spawn'
-import { fallingCells, pieceMaxDRow } from '../game/piece'
+import { fallingCells, pieceRotationCycleMaxDRow } from '../game/piece'
 
 /**
  * 水中物理パラメータ。row/s 単位で扱う (1 行 = `cellSize` ピクセルだが、
@@ -143,13 +143,23 @@ export function stepUnderwaterPhysics(state: GameState, deltaMS: number): void {
   // 1 セルピースと同じ高さでホバーするよう、アンカー行を
   // SPAWN_ROW - pieceMaxDRow に置く (L/J は -3)。アンカー基準の
   // 一律 SPAWN_ROW クランプでは L/J が空中フェーズ終了直後の
-  // 1 ステップで 1 セル瞬間移動してしまうため、天井も同じ式で
-  // ピースごとに導出する。maxDRow = 0 のピース (single / domino /
-  // straight) では従来の SPAWN_ROW クランプと完全一致する。
+  // 1 ステップで 1 セル瞬間移動してしまうため、天井もピースごとに
+  // 導出する。
+  // 天井は回転不変にする (Issue #110 レビュー round3): 現在のセルの
+  // maxDRow から導出すると、空中フェーズ中 (物理を進めない間は回転
+  // 自由) や落下途中の回転で天井自体が動いてしまう。例えば L を
+  // アンカー -3 で反時計回りに平たくすると maxDRow が 1 → 0 になり、
+  // 天井が -3 → -2 へ上がって最初の物理ステップで 1 セル瞬間移動する。
+  // そのため天井は回転サイクル全体の maxDRow の最大値
+  // (pieceRotationCycleMaxDRow: single 0 / domino 1 / straight 2 /
+  // l・j 1) から導出し、ピースごとに固定する。天井は single では
+  // 従来の SPAWN_ROW と一致し (-2)、domino -3 / straight -4 /
+  // L・J -3 になる。ゲームで生成されるスポーンアンカー
+  // (SPAWN_ROW - 現在の maxDRow) が天井を超えることはない。
   // 手構築・復元されたブロックがそのピースの天井より上にある場合
   // (例: L ピースで row=-4) も、天井 (L では -3) までだけ引き下げ、
   // それより下へは押し込まない。
-  const topRow = SPAWN_ROW - pieceMaxDRow(fallingCells(falling))
+  const topRow = SPAWN_ROW - pieceRotationCycleMaxDRow(fallingCells(falling))
   if (nextRow < topRow) {
     nextRow = topRow
     if (nextVelocity < 0) {
