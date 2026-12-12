@@ -19,14 +19,29 @@ import {
   DELTA_FADE_IN_MS,
   DELTA_FADE_OUT_MS,
   DELTA_VISIBLE_MS,
+  NIXIE_DIGIT_ALPHA_GAIN,
+  NIXIE_DIGIT_COLOR_GAIN,
+  NIXIE_FLICKER_AMPLITUDE,
+  NIXIE_FLICKER_PHASE_STEP_RAD,
+  NIXIE_FLICKER_RATE_RAD_PER_MS,
+  NIXIE_FLICKER_SECONDARY_PHASE_FACTOR,
+  NIXIE_FLICKER_SECONDARY_RATE_RATIO,
+  NIXIE_FLICKER_SECONDARY_WEIGHT,
+  NIXIE_SHADOW_FEATHER_RATIO,
+  NIXIE_SHADOW_MARGIN_RATIO,
+  NIXIE_SHADOW_PEAK_ALPHA,
   deltaAfterGain,
   deltaAlphaAt,
   formatElapsedMs,
   formatScoreDigits,
   isDeltaVisible,
+  nixieDigitStrengthMatrix,
+  nixieFlickerAt,
   nixieRowWidthPx,
+  nixieShadowRect,
   nixieUnitLayout,
   scoreGainForClear,
+  type NixieUnitLayout,
   type ScoreDelta,
 } from './scoreDisplay'
 
@@ -292,5 +307,208 @@ describe('nixieUnitLayout (Issue #109)', () => {
     const b = nixieUnitLayout(0.5, 'full')
     expect(b.width).toBeCloseTo(a.width / 2, 10)
     expect(b.height).toBeCloseTo(a.height / 2, 10)
+  })
+})
+
+describe('質感パラメータと純粋関数 (Issue #177)', () => {
+  it('NX-26: 数字グリフの利得は色 1.18 / alpha 1.35 で、alpha 利得の方が大きい', () => {
+    expect(NIXIE_DIGIT_COLOR_GAIN).toBe(1.18)
+    expect(NIXIE_DIGIT_ALPHA_GAIN).toBe(1.35)
+    expect(NIXIE_DIGIT_COLOR_GAIN).toBeGreaterThan(1)
+    expect(NIXIE_DIGIT_ALPHA_GAIN).toBeGreaterThan(1)
+    expect(NIXIE_DIGIT_ALPHA_GAIN).toBeGreaterThan(NIXIE_DIGIT_COLOR_GAIN)
+  })
+
+  it('NX-27: 強化行列は 20 要素で、対角だけが利得、オフセット列は 0、呼ぶたび独立した配列を返す', () => {
+    const m = nixieDigitStrengthMatrix()
+    expect(m).toHaveLength(20)
+    const c = NIXIE_DIGIT_COLOR_GAIN
+    const a = NIXIE_DIGIT_ALPHA_GAIN
+    // 行優先 4×5: 対角 (0, 6, 12) が色利得、(18) が alpha 利得。
+    expect(m[0]).toBe(c)
+    expect(m[6]).toBe(c)
+    expect(m[12]).toBe(c)
+    expect(m[18]).toBe(a)
+    // オフセット列 (4, 9, 14, 19) はすべて 0 (黒を持ち上げない)。
+    for (const i of [4, 9, 14, 19]) expect(m[i]).toBe(0)
+    // それ以外の非対角要素もすべて 0。
+    const diagonal = new Set([0, 6, 12, 18])
+    m.forEach((v, i) => {
+      if (!diagonal.has(i)) expect(v).toBe(0)
+    })
+    expect(m).toEqual([
+      c,
+      0,
+      0,
+      0,
+      0,
+      0,
+      c,
+      0,
+      0,
+      0,
+      0,
+      0,
+      c,
+      0,
+      0,
+      0,
+      0,
+      0,
+      a,
+      0,
+    ])
+    // 繰り返し呼んでも値は等しいが、配列そのものは独立している
+    // (片方を書き換えても他方・次回分へ漏れない)。
+    const m1 = nixieDigitStrengthMatrix()
+    const m2 = nixieDigitStrengthMatrix()
+    expect(m1).toEqual(m2)
+    expect(m1).not.toBe(m2)
+    m1[0] = 999
+    expect(m2[0]).toBe(c)
+    expect(nixieDigitStrengthMatrix()[0]).toBe(c)
+  })
+
+  it('NX-28: 影のパラメータは peak alpha 0.5 (0,1 の内側)、margin 比率 0.18、feather 比率 0.38 (0, 0.5 の内側)', () => {
+    expect(NIXIE_SHADOW_PEAK_ALPHA).toBe(0.5)
+    expect(NIXIE_SHADOW_PEAK_ALPHA).toBeGreaterThan(0)
+    expect(NIXIE_SHADOW_PEAK_ALPHA).toBeLessThan(1)
+    expect(NIXIE_SHADOW_MARGIN_RATIO).toBe(0.18)
+    expect(NIXIE_SHADOW_MARGIN_RATIO).toBeGreaterThan(0)
+    expect(NIXIE_SHADOW_FEATHER_RATIO).toBe(0.38)
+    expect(NIXIE_SHADOW_FEATHER_RATIO).toBeGreaterThan(0)
+    expect(NIXIE_SHADOW_FEATHER_RATIO).toBeLessThan(0.5)
+  })
+
+  it('NX-29: 影の矩形はユニットを全方向へ高さ×0.18 広げ、scale に線形、高さ 0 では退化しても壊れない', () => {
+    for (const scale of [0.62, 0.8, 1]) {
+      const layout = nixieUnitLayout(scale, 'full')
+      const rect = nixieShadowRect(layout)
+      const margin = layout.height * NIXIE_SHADOW_MARGIN_RATIO
+      expect(rect.x).toBe(-layout.height * NIXIE_SHADOW_MARGIN_RATIO)
+      expect(rect.y).toBe(-layout.height * NIXIE_SHADOW_MARGIN_RATIO)
+      expect(rect.x).toBe(rect.y)
+      expect(rect.width).toBeCloseTo(layout.width + margin * 2, 10)
+      expect(rect.height).toBeCloseTo(layout.height + margin * 2, 10)
+    }
+    // 線形性: scale を掛けると影の margin も同率で伸縮する。
+    const m1 = -nixieShadowRect(nixieUnitLayout(1, 'full')).x
+    const m062 = -nixieShadowRect(nixieUnitLayout(0.62, 'full')).x
+    const m08 = -nixieShadowRect(nixieUnitLayout(0.8, 'full')).x
+    expect(m062).toBeCloseTo(m1 * 0.62, 10)
+    expect(m08).toBeCloseTo(m1 * 0.8, 10)
+    // 退化したレイアウト (高さ 0): margin は 0 で、NaN や負寸法にならない。
+    const degenerate: NixieUnitLayout = {
+      width: 10,
+      height: 0,
+      padX: 0,
+      scoreRow: null,
+      smallRow: { y: 0, height: 0 },
+      base: { y: 0, height: 0 },
+    }
+    const rect = nixieShadowRect(degenerate)
+    expect(rect.x).toBeCloseTo(0, 12)
+    expect(rect.y).toBeCloseTo(0, 12)
+    expect(rect.width).toBe(10)
+    expect(rect.height).toBe(0)
+    for (const v of [rect.x, rect.y, rect.width, rect.height]) {
+      expect(Number.isFinite(v)).toBe(true)
+    }
+    expect(rect.width).toBeGreaterThanOrEqual(0)
+    expect(rect.height).toBeGreaterThanOrEqual(0)
+  })
+
+  it('NX-30: 明滅倍率は密な掃引でも常に 1 ± 0.035 の範囲に収まる', () => {
+    expect(NIXIE_FLICKER_AMPLITUDE).toBe(0.035)
+    let min = Number.POSITIVE_INFINITY
+    let max = Number.NEGATIVE_INFINITY
+    for (let glyphIndex = 0; glyphIndex <= 12; glyphIndex++) {
+      for (let t = -1000; t <= 100_000; t += 61) {
+        const v = nixieFlickerAt(t, glyphIndex)
+        if (v < min) min = v
+        if (v > max) max = v
+      }
+    }
+    // 浮動小数の丸め誤差ぶんだけ緩める (数学的な範囲は [0.965, 1.035])。
+    expect(min).toBeGreaterThanOrEqual(0.965 - 1e-9)
+    expect(max).toBeLessThanOrEqual(1.035 + 1e-9)
+    // 範囲の下限・上限付近まで実際に振れている (定数 1 ではない)。
+    expect(min).toBeLessThan(0.98)
+    expect(max).toBeGreaterThan(1.02)
+  })
+
+  it('NX-31: 明滅の長時間平均は 1.0 に一致し、残りの明滅定数も値で固定する', () => {
+    expect(NIXIE_FLICKER_RATE_RAD_PER_MS).toBe(0.011)
+    expect(NIXIE_FLICKER_SECONDARY_PHASE_FACTOR).toBe(2)
+    expect(NIXIE_FLICKER_SECONDARY_RATE_RATIO).toBe(2.33)
+    expect(NIXIE_FLICKER_SECONDARY_WEIGHT).toBe(0.3)
+    expect(NIXIE_FLICKER_PHASE_STEP_RAD).toBe(2.4)
+    for (const glyphIndex of [0, 1, 5, 12]) {
+      let sum = 0
+      let count = 0
+      for (let t = 0; t <= 200_000; t += 2) {
+        sum += nixieFlickerAt(t, glyphIndex)
+        count++
+      }
+      const mean = sum / count
+      expect(Math.abs(mean - 1)).toBeLessThan(0.001)
+    }
+  })
+
+  it('NX-32: 明滅は桁ごとに異なり、原点 (t=0, 桁 0) ではちょうど 1', () => {
+    expect(nixieFlickerAt(0, 0)).toBe(1)
+    const vectors: number[][] = []
+    for (let glyphIndex = 0; glyphIndex <= 5; glyphIndex++) {
+      const samples: number[] = []
+      for (let t = 0; t <= 4000; t += 16) {
+        samples.push(nixieFlickerAt(t, glyphIndex))
+      }
+      vectors.push(samples)
+    }
+    // 少なくとも 2 本のベクトルは一致しない (全桁同期ではない)。
+    const distinct = new Set(vectors.map(v => v.join(',')))
+    expect(distinct.size).toBeGreaterThan(1)
+    // 具体的に、ある時刻で桁間の値がばらついているサンプルが存在する。
+    const hasSpread = vectors[0].some((_, i) => {
+      const atTime = vectors.map(v => v[i])
+      return Math.max(...atTime) - Math.min(...atTime) > 0.001
+    })
+    expect(hasSpread).toBe(true)
+  })
+
+  it('NX-33: 明滅は決定的で、非有限な時刻は 1、添字は floor / 0 へ正規化され、例外を投げない', () => {
+    // 決定性: 同じ入力は常に同じ出力。
+    for (const [t, i] of [
+      [0, 0],
+      [1234.5, 3],
+      [-987, 12],
+      [100_000, 7],
+    ] as const) {
+      expect(nixieFlickerAt(t, i)).toBe(nixieFlickerAt(t, i))
+    }
+    // 非有限な時刻は明滅なし (ちょうど 1)。
+    for (const t of [
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    ]) {
+      expect(nixieFlickerAt(t, 0)).toBe(1)
+      expect(nixieFlickerAt(t, 5)).toBe(1)
+    }
+    // 小数の添字は floor される。
+    expect(nixieFlickerAt(1234.5, 2.9)).toBe(nixieFlickerAt(1234.5, 2))
+    expect(nixieFlickerAt(1234.5, 0.5)).toBe(nixieFlickerAt(1234.5, 0))
+    // 負・非有限の添字は 0 として扱われる。
+    expect(nixieFlickerAt(1234.5, -3)).toBe(nixieFlickerAt(1234.5, 0))
+    expect(nixieFlickerAt(1234.5, Number.NaN)).toBe(nixieFlickerAt(1234.5, 0))
+    expect(nixieFlickerAt(1234.5, Number.POSITIVE_INFINITY)).toBe(
+      nixieFlickerAt(1234.5, 0)
+    )
+    // どの組み合わせでも例外を投げない。
+    expect(() => {
+      nixieFlickerAt(Number.NaN, Number.NaN)
+      nixieFlickerAt(Number.POSITIVE_INFINITY, -1)
+      nixieFlickerAt(-1000, 1e9)
+    }).not.toThrow()
   })
 })
