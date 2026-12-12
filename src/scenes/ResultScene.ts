@@ -20,6 +20,7 @@
 import { Container, Graphics, Text } from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_PRIMARY, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import { clickableHoverTextStyle, clickableTextStyle } from './clickableStyle'
 import type { SoundManager } from '../audio/SoundManager'
 import { resultLayout, type LayoutMode, type ResultLayout } from './layout'
 import { formatElapsedMs } from '../game/mode'
@@ -156,6 +157,10 @@ const KIFU_ROW_HEIGHT = 36
 const KIFU_ROWS_OFFSET = 64
 /** 棋譜行テキストの通常時 alpha (Issue #168)。猶予中は `RESULT_DISABLED_TEXT_ALPHA`。 */
 const KIFU_ROW_ALPHA = 0.85
+
+/** ボタン / 棋譜行の共有クリック可能スタイル (Issue #198、16px)。 */
+const resultClickableStyle = clickableTextStyle(16)
+const resultClickableHoverStyle = clickableHoverTextStyle(16)
 
 interface KifuRow {
   action: 'yaml' | 'replay'
@@ -355,15 +360,11 @@ export class ResultScene extends Container {
     for (const def of kifuDefs) {
       if (!def.cb) continue
       const action = def.action
+      // 棋譜行のスタイルは clickableStyle.ts の共有スタイル (Issue #198、
+      // サイズのみ 16px)。hover でグローを強める応答を今回から付ける。
       const rowText = new Text({
         text: def.label,
-        style: {
-          fontFamily: 'Inter, system-ui, sans-serif',
-          fontSize: 16,
-          fontWeight: '600',
-          fill: UI_TEXT_PRIMARY,
-          align: 'center',
-        },
+        style: resultClickableStyle,
       })
       rowText.anchor.set(0.5)
       rowText.x = 0
@@ -375,6 +376,21 @@ export class ResultScene extends Container {
       // カーソルも入力状態に合わせる (Issue #197): 猶予中は 'default'、
       // 有効化後は 'pointer' (`update()` の反転でも切り替える)。
       rowText.cursor = this.inputActive ? 'pointer' : 'default'
+      // hover のグロー強化 (Issue #198) は入力が有効なときだけ効かせる
+      // (Issue #197: 猶予中は hover してもハイライトしない、ボタン側の
+      // `resultButtonVisual` と同じ規律)。alpha の戻し先も入力状態に
+      // 合わせる (有効時 `KIFU_ROW_ALPHA`、猶予中は無効表示)。
+      rowText.on('pointerover', () => {
+        if (!this.inputActive) return
+        rowText.style = resultClickableHoverStyle
+        rowText.alpha = 1
+      })
+      rowText.on('pointerout', () => {
+        rowText.style = resultClickableStyle
+        rowText.alpha = this.inputActive
+          ? KIFU_ROW_ALPHA
+          : RESULT_DISABLED_TEXT_ALPHA
+      })
       rowText.on('pointertap', () => {
         if (this.isInInputGracePeriod()) return
         // コールバックは発火時点で opts から引く (setKifuActions の
@@ -504,15 +520,11 @@ export class ResultScene extends Container {
     // 有効化後は 'pointer' (`update()` の反転でも切り替える)。
     g.cursor = this.inputActive ? 'pointer' : 'default'
 
+    // ボタン枠は従来通り。テキストだけ clickableStyle.ts の共有スタイル
+    // (Issue #198、サイズのみ 16px) に統一する。
     const text = new Text({
       text: label,
-      style: {
-        fontFamily: 'Inter, system-ui, sans-serif',
-        fontSize: 16,
-        fontWeight: '600',
-        fill: UI_TEXT_PRIMARY,
-        align: 'center',
-      },
+      style: resultClickableStyle,
     })
     text.anchor.set(0.5)
     text.x = cx
@@ -534,10 +546,12 @@ export class ResultScene extends Container {
 
     g.on('pointerover', () => {
       entry.hovered = true
+      entry.text.style = resultClickableHoverStyle
       this.drawButton(entry)
     })
     g.on('pointerout', () => {
       entry.hovered = false
+      entry.text.style = resultClickableStyle
       this.drawButton(entry)
     })
     g.on('pointertap', () => {
