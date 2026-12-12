@@ -14,6 +14,7 @@ import {
   type FederatedPointerEvent,
 } from 'pixi.js'
 import {
+  GAME_DIFFICULTY_LABELS,
   GAME_MODE_LABELS,
   TITLE_MENU_LABELS,
   TitleScene,
@@ -753,7 +754,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     const s = makeScene()
     const applied: number[] = []
     const fakeLogo = {
-      texture: { width: 2976, height: 168 },
+      texture: { width: 3104, height: 296 },
       x: 0,
       y: 0,
       scale: {
@@ -765,8 +766,9 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     ;(internals(s) as { logoSprite: unknown }).logoSprite = fakeLogo
     s.applyLayout(420, 740)
     expect(applied[applied.length - 1]).toBeCloseTo(380 / 2976, 10)
-    expect(fakeLogo.x).toBe(-190)
-    expect(fakeLogo.y).toBe(-350)
+    // Issue #194: スプライト左上はグリフ左上 (-190, -350) から余白 64px 分を引いた位置。
+    expect(fakeLogo.x).toBeCloseTo(-190 - 64 * (380 / 2976), 10)
+    expect(fakeLogo.y).toBeCloseTo(-350 - 64 * (380 / 2976), 10)
   })
 
   it('TC-99-T-02: 非標準寸法 (800×700) ではロゴ・メニューが端アンカーで −25→+25 方向へずれ、選択段は不変 (Issue #99 / #112)', () => {
@@ -860,7 +862,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     expect(t.continueEntry.node.x).toBe(202)
   })
 
-  it('TC-193-T-03: 同一シーンでの向き切替往復 (800×650 → 420×740 → 800×650) でメニュー右端は 392 → 202 → 392、ロゴ左端は −380 → −190 → −380 と動き、残留が無い (Issue #193)', () => {
+  it('TC-193-T-03: 同一シーンでの向き切替往復 (800×650 → 420×740 → 800×650) でメニュー右端は 392 → 202 → 392、ロゴのスプライト左端はグリフ左端 (−380 → −190 → −380) から余白分ずれた位置と動き、残留が無い (Issue #193 / #194)', () => {
     const s = makeScene()
     const t = internals(s) as unknown as {
       entries: EntryShape[]
@@ -872,7 +874,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     // テスト環境では未生成)。
     const logoScales: number[] = []
     const fakeLogo = {
-      texture: { width: 2976, height: 168 },
+      texture: { width: 3104, height: 296 },
       x: 0,
       y: 0,
       scale: {
@@ -897,12 +899,13 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     s.applyLayout(800, 650)
     const initial = snap()
     expect(initial.menuRightXs).toEqual([392, 392, 392, 392, 392])
-    expect(initial.logoX).toBe(-380)
+    // Issue #194: スプライト左上はグリフ左上 (-380) から余白 64px 分を引いた位置。
+    expect(initial.logoX).toBeCloseTo(-380 - 64 * (600 / 2976), 10)
 
     s.applyLayout(420, 740)
     const portrait = snap()
     expect(portrait.menuRightXs).toEqual([202, 202, 202, 202, 202])
-    expect(portrait.logoX).toBe(-190)
+    expect(portrait.logoX).toBeCloseTo(-190 - 64 * (380 / 2976), 10)
 
     s.applyLayout(800, 650)
     // 往復後は初期スナップショットと完全一致する (残留なし)。
@@ -913,7 +916,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     const s = makeScene()
     const applied: number[] = []
     const fakeLogo = {
-      texture: { width: 2976, height: 168 },
+      texture: { width: 3104, height: 296 },
       x: 0,
       y: 0,
       scale: {
@@ -924,8 +927,9 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     }
     ;(internals(s) as { logoSprite: unknown }).logoSprite = fakeLogo
     s.applyLayout(800, 650)
-    expect(fakeLogo.x).toBe(-380)
-    expect(fakeLogo.y).toBe(-305)
+    // Issue #194: スプライト左上はグリフ左上 (-380, -305) から余白 64px 分を引いた位置。
+    expect(fakeLogo.x).toBeCloseTo(-380 - 64 * (600 / 2976), 10)
+    expect(fakeLogo.y).toBeCloseTo(-305 - 64 * (600 / 2976), 10)
     expect(applied[applied.length - 1]).toBeCloseTo(600 / 2976, 10)
   })
 })
@@ -1007,7 +1011,7 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     scenes.push(title)
     const logoScales: number[] = []
     const fakeLogo = {
-      texture: { width: 2976, height: 168 },
+      texture: { width: 3104, height: 296 },
       x: 0,
       y: 0,
       scale: {
@@ -1019,8 +1023,9 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     ;(title as unknown as { logoSprite: unknown }).logoSprite = fakeLogo
     title.applyLayout(420, 740)
     expect(logoScales[logoScales.length - 1]).toBeCloseTo(380 / 2976, 10)
-    expect(fakeLogo.x).toBe(-190)
-    expect(fakeLogo.y).toBe(-350)
+    // Issue #194: スプライト左上はグリフ左上 (-190, -350) から余白 64px 分を引いた位置。
+    expect(fakeLogo.x).toBeCloseTo(-190 - 64 * (380 / 2976), 10)
+    expect(fakeLogo.y).toBeCloseTo(-350 - 64 * (380 / 2976), 10)
   })
 
   it('TC-99-X-04: cover の律速辺が反転する — 正方形テクスチャでは 420×740 で縦辺律速 (7.4)、1000×650 で横辺律速 (10)。800×700 でもロゴは logoWidth 600・左上 (−380, −330) を保つ (Issue #99 / #112)', () => {
@@ -1056,7 +1061,7 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     // スケール 600/texW、左上は上端・左端アンカーで (−380, −330)。
     const logoScales: number[] = []
     const fakeLogo = {
-      texture: { width: 2976, height: 168 },
+      texture: { width: 3104, height: 296 },
       x: 0,
       y: 0,
       scale: {
@@ -1068,8 +1073,9 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     ;(title as unknown as { logoSprite: unknown }).logoSprite = fakeLogo
     title.applyLayout(800, 700)
     expect(logoScales[logoScales.length - 1]).toBeCloseTo(600 / 2976, 10)
-    expect(fakeLogo.x).toBe(-380)
-    expect(fakeLogo.y).toBe(-330)
+    // Issue #194: スプライト左上はグリフ左上 (-380, -330) から余白 64px 分を引いた位置。
+    expect(fakeLogo.x).toBeCloseTo(-380 - 64 * (600 / 2976), 10)
+    expect(fakeLogo.y).toBeCloseTo(-330 - 64 * (600 / 2976), 10)
   })
 })
 
@@ -1515,7 +1521,7 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
  * - メニュー言語セット (ラベル定数 / en 構築 / 構築後切替の無効) (T112-06/07/09)
  * - 「終了」がどの経路からも発火しないキーボード総当たり (T112-11)
  * - en でのつづきから行の配置不変 (T112-12)
- * - en でのアクション発火と選択段 (セットアップは日本語のまま) (T112-14/15/16)
+ * - en でのアクション発火と選択段 (選択段もローカライズされる、Issue #203) (T112-14/15/16)
  * - テクスチャ全 null 時のフォールバック構造と操作 (T112-22/23)
  *
  * 言語は構築時に getLanguage() で確定する (ライブ切替は無い) ため、
@@ -1772,7 +1778,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).language).toBe('ja')
   })
 
-  it('T183-03: refreshLanguage は段・選択・開始待ち種別を保持し、選択段のテキスト行は日本語のまま。つづきから行が無効でも例外なし (Issue #183)', () => {
+  it('T183-03: refreshLanguage は段・選択・開始待ち種別を保持し、選択段のテキスト行も新しい言語で描き直される (往復も含む)。つづきから行が無効でも例外なし (Issue #183 / #203)', () => {
     const { scene } = makeScene()
     // つづきから行が無効 (セーブ無し) の状態でメイン段から差し替える。
     expect(scene.getContinueAvailable()).toBe(false)
@@ -1800,7 +1806,28 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
       mode: 'scoreAttack',
       difficulty: 'easy',
     })
-    // 選択段のテキスト行はローカライズ対象外で日本語のまま。
+    // 選択段のテキスト行も新しい言語 (en) で描き直される (Issue #203)。
+    expect(internals(scene).setupEntries.map(e => e.label)).toEqual([
+      'MODE: SCORE ATTACK',
+      'DIFFICULTY: EASY',
+      'START',
+      'BACK',
+    ])
+    expect(
+      internals(scene).setupEntries.map(
+        e => (e as unknown as { text: Text | null }).text?.text
+      )
+    ).toEqual(['MODE: SCORE ATTACK', 'DIFFICULTY: EASY', 'START', 'BACK'])
+
+    // 往復: ja へ戻すと選択段の行も日本語へ戻る (選択は保持されたまま)。
+    setLanguage('ja')
+    scene.refreshLanguage()
+    expect(internals(scene).language).toBe('ja')
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getSelection()).toEqual({
+      mode: 'scoreAttack',
+      difficulty: 'easy',
+    })
     expect(internals(scene).setupEntries.map(e => e.label)).toEqual([
       'モード：スコアアタック',
       '難易度：やさしい',
@@ -1955,7 +1982,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(rec.started).toEqual([])
     expect(scene.getStage()).toBe('setup')
     expect(scene.getPendingKind()).toBe('single')
-    tap(scene, 'はじめる')
+    tap(scene, 'START')
     expect(rec.started).toEqual([
       { kind: 'single', mode: 'timeAttack', difficulty: 'easy' },
     ])
@@ -1964,7 +1991,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     tap(scene, 'BATTLE')
     expect(scene.getStage()).toBe('setup')
     expect(scene.getPendingKind()).toBe('versus')
-    tap(scene, 'はじめる')
+    tap(scene, 'START')
     expect(rec.started).toEqual([
       { kind: 'single', mode: 'timeAttack', difficulty: 'easy' },
       { kind: 'versus', mode: 'timeAttack', difficulty: 'easy' },
@@ -2015,22 +2042,60 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(rec.continued).toBe(1)
   })
 
-  it('T112-16 (en): 選択段のラベルはローカライズされず日本語のまま、循環も同じ表示で更新される', () => {
+  it('T112-16 (en): 選択段のラベルはローカライズされ、循環も表示中の言語で更新される (Issue #203)', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const { scene } = makeScene()
     tap(scene, 'SINGLE')
     expect(scene.getStage()).toBe('setup')
     const labels = () => internals(scene).setupEntries.map(e => e.label)
     expect(labels()).toEqual([
-      'モード：タイムアタック',
-      '難易度：やさしい',
-      'はじめる',
-      'もどる',
+      'MODE: TIME ATTACK',
+      'DIFFICULTY: EASY',
+      'START',
+      'BACK',
     ])
-    tap(scene, 'モード：タイムアタック')
-    expect(labels()[0]).toBe('モード：スコアアタック')
-    tap(scene, '難易度：やさしい')
-    expect(labels()[1]).toBe('難易度：ふつう')
+    tap(scene, 'MODE: TIME ATTACK')
+    expect(labels()[0]).toBe('MODE: SCORE ATTACK')
+    tap(scene, 'DIFFICULTY: EASY')
+    expect(labels()[1]).toBe('DIFFICULTY: NORMAL')
+  })
+
+  it('T203-01: 保存済み en で構築すると選択段も英語で描かれる (保存言語での構築経路も固定する) (Issue #203)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const { scene } = makeScene()
+    tap(scene, 'SINGLE')
+    expect(scene.getStage()).toBe('setup')
+    expect(internals(scene).setupEntries.map(e => e.label)).toEqual([
+      'MODE: TIME ATTACK',
+      'DIFFICULTY: EASY',
+      'START',
+      'BACK',
+    ])
+    expect(
+      internals(scene).setupEntries.map(
+        e => (e as unknown as { text: Text | null }).text?.text
+      )
+    ).toEqual(['MODE: TIME ATTACK', 'DIFFICULTY: EASY', 'START', 'BACK'])
+  })
+
+  it('T203-02: en の選択段でモード / 難易度を循環させると英語ラベルで更新される (Issue #203)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const { scene } = makeScene()
+    tap(scene, 'SINGLE')
+    const labels = () => internals(scene).setupEntries.map(e => e.label)
+    tap(scene, 'MODE: TIME ATTACK')
+    expect(labels()[0]).toBe('MODE: SCORE ATTACK')
+    tap(scene, 'DIFFICULTY: EASY')
+    expect(labels()[1]).toBe('DIFFICULTY: NORMAL')
+    tap(scene, 'DIFFICULTY: NORMAL')
+    expect(labels()[1]).toBe('DIFFICULTY: HARD')
+  })
+
+  it('T203-03: en で構築しても GAME_MODE_LABELS / GAME_DIFFICULTY_LABELS の定数は ja 由来のまま (Issue #203)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    makeScene()
+    expect(GAME_MODE_LABELS.timeAttack).toBe('タイムアタック')
+    expect(GAME_DIFFICULTY_LABELS.hard).toBe('むずかしい')
   })
 
   it('T112-22: テクスチャ全 null では背景 / ロゴ / グレードは無く、画像行は空スプライト (不可視) でもノードと判定は成立する', () => {

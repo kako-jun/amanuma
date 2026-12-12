@@ -21,6 +21,9 @@
  *
  * ゲーム本体 (PixiJS) には依存せず、表示切替とコールバックだけを持つ。
  * DOM が無い環境では全て no-op。
+ *
+ * 表示文は辞書 (Issue #203) から引き、パネルはページの寿命の間
+ * 生き続けるため言語変更を購読してその場で差し替える。
  */
 import type { GameDifficulty, GameMode } from '../types/GameState'
 import type { ProblemGoal } from '../types/Problem'
@@ -55,6 +58,8 @@ export const PROBLEM_FORM_DEFAULTS: Omit<ProblemFormValues, 'seed'> = {
   difficulty: 'easy',
   garbage: false,
 }
+import { t } from './i18n'
+import { onLanguageChange } from './language'
 
 export interface ProblemPanelHandlers {
   /** フォームの指定で問題を開始する (セッション構築と開始は呼び出し側)。 */
@@ -170,7 +175,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   // --- 問題開始フォーム (タイトル画面の問題段、Issue #187) ---
   const formBox = el('div', 'problem-panel__section')
   const seedInput = el('input', 'problem-panel__input')
-  seedInput.placeholder = 'シード'
+  seedInput.placeholder = t('panelSeedPlaceholder')
   const goalSelect = selectOf(
     'problem-panel__select',
     [
@@ -225,7 +230,11 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   const garbageInput = el('input', 'problem-panel__input')
   garbageInput.type = 'checkbox'
   garbageInput.checked = PROBLEM_FORM_DEFAULTS.garbage
-  const formStartButton = el('button', 'problem-panel__button', '問題を開始')
+  const formStartButton = el(
+    'button',
+    'problem-panel__button',
+    t('panelImportButton')
+  )
   formStartButton.addEventListener('click', () => {
     const seed = seedInput.value.trim()
     if (seed.length === 0) return
@@ -255,12 +264,12 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   // --- 貼り付け (同じ問題段、同じ指定のもう 1 つの入力方法) ---
   const pasteBox = el('div', 'problem-panel__section')
   const pasteArea = el('textarea', 'problem-panel__textarea')
-  pasteArea.placeholder = '問題URL または 問題JSON を貼り付け'
+  pasteArea.placeholder = t('panelPastePlaceholder')
   pasteArea.rows = 3
   const pasteStartButton = el(
     'button',
     'problem-panel__button',
-    '貼り付けで開始'
+    t('panelPasteButton')
   )
   pasteStartButton.addEventListener('click', () => {
     const text = pasteArea.value.trim()
@@ -274,12 +283,20 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   // 解あり検証済みマーカー (Issue #175)。検証済みのときだけ出す。
   const verificationLabel = el('span', 'problem-panel__seed', '')
   verificationLabel.hidden = true
-  const copySeedButton = el('button', 'problem-panel__button', 'シードをコピー')
+  const copySeedButton = el(
+    'button',
+    'problem-panel__button',
+    t('panelCopySeed')
+  )
   copySeedButton.addEventListener('click', () => {
     const seed = handlers.getSeed()
     if (seed !== null) void copyText(seed)
   })
-  const copyLinkButton = el('button', 'problem-panel__button', 'リンクをコピー')
+  const copyLinkButton = el(
+    'button',
+    'problem-panel__button',
+    t('panelCopyLink')
+  )
   copyLinkButton.addEventListener('click', () => {
     const url = handlers.getShareUrl()
     if (url !== null) void copyText(url)
@@ -308,6 +325,21 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
       copyLinkButton.hidden = handlers.getShareUrl() === null
     }
   }
+
+  // パネルはページの寿命の間生き続ける (破棄経路は無い) ため、
+  // 言語変更の購読は解除しない (Issue #203)。検証済みマーカーは
+  // handlers 経由で言語依存の文言が返るため、apply() の再実行で追随
+  // させる (プレイ中の言語切替でも古い言語のまま残らない)。
+  onLanguageChange(() => {
+    seedInput.placeholder = t('panelSeedPlaceholder')
+    formStartButton.textContent = t('panelImportButton')
+    pasteArea.placeholder = t('panelPastePlaceholder')
+    pasteStartButton.textContent = t('panelPasteButton')
+    copySeedButton.textContent = t('panelCopySeed')
+    copyLinkButton.textContent = t('panelCopyLink')
+    apply()
+  })
+
   return {
     setMode: next => {
       mode = next

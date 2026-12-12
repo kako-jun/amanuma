@@ -7,8 +7,10 @@
  * ままになる (フォールバック) ことと、ビーカー内側矩形
  * BEAKER_INNER の幾何学的な妥当性を固定する。
  */
-import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { readFileSync, readdirSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
+import { TITLE_LOGO_ASPECT } from '../scenes/layout'
 
 vi.mock('pixi.js', () => ({
   Assets: {
@@ -1895,9 +1897,51 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
     }
   }
 
-  it('title-logo.png の IHDR は 2976×168', () => {
+  it('title-logo.png の IHDR は 3104×296 (Issue #194 で余白付きキャンバス)', () => {
     const bytes = readFileSync(new URL('./title-logo.png', import.meta.url))
-    expect(pngDimensions(bytes)).toEqual({ width: 2976, height: 168 })
+    expect(pngDimensions(bytes)).toEqual({ width: 3104, height: 296 })
+  })
+
+  it('TITLE_LOGO_ASPECT は title-logo.png 実ファイルの IHDR 比と一致する (Issue #194)', () => {
+    const bytes = readFileSync(new URL('./title-logo.png', import.meta.url))
+    const { width, height } = pngDimensions(bytes)
+    expect(TITLE_LOGO_ASPECT).toBe(height / width)
+  })
+
+  it('メニュー PNG 8 点の sha256 は現行 origin/main のベースラインと一致する (Issue #194 はロゴのみ変更)', () => {
+    // ベースラインは現行 origin/main 実ファイルから計測。versus 2 点は
+    // Issue #193 (対戦→バトル) で再生成された値で、残り 6 点は
+    // Issue #194 変更前の値と同一。
+    const baselines: Record<string, string> = {
+      'title-menu-ja-continue.png':
+        'd1933f6b8064c44e274d13deca7cee041b52b5c11e756ca37a3014921adfbac5',
+      'title-menu-ja-single.png':
+        '4b58a70c561fe4345c677fbe375232009bdaf2e5cda9c301798f58810dbd5094',
+      'title-menu-ja-versus.png':
+        'af801a529f00dc9cf0965ac6350d864aa64596f283c79c212615562fa4534f09',
+      'title-menu-ja-options.png':
+        '40da2db80522f0fc42541afce3455c79a7a1b9806e29a388536d3db5dcc9bd3a',
+      'title-menu-en-continue.png':
+        '4e53b45b63c119da25a77f5e29648a0515747389f26de5a4e0e5e0ecc8c35dee',
+      'title-menu-en-single.png':
+        'f244eed47c1f6133851514303869e2de612b8e5f3b30bcdbf234f38f214887e3',
+      'title-menu-en-versus.png':
+        '050f18506c88d291618f9254fcd048c07918f0530d11d20a5c0da074b7cc439c',
+      'title-menu-en-options.png':
+        'b6c0f5e3ec2a8dedd8467270834dac3c203b7de196b9721f0ebcecd1f11ce4db',
+    }
+    for (const [file, expected] of Object.entries(baselines)) {
+      const bytes = readFileSync(new URL(`./${file}`, import.meta.url))
+      const digest = createHash('sha256').update(bytes).digest('hex')
+      expect(digest, file).toBe(expected)
+    }
+  })
+
+  it('src/assets に title-logo*.png は title-logo.png の 1 点だけ (Issue #194)', () => {
+    const matches = readdirSync(new URL('./', import.meta.url)).filter(
+      name => name.startsWith('title-logo') && name.endsWith('.png')
+    )
+    expect(matches).toEqual(['title-logo.png'])
   })
 
   it('TC-193-A-01: 対戦→バトル再生成後のメニュー PNG (コミット済み) の IHDR は ja 484×211 / en 568×191 (Issue #193)', () => {
