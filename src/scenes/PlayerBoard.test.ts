@@ -5605,6 +5605,333 @@ describe('PlayerBoard の tryRotate 終端ガード (Issue #142)', () => {
 })
 
 /**
+ * Issue #145: PlayerBoard 側の空中回転 (PB-A5/PB-A6) と保留お邪魔の
+ * モデル同期 (PB-GS*)。
+ *
+ * - PB-A5/A6: PlayerBoard が `airPhaseRemainingMs > 0` を inAirPhase として
+ *   純粋関数へ渡すこと (タイマー満了後は落下フェーズ扱い)。
+ * - PB-GS*: garbageReceived / settle / initWithState の各タイミングで
+ *   `state.pendingGarbage` (回転検証のモデル側参照元) が運用キューと
+ *   一致すること。空のときはプロパティ自体が無い (RISK-3)。
+ *   レンダラ側コピーの一致は update() 1 ティック後に見る (RISK-2)。
+ */
+describe('PlayerBoard の Issue #145 空中回転と保留お邪魔同期', () => {
+  const boards: PlayerBoard[] = []
+
+  afterEach(() => {
+    while (boards.length > 0) {
+      const b = boards.pop()!
+      if (!b.destroyed) b.destroy()
+    }
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  async function waitForCondition(cond: () => boolean): Promise<void> {
+    const deadline = Date.now() + 5000
+    while (!cond()) {
+      if (Date.now() > deadline) {
+        throw new Error('waitForCondition: 条件が満たされなかった')
+      }
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+  }
+
+  function makeBoard(
+    state: GameState,
+    opts: {
+      rng?: () => number
+      callbacks?: { onChain?: (cleared: number, level: number) => void }
+    } = {}
+  ): PlayerBoard {
+    const board = new PlayerBoard(opts.callbacks ?? {}, null, {
+      rng: opts.rng ?? (() => 0),
+      chainStepDelayMs: 0,
+    })
+    boards.push(board)
+    board.initWithState(state)
+    return board
+  }
+
+  function airMs(board: PlayerBoard): number {
+    return (board as unknown as { airPhaseRemainingMs: number })
+      .airPhaseRemainingMs
+  }
+  function zeroAirTimer(board: PlayerBoard): void {
+    ;(board as unknown as { airPhaseRemainingMs: number }).airPhaseRemainingMs =
+      0
+  }
+  function rendererGarbage(board: PlayerBoard): readonly BlockValue[] {
+    const renderer = (board as unknown as { renderer: BoardRenderer | null })
+      .renderer
+    if (!renderer) throw new Error('renderer が初期化されていない')
+    return renderer.pendingGarbageValues
+  }
+
+  /** 落下フェーズの横ドミノ @ (0,−2) を持つ state。 */
+  function dominoState(): GameState {
+    const state = freshState()
+    state.fallingBlock = {
+      value: 2,
+      col: 0,
+      row: -2,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 1, dRow: 0 },
+      ],
+    }
+    return state
+  }
+
+  /** 空中フェーズの横 straight @ (2, SPAWN_ROW) を持つ state。 */
+  function straightAirState(): GameState {
+    const state = freshState()
+    state.fallingBlock = {
+      value: 2,
+      col: 2,
+      row: SPAWN_ROW,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 1, dRow: 0 },
+        { value: 4, dCol: 2, dRow: 0 },
+      ],
+    }
+    return state
+  }
+
+  it('PB-A5: 空中フェーズの straight は tryRotate(right) がバイト同一で棄却されタイマーも不変、tryRotate(left) は成功する', () => {
+    const state = straightAirState()
+    const board = makeBoard(state)
+    expect(airMs(board)).toBe(AIR_PHASE_MS)
+    const before = JSON.stringify(state)
+    board.tryRotate('right') // CW は沈水で棄却 (PB-R1d の straight 版)。
+    expect(JSON.stringify(state)).toBe(before)
+    expect(airMs(board)).toBe(AIR_PHASE_MS)
+
+    board.tryRotate('left') // CCW は成功する。
+    expect(state.fallingBlock?.cells ?? []).toEqual([
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: -1 },
+      { value: 4, dCol: 0, dRow: -2 },
+    ])
+    expect(state.fallingBlock?.col).toBe(2)
+    expect(airMs(board)).toBe(AIR_PHASE_MS)
+  })
+
+  it('PB-A6: 空中タイマー満了後の straight は tryRotate(right) が成功する (PlayerBoard は inAirPhase:false を渡す)', () => {
+    const state = straightAirState()
+    const board = makeBoard(state)
+    board.update(ticker(AIR_PHASE_MS)) // 満了フレームは空中として消費。
+    expect(airMs(board)).toBe(0)
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+
+    board.tryRotate('right')
+    expect(state.fallingBlock?.cells ?? []).toEqual([
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: 1 },
+      { value: 4, dCol: 0, dRow: 2 },
+    ])
+    expect(state.fallingBlock?.col).toBe(2)
+  })
+
+  it('PB-GS1: garbageReceived 直後 (update 前) に state.pendingGarbage が同期され、ドミノの回転が棄却される。対照盤面では成功する', () => {
+    const state = dominoState()
+    const board = makeBoard(state)
+    zeroAirTimer(board) // 落下フェーズとして固定する。
+    board.garbageReceived(2) // rng=0 → [1, 1]。
+    // RISK-3: スナップショットは最後の同期トリガ (garbageReceived) の後に取る。
+    expect(state.pendingGarbage).toEqual([1, 1])
+    const before = JSON.stringify(state)
+    board.tryRotate('right')
+    expect(JSON.stringify(state)).toBe(before)
+
+    const controlState = dominoState()
+    const control = makeBoard(controlState)
+    zeroAirTimer(control)
+    control.tryRotate('right')
+    expect(controlState.fallingBlock?.col).toBe(0)
+    expect(controlState.fallingBlock?.cells ?? []).toEqual([
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: 1 },
+    ])
+    expect('pendingGarbage' in controlState).toBe(false)
+  })
+
+  it('PB-GS2: garbageReceived(0) / (−3) と gameover 盤面への garbageReceived(2) では pendingGarbage プロパティは付かない', () => {
+    const state = freshState()
+    const board = makeBoard(state)
+    board.garbageReceived(0)
+    board.garbageReceived(-3)
+    expect('pendingGarbage' in state).toBe(false)
+    expect(board.getPendingGarbageIn()).toEqual([])
+
+    const overState = freshState()
+    overState.status = 'gameover'
+    const overBoard = makeBoard(overState)
+    overBoard.garbageReceived(2)
+    expect('pendingGarbage' in overState).toBe(false)
+    expect(overBoard.getPendingGarbageIn()).toEqual([])
+  })
+
+  it('PB-GS3: garbageReceived(2) の後に (3) を受けると state.pendingGarbage は [batch1…, batch2…] の長さ 5 になる', () => {
+    // rng 列 → 値: 0→1, 0.2→2, 0.4→3, 0.6→4, 0.8→5。
+    const seq = [0, 0.2, 0.4, 0.6, 0.8]
+    let i = 0
+    const rng = (): number => seq[Math.min(i++, seq.length - 1)]
+    const state = freshState()
+    const board = makeBoard(state, { rng })
+    board.garbageReceived(2)
+    expect(state.pendingGarbage).toEqual([1, 2])
+    board.garbageReceived(3)
+    expect(state.pendingGarbage).toEqual([1, 2, 3, 4, 5])
+    expect(board.getPendingGarbageIn()).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('PB-GS4a: ターン境界 settle で全て配置されると pendingGarbage プロパティが消える', async () => {
+    const state = freshState()
+    state.board[8][0] = 6
+    state.board[9][0] = 6
+    state.fallingBlock = {
+      value: 2,
+      col: 2,
+      row: -3,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 6, dCol: 1, dRow: 1 },
+      ],
+    }
+    const seq = [0.2, 0.4]
+    let i = 0
+    const rng = (): number => seq[Math.min(i++, seq.length - 1)]
+    const board = makeBoard(state, { rng })
+    board.garbageReceived(2)
+    expect(state.pendingGarbage).toEqual([2, 3])
+
+    board.tryHardDrop()
+    await waitForCondition(() => state.fallingBlock !== null)
+
+    expect(board.getPendingGarbageIn()).toEqual([])
+    expect('pendingGarbage' in state).toBe(false)
+    expect(state.board[7][0]).toBe(2)
+    expect(state.board[9][1]).toBe(3)
+    expect(state.status).toBe('playing')
+  })
+
+  it('PB-GS4b: 部分配置の settle では state.pendingGarbage は「未配置の残分 → settle 中の新規到着分」の順になる', async () => {
+    const state = freshState()
+    // col0 / col1 は満杯 (6 で統一、合計 7 の消去は作らない)。
+    for (let r = 0; r < state.rows; r++) {
+      state.board[r][0] = 6
+      state.board[r][1] = 6
+    }
+    // col2 は最下段に 3。配置されたお邪魔 4 がその上に乗り 3+4=7 で消え、
+    // その消去の onChain (settle 中) で新規お邪魔が 1 個到着する。
+    state.board[9][2] = 3
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    // rng 列 → 値: 1, 1, 4 (初期 3 個)、到着分は 0.2 → 2。
+    const seq = [0, 0, 0.5, 0.2]
+    let i = 0
+    const rng = (): number => seq[Math.min(i++, seq.length - 1)]
+    let arrived = false
+    const board = makeBoard(state, {
+      rng,
+      callbacks: {
+        onChain: () => {
+          // 初期ピースの連鎖は消去なしのため、ここに来るのは settle 中の
+          // お邪魔消去のステップだけ。到着はスナップショット後になる。
+          if (arrived) return
+          arrived = true
+          boardRef.garbageReceived(1)
+        },
+      },
+    })
+    const boardRef = board
+    board.garbageReceived(3)
+    expect(state.pendingGarbage).toEqual([1, 1, 4])
+
+    // Issue #141 のロックディレイ (500ms) が入ったため、着地しただけでは
+    // 固定されない。ディレイ満了まで update を回して固定 → 連鎖 →
+    // ターン境界 settle へ進める (本テストの前提は settle の順序のみ)。
+    for (let i = 0; i < 40; i++) board.update(ticker(16))
+    await waitForCondition(() => arrived && state.status === 'gameover')
+
+    // 未配置の残分 [1, 1] (col0/col1 満杯) の後ろに、settle 中の到着分 [2]。
+    expect(state.pendingGarbage).toEqual([1, 1, 2])
+    expect(board.getPendingGarbageIn()).toEqual([1, 1, 2])
+    // 未配置が残るため水面ルールで gameover (次スポーンなし)。
+    expect(state.fallingBlock).toBeNull()
+  })
+
+  it('PB-GS5: initWithState の pendingGarbage=[2,2,2] だけで回転が棄却され、update 1 ティック後もフィールドは保持される', () => {
+    const state = dominoState()
+    state.pendingGarbage = [2, 2, 2]
+    const board = makeBoard(state)
+    zeroAirTimer(board)
+    // RISK-2: モデルフィールドは init 直後に即 assert する。
+    expect(state.pendingGarbage).toEqual([2, 2, 2])
+    const before = JSON.stringify(state)
+    board.tryRotate('right') // (0..2,−1) と重なる回転は garbageReceived 無しでも棄却。
+    expect(JSON.stringify(state)).toBe(before)
+
+    board.update(ticker(16))
+    expect(state.pendingGarbage).toEqual([2, 2, 2])
+  })
+
+  it('PB-GS6: お邪魔を受けた盤面を pendingGarbage 無しの state で再初期化するとフィールドが消え、塞がれていた回転が成功する', () => {
+    const state = dominoState()
+    const board = makeBoard(state)
+    zeroAirTimer(board)
+    board.garbageReceived(2)
+    expect(state.pendingGarbage).toEqual([1, 1])
+
+    const next = dominoState()
+    board.initWithState(next)
+    zeroAirTimer(board)
+    expect('pendingGarbage' in next).toBe(false)
+    expect(board.getPendingGarbageIn()).toEqual([])
+    board.tryRotate('right')
+    expect(next.fallingBlock?.cells ?? []).toEqual([
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: 1 },
+    ])
+  })
+
+  it('PB-GS7: garbageReceived(2) の後に素の update を繰り返してもフィールドは複製されず不変', () => {
+    const state = freshState() // fallingBlock 無し: settle は走らない。
+    const board = makeBoard(state)
+    board.garbageReceived(2)
+    expect(state.pendingGarbage).toEqual([1, 1])
+    for (let k = 0; k < 5; k++) board.update(ticker(16))
+    expect(state.pendingGarbage).toEqual([1, 1])
+    expect(board.getPendingGarbageIn()).toEqual([1, 1])
+  })
+
+  it('PB-GS8: レンダラ側コピーは受け取り後・settle 後のいずれも update 1 ティック後にモデルと一致する', async () => {
+    const state = freshState()
+    state.fallingBlock = { value: 1, col: 2, row: SPAWN_ROW, velocity: 0 }
+    const board = makeBoard(state)
+    board.garbageReceived(2)
+    // モデルは即時、レンダラ parity は 1 ティック後に見る (RISK-2)。
+    expect(state.pendingGarbage).toEqual([1, 1])
+    board.update(ticker(16))
+    expect(rendererGarbage(board)).toEqual([1, 1])
+
+    board.tryHardDrop() // 着地 → 連鎖 → settle で 2 個とも配置される。
+    await waitForCondition(() => state.fallingBlock !== null)
+    expect('pendingGarbage' in state).toBe(false)
+    board.update(ticker(16))
+    expect(rendererGarbage(board)).toEqual([])
+  })
+})
+
+/**
  * お邪魔由来マークの実経路 (Issue #159、観点 G159-C03/C04/E02/E03/E04)。
  *
  * garbage.test.ts の純粋関数テストとは別に、ここでは PlayerBoard の

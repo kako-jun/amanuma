@@ -255,11 +255,17 @@ export class PlayerBoard extends Container {
    * 受け取ったお邪魔の保留キュー (Issue #83、ぷよぷよ式)。
    *
    * `garbageReceived` は盤面へ即書き込みせず、値を確定したうえでここへ積む。
-   * GameState には入れないランタイム状態 (pendingGarbageOut と同じ扱いで
-   * codec の対象外、`initWithState` でリセットする)。保留中は盤面セルでは
-   * ないため、着地計算・連鎖判定・水面判定のいずれにも関与しない。
-   * 実際に盤面へ落ちるのは、自分のブロックの連鎖解決後・次スポーン前の
-   * ターン境界のみ (startChainSequence の継続内)。
+   * 保留中は盤面セルではないため、着地計算・連鎖判定・水面判定のいずれにも
+   * 関与しない。実際に盤面へ落ちるのは、自分のブロックの連鎖解決後・
+   * 次スポーン前のターン境界のみ (startChainSequence の継続内)。
+   *
+   * Issue #145: 回転の純粋検証 (`rotateFallingBlock`) が保留お邪魔との
+   * 干渉を GameState から読むため、合算キュー (本キュー + settle 残分) を
+   * `state.pendingGarbage` へ同期する ({@link syncPendingGarbage})。
+   * モデル側の参照元は GameState 側で、本キューはその運用実体であり、
+   * 両者は同じタイミングで更新されるため別の真実にはならない。
+   * `initWithState` では state が保持分を持っていればそれを引き継ぎ
+   * (codec 復元で壊れない)、無ければ空で始める。
    */
   private pendingGarbageIn: BlockValue[] = []
   /**
@@ -340,7 +346,9 @@ export class PlayerBoard extends Container {
     this.chainSeq = 0
     this.clearFastFall()
     this.pendingGarbageOut = 0
-    this.pendingGarbageIn = []
+    // 保留お邪魔 (Issue #145): state が保持分を持っていれば (codec 復元等)
+    // それを運用キューの初期値として引き継ぐ。無ければ従来通り空。
+    this.pendingGarbageIn = [...(state.pendingGarbage ?? [])]
     // settle 中の残分もリセットする (state 差し替えで中断された settle の
     // 残分が新しい盤面に残留しないように)。
     this.settleRemaining = []
@@ -421,7 +429,7 @@ export class PlayerBoard extends Container {
     renderer.y = 0
     this.addChild(renderer)
     this.renderer = renderer
-    renderer.setPendingGarbage(this.combinedPendingGarbage())
+    this.syncPendingGarbage()
 
     // 演出レイヤー (水面 → 泡) は盤面の上、ビーカー前面の下に重ねる。
     // レイヤー配置 (addChild 順) は統括責務として PlayerBoard が持ち、
@@ -649,11 +657,35 @@ export class PlayerBoard extends Container {
     return [...this.settleRemaining, ...this.pendingGarbageIn]
   }
 
+  /**
+   * 保留お邪魔の合算キューをモデル (GameState) と描画へ同期する (Issue #145)。
+   *
+   * - `state.pendingGarbage`: 回転の純粋検証が読むモデル側の参照元。
+   *   空のときはフィールド自体を持たせない (codec の往復同一性の慣例)。
+   * - BoardRenderer: 表示専用コピー (従来通り)。
+   *
+   * 呼び出しタイミングは従来の表示同期と同一 (初期化・毎フレーム・
+   * settle 中・受け取り時) で、運用キューが変わる経路はすべてここを
+   * 通るため、モデル・描画・運用キューが食い違う瞬間は入力イベント
+   * 単位では生じない。
+   */
+  private syncPendingGarbage(): void {
+    const combined = this.combinedPendingGarbage()
+    if (this.state !== null) {
+      if (combined.length > 0) {
+        this.state.pendingGarbage = [...combined]
+      } else if (this.state.pendingGarbage !== undefined) {
+        delete this.state.pendingGarbage
+      }
+    }
+    this.renderer?.setPendingGarbage(combined)
+  }
+
   /** 1 フレームぶんの更新。Ticker から呼ばれる。 */
   update(ticker: Ticker): void {
     // 保留お邪魔の表示同期 (Issue #83)。判定には関与しない描画専用データ。
     // settle 中も残分が表示から消えないよう合算で同期する。
-    this.renderer?.setPendingGarbage(this.combinedPendingGarbage())
+    this.syncPendingGarbage()
     this.plate?.update(ticker.deltaMS)
     this.condensation?.update(ticker.deltaMS)
     if (this.state) {
@@ -992,7 +1024,7 @@ export class PlayerBoard extends Container {
       remaining = result.unplaced
       this.settleRemaining = remaining
       // 保留表示は「未配置の対象分 + 新規到着分」の合算で同期する。
-      this.renderer?.setPendingGarbage(this.combinedPendingGarbage())
+      this.syncPendingGarbage()
       if (result.placed === 0) break
       // お邪魔自身も通常セルとして連鎖に参加する。連鎖・重力で空きが
       // できれば、次イテレーションで未配置分を再配置する。
@@ -1004,7 +1036,7 @@ export class PlayerBoard extends Container {
       // 先頭側へ戻して受け取り順を保つ。マージ完了後に残分をクリアする。
       this.pendingGarbageIn = [...remaining, ...this.pendingGarbageIn]
       this.settleRemaining = []
-      this.renderer?.setPendingGarbage(this.pendingGarbageIn)
+      this.syncPendingGarbage()
     }
     // state が差し替わって中断した場合は initWithState が残分をリセット
     // 済みのため、ここでは触らない (新しい盤面の settle 残分を消さない)。
@@ -1471,6 +1503,12 @@ export class PlayerBoard extends Container {
    * ここでは入力封じ (status / 連鎖) だけを見る。空中フェーズ・落下
    * フェーズの両方で有効で、回転しても空中フェーズのタイマーは
    * リセットしない。
+   *
+   * Issue #145: 空中フェーズかどうかはフェーズの所有者であるここが
+   * `inAirPhase` として明示的に渡す (純粋関数側はタイマーを持たない)。
+   * 空中フェーズでは沈水ルール (回転結果のセル中心が水面下になる姿勢は
+   * 不可) が効く。保留お邪魔との干渉は GameState.pendingGarbage を
+   * 検証側が読むため、ここで渡すものはない。
    */
   tryRotate(direction: RotateDirection): void {
     const state = this.state
@@ -1480,8 +1518,24 @@ export class PlayerBoard extends Container {
     if (state.fallingBlock === null) return
     // ロックディレイ (Issue #141): 接地中の成功した回転はタイマーを
     // リセットする。回転で支えを失った場合はキャンセルされる。
-    // 回転に失敗した場合はタイマーに触れない。
-    if (rotateFallingBlock(state, direction)) {
+    // 回転に失敗した場合はタイマーに触れない。検証 (#145 の保留お邪魔
+    // 干渉・沈水ルール) は成功した回転にだけ後段の効果が付くのと対で、
+    // 棄却された回転はアニメーション (描画側はセル集合の変化からのみ
+    // 検知する) も状態変化も生まない。
+    // なお通常フローでは沈水ルールとロックディレイが同時に効くことは
+    // ない: ディレイは接地後にのみ始動し、update は空中フェーズ中は
+    // 早期 return してタイマーを進めず、ハードドロップは空中タイマーを
+    // 0 にするため、接地中の回転で inAirPhase が true になることはない
+    // (保留お邪魔干渉は効く)。例外は復元時のみで、initWithState は空中
+    // タイマーを row <= SPAWN_ROW から、ロックディレイを接地判定から
+    // 独立に導出するため、スポーン行で接地した復元局面では両方が立ち
+    // うる。それでも update の早期 return でディレイは進まず、その回転
+    // に沈水ルールが効くのも妥当なため、実害はない。
+    if (
+      rotateFallingBlock(state, direction, {
+        inAirPhase: this.airPhaseRemainingMs > 0,
+      })
+    ) {
       this.refreshLockDelayAfterAction()
     }
   }
@@ -1547,7 +1601,7 @@ export class PlayerBoard extends Container {
       this.pendingGarbageIn.push(v)
     }
     // settle 中の到着でも残分が表示から消えないよう合算で同期する。
-    this.renderer?.setPendingGarbage(this.combinedPendingGarbage())
+    this.syncPendingGarbage()
   }
 
   /** PIXI の destroy をオーバーライドして state を解放する。 */
