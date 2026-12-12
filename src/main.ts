@@ -56,6 +56,7 @@ import {
 } from './game/problem'
 import {
   buildProblemUrl,
+  isShareableProblemSession,
   parseProblemFromSearch,
   sessionFromProblem,
   type ProblemSession,
@@ -265,12 +266,24 @@ async function bootstrap(): Promise<void> {
     p2: ProblemBuild
     session: ProblemSession
   } | null = null
-  /** 直近に構築した問題ビルドのピースソース (リスタート補充用)。 */
-  let latestProblemPieceSource: (() => GameState['nextBlocks'][number]) | null =
-    null
-  let latestVersusPieceSources: {
-    p1: (() => GameState['nextBlocks'][number]) | null
-    p2: (() => GameState['nextBlocks'][number]) | null
+  /**
+   * 直近に構築した問題ビルドの決定的ソース一式 (リスタート再バインド用)。
+   * 配布列だけでなくお邪魔 RNG も含む (Issue #169 レビュー MUST-1:
+   * リスタートで盤面のライブソースを再構築した問題へ張り替えるため)。
+   */
+  let latestProblemSources: {
+    pieceSource: () => GameState['nextBlocks'][number]
+    garbageRng: () => number
+  } | null = null
+  let latestVersusSources: {
+    p1: {
+      pieceSource: () => GameState['nextBlocks'][number]
+      garbageRng: () => number
+    }
+    p2: {
+      pieceSource: () => GameState['nextBlocks'][number]
+      garbageRng: () => number
+    }
   } | null = null
   /** 問題パネル (Issue #169 の DOM オーバーレイ)。 */
   let problemPanel: ProblemPanel | null = null
@@ -292,11 +305,15 @@ async function bootstrap(): Promise<void> {
   function clearProblemSession(): void {
     currentProblemSession = null
     lastProblemOutcome = null
+    latestProblemSources = null
+    latestVersusSources = null
     gameScene.setProblemGoal(null)
     gameScene.setSeededSources({})
+    gameScene.setRestartSourcesProvider(null)
     versusScene.setProblemGoal(null)
     versusScene.setGarbageEnabled(true)
     versusScene.setSeededSources({}, {})
+    versusScene.setRestartSourcesProvider(null)
   }
 
   /**
@@ -642,8 +659,12 @@ async function bootstrap(): Promise<void> {
       }
       startProblem(sessionFromProblem(problem))
     },
+    // 共有リンクで完全に表現できる (純シード) 問題のときだけリンクを
+    // 作る (Issue #169 レビュー SHOULD-5)。盤面 / 明示配布列つきの
+    // 問題はリンク化できないため null を返し、パネル側もボタンを隠す。
     getShareUrl: () =>
-      currentProblemSession !== null
+      currentProblemSession !== null &&
+      isShareableProblemSession(currentProblemSession)
         ? buildProblemUrl(window.location.href, currentProblemSession)
         : null,
     getSeed: () =>
@@ -695,6 +716,14 @@ async function bootstrap(): Promise<void> {
    * 戻るボタン / Esc でタイトルへ出る際の保存で共有する。
    */
   function persistSingleRunIfResumable(): void {
+    // 問題セッション中は通常セーブスロットへ書かない (Issue #169
+    // レビュー SHOULD-6)。問題ランは通常ランとして再開可能ではなく、
+    // 書いてしまうと通常セーブを上書きしたうえ、codec が seed / goal を
+    // 落とすため「つづきから」が問題局面を通常ランとして黙って再開
+    // してしまう。本関数は visibilitychange の自動セーブと
+    // exitGameToTitle の保存の共通経路なので、ここで止めれば全保存
+    // サイトが止まる。
+    if (currentProblemSession !== null) return
     const state = gameScene.getState()
     if (state !== null && isResumableStatus(state.status)) {
       saveGameState(state)
@@ -945,6 +974,12 @@ async function bootstrap(): Promise<void> {
     const state = pendingContinue
     pendingContinue = null
     titleScene.setContinueAvailable(false)
+    // 通常セーブの再開は通常開始と同じく問題セッションを持ち越さない
+    // (Issue #169 レビュー MUST-2)。startSingle を直接呼ぶ本経路は
+    // beginRun を経由しないため、ここで明示的にクリアしないと、同じ
+    // ブラウザセッションで先に遊んだ問題の目標・シード付きソースが
+    // 武装したまま通常ランが再開されてしまう。
+    clearProblemSession()
     startSingle(state)
   }
 
@@ -1033,13 +1068,20 @@ async function bootstrap(): Promise<void> {
     gameScene.setRestartSource({
       build: () => {
         // 問題開始 (Issue #169) では同じ問題を再構築してやり直す。
+        // 再構築したビルドのソース一式 (配布列 + お邪魔 RNG) を
+        // latestProblemSources へ差し替え、GameScene.restart が
+        // プロバイダ経由で盤面のライブソースを再バインドする
+        // (レビュー MUST-1)。
         if (problemStart !== null) {
           const reb = buildGameStateFromProblem(problemStart.session.problem)
           if (!reb.ok) {
             console.error('[amanuma] problem restart failed:', reb.error)
             return null
           }
-          latestProblemPieceSource = reb.value.pieceSource
+          latestProblemSources = {
+            pieceSource: reb.value.pieceSource,
+            garbageRng: reb.value.garbageRng,
+          }
           return reb.value.state
         }
         const r = buildStateFromCurrentPuzzle()
@@ -1079,13 +1121,16 @@ async function bootstrap(): Promise<void> {
       return
     }
     const build: ProblemBuild = built.value
-    latestProblemPieceSource = build.pieceSource
+    latestProblemSources = {
+      pieceSource: build.pieceSource,
+      garbageRng: build.garbageRng,
+    }
     gameScene.setProblemGoal(session.problem.goal)
     gameScene.setSeededSources({
       pieceSource: build.pieceSource,
       garbageRng: build.garbageRng,
     })
-    gameScene.setRestartPieceSourceProvider(() => latestProblemPieceSource)
+    gameScene.setRestartSourcesProvider(() => latestProblemSources)
     // 開始は既存経路 (onTitleAction → startSingle) に委ね、ビルド済みの
     // 問題 state は pendingProblemSingle 経由で startSingle が消費する
     // (開始元・遷移の集合を固定する Issue #146 の静的ガードに従う)。
@@ -1109,11 +1154,17 @@ async function bootstrap(): Promise<void> {
       { pieceSource: b1.value.pieceSource, garbageRng: b1.value.garbageRng },
       { pieceSource: b2.value.pieceSource, garbageRng: b2.value.garbageRng }
     )
-    latestVersusPieceSources = {
-      p1: b1.value.pieceSource,
-      p2: b2.value.pieceSource,
+    latestVersusSources = {
+      p1: {
+        pieceSource: b1.value.pieceSource,
+        garbageRng: b1.value.garbageRng,
+      },
+      p2: {
+        pieceSource: b2.value.pieceSource,
+        garbageRng: b2.value.garbageRng,
+      },
     }
-    versusScene.setRestartPieceSourceProvider(() => latestVersusPieceSources)
+    versusScene.setRestartSourcesProvider(() => latestVersusSources)
     // 開始は既存経路 (onTitleAction → startVersus) に委ね、ビルド済みの
     // 2 つの問題 state は pendingProblemVersus 経由で startVersus が
     // 消費する (シングル側と同じ理由、Issue #146 の静的ガード)。
@@ -1127,19 +1178,20 @@ async function bootstrap(): Promise<void> {
     // 盤面・配布列は同一)。通常開始は従来通り同一お題から 2 つ作る。
     const problemStart = pendingProblemVersus
     pendingProblemVersus = null
-    // 同一お題から 2 つの独立した state を作る。
-    const r1 = buildStateFromCurrentPuzzle()
-    const r2 = buildStateFromCurrentPuzzle()
-    const s1 = problemStart
-      ? problemStart.p1.state
-      : r1.ok
-        ? r1.state
-        : createInitialGameState()
-    const s2 = problemStart
-      ? problemStart.p2.state
-      : r2.ok
-        ? r2.state
-        : createInitialGameState()
+    // 同一お題から 2 つの独立した state を作る。問題開始ではビルド
+    // 済みの組を使うため、お題ビルドは作らない (Issue #169 レビュー
+    // NIT-9: 作って捨てる無駄を避ける)。
+    let s1: GameState
+    let s2: GameState
+    if (problemStart) {
+      s1 = problemStart.p1.state
+      s2 = problemStart.p2.state
+    } else {
+      const r1 = buildStateFromCurrentPuzzle()
+      const r2 = buildStateFromCurrentPuzzle()
+      s1 = r1.ok ? r1.state : createInitialGameState()
+      s2 = r2.ok ? r2.state : createInitialGameState()
+    }
     // どちらも fallingBlock 未設定なら Next で補充。
     // should#3 / immutable 規約の例外: s1/s2 は buildGameStateFromPuzzle か
     // createInitialGameState がここで新規生成した別オブジェクトなので、破壊的 mutate
@@ -1168,14 +1220,20 @@ async function bootstrap(): Promise<void> {
       // 差し替える (VersusScene.restart は build 完了後にプロバイダを
       // 引くため、この順序で正しく伝わる)。
       const problem = problemStart.session.problem
-      const pendingSources: (() => GameState['nextBlocks'][number])[] = []
+      const pendingSources: {
+        pieceSource: () => GameState['nextBlocks'][number]
+        garbageRng: () => number
+      }[] = []
       versusScene.setRestartSource(
         createVersusRestartSource(() => {
           const r = buildGameStateFromProblem(problem)
           if (!r.ok) return r
-          pendingSources.push(r.value.pieceSource)
+          pendingSources.push({
+            pieceSource: r.value.pieceSource,
+            garbageRng: r.value.garbageRng,
+          })
           if (pendingSources.length === 2) {
-            latestVersusPieceSources = {
+            latestVersusSources = {
               p1: pendingSources[0],
               p2: pendingSources[1],
             }

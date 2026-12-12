@@ -920,4 +920,70 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     )
     expect(startVersus).toContain('buildGameStateFromProblem(problem)')
   })
+
+  it('P169-MN-08 [S]: resumePendingContinue は startSingle の前に clearProblemSession を呼ぶ (レビュー MUST-2)', () => {
+    const resume = functionBody(
+      mainSource,
+      'function resumePendingContinue(): void'
+    )
+    // beginRun を経由しない再開経路でも、通常開始と同じく問題
+    // セッション (目標 + シード付きソース) をクリアしてから再開する。
+    expect(resume).toContain('clearProblemSession()')
+    expect(resume.indexOf('clearProblemSession()')).toBeLessThan(
+      resume.indexOf('startSingle(state)')
+    )
+  })
+
+  it('P169-MN-09 [S]: シングルの全保存サイトは currentProblemSession ガード付きの persistSingleRunIfResumable を通る (レビュー SHOULD-6)', () => {
+    const persist = functionBody(
+      mainSource,
+      'function persistSingleRunIfResumable(): void'
+    )
+    // 問題セッション中は通常セーブスロットへ書かない。ガードは
+    // saveGameState より前にあり、早期 return する。
+    expect(persist).toContain('if (currentProblemSession !== null) return')
+    expect(persist.indexOf('if (currentProblemSession !== null) return')).toBeLessThan(
+      persist.indexOf('saveGameState(state)')
+    )
+    // 保存の呼び出しは共通経路への 2 箇所 (visibilitychange の自動
+    // セーブと exitGameToTitle) + 定義自身の 1 箇所だけであり、
+    // 呼び出しはどちらも上のガードを通る。
+    expect(mainCode.match(/persistSingleRunIfResumable\(\)/g)).toHaveLength(3)
+    const exit = functionBody(
+      mainSource,
+      'function exitGameToTitle(): void'
+    )
+    expect(exit).toContain('persistSingleRunIfResumable()')
+    // saveGameState の直接呼び出しは persistSingleRunIfResumable 内の
+    // 1 箇所だけ (問題セッションを素通りする保存経路は無い)。
+    expect(mainCode.match(/saveGameState\(/g)).toHaveLength(1)
+  })
+
+  it('P169-MN-10 [S]: パネルの getShareUrl は isShareableProblemSession を通ったセッションだけリンク化する (レビュー SHOULD-5)', () => {
+    const getShareAt = mainSource.indexOf('getShareUrl: () =>')
+    expect(getShareAt).toBeGreaterThanOrEqual(0)
+    const getShareBody = mainSource.slice(getShareAt, getShareAt + 300)
+    expect(getShareBody).toContain(
+      'isShareableProblemSession(currentProblemSession)'
+    )
+    expect(getShareBody).toContain(
+      'buildProblemUrl(window.location.href, currentProblemSession)'
+    )
+  })
+
+  it('P169-MN-11 [S]: startVersus は問題開始時に使い捨てのお題ビルドを作らない (レビュー NIT-9)', () => {
+    const startVersus = functionBody(
+      mainSource,
+      'function startVersus(): void'
+    )
+    const ifAt = startVersus.indexOf('if (problemStart) {')
+    expect(ifAt).toBeGreaterThanOrEqual(0)
+    const problemBranch = braceMatch(
+      startVersus,
+      startVersus.indexOf('{', ifAt)
+    )
+    expect(problemBranch).toContain('s1 = problemStart.p1.state')
+    expect(problemBranch).toContain('s2 = problemStart.p2.state')
+    expect(problemBranch).not.toContain('buildStateFromCurrentPuzzle')
+  })
 })
