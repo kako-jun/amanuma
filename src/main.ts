@@ -36,7 +36,7 @@ import {
   buildGameStateFromPuzzle,
   listPuzzles,
 } from './data/loadPuzzle'
-import { chooseStartingPuzzle, isTimeAttack } from './game/mode'
+import { chooseStartingPuzzle, gameModeOf, isTimeAttack } from './game/mode'
 import type { PuzzleDefinition } from './types/Puzzle'
 import {
   readGameStateFromUrl,
@@ -222,7 +222,7 @@ async function bootstrap(): Promise<void> {
    * リスタートでは同じ盤面を同じ設定で再構築する (R キーの意味を
    * 「同じランをやり直す」に保つ)。
    */
-  let runSelection: RunSelection = { mode: 'puzzle', difficulty: 'easy' }
+  let runSelection: RunSelection = { mode: 'timeAttack', difficulty: 'easy' }
   let runPuzzle: PuzzleDefinition | null = null
 
   /**
@@ -307,7 +307,7 @@ async function bootstrap(): Promise<void> {
     const state = gameScene.getState()
     // タイムアタックでトップアウトした場合は経過時間も併せて出す
     // (ResultScene は elapsedMs を優先表示する)。
-    if (state?.mode === 'timeAttack') {
+    if (state && isTimeAttack(state)) {
       showResult({ kind: 'gameover', elapsedMs: state.elapsedMs ?? 0 })
     } else {
       showResult({ kind: 'gameover', score: state?.score })
@@ -341,7 +341,7 @@ async function bootstrap(): Promise<void> {
           showResult({ kind: 'lose' })
         }
       },
-      // タイムアタック対戦 (Issue #108): 勝者の経過時間を表示する。
+      // タイムアタック対戦 (Issue #148): 勝者の経過時間を表示する。
       onP1TimeAttackWin: () =>
         showResult({
           kind: 'win',
@@ -804,7 +804,10 @@ async function bootstrap(): Promise<void> {
     // (開始盤面は復元元が不明なため現在のお題にフォールバック)。
     if (restoreState) {
       runSelection = {
-        mode: restoreState.mode ?? 'puzzle',
+        // Issue #148: 復元 state のモードは gameModeOf で正規化する
+        // (未指定は timeAttack。旧 'puzzle' セーブは codec の読み込み時に
+        // timeAttack へ移行済みのため、ここでも同じ結果になる)。
+        mode: gameModeOf(restoreState),
         difficulty: restoreState.difficulty ?? 'easy',
       }
     }

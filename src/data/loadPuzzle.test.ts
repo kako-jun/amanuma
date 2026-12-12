@@ -835,13 +835,53 @@ describe('buildGameStateFromPuzzle のラン設定 (Issue #108)', () => {
     }
   })
 
-  it('R2: ラン設定を省略すると既定値 (puzzle / easy) になる', () => {
+  it('DEF-04 (旧 R2): ラン設定を省略すると既定値 (timeAttack / easy / elapsedMs 0) になる', () => {
     const r = buildGameStateFromPuzzle(makePuzzle())
     expect(r.ok).toBe(true)
     if (r.ok) {
-      expect(r.state.mode).toBe('puzzle')
+      expect(r.state.mode).toBe('timeAttack')
       expect(r.state.difficulty).toBe('easy')
       expect(r.state.elapsedMs).toBe(0)
+    }
+  })
+
+  it('DIFF-04: mode / difficulty を渡すとそのまま載り、elapsedMs は 0', () => {
+    const r = buildGameStateFromPuzzle(makePuzzle(), {
+      mode: 'scoreAttack',
+      difficulty: 'hard',
+    })
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.state.mode).toBe('scoreAttack')
+      expect(r.state.difficulty).toBe('hard')
+      expect(r.state.elapsedMs).toBe(0)
+    }
+  })
+
+  it('DIFF-02: chooseStartingPuzzle は両モードで難易度を尊重し、同難易度では構築盤面がモード間で一致する', () => {
+    const puzzles = listPuzzles()
+    for (const difficulty of ['easy', 'normal', 'hard'] as const) {
+      for (const versus of [false, true]) {
+        const picked = chooseStartingPuzzle(puzzles, difficulty, versus, () => 0)
+        expect(picked).not.toBeNull()
+        if (!picked) continue
+        expect(picked.difficulty).toBe(difficulty)
+        // 同じお題・同じ難易度なら、モードを変えても開始盤面と
+        // Next は同一 (難易度効果は開始盤面プールのみ、モード直交)。
+        const ta = buildGameStateFromPuzzle(picked, {
+          mode: 'timeAttack',
+          difficulty,
+        })
+        const sa = buildGameStateFromPuzzle(picked, {
+          mode: 'scoreAttack',
+          difficulty,
+        })
+        expect(ta.ok && sa.ok).toBe(true)
+        if (ta.ok && sa.ok) {
+          expect(sa.state.board).toEqual(ta.state.board)
+          expect(sa.state.nextBlocks).toEqual(ta.state.nextBlocks)
+        }
+      }
     }
   })
 
@@ -934,12 +974,15 @@ describe('buildGameStateFromPuzzle のラン設定 (Issue #108)', () => {
     })
     expect(legacyRebuilt.ok).toBe(true)
     if (!legacyRebuilt.ok) return
-    expect(legacyRebuilt.state.mode).toBe('puzzle')
+    expect(legacyRebuilt.state.mode).toBe('timeAttack')
     expect(legacyRebuilt.state.difficulty).toBe('easy')
+    // DEF-05: 旧形式の復元でもスコア・経過時間はリセットされる。
+    expect(legacyRebuilt.state.score).toBe(0)
+    expect(legacyRebuilt.state.elapsedMs).toBe(0)
   })
 
-  it('R3: モードを変えても開始盤面は同じお題のまま (直交性)', () => {
-    const a = buildGameStateFromPuzzle(makePuzzle(), { mode: 'puzzle' })
+  it('R3 (改訂): モードを変えても開始盤面は同じお題のまま (直交性)', () => {
+    const a = buildGameStateFromPuzzle(makePuzzle(), { mode: 'timeAttack' })
     const b = buildGameStateFromPuzzle(makePuzzle(), {
       mode: 'scoreAttack',
       difficulty: 'normal',

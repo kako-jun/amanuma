@@ -16,6 +16,7 @@
 > Issue #56 で `src/persistence/` (GameState シリアライズ/復元 codec + localStorage/URL アダプタ) を追加し、URL クエリ `?state=` とセーブデータからの任意局面復元・タブ非表示時の自動セーブを導入した。復元・自動セーブの対象は再開可能な status (`playing` / `paused`) のみで、終端状態 (`cleared` / `gameover`) は純粋述語 `isResumableStatus` / `pickResumableState` で弾く (復元すると操作不能に固まるため)。URL `?state=` 由来の候補を採用した後は `history.replaceState` で param を除去し、以降は localStorage を正本にする (採用時の扱いは Issue #133 でも維持。下記参照)。
 > Issue #133 で起動時の自動復元を廃止した: 起動・リロードは復元候補の有無にかかわらず必ずタイトル画面に着地し、候補は自動開始せずタイトル画面の「つづきから」候補として保持するだけにした。起動プランの決定は純粋関数 `planBootRestore` (`src/persistence/bootPlan.ts`) が担い、再開は「つづきから」の明示的な選択時に既存の `startSingle(state)` 経路でのみ行う。詳細は下記「起動プランと『つづきから』(Issue #133)」参照。
 > Issue #109 でスコア表示を右上の plain text (Inter) から生成アートワークのニキシー管表示 (`src/scenes/NixieScoreDisplay.ts`) へ置き換え、対戦にも表示した。表示の純粋ロジックは `src/game/scoreDisplay.ts`、読み込みは `src/assets/nixie.ts` (プレート / エフェクトと同じ装飾レイヤー契約)。詳細は下記「スコア表示 (Issue #109)」参照。
+> Issue #148 でゲームモードを 3 種から 2 種 (タイムアタック / スコアアタック) に整理した: タイムアタックはお題のゲームそのものになり、旧「お題」モードと「777 成立でラン終了」は廃止した。詳細は下記「ゲームモード (Issue #108 / #148)」参照。
 
 ## 技術スタック
 
@@ -65,7 +66,7 @@ src/
 ├── game/
 │   ├── board.ts            # 着地計算 / ブロック固定 / 消去判定 / 重力 / 7 個数集計 / 横移動衝突判定
 │   ├── ChainRunner.ts      # 着水後の消去・重力・再判定を Promise チェーンで実行 (onClear フック、加点式 scoreGainForClear の唯一の定義)
-│   ├── mode.ts             # ゲームモード/難易度の純粋ロジック: 777 判定・経過時間・開始盤面選択 (Issue #108)
+│   ├── mode.ts             # ゲームモード/難易度の純粋ロジック: タイムアタックのクリア判定・経過時間・開始盤面選択 (Issue #108 / #148)
 │   ├── scoreDisplay.ts     # ニキシー管表示の純粋ロジック (数字 / 経過時間の整形、差分の表示窓、ユニット寸法。scoreGainForClear を再エクスポート, Issue #109)
 │   ├── randomBlocks.ts     # 1〜7 のブロック生成 (7 は 2%、1〜6 は残り 98% を等分)
 │   ├── piece.ts            # ピースモデル (形・出現率・生成・回転・落下セル列挙) (Issue #110)
@@ -186,18 +187,26 @@ Issue #56 では起動時に復元候補があれば即座にシングルプレ�
 
 `listPuzzles()` (全件) は従来通りで、`PuzzleRotation` は任意のお題リストを受け取れるため、絞り込んだリストをそのままローテーションに渡せる。難易度・用途による選択 UI は Issue #108 で実装した (下記「ゲームモード (Issue #108)」参照)。`PuzzleRotation` は復元時などのフォールバックとして残る。
 
-### ゲームモード (Issue #108)
+### ゲームモード (Issue #108 / #148)
 
-モード / シングル・対戦 / 難易度を直交する 3 軸として追加した (#125 の選択 UI 配線を本 Issue に統合)。
+モード / シングル・対戦 / 難易度を直交する 3 軸として追加した (#125 の選択 UI 配線を本 Issue に統合)。Issue #148 でモードを 3 種から 2 種に整理した (設計判断は本節末尾の「Issue #148 の設計判断」参照)。
 
-- **ラン設定の保持場所**: `GameState` の任意フィールド `mode` (`'puzzle' | 'timeAttack' | 'scoreAttack'`) / `difficulty` (`'easy' | 'normal' | 'hard'`) / `elapsedMs` (number)。いずれもプリミティブのみで、GameState の直列化可能性を保つ。定義データ (`PuzzleDefinition`) には可変のラン設定を入れない。未指定の旧 state は純粋関数 `gameModeOf` / `gameDifficultyOf` (`src/game/mode.ts`) が既定値 (`puzzle` / `easy`) に正規化する。codec (`gameStateCodec`) は 3 フィールドを任意項目として検証し、不正値なら全体を棄却する (#108 自体は形式バージョンを上げず任意フィールドとして追加した — 現行の v3 形式 (Issue #110) にもそのまま相乗りし、v2 セーブのラン設定も移行読み込みで保持される。追加項目のみの非破壊変更という点は、はみ出し系フィールドと同じ。ただし明示的な null の扱いは異なり、はみ出し系フィールド (`overflowCells` / 旧 `overflowBlock`) は null を「無し」として受け入れるのに対し、ラン設定 3 フィールドは null を不正値として全体を棄却する)。
-- **純粋ロジックは `src/game/mode.ts`**: 777 判定 `is777Clear(state, positions)` (消去前の盤面 + `findClearablePositions` の消去位置集合に対して、7 の 3 つ以上の連続が消去に含まれるかを判定。はみ出しは自列 row -1 として縦連続に参加)、経過時間 `advanceElapsedMs` / `formatElapsedMs`、開始盤面選択 `chooseStartingPuzzle(puzzles, difficulty, versus, rng)` (難易度 × 用途の一致プール → 難易度のみ一致 → 全件のフォールバック付き、RNG 注入可能)。いずれも PixiJS / DOM / Math.random / Date.now 非依存で境界値テストを持つ。
-- **777 達成終了の配線**: `ChainRunner.runChain` に `shouldStopAfterStep` フックを追加し、達成したステップの消去・重力解決が終わった時点で連鎖を打ち切る。`PlayerBoard` は `onClear` (clearCells 直前 = 消去前の盤面が読める時点) で `is777Clear` を評価してフラグを立て、連鎖シーケンス継続側が お邪魔 settle・水面判定・次スポーンより前に `status = 'cleared'` を確定して `onTimeAttackComplete` を発火する (達成は水面ルールより優先)。お邪魔由来の連鎖で成立した場合も、settle 後の同じチェックで終了する。
-- **経過時間**: `PlayerBoard.update` が `status === 'playing'` の間だけ `advanceElapsedMs` で `state.elapsedMs` を進める (ポーズ・終端では止まる)。シングルの右上表示は `GameScene` がタイムアタック時に表示器を `time` モードへ切り替え、`state.elapsedMs` を `MM:SS` (1 時間以上は `H:MM:SS`) で表示する (`TIME:` 接頭辞やミリ秒は付けない。ミリ秒精度の `TIME: M:SS.mmm` 表示は ResultScene のリザルト表示のみ)。
+- **ラン設定の保持場所**: `GameState` の任意フィールド `mode` (`'timeAttack' | 'scoreAttack'`、Issue #148 で `'puzzle'` を廃止) / `difficulty` (`'easy' | 'normal' | 'hard'`) / `elapsedMs` (number)。いずれもプリミティブのみで、GameState の直列化可能性を保つ。定義データ (`PuzzleDefinition`) には可変のラン設定を入れない。未指定の旧 state は純粋関数 `gameModeOf` / `gameDifficultyOf` (`src/game/mode.ts`) が既定値 (`timeAttack` / `easy`、Issue #148 で既定モードを変更) に正規化する。codec (`gameStateCodec`) は 3 フィールドを任意項目として検証し、不正値なら全体を棄却する (#108 自体は形式バージョンを上げず任意フィールドとして追加した — 現行の v3 形式 (Issue #110) にもそのまま相乗りし、v2 セーブのラン設定も移行読み込みで保持される。追加項目のみの非破壊変更という点は、はみ出し系フィールドと同じ。ただし明示的な null の扱いは異なり、はみ出し系フィールド (`overflowCells` / 旧 `overflowBlock`) は null を「無し」として受け入れるのに対し、ラン設定 3 フィールドは null を不正値として全体を棄却する)。Issue #148 の codec 移行 (旧 `'puzzle'` の読み替え) は下記「Issue #148 の設計判断」参照。
+- **純粋ロジックは `src/game/mode.ts`**: タイムアタックのクリア判定 `isTimeAttackCleared(state)` (盤面セル + はみ出しセルの 7 の個数 `countSevens` が 0 ならクリア。スコアアタックでは常に false)、経過時間 `advanceElapsedMs` / `formatElapsedMs`、開始盤面選択 `chooseStartingPuzzle(puzzles, difficulty, versus, rng)` (難易度 × 用途の一致プール → 難易度のみ一致 → 全件のフォールバック付き、RNG 注入可能)。いずれも PixiJS / DOM / Math.random / Date.now 非依存で境界値テストを持つ。
+- **クリア判定の配線 (Issue #148)**: `PlayerBoard` は連鎖解決後とお邪魔 settle 後の 2 か所で `isTimeAttackCleared` を判定し、クリアなら水面判定・次スポーンより前に `status = 'cleared'` を確定して `onTimeAttackComplete` を発火する (クリアは水面ルールより優先)。Issue #83 以前に存在したクリア判定と同じ方式・優先順位を、タイムアタックに限定して復活させたものである。あわせて空振り防止のゲートがある: `PlayerBoard` はトリガーとなったピースが固定される前の時点の `countSevens` を保持し、1 個以上あった場合にだけ終了時の 0 を「最後の 7 が消えた」クリアとして扱う (7 が最初から無い盤面では即クリアにならない。固定後に取ると固定したピース自身の 7 がゲートを武装させてしまう)。Issue #108 の 777 終了配線 (`ChainRunner.runChain` の `shouldStopAfterStep` フックと `is777Clear`) は撤去した。
+- **経過時間**: `PlayerBoard.update` が `status === 'playing'` の間だけ `advanceElapsedMs` で `state.elapsedMs` を進める (ポーズ・終端では止まる)。シングルの右上表示は両モードとも表示器の `full` モード (スコア + 差分 + 経過時間) で、`state.elapsedMs` は経過時間行の駆動に使う (Issue #148 で `time` モードへの切替を廃止。詳細は下記「スコア表示 (Issue #109)」参照。ミリ秒精度の `TIME: M:SS.mmm` 表示は ResultScene のリザルト表示のみ)。
 - **対戦**: `VersusScene` は各盤面の `onTimeAttackComplete` を先着確定 (`settled`、Issue #60 の不変条件と同じ逐次発火の前提) で勝敗に変換し、専用コールバック `onP1TimeAttackWin` / `onP2TimeAttackWin` (未指定なら通常の勝ちコールバック) を発火する。スコアアタック対戦は新経路を使わず、従来通り相手の gameover のみで決まる。
-- **タイトル選択段**: `TitleScene` は 2 段構成になった。メイン段 (シングル / 対戦 / 設定 / 終了) でシングル / 対戦を選ぶと選択段 (モード循環行 / 難易度循環行 / はじめる / もどる) へ進む。両段とも素テキスト 4 行で、行配置は従来の `titleLayout` の寸法をそのまま使う (レイアウト寸法は不変)。開始は `onStartGame(kind, selection)` で `main.ts` へ通知される。Issue #133 以降は、再開可能なセーブがあるときだけメイン段の先頭 (「シングル」の 1 行上) に「つづきから」行が同じ素テキスト行として加わる (選択段では出ない。詳細は上記「起動プランと『つづきから』(Issue #133)」参照)。
+- **タイトル選択段**: `TitleScene` は 2 段構成になった。メイン段 (シングル / 対戦 / 設定 / 終了) でシングル / 対戦を選ぶと選択段 (モード循環行 / 難易度循環行 / はじめる / もどる) へ進む。モード循環行は Issue #148 で タイムアタック → スコアアタック の 2 択循環になり、既定は タイムアタック / やさしい。両段とも素テキスト 4 行で、行配置は従来の `titleLayout` の寸法をそのまま使う (レイアウト寸法は不変)。開始は `onStartGame(kind, selection)` で `main.ts` へ通知される。Issue #133 以降は、再開可能なセーブがあるときだけメイン段の先頭 (「シングル」の 1 行上) に「つづきから」行が同じ素テキスト行として加わる (選択段では出ない。詳細は上記「起動プランと『つづきから』(Issue #133)」参照)。
 - **開始とリスタート**: `main.ts` は `runSelection` (モード + 難易度) と `runPuzzle` (開始時に `chooseStartingPuzzle` で選んだお題) を保持し、`buildGameStateFromPuzzle(puzzle, { mode, difficulty })` で state を構築する。リスタート (R / リザルトの「もう一度」) は同じお題・同じ設定で再構築するため、選択したモード/難易度が維持される。「つづきから」で再開する場合 (Issue #133、旧来の復元起動) は state 自身のラン設定を引き継ぐ。
-- **リザルト**: `ResultScene` に kind `'timeAttack'` (見出し「777達成!」) と `elapsedMs` オプションを追加した。`elapsedMs` がある場合はスコア行の位置に `TIME:` を優先表示する。モード別の表示分岐は rules.md「リザルト表示」参照。
+- **リザルト**: `ResultScene` に kind `'timeAttack'` (見出しは Issue #148 で「777達成!」から「クリア!」へ変更) と `elapsedMs` オプションを追加した。`elapsedMs` がある場合はスコア行の位置に `TIME:` を優先表示する。モード別の表示分岐は rules.md「リザルト表示」参照。
+
+#### Issue #148 の設計判断
+
+- **2 モードへの整理**: Issue #108 の 3 モード (お題 / タイムアタック / スコアアタック) のうち「お題」と「タイムアタック」は実質同じゲームだった (お題 = 目標の 7 が積まれた盤面で時間を競う遊び) ため、オーナー判断 (2026-12-12) で統合した。残る 2 モードは **タイムアタック = お題のゲームそのもの** (シングルはクリアタイムが結果、対戦は先着クリアが勝ち) と **スコアアタック = エンドレス** (ターゲットなし、水面ルールのトップアウトまでスコアを競う) で、難易度は両モードに直交する軸として残る。タイトルの既定は タイムアタック / やさしい。
+- **777 終了の廃止**: Issue #108 の「777 を初めて成立させた時点でラン終了」は廃止した。7 が 3 つ以上連続する特別消去そのものは通常のゲーム内メカニクスとして残り、ランを終わらせるのは盤面の 7 の全消し (クリア) のみである。
+- **クリア勝ち経路の復活とゲート**: Issue #83 で撤去した「ターゲット 7 全消しで `cleared`」の判定方式・優先順位 (連鎖解決後 → お邪魔 settle 後、水面ルールより優先) をタイムアタック限定で復活させた。ただし無条件の復活ではなく、トリガーとなったピースが固定される前の時点で 7 が残っていた場合に限る空振り防止ゲートを付けた (お題として成立していない局面で、7 が最初から無いことをもって即クリアにしないため)。
+- **codec の decode 移行**: セーブ形式のバージョンは v3 のまま上げない。旧 `'puzzle'` セーブは検証では受理し、復元時に `'timeAttack'` へ読み替える (追加・読み替えのみの非破壊変更)。#133 の「つづきから」候補も同じ codec を通るため、旧 puzzle セーブはタイムアタックとして再開される。それ以外の不正なモード値は従来通り全体を棄却する。
+- **ニキシー表示の full 統一**: Issue #109 と #108 の連携 (タイムアタック時は表示器を経過時間のみの `time` モードへ切り替える) を見直し、シングルの表示器は両モードとも `full` (スコア + 差分 + 経過時間) に統一した。タイムアタックもスコアが付くお題ゲームになったため、プレイ中にスコアが見えないのは不自然という判断で、クリアタイムはリザルトで表示する。時刻の駆動は表示レイアウトと独立に維持する: タイムアタックでは従来通り `state.elapsedMs` が正典で表示器はそれに同期し (復元したランは保存時点から時計が再開する)、内部時計は進めない。
 
 ### ローテーション
 
@@ -320,7 +329,8 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 3. `findLandingRow(state)` で着地 row (アンカー行) を取得し、アンカー行 (`fallingBlock.row`) がそれ以上なら着地と判定。満杯列では着地 row は負になり得る (はみ出し着地)。
 4. 着地時は即固定せず、ロックディレイ (Issue #141、下記「ロックディレイと回転アニメーション」参照) が始まる: 着地音・着地演出はこの着地の瞬間に発火し、タイマー (`LOCK_DELAY_MS` = 500ms) が尽きてから row をスナップして `lockFallingBlock(state)` → `runChain()` を起動 (`isChaining = true`) する従来の固定パスへ進む。Issue #143 以降、`lockFallingBlock` は固定したセルの位置一覧を返し、`PlayerBoard.runBoardChain` が `runChain` の前に `settleAfterLock` (50ms ごとに 1 セル、`applyLockedCellsGravityStep`) でそのセルだけを落とし切る: ピースの連結はロックの瞬間に解け、接地していないセルはセル単位で落ちてから初めて消去判定に参加する。対象はロックしたセルだけに限定し、既存セルに対する判定 → 消去 → 重力の順序 (`runChain` の契約) は変えない。
 5. `runChain` が解決したら:
-   - 水面ルール (Issue #71): はみ出しセル (`state.overflowCells`) が 1 つでも残っていれば `state.status = 'gameover'`。合計 7 の消去は得点のみで、ターゲット 7 全消しでは終了しない (Issue #83 でスコア制に是正し、`cleared` 遷移は撤去)。
+   - タイムアタックのクリア判定 (Issue #148): 連鎖解決後 (とお邪魔 settle 後) に盤面の 7 が 0 なら `state.status = 'cleared'` で終了する (水面ルールより優先。トリガーとなったピースの固定前の時点で 7 が無かった場合は空振りクリアにしない。詳細は上記「ゲームモード (Issue #108 / #148)」参照)。スコアアタックではこの判定は行わず、合計 7 の消去は得点のみである (Issue #83 のスコア制)。
+   - 水面ルール (Issue #71): はみ出しセル (`state.overflowCells`) が 1 つでも残っていれば `state.status = 'gameover'`。
    - どちらでもなければ `spawnNextBlock(state)` (`src/game/spawn.ts`) でスポーンする: Next キュー `state.nextBlocks` (常に 2 個、`NEXT_QUEUE_LENGTH = 2`。[0] = 次に落ちるピース、[1] = その次) の先頭ピースを新しい `fallingBlock` にセットし、キューを 1 つ進めて末尾を `generatePiece()` で補充する。スポーンは空中へ常に行うため、スポーン不能による `gameover` は無い。
 6. `isChaining = false` に戻して通常ループに復帰。
 
@@ -364,8 +374,9 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 - **3 つの表示**: 合計スコア (大きい管、6 桁 0 埋め。桁を超えたら切り捨てず管を増やす)、差分 (最新の消去・連鎖の加点を `+N` で小さい管に出す)、経過時間 (小さい管、`MM:SS`、1 時間以上は `H:MM:SS`)。整形・差分の表示窓・ユニット寸法はすべて `src/game/scoreDisplay.ts` の純粋関数で、時刻は引数注入のためテストで全挙動を固定できる。
 - **差分の表示窓**: 加点から 3 秒間 (`DELTA_VISIBLE_MS`) 表示し、窓の内側で次の加点が来たら合算して窓をその時点から張り直す (連鎖の各段が個別に点滅せず、連鎖全体の加点として読める)。入り際 120ms でフェードイン、末尾 600ms でフェードアウトする。加点の値は `scoreGainForClear` (上記「消去・連鎖ロジック」参照) で実加点と一本化している。
-- **経過時間の時計**: 開始点は `GameScene.initWithState` / `VersusScene.initWithStates` で、リスタート (再初期化) で 0 に戻る。タイムアタック以外では復元した局面でも表示器の内部時計は 0 から始まる (時刻はシーン層のランタイム状態として持ち、表示に使う経過時間は `GameState` には依存しない)。例外はタイムアタック (Issue #108): `GameState.elapsedMs` が正典であり、表示器は `setElapsedMs` でその値に同期されるため、復元したランは保存時点の経過時間から表示される (対戦の共有表示は両盤面の `elapsedMs` の最大値に同期する)。進むのはプレイ中 (`status === 'playing'`、対戦は勝敗が未確定 (`!settled`) でどちらか一方が playing) のフレーム時間だけであり、ポーズ中は止まる。差分のフェード判定用の内部時計は常時進む。
-- **配置**: シングルは盤面上端より上の帯に吊るし、帯に収まるフィットスケール (`layout.ts` の `scoreDisplayFitScale`、`min(1, 帯 / 自然高さ)`: 横長 ≈0.929、縦持ち 1.0) を掛ける。対戦はモードを分ける: 各プレイヤー用は `score` モード (スコア + 差分のみ) を 0.62 倍 (`VERSUS_NIXIE_SCALE`) で自盤面の真上に右寄せし、台座下端にプレイヤー色のアクセント帯 (P1 `#10b981` / P2 `#f59e0b`) を引く。対戦のコンパクトユニットでもスコアが 7 桁になると行は右端アンカーのまま左へ伸び、台座の左端から ≈14px はみ出す (ユニット幅は変わらない。full ユニットで公認されたのと同じ成長方向)。経過時間は `time` モードの共有ユニット 1 つを 0.8 倍 (`VERSUS_NIXIE_TIME_SCALE`) で上端中央に置く (配置は純粋関数 `versusNixieLayout`)。
+- **経過時間の時計**: 開始点は `GameScene.initWithState` / `VersusScene.initWithStates` で、リスタート (再初期化) で 0 に戻る。スコアアタックでは復元した局面でも表示器の内部時計は 0 から始まる (時刻はシーン層のランタイム状態として持ち、表示に使う経過時間は `GameState` には依存しない)。例外はタイムアタック (Issue #108、Issue #148 でも維持): `GameState.elapsedMs` が正典であり、表示器は `setElapsedMs` でその値に同期されるため、復元したランは保存時点の経過時間から表示される (対戦の共有表示は両盤面の `elapsedMs` の最大値に同期する)。進むのはプレイ中 (`status === 'playing'`、対戦は勝敗が未確定 (`!settled`) でどちらか一方が playing) のフレーム時間だけであり、ポーズ中は止まる。差分のフェード判定用の内部時計は常時進む。
+- **表示レイアウトとゲームモードの分離 (Issue #148)**: シングルの表示器はゲームモードによらず常に `full` (スコア + 差分 + 経過時間) である。Issue #108 ではタイムアタック時に `time` モード (経過時間のみ) へ切り替えていたが、タイムアタックがスコアも付くお題ゲームそのものになったため廃止した (表示器の生成時から `full` 固定で、載せ替えは無い)。上記の時刻駆動 (タイムアタックは `state.elapsedMs` 同期、内部時計は進めない) は表示レイアウトとは独立に維持する。
+- **配置**: シングルは盤面上端より上の帯に吊るし、帯に収まるフィットスケール (`layout.ts` の `scoreDisplayFitScale`、`min(1, 帯 / 自然高さ)`: 横長 ≈0.929、縦持ち 1.0) を掛ける。対戦は表示器のモードを分ける: 各プレイヤー用は `score` モード (スコア + 差分のみ) を 0.62 倍 (`VERSUS_NIXIE_SCALE`) で自盤面の真上に右寄せし、台座下端にプレイヤー色のアクセント帯 (P1 `#10b981` / P2 `#f59e0b`) を引く。対戦のコンパクトユニットでもスコアが 7 桁になると行は右端アンカーのまま左へ伸び、台座の左端から ≈14px はみ出す (ユニット幅は変わらない。full ユニットで公認されたのと同じ成長方向)。経過時間は `time` モードの共有ユニット 1 つを 0.8 倍 (`VERSUS_NIXIE_TIME_SCALE`) で上端中央に置く (配置は純粋関数 `versusNixieLayout`)。
 
 ### 空中フェーズ (Issue #71)
 
@@ -854,7 +865,7 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 | `block-splash`   | `PlayerBoard` の着水処理 (水面通過時、`onEnterWater` と同じラッチでピースごとに 1 回。ハードドロップ経路も同じ、復元直後の水中ブロックでは鳴らない)。WebAudio 合成 (Issue #131) |
 | `block-clear`    | `runChain` の `onClear` (連鎖各段の消去音)。WebAudio 合成 (Issue #106) |
 | `chain-up`       | 2 連鎖目以降に `block-clear` と重ねて発火                        |
-| `puzzle-cleared` | 対戦 win 時 (Issue #83 以降は cleared 遷移自体が無い)                  |
+| `puzzle-cleared` | 対戦 win 時 / タイムアタックのクリア確定時 (`PlayerBoard`、Issue #148 で cleared 遷移が復活) |
 | `game-over`      | `state.status = 'gameover'` 遷移時 / 対戦 lose 時                |
 | `ui-select`      | タイトル / リザルトのボタン操作 + キーボード confirm/cancel など |
 
