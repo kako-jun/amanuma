@@ -357,21 +357,23 @@ describe('initFooterMeta とフッター表示の回帰合成', () => {
   })
 })
 
+// フッター配置の静的ガード (T112 / T202) 共通の読み込みとヘルパー。
+// jsdom 環境では import.meta.url が file スキームにならないため、
+// リポジトリルート (npm test の実行ディレクトリ) から相対で読む。
+// 対象は src/lib/ から見て ../index.css と ../../index.html。
+const css = readFileSync('src/index.css', 'utf8')
+const html = readFileSync('index.html', 'utf8')
+const layoutTs = readFileSync('src/scenes/layout.ts', 'utf8')
+
+function cssBlock(selector: string): string {
+  const start = css.indexOf(`${selector} {`)
+  expect(start, `selector not found: ${selector}`).toBeGreaterThanOrEqual(0)
+  const open = css.indexOf('{', start)
+  const close = css.indexOf('}', open)
+  return css.slice(open, close + 1)
+}
+
 describe('フッター配置の静的ガード (T112, Issue #112)', () => {
-  // jsdom 環境では import.meta.url が file スキームにならないため、
-  // リポジトリルート (npm test の実行ディレクトリ) から相対で読む。
-  // 対象は src/lib/ から見て ../index.css と ../../index.html。
-  const css = readFileSync('src/index.css', 'utf8')
-  const html = readFileSync('index.html', 'utf8')
-
-  function cssBlock(selector: string): string {
-    const start = css.indexOf(`${selector} {`)
-    expect(start, `selector not found: ${selector}`).toBeGreaterThanOrEqual(0)
-    const open = css.indexOf('{', start)
-    const close = css.indexOf('}', open)
-    return css.slice(open, close + 1)
-  }
-
   it('T112-17: .footer-meta は左寄せ開始で、バージョンは右端へ押し出される', () => {
     const block = cssBlock('.footer-meta')
     expect(block).toContain('justify-content: flex-start')
@@ -397,18 +399,6 @@ describe('フッター配置の静的ガード (T112, Issue #112)', () => {
 })
 
 describe('フッター配置の静的ガード (T202, Issue #202)', () => {
-  // T112 の静的ガードと同じ流儀: リポジトリルートから相対で読む。
-  const css = readFileSync('src/index.css', 'utf8')
-  const layoutTs = readFileSync('src/scenes/layout.ts', 'utf8')
-
-  function cssBlock(selector: string): string {
-    const start = css.indexOf(`${selector} {`)
-    expect(start, `selector not found: ${selector}`).toBeGreaterThanOrEqual(0)
-    const open = css.indexOf('{', start)
-    const close = css.indexOf('}', open)
-    return css.slice(open, close + 1)
-  }
-
   it('T202-01: .footer-meta の padding は左右 20px で、下は safe-area 込み', () => {
     // padding は単一の shorthand: 中央の値がカウンタの左 inset とバーの
     // 右 inset を兼ねる。longhand への分割は意図的なテスト変更として扱う。
@@ -435,13 +425,7 @@ describe('フッター配置の静的ガード (T202, Issue #202)', () => {
     expect(block).not.toContain('space-between')
   })
 
-  it('T202-03: 下 padding は calc(4px + env(safe-area-inset-bottom)) のまま', () => {
-    expect(cssBlock('.footer-meta')).toContain(
-      'calc(4px + env(safe-area-inset-bottom))'
-    )
-  })
-
-  it('T202-04: .footer-meta の文字組みとバー内部は変わらない', () => {
+  it('T202-03: .footer-meta の文字組みとバー内部は変わらない', () => {
     const block = cssBlock('.footer-meta')
     expect(block).toContain('font-size: 12px')
     expect(block).toContain('color: rgba(255, 255, 255, 0.7)')
@@ -449,9 +433,12 @@ describe('フッター配置の静的ガード (T202, Issue #202)', () => {
     expect(block).toContain('font-variant-numeric: tabular-nums')
     expect(block).toContain('gap: 12px')
     expect(block).toContain('align-items: center')
+    // 極端に狭い幅でも子要素がはみ出さず縮めるよう、両子要素に min-width: 0。
+    expect(cssBlock('.footer-meta #visit-counter')).toContain('min-width: 0')
+    expect(cssBlock('.footer-meta #build-version')).toContain('min-width: 0')
   })
 
-  it('T202-05: CSS による並び替え (row-reverse / order) は使わない', () => {
+  it('T202-04: CSS による並び替え (row-reverse / order) は使わない', () => {
     const block = cssBlock('.footer-meta')
     const version = cssBlock('.footer-meta #build-version')
     expect(block).not.toContain('flex-direction: row-reverse')
