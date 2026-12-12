@@ -43,7 +43,7 @@
  *     画面半分ルールへのフォールバックは、provider 全体が使えない
  *     場合 (provider が全く設定されていない / provider が null を
  *     返した / provider が例外を投げた) と、そのポインタのエリアが
- *     info に無い・利用不可 (centerPx が null) の場合に、その
+ *     info に無い・利用不可 (centerPx が null・非有限値) の場合に、その
  *     ポインタについてだけ残る (他エリアの基準は借りない)。
  *     - x < (canvas.clientWidth / 2) → 'left'
  *     - else → 'right'
@@ -218,7 +218,7 @@ export interface TapSplitInfo {
  * 画面半分ルールにフォールバックする。provider 全体が
  * null を返したときと例外を投げたときは全ポインタが画面半分
  * ルールにフォールバックし、個別のエリアが areas に無い /
- * そのエリアの centerPx が null (利用不可) のときは、そのエリアの
+ * そのエリアの centerPx が null・非有限値 (利用不可) のときは、そのエリアの
  * ポインタだけが画面半分ルールにフォールバックする。分類のたび
  * (pointerup / 長押しタイマー満了時) に評価されるため、呼び出し側は
  * 最新状態を参照する closure を渡せばよい (pointerdown では呼ばない)。
