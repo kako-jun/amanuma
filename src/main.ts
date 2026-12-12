@@ -840,6 +840,9 @@ async function bootstrap(): Promise<void> {
     versusScene.update(ticker)
     // 棋譜リプレイ (Issue #168): アクティブな間だけ自動送りを進める。
     if (activeSceneKey === 'replay') replayScene.update(ticker.deltaMS)
+    // リザルト (Issue #197): オーバーレイが存在する間だけ、入力猶予
+    // 期間の終了を監視させ、猶予明けにボタンが通常表示へ戻るようにする。
+    if (resultScene && !resultScene.destroyed) resultScene.update()
     // 月明かりはシーン・ゲーム状態と無関係に自律で進める (背景演出)。
     moonlight.update(ticker.deltaMS)
   })
