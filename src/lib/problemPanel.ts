@@ -12,6 +12,13 @@
  * - プレイ中 (シード付き / 問題): 現在のシード表示とコピー、
  *   共有リンクのコピー。
  *
+ * 配置はモードで変わる (Issue #209): ゲーム画面の操作要素は原則
+ * 右下に置く (タイトル画面のメニューと同じ流儀) ため、'game' モードは
+ * ルートへ `problem-panel--game` クラスを付けて右下に固定する。
+ * 一方 'title' モードはタイトル画面の右下をメニューが占めるため、
+ * 従来通り左上に置く。誤タップが危険な「戻る」はこの原則の例外で
+ * 左上のまま (BackButton 側の話であり、このパネルは触らない)。
+ *
  * ゲーム本体 (PixiJS) には依存せず、表示切替とコールバックだけを持つ。
  * DOM が無い環境では全て no-op。
  *
@@ -129,6 +136,9 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   let mode: 'title' | 'game' | null = null
   const apply = (): void => {
     root.hidden = mode === null
+    // 'game' モードだけ右下配置にする (Issue #209、CSS の
+    // .problem-panel--game が右下アンカーを担う)。
+    root.classList.toggle('problem-panel--game', mode === 'game')
     importBox.hidden = mode !== 'title'
     seedBox.hidden = mode !== 'game'
     if (mode === 'game') {
