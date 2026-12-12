@@ -111,6 +111,168 @@ export function deltaAfterGain(
   return { value: gain, shownAtMs: nowMs }
 }
 
+// ----------------------------------------------------------------------
+// 質感の調整 (Issue #177): 数字の濃さ・柔らかい影・微妙な明滅
+//
+// いずれも描画だけの処理で、レイアウト寸法・表示文字列・差分の窓には
+// 一切触れない。パラメータはすべてここに名前付き定数として置き、
+// 計算は純粋関数にする (時刻は引数 `nowMs` で注入する。壁時計・乱数には
+// 依存しない)。
+// ----------------------------------------------------------------------
+
+/**
+ * 数字グリフの色利得 (Issue #177)。
+ *
+ * グリフは「輝度→alpha」変換済みの生成アートワークで、数字の読みにくさは
+ * フィラメントの中間調が痩せて見えることに起因する。原画を再生成せず、
+ * 描画時に ColorMatrix の線形利得で持ち上げる: 明部はクランプで飽和する
+ * ため、結果としてガンマ補正に近い「中間調が相対的に持ち上がる」効き方に
+ * なる。色利得は発光色そのものの強さ。
+ */
+export const NIXIE_DIGIT_COLOR_GAIN = 1.18
+
+/**
+ * 数字グリフの alpha 利得 (Issue #177)。輝度→alpha のグリフでは alpha が
+ * そのままフィラメントの太さ・濃さになるため、色利得より強めに掛けて
+ * 数字の輪郭をはっきりさせる。
+ */
+export const NIXIE_DIGIT_ALPHA_GAIN = 1.35
+
+/**
+ * 数字グリフ強化用の ColorMatrix (4×5、行優先) を返す (純粋関数)。
+ * RGB は {@link NIXIE_DIGIT_COLOR_GAIN} 倍、alpha は
+ * {@link NIXIE_DIGIT_ALPHA_GAIN} 倍し、オフセットは持たない
+ * (黒い部分を持ち上げて管全体が白むことを避けるため)。
+ */
+/** ColorMatrix (4×5 = 20 要素) のタプル型。Pixi の `ColorMatrix` と同形。 */
+export type NixieColorMatrix = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+]
+
+export function nixieDigitStrengthMatrix(): NixieColorMatrix {
+  const c = NIXIE_DIGIT_COLOR_GAIN
+  const a = NIXIE_DIGIT_ALPHA_GAIN
+  return [c, 0, 0, 0, 0, 0, c, 0, 0, 0, 0, 0, c, 0, 0, 0, 0, 0, a, 0]
+}
+
+/**
+ * ユニット背後の柔らかい黒い影の最大 alpha (Issue #177)。
+ * 中心部でもこの値までしか暗くならず、縁では 0 まで落ちる
+ * ({@link NIXIE_SHADOW_FEATHER_RATIO})。硬い縁の黒い板にはしない。
+ */
+export const NIXIE_SHADOW_PEAK_ALPHA = 0.5
+
+/**
+ * 影がユニットの外へ広がる量 = ユニット高さ × この比率 [px 相当]。
+ * 影の矩形はユニットより一回り大きく取り、その外周側がフェザーの
+ * 落ちきる領域になる。
+ */
+export const NIXIE_SHADOW_MARGIN_RATIO = 0.18
+
+/**
+ * 影テクスチャのフェザー幅 = 各辺の寸法 × この比率。
+ * テクスチャ生成側 (シーン層) が各辺からこの比率ぶんだけ線形に
+ * alpha を落とすため、影の alpha は外周の全辺で必ず 0 に達する。
+ */
+export const NIXIE_SHADOW_FEATHER_RATIO = 0.38
+
+/** 影の矩形 (ユニット左上原点、レイアウトと同じ座標系)。 */
+export interface NixieShadowRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/**
+ * 影の矩形をレイアウトから計算する (純粋関数)。ユニットを全方向へ
+ * {@link NIXIE_SHADOW_MARGIN_RATIO} ぶん広げた矩形で、この矩形の
+ * 外周で影の alpha が 0 になる。
+ */
+export function nixieShadowRect(layout: NixieUnitLayout): NixieShadowRect {
+  const margin = layout.height * NIXIE_SHADOW_MARGIN_RATIO
+  return {
+    x: -margin,
+    y: -margin,
+    width: layout.width + margin * 2,
+    height: layout.height + margin * 2,
+  }
+}
+
+/**
+ * 明滅の振幅 (Issue #177)。倍率は 1 ± この値の範囲に収まる。
+ * 実物のニキシー管の小さな明るさの揺らぎを狙う値で、目障りに
+ * ならないよう数 % に抑える。
+ */
+export const NIXIE_FLICKER_AMPLITUDE = 0.035
+
+/** 明滅の主成分の角速度 [rad/ms]。周期は約 570ms。 */
+export const NIXIE_FLICKER_RATE_RAD_PER_MS = 0.011
+
+/**
+ * 明滅の副成分の角速度 = 主成分 × この比率。非整数比にすることで
+ * 単純な正弦波の繰り返しに見えず、揺らぎとして読めるようにする。
+ */
+export const NIXIE_FLICKER_SECONDARY_RATE_RATIO = 2.33
+
+/** 明滅の副成分の重み (主成分の重みは 1 − これ)。 */
+export const NIXIE_FLICKER_SECONDARY_WEIGHT = 0.3
+
+/**
+ * 桁ごとの位相ずらし [rad/桁] (Issue #177)。桁の添字 × この値だけ
+ * 位相をずらし、全桁が同期して明滅する人工感を避ける (実物の
+ * 個体差の模倣)。位相は添字だけから決まる決定的な値で、乱数は使わない。
+ */
+export const NIXIE_FLICKER_PHASE_STEP_RAD = 2.4
+
+/**
+ * 時刻 `nowMs`・桁添字 `glyphIndex` における明滅の明るさ倍率 (純粋関数)。
+ *
+ * - 主成分と副成分の正弦波の重み付き和で、時間平均はちょうど 1.0
+ *   (正弦波の平均 0)、範囲は 1 ± {@link NIXIE_FLICKER_AMPLITUDE}。
+ * - 時刻は表示器の蓄積時計 (シーン層が `update` で進める `nowMs`) を
+ *   注入する。壁時計・乱数には依存しないため単体テストで固定できる。
+ * - 非有限な時刻は 1 (明滅なし) として扱う。桁添字は 0 以上の整数へ
+ *   正規化する。
+ * - 差分行では行のフェード alpha にこの倍率を乗算して合成する
+ *   (フェードを置き換えない)。
+ */
+export function nixieFlickerAt(nowMs: number, glyphIndex: number): number {
+  if (!Number.isFinite(nowMs)) return 1
+  const index = Number.isFinite(glyphIndex)
+    ? Math.max(0, Math.floor(glyphIndex))
+    : 0
+  const phase = index * NIXIE_FLICKER_PHASE_STEP_RAD
+  const w = NIXIE_FLICKER_RATE_RAD_PER_MS
+  const primary = Math.sin(nowMs * w + phase)
+  const secondary = Math.sin(
+    nowMs * w * NIXIE_FLICKER_SECONDARY_RATE_RATIO + phase * 2
+  )
+  const wave =
+    primary * (1 - NIXIE_FLICKER_SECONDARY_WEIGHT) +
+    secondary * NIXIE_FLICKER_SECONDARY_WEIGHT
+  return 1 + NIXIE_FLICKER_AMPLITUDE * wave
+}
+
 /** 差分が `nowMs` 時点で表示中か (純粋関数)。 */
 export function isDeltaVisible(
   delta: ScoreDelta | null,
