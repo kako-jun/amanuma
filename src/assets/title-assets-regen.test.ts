@@ -1,0 +1,73 @@
+/**
+ * タイトルアセット再生成の決定性テスト (Issue #208、T208-G01)。
+ *
+ * 環境変数 `AMANUMA_TITLE_ASSETS_REGEN=1` が設定されているときだけ
+ * 実行する (未設定では丸ごと skip)。設定されているのに python3 /
+ * PIL / Noto Sans CJK Bold フォントが使えない場合は skip ではなく
+ * FAIL にする (設定した人の環境不備を緑で見逃さないため、
+ * nixie-regen.test.ts と同じ哲学)。生成スクリプトはフォント欠落時に
+ * ハードフェイルするため、その場合も execFileSync の例外で fail する。
+ *
+ * 再生成は一時ディレクトリへ出力し、コミット済みアセットには
+ * 一切触れない。比較対象は生成スクリプトの全出力 (タイトルロゴ 1 点 /
+ * メニュー PNG 10 点 / リザルト見出し PNG 8 点) で、各点の sha256 が
+ * `src/assets/` のコミット済みファイルと一致することを固定する。
+ * 見出しの共通化 (render_dot_matrix 化) がロゴ / メニューの出力を
+ * 1 バイトも変えていないことの固定も兼ねる。
+ */
+import { describe, expect, it } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const regen = process.env.AMANUMA_TITLE_ASSETS_REGEN
+
+const OUTPUT_NAMES = [
+  'title-logo.png',
+  'title-menu-ja-continue.png',
+  'title-menu-ja-single.png',
+  'title-menu-ja-versus.png',
+  'title-menu-ja-problem.png',
+  'title-menu-ja-options.png',
+  'title-menu-en-continue.png',
+  'title-menu-en-single.png',
+  'title-menu-en-versus.png',
+  'title-menu-en-problem.png',
+  'title-menu-en-options.png',
+  'result-heading-ja-gameover.png',
+  'result-heading-ja-cleared.png',
+  'result-heading-ja-win.png',
+  'result-heading-ja-lose.png',
+  'result-heading-en-gameover.png',
+  'result-heading-en-cleared.png',
+  'result-heading-en-win.png',
+  'result-heading-en-lose.png',
+]
+
+function sha256Hex(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+describe.skipIf(!regen)('タイトルアセット再生成の決定性 (Issue #208)', () => {
+  it('T208-G01: 再生成した全出力 (ロゴ 1 点 / メニュー 10 点 / 見出し 8 点) がコミット済みアセットとバイト一致する', () => {
+    // 設定済みなのに PIL が無い場合は skip ではなく fail。
+    expect(() =>
+      execFileSync('python3', ['-c', 'import PIL'], { encoding: 'utf8' })
+    ).not.toThrow()
+
+    const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+    const outDir = mkdtempSync(join(tmpdir(), 'amanuma-title-assets-regen-'))
+    execFileSync('python3', ['tools/make-title-assets.py', outDir], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    })
+    for (const name of OUTPUT_NAMES) {
+      const regenerated = readFileSync(join(outDir, name))
+      const committed = readFileSync(join(repoRoot, 'src/assets', name))
+      expect(sha256Hex(regenerated), name).toBe(sha256Hex(committed))
+    }
+  }, 120_000)
+})

@@ -21,6 +21,7 @@ import {
 import { UI_PRIMARY, UI_SECONDARY } from '../constants/colors'
 import { KeyboardManager } from '../input/KeyboardManager'
 import type { SoundManager } from '../audio/SoundManager'
+import { UI_TEXT_PRIMARY } from '../constants/colors'
 import { setLanguage } from '../lib/language'
 
 describe('ResultScene', () => {
@@ -1108,6 +1109,52 @@ describe('ResultScene の手数表示 (Issue #176)', () => {
       detailText: '3 手 / SCORE: 1200',
     })
     expect(internals(s).scoreText?.text).toBe('3 手 / SCORE: 1200')
+  })
+})
+
+describe('ResultScene 見出しフォールバック (T208-F01, Issue #208)', () => {
+  // 本ファイルは plates の実モジュールを使うが loadPlates を呼ばないため、
+  // getResultHeadingTexture は全 (言語, 種別) で null を返し、見出しは
+  // 常に Text フォールバックになる。見出し文言そのものは TC-97-R-12 /
+  // TA-02 が既に固定しているため、ここではスタイルと anchor の
+  // 未固定分だけを全 kind (timeAttack 含む) で固定する。
+  interface FallbackInternals {
+    headline: Text
+  }
+  const internals = (s: ResultScene): FallbackInternals =>
+    s as unknown as FallbackInternals
+
+  const scenes: ResultScene[] = []
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  it('T208-F01: 全 kind (timeAttack 含む) で見出しは Text で、旧文言・fontSize 48・fontWeight 700・fill UI_TEXT_PRIMARY・anchor (0.5, 0.5)', () => {
+    const cases: [ResultKind, string][] = [
+      ['cleared', 'クリア!'],
+      ['gameover', 'ゲームオーバー'],
+      ['win', 'あなたの勝ち'],
+      ['lose', 'あなたの負け'],
+      ['timeAttack', 'クリア!'],
+    ]
+    for (const [kind, expected] of cases) {
+      const s = new ResultScene({
+        kind,
+        onRestart: () => {},
+        onTitle: () => {},
+      })
+      scenes.push(s)
+      const headline = internals(s).headline
+      expect(headline, kind).toBeInstanceOf(Text)
+      expect(headline.text, kind).toBe(expected)
+      expect(headline.style.fontSize, kind).toBe(48)
+      expect(headline.style.fontWeight, kind).toBe('700')
+      expect(headline.style.fill, kind).toBe(UI_TEXT_PRIMARY)
+      expect(headline.anchor.x, kind).toBe(0.5)
+      expect(headline.anchor.y, kind).toBe(0.5)
+    }
   })
 })
 
