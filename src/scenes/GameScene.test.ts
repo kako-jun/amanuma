@@ -38,6 +38,7 @@ import {
   serializeGameState,
 } from '../persistence/gameStateCodec'
 import { buildGameStateFromPuzzle } from '../data/loadPuzzle'
+import { singleCellPiece } from '../game/piece'
 import type { PuzzleDefinition } from '../types/Puzzle'
 
 function freshState(): GameState {
@@ -1417,5 +1418,62 @@ describe('GameScene の回転配線 (Issue #142)', () => {
     twist([10, 20, 30, 40, 50])
     expect(offsetPairs(state)).toEqual(['0,0', '0,1', '1,1'])
     expect(JSON.stringify(state.fallingBlock)).toBe(before)
+  })
+})
+
+describe('GameScene の問題配線 (Issue #169)', () => {
+  let scene: GameScene | null = null
+  afterEach(() => {
+    if (scene) scene.destroy()
+    scene = null
+  })
+
+  it('P169-GS-01: setProblemGoal / setSeededSources は盤面へ委譲され、問題終了は onProblemEnd へ同じ結果で転送される', async () => {
+    scene = new GameScene(null)
+    const state = freshState()
+    state.mode = 'scoreAttack'
+    state.board[9][1] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 7, col: 3, row: 9, velocity: 0 }
+    scene.initWithState(state)
+
+    // 目標の委譲: 盤面側で観測できる。
+    scene.setProblemGoal({ type: 'make777' })
+    expect(scene.board.getProblemGoal()).toEqual({ type: 'make777' })
+
+    // ソースの委譲: ロック後のスポーン補充がスタブソースに従う。
+    const stubPiece = singleCellPiece(6)
+    scene.setSeededSources({ pieceSource: () => stubPiece })
+
+    const onProblemEnd = vi.fn()
+    scene.onProblemEnd = onProblemEnd
+
+    scene.board.tryHardDrop()
+    // GameScene 経由の盤面は chainStepDelayMs の DI を受けないため、
+    // 連鎖の実時間解決を状態変化のポーリングで待つ。
+    await waitForCondition(() => state.status === 'cleared')
+
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+    expect(onProblemEnd).toHaveBeenCalledWith({
+      success: true,
+      movesUsed: 1,
+      score: state.score,
+    })
+  })
+
+  it('P169-GS-01b: setSeededSources の補充ピースが Next キューの末尾に現れる', async () => {
+    scene = new GameScene(null)
+    const state = freshState()
+    state.mode = 'scoreAttack'
+    state.fallingBlock = { value: 1, col: 0, row: 9, velocity: 0 }
+    scene.initWithState(state)
+    const stubPiece = singleCellPiece(6)
+    scene.setSeededSources({ pieceSource: () => stubPiece })
+
+    scene.board.tryHardDrop()
+    await wait(20)
+
+    expect(state.status).toBe('playing')
+    expect(state.nextBlocks[1]).toEqual(stubPiece)
   })
 })

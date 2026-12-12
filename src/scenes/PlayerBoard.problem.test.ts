@@ -1,0 +1,401 @@
+/**
+ * 問題挑戦 (Issue #169) の PlayerBoard 統合テスト。
+ *
+ * PlayerBoard.timeAttack.test.ts と同じハーネス流儀 (chainStepDelayMs=0 の
+ * DI で連鎖を即時完了、ロックディレイは update の反復で消化)。
+ * 盤面は原則 scoreAttack モードで用意し、タイムアタック自身のクリア条件
+ * (Issue #148) と問題目標の相互作用はここでは固定しない (モード
+ * timeAttack + 問題目標 make777 の優先関係は未決の仕様問題のため対象外)。
+ *
+ * 固定する振る舞い:
+ * - 目標 (make777 / clearTargets / scoreWithinMoves) の達成・失敗で
+ *   status が確定し、onProblemEnd が正確に 1 回、棋譜互換の結果で呼ばれる。
+ * - ロックしたピースが手数・手リスト (getMovesUsed / getLockedMoves) に
+ *   記録され、initWithState でリセットされる。
+ * - setSeededSources で差し替えた決定的ソースがスポーン補充とお邪魔値を担う。
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Ticker } from 'pixi.js'
+import { PlayerBoard } from './PlayerBoard'
+import {
+  createInitialGameState,
+  type BlockValue,
+  type GameState,
+} from '../types/GameState'
+import { countSevens } from '../game/board'
+import { singleCellPiece } from '../game/piece'
+import { createGarbageRng } from '../game/problem'
+import { generateGarbageValue } from '../game/seededRng'
+import type { ProblemAttemptOutcome, ProblemGoal } from '../types/Problem'
+
+function ticker(deltaMS: number): Ticker {
+  return { deltaMS } as unknown as Ticker
+}
+
+const wait = (ms: number): Promise<void> =>
+  new Promise(resolve => setTimeout(resolve, ms))
+
+/** scoreAttack の空盤面 (問題目標だけを観測するための土台)。 */
+function makeState(): GameState {
+  const state = createInitialGameState()
+  state.mode = 'scoreAttack'
+  return state
+}
+
+/** 通常着地パス (ロックディレイ 500ms を update 反復で消化) で 1 手ロックする。 */
+async function driveNormalLock(pb: PlayerBoard): Promise<void> {
+  pb.update(ticker(16))
+  for (let i = 0; i < 40; i++) pb.update(ticker(16))
+  await wait(20)
+}
+
+describe('PlayerBoard の問題目標 (Issue #169)', () => {
+  let pb: PlayerBoard | null = null
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+  })
+
+  function board(
+    callbacks: { onProblemEnd?: (o: ProblemAttemptOutcome) => void } = {},
+    rng: () => number = () => 0
+  ): PlayerBoard {
+    pb = new PlayerBoard(callbacks, null, { rng, chainStepDelayMs: 0 })
+    return pb
+  }
+
+  it('P169-PB-01: make777 — 盤面の 77 の横に 7 を落としてロックすると cleared で成功終了する', async () => {
+    const onProblemEnd = vi.fn()
+    const state = makeState()
+    state.board[9][1] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 7, col: 3, row: 9, velocity: 0 }
+    board({ onProblemEnd })
+    pb!.initWithState(state)
+    pb!.setProblemGoal({ type: 'make777' })
+
+    pb!.tryHardDrop()
+    await wait(20)
+
+    expect(state.status).toBe('cleared')
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+    expect(onProblemEnd).toHaveBeenCalledWith({
+      success: true,
+      movesUsed: 1,
+      score: state.score,
+    })
+    // 横 777 の消去スコア (3 セル・1 段 = 80)。
+    expect(state.score).toBe(80)
+  })
+
+  it('P169-PB-02: make777 — 通常の合計 7 消去 (777 でない) では終わらず、次スポーンして続く', async () => {
+    const onProblemEnd = vi.fn()
+    const state = makeState()
+    state.board[9][0] = 3
+    state.fallingBlock = { value: 4, col: 1, row: 9, velocity: 0 }
+    board({ onProblemEnd })
+    pb!.initWithState(state)
+    pb!.setProblemGoal({ type: 'make777' })
+
+    pb!.tryHardDrop()
+    await wait(20)
+
+    expect(state.score).toBe(70) // 2 セル・1 段の通常消去。
+    expect(state.status).toBe('playing')
+    expect(onProblemEnd).not.toHaveBeenCalled()
+    expect(state.fallingBlock).not.toBeNull()
+  })
+
+  it('P169-PB-03: make777 — 連鎖 2 段目で初めて揃う 777 でもシーケンス確定時点で成功になる', async () => {
+    const onProblemEnd = vi.fn()
+    const state = makeState()
+    // 1 段目: row8 の 3+4 が消え、重力で col2 の 7 が縦に揃う。2 段目で 777。
+    state.board[6][2] = 7
+    state.board[7][2] = 7
+    state.board[8][2] = 3
+    state.board[8][3] = 4
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 0, row: 9, velocity: 0 }
+    board({ onProblemEnd })
+    pb!.initWithState(state)
+    pb!.setProblemGoal({ type: 'make777' })
+
+    pb!.tryHardDrop()
+    await wait(30)
+
+    expect(state.chainCount).toBe(2)
+    expect(state.status).toBe('cleared')
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+    // 1 段目 70 + 2 段目 130 = 200。
+    expect(onProblemEnd).toHaveBeenCalledWith({
+      success: true,
+      movesUsed: 1,
+      score: 200,
+    })
+  })
+
+  it('P169-PB-04: setProblemGoal(null) で通常プレイに戻ると、777 消去でもランは終わらない', async () => {
+    const onProblemEnd = vi.fn()
+    const state = makeState()
+    state.board[9][1] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 7, col: 3, row: 9, velocity: 0 }
+    board({ onProblemEnd })
+    pb!.initWithState(state)
+    pb!.setProblemGoal({ type: 'make777' })
+    pb!.setProblemGoal(null)
+    expect(pb!.getProblemGoal()).toBeNull()
+
+    pb!.tryHardDrop()
+    await wait(20)
+
+    expect(state.score).toBe(80) // 777 消去自体は通常消去として起きる。
+    expect(state.status).toBe('playing')
+    expect(onProblemEnd).not.toHaveBeenCalled()
+    expect(state.fallingBlock).not.toBeNull()
+  })
+
+  it('P169-PB-05: clearTargets — 2 つの 7 を 1 つずつ消すと、最後の 1 つで成功。最初から 7 が無い盤面は成功しない', async () => {
+    const onProblemEnd = vi.fn()
+    const state = makeState()
+    // col0 と col4 の最下部に縦ペアの 7 (各列 2 個)。
+    state.board[8][0] = 7
+    state.board[9][0] = 7
+    state.board[8][4] = 7
+    state.board[9][4] = 7
+    state.fallingBlock = { value: 7, col: 0, row: 7, velocity: 0 }
+    board({ onProblemEnd })
+    pb!.initWithState(state)
+    pb!.setProblemGoal({ type: 'clearTargets' })
+
+    // 1 手目: col0 の縦 777 が消えるが、col4 の 2 個が残るため継続。
+    pb!.tryHardDrop()
+    await wait(20)
+    expect(countSevens(state)).toBe(2)
+    expect(state.status).toBe('playing')
+    expect(onProblemEnd).not.toHaveBeenCalled()
+
+    // 2 手目: col4 の縦 777 が消えて 7 が 0 になり成功。
+    state.fallingBlock = { value: 7, col: 4, row: 7, velocity: 0 }
+    pb!.tryHardDrop()
+    await wait(20)
+    expect(countSevens(state)).toBe(0)
+    expect(state.status).toBe('cleared')
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+    expect(onProblemEnd).toHaveBeenCalledWith({
+      success: true,
+      movesUsed: 2,
+      score: state.score,
+    })
+
+    // 別盤面: 最初から 7 が無い盤面では、消去が起きても成功しない。
+    const onProblemEnd2 = vi.fn()
+    const noSeven = makeState()
+    noSeven.board[9][0] = 3
+    noSeven.fallingBlock = { value: 4, col: 1, row: 9, velocity: 0 }
+    const pb2 = new PlayerBoard({ onProblemEnd: onProblemEnd2 }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    try {
+      pb2.initWithState(noSeven)
+      pb2.setProblemGoal({ type: 'clearTargets' })
+      pb2.tryHardDrop()
+      await wait(20)
+      expect(noSeven.score).toBeGreaterThan(0)
+      expect(noSeven.status).toBe('playing')
+      expect(onProblemEnd2).not.toHaveBeenCalled()
+    } finally {
+      pb2.destroy()
+    }
+  })
+
+  it('P169-PB-06: scoreWithinMoves (上限 2 手) — 2 手目で目標到達なら成功、未達なら gameover で失敗', async () => {
+    const goal: ProblemGoal = {
+      type: 'scoreWithinMoves',
+      targetScore: 70,
+      maxMoves: 2,
+    }
+
+    // 成功ケース: 1 手目は無得点、2 手目に 3+4 消去 (70 点) で到達。
+    const onProblemEnd = vi.fn()
+    const state = makeState()
+    state.board[9][0] = 3
+    state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+    board({ onProblemEnd })
+    pb!.initWithState(state)
+    pb!.setProblemGoal(goal)
+
+    pb!.tryHardDrop()
+    await wait(20)
+    expect(pb!.getMovesUsed()).toBe(1)
+    expect(state.score).toBe(0)
+    expect(state.status).toBe('playing')
+    expect(onProblemEnd).not.toHaveBeenCalled()
+
+    state.fallingBlock = { value: 4, col: 1, row: 9, velocity: 0 }
+    pb!.tryHardDrop()
+    await wait(20)
+    expect(state.status).toBe('cleared')
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+    expect(onProblemEnd).toHaveBeenCalledWith({
+      success: true,
+      movesUsed: 2,
+      score: 70,
+    })
+
+    // 失敗ケース: 2 手目も無得点のまま上限到達。
+    const onProblemEnd2 = vi.fn()
+    const failing = makeState()
+    failing.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+    const pb2 = new PlayerBoard({ onProblemEnd: onProblemEnd2 }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    try {
+      pb2.initWithState(failing)
+      pb2.setProblemGoal(goal)
+      pb2.tryHardDrop()
+      await wait(20)
+      expect(failing.status).toBe('playing')
+      failing.fallingBlock = { value: 1, col: 3, row: 9, velocity: 0 }
+      pb2.tryHardDrop()
+      await wait(20)
+      expect(failing.status).toBe('gameover')
+      expect(onProblemEnd2).toHaveBeenCalledTimes(1)
+      expect(onProblemEnd2).toHaveBeenCalledWith({
+        success: false,
+        movesUsed: 2,
+        score: 0,
+      })
+    } finally {
+      pb2.destroy()
+    }
+  })
+
+  it('P169-PB-07: 手の記録 — 通常ロックとハードドロップで手数と手リストが残り、返却値は防御コピー、initWithState でリセットされる', async () => {
+    const state = makeState()
+    state.fallingBlock = { value: 3, col: 0, row: 9, velocity: 0 }
+    board()
+    pb!.initWithState(state)
+
+    // 1 手目: 通常着地パス (ロックディレイ経由)。
+    await driveNormalLock(pb!)
+    expect(pb!.getMovesUsed()).toBe(1)
+    expect(pb!.getLockedMoves()).toEqual([
+      { cells: [{ value: 3, dCol: 0, dRow: 0 }], col: 0, row: 9 },
+    ])
+
+    // 2 手目: スポーンされた単体 1 (初期キューの先頭) をハードドロップ。
+    pb!.tryHardDrop()
+    await wait(20)
+    expect(pb!.getMovesUsed()).toBe(2)
+    const moves = pb!.getLockedMoves()
+    expect(moves).toHaveLength(2)
+    expect(moves[1]).toEqual({
+      cells: [{ value: 1, dCol: 0, dRow: 0 }],
+      col: 2,
+      row: 9,
+    })
+
+    // 返却値を書き換えても内部状態は変わらない。
+    ;(moves[0].cells[0] as { value: number }).value = 99
+    moves.push({ cells: [], col: 0, row: 0 })
+    const again = pb!.getLockedMoves()
+    expect(again).toHaveLength(2)
+    expect(again[0].cells[0].value).toBe(3)
+
+    // initWithState で手数・手リストはリセットされる。
+    pb!.initWithState(makeState())
+    expect(pb!.getMovesUsed()).toBe(0)
+    expect(pb!.getLockedMoves()).toEqual([])
+  })
+
+  it('P169-PB-08: 整合性 — 2 手成功では onProblemEnd の movesUsed と getLockedMoves().length と state.score が一致する', async () => {
+    const onProblemEnd = vi.fn()
+    const state = makeState()
+    state.board[9][1] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+    board({ onProblemEnd })
+    pb!.initWithState(state)
+    pb!.setProblemGoal({ type: 'make777' })
+
+    pb!.tryHardDrop() // 1 手目: 無消去のロック。
+    await wait(20)
+    state.fallingBlock = { value: 7, col: 3, row: 9, velocity: 0 }
+    pb!.tryHardDrop() // 2 手目: 横 777 で成功。
+    await wait(20)
+
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+    const outcome = onProblemEnd.mock.calls[0][0] as ProblemAttemptOutcome
+    expect(outcome.success).toBe(true)
+    expect(outcome.movesUsed).toBe(2)
+    expect(outcome.movesUsed).toBe(pb!.getLockedMoves().length)
+    expect(outcome.score).toBe(state.score)
+  })
+
+  it('P169-PB-09: setSeededSources — スポーン補充はスタブソースの順序に従い、お邪魔の保留値はシード列と一致する', async () => {
+    const state = makeState()
+    state.fallingBlock = { value: 1, col: 0, row: 9, velocity: 0 }
+    board()
+    pb!.initWithState(state)
+
+    const stubPieces = [singleCellPiece(5), singleCellPiece(6), singleCellPiece(3)]
+    let index = 0
+    pb!.setSeededSources({
+      pieceSource: () => stubPieces[index++],
+      garbageRng: createGarbageRng('pb-seed'),
+    })
+
+    pb!.tryHardDrop()
+    await wait(20)
+    // 補充はスタブの 1 個目 (5)。落下中は初期キューの先頭 (単体 1)。
+    expect(state.nextBlocks[1]).toEqual(singleCellPiece(5))
+
+    pb!.tryHardDrop()
+    await wait(20)
+    expect(state.nextBlocks[0]).toEqual(singleCellPiece(5))
+    expect(state.nextBlocks[1]).toEqual(singleCellPiece(6))
+
+    // お邪魔の保留値は 'pb-seed' のお邪魔ストリームと一致する。
+    const expectedRng = createGarbageRng('pb-seed')
+    const expected = Array.from({ length: 3 }, () =>
+      generateGarbageValue(expectedRng)
+    ) as BlockValue[]
+    pb!.garbageReceived(3)
+    expect(pb!.getPendingGarbageIn()).toEqual(expected)
+  })
+
+  it('P169-PB-10: お邪魔 settle の連鎖で完成した 777 / 目標も拾う (settle 後の再評価)', async () => {
+    const onProblemEnd = vi.fn()
+    const state = makeState()
+    // EDGE-06B と同じ構図: settle で落ちた値 4 のお邪魔が row7 の 3+4 を
+    // 消し、重力で col2 の 7 が縦 777 になって消える。
+    state.board[5][2] = 7
+    state.board[6][2] = 7
+    state.board[7][2] = 3
+    state.board[9][2] = 7
+    state.board[8][3] = 1
+    state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+    board({ onProblemEnd }, () => 0.5) // お邪魔値は全て 4。
+    pb!.initWithState(state)
+    pb!.setProblemGoal({ type: 'make777' })
+    pb!.garbageReceived(4)
+
+    pb!.tryHardDrop()
+    await wait(40)
+
+    expect(countSevens(state)).toBe(0)
+    expect(state.status).toBe('cleared')
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+    const outcome = onProblemEnd.mock.calls[0][0] as ProblemAttemptOutcome
+    expect(outcome.success).toBe(true)
+    expect(outcome.movesUsed).toBe(1)
+  })
+
+  it('P169-PB-11: 通常の初期 state (問題から構築していない) の seed は undefined', () => {
+    const state = createInitialGameState()
+    expect(state.seed).toBeUndefined()
+  })
+})
