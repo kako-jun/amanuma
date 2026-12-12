@@ -44,12 +44,14 @@ import {
 } from '../game/rotationAnimation'
 import {
   decodeOverflowPositionKey,
+  isGarbageBoardCell,
   isOverflowPositionKey,
   overflowCellsOf,
   overflowPositionKey,
 } from '../game/board'
 import { fallingCells } from '../game/piece'
 import {
+  getGarbageGlassBlockTexture,
   getGlassBlockTexture,
   GLASS_TEXTURE_LOGICAL_SIZE,
 } from './effects/glassBlock'
@@ -63,6 +65,7 @@ import {
   BLOCK_COLORS,
   BOARD_BORDER_WIDTH,
   CELL_SIZE,
+  GARBAGE_BLOCK_COLOR,
   UI_TEXT_PRIMARY,
 } from '../constants/colors'
 
@@ -238,6 +241,8 @@ interface Ghost {
   cx: number
   cy: number
   value: BlockValue
+  /** お邪魔由来か (Issue #159)。true ならゴーストも灰色で溶ける。 */
+  garbage?: boolean
   startMs: number
   phase: number
 }
@@ -527,6 +532,7 @@ export class BoardRenderer extends Container {
             ? visual.y + cellSize / 2
             : overflow.row * cellSize + cellSize / 2,
           value: overflow.value,
+          garbage: overflow.garbage === true,
           startMs: nowMs,
           phase: key * 1.37,
         })
@@ -543,6 +549,7 @@ export class BoardRenderer extends Container {
         cx: visual ? visual.x + cellSize / 2 : c * cellSize + cellSize / 2,
         cy: visual ? visual.y + cellSize / 2 : r * cellSize + cellSize / 2,
         value,
+        garbage: isGarbageBoardCell(state, r, c),
         startMs: nowMs,
         phase: key * 1.37,
       })
@@ -658,7 +665,14 @@ export class BoardRenderer extends Container {
           )
         }
         const drift = Math.sin(nowMs * 0.0011 + visual.phase) * SETTLED_DRIFT_PX
-        this.drawBlock(visual.x + drift, visual.y, cell, textIndex)
+        // お邪魔由来セルは値によらず灰色で描く (Issue #159)。
+        this.drawBlock(
+          visual.x + drift,
+          visual.y,
+          cell,
+          textIndex,
+          isGarbageBoardCell(state, r, c)
+        )
         textIndex++
       }
     }
@@ -672,11 +686,13 @@ export class BoardRenderer extends Container {
     for (let i = 0; i < this.pendingGarbage.length; i++) {
       const col = i % state.cols
       const row = -1 - Math.floor(i / state.cols)
+      // 保留お邪魔は全てお邪魔由来なので値によらず灰色で描く (Issue #159)。
       this.drawBlock(
         col * cellSize,
         row * cellSize,
         this.pendingGarbage[i],
-        textIndex
+        textIndex,
+        true
       )
       textIndex++
     }
@@ -716,7 +732,13 @@ export class BoardRenderer extends Container {
         )
       }
       const drift = Math.sin(nowMs * 0.0011 + visual.phase) * SETTLED_DRIFT_PX
-      this.drawBlock(visual.x + drift, visual.y, overflow.value, textIndex)
+      this.drawBlock(
+        visual.x + drift,
+        visual.y,
+        overflow.value,
+        textIndex,
+        overflow.garbage === true
+      )
       textIndex++
     }
 
@@ -961,7 +983,8 @@ export class BoardRenderer extends Container {
   private drawGhost(gh: Ghost, nowMs: number): void {
     const { cellSize } = this.options
     const fx = this.fxGraphics
-    const color = BLOCK_COLORS[gh.value]
+    // お邪魔由来のゴーストは灰色の光で溶ける (Issue #159)。
+    const color = gh.garbage ? GARBAGE_BLOCK_COLOR : BLOCK_COLORS[gh.value]
     const p = (nowMs - gh.startMs) / GHOST_DURATION_MS
     const seed = gh.phase * 13.7 + gh.value * 7.3
 
@@ -980,7 +1003,14 @@ export class BoardRenderer extends Container {
     const bodyCy = gh.cy + jitter * 0.6
     const bodySize = cellSize * bodyScale
     if (bodyAlpha > 0.01) {
-      this.drawBlockShape(bodyCx, bodyCy, bodySize, gh.value, bodyAlpha)
+      this.drawBlockShape(
+        bodyCx,
+        bodyCy,
+        bodySize,
+        gh.value,
+        bodyAlpha,
+        gh.garbage === true
+      )
     }
 
     // --- 崩壊: ヒビと破片 ----------------------------------------------
@@ -1272,9 +1302,14 @@ export class BoardRenderer extends Container {
     cy: number,
     sizePx: number,
     value: BlockValue,
-    alpha: number
+    alpha: number,
+    garbage: boolean = false
   ): void {
-    const texture = this.useGlass ? getGlassBlockTexture(value) : null
+    const texture = this.useGlass
+      ? garbage
+        ? getGarbageGlassBlockTexture(value)
+        : getGlassBlockTexture(value)
+      : null
     if (texture) {
       // ガラススプライトで形だけを引く (数字も含むが α で溶ける前提)。
       const sprite = this.nextSprite()
@@ -1290,7 +1325,7 @@ export class BoardRenderer extends Container {
       return
     }
     const { cellSize } = this.options
-    const color = BLOCK_COLORS[value]
+    const color = garbage ? GARBAGE_BLOCK_COLOR : BLOCK_COLORS[value]
     const ratio = sizePx / cellSize
     const pad = 0.75 * ratio
     const inner = sizePx - pad * 2
@@ -1314,10 +1349,14 @@ export class BoardRenderer extends Container {
     x: number,
     y: number,
     value: BlockValue,
-    textIndex: number
+    textIndex: number,
+    garbage: boolean = false
   ): void {
     const { cellSize } = this.options
-    const color = BLOCK_COLORS[value]
+    // お邪魔由来 (garbage) は値によらずグレー (Issue #159)。ガラス
+    // テクスチャ・ベクター描画のどちらでもティントだけが変わり、
+    // 数字 (エンボス / テキスト) の描き方は通常ブロックと同一。
+    const color = garbage ? GARBAGE_BLOCK_COLOR : BLOCK_COLORS[value]
 
     // ブロック本体。v4 で余白を 2px → 0.75px に詰め、隣接ブロックとの
     // 隙間を 4px → 1.5px にした (積んだサイコロのように密に接する見え方)。
@@ -1332,7 +1371,11 @@ export class BoardRenderer extends Container {
     // 半透明ガラスサイコロテクスチャ (数字のエンボス込み) で表示する。
     // テクスチャ内での本体の占有率 (46.5/48) に合わせて拡縮し、
     // 本体の下端中心をアンカーにする。
-    const texture = this.useGlass ? getGlassBlockTexture(value) : null
+    const texture = this.useGlass
+      ? garbage
+        ? getGarbageGlassBlockTexture(value)
+        : getGlassBlockTexture(value)
+      : null
     if (texture) {
       const sprite = this.nextSprite()
       sprite.texture = texture

@@ -13,7 +13,7 @@
  * jsdom 環境。PIXI.Container/Text は canvas 無しでも構築できる。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Ticker } from 'pixi.js'
+import { Graphics as PixiGraphics, type Ticker } from 'pixi.js'
 import { PlayerBoard } from './PlayerBoard'
 import { BoardRenderer } from './BoardRenderer'
 import { BoardEffects } from './effects/BoardEffects'
@@ -21,11 +21,25 @@ import { BubbleParticleSystem } from './effects/BubbleParticleSystem'
 import { SplashDropletSystem } from './effects/SplashDropletSystem'
 import { WaterSurface } from './effects/WaterSurface'
 import { AIR_PHASE_MS, SPAWN_ROW } from '../game/spawn'
+import { LOCK_DELAY_MS } from '../game/lockDelay'
 import { freeFallVelocityAtRow } from '../physics/UnderwaterPhysics'
-import { findClearablePositions, findLandingRow } from '../game/board'
+import {
+  findClearablePositions,
+  findLandingRow,
+  isGarbageBoardCell,
+  markGarbageBoardCell,
+} from '../game/board'
 import type { SoundManager } from '../audio/SoundManager'
 import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
-import { CELL_SIZE } from '../constants/colors'
+import {
+  BLOCK_COLORS,
+  CELL_SIZE,
+  GARBAGE_BLOCK_COLOR,
+} from '../constants/colors'
+import {
+  deserializeGameState,
+  serializeGameState,
+} from '../persistence/gameStateCodec'
 import {
   createEmptyBoard,
   createInitialGameState,
@@ -5132,6 +5146,110 @@ describe('PlayerBoard の着水音の追加観点 (Issue #131)', () => {
 })
 
 /**
+ * 乱数源の分離 (Issue #147 テスト設計 TD147-16 / TD147-17)。
+ *
+ * - TD147-16: コンストラクタオプションの `spawnRng` (スポーン用) と
+ *   `rng` (お邪魔用) は別系統として効き、互いに混線しない。
+ * - TD147-17: どちらも無指定なら従来通り Math.random 駆動 (シングル不変)。
+ *   既定値 `options.rng ?? Math.random` は構築時点で評価されるため、
+ *   stub は構築前に差し替える。
+ */
+describe('PlayerBoard の乱数源分離 (Issue #147)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  async function waitFor(condition: () => boolean): Promise<void> {
+    const deadline = Date.now() + 5000
+    while (!condition()) {
+      if (Date.now() > deadline) {
+        throw new Error('waitFor: 条件が満たされなかった')
+      }
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+  }
+
+  function isChaining(board: PlayerBoard): boolean {
+    return (board as unknown as { isChaining: boolean }).isChaining
+  }
+
+  /** 現在の fallingBlock を着地させ、次のスポーンが完了するまで待つ。 */
+  async function landAndWaitSpawn(
+    board: PlayerBoard,
+    state: GameState
+  ): Promise<void> {
+    const prev = state.fallingBlock
+    board.update(ticker(16))
+    // Issue #141 のロックディレイを満了させて固定 → 連鎖 → スポーンへ進める。
+    board.update(ticker(LOCK_DELAY_MS))
+    await waitFor(
+      () =>
+        state.fallingBlock !== null &&
+        state.fallingBlock !== prev &&
+        !isChaining(board)
+    )
+  }
+
+  it('TD147-16(i): spawnRng と rng は別系統として効き、互いに混線しない', async () => {
+    // spawnRng = 0 → 補充ピースは single(7) (形抽選 0 < 0.5、値抽選 0 < 0.02 で 7)。
+    // rng = 0.99 → お邪魔値は floor(0.99*6)+1 = 6。
+    pb = new PlayerBoard({}, null, {
+      rng: () => 0.99,
+      spawnRng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    const state = freshState()
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    pb.initWithState(state)
+
+    pb.garbageReceived(2)
+    expect(pb.getPendingGarbageIn()).toEqual([6, 6])
+
+    await landAndWaitSpawn(pb, state)
+    // スポーンはキューの先頭 (single(1))、末尾の補充は spawnRng 由来の
+    // single(7)。お邪魔側の 0.99 が混線していれば値は 6 系になる。
+    expect(state.fallingBlock!.value).toBe(1)
+    expect(state.nextBlocks).toEqual([singleCellPiece(2), singleCellPiece(7)])
+  })
+
+  it('TD147-17: rng / spawnRng 無指定では従来通り Math.random 駆動になる', async () => {
+    // 既定値は構築時点で評価されるため、構築前に stub する。
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    pb = new PlayerBoard({}, null, { chainStepDelayMs: 0 })
+    const state = freshState()
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    pb.initWithState(state)
+
+    // お邪魔: 0.5 → floor(0.5*6)+1 = 4 (従来の S7 テストと同じ写像)。
+    pb.garbageReceived(3)
+    expect(pb.getPendingGarbageIn()).toEqual([4, 4, 4])
+
+    await landAndWaitSpawn(pb, state)
+    // スポーン補充も stub 由来: generatePiece(0.5) は domino(3,3)
+    // (形抽選 0.5 は domino、値抽選 0.5 は 3)。
+    expect(state.fallingBlock!.value).toBe(1)
+    expect(state.nextBlocks).toEqual([
+      singleCellPiece(2),
+      {
+        shape: 'domino',
+        cells: [
+          { value: 3, dCol: 0, dRow: 0 },
+          { value: 3, dCol: 1, dRow: 0 },
+        ],
+      },
+    ])
+  })
+})
+
+/**
  * ピース崩壊の残り観点 (Issue #143 テスト設計パス)。
  *
  * DS143-01 / 02 (架かりドミノの消去成立 / 不成立) と HD-M1 (L の
@@ -5810,5 +5928,242 @@ describe('PlayerBoard の Issue #145 空中回転と保留お邪魔同期', () =
     expect('pendingGarbage' in state).toBe(false)
     board.update(ticker(16))
     expect(rendererGarbage(board)).toEqual([])
+  })
+})
+
+/**
+ * お邪魔由来マークの実経路 (Issue #159、観点 G159-C03/C04/E02/E03/E04)。
+ *
+ * garbage.test.ts の純粋関数テストとは別に、ここでは PlayerBoard の
+ * 公開経路 (garbageReceived → ターン境界の settle → dropPendingGarbage)
+ * を実際に駆動し、マークが「盤面へ入ったお邪魔」にだけ付き、プレイヤー
+ * 自身のピース・相手盤面・再初期化後の盤面へは漏れないことを固定する。
+ * 駆動の流儀は QA83-G 系 (chainStepDelayMs: 0 + waitForCondition) と同じ。
+ */
+describe('PlayerBoard のお邪魔由来マーク実経路 (Issue #159)', () => {
+  let pb: PlayerBoard | null = null
+  let pb2: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    if (pb2 && !pb2.destroyed) pb2.destroy()
+    pb = null
+    pb2 = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  async function waitForCondition(cond: () => boolean): Promise<void> {
+    const deadline = Date.now() + 5000
+    while (!cond()) {
+      if (Date.now() > deadline) {
+        throw new Error('waitForCondition: 条件が満たされなかった')
+      }
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+  }
+
+  /** rng を順に返すスタブ。尽きたら最後の値を繰り返す。 */
+  function rngSeq(seq: number[]): () => number {
+    let i = 0
+    return () => seq[Math.min(i++, seq.length - 1)]
+  }
+
+  function boardWith(
+    state: GameState,
+    options: { rng?: () => number } = {}
+  ): PlayerBoard {
+    const board = new PlayerBoard({}, null, {
+      rng: options.rng ?? (() => 0),
+      chainStepDelayMs: 0,
+    })
+    board.initWithState(state)
+    pb = board
+    return board
+  }
+
+  /** マークのある盤面セルを [row, col] のリストで返す。 */
+  function markedCells(state: GameState): [number, number][] {
+    const out: [number, number][] = []
+    for (let r = 0; r < state.rows; r++) {
+      for (let c = 0; c < state.cols; c++) {
+        if (isGarbageBoardCell(state, r, c)) out.push([r, c])
+      }
+    }
+    return out
+  }
+
+  it('G159-C03: garbageReceived → ターン境界 settle の実経路で、着地したお邪魔だけが列巡回順の値でマークされる', async () => {
+    const state = freshState()
+    // 既存のプレイヤーセル (マークされてはならない)。
+    state.board[9][3] = 6
+    state.fallingBlock = { value: 5, col: 4, row: 8.99, velocity: 5 }
+    const initialFalling = state.fallingBlock
+    // rng: 0→1, 0.34→3, 0.67→5。保留 [1, 3, 5]。
+    const board = boardWith(state, { rng: rngSeq([0, 0.34, 0.67]) })
+    board.garbageReceived(3)
+    expect(board.getPendingGarbageIn()).toEqual([1, 3, 5])
+    // 受け取り時点では盤面に現れず、マークもまだ無い。
+    expect(state.garbageCells).toBeUndefined()
+
+    board.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
+    await waitForCondition(
+      () =>
+        state.fallingBlock !== null &&
+        state.fallingBlock !== initialFalling &&
+        board.getPendingGarbageIn().length === 0
+    )
+
+    // 列巡回 (0, 1, 2) で各列の最下段へ、受け取り時に確定した値で落ちる。
+    expect(state.board[9][0]).toBe(1)
+    expect(state.board[9][1]).toBe(3)
+    expect(state.board[9][2]).toBe(5)
+    // マークは着地したお邪魔 3 セルちょうど。
+    expect(markedCells(state)).toEqual([
+      [9, 0],
+      [9, 1],
+      [9, 2],
+    ])
+    // 既存のプレイヤーセルと、このターンに固定された自ピースは無印。
+    expect(state.board[9][3]).toBe(6)
+    expect(isGarbageBoardCell(state, 9, 3)).toBe(false)
+    expect(state.board[9][4]).toBe(5)
+    expect(isGarbageBoardCell(state, 9, 4)).toBe(false)
+    expect(state.status).toBe('playing')
+  })
+
+  it('G159-C04: 満杯列へ割り当てられたお邪魔は保留に残り、その列には 1 セルも置かれずマークも付かない', async () => {
+    const state = freshState()
+    for (let r = 0; r < state.rows; r++) state.board[r][0] = 6
+    state.fallingBlock = { value: 5, col: 4, row: 8.99, velocity: 5 }
+    // rng: 0.5→4。列巡回の先頭 (col=0) が満杯のため配置できない。
+    const board = boardWith(state, { rng: () => 0.5 })
+    board.garbageReceived(1)
+    expect(board.getPendingGarbageIn()).toEqual([4])
+
+    board.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
+    await waitForCondition(() => state.status === 'gameover')
+
+    // 未配置のお邪魔は保留キューのまま残る (QA83-G03 と同じ確定規則)。
+    expect(board.getPendingGarbageIn()).toEqual([4])
+    // 満杯列は元の値のままで、盤面のどこにもマークは作られていない。
+    for (let r = 0; r < state.rows; r++) expect(state.board[r][0]).toBe(6)
+    expect(state.board.flat().filter(c => c === 4)).toHaveLength(0)
+    expect(markedCells(state)).toEqual([])
+    expect(state.garbageCells).toBeUndefined()
+  })
+
+  it('G159-E02: お邪魔は受け取って settle した盤面にだけマークされ、もう一方の盤面は無印のまま', async () => {
+    // P1: お邪魔 5 を 1 個受け取り、ターン境界で col=0 最下段へ落ちる。
+    const state1 = freshState()
+    state1.fallingBlock = { value: 2, col: 4, row: 8.99, velocity: 5 }
+    const initialFalling1 = state1.fallingBlock
+    const p1 = boardWith(state1, { rng: () => 0.7 })
+    p1.garbageReceived(1)
+    expect(p1.getPendingGarbageIn()).toEqual([5])
+
+    // P2: お邪魔を受け取らない独立した盤面。
+    const state2 = freshState()
+    pb2 = new PlayerBoard({}, null, { rng: () => 0.7, chainStepDelayMs: 0 })
+    pb2.initWithState(state2)
+
+    p1.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
+    await waitForCondition(
+      () =>
+        state1.fallingBlock !== null &&
+        state1.fallingBlock !== initialFalling1 &&
+        p1.getPendingGarbageIn().length === 0
+    )
+
+    expect(state1.board[9][0]).toBe(5)
+    expect(markedCells(state1)).toEqual([[9, 0]])
+    // P2 側にはマークもグリッドも保留も一切漏れていない。
+    expect(state2.garbageCells).toBeUndefined()
+    expect(markedCells(state2)).toEqual([])
+    expect(pb2.getPendingGarbageIn()).toEqual([])
+    expect(state2.board.flat().every(c => c === null)).toBe(true)
+  })
+
+  it('G159-E04: お邪魔 settle 後の次のピースは、お邪魔の真上に固定されてもマークされない', async () => {
+    const state = freshState()
+    state.fallingBlock = { value: 2, col: 4, row: 8.99, velocity: 5 }
+    const initialFalling = state.fallingBlock
+    // rng: 0.7→5。お邪魔 5 が col=0 最下段へ落ちる。
+    const board = boardWith(state, { rng: () => 0.7 })
+    board.garbageReceived(1)
+
+    board.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
+    await waitForCondition(
+      () =>
+        state.fallingBlock !== null &&
+        state.fallingBlock !== initialFalling &&
+        board.getPendingGarbageIn().length === 0
+    )
+    expect(state.board[9][0]).toBe(5)
+    expect(markedCells(state)).toEqual([[9, 0]])
+
+    // 次ピース (Next 先頭の 1 セル値 1) を col=0 へ寄せてハードドロップ:
+    // お邪魔 5 の真上 (8,0) に固定される。
+    const piece = state.fallingBlock!
+    expect(piece.value).toBe(1)
+    while (piece.col > 0) board.tryMove(-1)
+    expect(piece.col).toBe(0)
+    board.tryHardDrop()
+    expect(state.board[8][0]).toBe(1)
+    expect(isGarbageBoardCell(state, 8, 0)).toBe(false)
+    expect(markedCells(state)).toEqual([[9, 0]])
+
+    // 連鎖シーケンスが完走して次ピースがスポーンするまで待つ。
+    await waitForCondition(
+      () => state.fallingBlock !== null && state.fallingBlock !== piece
+    )
+    expect(markedCells(state)).toEqual([[9, 0]])
+    expect(state.status).toBe('playing')
+  })
+
+  it('G159-E03: マーク付き局面は codec 往復 → initWithState でグレーに描かれ、無印局面で再初期化するとグレーも保留表示も残らない', () => {
+    const fillSpy = vi.spyOn(PixiGraphics.prototype, 'fill')
+    const mainFillColors = (): number[] =>
+      fillSpy.mock.calls
+        .map(c => c[0] as unknown as { color: number; alpha?: number })
+        .filter(f => f.alpha === undefined)
+        .map(f => f.color)
+
+    // (A) マーク付き局面を serialize → deserialize → initWithState。
+    const marked = freshState()
+    marked.board[9][1] = 3
+    markGarbageBoardCell(marked, 9, 1)
+    marked.board[9][2] = 4 // 無印の対照セル。
+    const restored = deserializeGameState(serializeGameState(marked))
+    expect(restored).not.toBeNull()
+    expect(restored!.garbageCells).toEqual(marked.garbageCells)
+
+    const board = boardWith(restored!)
+    fillSpy.mockClear()
+    board.update(ticker(16))
+    const colorsA = mainFillColors()
+    // お邪魔 3 はグレー、通常 4 は値の色。値 3 の通常色は使われない。
+    expect(colorsA).toContain(GARBAGE_BLOCK_COLOR)
+    expect(colorsA).toContain(BLOCK_COLORS[4])
+    expect(colorsA).not.toContain(BLOCK_COLORS[3])
+
+    // (B) 無印局面で再初期化すると、グレーはどこにも残らない。
+    const fresh = freshState()
+    fresh.board[9][1] = 3 // 同じ値 3 を今度は無印で置く。
+    board.initWithState(fresh)
+    fillSpy.mockClear()
+    board.update(ticker(16))
+    const colorsB = mainFillColors()
+    expect(colorsB).toContain(BLOCK_COLORS[3])
+    expect(colorsB).not.toContain(GARBAGE_BLOCK_COLOR)
+    expect(board.getPendingGarbageIn()).toEqual([])
+    expect(fresh.garbageCells).toBeUndefined()
   })
 })

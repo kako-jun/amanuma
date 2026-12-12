@@ -1293,6 +1293,103 @@ describe('GameScene の復元ラウンドトリップ (TC133, Issue #133)', () =
 })
 
 /**
+ * シングルプレイ不変 (Issue #147 テスト設計 TD147-18)。
+ *
+ * GameScene は PlayerBoard を rng 無指定で作り、リスタートも
+ * `spawnNextBlock(nextState, Math.random)` を使う。共有列は対戦専用で、
+ * シングルには一切混入しない。Math.random を stub に差し替えると
+ * 全スポーンが決定的に再現できることで、そのことを間接的に縛る
+ * (シード概念が GameScene の公開面に無いこともあわせて確認する)。
+ */
+describe('GameScene のシングル不変 (Issue #147)', () => {
+  let scene: GameScene | null = null
+  let keyboard: KeyboardManager | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    unsub?.()
+    unsub = null
+    keyboard?.detach()
+    keyboard = null
+    if (scene) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function isChaining(board: PlayerBoard): boolean {
+    return (board as unknown as { isChaining: boolean }).isChaining
+  }
+
+  /** stub (0.5) 由来の補充ピース: generatePiece(0.5) = domino(3,3)。 */
+  const stubDomino = {
+    shape: 'domino',
+    cells: [
+      { value: 3, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 1, dRow: 0 },
+    ],
+  }
+  const single = (value: number): unknown => ({
+    shape: 'single',
+    cells: [{ value, dCol: 0, dRow: 0 }],
+  })
+
+  it('TD147-18: GameScene 経由のシングルは共有列を使わず、全スポーンが Math.random stub から決定的に再現できる', async () => {
+    // PlayerBoard の既定値は構築時点で評価されるため、構築前に stub する。
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    scene = new GameScene(null)
+    // シード概念は GameScene の公開面に存在しない。
+    expect(
+      (scene as unknown as { getMatchSeed?: unknown }).getMatchSeed
+    ).toBeUndefined()
+
+    const state = freshState()
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    scene.initWithState(state)
+
+    // 初期スポーン → 着地 → 次スポーン。
+    const firstFalling = state.fallingBlock
+    scene.board.update(ticker(16))
+    await waitForCondition(
+      () =>
+        state.fallingBlock !== null &&
+        state.fallingBlock !== firstFalling &&
+        !isChaining(scene!.board)
+    )
+    expect(state.fallingBlock!.value).toBe(1)
+    expect(state.nextBlocks).toEqual([single(2), stubDomino])
+
+    // リスタート → スポーン (GameScene.restart の Math.random 経路)。
+    scene.setRestartSource({ build: () => freshState() })
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene.attachInputs(keyboard, null)
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'r',
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+    const restarted = scene.board.getState()!
+    expect(restarted).not.toBe(state)
+    expect(restarted.fallingBlock!.value).toBe(1)
+    expect(restarted.nextBlocks).toEqual([single(2), stubDomino])
+
+    // リスタート後も着地 → 次スポーンが stub から決定的に進む。
+    const restartedFalling = restarted.fallingBlock
+    scene.board.tryHardDrop()
+    await waitForCondition(
+      () =>
+        restarted.fallingBlock !== null &&
+        restarted.fallingBlock !== restartedFalling &&
+        !isChaining(scene!.board)
+    )
+    expect(restarted.fallingBlock!.value).toBe(2)
+    expect(restarted.nextBlocks).toEqual([stubDomino, stubDomino])
+  })
+})
+
+/**
  * GameScene の回転配線 (Issue #110 / #142)。
  *
  * 実 TouchManager の 2 本指ひねりが GameScene.attachInputs 経由で
