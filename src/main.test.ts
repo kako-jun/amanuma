@@ -200,3 +200,108 @@ describe('main.ts 静的ガード (Issue #134)', () => {
     expect(mainSource.match(/sound\.toggleMute\(\)/g)).toHaveLength(1)
   })
 })
+
+describe('main.ts 静的ガード (Issue #150: リザルトのオーバーレイ表示)', () => {
+  /**
+   * 署名に `{ ... }` 型リテラルを含む関数の本体を切り出す。
+   * `functionBody` は marker 直後の最初の `{` を本体開始とみなすため、
+   * showResult (引数型がオブジェクト型) には使えない。ここでは
+   * 本体開始を示す `openMarker` (末尾が `{`) を別に指定する。
+   */
+  function bodyFromOpenMarker(
+    source: string,
+    startMarker: string,
+    openMarker: string
+  ): string {
+    const start = source.indexOf(startMarker)
+    expect(start, `marker not found: ${startMarker}`).toBeGreaterThanOrEqual(0)
+    const openAt = source.indexOf(openMarker, start)
+    expect(openAt, `open marker not found: ${openMarker}`).toBeGreaterThanOrEqual(0)
+    const open = openAt + openMarker.length - 1
+    let depth = 0
+    for (let i = open; i < source.length; i++) {
+      if (source[i] === '{') depth++
+      else if (source[i] === '}') {
+        depth--
+        if (depth === 0) return source.slice(open, i + 1)
+      }
+    }
+    throw new Error(`unbalanced braces after: ${startMarker}`)
+  }
+
+  function showResultBody(): string {
+    return bodyFromOpenMarker(
+      mainSource,
+      'function showResult(opts: {',
+      '): void {'
+    )
+  }
+
+  /** ブロックコメントと行コメントを除去する (散文中の言及を呼び出しと誤認しないため)。 */
+  function stripComments(body: string): string {
+    return body
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '')
+  }
+
+  it("BB150-S01: showResult は setActiveScene('result') で切り替え、navigateTo('result') を呼ばない", () => {
+    // 注: showResult のコメントには「navigateTo('result') は呼ばず」と
+    // 散文として正当に現れるため、判定はコメント除去後の本体で行う
+    // (禁止したいのは実際の呼び出しであり、散文の言及ではない)。
+    const body = stripComments(showResultBody())
+    expect(body).toContain('dismissResultOverlay()')
+    expect(body).toContain("setActiveScene('result')")
+    expect(body).not.toMatch(/navigateTo\(\s*'result'\s*\)/)
+  })
+
+  it('BB150-S02: showResult にタイマーによる自動遷移 (setTimeout / setInterval) が無い', () => {
+    const body = stripComments(showResultBody())
+    expect(body).not.toContain('setTimeout')
+    expect(body).not.toContain('setInterval')
+  })
+
+  it('BB150-S03: オーバーレイの破棄は dismissResultOverlay に集約され、showResult の冒頭と setActiveScene の非 result 遷移で呼ばれる', () => {
+    const showBody = showResultBody()
+    // 冒頭 (ResultScene 生成より前) で前回のオーバーレイを破棄する。
+    expect(showBody.indexOf('dismissResultOverlay()')).toBeGreaterThanOrEqual(0)
+    expect(showBody.indexOf('dismissResultOverlay()')).toBeLessThan(
+      showBody.indexOf('new ResultScene(')
+    )
+    // setActiveScene は result 以外への遷移で必ず破棄する。
+    const setActiveBody = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    expect(setActiveBody).toContain("if (key !== 'result') dismissResultOverlay()")
+    // 破棄はオーバーレイ / 暗転 / シーン / 土台を一緒に null へ戻す。
+    const dismissBody = functionBody(
+      mainSource,
+      'function dismissResultOverlay(): void'
+    )
+    expect(dismissBody).toContain('resultOverlay = null')
+    expect(dismissBody).toContain('resultDim = null')
+    expect(dismissBody).toContain('resultScene = null')
+    expect(dismissBody).toContain('resultBase = null')
+  })
+
+  it('BB150-S04: setActiveScene は盤面可視を boardVisibilityForScene の結果で一括代入する', () => {
+    const body = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    expect(body).toContain('boardVisibilityForScene(key, resultBase)')
+    expect(body).toContain('gameScene.board.visible = boardVisibility.single')
+    expect(body).toContain('versusScene.visible = boardVisibility.versus')
+  })
+
+  it('BB150-S05: refreshLayout はレイアウト判定に土台シーン基準のキーを渡し、ResultScene へも適用する', () => {
+    const body = functionBody(mainSource, 'function refreshLayout(): void')
+    expect(body).toContain('layoutModeForScene(')
+    expect(body).toContain('layoutSceneKeyForResult(activeSceneKey, resultBase)')
+    // 土台基準のキーは layoutModeForScene の引数として渡される。
+    expect(body.indexOf('layoutSceneKeyForResult(activeSceneKey, resultBase)')).toBeLessThan(
+      body.indexOf('resultScene?.applyLayout(')
+    )
+    expect(body).toContain('resultScene?.applyLayout(')
+  })
+})

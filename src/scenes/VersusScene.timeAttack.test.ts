@@ -535,3 +535,182 @@ describe('VersusScene の再開時の盤面独立性 (TD108, Issue #108)', () =>
     expect(onP2TimeAttackWin).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * タイムアタック決着時の両盤面凍結 (Issue #150)。
+ *
+ * TA 勝ちが確定した瞬間に両盤面が freezeForResult され、敗者側の
+ * 進行中だった連鎖の継続 (お邪魔 settle / 次スポーン) が止まることと、
+ * 同時達成時に凍結された側の自盤面 777 確定だけは完走することを固定する。
+ * 非勝者側の盤面は 2 段連鎖 (遅い) + スコアアタックモード (自盤面の
+ * 777 確定が絡まない) にし、勝者側の 1 段 777 (速い) が連鎖の途中で
+ * 凍結を差し込むタイミングを再現する。
+ */
+describe('VersusScene のタイムアタック決着と凍結 (Issue #150)', () => {
+  let vs: VersusScene | null = null
+  afterEach(() => {
+    if (vs && !vs.destroyed) vs.destroy()
+    vs = null
+    vi.restoreAllMocks()
+  })
+
+  function snapshot(state: GameState): GameState {
+    return JSON.parse(JSON.stringify(state)) as GameState
+  }
+
+  /**
+   * 2 段連鎖が起きる盤面 (PlayerBoard.timeAttack の chain777Setup と同型)。
+   * 1 段目 (3+4) の重力で縦 777 が揃い 2 段目で消えるため、1 段だけの
+   * sevenSetup より連鎖の完走が遅い。モードはスコアアタックにして、
+   * 2 段目の 777 が自盤面の TA 達成にならないようにする。
+   */
+  function slowChainSetup(): GameState {
+    const state = createInitialGameState()
+    state.mode = 'scoreAttack'
+    state.board[6][2] = 7
+    state.board[7][2] = 7
+    state.board[8][2] = 3
+    state.board[8][3] = 4
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 0, row: 9, velocity: 0 }
+    return state
+  }
+
+  it('TC-150-21: P1 の TA 勝ちで両盤面が凍結され、P2 の進行中の連鎖は settle / スポーンへ進まない', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    const onP1TimeAttackWin = vi.fn()
+    const onP2TimeAttackWin = vi.fn()
+    vs = new VersusScene(
+      { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
+      null,
+      { chainStepDelayMs: 40 }
+    )
+    const p1 = sevenSetup('timeAttack')
+    const p2 = slowChainSetup()
+    vs.initWithStates(p1, p2)
+    vs.p2.garbageReceived(3)
+
+    vs.update(ticker(16))
+    await wait(600)
+
+    expect(onP1TimeAttackWin).toHaveBeenCalledTimes(1)
+    expect(onP2TimeAttackWin).not.toHaveBeenCalled()
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+    expect(p1.status).toBe('cleared')
+    // P2 の連鎖ステップ自体は完走するが、継続は凍結で止まる。
+    expect(p2.status).toBe('playing')
+    expect(p2.fallingBlock).toBeNull() // 次スポーンなし
+    // settle されていない: 保留キューは残り (勝者の消去ステップから
+    // 決着前に届いた分が加わりうるため件数は下限で見る)、盤面のセルは
+    // 連鎖で消えた後の 1 個 (着地した 1) だけ = お邪魔は落ちていない。
+    expect(vs.p2.getPendingGarbageIn().length).toBeGreaterThanOrEqual(3)
+    expect(p2.board.flat().filter(c => c !== null)).toHaveLength(1)
+    const pendingP2AfterDecision = [...vs.p2.getPendingGarbageIn()]
+
+    const frozenP1 = snapshot(p1)
+    const frozenP2 = snapshot(p2)
+    for (let i = 0; i < 10; i++) vs.update(ticker(100))
+    vs.p2.tryMove(1)
+    vs.p2.tryDrop()
+    vs.p2.tryHardDrop()
+    vs.p2.togglePause()
+    for (let i = 0; i < 10; i++) vs.update(ticker(100))
+
+    expect(vs.p1.getState()).toEqual(frozenP1)
+    expect(vs.p2.getState()).toEqual(frozenP2)
+    expect([...vs.p2.getPendingGarbageIn()]).toEqual(pendingP2AfterDecision)
+    expect(onP1TimeAttackWin).toHaveBeenCalledTimes(1)
+  })
+
+  it('TC-150-21 (鏡像): P2 の TA 勝ちで両盤面が凍結され、P1 の進行中の連鎖は settle / スポーンへ進まない', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    const onP1TimeAttackWin = vi.fn()
+    const onP2TimeAttackWin = vi.fn()
+    vs = new VersusScene(
+      { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
+      null,
+      { chainStepDelayMs: 40 }
+    )
+    const p1 = slowChainSetup()
+    const p2 = sevenSetup('timeAttack')
+    vs.initWithStates(p1, p2)
+    vs.p1.garbageReceived(3)
+
+    vs.update(ticker(16))
+    await wait(600)
+
+    expect(onP2TimeAttackWin).toHaveBeenCalledTimes(1)
+    expect(onP1TimeAttackWin).not.toHaveBeenCalled()
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+    expect(p2.status).toBe('cleared')
+    expect(p1.status).toBe('playing')
+    expect(p1.fallingBlock).toBeNull()
+    // settle されていない (TC-150-21 本体と同じ見方)。
+    expect(vs.p1.getPendingGarbageIn().length).toBeGreaterThanOrEqual(3)
+    expect(p1.board.flat().filter(c => c !== null)).toHaveLength(1)
+    const pendingP1AfterDecision = [...vs.p1.getPendingGarbageIn()]
+
+    const frozenP1 = snapshot(p1)
+    const frozenP2 = snapshot(p2)
+    for (let i = 0; i < 10; i++) vs.update(ticker(100))
+    vs.p1.tryMove(1)
+    vs.p1.tryDrop()
+    vs.p1.tryHardDrop()
+    vs.p1.togglePause()
+    for (let i = 0; i < 10; i++) vs.update(ticker(100))
+
+    expect(vs.p1.getState()).toEqual(frozenP1)
+    expect(vs.p2.getState()).toEqual(frozenP2)
+    expect([...vs.p1.getPendingGarbageIn()]).toEqual(pendingP1AfterDecision)
+    expect(onP2TimeAttackWin).toHaveBeenCalledTimes(1)
+  })
+
+  it('TC-150-23: 同時 777 達成では通知は P1 勝ち 1 回だけ、P2 も cleared に確定し、両盤面とも settle / スポーンしない', async () => {
+    const onP1TimeAttackWin = vi.fn()
+    const onP2TimeAttackWin = vi.fn()
+    vs = new VersusScene({ onP1TimeAttackWin, onP2TimeAttackWin }, null, {
+      chainStepDelayMs: 0,
+    })
+    const p1 = sevenSetup('timeAttack')
+    const p2 = sevenSetup('timeAttack')
+    vs.initWithStates(p1, p2)
+    // 両盤面とも保留お邪魔を持つ: 決着後に settle されてはならない。
+    vs.p1.garbageReceived(2)
+    vs.p2.garbageReceived(2)
+
+    vs.update(ticker(16))
+    await wait(30)
+
+    // 通知の先着 1 回性は TD108-VS-05 で固定済み。ここでは凍結側の
+    // 帰結を見る: P1 の決着で凍結された P2 も、自盤面の 777 確定
+    // (finishTimeAttackIfCompleted) だけは完走して 'cleared' になる。
+    expect(onP1TimeAttackWin).toHaveBeenCalledTimes(1)
+    expect(onP2TimeAttackWin).not.toHaveBeenCalled()
+    expect(p1.status).toBe('cleared')
+    expect(p2.status).toBe('cleared')
+    // どちらの盤面もお邪魔 settle も次スポーンもしていない。
+    // 保留キューは残ったまま (相手の消去ステップから決着前に届いた分が
+    // 加わりうるため件数は下限で見る) で、盤面のセルは 777 消去後に
+    // 残る支えの 1 個だけ = お邪魔は 1 個も落ちていない。
+    expect(vs.p1.getPendingGarbageIn().length).toBeGreaterThanOrEqual(2)
+    expect(vs.p2.getPendingGarbageIn().length).toBeGreaterThanOrEqual(2)
+    expect(p1.board.flat().filter(c => c !== null)).toHaveLength(1)
+    expect(p2.board.flat().filter(c => c !== null)).toHaveLength(1)
+    expect(p1.fallingBlock).toBeNull()
+    expect(p2.fallingBlock).toBeNull()
+    const pendingP1AfterDecision = [...vs.p1.getPendingGarbageIn()]
+    const pendingP2AfterDecision = [...vs.p2.getPendingGarbageIn()]
+
+    const frozenP1 = snapshot(p1)
+    const frozenP2 = snapshot(p2)
+    for (let i = 0; i < 10; i++) vs.update(ticker(100))
+    expect(vs.p1.getState()).toEqual(frozenP1)
+    expect(vs.p2.getState()).toEqual(frozenP2)
+    expect([...vs.p1.getPendingGarbageIn()]).toEqual(pendingP1AfterDecision)
+    expect([...vs.p2.getPendingGarbageIn()]).toEqual(pendingP2AfterDecision)
+  })
+})

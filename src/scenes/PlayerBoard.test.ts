@@ -4954,3 +4954,343 @@ describe('PlayerBoard の着水音の追加観点 (Issue #131)', () => {
     expect(splashSfxCount(playA)).toBe(1)
   })
 })
+
+/**
+ * リザルト表示用の盤面凍結 (Issue #150)。
+ *
+ * `freezeForResult()` は対戦の決着時に VersusScene から両盤面へ呼ばれる
+ * ランタイムフラグで、status は書き換えない (勝者は 'playing' のまま)。
+ * そのため凍結の検証はフラグの読み出しではなく振る舞いで行う:
+ * 凍結時点の `getState()` をディープコピーで控え、tick / 入力 API を
+ * 駆動しても state がバイト単位で変わらないことを縛る。
+ *
+ * 連鎖については、凍結が止めるのは「連鎖シーケンスの継続」
+ * (お邪魔 settle → 水面判定 → 次スポーン) であり、実行中の runChain
+ * ステップそのものは割り込まない (実装コメント参照)。TC-150-16 の
+ * ディープ一致は、その継続境界 (着地済み・連鎖シーケンス進行中・
+ * 継続未実行) に凍結を差し込む構成で固定する。
+ */
+describe('PlayerBoard のリザルト凍結 (Issue #150)', () => {
+  let pb: PlayerBoard | null = null
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  /** state のディープコピー (凍結時点スナップショット)。 */
+  function snapshot(state: GameState): GameState {
+    return JSON.parse(JSON.stringify(state)) as GameState
+  }
+
+  /** 水中 (row=3) を落下中の単セルブロックを持つ playing state。 */
+  function fallingState(): GameState {
+    const state = freshState()
+    state.fallingBlock = { value: 2, col: 2, row: 3, velocity: 0 }
+    return state
+  }
+
+  function isChaining(board: PlayerBoard): boolean {
+    return (board as unknown as { isChaining: boolean }).isChaining
+  }
+
+  it('TC-150-11: 凍結中は落下ブロックが何 tick 進めても動かず、state が凍結時点と一致する', () => {
+    const state = fallingState()
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb.initWithState(state)
+    pb.freezeForResult()
+    const frozen = snapshot(state)
+
+    for (let i = 0; i < 100; i++) pb.update(ticker(16))
+
+    expect(state.fallingBlock?.row).toBe(3)
+    expect(pb.getState()).toEqual(frozen)
+  })
+
+  it('TC-150-12: 凍結中は elapsedMs が既知の deltaMS を積んでも進まない', () => {
+    const state = fallingState()
+    state.elapsedMs = 1234
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb.initWithState(state)
+    pb.freezeForResult()
+
+    for (let i = 0; i < 10; i++) pb.update(ticker(100))
+
+    expect(state.elapsedMs).toBe(1234)
+  })
+
+  it('TC-150-13: 凍結中は移動・回転・ドロップ系の入力 API が全て no-op', () => {
+    const state = freshState()
+    // 回転が観測できるよう L 字ピースにする (単セルでは回転が元々 no-op)。
+    state.fallingBlock = {
+      value: 1,
+      col: 2,
+      row: 3,
+      velocity: 0,
+      cells: [
+        { value: 1, dCol: 0, dRow: 0 },
+        { value: 2, dCol: 0, dRow: 1 },
+        { value: 3, dCol: 1, dRow: 1 },
+      ],
+    }
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb.initWithState(state)
+    pb.freezeForResult()
+    const frozen = snapshot(state)
+
+    const inputs: [string, () => void][] = [
+      ['tryMove(-1)', () => pb!.tryMove(-1)],
+      ['tryMove(+1)', () => pb!.tryMove(1)],
+      ["tryRotate('left')", () => pb!.tryRotate('left')],
+      ["tryRotate('right')", () => pb!.tryRotate('right')],
+      ['tryDrop()', () => pb!.tryDrop()],
+      ['tryHardDrop()', () => pb!.tryHardDrop()],
+      ['startFastFall()', () => pb!.startFastFall()],
+    ]
+    for (const [name, act] of inputs) {
+      act()
+      expect(pb.getState(), name).toEqual(frozen)
+    }
+    // 入力後に tick を回しても fast-fall 等の持ち越しで動き出さない。
+    for (let i = 0; i < 10; i++) pb.update(ticker(16))
+    expect(pb.getState()).toEqual(frozen)
+  })
+
+  it('TC-150-14: 凍結中は togglePause() が no-op で status は playing のまま', () => {
+    const state = fallingState()
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb.initWithState(state)
+    pb.freezeForResult()
+    const frozen = snapshot(state)
+
+    pb.togglePause()
+
+    expect(state.status).toBe('playing')
+    expect(pb.getState()).toEqual(frozen)
+  })
+
+  it('TC-150-15: 凍結は進行中の fast-fall を解除し、凍結後の endFastFall() も no-op', () => {
+    const state = freshState()
+    // 水面より上 (row < WATER_ENTRY_ROW) のブロックで長押し fast-fall を
+    // 効かせる。endFastFall の速度クランプが効く区間なので、凍結後に
+    // endFastFall が漏れると velocity の変化として観測できる。
+    state.fallingBlock = { value: 1, col: 2, row: -1.8, velocity: 0 }
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb.initWithState(state)
+
+    pb.startFastFall()
+    pb.update(ticker(16))
+    // fast-fall が効いて速度下限 (FAST_FALL_VELOCITY) まで上がっている。
+    expect(state.fallingBlock!.velocity).toBeGreaterThanOrEqual(
+      FAST_FALL_VELOCITY
+    )
+    expect(state.fallingBlock!.row).toBeLessThan(-0.5)
+    // 凍結しなければ endFastFall がこの速度を自由落下速度へ戻すはずの値
+    // より速いこと (= no-op が観測可能であること) を前提として固定する。
+    expect(state.fallingBlock!.velocity).toBeGreaterThan(
+      freeFallVelocityAtRow(state.fallingBlock!.row)
+    )
+
+    pb.freezeForResult()
+    const frozen = snapshot(state)
+
+    pb.endFastFall()
+    expect(pb.getState()).toEqual(frozen)
+
+    // 凍結後は fast-fall 速度で落ち続けることもない (全く動かない)。
+    for (let i = 0; i < 50; i++) pb.update(ticker(16))
+    expect(pb.getState()).toEqual(frozen)
+  })
+
+  it('TC-150-16: 連鎖シーケンス進行中に凍結すると、継続のお邪魔 settle が走らず state が凍結時点と一致する', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // 着地しても消去が起きないブロック (連鎖シーケンス自体は起動し、
+    // 継続でお邪魔 settle → 次スポーンへ進むはずの局面)。
+    state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+    pb = new PlayerBoard({ onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+    pb.garbageReceived(3)
+    expect(pb.getPendingGarbageIn()).toEqual([1, 1, 1])
+
+    pb.update(ticker(16)) // 着地 → 連鎖シーケンス起動 (継続は非同期)
+    expect(isChaining(pb)).toBe(true)
+    expect(state.fallingBlock).toBeNull()
+
+    // 継続 (マイクロタスク) が再開する前に凍結する。
+    pb.freezeForResult()
+    const frozen = snapshot(state)
+
+    await wait(50)
+    for (let i = 0; i < 10; i++) pb.update(ticker(16))
+
+    // 保留お邪魔は盤面へ置かれず、キューに残ったまま。
+    expect(pb.getPendingGarbageIn()).toEqual([1, 1, 1])
+    expect(state.board.flat().filter(c => c !== null)).toEqual([1])
+    // 次スポーンも水面判定も起きていない。
+    expect(state.fallingBlock).toBeNull()
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+    expect(pb.getState()).toEqual(frozen)
+  })
+
+  it('TC-150-17: 凍結した継続は水面判定にも次スポーンにも進まない (はみ出しが残る局面)', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // col0 を満杯にしてはみ出しを残す: 継続が走れば水面ルールで
+    // gameover が確定する局面 (TD108-777-03 と同型)。
+    for (let r = 0; r < 10; r++) state.board[r][0] = 2
+    state.overflowCells = [{ value: 2, col: 0, row: -1 }]
+    state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+    pb = new PlayerBoard({ onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+    pb.garbageReceived(2)
+
+    pb.update(ticker(16))
+    expect(isChaining(pb)).toBe(true)
+    pb.freezeForResult()
+
+    await wait(50)
+    for (let i = 0; i < 10; i++) pb.update(ticker(16))
+
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+    expect(state.fallingBlock).toBeNull() // 次スポーンなし
+    expect(pb.getPendingGarbageIn()).toEqual([1, 1]) // settle されていない
+  })
+
+  it('TC-150-17 (settle 中凍結): お邪魔 settle の最中に凍結しても、その後の水面判定・次スポーンへ進まない', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // 自分の着地では消去なし。保留お邪魔 (全て値 4) が settle で落ちると
+    // col3 の 3+4 が消える = settle 内の連鎖が時間を持つ局面にし、
+    // その最中へ凍結を差し込む。
+    state.board[7][2] = 3
+    state.board[9][2] = 7
+    state.board[8][3] = 1 // col3 のお邪魔の受け台 (row7 に落ちる)
+    state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+    pb = new PlayerBoard({ onGameOver }, null, {
+      rng: () => 0.5, // お邪魔の値は全て 4
+      chainStepDelayMs: 250,
+    })
+    pb.initWithState(state)
+    pb.garbageReceived(4)
+
+    pb.update(ticker(16)) // 着地 → 継続 → settle 開始 (お邪魔が盤面へ落ちる)
+
+    // お邪魔が盤面へ配置される (settle 進行中) のを観測してから凍結する。
+    const deadline = Date.now() + 5000
+    while (state.board[7][3] !== 4) {
+      if (Date.now() > deadline) throw new Error('settle が始まらなかった')
+      await wait(5)
+    }
+    pb.freezeForResult()
+
+    await wait(1200)
+    for (let i = 0; i < 10; i++) pb.update(ticker(16))
+
+    // settle 内の連鎖自体は完走してよいが、その先 (水面判定でのはみ出し
+    // 確定 / 次スポーン) へは進まない。
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+    expect(state.fallingBlock).toBeNull()
+  })
+
+  it('TC-150-18: 凍結されても自盤面の 777 達成は確定し、通知は 1 回だけ、お邪魔 settle / スポーンは続かない', async () => {
+    const onTimeAttackComplete = vi.fn()
+    const onGameOver = vi.fn()
+    const state = freshState()
+    state.mode = 'timeAttack'
+    // TD108-777-01 と同型: 1 段目 (3+4) の重力で縦 777 が揃い、
+    // 2 段目で初めて 777 になる盤面。ステップ間に実時間の遅延を持たせ、
+    // 1 段目の消去後 (timeAttackCompleted はまだ立たない) ではなく
+    // 2 段目の消去 (onClear で達成フラグが立つ) の直後に凍結する。
+    state.board[6][2] = 7
+    state.board[7][2] = 7
+    state.board[8][2] = 3
+    state.board[8][3] = 4
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 0, row: 9, velocity: 0 }
+    pb = new PlayerBoard({ onTimeAttackComplete, onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 100,
+    })
+    pb.initWithState(state)
+    pb.garbageReceived(2)
+
+    pb.update(ticker(16)) // 着地 → 連鎖開始
+
+    // 2 段目の消去でスコアが 200 (= 70 + 130) になるまで待つ。
+    // onClear は clearCells の直前に達成フラグを立てるため、スコアの
+    // 変化が見えた時点でフラグは立っており、ステップ解決中 (重力 /
+    // 次ステップ待ち) に凍結を差し込める。
+    const deadline = Date.now() + 5000
+    while (state.score < 200) {
+      if (Date.now() > deadline) throw new Error('2 段目の消去に到達しなかった')
+      await wait(5)
+    }
+    pb.freezeForResult()
+
+    await wait(800)
+
+    // 自盤面の達成は凍結より優先して確定する。
+    expect(state.status).toBe('cleared')
+    expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
+    expect(onGameOver).not.toHaveBeenCalled()
+    // 達成確定の先 (お邪魔 settle・次スポーン) へは進まない。
+    expect(pb.getPendingGarbageIn()).toEqual([1, 1])
+    expect(state.fallingBlock).toBeNull()
+  })
+
+  it('TC-150-19: initWithState で凍結が解除され、新しい盤面は落下・経過時間・移動が効く', () => {
+    const state = fallingState()
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb.initWithState(state)
+    pb.freezeForResult()
+    pb.update(ticker(100))
+    expect(state.elapsedMs ?? 0).toBe(0)
+
+    const fresh = fallingState()
+    pb.initWithState(fresh)
+
+    pb.update(ticker(100))
+    expect(fresh.elapsedMs).toBe(100)
+    const rowAfterTick = fresh.fallingBlock!.row
+    expect(rowAfterTick).toBeGreaterThan(3)
+    pb.tryMove(1)
+    expect(fresh.fallingBlock!.col).toBe(3)
+  })
+
+  it('TC-150-33: 凍結中のお邪魔 API は保留量を変えず、consumePendingGarbage は 0 を返して排出しない', () => {
+    const state = fallingState()
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb.initWithState(state)
+    pb.garbageReceived(2)
+    setPending(pb, 5)
+    pb.freezeForResult()
+    const frozen = snapshot(state)
+
+    // 凍結後の到着分は保留キュー (と state) を変えない。
+    pb.garbageReceived(3)
+    expect(pb.getPendingGarbageIn()).toEqual([1, 1])
+    expect(pb.getState()).toEqual(frozen)
+
+    // 凍結中の消費は 0 を返し、保留量は凍結時点のまま保持される。
+    expect(pb.consumePendingGarbage()).toBe(0)
+    expect(getPending(pb)).toBe(5)
+    expect(pb.getState()).toEqual(frozen)
+  })
+})
