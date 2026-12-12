@@ -107,7 +107,7 @@ src/
 │   ├── replay.ts           # simulateKifu (実プレイと同じ純粋関数列で再計算) / verifyKifu (記録との照合)
 │   └── download.ts         # downloadTextFile / kifuFilename (amanuma-kifu-YYYYMMDD-HHmm.yaml)
 └── lib/
-    └── problemPanel.ts     # 問題パネル (canvas 外の DOM オーバーレイ: 問題取り込み / シード開始 / シード・リンクのコピー, Issue #169)
+    └── problemPanel.ts     # 問題パネル (canvas 外の DOM オーバーレイ: 問題段での問題開始フォーム / 問題 URL・JSON の貼り付け開始 / プレイ中のシード・リンクのコピー, Issue #187。共有リンクは Issue #169)
 index.html                  # <div id="root"></div> に canvas をマウント (+ Inter Web フォント読込)
 public/
 └── sounds/                 # SFX 7 種 + BGM 4 種を投入する (README.md 参照)

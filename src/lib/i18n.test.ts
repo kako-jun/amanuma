@@ -34,8 +34,8 @@ describe('i18n 辞書 (Issue #203)', () => {
     localStorage.clear()
   })
 
-  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 37', () => {
-    expect(Object.keys(STRINGS.ja)).toHaveLength(37)
+  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 35', () => {
+    expect(Object.keys(STRINGS.ja)).toHaveLength(35)
     expect(Object.keys(STRINGS.en).sort()).toEqual(
       Object.keys(STRINGS.ja).sort()
     )
@@ -68,7 +68,7 @@ describe('i18n 辞書 (Issue #203)', () => {
     }
   })
 
-  it('I18N-04: STRINGS.ja は現在の ja 文言 37 件とバイト単位で一致する (#204 / #195 の追随込み)', () => {
+  it('I18N-04: STRINGS.ja は現在の ja 文言 35 件とバイト単位で一致する (#204 / #195 の追随込み)', () => {
     expect(STRINGS.ja).toEqual({
       modeTimeAttack: 'タイムアタック',
       modeScoreAttack: 'スコアアタック',
@@ -99,10 +99,8 @@ describe('i18n 辞書 (Issue #203)', () => {
       replayToTitle: 'タイトルへ',
       replayInitialStep: '初期局面 (0 / {total} 手)',
       replayStep: '{step} 手目 / {total} 手',
-      panelImportPlaceholder: '問題テキスト (JSON) を貼り付け',
       panelImportButton: '問題を開始',
       panelSeedPlaceholder: 'シード',
-      panelSeedButton: 'シードで開始',
       panelPastePlaceholder: '問題URL または 問題JSON を貼り付け',
       panelPasteButton: '貼り付けで開始',
       panelCopySeed: 'シードをコピー',
