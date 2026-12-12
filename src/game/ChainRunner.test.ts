@@ -10,10 +10,15 @@
 import { describe, expect, it } from 'vitest'
 import type { BlockValue, BoardCell, GameState } from '../types/GameState'
 import {
+  chainMultiplierForLevel,
   garbageCountForMoveScore,
+  groupBaseScore,
   runChain,
   scoreGainForClear,
   settleAfterLock,
+  sevenRunScoreForLength,
+  simultaneousMultiplierForGroupCount,
+  type ClearGroup,
 } from './ChainRunner'
 import {
   applyLockedCellsGravityStep,
@@ -68,8 +73,8 @@ describe('runChain', () => {
     expect(state.chainCount).toBe(1)
     expect(state.board[2][1]).toBeNull()
     expect(state.board[2][2]).toBeNull()
-    // スコア: 2 * 10 + 1 * 50 = 70
-    expect(state.score).toBe(70)
+    // スコア (Issue #166): 2 個グループの基本点 = 2²×20 = 80。
+    expect(state.score).toBe(80)
   })
 
   it('重力で 2 連鎖が発生する', async () => {
@@ -104,8 +109,8 @@ describe('runChain', () => {
     expect(result.chainLevel).toBe(2)
     expect(result.totalClears).toBe(4)
     expect(state.chainCount).toBe(2)
-    // スコア: 1 段目 (2*10 + 1*50) + 2 段目 (2*10 + 2*50) = 70 + 120 = 190
-    expect(state.score).toBe(190)
+    // スコア (Issue #166): 1 段目 80×1 + 2 段目 80×3 (連鎖倍率) = 320。
+    expect(state.score).toBe(320)
     // 全部 null になるはず。
     for (let r = 0; r < state.rows; r++) {
       for (let c = 0; c < state.cols; c++) {
@@ -331,8 +336,8 @@ describe('runChain (Issue #71 はみ出し)', () => {
     // はみ出し 2 + row0 の 5 = 7 で 2 個消去。
     expect(result.totalClears).toBe(2)
     expect(result.chainLevel).toBe(1)
-    // スコア: 2 * 10 + 1 * 50 = 70。
-    expect(state.score).toBe(70)
+    // スコア (Issue #166): 2 個グループの基本点 = 2²×20 = 80。
+    expect(state.score).toBe(80)
     expect(state.overflowCells ?? []).toEqual([])
     expect(state.board[0][1]).toBeNull()
   })
@@ -421,8 +426,8 @@ describe('runChain (Issue #107 重力ステップ)', () => {
     ] as const) {
       expect(result.totalClears).toBe(4)
       expect(result.chainLevel).toBe(2)
-      // スコア: 1 段目 (2*10 + 1*50) + 2 段目 (2*10 + 2*50) = 190。
-      expect(state.score).toBe(190)
+      // スコア (Issue #166): 1 段目 80×1 + 2 段目 80×3 = 320。
+      expect(state.score).toBe(320)
       expect(state.chainCount).toBe(2)
     }
     expect(steppedResult).toEqual(instantResult)
@@ -434,7 +439,7 @@ describe('runChain (Issue #107 重力ステップ)', () => {
  * 多セルピースの固定から始まる連鎖 (Issue #110)。
  *
  * ピースのセルは固定後は通常の盤面セルとして消去・連鎖に参加する。
- * スコア式は従来通り `消去数 * 10 + 連鎖段数 * 50` (段ごとに加算)。
+ * スコア式は Issue #166 の式 (グループ基本点 × 同時消し倍率 × 連鎖倍率)。
  */
 describe('runChain (Issue #110 多セルピース)', () => {
   it('CHN-M1: 固定した straight トロミノ (1+2+4) だけが消える単発連鎖', async () => {
@@ -460,8 +465,8 @@ describe('runChain (Issue #110 多セルピース)', () => {
     expect(result.totalClears).toBe(3)
     expect(result.chainLevel).toBe(1)
     expect(state.chainCount).toBe(1)
-    // スコア: 3*10 + 1*50 = 80。
-    expect(state.score).toBe(80)
+    // スコア (Issue #166): 3 個グループの基本点 = 3²×20 = 180。
+    expect(state.score).toBe(180)
     expect(state.board.flat().every(c => c === null)).toBe(true)
   })
 
@@ -484,8 +489,8 @@ describe('runChain (Issue #110 多セルピース)', () => {
     expect(result.chainLevel).toBe(2)
     expect(state.chainCount).toBe(2)
     expect(result.totalClears).toBe(5)
-    // スコア: (3*10 + 1*50) + (2*10 + 2*50) = 80 + 120 = 200。
-    expect(state.score).toBe(200)
+    // スコア (Issue #166): 1 段目 3 個グループ 180×1 + 2 段目 2 個グループ 80×3 = 420。
+    expect(state.score).toBe(420)
     // 残るのは L のアンカーセル 1 だけ (重力で最下段へ落ちた)。
     expect(state.board[4][2]).toBe(1)
     expect(state.board.flat().filter(c => c !== null)).toHaveLength(1)
@@ -770,6 +775,166 @@ describe('スコア設計 (Issue #166)', () => {
   })
 })
 
+/** 合計 7 グループ (通常) のダミーを作る。位置はスコア計算に無関係。 */
+function sumGroup(blockCount: number): ClearGroup {
+  return {
+    positions: new Set(Array.from({ length: blockCount }, (_, i) => 1000 + i)),
+    blockCount,
+    isSevenRun: false,
+    sevenRunLength: null,
+  }
+}
+
+/** 7 連続グループのダミーを作る。 */
+function runGroup(length: number): ClearGroup {
+  return {
+    positions: new Set(Array.from({ length }, (_, i) => 2000 + i)),
+    blockCount: length,
+    isSevenRun: true,
+    sevenRunLength: length,
+  }
+}
+
+describe('スコア設計の追加観点 (Issue #166 テスト設計 §1〜§5, §12)', () => {
+  it('SC166-10 (§1): 単独グループの基本点はブロック数²×20 (3 個 = 180、4 個 = 320、5 個 = 500)', () => {
+    expect(scoreGainForClear([sumGroup(3)], 1)).toBe(180)
+    expect(scoreGainForClear([sumGroup(4)], 1)).toBe(320)
+    expect(scoreGainForClear([sumGroup(5)], 1)).toBe(500)
+  })
+
+  it('SC166-11 (§1): 6 個グループ [1,1,1,1,1,2] は 720、7 個の 1 の並びは 7 連続ではなく 980', async () => {
+    const six = makeState(['111112'])
+    const sixGroups = findClearGroups(six)
+    expect(sixGroups).toHaveLength(1)
+    expect(sixGroups[0].blockCount).toBe(6)
+    expect(sixGroups[0].isSevenRun).toBe(false)
+    await runChain(six, { stepDelayMs: 0, gravityStepDelayMs: 0 })
+    expect(six.score).toBe(720)
+
+    // 値 1 が 7 個並んでも合計 7 の部分列は先頭 7 個そのものではない:
+    // 部分列 [1×7] の合計は 7 だが、これは「合計 7 グループ」であり
+    // 7 連続 (値 7 の連続) ではない。基本点は 7²×20 = 980。
+    const seven = makeState(['1111111'])
+    const sevenGroups = findClearGroups(seven)
+    expect(sevenGroups).toHaveLength(1)
+    expect(sevenGroups[0].blockCount).toBe(7)
+    expect(sevenGroups[0].isSevenRun).toBe(false)
+    await runChain(seven, { stepDelayMs: 0, gravityStepDelayMs: 0 })
+    expect(seven.score).toBe(980)
+  })
+
+  it('SC166-12 (§2): 縦 7 連続 (盤面より長い) は 6000 で頭打ち', async () => {
+    const state = makeState(['7', '7', '7', '7', '7', '7', '7'])
+    const groups = findClearGroups(state)
+    expect(groups).toHaveLength(1)
+    expect(groups[0].sevenRunLength).toBe(7)
+    await runChain(state, { stepDelayMs: 0, gravityStepDelayMs: 0 })
+    expect(state.score).toBe(6000)
+  })
+
+  it('SC166-13 (§2): 777 + 互いに素な 3+4 ペアの同時消し・L1 = (600+80)×1.5 = 1020', async () => {
+    const state = makeState(['777.34'])
+    const groups = findClearGroups(state)
+    expect(groups).toHaveLength(2)
+    await runChain(state, { stepDelayMs: 0, gravityStepDelayMs: 0 })
+    expect(state.score).toBe(1020)
+  })
+
+  it('SC166-14 (§2): 7 連続の置き換え基本点は連鎖倍率で伸びる (run3@L3 = 3600、run4@L3 = 12000、run5@L4 = 60000)', () => {
+    expect(scoreGainForClear([runGroup(3)], 3)).toBe(3600)
+    expect(scoreGainForClear([runGroup(4)], 3)).toBe(12000)
+    expect(scoreGainForClear([runGroup(5)], 4)).toBe(60000)
+  })
+
+  it('SC166-15 (§2): [7,7,7,1,7,7,7] は 2 つの 7 連続グループになり、G=2 で 1800', async () => {
+    const state = makeState(['7771777'])
+    const groups = findClearGroups(state)
+    expect(groups).toHaveLength(2)
+    expect(groups.every(g => g.isSevenRun && g.sevenRunLength === 3)).toBe(true)
+    await runChain(state, { stepDelayMs: 0, gravityStepDelayMs: 0 })
+    expect(state.score).toBe(1800)
+  })
+
+  it('SC166-16 (§2): 7 連続が 2 個だけ、または単独の 7 では何も消えない', async () => {
+    const two = makeState(['77.'])
+    expect(findClearGroups(two)).toHaveLength(0)
+    const twoResult = await runChain(two, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    expect(twoResult.totalClears).toBe(0)
+    expect(two.score).toBe(0)
+
+    const lone = makeState(['7..'])
+    expect(findClearGroups(lone)).toHaveLength(0)
+    const loneResult = await runChain(lone, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    expect(loneResult.totalClears).toBe(0)
+    expect(lone.score).toBe(0)
+  })
+
+  it('SC166-17 (§3): 連鎖倍率は n(n+1)/2 (2 個グループで L1..L7 = 80, 240, 480, 800, 1200, 1680, 2240)', () => {
+    const expected = [80, 240, 480, 800, 1200, 1680, 2240]
+    for (let level = 1; level <= 7; level++) {
+      expect(scoreGainForClear([sumGroup(2)], level)).toBe(expected[level - 1])
+      expect(chainMultiplierForLevel(level)).toBe((level * (level + 1)) / 2)
+    }
+  })
+
+  it('SC166-18 (§3): 防御 — 連鎖段 0 / 負 / NaN では加点 0', () => {
+    expect(scoreGainForClear([sumGroup(2)], 0)).toBe(0)
+    expect(scoreGainForClear([sumGroup(2)], -2)).toBe(0)
+    expect(scoreGainForClear([sumGroup(2)], Number.NaN)).toBe(0)
+    expect(chainMultiplierForLevel(0)).toBe(0)
+    expect(chainMultiplierForLevel(-1)).toBe(0)
+    expect(chainMultiplierForLevel(Number.NaN)).toBe(0)
+  })
+
+  it('SC166-19 (§4): 同時消し倍率 — G=3 で ×2 (480)、G=4 で ×2.5 (800)、G=2 の L2 で ×1.5×3 (720)', async () => {
+    const g3 = makeState(['34.34.34'])
+    expect(findClearGroups(g3)).toHaveLength(3)
+    await runChain(g3, { stepDelayMs: 0, gravityStepDelayMs: 0 })
+    expect(g3.score).toBe(480)
+
+    const g4 = makeState(['34.34.34.34'])
+    expect(findClearGroups(g4)).toHaveLength(4)
+    await runChain(g4, { stepDelayMs: 0, gravityStepDelayMs: 0 })
+    expect(g4.score).toBe(800)
+
+    expect(scoreGainForClear([sumGroup(2), sumGroup(2)], 2)).toBe(720)
+  })
+
+  it('SC166-20 (§5): 連鎖 > 同時消しの一般形 — 2 個グループ×3 の同時消し 480 < L1/L2/L3 分割 800', () => {
+    const simultaneous = scoreGainForClear(
+      [sumGroup(2), sumGroup(2), sumGroup(2)],
+      1
+    )
+    const chained =
+      scoreGainForClear([sumGroup(2)], 1) +
+      scoreGainForClear([sumGroup(2)], 2) +
+      scoreGainForClear([sumGroup(2)], 3)
+    expect(simultaneous).toBe(480)
+    expect(chained).toBe(800)
+    expect(chained).toBeGreaterThan(simultaneous)
+  })
+
+  it('SC166-21 (§12): 防御ピン — sevenRunLength が null の 7 連続グループは通常式へフォールバックする', () => {
+    const broken: ClearGroup = {
+      positions: new Set([0, 1, 2]),
+      blockCount: 3,
+      isSevenRun: true,
+      sevenRunLength: null,
+    }
+    expect(groupBaseScore(broken)).toBe(180)
+    expect(sevenRunScoreForLength(2)).toBeNull()
+    expect(sevenRunScoreForLength(7)).toBe(6000)
+    expect(simultaneousMultiplierForGroupCount(0)).toBe(1)
+    expect(simultaneousMultiplierForGroupCount(1)).toBe(1)
+  })
+})
+
 describe('お邪魔しきい値ラダー (Issue #166 改定)', () => {
   it('GB166-01: ラダーの worked examples', () => {
     expect(garbageCountForMoveScore(80)).toBe(0)
@@ -790,5 +955,11 @@ describe('お邪魔しきい値ラダー (Issue #166 改定)', () => {
     expect(garbageCountForMoveScore(0)).toBe(0)
     expect(garbageCountForMoveScore(-500)).toBe(0)
     expect(garbageCountForMoveScore(Number.NaN)).toBe(0)
+  })
+
+  it('GB166-03 (§8): 2000 の両隣 (1999 → 2、2000 → 3) と大きな合計 (11000 → 12)', () => {
+    expect(garbageCountForMoveScore(1999)).toBe(2)
+    expect(garbageCountForMoveScore(2000)).toBe(3)
+    expect(garbageCountForMoveScore(11000)).toBe(12)
   })
 })

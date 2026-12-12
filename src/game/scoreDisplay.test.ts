@@ -264,18 +264,27 @@ describe('nixieUnitLayout (Issue #109)', () => {
     expect(layout.smallRow.y).toBeCloseTo(4, 10)
   })
 
-  it('NX-23: 差分の桁数予算は 5 桁で、証明済み上限 16,760 の導出と一致する', () => {
-    // 導出 (scoreDisplay.ts の DELTA_DIGIT_COUNT のコメントが正本):
-    // 消去セルは最大 51 (盤面 50 + はみ出し 1)、各ステップ最低 2 セル
-    // 消去のため段数は最大 25。加点上限 = 51×10 + 50×(1+…+25)。
-    const maxGain = 51 * 10 + 50 * ((25 * 26) / 2)
-    expect(maxGain).toBe(16760)
-    expect(String(maxGain)).toHaveLength(DELTA_DIGIT_COUNT)
-    // full の下行予算は符号 + 5 桁 = 6 グリフで見積もられている。
+  it('NX-23: DELTA_DIGIT_COUNT はレイアウト予算に過ぎず、差分文字列は桁数で切り捨てない (Issue #166)', () => {
+    // Issue #166 の新式では 1 ステップの加点が 5 桁を超えうる
+    // (例: 77777 を 2 段目で消すと 18,000)。DELTA_DIGIT_COUNT は
+    // レイアウト幅の見積もり専用の予算であり、実際の差分値は
+    // deltaAfterGain の蓄積でも表示文字列でも丸め・切り捨てされない。
+    const delta = deltaAfterGain(null, 18000, 1000)
+    expect(delta).toEqual({ value: 18000, shownAtMs: 1000 })
+    expect(`+${delta!.value}`).toBe('+18000')
+    // 予算自体は従来通り 5 桁 (レイアウト見積もりの固定)。
+    expect(DELTA_DIGIT_COUNT).toBe(5)
     const layout = nixieUnitLayout(1, 'full')
     const bottomRowWidth =
       nixieRowWidthPx(DELTA_DIGIT_COUNT + 1, 22) + 16 + nixieRowWidthPx(7, 22)
     expect(layout.width).toBeCloseTo(bottomRowWidth + 16, 10)
+  })
+
+  it('NX-25 (§12): スコア 19200 の管文字列は 019200、差分 60000 は +60000 のまま表示される', () => {
+    expect(formatScoreDigits(19200)).toBe('019200')
+    const delta = deltaAfterGain(null, 60000, 1000)
+    expect(delta).toEqual({ value: 60000, shownAtMs: 1000 })
+    expect(`+${delta!.value}`).toBe('+60000')
   })
 
   it('NX-20: 寸法は scale に線形', () => {

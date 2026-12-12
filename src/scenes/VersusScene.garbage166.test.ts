@@ -49,6 +49,14 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
     scene!.update(ticker(16))
   }
 
+  /** P2 版の driveP1Move (GB166-VS10 の対称ケース用)。 */
+  async function driveP2Move(state: GameState): Promise<void> {
+    scene!.p2.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) scene!.p2.update(ticker(16)) // ロックディレイ消化。
+    await waitForCondition(() => state.score > 0 && state.fallingBlock !== null)
+    scene!.p2.update(ticker(16))
+  }
+
   it('GB166-VS01: 777 (600 点) の 1 手で相手の保留キューへ 1 個届き、送信側は消費済み', async () => {
     scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
@@ -105,6 +113,124 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
 
     expect(p1State.score).toBe(80)
     expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
+  })
+
+  it('GB166-VS05 (§9 SHARP): ステップ別では 1+1=2 になる合計 (240 + 240 = 480) でも、合計で判定して相手へは 1 個だけ届く', async () => {
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1State = freshState()
+    const p2State = freshState()
+    // 1 段目: 最下段の互いに素な 3+4 ペア ×2 の同時消し = 240 点。
+    // 2 段目: col2 の 6 が重力で着地ブロック (1) の上に落ち、縦 6+1 の
+    // ペアが L2 で消える = 80×3 = 240 点。合計 480 → ラダー 1 個。
+    // (ステップごとにラダーを適用すると 1 + 1 = 2 個になってしまう。)
+    p1State.board[9][0] = 3
+    p1State.board[9][1] = 4
+    p1State.board[9][3] = 3
+    p1State.board[9][4] = 4
+    p1State.board[6][2] = 6
+    p1State.fallingBlock = { value: 1, col: 2, row: 8.99, velocity: 5 }
+    scene.initWithStates(p1State, p2State)
+
+    await driveP1Move(p1State)
+
+    expect(p1State.score).toBe(480)
+    expect(p1State.chainCount).toBe(2)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(1)
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+  })
+
+  it('GB166-VS06 (§9): 777@L1 (600) + 3 個グループ@L2 (540) = 1140 点の手で相手へ 2 個届く', async () => {
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1State = freshState()
+    const p2State = freshState()
+    // 1 段目: col2 の縦 777 = 600 点。2 段目: col2 の 4 が最下段へ落ち、
+    // [1,2,4] の 3 個グループが L2 で消える = 180×3 = 540 点。
+    p1State.board[7][2] = 7
+    p1State.board[8][2] = 7
+    p1State.board[9][2] = 7
+    p1State.board[6][2] = 4
+    p1State.board[9][0] = 1
+    p1State.board[9][1] = 2
+    p1State.fallingBlock = { value: 6, col: 4, row: 8.99, velocity: 5 }
+    scene.initWithStates(p1State, p2State)
+
+    await driveP1Move(p1State)
+
+    expect(p1State.score).toBe(1140)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(2)
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+  })
+
+  it('GB166-VS08 (§10): お邪魔 settle の連鎖も同じ手に合算される (初期連鎖 80 + settle 連鎖 180 = 260 → 1 個)', async () => {
+    // お邪魔の値を全て 4 に固定する (PlayerBoard の rng は Math.random)。
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1State = freshState()
+    const p2State = freshState()
+    // 初期連鎖: 着地する 4 と (9,3) の 3 のペア = 80 点 (単独では
+    // しきい値 200 未満で 0 個)。settle 連鎖: 落ちたお邪魔 4 が
+    // (9,1)=1, (9,2)=2 と [4,1,2] の 3 個グループを作る = 180 点。
+    p1State.board[9][1] = 1
+    p1State.board[9][2] = 2
+    p1State.board[9][3] = 3
+    p1State.fallingBlock = { value: 4, col: 4, row: 8.99, velocity: 5 }
+    scene.initWithStates(p1State, p2State)
+    scene.p1.garbageReceived(1)
+    expect(scene.p1.getPendingGarbageIn()).toEqual([4])
+
+    await driveP1Move(p1State)
+
+    expect(p1State.score).toBe(260)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(1)
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+    vi.restoreAllMocks()
+  })
+
+  it('GB166-VS09 (§10): タイムアタックで 777 達成とはみ出し残存が重なってもフラッシュは 1 回だけで、相手へは 1 個だけ届く', async () => {
+    const onP1TimeAttackWin = vi.fn()
+    scene = new VersusScene({ onP1TimeAttackWin }, null, {
+      chainStepDelayMs: 0,
+    })
+    const p1State = freshState()
+    const p2State = freshState()
+    p1State.mode = 'timeAttack'
+    // col0 は値 2 で満杯 (合計 7 の部分列を作らない)。その上のはみ出しは
+    // 沈めずに残るが、タイムアタック達成が水面ルールより優先される。
+    for (let r = 0; r < p1State.rows; r++) p1State.board[r][0] = 2
+    p1State.overflowCells = [{ value: 2, col: 0, row: -1 }]
+    p1State.board[7][2] = 7
+    p1State.board[8][2] = 7
+    p1State.board[9][2] = 7
+    p1State.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    scene.initWithStates(p1State, p2State)
+
+    scene.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.update(ticker(16))
+    await waitForCondition(() => p1State.status === 'cleared')
+    scene.update(ticker(16))
+
+    expect(onP1TimeAttackWin).toHaveBeenCalledTimes(1)
+    // 二重フラッシュが起きていれば 2 個届くところ、ちょうど 1 個。
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(1)
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+  })
+
+  it('GB166-VS10 (§10): P2 → P1 の対称 — P2 の 777 (600 点) で P1 の保留キューへ 1 個届き、P2 側は消費済み', async () => {
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1State = freshState()
+    const p2State = freshState()
+    // GB166-VS01 の鏡像: P2 に縦 777。
+    p2State.board[7][2] = 7
+    p2State.board[8][2] = 7
+    p2State.board[9][2] = 7
+    p2State.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    scene.initWithStates(p1State, p2State)
+
+    await driveP2Move(p2State)
+
+    expect(p2State.score).toBe(600)
+    expect(scene.p1.getPendingGarbageIn()).toHaveLength(1)
+    expect(scene.p2.consumePendingGarbage()).toBe(0)
   })
 
   it('GB166-VS04: gameover で終わる手でもお邪魔はフラッシュされ、勝敗確定より前に相手へ届く', async () => {

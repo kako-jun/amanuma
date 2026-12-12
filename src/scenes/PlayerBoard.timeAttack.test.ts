@@ -200,8 +200,9 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
     expect(onGameOver).not.toHaveBeenCalled()
     expect(state.chainCount).toBe(2)
-    // スコアは両ステップ分: 1 段目 2*10+1*50=70、2 段目 3*10+2*50=130。
-    expect(state.score).toBe(200)
+    // スコアは両ステップ分 (Issue #166): 1 段目 2 個グループ 80、
+    // 2 段目 777 の 600 × 連鎖倍率 3 = 1800。合計 1880。
+    expect(state.score).toBe(1880)
     // 3 段目には進まず、次スポーンもしない。
     expect(state.fallingBlock).toBeNull()
   })
@@ -624,8 +625,8 @@ describe('PlayerBoard の 777 とピース崩壊 (Issue #143)', () => {
     expect(onGameOver).not.toHaveBeenCalled()
     // 終了後は次スポーンしない。
     expect(state.fallingBlock).toBeNull()
-    // 777 は消去されている (3 セル消去 ×10 + 1 連鎖 ×50 = 80)。
-    expect(state.score).toBe(80)
+    // 777 は消去されている (Issue #166: 7 連続 3 個の基本点 = 600)。
+    expect(state.score).toBe(600)
     expect(state.board[7][3]).toBeNull()
     expect(state.board[8][3]).toBeNull()
     expect(state.board[9][3]).toBeNull()
@@ -688,8 +689,8 @@ describe('PlayerBoard の 777 とピース崩壊 (Issue #143)', () => {
 
       expect(state.status).toBe('playing')
       expect(onTimeAttackComplete).not.toHaveBeenCalled()
-      // 通常消去として加点され、次スポーンして続く。
-      expect(state.score).toBe(80)
+      // 通常消去として加点され、次スポーンして続く (777 = 600、Issue #166)。
+      expect(state.score).toBe(600)
       expect(state.chainCount).toBe(1)
       expect(state.fallingBlock).not.toBeNull()
       expect(state.board[8][3]).toBeNull()

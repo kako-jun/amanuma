@@ -190,7 +190,11 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.p1.update(ticker(16))
     for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(30)
-    expect(vs.p2.getPendingGarbageIn().length).toBeGreaterThanOrEqual(4)
+    // Issue #166: 送信側の手のスコアは 9 グループ同時消しで
+    // (600×6 + 80×3) × 5 (G=9 の同時消し倍率) = 19200 点 →
+    // ラダー 20 個がちょうど届く。
+    expect(p1.score).toBe(19200)
+    expect(vs.p2.getPendingGarbageIn()).toHaveLength(20)
     expect(p1.status).toBe('playing')
 
     // P2 の着地 → settle 連鎖で 777 が成立する。
@@ -203,6 +207,37 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     expect(onP1Win).not.toHaveBeenCalled()
     expect(onP2Win).not.toHaveBeenCalled()
     expect(p2.status).toBe('cleared')
+  })
+
+  it('GB166-VS07 (§10): お邪魔 settle 連鎖で 777 が成立する手は、TA 勝ち通知より前に合計分 (1880 点 → 2 個) が相手へフラッシュされる', async () => {
+    // お邪魔の値を全て 4 に固定する (PlayerBoard の rng は Math.random)。
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    let pendingAtWinCallback = -1
+    const onP2TimeAttackWin = vi.fn(() => {
+      pendingAtWinCallback = vs!.p1.getPendingGarbageIn().length
+    })
+    vs = new VersusScene({ onP2TimeAttackWin }, null, {
+      chainStepDelayMs: 0,
+    })
+    const p1 = idleState('scoreAttack')
+    const p2 = garbage777SetupP2()
+    vs.initWithStates(p1, p2)
+    // 列巡回で col0,1,2,3 へ 1 個ずつ落ち、col3 の row7 の 4 が鍵になる。
+    vs.p2.garbageReceived(4)
+
+    vs.p2.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
+    await wait(30)
+
+    expect(p2.status).toBe('cleared')
+    expect(onP2TimeAttackWin).toHaveBeenCalledTimes(1)
+    // 手の合計: settle 1 段目のお邪魔込みペア 80 + 2 段目 777 の
+    // 600×3 = 1800 で 1880 点 → ラダー 2 個。
+    expect(p2.score).toBe(1880)
+    // フラッシュは TA 勝ちコールバックより前に完了している。
+    expect(pendingAtWinCallback).toBe(2)
+    expect(vs.p1.getPendingGarbageIn()).toHaveLength(2)
+    expect(vs.p2.consumePendingGarbage()).toBe(0)
   })
 
   it('TD108-VS-03: settle で未配置のお邪魔が残っても 777 が成立すれば勝ち (gameover にならない)', async () => {
