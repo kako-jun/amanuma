@@ -683,7 +683,7 @@ describe('problemFromPuzzle / 棋譜互換レコード (Issue #169)', () => {
     const kifu = makeProblemKifu(problem, moves, outcome)
     expect(kifu.version).toBe(1)
     expect(kifu.kind).toBe('amanuma-problem-kifu')
-    // ヘッダは参照ではなく防御コピー (レビュー NIT-8、PRB-24 で固定)。
+    // ヘッダは参照ではなく防御コピー (レビュー NIT-8、PRB-25 で固定)。
     expect(kifu.problem).not.toBe(problem)
     expect(kifu.problem).toEqual(problem)
     expect(kifu.moves).toEqual(moves)
@@ -695,7 +695,7 @@ describe('problemFromPuzzle / 棋譜互換レコード (Issue #169)', () => {
     expect(kifu.moves[0].cells[0].value).toBe(3)
   })
 
-  it('P169-PRB-24: makeProblemKifu のヘッダ不変性 — 記録後に元の問題定義 (goal / board / dealt) を書き換えても棋譜は変わらない (レビュー NIT-8)', () => {
+  it('P169-PRB-25: makeProblemKifu のヘッダ不変性 — 記録後に元の問題定義 (goal / board / dealt) を書き換えても棋譜は変わらない (レビュー NIT-8)', () => {
     const problem = seedProblem({
       board: Array.from({ length: 10 }, () => '.....'),
       dealt: [{ shape: 'single', values: [3] }],
