@@ -225,6 +225,18 @@ export interface GameState {
    */
   elapsedMs?: number
   /**
+   * 使用手数 (Issue #176)。1 手 = 1 ピースのロック (その手から始まる
+   * 連鎖全体を含む、Issue #166 / #169 と同じ定義)。実際に固定できた
+   * ロックのたびに PlayerBoard が加算する (ロック no-op は数えない)。
+   * スコア・経過時間と並ぶランの記録であり、ニキシー管表示器の手数表示と
+   * リザルト表示は本フィールド (PlayerBoard.getMovesUsed 経由) を読む。
+   * 任意項目: 無い場合は 0 として扱う (Issue #176 以前の state / セーブ
+   * との後方互換)。プリミティブのみで保持するため直列化可能性は保たれ、
+   * codec は任意項目として検証・復元する (復元したランは保存時点の
+   * 手数から表示が続く)。
+   */
+  moves?: number
+  /**
    * シード付き開始のシード (Issue #169)。シード付きゲーム / 問題でのみ
    * セットされるプリミティブで、プレイ中のシード表示・コピーに使う。
    * 通常開始では undefined (従来通り Math.random)。セーブ codec は
@@ -273,5 +285,6 @@ export function createInitialGameState(): GameState {
     mode: 'timeAttack',
     difficulty: 'easy',
     elapsedMs: 0,
+    moves: 0,
   }
 }

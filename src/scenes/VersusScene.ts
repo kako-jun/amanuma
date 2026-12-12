@@ -327,6 +327,12 @@ export class VersusScene extends Container {
             cells,
             this.p1.getState()?.score ?? 0
           )
+          // 手数表示 (Issue #176): GameScene と同じく、ロック成立直後の
+          // 観測時点で自盤面の表示器へ即座に渡す (1 手遅れ防止)。
+          this.p1Display.setMoves(
+            this.p1.getMovesUsed(),
+            this.movesLimitFor(this.p1)
+          )
         },
         onNoOpLockSequence: (cells, anchorCol, anchorRow) => {
           this.kifuRecorder.recordLock(
@@ -373,6 +379,10 @@ export class VersusScene extends Container {
             anchorRow,
             cells,
             this.p2.getState()?.score ?? 0
+          )
+          this.p2Display.setMoves(
+            this.p2.getMovesUsed(),
+            this.movesLimitFor(this.p2)
           )
         },
         onNoOpLockSequence: (cells, anchorCol, anchorRow) => {
@@ -531,6 +541,16 @@ export class VersusScene extends Container {
     }
     this.p1Display.setScore(p1State.score)
     this.p2Display.setScore(p2State.score)
+    this.p1Display.setMoves(this.p1.getMovesUsed(), this.movesLimitFor(this.p1))
+    this.p2Display.setMoves(this.p2.getMovesUsed(), this.movesLimitFor(this.p2))
+  }
+
+  /** 手数上限 (Issue #169 の scoreWithinMoves 問題のときだけ、他は null)。 */
+  private movesLimitFor(board: PlayerBoard): number | null {
+    const goal = board.getProblemGoal()
+    return goal !== null && goal.type === 'scoreWithinMoves'
+      ? goal.maxMoves
+      : null
   }
 
   /**
@@ -738,6 +758,10 @@ export class VersusScene extends Container {
     if (p1Score !== undefined) this.p1Display.setScore(p1Score)
     const p2Score = this.p2.getState()?.score
     if (p2Score !== undefined) this.p2Display.setScore(p2Score)
+    // 手数 (Issue #176): 各プレイヤーの表示は自盤面の手数に追従する
+    // (共有の経過時間表示は従来通り 1 つだけ、手数は持たない)。
+    this.p1Display.setMoves(this.p1.getMovesUsed(), this.movesLimitFor(this.p1))
+    this.p2Display.setMoves(this.p2.getMovesUsed(), this.movesLimitFor(this.p2))
     // 差分のフェードは各表示器の内部時計で進める (経過時間は持たない)。
     this.p1Display.update(ticker.deltaMS, false)
     this.p2Display.update(ticker.deltaMS, false)

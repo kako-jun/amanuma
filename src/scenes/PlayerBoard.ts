@@ -355,7 +355,19 @@ export class PlayerBoard extends Container {
   private problemGoal: ProblemGoal | null = null
   /** 現在の連鎖シーケンス中に 777 系特別消去が成立したか (Issue #169)。 */
   private problemSevenRunInSequence = false
-  /** 問題挑戦の使用手数 (= ロックが成立したピース数、Issue #169)。 */
+  /**
+   * 使用手数 (= ロックが成立したピース数、Issue #169 で問題用に導入、
+   * Issue #176 で全ランの記録へ一般化)。
+   *
+   * これが手数の単一の真実である: 加算は {@link recordLockedMove} の
+   * 1 箇所だけで、通常着地・ハードドロップの両ロック経路がそこを通る。
+   * 棋譜レコーダ (Issue #168) の手リストや問題の手リストは同じ関数の
+   * 副産物であり、表示側が数え直すことはない。値は `state.moves`
+   * (GameState のプリミティブ) へも書き戻し、セーブ / 復元で往復する:
+   * `initWithState` は `state.moves` から本値を復元するため、復元した
+   * ランの表示は保存時点の手数から続き、0 へ戻ることはない
+   * (Issue #176 以前のセーブはフィールド自体が無いため 0 から始まる)。
+   */
   private movesUsed = 0
   /** 問題挑戦の手リスト (棋譜互換、Issue #168 / #169)。 */
   private lockedMoves: ProblemMove[] = []
@@ -524,7 +536,10 @@ export class PlayerBoard extends Container {
     this.rng = sources.garbageRng ?? this.defaultRng
   }
 
-  /** 問題挑戦の使用手数 (Issue #169)。 */
+  /**
+   * 使用手数 (Issue #169 / #176)。手数表示・リザルト表示・問題評価は
+   * すべてここを読む (単一の真実、{@link movesUsed} 参照)。
+   */
   getMovesUsed(): number {
     return this.movesUsed
   }
@@ -548,7 +563,15 @@ export class PlayerBoard extends Container {
     // 旧局面の静定待ちもここで解決する (呼び出し側は同一性を確認する)。
     this.resolveChainQuiescentWaiters()
     this.clearFastFall()
-    this.movesUsed = 0
+    // 手数 (Issue #176): 復元した state が手数を持っていればその値から
+    // 続ける (スコア・タイムアタックの elapsedMs と同じ「保存時点から
+    // 再開」の規則)。無い / 不正な値は 0 (新規ラン・旧セーブ)。
+    this.movesUsed =
+      state.moves !== undefined &&
+      Number.isInteger(state.moves) &&
+      state.moves > 0
+        ? state.moves
+        : 0
     this.lockedMoves = []
     this.problemSevenRunInSequence = false
     this.pendingGarbageOut = 0
@@ -1200,6 +1223,11 @@ export class PlayerBoard extends Container {
     lockedCells: LockedCell[]
   ): void {
     this.movesUsed++
+    // GameState へ書き戻す (Issue #176): 自動セーブがこの state を
+    // そのまま codec で往復させるため、書き戻した時点で手数が保存・
+    // 復元の対象になる。表示の更新は呼び出し側シーンが本関数の直後に
+    // 発火する onPieceLocked 観測と毎フレームの追従で同じ値を見る。
+    if (this.state !== null) this.state.moves = this.movesUsed
     void lockedCells
     this.lockedMoves.push({
       cells: fallingCells(falling).map(c => ({

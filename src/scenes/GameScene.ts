@@ -139,6 +139,15 @@ export class GameScene {
             cells,
             this.board.getState()?.score ?? 0
           )
+          // 手数表示 (Issue #176): ロック成立の記録 (recordLockedMove) は
+          // 本コールバックより前に PlayerBoard 内で済んでいるため、
+          // ここで表示へ渡すと手数はロックしたその瞬間に進む
+          // (毎フレームの refreshScoreDisplay による追従と二重化するが、
+          // setMoves は変化時のみ再描画するため無駄はない)。
+          this.scoreDisplay.setMoves(
+            this.board.getMovesUsed(),
+            this.movesLimit()
+          )
         },
         // ロック no-op の連鎖シーケンスも 1 手として記録する (#4)。
         onNoOpLockSequence: (cells, anchorCol, anchorRow) => {
@@ -209,12 +218,24 @@ export class GameScene {
    * 出す (復元したランでも保存時点の経過時間から表示される)。
    * スコアアタックの経過時間は表示器の内部時計が持つ (従来通り)。
    */
+  /** 手数上限 (Issue #169 の scoreWithinMoves 問題のときだけ、他は null)。 */
+  private movesLimit(): number | null {
+    const goal = this.board.getProblemGoal()
+    return goal !== null && goal.type === 'scoreWithinMoves'
+      ? goal.maxMoves
+      : null
+  }
+
   private refreshScoreDisplay(): void {
     const state = this.board.getState()
     if (state === null) return
     if (isTimeAttack(state)) {
       this.scoreDisplay.setElapsedMs(state.elapsedMs ?? 0)
     }
+    // 手数 (Issue #176): 毎フレーム追従させることで、復元・初期化など
+    // ロック観測を通らない経路でも表示が単一の真実 (PlayerBoard の
+    // 手数) に一致する。変化時のみ再描画されるため毎フレーム呼んでよい。
+    this.scoreDisplay.setMoves(this.board.getMovesUsed(), this.movesLimit())
     const score = state.score
     if (score === this.lastShownScore) return
     this.lastShownScore = score

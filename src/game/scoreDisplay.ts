@@ -73,6 +73,44 @@ export function formatElapsedMs(elapsedMs: number): string {
   return hour > 0 ? `${hour}:${mm}:${ss}` : `${mm}:${ss}`
 }
 
+/** 手数管の桁数 (上限なし表示のとき)。実手数が超えたら切り捨てず伸ばす。 */
+export const MOVES_DIGIT_COUNT = 3
+
+/**
+ * 手数を管に並べる文字列へ整形する (純粋関数、Issue #176)。
+ *
+ * - 上限なし: {@link MOVES_DIGIT_COUNT} 桁 0 埋め (例: 7 → "007")。
+ *   スコアと同じく、桁を超えたら切り捨てずに伸ばす。
+ * - 手数上限付き (Issue #169 の scoreWithinMoves 問題): 上限が正の
+ *   整数で渡されたときだけ `現在/上限` (例: "7/10") で 0 埋めしない
+ *   (上限と並ぶ現在手数は素の数で読む方が分かりやすいため)。
+ * - 負値・非有限の手数は 0 として扱う。不正な上限 (0 以下・非整数・
+ *   非有限) は「上限なし」として扱う (表示が壊れないための防御)。
+ */
+export function formatMovesDigits(
+  moves: number,
+  limit?: number | null
+): string {
+  const n = Number.isFinite(moves) ? Math.max(0, Math.floor(moves)) : 0
+  if (limit !== null && limit !== undefined && Number.isInteger(limit) && limit > 0) {
+    return `${n}/${limit}`
+  }
+  return String(n).padStart(MOVES_DIGIT_COUNT, '0')
+}
+
+/**
+ * 手数管のグリフ高さ [px] (scale = 1 のとき、Issue #176)。
+ *
+ * full 表示では手数はスコア行の左端の空き (右寄せスコアの左側) に
+ * 小さい管として置くため、小表示行 (22px) より一段小さい 18px とする。
+ * この高さでは通常形 3 桁 (約 38.6px) も上限形 "7/10" (約 46.9px、
+ * `/` は細いグリフ) も、スコア行の空き (ユニット幅 − パディング −
+ * スコア行幅 = 約 50.7px) の内側に収まる。対戦コンパクト (score) では
+ * スコア行に空きが無いため、手数は小表示行の高さ (22px × scale) で
+ * 小表示行の右端に置く (レイアウトは {@link nixieUnitLayout} 参照)。
+ */
+export const NIXIE_MOVES_GLYPH_HEIGHT_PX = 18
+
 /** 差分 (`+N`) の表示窓 [ms]。加点から この時間だけ小さい管に出す。 */
 export const DELTA_VISIBLE_MS = 3000
 /** 差分表示のフェードイン [ms]。 */
@@ -187,8 +225,8 @@ export const DELTA_DIGIT_COUNT = 5
 
 /**
  * 表示モード。
- * - `full`: スコア + 差分 + 経過時間 (シングルプレイ)。
- * - `score`: スコア + 差分のみ (対戦の各プレイヤー用コンパクト表示)。
+ * - `full`: スコア + 差分 + 手数 + 経過時間 (シングルプレイ、Issue #176 で手数追加)。
+ * - `score`: スコア + 差分 + 手数のみ (対戦の各プレイヤー用コンパクト表示)。
  * - `time`: 経過時間のみ (対戦の共有時計)。
  */
 export type NixieDisplayMode = 'full' | 'score' | 'time'
@@ -211,6 +249,12 @@ export interface NixieUnitLayout {
   scoreRow: { y: number; height: number } | null
   /** 小表示行 (差分・経過時間)。 */
   smallRow: { y: number; height: number }
+  /**
+   * 手数行 (Issue #176、mode が 'time' のときは null)。
+   * full ではスコア行の左端の空きに置く小さい管の行 (y はスコア行の
+   * 下端揃え)、score では小表示行と同じ行・同じ高さ (右端に置く)。
+   */
+  movesRow: { y: number; height: number } | null
   /** 台座写真の矩形。 */
   base: { y: number; height: number }
 }
@@ -246,6 +290,16 @@ export function nixieUnitLayout(
   // 時間行が台座からはみ出さないよう、最長形で幅を見積もる。
   const timeRowMaxWidth = nixieRowWidthPx(7, smallH)
 
+  // 手数 (Issue #176) は既存の空きへ置くため、ユニットの幅・高さは
+  // Issue #109 の寸法から一切変えない:
+  // - full: スコア行は右寄せで、その左側には「内容幅 − スコア行幅」
+  //   ぶんの空きがある。手数はそこへ小さい管
+  //   (NIXIE_MOVES_GLYPH_HEIGHT_PX) でスコア行の下端に揃えて置く。
+  // - score (対戦コンパクト): スコア行に空きは無いが、小表示行は差分
+  //   だけが左にあり右側が空いている (経過時間は共有ユニット側)。
+  //   手数は小表示行の右端へ小表示と同じ高さで置き、差分 + 間隔 +
+  //   手数 (3 桁) の合計はスコア行幅以下に収まるため幅は変わらない。
+  // - time: 手数は持たない (各プレイヤーのコンパクト側が持つ)。
   let contentWidth: number
   if (mode === 'time') {
     contentWidth = timeRowMaxWidth
@@ -263,6 +317,15 @@ export function nixieUnitLayout(
   const smallRowY =
     mode === 'time' ? padTop : padTop + scoreH + NIXIE_ROW_GAP_PX * s
   const smallRow = { y: smallRowY, height: smallH }
+  const movesRow =
+    mode === 'time'
+      ? null
+      : mode === 'score'
+        ? { y: smallRowY, height: smallH }
+        : {
+            y: padTop + scoreH - NIXIE_MOVES_GLYPH_HEIGHT_PX * s,
+            height: NIXIE_MOVES_GLYPH_HEIGHT_PX * s,
+          }
   const rowsBottom = smallRowY + smallH
   const baseHeight = width * NIXIE_BASE_HEIGHT_RATIO
   const baseY = rowsBottom - NIXIE_BASE_OVERLAP_PX * s
@@ -272,6 +335,7 @@ export function nixieUnitLayout(
     padX,
     scoreRow,
     smallRow,
+    movesRow,
     base: { y: baseY, height: baseHeight },
   }
 }

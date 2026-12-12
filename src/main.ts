@@ -430,18 +430,32 @@ async function bootstrap(): Promise<void> {
     const state = gameScene.getState()
     // 棋譜 (Issue #168): 結果確定のこの時点で記録を確定させる。
     const kifu = gameScene.finishKifu()
-    // タイムアタックでトップアウトした場合は経過時間も併せて出す
-    // (ResultScene は elapsedMs を優先表示する)。
+    // リザルトの主表示は従来通り (タイムアタックは経過時間、それ以外は
+    // スコア) とし、手数だけを全経路へ足す (Issue #176)。手数は
+    // PlayerBoard の単一の真実 (getMovesUsed) から取る。なおリザルトは
+    // 最終盤面の上に重なり、盤面側のニキシー管表示 (スコア・時間・
+    // 手数) も透けて見えるため、スクリーンショットには 3 つが揃う。
     if (state && isTimeAttack(state)) {
-      showResult({ kind: 'gameover', elapsedMs: state.elapsedMs ?? 0, kifu })
+      showResult({
+        kind: 'gameover',
+        elapsedMs: state.elapsedMs ?? 0,
+        moves: gameScene.board.getMovesUsed(),
+        kifu,
+      })
     } else {
-      showResult({ kind: 'gameover', score: state?.score, kifu })
+      showResult({
+        kind: 'gameover',
+        score: state?.score,
+        moves: gameScene.board.getMovesUsed(),
+        kifu,
+      })
     }
   }
   gameScene.onTimeAttackComplete = (): void => {
     showResult({
       kind: 'timeAttack',
       elapsedMs: gameScene.getState()?.elapsedMs ?? 0,
+      moves: gameScene.board.getMovesUsed(),
       kifu: gameScene.finishKifu(),
     })
   }
@@ -476,9 +490,19 @@ async function bootstrap(): Promise<void> {
             kifu,
           })
         } else if (state && isTimeAttack(state)) {
-          showResult({ kind: 'win', elapsedMs: state.elapsedMs ?? 0, kifu })
+          showResult({
+            kind: 'win',
+            elapsedMs: state.elapsedMs ?? 0,
+            moves: versusScene.p1.getMovesUsed(),
+            kifu,
+          })
         } else {
-          showResult({ kind: 'win', kifu })
+          // 手数 (Issue #176): 対戦リザルトは両者の手数を併記する。
+          showResult({
+            kind: 'win',
+            detailText: `P1: ${versusScene.p1.getMovesUsed()} 手 / P2: ${versusScene.p2.getMovesUsed()} 手`,
+            kifu,
+          })
         }
       },
       onP2Win: () => {
@@ -491,9 +515,18 @@ async function bootstrap(): Promise<void> {
             kifu,
           })
         } else if (state && isTimeAttack(state)) {
-          showResult({ kind: 'lose', elapsedMs: state.elapsedMs ?? 0, kifu })
+          showResult({
+            kind: 'lose',
+            elapsedMs: state.elapsedMs ?? 0,
+            moves: versusScene.p2.getMovesUsed(),
+            kifu,
+          })
         } else {
-          showResult({ kind: 'lose', kifu })
+          showResult({
+            kind: 'lose',
+            detailText: `P1: ${versusScene.p1.getMovesUsed()} 手 / P2: ${versusScene.p2.getMovesUsed()} 手`,
+            kifu,
+          })
         }
       },
       // 棋譜の遅延確定 (Issue #168 レビュー #3): 決着時に連鎖中だった
@@ -520,6 +553,7 @@ async function bootstrap(): Promise<void> {
           showResult({
             kind: 'win',
             elapsedMs: versusScene.p1.getState()?.elapsedMs ?? 0,
+            moves: versusScene.p1.getMovesUsed(),
             kifu,
           })
         }
@@ -536,6 +570,7 @@ async function bootstrap(): Promise<void> {
           showResult({
             kind: 'lose',
             elapsedMs: versusScene.p2.getState()?.elapsedMs ?? 0,
+            moves: versusScene.p2.getMovesUsed(),
             kifu,
           })
         }
@@ -1439,6 +1474,7 @@ async function bootstrap(): Promise<void> {
     kind: ResultKind
     score?: number
     elapsedMs?: number
+    moves?: number
     kifu?: KifuRecord | null
     detailText?: string
   }): void {
@@ -1466,6 +1502,7 @@ async function bootstrap(): Promise<void> {
       kind: opts.kind,
       score: opts.score,
       elapsedMs: opts.elapsedMs,
+      moves: opts.moves,
       detailText: opts.detailText,
       soundManager: sound,
       // 棋譜 (Issue #168): 記録がある結果だけダウンロード / リプレイ行を出す。
