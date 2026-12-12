@@ -1,0 +1,591 @@
+/**
+ * 問題 (詰将棋型のお題) の純粋ロジック (Issue #169)。
+ *
+ * ── 設計メモ (docs 担当が docs/architecture.md / docs/rules.md へ展開する) ──
+ *
+ * [シードのカバー範囲]
+ * シード (文字列) は目的別に分けた独立ストリームで使う。接尾辞を変えて
+ * ハッシュし直すため、あるストリームの消費が別のストリームを乱さない
+ * (お邪魔の発生タイミングで配布列がずれることはない):
+ *   - `${seed}:board`  初期盤面 (盤面を明示しないシード問題のみ)
+ *   - `${seed}:dealt`  配布列 (ピースの形と各セル値、Next キューを含む)
+ *   - `${seed}:garbage` お邪魔値 (1..6)
+ * 同じシード + 同じルール ⇒ 初期盤面・配布列・お邪魔列が再起動・別マシン
+ * でも完全一致する。通常 (シードなし) 開始は従来通り Math.random で不変。
+ *
+ * [問題形式]
+ * ProblemDefinition (src/types/Problem.ts) = 初期盤面 (文字列行配列 or
+ * シード生成) + 配布列 (seed or 明示 dealt) + goal + セッション設定
+ * (mode / versus / difficulty / garbage)。JSON で serializeProblem /
+ * parseProblem が往復する (parse → serialize → parse で同一)。
+ * Issue #168 の棋譜型は未着地のため、形式は「手が空の棋譜」として設計:
+ * ProblemKifu のヘッダが問題定義そのもので、挑戦記録は moves を足すだけ。
+ *
+ * [目標タイプ]
+ * プレイ可能: make777 (777 系の特別消去が成立した瞬間に成功)、
+ * clearTargets (盤面の 7 全消しで成功)、scoreWithinMoves (手数以内に
+ * 目標スコアで成功、手数超過で失敗)。いずれも **問題挑戦時のみ** の
+ * 終了条件で、通常モード (タイムアタック / スコアアタック / 旧 puzzle
+ * 相当) に 777 終了等は一切戻さない (Issue #148 の廃止を維持)。
+ *
+ * [URL パラメータ形式] (詳細は src/game/problemUrl.ts)
+ *   ?problem=1&seed=<seed>&goal=make777|clearTargets|scoreWithinMoves
+ *     &goalScore=<n>&goalMoves=<n>&mode=timeAttack|scoreAttack
+ *     &players=single|versus&difficulty=easy|normal|hard&garbage=on|off
+ * リンク開始はタイトルを経由せず直接開始する (通常起動は Issue #133
+ * 通りタイトル着地のまま)。盤面明示の問題は URL に載らないため、
+ * 問題テキスト取り込みが補完経路になる。
+ *
+ * [お邪魔 ON/OFF]
+ * ProblemDefinition.garbage / URL の garbage が担う。対戦問題の既定は
+ * OFF (同じ問題の並行解決)。OFF の間はお邪魔を一切送らない。
+ * 通常対戦 (問題でない) は従来通り ON で不変。シングルでは不問。
+ *
+ * 本モジュールは PixiJS / DOM / Math.random (既定 RNG としてのみ) /
+ * Date に依存しない純粋関数のみ。
+ */
+import type {
+  BlockValue,
+  BoardCell,
+  GameState,
+  QueuedPiece,
+} from '../types/GameState'
+import {
+  createEmptyBoard,
+  DEFAULT_COLS,
+  DEFAULT_ROWS,
+} from '../types/GameState'
+import { generatePiece, SHAPE_CELL_OFFSETS } from './piece'
+import { createSeededRng } from './seededRng'
+import { countSevens, decodeOverflowPositionKey } from './board'
+import type { PuzzleDefinition } from '../types/Puzzle'
+import type {
+  DealtPieceDefinition,
+  ProblemAttemptOutcome,
+  ProblemDefinition,
+  ProblemGoal,
+  ProblemKifu,
+  ProblemMove,
+} from '../types/Problem'
+
+export type ProblemResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; error: string }
+
+// ---------------------------------------------------------------------------
+// シード付き初期盤面
+// ---------------------------------------------------------------------------
+
+/**
+ * シードから初期盤面 (文字列表記) を決定的に生成する。
+ *
+ * 既存お題 (puzzles.json) の形に倣う: 各列に 2〜4 個の 1/2 主体ブロックを
+ * 積み、その中の 1〜3 個をターゲット 7 に置き換える。盤面生成専用
+ * ストリーム (`${seed}:board`) を使うため、配布列の消費とは独立。
+ */
+export function generateSeededBoard(
+  seed: string,
+  cols: number = DEFAULT_COLS,
+  rows: number = DEFAULT_ROWS
+): string[] {
+  const rng = createSeededRng(`${seed}:board`)
+  const grid: string[][] = Array.from({ length: rows }, () =>
+    Array.from({ length: cols }, () => '.')
+  )
+  const filled: { row: number; col: number }[] = []
+  for (let c = 0; c < cols; c++) {
+    const height = 2 + Math.floor(rng() * 3) // 2..4
+    for (let i = 0; i < height; i++) {
+      const row = rows - 1 - i
+      grid[row][c] = rng() < 0.5 ? '1' : '2'
+      filled.push({ row, col: c })
+    }
+  }
+  const sevenCount = Math.min(filled.length, 1 + Math.floor(rng() * 3)) // 1..3
+  const pool = [...filled]
+  for (let i = 0; i < sevenCount; i++) {
+    const idx = Math.floor(rng() * pool.length)
+    const cell = pool.splice(idx, 1)[0]
+    grid[cell.row][cell.col] = '7'
+  }
+  return grid.map(r => r.join(''))
+}
+
+// ---------------------------------------------------------------------------
+// 配布列 (ピースソース)
+// ---------------------------------------------------------------------------
+
+/** 明示配布ピースを QueuedPiece へ変換する (検証済み前提)。 */
+export function dealtPieceToQueued(dealt: DealtPieceDefinition): QueuedPiece {
+  const offsets = SHAPE_CELL_OFFSETS[dealt.shape]
+  return {
+    shape: dealt.shape,
+    cells: offsets.map((o, i) => ({
+      value: dealt.values[i],
+      dCol: o.dCol,
+      dRow: o.dRow,
+    })),
+  }
+}
+
+/**
+ * 問題の配布列を供給する関数を作る。
+ *
+ * 順序: 明示 dealt を先頭から順に配り、尽きたらシード RNG
+ * (`${seed}:dealt`) の生成列、シードも無ければ通常乱数 (Math.random)
+ * の生成列で補充する。同じ問題から 2 つのソースを作れば同一列が
+ * 得られる (対戦の共有配布列、Issue #147 / #169)。
+ */
+export function createPieceSource(
+  problem: Pick<ProblemDefinition, 'seed' | 'dealt'>
+): () => QueuedPiece {
+  const explicit = (problem.dealt ?? []).map(dealtPieceToQueued)
+  const rng =
+    problem.seed !== undefined
+      ? createSeededRng(`${problem.seed}:dealt`)
+      : Math.random
+  let index = 0
+  return () => {
+    if (index < explicit.length) return explicit[index++]
+    index++
+    return generatePiece(rng)
+  }
+}
+
+/** お邪魔値専用ストリーム (配布列とは独立、Issue #169)。 */
+export function createGarbageRng(seed: string | undefined): () => number {
+  return seed !== undefined ? createSeededRng(`${seed}:garbage`) : Math.random
+}
+
+// ---------------------------------------------------------------------------
+// 777 系特別消去の検知
+// ---------------------------------------------------------------------------
+
+/**
+ * 消去イベント (clearCells 直前の盤面 + 消去位置集合) が 777 系の
+ * 特別消去を含むかを判定する (純粋、mutate しない)。
+ *
+ * 値 7 のセルが縦または横に 3 個以上連続して消去対象に含まれていれば
+ * true。はみ出しセルは自列の縦連続に参加する (findClearablePositions
+ * と同じ意味論で、盤面 row 0 の 7 とも連続する)。
+ * 呼び出し側は runChain の onClear (消去直前) で本関数を使うこと:
+ * 消去後では値が失われている。
+ */
+export function hasSevenRunClear(
+  state: GameState,
+  positions: ReadonlySet<number>
+): boolean {
+  const sevens: { col: number; row: number }[] = []
+  for (const key of positions) {
+    if (key < 0) {
+      const { col, row } = decodeOverflowPositionKey(key)
+      const cell = (state.overflowCells ?? []).find(
+        o => o.col === col && o.row === row
+      )
+      if (cell?.value === 7) sevens.push({ col, row })
+      continue
+    }
+    const row = Math.floor(key / state.cols)
+    const col = key % state.cols
+    if (state.board[row]?.[col] === 7) sevens.push({ col, row })
+  }
+  if (sevens.length < 3) return false
+  // 縦: 列ごとに row の連続を見る。横: 行ごとに col の連続を見る
+  // (はみ出しセルの行は負なので横の連続には自然に参加しない)。
+  const byCol = new Map<number, number[]>()
+  const byRow = new Map<number, number[]>()
+  for (const s of sevens) {
+    byCol.set(s.col, [...(byCol.get(s.col) ?? []), s.row])
+    byRow.set(s.row, [...(byRow.get(s.row) ?? []), s.col])
+  }
+  const hasRun = (values: number[]): boolean => {
+    const sorted = [...values].sort((a, b) => a - b)
+    let run = 1
+    for (let i = 1; i < sorted.length; i++) {
+      run = sorted[i] === sorted[i - 1] + 1 ? run + 1 : 1
+      if (run >= 3) return true
+    }
+    return false
+  }
+  for (const rows of byCol.values()) if (hasRun(rows)) return true
+  for (const cols of byRow.values()) if (hasRun(cols)) return true
+  return false
+}
+
+// ---------------------------------------------------------------------------
+// 目標評価
+// ---------------------------------------------------------------------------
+
+export interface ProblemGoalEvaluationInput {
+  goal: ProblemGoal
+  /** この連鎖シーケンス中に 777 系特別消去が成立したか。 */
+  sevenRunAchieved: boolean
+  /** 確定盤面に残る 7 の個数。 */
+  sevensRemaining: number
+  /** シーケンス開始時点で盤面にあった 7 の個数 (空振り防止ゲート用)。 */
+  sevensAtStart: number
+  score: number
+  movesUsed: number
+}
+
+/**
+ * 確定盤面時点での目標評価 (純粋)。
+ *
+ * 'success' / 'failure' / null (継続中) を返す。make777 は
+ * sevenRunAchieved が立った時点で成功 (呼び出し側は連鎖のどの段で
+ * 成立しても、そのシーケンスの確定時点で成功終了させる)。
+ * clearTargets は「最後の 7 が消えた」ときだけ成功 (最初から 7 が
+ * 無い盤面は空振り成功にしない、Issue #148 のゲートと同じ考え方)。
+ */
+export function evaluateProblemGoal(
+  input: ProblemGoalEvaluationInput
+): 'success' | 'failure' | null {
+  const { goal } = input
+  switch (goal.type) {
+    case 'make777':
+      return input.sevenRunAchieved ? 'success' : null
+    case 'clearTargets':
+      return input.sevensAtStart > 0 && input.sevensRemaining === 0
+        ? 'success'
+        : null
+    case 'scoreWithinMoves':
+      if (input.score >= goal.targetScore && input.movesUsed <= goal.maxMoves)
+        return 'success'
+      if (input.movesUsed >= goal.maxMoves) return 'failure'
+      return null
+  }
+}
+
+/** 問題でお邪魔を送るか (対戦問題の既定は OFF、Issue #169)。 */
+export function isGarbageEnabled(problem: ProblemDefinition): boolean {
+  if (!problem.versus) return false // シングルでは不問 (送り先が無い)
+  return problem.garbage ?? false
+}
+
+// ---------------------------------------------------------------------------
+// 検証・シリアライズ (往復可能、不正は throw せず error を返す)
+// ---------------------------------------------------------------------------
+
+const PIECE_SHAPES = ['single', 'domino', 'l', 'j', 'straight'] as const
+
+function isBlockValue(v: unknown): v is BlockValue {
+  return Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 7
+}
+
+function validateGoal(raw: unknown): ProblemResult<ProblemGoal> {
+  if (typeof raw !== 'object' || raw === null)
+    return { ok: false, error: 'goal must be an object' }
+  const g = raw as Record<string, unknown>
+  if (g.type === 'make777') return { ok: true, value: { type: 'make777' } }
+  if (g.type === 'clearTargets')
+    return { ok: true, value: { type: 'clearTargets' } }
+  if (g.type === 'scoreWithinMoves') {
+    if (!Number.isInteger(g.targetScore) || (g.targetScore as number) <= 0)
+      return { ok: false, error: 'goal.targetScore must be a positive integer' }
+    if (!Number.isInteger(g.maxMoves) || (g.maxMoves as number) <= 0)
+      return { ok: false, error: 'goal.maxMoves must be a positive integer' }
+    return {
+      ok: true,
+      value: {
+        type: 'scoreWithinMoves',
+        targetScore: g.targetScore as number,
+        maxMoves: g.maxMoves as number,
+      },
+    }
+  }
+  return { ok: false, error: `unknown goal type "${String(g.type)}"` }
+}
+
+/** 問題定義を検証し、正規化したコピーを返す。 */
+export function validateProblem(
+  raw: unknown
+): ProblemResult<ProblemDefinition> {
+  if (typeof raw !== 'object' || raw === null)
+    return { ok: false, error: 'problem must be an object' }
+  const p = raw as Record<string, unknown>
+  if (p.version !== undefined && p.version !== 1)
+    return {
+      ok: false,
+      error: `unsupported problem version "${String(p.version)}"`,
+    }
+  if (typeof p.id !== 'string' || p.id.length === 0)
+    return { ok: false, error: 'problem.id must be a non-empty string' }
+  const cols = p.cols === undefined ? DEFAULT_COLS : p.cols
+  const rows = p.rows === undefined ? DEFAULT_ROWS : p.rows
+  if (!Number.isInteger(cols) || (cols as number) <= 0)
+    return { ok: false, error: 'problem.cols must be a positive integer' }
+  if (!Number.isInteger(rows) || (rows as number) <= 0)
+    return { ok: false, error: 'problem.rows must be a positive integer' }
+  if (p.title !== undefined && typeof p.title !== 'string')
+    return { ok: false, error: 'problem.title must be a string' }
+  if (
+    p.seed !== undefined &&
+    (typeof p.seed !== 'string' || p.seed.length === 0)
+  )
+    return { ok: false, error: 'problem.seed must be a non-empty string' }
+  if (p.board !== undefined) {
+    if (!Array.isArray(p.board) || p.board.length !== rows)
+      return { ok: false, error: `problem.board must have ${rows} rows` }
+    for (let r = 0; r < (p.board as unknown[]).length; r++) {
+      const rowStr = (p.board as unknown[])[r]
+      if (typeof rowStr !== 'string' || rowStr.length !== cols)
+        return {
+          ok: false,
+          error: `problem.board[${r}] must be a string of length ${cols}`,
+        }
+      for (const ch of rowStr) {
+        if (ch !== '.' && (ch < '1' || ch > '7'))
+          return {
+            ok: false,
+            error: `problem.board[${r}] has invalid char "${ch}"`,
+          }
+      }
+    }
+  }
+  if (p.board === undefined && p.seed === undefined)
+    return { ok: false, error: 'problem needs a board or a seed' }
+  let dealt: DealtPieceDefinition[] | undefined
+  if (p.dealt !== undefined) {
+    if (!Array.isArray(p.dealt))
+      return { ok: false, error: 'problem.dealt must be an array' }
+    dealt = []
+    for (let i = 0; i < p.dealt.length; i++) {
+      const d = p.dealt[i] as Record<string, unknown>
+      if (
+        typeof d !== 'object' ||
+        d === null ||
+        !(PIECE_SHAPES as readonly string[]).includes(d.shape as string) ||
+        !Array.isArray(d.values)
+      )
+        return { ok: false, error: `problem.dealt[${i}] is invalid` }
+      const shape = d.shape as DealtPieceDefinition['shape']
+      const expected = SHAPE_CELL_OFFSETS[shape].length
+      if (
+        d.values.length !== expected ||
+        !(d.values as unknown[]).every(isBlockValue)
+      )
+        return {
+          ok: false,
+          error: `problem.dealt[${i}].values must be ${expected} block values (1..7)`,
+        }
+      dealt.push({ shape, values: [...(d.values as BlockValue[])] })
+    }
+  }
+  const goal = validateGoal(p.goal)
+  if (!goal.ok) return goal
+  if (
+    p.mode !== undefined &&
+    p.mode !== 'timeAttack' &&
+    p.mode !== 'scoreAttack'
+  )
+    return { ok: false, error: `invalid mode "${String(p.mode)}"` }
+  if (
+    p.difficulty !== undefined &&
+    p.difficulty !== 'easy' &&
+    p.difficulty !== 'normal' &&
+    p.difficulty !== 'hard'
+  )
+    return { ok: false, error: `invalid difficulty "${String(p.difficulty)}"` }
+  if (p.versus !== undefined && typeof p.versus !== 'boolean')
+    return { ok: false, error: 'problem.versus must be a boolean' }
+  if (p.garbage !== undefined && typeof p.garbage !== 'boolean')
+    return { ok: false, error: 'problem.garbage must be a boolean' }
+
+  const problem: ProblemDefinition = {
+    version: 1,
+    id: p.id,
+    cols: cols as number,
+    rows: rows as number,
+    goal: goal.value,
+  }
+  if (p.title !== undefined) problem.title = p.title as string
+  if (p.board !== undefined) problem.board = [...(p.board as string[])]
+  if (p.seed !== undefined) problem.seed = p.seed as string
+  if (dealt !== undefined) problem.dealt = dealt
+  if (p.mode !== undefined) problem.mode = p.mode as ProblemDefinition['mode']
+  if (p.versus !== undefined) problem.versus = p.versus as boolean
+  if (p.difficulty !== undefined)
+    problem.difficulty = p.difficulty as ProblemDefinition['difficulty']
+  if (p.garbage !== undefined) problem.garbage = p.garbage as boolean
+  return { ok: true, value: problem }
+}
+
+/** 問題定義を JSON テキストへ直列化する (フィールド順は固定)。 */
+export function serializeProblem(problem: ProblemDefinition): string {
+  const ordered: Record<string, unknown> = {
+    version: 1,
+    id: problem.id,
+  }
+  if (problem.title !== undefined) ordered.title = problem.title
+  ordered.cols = problem.cols
+  ordered.rows = problem.rows
+  if (problem.board !== undefined) ordered.board = problem.board
+  if (problem.seed !== undefined) ordered.seed = problem.seed
+  if (problem.dealt !== undefined) ordered.dealt = problem.dealt
+  ordered.goal = problem.goal
+  if (problem.mode !== undefined) ordered.mode = problem.mode
+  if (problem.versus !== undefined) ordered.versus = problem.versus
+  if (problem.difficulty !== undefined) ordered.difficulty = problem.difficulty
+  if (problem.garbage !== undefined) ordered.garbage = problem.garbage
+  return JSON.stringify(ordered, null, 2)
+}
+
+/**
+ * 問題テキスト (JSON) をパースする。不正入力は throw せず
+ * `{ ok: false, error }` を返す (クラッシュさせない)。
+ */
+export function parseProblem(text: string): ProblemResult<ProblemDefinition> {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return { ok: false, error: 'problem text is not valid JSON' }
+  }
+  // 棋譜形式 (ヘッダ + 手) で渡された場合はヘッダを取り出す。
+  if (
+    typeof raw === 'object' &&
+    raw !== null &&
+    (raw as Record<string, unknown>).kind === 'amanuma-problem-kifu'
+  ) {
+    raw = (raw as Record<string, unknown>).problem
+  }
+  return validateProblem(raw)
+}
+
+// ---------------------------------------------------------------------------
+// 問題 → GameState
+// ---------------------------------------------------------------------------
+
+export interface ProblemBuild {
+  state: GameState
+  /** 配布列の続き (初期キュー生成で消費済みのソースをそのまま使う)。 */
+  pieceSource: () => QueuedPiece
+  /** お邪魔値専用 RNG (シード時は決定的)。 */
+  garbageRng: () => number
+}
+
+/**
+ * 問題定義から開始 GameState を構築する (検証付き、throw しない)。
+ *
+ * 初期キューは配布列の先頭 2 ピース。スポーン時の補充も同じ
+ * pieceSource が担うため、配布列は切れ目なく続く。
+ */
+export function buildGameStateFromProblem(
+  problem: ProblemDefinition
+): ProblemResult<ProblemBuild> {
+  const validated = validateProblem(problem)
+  if (!validated.ok) return validated
+  const def = validated.value
+  const boardRows =
+    def.board ?? generateSeededBoard(def.seed!, def.cols, def.rows)
+  const board: BoardCell[][] = createEmptyBoard(def.rows, def.cols)
+  for (let r = 0; r < def.rows; r++) {
+    for (let c = 0; c < def.cols; c++) {
+      const ch = boardRows[r][c]
+      board[r][c] = ch === '.' ? null : (parseInt(ch, 10) as BlockValue)
+    }
+  }
+  const pieceSource = createPieceSource(def)
+  const state: GameState = {
+    cols: def.cols,
+    rows: def.rows,
+    board,
+    fallingBlock: null,
+    nextBlocks: [pieceSource(), pieceSource()],
+    score: 0,
+    chainCount: 0,
+    status: 'playing',
+    mode: def.mode ?? 'scoreAttack',
+    difficulty: def.difficulty ?? 'easy',
+    elapsedMs: 0,
+    seed: def.seed,
+  }
+  return {
+    ok: true,
+    value: { state, pieceSource, garbageRng: createGarbageRng(def.seed) },
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 既存お題 (#53) → 問題形式
+// ---------------------------------------------------------------------------
+
+/**
+ * 既存お題 (PuzzleDefinition、Issue #53) を問題形式へ変換する。
+ *
+ * 盤面はそのまま、nextBlocks は 1 セルピースの明示配布列になり、
+ * 目標は既定で clearTargets (お題の 7 全消し = タイムアタックの
+ * クリア条件そのもの)。全件のデータ移行ではなく変換機構のみ。
+ */
+export function problemFromPuzzle(
+  puzzle: PuzzleDefinition,
+  goal: ProblemGoal = { type: 'clearTargets' }
+): ProblemDefinition {
+  const problem: ProblemDefinition = {
+    version: 1,
+    id: `puzzle-${puzzle.id}`,
+    title: puzzle.title,
+    cols: puzzle.cols,
+    rows: puzzle.rows,
+    board: [...puzzle.board],
+    goal,
+    mode: 'timeAttack',
+    versus: puzzle.mode === 'versus',
+  }
+  if (puzzle.nextBlocks !== undefined) {
+    problem.dealt = puzzle.nextBlocks.map(v => ({
+      shape: 'single' as const,
+      values: [v],
+    }))
+  }
+  if (puzzle.difficulty !== undefined) problem.difficulty = puzzle.difficulty
+  return problem
+}
+
+// ---------------------------------------------------------------------------
+// 棋譜互換レコード (Issue #168 方向)
+// ---------------------------------------------------------------------------
+
+/** 挑戦記録を棋譜互換レコードとして組み立てる (純粋)。 */
+export function makeProblemKifu(
+  problem: ProblemDefinition,
+  moves: readonly ProblemMove[],
+  outcome?: ProblemAttemptOutcome
+): ProblemKifu {
+  // ヘッダ (問題定義) も moves / outcome と同じく防御コピーする
+  // (Issue #169 レビュー NIT-8): 参照のまま保持すると、呼び出し側が
+  // 後から問題定義を書き換えたときに記録済みの棋譜まで書き換わって
+  // しまう。board / dealt / goal の入れ子もコピーする。
+  const problemCopy: ProblemDefinition = {
+    ...problem,
+    goal: { ...problem.goal },
+  }
+  if (problem.board !== undefined) problemCopy.board = [...problem.board]
+  if (problem.dealt !== undefined) {
+    problemCopy.dealt = problem.dealt.map(d => ({
+      shape: d.shape,
+      values: [...d.values],
+    }))
+  }
+  const kifu: ProblemKifu = {
+    version: 1,
+    kind: 'amanuma-problem-kifu',
+    problem: problemCopy,
+    moves: moves.map(m => ({
+      ...m,
+      cells: m.cells.map(c => ({ ...c })),
+    })),
+  }
+  if (outcome !== undefined) kifu.outcome = { ...outcome }
+  return kifu
+}
+
+/** 棋譜互換レコードを JSON テキストへ直列化する。 */
+export function serializeProblemKifu(kifu: ProblemKifu): string {
+  return JSON.stringify(kifu, null, 2)
+}
+
+/** 盤面に残る 7 の個数 (clearTargets 評価の入力、再エクスポート的便宜)。 */
+export function problemSevensRemaining(state: GameState): number {
+  return countSevens(state)
+}

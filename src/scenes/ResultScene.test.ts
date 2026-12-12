@@ -626,3 +626,27 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     expect(textContents(s)).toEqual(before)
   })
 })
+
+describe('ResultScene の detailText (Issue #169)', () => {
+  interface ResultInternals {
+    scoreText: Text | null
+  }
+  const internals = (s: ResultScene): ResultInternals =>
+    s as unknown as ResultInternals
+
+  it('P169-RS-01: detailText が渡されたら SCORE / TIME 行の代わりにその文言をそのまま表示する', () => {
+    const s = new ResultScene({
+      kind: 'timeAttack',
+      score: 9999,
+      elapsedMs: 61001,
+      detailText: '3 手 / SCORE: 1200',
+      onRestart: () => {},
+      onTitle: () => {},
+    })
+    try {
+      expect(internals(s).scoreText?.text).toBe('3 手 / SCORE: 1200')
+    } finally {
+      s.destroy()
+    }
+  })
+})

@@ -62,6 +62,12 @@ import {
   stepLockDelay,
 } from '../game/lockDelay'
 import { advanceElapsedMs, isTimeAttackCleared } from '../game/mode'
+import { evaluateProblemGoal, hasSevenRunClear } from '../game/problem'
+import type {
+  ProblemAttemptOutcome,
+  ProblemGoal,
+  ProblemMove,
+} from '../types/Problem'
 import {
   fallingCells,
   fallingLowestRow,
@@ -122,6 +128,13 @@ export interface PlayerBoardCallbacks {
    * シングルは結果表示、対戦はクリアした側の勝ちとして扱う。
    */
   onTimeAttackComplete?: () => void
+  /**
+   * 問題挑戦 (Issue #169) の終了通知。目標達成 = 成功、目標の失敗条件
+   * 成立 = 失敗で呼ばれ、status は 'cleared' (成功) / 'gameover' (失敗)
+   * に確定済み。問題が設定されていない通常プレイでは呼ばれない
+   * (通常モードに問題の終了条件は一切持ち込まない、Issue #148)。
+   */
+  onProblemEnd?: (outcome: ProblemAttemptOutcome) => void
 }
 
 /**
@@ -275,6 +288,25 @@ export class PlayerBoard extends Container {
   /** 連鎖中に「あとで送るお邪魔」のキュー。対戦時に相手に伝えるための一時バッファ。 */
   private pendingGarbageOut: number = 0
   /**
+   * 問題の目標 (Issue #169)。null の間は通常プレイで、777 系の特別消去が
+   * 成立してもランは終わらない (Issue #148)。setProblemGoal で設定した
+   * ときだけ、連鎖シーケンスの確定時点で目標評価を行う。
+   */
+  private problemGoal: ProblemGoal | null = null
+  /** 現在の連鎖シーケンス中に 777 系特別消去が成立したか (Issue #169)。 */
+  private problemSevenRunInSequence = false
+  /** 問題挑戦の使用手数 (= ロックが成立したピース数、Issue #169)。 */
+  private movesUsed = 0
+  /** 問題挑戦の手リスト (棋譜互換、Issue #168 / #169)。 */
+  private lockedMoves: ProblemMove[] = []
+  /**
+   * スポーン補充のピースソース (Issue #169)。
+   * シード付き・問題プレイでは決定的なソースを差し替え、通常プレイでは
+   * 未設定 (従来通り Math.random 生成) のままにする。
+   */
+  private pieceSource: (() => import('../types/GameState').QueuedPiece) | null =
+    null
+  /**
    * 現在の 1 手 (連鎖シーケンス) の合計スコア (Issue #166 改定)。
    *
    * お邪魔送信量は「1 手の合計スコアが到達したしきい値の数」(ラダー:
@@ -345,7 +377,16 @@ export class PlayerBoard extends Container {
    * テストや決定論的シミュレーションのために差し替え可能にしている。
    * 対戦では VersusScene が共有お邪魔列の消費者を差し込む (Issue #147)。
    */
-  private readonly rng: () => number
+  private rng: () => number
+
+  /**
+   * 既定のお邪魔 RNG (コンストラクタで確定、Issue #169 レビュー SHOULD-3)。
+   *
+   * `setSeededSources` でシード付き RNG に差し替えた後、ソースを
+   * クリアすると本値へ戻る。「既定」はコンストラクタ注入値であり、
+   * 未注入なら `Math.random`。
+   */
+  private readonly defaultRng: () => number
 
   /**
    * スポーン用乱数生成器 (Issue #147)。
@@ -354,6 +395,9 @@ export class PlayerBoard extends Container {
    * で、シングルプレイの挙動は従来と変わらない。対戦では VersusScene が
    * 共有ピース列の消費者を差し込み、両プレイヤーに同じ列が配られる。
    * お邪魔用の `rng` とは別系統にし、一方の消費が他方をずらさない。
+   * 既定値は構築時の参照捕捉ではなく呼び出し時の `Math.random` への
+   * 委譲にする (Issue #169 の従来経路が呼び出し時点で `Math.random` を
+   * 引いていたため、その観測可能性を保つ)。
    */
   private readonly spawnRng: () => number
 
@@ -377,14 +421,60 @@ export class PlayerBoard extends Container {
   ) {
     super()
     this.soundManager = soundManager
-    this.rng = options.rng ?? Math.random
-    this.spawnRng = options.spawnRng ?? Math.random
+    this.defaultRng = options.rng ?? Math.random
+    this.rng = this.defaultRng
+    this.spawnRng = options.spawnRng ?? (() => Math.random())
     this.chainStepDelayMs = options.chainStepDelayMs
   }
 
   /** SoundManager を後から差し替える。null で音呼出を無効化。 */
   setSoundManager(sm: SoundManager | null): void {
     this.soundManager = sm
+  }
+
+  /**
+   * 問題の目標を設定する (Issue #169)。null で通常プレイに戻る。
+   * initWithState は目標を保持する (リスタートでも同じ問題を続けるため、
+   * 目標の差し替えは呼び出し側が本メソッドで明示する)。
+   */
+  setProblemGoal(goal: ProblemGoal | null): void {
+    this.problemGoal = goal
+    this.problemSevenRunInSequence = false
+  }
+
+  /** 現在の問題目標 (未設定なら null)。 */
+  getProblemGoal(): ProblemGoal | null {
+    return this.problemGoal
+  }
+
+  /**
+   * スポーン補充の決定的ソースを差し替える (Issue #169)。
+   * シード付き配布列 (pieceSource) とお邪魔値 RNG をまとめて設定する。
+   * 省略した要素は「未設定」として扱い、既定へ戻す: pieceSource は
+   * null (補充は通常の乱数生成)、お邪魔 RNG は既定 RNG
+   * (コンストラクタ注入値、未注入なら Math.random)。したがって
+   * `setSeededSources({})` はシード付きソースの完全なクリアであり、
+   * シード列が後続の通常プレイへ漏れることはない (レビュー SHOULD-3)。
+   */
+  setSeededSources(sources: {
+    pieceSource?: () => import('../types/GameState').QueuedPiece
+    garbageRng?: () => number
+  }): void {
+    this.pieceSource = sources.pieceSource ?? null
+    this.rng = sources.garbageRng ?? this.defaultRng
+  }
+
+  /** 問題挑戦の使用手数 (Issue #169)。 */
+  getMovesUsed(): number {
+    return this.movesUsed
+  }
+
+  /** 問題挑戦の手リスト (棋譜互換、コピー、Issue #169)。 */
+  getLockedMoves(): ProblemMove[] {
+    return this.lockedMoves.map(m => ({
+      ...m,
+      cells: m.cells.map(c => ({ ...c })),
+    }))
   }
 
   /** 任意の GameState で (再) 初期化する。 */
@@ -396,6 +486,9 @@ export class PlayerBoard extends Container {
     // 連鎖継続が残っていても、その ID は二度と所有者にならない。
     this.chainSeq = 0
     this.clearFastFall()
+    this.movesUsed = 0
+    this.lockedMoves = []
+    this.problemSevenRunInSequence = false
     this.pendingGarbageOut = 0
     // 進行中だった手のスコア蓄積も破棄する (Issue #166 改定: state
     // 差し替えで中断された手のお邪魔は新しい対局へ持ち越さない)。
@@ -943,6 +1036,9 @@ export class PlayerBoard extends Container {
           // その場合は下記の通りタイマーを尽きた状態で保持して固定を
           // 再試行させるため、settle 対象もその再試行で改めて記録される。
           this.pendingSettleCells = lockFallingBlock(state)
+          if (this.pendingSettleCells !== null) {
+            this.recordLockedMove(expiringBlock, this.pendingSettleCells)
+          }
           if (
             state.fallingBlock !== null &&
             state.fallingBlock === expiringBlock
@@ -974,6 +1070,69 @@ export class PlayerBoard extends Container {
     this.endFlightIfBlockLocked()
     this.renderer?.update()
     this.boardEffects?.update(ticker.deltaMS)
+  }
+
+  /**
+   * ロックが成立したピースを手として記録する (Issue #169)。
+   * 手数と棋譜互換の手リストをここで一元管理し、通常着地・ハード
+   * ドロップの両経路から同じ形で残るようにする。
+   */
+  private recordLockedMove(
+    falling: FallingBlock,
+    lockedCells: LockedCell[]
+  ): void {
+    this.movesUsed++
+    void lockedCells
+    this.lockedMoves.push({
+      cells: fallingCells(falling).map(c => ({
+        value: c.value,
+        dCol: c.dCol,
+        dRow: c.dRow,
+      })),
+      col: falling.col,
+      row: Math.round(falling.row),
+    })
+  }
+
+  /**
+   * 問題目標の評価と終了確定 (Issue #169)。
+   *
+   * 連鎖シーケンスの確定時点 (自分の連鎖後 / お邪魔 settle 後) で
+   * 純粋関数 evaluateProblemGoal に委ねて評価し、成功なら 'cleared'、
+   * 失敗なら 'gameover' で終了させる。水面ルール・次スポーンより
+   * 前に呼ぶこと (目標達成が優先)。問題が未設定なら常に false で、
+   * 通常モードの終了条件には一切影響しない (Issue #148)。
+   */
+  private finishProblemIfDecided(
+    state: GameState,
+    seq: number,
+    sevensAtSequenceStart: number
+  ): boolean {
+    if (this.problemGoal === null) return false
+    const verdict = evaluateProblemGoal({
+      goal: this.problemGoal,
+      sevenRunAchieved: this.problemSevenRunInSequence,
+      sevensRemaining: countSevens(state),
+      sevensAtStart: sevensAtSequenceStart,
+      score: state.score,
+      movesUsed: this.movesUsed,
+    })
+    if (verdict === null) return false
+    const success = verdict === 'success'
+    // 問題の成否で手が終わる場合も、この手のお邪魔は終了通知
+    // (onProblemEnd) より前に確定させる (Issue #166 改定: 他の終了
+    // 経路と同じく、終わった手の分を 1 回だけ送る)。
+    this.flushMoveGarbage()
+    state.status = success ? 'cleared' : 'gameover'
+    this.endChainSequence(seq)
+    if (success) this.soundManager?.playSfx('puzzle-cleared')
+    else this.soundManager?.playSfx('game-over')
+    this.callbacks.onProblemEnd?.({
+      success,
+      movesUsed: this.movesUsed,
+      score: state.score,
+    })
+    return true
   }
 
   /**
@@ -1039,6 +1198,15 @@ export class PlayerBoard extends Container {
         // 既に知っているので、Renderer にはフレーム差分で推測させず
         // ここで明示的に渡す。onClear は clearCells の直前に呼ばれるため、
         // Renderer 側は対象セルの値・描画位置をまだ確定できる。
+        // 問題目標 make777 の検知 (Issue #169): 消去直前の盤面で、
+        // 消去対象に 777 系の特別消去が含まれるかを実際の消去
+        // イベントから判定する。問題が設定されていない通常プレイ
+        // では何もしない (777 でランは終わらない、Issue #148)。
+        if (this.problemGoal?.type === 'make777') {
+          if (hasSevenRunClear(state, positions)) {
+            this.problemSevenRunInSequence = true
+          }
+        }
         this.renderer?.notifyCleared(positions)
         this.boardEffects?.onClear(positions)
         const cleared = positions.size
@@ -1175,10 +1343,39 @@ export class PlayerBoard extends Container {
 
   /**
    * 着水後の連鎖を起動 (mutate)。
-   * 連鎖完了 → (タイムアタックはクリア判定) → 保留お邪魔の落下・連鎖
-   * 解決 → (同クリア判定) → 確定盤面での水面ルール判定
+   * 連鎖完了 → (終了判定: 問題目標があれば問題評価、無ければ
+   * タイムアタックのクリア判定) → 保留お邪魔の落下・連鎖
+   * 解決 → (同終了判定) → 確定盤面での水面ルール判定
    * → 次ブロックスポーン。
    */
+  /**
+   * 連鎖シーケンス確定時点の終了判定の振り分け (Issue #169 レビュー
+   * SHOULD-4 で確定した規則)。
+   *
+   * 問題目標が設定されている盤面では、問題評価 (`finishProblemIfDecided`)
+   * だけが終了判定者になる: タイムアタックモードの問題ランでも、
+   * 盤面の 7 全消しはタイムアタッククリアとしてランを終わらせず、
+   * 問題の成否 (onProblemEnd / 棋譜記録) でだけ終わる。問題目標が
+   * 無い盤面では従来通りタイムアタック判定のみが働く。残る終了条件は
+   * 水面ルールの gameover のみで、これは呼び出し側が本判定の後に見る。
+   *
+   * Issue #166 改定との統合: 終了が確定する経路では、この手のお邪魔を
+   * 終了通知より前にちょうど 1 回だけフラッシュする。問題経路は
+   * `finishProblemIfDecided` が成否確定後に、タイムアタック経路は
+   * `tryFinishTimeAttack` がクリア確定時に、それぞれ内側でフラッシュ
+   * する (終了しない場合はどちらもフラッシュしない)。
+   */
+  private finishRunIfDecided(
+    state: GameState,
+    seq: number,
+    sevensAtSequenceStart: number
+  ): boolean {
+    if (this.problemGoal !== null) {
+      return this.finishProblemIfDecided(state, seq, sevensAtSequenceStart)
+    }
+    return this.tryFinishTimeAttack(state, seq, sevensAtSequenceStart)
+  }
+
   /**
    * タイムアタック (= お題ゲーム) のクリアでランを終了させる
    * (Issue #148)。盤面の 7 がすべて消えていれば status を終端
@@ -1246,8 +1443,9 @@ export class PlayerBoard extends Container {
    * - 確定量は `pendingGarbageOut` へ積み、直後に `onMoveComplete` を
    *   1 回だけ発火する (VersusScene が consume して相手へ転送する)。
    * - 二重呼び出しは `moveGarbageFlushed` ガードで no-op。終了経路
-   *   (通常完了 / gameover / タイムアタック達成) のすべてが本メソッドを
-   *   経由するため、どの経路でもちょうど 1 回だけ確定する。
+   *   (通常完了 / gameover / タイムアタック達成 / 問題の成否確定) の
+   *   すべてが本メソッドを経由するため、どの経路でもちょうど 1 回
+   *   だけ確定する。
    * - state 差し替えで中断された場合は呼ばない (呼び出し側が
    *   {@link discardMoveScore} で破棄する)。
    */
@@ -1291,6 +1489,7 @@ export class PlayerBoard extends Container {
   private startChainSequence(sevensAtSequenceStart: number): void {
     const state = this.state
     if (state === null) return
+    this.problemSevenRunInSequence = false
     // 新しい手の開始 (Issue #166 改定): スコア蓄積とフラッシュ済み
     // ガードをリセットする。
     this.moveScore = 0
@@ -1308,11 +1507,15 @@ export class PlayerBoard extends Container {
           return
         }
 
-        // タイムアタック (Issue #148): 自分の連鎖で盤面の 7 をすべて
-        // 消していたらクリアで終了。お邪魔 settle や水面判定より優先する。
-        // お邪魔は終了通知 (onTimeAttackComplete) より前に確定させる
-        // (Issue #166 改定: クリアした手の分も相手へ送る)。
-        if (this.tryFinishTimeAttack(state, seq, sevensAtSequenceStart)) {
+        // 終了判定 (Issue #148 / #169 レビュー SHOULD-4 で確定した規則):
+        // 問題目標が設定されている間は問題評価だけが終了判定者であり、
+        // タイムアタックのクリア判定はランを終わらせない。目標が無い
+        // 間は従来通りタイムアタック判定のみが働く。どちらの場合も
+        // お邪魔 settle や水面判定より優先する。終了が確定する場合は
+        // この手のお邪魔を終了通知より前に確定させる (Issue #166
+        // 改定: 終わった手の分も相手へ送る。フラッシュは
+        // finishRunIfDecided の内側で行う)。
+        if (this.finishRunIfDecided(state, seq, sevensAtSequenceStart)) {
           return
         }
 
@@ -1346,12 +1549,12 @@ export class PlayerBoard extends Container {
           return
         }
 
-        // お邪魔由来の連鎖で最後の 7 が消えた場合も同じくクリアで
-        // 終了する (Issue #148。自盤面で起きた消去である点は変わらない)。
-        // settle の連鎖の加点も moveScore に合計済みのため、ここで
-        // フラッシュすれば手全体 (初期連鎖 + settle 連鎖) を 1 回で
-        // 送れる (Issue #166 改定)。フラッシュは終了通知より前。
-        if (this.tryFinishTimeAttack(state, seq, sevensAtSequenceStart)) {
+        // お邪魔由来の連鎖で終了条件が成立した場合も同じ判定者で
+        // 終了する (Issue #148 / #169、上の finishRunIfDecided と同じ規則)。
+        // settle の連鎖の加点も moveScore に合計済みのため、終了が
+        // 確定すれば手全体 (初期連鎖 + settle 連鎖) のお邪魔を終了
+        // 通知より前に 1 回で送れる (Issue #166 改定)。
+        if (this.finishRunIfDecided(state, seq, sevensAtSequenceStart)) {
           return
         }
 
@@ -1387,7 +1590,9 @@ export class PlayerBoard extends Container {
         // スポーンは空中へ常に行う (スポーン不能による gameover は廃止)。
         // fallingBlock が残っている異常系でのみ false になりうるが、その場合は
         // スポーンせず通常ループへ戻す (終端 status はここでは確定しない)。
-        if (!spawnNextBlock(state, this.spawnRng)) {
+        if (
+          !spawnNextBlock(state, this.spawnRng, this.pieceSource ?? undefined)
+        ) {
           this.endChainSequence(seq)
           return
         }
@@ -1673,6 +1878,9 @@ export class PlayerBoard extends Container {
     const sevensAtSequenceStart = countSevens(state)
     // Issue #143: 通常着地パスと同じく、固定されたセルを settle 対象に記録。
     this.pendingSettleCells = lockFallingBlock(state)
+    if (this.pendingSettleCells !== null) {
+      this.recordLockedMove(falling, this.pendingSettleCells)
+    }
     const locked = state.fallingBlock === null
     if (locked && !touchdownFeedbackFired) {
       // はみ出し着地 (最下セルが盤面より上) は通常パスと同様 onLand を出さない。

@@ -277,6 +277,38 @@ describe('spawnNextBlock (Issue #71 はみ出しとの共存)', () => {
   })
 })
 
+describe('spawnNextBlock (Issue #169 ピースソース優先)', () => {
+  it('P169-SPN-01: pieceSource を渡すと補充は常にソースの順序に従い、RNG は使われず、キュー長は 2 を維持する', () => {
+    const distinct = (v: BlockValue): QueuedPiece => singleCellPiece(v)
+    const sourcePieces: QueuedPiece[] = [distinct(3), distinct(4), distinct(5)]
+    let sourceIndex = 0
+    const pieceSource = (): QueuedPiece => sourcePieces[sourceIndex++]
+    // RNG スタブはソースと異なるピース (r=0.99 → 6) を生成するはずの値。
+    // pieceSource がある経路では RNG は一切消費されないことも併せて固定する。
+    const { rng, calls } = countingRng(0.99)
+
+    const state = makeState({
+      nextBlocks: [distinct(1), distinct(2)],
+    })
+    const spawnedValues: (BlockValue | undefined)[] = []
+    const queues: QueuedPiece[][] = []
+    for (let turn = 0; turn < 3; turn++) {
+      expect(spawnNextBlock(state, rng, pieceSource)).toBe(true)
+      spawnedValues.push(state.fallingBlock?.value)
+      queues.push(state.nextBlocks)
+      expect(state.nextBlocks).toHaveLength(2)
+      // 着地模擬: fallingBlock が固定されて消える。
+      state.fallingBlock = null
+    }
+    // スポーン順は初期キュー → ソース補充の順で切れ目なく続く。
+    expect(spawnedValues).toEqual([1, 2, 3])
+    expect(queues[0]).toEqual([distinct(2), distinct(3)])
+    expect(queues[1]).toEqual([distinct(3), distinct(4)])
+    expect(queues[2]).toEqual([distinct(4), distinct(5)])
+    expect(calls()).toBe(0)
+  })
+})
+
 describe('spawnNextBlock (Issue #110 多セルピースのスポーン形状)', () => {
   /** 形状の正規オフセットに、アンカーだけ distinct な値を割り当てる。 */
   function pieceOf(shape: PieceShape, values: BlockValue[]): QueuedPiece {
