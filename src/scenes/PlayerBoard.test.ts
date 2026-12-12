@@ -5277,6 +5277,58 @@ describe('PlayerBoard のリザルト凍結 (Issue #150)', () => {
     expect(state.fallingBlock).toBeNull()
   })
 
+  it('TC-150-20: settle の複数イテレーション途中で凍結すると、未配置分は凍結後に再配置されない (Issue #150 レビュー M1)', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // col0 を 6 で満杯にする: settle 1 回目では col0 宛のお邪魔は
+    // 入り切らず未配置になる (TC-150-17 の settle 中凍結とは違い、
+    // 初回で全量配置されない多イテレーション構成)。
+    for (let r = 0; r < 10; r++) state.board[r][0] = 6
+    // 自分の着地ブロック (col4 row9 の 2) 自体では消去は起きない。
+    state.fallingBlock = { value: 2, col: 4, row: 9, velocity: 0 }
+    pb = new PlayerBoard({ onGameOver }, null, {
+      rng: () => 0, // お邪魔の値は全て 1
+      chainStepDelayMs: 250,
+    })
+    pb.initWithState(state)
+    pb.garbageReceived(5)
+
+    pb.update(ticker(16)) // 着地 → 継続 → settle 開始
+
+    // settle 1 回目: col0 宛 (先頭) は未配置、他 4 個は row9/row8 へ
+    // 配置される。その連鎖で最下段の 6+1 が消え、重力で col0 が
+    // 1 セル沈んで row0 が空く (ここで空いた場所へ、凍結が無ければ
+    // 2 回目のイテレーションが未配置の 1 を再配置してしまう)。
+    // 重力適用直後〜連鎖解決完了までの窓で凍結を差し込む。
+    const deadline = Date.now() + 5000
+    while (!(state.board[0][0] === null && state.board[1][0] === 6)) {
+      if (Date.now() > deadline) {
+        throw new Error('settle 内の連鎖 (消去・重力) に到達しなかった')
+      }
+      await wait(5)
+    }
+    // 凍結の前提: 1 回目の配置は済み、未配置分が 1 個残っている。
+    expect(state.board[9][2]).toBe(1)
+    expect(pb.getPendingGarbageIn()).toEqual([1])
+
+    pb.freezeForResult()
+    const frozen = snapshot(state)
+
+    await wait(1500)
+    for (let i = 0; i < 10; i++) pb.update(ticker(16))
+
+    // 凍結後に新たなお邪魔セルは 1 個も置かれず、盤面は凍結時点と
+    // 一致する (進行中だった連鎖ステップの完走分は凍結時点までに
+    // 反映済み)。未配置分は保留キューへ戻ったまま保持される。
+    expect(state.board[0][0]).toBeNull()
+    expect(pb.getState()).toEqual(frozen)
+    expect(pb.getPendingGarbageIn()).toEqual([1])
+    // 継続側の水面判定・次スポーンにも進まない。
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+    expect(state.fallingBlock).toBeNull()
+  })
+
   it('TC-150-18: 凍結されても自盤面の 777 達成は確定し、通知は 1 回だけ、お邪魔 settle / スポーンは続かない', async () => {
     const onTimeAttackComplete = vi.fn()
     const onGameOver = vi.fn()

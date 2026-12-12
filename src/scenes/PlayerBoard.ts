@@ -911,6 +911,11 @@ export class PlayerBoard extends Container {
       // できれば、次イテレーションで未配置分を再配置する。
       await this.runBoardChain(state)
       if (this.state !== state) break
+      // リザルト凍結 (Issue #150 レビュー M1): settle 内の連鎖の解決中に
+      // 凍結されたら、次イテレーションで未配置分を凍結盤面へ置かない。
+      // 残分は下の合流処理で保留キューへ戻り、シーケンス継続側
+      // (startChainSequence) の凍結チェックがシーケンスを終える。
+      if (this.frozenForResult) break
     }
     if (this.state === state) {
       // 未配置の対象分は新規到着分より受け取りが先なので、キューの
