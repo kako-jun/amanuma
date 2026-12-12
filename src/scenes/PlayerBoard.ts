@@ -91,6 +91,7 @@ import {
   SPAWN_ROW,
   WATER_ENTRY_ROW,
   enteredWater,
+  hasEnteredWater,
   spawnColumn,
   spawnNextBlock,
 } from '../game/spawn'
@@ -1771,15 +1772,33 @@ export class PlayerBoard extends Container {
   }
 
   /**
+   * 現在の落下ブロックが着水済みか (Issue #174)。
+   *
+   * 着水スプラッシュのラッチ (`enteredWaterBlock`) が対象ブロックを
+   * 指していれば着水済み。ラッチは復元時にリセットされるため、復元
+   * された水中ブロックについては位置からの述語 (`hasEnteredWater`)
+   * でも判定する (復元直後の水中ブロックでも fast-fall できる)。
+   */
+  private hasFallingEnteredWater(falling: FallingBlock): boolean {
+    return this.enteredWaterBlock === falling || hasEnteredWater(falling)
+  }
+
+  /**
    * ↓ ソフトドロップ (高速落下)。fast-fall ラッチを立てる (Issue #84)。
    *
-   * 空中フェーズ中 (Issue #71) はフェーズを即時終了して落下を開始する
-   * (既存の「高速落下」操作の意味を空中でも維持する解釈。新規操作の追加
-   * ではない)。即時応答として従来の一発ブーストも併用し、さらに
-   * fast-fall ラッチを立てる: ラッチ中は着地 (または次のスポーン) まで
-   * 毎 update の物理ステップ前に velocity が FAST_FALL_VELOCITY を
-   * 下回らないよう引き上げられる。一発ブーストだけでは水中抗力で
-   * 終端速度へすぐ減衰し体感が鈍かったための作り替え (Issue #84)。
+   * 即時応答として従来の一発ブーストも併用し、さらに fast-fall ラッチ
+   * を立てる: ラッチ中は着地 (または次のスポーン) まで毎 update の
+   * 物理ステップ前に velocity が FAST_FALL_VELOCITY を下回らないよう
+   * 引き上げられる。一発ブーストだけでは水中抗力で終端速度へすぐ
+   * 減衰し体感が鈍かったための作り替え (Issue #84)。
+   *
+   * Issue #174: 着水前 (空中フェーズ中と、水面より上の落下中) は完全な
+   * no-op とする。かつては空中フェーズを即時終了して落下を始めていた
+   * が、意図しない誤爆が多かったため廃止した。空中での押下は破棄され、
+   * ラッチも残らない (着水後に改めて押す必要がある)。着水の判定は
+   * `hasFallingEnteredWater` で行うため、復元された水中ブロックは
+   * 即座に fast-fall できる。ハードドロップ (↑) は従来通り空中でも
+   * 有効で、空中フェーズを終わらせるのはハードドロップだけである。
    *
    * キーボード ↓ もタッチの下スワイプ / 下タップも同じ tryDrop を通る
    * ため、入力経路によらず同じ体感になる。
@@ -1796,7 +1815,7 @@ export class PlayerBoard extends Container {
     if (this.isChaining) return
     const falling = state.fallingBlock
     if (falling === null) return
-    if (this.airPhaseRemainingMs > 0) this.airPhaseRemainingMs = 0
+    if (!this.hasFallingEnteredWater(falling)) return
     falling.velocity += DROP_BOOST_VELOCITY
     this.fastFallLatched = true
     this.fastFallLatchBlock = falling
@@ -1812,8 +1831,11 @@ export class PlayerBoard extends Container {
    * 初期化でも解除されるため、次ブロックへは漏れない。
    *
    * 即時ブーストは行わない (次の update で速度下限が即座に効くため、
-   * 体感の遅延は 1 フレーム以内)。空中フェーズは tryDrop と同様に
-   * 即時終了し、その場から高速落下を始める。
+   * 体感の遅延は 1 フレーム以内)。
+   *
+   * Issue #174: tryDrop と同じく、着水前は完全な no-op とする。空中で
+   * 押し始めて保持したまま着水しても加速は始まらない (押下そのものが
+   * 破棄されるため、着水後に押し直す必要がある)。
    */
   startFastFall(): void {
     const state = this.state
@@ -1823,7 +1845,7 @@ export class PlayerBoard extends Container {
     if (this.isChaining) return
     const falling = state.fallingBlock
     if (falling === null) return
-    if (this.airPhaseRemainingMs > 0) this.airPhaseRemainingMs = 0
+    if (!this.hasFallingEnteredWater(falling)) return
     this.fastFallHeld = true
     this.fastFallHeldBlock = falling
   }

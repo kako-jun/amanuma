@@ -19,6 +19,7 @@
 > Issue #148 でゲームモードを 3 種から 2 種 (タイムアタック / スコアアタック) に整理した: タイムアタックはお題のゲームそのものになり、旧「お題」モードと「777 成立でラン終了」は廃止した。詳細は下記「ゲームモード (Issue #108 / #148)」参照。
 > Issue #168 で棋譜 (対戦 1 回分の記録・共有・再生) を追加した: 純粋モジュール群 `src/kifu/` (形式 v1、YAML 正典) が記録・直列化・再シミュレーションを担い、記録は `PlayerBoard` の観測コールバック経由でゲーム挙動に影響せずに行う。お邪魔配置は純粋関数 `dropGarbageValues` (`src/game/garbage.ts`) へ抽出して実プレイと再生で共有し、再生画面は `ReplayScene` を `SceneManager` のシーンとして追加した。詳細は下記「棋譜 (Issue #168)」と形式仕様 `docs/kifu.md` 参照。
 > Issue #169 でシード付き決定的開始と問題 (詰め問題) を追加した: シード PRNG (`src/game/seededRng.ts`)、問題形式・目標評価・棋譜互換レコード (`src/types/Problem.ts` / `src/game/problem.ts`)、共有リンク (`src/game/problemUrl.ts`)、問題パネル (`src/lib/problemPanel.ts`)。詳細は下記「問題とシード付き開始 (Issue #169)」参照。
+> Issue #175 で問題ソルバー (`src/game/problemSolver.ts`) による解あり検証を追加した: 幅優先探索で実際に解いて模範解答を構成し、検証済み問題には問題形式の任意フィールド `verification` と問題パネルの「解あり検証済み」マーカーが付く。詳細は下記「解あり検証ソルバー (Issue #175)」参照。
 
 ## 技術スタック
 
@@ -81,6 +82,7 @@ src/
 │   ├── seededRng.ts        # シード付き PRNG (FNV-1a ハッシュ + mulberry32、整数演算のみ) (Issue #169)
 │   ├── problem.ts          # 問題の純粋ロジック (シード盤面生成・配布列・目標評価・検証/直列化・棋譜互換レコード) (Issue #169)
 │   ├── problemUrl.ts       # 問題リンク (共有 URL) の純粋ロジック (生成・パース) (Issue #169)
+│   ├── problemSolver.ts    # 問題ソルバー: 幅優先探索で解ありを構成的に検証し模範解答を返す (Issue #175)
 │   ├── gravityVisualTransfer.ts # 重力で沈む積みセルの描画補間引き継ぎマッチング (純粋関数、GRAVITY_VISUAL_TRANSFER_MAX_DROP_ROWS) (Issue #164)
 │   ├── sharedSequence.ts   # 対戦用の共有乱数列: シード付き PRNG + 消費者別カーソル (Issue #147)
 │   └── spawn.ts            # スポーン処理の一本化 + Next キュー進行 + 着水判定 enteredWater (Issue #68)
@@ -245,6 +247,19 @@ Issue #56 では起動時に復元候補があれば即座にシングルプレ�
 - **対戦の扱い**: 対戦問題では両盤面に同じ問題目標を設定し、先に目標を達成した側・失敗した側の結果を `VersusScene` の `onProblemEnd` 経由で受けて `lastProblemOutcome` に保持し、勝敗リザルトの詳細行に使う。お邪魔は `VersusScene.setGarbageEnabled` で切り替え、`transferGarbage` は OFF の間、相手の保留へ送る前に破棄する (消費自体は行う)。問題のお邪魔可否は純粋関数 `isGarbageEnabled` (シングルでは不問、対戦問題では `garbage ?? false`) が決める。通常開始では `clearProblemSession` が `setGarbageEnabled(true)` に戻すため、通常対戦は従来通り ON で不変。
 - **リザルト**: 問題の結果は手数が第一の指標で、`main.ts` が詳細テキスト `${movesUsed} 手 / SCORE: ${score}` を `ResultScene` の `detailText` として渡す (シングルは `onProblemEnd`、対戦は勝敗コールバックが `lastProblemOutcome` から組み立てる)。
 - **既知の制限**: `GameState.seed` は gameStateCodec の往復対象に含めない (codec の形式を変えないための意図的な選択)。そのため復元したランはシード表示なしで再開する。問題棋譜のエクスポート / 再生 UI は Issue #168 の範囲。
+
+#### 解あり検証ソルバー (Issue #175)
+
+問題が手数制限内に解けることを、実際に解いて構成的に示す仕組み。プレイヤー向けの意味は rules.md「解あり検証」参照。
+
+- **結果は 2 状態だけ (用語規律)**: `solveProblem` / `verifyProblem` (`src/game/problemSolver.ts`) は `'verified'` (模範解答の手列つき) か `'unverified'` を返す。「解なし」という結果は型にも形式にも存在しない — 探索の打ち切り (予算切れ) と本当の解なしは区別できないため、検証側は決して解なしを主張しない。
+- **シミュレーションの一本化**: 1 手の適用は棋譜リプレイ (`simulateKifu`、Issue #168) と実プレイが共有する純粋関数の列そのもの (着地計算 `findLandingRow` → ロック `lockFallingBlock` → ロック直後 settle `settleAfterLock` → 連鎖 `runChain`、待機時間はすべて 0) を使う。ソルバーは自分のコピー上でのみシミュレーションし、ライブの `GameState` を一切触らない。お邪魔はシングル問題の検証では発生しないため扱わない (対戦問題も P1 側の単独解決として検証する)。
+- **探索 (幅優先)**: 幅優先探索で最短の解を先に返す。1 手 = 配布列の次の 1 ピースを 1 回置くこと。配置候補は「スポーン姿勢から右回転 0〜3 回の姿勢 (重複は除く) × アンカー列」の落下配置のみで、着地行は `findLandingRow` が決める。**落下中の横移動で張り出しの下へ滑り込ませる配置は探索範囲に含めない** — その種の解しか持たない問題は unverified になるだけで、誤った検証済みには決してならない。ロックできない配置 (固定が全体 no-op) は候補から除外し、連鎖解決後にはみ出しセルが残る分岐は水面ルールで打ち切る (ただし目標達成の判定は実プレイと同じく水面ルールより先に行う)。
+- **枝刈り**: 盤面の正規直列化 (`encodeBoardRows`、棋譜側の codec を再利用) と深さをキーに訪問済み局面をメモ化する。同じ深さで同じ盤面に同等以上のスコアで到達済みなら再展開しない (同じ深さでは次に来るピースも残り手数も同一なので、その到達が他方を支配する)。深さが違えば次に来るピースが異なり未来が変わるため、深さをまたいだ支配は成立しない — キーには必ず深さを含める。
+- **予算 (名前付き定数、`problemSolver.ts`)**: `SOLVER_MAX_NODES = 20_000` (展開した配置シミュレーション数の上限)、`SOLVER_MAX_MS = 3_000` ms (経過時間の上限。計測は `SOLVER_TIME_CHECK_INTERVAL_NODES = 32` 展開ごとに行い、計測自体のオーバーヘッドを抑える。ただし 1 回の配置シミュレーションは原子的で中断できないため、時間予算はシミュレーションの間にのみ効き、単発のシミュレーション分だけ超過しうる)、`SOLVER_DEFAULT_MAX_MOVES = 10` (手数上限を持たない目標 `make777` / `clearTargets` の既定手数上限)。`scoreWithinMoves` では目標自身の `maxMoves` が常に優先される。実効手数上限は `min(手数上限, ノード上限)` で頭打ちになる (深さは展開数を超えられないため結論は変わらず、巨大な `maxMoves` でも配布列を事前に実体化しない。ピースは深さごとに遅延生成する)。いずれの予算を超えても結果は unverified。テスト・著者ツール向けに `SolverOptions` で上書きできるが、既定値が製品側の契約である。
+- **決定的ゲート**: シードが無く明示配布列が実効手数上限に満たない問題は、末尾の配布が `Math.random` 依存になり検証ラインがプレイヤーの受け取る列と一致しないため、探索せず unverified を返す。ソルバーは `Math.random` を一切消費しない (バックグラウンド検証がライブゲームの配布列をずらさないため。初期キューの生成が配布列を超えて引く場合も、構築専用コピーで決定的に保つ)。
+- **検証記録と棋譜**: `verifyProblem` は解が見つかれば、検証記録 `verification: { solvable: 'verified', solution }` を付けた問題定義のコピー (入力は mutate しない) と、模範解答を手列に持つ棋譜互換レコード (`makeProblemKifu`) を返す。`verification` は問題形式の任意フィールドで、検証・直列化 (`validateProblem` / `serializeProblem`) はこのフィールドも往復する。持たない従来形式の問題はそのまま読み込める (後方互換)。
+- **開始時検証とパネル表示 (`main.ts` / `problemPanel.ts`)**: 問題開始 (取り込み / シード / リンクの全経路) のたびに、`main.ts` が未検証の問題について `verifyProblem` をバックグラウンドで 1 回だけ起動する (fire-and-forget で、開始はブロックしない)。検証済みになったらセッションの問題定義を検証済みコピーへ差し替え、問題パネルがシード表示の隣に「解あり検証済み」マーカーを出す (検証済みのときだけ表示し、未検証では何も出さない)。
 
 ### ローテーション
 
@@ -422,7 +437,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 スポーンしたブロックは即座には落ちず、空中フェーズから始まる。
 
 - **長さ**: 単一定数 `AIR_PHASE_MS = 2000` (ms、`src/game/spawn.ts` に export)。空中フェーズ中は水中物理を適用せず、`fallingBlock.row` は `SPAWN_ROW` に留まる (描画側の sine 揺れは従来通り)。左右移動 (`tryMove`) は有効で、列を選び直し続けることができる。
-- **終了**: タイマー満了で落下フェーズへ遷移し、以後は現行通り `stepUnderwaterPhysics` → `enteredWater` で着水スプラッシュ → `findLandingRow` で着地。↓ (`tryDrop`) は空中フェーズを即時終了して落下を開始する (既存の高速落下操作の意味を空中でも維持する解釈)。Issue #84 で追加したハードドロップ (`tryHardDrop`) も空中フェーズを終了し、そのまま直接着地する。
+- **終了**: タイマー満了で落下フェーズへ遷移し、以後は現行通り `stepUnderwaterPhysics` → `enteredWater` で着水スプラッシュ → `findLandingRow` で着地。Issue #84 で追加したハードドロップ (`tryHardDrop`) は空中フェーズを終了し、そのまま直接着地する。↓ (`tryDrop`) は Issue #174 以降、着水前は無効なため空中フェーズを終了しない (かつては即時終了していたが、誤爆防止のため廃止)。
 - **フレーム単位の消費**: 満了したフレームは丸ごと空中フェーズとして消費される (そのフレームでは落下は始まらない) ため、実効ホバー時間は `AIR_PHASE_MS` + 最大 1 フレームになる (AIR-03 テストで固定済みの意味論)。
 - **タイマーの保持場所**: `PlayerBoard.airPhaseRemainingMs` (GameState には持たせない)。`update` は `status='playing'` かつ非連鎖時のみ物理・タイマーを進めるため、ポーズ中・連鎖中は自然に止まる。
 - **復元**: gameStateCodec の形式は変えない。復元・初期化 (`initWithState`) 時、fallingBlock が `row <= SPAWN_ROW` なら空中フェーズ (タイマーは全量 `AIR_PHASE_MS` にリセット = 安全側)、水中 (`row > SPAWN_ROW`) なら落下フェーズ (タイマー 0) として導出する。なお Issue #75 で `SPAWN_ROW` が -1 → -2 に変わったため、導出式は不変でも境界値の変化で分類が変わる: #75 以前のセーブで空中ホバー中だった `fallingBlock.row = -1` は、従来は空中フェーズとして復元されたが、新コードでは落下フェーズとして再開される (形式バージョンは据え置きで受理される)。
@@ -563,7 +578,8 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 Issue #84 で一発ブースト方式からラッチ式に作り替えた。
 
-- `tryDrop()` は即時応答として従来通り `falling.velocity` に `DROP_BOOST_VELOCITY` を加算し (空中フェーズ中はフェーズを即時終了)、あわせて fast-fall ラッチ (`fastFallLatched`) を立てる。
+- `tryDrop()` は即時応答として従来通り `falling.velocity` に `DROP_BOOST_VELOCITY` を加算し、あわせて fast-fall ラッチ (`fastFallLatched`) を立てる。
+- **着水前は無効 (Issue #174)**: ピースが着水するまで `tryDrop()` は完全な no-op で、ブーストもラッチも残らない (空中での押下は破棄され、着水後に持ち越されない)。判定は `PlayerBoard.hasFallingEnteredWater` (着水スプラッシュのラッチ `enteredWaterBlock` が対象ピースを指すか、純粋関数 `hasEnteredWater` (`src/game/spawn.ts`、最下セルが `WATER_ENTRY_ROW` 以上) のどちらか)。位置述語を併用するため、復元された水中ブロック (スプラッシュのエッジを踏んでいない) でも即座に fast-fall できる。長押し側 (`startFastFall`) も同じゲートを通るため、全入力経路 (キーボード ↓ / タッチの下スワイプ・下タップ・下ゾーン長押し、対戦の両プレイヤー) で規則が揃う。
 - ラッチ中は毎 `update` の物理ステップ前に `velocity` が `FAST_FALL_VELOCITY = 12.0` rows/s (`src/input/constants.ts`、水中物理の `MAX_VELOCITY` と同値) を下回らないよう引き上げる。物理ステップ自体 (着水クッションの `ENTRY_DRAG` を含む) には手を入れないため、着水クッション (PR #86) はそのまま効く。
 - ラッチの解除は着地パス (`update` の着地 / `tryHardDrop`)、スポーン継続、`initWithState` に限定して管理する (解除漏れがあると次のブロックが勝手に高速落下するため)。Issue #105 以降は対象ブロック参照の照合 (次節) と `destroy` でも解除される。
 - 実測 (空盤面 5×10、スポーン→着地、16ms ステップ模擬): 旧方式の `tryDrop` 1 回で落下時間 1424ms だったものが、ラッチ併用で 944ms (約 34% 短縮)。
@@ -575,7 +591,7 @@ Issue #84 で一発ブースト方式からラッチ式に作り替えた。
 
 - `TouchManager` は pointerdown から `dropHoldDelayMs` (既定 100ms) の間、開始位置からスワイプ閾値以上動かずに押され続けた場合に、開始位置をタップ分類して 'drop' ゾーンなら `dropStart` を発火する。ポインタ終了 (pointerup / pointercancel / window blur / detach) で `dropEnd` を発火する。provider は pointerdown では呼ばず (既存の評価回数仕様を維持)、長押し判定のタイマー満了時にだけ追加で評価する。
 - `dropStart` が発火したジェスチャでは、pointerup のタップ分類が 'drop' でも再発火しない (長押し区間にラッチを重ねない)。下スワイプの 'drop' は従来通り発火する。上ゾーンの長押しでは何も発火せず、ハードドロップは pointerup の 1 回だけ。
-- `PlayerBoard.startFastFall` は開始時点の落下ブロックに束縛された長押し状態 (`fastFallHeld` / `fastFallHeldBlock`) を立て、`endFastFall` で解除する。着地・スポーン・初期化でも解除される。
+- `PlayerBoard.startFastFall` は開始時点の落下ブロックに束縛された長押し状態 (`fastFallHeld` / `fastFallHeldBlock`) を立て、`endFastFall` で解除する。着地・スポーン・初期化でも解除される。Issue #174 以降は `tryDrop` と同じ着水ゲートを通るため、空中で押し始めた長押しは保持状態自体が立たず、着水を跨いで押し続けても加速しない (着水後に押し直す必要がある)。
 - `endFastFall` の速度の戻し方は区間で異なる: 水中では速度に触らず、水中物理の粘性抵抗が終端速度へ自然に減衰させる。空中 (対象ブロックがまだ落下中で `row < WATER_ENTRY_ROW`) には抵抗が無く自然減衰しないため、スポーン位置から静止で自由落下した場合のその row での速度 (`src/physics/UnderwaterPhysics.ts` の純粋関数 `freeFallVelocityAtRow`) へ明示的にクランプして通常速度へ戻す。
 - シーン切替時の teardown は `TouchManager.detach` を経由しない (本番の `main.ts` は共有 Manager を付けたまま、`attachInputs` の戻り値の unsubscribe だけを呼ぶ) ため、`GameScene` / `VersusScene` の unsubscribe 自身が `endFastFall` を 1 回だけ呼んで長押しを終わらせる (繰り返し呼び出しは安全。対戦は P1 を無条件に、P2 は長押し中だったときだけ終わらせる)。
 - ラッチ (`fastFallLatched`) も Issue #105 で対象ブロックの参照 (`fastFallLatchBlock`) と対で記録するようになり、`update` は参照が一致するブロックにだけ速度下限を適用する。別ブロックの参照が残っていたら持ち越しとして解除するため、解除経路の取りこぼしがあっても次のブロックへは漏れない。長押し側も同様で、対象参照が現在のブロックと食い違っていたら `update` の判定時点で長押し状態自体を解除する。
