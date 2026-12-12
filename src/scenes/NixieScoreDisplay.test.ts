@@ -990,8 +990,13 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     expect(timeSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('NXD-34: notifyGain の直後 (update を挟まない) の差分 alpha はフェード × 明滅の合成値に一致する (artwork / fallback 両方)', () => {
+  it('NXD-34: notifyGain の直後 (update を挟まない) の差分 alpha はプラトー alpha を引きずらずフェード 0 の合成値に戻る (artwork / fallback 両方)', () => {
     const clamp01 = (v: number): number => Math.min(1, Math.max(0, v))
+    // このテストが固定する範囲: 通知直後の差分 alpha が前フレームの
+    // プラトー alpha を引きずらず、フェード 0 の合成値に戻ること。
+    // 両区間とも新規差分は age 0 でフェードが 0 のため、明滅の値その
+    // ものは結果に効かず、このテスト単独では notify 経路での明滅の
+    // 再評価の欠落は検出できない。その固定は NXD-35 が担う。
     // artwork: 蓄積時計を prior update で既知の値 (1000ms) へ進めてから
     // notifyGain し、update を挟まずにスプライト alpha を見る。
     // 新規差分は shownAtMs = 1000 で age 0 のためフェードは 0 で、
