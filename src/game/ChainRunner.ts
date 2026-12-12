@@ -138,9 +138,10 @@ export interface SettleAfterLockOptions {
  * したがって `PlayerBoard.runBoardChain` が本関数を `runChain` の直前に
  * 実行することで、「判定は常に (ロックしたセルについては) 接地した
  * 盤面だけを見る」という不変条件が全ての実運用経路で成立する。
- * タイムアタックの 777 判定 (`mode.ts` の `is777Clear`) は `runChain` の
- * `onClear` が渡す消去位置を読むだけなので、settle 後の接地盤面に対する
- * 結果がそのまま渡り、意味は従来通り保たれる。
+ * タイムアタックのクリア判定 (Issue #148) は、settle 後の接地盤面に
+ * 対して `runChain` が連鎖を実行した後、`PlayerBoard` が
+ * `isTimeAttackCleared` で盤面に残る 7 の有無を見て行う。777 の消去は
+ * 通常の消去として扱われ、それ自体ではクリアにならない。
  */
 export async function settleAfterLock(
   state: GameState,
