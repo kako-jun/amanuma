@@ -323,6 +323,16 @@ export class PlayerBoard extends Container {
    */
   private settleRemaining: BlockValue[] = []
   /**
+   * リザルト表示中の凍結 (Issue #150)。対戦で勝敗が確定したとき、
+   * VersusScene が両盤面へ立てるランタイムフラグ (GameState には
+   * 持たせない)。勝者側の盤面は status が 'playing' のまま終端しない
+   * ため、status だけでは落下が止まらない。凍結中は update が描画のみ
+   * (終端 status と同じ経路) になり、入力 API も全て無効になる。
+   * `initWithState` で解除される。
+   */
+  private frozenForResult: boolean = false
+
+  /**
    * 音マネージャ (Issue #22)。任意注入。null の場合は音呼出を完全にスキップする。
    * テストや音不要のモードで PlayerBoard を使うために optional にしている。
    */
@@ -380,6 +390,7 @@ export class PlayerBoard extends Container {
   /** 任意の GameState で (再) 初期化する。 */
   initWithState(state: GameState): void {
     this.state = state
+    this.frozenForResult = false
     this.isChaining = false
     // 連鎖シーケンスの所有権も手放す (Issue #87 レビュー S2)。旧 state の
     // 連鎖継続が残っていても、その ID は二度と所有者にならない。
@@ -773,19 +784,24 @@ export class PlayerBoard extends Container {
     // 止まる)。加算規則は純粋関数 advanceElapsedMs に委ね、ここは
     // フレームの delta を渡すだけ。全モードで記録するが、結果として
     // 使うのはタイムアタックのみ。
-    if (state !== null && state.status === 'playing') {
+    if (state !== null && state.status === 'playing' && !this.frozenForResult) {
       state.elapsedMs = advanceElapsedMs(state.elapsedMs ?? 0, ticker.deltaMS)
     }
     // 環境泡 (Issue #82 第2期) はプレイ中だけ新規発生させる。
     // ポーズ・終了後は既存の泡の上昇・消滅だけが続く。
-    this.boardEffects?.setAmbientActive(state?.status === 'playing')
+    this.boardEffects?.setAmbientActive(
+      state?.status === 'playing' && !this.frozenForResult
+    )
     if (state === null) {
       this.renderer?.update()
       this.boardEffects?.update(ticker.deltaMS)
       return
     }
 
-    if (state.status !== 'playing') {
+    // リザルト表示中の凍結 (Issue #150) は終端 status と同じ描画のみ経路。
+    // 対戦の勝者盤面は status が 'playing' のままなので、この分岐が無いと
+    // リザルトの裏で落下・連鎖・スポーンが進み続けてしまう。
+    if (state.status !== 'playing' || this.frozenForResult) {
       this.renderer?.update()
       this.boardEffects?.update(ticker.deltaMS)
       return
@@ -986,11 +1002,21 @@ export class PlayerBoard extends Container {
       // GRAVITY_STEP_DELAY_MS)。
       await settleAfterLock(state, settleCells, {
         gravityStepDelayMs: this.chainStepDelayMs,
+        // リザルト凍結 (Issue #150) が settle の待機中に立ったら、それ以上
+        // セルを落とさない。凍結盤面は update が描画のみ経路になるのと
+        // 同じく、決着時点の盤面を保つのが意図であり、落下途中のセルが
+        // 凍結後に動き続けるのはその意図に反する。
+        shouldStop: () => this.frozenForResult,
       })
       // settle 中に state が差し替わっても、旧 state に対する連鎖は
       // 従来通り旧 state の上で完走させる (QA83-33 の契約)。新 state への
       // 副作用の漏れは onClear の同一性ガードと startChainSequence の
       // 継続側チェックが既に抑止しているため、ここで打ち切らない。
+      // ただしリザルト凍結で settle が打ち切られた場合は例外: 接地し切って
+      // いない盤面で消去判定を始めると Issue #143 の不変条件 (判定は接地
+      // した盤面だけを見る) が崩れるため、連鎖自体を開始しない。継続側
+      // (startChainSequence) の凍結チェックがシーケンスを終了させる。
+      if (this.frozenForResult) return
     }
     return runChain(state, {
       // テスト用 DI (未指定なら runChain 側のデフォルト CHAIN_STEP_DELAY_MS)。
@@ -1078,6 +1104,11 @@ export class PlayerBoard extends Container {
       // できれば、次イテレーションで未配置分を再配置する。
       await this.runBoardChain(state)
       if (this.state !== state) break
+      // リザルト凍結 (Issue #150 レビュー M1): settle 内の連鎖の解決中に
+      // 凍結されたら、次イテレーションで未配置分を凍結盤面へ置かない。
+      // 残分は下の合流処理で保留キューへ戻り、シーケンス継続側
+      // (startChainSequence) の凍結チェックがシーケンスを終える。
+      if (this.frozenForResult) break
     }
     if (this.state === state) {
       // 未配置の対象分は新規到着分より受け取りが先なので、キューの
@@ -1285,6 +1316,20 @@ export class PlayerBoard extends Container {
           return
         }
 
+        // リザルト表示中の凍結 (Issue #150): 対戦で相手側の決着により
+        // 凍結された盤面は、進行中だった連鎖の継続で settle・水面判定・
+        // 次スポーンへ進まない (最終盤面は決着時点のまま保つ)。ただし
+        // 自盤面のクリア確定 (上の finishTimeAttackIfCleared) は
+        // 凍結より優先する: 同時達成でも自盤面の status は 'cleared' に
+        // 確定し、勝敗通知だけが VersusScene の先着で抑止される
+        // (TD108-VS-05)。決着を起こした側自身の継続は、コールバック
+        // 発火 (= 凍結) より前に終端分岐へ入るため、ここの検査には
+        // 掛からない。
+        if (this.frozenForResult) {
+          this.endChainSequence(seq)
+          return
+        }
+
         // ターン境界 (Issue #83): 現在のブロックの連鎖解決後・次スポーン前に、
         // 保留お邪魔を盤面へ落下させ、その連鎖まで解決する。保留中のお邪魔は
         // ここに来るまで盤面セルではないため、着地・連鎖・水面の各判定には
@@ -1292,6 +1337,11 @@ export class PlayerBoard extends Container {
         const unplaced = await this.settlePendingGarbage(state)
         if (this.state !== state) {
           this.discardMoveScore(seq)
+          this.endChainSequence(seq)
+          return
+        }
+        // settle 中に対戦の決着で凍結された場合も同様に打ち切る (Issue #150)。
+        if (this.frozenForResult) {
           this.endChainSequence(seq)
           return
         }
@@ -1374,6 +1424,7 @@ export class PlayerBoard extends Container {
   tryMove(deltaCol: number): void {
     const state = this.state
     if (state === null) return
+    if (this.frozenForResult) return
     if (state.status !== 'playing') return
     if (this.isChaining) return
     const falling = state.fallingBlock
@@ -1407,6 +1458,7 @@ export class PlayerBoard extends Container {
   tryDrop(): void {
     const state = this.state
     if (state === null) return
+    if (this.frozenForResult) return
     if (state.status !== 'playing') return
     if (this.isChaining) return
     const falling = state.fallingBlock
@@ -1433,6 +1485,7 @@ export class PlayerBoard extends Container {
   startFastFall(): void {
     const state = this.state
     if (state === null) return
+    if (this.frozenForResult) return
     if (state.status !== 'playing') return
     if (this.isChaining) return
     const falling = state.fallingBlock
@@ -1446,7 +1499,10 @@ export class PlayerBoard extends Container {
    * 長押しソフトドロップの終了 (Issue #105)。
    *
    * ポインタを離した/キャンセルされた時点で呼ばれる。どの状態から
-   * 呼ばれても安全な no-op になりうるよう、ガードは設けない。
+   * 呼ばれても安全な no-op になりうるよう、ガードは設けない
+   * (凍結中だけは例外: `freezeForResult` が fast-fall 状態を解除済み
+   * なので、早期 return でも解除漏れにはならず、落下ブロックの
+   * velocity を凍結後に触らないことを構造的に保証する)。
    *
    * 速度の戻し方は区間で異なる:
    * - 水中: 速度そのものは触らない。水中物理の粘性抵抗が終端速度へ
@@ -1459,6 +1515,7 @@ export class PlayerBoard extends Container {
    *   クランプして通常速度へ戻す。
    */
   endFastFall(): void {
+    if (this.frozenForResult) return
     const falling = this.state?.fallingBlock ?? null
     if (
       this.fastFallHeld &&
@@ -1565,6 +1622,7 @@ export class PlayerBoard extends Container {
   tryHardDrop(): void {
     const state = this.state
     if (state === null) return
+    if (this.frozenForResult) return
     if (state.status !== 'playing') return
     if (this.isChaining) return
     const falling = state.fallingBlock
@@ -1653,6 +1711,7 @@ export class PlayerBoard extends Container {
   tryRotate(direction: RotateDirection): void {
     const state = this.state
     if (state === null) return
+    if (this.frozenForResult) return
     if (state.status !== 'playing') return
     if (this.isChaining) return
     if (state.fallingBlock === null) return
@@ -1680,10 +1739,27 @@ export class PlayerBoard extends Container {
     }
   }
 
+  /**
+   * リザルト表示用に盤面を凍結する (Issue #150)。
+   *
+   * 対戦の勝敗確定時に VersusScene が両盤面へ呼ぶ。status は書き換え
+   * ない (勝者の 'playing' を終端扱いにすると結果表示や経過時間の
+   * 意味が変わるため、凍結はランタイムフラグで表す)。fast-fall 状態は
+   * その場で解除し、以後 update は描画のみ、入力 API は全て no-op に
+   * なる。お邪魔の授受 (`garbageReceived` / `consumePendingGarbage`) と
+   * `endFastFall` も同じく凍結中はゲーム状態を変えない。解除は
+   * `initWithState` (リスタート / 新規開始) でのみ行う。
+   */
+  freezeForResult(): void {
+    this.frozenForResult = true
+    this.clearFastFall()
+  }
+
   /** P: playing ↔ paused 切替。終端状態 (gameover 等) では無視。 */
   togglePause(): void {
     const state = this.state
     if (state === null) return
+    if (this.frozenForResult) return
     if (state.status === 'playing') state.status = 'paused'
     else if (state.status === 'paused') state.status = 'playing'
   }
@@ -1702,6 +1778,13 @@ export class PlayerBoard extends Container {
    * 手の分をまとめて相手の `garbageReceived(n)` へ流し込む。
    */
   consumePendingGarbage(): number {
+    // リザルト表示中の凍結 (Issue #150): 凍結した盤面の保留量は
+    // 排出 (クリア) しない。戻り値は 0 にする — 唯一の呼び出し側
+    // (`VersusScene.transferGarbage`) は戻り値を「今すぐ相手へ流す量」
+    // として使うため、実量を返すと凍結後も転送が試みられてしまう。
+    // 0 なら転送自体が起きず、保留量も凍結時点のまま保持される
+    // (解除は initWithState のリセットのみ)。
+    if (this.frozenForResult) return 0
     const n = this.pendingGarbageOut
     this.pendingGarbageOut = 0
     return n
@@ -1723,7 +1806,9 @@ export class PlayerBoard extends Container {
    *   値 (1..6) は受け取り時に `this.rng` で確定して保持し、保留表示と
    *   実際の落下で同じ値を使う。お邪魔は 7 にはならない。
    * - 受け取り条件は「state があり、status が終端 (gameover / cleared) で
-   *   ないこと」のみ。連鎖中・ポーズ中でも破棄せずキューに入れる。
+   *   なく、リザルト凍結中でないこと」のみ。連鎖中・ポーズ中でも破棄せず
+   *   キューに入れる。凍結中 (Issue #150) は勝者側の status が 'playing'
+   *   のままなので、終端条件だけでは決着後の最終盤面が変わってしまう。
    * - 保留中のお邪魔は盤面セルではないため、着地計算・連鎖判定・水面判定
    *   には一切関与しない。盤面へ落ちるのは自分のターンの境界
    *   (連鎖解決後・次スポーン前) のみで、その確定盤面でのみ水面判定する。
@@ -1731,6 +1816,11 @@ export class PlayerBoard extends Container {
   garbageReceived(count: number): void {
     const state = this.state
     if (state === null) return
+    // リザルト表示中の凍結 (Issue #150): 勝者側は status が 'playing'
+    // のまま凍結されるため、終端チェックだけでは決着後の到着分が
+    // 保留キューへ積まれ、保留表示まで変わってしまう。凍結中は
+    // 他の入力 API と同様に完全な no-op にする。
+    if (this.frozenForResult) return
     if (state.status === 'gameover' || state.status === 'cleared') return
     if (count <= 0) return
 
