@@ -126,6 +126,19 @@ describe('problemPanel 配置の静的ガード (Issue #209)', () => {
     expect(block).toContain('text-align: right')
   })
 
+  it('P209-CSS-01b [S]: .problem-panel--game は幅 100px に抑え、ボタンとシード表示がはみ出さない', () => {
+    expect(cssBlock('.problem-panel--game')).toContain('max-width: 100px')
+    const button = cssBlock('.problem-panel--game .problem-panel__button')
+    expect(button).toContain('font-size: 12px')
+    expect(button).toContain('padding: 4px 6px')
+    expect(button).toContain('white-space: nowrap')
+    const seed = cssBlock('.problem-panel--game .problem-panel__seed')
+    expect(seed).toContain('max-width: 100px')
+    expect(seed).toContain('white-space: nowrap')
+    expect(seed).toContain('overflow: hidden')
+    expect(seed).toContain('text-overflow: ellipsis')
+  })
+
   it('P209-CSS-02 [S]: ベースの .problem-panel は従来通り左上固定で、右下アンカーを持たない', () => {
     const block = cssBlock('.problem-panel')
     expect(block).toContain('position: fixed')
@@ -150,5 +163,20 @@ describe('problemPanel 配置の静的ガード (Issue #209)', () => {
     ).toContain('align-items: flex-end')
     // (d) 表示/非表示は hidden 属性側の仕組みに任せ、ここでは触らない。
     expect(block).not.toContain('display:')
+  })
+
+  it('P209-CSS-04 [S]: .problem-panel[hidden] ルールが display: none で hidden 属性を効かせる', () => {
+    const start = css.indexOf('.problem-panel[hidden]')
+    expect(
+      start,
+      'selector not found: .problem-panel[hidden]'
+    ).toBeGreaterThanOrEqual(0)
+    const open = css.indexOf('{', start)
+    const close = css.indexOf('}', open)
+    expect(open).toBeGreaterThan(start)
+    expect(close).toBeGreaterThan(open)
+    // セレクタ群にはセクション側の [hidden] も含まれる。
+    expect(css.slice(start, open)).toContain('.problem-panel__section[hidden]')
+    expect(css.slice(open, close + 1)).toContain('display: none')
   })
 })
