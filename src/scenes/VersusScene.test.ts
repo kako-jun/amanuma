@@ -343,15 +343,9 @@ describe('VersusScene の配置と Next パネル (Issue #68)', () => {
     const draws = [0.1, 0.95]
     let drawIndex = 0
     expect(spawnNextBlock(p1State, () => draws[drawIndex++] ?? 0)).toBe(true)
-    expect(p1State.nextBlocks).toEqual([
-      singleCellPiece(2),
-      singleCellPiece(6),
-    ])
+    expect(p1State.nextBlocks).toEqual([singleCellPiece(2), singleCellPiece(6)])
 
-    expect(p2State.nextBlocks).toEqual([
-      singleCellPiece(3),
-      singleCellPiece(4),
-    ])
+    expect(p2State.nextBlocks).toEqual([singleCellPiece(3), singleCellPiece(4)])
     expect(p2State.fallingBlock).toBeNull()
     expect(panelOf(scene.p2).shown).toEqual([
       singleCellPiece(3),
@@ -2239,6 +2233,161 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
 })
 
 /**
+ * 対戦でのピース崩壊 (Issue #143)。
+ *
+ * ロック → settle → 判定の順序は PlayerBoard 経由で両盤面に共通する。
+ * ここでは VersusScene の update 経由で、架かりピースの最終盤面が
+ * 単独プレイと一致すること、消去が無ければお邪魔が送られないこと、
+ * settle が作った消去のお邪魔がその消去ステップで相手へ届くことを
+ * 固定する。
+ */
+describe('VersusScene のピース崩壊 (Issue #143)', () => {
+  let scene: VersusScene | null = null
+
+  afterEach(() => {
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  it('VS143-01 (観点 6a): 架かりドミノの settle は対戦でも単独プレイと同一の最終盤面・スコアになり、P2 は無傷', async () => {
+    // 単独プレイの参照結果 (DS143-04 と同じ局面: 4 が落ちて 4+3=7)。
+    const refState = freshState()
+    for (let r = 6; r < 10; r++) refState.board[r][2] = 6
+    refState.board[9][4] = 3
+    refState.fallingBlock = {
+      value: 6,
+      col: 2,
+      row: 5.5,
+      velocity: 5,
+      cells: [
+        { value: 6, dCol: 0, dRow: 0 },
+        { value: 4, dCol: 1, dRow: 0 },
+      ],
+    }
+    const ref = new PlayerBoard({}, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    ref.initWithState(refState)
+    ref.update(ticker(16))
+    await waitForCondition(() => refState.fallingBlock !== null)
+    ref.destroy()
+
+    // 対戦: 同一局面を P1 に置き、VersusScene.update 経由で進める。
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1State = freshState()
+    for (let r = 6; r < 10; r++) p1State.board[r][2] = 6
+    p1State.board[9][4] = 3
+    p1State.fallingBlock = {
+      value: 6,
+      col: 2,
+      row: 5.5,
+      velocity: 5,
+      cells: [
+        { value: 6, dCol: 0, dRow: 0 },
+        { value: 4, dCol: 1, dRow: 0 },
+      ],
+    }
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+
+    scene.update(ticker(16))
+    await waitForCondition(() => p1State.fallingBlock !== null)
+
+    expect(p1State.board).toEqual(refState.board)
+    expect(p1State.score).toBe(refState.score)
+    expect(p1State.score).toBe(70)
+    expect(p1State.chainCount).toBe(1)
+    // P2 は無傷。消去数 2 では floor(2/3) = 0 でお邪魔も届かない。
+    expect(p2State.board.flat().every(c => c === null)).toBe(true)
+    expect(p2State.score).toBe(0)
+    expect(p2State.status).toBe('playing')
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
+  })
+
+  it('VS143-02 (観点 6a): 消去のない架かりピースでは P2 へお邪魔が送られず、P2 盤面は空のまま', async () => {
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1State = freshState()
+    for (let r = 5; r < 10; r++) p1State.board[r][2] = 6
+    p1State.board[9][3] = 6
+    // 横ドミノ (3, 4): 3 は (4,2) に接地し、4 は (8,3) へ落ちる。消去なし。
+    p1State.fallingBlock = {
+      value: 3,
+      col: 2,
+      row: 4.9,
+      velocity: 5,
+      cells: [
+        { value: 3, dCol: 0, dRow: 0 },
+        { value: 4, dCol: 1, dRow: 0 },
+      ],
+    }
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+
+    scene.update(ticker(16))
+    await waitForCondition(() => p1State.fallingBlock !== null)
+
+    expect(p1State.board[4][2]).toBe(3)
+    expect(p1State.board[8][3]).toBe(4)
+    expect(p1State.score).toBe(0)
+    expect(p1State.chainCount).toBe(0)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
+    expect(p2State.board.flat().every(c => c === null)).toBe(true)
+    expect(p2State.status).toBe('playing')
+  })
+
+  it('VS143-03 (観点 6b): settle が作った消去のお邪魔は、その消去ステップで floor(消去数/3) が相手へ届く', async () => {
+    scene = new VersusScene({}, null, { chainStepDelayMs: 100 })
+    const p1State = freshState()
+    for (let r = 5; r < 10; r++) p1State.board[r][2] = 6
+    p1State.board[8][3] = 7
+    p1State.board[9][3] = 7
+    // 横ドミノ (7, 7): (4,2) の 7 は接地し、(4,3) の 7 は浮いて
+    // ロックされ、settle で (7,3) へ落ちて col3 の縦 7,7,7 を作る。
+    // 消去数 3 → floor(3/3) = 1 個がそのステップで届く。
+    p1State.fallingBlock = {
+      value: 7,
+      col: 2,
+      row: 4.9,
+      velocity: 5,
+      cells: [
+        { value: 7, dCol: 0, dRow: 0 },
+        { value: 7, dCol: 1, dRow: 0 },
+      ],
+    }
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+
+    scene.p1.update(ticker(16)) // P1 着地 → settle → 連鎖開始。
+    // settle (落下距離 3 × 100ms) の途中では消去がまだ起きていない
+    // ため、お邪魔は届いていない (公称完了は約 400ms 先)。
+    await wait(150)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
+    expect(p1State.fallingBlock).toBeNull() // シーケンス継続中。
+
+    // 消去ステップの onChain で 1 個届く。
+    await waitForCondition(() => scene!.p2.getPendingGarbageIn().length === 1)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(1)
+    // P2 の盤面へはまだ落ちていない (P2 のターン境界は来ていない)。
+    expect(p2State.board.flat().every(c => c === null)).toBe(true)
+
+    await waitForCondition(() => p1State.fallingBlock !== null)
+    expect(p1State.score).toBe(80) // 3 セル消去 ×10 + 1 連鎖 ×50。
+    expect(p1State.chainCount).toBe(1)
+    // 送信側 pending は排出済みで滞留しない。
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+  })
+})
+
+/**
  * VersusScene の回転配線追加ケース (Issue #142)。
  *
  * VS-R1b の鏡像 (CCW ひねり) と、2 本指ドラッグ (Issue #142) が実
@@ -2475,7 +2624,12 @@ describe('VersusScene の領域分割配線 (Issue #142)', () => {
   }
 
   /** (cx, cy) 中心・半径 100 の弧上で pointer を deg まで小刻みに回す。 */
-  function twistTo(pointerId: number, cx: number, cy: number, degs: number[]): void {
+  function twistTo(
+    pointerId: number,
+    cx: number,
+    cy: number,
+    degs: number[]
+  ): void {
     for (const deg of degs) {
       const rad = (deg * Math.PI) / 180
       firePointer(

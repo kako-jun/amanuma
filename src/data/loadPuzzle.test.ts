@@ -44,7 +44,8 @@ describe('buildGameStateFromPuzzle の Next キュー (Issue #68)', () => {
   it('I1: nextBlocks が 2 要素あればそのままキューになる', () => {
     const result = buildGameStateFromPuzzle(makePuzzle({ nextBlocks: [3, 5] }))
     expect(result.ok).toBe(true)
-    if (result.ok) expect(result.state.nextBlocks).toEqual([
+    if (result.ok)
+      expect(result.state.nextBlocks).toEqual([
         singleCellPiece(3),
         singleCellPiece(5),
       ])
@@ -53,7 +54,8 @@ describe('buildGameStateFromPuzzle の Next キュー (Issue #68)', () => {
   it('I2: nextBlocks が 1 要素だけなら 2 番目は 1 にフォールバックする', () => {
     const result = buildGameStateFromPuzzle(makePuzzle({ nextBlocks: [4] }))
     expect(result.ok).toBe(true)
-    if (result.ok) expect(result.state.nextBlocks).toEqual([
+    if (result.ok)
+      expect(result.state.nextBlocks).toEqual([
         singleCellPiece(4),
         singleCellPiece(1),
       ])
@@ -62,7 +64,8 @@ describe('buildGameStateFromPuzzle の Next キュー (Issue #68)', () => {
   it('I3: nextBlocks 省略時は [1, 1] になる', () => {
     const result = buildGameStateFromPuzzle(makePuzzle())
     expect(result.ok).toBe(true)
-    if (result.ok) expect(result.state.nextBlocks).toEqual([
+    if (result.ok)
+      expect(result.state.nextBlocks).toEqual([
         singleCellPiece(1),
         singleCellPiece(1),
       ])
@@ -73,7 +76,8 @@ describe('buildGameStateFromPuzzle の Next キュー (Issue #68)', () => {
       makePuzzle({ nextBlocks: [2, 6, 7] })
     )
     expect(result.ok).toBe(true)
-    if (result.ok) expect(result.state.nextBlocks).toEqual([
+    if (result.ok)
+      expect(result.state.nextBlocks).toEqual([
         singleCellPiece(2),
         singleCellPiece(6),
       ])
@@ -113,10 +117,7 @@ describe('buildGameStateFromPuzzle の state 独立性 (Issue #87)', () => {
     a.state.board[9][0] = 7
     a.state.nextBlocks[0] = singleCellPiece(7)
     expect(b.state.board[9][0]).toBe(1)
-    expect(b.state.nextBlocks).toEqual([
-      singleCellPiece(3),
-      singleCellPiece(5),
-    ])
+    expect(b.state.nextBlocks).toEqual([singleCellPiece(3), singleCellPiece(5)])
   })
 })
 
@@ -759,10 +760,7 @@ describe('分類の後方互換と検証の厳密さ (Issue #53)', () => {
     a.state.board[9][0] = 7
     a.state.nextBlocks[0] = singleCellPiece(7)
     expect(b.state.board[9][0]).toBe(1)
-    expect(b.state.nextBlocks).toEqual([
-      singleCellPiece(3),
-      singleCellPiece(5),
-    ])
+    expect(b.state.nextBlocks).toEqual([singleCellPiece(3), singleCellPiece(5)])
 
     const shortRow = buildGameStateFromPuzzle(
       makePuzzle({

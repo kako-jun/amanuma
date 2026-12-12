@@ -561,6 +561,16 @@ async function bootstrap(): Promise<void> {
     activeSceneKey = key
     // 戻るボタン (Issue #134) はゲーム画面でのみ表示する。
     backButton.visible = key === 'single' || key === 'versus'
+    // ゲーム盤面コンテナ (Issue #146) は対応するゲーム画面でのみ表示する。
+    // シングル盤面は world に直接載るため、未初期化の間は world 原点に
+    // 残り、タイトル画面のカメラに表示器 (盤面の子の NixieScoreDisplay)
+    // だけが入り込んで見えていた。表示器だけを隠す対症はせず、盤面
+    // コンテナ自体の可視をここで一括制御する (対戦も同じ: 表示器 3 つと
+    // 両盤面は VersusScene コンテナの子なので、コンテナで一括制御できる)。
+    // 配置 (placeSingleBoard 等) は visible を触らないため、リサイズや
+    // 再配置で隠れた盤面が非ゲーム画面に蘇ることはない。
+    gameScene.board.visible = key === 'single'
+    versusScene.visible = key === 'versus'
     // フッター (カウンタ / バージョン) はタイトル画面だけに表示する
     // (Issue #132)。全てのシーン遷移がここを通るので、表示切替も
     // ここに集約する (起動時の 'title' 呼び出しで初期状態も決まる)。
@@ -617,10 +627,7 @@ async function bootstrap(): Promise<void> {
             x < canvasCssWidthPx / 2 ? 'p1' : 'p2'
         )
         const versusTapProvider =
-          (
-            board: typeof versusScene.p1,
-            boardX: 'p1BoardX' | 'p2BoardX'
-          ) =>
+          (board: typeof versusScene.p1, boardX: 'p1BoardX' | 'p2BoardX') =>
           (canvasCssWidthPx: number, canvasCssHeightPx: number) => {
             const falling = board.getState()?.fallingBlock ?? null
             if (falling === null) return null

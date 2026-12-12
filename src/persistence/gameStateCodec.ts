@@ -252,10 +252,7 @@ export function deserializeGameState(input: string): GameState | null {
   // v2 (旧形式) は検証・移行して受理する (Issue #110)。
   if (raw === null || typeof raw !== 'object') return null
   const env = raw as Record<string, unknown>
-  if (
-    env.v !== GAME_STATE_FORMAT_VERSION &&
-    env.v !== LEGACY_FORMAT_VERSION
-  ) {
+  if (env.v !== GAME_STATE_FORMAT_VERSION && env.v !== LEGACY_FORMAT_VERSION) {
     return null
   }
   if (env.state === null || typeof env.state !== 'object') return null
@@ -363,8 +360,9 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     // 見る: スポーン行は SPAWN_ROW - maxDRow で、回転後の最上セルでも
     // MIN_FALLING_ROW を下回らず、最下セルは着地行の制約で rows 未満に
     // 収まるため、正規の局面は全てこの範囲に入る。
-    const effectiveCells: readonly PieceCell[] =
-      cells ?? [{ value: fb.value, dCol: 0, dRow: 0 }]
+    const effectiveCells: readonly PieceCell[] = cells ?? [
+      { value: fb.value, dCol: 0, dRow: 0 },
+    ]
     for (const cell of effectiveCells) {
       const absCol = (fb.col as number) + cell.dCol
       if (absCol < 0 || absCol >= colsN) return null
