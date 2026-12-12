@@ -1585,3 +1585,165 @@ describe('main.ts 静的ガード (Issue #183)', () => {
     expect(otherCases).not.toContain('refreshLanguage()')
   })
 })
+
+/**
+ * Issue #187 の main.ts 配線に対する静的ガード [S]。
+ *
+ * 問題の入口がタイトルメイン段から選択段の開始の種類へ移ったことに
+ * 伴う配線 (syncProblemPanelMode の真理値表、TitleScene の
+ * onSetupChange 接続、シード / 問題テキスト開始ハンドラの構築) を
+ * 固定する。挙動そのものは TitleScene.test.ts の P187-T-* と
+ * problemPanel.dom.test.ts の P187-PNL-*、パース可否は
+ * game/problem.test.ts が担う。共有リンク開始は P169-MN-01/03 が
+ * 既に固定しており、ここでは「リンク開始が選択段を経由しない」
+ * ことだけを P187-MN-05 で追加する。
+ */
+describe('main.ts 静的ガード (Issue #187)', () => {
+  /** `open` 位置の `{` から波括弧対応で本体を切り出す (#146 の braceMatch は describe 内スコープのため複製)。 */
+  function braceMatch187(source: string, open: number): string {
+    let depth = 0
+    for (let i = open; i < source.length; i++) {
+      if (source[i] === '{') depth++
+      else if (source[i] === '}') {
+        depth--
+        if (depth === 0) return source.slice(open, i + 1)
+      }
+    }
+    throw new Error('unbalanced braces')
+  }
+
+  /** initProblemPanel のハンドラオブジェクト内、`from` から `to` までの区間。 */
+  function handlerSlice(from: string, to: string): string {
+    const start = mainSource.indexOf(from)
+    expect(start, `marker not found: ${from}`).toBeGreaterThanOrEqual(0)
+    const end = mainSource.indexOf(to, start)
+    expect(end, `marker not found: ${to}`).toBeGreaterThan(start)
+    return mainSource.slice(start, end)
+  }
+
+  it('P187-MN-01 [S]: syncProblemPanelMode の真理値表 — title+メイン段は常に非表示、title+選択段は種類で setup-seed / setup-text / 非表示、問題セッション中の single/versus だけ game、それ以外は非表示', () => {
+    const body = functionBody(
+      mainSource,
+      'function syncProblemPanelMode(): void'
+    )
+    // パネル未生成では何もしない。
+    expect(body).toContain('if (problemPanel === null) return')
+    // タイトル画面: 選択段でなければ (メイン段・起動直後を含む) 非表示。
+    const iTitle = body.indexOf("activeSceneKey === 'title'")
+    const iStage = body.indexOf("titleScene.getStage() !== 'setup'")
+    const iMainHidden = body.indexOf('problemPanel.setMode(null)', iStage)
+    expect(iTitle).toBeGreaterThanOrEqual(0)
+    expect(iStage).toBeGreaterThan(iTitle)
+    expect(iMainHidden).toBeGreaterThan(iStage)
+    // 選択段: 種類 seed → setup-seed、problemText → setup-text、
+    // normal → null (非表示) の 3 値写像。
+    expect(body).toContain('const kind = titleScene.getStartKind()')
+    expect(body).toContain("kind === 'seed'")
+    expect(body).toContain("'setup-seed'")
+    expect(body).toContain("kind === 'problemText'")
+    expect(body).toContain("'setup-text'")
+    // プレイ中: 問題セッションがある single / versus のときだけ game。
+    const iGame = body.indexOf("problemPanel.setMode('game')")
+    expect(body).toContain("activeSceneKey === 'single'")
+    expect(body).toContain("activeSceneKey === 'versus'")
+    expect(body).toContain('currentProblemSession !== null')
+    expect(iGame).toBeGreaterThan(iMainHidden)
+    // 末尾の既定は非表示 (最後の文が setMode(null))。
+    expect(body.trimEnd()).toMatch(/problemPanel\.setMode\(null\)\s*\}$/)
+    // 旧 'title' モードは main.ts のどこからも指定されない。
+    expect(mainCode).not.toContain("setMode('title')")
+  })
+
+  it('P187-MN-02 [S]: TitleScene は onSetupChange として syncProblemPanelMode を受け取り、setActiveScene も同じ同期を通り、起動直後 (メイン段) にも同期が走る', () => {
+    // TitleScene 生成: 5 番目の引数が onSetupChange。
+    const constructed = mainSource.indexOf('new TitleScene(')
+    expect(constructed).toBeGreaterThanOrEqual(0)
+    const args = mainSource.slice(constructed, constructed + 500)
+    const iContinue = args.indexOf('() => resumePendingContinue()')
+    const iSync = args.indexOf('() => syncProblemPanelMode()')
+    expect(iContinue).toBeGreaterThanOrEqual(0)
+    expect(iSync).toBeGreaterThan(iContinue)
+    // シーン遷移のたびに同期する (選択段の開閉は onSetupChange 側)。
+    const setActive = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    expect(codeOnly(setActive)).toContain('syncProblemPanelMode()')
+    // 起動直後: パネル生成直後に同期が走り、メイン段なので入口は
+    // 出ない (P187-MN-01 の title+メイン段 → 非表示と合わせて固定)。
+    const panelInit = mainSource.indexOf('problemPanel = initProblemPanel({')
+    const syncAfter = mainSource.indexOf('syncProblemPanelMode()', panelInit)
+    const linkAfter = mainSource.indexOf('const problemLink =', panelInit)
+    expect(panelInit).toBeGreaterThanOrEqual(0)
+    expect(syncAfter).toBeGreaterThan(panelInit)
+    expect(syncAfter).toBeLessThan(linkAfter)
+  })
+
+  it('P187-MN-03 [S]: onStartSeed は旧タイトルパネルと同一の問題定義 (version 1 / id `seed-${seed}` / 5×10 / goal make777) を構築し、startProblem → verifyStartedProblem の順で開始する', () => {
+    const seedHandler = handlerSlice(
+      'onStartSeed: (seed: string) => {',
+      'getShareUrl: () =>'
+    )
+    const iVersion = seedHandler.indexOf('version: 1')
+    const iId = seedHandler.indexOf('id: `seed-${seed}`')
+    const iCols = seedHandler.indexOf('cols: 5')
+    const iRows = seedHandler.indexOf('rows: 10')
+    const iSeed = seedHandler.indexOf('seed,')
+    const iGoal = seedHandler.indexOf("goal: { type: 'make777' }")
+    for (const i of [iVersion, iId, iCols, iRows, iSeed, iGoal]) {
+      expect(i).toBeGreaterThanOrEqual(0)
+    }
+    expect(iVersion).toBeLessThan(iId)
+    expect(iId).toBeLessThan(iCols)
+    expect(iCols).toBeLessThan(iRows)
+    expect(iRows).toBeLessThan(iSeed)
+    expect(iSeed).toBeLessThan(iGoal)
+    const iStart = seedHandler.indexOf(
+      'startProblem(sessionFromProblem(problem))'
+    )
+    const iVerify = seedHandler.indexOf('verifyStartedProblem(problem)')
+    expect(iStart).toBeGreaterThan(iGoal)
+    expect(iVerify).toBeGreaterThan(iStart)
+  })
+
+  it('P187-MN-04 [S]: onImportProblem は parseProblem の ok 分岐だけで開始し、不正なテキストでは開始しない (早期 return が開始より前)', () => {
+    const importHandler = handlerSlice(
+      'onImportProblem: (text: string) => {',
+      'onStartSeed: (seed: string) => {'
+    )
+    expect(importHandler).toContain('const parsed = parseProblem(text)')
+    const iGuard = importHandler.indexOf('if (!parsed.ok)')
+    const iStart = importHandler.indexOf(
+      'startProblem(sessionFromProblem(parsed.value))'
+    )
+    const iVerify = importHandler.indexOf('verifyStartedProblem(parsed.value)')
+    expect(iGuard).toBeGreaterThanOrEqual(0)
+    // ガード (console.error + return) が開始呼び出しより前にある =
+    // パース失敗では開始に到達しない。
+    expect(importHandler.slice(iGuard, iStart)).toContain('console.error(')
+    expect(importHandler.slice(iGuard, iStart)).toContain('return')
+    expect(iStart).toBeGreaterThan(iGuard)
+    expect(iVerify).toBeGreaterThan(iStart)
+    // 開始はこのハンドラ内の 1 箇所だけ (失敗経路の複製開始が無い)。
+    expect(importHandler.match(/startProblem\(/g)).toHaveLength(1)
+  })
+
+  it('P187-MN-05 [S]: 共有リンク開始は選択段を経由しない — problemLink ブロックは段 / 種類 / パネルモードを一切参照せず、クエリ除去 → startProblem → verify の順で直接開始する', () => {
+    const start = mainSource.indexOf('if (problemLink !== null)')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const open = mainSource.indexOf('{', start)
+    const block = braceMatch187(mainSource, open)
+    expect(block).not.toContain('getStage')
+    expect(block).not.toContain('getStartKind')
+    expect(block).not.toContain('setMode')
+    const okPart = block.slice(0, block.indexOf('} else {'))
+    const iStrip = okPart.indexOf('stripProblemQueryParams()')
+    const iStart = okPart.indexOf('startProblem(problemLink.session)')
+    const iVerify = okPart.indexOf(
+      'verifyStartedProblem(problemLink.session.problem)'
+    )
+    expect(iStrip).toBeGreaterThanOrEqual(0)
+    expect(iStart).toBeGreaterThan(iStrip)
+    expect(iVerify).toBeGreaterThan(iStart)
+  })
+})

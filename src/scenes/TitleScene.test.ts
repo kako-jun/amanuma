@@ -1942,3 +1942,159 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     }).not.toThrow()
   })
 })
+
+/**
+ * 開始の種類 (種類行) の追加観点 (P187, Issue #187)。
+ *
+ * 実装者が更新した MODE-03 (キー '3' の選択段での循環) と行ラベル
+ * 既定値 (種類：通常) の固定と重複しないよう、ここでは以下だけを見る:
+ * - 種類行のタップ循環とラベルの追随、他軸への無影響 (P187-T-01)。
+ * - onSetupChange が openSetup / cycleStartKind / showMain の各遷移で
+ *   ちょうど 1 回ずつ発火すること (main.ts の syncProblemPanelMode が
+ *   パネル表示を追随できる根拠、P187-T-02)。
+ * - メイン段ではキー '3' が従来通り options で、種類は変わらず
+ *   onSetupChange も発火しないこと (P187-T-03)。
+ */
+describe('TitleScene の開始の種類 (P187, Issue #187)', () => {
+  let keyboard: KeyboardManager
+  const scenes: TitleScene[] = []
+  const unsubs: (() => void)[] = []
+
+  beforeEach(() => {
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+  })
+
+  afterEach(() => {
+    for (const u of unsubs.splice(0)) u()
+    keyboard.detach()
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    setLanguage('ja')
+  })
+
+  function makeScene(): {
+    scene: TitleScene
+    selected: TitleAction[]
+    setupChanges: number[]
+  } {
+    const selected: TitleAction[] = []
+    const setupChanges: number[] = []
+    const scene = new TitleScene(
+      action => selected.push(action),
+      null,
+      null,
+      null,
+      () => setupChanges.push(1)
+    )
+    scenes.push(scene)
+    return { scene, selected, setupChanges }
+  }
+
+  function attach(scene: TitleScene): void {
+    unsubs.push(scene.attachInputs(keyboard))
+  }
+
+  function fire(key: string): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    )
+  }
+
+  interface EntryShape {
+    label: string
+    node: import('pixi.js').Container
+    text: Text | null
+  }
+  function setupLabels(scene: TitleScene): string[] {
+    const internals = scene as unknown as { setupEntries: EntryShape[] }
+    return internals.setupEntries.map(e => e.label)
+  }
+  function tap(scene: TitleScene, label: string): void {
+    const internals = scene as unknown as {
+      entries: EntryShape[]
+      setupEntries: EntryShape[]
+    }
+    const e = [...internals.entries, ...internals.setupEntries].find(
+      x => x.label === label
+    )
+    if (!e) throw new Error(`メニュー行「${label}」が見つからない`)
+    e.node.emit('pointertap', {} as FederatedPointerEvent)
+  }
+
+  it('P187-T-01: 種類行は選択段の 3 行目にあり、タップで 通常→シード→問題テキスト→通常 と循環してラベルが追随し、モード / 難易度は変わらない', () => {
+    const { scene } = makeScene()
+    tap(scene, 'シングル')
+    expect(scene.getStage()).toBe('setup')
+    // 行順: モード / 難易度 / 種類 / はじめる / もどる。
+    expect(setupLabels(scene)).toEqual([
+      'モード：タイムアタック',
+      '難易度：やさしい',
+      '種類：通常',
+      'はじめる',
+      'もどる',
+    ])
+    expect(scene.getStartKind()).toBe('normal')
+
+    tap(scene, '種類：通常')
+    expect(scene.getStartKind()).toBe('seed')
+    expect(setupLabels(scene)[2]).toBe('種類：シード')
+
+    tap(scene, '種類：シード')
+    expect(scene.getStartKind()).toBe('problemText')
+    expect(setupLabels(scene)[2]).toBe('種類：問題テキスト')
+
+    tap(scene, '種類：問題テキスト')
+    expect(scene.getStartKind()).toBe('normal')
+    expect(setupLabels(scene)[2]).toBe('種類：通常')
+
+    // 種類の循環は他の軸と段に影響しない。
+    expect(scene.getSelection()).toEqual({
+      mode: 'timeAttack',
+      difficulty: 'easy',
+    })
+    expect(scene.getStage()).toBe('setup')
+  })
+
+  it('P187-T-02: onSetupChange は選択段を開く / 種類を回す / メイン段へ戻るたびにちょうど 1 回発火する', () => {
+    const { scene, setupChanges } = makeScene()
+    expect(setupChanges).toHaveLength(0)
+
+    tap(scene, '対戦') // openSetup
+    expect(scene.getPendingKind()).toBe('versus')
+    expect(setupChanges).toHaveLength(1)
+
+    tap(scene, '種類：通常') // cycleStartKind
+    expect(setupChanges).toHaveLength(2)
+    tap(scene, '種類：シード')
+    expect(setupChanges).toHaveLength(3)
+
+    tap(scene, 'もどる') // showMain
+    expect(scene.getStage()).toBe('main')
+    expect(setupChanges).toHaveLength(4)
+  })
+
+  it("P187-T-03: メイン段のキー '3' は従来通り options を発火し、開始の種類は通常のまま変わらず、onSetupChange も発火しない", () => {
+    const { scene, selected, setupChanges } = makeScene()
+    attach(scene)
+    fire('3')
+    expect(selected).toEqual(['options'])
+    expect(scene.getStage()).toBe('main')
+    expect(scene.getStartKind()).toBe('normal')
+    expect(setupChanges).toHaveLength(0)
+  })
+
+  it('P187-T-04: 種類はメイン段へ戻っても保持され、別の選択段を開いても同じ種類から再開する', () => {
+    const { scene } = makeScene()
+    tap(scene, 'シングル')
+    tap(scene, '種類：通常')
+    tap(scene, '種類：シード')
+    expect(scene.getStartKind()).toBe('problemText')
+    tap(scene, 'もどる')
+    tap(scene, '対戦')
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getStartKind()).toBe('problemText')
+    expect(setupLabels(scene)[2]).toBe('種類：問題テキスト')
+  })
+})
