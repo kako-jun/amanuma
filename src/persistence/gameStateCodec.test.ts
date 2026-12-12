@@ -1993,22 +1993,44 @@ describe('gameStateCodec の moves (Issue #176)', () => {
     expect(deserializeGameState(env)).toBeNull()
   })
 
-  it('M176-CDC-04: 不正な moves (負値・非整数・文字列・真偽値・NaN・Infinity・オブジェクト・配列) は全体が null になる', () => {
-    const invalid: unknown[] = [
-      -1,
-      1.5,
-      '42',
-      true,
-      Number.NaN,
-      Number.POSITIVE_INFINITY,
-      {},
-      [],
-    ]
+  it('M176-CDC-04: 不正な moves (負値・非整数・文字列・真偽値・オブジェクト・配列) は全体が null になる', () => {
+    // NaN / Infinity はここには含めない: JSON.stringify は両者を
+    // null へ変換するため、encodeRaw 経由では M176-CDC-03 の
+    // 明示的 null ケースと重複し、デコーダの数値検証を実際には
+    // 通らない (レビュー N4)。非有限値は M176-CDC-04b で扱う。
+    const invalid: unknown[] = [-1, 1.5, '42', true, {}, []]
     for (const moves of invalid) {
       const env = encodeRaw({
         v: GAME_STATE_FORMAT_VERSION,
         state: { ...makeState(), moves },
       })
+      expect(deserializeGameState(env)).toBeNull()
+    }
+  })
+
+  it('M176-CDC-04b: 非有限な moves は手書きペイロードの 1e999 リテラル経由で実際に検証へ届き、全体が null になる', () => {
+    // デコーダは文字列専用で、JSON には NaN リテラルが存在せず
+    // Infinity リテラルも無いため、stringify 経由では非有限値を
+    // 届けられない。代わりに JSON テキストへ指数リテラル 1e999 を
+    // 手書きする: JSON.parse はこれを Infinity として読み取るため、
+    // デコーダの数値検証 (Number.isInteger 等) が実際に働く。
+    function encodeWithMovesToken(token: string): string {
+      const base = JSON.stringify({
+        v: GAME_STATE_FORMAT_VERSION,
+        state: { ...makeState(), moves: 0 },
+      })
+      const replaced = base.replace('"moves":0', `"moves":${token}`)
+      expect(replaced).not.toBe(base)
+      return encodeURIComponent(replaced)
+    }
+    for (const token of ['1e999', '-1e999']) {
+      const env = encodeWithMovesToken(token)
+      // ペイロードが本当に非有限値として parse されること (検証に
+      // 届いていること) を先に固定する。
+      const parsed = JSON.parse(decodeURIComponent(env)) as {
+        state: { moves: number }
+      }
+      expect(Number.isFinite(parsed.state.moves)).toBe(false)
       expect(deserializeGameState(env)).toBeNull()
     }
   })

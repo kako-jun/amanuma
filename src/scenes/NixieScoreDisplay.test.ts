@@ -705,6 +705,24 @@ describe('NixieScoreDisplay の手数表示 (Issue #176, fallback)', () => {
     expect(setSpy.mock.calls[3][0]).toBe('007')
   })
 
+  it('M176-NXD-12 (N2): fallback (full) の手数 text は手数グリフ高さを使い、スロット下端へ揃う', () => {
+    const d = make({ mode: 'full', scale: 1 })
+    const layout = nixieUnitLayout(1, 'full')
+    const fb = internals(d).fallbackMoves!
+    // フォントサイズは artwork の手数グリフ高さ (18 * scale) と一致する。
+    expect(fb.style.fontSize).toBe(18)
+    expect(layout.movesRow).not.toBeNull()
+    const slotBottom = layout.movesRow!.y + layout.movesRow!.height
+    // 下端揃え: 描画側は naturalHeight を測って y = slotBottom −
+    // naturalHeight * fit と置く。jsdom では Canvas 計測ができず
+    // naturalHeight は 0 に倒れる (refreshMovesRow の try/catch) ため、
+    // このハーネスでは y 自体がスロット下端に一致することで固定する
+    // (実 Canvas では y + 描画高さがスロット下端になる同式)。
+    expect(fb.y).toBeCloseTo(slotBottom, 5)
+    d.setMoves(7)
+    expect(fb.y).toBeCloseTo(slotBottom, 5)
+  })
+
   it('M176-NXD-10: reset 後は手数表示が 000 に戻る (リセット契約)', () => {
     const d = make({ mode: 'full' })
     d.setMoves(7)
@@ -827,6 +845,36 @@ describe('NixieScoreDisplay の手数表示 (Issue #176, artwork)', () => {
     expect(spritesNo[2].x).toBe(spritesWith[2].x)
     expect(spritesNo[3].x).toBe(spritesWith[3].x)
     expect(rowNo.width).toBe(rowWith.width)
+  })
+
+  it('M176-NXD-11 (S1): full でスコアが 7 桁 (1000000) へ伸びても手数行は実際のスコア行左端を超えない', () => {
+    const d = make({ mode: 'full', scale: 1, textures: artworkTextures() })
+    d.setScore(1000000)
+    expect(d.getScoreString()).toBe('1000000')
+    const { scoreRow, movesRow } = artworkInternals(d)
+    const scoreLeft = scoreRow!.container.x
+
+    d.setMoves(7)
+    expect(d.getMovesString()).toBe('007')
+    expect(movesRow!.container.x + movesRow!.width).toBeLessThanOrEqual(
+      scoreLeft
+    )
+
+    // 上限形でも同じ不変条件を満たす。
+    d.setMoves(7, 10)
+    expect(d.getMovesString()).toBe('7/10')
+    expect(movesRow!.container.x + movesRow!.width).toBeLessThanOrEqual(
+      scoreLeft
+    )
+
+    // スコアを後から 7 桁へ伸ばした場合も手数行が再フィットする。
+    const d2 = make({ mode: 'full', scale: 1, textures: artworkTextures() })
+    d2.setMoves(7)
+    d2.setScore(1000000)
+    const rows2 = artworkInternals(d2)
+    expect(
+      rows2.movesRow!.container.x + rows2.movesRow!.width
+    ).toBeLessThanOrEqual(rows2.scoreRow!.container.x)
   })
 
   it('M176-NXD-09: ユニット寸法は手数の桁が伸びても layout のまま不変 (artwork / fallback 両方)', () => {

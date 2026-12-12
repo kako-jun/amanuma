@@ -208,6 +208,14 @@ export class GameScene {
     this.scoreDisplay.y = pos.y
   }
 
+  /** 手数上限 (Issue #169 の scoreWithinMoves 問題のときだけ、他は null)。 */
+  private movesLimit(): number | null {
+    const goal = this.board.getProblemGoal()
+    return goal !== null && goal.type === 'scoreWithinMoves'
+      ? goal.maxMoves
+      : null
+  }
+
   /**
    * 表示を現在の state に追従させる (変化時のみ渡す)。
    *
@@ -218,14 +226,6 @@ export class GameScene {
    * 出す (復元したランでも保存時点の経過時間から表示される)。
    * スコアアタックの経過時間は表示器の内部時計が持つ (従来通り)。
    */
-  /** 手数上限 (Issue #169 の scoreWithinMoves 問題のときだけ、他は null)。 */
-  private movesLimit(): number | null {
-    const goal = this.board.getProblemGoal()
-    return goal !== null && goal.type === 'scoreWithinMoves'
-      ? goal.maxMoves
-      : null
-  }
-
   private refreshScoreDisplay(): void {
     const state = this.board.getState()
     if (state === null) return

@@ -306,8 +306,12 @@ export interface NixieUnitLayout {
   /**
    * 手数行が使える幅 [px] (Issue #176、mode が 'time' のときは null)。
    * - full: 手数行の左原点 (padX) からスコア行 (6 桁) の左端まで。
-   *   手数の桁が伸びてこの幅を超えたら、描画側はグリフを一様に
-   *   縮小してこの幅へ収める (ユニット寸法は変えない)。
+   *   これは 6 桁スコアを前提とした基準値であり、実際のスコアが
+   *   7 桁以上へ伸びるとスコア行は右アンカーのまま左へ伸びるため、
+   *   描画側は {@link nixieMovesAvailableWidth} で現在のスコア文字列に
+   *   応じた実効幅へ読み替える。手数の桁が伸びてこの幅を超えたら、
+   *   描画側はグリフを一様に縮小してこの幅へ収める
+   *   (ユニット寸法は変えない)。
    * - score: ユニットの内容幅いっぱい (幅 − 両パディング)。右寄せの
    *   手数行がユニットの外へはみ出さないための上限。
    */
@@ -402,4 +406,46 @@ export function nixieUnitLayout(
     movesAvailableWidth,
     base: { y: baseY, height: baseHeight },
   }
+}
+
+/**
+ * 現在のスコア文字列に対する手数行の実効利用可能幅 [px] (純粋関数、
+ * Issue #176 レビュー S1)。
+ *
+ * full ではスコア行は右寄せ (右アンカー) のため、スコアが 7 桁以上へ
+ * 伸びると行は左へ伸び、手数行の空きはその分だけ狭くなる
+ * (scale 1 では 1 桁あたり約 30px)。{@link NixieUnitLayout.movesAvailableWidth}
+ * は 6 桁前提の基準値なので、描画側は本関数で現在のスコア文字列が
+ * 実際に占める幅から実効幅を導く。6 桁以下では基準値と一致する。
+ * score モードでは手数は小表示行に置かれスコア行とは競合しないため
+ * 基準値をそのまま返し、time モードでは null を返す。
+ */
+export function nixieMovesAvailableWidth(
+  layout: NixieUnitLayout,
+  mode: NixieDisplayMode,
+  scoreString: string
+): number | null {
+  if (layout.movesAvailableWidth === null) return null
+  if (mode !== 'full' || layout.scoreRow === null) {
+    return layout.movesAvailableWidth
+  }
+  const digitCount = Math.max(SCORE_DIGIT_COUNT, scoreString.length)
+  const actualScoreRowWidth = nixieRowWidthPx(digitCount, layout.scoreRow.height)
+  const contentWidth = layout.width - layout.padX * 2
+  return contentWidth - actualScoreRowWidth
+}
+
+/**
+ * 対戦スコアアタックのリザルト詳細文 (純粋関数、Issue #176 レビュー N3)。
+ *
+ * `P1: ${p1} 手 / P2: ${p2} 手` の形で両者の手数を併記する。手数は
+ * 他の整形関数と同じく負値・非有限値を 0 へ倒し、小数は切り捨てる。
+ */
+export function versusScoreAttackDetailText(
+  p1Moves: number,
+  p2Moves: number
+): string {
+  const p1 = Number.isFinite(p1Moves) ? Math.max(0, Math.floor(p1Moves)) : 0
+  const p2 = Number.isFinite(p2Moves) ? Math.max(0, Math.floor(p2Moves)) : 0
+  return `P1: ${p1} 手 / P2: ${p2} 手`
 }

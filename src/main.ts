@@ -53,6 +53,7 @@ import {
   listPuzzles,
 } from './data/loadPuzzle'
 import { chooseStartingPuzzle, gameModeOf, isTimeAttack } from './game/mode'
+import { versusScoreAttackDetailText } from './game/scoreDisplay'
 import type { PuzzleDefinition } from './types/Puzzle'
 import {
   readGameStateFromUrl,
@@ -500,7 +501,10 @@ async function bootstrap(): Promise<void> {
           // 手数 (Issue #176): 対戦リザルトは両者の手数を併記する。
           showResult({
             kind: 'win',
-            detailText: `P1: ${versusScene.p1.getMovesUsed()} 手 / P2: ${versusScene.p2.getMovesUsed()} 手`,
+            detailText: versusScoreAttackDetailText(
+              versusScene.p1.getMovesUsed(),
+              versusScene.p2.getMovesUsed()
+            ),
             kifu,
           })
         }
@@ -524,7 +528,10 @@ async function bootstrap(): Promise<void> {
         } else {
           showResult({
             kind: 'lose',
-            detailText: `P1: ${versusScene.p1.getMovesUsed()} 手 / P2: ${versusScene.p2.getMovesUsed()} 手`,
+            detailText: versusScoreAttackDetailText(
+              versusScene.p1.getMovesUsed(),
+              versusScene.p2.getMovesUsed()
+            ),
             kifu,
           })
         }
