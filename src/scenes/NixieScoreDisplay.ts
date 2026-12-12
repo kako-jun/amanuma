@@ -39,9 +39,12 @@ import {
   formatMovesDigits,
   formatScoreDigits,
   isDeltaVisible,
+  nixieMovesRowWidthPx,
+  nixieRowFitScale,
   nixieUnitLayout,
   NIXIE_GLYPH_ASPECT,
   NIXIE_GLYPH_GAP_RATIO,
+  NIXIE_SLASH_GLYPH_WIDTH_RATIO,
   type NixieDisplayMode,
   type NixieUnitLayout,
   type ScoreDelta,
@@ -129,10 +132,10 @@ function getSlashTexture(): Texture | null {
   return slashTextureCache
 }
 
-/** 1 グリフの幅 [px]。`/` は細いグリフとして通常幅の 0.55 倍で描く (Issue #176)。 */
+/** 1 グリフの幅 [px]。`/` は細いグリフとして通常幅より細く描く (Issue #176)。 */
 function glyphWidthPx(ch: string, glyphHeightPx: number): number {
   const full = glyphHeightPx * NIXIE_GLYPH_ASPECT
-  return ch === '/' ? full * 0.55 : full
+  return ch === '/' ? full * NIXIE_SLASH_GLYPH_WIDTH_RATIO : full
 }
 
 let sheenTextureCache: Texture | null | undefined
@@ -522,6 +525,7 @@ export class NixieScoreDisplay extends Container {
     this.delta = null
     this.deltaString = null
     this.timeString = formatElapsedMs(0)
+    this.movesString = formatMovesDigits(0)
     // 描画キャッシュだけを落とし、現在の論理値を出し直す。
     this.renderedScore = null
     this.renderedTime = null
@@ -651,12 +655,32 @@ export class NixieScoreDisplay extends Container {
    * 手数行の配置 (Issue #176): full はスコア行左端の空きへ左寄せ
    * (小さい管、スコア行の下端揃え — 位置と高さは layout.movesRow)、
    * score (対戦コンパクト) は小表示行の右端へ右寄せに置く。
+   *
+   * 桁が伸びて自然幅がスロット幅 (`layout.movesAvailableWidth`) を
+   * 超えたら、文字列は切り捨てずグリフを一様に縮小してスロットへ
+   * 収める (フィット計算は純粋関数 `nixieRowFitScale`)。縮小時は
+   * 下端揃えを保つよう行の y を下げる。自然に収まる文字列
+   * (通常の 3 桁、`7/10` 等) はスケール 1 で従来どおり描く。
+   * フォールバック text も同じフィットを同じスロット幅へ適用し、
+   * 両描画経路で幾何を揃える。
    */
   private refreshMovesRow(): void {
     if (this.renderedMoves === this.movesString) return
     this.renderedMoves = this.movesString
+    const available = this.layout.movesAvailableWidth
     if (this.movesRow && this.layout.movesRow) {
-      this.movesRow.setText(this.movesString, this.layout.movesRow.height)
+      const designedHeight = this.layout.movesRow.height
+      const naturalWidth = nixieMovesRowWidthPx(
+        this.movesString,
+        designedHeight
+      )
+      const fit =
+        available !== null ? nixieRowFitScale(naturalWidth, available) : 1
+      const glyphHeight = designedHeight * fit
+      this.movesRow.setText(this.movesString, glyphHeight)
+      // 下端揃え: 縮小した分だけ行の上端を下げる。
+      this.movesRow.container.y =
+        this.layout.movesRow.y + (designedHeight - glyphHeight)
       this.movesRow.container.x =
         this.mode === 'score'
           ? this.layout.width - this.layout.padX - this.movesRow.width
@@ -664,6 +688,28 @@ export class NixieScoreDisplay extends Container {
     }
     if (this.fallbackMoves) {
       this.fallbackMoves.text = this.movesString
+      // 自然寸法を測り直してから、artwork と同じフィットを掛ける。
+      // 計測できない環境 (jsdom 等、Canvas 未実装) では等倍に倒す
+      // (装飾レイヤーは表示計測の失敗で壊れない、という契約)。
+      this.fallbackMoves.scale.set(1)
+      let naturalWidth = 0
+      let naturalHeight = 0
+      try {
+        naturalWidth = this.fallbackMoves.width
+        naturalHeight = this.fallbackMoves.height
+      } catch {
+        naturalWidth = 0
+        naturalHeight = 0
+      }
+      const fit =
+        available !== null ? nixieRowFitScale(naturalWidth, available) : 1
+      this.fallbackMoves.scale.set(fit)
+      const baseY =
+        this.mode === 'score'
+          ? this.layout.smallRow.y
+          : (this.layout.movesRow?.y ?? this.layout.smallRow.y)
+      // 下端揃え: 縮小した分だけ text の上端を下げる。
+      this.fallbackMoves.y = baseY + naturalHeight * (1 - fit)
     }
     this.refreshSmallSheen()
   }

@@ -188,6 +188,9 @@ export const NIXIE_GLYPH_ASPECT = 96 / 144
 /** グリフ間の間隔 = グリフ高さ × この比率。 */
 export const NIXIE_GLYPH_GAP_RATIO = 0.08
 
+/** `/` グリフの幅 = 通常グリフ幅 × この比率 (細いグリフ、Issue #176)。 */
+export const NIXIE_SLASH_GLYPH_WIDTH_RATIO = 0.55
+
 /** 台座写真 (`nixie-base.png`, 512×89) のアスペクト比 (高さ / 幅)。 */
 export const NIXIE_BASE_HEIGHT_RATIO = 89 / 512
 
@@ -239,6 +242,51 @@ export function nixieRowWidthPx(count: number, glyphHeightPx: number): number {
   return count * glyphW + (count - 1) * gap
 }
 
+/**
+ * 手数文字列を高さ `glyphHeightPx` で並べたときの自然な行幅 [px]
+ * (純粋関数、Issue #176)。`/` は細いグリフとして数えるため、
+ * 描画側 (`GlyphRow`) の幅計算と必ず一致する。
+ */
+export function nixieMovesRowWidthPx(
+  text: string,
+  glyphHeightPx: number
+): number {
+  if (text.length <= 0) return 0
+  const glyphW = glyphHeightPx * NIXIE_GLYPH_ASPECT
+  const gap = glyphHeightPx * NIXIE_GLYPH_GAP_RATIO
+  let width = 0
+  for (const ch of text) {
+    width += ch === '/' ? glyphW * NIXIE_SLASH_GLYPH_WIDTH_RATIO : glyphW
+  }
+  return width + (text.length - 1) * gap
+}
+
+/**
+ * 自然幅 `naturalWidthPx` の行を利用可能幅 `availableWidthPx` へ
+ * 収めるための一様スケール (純粋関数、Issue #176)。
+ *
+ * 自然に収まるときは必ず 1 (グリフ高さは設計値のまま)。収まらない
+ * ときだけ `available / natural` を返し、文字列自体は切り捨てない。
+ * 幅が不正 (非有限・0 以下) な場合は 1 を返して等倍に倒す。
+ */
+export function nixieRowFitScale(
+  naturalWidthPx: number,
+  availableWidthPx: number
+): number {
+  if (
+    !Number.isFinite(naturalWidthPx) ||
+    !Number.isFinite(availableWidthPx) ||
+    naturalWidthPx <= 0 ||
+    availableWidthPx <= 0
+  ) {
+    return 1
+  }
+  if (naturalWidthPx <= availableWidthPx) return 1
+  // 浮動小数の丸めで縮小後の幅が利用可能幅を僅かに超えないよう、
+  // 比へ 1e-9 の余裕を持たせる (見た目には影響しない量)。
+  return (availableWidthPx / naturalWidthPx) * (1 - 1e-9)
+}
+
 /** 表示ユニットのレイアウト一式 (ユニット左上原点、scale 適用済み)。 */
 export interface NixieUnitLayout {
   width: number
@@ -255,6 +303,15 @@ export interface NixieUnitLayout {
    * 下端揃え)、score では小表示行と同じ行・同じ高さ (右端に置く)。
    */
   movesRow: { y: number; height: number } | null
+  /**
+   * 手数行が使える幅 [px] (Issue #176、mode が 'time' のときは null)。
+   * - full: 手数行の左原点 (padX) からスコア行 (6 桁) の左端まで。
+   *   手数の桁が伸びてこの幅を超えたら、描画側はグリフを一様に
+   *   縮小してこの幅へ収める (ユニット寸法は変えない)。
+   * - score: ユニットの内容幅いっぱい (幅 − 両パディング)。右寄せの
+   *   手数行がユニットの外へはみ出さないための上限。
+   */
+  movesAvailableWidth: number | null
   /** 台座写真の矩形。 */
   base: { y: number; height: number }
 }
@@ -326,6 +383,12 @@ export function nixieUnitLayout(
             y: padTop + scoreH - NIXIE_MOVES_GLYPH_HEIGHT_PX * s,
             height: NIXIE_MOVES_GLYPH_HEIGHT_PX * s,
           }
+  const movesAvailableWidth =
+    mode === 'time'
+      ? null
+      : mode === 'score'
+        ? contentWidth
+        : contentWidth - scoreRowWidth
   const rowsBottom = smallRowY + smallH
   const baseHeight = width * NIXIE_BASE_HEIGHT_RATIO
   const baseY = rowsBottom - NIXIE_BASE_OVERLAP_PX * s
@@ -336,6 +399,7 @@ export function nixieUnitLayout(
     scoreRow,
     smallRow,
     movesRow,
+    movesAvailableWidth,
     base: { y: baseY, height: baseHeight },
   }
 }
