@@ -389,7 +389,8 @@ describe('VersusScene の水面ルール実配線 (Issue #71)', () => {
     p2State.fallingBlock = { value: 2, col: 1, row: 8.99, velocity: 5 }
     scene.initWithStates(p1State, p2State)
 
-    scene.p2.update(ticker(16)) // はみ出し着地 → 連鎖 (消去なし) → gameover。
+    scene.p2.update(ticker(16)) // はみ出し着地。
+    for (let i = 0; i < 40; i++) scene.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(10)
 
     expect(p2State.status).toBe('gameover')
@@ -421,7 +422,8 @@ describe('VersusScene の水面ルール実配線 (Issue #71)', () => {
     p2State.fallingBlock = { value: 3, col: 2, row: -1, velocity: 0 }
     scene.initWithStates(p1State, p2State)
 
-    scene.p1.update(ticker(16)) // P1 着地 → 連鎖開始。
+    scene.p1.update(ticker(16)) // P1 着地。
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // chainStepDelayMs=0 (DI) で連鎖は即時完了する。完了は「お邪魔到達 +
     // 次スポーン」の状態変化で待つ (固定長の実時間 wait はしない)。
     await waitForCondition(
@@ -514,7 +516,8 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
 
-    scene.p1.update(ticker(16)) // P1 着地 → 2 ステップ連鎖開始。
+    scene.p1.update(ticker(16)) // P1 着地。
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // stepDelayMs=0 (DI) で連鎖は即時完了する。完了は状態変化で待つ。
     await waitForCondition(
       () =>
@@ -538,6 +541,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     scene.initWithStates(p1State, p2State)
 
     scene.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
       () =>
         scene!.p2.getPendingGarbageIn().length === 1 &&
@@ -558,6 +562,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     scene.initWithStates(p1State, p2State)
 
     scene.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // stepDelayMs=100 (DI): 1 段目の消去は 1 ステップ境界で発火し、
     // 2 段目は 3 ステップ境界まで発火しない。1 段目分の到達を状態変化で
     // 待ち、その時点 (ステップ境界) で 2 段目分がまだ届いていないことを
@@ -584,8 +589,10 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     p2State.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
     scene.initWithStates(p1State, p2State)
 
-    scene.p2.update(ticker(16)) // 先に P2 の連鎖を開始する。
-    scene.p1.update(ticker(16)) // 直後に P1 の連鎖 (送信は P2 連鎖中に届く)。
+    scene.p2.update(ticker(16)) // 先に P2 を着地させる。
+    for (let i = 0; i < 40; i++) scene.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・P2 の連鎖開始まで進める。
+    scene.p1.update(ticker(16)) // 直後に P1 を着地させる。
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・P1 の連鎖開始まで進める (送信は P2 連鎖中に届く)。
     // stepDelayMs=0 (DI): 両連鎖とも即時完了する。P2 の連鎖継続
     // (マイクロタスク) が先にキューされるため、P1 の送信は P2 の連鎖中に
     // 届く順序が保たれる。完了は両盤面の次スポーンで待つ。
@@ -619,6 +626,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     scene.initWithStates(p1State, p2State)
 
     scene.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p1State.fallingBlock !== null)
 
     expect(garbageCount(p2State)).toBe(0) // 終端の盤面には入らない。
@@ -673,7 +681,9 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
     scene.initWithStates(p1State, p2State)
 
     scene.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     scene.p2.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // stepDelayMs=0 (DI): 両連鎖とも即時完了する。完了は両盤面の
     // 次スポーンで待つ。
     await waitForCondition(
@@ -716,6 +726,7 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
 
     // 第 1 段階: P1 が 7 を全消しする。勝敗は確定しない。
     scene.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p1State.fallingBlock !== null)
     expect(p1State.status).toBe('playing')
     expect(onP1Win).not.toHaveBeenCalled()
@@ -729,6 +740,7 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
     // P1 勝ちが確定する。
     scene.p2.togglePause()
     scene.p2.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p2State.status === 'gameover')
     expect(p2State.status).toBe('gameover')
     expect(onP1Win).toHaveBeenCalledTimes(1)
@@ -1044,7 +1056,8 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
 
-    scene.p1.update(ticker(16)) // 着地 → 2 ステップ連鎖開始。
+    scene.p1.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // 1 段目の onClear が発火し、お邪魔 1 個が旧 P2 へ届いた時点で
     // runChain はまだステップ間 (重力前の delay) にいる。2 段目の
     // onClear はこの後 (重力 delay + 消去前 delay = 約 200ms) まで
@@ -1151,7 +1164,8 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     scene.p1.garbageReceived(1)
     expect(scene.p1.getPendingGarbageIn()).toEqual([4])
 
-    scene.p1.update(ticker(16)) // 着地 → 自連鎖なし → settle 開始。
+    scene.p1.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // お邪魔が盤面へ落ちた (= settle の中に入った) ことを観測して待つ。
     await waitForCondition(() => p1State.board[8][0] === 4)
     expect(isChaining(scene.p1)).toBe(true)
@@ -1202,7 +1216,8 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     p2State.overflowCells = [{ value: 2, col: 1, row: -1 }]
     scene.initWithStates(p1State, p2State)
 
-    scene.p2.update(ticker(16)) // P2 着地 → 2 ステップ連鎖開始。
+    scene.p2.update(ticker(16)) // P2 着地。
+    for (let i = 0; i < 40; i++) scene.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // 1 段目のお邪魔 1 個が旧 P1 へ届いた時点でステップ間に入る。
     await waitForCondition(() => scene!.p1.getPendingGarbageIn().length === 1)
     expect(isChaining(scene.p2)).toBe(true)
@@ -1245,7 +1260,8 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
 
-    scene.p1.update(ticker(16)) // 旧連鎖開始。
+    scene.p1.update(ticker(16)) // 旧盤面の着地。
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => scene!.p2.getPendingGarbageIn().length === 1)
 
     // 新盤面は着地寸前のブロックを持つ 2 ステップ連鎖局面にする
@@ -1261,6 +1277,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
 
     // 新盤面の連鎖を即座に開始する (合計約 400ms 走る)。
     scene.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     expect(isChaining(scene.p1)).toBe(true)
 
     // 旧連鎖は旧 state の上で完走する。ただし chainCount=2 の観測だけでは
@@ -1641,11 +1658,13 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
 /**
  * VersusScene の長押しソフトドロップ配線 (Issue #105)。
  *
- * タッチの 'dropStart' / 'dropEnd' は P1 の盤面にだけ届き、P2 の state は
- * 完全不変であることを実 Manager 経由で固定する (VS-HD の対)。シーン
- * 単体テストでは tap split provider は既定では設定されないため、main.ts
- * と同様に provider を明示設定する (固定矩形で分類する)。fake timers は
- * この describe 内に閉じて使う。
+ * VS105-01 / 02: 左テリトリー (P1) の長押しの 'dropStart' / 'dropEnd' は
+ * P1 の盤面にだけ届き、P2 の state は完全不変であることを実 Manager
+ * 経由で固定する (VS-HD の対)。VS105-03: Issue #144 で P2 もタッチ
+ * 長押しできるようになったため、teardown (unsubscribe) で両プレイヤーの
+ * 長押しが終わることを固定する。シーン単体テストでは tap split provider
+ * は既定では設定されないため、main.ts と同様に provider を明示設定する
+ * (固定矩形で分類する)。fake timers はこの describe 内に閉じて使う。
  */
 describe('VersusScene の長押し配線 (Issue #105)', () => {
   let scene: VersusScene | null = null
@@ -1654,6 +1673,10 @@ describe('VersusScene の長押し配線 (Issue #105)', () => {
   let unsub: (() => void) | null = null
 
   const RECT = { startPx: 160, endPx: 208, topPx: 200, bottomPx: 248 }
+  /** P2 のストリップ (右テリトリー内, Issue #144)。 */
+  const RECT_P2 = { startPx: 312, endPx: 360, topPx: 200, bottomPx: 248 }
+  /** P2 ストリップ内・矩形より下 = P2 の 'drop' ゾーン。 */
+  const BELOW_P2 = { x: 336, y: 300 }
   const BELOW = { x: 184, y: 300 }
 
   afterEach(() => {
@@ -1676,13 +1699,14 @@ describe('VersusScene の長押し配線 (Issue #105)', () => {
   function firePointer(
     type: 'pointerdown' | 'pointermove' | 'pointerup',
     x: number,
-    y: number
+    y: number,
+    pointerId = 1
   ): void {
     canvas!.dispatchEvent(
       new PointerEvent(type, {
         bubbles: true,
         cancelable: true,
-        pointerId: 1,
+        pointerId,
         clientX: x,
         clientY: y,
       })
@@ -1719,8 +1743,18 @@ describe('VersusScene の長押し配線 (Issue #105)', () => {
     document.body.appendChild(canvas)
     touch = new TouchManager()
     touch.attach(canvas)
-    // main.ts と同様、シーン側で tap split provider を明示設定する。
-    touch.setTapSplitProvider(() => RECT)
+    // main.ts と同様、シーン側で tap split provider を明示設定する
+    // (Issue #144: エリアごとの { rect, centerPx }、テリトリー数 2)。
+    // 中心はこの describe の分類 (ストリップ内ゾーン) では判別に効かない。
+    touch.setTapSplitProvider(
+      () => ({
+        areas: [
+          { rect: RECT, centerPx: 200 },
+          { rect: RECT_P2, centerPx: 300 },
+        ],
+      }),
+      2
+    )
     unsub = scene.attachInputs(new KeyboardManager(), touch)
     return { p1State, p2State }
   }
@@ -1775,29 +1809,150 @@ describe('VersusScene の長押し配線 (Issue #105)', () => {
     expect(JSON.stringify(p2State)).toBe(p2Before)
   })
 
-  it('VS105-03: 長押し中に attachInputs の unsubscribe で teardown すると P1 の endFastFall が 1 回だけ届き、P2 は不変 (レビュー S2)', () => {
-    const { p2State } = setup(3.5)
-    const p2Before = JSON.stringify(p2State)
+  it('VS105-03: 長押し中に attachInputs の unsubscribe で teardown すると両プレイヤーの endFastFall が 1 回ずつ届く (レビュー S2、Issue #144 で P2 のタッチ長押しも対象になり再ピン)', () => {
+    setup(3.5)
     const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
     const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
 
-    firePointer('pointerdown', BELOW.x, BELOW.y)
+    // P1 が左テリトリーで長押しを開始する。
+    firePointer('pointerdown', BELOW.x, BELOW.y, 1)
     vi.advanceTimersByTime(100)
     expect(start).toHaveBeenCalledTimes(1)
+    // P2 も右テリトリーで同時に長押しできる (Issue #144)。
+    firePointer('pointerdown', BELOW_P2.x, BELOW_P2.y, 2)
+    vi.advanceTimersByTime(100)
+    expect(start).toHaveBeenCalledTimes(2)
     expect(end).not.toHaveBeenCalled()
 
-    // 本番のシーン切替経路 (unsubscribe) で P1 の長押しが終わる。
+    // 本番のシーン切替経路 (unsubscribe) で両プレイヤーの長押しが終わる。
     unsub!()
-    expect(end).toHaveBeenCalledTimes(1)
+    expect(end).toHaveBeenCalledTimes(2)
 
     // 繰り返し呼び出しは安全で、二重には届かない。
     expect(() => unsub!()).not.toThrow()
-    expect(end).toHaveBeenCalledTimes(1)
+    expect(end).toHaveBeenCalledTimes(2)
 
     // 購読解除後の pointerup では二重に届かない。
-    firePointer('pointerup', BELOW.x, BELOW.y)
-    expect(end).toHaveBeenCalledTimes(1)
+    firePointer('pointerup', BELOW.x, BELOW.y, 1)
+    firePointer('pointerup', BELOW_P2.x, BELOW_P2.y, 2)
+    expect(end).toHaveBeenCalledTimes(2)
+  })
+})
+
+/**
+ * VersusScene のテリトリー別タップ配線 (Issue #144)。
+ *
+ * 対戦タッチは画面中心 (canvas 半分) を境界とするテリトリーで振り分け、
+ * 左右は各プレイヤーのコンテナ中心で判定する。provider は main.ts の
+ * 対戦 provider を模す: 対戦レイアウト (ビュー 800 幅、盤面 240 幅、
+ * p1BoardX = 86 / p2BoardX = 422) のコンテナ中心はビュー座標で
+ * 約 201.65 / 約 537.65 で、モック canvas 400 幅では scale 0.5 で
+ * 約 100.8 / 約 268.8 になる。画面半分は 200。
+ * 判別位置: x=150 は P1 の中心 (≈100.8) より右で P1 の 'right'
+ * (画面半分ルールなら left)、x=250 は画面半分の右で P2 テリトリー、
+ * P2 の中心 (≈268.8) より左で P2 の 'left'。
+ */
+describe('VersusScene のテリトリー別タップ配線 (Issue #144)', () => {
+  let scene: VersusScene | null = null
+  let touch: TouchManager | null = null
+  let canvas: HTMLCanvasElement | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (touch) touch.detach()
+    touch = null
+    if (canvas) canvas.remove()
+    canvas = null
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function firePointer(
+    type: 'pointerdown' | 'pointermove' | 'pointerup',
+    x: number,
+    y: number
+  ): void {
+    canvas!.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        clientX: x,
+        clientY: y,
+      })
+    )
+  }
+
+  function tap(x: number, y: number): void {
+    firePointer('pointerdown', x, y)
+    firePointer('pointerup', x, y)
+  }
+
+  /** 両者とも落下中の局面を作り、2 エリア provider でタッチを配線する。 */
+  function setup(): { p1State: GameState; p2State: GameState } {
+    const p1State = freshState()
+    p1State.board[0][0] = 7
+    p1State.fallingBlock = { value: 1, col: 2, row: 3.5, velocity: 0 }
+    const p2State = freshState()
+    p2State.board[0][0] = 7
+    p2State.fallingBlock = { value: 4, col: 1, row: 2.5, velocity: 1 }
+    scene = new VersusScene({})
+    scene.initWithStates(p1State, p2State)
+
+    canvas = document.createElement('canvas')
+    canvas.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+    document.body.appendChild(canvas)
+    touch = new TouchManager()
+    touch.attach(canvas)
+    touch.setTapSplitProvider(
+      () => ({
+        areas: [
+          { rect: null, centerPx: 100.8 },
+          { rect: null, centerPx: 268.8 },
+        ],
+      }),
+      2
+    )
+    unsub = scene.attachInputs(new KeyboardManager(), touch)
+    return { p1State, p2State }
+  }
+
+  it('VS144-01: 左半分のタップ (x=150) は P1 のコンテナ中心基準で right になり P1 だけが動き、P2 の state は完全不変', () => {
+    const { p1State, p2State } = setup()
+    const p2Before = JSON.stringify(p2State)
+    const colBefore = p1State.fallingBlock!.col
+
+    tap(150, 100)
+
+    expect(p1State.fallingBlock!.col).toBe(colBefore + 1)
     expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('VS144-02: 右半分のタップ (x=250) は P2 のコンテナ中心基準で left になり P2 だけが動き、P1 の state は完全不変', () => {
+    const { p1State, p2State } = setup()
+    const p1Before = JSON.stringify(p1State)
+    const colBefore = p2State.fallingBlock!.col
+
+    tap(250, 100)
+
+    expect(p2State.fallingBlock!.col).toBe(colBefore - 1)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
   })
 })
 
@@ -2041,7 +2196,8 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     scene.initWithStates(p1State, p2State)
     const { p1Display, p2Display } = displays(scene)
 
-    scene.update(ticker(16)) // 着地 → 連鎖開始。
+    scene.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p1State.score > 0)
     scene.update(ticker(16))
 
@@ -2082,7 +2238,8 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
       scene.p2 as unknown as { pendingGarbageIn: BlockValue[] }
     ).pendingGarbageIn = [4]
 
-    scene.update(ticker(16)) // P2 着地 → 自連鎖なし → ターン境界でお邪魔落下。
+    scene.update(ticker(16)) // P2 着地。
+    for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
       () => p2State.score > 0 && p2State.fallingBlock !== null
     )
@@ -2110,7 +2267,8 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     scene.initWithStates(p1State, p2State)
     const { p1Display, p2Display } = displays(scene)
 
-    scene.update(ticker(16)) // 着地 → 連鎖開始。
+    scene.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p2State.score > 0)
     scene.update(ticker(16))
 
@@ -2151,7 +2309,8 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     scene.initWithStates(p1State, p2State)
     const { p1Display, p2Display, timeDisplay } = displays(scene)
 
-    scene.update(ticker(16)) // P1 着地 → 連鎖開始。
+    scene.update(ticker(16)) // P1 着地。
+    for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p1State.score > 0)
     scene.update(ticker(1000)) // 差分が出て、共有時計も進んだ状態にする。
     expect(p1Display.getDeltaString()).toBe('+80')
@@ -2182,6 +2341,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     const { p1Display } = displays(scene)
 
     scene.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p1State.score > 0)
     scene.update(ticker(16))
     expect(p1Display.getDeltaString()).toBe('+80')
@@ -2277,7 +2437,10 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
       chainStepDelayMs: 0,
     })
     ref.initWithState(refState)
-    ref.update(ticker(16))
+    // Issue #141 のロックディレイ (500ms) を消化してロックさせる。
+    for (let i = 0; i < 100 && refState.fallingBlock !== null; i++) {
+      ref.update(ticker(16))
+    }
     await waitForCondition(() => refState.fallingBlock !== null)
     ref.destroy()
 
@@ -2299,7 +2462,11 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
 
-    scene.update(ticker(16))
+    // Issue #141 のロックディレイ (500ms) を消化してロックさせる
+    // (P2 のピースは空中フェーズ 2000ms の途中であり盤面は無傷)。
+    for (let i = 0; i < 100 && p1State.fallingBlock !== null; i++) {
+      scene.update(ticker(16))
+    }
     await waitForCondition(() => p1State.fallingBlock !== null)
 
     expect(p1State.board).toEqual(refState.board)
@@ -2332,7 +2499,10 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
 
-    scene.update(ticker(16))
+    // Issue #141 のロックディレイ (500ms) を消化してロックさせる。
+    for (let i = 0; i < 100 && p1State.fallingBlock !== null; i++) {
+      scene.update(ticker(16))
+    }
     await waitForCondition(() => p1State.fallingBlock !== null)
 
     expect(p1State.board[4][2]).toBe(3)
@@ -2366,7 +2536,11 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
 
-    scene.p1.update(ticker(16)) // P1 着地 → settle → 連鎖開始。
+    // P1 着地 → Issue #141 のロックディレイ (500ms) を消化して
+    // ロック → settle → 連鎖開始。
+    for (let i = 0; i < 100 && p1State.fallingBlock !== null; i++) {
+      scene.p1.update(ticker(16))
+    }
     // settle (落下距離 3 × 100ms) の途中では消去がまだ起きていない
     // ため、お邪魔は届いていない (公称完了は約 400ms 先)。
     await wait(150)
@@ -2527,8 +2701,8 @@ describe('VersusScene の回転配線追加 (Issue #142)', () => {
 /**
  * VersusScene の領域分割配線 (Issue #142、VS-P 系)。
  *
- * 実 TouchManager に main.ts と同じ画面半分 resolver
- * (左 = 'p1'、右 = 'p2') を設定し、scene.attachInputs 経由で
+ * 実 TouchManager にテリトリー数 2 (左 = P1、右 = P2、Issue #144 の
+ * 統合モデル) を設定し、scene.attachInputs 経由で
  * 領域ごとに正しい盤面へだけコマンドが届くことを固定する。
  * 両盤面とも VS-R1b と同じ L ピースを持たせ、回転の CW 写像
  * [(0,0), (-1,0), (-1,1)] をどちらの盤面でも観測できるようにする。
@@ -2594,10 +2768,10 @@ describe('VersusScene の領域分割配線 (Issue #142)', () => {
     document.body.appendChild(canvas)
     touch = new TouchManager()
     touch.attach(canvas)
-    // main.ts の対戦配線と同じ画面半分 resolver。
-    touch.setRegionResolver((x, _y, canvasCssWidthPx, _canvasCssHeightPx) =>
-      x < canvasCssWidthPx / 2 ? 'p1' : 'p2'
-    )
+    // 統合モデル (Issue #144/#142): テリトリー数 2 で provider を登録
+    // する。provider が null を返すため分類は画面半分ルールに落ちるが、
+    // テリトリー分割 (左 = P1 / 右 = P2) は有効なままになる。
+    touch.setTapSplitProvider(() => null, 2)
     unsub = scene.attachInputs(new KeyboardManager(), touch)
     return { p1State, p2State }
   }
@@ -2734,13 +2908,20 @@ describe('VersusScene の領域分割配線 (Issue #142)', () => {
     vi.useFakeTimers()
     const { p2State } = setupStates()
     const p2Before = JSON.stringify(p2State)
-    // 右半分の長押し位置 (300,300) が 'drop' ゾーンになる p2 用 provider。
-    touch!.setTapSplitProviderForRegion('p2', () => ({
-      startPx: 280,
-      endPx: 320,
-      topPx: 200,
-      bottomPx: 248,
-    }))
+    // 右半分の長押し位置 (300,300) が 'drop' ゾーンになる P2 用 provider
+    // (統合モデル: areas[1] に P2 のストリップを持たせ、テリトリー数 2)。
+    touch!.setTapSplitProvider(
+      () => ({
+        areas: [
+          { rect: null, centerPx: null },
+          {
+            rect: { startPx: 280, endPx: 320, topPx: 200, bottomPx: 248 },
+            centerPx: 300,
+          },
+        ],
+      }),
+      2
+    )
     const p2Start = vi.spyOn(scene!.p2, 'startFastFall')
     const p2End = vi.spyOn(scene!.p2, 'endFastFall')
 

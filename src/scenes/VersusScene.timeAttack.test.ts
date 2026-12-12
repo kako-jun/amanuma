@@ -113,6 +113,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.initWithStates(p1, p2)
 
     vs.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(10)
 
     expect(onP1TimeAttackWin).toHaveBeenCalledTimes(1)
@@ -134,6 +135,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.initWithStates(p1, p2)
 
     vs.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(10)
 
     expect(onP1TimeAttackWin).not.toHaveBeenCalled()
@@ -157,6 +159,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.initWithStates(p1, p2)
 
     vs.p2.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(onP2TimeAttackWin).toHaveBeenCalledTimes(1)
@@ -186,12 +189,14 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
 
     // P1 の大消去 → お邪魔が P2 の保留キューへ届く。
     vs.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(30)
     expect(vs.p2.getPendingGarbageIn()).toEqual([4, 4, 4, 4, 4])
     expect(p1.status).toBe('playing')
 
     // P2 の着地 → settle 連鎖で 777 が成立する。
     vs.p2.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(30)
 
     expect(onP2TimeAttackWin).toHaveBeenCalledTimes(1)
@@ -223,6 +228,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     expect(vs.p2.getPendingGarbageIn()).toEqual([4, 4, 4, 4])
 
     vs.p2.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(30)
 
     // col0 へ向かった 1 個は未配置のまま残るが、777 達成が優先される。
@@ -247,6 +253,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.initWithStates(p1, p2)
 
     vs.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
     expect(onP1TimeAttackWin).toHaveBeenCalledTimes(1)
 
@@ -254,6 +261,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     const p2b = topOutSetup('timeAttack')
     vs.p2.initWithState(p2b)
     vs.p2.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(p2b.status).toBe('gameover')
@@ -275,12 +283,14 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.initWithStates(p1, p2)
 
     vs.p2.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
     expect(onP1Win).toHaveBeenCalledTimes(1)
 
     const p1b = sevenSetup('timeAttack')
     vs.p1.initWithState(p1b)
     vs.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(p1b.status).toBe('cleared')
@@ -300,6 +310,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.initWithStates(p1, p2)
 
     vs.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.update(ticker(16)) // Issue #141: 両盤面のロックディレイを消化。
     await wait(30)
 
     expect(p1.status).toBe('cleared')
@@ -324,6 +335,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.initWithStates(p1, p2)
 
     vs.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(onP2Win).toHaveBeenCalledTimes(1)
@@ -344,6 +356,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.initWithStates(p1, p2)
 
     vs.p2.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(onP1Win).toHaveBeenCalledTimes(1)
@@ -365,6 +378,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.initWithStates(p1, p2)
 
     vs.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(onP2Win).toHaveBeenCalledTimes(1)
@@ -385,6 +399,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.initWithStates(p1, p2)
 
     vs.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(onP1Win).not.toHaveBeenCalled()
@@ -402,6 +417,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.initWithStates(p1, p2)
 
     vs.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(onP1Win).toHaveBeenCalledTimes(1)
@@ -416,6 +432,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.initWithStates(p1, p2)
 
     vs.p2.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(onP2Win).toHaveBeenCalledTimes(1)
@@ -526,6 +543,7 @@ describe('VersusScene の再開時の盤面独立性 (TD108, Issue #108)', () =>
 
     // P2 (スコアアタック) が先に 777 を消しても勝敗は確定しない。
     vs.p2.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
     expect(r2.status).toBe('playing')
     expect(onP2TimeAttackWin).not.toHaveBeenCalled()
@@ -533,6 +551,7 @@ describe('VersusScene の再開時の盤面独立性 (TD108, Issue #108)', () =>
 
     // P1 (タイムアタック) の 777 は P1 の勝ちになる。
     vs.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
     expect(r1.status).toBe('cleared')
     expect(onP1TimeAttackWin).toHaveBeenCalledTimes(1)
