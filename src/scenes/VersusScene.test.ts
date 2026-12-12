@@ -1146,12 +1146,15 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-05: settle 中の連鎖のステップ間で R を押すと、旧 settle の 2 段目お邪魔・残分・gameover が新盤面に漏れない (レビュー M1/S1)', async () => {
-    // お邪魔の値を決定的にする (0.5 → お邪魔 4)。
-    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    // お邪魔の値を決定的にする (Issue #147): 共有列化で Math.random の
+    // stub は盤面へ届かなくなったため、matchSeed: 7086 のピン留めに替える。
+    // このシードでは共有お邪魔列の先頭が全て 4 になる (前提は下の
+    // toEqual([4]) が兼ねる)。
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     scene = new VersusScene({ onP1Win, onP2Win }, null, {
       chainStepDelayMs: 100,
+      matchSeed: 7086,
     })
     const p1State = freshState()
     // col=0 最下段の 3: settle で落ちるお邪魔 4 が row=8 に着地し、

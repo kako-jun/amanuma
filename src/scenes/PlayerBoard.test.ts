@@ -21,6 +21,7 @@ import { BubbleParticleSystem } from './effects/BubbleParticleSystem'
 import { SplashDropletSystem } from './effects/SplashDropletSystem'
 import { WaterSurface } from './effects/WaterSurface'
 import { AIR_PHASE_MS, SPAWN_ROW } from '../game/spawn'
+import { LOCK_DELAY_MS } from '../game/lockDelay'
 import { freeFallVelocityAtRow } from '../physics/UnderwaterPhysics'
 import {
   findClearablePositions,
@@ -5141,6 +5142,110 @@ describe('PlayerBoard の着水音の追加観点 (Issue #131)', () => {
     }
     expect(splashSfxCount(playB)).toBe(1)
     expect(splashSfxCount(playA)).toBe(1)
+  })
+})
+
+/**
+ * 乱数源の分離 (Issue #147 テスト設計 TD147-16 / TD147-17)。
+ *
+ * - TD147-16: コンストラクタオプションの `spawnRng` (スポーン用) と
+ *   `rng` (お邪魔用) は別系統として効き、互いに混線しない。
+ * - TD147-17: どちらも無指定なら従来通り Math.random 駆動 (シングル不変)。
+ *   既定値 `options.rng ?? Math.random` は構築時点で評価されるため、
+ *   stub は構築前に差し替える。
+ */
+describe('PlayerBoard の乱数源分離 (Issue #147)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  async function waitFor(condition: () => boolean): Promise<void> {
+    const deadline = Date.now() + 5000
+    while (!condition()) {
+      if (Date.now() > deadline) {
+        throw new Error('waitFor: 条件が満たされなかった')
+      }
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+  }
+
+  function isChaining(board: PlayerBoard): boolean {
+    return (board as unknown as { isChaining: boolean }).isChaining
+  }
+
+  /** 現在の fallingBlock を着地させ、次のスポーンが完了するまで待つ。 */
+  async function landAndWaitSpawn(
+    board: PlayerBoard,
+    state: GameState
+  ): Promise<void> {
+    const prev = state.fallingBlock
+    board.update(ticker(16))
+    // Issue #141 のロックディレイを満了させて固定 → 連鎖 → スポーンへ進める。
+    board.update(ticker(LOCK_DELAY_MS))
+    await waitFor(
+      () =>
+        state.fallingBlock !== null &&
+        state.fallingBlock !== prev &&
+        !isChaining(board)
+    )
+  }
+
+  it('TD147-16(i): spawnRng と rng は別系統として効き、互いに混線しない', async () => {
+    // spawnRng = 0 → 補充ピースは single(7) (形抽選 0 < 0.5、値抽選 0 < 0.02 で 7)。
+    // rng = 0.99 → お邪魔値は floor(0.99*6)+1 = 6。
+    pb = new PlayerBoard({}, null, {
+      rng: () => 0.99,
+      spawnRng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    const state = freshState()
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    pb.initWithState(state)
+
+    pb.garbageReceived(2)
+    expect(pb.getPendingGarbageIn()).toEqual([6, 6])
+
+    await landAndWaitSpawn(pb, state)
+    // スポーンはキューの先頭 (single(1))、末尾の補充は spawnRng 由来の
+    // single(7)。お邪魔側の 0.99 が混線していれば値は 6 系になる。
+    expect(state.fallingBlock!.value).toBe(1)
+    expect(state.nextBlocks).toEqual([singleCellPiece(2), singleCellPiece(7)])
+  })
+
+  it('TD147-17: rng / spawnRng 無指定では従来通り Math.random 駆動になる', async () => {
+    // 既定値は構築時点で評価されるため、構築前に stub する。
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    pb = new PlayerBoard({}, null, { chainStepDelayMs: 0 })
+    const state = freshState()
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    pb.initWithState(state)
+
+    // お邪魔: 0.5 → floor(0.5*6)+1 = 4 (従来の S7 テストと同じ写像)。
+    pb.garbageReceived(3)
+    expect(pb.getPendingGarbageIn()).toEqual([4, 4, 4])
+
+    await landAndWaitSpawn(pb, state)
+    // スポーン補充も stub 由来: generatePiece(0.5) は domino(3,3)
+    // (形抽選 0.5 は domino、値抽選 0.5 は 3)。
+    expect(state.fallingBlock!.value).toBe(1)
+    expect(state.nextBlocks).toEqual([
+      singleCellPiece(2),
+      {
+        shape: 'domino',
+        cells: [
+          { value: 3, dCol: 0, dRow: 0 },
+          { value: 3, dCol: 1, dRow: 0 },
+        ],
+      },
+    ])
   })
 })
 

@@ -287,8 +287,19 @@ export class PlayerBoard extends Container {
    *
    * `garbageReceived` で 1..6 のお邪魔色を決めるのに使う。既定は `Math.random` だが、
    * テストや決定論的シミュレーションのために差し替え可能にしている。
+   * 対戦では VersusScene が共有お邪魔列の消費者を差し込む (Issue #147)。
    */
   private readonly rng: () => number
+
+  /**
+   * スポーン用乱数生成器 (Issue #147)。
+   *
+   * 連鎖後の次ピース補充 (`spawnNextBlock`) で使う。既定は `Math.random`
+   * で、シングルプレイの挙動は従来と変わらない。対戦では VersusScene が
+   * 共有ピース列の消費者を差し込み、両プレイヤーに同じ列が配られる。
+   * お邪魔用の `rng` とは別系統にし、一方の消費が他方をずらさない。
+   */
+  private readonly spawnRng: () => number
 
   /**
    * 連鎖 1 ステップごとの待機時間 (ms) の上書き (任意注入)。
@@ -302,11 +313,16 @@ export class PlayerBoard extends Container {
   constructor(
     private readonly callbacks: PlayerBoardCallbacks = {},
     soundManager: SoundManager | null = null,
-    options: { rng?: () => number; chainStepDelayMs?: number } = {}
+    options: {
+      rng?: () => number
+      spawnRng?: () => number
+      chainStepDelayMs?: number
+    } = {}
   ) {
     super()
     this.soundManager = soundManager
     this.rng = options.rng ?? Math.random
+    this.spawnRng = options.spawnRng ?? Math.random
     this.chainStepDelayMs = options.chainStepDelayMs
   }
 
@@ -1151,7 +1167,7 @@ export class PlayerBoard extends Container {
         // スポーンは空中へ常に行う (スポーン不能による gameover は廃止)。
         // fallingBlock が残っている異常系でのみ false になりうるが、その場合は
         // スポーンせず通常ループへ戻す (終端 status はここでは確定しない)。
-        if (!spawnNextBlock(state)) {
+        if (!spawnNextBlock(state, this.spawnRng)) {
           this.endChainSequence(seq)
           return
         }
