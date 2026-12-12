@@ -10,7 +10,7 @@
  *
  * 再生成は一時ディレクトリへ出力し、コミット済みアセットには
  * 一切触れない。比較対象は生成スクリプトの全出力 (タイトルロゴ 1 点 /
- * メニュー PNG 8 点 / リザルト見出し PNG 8 点) で、各点の sha256 が
+ * メニュー PNG 10 点 / リザルト見出し PNG 8 点) で、各点の sha256 が
  * `src/assets/` のコミット済みファイルと一致することを固定する。
  * 見出しの共通化 (render_dot_matrix 化) がロゴ / メニューの出力を
  * 1 バイトも変えていないことの固定も兼ねる。
@@ -30,10 +30,12 @@ const OUTPUT_NAMES = [
   'title-menu-ja-continue.png',
   'title-menu-ja-single.png',
   'title-menu-ja-versus.png',
+  'title-menu-ja-problem.png',
   'title-menu-ja-options.png',
   'title-menu-en-continue.png',
   'title-menu-en-single.png',
   'title-menu-en-versus.png',
+  'title-menu-en-problem.png',
   'title-menu-en-options.png',
   'result-heading-ja-gameover.png',
   'result-heading-ja-cleared.png',
@@ -50,7 +52,7 @@ function sha256Hex(bytes: Uint8Array): string {
 }
 
 describe.skipIf(!regen)('タイトルアセット再生成の決定性 (Issue #208)', () => {
-  it('T208-G01: 再生成した全出力 (ロゴ 1 点 / メニュー 8 点 / 見出し 8 点) がコミット済みアセットとバイト一致する', () => {
+  it('T208-G01: 再生成した全出力 (ロゴ 1 点 / メニュー 10 点 / 見出し 8 点) がコミット済みアセットとバイト一致する', () => {
     // 設定済みなのに PIL が無い場合は skip ではなく fail。
     expect(() =>
       execFileSync('python3', ['-c', 'import PIL'], { encoding: 'utf8' })
