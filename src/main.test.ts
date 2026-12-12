@@ -1585,3 +1585,31 @@ describe('main.ts 静的ガード (Issue #183)', () => {
     expect(otherCases).not.toContain('refreshLanguage()')
   })
 })
+
+describe('main.ts 静的ガード (Issue #197)', () => {
+  it('QA197-R09 [S]: 中央 ticker が resultScene.update() を存在・未破棄ガード付きで 1 回だけ呼び、activeSceneKey でゲートしない', () => {
+    // これは配線の形を固定するプロキシであり、反転・再描画の挙動そのものは
+    // ResultScene.test.ts の QA197-R02〜R04 が固定する。
+    const tickerBody = functionBody(mainSource, 'app.ticker.add(ticker =>')
+    // null-safe な呼び出しが ticker 本体内にちょうど 1 回ある。
+    expect(tickerBody).toContain(
+      'if (resultScene && !resultScene.destroyed) resultScene.update()'
+    )
+    expect(tickerBody.match(/resultScene\.update\(\)/g)).toHaveLength(1)
+    // main.ts 全体 (コメント除去後のコード) でも呼び出しはこの 1 箇所だけ。
+    expect(mainCode.match(/resultScene\.update\(\)/g)).toHaveLength(1)
+    // リザルトはオーバーレイ (Issue #150) でアクティブシーンではないため、
+    // 呼び出しは activeSceneKey でゲートしない。ticker 本体内の
+    // activeSceneKey 参照は replay の自動送り分岐だけである。
+    const resultLine = tickerBody
+      .split('\n')
+      .find(line => line.includes('resultScene.update()'))
+    expect(resultLine).toBeDefined()
+    expect(resultLine).not.toContain('activeSceneKey')
+    const activeKeyLines = tickerBody
+      .split('\n')
+      .filter(line => line.includes('activeSceneKey'))
+    expect(activeKeyLines).toHaveLength(1)
+    expect(activeKeyLines[0]).toContain("activeSceneKey === 'replay'")
+  })
+})

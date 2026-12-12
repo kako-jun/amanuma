@@ -8,6 +8,10 @@
  *   (Issue #83: ゲームオーバーと同瞬間に表示されるため、プレイ中の
  *   連続タップがボタンに当たって意図せず遷移するのを防ぐ)。
  *   自動遷移は無く、猶予が過ぎても入力が無ければ何も起きない。
+ * - 猶予期間中はボタンと棋譜行を薄くした無効表示にし、入力できる
+ *   ようには見せない (Issue #197: 通常表示のままだと最初のタップが
+ *   黙って捨てられ、反応しないように見えるため)。猶予が明けたら
+ *   `update()` が通常表示へ 1 回だけ描き直す。
  * - 縦長ウィンドウでは縦フレーム (420×740) の portrait 構図になる
  *   (Issue #97)。配置は `layout.ts` の `resultLayout` が決め、
  *   `applyLayout(mode)` が反映する。シングル / 対戦とも同じ
@@ -81,9 +85,21 @@ export interface ResultSceneOptions {
  * リザルト画面の入力猶予期間 [ms] (Issue #83)。
  * 表示開始からこの時間が経つまでは、ボタンの pointertap と
  * キーボード入力 (attachInputs の全コマンド) を一切受け付けない。
- * hover の見た目だけは猶予中も妨げない。
+ * 猶予中はボタンと棋譜行を無効表示にし、hover ハイライトも出さない
+ * (Issue #197)。
  */
 export const RESULT_INPUT_GRACE_MS = 1000
+
+/**
+ * 猶予期間中の無効表示の alpha (Issue #197)。
+ * ボタンの塗り / 枠と、ボタンラベル・棋譜行のテキストを通常時より
+ * 大きく下げ、「まだ押せない」ことが見た目で分かるようにする。
+ * 猶予明けの通常表示は従来値 (塗り 0.2 / 枠 0.5、ラベル 1.0、
+ * 棋譜行 `KIFU_ROW_ALPHA`) に戻る。
+ */
+export const RESULT_BUTTON_DISABLED_FILL_ALPHA = 0.08
+export const RESULT_BUTTON_DISABLED_BORDER_ALPHA = 0.2
+export const RESULT_DISABLED_TEXT_ALPHA = 0.35
 
 interface ButtonAction {
   key: 'restart' | 'title'
@@ -104,6 +120,8 @@ const BUTTON_RADIUS = 8
 const KIFU_ROW_HEIGHT = 36
 /** 棋譜行: 最終ボタンの中心から先頭行までのオフセット [px]。 */
 const KIFU_ROWS_OFFSET = 64
+/** 棋譜行テキストの通常時 alpha (Issue #168)。猶予中は `RESULT_DISABLED_TEXT_ALPHA`。 */
+const KIFU_ROW_ALPHA = 0.85
 
 interface KifuRow {
   action: 'yaml' | 'markdown' | 'replay'
@@ -132,6 +150,13 @@ export class ResultScene extends Container {
   private readonly now: () => number
   /** 表示開始時刻 (`now()` 基準、Issue #83)。 */
   private readonly shownAt: number
+  /**
+   * 入力が有効な表示状態かどうか (Issue #197)。
+   * 構築時は猶予期間中なので false (無効表示)。`update()` が猶予明けを
+   * 検知して true へ 1 回だけ反転させ、そのときに通常表示へ描き直す。
+   * テストからは getter `isInputActive` で観測できる。
+   */
+  private inputActive = false
   /** 現在適用中のレイアウト (配置は layout.ts の純粋関数で決まる)。 */
   private layout: ResultLayout = resultLayout('landscape')
   /** 現在適用中のレイアウトモード (棋譜行の後付け再配置で使う)。 */
@@ -308,7 +333,10 @@ export class ResultScene extends Container {
       })
       rowText.anchor.set(0.5)
       rowText.x = 0
-      rowText.alpha = 0.85
+      // 猶予中は無効表示、猶予明けに作られた行は通常表示 (Issue #197)。
+      rowText.alpha = this.inputActive
+        ? KIFU_ROW_ALPHA
+        : RESULT_DISABLED_TEXT_ALPHA
       rowText.eventMode = 'static'
       rowText.cursor = 'pointer'
       rowText.on('pointertap', () => {
@@ -361,6 +389,31 @@ export class ResultScene extends Container {
     for (let i = 0; i < this.kifuRows.length; i++) {
       this.kifuRows[i].text.y = rowsStartY + i * KIFU_ROW_HEIGHT
     }
+  }
+
+  /**
+   * 入力が有効な表示状態かどうか (Issue #197)。
+   * 猶予期間中 (無効表示) は false、猶予明けに `update()` が反転させて
+   * 以後は true。入力可否そのものは従来通り `isInInputGracePeriod()`
+   * が決める (こちらは描画状態のキャッシュ)。
+   */
+  get isInputActive(): boolean {
+    return this.inputActive
+  }
+
+  /**
+   * 入力猶予期間の終了を監視する (Issue #197、main の Ticker から毎フレーム)。
+   *
+   * 猶予中は何もしない。猶予が明けた最初の呼び出しでだけ状態を反転させ、
+   * ボタンと棋譜行を通常表示へ描き直す。以後は反転済みなので描き直しは
+   * 二度と起きない。
+   */
+  update(): void {
+    if (this.inputActive) return
+    if (this.isInInputGracePeriod()) return
+    this.inputActive = true
+    for (const entry of this.buttons) this.drawButton(entry)
+    for (const row of this.kifuRows) row.text.alpha = KIFU_ROW_ALPHA
   }
 
   /**
@@ -456,7 +509,8 @@ export class ResultScene extends Container {
     })
     g.on('pointertap', () => {
       // 入力猶予期間中は発火しない (SFX も発火とセットで抑止、Issue #83)。
-      // pointerover / pointerout の hover 描画は猶予中も妨げない。
+      // pointerover / pointerout 自体は猶予中も受けるが、描画は
+      // drawButton が無効表示を維持する (Issue #197)。
       if (this.isInInputGracePeriod()) return
       this.soundManager?.playSfx('ui-select')
       if (entry.key === 'restart') this.opts.onRestart()
@@ -473,9 +527,23 @@ export class ResultScene extends Container {
     const { graphics: g, centerX, centerY, hovered } = entry
     const x = centerX - BUTTON_WIDTH / 2
     const y = centerY - BUTTON_HEIGHT / 2
-    const fillAlpha = hovered ? 0.35 : 0.2
-    const borderAlpha = hovered ? 0.9 : 0.5
-    const borderColor = hovered ? UI_SECONDARY : UI_PRIMARY
+    // 猶予中は hover していてもハイライトせず、塗り・枠・ラベルを
+    // 薄くした無効表示を維持する (Issue #197)。ラベルの alpha も
+    // ここで揃えるため、hover / applyLayout 経由の再描画でも
+    // 表示状態がずれない。
+    const disabled = !this.inputActive
+    const fillAlpha = disabled
+      ? RESULT_BUTTON_DISABLED_FILL_ALPHA
+      : hovered
+        ? 0.35
+        : 0.2
+    const borderAlpha = disabled
+      ? RESULT_BUTTON_DISABLED_BORDER_ALPHA
+      : hovered
+        ? 0.9
+        : 0.5
+    const borderColor = !disabled && hovered ? UI_SECONDARY : UI_PRIMARY
+    entry.text.alpha = disabled ? RESULT_DISABLED_TEXT_ALPHA : 1
     g.clear()
     g.roundRect(x, y, BUTTON_WIDTH, BUTTON_HEIGHT, BUTTON_RADIUS)
       .fill({ color: UI_PRIMARY, alpha: fillAlpha })
