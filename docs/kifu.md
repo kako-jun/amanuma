@@ -9,47 +9,96 @@
 
 ## 形式 v1 (YAML)
 
+下記は完全な記録の例である (この例そのものがパーサで読めることを
+テストで固定している。フィールドの取りうる値は例の後に補足する)。
+
 ```yaml
 format: amanuma-kifu
 version: 1
-playedAt: '2026-12-12T01:30:00.000Z' # ISO 8601。情報用途のみ (再生には使わない)
-mode: puzzle | timeAttack | scoreAttack
-difficulty: easy | normal | hard
-versus: true | false
-cols: 5 # 盤面の論理寸法 (はみ出し行を含まない)
+playedAt: "2026-12-12T01:30:00.000Z"
+mode: scoreAttack
+difficulty: normal
+versus: false
+cols: 5
 rows: 10
-initialBoards: # プレイヤーごと (シングル 1 / 対戦 2)
+initialBoards:
   - player: 0
     board:
-      - '.....'
-      - '34...'
-pieces: # プレイヤーごとに配られたピース (スポーン順)
+      - "....."
+      - "....."
+      - "....."
+      - "....."
+      - "....."
+      - "....."
+      - "....."
+      - "....."
+      - "....."
+      - "3...."
+pieces:
   - player: 0
     list:
       - shape: single
-        cells: [[3, 0, 0]]
-      - shape: domino
-        cells: [[6, 0, 0], [1, 1, 0]]
+        cells: [[4, 0, 0]]
 moves:
-  - player: 0 # 着手したプレイヤー (0 始まり)
-    piece: 0 # そのプレイヤーの pieces へのインデックス
-    col: 2 # ロック時のアンカー列
-    cells: [[6, 0, 0], [1, 1, 0]] # ロック時の最終セル配置 [値, dCol, dRow]
-    cleared: 3 # その手の連鎖全体で消えたセル総数
-    chains: 2 # その手で到達した最大連鎖段数
-    score: 240 # その手のスコア加点
-    garbageSent: 1 # 対戦: 相手へ送ったお邪魔数
-    garbageDropped: [4, 2] # 対戦: 自分の盤面へ落ちたお邪魔の値
+  - player: 0
+    piece: 0
+    col: 1
+    row: 9
+    cells: [[4, 0, 0]]
+    cleared: 2
+    chains: 1
+    score: 70
+    garbageSent: 0
+    garbageDropped: []
 result:
-  kind: gameover | win | lose | timeAttack
-  winner: 0 | 1 | null
-  scores: [1230] # プレイヤーごとの最終スコア
+  kind: gameover
+  winner: null
+  scores: [70]
   elapsedMs: 45230
-finalBoards: # initialBoards と同じ形式
+finalBoards:
   - player: 0
     board:
-      - '.....'
+      - "....."
+      - "....."
+      - "....."
+      - "....."
+      - "....."
+      - "....."
+      - "....."
+      - "....."
+      - "....."
+      - "....."
 ```
+
+フィールド補足:
+
+- `playedAt`: ISO 8601 UTC (`Date#toISOString` 形式、ミリ秒付き・
+  `Z` 終端) のみ受理する。情報用途のみで、再生には使わない。
+- `mode`: `puzzle` / `timeAttack` / `scoreAttack` のいずれか。
+- `difficulty`: `easy` / `normal` / `hard` のいずれか。
+- `versus`: 対戦なら `true` (プレイヤー 2 人)、シングルなら `false`。
+- `cols` / `rows`: 盤面の論理寸法 (はみ出し行を含まない)。
+- `initialBoards` / `finalBoards`: プレイヤーごと (シングル 1 /
+  対戦 2)。`board` は文字列行の配列 (下記「盤面エンコーディング」)。
+- `pieces`: プレイヤーごとに配られたピース (スポーン順)。
+- 着手 (`moves` の各要素):
+  - `player`: 着手したプレイヤー (0 始まり)。
+  - `piece`: そのプレイヤーの `pieces` へのインデックス。
+  - `col` / `row`: ロック時のアンカー列 / アンカー行。`row` は固定に
+    実際に使われた行であり、再生はスポーン位置からの着地再計算では
+    なくこの行へ直接置く (横移動で張り出しの下の空洞へ滑り込ませた
+    ロックは、位置依存の着地規則では再現できないため)。
+  - `cells`: ロック時の最終セル配置 `[値, dCol, dRow]` の列。
+  - `cleared`: その手の連鎖全体 (お邪魔由来を含む) で消えたセル総数。
+  - `chains`: その手で到達した最大連鎖段数。
+  - `score`: その手のスコア加点。
+  - `garbageSent`: 対戦で相手へ送ったお邪魔数 (シングルでは 0)。
+  - `garbageDropped`: その手のターン境界で自分の盤面へ落ちた
+    お邪魔の値 (無ければ空配列)。他の着手フィールドと同様に必須。
+- `result.kind`: `gameover` / `win` / `lose` / `timeAttack`。
+- `result.winner`: 勝者のプレイヤー番号、シングルでは `null`。
+- `result.scores`: プレイヤーごとの最終スコア。
+- `result.elapsedMs`: 経過時間 [ms]。
 
 設計判断:
 
@@ -63,6 +112,12 @@ finalBoards: # initialBoards と同じ形式
 - **セルの表現** は `[値, dCol, dRow]` タプル。着手の `cells` は
   ロック時の最終配置 (回転後の向きを含む) であり、再生はこれを
   そのまま固定するため、途中操作 (移動・回転の過程) は記録しない。
+- **アンカー行 (`row`) も記録する。** 着地行はスポーン位置と盤面に
+  依存する (Issue #149 の着地規則はピースの現在位置より下だけを
+  見る) ため、深い位置で横移動して張り出しの下の空洞へ滑り込ませた
+  ロックは、スポーンからの再計算では張り出しの上に固定されて
+  しまう。そこで固定に実際に使われたアンカー行を着手ごとに記録し、
+  再生はその行へ直接置く。
 - **結果の規約** (1 つに固定する):
   - シングル: `kind` は `gameover` (水面ルール) か `timeAttack`
     (777 達成)。`winner` は null、`scores` は 1 要素。
@@ -77,9 +132,19 @@ finalBoards: # initialBoards と同じ形式
   再現できる。プレイヤー内での着手順は常に実プレイ順である。
 - **お邪魔の集計**: `garbageSent` は実プレイの送信規則
   (消去ステップごとに `floor(消去数 / 3)`) で実際に送られた個数。
+  シングルでは送信自体が存在せず、記録・再計算・照合のいずれでも
+  対戦のときだけ集計する (シングルの記録値は常に 0)。
   `garbageDropped` はその手のターン境界で自分の盤面に実際に落ちた
   (盤内に入った) 値だけを含み、入らなかった分は含まない
   (次手以降の落下でその手に記録される)。
+- **ロックが no-op だった手も 1 手として記録する。** はみ出し重複で
+  固定が全体 no-op になっても連鎖シーケンスは起動し、保留お邪魔の
+  settle・消去・スコア・お邪魔送信が起こりうる。その結果を残すため、
+  固定を試みたピースのセル配置・アンカー列・試みたアンカー行で
+  1 手を開き、シーケンスの結果をその手に集計する。再生でも、範囲内の
+  配置で `lockFallingBlock` が no-op なら固定・settle をせずに
+  連鎖以降をそのまま再現する (配置自体が盤面範囲外の記録は破損と
+  して再生が loud に失敗する)。
 - **chains の定義**: 1 手には通常連鎖とお邪魔由来連鎖の 2 つの
   シーケンスが含まれうるため、`chains` は両者を通じた最大連鎖段数、
   `cleared` / `score` は両者の合計とする。
@@ -116,12 +181,17 @@ finalBoards: # initialBoards と同じ形式
 配線は観測専用で、ゲームの挙動・タイミング・乱数消費には影響しない
 (お邪魔の値はゲームが既に決めたものを読むだけであり、再抽選しない)。
 
-観測フックは `PlayerBoardCallbacks` に 3 つ追加した:
+観測フックは `PlayerBoardCallbacks` に 4 つ追加した:
 
-- `onPieceLocked(cells, anchorCol)`: 通常着地 (ロックディレイ満了) と
+- `onPieceLocked(cells, anchorCol, anchorRow)`: 通常着地 (ロックディレイ満了) と
   ハードドロップの両ロック経路から、固定できた場合にだけ連鎖開始前に
   1 回発火する。最終セル配置はロック前の落下ブロックと固定セル一覧
-  からアンカー相対で復元する。
+  からアンカー相対で復元し、アンカー行はアンカーオフセット (0, 0)
+  のセルの固定行である。
+- `onNoOpLockSequence(cells, anchorCol, anchorRow)`: ロックが全体
+  no-op だったのに連鎖シーケンスが起動する際に発火する。観測側は
+  固定を試みたピースで 1 手を開き、シーケンスの結果をその手へ
+  集計する (上記「ロックが no-op だった手」参照)。
 - `onPieceSpawned(piece)`: 初期ピースと次ピースのスポーンで発火する。
   スポーンは「前の手の連鎖・お邪魔落下が全て終わった」境界なので、
   観測側 (GameScene / VersusScene) はこの発火で前の手を現在スコアで
@@ -135,16 +205,31 @@ VersusScene の `transferGarbage` が実際に消費・転送した個数を観�
 開始し、結果確定時に `finishKifu()` で確定する (main.ts の
 showResult 経路)。
 
+**対戦の確定タイミング**: 決着時点で勝者側の盤面が連鎖シーケンスの
+途中であることがある (両盤面は決着後も更新され続ける)。途中の盤面・
+スコアで確定すると再生と一致しないため、`VersusScene.finishKifu` は
+両盤面が静定している場合だけ同期的に確定し、そうでなければ確定を
+遅延させる: 静定したプレイヤーから順に、その時点の盤面・スコアを
+捕捉してレコーダのそのプレイヤーを封緘 (`sealPlayer`) し、両者揃った
+時点で確定して `onKifuRecord` コールバックで届ける (リザルト画面は
+棋譜行を後付けで表示する)。記録の終端は「決着したシーケンスが静定
+した時点」であり、静定後に勝者が始めた新しい手は記録に含めない
+(封緘以後の観測イベントは無視される)。
+
 ## 再生 (replay)
 
 `simulateKifu(record)` (`src/kifu/replay.ts`) は実プレイと同じ純粋関数の
 列で再シミュレーションする:
 
 1. 初期盤面から GameState を再構築する。
-2. 着手ごとに、記録された最終セル配置のピースを記録のアンカー列に
-   スポーンさせ、`findLandingRow` → `lockFallingBlock` →
+2. 着手ごとに、記録された最終セル配置のピースを記録のアンカー列・
+   アンカー行 (`row`) へ直接置き、`lockFallingBlock` →
    `settleAfterLock` (Issue #143) → `runChain` の順に適用する
    (PlayerBoard のロックパスと同一順序)。待機時間はすべて 0。
+   ロックが no-op の手は固定・settle をせず連鎖以降を再現する。
+   タイムアタックでは実プレイと同じく、777 を含む消去ステップで
+   連鎖を打ち切り (そのステップの消去・得点・重力は通常通り)、
+   お邪魔落下へは進まずラン終了として扱う。
 3. その手の `garbageDropped` を共有の純粋関数 `dropGarbageValues`
    (`src/game/garbage.ts`、PlayerBoard から抽出) で落とし、
    実プレイの settle と同じく「配置 → 連鎖 → 未配置分の再配置」を
