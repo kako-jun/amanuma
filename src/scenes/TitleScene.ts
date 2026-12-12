@@ -24,7 +24,12 @@
  *   従来通りカーソルを持たず、キーが直接アクションを発火する
  *   ため、このフィードバックはポインタ hover 専用である。
  * - 選択段 (モード / 難易度 / はじめる / もどる) は動的な値を
- *   含むため従来通りの素テキスト行のまま (Issue #108)。
+ *   含むため従来通りの素テキスト行のまま (Issue #108)。ただし
+ *   Issue #201 で「はじめる」だけは行群から切り離す: 直前に追加
+ *   間隔 (layout.ts の SETUP_START_GAP_PX) が入り、常時淡いシアン +
+ *   グローの専用スタイル (menuStartStyle) を持つ。同 Issue で
+ *   モード / 難易度行は中央寄せをやめて左端固定にし、値の語が
+ *   変わってもラベルが動かないようにした。
  *
  * メニュー画像の言語: `src/lib/language.ts` の言語設定
  * (`amanuma:lang`、既定 'ja') で ja / en の画像セットを切り替える。
@@ -68,6 +73,7 @@ import {
   VIEW_H,
   VIEW_W,
   coverScaleForView,
+  setupRowCenterY,
   titleLayout,
   type TitleLayout,
 } from './layout'
@@ -179,6 +185,49 @@ const menuHoverStyle = new TextStyle({
     distance: 0,
   },
 })
+/**
+ * 「はじめる」行専用の常時スタイル (Issue #201)。
+ *
+ * 書体・字間は menuBaseStyle と同一で、色だけを選択段の hover 色
+ * (淡いシアン 0xd9fbff) にし、menuHoverStyle と同じシアンの
+ * dropShadow グローを常時付ける。新しい色は導入しない。
+ */
+const menuStartStyle = new TextStyle({
+  fontFamily: 'Inter, system-ui, sans-serif',
+  fontSize: 20,
+  fontWeight: '600',
+  fill: 0xd9fbff,
+  align: 'center',
+  letterSpacing: 6,
+  dropShadow: {
+    color: UI_SECONDARY,
+    alpha: 0.85,
+    blur: 8,
+    angle: 0,
+    distance: 0,
+  },
+})
+
+/**
+ * モード行ラベルの左端 x [px] (行中心 = ノード原点基準、Issue #201)。
+ *
+ * モード / 難易度行は中央寄せをやめ、左端をこの位置に固定する
+ * (anchor.x = 0)。値の語 (タイムアタック / やさしい 等) が変わっても
+ * 接頭辞も値の左端も動かないため、ラベルがガクガクしない。本値は
+ * 最長ラベル「モード：タイムアタック」/「モード：スコアアタック」
+ * (全角 11 字: 11 × 20px + 字間 6px × 10 = 280px) の半幅である。
+ * 従来の中央寄せは光学補正 (text.x = 3) を含んでいたため、本左端は
+ * 最長時でも従来位置より 3px 左に来るが、意図した不可視の差であり、
+ * 肝心の不変条件 (語が変わっても左端が動かない) には影響しない。
+ */
+const SETUP_MODE_LABEL_LEFT_X = -140
+/**
+ * 難易度行ラベルの左端 x [px] (行中心基準、Issue #201)。
+ * 最長ラベル「難易度：むずかしい」(全角 9 字: 9 × 20px +
+ * 字間 6px × 8 = 228px) の半幅 (導出は
+ * {@link SETUP_MODE_LABEL_LEFT_X} と同じ)。
+ */
+const SETUP_DIFFICULTY_LABEL_LEFT_X = -114
 
 /** 画像行の通常時 tint (等倍 = 画像そのまま)。 */
 const MENU_TINT_NORMAL = 0xffffff
@@ -298,8 +347,8 @@ export class TitleScene extends Container {
       { role: 'back', label: 'もどる', onTap: () => this.showMain() },
     ]
     for (let i = 0; i < setupDefs.length; i++) {
-      const cy = layout.setupStartY + i * layout.setupLineHeight
-      const entry = this.addSetupItem(setupDefs[i].label, cy)
+      const cy = setupRowCenterY(layout, i)
+      const entry = this.addSetupItem(setupDefs[i].label, cy, setupDefs[i].role)
       entry.setupRole = setupDefs[i].role
       entry.onTap = setupDefs[i].onTap
       entry.node.visible = false
@@ -377,9 +426,11 @@ export class TitleScene extends Container {
       this.placeMenuImageEntry(entry, layout)
     }
     // 選択段の行は従来の配置 (中央寄せ・setupStartY 起点) に追随する。
+    // 「はじめる」直前の追加間隔 (Issue #201) を含む行位置は構築時と
+    // 同じ setupRowCenterY で引く。
     for (let i = 0; i < this.setupEntries.length; i++) {
       const entry = this.setupEntries[i]
-      entry.centerY = layout.setupStartY + i * layout.setupLineHeight
+      entry.centerY = setupRowCenterY(layout, i)
       entry.node.x = 0
       entry.node.y = entry.centerY
       entry.hitArea.y = -layout.setupLineHeight / 2
@@ -600,9 +651,13 @@ export class TitleScene extends Container {
           .stroke({ color: UI_SECONDARY, alpha: 0.9, width: 1 })
       } else if (hovered.text) {
         const w = hovered.text.width
+        // 下線はテキストの実左端から引く: 中央寄せ行 (anchor.x = 0.5)
+        // でも左端固定行 (モード / 難易度、anchor.x = 0、Issue #201)
+        // でも、左端 = node.x + text.x − anchor.x × w で共通に求まる。
+        const left = hovered.node.x + hovered.text.x - hovered.text.anchor.x * w
         this.underline
-          .moveTo(-w / 2, hovered.centerY + 17)
-          .lineTo(w / 2, hovered.centerY + 17)
+          .moveTo(left, hovered.centerY + 17)
+          .lineTo(left + w, hovered.centerY + 17)
           .stroke({ color: UI_SECONDARY, alpha: 0.9, width: 1 })
       }
     }
@@ -770,11 +825,39 @@ export class TitleScene extends Container {
     return entry
   }
 
-  /** 選択段のテキスト行を 1 件作る (Issue #108、従来通りの素テキスト)。 */
-  private addSetupItem(label: string, cy: number): MenuEntry {
-    const text = new Text({ text: label, style: menuBaseStyle })
-    text.anchor.set(0.5)
-    text.x = 3 // letterSpacing 分の光学補正
+  /**
+   * 選択段のテキスト行を 1 件作る (Issue #108、従来通りの素テキスト)。
+   * 「はじめる」行だけは常時アクセントの専用スタイル
+   * (Issue #201、{@link menuStartStyle}) を使い、hover の有無で
+   * スタイルが変わらない。
+   *
+   * モード / 難易度行は値の語が変わるたびに全体が再センタリングして
+   * ガクガクするのを防ぐため (Issue #201)、中央寄せではなく左端固定
+   * (anchor.x = 0、x = SETUP_MODE_LABEL_LEFT_X /
+   * SETUP_DIFFICULTY_LABEL_LEFT_X) にする。接頭辞 (「モード：」/
+   * 「難易度：」) の幅は不変なので、値の左端も固定される。
+   * 「はじめる」/「もどる」は値を持たない固定語のため従来通り中央寄せ。
+   */
+  private addSetupItem(
+    label: string,
+    cy: number,
+    role?: MenuEntry['setupRole']
+  ): MenuEntry {
+    const isStart = role === 'start'
+    const text = new Text({
+      text: label,
+      style: isStart ? menuStartStyle : menuBaseStyle,
+    })
+    if (role === 'mode' || role === 'difficulty') {
+      text.anchor.set(0, 0.5)
+      text.x =
+        role === 'mode'
+          ? SETUP_MODE_LABEL_LEFT_X
+          : SETUP_DIFFICULTY_LABEL_LEFT_X
+    } else {
+      text.anchor.set(0.5)
+      text.x = 3 // letterSpacing 分の光学補正
+    }
     text.y = 0
 
     const node = new Container()
@@ -807,11 +890,13 @@ export class TitleScene extends Container {
 
     node.on('pointerover', () => {
       entry.hovered = true
-      text.style = menuHoverStyle
+      // 「はじめる」は既にアクセント済みのため hover でも同じスタイル。
+      text.style = isStart ? menuStartStyle : menuHoverStyle
     })
     node.on('pointerout', () => {
       entry.hovered = false
-      text.style = menuBaseStyle
+      // 「はじめる」は menuBaseStyle ではなく専用スタイルへ戻す (Issue #201)。
+      text.style = isStart ? menuStartStyle : menuBaseStyle
     })
     node.on('pointertap', () => {
       this.handleTap(entry, this.setupEntries)
