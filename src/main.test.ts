@@ -536,15 +536,17 @@ describe('main.ts 静的ガード (Issue #146)', () => {
   it('T146-D3: 対戦の終了コールバック 4 つ全てが showResult( を呼ぶ', () => {
     // 本体切り出しではなく marker 直後の区間に showResult( が
     // 現れることを固定する (本体の形に依存しない切り出し)。
+    // 区間は 500 文字: Issue #200 の captured-outcome 前置き
+    // (problemOutcome の捕捉行 + 説明コメント) 分を織り込む。
     for (const cb of [
-      'onP1Win: () =>',
-      'onP2Win: () =>',
-      'onP1TimeAttackWin: () =>',
-      'onP2TimeAttackWin: () =>',
+      'onP1Win: (outcome) =>',
+      'onP2Win: (outcome) =>',
+      'onP1TimeAttackWin: (outcome) =>',
+      'onP2TimeAttackWin: (outcome) =>',
     ]) {
       const i = mainSource.indexOf(cb)
       expect(i, cb).toBeGreaterThanOrEqual(0)
-      expect(mainSource.slice(i, i + 300), cb).toContain('showResult(')
+      expect(mainSource.slice(i, i + 500), cb).toContain('showResult(')
     }
   })
 
@@ -1063,25 +1065,27 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     // 流し、そちらは onP*Win より onP*TimeAttackWin を優先する。よって
     // 問題の detailText は TimeAttackWin 側にも無ければ結果に出ない
     // (失敗経路の onP*Win 側だけでは不十分)。
-    const p1 = functionBody(mainSource, 'onP1TimeAttackWin: () =>')
+    const p1 = functionBody(mainSource, 'onP1TimeAttackWin: (outcome) =>')
     expect(p1).toContain("versusScene.finishKifu(0, 'timeAttack')")
-    expect(p1).toContain('if (lastProblemOutcome !== null)')
+    expect(p1).toContain('outcome ?? lastProblemOutcome')
+    expect(p1).toContain('if (problemOutcome !== null)')
     // Issue #203: detailText は辞書経由の呼び出し形で固定する
     // (ja のリテラル文言そのものは i18n.test.ts の I18N-04 が固定)。
     expect(p1).toContain("detailText: t('problemDetail', {")
-    expect(p1).toContain('moves: lastProblemOutcome.movesUsed')
-    expect(p1).toContain('score: lastProblemOutcome.score')
+    expect(p1).toContain('moves: problemOutcome.movesUsed')
+    expect(p1).toContain('score: problemOutcome.score')
     expect(p1).toContain("kind: 'win'")
     // 問題でない通常のタイムアタックは従来通り経過時間表示のまま。
     expect(p1).toContain('elapsedMs: versusScene.p1.getState()?.elapsedMs ?? 0')
     expect(p1.indexOf('detailText:')).toBeLessThan(p1.indexOf('elapsedMs:'))
 
-    const p2 = functionBody(mainSource, 'onP2TimeAttackWin: () =>')
+    const p2 = functionBody(mainSource, 'onP2TimeAttackWin: (outcome) =>')
     expect(p2).toContain("versusScene.finishKifu(1, 'timeAttack')")
-    expect(p2).toContain('if (lastProblemOutcome !== null)')
+    expect(p2).toContain('outcome ?? lastProblemOutcome')
+    expect(p2).toContain('if (problemOutcome !== null)')
     expect(p2).toContain("detailText: t('problemDetail', {")
-    expect(p2).toContain('moves: lastProblemOutcome.movesUsed')
-    expect(p2).toContain('score: lastProblemOutcome.score')
+    expect(p2).toContain('moves: problemOutcome.movesUsed')
+    expect(p2).toContain('score: problemOutcome.score')
     expect(p2).toContain("kind: 'lose'")
     expect(p2).toContain('elapsedMs: versusScene.p2.getState()?.elapsedMs ?? 0')
     expect(p2.indexOf('detailText:')).toBeLessThan(p2.indexOf('elapsedMs:'))
@@ -1289,8 +1293,8 @@ describe('main.ts の手数リザルト配線 (Issue #176)', () => {
   }
 
   it('M176-S01: 対戦スコアアタックの勝敗 (onP1Win / onP2Win の通常分岐) は両者の手数を detailText で併記する', () => {
-    const p1Win = section(mainSource, 'onP1Win: () => {', 'onP2Win: () => {')
-    const p2Win = section(mainSource, 'onP2Win: () => {', 'onKifuRecord')
+    const p1Win = section(mainSource, 'onP1Win: (outcome) => {', 'onP2Win: (outcome) => {')
+    const p2Win = section(mainSource, 'onP2Win: (outcome) => {', 'onKifuRecord')
     for (const handler of [p1Win, p2Win]) {
       // 問題分岐 (lastProblemOutcome) でもタイムアタック分岐でもない
       // 通常分岐の showResult が、両者の手数を併記した detailText を
@@ -1315,11 +1319,11 @@ describe('main.ts の手数リザルト配線 (Issue #176)', () => {
   })
 
   it('M176-S02: タイムアタックは勝者だけの手数を moves で渡し、シングルは board の手数、showResult は moves を ResultScene へ転送する', () => {
-    const p1Win = section(mainSource, 'onP1Win: () => {', 'onP2Win: () => {')
+    const p1Win = section(mainSource, 'onP1Win: (outcome) => {', 'onP2Win: (outcome) => {')
     expect(p1Win).toContain('moves: versusScene.p1.getMovesUsed()')
     expect(p1Win).not.toContain('moves: versusScene.p2.getMovesUsed()')
 
-    const p2Win = section(mainSource, 'onP2Win: () => {', 'onKifuRecord')
+    const p2Win = section(mainSource, 'onP2Win: (outcome) => {', 'onKifuRecord')
     expect(p2Win).toContain('moves: versusScene.p2.getMovesUsed()')
     expect(p2Win).not.toContain('moves: versusScene.p1.getMovesUsed()')
 
