@@ -429,6 +429,13 @@ export class TitleScene extends Container {
       entry.label = TITLE_MENU_LABELS[next][kind]
       // 表示幅・スケールを新しいテクスチャで引き直す。
       this.placeMenuImageEntry(entry, this.layout)
+      if (!tex) {
+        // テクスチャが無い行は構築時の初期値と同じ表示幅 0 に戻す
+        // (placeMenuImageEntry は Texture.EMPTY からは実幅を引けない
+        // ため、前の言語の幅が残ると見えない行に hover 下線幅だけが
+        // 残ってしまう。Issue #183)。
+        entry.displayWidth = 0
+      }
     }
   }
 

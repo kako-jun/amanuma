@@ -336,6 +336,9 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     const versus = byAction.get('versus')!
     expect(versus.sprite!.texture).toBe(Texture.EMPTY)
     expect(versus.sprite!.visible).toBe(false)
+    // テクスチャが無い行の表示幅は構築時 (初期値) と同じ 0 になり、
+    // 前の言語 (ja) の幅は残らない。
+    expect(versus.displayWidth).toBe(0)
     expect(versus.label).toBe('VERSUS')
     // 他の行は通常通り en セットへ差し替わる。
     for (const kind of ['single', 'options', 'continue'] as const) {
@@ -350,6 +353,12 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     scene.refreshLanguage()
     expect(versus.sprite!.texture).toBe(h.menuTex!.ja.versus)
     expect(versus.sprite!.visible).toBe(true)
+    // 表示幅も ja セットの比 × menuImageHeight(88) へ復帰する。
+    const jaVersusTex = h.menuTex!.ja.versus
+    expect(versus.displayWidth).toBeCloseTo(
+      jaVersusTex.width * (88 / jaVersusTex.height),
+      10
+    )
     expect(versus.label).toBe('対戦')
   })
 
