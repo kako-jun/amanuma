@@ -3,7 +3,9 @@
  *
  * 最小限の著者/プレイヤー向け UI を canvas 外の DOM で提供する
  * (フッター表示と同じ「HTML シェル」側の仕組み。色・フォントは
- * DESIGN.md のトークン: 背景 #0f0f1a / Inter / ガラスボタン)。
+ * DESIGN.md のトークン: 背景 #0f0f1a。ボタンは Issue #198 で
+ * クリック可能テキストの共有スタイル (太ゴシック・白・シアングロー、
+ * 枠なし) に統一した)。
  *
  * - タイトル表示中: 問題テキスト (JSON) の貼り付け開始と、シード入力
  *   での開始 (シード問題) の入口。
@@ -12,7 +14,12 @@
  *
  * ゲーム本体 (PixiJS) には依存せず、表示切替とコールバックだけを持つ。
  * DOM が無い環境では全て no-op。
+ *
+ * 表示文は辞書 (Issue #203) から引き、パネルはページの寿命の間
+ * 生き続けるため言語変更を購読してその場で差し替える。
  */
+import { t } from './i18n'
+import { onLanguageChange } from './language'
 
 export interface ProblemPanelHandlers {
   /** 問題テキストで開始する (パースと開始は呼び出し側)。 */
@@ -68,17 +75,21 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   // --- 取り込み入口 (タイトル) ---
   const importBox = el('div', 'problem-panel__section')
   const textarea = el('textarea', 'problem-panel__textarea')
-  textarea.placeholder = '問題テキスト (JSON) を貼り付け'
+  textarea.placeholder = t('panelImportPlaceholder')
   textarea.rows = 3
-  const importButton = el('button', 'problem-panel__button', '問題を開始')
+  const importButton = el(
+    'button',
+    'problem-panel__button',
+    t('panelImportButton')
+  )
   importButton.addEventListener('click', () => {
     const text = textarea.value.trim()
     if (text.length > 0) handlers.onImportProblem(text)
   })
   const seedRow = el('div', 'problem-panel__row')
   const seedInput = el('input', 'problem-panel__input')
-  seedInput.placeholder = 'シード'
-  const seedButton = el('button', 'problem-panel__button', 'シードで開始')
+  seedInput.placeholder = t('panelSeedPlaceholder')
+  const seedButton = el('button', 'problem-panel__button', t('panelSeedButton'))
   seedButton.addEventListener('click', () => {
     const seed = seedInput.value.trim()
     if (seed.length > 0) handlers.onStartSeed(seed)
@@ -92,12 +103,20 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   // 解あり検証済みマーカー (Issue #175)。検証済みのときだけ出す。
   const verificationLabel = el('span', 'problem-panel__seed', '')
   verificationLabel.hidden = true
-  const copySeedButton = el('button', 'problem-panel__button', 'シードをコピー')
+  const copySeedButton = el(
+    'button',
+    'problem-panel__button',
+    t('panelCopySeed')
+  )
   copySeedButton.addEventListener('click', () => {
     const seed = handlers.getSeed()
     if (seed !== null) void copyText(seed)
   })
-  const copyLinkButton = el('button', 'problem-panel__button', 'リンクをコピー')
+  const copyLinkButton = el(
+    'button',
+    'problem-panel__button',
+    t('panelCopyLink')
+  )
   copyLinkButton.addEventListener('click', () => {
     const url = handlers.getShareUrl()
     if (url !== null) void copyText(url)
@@ -125,6 +144,21 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
       copyLinkButton.hidden = handlers.getShareUrl() === null
     }
   }
+
+  // パネルはページの寿命の間生き続ける (破棄経路は無い) ため、
+  // 言語変更の購読は解除しない (Issue #203)。検証済みマーカーは
+  // handlers 経由で言語依存の文言が返るため、apply() の再実行で追随
+  // させる (プレイ中の言語切替でも古い言語のまま残らない)。
+  onLanguageChange(() => {
+    textarea.placeholder = t('panelImportPlaceholder')
+    importButton.textContent = t('panelImportButton')
+    seedInput.placeholder = t('panelSeedPlaceholder')
+    seedButton.textContent = t('panelSeedButton')
+    copySeedButton.textContent = t('panelCopySeed')
+    copyLinkButton.textContent = t('panelCopyLink')
+    apply()
+  })
+
   return {
     setMode: next => {
       mode = next

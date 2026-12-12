@@ -20,6 +20,8 @@ import {
   type FederatedPointerEvent,
 } from 'pixi.js'
 import { OptionsScene } from './OptionsScene'
+import { CLICKABLE_FILL, CLICKABLE_FONT_FAMILY } from './clickableStyle'
+import type { TextStyle } from 'pixi.js'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { SoundManager } from '../audio/SoundManager'
 import { getLanguage, setLanguage } from '../lib/language'
@@ -55,6 +57,27 @@ function setupAudioMock(): void {
 
 function restoreAudioMock(): void {
   globalThis.Audio = originalAudio
+}
+
+function expectClickable(style: TextStyle, fontSize: number, hover = false) {
+  expect(style.fontFamily).toBe(CLICKABLE_FONT_FAMILY)
+  expect(style.fontSize).toBe(fontSize)
+  expect(style.fontWeight).toBe('700')
+  expect(style.fill).toBe(CLICKABLE_FILL)
+  expect(style.letterSpacing).toBe(0)
+  const s = style.dropShadow as {
+    color: unknown
+    alpha: number
+    blur: number
+    angle: number
+    distance: number
+  } | null
+  expect(s).not.toBeNull()
+  expect(s?.color).toBe(0xa5e8fa)
+  expect(s?.alpha).toBe(hover ? 0.95 : 0.6)
+  expect(s?.blur).toBeCloseTo(fontSize * (hover ? 2 : 1) * (14 / 128), 5)
+  expect(s?.angle).toBe(0)
+  expect(s?.distance).toBe(0)
 }
 
 describe('OptionsScene', () => {
@@ -300,9 +323,11 @@ describe('OptionsScene', () => {
 
     languageRow(scene).emit('pointertap', {} as FederatedPointerEvent)
     expect(sm.isMuted()).toBe(false)
-    expect(soundRow(scene).text).toBe('サウンド ON')
+    // 言語が en に切り替わったため、サウンド行も英語で描き直される (Issue #203)。
+    expect(soundRow(scene).text).toBe('SOUND ON')
 
     soundRow(scene).emit('pointertap', {} as FederatedPointerEvent)
+    expect(soundRow(scene).text).toBe('SOUND OFF')
     expect(localStorage.getItem('amanuma:lang')).toBe('en')
     expect(languageRow(scene).text).toBe('言語 / Language: English')
   })
@@ -386,6 +411,7 @@ describe('OptionsScene', () => {
     language.emit('pointerover', {} as FederatedPointerEvent)
     expect(underline.alpha).toBeCloseTo(0.85)
     expect(language.style).not.toBe(baseStyle)
+    expectClickable(language.style, 20, true)
     // 他行のスタイルには漏れない。
     expect(sound.style).toBe(baseStyle)
     expect(back.style).toBe(baseStyle)
@@ -393,6 +419,20 @@ describe('OptionsScene', () => {
     language.emit('pointerout', {} as FederatedPointerEvent)
     expect(underline.alpha).toBe(0)
     expect(language.style).toBe(baseStyle)
+  })
+
+  it('TC-198-O-01: 全 3 行は共有クリック可能スタイル (20px) の同一インスタンスを共有し、各行 text.x は 0 (Issue #198)', () => {
+    const { scene } = makeScene({ soundManager: new SoundManager() })
+    const sound = soundRow(scene)
+    const language = languageRow(scene)
+    const back = backRow(scene)
+    expect(sound.style).toBe(language.style)
+    expect(language.style).toBe(back.style)
+    expect(sound.style).toBe(back.style)
+    expectClickable(sound.style, 20)
+    expect(sound.x).toBe(0)
+    expect(language.x).toBe(0)
+    expect(back.x).toBe(0)
   })
 
   it('TC-183-O-11: 言語行を hover 中に切り替えると、下線が切替後ラベル (English) の幅で描き直される (Issue #183)', () => {
@@ -538,6 +578,56 @@ describe('OptionsScene', () => {
     expect(playSpy).toHaveBeenCalledWith('ui-select')
     expect(localStorage.getItem('amanuma:lang')).toBe('en')
     expect(sm.isMuted()).toBe(false)
+  })
+
+  // --------------------------------------------------------------------
+  // DT-1c: 全行のローカライズ (Issue #203)
+  // --------------------------------------------------------------------
+
+  /** 見出し Text (internals 経由で取得する。文言検索には頼らない)。 */
+  const headingOf = (scene: OptionsScene): Text =>
+    (scene as unknown as { heading: Text }).heading
+
+  it('TC-203-O-01: 保存済み en で生成すると見出し・サウンド行・もどる行が英語になり、ミュート時は SOUND OFF (Issue #203)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const { scene } = makeScene({ soundManager: new SoundManager() })
+    expect(headingOf(scene).text).toBe('SETTINGS')
+    expect(soundRow(scene).text).toBe('SOUND ON')
+    expect(backRow(scene).text).toBe('BACK')
+    expect(languageRow(scene).text).toBe('言語 / Language: English')
+
+    const muted = makeScene({
+      soundManager: new SoundManager({ muted: true }),
+    })
+    expect(soundRow(muted.scene).text).toBe('SOUND OFF')
+  })
+
+  it('TC-203-O-02: ja で生成した後に外部 setLanguage で見出し・サウンド行・もどる行が切り替わり、ja へ戻る (Issue #203)', () => {
+    const { scene } = makeScene({ soundManager: new SoundManager() })
+    expect(headingOf(scene).text).toBe('設定')
+    expect(soundRow(scene).text).toBe('サウンド ON')
+    expect(backRow(scene).text).toBe('もどる')
+
+    setLanguage('en')
+    expect(headingOf(scene).text).toBe('SETTINGS')
+    expect(soundRow(scene).text).toBe('SOUND ON')
+    expect(backRow(scene).text).toBe('BACK')
+
+    setLanguage('ja')
+    expect(headingOf(scene).text).toBe('設定')
+    expect(soundRow(scene).text).toBe('サウンド ON')
+    expect(backRow(scene).text).toBe('もどる')
+  })
+
+  it('TC-203-O-03: 先にミュートしてから言語を切り替えると、サウンド行は状態から再導出された SOUND OFF になる (リセットされない) (Issue #203)', () => {
+    const sm = new SoundManager()
+    const { scene } = makeScene({ soundManager: sm })
+    sm.toggleMute()
+    expect(soundRow(scene).text).toBe('サウンド OFF')
+
+    setLanguage('en')
+    expect(sm.isMuted()).toBe(true)
+    expect(soundRow(scene).text).toBe('SOUND OFF')
   })
 
   it('TC-O-11: muted=true の SoundManager で生成すると初期ラベルが「サウンド OFF」', () => {

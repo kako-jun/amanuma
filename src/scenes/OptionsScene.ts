@@ -10,7 +10,8 @@
  * (SoundManager が保持し、`amanuma:muted` に永続化する) と
  * 言語 (Issue #183、`src/lib/language.ts` が `amanuma:lang` に
  * 永続化する) の 2 つである。言語はタイトル画面メイン段の
- * メニュー画像セットだけに効き、他の UI はローカライズしない。
+ * メニュー画像セットに加え、Issue #203 で本画面を含む各 UI の
+ * 文字列 (辞書 `src/lib/i18n.ts`) にも効く。
  * 言語行のラベルは切り替え前の言語でも探せるよう常に日英併記
  * (`言語 / Language: 日本語` / `言語 / Language: English`) とし、
  * 現在の選択を末尾に示す。
@@ -18,8 +19,9 @@
  * デザインは TitleScene と同じ言語 (DESIGN.md「凝っているがシンプル」):
  * - 全面に環境写真プレート + 紺グレード (α0.28) で可読性確保。
  * - 見出しは小さな「設定」のみ。説明文は足さない。
- * - 設定行・「もどる」行は素のテキスト (20px、letter-spacing 6、枠なし)。
- *   hover でグロー + 下線、タップ判定は行全体。
+ * - 設定行・「もどる」行は素のテキスト (20px、枠なし)。スタイルは
+ *   clickableStyle.ts の共有スタイル (Issue #198: タイトルメニュー画像と
+ *   同じ書体・白・シアングロー)。hover でグロー強化 + 下線、タップ判定は行全体。
  *
  * 状態は持たない: 表示は SoundManager / 言語設定の現在値だけから描き、
  * 変化は `SoundManager.onMuteChange` / `onLanguageChange` で受けて
@@ -31,16 +33,10 @@
  * で `select1` (1) → サウンド切替、`select2` (2) → 言語切替も割り当てる
  * (Issue #183)。ポインタ (マウス / タッチ) が主経路であることは従来通り。
  */
-import {
-  Container,
-  Graphics,
-  Rectangle,
-  Sprite,
-  Text,
-  TextStyle,
-} from 'pixi.js'
+import { Container, Graphics, Rectangle, Sprite, Text } from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_BG, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import { clickableHoverTextStyle, clickableTextStyle } from './clickableStyle'
 import { getEnvTexture } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
 import {
@@ -49,6 +45,7 @@ import {
   setLanguage,
   type Language,
 } from '../lib/language'
+import { t } from '../lib/i18n'
 import {
   VIEW_H,
   VIEW_W,
@@ -74,29 +71,10 @@ interface RowEntry {
   centerY: number
 }
 
-const rowBaseStyle = new TextStyle({
-  fontFamily: 'Inter, system-ui, sans-serif',
-  fontSize: 20,
-  fontWeight: '600',
-  fill: UI_TEXT_PRIMARY,
-  align: 'center',
-  letterSpacing: 6,
-})
-const rowHoverStyle = new TextStyle({
-  fontFamily: 'Inter, system-ui, sans-serif',
-  fontSize: 20,
-  fontWeight: '600',
-  fill: 0xd9fbff,
-  align: 'center',
-  letterSpacing: 6,
-  dropShadow: {
-    color: UI_SECONDARY,
-    alpha: 0.85,
-    blur: 8,
-    angle: 0,
-    distance: 0,
-  },
-})
+// 行スタイルは clickableStyle.ts の共有スタイル (Issue #198:
+// タイトルメニュー画像と同じ書体・白・シアングロー、サイズのみ 20px)。
+const rowBaseStyle = clickableTextStyle(20)
+const rowHoverStyle = clickableHoverTextStyle(20)
 
 export class OptionsScene extends Container {
   private readonly opts: OptionsSceneOptions
@@ -138,7 +116,7 @@ export class OptionsScene extends Container {
 
     // --- 見出し (最小限) ---
     const heading = new Text({
-      text: '設定',
+      text: t('optionsTitle'),
       style: {
         fontFamily: 'Inter, system-ui, sans-serif',
         fontSize: 15,
@@ -179,7 +157,7 @@ export class OptionsScene extends Container {
     this.refreshLanguageLabel()
 
     // --- もどる行 ---
-    this.backRow = this.addRow(layout.backRowY, () => this.back(), 'もどる')
+    this.backRow = this.addRow(layout.backRowY, () => this.back(), t('back'))
 
     // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
     // main.ts が applyLayout() を呼ぶ。
@@ -191,7 +169,12 @@ export class OptionsScene extends Container {
       : null
 
     // 言語も同じ流儀: 外部からの setLanguage に表示を追随させる。
-    this.unsubLanguage = onLanguageChange(() => this.refreshLanguageLabel())
+    // Issue #203 で言語行だけでなく、見出し・サウンド行・もどる行も
+    // 辞書経由になったため、それらも合わせて描き直す。
+    this.unsubLanguage = onLanguageChange(() => {
+      this.refreshLanguageLabel()
+      this.refreshLocalizedLabels()
+    })
 
     this.eventMode = 'static'
     this.cursor = 'default'
@@ -241,10 +224,26 @@ export class OptionsScene extends Container {
   // private
   // ----------------------------------------------------------------------
 
+  /**
+   * 言語に依存する表示 (見出し・サウンド行・もどる行) を現在の
+   * 言語で描き直す (Issue #203)。言語行は日英併記のため対象外で、
+   * `refreshLanguageLabel` が別に担う。
+   */
+  private refreshLocalizedLabels(): void {
+    this.heading.text = t('optionsTitle')
+    this.refreshSoundLabel()
+    if (this.backRow) {
+      this.backRow.text.text = t('back')
+      if (this.hoveredRow === this.backRow) {
+        this.drawUnderline(this.backRow)
+      }
+    }
+  }
+
   /** サウンド行の表示を SoundManager の現在値で描き直す。 */
   private refreshSoundLabel(): void {
     const muted = this.soundManager?.isMuted() ?? false
-    this.soundText.text = muted ? 'サウンド OFF' : 'サウンド ON'
+    this.soundText.text = muted ? t('soundOff') : t('soundOn')
     // hover 中にラベルが変わると幅も変わるため、下線を現在の
     // ラベル幅で描き直す (旧ラベル幅の下線が残らないように)。
     if (this.soundRow && this.hoveredRow === this.soundRow) {
@@ -357,7 +356,9 @@ export class OptionsScene extends Container {
   ): RowEntry {
     const text = new Text({ text: label ?? '', style: rowBaseStyle })
     text.anchor.set(0.5)
-    text.x = 3 // letterSpacing 分の光学補正 (TitleScene と同じ)
+    // 共有スタイルは letterSpacing 0 (Issue #198) のため、旧 letterSpacing
+    // 分の光学補正は不要。
+    text.x = 0
     text.y = cy
     text.eventMode = 'static'
     text.cursor = 'pointer'
