@@ -1,0 +1,181 @@
+// @vitest-environment jsdom
+/**
+ * UI 文字列辞書 (src/lib/i18n.ts) のテスト (Issue #203)。
+ *
+ * vitest.config は src/lib/** を node 環境で実行するため、このファイルは
+ * 先頭の docblock で jsdom を指定する (localStorage が必要、
+ * language.test.ts と同じ流儀)。
+ *
+ * 辞書の完全性 (キー集合・プレースホルダ集合・ja 文言のバイト同一) と
+ * `t()` の置換規則・言語解決を固定する。ja の文言は各シーンへ
+ * ハードコードされていた文字列そのものであり、I18N-04 がその全量を
+ * リテラルで固定する (日本語表示を変えないためのピン)。なお
+ * backButton は #204 の「もどる」統一、棋譜行は #195 の Markdown 廃止
+ * (リプレイは [2] へ繰り上げ) に追随した現在の文言を固定する。
+ * I18N-05 は欠番: 「en で各画面が英語になる」観点はシーン別テスト
+ * (T203-* / TC-203-* / BB203-* / P203-*) が担う。
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { STRINGS, t, type StringKey } from './i18n'
+import { getLanguage, setLanguage } from './language'
+import { versusScoreAttackDetailText } from '../game/scoreDisplay'
+
+/** テンプレート中の `{name}` プレースホルダ名の集合 (ソート済み)。 */
+function placeholderNames(template: string): string[] {
+  return [...new Set([...template.matchAll(/\{(\w+)\}/g)].map(m => m[1]))].sort()
+}
+
+describe('i18n 辞書 (Issue #203)', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    localStorage.clear()
+  })
+
+  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 35', () => {
+    expect(Object.keys(STRINGS.ja)).toHaveLength(35)
+    expect(Object.keys(STRINGS.en).sort()).toEqual(
+      Object.keys(STRINGS.ja).sort()
+    )
+  })
+
+  it('I18N-02: どちらの言語にも空文字・空白だけの値はない', () => {
+    for (const lang of ['ja', 'en'] as const) {
+      for (const [key, value] of Object.entries(STRINGS[lang])) {
+        expect(value.trim(), `${lang}.${key}`).not.toBe('')
+      }
+    }
+  })
+
+  it('I18N-03: プレースホルダ名の集合はキーごとに ja / en で一致し、テンプレートキーは正確に固定される', () => {
+    const expected: Partial<Record<StringKey, string[]>> = {
+      setupMode: ['value'],
+      setupDifficulty: ['value'],
+      resultMoves: ['moves'],
+      problemDetail: ['moves', 'score'],
+      versusMovesDetail: ['p1', 'p2'],
+      replayInitialStep: ['total'],
+      replayStep: ['step', 'total'],
+    }
+    for (const key of Object.keys(STRINGS.ja) as StringKey[]) {
+      const jaNames = placeholderNames(STRINGS.ja[key])
+      const enNames = placeholderNames(STRINGS.en[key])
+      expect(enNames, key).toEqual(jaNames)
+      // テンプレートを持つのは上の 7 キーだけで、残り 28 キーは無い。
+      expect(jaNames, key).toEqual(expected[key] ?? [])
+    }
+  })
+
+  it('I18N-04: STRINGS.ja は現在の ja 文言 35 件とバイト単位で一致する (#204 / #195 の追随込み)', () => {
+    expect(STRINGS.ja).toEqual({
+      modeTimeAttack: 'タイムアタック',
+      modeScoreAttack: 'スコアアタック',
+      difficultyEasy: 'やさしい',
+      difficultyNormal: 'ふつう',
+      difficultyHard: 'むずかしい',
+      setupMode: 'モード：{value}',
+      setupDifficulty: '難易度：{value}',
+      setupStart: 'はじめる',
+      back: 'もどる',
+      backButton: 'もどる',
+      optionsTitle: '設定',
+      soundOn: 'サウンド ON',
+      soundOff: 'サウンド OFF',
+      resultClear: 'クリア!',
+      resultGameOver: 'ゲームオーバー',
+      resultWin: 'あなたの勝ち',
+      resultLose: 'あなたの負け',
+      resultRetry: 'もう一度 (R)',
+      resultToTitle: 'タイトルへ (Esc)',
+      resultMoves: '{moves} 手',
+      kifuYamlRow: '棋譜 (YAML) [1]',
+      replayRow: 'リプレイ [2]',
+      problemDetail: '{moves} 手 / SCORE: {score}',
+      versusMovesDetail: 'P1: {p1} 手 / P2: {p2} 手',
+      verifiedLabel: '解あり検証済み',
+      replayHint: '← →: ステップ / Esc: タイトルへ',
+      replayToTitle: 'タイトルへ',
+      replayInitialStep: '初期局面 (0 / {total} 手)',
+      replayStep: '{step} 手目 / {total} 手',
+      panelImportPlaceholder: '問題テキスト (JSON) を貼り付け',
+      panelImportButton: '問題を開始',
+      panelSeedPlaceholder: 'シード',
+      panelSeedButton: 'シードで開始',
+      panelCopySeed: 'シードをコピー',
+      panelCopyLink: 'リンクをコピー',
+    })
+    // back と backButton は別キー (使う場所が違う) だが、文言は #204 で
+    // どちらも「もどる」に統一された。en では 'BACK' で一致する。
+    expect(STRINGS.ja.back).toBe('もどる')
+    expect(STRINGS.ja.backButton).toBe('もどる')
+    expect(STRINGS.en.back).toBe(STRINGS.en.backButton)
+  })
+
+  it('I18N-06b: パラメータ値に {…} や $& を含んでも、そのまま文字として差し込まれる (再帰置換しない)', () => {
+    expect(t('problemDetail', { moves: 1, score: '{moves}' }, 'en')).toBe(
+      '1 MOVES / SCORE: {moves}'
+    )
+    expect(t('resultMoves', { moves: '$&' }, 'ja')).toBe('$& 手')
+  })
+
+  it('I18N-06: プレースホルダ置換が ja / en の両方で効く', () => {
+    expect(t('problemDetail', { moves: 7, score: 1200 }, 'ja')).toBe(
+      '7 手 / SCORE: 1200'
+    )
+    expect(t('problemDetail', { moves: 7, score: 1200 }, 'en')).toBe(
+      '7 MOVES / SCORE: 1200'
+    )
+    expect(t('resultMoves', { moves: 3 }, 'en')).toBe('3 MOVES')
+  })
+
+  it('I18N-07: 第 3 引数の明示言語は保存値より優先される (両方向)', () => {
+    setLanguage('en')
+    expect(t('optionsTitle', undefined, 'ja')).toBe('設定')
+    setLanguage('ja')
+    expect(t('optionsTitle', undefined, 'en')).toBe('SETTINGS')
+  })
+
+  it('I18N-08: 言語省略時は getLanguage() に従う (未設定は ja、切替に追随する)', () => {
+    expect(getLanguage()).toBe('ja')
+    expect(t('optionsTitle')).toBe('設定')
+    setLanguage('en')
+    expect(t('optionsTitle')).toBe('SETTINGS')
+    setLanguage('ja')
+    expect(t('optionsTitle')).toBe('設定')
+  })
+
+  it('I18N-09: 欠けたパラメータは {name} のまま残り例外は投げず、余分なパラメータは無視される', () => {
+    expect(t('resultMoves', {}, 'en')).toBe('{moves} MOVES')
+    expect(t('resultMoves', undefined, 'ja')).toBe('{moves} 手')
+    expect(t('problemDetail', { moves: 5 }, 'en')).toBe(
+      '5 MOVES / SCORE: {score}'
+    )
+    expect(t('resultMoves', { moves: 3, extra: 'x' }, 'en')).toBe('3 MOVES')
+  })
+
+  it('I18N-10: 繰り返し呼んでも結果は純粋 (テンプレートは書き換わらない)', () => {
+    const params = { p1: 1, p2: 2 }
+    expect(t('versusMovesDetail', params, 'ja')).toBe('P1: 1 手 / P2: 2 手')
+    expect(t('versusMovesDetail', params, 'ja')).toBe('P1: 1 手 / P2: 2 手')
+    expect(STRINGS.ja.versusMovesDetail).toBe('P1: {p1} 手 / P2: {p2} 手')
+  })
+
+  it('I18N-11: versusScoreAttackDetailText は現在の言語で併記文字列を作る', () => {
+    expect(versusScoreAttackDetailText(7, 12)).toBe('P1: 7 手 / P2: 12 手')
+    setLanguage('en')
+    expect(versusScoreAttackDetailText(7, 12)).toBe(
+      'P1: 7 MOVES / P2: 12 MOVES'
+    )
+    expect(versusScoreAttackDetailText(0, 0)).toBe('P1: 0 MOVES / P2: 0 MOVES')
+  })
+
+  it('I18N-12: 保存値が不正値 (fr) のときは ja に倒れる', () => {
+    localStorage.setItem('amanuma:lang', 'fr')
+    expect(t('optionsTitle')).toBe('設定')
+    expect(t('problemDetail', { moves: 1, score: 2 })).toBe(
+      '1 手 / SCORE: 2'
+    )
+  })
+})

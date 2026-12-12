@@ -15,6 +15,7 @@ import {
 import { UI_PRIMARY, UI_SECONDARY } from '../constants/colors'
 import { KeyboardManager } from '../input/KeyboardManager'
 import type { SoundManager } from '../audio/SoundManager'
+import { setLanguage } from '../lib/language'
 
 describe('ResultScene', () => {
   let keyboard: KeyboardManager
@@ -1450,5 +1451,126 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
       borderColor: UI_SECONDARY,
       textAlpha: 1,
     })
+  })
+})
+
+describe('ResultScene のローカライズ (Issue #203)', () => {
+  interface Result203Internals {
+    headline: Text
+    scoreText: Text | null
+    buttons: { text: Text }[]
+    kifuRows: { action: string; text: Text }[]
+  }
+  const internals = (s: ResultScene): Result203Internals =>
+    s as unknown as Result203Internals
+
+  const scenes: ResultScene[] = []
+
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    localStorage.clear()
+  })
+
+  function buildEn(
+    opts: {
+      kind: ResultKind
+      score?: number
+      moves?: number
+      onKifuYaml?: () => void
+      onReplay?: () => void
+    }
+  ): ResultScene {
+    localStorage.setItem('amanuma:lang', 'en')
+    const s = new ResultScene({
+      ...opts,
+      onRestart: () => {},
+      onTitle: () => {},
+    })
+    scenes.push(s)
+    return s
+  }
+
+  it('T203-R-01: en では見出しが kind ごとに英語になる', () => {
+    const cases: [ResultKind, string][] = [
+      ['cleared', 'CLEAR!'],
+      ['timeAttack', 'CLEAR!'],
+      ['gameover', 'GAME OVER'],
+      ['win', 'YOU WIN'],
+      ['lose', 'YOU LOSE'],
+    ]
+    for (const [kind, expected] of cases) {
+      const s = buildEn({ kind })
+      expect(internals(s).headline.text).toBe(expected)
+    }
+  })
+
+  it('T203-R-02: en ではボタンが RETRY (R) / BACK TO TITLE (Esc) になる', () => {
+    const s = buildEn({ kind: 'cleared' })
+    expect(internals(s).buttons.map(b => b.text.text)).toEqual([
+      'RETRY (R)',
+      'BACK TO TITLE (Esc)',
+    ])
+  })
+
+  it('T203-R-03: en では手数が MOVES で併記され、手数だけの行も MOVES になる', () => {
+    const s = buildEn({ kind: 'gameover', score: 1234, moves: 7 })
+    expect(internals(s).scoreText?.text).toBe('SCORE: 1234 / 7 MOVES')
+    const movesOnly = buildEn({ kind: 'win', moves: 7 })
+    expect(internals(movesOnly).scoreText?.text).toBe('7 MOVES')
+  })
+
+  it('T203-R-04: en では棋譜行が英語になり、setKifuActions で後付けした行も英語になる', () => {
+    const s = buildEn({
+      kind: 'gameover',
+      onKifuYaml: () => {},
+      onReplay: () => {},
+    })
+    expect(internals(s).kifuRows.map(r => r.text.text)).toEqual([
+      'KIFU (YAML) [1]',
+      'REPLAY [2]',
+    ])
+
+    const late = buildEn({ kind: 'win' })
+    expect(internals(late).kifuRows).toEqual([])
+    late.setKifuActions({
+      onKifuYaml: () => {},
+      onReplay: () => {},
+    })
+    expect(internals(late).kifuRows.map(r => r.text.text)).toEqual([
+      'KIFU (YAML) [1]',
+      'REPLAY [2]',
+    ])
+  })
+
+  it('T203-R-05: 言語は構築時に確定する — ja 構築後の setLanguage ではその個体は ja のまま、新規構築だけが en になる', () => {
+    const ja = new ResultScene({
+      kind: 'cleared',
+      onRestart: () => {},
+      onTitle: () => {},
+    })
+    scenes.push(ja)
+    expect(internals(ja).headline.text).toBe('クリア!')
+
+    setLanguage('en')
+    // 既存の個体は構築時の言語のまま (ライブ切替はしない設計)。
+    expect(internals(ja).headline.text).toBe('クリア!')
+    expect(internals(ja).buttons.map(b => b.text.text)).toEqual([
+      'もう一度 (R)',
+      'タイトルへ (Esc)',
+    ])
+
+    const en = new ResultScene({
+      kind: 'cleared',
+      onRestart: () => {},
+      onTitle: () => {},
+    })
+    scenes.push(en)
+    expect(internals(en).headline.text).toBe('CLEAR!')
   })
 })
