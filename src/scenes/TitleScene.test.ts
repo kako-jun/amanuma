@@ -821,6 +821,7 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     const opt = options as unknown as {
       heading: Text
       soundRow: { centerY: number }
+      languageRow: { centerY: number }
       backRow: { centerY: number }
     }
 
@@ -830,7 +831,8 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     expect(titleEntries.map(e => e.centerY)).toEqual([187, 249, 311])
     expect(opt.heading.y).toBe(-110)
     expect(opt.soundRow.centerY).toBe(0)
-    expect(opt.backRow.centerY).toBe(64)
+    expect(opt.languageRow.centerY).toBe(64)
+    expect(opt.backRow.centerY).toBe(128)
 
     // 逆順 (Title を先に landscape、Options を後に portrait) でも独立。
     title.applyLayout(800, 650)
@@ -838,7 +840,8 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     expect(titleEntries.map(e => e.centerY)).toEqual([147, 207, 267])
     expect(opt.heading.y).toBe(-216)
     expect(opt.soundRow.centerY).toBe(-32)
-    expect(opt.backRow.centerY).toBe(48)
+    expect(opt.languageRow.centerY).toBe(48)
+    expect(opt.backRow.centerY).toBe(128)
   })
 
   it('TC-85-X-02: bgSprite (タイトル専用プレート) の cover スケールは portrait で max(420/texW, 740/texH) になりフレーム全体を覆う', () => {
@@ -1552,6 +1555,37 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
       'VERSUS',
       'SETTINGS',
     ])
+  })
+
+  it('T183-01: refreshLanguage で同一セッション内でもメニュー画像セット (ラベル) が新しい言語へ切り替わる (Issue #183)', () => {
+    const { scene } = makeScene()
+    expect(internals(scene).language).toBe('ja')
+
+    // 設定画面で言語を切り替えた相当: 保存だけでは既存シーンは
+    // 変わらず (T112-09)、タイトルへ戻る際の refreshLanguage で反映される。
+    setLanguage('en')
+    scene.refreshLanguage()
+    expect(internals(scene).language).toBe('en')
+    expect(internals(scene).entries.map(e => e.label)).toEqual([
+      'SINGLE',
+      'VERSUS',
+      'SETTINGS',
+    ])
+    expect(internals(scene).continueEntry?.label).toBe('CONTINUE')
+    // 順序と centerY は言語で変わらない。
+    expect(internals(scene).entries.map(e => e.centerY)).toEqual([147, 207, 267])
+
+    // 戻すこともでき、変わっていない場合の再呼び出しは no-op。
+    setLanguage('ja')
+    scene.refreshLanguage()
+    scene.refreshLanguage()
+    expect(internals(scene).language).toBe('ja')
+    expect(internals(scene).entries.map(e => e.label)).toEqual([
+      'シングル',
+      '対戦',
+      '設定',
+    ])
+    expect(internals(scene).continueEntry?.label).toBe('つづきから')
   })
 
   it('T112-11: キーボード総当たりでも「終了」は発火せず、つづきからは c/C のみ、最後の Escape でメイン段のまま', () => {

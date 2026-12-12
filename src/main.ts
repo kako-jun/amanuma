@@ -1010,6 +1010,11 @@ async function bootstrap(): Promise<void> {
     switch (key) {
       case 'title':
         touch.setTapSplitProvider(null)
+        // 設定画面で言語が変わっていたら、タイトルへ戻るこの遷移で
+        // メニュー画像セットへ反映する (Issue #183)。全てのタイトル
+        // 遷移がここを通るため、設定以外からの復帰でも安全に呼べる
+        // (変わっていなければ TitleScene 側で no-op)。
+        titleScene.refreshLanguage()
         activeUnsub = titleScene.attachInputs(keyboard)
         sound.playBgm('bgm-title', { fadeMs: 500 })
         break

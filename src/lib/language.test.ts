@@ -8,7 +8,12 @@
  * 例外を投げる環境でのフォールバックを固定する。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { LANGUAGE_STORAGE_KEY, getLanguage, setLanguage } from './language'
+import {
+  LANGUAGE_STORAGE_KEY,
+  getLanguage,
+  onLanguageChange,
+  setLanguage,
+} from './language'
 
 describe('language (Issue #112)', () => {
   beforeEach(() => {
@@ -53,6 +58,17 @@ describe('language (Issue #112)', () => {
     localStorage.removeItem('amanuma:lang')
     localStorage.setItem('amanuma:muted', '1')
     expect(getLanguage()).toBe('ja')
+  })
+
+  it('T183-01: onLanguageChange は setLanguage のたびに通知し、unsubscribe 後は通知しない (Issue #183)', () => {
+    const seen: string[] = []
+    const unsub = onLanguageChange(lang => seen.push(lang))
+    setLanguage('en')
+    setLanguage('ja')
+    expect(seen).toEqual(['en', 'ja'])
+    unsub()
+    setLanguage('en')
+    expect(seen).toEqual(['en', 'ja'])
   })
 
   it('T112-21: localStorage が例外を投げても getLanguage は ja、setLanguage は投げない', () => {

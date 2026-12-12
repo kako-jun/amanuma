@@ -1,15 +1,24 @@
 /**
- * 言語設定 (Issue #112 で導入した最小の正本)。
+ * 言語設定 (Issue #112 で導入した最小の正本、Issue #183 で設定 UI を追加)。
  *
  * スコープは意図的に最小に絞る: 本モジュールの唯一の利用者は
  * タイトル画面メイン段のメニュー画像セット (日本語 / 英語の
- * どちらの PNG を出すか) だけである。設定画面への言語行の追加は
- * DESIGN.md が禁じているため行わず、他の UI のローカライズも
- * 本変更では行わない (アプリ全体の i18n は別 Issue の範囲)。
+ * どちらの PNG を出すか) だけである。他の UI のローカライズは
+ * 行わない (アプリ全体の i18n は別 Issue の範囲)。
+ *
+ * 切り替えの見える UI は設定画面 (OptionsScene) の言語行が担う
+ * (Issue #183)。行を有効化すると 'ja' / 'en' が切り替わり、
+ * 本モジュールの `setLanguage` で永続化される。タイトル画面は
+ * 設定から戻る際に `TitleScene.refreshLanguage` で再読込し、
+ * 同一セッション内でもメニュー画像セットが切り替わる。
  *
  * 永続化は localStorage キー `amanuma:lang`。未設定・不正値・
  * localStorage が使えない環境では既定の 'ja' に倒す
  * (SoundManager の `amanuma:muted` と同じ流儀)。
+ *
+ * 変化通知は `onLanguageChange` (SoundManager の `onMuteChange`
+ * と同じ流儀): 設定画面の言語行はこれを購読し、外部からの変更
+ * (将来の別 UI やテスト) にも表示を追随させる。
  */
 
 /** 対応言語。タイトルメニュー画像は言語ごとに 1 セット持つ。 */
@@ -19,6 +28,8 @@ export type Language = 'ja' | 'en'
 export const LANGUAGE_STORAGE_KEY = 'amanuma:lang'
 
 const DEFAULT_LANGUAGE: Language = 'ja'
+
+const languageListeners = new Set<(lang: Language) => void>()
 
 function isLanguage(value: string | null): value is Language {
   return value === 'ja' || value === 'en'
@@ -36,15 +47,31 @@ export function getLanguage(): Language {
 }
 
 /**
- * 言語を保存する。localStorage が使えない環境では no-op。
- * 言語 API の書き込み側だが、設定 UI は設計上存在しないため、
- * 現在の呼び出し元はテストのみである。
+ * 言語を保存し、購読者へ通知する。localStorage が使えない環境では
+ * 保存は no-op だが、通知は行う (表示側は `getLanguage` で読み直す
+ * ため、その場合は既定値のままになる)。
+ * 現在の呼び出し元は設定画面の言語行 (Issue #183) とテストである。
  */
 export function setLanguage(lang: Language): void {
   try {
-    if (typeof localStorage === 'undefined') return
-    localStorage.setItem(LANGUAGE_STORAGE_KEY, lang)
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(LANGUAGE_STORAGE_KEY, lang)
+    }
   } catch {
     // 保存できなくても表示は継続できるため握りつぶす。
+  }
+  for (const listener of [...languageListeners]) listener(lang)
+}
+
+/**
+ * 言語変更の購読 (SoundManager.onMuteChange と同じ流儀)。
+ * 戻り値は unsubscribe。
+ */
+export function onLanguageChange(
+  listener: (lang: Language) => void
+): () => void {
+  languageListeners.add(listener)
+  return () => {
+    languageListeners.delete(listener)
   }
 }
