@@ -69,6 +69,7 @@ import {
   VIEW_W,
   coverScaleForView,
   titleLayout,
+  titleLogoSpritePlacement,
   type TitleLayout,
 } from './layout'
 
@@ -365,10 +366,12 @@ export class TitleScene extends Container {
         .fill({ color: UI_BG, alpha: 0.28 })
     }
     if (this.logoSprite) {
-      const scale = layout.logoWidth / this.logoSprite.texture.width
-      this.logoSprite.scale.set(scale)
-      this.logoSprite.x = layout.logoX
-      this.logoSprite.y = layout.logoY
+      // ロゴ画像はキャンバス四周に余白を持つ (Issue #194) ため、
+      // グリフ部が layout の位置・大きさに来る配置へ変換して置く。
+      const placement = titleLogoSpritePlacement(layout)
+      this.logoSprite.scale.set(placement.scale)
+      this.logoSprite.x = placement.x
+      this.logoSprite.y = placement.y
     }
 
     for (let i = 0; i < this.entries.length; i++) {

@@ -7,8 +7,10 @@
  * ままになる (フォールバック) ことと、ビーカー内側矩形
  * BEAKER_INNER の幾何学的な妥当性を固定する。
  */
-import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { readFileSync, readdirSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
+import { TITLE_LOGO_ASPECT } from '../scenes/layout'
 
 vi.mock('pixi.js', () => ({
   Assets: {
@@ -1867,9 +1869,49 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
     }
   }
 
-  it('title-logo.png の IHDR は 2976×168', () => {
+  it('title-logo.png の IHDR は 3104×296 (Issue #194 で余白付きキャンバス)', () => {
     const bytes = readFileSync(new URL('./title-logo.png', import.meta.url))
-    expect(pngDimensions(bytes)).toEqual({ width: 2976, height: 168 })
+    expect(pngDimensions(bytes)).toEqual({ width: 3104, height: 296 })
+  })
+
+  it('TITLE_LOGO_ASPECT は title-logo.png 実ファイルの IHDR 比と一致する (Issue #194)', () => {
+    const bytes = readFileSync(new URL('./title-logo.png', import.meta.url))
+    const { width, height } = pngDimensions(bytes)
+    expect(TITLE_LOGO_ASPECT).toBe(height / width)
+  })
+
+  it('メニュー PNG 8 点の sha256 は origin/main のベースラインのまま (Issue #194 はロゴのみ変更)', () => {
+    // ベースラインは Issue #194 変更前の origin/main 実ファイルから計測。
+    const baselines: Record<string, string> = {
+      'title-menu-ja-continue.png':
+        'd1933f6b8064c44e274d13deca7cee041b52b5c11e756ca37a3014921adfbac5',
+      'title-menu-ja-single.png':
+        '4b58a70c561fe4345c677fbe375232009bdaf2e5cda9c301798f58810dbd5094',
+      'title-menu-ja-versus.png':
+        'c70915b8c1dae6a96fe4c765724c07bc7b6a950389abff301d847892bdc48946',
+      'title-menu-ja-options.png':
+        '40da2db80522f0fc42541afce3455c79a7a1b9806e29a388536d3db5dcc9bd3a',
+      'title-menu-en-continue.png':
+        '4e53b45b63c119da25a77f5e29648a0515747389f26de5a4e0e5e0ecc8c35dee',
+      'title-menu-en-single.png':
+        'f244eed47c1f6133851514303869e2de612b8e5f3b30bcdbf234f38f214887e3',
+      'title-menu-en-versus.png':
+        'fce6abd437f677ad57b9f56fdbc6e6427dcae25a3b6e094da07abc7997846d19',
+      'title-menu-en-options.png':
+        'b6c0f5e3ec2a8dedd8467270834dac3c203b7de196b9721f0ebcecd1f11ce4db',
+    }
+    for (const [file, expected] of Object.entries(baselines)) {
+      const bytes = readFileSync(new URL(`./${file}`, import.meta.url))
+      const digest = createHash('sha256').update(bytes).digest('hex')
+      expect(digest, file).toBe(expected)
+    }
+  })
+
+  it('src/assets に title-logo*.png は title-logo.png の 1 点だけ (Issue #194)', () => {
+    const matches = readdirSync(new URL('./', import.meta.url)).filter(
+      name => name.startsWith('title-logo') && name.endsWith('.png')
+    )
+    expect(matches).toEqual(['title-logo.png'])
   })
 
   it('T111-A2: title-room-wide.jpg は 1920×1200 (横長プレートの前提寸法)', () => {
