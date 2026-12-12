@@ -708,8 +708,8 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     const rows = internalsOf(s).kifuRows
     expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
     expect(rows.map(r => r.text.text)).toEqual([
-      '棋譜 (YAML) [1]',
-      'リプレイ [2]',
+      '棋譜 (YAML)',
+      'リプレイ',
     ])
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
@@ -769,8 +769,8 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
       'replay',
     ])
     expect(internalsOf(s).kifuRows.map(r => r.text.text)).toEqual([
-      '棋譜 (YAML) [1]',
-      'リプレイ [2]',
+      '棋譜 (YAML)',
+      'リプレイ',
     ])
     fire('1')
     expect(onKifuYaml).toHaveBeenCalledTimes(1)
@@ -794,7 +794,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     })
     expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual(['replay'])
     // 行が 1 つだけでも番号は繰り上がらない (リプレイは常に [2])。
-    expect(internalsOf(s).kifuRows[0].text.text).toBe('リプレイ [2]')
+    expect(internalsOf(s).kifuRows[0].text.text).toBe('リプレイ')
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
     fire('1')
@@ -819,7 +819,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     })
     const rows = internalsOf(s).kifuRows
     expect(rows.map(r => r.action)).toEqual(['yaml'])
-    expect(rows.map(r => r.text.text)).toEqual(['棋譜 (YAML) [1]'])
+    expect(rows.map(r => r.text.text)).toEqual(['棋譜 (YAML)'])
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
     fire('1')
@@ -857,8 +857,8 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
       'replay',
     ])
     expect(internalsOf(s).kifuRows.map(r => r.text.text)).toEqual([
-      '棋譜 (YAML) [1]',
-      'リプレイ [2]',
+      '棋譜 (YAML)',
+      'リプレイ',
     ])
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
@@ -1654,8 +1654,8 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
   it('T203-R-02: en ではボタンが RETRY (R) / BACK TO TITLE (Esc) になる', () => {
     const s = buildEn({ kind: 'cleared' })
     expect(internals(s).buttons.map(b => b.text.text)).toEqual([
-      'RETRY (R)',
-      'BACK TO TITLE (Esc)',
+      'RETRY',
+      'BACK TO TITLE',
     ])
   })
 
@@ -1673,8 +1673,8 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
       onReplay: () => {},
     })
     expect(internals(s).kifuRows.map(r => r.text.text)).toEqual([
-      'KIFU (YAML) [1]',
-      'REPLAY [2]',
+      'KIFU (YAML)',
+      'REPLAY',
     ])
 
     const late = buildEn({ kind: 'win' })
@@ -1684,8 +1684,8 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
       onReplay: () => {},
     })
     expect(internals(late).kifuRows.map(r => r.text.text)).toEqual([
-      'KIFU (YAML) [1]',
-      'REPLAY [2]',
+      'KIFU (YAML)',
+      'REPLAY',
     ])
   })
 
@@ -1702,8 +1702,8 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     // 既存の個体は構築時の言語のまま (ライブ切替はしない設計)。
     expect(internals(ja).headline.text).toBe('クリア!')
     expect(internals(ja).buttons.map(b => b.text.text)).toEqual([
-      'もう一度 (R)',
-      'タイトルへ (Esc)',
+      'もう一度',
+      'タイトルへ',
     ])
 
     const en = new ResultScene({
@@ -1713,5 +1713,57 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     })
     scenes.push(en)
     expect(internals(en).headline.text).toBe('CLEAR!')
+  })
+})
+
+// 観点 E26: ResultScene にキー注記が無いこと (Issue #199)
+// ----------------------------------------------------------------------
+
+describe('ResultScene のキー注記なし (Issue #199, 観点 E)', () => {
+  interface E26Internals {
+    kifuRows: { action: string; text: Text }[]
+    buttons: { text: Text }[]
+  }
+  const e26Internals = (s: ResultScene): E26Internals =>
+    s as unknown as E26Internals
+
+  function collectAllTexts(root: unknown): Text[] {
+    const out: Text[] = []
+    const walk = (obj: unknown): void => {
+      const o = obj as { text?: unknown; children?: unknown[] }
+      if (typeof o.text === 'string') out.push(obj as Text)
+      for (const c of o.children ?? []) walk(c)
+    }
+    walk(root)
+    return out
+  }
+
+  it('E26: 棋譜コールバック全供給でも全子孫 Text に (R)/(Esc)/[n] 注記が無く、棋譜行とボタンのラベルが正確', () => {
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml: vi.fn(),
+      onReplay: vi.fn(),
+    })
+    try {
+      const texts = collectAllTexts(s)
+      expect(texts.length).toBeGreaterThan(0)
+      for (const t of texts) {
+        expect(t.text).not.toMatch(/\(R\)|\(Esc\)|\[1\]|\[2\]|\[3\]/)
+      }
+      const ints = e26Internals(s)
+      expect(ints.kifuRows.map(r => r.text.text)).toEqual([
+        '棋譜 (YAML)',
+        'リプレイ',
+      ])
+      expect(ints.buttons.map(b => b.text.text)).toEqual([
+        'もう一度',
+        'タイトルへ',
+      ])
+    } finally {
+      s.destroy()
+    }
   })
 })
