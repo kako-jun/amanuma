@@ -2603,8 +2603,11 @@ describe('TitleScene の選択段スタイル (Issue #198)', () => {
         expect(entry.text.style.fill).toBe(CLICKABLE_GLOW_COLOR)
         const fill = entry.text.style.fill
         entry.text.style.fill = CLICKABLE_FILL
-        expectClickable(entry.text.style, 20)
-        entry.text.style.fill = fill
+        try {
+          expectClickable(entry.text.style, 20)
+        } finally {
+          entry.text.style.fill = fill
+        }
       } else {
         expectClickable(entry.text.style, 20)
       }
