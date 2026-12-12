@@ -17,6 +17,7 @@ import {
   isGarbageBoardCell,
   lockFallingBlock,
   markGarbageBoardCell,
+  overflowPositionKey,
   type LockedCell,
 } from './board'
 import { singleCellPiece } from './piece'
@@ -184,5 +185,135 @@ describe('お邪魔由来マークの codec (Issue #159)', () => {
     expect(
       deserializeGameState(encodeURIComponent(JSON.stringify(raw)))
     ).toBeNull()
+  })
+})
+
+describe('お邪魔由来マーク: 消去での除去と漏れ防止 (Issue #159)', () => {
+  it('G159-K01: 消去されたお邪魔の跡地へ落ちた通常ブロックにはマークが付かない', () => {
+    // 列 0: 5 (上) / 4 / お邪魔 3 (下)。4 + 3 = 7 で下 2 セルが消え、
+    // 5 がお邪魔 3 のいた最下段 (2,0) へ落ちる。
+    const state = makeState(['5..', '4..', '3..'])
+    markGarbageBoardCell(state, 2, 0)
+    const positions = new Set([1 * state.cols + 0, 2 * state.cols + 0])
+    expect(clearCells(state, positions)).toBe(2)
+    applyGravity(state)
+    expect(state.board[2][0]).toBe(5)
+    expect(isGarbageBoardCell(state, 2, 0)).toBe(false)
+    expect(markedCells(state)).toEqual([])
+  })
+
+  it('G159-K02a: 消去対象のはみ出しお邪魔は overflowCells から完全に除かれる', () => {
+    // はみ出しお邪魔 3 + 盤面 (0,0) の 4 が自列の縦セグメントで 3 + 4 = 7。
+    const state = makeState(['4..', '...', '...'])
+    state.overflowCells = [{ value: 3, col: 0, row: -1, garbage: true }]
+    const positions = new Set([
+      overflowPositionKey(0, -1),
+      0 * state.cols + 0,
+    ])
+    expect(clearCells(state, positions)).toBe(2)
+    expect(state.overflowCells ?? []).toEqual([])
+    expect(state.board[0][0]).toBeNull()
+    expect(markedCells(state)).toEqual([])
+  })
+
+  it('G159-K02b: 消去対象でないはみ出しお邪魔は、無関係な消去後の重力で盤面へ沈んでもマークを保つ', () => {
+    // col=1 の 3 + 4 が消え、col=0 のはみ出しお邪魔 5 は対象外。
+    const state = makeState(['.34', '...', '...'])
+    state.overflowCells = [{ value: 5, col: 0, row: -1, garbage: true }]
+    const positions = new Set([0 * state.cols + 1, 0 * state.cols + 2])
+    expect(clearCells(state, positions)).toBe(2)
+    applyGravity(state)
+    expect(state.board[2][0]).toBe(5)
+    expect(state.overflowCells ?? []).toEqual([])
+    expect(markedCells(state)).toEqual([[2, 0]])
+  })
+
+  it('G159-N03: マーク付きお邪魔の上に固定されたプレイヤーピースにはマークが付かない (ロック / settle 両経路)', () => {
+    // ロック経路: 1 セルピースがお邪魔 5 の上にそのまま接地する。
+    const state = makeState(['...', '...', '...', '5..'])
+    markGarbageBoardCell(state, 3, 0)
+    state.fallingBlock = {
+      value: 2,
+      col: 0,
+      row: 2,
+      velocity: 0,
+      cells: [{ value: 2, dCol: 0, dRow: 0 }],
+    }
+    expect(lockFallingBlock(state)).not.toBeNull()
+    expect(state.board[2][0]).toBe(2)
+    expect(markedCells(state)).toEqual([[3, 0]])
+
+    // settle 経路 (鏡像): 2 セルピースの片方がお邪魔に支持され、
+    // もう片方だけがセル単位で床まで落ちる。落ちた側にもマークは付かない。
+    const state2 = makeState(['...', '...', '...', '5..'])
+    markGarbageBoardCell(state2, 3, 0)
+    state2.fallingBlock = {
+      value: 2,
+      col: 0,
+      row: 2,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 6, dCol: 1, dRow: 0 },
+      ],
+    }
+    const locked = lockFallingBlock(state2)
+    expect(locked).not.toBeNull()
+    while (applyLockedCellsGravityStep(state2, locked!)) {
+      // 収束まで進める
+    }
+    expect(state2.board[2][0]).toBe(2) // お邪魔に支持されて残る
+    expect(state2.board[3][1]).toBe(6) // 支持の無い側だけ床へ落ちる
+    expect(markedCells(state2)).toEqual([[3, 0]])
+  })
+})
+
+describe('お邪魔由来マーク: はみ出し→盤面の輸送と境界 (Issue #159)', () => {
+  it('G159-E01a: applyGravityStep の反復で、はみ出しお邪魔がマーク付きのまま盤面へ沈む', () => {
+    const state = makeState(['...', '...', '...'])
+    state.overflowCells = [{ value: 5, col: 0, row: -1, garbage: true }]
+    while (applyGravityStep(state)) {
+      // 収束まで進める
+    }
+    expect(state.board[2][0]).toBe(5)
+    expect(state.overflowCells ?? []).toEqual([])
+    expect(markedCells(state)).toEqual([[2, 0]])
+  })
+
+  it('G159-E01b: applyGravity (一括) でも、はみ出しお邪魔がマーク付きのまま盤面へ沈む', () => {
+    const state = makeState(['...', '...', '...'])
+    state.overflowCells = [{ value: 5, col: 0, row: -1, garbage: true }]
+    expect(applyGravity(state)).toBe(true)
+    expect(state.board[2][0]).toBe(5)
+    expect(state.overflowCells ?? []).toEqual([])
+    expect(markedCells(state)).toEqual([[2, 0]])
+  })
+
+  it('G159-E01c: 同列に通常はみ出しとお邪魔盤面セルが混在しても、マークは元の値に付いたまま沈む', () => {
+    // 列 0: はみ出し通常 2 (row -1) / 盤面お邪魔 5 (row 0)。
+    // 重力後は下から [5 (お邪魔), 2 (通常)] の順で、マークは 5 にだけ付く。
+    const state = makeState(['5..', '...', '...'])
+    markGarbageBoardCell(state, 0, 0)
+    state.overflowCells = [{ value: 2, col: 0, row: -1 }]
+    applyGravity(state)
+    expect(state.board[2][0]).toBe(5)
+    expect(state.board[1][0]).toBe(2)
+    expect(state.overflowCells ?? []).toEqual([])
+    expect(markedCells(state)).toEqual([[2, 0]])
+    expect(isGarbageBoardCell(state, 1, 0)).toBe(false)
+  })
+
+  it('G159-E05: isGarbageBoardCell は空セル・負の行・範囲外座標でも throw せず false を返す', () => {
+    const state = makeState(['3..', '...', '...'])
+    markGarbageBoardCell(state, 0, 0)
+    expect(isGarbageBoardCell(state, 0, 0)).toBe(true)
+    expect(isGarbageBoardCell(state, 0, 1)).toBe(false) // 空セル
+    expect(isGarbageBoardCell(state, -1, 0)).toBe(false) // 負の行
+    expect(isGarbageBoardCell(state, 99, 0)).toBe(false) // 行の範囲外
+    expect(isGarbageBoardCell(state, 0, 99)).toBe(false) // 列の範囲外
+    // グリッド自体が無い局面でも false。
+    const bare = makeState(['3..', '...', '...'])
+    expect(isGarbageBoardCell(bare, 0, 0)).toBe(false)
+    expect(isGarbageBoardCell(bare, -1, -1)).toBe(false)
   })
 })
