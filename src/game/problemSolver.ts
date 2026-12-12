@@ -66,7 +66,8 @@ import {
   buildGameStateFromProblem,
   createPieceSource,
   evaluateProblemGoal,
-  hasSevenRunClear,
+  findSevenRunKeys,
+  hasNewSevenRunClear,
   makeProblemKifu,
 } from './problem'
 import { anchorCellValue, pieceMaxDRow, rotateCells } from './piece'
@@ -219,7 +220,8 @@ async function simulatePlacement(
   cells: PieceCell[],
   col: number,
   goal: ProblemDefinition['goal'],
-  movesUsed: number
+  movesUsed: number,
+  initialSevenRunKeys: ReadonlySet<string>
 ): Promise<PlacementOutcome | null> {
   // 目標ゲート (Issue #148 と同じ): ピース固定前の 7 の個数を取る。
   const sevensAtStart = countSevens(state)
@@ -241,7 +243,13 @@ async function simulatePlacement(
     stepDelayMs: 0,
     gravityStepDelayMs: 0,
     onClear: positions => {
-      if (goal.type === 'make777' && hasSevenRunClear(state, positions)) {
+      // 帰属ゲート (Issue #200): 実プレイ (PlayerBoard) と同じく、
+      // シミュレーション開始時点で既に揃っていた 777 と同じセル
+      // 位置の連続は成功に数えない (共有の純粋関数で判定する)。
+      if (
+        goal.type === 'make777' &&
+        hasNewSevenRunClear(state, positions, initialSevenRunKeys)
+      ) {
         sevenRunAchieved = true
       }
     },
@@ -344,6 +352,11 @@ export async function solveProblem(
   // 支配は同じ深さの中でのみ成立する (ヘッダの [枝刈り] 参照)。
   const visited = new Map<string, number>()
   const initial = built.value.state
+  // make777 の帰属ゲート用スナップショット (Issue #200): シミュレーション
+  // 開始時点 (= 問題の初期盤面) に既に揃っていた 7 連続。探索の全ノードで
+  // 同じ集合を使う (手ごとの盤面で取り直すと、途中で形成された 777 まで
+  // 「最初からあったもの」扱いになってしまうため)。
+  const initialSevenRunKeys = findSevenRunKeys(initial)
   visited.set(`0/${canonicalBoardKey(initial)}`, initial.score)
 
   // BFS キューは shift() (O(n)) を避け、ヘッドインデックスで進める。
@@ -370,7 +383,8 @@ export async function solveProblem(
           cells,
           col,
           problem.goal,
-          depth + 1
+          depth + 1,
+          initialSevenRunKeys
         )
         if (outcome === null) continue
         const move: ProblemMove = {
