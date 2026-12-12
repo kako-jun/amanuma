@@ -72,6 +72,7 @@ src/
 │   ├── piece.ts            # ピースモデル (形・出現率・生成・回転・落下セル列挙) (Issue #110)
 │   ├── lockDelay.ts        # ロックディレイの純粋関数群 (接地判定・タイマー進行・復元導出、LOCK_DELAY_MS) (Issue #141)
 │   ├── rotationAnimation.ts # 回転アニメーションの描画専用補間計算 (回転検知・相対角・オフセット回転、ROTATION_ANIMATION_MS) (Issue #141)
+│   ├── gravityVisualTransfer.ts # 重力で沈む積みセルの描画補間引き継ぎマッチング (純粋関数、GRAVITY_VISUAL_TRANSFER_MAX_DROP_ROWS) (Issue #164)
 │   ├── sharedSequence.ts   # 対戦用の共有乱数列: シード付き PRNG + 消費者別カーソル (Issue #147)
 │   └── spawn.ts            # スポーン処理の一本化 + Next キュー進行 + 着水判定 enteredWater (Issue #68)
 ├── input/                  # Issue #20
@@ -420,6 +421,14 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 - **結果のみで判定する回転**: `rotateFallingBlock` (`src/game/piece.ts`) の可否判定は回転後の最終セル配置 (`canPlaceCells`) に対してだけ行い、回転途中の掃引経路 (中間姿勢) は一切衝突判定しない (監査で確認し、`piece.ts` の JSDoc に明記)。キックは従来通りアンカー列 `[0, -1, +1]`。論理回転は入力の瞬間に即時確定する。
 - **回転アニメーション (描画専用、`rotationAnimation.ts` + `BoardRenderer`)**: 定数 `ROTATION_ANIMATION_MS = 100`。論理回転は即時適用済みのため、描画側は入力イベントを知らずに済むよう、セル集合の変化から回転を検知する純粋関数 `detectRotationQuarterTurns(prevCells, nextCells)` (1/4 回転単位の符号付き回転数を返す。`rotateCells` の 1 回転・2 回転と完全一致するときだけ検知し、それ以外の変化 = スポーン・固定・差し替えでは null。描画間に 2 回転が入った 180° 変化も +2 として検知するため、見かけの角度は -180° から補間が始まり跳ばない) を使う。`BoardRenderer` の `FallingVisual` が前回 draw のセル集合 (`prevCells`) と補間状態 (`rotFromDeg` / `rotStartMs`) を保持し、回転が検知されたら相対角を旧向き (∓90°) から 0° へ `rotationVisualAngleDeg` (easeOutCubic) で補間しながら、各セルの描画オフセットを `rotateOffsetByDeg` でアンカーまわりに回して描く。連続回転 (逆向きを含む) では現在の見かけ相対角を求め、そこへ新しい回転ぶんの角度 (-90° × 回転数) を加えた角度から再始動するため、見かけの角度は決して跳ばない。横移動は論理位置 (col) が即時適用されアンカーのバネ追随がそのまま反映される (補間はセルオフセットだけに掛かるため移動と干渉しない)。1 セルピースはセル集合が変わらないため検知されず、従来通り回転して見えない (コードパスは形状によらず一様)。アニメーションは描画専用で、論理状態・衝突判定へは一切干渉しない。
 - **対戦への影響**: 固定が `LOCK_DELAY_MS` ぶん遅れるだけで、連鎖シーケンス内のターン境界の規則は不変。お邪魔の settle / 送信は従来通り固定後の連鎖シーケンス内でのみ起きるため、ディレイの窓の間は連鎖も送信も settle も起きず、届いたお邪魔は受け側の保留に留まる。各盤面のディレイは独立に進む。
+
+### 重力 settle の描画連続性 (Issue #164)
+
+ロック直後の settle (Issue #143、`applyLockedCellsGravityStep`) と消去後の連鎖重力 (Issue #107、`applyGravityStep`) は論理的には 50ms (`GRAVITY_STEP_DELAY_MS`) ごとに 1 セルずつセルを沈めるが、描画側の補間状態 (`CellVisual`) は論理位置をキーに保持されていたため、1 セル動くたびに旧位置の visual が破棄され、新位置では「目標の 14px 上・速度 0」から作り直されて描画がガクガクしていた。本 Issue は描画専用の引き継ぎを追加し、論理状態・判定・タイミングには一切触れていない。
+
+- **純粋モジュール `gravityVisualTransfer.ts`**: `matchGravityVisualTransfers(prev, next, maxDropRows?)` が、前フレームと今フレームの列内セル並び (はみ出しセルは負の row で含む) から、順序保存・値一致の条件の下で対応数を最大化し、同数なら合計落下量が最小になる対応付けを返す。定数 `GRAVITY_VISUAL_TRANSFER_MAX_DROP_ROWS = 2` が引き継ぎを認める描画フレーム間の最大落下行数で (通常は 1 ステップ、2 は描画間隔が 50〜100 ms 程度空いた場合（長いフレーム/カクつき）の余裕)、これを超えるジャンプは同一ブロックとみなさず従来の生成挙動 (目標の 14px 上からバネで落ち着く) に委ねる。
+- **スナップショットと移し替え (`BoardRenderer`)**: `BoardRenderer` は前回 draw 時点の列ごとの積みセル並びを `prevSettledColumns` に保持し、毎 draw の補間状態の掃除より先に、対応付いたセルの visual (描画位置と速度ごと) を新しい論理位置のキーへ移し替える。これにより既存の位置バネ (`SPRING_K = 210` / `SPRING_DAMPING = 0.82`、不変) がステップを跨いで連続し、複数ステップの沈み込みが 1 回の滑らかな落下として描かれ、最終セルへ正確に収束する。`setState` はスナップショットを破棄する (別盤面の対応付けを持ち込まない)。
+- **引き継ぎの対象外 (従来経路のまま)**: 消去されたセルは `notifyCleared` が visual を破棄済みのため前側の候補から外れ、引き継がれることはない (ゴーストは従来通り `notifyCleared` だけが作る)。着地したピースのセルは前フレームのスナップショットに無いため対応付かず、`spawnCellVisual` の falling 引き継ぎ (Issue #68 / #110) が従来通り担う。初期配置・復元・手構築の差し替え (スナップショットが無い、または落下量が上限超) も従来の「14px 上から生成」になる。
 
 ### ガラスの実在感レイヤー (Issue #79)
 
