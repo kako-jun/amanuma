@@ -57,11 +57,7 @@ import {
 } from '../types/GameState'
 import { generatePiece, SHAPE_CELL_OFFSETS } from './piece'
 import { createSeededRng } from './seededRng'
-import {
-  countSevens,
-  decodeOverflowPositionKey,
-  findClearGroups,
-} from './board'
+import { countSevens, findClearGroups } from './board'
 import type { PuzzleDefinition } from '../types/Puzzle'
 import type {
   DealtPieceDefinition,
@@ -298,59 +294,31 @@ export function findSevenRunKeys(state: GameState): Set<string> {
 /**
  * 消去イベントで消える 7 連続すべての正規キーを返す (純粋)。
  *
- * {@link hasSevenRunClear} のグループ化そのものであり、両者は
- * 本関数を共有する (検知ロジックを 2 実装にしない)。縦・横それぞれ
- * について、消去対象の 7 セルの最大連続 (長さ 3 以上) が 1 件の
- * 7 連続になる。
+ * 検知は {@link findSevenRunKeys} と同じく {@link findClearGroups} の
+ * 7 連続グループそのものであり、検知ロジックは 1 実装に保たれる
+ * (Issue #200 レビュー S1)。ある 7 連続グループは、その全セルが
+ * 消去対象 (`positions`) に含まれるときに「消えた」と数える。
+ * したがってはみ出しセルは `findClearGroups` の意味論通り自列の
+ * 縦連続にのみ参加し、横連続には参加しない (負行での横連続を
+ * 独自に再構成することはしない)。
  */
 export function clearedSevenRunKeys(
   state: GameState,
   positions: ReadonlySet<number>
 ): string[] {
-  const sevens: { col: number; row: number; key: number }[] = []
-  for (const key of positions) {
-    if (key < 0) {
-      const { col, row } = decodeOverflowPositionKey(key)
-      const cell = (state.overflowCells ?? []).find(
-        o => o.col === col && o.row === row
-      )
-      if (cell?.value === 7) sevens.push({ col, row, key })
-      continue
-    }
-    const row = Math.floor(key / state.cols)
-    const col = key % state.cols
-    if (state.board[row]?.[col] === 7) sevens.push({ col, row, key })
-  }
-  if (sevens.length < 3) return []
-  const keys = new Set<string>()
-  // 縦: 列ごとに row の連続を見る。横: 行ごとに col の連続を見る
-  // (はみ出しセルの行は負なので横の連続には自然に参加しない)。
-  const collectRuns = (
-    groups: Map<number, { at: number; key: number }[]>
-  ): void => {
-    for (const entries of groups.values()) {
-      const sorted = [...entries].sort((a, b) => a.at - b.at)
-      let runStart = 0
-      for (let i = 1; i <= sorted.length; i++) {
-        if (i < sorted.length && sorted[i].at === sorted[i - 1].at + 1) {
-          continue
-        }
-        if (i - runStart >= 3) {
-          keys.add(sevenRunKey(sorted.slice(runStart, i).map(e => e.key)))
-        }
-        runStart = i
+  const keys: string[] = []
+  for (const group of findClearGroups(state)) {
+    if (!group.isSevenRun) continue
+    let fullyCleared = true
+    for (const key of group.positions) {
+      if (!positions.has(key)) {
+        fullyCleared = false
+        break
       }
     }
+    if (fullyCleared) keys.push(sevenRunKey(group.positions))
   }
-  const byCol = new Map<number, { at: number; key: number }[]>()
-  const byRow = new Map<number, { at: number; key: number }[]>()
-  for (const s of sevens) {
-    byCol.set(s.col, [...(byCol.get(s.col) ?? []), { at: s.row, key: s.key }])
-    byRow.set(s.row, [...(byRow.get(s.row) ?? []), { at: s.col, key: s.key }])
-  }
-  collectRuns(byCol)
-  collectRuns(byRow)
-  return [...keys]
+  return keys
 }
 
 export function hasSevenRunClear(
