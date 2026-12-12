@@ -745,3 +745,179 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     }
   })
 })
+
+/**
+ * Issue #169 の main.ts 配線に対する静的ガード [S]。
+ *
+ * これらは配線の形を固定するプロキシであり、挙動そのもの (リンク解釈・
+ * 既定値・往復) は src/game/problemUrl.test.ts が固定する。ここでは
+ * 「bootstrap がリンクを解釈して既存の開始経路へ委ねる」「通常開始で
+ * 問題セッションが掃除される」「棋譜記録と結果表示の文言」といった
+ * main.ts クロージャ内の配線だけを見る。
+ */
+describe('main.ts 静的ガード (Issue #169)', () => {
+  /** `if (problemLink !== null) { ... }` ブロック全体を取り出す。 */
+  function problemLinkGuardBlock(): string {
+    const start = mainSource.indexOf('if (problemLink !== null)')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const open = mainSource.indexOf('{', start)
+    return braceMatch(mainSource, open)
+  }
+
+  it('P169-MN-01 [S]: bootstrap は URL を parseProblemFromSearch で解釈し、ok 分岐だけが startProblem する (error 分岐は console.error のみ)', () => {
+    expect(mainSource).toContain(
+      'parseProblemFromSearch(window.location.search)'
+    )
+    const block = problemLinkGuardBlock()
+    expect(block).toContain('startProblem(problemLink.session)')
+    // error 分岐 (else) は console.error だけで、開始はしない。
+    const elsePart = block.slice(block.indexOf('} else {'))
+    expect(elsePart).toContain('console.error(')
+    expect(elsePart).not.toContain('startProblem')
+  })
+
+  it('P169-MN-02 [S]: 問題開始は onTitleAction 委譲 + pendingProblem* 消費の既存経路で、新規の遷移呼び出しは増えていない', () => {
+    const startProblem = functionBody(
+      mainSource,
+      'function startProblem(session: ProblemSession): void'
+    )
+    expect(startProblem).toContain('session.versus')
+    expect(startProblem).toContain('startProblemVersus(session)')
+    expect(startProblem).toContain('startProblemSingle(session)')
+
+    const single = functionBody(
+      mainSource,
+      'function startProblemSingle(session: ProblemSession): void'
+    )
+    expect(single).toContain('pendingProblemSingle = { build, session }')
+    expect(single).toContain("onTitleAction('single')")
+
+    const versus = functionBody(
+      mainSource,
+      'function startProblemVersus(session: ProblemSession): void'
+    )
+    expect(versus).toContain(
+      'pendingProblemVersus = { p1: b1.value, p2: b2.value, session }'
+    )
+    expect(versus).toContain("onTitleAction('versus')")
+
+    // pendingProblem* は startSingle / startVersus の内部で消費される。
+    const startSingle = functionBody(
+      mainSource,
+      'function startSingle(restoreState?: GameState): void'
+    )
+    expect(startSingle).toContain('const problemStart = pendingProblemSingle')
+    const startVersus = functionBody(
+      mainSource,
+      'function startVersus(): void'
+    )
+    expect(startVersus).toContain('const problemStart = pendingProblemVersus')
+
+    // 遷移呼び出しの総数は Issue #146 の T146-C5 固定と同一 (新規追加なし)。
+    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(8)
+    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(9)
+  })
+
+  it('P169-MN-03 [S]: リンクからの問題開始は problemLink !== null ガードの中でのみ起きる', () => {
+    const block = problemLinkGuardBlock()
+    expect(block).toContain('startProblem(problemLink.session)')
+    // `startProblem(problemLink.session)` の出現はガード内 1 箇所だけ。
+    expect(mainCode.match(/startProblem\(problemLink\.session\)/g)).toHaveLength(
+      1
+    )
+    const guardStart = mainCode.indexOf('if (problemLink !== null)')
+    const callAt = mainCode.indexOf('startProblem(problemLink.session)')
+    expect(callAt).toBeGreaterThan(guardStart)
+  })
+
+  it('P169-MN-04 [S]: beginRun は clearProblemSession を呼び、その本体が目標・お邪魔・ソースを通常状態へ戻す', () => {
+    const beginRun = functionBody(
+      mainSource,
+      "function beginRun(kind: 'single' | 'versus', selection: RunSelection): void"
+    )
+    expect(beginRun).toContain('clearProblemSession()')
+
+    const clear = functionBody(
+      mainSource,
+      'function clearProblemSession(): void'
+    )
+    expect(clear).toContain('gameScene.setProblemGoal(null)')
+    expect(clear).toContain('versusScene.setProblemGoal(null)')
+    expect(clear).toContain('versusScene.setGarbageEnabled(true)')
+    expect(clear).toContain('gameScene.setSeededSources({})')
+    expect(clear).toContain('versusScene.setSeededSources({}, {})')
+  })
+
+  it('P169-MN-05 [S]: パネルの getSeed は セッション → single state → versus p1 state の順で解決し、getShareUrl はセッションがあるときだけリンクを作る', () => {
+    const getSeedAt = mainSource.indexOf('getSeed: () =>')
+    expect(getSeedAt).toBeGreaterThanOrEqual(0)
+    const getSeedBody = mainSource.slice(getSeedAt, getSeedAt + 300)
+    const iSession = getSeedBody.indexOf('currentProblemSession?.problem.seed')
+    const iSingle = getSeedBody.indexOf('gameScene.getState()?.seed')
+    const iVersus = getSeedBody.indexOf('versusScene.p1.getState()?.seed')
+    expect(iSession).toBeGreaterThanOrEqual(0)
+    expect(iSingle).toBeGreaterThan(iSession)
+    expect(iVersus).toBeGreaterThan(iSingle)
+
+    const getShareAt = mainSource.indexOf('getShareUrl: () =>')
+    expect(getShareAt).toBeGreaterThanOrEqual(0)
+    const getShareBody = mainSource.slice(getShareAt, getShareAt + 300)
+    expect(getShareBody).toContain('currentProblemSession !== null')
+    expect(getShareBody).toContain(
+      'buildProblemUrl(window.location.href, currentProblemSession)'
+    )
+  })
+
+  it('P169-MN-06 [S]: 問題終了は棋譜記録 (makeProblemKifu + serializeProblemKifu) と手数 detailText へ配線される', () => {
+    const singleEnd = functionBody(
+      mainSource,
+      'gameScene.onProblemEnd = (outcome): void =>'
+    )
+    expect(singleEnd).toContain(
+      "recordProblemKifu('single', gameScene.board.getLockedMoves(), outcome)"
+    )
+    expect(singleEnd).toContain(
+      'detailText: `${outcome.movesUsed} 手 / SCORE: ${outcome.score}`'
+    )
+
+    const record = functionBody(
+      mainSource,
+      "function recordProblemKifu("
+    )
+    expect(record).toContain(
+      'makeProblemKifu(currentProblemSession.problem, moves, outcome)'
+    )
+    expect(record).toContain('serializeProblemKifu(kifu)')
+
+    // 対戦側は勝敗側ではなく「終了した側」の盤面の手リストから記録する。
+    const versusEnd = functionBody(
+      mainSource,
+      'onProblemEnd: (side, outcome) =>'
+    )
+    expect(versusEnd).toContain(
+      "(side === 'p1' ? versusScene.p1 : versusScene.p2).getLockedMoves()"
+    )
+  })
+
+  it('P169-MN-07 [S]: ResultScene の onRestart はセッション中は同じ問題を再開始し、single / versus のリスタート構築は buildGameStateFromProblem を使う', () => {
+    const show = showResultBody()
+    const restartAt = show.indexOf('onRestart: () =>')
+    expect(restartAt).toBeGreaterThanOrEqual(0)
+    const restartBody = braceMatch(show, show.indexOf('{', restartAt))
+    expect(restartBody).toContain('currentProblemSession !== null')
+    expect(restartBody).toContain('startProblem(currentProblemSession)')
+
+    const startSingle = functionBody(
+      mainSource,
+      'function startSingle(restoreState?: GameState): void'
+    )
+    expect(startSingle).toContain(
+      'buildGameStateFromProblem(problemStart.session.problem)'
+    )
+    const startVersus = functionBody(
+      mainSource,
+      'function startVersus(): void'
+    )
+    expect(startVersus).toContain('buildGameStateFromProblem(problem)')
+  })
+})
