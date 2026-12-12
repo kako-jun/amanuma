@@ -127,13 +127,18 @@ describe('problemPanel 配置の静的ガード (Issue #209)', () => {
   })
 
   it('P209-CSS-01b [S]: .problem-panel--game は幅 100px に抑え、ボタンとシード表示がはみ出さない', () => {
-    expect(cssBlock('.problem-panel--game')).toContain('max-width: 100px')
+    expect(cssBlock('.problem-panel--game')).toContain(
+      'max-width: min(100px, 24vw)'
+    )
     const button = cssBlock('.problem-panel--game .problem-panel__button')
     expect(button).toContain('font-size: 12px')
     expect(button).toContain('padding: 4px 6px')
     expect(button).toContain('white-space: nowrap')
+    expect(button).toContain('max-width: 100%')
+    expect(button).toContain('overflow: hidden')
+    expect(button).toContain('text-overflow: ellipsis')
     const seed = cssBlock('.problem-panel--game .problem-panel__seed')
-    expect(seed).toContain('max-width: 100px')
+    expect(seed).toContain('max-width: 100%')
     expect(seed).toContain('white-space: nowrap')
     expect(seed).toContain('overflow: hidden')
     expect(seed).toContain('text-overflow: ellipsis')
