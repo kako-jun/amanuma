@@ -1163,7 +1163,6 @@ describe('layout: titleLayout の左右端マージン対称化 (Issue #186)', (
       expect(layout.logoY).toBe(c.logoY)
       expect(layout.logoWidth).toBe(c.logoWidth)
       expect(layout.logoHeight).toBe(c.logoWidth * TITLE_LOGO_ASPECT)
-      expect(layout.logoHeight).toBe(layout.logoWidth * TITLE_LOGO_ASPECT)
     }
   })
 
