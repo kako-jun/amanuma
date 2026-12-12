@@ -206,12 +206,12 @@ export const BACK_BUTTON_ROW_HEIGHT_PX = 46
 /**
  * 戻るボタンのタップ判定の幅 [px] (Issue #134)。
  *
- * ラベル「戻る」の実測幅には依存しない固定値にする (Text.width の実測は
+ * ラベル「もどる」の実測幅には依存しない固定値にする (Text.width の実測は
  * canvas 計測に依存し、環境によっては例外になるため)。判定矩形は
  * ラベルローカル座標で x = 0 起点 (BackButton.ts の hitArea 参照) なので、
- * 左側の余白は無く、ラベル実幅 (全角 2 字 × 20px + 字間の
- * letter-spacing 6px で約 46px、BackButton.ts の LABEL_WIDTH_PX の
- * 導出参照) との差分約 64px の余白は実質すべて右側に付く。それでも
+ * 左側の余白は無く、ラベル実幅 (全角 3 字 × 20px + 字間の
+ * letter-spacing 6px × 2 で約 72px、BackButton.ts の LABEL_WIDTH_PX の
+ * 導出参照) との差分約 38px の余白は実質すべて右側に付く。それでも
  * なお対戦の P1 表示 (自盤面右寄せ) や盤面には届かない幅に収める。
  */
 export const BACK_BUTTON_HIT_WIDTH_PX = 110
