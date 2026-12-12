@@ -47,12 +47,16 @@ body {
   bottom: 0;
   z-index: 10;
   display: flex;
-  /* Issue #112: タイトル画面のメニューが右下に移ったため、カウンタと
-     バージョンは両方とも左下に寄せ、右下のメニューと重ならないようにする。 */
+  /* Issue #202: カウンタは左端 20px (タイトル画面の共有端マージン
+     TITLE_EDGE_MARGIN_PX と同じ、ロゴの左マージンと揃う)、バージョンは
+     右端 20px に右寄せする。Issue #112 ではタイトル画面のメニューが右下に
+     移ったため両方とも左下に寄せていた。メニューの下マージンは 28px
+     (ゲームビュー単位) で、標準レイアウトでは最下部の細いフッターバーは
+     メニュー積みと重ならない (縦・横キャプチャで確認済み)。 */
   justify-content: flex-start;
   align-items: center;
   gap: 12px;
-  padding: 0 12px calc(4px + env(safe-area-inset-bottom));
+  padding: 0 20px calc(4px + env(safe-area-inset-bottom));
   font-size: 12px;
   color: rgba(255, 255, 255, 0.7);
   opacity: 0.6;
@@ -71,10 +75,15 @@ body {
   display: none;
 }
 
-/* バージョンはカウンタの右隣 (左下のまとまり) に置く (Issue #112)。
-   カウンタが非表示のときはバージョンだけが左端に残る。 */
+.footer-meta #visit-counter {
+  min-width: 0;
+}
+
+/* バージョンは右寄せし、右端を画面右端から 20px の位置に置く (Issue #202)。
+   カウンタが非表示のときもバージョンは右端に残る。 */
 .footer-meta #build-version {
-  margin-left: 0;
+  margin-left: auto;
+  min-width: 0;
 }
 
 /* 問題パネル (Issue #169)。DESIGN.md の HTML シェル側ガラスボタンと
