@@ -813,11 +813,53 @@ describe('main.ts 静的ガード (Issue #150: リザルトのオーバーレイ
     )
   }
 
-  /** ブロックコメントと行コメントを除去する (散文中の言及を呼び出しと誤認しないため)。 */
+  /**
+   * ブロックコメントと行コメントを除去する (散文中の言及を呼び出しと誤認しないため)。
+   *
+   * 文字列リテラル ('...' / "..." / `...`) の中は走査をスキップし、その
+   * 中に現れる `//` や `/*` をコメント開始と誤認しない (Issue #150
+   * レビュー N3)。エスケープ (`\'` 等) は 2 文字まとめて読み飛ばす。
+   */
   function stripComments(body: string): string {
-    return body
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/\/\/[^\n]*/g, '')
+    let out = ''
+    let i = 0
+    while (i < body.length) {
+      const ch = body[i]
+      const next = body[i + 1]
+      if (ch === '/' && next === '/') {
+        // 行コメント: 改行まで読み飛ばす (改行自体は残す)。
+        while (i < body.length && body[i] !== '\n') i++
+      } else if (ch === '/' && next === '*') {
+        // ブロックコメント: 終端まで読み飛ばす。
+        i += 2
+        while (i < body.length && !(body[i] === '*' && body[i + 1] === '/')) {
+          i++
+        }
+        i += 2
+      } else if (ch === "'" || ch === '"' || ch === '`') {
+        // 文字列リテラルはそのまま写し、中身をコメントとして扱わない。
+        const quote = ch
+        out += ch
+        i++
+        while (i < body.length && body[i] !== quote) {
+          if (body[i] === '\\') {
+            out += body.slice(i, i + 2)
+            i += 2
+          } else {
+            out += body[i]
+            i++
+          }
+        }
+        if (i < body.length) {
+          out += body[i]
+          i++
+        }
+      } else {
+        out += ch
+        i++
+      }
+    }
+    return out
   }
 
   it("BB150-S01: showResult は setActiveScene('result') で切り替え、navigateTo('result') を呼ばない", () => {
@@ -879,5 +921,39 @@ describe('main.ts 静的ガード (Issue #150: リザルトのオーバーレイ
       body.indexOf('resultScene?.applyLayout(')
     )
     expect(body).toContain('resultScene?.applyLayout(')
+  })
+
+  it('BB150-S06: showResult は再入時に前回の土台を保持する (dismiss で resultBase を失わない)', () => {
+    // Issue #150 レビュー S1: dismissResultOverlay() は resultBase を
+    // null へ戻すため、土台の再計算を破棄後に行うと 'result' 経由では
+    // resultOverlayBaseFor が 'single' へ倒れ、対戦のリザルトが
+    // シングル盤面の上に付け替わってしまう。破棄より前に前回の土台を
+    // 控え、再計算ではそれを優先することを固定する。
+    const body = stripComments(showResultBody())
+    expect(body).toContain(
+      "const previousBase = activeSceneKey === 'result' ? resultBase : null"
+    )
+    expect(body.indexOf('const previousBase')).toBeLessThan(
+      body.indexOf('dismissResultOverlay()')
+    )
+    expect(body).toContain(
+      'const base = previousBase ?? resultOverlayBaseFor(activeSceneKey)'
+    )
+  })
+
+  it('BB150-S07: stripComments は文字列リテラル内の // や /* をコメントとして除去しない', () => {
+    // Issue #150 レビュー N3: 文字列中のコメント開始記号はリテラル
+    // の一部として残り、実コメントだけが除去されることを固定する。
+    const sample = [
+      "const url = 'https://example.com//path' // 実コメント",
+      'const marker = "/* not a comment */"',
+      'call(url, marker) /* 実ブロック */',
+    ].join('\n')
+    const stripped = stripComments(sample)
+    expect(stripped).toContain("'https://example.com//path'")
+    expect(stripped).toContain('"/* not a comment */"')
+    expect(stripped).toContain('call(url, marker)')
+    expect(stripped).not.toContain('実コメント')
+    expect(stripped).not.toContain('実ブロック')
   })
 })

@@ -918,8 +918,14 @@ async function bootstrap(): Promise<void> {
     // 最後の盤面が画面に残り続け、遷移はプレイヤーの明示操作
     // (もう一度 / タイトルへ) のときにだけ起きる。タイマー等による
     // 自動遷移は無い (ResultScene の入力猶予も従来通り)。
+    // 再入 (既にリザルト表示中の showResult) では土台を保つ (Issue #150
+    // レビュー S1): dismissResultOverlay が resultBase を null へ戻し、
+    // activeSceneKey は 'result' のため resultOverlayBaseFor は 'single'
+    // へ倒れてしまい、対戦のリザルトがシングル盤面の上に付け替わって
+    // しまう。破棄より前に前回の土台を控え、再入時はそれを優先する。
+    const previousBase = activeSceneKey === 'result' ? resultBase : null
     dismissResultOverlay()
-    const base = resultOverlayBaseFor(activeSceneKey)
+    const base = previousBase ?? resultOverlayBaseFor(activeSceneKey)
     resultBase = base
     resultScene = new ResultScene({
       kind: opts.kind,
