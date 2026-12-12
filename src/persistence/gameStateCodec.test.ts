@@ -1724,7 +1724,7 @@ describe('gameStateCodec の pendingGarbage (Issue #145)', () => {
     expect(restored?.overflowCells).toEqual([{ value: 3, col: 2, row: -1 }])
   })
 
-  it('CDC-PG9: pendingGarbage の長さが上限 cols*rows+1 (13) を超えると全体が null になる', () => {
+  it('CDC-PG9: pendingGarbage の長さ 13 が上限 (cols*rows=12) を超えると全体が null になる', () => {
     const overCap: BlockValue[] = Array.from(
       { length: 13 },
       (_, i) => ((i % 7) + 1) as BlockValue
