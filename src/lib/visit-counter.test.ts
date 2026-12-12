@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   VISIT_COUNTER_CONFIG,
@@ -353,5 +354,43 @@ describe('initFooterMeta とフッター表示の回帰合成', () => {
     expect(counter.hidden).toBe(true)
     expect(() => setFooterMetaVisible(true)).not.toThrow()
     expect(counter.hidden).toBe(true)
+  })
+})
+
+describe('フッター配置の静的ガード (T112, Issue #112)', () => {
+  // jsdom 環境では import.meta.url が file スキームにならないため、
+  // リポジトリルート (npm test の実行ディレクトリ) から相対で読む。
+  // 対象は src/lib/ から見て ../index.css と ../../index.html。
+  const css = readFileSync('src/index.css', 'utf8')
+  const html = readFileSync('index.html', 'utf8')
+
+  function cssBlock(selector: string): string {
+    const start = css.indexOf(`${selector} {`)
+    expect(start, `selector not found: ${selector}`).toBeGreaterThanOrEqual(0)
+    const open = css.indexOf('{', start)
+    const close = css.indexOf('}', open)
+    return css.slice(open, close + 1)
+  }
+
+  it('T112-17: .footer-meta は左寄せで、バージョンも左のまとまりに置かれる', () => {
+    const block = cssBlock('.footer-meta')
+    expect(block).toContain('justify-content: flex-start')
+    expect(block).not.toContain('space-between')
+    expect(block).toContain('pointer-events: none')
+    expect(block).toContain('bottom: 0')
+    // バージョンは右端へ押し出すのではなくカウンタの右隣に置く。
+    expect(cssBlock('.footer-meta #build-version')).toContain('margin-left: 0')
+    expect(css).not.toContain('margin-left: auto')
+  })
+
+  it('T112-18: footer-meta は 1 つだけ、カウンタ→バージョンの順で、初期状態は hidden', () => {
+    expect(html.match(/class="footer-meta"/g)).toHaveLength(1)
+    const start = html.indexOf('class="footer-meta"')
+    const footer = html.slice(start, html.indexOf('</footer>', start))
+    expect(footer.indexOf('id="visit-counter"')).toBeGreaterThanOrEqual(0)
+    expect(footer.indexOf('id="visit-counter"')).toBeLessThan(
+      footer.indexOf('id="build-version"')
+    )
+    expect(html).toContain('<footer class="footer-meta" hidden>')
   })
 })

@@ -509,7 +509,7 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     )
     const optionsCase = body.slice(
       body.indexOf("case 'options':"),
-      body.indexOf("case 'exit':")
+      body.indexOf("case 'continue':")
     )
     expect(optionsCase).toContain("setActiveScene('options')")
     expect(optionsCase).toContain("sceneManager.navigateTo('options')")
@@ -1409,6 +1409,62 @@ describe('main.ts 解あり検証の配線 (Issue #175)', () => {
     expect(finallyBlock).toContain('problemsVerifying.delete(problem)')
     expect(body.indexOf('problemsVerifying.delete(')).toBeGreaterThan(
       finallyIdx
+    )
+  })
+})
+
+describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () => {
+  const titleSceneSource = sources['./scenes/TitleScene.ts']
+  const platesSource = sources['./assets/plates.ts']
+
+  it('T112-10: 「終了」アクションは型にも分岐にもメニュー画像種別にも存在しない', () => {
+    // 散文コメントには廃止の説明として「終了」が正当に現れるため、
+    // 本ファイル冒頭の流儀どおり禁止するのは文字列リテラルとしての使用。
+    expect(titleSceneSource).not.toContain("'exit'")
+    expect(titleSceneSource).not.toContain("'終了'")
+    // TitleAction の型行は 4 値ちょうど。
+    const actionLine = titleSceneSource
+      .split('\n')
+      .find(l => l.includes('export type TitleAction'))
+    expect(actionLine?.trim()).toBe(
+      "export type TitleAction = 'single' | 'versus' | 'options' | 'continue'"
+    )
+    // main の振り分けにも exit 分岐は無い。
+    const body = functionBody(
+      mainSource,
+      'function onTitleAction(action: TitleAction): void'
+    )
+    expect(body).not.toContain("case 'exit'")
+    // plates の TitleMenuKind にも exit は無く、URL 表は言語ごとに 4 種ちょうど。
+    const kindLine = platesSource
+      .split('\n')
+      .find(l => l.includes('export type TitleMenuKind'))
+    expect(kindLine?.trim()).toBe(
+      "export type TitleMenuKind = 'continue' | 'single' | 'versus' | 'options'"
+    )
+    const urlsBody = functionBody(platesSource, 'const TITLE_MENU_URLS')
+    for (const lang of ['ja', 'en'] as const) {
+      const start = urlsBody.indexOf(`${lang}: {`)
+      expect(start).toBeGreaterThanOrEqual(0)
+      const end = urlsBody.indexOf('}', start)
+      const keys = [...urlsBody.slice(start, end).matchAll(/(\w+):/g)]
+        .map(m => m[1])
+        .filter(k => k !== lang)
+      expect(keys).toEqual(['continue', 'single', 'versus', 'options'])
+    }
+  })
+
+  it('T112-13: つづきから候補は bootPlan から pendingContinue へ渡り、その後に setContinueAvailable へ反映される', () => {
+    expect(mainSource).toContain(
+      'titleScene.setContinueAvailable(pendingContinue !== null)'
+    )
+    expect(mainSource).toContain('pendingContinue = bootPlan.pendingContinue')
+    expect(
+      mainSource.indexOf('pendingContinue = bootPlan.pendingContinue')
+    ).toBeLessThan(
+      mainSource.indexOf(
+        'titleScene.setContinueAvailable(pendingContinue !== null)'
+      )
     )
   })
 })
