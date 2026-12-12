@@ -24,6 +24,35 @@ describe('problemPanel (Issue #169)', () => {
     )
   })
 
+  it('P175-LIB-01 [S]: 検証済みマーカーは初期 hidden で、apply() が getVerificationLabel で表示と文言を駆動する', () => {
+    const panelSource = modules['./problemPanel.ts']
+    expect(panelSource).toBeDefined()
+    // 生成直後は隠れている。
+    expect(panelSource).toContain('verificationLabel.hidden = true')
+    // apply() 内でハンドラの返値に連動する。
+    expect(panelSource).toContain('handlers.getVerificationLabel?.()')
+    expect(panelSource).toContain(
+      'verificationLabel.textContent = verification ?? '
+    )
+    expect(panelSource).toContain(
+      'verificationLabel.hidden = verification === null'
+    )
+  })
+
+  it('P175-LIB-02: getVerificationLabel を含むハンドラでも no-DOM 環境では no-op パネルを返す', () => {
+    const panel = initProblemPanel({
+      onImportProblem: vi.fn(),
+      onStartSeed: vi.fn(),
+      getShareUrl: () => null,
+      getSeed: () => null,
+      getVerificationLabel: () => '解あり検証済み',
+    })
+    expect(() => {
+      panel.setMode('game')
+      panel.refresh()
+    }).not.toThrow()
+  })
+
   it('P169-LIB-01: DOM の無い環境では setMode / refresh が throw しない no-op パネルを返す', () => {
     expect(typeof document).toBe('undefined')
     const panel = initProblemPanel({

@@ -1272,3 +1272,60 @@ describe('main.ts 静的ガード (Issue #150: リザルトのオーバーレイ
     expect(stripped).not.toContain('実コメント3')
   })
 })
+
+describe('main.ts 解あり検証の配線 (Issue #175)', () => {
+  it('P175-MN-01 [S]: getVerificationLabel は検証記録のある問題でのみ「解あり検証済み」を返す', () => {
+    const start = mainSource.indexOf('getVerificationLabel')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const snippet = mainSource.slice(start, start + 240)
+    expect(snippet).toContain(
+      'currentProblemSession?.problem.verification !== undefined'
+    )
+    expect(snippet).toContain("'解あり検証済み'")
+    expect(snippet).toContain(': null')
+  })
+
+  it('P175-MN-02 [S]: verifyStartedProblem は 3 つの開始経路から呼ばれ、検証済みでは早期 return し、セッション差し替えをガードする', () => {
+    // 呼び出し側: 取り込み / シード / 問題リンクの 3 経路。
+    expect(mainSource).toContain('verifyStartedProblem(parsed.value)')
+    expect(mainSource).toContain('verifyStartedProblem(problem)')
+    expect(mainSource).toContain(
+      'verifyStartedProblem(problemLink.session.problem)'
+    )
+    const body = functionBody(mainSource, 'function verifyStartedProblem')
+    // 検証記録を持つ問題ではソルバーを走らせない。
+    expect(body).toContain('if (problem.verification !== undefined) return')
+    // 検証中に別セッションへ移っていたら差し替えない。
+    expect(body).toContain('currentProblemSession?.problem !== problem')
+    // 検証済みになったらパネル表示を更新する。
+    expect(body).toContain('problemPanel?.refresh()')
+  })
+
+  it('P175-MN-03 [S]: verifyStartedProblem の promise 連鎖は rejection を処理し、同一問題の並行検証を抑える (N2/N3)', () => {
+    const body = functionBody(mainSource, 'function verifyStartedProblem')
+    // N2: 連鎖の順序は .then → .catch → .finally で、未処理
+    // rejection を残さない (失敗時は静かに未検証のままにする)。
+    // .catch が同じ連鎖に属することは、この順序で固定する。
+    const thenIdx = body.indexOf('.then(')
+    const catchIdx = body.indexOf('.catch(')
+    const finallyIdx = body.indexOf('.finally(')
+    expect(thenIdx).toBeGreaterThanOrEqual(0)
+    expect(catchIdx).toBeGreaterThan(thenIdx)
+    expect(finallyIdx).toBeGreaterThan(catchIdx)
+    // N3: 検証中の問題は Set で追跡し、同じ問題オブジェクトへの
+    // 並行起動を skip する。完了時 (成否によらず) には除去する。
+    expect(mainSource).toContain(
+      'const problemsVerifying = new Set<ProblemDefinition>()'
+    )
+    expect(body).toContain('if (problemsVerifying.has(problem)) return')
+    expect(body).toContain('problemsVerifying.add(problem)')
+    // 除去は .finally(...) ブロックの中で行われること (関数内の
+    // どこかにあるだけでは足りない)。finally は連鎖の末尾なので、
+    // .finally( 以降の部分文字列がそのブロックに相当する。
+    const finallyBlock = body.slice(finallyIdx)
+    expect(finallyBlock).toContain('problemsVerifying.delete(problem)')
+    expect(body.indexOf('problemsVerifying.delete(')).toBeGreaterThan(
+      finallyIdx
+    )
+  })
+})

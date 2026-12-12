@@ -77,6 +77,34 @@ export interface ProblemDefinition {
   difficulty?: GameDifficulty
   /** お邪魔 ON/OFF (任意)。既定: 対戦問題は false、シングルは不問。 */
   garbage?: boolean
+  /**
+   * 解あり検証の記録 (任意、Issue #175)。ソルバーが模範解答を構成
+   * できた問題にだけ付く。無い問題は「未検証」であり、従来形式の
+   * 問題 (本フィールドを持たない) もそのまま読み込める (後方互換)。
+   */
+  verification?: ProblemVerification
+}
+
+/**
+ * 解あり検証の記録 (Issue #175)。
+ *
+ * ソルバー (`src/game/problemSolver.ts`) が問題を実際に解いて模範解答を
+ * 構成できた場合にだけ問題定義へ付く任意項目。状態は 2 つだけ:
+ * 本フィールドがある = 「解あり検証済み」、無い = 「未検証」。
+ * ソルバーが予算内に解を見つけられなかった場合はフィールドを付けない
+ * (未検証のまま) — 「解なし」という結果は形式にも存在しない
+ * (予算切れと本当の解なしは区別できないため、検証側は決して
+ * 解なしを主張しない)。
+ */
+export interface ProblemVerification {
+  /** 常に 'verified' (解あり検証済み)。未検証は本フィールド自体が無い。 */
+  solvable: 'verified'
+  /**
+   * 模範解答の手列 (棋譜互換の {@link ProblemMove} 列)。
+   * この手列を初期盤面へ順に適用すると目標が達成されることが、
+   * ソルバーのシミュレーションで確認済みである。
+   */
+  solution: ProblemMove[]
 }
 
 /** 棋譜の 1 手: ロックされたピースの記録 (Issue #168 互換の最小形)。 */
