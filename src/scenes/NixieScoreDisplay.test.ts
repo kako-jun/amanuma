@@ -1102,6 +1102,33 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
       ),
       10
     )
+
+    // fallback の識別ケース: 上の 1060ms では明滅倍率が 1 を超え、
+    // min(1, …) で 1 に張り付くため、再評価を落としても alpha が
+    // 変わらず欠落を検出できない。倍率が 1 未満になる位相なら、
+    // 再評価の有無が alpha の差として観測できる。shownAtMs = 0 の
+    // プラトー (フェード 1) のまま蓄積時計を 150ms の位相で評価し直す
+    // ケースがそれで、倍率は nixieFlickerAt(150, 1) ≈ 0.9881 < 1。
+    // 前段の 500ms 時点の alpha は倍率 1.0146… がクランプされた 1 で、
+    // 再評価を落とすとこの 1 が stale に残り、下の合成値と食い違う。
+    const g = make({ mode: 'full' })
+    const { fallbackDelta: gDelta } = internals(g)
+    g.notifyGain(80) // shownAtMs = 0。
+    g.update(500, false)
+    expect(gDelta!.alpha).toBe(1) // クランプされた stale 値 (前提)。
+    expect(nixieFlickerAt(150, 1)).toBeLessThan(1) // 識別ケースの前提。
+    const rg = g as unknown as RefreshInternals
+    rg.nowMs = 150
+    rg.refreshDeltaRow()
+    expect(gDelta!.alpha).toBeCloseTo(
+      Math.min(
+        1,
+        deltaAlphaAt({ value: 80, shownAtMs: 0 }, 150) *
+          nixieFlickerAt(150, 1)
+      ),
+      10
+    )
+    expect(gDelta!.alpha).toBeLessThan(1)
   })
 
   it('NXD-36: 構築直後 (update 前) の fallback スコア・時間行は nowMs = 0 の明滅を合成済みである', () => {

@@ -238,6 +238,13 @@ export const NIXIE_FLICKER_SECONDARY_RATE_RATIO = 2.33
 export const NIXIE_FLICKER_SECONDARY_WEIGHT = 0.3
 
 /**
+ * 明滅の副成分の位相倍率 (桁位相に対する倍率)。副成分の位相を主成分の
+ * ちょうど 2 倍にずらし、両成分が同じ位相で重なって単調な合成波に
+ * ならないようにする。
+ */
+export const NIXIE_FLICKER_SECONDARY_PHASE_FACTOR = 2
+
+/**
  * 桁ごとの位相ずらし [rad/桁] (Issue #177)。桁の添字 × この値だけ
  * 位相をずらし、全桁が同期して明滅する人工感を避ける (実物の
  * 個体差の模倣)。位相は添字だけから決まる決定的な値で、乱数は使わない。
@@ -265,7 +272,8 @@ export function nixieFlickerAt(nowMs: number, glyphIndex: number): number {
   const w = NIXIE_FLICKER_RATE_RAD_PER_MS
   const primary = Math.sin(nowMs * w + phase)
   const secondary = Math.sin(
-    nowMs * w * NIXIE_FLICKER_SECONDARY_RATE_RATIO + phase * 2
+    nowMs * w * NIXIE_FLICKER_SECONDARY_RATE_RATIO +
+      phase * NIXIE_FLICKER_SECONDARY_PHASE_FACTOR
   )
   const wave =
     primary * (1 - NIXIE_FLICKER_SECONDARY_WEIGHT) +
