@@ -173,6 +173,13 @@ export interface GameState {
    * 終端後は止まる。任意項目: 無い場合は 0 として扱う。
    */
   elapsedMs?: number
+  /**
+   * シード付き開始のシード (Issue #169)。シード付きゲーム / 問題でのみ
+   * セットされるプリミティブで、プレイ中のシード表示・コピーに使う。
+   * 通常開始では undefined (従来通り Math.random)。セーブ codec は
+   * 本フィールドを往復させない (復元したランはシード表示なしで再開する)。
+   */
+  seed?: string
 }
 
 export const DEFAULT_COLS = 5

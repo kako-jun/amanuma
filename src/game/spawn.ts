@@ -75,16 +75,18 @@ export function spawnColumn(cols: number): number {
  */
 export function spawnNextBlock(
   state: GameState,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  pieceSource?: () => GameState['nextBlocks'][number]
 ): boolean {
   if (state.fallingBlock !== null) return false
+  const generate = pieceSource ?? (() => generatePiece(rng))
   // 防御: nextBlocks は常に NEXT_QUEUE_LENGTH 個が不変条件で、生成元
   // (loadPuzzle / gameStateCodec) が保証する。ここの ?? フォールバックは
   // initWithState 等で任意局面 (キュー長不足) が渡された場合に落とさない
   // ための防御であり、通常経路では発火しない (方針は docs/architecture.md
   // 「スポーンと Next キュー」参照)。
-  const first = state.nextBlocks[0] ?? generatePiece(rng)
-  const second = state.nextBlocks[1] ?? generatePiece(rng)
+  const first = state.nextBlocks[0] ?? generate()
+  const second = state.nextBlocks[1] ?? generate()
   state.fallingBlock = {
     value: anchorCellValue(first.cells),
     // スポーン列・行はピース全体が盤面の横幅に収まり、ピースの底面が
@@ -95,7 +97,7 @@ export function spawnNextBlock(
     velocity: 0,
     cells: first.cells.map(cell => ({ ...cell })),
   }
-  state.nextBlocks = [second, generatePiece(rng)]
+  state.nextBlocks = [second, generate()]
   return true
 }
 
