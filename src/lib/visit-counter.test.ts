@@ -357,30 +357,33 @@ describe('initFooterMeta とフッター表示の回帰合成', () => {
   })
 })
 
+// フッター配置の静的ガード (T112 / T202) 共通の読み込みとヘルパー。
+// jsdom 環境では import.meta.url が file スキームにならないため、
+// リポジトリルート (npm test の実行ディレクトリ) から相対で読む。
+// 対象は src/lib/ から見て ../index.css と ../../index.html。
+const css = readFileSync('src/index.css', 'utf8')
+const html = readFileSync('index.html', 'utf8')
+const layoutTs = readFileSync('src/scenes/layout.ts', 'utf8')
+
+function cssBlock(selector: string): string {
+  const start = css.indexOf(`${selector} {`)
+  expect(start, `selector not found: ${selector}`).toBeGreaterThanOrEqual(0)
+  const open = css.indexOf('{', start)
+  const close = css.indexOf('}', open)
+  return css.slice(open, close + 1)
+}
+
 describe('フッター配置の静的ガード (T112, Issue #112)', () => {
-  // jsdom 環境では import.meta.url が file スキームにならないため、
-  // リポジトリルート (npm test の実行ディレクトリ) から相対で読む。
-  // 対象は src/lib/ から見て ../index.css と ../../index.html。
-  const css = readFileSync('src/index.css', 'utf8')
-  const html = readFileSync('index.html', 'utf8')
-
-  function cssBlock(selector: string): string {
-    const start = css.indexOf(`${selector} {`)
-    expect(start, `selector not found: ${selector}`).toBeGreaterThanOrEqual(0)
-    const open = css.indexOf('{', start)
-    const close = css.indexOf('}', open)
-    return css.slice(open, close + 1)
-  }
-
-  it('T112-17: .footer-meta は左寄せで、バージョンも左のまとまりに置かれる', () => {
+  it('T112-17: .footer-meta は左寄せ開始で、バージョンは右端へ押し出される', () => {
     const block = cssBlock('.footer-meta')
     expect(block).toContain('justify-content: flex-start')
     expect(block).not.toContain('space-between')
     expect(block).toContain('pointer-events: none')
     expect(block).toContain('bottom: 0')
-    // バージョンは右端へ押し出すのではなくカウンタの右隣に置く。
-    expect(cssBlock('.footer-meta #build-version')).toContain('margin-left: 0')
-    expect(css).not.toContain('margin-left: auto')
+    // バージョンはコンテナの配置ではなく auto マージンで右端へ押し出す (Issue #202)。
+    const version = cssBlock('.footer-meta #build-version')
+    expect(version).toContain('margin-left: auto')
+    expect(version).not.toContain('margin-left: 0')
   })
 
   it('T112-18: footer-meta は 1 つだけ、カウンタ→バージョンの順で、初期状態は hidden', () => {
@@ -392,5 +395,55 @@ describe('フッター配置の静的ガード (T112, Issue #112)', () => {
       footer.indexOf('id="build-version"')
     )
     expect(html).toContain('<footer class="footer-meta" hidden>')
+  })
+})
+
+describe('フッター配置の静的ガード (T202, Issue #202)', () => {
+  it('T202-01: .footer-meta の padding は左右 20px で、下は safe-area 込み', () => {
+    // padding は単一の shorthand: 中央の値がカウンタの左 inset とバーの
+    // 右 inset を兼ねる。longhand への分割は意図的なテスト変更として扱う。
+    expect(cssBlock('.footer-meta')).toContain(
+      'padding: 0 20px calc(4px + env(safe-area-inset-bottom))'
+    )
+    // 20px はタイトル画面の共有端マージン TITLE_EDGE_MARGIN_PX と同値。
+    // CSS と layout 定数が黙ってずれないよう、定数側からも照合する。
+    const match = layoutTs.match(/TITLE_EDGE_MARGIN_PX\s*=\s*(\d+)/)
+    expect(match, 'TITLE_EDGE_MARGIN_PX not found').not.toBeNull()
+    expect(cssBlock('.footer-meta')).toContain(
+      `padding: 0 ${match![1]}px calc(4px + env(safe-area-inset-bottom))`
+    )
+  })
+
+  it('T202-02: バージョンの右寄せは #build-version の auto マージンだけで行う', () => {
+    const version = cssBlock('.footer-meta #build-version')
+    expect(version).toContain('margin-left: auto')
+    expect(version).not.toContain('margin-left: 0')
+    // コンテナ側は左寄せ開始のままで、自身に auto マージンは持たない。
+    const block = cssBlock('.footer-meta')
+    expect(block).not.toContain('margin-left: auto')
+    expect(block).toContain('justify-content: flex-start')
+    expect(block).not.toContain('space-between')
+  })
+
+  it('T202-03: .footer-meta の文字組みとバー内部は変わらない', () => {
+    const block = cssBlock('.footer-meta')
+    expect(block).toContain('font-size: 12px')
+    expect(block).toContain('color: rgba(255, 255, 255, 0.7)')
+    expect(block).toContain('opacity: 0.6')
+    expect(block).toContain('font-variant-numeric: tabular-nums')
+    expect(block).toContain('gap: 12px')
+    expect(block).toContain('align-items: center')
+    // 極端に狭い幅でも子要素がはみ出さず縮めるよう、両子要素に min-width: 0。
+    expect(cssBlock('.footer-meta #visit-counter')).toContain('min-width: 0')
+    expect(cssBlock('.footer-meta #build-version')).toContain('min-width: 0')
+  })
+
+  it('T202-04: CSS による並び替え (row-reverse / order) は使わない', () => {
+    const block = cssBlock('.footer-meta')
+    const version = cssBlock('.footer-meta #build-version')
+    expect(block).not.toContain('flex-direction: row-reverse')
+    expect(version).not.toContain('flex-direction: row-reverse')
+    expect(block).not.toContain('order:')
+    expect(version).not.toContain('order:')
   })
 })

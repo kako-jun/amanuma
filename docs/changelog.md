@@ -18,6 +18,12 @@
   - メイン段メニューの右マージンを 20px → 8px に変更 (ロゴの左マージン 20px は不変)。#186 の共有定数 `TITLE_EDGE_MARGIN_PX` は廃止し、`TITLE_LOGO_MARGIN_PX = 20` / `TITLE_MENU_RIGHT_MARGIN_PX = 8` の別定数にした (ユーザーの明示指定による意図的な非対称)
   - モードの表示名のみ変更: タイトルメニュー画像 (`title-menu-{ja,en}-versus.png`、ファイル名は不変) を「バトル」/「BATTLE」で再生成し、`TITLE_MENU_LABELS`・関連ドキュメントの表示名も追随させた。内部値 `versus`・セーブ形式・棋譜データ形式は不変
 
+- **PWA 対応を追加した (#196)**
+  - 姉妹アプリ esuna の方式に倣い、`public/manifest.webmanifest` (name/short_name は `amanuma`、theme_color / background_color は `#0f0f1a`、display は standalone) と `public/sw.js` (network-first + ランタイムキャッシュ、CACHE_NAME はビルド時に JST のビルド日を `amanuma-YYYY-MM-DD` へスタンプ) を追加し、`index.html` から manifest リンク + apple-touch-icon + Service Worker 登録を行うようにした。ビルドスクリプト (`package.json` の `build`) に esuna と同じ dist/sw.js へのスタンプ工程を追加した
+  - orientation は esuna の portrait と異なり `any` とした (amanuma は縦長 / 横長レイアウトの両対応のため)
+  - アイコンは、水色の水と暖色 (オレンジ / コーラル / 金) のブロックが入った台形ビーカー (口広・底細) を紺背景 `#0f0f1a` に描いた文字なしの生成アート。512 は maskable 兼用 (esuna 流儀) だが、原画の被写体は中央 ~80% の正方形には収まる一方で口・底の角が Ø80% の円からはみ出していた (実測: 最大半径は半幅比 0.953、被写体画素の 3.26% が円外) ため、生成スクリプトが被写体を実測して最大半径が半幅比 0.78 (円の内側、AA 余白込み) になるよう原画を ≈0.82 倍に縮小し、原画の端からサンプリングした背景色のキャンバス中央に合成する (生成後の 512 で円外の被写体画素 0% を実測確認)。apple-touch-icon は Apple 慣例の 180×180 を別途 `public/apple-touch-icon.png` として同じ処理で生成し、`index.html` のリンク先もそちらに変更した。原画は `tools/pwa-icon-source.png`、出力 `public/pwa-icon-192.png` / `public/pwa-icon-512.png` / `public/apple-touch-icon.png` はコミット済みスクリプト `tools/make-pwa-icons.py` で決定的に生成する。48px へ縮小してもビーカーとブロックが判別できることを目視確認した
+- **タイトル画面フッターの左右位置を揃えた (#202)**
+  - 訪問カウンタ (`#visit-counter`) の左端を 12px → 20px に変更し、タイトル画面の共有端マージン (`TITLE_EDGE_MARGIN_PX` = 20px、ロゴの左マージン) と揃えた。ビルドバージョン (`#build-version`) は `margin-left: auto` で右寄せし、右端を画面右端から 20px の位置に置くようにした (Issue #112 で両方とも左下に寄せていた配置からの変更)。メニューの下マージンは 28px (ゲームビュー単位) で、標準レイアウトでは最下部の細いフッターバーは右下のメニュー積みと重ならない (縦・横キャプチャで確認済み)。フッターの下パディング・文字まわり (フォントサイズ・色・不透明度) は不変で、表示は従来通りタイトル画面のみ
 - **リザルトの入力猶予期間中はボタンと棋譜行を無効表示にした (#197)**
   - Issue #83 の入力猶予期間 (表示開始から 1000ms、期間・入力を捨てる挙動とも不変) の間、従来はボタンが通常表示のままだったため、猶予中の最初のタップが黙って捨てられて「反応しない」ように見えた。猶予中はボタンの塗り (alpha 0.2 → 0.08)・枠 (0.5 → 0.2) とボタンラベル・棋譜行のテキスト (→ 0.35) を薄くした無効表示にし、hover ハイライトも出さない (alpha は `ResultScene` の名前付き定数 `RESULT_BUTTON_DISABLED_FILL_ALPHA` / `RESULT_BUTTON_DISABLED_BORDER_ALPHA` / `RESULT_DISABLED_TEXT_ALPHA`)
   - 猶予明けの通常表示への復帰は `ResultScene.update()` が担う: main の Ticker がリザルトオーバーレイの存在する間だけ毎フレーム呼び、猶予明けを検知した最初の 1 回だけ状態 (`isInputActive`) を反転させてボタンと棋譜行を通常表示へ描き直す
