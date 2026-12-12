@@ -104,3 +104,446 @@ describe('棋譜記録 (PlayerBoard 観測フック経由)', () => {
     board.destroy()
   })
 })
+
+// ----------------------------------------------------------------------
+// 観点 #31〜#33 / #49〜#55: 記録の忠実度 (拡張)
+// ----------------------------------------------------------------------
+
+import { GameScene } from './GameScene'
+import { VersusScene } from './VersusScene'
+import { LOCK_DELAY_MS } from '../game/lockDelay'
+import type { Ticker } from 'pixi.js'
+import type { BlockValue, PieceCell } from '../types/GameState'
+
+function ticker(deltaMS: number): Ticker {
+  return { deltaMS } as unknown as Ticker
+}
+
+function baseState(fill?: (s: GameState) => void): GameState {
+  const s: GameState = {
+    cols: 5,
+    rows: 10,
+    board: createEmptyBoard(),
+    fallingBlock: {
+      value: 4,
+      col: 1,
+      row: -2,
+      velocity: 0,
+      cells: [{ value: 4, dCol: 0, dRow: 0 }],
+    },
+    nextBlocks: [
+      { shape: 'single', cells: [{ value: 1, dCol: 0, dRow: 0 }] },
+      { shape: 'single', cells: [{ value: 2, dCol: 0, dRow: 0 }] },
+    ],
+    score: 0,
+    chainCount: 0,
+    status: 'playing',
+    mode: 'scoreAttack',
+    difficulty: 'easy',
+    elapsedMs: 0,
+  }
+  fill?.(s)
+  return s
+}
+
+/** レコーダ配線済み PlayerBoard (実シーンと同じ観測経路)。 */
+function wiredBoard(
+  recorder: KifuRecorder,
+  opts: { rng?: () => number } = {}
+): PlayerBoard {
+  const board = new PlayerBoard(
+    {
+      onChain: (cleared, level) => recorder.recordChainStep(0, cleared, level),
+      onPieceLocked: (cells, col) =>
+        recorder.recordLock(0, col, cells, board.getState()?.score ?? 0),
+      onPieceSpawned: piece => {
+        recorder.closePending(0, board.getState()?.score ?? 0)
+        recorder.recordSpawn(0, queuedPieceToKifu(piece))
+      },
+      onGarbageDropped: values => recorder.recordGarbageDropped(0, values),
+    },
+    null,
+    { chainStepDelayMs: 0, rng: opts.rng }
+  )
+  return board
+}
+
+function startRecording(
+  recorder: KifuRecorder,
+  board: PlayerBoard,
+  state: GameState
+): void {
+  recorder.startGame({
+    mode: gameModeOf(state),
+    difficulty: gameDifficultyOf(state),
+    versus: false,
+    cols: state.cols,
+    rows: state.rows,
+    initialBoards: [encodeBoardRows(state)],
+    playedAt: '2026-12-12T01:30:00.000Z',
+  })
+  board.initWithState(state)
+}
+
+describe('棋譜記録の忠実度 (#49〜#53)', () => {
+  it('#49: レコーダ配線の有無で最終盤面・スコア・状態・キュー・RNG 消費が一致する', async () => {
+    async function play(withRecorder: boolean) {
+      let rngCalls = 0
+      const rng = () => {
+        rngCalls++
+        return 0.42
+      }
+      // スポーン時の新規ピース生成は Math.random を使う (PlayerBoard は
+      // 自分の rng を spawn へ渡さない) ため、そちらも決定論化して数える。
+      let mathRandomCalls = 0
+      const origRandom = Math.random
+      Math.random = () => {
+        mathRandomCalls++
+        return 0.42
+      }
+      const recorder = new KifuRecorder()
+      const board = withRecorder
+        ? wiredBoard(recorder, { rng })
+        : new PlayerBoard({}, null, { chainStepDelayMs: 0, rng })
+      const state = baseState(s => {
+        s.board[9][0] = 3
+      })
+      if (withRecorder) startRecording(recorder, board, state)
+      else board.initWithState(state)
+      board.garbageReceived(2)
+      board.tryHardDrop()
+      await wait(150)
+      const snapshot = {
+        board: structuredClone(state.board),
+        overflow: structuredClone(state.overflowCells ?? []),
+        score: state.score,
+        status: state.status,
+        queue: state.nextBlocks.map(p =>
+          p.cells.map(c => [c.value, c.dCol, c.dRow])
+        ),
+        falling: state.fallingBlock?.value ?? null,
+        rngCalls,
+        mathRandomCalls,
+      }
+      board.destroy()
+      Math.random = origRandom
+      return snapshot
+    }
+    const withRec = await play(true)
+    const withoutRec = await play(false)
+    expect(withRec).toEqual(withoutRec)
+    expect(withRec.rngCalls).toBeGreaterThan(0)
+  })
+
+  it('#50: ロックディレイ満了のロックもハードドロップと同じ cells/col で 1 回だけ観測される', async () => {
+    function setup() {
+      const lockedCalls: { cells: readonly PieceCell[]; col: number }[] = []
+      const board = new PlayerBoard(
+        {
+          onPieceLocked: (cells, col) => lockedCalls.push({ cells, col }),
+        },
+        null,
+        { rng: () => 0, chainStepDelayMs: 0 }
+      )
+      const state = baseState(s => {
+        s.fallingBlock = { value: 1, col: 2, row: 8.99, velocity: 5 }
+      })
+      board.initWithState(state)
+      return { board, state, lockedCalls }
+    }
+
+    const viaDelay = setup()
+    viaDelay.board.update(ticker(16)) // 着地してタイマー始動。
+    for (let i = 0; i < 40; i++) viaDelay.board.update(ticker(16))
+    await wait(20)
+    expect(viaDelay.lockedCalls).toHaveLength(1)
+    expect(viaDelay.state.board[9][2]).toBe(1)
+    viaDelay.board.destroy()
+
+    const viaDrop = setup()
+    viaDrop.board.tryHardDrop()
+    await wait(20)
+    expect(viaDrop.lockedCalls).toHaveLength(1)
+    expect(viaDelay.lockedCalls[0].col).toBe(viaDrop.lockedCalls[0].col)
+    expect(viaDelay.lockedCalls[0].cells).toEqual(viaDrop.lockedCalls[0].cells)
+    expect(LOCK_DELAY_MS).toBe(500)
+    viaDrop.board.destroy()
+  })
+
+  it('#50: ロックが拒否される局面 (はみ出し重複) では何も記録されない', async () => {
+    const lockedCalls: unknown[] = []
+    const board = new PlayerBoard(
+      { onPieceLocked: () => lockedCalls.push(1) },
+      null,
+      { rng: () => 0, chainStepDelayMs: 0 }
+    )
+    const state = baseState(s => {
+      for (let r = 0; r < 10; r++) s.board[r][0] = 2
+      s.overflowCells = [{ value: 7, col: 0, row: -1 }]
+      s.fallingBlock = { value: 3, col: 0, row: -1, velocity: 0 }
+    })
+    board.initWithState(state)
+    for (let i = 0; i < 40; i++) board.update(ticker(16))
+    await wait(20)
+    expect(lockedCalls).toHaveLength(0)
+    board.destroy()
+  })
+
+  it('#51: 回転した多セルピースは最終アンカー相対セル (負オフセット含む) で記録される', async () => {
+    const lockedCalls: { cells: readonly PieceCell[]; col: number }[] = []
+    const board = new PlayerBoard(
+      {
+        onPieceLocked: (cells, col) => lockedCalls.push({ cells, col }),
+      },
+      null,
+      { rng: () => 0, chainStepDelayMs: 0 }
+    )
+    const lCells: PieceCell[] = [
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: 1 },
+      { value: 4, dCol: 1, dRow: 1 },
+    ]
+    const state = baseState(s => {
+      s.fallingBlock = { value: 2, col: 2, row: 3, velocity: 0, cells: lCells }
+    })
+    board.initWithState(state)
+    board.tryRotate('left')
+    board.tryHardDrop()
+    await wait(20)
+    expect(lockedCalls).toHaveLength(1)
+    const offsets = lockedCalls[0].cells.map(c => [c.dCol, c.dRow]).sort()
+    // 左回転: (dCol, dRow) -> (dRow, -dCol)。(1, 1) のセルは (1, -1) になる。
+    expect(offsets).toEqual([
+      [0, 0],
+      [1, -1],
+      [1, 0],
+    ])
+    board.destroy()
+  })
+
+  it('#53: 実プレイのお邪魔落下で、盤内に入った値だけが順序通り観測される', async () => {
+    // (a) 入れる分は配置順に 1 回の観測で届く。
+    const droppedA: BlockValue[][] = []
+    const boardA = new PlayerBoard(
+      { onGarbageDropped: values => droppedA.push([...values]) },
+      null,
+      {
+        chainStepDelayMs: 0,
+        rng: (() => {
+          const seq = [2, 4]
+          let i = 0
+          return () => (seq[i++] - 1) / 6 + 0.01
+        })(),
+      }
+    )
+    const stateA = baseState(s => {
+      s.fallingBlock = {
+        value: 6,
+        col: 4,
+        row: -2,
+        velocity: 0,
+        cells: [{ value: 6, dCol: 0, dRow: 0 }],
+      }
+    })
+    boardA.initWithState(stateA)
+    boardA.garbageReceived(2)
+    boardA.tryHardDrop()
+    await wait(150)
+    expect(droppedA).toEqual([[2, 4]])
+    expect(stateA.board[9][0]).toBe(2)
+    expect(stateA.board[9][1]).toBe(4)
+    boardA.destroy()
+
+    // (b) 全列が満杯で 1 個も入らない分は観測されず、保留に残る。
+    const droppedB: BlockValue[][] = []
+    const boardB = new PlayerBoard(
+      { onGarbageDropped: values => droppedB.push([...values]) },
+      null,
+      {
+        chainStepDelayMs: 0,
+        rng: (() => {
+          const seq = [2, 4, 1]
+          let i = 0
+          return () => (seq[i++] - 1) / 6 + 0.01
+        })(),
+      }
+    )
+    const stateB = baseState(s => {
+      s.fallingBlock = {
+        value: 6,
+        col: 4,
+        row: -2,
+        velocity: 0,
+        cells: [{ value: 6, dCol: 0, dRow: 0 }],
+      }
+      for (let r = 0; r < 10; r++) {
+        s.board[r][0] = 2
+        s.board[r][1] = 2
+        s.board[r][2] = 2
+      }
+    })
+    boardB.initWithState(stateB)
+    boardB.garbageReceived(3)
+    boardB.tryHardDrop()
+    await wait(150)
+    expect(droppedB).toEqual([])
+    expect(boardB.getPendingGarbageIn()).toEqual([2, 4, 1])
+    boardB.destroy()
+  })
+
+  it('#32/#53: 連鎖で空いた列への再配置分も同じ手の観測に含まれる', async () => {
+    const recorder = new KifuRecorder()
+    const board = wiredBoard(recorder, {
+      rng: (() => {
+        const seq = [2, 5]
+        let i = 0
+        return () => (seq[i++] - 1) / 6 + 0.01
+      })(),
+    })
+    const state = baseState(s => {
+      s.fallingBlock = {
+        value: 1,
+        col: 4,
+        row: -2,
+        velocity: 0,
+        cells: [{ value: 1, dCol: 0, dRow: 0 }],
+      }
+      // 列 1 は満杯 (3 の列)。列 0 の最下段は空、列 2 の最下段は 2。
+      for (let r = 0; r < 10; r++) s.board[r][1] = 3
+      s.board[9][2] = 2
+    })
+    startRecording(recorder, board, state)
+    board.garbageReceived(2)
+    board.tryHardDrop()
+    await wait(200)
+    const finalState = board.getState()!
+    const record = recorder.finish(
+      {
+        kind: 'gameover',
+        winner: null,
+        scores: [finalState.score],
+        elapsedMs: 1,
+      },
+      [encodeBoardRows(finalState)]
+    )
+    // 1 個目 (2) が列 0 最下段に落ち 2+3+2=7 で消え、列 1 に空きが
+    // できる。2 個目 (5) は再配置 (列巡回は先頭から) で空いた列 0 の
+    // 最下段に入る。両方とも同じ手の観測に含まれる。
+    expect(record.moves).toHaveLength(1)
+    expect(record.moves[0].garbageDropped).toEqual([2, 5])
+    expect(finalState.board[9][0]).toBe(5)
+    board.destroy()
+  })
+})
+
+describe('棋譜記録 シーン配線 (#31 / #33 / #55)', () => {
+  it('#31: VersusScene.finishKifu が winner/kind/scores/elapsedMs 最大値/両盤面/P1 ヘッダで確定する', () => {
+    const scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1 = baseState(s => {
+      s.mode = 'scoreAttack'
+      s.difficulty = 'hard'
+      s.score = 111
+      s.elapsedMs = 100
+    })
+    const p2 = baseState(s => {
+      s.difficulty = 'easy'
+      s.score = 222
+      s.elapsedMs = 350
+    })
+    scene.initWithStates(p1, p2)
+    const record = scene.finishKifu(1, 'win')
+    expect(record).not.toBeNull()
+    expect(record!.versus).toBe(true)
+    expect(record!.result).toEqual({
+      kind: 'win',
+      winner: 1,
+      scores: [111, 222],
+      elapsedMs: 350,
+    })
+    expect(record!.mode).toBe('scoreAttack')
+    expect(record!.difficulty).toBe('hard')
+    expect(record!.finalBoards).toHaveLength(2)
+    expect(record!.finalBoards[0]).toEqual(encodeBoardRows(p1))
+    expect(record!.finalBoards[1]).toEqual(encodeBoardRows(p2))
+    scene.destroy()
+  })
+
+  it('#32/#33: 対戦の実プレイで garbageSent は実転送数、garbageDropped は実際に入った値、score は自分の加点', async () => {
+    const scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1 = baseState(s => {
+      s.board[9][0] = 3
+      s.board[9][1] = 2
+      s.fallingBlock = {
+        value: 2,
+        col: 2,
+        row: -2,
+        velocity: 0,
+        cells: [{ value: 2, dCol: 0, dRow: 0 }],
+      }
+    })
+    const p2 = baseState(s => {
+      s.fallingBlock = {
+        value: 6,
+        col: 4,
+        row: -2,
+        velocity: 0,
+        cells: [{ value: 6, dCol: 0, dRow: 0 }],
+      }
+    })
+    scene.initWithStates(p1, p2)
+    scene.p1.tryHardDrop()
+    await wait(200)
+    scene.p2.tryHardDrop()
+    await wait(200)
+    const record = scene.finishKifu(0, 'win')!
+    const m1 = record.moves.find(m => m.player === 0)!
+    const m2 = record.moves.find(m => m.player === 1)!
+    // P1: 3 個消去 (3+2+2=7) → 実転送は floor(3/3) = 1 個、加点は自分の分のみ。
+    expect(m1.cleared).toBe(3)
+    expect(m1.garbageSent).toBe(1)
+    expect(m1.score).toBe(p1.score)
+    expect(m1.score).toBeGreaterThan(0)
+    // P2: 受けた 1 個が自分のターン境界で列 0 に入り、盤面の値と一致する。
+    expect(m2.garbageDropped).toHaveLength(1)
+    expect(m2.garbageDropped[0]).toBe(p2.board[9][0])
+    expect(m2.score).toBe(p2.score)
+    const verification = await verifyKifu(record)
+    expect(verification.ok).toBe(true)
+    scene.destroy()
+  })
+
+  it('#55: GameScene は initWithState で記録開始し、finishKifu は終端でのみ確定する', () => {
+    const scene = new GameScene(null)
+    const state = baseState()
+    scene.initWithState(state)
+    expect(scene.kifuRecorder.isRecording).toBe(true)
+    // プレイ中 (status=playing) は null。
+    expect(scene.finishKifu()).toBeNull()
+
+    state.status = 'gameover'
+    state.score = 432
+    const record = scene.finishKifu()
+    expect(record).not.toBeNull()
+    expect(record!.result.kind).toBe('gameover')
+    expect(record!.result.winner).toBeNull()
+    expect(record!.result.scores).toEqual([432])
+    expect(record!.versus).toBe(false)
+    scene.destroy()
+  })
+
+  it('#55: GameScene のタイムアタック達成 (cleared) は kind=timeAttack / winner null / scores 1 要素', () => {
+    const scene = new GameScene(null)
+    const state = baseState(s => {
+      s.mode = 'timeAttack'
+    })
+    scene.initWithState(state)
+    state.status = 'cleared'
+    state.score = 777
+    const record = scene.finishKifu()
+    expect(record).not.toBeNull()
+    expect(record!.result.kind).toBe('timeAttack')
+    expect(record!.result.winner).toBeNull()
+    expect(record!.result.scores).toEqual([777])
+    scene.destroy()
+  })
+})
