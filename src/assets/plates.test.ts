@@ -1430,3 +1430,160 @@ describe('caustics.jpg の寸法と形式 (Issue #104)', () => {
     expect(bytes.length).toBeLessThanOrEqual(250 * 1024)
   })
 })
+
+/**
+ * タイトル専用アセットの読み込み (T112, Issue #112)。
+ *
+ * 既存の fresh-module パターン (vi.resetModules + Assets.load の
+ * 差し替え + plates 再 import) で、URL の部分文字列ごとに別個体の
+ * センチネルを返し、タイトル系 getter が担当アセットを正確に返すことと、
+ * アセット単位フォールバックがタイトル系でも効くことを固定する。
+ */
+describe('タイトル専用アセット (T112, Issue #112)', () => {
+  type FreshPlates = typeof import('./plates')
+  interface Loaded {
+    fresh: FreshPlates
+    sentinelFor: (substring: string) => unknown
+  }
+
+  async function loadFreshPlates(
+    fail: (url: string) => boolean
+  ): Promise<Loaded> {
+    vi.resetModules()
+    const pixi = await import('pixi.js')
+    const loadMock = pixi.Assets.load as unknown as ReturnType<typeof vi.fn>
+    const sentinels = new Map<string, unknown>()
+    loadMock.mockImplementation((url: string) => {
+      const u = String(url)
+      if (fail(u)) return Promise.reject(new Error(`load failed: ${u}`))
+      if (!sentinels.has(u)) {
+        sentinels.set(u, { source: { wrapMode: '' }, url: u })
+      }
+      return Promise.resolve(sentinels.get(u))
+    })
+    const fresh = await import('./plates')
+    await fresh.loadPlates()
+    const sentinelFor = (substring: string): unknown => {
+      for (const tex of sentinels.values()) {
+        if ((tex as { url: string }).url.includes(substring)) return tex
+      }
+      throw new Error(`sentinel not found: ${substring}`)
+    }
+    return { fresh, sentinelFor }
+  }
+
+  const LANGS = ['ja', 'en'] as const
+  const KINDS = ['continue', 'single', 'versus', 'options'] as const
+
+  it('T112-03: 全アセット成功時、タイトル系 getter は担当センチネルをそのまま返す', async () => {
+    const { fresh, sentinelFor } = await loadFreshPlates(() => false)
+    expect(fresh.getTitleRoomTexture()).toBe(sentinelFor('title-room'))
+    expect(fresh.getTitleLogoTexture()).toBe(sentinelFor('title-logo'))
+    for (const lang of LANGS) {
+      for (const kind of KINDS) {
+        expect(fresh.getTitleMenuTexture(lang, kind)).toBe(
+          sentinelFor(`title-menu-${lang}-${kind}`)
+        )
+      }
+    }
+  })
+
+  it('T112-05: getTitleLogoTexture は引数を取らない (言語によらず 1 点)', async () => {
+    const { fresh } = await loadFreshPlates(() => false)
+    expect(fresh.getTitleLogoTexture.length).toBe(0)
+  })
+
+  it('T112-24a: 全アセット失敗でも loadPlates は resolve し、タイトル系 getter は全て null', async () => {
+    const { fresh } = await loadFreshPlates(() => true)
+    expect(fresh.getTitleRoomTexture()).toBeNull()
+    expect(fresh.getTitleLogoTexture()).toBeNull()
+    for (const lang of LANGS) {
+      for (const kind of KINDS) {
+        expect(fresh.getTitleMenuTexture(lang, kind)).toBeNull()
+      }
+    }
+  })
+
+  it('T112-24b: title-room だけ失敗すると背景だけ null で、ロゴと全メニューは生きる', async () => {
+    const { fresh, sentinelFor } = await loadFreshPlates(u =>
+      u.includes('title-room')
+    )
+    expect(fresh.getTitleRoomTexture()).toBeNull()
+    expect(fresh.getTitleLogoTexture()).toBe(sentinelFor('title-logo'))
+    for (const lang of LANGS) {
+      for (const kind of KINDS) {
+        expect(fresh.getTitleMenuTexture(lang, kind)).toBe(
+          sentinelFor(`title-menu-${lang}-${kind}`)
+        )
+      }
+    }
+  })
+
+  it('T112-24c: title-menu-en-versus だけ失敗すると、その 1 点だけ null で他は生きる', async () => {
+    const { fresh, sentinelFor } = await loadFreshPlates(u =>
+      u.includes('title-menu-en-versus')
+    )
+    expect(fresh.getTitleMenuTexture('en', 'versus')).toBeNull()
+    for (const lang of LANGS) {
+      for (const kind of KINDS) {
+        if (lang === 'en' && kind === 'versus') continue
+        expect(fresh.getTitleMenuTexture(lang, kind)).toBe(
+          sentinelFor(`title-menu-${lang}-${kind}`)
+        )
+      }
+    }
+    expect(fresh.getTitleRoomTexture()).toBe(sentinelFor('title-room'))
+    expect(fresh.getTitleLogoTexture()).toBe(sentinelFor('title-logo'))
+  })
+})
+
+/**
+ * タイトルアセット実ファイルの寸法・存在 (T112, Issue #112)。
+ *
+ * 生成スクリプト (tools/make-title-assets.py) の出力が前提寸法のまま
+ * であることを、上の beaker / caustics と同じく実ファイルから固定する。
+ * PNG の IHDR はシグネチャ 8 バイト + チャンクヘッダ 8 バイトの直後
+ * (offset 16..24) に幅・高さがビッグエンディアンで入る。
+ */
+describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
+  function pngDimensions(bytes: Buffer): { width: number; height: number } {
+    // PNG シグネチャ。
+    expect([...bytes.subarray(0, 8)]).toEqual([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ])
+    return {
+      width: bytes.readUInt32BE(16),
+      height: bytes.readUInt32BE(20),
+    }
+  }
+
+  it('title-logo.png の IHDR は 2976×168', () => {
+    const bytes = readFileSync(new URL('./title-logo.png', import.meta.url))
+    expect(pngDimensions(bytes)).toEqual({ width: 2976, height: 168 })
+  })
+
+  it('メニュー PNG 8 点と title-room.jpg が存在し、空でない', () => {
+    const files = [
+      'title-menu-ja-continue.png',
+      'title-menu-ja-single.png',
+      'title-menu-ja-versus.png',
+      'title-menu-ja-options.png',
+      'title-menu-en-continue.png',
+      'title-menu-en-single.png',
+      'title-menu-en-versus.png',
+      'title-menu-en-options.png',
+      'title-room.jpg',
+    ]
+    for (const file of files) {
+      const bytes = readFileSync(new URL(`./${file}`, import.meta.url))
+      expect(bytes.length, file).toBeGreaterThan(0)
+    }
+    // メニュー PNG は全て PNG 形式 (IHDR が読める)。
+    for (const file of files.filter(f => f.endsWith('.png'))) {
+      const bytes = readFileSync(new URL(`./${file}`, import.meta.url))
+      const { width, height } = pngDimensions(bytes)
+      expect(width, file).toBeGreaterThan(0)
+      expect(height, file).toBeGreaterThan(0)
+    }
+  })
+})
