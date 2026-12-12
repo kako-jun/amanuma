@@ -116,7 +116,7 @@ describe('KifuRecorder 連鎖集計 (#52)', () => {
     rec.recordSpawn(1, { shape: 'single', cells: [[3, 0, 0]] })
     rec.recordLock(1, 0, 9, [{ value: 3, dCol: 0, dRow: 0 }], 0)
     rec.recordChainStep(1, 2, 1) // 通常連鎖
-    rec.recordGarbageDropped(1, [4])
+    rec.recordGarbageDropped(1, [{ value: 4, col: 0 }])
     rec.recordChainStep(1, 2, 1) // お邪魔由来連鎖 (段数は別シーケンスで 1)
     rec.recordChainStep(1, 2, 2)
     rec.closePending(1, 300)
@@ -124,7 +124,31 @@ describe('KifuRecorder 連鎖集計 (#52)', () => {
     const move = record.moves.find(m => m.player === 1)!
     expect(move.cleared).toBe(6)
     expect(move.chains).toBe(2)
-    expect(move.garbageDropped).toEqual([4])
+    expect(move.garbageDropped).toEqual([[[4, 0]]])
+  })
+
+  it('お邪魔は試行ごとに分かれて記録され、(値, 列) が保持される (round 3)', () => {
+    const rec = new KifuRecorder()
+    startVersus(rec)
+    rec.recordSpawn(0, { shape: 'single', cells: [[3, 0, 0]] })
+    rec.recordLock(0, 0, 9, [{ value: 3, dCol: 0, dRow: 0 }], 0)
+    // 試行 1: 3@列1 と 4@列2。試行 2: 6@列0。
+    rec.recordGarbageDropped(0, [
+      { value: 3, col: 1 },
+      { value: 4, col: 2 },
+    ])
+    rec.recordGarbageDropped(0, [{ value: 6, col: 0 }])
+    // 空の試行は記録されない。
+    rec.recordGarbageDropped(0, [])
+    rec.closePending(0, 0)
+    const record = rec.finish(RESULT_VS, [EMPTY10, EMPTY10])
+    expect(record.moves[0].garbageDropped).toEqual([
+      [
+        [3, 1],
+        [4, 2],
+      ],
+      [[6, 0]],
+    ])
   })
 })
 
@@ -136,7 +160,7 @@ describe('KifuRecorder ライフサイクル (#54)', () => {
     rec.recordLock(0, 0, 9, [{ value: 3, dCol: 0, dRow: 0 }], 0)
     rec.recordChainStep(0, 2, 1)
     rec.recordGarbageSent(0, 1)
-    rec.recordGarbageDropped(0, [4])
+    rec.recordGarbageDropped(0, [{ value: 4, col: 0 }])
     rec.closePending(0, 10)
     expect(() =>
       rec.finish(

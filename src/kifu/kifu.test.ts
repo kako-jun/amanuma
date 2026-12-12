@@ -96,7 +96,7 @@ function sampleRecord(): KifuRecord {
         chains: 0,
         score: 0,
         garbageSent: 0,
-        garbageDropped: [4],
+        garbageDropped: [[[4, 0]]],
       },
     ],
     result: { kind: 'win', winner: 0, scores: [70, 0], elapsedMs: 45230 },
@@ -410,7 +410,7 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
           chains: 0,
           score: 0,
           garbageSent: 0,
-          garbageDropped: [1],
+          garbageDropped: [[[1, 0]]],
         },
         {
           player: 1,
@@ -422,7 +422,7 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
           chains: 0,
           score: 0,
           garbageSent: 0,
-          garbageDropped: [6],
+          garbageDropped: [[[6, 4]]],
         },
       ],
       result: { kind: 'win', winner: null, scores: [0, 0], elapsedMs: 0 },
@@ -530,7 +530,7 @@ describe('棋譜 Markdown の詳細 (#11〜#17)', () => {
     const withGarbage = renderKifuMarkdown(sampleRecord())
     const lines = withGarbage.split('\n').filter(l => l.includes(' を '))
     expect(lines[0]).not.toContain('お邪魔')
-    expect(lines[1]).toContain('お邪魔 送信0 落下[4]')
+    expect(lines[1]).toContain('お邪魔 送信0 落下[4@0列]')
 
     const noGarbage = sampleRecord()
     noGarbage.moves[1].garbageDropped = []
@@ -549,7 +549,7 @@ describe('棋譜 Markdown の詳細 (#11〜#17)', () => {
           chains: 0,
           score: 0,
           garbageSent: 0,
-          garbageDropped: [4],
+          garbageDropped: [[[4, 0]]],
         },
       ],
     })
@@ -710,7 +710,7 @@ async function buildPlayedRecord(opts: {
       const dropped = dropGarbageValues(state, remaining)
       remaining = dropped.unplaced
       if (dropped.placedValues.length === 0) break
-      recorder.recordGarbageDropped(move.player, dropped.placedValues)
+      recorder.recordGarbageDropped(move.player, dropped.placements)
       await runChain(state, chainOpts)
     }
   }
@@ -794,7 +794,12 @@ describe('棋譜リプレイ 対戦 (#20〜#22)', () => {
     })
     const move = record.moves[0]
     // 落下した 4 (列 0) + 2 (列 1) + 既存の 1 (列 2) = 7 で 3 個消去。
-    expect(move.garbageDropped).toEqual([4, 2])
+    expect(move.garbageDropped).toEqual([
+      [
+        [4, 0],
+        [2, 1],
+      ],
+    ])
     expect(move.cleared).toBe(3)
     expect(move.chains).toBe(1)
     expect(record.finalBoards[1][9]).toBe('....5')
@@ -993,10 +998,16 @@ describe('棋譜 YAML 不正入力 (#37〜#46)', () => {
     expectParseError(valid().replace('[[3, 0, 0]]', '[[0, 0, 0]]'))
     expectParseError(valid().replace('[[3, 0, 0]]', '[[8, 0, 0]]'))
     expectParseError(
-      valid().replace('garbageDropped: [4]', 'garbageDropped: [0]')
+      valid().replace(
+        'garbageDropped: [[[4, 0]]]',
+        'garbageDropped: [[[0, 0]]]'
+      )
     )
     expectParseError(
-      valid().replace('garbageDropped: [4]', 'garbageDropped: [7]')
+      valid().replace(
+        'garbageDropped: [[[4, 0]]]',
+        'garbageDropped: [[[7, 0]]]'
+      )
     )
   })
 
@@ -1330,5 +1341,104 @@ describe('棋譜レビュー修正 (PR #171)', () => {
       parseKifuYaml(valid.replace('2026-12-12T01:30:00.000Z', '2026-12-12'))
     ).toThrow(KifuParseError)
     expect(parseKifuYaml(valid).playedAt).toBe('2026-12-12T01:30:00.000Z')
+  })
+})
+
+// ----------------------------------------------------------------------
+// PR #171 レビュー round 3: garbageDropped は試行 × [値, 列] で記録する
+// ----------------------------------------------------------------------
+
+describe('棋譜レビュー修正 round 3 (garbageDropped の配置記録)', () => {
+  it('(c) 複数試行の garbageDropped が YAML 往復し、Markdown に値@列で出る', () => {
+    const record = minimalRecord({
+      versus: true,
+      pieces: [
+        [{ shape: 'single', cells: [[3, 0, 0]] }],
+        [{ shape: 'single', cells: [[2, 0, 0]] }],
+      ],
+      moves: [
+        {
+          player: 1,
+          piece: 0,
+          col: 4,
+          row: 9,
+          cells: [[2, 0, 0]],
+          cleared: 0,
+          chains: 0,
+          score: 0,
+          garbageSent: 0,
+          garbageDropped: [
+            [
+              [3, 1],
+              [4, 2],
+            ],
+            [[6, 0]],
+          ],
+        },
+      ],
+    })
+    const yaml = serializeKifuYaml(record)
+    expect(yaml).toContain('garbageDropped: [[[3, 1], [4, 2]], [[6, 0]]]')
+    expect(parseKifuYaml(yaml)).toEqual(record)
+    const md = renderKifuMarkdown(record)
+    expect(md).toContain('お邪魔 送信0 落下[3@1列,4@2列 | 6@0列]')
+  })
+
+  it('(d) garbageDropped の不正な形 (悪い列 / 旧形式の平坦リスト / ペア要素数) を拒否する', () => {
+    const valid = serializeKifuYaml(sampleRecord())
+    const good = 'garbageDropped: [[[4, 0]]]'
+    expect(valid).toContain(good)
+    const badShapes = [
+      'garbageDropped: [[[4, 5]]]', // 列が盤面外 (cols = 5)
+      'garbageDropped: [[[4, -1]]]', // 負の列
+      'garbageDropped: [[[0, 0]]]', // 値 0 (既存 #39 と対)
+      'garbageDropped: [4]', // 旧形式 (値の平坦リスト)
+      'garbageDropped: [[4]]', // 試行の中身がペアでない
+      'garbageDropped: [[[4]]]', // ペアの要素数 1
+      'garbageDropped: [[[4, 0, 1]]]', // ペアの要素数 3
+      'garbageDropped: [[["4", 0]]]', // 値が文字列
+    ]
+    for (const bad of badShapes) {
+      expect(() => parseKifuYaml(valid.replace(good, bad))).toThrow(
+        KifuParseError
+      )
+    }
+  })
+
+  it('記録された配置が再生局面で配置できないと garbageDropped の不一致になる', async () => {
+    // 列 0 が満杯の初期盤面に、列 0 への配置を含む記録を再生すると、
+    // その配置は再現できず computed 側の試行が空になる。
+    const fullCol0 = Array.from({ length: 10 }, () => '2....')
+    const finalBoard = [...fullCol0.slice(0, 9), '2.3..']
+    const record = minimalRecord({
+      initialBoards: [fullCol0],
+      pieces: [[{ shape: 'single', cells: [[3, 0, 0]] }]],
+      moves: [
+        {
+          player: 0,
+          piece: 0,
+          col: 2,
+          row: 9,
+          cells: [[3, 0, 0]],
+          cleared: 0,
+          chains: 0,
+          score: 0,
+          garbageSent: 0,
+          garbageDropped: [[[4, 0]]],
+        },
+      ],
+      finalBoards: [finalBoard],
+    })
+    const verification = await verifyKifu(record)
+    expect(verification.ok).toBe(false)
+    expect(
+      verification.mismatches.some(
+        m => m.field === 'garbageDropped' && m.moveIndex === 0
+      )
+    ).toBe(true)
+    // 最終盤面そのものは一致する (4 はどちらでも盤面に残らない)。
+    expect(
+      verification.mismatches.some(m => m.field === 'finalBoards[0]')
+    ).toBe(false)
   })
 })

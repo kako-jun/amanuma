@@ -35,7 +35,8 @@ describe('棋譜記録 (PlayerBoard 観測フック経由)', () => {
           recorder.closePending(0, board.getState()?.score ?? 0)
           recorder.recordSpawn(0, queuedPieceToKifu(piece))
         },
-        onGarbageDropped: values => recorder.recordGarbageDropped(0, values),
+        onGarbageDropped: placements =>
+          recorder.recordGarbageDropped(0, placements),
       },
       null,
       { chainStepDelayMs: 0 }
@@ -116,7 +117,8 @@ import { GameScene } from './GameScene'
 import { VersusScene } from './VersusScene'
 import { LOCK_DELAY_MS } from '../game/lockDelay'
 import type { Ticker } from 'pixi.js'
-import type { BlockValue, PieceCell } from '../types/GameState'
+import type { PieceCell } from '../types/GameState'
+import type { GarbagePlacement } from '../game/garbage'
 
 function ticker(deltaMS: number): Ticker {
   return { deltaMS } as unknown as Ticker
@@ -165,7 +167,8 @@ function wiredBoard(
         recorder.closePending(0, board.getState()?.score ?? 0)
         recorder.recordSpawn(0, queuedPieceToKifu(piece))
       },
-      onGarbageDropped: values => recorder.recordGarbageDropped(0, values),
+      onGarbageDropped: placements =>
+        recorder.recordGarbageDropped(0, placements),
     },
     null,
     { chainStepDelayMs: 0, rng: opts.rng }
@@ -328,9 +331,11 @@ describe('棋譜記録の忠実度 (#49〜#53)', () => {
 
   it('#53: 実プレイのお邪魔落下で、盤内に入った値だけが順序通り観測される', async () => {
     // (a) 入れる分は配置順に 1 回の観測で届く。
-    const droppedA: BlockValue[][] = []
+    const droppedA: GarbagePlacement[][] = []
     const boardA = new PlayerBoard(
-      { onGarbageDropped: values => droppedA.push([...values]) },
+      {
+        onGarbageDropped: placements => droppedA.push([...placements]),
+      },
       null,
       {
         chainStepDelayMs: 0,
@@ -354,15 +359,22 @@ describe('棋譜記録の忠実度 (#49〜#53)', () => {
     boardA.garbageReceived(2)
     boardA.tryHardDrop()
     await wait(150)
-    expect(droppedA).toEqual([[2, 4]])
+    expect(droppedA).toEqual([
+      [
+        { value: 2, col: 0 },
+        { value: 4, col: 1 },
+      ],
+    ])
     expect(stateA.board[9][0]).toBe(2)
     expect(stateA.board[9][1]).toBe(4)
     boardA.destroy()
 
     // (b) 全列が満杯で 1 個も入らない分は観測されず、保留に残る。
-    const droppedB: BlockValue[][] = []
+    const droppedB: GarbagePlacement[][] = []
     const boardB = new PlayerBoard(
-      { onGarbageDropped: values => droppedB.push([...values]) },
+      {
+        onGarbageDropped: placements => droppedB.push([...placements]),
+      },
       null,
       {
         chainStepDelayMs: 0,
@@ -435,7 +447,7 @@ describe('棋譜記録の忠実度 (#49〜#53)', () => {
     // できる。2 個目 (5) は再配置 (列巡回は先頭から) で空いた列 0 の
     // 最下段に入る。両方とも同じ手の観測に含まれる。
     expect(record.moves).toHaveLength(1)
-    expect(record.moves[0].garbageDropped).toEqual([2, 5])
+    expect(record.moves[0].garbageDropped).toEqual([[[2, 0]], [[5, 0]]])
     expect(finalState.board[9][0]).toBe(5)
     board.destroy()
   })
@@ -492,7 +504,12 @@ describe('棋譜記録 レビュー修正 (PR #171 #3 / #4)', () => {
     expect(move.cleared).toBe(2)
     expect(move.chains).toBe(1)
     expect(move.score).toBe(70)
-    expect(move.garbageDropped).toEqual([6, 3])
+    expect(move.garbageDropped).toEqual([
+      [
+        [6, 0],
+        [3, 1],
+      ],
+    ])
     const verification = await verifyKifu(record)
     expect(verification.mismatches).toEqual([])
     expect(verification.ok).toBe(true)
@@ -584,6 +601,119 @@ describe('棋譜記録 レビュー修正 (PR #171 #3 / #4)', () => {
   })
 })
 
+describe('棋譜記録 レビュー修正 round 3 (garbageDropped の列保存)', () => {
+  it('(a) 列 0 満杯でキュー [6,3,4] の先頭が飛ばされても、記録した列で再生され検証を通る', async () => {
+    const recorder = new KifuRecorder()
+    const board = wiredBoard(recorder, {
+      rng: (() => {
+        const seq = [6, 3, 4]
+        let i = 0
+        return () => (seq[i++] - 1) / 6 + 0.01
+      })(),
+    })
+    const state = baseState(s => {
+      // 列 0 は満杯 (2 の列: 部分列合計は偶数で 7 にならず消えない)。
+      for (let r = 0; r < 10; r++) s.board[r][0] = 2
+      // 列 1 の最下段に 2 を置き、3 の着地を row 8 にする
+      // (row 9 に 2,2,4 と並ぶと部分列合計 7 で消えてしまうため)。
+      s.board[9][1] = 2
+      s.fallingBlock = {
+        value: 6,
+        col: 4,
+        row: -2,
+        velocity: 0,
+        cells: [{ value: 6, dCol: 0, dRow: 0 }],
+      }
+    })
+    startRecording(recorder, board, state)
+    board.garbageReceived(3)
+    board.tryHardDrop()
+    await wait(200)
+
+    const finalState = board.getState()!
+    const record = recorder.finish(
+      {
+        kind: 'gameover',
+        winner: null,
+        scores: [finalState.score],
+        elapsedMs: 1,
+      },
+      [encodeBoardRows(finalState)]
+    )
+    expect(record.moves).toHaveLength(1)
+    // 実プレイ: 6 は列 0 満杯で入らず、3@列1 / 4@列2 が 1 試行で入る。
+    // 値だけの記録を再生すると列がずれる (レビュー round 3 の再現)。
+    expect(record.moves[0].garbageDropped).toEqual([
+      [
+        [3, 1],
+        [4, 2],
+      ],
+    ])
+    expect(finalState.board[8][1]).toBe(3)
+    expect(finalState.board[9][2]).toBe(4)
+    // 6 は最後まで入らず保留に残る。
+    expect(board.getPendingGarbageIn()).toEqual([6])
+    const verification = await verifyKifu(record)
+    expect(verification.mismatches).toEqual([])
+    expect(verification.ok).toBe(true)
+    board.destroy()
+  })
+
+  it('(b) 試行 1 で入らなかった値が、連鎖で自列が空いた後の試行 2 で同じ値・記録列で入る', async () => {
+    const recorder = new KifuRecorder()
+    const board = wiredBoard(recorder, {
+      rng: (() => {
+        const seq = [6, 3]
+        let i = 0
+        return () => (seq[i++] - 1) / 6 + 0.01
+      })(),
+    })
+    const state = baseState(s => {
+      // 列 0 ははみ出しセルが居て満杯扱い。最下段の 4 は、試行 1 で
+      // 列 1 に落ちる 3 と横に並んで 7 になり消える。
+      s.overflowCells = [{ value: 2, col: 0, row: -1 }]
+      s.board[9][0] = 4
+      s.fallingBlock = {
+        value: 1,
+        col: 4,
+        row: -2,
+        velocity: 0,
+        cells: [{ value: 1, dCol: 0, dRow: 0 }],
+      }
+    })
+    startRecording(recorder, board, state)
+    board.garbageReceived(2)
+    board.tryHardDrop()
+    await wait(200)
+
+    const finalState = board.getState()!
+    const record = recorder.finish(
+      {
+        kind: 'gameover',
+        winner: null,
+        scores: [finalState.score],
+        elapsedMs: 1,
+      },
+      [encodeBoardRows(finalState)]
+    )
+    expect(record.moves).toHaveLength(1)
+    const move = record.moves[0]
+    // 試行 1: 6 は列 0 (はみ出し) に入らず、3@列1 だけが入る。
+    // その連鎖 (4+3) で列 0 の 4 が消え、はみ出しの 2 が盤内へ沈む。
+    // 試行 2: 残った 6 (別の値へずれていない) が列 0 に入る。
+    expect(move.garbageDropped).toEqual([[[3, 1]], [[6, 0]]])
+    expect(move.cleared).toBe(2)
+    expect(finalState.overflowCells ?? []).toEqual([])
+    expect(finalState.board[9][0]).toBe(2)
+    expect(finalState.board[8][0]).toBe(6)
+    expect(board.getPendingGarbageIn()).toEqual([])
+    const verification = await verifyKifu(record)
+    expect(verification.mismatches).toEqual([])
+    expect(verification.ok).toBe(true)
+    board.destroy()
+  })
+})
+
 describe('棋譜記録 シーン配線 (#31 / #33 / #55)', () => {
   it('#31: VersusScene.finishKifu が winner/kind/scores/elapsedMs 最大値/両盤面/P1 ヘッダで確定する', () => {
     const scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
@@ -652,8 +782,7 @@ describe('棋譜記録 シーン配線 (#31 / #33 / #55)', () => {
     expect(m1.score).toBe(p1.score)
     expect(m1.score).toBeGreaterThan(0)
     // P2: 受けた 1 個が自分のターン境界で列 0 に入り、盤面の値と一致する。
-    expect(m2.garbageDropped).toHaveLength(1)
-    expect(m2.garbageDropped[0]).toBe(p2.board[9][0])
+    expect(m2.garbageDropped).toEqual([[[p2.board[9][0], 0]]])
     expect(m2.score).toBe(p2.score)
     const verification = await verifyKifu(record)
     expect(verification.ok).toBe(true)
