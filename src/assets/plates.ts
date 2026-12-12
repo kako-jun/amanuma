@@ -203,11 +203,11 @@ export const REFRACTION_OFFSET_Y_PX = 2
 
 /**
  * 底ガラスバンドの開始位置: BEAKER_INNER.bottom からプレート高さ比で
- * この分だけ上からバンドが始まる (Issue #79)。
+ * この分だけ上からバンドが始まる (Issue #79、Issue #205 で 0.02 → 0.035 に拡大)。
  */
-export const BASE_GLASS_RISE_RATIO = 0.02
-/** 底ガラスバンドの最大 alpha (プレート底面 v=1 でこの値、Issue #79)。 */
-export const BASE_GLASS_MAX_ALPHA = 0.45
+export const BASE_GLASS_RISE_RATIO = 0.035
+/** 底ガラスバンドの最大 alpha 係数 (縁フェード適用前、Issue #79、Issue #205 で 0.45 → 0.65 に強化)。実際の alpha は baseGlassEdgeFactor との積になり、プレート底面 v=1 では 0、中央列のピークは v≈0.94 付近で約 0.16。 */
+export const BASE_GLASS_MAX_ALPHA = 0.65
 
 /**
  * プレート UV の v に対する底ガラス係数 (Issue #79、純粋関数)。
@@ -375,7 +375,8 @@ function createWaterRegionMaskTexture(): Texture | null {
 }
 
 /**
- * 接地影テクスチャ (Issue #79): 放射グラデーションの柔らかい楕円影。
+ * 接地影テクスチャ (Issue #79、Issue #205 でグラデーションを強化:
+ * 中心 0.9 → 0.95、中間ストップを 0.55/0.45 → 0.6/0.6 へ広げて濃い芯を太くした)。
  * 色は DESIGN.md §6/§7 の規約で純黒を使わず紺紫系の濃色にする。
  */
 function createContactShadowTexture(): Texture | null {
@@ -390,8 +391,8 @@ function createContactShadowTexture(): Texture | null {
     ctx.translate(128, 32)
     ctx.scale(1, 64 / 256)
     const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, 128)
-    grad.addColorStop(0, 'rgba(10,8,28,0.9)')
-    grad.addColorStop(0.55, 'rgba(10,8,28,0.45)')
+    grad.addColorStop(0, 'rgba(10,8,28,0.95)')
+    grad.addColorStop(0.6, 'rgba(10,8,28,0.6)')
     grad.addColorStop(1, 'rgba(10,8,28,0)')
     ctx.fillStyle = grad
     ctx.fillRect(-128, -128, 256, 256)

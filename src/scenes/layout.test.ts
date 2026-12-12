@@ -21,7 +21,6 @@ import {
   PORTRAIT_VIEW_W,
   SCORE_RIGHT_CLEARANCE_PX,
   SCORE_TOP_PX,
-  TITLE_EDGE_MARGIN_PX,
   TITLE_LOGO_ASPECT,
   TITLE_LOGO_MARGIN_PX,
   TITLE_MENU_RIGHT_MARGIN_PX,
@@ -318,10 +317,10 @@ describe('layout: プレート幅と接地影 (Issue #79)', () => {
 
   it('L79-03: contactShadowRect(240, 480) の実値', () => {
     const rect = contactShadowRect(BOARD_W, BOARD_H)
-    expect(rect.x).toBeCloseTo(-52.2279793, 6)
-    expect(rect.y).toBeCloseTo(514.2040816, 6)
-    expect(rect.width).toBeCloseTo(335.7512953, 6)
-    expect(rect.height).toBe(32)
+    expect(rect.x).toBeCloseTo(-58.4455958, 6)
+    expect(rect.y).toBeCloseTo(510.2040816, 6)
+    expect(rect.width).toBeCloseTo(348.1865285, 6)
+    expect(rect.height).toBe(40)
   })
 
   it('L79-04: 影の中心線 (rect.y + height/2) はプレート底面 = 480 + 下はみ出し ≈ 530.2040816', () => {
@@ -340,25 +339,25 @@ describe('layout: プレート幅と接地影 (Issue #79)', () => {
     expect(centerX).not.toBeCloseTo(BOARD_W / 2, 6)
   })
 
-  it('L79-06: 定数固定 CONTACT_SHADOW_WIDTH_RATIO=1.08 / CONTACT_SHADOW_HEIGHT_PX=32', () => {
-    expect(CONTACT_SHADOW_WIDTH_RATIO).toBe(1.08)
-    expect(CONTACT_SHADOW_HEIGHT_PX).toBe(32)
+  it('L79-06: 定数固定 CONTACT_SHADOW_WIDTH_RATIO=1.12 / CONTACT_SHADOW_HEIGHT_PX=40', () => {
+    expect(CONTACT_SHADOW_WIDTH_RATIO).toBe(1.12)
+    expect(CONTACT_SHADOW_HEIGHT_PX).toBe(40)
   })
 
-  it('L79-07: 線形性 — 盤面2倍で影の width は2倍、height は 32 のまま', () => {
+  it('L79-07: 線形性 — 盤面2倍で影の width は2倍、height は 40 のまま', () => {
     const base = contactShadowRect(BOARD_W, BOARD_H)
     const doubled = contactShadowRect(BOARD_W * 2, BOARD_H * 2)
     expect(doubled.width).toBeCloseTo(base.width * 2, 10)
-    expect(doubled.height).toBe(32)
-    expect(base.height).toBe(32)
+    expect(doubled.height).toBe(40)
+    expect(base.height).toBe(40)
   })
 
-  it('L79-08: 退化入力 contactShadowRect(0, 0) は width 0・x 0・y −16 (現行挙動の固定)', () => {
+  it('L79-08: 退化入力 contactShadowRect(0, 0) は width 0・x 0・y −20 (現行挙動の固定)', () => {
     const rect = contactShadowRect(0, 0)
     expect(rect.width).toBe(0)
     expect(rect.x).toBe(0)
-    expect(rect.y).toBe(-16)
-    expect(rect.height).toBe(32)
+    expect(rect.y).toBe(-20)
+    expect(rect.height).toBe(40)
   })
 })
 
@@ -722,7 +721,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       logoY: -305,
       logoWidth: 600,
       logoHeight: 600 * TITLE_LOGO_ASPECT,
-      menuRightX: 380,
+      menuRightX: 392,
       menuStartY: 147,
       menuLineHeight: 60,
       menuImageHeight: 88,
@@ -741,7 +740,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       logoY: -350,
       logoWidth: 380,
       logoHeight: 380 * TITLE_LOGO_ASPECT,
-      menuRightX: 190,
+      menuRightX: 202,
       menuStartY: 187,
       menuLineHeight: 62,
       menuImageHeight: 84,
@@ -930,7 +929,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       expect(a.logoY).toBe(b.logoY)
     }
     expect(titleLayout(1000, 650).logoX).toBe(-480)
-    expect(titleLayout(1000, 650).menuRightX).toBe(480)
+    expect(titleLayout(1000, 650).menuRightX).toBe(492)
     expect(titleLayout(300, 740).logoWidth).toBe(260)
 
     // 非標準寸法でも viewW / viewH は引数のエコーである。
@@ -1058,43 +1057,38 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
   })
 })
 
-describe('layout: titleLayout の左右端マージン対称化 (Issue #186)', () => {
-  it('TC-186-L-01: TITLE_EDGE_MARGIN_PX は 20 で、ロゴ左マージンとメニュー右マージンはともに同じ単一定数を共有する', () => {
-    expect(TITLE_EDGE_MARGIN_PX).toBe(20)
+describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () => {
+  it('TC-193-L-01: ロゴ左マージンは 20、メニュー右マージンは 8 で、明示的に非対称な別定数として固定する (Issue #193)', () => {
     expect(TITLE_LOGO_MARGIN_PX).toBe(20)
-    expect(TITLE_MENU_RIGHT_MARGIN_PX).toBe(20)
-    expect(TITLE_LOGO_MARGIN_PX).toBe(TITLE_EDGE_MARGIN_PX)
-    expect(TITLE_MENU_RIGHT_MARGIN_PX).toBe(TITLE_EDGE_MARGIN_PX)
-    expect(TITLE_LOGO_MARGIN_PX).toBe(TITLE_MENU_RIGHT_MARGIN_PX)
+    expect(TITLE_MENU_RIGHT_MARGIN_PX).toBe(8)
+    expect(TITLE_MENU_RIGHT_MARGIN_PX).not.toBe(TITLE_LOGO_MARGIN_PX)
   })
 
-  it('TC-186-L-02: titleLayout(800, 650) は左端・右端とも 20px の対称マージンで、menuRightX = −logoX = 380', () => {
+  it('TC-193-L-02: titleLayout(800, 650) は左マージン 20px / 右マージン 8px で、menuRightX = 392 (logoX = -380)', () => {
     const layout = titleLayout(800, 650)
     expect(layout.logoX + layout.viewW / 2).toBe(20)
-    expect(layout.logoX + layout.viewW / 2).toBe(TITLE_EDGE_MARGIN_PX)
-    expect(layout.viewW / 2 - layout.menuRightX).toBe(20)
-    expect(layout.viewW / 2 - layout.menuRightX).toBe(TITLE_EDGE_MARGIN_PX)
+    expect(layout.logoX + layout.viewW / 2).toBe(TITLE_LOGO_MARGIN_PX)
+    expect(layout.viewW / 2 - layout.menuRightX).toBe(8)
     expect(layout.viewW / 2 - layout.menuRightX).toBe(
-      layout.logoX + layout.viewW / 2
+      TITLE_MENU_RIGHT_MARGIN_PX
     )
-    expect(layout.menuRightX).toBe(380)
-    expect(layout.menuRightX).toBe(-layout.logoX)
+    expect(layout.menuRightX).toBe(392)
+    expect(layout.logoX).toBe(-380)
   })
 
-  it('TC-186-L-03: titleLayout(420, 740) は左端・右端とも 20px の対称マージンで、menuRightX = −logoX = 190', () => {
+  it('TC-193-L-03: titleLayout(420, 740) は左マージン 20px / 右マージン 8px で、menuRightX = 202 (logoX = -190)', () => {
     const layout = titleLayout(420, 740)
     expect(layout.logoX + layout.viewW / 2).toBe(20)
-    expect(layout.logoX + layout.viewW / 2).toBe(TITLE_EDGE_MARGIN_PX)
-    expect(layout.viewW / 2 - layout.menuRightX).toBe(20)
-    expect(layout.viewW / 2 - layout.menuRightX).toBe(TITLE_EDGE_MARGIN_PX)
+    expect(layout.logoX + layout.viewW / 2).toBe(TITLE_LOGO_MARGIN_PX)
+    expect(layout.viewW / 2 - layout.menuRightX).toBe(8)
     expect(layout.viewW / 2 - layout.menuRightX).toBe(
-      layout.logoX + layout.viewW / 2
+      TITLE_MENU_RIGHT_MARGIN_PX
     )
-    expect(layout.menuRightX).toBe(190)
-    expect(layout.menuRightX).toBe(-layout.logoX)
+    expect(layout.menuRightX).toBe(202)
+    expect(layout.logoX).toBe(-190)
   })
 
-  it('TC-186-L-04: titleLayout(500, 500) の全フィールドが正方形 landscape 構図の実値と一致し、左右マージンは対称に 20px', () => {
+  it('TC-193-L-04: titleLayout(500, 500) の全フィールドが正方形 landscape 構図の実値と一致し、左マージン 20px / 右マージン 8px', () => {
     const layout = titleLayout(500, 500)
     expect(layout).toEqual({
       mode: 'landscape',
@@ -1104,7 +1098,7 @@ describe('layout: titleLayout の左右端マージン対称化 (Issue #186)', (
       logoY: -230,
       logoWidth: 460,
       logoHeight: 460 * TITLE_LOGO_ASPECT,
-      menuRightX: 230,
+      menuRightX: 242,
       menuStartY: 72,
       menuLineHeight: 60,
       menuImageHeight: 88,
@@ -1113,10 +1107,10 @@ describe('layout: titleLayout の左右端マージン対称化 (Issue #186)', (
       setupLineHeight: 42,
     })
     expect(layout.logoX + 250).toBe(20)
-    expect(250 - layout.menuRightX).toBe(20)
+    expect(250 - layout.menuRightX).toBe(8)
   })
 
-  it('TC-186-L-05: 寸法スイープ — どの寸法でも logoX / menuRightX は対称で、両端のマージンは 20px', () => {
+  it('TC-193-L-05: 寸法スイープ — どの寸法でも左マージンは 20px、右マージンは 8px', () => {
     const cases: {
       viewW: number
       viewH: number
@@ -1124,14 +1118,14 @@ describe('layout: titleLayout の左右端マージン対称化 (Issue #186)', (
       logoX: number
       menuRightX: number
     }[] = [
-      { viewW: 1000, viewH: 650, mode: 'landscape', logoX: -480, menuRightX: 480 },
-      { viewW: 800, viewH: 700, mode: 'landscape', logoX: -380, menuRightX: 380 },
-      { viewW: 800, viewH: 651, mode: 'landscape', logoX: -380, menuRightX: 380 },
-      { viewW: 800, viewH: 600, mode: 'landscape', logoX: -380, menuRightX: 380 },
-      { viewW: 300, viewH: 740, mode: 'portrait', logoX: -130, menuRightX: 130 },
-      { viewW: 420, viewH: 800, mode: 'portrait', logoX: -190, menuRightX: 190 },
-      { viewW: 500, viewH: 501, mode: 'portrait', logoX: -230, menuRightX: 230 },
-      { viewW: 700, viewH: 800, mode: 'portrait', logoX: -330, menuRightX: 330 },
+      { viewW: 1000, viewH: 650, mode: 'landscape', logoX: -480, menuRightX: 492 },
+      { viewW: 800, viewH: 700, mode: 'landscape', logoX: -380, menuRightX: 392 },
+      { viewW: 800, viewH: 651, mode: 'landscape', logoX: -380, menuRightX: 392 },
+      { viewW: 800, viewH: 600, mode: 'landscape', logoX: -380, menuRightX: 392 },
+      { viewW: 300, viewH: 740, mode: 'portrait', logoX: -130, menuRightX: 142 },
+      { viewW: 420, viewH: 800, mode: 'portrait', logoX: -190, menuRightX: 202 },
+      { viewW: 500, viewH: 501, mode: 'portrait', logoX: -230, menuRightX: 242 },
+      { viewW: 700, viewH: 800, mode: 'portrait', logoX: -330, menuRightX: 342 },
     ]
     for (const c of cases) {
       const layout = titleLayout(c.viewW, c.viewH)
@@ -1139,7 +1133,7 @@ describe('layout: titleLayout の左右端マージン対称化 (Issue #186)', (
       expect(layout.logoX).toBe(c.logoX)
       expect(layout.menuRightX).toBe(c.menuRightX)
       expect(layout.logoX + c.viewW / 2).toBe(20)
-      expect(c.viewW / 2 - layout.menuRightX).toBe(20)
+      expect(c.viewW / 2 - layout.menuRightX).toBe(8)
     }
   })
 
@@ -1184,6 +1178,29 @@ describe('layout: titleLayout の左右端マージン対称化 (Issue #186)', (
     expect(port.menuHitWidth).toBe(320)
     expect(port.setupStartY).toBe(180)
     expect(port.setupLineHeight).toBe(46)
+  })
+
+  it('TC-193-L-06: 旧共有マージン定数は layout.ts に無く、src 内のどのファイルからも参照されない (Issue #193)', () => {
+    // T112-02 と同じ raw ソーススキャン (import.meta.glob ?raw) を
+    // src 全体へ広げた静的ガード。定数名そのものをこのテストファイルに
+    // 書くとスキャン対象に自己ヒットするため、名前は分割して組み立てる。
+    const removedName = 'TITLE_EDGE' + '_MARGIN_PX'
+    const sources = import.meta.glob<string>('../**/*.ts', {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    })
+    const paths = Object.keys(sources)
+    // スキャンが空振りしていないこと (layout.ts を含み src 全域を覆う)。
+    expect(paths.length).toBeGreaterThan(10)
+    const layoutPath = paths.find(
+      p => p === './layout.ts' || p.endsWith('/scenes/layout.ts')
+    )
+    expect(layoutPath).toBeDefined()
+    expect(sources[layoutPath as string]).not.toContain(removedName)
+    for (const p of paths) {
+      expect(sources[p], p).not.toContain(removedName)
+    }
   })
 })
 

@@ -68,13 +68,13 @@ describe('main.ts 静的ガード (Issue #134)', () => {
     expect(mainSource).not.toContain('MUTE_MARGIN')
   })
 
-  it('BB134-S03: サウンド ON/OFF ラベルを muted から作るのは OptionsScene だけ (A4)', () => {
+  it('BB134-S03: サウンド ON/OFF ラベルのリテラルは辞書 (i18n.ts) だけにあり、OptionsScene は muted から辞書キーで作る (A4, Issue #203)', () => {
     const labelOwners = Object.entries(sources)
       .filter(([, source]) => /'サウンド (OFF|ON)'/.test(source))
       .map(([path]) => path)
-    expect(labelOwners).toEqual(['./scenes/OptionsScene.ts'])
+    expect(labelOwners).toEqual(['./lib/i18n.ts'])
     expect(sources['./scenes/OptionsScene.ts']).toContain(
-      "muted ? 'サウンド OFF' : 'サウンド ON'"
+      "muted ? t('soundOff') : t('soundOn')"
     )
   })
 
@@ -945,9 +945,11 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     expect(singleEnd).toContain(
       "recordProblemKifu('single', gameScene.board.getLockedMoves(), outcome)"
     )
-    expect(singleEnd).toContain(
-      'detailText: `${outcome.movesUsed} 手 / SCORE: ${outcome.score}`'
-    )
+    // Issue #203: detailText は辞書経由の呼び出し形で固定する
+    // (ja のリテラル文言そのものは i18n.test.ts の I18N-04 が固定)。
+    expect(singleEnd).toContain("detailText: t('problemDetail', {")
+    expect(singleEnd).toContain('moves: outcome.movesUsed')
+    expect(singleEnd).toContain('score: outcome.score')
 
     const record = functionBody(
       mainSource,
@@ -1064,9 +1066,11 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     const p1 = functionBody(mainSource, 'onP1TimeAttackWin: () =>')
     expect(p1).toContain("versusScene.finishKifu(0, 'timeAttack')")
     expect(p1).toContain('if (lastProblemOutcome !== null)')
-    expect(p1).toContain(
-      'detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`'
-    )
+    // Issue #203: detailText は辞書経由の呼び出し形で固定する
+    // (ja のリテラル文言そのものは i18n.test.ts の I18N-04 が固定)。
+    expect(p1).toContain("detailText: t('problemDetail', {")
+    expect(p1).toContain('moves: lastProblemOutcome.movesUsed')
+    expect(p1).toContain('score: lastProblemOutcome.score')
     expect(p1).toContain("kind: 'win'")
     // 問題でない通常のタイムアタックは従来通り経過時間表示のまま。
     expect(p1).toContain('elapsedMs: versusScene.p1.getState()?.elapsedMs ?? 0')
@@ -1075,9 +1079,9 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     const p2 = functionBody(mainSource, 'onP2TimeAttackWin: () =>')
     expect(p2).toContain("versusScene.finishKifu(1, 'timeAttack')")
     expect(p2).toContain('if (lastProblemOutcome !== null)')
-    expect(p2).toContain(
-      'detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`'
-    )
+    expect(p2).toContain("detailText: t('problemDetail', {")
+    expect(p2).toContain('moves: lastProblemOutcome.movesUsed')
+    expect(p2).toContain('score: lastProblemOutcome.score')
     expect(p2).toContain("kind: 'lose'")
     expect(p2).toContain('elapsedMs: versusScene.p2.getState()?.elapsedMs ?? 0')
     expect(p2.indexOf('detailText:')).toBeLessThan(p2.indexOf('elapsedMs:'))
@@ -1364,7 +1368,9 @@ describe('main.ts 解あり検証の配線 (Issue #175)', () => {
     expect(snippet).toContain(
       'currentProblemSession?.problem.verification !== undefined'
     )
-    expect(snippet).toContain("'解あり検証済み'")
+    // Issue #203: 文言は辞書経由で引く (ja のリテラル文言そのものは
+    // i18n.test.ts の I18N-04 が固定)。
+    expect(snippet).toContain("t('verifiedLabel')")
     expect(snippet).toContain(': null')
   })
 
@@ -1583,5 +1589,54 @@ describe('main.ts 静的ガード (Issue #183)', () => {
     expect(mainCode.match(/titleScene\.refreshLanguage\(\)/g)).toHaveLength(1)
     const otherCases = body.slice(body.indexOf("case 'single':"))
     expect(otherCases).not.toContain('refreshLanguage()')
+  })
+})
+
+describe('main.ts 静的ガード (Issue #197)', () => {
+  it('QA197-R09 [S]: 中央 ticker が resultScene.update() を存在・未破棄ガード付きで 1 回だけ呼び、activeSceneKey でゲートしない', () => {
+    // これは配線の形を固定するプロキシであり、反転・再描画の挙動そのものは
+    // ResultScene.test.ts の QA197-R02〜R04 が固定する。
+    const tickerBody = functionBody(mainSource, 'app.ticker.add(ticker =>')
+    // null-safe な呼び出しが ticker 本体内にちょうど 1 回ある。
+    expect(tickerBody).toContain(
+      'if (resultScene && !resultScene.destroyed) resultScene.update()'
+    )
+    expect(tickerBody.match(/resultScene\.update\(\)/g)).toHaveLength(1)
+    // main.ts 全体 (コメント除去後のコード) でも呼び出しはこの 1 箇所だけ。
+    expect(mainCode.match(/resultScene\.update\(\)/g)).toHaveLength(1)
+    // リザルトはオーバーレイ (Issue #150) でアクティブシーンではないため、
+    // 呼び出しは activeSceneKey でゲートしない。ここで固定するのは
+    // 呼び出しを含むガード文が activeSceneKey に触れないことだけであり、
+    // ticker 本体全体の activeSceneKey 参照回数は固定しない (無関係な
+    // ゲート付き更新が将来 ticker に増えても壊れないように)。
+    const resultLine = tickerBody
+      .split('\n')
+      .find(line => line.includes('resultScene.update()'))
+    expect(resultLine).toBeDefined()
+    expect(resultLine).not.toContain('activeSceneKey')
+  })
+})
+
+describe('main.ts 静的ガード (Issue #195: 棋譜エクスポートは YAML のみ)', () => {
+  it('K195-S01 [S]: kifuActionsFor は onKifuYaml を YAML ダウンロードへ、onReplay を showReplay へ配線し、Markdown 経路は無い', () => {
+    const start = mainSource.indexOf('function kifuActionsFor')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const end = mainSource.indexOf('function showResult', start)
+    expect(end).toBeGreaterThan(start)
+    const body = mainSource.slice(start, end)
+    // YAML: kifuFilename (拡張子引数なし = 常に .yaml) で
+    // serializeKifuYaml の結果を text/yaml としてダウンロードする。
+    expect(body).toContain('onKifuYaml: () =>')
+    expect(body).toContain('downloadTextFile(')
+    expect(body).toContain('kifuFilename(kifu)')
+    expect(body).toContain('serializeKifuYaml(kifu)')
+    expect(body).toContain("'text/yaml;charset=utf-8'")
+    // リプレイは showReplay へ委ねる。
+    expect(body).toContain('onReplay: () => showReplay(kifu)')
+    // Markdown エクスポートの残骸は無い。識別子 2 つは main.ts 全体に
+    // 無いことを固定する ('md' は汎用すぎるため slice 範囲のまま)。
+    expect(mainSource).not.toContain('onKifuMarkdown')
+    expect(mainSource).not.toContain('renderKifuMarkdown')
+    expect(body).not.toContain("'md'")
   })
 })

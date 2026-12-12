@@ -1,9 +1,10 @@
 /**
  * ReplayScene のテスト (Issue #168)。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createInitialGameState, type GameState } from '../types/GameState'
 import { REPLAY_STEP_INTERVAL_MS, ReplayScene } from './ReplayScene'
+import { setLanguage } from '../lib/language'
 
 function stateWith(score: number): GameState {
   const s = createInitialGameState()
@@ -185,5 +186,85 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     expect(internals.renderers[0].state).toBe(p1b)
     expect(internals.renderers[1].state).toBe(p2b)
     scene.destroy()
+  })
+})
+
+// ----------------------------------------------------------------------
+// 観点 (Issue #203): ReplayScene のローカライズ
+// ----------------------------------------------------------------------
+
+interface Replay203Internals {
+  stepLabel: Text
+  hintText: Text
+  exitText: Text
+}
+
+const internals203Of = (s: ReplayScene): Replay203Internals =>
+  s as unknown as Replay203Internals
+
+describe('ReplayScene のローカライズ (Issue #203)', () => {
+  const scenes: ReplayScene[] = []
+
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    localStorage.clear()
+  })
+
+  function makeScene(): ReplayScene {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scenes.push(scene)
+    return scene
+  }
+
+  it('T203-P-01: 保存済み en ではヒントと終了行が英語になる', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeScene()
+    const internals = internals203Of(scene)
+    expect(internals.hintText.text).toBe('← →: STEP / Esc: BACK TO TITLE')
+    expect(internals.exitText.text).toBe('BACK TO TITLE')
+  })
+
+  it('T203-P-02: en ではステップラベルが START (0 / 2 MOVES) → MOVE 1 / 2 と進む', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeScene()
+    scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
+    const internals = internals203Of(scene)
+    expect(internals.stepLabel.text).toBe('START (0 / 2 MOVES)')
+    scene.stepForward()
+    expect(internals.stepLabel.text).toBe('MOVE 1 / 2')
+  })
+
+  it('T203-P-03: 言語変更は同じ個体のヒント・終了行・ステップラベルへその場で効き、destroy 後は例外なく文言も変わらない', () => {
+    const scene = makeScene()
+    scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
+    const internals = internals203Of(scene)
+    expect(internals.hintText.text).toBe('← →: ステップ / Esc: タイトルへ')
+    expect(internals.exitText.text).toBe('タイトルへ')
+    expect(internals.stepLabel.text).toBe('初期局面 (0 / 2 手)')
+
+    setLanguage('en')
+    expect(internals.hintText.text).toBe('← →: STEP / Esc: BACK TO TITLE')
+    expect(internals.exitText.text).toBe('BACK TO TITLE')
+    expect(internals.stepLabel.text).toBe('START (0 / 2 MOVES)')
+
+    setLanguage('ja')
+    expect(internals.hintText.text).toBe('← →: ステップ / Esc: タイトルへ')
+    expect(internals.exitText.text).toBe('タイトルへ')
+    expect(internals.stepLabel.text).toBe('初期局面 (0 / 2 手)')
+
+    // destroy 後は購読解除済み: setLanguage は例外なく、破棄済み
+    // シーンの文言も変わらない。
+    scene.destroy()
+    const hintAfterDestroy = internals.hintText.text
+    const exitAfterDestroy = internals.exitText.text
+    expect(() => setLanguage('en')).not.toThrow()
+    expect(internals.hintText.text).toBe(hintAfterDestroy)
+    expect(internals.exitText.text).toBe(exitAfterDestroy)
   })
 })

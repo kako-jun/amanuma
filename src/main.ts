@@ -39,7 +39,6 @@ import {
 } from './scenes/resultOverlay'
 import { OptionsScene } from './scenes/OptionsScene'
 import { serializeKifuYaml } from './kifu/yaml'
-import { renderKifuMarkdown } from './kifu/markdown'
 import { downloadTextFile, kifuFilename } from './kifu/download'
 import { simulateKifu } from './kifu/replay'
 import type { KifuRecord } from './kifu/types'
@@ -81,6 +80,7 @@ import {
 import type { ProblemDefinition } from './types/Problem'
 import { verifyProblem } from './game/problemSolver'
 import { initProblemPanel, type ProblemPanel } from './lib/problemPanel'
+import { t } from './lib/i18n'
 import {
   fallingCells,
   pieceMaxDCol,
@@ -513,7 +513,10 @@ async function bootstrap(): Promise<void> {
     recordProblemKifu('single', gameScene.board.getLockedMoves(), outcome)
     showResult({
       kind: outcome.success ? 'timeAttack' : 'gameover',
-      detailText: `${outcome.movesUsed} 手 / SCORE: ${outcome.score}`,
+      detailText: t('problemDetail', {
+        moves: outcome.movesUsed,
+        score: outcome.score,
+      }),
       elapsedMs: gameScene.getState()?.elapsedMs ?? 0,
       // 問題ゲームも 1 回のゲームとして棋譜 (#168) を確定する: 問題の
       // 成否で status は終端 ('cleared' / 'gameover') に確定済みのため、
@@ -534,7 +537,10 @@ async function bootstrap(): Promise<void> {
         if (lastProblemOutcome !== null) {
           showResult({
             kind: 'win',
-            detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`,
+            detailText: t('problemDetail', {
+              moves: lastProblemOutcome.movesUsed,
+              score: lastProblemOutcome.score,
+            }),
             kifu,
           })
         } else if (state && isTimeAttack(state)) {
@@ -562,7 +568,10 @@ async function bootstrap(): Promise<void> {
         if (lastProblemOutcome !== null) {
           showResult({
             kind: 'lose',
-            detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`,
+            detailText: t('problemDetail', {
+              moves: lastProblemOutcome.movesUsed,
+              score: lastProblemOutcome.score,
+            }),
             kifu,
           })
         } else if (state && isTimeAttack(state)) {
@@ -600,7 +609,10 @@ async function bootstrap(): Promise<void> {
         if (lastProblemOutcome !== null) {
           showResult({
             kind: 'win',
-            detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`,
+            detailText: t('problemDetail', {
+              moves: lastProblemOutcome.movesUsed,
+              score: lastProblemOutcome.score,
+            }),
             kifu,
           })
         } else {
@@ -617,7 +629,10 @@ async function bootstrap(): Promise<void> {
         if (lastProblemOutcome !== null) {
           showResult({
             kind: 'lose',
-            detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`,
+            detailText: t('problemDetail', {
+              moves: lastProblemOutcome.movesUsed,
+              score: lastProblemOutcome.score,
+            }),
             kifu,
           })
         } else {
@@ -841,6 +856,9 @@ async function bootstrap(): Promise<void> {
     versusScene.update(ticker)
     // 棋譜リプレイ (Issue #168): アクティブな間だけ自動送りを進める。
     if (activeSceneKey === 'replay') replayScene.update(ticker.deltaMS)
+    // リザルト (Issue #197): オーバーレイが存在する間だけ、入力猶予
+    // 期間の終了を監視させ、猶予明けにボタンが通常表示へ戻るようにする。
+    if (resultScene && !resultScene.destroyed) resultScene.update()
     // 月明かりはシーン・ゲーム状態と無関係に自律で進める (背景演出)。
     moonlight.update(ticker.deltaMS)
   })
@@ -909,7 +927,7 @@ async function bootstrap(): Promise<void> {
     // 未検証は null (無表示) で、「解なし」の表示は存在しない。
     getVerificationLabel: () =>
       currentProblemSession?.problem.verification !== undefined
-        ? '解あり検証済み'
+        ? t('verifiedLabel')
         : null,
   })
   problemPanel.setMode('title')
@@ -1527,21 +1545,14 @@ async function bootstrap(): Promise<void> {
   /** 棋譜レコードから ResultScene 用のアクション群を作る (Issue #168)。 */
   function kifuActionsFor(kifu: KifuRecord): {
     onKifuYaml: () => void
-    onKifuMarkdown: () => void
     onReplay: () => void
   } {
     return {
       onKifuYaml: () =>
         downloadTextFile(
-          kifuFilename(kifu, 'yaml'),
+          kifuFilename(kifu),
           serializeKifuYaml(kifu),
           'text/yaml;charset=utf-8'
-        ),
-      onKifuMarkdown: () =>
-        downloadTextFile(
-          kifuFilename(kifu, 'md'),
-          renderKifuMarkdown(kifu),
-          'text/markdown;charset=utf-8'
         ),
       onReplay: () => showReplay(kifu),
     }

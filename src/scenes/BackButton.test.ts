@@ -1,15 +1,24 @@
 /**
  * BackButton のユニットテスト (Issue #134)。
  *
- * 左上の「戻る」は素のテキスト (枠・塗りなし) で、タップで呼び出し側の
+ * 左上の「もどる」は素のテキスト (枠・塗りなし) で、タップで呼び出し側の
  * コールバックを 1 回だけ叩くこと、hover で下線が出ることを固定する。
  * pointertap は対象の Text へ直接 emit する方式 (OptionsScene.test.ts と同じ)。
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Graphics, Rectangle, Text, type FederatedPointerEvent } from 'pixi.js'
-import { BackButton, LABEL_WIDTH_PX, LABEL_X } from './BackButton'
+import {
+  BackButton,
+  LABEL_WIDTH_PX,
+  LABEL_WIDTH_PX_BY_LANGUAGE,
+  LABEL_X,
+  labelWidthPx,
+} from './BackButton'
 import { BACK_BUTTON_HIT_WIDTH_PX, BACK_BUTTON_ROW_HEIGHT_PX } from './layout'
 import { UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import { setLanguage } from '../lib/language'
 
 describe('BackButton (Issue #134)', () => {
   const buttons: BackButton[] = []
@@ -42,10 +51,10 @@ describe('BackButton (Issue #134)', () => {
     return g as Graphics
   }
 
-  it('BB134-T01: ラベルは「戻る」の素テキストで、タップ判定は行高 46px', () => {
+  it('BB134-T01: ラベルは「もどる」の素テキストで、タップ判定は行高 46px', () => {
     const { button } = makeButton()
     const label = labelOf(button)
-    expect(label.text).toBe('戻る')
+    expect(label.text).toBe('もどる')
     const hit = label.hitArea as Rectangle | null
     expect(hit?.height).toBe(BACK_BUTTON_ROW_HEIGHT_PX)
     expect(hit?.width).toBe(BACK_BUTTON_HIT_WIDTH_PX)
@@ -158,10 +167,10 @@ describe('BackButton (Issue #134)', () => {
   it('BB134-T12: 下線は (3, 行中心+17) から LABEL_WIDTH_PX の長さで引かれる', () => {
     const { button } = makeButton()
     const underline = underlineOf(button)
-    // LABEL_WIDTH_PX は推定値: 全角 2 字 × 20px + 字間の letter-spacing
-    // 6px × 1 箇所 = 46 (BackButton.ts の導出コメント参照)。ラベルや
+    // LABEL_WIDTH_PX は推定値: 全角 3 字 × 20px + 字間の letter-spacing
+    // 6px × 2 箇所 = 72 (BackButton.ts の導出コメント参照)。ラベルや
     // スタイルを変えたら、この値と下線の追随を意図的に見直すこと。
-    expect(LABEL_WIDTH_PX).toBe(46)
+    expect(LABEL_WIDTH_PX).toBe(72)
     // 線幅 1 の stroke は bounds を両側へ 0.5 ずつ広げる
     // (OptionsScene.test.ts の下線 bounds 観測と同じ流儀)。
     const b = underline.getLocalBounds()
@@ -173,5 +182,122 @@ describe('BackButton (Issue #134)', () => {
     expect(b.minY).toBeCloseTo(lineY - 0.5, 5)
     expect(b.maxY).toBeCloseTo(lineY + 0.5, 5)
     expect((b.minY + b.maxY) / 2).toBeCloseTo(lineY, 5)
+  })
+
+  it('BB204-T01: プレイヤー向けラベルに「戻る」表記が残っていない (#204)', () => {
+    // src/ 配下の全ソース (*.ts、テストを除く) を再帰的に走査し、
+    // 「戻る」で始まる文字列リテラル ('戻る'、'戻る (Esc)' 等) が
+    // 残っていないことを固定する。素の部分文字列「戻る」は対象に
+    // しない: コメント内の動詞 (書き戻る、タイトルへ戻る等) は
+    // 正当であり、弾いてはならない。文字列連結で組み立てたラベル
+    // ('戻' + 'る') はこの pin では捕捉できない (既知の残余)。
+    // src/scenes/ のテストは jsdom 環境で走るため import.meta.url が
+    // file スキームにならない (visit-counter.test.ts の静的ガードと同じ事情)。
+    // リポジトリルート (npm test の実行ディレクトリ) から相対で読む。
+    const collect = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+        const path = join(dir, entry.name)
+        if (entry.isDirectory()) return collect(path)
+        return entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')
+          ? [path]
+          : []
+      })
+    const sources = collect('src')
+    expect(sources.length).toBeGreaterThan(0)
+    for (const path of sources) {
+      const content = readFileSync(path, 'utf8')
+      expect(content, path).not.toMatch(/['"`]戻る/)
+    }
+  })
+})
+
+describe('BackButton のローカライズ (Issue #203)', () => {
+  const buttons: BackButton[] = []
+
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    for (const b of buttons.splice(0)) {
+      if (!b.destroyed) b.destroy()
+    }
+    localStorage.clear()
+  })
+
+  function makeButton(): BackButton {
+    const button = new BackButton(vi.fn())
+    buttons.push(button)
+    return button
+  }
+
+  function labelOf(button: BackButton): Text {
+    const label = button.children.find(c => c instanceof Text)
+    if (!label) throw new Error('label Text not found')
+    return label as Text
+  }
+
+  function underlineOf(button: BackButton): Graphics {
+    const g = button.children.find(c => c instanceof Graphics)
+    if (!g) throw new Error('underline Graphics not found')
+    return g as Graphics
+  }
+
+  /** 下線の線そのものの長さ (BB134-T12 と同じく stroke の 0.5×2 を除く)。 */
+  function underlineWidth(button: BackButton): number {
+    const b = underlineOf(button).getLocalBounds()
+    return b.maxX - b.minX - 1
+  }
+
+  it('BB203-T01: LABEL_WIDTH_PX_BY_LANGUAGE は { ja: 72, en: 74 } で、labelWidthPx がそれを返す', () => {
+    expect(LABEL_WIDTH_PX_BY_LANGUAGE).toEqual({ ja: 72, en: 74 })
+    expect(labelWidthPx('ja')).toBe(72)
+    expect(labelWidthPx('ja')).toBe(LABEL_WIDTH_PX)
+    expect(labelWidthPx('en')).toBe(74)
+  })
+
+  it('BB203-T02: 保存済み en で生成するとラベルは BACK、下線幅は約 74', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const button = makeButton()
+    expect(labelOf(button).text).toBe('BACK')
+    const b = underlineOf(button).getLocalBounds()
+    expect(b.minX).toBeCloseTo(3 - 0.5, 5)
+    expect(b.maxX).toBeCloseTo(3 + 74 + 0.5, 5)
+    expect(underlineWidth(button)).toBeCloseTo(74, 5)
+  })
+
+  it('BB203-T03: 言語変更は同じ個体のラベルと下線幅へその場で効いて往復し、destroy 後は例外なくラベルも変わらない', () => {
+    const button = makeButton()
+    expect(labelOf(button).text).toBe('もどる')
+    expect(underlineWidth(button)).toBeCloseTo(72, 5)
+
+    setLanguage('en')
+    expect(labelOf(button).text).toBe('BACK')
+    expect(underlineWidth(button)).toBeCloseTo(74, 5)
+
+    setLanguage('ja')
+    expect(labelOf(button).text).toBe('もどる')
+    expect(underlineWidth(button)).toBeCloseTo(72, 5)
+
+    // destroy 後は購読解除済み: setLanguage は例外なく、破棄済み
+    // ボタンへの再描画も走らない。destroy で Text.text 自体は null 化
+    // されるため、検証は OptionsScene の TC-183-O-08 と同じく
+    // 「text への代入が destroy 後に走らないこと」で見る。
+    const label = labelOf(button)
+    let assignments = 0
+    let current = label.text
+    Object.defineProperty(label, 'text', {
+      configurable: true,
+      get: () => current,
+      set: (v: string) => {
+        assignments++
+        current = v
+      },
+    })
+    button.destroy()
+    const afterDestroy = assignments
+    expect(() => setLanguage('en')).not.toThrow()
+    expect(assignments).toBe(afterDestroy)
+    expect(current).toBe('もどる')
   })
 })
