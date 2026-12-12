@@ -325,6 +325,41 @@ async function bootstrap(): Promise<void> {
   /** 問題パネル (Issue #169 の DOM オーバーレイ)。 */
   let problemPanel: ProblemPanel | null = null
 
+  /**
+   * 問題パネルの表示モードを現在のシーンとタイトル選択段の状態へ
+   * 同期する (Issue #169 / #187)。
+   *
+   * 取り込み入口は、タイトル画面の選択段が開いていて開始の種類が
+   * シード / 問題テキストのときだけ出す (メイン段では出さない)。
+   * 問題プレイ中はシード表示、それ以外は非表示。
+   */
+  function syncProblemPanelMode(): void {
+    if (problemPanel === null) return
+    if (activeSceneKey === 'title') {
+      if (titleScene.getStage() !== 'setup') {
+        problemPanel.setMode(null)
+        return
+      }
+      const kind = titleScene.getStartKind()
+      problemPanel.setMode(
+        kind === 'seed'
+          ? 'setup-seed'
+          : kind === 'problemText'
+            ? 'setup-text'
+            : null
+      )
+      return
+    }
+    if (
+      (activeSceneKey === 'single' || activeSceneKey === 'versus') &&
+      currentProblemSession !== null
+    ) {
+      problemPanel.setMode('game')
+      return
+    }
+    problemPanel.setMode(null)
+  }
+
   /** 問題挑戦の棋譜互換レコードを組み立てて保持・記録する (Issue #169)。 */
   function recordProblemKifu(
     _kind: 'single' | 'versus',
@@ -460,7 +495,10 @@ async function bootstrap(): Promise<void> {
     action => onTitleAction(action),
     sound,
     (kind, selection) => beginRun(kind, selection),
-    () => resumePendingContinue()
+    () => resumePendingContinue(),
+    // 選択段の段 / 開始の種類が変わったら問題パネルの表示を同期する
+    // (Issue #187)。
+    () => syncProblemPanelMode()
   )
   // SceneManager 座標系: title は (400, 325) に置く。
   titleScene.x = SCENE_TRANSFORMS.title.x
@@ -866,10 +904,11 @@ async function bootstrap(): Promise<void> {
   if (bootPlan.continueFromUrl) stripStateQueryParam()
 
   // --------------------------------------------------------------------
-  // 問題パネルとリンク開始 (Issue #169)
+  // 問題パネルとリンク開始 (Issue #169、入口は Issue #187 で選択段へ移設)
   // --------------------------------------------------------------------
-  // パネルはタイトルでの問題取り込み (テキスト / シード) と、プレイ中の
-  // シード表示・コピー、共有リンクのコピーを担う最小 UI (DOM)。
+  // パネルはタイトル画面の選択段での問題取り込み (テキスト / シード) と、
+  // プレイ中のシード表示・コピー、共有リンクのコピーを担う最小 UI (DOM)。
+  // 起動直後はタイトルのメイン段なので入口は出さない。
   problemPanel = initProblemPanel({
     onImportProblem: (text: string) => {
       const parsed = parseProblem(text)
@@ -912,7 +951,7 @@ async function bootstrap(): Promise<void> {
         ? '解あり検証済み'
         : null,
   })
-  problemPanel.setMode('title')
+  syncProblemPanelMode()
 
   // リンク開始 (Issue #169): 問題パラメータがある URL はタイトル画面を
   // 経由せず、そのまま問題を開始する (セッションはパラメータが完全に
@@ -1016,16 +1055,12 @@ async function bootstrap(): Promise<void> {
     // (Issue #132)。全てのシーン遷移がここを通るので、表示切替も
     // ここに集約する (起動時の 'title' 呼び出しで初期状態も決まる)。
     setFooterMetaVisible(isFooterVisibleForScene(key))
-    // 問題パネル (Issue #169): タイトルでは取り込み入口、問題プレイ中は
-    // シード表示、それ以外 (通常プレイ) では出さない。
-    problemPanel?.setMode(
-      key === 'title'
-        ? 'title'
-        : (key === 'single' || key === 'versus') &&
-            currentProblemSession !== null
-          ? 'game'
-          : null
-    )
+    // 問題パネル (Issue #169 / #187): 取り込み入口はタイトル画面の
+    // 選択段で開始の種類がシード / 問題テキストのときだけ、問題プレイ
+    // 中はシード表示、それ以外 (通常プレイ等) では出さない。判定は
+    // syncProblemPanelMode に集約する (選択段内の段 / 種類変更も
+    // TitleScene の onSetupChange 経由で同じ関数へ届く)。
+    syncProblemPanelMode()
     switch (key) {
       case 'title':
         touch.setTapSplitProvider(null)
@@ -1355,8 +1390,9 @@ async function bootstrap(): Promise<void> {
   /**
    * 問題セッションを開始する (Issue #169)。
    *
-   * リンク開始・問題取り込み・シード開始の共通入口。タイトル画面の
-   * 選択段は経由しない (セッション設定は問題/リンクが完全に決める)。
+   * リンク開始・問題取り込み・シード開始の共通入口。セッション設定は
+   * 問題/リンクが完全に決めるため、選択段のモード / 難易度 / 開始
+   * 待ち種別は問題開始には適用されない (Issue #187)。
    * 対戦では両プレイヤーに独立した同一ビルド (同じ初期盤面・同じ
    * 配布列) を渡す (Issue #147 の一般化)。
    */

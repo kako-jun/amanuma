@@ -62,7 +62,8 @@ describe('problemPanel (Issue #169)', () => {
       getSeed: () => null,
     })
     expect(() => {
-      panel.setMode('title')
+      panel.setMode('setup-seed')
+      panel.setMode('setup-text')
       panel.setMode('game')
       panel.setMode(null)
       panel.refresh()

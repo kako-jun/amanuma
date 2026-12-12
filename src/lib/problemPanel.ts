@@ -5,8 +5,10 @@
  * (フッター表示と同じ「HTML シェル」側の仕組み。色・フォントは
  * DESIGN.md のトークン: 背景 #0f0f1a / Inter / ガラスボタン)。
  *
- * - タイトル表示中: 問題テキスト (JSON) の貼り付け開始と、シード入力
- *   での開始 (シード問題) の入口。
+ * - タイトル画面の選択段 (Issue #187): 開始の種類が「シード」のときは
+ *   シード入力での開始 (シード問題) の入口、「問題テキスト」のときは
+ *   問題テキスト (JSON) の貼り付け開始の入口。タイトル画面のメイン段
+ *   には入口を出さない。
  * - プレイ中 (シード付き / 問題): 現在のシード表示とコピー、
  *   共有リンクのコピー。
  *
@@ -31,9 +33,16 @@ export interface ProblemPanelHandlers {
   getVerificationLabel?: () => string | null
 }
 
+/**
+ * 表示モード (Issue #187):
+ * 'setup-seed' = 選択段のシード入口、'setup-text' = 選択段の問題テキスト
+ * 入口、'game' = プレイ中のシード表示、null = 非表示。
+ */
+export type ProblemPanelMode = 'setup-seed' | 'setup-text' | 'game' | null
+
 export interface ProblemPanel {
-  /** 表示モード: 'title' = 取り込み入口、'game' = シード表示、null = 非表示。 */
-  setMode: (mode: 'title' | 'game' | null) => void
+  /** 表示モードを設定する。 */
+  setMode: (mode: ProblemPanelMode) => void
   /** シード表示を現在の値へ更新する。 */
   refresh: () => void
 }
@@ -65,8 +74,10 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   const root = el('div', 'problem-panel')
   root.hidden = true
 
-  // --- 取り込み入口 (タイトル) ---
-  const importBox = el('div', 'problem-panel__section')
+  // --- 取り込み入口 (タイトル画面の選択段、Issue #187) ---
+  // シード入口と問題テキスト入口は別セクションにし、選択段で選んだ
+  // 開始の種類に応じた一方だけを表示する。
+  const textBox = el('div', 'problem-panel__section')
   const textarea = el('textarea', 'problem-panel__textarea')
   textarea.placeholder = '問題テキスト (JSON) を貼り付け'
   textarea.rows = 3
@@ -75,6 +86,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     const text = textarea.value.trim()
     if (text.length > 0) handlers.onImportProblem(text)
   })
+  const seedBoxImport = el('div', 'problem-panel__section')
   const seedRow = el('div', 'problem-panel__row')
   const seedInput = el('input', 'problem-panel__input')
   seedInput.placeholder = 'シード'
@@ -84,7 +96,8 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     if (seed.length > 0) handlers.onStartSeed(seed)
   })
   seedRow.append(seedInput, seedButton)
-  importBox.append(textarea, importButton, seedRow)
+  seedBoxImport.append(seedRow)
+  textBox.append(textarea, importButton)
 
   // --- シード表示 (プレイ中) ---
   const seedBox = el('div', 'problem-panel__section')
@@ -104,13 +117,14 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   })
   seedBox.append(seedLabel, verificationLabel, copySeedButton, copyLinkButton)
 
-  root.append(importBox, seedBox)
+  root.append(textBox, seedBoxImport, seedBox)
   document.body.appendChild(root)
 
-  let mode: 'title' | 'game' | null = null
+  let mode: ProblemPanelMode = null
   const apply = (): void => {
     root.hidden = mode === null
-    importBox.hidden = mode !== 'title'
+    textBox.hidden = mode !== 'setup-text'
+    seedBoxImport.hidden = mode !== 'setup-seed'
     seedBox.hidden = mode !== 'game'
     if (mode === 'game') {
       const seed = handlers.getSeed()

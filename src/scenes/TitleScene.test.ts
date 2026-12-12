@@ -511,10 +511,10 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
     }
     tap(scene, 'シングル')
     expect(internals.setupEntries.map(e => e.centerY)).toEqual([
-      180, 226, 272, 318,
+      180, 226, 272, 318, 364,
     ])
     expect(internals.setupEntries.map(e => e.node.y)).toEqual([
-      180, 226, 272, 318,
+      180, 226, 272, 318, 364,
     ])
     // メイン段は Issue #112 で右下配置 (3 行) になった。
     expect(internals.entries.map(e => e.centerY)).toEqual([187, 249, 311])
@@ -557,7 +557,7 @@ describe('TitleScene の選択段キーボード操作 (TD108, Issue #108)', () 
     )
   }
 
-  it('MODE-03 (旧 TD108-SEL-02): 選択段では 1 = モード循環 (周期 2)、2 = 難易度循環で、軸は独立し、3 / 未対応キーは何もしない', () => {
+  it('MODE-03 (旧 TD108-SEL-02): 選択段では 1 = モード循環 (周期 2)、2 = 難易度循環、3 = 種類循環 (Issue #187) で、軸は独立し、未対応キーは何もしない', () => {
     fire('1') // メイン段: シングルの選択段へ
     expect(scene.getStage()).toBe('setup')
     expect(scene.getSelection()).toEqual({
@@ -584,8 +584,16 @@ describe('TitleScene の選択段キーボード操作 (TD108, Issue #108)', () 
     expect(scene.getSelection().difficulty).toBe('easy')
     expect(scene.getSelection().mode).toBe('scoreAttack')
 
-    // 3 / 未対応キーは選択を変えず、開始もしない。
+    // 3 は種類を循環させ (Issue #187: 通常 → シード → 問題テキスト →
+    // 通常)、モード / 難易度には影響せず、開始もしない。
+    expect(scene.getStartKind()).toBe('normal')
     fire('3')
+    expect(scene.getStartKind()).toBe('seed')
+    fire('3')
+    expect(scene.getStartKind()).toBe('problemText')
+    fire('3')
+    expect(scene.getStartKind()).toBe('normal')
+    // 未対応キーは選択を変えず、開始もしない。
     fire('a')
     expect(scene.getSelection()).toEqual({
       mode: 'scoreAttack',
@@ -664,13 +672,13 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     })
   })
 
-  it('TC-85-T-12: portrait 適用で選択段の行は従来配置 (180,226,272,318) のまま追随する', () => {
+  it('TC-85-T-12: portrait 適用で選択段の行は従来配置 (180,226,272,318,364) のまま追随する', () => {
     const s = makeScene()
     s.applyLayout(420, 740)
     const { setupEntries } = internals(s) as unknown as {
       setupEntries: EntryShape[]
     }
-    expect(setupEntries.map(e => e.centerY)).toEqual([180, 226, 272, 318])
+    expect(setupEntries.map(e => e.centerY)).toEqual([180, 226, 272, 318, 364])
   })
 
   it('TC-85-T-14: applyLayout(420, 740) の連続適用は冪等で、要素の二重追加もない', () => {
@@ -768,7 +776,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     const { setupEntries } = internals(s) as unknown as {
       setupEntries: EntryShape[]
     }
-    expect(setupEntries.map(e => e.centerY)).toEqual([186, 228, 270, 312])
+    expect(setupEntries.map(e => e.centerY)).toEqual([186, 228, 270, 312, 354])
   })
 
   it('TC-99-T-03: 800×650 → 800×700 → 800×650 の往復で全て完全復帰し、800×700 の二重適用は冪等 (Issue #99)', () => {
@@ -1573,7 +1581,9 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     ])
     expect(internals(scene).continueEntry?.label).toBe('CONTINUE')
     // 順序と centerY は言語で変わらない。
-    expect(internals(scene).entries.map(e => e.centerY)).toEqual([147, 207, 267])
+    expect(internals(scene).entries.map(e => e.centerY)).toEqual([
+      147, 207, 267,
+    ])
 
     // 戻すこともでき、変わっていない場合の再呼び出しは no-op。
     setLanguage('ja')
@@ -1654,6 +1664,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).setupEntries.map(e => e.label)).toEqual([
       'モード：スコアアタック',
       '難易度：やさしい',
+      '種類：通常',
       'はじめる',
       'もどる',
     ])
@@ -1664,6 +1675,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     ).toEqual([
       'モード：スコアアタック',
       '難易度：やさしい',
+      '種類：通常',
       'はじめる',
       'もどる',
     ])
@@ -1866,6 +1878,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(labels()).toEqual([
       'モード：タイムアタック',
       '難易度：やさしい',
+      '種類：通常',
       'はじめる',
       'もどる',
     ])
@@ -1900,8 +1913,8 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     scene.setContinueAvailable(true)
     expect(t.continueEntry?.node.visible).toBe(true)
 
-    // child の内訳: 下線 1 + メイン段 3 + 選択段 4 + つづきから 1 = 9。
-    expect(scene.children.length).toBe(9)
+    // child の内訳: 下線 1 + メイン段 3 + 選択段 5 + つづきから 1 = 10。
+    expect(scene.children.length).toBe(10)
   })
 
   it('T112-23: テクスチャ全 null でもタップ / hover / update が全経路で成立する', () => {

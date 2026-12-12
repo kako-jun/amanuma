@@ -23,8 +23,15 @@
  *   グロー + 下線に相当する見え方として選んだ)。キーボードは
  *   従来通りカーソルを持たず、キーが直接アクションを発火する
  *   ため、このフィードバックはポインタ hover 専用である。
- * - 選択段 (モード / 難易度 / はじめる / もどる) は動的な値を
+ * - 選択段 (モード / 難易度 / 種類 / はじめる / もどる) は動的な値を
  *   含むため従来通りの素テキスト行のまま (Issue #108)。
+ * - 開始の種類 (Issue #187): 選択段の「種類」行で 通常 / シード /
+ *   問題テキスト を循環する。シード / 問題テキストを選ぶと、問題
+ *   パネル (DOM) が対応する入口 (シード入力 / JSON 貼り付け) を
+ *   選択段の間だけ表示する。タイトル画面のメイン段にはシード /
+ *   問題テキストの入口は無い。問題開始は問題定義がセッションを
+ *   完全に決めるため、選択段のモード / 難易度 / 開始待ち種別は
+ *   問題開始には適用されない。
  *
  * メニュー画像の言語: `src/lib/language.ts` の言語設定
  * (`amanuma:lang`、既定 'ja') で ja / en の画像セットを切り替える。
@@ -36,8 +43,9 @@
  *
  * キーボード操作: メイン段は 1 / 2 / 3 / C / Enter
  * (1 / 2 / Enter は Issue #108 で即開始ではなく選択段へ進む)。
- * 選択段では 1 = モード循環、2 = 難易度循環、Enter = はじめる、
- * Esc = メイン段へもどる。3 は Issue #85 で追加した「設定」。
+ * 選択段では 1 = モード循環、2 = 難易度循環、3 = 種類循環
+ * (Issue #187)、Enter = はじめる、Esc = メイン段へもどる。
+ * 3 はメイン段では Issue #85 で追加した「設定」。
  *
  * 「つづきから」(Issue #133): 再開可能なセーブがあるときだけ、
  * メイン段の先頭 (「シングル」の 1 行上) に同じ画像行として
@@ -82,6 +90,23 @@ export interface RunSelection {
   mode: GameMode
   difficulty: GameDifficulty
 }
+
+/** 開始の種類 (Issue #187)。選択段の「種類」行で循環する。 */
+export type TitleStartKind = 'normal' | 'seed' | 'problemText'
+
+/** 開始の種類の表示名 (Issue #187)。 */
+export const TITLE_START_KIND_LABELS: Record<TitleStartKind, string> = {
+  normal: '通常',
+  seed: 'シード',
+  problemText: '問題テキスト',
+}
+
+/** 開始の種類の循環順 (Issue #187)。 */
+const TITLE_START_KIND_ORDER: readonly TitleStartKind[] = [
+  'normal',
+  'seed',
+  'problemText',
+]
 
 /** ゲーム開始通知 (モード/難易度選択つき、Issue #108)。 */
 export type TitleStartHandler = (
@@ -151,7 +176,7 @@ interface MenuEntry {
   /** 下線の幅計算に使う表示幅 [px] (画像行は表示幅、テキスト行は未使用)。 */
   displayWidth: number
   /** 選択段の行の役割 (Issue #108)。メイン段の行では undefined。 */
-  setupRole?: 'mode' | 'difficulty' | 'start' | 'back'
+  setupRole?: 'mode' | 'difficulty' | 'kind' | 'start' | 'back'
   /** タップ時の個別ハンドラ (選択段の行用)。あれば action より優先。 */
   onTap?: () => void
 }
@@ -192,6 +217,7 @@ export class TitleScene extends Container {
   private readonly onSelect: (action: TitleAction) => void
   private readonly onStartGame: TitleStartHandler | null
   private readonly onContinue: TitleContinueHandler | null
+  private readonly onSetupChange: (() => void) | null
   private readonly soundManager: SoundManager | null
   /**
    * メニュー画像の言語 (構築時に言語設定から決める、Issue #112)。
@@ -215,6 +241,8 @@ export class TitleScene extends Container {
   private pendingKind: 'single' | 'versus' = 'single'
   /** 現在のラン設定 (Issue #108)。既定は タイムアタック / やさしい (Issue #148)。 */
   private selection: RunSelection = { mode: 'timeAttack', difficulty: 'easy' }
+  /** 開始の種類 (Issue #187)。既定は通常。 */
+  private startKind: TitleStartKind = 'normal'
   private readonly underline: Graphics
   /** 現在適用中のレイアウト (配置は layout.ts の純粋関数で決まる)。 */
   private layout: TitleLayout = titleLayout(VIEW_W, VIEW_H)
@@ -226,12 +254,14 @@ export class TitleScene extends Container {
     onSelect: (action: TitleAction) => void,
     soundManager: SoundManager | null = null,
     onStartGame: TitleStartHandler | null = null,
-    onContinue: TitleContinueHandler | null = null
+    onContinue: TitleContinueHandler | null = null,
+    onSetupChange: (() => void) | null = null
   ) {
     super()
     this.onSelect = onSelect
     this.onStartGame = onStartGame
     this.onContinue = onContinue
+    this.onSetupChange = onSetupChange
     this.soundManager = soundManager
     const layout = this.layout
 
@@ -293,6 +323,11 @@ export class TitleScene extends Container {
         role: 'difficulty',
         label: '',
         onTap: () => this.cycleDifficulty(),
+      },
+      {
+        role: 'kind',
+        label: '',
+        onTap: () => this.cycleStartKind(),
       },
       { role: 'start', label: 'はじめる', onTap: () => this.startGame() },
       { role: 'back', label: 'もどる', onTap: () => this.showMain() },
@@ -467,18 +502,26 @@ export class TitleScene extends Container {
     return this.pendingKind
   }
 
+  /** 現在の開始の種類 (Issue #187)。 */
+  getStartKind(): TitleStartKind {
+    return this.startKind
+  }
+
   /** シングル / 対戦の選択段へ進む (Issue #108)。即開始はしない。 */
   private openSetup(kind: 'single' | 'versus'): void {
     this.soundManager?.playSfx('ui-select')
     this.pendingKind = kind
     this.stage = 'setup'
     this.applyStageVisibility()
+    this.onSetupChange?.()
   }
 
   /** 選択段からメイン段へ戻る (Issue #108)。 */
   private showMain(): void {
     this.stage = 'main'
     this.applyStageVisibility()
+    // 段が変わると問題パネルの入口も隠れる (Issue #187)。
+    this.onSetupChange?.()
   }
 
   private applyStageVisibility(): void {
@@ -540,7 +583,17 @@ export class TitleScene extends Container {
     this.refreshSetupLabels()
   }
 
-  /** 選択段の動的ラベル (モード / 難易度の現在値) を反映する。 */
+  /** 開始の種類を次の値へ循環させる (Issue #187)。 */
+  private cycleStartKind(): void {
+    const i = TITLE_START_KIND_ORDER.indexOf(this.startKind)
+    this.startKind =
+      TITLE_START_KIND_ORDER[(i + 1) % TITLE_START_KIND_ORDER.length]
+    this.refreshSetupLabels()
+    // 種類が変わると問題パネルに出す入口も切り替わる (Issue #187)。
+    this.onSetupChange?.()
+  }
+
+  /** 選択段の動的ラベル (モード / 難易度 / 種類の現在値) を反映する。 */
   private refreshSetupLabels(): void {
     for (const e of this.setupEntries) {
       if (!e.text) continue
@@ -549,6 +602,9 @@ export class TitleScene extends Container {
         e.text.text = e.label
       } else if (e.setupRole === 'difficulty') {
         e.label = `難易度：${GAME_DIFFICULTY_LABELS[this.selection.difficulty]}`
+        e.text.text = e.label
+      } else if (e.setupRole === 'kind') {
+        e.label = `種類：${TITLE_START_KIND_LABELS[this.startKind]}`
         e.text.text = e.label
       }
     }
@@ -615,7 +671,8 @@ export class TitleScene extends Container {
   attachInputs(keyboard: KeyboardManager): () => void {
     const handler = (cmd: KeyboardCommand): void => {
       // 選択段 (Issue #108): 1 = モード循環、2 = 難易度循環、
-      // Enter/Space = はじめる、Esc = メイン段へもどる。
+      // 3 = 種類循環 (Issue #187)、Enter/Space = はじめる、
+      // Esc = メイン段へもどる。
       if (this.stage === 'setup') {
         switch (cmd) {
           case 'select1':
@@ -625,6 +682,10 @@ export class TitleScene extends Container {
           case 'select2':
             this.soundManager?.playSfx('ui-select')
             this.cycleDifficulty()
+            break
+          case 'select3':
+            this.soundManager?.playSfx('ui-select')
+            this.cycleStartKind()
             break
           case 'confirm':
             this.soundManager?.playSfx('ui-select')
