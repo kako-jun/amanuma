@@ -589,6 +589,9 @@ export class VersusScene extends Container {
   private handleEnd(side: 'p1' | 'p2'): void {
     if (this.settled) return
     this.settled = true
+    // リザルト表示中も両盤面を残すため、勝者側もその場で凍結する
+    // (Issue #150)。敗者側は既に終端 status だが、対で凍結しておく。
+    this.freezeBothBoardsForResult()
     const winner = side === 'p1' ? 'p2' : 'p1'
     if (winner === 'p1') this.callbacks.onP1Win?.()
     else this.callbacks.onP2Win?.()
@@ -605,11 +608,27 @@ export class VersusScene extends Container {
   private handleTimeAttackWin(winner: 'p1' | 'p2'): void {
     if (this.settled) return
     this.settled = true
+    // gameover 決着と同じく、両盤面を凍結してから勝ちを通知する (Issue #150)。
+    this.freezeBothBoardsForResult()
     if (winner === 'p1') {
       ;(this.callbacks.onP1TimeAttackWin ?? this.callbacks.onP1Win)?.()
     } else {
       ;(this.callbacks.onP2TimeAttackWin ?? this.callbacks.onP2Win)?.()
     }
+  }
+
+  /**
+   * 勝敗確定時に両盤面をリザルト表示用に凍結する (Issue #150)。
+   *
+   * リザルトは盤面の上に重ねて表示され、両盤面とも最後の盤面として
+   * 残る。敗者は終端 status で既に止まっているが、勝者は 'playing' の
+   * ままなので、凍結しないとリザルトの裏で落下が続いてしまう。
+   * 凍結の実体は PlayerBoard 側のランタイムフラグで、リスタート
+   * (`initWithStates`) で解除される。
+   */
+  private freezeBothBoardsForResult(): void {
+    this.p1.freezeForResult()
+    this.p2.freezeForResult()
   }
 
   override destroy(options?: Parameters<Container['destroy']>[0]): void {

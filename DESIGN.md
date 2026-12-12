@@ -192,9 +192,19 @@ Opened from the title menu's 「設定」. It was created because the in-game mu
 
 The way out of a run: a plain-text 「戻る」 at the top-left of the game screens, replacing the removed top-right mute overlay.
 
-- **Placement / visibility**: fixed at the view's top-left (8 px margin, aligned with the score band's top) as a stage-level overlay, shown only while the single-player or versus game screen is active. It never appears on the title screen. The result screen (which already has its own 「タイトルへ」 button) and the options screen (which already has its 「もどる」 row) do not get one — every screen keeps exactly one visible way back, in its own idiom.
+- **Placement / visibility**: fixed at the view's top-left (8 px margin, aligned with the score band's top) as a stage-level overlay, shown only while the single-player or versus game screen is active. It never appears on the title screen. The result overlay (which already has its own 「タイトルへ」 button) and the options screen (which already has its 「もどる」 row) do not get one — every screen keeps exactly one visible way back, in its own idiom.
 - **Look**: the title-menu idiom, not a button — plain text 「戻る」 (Inter 20 px, weight 600, letter-spacing 6, no frame or fill), with the same hover response as the title / options rows (cyan glow + underline). The tap target is a full row of 46 px height and at least the label's width.
 - **Behaviour**: tapping it (or pressing Esc, the same exit path) returns to the title screen. For single play, the in-progress state is first saved under the same rule as the existing auto-save (Issue #56: resumable `playing` / `paused` states only, never terminal states), so leaving does not silently discard a run — the save goes to the same single slot and resumable rule that Issue #133's boot plan reads, so on the next launch the title screen offers it through its explicit 「つづきから」 entry. Versus has no save mechanism (the save slot holds a single `GameState` only), so leaving a versus match saves nothing and leaves any existing single-player save untouched.
+
+### Result Overlay (`src/scenes/ResultScene.ts` + `src/scenes/resultOverlay.ts`, Issue #150)
+
+The end of a match is not a separate screen. When a match is decided, the game does not navigate away: the final board stays on screen, frozen, and the result is presented as an overlay on top of it.
+
+- **Dim**: the overlay is the §6 overlay treatment — the `bg` colour (`UI_BG`, `#0f0f1a`, never pure black) filled over the whole view at alpha 0.55 (`RESULT_OVERLAY_DIM_ALPHA` in `src/scenes/resultOverlay.ts`). The dim is translucent on purpose: the final board must remain visible through it, never hidden behind an opaque panel.
+- **Content**: unchanged from the former result screen — heading, score or elapsed time, win/lose, and the 「もう一度」 / 「タイトルへ」 actions, in the Issue #97 layout (spread over the full height in the portrait composition). Only the presentation changed, not the content.
+- **Frozen board(s)**: single play keeps its final board; versus keeps both final boards, both frozen at settlement (the winner's board no longer keeps playing underneath). Frozen boards accept no input and do not advance.
+- **Leaving is explicit only**: there is no auto-navigation and no timer — the overlay stays until the player chooses restart or back-to-title.
+- **Layout follows the base game screen**: the overlay is composed for the board it covers — the portrait composition over a portrait single board, the landscape composition over the versus boards even in a portrait window.
 
 ### Glass Buttons (HTML shell only)
 - Background: linear gradient with semi-transparent violet
@@ -230,7 +240,7 @@ The way out of a run: a plain-text 「戻る」 at the top-left of the game scre
 
 ## 5. Layout Principles
 
-- Scene switching (title / single / versus / result / options) is instant — no slide, pan or zoom transition animation
+- Scene switching (title / single / versus / options) is instant — no slide, pan or zoom transition animation. The result is not a scene switch at all (Issue #150): it is an overlay over the frozen final board on the game screen itself (see "Result Overlay" above)
 - The only in-game screen chrome besides the score display is the plain-text 「戻る」 at the top-left of the game screens (Issue #134); there is no mute overlay (sound is toggled on the options screen or with the M key)
 - Game canvas is the centerpiece, all UI radiates outward
 - The Nixie score display sits in the band above the board (single play) or above each board plus a shared time unit top-centre (versus)
@@ -249,7 +259,7 @@ The way out of a run: a plain-text 「戻る」 at the top-left of the game scre
 | Blocks | Translucent glass: transparent body layers + strong surface layers (bevel, specular, rim) | Gameplay pieces |
 | UI panels | Glass blur + subtle shadow (HTML shell); the in-canvas score unit is Nixie artwork on its plinth, not a panel | Controls; score display |
 | Buttons | Glass gradient + border (HTML shell only; the in-canvas title menu is plain text) | Interactive elements |
-| Overlays | Dark semi-transparent bg | Pause screen, game over |
+| Overlays | Dark semi-transparent bg | Pause screen, game over, and the result overlay (Issue #150): the `bg` colour (`UI_BG`, `#0f0f1a`) at alpha 0.55 (`RESULT_OVERLAY_DIM_ALPHA`) laid over the frozen final board, so the board stays visible through the dim while the result text reads clearly |
 
 In-canvas depth comes from the photographs themselves and from the glass blocks' surface layers; in the HTML shell, glow effects (box-shadow with color) are the depth cue. Shadows use violet or cyan tints, never pure black.
 
@@ -284,10 +294,10 @@ In-canvas depth comes from the photographs themselves and from the glass blocks'
 | Orientation / Size | Behavior |
 |---|---|
 | Desktop landscape | Canvas centered, P1/P2 panels on sides, controls below or keyboard |
-| Portrait mobile | Single play switches to a dedicated portrait layout (420×740 logical view: board + Next panel composed for one player, board at full scale, bottom-anchored); title and options also switch to dedicated portrait compositions in the same 420×740 view (Issue #85); the result screen also switches to a dedicated portrait composition in the same 420×740 view — heading / score / buttons spread over the full height over the stage backdrop (the shared environment plate + moonlight, re-covered to the view size by `refreshLayout()`; the result scene owns no background layer of its own) (Issue #97); versus keeps the landscape 800×650 view letterboxed (Issue #75) |
+| Portrait mobile | Single play switches to a dedicated portrait layout (420×740 logical view: board + Next panel composed for one player, board at full scale, bottom-anchored); title and options also switch to dedicated portrait compositions in the same 420×740 view (Issue #85); the result also uses a dedicated portrait composition in the same 420×740 view — heading / score / buttons spread over the full height (Issue #97) — presented since Issue #150 as an overlay (dim over the frozen final board; the result scene owns no background layer of its own, and the board beneath it is the background) rather than as a separate screen over the stage backdrop; a versus result keeps the landscape composition over both boards, because the overlay follows the base game screen; versus keeps the landscape 800×650 view letterboxed (Issue #75) |
 | Landscape mobile | Canvas on one side, controls on the other side |
 
-- The logical view size depends on the layout mode: 800×650 in landscape, and 420×740 when a portrait window is showing single play, the title screen, the options screen or the result screen (`layoutModeForScene` / `viewSizeForMode` in `src/scenes/layout.ts`). Versus keeps the 800×650 landscape view even in a portrait window. Layout is recomputed on every resize with no state kept, so title / options / result follow window-shape changes immediately, independently per scene.
+- The logical view size depends on the layout mode: 800×650 in landscape, and 420×740 when a portrait window is showing single play, the title screen, the options screen or the result screen (`layoutModeForScene` / `viewSizeForMode` in `src/scenes/layout.ts`). Versus keeps the 800×650 landscape view even in a portrait window. Layout is recomputed on every resize with no state kept, so title / options / result follow window-shape changes immediately, independently per scene. Since Issue #150 the result is an overlay, so while it is shown the view size and layout mode are decided by the base game screen underneath it (`layoutSceneKeyForResult` in `src/scenes/resultOverlay.ts`): a single-play result behaves exactly as the single screen above, and a versus result stays at the versus landscape view.
 - Canvas scaling is done in JavaScript, not CSS: `refreshLayout()` in `src/main.ts` — run on window `resize` and on scene changes — fits the current view into the window while preserving its aspect ratio (800:650 or 420:740), resizes the renderer (`app.renderer.resize(displayW, displayH)`), scales the stage (`app.stage.scale.set(displayW / viewW)`), and writes the display size to the canvas element's style width/height. No CSS `max-width` rule or media query scales the canvas.
 - Touch buttons shrink from 64px to 52px on mobile
 - The Nixie score unit stays in the band above the board in both orientations, fit-scaled to the band (portrait 1.0, landscape ≈0.929)

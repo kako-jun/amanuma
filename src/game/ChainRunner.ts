@@ -97,6 +97,14 @@ export interface SettleAfterLockOptions {
    * テスト時に 0 にするためのフック。
    */
   gravityStepDelayMs?: number
+  /**
+   * 中断判定 (任意)。各重力ステップの直前に評価し、true ならそれ以上
+   * セルを落とさずに打ち切る。リザルト表示用に盤面が凍結された場合
+   * (Issue #150)、落下途中のセルが凍結後に動き続けないようにするために
+   * `PlayerBoard.runBoardChain` が渡す。未指定なら最後まで落とし切る
+   * (従来通り)。
+   */
+  shouldStop?: () => boolean
 }
 
 /**
@@ -150,7 +158,8 @@ export async function settleAfterLock(
 ): Promise<boolean> {
   const gravityStepDelayMs = opts.gravityStepDelayMs ?? GRAVITY_STEP_DELAY_MS
   let moved = false
-  while (applyLockedCellsGravityStep(state, cells)) {
+  while (!(opts.shouldStop?.() ?? false)) {
+    if (!applyLockedCellsGravityStep(state, cells)) break
     moved = true
     await delay(gravityStepDelayMs)
   }

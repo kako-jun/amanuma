@@ -2557,6 +2557,111 @@ describe('VersusScene の Issue #145 お邪魔回転干渉 (VS-GR*)', () => {
 })
 
 /**
+ * リザルト表示用の両盤面凍結 (Issue #150)。
+ *
+ * 決着 (handleEnd) で勝者・敗者の両盤面が freezeForResult され、
+ * リザルトの裏で勝者盤面が動き続けないことを、実発火経路
+ * (P2 のトップアウト → onGameOver → handleEnd) 越しに固定する。
+ * 凍結の検証は PlayerBoard テストと同流儀: 決着時点の state を
+ * ディープコピーで控え、tick / 入力を駆動しても変わらないことを見る。
+ */
+describe('VersusScene のリザルト凍結 (Issue #150)', () => {
+  let scene: VersusScene | null = null
+
+  afterEach(() => {
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  function snapshot(state: GameState): GameState {
+    return JSON.parse(JSON.stringify(state)) as GameState
+  }
+
+  /** プレイ中・水中の落下ブロックを持つ state (tick で落下が観測できる)。 */
+  function playingState(): GameState {
+    const state = freshState()
+    state.fallingBlock = { value: 1, col: 2, row: 3, velocity: 0 }
+    return state
+  }
+
+  /** はみ出しが残る着地でトップアウトする state (消去は起きない)。 */
+  function topOutState(): GameState {
+    const state = freshState()
+    for (let r = 0; r < 10; r++) state.board[r][0] = 2
+    state.overflowCells = [{ value: 2, col: 0, row: -1 }]
+    state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+    return state
+  }
+
+  it('TC-150-20: トップアウト決着で両盤面が凍結され、勝者盤面は tick / 入力でも動かない', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    scene = new VersusScene({ onP1Win, onP2Win }, null, {
+      chainStepDelayMs: 0,
+    })
+    const p1 = playingState()
+    const p2 = topOutState()
+    scene.initWithStates(p1, p2)
+
+    // Issue #141 のロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
+    for (let i = 0; i < 40; i++) scene.p2.update(ticker(16))
+    await waitForCondition(() => onP1Win.mock.calls.length === 1)
+    expect(p2.status).toBe('gameover')
+    expect(onP2Win).not.toHaveBeenCalled()
+
+    const frozenP1 = snapshot(p1)
+    const frozenP2 = snapshot(p2)
+    // 勝者は 'playing' のまま凍結される (status は書き換わらない)。
+    expect(p1.status).toBe('playing')
+
+    for (let i = 0; i < 10; i++) scene.update(ticker(100))
+    scene.p1.tryMove(1)
+    scene.p1.tryRotate('left')
+    scene.p1.tryDrop()
+    scene.p1.tryHardDrop()
+    scene.p1.startFastFall()
+    scene.p1.togglePause()
+    for (let i = 0; i < 10; i++) scene.update(ticker(100))
+
+    expect(scene.p1.getState()).toEqual(frozenP1)
+    expect(scene.p2.getState()).toEqual(frozenP2)
+    expect(p1.elapsedMs).toBe(frozenP1.elapsedMs)
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+    expect(onP2Win).not.toHaveBeenCalled()
+  })
+
+  it('TC-150-22: 凍結した決着の後に initWithStates で再開すると、元勝者盤面が再び動く', async () => {
+    const onP1Win = vi.fn()
+    scene = new VersusScene({ onP1Win }, null, { chainStepDelayMs: 0 })
+    const p1 = playingState()
+    const p2 = topOutState()
+    scene.initWithStates(p1, p2)
+
+    // Issue #141 のロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
+    for (let i = 0; i < 40; i++) scene.p2.update(ticker(16))
+    await waitForCondition(() => onP1Win.mock.calls.length === 1)
+    // 凍結の裏付け: tick しても P1 は動かない。
+    scene.p1.update(ticker(100))
+    expect(p1.fallingBlock?.row).toBe(3)
+    expect(p1.elapsedMs ?? 0).toBe(0)
+
+    const next1 = playingState()
+    const next2 = playingState()
+    scene.initWithStates(next1, next2)
+
+    scene.p1.update(ticker(100))
+    expect(next1.elapsedMs).toBe(100)
+    expect(next1.fallingBlock!.row).toBeGreaterThan(3)
+    scene.p1.tryMove(1)
+    expect(next1.fallingBlock!.col).toBe(3)
+  })
+})
+
+/**
  * 対戦でのピース崩壊 (Issue #143)。
  *
  * ロック → settle → 判定の順序は PlayerBoard 経由で両盤面に共通する。
