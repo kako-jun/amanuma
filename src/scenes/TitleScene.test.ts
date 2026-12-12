@@ -67,9 +67,10 @@ describe('TitleScene', () => {
     expect(selected).toEqual(['versus'])
   })
 
-  it('Escape で "exit" が選択される', () => {
+  it('Escape は何も選択しない (「終了」行は Issue #112 で廃止)', () => {
     fire('Escape')
-    expect(selected).toEqual(['exit'])
+    expect(selected).toEqual([])
+    expect(scene.getStage()).toBe('main')
   })
 
   it('Enter (confirm) で "single" の選択段へ進む (Issue #108)', () => {
@@ -112,17 +113,37 @@ describe('TitleScene', () => {
     fire('2')
     fire('Enter')
     fire('Escape')
-    expect(selected).toEqual(['single', 'versus', 'exit'])
+    expect(selected).toEqual(['single', 'versus'])
   })
 
-  function menuText(label: string): Text {
-    const t = scene.children.find(c => c instanceof Text && c.text === label)
-    if (!t) throw new Error(`メニュー行「${label}」が見つからない`)
-    return t as Text
+  interface EntryShape {
+    action: TitleAction
+    label: string
+    node: import('pixi.js').Container
+    text: Text | null
+    sprite: import('pixi.js').Sprite | null
+    hitArea: Rectangle
+    centerY: number
+    hovered: boolean
+  }
+  function entryOf(label: string): EntryShape {
+    const internals = scene as unknown as {
+      entries: EntryShape[]
+      setupEntries: EntryShape[]
+      continueEntry: EntryShape | null
+    }
+    const all = [
+      ...internals.entries,
+      ...internals.setupEntries,
+      ...(internals.continueEntry ? [internals.continueEntry] : []),
+    ]
+    const e = all.find(x => x.label === label)
+    if (!e) throw new Error(`メニュー行「${label}」が見つからない`)
+    return e
   }
 
   it('TC-T-01: 「設定」行の pointertap で onSelect("options") が 1 回呼ばれる (Issue #85)', () => {
-    menuText('設定').emit('pointertap', {} as FederatedPointerEvent)
+    entryOf('設定').node.emit('pointertap', {} as FederatedPointerEvent)
     expect(selected).toEqual(['options'])
   })
 
@@ -132,61 +153,55 @@ describe('TitleScene', () => {
     expect(selected).toEqual([])
   })
 
-  it('TC-T-05: メニュー 4 項目の並び順とラベルが シングル／対戦／設定／終了 の順 (Issue #85)', () => {
-    // Issue #108: 選択段の行も同じ y に重なるため、表示中の行だけを見る。
-    const labels = scene.children
-      .filter((c): c is Text => c instanceof Text && c.y >= 186 && c.visible)
-      .sort((a, b) => a.y - b.y)
-      .map(c => c.text)
-    expect(labels).toEqual(['シングル', '対戦', '設定', '終了'])
+  it('TC-T-05: メイン段は画像行 3 項目が シングル／対戦／設定 の順で右下に並ぶ (Issue #112)', () => {
+    const internals = scene as unknown as { entries: EntryShape[] }
+    expect(internals.entries.map(e => e.label)).toEqual([
+      'シングル',
+      '対戦',
+      '設定',
+    ])
+    // 右下・右寄せ: 全行の node.x は右端 (376)、中心 y は [147, 207, 267]。
+    expect(internals.entries.map(e => e.centerY)).toEqual([147, 207, 267])
+    for (const e of internals.entries) expect(e.node.x).toBe(376)
+    for (const e of internals.entries) expect(e.node.visible).toBe(true)
   })
 
-  it('TC-T-06: 「設定」行 hitArea の境界は上端を含み下端を含まず、境界は下の行に帰属する (Issue #85)', () => {
-    // pixi.js Rectangle.contains の仕様: 左上端を含む / 右下端を含まない。
-    // メニュー行間は 42、hitArea は中心 ±21 (Rectangle(-110, -21, 220, 42))。
-    const optionsArea = menuText('設定').hitArea
-    const versusArea = menuText('対戦').hitArea
-    const exitArea = menuText('終了').hitArea
-    if (!optionsArea || !versusArea || !exitArea) {
-      throw new Error('hitArea が未設定')
-    }
-    // 「設定」行: 中心 y=270 → 全体 y ∈ [249, 291)。
-    expect(optionsArea.contains(0, -21)).toBe(true) // 上端 (全体 y=249) は含む
-    expect(optionsArea.contains(0, 21)).toBe(false) // 下端 (全体 y=291) は含まない
-    // 全体 y=249 は「対戦」行 (中心 228) の下端でもあるが、そちらには属さない。
-    expect(versusArea.contains(0, 21)).toBe(false)
-    // 全体 y=291 は「終了」行 (中心 312) の上端としてそちらに属する。
-    expect(exitArea.contains(0, -21)).toBe(true)
-    // 横方向も同じ規則: 左端 (-110) を含み右端 (110) を含まない。
-    expect(optionsArea.contains(-110, 0)).toBe(true)
-    expect(optionsArea.contains(110, 0)).toBe(false)
+  it('TC-T-06: 「設定」行 hitArea の境界は上端・左端を含み下端・右端を含まない (Issue #112)', () => {
+    // 画像行の hitArea は右端アンカー: Rectangle(-320, -30, 320, 60)。
+    const optionsArea = entryOf('設定').hitArea
+    const versusArea = entryOf('対戦').hitArea
+    // 左上端 (-320, -30) は含む。
+    expect(optionsArea.contains(-320, -30)).toBe(true)
+    // 右端 (0) は含まない (右端そのものは行の外)。
+    expect(optionsArea.contains(0, 0)).toBe(false)
+    // 下端 (30) は含まない: 行ピッチ 60 のため、下端は次の行の上端に帰属する規則と同型。
+    expect(optionsArea.contains(-1, 30)).toBe(false)
+    expect(optionsArea.contains(-1, 29)).toBe(true)
+    // 「対戦」行も同じ形状。
+    expect(versusArea.contains(-320, -30)).toBe(true)
+    expect(versusArea.contains(0, 0)).toBe(false)
   })
 
-  it('TC-T-06b: 「終了」行 hitArea の下端は画面半分を超える (現行挙動の固定、Issue #85)', () => {
-    // 「終了」行は中心 y=312 + 半高 21 = 333 まで届き、画面下端 (中心原点で
-    // VIEW_H/2 = 325) を 8px 超える。現行挙動として固定するに留める。
-    const exitArea = menuText('終了').hitArea
-    if (!exitArea) throw new Error('hitArea が未設定')
-    expect(312 + 21).toBeGreaterThan(VIEW_H / 2)
-    expect(exitArea.contains(0, 20)).toBe(true) // 全体 y=332 (画面外) でも含む
+  it('TC-T-06b: 最終行「設定」hitArea の下端は画面内に収まる (Issue #112)', () => {
+    const options = entryOf('設定')
+    expect(options.centerY + options.hitArea.height / 2).toBeLessThanOrEqual(
+      VIEW_H / 2
+    )
+    expect(options.centerY + options.hitArea.height / 2).toBe(297)
   })
 
-  it('TC-T-07: hover で「設定」行のみ hover スタイルに切り替わり pointerout で戻る (Issue #85)', () => {
-    const options = menuText('設定')
-    const single = menuText('シングル')
-    const baseStyle = options.style
+  it('TC-T-07: hover で「設定」行の画像だけ tint が変わり pointerout で戻る (Issue #112)', () => {
+    const options = entryOf('設定')
+    const single = entryOf('シングル')
+    if (!options.sprite || !single.sprite) throw new Error('画像行でない')
+    expect(options.sprite.tint).toBe(0xffffff)
 
-    options.emit('pointerover', {} as FederatedPointerEvent)
-    expect(options.style).not.toBe(baseStyle)
-    expect(single.style).not.toBe(options.style) // 他行は base のまま
+    options.node.emit('pointerover', {} as FederatedPointerEvent)
+    expect(options.sprite.tint).toBe(0x9fe6ff)
+    expect(single.sprite.tint).toBe(0xffffff) // 他行は通常のまま
 
-    // hover スタイルは全行で共有される単一オブジェクト (シングル行 hover 時と同一)。
-    const hoverStyle = options.style
-    options.emit('pointerout', {} as FederatedPointerEvent)
-    expect(options.style).toBe(baseStyle)
-    single.emit('pointerover', {} as FederatedPointerEvent)
-    expect(single.style).toBe(hoverStyle)
-    single.emit('pointerout', {} as FederatedPointerEvent)
+    options.node.emit('pointerout', {} as FederatedPointerEvent)
+    expect(options.sprite.tint).toBe(0xffffff)
   })
 
   it('vi spy で発火順を確認できる', () => {
@@ -234,14 +249,24 @@ describe('TitleScene のモード/難易度選択 (Issue #108)', () => {
     if (!scene.destroyed) scene.destroy()
   })
 
-  function menuText(label: string): Text {
-    const t = scene.children.find(c => c instanceof Text && c.text === label)
-    if (!t) throw new Error(`メニュー行「${label}」が見つからない`)
-    return t as Text
+  interface EntryShape {
+    label: string
+    node: import('pixi.js').Container
+  }
+  function entryOf(label: string): EntryShape {
+    const internals = scene as unknown as {
+      entries: EntryShape[]
+      setupEntries: EntryShape[]
+    }
+    const e = [...internals.entries, ...internals.setupEntries].find(
+      x => x.label === label
+    )
+    if (!e) throw new Error(`メニュー行「${label}」が見つからない`)
+    return e
   }
 
   function tap(label: string): void {
-    menuText(label).emit('pointertap', {} as FederatedPointerEvent)
+    entryOf(label).node.emit('pointertap', {} as FederatedPointerEvent)
   }
 
   it('DEF-03 (旧 TM-01): 既定の選択は タイムアタック / やさしい で、モード行ラベルもその表示になり、シングル開始にそのまま渡る', () => {
@@ -251,7 +276,7 @@ describe('TitleScene のモード/難易度選択 (Issue #108)', () => {
     })
     tap('シングル')
     expect(scene.getStage()).toBe('setup')
-    expect(menuText('モード：タイムアタック').visible).toBe(true)
+    expect(entryOf('モード：タイムアタック').node.visible).toBe(true)
     tap('はじめる')
     expect(started).toEqual([
       { kind: 'single', mode: 'timeAttack', difficulty: 'easy' },
@@ -268,9 +293,11 @@ describe('TitleScene のモード/難易度選択 (Issue #108)', () => {
   it('MODE-02 (旧 TM-02): モード行のタップは周期 2 で タイムアタック→スコアアタック→タイムアタック… と循環し、「モード：お題」は決して現れない', () => {
     tap('対戦')
     const allTexts = (): string[] =>
-      scene.children
-        .filter((c): c is Text => c instanceof Text)
-        .map(c => c.text)
+      (
+        scene as unknown as {
+          setupEntries: { text: Text | null }[]
+        }
+      ).setupEntries.map(e => e.text?.text ?? '')
     const sequence: string[] = [scene.getSelection().mode]
     expect(allTexts()).not.toContain('モード：お題')
     // 4 回タップして周期 2 (timeAttack → scoreAttack → timeAttack → …) を見る。
@@ -320,9 +347,9 @@ describe('TitleScene のモード/難易度選択 (Issue #108)', () => {
 
   it('TM-05: 選択段ではメイン段の行が隠れ、選択段の行だけが見える', () => {
     tap('シングル')
-    expect(menuText('シングル').visible).toBe(false)
-    expect(menuText('はじめる').visible).toBe(true)
-    expect(menuText('モード：タイムアタック').visible).toBe(true)
+    expect(entryOf('シングル').node.visible).toBe(false)
+    expect(entryOf('はじめる').node.visible).toBe(true)
+    expect(entryOf('モード：タイムアタック').node.visible).toBe(true)
   })
 })
 
@@ -356,14 +383,23 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
     return { scene, started }
   }
 
-  function textOf(scene: TitleScene, label: string): Text {
-    const t = scene.children.find(c => c instanceof Text && c.text === label)
-    if (!t) throw new Error(`メニュー行「${label}」が見つからない`)
-    return t as Text
-  }
-
   function tap(scene: TitleScene, label: string): void {
-    textOf(scene, label).emit('pointertap', {} as FederatedPointerEvent)
+    const internals = scene as unknown as {
+      entries: { label: string; node: import('pixi.js').Container }[]
+      setupEntries: { label: string; node: import('pixi.js').Container }[]
+      continueEntry: {
+        label: string
+        node: import('pixi.js').Container
+      } | null
+    }
+    const all = [
+      ...internals.entries,
+      ...internals.setupEntries,
+      ...(internals.continueEntry ? [internals.continueEntry] : []),
+    ]
+    const e = all.find(x => x.label === label)
+    if (!e) throw new Error(`メニュー行「${label}」が見つからない`)
+    e.node.emit('pointertap', {} as FederatedPointerEvent)
   }
 
   const MODE_LABEL: Record<string, string> = {
@@ -459,17 +495,18 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
     scene.applyLayout(420, 740)
     const internals = scene as unknown as {
       entries: { centerY: number }[]
-      setupEntries: { centerY: number; text: Text }[]
+      setupEntries: { centerY: number; node: import('pixi.js').Container }[]
     }
     tap(scene, 'シングル')
     expect(internals.setupEntries.map(e => e.centerY)).toEqual([
       180, 226, 272, 318,
     ])
-    expect(internals.setupEntries.map(e => e.text.y)).toEqual([
+    expect(internals.setupEntries.map(e => e.node.y)).toEqual([
       180, 226, 272, 318,
     ])
-    expect(internals.entries.map(e => e.centerY)).toEqual([180, 226, 272, 318])
-    for (const e of internals.setupEntries) expect(e.text.visible).toBe(true)
+    // メイン段は Issue #112 で右下配置 (3 行) になった。
+    expect(internals.entries.map(e => e.centerY)).toEqual([187, 249, 311])
+    for (const e of internals.setupEntries) expect(e.node.visible).toBe(true)
   })
 })
 
@@ -552,29 +589,22 @@ describe('TitleScene の選択段キーボード操作 (TD108, Issue #108)', () 
  *
  * 配置の実値は layout.ts の titleLayout が決める (layout.test.ts で固定)。
  * ここでは「シーン側がその値を表示オブジェクトへ正しく反映し、往復や
- * 連続適用でも壊れないこと」を守る。内部状態 (entries / bubbles /
- * underline) は private のため、テスト用に型を緩めて参照する。
+ * 連続適用でも壊れないこと」を守る。内部状態 (entries / underline)
+ * は private のため、テスト用に型を緩めて参照する。
  */
 describe('TitleScene.applyLayout (Issue #85)', () => {
   interface EntryShape {
-    text: Text
+    node: import('pixi.js').Container
     centerY: number
-    hitArea: { y: number; height: number }
-  }
-  interface BubbleShape {
-    y: number
-    g: { y: number }
+    hitArea: { x: number; y: number; width: number; height: number }
+    displayWidth: number
   }
   interface TitleInternals {
     entries: EntryShape[]
-    bubbles: BubbleShape[]
+    setupEntries: EntryShape[]
     underline: Graphics
-    envSprite: unknown
-    hero: unknown
-    heroMask: unknown
-    jpLabel: Text
-    logo: Text
-    waterline: Graphics
+    bgSprite: unknown
+    logoSprite: unknown
   }
   const internals = (s: TitleScene): TitleInternals =>
     s as unknown as TitleInternals
@@ -589,29 +619,22 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     return scene
   }
 
-  /** Text.width は jsdom では canvas 計測が例外になるため固定値で差し替える。 */
-  function stubWidth(text: Text, w = 120): void {
-    Object.defineProperty(text, 'width', {
-      configurable: true,
-      get: () => w,
-    })
-  }
-
   /** 下線 Graphics に描かれた線の y (線幅 1 のため bounds 中心)。 */
   function underlineLineY(s: TitleScene): number {
     const b = internals(s).underline.getLocalBounds()
     return (b.minY + b.maxY) / 2
   }
 
-  it('TC-85-T-10: portrait 適用で全メニュー項目の centerY / text.y が 180,226,272,318、hitArea は height 46・y −23', () => {
+  it('TC-85-T-10: portrait 適用でメイン段 3 行の centerY / node.y が 187,249,311、hitArea は height 62・y −31', () => {
     const s = makeScene()
     s.applyLayout(420, 740)
     const { entries } = internals(s)
-    expect(entries.map(e => e.centerY)).toEqual([180, 226, 272, 318])
-    expect(entries.map(e => e.text.y)).toEqual([180, 226, 272, 318])
+    expect(entries.map(e => e.centerY)).toEqual([187, 249, 311])
+    expect(entries.map(e => e.node.y)).toEqual([187, 249, 311])
     for (const e of entries) {
-      expect(e.hitArea.height).toBe(46)
-      expect(e.hitArea.y).toBe(-23)
+      expect(e.hitArea.height).toBe(62)
+      expect(e.hitArea.y).toBe(-31)
+      expect(e.node.x).toBe(186) // 右端アンカー (420/2 − 24)
     }
   })
 
@@ -621,85 +644,55 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     s.applyLayout(800, 650)
     const { entries } = internals(s)
     entries.forEach((e, i) => {
-      expect(e.centerY).toBe(186 + i * 42)
-      expect(e.text.y).toBe(186 + i * 42)
-      expect(e.hitArea.height).toBe(42)
-      expect(e.hitArea.y).toBe(-21)
+      expect(e.centerY).toBe(147 + i * 60)
+      expect(e.node.y).toBe(147 + i * 60)
+      expect(e.hitArea.height).toBe(60)
+      expect(e.hitArea.y).toBe(-30)
+      expect(e.node.x).toBe(376)
     })
   })
 
-  it('TC-85-T-12: update() で泡を動かした後に portrait を適用しても、各泡の相対位置 (y−top)/(bottom−top) が保存される', () => {
-    const s = makeScene()
-    s.update(50) // 泡を実際に動かしてから適用する (生成直後の整列状態ではない)
-    const { bubbles } = internals(s)
-    const LANDSCAPE_TOP = -64
-    const LANDSCAPE_BOTTOM = 162
-    const before = bubbles.map(
-      b => (b.y - LANDSCAPE_TOP) / (LANDSCAPE_BOTTOM - LANDSCAPE_TOP)
-    )
-    s.applyLayout(420, 740)
-    const PORTRAIT_TOP = -138
-    const PORTRAIT_BOTTOM = 116
-    bubbles.forEach((b, i) => {
-      const after = (b.y - PORTRAIT_TOP) / (PORTRAIT_BOTTOM - PORTRAIT_TOP)
-      expect(after).toBeCloseTo(before[i], 10)
-      expect(b.g.y).toBe(b.y) // 表示オブジェクトにも反映されている
-    })
-  })
-
-  it('TC-85-T-13: portrait→landscape の往復後も泡の相対位置が保存される', () => {
+  it('TC-85-T-12: portrait 適用で選択段の行は従来配置 (180,226,272,318) のまま追随する', () => {
     const s = makeScene()
     s.applyLayout(420, 740)
-    const { bubbles } = internals(s)
-    const PORTRAIT_TOP = -138
-    const PORTRAIT_BOTTOM = 116
-    const before = bubbles.map(
-      b => (b.y - PORTRAIT_TOP) / (PORTRAIT_BOTTOM - PORTRAIT_TOP)
-    )
-    s.applyLayout(800, 650)
-    const LANDSCAPE_TOP = -64
-    const LANDSCAPE_BOTTOM = 162
-    bubbles.forEach((b, i) => {
-      const after = (b.y - LANDSCAPE_TOP) / (LANDSCAPE_BOTTOM - LANDSCAPE_TOP)
-      expect(after).toBeCloseTo(before[i], 10)
-    })
+    const { setupEntries } = internals(s) as unknown as {
+      setupEntries: EntryShape[]
+    }
+    expect(setupEntries.map(e => e.centerY)).toEqual([180, 226, 272, 318])
   })
 
   it('TC-85-T-14: applyLayout(420, 740) の連続適用は冪等で、要素の二重追加もない', () => {
     const s = makeScene()
     s.applyLayout(420, 740)
-    const { entries, bubbles } = internals(s)
+    const { entries } = internals(s)
     const snapshot = {
       centers: entries.map(e => e.centerY),
-      bubbleYs: bubbles.map(b => b.y),
       childCount: s.children.length,
     }
     s.applyLayout(420, 740)
     expect(entries.map(e => e.centerY)).toEqual(snapshot.centers)
-    expect(bubbles.map(b => b.y)).toEqual(snapshot.bubbleYs)
     expect(s.children.length).toBe(snapshot.childCount)
   })
 
-  it('TC-85-T-15: hover 中に applyLayout しても、次回 update() で下線が新しい centerY+17 に描かれる', () => {
+  it('TC-85-T-15: hover 中に applyLayout しても、次回 update() で下線が新しい行位置に描かれる', () => {
     const s = makeScene()
     const { entries } = internals(s)
-    const entry = entries[2] // 「設定」: landscape 中心 270 → portrait 272
-    stubWidth(entry.text)
-    entry.text.emit('pointerover', {} as FederatedPointerEvent)
+    const entry = entries[2] // 「設定」: landscape 中心 267 → portrait 311
+    entry.displayWidth = 120
+    entry.node.emit('pointerover', {} as FederatedPointerEvent)
     s.applyLayout(420, 740)
     s.update(16)
-    expect(underlineLineY(s)).toBeCloseTo(272 + 17, 5)
+    // 画像行の下線 y = centerY + menuImageHeight(84) × 0.34。
+    expect(underlineLineY(s)).toBeCloseTo(311 + 84 * 0.34, 5)
   })
 
-  it('TC-85-T-16: env / hero テクスチャ null 環境で applyLayout(420, 740) が例外なく完了する', () => {
+  it('TC-85-T-16: テクスチャ null 環境で applyLayout(420, 740) が例外なく完了する', () => {
     const s = makeScene()
     // テスト環境では plates のテクスチャは未生成 (前提条件の明示)。
-    expect(internals(s).envSprite).toBeNull()
-    expect(internals(s).hero).toBeNull()
+    expect(internals(s).bgSprite).toBeNull()
+    expect(internals(s).logoSprite).toBeNull()
     expect(() => s.applyLayout(420, 740)).not.toThrow()
-    expect(internals(s).entries.map(e => e.centerY)).toEqual([
-      180, 226, 272, 318,
-    ])
+    expect(internals(s).entries.map(e => e.centerY)).toEqual([187, 249, 311])
   })
 
   it('TC-85-T-17: applyLayout 前後で console.error / warn が増えない', () => {
@@ -721,113 +714,82 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     const s = makeScene()
     s.applyLayout(420, 740)
     const { entries } = internals(s)
-    expect(entries.map(e => e.centerY)).toEqual([180, 226, 272, 318])
-    // 泡も portrait 範囲 [-138, 116] の中へ写っている。
-    for (const b of internals(s).bubbles) {
-      expect(b.y).toBeGreaterThanOrEqual(-138)
-      expect(b.y).toBeLessThanOrEqual(116)
-    }
+    expect(entries.map(e => e.centerY)).toEqual([187, 249, 311])
   })
 
-  it('TC-99-T-01: portrait 適用でロゴ組がシーンへ反映される — jpLabel.y=−318、logo.y=−258、水面ラインは waterlineY=−212 に描かれる (Issue #99)', () => {
+  it('TC-99-T-01: portrait 適用でロゴ画像が左上 (logoX=−190, logoY=−350) に logoWidth 380 で配置される (Issue #112)', () => {
     const s = makeScene()
+    const applied: number[] = []
+    const fakeLogo = {
+      texture: { width: 2976, height: 168 },
+      x: 0,
+      y: 0,
+      scale: {
+        set: (v: number) => {
+          applied.push(v)
+        },
+      },
+    }
+    ;(internals(s) as { logoSprite: unknown }).logoSprite = fakeLogo
     s.applyLayout(420, 740)
-    const t = internals(s)
-    expect(t.jpLabel.y).toBe(-318)
-    expect(t.logo.y).toBe(-258)
-    // 水面ライン Graphics のローカル bounds から線の位置を読む。
-    // 本線は waterlineY=−212 (線幅 1) だが、ライン右端の泡の輪 2 つ
-    // (中心 y = −212−3・半径 4.5 / 中心 y = −212−10・半径 2.4、いずれも
-    // 線幅 1) が線より上下へ広がるため、bounds は
-    // minY = −212 − 10 − 2.4 − 0.5 = −224.9、maxY = −212 − 3 + 4.5 + 0.5 = −210
-    // になる。この 2 値が同時に立つのは線が −212 のときだけである。
-    const b = t.waterline.getLocalBounds()
-    expect(b.minY).toBeCloseTo(-224.9, 5)
-    expect(b.maxY).toBeCloseTo(-210, 5)
-    // 横方向も本線の両端 (−168 ± 線幅/2) と右端の輪 (194 + 2.4 + 0.5) で決まる。
-    expect(b.minX).toBeCloseTo(-168.5, 5)
-    expect(b.maxX).toBeCloseTo(196.9, 5)
+    expect(applied[applied.length - 1]).toBeCloseTo(380 / 2976, 10)
+    expect(fakeLogo.x).toBe(-190)
+    expect(fakeLogo.y).toBe(-350)
   })
 
-  it('TC-99-T-02: 非標準寸法 (800×700) ではロゴ組だけが −25 ずれ、メニュー・hitArea・泡は 800×650 の状態から不変 (Issue #99)', () => {
+  it('TC-99-T-02: 非標準寸法 (800×700) ではロゴ・メニューが端アンカーで −25→+25 方向へずれ、選択段は不変 (Issue #99 / #112)', () => {
     const s = makeScene()
     const t = internals(s)
     // 前提: 生成直後は 800×650 の配置。
-    expect(t.jpLabel.y).toBe(-252)
-    expect(t.logo.y).toBe(-192)
-    const bubbleYsBefore = t.bubbles.map(b => b.y)
+    expect(t.entries.map(e => e.centerY)).toEqual([147, 207, 267])
 
     s.applyLayout(800, 700)
 
-    // ロゴ組は上端アンカーのため、viewH の +50 に追従して −25 ずれる
-    // (layout 層の実値は TC-99-L-02 で固定)。
-    expect(t.jpLabel.y).toBe(-277)
-    expect(t.logo.y).toBe(-217)
-    expect(t.jpLabel.y - -252).toBe(-25)
-    expect(t.logo.y - -192).toBe(-25)
-    // メニューはヒーロー下端アンカーのため不変。
-    expect(t.entries.map(e => e.centerY)).toEqual([186, 228, 270, 312])
-    expect(t.entries.map(e => e.text.y)).toEqual([186, 228, 270, 312])
+    // メイン段は下端アンカーのため viewH の +50 に追従して +25 ずれる。
+    expect(t.entries.map(e => e.centerY)).toEqual([172, 232, 292])
+    expect(t.entries.map(e => e.node.y)).toEqual([172, 232, 292])
     for (const e of t.entries) {
-      expect(e.hitArea.height).toBe(42)
-      expect(e.hitArea.y).toBe(-21)
+      expect(e.hitArea.height).toBe(60)
+      expect(e.hitArea.y).toBe(-30)
     }
-    // 泡の範囲も landscape 同士で同一のため、各泡の y は不変。
-    t.bubbles.forEach((b, i) => {
-      expect(b.y).toBeCloseTo(bubbleYsBefore[i], 10)
-      expect(b.g.y).toBe(b.y)
-    })
+    // 選択段は据え置き値のため不変。
+    const { setupEntries } = internals(s) as unknown as {
+      setupEntries: EntryShape[]
+    }
+    expect(setupEntries.map(e => e.centerY)).toEqual([186, 228, 270, 312])
   })
 
   it('TC-99-T-03: 800×650 → 800×700 → 800×650 の往復で全て完全復帰し、800×700 の二重適用は冪等 (Issue #99)', () => {
     const s = makeScene()
     const t = internals(s)
     const snap = () => ({
-      jpLabelY: t.jpLabel.y,
-      logoY: t.logo.y,
       centers: t.entries.map(e => e.centerY),
-      textYs: t.entries.map(e => e.text.y),
+      nodeYs: t.entries.map(e => e.node.y),
+      nodeXs: t.entries.map(e => e.node.x),
       hitYs: t.entries.map(e => e.hitArea.y),
       hitHeights: t.entries.map(e => e.hitArea.height),
-      bubbleYs: t.bubbles.map(b => b.y),
     })
     const initial = snap()
 
     s.applyLayout(800, 700)
     const mid = snap()
-    expect(mid.jpLabelY).toBe(-277)
+    expect(mid.centers).toEqual([172, 232, 292])
     s.applyLayout(800, 700) // 二重適用
-    const mid2 = snap()
-    expect(mid2.jpLabelY).toBe(mid.jpLabelY)
-    expect(mid2.logoY).toBe(mid.logoY)
-    expect(mid2.centers).toEqual(mid.centers)
-    expect(mid2.textYs).toEqual(mid.textYs)
-    expect(mid2.hitYs).toEqual(mid.hitYs)
-    expect(mid2.hitHeights).toEqual(mid.hitHeights)
-    mid2.bubbleYs.forEach((y, i) => expect(y).toBeCloseTo(mid.bubbleYs[i], 10))
+    expect(snap()).toEqual(mid)
 
     s.applyLayout(800, 650)
-    const back = snap()
-    expect(back.jpLabelY).toBe(initial.jpLabelY)
-    expect(back.logoY).toBe(initial.logoY)
-    expect(back.centers).toEqual(initial.centers)
-    expect(back.textYs).toEqual(initial.textYs)
-    expect(back.hitYs).toEqual(initial.hitYs)
-    expect(back.hitHeights).toEqual(initial.hitHeights)
-    back.bubbleYs.forEach((y, i) =>
-      expect(y).toBeCloseTo(initial.bubbleYs[i], 10)
-    )
+    expect(snap()).toEqual(initial)
   })
 })
 
 /**
- * シーン独立性と cover / hero 追随 (Issue #85 観点 E)。
+ * シーン独立性と cover / ロゴ追随 (Issue #85 観点 E)。
  *
  * TC-85-X-02 / X-03: 実テクスチャは plates モジュール内部の private 変数で、
  * 差し替え手段が公開されていないため単体テストからは注入できない。
- * 代わりに applyLayout が参照する private フィールド (envSprite / hero /
- * heroMask) へ寸法を持つスタブを差し込み、applyLayout の cover 計算と
- * hero 追随そのものを検証する (実テクスチャでの見た目は実機確認の範囲)。
+ * 代わりに applyLayout が参照する private フィールド (bgSprite /
+ * logoSprite) へ寸法を持つスタブを差し込み、applyLayout の cover 計算と
+ * ロゴ追随そのものを検証する (実テクスチャでの見た目は実機確認の範囲)。
  */
 describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
   const scenes: (TitleScene | OptionsScene)[] = []
@@ -853,7 +815,7 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     // 先に Options (landscape)、後から Title (portrait) の順で適用。
     options.applyLayout(800, 650)
     title.applyLayout(420, 740)
-    expect(titleEntries.map(e => e.centerY)).toEqual([180, 226, 272, 318])
+    expect(titleEntries.map(e => e.centerY)).toEqual([187, 249, 311])
     expect(opt.heading.y).toBe(-110)
     expect(opt.soundRow.centerY).toBe(0)
     expect(opt.backRow.centerY).toBe(64)
@@ -861,13 +823,13 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     // 逆順 (Title を先に landscape、Options を後に portrait) でも独立。
     title.applyLayout(800, 650)
     options.applyLayout(420, 740)
-    expect(titleEntries.map(e => e.centerY)).toEqual([186, 228, 270, 312])
+    expect(titleEntries.map(e => e.centerY)).toEqual([147, 207, 267])
     expect(opt.heading.y).toBe(-216)
     expect(opt.soundRow.centerY).toBe(-32)
     expect(opt.backRow.centerY).toBe(48)
   })
 
-  it('TC-85-X-02: envSprite の cover スケールは portrait で max(420/texW, 740/texH) になりフレーム全体を覆う', () => {
+  it('TC-85-X-02: bgSprite (タイトル専用プレート) の cover スケールは portrait で max(420/texW, 740/texH) になりフレーム全体を覆う', () => {
     const title = new TitleScene(() => {})
     scenes.push(title)
     const applied: number[] = []
@@ -879,7 +841,7 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
         },
       },
     }
-    ;(title as unknown as { envSprite: unknown }).envSprite = fakeEnv
+    ;(title as unknown as { bgSprite: unknown }).bgSprite = fakeEnv
     title.applyLayout(420, 740)
     const scale = applied[applied.length - 1]
     expect(scale).toBe(Math.max(420 / 200, 740 / 100))
@@ -889,49 +851,40 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     expect(100 * scale).toBeGreaterThanOrEqual(740)
   })
 
-  it('TC-85-X-03: hero / heroMask が portrait で heroHeight 320 に追随し、マスクとヒーローの中心 y (−30) が一致する', () => {
+  it('TC-85-X-03: logoSprite が portrait で logoWidth 380 に追随し、左上 (−190, −350) に置かれる (Issue #112)', () => {
     const title = new TitleScene(() => {})
     scenes.push(title)
-    const heroScales: number[] = []
-    const fakeHero = {
-      texture: { width: 100, height: 200 },
+    const logoScales: number[] = []
+    const fakeLogo = {
+      texture: { width: 2976, height: 168 },
+      x: 0,
       y: 0,
       scale: {
-        set: (s: number) => {
-          heroScales.push(s)
+        set: (v: number) => {
+          logoScales.push(v)
         },
       },
     }
-    const fakeMask = { y: 0, width: 0, height: 0 }
-    const internals = title as unknown as {
-      hero: unknown
-      heroMask: unknown
-    }
-    internals.hero = fakeHero
-    internals.heroMask = fakeMask
+    ;(title as unknown as { logoSprite: unknown }).logoSprite = fakeLogo
     title.applyLayout(420, 740)
-    // heroHeight 320 / テクスチャ高 200 = 1.6 倍。
-    expect(heroScales[heroScales.length - 1]).toBeCloseTo(320 / 200, 10)
-    expect(fakeHero.y).toBe(-30)
-    expect(fakeMask.y).toBe(-30)
-    expect(fakeMask.y).toBe(fakeHero.y)
-    expect(fakeMask.height).toBeCloseTo(320 * 1.05, 10)
-    expect(fakeMask.width).toBeCloseTo(100 * (320 / 200) * 1.08, 10)
+    expect(logoScales[logoScales.length - 1]).toBeCloseTo(380 / 2976, 10)
+    expect(fakeLogo.x).toBe(-190)
+    expect(fakeLogo.y).toBe(-350)
   })
 
-  it('TC-99-X-04: cover の律速辺が反転する — 正方形テクスチャでは 420×740 で縦辺律速 (7.4)、1000×650 で横辺律速 (10)。800×700 でも hero は 292/texH・中心 y 30 を保つ (Issue #99)', () => {
+  it('TC-99-X-04: cover の律速辺が反転する — 正方形テクスチャでは 420×740 で縦辺律速 (7.4)、1000×650 で横辺律速 (10)。800×700 でもロゴは logoWidth 600・左上 (−380, −330) を保つ (Issue #99 / #112)', () => {
     const title = new TitleScene(() => {})
     scenes.push(title)
     const envApplied: number[] = []
     const fakeEnv = {
       texture: { width: 100, height: 100 },
       scale: {
-        set: (s: number) => {
-          envApplied.push(s)
+        set: (v: number) => {
+          envApplied.push(v)
         },
       },
     }
-    ;(title as unknown as { envSprite: unknown }).envSprite = fakeEnv
+    ;(title as unknown as { bgSprite: unknown }).bgSprite = fakeEnv
 
     // portrait: max(420/100, 740/100) = 7.4 (縦辺が律速)。
     title.applyLayout(420, 740)
@@ -948,31 +901,24 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     )
     expect(envApplied[envApplied.length - 1]).toBeCloseTo(10, 10)
 
-    // hero は寸法ではなく構図 (landscape) で決まるため、800×700 でも
-    // heroHeight 292 のまま: スケール 292/texH、中心 y は hero / mask とも 30。
-    const heroScales: number[] = []
-    const fakeHero = {
-      texture: { width: 100, height: 200 },
+    // ロゴは landscape 構図では幅 600 固定: 800×700 でも
+    // スケール 600/texW、左上は上端・左端アンカーで (−380, −330)。
+    const logoScales: number[] = []
+    const fakeLogo = {
+      texture: { width: 2976, height: 168 },
+      x: 0,
       y: 0,
       scale: {
-        set: (s: number) => {
-          heroScales.push(s)
+        set: (v: number) => {
+          logoScales.push(v)
         },
       },
     }
-    const fakeMask = { y: 0, width: 0, height: 0 }
-    const internals = title as unknown as {
-      hero: unknown
-      heroMask: unknown
-    }
-    internals.hero = fakeHero
-    internals.heroMask = fakeMask
+    ;(title as unknown as { logoSprite: unknown }).logoSprite = fakeLogo
     title.applyLayout(800, 700)
-    expect(heroScales[heroScales.length - 1]).toBeCloseTo(292 / 200, 10)
-    expect(fakeHero.y).toBe(30)
-    expect(fakeMask.y).toBe(30)
-    expect(fakeMask.height).toBeCloseTo(292 * 1.05, 10)
-    expect(fakeMask.width).toBeCloseTo(100 * (292 / 200) * 1.08, 10)
+    expect(logoScales[logoScales.length - 1]).toBeCloseTo(600 / 2976, 10)
+    expect(fakeLogo.x).toBe(-380)
+    expect(fakeLogo.y).toBe(-330)
   })
 })
 
@@ -1018,18 +964,23 @@ describe('TitleScene の「つづきから」行 (Issue #133)', () => {
     )
   }
 
-  function continueText(): Text {
-    const t = scene.children.find(
-      c => c instanceof Text && c.text === 'つづきから'
-    )
-    if (!t) throw new Error('「つづきから」行が見つからない')
-    return t as Text
+  interface ContinueEntryShape {
+    label: string
+    node: import('pixi.js').Container
+    centerY: number
+    hitArea: Rectangle
+  }
+  function continueEntry(): ContinueEntryShape {
+    const e = (scene as unknown as { continueEntry: ContinueEntryShape | null })
+      .continueEntry
+    if (!e) throw new Error('「つづきから」行が見つからない')
+    return e
   }
 
   it('T133-01: 既定では「つづきから」行は非表示で、タップ / C キーでも発火しない', () => {
     expect(scene.getContinueAvailable()).toBe(false)
-    expect(continueText().visible).toBe(false)
-    continueText().emit('pointertap', {} as FederatedPointerEvent)
+    expect(continueEntry().node.visible).toBe(false)
+    continueEntry().node.emit('pointertap', {} as FederatedPointerEvent)
     fire('c')
     expect(continued).toBe(0)
   })
@@ -1037,8 +988,8 @@ describe('TitleScene の「つづきから」行 (Issue #133)', () => {
   it('T133-02: setContinueAvailable(true) で行が現れ、タップで onContinue が発火する', () => {
     scene.setContinueAvailable(true)
     expect(scene.getContinueAvailable()).toBe(true)
-    expect(continueText().visible).toBe(true)
-    continueText().emit('pointertap', {} as FederatedPointerEvent)
+    expect(continueEntry().node.visible).toBe(true)
+    continueEntry().node.emit('pointertap', {} as FederatedPointerEvent)
     expect(continued).toBe(1)
   })
 
@@ -1050,36 +1001,33 @@ describe('TitleScene の「つづきから」行 (Issue #133)', () => {
 
   it('T133-04: 「つづきから」行はメイン段先頭の 1 行上で、メイン段 4 行の配置は不変', () => {
     scene.setContinueAvailable(true)
-    // landscape: メニュー先頭 186、行ピッチ 42 → つづきからは 144。
-    expect(continueText().y).toBe(144)
-    const mainYs = scene.children
-      .filter(
-        (c): c is Text =>
-          c instanceof Text &&
-          ['シングル', '対戦', '設定', '終了'].includes(c.text)
-      )
-      .map(c => c.y)
+    // landscape: メニュー先頭 147、行ピッチ 60 → つづきからは 87。
+    expect(continueEntry().centerY).toBe(87)
+    const mainYs = (
+      scene as unknown as { entries: { centerY: number }[] }
+    ).entries
+      .map(e => e.centerY)
       .sort((a, b) => a - b)
-    expect(mainYs).toEqual([186, 228, 270, 312])
-    // portrait でも同じ規則 (先頭 180、ピッチ 46 → 134)。
+    expect(mainYs).toEqual([147, 207, 267])
+    // portrait でも同じ規則 (先頭 187、ピッチ 62 → 125)。
     scene.applyLayout(420, 740)
-    expect(continueText().y).toBe(134)
+    expect(continueEntry().centerY).toBe(125)
   })
 
   it('T133-05: 選択段では「つづきから」行は隠れ、メイン段へ戻ると再び現れる', () => {
     scene.setContinueAvailable(true)
     fire('1') // シングルの選択段へ
     expect(scene.getStage()).toBe('setup')
-    expect(continueText().visible).toBe(false)
+    expect(continueEntry().node.visible).toBe(false)
     fire('Escape') // メイン段へもどる
     expect(scene.getStage()).toBe('main')
-    expect(continueText().visible).toBe(true)
+    expect(continueEntry().node.visible).toBe(true)
   })
 
   it('T133-06: setContinueAvailable(false) で行が消え、発火もしなくなる', () => {
     scene.setContinueAvailable(true)
     scene.setContinueAvailable(false)
-    expect(continueText().visible).toBe(false)
+    expect(continueEntry().node.visible).toBe(false)
     fire('c')
     expect(continued).toBe(0)
   })
@@ -1162,14 +1110,42 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     )
   }
 
-  function textOf(scene: TitleScene, label: string): Text {
-    const t = scene.children.find(c => c instanceof Text && c.text === label)
-    if (!t) throw new Error(`メニュー行「${label}」が見つからない`)
-    return t as Text
+  function tap(scene: TitleScene, label: string): void {
+    const internals = scene as unknown as {
+      entries: { label: string; node: import('pixi.js').Container }[]
+      setupEntries: { label: string; node: import('pixi.js').Container }[]
+      continueEntry: {
+        label: string
+        node: import('pixi.js').Container
+      } | null
+    }
+    const all = [
+      ...internals.entries,
+      ...internals.setupEntries,
+      ...(internals.continueEntry ? [internals.continueEntry] : []),
+    ]
+    const e = all.find(x => x.label === label)
+    if (!e) throw new Error(`メニュー行「${label}」が見つからない`)
+    e.node.emit('pointertap', {} as FederatedPointerEvent)
   }
 
-  function tap(scene: TitleScene, label: string): void {
-    textOf(scene, label).emit('pointertap', {} as FederatedPointerEvent)
+  function rowVisible(scene: TitleScene, label: string): boolean {
+    const internals = scene as unknown as {
+      entries: { label: string; node: import('pixi.js').Container }[]
+      setupEntries: { label: string; node: import('pixi.js').Container }[]
+      continueEntry: {
+        label: string
+        node: import('pixi.js').Container
+      } | null
+    }
+    const all = [
+      ...internals.entries,
+      ...internals.setupEntries,
+      ...(internals.continueEntry ? [internals.continueEntry] : []),
+    ]
+    const e = all.find(x => x.label === label)
+    if (!e) throw new Error(`メニュー行「${label}」が見つからない`)
+    return e.node.visible
   }
 
   const MODE_LABEL: Record<string, string> = {
@@ -1197,7 +1173,7 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     const { scene, rec } = makeScene({ withStart: false, withContinue: false })
     scene.setContinueAvailable(true)
     // 行自体は候補ありとして表示される (表示可否は setContinueAvailable のみで決まる)。
-    expect(textOf(scene, 'つづきから').visible).toBe(true)
+    expect(rowVisible(scene, 'つづきから')).toBe(true)
     expect(() => tap(scene, 'つづきから')).not.toThrow()
     expect(() => fire('c')).not.toThrow()
     // フォールバック先は無い: onSelect も呼ばれず、段もメインのまま。
@@ -1255,23 +1231,23 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
   it('TC133-05: 候補行はシングル / 対戦どちらの選択段でも隠れ、「もどる」でメイン段に戻ると再び現れる', () => {
     const { scene } = makeScene()
     scene.setContinueAvailable(true)
-    expect(textOf(scene, 'つづきから').visible).toBe(true)
+    expect(rowVisible(scene, 'つづきから')).toBe(true)
 
     tap(scene, 'シングル')
     expect(scene.getStage()).toBe('setup')
     expect(scene.getPendingKind()).toBe('single')
-    expect(textOf(scene, 'つづきから').visible).toBe(false)
+    expect(rowVisible(scene, 'つづきから')).toBe(false)
     tap(scene, 'もどる')
     expect(scene.getStage()).toBe('main')
-    expect(textOf(scene, 'つづきから').visible).toBe(true)
+    expect(rowVisible(scene, 'つづきから')).toBe(true)
 
     tap(scene, '対戦')
     expect(scene.getStage()).toBe('setup')
     expect(scene.getPendingKind()).toBe('versus')
-    expect(textOf(scene, 'つづきから').visible).toBe(false)
+    expect(rowVisible(scene, 'つづきから')).toBe(false)
     tap(scene, 'もどる')
     expect(scene.getStage()).toBe('main')
-    expect(textOf(scene, 'つづきから').visible).toBe(true)
+    expect(rowVisible(scene, 'つづきから')).toBe(true)
   })
 
   it('TC133-09: 候補があっても Enter / 1 / 2 / 3 は従来通りで、つづきからは C (大文字) のみ', () => {
@@ -1327,31 +1303,47 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     expect(scene.getStage()).toBe('main')
   })
 
-  it('TC133-11: 候補行の hitArea は隣接行と重ならず、既存 4 行の配置も変わらない (landscape / portrait)', () => {
+  it('TC133-11: 候補行の hitArea は隣接行と重ならず、既存行の配置も変わらない (landscape / portrait)', () => {
     const { scene } = makeScene()
     scene.setContinueAvailable(true)
 
     // 行の当たり判定の全体 y 範囲 [上端, 下端) を返す。
     const rangeOf = (label: string): [number, number] => {
-      const t = textOf(scene, label)
-      const ha = t.hitArea as Rectangle | null
-      if (!ha) throw new Error(`「${label}」の hitArea が未設定`)
-      return [t.y + ha.y, t.y + ha.y + ha.height]
+      const internals = scene as unknown as {
+        entries: { label: string; centerY: number; hitArea: Rectangle }[]
+        setupEntries: { label: string; centerY: number; hitArea: Rectangle }[]
+        continueEntry: {
+          label: string
+          centerY: number
+          hitArea: Rectangle
+        } | null
+      }
+      const all = [
+        ...internals.entries,
+        ...internals.setupEntries,
+        ...(internals.continueEntry ? [internals.continueEntry] : []),
+      ]
+      const e = all.find(x => x.label === label)
+      if (!e) throw new Error(`「${label}」の hitArea が未設定`)
+      return [
+        e.centerY + e.hitArea.y,
+        e.centerY + e.hitArea.y + e.hitArea.height,
+      ]
     }
-    const labels = ['つづきから', 'シングル', '対戦', '設定', '終了']
+    const labels = ['つづきから', 'シングル', '対戦', '設定']
 
-    // landscape: 候補 [123,165)、シングル [165,207) — 接するが重ならない。
-    expect(rangeOf('つづきから')).toEqual([123, 165])
-    expect(rangeOf('シングル')).toEqual([165, 207])
+    // landscape: 候補 [57,117)、シングル [117,177) — 接するが重ならない。
+    expect(rangeOf('つづきから')).toEqual([57, 117])
+    expect(rangeOf('シングル')).toEqual([117, 177])
     const landRanges = labels.map(rangeOf)
     for (let i = 1; i < landRanges.length; i++) {
       expect(landRanges[i][0]).toBeGreaterThanOrEqual(landRanges[i - 1][1])
     }
 
-    // portrait: 行ピッチ 46 でも同じ規則 (候補 [111,157)、シングル [157,203))。
+    // portrait: 行ピッチ 62 でも同じ規則 (候補 [94,156)、シングル [156,218))。
     scene.applyLayout(420, 740)
-    expect(rangeOf('つづきから')).toEqual([111, 157])
-    expect(rangeOf('シングル')).toEqual([157, 203])
+    expect(rangeOf('つづきから')).toEqual([94, 156])
+    expect(rangeOf('シングル')).toEqual([156, 218])
     const portRanges = labels.map(rangeOf)
     for (let i = 1; i < portRanges.length; i++) {
       expect(portRanges[i][0]).toBeGreaterThanOrEqual(portRanges[i - 1][1])

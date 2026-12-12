@@ -509,7 +509,7 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     )
     const optionsCase = body.slice(
       body.indexOf("case 'options':"),
-      body.indexOf("case 'exit':")
+      body.indexOf("case 'continue':")
     )
     expect(optionsCase).toContain("setActiveScene('options')")
     expect(optionsCase).toContain("sceneManager.navigateTo('options')")
