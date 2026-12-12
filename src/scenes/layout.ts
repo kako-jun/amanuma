@@ -547,23 +547,38 @@ export function singleLayout(
 }
 
 /**
+ * タイトルロゴ画像 (title-logo.png、2976×168) の高さ / 幅の比。
+ * 生成スクリプト (tools/make-title-assets.py) の出力寸法から決まる。
+ */
+export const TITLE_LOGO_ASPECT = 168 / 2976
+
+/** タイトルロゴの左上マージン [px] (Issue #112)。 */
+export const TITLE_LOGO_MARGIN_PX = 20
+/** タイトルメニュー (メイン段) の右マージン [px] (Issue #112)。 */
+export const TITLE_MENU_RIGHT_MARGIN_PX = 24
+/** タイトルメニュー (メイン段) の下マージン [px] (Issue #112)。 */
+export const TITLE_MENU_BOTTOM_MARGIN_PX = 28
+
+/**
  * タイトル画面のレイアウト一式 (Issue #85 追加スコープ、Issue #99 で
- * 全面表示＋オーバーレイ単一機構へ移行)。
+ * 全面表示＋オーバーレイ単一機構へ移行、Issue #112 で再構成)。
  *
  * 座標は TitleScene ローカル座標 (中心 = 画面中心) で返す。
- * 受け取った実際のビュー寸法 (viewW / viewH) から構図を決め
- * (縦長 = portrait、`layoutModeForWindow` と同じ規則)、各配置は
- * ビュー寸法へのアンカー式で表す。標準寸法 (landscape 800×650 /
- * portrait 420×740) では #85 までの固定値と数値的に一致する:
- * - ロゴ組は上端アンカー: jpLabel は上端から (portrait 52 /
- *   landscape 73) px、logo は jpLabel の 60px 下、waterline は
- *   logo の 46px 下。
- * - ヒーロービーカーは中心アンカー: 中心オフセット (portrait -30 /
- *   landscape 30) と表示高さ (portrait 320 / landscape 292) は
- *   構図ごとの定数。
- * - メニューはヒーロー下端アンカー: 先頭項目はヒーロー下端から
- *   (portrait 50 / landscape 10) px 下、行間は構図ごとの定数
- *   (portrait 46 / landscape 42)。
+ * 受け取った実際のビュー寸法 (viewW / viewH) から構図を決める
+ * (縦長 = portrait、`layoutModeForWindow` と同じ規則)。
+ *
+ * Issue #112 の構図 (承認済み合成図):
+ * - ロゴは LED ドットマトリクス画像 1 点を左上に浮かせる
+ *   (左上隅から {@link TITLE_LOGO_MARGIN_PX} のマージン)。
+ *   中央のヒーロービーカーとテキストロゴ組は廃止した (Issue #113)。
+ * - メイン段メニューは画像行を右下に積み、右端で揃える
+ *   (右マージン {@link TITLE_MENU_RIGHT_MARGIN_PX}、最終行の下端は
+ *   下マージン {@link TITLE_MENU_BOTTOM_MARGIN_PX})。常設行は
+ *   シングル / 対戦 / 設定の 3 行で、「つづきから」は先頭行の
+ *   1 行上に同じピッチで現れる (常設行は動かない、Issue #133)。
+ * - 選択段 (モード / 難易度 / はじめる / もどる) は従来通りの
+ *   素テキスト行で、配置も従来値 (setupStartY / setupLineHeight)
+ *   を据え置く。
  * 全面写真の cover 計算はこの viewW / viewH を使うため、
  * どのビュー寸法でも写真がビュー全体を覆う。
  */
@@ -571,53 +586,59 @@ export interface TitleLayout {
   mode: LayoutMode
   viewW: number
   viewH: number
-  /** 小さな「アマヌマ」ラベルの y。 */
-  jpLabelY: number
-  /** `amanuma` ワードマークの y。 */
+  /** ロゴ画像の左上 x (左端アンカー)。 */
+  logoX: number
+  /** ロゴ画像の左上 y (上端アンカー)。 */
   logoY: number
-  /** ロゴ下の水面ラインの y。 */
-  waterlineY: number
-  /** 水面ラインの半幅 [px]。 */
-  waterlineHalfW: number
-  /** ヒーロービーカー (写真) の表示高さ [px]。 */
-  heroHeight: number
-  /** ヒーロービーカーの中心 y。 */
-  heroCenterY: number
-  /** メニュー先頭項目の中心 y。 */
+  /** ロゴ画像の表示幅 [px]。 */
+  logoWidth: number
+  /** ロゴ画像の表示高さ [px] (= logoWidth × TITLE_LOGO_ASPECT)。 */
+  logoHeight: number
+  /** メイン段メニュー行の右端 x (右寄せアンカー)。 */
+  menuRightX: number
+  /** メイン段メニュー先頭項目 (シングル) の中心 y。 */
   menuStartY: number
-  /** メニュー行間 (= タップ判定の行高) [px]。 */
+  /** メイン段メニュー行間 (= タップ判定の行高) [px]。 */
   menuLineHeight: number
-  /** 環境泡が昇る範囲の上端 (ヒーローの水域に合わせる)。 */
-  bubbleTopY: number
-  /** 環境泡が昇る範囲の下端。 */
-  bubbleBottomY: number
+  /** メイン段メニュー画像の表示高さ [px] (幅は画像比で決まる)。 */
+  menuImageHeight: number
+  /** メイン段メニューのタップ判定幅 [px] (右端から左へ)。 */
+  menuHitWidth: number
+  /** 選択段の先頭項目の中心 y (従来値の据え置き)。 */
+  setupStartY: number
+  /** 選択段の行間 (= タップ判定の行高) [px] (従来値の据え置き)。 */
+  setupLineHeight: number
 }
 
-/** タイトル画面のレイアウトを計算する (純粋関数、Issue #99)。 */
+/** タイトル画面のレイアウトを計算する (純粋関数、Issue #99 / #112)。 */
 export function titleLayout(viewW: number, viewH: number): TitleLayout {
   const mode = layoutModeForWindow(viewW, viewH)
   const portrait = mode === 'portrait'
-  const heroHeight = portrait ? 320 : 292
-  const heroCenterY = portrait ? -30 : 30
-  // ロゴ組は上端アンカー (中心原点なので -viewH / 2 が上端)。
-  const jpLabelY = -viewH / 2 + (portrait ? 52 : 73)
-  const logoY = jpLabelY + 60
+  const menuLineHeight = portrait ? 62 : 60
+  const logoWidth = Math.min(
+    portrait ? viewW - TITLE_LOGO_MARGIN_PX * 2 : 600,
+    viewW - TITLE_LOGO_MARGIN_PX * 2
+  )
+  // メイン段は下端アンカー: 最終行 (設定) の中心を先に決め、
+  // 先頭行 (シングル) は 2 行分上になる。
+  const lastRowCenterY =
+    viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX - menuLineHeight / 2
   return {
     mode,
     viewW,
     viewH,
-    jpLabelY,
-    logoY,
-    waterlineY: logoY + 46,
-    waterlineHalfW: 168,
-    heroHeight,
-    heroCenterY,
-    // メニュー先頭はヒーロー下端アンカー。
-    menuStartY: heroCenterY + heroHeight / 2 + (portrait ? 50 : 10),
-    menuLineHeight: portrait ? 46 : 42,
-    // 泡の範囲はヒーローの水域から導出する (TitleScene の従来式と同じ)。
-    bubbleTopY: heroCenterY - heroHeight / 2 + 52,
-    bubbleBottomY: heroCenterY + heroHeight / 2 - 14,
+    logoX: -viewW / 2 + TITLE_LOGO_MARGIN_PX,
+    logoY: -viewH / 2 + TITLE_LOGO_MARGIN_PX,
+    logoWidth,
+    logoHeight: logoWidth * TITLE_LOGO_ASPECT,
+    menuRightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
+    menuStartY: lastRowCenterY - 2 * menuLineHeight,
+    menuLineHeight,
+    menuImageHeight: portrait ? 84 : 88,
+    menuHitWidth: 320,
+    // 選択段は従来の構図のまま (Issue #108 の 4 行、中央寄せテキスト)。
+    setupStartY: portrait ? 180 : 186,
+    setupLineHeight: portrait ? 46 : 42,
   }
 }
 

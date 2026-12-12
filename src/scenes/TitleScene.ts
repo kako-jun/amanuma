@@ -1,27 +1,39 @@
 /**
- * タイトル画面 (Issue #21 / v2 ビジュアルで全面再構成)。
+ * タイトル画面 (Issue #21、Issue #112 / #113 で再構成)。
  *
- * v2 の方針 (kako 指示): 「すごく凝った、かつシンプル」。
- * - 背景は生成写真プレートを全面 (full-bleed) に敷く。説明文は最小限
- *   (旧版の副題は廃止し、ワードマークに統合した)。
- * - ロゴは二段組: 小さな「アマヌマ」(字間を広く取ったキャップ的扱い) +
- *   大きな `amanuma` ワードマーク。その下端に水面ラインを引き、
- *   右端に泡の輪を 2 つだけ置く (ロゴに統合したモチーフ。装飾の足し算はしない)。
- * - 中央のモチーフはビーカー写真 1 点だけ。周囲は余白。
- * - メニューはボタン枠を持たない素のテキスト。タップ可能であることは
- *   サイズ・字間・行間で伝え、hover 時だけ穏やかなグローと
- *   下線で応答する (フォーカス連動の応答は実装していない)。
- * - 静かな環境モーション: ビーカー内の泡がゆっくり昇り、水面ラインが
- *   微かに明滅する (p5 的な静けさ)。`update(deltaMS)` を main の
- *   Ticker から呼ぶ。
+ * Issue #112 の方針 (承認済み合成図):
+ * - 背景はタイトル専用プレート (title-room.jpg、水彩の実験室と
+ *   雨の窓) を全面 (full-bleed) に敷く。ゲーム盤面・設定画面の
+ *   背景 (env-room.jpg) は変えない。
+ * - ロゴは生成画像 1 点: LED ドットマトリクスの「A-MA-NU-MA」を
+ *   左上に浮かせるオーバーレイ (看板は付けない)。言語によらず同一。
+ *   旧来のテキストロゴ組 (「アマヌマ」キャップ + `amanuma`
+ *   ワードマーク + 水面ラインと泡の輪) は廃止した。
+ * - 中央のヒーロービーカーは廃止した (Issue #113)。盤面側の
+ *   ビーカー演出には触れない。
+ * - メイン段のメニューは生成画像の行 (大きな太字 + 柔らかい
+ *   グロー) を右下に積み、右端で揃える。常設行は シングル /
+ *   対戦 / 設定 の 3 行で、「終了」行は無い (ブラウザでは閉じる
+ *   意味を持たないため Issue #112 で廃止)。
+ * - hover / 選択フィードバック: 画像行は色味を淡いシアンへ
+ *   寄せる tint 変化 + 下線グラフィックで応答する (旧テキスト行の
+ *   グロー + 下線に相当する見え方として選んだ)。キーボードは
+ *   従来通りカーソルを持たず、キーが直接アクションを発火する
+ *   ため、このフィードバックはポインタ hover 専用である。
+ * - 選択段 (モード / 難易度 / はじめる / もどる) は動的な値を
+ *   含むため従来通りの素テキスト行のまま (Issue #108)。
  *
- * キーボード操作: メイン段は 1 / 2 / 3 / Esc / Enter
+ * メニュー画像の言語: `src/lib/language.ts` の言語設定
+ * (`amanuma:lang`、既定 'ja') で ja / en の画像セットを切り替える。
+ * 本変更での言語設定の利用者はこのメイン段メニューだけである。
+ *
+ * キーボード操作: メイン段は 1 / 2 / 3 / C / Enter
  * (1 / 2 / Enter は Issue #108 で即開始ではなく選択段へ進む)。
  * 選択段では 1 = モード循環、2 = 難易度循環、Enter = はじめる、
  * Esc = メイン段へもどる。3 は Issue #85 で追加した「設定」。
  *
  * 「つづきから」(Issue #133): 再開可能なセーブがあるときだけ、
- * メイン段の先頭 (「シングル」の 1 行上) に同じ素テキスト行として
+ * メイン段の先頭 (「シングル」の 1 行上) に同じ画像行として
  * 現れる。起動時の自動復元は廃止され、再開はこの行の明示的な選択
  * (タップ / C キー) でのみ行う。セーブが無ければ行自体を出さない。
  */
@@ -32,14 +44,17 @@ import {
   Sprite,
   Text,
   TextStyle,
+  Texture,
 } from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_BG, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 import {
-  getBeakerTexture,
-  getEnvTexture,
-  getFeatherTexture,
+  getTitleLogoTexture,
+  getTitleMenuTexture,
+  getTitleRoomTexture,
+  type TitleMenuKind,
 } from '../assets/plates'
+import { getLanguage, type Language } from '../lib/language'
 import type { SoundManager } from '../audio/SoundManager'
 import type { GameDifficulty, GameMode } from '../types/GameState'
 import {
@@ -50,7 +65,7 @@ import {
   type TitleLayout,
 } from './layout'
 
-export type TitleAction = 'single' | 'versus' | 'options' | 'exit' | 'continue'
+export type TitleAction = 'single' | 'versus' | 'options' | 'continue'
 
 /**
  * ラン設定 (Issue #108)。モードと難易度は直交する 2 軸で、
@@ -83,6 +98,29 @@ export const GAME_DIFFICULTY_LABELS: Record<GameDifficulty, string> = {
   hard: 'むずかしい',
 }
 
+/**
+ * メイン段メニュー画像のラベル (Issue #112)。表示そのものは
+ * 言語別 PNG が担い、このラベルは項目の同定 (テスト・観測用) と
+ * テクスチャ欠落時のフォールバック表示に使う。
+ */
+export const TITLE_MENU_LABELS: Record<
+  Language,
+  Record<TitleMenuKind, string>
+> = {
+  ja: {
+    continue: 'つづきから',
+    single: 'シングル',
+    versus: '対戦',
+    options: '設定',
+  },
+  en: {
+    continue: 'CONTINUE',
+    single: 'SINGLE',
+    versus: 'VERSUS',
+    options: 'SETTINGS',
+  },
+}
+
 const GAME_MODE_ORDER: readonly GameMode[] = ['timeAttack', 'scoreAttack']
 const GAME_DIFFICULTY_ORDER: readonly GameDifficulty[] = [
   'easy',
@@ -93,26 +131,22 @@ const GAME_DIFFICULTY_ORDER: readonly GameDifficulty[] = [
 interface MenuEntry {
   action: TitleAction
   label: string
-  text: Text
+  /** 行のルート (配置・タップ判定・表示切替はこのノードが担う)。 */
+  node: Container
+  /** 選択段のテキスト行 (メイン段の画像行では null)。 */
+  text: Text | null
+  /** メイン段の画像行 (選択段では null)。 */
+  sprite: Sprite | null
   hitArea: Rectangle
   centerY: number
   hovered: boolean
+  /** 下線の幅計算に使う表示幅 [px] (画像行は表示幅、テキスト行は未使用)。 */
+  displayWidth: number
   /** 選択段の行の役割 (Issue #108)。メイン段の行では undefined。 */
   setupRole?: 'mode' | 'difficulty' | 'start' | 'back'
   /** タップ時の個別ハンドラ (選択段の行用)。あれば action より優先。 */
   onTap?: () => void
 }
-
-interface AmbientBubble {
-  g: Graphics
-  baseX: number
-  y: number
-  radius: number
-  speed: number
-  phase: number
-}
-
-const BUBBLE_COUNT = 10
 
 const menuBaseStyle = new TextStyle({
   fontFamily: 'Inter, system-ui, sans-serif',
@@ -138,6 +172,11 @@ const menuHoverStyle = new TextStyle({
   },
 })
 
+/** 画像行の通常時 tint (等倍 = 画像そのまま)。 */
+const MENU_TINT_NORMAL = 0xffffff
+/** 画像行の hover 時 tint: 淡いシアンへ寄せる (ヘッダコメント参照)。 */
+const MENU_TINT_HOVER = 0x9fe6ff
+
 export class TitleScene extends Container {
   private readonly entries: MenuEntry[] = []
   /** モード/難易度選択段の行 (Issue #108)。メイン段と表示を切り替える。 */
@@ -146,6 +185,8 @@ export class TitleScene extends Container {
   private readonly onStartGame: TitleStartHandler | null
   private readonly onContinue: TitleContinueHandler | null
   private readonly soundManager: SoundManager | null
+  /** メニュー画像の言語 (構築時に言語設定から決める、Issue #112)。 */
+  private readonly language: Language = getLanguage()
   /**
    * 「つづきから」行 (Issue #133)。メイン段・選択段とは独立に持ち、
    * 再開可能なセーブがあるときだけメイン段に表示する。
@@ -154,28 +195,21 @@ export class TitleScene extends Container {
   private continueEntry: MenuEntry | null = null
   private continueAvailable = false
   /**
-   * 現在の段 (Issue #108): 'main' = シングル/対戦/設定/終了、
+   * 現在の段 (Issue #108): 'main' = シングル/対戦/設定、
    * 'setup' = モード/難易度選択。シングル/対戦を選ぶと即開始せず
-   * 選択段へ進み、「はじめる」で初めて開始する (タイトル画面の
-   * 項目数を 4 行のまま保ち、レイアウト寸法を変えないための判断)。
+   * 選択段へ進み、「はじめる」で初めて開始する。
    */
   private stage: 'main' | 'setup' = 'main'
   /** 選択段で開始待ちの種別 (シングル / 対戦)。 */
   private pendingKind: 'single' | 'versus' = 'single'
   /** 現在のラン設定 (Issue #108)。既定は タイムアタック / やさしい (Issue #148)。 */
   private selection: RunSelection = { mode: 'timeAttack', difficulty: 'easy' }
-  private readonly waterline: Graphics | null
-  private readonly bubbles: AmbientBubble[] = []
   private readonly underline: Graphics
   /** 現在適用中のレイアウト (配置は layout.ts の純粋関数で決まる)。 */
   private layout: TitleLayout = titleLayout(VIEW_W, VIEW_H)
-  private envSprite: Sprite | null = null
+  private bgSprite: Sprite | null = null
   private grade: Graphics | null = null
-  private hero: Sprite | null = null
-  private heroMask: Sprite | null = null
-  private readonly jpLabel: Text
-  private readonly logo: Text
-  private elapsedMs = 0
+  private logoSprite: Sprite | null = null
 
   constructor(
     onSelect: (action: TitleAction) => void,
@@ -190,124 +224,47 @@ export class TitleScene extends Container {
     this.soundManager = soundManager
     const layout = this.layout
 
-    // --- 全面写真 (full-bleed) ---
-    const envTex = getEnvTexture()
-    if (envTex) {
-      const env = new Sprite(envTex)
-      env.anchor.set(0.5)
-      env.x = 0
-      env.y = 0
-      this.addChild(env)
-      this.envSprite = env
+    // --- 全面写真 (full-bleed): タイトル専用プレート (Issue #112) ---
+    const bgTex = getTitleRoomTexture()
+    if (bgTex) {
+      const bg = new Sprite(bgTex)
+      bg.anchor.set(0.5)
+      bg.x = 0
+      bg.y = 0
+      this.addChild(bg)
+      this.bgSprite = bg
       // 文字の可読性のための薄い紺のグレード (全面 1 枚、図形の組み合わせではない)。
       this.grade = new Graphics()
       this.addChild(this.grade)
     }
 
-    // --- ヒーロービーカー (モチーフはこれ 1 点) ---
-    // 写真の矩形の縁が全面写真の上に浮かないよう、フェザーマスクで溶かす。
-    const beakerTex = getBeakerTexture()
-    if (beakerTex) {
-      const hero = new Sprite(beakerTex)
-      hero.anchor.set(0.5)
-      hero.x = 0
-      this.hero = hero
-      const featherTex = getFeatherTexture()
-      if (featherTex) {
-        const mask = new Sprite(featherTex)
-        mask.anchor.set(0.5)
-        mask.x = 0
-        this.heroMask = mask
-        this.addChild(mask)
-        hero.mask = mask
-      }
-      this.addChild(hero)
+    // --- ロゴ: LED ドットマトリクス画像 1 点を左上に浮かせる (Issue #112) ---
+    const logoTex = getTitleLogoTexture()
+    if (logoTex) {
+      const logo = new Sprite(logoTex)
+      logo.anchor.set(0, 0)
+      this.logoSprite = logo
+      this.addChild(logo)
     }
 
-    // --- ロゴ組 ---
-    const jpLabel = new Text({
-      text: 'アマヌマ',
-      style: {
-        fontFamily: 'Inter, system-ui, sans-serif',
-        fontSize: 15,
-        fontWeight: '600',
-        fill: UI_TEXT_PRIMARY,
-        align: 'center',
-        letterSpacing: 14,
-      },
-    })
-    jpLabel.anchor.set(0.5)
-    jpLabel.alpha = 0.78
-    jpLabel.x = 7 // letterSpacing の右余りを相殺して光学中央へ
-    this.jpLabel = jpLabel
-    this.addChild(jpLabel)
-
-    const logo = new Text({
-      text: 'amanuma',
-      style: {
-        fontFamily: 'Inter, system-ui, sans-serif',
-        fontSize: 60,
-        fontWeight: '700',
-        fill: UI_TEXT_PRIMARY,
-        align: 'center',
-        letterSpacing: 8,
-      },
-    })
-    logo.anchor.set(0.5)
-    logo.x = 4
-    this.logo = logo
-    this.addChild(logo)
-
-    // 水面ライン + 泡の輪 (ロゴに統合したモチーフ)。
-    // ラインは update() で微かに明滅させるため Graphics を保持する。
-    this.waterline = new Graphics()
-    this.drawWaterline(0.55)
-    this.addChild(this.waterline)
-
-    // --- 環境泡 (ビーカーの中を静かに昇る) ---
-    for (let i = 0; i < BUBBLE_COUNT; i++) {
-      const g = new Graphics()
-      const radius = 1.6 + ((i * 7919) % 10) / 4 // 決定的な疑似乱数で 1.6..4.1
-      g.circle(0, 0, radius).stroke({
-        color: 0xffffff,
-        alpha: 0.5,
-        width: 1,
-      })
-      const bubble: AmbientBubble = {
-        g,
-        baseX: ((i * 104729) % 120) - 60,
-        y:
-          layout.bubbleTopY +
-          (((i * 31) % 100) / 100) * (layout.bubbleBottomY - layout.bubbleTopY),
-        radius,
-        speed: 4 + ((i * 13) % 7), // 4..10 px/s
-        phase: i * 1.93,
-      }
-      g.x = bubble.baseX
-      g.y = bubble.y
-      this.bubbles.push(bubble)
-      this.addChild(g)
-    }
-
-    // --- メニュー (テキストのみ、ボタン枠なし) ---
+    // --- メニュー行の hover 下線 ---
     this.underline = new Graphics()
     this.underline.alpha = 0
     this.addChild(this.underline)
 
-    const defs: { action: TitleAction; label: string }[] = [
-      { action: 'single', label: 'シングル' },
-      { action: 'versus', label: '対戦' },
-      { action: 'options', label: '設定' },
-      { action: 'exit', label: '終了' },
+    // --- メイン段メニュー (画像行、右下に右寄せで積む、Issue #112) ---
+    const defs: { action: TitleMenuKind & TitleAction }[] = [
+      { action: 'single' },
+      { action: 'versus' },
+      { action: 'options' },
     ]
     for (let i = 0; i < defs.length; i++) {
       const cy = layout.menuStartY + i * layout.menuLineHeight
-      this.addMenuItem(defs[i].action, defs[i].label, cy)
+      this.addMenuImageItem(defs[i].action, cy)
     }
 
     // --- 選択段 (Issue #108): モード / 難易度 / はじめる / もどる ---
-    // メイン段と同じ 4 行の寸法に収め、素のテキスト + タップで循環する
-    // 形式にする (ボタン枠は付けない、DESIGN.md のタイトル規則)。
+    // 動的な値を含むため従来通りの素テキスト行 (ボタン枠は付けない)。
     // モード行・難易度行はタップするたびに次の値へ循環する。
     const setupDefs: {
       role: NonNullable<MenuEntry['setupRole']>
@@ -328,32 +285,26 @@ export class TitleScene extends Container {
       { role: 'back', label: 'もどる', onTap: () => this.showMain() },
     ]
     for (let i = 0; i < setupDefs.length; i++) {
-      const cy = layout.menuStartY + i * layout.menuLineHeight
-      const entry = this.addMenuItem(
-        'single',
-        setupDefs[i].label,
-        cy,
-        this.setupEntries,
-        360
-      )
+      const cy = layout.setupStartY + i * layout.setupLineHeight
+      const entry = this.addSetupItem(setupDefs[i].label, cy)
       entry.setupRole = setupDefs[i].role
       entry.onTap = setupDefs[i].onTap
-      entry.text.visible = false
+      entry.node.visible = false
     }
     this.refreshSetupLabels()
 
     // --- 「つづきから」行 (Issue #133) ---
-    // メイン段と同じ素テキスト行の寸法・ mechanics (hover グロー + 行全体の
-    // タップ判定) をそのまま使う。配置はメイン段の先頭行の 1 行上
-    // (同じ行ピッチで連続する位置) に置き、メイン段の 4 行の配置は
-    // 変えない。再開可能なセーブが無い間は非表示 (setContinueAvailable)。
+    // メイン段と同じ画像行の寸法・mechanics をそのまま使う。配置は
+    // メイン段の先頭行の 1 行上 (同じ行ピッチで連続する位置) に置き、
+    // メイン段の常設行の配置は変えない。再開可能なセーブが無い間は
+    // 非表示 (setContinueAvailable)。
     {
       const cy = layout.menuStartY - layout.menuLineHeight
       // 専用 action 'continue' で構築する: タップ経路は onTap ではなく
-      // action で明示的に振り分ける (addMenuItem の pointertap 参照) ため、
-      // この行が 'single' (新規開始) へ誤って流れることはない。
-      const entry = this.addMenuItem('continue', 'つづきから', cy, [])
-      entry.text.visible = false
+      // action で明示的に振り分けるため、この行が 'single' (新規開始)
+      // へ誤って流れることはない。
+      const entry = this.addMenuImageItem('continue', cy, [])
+      entry.node.visible = false
       this.continueEntry = entry
     }
 
@@ -370,23 +321,21 @@ export class TitleScene extends Container {
    * モード渡しから寸法渡しへ移行)。
    *
    * 配置の数値は layout.ts の `titleLayout` (純粋関数) が決め、
-   * ここは表示オブジェクトへ反映するだけ。状態は持たない:
-   * 泡は旧範囲に対する相対位置を保って新範囲へ写し直す。
+   * ここは表示オブジェクトへ反映するだけ。状態は持たない。
    */
   applyLayout(viewW: number, viewH: number): void {
-    const prev = this.layout
     const layout = titleLayout(viewW, viewH)
     this.layout = layout
 
-    if (this.envSprite) {
-      const tex = this.envSprite.texture
+    if (this.bgSprite) {
+      const tex = this.bgSprite.texture
       const scale = coverScaleForView(
         layout.viewW,
         layout.viewH,
         tex.width,
         tex.height
       )
-      this.envSprite.scale.set(scale)
+      this.bgSprite.scale.set(scale)
     }
     if (this.grade) {
       this.grade.clear()
@@ -394,50 +343,51 @@ export class TitleScene extends Container {
         .rect(-layout.viewW / 2, -layout.viewH / 2, layout.viewW, layout.viewH)
         .fill({ color: UI_BG, alpha: 0.28 })
     }
-    if (this.hero) {
-      const scale = layout.heroHeight / this.hero.texture.height
-      this.hero.scale.set(scale)
-      this.hero.y = layout.heroCenterY
-      if (this.heroMask) {
-        this.heroMask.y = layout.heroCenterY
-        this.heroMask.width = this.hero.texture.width * scale * 1.08
-        this.heroMask.height = layout.heroHeight * 1.05
-      }
-    }
-    this.jpLabel.y = layout.jpLabelY
-    this.logo.y = layout.logoY
-    this.drawWaterline(0.55)
-
-    const prevSpan = prev.bubbleBottomY - prev.bubbleTopY
-    for (const b of this.bubbles) {
-      const p = prevSpan > 0 ? (b.y - prev.bubbleTopY) / prevSpan : 0
-      b.y = layout.bubbleTopY + p * (layout.bubbleBottomY - layout.bubbleTopY)
-      b.g.y = b.y
+    if (this.logoSprite) {
+      const scale = layout.logoWidth / this.logoSprite.texture.width
+      this.logoSprite.scale.set(scale)
+      this.logoSprite.x = layout.logoX
+      this.logoSprite.y = layout.logoY
     }
 
     for (let i = 0; i < this.entries.length; i++) {
       const entry = this.entries[i]
       entry.centerY = layout.menuStartY + i * layout.menuLineHeight
-      entry.text.y = entry.centerY
-      entry.hitArea.y = -layout.menuLineHeight / 2
-      entry.hitArea.height = layout.menuLineHeight
+      this.placeMenuImageEntry(entry, layout)
     }
-    // 選択段の行もメイン段と同じ行配置に追随する (Issue #108)。
+    // 選択段の行は従来の配置 (中央寄せ・setupStartY 起点) に追随する。
     for (let i = 0; i < this.setupEntries.length; i++) {
       const entry = this.setupEntries[i]
-      entry.centerY = layout.menuStartY + i * layout.menuLineHeight
-      entry.text.y = entry.centerY
-      entry.hitArea.y = -layout.menuLineHeight / 2
-      entry.hitArea.height = layout.menuLineHeight
+      entry.centerY = layout.setupStartY + i * layout.setupLineHeight
+      entry.node.x = 0
+      entry.node.y = entry.centerY
+      entry.hitArea.y = -layout.setupLineHeight / 2
+      entry.hitArea.height = layout.setupLineHeight
     }
     // 「つづきから」行も同じ行ピッチでメイン段先頭の 1 行上に追随する
     // (Issue #133)。
     if (this.continueEntry) {
       const entry = this.continueEntry
       entry.centerY = layout.menuStartY - layout.menuLineHeight
-      entry.text.y = entry.centerY
-      entry.hitArea.y = -layout.menuLineHeight / 2
-      entry.hitArea.height = layout.menuLineHeight
+      this.placeMenuImageEntry(entry, layout)
+    }
+  }
+
+  /** 画像行 1 件をレイアウトへ反映する (右寄せ・右端アンカー)。 */
+  private placeMenuImageEntry(entry: MenuEntry, layout: TitleLayout): void {
+    entry.node.x = layout.menuRightX
+    entry.node.y = entry.centerY
+    entry.hitArea.x = -layout.menuHitWidth
+    entry.hitArea.y = -layout.menuLineHeight / 2
+    entry.hitArea.width = layout.menuHitWidth
+    entry.hitArea.height = layout.menuLineHeight
+    if (entry.sprite) {
+      const tex = entry.sprite.texture
+      if (tex && tex.width > 0 && tex.height > 0) {
+        const scale = layout.menuImageHeight / tex.height
+        entry.sprite.scale.set(scale)
+        entry.displayWidth = tex.width * scale
+      }
     }
   }
 
@@ -472,12 +422,12 @@ export class TitleScene extends Container {
 
   private applyStageVisibility(): void {
     const setup = this.stage === 'setup'
-    for (const e of this.entries) e.text.visible = !setup
-    for (const e of this.setupEntries) e.text.visible = setup
+    for (const e of this.entries) e.node.visible = !setup
+    for (const e of this.setupEntries) e.node.visible = setup
     // 「つづきから」はメイン段でのみ、かつ再開可能なセーブがあるとき
     // だけ出す (Issue #133)。
     if (this.continueEntry) {
-      this.continueEntry.text.visible = !setup && this.continueAvailable
+      this.continueEntry.node.visible = !setup && this.continueAvailable
     }
   }
 
@@ -500,8 +450,9 @@ export class TitleScene extends Container {
   /**
    * 「つづきから」の発火 (Issue #133)。行が有効なときだけ通知する。
    * 再開先の state は保持側 (main) が onContinue の中で解決する。
-   * 音は呼び出し側 (タップ経路は addMenuItem、キー経路は attachInputs)
-   * が既存行と同じく ui-select を鳴らすため、ここでは鳴らさない。
+   * 音は呼び出し側 (タップ経路は addMenuImageItem、キー経路は
+   * attachInputs) が既存行と同じく ui-select を鳴らすため、
+   * ここでは鳴らさない。
    */
   private fireContinue(): void {
     if (!this.continueAvailable) return
@@ -531,6 +482,7 @@ export class TitleScene extends Container {
   /** 選択段の動的ラベル (モード / 難易度の現在値) を反映する。 */
   private refreshSetupLabels(): void {
     for (const e of this.setupEntries) {
+      if (!e.text) continue
       if (e.setupRole === 'mode') {
         e.label = `モード：${GAME_MODE_LABELS[this.selection.mode]}`
         e.text.text = e.label
@@ -559,30 +511,13 @@ export class TitleScene extends Container {
   }
 
   /**
-   * 静かな環境モーション (main の Ticker から毎フレーム)。
-   * 泡の上昇 + ゆらぎ、水面ラインの明滅、hover 下線の追随。
+   * hover 下線の追随 (main の Ticker から毎フレーム)。
+   * 旧来の環境モーション (泡・水面ライン) はヒーロービーカーと
+   * テキストロゴの廃止に伴い無くなり、残るのはこの下線だけである。
    */
   update(deltaMS: number): void {
     if (!Number.isFinite(deltaMS) || deltaMS <= 0) return
     const dt = Math.min(deltaMS, 50) / 1000
-    this.elapsedMs += deltaMS
-    const t = this.elapsedMs / 1000
-
-    const { bubbleTopY, bubbleBottomY } = this.layout
-    for (const b of this.bubbles) {
-      b.y -= b.speed * dt
-      if (b.y < bubbleTopY) b.y = bubbleBottomY
-      b.g.y = b.y
-      b.g.x = b.baseX + Math.sin(t * 0.7 + b.phase) * 4
-      // 水面近くで薄れ、底で現れる (継ぎ目を消す)。
-      const span = bubbleBottomY - bubbleTopY
-      const p = (b.y - bubbleTopY) / span // 0 = 上端, 1 = 下端
-      b.g.alpha = Math.min(1, Math.min(p, 1 - p) * 6 + 0.15) * 0.8
-    }
-
-    if (this.waterline) {
-      this.waterline.alpha = 0.75 + Math.sin(t * 0.8) * 0.25
-    }
 
     // hover 中の項目に下線を追随させる (フェード)。
     const hovered =
@@ -593,12 +528,22 @@ export class TitleScene extends Container {
     this.underline.alpha +=
       (target - this.underline.alpha) * Math.min(1, dt * 10)
     if (hovered) {
-      const w = hovered.text.width
       this.underline.clear()
-      this.underline
-        .moveTo(-w / 2, hovered.centerY + 17)
-        .lineTo(w / 2, hovered.centerY + 17)
-        .stroke({ color: UI_SECONDARY, alpha: 0.9, width: 1 })
+      if (hovered.sprite) {
+        // 画像行: 右端揃えのまま、グリフ幅ぶんだけ下線を引く。
+        const right = hovered.node.x
+        const y = hovered.centerY + this.layout.menuImageHeight * 0.34
+        this.underline
+          .moveTo(right - hovered.displayWidth, y)
+          .lineTo(right, y)
+          .stroke({ color: UI_SECONDARY, alpha: 0.9, width: 1 })
+      } else if (hovered.text) {
+        const w = hovered.text.width
+        this.underline
+          .moveTo(-w / 2, hovered.centerY + 17)
+          .lineTo(w / 2, hovered.centerY + 17)
+          .stroke({ color: UI_SECONDARY, alpha: 0.9, width: 1 })
+      }
     }
   }
 
@@ -651,14 +596,13 @@ export class TitleScene extends Container {
             this.fireContinue()
           }
           break
-        case 'cancel':
-          this.fireSelect('exit')
-          break
         case 'confirm':
           // Enter / Space はデフォルトで「シングル」の選択段へ。
           this.openSetup('single')
           break
         default:
+          // Esc (cancel) は何もしない: 「終了」行は Issue #112 で
+          // 廃止し、ブラウザでは閉じる操作も無いため割り当てを持たない。
           break
       }
     }
@@ -675,94 +619,139 @@ export class TitleScene extends Container {
   // private
   // ----------------------------------------------------------------------
 
-  /** 水面ライン + 右端の泡の輪 2 つ (ロゴのモチーフ)。 */
-  private drawWaterline(alpha: number): void {
-    const g = this.waterline
-    if (!g) return
-    const { waterlineY, waterlineHalfW } = this.layout
-    g.clear()
-    g.moveTo(-waterlineHalfW, waterlineY)
-      .lineTo(waterlineHalfW, waterlineY)
-      .stroke({ color: UI_SECONDARY, alpha, width: 1 })
-    // 泡の輪: ラインの右端から生まれる 2 つの輪。
-    g.circle(waterlineHalfW + 14, waterlineY - 3, 4.5).stroke({
-      color: 0xffffff,
-      alpha: alpha * 0.8,
-      width: 1,
-    })
-    g.circle(waterlineHalfW + 26, waterlineY - 10, 2.4).stroke({
-      color: 0xffffff,
-      alpha: alpha * 0.55,
-      width: 1,
-    })
+  /** タップ経路の共通振り分け (画像行・テキスト行で共用)。 */
+  private handleTap(entry: MenuEntry, target: MenuEntry[]): void {
+    // 「つづきから」は専用 action で最優先に振り分ける (Issue #133)。
+    // onTap の有無に依存しないため、この行が fireSelect('single')
+    // (新規開始) へ流れることは構造的にない。
+    if (entry.action === 'continue') {
+      this.soundManager?.playSfx('ui-select')
+      this.fireContinue()
+      return
+    }
+    if (entry.onTap) {
+      this.soundManager?.playSfx('ui-select')
+      entry.onTap()
+      return
+    }
+    // メイン段の シングル / 対戦 は Issue #108 で選択段へ進むだけ
+    // (開始は「はじめる」)。
+    if (target === this.entries && entry.action === 'single') {
+      this.openSetup('single')
+      return
+    }
+    if (target === this.entries && entry.action === 'versus') {
+      this.openSetup('versus')
+      return
+    }
+    this.fireSelect(entry.action)
   }
 
-  private addMenuItem(
-    action: TitleAction,
-    label: string,
+  /**
+   * メイン段の画像行を 1 件作る (Issue #112)。
+   * テクスチャが無い環境 (jsdom / 読み込み失敗) では空スプライトに
+   * なり見えないが、ノードとタップ判定は成立し続ける。
+   */
+  private addMenuImageItem(
+    kind: TitleMenuKind,
     cy: number,
-    target: MenuEntry[] = this.entries,
-    hitWidth = 220
+    target: MenuEntry[] = this.entries
   ): MenuEntry {
-    const text = new Text({ text: label, style: menuBaseStyle })
-    text.anchor.set(0.5)
-    text.x = 3 // letterSpacing 分の光学補正
-    text.y = cy
-    text.eventMode = 'static'
-    text.cursor = 'pointer'
-    // タップ判定は文字より広く取る (行全体)。
+    const tex = getTitleMenuTexture(this.language, kind)
+    const sprite = new Sprite(tex ?? Texture.EMPTY)
+    sprite.anchor.set(1, 0.5)
+    if (!tex) sprite.visible = false
+
+    const node = new Container()
+    node.y = cy
+    node.addChild(sprite)
+    node.eventMode = 'static'
+    node.cursor = 'pointer'
+    // タップ判定は画像より広く取る (右端から左へ menuHitWidth、
+    // 高さは行ピッチ全体)。
     const hitArea = new Rectangle(
-      -hitWidth / 2,
+      -this.layout.menuHitWidth,
       -this.layout.menuLineHeight / 2,
-      hitWidth,
+      this.layout.menuHitWidth,
       this.layout.menuLineHeight
     )
-    text.hitArea = hitArea
+    node.hitArea = hitArea
 
     const entry: MenuEntry = {
-      action,
-      label,
-      text,
+      action: kind,
+      label: TITLE_MENU_LABELS[this.language][kind],
+      node,
+      text: null,
+      sprite,
       hitArea,
       centerY: cy,
       hovered: false,
+      displayWidth: 0,
     }
     target.push(entry)
-    this.addChild(text)
+    this.addChild(node)
 
-    text.on('pointerover', () => {
+    node.on('pointerover', () => {
+      entry.hovered = true
+      // hover フィードバック (画像行): tint を淡いシアンへ寄せる。
+      // 下線は update() が hovered を見て追随させる。
+      sprite.tint = MENU_TINT_HOVER
+    })
+    node.on('pointerout', () => {
+      entry.hovered = false
+      sprite.tint = MENU_TINT_NORMAL
+    })
+    node.on('pointertap', () => {
+      this.handleTap(entry, target)
+    })
+    return entry
+  }
+
+  /** 選択段のテキスト行を 1 件作る (Issue #108、従来通りの素テキスト)。 */
+  private addSetupItem(label: string, cy: number): MenuEntry {
+    const text = new Text({ text: label, style: menuBaseStyle })
+    text.anchor.set(0.5)
+    text.x = 3 // letterSpacing 分の光学補正
+    text.y = 0
+
+    const node = new Container()
+    node.y = cy
+    node.addChild(text)
+    node.eventMode = 'static'
+    node.cursor = 'pointer'
+    // タップ判定は文字より広く取る (行全体、幅 360 は従来値)。
+    const hitArea = new Rectangle(
+      -180,
+      -this.layout.setupLineHeight / 2,
+      360,
+      this.layout.setupLineHeight
+    )
+    node.hitArea = hitArea
+
+    const entry: MenuEntry = {
+      action: 'single',
+      label,
+      node,
+      text,
+      sprite: null,
+      hitArea,
+      centerY: cy,
+      hovered: false,
+      displayWidth: 0,
+    }
+    this.setupEntries.push(entry)
+    this.addChild(node)
+
+    node.on('pointerover', () => {
       entry.hovered = true
       text.style = menuHoverStyle
     })
-    text.on('pointerout', () => {
+    node.on('pointerout', () => {
       entry.hovered = false
       text.style = menuBaseStyle
     })
-    text.on('pointertap', () => {
-      // 「つづきから」は専用 action で最優先に振り分ける (Issue #133)。
-      // onTap の有無に依存しないため、この行が fireSelect('single')
-      // (新規開始) へ流れることは構造的にない。
-      if (entry.action === 'continue') {
-        this.soundManager?.playSfx('ui-select')
-        this.fireContinue()
-        return
-      }
-      // メイン段の行は従来通り onSelect へ。ただし シングル / 対戦 は
-      // Issue #108 で選択段へ進むだけ (開始は「はじめる」)。
-      if (entry.onTap) {
-        this.soundManager?.playSfx('ui-select')
-        entry.onTap()
-        return
-      }
-      if (target === this.entries && entry.action === 'single') {
-        this.openSetup('single')
-        return
-      }
-      if (target === this.entries && entry.action === 'versus') {
-        this.openSetup('versus')
-        return
-      }
-      this.fireSelect(entry.action)
+    node.on('pointertap', () => {
+      this.handleTap(entry, this.setupEntries)
     })
     return entry
   }

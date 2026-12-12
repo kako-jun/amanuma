@@ -12,6 +12,11 @@
  *   {@link BEAKER_INNER} に実測値で持つ。
  * - `caustics.jpg`: コースティクス (水底の光の網目) のタイリングテクスチャ。
  *   プレートの上に薄く add 合成してゆっくり流す。
+ * - `title-room.jpg`: タイトル画面専用の背景プレート (Issue #112、
+ *   水彩の実験室と雨の窓)。使うのはタイトル画面だけで、ゲーム盤面と
+ *   設定画面の背景は `env-room.jpg` のまま変えない。あわせてタイトル
+ *   専用のロゴ / メニュー画像 (title-logo.png / title-menu-*.png、
+ *   生成は tools/make-title-assets.py) もここで読み込む。
  *
  * 読み込みは `main.ts` の bootstrap で {@link loadPlates} を await する。
  * テスト (jsdom) や読み込み失敗時はテクスチャが null のままで、
@@ -21,6 +26,17 @@ import { Assets, Texture } from 'pixi.js'
 import beakerUrl from './beaker.jpg'
 import causticsUrl from './caustics.jpg'
 import envUrl from './env-room.jpg'
+import titleRoomUrl from './title-room.jpg'
+import titleLogoUrl from './title-logo.png'
+import titleMenuJaContinueUrl from './title-menu-ja-continue.png'
+import titleMenuJaSingleUrl from './title-menu-ja-single.png'
+import titleMenuJaVersusUrl from './title-menu-ja-versus.png'
+import titleMenuJaOptionsUrl from './title-menu-ja-options.png'
+import titleMenuEnContinueUrl from './title-menu-en-continue.png'
+import titleMenuEnSingleUrl from './title-menu-en-single.png'
+import titleMenuEnVersusUrl from './title-menu-en-versus.png'
+import titleMenuEnOptionsUrl from './title-menu-en-options.png'
+import type { Language } from '../lib/language'
 
 /**
  * ビーカー写真 (504×1064) の中で「水の内側」が占める矩形 (0..1 の比率)。
@@ -225,8 +241,35 @@ export function baseGlassAlpha(u: number, v: number): number {
   return baseGlassFactor(v) * BASE_GLASS_MAX_ALPHA * baseGlassEdgeFactor(u, v)
 }
 
+/** タイトル画面メイン段のメニュー項目 (Issue #112)。 */
+export type TitleMenuKind = 'continue' | 'single' | 'versus' | 'options'
+
+const TITLE_MENU_URLS: Record<Language, Record<TitleMenuKind, string>> = {
+  ja: {
+    continue: titleMenuJaContinueUrl,
+    single: titleMenuJaSingleUrl,
+    versus: titleMenuJaVersusUrl,
+    options: titleMenuJaOptionsUrl,
+  },
+  en: {
+    continue: titleMenuEnContinueUrl,
+    single: titleMenuEnSingleUrl,
+    versus: titleMenuEnVersusUrl,
+    options: titleMenuEnOptionsUrl,
+  },
+}
+
 let beakerTexture: Texture | null = null
 let envTexture: Texture | null = null
+let titleRoomTexture: Texture | null = null
+let titleLogoTexture: Texture | null = null
+const titleMenuTextures: Record<
+  Language,
+  Record<TitleMenuKind, Texture | null>
+> = {
+  ja: { continue: null, single: null, versus: null, options: null },
+  en: { continue: null, single: null, versus: null, options: null },
+}
 let causticsTexture: Texture | null = null
 let featherTexture: Texture | null = null
 let refractedEnvTexture: Texture | null = null
@@ -470,6 +513,19 @@ export async function loadPlates(): Promise<void> {
   beakerTexture = beaker
   envTexture = env
   causticsTexture = caustics
+  // タイトル画面専用アセット (Issue #112): 背景プレート title-room.jpg
+  // (タイトル画面だけが使い、ゲーム盤面・設定画面の背景は従来通り
+  // env-room.jpg)、LED ドットロゴ、言語別メニュー画像。
+  // こちらもアセット単位で独立に読み、失敗した点だけ null に落とす。
+  titleRoomTexture = await loadOrNull(titleRoomUrl)
+  titleLogoTexture = await loadOrNull(titleLogoUrl)
+  for (const lang of ['ja', 'en'] as const) {
+    for (const kind of ['continue', 'single', 'versus', 'options'] as const) {
+      titleMenuTextures[lang][kind] = await loadOrNull(
+        TITLE_MENU_URLS[lang][kind]
+      )
+    }
+  }
   if (causticsTexture) {
     // コースティクスは TilingSprite で流すため繰り返しを許可する。
     causticsTexture.source.wrapMode = 'repeat'
@@ -488,6 +544,27 @@ export function getBeakerTexture(): Texture | null {
 
 export function getEnvTexture(): Texture | null {
   return envTexture
+}
+
+/** タイトル画面専用の背景プレート (Issue #112)。未読み込み時は null。 */
+export function getTitleRoomTexture(): Texture | null {
+  return titleRoomTexture
+}
+
+/** タイトル画面の LED ドットロゴ (Issue #112)。未読み込み時は null。 */
+export function getTitleLogoTexture(): Texture | null {
+  return titleLogoTexture
+}
+
+/**
+ * タイトル画面メイン段のメニュー画像 (Issue #112)。
+ * 言語 × 項目で 1 点。未読み込み時は null。
+ */
+export function getTitleMenuTexture(
+  lang: Language,
+  kind: TitleMenuKind
+): Texture | null {
+  return titleMenuTextures[lang][kind]
 }
 
 export function getCausticsTexture(): Texture | null {

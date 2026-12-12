@@ -155,8 +155,9 @@ async function bootstrap(): Promise<void> {
 
   // 写実プレート (v2) をシーン生成前に読み込む。
   // 環境写真はステージ最背面に全面 (cover) で敷き、全シーン共通の
-  // 「場所」にする (真っ黒な虚空に浮かせない)。タイトル画面は
-  // TitleScene 側でも同じ写真を全面に持つ。
+  // 「場所」にする (真っ黒な虚空に浮かせない)。タイトル画面だけは
+  // 専用プレート (title-room.jpg) を TitleScene 側で全面に持つ
+  // (Issue #112)。
   await loadPlates()
   // エフェクトアートワーク (Issue #82: ヒビ/発光/泡/水滴) も装飾レイヤー。
   // 失敗した点は null のままで、利用側はその要素を描かないだけ。
@@ -813,9 +814,9 @@ async function bootstrap(): Promise<void> {
   // 1 個の Ticker で全部を回す。
   app.ticker.add(ticker => {
     // titleScene はタイトル画面が非アクティブでも毎フレーム更新する
-    // (意図的, Issue #64 question#1): 環境泡と水面ラインの ambient
-    // アニメーションを画面外でも進め続け、タイトルへ戻った瞬間に
-    // 動きがリセットされて見えないようにするため。止めないこと。
+    // (意図的, Issue #64 question#1): hover 下線のフェードを画面外でも
+    // 進め続け、タイトルへ戻った瞬間に動きがリセットされて見えない
+    // ようにするため。止めないこと。
     titleScene.update(ticker.deltaMS)
     gameScene.update(ticker)
     versusScene.update(ticker)
@@ -1168,9 +1169,6 @@ async function bootstrap(): Promise<void> {
       case 'options':
         setActiveScene('options')
         void sceneManager.navigateTo('options')
-        break
-      case 'exit':
-        // ブラウザでは閉じられないので no-op (実装方針通り)。
         break
       case 'continue':
         // 「つづきから」(Issue #133)。通常は TitleScene の onContinue
