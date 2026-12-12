@@ -25,16 +25,13 @@ function recordWith(playedAt: string): KifuRecord {
 
 describe('kifuFilename (#62)', () => {
   it('playedAt の UTC 表記から YYYYMMDD-HHmm を作る', () => {
-    expect(kifuFilename(recordWith('2026-12-12T01:30:00.000Z'), 'yaml')).toBe(
+    expect(kifuFilename(recordWith('2026-12-12T01:30:00.000Z'))).toBe(
       'amanuma-kifu-20261212-0130.yaml'
-    )
-    expect(kifuFilename(recordWith('2026-12-12T01:30:00.000Z'), 'md')).toBe(
-      'amanuma-kifu-20261212-0130.md'
     )
   })
 
   it('月日・時分はゼロ埋めされる', () => {
-    expect(kifuFilename(recordWith('2026-01-05T03:07:00.000Z'), 'yaml')).toBe(
+    expect(kifuFilename(recordWith('2026-01-05T03:07:00.000Z'))).toBe(
       'amanuma-kifu-20260105-0307.yaml'
     )
   })
