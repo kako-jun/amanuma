@@ -39,7 +39,9 @@ export interface ProblemPanelHandlers {
   /**
    * 現在の問題の目標ラベルを返す (Issue #200)。
    * 目標が無い (通常プレイ等) なら null で無表示。ラベルの文言は
-   * 純粋関数 `problemGoalLabel` (src/game/problem.ts) が決める。
+   * 純粋関数 `problemGoalLabelKey` (src/game/problem.ts) が決める
+   * 辞書キーとパラメータを、呼び出し側 (src/main.ts) が現在の言語で
+   * `t(...)` により組み立てる。
    */
   getGoalLabel?: () => string | null
 }

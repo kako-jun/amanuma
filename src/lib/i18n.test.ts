@@ -71,7 +71,7 @@ describe('i18n 辞書 (Issue #203)', () => {
     }
   })
 
-  it('I18N-04: STRINGS.ja は現在の ja 文言 38 件とバイト単位で一致する (#204 / #195 の追随込み)', () => {
+  it('I18N-04: STRINGS.ja は現在の ja 文言 41 件とバイト単位で一致する (#204 / #195 の追随込み)', () => {
     expect(STRINGS.ja).toEqual({
       modeTimeAttack: 'タイムアタック',
       modeScoreAttack: 'スコアアタック',
