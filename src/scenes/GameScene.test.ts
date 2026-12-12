@@ -1271,7 +1271,7 @@ describe('GameScene の ↓/↑ オートリピートとスポーン直後の初
     }
   })
 
-  it('GS129-04: B のスポーン後に改めて ↓ を押す (repeat: false) と、B に即座にブースト + ラッチがかかる', async () => {
+  it('GS129-04: B のスポーン後に改めて ↓ を押す (repeat: false) と、着水後の押下で B にブースト + ラッチがかかる', async () => {
     const state = freshState()
     state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 0 }
     setupFalling(state)
@@ -1287,19 +1287,36 @@ describe('GameScene の ↓/↑ オートリピートとスポーン直後の初
     expect(blockB.row).toBe(SPAWN_ROW)
     expect(blockB.velocity).toBe(0)
 
-    // 離してから改めて押した相当の新しい押下。リピート抑止が本物の
-    // 再押下まで止めてしまっていないこと (過剰抑止でないこと) を固定する。
-    fireKey('ArrowDown')
-    expect(blockB.velocity).toBe(DROP_BOOST_VELOCITY)
-    const latched = (scene!.board as unknown as { fastFallLatched: boolean })
-      .fastFallLatched
-    expect(latched).toBe(true)
+    const latched = (): boolean =>
+      (scene!.board as unknown as { fastFallLatched: boolean }).fastFallLatched
 
-    // 次のステップではラッチで FAST_FALL_VELOCITY まで引き上げられる
-    // (空中区間の加速度は正だが MAX_VELOCITY クランプで 12.0 に一致)。
+    // 離してから改めて押した相当の新しい押下は B へ届くが、Issue #174
+    // 以降は着水前の ↓ は無効なため、空中フェーズ中のこの押下は
+    // ブーストもラッチも残さず破棄される。
+    fireKey('ArrowDown')
+    expect(blockB.velocity).toBe(0)
+    expect(latched()).toBe(false)
+    expect(blockB.row).toBe(SPAWN_ROW)
+
+    // B を着水まで進める (空中フェーズ満了 → 自由落下 → 着水)。
+    scene!.update(ticker(AIR_PHASE_MS))
+    for (let i = 0; i < 100 && blockB.row < -0.5; i++) {
+      scene!.update(ticker(16))
+    }
+    expect(blockB.row).toBeGreaterThanOrEqual(-0.5)
+    expect(latched()).toBe(false)
+
+    // 着水後の新しい押下 (repeat: false) には即座にブースト + ラッチが
+    // かかる。リピート抑止が本物の再押下まで止めてしまっていないこと
+    // (過剰抑止でないこと) を固定する。
+    const velocityBefore = blockB.velocity
+    fireKey('ArrowDown')
+    expect(blockB.velocity).toBeCloseTo(velocityBefore + DROP_BOOST_VELOCITY, 6)
+    expect(latched()).toBe(true)
+
+    // 次のステップではラッチと物理クランプで FAST_FALL_VELOCITY に一致する。
     scene!.update(ticker(16))
     expect(state.fallingBlock).toBe(blockB)
-    expect(blockB.row).toBeGreaterThan(SPAWN_ROW)
     expect(blockB.velocity).toBe(FAST_FALL_VELOCITY)
   })
 })

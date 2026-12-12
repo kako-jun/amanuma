@@ -30,7 +30,7 @@ import {
   markGarbageBoardCell,
 } from '../game/board'
 import type { SoundManager } from '../audio/SoundManager'
-import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
+import { FAST_FALL_VELOCITY } from '../input/constants'
 import {
   BLOCK_COLORS,
   CELL_SIZE,
@@ -584,21 +584,28 @@ describe('PlayerBoard の空中フェーズ (Issue #71)', () => {
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
   })
 
-  it('AIR-08: 空中 tryDrop でタイマーが 0 化し、次 update から落下し、velocity に DROP_BOOST が加算される', () => {
+  it('AIR-08: 空中 tryDrop は無効で、タイマーも velocity も変わらない (Issue #174)', () => {
     const state = initAirborne()
     pb!.tryDrop()
-    expect(state.fallingBlock?.velocity).toBe(DROP_BOOST_VELOCITY)
+    expect(state.fallingBlock?.velocity).toBe(0)
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
-    pb!.update(ticker(16))
-    expect(state.fallingBlock?.row).toBeGreaterThan(SPAWN_ROW)
+    // タイマーが消費されていない: 1999ms ではまだ落ちない。
+    pb!.update(ticker(1999))
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+    expect(state.fallingBlock?.velocity).toBe(0)
   })
 
-  it('AIR-09: 空中 tryDrop を 2 回押してもタイマーは 0 のままで、velocity は 2 回分加算される', () => {
+  it('AIR-09: 空中 tryDrop を 2 回押しても何も起きず、満了後は通常落下になる (Issue #174)', () => {
     const state = initAirborne()
     pb!.tryDrop()
     pb!.tryDrop()
-    expect(state.fallingBlock?.velocity).toBe(DROP_BOOST_VELOCITY * 2)
+    expect(state.fallingBlock?.velocity).toBe(0)
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+    pb!.update(ticker(AIR_PHASE_MS))
+    pb!.update(ticker(16))
+    // ブーストもラッチも持ち越されず、静止からの自由落下 (a=18) になる。
+    expect(state.fallingBlock?.velocity).toBeCloseTo(18 * 0.016, 6)
+    expect(state.fallingBlock?.row).toBeGreaterThan(SPAWN_ROW)
   })
 
   it('AIR-10: ポーズ中はタイマーが減らない (ポーズ → update 複数回 → 再開)', () => {
@@ -2904,22 +2911,38 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
     expect(state.fallingBlock).toBeNull()
   }
 
-  it('FF-01: 落下中に tryDrop すると、以後 (空中区間) の各 update でステップ後 velocity が 12.0 を下回らない', () => {
+  it('FF-01: 水面より上 (row=-1.5) の tryDrop は破棄され、着水後の tryDrop で初めてラッチが立つ (Issue #174)', () => {
     const state = fallingState({ value: 2, col: 2, row: -1.5, velocity: 0 })
     makeBoard(state)
 
+    // 着水前の押下はブーストもラッチも残さず破棄される。
+    pb!.tryDrop()
+    expect(getLatch(pb!)).toBe(false)
+    expect(state.fallingBlock!.velocity).toBe(0)
+
+    // 通常落下で着水するまで進める。空中区間の押下が持ち越されていない
+    // ため、着水しても速度下限は効かない (着水速度は自由落下の約 6)。
+    for (let i = 0; i < 100 && state.fallingBlock!.row < -0.5; i++) {
+      pb!.update(ticker(16))
+    }
+    expect(state.fallingBlock!.row).toBeGreaterThanOrEqual(-0.5)
+    expect(getLatch(pb!)).toBe(false)
+    expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+
+    // 着水後に改めて押せば従来通りラッチが立つ。
     pb!.tryDrop()
     expect(getLatch(pb!)).toBe(true)
 
-    // 空中区間 (row < -0.5) では加速度が正なので、ステップ前に 12.0 へ
-    // 引き上げられた velocity はクランプ上限の 12.0 のまま観測される。
-    let prevRow = state.fallingBlock!.row
-    for (let i = 0; i < 4; i++) {
+    // 入水ゾーン (深さ 1.5) を抜けた後は、深水の速度下限パターン
+    // (ステップ前に 12.0 へ引き上げ → ステップ後 11.8848) が続く。
+    for (let i = 0; i < 100 && state.fallingBlock!.row <= 1.0; i++) {
       pb!.update(ticker(16))
-      expect(state.fallingBlock!.velocity).toBe(FAST_FALL_VELOCITY)
-      expect(state.fallingBlock!.row).toBeGreaterThan(prevRow)
-      prevRow = state.fallingBlock!.row
     }
+    expect(state.fallingBlock!.row).toBeGreaterThan(1.0)
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
     expect(getLatch(pb!)).toBe(true)
   })
 
@@ -3064,9 +3087,14 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
         chainStepDelayMs: 0,
       })
       board.initWithState(state)
-      if (useDrop) board.tryDrop()
       let n = 0
       while (state.fallingBlock !== null && n < 1000) {
+        // Issue #174: 着水前の ↓ は無効なため、着水した最初のステップで
+        // 1 回だけ押す (プレイヤーが着水を見て押す最速の入力)。
+        if (useDrop && state.fallingBlock.row >= -0.5) {
+          board.tryDrop()
+          useDrop = false
+        }
         board.update(ticker(16))
         n++
       }
@@ -3458,7 +3486,7 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
     expect(() => pb!.endFastFall()).not.toThrow()
   })
 
-  it('FF105-12: 空中フェーズで startFastFall すると空中が即時終了し、速度下限つきで落下が始まる', () => {
+  it('FF105-12: 空中フェーズの startFastFall は破棄され、空中は通常通り満了する (Issue #174)', () => {
     const state = fallingState({
       value: 2,
       col: 2,
@@ -3468,12 +3496,37 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
     makeBoard(state)
 
     pb!.startFastFall()
-    expect(getHeld(pb!)).toBe(true)
+    expect(getHeld(pb!)).toBe(false)
+    expect(internals(pb!).fastFallHeldBlock).toBeNull()
 
     pb!.update(ticker(16))
-    // 空中タイマーを待たずに落下が始まり、空中区間では下限 12.0 のまま。
-    expect(state.fallingBlock!.row).toBeGreaterThan(SPAWN_ROW)
-    expect(state.fallingBlock!.velocity).toBe(FAST_FALL_VELOCITY)
+    // 空中タイマーは消費されず、ピースは留まり続ける。
+    expect(state.fallingBlock!.row).toBe(SPAWN_ROW)
+    expect(state.fallingBlock!.velocity).toBe(0)
+  })
+
+  it('FF105-18: 空中で押し始めた長押しは着水を跨いでも加速せず、着水後の押し直しで初めて効く (Issue #174)', () => {
+    const state = fallingState({ value: 2, col: 2, row: -1.5, velocity: 0 })
+    makeBoard(state)
+
+    // 水面より上で押し始める: 押下自体が破棄され、保持状態は立たない。
+    pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(false)
+
+    // 押し続けている相当のまま着水させても速度下限は効かない
+    // (着水速度は自由落下の約 6 で、12 へは引き上げられない)。
+    for (let i = 0; i < 100 && state.fallingBlock!.row < -0.5; i++) {
+      pb!.update(ticker(16))
+    }
+    expect(state.fallingBlock!.row).toBeGreaterThanOrEqual(-0.5)
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+    expect(getHeld(pb!)).toBe(false)
+
+    // 着水後に改めて押し始めれば従来通り効く。
+    pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(true)
+    expect(internals(pb!).fastFallHeldBlock).toBe(state.fallingBlock)
   })
 
   it('FF105-13: 長押し中に満杯列へ着地して gameover になっても長押しは解除され、再初期化後のブロックは通常速度', async () => {
@@ -3543,11 +3596,19 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
       row: -1.5,
       velocity: 0,
     })
+    // Issue #174: 単セルでは水面より上で startFastFall できないため、
+    // 最下セル (-0.5) が着水済みでアンカー (-1.5) だけ水面より上に
+    // ある縦ドミノで「アンカー基準では空中区間」の局面を作る。
+    state.fallingBlock!.cells = [
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 2, dCol: 0, dRow: 1 },
+    ]
     makeBoard(state)
 
     pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(true)
     pb!.update(ticker(16))
-    // 保持中は空中でも速度下限が効き 12 に張り付く (FF105-12 の保持中挙動)。
+    // 保持中は空中区間 (アンカー row < -0.5) でも速度下限が効き 12 に張り付く。
     expect(state.fallingBlock!.velocity).toBe(FAST_FALL_VELOCITY)
     expect(state.fallingBlock!.row).toBeLessThan(-0.5)
 
@@ -5321,10 +5382,21 @@ describe('PlayerBoard のリザルト凍結 (Issue #150)', () => {
 
   it('TC-150-15: 凍結は進行中の fast-fall を解除し、凍結後の endFastFall() も no-op', () => {
     const state = freshState()
-    // 水面より上 (row < WATER_ENTRY_ROW) のブロックで長押し fast-fall を
-    // 効かせる。endFastFall の速度クランプが効く区間なので、凍結後に
-    // endFastFall が漏れると velocity の変化として観測できる。
-    state.fallingBlock = { value: 1, col: 2, row: -1.8, velocity: 0 }
+    // アンカーが水面より上 (row < WATER_ENTRY_ROW) のブロックで長押し
+    // fast-fall を効かせる。endFastFall の速度クランプが効く区間なので、
+    // 凍結後に endFastFall が漏れると velocity の変化として観測できる。
+    // Issue #174 以降、単セルでは水面より上で長押しを開始できないため、
+    // 最下セル (-0.5) が着水済みの縦ドミノでこの局面を作る。
+    state.fallingBlock = {
+      value: 1,
+      col: 2,
+      row: -1.5,
+      velocity: 0,
+      cells: [
+        { value: 1, dCol: 0, dRow: 0 },
+        { value: 1, dCol: 0, dRow: 1 },
+      ],
+    }
     pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(state)
 
@@ -5698,7 +5770,6 @@ describe('PlayerBoard の乱数源分離 (Issue #147)', () => {
     ])
   })
 })
-
 
 /**
  * ピース崩壊の残り観点 (Issue #143 テスト設計パス)。

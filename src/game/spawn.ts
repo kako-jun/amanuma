@@ -16,9 +16,10 @@
  * (Issue #75)。ブロックはここから落ち、中心が水面 (board y=0) を跨いだ
  * 瞬間に着水スプラッシュが出る ({@link enteredWater})。
  */
-import type { GameState } from '../types/GameState'
+import type { FallingBlock, GameState } from '../types/GameState'
 import {
   anchorCellValue,
+  fallingLowestRow,
   generatePiece,
   pieceMaxDRow,
   pieceSpawnColumn,
@@ -43,9 +44,10 @@ export const SPAWN_ROW = -2
  * 空中フェーズの長さ (ms, Issue #71)。
  *
  * スポーンしたブロックはこの時間だけ空中に留まり、その間プレイヤーは
- * 左右移動で列を選べる。満了すると落下フェーズへ移る。↓ (高速落下) を
- * 押すと空中フェーズは即時終了する。単一定数としてここに置き、
- * docs/rules.md にも値を明記する。
+ * 左右移動で列を選べる。満了すると落下フェーズへ移る。↓ (高速落下) は
+ * 着水前は無効なため空中フェーズを終わらせることはない (Issue #174)。
+ * 空中フェーズを即時に終わらせるのはハードドロップだけである。
+ * 単一定数としてここに置き、docs/rules.md にも値を明記する。
  */
 export const AIR_PHASE_MS = 2000
 
@@ -118,4 +120,17 @@ export function spawnNextBlock(
  */
 export function enteredWater(prevRow: number, nextRow: number): boolean {
   return prevRow < WATER_ENTRY_ROW && nextRow >= WATER_ENTRY_ROW
+}
+
+/**
+ * 落下ブロックが既に着水しているか (Issue #174)。mutate しない。
+ *
+ * {@link enteredWater} が「跨いだ瞬間」のエッジ検知であるのに対し、
+ * こちらは現在の位置だけから導く状態述語で、ピースの最も下のセルが
+ * 水面到達行 (`WATER_ENTRY_ROW`) 以上にあれば着水済みとする。復元
+ * された水中ブロック (エッジを踏まずに水中から再開する) でも true に
+ * なるため、fast-fall の可否判定はこちらを使う。
+ */
+export function hasEnteredWater(falling: FallingBlock): boolean {
+  return fallingLowestRow(falling) >= WATER_ENTRY_ROW
 }
