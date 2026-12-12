@@ -1090,6 +1090,28 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     expect(p2).toContain('elapsedMs: versusScene.p2.getState()?.elapsedMs ?? 0')
     expect(p2.indexOf('detailText:')).toBeLessThan(p2.indexOf('elapsedMs:'))
   })
+
+  it('P200-MN-01 [REG]: 対戦問題の M1 捕捉は onP1Win / onP2Win でも決着側 outcome を優先し、問題分岐を持つ', () => {
+    // P169-MN-12 が TimeAttackWin 側で固定した captured-outcome の形
+    // (Issue #200 レビュー M1) が、通常の Win ハンドラ側にも同じく
+    // あることを固定する (ラウンド2 レビュー NIT-1)。
+    const p1 = functionBody(mainSource, 'onP1Win: (outcome) =>')
+    expect(p1).toContain('outcome ?? lastProblemOutcome')
+    expect(p1).toContain('if (problemOutcome !== null)')
+
+    const p2 = functionBody(mainSource, 'onP2Win: (outcome) =>')
+    expect(p2).toContain('outcome ?? lastProblemOutcome')
+    expect(p2).toContain('if (problemOutcome !== null)')
+  })
+
+  it('P200-MN-02 [S]: パネルの getGoalLabel は problemGoalLabelKey で辞書キーを決め、t(label.key, label.params) で文言を引く', () => {
+    // 目標ラベルの文言は辞書経由で現在の言語から引く (Issue #200)。
+    // 目標種別 → 辞書キーの対応そのものは problemGoalLabelKey 側の
+    // テストが担い、ここでは main.ts の配線の形だけを固定する。
+    const getGoalLabel = functionBody(mainSource, 'getGoalLabel: () =>')
+    expect(getGoalLabel).toContain('problemGoalLabelKey(')
+    expect(getGoalLabel).toContain('t(label.key, label.params)')
+  })
 })
 
 describe('main.ts 静的ガード (Issue #150: リザルトのオーバーレイ表示)', () => {
