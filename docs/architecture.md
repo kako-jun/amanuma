@@ -742,7 +742,7 @@ Issue #133 で `selectContinue` (キー `C`) を追加し、タイトル画面�
 
 配線は `VersusScene` が所有する:
 
-- コンストラクタで共有ストリーム一式を作り、ピース列・お邪魔値列それぞれから P1 / P2 用の消費者を 1 本ずつ生成して固定する。各 `PlayerBoard` へはピース列消費者を `spawnRng` (連鎖後の `spawnNextBlock(state, this.spawnRng)` の補充用)、お邪魔値列消費者を `rng` (`garbageReceived` の値決め用) としてコンストラクタオプションで渡す。盤面生成後に配り直す場合は `PlayerBoard.setRandomSources({ rng, spawnRng })` を使う。シングルプレイではどちらも既定の `Math.random` のままで、挙動は従来と変わらない。
+- コンストラクタで共有ストリーム一式を作り、ピース列・お邪魔値列それぞれから P1 / P2 用の消費者を 1 本ずつ生成して固定する。各 `PlayerBoard` へはピース列消費者を `spawnRng` (連鎖後の `spawnNextBlock(state, this.spawnRng)` の補充用)、お邪魔値列消費者を `rng` (`garbageReceived` の値決め用) としてコンストラクタオプションで渡す。配線はコンストラクタオプションのみで行い、盤面生成後の差し替えはしない (共有ストリームの巻き戻しは消費者関数を保ったまま `reset` で行うため、配り直し自体が不要)。シングルプレイではどちらも既定の `Math.random` のままで、挙動は従来と変わらない。
 - **マッチシードのライフサイクル**: シードは `VersusScene` コンストラクタで決まる (`options.matchSeed`、未指定なら `generateMatchSeed()` = `Math.random` 由来の 32bit 整数。テスト等で固定した場合は引き直さない)。新規対戦では `main.ts` の `startVersus` が `versusScene.beginNewMatch()` → `versusScene.spawnInitialBlocks(s1, s2)` → `versusScene.initWithStates(s1, s2)` の順で呼ぶ: `beginNewMatch()` が (固定時を除き) シードを引き直して `resetVersusSharedStreams` で両ストリームを先頭へ戻し、`spawnInitialBlocks` が各盤面のピース列消費者で初期スポーンを引くことで、両者の最初のピースと Next キュー補充が同一内容になる。初期盤面と初期 Next キュー自体は従来通り `buildGameStateFromPuzzle` がお題から決定論的に作るもので、両者で同一である。
 - **リスタート (R)**: `VersusScene.restart()` は `build()` 成功後にだけ `resetVersusSharedStreams(sharedStreams, matchSeed)` で **同じマッチシード** のまま両ストリームを巻き戻し、各盤面の消費者で初期スポーンを引き直してから `initWithStates` する。したがって開始時と同一の初期盤面・同一の配布列が配り直される (新規開始のシード引き直しとは異なる)。
 - **永続化との関係**: 対戦の state は永続化されない (保存・復元・codec はシングルプレイ専用で、`src/persistence/*` に対戦の扱いは無い)。そのため復元時に配布列の途中位置を再現する必要は無く、codec に列の位置を持たせる仕組みは持たない — これが「復元経路で列の位置をどう保つか」という設計上の問いへの回答である。

@@ -88,6 +88,8 @@ export interface SharedStream {
 export function createSharedStream(seed: number): SharedStream {
   let currentSeed = seed >>> 0
   let generator = mulberry32(currentSeed)
+  // キャッシュは引いた回数だけ増え続けるが、現実的な対戦時間で引くのは
+  // 数千個程度の数値であり、メモリ上は無視できる量に収まる。
   let cache: number[] = []
   const cursors: { index: number }[] = []
 

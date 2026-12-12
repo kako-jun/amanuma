@@ -287,21 +287,6 @@ export class PlayerBoard extends Container {
     this.chainStepDelayMs = options.chainStepDelayMs
   }
 
-  /**
-   * 乱数源を後から差し替える (Issue #147)。
-   *
-   * 対戦の共有列は VersusScene が所有し、盤面生成後に消費者を配り直す
-   * ために使う。渡されなかった系統は現在のまま維持する。シングルプレイ
-   * では呼ばれない (既定の `Math.random` のまま)。
-   */
-  setRandomSources(sources: {
-    rng?: () => number
-    spawnRng?: () => number
-  }): void {
-    if (sources.rng !== undefined) this.rng = sources.rng
-    if (sources.spawnRng !== undefined) this.spawnRng = sources.spawnRng
-  }
-
   /** SoundManager を後から差し替える。null で音呼出を無効化。 */
   setSoundManager(sm: SoundManager | null): void {
     this.soundManager = sm

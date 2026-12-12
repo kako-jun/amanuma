@@ -4934,8 +4934,8 @@ describe('PlayerBoard の着水音の追加観点 (Issue #131)', () => {
 /**
  * 乱数源の分離 (Issue #147 テスト設計 TD147-16 / TD147-17)。
  *
- * - TD147-16: `spawnRng` (スポーン用) と `rng` (お邪魔用) は別系統として
- *   効き、`setRandomSources` の部分更新では渡されなかった系統が維持される。
+ * - TD147-16: コンストラクタオプションの `spawnRng` (スポーン用) と
+ *   `rng` (お邪魔用) は別系統として効き、互いに混線しない。
  * - TD147-17: どちらも無指定なら従来通り Math.random 駆動 (シングル不変)。
  *   既定値 `options.rng ?? Math.random` は構築時点で評価されるため、
  *   stub は構築前に差し替える。
@@ -4999,53 +4999,6 @@ describe('PlayerBoard の乱数源分離 (Issue #147)', () => {
     // single(7)。お邪魔側の 0.99 が混線していれば値は 6 系になる。
     expect(state.fallingBlock!.value).toBe(1)
     expect(state.nextBlocks).toEqual([singleCellPiece(2), singleCellPiece(7)])
-  })
-
-  it('TD147-16(ii): setRandomSources の部分更新では、渡されなかった系統が維持される', async () => {
-    // 初期: rng = 0 → お邪魔 1、spawnRng = 0 → 補充 single(7)。
-    pb = new PlayerBoard({}, null, {
-      rng: () => 0,
-      spawnRng: () => 0,
-      chainStepDelayMs: 0,
-    })
-    const state = freshState()
-    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
-    pb.initWithState(state)
-
-    // spawnRng だけ差し替え: 0.99 → 補充は straight(6,6,6)
-    // (形抽選 0.99 は straight、値抽選 0.99 は 6)。
-    pb.setRandomSources({ spawnRng: () => 0.99 })
-    pb.garbageReceived(1)
-    // rng は差し替え前のまま (0 → 1)。
-    expect(pb.getPendingGarbageIn()).toEqual([1])
-
-    await landAndWaitSpawn(pb, state)
-    const straight6 = {
-      shape: 'straight',
-      cells: [
-        { value: 6, dCol: 0, dRow: 0 },
-        { value: 6, dCol: 1, dRow: 0 },
-        { value: 6, dCol: 2, dRow: 0 },
-      ],
-    }
-    expect(state.nextBlocks).toEqual([singleCellPiece(2), straight6])
-
-    // rng だけ差し替え: 0.5 → お邪魔 4。spawnRng は 0.99 のまま。
-    // (先の 1 個は最初の着地サイクルの settle で盤面へ落ち、キューは空。)
-    pb.setRandomSources({ rng: () => 0.5 })
-    pb.garbageReceived(1)
-    expect(pb.getPendingGarbageIn()).toEqual([4])
-
-    const prev = state.fallingBlock
-    pb.tryHardDrop()
-    await waitFor(
-      () =>
-        state.fallingBlock !== null &&
-        state.fallingBlock !== prev &&
-        !isChaining(pb!)
-    )
-    // 補充は差し替えていない spawnRng (0.99) 由来のまま。
-    expect(state.nextBlocks).toEqual([straight6, straight6])
   })
 
   it('TD147-17: rng / spawnRng 無指定では従来通り Math.random 駆動になる', async () => {
