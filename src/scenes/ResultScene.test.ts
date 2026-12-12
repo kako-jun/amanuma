@@ -2,7 +2,13 @@
  * ResultScene のユニットテスト (Issue #21)。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Graphics, Text, type FederatedPointerEvent } from 'pixi.js'
+import {
+  Graphics,
+  Text,
+  type FederatedPointerEvent,
+  type TextStyle,
+} from 'pixi.js'
+import { CLICKABLE_FILL, CLICKABLE_FONT_FAMILY } from './clickableStyle'
 import {
   RESULT_BUTTON_DISABLED_BORDER_ALPHA,
   RESULT_BUTTON_DISABLED_FILL_ALPHA,
@@ -16,6 +22,7 @@ import { UI_PRIMARY, UI_SECONDARY } from '../constants/colors'
 import { KeyboardManager } from '../input/KeyboardManager'
 import type { SoundManager } from '../audio/SoundManager'
 import { UI_TEXT_PRIMARY } from '../constants/colors'
+import { setLanguage } from '../lib/language'
 
 describe('ResultScene', () => {
   let keyboard: KeyboardManager
@@ -1497,5 +1504,261 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
       borderColor: UI_SECONDARY,
       textAlpha: 1,
     })
+  })
+})
+
+describe('ResultScene の共有クリック可能スタイル (Issue #198)', () => {
+  function expectClickable(style: TextStyle, fontSize: number, hover = false) {
+    expect(style.fontFamily).toBe(CLICKABLE_FONT_FAMILY)
+    expect(style.fontSize).toBe(fontSize)
+    expect(style.fontWeight).toBe('700')
+    expect(style.fill).toBe(CLICKABLE_FILL)
+    expect(style.letterSpacing).toBe(0)
+    const s = style.dropShadow as {
+      color: unknown
+      alpha: number
+      blur: number
+      angle: number
+      distance: number
+    } | null
+    expect(s).not.toBeNull()
+    expect(s?.color).toBe(0xa5e8fa)
+    expect(s?.alpha).toBe(hover ? 0.95 : 0.6)
+    expect(s?.blur).toBeCloseTo(fontSize * (hover ? 2 : 1) * (14 / 128), 5)
+    expect(s?.angle).toBe(0)
+    expect(s?.distance).toBe(0)
+  }
+
+  interface Result198Internals {
+    buttons: {
+      centerY: number
+      text: Text
+      graphics: Graphics
+      hovered: boolean
+    }[]
+    kifuRows: { action: string; text: Text }[]
+  }
+  const internals = (s: ResultScene): Result198Internals =>
+    s as unknown as Result198Internals
+
+  let nowValue = 0
+  const fakeNow = (): number => nowValue
+  const scenes: ResultScene[] = []
+
+  beforeEach(() => {
+    nowValue = RESULT_INPUT_GRACE_MS
+  })
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  function build(
+    opts: {
+      onKifuYaml?: () => void
+      onReplay?: () => void
+    } = {}
+  ): ResultScene {
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      now: fakeNow,
+      ...opts,
+    })
+    scenes.push(s)
+    return s
+  }
+
+  // Issue #197 以降、棋譜行は猶予中は無効表示 (alpha 0.35) で作られ、
+  // hover のグロー強化 (Issue #198) も入力が有効なときだけ効く。
+  // 以下の棋譜行テストは、時刻を猶予の外まで進めて update() で
+  // 入力を有効化してから観測する。
+  function activate(s: ResultScene): void {
+    nowValue = RESULT_INPUT_GRACE_MS * 2
+    s.update()
+  }
+
+  it('TC-198-R-01: 両ボタンのテキストは通常時に共有クリック可能スタイル (16px)', () => {
+    const s = build()
+    const buttons = internals(s).buttons
+    expect(buttons).toHaveLength(2)
+    for (const b of buttons) {
+      expectClickable(b.text.style, 16)
+    }
+  })
+
+  it('TC-198-R-02: ボタンの hover で hover スタイルになり、pointerout で通常時に戻る', () => {
+    const s = build()
+    for (const entry of internals(s).buttons) {
+      entry.graphics.emit('pointerover', {} as FederatedPointerEvent)
+      expect(entry.hovered).toBe(true)
+      expectClickable(entry.text.style, 16, true)
+      entry.graphics.emit('pointerout', {} as FederatedPointerEvent)
+      expect(entry.hovered).toBe(false)
+      expectClickable(entry.text.style, 16)
+    }
+  })
+
+  it('TC-198-R-03: 棋譜行は全行が共有クリック可能スタイル (16px) で通常時 alpha 0.85', () => {
+    const s = build({
+      onKifuYaml: vi.fn(),
+      onReplay: vi.fn(),
+    })
+    activate(s)
+    const rows = internals(s).kifuRows
+    expect(rows).toHaveLength(2)
+    for (const row of rows) {
+      expectClickable(row.text.style, 16)
+      expect(row.text.alpha).toBe(0.85)
+    }
+  })
+
+  it('TC-198-R-04: 棋譜行の hover で hover スタイルと alpha 1 になり、pointerout で戻り、他行は不変', () => {
+    const s = build({
+      onKifuYaml: vi.fn(),
+      onReplay: vi.fn(),
+    })
+    activate(s)
+    const rows = internals(s).kifuRows
+    const first = rows[0]
+    const second = rows[1]
+    const secondStyle = second.text.style
+    first.text.emit('pointerover', {} as FederatedPointerEvent)
+    expectClickable(first.text.style, 16, true)
+    expect(first.text.alpha).toBe(1)
+    expect(second.text.style).toBe(secondStyle)
+    expect(second.text.alpha).toBe(0.85)
+    expectClickable(second.text.style, 16)
+    first.text.emit('pointerout', {} as FederatedPointerEvent)
+    expectClickable(first.text.style, 16)
+    expect(first.text.alpha).toBe(0.85)
+    expect(second.text.style).toBe(secondStyle)
+    expect(second.text.alpha).toBe(0.85)
+  })
+})
+
+
+describe('ResultScene のローカライズ (Issue #203)', () => {
+  interface Result203Internals {
+    headline: Text
+    scoreText: Text | null
+    buttons: { text: Text }[]
+    kifuRows: { action: string; text: Text }[]
+  }
+  const internals = (s: ResultScene): Result203Internals =>
+    s as unknown as Result203Internals
+
+  const scenes: ResultScene[] = []
+
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    localStorage.clear()
+  })
+
+  function buildEn(
+    opts: {
+      kind: ResultKind
+      score?: number
+      moves?: number
+      onKifuYaml?: () => void
+      onReplay?: () => void
+    }
+  ): ResultScene {
+    localStorage.setItem('amanuma:lang', 'en')
+    const s = new ResultScene({
+      ...opts,
+      onRestart: () => {},
+      onTitle: () => {},
+    })
+    scenes.push(s)
+    return s
+  }
+
+  it('T203-R-01: en では見出しが kind ごとに英語になる', () => {
+    const cases: [ResultKind, string][] = [
+      ['cleared', 'CLEAR!'],
+      ['timeAttack', 'CLEAR!'],
+      ['gameover', 'GAME OVER'],
+      ['win', 'YOU WIN'],
+      ['lose', 'YOU LOSE'],
+    ]
+    for (const [kind, expected] of cases) {
+      const s = buildEn({ kind })
+      expect(internals(s).headline.text).toBe(expected)
+    }
+  })
+
+  it('T203-R-02: en ではボタンが RETRY (R) / BACK TO TITLE (Esc) になる', () => {
+    const s = buildEn({ kind: 'cleared' })
+    expect(internals(s).buttons.map(b => b.text.text)).toEqual([
+      'RETRY (R)',
+      'BACK TO TITLE (Esc)',
+    ])
+  })
+
+  it('T203-R-03: en では手数が MOVES で併記され、手数だけの行も MOVES になる', () => {
+    const s = buildEn({ kind: 'gameover', score: 1234, moves: 7 })
+    expect(internals(s).scoreText?.text).toBe('SCORE: 1234 / 7 MOVES')
+    const movesOnly = buildEn({ kind: 'win', moves: 7 })
+    expect(internals(movesOnly).scoreText?.text).toBe('7 MOVES')
+  })
+
+  it('T203-R-04: en では棋譜行が英語になり、setKifuActions で後付けした行も英語になる', () => {
+    const s = buildEn({
+      kind: 'gameover',
+      onKifuYaml: () => {},
+      onReplay: () => {},
+    })
+    expect(internals(s).kifuRows.map(r => r.text.text)).toEqual([
+      'KIFU (YAML) [1]',
+      'REPLAY [2]',
+    ])
+
+    const late = buildEn({ kind: 'win' })
+    expect(internals(late).kifuRows).toEqual([])
+    late.setKifuActions({
+      onKifuYaml: () => {},
+      onReplay: () => {},
+    })
+    expect(internals(late).kifuRows.map(r => r.text.text)).toEqual([
+      'KIFU (YAML) [1]',
+      'REPLAY [2]',
+    ])
+  })
+
+  it('T203-R-05: 言語は構築時に確定する — ja 構築後の setLanguage ではその個体は ja のまま、新規構築だけが en になる', () => {
+    const ja = new ResultScene({
+      kind: 'cleared',
+      onRestart: () => {},
+      onTitle: () => {},
+    })
+    scenes.push(ja)
+    expect(internals(ja).headline.text).toBe('クリア!')
+
+    setLanguage('en')
+    // 既存の個体は構築時の言語のまま (ライブ切替はしない設計)。
+    expect(internals(ja).headline.text).toBe('クリア!')
+    expect(internals(ja).buttons.map(b => b.text.text)).toEqual([
+      'もう一度 (R)',
+      'タイトルへ (Esc)',
+    ])
+
+    const en = new ResultScene({
+      kind: 'cleared',
+      onRestart: () => {},
+      onTitle: () => {},
+    })
+    scenes.push(en)
+    expect(internals(en).headline.text).toBe('CLEAR!')
   })
 })

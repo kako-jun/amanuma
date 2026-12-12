@@ -7,11 +7,23 @@
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Graphics, Rectangle, Text, type FederatedPointerEvent } from 'pixi.js'
-import { BackButton, LABEL_WIDTH_PX, LABEL_X } from './BackButton'
+import {
+  BackButton,
+  LABEL_WIDTH_PX,
+  LABEL_WIDTH_PX_BY_LANGUAGE,
+  LABEL_X,
+  labelWidthPx,
+} from './BackButton'
 import { BACK_BUTTON_HIT_WIDTH_PX, BACK_BUTTON_ROW_HEIGHT_PX } from './layout'
 import { UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import {
+  CLICKABLE_FILL,
+  CLICKABLE_FONT_FAMILY,
+  CLICKABLE_GLOW_COLOR,
+} from './clickableStyle'
+import { setLanguage } from '../lib/language'
 
 describe('BackButton (Issue #134)', () => {
   const buttons: BackButton[] = []
@@ -78,17 +90,49 @@ describe('BackButton (Issue #134)', () => {
     expect(underlineOf(button).alpha).toBe(0)
   })
 
-  it('BB134-T05: ラベルのスタイルは Inter 20px / weight 600 / letterSpacing 6 / UI_TEXT_PRIMARY', () => {
+  // 共有クリック可能スタイルの通常時グロー (Issue #198)。
+  const restShadow = {
+    color: 0xa5e8fa,
+    alpha: 0.6,
+    blur: 2.1875,
+    angle: 0,
+    distance: 0,
+  }
+
+  function expectDropShadow(
+    style: Text['style'],
+    expected: typeof restShadow
+  ): void {
+    const s = style.dropShadow as {
+      color: unknown
+      alpha: number
+      blur: number
+      angle: number
+      distance: number
+    } | null
+    expect(s).not.toBeNull()
+    expect(s?.color).toBe(expected.color)
+    expect(s?.alpha).toBe(expected.alpha)
+    expect(s?.blur).toBeCloseTo(expected.blur, 5)
+    expect(s?.angle).toBe(expected.angle)
+    expect(s?.distance).toBe(expected.distance)
+  }
+
+  it('BB134-T05: ラベルのスタイルは共有クリック可能スタイル (Noto Sans CJK JP 20px / weight 700 / letterSpacing 0 / UI_TEXT_PRIMARY / 常駐グロー)', () => {
     const { button } = makeButton()
     const style = labelOf(button).style
-    expect(style.fontFamily).toContain('Inter')
+    expect(style.fontFamily).toBe(CLICKABLE_FONT_FAMILY)
+    expect(style.fontFamily).not.toContain('Inter')
     expect(style.fontSize).toBe(20)
-    expect(style.fontWeight).toBe('600')
-    expect(style.letterSpacing).toBe(6)
+    expect(style.fontWeight).toBe('700')
+    expect(style.letterSpacing).toBe(0)
     expect(style.fill).toBe(UI_TEXT_PRIMARY)
+    expect(style.fill).toBe(CLICKABLE_FILL)
+    expect(style.align).toBe('left')
+    expectDropShadow(style, restShadow)
   })
 
-  it('BB134-T06: hitArea は (0, -23) 起点、ラベルは anchor (0, 0.5) で (3, 23)', () => {
+  it('BB134-T06: hitArea は (0, -23) 起点、ラベルは anchor (0, 0.5) で (0, 23)', () => {
     const { button } = makeButton()
     const label = labelOf(button)
     const hit = label.hitArea as Rectangle | null
@@ -98,8 +142,8 @@ describe('BackButton (Issue #134)', () => {
     expect(label.anchor.y).toBe(0.5)
     // LABEL_X の実値をここで固定する (layout.test.ts の判定矩形モデルが
     // この値に依存するため、公開値がずれれば本テストで検出する)。
-    expect(LABEL_X).toBe(3)
-    expect(label.x).toBe(3)
+    expect(LABEL_X).toBe(0)
+    expect(label.x).toBe(0)
     expect(label.y).toBe(BACK_BUTTON_ROW_HEIGHT_PX / 2)
   })
 
@@ -122,19 +166,26 @@ describe('BackButton (Issue #134)', () => {
     expect(onTap).not.toHaveBeenCalled()
   })
 
-  it('BB134-T09: hover でラベルがシアングローになり、離れると基本スタイルに戻る', () => {
+  it('BB134-T09: hover でグローが強まり、離れると通常時のグローに戻る', () => {
     const { button } = makeButton()
     const label = labelOf(button)
     expect(label.style.fill).toBe(UI_TEXT_PRIMARY)
-    expect(label.style.dropShadow).toBeNull()
+    expectDropShadow(label.style, restShadow)
     label.emit('pointerover', {} as FederatedPointerEvent)
-    expect(label.style.fill).toBe(0xd9fbff)
-    const shadow = label.style.dropShadow as { color?: unknown } | null
+    expect(label.style.fill).toBe(UI_TEXT_PRIMARY)
+    const shadow = label.style.dropShadow as {
+      color?: unknown
+      alpha?: number
+      blur?: number
+    } | null
     expect(shadow).not.toBeNull()
-    expect(shadow?.color).toBe(UI_SECONDARY)
+    expect(shadow?.color).toBe(CLICKABLE_GLOW_COLOR)
+    expect(shadow?.color).toBe(0xa5e8fa)
+    expect(shadow?.alpha).toBe(0.95)
+    expect(shadow?.blur).toBeCloseTo(4.375, 5)
     label.emit('pointerout', {} as FederatedPointerEvent)
     expect(label.style.fill).toBe(UI_TEXT_PRIMARY)
-    expect(label.style.dropShadow).toBeNull()
+    expectDropShadow(label.style, restShadow)
   })
 
   it('BB134-T10: hover 中のタップ後、離れるとスタイルと下線は初期状態に戻る', () => {
@@ -146,7 +197,7 @@ describe('BackButton (Issue #134)', () => {
     label.emit('pointerout', {} as FederatedPointerEvent)
     expect(onTap).toHaveBeenCalledTimes(1)
     expect(label.style.fill).toBe(UI_TEXT_PRIMARY)
-    expect(label.style.dropShadow).toBeNull()
+    expectDropShadow(label.style, restShadow)
     expect(underline.alpha).toBe(0)
   })
 
@@ -157,19 +208,19 @@ describe('BackButton (Issue #134)', () => {
     expect(onTap).not.toHaveBeenCalled()
   })
 
-  it('BB134-T12: 下線は (3, 行中心+17) から LABEL_WIDTH_PX の長さで引かれる', () => {
+  it('BB134-T12: 下線は (0, 行中心+17) から LABEL_WIDTH_PX の長さで引かれる', () => {
     const { button } = makeButton()
     const underline = underlineOf(button)
-    // LABEL_WIDTH_PX は推定値: 全角 3 字 × 20px + 字間の letter-spacing
-    // 6px × 2 箇所 = 72 (BackButton.ts の導出コメント参照)。ラベルや
+    // LABEL_WIDTH_PX は推定値: 全角 3 字 × 20px + letterSpacing 0 ×
+    // 2 箇所 = 60 (BackButton.ts の導出コメント参照)。ラベルや
     // スタイルを変えたら、この値と下線の追随を意図的に見直すこと。
-    expect(LABEL_WIDTH_PX).toBe(72)
+    expect(LABEL_WIDTH_PX).toBe(60)
     // 線幅 1 の stroke は bounds を両側へ 0.5 ずつ広げる
     // (OptionsScene.test.ts の下線 bounds 観測と同じ流儀)。
     const b = underline.getLocalBounds()
     const lineY = BACK_BUTTON_ROW_HEIGHT_PX / 2 + 17
-    expect(b.minX).toBeCloseTo(3 - 0.5, 5)
-    expect(b.maxX).toBeCloseTo(3 + LABEL_WIDTH_PX + 0.5, 5)
+    expect(b.minX).toBeCloseTo(0 - 0.5, 5)
+    expect(b.maxX).toBeCloseTo(0 + 60 + 0.5, 5)
     // stroke 分を除いた線そのものの長さが LABEL_WIDTH_PX に一致する。
     expect(b.maxX - b.minX - 1).toBeCloseTo(LABEL_WIDTH_PX, 5)
     expect(b.minY).toBeCloseTo(lineY - 0.5, 5)
@@ -201,5 +252,96 @@ describe('BackButton (Issue #134)', () => {
       const content = readFileSync(path, 'utf8')
       expect(content, path).not.toMatch(/['"`]戻る/)
     }
+  })
+})
+
+describe('BackButton のローカライズ (Issue #203)', () => {
+  const buttons: BackButton[] = []
+
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    for (const b of buttons.splice(0)) {
+      if (!b.destroyed) b.destroy()
+    }
+    localStorage.clear()
+  })
+
+  function makeButton(): BackButton {
+    const button = new BackButton(vi.fn())
+    buttons.push(button)
+    return button
+  }
+
+  function labelOf(button: BackButton): Text {
+    const label = button.children.find(c => c instanceof Text)
+    if (!label) throw new Error('label Text not found')
+    return label as Text
+  }
+
+  function underlineOf(button: BackButton): Graphics {
+    const g = button.children.find(c => c instanceof Graphics)
+    if (!g) throw new Error('underline Graphics not found')
+    return g as Graphics
+  }
+
+  /** 下線の線そのものの長さ (BB134-T12 と同じく stroke の 0.5×2 を除く)。 */
+  function underlineWidth(button: BackButton): number {
+    const b = underlineOf(button).getLocalBounds()
+    return b.maxX - b.minX - 1
+  }
+
+  it('BB203-T01: LABEL_WIDTH_PX_BY_LANGUAGE は { ja: 60, en: 56 } で、labelWidthPx がそれを返す', () => {
+    expect(LABEL_WIDTH_PX_BY_LANGUAGE).toEqual({ ja: 60, en: 56 })
+    expect(labelWidthPx('ja')).toBe(60)
+    expect(labelWidthPx('ja')).toBe(LABEL_WIDTH_PX)
+    expect(labelWidthPx('en')).toBe(56)
+  })
+
+  it('BB203-T02: 保存済み en で生成するとラベルは BACK、下線幅は約 56', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const button = makeButton()
+    expect(labelOf(button).text).toBe('BACK')
+    const b = underlineOf(button).getLocalBounds()
+    expect(b.minX).toBeCloseTo(0 - 0.5, 5)
+    expect(b.maxX).toBeCloseTo(0 + 56 + 0.5, 5)
+    expect(underlineWidth(button)).toBeCloseTo(56, 5)
+  })
+
+  it('BB203-T03: 言語変更は同じ個体のラベルと下線幅へその場で効いて往復し、destroy 後は例外なくラベルも変わらない', () => {
+    const button = makeButton()
+    expect(labelOf(button).text).toBe('もどる')
+    expect(underlineWidth(button)).toBeCloseTo(60, 5)
+
+    setLanguage('en')
+    expect(labelOf(button).text).toBe('BACK')
+    expect(underlineWidth(button)).toBeCloseTo(56, 5)
+
+    setLanguage('ja')
+    expect(labelOf(button).text).toBe('もどる')
+    expect(underlineWidth(button)).toBeCloseTo(60, 5)
+
+    // destroy 後は購読解除済み: setLanguage は例外なく、破棄済み
+    // ボタンへの再描画も走らない。destroy で Text.text 自体は null 化
+    // されるため、検証は OptionsScene の TC-183-O-08 と同じく
+    // 「text への代入が destroy 後に走らないこと」で見る。
+    const label = labelOf(button)
+    let assignments = 0
+    let current = label.text
+    Object.defineProperty(label, 'text', {
+      configurable: true,
+      get: () => current,
+      set: (v: string) => {
+        assignments++
+        current = v
+      },
+    })
+    button.destroy()
+    const afterDestroy = assignments
+    expect(() => setLanguage('en')).not.toThrow()
+    expect(assignments).toBe(afterDestroy)
+    expect(current).toBe('もどる')
   })
 })

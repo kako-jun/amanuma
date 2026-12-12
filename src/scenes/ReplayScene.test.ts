@@ -1,9 +1,10 @@
 /**
  * ReplayScene のテスト (Issue #168)。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createInitialGameState, type GameState } from '../types/GameState'
 import { REPLAY_STEP_INTERVAL_MS, ReplayScene } from './ReplayScene'
+import { setLanguage } from '../lib/language'
 
 function stateWith(score: number): GameState {
   const s = createInitialGameState()
@@ -57,7 +58,8 @@ describe('ReplayScene', () => {
 // ----------------------------------------------------------------------
 
 import type { KeyboardManager } from '../input/KeyboardManager'
-import type { Text } from 'pixi.js'
+import { Text, type FederatedPointerEvent, type TextStyle } from 'pixi.js'
+import { CLICKABLE_FILL, CLICKABLE_FONT_FAMILY } from './clickableStyle'
 
 interface ReplayInternals {
   stepLabel: Text
@@ -185,5 +187,141 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     expect(internals.renderers[0].state).toBe(p1b)
     expect(internals.renderers[1].state).toBe(p2b)
     scene.destroy()
+  })
+})
+
+describe('ReplayScene の終了行スタイル (Issue #198)', () => {
+  function expectClickable(style: TextStyle, fontSize: number, hover = false) {
+    expect(style.fontFamily).toBe(CLICKABLE_FONT_FAMILY)
+    expect(style.fontSize).toBe(fontSize)
+    expect(style.fontWeight).toBe('700')
+    expect(style.fill).toBe(CLICKABLE_FILL)
+    expect(style.letterSpacing).toBe(0)
+    const s = style.dropShadow as {
+      color: unknown
+      alpha: number
+      blur: number
+      angle: number
+      distance: number
+    } | null
+    expect(s).not.toBeNull()
+    expect(s?.color).toBe(0xa5e8fa)
+    expect(s?.alpha).toBe(hover ? 0.95 : 0.6)
+    expect(s?.blur).toBeCloseTo(fontSize * (hover ? 2 : 1) * (14 / 128), 5)
+    expect(s?.angle).toBe(0)
+    expect(s?.distance).toBe(0)
+  }
+
+  function exitTextOf(scene: ReplayScene): Text {
+    // 終了行のラベルは Issue #203 で辞書化されたため、文言ではなく
+    // クリック可能な唯一の Text (cursor pointer) で特定する。
+    const t = scene.children.find(
+      c => c instanceof Text && c.cursor === 'pointer'
+    )
+    if (!t) throw new Error('終了行が見つからない')
+    return t as Text
+  }
+
+  it('TC-198-RP-01: 終了行は通常時に共有クリック可能スタイル (16px) で eventMode static / cursor pointer', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    const exitText = exitTextOf(scene)
+    expectClickable(exitText.style, 16)
+    expect(exitText.eventMode).toBe('static')
+    expect(exitText.cursor).toBe('pointer')
+    scene.destroy()
+  })
+
+  it('TC-198-RP-02: 終了行の hover で hover スタイルになり、pointerout で戻り、pointertap で onExit が 1 回呼ばれる', () => {
+    const onExit = vi.fn()
+    const scene = new ReplayScene({ onExit })
+    const exitText = exitTextOf(scene)
+    exitText.emit('pointerover', {} as FederatedPointerEvent)
+    expectClickable(exitText.style, 16, true)
+    exitText.emit('pointerout', {} as FederatedPointerEvent)
+    expectClickable(exitText.style, 16)
+    exitText.emit('pointertap', {} as FederatedPointerEvent)
+    expect(onExit).toHaveBeenCalledTimes(1)
+    scene.destroy()
+  })
+})
+
+
+// ----------------------------------------------------------------------
+// 観点 (Issue #203): ReplayScene のローカライズ
+// ----------------------------------------------------------------------
+
+interface Replay203Internals {
+  stepLabel: Text
+  hintText: Text
+  exitText: Text
+}
+
+const internals203Of = (s: ReplayScene): Replay203Internals =>
+  s as unknown as Replay203Internals
+
+describe('ReplayScene のローカライズ (Issue #203)', () => {
+  const scenes: ReplayScene[] = []
+
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    localStorage.clear()
+  })
+
+  function makeScene(): ReplayScene {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scenes.push(scene)
+    return scene
+  }
+
+  it('T203-P-01: 保存済み en ではヒントと終了行が英語になる', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeScene()
+    const internals = internals203Of(scene)
+    expect(internals.hintText.text).toBe('← →: STEP / Esc: BACK TO TITLE')
+    expect(internals.exitText.text).toBe('BACK TO TITLE')
+  })
+
+  it('T203-P-02: en ではステップラベルが START (0 / 2 MOVES) → MOVE 1 / 2 と進む', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeScene()
+    scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
+    const internals = internals203Of(scene)
+    expect(internals.stepLabel.text).toBe('START (0 / 2 MOVES)')
+    scene.stepForward()
+    expect(internals.stepLabel.text).toBe('MOVE 1 / 2')
+  })
+
+  it('T203-P-03: 言語変更は同じ個体のヒント・終了行・ステップラベルへその場で効き、destroy 後は例外なく文言も変わらない', () => {
+    const scene = makeScene()
+    scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
+    const internals = internals203Of(scene)
+    expect(internals.hintText.text).toBe('← →: ステップ / Esc: タイトルへ')
+    expect(internals.exitText.text).toBe('タイトルへ')
+    expect(internals.stepLabel.text).toBe('初期局面 (0 / 2 手)')
+
+    setLanguage('en')
+    expect(internals.hintText.text).toBe('← →: STEP / Esc: BACK TO TITLE')
+    expect(internals.exitText.text).toBe('BACK TO TITLE')
+    expect(internals.stepLabel.text).toBe('START (0 / 2 MOVES)')
+
+    setLanguage('ja')
+    expect(internals.hintText.text).toBe('← →: ステップ / Esc: タイトルへ')
+    expect(internals.exitText.text).toBe('タイトルへ')
+    expect(internals.stepLabel.text).toBe('初期局面 (0 / 2 手)')
+
+    // destroy 後は購読解除済み: setLanguage は例外なく、破棄済み
+    // シーンの文言も変わらない。
+    scene.destroy()
+    const hintAfterDestroy = internals.hintText.text
+    const exitAfterDestroy = internals.exitText.text
+    expect(() => setLanguage('en')).not.toThrow()
+    expect(internals.hintText.text).toBe(hintAfterDestroy)
+    expect(internals.exitText.text).toBe(exitAfterDestroy)
   })
 })

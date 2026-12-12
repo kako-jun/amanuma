@@ -21,8 +21,11 @@ import {
   PORTRAIT_VIEW_W,
   SCORE_RIGHT_CLEARANCE_PX,
   SCORE_TOP_PX,
-  TITLE_LOGO_ASPECT,
+  TITLE_LOGO_GLYPH_ASPECT,
+  TITLE_LOGO_GLYPH_HEIGHT_PX,
+  TITLE_LOGO_GLYPH_WIDTH_PX,
   TITLE_LOGO_MARGIN_PX,
+  TITLE_LOGO_PADDING_PX,
   TITLE_MENU_RIGHT_MARGIN_PX,
   VIEW_H,
   VIEW_W,
@@ -44,6 +47,7 @@ import {
   scoreDisplayAnchor,
   scoreDisplayFitScale,
   titleLayout,
+  titleLogoSpritePlacement,
   singleLayout,
   versusLayout,
   versusNixieLayout,
@@ -317,10 +321,10 @@ describe('layout: プレート幅と接地影 (Issue #79)', () => {
 
   it('L79-03: contactShadowRect(240, 480) の実値', () => {
     const rect = contactShadowRect(BOARD_W, BOARD_H)
-    expect(rect.x).toBeCloseTo(-52.2279793, 6)
-    expect(rect.y).toBeCloseTo(514.2040816, 6)
-    expect(rect.width).toBeCloseTo(335.7512953, 6)
-    expect(rect.height).toBe(32)
+    expect(rect.x).toBeCloseTo(-58.4455958, 6)
+    expect(rect.y).toBeCloseTo(510.2040816, 6)
+    expect(rect.width).toBeCloseTo(348.1865285, 6)
+    expect(rect.height).toBe(40)
   })
 
   it('L79-04: 影の中心線 (rect.y + height/2) はプレート底面 = 480 + 下はみ出し ≈ 530.2040816', () => {
@@ -339,25 +343,25 @@ describe('layout: プレート幅と接地影 (Issue #79)', () => {
     expect(centerX).not.toBeCloseTo(BOARD_W / 2, 6)
   })
 
-  it('L79-06: 定数固定 CONTACT_SHADOW_WIDTH_RATIO=1.08 / CONTACT_SHADOW_HEIGHT_PX=32', () => {
-    expect(CONTACT_SHADOW_WIDTH_RATIO).toBe(1.08)
-    expect(CONTACT_SHADOW_HEIGHT_PX).toBe(32)
+  it('L79-06: 定数固定 CONTACT_SHADOW_WIDTH_RATIO=1.12 / CONTACT_SHADOW_HEIGHT_PX=40', () => {
+    expect(CONTACT_SHADOW_WIDTH_RATIO).toBe(1.12)
+    expect(CONTACT_SHADOW_HEIGHT_PX).toBe(40)
   })
 
-  it('L79-07: 線形性 — 盤面2倍で影の width は2倍、height は 32 のまま', () => {
+  it('L79-07: 線形性 — 盤面2倍で影の width は2倍、height は 40 のまま', () => {
     const base = contactShadowRect(BOARD_W, BOARD_H)
     const doubled = contactShadowRect(BOARD_W * 2, BOARD_H * 2)
     expect(doubled.width).toBeCloseTo(base.width * 2, 10)
-    expect(doubled.height).toBe(32)
-    expect(base.height).toBe(32)
+    expect(doubled.height).toBe(40)
+    expect(base.height).toBe(40)
   })
 
-  it('L79-08: 退化入力 contactShadowRect(0, 0) は width 0・x 0・y −16 (現行挙動の固定)', () => {
+  it('L79-08: 退化入力 contactShadowRect(0, 0) は width 0・x 0・y −20 (現行挙動の固定)', () => {
     const rect = contactShadowRect(0, 0)
     expect(rect.width).toBe(0)
     expect(rect.x).toBe(0)
-    expect(rect.y).toBe(-16)
-    expect(rect.height).toBe(32)
+    expect(rect.y).toBe(-20)
+    expect(rect.height).toBe(40)
   })
 })
 
@@ -720,7 +724,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       logoX: -380,
       logoY: -305,
       logoWidth: 600,
-      logoHeight: 600 * TITLE_LOGO_ASPECT,
+      logoHeight: 600 * TITLE_LOGO_GLYPH_ASPECT,
       menuRightX: 392,
       menuStartY: 147,
       menuLineHeight: 60,
@@ -739,7 +743,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       logoX: -190,
       logoY: -350,
       logoWidth: 380,
-      logoHeight: 380 * TITLE_LOGO_ASPECT,
+      logoHeight: 380 * TITLE_LOGO_GLYPH_ASPECT,
       menuRightX: 202,
       menuStartY: 187,
       menuLineHeight: 62,
@@ -772,13 +776,13 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     }
   })
 
-  it('TC-85-L-13: ロゴ寸法は両寸法とも logoWidth × TITLE_LOGO_ASPECT の導出式を満たす', () => {
+  it('TC-85-L-13: ロゴ寸法は両寸法とも logoWidth × TITLE_LOGO_GLYPH_ASPECT の導出式を満たす (Issue #194 でグリフ部の比へ)', () => {
     for (const [viewW, viewH] of [
       [800, 650],
       [420, 740],
     ] as const) {
       const layout = titleLayout(viewW, viewH)
-      expect(layout.logoHeight).toBe(layout.logoWidth * TITLE_LOGO_ASPECT)
+      expect(layout.logoHeight).toBe(layout.logoWidth * TITLE_LOGO_GLYPH_ASPECT)
       expect(layout.logoHeight).toBeGreaterThan(0)
       expect(layout.logoWidth).toBeLessThanOrEqual(
         viewW - 40 // 左右マージン 20 × 2
@@ -1097,7 +1101,7 @@ describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () 
       logoX: -230,
       logoY: -230,
       logoWidth: 460,
-      logoHeight: 460 * TITLE_LOGO_ASPECT,
+      logoHeight: 460 * TITLE_LOGO_GLYPH_ASPECT,
       menuRightX: 242,
       menuStartY: 72,
       menuLineHeight: 60,
@@ -1156,7 +1160,7 @@ describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () 
       expect(layout.logoX).toBe(c.logoX)
       expect(layout.logoY).toBe(c.logoY)
       expect(layout.logoWidth).toBe(c.logoWidth)
-      expect(layout.logoHeight).toBe(c.logoWidth * TITLE_LOGO_ASPECT)
+      expect(layout.logoHeight).toBe(c.logoWidth * TITLE_LOGO_GLYPH_ASPECT)
     }
   })
 
@@ -1201,6 +1205,60 @@ describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () 
     for (const p of paths) {
       expect(sources[p], p).not.toContain(removedName)
     }
+  })
+})
+
+describe('layout: titleLogoSpritePlacement のグリフ矩形不変性 (Issue #194)', () => {
+  /**
+   * スプライト配置 + 余白インセットから画面上のグリフ矩形を復元する。
+   * グリフ矩形 = スプライト原点 + PADDING×scale を左上とし、
+   * 幅・高さは配置スケール × グリフ画素寸法 (TITLE_LOGO_GLYPH_WIDTH_PX /
+   * TITLE_LOGO_GLYPH_HEIGHT_PX) で導出する。layout.logoWidth 経由にすると
+   * 「配置がグリフ寸法を保つ」こと自体を仮定してしまうため、配置から
+   * 独立に寸法を組み立てる。
+   */
+  function glyphRect(viewW: number, viewH: number) {
+    const layout = titleLayout(viewW, viewH)
+    const placement = titleLogoSpritePlacement(layout)
+    return {
+      x: placement.x + TITLE_LOGO_PADDING_PX * placement.scale,
+      y: placement.y + TITLE_LOGO_PADDING_PX * placement.scale,
+      width: placement.scale * TITLE_LOGO_GLYPH_WIDTH_PX,
+      height: placement.scale * TITLE_LOGO_GLYPH_HEIGHT_PX,
+      scale: placement.scale,
+    }
+  }
+
+  it('TC-194-L-01: landscape 800×650 のグリフ矩形は変更前 (原点 (−380, −305), 幅 600) のまま', () => {
+    const rect = glyphRect(800, 650)
+    expect(rect.scale).toBe(600 / TITLE_LOGO_GLYPH_WIDTH_PX)
+    expect(rect.x).toBeCloseTo(-380, 10)
+    expect(rect.y).toBeCloseTo(-305, 10)
+    expect(rect.width).toBe(600)
+    expect(rect.height).toBeCloseTo(
+      (600 * TITLE_LOGO_GLYPH_HEIGHT_PX) / TITLE_LOGO_GLYPH_WIDTH_PX,
+      10
+    )
+    expect(rect.height).toBeCloseTo(600 * (168 / 2976), 10)
+  })
+
+  it('TC-194-L-02: portrait 420×740 のグリフ矩形は変更前 (原点 (−190, −350), 幅 380) のまま', () => {
+    const rect = glyphRect(420, 740)
+    expect(rect.scale).toBe(380 / TITLE_LOGO_GLYPH_WIDTH_PX)
+    expect(rect.x).toBeCloseTo(-190, 10)
+    expect(rect.y).toBeCloseTo(-350, 10)
+    expect(rect.width).toBe(380)
+    expect(rect.height).toBeCloseTo(
+      (380 * TITLE_LOGO_GLYPH_HEIGHT_PX) / TITLE_LOGO_GLYPH_WIDTH_PX,
+      10
+    )
+  })
+
+  it('TC-194-L-03: landscape 800×700 のグリフ矩形 y は変更前の −330 のまま', () => {
+    const rect = glyphRect(800, 700)
+    expect(rect.x).toBeCloseTo(-380, 10)
+    expect(rect.y).toBeCloseTo(-330, 10)
+    expect(rect.width).toBe(600)
   })
 })
 

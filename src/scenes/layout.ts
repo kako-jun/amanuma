@@ -83,10 +83,10 @@ export function beakerPlateWidthPx(boardWidthPx: number): number {
   )
 }
 
-/** 接地影の楕円の高さ [px] (Issue #79)。 */
-export const CONTACT_SHADOW_HEIGHT_PX = 32
-/** 接地影の幅 = プレート幅 × この比率 (Issue #79)。 */
-export const CONTACT_SHADOW_WIDTH_RATIO = 1.08
+/** 接地影の楕円の高さ [px] (Issue #79、Issue #205 で 32 → 40 に拡大)。 */
+export const CONTACT_SHADOW_HEIGHT_PX = 40
+/** 接地影の幅 = プレート幅 × この比率 (Issue #79、Issue #205 で 1.08 → 1.12 に拡大)。 */
+export const CONTACT_SHADOW_WIDTH_RATIO = 1.12
 
 /**
  * 接地影の矩形 (Issue #79、PlayerBoard ローカル座標、純粋関数)。
@@ -209,9 +209,10 @@ export const BACK_BUTTON_ROW_HEIGHT_PX = 46
  * ラベル「もどる」の実測幅には依存しない固定値にする (Text.width の実測は
  * canvas 計測に依存し、環境によっては例外になるため)。判定矩形は
  * ラベルローカル座標で x = 0 起点 (BackButton.ts の hitArea 参照) なので、
- * 左側の余白は無く、ラベル実幅 (全角 3 字 × 20px + 字間の
- * letter-spacing 6px × 2 で約 72px、BackButton.ts の LABEL_WIDTH_PX の
- * 導出参照) との差分約 38px の余白は実質すべて右側に付く。それでも
+ * 左側の余白は無く、ラベル実幅 (全角 3 字 × 20px = 60px、共有
+ * スタイルは letterSpacing 0 (Issue #198)、BackButton.ts の
+ * LABEL_WIDTH_PX の導出参照) との差分約 50px の余白は実質すべて
+ * 右側に付く。それでも
  * なお対戦の P1 表示 (自盤面右寄せ) や盤面には届かない幅に収める。
  */
 export const BACK_BUTTON_HIT_WIDTH_PX = 110
@@ -547,10 +548,39 @@ export function singleLayout(
 }
 
 /**
- * タイトルロゴ画像 (title-logo.png、2976×168) の高さ / 幅の比。
- * 生成スクリプト (tools/make-title-assets.py) の出力寸法から決まる。
+ * タイトルロゴのドットフィールド (グリフ部) の寸法 [px] (Issue #194)。
+ * 生成スクリプト (tools/make-title-assets.py) のドット格子寸法
+ * (124 列 × 7 行 × セル 24px) から決まる。
  */
-export const TITLE_LOGO_ASPECT = 168 / 2976
+export const TITLE_LOGO_GLYPH_WIDTH_PX = 2976
+export const TITLE_LOGO_GLYPH_HEIGHT_PX = 168
+
+/**
+ * タイトルロゴ画像のキャンバス四周の余白 [px] (Issue #194)。
+ * 生成スクリプトの LOGO_PADDING_PX と一致する。ドロップシャドウと
+ * グローのハローが切れないよう設けた余白で、ドットフィールドは
+ * キャンバスの (PADDING, PADDING) の位置に置かれる。
+ */
+export const TITLE_LOGO_PADDING_PX = 64
+
+/** タイトルロゴ画像 (title-logo.png) のキャンバス寸法 [px] (Issue #194)。 */
+export const TITLE_LOGO_CANVAS_WIDTH_PX =
+  TITLE_LOGO_GLYPH_WIDTH_PX + TITLE_LOGO_PADDING_PX * 2
+export const TITLE_LOGO_CANVAS_HEIGHT_PX =
+  TITLE_LOGO_GLYPH_HEIGHT_PX + TITLE_LOGO_PADDING_PX * 2
+
+/**
+ * タイトルロゴ画像 (title-logo.png、3104×296) の高さ / 幅の比。
+ * 生成スクリプト (tools/make-title-assets.py) の出力寸法から決まる。
+ * 余白込みのキャンバス全体の比であり、グリフ部の比ではない
+ * (グリフ部の比は {@link TITLE_LOGO_GLYPH_ASPECT})。
+ */
+export const TITLE_LOGO_ASPECT =
+  TITLE_LOGO_CANVAS_HEIGHT_PX / TITLE_LOGO_CANVAS_WIDTH_PX
+
+/** タイトルロゴのグリフ部 (ドットフィールド) の高さ / 幅の比。 */
+export const TITLE_LOGO_GLYPH_ASPECT =
+  TITLE_LOGO_GLYPH_HEIGHT_PX / TITLE_LOGO_GLYPH_WIDTH_PX
 
 /** タイトルロゴの左上マージン [px] (Issue #112 / #186)。 */
 export const TITLE_LOGO_MARGIN_PX = 20
@@ -591,16 +621,21 @@ export interface TitleLayout {
   mode: LayoutMode
   viewW: number
   viewH: number
-  /** ロゴ画像の左上 x (左端アンカー)。 */
+  /**
+   * ロゴのグリフ部の左上 x (左端アンカー、Issue #194)。
+   * スプライト自体の左上は余白の分だけここから左へずれる
+   * ({@link titleLogoSpritePlacement} 参照)。
+   */
   logoX: number
-  /** ロゴ画像の左上 y (上端アンカー)。 */
+  /** ロゴのグリフ部の左上 y (上端アンカー、Issue #194)。 */
   logoY: number
-  /** ロゴ画像の表示幅 [px]。 */
+  /** ロゴのグリフ部の表示幅 [px] (キャンバス全体の幅ではない、Issue #194)。 */
   logoWidth: number
   /**
-   * ロゴ画像の表示高さ [px] (= logoWidth × TITLE_LOGO_ASPECT)。
-   * TitleScene はテクスチャ幅からスケールを導くため生産コードの
-   * 消費者は無く、レイアウト契約としてテスト/将来利用のために保持する。
+   * ロゴのグリフ部の表示高さ [px] (= logoWidth × TITLE_LOGO_GLYPH_ASPECT)。
+   * TitleScene は {@link titleLogoSpritePlacement} からスケールを導く
+   * ため生産コードの消費者は無く、レイアウト契約としてテスト/
+   * 将来利用のために保持する。
    */
   logoHeight: number
   /** メイン段メニュー行の右端 x (右寄せアンカー)。 */
@@ -638,7 +673,7 @@ export function titleLayout(viewW: number, viewH: number): TitleLayout {
     logoX: -viewW / 2 + TITLE_LOGO_MARGIN_PX,
     logoY: -viewH / 2 + TITLE_LOGO_MARGIN_PX,
     logoWidth,
-    logoHeight: logoWidth * TITLE_LOGO_ASPECT,
+    logoHeight: logoWidth * TITLE_LOGO_GLYPH_ASPECT,
     menuRightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
     menuStartY: lastRowCenterY - 2 * menuLineHeight,
     menuLineHeight,
@@ -647,6 +682,30 @@ export function titleLayout(viewW: number, viewH: number): TitleLayout {
     // 選択段は従来の構図のまま (Issue #108 の 4 行、中央寄せテキスト)。
     setupStartY: portrait ? 180 : 186,
     setupLineHeight: portrait ? 46 : 42,
+  }
+}
+
+/**
+ * タイトルロゴスプライトの配置 (純粋関数、Issue #194)。
+ *
+ * {@link TitleLayout} の logoX / logoY / logoWidth はグリフ部
+ * (ドットフィールド) の幾何であり、画像キャンバスは四周に
+ * {@link TITLE_LOGO_PADDING_PX} の余白を持つ。グリフ部が従来と
+ * 同じ位置・大きさに来るよう、スプライト (anchor 0,0) のスケールは
+ * グリフ幅基準で決め、左上は余白の表示分だけ左上へずらす。
+ * スプライト全体の表示幅は logoWidth × (キャンバス幅 / グリフ幅)
+ * になる。
+ */
+export function titleLogoSpritePlacement(layout: TitleLayout): {
+  x: number
+  y: number
+  scale: number
+} {
+  const scale = layout.logoWidth / TITLE_LOGO_GLYPH_WIDTH_PX
+  return {
+    x: layout.logoX - TITLE_LOGO_PADDING_PX * scale,
+    y: layout.logoY - TITLE_LOGO_PADDING_PX * scale,
+    scale,
   }
 }
 
