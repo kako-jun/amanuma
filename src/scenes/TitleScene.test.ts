@@ -6,12 +6,7 @@
  * `attachInputs` 経由のコールバック発火だけは確認できる。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  Graphics,
-  Rectangle,
-  Text,
-  type FederatedPointerEvent,
-} from 'pixi.js'
+import { Graphics, Rectangle, Text, type FederatedPointerEvent } from 'pixi.js'
 import { TitleScene, type TitleAction } from './TitleScene'
 import { OptionsScene } from './OptionsScene'
 import { KeyboardManager } from '../input/KeyboardManager'
@@ -1215,10 +1210,7 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     single.scene.setContinueAvailable(true)
     tap(single.scene, 'シングル')
     tap(single.scene, MODE_LABEL[single.scene.getSelection().mode])
-    tap(
-      single.scene,
-      DIFFICULTY_LABEL[single.scene.getSelection().difficulty]
-    )
+    tap(single.scene, DIFFICULTY_LABEL[single.scene.getSelection().difficulty])
     tap(single.scene, 'はじめる')
     expect(single.rec.started).toEqual([
       { kind: 'single', mode: 'timeAttack', difficulty: 'normal' },

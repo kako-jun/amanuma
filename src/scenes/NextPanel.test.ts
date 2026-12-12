@@ -159,11 +159,7 @@ describe('NextPanel.setQueue', () => {
     // setQueue の長さ違いへの寛容な扱いは任意局面への防御として残す。
     const panel = new NextPanel()
     const p = internals(panel)
-    panel.setQueue([
-      singleCellPiece(2),
-      singleCellPiece(4),
-      singleCellPiece(6),
-    ])
+    panel.setQueue([singleCellPiece(2), singleCellPiece(4), singleCellPiece(6)])
     expect(p.shown).toEqual([singleCellPiece(2), singleCellPiece(4)])
     expect(p.nextText.text).toBe('2')
     expect(p.next2Text.text).toBe('4')
@@ -367,7 +363,10 @@ function restingPanel(): NextPanel {
  * 飛ばない (S 系テストで固定)。
  */
 function advanceQueue(panel: NextPanel, queue: BlockValue[]): void {
-  panel.setQueue(queue.map(v => singleCellPiece(v)), { advanced: true })
+  panel.setQueue(
+    queue.map(v => singleCellPiece(v)),
+    { advanced: true }
+  )
 }
 
 /** ポーズのスナップショット (ミュータブルな表示オブジェクトから値を抜く)。 */
