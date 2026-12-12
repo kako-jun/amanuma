@@ -39,7 +39,6 @@ import {
 } from './scenes/resultOverlay'
 import { OptionsScene } from './scenes/OptionsScene'
 import { serializeKifuYaml } from './kifu/yaml'
-import { renderKifuMarkdown } from './kifu/markdown'
 import { downloadTextFile, kifuFilename } from './kifu/download'
 import { simulateKifu } from './kifu/replay'
 import type { KifuRecord } from './kifu/types'
@@ -842,6 +841,9 @@ async function bootstrap(): Promise<void> {
     versusScene.update(ticker)
     // 棋譜リプレイ (Issue #168): アクティブな間だけ自動送りを進める。
     if (activeSceneKey === 'replay') replayScene.update(ticker.deltaMS)
+    // リザルト (Issue #197): オーバーレイが存在する間だけ、入力猶予
+    // 期間の終了を監視させ、猶予明けにボタンが通常表示へ戻るようにする。
+    if (resultScene && !resultScene.destroyed) resultScene.update()
     // 月明かりはシーン・ゲーム状態と無関係に自律で進める (背景演出)。
     moonlight.update(ticker.deltaMS)
   })
@@ -1532,21 +1534,14 @@ async function bootstrap(): Promise<void> {
   /** 棋譜レコードから ResultScene 用のアクション群を作る (Issue #168)。 */
   function kifuActionsFor(kifu: KifuRecord): {
     onKifuYaml: () => void
-    onKifuMarkdown: () => void
     onReplay: () => void
   } {
     return {
       onKifuYaml: () =>
         downloadTextFile(
-          kifuFilename(kifu, 'yaml'),
+          kifuFilename(kifu),
           serializeKifuYaml(kifu),
           'text/yaml;charset=utf-8'
-        ),
-      onKifuMarkdown: () =>
-        downloadTextFile(
-          kifuFilename(kifu, 'md'),
-          renderKifuMarkdown(kifu),
-          'text/markdown;charset=utf-8'
         ),
       onReplay: () => showReplay(kifu),
     }
