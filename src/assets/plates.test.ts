@@ -530,7 +530,7 @@ describe('createFeatherTexture (Canvas スタブ, Issue #77)', () => {
  *
  * 前提数値: BEAKER_INNER = {left .128, top .134, right .900, bottom .918}、
  * マスク 256×512、blurU = 8/256 = 0.03125、blurV = 8/512 = 0.015625、
- * 底ガラス帯開始 v0 = 0.918 − 0.02 = 0.898、帯幅 1 − v0 = 0.102。
+ * 底ガラス帯開始 v0 = 0.918 − 0.035 = 0.883、帯幅 1 − v0 = 0.117。
  * waterRegionFactor は waterMaskAlphaFactor の係数 s そのもの
  * (戻り値 = s、waterMask 側は 1 − 0.15・s)。
  */
@@ -635,28 +635,33 @@ describe('waterRegionFactor (Issue #79)', () => {
 })
 
 describe('baseGlassFactor (Issue #79)', () => {
-  const V0 = 0.898 // BEAKER_INNER.bottom (0.918) − BASE_GLASS_RISE_RATIO (0.02)
+  const V0 = 0.883 // BEAKER_INNER.bottom (0.918) − BASE_GLASS_RISE_RATIO (0.035)
 
-  it('P79-17: 下側閾値3点 — v=0.897/0.898 は 0、v=0.899 は ≈0.000286 で 0 より大', () => {
-    expect(baseGlassFactor(0.897)).toBe(0)
+  it('P79-17: 下側閾値3点 — v=0.882/0.883 は 0、v=0.884 は ≈0.000218 で 0 より大', () => {
+    expect(baseGlassFactor(0.882)).toBe(0)
     expect(baseGlassFactor(V0)).toBe(0)
-    const just = baseGlassFactor(0.899)
-    expect(just).toBeCloseTo(0.000286, 5)
+    const just = baseGlassFactor(0.884)
+    expect(just).toBeCloseTo(0.000218, 5)
     expect(just).toBeGreaterThan(0)
   })
 
-  it('P79-18: 上側閾値3点 — v=0.999 は ≈0.999714 で 1 未満、v=1/1.001 は 1 (クランプ)', () => {
+  it('P79-18: 上側閾値3点 — v=0.999 は ≈0.999782 で 1 未満、v=1/1.001 は 1 (クランプ)', () => {
     const just = baseGlassFactor(0.999)
-    expect(just).toBeCloseTo(0.999714, 5)
+    expect(just).toBeCloseTo(0.999782, 5)
     expect(just).toBeLessThan(1)
     expect(baseGlassFactor(1)).toBe(1)
     expect(baseGlassFactor(1.001)).toBe(1)
   })
 
-  it('P79-19: 中点 v=0.949 は 0.5、1/4 点 (t=0.25/0.75) は 0.15625 / 0.84375', () => {
-    expect(baseGlassFactor(0.949)).toBeCloseTo(0.5, 10)
-    expect(baseGlassFactor(V0 + 0.25 * 0.102)).toBeCloseTo(0.15625, 10)
-    expect(baseGlassFactor(V0 + 0.75 * 0.102)).toBeCloseTo(0.84375, 10)
+  it('P79-19: 中点 v=0.9415 は 0.5、1/4 点 (t=0.25/0.75) は 0.15625 / 0.84375', () => {
+    expect(baseGlassFactor(0.9415)).toBeCloseTo(0.5, 10)
+    expect(baseGlassFactor(V0 + 0.25 * 0.117)).toBeCloseTo(0.15625, 10)
+    expect(baseGlassFactor(V0 + 0.75 * 0.117)).toBeCloseTo(0.84375, 10)
+  })
+
+  it('P205-03: 帯開始のリテラル境界 — baseGlassFactor(0.883 − 0.001) は 0、baseGlassFactor(0.883 + 0.001) は 0 より大', () => {
+    expect(baseGlassFactor(0.883 - 0.001)).toBe(0)
+    expect(baseGlassFactor(0.883 + 0.001)).toBeGreaterThan(0)
   })
 
   it('P79-20: 範囲外クランプと単調性 — v=0/−1/−∞ は 0、v=2/+∞ は 1、[v0,1] で単調非減少かつ値域 [0,1]', () => {
@@ -666,8 +671,8 @@ describe('baseGlassFactor (Issue #79)', () => {
     expect(baseGlassFactor(2)).toBe(1)
     expect(baseGlassFactor(Number.POSITIVE_INFINITY)).toBe(1)
     let prev = Number.NEGATIVE_INFINITY
-    for (let k = 0; k <= 102; k++) {
-      const value = baseGlassFactor(V0 + (k / 102) * (1 - V0))
+    for (let k = 0; k <= 117; k++) {
+      const value = baseGlassFactor(V0 + (k / 117) * (1 - V0))
       expect(value).toBeGreaterThanOrEqual(prev)
       expect(value).toBeGreaterThanOrEqual(0)
       expect(value).toBeLessThanOrEqual(1)
@@ -680,11 +685,11 @@ describe('baseGlassFactor (Issue #79)', () => {
     expect(baseGlassFactor(Number.NaN)).toBeNaN()
   })
 
-  it('P79-22: 定数固定 BASE_GLASS_RISE_RATIO=0.02 / MAX_ALPHA=0.45、帯開始 v0 は BEAKER_INNER.bottom − ratio の導出位置', () => {
-    expect(BASE_GLASS_RISE_RATIO).toBe(0.02)
-    expect(BASE_GLASS_MAX_ALPHA).toBe(0.45)
+  it('P79-22: 定数固定 BASE_GLASS_RISE_RATIO=0.035 / MAX_ALPHA=0.65、帯開始 v0 は BEAKER_INNER.bottom − ratio の導出位置', () => {
+    expect(BASE_GLASS_RISE_RATIO).toBe(0.035)
+    expect(BASE_GLASS_MAX_ALPHA).toBe(0.65)
     const v0 = BEAKER_INNER.bottom - BASE_GLASS_RISE_RATIO
-    expect(v0).toBeCloseTo(0.898, 12)
+    expect(v0).toBeCloseTo(0.883, 12)
     expect(baseGlassFactor(v0)).toBe(0)
     expect(baseGlassFactor(v0 + 0.001)).toBeGreaterThan(0)
     expect(baseGlassFactor(v0 - 0.001)).toBe(0)
@@ -705,11 +710,12 @@ describe('baseGlassEdgeFactor / baseGlassAlpha (Issue #79 レビュー S2)', () 
     expect(baseGlassEdgeFactor(0.06, 0.94)).toBeCloseTo(0.25, 12)
   })
 
-  it('P79-35: baseGlassAlpha は縦の濃さ × 縁係数 — 帯中点の中央列 ≈0.0956、縁と v=1 では 0', () => {
-    // v=0.949: factor 0.5 × 0.45 × 下端係数 (1−0.949)/0.12 = 0.425。
-    expect(baseGlassAlpha(0.5, 0.949)).toBeCloseTo(0.5 * 0.45 * 0.425, 10)
-    expect(baseGlassAlpha(0, 0.949)).toBe(0)
-    expect(baseGlassAlpha(1, 0.949)).toBe(0)
+  it('P79-35: baseGlassAlpha は縦の濃さ × 縁係数 — 帯中点の中央列 ≈0.1584375、縁と v=1 では 0', () => {
+    // v=0.9415: factor 0.5 × 0.65 × 下端係数 (1−0.9415)/0.12 = 0.4875。
+    expect(baseGlassAlpha(0.5, 0.9415)).toBeCloseTo(0.5 * 0.65 * 0.4875, 10)
+    expect(baseGlassAlpha(0.5, 0.9415)).toBeCloseTo(0.1584375, 10)
+    expect(baseGlassAlpha(0, 0.9415)).toBe(0)
+    expect(baseGlassAlpha(1, 0.9415)).toBe(0)
     expect(baseGlassAlpha(0.5, 1)).toBe(0)
     // 帯より上では縦係数自体が 0。
     expect(baseGlassAlpha(0.5, 0.5)).toBe(0)
@@ -1343,8 +1349,8 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
       expect(rec.canvas.width).toBe(256)
       expect(rec.canvas.height).toBe(64)
       expect(rec.radialStops).toEqual([
-        [0, 'rgba(10,8,28,0.9)'],
-        [0.55, 'rgba(10,8,28,0.45)'],
+        [0, 'rgba(10,8,28,0.95)'],
+        [0.6, 'rgba(10,8,28,0.6)'],
         [1, 'rgba(10,8,28,0)'],
       ])
       for (const [, color] of rec.radialStops) {
@@ -1395,6 +1401,33 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
       expect(alphaAt(128, 32)).toBeGreaterThan(0)
       expect(alphaAt(0, 32)).toBeLessThan(alphaAt(128, 32))
       expect(alphaAt(255, 32)).toBeLessThan(alphaAt(128, 32))
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  it('P205-02: 底ガラステクスチャの絶対 alpha バイト — 中央列・帯中間の画素 (128, 32) はリテラル 0.65 から計算した 41', async () => {
+    const s = await setupFreshPlates({ withDocument: true })
+    try {
+      const tex = s.fresh.getBaseGlassTexture()
+      expect(tex).not.toBeNull()
+      const rec = s.created[0]
+      const image = rec.putImages[0]
+      expect(image).toBeDefined()
+      const alphaAt = (x: number, y: number) =>
+        image.data[(y * 256 + x) * 4 + 3]
+      // 期待バイトは imported baseGlassAlpha から導出せず、リテラルで計算する
+      // (MAX_ALPHA が退行しても baseGlassAlpha が自己整合なままでは検出できないため)。
+      // 画素 (128, 32) の中心サンプリング (テクスチャ 256×64、帯 [v0, 1]):
+      //   u = (128 + 0.5) / 256 = 0.501953125
+      //   v = 0.883 + ((32 + 0.5) / 64) × (1 − 0.883) = 0.9424140625
+      //   t = (v − 0.883) / 0.117 = 0.5078125
+      //   factor(v) = t²(3 − 2t) ≈ 0.511718
+      //   edgeFactor(u, v): 左右は 1 (u / 0.12 > 1 かつ (1 − u) / 0.12 > 1)、
+      //     下端は (1 − v) / 0.12 = 0.0575859375 / 0.12 ≈ 0.479883
+      //   byte = round(255 × 0.511718 × 0.65 × 0.479883)
+      //        = round(40.7023…) = 41
+      expect(alphaAt(128, 32)).toBe(41)
     } finally {
       s.cleanup()
     }
