@@ -79,12 +79,10 @@ const glassMock = vi.hoisted(() => ({
 }))
 
 vi.mock('./effects/glassBlock', async importOriginal => {
-  const actual =
-    await importOriginal<typeof import('./effects/glassBlock')>()
+  const actual = await importOriginal<typeof import('./effects/glassBlock')>()
   return {
     ...actual,
-    getGlassBlockTexture: () =>
-      glassMock.enabled ? glassMock.texture : null,
+    getGlassBlockTexture: () => (glassMock.enabled ? glassMock.texture : null),
   }
 })
 
@@ -2669,12 +2667,8 @@ describe('BoardRenderer の硬いガラス幾何 (Issue #106)', () => {
       c => c[0] as unknown as { color: number; alpha?: number }
     )
     const color = BLOCK_COLORS[3]
-    expect(
-      fills.some(f => f.color === color && f.alpha === 0.1)
-    ).toBe(true)
-    expect(
-      fills.some(f => f.color === color && f.alpha === 0.05)
-    ).toBe(true)
+    expect(fills.some(f => f.color === color && f.alpha === 0.1)).toBe(true)
+    expect(fills.some(f => f.color === color && f.alpha === 0.05)).toBe(true)
 
     renderer.destroy({ children: true })
   })
@@ -2736,9 +2730,9 @@ describe('BoardRenderer の多セルピース描画 (Issue #110)', () => {
 
     // 落下セルの数字テキスト: 中心は (col*48+24, row*48+24)。
     // 横揺れ (sway ±2.4px) の範囲で一致を見る。
-    const texts = (
-      renderer as unknown as TextPoolView
-    ).textPool.filter(t => t.visible)
+    const texts = (renderer as unknown as TextPoolView).textPool.filter(
+      t => t.visible
+    )
     const expected: { value: string; cx: number; cy: number }[] = [
       { value: '2', cx: 2 * CELL_SIZE + 24, cy: 4 * CELL_SIZE + 24 },
       { value: '3', cx: 2 * CELL_SIZE + 24, cy: 5 * CELL_SIZE + 24 },

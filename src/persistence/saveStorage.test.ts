@@ -15,10 +15,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BoardCell, GameState } from '../types/GameState'
-import {
-  GAME_STATE_FORMAT_VERSION,
-  serializeGameState,
-} from './gameStateCodec'
+import { GAME_STATE_FORMAT_VERSION, serializeGameState } from './gameStateCodec'
 import {
   SAVE_STORAGE_KEY,
   STATE_QUERY_PARAM,
@@ -66,7 +63,10 @@ describe('saveStorage', () => {
 
   describe('localStorage 往復', () => {
     it('save → load で deep-equal、save の戻りは true', () => {
-      const state = makeState({ score: 50, nextBlocks: [singleCellPiece(4), singleCellPiece(1)] })
+      const state = makeState({
+        score: 50,
+        nextBlocks: [singleCellPiece(4), singleCellPiece(1)],
+      })
       expect(saveGameState(state)).toBe(true)
       expect(loadGameState()).toEqual(state)
     })

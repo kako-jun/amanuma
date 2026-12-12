@@ -169,10 +169,7 @@ describe('is777Clear (Issue #108)', () => {
     ])
     s.overflowCells = [{ value: 7, col: 2, row: -1 }]
     expect(
-      is777Clear(
-        s,
-        new Set([overflowPositionKey(2, -1), key(0, 2), key(1, 2)])
-      )
+      is777Clear(s, new Set([overflowPositionKey(2, -1), key(0, 2), key(1, 2)]))
     ).toBe(true)
   })
 
@@ -262,10 +259,7 @@ describe('is777Clear 追加観点 (TD108, Issue #108)', () => {
     const s = stateWith(rows)
     s.overflowCells = [{ value: 7, col: 3, row: -1 }]
     expect(
-      is777Clear(
-        s,
-        new Set([overflowPositionKey(3, -1), key(0, 2), key(1, 2)])
-      )
+      is777Clear(s, new Set([overflowPositionKey(3, -1), key(0, 2), key(1, 2)]))
     ).toBe(false)
   })
 
@@ -276,10 +270,7 @@ describe('is777Clear 追加観点 (TD108, Issue #108)', () => {
     const s = stateWith(rows)
     s.overflowCells = [{ value: 3, col: 2, row: -1 }]
     expect(
-      is777Clear(
-        s,
-        new Set([overflowPositionKey(2, -1), key(0, 2), key(1, 2)])
-      )
+      is777Clear(s, new Set([overflowPositionKey(2, -1), key(0, 2), key(1, 2)]))
     ).toBe(false)
   })
 
@@ -289,10 +280,7 @@ describe('is777Clear 追加観点 (TD108, Issue #108)', () => {
     const s = stateWith(rows)
     s.overflowCells = [{ value: 7, col: 2, row: -1 }]
     expect(
-      is777Clear(
-        s,
-        new Set([overflowPositionKey(2, -1), key(0, 2), key(0, 3)])
-      )
+      is777Clear(s, new Set([overflowPositionKey(2, -1), key(0, 2), key(0, 3)]))
     ).toBe(false)
   })
 
