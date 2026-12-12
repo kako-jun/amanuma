@@ -12,9 +12,9 @@
  * (TitleScene.assets.test.ts と同じ流儀)。
  *
  * センチネルの寸法はコミット済み PNG の実寸 (T208-P05 で固定) に
- * 揃えてある: ja gameover 1780×240 / ja cleared 860×220 /
- * ja win・lose 1520×240 / en gameover 1460×180 / en cleared 900×180 /
- * en win 1100×180 / en lose 1240×180。
+ * 揃えてある: ja gameover 1908×368 / ja cleared 988×348 /
+ * ja win・lose 1648×368 / en gameover 1588×308 / en cleared 1028×308 /
+ * en win 1228×308 / en lose 1368×308。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -50,16 +50,16 @@ vi.mock('../assets/plates', async importOriginal => {
     })
   const tex: HeadingTexMap = {
     ja: {
-      gameover: mk(1780, 240),
-      cleared: mk(860, 220),
-      win: mk(1520, 240),
-      lose: mk(1520, 240),
+      gameover: mk(1908, 368),
+      cleared: mk(988, 348),
+      win: mk(1648, 368),
+      lose: mk(1648, 368),
     },
     en: {
-      gameover: mk(1460, 180),
-      cleared: mk(900, 180),
-      win: mk(1100, 180),
-      lose: mk(1240, 180),
+      gameover: mk(1588, 308),
+      cleared: mk(1028, 308),
+      win: mk(1228, 308),
+      lose: mk(1368, 308),
     },
   }
   h.tex = tex
@@ -229,6 +229,16 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     expect(h.calls).toEqual(['ja:win', 'ja:lose'])
   })
 
+  it('T208-F03: 言語 en で見出しテクスチャが null の場合は、フォールバック Text が英語文言になる (Issue #203 の i18n 見出し)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    h.nullFor = 'en:win'
+    const { scene } = makeScene('win')
+    const fallback = internals(scene).headline
+    expect(fallback).toBeInstanceOf(Text)
+    expect((fallback as Text).text).toBe('YOU WIN')
+    expect(h.calls).toEqual(['en:win'])
+  })
+
   it('T208-L01: 見出しスプライトは anchor (0.5, 0.5) / x=0 / y=headlineY (landscape −120 / portrait −260)', () => {
     const { scene } = makeScene('cleared')
     const headline = headlineSprite(scene)
@@ -250,47 +260,65 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     expect(HEADLINE_DISPLAY_HEIGHT_PX).toBe(64)
   })
 
-  it('T208-L03: 860×220 センチネル (ja cleared) では両モードとも scale = 64/220 で表示高さ 64、scale.x === scale.y', () => {
+  it('T208-L03: 988×348 センチネル (ja cleared) では両モードとも scale = 64/348 で表示高さ 64、scale.x === scale.y', () => {
     const { scene } = makeScene('cleared')
     const headline = headlineSprite(scene)
     const tex = h.tex!.ja.cleared
-    expect(tex.width).toBe(860)
-    expect(tex.height).toBe(220)
-    // landscape (構築時): min(64/220, 720/860) = 64/220。
-    expect(headline.scale.x).toBeCloseTo(64 / 220, 12)
+    expect(tex.width).toBe(988)
+    expect(tex.height).toBe(348)
+    // landscape (構築時): min(64/348, 720/988) = 64/348。
+    expect(headline.scale.x).toBeCloseTo(64 / 348, 12)
     expect(headline.scale.y).toBe(headline.scale.x)
     expect(tex.height * headline.scale.y).toBeCloseTo(64, 10)
-    // portrait: min(64/220, 380/860) でも 64/220 が小さいため不変。
+    // portrait: min(64/348, 380/988) でも 64/348 が小さいため不変。
     scene.applyLayout('portrait')
-    expect(headline.scale.x).toBeCloseTo(64 / 220, 12)
+    expect(headline.scale.x).toBeCloseTo(64 / 348, 12)
     expect(headline.scale.y).toBe(headline.scale.x)
     expect(tex.height * headline.scale.y).toBeCloseTo(64, 10)
   })
 
-  it('T208-L04: 1780×240 センチネル (ja gameover) の portrait では幅上限 380 が効き、scale = 380/1780 / 表示高さ ≈51.2 < 64', () => {
+  it('T208-L04: 1908×368 センチネル (ja gameover) の portrait でも高さ基準 64/368 が効き (幅 ≈331.8 < 380)、3000×100 では portrait 上限 380 が効く', () => {
     const { scene } = makeScene('gameover')
     const headline = headlineSprite(scene)
     const tex = h.tex!.ja.gameover
-    expect(tex.width).toBe(1780)
-    expect(tex.height).toBe(240)
+    expect(tex.width).toBe(1908)
+    expect(tex.height).toBe(368)
     scene.applyLayout('portrait')
-    expect(headline.scale.x).toBeCloseTo(380 / 1780, 12)
+    // #194 仕上げ (余白付き) の実寸では縦横比が下がり、portrait でも
+    // min(64/368, 380/1908) = 64/368 で幅上限には当たらない。
+    expect(headline.scale.x).toBeCloseTo(64 / 368, 12)
     expect(headline.scale.y).toBe(headline.scale.x)
-    expect(tex.width * headline.scale.x).toBeCloseTo(380, 8)
-    const displayHeight = tex.height * headline.scale.y
-    expect(displayHeight).toBeCloseTo((240 * 380) / 1780, 8)
-    expect(displayHeight).toBeCloseTo(51.2, 1)
-    expect(displayHeight).toBeLessThan(64)
-  })
-
-  it('T208-L05: 同じ横長センチネルの landscape では高さ基準 64/240 が効き (幅 ≈474 < 720)、3000×100 では landscape 上限 720 が効く', () => {
-    const { scene } = makeScene('gameover')
-    const headline = headlineSprite(scene)
-    const tex = h.tex!.ja.gameover
-    // landscape (構築時): min(64/240, 720/1780) = 64/240。
-    expect(headline.scale.x).toBeCloseTo(64 / 240, 12)
     const displayWidth = tex.width * headline.scale.x
-    expect(displayWidth).toBeCloseTo((1780 * 64) / 240, 8)
+    expect(displayWidth).toBeCloseTo((1908 * 64) / 368, 8)
+    expect(displayWidth).toBeCloseTo(331.8, 1)
+    expect(displayWidth).toBeLessThan(380)
+    expect(tex.height * headline.scale.y).toBeCloseTo(64, 10)
+
+    // 合成センチネル 3000×100: portrait では min(64/100, 380/3000)
+    // = 380/3000 で幅上限が効き、表示高さは 64 未満になる。
+    h.custom.set(
+      'ja:win',
+      new Texture({
+        source: new TextureSource({ width: 3000, height: 100 }),
+      })
+    )
+    const { scene: wideScene } = makeScene('win')
+    const wideHeadline = headlineSprite(wideScene)
+    wideScene.applyLayout('portrait')
+    expect(wideHeadline.scale.x).toBeCloseTo(380 / 3000, 12)
+    expect(wideHeadline.scale.y).toBe(wideHeadline.scale.x)
+    expect(3000 * wideHeadline.scale.x).toBeCloseTo(380, 8)
+    expect(100 * wideHeadline.scale.y).toBeLessThan(64)
+  })
+
+  it('T208-L05: 同じ横長センチネルの landscape では高さ基準 64/368 が効き (幅 ≈331.8 < 720)、3000×100 では landscape 上限 720 が効く', () => {
+    const { scene } = makeScene('gameover')
+    const headline = headlineSprite(scene)
+    const tex = h.tex!.ja.gameover
+    // landscape (構築時): min(64/368, 720/1908) = 64/368。
+    expect(headline.scale.x).toBeCloseTo(64 / 368, 12)
+    const displayWidth = tex.width * headline.scale.x
+    expect(displayWidth).toBeCloseTo((1908 * 64) / 368, 8)
     expect(displayWidth).toBeLessThan(720)
 
     // 合成センチネル 3000×100: min(64/100, 720/3000) = 720/3000。
@@ -369,10 +397,10 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     expect(Number.isFinite(headline.scale.y)).toBe(true)
   })
 
-  it('T208-I01: 見出しスプライトは非インタラクティブ (eventMode は static でなく、pointertap / pointerdown のリスナーが無い)', () => {
+  it("T208-I01: 見出しスプライトは非インタラクティブ (eventMode は Pixi 既定の 'passive' で、pointertap / pointerdown のリスナーが無い)", () => {
     const { scene } = makeScene('cleared')
     const headline = headlineSprite(scene)
-    expect(headline.eventMode).not.toBe('static')
+    expect(headline.eventMode).toBe('passive')
     expect(headline.listenerCount('pointertap')).toBe(0)
     expect(headline.listenerCount('pointerdown')).toBe(0)
   })

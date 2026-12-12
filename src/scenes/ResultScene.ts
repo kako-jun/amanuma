@@ -277,14 +277,18 @@ export class ResultScene extends Container {
 
     // 見出し (Issue #208): 状態見出しはボタンと誤認されないよう、
     // タイトル文字と同じ系統の生成画像 (LED ドットマトリクス) で出す。
-    // スプライトは非インタラクティブ (eventMode は既定の 'none' 相当で
-    // 触らない)。テクスチャが無い場合だけ従来の Text 見出しに倒す。
+    // スプライトは非インタラクティブ: Pixi の既定の振る舞いである
+    // 'passive' (自身はイベントを出さず、自身へのヒットテストも
+    // 行われない) を明示して固定し、リスナーも付けない。子を持たない
+    // leaf なので、結果として一切のポインタ対象にならない。
+    // テクスチャが無い場合だけ従来の Text 見出しに倒す。
     const headingTexture = getResultHeadingTexture(
       getLanguage(),
       headlineKind(opts.kind)
     )
     if (headingTexture) {
       const sprite = new Sprite(headingTexture)
+      sprite.eventMode = 'passive'
       sprite.anchor.set(0.5)
       sprite.x = 0
       sprite.y = layout.headlineY

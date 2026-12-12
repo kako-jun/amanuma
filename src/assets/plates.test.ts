@@ -2058,14 +2058,14 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
     // でもあるため、無言の寸法変更を検出する。PNG シグネチャの検証は
     // pngDimensions 内のアサーションが担う。
     const expected: Record<string, { width: number; height: number }> = {
-      'result-heading-ja-gameover.png': { width: 1780, height: 240 },
-      'result-heading-ja-cleared.png': { width: 860, height: 220 },
-      'result-heading-ja-win.png': { width: 1520, height: 240 },
-      'result-heading-ja-lose.png': { width: 1520, height: 240 },
-      'result-heading-en-gameover.png': { width: 1460, height: 180 },
-      'result-heading-en-cleared.png': { width: 900, height: 180 },
-      'result-heading-en-win.png': { width: 1100, height: 180 },
-      'result-heading-en-lose.png': { width: 1240, height: 180 },
+      'result-heading-ja-gameover.png': { width: 1908, height: 368 },
+      'result-heading-ja-cleared.png': { width: 988, height: 348 },
+      'result-heading-ja-win.png': { width: 1648, height: 368 },
+      'result-heading-ja-lose.png': { width: 1648, height: 368 },
+      'result-heading-en-gameover.png': { width: 1588, height: 308 },
+      'result-heading-en-cleared.png': { width: 1028, height: 308 },
+      'result-heading-en-win.png': { width: 1228, height: 308 },
+      'result-heading-en-lose.png': { width: 1368, height: 308 },
     }
     for (const [file, dims] of Object.entries(expected)) {
       const bytes = readFileSync(new URL(`./${file}`, import.meta.url))
