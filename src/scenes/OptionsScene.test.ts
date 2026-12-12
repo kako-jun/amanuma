@@ -22,7 +22,7 @@ import {
 import { OptionsScene } from './OptionsScene'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { SoundManager } from '../audio/SoundManager'
-import { setLanguage } from '../lib/language'
+import { getLanguage, setLanguage } from '../lib/language'
 
 // SoundManager.playSfx が `new Audio(...)` を作るため、jsdom の
 // HTMLAudioElement.play (未実装) を避ける最小モック (SoundManager.test.ts と同じ流儀)。
@@ -338,6 +338,206 @@ describe('OptionsScene', () => {
     expect(() => setLanguage('en')).not.toThrow()
     // 購読解除済みなので、外部切替で破棄済みシーンの再描画は走らない。
     expect(assignments).toBe(afterDestroy)
+  })
+
+  it('TC-183-O-09: localStorage が例外を投げる環境では言語行タップ後も表示は日本語のまま (Issue #183)', () => {
+    const { scene } = makeScene({ soundManager: new SoundManager() })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage unavailable')
+    })
+    try {
+      // setLanguage は保存失敗を握りつぶして通知するが、表示側は
+      // getLanguage() で読み直すため既定 'ja' のままになる
+      // (language.ts の doc コメント通りの現行挙動)。
+      expect(() =>
+        languageRow(scene).emit('pointertap', {} as FederatedPointerEvent)
+      ).not.toThrow()
+      expect(getLanguage()).toBe('ja')
+      expect(languageRow(scene).text).toBe('言語 / Language: 日本語')
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  /** 言語ラベル依存の Text.width スタブ (日本語ラベル = 220、English ラベル = 280)。 */
+  function stubLanguageWidth(text: Text): void {
+    Object.defineProperty(text, 'width', {
+      configurable: true,
+      get: () => (text.text.includes('English') ? 280 : 220),
+    })
+  }
+
+  function underlineGraphics(scene: OptionsScene): Graphics {
+    const g = scene.children.find(c => c instanceof Graphics)
+    if (!g) throw new Error('下線 Graphics が見つからない')
+    return g as Graphics
+  }
+
+  it('TC-183-O-10: 言語行の hover で下線と hover スタイルが出て、他行へ漏れず、pointerout で消える (Issue #183)', () => {
+    const { scene } = makeScene({ soundManager: new SoundManager() })
+    const language = languageRow(scene)
+    const sound = soundRow(scene)
+    const back = backRow(scene)
+    stubLanguageWidth(language)
+    const underline = underlineGraphics(scene)
+    const baseStyle = language.style
+
+    expect(underline.alpha).toBe(0)
+    language.emit('pointerover', {} as FederatedPointerEvent)
+    expect(underline.alpha).toBeCloseTo(0.85)
+    expect(language.style).not.toBe(baseStyle)
+    // 他行のスタイルには漏れない。
+    expect(sound.style).toBe(baseStyle)
+    expect(back.style).toBe(baseStyle)
+
+    language.emit('pointerout', {} as FederatedPointerEvent)
+    expect(underline.alpha).toBe(0)
+    expect(language.style).toBe(baseStyle)
+  })
+
+  it('TC-183-O-11: 言語行を hover 中に切り替えると、下線が切替後ラベル (English) の幅で描き直される (Issue #183)', () => {
+    const { scene } = makeScene({ soundManager: new SoundManager() })
+    const language = languageRow(scene)
+    stubLanguageWidth(language)
+    const underline = underlineGraphics(scene)
+
+    language.emit('pointerover', {} as FederatedPointerEvent)
+    let b = underline.getLocalBounds()
+    expect(b.minX).toBeCloseTo(-110.5, 5)
+    expect(b.maxX).toBeCloseTo(110.5, 5)
+    expect((b.minY + b.maxY) / 2).toBeCloseTo(64 + 17, 5)
+
+    language.emit('pointertap', {} as FederatedPointerEvent)
+
+    expect(language.text).toBe('言語 / Language: English')
+    b = underline.getLocalBounds()
+    expect(underline.alpha).toBeCloseTo(0.85)
+    expect(b.minX).toBeCloseTo(-140.5, 5)
+    expect(b.maxX).toBeCloseTo(140.5, 5)
+    expect((b.minY + b.maxY) / 2).toBeCloseTo(64 + 17, 5)
+  })
+
+  it('TC-183-O-12: select2 (2 キー) 単独 — 保存済み en から 2 で ja に戻り、2 回で往復し、1 は言語に触れない (Issue #183)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const sm = new SoundManager()
+    const { scene } = makeScene({ soundManager: sm, attach: true })
+    expect(languageRow(scene).text).toBe('言語 / Language: English')
+
+    fire('2')
+    expect(localStorage.getItem('amanuma:lang')).toBe('ja')
+    expect(languageRow(scene).text).toBe('言語 / Language: 日本語')
+
+    // もう 1 回で元の en に戻る (往復)。
+    fire('2')
+    expect(localStorage.getItem('amanuma:lang')).toBe('en')
+    expect(languageRow(scene).text).toBe('言語 / Language: English')
+
+    // select1 (1 キー) はサウンド切替専用で、言語キーには触れない。
+    fire('1')
+    expect(sm.isMuted()).toBe(true)
+    expect(localStorage.getItem('amanuma:lang')).toBe('en')
+  })
+
+  it('TC-183-O-13: select1 / select2 は attachInputs の unsubscribe 後は無反応 (Issue #183)', () => {
+    const sm = new SoundManager()
+    const { scene } = makeScene({ soundManager: sm })
+    const unsub = scene.attachInputs(keyboard)
+
+    unsub()
+    fire('1')
+    fire('2')
+
+    expect(sm.isMuted()).toBe(false)
+    expect(localStorage.getItem('amanuma:lang')).toBeNull()
+    expect(languageRow(scene).text).toBe('言語 / Language: 日本語')
+  })
+
+  it('TC-183-O-14: select2 の keydown リピートは素通しされ、リピート回数分だけ言語が反転する現行仕様 (Issue #183)', () => {
+    const { scene } = makeScene({
+      soundManager: new SoundManager(),
+      attach: true,
+    })
+
+    // confirm と同じく select2 もリピート抑止の対象外 (抑止は
+    // drop / hardDrop のみ、Issue #129) のため、3 回のリピートで
+    // ja → en → ja → en と 3 回反転する。
+    fireRepeat('2', 3)
+    expect(localStorage.getItem('amanuma:lang')).toBe('en')
+    expect(languageRow(scene).text).toBe('言語 / Language: English')
+
+    fireRepeat('2', 1)
+    expect(localStorage.getItem('amanuma:lang')).toBe('ja')
+    expect(languageRow(scene).text).toBe('言語 / Language: 日本語')
+  })
+
+  it('TC-183-O-15: 言語切替 (タップ・キーとも) は無音で、onBack も呼ばれない (Issue #183)', () => {
+    const sm = new SoundManager()
+    const playSpy = vi.spyOn(sm, 'playSfx')
+    const { scene, backCalls } = makeScene({ soundManager: sm, attach: true })
+
+    languageRow(scene).emit('pointertap', {} as FederatedPointerEvent)
+    expect(localStorage.getItem('amanuma:lang')).toBe('en')
+    fire('2')
+    expect(localStorage.getItem('amanuma:lang')).toBe('ja')
+
+    // 設定変更そのものは無音 (サウンド行と同じ流儀) で、遷移もしない。
+    expect(playSpy).not.toHaveBeenCalled()
+    expect(backCalls()).toBe(0)
+  })
+
+  it('TC-183-O-16: 2 つの設定画面が生きている状態で一方を destroy すると、残った方だけが setLanguage に追随し、二重 destroy も例外なし (Issue #183)', () => {
+    const first = makeScene({ soundManager: new SoundManager() })
+    const second = makeScene({ soundManager: new SoundManager() })
+
+    first.scene.destroy()
+    expect(() => first.scene.destroy()).not.toThrow()
+
+    expect(() => setLanguage('en')).not.toThrow()
+    expect(languageRow(second.scene).text).toBe('言語 / Language: English')
+  })
+
+  it('TC-183-O-17: 不正な保存値で生成すると言語行は日本語ラベルになる (Issue #183)', () => {
+    localStorage.setItem('amanuma:lang', 'fr')
+    const { scene } = makeScene({ soundManager: new SoundManager() })
+
+    expect(languageRow(scene).text).toBe('言語 / Language: 日本語')
+  })
+
+  it('TC-183-O-18: 言語を切り替えた後にもどる行タップで onBack が 1 回だけ呼ばれ、ui-select が鳴り、言語は保持されミュートは不変 (Issue #183)', () => {
+    const sm = new SoundManager()
+    const playSpy = vi.spyOn(sm, 'playSfx')
+    const { scene, backCalls } = makeScene({ soundManager: sm })
+
+    languageRow(scene).emit('pointertap', {} as FederatedPointerEvent)
+    expect(localStorage.getItem('amanuma:lang')).toBe('en')
+    playSpy.mockClear()
+
+    backRow(scene).emit('pointertap', {} as FederatedPointerEvent)
+
+    expect(backCalls()).toBe(1)
+    expect(playSpy).toHaveBeenCalledTimes(1)
+    expect(playSpy).toHaveBeenCalledWith('ui-select')
+    expect(localStorage.getItem('amanuma:lang')).toBe('en')
+    expect(languageRow(scene).text).toBe('言語 / Language: English')
+    expect(sm.isMuted()).toBe(false)
+  })
+
+  it('TC-183-O-19: 言語をキーで切り替えた後の Esc でも onBack は 1 回だけ、言語は保持される (Issue #183)', () => {
+    const sm = new SoundManager()
+    const playSpy = vi.spyOn(sm, 'playSfx')
+    const { backCalls } = makeScene({ soundManager: sm, attach: true })
+
+    fire('2')
+    expect(localStorage.getItem('amanuma:lang')).toBe('en')
+    playSpy.mockClear()
+
+    fire('Escape')
+
+    expect(backCalls()).toBe(1)
+    expect(playSpy).toHaveBeenCalledTimes(1)
+    expect(playSpy).toHaveBeenCalledWith('ui-select')
+    expect(localStorage.getItem('amanuma:lang')).toBe('en')
+    expect(sm.isMuted()).toBe(false)
   })
 
   it('TC-O-11: muted=true の SoundManager で生成すると初期ラベルが「サウンド OFF」', () => {
@@ -936,6 +1136,28 @@ describe('OptionsScene', () => {
         expect(row.hitArea.height).toBe(46)
         expect(row.hitArea.y).toBe(-23)
       }
+    })
+
+    it('TC-183-O-20: 言語行を hover 中に portrait を適用すると下線が言語行の新位置 (48+17) へ追随し、言語行 hitArea の幅 400 は両向きで不変 (Issue #183)', () => {
+      const { scene } = makeScene({ soundManager: new SoundManager() })
+      const o = internals(scene)
+      stubWidth(o.languageRow.text)
+      expect((o.languageRow.text.hitArea as Rectangle | undefined)?.width).toBe(400)
+
+      o.languageRow.text.emit('pointerover', {} as FederatedPointerEvent)
+      // 前提: 下線は landscape の言語行位置 (64+17) に出ている。
+      expect(o.underline.alpha).toBeCloseTo(0.85)
+      expect(underlineLineY(scene)).toBeCloseTo(64 + 17, 5)
+
+      scene.applyLayout(420, 740)
+
+      expect(o.languageRow.centerY).toBe(48)
+      expect(o.underline.alpha).toBeCloseTo(0.85)
+      expect(underlineLineY(scene)).toBeCloseTo(48 + 17, 5)
+      expect((o.languageRow.text.hitArea as Rectangle | undefined)?.width).toBe(400)
+
+      scene.applyLayout(800, 650)
+      expect((o.languageRow.text.hitArea as Rectangle | undefined)?.width).toBe(400)
     })
 
     it('TC-99-O-03: 800×650 → 800×700 → 800×650 の往復で見出し・全行・hitArea が完全復帰し、800×700 の二重適用は冪等 (Issue #99)', () => {

@@ -71,6 +71,51 @@ describe('language (Issue #112)', () => {
     expect(seen).toEqual(['en', 'ja'])
   })
 
+  it('T183-02: 保存が例外を投げても setLanguage は通知だけ行い、getLanguage は旧値のまま (Issue #183)', () => {
+    localStorage.setItem('amanuma:lang', 'ja')
+    const seen: string[] = []
+    const unsub = onLanguageChange(lang => seen.push(lang))
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage unavailable')
+    })
+    try {
+      // 保存できない環境でも setLanguage 自体は投げず、購読者へは
+      // 新しい値で通知する (language.ts の doc コメント通りの契約)。
+      expect(() => setLanguage('en')).not.toThrow()
+      expect(seen).toEqual(['en'])
+      // ただし保存は成立していないため、読み直すと旧値 'ja' のまま。
+      expect(getLanguage()).toBe('ja')
+    } finally {
+      unsub()
+    }
+  })
+
+  it('T183-03: 複数の購読者は全員通知を受け、一方を解除しても他方は残る (Issue #183)', () => {
+    const seenA: string[] = []
+    const seenB: string[] = []
+    const unsubA = onLanguageChange(lang => seenA.push(lang))
+    const unsubB = onLanguageChange(lang => seenB.push(lang))
+    setLanguage('en')
+    expect(seenA).toEqual(['en'])
+    expect(seenB).toEqual(['en'])
+    unsubA()
+    setLanguage('ja')
+    expect(seenA).toEqual(['en'])
+    expect(seenB).toEqual(['en', 'ja'])
+    unsubB()
+  })
+
+  it('T183-04: 同値の setLanguage (ja のまま ja) でも購読者へ通知する (Issue #183)', () => {
+    // TitleScene.refreshLanguage には同値ガードがあるが、モジュール側の
+    // setLanguage には無い (非対称は現行仕様として固定する)。
+    expect(getLanguage()).toBe('ja')
+    const seen: string[] = []
+    const unsub = onLanguageChange(lang => seen.push(lang))
+    setLanguage('ja')
+    expect(seen).toEqual(['ja'])
+    unsub()
+  })
+
   it('T112-21: localStorage が例外を投げても getLanguage は ja、setLanguage は投げない', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('storage unavailable')

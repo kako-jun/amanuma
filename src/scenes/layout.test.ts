@@ -1501,6 +1501,20 @@ describe('layout: 戻るボタン (Issue #134)', () => {
   })
 })
 
+describe('layout: optionsLayout の言語行 (Issue #183)', () => {
+  it('TC-183-L-01: 言語行はサウンド行の直下で、間隔は landscape 64 / portrait 80、行高 46 は不変', () => {
+    const landscape = optionsLayout(800, 650)
+    expect(landscape.languageRowY).toBe(landscape.soundRowY + 64)
+    expect(landscape.backRowY).toBe(landscape.languageRowY + 64)
+    expect(landscape.rowHeight).toBe(46)
+
+    const portrait = optionsLayout(420, 740)
+    expect(portrait.languageRowY).toBe(portrait.soundRowY + 80)
+    expect(portrait.backRowY).toBe(portrait.languageRowY + 80)
+    expect(portrait.rowHeight).toBe(46)
+  })
+})
+
 describe('T112: titleLayout にヒーロー系フィールドは無い (Issue #112/#113)', () => {
   it('T112-02: heroHeight / heroCenterY / bubbleTopY を持たない (landscape / portrait)', () => {
     const landscape = titleLayout(800, 650)
