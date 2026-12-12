@@ -576,9 +576,11 @@ export const TITLE_MENU_BOTTOM_MARGIN_PX = 28
  *   下マージン {@link TITLE_MENU_BOTTOM_MARGIN_PX})。常設行は
  *   シングル / 対戦 / 設定の 3 行で、「つづきから」は先頭行の
  *   1 行上に同じピッチで現れる (常設行は動かない、Issue #133)。
- * - 選択段 (モード / 難易度 / はじめる / もどる) は従来通りの
- *   素テキスト行で、配置も従来値 (setupStartY / setupLineHeight)
- *   を据え置く。
+ * - 選択段 (モード / 難易度 / 種類 / はじめる / もどる の 5 行、
+ *   Issue #187 で種類行を追加) は従来通りの素テキスト行で、
+ *   行間 (setupLineHeight) は従来値を据え置く。開始位置
+ *   (setupStartY) は 5 行全てのタップ判定がビュー内に収まるよう
+ *   Issue #187 で引き上げた (最終行の下端が下端から 10px 内側)。
  * 全面写真の cover 計算はこの viewW / viewH を使うため、
  * どのビュー寸法でも写真がビュー全体を覆う。
  */
@@ -608,7 +610,10 @@ export interface TitleLayout {
   menuImageHeight: number
   /** メイン段メニューのタップ判定幅 [px] (右端から左へ)。 */
   menuHitWidth: number
-  /** 選択段の先頭項目の中心 y (従来値の据え置き)。 */
+  /**
+   * 選択段の先頭項目の中心 y。5 行 (Issue #187) 全てのタップ判定が
+   * ビュー内に収まる値 (最終行の下端 = viewH / 2 − 10)。
+   */
   setupStartY: number
   /** 選択段の行間 (= タップ判定の行高) [px] (従来値の据え置き)。 */
   setupLineHeight: number
@@ -639,8 +644,12 @@ export function titleLayout(viewW: number, viewH: number): TitleLayout {
     menuLineHeight,
     menuImageHeight: portrait ? 84 : 88,
     menuHitWidth: 320,
-    // 選択段は従来の構図のまま (Issue #108 の 4 行、中央寄せテキスト)。
-    setupStartY: portrait ? 180 : 186,
+    // 選択段は中央寄せテキストの 5 行 (Issue #108 の 4 行に Issue #187 で
+    // 種類行を追加)。行間は従来値のまま、開始位置だけを引き上げ、
+    // 最終行 (もどる) のタップ判定下端が viewH / 2 − 10 に収まるように
+    // した (landscape: 294 + 21 = 315 ≤ 325 − 10、portrait:
+    // 337 + 23 = 360 ≤ 370 − 10)。
+    setupStartY: portrait ? 153 : 126,
     setupLineHeight: portrait ? 46 : 42,
   }
 }

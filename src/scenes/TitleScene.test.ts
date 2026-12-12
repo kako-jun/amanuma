@@ -511,10 +511,10 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
     }
     tap(scene, 'シングル')
     expect(internals.setupEntries.map(e => e.centerY)).toEqual([
-      180, 226, 272, 318, 364,
+      153, 199, 245, 291, 337,
     ])
     expect(internals.setupEntries.map(e => e.node.y)).toEqual([
-      180, 226, 272, 318, 364,
+      153, 199, 245, 291, 337,
     ])
     // メイン段は Issue #112 で右下配置 (3 行) になった。
     expect(internals.entries.map(e => e.centerY)).toEqual([187, 249, 311])
@@ -672,13 +672,22 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     })
   })
 
-  it('TC-85-T-12: portrait 適用で選択段の行は従来配置 (180,226,272,318,364) のまま追随する', () => {
+  it('TC-85-T-12: portrait 適用で選択段 5 行は配置 (153,199,245,291,337) に追随し、全行のタップ判定がビュー高 (半高 370) 内に収まる (Issue #187)', () => {
     const s = makeScene()
     s.applyLayout(420, 740)
     const { setupEntries } = internals(s) as unknown as {
       setupEntries: EntryShape[]
     }
-    expect(setupEntries.map(e => e.centerY)).toEqual([180, 226, 272, 318, 364])
+    expect(setupEntries.map(e => e.centerY)).toEqual([153, 199, 245, 291, 337])
+    // 全行のタップ判定 (中心 ± hitArea) がビュー高 (半高 370) 内に収まる。
+    for (const e of setupEntries) {
+      expect(e.hitArea.height).toBe(46)
+      expect(e.hitArea.y).toBe(-23)
+      expect(e.centerY + e.hitArea.y).toBeGreaterThanOrEqual(-370)
+      expect(
+        e.centerY + e.hitArea.y + e.hitArea.height
+      ).toBeLessThanOrEqual(370)
+    }
   })
 
   it('TC-85-T-14: applyLayout(420, 740) の連続適用は冪等で、要素の二重追加もない', () => {
@@ -776,7 +785,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     const { setupEntries } = internals(s) as unknown as {
       setupEntries: EntryShape[]
     }
-    expect(setupEntries.map(e => e.centerY)).toEqual([186, 228, 270, 312, 354])
+    expect(setupEntries.map(e => e.centerY)).toEqual([126, 168, 210, 252, 294])
   })
 
   it('TC-99-T-03: 800×650 → 800×700 → 800×650 の往復で全て完全復帰し、800×700 の二重適用は冪等 (Issue #99)', () => {

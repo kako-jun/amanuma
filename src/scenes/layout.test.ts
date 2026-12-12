@@ -705,7 +705,8 @@ function nixieHeightOfSingle(): number {
  * タイトル／設定画面の縦持ち対応 (Issue #85 追加スコープ) のレイアウト固定。
  * titleLayout / optionsLayout の実値を固定するテストはここが初出。
  * title は Issue #112 で再構成した (ロゴ画像を左上、メイン段
- * メニュー画像を右下、選択段は従来値の据え置き)。
+ * メニュー画像を右下、選択段は行間が従来値の据え置きで、開始位置は
+ * Issue #187 の 5 行化に合わせてビュー内に収まる値へ引き上げた)。
  * options は #85 で新設した画面として新規に定めた値である。
  * その実態に合う形で、両モードの実値をここで固定する。
  */
@@ -724,7 +725,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       menuLineHeight: 60,
       menuImageHeight: 88,
       menuHitWidth: 320,
-      setupStartY: 186,
+      setupStartY: 126,
       setupLineHeight: 42,
     })
   })
@@ -743,7 +744,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       menuLineHeight: 62,
       menuImageHeight: 84,
       menuHitWidth: 320,
-      setupStartY: 180,
+      setupStartY: 153,
       setupLineHeight: 46,
     })
   })
@@ -767,6 +768,34 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     for (let i = 0; i < 3; i++) {
       const cy = layout.menuStartY + i * layout.menuLineHeight
       expect(Math.abs(cy)).toBeLessThanOrEqual(halfH)
+    }
+  })
+
+  it('TC-187-L-01: 選択段 5 行全てのタップ判定 (中心 ± 行高/2) が両向きともビュー高内に収まる (Issue #187)', () => {
+    // 選択段は 5 行 (モード / 難易度 / 種類 / はじめる / もどる)。
+    // 行が増えても最終行がビュー下端へはみ出さないことをここで守る
+    // (4 行時代の開始位置のままでは landscape で もどる行が丸ごと
+    // ビュー外に出た)。
+    const cases = [
+      { viewW: 800, viewH: 650, centers: [126, 168, 210, 252, 294] },
+      { viewW: 420, viewH: 740, centers: [153, 199, 245, 291, 337] },
+    ] as const
+    for (const { viewW, viewH, centers } of cases) {
+      const layout = titleLayout(viewW, viewH)
+      const halfH = viewH / 2
+      const actual = Array.from(
+        { length: 5 },
+        (_, i) => layout.setupStartY + i * layout.setupLineHeight
+      )
+      expect(actual).toEqual([...centers])
+      for (const cy of actual) {
+        expect(cy - layout.setupLineHeight / 2).toBeGreaterThanOrEqual(-halfH)
+        expect(cy + layout.setupLineHeight / 2).toBeLessThanOrEqual(halfH)
+      }
+      // 最終行の下端は下端から 10px 内側 (小さなマージンを保つ)。
+      const lastBottom =
+        actual[actual.length - 1] + layout.setupLineHeight / 2
+      expect(lastBottom).toBe(halfH - 10)
     }
   })
 
@@ -856,7 +885,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     expect(title.logoWidth).toBe(600)
     expect(title.menuStartY).toBe(172)
     // 選択段の配置は寸法に依存しない据え置き値。
-    expect(title.setupStartY).toBe(186)
+    expect(title.setupStartY).toBe(126)
     expect(title.setupLineHeight).toBe(42)
     // 設定も上端アンカー連鎖 (215 / +110 / +64 / +64、言語行は Issue #183)
     // がそのまま追従する。
@@ -963,13 +992,13 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     const landCanon = titleLayout(800, 650)
     for (const k of constFields) expect(land[k]).toBe(landCanon[k])
     expect([land.menuLineHeight, land.menuImageHeight]).toEqual([60, 88])
-    expect([land.setupStartY, land.setupLineHeight]).toEqual([186, 42])
+    expect([land.setupStartY, land.setupLineHeight]).toEqual([126, 42])
     // portrait 構図: 420×800 は 420×740 と構図定数が全て一致する。
     const port = titleLayout(420, 800)
     const portCanon = titleLayout(420, 740)
     for (const k of constFields) expect(port[k]).toBe(portCanon[k])
     expect([port.menuLineHeight, port.menuImageHeight]).toEqual([62, 84])
-    expect([port.setupStartY, port.setupLineHeight]).toEqual([180, 46])
+    expect([port.setupStartY, port.setupLineHeight]).toEqual([153, 46])
   })
 
   it('TC-99-L-06: モード一貫性スイープ — 境界前後を含む寸法で title / options / layoutModeForWindow の mode が常に一致する (Issue #99)', () => {
