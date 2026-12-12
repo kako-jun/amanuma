@@ -229,16 +229,6 @@ export class ResultScene extends Container {
   }
 
   /**
-   * レイアウトモードに応じた配置を適用する (Issue #97)。
-   *
-   * 配置の数値は layout.ts の `resultLayout` (純粋関数) が決め、
-   * ここは表示オブジェクトへ反映するだけ。見出し・スコア・ボタンは
-   * 縦フレーム (420×740) 全体に広がって配置される。背景はシーン
-   * 自身では持たず、ステージの backdrop がビュー寸法へ cover される
-   * (main.ts の `refreshLayout()`)。入力猶予期間やボタンの発火条件
-   * には一切触らない (再配置のみ)。
-   */
-  /**
    * 棋譜アクションを後から差し込む (Issue #168 レビュー #3)。
    *
    * 対戦の棋譜は両盤面の連鎖シーケンス静定後に遅延確定する場合が
@@ -313,6 +303,16 @@ export class ResultScene extends Container {
     }
   }
 
+  /**
+   * レイアウトモードに応じた配置を適用する (Issue #97)。
+   *
+   * 配置の数値は layout.ts の `resultLayout` (純粋関数) が決め、
+   * ここは表示オブジェクトへ反映するだけ。見出し・スコア・ボタンは
+   * 縦フレーム (420×740) 全体に広がって配置される。背景はシーン
+   * 自身では持たず、ステージの backdrop がビュー寸法へ cover される
+   * (main.ts の `refreshLayout()`)。入力猶予期間やボタンの発火条件
+   * には一切触らない (再配置のみ)。
+   */
   applyLayout(mode: LayoutMode): void {
     this.layoutMode = mode
     const layout = resultLayout(mode)
