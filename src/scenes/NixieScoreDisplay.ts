@@ -848,6 +848,11 @@ export class NixieScoreDisplay extends Container {
    * score では movesRow == smallRow のため小表示行の従来配置を保つ。
    */
   private refreshMovesRow(): void {
+    // スコア行・時間行と同じく、フォールバック手数行も再描画の時点で
+    // 明滅を合成する (update のフォールバック手数行と同じ添字 3)。
+    if (this.fallbackMoves) {
+      this.fallbackMoves.alpha = Math.min(1, nixieFlickerAt(this.nowMs, 3))
+    }
     const available = nixieMovesAvailableWidth(
       this.layout,
       this.mode,

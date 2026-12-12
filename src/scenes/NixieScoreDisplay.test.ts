@@ -1470,6 +1470,12 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     const f = make({ mode: 'full' })
     expect(f.renderMode).toBe('fallback')
     const { fallbackMoves } = internals(f)
+    // 構築 (refresh) の時点でも、最初の update 前から明滅が合成されている
+    // (スコア行・時間行の refresh と同じ。nowMs = 0、添字 3 では 1)。
+    expect(fallbackMoves!.alpha).toBeCloseTo(
+      Math.min(1, nixieFlickerAt(0, 3)),
+      10
+    )
     const movesAlphas: number[] = []
     for (let step = 1; step <= 100; step++) {
       f.update(16, false)
