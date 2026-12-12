@@ -12,6 +12,8 @@
  * - handleProblemEnd は成功側の勝ち / 失敗側の負けへ変換し、先着確定後は
  *   no-op。コールバックへは (side, outcome) がそのまま渡る。
  * - setProblemGoal は両盤面へ伝播し、null で両方解除される。
+ * - 問題の成否で終わる手でも、その手の合計スコアのラダー分のお邪魔が
+ *   終了通知より前に相手へ届く (お邪魔 ON のとき)。OFF では届かない。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { VersusScene } from './VersusScene'
@@ -330,6 +332,85 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
     } finally {
       unsub()
       keyboard.detach()
+    }
+  })
+
+  it('P169-VS-07: 問題終了手 (777 成功) でもその手のお邪魔が相手へ届く (ON: ラダー 1 個 / OFF: 0 個)', async () => {
+    // P169-PB-01 と同じ構図: 盤面の 77 の横に 7 を落として横 777 を作る。
+    // この手の合計スコアは 777 特別消去の 600 点で、Issue #166 の
+    // しきい値ラダー (1 個目 >=200、2 個目 >=1000、以降 +1000 ごと) では
+    // ちょうど 1 個になる (garbageCountForMoveScore(600) === 1)。
+    const make777EndState = (): GameState => {
+      const state = createInitialGameState()
+      state.mode = 'scoreAttack'
+      state.board[9][1] = 7
+      state.board[9][2] = 7
+      state.fallingBlock = { value: 7, col: 3, row: 9, velocity: 0 }
+      return state
+    }
+
+    // お邪魔 ON: 問題成功で終わる手の分が、終了通知の時点で既に
+    // 相手の保留キューへ転送済みでなければならない (finishProblemIfDecided
+    // の flushMoveGarbage が onProblemEnd より前に走る契約)。
+    const onProblemEnd = vi.fn()
+    const onP1Win = vi.fn()
+    scene = new VersusScene({ onProblemEnd, onP1Win }, null, {
+      chainStepDelayMs: 0,
+    })
+    const p1State = make777EndState()
+    scene.initWithStates(p1State, createInitialGameState())
+    scene.setProblemGoal({ type: 'make777' })
+    scene.setGarbageEnabled(true)
+
+    scene.p1.tryHardDrop()
+    await waitForCondition(() => onProblemEnd.mock.calls.length === 1)
+
+    // 問題経路で成功終了したこと。
+    expect(p1State.status).toBe('cleared')
+    expect(p1State.score).toBe(600)
+    expect(onProblemEnd.mock.calls[0][0]).toBe('p1')
+    expect(onProblemEnd.mock.calls[0][1]).toEqual({
+      success: true,
+      movesUsed: 1,
+      score: 600,
+    })
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+    // 終了手のお邪魔がラダー通りちょうど 1 個、値 1..6 で相手へ届く。
+    const received = scene.p2.getPendingGarbageIn()
+    expect(received).toHaveLength(1)
+    expect(received[0]).toBeGreaterThanOrEqual(1)
+    expect(received[0]).toBeLessThanOrEqual(6)
+    // 送信側の保留は消費済み (二重送信しない)。
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+
+    // 対照 (お邪魔 OFF): 同じ問題終了手でも相手へは何も届かない。
+    // P169-VS-02 は transferGarbage 単体の消費契約であり、問題終了
+    // 経路のフラッシュは固定していないため、ここで対照として置く。
+    const onProblemEndOff = vi.fn()
+    const sceneOff = new VersusScene(
+      { onProblemEnd: onProblemEndOff },
+      null,
+      { chainStepDelayMs: 0 }
+    )
+    try {
+      const p1OffState = make777EndState()
+      sceneOff.initWithStates(p1OffState, createInitialGameState())
+      sceneOff.setProblemGoal({ type: 'make777' })
+      sceneOff.setGarbageEnabled(false)
+
+      sceneOff.p1.tryHardDrop()
+      await waitForCondition(
+        () => onProblemEndOff.mock.calls.length === 1
+      )
+      expect(p1OffState.status).toBe('cleared')
+      expect(onProblemEndOff.mock.calls[0][1]).toEqual({
+        success: true,
+        movesUsed: 1,
+        score: 600,
+      })
+      expect(sceneOff.p2.getPendingGarbageIn()).toHaveLength(0)
+    } finally {
+      sceneOff.destroy()
     }
   })
 })
