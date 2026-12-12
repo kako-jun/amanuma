@@ -792,9 +792,7 @@ describe('applyGravityStep (Issue #107)', () => {
     const instant = gravityResult(rows)
     expect(toRows(stepped)).toEqual(toRows(instant))
     expect(toRows(stepped)).toEqual(['.', '.', '.', '1', '2', '3'])
-    expect(stepped.overflowCells ?? []).toEqual(
-      instant.overflowCells ?? []
-    )
+    expect(stepped.overflowCells ?? []).toEqual(instant.overflowCells ?? [])
   })
 
   it('GRVS-08: 満杯・静止盤面ではステップも applyGravity も no-op で一致する', () => {
@@ -1290,9 +1288,7 @@ describe('同列複数はみ出しの重力 (Issue #110)', () => {
     expect(state.board[1][1]).toBe(3)
     expect(state.overflowCells ?? []).toEqual([])
     expect(state.board).toEqual(gravityClone.board)
-    expect(state.overflowCells ?? []).toEqual(
-      gravityClone.overflowCells ?? []
-    )
+    expect(state.overflowCells ?? []).toEqual(gravityClone.overflowCells ?? [])
   })
 
   it('GRV-M2: 空き 1 つの列では下のはみ出しだけが入り、上は row -1 に詰め直される', () => {
@@ -1380,7 +1376,11 @@ describe('applyLockedCellsGravityStep (Issue #143)', () => {
     expect(state.board[0][0]).toBe(1) // 対象外は不動。
 
     // 収束まで: 4 は (7,3) へ落ち着き、col2 の 2 セルは元の位置のまま。
-    for (let i = 0; i < 20 && applyLockedCellsGravityStep(state, locked!); i++) {
+    for (
+      let i = 0;
+      i < 20 && applyLockedCellsGravityStep(state, locked!);
+      i++
+    ) {
       // 収束待ち。
     }
     expect(state.board[3][2]).toBe(2)
@@ -1434,7 +1434,11 @@ describe('applyLockedCellsGravityStep (Issue #143)', () => {
     expect(applyLockedCellsGravityStep(state2, cells2)).toBe(true)
     expect(state2.overflowCells ?? []).toEqual([])
     expect(state2.board[0][1]).toBe(5)
-    for (let i = 0; i < 20 && applyLockedCellsGravityStep(state2, cells2); i++) {
+    for (
+      let i = 0;
+      i < 20 && applyLockedCellsGravityStep(state2, cells2);
+      i++
+    ) {
       // 収束待ち。
     }
     expect(state2.board[8][1]).toBe(5) // (9,1) の 6 の上に接地。
@@ -1502,7 +1506,11 @@ describe('applyLockedCellsGravityStep (Issue #143 追加観点)', () => {
     expect(state.board[0][0]).toBe(1)
 
     // 収束まで: 4 は床 (row 9) へ。接地側と対象外セルは元の位置のまま。
-    for (let i = 0; i < 20 && applyLockedCellsGravityStep(state, locked!); i++) {
+    for (
+      let i = 0;
+      i < 20 && applyLockedCellsGravityStep(state, locked!);
+      i++
+    ) {
       // 収束待ち。
     }
     expect(state.board[9][3]).toBe(4)
@@ -1637,7 +1645,11 @@ describe('applyLockedCellsGravityStep (Issue #143 追加観点)', () => {
       { value: 4, col: 2, row: -1 },
     ])
 
-    for (let i = 0; i < 30 && applyLockedCellsGravityStep(state, locked!); i++) {
+    for (
+      let i = 0;
+      i < 30 && applyLockedCellsGravityStep(state, locked!);
+      i++
+    ) {
       // 収束待ち。
     }
     // col0 (満杯): はみ出しのまま残る。

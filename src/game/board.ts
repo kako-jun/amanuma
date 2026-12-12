@@ -162,9 +162,7 @@ export function lockFallingBlock(state: GameState): LockedCell[] | null {
     if (target.col < 0 || target.col >= state.cols) return null
     if (target.row < 0) {
       if (
-        existingOverflow.some(
-          o => o.col === target.col && o.row === target.row
-        )
+        existingOverflow.some(o => o.col === target.col && o.row === target.row)
       ) {
         return null
       }
@@ -224,11 +222,7 @@ export function findClearablePositions(state: GameState): Set<number> {
     let segment: { key: number; value: BlockValue }[] = []
     for (let r = startRow; r <= rows; r++) {
       const cell =
-        r < 0
-          ? (overflowByRow.get(r) ?? null)
-          : r < rows
-            ? board[r][c]
-            : null
+        r < 0 ? (overflowByRow.get(r) ?? null) : r < rows ? board[r][c] : null
       if (cell !== null) {
         segment.push({
           key: r < 0 ? overflowPositionKey(c, r) : r * cols + c,
