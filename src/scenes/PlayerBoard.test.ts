@@ -1561,7 +1561,7 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
     expect(state.nextBlocks).toHaveLength(2)
   })
 
-  it('QA83-03: 7 全消しでは score に 消去数×10 + 連鎖段数×50 だけが加算される', async () => {
+  it('QA83-03: 7 全消しでは score に 777 の置き換え基本点 (600) だけが加算される', async () => {
     const state = sevenOnlyState()
     pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(state)
@@ -1570,8 +1570,8 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
     for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
-    // 3 セル消去 × 10 + 1 連鎖 × 50 = 80。終了ボーナス等は無い。
-    expect(state.score).toBe(80)
+    // Issue #166: 7 連続 3 個の基本点は 600 (置き換え)。終了ボーナス等は無い。
+    expect(state.score).toBe(600)
     expect(state.chainCount).toBe(1)
     expect(state.status).toBe('playing')
   })
@@ -1647,16 +1647,19 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
 })
 
 /**
- * お邪魔加算と onChain 発火の順序 (Issue #83、デシジョンテーブル DT-2)。
+ * お邪魔確定と onChain / onMoveComplete 発火の順序 (Issue #83 DT-2 を
+ * Issue #166 改定で書き換え)。
  *
- * VersusScene の transferGarbage は onChain の中で consumePendingGarbage()
- * を即時排出するため、「そのステップの floor(N/3) が onChain 時点で既に
- * pending に含まれている」ことが順序の芯になる。ここでは実連鎖経由で
- * onChain コールバック内から consume し、境界値 N ごとの量を固定する。
- * 既存の VersusScene.transferGarbage テストは pending を直接積むため
- * この順序は検出できない。
+ * 旧契約 (ステップごとに floor(N/3) を加算し、onChain の中で即時排出
+ * する) は Issue #166 で廃止された。新契約:
+ * - onChain の時点では consumePendingGarbage() は常に 0 (ステップごとの
+ *   換算・転送は行わない)。加点は「1 手の合計スコア」へ積まれるだけ。
+ * - 手の完了時に onMoveComplete が 1 回だけ発火し、その時点で初めて
+ *   合計スコア → しきい値ラダーの換算量が pending に確定する。
+ * ここでは実連鎖経由で onChain 内の consume と、onMoveComplete 内の
+ * consume (VersusScene の transferGarbage と同じ読み方) を固定する。
  */
-describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
+describe('PlayerBoard のお邪魔確定順序 (Issue #166 改定)', () => {
   let pb: PlayerBoard | null = null
 
   afterEach(() => {
@@ -1673,18 +1676,25 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     new Promise(resolve => setTimeout(resolve, ms))
 
   /**
-   * onChain の内側で consumePendingGarbage() を呼ぶ盤面を作る。
-   * consumed にはステップごとの consume 結果が順に記録される。
+   * onChain と onMoveComplete の内側で consumePendingGarbage() を呼ぶ
+   * 盤面を作る。consumed にはステップごとの onChain 内 consume 結果が、
+   * moveTotals には onMoveComplete 内 consume 結果 (= その手の確定量)
+   * が順に記録される。
    */
   function boardRecordingConsume(state: GameState): {
     board: PlayerBoard
     consumed: number[]
+    moveTotals: number[]
   } {
     const consumed: number[] = []
+    const moveTotals: number[] = []
     const board = new PlayerBoard(
       {
         onChain: () => {
           consumed.push(board.consumePendingGarbage())
+        },
+        onMoveComplete: () => {
+          moveTotals.push(board.consumePendingGarbage())
         },
       },
       null,
@@ -1692,7 +1702,7 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     )
     board.initWithState(state)
     pb = board
-    return { board, consumed }
+    return { board, consumed, moveTotals }
   }
 
   /** 着地ブロック (値 1、空の col=4 の最下段へ) を持たせる。 */
@@ -1701,10 +1711,11 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     return state
   }
 
-  it('QA83-07: onChain コールバック内の consume にそのステップ分の floor(N/3) が既に含まれ、二重 consume は 0', async () => {
-    // N=6 の局面 (QA83-11 と同じ土台)。onChain 内で 2 回 consume し、
-    // 1 回目に全量が取れて 2 回目が 0 になることで「発火前に加算済み」
-    // かつ「滞留・二重計上なし」を同時に固定する。
+  it('QA83-07: onChain 時点の consume は全ステップ 0 で、手の完了時に初めて 1800 点分 (2 個) が確定する', async () => {
+    // N=6 の局面 (QA83-11 と同じ土台)。2 つの 777 が同時消しされ、
+    // 手の合計スコアは (600+600)×1.5 = 1800 → ラダー 2 個。
+    // onChain 内で 2 回 consume しても両方 0 (ステップ時点では未確定)、
+    // 確定は onMoveComplete の 1 回だけであることを固定する。
     const state = freshState()
     for (const r of [7, 8, 9]) {
       state.board[r][1] = 7
@@ -1713,11 +1724,15 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     withLanding(state)
     const consumed: number[] = []
     const secondConsumed: number[] = []
+    const moveTotals: number[] = []
     const board = new PlayerBoard(
       {
         onChain: () => {
           consumed.push(board.consumePendingGarbage())
           secondConsumed.push(board.consumePendingGarbage())
+        },
+        onMoveComplete: () => {
+          moveTotals.push(board.consumePendingGarbage())
         },
       },
       null,
@@ -1730,76 +1745,87 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
-    expect(consumed).toEqual([2]) // floor(6/3) が発火時点で既に入っている。
+    expect(state.score).toBe(1800)
+    expect(consumed).toEqual([0]) // onChain 時点では未確定。
     expect(secondConsumed).toEqual([0])
-    // 連鎖終了後も pending は 0 (滞留なし)。
+    expect(moveTotals).toEqual([2]) // 完了時に 1 回だけ 2 個が確定。
+    // 確定後は pending は 0 (滞留なし)。
     expect(board.consumePendingGarbage()).toBe(0)
   })
 
-  it('QA83-08: N=3 の消去では onChain 時点の consume が 1 (floor(3/3))', async () => {
+  it('QA83-08: 777 (600 点) では onChain 時点の consume が 0、完了時に 1 個が確定する', async () => {
     const state = freshState()
     state.board[7][2] = 7
     state.board[8][2] = 7
     state.board[9][2] = 7
     withLanding(state)
-    const { consumed } = boardRecordingConsume(state)
-
-    pb!.update(ticker(16))
-    for (let i = 0; i < 40; i++) pb!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
-    await wait(10)
-
-    expect(consumed).toEqual([1])
-  })
-
-  it('QA83-09: N=2 の消去では onChain 時点の consume が 0 (floor(2/3)、境界下)', async () => {
-    const state = freshState()
-    state.board[9][0] = 3
-    state.board[9][1] = 4 // 3+4=7 で 2 セル消去。
-    withLanding(state)
-    const { consumed } = boardRecordingConsume(state)
+    const { consumed, moveTotals } = boardRecordingConsume(state)
 
     pb!.update(ticker(16))
     for (let i = 0; i < 40; i++) pb!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
     expect(consumed).toEqual([0])
+    expect(moveTotals).toEqual([1])
   })
 
-  it('QA83-10: N=5 の消去では onChain 時点の consume が 1 (floor(5/3))', async () => {
+  it('QA83-09: 2 セル消去 (80 点) では onChain 時点も完了時も consume が 0 で、onMoveComplete は 1 回発火する', async () => {
     const state = freshState()
-    // 縦 7+7+7 (3 セル) + 横 3+4 (2 セル) が同一ステップで消える。
+    state.board[9][0] = 3
+    state.board[9][1] = 4 // 3+4=7 で 2 セル消去 (80 点、しきい値 200 未満)。
+    withLanding(state)
+    const { consumed, moveTotals } = boardRecordingConsume(state)
+
+    pb!.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
+    await wait(10)
+
+    expect(consumed).toEqual([0])
+    // 確定量は 0 だが、onMoveComplete 自体はちょうど 1 回発火している
+    // (moveTotals への記録が 1 件 = 発火 1 回)。
+    expect(moveTotals).toEqual([0])
+  })
+
+  it('QA83-10: 777 + 3+4 の同時消し (1020 点) では onChain 時点 0、完了時に 2 個が確定する', async () => {
+    const state = freshState()
+    // 縦 7+7+7 (777 = 600) + 横 3+4 (80) が同一ステップで消える:
+    // (600+80)×1.5 = 1020 → ラダー 2 個。
     state.board[7][2] = 7
     state.board[8][2] = 7
     state.board[9][2] = 7
     state.board[9][0] = 3
     state.board[9][1] = 4
     withLanding(state)
-    const { consumed } = boardRecordingConsume(state)
+    const { consumed, moveTotals } = boardRecordingConsume(state)
 
     pb!.update(ticker(16))
     for (let i = 0; i < 40; i++) pb!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
-    expect(consumed).toEqual([1])
+    expect(state.score).toBe(1020)
+    expect(consumed).toEqual([0])
+    expect(moveTotals).toEqual([2])
   })
 
-  it('QA83-11: N=6 の消去では onChain 時点の consume が 2 (floor(6/3))', async () => {
+  it('QA83-11: 777×2 の同時消し (1800 点) では onChain 時点 0、完了時に 2 個が確定する', async () => {
     const state = freshState()
     for (const r of [7, 8, 9]) {
       state.board[r][1] = 7
       state.board[r][3] = 7
     }
     withLanding(state)
-    const { consumed } = boardRecordingConsume(state)
+    const { consumed, moveTotals } = boardRecordingConsume(state)
 
     pb!.update(ticker(16))
     for (let i = 0; i < 40; i++) pb!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
-    expect(consumed).toEqual([2])
+    expect(state.score).toBe(1800)
+    expect(consumed).toEqual([0])
+    expect(moveTotals).toEqual([2])
   })
 
-  it('QA83-12: N=9 の消去では onChain 時点の consume が 3 (floor(9/3))', async () => {
+  it('QA83-12: 777×3 の同時消し (3600 点) では onChain 時点 0、完了時に 4 個が確定する', async () => {
     const state = freshState()
     for (const r of [7, 8, 9]) {
       state.board[r][0] = 7
@@ -1807,13 +1833,16 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
       state.board[r][3] = 7
     }
     withLanding(state)
-    const { consumed } = boardRecordingConsume(state)
+    const { consumed, moveTotals } = boardRecordingConsume(state)
 
     pb!.update(ticker(16))
     for (let i = 0; i < 40; i++) pb!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
-    expect(consumed).toEqual([3])
+    // (600×3)×2 (G=3 の同時消し倍率) = 3600 → ラダー 4 個。
+    expect(state.score).toBe(3600)
+    expect(consumed).toEqual([0])
+    expect(moveTotals).toEqual([4])
   })
 })
 
@@ -2042,7 +2071,7 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     // お邪魔連鎖自体は起きた (col=0 が消去され、スコアが付いた)。
     expect(state.board[8][0]).toBeNull()
     expect(state.board[9][0]).toBeNull()
-    expect(state.score).toBe(70) // 2 セル消去 ×10 + 1 連鎖 ×50。
+    expect(state.score).toBe(80) // Issue #166: 2 個グループの基本点 = 2²×20。
     expect(board.getPendingGarbageIn()).toEqual([])
     // しかし col=1 には触れていないため、はみ出しは沈まず残る。
     expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
@@ -2134,7 +2163,7 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
 
     // お邪魔連鎖は起きた (col=1 が空き、スコアが付いた)。
     expect(state.board[9][1]).toBeNull()
-    expect(state.score).toBe(70)
+    expect(state.score).toBe(80)
     // 未配置の 6 はキューに残ったまま、確定盤面で gameover。
     expect(board.getPendingGarbageIn()).toEqual([6])
     expect(state.board.flat().filter(c => c === 6)).toHaveLength(10)
@@ -3818,7 +3847,7 @@ describe('PlayerBoard の多セルピース統合 (Issue #110)', () => {
 
     // 4 は最下段 (9,3) へ落ちてから判定され、(9,4) の 3 と 4+3=7 で消えた。
     // ロック位置 (4,3) のまま判定されていたら消去は成立しない (6+4=10)。
-    expect(state.score).toBe(70) // 2 セル消去 ×10 + 1 連鎖 ×50。
+    expect(state.score).toBe(80) // Issue #166: 2 個グループの基本点 = 2²×20。
     expect(state.chainCount).toBe(1)
     expect(state.board[9][3]).toBeNull()
     expect(state.board[9][4]).toBeNull()
@@ -5811,7 +5840,7 @@ describe('PlayerBoard のピース崩壊 (Issue #143 追加観点)', () => {
     // 両経路で最終状態が一致する。
     expect(dropState.board).toEqual(naturalState.board)
     expect(dropState.score).toBe(naturalState.score)
-    expect(dropState.score).toBe(70) // 2 セル消去 ×10 + 1 連鎖 ×50。
+    expect(dropState.score).toBe(80) // Issue #166: 2 個グループの基本点 = 2²×20。
     expect(dropState.chainCount).toBe(naturalState.chainCount)
     expect(dropState.chainCount).toBe(1)
     // 消去ステップの通知と着地演出は両経路ともちょうど 1 回ずつ。
@@ -6023,6 +6052,273 @@ describe('PlayerBoard の tryRotate 終端ガード (Issue #142)', () => {
     expect(() => pb!.tryRotate('right')).not.toThrow()
     expect(() => pb!.tryRotate('left')).not.toThrow()
     expect(pb.getState()).toBeNull()
+  })
+})
+
+/**
+ * Issue #166 の追加観点 (テスト設計 §6, §9, §10)。
+ *
+ * - §6: お邪魔由来ブロックを含むグループも通常ブロックだけのグループと
+ *   同じスコアになる (由来で区別しない)。
+ * - §9: お邪魔送信量は「手の合計スコア」で決まり、手をまたいで合算
+ *   (プーリング) されない。消去なしの手でも onMoveComplete は 1 回。
+ * - §10: state 差し替えで中断された手はフラッシュされず、例外で中断
+ *   された手も送られない。タイムアタックの初期連鎖で全ての 7 が
+ *   消えた場合は (Issue #148 のクリア判定)、保留お邪魔の settle を
+ *   待たず初期連鎖分だけが終了通知より前にフラッシュされる。
+ */
+describe('PlayerBoard の Issue #166 追加観点 (§6, §9, §10)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  async function waitForCondition(cond: () => boolean): Promise<void> {
+    const deadline = Date.now() + 5000
+    while (!cond()) {
+      if (Date.now() > deadline) {
+        throw new Error('waitForCondition: 条件が満たされなかった')
+      }
+      await wait(5)
+    }
+  }
+
+  function seedPendingGarbageIn(
+    board: PlayerBoard,
+    values: BlockValue[]
+  ): void {
+    ;(board as unknown as { pendingGarbageIn: BlockValue[] }).pendingGarbageIn =
+      [...values]
+  }
+
+  it('SC166-40 (§6): お邪魔由来ブロックを含む 3 個グループも、通常ブロックだけの双子盤面と同じ 180 点になる', async () => {
+    // 双子 A: お邪魔由来の 2 が settle で (9,0) に落ち、通常の 3, 2 と
+    // [2,3,2] の 3 個グループを作る。
+    const stateA = freshState()
+    stateA.board[9][1] = 3
+    stateA.board[9][2] = 2
+    stateA.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    const boardA = new PlayerBoard({}, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb = boardA
+    boardA.initWithState(stateA)
+    seedPendingGarbageIn(boardA, [2])
+    boardA.tryHardDrop()
+    await waitForCondition(() => stateA.fallingBlock !== null)
+    expect(stateA.score).toBe(180)
+    boardA.destroy()
+    pb = null
+
+    // 双子 B: 最初から通常ブロックで [2,3,2] が揃っている盤面。
+    const stateB = freshState()
+    stateB.board[9][0] = 2
+    stateB.board[9][1] = 3
+    stateB.board[9][2] = 2
+    stateB.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    const boardB = new PlayerBoard({}, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb = boardB
+    boardB.initWithState(stateB)
+    boardB.tryHardDrop()
+    await waitForCondition(() => stateB.fallingBlock !== null)
+    expect(stateB.score).toBe(180)
+    // お邪魔由来かどうかでスコアは変わらない。
+    expect(stateA.score).toBe(stateB.score)
+  })
+
+  /** 240 点の手 (互いに素な 3+4 ペア ×2 の同時消し) を state に仕込む。 */
+  function setupTwoPairMove(state: GameState): void {
+    state.board = createEmptyBoard()
+    state.board[9][0] = 3
+    state.board[9][1] = 4
+    state.board[9][3] = 3
+    state.board[9][4] = 4
+    state.fallingBlock = { value: 1, col: 2, row: 8.99, velocity: 5 }
+  }
+
+  /** 180 点の手 (最下段 [1,2,4] の 3 個グループ) を state に仕込む。 */
+  function setupThreeGroupMove(state: GameState): void {
+    state.board = createEmptyBoard()
+    state.board[9][0] = 1
+    state.board[9][1] = 2
+    state.board[9][2] = 4
+    state.fallingBlock = { value: 6, col: 4, row: 8.99, velocity: 5 }
+  }
+
+  it('SC166-41 (§9): 手をまたいだプーリングは無い — 180 点の手 ×2 ではどちらも 0、240 点の手 ×2 では各手 1 個ずつ確定する', async () => {
+    let moveCompleteCount = 0
+    const board = new PlayerBoard(
+      {
+        onMoveComplete: () => {
+          moveCompleteCount++
+        },
+      },
+      null,
+      { rng: () => 0, chainStepDelayMs: 0 }
+    )
+    pb = board
+    const state = freshState()
+    setupThreeGroupMove(state)
+    board.initWithState(state)
+
+    // 手 A: 180 点 → しきい値 200 未満で 0 個。
+    board.tryHardDrop()
+    await waitForCondition(() => moveCompleteCount === 1)
+    expect(state.score).toBe(180)
+    expect(getPending(board)).toBe(0)
+
+    // 手 B: 再び 180 点 → 合算すれば 360 点で 1 個になるところ、
+    // 手ごとに判定するため、やはり 0 個 (プーリングなし)。
+    setupThreeGroupMove(state)
+    board.tryHardDrop()
+    await waitForCondition(() => moveCompleteCount === 2)
+    expect(state.score).toBe(360)
+    expect(getPending(board)).toBe(0)
+
+    // 手 C / D: 240 点の手は各手で 1 個ずつ確定し、保留は 1 → 2 と積もる。
+    setupTwoPairMove(state)
+    board.tryHardDrop()
+    await waitForCondition(() => moveCompleteCount === 3)
+    expect(getPending(board)).toBe(1)
+    setupTwoPairMove(state)
+    board.tryHardDrop()
+    await waitForCondition(() => moveCompleteCount === 4)
+    expect(getPending(board)).toBe(2)
+    expect(board.consumePendingGarbage()).toBe(2)
+  })
+
+  it('SC166-42 (§9): 消去なしの手 (ロックのみ) でも onMoveComplete はちょうど 1 回発火し、送信量は 0', async () => {
+    const onMoveComplete = vi.fn()
+    const board = new PlayerBoard({ onMoveComplete }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb = board
+    const state = freshState()
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    board.initWithState(state)
+
+    board.tryHardDrop()
+    await waitForCondition(() => state.fallingBlock !== null)
+
+    expect(state.score).toBe(0)
+    expect(onMoveComplete).toHaveBeenCalledTimes(1)
+    expect(board.consumePendingGarbage()).toBe(0)
+  })
+
+  it('SC166-43 (§10): 連鎖の途中で state を差し替えると旧手はフラッシュされず、新 state の最初の手は自分のスコア分だけを送る', async () => {
+    const onMoveComplete = vi.fn()
+    const board = new PlayerBoard({ onMoveComplete }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 100,
+    })
+    pb = board
+    // 旧 state: 777 (600 点) の手を開始する (ステップ間 delay 100ms)。
+    const oldState = freshState()
+    oldState.board[7][2] = 7
+    oldState.board[8][2] = 7
+    oldState.board[9][2] = 7
+    oldState.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    board.initWithState(oldState)
+    board.tryHardDrop()
+
+    // 連鎖が完了する前に別 state へ差し替える。
+    const newState = freshState()
+    board.initWithState(newState)
+    await wait(600) // 旧連鎖の継続が全て流れ切るまで。
+
+    // 旧手 (600 点) のフラッシュは起きず、お邪魔はどこにも無い。
+    expect(onMoveComplete).not.toHaveBeenCalled()
+    expect(board.consumePendingGarbage()).toBe(0)
+    expect(board.getPendingGarbageIn()).toHaveLength(0)
+    expect(newState.score).toBe(0)
+
+    // 新 state の最初の手 (240 点) は、その手の分だけをフラッシュする
+    // (旧手の 600 点が混ざれば 840 点 → 1 個のままではあるが、
+    // onMoveComplete の回数と確定量の内訳で切り分ける)。
+    setupTwoPairMove(newState)
+    board.tryHardDrop()
+    await waitForCondition(() => onMoveComplete.mock.calls.length === 1)
+    expect(newState.score).toBe(240)
+    expect(getPending(board)).toBe(1)
+    expect(board.consumePendingGarbage()).toBe(1)
+  })
+
+  it('SC166-44 (§10): onChain コールバックが例外を投げると手は破棄され、onMoveComplete は発火せず連鎖フラグも残らない', async () => {
+    const onMoveComplete = vi.fn()
+    const board = new PlayerBoard(
+      {
+        onChain: () => {
+          throw new Error('boom')
+        },
+        onMoveComplete,
+      },
+      null,
+      { rng: () => 0, chainStepDelayMs: 0 }
+    )
+    pb = board
+    const state = freshState()
+    state.board[7][2] = 7
+    state.board[8][2] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    board.initWithState(state)
+
+    board.tryHardDrop()
+    await wait(50)
+
+    expect(onMoveComplete).not.toHaveBeenCalled()
+    expect(board.consumePendingGarbage()).toBe(0)
+    expect((board as unknown as { isChaining: boolean }).isChaining).toBe(false)
+  })
+
+  it('SC166-45 (§10): タイムアタックの初期連鎖で全ての 7 が消えると (777 が盤面の全 7)、保留お邪魔の settle を待たず初期連鎖分だけが終了通知より前にフラッシュされる', async () => {
+    const order: string[] = []
+    const board = new PlayerBoard(
+      {
+        onMoveComplete: () => {
+          order.push('onMoveComplete')
+        },
+        onTimeAttackComplete: () => {
+          order.push('onTimeAttackComplete')
+        },
+      },
+      null,
+      { rng: () => 0.5, chainStepDelayMs: 0 }
+    )
+    pb = board
+    const state = freshState()
+    state.mode = 'timeAttack'
+    state.board[7][2] = 7
+    state.board[8][2] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    board.initWithState(state)
+    // 保留お邪魔が待っているが、全 7 消去のクリアで settle は走らない。
+    board.garbageReceived(2)
+    expect(board.getPendingGarbageIn()).toHaveLength(2)
+
+    board.tryHardDrop()
+    await waitForCondition(() => state.status === 'cleared')
+
+    // フラッシュ (初期連鎖 600 点 → 1 個) が終了通知より前。
+    expect(order).toEqual(['onMoveComplete', 'onTimeAttackComplete'])
+    expect(board.consumePendingGarbage()).toBe(1)
+    // settle は走っていない: 保留お邪魔はキューのまま、盤面に落ちた
+    // お邪魔セルも無い (残っているのは着地した 1 だけ)。
+    expect(board.getPendingGarbageIn()).toHaveLength(2)
+    expect(state.board.flat().filter(c => c !== null)).toHaveLength(1)
+    expect(state.board[9][4]).toBe(1)
   })
 })
 

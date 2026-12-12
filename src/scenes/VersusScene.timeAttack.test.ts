@@ -224,9 +224,10 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
   })
 
   it('VS-04 (旧 TD108-VS-02): P2 が受けたお邪魔の settle 連鎖で P2 の 7 が全て消えると P2 の勝ちになる', async () => {
-    // お邪魔の値を全て 4 に固定する (Issue #147): 共有列化で Math.random
+    // お邪魔の値を固定する (Issue #147): 共有列化で Math.random
     // の stub は盤面へ届かなくなったため、matchSeed: 7086 のピン留めに
-    // 替える (共有お邪魔列の先頭 6 個が全て 4。前提は下の toEqual で縛る)。
+    // 替える (共有お邪魔列の先頭 6 個が全て 4 で、settle の成立に必要な
+    // 値 4 が最初に届く。前提は下の toEqual で 20 個全て縛る)。
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
@@ -244,7 +245,15 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.p1.update(ticker(16))
     for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(30)
-    expect(vs.p2.getPendingGarbageIn()).toEqual([4, 4, 4, 4, 4])
+    // Issue #166: 送信側の手のスコアは 9 グループ同時消しで
+    // (600×6 + 80×3) × 5 (G=9 の同時消し倍率) = 19200 点 →
+    // ラダー 20 個がちょうど届く (旧ルールの 5 個から再計算)。
+    expect(p1.score).toBe(19200)
+    // Issue #147: 値の前提は届いた 20 個全てを正確に縛る
+    // (matchSeed: 7086 の共有お邪魔列から P2 が引く先頭 20 個)。
+    expect(vs.p2.getPendingGarbageIn()).toEqual([
+      4, 4, 4, 4, 4, 4, 2, 2, 3, 4, 3, 2, 2, 2, 6, 1, 2, 1, 6, 5,
+    ])
     expect(p1.status).toBe('playing')
 
     // P2 の着地 → settle 連鎖で最後の 7 が消える。
@@ -257,6 +266,39 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     expect(onP1Win).not.toHaveBeenCalled()
     expect(onP2Win).not.toHaveBeenCalled()
     expect(p2.status).toBe('cleared')
+  })
+
+  it('GB166-VS07 (§10): お邪魔 settle 連鎖で最後の 7 が消える手は、TA 勝ち通知より前に合計分 (1880 点 → 2 個) が相手へフラッシュされる', async () => {
+    // お邪魔の値を全て 4 に固定する (Issue #147): 共有列化で
+    // Math.random の stub は盤面へ届かなくなったため、matchSeed:
+    // 7086 のピン留めに替える (共有お邪魔列の先頭 6 個が全て 4)。
+    let pendingAtWinCallback = -1
+    const onP2TimeAttackWin = vi.fn(() => {
+      pendingAtWinCallback = vs!.p1.getPendingGarbageIn().length
+    })
+    vs = new VersusScene({ onP2TimeAttackWin }, null, {
+      chainStepDelayMs: 0,
+      matchSeed: 7086,
+    })
+    const p1 = idleState('scoreAttack')
+    const p2 = garbage777SetupP2()
+    vs.initWithStates(p1, p2)
+    // 列巡回で col0,1,2,3 へ 1 個ずつ落ち、col3 の row7 の 4 が鍵になる。
+    vs.p2.garbageReceived(4)
+
+    vs.p2.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
+    await wait(30)
+
+    expect(p2.status).toBe('cleared')
+    expect(onP2TimeAttackWin).toHaveBeenCalledTimes(1)
+    // 手の合計: settle 1 段目のお邪魔込みペア 80 + 2 段目 777 の
+    // 600×3 = 1800 で 1880 点 → ラダー 2 個。
+    expect(p2.score).toBe(1880)
+    // フラッシュは TA 勝ちコールバックより前に完了している。
+    expect(pendingAtWinCallback).toBe(2)
+    expect(vs.p1.getPendingGarbageIn()).toHaveLength(2)
+    expect(vs.p2.consumePendingGarbage()).toBe(0)
   })
 
   it('VS-04 (変種, 旧 TD108-VS-03): settle で未配置のお邪魔が残っても、7 が全て消えれば勝ち (クリア判定が gameover 判定より先)', async () => {
@@ -459,7 +501,8 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     await wait(20)
 
     // 777 は消えた (スコアが付いた) が、4 個目の 7 が残るため無決着。
-    expect(p1.score).toBe(80)
+    // Issue #166: 777 の基本点 600 × 連鎖倍率 1 = 600 (旧式の 80 から再計算)。
+    expect(p1.score).toBe(600)
     expect(p1.board.flat().filter(c => c === 7)).toHaveLength(1)
     expect(onP1Win).not.toHaveBeenCalled()
     expect(onP2Win).not.toHaveBeenCalled()

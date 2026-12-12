@@ -338,7 +338,7 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     await wait(1200) // 旧連鎖の継続が全て返るまで。
 
     // 旧連鎖は旧 state 上では完走している (score が付いている)。
-    expect(oldState.score).toBe(80)
+    expect(oldState.score).toBe(600)
     // 新 state は一切巻き込まれない: 終了せず、スポーンも書き換えも無い。
     expect(newState.status).toBe('playing')
     expect(newState.score).toBe(0)
@@ -365,12 +365,12 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     scene.update(ticker(16)) // 完了後のフレームでスコア表示を追従させる。
 
     expect(state.status).toBe('playing')
-    // スコア表示まで含めたフローが完走している (3 個消去・1 段 = 80 点)。
-    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 80')
-    expect(scoreDisplayOf(scene).getScoreString()).toBe('000080')
+    // スコア表示まで含めたフローが完走している (777・1 段 = 600 点、Issue #166)。
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 600')
+    expect(scoreDisplayOf(scene).getScoreString()).toBe('000600')
     // 差分表示にも同じ加点が届いている (表示器の内部時計は update の
     // deltaMS でしか進まないため、この時点ではまだ窓の内側)。
-    expect(scoreDisplayOf(scene).getDeltaString()).toBe('+80')
+    expect(scoreDisplayOf(scene).getDeltaString()).toBe('+600')
     // jsdom の canvas 未実装通知 (PIXI.Text の計測が叩く getContext) は
     // 環境ノイズでありアプリのログではないため除外し、それ以外の
     // console.error / warn が無いことを固定する (REG-06 の対)。
@@ -382,7 +382,7 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     expect(warnSpy).not.toHaveBeenCalled()
   })
 
-  it('QA109-37: 実配線 (PlayerBoard→GameScene) の 2 連鎖で score 190 / 差分 +190 / 表示 000190 になる', async () => {
+  it('QA109-37: 実配線 (PlayerBoard→GameScene) の 2 連鎖で score 320 / 差分 +320 / 表示 000320 になる', async () => {
     scene = new GameScene(null)
     const state = twoChainState()
     scene.initWithState(state)
@@ -391,15 +391,44 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     scene.update(ticker(16)) // 着地。
     for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
-      () => state.score === 190 && state.fallingBlock !== null
+      () => state.score === 320 && state.fallingBlock !== null
     )
     scene.update(ticker(16)) // 完了後のフレームでスコア表示を追従させる。
 
-    expect(state.score).toBe(190)
-    // 差分は 2 段分 (70 + 120) が窓内で合算された合計になる。
-    expect(display.getDeltaString()).toBe('+190')
-    expect(display.getScoreString()).toBe('000190')
-    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 190')
+    expect(state.score).toBe(320)
+    // 差分は 2 段分 (80 + 240) が窓内で合算された合計になる (Issue #166)。
+    expect(display.getDeltaString()).toBe('+320')
+    expect(display.getScoreString()).toBe('000320')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 320')
+  })
+
+  it('SC166-50 (§7): 単独プレイで 2 グループ同時消しは score +240 が 1 回の notifyGain(240) で届き、差分は +240', async () => {
+    const notifyGain = vi.spyOn(NixieScoreDisplay.prototype, 'notifyGain')
+    scene = new GameScene(null)
+    const state = freshState()
+    // 互いに素な 3+4 ペア ×2 が同一ステップで消える (同時消し G=2)。
+    state.board[9][0] = 3
+    state.board[9][1] = 4
+    state.board[9][3] = 3
+    state.board[9][4] = 4
+    state.fallingBlock = { value: 1, col: 2, row: 8.99, velocity: 5 }
+    scene.initWithState(state)
+    const display = scoreDisplayOf(scene)
+
+    scene.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
+    await waitForCondition(
+      () => state.score === 240 && state.fallingBlock !== null
+    )
+    scene.update(ticker(16))
+
+    expect(state.score).toBe(240)
+    // 加点通知はステップごとに 1 回だけ、そのステップの合計 240 で
+    // 届く (グループごと・セルごとの分割通知ではない)。
+    expect(notifyGain).toHaveBeenCalledTimes(1)
+    expect(notifyGain).toHaveBeenCalledWith(240)
+    expect(display.getDeltaString()).toBe('+240')
+    expect(display.getScoreString()).toBe('000240')
   })
 
   it('QA109-38: 連鎖継続中に initWithState で差し替えると、旧連鎖の差分は新 state の表示へ漏れない', async () => {
@@ -981,19 +1010,33 @@ describe('GameScene のモード別 HUD とリスタート (TD108, Issue #108)',
     const display = scoreDisplayOf(scene)
 
     scene.update(ticker(16)) // 着地 → 連鎖開始 (QA109-37 と同じ盤面)。
+    // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで
+    // 進める (QA109-37 と同じ駆動。従来の単発 update では固定に届かず、
+    // 本テストは origin/main 時点でもタイムアウトしていた)。
+    for (let i = 0; i < 40; i++) scene.update(ticker(16))
     await waitForCondition(
-      () => state.score === 190 && state.fallingBlock !== null
+      () => state.score === 320 && state.fallingBlock !== null
     )
     scene.update(ticker(16))
 
     // 2 連鎖の加点は scoreGainForClear の合計と一致し、差分表示にも届く。
-    const expectedGain = scoreGainForClear(2, 1) + scoreGainForClear(2, 2)
-    expect(expectedGain).toBe(190)
+    // Issue #166 の式で再計算: 両ステップとも 2 個グループ (基本点
+    // 2²×20 = 80) で、L1 ×1 + L2 ×3 = 80 + 240 = 320 (旧式の 190 から変更)。
+    const twoBlockGroup = {
+      positions: new Set([0, 1]),
+      blockCount: 2,
+      isSevenRun: false,
+      sevenRunLength: null,
+    }
+    const expectedGain =
+      scoreGainForClear([twoBlockGroup], 1) +
+      scoreGainForClear([twoBlockGroup], 2)
+    expect(expectedGain).toBe(320)
     expect(state.score).toBe(expectedGain)
     expect(state.status).toBe('playing') // 7 が残るためクリアではない。
     expect(display.getDeltaString()).toBe(`+${expectedGain}`)
-    expect(display.getScoreString()).toBe('000190')
-    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 190')
+    expect(display.getScoreString()).toBe('000320')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 320')
   })
 
   it('TD108-SER-08: シングルのリスタートはお題とラン設定を保持し、計測をリセットする', () => {

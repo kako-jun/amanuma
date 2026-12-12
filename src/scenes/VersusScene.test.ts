@@ -453,18 +453,17 @@ describe('VersusScene の水面ルール実配線 (Issue #71)', () => {
 })
 
 /**
- * お邪魔送信タイミングの実配線 (Issue #83、デシジョンテーブル DT-2)。
+ * お邪魔送信タイミングの実配線 (Issue #83 DT-2 を Issue #166 改定で書き換え)。
  *
- * 既存の transferGarbage テストは pendingGarbageOut を直接積むため、
- * 「加算 → onChain → 即時排出」の順序は検出できない。ここでは
- * VersusScene の実配線 (PlayerBoard の実連鎖 → onChain → transferGarbage)
- * を通し、各ステップ分がそのステップで相手に届くこと、連鎖終了後に
- * 送信側 pending が滞留しないことを固定する。Issue #83 の保留キュー化で
- * 「届く」先は相手の保留キュー (盤面へは相手のターン境界で落ちる)。
- * 受信側が連鎖中でも破棄されずキューに入り (QA83-16)、終端状態では
- * 破棄されつつ送信側 pending は消費済みになる (QA83-17)。
- * VS-04 (Issue #71) は総量 1 の到達のみで、途中時点の到達や Σfloor の
- * 一致は見ていない。
+ * 旧契約 (ステップごとに floor(N/3) を onChain で即時排出) は廃止。
+ * 新契約では VersusScene の実配線 (PlayerBoard の実連鎖 → 手の合計
+ * スコア蓄積 → onMoveComplete で 1 回だけ transferGarbage) を通し、
+ * 連鎖中は相手へ何も届かず、手の完了時に合計スコアのラダー分だけが
+ * まとめて相手の保留キューへ届くこと、送信側 pending が滞留しない
+ * ことを固定する。盤面へは相手のターン境界で落ちる (Issue #83 の
+ * 保留キュー化は不変)。受信側が連鎖中でも破棄されずキューに入り
+ * (QA83-16)、終端状態では破棄されつつ送信側 pending は消費済みに
+ * なる (QA83-17)。
  */
 describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2)', () => {
   let scene: VersusScene | null = null
@@ -499,8 +498,9 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
   }
 
   /**
-   * 2 ステップ連鎖の局面。1 段目: col=1 の 7+7+7 (N=3)。重力で col=3 の
-   * 浮いた 7 が沈み、2 段目: col=3 の 7+7+7 (N=3)。Σfloor(Ni/3) = 2。
+   * 2 ステップ連鎖の局面。1 段目: col=1 の 7+7+7 (777 = 600 点)。重力で
+   * col=3 の浮いた 7 が沈み、2 段目: col=3 の 7+7+7 (600 × 連鎖倍率 3 =
+   * 1800 点)。手の合計 2400 点 → ラダー 3 個。
    */
   function twoStepChainState(): GameState {
     const state = freshState()
@@ -515,7 +515,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     return state
   }
 
-  it('QA83-13: 2 ステップ連鎖で相手への付与総量が Σfloor(Ni/3) に一致し、連鎖終了後に送信側 pending が 0', async () => {
+  it('QA83-13: 2 ステップ連鎖の合計スコア (2400 点) で相手への付与総量がラダー 3 個に一致し、連鎖終了後に送信側 pending が 0', async () => {
     scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
     const p1State = twoStepChainState()
     const p2State = freshState()
@@ -524,14 +524,17 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     scene.p1.update(ticker(16)) // P1 着地。
     for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // stepDelayMs=0 (DI) で連鎖は即時完了する。完了は状態変化で待つ。
+    // 送信量は手の完了時に 0 → 3 へ一気に確定する (ステップごとの
+    // 中間値 1 や 2 を経由しない)。
     await waitForCondition(
       () =>
-        scene!.p2.getPendingGarbageIn().length === 2 &&
+        scene!.p2.getPendingGarbageIn().length === 3 &&
         p1State.fallingBlock !== null
     )
 
-    // floor(3/3) + floor(3/3) = 2 個が相手の保留キューに届いている。
-    expect(scene.p2.getPendingGarbageIn()).toHaveLength(2)
+    // 600 + 1800 = 2400 点 → ラダー 3 個が相手の保留キューに届いている。
+    expect(p1State.score).toBe(2400)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(3)
     expect(garbageCount(p2State)).toBe(0) // 盤面へはまだ落ちていない。
     // 最終ステップ分も含め全て排出済みで、送信側に滞留はない。
     expect(scene.p1.consumePendingGarbage()).toBe(0)
@@ -539,7 +542,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     expect(p2State.status).toBe('playing')
   })
 
-  it('QA83-14: 1 ステップのみの連鎖でもそのステップ分が相手に届く', async () => {
+  it('QA83-14: 1 ステップのみの連鎖でもその手の分が相手に届く', async () => {
     scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
     const p1State = oneStepChainState()
     const p2State = freshState()
@@ -553,14 +556,15 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
         p1State.fallingBlock !== null
     )
 
-    // 旧順序 (onChain 後に加算) では最終ステップ分が届かなかった局面。
+    // 旧順序 (ステップごとの加算・排出) では最終ステップ分が届かなかった
+    // 局面。新契約では手の完了時のフラッシュで確実に届く。
     expect(scene.p2.getPendingGarbageIn()).toHaveLength(1)
     expect(garbageCount(p2State)).toBe(0) // 盤面へはまだ落ちていない。
     expect(scene.p1.consumePendingGarbage()).toBe(0)
     expect(p1State.status).toBe('playing')
   })
 
-  it('QA83-15: 2 ステップ連鎖の 1 ステップ目終了時点で既に相手へ 1 ステップ分が届いている', async () => {
+  it('QA83-15: 2 ステップ連鎖の 1 ステップ目終了時点では相手へまだ何も届かず、完了時に合計分がまとめて届く', async () => {
     scene = new VersusScene({}, null, { chainStepDelayMs: 100 })
     const p1State = twoStepChainState()
     const p2State = freshState()
@@ -568,25 +572,25 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
 
     scene.p1.update(ticker(16))
     for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
-    // stepDelayMs=100 (DI): 1 段目の消去は 1 ステップ境界で発火し、
-    // 2 段目は 3 ステップ境界まで発火しない。1 段目分の到達を状態変化で
-    // 待ち、その時点 (ステップ境界) で 2 段目分がまだ届いていないことを
-    // 見る (主張を実時間ではなくステップ境界に置く)。
-    await waitForCondition(() => scene!.p2.getPendingGarbageIn().length === 1)
-    expect(scene.p2.getPendingGarbageIn()).toHaveLength(1)
+    // stepDelayMs=100 (DI): 1 段目の消去はステップ境界で発火する
+    // (chainCount が 1 になる) が、お邪魔の転送は手の完了時まで
+    // 行われない。主張を実時間ではなくステップ境界に置く。
+    await waitForCondition(() => p1State.chainCount === 1)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
 
+    // 手の完了時に、合計 2400 点 → ラダー 3 個がまとめて届く。
     await waitForCondition(
       () =>
-        scene!.p2.getPendingGarbageIn().length === 2 &&
+        scene!.p2.getPendingGarbageIn().length === 3 &&
         p1State.fallingBlock !== null
     )
-    expect(scene.p2.getPendingGarbageIn()).toHaveLength(2)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(3)
     expect(scene.p1.consumePendingGarbage()).toBe(0)
   })
 
-  it('QA83-16: 受信側が連鎖中でも送信分は破棄されず保留され、受け側のターン境界で盤面へ落ちる (送信側 pending は消費済み)', async () => {
+  it('QA83-16: 受信側の手の完了後に届いた送信分は破棄されず保留され、受け側の次のターン境界で盤面へ落ちる (送信側 pending は消費済み)', async () => {
     scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
-    const p1State = oneStepChainState() // N=3 → 1 個送る側。
+    const p1State = oneStepChainState() // 777 = 600 点 → 1 個送る側。
     const p2State = freshState()
     p2State.mode = 'scoreAttack' // Issue #148: 送信側と同じくエンドレス局面。
     // P2 側も実連鎖中にする (3+4 の 1 ステップ連鎖)。
@@ -598,26 +602,38 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     scene.p2.update(ticker(16)) // 先に P2 を着地させる。
     for (let i = 0; i < 40; i++) scene.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・P2 の連鎖開始まで進める。
     scene.p1.update(ticker(16)) // 直後に P1 を着地させる。
-    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・P1 の連鎖開始まで進める (送信は P2 連鎖中に届く)。
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・P1 の連鎖開始まで進める。
     // stepDelayMs=0 (DI): 両連鎖とも即時完了する。P2 の連鎖継続
-    // (マイクロタスク) が先にキューされるため、P1 の送信は P2 の連鎖中に
-    // 届く順序が保たれる。完了は両盤面の次スポーンで待つ。
+    // (マイクロタスク) が先にキューされるため、P2 自身の手は P1 の
+    // フラッシュより先に完了する。完了は両盤面の次スポーンで待つ。
     await waitForCondition(
       () => p1State.fallingBlock !== null && p2State.fallingBlock !== null
     )
 
-    // Issue #83: お邪魔は P2 連鎖中でも破棄されず保留キューに入り、
-    // P2 自身のターン境界 (自連鎖の解決後) で盤面へ落ちる。列巡回の
-    // 最初の列 (col=0) の最下段に着地し、自力で着地した 1 個と合わせて
-    // 盤面には 2 個残る。保留キューは空になっている。
-    expect(garbageCount(p2State)).toBe(2)
+    // Issue #166 改定のタイミング: P1 の送信は P1 の手の完了時に初めて
+    // 行われるため、この観測時点では P2 の保留キューに 1 個入ったまま
+    // (P2 のターン境界は既に過ぎている) で、盤面には P2 自力の着地
+    // ブロック 1 個だけが残る。破棄はされていない。
+    expect(garbageCount(p2State)).toBe(1)
     expect(p2State.board[9][4]).toBe(1)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(1)
+    expect(p2State.status).toBe('playing')
+    // 送信側 pending は消費済みで、再送は起きない。
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+
+    // P2 の次の手が終わるターン境界で、保留のお邪魔が盤面へ落ちる。
+    // 列巡回の最初の列 (col=0) の最下段に着地する。次の手は
+    // ハードドロップで即座に終わらせる (空中フェーズも同時に終わる)。
+    scene.p2.tryHardDrop()
+    await waitForCondition(
+      () =>
+        scene!.p2.getPendingGarbageIn().length === 0 &&
+        garbageCount(p2State) >= 2
+    )
     expect(p2State.board[9][0]).toBeGreaterThanOrEqual(1)
     expect(p2State.board[9][0]).toBeLessThanOrEqual(6)
     expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
     expect(p2State.status).toBe('playing')
-    // 送信側 pending は消費済みで、再送は起きない。
-    expect(scene.p1.consumePendingGarbage()).toBe(0)
   })
 
   it('QA83-17: 受信側が終端状態の統合ケースでも送信分が破棄され、送信側 pending は消費済み', async () => {
@@ -1069,11 +1085,14 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
 
     scene.p1.update(ticker(16)) // 着地。
     for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
-    // 1 段目の onClear が発火し、お邪魔 1 個が旧 P2 へ届いた時点で
+    // 1 段目の消去が終わった時点 (旧 state の chainCount が 1) で
     // runChain はまだステップ間 (重力前の delay) にいる。2 段目の
     // onClear はこの後 (重力 delay + 消去前 delay = 約 200ms) まで
     // 発火しないため、ここで押す R は確実にステップ間になる。
-    await waitForCondition(() => scene!.p2.getPendingGarbageIn().length === 1)
+    // (Issue #166 改定でお邪魔は手の完了時に初めて届くため、旧トリガー
+    // 「相手の保留が 1」は発火し得ない。ステップ境界の観測は
+    // chainCount に置き換える — 旧仕様でも成立する観測である。)
+    await waitForCondition(() => p1State.chainCount === 1)
     expect(isChaining(scene.p1)).toBe(true)
     expect(p1State.fallingBlock).toBeNull() // 次スポーンはまだ。
 
@@ -1102,10 +1121,11 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     const queueP1Copy = [...queueP1]
     const queueP2Copy = [...queueP2]
 
-    // 旧連鎖の残り: 重力 delay (100) + 2 段目の消去前 delay (100) +
-    // 消去後 delay (100) が累計上限。これを超えるセンチネルで、旧継続が
-    // 全て流れたことを保証してから主張する (レビュー S4)。
-    await waitForStaleTail(600)
+    // 旧連鎖の残り: 消去後 delay (100) + 重力ステップ delay (100 ×
+    // 最大 7 ステップ) + 2 段目の消去前 delay (100) + 消去後 delay (100) が
+    // 累計上限。これを超えるセンチネルで、旧継続が全て流れたことを
+    // 保証してから主張する (レビュー S4)。
+    await waitForStaleTail(1600)
 
     // 新盤面へ余分なスポーンは起きていない: fallingBlock は restart が
     // スポーンしたそのもので、Next キューも 2 度目は進んでいない。
@@ -1117,8 +1137,8 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     expect(nextP2.nextBlocks).toEqual(queueP2Copy)
     // 旧盤面側にもスポーンされていない (継続は state 不一致で打ち切り)。
     expect(p1State.fallingBlock).toBeNull()
-    // 旧連鎖 2 段目 (3 個消去 → お邪魔 1 個) は新盤面へ転送されていない。
-    // ガードが無ければ onClear 経由で新 P2 の保留キューに 1 個入る局面。
+    // 旧連鎖 2 段目のお邪魔は新盤面へ転送されていない (Issue #166 では
+    // 手の完了時のフラッシュが転送点だが、中断された手は破棄される)。
     expect(scene.p1.getPendingGarbageIn()).toHaveLength(0)
     expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
     expect(scene.p1.consumePendingGarbage()).toBe(0)
@@ -1229,8 +1249,9 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
 
     scene.p2.update(ticker(16)) // P2 着地。
     for (let i = 0; i < 40; i++) scene.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
-    // 1 段目のお邪魔 1 個が旧 P1 へ届いた時点でステップ間に入る。
-    await waitForCondition(() => scene!.p1.getPendingGarbageIn().length === 1)
+    // 1 段目の消去が終わった時点でステップ間に入る (VS87-04 と同じ
+    // 理由で、トリガーは chainCount に置き換える。Issue #166 改定)。
+    await waitForCondition(() => p2State.chainCount === 1)
     expect(isChaining(scene.p2)).toBe(true)
 
     const nextP1 = freshState()
@@ -1245,10 +1266,11 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     expect(scene.p1.getState()).toBe(nextP1)
     expect(scene.p2.getState()).toBe(nextP2)
 
-    // 旧連鎖の残り遅延の累計上限 (約 300ms) を超えるセンチネル (S4)。
-    await waitForStaleTail(600)
+    // 旧連鎖の残り遅延の累計上限 (消去後 delay + 重力ステップ delay ×
+    // 最大 7 ステップ + 2 段目の前後 delay) を超えるセンチネル (S4)。
+    await waitForStaleTail(1600)
 
-    // 旧連鎖 2 段目 (お邪魔 1 個) は新 P1 へ転送されていない。
+    // 旧連鎖 2 段目のお邪魔は新 P1 へ転送されていない。
     expect(scene.p1.getPendingGarbageIn()).toHaveLength(0)
     expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
     expect(scene.p1.consumePendingGarbage()).toBe(0)
@@ -1279,7 +1301,8 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
 
     scene.p1.update(ticker(16)) // 旧盤面の着地。
     for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
-    await waitForCondition(() => scene!.p2.getPendingGarbageIn().length === 1)
+    // トリガーは VS87-04 と同じく chainCount (ステップ境界) に置く。
+    await waitForCondition(() => p1State.chainCount === 1)
 
     // 新盤面は着地寸前のブロックを持つ 2 ステップ連鎖局面にする
     // (restart の spawnNextBlock は fallingBlock 既存なら no-op)。
@@ -1314,15 +1337,15 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     expect(nextP1.fallingBlock).toBeNull()
     expect(isChaining(scene.p1)).toBe(true)
 
-    // 新連鎖は最後まで正常に完了する: お邪魔 2 個が新 P2 へ届き、
-    // 次ブロックがスポーンしてフラグが落ちる。
+    // 新連鎖は最後まで正常に完了する: 手の合計 2400 点 → ラダー 3 個が
+    // 新 P2 へ届き、次ブロックがスポーンしてフラグが落ちる。
     await waitForCondition(
       () =>
         !isChaining(scene!.p1) &&
         nextP1.fallingBlock !== null &&
-        scene!.p2.getPendingGarbageIn().length === 2
+        scene!.p2.getPendingGarbageIn().length === 3
     )
-    expect(scene.p2.getPendingGarbageIn()).toHaveLength(2)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(3)
     expect(nextP1.status).toBe('playing')
   })
 
@@ -2227,10 +2250,10 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     await waitForCondition(() => p1State.score > 0)
     scene.update(ticker(16))
 
-    // 3 個消去・1 段 = 3*10 + 1*50 = 80。
-    expect(p1State.score).toBe(80)
-    expect(p1Display.getScoreString()).toBe('000080')
-    expect(p1Display.getDeltaString()).toBe('+80')
+    // 777・1 段 = 600 (Issue #166 の置き換え基本点)。
+    expect(p1State.score).toBe(600)
+    expect(p1Display.getScoreString()).toBe('000600')
+    expect(p1Display.getDeltaString()).toBe('+600')
     // P2 には届かない。
     expect(p2Display.getDeltaString()).toBeNull()
   })
@@ -2271,17 +2294,28 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     )
     scene.update(ticker(16))
 
-    // お邪魔分 (2 セル・1 段) の加点は scoreGainForClear と一致する。
-    const expected = scoreGainForClear(2, 1)
+    // お邪魔分 (2 個グループ・1 段) の加点は scoreGainForClear と一致する
+    // (Issue #166: お邪魔由来でも通常と同じ計算 = 2²×20 = 80)。
+    const expected = scoreGainForClear(
+      [
+        {
+          positions: new Set([0, 1]),
+          blockCount: 2,
+          isSevenRun: false,
+          sevenRunLength: null,
+        },
+      ],
+      1
+    )
     expect(p2State.score).toBe(expected)
-    expect(p2Display.getScoreString()).toBe('000070')
+    expect(p2Display.getScoreString()).toBe('000080')
     expect(p2Display.getDeltaString()).toBe(`+${expected}`)
     // P1 には届かない。
     expect(p1Display.getDeltaString()).toBeNull()
     expect(p1State.score).toBe(0)
   })
 
-  it('VS109-06: P2 の消去では P2 の表示器だけに差分 (+80) が届く (VS109-04 の鏡像)', async () => {
+  it('VS109-06: P2 の消去では P2 の表示器だけに差分 (+600) が届く (VS109-04 の鏡像)', async () => {
     scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     const p2State = freshState()
@@ -2298,9 +2332,9 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     await waitForCondition(() => p2State.score > 0)
     scene.update(ticker(16))
 
-    expect(p2State.score).toBe(80)
-    expect(p2Display.getScoreString()).toBe('000080')
-    expect(p2Display.getDeltaString()).toBe('+80')
+    expect(p2State.score).toBe(600)
+    expect(p2Display.getScoreString()).toBe('000600')
+    expect(p2Display.getDeltaString()).toBe('+600')
     // P1 には届かない。
     expect(p1Display.getDeltaString()).toBeNull()
     expect(p1Display.getScoreString()).toBe('000000')
@@ -2339,7 +2373,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p1State.score > 0)
     scene.update(ticker(1000)) // 差分が出て、共有時計も進んだ状態にする。
-    expect(p1Display.getDeltaString()).toBe('+80')
+    expect(p1Display.getDeltaString()).toBe('+600')
     expect(timeDisplay.getElapsedMs()).toBeGreaterThan(0)
 
     const newP1 = freshState()
@@ -2370,7 +2404,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p1State.score > 0)
     scene.update(ticker(16))
-    expect(p1Display.getDeltaString()).toBe('+80')
+    expect(p1Display.getDeltaString()).toBe('+600')
 
     // 表示器の内部時計で 3 秒進めると窓が切れて消える。
     scene.update(ticker(3000))
@@ -2740,9 +2774,9 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
 
     expect(p1State.board).toEqual(refState.board)
     expect(p1State.score).toBe(refState.score)
-    expect(p1State.score).toBe(70)
+    expect(p1State.score).toBe(80)
     expect(p1State.chainCount).toBe(1)
-    // P2 は無傷。消去数 2 では floor(2/3) = 0 でお邪魔も届かない。
+    // P2 は無傷。この手の合計 80 点はしきい値 200 未満でお邪魔も届かない。
     expect(p2State.board.flat().every(c => c === null)).toBe(true)
     expect(p2State.score).toBe(0)
     expect(p2State.status).toBe('playing')
@@ -2783,7 +2817,7 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
     expect(p2State.status).toBe('playing')
   })
 
-  it('VS143-03 (観点 6b): settle が作った消去のお邪魔は、その消去ステップで floor(消去数/3) が相手へ届く', async () => {
+  it('VS143-03 (観点 6b): settle が作った消去のお邪魔は、連鎖中は届かず、手の完了時にまとめて 1 個届く (Issue #166 改定)', async () => {
     scene = new VersusScene({}, null, { chainStepDelayMs: 100 })
     const p1State = freshState()
     for (let r = 5; r < 10; r++) p1State.board[r][2] = 6
@@ -2791,7 +2825,8 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
     p1State.board[9][3] = 7
     // 横ドミノ (7, 7): (4,2) の 7 は接地し、(4,3) の 7 は浮いて
     // ロックされ、settle で (7,3) へ落ちて col3 の縦 7,7,7 を作る。
-    // 消去数 3 → floor(3/3) = 1 個がそのステップで届く。
+    // 777 = 600 点 → ラダー 1 個。旧ルール (消去ステップで即時転送) は
+    // 廃止され、手の完了時に初めて届く。
     p1State.fallingBlock = {
       value: 7,
       col: 2,
@@ -2816,14 +2851,21 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
     expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
     expect(p1State.fallingBlock).toBeNull() // シーケンス継続中。
 
-    // 消去ステップの onChain で 1 個届く。
-    await waitForCondition(() => scene!.p2.getPendingGarbageIn().length === 1)
-    expect(scene.p2.getPendingGarbageIn()).toHaveLength(1)
+    // 消去ステップが終わっても (スコアが付いても) まだ届かない:
+    // 転送は手の完了時 (onMoveComplete) に 1 回だけ行われる。
+    await waitForCondition(() => p1State.score === 600)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
     // P2 の盤面へはまだ落ちていない (P2 のターン境界は来ていない)。
     expect(p2State.board.flat().every(c => c === null)).toBe(true)
 
-    await waitForCondition(() => p1State.fallingBlock !== null)
-    expect(p1State.score).toBe(80) // 3 セル消去 ×10 + 1 連鎖 ×50。
+    // 手の完了 (次スポーン) と同時に 1 個が相手の保留キューへ届く。
+    await waitForCondition(
+      () =>
+        p1State.fallingBlock !== null &&
+        scene!.p2.getPendingGarbageIn().length === 1
+    )
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(1)
+    expect(p1State.score).toBe(600) // Issue #166: 777 の基本点。
     expect(p1State.chainCount).toBe(1)
     // 送信側 pending は排出済みで滞留しない。
     expect(scene.p1.consumePendingGarbage()).toBe(0)

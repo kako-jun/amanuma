@@ -15,6 +15,22 @@
 import { scoreGainForClear } from './ChainRunner'
 
 export { scoreGainForClear }
+export type { ClearGroup } from './ChainRunner'
+export {
+  GARBAGE_FIRST_THRESHOLD,
+  GARBAGE_SECOND_THRESHOLD,
+  GARBAGE_THRESHOLD_STEP,
+  SCORE_GROUP_BASE_PER_BLOCK_SQUARED,
+  SCORE_SEVEN_RUN_3,
+  SCORE_SEVEN_RUN_4,
+  SCORE_SEVEN_RUN_5_OR_MORE,
+  SCORE_SIMULTANEOUS_BONUS_PER_EXTRA_GROUP,
+  chainMultiplierForLevel,
+  garbageCountForMoveScore,
+  groupBaseScore,
+  sevenRunScoreForLength,
+  simultaneousMultiplierForGroupCount,
+} from './ChainRunner'
 
 /** スコア管の桁数。実スコアがこれを超えたら切り捨てずそのまま伸ばす。 */
 export const SCORE_DIGIT_COUNT = 6
@@ -158,19 +174,14 @@ export const NIXIE_SMALL_ROW_GAP_PX = 16
 /**
  * 差分表示の最大桁数 (`+` + 5 桁)。
  *
- * 上限の導出: 1 回の連鎖で消せるのは盤面 5×10 = 50 セル + はみ出し
- * 1 セルの最大 51 セルまで。各ステップは最低 2 セル消える (合計 7 の
- * 最小セグメントは 2 セル、7 単独は 3 個必要なため単独消去はない)
- * ため、連鎖段数は最大 floor(51 / 2) = 25 段。よって 1 連鎖の加点は
- * 最大で 51×10 + 50×(1+…+25) = 510 + 16,250 = 16,760 (5 桁) に収まる。
- * ただしこの上限が証明できるのは 1 連鎖あたりまでで、表示中の差分
- * そのものではない: `deltaAfterGain` は表示窓 (3 秒) の内側に来た加点
- * を連鎖の境界を越えても合算するため、表示値は原理的にはこの上限を
- * 超えうる。実プレイでは 5 桁に収まる: 連鎖間の間隔は通常
- * 約 2.5 秒あって窓 (3 秒) の大半を占めるうえ (高速落下時や対戦の
- * お邪魔確定時はこれより短くなりうる)、上限に近い連鎖は
- * 51 セルの盤面をほぼ空にするため、同規模の加点が窓の内側に続けて
- * 来ることはない。
+ * Issue #109 時点では旧式 (消去数×10 + 段数×50) の上限 16,760 から
+ * 5 桁と見積もっていたが、Issue #166 の新式 (グループ基本点 × 同時消し
+ * 倍率 × 連鎖倍率 n(n+1)/2、77777 = 6,000 点) では 1 ステップでも
+ * 5 桁を超えうる (例: 77777 を 2 段目で消すと 18,000)。本定数は
+ * レイアウト幅の見積もりにだけ使う予算であり、実際の差分文字列は
+ * 桁数で切り捨てない (合計スコアと同じく、必要なら行が伸びる)。
+ * `deltaAfterGain` は表示窓 (3 秒) の内側に来た加点を連鎖の境界を
+ * 越えても合算するため、表示値はさらに大きくなりうる。
  */
 export const DELTA_DIGIT_COUNT = 5
 

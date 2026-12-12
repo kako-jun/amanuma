@@ -49,7 +49,13 @@ import {
   markGarbageBoardCell,
   type LockedCell,
 } from '../game/board'
-import { runChain, settleAfterLock } from '../game/ChainRunner'
+import {
+  garbageCountForMoveScore,
+  runChain,
+  scoreGainForClear,
+  settleAfterLock,
+  type ClearGroup,
+} from '../game/ChainRunner'
 import {
   lockDelayOnRestore,
   refreshLockDelayOnAction,
@@ -84,9 +90,26 @@ export interface PlayerBoardCallbacks {
   /**
    * 1 連鎖ステップで消去が発生した際に呼ばれる。
    * 引数は消去数 (= clearCells の戻り値ではなく positions.size。
-   * 着水演出側で十分な精度。対戦のお邪魔送信に使う)。
+   * 着水演出側で十分な精度。対戦のお邪魔送信に使う) と連鎖段と、
+   * そのステップの消去グループ一覧 (Issue #166、スコア表示側が
+   * 実加点と同じ `scoreGainForClear` を計算するために使う)。
    */
-  onChain?: (clearedCount: number, chainLevel: number) => void
+  onChain?: (
+    clearedCount: number,
+    chainLevel: number,
+    groups: readonly ClearGroup[]
+  ) => void
+  /**
+   * 1 手 (1 ロックから始まる連鎖シーケンス全体) が完了し、その手の
+   * お邪魔送信量が `pendingGarbageOut` へ確定した直後に呼ばれる
+   * (Issue #166 改定)。対戦側 (VersusScene) はここで
+   * `consumePendingGarbage()` して相手へ転送する。シーケンスが
+   * gameover / タイムアタック達成で終わる場合も、終了通知
+   * (onGameOver / onTimeAttackComplete) より前に 1 回だけ呼ばれる。
+   * state 差し替えで中断されたシーケンスでは呼ばれない (旧手の
+   * お邪魔を新しい対局へ持ち越さない)。
+   */
+  onMoveComplete?: () => void
   /**
    * gameover (= 水面ルール: はみ出しブロックが連鎖確定後も残った) 遷移した
    * 直後に呼ばれる (対戦の敗北通知用)。
@@ -252,6 +275,23 @@ export class PlayerBoard extends Container {
   /** 連鎖中に「あとで送るお邪魔」のキュー。対戦時に相手に伝えるための一時バッファ。 */
   private pendingGarbageOut: number = 0
   /**
+   * 現在の 1 手 (連鎖シーケンス) の合計スコア (Issue #166 改定)。
+   *
+   * お邪魔送信量は「1 手の合計スコアが到達したしきい値の数」(ラダー:
+   * 200 / 1000 / 以降 +1000 ごと、Issue #166 改定) で決まるため、
+   * ステップごとに換算せず、シーケンス内の全ステップ (お邪魔 settle の
+   * 連鎖を含む) の加点をここへ合計し、シーケンス完了時に 1 回だけ
+   * {@link garbageCountForMoveScore} で換算して `pendingGarbageOut` へ
+   * 確定させる。シーケンス開始時と `initWithState` でリセットする。
+   */
+  private moveScore: number = 0
+  /**
+   * 現在のシーケンスのお邪魔を既に確定・通知済みか (Issue #166 改定)。
+   * 終了経路が複数ある (通常完了 / gameover / タイムアタック達成 /
+   * settle 後の達成) ため、二重フラッシュを構造的に防ぐガード。
+   */
+  private moveGarbageFlushed: boolean = true
+  /**
    * 受け取ったお邪魔の保留キュー (Issue #83、ぷよぷよ式)。
    *
    * `garbageReceived` は盤面へ即書き込みせず、値を確定したうえでここへ積む。
@@ -357,6 +397,10 @@ export class PlayerBoard extends Container {
     this.chainSeq = 0
     this.clearFastFall()
     this.pendingGarbageOut = 0
+    // 進行中だった手のスコア蓄積も破棄する (Issue #166 改定: state
+    // 差し替えで中断された手のお邪魔は新しい対局へ持ち越さない)。
+    this.moveScore = 0
+    this.moveGarbageFlushed = true
     // 保留お邪魔 (Issue #145): state が保持分を持っていれば (codec 復元等)
     // それを運用キューの初期値として引き継ぐ。無ければ従来通り空。
     this.pendingGarbageIn = [...(state.pendingGarbage ?? [])]
@@ -983,7 +1027,7 @@ export class PlayerBoard extends Container {
       // S13: ChainRunner が chainLevel (increment 後の値) を渡してくれる。
       // 旧実装の `state.chainCount + 1` 推定 (clearCells 前は chainCount が未更新)
       // は脆かったため、引数で受け取る方式に統一。
-      onClear: (positions, chainLevel) => {
+      onClear: (positions, chainLevel, groups) => {
         // 再初期化ガード (Issue #87 レビュー M1): この連鎖が走っている間に
         // リスタート等で state が差し替わっていたら、このステップの副作用
         // (描画・エフェクト・音・お邪魔加算・onChain 通知) はすべて
@@ -998,13 +1042,17 @@ export class PlayerBoard extends Container {
         this.renderer?.notifyCleared(positions)
         this.boardEffects?.onClear(positions)
         const cleared = positions.size
-        // お邪魔送信 MVP: floor(clearedCount / 3)。
-        // Issue #83: 加算は onChain 発火より前に行う。VersusScene の
-        // transferGarbage は onChain の中で consumePendingGarbage() を
-        // 即時排出するため、後から加算すると各ステップのお邪魔が
-        // 1 ステップ遅れ、連鎖の最終ステップ分が相手に届かなくなる。
-        this.pendingGarbageOut += Math.floor(cleared / 3)
-        this.callbacks.onChain?.(cleared, chainLevel)
+        // お邪魔送信 (Issue #166 改定): ステップごとに換算せず、この
+        // ステップの加点を「1 手の合計スコア」へ積むだけにする。換算
+        // (しきい値ラダー) と相手への転送は連鎖シーケンス完了時に
+        // 1 回だけ行う (flushMoveGarbage 参照)。旧ルール (ステップごと
+        // floor(消去数 / 3) を onChain 前に加算し即時転送する方式、
+        // Issue #83) は廃止 — 合計してから換算するため、最終ステップ分が
+        // 漏れることも、ステップごとに換算して合計がずれることもない。
+        // 加点は runChain が state.score へ加えるのと同じ
+        // scoreGainForClear(groups, chainLevel) で計算する (一本化)。
+        this.moveScore += scoreGainForClear(groups, chainLevel)
+        this.callbacks.onChain?.(cleared, chainLevel, groups)
         // 音 (Issue #22):
         //   - 各消去ステップで block-clear。
         //   - 2 連鎖目以降は chain-up を重ねる (盛り上げ用)。
@@ -1159,6 +1207,76 @@ export class PlayerBoard extends Container {
   }
 
   /**
+   * タイムアタックのクリアでこのシーケンスを終了できるか試みる
+   * (Issue #148 / #166、レビュー nit の構造対策)。
+   *
+   * クリア条件を満たすときだけ、この手のお邪魔を先にフラッシュして
+   * から {@link finishTimeAttackIfCleared} で終了させ、true を返す。
+   * フラッシュは終了通知 (onTimeAttackComplete) より前・クリア経路
+   * でのみ・ちょうど 1 回だけ、という順序と回数をここに閉じ込める。
+   *
+   * クリアで終了しなかった場合は false を返し、呼び出し側は通常の
+   * シーケンス終了経路へフォールスルーする (そちらで必ず
+   * `endChainSequence` が実行されるため、`isChaining` が立ったままに
+   * なる経路は存在しない)。現行では finishTimeAttackIfCleared は
+   * ここで確認した 2 条件を同期的に再判定するだけなので、ガードを
+   * 通過した後に false を返すことはないが、将来その契約が変わっても
+   * 安全なよう、戻り値で分岐する形にしておく。万一フラッシュ後に
+   * false で戻った場合も、後段の `flushMoveGarbage` は
+   * `moveGarbageFlushed` ガードで no-op になるため二重送信には
+   * ならない。
+   */
+  private tryFinishTimeAttack(
+    state: GameState,
+    seq: number,
+    sevensAtSequenceStart: number
+  ): boolean {
+    if (sevensAtSequenceStart <= 0) return false
+    if (!isTimeAttackCleared(state)) return false
+    this.flushMoveGarbage()
+    return this.finishTimeAttackIfCleared(state, seq, sevensAtSequenceStart)
+  }
+
+  /**
+   * 1 手のお邪魔送信量を確定し、対戦側へ通知する (Issue #166 改定)。
+   *
+   * - 換算は {@link garbageCountForMoveScore} (しきい値ラダー) を 1 回だけ。
+   *   `moveScore` にはシーケンス内の全ステップ (初期連鎖 + お邪魔
+   *   settle の連鎖) の加点が合計済みのため、最終ステップ分も漏れない。
+   * - 確定量は `pendingGarbageOut` へ積み、直後に `onMoveComplete` を
+   *   1 回だけ発火する (VersusScene が consume して相手へ転送する)。
+   * - 二重呼び出しは `moveGarbageFlushed` ガードで no-op。終了経路
+   *   (通常完了 / gameover / タイムアタック達成) のすべてが本メソッドを
+   *   経由するため、どの経路でもちょうど 1 回だけ確定する。
+   * - state 差し替えで中断された場合は呼ばない (呼び出し側が
+   *   {@link discardMoveScore} で破棄する)。
+   */
+  private flushMoveGarbage(): void {
+    if (this.moveGarbageFlushed) return
+    this.moveGarbageFlushed = true
+    const n = garbageCountForMoveScore(this.moveScore)
+    this.moveScore = 0
+    if (n > 0) this.pendingGarbageOut += n
+    this.callbacks.onMoveComplete?.()
+  }
+
+  /**
+   * 進行中の手のスコア蓄積を、送信せずに破棄する (state 差し替え時)。
+   *
+   * `seq` のシーケンスが現在の所有者である (または所有者が居ない) とき
+   * だけ破棄する。旧シーケンスの継続が、新しい state で始まった新
+   * シーケンスの蓄積を巻き込んで消さないためのガード (chainSeq の
+   * 所有権モデル、Issue #87 レビュー S2 と同じ考え方)。
+   */
+  private discardMoveScore(seq?: number): void {
+    if (seq !== undefined && this.chainSeq !== seq && this.chainSeq !== 0) {
+      return
+    }
+    this.moveScore = 0
+    this.moveGarbageFlushed = true
+  }
+
+  /**
    * @param sevensAtSequenceStart クリア判定のゲート用: トリガーと
    * なったピースが固定される直前に呼び出し側 (着地パス / ハード
    * ドロップ) が取った残り 7 の個数。固定後に取ると、固定した
@@ -1173,6 +1291,10 @@ export class PlayerBoard extends Container {
   private startChainSequence(sevensAtSequenceStart: number): void {
     const state = this.state
     if (state === null) return
+    // 新しい手の開始 (Issue #166 改定): スコア蓄積とフラッシュ済み
+    // ガードをリセットする。
+    this.moveScore = 0
+    this.moveGarbageFlushed = false
 
     const seq = ++this.chainSeqCounter
     this.chainSeq = seq
@@ -1180,14 +1302,19 @@ export class PlayerBoard extends Container {
     void this.runBoardChain(state)
       .then(async () => {
         if (this.state !== state) {
+          // 中断された手のお邪魔は送らない (新しい対局へ持ち越さない)。
+          this.discardMoveScore(seq)
           this.endChainSequence(seq)
           return
         }
 
         // タイムアタック (Issue #148): 自分の連鎖で盤面の 7 をすべて
         // 消していたらクリアで終了。お邪魔 settle や水面判定より優先する。
-        if (this.finishTimeAttackIfCleared(state, seq, sevensAtSequenceStart))
+        // お邪魔は終了通知 (onTimeAttackComplete) より前に確定させる
+        // (Issue #166 改定: クリアした手の分も相手へ送る)。
+        if (this.tryFinishTimeAttack(state, seq, sevensAtSequenceStart)) {
           return
+        }
 
         // リザルト表示中の凍結 (Issue #150): 対戦で相手側の決着により
         // 凍結された盤面は、進行中だった連鎖の継続で settle・水面判定・
@@ -1209,6 +1336,7 @@ export class PlayerBoard extends Container {
         // 一切関与しない。
         const unplaced = await this.settlePendingGarbage(state)
         if (this.state !== state) {
+          this.discardMoveScore(seq)
           this.endChainSequence(seq)
           return
         }
@@ -1220,8 +1348,12 @@ export class PlayerBoard extends Container {
 
         // お邪魔由来の連鎖で最後の 7 が消えた場合も同じくクリアで
         // 終了する (Issue #148。自盤面で起きた消去である点は変わらない)。
-        if (this.finishTimeAttackIfCleared(state, seq, sevensAtSequenceStart))
+        // settle の連鎖の加点も moveScore に合計済みのため、ここで
+        // フラッシュすれば手全体 (初期連鎖 + settle 連鎖) を 1 回で
+        // 送れる (Issue #166 改定)。フラッシュは終了通知より前。
+        if (this.tryFinishTimeAttack(state, seq, sevensAtSequenceStart)) {
           return
+        }
 
         // 終端 status (cleared / gameover) の確定はこの連鎖継続内でのみ行う。
         // VersusScene の settled 先着不変条件 (引き分け不在・Issue #60) がこれに
@@ -1239,12 +1371,18 @@ export class PlayerBoard extends Container {
         // 解消していれば) 続行する。お邪魔由来の連鎖で現在ブロックのはみ出しが
         // 沈み込む救済も、この確定盤面での判定に含まれる。
         if ((state.overflowCells?.length ?? 0) > 0 || unplaced > 0) {
+          // gameover で手が終わる場合も、この手のお邪魔は失わない
+          // (Issue #166 改定: 終了通知より前にフラッシュする)。
+          this.flushMoveGarbage()
           state.status = 'gameover'
           this.endChainSequence(seq)
           this.soundManager?.playSfx('game-over')
           this.callbacks.onGameOver?.()
           return
         }
+
+        // 通常完了: 次スポーンの前にこの手のお邪魔を確定・転送する。
+        this.flushMoveGarbage()
 
         // スポーンは空中へ常に行う (スポーン不能による gameover は廃止)。
         // fallingBlock が残っている異常系でのみ false になりうるが、その場合は
@@ -1272,6 +1410,8 @@ export class PlayerBoard extends Container {
       .catch(() => {
         // runChain は通常 reject しない。万一の例外でも連鎖中フラグを
         // 残して盤面を固まらせない (終端 status は確定しない)。
+        // 例外で中断した手のスコア蓄積は送らずに破棄する。
+        this.discardMoveScore(seq)
         this.endChainSequence(seq)
       })
   }
@@ -1631,11 +1771,11 @@ export class PlayerBoard extends Container {
   /**
    * 現在までに溜まった「相手に送るお邪魔」の量を消費して返す。
    *
-   * 保留量は消去ステップごとに `floor(消去数 / 3)` ずつ加算され
-   * (startChainSequence の onClear 参照)、呼び出し側 (`VersusScene` の
-   * transferGarbage) は各ステップの `onChain` 発火の中で本メソッドを呼び、
-   * そのステップ分を即時に相手の `garbageReceived(n)` へ流し込む。
-   * 連鎖の完結を待ってまとめて消費する方式ではない。
+   * 保留量は 1 手 (連鎖シーケンス) の完了時に、その手の合計スコアから
+   * しきい値ラダーで 1 回だけ確定する (Issue #166 改定、
+   * flushMoveGarbage 参照)。呼び出し側 (`VersusScene` の
+   * transferGarbage) は `onMoveComplete` の発火の中で本メソッドを呼び、
+   * 手の分をまとめて相手の `garbageReceived(n)` へ流し込む。
    */
   consumePendingGarbage(): number {
     // リザルト表示中の凍結 (Issue #150): 凍結した盤面の保留量は

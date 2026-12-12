@@ -6,7 +6,9 @@
  * `consumePendingGarbage()` 経由で相手にお邪魔ブロックを送信する。
  *
  * MVP 仕様 (Issue #21):
- * - お邪魔送信レート: `floor(消去数 / 3)` (PlayerBoard 側で決定)。
+ * - お邪魔送信レート: 1 手の合計スコアのしきい値ラダー (200 / 1000 /
+ *   以降 +1000 ごと、PlayerBoard 側で
+ *   手の完了時に決定、Issue #166 改定)。
  * - 勝敗判定: 相手が gameover になったら勝ち (Issue #83 で一本化)。
  *
  * 対戦の公平性 (Issue #147):
@@ -212,12 +214,15 @@ export class VersusScene extends Container {
     // 未指定なら PlayerBoard 側のデフォルトのまま)。
     // onChain では差分表示への通知も行う (Issue #109): 加点の式は
     // ChainRunner と共有の `scoreGainForClear` で、実加点と一致する。
+    // お邪魔転送は onChain (ステップごと) では行わない (Issue #166
+    // 改定): 送信量は 1 手の合計スコアで決まるため、手の完了通知
+    // (onMoveComplete) でまとめて転送する。
     this.p1 = new PlayerBoard(
       {
-        onChain: (clearedCount, chainLevel) => {
-          this.p1Display.notifyGain(scoreGainForClear(clearedCount, chainLevel))
-          this.transferGarbage(this.p1, this.p2)
+        onChain: (_clearedCount, chainLevel, groups) => {
+          this.p1Display.notifyGain(scoreGainForClear(groups, chainLevel))
         },
+        onMoveComplete: () => this.transferGarbage(this.p1, this.p2),
         onGameOver: () => this.handleEnd('p1'),
         // タイムアタック対戦 (Issue #148): 先にクリアした側の勝ち。
         onTimeAttackComplete: () => this.handleTimeAttackWin('p1'),
@@ -232,10 +237,10 @@ export class VersusScene extends Container {
     )
     this.p2 = new PlayerBoard(
       {
-        onChain: (clearedCount, chainLevel) => {
-          this.p2Display.notifyGain(scoreGainForClear(clearedCount, chainLevel))
-          this.transferGarbage(this.p2, this.p1)
+        onChain: (_clearedCount, chainLevel, groups) => {
+          this.p2Display.notifyGain(scoreGainForClear(groups, chainLevel))
         },
+        onMoveComplete: () => this.transferGarbage(this.p2, this.p1),
         onGameOver: () => this.handleEnd('p2'),
         onTimeAttackComplete: () => this.handleTimeAttackWin('p2'),
       },
@@ -568,8 +573,9 @@ export class VersusScene extends Container {
 
   /**
    * `from` が溜めたお邪魔を `to` に流す。
-   * onChain は連鎖の各ステップで呼ばれるが、毎ステップごとに送る方が
-   * 「連鎖中じわじわ降ってくる」絵になるので 1 段ずつ即時転送する。
+   * Issue #166 改定: 送信量は 1 手の合計スコアから決まるため、転送は
+   * ステップごとではなく手の完了時 (PlayerBoard の onMoveComplete) に
+   * まとめて 1 回だけ行う。
    */
   private transferGarbage(from: PlayerBoard, to: PlayerBoard): void {
     const n = from.consumePendingGarbage()
