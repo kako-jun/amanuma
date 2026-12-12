@@ -1042,3 +1042,96 @@ describe('PlayerBoard の 777 とピース崩壊 (Issue #143)', () => {
     }
   })
 })
+
+/**
+ * 決着後の完全凍結 (Issue #200)。
+ *
+ * シングルでも、クリア / ゲームオーバーの決着後は盤面・スコア・
+ * 経過時間・落下ブロック・連鎖数が一切変わらず、終了コールバックが
+ * 再発火しないことを固定する。
+ */
+describe('PlayerBoard の決着後凍結 (Issue #200)', () => {
+  let pb: PlayerBoard | null = null
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+  })
+
+  function snapshot(state: GameState): GameState {
+    return JSON.parse(JSON.stringify(state)) as GameState
+  }
+
+  it('P200-PB-07 [PRES]: タイムアタックのクリア後は elapsedMs を含めて完全に凍結する', async () => {
+    const onTimeAttackComplete = vi.fn()
+    const state = sevenSetup('timeAttack')
+    pb = new PlayerBoard({ onTimeAttackComplete }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+
+    pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイを消化。
+    await wait(10)
+    expect(state.status).toBe('cleared')
+    expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
+
+    const frozen = snapshot(state)
+    for (let i = 0; i < 50; i++) pb.update(ticker(1000))
+    pb.tryMove(1)
+    pb.tryDrop()
+    pb.tryHardDrop()
+    pb.togglePause()
+    await wait(50)
+    for (let i = 0; i < 50; i++) pb.update(ticker(1000))
+
+    expect(state).toEqual(frozen)
+    expect(state.score).toBe(frozen.score)
+    expect(state.elapsedMs).toBe(frozen.elapsedMs)
+    expect(state.fallingBlock).toEqual(frozen.fallingBlock)
+    expect(state.chainCount).toBe(frozen.chainCount)
+    expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
+  })
+
+  it('P200-PB-08 [PRES]: 水面ルールの gameover 後ははみ出しセルを含めて完全に凍結する', async () => {
+    const onGameOver = vi.fn()
+    const onTimeAttackComplete = vi.fn()
+    const state = createInitialGameState()
+    state.mode = 'timeAttack'
+    // 満杯の col4 の上に値 2 のはみ出しが残るトップアウト局面
+    // (PlayerBoard.timeAttack の nonSevenOverflowSetup と同型)。
+    state.board[9][0] = 3
+    for (let r = 0; r < 10; r++) state.board[r][4] = 2
+    state.fallingBlock = { value: 4, col: 1, row: 9, velocity: 0 }
+    state.overflowCells = [{ value: 2, col: 4, row: -1 }]
+    pb = new PlayerBoard({ onGameOver, onTimeAttackComplete }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+
+    pb.tryHardDrop()
+    await wait(20)
+    expect(state.status).toBe('gameover')
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+    expect(onTimeAttackComplete).not.toHaveBeenCalled()
+    expect(state.overflowCells).toEqual([{ value: 2, col: 4, row: -1 }])
+
+    const frozen = snapshot(state)
+    for (let i = 0; i < 50; i++) pb.update(ticker(1000))
+    pb.tryMove(1)
+    pb.tryDrop()
+    pb.tryHardDrop()
+    pb.togglePause()
+    await wait(50)
+    for (let i = 0; i < 50; i++) pb.update(ticker(1000))
+
+    expect(state).toEqual(frozen)
+    expect(state.score).toBe(frozen.score)
+    expect(state.elapsedMs).toBe(frozen.elapsedMs)
+    expect(state.fallingBlock).toEqual(frozen.fallingBlock)
+    expect(state.chainCount).toBe(frozen.chainCount)
+    expect(state.overflowCells).toEqual([{ value: 2, col: 4, row: -1 }])
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+  })
+})

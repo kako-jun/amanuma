@@ -50,9 +50,11 @@ import titleMenuJaContinueUrl from './title-menu-ja-continue.png'
 import titleMenuJaSingleUrl from './title-menu-ja-single.png'
 import titleMenuJaVersusUrl from './title-menu-ja-versus.png'
 import titleMenuJaOptionsUrl from './title-menu-ja-options.png'
+import titleMenuJaProblemUrl from './title-menu-ja-problem.png'
 import titleMenuEnContinueUrl from './title-menu-en-continue.png'
 import titleMenuEnSingleUrl from './title-menu-en-single.png'
 import titleMenuEnVersusUrl from './title-menu-en-versus.png'
+import titleMenuEnProblemUrl from './title-menu-en-problem.png'
 import titleMenuEnOptionsUrl from './title-menu-en-options.png'
 import resultHeadingJaGameoverUrl from './result-heading-ja-gameover.png'
 import resultHeadingJaClearedUrl from './result-heading-ja-cleared.png'
@@ -267,8 +269,8 @@ export function baseGlassAlpha(u: number, v: number): number {
   return baseGlassFactor(v) * BASE_GLASS_MAX_ALPHA * baseGlassEdgeFactor(u, v)
 }
 
-/** タイトル画面メイン段のメニュー項目 (Issue #112)。 */
-export type TitleMenuKind = 'continue' | 'single' | 'versus' | 'options'
+/** タイトル画面メイン段のメニュー項目 (Issue #112、problem は Issue #187)。 */
+export type TitleMenuKind = 'continue' | 'single' | 'versus' | 'problem' | 'options'
 
 /** リザルト見出しの種類 (Issue #208)。ResultScene の ResultKind のうち
  * 'timeAttack' は 'cleared' の画像を使うため、ここには含めない。 */
@@ -297,12 +299,14 @@ const TITLE_MENU_URLS: Record<Language, Record<TitleMenuKind, string>> = {
     continue: titleMenuJaContinueUrl,
     single: titleMenuJaSingleUrl,
     versus: titleMenuJaVersusUrl,
+    problem: titleMenuJaProblemUrl,
     options: titleMenuJaOptionsUrl,
   },
   en: {
     continue: titleMenuEnContinueUrl,
     single: titleMenuEnSingleUrl,
     versus: titleMenuEnVersusUrl,
+    problem: titleMenuEnProblemUrl,
     options: titleMenuEnOptionsUrl,
   },
 }
@@ -325,8 +329,8 @@ const titleMenuTextures: Record<
   Language,
   Record<TitleMenuKind, Texture | null>
 > = {
-  ja: { continue: null, single: null, versus: null, options: null },
-  en: { continue: null, single: null, versus: null, options: null },
+  ja: { continue: null, single: null, versus: null, problem: null, options: null },
+  en: { continue: null, single: null, versus: null, problem: null, options: null },
 }
 const resultHeadingTextures: Record<
   Language,
@@ -561,8 +565,8 @@ function createFeatherTexture(): Texture | null {
 /**
  * 全プレートアセットを読み込む: ビーカー / 環境 / コースティクス、
  * ゲーム盤面プレート 2 点 (縦長・横長)、タイトル画面プレート 2 点
- * (縦長・横長)、タイトルロゴ、言語別メニュー画像 8 点 (2 言語 ×
- * 4 項目)、言語別リザルト見出し画像 8 点 (2 言語 × 4 種別、
+ * (縦長・横長)、タイトルロゴ、言語別メニュー画像 10 点 (2 言語 ×
+ * 5 項目)、言語別リザルト見出し画像 8 点 (2 言語 × 4 種別、
  * Issue #208)。失敗しても例外を投げず、失敗した点だけ null のままにする。
  * あわせてフェザーマスクと向き別屈折テクスチャも事前生成する。
  *
@@ -598,7 +602,13 @@ export async function loadPlates(): Promise<void> {
   // env-room.jpg)、LED ドットロゴ、言語別メニュー画像。
   // こちらもアセット単位で独立に読み、失敗した点だけ null に落とす。
   const titleLangs = ['ja', 'en'] as const
-  const titleKinds = ['continue', 'single', 'versus', 'options'] as const
+  const titleKinds = [
+    'continue',
+    'single',
+    'versus',
+    'problem',
+    'options',
+  ] as const
   const [titleRoom, titleRoomWide, titleLogo, ...titleMenus] =
     await Promise.all([
       loadOrNull(titleRoomUrl),

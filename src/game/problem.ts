@@ -55,9 +55,10 @@ import {
   DEFAULT_COLS,
   DEFAULT_ROWS,
 } from '../types/GameState'
+import { t, type StringKey } from '../lib/i18n'
 import { generatePiece, SHAPE_CELL_OFFSETS } from './piece'
 import { createSeededRng } from './seededRng'
-import { countSevens, decodeOverflowPositionKey } from './board'
+import { countSevens, findClearGroups } from './board'
 import type { PuzzleDefinition } from '../types/Puzzle'
 import type {
   DealtPieceDefinition,
@@ -84,12 +85,15 @@ export type ProblemResult<T> =
  * 積み、その中の 1〜3 個をターゲット 7 に置き換える。盤面生成専用
  * ストリーム (`${seed}:board`) を使うため、配布列の消費とは独立。
  */
-export function generateSeededBoard(
-  seed: string,
-  cols: number = DEFAULT_COLS,
-  rows: number = DEFAULT_ROWS
-): string[] {
-  const rng = createSeededRng(`${seed}:board`)
+/** シード盤面の再抽選の上限回数 (Issue #200)。 */
+export const SEEDED_BOARD_MAX_ATTEMPTS = 100
+
+/** 盤面グリッド (文字列表記) を 1 回抽選する (RNG を消費する)。 */
+function drawSeededBoard(
+  rng: () => number,
+  cols: number,
+  rows: number
+): string[][] {
   const grid: string[][] = Array.from({ length: rows }, () =>
     Array.from({ length: cols }, () => '.')
   )
@@ -108,6 +112,124 @@ export function generateSeededBoard(
     const idx = Math.floor(rng() * pool.length)
     const cell = pool.splice(idx, 1)[0]
     grid[cell.row][cell.col] = '7'
+  }
+  return grid
+}
+
+/** グリッドに消去可能なグループ (合計 7 / 777 系) が 1 つでもあるか。 */
+function gridHasClearableGroup(
+  grid: string[][],
+  cols: number,
+  rows: number
+): boolean {
+  const board: BoardCell[][] = createEmptyBoard(rows, cols)
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const ch = grid[r][c]
+      board[r][c] = ch === '.' ? null : (parseInt(ch, 10) as BlockValue)
+    }
+  }
+  const probe: GameState = {
+    cols,
+    rows,
+    board,
+    fallingBlock: null,
+    nextBlocks: [],
+    score: 0,
+    chainCount: 0,
+    status: 'playing',
+  }
+  return findClearGroups(probe).length > 0
+}
+
+/**
+ * 再抽選上限後の最終フォールバック盤面 (Issue #200、レビュー S2)。
+ *
+ * 旧実装は抽選盤面のセルをその場で空白化する「修復」だったため、
+ * 列の高さが 2 未満になったり 7 が 0 個になったり浮きブロックが
+ * 残ったりと、docs/rules.md が述べるシード盤面の不変条件 (各列
+ * 2〜4 個の 1/2 ブロック、7 は 1〜3 個、消去グループ無し) を
+ * 壊しうる。本関数は不変条件を **構成によって** 満たす盤面を
+ * (cols, rows) から決定的に組み立てる (乱数は使わない):
+ *
+ * 1. 各列に高さ 2〜4 (列番号から決定的に決まる) の 2 を積む。
+ *    値 2 だけの盤面は、縦横どちらの連続部分列の合計も偶数にしか
+ *    ならないため、合計 7 グループも 7 連続も存在しない。
+ * 2. 7 を決定的な候補順 (列の昇順・列内は下から) に 1 個ずつ置き、
+ *    {@link findClearGroups} が空のままの場合だけ採用する。最大
+ *    3 個まで置く。1 個目・2 個目は (合計が 7 を超えるか単独 7 に
+ *    しかならず、7 連続は 3 個必要なので) 常に採用されるため、
+ *    7 の個数は必ず 1〜3 個に収まる。
+ * 3. 返す前に `findClearGroups` で再検証する。万一グループが
+ *    残っていた場合は 7 を先頭の 1 個だけ残して他を 2 へ戻す
+ *    (2 だけ + 7 が 1 個の盤面は上記の理由で常に清浄)。
+ *
+ * テストから直接呼べるよう export する。
+ */
+export function buildFallbackSeededBoard(
+  cols: number,
+  rows: number
+): string[][] {
+  const grid: string[][] = Array.from({ length: rows }, () =>
+    Array.from({ length: cols }, () => '.')
+  )
+  const filled: { row: number; col: number }[] = []
+  for (let c = 0; c < cols; c++) {
+    const height = Math.min(rows, 2 + (c % 3)) // 2..4
+    for (let i = 0; i < height; i++) {
+      const row = rows - 1 - i
+      grid[row][c] = '2'
+      filled.push({ row, col: c })
+    }
+  }
+  let placedSevens = 0
+  for (const cell of filled) {
+    if (placedSevens >= 3) break
+    grid[cell.row][cell.col] = '7'
+    if (gridHasClearableGroup(grid, cols, rows)) {
+      grid[cell.row][cell.col] = '2'
+    } else {
+      placedSevens++
+    }
+  }
+  // 最終検証 (構成上は到達しない安全網)。
+  if (gridHasClearableGroup(grid, cols, rows)) {
+    let keptSeven = false
+    for (const cell of filled) {
+      if (grid[cell.row][cell.col] !== '7') continue
+      if (keptSeven) grid[cell.row][cell.col] = '2'
+      keptSeven = true
+    }
+  }
+  return grid
+}
+
+export function generateSeededBoard(
+  seed: string,
+  cols: number = DEFAULT_COLS,
+  rows: number = DEFAULT_ROWS
+): string[] {
+  const rng = createSeededRng(`${seed}:board`)
+  // Issue #200: 初期盤面に最初から消去可能なグループ (合計 7 /
+  // 777 系) があると、最初のロックの連鎖がそれを巻き込んで消し、
+  // make777 ではプレイヤーが作っていない 777 が成功に化けてしまう。
+  // そのため、同じシード RNG ストリームから引き直して (決定的:
+  // 同じシードは常に同じ盤面)、消去グループの無い盤面だけを採用
+  // する。1 回目で綺麗な盤面は従来と完全に同じ結果になる。
+  let grid = drawSeededBoard(rng, cols, rows)
+  for (
+    let attempt = 1;
+    attempt < SEEDED_BOARD_MAX_ATTEMPTS &&
+    gridHasClearableGroup(grid, cols, rows);
+    attempt++
+  ) {
+    grid = drawSeededBoard(rng, cols, rows)
+  }
+  if (gridHasClearableGroup(grid, cols, rows)) {
+    // 再抽選でも綺麗にならなかった場合の最終手段: 不変条件を
+    // 構成によって満たす決定的なフォールバック盤面に差し替える
+    // (レビュー S2。抽選盤面そのものは使わない)。
+    grid = buildFallbackSeededBoard(cols, rows)
   }
   return grid.map(r => r.join(''))
 }
@@ -172,45 +294,113 @@ export function createGarbageRng(seed: string | undefined): () => number {
  * 呼び出し側は runChain の onClear (消去直前) で本関数を使うこと:
  * 消去後では値が失われている。
  */
+/**
+ * 7 連続 1 件の正規キー (Issue #200)。セル位置キーの集合をソートして
+ * 連結した文字列で、「同じセル位置の集合」かどうかを文字列比較で
+ * 判定できるようにする。
+ */
+export function sevenRunKey(positions: Iterable<number>): string {
+  return [...positions].sort((a, b) => a - b).join(',')
+}
+
+/**
+ * 盤面に現に存在する 7 連続すべての正規キーを返す (純粋、Issue #200)。
+ *
+ * 検出の正本は {@link findClearGroups} の 7 連続グループであり、
+ * ラン開始時点のスナップショット取得に使う。明示盤面の問題でも
+ * シード盤面でも、開始時点で既に揃っている 777 はここに現れる。
+ */
+export function findSevenRunKeys(state: GameState): Set<string> {
+  const keys = new Set<string>()
+  for (const group of findClearGroups(state)) {
+    if (group.isSevenRun) keys.add(sevenRunKey(group.positions))
+  }
+  return keys
+}
+
+/**
+ * 消去イベントで消える 7 連続すべての正規キーを返す (純粋)。
+ *
+ * 検知は {@link findSevenRunKeys} と同じく {@link findClearGroups} の
+ * 7 連続グループそのものであり、検知ロジックは 1 実装に保たれる
+ * (Issue #200 レビュー S1)。ある 7 連続グループは、その全セルが
+ * 消去対象 (`positions`) に含まれるときに「消えた」と数える。
+ * したがってはみ出しセルは `findClearGroups` の意味論通り自列の
+ * 縦連続にのみ参加し、横連続には参加しない (負行での横連続を
+ * 独自に再構成することはしない)。
+ */
+export function clearedSevenRunKeys(
+  state: GameState,
+  positions: ReadonlySet<number>
+): string[] {
+  const keys: string[] = []
+  for (const group of findClearGroups(state)) {
+    if (!group.isSevenRun) continue
+    let fullyCleared = true
+    for (const key of group.positions) {
+      if (!positions.has(key)) {
+        fullyCleared = false
+        break
+      }
+    }
+    if (fullyCleared) keys.push(sevenRunKey(group.positions))
+  }
+  return keys
+}
+
 export function hasSevenRunClear(
   state: GameState,
   positions: ReadonlySet<number>
 ): boolean {
-  const sevens: { col: number; row: number }[] = []
-  for (const key of positions) {
-    if (key < 0) {
-      const { col, row } = decodeOverflowPositionKey(key)
-      const cell = (state.overflowCells ?? []).find(
-        o => o.col === col && o.row === row
-      )
-      if (cell?.value === 7) sevens.push({ col, row })
-      continue
-    }
-    const row = Math.floor(key / state.cols)
-    const col = key % state.cols
-    if (state.board[row]?.[col] === 7) sevens.push({ col, row })
-  }
-  if (sevens.length < 3) return false
-  // 縦: 列ごとに row の連続を見る。横: 行ごとに col の連続を見る
-  // (はみ出しセルの行は負なので横の連続には自然に参加しない)。
-  const byCol = new Map<number, number[]>()
-  const byRow = new Map<number, number[]>()
-  for (const s of sevens) {
-    byCol.set(s.col, [...(byCol.get(s.col) ?? []), s.row])
-    byRow.set(s.row, [...(byRow.get(s.row) ?? []), s.col])
-  }
-  const hasRun = (values: number[]): boolean => {
-    const sorted = [...values].sort((a, b) => a - b)
-    let run = 1
-    for (let i = 1; i < sorted.length; i++) {
-      run = sorted[i] === sorted[i - 1] + 1 ? run + 1 : 1
-      if (run >= 3) return true
-    }
-    return false
-  }
-  for (const rows of byCol.values()) if (hasRun(rows)) return true
-  for (const cols of byRow.values()) if (hasRun(cols)) return true
-  return false
+  return clearedSevenRunKeys(state, positions).length > 0
+}
+
+/** {@link consumeSevenRunClears} の結果。 */
+export interface SevenRunAttribution {
+  /** この消去イベントでプレイヤーが作った 777 が 1 件でも消えたか。 */
+  credited: boolean
+  /**
+   * 消費後の「未消費」集合 (新しい Set。入力は mutate しない)。
+   * 消去された 7 連続のキーは、帰属の成否にかかわらずすべて除かれる。
+   */
+  nextPending: Set<string>
+}
+
+/**
+ * make777 の帰属ゲート (Issue #200、純粋)。「消費 (consumption)」
+ * 意味論:
+ *
+ * `pendingSevenRunKeys` はラン開始時点の盤面に既に存在していた
+ * 7 連続のキーのうち、まだ一度も消えていないもの («未消費» の
+ * 配布フォーメーション) の集合である。消去イベントに含まれる
+ * 7 連続は、そのキーが未消費集合に無い場合にだけ「プレイヤーが
+ * 作った 777」として成功に数える (開始後に形成された 777 —
+ * 重力で連鎖 2 段目に揃う場合を含む — は常に対象)。
+ *
+ * そして消去された 7 連続のキーはすべて未消費集合から取り除く:
+ * 配布フォーメーションは消えた時点で消費済みであり、その後
+ * 同じセル位置にプレイヤーが新たに 777 を形成した場合は、
+ * キーが一致しても正当に成功に数える (純粋な位置集合の同一性
+ * だけで判定すると、この再形成が永久に弾かれてしまう)。
+ * 既存の 777 が消えること自体は通常の特別消去 (スコア) として
+ * 扱い、本関数は「ランを成功で終わらせるか」と未消費集合の
+ * 遷移だけを担う。
+ *
+ * 初期集合は {@link findSevenRunKeys} でラン開始時に取る。
+ * 実プレイ (PlayerBoard、ラン単位の状態) とソルバー
+ * (problemSolver、探索ノード単位の状態) が本関数を共有し、
+ * 規則を 1 実装に保つ。
+ */
+export function consumeSevenRunClears(
+  state: GameState,
+  positions: ReadonlySet<number>,
+  pendingSevenRunKeys: ReadonlySet<string>
+): SevenRunAttribution {
+  const cleared = clearedSevenRunKeys(state, positions)
+  const credited = cleared.some(key => !pendingSevenRunKeys.has(key))
+  const nextPending = new Set(pendingSevenRunKeys)
+  for (const key of cleared) nextPending.delete(key)
+  return { credited, nextPending }
 }
 
 // ---------------------------------------------------------------------------
@@ -255,6 +445,50 @@ export function evaluateProblemGoal(
       if (input.movesUsed >= goal.maxMoves) return 'failure'
       return null
   }
+}
+
+/**
+ * 問題の目標と表示ラベルの辞書キー + パラメータの対応 (純粋、Issue #200)。
+ *
+ * 目標種別から辞書キーへの分岐は本関数が一本化する。呼び出し側
+ * (main.ts の問題パネルハンドラ) は本関数の結果を現在の言語で
+ * `t(key, params)` へ通して表示文字列を組み立てるため、目標表示も
+ * 他のパネル文字列と同じく言語設定に追随する。目標が無ければ
+ * (null) 表示自体が無いため null を返す。
+ */
+export function problemGoalLabelKey(
+  goal: ProblemGoal | null
+): { key: StringKey; params?: Record<string, number> } | null {
+  if (goal === null) return null
+  switch (goal.type) {
+    case 'make777':
+      return { key: 'goalMake777' }
+    case 'clearTargets':
+      return { key: 'goalClearTargets' }
+    case 'scoreWithinMoves':
+      return {
+        key: 'goalScoreWithinMoves',
+        params: { maxMoves: goal.maxMoves, targetScore: goal.targetScore },
+      }
+  }
+}
+
+/**
+ * 問題の目標の表示ラベル (純粋、Issue #200)。
+ *
+ * プレイ中の問題パネルが現在の目標を示すための文字列。目標が
+ * 無ければ (null) 表示自体が無いため null を返す。
+ *
+ * 本関数は日本語 (正本) の表示を返すもので、文言の正本は辞書
+ * (src/lib/i18n.ts) である: {@link problemGoalLabelKey} の対応を
+ * 言語 'ja' で引くことで導出するため、目標種別ごとの分岐と文言は
+ * 言語追随側の表示と決してずれない。言語を切り替えたい表示は
+ * 本関数ではなく `problemGoalLabelKey` + `t(...)` を使うこと。
+ */
+export function problemGoalLabel(goal: ProblemGoal | null): string | null {
+  const label = problemGoalLabelKey(goal)
+  if (label === null) return null
+  return t(label.key, label.params, 'ja')
 }
 
 /** 問題でお邪魔を送るか (対戦問題の既定は OFF、Issue #169)。 */

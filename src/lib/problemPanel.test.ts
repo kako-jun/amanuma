@@ -42,8 +42,8 @@ describe('problemPanel (Issue #169)', () => {
 
   it('P175-LIB-02: getVerificationLabel を含むハンドラでも no-DOM 環境では no-op パネルを返す', () => {
     const panel = initProblemPanel({
-      onImportProblem: vi.fn(),
-      onStartSeed: vi.fn(),
+      onStartProblemForm: vi.fn(),
+      onStartPaste: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
       getVerificationLabel: () => '解あり検証済み',
@@ -54,14 +54,39 @@ describe('problemPanel (Issue #169)', () => {
     }).not.toThrow()
   })
 
-  it('P203-LIB-03 [S]: 表示文言は辞書の panel* キー 6 件から引き、言語変更の再適用ブロックを持つ (Issue #203)', () => {
+  it("P187-LIB-01 [S]: パネルの表示モードは 'problem' | 'game' | null の 3 値だけ — 旧 setup 系モード (setup-seed / setup-text) は型にも文字列にも残っていない", () => {
+    const panelSource = modules['./problemPanel.ts']
+    expect(panelSource).toBeDefined()
+    expect(panelSource).toContain(
+      "export type ProblemPanelMode = 'problem' | 'game' | null"
+    )
+    expect(panelSource).not.toContain('setup-seed')
+    expect(panelSource).not.toContain('setup-text')
+  })
+
+
+  it('P209-LIB-01 [S]: apply() は game モードのときだけ problem-panel--game クラスを付ける行をちょうど 1 つ持つ', () => {
+    const panelSource = modules['./problemPanel.ts']
+    expect(panelSource).toBeDefined()
+    const toggleLines = panelSource
+      .split('\n')
+      .map(line => line.trim())
+      .filter(
+        line =>
+          line ===
+          "root.classList.toggle('problem-panel--game', mode === 'game')"
+      )
+    expect(toggleLines).toHaveLength(1)
+  })
+
+  it('P203-LIB-03 [S]: 表示文言は辞書の panel* キー 6 件から引き、言語変更の再適用ブロックを持つ (Issue #203、#187 のフォーム/貼り付け構成へ追随)', () => {
     const panelSource = modules['./problemPanel.ts']
     expect(panelSource).toBeDefined()
     for (const call of [
-      "t('panelImportPlaceholder')",
+      "t('panelPastePlaceholder')",
+      "t('panelPasteButton')",
       "t('panelImportButton')",
       "t('panelSeedPlaceholder')",
-      "t('panelSeedButton')",
       "t('panelCopySeed')",
       "t('panelCopyLink')",
     ]) {
@@ -75,17 +100,139 @@ describe('problemPanel (Issue #169)', () => {
   it('P169-LIB-01: DOM の無い環境では setMode / refresh が throw しない no-op パネルを返す', () => {
     expect(typeof document).toBe('undefined')
     const panel = initProblemPanel({
-      onImportProblem: vi.fn(),
-      onStartSeed: vi.fn(),
+      onStartProblemForm: vi.fn(),
+      onStartPaste: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
     })
     expect(() => {
-      panel.setMode('title')
+      panel.setMode('problem')
       panel.setMode('game')
       panel.setMode(null)
       panel.refresh()
     }).not.toThrow()
+  })
+})
+
+describe('problemPanel の目標表示 (Issue #200)', () => {
+  it('P200-LIB-01 [S][REG]: 目標ラベルは getGoalLabel で駆動され、プレイ中セクション (seedBox) の中だけに置かれる', () => {
+    const panelSource = modules['./problemPanel.ts']
+    expect(panelSource).toBeDefined()
+    // ハンドラは任意項目として宣言される。
+    expect(panelSource).toContain('getGoalLabel?: () => string | null')
+    // 生成直後は隠れている。
+    expect(panelSource).toContain('goalLabel.hidden = true')
+    // apply() 内でハンドラの返値に連動する。
+    expect(panelSource).toContain('handlers.getGoalLabel?.()')
+    expect(panelSource).toContain('goalLabel.textContent = goal ?? ')
+    expect(panelSource).toContain('goalLabel.hidden = goal === null')
+    // 目標ラベルはプレイ中セクション (seedBox) にだけ入り、
+    // フォーム / 貼り付けセクション (formBox / pasteBox) には入らない。
+    expect(panelSource).toContain(
+      'seedBox.append(\n    seedLabel,\n    goalLabel,\n    verificationLabel,'
+    )
+    expect(panelSource).toContain(
+      'pasteBox.append(pasteArea, pasteStartButton)'
+    )
+    expect(panelSource).not.toContain('formBox.append(\n    seedLabel')
+  })
+
+  it('P200-LIB-02 [PRES]: getGoalLabel を含むハンドラでも no-DOM 環境では no-op パネルを返す', () => {
+    const panel = initProblemPanel({
+      onStartProblemForm: vi.fn(),
+      onStartPaste: vi.fn(),
+      getShareUrl: () => null,
+      getSeed: () => null,
+      getGoalLabel: () => '目標: 777を作る',
+    })
+    expect(() => {
+      panel.setMode('game')
+      panel.refresh()
+      panel.setMode(null)
+    }).not.toThrow()
+  })
+})
+
+describe('problemPanel 配置の静的ガード (Issue #209)', () => {
+  // visit-counter.test.ts の T112 と同じ流儀: リポジトリルート
+  // (npm test の実行ディレクトリ) から相対で CSS を読む。
+  const css = readFileSync('src/index.css', 'utf8')
+
+  function cssBlock(selector: string): string {
+    const start = css.indexOf(`${selector} {`)
+    expect(start, `selector not found: ${selector}`).toBeGreaterThanOrEqual(0)
+    const open = css.indexOf('{', start)
+    const close = css.indexOf('}', open)
+    return css.slice(open, close + 1)
+  }
+
+  it('P209-CSS-01 [S]: .problem-panel--game は左上アンカーを外して右下に固定し、内容を右寄せにする', () => {
+    const block = cssBlock('.problem-panel--game')
+    expect(block).toContain('left: auto')
+    expect(block).toContain('top: auto')
+    expect(block).toContain('right: 12px')
+    expect(block).toContain('bottom: 12px')
+    expect(block).toContain('align-items: flex-end')
+    expect(block).toContain('text-align: right')
+  })
+
+  it('P209-CSS-01b [S]: .problem-panel--game は幅 100px に抑え、ボタンとシード表示がはみ出さない', () => {
+    expect(cssBlock('.problem-panel--game')).toContain(
+      'max-width: min(100px, 24vw)'
+    )
+    const button = cssBlock('.problem-panel--game .problem-panel__button')
+    expect(button).toContain('font-size: 12px')
+    expect(button).toContain('padding: 4px 6px')
+    expect(button).toContain('white-space: nowrap')
+    expect(button).toContain('max-width: 100%')
+    expect(button).toContain('overflow: hidden')
+    expect(button).toContain('text-overflow: ellipsis')
+    const seed = cssBlock('.problem-panel--game .problem-panel__seed')
+    expect(seed).toContain('max-width: 100%')
+    expect(seed).toContain('white-space: nowrap')
+    expect(seed).toContain('overflow: hidden')
+    expect(seed).toContain('text-overflow: ellipsis')
+  })
+
+  it('P209-CSS-02 [S]: ベースの .problem-panel は従来通り左上固定で、右下アンカーを持たない', () => {
+    const block = cssBlock('.problem-panel')
+    expect(block).toContain('position: fixed')
+    expect(block).toContain('left: 12px')
+    expect(block).toContain('top: 12px')
+    expect(block).not.toContain('right:')
+    expect(block).not.toContain('bottom:')
+  })
+
+  it('P209-CSS-03 [S]: --game ルールはベースの後に定義され、左上値を再指定せず display も触らない。配下セクションも右寄せになる', () => {
+    const block = cssBlock('.problem-panel--game')
+    // (a) 左上の値は auto で打ち消すだけで、12px を再指定しない。
+    expect(block).not.toContain('left: 12px')
+    expect(block).not.toContain('top: 12px')
+    // (b) カスケードでベースを上書きできるよう、ベースより後に出てくる。
+    expect(css.indexOf('.problem-panel--game {')).toBeGreaterThan(
+      css.indexOf('.problem-panel {')
+    )
+    // (c) セクション内の要素も右端に揃う。
+    expect(
+      cssBlock('.problem-panel--game .problem-panel__section')
+    ).toContain('align-items: flex-end')
+    // (d) 表示/非表示は hidden 属性側の仕組みに任せ、ここでは触らない。
+    expect(block).not.toContain('display:')
+  })
+
+  it('P209-CSS-04 [S]: .problem-panel[hidden] ルールが display: none で hidden 属性を効かせる', () => {
+    const start = css.indexOf('.problem-panel[hidden]')
+    expect(
+      start,
+      'selector not found: .problem-panel[hidden]'
+    ).toBeGreaterThanOrEqual(0)
+    const open = css.indexOf('{', start)
+    const close = css.indexOf('}', open)
+    expect(open).toBeGreaterThan(start)
+    expect(close).toBeGreaterThan(open)
+    // セレクタ群にはセクション側の [hidden] も含まれる。
+    expect(css.slice(start, open)).toContain('.problem-panel__section[hidden]')
+    expect(css.slice(open, close + 1)).toContain('display: none')
   })
 })
 

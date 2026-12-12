@@ -67,6 +67,7 @@ import {
   buildGameStateFromProblem,
   makeProblemKifu,
   parseProblem,
+  problemGoalLabelKey,
   serializeProblemKifu,
   type ProblemBuild,
 } from './game/problem'
@@ -79,7 +80,11 @@ import {
 } from './game/problemUrl'
 import type { ProblemDefinition } from './types/Problem'
 import { verifyProblem } from './game/problemSolver'
-import { initProblemPanel, type ProblemPanel } from './lib/problemPanel'
+import {
+  initProblemPanel,
+  problemPanelModeFor,
+  type ProblemPanel,
+} from './lib/problemPanel'
 import { t } from './lib/i18n'
 import {
   fallingCells,
@@ -325,6 +330,26 @@ async function bootstrap(): Promise<void> {
   /** 問題パネル (Issue #169 の DOM オーバーレイ)。 */
   let problemPanel: ProblemPanel | null = null
 
+  /**
+   * 問題パネルの表示モードを現在のシーンとタイトル画面の段へ
+   * 同期する (Issue #169 / #187)。
+   *
+   * 問題開始フォームは、タイトル画面の問題段が開いているときだけ
+   * 出す (メイン段・選択段では出さない)。問題プレイ中はシード表示、
+   * それ以外は非表示。判定そのものは純粋関数 `problemPanelModeFor`
+   * (lib/problemPanel) に委ね、ここでは現在の状態を渡して適用するだけ。
+   */
+  function syncProblemPanelMode(): void {
+    if (problemPanel === null) return
+    problemPanel.setMode(
+      problemPanelModeFor(
+        activeSceneKey,
+        titleScene.getStage(),
+        currentProblemSession !== null
+      )
+    )
+  }
+
   /** 問題挑戦の棋譜互換レコードを組み立てて保持・記録する (Issue #169)。 */
   function recordProblemKifu(
     _kind: 'single' | 'versus',
@@ -460,7 +485,9 @@ async function bootstrap(): Promise<void> {
     action => onTitleAction(action),
     sound,
     (kind, selection) => beginRun(kind, selection),
-    () => resumePendingContinue()
+    () => resumePendingContinue(),
+    // 段が変わったら問題パネルの表示を同期する (Issue #187)。
+    () => syncProblemPanelMode()
   )
   // SceneManager 座標系: title は (400, 325) に置く。
   titleScene.x = SCENE_TRANSFORMS.title.x
@@ -531,15 +558,20 @@ async function bootstrap(): Promise<void> {
     {
       // トップアウト決着でも、タイムアタック対戦では勝者の経過時間を
       // 表示する (docs/rules.md)。勝者側の state でモードを判定する。
-      onP1Win: () => {
+      onP1Win: (outcome) => {
         const state = versusScene.p1.getState()
         const kifu = versusScene.finishKifu(0, 'win')
-        if (lastProblemOutcome !== null) {
+        // 問題由来の決着では VersusScene が確定時点の outcome を
+        // 運んでくる (Issue #200 レビュー M1)。それがあれば共有の
+        // lastProblemOutcome より優先する (遅延中に相手側の結果で
+        // 上書きされていても、決着側の手数 / スコアを表示する)。
+        const problemOutcome = outcome ?? lastProblemOutcome
+        if (problemOutcome !== null) {
           showResult({
             kind: 'win',
             detailText: t('problemDetail', {
-              moves: lastProblemOutcome.movesUsed,
-              score: lastProblemOutcome.score,
+              moves: problemOutcome.movesUsed,
+              score: problemOutcome.score,
             }),
             kifu,
           })
@@ -562,15 +594,18 @@ async function bootstrap(): Promise<void> {
           })
         }
       },
-      onP2Win: () => {
+      onP2Win: (outcome) => {
         const state = versusScene.p2.getState()
         const kifu = versusScene.finishKifu(1, 'win')
-        if (lastProblemOutcome !== null) {
+        // onP1Win と同じく、運ばれてきた決着側 outcome を優先する
+        // (Issue #200 レビュー M1)。
+        const problemOutcome = outcome ?? lastProblemOutcome
+        if (problemOutcome !== null) {
           showResult({
             kind: 'lose',
             detailText: t('problemDetail', {
-              moves: lastProblemOutcome.movesUsed,
-              score: lastProblemOutcome.score,
+              moves: problemOutcome.movesUsed,
+              score: problemOutcome.score,
             }),
             kifu,
           })
@@ -604,14 +639,17 @@ async function bootstrap(): Promise<void> {
       // 問題対戦の成功も VersusScene.handleProblemEnd 経由でここへ届く
       // (Issue #169): その場合は onP*Win と同じく手数 detailText を出す
       // (棋譜はどちらの分岐でも finishKifu で確定する)。
-      onP1TimeAttackWin: () => {
+      onP1TimeAttackWin: (outcome) => {
         const kifu = versusScene.finishKifu(0, 'timeAttack')
-        if (lastProblemOutcome !== null) {
+        // onP1Win と同じく、運ばれてきた決着側 outcome を優先する
+        // (Issue #200 レビュー M1)。
+        const problemOutcome = outcome ?? lastProblemOutcome
+        if (problemOutcome !== null) {
           showResult({
             kind: 'win',
             detailText: t('problemDetail', {
-              moves: lastProblemOutcome.movesUsed,
-              score: lastProblemOutcome.score,
+              moves: problemOutcome.movesUsed,
+              score: problemOutcome.score,
             }),
             kifu,
           })
@@ -624,14 +662,17 @@ async function bootstrap(): Promise<void> {
           })
         }
       },
-      onP2TimeAttackWin: () => {
+      onP2TimeAttackWin: (outcome) => {
         const kifu = versusScene.finishKifu(1, 'timeAttack')
-        if (lastProblemOutcome !== null) {
+        // onP1Win と同じく、運ばれてきた決着側 outcome を優先する
+        // (Issue #200 レビュー M1)。
+        const problemOutcome = outcome ?? lastProblemOutcome
+        if (problemOutcome !== null) {
           showResult({
             kind: 'lose',
             detailText: t('problemDetail', {
-              moves: lastProblemOutcome.movesUsed,
-              score: lastProblemOutcome.score,
+              moves: problemOutcome.movesUsed,
+              score: problemOutcome.score,
             }),
             kifu,
           })
@@ -884,31 +925,57 @@ async function bootstrap(): Promise<void> {
   if (bootPlan.continueFromUrl) stripStateQueryParam()
 
   // --------------------------------------------------------------------
-  // 問題パネルとリンク開始 (Issue #169)
+  // 問題パネルとリンク開始 (Issue #169、入口は Issue #187 で問題段へ)
   // --------------------------------------------------------------------
-  // パネルはタイトルでの問題取り込み (テキスト / シード) と、プレイ中の
-  // シード表示・コピー、共有リンクのコピーを担う最小 UI (DOM)。
+  // パネルはタイトル画面の問題段での問題開始 (フォーム指定 / URL・
+  // JSON の貼り付け) と、プレイ中のシード表示・コピー、共有リンクの
+  // コピーを担う最小 UI (DOM)。起動直後はタイトルのメイン段なので
+  // フォームは出さない。開始は全て URL 開始と同じ startProblem +
+  // verifyStartedProblem の経路を通る (並行する開始経路は作らない)。
   problemPanel = initProblemPanel({
-    onImportProblem: (text: string) => {
-      const parsed = parseProblem(text)
-      if (!parsed.ok) {
-        console.error('[amanuma] invalid problem text:', parsed.error)
-        return
+    onStartProblemForm: values => {
+      // フォームの指定から URL 形式と等価の問題定義を組み立てる。
+      // 既定値は URL 開始の既定と同一 (パネル側 PROBLEM_FORM_DEFAULTS)
+      // なので、シードだけ入れた場合は旧シード開始と同じセッション
+      // (5×10 / make777 / scoreAttack / シングル / easy) になる。
+      let goal: ProblemDefinition['goal']
+      if (values.goal === 'scoreWithinMoves') {
+        if (
+          !Number.isSafeInteger(values.goalScore) ||
+          values.goalScore <= 0 ||
+          !Number.isSafeInteger(values.goalMoves) ||
+          values.goalMoves <= 0
+        ) {
+          console.error(
+            '[amanuma] invalid problem form: goalScore and goalMoves must be positive integers'
+          )
+          return
+        }
+        goal = {
+          type: 'scoreWithinMoves',
+          targetScore: values.goalScore,
+          maxMoves: values.goalMoves,
+        }
+      } else {
+        goal = { type: values.goal }
       }
-      startProblem(sessionFromProblem(parsed.value))
-      verifyStartedProblem(parsed.value)
-    },
-    onStartSeed: (seed: string) => {
       const problem: ProblemDefinition = {
         version: 1,
-        id: `seed-${seed}`,
+        id: `problem-${values.seed}`,
         cols: 5,
         rows: 10,
-        seed,
-        goal: { type: 'make777' },
+        seed: values.seed,
+        goal,
+        mode: values.mode,
+        versus: values.players === 'versus',
+        difficulty: values.difficulty,
+        garbage: values.garbage,
       }
       startProblem(sessionFromProblem(problem))
       verifyStartedProblem(problem)
+    },
+    onStartPaste: (text: string) => {
+      startProblemFromPaste(text)
     },
     // 共有リンクで完全に表現できる (純シード) 問題のときだけリンクを
     // 作る (Issue #169 レビュー SHOULD-5)。盤面 / 明示配布列つきの
@@ -929,8 +996,19 @@ async function bootstrap(): Promise<void> {
       currentProblemSession?.problem.verification !== undefined
         ? t('verifiedLabel')
         : null,
+    // 現在の問題の目標表示 (Issue #200)。目標種別から辞書キーへの
+    // 対応は純粋関数 problemGoalLabelKey が決め、文言は辞書から
+    // 現在の言語で引く (パネルは言語変更時に apply() でハンドラを
+    // 読み直すため、目標表示も言語設定に追随する)。セッションが
+    // 無ければ無表示。
+    getGoalLabel: () => {
+      const label = problemGoalLabelKey(
+        currentProblemSession?.problem.goal ?? null
+      )
+      return label === null ? null : t(label.key, label.params)
+    },
   })
-  problemPanel.setMode('title')
+  syncProblemPanelMode()
 
   // リンク開始 (Issue #169): 問題パラメータがある URL はタイトル画面を
   // 経由せず、そのまま問題を開始する (セッションはパラメータが完全に
@@ -1034,16 +1112,12 @@ async function bootstrap(): Promise<void> {
     // (Issue #132)。全てのシーン遷移がここを通るので、表示切替も
     // ここに集約する (起動時の 'title' 呼び出しで初期状態も決まる)。
     setFooterMetaVisible(isFooterVisibleForScene(key))
-    // 問題パネル (Issue #169): タイトルでは取り込み入口、問題プレイ中は
-    // シード表示、それ以外 (通常プレイ) では出さない。
-    problemPanel?.setMode(
-      key === 'title'
-        ? 'title'
-        : (key === 'single' || key === 'versus') &&
-            currentProblemSession !== null
-          ? 'game'
-          : null
-    )
+    // 問題パネル (Issue #169 / #187): 問題開始フォームはタイトル画面の
+    // 問題段のときだけ、問題プレイ中はシード表示、それ以外 (通常
+    // プレイ等) では出さない。判定は syncProblemPanelMode に集約する
+    // (タイトル内の段変更も TitleScene の onStageChange 経由で同じ
+    // 関数へ届く)。
+    syncProblemPanelMode()
     switch (key) {
       case 'title':
         touch.setTapSplitProvider(null)
@@ -1371,10 +1445,58 @@ async function bootstrap(): Promise<void> {
   }
 
   /**
+   * 貼り付けテキストから問題を開始する (Issue #187)。
+   *
+   * 貼り付けは一級の入力: 問題 URL (全体・クエリ文字列・パラメータ列)
+   * でも問題 JSON でも、そのまま貼って開始できる。解釈は既存の
+   * パーサを再利用する — URL / クエリらしき入力は
+   * parseProblemFromSearch、JSON は parseProblem。どちらでも解釈
+   * できなければ開始しない (console.error のみ、従来のエラー経路と
+   * 同じ)。問題パラメータを含むが不正なリンクは JSON へフォール
+   * バックせず、そのままエラーにする。
+   */
+  function startProblemFromPaste(text: string): void {
+    const trimmed = text.trim()
+    if (trimmed.length === 0) return
+    if (!trimmed.startsWith('{')) {
+      // URL 全体からはクエリ部分を取り出す。クエリ文字列 / パラメータ
+      // 列そのものはそのまま parseProblemFromSearch へ渡せる形にする。
+      let search: string | null = null
+      try {
+        search = new URL(trimmed).search
+      } catch {
+        const q = trimmed.indexOf('?')
+        if (q >= 0) search = trimmed.slice(q)
+        else if (trimmed.includes('=')) search = `?${trimmed}`
+      }
+      if (search !== null) {
+        const linked = parseProblemFromSearch(search)
+        if (linked !== null) {
+          if (!linked.ok) {
+            console.error('[amanuma] invalid problem link:', linked.error)
+            return
+          }
+          startProblem(linked.session)
+          verifyStartedProblem(linked.session.problem)
+          return
+        }
+      }
+    }
+    const parsed = parseProblem(trimmed)
+    if (!parsed.ok) {
+      console.error('[amanuma] invalid problem text:', parsed.error)
+      return
+    }
+    startProblem(sessionFromProblem(parsed.value))
+    verifyStartedProblem(parsed.value)
+  }
+
+  /**
    * 問題セッションを開始する (Issue #169)。
    *
-   * リンク開始・問題取り込み・シード開始の共通入口。タイトル画面の
-   * 選択段は経由しない (セッション設定は問題/リンクが完全に決める)。
+   * リンク開始・問題段のフォーム開始・貼り付け開始の共通入口。
+   * セッション設定は問題指定が完全に決めるため、選択段のモード /
+   * 難易度は問題開始には適用されない (Issue #187)。
    * 対戦では両プレイヤーに独立した同一ビルド (同じ初期盤面・同じ
    * 配布列) を渡す (Issue #147 の一般化)。
    */

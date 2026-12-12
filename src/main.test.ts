@@ -14,6 +14,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { isFooterVisibleForScene } from './lib/visit-counter'
+import { problemPanelModeFor } from './lib/problemPanel'
 import { boardVisibilityForScene } from './scenes/resultOverlay'
 import { versusScoreAttackDetailText } from './game/scoreDisplay'
 
@@ -536,15 +537,17 @@ describe('main.ts 静的ガード (Issue #146)', () => {
   it('T146-D3: 対戦の終了コールバック 4 つ全てが showResult( を呼ぶ', () => {
     // 本体切り出しではなく marker 直後の区間に showResult( が
     // 現れることを固定する (本体の形に依存しない切り出し)。
+    // 区間は 500 文字: Issue #200 の captured-outcome 前置き
+    // (problemOutcome の捕捉行 + 説明コメント) 分を織り込む。
     for (const cb of [
-      'onP1Win: () =>',
-      'onP2Win: () =>',
-      'onP1TimeAttackWin: () =>',
-      'onP2TimeAttackWin: () =>',
+      'onP1Win: (outcome) =>',
+      'onP2Win: (outcome) =>',
+      'onP1TimeAttackWin: (outcome) =>',
+      'onP2TimeAttackWin: (outcome) =>',
     ]) {
       const i = mainSource.indexOf(cb)
       expect(i, cb).toBeGreaterThanOrEqual(0)
-      expect(mainSource.slice(i, i + 300), cb).toContain('showResult(')
+      expect(mainSource.slice(i, i + 500), cb).toContain('showResult(')
     }
   })
 
@@ -1063,28 +1066,52 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     // 流し、そちらは onP*Win より onP*TimeAttackWin を優先する。よって
     // 問題の detailText は TimeAttackWin 側にも無ければ結果に出ない
     // (失敗経路の onP*Win 側だけでは不十分)。
-    const p1 = functionBody(mainSource, 'onP1TimeAttackWin: () =>')
+    const p1 = functionBody(mainSource, 'onP1TimeAttackWin: (outcome) =>')
     expect(p1).toContain("versusScene.finishKifu(0, 'timeAttack')")
-    expect(p1).toContain('if (lastProblemOutcome !== null)')
+    expect(p1).toContain('outcome ?? lastProblemOutcome')
+    expect(p1).toContain('if (problemOutcome !== null)')
     // Issue #203: detailText は辞書経由の呼び出し形で固定する
     // (ja のリテラル文言そのものは i18n.test.ts の I18N-04 が固定)。
     expect(p1).toContain("detailText: t('problemDetail', {")
-    expect(p1).toContain('moves: lastProblemOutcome.movesUsed')
-    expect(p1).toContain('score: lastProblemOutcome.score')
+    expect(p1).toContain('moves: problemOutcome.movesUsed')
+    expect(p1).toContain('score: problemOutcome.score')
     expect(p1).toContain("kind: 'win'")
     // 問題でない通常のタイムアタックは従来通り経過時間表示のまま。
     expect(p1).toContain('elapsedMs: versusScene.p1.getState()?.elapsedMs ?? 0')
     expect(p1.indexOf('detailText:')).toBeLessThan(p1.indexOf('elapsedMs:'))
 
-    const p2 = functionBody(mainSource, 'onP2TimeAttackWin: () =>')
+    const p2 = functionBody(mainSource, 'onP2TimeAttackWin: (outcome) =>')
     expect(p2).toContain("versusScene.finishKifu(1, 'timeAttack')")
-    expect(p2).toContain('if (lastProblemOutcome !== null)')
+    expect(p2).toContain('outcome ?? lastProblemOutcome')
+    expect(p2).toContain('if (problemOutcome !== null)')
     expect(p2).toContain("detailText: t('problemDetail', {")
-    expect(p2).toContain('moves: lastProblemOutcome.movesUsed')
-    expect(p2).toContain('score: lastProblemOutcome.score')
+    expect(p2).toContain('moves: problemOutcome.movesUsed')
+    expect(p2).toContain('score: problemOutcome.score')
     expect(p2).toContain("kind: 'lose'")
     expect(p2).toContain('elapsedMs: versusScene.p2.getState()?.elapsedMs ?? 0')
     expect(p2.indexOf('detailText:')).toBeLessThan(p2.indexOf('elapsedMs:'))
+  })
+
+  it('P200-MN-01 [REG]: 対戦問題の M1 捕捉は onP1Win / onP2Win でも決着側 outcome を優先し、問題分岐を持つ', () => {
+    // P169-MN-12 が TimeAttackWin 側で固定した captured-outcome の形
+    // (Issue #200 レビュー M1) が、通常の Win ハンドラ側にも同じく
+    // あることを固定する (ラウンド2 レビュー NIT-1)。
+    const p1 = functionBody(mainSource, 'onP1Win: (outcome) =>')
+    expect(p1).toContain('outcome ?? lastProblemOutcome')
+    expect(p1).toContain('if (problemOutcome !== null)')
+
+    const p2 = functionBody(mainSource, 'onP2Win: (outcome) =>')
+    expect(p2).toContain('outcome ?? lastProblemOutcome')
+    expect(p2).toContain('if (problemOutcome !== null)')
+  })
+
+  it('P200-MN-02 [S]: パネルの getGoalLabel は problemGoalLabelKey で辞書キーを決め、t(label.key, label.params) で文言を引く', () => {
+    // 目標ラベルの文言は辞書経由で現在の言語から引く (Issue #200)。
+    // 目標種別 → 辞書キーの対応そのものは problemGoalLabelKey 側の
+    // テストが担い、ここでは main.ts の配線の形だけを固定する。
+    const getGoalLabel = functionBody(mainSource, 'getGoalLabel: () =>')
+    expect(getGoalLabel).toContain('problemGoalLabelKey(')
+    expect(getGoalLabel).toContain('t(label.key, label.params)')
   })
 })
 
@@ -1289,8 +1316,8 @@ describe('main.ts の手数リザルト配線 (Issue #176)', () => {
   }
 
   it('M176-S01: 対戦スコアアタックの勝敗 (onP1Win / onP2Win の通常分岐) は両者の手数を detailText で併記する', () => {
-    const p1Win = section(mainSource, 'onP1Win: () => {', 'onP2Win: () => {')
-    const p2Win = section(mainSource, 'onP2Win: () => {', 'onKifuRecord')
+    const p1Win = section(mainSource, 'onP1Win: (outcome) => {', 'onP2Win: (outcome) => {')
+    const p2Win = section(mainSource, 'onP2Win: (outcome) => {', 'onKifuRecord')
     for (const handler of [p1Win, p2Win]) {
       // 問題分岐 (lastProblemOutcome) でもタイムアタック分岐でもない
       // 通常分岐の showResult が、両者の手数を併記した detailText を
@@ -1315,11 +1342,11 @@ describe('main.ts の手数リザルト配線 (Issue #176)', () => {
   })
 
   it('M176-S02: タイムアタックは勝者だけの手数を moves で渡し、シングルは board の手数、showResult は moves を ResultScene へ転送する', () => {
-    const p1Win = section(mainSource, 'onP1Win: () => {', 'onP2Win: () => {')
+    const p1Win = section(mainSource, 'onP1Win: (outcome) => {', 'onP2Win: (outcome) => {')
     expect(p1Win).toContain('moves: versusScene.p1.getMovesUsed()')
     expect(p1Win).not.toContain('moves: versusScene.p2.getMovesUsed()')
 
-    const p2Win = section(mainSource, 'onP2Win: () => {', 'onKifuRecord')
+    const p2Win = section(mainSource, 'onP2Win: (outcome) => {', 'onKifuRecord')
     expect(p2Win).toContain('moves: versusScene.p2.getMovesUsed()')
     expect(p2Win).not.toContain('moves: versusScene.p1.getMovesUsed()')
 
@@ -1428,12 +1455,12 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
     // 本ファイル冒頭の流儀どおり禁止するのは文字列リテラルとしての使用。
     expect(titleSceneSource).not.toContain("'exit'")
     expect(titleSceneSource).not.toContain("'終了'")
-    // TitleAction の型行は 4 値ちょうど。
+    // TitleAction の型行は 5 値ちょうど (problem は Issue #187)。
     const actionLine = titleSceneSource
       .split('\n')
       .find(l => l.includes('export type TitleAction'))
     expect(actionLine?.trim()).toBe(
-      "export type TitleAction = 'single' | 'versus' | 'options' | 'continue'"
+      "export type TitleAction = 'single' | 'versus' | 'problem' | 'options' | 'continue'"
     )
     // main の振り分けにも exit 分岐は無い。
     const body = functionBody(
@@ -1441,12 +1468,12 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
       'function onTitleAction(action: TitleAction): void'
     )
     expect(body).not.toContain("case 'exit'")
-    // plates の TitleMenuKind にも exit は無く、URL 表は言語ごとに 4 種ちょうど。
+    // plates の TitleMenuKind にも exit は無く、URL 表は言語ごとに 5 種ちょうど。
     const kindLine = platesSource
       .split('\n')
       .find(l => l.includes('export type TitleMenuKind'))
     expect(kindLine?.trim()).toBe(
-      "export type TitleMenuKind = 'continue' | 'single' | 'versus' | 'options'"
+      "export type TitleMenuKind = 'continue' | 'single' | 'versus' | 'problem' | 'options'"
     )
     const urlsBody = functionBody(platesSource, 'const TITLE_MENU_URLS')
     for (const lang of ['ja', 'en'] as const) {
@@ -1456,7 +1483,7 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
       const keys = [...urlsBody.slice(start, end).matchAll(/(\w+):/g)]
         .map(m => m[1])
         .filter(k => k !== lang)
-      expect(keys).toEqual(['continue', 'single', 'versus', 'options'])
+      expect(keys).toEqual(['continue', 'single', 'versus', 'problem', 'options'])
     }
   })
 
@@ -1589,6 +1616,257 @@ describe('main.ts 静的ガード (Issue #183)', () => {
     expect(mainCode.match(/titleScene\.refreshLanguage\(\)/g)).toHaveLength(1)
     const otherCases = body.slice(body.indexOf("case 'single':"))
     expect(otherCases).not.toContain('refreshLanguage()')
+  })
+})
+
+/**
+ * Issue #187 の main.ts 配線に対するガード。
+ *
+ * 問題開始の入口がタイトルメイン段の「問題」行 (問題段) になった
+ * ことに伴う配線を固定する。パネルモードの真理値表は、main.ts が
+ * 委ねる純粋関数 `problemPanelModeFor` (lib/problemPanel) を実際に
+ * 呼んで固定する (P187-MN-01、挙動テスト)。bootstrap() のクロージャ
+ * 内でしか成立せず実行できない配線 (TitleScene の onStageChange 接続、
+ * 純粋関数への委譲、起動直後の同期、共有リンク開始が問題段を経由
+ * しないこと) だけは静的ガード [S] で固定する (P187-MN-02 / 05)。
+ * 段の挙動そのものは TitleScene.test.ts の P187-T-* と
+ * problemPanel.dom.test.ts の P187-PNL-*、パース可否は
+ * game/problem.test.ts が担う。共有リンク開始は P169-MN-01/03 が
+ * 既に固定しており、ここでは「リンク開始が問題段を経由しない」
+ * ことだけを P187-MN-05 で追加する。
+ */
+describe('main.ts 静的ガード (Issue #187)', () => {
+  /** `open` 位置の `{` から波括弧対応で本体を切り出す (#146 の braceMatch は describe 内スコープのため複製)。 */
+  function braceMatch187(source: string, open: number): string {
+    let depth = 0
+    for (let i = open; i < source.length; i++) {
+      if (source[i] === '{') depth++
+      else if (source[i] === '}') {
+        depth--
+        if (depth === 0) return source.slice(open, i + 1)
+      }
+    }
+    throw new Error('unbalanced braces')
+  }
+
+  /** initProblemPanel のハンドラオブジェクト内、`from` から `to` までの区間。 */
+  function handlerSlice(from: string, to: string): string {
+    const start = mainSource.indexOf(from)
+    expect(start, `marker not found: ${from}`).toBeGreaterThanOrEqual(0)
+    const end = mainSource.indexOf(to, start)
+    expect(end, `marker not found: ${to}`).toBeGreaterThan(start)
+    return mainSource.slice(start, end)
+  }
+
+  it('P187-MN-01: problemPanelModeFor の真理値表 — title+問題段だけ problem、title の他段は非表示、問題セッション中の single/versus だけ game、それ以外は非表示', () => {
+    // タイトル画面: 問題段のときだけ 'problem'、メイン段・選択段は
+    // 非表示。問題セッションの有無はタイトル画面では結果に影響しない。
+    for (const hasSession of [false, true]) {
+      expect(problemPanelModeFor('title', 'problem', hasSession)).toBe(
+        'problem'
+      )
+      expect(problemPanelModeFor('title', 'main', hasSession)).toBeNull()
+      expect(problemPanelModeFor('title', 'setup', hasSession)).toBeNull()
+    }
+    // プレイ中: 問題セッションがある single / versus のときだけ 'game'
+    // (タイトル画面の段は結果に影響しない)。
+    for (const stage of ['main', 'setup', 'problem']) {
+      expect(problemPanelModeFor('single', stage, true)).toBe('game')
+      expect(problemPanelModeFor('versus', stage, true)).toBe('game')
+      expect(problemPanelModeFor('single', stage, false)).toBeNull()
+      expect(problemPanelModeFor('versus', stage, false)).toBeNull()
+    }
+    // それ以外のシーンは、段・セッションによらず常に非表示。
+    for (const scene of ['result', 'options', 'replay']) {
+      for (const stage of ['main', 'setup', 'problem']) {
+        for (const hasSession of [false, true]) {
+          expect(problemPanelModeFor(scene, stage, hasSession)).toBeNull()
+        }
+      }
+    }
+    // 旧 setup 系モード / 旧 'title' モードは main.ts のどこからも
+    // 指定されない (モード値域そのものは P187-LIB-01 が固定)。
+    expect(mainCode).not.toContain("'setup-seed'")
+    expect(mainCode).not.toContain("'setup-text'")
+    expect(mainCode).not.toContain("setMode('title')")
+  })
+
+  it('P187-MN-02 [S]: TitleScene は onStageChange として syncProblemPanelMode を受け取り、setActiveScene も同じ同期を通り、起動直後 (メイン段) にも同期が走る。syncProblemPanelMode は真理値表 (P187-MN-01) の純粋関数へ委譲する', () => {
+    // 委譲配線: bootstrap() のクロージャ内にあるため実行では固定
+    // できない。パネル未生成では何もせず、生成済みなら現在のシーン /
+    // 段 / 問題セッション有無を problemPanelModeFor へ渡して適用する。
+    const syncBody = functionBody(
+      mainSource,
+      'function syncProblemPanelMode(): void'
+    )
+    expect(syncBody).toContain('if (problemPanel === null) return')
+    expect(codeOnly(syncBody)).toContain('problemPanel.setMode(')
+    expect(codeOnly(syncBody)).toContain('problemPanelModeFor(')
+    expect(codeOnly(syncBody)).toContain('activeSceneKey')
+    expect(codeOnly(syncBody)).toContain('titleScene.getStage()')
+    expect(codeOnly(syncBody)).toContain('currentProblemSession !== null')
+    // TitleScene 生成: 5 番目の引数が onStageChange。
+    const constructed = mainSource.indexOf('new TitleScene(')
+    expect(constructed).toBeGreaterThanOrEqual(0)
+    const args = mainSource.slice(constructed, constructed + 500)
+    const iContinue = args.indexOf('() => resumePendingContinue()')
+    const iSync = args.indexOf('() => syncProblemPanelMode()')
+    expect(iContinue).toBeGreaterThanOrEqual(0)
+    expect(iSync).toBeGreaterThan(iContinue)
+    // シーン遷移のたびに同期する (段の開閉は onStageChange 側)。
+    const setActive = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    expect(codeOnly(setActive)).toContain('syncProblemPanelMode()')
+    // 起動直後: パネル生成直後に同期が走り、メイン段なので入口は
+    // 出ない (P187-MN-01 の title+メイン段 → 非表示と合わせて固定)。
+    const panelInit = mainSource.indexOf('problemPanel = initProblemPanel({')
+    const syncAfter = mainSource.indexOf('syncProblemPanelMode()', panelInit)
+    const linkAfter = mainSource.indexOf('const problemLink =', panelInit)
+    expect(panelInit).toBeGreaterThanOrEqual(0)
+    expect(syncAfter).toBeGreaterThan(panelInit)
+    expect(syncAfter).toBeLessThan(linkAfter)
+  })
+
+  it('P187-MN-03 [S]: onStartProblemForm はフォーム指定から URL 形式と等価の問題定義 (version 1 / 5×10 / seed / goal / mode / versus / difficulty / garbage) を構築し、startProblem → verifyStartedProblem の順で開始する。scoreWithinMoves の数値が不正なら開始しない', () => {
+    const formHandler = handlerSlice(
+      'onStartProblemForm: values => {',
+      'onStartPaste: (text: string) => {'
+    )
+    for (const marker of [
+      'version: 1',
+      'cols: 5',
+      'rows: 10',
+      'seed: values.seed',
+      'mode: values.mode',
+      "versus: values.players === 'versus'",
+      'difficulty: values.difficulty',
+      'garbage: values.garbage',
+    ]) {
+      expect(formHandler).toContain(marker)
+    }
+    // scoreWithinMoves の数値ガード (console.error + return) が開始より前。
+    const iGuard = formHandler.indexOf('Number.isSafeInteger(values.goalScore)')
+    const iStart = formHandler.indexOf(
+      'startProblem(sessionFromProblem(problem))'
+    )
+    const iVerify = formHandler.indexOf('verifyStartedProblem(problem)')
+    expect(iGuard).toBeGreaterThanOrEqual(0)
+    expect(formHandler.slice(iGuard, iStart)).toContain('console.error(')
+    expect(formHandler.slice(iGuard, iStart)).toContain('return')
+    expect(iStart).toBeGreaterThan(iGuard)
+    expect(iVerify).toBeGreaterThan(iStart)
+  })
+
+  it('P187-MN-04 [S]: startProblemFromPaste は URL / クエリを parseProblemFromSearch で、JSON を parseProblem で解釈し、どちらも不正なら開始しない', () => {
+    const body = functionBody(
+      mainSource,
+      'function startProblemFromPaste(text: string): void'
+    )
+    // URL / クエリ経路: URL 全体からはクエリを取り出して再利用パーサへ。
+    expect(body).toContain('new URL(trimmed)')
+    const iLink = body.indexOf('parseProblemFromSearch(search)')
+    const iLinkStart = body.indexOf('startProblem(linked.session)')
+    expect(iLink).toBeGreaterThanOrEqual(0)
+    expect(iLinkStart).toBeGreaterThan(iLink)
+    // 不正な問題リンクは console.error で止まり、JSON へ落ちない。
+    const iLinkGuard = body.indexOf('if (!linked.ok)')
+    expect(iLinkGuard).toBeGreaterThan(iLink)
+    expect(body.slice(iLinkGuard, iLinkStart)).toContain('console.error(')
+    expect(body.slice(iLinkGuard, iLinkStart)).toContain('return')
+    // JSON 経路: parseProblem の ok 分岐だけで開始する。
+    const iJson = body.indexOf('const parsed = parseProblem(trimmed)')
+    const iJsonGuard = body.indexOf('if (!parsed.ok)')
+    const iJsonStart = body.indexOf(
+      'startProblem(sessionFromProblem(parsed.value))'
+    )
+    const iJsonVerify = body.indexOf('verifyStartedProblem(parsed.value)')
+    expect(iJson).toBeGreaterThan(iLinkStart)
+    expect(iJsonGuard).toBeGreaterThan(iJson)
+    expect(body.slice(iJsonGuard, iJsonStart)).toContain('console.error(')
+    expect(iJsonStart).toBeGreaterThan(iJsonGuard)
+    expect(iJsonVerify).toBeGreaterThan(iJsonStart)
+  })
+
+  it('P187-MN-06 [S]: startProblemFromPaste の振り分け詳細 — 空欄は即 return、JSON ("{" 始まり) はリンク解釈を経由せず、裸クエリ ("?" 無し・"=" 有り) は "?" を補って解釈し、リンク経路は start → verify → return の順で JSON へ落ちない', () => {
+    const body = functionBody(
+      mainSource,
+      'function startProblemFromPaste(text: string): void'
+    )
+    // 空欄ガードが全解釈より前にある。
+    const iEmpty = body.indexOf('if (trimmed.length === 0) return')
+    const iGate = body.indexOf("if (!trimmed.startsWith('{'))")
+    expect(iEmpty).toBeGreaterThanOrEqual(0)
+    expect(iGate).toBeGreaterThan(iEmpty)
+    // リンク解釈は "{" 始まりでない場合だけ (JSON は直接 parseProblem へ)。
+    const iLink = body.indexOf('parseProblemFromSearch(search)')
+    expect(iLink).toBeGreaterThan(iGate)
+    // URL 全体 → クエリ切り出し、"?" を含む文字列 → そのまま、
+    // 裸クエリ (パラメータ列そのもの) → "?" を補う、の 3 経路。
+    expect(body).toContain('search = new URL(trimmed).search')
+    expect(body).toContain('search = trimmed.slice(q)')
+    expect(body).toContain('search = `?${trimmed}`')
+    // リンク経路: start → verify → return (JSON 経路へは落ちない)。
+    const iLinkStart = body.indexOf('startProblem(linked.session)')
+    const iLinkVerify = body.indexOf(
+      'verifyStartedProblem(linked.session.problem)'
+    )
+    const iJson = body.indexOf('const parsed = parseProblem(trimmed)')
+    expect(iLinkStart).toBeGreaterThan(iLink)
+    expect(iLinkVerify).toBeGreaterThan(iLinkStart)
+    expect(body.slice(iLinkVerify, iJson)).toContain('return')
+    // JSON 経路の不正ガードは console.error + return で開始へ進まない。
+    const iJsonGuard = body.indexOf('if (!parsed.ok)')
+    const iJsonStart = body.indexOf(
+      'startProblem(sessionFromProblem(parsed.value))'
+    )
+    expect(body.slice(iJsonGuard, iJsonStart)).toContain('console.error(')
+    expect(body.slice(iJsonGuard, iJsonStart)).toContain('return')
+  })
+
+  it('P187-MN-07 [S]: onStartProblemForm の目標構築 — scoreWithinMoves は targetScore / maxMoves を載せ、それ以外の目標は { type } のみ、id は problem-<seed>', () => {
+    const formHandler = handlerSlice(
+      'onStartProblemForm: values => {',
+      'onStartPaste: (text: string) => {'
+    )
+    expect(formHandler).toContain('id: `problem-${values.seed}`')
+    const iScoreType = formHandler.indexOf("type: 'scoreWithinMoves'")
+    expect(iScoreType).toBeGreaterThanOrEqual(0)
+    expect(formHandler).toContain('targetScore: values.goalScore')
+    expect(formHandler).toContain('maxMoves: values.goalMoves')
+    // make777 / clearTargets は数値を持たない { type } 形 (else 分岐)。
+    const iElseGoal = formHandler.indexOf('goal = { type: values.goal }')
+    expect(iElseGoal).toBeGreaterThan(iScoreType)
+  })
+
+  it('P187-MN-08 [S]: 廃止した旧設計の識別子は src 全体 (非テスト) のどこにも残っていない — TitleStartKind / TITLE_START_KIND / setup-seed / setup-text', () => {
+    const offenders: string[] = []
+    for (const [path, source] of Object.entries(sources)) {
+      if (source.includes('TitleStartKind')) offenders.push(`${path}:TitleStartKind`)
+      if (source.includes('TITLE_START_KIND')) offenders.push(`${path}:TITLE_START_KIND`)
+      if (source.includes("'setup-seed'")) offenders.push(`${path}:setup-seed`)
+      if (source.includes("'setup-text'")) offenders.push(`${path}:setup-text`)
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('P187-MN-05 [S]: 共有リンク開始は問題段を経由しない — problemLink ブロックは段 / パネルモードを一切参照せず、クエリ除去 → startProblem → verify の順で直接開始する', () => {
+    const start = mainSource.indexOf('if (problemLink !== null)')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const open = mainSource.indexOf('{', start)
+    const block = braceMatch187(mainSource, open)
+    expect(block).not.toContain('getStage')
+    expect(block).not.toContain('setMode')
+    const okPart = block.slice(0, block.indexOf('} else {'))
+    const iStrip = okPart.indexOf('stripProblemQueryParams()')
+    const iStart = okPart.indexOf('startProblem(problemLink.session)')
+    const iVerify = okPart.indexOf(
+      'verifyStartedProblem(problemLink.session.problem)'
+    )
+    expect(iStrip).toBeGreaterThanOrEqual(0)
+    expect(iStart).toBeGreaterThan(iStrip)
+    expect(iVerify).toBeGreaterThan(iStart)
   })
 })
 

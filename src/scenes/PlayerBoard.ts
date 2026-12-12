@@ -68,7 +68,11 @@ import {
   stepLockDelay,
 } from '../game/lockDelay'
 import { advanceElapsedMs, isTimeAttackCleared } from '../game/mode'
-import { evaluateProblemGoal, hasSevenRunClear } from '../game/problem'
+import {
+  consumeSevenRunClears,
+  evaluateProblemGoal,
+  findSevenRunKeys,
+} from '../game/problem'
 import type {
   ProblemAttemptOutcome,
   ProblemGoal,
@@ -357,6 +361,30 @@ export class PlayerBoard extends Container {
   /** 現在の連鎖シーケンス中に 777 系特別消去が成立したか (Issue #169)。 */
   private problemSevenRunInSequence = false
   /**
+   * make777 帰属ゲートの「未消費」集合 (Issue #200): ラン開始時点の
+   * 盤面に既に存在していた 7 連続の正規キーのうち、まだ一度も
+   * 消えていないもの。
+   *
+   * 開始時点で揃っている 777 はプレイヤーが作ったものではないため、
+   * それがそのまま消えても成功に数えない。ただし消えた時点でその
+   * キーは消費され、後で同じセル位置にプレイヤーが新たに形成した
+   * 777 は成功に数える (規則と消費の遷移は純粋層の
+   * `consumeSevenRunClears` が担う)。本集合はラン単位の状態で、
+   * スナップショットは「目標が設定されている間の initWithState」と
+   * 「state がある状態での setProblemGoal」で取り直し、その後は
+   * ランの全シーケンスを通して消費が進む: 実運用 (main.ts) は
+   * 目標設定 → initWithState の順だが、テスト等の逆順でも開始盤面を
+   * 指すよう両経路で取る。リスタートは新しい state で
+   * initWithState されるため、そのたびに新しい開始盤面で取り直される。
+   */
+  private problemPendingSevenRunKeys: Set<string> = new Set()
+
+  /** ラン開始時点の 7 連続スナップショットを取り直す (Issue #200)。 */
+  private snapshotInitialSevenRuns(state: GameState): void {
+    this.problemPendingSevenRunKeys =
+      this.problemGoal !== null ? findSevenRunKeys(state) : new Set()
+  }
+  /**
    * 使用手数 (= ロックが成立したピース数、Issue #169 で問題用に導入、
    * Issue #176 で全ランの記録へ一般化)。
    *
@@ -483,6 +511,17 @@ export class PlayerBoard extends Container {
    */
   private readonly chainStepDelayMs: number | undefined
 
+  /**
+   * 棋譜リプレイ用のスナップ描画 (Issue #199)。
+   *
+   * true のとき、内蔵 BoardRenderer をスナップ表示 (バネ補間なし) で
+   * 生成する。リプレイは {@link showReplayState} で独立した
+   * スナップショットを差し替える読み取り専用表示であり、ライブの
+   * 補間を持ち込むとステップごとに盤面全体が跳ねるため、生成時に
+   * だけ切り替える。通常プレイでは未指定 (false) で従来通り。
+   */
+  private readonly snapRenderer: boolean
+
   constructor(
     private readonly callbacks: PlayerBoardCallbacks = {},
     soundManager: SoundManager | null = null,
@@ -490,6 +529,7 @@ export class PlayerBoard extends Container {
       rng?: () => number
       spawnRng?: () => number
       chainStepDelayMs?: number
+      snapRenderer?: boolean
     } = {}
   ) {
     super()
@@ -498,6 +538,7 @@ export class PlayerBoard extends Container {
     this.rng = this.defaultRng
     this.spawnRng = options.spawnRng ?? (() => Math.random())
     this.chainStepDelayMs = options.chainStepDelayMs
+    this.snapRenderer = options.snapRenderer ?? false
   }
 
   /** SoundManager を後から差し替える。null で音呼出を無効化。 */
@@ -513,6 +554,9 @@ export class PlayerBoard extends Container {
   setProblemGoal(goal: ProblemGoal | null): void {
     this.problemGoal = goal
     this.problemSevenRunInSequence = false
+    // 目標設定が initWithState より後になる経路でも開始盤面の
+    // スナップショットが取れるようにする (Issue #200)。
+    if (this.state !== null) this.snapshotInitialSevenRuns(this.state)
   }
 
   /** 現在の問題目標 (未設定なら null)。 */
@@ -556,6 +600,10 @@ export class PlayerBoard extends Container {
   /** 任意の GameState で (再) 初期化する。 */
   initWithState(state: GameState): void {
     this.state = state
+    // ラン開始時点の 7 連続スナップショット (Issue #200)。目標が
+    // 設定されている間だけ意味を持ち、リスタートのたびに新しい
+    // 開始盤面で取り直す。
+    this.snapshotInitialSevenRuns(state)
     this.frozenForResult = false
     this.isChaining = false
     // 連鎖シーケンスの所有権も手放す (Issue #87 レビュー S2)。旧 state の
@@ -657,7 +705,10 @@ export class PlayerBoard extends Container {
     this.addChild(beakerBack)
     this.beaker = beaker
 
-    const renderer = new BoardRenderer(state, { cellSize: CELL_SIZE })
+    const renderer = new BoardRenderer(state, {
+      cellSize: CELL_SIZE,
+      snap: this.snapRenderer,
+    })
     // 盤面の左上 (0,0) に置く。配置 (中央寄せなど) は外部の親 Container に任せる。
     renderer.x = 0
     renderer.y = 0
@@ -753,6 +804,49 @@ export class PlayerBoard extends Container {
       // 棋譜記録 (Issue #168): 初期ピースのスポーンを観測する。
       this.notifyPieceSpawned(state)
     }
+  }
+
+  /**
+   * 棋譜リプレイ用の読み取り専用表示差し替え (Issue #199)。
+   *
+   * `initWithState` が構築したライブと同じ構成 (プレート / ビーカー /
+   * BoardRenderer / 水面・泡の演出 / Next パネル) をそのまま再利用し、
+   * 表示する局面だけを差し替える。`initWithState` をステップごとに
+   * 呼び直す方式は、子コンポーネント一式の再構築でステップ切り替えが
+   * 重くなるうえ、スポーン観測などの初期化副作用も伴うため採らない。
+   *
+   * 本メソッドは盤面を一切進行させない: 呼び出し側 (ReplayScene) は
+   * 初期化直後に {@link freezeForResult} で凍結し、以後 `update` は
+   * 描画のみの経路になる。Next パネルへはキュー進行シグナルを
+   * 送らない (無関係な局面への差し替えとして即座に定位置へ置かれる)
+   * ため、飛行アニメーションや落下ブロック描画抑止も起きない。
+   * スナップ表示はコンストラクタの `snapRenderer` オプションが担う。
+   */
+  showReplayState(state: GameState): void {
+    if (this.renderer === null || this.nextPanel === null) {
+      this.initWithState(state)
+      this.freezeForResult()
+      // 初期局面のキューが短い (0 / 1 個) 場合、initWithState 内の
+      // setQueue では表示されないため、ここで記録通りに直す。
+      this.nextPanel?.setQueueExact(state.nextBlocks)
+      return
+    }
+    this.state = state
+    this.isChaining = false
+    this.pendingSettleCells = null
+    this.enteredWaterBlock = null
+    // Next の飛行シグナルは新しい fallingBlock の出現で判定されるため、
+    // 差し替え先のブロックをシグナル済みとして記録し、次フレームの
+    // update で進行と誤認されないようにする。
+    this.advanceSignalledFor = state.fallingBlock
+    this.prevFallingRow =
+      state.fallingBlock !== null ? fallingLowestRow(state.fallingBlock) : null
+    this.renderer.setState(state)
+    // リプレイでは記録通りのキュー長 (0 / 1 個) もそのまま表示する:
+    // setQueue は要素不足を弾いて前の局面を持ち越すため、専用の
+    // setQueueExact を使う (Issue #199 レビュー should-1)。
+    this.nextPanel.setQueueExact(state.nextBlocks)
+    this.syncPendingGarbage()
   }
 
   /** 現在の state (参照)。 */
@@ -1350,7 +1444,18 @@ export class PlayerBoard extends Container {
         // イベントから判定する。問題が設定されていない通常プレイ
         // では何もしない (777 でランは終わらない、Issue #148)。
         if (this.problemGoal?.type === 'make777') {
-          if (hasSevenRunClear(state, positions)) {
+          // 帰属ゲート (Issue #200): 未消費の配布フォーメーションと
+          // 同じセル位置の連続は成功に数えない。消えた連続は消費
+          // されるため、後で同じ位置に再形成された 777 は成功に
+          // 数える。プレイヤーが作った 777 だけが
+          // problemSevenRunInSequence を立てる。
+          const attribution = consumeSevenRunClears(
+            state,
+            positions,
+            this.problemPendingSevenRunKeys
+          )
+          this.problemPendingSevenRunKeys = attribution.nextPending
+          if (attribution.credited) {
             this.problemSevenRunInSequence = true
           }
         }

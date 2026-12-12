@@ -63,7 +63,7 @@ import { CLICKABLE_FILL, CLICKABLE_FONT_FAMILY } from './clickableStyle'
 
 interface ReplayInternals {
   stepLabel: Text
-  renderers: { state: unknown }[]
+  boards: { getState(): unknown }[]
 }
 
 const internalsOf = (s: ReplayScene): ReplayInternals =>
@@ -157,7 +157,23 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     scene.destroy()
   })
 
-  it('#72: ステップラベルがステップに追随し、各レンダラへそのステップの局面が渡る', () => {
+  it("P187-RP-01: select4 (数字キー '4') は再生中は従来通り left と同じく 1 手戻る (Issue #187)", () => {
+    const { scene, onExit } = threeStepScene()
+    const fake = fakeKeyboard()
+    const unsub = scene.attachInputs(fake.keyboard)
+    fake.dispatch('right')
+    fake.dispatch('right')
+    expect(scene.currentStep).toBe(2)
+    fake.dispatch('select4')
+    expect(scene.currentStep).toBe(1)
+    fake.dispatch('select4')
+    expect(scene.currentStep).toBe(0)
+    expect(onExit).not.toHaveBeenCalled()
+    unsub()
+    scene.destroy()
+  })
+
+  it('#72: ステップラベルがステップに追随し、各盤面へそのステップの局面が渡る', () => {
     const initial = stateWith(0)
     const after1 = stateWith(70)
     const after2 = stateWith(140)
@@ -165,17 +181,17 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     scene.setReplay([initial], [[after1], [after2]])
     const internals = internalsOf(scene)
     expect(internals.stepLabel.text).toBe('初期局面 (0 / 2 手)')
-    expect(internals.renderers[0].state).toBe(initial)
+    expect(internals.boards[0].getState()).toBe(initial)
     scene.stepForward()
     expect(internals.stepLabel.text).toBe('1 手目 / 2 手')
-    expect(internals.renderers[0].state).toBe(after1)
+    expect(internals.boards[0].getState()).toBe(after1)
     scene.stepForward()
     expect(internals.stepLabel.text).toBe('2 手目 / 2 手')
-    expect(internals.renderers[0].state).toBe(after2)
+    expect(internals.boards[0].getState()).toBe(after2)
     scene.destroy()
   })
 
-  it('#72: 対戦では各レンダラへ対応プレイヤーのスナップショットが渡る', () => {
+  it('#72: 対戦では各盤面へ対応プレイヤーのスナップショットが渡る', () => {
     const p1a = stateWith(0)
     const p2a = stateWith(0)
     const p1b = stateWith(10)
@@ -184,13 +200,49 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     scene.setReplay([p1a, p2a], [[p1b, p2b]])
     scene.stepForward()
     const internals = internalsOf(scene)
-    expect(internals.renderers[0].state).toBe(p1b)
-    expect(internals.renderers[1].state).toBe(p2b)
+    expect(internals.boards[0].getState()).toBe(p1b)
+    expect(internals.boards[1].getState()).toBe(p2b)
+    scene.destroy()
+  })
+
+  it('#199: 一時停止中は自動送りが止まり、再開で再び進む', () => {
+    const { scene } = threeStepScene()
+    expect(scene.isPaused).toBe(false)
+    scene.togglePlayPause()
+    expect(scene.isPaused).toBe(true)
+    scene.update(REPLAY_STEP_INTERVAL_MS * 3)
+    expect(scene.currentStep).toBe(0)
+    // 手動ステップは一時停止中でも効く。
+    scene.stepForward()
+    expect(scene.currentStep).toBe(1)
+    scene.togglePlayPause()
+    expect(scene.isPaused).toBe(false)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(2)
+    scene.destroy()
+  })
+
+  it('#199: 画面テキストにキー注記 (Esc / 矢印) が含まれない', () => {
+    const { scene } = threeStepScene()
+    const texts: string[] = []
+    const walk = (obj: unknown): void => {
+      const o = obj as { text?: unknown; children?: unknown[] }
+      if (typeof o.text === 'string') texts.push(o.text)
+      for (const c of o.children ?? []) walk(c)
+    }
+    walk(scene)
+    for (const t of texts) {
+      expect(t).not.toMatch(/Esc|←|→/)
+    }
+    // 操作ボタン (前へ / 一時停止 / 次へ / タイトルへ) が表示されている。
+    expect(texts).toContain('前へ')
+    expect(texts).toContain('次へ')
+    expect(texts).toContain('タイトルへ')
     scene.destroy()
   })
 })
 
-describe('ReplayScene の終了行スタイル (Issue #198)', () => {
+describe('ReplayScene の終了ボタンスタイル (Issue #198、#199 で終了行から操作ボタンへ)', () => {
   function expectClickable(style: TextStyle, fontSize: number, hover = false) {
     expect(style.fontFamily).toBe(CLICKABLE_FONT_FAMILY)
     expect(style.fontSize).toBe(fontSize)
@@ -213,32 +265,29 @@ describe('ReplayScene の終了行スタイル (Issue #198)', () => {
   }
 
   function exitTextOf(scene: ReplayScene): Text {
-    // 終了行のラベルは Issue #203 で辞書化されたため、文言ではなく
-    // クリック可能な唯一の Text (cursor pointer) で特定する。
-    const t = scene.children.find(
-      c => c instanceof Text && c.cursor === 'pointer'
-    )
-    if (!t) throw new Error('終了行が見つからない')
-    return t as Text
+    // Issue #199 で終了行は操作行の「タイトルへ」ボタン (タップ可能な
+    // テキストボタン) へ置き換わったため、その Text を内部参照で特定する。
+    const internals = scene as unknown as { exitButton: { text: Text } }
+    return internals.exitButton.text
   }
 
-  it('TC-198-RP-01: 終了行は通常時に共有クリック可能スタイル (16px) で eventMode static / cursor pointer', () => {
+  it('TC-198-RP-01: 終了ボタンは通常時に共有クリック可能スタイル (20px) で eventMode static / cursor pointer', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
     const exitText = exitTextOf(scene)
-    expectClickable(exitText.style, 16)
+    expectClickable(exitText.style, 20)
     expect(exitText.eventMode).toBe('static')
     expect(exitText.cursor).toBe('pointer')
     scene.destroy()
   })
 
-  it('TC-198-RP-02: 終了行の hover で hover スタイルになり、pointerout で戻り、pointertap で onExit が 1 回呼ばれる', () => {
+  it('TC-198-RP-02: 終了ボタンの hover で hover スタイルになり、pointerout で戻り、pointertap で onExit が 1 回呼ばれる', () => {
     const onExit = vi.fn()
     const scene = new ReplayScene({ onExit })
     const exitText = exitTextOf(scene)
     exitText.emit('pointerover', {} as FederatedPointerEvent)
-    expectClickable(exitText.style, 16, true)
+    expectClickable(exitText.style, 20, true)
     exitText.emit('pointerout', {} as FederatedPointerEvent)
-    expectClickable(exitText.style, 16)
+    expectClickable(exitText.style, 20)
     exitText.emit('pointertap', {} as FederatedPointerEvent)
     expect(onExit).toHaveBeenCalledTimes(1)
     scene.destroy()
@@ -247,13 +296,413 @@ describe('ReplayScene の終了行スタイル (Issue #198)', () => {
 
 
 // ----------------------------------------------------------------------
+// 観点 C〜F: ReplayScene の構造・安定性・一時停止・キー注記なし (Issue #199)
+// ----------------------------------------------------------------------
+
+// (FederatedPointerEvent はファイル先頭で import 済み)
+import { CELL_SIZE } from '../constants/colors'
+import type { BlockValue, QueuedPiece } from '../types/GameState'
+import { BoardRenderer } from './BoardRenderer'
+import { NextPanel } from './NextPanel'
+import { PlayerBoard } from './PlayerBoard'
+import { singleLayout, versusLayout, VIEW_H, VIEW_W } from './layout'
+
+interface Replay199Internals {
+  boards: PlayerBoard[]
+}
+interface Board199Internals {
+  renderer: BoardRenderer | null
+  nextPanel: NextPanel | null
+  plate: unknown
+  beaker: unknown
+  snapRenderer: boolean
+}
+interface Renderer199Internals {
+  options: { snap?: boolean }
+}
+interface NextPanel199Internals {
+  shown: [QueuedPiece, QueuedPiece] | null
+}
+
+const replay199Internals = (s: ReplayScene): Replay199Internals =>
+  s as unknown as Replay199Internals
+const board199Internals = (b: PlayerBoard): Board199Internals =>
+  b as unknown as Board199Internals
+const nextShown = (b: PlayerBoard): [QueuedPiece, QueuedPiece] | null =>
+  (board199Internals(b).nextPanel as unknown as NextPanel199Internals).shown
+
+/** シーン配下の全 Text を集める。 */
+function collectTexts(root: unknown): Text[] {
+  const out: Text[] = []
+  const walk = (obj: unknown): void => {
+    const o = obj as { text?: unknown; children?: unknown[] }
+    if (typeof o.text === 'string') out.push(obj as Text)
+    for (const c of o.children ?? []) walk(c)
+  }
+  walk(root)
+  return out
+}
+
+function findControl(scene: ReplayScene, label: string): Text {
+  const found = collectTexts(scene).find(t => t.text === label)
+  expect(found, `control text "${label}"`).toBeDefined()
+  return found!
+}
+
+function queuedSingle(value: BlockValue): QueuedPiece {
+  return { shape: 'single', cells: [{ value, dCol: 0, dRow: 0 }] }
+}
+
+function stateWithQueue(score: number, q: [BlockValue, BlockValue]): GameState {
+  const s = stateWith(score)
+  s.nextBlocks = [queuedSingle(q[0]), queuedSingle(q[1])]
+  return s
+}
+
+const CONTROL_LABELS = ['前へ', '一時停止', '次へ', 'タイトルへ'] as const
+
+/** pointertap の emit 用スタブ (ハンドラは引数を使わない)。 */
+const stubPointerEvent = {} as FederatedPointerEvent
+
+describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
+  it('C13: 単独 setReplay で PlayerBoard がライブ構成 (renderer / nextPanel / plate / beaker) を持ち snap が有効', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    const boards = replay199Internals(scene).boards
+    expect(boards).toHaveLength(1)
+    const board = boards[0]
+    expect(board).toBeInstanceOf(PlayerBoard)
+    const bi = board199Internals(board)
+    expect(bi.renderer).toBeInstanceOf(BoardRenderer)
+    expect(bi.nextPanel).toBeInstanceOf(NextPanel)
+    expect(bi.plate).not.toBeNull()
+    expect(bi.beaker).not.toBeNull()
+    expect(board.children).toContain(bi.renderer)
+    expect(board.children).toContain(bi.nextPanel)
+    expect(bi.snapRenderer).toBe(true)
+    expect((bi.renderer as unknown as Renderer199Internals).options.snap).toBe(
+      true
+    )
+    scene.destroy()
+  })
+
+  it('C14: Next パネルの表示キューはステップ 0 でも前進後でも現在スナップショットの nextBlocks と一致する', () => {
+    const initial = stateWithQueue(0, [1, 2])
+    const after1 = stateWithQueue(70, [3, 4])
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([initial], [[after1]])
+    const board = replay199Internals(scene).boards[0]
+    expect(nextShown(board)).toEqual(initial.nextBlocks)
+    scene.stepForward()
+    expect(scene.currentStep).toBe(1)
+    // 初期キューではなく、進んだ先のスナップショットのキューであること。
+    expect(nextShown(board)).toEqual(after1.nextBlocks)
+    expect(nextShown(board)).not.toEqual(initial.nextBlocks)
+    scene.destroy()
+  })
+
+  it('C15: ステップ往復と自動送りを繰り返しても盤面コンテナの位置・スケールと盤面インスタンスは不変 (セル単位のピクセル安定は BoardRenderer の snap テスト B8–B12 が担う)', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    const snapshots = Array.from({ length: 12 }, (_, i) => [
+      stateWith((i + 1) * 10),
+    ])
+    scene.setReplay([stateWith(0)], snapshots)
+    const boards = replay199Internals(scene).boards
+    const first = boards[0]
+    const recorded = {
+      x: first.x,
+      y: first.y,
+      scaleX: first.scale.x,
+      scaleY: first.scale.y,
+    }
+    const checkStable = (): void => {
+      expect(replay199Internals(scene).boards).toHaveLength(1)
+      expect(replay199Internals(scene).boards[0]).toBe(first)
+      expect(first.x).toBe(recorded.x)
+      expect(first.y).toBe(recorded.y)
+      expect(first.scale.x).toBe(recorded.scaleX)
+      expect(first.scale.y).toBe(recorded.scaleY)
+    }
+    checkStable()
+    for (let i = 0; i < 10; i++) {
+      scene.stepForward()
+      checkStable()
+      scene.stepBack()
+      checkStable()
+      scene.update(REPLAY_STEP_INTERVAL_MS) // 自動送りで 1 手進む
+      checkStable()
+    }
+    scene.destroy()
+  })
+
+  it('C16: 盤面位置は layout 関数の結果を中心原点へ変換したものと一致する (single / versus)', () => {
+    const boardW = 5 * CELL_SIZE
+    const boardH = 10 * CELL_SIZE
+    const single = new ReplayScene({ onExit: vi.fn() })
+    single.setReplay([stateWith(0)], [])
+    const sl = singleLayout('landscape', boardW, boardH)
+    const sb = replay199Internals(single).boards[0]
+    expect(sb.x).toBe(sl.boardX - VIEW_W / 2)
+    expect(sb.y).toBe(sl.boardY - VIEW_H / 2)
+    single.destroy()
+
+    const versus = new ReplayScene({ onExit: vi.fn() })
+    versus.setReplay([stateWith(0), stateWith(0)], [])
+    const vl = versusLayout(boardW, boardH)
+    const vb = replay199Internals(versus).boards
+    expect(vb[0].x).toBe(vl.p1BoardX - VIEW_W / 2)
+    expect(vb[0].y).toBe(vl.boardY - VIEW_H / 2)
+    expect(vb[1].x).toBe(vl.p2BoardX - VIEW_W / 2)
+    expect(vb[1].y).toBe(vl.boardY - VIEW_H / 2)
+    versus.destroy()
+  })
+
+  it('C17: attachInputs なしでも「タイトルへ」のタップで onExit がちょうど 1 回呼ばれる', () => {
+    const onExit = vi.fn()
+    const scene = new ReplayScene({ onExit })
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    findControl(scene, 'タイトルへ').emit('pointertap', stubPointerEvent)
+    expect(onExit).toHaveBeenCalledTimes(1)
+    scene.destroy()
+  })
+
+  it('C18: 「前へ」「次へ」のタップでステップが動き、両端でクランプする', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
+    findControl(scene, '前へ').emit('pointertap', stubPointerEvent)
+    expect(scene.currentStep).toBe(0)
+    findControl(scene, '次へ').emit('pointertap', stubPointerEvent)
+    expect(scene.currentStep).toBe(1)
+    findControl(scene, '次へ').emit('pointertap', stubPointerEvent)
+    expect(scene.currentStep).toBe(2)
+    findControl(scene, '次へ').emit('pointertap', stubPointerEvent)
+    expect(scene.currentStep).toBe(2)
+    findControl(scene, '前へ').emit('pointertap', stubPointerEvent)
+    expect(scene.currentStep).toBe(1)
+    scene.destroy()
+  })
+
+  it('C19: 操作テキストは 4 種が各 1 つだけあり、全て eventMode=static で hitArea がスロット全体 (幅 = スロット幅、高さ 48、中心 = 基準点)', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    const texts = collectTexts(scene)
+    // ラベル → スロット幅 (ReplayScene の makeButton 呼び出しと対応。
+    // 終了ボタンは英語ラベルの収まりのため 160)。
+    const slotWidths: Record<string, number> = {
+      前へ: 96,
+      一時停止: 128,
+      次へ: 96,
+      タイトルへ: 160,
+    }
+    for (const label of CONTROL_LABELS) {
+      const matches = texts.filter(t => t.text === label)
+      expect(matches, `label "${label}"`).toHaveLength(1)
+      expect(matches[0].eventMode).toBe('static')
+      const slotW = slotWidths[label]
+      const hitArea = matches[0].hitArea as {
+        x: number
+        y: number
+        width: number
+        height: number
+        contains(x: number, y: number): boolean
+      } | null
+      expect(hitArea, `label "${label}"`).not.toBeNull()
+      // 判定矩形はテキスト基準点 (anchor 0.5) を中心にスロット全体を覆う。
+      expect(hitArea!.x).toBe(-slotW / 2)
+      expect(hitArea!.y).toBe(-24)
+      expect(hitArea!.width).toBe(slotW)
+      expect(hitArea!.height).toBe(48)
+      // 中心と四隅の内側は含み、1px 外は含まない (配置の固定)。
+      expect(hitArea!.contains(0, 0)).toBe(true)
+      expect(hitArea!.contains(slotW / 2 - 1, 23)).toBe(true)
+      expect(hitArea!.contains(-slotW / 2 + 1, -23)).toBe(true)
+      expect(hitArea!.contains(slotW / 2 + 1, 0)).toBe(false)
+      expect(hitArea!.contains(0, 25)).toBe(false)
+      expect(hitArea!.contains(0, -25)).toBe(false)
+    }
+    scene.destroy()
+  })
+})
+
+describe('ReplayScene の一時停止セマンティクス (Issue #199, 観点 D)', () => {
+  function threeStep(onExit = vi.fn()): ReplayScene {
+    const scene = new ReplayScene({ onExit })
+    scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
+    return scene
+  }
+
+  it('D20: 一時停止中の大きな update では進まず、隠れた蓄積もない (再開後は INTERVAL-1 で進まず +1 で進む)', () => {
+    const scene = threeStep()
+    scene.togglePlayPause()
+    scene.update(100_000)
+    expect(scene.currentStep).toBe(0)
+    scene.togglePlayPause()
+    scene.update(REPLAY_STEP_INTERVAL_MS - 1)
+    expect(scene.currentStep).toBe(0)
+    scene.update(1)
+    expect(scene.currentStep).toBe(1)
+    scene.destroy()
+  })
+
+  it('D21: 400ms 蓄積 → 一時停止 → 再開 → 400ms では進まず、もう 400ms でちょうど 1 手進む', () => {
+    const scene = threeStep()
+    scene.update(400)
+    expect(scene.currentStep).toBe(0)
+    scene.togglePlayPause()
+    scene.togglePlayPause()
+    scene.update(400)
+    expect(scene.currentStep).toBe(0)
+    scene.update(400)
+    expect(scene.currentStep).toBe(1)
+    scene.destroy()
+  })
+
+  it('D22: 「一時停止」テキストのタップで isPaused が切り替わり、ラベルが 再生 ⇄ 一時停止 になる', () => {
+    const scene = threeStep()
+    const button = findControl(scene, '一時停止')
+    button.emit('pointertap', stubPointerEvent)
+    expect(scene.isPaused).toBe(true)
+    expect(button.text).toBe('再生')
+    button.emit('pointertap', stubPointerEvent)
+    expect(scene.isPaused).toBe(false)
+    expect(button.text).toBe('一時停止')
+    scene.destroy()
+  })
+
+  it('D23: 最終ステップで一時停止 → 再開して大きく update しても最終ステップに留まる (巻き戻らない)', () => {
+    const scene = threeStep()
+    scene.stepForward()
+    scene.stepForward()
+    expect(scene.currentStep).toBe(2)
+    scene.togglePlayPause()
+    scene.togglePlayPause()
+    scene.update(100_000)
+    expect(scene.currentStep).toBe(2)
+    scene.destroy()
+  })
+
+  it('D24: 前進 + 一時停止の後に setReplay し直すと isPaused=false / ステップ 0 / ラベル初期化され、自動送りが効く', () => {
+    const scene = threeStep()
+    scene.stepForward()
+    scene.togglePlayPause()
+    expect(scene.isPaused).toBe(true)
+    scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
+    expect(scene.isPaused).toBe(false)
+    expect(scene.currentStep).toBe(0)
+    expect(findControl(scene, '一時停止')).toBeDefined()
+    expect(collectTexts(scene).some(t => t.text === '再生')).toBe(false)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(1)
+    scene.destroy()
+  })
+})
+
+describe('ReplayScene のキー注記なし (Issue #199, 観点 E)', () => {
+  it('E25: ステップ後も一時停止トグル後も、全ての子孫 Text にキー注記パターンが無い', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
+    const forbidden = /Esc|Escape|←|→|↑|↓|\([A-Za-z]\)|\[\d\]/
+    const checkAll = (): void => {
+      const texts = collectTexts(scene)
+      expect(texts.length).toBeGreaterThan(0)
+      for (const t of texts) expect(t.text).not.toMatch(forbidden)
+    }
+    checkAll()
+    scene.stepForward()
+    checkAll()
+    scene.togglePlayPause()
+    checkAll()
+    scene.togglePlayPause()
+    checkAll()
+    scene.destroy()
+  })
+})
+
+describe('ReplayScene の対戦リプレイ (Issue #199, 観点 F)', () => {
+  it('F27: 2 プレイヤーで盤面が 2 つとも PlayerBoard で x が異なり、どちらも snap / 凍結構成になる', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay(
+      [stateWith(0), stateWith(0)],
+      [[stateWith(10), stateWith(20)]]
+    )
+    const boards = replay199Internals(scene).boards
+    expect(boards).toHaveLength(2)
+    for (const board of boards) {
+      expect(board).toBeInstanceOf(PlayerBoard)
+      const bi = board199Internals(board)
+      expect(bi.snapRenderer).toBe(true)
+      expect(bi.renderer).toBeInstanceOf(BoardRenderer)
+      expect(
+        (bi.renderer as unknown as Renderer199Internals).options.snap
+      ).toBe(true)
+      expect(bi.nextPanel).toBeInstanceOf(NextPanel)
+      expect(bi.plate).not.toBeNull()
+      expect(bi.beaker).not.toBeNull()
+    }
+    expect(boards[0].x).not.toBe(boards[1].x)
+    scene.destroy()
+  })
+
+  it('F28: 前進・後退のたびに両盤面の getState() がそのステップの各プレイヤースナップショットと一致する', () => {
+    const p1a = stateWith(0)
+    const p2a = stateWith(0)
+    const p1b = stateWith(10)
+    const p2b = stateWith(20)
+    const p1c = stateWith(30)
+    const p2c = stateWith(40)
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([p1a, p2a], [
+      [p1b, p2b],
+      [p1c, p2c],
+    ])
+    const boards = replay199Internals(scene).boards
+    expect(boards[0].getState()).toBe(p1a)
+    expect(boards[1].getState()).toBe(p2a)
+    scene.stepForward()
+    expect(boards[0].getState()).toBe(p1b)
+    expect(boards[1].getState()).toBe(p2b)
+    scene.stepForward()
+    expect(boards[0].getState()).toBe(p1c)
+    expect(boards[1].getState()).toBe(p2c)
+    scene.stepBack()
+    expect(boards[0].getState()).toBe(p1b)
+    expect(boards[1].getState()).toBe(p2b)
+    scene.stepBack()
+    // 後退し切ると両盤面とも初期局面へ戻る。
+    expect(boards[0].getState()).toBe(p1a)
+    expect(boards[1].getState()).toBe(p2a)
+    scene.destroy()
+  })
+
+  it('F29: 対戦でも操作ラベル 4 種はシーン全体で各 1 つだけ', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay(
+      [stateWith(0), stateWith(0)],
+      [[stateWith(10), stateWith(20)]]
+    )
+    const texts = collectTexts(scene)
+    for (const label of CONTROL_LABELS) {
+      expect(
+        texts.filter(t => t.text === label),
+        `label "${label}"`
+      ).toHaveLength(1)
+    }
+    scene.destroy()
+  })
+})
+
+// ----------------------------------------------------------------------
 // 観点 (Issue #203): ReplayScene のローカライズ
+// (#199 でヒント文と終了行は操作ボタンへ置き換わったため、購読の
+//  追随先は 4 つの操作ボタンのラベルとステップラベルになった)
 // ----------------------------------------------------------------------
 
 interface Replay203Internals {
   stepLabel: Text
-  hintText: Text
-  exitText: Text
+  prevButton: { text: Text }
+  playPauseButton: { text: Text }
+  nextButton: { text: Text }
+  exitButton: { text: Text }
 }
 
 const internals203Of = (s: ReplayScene): Replay203Internals =>
@@ -279,12 +728,14 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     return scene
   }
 
-  it('T203-P-01: 保存済み en ではヒントと終了行が英語になる', () => {
+  it('T203-P-01: 保存済み en では操作ボタンが英語になる', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const scene = makeScene()
     const internals = internals203Of(scene)
-    expect(internals.hintText.text).toBe('← →: STEP / Esc: BACK TO TITLE')
-    expect(internals.exitText.text).toBe('BACK TO TITLE')
+    expect(internals.prevButton.text.text).toBe('PREV')
+    expect(internals.playPauseButton.text.text).toBe('PAUSE')
+    expect(internals.nextButton.text.text).toBe('NEXT')
+    expect(internals.exitButton.text.text).toBe('BACK TO TITLE')
   })
 
   it('T203-P-02: en ではステップラベルが START (0 / 2 MOVES) → MOVE 1 / 2 と進む', () => {
@@ -297,31 +748,35 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.stepLabel.text).toBe('MOVE 1 / 2')
   })
 
-  it('T203-P-03: 言語変更は同じ個体のヒント・終了行・ステップラベルへその場で効き、destroy 後は例外なく文言も変わらない', () => {
+  it('T203-P-03: 言語変更は同じ個体の操作ボタン・ステップラベルへその場で効き、destroy 後は例外なく文言も変わらない', () => {
     const scene = makeScene()
     scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
     const internals = internals203Of(scene)
-    expect(internals.hintText.text).toBe('← →: ステップ / Esc: タイトルへ')
-    expect(internals.exitText.text).toBe('タイトルへ')
+    expect(internals.prevButton.text.text).toBe('前へ')
+    expect(internals.playPauseButton.text.text).toBe('一時停止')
+    expect(internals.nextButton.text.text).toBe('次へ')
+    expect(internals.exitButton.text.text).toBe('タイトルへ')
     expect(internals.stepLabel.text).toBe('初期局面 (0 / 2 手)')
 
     setLanguage('en')
-    expect(internals.hintText.text).toBe('← →: STEP / Esc: BACK TO TITLE')
-    expect(internals.exitText.text).toBe('BACK TO TITLE')
+    expect(internals.prevButton.text.text).toBe('PREV')
+    expect(internals.playPauseButton.text.text).toBe('PAUSE')
+    expect(internals.nextButton.text.text).toBe('NEXT')
+    expect(internals.exitButton.text.text).toBe('BACK TO TITLE')
     expect(internals.stepLabel.text).toBe('START (0 / 2 MOVES)')
 
     setLanguage('ja')
-    expect(internals.hintText.text).toBe('← →: ステップ / Esc: タイトルへ')
-    expect(internals.exitText.text).toBe('タイトルへ')
+    expect(internals.prevButton.text.text).toBe('前へ')
+    expect(internals.playPauseButton.text.text).toBe('一時停止')
+    expect(internals.nextButton.text.text).toBe('次へ')
+    expect(internals.exitButton.text.text).toBe('タイトルへ')
     expect(internals.stepLabel.text).toBe('初期局面 (0 / 2 手)')
 
     // destroy 後は購読解除済み: setLanguage は例外なく、破棄済み
     // シーンの文言も変わらない。
     scene.destroy()
-    const hintAfterDestroy = internals.hintText.text
-    const exitAfterDestroy = internals.exitText.text
+    const exitAfterDestroy = internals.exitButton.text.text
     expect(() => setLanguage('en')).not.toThrow()
-    expect(internals.hintText.text).toBe(hintAfterDestroy)
-    expect(internals.exitText.text).toBe(exitAfterDestroy)
+    expect(internals.exitButton.text.text).toBe(exitAfterDestroy)
   })
 })
