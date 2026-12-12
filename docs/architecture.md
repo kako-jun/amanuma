@@ -336,6 +336,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 - **ポップバック修正**: `BoardRenderer` の落下ブロック描画補間 (`FallingVisual`) は追随対象の `FallingBlock` 参照 (`owner`) を保持し、オブジェクトが変われば (= 新しいブロックがスポーンされれば) 補間状態を作り直す。旧実装は列一致だけで前ブロックの補間状態を引き継ぎ、新ブロックが着地位置からスポーン位置へバネで跳ね戻って見えていた。
 - **セーブ形式のバージョン (Issue #68)**: `nextBlock` (単一) から `nextBlocks` キューへの変更は破壊的なため、`src/persistence/gameStateCodec.ts` の `GAME_STATE_FORMAT_VERSION` を 1 → 2 に上げた。v1 形式のセーブデータ / `?state=` URL は破棄される (deserialize で null になり、復元されず通常のお題ロードに進む)。
 - **ピースモデルとセーブ形式 (Issue #110)**: キューのピース化・はみ出しのリスト化に伴い `GAME_STATE_FORMAT_VERSION` を 2 → 3 に上げた。v2 のセーブ / URL は破棄せず、deserialize 時に移行する (数値キュー → 1 セルピース、単一 `overflowBlock` → row -1 のはみ出しセル、`cells` を持たない `fallingBlock` → 1 セルとして解釈)。詳細は下記「多セルピースと回転 (Issue #110)」参照。
+- **お邪魔由来マークとセーブ形式 (Issue #159)**: 盤面 (`board`) は値しか保持しないため、お邪魔由来かどうかは値と並行する任意フィールドで保持する — 盤面セルは `GameState.garbageCells?: boolean[][]` (盤面と同寸法の並行グリッド)、はみ出しセルは `OverflowCell.garbage?: boolean`。マークはお邪魔が盤面へ着地した時点 (`PlayerBoard.dropPendingGarbage`) でのみ立てられ、`src/game/board.ts` の重力系関数が値と対で運び、消去で値と一緒に消える。codec は両フィールドを v3 形式の任意の追加項目として検証・復元する (形式バージョンは据え置き)。無い旧セーブはマーク無し (= 全て通常色) として復元される。
 
 ### ゲーム画面レイアウト (Issue #75)
 
