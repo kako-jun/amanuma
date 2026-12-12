@@ -874,6 +874,115 @@ describe('verification フィールドの検証・直列化 (Issue #175)', () =>
     }
   })
 
+  it('P175-PRB-06: 顔としてありえない検証記録 (手数超過 / col・row 範囲外 / セル重複 / セル数超過) をフィールドを指す error で弾く', () => {
+    const move = { cells: [{ value: 7, dCol: 0, dRow: 0 }], col: 2, row: 9 }
+    const cases: [string, Record<string, unknown>, unknown, string][] = [
+      // [名前, goal, verification, error に含まれるべき語]
+      [
+        'scoreWithinMoves の maxMoves を超える手数',
+        { type: 'scoreWithinMoves', targetScore: 100, maxMoves: 1 },
+        { solvable: 'verified', solution: [move, move] },
+        'solution',
+      ],
+      [
+        'col が盤面の列範囲外 (大きすぎ)',
+        { type: 'make777' },
+        { solvable: 'verified', solution: [{ ...move, col: 5 }] },
+        'col',
+      ],
+      [
+        'col が負',
+        { type: 'make777' },
+        { solvable: 'verified', solution: [{ ...move, col: -1 }] },
+        'col',
+      ],
+      [
+        'row が盤面の行範囲外',
+        { type: 'make777' },
+        { solvable: 'verified', solution: [{ ...move, row: 10 }] },
+        'row',
+      ],
+      [
+        'row がはみ出し着地の下限 (-3) 未満',
+        { type: 'make777' },
+        { solvable: 'verified', solution: [{ ...move, row: -4 }] },
+        'row',
+      ],
+      [
+        '同一手内で (dCol, dRow) が重複',
+        { type: 'make777' },
+        {
+          solvable: 'verified',
+          solution: [
+            {
+              cells: [
+                { value: 7, dCol: 0, dRow: 0 },
+                { value: 7, dCol: 0, dRow: 0 },
+              ],
+              col: 2,
+              row: 9,
+            },
+          ],
+        },
+        'cells',
+      ],
+      [
+        'セル数が最大の合法ピース (3) を超える',
+        { type: 'make777' },
+        {
+          solvable: 'verified',
+          solution: [
+            {
+              cells: [
+                { value: 1, dCol: 0, dRow: 0 },
+                { value: 2, dCol: 1, dRow: 0 },
+                { value: 3, dCol: 2, dRow: 0 },
+                { value: 4, dCol: 3, dRow: 0 },
+              ],
+              col: 0,
+              row: 9,
+            },
+          ],
+        },
+        'cells',
+      ],
+    ]
+    for (const [name, goal, verification, needle] of cases) {
+      const text = JSON.stringify({
+        version: 1,
+        id: 't',
+        cols: 5,
+        rows: 10,
+        seed: 's',
+        goal,
+        verification,
+      })
+      let result: ReturnType<typeof parseProblem> | undefined
+      expect(() => {
+        result = parseProblem(text)
+      }, name).not.toThrow()
+      expect(result?.ok, name).toBe(false)
+      if (result && !result.ok) {
+        expect(result.error.length, name).toBeGreaterThan(0)
+        expect(result.error, name).toContain(needle)
+      }
+    }
+    // 境界内: はみ出し着地の row -1 は正当な記録として受理する。
+    const okText = JSON.stringify({
+      version: 1,
+      id: 't',
+      cols: 5,
+      rows: 10,
+      seed: 's',
+      goal: { type: 'make777' },
+      verification: {
+        solvable: 'verified',
+        solution: [{ ...move, row: -1 }],
+      },
+    })
+    expect(parseProblem(okText).ok).toBe(true)
+  })
+
   it('P175-PRB-05: 棋譜経由でも verification は往復し、makeProblemKifu は検証記録を深くコピーする', () => {
     const problem = verifiedProblem()
     const kifu = makeProblemKifu(problem, problem.verification!.solution)
