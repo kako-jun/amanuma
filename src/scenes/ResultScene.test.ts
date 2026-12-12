@@ -1186,12 +1186,14 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
       RESULT_DISABLED_TEXT_ALPHA,
       RESULT_DISABLED_TEXT_ALPHA,
     ])
+    expect(aRows.map(r => r.text.cursor)).toEqual(['default', 'default'])
     t = RESULT_INPUT_GRACE_MS
     a.s.update()
     expect(aRows.map(r => r.text.alpha)).toEqual([
       KIFU_ACTIVE_ALPHA,
       KIFU_ACTIVE_ALPHA,
     ])
+    expect(aRows.map(r => r.text.cursor)).toEqual(['pointer', 'pointer'])
 
     // シーン B: 先に反転させてから後付け → 最初から通常 alpha。
     t = 0
@@ -1203,6 +1205,7 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     b.s.setKifuActions({ onKifuYaml: bYaml })
     const bRows = internals(b.s).kifuRows
     expect(bRows.map(r => r.text.alpha)).toEqual([KIFU_ACTIVE_ALPHA])
+    expect(bRows.map(r => r.text.cursor)).toEqual(['pointer'])
   })
 
   it('QA197-R08: applyLayout は表示状態を保存する (猶予中の再配置では無効のまま、反転後の再配置では有効のまま)', () => {
