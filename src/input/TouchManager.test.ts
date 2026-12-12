@@ -1329,6 +1329,34 @@ describe('TouchManager のコンテナ中心タップ分類 (Issue #144)', () =>
     tap(64, 300)
     expect(received).toEqual(['left', 'left'])
   })
+
+  it('TM144-18: provider が undefined を返しても伝播せず画面半分ルールで分類される', () => {
+    manager.setTapSplitProvider(
+      () => undefined as unknown as TapSplitInfo | null
+    )
+    expect(() => tap(100, 100)).not.toThrow()
+    expect(() => tap(300, 100)).not.toThrow()
+    expect(received).toEqual(['left', 'right'])
+  })
+
+  it('TM144-19: provider が { areas: [null] } を返しても伝播せず、そのポインタは画面半分ルールで分類される', () => {
+    manager.setTapSplitProvider(
+      () => ({ areas: [null] }) as unknown as TapSplitInfo
+    )
+    expect(() => tap(100, 100)).not.toThrow()
+    expect(() => tap(300, 100)).not.toThrow()
+    expect(received).toEqual(['left', 'right'])
+  })
+
+  it('TM144-20: centerPx が NaN のエリアは利用不可として画面半分ルールに落ち、ストリップ内でも上下ゾーンにならない', () => {
+    info = split(STRIP_LEFT, NaN)
+    // ストリップ {40..88} 内・矩形より上 / 下でも hardDrop / drop には
+    // ならず、画面半分ルール (x < 200 → left) で分類される。
+    tap(64, 100)
+    tap(64, 300)
+    tap(250, 100)
+    expect(received).toEqual(['left', 'left', 'right'])
+  })
 })
 
 /**
@@ -1569,6 +1597,18 @@ describe('TouchManager の対戦テリトリー分類 (Issue #144)', () => {
     expect(received).toEqual([
       ['right', 0],
       ['hardDrop', 0],
+      ['right', 1],
+      ['right', 1],
+    ])
+  })
+
+  it('TM144V-12: areas[1] が null でも伝播せず、エリア 1 のポインタは画面半分ルールで分類される', () => {
+    info = {
+      areas: [{ rect: STRIP_P1, centerPx: 100 }, null],
+    } as unknown as TapSplitInfo
+    expect(() => tap(1, 336, 100)).not.toThrow()
+    expect(() => tap(1, 336, 300)).not.toThrow()
+    expect(received).toEqual([
       ['right', 1],
       ['right', 1],
     ])
