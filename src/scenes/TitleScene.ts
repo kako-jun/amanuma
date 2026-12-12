@@ -4,7 +4,10 @@
  * Issue #112 の方針 (承認済み合成図):
  * - 背景はタイトル専用プレート (title-room.jpg、水彩の実験室と
  *   雨の窓) を全面 (full-bleed) に敷く。ゲーム盤面・設定画面の
- *   背景 (env-room.jpg) は変えない。
+ *   背景 (env-room.jpg) は変えない。Issue #111 で横長ビューでは
+ *   横長プレート (title-room-wide.jpg) へ切り替える (縦長プレートの
+ *   cover 切り出しで構図が欠けるため)。切り替えは applyLayout が
+ *   レイアウトの向き (titleLayout の mode) で行う。
  * - ロゴは生成画像 1 点: LED ドットマトリクスの「A-MA-NU-MA」を
  *   左上に浮かせるオーバーレイ (看板は付けない)。言語によらず同一。
  *   旧来のテキストロゴ組 (「アマヌマ」キャップ + `amanuma`
@@ -233,7 +236,9 @@ export class TitleScene extends Container {
     const layout = this.layout
 
     // --- 全面写真 (full-bleed): タイトル専用プレート (Issue #112) ---
-    const bgTex = getTitleRoomTexture()
+    // 初期レイアウト (横長) の向きに合うプレートから始める (Issue #111)。
+    // 以後の向き切り替えは applyLayout が担う。
+    const bgTex = getTitleRoomTexture(layout.mode)
     if (bgTex) {
       const bg = new Sprite(bgTex)
       bg.anchor.set(0.5)
@@ -336,6 +341,14 @@ export class TitleScene extends Container {
     this.layout = layout
 
     if (this.bgSprite) {
+      // 背景プレートはビューの向きで切り替える (Issue #111): 横長では
+      // 横長プレート (title-room-wide.jpg)、縦長では縦長プレート
+      // (title-room.jpg)。横長プレートが無い場合は getter 側の
+      // フォールバックで縦長プレートが返る (従来通りの cover 切り出し)。
+      const wanted = getTitleRoomTexture(layout.mode)
+      if (wanted && wanted !== this.bgSprite.texture) {
+        this.bgSprite.texture = wanted
+      }
       const tex = this.bgSprite.texture
       const scale = coverScaleForView(
         layout.viewW,

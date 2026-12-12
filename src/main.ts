@@ -15,7 +15,7 @@
  *   `setActiveScene(key)` で前の購読を解除し、新しいシーンの `attachInputs` を呼ぶ。
  */
 import { Application, Container, Graphics, Sprite } from 'pixi.js'
-import { getEnvTexture, loadPlates } from './assets/plates'
+import { getGameRoomTexture, loadPlates } from './assets/plates'
 import { loadEffectTextures } from './assets/effects'
 import { loadNixieTextures } from './assets/nixie'
 import { GameScene } from './scenes/GameScene'
@@ -154,10 +154,13 @@ async function bootstrap(): Promise<void> {
   container.appendChild(app.canvas)
 
   // 写実プレート (v2) をシーン生成前に読み込む。
-  // 環境写真はステージ最背面に全面 (cover) で敷き、全シーン共通の
-  // 「場所」にする (真っ黒な虚空に浮かせない)。タイトル画面だけは
-  // 専用プレート (title-room.jpg) を TitleScene 側で全面に持つ
-  // (Issue #112)。
+  // ゲーム盤面プレート (Issue #111: 縦長 game-room.jpg / 横長
+  // game-room-wide.jpg の水彩の実験室) はステージ最背面に全面 (cover)
+  // で敷き、ゲーム画面共通の「場所」にする (真っ黒な虚空に浮かせない)。
+  // 向きの切り替えは refreshLayout() が layoutMode で行う。タイトル画面
+  // だけは専用プレート (title-room.jpg / title-room-wide.jpg) を
+  // TitleScene 側で全面に持つ (Issue #112 / #111)。設定画面の背景は
+  // 従来通り env-room.jpg を OptionsScene 側で持つ。
   await loadPlates()
   // エフェクトアートワーク (Issue #82: ヒビ/発光/泡/水滴) も装飾レイヤー。
   // 失敗した点は null のままで、利用側はその要素を描かないだけ。
@@ -165,10 +168,14 @@ async function bootstrap(): Promise<void> {
   // ニキシー管スコア表示のアートワーク (Issue #109) も装飾レイヤー。
   // 失敗した点は null のままで、表示側は plain text へフォールバックする。
   await loadNixieTextures()
-  const envTex = getEnvTexture()
+  // backdrop はゲーム盤面プレートのどちらか 1 点でも読み込めていれば
+  // 作る (Issue #111)。getter は向き指定に対してもう一方の向きへ
+  // フォールバックするため、ここでは初期向き (横長) で引けば十分で、
+  // 実際に表示するテクスチャは refreshLayout() が毎回選び直す。
+  const initialGameTex = getGameRoomTexture('landscape')
   let backdrop: Sprite | null = null
-  if (envTex) {
-    backdrop = new Sprite(envTex)
+  if (initialGameTex) {
+    backdrop = new Sprite(initialGameTex)
     backdrop.anchor.set(0.5)
     app.stage.addChild(backdrop)
   }
@@ -728,11 +735,23 @@ async function bootstrap(): Promise<void> {
     sceneManager.setViewport(viewW, viewH)
     moonlight.setViewSize(viewW, viewH)
 
-    if (backdrop && envTex) {
-      const coverScale = Math.max(viewW / envTex.width, viewH / envTex.height)
-      backdrop.scale.set(coverScale)
-      backdrop.x = viewW / 2
-      backdrop.y = viewH / 2
+    if (backdrop) {
+      // ゲーム盤面プレートはレイアウトモード (ビューの向き) で切り替える
+      // (Issue #111)。シングル縦長では縦長プレート、シングル横長と対戦
+      // (常時横長ビュー) では横長プレートになる。指定向きが読み込めて
+      // いない場合は getter がもう一方の向きを返すため、cover の寸法は
+      // 実際に選ばれたテクスチャから取る。
+      const gameTex = getGameRoomTexture(layoutMode)
+      if (gameTex) {
+        if (backdrop.texture !== gameTex) backdrop.texture = gameTex
+        const coverScale = Math.max(
+          viewW / gameTex.width,
+          viewH / gameTex.height
+        )
+        backdrop.scale.set(coverScale)
+        backdrop.x = viewW / 2
+        backdrop.y = viewH / 2
+      }
     }
     placeSingleBoard()
     // タイトル / 設定はシーンごとに独立にレイアウトが決まる (Issue #85):

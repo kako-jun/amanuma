@@ -5,18 +5,31 @@
  * kako に却下されたため、背景・ビーカー・水の質感は AI 生成の写実画像
  * (プレート) が担い、コード描画はその上に乗る単純図形と動きだけに絞る。
  *
- * - `env-room.jpg`: 夜の実験室/水槽部屋の環境写真 (ステージ全体の背後)。
+ * - `env-room.jpg`: 夜の実験室/水槽部屋の環境写真。
  *   真っ黒な虚空ではなく、水槽の光・棚の瓶・雨の窓といった「場所」が読める。
+ *   Issue #111 以降、ステージ全体の背後はゲーム盤面プレート (下記
+ *   `game-room.jpg` / `game-room-wide.jpg`) が担い、本写真を使うのは
+ *   設定画面の背景だけになった。
  * - `beaker.jpg`: 水の入ったガラスビーカーの正面写真。
  *   盤面 (水の内側領域) と位置合わせするための内側矩形を
  *   {@link BEAKER_INNER} に実測値で持つ。
  * - `caustics.jpg`: コースティクス (水底の光の網目) のタイリングテクスチャ。
  *   プレートの上に薄く add 合成してゆっくり流す。
  * - `title-room.jpg`: タイトル画面専用の背景プレート (Issue #112、
- *   水彩の実験室と雨の窓)。使うのはタイトル画面だけで、ゲーム盤面と
- *   設定画面の背景は `env-room.jpg` のまま変えない。あわせてタイトル
+ *   水彩の実験室と雨の窓)。使うのはタイトル画面だけ。あわせてタイトル
  *   専用のロゴ / メニュー画像 (title-logo.png / title-menu-*.png、
  *   生成は tools/make-title-assets.py) もここで読み込む。
+ * - `title-room-wide.jpg`: タイトル画面の横長用背景プレート (Issue #111)。
+ *   縦長プレートを横長ビューへ cover で切り出すと構図が大きく欠けるため、
+ *   ビューの向き ({@link PlateOrientation}) で `title-room.jpg` (縦長) と
+ *   切り替える。切り替えは TitleScene のレイアウト適用時に行う。
+ * - `game-room.jpg` / `game-room-wide.jpg`: ゲーム盤面の環境背景プレート
+ *   (Issue #111、水彩の実験室)。縦長が `game-room.jpg`、横長が
+ *   `game-room-wide.jpg` で、ステージ全体の背後 (main.ts の backdrop) に
+ *   ビューの向きで切り替えて敷く。シングル / 対戦とも同じ backdrop を
+ *   共有する。屈折用テクスチャ (水を通して見える背景) も env 写真では
+ *   なくこの 2 点から向き別に生成し、タッチを揃える。
+ *   設定画面の背景は従来通り `env-room.jpg` のまま変えない。
  *
  * 読み込みは `main.ts` の bootstrap で {@link loadPlates} を await する。
  * テスト (jsdom) や読み込み失敗時はテクスチャが null のままで、
@@ -26,7 +39,10 @@ import { Assets, Texture } from 'pixi.js'
 import beakerUrl from './beaker.jpg'
 import causticsUrl from './caustics.jpg'
 import envUrl from './env-room.jpg'
+import gameRoomUrl from './game-room.jpg'
+import gameRoomWideUrl from './game-room-wide.jpg'
 import titleRoomUrl from './title-room.jpg'
+import titleRoomWideUrl from './title-room-wide.jpg'
 import titleLogoUrl from './title-logo.png'
 import titleMenuJaContinueUrl from './title-menu-ja-continue.png'
 import titleMenuJaSingleUrl from './title-menu-ja-single.png'
@@ -179,7 +195,7 @@ export function waterRegionFactor(u: number, v: number): number {
   return t * t * (3 - 2 * t)
 }
 
-/** 屈折用に env をぼかす量 [env テクスチャ px] (Issue #79、読み込み時事前計算)。 */
+/** 屈折用に背景プレートをぼかす量 [プレートテクスチャ px] (Issue #79、読み込み時事前計算)。 */
 export const REFRACTION_BLUR_PX = 6
 /** 屈折スプライトのビュー論理 px でのずらし量 (Issue #79)。レンズで位置がずれる見え方。 */
 export const REFRACTION_OFFSET_X_PX = 3
@@ -259,9 +275,19 @@ const TITLE_MENU_URLS: Record<Language, Record<TitleMenuKind, string>> = {
   },
 }
 
+/**
+ * 背景プレートの向き (Issue #111)。ビューの向き (縦長 = portrait、
+ * それ以外 = landscape、`layoutModeForWindow` と同じ規則) で
+ * タイトル / ゲーム盤面の背景プレートと屈折用テクスチャを切り替える。
+ */
+export type PlateOrientation = 'portrait' | 'landscape'
+
 let beakerTexture: Texture | null = null
 let envTexture: Texture | null = null
 let titleRoomTexture: Texture | null = null
+let titleRoomWideTexture: Texture | null = null
+let gameRoomTexture: Texture | null = null
+let gameRoomWideTexture: Texture | null = null
 let titleLogoTexture: Texture | null = null
 const titleMenuTextures: Record<
   Language,
@@ -272,22 +298,26 @@ const titleMenuTextures: Record<
 }
 let causticsTexture: Texture | null = null
 let featherTexture: Texture | null = null
-let refractedEnvTexture: Texture | null = null
+let refractedGameTextures: Record<PlateOrientation, Texture | null> = {
+  portrait: null,
+  landscape: null,
+}
 let waterRegionMaskTexture: Texture | null = null
 let contactShadowTexture: Texture | null = null
 let baseGlassTexture: Texture | null = null
 
 /**
- * env 画像を Canvas に描き blur を掛けた屈折用テクスチャ (Issue #79)。
+ * 背景プレート画像を Canvas に描き blur を掛けた屈折用テクスチャ
+ * (Issue #79、Issue #111 で生成元を env 写真からゲーム盤面プレートへ変更)。
  * 読み込み時に一度だけ事前生成し、毎フレームの処理は使わない。
  * 描画可能な画像ソースが無い・例外時は null (blur なしコピーも作らない:
  * 鮮明なコピーを重ねても屈折にはならず無駄なため)。
  */
-function createRefractedEnvTexture(env: Texture | null): Texture | null {
+function createRefractedPlateTexture(source: Texture | null): Texture | null {
   try {
-    if (!env || typeof document === 'undefined') return null
+    if (!source || typeof document === 'undefined') return null
     const resource = (
-      env.source as unknown as {
+      source.source as unknown as {
         resource?: CanvasImageSource & { width: number; height: number }
       }
     )?.resource
@@ -489,7 +519,11 @@ function createFeatherTexture(): Texture | null {
 }
 
 /**
- * プレート 3 点を読み込む。失敗しても例外を投げず null のままにする。
+ * 全プレートアセットを読み込む: ビーカー / 環境 / コースティクス、
+ * ゲーム盤面プレート 2 点 (縦長・横長)、タイトル画面プレート 2 点
+ * (縦長・横長)、タイトルロゴ、言語別メニュー画像 8 点 (2 言語 ×
+ * 4 項目)。失敗しても例外を投げず、失敗した点だけ null のままにする。
+ * あわせてフェザーマスクと向き別屈折テクスチャも事前生成する。
  *
  * 読み込みはアセット単位で独立させる (Issue #64 should#2): 1 点の
  * 失敗で全プレートが落ちると、残りの写真まで失われて背景が丸ごと
@@ -505,28 +539,36 @@ export async function loadPlates(): Promise<void> {
       return null
     }
   }
-  const [beaker, env, caustics] = await Promise.all([
+  const [beaker, env, caustics, gameRoom, gameRoomWide] = await Promise.all([
     loadOrNull(beakerUrl),
     loadOrNull(envUrl),
     loadOrNull(causticsUrl),
+    loadOrNull(gameRoomUrl),
+    loadOrNull(gameRoomWideUrl),
   ])
   beakerTexture = beaker
   envTexture = env
   causticsTexture = caustics
+  gameRoomTexture = gameRoom
+  gameRoomWideTexture = gameRoomWide
   // タイトル画面専用アセット (Issue #112): 背景プレート title-room.jpg
-  // (タイトル画面だけが使い、ゲーム盤面・設定画面の背景は従来通り
+  // (縦長) と title-room-wide.jpg (横長、Issue #111。タイトル画面だけが
+  // ビューの向きで切り替えて使い、設定画面の背景は従来通り
   // env-room.jpg)、LED ドットロゴ、言語別メニュー画像。
   // こちらもアセット単位で独立に読み、失敗した点だけ null に落とす。
   const titleLangs = ['ja', 'en'] as const
   const titleKinds = ['continue', 'single', 'versus', 'options'] as const
-  const [titleRoom, titleLogo, ...titleMenus] = await Promise.all([
-    loadOrNull(titleRoomUrl),
-    loadOrNull(titleLogoUrl),
-    ...titleLangs.flatMap(lang =>
-      titleKinds.map(kind => loadOrNull(TITLE_MENU_URLS[lang][kind]))
-    ),
-  ])
+  const [titleRoom, titleRoomWide, titleLogo, ...titleMenus] =
+    await Promise.all([
+      loadOrNull(titleRoomUrl),
+      loadOrNull(titleRoomWideUrl),
+      loadOrNull(titleLogoUrl),
+      ...titleLangs.flatMap(lang =>
+        titleKinds.map(kind => loadOrNull(TITLE_MENU_URLS[lang][kind]))
+      ),
+    ])
   titleRoomTexture = titleRoom
+  titleRoomWideTexture = titleRoomWide
   titleLogoTexture = titleLogo
   titleLangs.forEach((lang, langIndex) => {
     titleKinds.forEach((kind, kindIndex) => {
@@ -541,9 +583,16 @@ export async function loadPlates(): Promise<void> {
   // フェザーマスクはコード生成 (Canvas) で画像読み込みとは独立。
   featherTexture = createFeatherTexture()
   // 屈折用テクスチャも読み込み時に事前生成する (Issue #79)。
+  // Issue #111: 生成元は env 写真ではなくゲーム盤面プレートにし、
+  // 向き別 (縦長 game-room.jpg 1152×2048 / 横長 game-room-wide.jpg
+  // 1920×1280) に 1 点ずつ作る。水を通して見える背景のタッチを
+  // 実際の backdrop と揃えるためである。
   // 水域マスク / 接地影 / 底ガラスは各 getter の初回アクセス時に
   // 遅延生成する (生成は一度きりで毎フレームではない)。
-  refractedEnvTexture = createRefractedEnvTexture(envTexture)
+  refractedGameTextures = {
+    portrait: createRefractedPlateTexture(gameRoomTexture),
+    landscape: createRefractedPlateTexture(gameRoomWideTexture),
+  }
 }
 
 export function getBeakerTexture(): Texture | null {
@@ -554,9 +603,36 @@ export function getEnvTexture(): Texture | null {
   return envTexture
 }
 
-/** タイトル画面専用の背景プレート (Issue #112)。未読み込み時は null。 */
-export function getTitleRoomTexture(): Texture | null {
-  return titleRoomTexture
+/**
+ * タイトル画面専用の背景プレート (Issue #112、向き切り替えは Issue #111)。
+ *
+ * 引数なしでは従来通り縦長プレート (title-room.jpg) を返す。
+ * 向きを指定するとその向きのプレートを返し、その向きの読み込みに
+ * 失敗している場合はもう一方の向きへフォールバックする (横長が
+ * 無ければ従来通り縦長プレートを横長ビューへ cover で敷く)。
+ * 両方とも無い場合は null。
+ */
+export function getTitleRoomTexture(
+  orientation: PlateOrientation = 'portrait'
+): Texture | null {
+  return orientation === 'landscape'
+    ? (titleRoomWideTexture ?? titleRoomTexture)
+    : (titleRoomTexture ?? titleRoomWideTexture)
+}
+
+/**
+ * ゲーム盤面の環境背景プレート (Issue #111)。
+ *
+ * 向きで 1 点を選ぶ (縦長 = game-room.jpg、横長 = game-room-wide.jpg)。
+ * 指定した向きの読み込みに失敗している場合はもう一方の向きへ
+ * フォールバックし、両方とも無い場合は null。
+ */
+export function getGameRoomTexture(
+  orientation: PlateOrientation
+): Texture | null {
+  return orientation === 'landscape'
+    ? (gameRoomWideTexture ?? gameRoomTexture)
+    : (gameRoomTexture ?? gameRoomWideTexture)
 }
 
 /** タイトル画面の LED ドットロゴ (Issue #112)。未読み込み時は null。 */
@@ -583,9 +659,19 @@ export function getFeatherTexture(): Texture | null {
   return featherTexture
 }
 
-/** 屈折用に事前ぼかしした env テクスチャ (Issue #79)。未生成時は null。 */
-export function getRefractedEnvTexture(): Texture | null {
-  return refractedEnvTexture
+/**
+ * 屈折用に事前ぼかししたゲーム盤面プレート (Issue #79、生成元変更は
+ * Issue #111)。向きで 1 点を選ぶ。指定した向きの屈折テクスチャが
+ * 生成できていない場合はもう一方の向きへフォールバックし (配置は
+ * テクスチャ寸法から cover で導くため向きが違っても破綻しない)、
+ * 両方とも無い場合は null。
+ */
+export function getRefractedGameTexture(
+  orientation: PlateOrientation
+): Texture | null {
+  return orientation === 'landscape'
+    ? (refractedGameTextures.landscape ?? refractedGameTextures.portrait)
+    : (refractedGameTextures.portrait ?? refractedGameTextures.landscape)
 }
 
 /** 水域マスク (屈折スプライト用、Issue #79)。遅延生成・null 安全。 */

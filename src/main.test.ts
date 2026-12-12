@@ -1469,6 +1469,99 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
   })
 })
 
+describe('main.ts のゲーム盤面プレート配線 (T111, Issue #111)', () => {
+  it('T111-D1: ステージ backdrop は getEnvTexture から作らず、ゲームプレート getter で初期化する', () => {
+    // main.ts の範囲だけを固定する: OptionsScene は設定画面の背景として
+    // env を正当に使い続けるが、それは別ファイルの話。
+    expect(mainSource).not.toContain('getEnvTexture')
+    expect(mainSource).not.toMatch(/\benvTex\b/)
+    // 初期 backdrop はゲームプレート (横長指定: getter のフォールバックで
+    // どちらか 1 点でもあれば成立する) から作る。
+    expect(mainSource).toContain("getGameRoomTexture('landscape')")
+    expect(mainSource).toContain('backdrop = new Sprite(initialGameTex)')
+  })
+
+  it('T111-D2: refreshLayout のプレート再選択は layoutMode 変数を消費し、window 寸法から向きを引き直さない', () => {
+    const body = functionBody(mainSource, 'function refreshLayout(): void')
+    expect(body).toContain('getGameRoomTexture(layoutMode)')
+    // 向きの再判定 (layoutModeForWindow(window.innerWidth, …) のような
+    // 引き直し) で getter を呼ばないことを固定する。これは対戦 =
+    // 縦長ウィンドウでも横長ビューというケースを固定するため:
+    // layoutMode は layoutModeForScene が土台シーン基準で決めた値で、
+    // window の素の縦横で引き直すと対戦で縦長プレートに化ける。
+    expect(body).not.toMatch(/getGameRoomTexture\(\s*layoutModeForWindow\(/)
+    expect(body).not.toMatch(/getGameRoomTexture\(\s*window\.innerWidth/)
+  })
+
+  it('T111-D3: refreshLayout の cover は選択中テクスチャの寸法から計算し、位置はビュー中心', () => {
+    const body = functionBody(mainSource, 'function refreshLayout(): void')
+    // cover スケールは実際に選ばれたテクスチャ (gameTex) の幅・高さから。
+    expect(body).toContain('viewW / gameTex.width')
+    expect(body).toContain('viewH / gameTex.height')
+    expect(body).toContain('backdrop.scale.set(coverScale)')
+    expect(body).toContain('backdrop.x = viewW / 2')
+    expect(body).toContain('backdrop.y = viewH / 2')
+    // テクスチャが差し替わったときだけ代入する形もあわせて固定する。
+    expect(body).toContain('if (backdrop.texture !== gameTex)')
+    expect(body).toContain('backdrop.texture = gameTex')
+  })
+
+  it('T111-D4: 初期 backdrop は initialGameTex の null ガード内でのみ生成される (両プレート失敗時は backdrop なし)', () => {
+    // ガードを消すと両ゲームプレート失敗時に null テクスチャで
+    // Sprite を作ってしまうため、ガードと生成が一体であることを
+    // 連続したソース文字列で固定する。
+    expect(mainSource).toContain(
+      "const initialGameTex = getGameRoomTexture('landscape')"
+    )
+    expect(mainSource).toContain('let backdrop: Sprite | null = null')
+    expect(mainSource).toContain(
+      'if (initialGameTex) {\n    backdrop = new Sprite(initialGameTex)'
+    )
+    // ガードの外で backdrop を生成していないこともあわせて固定する:
+    // Sprite 生成は上記の 1 箇所だけ。
+    expect(mainSource.match(/new Sprite\(initialGameTex\)/g)).toHaveLength(1)
+  })
+
+  it('T111-D5: refreshLayout は gameTex の null ガード内でのみ backdrop を再スケールする (再選択が null なら stale な再スケールなし)', () => {
+    const body = functionBody(mainSource, 'function refreshLayout(): void')
+    // ガードを消すと再選択が null のときに null テクスチャの寸法で
+    // cover を計算してしまうため、取得直後のガードと、その内側でのみ
+    // テクスチャ差し替え / cover 計算が起きることを固定する。
+    expect(body).toContain(
+      'const gameTex = getGameRoomTexture(layoutMode)\n      if (gameTex) {'
+    )
+    const guardIdx = body.indexOf('if (gameTex) {')
+    expect(guardIdx).toBeGreaterThanOrEqual(0)
+    expect(body.indexOf('backdrop.texture = gameTex')).toBeGreaterThan(guardIdx)
+    expect(body.indexOf('backdrop.scale.set(coverScale)')).toBeGreaterThan(
+      guardIdx
+    )
+    // cover 計算もガードの内側だけ: gameTex の寸法参照はガード以降。
+    expect(body.indexOf('viewW / gameTex.width')).toBeGreaterThan(guardIdx)
+    expect(body.indexOf('viewH / gameTex.height')).toBeGreaterThan(guardIdx)
+  })
+
+  it('T111-E2: backdrop の再選択ブロックはシーンキーの条件分岐にネストされていない', () => {
+    const body = functionBody(mainSource, 'function refreshLayout(): void')
+    const idx = body.indexOf('if (backdrop) {')
+    expect(idx).toBeGreaterThanOrEqual(0)
+    // `if (backdrop) {` 時点の波括弧の深さが 1 (= refreshLayout 直下)
+    // であることを数える: シーンキー条件 (if / switch の case) に
+    // 包まれていれば深さは 2 以上になる。
+    let depth = 0
+    for (let i = 0; i < idx; i++) {
+      if (body[i] === '{') depth++
+      else if (body[i] === '}') depth--
+    }
+    expect(depth).toBe(1)
+    // backdrop ブロック内にシーンキーでの分岐が無いこともあわせて固定する
+    // (全シーン共通の背後であり、シーンごとに選ぶものではない)。
+    const block = functionBody(body, 'if (backdrop) {')
+    expect(block).not.toContain('activeSceneKey')
+    expect(block).not.toContain('switch')
+  })
+})
+
 describe('main.ts 静的ガード (Issue #183)', () => {
   it("T183-M01: setActiveScene の 'title' 経路が titleScene.refreshLanguage() を呼び、呼び出しは main.ts 全体でその 1 箇所だけ", () => {
     const body = functionBody(

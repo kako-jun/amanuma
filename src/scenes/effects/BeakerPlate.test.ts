@@ -16,7 +16,9 @@ const texState = vi.hoisted(() => ({
   beaker: null as Texture | null,
   caustics: null as Texture | null,
   feather: null as Texture | null,
-  refracted: null as Texture | null,
+  // Issue #111: 屈折テクスチャは向き別センチネル (寸法も別にする)。
+  refractedPortrait: null as Texture | null,
+  refractedLandscape: null as Texture | null,
   waterMask: null as Texture | null,
   shadow: null as Texture | null,
   baseGlass: null as Texture | null,
@@ -29,7 +31,13 @@ vi.mock('../../assets/plates', async importOriginal => {
     getBeakerTexture: () => texState.beaker,
     getFeatherTexture: () => texState.feather,
     getCausticsTexture: () => texState.caustics,
-    getRefractedEnvTexture: () => texState.refracted,
+    // 向きキーの厳密モック (Issue #111): フォールバックは実 getter の
+    // 契約として plates.test.ts 側で固定済みのため、ここでは向き選択
+    // そのものを観測できるよう、聞かれた向きのセンチネルだけを返す。
+    getRefractedGameTexture: (orientation: 'portrait' | 'landscape') =>
+      orientation === 'landscape'
+        ? texState.refractedLandscape
+        : texState.refractedPortrait,
     getWaterRegionMaskTexture: () => texState.waterMask,
     getContactShadowTexture: () => texState.shadow,
     getBaseGlassTexture: () => texState.baseGlass,
@@ -74,7 +82,8 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     texState.beaker = makeTexture(504, 1064)
     texState.caustics = makeTexture(768, 768)
     texState.feather = makeTexture(256, 512)
-    texState.refracted = makeTexture(1024, 1024)
+    texState.refractedPortrait = makeTexture(512, 1024)
+    texState.refractedLandscape = makeTexture(1024, 1024)
     texState.waterMask = makeTexture(256, 512)
     texState.shadow = makeTexture(256, 64)
     texState.baseGlass = makeTexture(1, 256)
@@ -116,8 +125,14 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(plate.getRefractionMask()).toBeNull()
   })
 
-  it('B79-02 (DT-1 行2): 屈折テクスチャが無ければ context を設定しても sprite / mask ともに null', () => {
-    texState.refracted = null
+  it('B79-02 (DT-1 行2): 屈折テクスチャが無ければ context を設定しても sprite / mask ともに null (注: このモックは向き間フォールバックを持たない厳密モックであり、実 getter のフォールバック挙動は plates.test.ts で担保する)', () => {
+    // 前提の注意: ここの plates モックは要求された向きのセンチネルだけを
+    // 返し、もう一方の向きへのフォールバックはしない。実 getter
+    // (getRefractedGameTexture) は欠けた向きをもう一方で補うため、
+    // この「null なら sprite / mask も null」という前提はこのモック
+    // に対してのみ成り立つ。実 getter のフォールバック挙動そのものは
+    // plates.test.ts 側で固定している。
+    texState.refractedLandscape = null
     const plate = makePlate()
     plate.setBackdropContext(CTX)
     expect(plate.getRefractionSprite()).toBeNull()
@@ -140,13 +155,15 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(plate.getRefractionMask()).toBeNull()
   })
 
-  it('B79-05 (DT-1 行5): 条件が揃うと sprite / mask が生成され、sprite.mask === mask、配置は refractionSpritePlacement と一致する', () => {
+  it('B79-05 (DT-1 行5) / T111-F2: 条件が揃うと sprite / mask が生成され、横長 context では横長センチネルが使われ、sprite.mask === mask、配置は refractionSpritePlacement と一致する', () => {
     const plate = makePlate()
     plate.setBackdropContext(CTX)
     const sprite = plate.getRefractionSprite()
     const mask = plate.getRefractionMask()
     expect(sprite).not.toBeNull()
     expect(mask).not.toBeNull()
+    // CTX は横長 (800×650) なので横長 variant が選ばれる (Issue #111)。
+    expect(sprite!.texture).toBe(texState.refractedLandscape)
     expect(sprite!.mask).toBe(mask)
     const placement = refractionSpritePlacement({
       boardViewX: CTX.boardViewX,
@@ -198,7 +215,7 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     plate.setBackdropContext(CTX)
     const sprite = plate.getRefractionSprite()!
     const mask = plate.getRefractionMask()!
-    const firstTex = texState.refracted
+    const firstTex = texState.refractedLandscape
     const firstMaskTex = texState.waterMask
     expect(sprite.texture).toBe(firstTex)
     expect(mask.texture).toBe(firstMaskTex)
@@ -206,7 +223,7 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     // loadPlates() 再実行相当: テクスチャが差し替わったら追随する。
     const secondTex = makeTexture(512, 512)
     const secondMaskTex = makeTexture(128, 256)
-    texState.refracted = secondTex
+    texState.refractedLandscape = secondTex
     texState.waterMask = secondMaskTex
     plate.setBackdropContext(CTX)
     expect(plate.getRefractionSprite()).toBe(sprite)
@@ -215,12 +232,99 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(mask.texture).toBe(secondMaskTex)
 
     // 生成失敗時は参照を落とさず、装着済み sprite が孤児化しない。
-    texState.refracted = null
+    texState.refractedLandscape = null
     plate.setBackdropContext(CTX)
     expect(plate.getRefractionSprite()).toBe(sprite)
     expect(plate.getRefractionMask()).toBe(mask)
     expect(sprite.texture).toBe(secondTex)
     expect(mask.texture).toBe(secondMaskTex)
+  })
+
+  // ------------------------------------------------------------------
+  // Issue #111: 屈折テクスチャの向き選択 (T111-F*)
+  // ------------------------------------------------------------------
+
+  const PORTRAIT_CTX: BackdropContext = {
+    boardViewX: 60,
+    boardViewY: 120,
+    viewW: 420,
+    viewH: 740,
+  }
+
+  it('T111-F1: 縦長 context (420×740) では縦長センチネルが使われ、配置はその寸法 (512×1024) から導かれる', () => {
+    const plate = makePlate()
+    plate.setBackdropContext(PORTRAIT_CTX)
+    const sprite = plate.getRefractionSprite()
+    expect(sprite).not.toBeNull()
+    expect(sprite!.texture).toBe(texState.refractedPortrait)
+    const placement = refractionSpritePlacement({
+      boardViewX: PORTRAIT_CTX.boardViewX,
+      boardViewY: PORTRAIT_CTX.boardViewY,
+      viewW: PORTRAIT_CTX.viewW,
+      viewH: PORTRAIT_CTX.viewH,
+      envWidth: 512,
+      envHeight: 1024,
+    })
+    expect(sprite!.x).toBeCloseTo(placement.x, 10)
+    expect(sprite!.y).toBeCloseTo(placement.y, 10)
+    expect(sprite!.scale.x).toBeCloseTo(placement.scale, 10)
+    expect(sprite!.scale.y).toBeCloseTo(placement.scale, 10)
+  })
+
+  it('T111-F4: 同一プレートで向きが反転すると、sprite / mask は同一インスタンスのままテクスチャだけ差し替わる', () => {
+    const plate = makePlate()
+    plate.setBackdropContext(PORTRAIT_CTX)
+    const sprite = plate.getRefractionSprite()!
+    const mask = plate.getRefractionMask()!
+    expect(sprite.texture).toBe(texState.refractedPortrait)
+
+    plate.setBackdropContext(CTX)
+    expect(plate.getRefractionSprite()).toBe(sprite)
+    expect(plate.getRefractionMask()).toBe(mask)
+    expect(sprite.texture).toBe(texState.refractedLandscape)
+    expect(sprite.mask).toBe(mask)
+
+    plate.setBackdropContext(PORTRAIT_CTX)
+    expect(plate.getRefractionSprite()).toBe(sprite)
+    expect(plate.getRefractionMask()).toBe(mask)
+    expect(sprite.texture).toBe(texState.refractedPortrait)
+  })
+
+  it('T111-F5: 向きの屈折テクスチャが null なら、新規プレートではその向きの context で sprite / mask ともに null (注: このモックは向き間フォールバックを持たない厳密モックであり、実 getter のフォールバック挙動は plates.test.ts で担保する)', () => {
+    // 前提の注意: ここの plates モックは要求された向きのセンチネルだけを
+    // 返し、もう一方の向きへのフォールバックはしない。実 getter
+    // (getRefractedGameTexture) は欠けた向きをもう一方で補うため、
+    // 実 getter 経由ではこのケースでも sprite は null にならない。
+    // このテストが固定するのは「モックが null を返したときにプレートが
+    // sprite / mask を作らない」ことであり、実 getter のフォールバック
+    // 挙動そのものは plates.test.ts 側で固定している。
+    texState.refractedPortrait = null
+    const portraitPlate = makePlate()
+    portraitPlate.setBackdropContext(PORTRAIT_CTX)
+    expect(portraitPlate.getRefractionSprite()).toBeNull()
+    expect(portraitPlate.getRefractionMask()).toBeNull()
+
+    texState.refractedLandscape = null
+    const landscapePlate = makePlate()
+    landscapePlate.setBackdropContext(CTX)
+    expect(landscapePlate.getRefractionSprite()).toBeNull()
+    expect(landscapePlate.getRefractionMask()).toBeNull()
+  })
+
+  it('T111-F6: 成功後にその向きの屈折が null になっても、既存 sprite / mask とテクスチャは維持される', () => {
+    const plate = makePlate()
+    plate.setBackdropContext(CTX)
+    const sprite = plate.getRefractionSprite()!
+    const mask = plate.getRefractionMask()!
+    const wideTex = texState.refractedLandscape
+    expect(sprite.texture).toBe(wideTex)
+
+    texState.refractedLandscape = null
+    plate.setBackdropContext(CTX)
+    expect(plate.getRefractionSprite()).toBe(sprite)
+    expect(plate.getRefractionMask()).toBe(mask)
+    expect(sprite.texture).toBe(wideTex)
+    expect(mask.texture).toBe(texState.waterMask)
   })
 
   // ------------------------------------------------------------------
@@ -368,12 +472,12 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
       plate.destroy()
     }).not.toThrow()
     expect(texState.beaker!.destroyed).toBe(false)
-    expect(texState.refracted!.destroyed).toBe(false)
+    expect(texState.refractedLandscape!.destroyed).toBe(false)
     expect(texState.shadow!.destroyed).toBe(false)
     expect(texState.baseGlass!.destroyed).toBe(false)
   })
 
-  it('B79-21: VersusScene.initWithStates 後、両盤面に屈折が装着され sprite の x が P1/P2 で 336 異なる', () => {
+  it('B79-21 / T111-F3: VersusScene.initWithStates 後、両盤面に屈折が装着され (テクスチャは両盤面とも横長センチネル)、sprite の x が P1/P2 で 336 異なる', () => {
     const scene = new VersusScene({})
     disposables.push({
       destroy: () => {
@@ -385,6 +489,9 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     const s2 = plateOf(scene.p2).getRefractionSprite()
     expect(s1).not.toBeNull()
     expect(s2).not.toBeNull()
+    // 対戦は常時横長ビューのため、両盤面とも横長 variant を使う。
+    expect(s1!.texture).toBe(texState.refractedLandscape)
+    expect(s2!.texture).toBe(texState.refractedLandscape)
     expect(scene.p1.children).toContain(s1)
     expect(scene.p2.children).toContain(s2)
     expect(Math.abs(s2!.x - s1!.x)).toBeCloseTo(336, 6)
@@ -410,6 +517,7 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(scene.board.y).toBeCloseTo(103.7959, 4)
     const sprite = plateOf(scene.board).getRefractionSprite()
     expect(sprite).not.toBeNull()
+    expect(sprite!.texture).toBe(texState.refractedLandscape)
     expect(scene.board.children).toContain(sprite)
     const placement = refractionSpritePlacement({
       boardViewX: 280,

@@ -27,11 +27,12 @@ import {
   getCausticsTexture,
   getContactShadowTexture,
   getFeatherTexture,
-  getRefractedEnvTexture,
+  getRefractedGameTexture,
   getWaterRegionMaskTexture,
 } from '../../assets/plates'
 import {
   contactShadowRect,
+  layoutModeForWindow,
   refractionSpritePlacement,
   type BackdropContext,
 } from '../layout'
@@ -152,7 +153,13 @@ export class BeakerPlate {
 
   private updateRefractionSprites(): void {
     const ctx = this.backdropContext
-    const refractedTex = getRefractedEnvTexture()
+    // 屈折テクスチャは backdrop の向きに合うものを選ぶ (Issue #111):
+    // ビューが縦長なら縦長プレート由来、それ以外は横長プレート由来
+    // (layoutModeForWindow と同じ規則)。向きの屈折が生成できていない
+    // 場合は getter 側でもう一方の向きへフォールバックする。
+    const refractedTex = ctx
+      ? getRefractedGameTexture(layoutModeForWindow(ctx.viewW, ctx.viewH))
+      : null
     // 生成失敗時は既存 sprite を維持する (レビュー N3)。現行フローでは
     // loadPlates() の再実行後にここが失敗する経路は到達不能だが、参照を
     // null に落とすと装着済み sprite が孤児化し (PlayerBoard の
