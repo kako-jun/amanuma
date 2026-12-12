@@ -30,12 +30,12 @@ export function downloadTextFile(
 }
 
 /**
- * 棋譜ファイル名: `amanuma-kifu-YYYYMMDD-HHmm.<ext>`。
+ * 棋譜ファイル名: `amanuma-kifu-YYYYMMDD-HHmm.yaml` (形式は YAML のみ)。
  * 時刻部分はレコードの `playedAt` から (ローカル時刻ではなく
  * 記録された UTC 表記をそのまま使う — 再生・照合で一意に辿れるため)。
  */
-export function kifuFilename(record: KifuRecord, ext: 'yaml' | 'md'): string {
+export function kifuFilename(record: KifuRecord): string {
   const digits = record.playedAt.replace(/[^0-9]/g, '')
   const stamp = `${digits.slice(0, 8)}-${digits.slice(8, 12)}`
-  return `amanuma-kifu-${stamp}.${ext}`
+  return `amanuma-kifu-${stamp}.yaml`
 }
