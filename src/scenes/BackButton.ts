@@ -1,5 +1,5 @@
 /**
- * 左上の「戻る」ボタン (Issue #134)。
+ * 左上の「もどる」ボタン (Issue #134)。
  *
  * ゲーム画面 (シングル / 対戦) の左上に置き、タップでタイトル画面へ
  * 戻るための素のテキスト。右上に常駐していた MuteButton オーバーレイの
@@ -36,23 +36,24 @@ export const LABEL_X = 0
 /** hover 下線の、ラベル中心からの縦オフセット [px] (OptionsScene と同じ)。 */
 const UNDERLINE_OFFSET_Y = 17
 /**
- * ラベル「戻る」の想定幅 [px] (下線の長さ用、推定値)。
+ * ラベル「もどる」の想定幅 [px] (下線の長さ用、推定値)。
  *
  * OptionsScene / TitleScene の下線は `Text.width` の実測から長さを
  * 決めるが、ここでは使えない: 本コンポーネントは生成時に一度だけ
  * 下線を引くため、生成時に実測すると canvas 計測に依存し、計測環境
  * (テスト環境では canvas が無く例外になる) で落ちる。そこで実測と
  * 同じ式で推定を組み立てる:
- * - 全角 2 字 (戻・る) の送りは各 1em = 20px → 40px。
+ * - 全角 3 字 (も・ど・る) の送りは各 1em = 20px → 60px。
  * - 共有スタイルは letterSpacing 0 (Issue #198) なので、字間の
- *   上乗せは無い (旧スタイルでは letter-spacing 6px が字間 1 箇所に
- *   乗り、合計 46px だった)。
- * 合計 40px。フォールバック先フォントによって送りが僅かにずれる
+ *   上乗せは無い (旧スタイルでは letter-spacing 6px が字間 2 箇所に
+ *   乗り、合計 72px だった。さらに旧ラベル「戻る」2 字の時代は
+ *   40 + 6 = 46px)。
+ * 合計 60px。フォールバック先フォントによって送りが僅かにずれる
  * 可能性は残る推定値であり、実測値ではない (hover 装飾の下線なので、
  * 誤差の影響は見た目の数 px に留まる)。値の固定は BackButton.test.ts
  * の BB134-T12 が担う。
  */
-export const LABEL_WIDTH_PX = 40
+export const LABEL_WIDTH_PX = 60
 
 export class BackButton extends Container {
   private readonly labelText: Text
@@ -63,7 +64,7 @@ export class BackButton extends Container {
     super()
     this.onTap = onTap
 
-    this.labelText = new Text({ text: '戻る', style: baseStyle })
+    this.labelText = new Text({ text: 'もどる', style: baseStyle })
     this.labelText.anchor.set(0, 0.5)
     this.labelText.x = LABEL_X
     this.labelText.y = BACK_BUTTON_ROW_HEIGHT_PX / 2

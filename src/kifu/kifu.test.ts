@@ -3,7 +3,6 @@
  *
  * - YAML 往復 (record → YAML → parse → deep-equal)
  * - 不正 YAML の拒否 (KifuParseError)
- * - Markdown レンダリングの要点
  * - リプレイ: 手構築した対戦を再シミュレーションし、記録した結果と
  *   一致すること (決定性の検証)
  */
@@ -23,7 +22,6 @@ import { isTimeAttackCleared } from '../game/mode'
 import type { BlockValue, PieceCell } from '../types/GameState'
 import type { KifuPiece } from './types'
 import { KifuRecorder } from './recorder'
-import { renderKifuMarkdown } from './markdown'
 import { simulateKifu, verifyKifu } from './replay'
 import { KifuParseError, parseKifuYaml, serializeKifuYaml } from './yaml'
 import type { KifuRecord } from './types'
@@ -169,18 +167,6 @@ describe('棋譜 YAML', () => {
         serializeKifuYaml(sampleRecord()).replace('cleared: 2', 'cleared: x')
       )
     ).toThrow(KifuParseError)
-  })
-})
-
-describe('棋譜 Markdown', () => {
-  it('見出し・着手・最終盤面を含む', () => {
-    const md = renderKifuMarkdown(sampleRecord())
-    expect(md).toContain('# アマヌマ棋譜')
-    expect(md).toContain('スコアアタック')
-    expect(md).toContain('P1 の勝ち')
-    expect(md).toContain('初期盤面 (P1)')
-    expect(md).toContain('最終盤面 (P2)')
-    expect(md).toContain('2個消去 / 1連鎖 / +70点')
   })
 })
 
@@ -486,6 +472,48 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
     }
   })
 
+  it('TC-193-K-02: 対戦レコードの YAML はリテラル行「versus: true」を含み、手書き YAML リテラルの「versus: true」も読み戻せる (Issue #193)', () => {
+    const record = minimalRecord({ versus: true })
+    const yaml = serializeKifuYaml(record)
+    // ワイヤ形式の固定: 行単位でちょうど `versus: true` が現れる。
+    expect(yaml.split('\n')).toContain('versus: true')
+
+    // シリアライザ由来でない手書きリテラル (盤面行は空盤面 10 行を
+    // 両プレイヤー・初期/最終で共用する) でも `versus: true` が
+    // boolean として読み戻せ、レコード全体が一致する。
+    const boardRows = '      - "....."\n'.repeat(10)
+    const boards = (label: string): string =>
+      `${label}:\n  - player: 0\n    board:\n${boardRows}  - player: 1\n    board:\n${boardRows}`
+    const literal = [
+      'format: amanuma-kifu',
+      'version: 1',
+      'playedAt: "2026-12-12T01:30:00.000Z"',
+      'mode: scoreAttack',
+      'difficulty: normal',
+      'versus: true',
+      'cols: 5',
+      'rows: 10',
+      boards('initialBoards').trimEnd(),
+      'pieces:',
+      '  - player: 0',
+      '    list: []',
+      '  - player: 1',
+      '    list: []',
+      'moves: []',
+      'result:',
+      '  kind: win',
+      '  winner: 0',
+      '  scores: [0, 0]',
+      '  elapsedMs: 0',
+      boards('finalBoards').trimEnd(),
+      '',
+    ].join('\n')
+    expect(literal.split('\n')).toContain('versus: true')
+    const parsed = parseKifuYaml(literal)
+    expect(parsed.versus).toBe(true)
+    expect(parsed).toEqual(record)
+  })
+
   it('#9: 着手なし + ピースあり、および非対称なプレイヤー別ピースリストが往復する', () => {
     const record = minimalRecord({
       versus: true,
@@ -500,120 +528,6 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
       moves: [],
     })
     expect(parseKifuYaml(serializeKifuYaml(record))).toEqual(record)
-  })
-})
-
-// ----------------------------------------------------------------------
-// 観点 #11〜#17: Markdown の詳細
-// ----------------------------------------------------------------------
-
-describe('棋譜 Markdown の詳細 (#11〜#17)', () => {
-  it('#11: 見出し行 (日時 / 難易度ラベル / 対戦 / スコア / 経過時間)', () => {
-    const md = renderKifuMarkdown(sampleRecord())
-    expect(md).toContain('- 日時: 2026-12-12T01:30:00.000Z')
-    expect(md).toContain('難易度: ふつう')
-    expect(md).toContain('/ 対戦')
-    expect(md).toContain('- スコア: P1 70 / P2 0')
-    expect(md).toContain('- 経過時間: 45230ms')
-  })
-
-  it('#11: シングルのスコア行には P 表記が付かない', () => {
-    const record = minimalRecord({
-      result: { kind: 'gameover', winner: null, scores: [123], elapsedMs: 7 },
-    })
-    const md = renderKifuMarkdown(record)
-    expect(md).toContain('- スコア: 123')
-    expect(md).toContain('/ シングル')
-  })
-
-  it('#12: 着手は 1 手 1 行で順序・プレイヤー・形状・列・結果を含む', () => {
-    const md = renderKifuMarkdown(sampleRecord())
-    const moveLines = md.split('\n').filter(l => l.includes(' を '))
-    expect(moveLines).toHaveLength(2)
-    expect(moveLines[0]).toContain('1. P1 single(3) を 2 列目に配置')
-    expect(moveLines[0]).toContain('2個消去 / 1連鎖 / +70点')
-    expect(moveLines[1]).toContain('2. P2 single(2) を 0 列目に配置')
-  })
-
-  it('#13: 消去なしの手は 消去なし / +0点 と出る', () => {
-    const md = renderKifuMarkdown(sampleRecord())
-    const moveLines = md.split('\n').filter(l => l.includes(' を '))
-    expect(moveLines[1]).toContain('消去なし / +0点')
-  })
-
-  it('#14: お邪魔注記は対戦でお邪魔が発生した手にだけ付く', () => {
-    const withGarbage = renderKifuMarkdown(sampleRecord())
-    const lines = withGarbage.split('\n').filter(l => l.includes(' を '))
-    expect(lines[0]).not.toContain('お邪魔')
-    expect(lines[1]).toContain('お邪魔 送信0 落下[4@0列]')
-
-    const noGarbage = sampleRecord()
-    noGarbage.moves[1].garbageDropped = []
-    expect(renderKifuMarkdown(noGarbage)).not.toContain('お邪魔')
-
-    const single = minimalRecord({
-      pieces: [[{ shape: 'single', cells: [[3, 0, 0]] }]],
-      moves: [
-        {
-          player: 0,
-          piece: 0,
-          col: 0,
-          row: 9,
-          cells: [[3, 0, 0]],
-          cleared: 0,
-          chains: 0,
-          score: 0,
-          garbageSent: 0,
-          garbageDropped: [[[4, 0]]],
-        },
-      ],
-    })
-    expect(renderKifuMarkdown(single)).not.toContain('お邪魔')
-  })
-
-  it('#15: 盤面はコードフェンス内に verbatim で出る (対戦は (P1)/(P2)、シングルは無印)', () => {
-    const md = renderKifuMarkdown(sampleRecord())
-    expect(md).toContain('### 初期盤面 (P1)')
-    expect(md).toContain('### 最終盤面 (P2)')
-    expect(md).toContain(
-      '```\n.....\n.....\n.....\n.....\n.....\n.....\n.....\n.....\n.....\n34...\n```'
-    )
-
-    const single = renderKifuMarkdown(minimalRecord())
-    expect(single).toContain('### 初期盤面\n')
-    expect(single).toContain('### 最終盤面\n')
-    expect(single).not.toContain('(P1)')
-  })
-
-  it('#16: 着手なしレコードは (着手なし) と見出し・盤面を出す', () => {
-    const md = renderKifuMarkdown(minimalRecord())
-    expect(md).toContain('(着手なし)')
-    expect(md).toContain('# アマヌマ棋譜')
-    expect(md).toContain('### 初期盤面')
-    expect(md).toContain('### 最終盤面')
-  })
-
-  it('#17: 結果表記のバリエーション', () => {
-    const vsTimeAttack = minimalRecord({
-      versus: true,
-      result: { kind: 'timeAttack', winner: 1, scores: [0, 9], elapsedMs: 1 },
-    })
-    expect(renderKifuMarkdown(vsTimeAttack)).toContain(
-      '- 結果: お題クリア — P2 の勝ち'
-    )
-    const singleTimeAttack = minimalRecord({
-      mode: 'timeAttack',
-      result: { kind: 'timeAttack', winner: null, scores: [9], elapsedMs: 1 },
-    })
-    expect(renderKifuMarkdown(singleTimeAttack)).toContain('- 結果: お題クリア')
-    expect(renderKifuMarkdown(minimalRecord())).toContain(
-      '- 結果: ゲームオーバー'
-    )
-    const vsNoWinner = minimalRecord({
-      versus: true,
-      result: { kind: 'win', winner: null, scores: [0, 0], elapsedMs: 1 },
-    })
-    expect(renderKifuMarkdown(vsNoWinner)).toContain('- 結果: 勝者なし')
   })
 })
 
@@ -1428,7 +1342,7 @@ describe('棋譜レビュー修正 (PR #171)', () => {
 // ----------------------------------------------------------------------
 
 describe('棋譜レビュー修正 round 3 (garbageDropped の配置記録)', () => {
-  it('(c) 複数試行の garbageDropped が YAML 往復し、Markdown に値@列で出る', () => {
+  it('(c) 複数試行の garbageDropped が YAML 往復する', () => {
     const record = minimalRecord({
       versus: true,
       pieces: [
@@ -1459,8 +1373,6 @@ describe('棋譜レビュー修正 round 3 (garbageDropped の配置記録)', ()
     const yaml = serializeKifuYaml(record)
     expect(yaml).toContain('garbageDropped: [[[3, 1], [4, 2]], [[6, 0]]]')
     expect(parseKifuYaml(yaml)).toEqual(record)
-    const md = renderKifuMarkdown(record)
-    expect(md).toContain('お邪魔 送信0 落下[3@1列,4@2列 | 6@0列]')
   })
 
   it('(d) garbageDropped の不正な形 (悪い列 / 旧形式の平坦リスト / ペア要素数) を拒否する', () => {

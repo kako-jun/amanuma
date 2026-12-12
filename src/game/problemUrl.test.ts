@@ -242,6 +242,29 @@ describe('problemUrl (Issue #169)', () => {
     expect(versusGarbage.garbage).toBe(true)
   })
 
+  it('TC-193-P-02: 対戦セッションの生成クエリはワイヤリテラル「players=versus」を含む (Issue #193)', () => {
+    const session = sessionFromProblem({
+      version: 1,
+      id: 'link-versus',
+      cols: 5,
+      rows: 10,
+      seed: 'b',
+      goal: { type: 'clearTargets' },
+      mode: 'timeAttack',
+      versus: true,
+      difficulty: 'normal',
+      garbage: true,
+    })
+    const query = buildProblemQuery(session)
+    // パースとの往復ではなく、生成側の文字列そのものを固定する
+    // (キー名・値の改名は外部互換を壊すため)。
+    expect(query).toContain('players=versus')
+    expect(query.slice(1).split('&')).toContain('players=versus')
+    expect(buildProblemUrl('https://example.com/play', session)).toContain(
+      'players=versus'
+    )
+  })
+
   it('P169-URL-09: isShareableProblemSession — 共有リンクで表現できるのは純シード問題だけ (レビュー SHOULD-5)', () => {
     const pureSeed: ProblemDefinition = {
       version: 1,

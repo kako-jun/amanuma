@@ -83,10 +83,10 @@ export function beakerPlateWidthPx(boardWidthPx: number): number {
   )
 }
 
-/** 接地影の楕円の高さ [px] (Issue #79)。 */
-export const CONTACT_SHADOW_HEIGHT_PX = 32
-/** 接地影の幅 = プレート幅 × この比率 (Issue #79)。 */
-export const CONTACT_SHADOW_WIDTH_RATIO = 1.08
+/** 接地影の楕円の高さ [px] (Issue #79、Issue #205 で 32 → 40 に拡大)。 */
+export const CONTACT_SHADOW_HEIGHT_PX = 40
+/** 接地影の幅 = プレート幅 × この比率 (Issue #79、Issue #205 で 1.08 → 1.12 に拡大)。 */
+export const CONTACT_SHADOW_WIDTH_RATIO = 1.12
 
 /**
  * 接地影の矩形 (Issue #79、PlayerBoard ローカル座標、純粋関数)。
@@ -206,12 +206,12 @@ export const BACK_BUTTON_ROW_HEIGHT_PX = 46
 /**
  * 戻るボタンのタップ判定の幅 [px] (Issue #134)。
  *
- * ラベル「戻る」の実測幅には依存しない固定値にする (Text.width の実測は
+ * ラベル「もどる」の実測幅には依存しない固定値にする (Text.width の実測は
  * canvas 計測に依存し、環境によっては例外になるため)。判定矩形は
  * ラベルローカル座標で x = 0 起点 (BackButton.ts の hitArea 参照) なので、
- * 左側の余白は無く、ラベル実幅 (全角 2 字 × 20px = 40px、共有
+ * 左側の余白は無く、ラベル実幅 (全角 3 字 × 20px = 60px、共有
  * スタイルは letterSpacing 0 (Issue #198)、BackButton.ts の
- * LABEL_WIDTH_PX の導出参照) との差分約 70px の余白は実質すべて
+ * LABEL_WIDTH_PX の導出参照) との差分約 50px の余白は実質すべて
  * 右側に付く。それでも
  * なお対戦の P1 表示 (自盤面右寄せ) や盤面には届かない幅に収める。
  */
@@ -553,16 +553,14 @@ export function singleLayout(
  */
 export const TITLE_LOGO_ASPECT = 168 / 2976
 
+/** タイトルロゴの左上マージン [px] (Issue #112 / #186)。 */
+export const TITLE_LOGO_MARGIN_PX = 20
 /**
- * タイトル画面の端マージン [px] (Issue #112、Issue #186 で統一)。
- * ロゴの左マージンとメニュー (メイン段) の右マージンはこの単一の
- * 定数を共有し、左右対称になるよう構成する (片方だけがずれることはない)。
+ * タイトルメニュー (メイン段) の右マージン [px]。
+ * Issue #193: ユーザーの明示指定により、メニューはロゴ (左 20px) より
+ * 画面端に近い 8px とする。意図的に非対称であり、共有定数へ戻さないこと。
  */
-export const TITLE_EDGE_MARGIN_PX = 20
-/** タイトルロゴの左上マージン [px]。{@link TITLE_EDGE_MARGIN_PX} と同値 (Issue #186)。 */
-export const TITLE_LOGO_MARGIN_PX = TITLE_EDGE_MARGIN_PX
-/** タイトルメニュー (メイン段) の右マージン [px]。ロゴの左マージンと対称になるよう {@link TITLE_EDGE_MARGIN_PX} と同値 (Issue #186)。 */
-export const TITLE_MENU_RIGHT_MARGIN_PX = TITLE_EDGE_MARGIN_PX
+export const TITLE_MENU_RIGHT_MARGIN_PX = 8
 /** タイトルメニュー (メイン段) の下マージン [px] (Issue #112)。 */
 export const TITLE_MENU_BOTTOM_MARGIN_PX = 28
 
@@ -579,10 +577,10 @@ export const TITLE_MENU_BOTTOM_MARGIN_PX = 28
  *   (左上隅から {@link TITLE_LOGO_MARGIN_PX} のマージン)。
  *   中央のヒーロービーカーとテキストロゴ組は廃止した (Issue #113)。
  * - メイン段メニューは画像行を右下に積み、右端で揃える
- *   (右マージン {@link TITLE_MENU_RIGHT_MARGIN_PX} — ロゴの左マージンと
- *   同じ {@link TITLE_EDGE_MARGIN_PX} を共有し左右対称、Issue #186、最終行の下端は
+ *   (右マージン {@link TITLE_MENU_RIGHT_MARGIN_PX} = 8px — ロゴの左
+ *   マージン 20px より端に近い非対称配置、Issue #193、最終行の下端は
  *   下マージン {@link TITLE_MENU_BOTTOM_MARGIN_PX})。常設行は
- *   シングル / 対戦 / 設定の 3 行で、「つづきから」は先頭行の
+ *   シングル / バトル / 設定の 3 行で、「つづきから」は先頭行の
  *   1 行上に同じピッチで現れる (常設行は動かない、Issue #133)。
  * - 選択段 (モード / 難易度 / はじめる / もどる) は従来通りの
  *   素テキスト行で、配置も従来値 (setupStartY / setupLineHeight)

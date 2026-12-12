@@ -7,6 +7,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="theme-color" content="#0f0f1a" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <!-- DESIGN.md 指定のフォント (Inter)。
          PIXI.Text 側で fontFamily に "Inter, system-ui, sans-serif" を指定しているため、
          ここで Google Fonts から読み込んでおく。 -->
@@ -20,11 +22,18 @@
   </head>
   <body>
     <div id="root"></div>
-    <!-- 訪問カウンタとビルド日(どちらも左下、Issue #112 で右下のタイトルメニューと重ならない配置に変更)。canvas に重ねるため pointer-events:none (src/index.css) -->
+    <!-- 訪問カウンタは左下 (左端は共有端マージン 20px)、ビルド日は右端から 20px に右寄せ (Issue #202)。Issue #112 では両方とも左下に寄せていた。canvas に重ねるため pointer-events:none (src/index.css) -->
     <footer class="footer-meta" hidden>
       <span id="visit-counter" hidden></span>
       <span id="build-version"></span>
     </footer>
     <script type="module" src="/src/main.ts"></script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function(e) {
+          console.error('Service Worker registration failed:', e)
+        })
+      }
+    </script>
   </body>
 </html>

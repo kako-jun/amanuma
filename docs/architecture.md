@@ -15,9 +15,9 @@
 > Issue #31 で `BeakerFrame` を追加し、盤面をビーカー型ガラス容器のシルエットで囲み、斜光ライティング (上面ハイライト・下面影・水面の光の筋) を導入した。
 > Issue #56 で `src/persistence/` (GameState シリアライズ/復元 codec + localStorage/URL アダプタ) を追加し、URL クエリ `?state=` とセーブデータからの任意局面復元・タブ非表示時の自動セーブを導入した。復元・自動セーブの対象は再開可能な status (`playing` / `paused`) のみで、終端状態 (`cleared` / `gameover`) は純粋述語 `isResumableStatus` / `pickResumableState` で弾く (復元すると操作不能に固まるため)。URL `?state=` 由来の候補を採用した後は `history.replaceState` で param を除去し、以降は localStorage を正本にする (採用時の扱いは Issue #133 でも維持。下記参照)。
 > Issue #133 で起動時の自動復元を廃止した: 起動・リロードは復元候補の有無にかかわらず必ずタイトル画面に着地し、候補は自動開始せずタイトル画面の「つづきから」候補として保持するだけにした。起動プランの決定は純粋関数 `planBootRestore` (`src/persistence/bootPlan.ts`) が担い、再開は「つづきから」の明示的な選択時に既存の `startSingle(state)` 経路でのみ行う。詳細は下記「起動プランと『つづきから』(Issue #133)」参照。
-> Issue #109 でスコア表示を右上の plain text (Inter) から生成アートワークのニキシー管表示 (`src/scenes/NixieScoreDisplay.ts`) へ置き換え、対戦にも表示した。表示の純粋ロジックは `src/game/scoreDisplay.ts`、読み込みは `src/assets/nixie.ts` (プレート / エフェクトと同じ装飾レイヤー契約)。詳細は下記「スコア表示 (Issue #109)」参照。
+> Issue #109 でスコア表示を右上の plain text (Inter) から生成アートワークのニキシー管表示 (`src/scenes/NixieScoreDisplay.ts`) へ置き換え、バトルにも表示した。表示の純粋ロジックは `src/game/scoreDisplay.ts`、読み込みは `src/assets/nixie.ts` (プレート / エフェクトと同じ装飾レイヤー契約)。詳細は下記「スコア表示 (Issue #109)」参照。
 > Issue #148 でゲームモードを 3 種から 2 種 (タイムアタック / スコアアタック) に整理した: タイムアタックはお題のゲームそのものになり、旧「お題」モードと「777 成立でラン終了」は廃止した。詳細は下記「ゲームモード (Issue #108 / #148)」参照。
-> Issue #168 で棋譜 (対戦 1 回分の記録・共有・再生) を追加した: 純粋モジュール群 `src/kifu/` (形式 v1、YAML 正典) が記録・直列化・再シミュレーションを担い、記録は `PlayerBoard` の観測コールバック経由でゲーム挙動に影響せずに行う。お邪魔配置は純粋関数 `dropGarbageValues` (`src/game/garbage.ts`) へ抽出して実プレイと再生で共有し、再生画面は `ReplayScene` を `SceneManager` のシーンとして追加した。詳細は下記「棋譜 (Issue #168)」と形式仕様 `docs/kifu.md` 参照。
+> Issue #168 で棋譜 (バトル 1 回分の記録・共有・再生) を追加した: 純粋モジュール群 `src/kifu/` (形式 v1、YAML 正典) が記録・直列化・再シミュレーションを担い、記録は `PlayerBoard` の観測コールバック経由でゲーム挙動に影響せずに行う。お邪魔配置は純粋関数 `dropGarbageValues` (`src/game/garbage.ts`) へ抽出して実プレイと再生で共有し、再生画面は `ReplayScene` を `SceneManager` のシーンとして追加した。詳細は下記「棋譜 (Issue #168)」と形式仕様 `docs/kifu.md` 参照。
 > Issue #169 でシード付き決定的開始と問題 (詰め問題) を追加した: シード PRNG (`src/game/seededRng.ts`)、問題形式・目標評価・棋譜互換レコード (`src/types/Problem.ts` / `src/game/problem.ts`)、共有リンク (`src/game/problemUrl.ts`)、問題パネル (`src/lib/problemPanel.ts`)。詳細は下記「問題とシード付き開始 (Issue #169)」参照。
 > Issue #176 でニキシー管表示器に手数メーターを追加した: 手数は `PlayerBoard.movesUsed` を単一の真実とし、`GameState.moves` (任意項目) として codec を往復する。詳細は下記「スコア表示 (Issue #109)」参照。
 > Issue #175 で問題ソルバー (`src/game/problemSolver.ts`) による解あり検証を追加した: 幅優先探索で実際に解いて模範解答を構成し、検証済み問題には問題形式の任意フィールド `verification` と問題パネルの「解あり検証済み」マーカーが付く。詳細は下記「解あり検証ソルバー (Issue #175)」参照。
@@ -50,13 +50,13 @@ src/
 │   ├── PlayerBoard.ts      # 1 プレイヤー分の物理・連鎖・スポーン + レイアウト統括 (演出は BoardEffects に委譲, Issue #21/#57)
 │   ├── GameScene.ts        # シングル用シーン (PlayerBoard を 1 個保持する薄いラッパ)
 │   ├── NixieScoreDisplay.ts # ニキシー管スコア表示コンポーネント (合計点 / 差分 / 経過時間 / 手数、テクスチャ欠け時は Inter plain text へフォールバック, Issue #109 / #176)
-│   ├── VersusScene.ts      # 対戦用シーン (PlayerBoard を 2 個 + お邪魔送信 MVP, Issue #21)
+│   ├── VersusScene.ts      # バトル用シーン (PlayerBoard を 2 個 + お邪魔送信 MVP, Issue #21)
 │   ├── TitleScene.ts       # タイトル画面 (素のテキストメニュー 4 項目 + 条件付き「つづきから」行, Issue #21 / #85 / #133)
 │   ├── ResultScene.ts      # リザルト表示 (cleared/gameover/win/lose 表示 + 棋譜行, Issue #21 / #168。Issue #150 以降は独立画面ではなくゲーム画面上のオーバーレイとして表示)
 │   ├── ReplayScene.ts      # 棋譜の再生画面 (読み取り専用、スナップショット列のステップ表示, Issue #168)
 │   ├── resultOverlay.ts    # リザルトオーバーレイの純粋判定 (土台シーン / 盤面可視 / レイアウト基準シーン、暗転 alpha, Issue #150)
 │   ├── OptionsScene.ts     # 設定画面 (サウンド ON/OFF + 言語切替、タイトルから開く, Issue #85 / #183)
-│   ├── BackButton.ts       # 左上の「戻る」(素テキスト、ゲーム画面のみ表示, Issue #134)
+│   ├── BackButton.ts       # 左上の「もどる」(素テキスト、ゲーム画面のみ表示, Issue #134)
 │   ├── BoardRenderer.ts    # PIXI.Graphics でボード・ブロック描画 + 斜光ライティング + shake API
 │   ├── NextPanel.ts        # Next 表示パネル (盤面右外に次の 2 つをラベルなしで縦 2 段表示, Issue #68 / #73)
 │   └── effects/
@@ -85,11 +85,11 @@ src/
 │   ├── problemUrl.ts       # 問題リンク (共有 URL) の純粋ロジック (生成・パース) (Issue #169)
 │   ├── problemSolver.ts    # 問題ソルバー: 幅優先探索で解ありを構成的に検証し模範解答を返す (Issue #175)
 │   ├── gravityVisualTransfer.ts # 重力で沈む積みセルの描画補間引き継ぎマッチング (純粋関数、GRAVITY_VISUAL_TRANSFER_MAX_DROP_ROWS) (Issue #164)
-│   ├── sharedSequence.ts   # 対戦用の共有乱数列: シード付き PRNG + 消費者別カーソル (Issue #147)
+│   ├── sharedSequence.ts   # バトル用の共有乱数列: シード付き PRNG + 消費者別カーソル (Issue #147)
 │   └── spawn.ts            # スポーン処理の一本化 + Next キュー進行 + 着水判定 enteredWater (Issue #68)
 ├── input/                  # Issue #20
 │   ├── KeyboardManager.ts  # キーマップ → KeyboardCommand へ変換、handler に通知
-│   ├── TouchManager.ts     # PointerEvent → TouchCommand (コンテナ中心左右・列ストリップ上下の 4 方向タップ・上下スワイプ・2 本指回転、対戦はテリトリー分割) 分類
+│   ├── TouchManager.ts     # PointerEvent → TouchCommand (コンテナ中心左右・列ストリップ上下の 4 方向タップ・上下スワイプ・2 本指回転、バトルはテリトリー分割) 分類
 │   └── constants.ts        # DROP_BOOST_VELOCITY / FAST_FALL_VELOCITY 等の入力解釈用定数
 ├── audio/                  # Issue #22
 │   ├── SoundManager.ts     # WebAudio + HTMLAudioElement で SFX/BGM、ミュート永続化
@@ -103,10 +103,9 @@ src/
 │   ├── types.ts            # KifuRecord 等の形式 v1 型 (format: amanuma-kifu, version: 1)
 │   ├── boardCodec.ts       # 盤面 ⇄ 文字列行のエンコード/デコード + 局面再構築
 │   ├── yaml.ts             # YAML 最小サブセットの手実装エミッタ/パーサ (不正入力は KifuParseError)
-│   ├── markdown.ts         # 人間可読版 Markdown の生成 (renderKifuMarkdown)
 │   ├── recorder.ts         # KifuRecorder: 観測イベントを集めて KifuRecord を組み立てる
 │   ├── replay.ts           # simulateKifu (実プレイと同じ純粋関数列で再計算) / verifyKifu (記録との照合)
-│   └── download.ts         # downloadTextFile / kifuFilename (amanuma-kifu-YYYYMMDD-HHmm.<ext>)
+│   └── download.ts         # downloadTextFile / kifuFilename (amanuma-kifu-YYYYMMDD-HHmm.yaml)
 └── lib/
     └── problemPanel.ts     # 問題パネル (canvas 外の DOM オーバーレイ: 問題取り込み / シード開始 / シード・リンクのコピー, Issue #169)
 index.html                  # <div id="root"></div> に canvas をマウント (+ Inter Web フォント読込)
@@ -212,20 +211,20 @@ Issue #56 では起動時に復元候補があれば即座にシングルプレ�
 
 ### ゲームモード (Issue #108 / #148)
 
-モード / シングル・対戦 / 難易度を直交する 3 軸として追加した (#125 の選択 UI 配線を本 Issue に統合)。Issue #148 でモードを 3 種から 2 種に整理した (設計判断は本節末尾の「Issue #148 の設計判断」参照)。
+モード / シングル・バトル / 難易度を直交する 3 軸として追加した (#125 の選択 UI 配線を本 Issue に統合)。Issue #148 でモードを 3 種から 2 種に整理した (設計判断は本節末尾の「Issue #148 の設計判断」参照)。
 
 - **ラン設定の保持場所**: `GameState` の任意フィールド `mode` (`'timeAttack' | 'scoreAttack'`、Issue #148 で `'puzzle'` を廃止) / `difficulty` (`'easy' | 'normal' | 'hard'`) / `elapsedMs` (number)。いずれもプリミティブのみで、GameState の直列化可能性を保つ。定義データ (`PuzzleDefinition`) には可変のラン設定を入れない。未指定の旧 state は純粋関数 `gameModeOf` / `gameDifficultyOf` (`src/game/mode.ts`) が既定値 (`timeAttack` / `easy`、Issue #148 で既定モードを変更) に正規化する。codec (`gameStateCodec`) は 3 フィールドを任意項目として検証し、不正値なら全体を棄却する (#108 自体は形式バージョンを上げず任意フィールドとして追加した — 現行の v3 形式 (Issue #110) にもそのまま相乗りし、v2 セーブのラン設定も移行読み込みで保持される。追加項目のみの非破壊変更という点は、はみ出し系フィールドと同じ。ただし明示的な null の扱いは異なり、はみ出し系フィールド (`overflowCells` / 旧 `overflowBlock`) は null を「無し」として受け入れるのに対し、ラン設定 3 フィールドは null を不正値として全体を棄却する)。Issue #148 の codec 移行 (旧 `'puzzle'` の読み替え) は下記「Issue #148 の設計判断」参照。
 - **純粋ロジックは `src/game/mode.ts`**: タイムアタックのクリア判定 `isTimeAttackCleared(state)` (盤面セル + はみ出しセルの 7 の個数 `countSevens` が 0 ならクリア。スコアアタックでは常に false)、経過時間 `advanceElapsedMs` / `formatElapsedMs`、開始盤面選択 `chooseStartingPuzzle(puzzles, difficulty, versus, rng)` (難易度 × 用途の一致プール → 難易度のみ一致 → 全件のフォールバック付き、RNG 注入可能)。いずれも PixiJS / DOM / Math.random / Date.now 非依存で境界値テストを持つ。
 - **クリア判定の配線 (Issue #148)**: `PlayerBoard` は連鎖解決後とお邪魔 settle 後の 2 か所で `isTimeAttackCleared` を判定し、クリアなら水面判定・次スポーンより前に `status = 'cleared'` を確定して `onTimeAttackComplete` を発火する (クリアは水面ルールより優先)。Issue #83 以前に存在したクリア判定と同じ方式・優先順位を、タイムアタックに限定して復活させたものである。あわせて空振り防止のゲートがある: `PlayerBoard` はトリガーとなったピースが固定される前の時点の `countSevens` を保持し、1 個以上あった場合にだけ終了時の 0 を「最後の 7 が消えた」クリアとして扱う (7 が最初から無い盤面では即クリアにならない。固定後に取ると固定したピース自身の 7 がゲートを武装させてしまう)。Issue #108 の 777 終了配線 (`ChainRunner.runChain` の `shouldStopAfterStep` フックと `is777Clear`) は撤去した。
 - **経過時間**: `PlayerBoard.update` が `status === 'playing'` の間だけ `advanceElapsedMs` で `state.elapsedMs` を進める (ポーズ・終端では止まる)。シングルの右上表示は両モードとも表示器の `full` モード (スコア + 差分 + 経過時間) で、`state.elapsedMs` は経過時間行の駆動に使う (Issue #148 で `time` モードへの切替を廃止。詳細は下記「スコア表示 (Issue #109)」参照。ミリ秒精度の `TIME: M:SS.mmm` 表示は ResultScene のリザルト表示のみ)。
-- **対戦**: `VersusScene` は各盤面の `onTimeAttackComplete` を先着確定 (`settled`、Issue #60 の不変条件と同じ逐次発火の前提) で勝敗に変換し、専用コールバック `onP1TimeAttackWin` / `onP2TimeAttackWin` (未指定なら通常の勝ちコールバック) を発火する。スコアアタック対戦は新経路を使わず、従来通り相手の gameover のみで決まる。
-- **タイトル選択段**: `TitleScene` は 2 段構成になった。メイン段 (シングル / 対戦 / 設定 / 終了) でシングル / 対戦を選ぶと選択段 (モード循環行 / 難易度循環行 / はじめる / もどる) へ進む。モード循環行は Issue #148 で タイムアタック → スコアアタック の 2 択循環になり、既定は タイムアタック / やさしい。両段とも素テキスト 4 行で、行配置は従来の `titleLayout` の寸法をそのまま使う (レイアウト寸法は不変)。開始は `onStartGame(kind, selection)` で `main.ts` へ通知される。Issue #133 以降は、再開可能なセーブがあるときだけメイン段の先頭 (「シングル」の 1 行上) に「つづきから」行が同じ素テキスト行として加わる (選択段では出ない。詳細は上記「起動プランと『つづきから』(Issue #133)」参照)。
+- **バトル**: `VersusScene` は各盤面の `onTimeAttackComplete` を先着確定 (`settled`、Issue #60 の不変条件と同じ逐次発火の前提) で勝敗に変換し、専用コールバック `onP1TimeAttackWin` / `onP2TimeAttackWin` (未指定なら通常の勝ちコールバック) を発火する。スコアアタックバトルは新経路を使わず、従来通り相手の gameover のみで決まる。
+- **タイトル選択段**: `TitleScene` は 2 段構成になった。メイン段 (シングル / バトル / 設定 / 終了) でシングル / バトルを選ぶと選択段 (モード循環行 / 難易度循環行 / はじめる / もどる) へ進む。モード循環行は Issue #148 で タイムアタック → スコアアタック の 2 択循環になり、既定は タイムアタック / やさしい。両段とも素テキスト 4 行で、行配置は従来の `titleLayout` の寸法をそのまま使う (レイアウト寸法は不変)。開始は `onStartGame(kind, selection)` で `main.ts` へ通知される。Issue #133 以降は、再開可能なセーブがあるときだけメイン段の先頭 (「シングル」の 1 行上) に「つづきから」行が同じ素テキスト行として加わる (選択段では出ない。詳細は上記「起動プランと『つづきから』(Issue #133)」参照)。
 - **開始とリスタート**: `main.ts` は `runSelection` (モード + 難易度) と `runPuzzle` (開始時に `chooseStartingPuzzle` で選んだお題) を保持し、`buildGameStateFromPuzzle(puzzle, { mode, difficulty })` で state を構築する。リスタート (R / リザルトの「もう一度」) は同じお題・同じ設定で再構築するため、選択したモード/難易度が維持される。「つづきから」で再開する場合 (Issue #133、旧来の復元起動) は state 自身のラン設定を引き継ぐ。
 - **リザルト**: `ResultScene` に kind `'timeAttack'` (見出しは Issue #148 で「777達成!」から「クリア!」へ変更) と `elapsedMs` オプションを追加した。`elapsedMs` がある場合はスコア行の位置に `TIME:` を優先表示する。モード別の表示分岐は rules.md「リザルト表示」参照。提示方法は Issue #150 で変更した (決着時に別画面へ遷移せず、最終盤面の上にオーバーレイ表示する。下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照)。
 
 #### Issue #148 の設計判断
 
-- **2 モードへの整理**: Issue #108 の 3 モード (お題 / タイムアタック / スコアアタック) のうち「お題」と「タイムアタック」は実質同じゲームだった (お題 = 目標の 7 が積まれた盤面で時間を競う遊び) ため、オーナー判断 (2026-12-12) で統合した。残る 2 モードは **タイムアタック = お題のゲームそのもの** (シングルはクリアタイムが結果、対戦は先着クリアが勝ち) と **スコアアタック = エンドレス** (ターゲットなし、水面ルールのトップアウトまでスコアを競う) で、難易度は両モードに直交する軸として残る。タイトルの既定は タイムアタック / やさしい。
+- **2 モードへの整理**: Issue #108 の 3 モード (お題 / タイムアタック / スコアアタック) のうち「お題」と「タイムアタック」は実質同じゲームだった (お題 = 目標の 7 が積まれた盤面で時間を競う遊び) ため、オーナー判断 (2026-12-12) で統合した。残る 2 モードは **タイムアタック = お題のゲームそのもの** (シングルはクリアタイムが結果、バトルは先着クリアが勝ち) と **スコアアタック = エンドレス** (ターゲットなし、水面ルールのトップアウトまでスコアを競う) で、難易度は両モードに直交する軸として残る。タイトルの既定は タイムアタック / やさしい。
 - **777 終了の廃止**: Issue #108 の「777 を初めて成立させた時点でラン終了」は廃止した。7 が 3 つ以上連続する特別消去そのものは通常のゲーム内メカニクスとして残り、ランを終わらせるのは盤面の 7 の全消し (クリア) のみである。
 - **クリア勝ち経路の復活とゲート**: Issue #83 で撤去した「ターゲット 7 全消しで `cleared`」の判定方式・優先順位 (連鎖解決後 → お邪魔 settle 後、水面ルールより優先) をタイムアタック限定で復活させた。ただし無条件の復活ではなく、トリガーとなったピースが固定される前の時点で 7 が残っていた場合に限る空振り防止ゲートを付けた (お題として成立していない局面で、7 が最初から無いことをもって即クリアにしないため)。
 - **codec の decode 移行**: セーブ形式のバージョンは v3 のまま上げない。旧 `'puzzle'` セーブは検証では受理し、復元時に `'timeAttack'` へ読み替える (追加・読み替えのみの非破壊変更)。#133 の「つづきから」候補も同じ codec を通るため、旧 puzzle セーブはタイムアタックとして再開される。それ以外の不正なモード値は従来通り全体を棄却する。
@@ -237,16 +236,16 @@ Issue #56 では起動時に復元候補があれば即座にシングルプレ�
 
 - **シード PRNG (`src/game/seededRng.ts`)**: 文字列シードを FNV-1a で 32bit 整数へハッシュし、mulberry32 で `[0, 1)` の列を生成する (`hashSeed` / `createSeededRng`)。プラットフォーム非依存の整数演算 (`Math.imul` と符号なしシフト) のみで実装するため、同じシードからは再起動・別マシンでも常に同じ列が得られる。お邪魔値 1 つを引く `generateGarbageValue(rng)` もここに置き、従来の `Math.floor(rng()*6)+1` と同じ式・同じ分布を保つ。本モジュールはシード付き開始・問題開始の経路でのみ使い、シードなしの通常ゲームは従来通り `Math.random` で不変。
 - **目的別ストリーム (`src/game/problem.ts`)**: シードは接尾辞を変えてハッシュし直すことで目的別の独立ストリームに分ける: `${seed}:board` (盤面を明示しないシード問題の初期盤面生成)、`${seed}:dealt` (配布列: ピースの形と各セル値、Next キューを含む)、`${seed}:garbage` (お邪魔値 1..6)。ストリームが独立しているため、あるストリームの消費が別のストリームを乱さない (お邪魔の発生タイミングで配布列がずれることはない)。シード盤面生成 `generateSeededBoard` は既存お題の形に倣い、各列に 2〜4 個の 1 / 2 主体ブロックを積み、その中の 1〜3 個を 7 に置き換える。
-- **配布列 (`createPieceSource`)**: 明示 `dealt` を先頭から順に配り、尽きたら `${seed}:dealt` の生成列、シードも無ければ `Math.random` の生成列で補充する。同じ問題から 2 つのソースを作れば同一列が得られるため、対戦では両プレイヤーに独立した同一ビルド (同じ初期盤面・同じ配布列) を渡す (Issue #147 の一般化)。`buildGameStateFromProblem` が問題定義から開始 `GameState` (初期キューは配布列の先頭 2 ピース) と、スポーン補充を担う `pieceSource` とお邪魔専用 `garbageRng` をまとめて返す。`GameState` にはシードをプリミティブフィールド `seed` として持たせる (プレイ中のシード表示・コピー用)。
+- **配布列 (`createPieceSource`)**: 明示 `dealt` を先頭から順に配り、尽きたら `${seed}:dealt` の生成列、シードも無ければ `Math.random` の生成列で補充する。同じ問題から 2 つのソースを作れば同一列が得られるため、バトルでは両プレイヤーに独立した同一ビルド (同じ初期盤面・同じ配布列) を渡す (Issue #147 の一般化)。`buildGameStateFromProblem` が問題定義から開始 `GameState` (初期キューは配布列の先頭 2 ピース) と、スポーン補充を担う `pieceSource` とお邪魔専用 `garbageRng` をまとめて返す。`GameState` にはシードをプリミティブフィールド `seed` として持たせる (プレイ中のシード表示・コピー用)。
 - **問題形式と検証 (`src/types/Problem.ts` / `problem.ts`)**: `ProblemDefinition` は不変の定義データ (規律2: 定義データと実行時状態の分離) で、初期盤面 (文字列行配列 or シード生成) + 配布列 (seed or 明示 dealt) + `goal` + セッション設定 (`mode` / `versus` / `difficulty` / `garbage`) を持つ。`validateProblem` / `parseProblem` / `serializeProblem` が JSON との往復を担い (parse → serialize → parse で同一)、不正入力は throw せず `{ ok: false, error }` の結果型 `ProblemResult` で返す (盤面もシードも無い問題、範囲外の値、不正な goal 等はすべて却下)。`parseProblem` は棋譜形式 (`kind: 'amanuma-problem-kifu'`) で渡された場合にヘッダの問題定義を取り出す。
 - **目標評価 (`evaluateProblemGoal` / `hasSevenRunClear`)**: 目標は `make777` / `clearTargets` / `scoreWithinMoves` の 3 種 (型は `ProblemGoal`)。評価は純粋関数 `evaluateProblemGoal` が担い、`PlayerBoard.finishProblemIfDecided` が連鎖シーケンスの確定時点 (自分の連鎖後 / お邪魔 settle 後) に、水面ルール・次スポーンより前に呼ぶ。成功なら `status = 'cleared'`、失敗 (`scoreWithinMoves` の手数超過のみ) なら `'gameover'` で終了し、`onProblemEnd` で結果 (成功可否・使用手数・スコア) を通知する。777 系特別消去の検知 `hasSevenRunClear` は消去直前の盤面 + 消去位置集合に対して、値 7 のセルが縦または横に 3 個以上連続して消去対象に含まれるかを見る (消去後では値が失われるため、`runChain` の `onClear` で判定する)。`clearTargets` には空振り防止ゲートがある: シーケンス開始時点で盤面にあった 7 の個数が 1 個以上の場合にだけ、残り 0 を成功とする (最初から 7 が無い盤面は成功にならない。タイムアタックのクリアゲートと同じ考え方)。**問題目標が未設定 (`setProblemGoal(null)`) の間は評価自体を行わない**ため、通常モードの終了条件には一切影響しない (Issue #148 の 777 終了廃止を維持。make777 の成功終了は問題挑戦時のみ)。
 - **手数と棋譜互換レコード**: `PlayerBoard` はロックが成立したピースを手として記録する (`recordLockedMove`: 手数 `movesUsed` と、ロック時のセル集合 + アンカー位置の手リスト `lockedMoves`。通常着地・ハードドロップの両経路で同じ形)。問題は「手が空の棋譜」として設計し、挑戦記録は `ProblemKifu` (`{version, kind: 'amanuma-problem-kifu', problem, moves, outcome?}`、`makeProblemKifu` / `serializeProblemKifu`) で組み立てる。現時点では `main.ts` の `recordProblemKifu` がコンソールへ記録するのみで、ダウンロード / 再生 UI は Issue #168 の範囲 (未着地)。
 - **既存お題の変換 (`problemFromPuzzle`)**: Issue #53 の `PuzzleDefinition` を問題形式へ変換する機構のみを用意した (盤面はそのまま、`nextBlocks` は 1 セルピースの明示配布列に、目標は既定で `clearTargets`)。お題データ自体の移行は行っていない。
-- **開始経路の配線 (`main.ts`)**: 問題開始は専用のシーン遷移を足さず、既存の開始経路に寄せる (Issue #146 の静的ガードが開始元・遷移の集合を固定しているため)。`startProblem(session)` が共通入口で、シングルはビルド済み state を `pendingProblemSingle` 経由で `startSingle` に消費させ、対戦は 2 つの独立ビルドを `pendingProblemVersus` 経由で渡す。リスタートは同じ問題を `buildGameStateFromProblem` で再構築する。通常開始 (`beginRun`) は `clearProblemSession()` で問題セッション・目標・決定的ソースをすべて解除するため、通常プレイへ問題の状態が漏れることはない。
-- **リンク開始 (`src/game/problemUrl.ts`)**: 純粋関数 `parseProblemFromSearch(search)` がクエリを解釈する。問題パラメータが無ければ null (通常起動、Issue #133 の経路へ)、あれば `{ ok: true, session }` か `{ ok: false, error }` を返す。`main.ts` の bootstrap は通常の起動プランより後に本モジュールで URL を解釈し、正常な問題リンクなら `stripProblemQueryParams()` でパラメータ (problem / seed / goal / goalScore / goalMoves / mode / players / difficulty / garbage) を URL から除去してから `startProblem` でタイトルを経由せず直接開始する。不正なリンクは開始せずタイトルに留まる。リンクが作る問題は `id: link-<seed>`、`cols: 5` / `rows: 10` 固定で、盤面明示の問題は URL に載らない (問題テキスト取り込みが補完経路)。生成側 `buildProblemQuery` / `buildProblemUrl` は全パラメータを明示的に書き出し、`sessionFromProblem` が問題定義からリンク用セッション (既定: mode = scoreAttack、difficulty = easy、対戦問題の garbage = OFF) を組み立てる。パース側の既定値は problemUrl.ts の冒頭表が正本。
+- **開始経路の配線 (`main.ts`)**: 問題開始は専用のシーン遷移を足さず、既存の開始経路に寄せる (Issue #146 の静的ガードが開始元・遷移の集合を固定しているため)。`startProblem(session)` が共通入口で、シングルはビルド済み state を `pendingProblemSingle` 経由で `startSingle` に消費させ、バトルは 2 つの独立ビルドを `pendingProblemVersus` 経由で渡す。リスタートは同じ問題を `buildGameStateFromProblem` で再構築する。通常開始 (`beginRun`) は `clearProblemSession()` で問題セッション・目標・決定的ソースをすべて解除するため、通常プレイへ問題の状態が漏れることはない。
+- **リンク開始 (`src/game/problemUrl.ts`)**: 純粋関数 `parseProblemFromSearch(search)` がクエリを解釈する。問題パラメータが無ければ null (通常起動、Issue #133 の経路へ)、あれば `{ ok: true, session }` か `{ ok: false, error }` を返す。`main.ts` の bootstrap は通常の起動プランより後に本モジュールで URL を解釈し、正常な問題リンクなら `stripProblemQueryParams()` でパラメータ (problem / seed / goal / goalScore / goalMoves / mode / players / difficulty / garbage) を URL から除去してから `startProblem` でタイトルを経由せず直接開始する。不正なリンクは開始せずタイトルに留まる。リンクが作る問題は `id: link-<seed>`、`cols: 5` / `rows: 10` 固定で、盤面明示の問題は URL に載らない (問題テキスト取り込みが補完経路)。生成側 `buildProblemQuery` / `buildProblemUrl` は全パラメータを明示的に書き出し、`sessionFromProblem` が問題定義からリンク用セッション (既定: mode = scoreAttack、difficulty = easy、バトル問題の garbage = OFF) を組み立てる。パース側の既定値は problemUrl.ts の冒頭表が正本。
 - **問題パネル (`src/lib/problemPanel.ts`)**: canvas 外の DOM オーバーレイで、表示切替とコールバックだけを持つ最小 UI (ゲーム本体には依存しない。DOM が無い環境では全て no-op)。タイトル表示中は取り込み入口 (問題テキストの貼り付け開始 / シード入力での開始。シード開始の問題は目標 `make777` で組み立てる)、シード付き / 問題プレイ中は現在のシード表示と「シードをコピー」「リンクをコピー」、それ以外 (通常プレイ) では非表示。表示モードの切替は `main.ts` の `setActiveScene` が担う。共有リンクは `currentProblemSession` から `buildProblemUrl` で都度生成するが、リンクで完全に表現できる純シード問題 (盤面・明示配布列なし) のセッションに限る (`isShareableProblemSession` が判定し、それ以外ではパネルのリンクコピーも表示されない)。
-- **対戦の扱い**: 対戦問題では両盤面に同じ問題目標を設定し、先に目標を達成した側・失敗した側の結果を `VersusScene` の `onProblemEnd` 経由で受けて `lastProblemOutcome` に保持し、勝敗リザルトの詳細行に使う。お邪魔は `VersusScene.setGarbageEnabled` で切り替え、`transferGarbage` は OFF の間、相手の保留へ送る前に破棄する (消費自体は行う)。問題のお邪魔可否は純粋関数 `isGarbageEnabled` (シングルでは不問、対戦問題では `garbage ?? false`) が決める。通常開始では `clearProblemSession` が `setGarbageEnabled(true)` に戻すため、通常対戦は従来通り ON で不変。
-- **リザルト**: 問題の結果は手数が第一の指標で、`main.ts` が詳細テキスト `${movesUsed} 手 / SCORE: ${score}` を `ResultScene` の `detailText` として渡す (シングルは `onProblemEnd`、対戦は勝敗コールバックが `lastProblemOutcome` から組み立てる)。
+- **バトルの扱い**: バトル問題では両盤面に同じ問題目標を設定し、先に目標を達成した側・失敗した側の結果を `VersusScene` の `onProblemEnd` 経由で受けて `lastProblemOutcome` に保持し、勝敗リザルトの詳細行に使う。お邪魔は `VersusScene.setGarbageEnabled` で切り替え、`transferGarbage` は OFF の間、相手の保留へ送る前に破棄する (消費自体は行う)。問題のお邪魔可否は純粋関数 `isGarbageEnabled` (シングルでは不問、バトル問題では `garbage ?? false`) が決める。通常開始では `clearProblemSession` が `setGarbageEnabled(true)` に戻すため、通常バトルは従来通り ON で不変。
+- **リザルト**: 問題の結果は手数が第一の指標で、`main.ts` が詳細テキスト `${movesUsed} 手 / SCORE: ${score}` を `ResultScene` の `detailText` として渡す (シングルは `onProblemEnd`、バトルは勝敗コールバックが `lastProblemOutcome` から組み立てる)。
 - **既知の制限**: `GameState.seed` は gameStateCodec の往復対象に含めない (codec の形式を変えないための意図的な選択)。そのため復元したランはシード表示なしで再開する。問題棋譜のエクスポート / 再生 UI は Issue #168 の範囲。
 
 #### 解あり検証ソルバー (Issue #175)
@@ -254,7 +253,7 @@ Issue #56 では起動時に復元候補があれば即座にシングルプレ�
 問題が手数制限内に解けることを、実際に解いて構成的に示す仕組み。プレイヤー向けの意味は rules.md「解あり検証」参照。
 
 - **結果は 2 状態だけ (用語規律)**: `solveProblem` / `verifyProblem` (`src/game/problemSolver.ts`) は `'verified'` (模範解答の手列つき) か `'unverified'` を返す。「解なし」という結果は型にも形式にも存在しない — 探索の打ち切り (予算切れ) と本当の解なしは区別できないため、検証側は決して解なしを主張しない。
-- **シミュレーションの一本化**: 1 手の適用は棋譜リプレイ (`simulateKifu`、Issue #168) と実プレイが共有する純粋関数の列そのもの (着地計算 `findLandingRow` → ロック `lockFallingBlock` → ロック直後 settle `settleAfterLock` → 連鎖 `runChain`、待機時間はすべて 0) を使う。ソルバーは自分のコピー上でのみシミュレーションし、ライブの `GameState` を一切触らない。お邪魔はシングル問題の検証では発生しないため扱わない (対戦問題も P1 側の単独解決として検証する)。
+- **シミュレーションの一本化**: 1 手の適用は棋譜リプレイ (`simulateKifu`、Issue #168) と実プレイが共有する純粋関数の列そのもの (着地計算 `findLandingRow` → ロック `lockFallingBlock` → ロック直後 settle `settleAfterLock` → 連鎖 `runChain`、待機時間はすべて 0) を使う。ソルバーは自分のコピー上でのみシミュレーションし、ライブの `GameState` を一切触らない。お邪魔はシングル問題の検証では発生しないため扱わない (バトル問題も P1 側の単独解決として検証する)。
 - **探索 (幅優先)**: 幅優先探索で最短の解を先に返す。1 手 = 配布列の次の 1 ピースを 1 回置くこと。配置候補は「スポーン姿勢から右回転 0〜3 回の姿勢 (重複は除く) × アンカー列」の落下配置のみで、着地行は `findLandingRow` が決める。**落下中の横移動で張り出しの下へ滑り込ませる配置は探索範囲に含めない** — その種の解しか持たない問題は unverified になるだけで、誤った検証済みには決してならない。ロックできない配置 (固定が全体 no-op) は候補から除外し、連鎖解決後にはみ出しセルが残る分岐は水面ルールで打ち切る (ただし目標達成の判定は実プレイと同じく水面ルールより先に行う)。
 - **枝刈り**: 盤面の正規直列化 (`encodeBoardRows`、棋譜側の codec を再利用) と深さをキーに訪問済み局面をメモ化する。同じ深さで同じ盤面に同等以上のスコアで到達済みなら再展開しない (同じ深さでは次に来るピースも残り手数も同一なので、その到達が他方を支配する)。深さが違えば次に来るピースが異なり未来が変わるため、深さをまたいだ支配は成立しない — キーには必ず深さを含める。
 - **予算 (名前付き定数、`problemSolver.ts`)**: `SOLVER_MAX_NODES = 20_000` (展開した配置シミュレーション数の上限)、`SOLVER_MAX_MS = 3_000` ms (経過時間の上限。計測は `SOLVER_TIME_CHECK_INTERVAL_NODES = 32` 展開ごとに行い、計測自体のオーバーヘッドを抑える。ただし 1 回の配置シミュレーションは原子的で中断できないため、時間予算はシミュレーションの間にのみ効き、単発のシミュレーション分だけ超過しうる)、`SOLVER_DEFAULT_MAX_MOVES = 10` (手数上限を持たない目標 `make777` / `clearTargets` の既定手数上限)。`scoreWithinMoves` では目標自身の `maxMoves` が常に優先される。実効手数上限は `min(手数上限, ノード上限)` で頭打ちになる (深さは展開数を超えられないため結論は変わらず、巨大な `maxMoves` でも配布列を事前に実体化しない。ピースは深さごとに遅延生成する)。いずれの予算を超えても結果は unverified。テスト・著者ツール向けに `SolverOptions` で上書きできるが、既定値が製品側の契約である。
@@ -271,7 +270,7 @@ Issue #56 では起動時に復元候補があれば即座にシングルプレ�
 - `random()` — RNG 経由でランダム選択 (RNG はコンストラクタ引数で差し替え可、テスタビリティ確保)
 - `reset()` — index を 0 に戻す
 
-対戦モード (#21) では片方のインスタンスから `current()` を取り、両プレイヤーに同じ お題を渡すことで完全同一の初期盤面からスタートできる。
+バトルモード (#21) では片方のインスタンスから `current()` を取り、両プレイヤーに同じ お題を渡すことで完全同一の初期盤面からスタートできる。
 
 ## 画面サイズ
 
@@ -409,9 +408,9 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 配置計算は `src/scenes/layout.ts` の純粋関数に集約し、シーン側は結果を適用するだけにする。
 
-- **ビーカー下寄せ**: ゲーム画面 (シングル / 対戦共通) の縦配置は下端アンカー。余白は盤面矩形ではなくプレート写真の見た目の底面から測る定数 `BEAKER_BOTTOM_MARGIN_PX = 16` で定義する。プレート写真は盤面矩形より下に約 50.2px はみ出す (`beakerPlateBottomOverflowPx`: 盤面高さ × (1 - BEAKER_INNER.bottom) / (BEAKER_INNER.bottom - BEAKER_INNER.top)) ため、横長 800×650 では盤面上端は y≈103.8 (変更前は中央寄せで y=85、プレート底面〜画面下端は約 34.8px → 16px)。水面・ブロック・エフェクト・Next パネルは盤面にアンカーされ一体で追従する。対戦は `VersusScene` が同じアンカーを使い、P1/P2 ラベルは盤面上端の 28px 上に追従する。
-- **縦持ち 1 人用レイアウト**: ウィンドウが縦長でシングルプレイ中のときだけ、ビューが縦フレーム 420×740 (`PORTRAIT_VIEW_W` × `PORTRAIT_VIEW_H`) になり、`singleLayout('portrait', ...)` が盤面 + Next パネル (コンテンツ幅 292px) を中央寄せ + 下端アンカーで配置する (盤面左上 = (64, 約 193.8)、Next パネルはその右 12px)。レターボックス縮小ではないため盤面は等倍でプレイできる。対戦は縦長ウィンドウでも従来の横長ビュー (800×650) のまま表示する (対戦の縦レイアウトは対象外)。タイトルは #75 時点では横長ビューのままだったが、#85 で portrait 対象になった (設定画面も同様。詳細は直後の #85 節)。リザルトも #75 / #85 時点では対象外だったが、#97 で portrait 対象になった (詳細は直後の #85 / #97 節)。切り替えは `main.ts` の `refreshLayout()` がリサイズ / シーン遷移のたびにビュー寸法・`SceneManager.setViewport()`・背景プレート・シングル盤面位置に加え、タイトル / 設定 / リザルトシーンの再配置 (`applyLayout`) も再計算するだけで、GameState には触らない (左上の戻るボタンはビュー左上固定のため再配置不要で、可視切り替えだけを `setActiveScene` が行う)。
-- **縦持ちタイトル / 設定 / リザルトレイアウト (Issue #85 / #97 / #99)**: #85 の追加スコープでタイトル画面と設定画面が portrait 対象になり、#97 でリザルト画面も portrait 対象になった。#99 ではタイトル / 設定をリザルトと同じ全面表示＋オーバーレイ単一機構へ寄せ、モード別固定フレームから「実際のビュー寸法を受け取ってアンカー配置を返す」方式へ移行した (下記)。portrait レイアウトを持つシーンは title / single / options / result の 4 つで、versus のみ縦長ウィンドウでも横長ビュー (レターボックス) のまま (対戦の縦レイアウトは対象外)。シーン別モード表は次の通り (`layoutModeForScene` が純粋関数として決定する)。この表の寸法はタイトル / 設定では `applyLayout` へ渡すビュー寸法そのものでもある。
+- **ビーカー下寄せ**: ゲーム画面 (シングル / バトル共通) の縦配置は下端アンカー。余白は盤面矩形ではなくプレート写真の見た目の底面から測る定数 `BEAKER_BOTTOM_MARGIN_PX = 16` で定義する。プレート写真は盤面矩形より下に約 50.2px はみ出す (`beakerPlateBottomOverflowPx`: 盤面高さ × (1 - BEAKER_INNER.bottom) / (BEAKER_INNER.bottom - BEAKER_INNER.top)) ため、横長 800×650 では盤面上端は y≈103.8 (変更前は中央寄せで y=85、プレート底面〜画面下端は約 34.8px → 16px)。水面・ブロック・エフェクト・Next パネルは盤面にアンカーされ一体で追従する。バトルは `VersusScene` が同じアンカーを使い、P1/P2 ラベルは盤面上端の 28px 上に追従する。
+- **縦持ち 1 人用レイアウト**: ウィンドウが縦長でシングルプレイ中のときだけ、ビューが縦フレーム 420×740 (`PORTRAIT_VIEW_W` × `PORTRAIT_VIEW_H`) になり、`singleLayout('portrait', ...)` が盤面 + Next パネル (コンテンツ幅 292px) を中央寄せ + 下端アンカーで配置する (盤面左上 = (64, 約 193.8)、Next パネルはその右 12px)。レターボックス縮小ではないため盤面は等倍でプレイできる。バトルは縦長ウィンドウでも従来の横長ビュー (800×650) のまま表示する (バトルの縦レイアウトは対象外)。タイトルは #75 時点では横長ビューのままだったが、#85 で portrait 対象になった (設定画面も同様。詳細は直後の #85 節)。リザルトも #75 / #85 時点では対象外だったが、#97 で portrait 対象になった (詳細は直後の #85 / #97 節)。切り替えは `main.ts` の `refreshLayout()` がリサイズ / シーン遷移のたびにビュー寸法・`SceneManager.setViewport()`・背景プレート・シングル盤面位置に加え、タイトル / 設定 / リザルトシーンの再配置 (`applyLayout`) も再計算するだけで、GameState には触らない (左上の戻るボタンはビュー左上固定のため再配置不要で、可視切り替えだけを `setActiveScene` が行う)。
+- **縦持ちタイトル / 設定 / リザルトレイアウト (Issue #85 / #97 / #99)**: #85 の追加スコープでタイトル画面と設定画面が portrait 対象になり、#97 でリザルト画面も portrait 対象になった。#99 ではタイトル / 設定をリザルトと同じ全面表示＋オーバーレイ単一機構へ寄せ、モード別固定フレームから「実際のビュー寸法を受け取ってアンカー配置を返す」方式へ移行した (下記)。portrait レイアウトを持つシーンは title / single / options / result の 4 つで、versus のみ縦長ウィンドウでも横長ビュー (レターボックス) のまま (バトルの縦レイアウトは対象外)。シーン別モード表は次の通り (`layoutModeForScene` が純粋関数として決定する)。この表の寸法はタイトル / 設定では `applyLayout` へ渡すビュー寸法そのものでもある。
 
   | シーン | 横長ウィンドウ | 縦長ウィンドウ |
   |---|---|---|
@@ -421,7 +420,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
   | result | landscape (800×650) | portrait (420×740) |
   | options | landscape (800×650) | portrait (420×740) |
 
-  タイトル / 設定の配置は `layout.ts` の純粋関数 (`titleLayout(viewW, viewH)` / `optionsLayout(viewW, viewH)`、シーン中心原点の座標を返す) が決める (Issue #99)。両関数は受け取ったビュー寸法のアスペクトから構図 (縦長 = portrait) を導出し、各配置をビュー寸法へのアンカー式で返す: タイトルはロゴ組が上端アンカー (jpLabel は上端から portrait 52 / landscape 73px、logo はその 60px 下、水面ラインはさらに 46px 下)、ヒーローが中心アンカー (中心オフセット・表示高さは構図ごとの定数)、メニュー先頭がヒーロー下端アンカー (portrait 50 / landscape 10px 下)。設定は見出し・サウンド行・言語行・もどる行が上端アンカーの連鎖 (見出しは上端から portrait 154 / landscape 215px、サウンド行は見出しの portrait 184 / landscape 110px 下、言語行はサウンド行の portrait 80 / landscape 64px 下、もどる行は言語行の同じ間隔下、Issue #183)。標準寸法 (800×650 / 420×740) では見出しとサウンド行が #85 で定めた固定値と数値的に一致し、言語行 (landscape 64 / portrait 48) ともどる行 (両構図とも 128) は #183 で言語行を追加したことに伴う新しい値である。リザルトの配置は従来通り `resultLayout(mode)` が決める。`TitleScene.applyLayout(viewW, viewH)` / `OptionsScene.applyLayout(viewW, viewH)` / `ResultScene.applyLayout(mode)` が表示オブジェクトへ反映するだけにする。`refreshLayout()` はアクティブシーンのモードでビュー寸法を決めるのに加え、タイトル / 設定には各シーン自身のゲーティング (`layoutModeForScene`) で求めたモードのビュー寸法 (`viewSizeForMode`) を、リザルトにはモードを毎回適用する (シーンごとに独立、状態は持たず配置だけ再計算)。Issue #150 以降、リザルト表示中のビュー寸法とリザルトへ適用するモードは土台シーン基準 (`layoutSceneKeyForResult`) で決める。全面写真はタイトル / 設定が自ビューの寸法で cover 計算し直すため、縦フレームでもフレーム全体を覆う (cover スケール計算は純粋関数 `coverScaleForView` に共通化)。リザルトは全面写真をシーン自身では持たず、シングルプレイと同じくステージの backdrop (環境プレート + 月明かり) を背景に使う。backdrop は `refreshLayout()` がビュー寸法へ cover し直すため、縦フレームでもフレーム全体を覆う。リザルトの portrait 構図は横長構図の縮小・中央寄せではなく、420×740 フレーム全体に見出し (y=-260)・スコア (y=-180)・ボタン (先頭 y=110) を縦に広げて配置する。シングル / 対戦とも同じ `ResultScene` を使う。Issue #150 以降、リザルト表示中のレイアウトモードは `'result'` 基準ではなく土台のゲーム画面基準で決める (`layoutSceneKeyForResult`、下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照): 土台がシングルなら従来通り portrait 対象で上記の構図になり、土台が対戦なら縦長ウィンドウでも横長ビューの構図で両盤面の上に重なる (対戦盤面は横長ビューでしか収まらないため)。入力猶予期間 (`RESULT_INPUT_GRACE_MS`、Issue #83) や Enter / クリック / タップの再試行経路は再配置では変更しない。
+  タイトル / 設定の配置は `layout.ts` の純粋関数 (`titleLayout(viewW, viewH)` / `optionsLayout(viewW, viewH)`、シーン中心原点の座標を返す) が決める (Issue #99)。両関数は受け取ったビュー寸法のアスペクトから構図 (縦長 = portrait) を導出し、各配置をビュー寸法へのアンカー式で返す: タイトルはロゴ組が上端アンカー (jpLabel は上端から portrait 52 / landscape 73px、logo はその 60px 下、水面ラインはさらに 46px 下)、ヒーローが中心アンカー (中心オフセット・表示高さは構図ごとの定数)、メニュー先頭がヒーロー下端アンカー (portrait 50 / landscape 10px 下)。設定は見出し・サウンド行・言語行・もどる行が上端アンカーの連鎖 (見出しは上端から portrait 154 / landscape 215px、サウンド行は見出しの portrait 184 / landscape 110px 下、言語行はサウンド行の portrait 80 / landscape 64px 下、もどる行は言語行の同じ間隔下、Issue #183)。標準寸法 (800×650 / 420×740) では見出しとサウンド行が #85 で定めた固定値と数値的に一致し、言語行 (landscape 64 / portrait 48) ともどる行 (両構図とも 128) は #183 で言語行を追加したことに伴う新しい値である。リザルトの配置は従来通り `resultLayout(mode)` が決める。`TitleScene.applyLayout(viewW, viewH)` / `OptionsScene.applyLayout(viewW, viewH)` / `ResultScene.applyLayout(mode)` が表示オブジェクトへ反映するだけにする。`refreshLayout()` はアクティブシーンのモードでビュー寸法を決めるのに加え、タイトル / 設定には各シーン自身のゲーティング (`layoutModeForScene`) で求めたモードのビュー寸法 (`viewSizeForMode`) を、リザルトにはモードを毎回適用する (シーンごとに独立、状態は持たず配置だけ再計算)。Issue #150 以降、リザルト表示中のビュー寸法とリザルトへ適用するモードは土台シーン基準 (`layoutSceneKeyForResult`) で決める。全面写真はタイトル / 設定が自ビューの寸法で cover 計算し直すため、縦フレームでもフレーム全体を覆う (cover スケール計算は純粋関数 `coverScaleForView` に共通化)。リザルトは全面写真をシーン自身では持たず、シングルプレイと同じくステージの backdrop (環境プレート + 月明かり) を背景に使う。backdrop は `refreshLayout()` がビュー寸法へ cover し直すため、縦フレームでもフレーム全体を覆う。リザルトの portrait 構図は横長構図の縮小・中央寄せではなく、420×740 フレーム全体に見出し (y=-260)・スコア (y=-180)・ボタン (先頭 y=110) を縦に広げて配置する。シングル / バトルとも同じ `ResultScene` を使う。Issue #150 以降、リザルト表示中のレイアウトモードは `'result'` 基準ではなく土台のゲーム画面基準で決める (`layoutSceneKeyForResult`、下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照): 土台がシングルなら従来通り portrait 対象で上記の構図になり、土台がバトルなら縦長ウィンドウでも横長ビューの構図で両盤面の上に重なる (バトル盤面は横長ビューでしか収まらないため)。入力猶予期間 (`RESULT_INPUT_GRACE_MS`、Issue #83) や Enter / クリック / タップの再試行経路は再配置では変更しない。
 
 ### スコア表示 (Issue #109)
 
@@ -429,9 +428,9 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 - **3 つの表示**: 合計スコア (大きい管、6 桁 0 埋め。桁を超えたら切り捨てず管を増やす)、差分 (最新の消去・連鎖の加点を `+N` で小さい管に出す)、経過時間 (小さい管、`MM:SS`、1 時間以上は `H:MM:SS`)。整形・差分の表示窓・ユニット寸法はすべて `src/game/scoreDisplay.ts` の純粋関数で、時刻は引数注入のためテストで全挙動を固定できる。
 - **差分の表示窓**: 加点から 3 秒間 (`DELTA_VISIBLE_MS`) 表示し、窓の内側で次の加点が来たら合算して窓をその時点から張り直す (連鎖の各段が個別に点滅せず、連鎖全体の加点として読める)。入り際 120ms でフェードイン、末尾 600ms でフェードアウトする。加点の値は `scoreGainForClear` (上記「消去・連鎖ロジック」参照) で実加点と一本化している。
-- **経過時間の時計**: 開始点は `GameScene.initWithState` / `VersusScene.initWithStates` で、リスタート (再初期化) で 0 に戻る。スコアアタックでは復元した局面でも表示器の内部時計は 0 から始まる (時刻はシーン層のランタイム状態として持ち、表示に使う経過時間は `GameState` には依存しない)。例外はタイムアタック (Issue #108、Issue #148 でも維持): `GameState.elapsedMs` が正典であり、表示器は `setElapsedMs` でその値に同期されるため、復元したランは保存時点の経過時間から表示される (対戦の共有表示は両盤面の `elapsedMs` の最大値に同期する)。進むのはプレイ中 (`status === 'playing'`、対戦は勝敗が未確定 (`!settled`) でどちらか一方が playing) のフレーム時間だけであり、ポーズ中は止まる。差分のフェード判定用の内部時計は常時進む。
+- **経過時間の時計**: 開始点は `GameScene.initWithState` / `VersusScene.initWithStates` で、リスタート (再初期化) で 0 に戻る。スコアアタックでは復元した局面でも表示器の内部時計は 0 から始まる (時刻はシーン層のランタイム状態として持ち、表示に使う経過時間は `GameState` には依存しない)。例外はタイムアタック (Issue #108、Issue #148 でも維持): `GameState.elapsedMs` が正典であり、表示器は `setElapsedMs` でその値に同期されるため、復元したランは保存時点の経過時間から表示される (バトルの共有表示は両盤面の `elapsedMs` の最大値に同期する)。進むのはプレイ中 (`status === 'playing'`、バトルは勝敗が未確定 (`!settled`) でどちらか一方が playing) のフレーム時間だけであり、ポーズ中は止まる。差分のフェード判定用の内部時計は常時進む。
 - **表示レイアウトとゲームモードの分離 (Issue #148)**: シングルの表示器はゲームモードによらず常に `full` (スコア + 差分 + 経過時間) である。Issue #108 ではタイムアタック時に `time` モード (経過時間のみ) へ切り替えていたが、タイムアタックがスコアも付くお題ゲームそのものになったため廃止した (表示器の生成時から `full` 固定で、載せ替えは無い)。上記の時刻駆動 (タイムアタックは `state.elapsedMs` 同期、内部時計は進めない) は表示レイアウトとは独立に維持する。
-- **配置**: シングルは盤面上端より上の帯に吊るし、帯に収まるフィットスケール (`layout.ts` の `scoreDisplayFitScale`、`min(1, 帯 / 自然高さ)`: 横長 ≈0.929、縦持ち 1.0) を掛ける。対戦は表示器のモードを分ける: 各プレイヤー用は `score` モード (スコア + 差分のみ) を 0.62 倍 (`VERSUS_NIXIE_SCALE`) で自盤面の真上に右寄せし、台座下端にプレイヤー色のアクセント帯 (P1 `#10b981` / P2 `#f59e0b`) を引く。対戦のコンパクトユニットでもスコアが 7 桁になると行は右端アンカーのまま左へ伸び、台座の左端から ≈14px はみ出す (ユニット幅は変わらない。full ユニットで公認されたのと同じ成長方向)。経過時間は `time` モードの共有ユニット 1 つを 0.8 倍 (`VERSUS_NIXIE_TIME_SCALE`) で上端中央に置く (配置は純粋関数 `versusNixieLayout`)。
+- **配置**: シングルは盤面上端より上の帯に吊るし、帯に収まるフィットスケール (`layout.ts` の `scoreDisplayFitScale`、`min(1, 帯 / 自然高さ)`: 横長 ≈0.929、縦持ち 1.0) を掛ける。バトルは表示器のモードを分ける: 各プレイヤー用は `score` モード (スコア + 差分のみ) を 0.62 倍 (`VERSUS_NIXIE_SCALE`) で自盤面の真上に右寄せし、台座下端にプレイヤー色のアクセント帯 (P1 `#10b981` / P2 `#f59e0b`) を引く。バトルのコンパクトユニットでもスコアが 7 桁になると行は右端アンカーのまま左へ伸び、台座の左端から ≈14px はみ出す (ユニット幅は変わらない。full ユニットで公認されたのと同じ成長方向)。経過時間は `time` モードの共有ユニット 1 つを 0.8 倍 (`VERSUS_NIXIE_TIME_SCALE`) で上端中央に置く (配置は純粋関数 `versusNixieLayout`)。
 - **手数メーター (Issue #176)**: 手数の単一の真実は `PlayerBoard.movesUsed` (Issue #169 の問題ロジックが使っていたカウンタ) で、`recordLockedMove()` が成功したロックのたびに 1 回だけ加算する (ロック no-op は数えない)。値は直列化可能な `GameState.moves?: number` へ書き戻され、codec が v3 形式の任意項目として検証・復元する (形式バージョンは据え置き、無い旧セーブは 0 扱い) ため、復元したランは保存時点の手数から続く。表示の配線はロック観測コールバックが担う: `recordLockedMove()` は `onPieceLocked` より前に済んでいるため、`GameScene` / `VersusScene` がそのコールバック内で表示器の `setMoves(board.getMovesUsed(), limit)` を呼ぶと、手数は数えたロックの瞬間に進む (あわせて毎フレームの追従でも同じ値を渡し、復元・初期化などロック観測を通らない経路でも表示が単一の真実に一致する)。整形は `scoreDisplay.ts` の純粋関数 `formatMovesDigits` (素の手数は 3 桁 0 埋めで切り捨てず伸ばす、`scoreWithinMoves` 問題のときだけ上限付きで `現在/上限`) と、スロット幅へ収める `nixieRowFitScale` が担う。配置は `nixieUnitLayout` の `movesRow` / `movesAvailableWidth` (full はスコア行左端の空き、score は小表示行の右端) で、ユニット寸法は Issue #109 から不変。
 
 ### 空中フェーズ (Issue #71)
@@ -450,7 +449,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 - **位置キー**: 盤面セルのキーは従来通り `row * cols + col` (>= 0)。はみ出しセルのキーは `overflowPositionKey(col, row) = -1 - ((-row - 1) * 1024 + col)` で、(col, row) ごとに一意な負数になる (`isOverflowPositionKey` / `decodeOverflowPositionKey` が対)。`clearCells` はこのキーで盤面セルとはみ出しセルを区別して除去する。
 - **連鎖参加**: `findClearablePositions` ははみ出しセルを自列の縦セグメントでのみ row 0 側と連続として扱う (行順に並べ、盤面との間に空きがあれば別セグメント)。例: 上 2 + 下 5 = 7 で両方消える。横セグメントにははみ出しセルを含めない。`countSevens` もはみ出しセルの 7 を全て数える。
 - **重力**: `applyGravity` / `applyGravityStep` ははみ出しセルを自列の行座標 (負) にある値として詰め直しに参加させる。連鎖で自列の下が消えれば行順のまま盤面内へ沈み込み、列が満杯のままなら残る。`runChain` 内では `applyGravityStep` (Issue #107) が同じ詰め直しを 1 セルずつ進めるため、はみ出しの沈み込みも 1 ステップに 1 セルずつ進み、最終盤面は一括適用と一致する。
-- **gameover 判定**: 終端 status の確定は従来通り `PlayerBoard.startChainSequence` の runChain 継続内でのみ行う (VersusScene の settled 先着不変条件が依存)。順序は 水面ルール (はみ出しセルが 1 つでも残っていれば gameover) → 次スポーン (Issue #83 で cleared 判定を撤去し一本化)。シングル / 対戦共通で、VersusScene の `onGameOver` も新ルールで発火する。
+- **gameover 判定**: 終端 status の確定は従来通り `PlayerBoard.startChainSequence` の runChain 継続内でのみ行う (VersusScene の settled 先着不変条件が依存)。順序は 水面ルール (はみ出しセルが 1 つでも残っていれば gameover) → 次スポーン (Issue #83 で cleared 判定を撤去し一本化)。シングル / バトル共通で、VersusScene の `onGameOver` も新ルールで発火する。
 - **描画**: `BoardRenderer` がはみ出しセルを積みブロックと同じバネ補間で各行 (row × cellSize) に描く。消去時は `notifyCleared` がはみ出しキーから該当セルのゴーストを生成する (泡は盤面外キーを復元できないため BoardEffects 側では出さない)。はみ出し着地では着水スプラッシュ (`onLand`) は出さない (水面より上で水に触れていないため)。
 - **セーブ形式**: `overflowCells` は gameStateCodec が任意項目として検証・復元する (無ければ「はみ出し無し」)。Issue #110 で形式バージョンを 3 に上げ、v2 の単一 `overflowBlock` は読み込み時に row -1 のはみ出しセルへ移行する。
 - **連鎖途中でセーブされたはみ出しの復元セマンティクス (現状仕様)**: 連鎖の途中でセーブされ復元されたはみ出しセルは、それを生んだ連鎖の確定判定 (沈み込み・消去・水面ルールでの gameover 判定) を受けないまま持ち越され、次のブロックの連鎖が終了した時点で水面ルールにより判定される (その連鎖で自列の下が消えて沈み込めば解消し、残っていれば gameover)。また、連鎖ステップ内の `clearCells` 後・重力適用前 (Issue #107 以降は `applyGravityStep` の段階適用の途中を含む) の窓でセーブされた場合は、自列に空きがあってもはみ出しが row -1 に浮いたまま描画される期間が生じ得る (重力は次ブロックの連鎖で消去ステップが実際に回る場合に限って適用される。その連鎖で消去が無ければ重力は適用されず、はみ出しはそのまま残り、連鎖終了後の水面ルール判定を受ける)。いずれの場合もソフトロックにはならない: 次ブロックは通常通りスポーンされ、ゲームは進行する。
@@ -459,9 +458,9 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 - **ピースモデル** (`src/game/piece.ts`): `FallingBlock` はアンカー (`col` / `row` / `velocity` / `value` = アンカーセルの値) に加え、セル集合 `cells: { value, dCol, dRow }[]` (アンカーからの相対オフセット) を持つ。`cells` を持たない `fallingBlock` は 1 セルピースとして解釈する (`fallingCells()` が単一アンカーセルへフォールバックする)。形は `PieceShape` (single / domino / l / j / straight) で、既定の向きのオフセット表 `SHAPE_CELL_OFFSETS` と出現率 `PIECE_SHAPE_WEIGHTS` (single 50% / domino 20% / 3 セル各 10%) は `piece.ts` の定数が唯一の定義場所。`generatePiece(rng)` が形を抽選し、セルごとに `generateBlockValue(rng)` で値を引く。
 - **移動・着地の一般化** (`src/game/board.ts`): `canMoveFallingTo` は全セルを対象列で検証する (行は従来通り floor / ceil の両方)。`findLandingRow` はピースが跨ぐ列ごとに「その列で一番下のセル」が当たる位置を求め、最小の (= 最初に接する) アンカー行を返す。障害物はピースの現在位置より下だけを探す (Issue #149): その列で最も上のピースセルの現在行 (切り上げ) から下向きに走査し、最初に見つかる固定セルか盤面の底が障害物になるため、張り出しの下の空洞へ横から滑り込んだピースは空洞の底に着地できる (旧仕様は列の最上セルを無条件に障害物としていたため、空洞に入ったピースが現在位置より上のスタック最上部へワープして固定されていた)。唯一の例外はピースのセル範囲内に固定セルがある「めり込み」局面 (手作業で構築・復元された局面等、通常プレイでは到達不能) で、その列では最上セルを障害物とする旧来の挙動を防御的に残す。`lockFallingBlock` はセルごとに盤面 / はみ出しへ振り分ける (上記「はみ出しセル」参照)。
-- **回転** (`rotateFallingBlock(state, direction, options?)`、`src/game/piece.ts` の純粋関数): オフセットをアンカー中心に 90° 回転 (CW: `(dCol, dRow) → (-dRow, dCol)`)。全セルが列範囲内・盤面行未満で、確定済みセルと重ならなければ成立。水面より上 (row < 0) は盤面セルとの重なり判定の対象外 (保留お邪魔との干渉は例外、下記 Issue #145 参照)。不成立ならアンカー列キック `[0, -1, +1]` の順に試し、全滅なら state を変えずに失敗を返す。入力はキーボード Z (左) / X (右) とタッチの 2 本指ジェスチャ (ひねり = 累積 ±45°、2 本指ドラッグ = 重心の水平移動 累積 ±50px、Issue #142。いずれも `src/input/TouchManager.ts`、詳細は下記「2 本指回転と対戦の領域分割」参照)。空中フェーズでも回転でき、タイマーはリセットされない。Issue #141 で、可否は回転後の最終配置のみで判定すること (掃引経路は判定しない) を明記し、描画側に 100ms の回転アニメーションを追加した (下記「ロックディレイと回転アニメーション」参照)。
+- **回転** (`rotateFallingBlock(state, direction, options?)`、`src/game/piece.ts` の純粋関数): オフセットをアンカー中心に 90° 回転 (CW: `(dCol, dRow) → (-dRow, dCol)`)。全セルが列範囲内・盤面行未満で、確定済みセルと重ならなければ成立。水面より上 (row < 0) は盤面セルとの重なり判定の対象外 (保留お邪魔との干渉は例外、下記 Issue #145 参照)。不成立ならアンカー列キック `[0, -1, +1]` の順に試し、全滅なら state を変えずに失敗を返す。入力はキーボード Z (左) / X (右) とタッチの 2 本指ジェスチャ (ひねり = 累積 ±45°、2 本指ドラッグ = 重心の水平移動 累積 ±50px、Issue #142。いずれも `src/input/TouchManager.ts`、詳細は下記「2 本指回転とバトルの領域分割」参照)。空中フェーズでも回転でき、タイマーはリセットされない。Issue #141 で、可否は回転後の最終配置のみで判定すること (掃引経路は判定しない) を明記し、描画側に 100ms の回転アニメーションを追加した (下記「ロックディレイと回転アニメーション」参照)。
 - **物理・描画**: 水中物理は従来通りアンカー (`row` / `velocity`) だけを進める。着水判定 (`enteredWater`) はピースの一番下のセルの行で判定する。`BoardRenderer` は落下ピースの全セルをはみ出しセルと同様にガラスブロック + 数字で描き、着地セルの visual はピース全体が rigid に沈み込むようアンカーの補間状態からセルごとの差分を足して引き継ぐ。テキストプールは実際の描画数 (占有盤面セル + はみ出し + 落下ピースのセル + 保留お邪魔) ちょうどまで拡張される。
-- **対戦**: 両プレイヤーとも同じスポーン経路 (`spawnNextBlock`) でピースを引く。本 Issue 時点では P2 は自動落下のみで回転コマンドは発行されなかったが、Issue #142 / #144 で対戦タッチが画面中央のテリトリー分割になったため、P2 テリトリーの 2 本指ジェスチャは P2 盤面へ回転コマンドを送る (キーボードは引き続き P1 のみ)。保留お邪魔は従来通り 1 セルずつ盤面へ落ち、確定したセルは通常セルとして扱われる (保留中は着地・連鎖・水面の各判定に参加しない)。
+- **バトル**: 両プレイヤーとも同じスポーン経路 (`spawnNextBlock`) でピースを引く。本 Issue 時点では P2 は自動落下のみで回転コマンドは発行されなかったが、Issue #142 / #144 でバトルタッチが画面中央のテリトリー分割になったため、P2 テリトリーの 2 本指ジェスチャは P2 盤面へ回転コマンドを送る (キーボードは引き続き P1 のみ)。保留お邪魔は従来通り 1 セルずつ盤面へ落ち、確定したセルは通常セルとして扱われる (保留中は着地・連鎖・水面の各判定に参加しない)。
 
 ### 空中回転の検証拡張 (Issue #145)
 
@@ -483,7 +482,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 - **復元 (`lockDelayOnRestore`)**: `initWithState` は純粋関数 `lockDelayOnRestore(state)` でタイマーを導出し直す。着地済みのピースは残り時間が分からないため全量 (`LOCK_DELAY_MS`) で再開する (即固定しない安全側、空中フェーズ復元の Issue #71 方針と同じ)。浮いている / ピースが無ければ null。この場合タイマーは始動済みの状態で復元されるため `stepLockDelay` の `justGrounded` が立たず、そのままだと着地音・着地演出が永久に発火しない。そこで `lockDelayClickPending` フラグを対で立て、最初の接地 update で着地フィードバックを 1 回だけ発火させる (浮いてタイマーがキャンセルされた場合はフラグも捨てる)。
 - **結果のみで判定する回転**: `rotateFallingBlock` (`src/game/piece.ts`) の可否判定は回転後の最終セル配置 (`canPlaceCells`) に対してだけ行い、回転途中の掃引経路 (中間姿勢) は一切衝突判定しない (監査で確認し、`piece.ts` の JSDoc に明記)。キックは従来通りアンカー列 `[0, -1, +1]`。論理回転は入力の瞬間に即時確定する。
 - **回転アニメーション (描画専用、`rotationAnimation.ts` + `BoardRenderer`)**: 定数 `ROTATION_ANIMATION_MS = 100`。論理回転は即時適用済みのため、描画側は入力イベントを知らずに済むよう、セル集合の変化から回転を検知する純粋関数 `detectRotationQuarterTurns(prevCells, nextCells)` (1/4 回転単位の符号付き回転数を返す。`rotateCells` の 1 回転・2 回転と完全一致するときだけ検知し、それ以外の変化 = スポーン・固定・差し替えでは null。描画間に 2 回転が入った 180° 変化も +2 として検知するため、見かけの角度は -180° から補間が始まり跳ばない) を使う。`BoardRenderer` の `FallingVisual` が前回 draw のセル集合 (`prevCells`) と補間状態 (`rotFromDeg` / `rotStartMs`) を保持し、回転が検知されたら相対角を旧向き (∓90°) から 0° へ `rotationVisualAngleDeg` (easeOutCubic) で補間しながら、各セルの描画オフセットを `rotateOffsetByDeg` でアンカーまわりに回して描く。連続回転 (逆向きを含む) では現在の見かけ相対角を求め、そこへ新しい回転ぶんの角度 (-90° × 回転数) を加えた角度から再始動するため、見かけの角度は決して跳ばない。横移動は論理位置 (col) が即時適用されアンカーのバネ追随がそのまま反映される (補間はセルオフセットだけに掛かるため移動と干渉しない)。1 セルピースはセル集合が変わらないため検知されず、従来通り回転して見えない (コードパスは形状によらず一様)。アニメーションは描画専用で、論理状態・衝突判定へは一切干渉しない。
-- **対戦への影響**: 固定が `LOCK_DELAY_MS` ぶん遅れるだけで、連鎖シーケンス内のターン境界の規則は不変。お邪魔の settle / 送信は従来通り固定後の連鎖シーケンス内でのみ起きるため、ディレイの窓の間は連鎖も送信も settle も起きず、届いたお邪魔は受け側の保留に留まる。各盤面のディレイは独立に進む。
+- **バトルへの影響**: 固定が `LOCK_DELAY_MS` ぶん遅れるだけで、連鎖シーケンス内のターン境界の規則は不変。お邪魔の settle / 送信は従来通り固定後の連鎖シーケンス内でのみ起きるため、ディレイの窓の間は連鎖も送信も settle も起きず、届いたお邪魔は受け側の保留に留まる。各盤面のディレイは独立に進む。
 
 ### 重力 settle の描画連続性 (Issue #164)
 
@@ -495,7 +494,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 ### ガラスの実在感レイヤー (Issue #79)
 
-描画のみの追加で、GameState・物理・ルールには触らない。係数と幾何はすべて純粋関数 + 名前付き定数に切り出し、共有描画経路 (`PlayerBoard` / `BeakerPlate`) でシングル (横長・縦持ち) / 対戦に一貫適用する。
+描画のみの追加で、GameState・物理・ルールには触らない。係数と幾何はすべて純粋関数 + 名前付き定数に切り出し、共有描画経路 (`PlayerBoard` / `BeakerPlate`) でシングル (横長・縦持ち) / バトルに一貫適用する。
 
 - **屈折**: `plates.ts` が読み込み時にゲーム盤面プレートへ Canvas `filter: blur(REFRACTION_BLUR_PX = 6)` を掛けた屈折用テクスチャを向き別に事前生成する (縦長は `game-room.jpg`、横長は `game-room-wide.jpg` から生成し、env 画像 `env-room.jpg` は生成元ではない。取得は `getRefractedGameTexture(orientation)` で、指定した向きのテクスチャが生成できていない場合はもう一方の向きへフォールバックし、両方とも無い場合は null。毎フレーム処理なし、例外・未対応時は null)。`filter` 対応の有無は `typeof ctx.filter !== 'string'` で検出する (プロパティの存在検出であり、プロパティを公開しつつ適用しない実装では鮮明なコピーが通ってしまうが、対象は通常の 2D canvas・出荷ブラウザで、その範囲では正しく機能する)。未対応環境 (Safari 17 以前等) では blur なしの鮮明なコピーを作らず null に落とす (鮮明なコピーをずらして重ねると屈折ではなく二重像になるため)。`BeakerPlate.setBackdropContext({ boardViewX, boardViewY, viewW, viewH })` が設定された場合のみ、`layout.ts` の純粋関数 `refractionSpritePlacement` (ステージ背景と同じ cover 変換 + `REFRACTION_OFFSET_X/Y_PX` = +3/+2) で配置した屈折スプライトと、水域マスク (`waterRegionFactor` から生成、変換は back のフェザーマスクと同一) を返す。`PlayerBoard.setBackdropContext` がパススルーし、スプライトを plate back の直前に差し込む。配線は `main.ts` の `placeSingleBoard()` (リサイズ毎、シングル横長・縦持ち)、`VersusScene.initWithStates` (versusLayout の p1/p2 原点)、`GameScene` 旧互換モードの `initWithState` (singleBoardPosition)。未配線の経路は屈折なしで従来通り動く。
 - **接地影**: `PlayerBoard` の最背面に `BeakerPlate.getShadowSprite()` を置く。テクスチャは `plates.ts` の `getContactShadowTexture` (放射グラデーション、紺紫系 `rgb(10,8,28)`、共有 1 枚)、矩形は `layout.ts` の純粋関数 `contactShadowRect` (プレート底面を中心線、幅 = プレート幅 × `CONTACT_SHADOW_WIDTH_RATIO`、高さ `CONTACT_SHADOW_HEIGHT_PX`)、alpha は `CONTACT_SHADOW_ALPHA`。タイトル画面のヒーロービーカーは `BeakerPlate` を使わないため対象外。
@@ -530,7 +529,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 | 数字キー `8`                  | `hardDrop`    | 同上。数字キー `2` は `select2` と衝突するため割り当てなし、`1` / `2` / `3` はタイトル選択のまま、`5` は無アクション                   |
 | `C` / `c`                     | `selectContinue` | タイトル画面で「つづきから」(Issue #133)。数字キーは 1〜3 が選択用、4 以降は空間マッピングに割当済みのため Continue の頭文字を使う。タイトル以外では無視される |
 | `P` / `p`                     | `togglePause` | `playing` ↔ `paused` を切替 (`cleared` / `gameover` では無視)                                                                           |
-| `R` / `r`                     | `restart`     | `RestartSource.build()` で現在のお題を再構築して `initWithState` (対戦では `VersusRestartSource.build()` で両盤面分を再構築して `initWithStates`、Issue #87) |
+| `R` / `r`                     | `restart`     | `RestartSource.build()` で現在のお題を再構築して `initWithState` (バトルでは `VersusRestartSource.build()` で両盤面分を再構築して `initWithStates`、Issue #87) |
 
 テンキーは `e.key` では数字キーと区別できないため、`e.code` (`Numpad1`..`Numpad9`) を先に判定し、テンキーでなければ通常の `e.key` 判定へフォールスルーする。
 
@@ -538,7 +537,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 ### タッチ (`TouchManager`)
 
-`PointerEvent` を購読し、touchstart / mousedown を統一して扱う。通常コマンドの判定は `pointerup` 時 (開始位置 + 移動量)。スワイプ判定が最優先で、タップは 4 方向へ分類する: 上下は落下ブロックの矩形を基準にし (Issue #84)、左右はコンテナ (ビーカー) の中心を基準にする (Issue #144)。対戦では画面中心を境界とするテリトリーごとに分類し、そのプレイヤーへ振り分ける (詳細は下記)。例外は長押しソフトドロップ (Issue #105) で、pointerdown 後の保持タイマー満了時に `dropStart`、ポインタ終了時に `dropEnd` を発火する (詳細は下記「長押しソフトドロップ」参照)。
+`PointerEvent` を購読し、touchstart / mousedown を統一して扱う。通常コマンドの判定は `pointerup` 時 (開始位置 + 移動量)。スワイプ判定が最優先で、タップは 4 方向へ分類する: 上下は落下ブロックの矩形を基準にし (Issue #84)、左右はコンテナ (ビーカー) の中心を基準にする (Issue #144)。バトルでは画面中心を境界とするテリトリーごとに分類し、そのプレイヤーへ振り分ける (詳細は下記)。例外は長押しソフトドロップ (Issue #105) で、pointerdown 後の保持タイマー満了時に `dropStart`、ポインタ終了時に `dropEnd` を発火する (詳細は下記「長押しソフトドロップ」参照)。
 
 | ジェスチャ                                       | コマンド   |
 | ------------------------------------------------ | ---------- |
@@ -555,33 +554,33 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 - 左右判定は上下位置によらず、そのエリアのコンテナ中心 (`centerPx`) を基準にする (Issue #144)。上下ゾーンは列ストリップ内 (`startPx <= x <= endPx`) のみに存在し、ストリップ外のタップはブロックより上 / 下でも左右移動になる (斜めタップでの上下誤爆防止)。
 - 横スワイプ・スワイプ未満の微動はタップ扱いに倒れ、開始位置で上表の分類を行う。
-- ポインタは pointerId ごとに全て独立に追跡する。同じテリトリーの 2 本目が押されると、その 2 本は単独分類をやめて 2 本指ジェスチャ (ひねり / ドラッグ) の判定へ移り、3 本目以降は同じテリトリー内では分類が抑止される。別のテリトリーのポインタは互いに影響せず、それぞれ独立に分類される (対戦の同時タップは両方とも発火する)。`pointercancel` でそのポインタの追跡を解除する。Issue #105 以降は window の `blur` と `detach()` でも全ポインタの追跡を打ち切り、長押し中なら先に `dropEnd` を発火する (加速が付いたまま残らないようにするため)。
+- ポインタは pointerId ごとに全て独立に追跡する。同じテリトリーの 2 本目が押されると、その 2 本は単独分類をやめて 2 本指ジェスチャ (ひねり / ドラッグ) の判定へ移り、3 本目以降は同じテリトリー内では分類が抑止される。別のテリトリーのポインタは互いに影響せず、それぞれ独立に分類される (バトルの同時タップは両方とも発火する)。`pointercancel` でそのポインタの追跡を解除する。Issue #105 以降は window の `blur` と `detach()` でも全ポインタの追跡を打ち切り、長押し中なら先に `dropEnd` を発火する (加速が付いたまま残らないようにするため)。
 - スワイプ閾値は `TouchManagerOptions.swipeThresholdPx` で差し替え可能 (既定 50px)。長押し開始までの時間は `TouchManagerOptions.dropHoldDelayMs` で差し替え可能 (既定 100ms、Issue #105)。
 
 #### タップ基準 provider (`TapSplitProvider`)
 
 `TouchManager.setTapSplitProvider(provider, territoryCount?)` で、エリアごとの分類基準 (canvas CSS px 座標系の `TapSplitInfo { areas: [{ rect: TapStripRect | null, centerPx: number | null }] }`) を返す provider を差し込める。コマンドはエリア番号付きで通知される (`TouchCommandHandler(cmd, areaIndex)`)。provider は `pointerup` のたびに評価される (Issue #105 以降は長押し判定のタイマー満了時にも評価されうる。pointerdown では呼ばない)。
 
-- 画面半分ルールへのフォールバックは、provider 全体が使えない場合 (provider が全く設定されていない / provider が null を返した / provider が例外を投げた) と、そのポインタのエリアが info に無い・利用不可 (`centerPx: null`・非有限値) の場合に、そのポインタについてだけ行われる (x < canvas 幅 / 2 → `left`、それ以外 → `right`。中央ちょうどは右扱い)。他エリアの基準を借りることはない。落下ブロックが無いエリアは rect: null で返され、左右判定はそのエリアのコンテナ中心でそのまま行う。対戦では片方の盤面サイズが未確定でも、そのエリアだけが利用不可になり健全な側の分類は維持される。provider は任意の拡張であり、その失敗で基本入力である左右移動を失わせないための設計。
-- 配線は `main.ts` の `setActiveScene` が担う: シングルでは `gameScene.board` (エリア 1 件)、対戦では `versusScene.p1` / `p2` 両方 (エリア 2 件 + テリトリー数 2) の落下ブロックとコンテナ中心を参照する closure を設定し、タイトル / リザルトでは `null` を渡して解除する。closure は `layoutMode` / `viewW` 等の可変変数を参照するため、リサイズやレイアウトモード変更に自動で追従する。
-- テリトリー (対戦, Issue #144): テリトリー数 2 のとき、画面中心 (canvas CSS 幅 / 2) が境界になり、pointerdown 位置で各ポインタのテリトリー (0 = P1 / 1 = P2) が固定される。各ポインタは独立に追跡・分類され (長押しもポインタ単位)、コマンドのエリア番号で `VersusScene` が対応プレイヤーへ振り分ける。ひねり (#110) の組はテリトリー単位で作り、別テリトリーの指同士は組にならず互いの分類も抑止しない。シングル (テリトリー数 1) では全ポインタがエリア 0 で従来通りの挙動になる。
+- 画面半分ルールへのフォールバックは、provider 全体が使えない場合 (provider が全く設定されていない / provider が null を返した / provider が例外を投げた) と、そのポインタのエリアが info に無い・利用不可 (`centerPx: null`・非有限値) の場合に、そのポインタについてだけ行われる (x < canvas 幅 / 2 → `left`、それ以外 → `right`。中央ちょうどは右扱い)。他エリアの基準を借りることはない。落下ブロックが無いエリアは rect: null で返され、左右判定はそのエリアのコンテナ中心でそのまま行う。バトルでは片方の盤面サイズが未確定でも、そのエリアだけが利用不可になり健全な側の分類は維持される。provider は任意の拡張であり、その失敗で基本入力である左右移動を失わせないための設計。
+- 配線は `main.ts` の `setActiveScene` が担う: シングルでは `gameScene.board` (エリア 1 件)、バトルでは `versusScene.p1` / `p2` 両方 (エリア 2 件 + テリトリー数 2) の落下ブロックとコンテナ中心を参照する closure を設定し、タイトル / リザルトでは `null` を渡して解除する。closure は `layoutMode` / `viewW` 等の可変変数を参照するため、リサイズやレイアウトモード変更に自動で追従する。
+- テリトリー (バトル, Issue #144): テリトリー数 2 のとき、画面中心 (canvas CSS 幅 / 2) が境界になり、pointerdown 位置で各ポインタのテリトリー (0 = P1 / 1 = P2) が固定される。各ポインタは独立に追跡・分類され (長押しもポインタ単位)、コマンドのエリア番号で `VersusScene` が対応プレイヤーへ振り分ける。ひねり (#110) の組はテリトリー単位で作り、別テリトリーの指同士は組にならず互いの分類も抑止しない。シングル (テリトリー数 1) では全ポインタがエリア 0 で従来通りの挙動になる。
 - 矩形の算出は `src/scenes/layout.ts` の純粋関数 `fallingBlockTapRect` が担う: 盤面原点 + 列・行 × `CELL_SIZE` でビュー座標の矩形を求め、canvas CSS サイズ / ビューサイズの比でスケールする。空中フェーズでは row が `SPAWN_ROW` (-2) のため `topPx` は負値になりうる (盤面より上空の矩形として正しい)。
-- 左右判定の基準 `centerPx` (Issue #144) はコンテナ (ビーカー = プレート写真) の中心で、`layout.ts` の純粋関数 `containerCenterPx` が担う: ビュー座標で `(boardViewX - beakerPlateLeftOverflowPx(boardW) + beakerPlateWidthPx(boardW) / 2) * (canvasCssWidthPx / viewW)` (プレート左端 + プレート幅 / 2 を `fallingBlockTapRect` と同じ横スケールで変換。`contactShadowRect` の centerX と同じ導出)。盤面幅 240px では盤面左端 + 約 115.65px で、盤面中心 (+120px) とは異なる。シングル・対戦の各盤面で共用し、`main.ts` の provider がエリアごとに矩形と中心を合わせて返す。
+- 左右判定の基準 `centerPx` (Issue #144) はコンテナ (ビーカー = プレート写真) の中心で、`layout.ts` の純粋関数 `containerCenterPx` が担う: ビュー座標で `(boardViewX - beakerPlateLeftOverflowPx(boardW) + beakerPlateWidthPx(boardW) / 2) * (canvasCssWidthPx / viewW)` (プレート左端 + プレート幅 / 2 を `fallingBlockTapRect` と同じ横スケールで変換。`contactShadowRect` の centerX と同じ導出)。盤面幅 240px では盤面左端 + 約 115.65px で、盤面中心 (+120px) とは異なる。シングル・バトルの各盤面で共用し、`main.ts` の provider がエリアごとに矩形と中心を合わせて返す。
 
-#### 2 本指回転と対戦のテリトリー分割 (Issue #110 / #142 / #144)
+#### 2 本指回転とバトルのテリトリー分割 (Issue #110 / #142 / #144)
 
 スマホでの回転は **2 本指ジェスチャのみ** で発火する。タップでは回転しない (斜めタップ回転は Issue #142 で提案されたが、左右移動だけしたいときに誤爆するため kako-jun が不採用にした。タップ分類は上下が #84 の列ストリップ基準、左右が #144 のコンテナ中心基準)。
 
 - **ひねり (Issue #110)**: 2 点間ベクトルの角度変化を累積し、`TWIST_ROTATE_THRESHOLD_RAD` (±45°) を超えたら `rotateRight` (時計回り) / `rotateLeft` を 1 回発火して再び溜め直す (re-arm)。
 - **2 本指ドラッグ (Issue #142)**: 2 点の重心 (centroid) の符号付き水平移動量を累積し、`TWIST_DRAG_THRESHOLD_PX` (±50px) を超えたら `rotateRight` (右へのなぞり) / `rotateLeft` (左へのなぞり) を 1 回発火して再び溜め直す。斜めドラッグは水平成分だけで判定し、純粋に縦方向のドラッグや、ほぼ静止した 2 本指では何も発火しない。どちらの測り方が発火しても **両方の累積をリセット** する (1 回の越境 = 回転 1 回)。単独タッチのタップ / スワイプ分類には一切手を入れない。
-- **テリトリー分割 (Issue #142 の領域分割を Issue #144 の統合モデルで実装)**: 対戦は 1 画面ローカル 2 人プレイで、provider 登録時にテリトリー数 2 を渡すと画面中心 (canvas CSS 幅 / 2) が境界になる: 左半分 = エリア 0 (P1)、右半分 = エリア 1 (P2)、中央ちょうど (`x < width / 2` でない側) は P2。各ポインタは pointerdown の時点でテリトリーへ固定され、以後そのテリトリーで追跡される。同じテリトリーの 2 本指だけが組になって 2 本指ジェスチャ (ひねり / ドラッグ) になり、別テリトリーに 1 本ずつのポインタは回転にならず、それぞれ独立した単独ジェスチャとして自エリアの provider 基準 (自盤面のコンテナ中心 + 落下ブロックの列ストリップ) で分類される。コマンドは `handler(cmd, areaIndex)` で通知され、`VersusScene` がエリア 1 を P2 盤面、それ以外 (0) を P1 盤面へ振り分ける。シングルではテリトリー数 1 のため全ポインタがエリア 0 になり、従来通りの挙動になる。`setTapSplitProvider(null)` は provider の解除と併せて全ポインタの状態を破棄する (Issue #142 の領域リセットと同じ漏れ防止)。
+- **テリトリー分割 (Issue #142 の領域分割を Issue #144 の統合モデルで実装)**: バトルは 1 画面ローカル 2 人プレイで、provider 登録時にテリトリー数 2 を渡すと画面中心 (canvas CSS 幅 / 2) が境界になる: 左半分 = エリア 0 (P1)、右半分 = エリア 1 (P2)、中央ちょうど (`x < width / 2` でない側) は P2。各ポインタは pointerdown の時点でテリトリーへ固定され、以後そのテリトリーで追跡される。同じテリトリーの 2 本指だけが組になって 2 本指ジェスチャ (ひねり / ドラッグ) になり、別テリトリーに 1 本ずつのポインタは回転にならず、それぞれ独立した単独ジェスチャとして自エリアの provider 基準 (自盤面のコンテナ中心 + 落下ブロックの列ストリップ) で分類される。コマンドは `handler(cmd, areaIndex)` で通知され、`VersusScene` がエリア 1 を P2 盤面、それ以外 (0) を P1 盤面へ振り分ける。シングルではテリトリー数 1 のため全ポインタがエリア 0 になり、従来通りの挙動になる。`setTapSplitProvider(null)` は provider の解除と併せて全ポインタの状態を破棄する (Issue #142 の領域リセットと同じ漏れ防止)。
 
 ### ソフトドロップ (fast-fall ラッチ、`PlayerBoard.tryDrop`)
 
 Issue #84 で一発ブースト方式からラッチ式に作り替えた。
 
 - `tryDrop()` は即時応答として従来通り `falling.velocity` に `DROP_BOOST_VELOCITY` を加算し、あわせて fast-fall ラッチ (`fastFallLatched`) を立てる。
-- **着水前は無効 (Issue #174)**: ピースが着水するまで `tryDrop()` は完全な no-op で、ブーストもラッチも残らない (空中での押下は破棄され、着水後に持ち越されない)。判定は `PlayerBoard.hasFallingEnteredWater` (着水スプラッシュのラッチ `enteredWaterBlock` が対象ピースを指すか、純粋関数 `hasEnteredWater` (`src/game/spawn.ts`、最下セルが `WATER_ENTRY_ROW` 以上) のどちらか)。位置述語を併用するため、復元された水中ブロック (スプラッシュのエッジを踏んでいない) でも即座に fast-fall できる。長押し側 (`startFastFall`) も同じゲートを通るため、全入力経路 (キーボード ↓ / タッチの下スワイプ・下タップ・下ゾーン長押し、対戦の両プレイヤー) で規則が揃う。
+- **着水前は無効 (Issue #174)**: ピースが着水するまで `tryDrop()` は完全な no-op で、ブーストもラッチも残らない (空中での押下は破棄され、着水後に持ち越されない)。判定は `PlayerBoard.hasFallingEnteredWater` (着水スプラッシュのラッチ `enteredWaterBlock` が対象ピースを指すか、純粋関数 `hasEnteredWater` (`src/game/spawn.ts`、最下セルが `WATER_ENTRY_ROW` 以上) のどちらか)。位置述語を併用するため、復元された水中ブロック (スプラッシュのエッジを踏んでいない) でも即座に fast-fall できる。長押し側 (`startFastFall`) も同じゲートを通るため、全入力経路 (キーボード ↓ / タッチの下スワイプ・下タップ・下ゾーン長押し、バトルの両プレイヤー) で規則が揃う。
 - ラッチ中は毎 `update` の物理ステップ前に `velocity` が `FAST_FALL_VELOCITY = 12.0` rows/s (`src/input/constants.ts`、水中物理の `MAX_VELOCITY` と同値) を下回らないよう引き上げる。物理ステップ自体 (着水クッションの `ENTRY_DRAG` を含む) には手を入れないため、着水クッション (PR #86) はそのまま効く。
 - ラッチの解除は着地パス (`update` の着地 / `tryHardDrop`)、スポーン継続、`initWithState` に限定して管理する (解除漏れがあると次のブロックが勝手に高速落下するため)。Issue #105 以降は対象ブロック参照の照合 (次節) と `destroy` でも解除される。
 - 実測 (空盤面 5×10、スポーン→着地、16ms ステップ模擬): 旧方式の `tryDrop` 1 回で落下時間 1424ms だったものが、ラッチ併用で 944ms (約 34% 短縮)。
@@ -595,7 +594,7 @@ Issue #84 で一発ブースト方式からラッチ式に作り替えた。
 - `dropStart` が発火したジェスチャでは、pointerup のタップ分類が 'drop' でも再発火しない (長押し区間にラッチを重ねない)。下スワイプの 'drop' は従来通り発火する。上ゾーンの長押しでは何も発火せず、ハードドロップは pointerup の 1 回だけ。
 - `PlayerBoard.startFastFall` は開始時点の落下ブロックに束縛された長押し状態 (`fastFallHeld` / `fastFallHeldBlock`) を立て、`endFastFall` で解除する。着地・スポーン・初期化でも解除される。Issue #174 以降は `tryDrop` と同じ着水ゲートを通るため、空中で押し始めた長押しは保持状態自体が立たず、着水を跨いで押し続けても加速しない (着水後に押し直す必要がある)。
 - `endFastFall` の速度の戻し方は区間で異なる: 水中では速度に触らず、水中物理の粘性抵抗が終端速度へ自然に減衰させる。空中 (対象ブロックがまだ落下中で `row < WATER_ENTRY_ROW`) には抵抗が無く自然減衰しないため、スポーン位置から静止で自由落下した場合のその row での速度 (`src/physics/UnderwaterPhysics.ts` の純粋関数 `freeFallVelocityAtRow`) へ明示的にクランプして通常速度へ戻す。
-- シーン切替時の teardown は `TouchManager.detach` を経由しない (本番の `main.ts` は共有 Manager を付けたまま、`attachInputs` の戻り値の unsubscribe だけを呼ぶ) ため、`GameScene` / `VersusScene` の unsubscribe 自身が `endFastFall` を 1 回だけ呼んで長押しを終わらせる (繰り返し呼び出しは安全。対戦は P1 を無条件に、P2 は長押し中だったときだけ終わらせる)。
+- シーン切替時の teardown は `TouchManager.detach` を経由しない (本番の `main.ts` は共有 Manager を付けたまま、`attachInputs` の戻り値の unsubscribe だけを呼ぶ) ため、`GameScene` / `VersusScene` の unsubscribe 自身が `endFastFall` を 1 回だけ呼んで長押しを終わらせる (繰り返し呼び出しは安全。バトルは P1 を無条件に、P2 は長押し中だったときだけ終わらせる)。
 - ラッチ (`fastFallLatched`) も Issue #105 で対象ブロックの参照 (`fastFallLatchBlock`) と対で記録するようになり、`update` は参照が一致するブロックにだけ速度下限を適用する。別ブロックの参照が残っていたら持ち越しとして解除するため、解除経路の取りこぼしがあっても次のブロックへは漏れない。長押し側も同様で、対象参照が現在のブロックと食い違っていたら `update` の判定時点で長押し状態自体を解除する。
 
 ### ハードドロップ (`PlayerBoard.tryHardDrop`)
@@ -613,13 +612,13 @@ Issue #84 で新設。キーボード `↑` / テンキー・数字キー `8`、
 - `state.status !== 'playing'` (= `paused` / `cleared` / `gameover`) のとき: `left` / `right` / `drop` / `hardDrop` を無視
 - `isChaining = true` のとき: `left` / `right` / `drop` / `hardDrop` を無視
 - `togglePause`: `playing` ↔ `paused` のみ。`cleared` / `gameover` (終端状態) では無視
-- `restart`: 常時有効 (`cleared` / `gameover` からの復帰に必要)。`setRestartSource()` 未設定なら no-op (対戦でも同じ扱い。下記「リスタートソース」参照)
+- `restart`: 常時有効 (`cleared` / `gameover` からの復帰に必要)。`setRestartSource()` 未設定なら no-op (バトルでも同じ扱い。下記「リスタートソース」参照)
 
 ### リスタートソース (`RestartSource`)
 
 `GameScene.setRestartSource({ build(): GameState | null })` で注入する。`main.ts` では `PuzzleRotation.current()` + `buildGameStateFromPuzzle` を `build` に渡す。タイトル画面 (#21) 実装時は別ソースに差し替えることで「タイトルへ戻る」も同じ仕組みで作れる。
 
-対戦版 (Issue #87) も同じ仕組みで、`VersusScene.setRestartSource({ build(): { p1State, p2State } | null })` (`VersusRestartSource`) で注入する。`main.ts` の `startVersus()` は `createVersusRestartSource` (`src/scenes/versusRestartSource.ts`) 経由で現在のお題から独立した 2 つの state を作る `build` を渡し (どちらか失敗したらエラーをログして `null` を返し、リスタートは行われない)、`VersusScene` 側は両 state に `spawnNextBlock` で `fallingBlock` を補充してから `initWithStates` で両盤面を再初期化する。再初期化で送受信お邪魔の保留とシーンの `settled` フラグも初期状態に戻るため、新規の対戦開始と等価になる。再初期化の時点で旧盤面の連鎖がまだ走っていても、その継続は新盤面に漏れない: `PlayerBoard.runBoardChain` の `onClear` は state の同一性が変わっていたら副作用 (描画・エフェクト・音・お邪魔加算・`onChain` 通知) を全て抑止する (旧連鎖自体は旧 state の上でのみ完走し、新 state には触れない)。連鎖中フラグ (`isChaining`) はシーケンス ID で所有者を管理し、旧連鎖の継続が新盤面の連鎖のフラグを落とすこともない (Issue #87 レビュー M1/S2)。この抑止はシングルプレイ側でも同じ経路で効く。
+バトル版 (Issue #87) も同じ仕組みで、`VersusScene.setRestartSource({ build(): { p1State, p2State } | null })` (`VersusRestartSource`) で注入する。`main.ts` の `startVersus()` は `createVersusRestartSource` (`src/scenes/versusRestartSource.ts`) 経由で現在のお題から独立した 2 つの state を作る `build` を渡し (どちらか失敗したらエラーをログして `null` を返し、リスタートは行われない)、`VersusScene` 側は両 state に `spawnNextBlock` で `fallingBlock` を補充してから `initWithStates` で両盤面を再初期化する。再初期化で送受信お邪魔の保留とシーンの `settled` フラグも初期状態に戻るため、新規のバトル開始と等価になる。再初期化の時点で旧盤面の連鎖がまだ走っていても、その継続は新盤面に漏れない: `PlayerBoard.runBoardChain` の `onClear` は state の同一性が変わっていたら副作用 (描画・エフェクト・音・お邪魔加算・`onChain` 通知) を全て抑止する (旧連鎖自体は旧 state の上でのみ完走し、新 state には触れない)。連鎖中フラグ (`isChaining`) はシーケンス ID で所有者を管理し、旧連鎖の継続が新盤面の連鎖のフラグを落とすこともない (Issue #87 レビュー M1/S2)。この抑止はシングルプレイ側でも同じ経路で効く。
 
 ## 着水エフェクト (Issue #17)
 
@@ -717,8 +716,8 @@ kako のプレイテスト指摘 (ベクターのヒビ・層状の円の発光�
 
 ゲームイベントに紐付かない常駐の「気配」を 3 系統追加した。いずれも装飾スプライトの alpha/scale アニメーションのみで、ルール・物理・スコア・幾何には触れない。
 
-- **環境泡 (所有: `BoardEffects`)**: `BubbleParticleSystem` に kind `'ambient'` (半径 1.5〜3.5px、alpha 0.35、上昇 -20..-34 px/s、寿命 9〜15 秒) を追加し、`BoardEffects` 内のスケジューラが 2.5〜6 秒間隔 (`AMBIENT_BUBBLE_INTERVAL_MIN/MAX_MS`) でランダムな列の最下行中心から 1〜3 個 (`AMBIENT_BUBBLE_COUNT_MIN/MAX`) を発火する。スケジューラは専用 rng とタイマーを持ち、`BoardEffects.update` から進める。新規発生はプレイ中のみ: `PlayerBoard.update` が毎フレーム `setAmbientActive(state.status === 'playing')` を設定し、ポーズ・終了後はタイマーが止まる (既存の泡の上昇・消滅は継続)。対戦では盤面ごとに `BoardEffects` があるため自動で盤面単位になる。水中専用ルール (水面で弾けて消える) は全 kind 共通で環境泡にもそのまま適用される。なおプレート写真に焼き込まれた泡は Issue #82 時点では残置だったが、Issue #92 でプレートを編集再生成して除去した (後述の結露の節も参照)。現在、水中の泡は環境泡のみである。
-- **結露 (所有: `PlayerBoard`、`CondensationSystem`)**: ビーカーの外側のガラス面に付く滴。`PlayerBoard.initWithState` がプレート写真のある場合のみ生成し、`BeakerFrame` front より前 (観る側のガラス表面) に addChild する。所有・破棄は `PlayerBoard` (再初期化時と `destroy` で破棄)。置き場所は `condensationRegions(boardWidth, boardHeight)` (純粋関数) が返す 4 帯: プレート外形矩形 (比率のみから `plateOuterRect` で導出、`BeakerPlate` の逆算と同じ) の内側の左右のガラス余白 + 水面より上の帯に、Issue #94 で水域の前面ガラス (盤面矩形の内側 = 容器の外側表面) の帯 `front` を加えた。帯の抽選は重み付き (純粋関数 `pickCondensationRegion`、`CONDENSATION_REGION_WEIGHTS`: front 5 / top 2 / left 2 / right 1) で、結露は冷たい面 = 水に触れている前面に付くという物理観から front を最も重くする。前面の滴は可読性のため控えめにするが、サイズ帯は配置された帯ではなく抽選した帯で決まり、フォールバック先の帯でも維持される (フォールバックで rng の消費回数は変えない設計): front 抽選時は基準サイズ 6〜7.5px (`CONDENSATION_FRONT_SIZE_MIN/MAX_PX`)、他帯抽選時は 9〜16px で、front 抽選の小さい滴が left/top に落ちることや、他帯抽選の 9px の滴が front に落ちることがある。front に置かれた滴の実効制約は、表示幅上限 12px (`CONDENSATION_FRONT_MAX_DISPLAY_PX` = 基準サイズ × 成長倍率。表示幅がこれを超える滴は前面に置かない) と alpha 上限 0.5 (`CONDENSATION_FRONT_ALPHA`、他は基本 0.85) である。また front スポーンは中心 (centre) が盤面矩形内にあることが仕様で (front 帯は centre 基準)、描画範囲 (extent) は盤面矩形ではなくシルエット内に収まることが制約になる。シルエット制約は前面でも従来通り extent 全域に適用される。盤面矩形の外側の帯については「外側」を滴の中心ではなく描画範囲 (extent) で保証する: スポーン位置は滴ごとの最大半径 (`condensationMaxHalfExtents`、最悪で横半分 12.8px / 縦半分 25.6px) で帯の内側へクランプする (左右のガラス余白を流れる滴は描画範囲が盤面の x 範囲と重ならないため、従来通りプレート下部まで流れる)。Issue #92 で追加した制約: 描画範囲の全域がビーカーの実シルエットの内側に収まること。シルエットは `src/assets/plates.ts` の `BEAKER_SILHOUETTE_PROFILE` (純粋データ) として持つ: プレート画像の各行で水平方向の輝度勾配が最大になる列をガラス外形の縁として実測した値で、本体 (v ≤ 0.92) は左 0.083 / 右 0.915 の直線、底は v ≈ 0.92 から丸く窄まり `BEAKER_SILHOUETTE_BOTTOM_V` = 0.965 が底面の下端。`beakerSilhouetteAt(v)` (純粋関数) が節点間を線形補間し、`CondensationSystem.silhouetteCentreRangeX` (純粋関数) が滴の高さ範囲における最内側の左右端から中心 x の許容範囲を導く。スポーン時は選んだ帯で許容範囲へクランプし、シルエットへ寄せた結果が盤面矩形に入る帯 (front を除く) は使わない。どの帯にも収まらない滴 (例: 右壁は盤面 240px 換算で約 5px 幅しかなく最小の滴も収まらない) は他の帯を順に試し、それでも収まらなければスポーン自体をしない。流下中は毎フレーム流下先の高さで許容範囲を求めて x を追随させ (底の丸みのテーパーに沿う)、収まる位置が無い高さに達した滴はシルエットの外に出る前に消す。Issue #94 で追加した非重なりの保証: 滴を「現在の描画範囲の最大半分」を半径とする円で近似し (`condensationRadiusPx`)、任意の 2 滴で中心間距離 >= r_i + r_j + `CONDENSATION_MIN_GAP_PX` (3px) がライフサイクル全期間で成り立つようにする。スポーン時は将来の最大成長まで見込んだ半径 (`condensationMaxRadiusPx`) 同士で判定し (`condensationCirclesClear`)、成長時は純粋関数 `condensationGrowthLimit` で隣接滴に触れる手前で上限倍率を切り、流下時は伸び・移動で他滴と干渉する前に (シルエット消去と同じ流儀で) 消す。上帯から流れ始めた滴の扱いも Issue #94 で変更した: 同一ガラス面の続きとして水面ライン (y=0) を越えて前面へ移ることを許可し、越えた時点で前面側の扱い (サイズ・alpha 上限と前面の消去条件) に切り替える (従来は描画範囲の下端が y=0 に届く前に消していた)。ただし移行フレームには 1 フレームの例外がある: alpha は同フレームで 0.5 系に切り替わるが、表示幅の 12px 上限は移行翌フレームから効き、移行フレーム自体は表示幅上限の例外になる。前面を流下する滴は表面に沿って下り、底部シルエット (`BEAKER_SILHOUETTE_BOTTOM_V`) を越える前にシルエット追随の null 経路で消える。なお Issue #92 ではプレート自体も編集再生成し、焼き込まれていた泡・水滴状の斑点を除去した (構図・水面ライン・シルエットは不変で、`BEAKER_INNER` と上記プロファイルの実測照合済み)。ライフサイクルは growing (4〜9 秒で 1.3〜1.6 倍) → sitting (1 秒ごとの抽選で確率 0.08 で流れ開始、最大 14 秒でフェードアウト) → running (300 px/s² で加速、150px 流れるかプレート下部で消滅)。頻度は Issue #94 で大幅に間引いた: 最大同時 3 個 (旧 6 個)、スポーン間隔 7〜16 秒 (旧 1.4〜3.8 秒)、流れ確率 0.08 (旧 0.16)。シングル (横長・縦持ち) / 対戦とも `PlayerBoard` 経由で出る。旧 `GameScene` 互換モード (app あり) も同じ `PlayerBoard` を使うため結露は出るが、月明かり (下記) は `main.ts` の stage 配線のため互換モード単体では出ない。
+- **環境泡 (所有: `BoardEffects`)**: `BubbleParticleSystem` に kind `'ambient'` (半径 1.5〜3.5px、alpha 0.35、上昇 -20..-34 px/s、寿命 9〜15 秒) を追加し、`BoardEffects` 内のスケジューラが 2.5〜6 秒間隔 (`AMBIENT_BUBBLE_INTERVAL_MIN/MAX_MS`) でランダムな列の最下行中心から 1〜3 個 (`AMBIENT_BUBBLE_COUNT_MIN/MAX`) を発火する。スケジューラは専用 rng とタイマーを持ち、`BoardEffects.update` から進める。新規発生はプレイ中のみ: `PlayerBoard.update` が毎フレーム `setAmbientActive(state.status === 'playing')` を設定し、ポーズ・終了後はタイマーが止まる (既存の泡の上昇・消滅は継続)。バトルでは盤面ごとに `BoardEffects` があるため自動で盤面単位になる。水中専用ルール (水面で弾けて消える) は全 kind 共通で環境泡にもそのまま適用される。なおプレート写真に焼き込まれた泡は Issue #82 時点では残置だったが、Issue #92 でプレートを編集再生成して除去した (後述の結露の節も参照)。現在、水中の泡は環境泡のみである。
+- **結露 (所有: `PlayerBoard`、`CondensationSystem`)**: ビーカーの外側のガラス面に付く滴。`PlayerBoard.initWithState` がプレート写真のある場合のみ生成し、`BeakerFrame` front より前 (観る側のガラス表面) に addChild する。所有・破棄は `PlayerBoard` (再初期化時と `destroy` で破棄)。置き場所は `condensationRegions(boardWidth, boardHeight)` (純粋関数) が返す 4 帯: プレート外形矩形 (比率のみから `plateOuterRect` で導出、`BeakerPlate` の逆算と同じ) の内側の左右のガラス余白 + 水面より上の帯に、Issue #94 で水域の前面ガラス (盤面矩形の内側 = 容器の外側表面) の帯 `front` を加えた。帯の抽選は重み付き (純粋関数 `pickCondensationRegion`、`CONDENSATION_REGION_WEIGHTS`: front 5 / top 2 / left 2 / right 1) で、結露は冷たい面 = 水に触れている前面に付くという物理観から front を最も重くする。前面の滴は可読性のため控えめにするが、サイズ帯は配置された帯ではなく抽選した帯で決まり、フォールバック先の帯でも維持される (フォールバックで rng の消費回数は変えない設計): front 抽選時は基準サイズ 6〜7.5px (`CONDENSATION_FRONT_SIZE_MIN/MAX_PX`)、他帯抽選時は 9〜16px で、front 抽選の小さい滴が left/top に落ちることや、他帯抽選の 9px の滴が front に落ちることがある。front に置かれた滴の実効制約は、表示幅上限 12px (`CONDENSATION_FRONT_MAX_DISPLAY_PX` = 基準サイズ × 成長倍率。表示幅がこれを超える滴は前面に置かない) と alpha 上限 0.5 (`CONDENSATION_FRONT_ALPHA`、他は基本 0.85) である。また front スポーンは中心 (centre) が盤面矩形内にあることが仕様で (front 帯は centre 基準)、描画範囲 (extent) は盤面矩形ではなくシルエット内に収まることが制約になる。シルエット制約は前面でも従来通り extent 全域に適用される。盤面矩形の外側の帯については「外側」を滴の中心ではなく描画範囲 (extent) で保証する: スポーン位置は滴ごとの最大半径 (`condensationMaxHalfExtents`、最悪で横半分 12.8px / 縦半分 25.6px) で帯の内側へクランプする (左右のガラス余白を流れる滴は描画範囲が盤面の x 範囲と重ならないため、従来通りプレート下部まで流れる)。Issue #92 で追加した制約: 描画範囲の全域がビーカーの実シルエットの内側に収まること。シルエットは `src/assets/plates.ts` の `BEAKER_SILHOUETTE_PROFILE` (純粋データ) として持つ: プレート画像の各行で水平方向の輝度勾配が最大になる列をガラス外形の縁として実測した値で、本体 (v ≤ 0.92) は左 0.083 / 右 0.915 の直線、底は v ≈ 0.92 から丸く窄まり `BEAKER_SILHOUETTE_BOTTOM_V` = 0.965 が底面の下端。`beakerSilhouetteAt(v)` (純粋関数) が節点間を線形補間し、`CondensationSystem.silhouetteCentreRangeX` (純粋関数) が滴の高さ範囲における最内側の左右端から中心 x の許容範囲を導く。スポーン時は選んだ帯で許容範囲へクランプし、シルエットへ寄せた結果が盤面矩形に入る帯 (front を除く) は使わない。どの帯にも収まらない滴 (例: 右壁は盤面 240px 換算で約 5px 幅しかなく最小の滴も収まらない) は他の帯を順に試し、それでも収まらなければスポーン自体をしない。流下中は毎フレーム流下先の高さで許容範囲を求めて x を追随させ (底の丸みのテーパーに沿う)、収まる位置が無い高さに達した滴はシルエットの外に出る前に消す。Issue #94 で追加した非重なりの保証: 滴を「現在の描画範囲の最大半分」を半径とする円で近似し (`condensationRadiusPx`)、任意の 2 滴で中心間距離 >= r_i + r_j + `CONDENSATION_MIN_GAP_PX` (3px) がライフサイクル全期間で成り立つようにする。スポーン時は将来の最大成長まで見込んだ半径 (`condensationMaxRadiusPx`) 同士で判定し (`condensationCirclesClear`)、成長時は純粋関数 `condensationGrowthLimit` で隣接滴に触れる手前で上限倍率を切り、流下時は伸び・移動で他滴と干渉する前に (シルエット消去と同じ流儀で) 消す。上帯から流れ始めた滴の扱いも Issue #94 で変更した: 同一ガラス面の続きとして水面ライン (y=0) を越えて前面へ移ることを許可し、越えた時点で前面側の扱い (サイズ・alpha 上限と前面の消去条件) に切り替える (従来は描画範囲の下端が y=0 に届く前に消していた)。ただし移行フレームには 1 フレームの例外がある: alpha は同フレームで 0.5 系に切り替わるが、表示幅の 12px 上限は移行翌フレームから効き、移行フレーム自体は表示幅上限の例外になる。前面を流下する滴は表面に沿って下り、底部シルエット (`BEAKER_SILHOUETTE_BOTTOM_V`) を越える前にシルエット追随の null 経路で消える。なお Issue #92 ではプレート自体も編集再生成し、焼き込まれていた泡・水滴状の斑点を除去した (構図・水面ライン・シルエットは不変で、`BEAKER_INNER` と上記プロファイルの実測照合済み)。ライフサイクルは growing (4〜9 秒で 1.3〜1.6 倍) → sitting (1 秒ごとの抽選で確率 0.08 で流れ開始、最大 14 秒でフェードアウト) → running (300 px/s² で加速、150px 流れるかプレート下部で消滅)。頻度は Issue #94 で大幅に間引いた: 最大同時 3 個 (旧 6 個)、スポーン間隔 7〜16 秒 (旧 1.4〜3.8 秒)、流れ確率 0.08 (旧 0.16)。シングル (横長・縦持ち) / バトルとも `PlayerBoard` 経由で出る。旧 `GameScene` 互換モード (app あり) も同じ `PlayerBoard` を使うため結露は出るが、月明かり (下記) は `main.ts` の stage 配線のため互換モード単体では出ない。
 - **シルエットプロファイルの再計測手順 (Issue #92 レビュー S1)**: `BEAKER_SILHOUETTE_PROFILE` は beaker.jpg の実測値であり、プレートを再生成・差し替えたら必ず再照合する。手順: (1) まず寸法が 504×1064 のままかを確認する (`plates.test.ts` の S1 テストが JPEG の SOF マーカーから寸法を検証しており、寸法が変わっていればそこで落ちる。寸法自体が変わった場合は比率の前提が崩れるため、以下の計測を全行やり直す)。(2) 画像をデコードし、各行 y (v = y / 1064) について画素の輝度 (RGB の平均等、行内で一貫した単一の指標) を列ごとに求め、隣接列との輝度差の絶対値 (水平輝度勾配) を取る。その行の左半分で勾配が最大になる列を左の外形縁、右半分で最大になる列を右の外形縁とし、それぞれ画像幅で割って比率 (u) にする。これがその v における {left, right} の生値になる。(3) 節点は、生値を v 方向に並べたときの折れ点に置く: 左右端がほぼ一定の区間 (本体の直線部) は区間の両端だけを節点とし (現行では v=0 と v=0.92)、底の丸みで内側へ寄り始めてからは寄り方 (傾き) が変わる v ごとに節点を置き (現行では v=0.93 / 0.94 / 0.95)、底面の平坦部に入った節点と、ガラスの縁が消える下端の v (= `BEAKER_SILHOUETTE_BOTTOM_V`、現行 0.965) を最後の節点とする。節点値はその v の行の生値を基本とし、近傍行のばらつき (現行の縁測定で 1〜4px 程度) を平滑化するため前後数行の中央値を採る。(4) 測り直した節点列で `BEAKER_SILHOUETTE_PROFILE` を差し替え、`beakerSilhouetteAt` の節点・補間テスト (plates.test.ts の A1〜A11) と結露のシルエット制約テストの期待値を新しい節点に合わせて更新する。計測自体は JPEG デコードを伴うためリポ内のテストでは行わず (寸法の SOF 検証だけをテストに残す)、計測は使い捨てのスクリプトで実施して結果の節点値だけをコードに残す。
 - **月明かり (所有: `main.ts` の stage、`MoonlightRays` + `moonlightParams`)**: kako 自作の別プロジェクトからの移植。パラメータ系は `moonlightParams.ts` の純粋関数群 (間隔 30〜120 秒、出現長・ピークの重み付き抽選、包絡、姿勢、`moonlightTint`) に切り出し、乱数は `RandomSource` (`() => number`) で受ける。`MoonlightRays` は最大 2 枚のスプライト (blendMode `'screen'`、tint = HSV(215°, 彩度, 1)) を使い回す Container で、待機中はタイマー減算のみ。配線は共有背景経路: `main.ts` が stage に環境プレート (backdrop) の直後・`SceneManager.world` の直前に 1 個だけ置き、ビュー寸法は `refreshLayout()` が `setViewSize` で渡す (portrait 切替時も再設定)。これにより stage の backdrop が見えているシーン (single / portrait / versus / result) では、ビーカーより下の背景レイヤーに、ゲームイベントと無同期で差し込む。タイトル画面と設定画面は `TitleScene` / `OptionsScene` 自身が全面の環境スプライトを world 内に持つため stage の月明かりはその下に隠れる (スケジューラ自体は動き続ける)。素材は移植元の光条画像を 512×768 に縮小した `fx-ray-{1..4}.webp` を `effects.ts` の ray 種別として読み込む。
 
@@ -734,7 +733,7 @@ Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`s
 - `src/game/randomBlocks.test.ts` — 境界値検証 + 100,000 試行で 7 の出現率が 2% に収束することを確認。
 - `src/game/ChainRunner.test.ts` — 単発消去、重力経由の 2 連鎖、7+7+7 + 重力後の連続消去、消去 0 件で即終了。`stepDelayMs: 0` で実時間 wait を除去。`onClear` フック (#19) の呼び出し回数 / 引数 / 呼び出しタイミング (clearCells 前) も検証。
 - `src/input/KeyboardManager.test.ts` — `KeyboardEvent` 発火でキー → コマンド変換、`preventDefault`、unsubscribe、attach 重複防御を検証 (jsdom)。Issue #84 で `ArrowUp` → `hardDrop`、テンキー (`e.code`) と数字キーの空間マッピング (5 = 無アクション、数字キー 2 は無割当) の検証を追加。
-- `src/input/TouchManager.test.ts` — `PointerEvent` 発火でタップ位置・上下スワイプの分類、閾値カスタム、ポインタごとの独立追跡 (同じテリトリーの 2 本目はひねりへ移行し、別テリトリーのポインタは独立に分類)、`pointercancel` を検証 (jsdom)。Issue #84 で provider によるブロック基準 4 方向分類 (矩形内 = 無移動、ストリップ外の上下 = 左右)、provider 未設定 / null / 例外時の画面半分フォールバックの検証を追加。Issue #144 で左右判定はコンテナ中心基準へ変更され、対戦はテリトリー分割 (画面中心境界・ポインタ独立分類・エリア付き通知) とエリア別 provider 形式になった (ストリップ内の上下ゾーンはブロック基準のまま)。Issue #105 で長押しソフトドロップ (`dropStart` / `dropEnd` の対発火、保持タイマー満了前の移動での取り消し、長押し後の pointerup で `drop` を再発火しないこと、上ゾーン長押しの無発火、pointercancel / window blur / detach での `dropEnd`、provider の評価タイミング) の検証を追加。 Issue #142 で 2 本指ドラッグ回転 (重心の水平移動 ±50px で発火、斜めは水平成分のみ、縦のみ・静止は無発火、発火時に角度・ドラッグ両方の累積をリセット) と、テリトリー単位の回転 (同じテリトリーの 2 本指のみ組になる) の検証を追加。
+- `src/input/TouchManager.test.ts` — `PointerEvent` 発火でタップ位置・上下スワイプの分類、閾値カスタム、ポインタごとの独立追跡 (同じテリトリーの 2 本目はひねりへ移行し、別テリトリーのポインタは独立に分類)、`pointercancel` を検証 (jsdom)。Issue #84 で provider によるブロック基準 4 方向分類 (矩形内 = 無移動、ストリップ外の上下 = 左右)、provider 未設定 / null / 例外時の画面半分フォールバックの検証を追加。Issue #144 で左右判定はコンテナ中心基準へ変更され、バトルはテリトリー分割 (画面中心境界・ポインタ独立分類・エリア付き通知) とエリア別 provider 形式になった (ストリップ内の上下ゾーンはブロック基準のまま)。Issue #105 で長押しソフトドロップ (`dropStart` / `dropEnd` の対発火、保持タイマー満了前の移動での取り消し、長押し後の pointerup で `drop` を再発火しないこと、上ゾーン長押しの無発火、pointercancel / window blur / detach での `dropEnd`、provider の評価タイミング) の検証を追加。 Issue #142 で 2 本指ドラッグ回転 (重心の水平移動 ±50px で発火、斜めは水平成分のみ、縦のみ・静止は無発火、発火時に角度・ドラッグ両方の累積をリセット) と、テリトリー単位の回転 (同じテリトリーの 2 本指のみ組になる) の検証を追加。
 - `src/scenes/effects/BubbleParticleSystem.test.ts` — `emitBubbles` での生成数、`update` の上昇移動、寿命到達での自動削除、`destroy()` のクリア (jsdom + 決定論的 RNG)。`kind: 'clear'` (#19) は `'land'` より上昇速度が遅いこと、速度レンジが -25..-45 px/s、寿命レンジが 1500..2500ms に収まることを検証。
 - `src/scenes/effects/WaterSurface.test.ts` — `splash` での登録、500ms 経過後の自動削除、複数 splash の独立寿命 (jsdom + 手動クロック)。
 - `src/scenes/effects/BeakerFrame.test.ts` — `getBackLayer` / `getFrontLayer` の取得、`destroy` 後の二重破棄耐性、デフォルト/カスタムオプションでの生成 (jsdom)。
@@ -747,7 +746,7 @@ Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`s
 - `src/persistence/saveStorage.test.ts` — localStorage 単一スロットの save/load 往復・キー非衝突・空/壊れ/検証 NG スロット → null、`setItem`/`getItem`/`removeItem` の throw 握りつぶし、`readGameStateFromUrl` の抽出・欠落・先頭 `?` 有無、`toStateQueryParam` の二重 encode なし結合 round-trip を検証 (jsdom、20 ケース)。
 - `src/persistence/bootPlan.test.ts` — 起動プランの純粋関数 `planBootRestore` を検証 (Issue #133): プランは `pendingContinue` / `continueFromUrl` のみで構成され (タイトル表示は呼び出し側の固定挙動)、URL 候補優先 → localStorage フォールバック、不正 / 終端状態 (`cleared` / `gameover`) の候補は `pendingContinue: null`、URL 由来の採用時のみ `continueFromUrl: true` (Node)。
 
-**カバー済み** (Phase 3 review の should 指摘を #54 / #55 で解消): VersusScene の対戦ロジック (お邪魔送信 `transferGarbage`、勝敗判定 `handleEnd`)、`PlayerBoard` の `consumePendingGarbage` / `garbageReceived`、ChainRunner の `onClear` 順序を `VersusScene.test.ts` / `PlayerBoard.test.ts` / `ChainRunner.order.test.ts` でカバー (#54 / #55)。
+**カバー済み** (Phase 3 review の should 指摘を #54 / #55 で解消): VersusScene のバトルロジック (お邪魔送信 `transferGarbage`、勝敗判定 `handleEnd`)、`PlayerBoard` の `consumePendingGarbage` / `garbageReceived`、ChainRunner の `onClear` 順序を `VersusScene.test.ts` / `PlayerBoard.test.ts` / `ChainRunner.order.test.ts` でカバー (#54 / #55)。
 
 ```bash
 npm test          # 1 回実行
@@ -774,13 +773,13 @@ DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピン
 
 ## シーン構成 (Issue #21)
 
-タイトル / シングル / 対戦 / リザルト / 設定の 5 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する (Issue #168 で棋譜再生画面が 6 つ目として加わった)。画面切り替えは即時で、カメラは対象シーンの座標へアニメーションなしにスナップする (旧実装の `cubicInOut` tween によるパン&ズーム遷移は kako の指示で撤去)。例外はリザルトで、Issue #150 以降は誌面上の独立ページへカメラを動かさず、決着したゲーム画面のページ上にオーバーレイとして表示する (下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照)。
+タイトル / シングル / バトル / リザルト / 設定の 5 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する (Issue #168 で棋譜再生画面が 6 つ目として加わった)。画面切り替えは即時で、カメラは対象シーンの座標へアニメーションなしにスナップする (旧実装の `cubicInOut` tween によるパン&ズーム遷移は kako の指示で撤去)。例外はリザルトで、Issue #150 以降は誌面上の独立ページへカメラを動かさず、決着したゲーム画面のページ上にオーバーレイとして表示する (下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照)。
 
 ### 誌面上のシーン配置 (`main.ts`)
 
 | シーン | 誌面ローカル (x, y) | scale | コンポーネント                                                   |
 | ------ | ------------------- | ----- | ---------------------------------------------------------------- |
-| title  | (400, 325)          | 1.0   | `TitleScene` (ロゴ + シングル/対戦/設定/終了の素のテキストメニュー。再開可能なセーブがあるときだけ「つづきから」行が先頭に加わる, Issue #133) |
+| title  | (400, 325)          | 1.0   | `TitleScene` (ロゴ + シングル/バトル/設定/終了の素のテキストメニュー。再開可能なセーブがあるときだけ「つづきから」行が先頭に加わる, Issue #133) |
 | single | (1500, 325)         | 1.0   | `GameScene.board` (シングル用 `PlayerBoard`)                     |
 | versus | (2700, 325)         | 1.0   | `VersusScene` (2 つの `PlayerBoard` を横並び)                    |
 | result | (2000, 1200)        | 1.0   | `ResultScene` (cleared/gameover/win/lose に応じた見出し + score)。Issue #150 以降この変換は登録のみでカメラはここへ動かさず、`ResultScene` は土台ページ (single / versus) 上のオーバーレイとして配置する |
@@ -813,7 +812,7 @@ class SceneManager {
 | ------ | ------------------ | ---------------------------------------------------------- |
 | Title  | `1`                | シングル開始 (= single へ navigate)                        |
 | Title  | `C`                | 「つづきから」(再開可能なセーブがあるときだけ、その state で再開。Issue #133) |
-| Title  | `2`                | 対戦開始 (= versus へ navigate)                            |
+| Title  | `2`                | バトル開始 (= versus へ navigate)                            |
 | Title  | `3`                | 設定 (= options へ navigate, Issue #85)                    |
 | Title  | `Escape` / `Enter` | 終了 (ブラウザでは no-op) / シングル開始                   |
 | Options | `Escape`          | タイトルへ戻る (= title へ navigate)                       |
@@ -823,7 +822,7 @@ class SceneManager {
 | Single | `← → ↓ ↑ P R`      | 既存の GameScene と同じ。タッチも有効                      |
 | Single | (gameover) | 最終盤面の上に ResultScene をオーバーレイ表示 (画面遷移はしない, Issue #150) |
 | Versus | `← → ↓ ↑ R`        | キーボードは P1 のみ操作可。タッチは両プレイヤー操作可 (画面中央のテリトリー分割, Issue #142 / #144)。`R` は両盤面リスタート (Issue #87) |
-| Result | `R` / `Enter`      | onRestart (シングルなら startSingle、対戦なら startVersus) |
+| Result | `R` / `Enter`      | onRestart (シングルなら startSingle、バトルなら startVersus) |
 | Result | `Escape`           | onTitle (タイトルへ navigate)                              |
 
 `KeyboardCommand` に Issue #21 で `select1` / `select2` / `cancel` / `confirm` を追加。
@@ -832,15 +831,15 @@ class SceneManager {
 `setActiveScene('options')` は `playBgm` を呼ばない (タイトルの `bgm-title` が鳴り続ける)。
 Issue #133 で `selectContinue` (キー `C`) を追加し、タイトル画面で再開可能なセーブがあるときだけ「つづきから」を発火するのに使う (セーブが無いときは何もしない)。
 
-**ResultScene の入力猶予期間 (Issue #83)**: リザルトはゲームオーバーと同瞬間に表示され、プレイ中の連続タップがそのままボタンに当たると意図せず遷移してしまう。そのため `ResultScene` は表示開始から `RESULT_INPUT_GRACE_MS = 1000` ms の間、ボタンの `pointertap` と `attachInputs` の全コマンドを無視する (hover 描画と自動遷移なしは従来通り)。表示開始時刻はコンストラクタで記録し、時刻ソースは `ResultSceneOptions.now` で DI できる (既定 `performance.now()`、`BoardRenderer` / `WaterSurface` と同じ流儀)。シングル / 対戦とも同じ `ResultScene` を使うため追加配線は無く、`main.ts` の `showResult` は `now` を渡さない (既定で動作)。
+**ResultScene の入力猶予期間 (Issue #83)**: リザルトはゲームオーバーと同瞬間に表示され、プレイ中の連続タップがそのままボタンに当たると意図せず遷移してしまう。そのため `ResultScene` は表示開始から `RESULT_INPUT_GRACE_MS = 1000` ms の間、ボタンの `pointertap` と `attachInputs` の全コマンドを無視する (hover 描画と自動遷移なしは従来通り)。表示開始時刻はコンストラクタで記録し、時刻ソースは `ResultSceneOptions.now` で DI できる (既定 `performance.now()`、`BoardRenderer` / `WaterSurface` と同じ流儀)。シングル / バトルとも同じ `ResultScene` を使うため追加配線は無く、`main.ts` の `showResult` は `now` を渡さない (既定で動作)。
 
-## 対戦モード (Issue #21)
+## バトルモード (Issue #21)
 
 `VersusScene` は 2 個の `PlayerBoard` を横並びに配置する。両プレイヤーは独立した `GameState` (= 同じお題から `buildGameStateFromPuzzle` を 2 回呼ぶ) を持ち、物理・連鎖・スポーンを並行に進める。
 
-### 対戦の共有配布列 (Issue #147)
+### バトルの共有配布列 (Issue #147)
 
-対戦の配布は、各盤面が独立に `Math.random` を引くのではなく、マッチシードから決まる 1 本の共通列を両盤面が引く形にした (ルール面は rules.md「対戦モード」の配布の公平性を参照)。実装は純粋モジュール `src/game/sharedSequence.ts` (PixiJS / DOM 非依存、`GameState` には関数を持ち込まない):
+バトルの配布は、各盤面が独立に `Math.random` を引くのではなく、マッチシードから決まる 1 本の共通列を両盤面が引く形にした (ルール面は rules.md「バトルモード」の配布の公平性を参照)。実装は純粋モジュール `src/game/sharedSequence.ts` (PixiJS / DOM 非依存、`GameState` には関数を持ち込まない):
 
 - **シード付き PRNG**: `mulberry32(seed)` が `[0, 1)` の決定論的な列を生成し、`createSharedStream(seed)` がその値をキャッシュ配列として保持する共有ストリームを作る。
 - **消費者別カーソル (インデックス方式)**: `createConsumer()` が返す rng 関数は消費者ごとに独立したカーソルを持ち、その消費者が n 回目に引く値は共通列の n 番目の値と常に一致する。消費速度の差で相手の列がずれることはない。`reset(seed?)` は生成器とキャッシュを作り直し、全消費者のカーソルを 0 へ戻す (既存の消費者関数そのものは使い続けられる)。
@@ -849,9 +848,9 @@ Issue #133 で `selectContinue` (キー `C`) を追加し、タイトル画面�
 配線は `VersusScene` が所有する:
 
 - コンストラクタで共有ストリーム一式を作り、ピース列・お邪魔値列それぞれから P1 / P2 用の消費者を 1 本ずつ生成して固定する。各 `PlayerBoard` へはピース列消費者を `spawnRng` (連鎖後の `spawnNextBlock(state, this.spawnRng)` の補充用)、お邪魔値列消費者を `rng` (`garbageReceived` の値決め用) としてコンストラクタオプションで渡す。配線はコンストラクタオプションのみで行い、盤面生成後の差し替えはしない (共有ストリームの巻き戻しは消費者関数を保ったまま `reset` で行うため、配り直し自体が不要)。シングルプレイではどちらも既定の `Math.random` のままで、挙動は従来と変わらない。
-- **マッチシードのライフサイクル**: シードは `VersusScene` コンストラクタで決まる (`options.matchSeed`、未指定なら `generateMatchSeed()` = `Math.random` 由来の 32bit 整数。テスト等で固定した場合は引き直さない)。新規対戦では `main.ts` の `startVersus` が `versusScene.beginNewMatch()` → `versusScene.spawnInitialBlocks(s1, s2)` → `versusScene.initWithStates(s1, s2)` の順で呼ぶ: `beginNewMatch()` が (固定時を除き) シードを引き直して `resetVersusSharedStreams` で両ストリームを先頭へ戻し、`spawnInitialBlocks` が各盤面のピース列消費者で初期スポーンを引くことで、両者の最初のピースと Next キュー補充が同一内容になる。初期盤面と初期 Next キュー自体は従来通り `buildGameStateFromPuzzle` がお題から決定論的に作るもので、両者で同一である。
+- **マッチシードのライフサイクル**: シードは `VersusScene` コンストラクタで決まる (`options.matchSeed`、未指定なら `generateMatchSeed()` = `Math.random` 由来の 32bit 整数。テスト等で固定した場合は引き直さない)。新規バトルでは `main.ts` の `startVersus` が `versusScene.beginNewMatch()` → `versusScene.spawnInitialBlocks(s1, s2)` → `versusScene.initWithStates(s1, s2)` の順で呼ぶ: `beginNewMatch()` が (固定時を除き) シードを引き直して `resetVersusSharedStreams` で両ストリームを先頭へ戻し、`spawnInitialBlocks` が各盤面のピース列消費者で初期スポーンを引くことで、両者の最初のピースと Next キュー補充が同一内容になる。初期盤面と初期 Next キュー自体は従来通り `buildGameStateFromPuzzle` がお題から決定論的に作るもので、両者で同一である。
 - **リスタート (R)**: `VersusScene.restart()` は `build()` 成功後にだけ `resetVersusSharedStreams(sharedStreams, matchSeed)` で **同じマッチシード** のまま両ストリームを巻き戻し、各盤面の消費者で初期スポーンを引き直してから `initWithStates` する。したがって開始時と同一の初期盤面・同一の配布列が配り直される (新規開始のシード引き直しとは異なる)。
-- **永続化との関係**: 対戦の state は永続化されない (保存・復元・codec はシングルプレイ専用で、`src/persistence/*` に対戦の扱いは無い)。そのため復元時に配布列の途中位置を再現する必要は無く、codec に列の位置を持たせる仕組みは持たない — これが「復元経路で列の位置をどう保つか」という設計上の問いへの回答である。
+- **永続化との関係**: バトルの state は永続化されない (保存・復元・codec はシングルプレイ専用で、`src/persistence/*` にバトルの扱いは無い)。そのため復元時に配布列の途中位置を再現する必要は無く、codec に列の位置を持たせる仕組みは持たない — これが「復元経路で列の位置をどう保つか」という設計上の問いへの回答である。
 
 ### お邪魔ブロック送信 (MVP)
 
@@ -874,7 +873,7 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 
 - レート: 連鎖 1 段の消去数の `floor(N / 3)` を相手に送る (= 3 個消すごとに 1 個降る)。
 - 送信タイミング: `onChain` フックは連鎖の各段で呼ばれるので、連鎖中じわじわ相手に降っていく絵になる。
-- 内容: 1..6 の値 (= ターゲット `7` は送らない。テンポを崩さないため)。対戦では値は共有お邪魔値列の消費者 (`PlayerBoard` の `rng`) から引く (Issue #147、上記「対戦の共有配布列」参照)。値は受け取り時に確定し、保留表示と実際の落下で一致する。
+- 内容: 1..6 の値 (= ターゲット `7` は送らない。テンポを崩さないため)。バトルでは値は共有お邪魔値列の消費者 (`PlayerBoard` の `rng`) から引く (Issue #147、上記「バトルの共有配布列」参照)。値は受け取り時に確定し、保留表示と実際の落下で一致する。
 - 保留キュー (Issue #83、ぷよぷよ式): `pendingGarbageIn` は PlayerBoard のランタイム状態で、運用上のキューはこちらが実体 (`pendingGarbageOut` と同じ扱い)。Issue #145 以降は、合算キュー (本キュー + settle 残分) が `GameState.pendingGarbage` へ同期され codec の対象にもなるため「GameState に入れない・codec の対象外」ではなくなった (モデル側の参照元・同期タイミング・codec の扱いは上記「空中回転の検証拡張 (Issue #145)」参照)。`initWithState` では state が保持分を持っていればそれを引き継ぎ、無ければ空で始める。保留中は盤面セルではないため着地・連鎖・水面の各判定に関与しない (関与するのは回転の検証のみ、Issue #145)。受け取りは終端状態 (gameover / cleared) でのみ無視し、連鎖中・ポーズ中でも破棄しない。
 - 落下の配分: キューの順に列 0, 1, 2, … を巡回して 1 個ずつ割り当て、各列のスタック最上部に着地させる決定的方式。満杯列で入らない分は未配置として保持し、お邪魔連鎖の重力で空きができれば再配置する (配置試行は保留総数 + 1 回までの有界ループ)。
 - settle の対象範囲: `settlePendingGarbage` は開始時点の保留分のみをスナップショットとして対象にし、settle 自身の連鎖中に `garbageReceived` で届いた分は対象に含めず保留キューに残して次のターン境界へ持ち越す。新規到着分は配置試行されていないため未配置には数えない。
@@ -890,7 +889,7 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 
 - P2 のキーバインド (現状はキーボード ← → ↓ が P1 のみに割り当て。WASD 等は別 Issue)。
 - 連鎖段数に応じた送信量の重み付け (今は単純な `floor(N/3)`)。
-- 連鎖カウント表示・対戦専用 UI (P1/P2 のスコアパネル等)。
+- 連鎖カウント表示・バトル専用 UI (P1/P2 のスコアパネル等)。
 
 ## 音 (Issue #22)
 
@@ -942,8 +941,8 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 | `block-splash`   | `PlayerBoard` の着水処理 (水面通過時、`onEnterWater` と同じラッチでピースごとに 1 回。ハードドロップ経路も同じ、復元直後の水中ブロックでは鳴らない)。WebAudio 合成 (Issue #131) |
 | `block-clear`    | `runChain` の `onClear` (連鎖各段の消去音)。WebAudio 合成 (Issue #106) |
 | `chain-up`       | 2 連鎖目以降に `block-clear` と重ねて発火                        |
-| `puzzle-cleared` | 対戦 win 時 / タイムアタックのクリア確定時 (`PlayerBoard`、Issue #148 で cleared 遷移が復活) |
-| `game-over`      | `state.status = 'gameover'` 遷移時 / 対戦 lose 時                |
+| `puzzle-cleared` | バトル win 時 / タイムアタックのクリア確定時 (`PlayerBoard`、Issue #148 で cleared 遷移が復活) |
+| `game-over`      | `state.status = 'gameover'` 遷移時 / バトル lose 時                |
 | `ui-select`      | タイトル / リザルトのボタン操作 + キーボード confirm/cancel など |
 
 #### BGM (シーンごとに切替)
@@ -970,11 +969,11 @@ Issue #134 で右上の `MuteButton` オーバーレイは撤去した。音の 
 `src/scenes/BackButton.ts` の `BackButton` (PIXI Container 派生) を
 **`app.stage` 直下** (= `SceneManager.world` の外) に配置する。ビュー左上に
 固定で、配置は `layout.ts` の純粋関数 `backButtonPosition` が決める。
-表示はゲーム画面 (シングル / 対戦) のアクティブ時のみ (`setActiveScene`
+表示はゲーム画面 (シングル / バトル) のアクティブ時のみ (`setActiveScene`
 が可視を切り替える)。タイトル画面には出さない。リザルトには
 「タイトルへ」、設定には「もどる」が既にあるため、そちらにも出さない。
 
-- 見た目は素のテキスト「戻る」(タイトル / 設定の行と同じ共有クリック
+- 見た目は素のテキスト「もどる」(タイトル / 設定の行と同じ共有クリック
   可能スタイル (Issue #198: 太ゴシック・20px・letterSpacing 0)、
   hover でグロー + 下線、タップ判定は高さ 46px の行全体)。
 - タップは Esc (`cancel`) と同じ退出経路 (`exitGameToTitle`) を通る。
@@ -983,7 +982,7 @@ Issue #134 で右上の `MuteButton` オーバーレイは撤去した。音の 
   ランを黙って捨てない。保存先は Issue #133 の起動プラン
   (`planBootRestore`) が読む単一セーブスロット・同じ再開可能条件と
   同一なので、次回起動時にタイトル画面の「つづきから」候補になる。
-  対戦にはセーブ機構が無いため保存しない
+  バトルにはセーブ機構が無いため保存しない
   (シングル側の既存セーブにも触らない)。
 
 ### キーボードショートカット
@@ -1090,26 +1089,26 @@ ShaderFilter / displacement のような重い処理は本 Issue では使わず
 
 ## ゲーム盤面コンテナの可視制御 (Issue #146)
 
-シングル盤面 (`GameScene.board`) は SceneManager の world に直接載り、対戦の表示器 3 つ (各プレイヤーのスコア + 共有の経過時間) と両盤面は `VersusScene` コンテナの子である。これらの可視切り替えはフッター (#132)・戻るボタン (#134) と同じく `setActiveScene(key)` に集約する。当初は `gameScene.board.visible = key === 'single'` / `versusScene.visible = key === 'versus'` で対応するゲーム画面がアクティブな間だけ表示していたが、Issue #150 以降は純粋関数 `boardVisibilityForScene(key, overlayBase)` (`src/scenes/resultOverlay.ts`) が唯一の決定源で、リザルト表示中は土台の盤面も可視に含まれる (下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照)。
+シングル盤面 (`GameScene.board`) は SceneManager の world に直接載り、バトルの表示器 3 つ (各プレイヤーのスコア + 共有の経過時間) と両盤面は `VersusScene` コンテナの子である。これらの可視切り替えはフッター (#132)・戻るボタン (#134) と同じく `setActiveScene(key)` に集約する。当初は `gameScene.board.visible = key === 'single'` / `versusScene.visible = key === 'versus'` で対応するゲーム画面がアクティブな間だけ表示していたが、Issue #150 以降は純粋関数 `boardVisibilityForScene(key, overlayBase)` (`src/scenes/resultOverlay.ts`) が唯一の決定源で、リザルト表示中は土台の盤面も可視に含まれる (下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照)。
 
 背景: 修正前は盤面コンテナの visible を制御する仕組みが無く、ゲーム未開始 (起動直後) の盤面は `placeSingleBoard` が盤面サイズ 0 で早期 return するため world 原点 (0, 0) に残り、タイトル画面のカメラ (world 原点を画面左上に写す) に盤面の子のニキシー管スコア表示だけが入り込んで、タイトルロゴの左に見えていた。表示器だけを隠す対症はせず、盤面コンテナ自体を隠すのが本筋である。配置系 (`placeSingleBoard` / `refreshLayout`) は visible を触らないため、リサイズ・再配置で隠れた盤面が非ゲーム画面に蘇ることはない。再現とコンテナ可視のシーンレベル回帰テスト ([C] 群) は `src/scenes/titleScoreLeak146.test.ts` に、配線側の静的ガード (T146 [S] 群) は `src/main.test.ts` に固定した。
 
 ## 棋譜 (Issue #168)
 
-対戦 1 回分を「初期局面 + 全着手の時系列」として記録・共有・再生するサブシステム。セーブ/継続用の codec (`src/persistence/gameStateCodec.ts`) が「再開用の局面スナップショット」なのに対し、棋譜は共有・検証・再生を目的とする別形式で、正典は YAML (形式仕様は `docs/kifu.md`)。
+バトル 1 回分を「初期局面 + 全着手の時系列」として記録・共有・再生するサブシステム。セーブ/継続用の codec (`src/persistence/gameStateCodec.ts`) が「再開用の局面スナップショット」なのに対し、棋譜は共有・検証・再生を目的とする別形式で、正典は YAML (形式仕様は `docs/kifu.md`)。
 
-- **純粋モジュール群 `src/kifu/`**: 形式 v1 の型 (`types.ts`)、盤面エンコード (`boardCodec.ts`、お題定義と同じ文字列表記)、依存追加を避けて手実装した YAML 最小サブセットのエミッタ/パーサ (`yaml.ts`、検証付きで不正入力は `KifuParseError`)、人間可読版 Markdown 生成 (`markdown.ts`)、記録の組み立て (`recorder.ts` の `KifuRecorder`)、再シミュレーションと照合 (`replay.ts` の `simulateKifu` / `verifyKifu`)、ダウンロード補助 (`download.ts`)。いずれも PixiJS / DOM 非依存 (ダウンロードの実発火を除く) で、`record → YAML → parse → record` の往復同一性をテストで固定している。
-- **記録の配線 (観測専用)**: `PlayerBoardCallbacks` に観測フックを 4 つ追加した — `onPieceLocked` (両ロック経路から固定できた場合にだけ連鎖開始前に 1 回、アンカー列・行付き)、`onNoOpLockSequence` (ロックが全体 no-op でも起動する連鎖シーケンスを 1 手として記録する)、`onPieceSpawned` (スポーン = 前の手の確定境界)、`onGarbageDropped` (ターン境界の settle 試行ごとに、その試行で盤内に入った配置 (値 + 列))。連鎖の消去は既存の `onChain` をそのまま使い、お邪魔送信量は `VersusScene.transferGarbage` が実際に転送した個数を観測する。レコーダは `GameScene.initWithState` / `VersusScene.initWithStates` で開始し、`main.ts` の `showResult` 経路で各シーンの `finishKifu()` により確定する。対戦の `finishKifu` は、決着時に連鎖中の盤面があると確定を遅延させ、両盤面の静定 (`PlayerBoard.whenChainSequenceQuiescent`) を待ってプレイヤーごとに局面を捕捉・封緘 (`KifuRecorder.sealPlayer`) してから確定し、`onKifuRecord` 経由で `ResultScene.setKifuActions` に後付けする。配線はゲームの挙動・タイミング・乱数消費に影響しない (お邪魔の値はゲームが既に決めたものを読むだけ)。
+- **純粋モジュール群 `src/kifu/`**: 形式 v1 の型 (`types.ts`)、盤面エンコード (`boardCodec.ts`、お題定義と同じ文字列表記)、依存追加を避けて手実装した YAML 最小サブセットのエミッタ/パーサ (`yaml.ts`、検証付きで不正入力は `KifuParseError`)、記録の組み立て (`recorder.ts` の `KifuRecorder`)、再シミュレーションと照合 (`replay.ts` の `simulateKifu` / `verifyKifu`)、ダウンロード補助 (`download.ts`)。いずれも PixiJS / DOM 非依存 (ダウンロードの実発火を除く) で、`record → YAML → parse → record` の往復同一性をテストで固定している。
+- **記録の配線 (観測専用)**: `PlayerBoardCallbacks` に観測フックを 4 つ追加した — `onPieceLocked` (両ロック経路から固定できた場合にだけ連鎖開始前に 1 回、アンカー列・行付き)、`onNoOpLockSequence` (ロックが全体 no-op でも起動する連鎖シーケンスを 1 手として記録する)、`onPieceSpawned` (スポーン = 前の手の確定境界)、`onGarbageDropped` (ターン境界の settle 試行ごとに、その試行で盤内に入った配置 (値 + 列))。連鎖の消去は既存の `onChain` をそのまま使い、お邪魔送信量は `VersusScene.transferGarbage` が実際に転送した個数を観測する。レコーダは `GameScene.initWithState` / `VersusScene.initWithStates` で開始し、`main.ts` の `showResult` 経路で各シーンの `finishKifu()` により確定する。バトルの `finishKifu` は、決着時に連鎖中の盤面があると確定を遅延させ、両盤面の静定 (`PlayerBoard.whenChainSequenceQuiescent`) を待ってプレイヤーごとに局面を捕捉・封緘 (`KifuRecorder.sealPlayer`) してから確定し、`onKifuRecord` 経由で `ResultScene.setKifuActions` に後付けする。配線はゲームの挙動・タイミング・乱数消費に影響しない (お邪魔の値はゲームが既に決めたものを読むだけ)。
 - **お邪魔配置の共有化**: 再生でも実プレイと同じ配置規則が必要なため、お邪魔の落下・再配置処理を `PlayerBoard` から純粋関数 (`src/game/garbage.ts`) へ抽出した。1 個の着地計算は `placeGarbageValueAtColumn` に一本化し、実プレイの settle はキューの列巡回を担う `dropGarbageValues` 経由で、棋譜再生は記録された (値, 列) を直接渡して、それぞれ使う。棋譜の `garbageDropped` は試行 × `[値, 列]` で配置そのものを記録する (値だけでは、配置できなかった値がある手で再生の列割り当てが実プレイとずれるため)。
-- **再生**: `simulateKifu` は初期盤面から `GameState` を再構築し、着手ごとに記録された最終セル配置を記録のアンカー列・行へ直接置いて `lockFallingBlock` → `settleAfterLock` (Issue #143) → `runChain` の順 (PlayerBoard のロックパスと同一順序、待機時間は全て 0) で適用し、その手の `garbageDropped` の試行ごとに記録された (値, 列) を `placeGarbageValueAtColumn` で落として試行間に連鎖を解決する (実プレイの settle ループと正確に対応)。タイムアタック (Issue #148) では 777 は通常の消去として連鎖を最後まで解き、連鎖完了後 (および settle 後) に実プレイと同じゲート付き判定 (`isTimeAttackCleared`) でクリアを再現する。お邪魔送信量は実プレイと同じ純粋関数 `garbageCountForMoveScore` (Issue #166 のしきい値ラダー) で手の合計スコアから再計算する。着手ごとに全プレイヤーの局面スナップショット (ディープコピー) を残し、`verifyKifu` が再計算した cleared / chains / score / garbageSent (対戦のみ) / garbageDropped・最終盤面・最終スコアを記録と照合する。
-- **再生画面とリザルト配線**: `ReplayScene` は `SceneManager` に登録された読み取り専用シーン (誌面座標は上記「シーン構成」の表参照) で、スナップショット列を `BoardRenderer` で表示し、`REPLAY_STEP_INTERVAL_MS` (800ms) ごとの自動送りと ←/→ キー (または confirm) でのステップ移動、Esc / 「タイトルへ」で終了できる。ライブのゲームへの入力転送は行わない。リザルト画面の棋譜行 (「棋譜 (YAML)」「棋譜 (Markdown)」「リプレイ」、キー `1` / `2` / `3`) は `main.ts` の `showResult` が棋譜確定時のみ `ResultScene` へコールバックとして渡し、ダウンロードは `downloadTextFile` + `kifuFilename` (`amanuma-kifu-YYYYMMDD-HHmm.<ext>`) で行う。
+- **再生**: `simulateKifu` は初期盤面から `GameState` を再構築し、着手ごとに記録された最終セル配置を記録のアンカー列・行へ直接置いて `lockFallingBlock` → `settleAfterLock` (Issue #143) → `runChain` の順 (PlayerBoard のロックパスと同一順序、待機時間は全て 0) で適用し、その手の `garbageDropped` の試行ごとに記録された (値, 列) を `placeGarbageValueAtColumn` で落として試行間に連鎖を解決する (実プレイの settle ループと正確に対応)。タイムアタック (Issue #148) では 777 は通常の消去として連鎖を最後まで解き、連鎖完了後 (および settle 後) に実プレイと同じゲート付き判定 (`isTimeAttackCleared`) でクリアを再現する。お邪魔送信量は実プレイと同じ純粋関数 `garbageCountForMoveScore` (Issue #166 のしきい値ラダー) で手の合計スコアから再計算する。着手ごとに全プレイヤーの局面スナップショット (ディープコピー) を残し、`verifyKifu` が再計算した cleared / chains / score / garbageSent (バトルのみ) / garbageDropped・最終盤面・最終スコアを記録と照合する。
+- **再生画面とリザルト配線**: `ReplayScene` は `SceneManager` に登録された読み取り専用シーン (誌面座標は上記「シーン構成」の表参照) で、スナップショット列を `BoardRenderer` で表示し、`REPLAY_STEP_INTERVAL_MS` (800ms) ごとの自動送りと ←/→ キー (または confirm) でのステップ移動、Esc / 「タイトルへ」で終了できる。ライブのゲームへの入力転送は行わない。リザルト画面の棋譜行 (「棋譜 (YAML)」「リプレイ」、キー `1` / `2`) は `main.ts` の `showResult` が棋譜確定時のみ `ResultScene` へコールバックとして渡し、ダウンロードは `downloadTextFile` + `kifuFilename` (`amanuma-kifu-YYYYMMDD-HHmm.yaml`) で行う。
 ## リザルトオーバーレイと盤面凍結 (Issue #150)
 
-決着 (シングルの gameover、タイムアタックのクリア / トップアウト、対戦の勝敗) の瞬間に別ページのリザルト画面へ自動遷移するのをやめ、最終盤面を残したままその上にリザルトを重ねて表示する。リザルトの内容 (見出し / スコア / 経過時間 / 勝敗、「もう一度」「タイトルへ」、Issue #97 のレイアウト) は従来の `ResultScene` のまま変えていない。変わるのは提示だけである。
+決着 (シングルの gameover、タイムアタックのクリア / トップアウト、バトルの勝敗) の瞬間に別ページのリザルト画面へ自動遷移するのをやめ、最終盤面を残したままその上にリザルトを重ねて表示する。リザルトの内容 (見出し / スコア / 経過時間 / 勝敗、「もう一度」「タイトルへ」、Issue #97 のレイアウト) は従来の `ResultScene` のまま変えていない。変わるのは提示だけである。
 
 - **オーバーレイの組み立て (`main.ts` の `showResult`)**: `navigateTo('result')` は呼ばずカメラは土台のゲーム画面 (single / versus) のページに留まる。`showResult` は暗転 (`Graphics`、色は `UI_BG`、alpha は `RESULT_OVERLAY_DIM_ALPHA = 0.55`) と新規の `ResultScene` を 1 つのオーバーレイコンテナに載せ、土台ページの位置へ置いて `SceneManager.world` に追加する。暗転はビュー全体を覆い、リサイズのたびに `layoutResultOverlay()` が描き直す。入力購読・BGM (`bgm-result`)・戻るボタン非表示は `setActiveScene('result')` の従来経路がそのまま担う。オーバーレイはリザルト以外のシーンへ移る際 (`setActiveScene` で `key !== 'result'` のとき) と次の `showResult` の冒頭で破棄する (`dismissResultOverlay`)。
 - **離脱は明示操作のみ**: リザルトを離れるのはプレイヤーの「もう一度」(リスタート) /「タイトルへ」だけであり、タイマー等による自動遷移は無い (入力猶予期間 `RESULT_INPUT_GRACE_MS` も従来通り)。
 - **盤面可視の一括判定 (`boardVisibilityForScene`)**: 純粋関数 `boardVisibilityForScene(key, overlayBase)` (`src/scenes/resultOverlay.ts`) が唯一の決定源で、Issue #146 の一括制御を拡張したもの。通常は対応するゲーム画面がアクティブなときだけその盤面が見え、タイトル / 設定では両盤面とも隠れる。`key === 'result'` のときだけ、土台 (`overlayBase`: 決着時点のアクティブシーンから `resultOverlayBaseFor` が決める `'single'` / `'versus'`) の盤面がオーバーレイの下に残って見える。土台でない側の盤面はリザルト中も隠れたままである。
-- **レイアウトは土台基準**: リザルト表示中のビュー寸法・レイアウトモードは純粋関数 `layoutSceneKeyForResult(key, overlayBase)` で土台シーン基準に決める。土台がシングルなら従来のリザルト判定 (portrait 対象) と一致し、土台が対戦なら縦長ウィンドウでも横長ビューのまま両盤面の上に重なる。
-- **盤面の凍結 (`PlayerBoard.freezeForResult`)**: 凍結は `status` を書き換えないランタイムフラグ (`frozenForResult`) で表し、解除は `initWithState` (リスタート / 新規開始) でのみ行う。凍結した盤面は `update` が描画のみになり、入力 API は全て no-op、fast-fall は解除され、経過時間も進まない。対戦では `VersusScene` が決着時に両盤面へ `freezeForResult()` を呼ぶ: 敗者は終端 status で既に止まっているが、勝者は `status = 'playing'` のままなので、凍結しないとリザルトの裏で落下・連鎖・スポーンが続いてしまう。凍結中はお邪魔の受け取り (`garbageReceived`)・排出 (`consumePendingGarbage`) も no-op / 0 で、保留お邪魔の settle へも進まない。シングルの盤面は決着時点で終端 status (`gameover` / `cleared`) になっており、従来通り描画のみの経路に入る。
+- **レイアウトは土台基準**: リザルト表示中のビュー寸法・レイアウトモードは純粋関数 `layoutSceneKeyForResult(key, overlayBase)` で土台シーン基準に決める。土台がシングルなら従来のリザルト判定 (portrait 対象) と一致し、土台がバトルなら縦長ウィンドウでも横長ビューのまま両盤面の上に重なる。
+- **盤面の凍結 (`PlayerBoard.freezeForResult`)**: 凍結は `status` を書き換えないランタイムフラグ (`frozenForResult`) で表し、解除は `initWithState` (リスタート / 新規開始) でのみ行う。凍結した盤面は `update` が描画のみになり、入力 API は全て no-op、fast-fall は解除され、経過時間も進まない。バトルでは `VersusScene` が決着時に両盤面へ `freezeForResult()` を呼ぶ: 敗者は終端 status で既に止まっているが、勝者は `status = 'playing'` のままなので、凍結しないとリザルトの裏で落下・連鎖・スポーンが続いてしまう。凍結中はお邪魔の受け取り (`garbageReceived`)・排出 (`consumePendingGarbage`) も no-op / 0 で、保留お邪魔の settle へも進まない。シングルの盤面は決着時点で終端 status (`gameover` / `cleared`) になっており、従来通り描画のみの経路に入る。
 - **#143 の settle との接続**: ロック後 settle (`settleAfterLock`) の待機中に凍結が立った場合は、`ChainRunner` 側へ渡す `shouldStop` フック (`() => this.frozenForResult`) で settle を打ち切り、接地し切っていない盤面で消去判定 (連鎖) を開始しない。進行中だった連鎖の継続側も凍結を検知したら settle・水面判定・次スポーンへ進まずシーケンスを終える (自盤面の 777 達成の確定だけは凍結より優先する。Issue #108 の TD108-VS-05 の契約)。なお実行中の `runChain` 自体は割り込まれない: 進行中の連鎖ステップは残りの消去・重力ステップまで完走し、止まるのはその後の継続処理 (お邪魔 settle・水面判定・次スポーン) だけである。お邪魔 settle 内部の連鎖についても同じで、凍結後に次イテレーションの再配置へは進まない。
