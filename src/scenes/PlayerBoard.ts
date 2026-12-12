@@ -250,7 +250,7 @@ export class PlayerBoard extends Container {
    * テストや決定論的シミュレーションのために差し替え可能にしている。
    * 対戦では VersusScene が共有お邪魔列の消費者を差し込む (Issue #147)。
    */
-  private rng: () => number
+  private readonly rng: () => number
 
   /**
    * スポーン用乱数生成器 (Issue #147)。
@@ -260,7 +260,7 @@ export class PlayerBoard extends Container {
    * 共有ピース列の消費者を差し込み、両プレイヤーに同じ列が配られる。
    * お邪魔用の `rng` とは別系統にし、一方の消費が他方をずらさない。
    */
-  private spawnRng: () => number
+  private readonly spawnRng: () => number
 
   /**
    * 連鎖 1 ステップごとの待機時間 (ms) の上書き (任意注入)。
