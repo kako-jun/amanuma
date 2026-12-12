@@ -1920,14 +1920,14 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
  * ゲーム盤面プレート実ファイルの寸法 (T111-A2, Issue #111)。
  *
  * 最終アートの実寸を上の beaker / caustics と同じく JPEG の SOF
- * マーカーから固定する (縦長 1152×2048 / 横長 1920×1280)。
+ * マーカーから固定する (縦長 1184×2096 / 横長 1920×1280)。
  * プレートを再生成・差し替えると backdrop の cover 切り出しと
  * 屈折 variant の前提寸法が変わるため、無言の寸法変更を検出する。
  */
 describe('ゲーム盤面プレート実ファイル (T111, Issue #111)', () => {
-  it('T111-A2: game-room.jpg は 1152×2048 (縦長プレートの前提寸法)', () => {
+  it('T111-A2: game-room.jpg は 1184×2096 (縦長プレートの前提寸法)', () => {
     const bytes = readFileSync(new URL('./game-room.jpg', import.meta.url))
-    expect(jpegDimensions(bytes)).toEqual({ width: 1152, height: 2048 })
+    expect(jpegDimensions(bytes)).toEqual({ width: 1184, height: 2096 })
   })
 
   it('T111-A2: game-room-wide.jpg は 1920×1280 (横長プレートの前提寸法)', () => {
