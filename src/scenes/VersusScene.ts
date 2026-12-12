@@ -13,11 +13,11 @@
  *   共有の経過時間表示を追加した。
  *
  * 入力割り当て:
- * - P1: KeyboardCommand (← → ↓) → 左の盤面
- * - P2: 物理キーが足りないので、本 Issue ではキーボード制御は P1 のみ。
- *   P2 にもタイマー駆動の物理は流すため、操作なしだとブロックは自然落下で
- *   沈み続け、最終的に列が埋まって `gameover` → P1 の不戦勝になる。
- *   2 盤面が並ぶ絵の確認用 MVP であり、ゲームバランスとしては未完成。
+ * - キーボード: KeyboardCommand (← → ↓) → P1 の盤面のみ (P2 の
+ *   キーバインドは無い)。
+ * - タッチ: Issue #144 でローカル 2 人プレイ対応。画面中心を境界と
+ *   するテリトリー (左 = P1 / 右 = P2) ごとに独立に分類され、
+ *   各プレイヤーが自分の盤面を操作する (詳細は `attachInputs`)。
  *
  * 将来 (Phase 3 後):
  * - P2 キーバインド (WASD) もしくは CPU AI / ネット対戦
@@ -50,11 +50,11 @@ export interface VersusSceneCallbacks {
   /** P2 が勝った直後に呼ばれる。 */
   onP2Win?: () => void
   /**
-   * タイムアタックで P1 が先に 777 を達成して勝った直後に呼ばれる
-   * (Issue #108)。未指定なら `onP1Win` で代替する。
+   * タイムアタックで P1 が先にクリア (7 全消し) して勝った直後に
+   * 呼ばれる (Issue #148)。未指定なら `onP1Win` で代替する。
    */
   onP1TimeAttackWin?: () => void
-  /** タイムアタックで P2 が先に 777 を達成して勝った直後に呼ばれる。 */
+  /** タイムアタックで P2 が先にクリア (7 全消し) して勝った直後に呼ばれる。 */
   onP2TimeAttackWin?: () => void
 }
 
@@ -175,7 +175,7 @@ export class VersusScene extends Container {
           this.transferGarbage(this.p1, this.p2)
         },
         onGameOver: () => this.handleEnd('p1'),
-        // タイムアタック対戦 (Issue #108): 先に 777 を達成した側の勝ち。
+        // タイムアタック対戦 (Issue #148): 先にクリアした側の勝ち。
         onTimeAttackComplete: () => this.handleTimeAttackWin('p1'),
       },
       soundManager,
@@ -336,14 +336,15 @@ export class VersusScene extends Container {
   /**
    * KeyboardManager / TouchManager の購読。
    *
-   * 本 Issue ではキーボードは P1 のみ操作可能 (P2 はキー未割当)。
-   * P2 はオートプレイなしだが、画面右半分の自領域へのタッチで操作できる。
+   * キーボードは P1 のみ操作可能 (← → ↓ 等)。P2 はキーボードでは
+   * 操作できない。
+   * タッチは Issue #144 でローカル 2 人プレイ対応になった: TouchManager
+   * が画面中心を境界とするテリトリー (エリア 0 = P1 / エリア 1 = P2)
+   * 付きでコマンドを通知し、ここでエリアに対応するプレイヤーの盤面へ
+   * 振り分ける。両テリトリーの同時タップは独立に届く。
    *
    * S5/S6: Esc (`cancel`) はゲーム中タイトルへ戻すフックを叩く。
-   * N22: TouchManager も任意で受け取り、タッチを通せるようにする。
-   * Issue #142: タッチは領域 (regionId) で振り分ける。'p2' は P2 の盤面、
-   * それ以外 (既定領域・'p1') は P1 の盤面へ送るため、画面右半分への
-   * タッチで P2 を操作できる。
+   * N22: TouchManager も任意で受け取り、タッチを盤面操作に通せるようにする。
    *
    * @param keyboard キーボード入力 Manager。
    * @param touch 任意の TouchManager。null で無効化。
@@ -390,15 +391,11 @@ export class VersusScene extends Container {
       }
     }
     unsubs.push(keyboard.onCommand(keyHandler))
-    // P2 が長押し fast-fall 中か (配線経由の dropStart / dropEnd で追跡
-    // する)。購読解除時の後始末で使う (下記)。
-    let p2FastFallHeld = false
     if (touch) {
-      const touchHandler = (cmd: TouchCommand, regionId: string): void => {
-        // 領域で対象盤面を決める (Issue #142): 'p2' のみ P2、それ以外
-        // (既定領域・'p1') は P1。既定領域を P1 に倒すことで、領域を
-        // 使わない従来の配線・テストもそのまま P1 操作になる。
-        const board = regionId === 'p2' ? this.p2 : this.p1
+      // タッチはエリア (テリトリー) に対応するプレイヤーへ振り分ける
+      // (Issue #144)。エリア 0 = P1、エリア 1 = P2。
+      const touchHandler = (cmd: TouchCommand, areaIndex: number): void => {
+        const board = areaIndex === 1 ? this.p2 : this.p1
         switch (cmd) {
           case 'left':
             board.tryMove(-1)
@@ -411,11 +408,9 @@ export class VersusScene extends Container {
             break
           case 'dropStart':
             // ブロック下の長押し: 押している間だけ加速 (Issue #105)。
-            if (board === this.p2) p2FastFallHeld = true
             board.startFastFall()
             break
           case 'dropEnd':
-            if (board === this.p2) p2FastFallHeld = false
             board.endFastFall()
             break
           case 'hardDrop':
@@ -435,14 +430,12 @@ export class VersusScene extends Container {
     return (): void => {
       if (unsubscribed) return
       unsubscribed = true
-      // シーン切替は TouchManager.detach を経由しないため、両盤面の長押し
-      // fast-fall は購読解除の時点で終わらせる (Issue #105 レビュー S2)。
+      // シーン切替は TouchManager.detach を経由しないため、両プレイヤーの
+      // 長押し fast-fall は購読解除の時点で終わらせる (Issue #105
+      // レビュー S2、Issue #144 で P2 のタッチ長押しも対象になった)。
       // 繰り返し呼んでも安全なよう 1 回だけ実行する。
-      // P2 側は長押し中 (dropStart 受信済み) のときだけ endFastFall を
-      // 呼ぶ: PlayerBoard.endFastFall は長押し中でなければ完全な no-op
-      // (保持参照の解除のみ) なので、効果は無条件呼び出しと同一。
       this.p1.endFastFall()
-      if (p2FastFallHeld) this.p2.endFastFall()
+      this.p2.endFastFall()
       for (const u of unsubs) u()
     }
   }
@@ -504,10 +497,10 @@ export class VersusScene extends Container {
   }
 
   /**
-   * タイムアタックの 777 先着達成で勝敗を確定する (Issue #108)。
+   * タイムアタックの先着クリアで勝敗を確定する (Issue #148)。
    *
    * gameover の先着確定と同じく、2 盤面の終了通知はイベントループ上で
-   * 逐次発火するため先着で勝者が確定し、同時達成は観測できない
+   * 逐次発火するため先着で勝者が確定し、同時クリアは観測できない
    * (Issue #60 の不変条件と同じ)。スコアアタック対戦は本経路を使わず、
    * 従来通り相手の gameover のみで決まる。
    */

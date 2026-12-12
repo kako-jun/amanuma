@@ -1,25 +1,33 @@
 /**
- * ゲームモード純粋ロジックの境界値テスト (Issue #108)。
+ * ゲームモード純粋ロジックの境界値テスト (Issue #108、Issue #148 で改訂)。
  *
- * 対象: 777 判定 / 経過時間 / 開始盤面選択 / モード・難易度の正規化。
+ * 対象: タイムアタッククリア判定 (isTimeAttackCleared) / 経過時間 /
+ * 開始盤面選択 / モード・難易度の正規化。
  * いずれも GameState と引数だけに依存する純粋関数。
+ *
+ * Issue #148: 「777 成立でラン終了」は廃止されたため、is777Clear の
+ * テスト (M1–M10、TD108-777-04…09、TD108-BUG-01) と
+ * shouldStopAfterStep のテスト (S1、TD108-777-12) は削除した
+ * (777-05)。777 が通常の消去メカニクスとして残ることは board.test.ts
+ * の CLR-* が固定する (777-04)。不在の積極的な実行時テストは置かない。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   createEmptyBoard,
   createInitialGameState,
   type GameState,
 } from '../types/GameState'
 import type { PuzzleDefinition } from '../types/Puzzle'
-import { overflowPositionKey } from './board'
+import { countSevens } from './board'
 import { runChain } from './ChainRunner'
 import {
   advanceElapsedMs,
   chooseStartingPuzzle,
+  DEFAULT_GAME_MODE,
   formatElapsedMs,
   gameDifficultyOf,
   gameModeOf,
-  is777Clear,
+  isTimeAttackCleared,
 } from './mode'
 
 function stateWith(rows: string[]): GameState {
@@ -35,285 +43,7 @@ function stateWith(rows: string[]): GameState {
   return state
 }
 
-const key = (r: number, c: number): number => r * 5 + c
-
-describe('is777Clear (Issue #108)', () => {
-  it('M1: 横に 7 が 3 つ連続して消える場合は true', () => {
-    const s = stateWith([
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.777.',
-    ])
-    expect(is777Clear(s, new Set([key(9, 1), key(9, 2), key(9, 3)]))).toBe(true)
-  })
-
-  it('M2: 縦に 7 が 3 つ連続して消える場合は true', () => {
-    const s = stateWith([
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '..7..',
-      '..7..',
-      '..7..',
-    ])
-    expect(is777Clear(s, new Set([key(7, 2), key(8, 2), key(9, 2)]))).toBe(true)
-  })
-
-  it('M3: 7 が 2 つだけでは false (境界値)', () => {
-    const s = stateWith([
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.77..',
-    ])
-    expect(is777Clear(s, new Set([key(9, 1), key(9, 2)]))).toBe(false)
-  })
-
-  it('M4: 7 が 4 つ連続すれば true', () => {
-    const s = stateWith([
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '7777.',
-    ])
-    expect(
-      is777Clear(s, new Set([key(9, 0), key(9, 1), key(9, 2), key(9, 3)]))
-    ).toBe(true)
-  })
-
-  it('M5: 盤面に 7 が 3 つあっても、消去位置に含まれない 7 は数えない', () => {
-    const s = stateWith([
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '777..',
-    ])
-    // 中央の 7 だけ消去位置に含まない → 連続は 1 個ずつに分断される。
-    expect(is777Clear(s, new Set([key(9, 0), key(9, 2)]))).toBe(false)
-  })
-
-  it('M6: 合計 7 の通常消去 (3+4) では false', () => {
-    const s = stateWith([
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.34..',
-    ])
-    expect(is777Clear(s, new Set([key(9, 1), key(9, 2)]))).toBe(false)
-  })
-
-  it('M7: 7 を 1 個含む合計 7 消去 (7 は単独) では false', () => {
-    // 1+... ではなく、7 単独は特別ルール側。positions に 7 が 1 個だけ。
-    const s = stateWith([
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '7....',
-    ])
-    expect(is777Clear(s, new Set([key(9, 0)]))).toBe(false)
-  })
-
-  it('M8: はみ出し 7 + 自列の 7 が 2 つで縦 3 連続になれば true', () => {
-    const s = stateWith([
-      '..7..',
-      '..7..',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-    ])
-    s.overflowCells = [{ value: 7, col: 2, row: -1 }]
-    expect(
-      is777Clear(s, new Set([overflowPositionKey(2, -1), key(0, 2), key(1, 2)]))
-    ).toBe(true)
-  })
-
-  it('M9: 空の消去位置では false', () => {
-    const s = stateWith(['777..'])
-    expect(is777Clear(s, new Set())).toBe(false)
-  })
-
-  it('M10: 斜めの 7 の並びは連続ではない (false)', () => {
-    const s = stateWith([
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '7....',
-      '.7...',
-      '..7..',
-    ])
-    expect(is777Clear(s, new Set([key(7, 0), key(8, 1), key(9, 2)]))).toBe(
-      false
-    )
-  })
-})
-
-describe('is777Clear 追加観点 (TD108, Issue #108)', () => {
-  const empty = [
-    '.....',
-    '.....',
-    '.....',
-    '.....',
-    '.....',
-    '.....',
-    '.....',
-    '.....',
-    '.....',
-    '.....',
-  ]
-
-  it('TD108-777-04: 7.7.7 のように間が空いた 7 は連続ではない (false)', () => {
-    const rows = [...empty]
-    rows[9] = '7.7.7'
-    const s = stateWith(rows)
-    expect(is777Clear(s, new Set([key(9, 0), key(9, 2), key(9, 4)]))).toBe(
-      false
-    )
-  })
-
-  it('TD108-777-05: L 字 (角 + 横隣 + 縦隣) は連続ではない (false)', () => {
-    const rows = [...empty]
-    rows[8] = '..7..'
-    rows[9] = '..77.'
-    const s = stateWith(rows)
-    expect(is777Clear(s, new Set([key(8, 2), key(9, 2), key(9, 3)]))).toBe(
-      false
-    )
-  })
-
-  it('TD108-777-06: 縦に 7,3,7,7 と 3 が割る並びは false', () => {
-    const rows = [...empty]
-    rows[6] = '..7..'
-    rows[7] = '..3..'
-    rows[8] = '..7..'
-    rows[9] = '..7..'
-    const s = stateWith(rows)
-    expect(
-      is777Clear(s, new Set([key(6, 2), key(7, 2), key(8, 2), key(9, 2)]))
-    ).toBe(false)
-  })
-
-  it('TD108-777-07a: はみ出し 7 (col2) + (0,2) の 7 だけでは false', () => {
-    const rows = [...empty]
-    rows[0] = '..7..'
-    const s = stateWith(rows)
-    s.overflowCells = [{ value: 7, col: 2, row: -1 }]
-    expect(
-      is777Clear(s, new Set([overflowPositionKey(2, -1), key(0, 2)]))
-    ).toBe(false)
-  })
-
-  it('TD108-777-07b: はみ出しの列が盤面の 7 の列とずれていれば false', () => {
-    const rows = [...empty]
-    rows[0] = '..7..'
-    rows[1] = '..7..'
-    const s = stateWith(rows)
-    s.overflowCells = [{ value: 7, col: 3, row: -1 }]
-    expect(
-      is777Clear(s, new Set([overflowPositionKey(3, -1), key(0, 2), key(1, 2)]))
-    ).toBe(false)
-  })
-
-  it('TD108-777-07c: はみ出しの値が 3 では盤面の 7 が 2 つあっても false', () => {
-    const rows = [...empty]
-    rows[0] = '..7..'
-    rows[1] = '..7..'
-    const s = stateWith(rows)
-    s.overflowCells = [{ value: 3, col: 2, row: -1 }]
-    expect(
-      is777Clear(s, new Set([overflowPositionKey(2, -1), key(0, 2), key(1, 2)]))
-    ).toBe(false)
-  })
-
-  it('TD108-777-07d: はみ出し経由の横連続は作れない (false)', () => {
-    const rows = [...empty]
-    rows[0] = '..77.'
-    const s = stateWith(rows)
-    s.overflowCells = [{ value: 7, col: 2, row: -1 }]
-    expect(
-      is777Clear(s, new Set([overflowPositionKey(2, -1), key(0, 2), key(0, 3)]))
-    ).toBe(false)
-  })
-
-  it('TD108-777-08: 本物の 777 と無関係な合計 7 ペアが混ざっても true', () => {
-    const rows = [...empty]
-    rows[8] = '34...'
-    rows[9] = '777..'
-    const s = stateWith(rows)
-    expect(
-      is777Clear(
-        s,
-        new Set([key(9, 0), key(9, 1), key(9, 2), key(8, 0), key(8, 1)])
-      )
-    ).toBe(true)
-  })
-
-  it('TD108-777-09: 2,2,3 の連続も、散らばった {7,3,4} も false', () => {
-    const rows = [...empty]
-    rows[9] = '223..'
-    const s = stateWith(rows)
-    expect(is777Clear(s, new Set([key(9, 0), key(9, 1), key(9, 2)]))).toBe(
-      false
-    )
-    const rows2 = [...empty]
-    rows2[7] = '7....'
-    rows2[8] = '..3..'
-    rows2[9] = '....4'
-    const s2 = stateWith(rows2)
-    expect(is777Clear(s2, new Set([key(7, 0), key(8, 2), key(9, 4)]))).toBe(
-      false
-    )
-  })
-
+describe('advanceElapsedMs 追加観点 (TD108, Issue #108)', () => {
   it('TD108-TIME-04: advanceElapsedMs の Infinity / NaN 境界', () => {
     // 非有限の蓄積値は 0 として扱い、有限の delta だけが加わる。
     expect(advanceElapsedMs(Number.POSITIVE_INFINITY, 10)).toBe(10)
@@ -322,26 +52,6 @@ describe('is777Clear 追加観点 (TD108, Issue #108)', () => {
     // 非有限の delta は無視される。
     expect(advanceElapsedMs(100, Number.POSITIVE_INFINITY)).toBe(100)
     expect(advanceElapsedMs(100, Number.NEGATIVE_INFINITY)).toBe(100)
-  })
-})
-
-describe('TD108-BUG-01: 行境界を跨ぐ偽 777 (Issue #108)', () => {
-  it('TD108-BUG-01: (8,3),(8,4),(9,0) の 7 は行を跨ぐため連続ではない (false)', () => {
-    const s = stateWith([
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '...77',
-      '7....',
-    ])
-    expect(is777Clear(s, new Set([key(8, 3), key(8, 4), key(9, 0)]))).toBe(
-      false
-    )
   })
 })
 
@@ -371,12 +81,21 @@ describe('advanceElapsedMs / formatElapsedMs (Issue #108)', () => {
 })
 
 describe('gameModeOf / gameDifficultyOf (Issue #108)', () => {
-  it('N1: 未指定は既定値 (puzzle / easy) に正規化される', () => {
+  it('DEF-02 (旧 N1): 未指定は既定値 (timeAttack / easy) に正規化され、DEFAULT_GAME_MODE は timeAttack', () => {
     const s = createInitialGameState()
     delete s.mode
     delete s.difficulty
-    expect(gameModeOf(s)).toBe('puzzle')
+    expect(gameModeOf(s)).toBe('timeAttack')
     expect(gameDifficultyOf(s)).toBe('easy')
+    expect(DEFAULT_GAME_MODE).toBe('timeAttack')
+  })
+
+  it('DEF-01: createInitialGameState() の既定は timeAttack / easy / elapsedMs 0 / playing', () => {
+    const s = createInitialGameState()
+    expect(s.mode).toBe('timeAttack')
+    expect(s.difficulty).toBe('easy')
+    expect(s.elapsedMs).toBe(0)
+    expect(s.status).toBe('playing')
   })
 
   it('N2: 指定値はそのまま返る', () => {
@@ -445,7 +164,7 @@ describe('chooseStartingPuzzle (Issue #108)', () => {
   })
 })
 
-describe('runChain の shouldStopAfterStep (Issue #108)', () => {
+describe('runChain は 777 でも打ち切られない (Issue #148、777-02 の純粋関数版)', () => {
   // 土台: col2 に 7,7,(3),7 と並び、row8 の 3+4 が 1 段目で消えると
   // 重力で 7 が 3 つ縦に揃って 2 段目が成立する盤面。
   const chainBoard = (): GameState =>
@@ -462,20 +181,7 @@ describe('runChain の shouldStopAfterStep (Issue #108)', () => {
       '..7..',
     ])
 
-  it('S1: true を返すステップで連鎖が打ち切られ、後続ステップは進まない', async () => {
-    const s = chainBoard()
-    const result = await runChain(s, {
-      stepDelayMs: 0,
-      gravityStepDelayMs: 0,
-      shouldStopAfterStep: () => true,
-    })
-    expect(result.chainLevel).toBe(1)
-    // 1 段目 (3+4) だけが消え、重力で揃った 777 は残る。
-    expect([s.board[7][2], s.board[8][2], s.board[9][2]]).toEqual([7, 7, 7])
-    expect(s.board[8][3]).toBeNull()
-  })
-
-  it('S2: フック未指定では従来通り最後まで連鎖する', async () => {
+  it('S2 (改訂): 打ち切りフックは廃止され、777 を含む連鎖は最後まで進む', async () => {
     const s = chainBoard()
     const result = await runChain(s, {
       stepDelayMs: 0,
@@ -483,51 +189,6 @@ describe('runChain の shouldStopAfterStep (Issue #108)', () => {
     })
     expect(result.chainLevel).toBe(2)
     expect(s.board.flat().every(c => c === null)).toBe(true)
-  })
-
-  it('TD108-777-12: shouldStopAfterStep はステップごとに異なる位置集合で呼ばれ、消去が無ければ呼ばれない', async () => {
-    const calls: { positions: Set<number>; chainLevel: number }[] = []
-    const s = chainBoard()
-    const result = await runChain(s, {
-      stepDelayMs: 0,
-      gravityStepDelayMs: 0,
-      shouldStopAfterStep: (positions, chainLevel) => {
-        calls.push({ positions: new Set(positions), chainLevel })
-        return false
-      },
-    })
-    expect(result.chainLevel).toBe(2)
-    expect(calls).toHaveLength(2)
-    expect(calls[0].chainLevel).toBe(1)
-    expect(calls[1].chainLevel).toBe(2)
-    // 1 段目は 3+4 の位置、2 段目は 777 の位置で、集合は相異なる。
-    expect(calls[0].positions).toEqual(new Set([key(8, 2), key(8, 3)]))
-    expect(calls[1].positions).toEqual(
-      new Set([key(7, 2), key(8, 2), key(9, 2)])
-    )
-    expect(calls[0].positions).not.toEqual(calls[1].positions)
-
-    // 消去可能な位置が無い盤面ではフックは呼ばれず、結果は 0 件。
-    const hook = vi.fn(() => false)
-    const empty = stateWith([
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-      '.....',
-    ])
-    const none = await runChain(empty, {
-      stepDelayMs: 0,
-      gravityStepDelayMs: 0,
-      shouldStopAfterStep: hook,
-    })
-    expect(none).toEqual({ chainLevel: 0, totalClears: 0 })
-    expect(hook).not.toHaveBeenCalled()
   })
 
   it('TD108-DIFF-01: RNG は厳密プール内でのみ適用される (easy/single の末尾)', () => {
@@ -594,5 +255,62 @@ describe('runChain の shouldStopAfterStep (Issue #108)', () => {
     expect(second).toBe(first)
     expect(input).toEqual(snapshot)
     expect(input.map(p => p.id)).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('isTimeAttackCleared (Issue #148、SA-05)', () => {
+  it('SA-05: scoreAttack + 7 ゼロ → false、timeAttack + 7 ゼロ → true、timeAttack + 7 あり → false', () => {
+    const zero = stateWith([
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.34..',
+    ])
+    zero.mode = 'scoreAttack'
+    expect(countSevens(zero)).toBe(0)
+    expect(isTimeAttackCleared(zero)).toBe(false)
+
+    zero.mode = 'timeAttack'
+    expect(isTimeAttackCleared(zero)).toBe(true)
+
+    const withSeven = stateWith([
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '7....',
+    ])
+    withSeven.mode = 'timeAttack'
+    expect(isTimeAttackCleared(withSeven)).toBe(false)
+    // はみ出しの 7 も数える (countSevens は盤面 + はみ出し)。
+    const overflowSeven = stateWith([
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+    ])
+    overflowSeven.mode = 'timeAttack'
+    overflowSeven.overflowCells = [{ value: 7, col: 0, row: -1 }]
+    expect(isTimeAttackCleared(overflowSeven)).toBe(false)
+    // 注: 7 ゼロの timeAttack が純粋関数レベルで true になるのは仕様通り。
+    // 「最初から 7 が無い盤面をクリアにしない」ゲートは PlayerBoard 側
+    // (固定前スナップショット) が担う (EDGE-01 / EDGE-02 / EDGE-09)。
   })
 })

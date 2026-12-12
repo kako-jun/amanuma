@@ -594,6 +594,11 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
   it('PS-V03: 連鎖中の入力はタイマー状態を作らず、次ピースの着地ディレイはきれいな全量 500ms になる', async () => {
     const playSfx = vi.fn()
     const state = freshState()
+    // Issue #148: 本テストの意図は連鎖中入力と着地ディレイであり、
+    // 7 全消しでランが終了するモードは対象外。既定モードが
+    // timeAttack になったため scoreAttack を明示する
+    // (timeAttack では同じ盤面がクリアになる)。
+    state.mode = 'scoreAttack'
     // 固定すると 7 の列が消える 1 ステップ連鎖の局面。
     state.board[7][2] = 7
     state.board[8][2] = 7
