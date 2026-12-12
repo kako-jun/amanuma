@@ -37,8 +37,8 @@ import {
   type BackdropContext,
 } from '../layout'
 
-/** 接地影スプライトの alpha (Issue #79)。 */
-export const CONTACT_SHADOW_ALPHA = 0.5
+/** 接地影スプライトの alpha (Issue #79、Issue #205 で 0.5 → 0.85 に強化)。 */
+export const CONTACT_SHADOW_ALPHA = 0.85
 
 /** コースティクスの基本 alpha。呼吸で ±CAUSTICS_ALPHA_SWING 揺れる。 */
 const CAUSTICS_ALPHA = 0.11

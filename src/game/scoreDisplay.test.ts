@@ -29,6 +29,7 @@ import {
   NIXIE_FLICKER_SECONDARY_PHASE_FACTOR,
   NIXIE_FLICKER_SECONDARY_RATE_RATIO,
   NIXIE_FLICKER_SECONDARY_WEIGHT,
+  NIXIE_GLYPH_ASPECT,
   NIXIE_SHADOW_FEATHER_RATIO,
   NIXIE_SHADOW_MARGIN_RATIO,
   NIXIE_SHADOW_PEAK_ALPHA,
@@ -403,12 +404,9 @@ describe('nixieUnitLayout の手数行と絶対寸法 (Issue #176)', () => {
 })
 
 describe('質感パラメータと純粋関数 (Issue #177)', () => {
-  it('NX-26: 数字グリフの利得は色 1.18 / alpha 1.35 で、alpha 利得の方が大きい', () => {
-    expect(NIXIE_DIGIT_COLOR_GAIN).toBe(1.18)
-    expect(NIXIE_DIGIT_ALPHA_GAIN).toBe(1.35)
-    expect(NIXIE_DIGIT_COLOR_GAIN).toBeGreaterThan(1)
-    expect(NIXIE_DIGIT_ALPHA_GAIN).toBeGreaterThan(1)
-    expect(NIXIE_DIGIT_ALPHA_GAIN).toBeGreaterThan(NIXIE_DIGIT_COLOR_GAIN)
+  it('NX-26: 数字グリフの利得は色・alpha とも 1.0 で中立 (Issue #188 の新原画は補正不要)', () => {
+    expect(NIXIE_DIGIT_COLOR_GAIN).toBe(1.0)
+    expect(NIXIE_DIGIT_ALPHA_GAIN).toBe(1.0)
   })
 
   it('NX-27: 強化行列は 20 要素で、対角だけが利得、オフセット列は 0、呼ぶたび独立した配列を返す', () => {
@@ -512,8 +510,8 @@ describe('質感パラメータと純粋関数 (Issue #177)', () => {
     expect(rect.height).toBeGreaterThanOrEqual(0)
   })
 
-  it('NX-30: 明滅倍率は密な掃引でも常に 1 ± 0.035 の範囲に収まる', () => {
-    expect(NIXIE_FLICKER_AMPLITUDE).toBe(0.035)
+  it('NX-30: 明滅倍率は密な掃引でも常に 1 ± 0.02 の範囲に収まる', () => {
+    expect(NIXIE_FLICKER_AMPLITUDE).toBe(0.02)
     let min = Number.POSITIVE_INFINITY
     let max = Number.NEGATIVE_INFINITY
     for (let glyphIndex = 0; glyphIndex <= 12; glyphIndex++) {
@@ -523,12 +521,12 @@ describe('質感パラメータと純粋関数 (Issue #177)', () => {
         if (v > max) max = v
       }
     }
-    // 浮動小数の丸め誤差ぶんだけ緩める (数学的な範囲は [0.965, 1.035])。
-    expect(min).toBeGreaterThanOrEqual(0.965 - 1e-9)
-    expect(max).toBeLessThanOrEqual(1.035 + 1e-9)
+    // 浮動小数の丸め誤差ぶんだけ緩める (数学的な範囲は [0.98, 1.02])。
+    expect(min).toBeGreaterThanOrEqual(0.98 - 1e-9)
+    expect(max).toBeLessThanOrEqual(1.02 + 1e-9)
     // 範囲の下限・上限付近まで実際に振れている (定数 1 ではない)。
-    expect(min).toBeLessThan(0.98)
-    expect(max).toBeGreaterThan(1.02)
+    expect(min).toBeLessThan(0.99)
+    expect(max).toBeGreaterThan(1.01)
   })
 
   it('NX-31: 明滅の長時間平均は 1.0 に一致し、残りの明滅定数も値で固定する', () => {
@@ -604,5 +602,10 @@ describe('質感パラメータと純粋関数 (Issue #177)', () => {
       nixieFlickerAt(Number.POSITIVE_INFINITY, -1)
       nixieFlickerAt(-1000, 1e9)
     }).not.toThrow()
+  })
+
+  it('NX-34: グリフのアスペクトは共通キャンバス 96×144 の比率そのもの (Issue #188)', () => {
+    // tools/make-nixie-assets.py の GLYPH_CANVAS_W/H と一致させること。
+    expect(NIXIE_GLYPH_ASPECT).toBe(96 / 144)
   })
 })

@@ -14,7 +14,7 @@
   使わず、内容の bounding box で切り取り、矩形フェザーマスク
   (ビーカー写真と同じ考え方) で縁を溶かして PNG 化する。
 
-使い方:
+使い方 (従来モード):
     python3 tools/make-nixie-assets.py DIGITS_RAW SYMBOLS_RAW BASE_RAW OUT_DIR
 
 - DIGITS_RAW: 管が 10 本横一列に並び、左から 0..9 を表示した生成画像。
@@ -22,6 +22,24 @@
 - BASE_RAW: 台座だけを正面から写した生成画像。
 - 出力: nixie-digit-{0..9}.png / nixie-plus.png / nixie-colon.png /
   nixie-base.png を OUT_DIR へ書く。
+
+使い方 (v2 モード、Issue #188):
+    python3 tools/make-nixie-assets.py v2 DIGITS_RAW SYMBOLS_RAW OUT_DIR
+
+読みやすさ優先で再生成した新原画 (太く明るいフィラメント数字、管内の
+メッシュは極薄) から、グリフ 12 点だけを作り直すモード。台座
+(nixie-base.png) は再生成しない。
+
+- DIGITS_RAW: 管が 10 本横一列に並び、左から 0..9 を表示した生成画像
+  (従来モードと同じレイアウト)。
+- SYMBOLS_RAW: 管が 11 本横一列に並んだ生成画像。左から 0..8 の数字管が
+  並び、最後から 2 本目が「3 点ドット」の管、最後が '+' の管、という
+  レイアウトを前提とする。'+' は最後の管から取る。':' は 3 点ドットの
+  管から作る: 中央のドットを純粋な黒 (0, 0, 0) で塗り潰して消し
+  (輝度→alpha 変換では黒 = 透明になるため、表示サイズでは見えなく
+  なる)、2 点のコロンにする。
+- 出力: nixie-digit-{0..9}.png / nixie-plus.png / nixie-colon.png の
+  12 点だけを OUT_DIR へ書く。
 """
 
 from __future__ import annotations
@@ -29,7 +47,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 # 全グリフ共通のキャンバス寸法 [px]。表示時の実寸 (主表示で高さ 40px) の
 # 約 2 倍で、src/game/scoreDisplay.ts の NIXIE_GLYPH_ASPECT (= 96 / 144)
@@ -123,6 +141,107 @@ def process_glyphs(raw_path: Path, names: list[str], out_dir: Path) -> None:
         print(f"{name}: bbox={bbox}")
 
 
+# --- v2 モード (Issue #188) -------------------------------------------
+# コロンの元になる 3 点ドット管のドット検出に使う輝度しきい値。ドットの
+# 芯は明るい (輝度 200+) 一方、管のガラス縁・メッシュはこの値より暗い
+# ため、この値で連結成分を取るとドット 3 個だけが大きく残る (新原画で
+# 実測: しきい値 120 で 3 成分、各 ~1000 px。その他の成分はノイズ級)。
+DOT_LUM_THRESHOLD = 120
+# ドットとみなす連結成分の最小面積 [px]。これ未満はノイズとして捨てる。
+DOT_MIN_AREA_PX = 200
+# 中央ドットを消すとき、その bbox を全方向へ広げる量 [px]。ドットの
+# ハロー (しきい値 50 付近まで広がる淡い光) まで覆うための余裕。
+# 上下は隣ドットとの中点でクリップするので、隣のドットには届かない。
+DOT_COVER_MARGIN_PX = 28
+
+
+def bright_components(
+    lum_crop: Image.Image, threshold: int, min_area: int
+) -> list[tuple[int, int, int, int]]:
+    """輝度が threshold 超の連結成分の bbox 一覧を返す (面積 min_area 以上)。"""
+    w, h = lum_crop.size
+    px = lum_crop.load()
+    seen = bytearray(w * h)
+    boxes: list[tuple[int, int, int, int]] = []
+    for y in range(h):
+        for x in range(w):
+            i = y * w + x
+            if seen[i] or px[x, y] <= threshold:
+                continue
+            stack = [(x, y)]
+            seen[i] = 1
+            area = 0
+            x0 = x1 = x
+            y0 = y1 = y
+            while stack:
+                cx, cy = stack.pop()
+                area += 1
+                x0 = min(x0, cx)
+                x1 = max(x1, cx)
+                y0 = min(y0, cy)
+                y1 = max(y1, cy)
+                for nx, ny in (
+                    (cx + 1, cy),
+                    (cx - 1, cy),
+                    (cx, cy + 1),
+                    (cx, cy - 1),
+                ):
+                    if 0 <= nx < w and 0 <= ny < h:
+                        j = ny * w + nx
+                        if not seen[j] and px[nx, ny] > threshold:
+                            seen[j] = 1
+                            stack.append((nx, ny))
+            if area >= min_area:
+                boxes.append((x0, y0, x1 + 1, y1 + 1))
+    return boxes
+
+
+def erase_middle_dot(im: Image.Image, bbox: tuple[int, int, int, int]) -> Image.Image:
+    """3 点ドット管 (bbox) の中央ドットを純粋な黒 (0, 0, 0) で塗り潰した画像を返す。
+
+    ドット 3 個を輝度連結成分で検出し (ちょうど 3 個でなければ失敗)、
+    y 順の中央のものの bbox を {@link DOT_COVER_MARGIN_PX} だけ広げて
+    (上下は隣ドットとの中点でクリップ) 黒で塗る。輝度→alpha 変換後の
+    グリフでは塗った部分は透明になり、2 点のコロンとして読める。
+    """
+    x0, y0, x1, y1 = bbox
+    lum_crop = luminance(im).crop(bbox)
+    dots = bright_components(lum_crop, DOT_LUM_THRESHOLD, DOT_MIN_AREA_PX)
+    dots.sort(key=lambda b: (b[1] + b[3]) / 2)
+    if len(dots) != 3:
+        raise SystemExit(
+            f"ドット数が想定と違う: expected=3, got={len(dots)} {dots}"
+        )
+    top, mid, bottom = dots
+    m = DOT_COVER_MARGIN_PX
+    cover = (
+        x0 + max(0, mid[0] - m),
+        y0 + max(mid[1] - m, (top[3] + mid[1]) // 2),
+        x0 + min(lum_crop.size[0], mid[2] + m),
+        y0 + min(mid[3] + m, (mid[3] + bottom[1]) // 2),
+    )
+    out = im.copy()
+    ImageDraw.Draw(out).rectangle(cover, fill=(0, 0, 0))
+    print(f"colon: dots={dots}, covered middle={cover}")
+    return out
+
+
+def process_symbols_v2(raw_path: Path, out_dir: Path) -> None:
+    """v2 記号シート (11 管) から '+' と ':' を作る。"""
+    im = Image.open(raw_path).convert("RGB")
+    lum = luminance(im)
+    clusters = column_clusters(lum, 11)
+    # '+' は最後の管。
+    plus_bbox = tube_bbox(lum, *clusters[-1])
+    glyph_canvas(im, plus_bbox).save(out_dir / "nixie-plus.png")
+    print(f"nixie-plus.png: bbox={plus_bbox}")
+    # ':' は最後から 2 本目の 3 点ドット管から、中央ドットを消して作る。
+    dotted_bbox = tube_bbox(lum, *clusters[-2])
+    erased = erase_middle_dot(im, dotted_bbox)
+    glyph_canvas(erased, dotted_bbox).save(out_dir / "nixie-colon.png")
+    print(f"nixie-colon.png: bbox={dotted_bbox}")
+
+
 def process_base(raw_path: Path, out_dir: Path) -> None:
     im = Image.open(raw_path).convert("RGB")
     lum = luminance(im)
@@ -151,6 +270,19 @@ def process_base(raw_path: Path, out_dir: Path) -> None:
 
 
 def main(argv: list[str]) -> int:
+    # v2 モード (Issue #188): グリフ 12 点だけを再生成し、台座は触らない。
+    if len(argv) >= 2 and argv[1] == "v2":
+        if len(argv) != 5:
+            print(__doc__)
+            return 2
+        digits_raw, symbols_raw = (Path(p) for p in argv[2:4])
+        out_dir = Path(argv[4])
+        out_dir.mkdir(parents=True, exist_ok=True)
+        process_glyphs(
+            digits_raw, [f"nixie-digit-{d}.png" for d in range(10)], out_dir
+        )
+        process_symbols_v2(symbols_raw, out_dir)
+        return 0
     if len(argv) != 5:
         print(__doc__)
         return 2

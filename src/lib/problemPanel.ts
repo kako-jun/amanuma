@@ -209,7 +209,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     'problem-panel__select',
     [
       ['single', 'シングル'],
-      ['versus', '対戦'],
+      ['versus', 'バトル'],
     ] as const,
     PROBLEM_FORM_DEFAULTS.players
   )
@@ -257,7 +257,11 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   const pasteArea = el('textarea', 'problem-panel__textarea')
   pasteArea.placeholder = '問題URL または 問題JSON を貼り付け'
   pasteArea.rows = 3
-  const pasteStartButton = el('button', 'problem-panel__button', '貼り付けで開始')
+  const pasteStartButton = el(
+    'button',
+    'problem-panel__button',
+    '貼り付けで開始'
+  )
   pasteStartButton.addEventListener('click', () => {
     const text = pasteArea.value.trim()
     if (text.length > 0) handlers.onStartPaste(text)

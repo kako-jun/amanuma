@@ -17,8 +17,9 @@
  * - ガラスの艶: 各行の上に Canvas 生成の縦グラデーション (ハイライト)
  *   を薄く重ねる。写真の質感を邪魔しないための単純な光の層であり、
  *   図形の代替ではない。
- * - 質感 (Issue #177): 数字グリフは描画時に ColorMatrix の利得で濃くし
- *   (原画は再生成しない)、ユニットの背後に Canvas 生成のフェザー付き
+ * - 質感 (Issue #177、Issue #188 で再調整): 数字グリフの ColorMatrix
+ *   利得は #188 の新原画 (読みやすさ優先で作り替え) では中立 (1.0) に
+ *   戻したため実質無補正で、ユニットの背後に Canvas 生成のフェザー付き
  *   グラデーションで柔らかい黒い影を敷き (外周で alpha 0、硬い縁の板は
  *   作らない)、全行のグリフは内部時計 `nowMs` から決定的に求まる
  *   微かな明滅 (`nixieFlickerAt`) を桁ごとに位相をずらして受ける。
@@ -255,9 +256,10 @@ class GlyphRow {
   width = 0
 
   constructor(private readonly textures: NixieTextureSet) {
-    // 数字をはっきり濃くする (Issue #177): 行コンテナへ ColorMatrix の
-    // 利得を 1 つ掛ける。グリフ原画 (生成 PNG) は再生成せず、描画時の
-    // 処理だけで済ませる。係数は純粋モジュール側の定数が正典。
+    // 数字グリフの利得 (Issue #177 で導入、Issue #188 で中立化):
+    // 行コンテナへ ColorMatrix を 1 つ掛ける。係数は純粋モジュール側の
+    // 定数が正典で、現在は色・alpha とも 1.0 (新原画は補正不要)。
+    // 再調整が必要になったら定数側だけを変える。
     const strength = new ColorMatrixFilter()
     strength.matrix = nixieDigitStrengthMatrix()
     this.container.filters = [strength]

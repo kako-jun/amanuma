@@ -4,10 +4,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Graphics, Text, type FederatedPointerEvent } from 'pixi.js'
 import {
+  RESULT_BUTTON_DISABLED_BORDER_ALPHA,
+  RESULT_BUTTON_DISABLED_FILL_ALPHA,
+  RESULT_DISABLED_TEXT_ALPHA,
   RESULT_INPUT_GRACE_MS,
   ResultScene,
+  resultButtonVisual,
   type ResultKind,
 } from './ResultScene'
+import { UI_PRIMARY, UI_SECONDARY } from '../constants/colors'
 import { KeyboardManager } from '../input/KeyboardManager'
 import type { SoundManager } from '../audio/SoundManager'
 
@@ -278,6 +283,11 @@ describe('ResultScene 入力猶予期間 (Issue #83)', () => {
     expect(gracePlaySfx).not.toHaveBeenCalled()
   })
 
+  // Issue #197 で追随: 猶予期間中も pointerover/out の受付自体は従来通り
+  // (例外なし・コールバックなし) だが、hover ハイライトは出さず無効表示を
+  // 維持する。ハイライトの抑制そのものは見た目選択ヘルパーを固定する
+  // QA197-R10 が固定し、QA197-R05 は状態 (hovered / ラベル alpha /
+  // isInputActive) の観点からそれを裏付ける。
   it('QA83-R06: 猶予期間内の hover (pointerover/out) は妨げられず、コールバックも発火しない', () => {
     t = RESULT_INPUT_GRACE_MS - 1
     const [restartBtn] = buttonGraphics(graceScene)
@@ -676,9 +686,8 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     s.destroy()
   })
 
-  it('コールバックがある行だけが作られ、1/2/3 が対応するコールバックを呼ぶ', () => {
+  it('コールバックがある行だけが作られ、1/2 が対応するコールバックを呼ぶ', () => {
     const onKifuYaml = vi.fn()
-    const onKifuMarkdown = vi.fn()
     const onReplay = vi.fn()
     const s = new ResultScene({
       kind: 'gameover',
@@ -686,27 +695,51 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
       onRestart: vi.fn(),
       onTitle: vi.fn(),
       onKifuYaml,
-      onKifuMarkdown,
       onReplay,
       now: fakeNow,
     })
     const rows = internalsOf(s).kifuRows
-    expect(rows.map(r => r.action)).toEqual(['yaml', 'markdown', 'replay'])
+    expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
     expect(rows.map(r => r.text.text)).toEqual([
       '棋譜 (YAML) [1]',
-      '棋譜 (Markdown) [2]',
-      'リプレイ [3]',
+      'リプレイ [2]',
     ])
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
     fire('1')
     expect(onKifuYaml).toHaveBeenCalledTimes(1)
-    expect(onKifuMarkdown).not.toHaveBeenCalled()
+    expect(onReplay).not.toHaveBeenCalled()
     fire('2')
-    expect(onKifuMarkdown).toHaveBeenCalledTimes(1)
+    expect(onReplay).toHaveBeenCalledTimes(1)
     fire('3')
     expect(onReplay).toHaveBeenCalledTimes(1)
     unsub()
+    s.destroy()
+  })
+
+  it('両コールバック時、棋譜行は KIFU_ROW_HEIGHT 間隔で並び、リプレイ行は 2 行目 (index 1) に来る (Issue #195)', () => {
+    // ResultScene.ts の実値を applyLayout describe と同じ流儀で固定する:
+    // KIFU_ROW_HEIGHT = 36、KIFU_ROWS_OFFSET = 64。landscape の
+    // buttonsStartY = 40、ボタンの step = 56 + 24 = 80 (いずれも
+    // TC-97-R-01 で固定済み) なので、先頭行は 40 + 80 + 64 = 184。
+    const KIFU_ROW_HEIGHT = 36
+    const ROWS_START_Y = 184
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml: vi.fn(),
+      onReplay: vi.fn(),
+      now: fakeNow,
+    })
+    const rows = internalsOf(s).kifuRows
+    expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
+    expect(rows[0].text.y).toBe(ROWS_START_Y)
+    // リプレイ行は YAML 行のちょうど 1 行下。Markdown 行があった頃の
+    // 3 行目 (index 2, y = ROWS_START_Y + 2 * KIFU_ROW_HEIGHT) ではない。
+    expect(rows[1].text.y - rows[0].text.y).toBe(KIFU_ROW_HEIGHT)
+    expect(rows[1].text.y).toBe(ROWS_START_Y + KIFU_ROW_HEIGHT)
     s.destroy()
   })
 
@@ -728,10 +761,14 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
       'yaml',
       'replay',
     ])
+    expect(internalsOf(s).kifuRows.map(r => r.text.text)).toEqual([
+      '棋譜 (YAML) [1]',
+      'リプレイ [2]',
+    ])
     fire('1')
     expect(onKifuYaml).toHaveBeenCalledTimes(1)
     fire('2')
-    expect(onReplay).not.toHaveBeenCalled()
+    expect(onReplay).toHaveBeenCalledTimes(1)
     fire('3')
     expect(onReplay).toHaveBeenCalledTimes(1)
     unsub()
@@ -749,14 +786,205 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
       now: fakeNow,
     })
     expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual(['replay'])
+    // 行が 1 つだけでも番号は繰り上がらない (リプレイは常に [2])。
+    expect(internalsOf(s).kifuRows[0].text.text).toBe('リプレイ [2]')
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
     fire('1')
-    fire('2')
     expect(onReplay).not.toHaveBeenCalled()
+    fire('2')
+    expect(onReplay).toHaveBeenCalledTimes(1)
     fire('3')
     expect(onReplay).toHaveBeenCalledTimes(1)
     unsub()
+    s.destroy()
+  })
+
+  it('YAML のコールバックだけでもその行だけが作られ、2/3 は inert (YAML のみ, Issue #195)', () => {
+    const onKifuYaml = vi.fn()
+    const s = new ResultScene({
+      kind: 'win',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml,
+      now: fakeNow,
+    })
+    const rows = internalsOf(s).kifuRows
+    expect(rows.map(r => r.action)).toEqual(['yaml'])
+    expect(rows.map(r => r.text.text)).toEqual(['棋譜 (YAML) [1]'])
+    const unsub = s.attachInputs(kb)
+    nowValue = RESULT_INPUT_GRACE_MS
+    fire('1')
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    fire('2')
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    fire('3')
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    unsub()
+    s.destroy()
+  })
+
+  it('setKifuActions で既存の行がある場合は行を作り直さず、コールバックだけが差し替わる', () => {
+    const oldOnKifuYaml = vi.fn()
+    const oldOnReplay = vi.fn()
+    const s = new ResultScene({
+      kind: 'win',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml: oldOnKifuYaml,
+      onReplay: oldOnReplay,
+      now: fakeNow,
+    })
+    expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual([
+      'yaml',
+      'replay',
+    ])
+    const newOnKifuYaml = vi.fn()
+    const newOnReplay = vi.fn()
+    s.setKifuActions({ onKifuYaml: newOnKifuYaml, onReplay: newOnReplay })
+    // 行の数・並びは変わらない (二重追加されない)。
+    expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual([
+      'yaml',
+      'replay',
+    ])
+    expect(internalsOf(s).kifuRows.map(r => r.text.text)).toEqual([
+      '棋譜 (YAML) [1]',
+      'リプレイ [2]',
+    ])
+    const unsub = s.attachInputs(kb)
+    nowValue = RESULT_INPUT_GRACE_MS
+    fire('1')
+    expect(newOnKifuYaml).toHaveBeenCalledTimes(1)
+    expect(oldOnKifuYaml).not.toHaveBeenCalled()
+    fire('2')
+    expect(newOnReplay).toHaveBeenCalledTimes(1)
+    expect(oldOnReplay).not.toHaveBeenCalled()
+    unsub()
+    s.destroy()
+  })
+
+  it('setKifuActions でコールバックを外すと、そのキーは inert になる', () => {
+    const onKifuYaml = vi.fn()
+    const onReplay = vi.fn()
+    const s = new ResultScene({
+      kind: 'win',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml,
+      onReplay,
+      now: fakeNow,
+    })
+    expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual([
+      'yaml',
+      'replay',
+    ])
+    const newOnKifuYaml = vi.fn()
+    s.setKifuActions({ onKifuYaml: newOnKifuYaml })
+    const unsub = s.attachInputs(kb)
+    nowValue = RESULT_INPUT_GRACE_MS
+    fire('2')
+    expect(onReplay).not.toHaveBeenCalled()
+    expect(newOnKifuYaml).not.toHaveBeenCalled()
+    fire('1')
+    expect(newOnKifuYaml).toHaveBeenCalledTimes(1)
+    expect(onKifuYaml).not.toHaveBeenCalled()
+    unsub()
+    s.destroy()
+  })
+
+  it('棋譜 (YAML) 行の pointertap で onKifuYaml が呼ばれる', () => {
+    const stubPointerEvent = {} as FederatedPointerEvent
+    const onKifuYaml = vi.fn()
+    const onReplay = vi.fn()
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml,
+      onReplay,
+      now: fakeNow,
+    })
+    const rows = internalsOf(s).kifuRows
+    expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
+    nowValue = RESULT_INPUT_GRACE_MS
+    rows[0].text.emit('pointertap', stubPointerEvent)
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    expect(onReplay).not.toHaveBeenCalled()
+    s.destroy()
+  })
+
+  it('リプレイ行の pointertap で onReplay が呼ばれる', () => {
+    const stubPointerEvent = {} as FederatedPointerEvent
+    const onKifuYaml = vi.fn()
+    const onReplay = vi.fn()
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml,
+      onReplay,
+      now: fakeNow,
+    })
+    const rows = internalsOf(s).kifuRows
+    expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
+    nowValue = RESULT_INPUT_GRACE_MS
+    rows[1].text.emit('pointertap', stubPointerEvent)
+    expect(onReplay).toHaveBeenCalledTimes(1)
+    expect(onKifuYaml).not.toHaveBeenCalled()
+    s.destroy()
+  })
+
+  it('setKifuActions で差し替えた後の棋譜行 pointertap は新しいコールバックを呼ぶ', () => {
+    const stubPointerEvent = {} as FederatedPointerEvent
+    const oldOnKifuYaml = vi.fn()
+    const oldOnReplay = vi.fn()
+    const s = new ResultScene({
+      kind: 'win',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml: oldOnKifuYaml,
+      onReplay: oldOnReplay,
+      now: fakeNow,
+    })
+    const newOnKifuYaml = vi.fn()
+    const newOnReplay = vi.fn()
+    s.setKifuActions({ onKifuYaml: newOnKifuYaml, onReplay: newOnReplay })
+    const rows = internalsOf(s).kifuRows
+    nowValue = RESULT_INPUT_GRACE_MS
+    rows[0].text.emit('pointertap', stubPointerEvent)
+    expect(newOnKifuYaml).toHaveBeenCalledTimes(1)
+    expect(oldOnKifuYaml).not.toHaveBeenCalled()
+    rows[1].text.emit('pointertap', stubPointerEvent)
+    expect(newOnReplay).toHaveBeenCalledTimes(1)
+    expect(oldOnReplay).not.toHaveBeenCalled()
+    s.destroy()
+  })
+
+  it('入力猶予期間内の棋譜行 pointertap ではコールバックは呼ばれない', () => {
+    const stubPointerEvent = {} as FederatedPointerEvent
+    const onKifuYaml = vi.fn()
+    const onReplay = vi.fn()
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml,
+      onReplay,
+      now: fakeNow,
+    })
+    const rows = internalsOf(s).kifuRows
+    nowValue = RESULT_INPUT_GRACE_MS - 1
+    rows[0].text.emit('pointertap', stubPointerEvent)
+    rows[1].text.emit('pointertap', stubPointerEvent)
+    expect(onKifuYaml).not.toHaveBeenCalled()
+    expect(onReplay).not.toHaveBeenCalled()
     s.destroy()
   })
 })
@@ -873,5 +1101,354 @@ describe('ResultScene の手数表示 (Issue #176)', () => {
       detailText: '3 手 / SCORE: 1200',
     })
     expect(internals(s).scoreText?.text).toBe('3 手 / SCORE: 1200')
+  })
+})
+
+// ----------------------------------------------------------------------
+// Issue #197: 猶予期間中はボタン / 棋譜行を無効表示 (薄く) にし、
+// 猶予明けに update() が通常表示へ 1 回だけ描き直す。
+// 観測点は Text.alpha と isInputActive と再描画回数 (Graphics の
+// clear 呼び出し) で、描画命令の中の fill / stroke alpha は直接は
+// 見ない。塗り / 枠の選択そのものは、描画から切り出した純粋関数
+// `resultButtonVisual` を QA197-R10 が固定する。
+// ----------------------------------------------------------------------
+
+describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
+  interface ButtonInternals {
+    buttons: {
+      key: string
+      text: Text
+      graphics: Graphics
+      hovered: boolean
+    }[]
+    kifuRows: { action: string; text: Text }[]
+  }
+  const internals = (s: ResultScene): ButtonInternals =>
+    s as unknown as ButtonInternals
+
+  // 棋譜行の通常時 alpha (ResultScene の KIFU_ROW_ALPHA、未 export)。
+  const KIFU_ACTIVE_ALPHA = 0.85
+
+  let t = 0
+  const scenes: ResultScene[] = []
+  const cleanups: (() => void)[] = []
+
+  const stubPointerEvent = {} as FederatedPointerEvent
+
+  /** ボタンの Graphics を [restart, title] の順で返す (#83 ブロックと同じ)。 */
+  function buttonGraphics(s: ResultScene): Graphics[] {
+    return s.children.filter((c): c is Graphics => c instanceof Graphics)
+  }
+
+  function buttonLabelAlphas(s: ResultScene): number[] {
+    return internals(s).buttons.map(b => b.text.alpha)
+  }
+
+  interface BuiltScene {
+    s: ResultScene
+    onRestart: ReturnType<typeof vi.fn>
+    onTitle: ReturnType<typeof vi.fn>
+    playSfx: ReturnType<typeof vi.fn>
+    onKifuYaml: ReturnType<typeof vi.fn>
+    onReplay: ReturnType<typeof vi.fn>
+  }
+
+  function build(opts: { withKifu?: boolean } = {}): BuiltScene {
+    const built: BuiltScene = {
+      s: undefined as unknown as ResultScene,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      playSfx: vi.fn(),
+      onKifuYaml: vi.fn(),
+      onReplay: vi.fn(),
+    }
+    const soundManager = {
+      playSfx: built.playSfx,
+    } as unknown as SoundManager
+    built.s = new ResultScene({
+      kind: 'gameover',
+      onRestart: built.onRestart,
+      onTitle: built.onTitle,
+      soundManager,
+      now: () => t,
+      ...(opts.withKifu
+        ? {
+            onKifuYaml: built.onKifuYaml,
+            onReplay: built.onReplay,
+          }
+        : {}),
+    })
+    scenes.push(built.s)
+    return built
+  }
+
+  /** キーボードを attach し、cleanup を登録する (棋譜キー 1/2 用)。 */
+  function attachKeyboard(s: ResultScene): KeyboardManager {
+    const kb = new KeyboardManager()
+    kb.attach(window)
+    const unsub = s.attachInputs(kb)
+    cleanups.push(() => {
+      unsub()
+      kb.detach()
+    })
+    return kb
+  }
+
+  function fireKey(key: string): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    )
+  }
+
+  /** Graphics.prototype.clear の呼び出しを instance ごとに数える。 */
+  function clearCountFor(
+    spy: { mock: { instances: unknown[] } },
+    instance: unknown
+  ): number {
+    return spy.mock.instances.filter(i => i === instance).length
+  }
+
+  beforeEach(() => {
+    t = 0
+  })
+
+  afterEach(() => {
+    for (const fn of cleanups.splice(0)) fn()
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    vi.restoreAllMocks()
+  })
+
+  it('QA197-R01: 表示直後 (t=0、update 前) は isInputActive=false で両ラベルが無効 alpha、pointertap は両ボタンとも無発火・ui-select 無し (再現ペア)', () => {
+    const { s, onRestart, onTitle, playSfx } = build()
+    // update() を呼ばない構築直後の見た目が「押せそう」ではなく無効表示。
+    expect(s.isInputActive).toBe(false)
+    expect(buttonLabelAlphas(s)).toEqual([
+      RESULT_DISABLED_TEXT_ALPHA,
+      RESULT_DISABLED_TEXT_ALPHA,
+    ])
+    const [restartBtn, titleBtn] = buttonGraphics(s)
+    // カーソルも無効表示に合わせ、生成時点では 'default' (Issue #197)。
+    expect(restartBtn.cursor).toBe('default')
+    expect(titleBtn.cursor).toBe('default')
+    restartBtn.emit('pointertap', stubPointerEvent)
+    titleBtn.emit('pointertap', stubPointerEvent)
+    expect(onRestart).not.toHaveBeenCalled()
+    expect(onTitle).not.toHaveBeenCalled()
+    expect(playSfx).not.toHaveBeenCalledWith('ui-select')
+  })
+
+  it('QA197-R02: 猶予明け最初の update() でだけ反転し、各ボタンの再描画はちょうど 1 回 (以後の update は無描画)', () => {
+    const { s, onRestart, onTitle, playSfx } = build()
+    // 構築時の描画を数えないよう、spy は構築後に張る
+    // (BoardRenderer.test.ts の Graphics.prototype spy と同じ流儀)。
+    const clearSpy = vi.spyOn(Graphics.prototype, 'clear')
+    const [restartBtn, titleBtn] = buttonGraphics(s)
+    t = RESULT_INPUT_GRACE_MS
+    s.update()
+    expect(s.isInputActive).toBe(true)
+    expect(buttonLabelAlphas(s)).toEqual([1, 1])
+    // 反転でカーソルも 'pointer' へ切り替わる (Issue #197)。
+    expect(restartBtn.cursor).toBe('pointer')
+    expect(titleBtn.cursor).toBe('pointer')
+    expect(clearCountFor(clearSpy, restartBtn)).toBe(1)
+    expect(clearCountFor(clearSpy, titleBtn)).toBe(1)
+    // 追加の update() (同時刻・さらに後) では二度と描き直さない。
+    s.update()
+    t = 5000
+    s.update()
+    expect(clearCountFor(clearSpy, restartBtn)).toBe(1)
+    expect(clearCountFor(clearSpy, titleBtn)).toBe(1)
+    expect(onRestart).not.toHaveBeenCalled()
+    expect(onTitle).not.toHaveBeenCalled()
+    expect(playSfx).not.toHaveBeenCalled()
+  })
+
+  it('QA197-R03: 猶予明け + update() 1 回で、タイトル / もう一度の初回タップがそのまま発火する (2 回目タップ不要)', () => {
+    const { s, onRestart, onTitle, playSfx } = build()
+    t = RESULT_INPUT_GRACE_MS
+    s.update()
+    const [restartBtn, titleBtn] = buttonGraphics(s)
+    titleBtn.emit('pointertap', stubPointerEvent)
+    expect(onTitle).toHaveBeenCalledTimes(1)
+    expect(playSfx).toHaveBeenCalledWith('ui-select')
+    restartBtn.emit('pointertap', stubPointerEvent)
+    expect(onRestart).toHaveBeenCalledTimes(1)
+    expect(playSfx).toHaveBeenCalledTimes(2)
+  })
+
+  it('QA197-R04: update() は不活性 (a) 猶予内では反転も再描画もせず後のタップも落ちる (b) 入力なしの反復でも何も発火しない', () => {
+    // (a) t=999 の update() は無効表示のまま、再描画ゼロ。
+    const a = build()
+    const clearSpy = vi.spyOn(Graphics.prototype, 'clear')
+    const [aRestartBtn] = buttonGraphics(a.s)
+    t = RESULT_INPUT_GRACE_MS - 1
+    a.s.update()
+    expect(a.s.isInputActive).toBe(false)
+    expect(buttonLabelAlphas(a.s)).toEqual([
+      RESULT_DISABLED_TEXT_ALPHA,
+      RESULT_DISABLED_TEXT_ALPHA,
+    ])
+    expect(clearSpy).not.toHaveBeenCalled()
+    aRestartBtn.emit('pointertap', stubPointerEvent)
+    expect(a.onRestart).not.toHaveBeenCalled()
+    expect(a.playSfx).not.toHaveBeenCalledWith('ui-select')
+    clearSpy.mockRestore()
+
+    // (b) 別シーンで時刻だけ大きく進めて update() を繰り返しても、
+    // コールバックも ui-select も一切起きない (自動遷移なし)。
+    t = 0
+    const b = build()
+    t = 60000
+    b.s.update()
+    b.s.update()
+    b.s.update()
+    expect(b.onRestart).not.toHaveBeenCalled()
+    expect(b.onTitle).not.toHaveBeenCalled()
+    expect(b.playSfx).not.toHaveBeenCalled()
+  })
+
+  it('QA197-R05: hover は猶予中も無効表示の状態を維持し、反転後の fresh な pointerover で hover 状態になる', () => {
+    // 注: ハイライト (塗り / 枠) の抑制そのものはこのケースでは観測せず、
+    // 見た目選択ヘルパーを固定する QA197-R10 が固定する。ここでは状態
+    // (ラベル alpha / isInputActive / hovered) が猶予中に変わらないことと、
+    // 反転後の pointerover で hover 状態が立つことを固定する。
+    const { s, onRestart, onTitle } = build()
+    const [restartBtn] = buttonGraphics(s)
+    t = RESULT_INPUT_GRACE_MS - 1
+    expect(() => {
+      restartBtn.emit('pointerover', stubPointerEvent)
+    }).not.toThrow()
+    // 猶予中: 状態は無効のまま (ラベル alpha も isInputActive も不変)。
+    expect(s.isInputActive).toBe(false)
+    expect(internals(s).buttons[0].text.alpha).toBe(RESULT_DISABLED_TEXT_ALPHA)
+    expect(onRestart).not.toHaveBeenCalled()
+    expect(onTitle).not.toHaveBeenCalled()
+    restartBtn.emit('pointerout', stubPointerEvent)
+    expect(internals(s).buttons[0].hovered).toBe(false)
+
+    // 反転後の fresh な pointerover では hover 状態が立つ。
+    t = RESULT_INPUT_GRACE_MS
+    s.update()
+    restartBtn.emit('pointerover', stubPointerEvent)
+    expect(internals(s).buttons[0].hovered).toBe(true)
+    expect(internals(s).buttons[0].text.alpha).toBe(1)
+  })
+
+  it('QA197-R06: 棋譜行は猶予中 alpha=無効値で入力 (タップ・キー 1/2) を受けず、update() の反転で全行が通常 alpha になりタップが効く', () => {
+    const { s, onKifuYaml, onReplay } = build({
+      withKifu: true,
+    })
+    attachKeyboard(s)
+    const rows = internals(s).kifuRows
+    // 棋譜行は YAML / リプレイの 2 行 (Issue #195 で Markdown 書き出しは廃止)。
+    expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
+    // t=0: 全行が無効表示。
+    expect(rows.map(r => r.text.alpha)).toEqual([
+      RESULT_DISABLED_TEXT_ALPHA,
+      RESULT_DISABLED_TEXT_ALPHA,
+    ])
+    // カーソルも無効表示に合わせ、生成時点では全行 'default' (Issue #197)。
+    expect(rows.map(r => r.text.cursor)).toEqual(['default', 'default'])
+    // 猶予中の棋譜入力ピンは既存ケースに無い欠落 (ボタン / 通常キーのみ
+    // QA83 が固定)。行タップとキー 1/2 の両経路とも発火しない。
+    t = RESULT_INPUT_GRACE_MS - 1
+    for (const row of rows) row.text.emit('pointertap', stubPointerEvent)
+    fireKey('1')
+    fireKey('2')
+    expect(onKifuYaml).not.toHaveBeenCalled()
+    expect(onReplay).not.toHaveBeenCalled()
+
+    // 反転は同じ update() で全行まとめて通常 alpha へ。
+    t = RESULT_INPUT_GRACE_MS
+    s.update()
+    expect(rows.map(r => r.text.alpha)).toEqual([
+      KIFU_ACTIVE_ALPHA,
+      KIFU_ACTIVE_ALPHA,
+    ])
+    // 反転でカーソルも全行 'pointer' へ切り替わる (Issue #197)。
+    expect(rows.map(r => r.text.cursor)).toEqual(['pointer', 'pointer'])
+    // 反転後の行タップはその行のコールバックだけを 1 回呼ぶ。
+    rows[1].text.emit('pointertap', stubPointerEvent)
+    expect(onReplay).toHaveBeenCalledTimes(1)
+    expect(onKifuYaml).not.toHaveBeenCalled()
+  })
+
+  it('QA197-R07: setKifuActions で後付けした行は生成時点の表示状態で生まれる (猶予中は無効 alpha、反転後は通常 alpha)', () => {
+    // シーン A の話を完結させてからシーン B を始める。
+    // シーン A: 猶予中に後付け → 無効 alpha で生まれ、反転で通常 alpha。
+    t = 0
+    const a = build()
+    const aYaml = vi.fn()
+    const aReplay = vi.fn()
+    a.s.setKifuActions({ onKifuYaml: aYaml, onReplay: aReplay })
+    const aRows = internals(a.s).kifuRows
+    expect(aRows.map(r => r.action)).toEqual(['yaml', 'replay'])
+    expect(aRows.map(r => r.text.alpha)).toEqual([
+      RESULT_DISABLED_TEXT_ALPHA,
+      RESULT_DISABLED_TEXT_ALPHA,
+    ])
+    expect(aRows.map(r => r.text.cursor)).toEqual(['default', 'default'])
+    t = RESULT_INPUT_GRACE_MS
+    a.s.update()
+    expect(aRows.map(r => r.text.alpha)).toEqual([
+      KIFU_ACTIVE_ALPHA,
+      KIFU_ACTIVE_ALPHA,
+    ])
+    expect(aRows.map(r => r.text.cursor)).toEqual(['pointer', 'pointer'])
+
+    // シーン B: 先に反転させてから後付け → 最初から通常 alpha。
+    t = 0
+    const b = build()
+    t = RESULT_INPUT_GRACE_MS
+    b.s.update()
+    expect(b.s.isInputActive).toBe(true)
+    const bYaml = vi.fn()
+    b.s.setKifuActions({ onKifuYaml: bYaml })
+    const bRows = internals(b.s).kifuRows
+    expect(bRows.map(r => r.text.alpha)).toEqual([KIFU_ACTIVE_ALPHA])
+    expect(bRows.map(r => r.text.cursor)).toEqual(['pointer'])
+  })
+
+  it('QA197-R08: applyLayout は表示状態を保存する (猶予中の再配置では無効のまま、反転後の再配置では有効のまま)', () => {
+    const { s } = build()
+    t = 500
+    s.applyLayout('portrait')
+    expect(s.isInputActive).toBe(false)
+    expect(buttonLabelAlphas(s)).toEqual([
+      RESULT_DISABLED_TEXT_ALPHA,
+      RESULT_DISABLED_TEXT_ALPHA,
+    ])
+    t = RESULT_INPUT_GRACE_MS
+    s.update()
+    s.applyLayout('landscape')
+    expect(s.isInputActive).toBe(true)
+    expect(buttonLabelAlphas(s)).toEqual([1, 1])
+  })
+
+  it('QA197-R10: resultButtonVisual は (inputActive × hovered) の 4 組合せで塗り / 枠 / ラベルを固定する', () => {
+    // 無効表示 (猶予中): hover していてもハイライトせず、無効値のまま。
+    const disabledVisual = {
+      fillAlpha: RESULT_BUTTON_DISABLED_FILL_ALPHA,
+      borderAlpha: RESULT_BUTTON_DISABLED_BORDER_ALPHA,
+      borderColor: UI_PRIMARY,
+      textAlpha: RESULT_DISABLED_TEXT_ALPHA,
+    }
+    expect(resultButtonVisual(false, false)).toEqual(disabledVisual)
+    expect(resultButtonVisual(false, true)).toEqual(disabledVisual)
+    // 通常表示: hover なしは従来値、hover ありはハイライト値。
+    expect(resultButtonVisual(true, false)).toEqual({
+      fillAlpha: 0.2,
+      borderAlpha: 0.5,
+      borderColor: UI_PRIMARY,
+      textAlpha: 1,
+    })
+    expect(resultButtonVisual(true, true)).toEqual({
+      fillAlpha: 0.35,
+      borderAlpha: 0.9,
+      borderColor: UI_SECONDARY,
+      textAlpha: 1,
+    })
   })
 })
