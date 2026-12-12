@@ -1,1 +1,32 @@
-{"background_color":"#0f0f1a","description":"ビーカーに溜めた水の中に落ちてくるブロックを使って遊ぶ、水中落ち物パズル。縦または横に連続したブロックの合計が7になると消えます。","display":"standalone","icons":[{"purpose":"any","sizes":"192x192","src":"/pwa-icon-192.png","type":"image/png"},{"purpose":"any","sizes":"512x512","src":"/pwa-icon-512.png","type":"image/png"},{"purpose":"maskable","sizes":"512x512","src":"/pwa-icon-512.png","type":"image/png"}],"lang":"ja","name":"amanuma","orientation":"any","scope":"/","short_name":"amanuma","start_url":"/","theme_color":"#0f0f1a"}
+{
+  "name": "amanuma",
+  "short_name": "amanuma",
+  "description": "ビーカーに溜めた水の中に落ちてくるブロックを使って遊ぶ、水中落ち物パズル。縦または横に連続したブロックの合計が7になると消えます。",
+  "lang": "ja",
+  "theme_color": "#0f0f1a",
+  "background_color": "#0f0f1a",
+  "display": "standalone",
+  "orientation": "any",
+  "scope": "/",
+  "start_url": "/",
+  "icons": [
+    {
+      "src": "/pwa-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

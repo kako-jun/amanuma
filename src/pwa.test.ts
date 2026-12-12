@@ -22,6 +22,7 @@ interface ManifestIcon {
 interface WebManifest {
   name: string
   short_name: string
+  description: string
   lang: string
   theme_color: string
   background_color: string
@@ -70,6 +71,10 @@ describe('PWA 静的ガード (Issue #196)', () => {
     expect(manifest.orientation).toBe('any')
     expect(manifest.scope).toBe('/')
     expect(manifest.start_url).toBe('/')
+    // description の文言自体は編集上の都合で変わりうるため固定せず、
+    // 「文字列であり空でない」ことだけを契約とする。
+    expect(typeof manifest.description).toBe('string')
+    expect(manifest.description.length).toBeGreaterThan(0)
   })
 
   it('T196-02: manifest.icons の src 集合は 192 / 512 の 2 点で、各ファイルが存在し空でない', () => {
@@ -113,11 +118,11 @@ describe('PWA 静的ガード (Issue #196)', () => {
     expect(tags[0]).toContain('href="/manifest.webmanifest"')
   })
 
-  it('T196-06: index.html の apple-touch-icon リンクは 1 つだけで href="/pwa-icon-192.png"', () => {
+  it('T196-06: index.html の apple-touch-icon リンクは 1 つだけで href="/apple-touch-icon.png"', () => {
     const tags =
       html.match(/<link\b[^>]*\brel="apple-touch-icon"[^>]*>/g) ?? []
     expect(tags).toHaveLength(1)
-    expect(tags[0]).toContain('href="/pwa-icon-192.png"')
+    expect(tags[0]).toContain('href="/apple-touch-icon.png"')
   })
 
   it('T196-07: theme-color メタは #0f0f1a で manifest.theme_color と一致する', () => {
@@ -185,6 +190,9 @@ describe('PWA 静的ガード (Issue #196)', () => {
     expect(py).toMatch(/OUT_DIR = REPO_ROOT \/ "public"/)
     expect(py).toContain('SIZES = (192, 512)')
     expect(py).toContain('pwa-icon-{size}.png')
+    // apple-touch-icon は manifest 用 SIZES とは別の名前付き定数で出す。
+    expect(py).toContain('APPLE_TOUCH_ICON_SIZE = 180')
+    expect(py).toContain('apple-touch-icon.png')
   })
 
   it('T196-14: tools/pwa-icon-source.png は正方形の有効な PNG', () => {
@@ -194,5 +202,30 @@ describe('PWA 静的ガード (Issue #196)', () => {
     const { width, height } = pngDimensions(bytes)
     expect(width).toBeGreaterThan(0)
     expect(width).toBe(height)
+  })
+
+  it('T196-15: sw.js のライフサイクルと network-first + 503 フォールバックの形を固定する', () => {
+    // install で即時有効化、activate で制御を即時取得する。
+    expect(sw).toContain('skipWaiting')
+    expect(sw).toContain('clients.claim')
+    // activate ハンドラ内で、現行 CACHE_NAME 以外の旧キャッシュを消す。
+    const activate = sw.slice(sw.indexOf("addEventListener('activate'"))
+    expect(activate).toMatch(/\.filter\(/)
+    expect(activate).toMatch(/!== CACHE_NAME/)
+    expect(activate).toMatch(/caches\s*\.\s*delete/)
+    // fetch ハンドラはまずネットワークを試し、失敗時にキャッシュへ落ち、
+    // それも無ければ 503 'Offline' を返す (network-first)。
+    const fetchHandler = sw.slice(sw.indexOf("addEventListener('fetch'"))
+    expect(fetchHandler).toContain('fetch(event.request)')
+    expect(fetchHandler).toMatch(/caches\s*\.\s*match/)
+    expect(fetchHandler).toContain("'Offline'")
+    expect(fetchHandler).toContain('status: 503')
+  })
+
+  it('T196-16: public/apple-touch-icon.png は Apple 慣例の 180x180', () => {
+    expect(pngDimensions(readPublicFile('/apple-touch-icon.png'))).toEqual({
+      width: 180,
+      height: 180,
+    })
   })
 })
