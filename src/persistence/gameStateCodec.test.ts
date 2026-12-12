@@ -12,7 +12,7 @@
  * - 冪等・純粋 (入力を破壊しない)
  */
 import { describe, expect, it } from 'vitest'
-import type { BoardCell, GameState } from '../types/GameState'
+import type { BlockValue, BoardCell, GameState } from '../types/GameState'
 import { singleCellPiece } from '../game/piece'
 import {
   GAME_STATE_FORMAT_VERSION,
@@ -1655,8 +1655,9 @@ describe('gameStateCodec のラン設定 (Issue #108)', () => {
  *
  * 任意項目として追加され、欠落 / 空は「保留なし」で、復元結果に
  * プロパティ自体を持たせない (overflowCells と同じ慣例)。不正な値
- * (明示 null・非配列・不正要素) は全体を null で弾く。長さには上限を
- * 設けない現行挙動を CDC-PG7 で固定する (RISK-4)。
+ * (明示 null・非配列・不正要素) は全体を null で弾く。長さの上限は
+ * overflowCells と同じく cols * rows で、上限ちょうどを CDC-PG7、
+ * 上限超過の棄却を CDC-PG9 で固定する。
  */
 describe('gameStateCodec の pendingGarbage (Issue #145)', () => {
   /** 生の state オブジェクトに pendingGarbage を差し込んでエンコードする。 */
@@ -1704,7 +1705,7 @@ describe('gameStateCodec の pendingGarbage (Issue #145)', () => {
     }
   })
 
-  it('CDC-PG7: 長さ 12 の pendingGarbage がそのまま往復復元される (長さ上限なし、現行挙動の固定)', () => {
+  it('CDC-PG7: 長さ 12 の pendingGarbage がそのまま往復復元される (makeState は 3×4 で上限 cols*rows=12 ちょうど)', () => {
     const values: BlockValue[] = [1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5]
     const state = makeState({ pendingGarbage: values })
     const restored = deserializeGameState(serializeGameState(state))
@@ -1721,5 +1722,13 @@ describe('gameStateCodec の pendingGarbage (Issue #145)', () => {
     expect(restored).toEqual(state)
     expect(restored?.pendingGarbage).toEqual([2, 3])
     expect(restored?.overflowCells).toEqual([{ value: 3, col: 2, row: -1 }])
+  })
+
+  it('CDC-PG9: pendingGarbage の長さが上限 cols*rows+1 (13) を超えると全体が null になる', () => {
+    const overCap: BlockValue[] = Array.from(
+      { length: 13 },
+      (_, i) => ((i % 7) + 1) as BlockValue
+    )
+    expect(deserializeGameState(encodeWithPending(overCap))).toBeNull()
   })
 })

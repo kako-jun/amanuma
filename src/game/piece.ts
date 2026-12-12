@@ -17,13 +17,17 @@ import type {
   PieceShape,
   QueuedPiece,
 } from '../types/GameState'
+import { generateBlockValue } from './randomBlocks'
 
 /**
  * セル中心が水面下になるアンカー行相当の閾値 (Issue #145)。
  *
  * セル中心は `rowFloat + 0.5` で、水面は board y=0。中心が水面下に
- * あるのは `rowFloat + 0.5 > 0` のときで、これは着水閾値
- * `WATER_ENTRY_ROW = -0.5` (src/game/spawn.ts) を行が跨ぐ条件と同値。
+ * あるのは `rowFloat + 0.5 > 0` のときで、定数の値は着水閾値
+ * `WATER_ENTRY_ROW = -0.5` (src/game/spawn.ts) と共通。ただし境界の
+ * 述語は異なる: `enteredWater` は `nextRow >= -0.5` (水面到達で着水)
+ * とするのに対し、沈水の棄却は `rowFloat > -0.5` の厳密な超過のみで、
+ * 中心がちょうど水面にある場合は許容する。
  * spawn.ts は本モジュールに依存するため循環 import を避け、ここでは
  * 同値を定数として参照する (値を変えるときは spawn.ts と揃えること)。
  */
@@ -57,7 +61,6 @@ export function pendingGarbagePositions(
     row: -1 - Math.floor(i / state.cols),
   }))
 }
-import { generateBlockValue } from './randomBlocks'
 
 /**
  * 形状ごとの正規 (スポーン時) セルオフセット。

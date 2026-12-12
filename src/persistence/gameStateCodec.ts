@@ -459,11 +459,14 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
   // ある場合は BlockValue の配列でなければならない (値の並びが回転検証の
   // 占有位置を決めるため、不正な要素は全体を棄却する)。明示的な null は
   // ラン設定フィールドと同じく「無い」とは扱わず不正値として棄却する。
+  // 件数の上限は overflowCells と同じく cols * rows (それを超える保留は
+  // 正規の局面ではありえないため、全体を棄却する)。
   // 検証に通った場合のみ復元結果に含め、空のときはフィールド自体を
   // 持たせない (はみ出しと同じ往復同一性の慣例)。
   const validatedPendingGarbage: BlockValue[] = []
   if (pendingGarbage !== undefined) {
     if (!Array.isArray(pendingGarbage)) return null
+    if (pendingGarbage.length > colsN * rowsN) return null
     for (const v of pendingGarbage) {
       if (!isBlockValue(v)) return null
       validatedPendingGarbage.push(v)
