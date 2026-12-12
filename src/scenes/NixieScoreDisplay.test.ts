@@ -606,7 +606,7 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     // Issue #177 で観測点をコンテナ alpha からスプライト alpha へ移した:
     // 明滅は行コンテナではなく桁スプライトごとに掛かる (コンテナ alpha は
     // 常に 1)。意図 (フリッカーが穏やかな範囲に収まる) は従来どおりで、
-    // 厳密な帯域 [0.965, 1.0] と変動の固定は NXD-28 が担う。
+    // 厳密な帯域 [0.98, 1.0] と変動の固定は NXD-28 が担う。
     const display = make({
       mode: 'full',
       scale: 1,
@@ -1009,7 +1009,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     expect(f.children[3]).toBe(internals(f).fallbackTime)
   })
 
-  it('NXD-28: スコア行の明滅はスプライト alpha [0.965, 1.0] の帯域で変動し、コンテナ alpha は 1 のまま、桁ごとに異なる', () => {
+  it('NXD-28: スコア行の明滅はスプライト alpha [0.98, 1.0] の帯域で変動し、コンテナ alpha は 1 のまま、桁ごとに異なる', () => {
     const d = make({ mode: 'full', textures: artworkTextures() })
     const { scoreRow } = artworkInternals(d)
     const perStep: number[][] = []
@@ -1019,7 +1019,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
       perStep.push(alphasOf(scoreRow!))
     }
     const flat = perStep.reduce<number[]>((acc, s) => acc.concat(s), [])
-    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.965)
+    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.98)
     expect(Math.max(...flat)).toBeLessThanOrEqual(1.0)
     // 明滅は実際に変動している (定数ではない)。
     expect(Math.min(...flat)).toBeLessThan(Math.max(...flat))
@@ -1036,7 +1036,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     for (let i = 0; i < 100; i++) {
       d.update(16, false)
       for (const a of [...alphasOf(deltaRow!), ...alphasOf(timeRow!)]) {
-        expect(a).toBeGreaterThanOrEqual(0.965)
+        expect(a).toBeGreaterThanOrEqual(0.98)
         expect(a).toBeLessThanOrEqual(1.0)
       }
     }
@@ -1154,7 +1154,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
       series.push(alphasOf(ci.scoreRow!))
     }
     const flat = series.reduce<number[]>((acc, s) => acc.concat(s), [])
-    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.965)
+    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.98)
     expect(Math.max(...flat)).toBeLessThanOrEqual(1.0)
     expect(Math.min(...flat)).toBeLessThan(Math.max(...flat))
 
@@ -1191,7 +1191,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
       }
     }).not.toThrow()
     const tFlat = tSeries.reduce<number[]>((acc, s) => acc.concat(s), [])
-    expect(Math.min(...tFlat)).toBeGreaterThanOrEqual(0.965)
+    expect(Math.min(...tFlat)).toBeGreaterThanOrEqual(0.98)
     expect(Math.max(...tFlat)).toBeLessThanOrEqual(1.0)
     expect(Math.min(...tFlat)).toBeLessThan(Math.max(...tFlat))
   })
@@ -1216,7 +1216,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
       timeAlphas.push(fallbackTime!.alpha)
     }
     for (const a of [...scoreAlphas, ...timeAlphas]) {
-      expect(a).toBeGreaterThanOrEqual(0.965)
+      expect(a).toBeGreaterThanOrEqual(0.98)
       expect(a).toBeLessThanOrEqual(1.0)
     }
     expect(Math.min(...scoreAlphas)).toBeLessThan(Math.max(...scoreAlphas))
@@ -1403,8 +1403,8 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     // 変わらず欠落を検出できない。倍率が 1 未満になる位相なら、
     // 再評価の有無が alpha の差として観測できる。shownAtMs = 0 の
     // プラトー (フェード 1) のまま蓄積時計を 150ms の位相で評価し直す
-    // ケースがそれで、倍率は nixieFlickerAt(150, 1) ≈ 0.9881 < 1。
-    // 前段の 500ms 時点の alpha は倍率 1.0146… がクランプされた 1 で、
+    // ケースがそれで、倍率は nixieFlickerAt(150, 1) ≈ 0.9932 < 1。
+    // 前段の 500ms 時点の alpha は倍率 1.0083… がクランプされた 1 で、
     // 再評価を落とすとこの 1 が stale に残り、下の合成値と食い違う。
     const g = make({ mode: 'full' })
     const { fallbackDelta: gDelta } = internals(g)
@@ -1418,8 +1418,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     expect(gDelta!.alpha).toBeCloseTo(
       Math.min(
         1,
-        deltaAlphaAt({ value: 80, shownAtMs: 0 }, 150) *
-          nixieFlickerAt(150, 1)
+        deltaAlphaAt({ value: 80, shownAtMs: 0 }, 150) * nixieFlickerAt(150, 1)
       ),
       10
     )
@@ -1440,7 +1439,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     )
     // 時間行 (添字 2) は位相がずれているため、素の 1 ではない。
     expect(fallbackTime!.alpha).toBeLessThan(1)
-    expect(fallbackTime!.alpha).toBeGreaterThanOrEqual(0.965)
+    expect(fallbackTime!.alpha).toBeGreaterThanOrEqual(0.98)
   })
 
   it('M176-NXD-13: 手数行も全行明滅 (Issue #177) を受け、artwork / fallback とも alpha が蓄積時計で進む (Issue #176 / #177)', () => {
@@ -1461,7 +1460,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
       perStep.push(alphas)
     }
     const flat = perStep.reduce<number[]>((acc, s) => acc.concat(s), [])
-    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.965)
+    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.98)
     expect(Math.max(...flat)).toBeLessThanOrEqual(1.0)
     // 明滅は実際に変動している (setText 時の静的な alpha のままではない)。
     expect(Math.min(...flat)).toBeLessThan(Math.max(...flat))
@@ -1487,13 +1486,13 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
       movesAlphas.push(fallbackMoves!.alpha)
     }
     for (const a of movesAlphas) {
-      expect(a).toBeGreaterThanOrEqual(0.965)
+      expect(a).toBeGreaterThanOrEqual(0.98)
       expect(a).toBeLessThanOrEqual(1.0)
     }
     expect(Math.min(...movesAlphas)).toBeLessThan(Math.max(...movesAlphas))
 
     // refresh 時点の合成を固定する識別ケース: 構築直後 (nowMs = 0、
-    // 添字 3) では明滅倍率が約 1.0296 で、min(1, …) で 1 に張り付くため、
+    // 添字 3) では明滅倍率が約 1.0169 で、min(1, …) で 1 に張り付くため、
     // 上の構築時主張だけでは refreshMovesRow の明滅合成を落としても
     // alpha が Pixi Text の既定値 1 と一致してしまい欠落を検出できない。
     // そこで倍率が 1 未満になる位相まで蓄積時計を進めてから、
@@ -1504,7 +1503,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     expect(g.renderMode).toBe('fallback')
     const { fallbackMoves: gMoves } = internals(g)
     for (let step = 1; step <= 20; step++) g.update(16, false)
-    const refreshNowMs = 20 * 16 // 320ms: 倍率 ≈ 0.9704 < 1 の位相。
+    const refreshNowMs = 20 * 16 // 320ms: 倍率 ≈ 0.9831 < 1 の位相。
     expect(nixieFlickerAt(refreshNowMs, 3)).toBeLessThan(1)
     gMoves!.alpha = 0.5
     g.setMoves(1)
