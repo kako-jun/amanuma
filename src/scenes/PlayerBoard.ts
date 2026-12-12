@@ -12,7 +12,8 @@
  * - 演出 (波紋・泡・横揺れ) は `BoardEffects` に委譲し、意味のあるイベント
  *   (`onEnterWater` / `onLand` / `onClear`) を発火するだけにする (Issue #57 / #68)
  * - 連鎖時の clear 演出フックと、(対戦用) 消去数の通知
- * - gameover への遷移検知 (終了条件は水面ルールのみ、Issue #83 でスコア制に是正)
+ * - 終端への遷移検知 (タイムアタックは 7 全消しで cleared、Issue #148。
+ *   それ以外は水面ルールの gameover のみ、Issue #83)
  *
  * 外部 (`GameScene` / `VersusScene`) は次を行う:
  * - `update(deltaMS)` を毎フレーム呼ぶ
@@ -42,8 +43,10 @@ import {
 } from '../physics/UnderwaterPhysics'
 import {
   canMoveFallingTo,
+  countSevens,
   findLandingRow,
   lockFallingBlock,
+  markGarbageBoardCell,
   type LockedCell,
 } from '../game/board'
 import {
@@ -58,7 +61,7 @@ import {
   refreshLockDelayOnAction,
   stepLockDelay,
 } from '../game/lockDelay'
-import { advanceElapsedMs, is777Clear, isTimeAttack } from '../game/mode'
+import { advanceElapsedMs, isTimeAttackCleared } from '../game/mode'
 import {
   fallingCells,
   fallingLowestRow,
@@ -113,10 +116,10 @@ export interface PlayerBoardCallbacks {
    */
   onGameOver?: () => void
   /**
-   * タイムアタックで 777 を初めて達成し、ランが終了した直後に呼ばれる
-   * (Issue #108)。status は `'cleared'` (終端) に確定済みで、
-   * 経過時間は `state.elapsedMs` が結果になる。シングルは結果表示、
-   * 対戦は達成した側の勝ちとして扱う。
+   * タイムアタック (= お題ゲーム) で盤面の 7 をすべて消してクリアし、
+   * ランが終了した直後に呼ばれる (Issue #148)。status は `'cleared'`
+   * (終端) に確定済みで、経過時間は `state.elapsedMs` が結果になる。
+   * シングルは結果表示、対戦はクリアした側の勝ちとして扱う。
    */
   onTimeAttackComplete?: () => void
 }
@@ -292,11 +295,17 @@ export class PlayerBoard extends Container {
    * 受け取ったお邪魔の保留キュー (Issue #83、ぷよぷよ式)。
    *
    * `garbageReceived` は盤面へ即書き込みせず、値を確定したうえでここへ積む。
-   * GameState には入れないランタイム状態 (pendingGarbageOut と同じ扱いで
-   * codec の対象外、`initWithState` でリセットする)。保留中は盤面セルでは
-   * ないため、着地計算・連鎖判定・水面判定のいずれにも関与しない。
-   * 実際に盤面へ落ちるのは、自分のブロックの連鎖解決後・次スポーン前の
-   * ターン境界のみ (startChainSequence の継続内)。
+   * 保留中は盤面セルではないため、着地計算・連鎖判定・水面判定のいずれにも
+   * 関与しない。実際に盤面へ落ちるのは、自分のブロックの連鎖解決後・
+   * 次スポーン前のターン境界のみ (startChainSequence の継続内)。
+   *
+   * Issue #145: 回転の純粋検証 (`rotateFallingBlock`) が保留お邪魔との
+   * 干渉を GameState から読むため、合算キュー (本キュー + settle 残分) を
+   * `state.pendingGarbage` へ同期する ({@link syncPendingGarbage})。
+   * モデル側の参照元は GameState 側で、本キューはその運用実体であり、
+   * 両者は同じタイミングで更新されるため別の真実にはならない。
+   * `initWithState` では state が保持分を持っていればそれを引き継ぎ
+   * (codec 復元で壊れない)、無ければ空で始める。
    */
   private pendingGarbageIn: BlockValue[] = []
   /**
@@ -314,13 +323,6 @@ export class PlayerBoard extends Container {
    */
   private settleRemaining: BlockValue[] = []
   /**
-   * タイムアタックで 777 を達成済みか (Issue #108)。現在の連鎖
-   * シーケンス内で onClear が検知して立て、startChainSequence の
-   * 継続が終了処理に使う。initWithState とシーケンス開始時にリセット。
-   */
-  private timeAttackCompleted: boolean = false
-
-  /**
    * 音マネージャ (Issue #22)。任意注入。null の場合は音呼出を完全にスキップする。
    * テストや音不要のモードで PlayerBoard を使うために optional にしている。
    */
@@ -331,8 +333,19 @@ export class PlayerBoard extends Container {
    *
    * `garbageReceived` で 1..6 のお邪魔色を決めるのに使う。既定は `Math.random` だが、
    * テストや決定論的シミュレーションのために差し替え可能にしている。
+   * 対戦では VersusScene が共有お邪魔列の消費者を差し込む (Issue #147)。
    */
   private readonly rng: () => number
+
+  /**
+   * スポーン用乱数生成器 (Issue #147)。
+   *
+   * 連鎖後の次ピース補充 (`spawnNextBlock`) で使う。既定は `Math.random`
+   * で、シングルプレイの挙動は従来と変わらない。対戦では VersusScene が
+   * 共有ピース列の消費者を差し込み、両プレイヤーに同じ列が配られる。
+   * お邪魔用の `rng` とは別系統にし、一方の消費が他方をずらさない。
+   */
+  private readonly spawnRng: () => number
 
   /**
    * 連鎖 1 ステップごとの待機時間 (ms) の上書き (任意注入)。
@@ -346,11 +359,16 @@ export class PlayerBoard extends Container {
   constructor(
     private readonly callbacks: PlayerBoardCallbacks = {},
     soundManager: SoundManager | null = null,
-    options: { rng?: () => number; chainStepDelayMs?: number } = {}
+    options: {
+      rng?: () => number
+      spawnRng?: () => number
+      chainStepDelayMs?: number
+    } = {}
   ) {
     super()
     this.soundManager = soundManager
     this.rng = options.rng ?? Math.random
+    this.spawnRng = options.spawnRng ?? Math.random
     this.chainStepDelayMs = options.chainStepDelayMs
   }
 
@@ -362,7 +380,6 @@ export class PlayerBoard extends Container {
   /** 任意の GameState で (再) 初期化する。 */
   initWithState(state: GameState): void {
     this.state = state
-    this.timeAttackCompleted = false
     this.isChaining = false
     // 連鎖シーケンスの所有権も手放す (Issue #87 レビュー S2)。旧 state の
     // 連鎖継続が残っていても、その ID は二度と所有者にならない。
@@ -373,7 +390,9 @@ export class PlayerBoard extends Container {
     // 差し替えで中断された手のお邪魔は新しい対局へ持ち越さない)。
     this.moveScore = 0
     this.moveGarbageFlushed = true
-    this.pendingGarbageIn = []
+    // 保留お邪魔 (Issue #145): state が保持分を持っていれば (codec 復元等)
+    // それを運用キューの初期値として引き継ぐ。無ければ従来通り空。
+    this.pendingGarbageIn = [...(state.pendingGarbage ?? [])]
     // settle 中の残分もリセットする (state 差し替えで中断された settle の
     // 残分が新しい盤面に残留しないように)。
     this.settleRemaining = []
@@ -454,7 +473,7 @@ export class PlayerBoard extends Container {
     renderer.y = 0
     this.addChild(renderer)
     this.renderer = renderer
-    renderer.setPendingGarbage(this.combinedPendingGarbage())
+    this.syncPendingGarbage()
 
     // 演出レイヤー (水面 → 泡) は盤面の上、ビーカー前面の下に重ねる。
     // レイヤー配置 (addChild 順) は統括責務として PlayerBoard が持ち、
@@ -682,11 +701,35 @@ export class PlayerBoard extends Container {
     return [...this.settleRemaining, ...this.pendingGarbageIn]
   }
 
+  /**
+   * 保留お邪魔の合算キューをモデル (GameState) と描画へ同期する (Issue #145)。
+   *
+   * - `state.pendingGarbage`: 回転の純粋検証が読むモデル側の参照元。
+   *   空のときはフィールド自体を持たせない (codec の往復同一性の慣例)。
+   * - BoardRenderer: 表示専用コピー (従来通り)。
+   *
+   * 呼び出しタイミングは従来の表示同期と同一 (初期化・毎フレーム・
+   * settle 中・受け取り時) で、運用キューが変わる経路はすべてここを
+   * 通るため、モデル・描画・運用キューが食い違う瞬間は入力イベント
+   * 単位では生じない。
+   */
+  private syncPendingGarbage(): void {
+    const combined = this.combinedPendingGarbage()
+    if (this.state !== null) {
+      if (combined.length > 0) {
+        this.state.pendingGarbage = [...combined]
+      } else if (this.state.pendingGarbage !== undefined) {
+        delete this.state.pendingGarbage
+      }
+    }
+    this.renderer?.setPendingGarbage(combined)
+  }
+
   /** 1 フレームぶんの更新。Ticker から呼ばれる。 */
   update(ticker: Ticker): void {
     // 保留お邪魔の表示同期 (Issue #83)。判定には関与しない描画専用データ。
     // settle 中も残分が表示から消えないよう合算で同期する。
-    this.renderer?.setPendingGarbage(this.combinedPendingGarbage())
+    this.syncPendingGarbage()
     this.plate?.update(ticker.deltaMS)
     this.condensation?.update(ticker.deltaMS)
     if (this.state) {
@@ -871,6 +914,14 @@ export class PlayerBoard extends Container {
           // この固定後の連鎖シーケンス内でのみ起きるため、ターン境界の
           // 規則は保たれる (固定が LOCK_DELAY_MS ぶん遅れるだけ)。
           const expiringBlock = state.fallingBlock
+          // クリア判定のゲート用 (Issue #148 レビュー S1): 固定される
+          // 直前の 7 の個数を取る。countSevens は盤面 + はみ出しのみを
+          // 数え落下ピースを含まないため、固定前に取れば「お題として
+          // 最初から盤面にあった 7」だけが数えられ、固定したピース
+          // 自身の 7 がゲートを武装させることはない。ロックディレイの
+          // 猶予中は盤面が変化しない (連鎖も他の固定も走らない) ため、
+          // 着地時ではなく実際の固定の直前に取るのが正しい意味論になる。
+          const sevensAtSequenceStart = countSevens(state)
           // Issue #143: 固定されたセル一覧を settle 対象として記録する
           // (runBoardChain が連鎖開始前に消費する)。no-op 時は null で、
           // その場合は下記の通りタイマーを尽きた状態で保持して固定を
@@ -897,7 +948,7 @@ export class PlayerBoard extends Container {
           // startChainSequence は lock が no-op でも起動する (現状維持)。
           // 既存はみ出しの解消 (沈み込み) や水面ルールでの gameover 確定は
           // この連鎖継続に依存しており、止めると自己回復が壊れるため。
-          this.startChainSequence()
+          this.startChainSequence(sevensAtSequenceStart)
         }
       }
     }
@@ -958,14 +1009,6 @@ export class PlayerBoard extends Container {
         // 相手盤面へのお邪魔転送に漏れてしまう。state の同一性で判定する
         // ため、シングルプレイ側の (見た目だけの) 漏れも同時に防げる。
         if (this.state !== state) return
-        // タイムアタックの 777 判定 (Issue #108): onClear は clearCells の
-        // 直前に呼ばれるため、state は消去前の盤面であり、純粋関数
-        // is777Clear で「このステップが 777 を含むか」を判定できる。
-        // 達成したら shouldStopAfterStep でこのステップ限りで連鎖を
-        // 打ち切り、シーケンス継続側がランを終了させる。
-        if (isTimeAttack(state) && is777Clear(state, positions)) {
-          this.timeAttackCompleted = true
-        }
         // 相変化ゴースト (Issue #64 must#1): 消去位置は ChainRunner が
         // 既に知っているので、Renderer にはフレーム差分で推測させず
         // ここで明示的に渡す。onClear は clearCells の直前に呼ばれるため、
@@ -990,9 +1033,6 @@ export class PlayerBoard extends Container {
         this.soundManager?.playSfx('block-clear')
         if (chainLevel >= 2) this.soundManager?.playSfx('chain-up')
       },
-      // Issue #108: 777 を達成したステップで連鎖を打ち切る
-      // (ラン終了の定義は src/game/mode.ts の冒頭コメント参照)。
-      shouldStopAfterStep: () => this.timeAttackCompleted,
     }).then(() => undefined)
   }
 
@@ -1032,7 +1072,7 @@ export class PlayerBoard extends Container {
       remaining = result.unplaced
       this.settleRemaining = remaining
       // 保留表示は「未配置の対象分 + 新規到着分」の合算で同期する。
-      this.renderer?.setPendingGarbage(this.combinedPendingGarbage())
+      this.syncPendingGarbage()
       if (result.placed === 0) break
       // お邪魔自身も通常セルとして連鎖に参加する。連鎖・重力で空きが
       // できれば、次イテレーションで未配置分を再配置する。
@@ -1044,7 +1084,7 @@ export class PlayerBoard extends Container {
       // 先頭側へ戻して受け取り順を保つ。マージ完了後に残分をクリアする。
       this.pendingGarbageIn = [...remaining, ...this.pendingGarbageIn]
       this.settleRemaining = []
-      this.renderer?.setPendingGarbage(this.pendingGarbageIn)
+      this.syncPendingGarbage()
     }
     // state が差し替わって中断した場合は initWithState が残分をリセット
     // 済みのため、ここでは触らない (新しい盤面の settle 残分を消さない)。
@@ -1081,6 +1121,10 @@ export class PlayerBoard extends Container {
         return
       }
       state.board[landingRow][col] = value
+      // お邪魔由来マーク (Issue #159): 盤面へ入ったお邪魔は値によらず
+      // 灰色で描く。以後このマークは重力・連鎖の移動に値と一緒に追随し、
+      // 消去で一緒に消える (src/game/board.ts の移動系関数が運ぶ)。
+      markGarbageBoardCell(state, landingRow, col)
       placed++
     })
     return { placed, unplaced }
@@ -1100,18 +1144,30 @@ export class PlayerBoard extends Container {
 
   /**
    * 着水後の連鎖を起動 (mutate)。
-   * 連鎖完了 → 保留お邪魔の落下・連鎖解決 → 確定盤面での水面ルール判定
+   * 連鎖完了 → (タイムアタックはクリア判定) → 保留お邪魔の落下・連鎖
+   * 解決 → (同クリア判定) → 確定盤面での水面ルール判定
    * → 次ブロックスポーン。
    */
   /**
-   * タイムアタックの 777 達成でランを終了させる (Issue #108)。
-   * 達成済みなら status を終端 (`'cleared'`) に確定し true を返す。
-   * お邪魔 settle・水面判定・次スポーンのいずれよりも前に呼ぶこと
-   * (達成が水面ルールより優先される — 同じ連鎖で両方が起きても
-   * 777 達成の勝ち/記録として終了する)。
+   * タイムアタック (= お題ゲーム) のクリアでランを終了させる
+   * (Issue #148)。盤面の 7 がすべて消えていれば status を終端
+   * (`'cleared'`) に確定し true を返す。判定は純粋関数
+   * `isTimeAttackCleared` に委ねる。
+   * 水面判定・次スポーンより前に呼ぶこと (クリアが水面ルールより
+   * 優先される — 同じ連鎖で両方が起きてもクリアの勝ち/記録として
+   * 終了する。Issue #83 以前のクリア判定と同じ優先順位)。
    */
-  private finishTimeAttackIfCompleted(state: GameState, seq: number): boolean {
-    if (!this.timeAttackCompleted) return false
+  private finishTimeAttackIfCleared(
+    state: GameState,
+    seq: number,
+    sevensAtSequenceStart: number
+  ): boolean {
+    // トリガーとなったピースが固定される前の時点で 7 が無かった
+    // 盤面はクリアにしない (isTimeAttackCleared のコメント参照:
+    // 最後の 7 が消えた瞬間がクリアであり、最初から無いのは
+    // お題として成立していない)。
+    if (sevensAtSequenceStart <= 0) return false
+    if (!isTimeAttackCleared(state)) return false
     state.status = 'cleared'
     this.endChainSequence(seq)
     this.soundManager?.playSfx('puzzle-cleared')
@@ -1158,10 +1214,21 @@ export class PlayerBoard extends Container {
     this.moveGarbageFlushed = true
   }
 
-  private startChainSequence(): void {
+  /**
+   * @param sevensAtSequenceStart クリア判定のゲート用: トリガーと
+   * なったピースが固定される直前に呼び出し側 (着地パス / ハード
+   * ドロップ) が取った残り 7 の個数。固定後に取ると、固定した
+   * ピース自身の 7 がゲートを武装させてしまい、そのピースの 7 が
+   * 同連鎖で全て消えただけで (お題の 7 が最初から無い盤面でも)
+   * クリアと誤判定する (Issue #148 レビュー S1)。countSevens は
+   * 盤面 + はみ出しのみを数え落下ピースを含まないため、固定前に
+   * 取ればお題として最初からあった 7 だけが数えられる。連鎖・
+   * settle の消去でしか 7 は減らないため、ゲートが 1 以上で
+   * 終了時に 0 なら「このシーケンスで最後の 7 が消えた」と言える。
+   */
+  private startChainSequence(sevensAtSequenceStart: number): void {
     const state = this.state
     if (state === null) return
-    this.timeAttackCompleted = false
     // 新しい手の開始 (Issue #166 改定): スコア蓄積とフラッシュ済み
     // ガードをリセットする。
     this.moveScore = 0
@@ -1179,10 +1246,15 @@ export class PlayerBoard extends Container {
           return
         }
 
-        // タイムアタック (Issue #108): 777 達成で即終了。お邪魔 settle や
-        // 水面判定より優先する。お邪魔は終了通知より前に確定させる。
-        if (this.timeAttackCompleted) this.flushMoveGarbage()
-        if (this.finishTimeAttackIfCompleted(state, seq)) return
+        // タイムアタック (Issue #148): 自分の連鎖で盤面の 7 をすべて
+        // 消していたらクリアで終了。お邪魔 settle や水面判定より優先する。
+        // お邪魔は終了通知 (onTimeAttackComplete) より前に確定させる
+        // (Issue #166 改定: クリアした手の分も相手へ送る)。
+        if (sevensAtSequenceStart > 0 && isTimeAttackCleared(state)) {
+          this.flushMoveGarbage()
+          this.finishTimeAttackIfCleared(state, seq, sevensAtSequenceStart)
+          return
+        }
 
         // ターン境界 (Issue #83): 現在のブロックの連鎖解決後・次スポーン前に、
         // 保留お邪魔を盤面へ落下させ、その連鎖まで解決する。保留中のお邪魔は
@@ -1195,19 +1267,25 @@ export class PlayerBoard extends Container {
           return
         }
 
-        // お邪魔由来の連鎖で 777 が成立した場合も同じく終了する
-        // (Issue #108。自盤面で起きた消去である点は変わらない)。
+        // お邪魔由来の連鎖で最後の 7 が消えた場合も同じくクリアで
+        // 終了する (Issue #148。自盤面で起きた消去である点は変わらない)。
         // settle の連鎖の加点も moveScore に合計済みのため、ここで
-        // フラッシュすれば手全体 (初期連鎖 + settle 連鎖) を 1 回で送れる。
-        if (this.timeAttackCompleted) this.flushMoveGarbage()
-        if (this.finishTimeAttackIfCompleted(state, seq)) return
+        // フラッシュすれば手全体 (初期連鎖 + settle 連鎖) を 1 回で
+        // 送れる (Issue #166 改定)。フラッシュは終了通知より前。
+        if (sevensAtSequenceStart > 0 && isTimeAttackCleared(state)) {
+          this.flushMoveGarbage()
+          this.finishTimeAttackIfCleared(state, seq, sevensAtSequenceStart)
+          return
+        }
 
-        // 終端 status (gameover) の確定はこの連鎖継続内でのみ行う。
+        // 終端 status (cleared / gameover) の確定はこの連鎖継続内でのみ行う。
         // VersusScene の settled 先着不変条件 (引き分け不在・Issue #60) がこれに
         // 依存しているため、同期的な gameover パス等を足すときは onDraw 撤去判断を
         // 再検討すること。
-        // Issue #83: 合計 7 の消去は得点にのみ効き、ターゲット 7 を全消ししても
-        // ゲームは終わらない (スコア制)。終了条件は下の水面ルールのみ。
+        // Issue #83 / #148: スコアアタックでは合計 7 の消去は得点にのみ
+        // 効き、7 を全消ししてもゲームは終わらない。タイムアタックの
+        // クリアは上の分岐が担い、ここまで来たランの終了条件は下の
+        // 水面ルールのみ。
 
         // 水面ルール (Issue #71 + #83): お邪魔の落下・連鎖解決まで全て終わり
         // 盤面が確定した時点で判定する。はみ出しブロックが残っているか、
@@ -1232,7 +1310,7 @@ export class PlayerBoard extends Container {
         // スポーンは空中へ常に行う (スポーン不能による gameover は廃止)。
         // fallingBlock が残っている異常系でのみ false になりうるが、その場合は
         // スポーンせず通常ループへ戻す (終端 status はここでは確定しない)。
-        if (!spawnNextBlock(state)) {
+        if (!spawnNextBlock(state, this.spawnRng)) {
           this.endChainSequence(seq)
           return
         }
@@ -1504,6 +1582,10 @@ export class PlayerBoard extends Container {
     // 接地中でタイマーが回っているピースへのハードドロップも同様で、
     // タイマーはここで破棄する (固定後のピースに残さない)。
     this.clearLockDelay()
+    // クリア判定のゲート用 (Issue #148 レビュー S1): 通常着地パスと
+    // 同じく、固定される直前の 7 の個数を取る (countSevens は落下
+    // ピースを含まないため、お題として最初からあった 7 だけが数えられる)。
+    const sevensAtSequenceStart = countSevens(state)
     // Issue #143: 通常着地パスと同じく、固定されたセルを settle 対象に記録。
     this.pendingSettleCells = lockFallingBlock(state)
     const locked = state.fallingBlock === null
@@ -1519,7 +1601,7 @@ export class PlayerBoard extends Container {
     // 次フレームの prevRow になり、着水の誤発火・不発火を防ぐ)。
     this.prevFallingRow =
       state.fallingBlock !== null ? fallingLowestRow(state.fallingBlock) : null
-    this.startChainSequence()
+    this.startChainSequence(sevensAtSequenceStart)
     // 飛行中のハードドロップは、その場で飛行と描画抑止を終える
     // (Issue #103 レビュー round 2 should-2)。ロックされたブロックは
     // 確定セルとして描かれるため、飛行プレビューとの二重表示を防ぐ。
@@ -1534,6 +1616,12 @@ export class PlayerBoard extends Container {
    * ここでは入力封じ (status / 連鎖) だけを見る。空中フェーズ・落下
    * フェーズの両方で有効で、回転しても空中フェーズのタイマーは
    * リセットしない。
+   *
+   * Issue #145: 空中フェーズかどうかはフェーズの所有者であるここが
+   * `inAirPhase` として明示的に渡す (純粋関数側はタイマーを持たない)。
+   * 空中フェーズでは沈水ルール (回転結果のセル中心が水面下になる姿勢は
+   * 不可) が効く。保留お邪魔との干渉は GameState.pendingGarbage を
+   * 検証側が読むため、ここで渡すものはない。
    */
   tryRotate(direction: RotateDirection): void {
     const state = this.state
@@ -1543,8 +1631,24 @@ export class PlayerBoard extends Container {
     if (state.fallingBlock === null) return
     // ロックディレイ (Issue #141): 接地中の成功した回転はタイマーを
     // リセットする。回転で支えを失った場合はキャンセルされる。
-    // 回転に失敗した場合はタイマーに触れない。
-    if (rotateFallingBlock(state, direction)) {
+    // 回転に失敗した場合はタイマーに触れない。検証 (#145 の保留お邪魔
+    // 干渉・沈水ルール) は成功した回転にだけ後段の効果が付くのと対で、
+    // 棄却された回転はアニメーション (描画側はセル集合の変化からのみ
+    // 検知する) も状態変化も生まない。
+    // なお通常フローでは沈水ルールとロックディレイが同時に効くことは
+    // ない: ディレイは接地後にのみ始動し、update は空中フェーズ中は
+    // 早期 return してタイマーを進めず、ハードドロップは空中タイマーを
+    // 0 にするため、接地中の回転で inAirPhase が true になることはない
+    // (保留お邪魔干渉は効く)。例外は復元時のみで、initWithState は空中
+    // タイマーを row <= SPAWN_ROW から、ロックディレイを接地判定から
+    // 独立に導出するため、スポーン行で接地した復元局面では両方が立ち
+    // うる。それでも update の早期 return でディレイは進まず、その回転
+    // に沈水ルールが効くのも妥当なため、実害はない。
+    if (
+      rotateFallingBlock(state, direction, {
+        inAirPhase: this.airPhaseRemainingMs > 0,
+      })
+    ) {
       this.refreshLockDelayAfterAction()
     }
   }
@@ -1610,7 +1714,7 @@ export class PlayerBoard extends Container {
       this.pendingGarbageIn.push(v)
     }
     // settle 中の到着でも残分が表示から消えないよう合算で同期する。
-    this.renderer?.setPendingGarbage(this.combinedPendingGarbage())
+    this.syncPendingGarbage()
   }
 
   /** PIXI の destroy をオーバーライドして state を解放する。 */

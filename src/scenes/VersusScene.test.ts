@@ -486,6 +486,10 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
   /** 1 ステップで 7+7+7 (N=3) が消える局面。着地ブロックは col=4。 */
   function oneStepChainState(): GameState {
     const state = freshState()
+    // Issue #148: お邪魔送信タイミングの意図はモード非依存のエンドレス
+    // 局面。既定が timeAttack になり 7 全消しで勝敗が確定してしまう
+    // ため、scoreAttack を明示する。
+    state.mode = 'scoreAttack'
     state.board[7][2] = 7
     state.board[8][2] = 7
     state.board[9][2] = 7
@@ -500,6 +504,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
    */
   function twoStepChainState(): GameState {
     const state = freshState()
+    state.mode = 'scoreAttack' // Issue #148: oneStepChainState と同じ理由。
     state.board[7][1] = 7
     state.board[8][1] = 7
     state.board[9][1] = 7
@@ -587,6 +592,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
     const p1State = oneStepChainState() // 777 = 600 点 → 1 個送る側。
     const p2State = freshState()
+    p2State.mode = 'scoreAttack' // Issue #148: 送信側と同じくエンドレス局面。
     // P2 側も実連鎖中にする (3+4 の 1 ステップ連鎖)。
     p2State.board[9][0] = 3
     p2State.board[9][1] = 4
@@ -679,6 +685,10 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
   /** 盤面の 7 が 7+7+7 で全て消える局面 (QA83-13 系と同型)。 */
   function sevenAllClearState(): GameState {
     const state = freshState()
+    // Issue #148 (SA-04): 「7 全消しでも勝敗が決まらない」のは
+    // スコアアタック対戦の仕様。timeAttack では先着クリアが勝ちに
+    // なるため、scoreAttack を明示する。
+    state.mode = 'scoreAttack'
     state.board[7][2] = 7
     state.board[8][2] = 7
     state.board[9][2] = 7
@@ -686,7 +696,7 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
     return state
   }
 
-  it('QA83-18: 両盤面とも実連鎖で 7 を全消ししても settled せず勝敗コールバックは 0 回', async () => {
+  it('SA-04 (旧 QA83-18): スコアアタック対戦では両盤面とも実連鎖で 7 を全消ししても settled せず勝敗コールバックは 0 回', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     scene = new VersusScene({ onP1Win, onP2Win }, null, {
@@ -724,6 +734,7 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
     })
     const p1State = sevenAllClearState()
     const p2State = freshState()
+    p2State.mode = 'scoreAttack' // Issue #148: SA-04 と同じエンドレス対戦。
     // P2: はみ出しが連鎖で救済されず残る水面ルール局面 (まだ駆動しない)。
     // 第 1 段階で P1 のお邪魔が飛んでくるが、Issue #83 の保留キュー化により
     // paused 中でも盤面へは書かれずキューに積まれるだけなので、盤面の局面は
@@ -1155,12 +1166,15 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-05: settle 中の連鎖のステップ間で R を押すと、旧 settle の 2 段目お邪魔・残分・gameover が新盤面に漏れない (レビュー M1/S1)', async () => {
-    // お邪魔の値を決定的にする (0.5 → お邪魔 4)。
-    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    // お邪魔の値を決定的にする (Issue #147): 共有列化で Math.random の
+    // stub は盤面へ届かなくなったため、matchSeed: 7086 のピン留めに替える。
+    // このシードでは共有お邪魔列の先頭が全て 4 になる (前提は下の
+    // toEqual([4]) が兼ねる)。
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     scene = new VersusScene({ onP1Win, onP2Win }, null, {
       chainStepDelayMs: 100,
+      matchSeed: 7086,
     })
     const p1State = freshState()
     // col=0 最下段の 3: settle で落ちるお邪魔 4 が row=8 に着地し、
@@ -1276,6 +1290,12 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   it('VS87-21: restart 後に新盤面で始まった連鎖の isChaining を、旧連鎖の継続が落とさない (レビュー S2)', async () => {
     scene = new VersusScene({}, null, { chainStepDelayMs: 100 })
     const p1State = twoStepChainState()
+    // Issue #148: 本テストの意図 (restart と連鎖継続の所有権) は
+    // モード非依存。twoStepChainState は 7 を全消しするため、既定の
+    // timeAttack ではクリアで次スポーンしなくなり意図が崩れる。
+    // 共有フィクスチャ自体は VS87-04 / VS87-20 も使うため触らず、
+    // ここで使う state にだけ scoreAttack を明示する。
+    p1State.mode = 'scoreAttack'
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
 
@@ -1287,6 +1307,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     // 新盤面は着地寸前のブロックを持つ 2 ステップ連鎖局面にする
     // (restart の spawnNextBlock は fallingBlock 既存なら no-op)。
     const nextP1 = twoStepChainState()
+    nextP1.mode = 'scoreAttack' // 同上 (VS87-21 の盤面だけに明示)。
     const nextP2 = freshState()
     const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
     scene.setRestartSource({ build })
@@ -2184,7 +2205,15 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
 
   it('VS109-03: 共有の経過時間はプレイ中だけ進み、勝敗確定で止まる', () => {
     scene = new VersusScene({})
-    scene.initWithStates(freshState(), freshState())
+    // Issue #148: 本テストの意図は内部時計経路 (決着で止まる)。
+    // 既定が timeAttack になると表示は state 駆動になり、決着後も
+    // プレイ中盤面の elapsedMs に追随してしまうため、内部時計経路の
+    // 残る scoreAttack を明示する (state 駆動の追随は VS108-TIME-02)。
+    const vs109p1 = freshState()
+    vs109p1.mode = 'scoreAttack'
+    const vs109p2 = freshState()
+    vs109p2.mode = 'scoreAttack'
+    scene.initWithStates(vs109p1, vs109p2)
     const { timeDisplay } = displays(scene)
 
     scene.update(ticker(61_000))
@@ -2420,6 +2449,144 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     const timeLayout = nixieUnitLayout(VERSUS_NIXIE_TIME_SCALE, 'time')
     expect(timeDisplay.unitWidth).toBe(timeLayout.width)
     expect(timeDisplay.unitHeight).toBe(timeLayout.height)
+  })
+})
+
+/**
+ * Issue #145: 対戦での保留お邪魔と回転干渉 (VS-GR*)。
+ *
+ * - VS-GR1: お邪魔を受けた側だけ回転が干渉され、受けていない側は不変。
+ * - VS-GR2: transferGarbage の転送先だけに pendingGarbage が付き、
+ *   送信側自身の state には付かない (outgoing と incoming の分離)。
+ * - VS-GR3: シングル (GameScene) では複数スポーンを経ても
+ *   pendingGarbage は現れず、回転は従来通り成功する。
+ */
+describe('VersusScene の Issue #145 お邪魔回転干渉 (VS-GR*)', () => {
+  let scene: VersusScene | null = null
+
+  afterEach(() => {
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  async function waitForSpawn(state: GameState, prev: unknown): Promise<void> {
+    const deadline = Date.now() + 8000
+    while (!(state.fallingBlock !== null && state.fallingBlock !== prev)) {
+      if (Date.now() > deadline) {
+        throw new Error('waitForSpawn: 次スポーンが来なかった')
+      }
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+  }
+
+  /** 落下フェーズの横ドミノ @ (0,−2) を持つ state (両盤面で同一局面)。 */
+  function dominoState(): GameState {
+    const state = freshState()
+    state.fallingBlock = {
+      value: 2,
+      col: 0,
+      row: -2,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 1, dRow: 0 },
+      ],
+    }
+    return state
+  }
+
+  function zeroAirTimer(pb: PlayerBoard): void {
+    ;(pb as unknown as { airPhaseRemainingMs: number }).airPhaseRemainingMs = 0
+  }
+
+  it('VS-GR1: p2 が garbageReceived(2) を受けた側だけドミノ回転が棄却され、p1 はキック 0 で成功し pendingGarbage も付かない', () => {
+    scene = new VersusScene({})
+    const p1State = dominoState()
+    const p2State = dominoState()
+    scene.initWithStates(p1State, p2State)
+    zeroAirTimer(scene.p1)
+    zeroAirTimer(scene.p2)
+
+    scene.p2.garbageReceived(2)
+    expect(p2State.pendingGarbage).toHaveLength(2)
+    // RISK-3: スナップショットは受け取り (同期トリガ) の後に取る。
+    const p2Before = JSON.stringify(p2State)
+    scene.p2.tryRotate('right')
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+
+    scene.p1.tryRotate('right')
+    expect(p1State.fallingBlock?.col).toBe(0)
+    expect(p1State.fallingBlock?.cells ?? []).toEqual([
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 0, dRow: 1 },
+    ])
+    expect('pendingGarbage' in p1State).toBe(false)
+  })
+
+  it('VS-GR2: transferGarbage で p2 の state.pendingGarbage が転送数ぶん増え、p1 自身の state には付かない', () => {
+    scene = new VersusScene({})
+    const p1State = freshState()
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+    ;(scene.p1 as unknown as { pendingGarbageOut: number }).pendingGarbageOut =
+      3
+
+    internals(scene).transferGarbage(scene.p1, scene.p2)
+
+    expect(p2State.pendingGarbage).toHaveLength(3)
+    expect(
+      (p2State.pendingGarbage ?? []).every(v => v >= 1 && v <= 6)
+    ).toBe(true)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(3)
+    // 送信側の outgoing キューは自分の incoming にはならない。
+    expect('pendingGarbage' in p1State).toBe(false)
+    expect(scene.p1.getPendingGarbageIn()).toEqual([])
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+  })
+
+  it('VS-GR3: シングル (GameScene) では複数スポーンを経ても pendingGarbage は現れず、回転は従来通り成功する', async () => {
+    const { GameScene } = await import('./GameScene')
+    const game = new GameScene(null)
+    try {
+      const state = freshState()
+      state.board[0][0] = 7 // cleared にならないための残 7。
+      // 落下フェーズのドミノで回転が従来通り成功することを先に固定する。
+      state.fallingBlock = {
+        value: 2,
+        col: 2,
+        row: 3,
+        velocity: 0,
+        cells: [
+          { value: 2, dCol: 0, dRow: 0 },
+          { value: 3, dCol: 1, dRow: 0 },
+        ],
+      }
+      game.initWithState(state)
+      game.board.tryRotate('right')
+      expect(state.fallingBlock?.cells ?? []).toEqual([
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+      ])
+      expect('pendingGarbage' in state).toBe(false)
+
+      // 3 回スポーンサイクルを回しても pendingGarbage は現れない。
+      for (let cycle = 0; cycle < 3; cycle++) {
+        state.nextBlocks = [singleCellPiece(1), singleCellPiece(1)]
+        const prev = state.fallingBlock
+        game.board.tryHardDrop()
+        await waitForSpawn(state, prev)
+        expect(state.status).toBe('playing')
+        expect('pendingGarbage' in state).toBe(false)
+        game.update(ticker(16))
+        expect('pendingGarbage' in state).toBe(false)
+      }
+    } finally {
+      game.board.destroy()
+    }
   })
 })
 

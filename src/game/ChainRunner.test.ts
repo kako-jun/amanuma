@@ -24,7 +24,9 @@ import {
   applyLockedCellsGravityStep,
   findClearablePositions,
   findClearGroups,
+  isGarbageBoardCell,
   lockFallingBlock,
+  markGarbageBoardCell,
   overflowPositionKey,
 } from './board'
 import { singleCellPiece } from './piece'
@@ -961,5 +963,54 @@ describe('お邪魔しきい値ラダー (Issue #166 改定)', () => {
     expect(garbageCountForMoveScore(1999)).toBe(2)
     expect(garbageCountForMoveScore(2000)).toBe(3)
     expect(garbageCountForMoveScore(11000)).toBe(12)
+  })
+})
+
+describe('runChain とお邪魔由来マーク (Issue #159)', () => {
+  /** マークのある盤面セルを [row, col] のリストで返す。 */
+  function markedCells(state: GameState): [number, number][] {
+    const out: [number, number][] = []
+    for (let r = 0; r < state.rows; r++) {
+      for (let c = 0; c < state.cols; c++) {
+        if (isGarbageBoardCell(state, r, c)) out.push([r, c])
+      }
+    }
+    return out
+  }
+
+  it('G159-C01: 合計 7 グループの上にあるお邪魔は、連鎖の重力後もマーク付きで着地し、消去位置にはマークが残らない', async () => {
+    // 列 2: お邪魔 5 (上) / 3 / 4。3 + 4 = 7 が消え、5 だけが最下段へ落ちる。
+    const state = makeState(['..5..', '..3..', '..4..', '.....', '.....'])
+    markGarbageBoardCell(state, 0, 2)
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    expect(result.chainLevel).toBe(1)
+    expect(result.totalClears).toBe(2)
+    expect(state.board[4][2]).toBe(5)
+    // マークはちょうど 1 個、落ちたお邪魔の位置にだけ残る。
+    expect(markedCells(state)).toEqual([[4, 2]])
+    // 消えた 3 / 4 の位置は空で、マークも残っていない。
+    expect(state.board[1][2]).toBeNull()
+    expect(state.board[2][2]).toBeNull()
+    expect(isGarbageBoardCell(state, 1, 2)).toBe(false)
+    expect(isGarbageBoardCell(state, 2, 2)).toBe(false)
+  })
+
+  it('G159-C02: 2 段目の連鎖は生き残ったお邪魔の落下で成立し、お邪魔はマーク付きのまま最終位置に残る', async () => {
+    // 列 0 の 3 + 4 が 1 段目。重力で列 2 の [お邪魔 5, 3, (空き), 4] が
+    // 下詰めされて 3 + 4 が隣接し 2 段目が成立する。お邪魔 5 自体は
+    // どの合計 7 にも含まれず、マーク付きで最下段に残る。
+    const state = makeState(['..5..', '..3..', '3....', '4.4..'])
+    markGarbageBoardCell(state, 0, 2)
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    expect(result.chainLevel).toBe(2)
+    expect(result.totalClears).toBe(4)
+    expect(state.board[3][2]).toBe(5)
+    expect(markedCells(state)).toEqual([[3, 2]])
   })
 })

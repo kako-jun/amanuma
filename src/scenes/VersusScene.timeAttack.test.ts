@@ -1,10 +1,11 @@
 /**
- * タイムアタック対戦の勝敗テスト (Issue #108)。
+ * タイムアタック対戦の勝敗テスト (Issue #108、Issue #148 で改訂)。
  *
- * 先に 777 を達成した側が勝ち、専用コールバック
- * (onP1TimeAttackWin / onP2TimeAttackWin) が発火する。
+ * 先に盤面の 7 を全て消した (クリアした) 側が勝ち、専用コールバック
+ * (onP1TimeAttackWin / onP2TimeAttackWin) が発火する。777 を消しても
+ * 最後の 7 が残れば勝敗は決まらない (VS-05)。
  * スコアアタック対戦は従来通り相手の gameover のみで決まるため、
- * 777 消去では勝敗が確定しないことも確認する。
+ * 7 の全消しでも勝敗が確定しないことも確認する (SA-04)。
  * あわせて共有の経過時間表示 (Issue #109) が、タイムアタックでは
  * 両盤面の `state.elapsedMs` の最大値に同期し (state 駆動)、
  * それ以外では従来通り表示器の内部時計で free-run することも固定する。
@@ -25,7 +26,7 @@ function ticker(deltaMS: number): Ticker {
 const wait = (ms: number): Promise<void> =>
   new Promise(resolve => setTimeout(resolve, ms))
 
-/** 着地で col2 に縦 777 が成立する盤面 (PlayerBoard.timeAttack テストと同型)。 */
+/** 着地で col2 の 7 が全て消える盤面 (PlayerBoard.timeAttack テストと同型)。盤面の 7 はこの 3 個だけなので、777 消去 = 最後の 7 の消去。 */
 function sevenSetup(mode: GameState['mode']): GameState {
   const state = createInitialGameState()
   state.mode = mode
@@ -34,6 +35,21 @@ function sevenSetup(mode: GameState['mode']): GameState {
   state.board[9][2] = 1
   state.fallingBlock = { value: 7, col: 2, row: 6, velocity: 0 }
   return state
+}
+
+/**
+ * sevenSetup + 離れた位置 (col0 最下段) の 4 個目の 7。777 消去の後も
+ * この 7 が残るため、勝敗は決まらない (VS-05)。
+ */
+function sevenSetupWithSurvivor(mode: GameState['mode']): GameState {
+  const state = sevenSetup(mode)
+  state.board[9][0] = 7
+  return state
+}
+
+/** VersusScene の private settled を観測する補助。 */
+function isSettled(vs: VersusScene): boolean {
+  return (vs as unknown as { settled: boolean }).settled
 }
 
 function idleState(mode: GameState['mode']): GameState {
@@ -58,9 +74,10 @@ function topOutSetup(mode: GameState['mode'], score = 0): GameState {
 }
 
 /**
- * P2 のお邪魔 settle で 777 が成立する盤面 (TD108-VS-02)。
+ * P2 のお邪魔 settle で P2 の 7 が全て消える盤面 (VS-04)。
  * col2 は 7,7,3,(空),7 で、値 4 のお邪魔が col3 の row7 に落ちると
- * 3+4 が消え、重力で 777 が揃う。自分の落下ブロックは消去を起こさない。
+ * 3+4 が消え、重力で 777 が揃って消える (P2 の 7 はこれで全部)。
+ * 自分の落下ブロックは消去を起こさない。
  */
 function garbage777SetupP2(): GameState {
   const state = createInitialGameState()
@@ -75,7 +92,7 @@ function garbage777SetupP2(): GameState {
 }
 
 /**
- * 1 ステップで大量消去してお邪魔を送る P1 盤面 (TD108-VS-02)。
+ * 1 ステップで大量消去してお邪魔を送る P1 盤面 (VS-04)。
  * 3 行とも 77734: 横の特別消去 + 3+4 と、縦の 777 が同時に成立する。
  * P1 自身が勝ってしまわないよう、P1 側はスコアアタックの state にする
  * (盤面ごとにモードは独立、TD108-SER-09 と同じ前提)。
@@ -98,17 +115,21 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vi.restoreAllMocks()
   })
 
-  it('VS108-01: P1 が先に 777 を達成すると P1 のタイムアタック勝ちになる', async () => {
+  it('VS-01 (旧 VS108-01): P1 が先に最後の 7 を消すと P1 のタイムアタック勝ちになり、勝者の elapsedMs が結果に載る', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    const onP1TimeAttackWin = vi.fn()
     const onP2TimeAttackWin = vi.fn()
+    let elapsedAtWin: number | null = null
+    const p1 = sevenSetup('timeAttack')
+    p1.elapsedMs = 42000 // 勝者の記録として結果表示へ渡る経過時間。
+    const onP1TimeAttackWin = vi.fn(() => {
+      elapsedAtWin = p1.elapsedMs ?? null
+    })
     vs = new VersusScene(
       { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
       null,
       { chainStepDelayMs: 0 }
     )
-    const p1 = sevenSetup('timeAttack')
     const p2 = idleState('timeAttack')
     vs.initWithStates(p1, p2)
 
@@ -121,9 +142,40 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     expect(onP2Win).not.toHaveBeenCalled()
     expect(onP2TimeAttackWin).not.toHaveBeenCalled()
     expect(p1.status).toBe('cleared')
+    expect(isSettled(vs)).toBe(true)
+    // 結果が携えるのは勝者 P1 の elapsedMs (main.ts が ResultScene へ
+    // 渡す値そのもの)。コールバック時点で確定し、以後は凍結する。
+    // Issue #141 適応: 固定までの 41 フレーム (初回 + 猶予消化 40 回) は
+    // 全て playing のため経過時間が進む (猶予中も進むのが正典の意味論)。
+    expect(elapsedAtWin).toBe(42000 + 41 * 16)
+    expect(p1.elapsedMs).toBe(elapsedAtWin)
   })
 
-  it('VS108-02: スコアアタックでは 777 消去でも勝敗は確定しない', async () => {
+  it('VS-03: 敗者の盤面は決着で一切変わらない (盤面・スコア・残り 7・status)', async () => {
+    const onP1TimeAttackWin = vi.fn()
+    vs = new VersusScene({ onP1TimeAttackWin }, null, {
+      chainStepDelayMs: 0,
+    })
+    const p1 = sevenSetup('timeAttack')
+    const p2 = idleState('timeAttack')
+    p2.score = 300
+    p2.board[9][4] = 7 // 敗者側に残る 7。
+    const p2BoardBefore = p2.board.map(row => [...row])
+    vs.initWithStates(p1, p2)
+
+    vs.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
+    await wait(10)
+
+    expect(onP1TimeAttackWin).toHaveBeenCalledTimes(1)
+    expect(isSettled(vs)).toBe(true) // 敗北の記録はシーン側の settled のみ。
+    expect(p2.status).toBe('playing')
+    expect(p2.score).toBe(300)
+    expect(p2.board).toEqual(p2BoardBefore)
+    expect(p2.board.flat().filter(c => c === 7)).toHaveLength(1)
+  })
+
+  it('SA-04 (旧 VS108-02): スコアアタックでは 7 を全消ししても勝敗は確定しない', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
@@ -142,9 +194,10 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     expect(onP1Win).not.toHaveBeenCalled()
     expect(onP2Win).not.toHaveBeenCalled()
     expect(p1.status).toBe('playing')
+    expect(isSettled(vs)).toBe(false)
   })
 
-  it('TD108-VS-01: P2 が先に 777 を達成すると P2 のタイムアタック勝ちになる (VS108-01 の対称)', async () => {
+  it('VS-02 (旧 TD108-VS-01): P2 が先に最後の 7 を消すと P2 のタイムアタック勝ちになる (VS-01 の対称)', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
@@ -170,9 +223,10 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     expect(p1.status).toBe('playing')
   })
 
-  it('TD108-VS-02: P2 が受けたお邪魔の settle 連鎖で 777 が成立すると P2 の勝ちになる', async () => {
-    // お邪魔の値を全て 4 に固定する (PlayerBoard の rng は Math.random)。
-    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+  it('VS-04 (旧 TD108-VS-02): P2 が受けたお邪魔の settle 連鎖で P2 の 7 が全て消えると P2 の勝ちになる', async () => {
+    // お邪魔の値を全て 4 に固定する (Issue #147): 共有列化で Math.random
+    // の stub は盤面へ届かなくなったため、matchSeed: 7086 のピン留めに
+    // 替える (共有お邪魔列の先頭 6 個が全て 4。前提は下の toEqual で縛る)。
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
@@ -180,7 +234,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs = new VersusScene(
       { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
       null,
-      { chainStepDelayMs: 0 }
+      { chainStepDelayMs: 0, matchSeed: 7086 }
     )
     const p1 = garbageSenderSetupP1()
     const p2 = garbage777SetupP2()
@@ -192,12 +246,15 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     await wait(30)
     // Issue #166: 送信側の手のスコアは 9 グループ同時消しで
     // (600×6 + 80×3) × 5 (G=9 の同時消し倍率) = 19200 点 →
-    // ラダー 20 個がちょうど届く。
+    // ラダー 20 個がちょうど届く (旧ルールの 5 個から再計算)。
     expect(p1.score).toBe(19200)
     expect(vs.p2.getPendingGarbageIn()).toHaveLength(20)
+    // Issue #147: 値の前提 (共有お邪魔列の先頭 6 個が全て 4) は
+    // 先頭分で縛る。
+    expect(vs.p2.getPendingGarbageIn().slice(0, 6)).toEqual([4, 4, 4, 4, 4, 4])
     expect(p1.status).toBe('playing')
 
-    // P2 の着地 → settle 連鎖で 777 が成立する。
+    // P2 の着地 → settle 連鎖で最後の 7 が消える。
     vs.p2.update(ticker(16))
     for (let i = 0; i < 40; i++) vs.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(30)
@@ -209,15 +266,17 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     expect(p2.status).toBe('cleared')
   })
 
-  it('GB166-VS07 (§10): お邪魔 settle 連鎖で 777 が成立する手は、TA 勝ち通知より前に合計分 (1880 点 → 2 個) が相手へフラッシュされる', async () => {
-    // お邪魔の値を全て 4 に固定する (PlayerBoard の rng は Math.random)。
-    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+  it('GB166-VS07 (§10): お邪魔 settle 連鎖で最後の 7 が消える手は、TA 勝ち通知より前に合計分 (1880 点 → 2 個) が相手へフラッシュされる', async () => {
+    // お邪魔の値を全て 4 に固定する (Issue #147): 共有列化で
+    // Math.random の stub は盤面へ届かなくなったため、matchSeed:
+    // 7086 のピン留めに替える (共有お邪魔列の先頭 6 個が全て 4)。
     let pendingAtWinCallback = -1
     const onP2TimeAttackWin = vi.fn(() => {
       pendingAtWinCallback = vs!.p1.getPendingGarbageIn().length
     })
     vs = new VersusScene({ onP2TimeAttackWin }, null, {
       chainStepDelayMs: 0,
+      matchSeed: 7086,
     })
     const p1 = idleState('scoreAttack')
     const p2 = garbage777SetupP2()
@@ -240,15 +299,16 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     expect(vs.p2.consumePendingGarbage()).toBe(0)
   })
 
-  it('TD108-VS-03: settle で未配置のお邪魔が残っても 777 が成立すれば勝ち (gameover にならない)', async () => {
-    // お邪魔の値を全て 4 に固定する (構築前に stub し、PlayerBoard の
-    // rng = Math.random が spy を掴むようにする)。
-    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+  it('VS-04 (変種, 旧 TD108-VS-03): settle で未配置のお邪魔が残っても、7 が全て消えれば勝ち (クリア判定が gameover 判定より先)', async () => {
+    // お邪魔の値を全て 4 に固定する (Issue #147): 共有列化で Math.random
+    // の stub は盤面へ届かなくなったため、matchSeed: 7086 のピン留めに
+    // 替える (共有お邪魔列の先頭 6 個が全て 4)。
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     const onP2TimeAttackWin = vi.fn()
     vs = new VersusScene({ onP1Win, onP2Win, onP2TimeAttackWin }, null, {
       chainStepDelayMs: 0,
+      matchSeed: 7086,
     })
     const p1 = idleState('timeAttack')
     const p2 = garbage777SetupP2()
@@ -257,12 +317,14 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     vs.initWithStates(p1, p2)
     // 列巡回で 1 個目は満杯の col0 へ向かい未配置になる。
     vs.p2.garbageReceived(4)
+    // 前提条件: 受け取ったお邪魔が想定通り全て 4 である (Issue #147)。
+    expect(vs.p2.getPendingGarbageIn()).toEqual([4, 4, 4, 4])
 
     vs.p2.update(ticker(16))
     for (let i = 0; i < 40; i++) vs.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(30)
 
-    // col0 へ向かった 1 個は未配置のまま残るが、777 達成が優先される。
+    // col0 へ向かった 1 個は未配置のまま残るが、クリアが優先される。
     expect(p2.status).toBe('cleared')
     expect(onP2TimeAttackWin).toHaveBeenCalledTimes(1)
     expect(onP1Win).not.toHaveBeenCalled()
@@ -302,7 +364,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     expect(onP2Win).not.toHaveBeenCalled()
   })
 
-  it('TD108-VS-04b: P2 の gameover で P1 の通常勝ちが確定した後は P1 が 777 を達成しても TA 勝ち通知は無い', async () => {
+  it('TD108-VS-04b: P2 の gameover で P1 の通常勝ちが確定した後は P1 が最後の 7 を消しても TA 勝ち通知は無い', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
@@ -330,7 +392,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     expect(onP2Win).not.toHaveBeenCalled()
   })
 
-  it('TD108-VS-05: 両盤面が同じ tick で 777 を達成すると勝者は P1 で通知は 1 回だけ', async () => {
+  it('VS-07 (旧 TD108-VS-05): 両盤面が同じ tick で最後の 7 を消すと勝者は先に観測された P1 で通知は 1 回だけ', async () => {
     const onP1TimeAttackWin = vi.fn()
     const onP2TimeAttackWin = vi.fn()
     vs = new VersusScene({ onP1TimeAttackWin, onP2TimeAttackWin }, null, {
@@ -394,7 +456,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     expect(onP2Win).not.toHaveBeenCalled()
   })
 
-  it('TD108-VS-07: タイムアタック対戦のトップアウトは通常勝ちで、TA 勝ち通知は出ない', async () => {
+  it('VS-06 (旧 TD108-VS-07): タイムアタック対戦のトップアウトは通常勝ちで、TA 勝ち通知は出ない', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
@@ -418,25 +480,35 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     expect(onP1Win).not.toHaveBeenCalled()
   })
 
-  it('TD108-VS-08: お題モード対戦では 777 消去でも勝敗は確定しない', async () => {
+  it('VS-05 (旧 TD108-VS-08 を置換): 対戦で 777 を消しても最後の 7 が残れば勝敗は決まらない', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
-    vs = new VersusScene({ onP1Win, onP2Win, onP1TimeAttackWin }, null, {
-      chainStepDelayMs: 0,
-    })
-    const p1 = sevenSetup('puzzle')
-    const p2 = idleState('puzzle')
+    const onP2TimeAttackWin = vi.fn()
+    vs = new VersusScene(
+      { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
+      null,
+      { chainStepDelayMs: 0 }
+    )
+    const p1 = sevenSetupWithSurvivor('timeAttack')
+    const p2 = idleState('timeAttack')
     vs.initWithStates(p1, p2)
 
     vs.p1.update(ticker(16))
     for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
+    // 777 は消えた (スコアが付いた) が、4 個目の 7 が残るため無決着。
+    // Issue #166: 777 の基本点 600 × 連鎖倍率 1 = 600 (旧式の 80 から再計算)。
+    expect(p1.score).toBe(600)
+    expect(p1.board.flat().filter(c => c === 7)).toHaveLength(1)
     expect(onP1Win).not.toHaveBeenCalled()
     expect(onP2Win).not.toHaveBeenCalled()
     expect(onP1TimeAttackWin).not.toHaveBeenCalled()
+    expect(onP2TimeAttackWin).not.toHaveBeenCalled()
+    expect(isSettled(vs)).toBe(false)
     expect(p1.status).toBe('playing')
+    expect(p2.status).toBe('playing')
     expect(p1.fallingBlock).not.toBeNull()
   })
 
@@ -572,7 +644,7 @@ describe('VersusScene の再開時の盤面独立性 (TD108, Issue #108)', () =>
     if (!r1 || !r2) return
     vs.initWithStates(r1, r2)
 
-    // P2 (スコアアタック) が先に 777 を消しても勝敗は確定しない。
+    // P2 (スコアアタック) が先に 7 を全消ししても勝敗は確定しない。
     vs.p2.update(ticker(16))
     for (let i = 0; i < 40; i++) vs.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
@@ -580,7 +652,7 @@ describe('VersusScene の再開時の盤面独立性 (TD108, Issue #108)', () =>
     expect(onP2TimeAttackWin).not.toHaveBeenCalled()
     expect(onP1TimeAttackWin).not.toHaveBeenCalled()
 
-    // P1 (タイムアタック) の 777 は P1 の勝ちになる。
+    // P1 (タイムアタック) の最後の 7 の消去は P1 の勝ちになる。
     vs.p1.update(ticker(16))
     for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)

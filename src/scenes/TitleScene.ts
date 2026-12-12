@@ -70,9 +70,8 @@ export type TitleStartHandler = (
 /** 「つづきから」選択通知 (Issue #133)。再開する state 自体は保持側 (main) が持つ。 */
 export type TitleContinueHandler = () => void
 
-/** モードの表示名 (Issue #108)。 */
+/** モードの表示名 (Issue #108、Issue #148 で 2 択に整理)。 */
 export const GAME_MODE_LABELS: Record<GameMode, string> = {
-  puzzle: 'お題',
   timeAttack: 'タイムアタック',
   scoreAttack: 'スコアアタック',
 }
@@ -84,11 +83,7 @@ export const GAME_DIFFICULTY_LABELS: Record<GameDifficulty, string> = {
   hard: 'むずかしい',
 }
 
-const GAME_MODE_ORDER: readonly GameMode[] = [
-  'puzzle',
-  'timeAttack',
-  'scoreAttack',
-]
+const GAME_MODE_ORDER: readonly GameMode[] = ['timeAttack', 'scoreAttack']
 const GAME_DIFFICULTY_ORDER: readonly GameDifficulty[] = [
   'easy',
   'normal',
@@ -167,8 +162,8 @@ export class TitleScene extends Container {
   private stage: 'main' | 'setup' = 'main'
   /** 選択段で開始待ちの種別 (シングル / 対戦)。 */
   private pendingKind: 'single' | 'versus' = 'single'
-  /** 現在のラン設定 (Issue #108)。既定は お題 / やさしい。 */
-  private selection: RunSelection = { mode: 'puzzle', difficulty: 'easy' }
+  /** 現在のラン設定 (Issue #108)。既定は タイムアタック / やさしい (Issue #148)。 */
+  private selection: RunSelection = { mode: 'timeAttack', difficulty: 'easy' }
   private readonly waterline: Graphics | null
   private readonly bubbles: AmbientBubble[] = []
   private readonly underline: Graphics

@@ -61,6 +61,11 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
     scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     const p2State = freshState()
+    // Issue #148: createInitialGameState の既定モードが timeAttack に
+    // 変わったため、本テスト (お邪魔送信の検証) はスコアアタックを明示
+    // する (777 が全 7 消去でもクリア終了しない)。
+    p1State.mode = 'scoreAttack'
+    p2State.mode = 'scoreAttack'
     // P1: 縦 777 が着地後の連鎖で消える (600 点 → ラダー 1 個)。
     p1State.board[7][2] = 7
     p1State.board[8][2] = 7
@@ -143,6 +148,9 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
     scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     const p2State = freshState()
+    // Issue #148: 既定モード変更に合わせスコアアタックを明示 (VS01 と同じ)。
+    p1State.mode = 'scoreAttack'
+    p2State.mode = 'scoreAttack'
     // 1 段目: col2 の縦 777 = 600 点。2 段目: col2 の 4 が最下段へ落ち、
     // [1,2,4] の 3 個グループが L2 で消える = 180×3 = 540 点。
     p1State.board[7][2] = 7
@@ -162,9 +170,13 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
   })
 
   it('GB166-VS08 (§10): お邪魔 settle の連鎖も同じ手に合算される (初期連鎖 80 + settle 連鎖 180 = 260 → 1 個)', async () => {
-    // お邪魔の値を全て 4 に固定する (PlayerBoard の rng は Math.random)。
-    vi.spyOn(Math, 'random').mockReturnValue(0.5)
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    // お邪魔の値を 4 に固定する (Issue #147): 共有列化で Math.random
+    // の stub は盤面へ届かなくなったため、matchSeed: 7086 のピン留めに
+    // 替える (共有お邪魔列の先頭は 4)。
+    scene = new VersusScene({}, null, {
+      chainStepDelayMs: 0,
+      matchSeed: 7086,
+    })
     const p1State = freshState()
     const p2State = freshState()
     // 初期連鎖: 着地する 4 と (9,3) の 3 のペア = 80 点 (単独では
@@ -219,6 +231,9 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
     scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     const p2State = freshState()
+    // Issue #148: 既定モード変更に合わせスコアアタックを明示 (VS01 と同じ)。
+    p1State.mode = 'scoreAttack'
+    p2State.mode = 'scoreAttack'
     // GB166-VS01 の鏡像: P2 に縦 777。
     p2State.board[7][2] = 7
     p2State.board[8][2] = 7
@@ -241,6 +256,10 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
     })
     const p1State = freshState()
     const p2State = freshState()
+    // Issue #148: 既定モード変更に合わせスコアアタックを明示する
+    // (timeAttack では全 7 消去のクリアが gameover より優先されてしまう)。
+    p1State.mode = 'scoreAttack'
+    p2State.mode = 'scoreAttack'
     // P1: 縦 777 (600 点 → 1 個) が消えるが、満杯の col0 (全部 6、
     // 消えない) の上のはみ出しが沈めずに残るため同じ手で gameover に
     // なる (空の列へのはみ出しは重力で沈んでしまうので、満杯列を使う)。
