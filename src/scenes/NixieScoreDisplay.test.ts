@@ -606,7 +606,7 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     // Issue #177 で観測点をコンテナ alpha からスプライト alpha へ移した:
     // 明滅は行コンテナではなく桁スプライトごとに掛かる (コンテナ alpha は
     // 常に 1)。意図 (フリッカーが穏やかな範囲に収まる) は従来どおりで、
-    // 厳密な帯域 [0.965, 1.0] と変動の固定は NXD-28 が担う。
+    // 厳密な帯域 [0.98, 1.0] と変動の固定は NXD-28 が担う。
     const display = make({
       mode: 'full',
       scale: 1,
@@ -1009,7 +1009,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     expect(f.children[3]).toBe(internals(f).fallbackTime)
   })
 
-  it('NXD-28: スコア行の明滅はスプライト alpha [0.965, 1.0] の帯域で変動し、コンテナ alpha は 1 のまま、桁ごとに異なる', () => {
+  it('NXD-28: スコア行の明滅はスプライト alpha [0.98, 1.0] の帯域で変動し、コンテナ alpha は 1 のまま、桁ごとに異なる', () => {
     const d = make({ mode: 'full', textures: artworkTextures() })
     const { scoreRow } = artworkInternals(d)
     const perStep: number[][] = []
@@ -1019,7 +1019,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
       perStep.push(alphasOf(scoreRow!))
     }
     const flat = perStep.reduce<number[]>((acc, s) => acc.concat(s), [])
-    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.965)
+    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.98)
     expect(Math.max(...flat)).toBeLessThanOrEqual(1.0)
     // 明滅は実際に変動している (定数ではない)。
     expect(Math.min(...flat)).toBeLessThan(Math.max(...flat))
@@ -1036,7 +1036,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     for (let i = 0; i < 100; i++) {
       d.update(16, false)
       for (const a of [...alphasOf(deltaRow!), ...alphasOf(timeRow!)]) {
-        expect(a).toBeGreaterThanOrEqual(0.965)
+        expect(a).toBeGreaterThanOrEqual(0.98)
         expect(a).toBeLessThanOrEqual(1.0)
       }
     }
@@ -1154,7 +1154,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
       series.push(alphasOf(ci.scoreRow!))
     }
     const flat = series.reduce<number[]>((acc, s) => acc.concat(s), [])
-    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.965)
+    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.98)
     expect(Math.max(...flat)).toBeLessThanOrEqual(1.0)
     expect(Math.min(...flat)).toBeLessThan(Math.max(...flat))
 
@@ -1191,7 +1191,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
       }
     }).not.toThrow()
     const tFlat = tSeries.reduce<number[]>((acc, s) => acc.concat(s), [])
-    expect(Math.min(...tFlat)).toBeGreaterThanOrEqual(0.965)
+    expect(Math.min(...tFlat)).toBeGreaterThanOrEqual(0.98)
     expect(Math.max(...tFlat)).toBeLessThanOrEqual(1.0)
     expect(Math.min(...tFlat)).toBeLessThan(Math.max(...tFlat))
   })
@@ -1216,7 +1216,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
       timeAlphas.push(fallbackTime!.alpha)
     }
     for (const a of [...scoreAlphas, ...timeAlphas]) {
-      expect(a).toBeGreaterThanOrEqual(0.965)
+      expect(a).toBeGreaterThanOrEqual(0.98)
       expect(a).toBeLessThanOrEqual(1.0)
     }
     expect(Math.min(...scoreAlphas)).toBeLessThan(Math.max(...scoreAlphas))
@@ -1418,8 +1418,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     expect(gDelta!.alpha).toBeCloseTo(
       Math.min(
         1,
-        deltaAlphaAt({ value: 80, shownAtMs: 0 }, 150) *
-          nixieFlickerAt(150, 1)
+        deltaAlphaAt({ value: 80, shownAtMs: 0 }, 150) * nixieFlickerAt(150, 1)
       ),
       10
     )
