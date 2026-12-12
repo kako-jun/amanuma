@@ -6,6 +6,7 @@
  * no-op パネルを返す契約であり、ここではその契約だけを固定する
  * (jsdom でのパネル表示テストは行わない)。
  */
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { initProblemPanel } from './problemPanel'
 
@@ -67,5 +68,43 @@ describe('problemPanel (Issue #169)', () => {
       panel.setMode(null)
       panel.refresh()
     }).not.toThrow()
+  })
+})
+
+describe('problemPanel のボタン CSS (Issue #198)', () => {
+  const css = readFileSync('src/index.css', 'utf8')
+
+  function cssBlock(selector: string): string {
+    const start = css.indexOf(`${selector} {`)
+    expect(start, `selector not found: ${selector}`).toBeGreaterThanOrEqual(0)
+    const open = css.indexOf('{', start)
+    const close = css.indexOf('}', open)
+    return css.slice(open, close + 1).replace(/\s+/g, ' ')
+  }
+
+  it('P198-LIB-01 [S]: .problem-panel__button は枠なしの共有クリック可能スタイル (太ゴシック・白・シアングロー)', () => {
+    const block = cssBlock('.problem-panel__button')
+    expect(block).toContain('background: transparent')
+    expect(block).toContain('border: none')
+    expect(block).toContain('color: #fff')
+    expect(block).toContain('font-weight: 700')
+    expect(block).toContain('text-shadow: 0 0 6px rgba(165, 232, 250, 0.8)')
+    expect(block).toContain('cursor: pointer')
+    expect(block).toContain("'Noto Sans CJK JP'")
+    expect(block).not.toContain('Inter')
+    expect(block).not.toContain('124, 58, 237')
+    expect(block).not.toContain('border-radius')
+  })
+
+  it('P198-LIB-02 [S]: .problem-panel__button:hover はグローが二重に強まる', () => {
+    const block = cssBlock('.problem-panel__button:hover')
+    expect(block).toContain('0 0 6px rgba(165, 232, 250, 0.95)')
+    expect(block).toContain('0 0 14px rgba(165, 232, 250, 0.8)')
+  })
+
+  it('P198-LIB-03 [S]: .problem-panel は Noto Sans CJK JP で Inter を含まない', () => {
+    const block = cssBlock('.problem-panel')
+    expect(block).toContain("'Noto Sans CJK JP'")
+    expect(block).not.toContain('Inter')
   })
 })

@@ -2,7 +2,13 @@
  * ResultScene のユニットテスト (Issue #21)。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Graphics, Text, type FederatedPointerEvent } from 'pixi.js'
+import {
+  Graphics,
+  Text,
+  type FederatedPointerEvent,
+  type TextStyle,
+} from 'pixi.js'
+import { CLICKABLE_FILL, CLICKABLE_FONT_FAMILY } from './clickableStyle'
 import {
   RESULT_INPUT_GRACE_MS,
   ResultScene,
@@ -873,5 +879,131 @@ describe('ResultScene の手数表示 (Issue #176)', () => {
       detailText: '3 手 / SCORE: 1200',
     })
     expect(internals(s).scoreText?.text).toBe('3 手 / SCORE: 1200')
+  })
+})
+
+describe('ResultScene の共有クリック可能スタイル (Issue #198)', () => {
+  function expectClickable(style: TextStyle, fontSize: number, hover = false) {
+    expect(style.fontFamily).toBe(CLICKABLE_FONT_FAMILY)
+    expect(style.fontSize).toBe(fontSize)
+    expect(style.fontWeight).toBe('700')
+    expect(style.fill).toBe(CLICKABLE_FILL)
+    expect(style.letterSpacing).toBe(0)
+    const s = style.dropShadow as {
+      color: unknown
+      alpha: number
+      blur: number
+      angle: number
+      distance: number
+    } | null
+    expect(s).not.toBeNull()
+    expect(s?.color).toBe(0xa5e8fa)
+    expect(s?.alpha).toBe(hover ? 0.95 : 0.6)
+    expect(s?.blur).toBeCloseTo(fontSize * (hover ? 2 : 1) * (14 / 128), 5)
+    expect(s?.angle).toBe(0)
+    expect(s?.distance).toBe(0)
+  }
+
+  interface Result198Internals {
+    buttons: {
+      centerY: number
+      text: Text
+      graphics: Graphics
+      hovered: boolean
+    }[]
+    kifuRows: { action: string; text: Text }[]
+  }
+  const internals = (s: ResultScene): Result198Internals =>
+    s as unknown as Result198Internals
+
+  let nowValue = 0
+  const fakeNow = (): number => nowValue
+  const scenes: ResultScene[] = []
+
+  beforeEach(() => {
+    nowValue = RESULT_INPUT_GRACE_MS
+  })
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  function build(
+    opts: {
+      onKifuYaml?: () => void
+      onKifuMarkdown?: () => void
+      onReplay?: () => void
+    } = {}
+  ): ResultScene {
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      now: fakeNow,
+      ...opts,
+    })
+    scenes.push(s)
+    return s
+  }
+
+  it('TC-198-R-01: 両ボタンのテキストは通常時に共有クリック可能スタイル (16px)', () => {
+    const s = build()
+    const buttons = internals(s).buttons
+    expect(buttons).toHaveLength(2)
+    for (const b of buttons) {
+      expectClickable(b.text.style, 16)
+    }
+  })
+
+  it('TC-198-R-02: ボタンの hover で hover スタイルになり、pointerout で通常時に戻る', () => {
+    const s = build()
+    for (const entry of internals(s).buttons) {
+      entry.graphics.emit('pointerover', {} as FederatedPointerEvent)
+      expect(entry.hovered).toBe(true)
+      expectClickable(entry.text.style, 16, true)
+      entry.graphics.emit('pointerout', {} as FederatedPointerEvent)
+      expect(entry.hovered).toBe(false)
+      expectClickable(entry.text.style, 16)
+    }
+  })
+
+  it('TC-198-R-03: 棋譜行は全行が共有クリック可能スタイル (16px) で通常時 alpha 0.85', () => {
+    const s = build({
+      onKifuYaml: vi.fn(),
+      onKifuMarkdown: vi.fn(),
+      onReplay: vi.fn(),
+    })
+    const rows = internals(s).kifuRows
+    expect(rows).toHaveLength(3)
+    for (const row of rows) {
+      expectClickable(row.text.style, 16)
+      expect(row.text.alpha).toBe(0.85)
+    }
+  })
+
+  it('TC-198-R-04: 棋譜行の hover で hover スタイルと alpha 1 になり、pointerout で戻り、他行は不変', () => {
+    const s = build({
+      onKifuYaml: vi.fn(),
+      onKifuMarkdown: vi.fn(),
+      onReplay: vi.fn(),
+    })
+    const rows = internals(s).kifuRows
+    const first = rows[0]
+    const second = rows[1]
+    const secondStyle = second.text.style
+    first.text.emit('pointerover', {} as FederatedPointerEvent)
+    expectClickable(first.text.style, 16, true)
+    expect(first.text.alpha).toBe(1)
+    expect(second.text.style).toBe(secondStyle)
+    expect(second.text.alpha).toBe(0.85)
+    expectClickable(second.text.style, 16)
+    first.text.emit('pointerout', {} as FederatedPointerEvent)
+    expectClickable(first.text.style, 16)
+    expect(first.text.alpha).toBe(0.85)
+    expect(second.text.style).toBe(secondStyle)
+    expect(second.text.alpha).toBe(0.85)
   })
 })

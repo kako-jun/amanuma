@@ -20,6 +20,8 @@ import {
   type FederatedPointerEvent,
 } from 'pixi.js'
 import { OptionsScene } from './OptionsScene'
+import { CLICKABLE_FILL, CLICKABLE_FONT_FAMILY } from './clickableStyle'
+import type { TextStyle } from 'pixi.js'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { SoundManager } from '../audio/SoundManager'
 import { getLanguage, setLanguage } from '../lib/language'
@@ -55,6 +57,27 @@ function setupAudioMock(): void {
 
 function restoreAudioMock(): void {
   globalThis.Audio = originalAudio
+}
+
+function expectClickable(style: TextStyle, fontSize: number, hover = false) {
+  expect(style.fontFamily).toBe(CLICKABLE_FONT_FAMILY)
+  expect(style.fontSize).toBe(fontSize)
+  expect(style.fontWeight).toBe('700')
+  expect(style.fill).toBe(CLICKABLE_FILL)
+  expect(style.letterSpacing).toBe(0)
+  const s = style.dropShadow as {
+    color: unknown
+    alpha: number
+    blur: number
+    angle: number
+    distance: number
+  } | null
+  expect(s).not.toBeNull()
+  expect(s?.color).toBe(0xa5e8fa)
+  expect(s?.alpha).toBe(hover ? 0.95 : 0.6)
+  expect(s?.blur).toBeCloseTo(fontSize * (hover ? 2 : 1) * (14 / 128), 5)
+  expect(s?.angle).toBe(0)
+  expect(s?.distance).toBe(0)
 }
 
 describe('OptionsScene', () => {
@@ -386,6 +409,7 @@ describe('OptionsScene', () => {
     language.emit('pointerover', {} as FederatedPointerEvent)
     expect(underline.alpha).toBeCloseTo(0.85)
     expect(language.style).not.toBe(baseStyle)
+    expectClickable(language.style, 20, true)
     // 他行のスタイルには漏れない。
     expect(sound.style).toBe(baseStyle)
     expect(back.style).toBe(baseStyle)
@@ -393,6 +417,20 @@ describe('OptionsScene', () => {
     language.emit('pointerout', {} as FederatedPointerEvent)
     expect(underline.alpha).toBe(0)
     expect(language.style).toBe(baseStyle)
+  })
+
+  it('TC-198-O-01: 全 3 行は共有クリック可能スタイル (20px) の同一インスタンスを共有し、各行 text.x は 0 (Issue #198)', () => {
+    const { scene } = makeScene({ soundManager: new SoundManager() })
+    const sound = soundRow(scene)
+    const language = languageRow(scene)
+    const back = backRow(scene)
+    expect(sound.style).toBe(language.style)
+    expect(language.style).toBe(back.style)
+    expect(sound.style).toBe(back.style)
+    expectClickable(sound.style, 20)
+    expect(sound.x).toBe(0)
+    expect(language.x).toBe(0)
+    expect(back.x).toBe(0)
   })
 
   it('TC-183-O-11: 言語行を hover 中に切り替えると、下線が切替後ラベル (English) の幅で描き直される (Issue #183)', () => {

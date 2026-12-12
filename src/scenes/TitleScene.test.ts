@@ -20,6 +20,7 @@ import {
   type TitleAction,
 } from './TitleScene'
 import { OptionsScene } from './OptionsScene'
+import { CLICKABLE_FILL, CLICKABLE_FONT_FAMILY } from './clickableStyle'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { setLanguage } from '../lib/language'
 import { titleLayout, VIEW_H } from './layout'
@@ -1994,5 +1995,81 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
       options.node.emit('pointerout', {} as FederatedPointerEvent)
       scene.update(16)
     }).not.toThrow()
+  })
+})
+
+/**
+ * 選択段の共有クリック可能スタイル (Issue #198)。
+ */
+describe('TitleScene の選択段スタイル (Issue #198)', () => {
+  const scenes: TitleScene[] = []
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  function expectClickable(
+    style: import('pixi.js').TextStyle,
+    fontSize: number,
+    hover = false
+  ) {
+    expect(style.fontFamily).toBe(CLICKABLE_FONT_FAMILY)
+    expect(style.fontSize).toBe(fontSize)
+    expect(style.fontWeight).toBe('700')
+    expect(style.fill).toBe(CLICKABLE_FILL)
+    expect(style.letterSpacing).toBe(0)
+    const s = style.dropShadow as {
+      color: unknown
+      alpha: number
+      blur: number
+      angle: number
+      distance: number
+    } | null
+    expect(s).not.toBeNull()
+    expect(s?.color).toBe(0xa5e8fa)
+    expect(s?.alpha).toBe(hover ? 0.95 : 0.6)
+    expect(s?.blur).toBeCloseTo(fontSize * (hover ? 2 : 1) * (14 / 128), 5)
+    expect(s?.angle).toBe(0)
+    expect(s?.distance).toBe(0)
+  }
+
+  interface SetupEntryShape {
+    label: string
+    node: import('pixi.js').Container
+    text: Text | null
+    hovered: boolean
+  }
+
+  function setupEntriesOf(s: TitleScene): SetupEntryShape[] {
+    return (s as unknown as { setupEntries: SetupEntryShape[] }).setupEntries
+  }
+
+  it('TC-198-T-01: 選択段の全行は共有クリック可能スタイル (20px) で align center、text.x は 0', () => {
+    const scene = new TitleScene(() => {})
+    scenes.push(scene)
+    const entries = setupEntriesOf(scene)
+    expect(entries.length).toBeGreaterThan(0)
+    for (const entry of entries) {
+      if (!entry.text) throw new Error('選択段の text が見つからない')
+      expectClickable(entry.text.style, 20)
+      expect(entry.text.style.align).toBe('center')
+      expect(entry.text.x).toBe(0)
+    }
+  })
+
+  it('TC-198-T-02: 選択段の行は hover で hover スタイルへ切り替わり、pointerout で元のインスタンスに戻る', () => {
+    const scene = new TitleScene(() => {})
+    scenes.push(scene)
+    const entry = setupEntriesOf(scene)[0]
+    if (!entry.text) throw new Error('選択段の text が見つからない')
+    const base = entry.text.style
+    entry.node.emit('pointerover', {} as FederatedPointerEvent)
+    expect(entry.hovered).toBe(true)
+    expect(entry.text.style).not.toBe(base)
+    expectClickable(entry.text.style, 20, true)
+    entry.node.emit('pointerout', {} as FederatedPointerEvent)
+    expect(entry.hovered).toBe(false)
+    expect(entry.text.style).toBe(base)
   })
 })
