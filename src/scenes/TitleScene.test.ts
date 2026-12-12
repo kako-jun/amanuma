@@ -165,23 +165,23 @@ describe('TitleScene', () => {
     expect(selected).toEqual([])
   })
 
-  it('TC-T-05: メイン段は画像行 3 項目が シングル／対戦／設定 の順で右下に並ぶ (Issue #112)', () => {
+  it('TC-T-05: メイン段は画像行 3 項目が シングル／バトル／設定 の順で右下に並ぶ (Issue #112)', () => {
     const internals = scene as unknown as { entries: EntryShape[] }
     expect(internals.entries.map(e => e.label)).toEqual([
       'シングル',
-      '対戦',
+      'バトル',
       '設定',
     ])
-    // 右下・右寄せ: 全行の node.x は右端 (380)、中心 y は [147, 207, 267]。
+    // 右下・右寄せ: 全行の node.x は右端 (392)、中心 y は [147, 207, 267]。
     expect(internals.entries.map(e => e.centerY)).toEqual([147, 207, 267])
-    for (const e of internals.entries) expect(e.node.x).toBe(380)
+    for (const e of internals.entries) expect(e.node.x).toBe(392)
     for (const e of internals.entries) expect(e.node.visible).toBe(true)
   })
 
   it('TC-T-06: 「設定」行 hitArea の境界は上端・左端を含み下端・右端を含まない (Issue #112)', () => {
     // 画像行の hitArea は右端アンカー: Rectangle(-320, -30, 320, 60)。
     const optionsArea = entryOf('設定').hitArea
-    const versusArea = entryOf('対戦').hitArea
+    const versusArea = entryOf('バトル').hitArea
     // 左上端 (-320, -30) は含む。
     expect(optionsArea.contains(-320, -30)).toBe(true)
     // 右端 (0) は含まない (右端そのものは行の外)。
@@ -189,7 +189,7 @@ describe('TitleScene', () => {
     // 下端 (30) は含まない: 行ピッチ 60 のため、下端は次の行の上端に帰属する規則と同型。
     expect(optionsArea.contains(-1, 30)).toBe(false)
     expect(optionsArea.contains(-1, 29)).toBe(true)
-    // 「対戦」行も同じ形状。
+    // 「バトル」行も同じ形状。
     expect(versusArea.contains(-320, -30)).toBe(true)
     expect(versusArea.contains(0, 0)).toBe(false)
   })
@@ -303,7 +303,7 @@ describe('TitleScene のモード/難易度選択 (Issue #108)', () => {
   })
 
   it('MODE-02 (旧 TM-02): モード行のタップは周期 2 で タイムアタック→スコアアタック→タイムアタック… と循環し、「モード：お題」は決して現れない', () => {
-    tap('対戦')
+    tap('バトル')
     const allTexts = (): string[] =>
       (
         scene as unknown as {
@@ -438,7 +438,7 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
     }
   }
 
-  it('TD108-SEL-03: もどるで選択が保持され、対戦の選択段にも引き継がれる', () => {
+  it('TD108-SEL-03: もどるで選択が保持され、バトルの選択段にも引き継がれる', () => {
     const { scene, started } = makeScene()
     tap(scene, 'シングル')
     cycleMode(scene, 1) // 既定 timeAttack から 1 タップで scoreAttack
@@ -452,7 +452,7 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
     expect(scene.getStage()).toBe('main')
     expect(started).toEqual([])
 
-    tap(scene, '対戦')
+    tap(scene, 'バトル')
     expect(scene.getStage()).toBe('setup')
     expect(scene.getPendingKind()).toBe('versus')
     expect(scene.getSelection()).toEqual({
@@ -467,7 +467,7 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
   })
 
   it('DIFF-01 (旧 TD108-SEL-01): 2 モード × 3 難易度 × 2 種別 (12 通り) の開始マトリクスで onStartGame が正確な {kind, mode, difficulty} を受け取る', () => {
-    for (const kindLabel of ['シングル', '対戦'] as const) {
+    for (const kindLabel of ['シングル', 'バトル'] as const) {
       const kind = kindLabel === 'シングル' ? 'single' : 'versus'
       MODES.forEach((mode, mi) => {
         DIFFICULTIES.forEach((difficulty, di) => {
@@ -495,7 +495,7 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
       difficulty: 'hard',
     })
     // 再度選択段を開いても同じ選択から始まる。
-    tap(scene, '対戦')
+    tap(scene, 'バトル')
     expect(scene.getSelection()).toEqual({
       mode: 'scoreAttack',
       difficulty: 'hard',
@@ -646,7 +646,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     for (const e of entries) {
       expect(e.hitArea.height).toBe(62)
       expect(e.hitArea.y).toBe(-31)
-      expect(e.node.x).toBe(190) // 右端アンカー (420/2 − 20)
+      expect(e.node.x).toBe(202) // 右端アンカー (420/2 − 8、Issue #193)
     }
   })
 
@@ -660,7 +660,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
       expect(e.node.y).toBe(147 + i * 60)
       expect(e.hitArea.height).toBe(60)
       expect(e.hitArea.y).toBe(-30)
-      expect(e.node.x).toBe(380)
+      expect(e.node.x).toBe(392)
     })
   })
 
@@ -793,7 +793,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     expect(snap()).toEqual(initial)
   })
 
-  it('TC-186-T-01: 既定 landscape (800×650) ではメイン段と「つづきから」の全行が右端 380 に揃い、hitArea の絶対範囲は [60, 380] (Issue #186)', () => {
+  it('TC-193-T-01: 既定 landscape (800×650) ではメイン段と「つづきから」の全行が右端 392 に揃い、hitArea の絶対範囲は [72, 392] (Issue #193)', () => {
     const s = makeScene()
     const t = internals(s) as unknown as {
       entries: EntryShape[]
@@ -802,21 +802,21 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     if (!t.continueEntry) throw new Error('「つづきから」行が見つからない')
     const all = [...t.entries, t.continueEntry]
     for (const e of all) {
-      expect(e.node.x).toBe(380)
+      expect(e.node.x).toBe(392)
       expect(e.node.x).toBe(titleLayout(800, 650).menuRightX)
       expect(e.hitArea.x).toBe(-320)
       expect(e.hitArea.y).toBe(-30)
       expect(e.hitArea.width).toBe(320)
       expect(e.hitArea.height).toBe(60)
-      expect(e.node.x + e.hitArea.x).toBe(60)
-      expect(e.node.x + e.hitArea.x + e.hitArea.width).toBe(380)
+      expect(e.node.x + e.hitArea.x).toBe(72)
+      expect(e.node.x + e.hitArea.x + e.hitArea.width).toBe(392)
     }
     expect(t.entries.map(e => e.centerY)).toEqual([147, 207, 267])
     expect(t.continueEntry.centerY).toBe(87)
-    expect(t.continueEntry.node.x).toBe(380)
+    expect(t.continueEntry.node.x).toBe(392)
   })
 
-  it('TC-186-T-02: portrait (420×740) ではメイン段と「つづきから」の全行が右端 190 に揃い、hitArea の絶対範囲は [-130, 190] (Issue #186)', () => {
+  it('TC-193-T-02: portrait (420×740) ではメイン段と「つづきから」の全行が右端 202 に揃い、hitArea の絶対範囲は [-118, 202] (Issue #193)', () => {
     const s = makeScene()
     s.applyLayout(420, 740)
     const t = internals(s) as unknown as {
@@ -826,18 +826,67 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     if (!t.continueEntry) throw new Error('「つづきから」行が見つからない')
     const all = [...t.entries, t.continueEntry]
     for (const e of all) {
-      expect(e.node.x).toBe(190)
+      expect(e.node.x).toBe(202)
       expect(e.node.x).toBe(titleLayout(420, 740).menuRightX)
       expect(e.hitArea.x).toBe(-320)
       expect(e.hitArea.y).toBe(-31)
       expect(e.hitArea.width).toBe(320)
       expect(e.hitArea.height).toBe(62)
-      expect(e.node.x + e.hitArea.x).toBe(-130)
-      expect(e.node.x + e.hitArea.x + e.hitArea.width).toBe(190)
+      expect(e.node.x + e.hitArea.x).toBe(-118)
+      expect(e.node.x + e.hitArea.x + e.hitArea.width).toBe(202)
     }
     expect(t.entries.map(e => e.centerY)).toEqual([187, 249, 311])
     expect(t.continueEntry.centerY).toBe(125)
-    expect(t.continueEntry.node.x).toBe(190)
+    expect(t.continueEntry.node.x).toBe(202)
+  })
+
+  it('TC-193-T-03: 同一シーンでの向き切替往復 (800×650 → 420×740 → 800×650) でメニュー右端は 392 → 202 → 392、ロゴ左端は −380 → −190 → −380 と動き、残留が無い (Issue #193)', () => {
+    const s = makeScene()
+    const t = internals(s) as unknown as {
+      entries: EntryShape[]
+      continueEntry: EntryShape | null
+    }
+    if (!t.continueEntry) throw new Error('「つづきから」行が見つからない')
+    const all = [...t.entries, t.continueEntry]
+    // ロゴは TC-99-T-01 と同じスタブ差し込みで追う (実テクスチャは
+    // テスト環境では未生成)。
+    const logoScales: number[] = []
+    const fakeLogo = {
+      texture: { width: 2976, height: 168 },
+      x: 0,
+      y: 0,
+      scale: {
+        set: (v: number) => {
+          logoScales.push(v)
+        },
+      },
+    }
+    ;(internals(s) as { logoSprite: unknown }).logoSprite = fakeLogo
+
+    const snap = () => ({
+      menuRightXs: all.map(e => e.node.x),
+      centers: all.map(e => e.centerY),
+      nodeYs: all.map(e => e.node.y),
+      hitAreas: all.map(e => ({ ...e.hitArea })),
+      logoX: fakeLogo.x,
+      logoY: fakeLogo.y,
+      logoScale: logoScales[logoScales.length - 1],
+      childCount: s.children.length,
+    })
+
+    s.applyLayout(800, 650)
+    const initial = snap()
+    expect(initial.menuRightXs).toEqual([392, 392, 392, 392])
+    expect(initial.logoX).toBe(-380)
+
+    s.applyLayout(420, 740)
+    const portrait = snap()
+    expect(portrait.menuRightXs).toEqual([202, 202, 202, 202])
+    expect(portrait.logoX).toBe(-190)
+
+    s.applyLayout(800, 650)
+    // 往復後は初期スナップショットと完全一致する (残留なし)。
+    expect(snap()).toEqual(initial)
   })
 
   it('TC-186-T-03: landscape ではロゴは従来通り左上 (−380, −305) に logoWidth 600 のスケールで配置される (Issue #186)', () => {
@@ -1125,9 +1174,9 @@ describe('TitleScene の「つづきから」行 (Issue #133)', () => {
  *   こと (TC133-02)。
  * - つづきからが #108 の選択状態 (モード / 難易度) を乱さないこと
  *   (TC133-03)。
- * - 候補がある状態で通常開始 (シングル / 対戦) すると、候補ではなく
+ * - 候補がある状態で通常開始 (シングル / バトル) すると、候補ではなく
  *   選択段で選んだラン設定で onStartGame が発火すること (TC133-04)。
- * - 候補行がシングル / 対戦どちらの選択段でも隠れ、もどるで戻ること
+ * - 候補行がシングル / バトルどちらの選択段でも隠れ、もどるで戻ること
  *   (TC133-05、T133-05 はシングル段のみだった分の拡張)。
  * - キーボード経路: 候補があっても Enter / 1 / 2 / 3 の意味は従来通りで、
  *   C (大文字) だけがつづきからになること (TC133-09)。
@@ -1286,7 +1335,7 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     expect(scene.getStage()).toBe('main')
   })
 
-  it('TC133-04: 候補があっても通常開始は選択段のラン設定で発火し、候補は消費されない (シングル / 対戦)', () => {
+  it('TC133-04: 候補があっても通常開始は選択段のラン設定で発火し、候補は消費されない (シングル / バトル)', () => {
     const single = makeScene()
     single.scene.setContinueAvailable(true)
     tap(single.scene, 'シングル')
@@ -1301,7 +1350,7 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
 
     const versus = makeScene()
     versus.scene.setContinueAvailable(true)
-    tap(versus.scene, '対戦')
+    tap(versus.scene, 'バトル')
     tap(versus.scene, 'はじめる')
     expect(versus.rec.started).toEqual([
       { kind: 'versus', mode: 'timeAttack', difficulty: 'easy' },
@@ -1310,7 +1359,7 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     expect(versus.rec.selected).toEqual([])
   })
 
-  it('TC133-05: 候補行はシングル / 対戦どちらの選択段でも隠れ、「もどる」でメイン段に戻ると再び現れる', () => {
+  it('TC133-05: 候補行はシングル / バトルどちらの選択段でも隠れ、「もどる」でメイン段に戻ると再び現れる', () => {
     const { scene } = makeScene()
     scene.setContinueAvailable(true)
     expect(rowVisible(scene, 'つづきから')).toBe(true)
@@ -1323,7 +1372,7 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     expect(scene.getStage()).toBe('main')
     expect(rowVisible(scene, 'つづきから')).toBe(true)
 
-    tap(scene, '対戦')
+    tap(scene, 'バトル')
     expect(scene.getStage()).toBe('setup')
     expect(scene.getPendingKind()).toBe('versus')
     expect(rowVisible(scene, 'つづきから')).toBe(false)
@@ -1412,7 +1461,7 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
         e.centerY + e.hitArea.y + e.hitArea.height,
       ]
     }
-    const labels = ['つづきから', 'シングル', '対戦', '設定']
+    const labels = ['つづきから', 'シングル', 'バトル', '設定']
 
     // landscape: 候補 [57,117)、シングル [117,177) — 接するが重ならない。
     expect(rangeOf('つづきから')).toEqual([57, 117])
@@ -1561,13 +1610,13 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(TITLE_MENU_LABELS.ja).toEqual({
       continue: 'つづきから',
       single: 'シングル',
-      versus: '対戦',
+      versus: 'バトル',
       options: '設定',
     })
     expect(TITLE_MENU_LABELS.en).toEqual({
       continue: 'CONTINUE',
       single: 'SINGLE',
-      versus: 'VERSUS',
+      versus: 'BATTLE',
       options: 'SETTINGS',
     })
   })
@@ -1578,7 +1627,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(en).language).toBe('en')
     expect(internals(en).entries.map(e => e.label)).toEqual([
       'SINGLE',
-      'VERSUS',
+      'BATTLE',
       'SETTINGS',
     ])
     expect(internals(en).continueEntry?.label).toBe('CONTINUE')
@@ -1588,7 +1637,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     const ja = makeScene().scene
     expect(internals(ja).entries.map(e => e.label)).toEqual([
       'シングル',
-      '対戦',
+      'バトル',
       '設定',
     ])
     expect(internals(ja).continueEntry?.label).toBe('つづきから')
@@ -1599,7 +1648,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(unset).language).toBe('ja')
     expect(internals(unset).entries.map(e => e.label)).toEqual([
       'シングル',
-      '対戦',
+      'バトル',
       '設定',
     ])
   })
@@ -1612,14 +1661,14 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).language).toBe('ja')
     expect(internals(scene).entries.map(e => e.label)).toEqual([
       'シングル',
-      '対戦',
+      'バトル',
       '設定',
     ])
     const fresh = makeScene().scene
     expect(internals(fresh).language).toBe('en')
     expect(internals(fresh).entries.map(e => e.label)).toEqual([
       'SINGLE',
-      'VERSUS',
+      'BATTLE',
       'SETTINGS',
     ])
   })
@@ -1635,7 +1684,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).language).toBe('en')
     expect(internals(scene).entries.map(e => e.label)).toEqual([
       'SINGLE',
-      'VERSUS',
+      'BATTLE',
       'SETTINGS',
     ])
     expect(internals(scene).continueEntry?.label).toBe('CONTINUE')
@@ -1649,7 +1698,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).language).toBe('ja')
     expect(internals(scene).entries.map(e => e.label)).toEqual([
       'シングル',
-      '対戦',
+      'バトル',
       '設定',
     ])
     expect(internals(scene).continueEntry?.label).toBe('つづきから')
@@ -1742,7 +1791,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).language).toBe('en')
     expect(internals(scene).entries.map(e => e.label)).toEqual([
       'SINGLE',
-      'VERSUS',
+      'BATTLE',
       'SETTINGS',
     ])
 
@@ -1753,7 +1802,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).language).toBe('ja')
     expect(internals(scene).entries.map(e => e.label)).toEqual([
       'シングル',
-      '対戦',
+      'バトル',
       '設定',
     ])
     expect(internals(scene).continueEntry?.label).toBe('つづきから')
@@ -1857,7 +1906,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(cont.centerY).toBe(125)
   })
 
-  it('T112-14 (en): タップ経路 — SETTINGS は即発火、SINGLE/VERSUS は選択段経由、CONTINUE は専用経路', () => {
+  it('T112-14 (en): タップ経路 — SETTINGS は即発火、SINGLE/BATTLE は選択段経由、CONTINUE は専用経路', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const { scene, rec } = makeScene()
 
@@ -1876,7 +1925,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     ])
     expect(scene.getStage()).toBe('main')
 
-    tap(scene, 'VERSUS')
+    tap(scene, 'BATTLE')
     expect(scene.getStage()).toBe('setup')
     expect(scene.getPendingKind()).toBe('versus')
     tap(scene, 'はじめる')

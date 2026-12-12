@@ -15,7 +15,7 @@
  *   p / P      → 'togglePause'
  *   r / R      → 'restart'
  *   1          → 'select1'        (Issue #21: タイトル画面で「シングル」)
- *   2          → 'select2'        (Issue #21: タイトル画面で「対戦」)
+ *   2          → 'select2'        (Issue #21: タイトル画面で「バトル」)
  *   3          → 'select3'        (Issue #85: タイトル画面で「設定」)
  *   c / C      → 'selectContinue' (Issue #133: タイトル画面で「つづきから」。数字キーは
  *                                  1〜3 が選択用、4 以降は空間マッピング (左/右) に割当済みのため、
