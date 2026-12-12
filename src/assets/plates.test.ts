@@ -41,7 +41,9 @@ import {
   getContactShadowTexture,
   getEnvTexture,
   getFeatherTexture,
+  getGameRoomTexture,
   getRefractedEnvTexture,
+  getRefractedGameTexture,
   getWaterRegionMaskTexture,
   loadPlates,
   waterMaskAlphaFactor,
@@ -56,6 +58,15 @@ describe('plates', () => {
     expect(BEAKER_INNER.bottom).toBeLessThanOrEqual(1)
     expect(BEAKER_INNER.left).toBeLessThan(BEAKER_INNER.right)
     expect(BEAKER_INNER.top).toBeLessThan(BEAKER_INNER.bottom)
+  })
+
+  it('G1: BEAKER_INNER の実測リテラル値を固定する (Issue #111)', () => {
+    expect(BEAKER_INNER).toEqual({
+      left: 0.128,
+      top: 0.134,
+      right: 0.9,
+      bottom: 0.918,
+    })
   })
 
   it('読み込み前は全 getter が null', () => {
@@ -736,9 +747,23 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
   }
 
   interface SetupOptions {
-    assets?: { beaker?: boolean; env?: boolean; caustics?: boolean }
+    assets?: {
+      beaker?: boolean
+      env?: boolean
+      caustics?: boolean
+      game?: boolean
+      gameWide?: boolean
+    }
     /** env 成功時に source.resource として渡す画像 (null で resource 無し)。 */
     envResource?: { width: number; height: number } | null
+    /**
+     * ゲームプレート (縦長) 成功時に source.resource として渡す画像
+     * (Issue #111 以降の屈折の生成元)。null で resource 無し、
+     * undefined では既定の 300×600。
+     */
+    gameResource?: { width: number; height: number } | null
+    /** ゲームプレート (横長) 版。undefined では既定の 640×480。 */
+    gameWideResource?: { width: number; height: number } | null
     featherFail?: boolean
     filterUnsupported?: boolean
     ctxNull?: boolean
@@ -851,21 +876,52 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
           ? {}
           : { resource: options.envResource },
     }
+    // Issue #111: 屈折の生成元は env ではなくゲームプレート 2 点。
+    // ファイル名の部分文字列は 'game-room' ⊂ 'game-room-wide' と
+    // 重なるため、横長を先に判定する (帰属の取り違え防止)。
+    const gameResource =
+      options.gameResource === undefined
+        ? { width: 300, height: 600 }
+        : options.gameResource
+    const gameTex = {
+      source: gameResource === null ? {} : { resource: gameResource },
+    }
+    const gameWideResource =
+      options.gameWideResource === undefined
+        ? { width: 640, height: 480 }
+        : options.gameWideResource
+    const gameWideTex = {
+      source: gameWideResource === null ? {} : { resource: gameWideResource },
+    }
     loadMock.mockImplementation((url: string) => {
       const assets = options.assets ?? {}
-      if (String(url).includes('beaker')) {
+      const u = String(url)
+      if (u.includes('beaker')) {
         return assets.beaker
           ? Promise.resolve(beakerTex)
           : Promise.reject(new Error('beaker load failed'))
       }
-      if (String(url).includes('caustics')) {
+      if (u.includes('caustics')) {
         return assets.caustics
           ? Promise.resolve(causticsTex)
           : Promise.reject(new Error('caustics load failed'))
       }
-      return assets.env
-        ? Promise.resolve(envTex)
-        : Promise.reject(new Error('env load failed'))
+      if (u.includes('game-room-wide')) {
+        return assets.gameWide
+          ? Promise.resolve(gameWideTex)
+          : Promise.reject(new Error('game-room-wide load failed'))
+      }
+      if (u.includes('game-room')) {
+        return assets.game
+          ? Promise.resolve(gameTex)
+          : Promise.reject(new Error('game-room load failed'))
+      }
+      if (u.includes('env-room')) {
+        return assets.env
+          ? Promise.resolve(envTex)
+          : Promise.reject(new Error('env load failed'))
+      }
+      return Promise.reject(new Error(`unexpected load: ${u}`))
     })
     fromMock.mockImplementation((canvas: unknown) => {
       if (options.textureFromThrow) throw new Error('Texture.from failed')
@@ -880,6 +936,8 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
       beakerTex,
       causticsTex,
       envTex,
+      gameTex,
+      gameWideTex,
       installDocument,
       cleanup: () => {
         delete globalRef.document
@@ -891,6 +949,10 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
     // トップレベルモジュールは先行テストで loadPlates (全失敗) 済みだが、
     // 屈折は生成されておらず、遅延3種も document 無し環境では null。
     expect(getRefractedEnvTexture()).toBeNull()
+    expect(getRefractedGameTexture('portrait')).toBeNull()
+    expect(getRefractedGameTexture('landscape')).toBeNull()
+    expect(getGameRoomTexture('portrait')).toBeNull()
+    expect(getGameRoomTexture('landscape')).toBeNull()
     expect(getWaterRegionMaskTexture()).toBeNull()
     expect(getContactShadowTexture()).toBeNull()
     expect(getBaseGlassTexture()).toBeNull()
@@ -905,6 +967,10 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
       expect(s.fresh.getEnvTexture()).toBeNull()
       expect(s.fresh.getCausticsTexture()).toBeNull()
       expect(s.fresh.getFeatherTexture()).toBeNull()
+      expect(s.fresh.getGameRoomTexture('portrait')).toBeNull()
+      expect(s.fresh.getGameRoomTexture('landscape')).toBeNull()
+      expect(s.fresh.getRefractedGameTexture('portrait')).toBeNull()
+      expect(s.fresh.getRefractedGameTexture('landscape')).toBeNull()
       expect(s.fresh.getRefractedEnvTexture()).toBeNull()
       // document 無し環境では遅延3種も null (loadPlates 非依存の現行仕様)。
       expect(s.fresh.getWaterRegionMaskTexture()).toBeNull()
@@ -917,17 +983,22 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
     }
   })
 
-  it('P79-24 (DT-6 行2): env だけ失敗では beaker / caustics は生き、env と屈折だけ null', async () => {
+  it('P79-24 (DT-6 行2 改 / T111-F9): env だけ失敗では beaker / caustics は生き、env だけ null で、屈折はゲームプレートから生成される', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const s = await setupFreshPlates({
-      assets: { beaker: true, caustics: true },
+      assets: { beaker: true, caustics: true, game: true, gameWide: true },
+      withDocument: true,
     })
     try {
       await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
       expect(s.fresh.getBeakerTexture()).toBe(s.beakerTex)
       expect(s.fresh.getCausticsTexture()).toBe(s.causticsTex)
       expect(s.fresh.getEnvTexture()).toBeNull()
-      expect(s.fresh.getRefractedEnvTexture()).toBeNull()
+      // Issue #111: 屈折の生成元は env ではないため、env の失敗は
+      // どちらの向きの屈折にも影響しない。
+      expect(s.fresh.getRefractedGameTexture('portrait')).not.toBeNull()
+      expect(s.fresh.getRefractedGameTexture('landscape')).not.toBeNull()
+      expect(s.fresh.getRefractedEnvTexture()).not.toBeNull()
       expect(errorSpy).not.toHaveBeenCalled()
     } finally {
       s.cleanup()
@@ -935,27 +1006,37 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
     }
   })
 
-  it('P79-24 (DT-6 行3): beaker / caustics が失敗でも env (resource 有) があれば屈折は生成される', async () => {
+  it('P79-24 (DT-6 行3 改): beaker / caustics / env が失敗でもゲームプレート (resource 有) があれば屈折は生成される', async () => {
     const s = await setupFreshPlates({
-      assets: { env: true },
-      envResource: { width: 100, height: 50 },
+      assets: { game: true, gameWide: true },
       withDocument: true,
     })
     try {
       await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
       expect(s.fresh.getBeakerTexture()).toBeNull()
       expect(s.fresh.getCausticsTexture()).toBeNull()
-      expect(s.fresh.getEnvTexture()).toBe(s.envTex)
+      expect(s.fresh.getEnvTexture()).toBeNull()
+      expect(s.fresh.getGameRoomTexture('portrait')).toBe(s.gameTex)
+      expect(s.fresh.getGameRoomTexture('landscape')).toBe(s.gameWideTex)
+      expect(s.fresh.getRefractedGameTexture('portrait')).not.toBeNull()
+      expect(s.fresh.getRefractedGameTexture('landscape')).not.toBeNull()
       expect(s.fresh.getRefractedEnvTexture()).not.toBeNull()
     } finally {
       s.cleanup()
     }
   })
 
-  it('P79-24 (DT-6 行4): env の resource が無ければ屈折のみ null で、beaker / caustics は生きる', async () => {
+  it('P79-24 (DT-6 行4 改): ゲームプレートの resource が無ければ屈折のみ null で、beaker / caustics / env は生きる', async () => {
     const s = await setupFreshPlates({
-      assets: { beaker: true, env: true, caustics: true },
-      envResource: null,
+      assets: {
+        beaker: true,
+        env: true,
+        caustics: true,
+        game: true,
+        gameWide: true,
+      },
+      gameResource: null,
+      gameWideResource: null,
       withDocument: true,
     })
     try {
@@ -963,37 +1044,104 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
       expect(s.fresh.getBeakerTexture()).toBe(s.beakerTex)
       expect(s.fresh.getCausticsTexture()).toBe(s.causticsTex)
       expect(s.fresh.getEnvTexture()).toBe(s.envTex)
+      expect(s.fresh.getGameRoomTexture('portrait')).toBe(s.gameTex)
+      expect(s.fresh.getGameRoomTexture('landscape')).toBe(s.gameWideTex)
+      expect(s.fresh.getRefractedGameTexture('portrait')).toBeNull()
+      expect(s.fresh.getRefractedGameTexture('landscape')).toBeNull()
       expect(s.fresh.getRefractedEnvTexture()).toBeNull()
     } finally {
       s.cleanup()
     }
   })
 
-  it("P79-25 (DT-4 行7): 屈折 canvas は resource 寸法で作られ、ctx.filter は 'blur(6px)'、drawImage(resource, 0, 0) がちょうど1回", async () => {
-    const resource = { width: 640, height: 480 }
+  it('T111-F9: 屈折の向き別生成は独立 — 片方の resource が無くても他方は生成され、欠けた向きの getter は生成済みの方へフォールバックする', async () => {
+    // 縦長だけ resource 有り: 横長 variant は null、縦長は生成される。
+    const portraitOnly = await setupFreshPlates({
+      assets: { game: true, gameWide: true },
+      gameWideResource: null,
+      withDocument: true,
+    })
+    try {
+      await portraitOnly.fresh.loadPlates()
+      const portraitVariant =
+        portraitOnly.fresh.getRefractedGameTexture('portrait')
+      expect(portraitVariant).not.toBeNull()
+      expect(portraitOnly.fresh.getRefractedGameTexture('landscape')).toBe(
+        portraitVariant
+      )
+      expect(portraitOnly.fresh.getRefractedEnvTexture()).toBe(portraitVariant)
+    } finally {
+      portraitOnly.cleanup()
+    }
+
+    // 横長だけ resource 有り: 対称に縦長 getter が横長 variant を返す。
+    const wideOnly = await setupFreshPlates({
+      assets: { game: true, gameWide: true },
+      gameResource: null,
+      withDocument: true,
+    })
+    try {
+      await wideOnly.fresh.loadPlates()
+      const wideVariant = wideOnly.fresh.getRefractedGameTexture('landscape')
+      expect(wideVariant).not.toBeNull()
+      expect(wideOnly.fresh.getRefractedGameTexture('portrait')).toBe(
+        wideVariant
+      )
+      expect(wideOnly.fresh.getRefractedEnvTexture()).toBe(wideVariant)
+    } finally {
+      wideOnly.cleanup()
+    }
+  })
+
+  it("T111-F8 (旧 P79-25 / DT-4 行7): 屈折は向きごとに自プレートから生成される — canvas は生成元寸法、ctx.filter は 'blur(6px)'、drawImage は variant ごとにちょうど1回", async () => {
+    const portraitResource = { width: 300, height: 600 }
+    const wideResource = { width: 640, height: 480 }
     const s = await setupFreshPlates({
-      assets: { env: true },
-      envResource: resource,
+      assets: { game: true, gameWide: true },
+      gameResource: portraitResource,
+      gameWideResource: wideResource,
       withDocument: true,
     })
     try {
       await s.fresh.loadPlates()
-      const rec = s.created.find(c => c.canvas.width === 640)
-      expect(rec).toBeDefined()
-      expect(rec!.canvas.height).toBe(480)
-      expect(rec!.ctx.filter).toBe('blur(6px)')
-      expect(rec!.drawImageCalls).toHaveLength(1)
-      expect(rec!.drawImageCalls[0][0]).toBe(resource)
-      expect(rec!.drawImageCalls[0].slice(1)).toEqual([0, 0])
-      const refracted = s.fresh.getRefractedEnvTexture() as unknown as {
-        __canvas: unknown
-      }
-      // Texture.from には 640×480 の canvas 要素そのものが渡される。
-      const passedCanvas = s.fromCalls.find(
+      // 縦長 variant: 縦長プレートの resource (300×600) から。
+      const recPortrait = s.created.find(c => c.canvas.width === 300)
+      expect(recPortrait).toBeDefined()
+      expect(recPortrait!.canvas.height).toBe(600)
+      expect(recPortrait!.ctx.filter).toBe('blur(6px)')
+      expect(recPortrait!.drawImageCalls).toHaveLength(1)
+      expect(recPortrait!.drawImageCalls[0][0]).toBe(portraitResource)
+      expect(recPortrait!.drawImageCalls[0].slice(1)).toEqual([0, 0])
+      // 横長 variant: 横長プレートの resource (640×480) から。
+      const recWide = s.created.find(c => c.canvas.width === 640)
+      expect(recWide).toBeDefined()
+      expect(recWide!.canvas.height).toBe(480)
+      expect(recWide!.ctx.filter).toBe('blur(6px)')
+      expect(recWide!.drawImageCalls).toHaveLength(1)
+      expect(recWide!.drawImageCalls[0][0]).toBe(wideResource)
+      expect(recWide!.drawImageCalls[0].slice(1)).toEqual([0, 0])
+      // Texture.from には各 variant の canvas 要素そのものが渡され、
+      // getter は向きごとにその variant を返す。互換 alias は横長。
+      const portraitCanvas = s.fromCalls.find(
+        c => (c as { width: number }).width === 300
+      )
+      const wideCanvas = s.fromCalls.find(
         c => (c as { width: number }).width === 640
       )
-      expect(passedCanvas).toBeDefined()
-      expect(refracted.__canvas).toBe(passedCanvas)
+      expect(portraitCanvas).toBeDefined()
+      expect(wideCanvas).toBeDefined()
+      const portraitVariant = s.fresh.getRefractedGameTexture(
+        'portrait'
+      ) as unknown as { __canvas: unknown }
+      const wideVariant = s.fresh.getRefractedGameTexture(
+        'landscape'
+      ) as unknown as { __canvas: unknown }
+      expect(portraitVariant.__canvas).toBe(portraitCanvas)
+      expect(wideVariant.__canvas).toBe(wideCanvas)
+      expect(portraitVariant).not.toBe(wideVariant)
+      expect(s.fresh.getRefractedEnvTexture()).toBe(
+        s.fresh.getRefractedGameTexture('landscape')
+      )
     } finally {
       s.cleanup()
     }
@@ -1015,12 +1163,15 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
 
   // P79-26 (DT-4 行3・4): featherFail でフェザー側の Texture.from を止め、
   // Texture.from 呼び出し回数を屈折経路だけに帰属させる。
+  // Issue #111 以降、resource は生成元のゲームプレート 2 点に渡す
+  // (両 variant とも同じ resource 条件で生成可否が決まる)。
   async function refractedForResource(
     resource: { width: number; height: number } | null
   ) {
     const s = await setupFreshPlates({
-      assets: { env: true },
-      envResource: resource,
+      assets: { game: true, gameWide: true },
+      gameResource: resource,
+      gameWideResource: resource,
       featherFail: true,
       withDocument: true,
     })
@@ -1035,7 +1186,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
     }
   }
 
-  it('P79-26 (DT-4 行3): env の resource が無ければ屈折は null で Texture.from は呼ばれない', async () => {
+  it('P79-26 (DT-4 行3): ゲームプレートの resource が無ければ屈折は null で Texture.from は呼ばれない', async () => {
     const r = await refractedForResource(null)
     expect(r.refracted).toBeNull()
     expect(r.fromCount).toBe(0)
@@ -1059,16 +1210,15 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
     expect(r.fromCount).toBe(0)
   })
 
-  it('P79-26 (DT-4 行4): resource が最小寸法 1×1 では屈折が生成される', async () => {
+  it('P79-26 (DT-4 行4): resource が最小寸法 1×1 では屈折が向きごとに生成される (Texture.from は variant ごとに1回 = 計2回)', async () => {
     const r = await refractedForResource({ width: 1, height: 1 })
     expect(r.refracted).not.toBeNull()
-    expect(r.fromCount).toBe(1)
+    expect(r.fromCount).toBe(2)
   })
 
   it('P79-27 (DT-4 行5): ctx が取得できない (null) と屈折は null で、loadPlates は reject しない', async () => {
     const s = await setupFreshPlates({
-      assets: { env: true },
-      envResource: { width: 640, height: 480 },
+      assets: { game: true, gameWide: true },
       ctxNull: true,
       withDocument: true,
     })
@@ -1083,8 +1233,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
 
   it('P79-27 (DT-4 行6): drawImage が例外を投げると屈折は null で、loadPlates は reject しない', async () => {
     const s = await setupFreshPlates({
-      assets: { env: true },
-      envResource: { width: 640, height: 480 },
+      assets: { game: true, gameWide: true },
       featherFail: true,
       drawImageThrow: true,
       withDocument: true,
@@ -1100,8 +1249,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
 
   it('P79-27 (DT-4 行6): Texture.from が例外を投げると屈折は null で、loadPlates は reject しない', async () => {
     const s = await setupFreshPlates({
-      assets: { env: true },
-      envResource: { width: 640, height: 480 },
+      assets: { game: true, gameWide: true },
       featherFail: true,
       textureFromThrow: true,
       withDocument: true,
@@ -1116,8 +1264,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
 
   it('P79-33 (レビュー S1): ctx.filter 未対応環境では屈折は null で Texture.from は呼ばれず、loadPlates は reject しない', async () => {
     const s = await setupFreshPlates({
-      assets: { env: true },
-      envResource: { width: 640, height: 480 },
+      assets: { game: true, gameWide: true },
       featherFail: true,
       filterUnsupported: true,
       withDocument: true,
@@ -1444,6 +1591,7 @@ describe('タイトル専用アセット (T112, Issue #112)', () => {
   interface Loaded {
     fresh: FreshPlates
     sentinelFor: (substring: string) => unknown
+    sentinelForFile: (filename: string) => unknown
   }
 
   async function loadFreshPlates(
@@ -1469,15 +1617,32 @@ describe('タイトル専用アセット (T112, Issue #112)', () => {
       }
       throw new Error(`sentinel not found: ${substring}`)
     }
-    return { fresh, sentinelFor }
+    // ファイル名完全一致で引く版 (Issue #111): 'title-room' は
+    // 'title-room-wide' の部分文字列でもあるため、部分一致では
+    // 横長プレートのセンチネルを取り違える。向き別プレートの
+    // 帰属はファイル名で判定する。
+    const sentinelForFile = (filename: string): unknown => {
+      for (const tex of sentinels.values()) {
+        if (fileNameOf((tex as { url: string }).url) === filename) return tex
+      }
+      throw new Error(`sentinel not found for file: ${filename}`)
+    }
+    return { fresh, sentinelFor, sentinelForFile }
+  }
+
+  /** URL の末尾のファイル名 (クエリ除去後)。 */
+  function fileNameOf(url: string): string {
+    return url.split('?')[0].split('/').pop() ?? url
   }
 
   const LANGS = ['ja', 'en'] as const
   const KINDS = ['continue', 'single', 'versus', 'options'] as const
 
   it('T112-03: 全アセット成功時、タイトル系 getter は担当センチネルをそのまま返す', async () => {
-    const { fresh, sentinelFor } = await loadFreshPlates(() => false)
-    expect(fresh.getTitleRoomTexture()).toBe(sentinelFor('title-room'))
+    const { fresh, sentinelFor, sentinelForFile } = await loadFreshPlates(
+      () => false
+    )
+    expect(fresh.getTitleRoomTexture()).toBe(sentinelForFile('title-room.jpg'))
     expect(fresh.getTitleLogoTexture()).toBe(sentinelFor('title-logo'))
     for (const lang of LANGS) {
       for (const kind of KINDS) {
@@ -1504,11 +1669,37 @@ describe('タイトル専用アセット (T112, Issue #112)', () => {
     }
   })
 
-  it('T112-24b: title-room だけ失敗すると背景だけ null で、ロゴと全メニューは生きる', async () => {
-    const { fresh, sentinelFor } = await loadFreshPlates(u =>
-      u.includes('title-room')
+  it('T111-A1: 全アセット成功時、向き別 getter は各向き自身のセンチネルを返し、読み込み前は null', async () => {
+    // 読み込み前は向きによらず null。
+    vi.resetModules()
+    const pixi = await import('pixi.js')
+    const loadMock = pixi.Assets.load as unknown as ReturnType<typeof vi.fn>
+    loadMock.mockImplementation((url: string) =>
+      Promise.resolve({ source: { wrapMode: '' }, url: String(url) })
     )
-    expect(fresh.getTitleRoomTexture()).toBeNull()
+    const notLoaded = await import('./plates')
+    expect(notLoaded.getTitleRoomTexture()).toBeNull()
+    expect(notLoaded.getTitleRoomTexture('portrait')).toBeNull()
+    expect(notLoaded.getTitleRoomTexture('landscape')).toBeNull()
+
+    const { fresh, sentinelForFile } = await loadFreshPlates(() => false)
+    const portrait = sentinelForFile('title-room.jpg')
+    const wide = sentinelForFile('title-room-wide.jpg')
+    // センチネルは URL ごとに別個体 (取り違え検出のため前提も固定)。
+    expect(portrait).not.toBe(wide)
+    expect(fresh.getTitleRoomTexture()).toBe(portrait)
+    expect(fresh.getTitleRoomTexture('portrait')).toBe(portrait)
+    expect(fresh.getTitleRoomTexture('landscape')).toBe(wide)
+  })
+
+  it('T111-A3: title-room-wide だけ失敗すると横長 getter は縦長へフォールバックし、他は生きる', async () => {
+    const { fresh, sentinelFor, sentinelForFile } = await loadFreshPlates(
+      u => fileNameOf(u) === 'title-room-wide.jpg'
+    )
+    const portrait = sentinelForFile('title-room.jpg')
+    expect(fresh.getTitleRoomTexture('landscape')).toBe(portrait)
+    expect(fresh.getTitleRoomTexture('portrait')).toBe(portrait)
+    expect(fresh.getTitleRoomTexture()).toBe(portrait)
     expect(fresh.getTitleLogoTexture()).toBe(sentinelFor('title-logo'))
     for (const lang of LANGS) {
       for (const kind of KINDS) {
@@ -1519,8 +1710,124 @@ describe('タイトル専用アセット (T112, Issue #112)', () => {
     }
   })
 
-  it('T112-24c: title-menu-en-versus だけ失敗すると、その 1 点だけ null で他は生きる', async () => {
+  it('T111-A3: タイトルプレート両方失敗すると両向き getter は null で、ロゴと全メニューは生きる', async () => {
     const { fresh, sentinelFor } = await loadFreshPlates(u =>
+      ['title-room.jpg', 'title-room-wide.jpg'].includes(fileNameOf(u))
+    )
+    expect(fresh.getTitleRoomTexture()).toBeNull()
+    expect(fresh.getTitleRoomTexture('portrait')).toBeNull()
+    expect(fresh.getTitleRoomTexture('landscape')).toBeNull()
+    expect(fresh.getTitleLogoTexture()).toBe(sentinelFor('title-logo'))
+    for (const lang of LANGS) {
+      for (const kind of KINDS) {
+        expect(fresh.getTitleMenuTexture(lang, kind)).toBe(
+          sentinelFor(`title-menu-${lang}-${kind}`)
+        )
+      }
+    }
+  })
+
+  it('T112-24b: title-room だけ失敗すると縦長 getter は横長へフォールバックし、ロゴと全メニューは生きる', async () => {
+    const { fresh, sentinelFor, sentinelForFile } = await loadFreshPlates(
+      u => fileNameOf(u) === 'title-room.jpg'
+    )
+    const wide = sentinelForFile('title-room-wide.jpg')
+    expect(fresh.getTitleRoomTexture()).toBe(wide)
+    expect(fresh.getTitleRoomTexture('portrait')).toBe(wide)
+    expect(fresh.getTitleRoomTexture('landscape')).toBe(wide)
+    expect(fresh.getTitleLogoTexture()).toBe(sentinelFor('title-logo'))
+    for (const lang of LANGS) {
+      for (const kind of KINDS) {
+        expect(fresh.getTitleMenuTexture(lang, kind)).toBe(
+          sentinelFor(`title-menu-${lang}-${kind}`)
+        )
+      }
+    }
+  })
+
+  it('T111-A1: 全アセット成功時、ゲーム getter は各向き自身のセンチネルを返し、読み込み前は null', async () => {
+    // 読み込み前は向きによらず null。
+    vi.resetModules()
+    const pixi = await import('pixi.js')
+    const loadMock = pixi.Assets.load as unknown as ReturnType<typeof vi.fn>
+    loadMock.mockImplementation((url: string) =>
+      Promise.resolve({ source: { wrapMode: '' }, url: String(url) })
+    )
+    const notLoaded = await import('./plates')
+    expect(notLoaded.getGameRoomTexture('portrait')).toBeNull()
+    expect(notLoaded.getGameRoomTexture('landscape')).toBeNull()
+
+    const { fresh, sentinelForFile } = await loadFreshPlates(() => false)
+    const portrait = sentinelForFile('game-room.jpg')
+    const wide = sentinelForFile('game-room-wide.jpg')
+    // センチネルは URL ごとに別個体 (取り違え検出のため前提も固定)。
+    // ファイル名の部分一致 ('game-room' ⊂ 'game-room-wide') では
+    // 横長を取り違えるため、帰属は sentinelForFile で判定する。
+    expect(portrait).not.toBe(wide)
+    expect(fresh.getGameRoomTexture('portrait')).toBe(portrait)
+    expect(fresh.getGameRoomTexture('landscape')).toBe(wide)
+  })
+
+  it('T111-A3: game-room だけ失敗すると縦長 getter は横長へフォールバックし、他は生きる', async () => {
+    const { fresh, sentinelForFile } = await loadFreshPlates(
+      u => fileNameOf(u) === 'game-room.jpg'
+    )
+    const wide = sentinelForFile('game-room-wide.jpg')
+    expect(fresh.getGameRoomTexture('portrait')).toBe(wide)
+    expect(fresh.getGameRoomTexture('landscape')).toBe(wide)
+    expect(fresh.getBeakerTexture()).toBe(sentinelForFile('beaker.jpg'))
+    expect(fresh.getEnvTexture()).toBe(sentinelForFile('env-room.jpg'))
+    expect(fresh.getTitleRoomTexture('portrait')).toBe(
+      sentinelForFile('title-room.jpg')
+    )
+  })
+
+  it('T111-A3: game-room-wide だけ失敗すると横長 getter は縦長へフォールバックし、他は生きる', async () => {
+    const { fresh, sentinelForFile } = await loadFreshPlates(
+      u => fileNameOf(u) === 'game-room-wide.jpg'
+    )
+    const portrait = sentinelForFile('game-room.jpg')
+    expect(fresh.getGameRoomTexture('landscape')).toBe(portrait)
+    expect(fresh.getGameRoomTexture('portrait')).toBe(portrait)
+    expect(fresh.getBeakerTexture()).toBe(sentinelForFile('beaker.jpg'))
+    expect(fresh.getEnvTexture()).toBe(sentinelForFile('env-room.jpg'))
+    expect(fresh.getTitleRoomTexture('landscape')).toBe(
+      sentinelForFile('title-room-wide.jpg')
+    )
+  })
+
+  it('T111-A3: ゲームプレート両方失敗すると両向き getter は null で、他は生きる', async () => {
+    const { fresh, sentinelForFile } = await loadFreshPlates(u =>
+      ['game-room.jpg', 'game-room-wide.jpg'].includes(fileNameOf(u))
+    )
+    expect(fresh.getGameRoomTexture('portrait')).toBeNull()
+    expect(fresh.getGameRoomTexture('landscape')).toBeNull()
+    expect(fresh.getBeakerTexture()).toBe(sentinelForFile('beaker.jpg'))
+    expect(fresh.getEnvTexture()).toBe(sentinelForFile('env-room.jpg'))
+    expect(fresh.getTitleRoomTexture('portrait')).toBe(
+      sentinelForFile('title-room.jpg')
+    )
+    expect(fresh.getTitleRoomTexture('landscape')).toBe(
+      sentinelForFile('title-room-wide.jpg')
+    )
+  })
+
+  it('T111-A4: env-room だけ失敗してもゲーム getter は各向き自身のセンチネルを返す (env は設定画面専用に降格)', async () => {
+    const { fresh, sentinelForFile } = await loadFreshPlates(
+      u => fileNameOf(u) === 'env-room.jpg'
+    )
+    expect(fresh.getEnvTexture()).toBeNull()
+    expect(fresh.getGameRoomTexture('portrait')).toBe(
+      sentinelForFile('game-room.jpg')
+    )
+    expect(fresh.getGameRoomTexture('landscape')).toBe(
+      sentinelForFile('game-room-wide.jpg')
+    )
+    expect(fresh.getBeakerTexture()).toBe(sentinelForFile('beaker.jpg'))
+  })
+
+  it('T112-24c: title-menu-en-versus だけ失敗すると、その 1 点だけ null で他は生きる', async () => {
+    const { fresh, sentinelFor, sentinelForFile } = await loadFreshPlates(u =>
       u.includes('title-menu-en-versus')
     )
     expect(fresh.getTitleMenuTexture('en', 'versus')).toBeNull()
@@ -1532,7 +1839,7 @@ describe('タイトル専用アセット (T112, Issue #112)', () => {
         )
       }
     }
-    expect(fresh.getTitleRoomTexture()).toBe(sentinelFor('title-room'))
+    expect(fresh.getTitleRoomTexture()).toBe(sentinelForFile('title-room.jpg'))
     expect(fresh.getTitleLogoTexture()).toBe(sentinelFor('title-logo'))
   })
 })
@@ -1564,6 +1871,13 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
     expect(pngDimensions(bytes)).toEqual({ width: 2976, height: 168 })
   })
 
+  it('T111-A2: title-room-wide.jpg は 1920×1200 (横長プレートの前提寸法)', () => {
+    const bytes = readFileSync(
+      new URL('./title-room-wide.jpg', import.meta.url)
+    )
+    expect(jpegDimensions(bytes)).toEqual({ width: 1920, height: 1200 })
+  })
+
   it('メニュー PNG 8 点と title-room.jpg が存在し、空でない', () => {
     const files = [
       'title-menu-ja-continue.png',
@@ -1587,5 +1901,25 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
       expect(width, file).toBeGreaterThan(0)
       expect(height, file).toBeGreaterThan(0)
     }
+  })
+})
+
+/**
+ * ゲーム盤面プレート実ファイルの寸法 (T111-A2, Issue #111)。
+ *
+ * 最終アートの実寸を上の beaker / caustics と同じく JPEG の SOF
+ * マーカーから固定する (縦長 1152×2048 / 横長 1920×1280)。
+ * プレートを再生成・差し替えると backdrop の cover 切り出しと
+ * 屈折 variant の前提寸法が変わるため、無言の寸法変更を検出する。
+ */
+describe('ゲーム盤面プレート実ファイル (T111, Issue #111)', () => {
+  it('T111-A2: game-room.jpg は 1152×2048 (縦長プレートの前提寸法)', () => {
+    const bytes = readFileSync(new URL('./game-room.jpg', import.meta.url))
+    expect(jpegDimensions(bytes)).toEqual({ width: 1152, height: 2048 })
+  })
+
+  it('T111-A2: game-room-wide.jpg は 1920×1280 (横長プレートの前提寸法)', () => {
+    const bytes = readFileSync(new URL('./game-room-wide.jpg', import.meta.url))
+    expect(jpegDimensions(bytes)).toEqual({ width: 1920, height: 1280 })
   })
 })

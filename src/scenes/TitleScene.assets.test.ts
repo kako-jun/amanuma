@@ -21,10 +21,12 @@ type MenuTexMap = Record<Lang, Record<MenuKind, Texture>>
 const h = vi.hoisted(() => ({
   /** センチネル本体 (モック factory が生成して格納する)。 */
   roomTex: null as Texture | null,
+  wideTex: null as Texture | null,
   logoTex: null as Texture | null,
   menuTex: null as MenuTexMap | null,
   /** getter が実際に返す値 (テストごとに差し替え可能)。 */
   room: null as Texture | null,
+  wide: null as Texture | null,
   logo: null as Texture | null,
   menu: null as MenuTexMap | null,
   menuCalls: [] as string[],
@@ -39,6 +41,9 @@ vi.mock('../assets/plates', async importOriginal => {
       source: new pixi.TextureSource({ width, height }),
     })
   const roomTex = mk(1600, 1200)
+  // 横長プレートのセンチネル (Issue #111)。縦長 (4:3) とアスペクトが
+  // 異なる寸法にし、cover スケールで向きの取り違えを検出できるようにする。
+  const wideTex = mk(1920, 1200)
   const logoTex = mk(2976, 168)
   const menuTex: MenuTexMap = {
     ja: {
@@ -55,15 +60,22 @@ vi.mock('../assets/plates', async importOriginal => {
     },
   }
   h.roomTex = roomTex
+  h.wideTex = wideTex
   h.logoTex = logoTex
   h.menuTex = menuTex
   h.room = roomTex
+  h.wide = wideTex
   h.logo = logoTex
   h.menu = menuTex
   const original = await importOriginal<typeof import('../assets/plates')>()
   return {
     ...original,
-    getTitleRoomTexture: () => h.room,
+    // 実 getter の契約 (向き選択 + もう一方へのフォールバック) を再現する。
+    // フォールバック自体の固定は plates.test.ts 側が担う。
+    getTitleRoomTexture: (
+      orientation: 'portrait' | 'landscape' = 'portrait'
+    ) =>
+      orientation === 'landscape' ? (h.wide ?? h.room) : (h.room ?? h.wide),
     getTitleLogoTexture: () => h.logo,
     getTitleMenuTexture: (lang: Lang, kind: MenuKind) => {
       h.menuCalls.push(`${lang}:${kind}`)
@@ -81,6 +93,7 @@ vi.mock('../assets/plates', async importOriginal => {
 })
 
 import { TitleScene } from './TitleScene'
+import { coverScaleForView } from './layout'
 
 interface EntryShape {
   action: string
@@ -107,6 +120,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
   beforeEach(() => {
     localStorage.clear()
     h.room = h.roomTex
+    h.wide = h.wideTex
     h.logo = h.logoTex
     h.menu = h.menuTex
     h.menuCalls = []
@@ -133,7 +147,9 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     const scene = makeScene()
     const t = internals(scene)
     expect(t.bgSprite).not.toBeNull()
-    expect(t.bgSprite!.texture).toBe(h.roomTex)
+    // 初期レイアウトは横長 (800×650) のため、構築時点の背景は
+    // 横長プレートから始まる (Issue #111)。
+    expect(t.bgSprite!.texture).toBe(h.wideTex)
     expect(t.bgSprite!.anchor.x).toBe(0.5)
     expect(t.bgSprite!.anchor.y).toBe(0.5)
     // 背景は最初の child で、その直後がグレード (Graphics)。
@@ -150,6 +166,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     const scene = makeScene()
     const allowed = new Set<Texture>([
       h.roomTex!,
+      h.wideTex!,
       h.logoTex!,
       ...Object.values(h.menuTex!.ja),
       ...Object.values(h.menuTex!.en),
@@ -253,7 +270,10 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
   })
 
   it('T112-25b: ロゴだけある (背景欠落) 場合、ロゴは左上に置かれ bgSprite / grade は null', () => {
+    // 背景欠落 = 縦長・横長どちらのプレートも無い (片方だけ欠けると
+    // getter のフォールバックでもう一方が返るため)。
     h.room = null
+    h.wide = null
     const scene = makeScene()
     const t = internals(scene)
     expect(t.bgSprite).toBeNull()
@@ -262,5 +282,93 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     scene.applyLayout(800, 650)
     expect(t.logoSprite!.x).toBe(-380)
     expect(t.logoSprite!.y).toBe(-305)
+  })
+
+  it('T111-C1: 横長 applyLayout(800,650) では背景が横長プレートになり、scale は横長寸法の cover', () => {
+    const scene = makeScene()
+    const t = internals(scene)
+    scene.applyLayout(800, 650)
+    expect(t.bgSprite).not.toBeNull()
+    expect(t.bgSprite!.texture).toBe(h.wideTex)
+    const expected = coverScaleForView(800, 650, 1920, 1200)
+    expect(t.bgSprite!.scale.x).toBeCloseTo(expected, 10)
+    expect(t.bgSprite!.scale.y).toBeCloseTo(expected, 10)
+  })
+
+  it('T111-C2: 縦長 applyLayout(420,740) では背景が縦長プレートになり、scale は縦長寸法の cover', () => {
+    const scene = makeScene()
+    const t = internals(scene)
+    scene.applyLayout(420, 740)
+    expect(t.bgSprite).not.toBeNull()
+    expect(t.bgSprite!.texture).toBe(h.roomTex)
+    const expected = coverScaleForView(420, 740, 1600, 1200)
+    expect(t.bgSprite!.scale.x).toBeCloseTo(expected, 10)
+    expect(t.bgSprite!.scale.y).toBeCloseTo(expected, 10)
+  })
+
+  it('T111-C3: 同一インスタンスで 横長→縦長→横長 と切り替わるたびテクスチャが差し替わり、sprite と子数は不変', () => {
+    const scene = makeScene()
+    const t = internals(scene)
+    const sprite = t.bgSprite!
+    const childCount = scene.children.length
+
+    scene.applyLayout(800, 650)
+    expect(t.bgSprite).toBe(sprite)
+    expect(sprite.texture).toBe(h.wideTex)
+    expect(scene.children.length).toBe(childCount)
+
+    scene.applyLayout(420, 740)
+    expect(t.bgSprite).toBe(sprite)
+    expect(sprite.texture).toBe(h.roomTex)
+    expect(scene.children.length).toBe(childCount)
+
+    scene.applyLayout(800, 650)
+    expect(t.bgSprite).toBe(sprite)
+    expect(sprite.texture).toBe(h.wideTex)
+    expect(scene.children.length).toBe(childCount)
+  })
+
+  it('T111-C4: 横長プレート欠落時は横長レイアウトでも縦長プレートを縦長寸法の cover で敷く', () => {
+    h.wide = null
+    const scene = makeScene()
+    const t = internals(scene)
+    scene.applyLayout(800, 650)
+    expect(t.bgSprite).not.toBeNull()
+    expect(t.bgSprite!.texture).toBe(h.roomTex)
+    const expected = coverScaleForView(800, 650, 1600, 1200)
+    expect(t.bgSprite!.scale.x).toBeCloseTo(expected, 10)
+    expect(t.bgSprite!.scale.y).toBeCloseTo(expected, 10)
+  })
+
+  it('T111-C5: 両プレート欠落時は bgSprite が null のまま applyLayout が例外を投げない', () => {
+    h.room = null
+    h.wide = null
+    const scene = makeScene()
+    const t = internals(scene)
+    expect(t.bgSprite).toBeNull()
+    expect(() => scene.applyLayout(800, 650)).not.toThrow()
+    expect(() => scene.applyLayout(420, 740)).not.toThrow()
+    expect(t.bgSprite).toBeNull()
+  })
+
+  it('T111-C6: 正方形 (500,500) は横長プレート、(500,501) は縦長プレートになる', () => {
+    const scene = makeScene()
+    const t = internals(scene)
+    scene.applyLayout(500, 500)
+    expect(t.bgSprite!.texture).toBe(h.wideTex)
+    scene.applyLayout(500, 501)
+    expect(t.bgSprite!.texture).toBe(h.roomTex)
+  })
+
+  it('T111-C7: 縦長プレート欠落時は縦長レイアウトでも横長プレートを横長寸法の cover で敷く (対称フォールバック)', () => {
+    h.room = null
+    const scene = makeScene()
+    const t = internals(scene)
+    scene.applyLayout(420, 740)
+    expect(t.bgSprite).not.toBeNull()
+    expect(t.bgSprite!.texture).toBe(h.wideTex)
+    const expected = coverScaleForView(420, 740, 1920, 1200)
+    expect(t.bgSprite!.scale.x).toBeCloseTo(expected, 10)
+    expect(t.bgSprite!.scale.y).toBeCloseTo(expected, 10)
   })
 })

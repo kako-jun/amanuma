@@ -1468,3 +1468,61 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
     )
   })
 })
+
+describe('main.ts のゲーム盤面プレート配線 (T111, Issue #111)', () => {
+  it('T111-D1: ステージ backdrop は getEnvTexture から作らず、ゲームプレート getter で初期化する', () => {
+    // main.ts の範囲だけを固定する: OptionsScene は設定画面の背景として
+    // env を正当に使い続けるが、それは別ファイルの話。
+    expect(mainSource).not.toContain('getEnvTexture')
+    expect(mainSource).not.toMatch(/\benvTex\b/)
+    // 初期 backdrop はゲームプレート (横長指定: getter のフォールバックで
+    // どちらか 1 点でもあれば成立する) から作る。
+    expect(mainSource).toContain("getGameRoomTexture('landscape')")
+    expect(mainSource).toContain('backdrop = new Sprite(initialGameTex)')
+  })
+
+  it('T111-D2: refreshLayout のプレート再選択は layoutMode 変数を消費し、window 寸法から向きを引き直さない', () => {
+    const body = functionBody(mainSource, 'function refreshLayout(): void')
+    expect(body).toContain('getGameRoomTexture(layoutMode)')
+    // 向きの再判定 (layoutModeForWindow(window.innerWidth, …) のような
+    // 引き直し) で getter を呼ばないことを固定する。これは対戦 =
+    // 縦長ウィンドウでも横長ビューというケースを固定するため:
+    // layoutMode は layoutModeForScene が土台シーン基準で決めた値で、
+    // window の素の縦横で引き直すと対戦で縦長プレートに化ける。
+    expect(body).not.toMatch(/getGameRoomTexture\(\s*layoutModeForWindow\(/)
+    expect(body).not.toMatch(/getGameRoomTexture\(\s*window\.innerWidth/)
+  })
+
+  it('T111-D3: refreshLayout の cover は選択中テクスチャの寸法から計算し、位置はビュー中心', () => {
+    const body = functionBody(mainSource, 'function refreshLayout(): void')
+    // cover スケールは実際に選ばれたテクスチャ (gameTex) の幅・高さから。
+    expect(body).toContain('viewW / gameTex.width')
+    expect(body).toContain('viewH / gameTex.height')
+    expect(body).toContain('backdrop.scale.set(coverScale)')
+    expect(body).toContain('backdrop.x = viewW / 2')
+    expect(body).toContain('backdrop.y = viewH / 2')
+    // テクスチャが差し替わったときだけ代入する形もあわせて固定する。
+    expect(body).toContain('if (backdrop.texture !== gameTex)')
+    expect(body).toContain('backdrop.texture = gameTex')
+  })
+
+  it('T111-E2: backdrop の再選択ブロックはシーンキーの条件分岐にネストされていない', () => {
+    const body = functionBody(mainSource, 'function refreshLayout(): void')
+    const idx = body.indexOf('if (backdrop) {')
+    expect(idx).toBeGreaterThanOrEqual(0)
+    // `if (backdrop) {` 時点の波括弧の深さが 1 (= refreshLayout 直下)
+    // であることを数える: シーンキー条件 (if / switch の case) に
+    // 包まれていれば深さは 2 以上になる。
+    let depth = 0
+    for (let i = 0; i < idx; i++) {
+      if (body[i] === '{') depth++
+      else if (body[i] === '}') depth--
+    }
+    expect(depth).toBe(1)
+    // backdrop ブロック内にシーンキーでの分岐が無いこともあわせて固定する
+    // (全シーン共通の背後であり、シーンごとに選ぶものではない)。
+    const block = functionBody(body, 'if (backdrop) {')
+    expect(block).not.toContain('activeSceneKey')
+    expect(block).not.toContain('switch')
+  })
+})
