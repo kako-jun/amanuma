@@ -486,6 +486,48 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
     }
   })
 
+  it('TC-193-K-02: 対戦レコードの YAML はリテラル行「versus: true」を含み、手書き YAML リテラルの「versus: true」も読み戻せる (Issue #193)', () => {
+    const record = minimalRecord({ versus: true })
+    const yaml = serializeKifuYaml(record)
+    // ワイヤ形式の固定: 行単位でちょうど `versus: true` が現れる。
+    expect(yaml.split('\n')).toContain('versus: true')
+
+    // シリアライザ由来でない手書きリテラル (盤面行は空盤面 10 行を
+    // 両プレイヤー・初期/最終で共用する) でも `versus: true` が
+    // boolean として読み戻せ、レコード全体が一致する。
+    const boardRows = '      - "....."\n'.repeat(10)
+    const boards = (label: string): string =>
+      `${label}:\n  - player: 0\n    board:\n${boardRows}  - player: 1\n    board:\n${boardRows}`
+    const literal = [
+      'format: amanuma-kifu',
+      'version: 1',
+      'playedAt: "2026-12-12T01:30:00.000Z"',
+      'mode: scoreAttack',
+      'difficulty: normal',
+      'versus: true',
+      'cols: 5',
+      'rows: 10',
+      boards('initialBoards').trimEnd(),
+      'pieces:',
+      '  - player: 0',
+      '    list: []',
+      '  - player: 1',
+      '    list: []',
+      'moves: []',
+      'result:',
+      '  kind: win',
+      '  winner: 0',
+      '  scores: [0, 0]',
+      '  elapsedMs: 0',
+      boards('finalBoards').trimEnd(),
+      '',
+    ].join('\n')
+    expect(literal.split('\n')).toContain('versus: true')
+    const parsed = parseKifuYaml(literal)
+    expect(parsed.versus).toBe(true)
+    expect(parsed).toEqual(record)
+  })
+
   it('#9: 着手なし + ピースあり、および非対称なプレイヤー別ピースリストが往復する', () => {
     const record = minimalRecord({
       versus: true,
@@ -508,11 +550,11 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
 // ----------------------------------------------------------------------
 
 describe('棋譜 Markdown の詳細 (#11〜#17)', () => {
-  it('#11: 見出し行 (日時 / 難易度ラベル / 対戦 / スコア / 経過時間)', () => {
+  it('#11: 見出し行 (日時 / 難易度ラベル / バトル / スコア / 経過時間)', () => {
     const md = renderKifuMarkdown(sampleRecord())
     expect(md).toContain('- 日時: 2026-12-12T01:30:00.000Z')
     expect(md).toContain('難易度: ふつう')
-    expect(md).toContain('/ 対戦')
+    expect(md).toContain('/ バトル')
     expect(md).toContain('- スコア: P1 70 / P2 0')
     expect(md).toContain('- 経過時間: 45230ms')
   })
@@ -524,6 +566,15 @@ describe('棋譜 Markdown の詳細 (#11〜#17)', () => {
     const md = renderKifuMarkdown(record)
     expect(md).toContain('- スコア: 123')
     expect(md).toContain('/ シングル')
+  })
+
+  it('TC-193-K-01: シングル (非対戦) のモード行は末尾が「/ シングル」で、本文に バトル / 対戦 を含まない (Issue #193)', () => {
+    const md = renderKifuMarkdown(minimalRecord())
+    const modeLine = md.split('\n').find(l => l.startsWith('- モード:'))
+    expect(modeLine).toBeDefined()
+    expect(modeLine?.endsWith('/ シングル')).toBe(true)
+    expect(md).not.toContain('バトル')
+    expect(md).not.toContain('対戦')
   })
 
   it('#12: 着手は 1 手 1 行で順序・プレイヤー・形状・列・結果を含む', () => {

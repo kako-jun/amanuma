@@ -38,7 +38,7 @@ export function renderKifuMarkdown(record: KifuRecord): string {
   lines.push('')
   lines.push(`- 日時: ${record.playedAt}`)
   lines.push(
-    `- モード: ${MODE_LABELS[record.mode]} / 難易度: ${DIFFICULTY_LABELS[record.difficulty]} / ${record.versus ? '対戦' : 'シングル'}`
+    `- モード: ${MODE_LABELS[record.mode]} / 難易度: ${DIFFICULTY_LABELS[record.difficulty]} / ${record.versus ? 'バトル' : 'シングル'}`
   )
   lines.push(`- 結果: ${resultSummary(record)}`)
   lines.push(
