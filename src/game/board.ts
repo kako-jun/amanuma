@@ -56,13 +56,28 @@ export function overflowCellsOf(state: GameState): readonly OverflowCell[] {
  * fallingBlock が着地すべき整数 row を返す。着地しないなら null。
  *
  * - mutate しない。
- * - 戻り値はアンカー行。ピースが跨ぐ列ごとに、その列で最も下にある
- *   ピースセルがスタックの 1 つ上に来るアンカー行を求め、最小のものを
- *   返す (Issue #110)。1 セルピースでは従来と同一になる。
- * - 列内にブロックが無ければ、その列の寄与は最下段基準になる。
- * - 列が満杯 (最上段 row 0 が占有) なら、その列の寄与は負になる
- *   (= 水面より上に乗るはみ出し着地、Issue #71)。旧仕様の「0 を返して
- *   最上段へ上書きさせる」挙動は廃止した (#70 の上書き着地の解消)。
+ * - 戻り値はアンカー行。ピースが跨ぐ列ごとに、その列でピースの現在位置
+ *   より下にある最初の障害物 (固定セル / 盤面の底) の 1 つ上に、最も下の
+ *   ピースセルが来るアンカー行を求め、最小のものを返す (Issue #110)。
+ *   1 セルピースでは従来と同一になる。
+ * - 障害物は「ピースの現在位置から見て下」だけを探す (Issue #149)。
+ *   旧仕様は列の最上セルを無条件に障害物としていたため、張り出しの下の
+ *   空洞へ横から滑り込んだピースが、現在位置より上にあるスタック最上部を
+ *   着地行として受け取り、最上部へワープして固定されてしまった。
+ *   走査開始行はその列で最も上にあるピースセルの現在行 (切り上げ) と
+ *   する。ピースのスパン内には固定セルは存在し得ない (横移動・回転の
+ *   衝突判定が保証する) ため、通常のスタックでは開始行を最上セルに
+ *   しても最下セルにしても同じ障害物が見つかり、結果は従来と一致する。
+ *   多セルピースが満杯列へはみ出し着地する局面 (Issue #71 / #110) でも、
+ *   ピースより上のセルは障害物にならないため従来の負の着地行を保てる。
+ *   唯一の例外は、ピースのセル範囲内に固定セルがある「めり込み」局面
+ *   (通常プレイでは到達不能) で、その列では最上セルを障害物とする
+ *   防御分岐を残す (詳細は実装側コメント参照)。
+ * - 列内に (ピースより下に) ブロックが無ければ、その列の寄与は
+ *   最下段基準になる。
+ * - 列が満杯 (最上段 row 0 が占有) でピースがその上に居るなら、その列の
+ *   寄与は負になる (= 水面より上に乗るはみ出し着地、Issue #71)。旧仕様の
+ *   「0 を返して最上段へ上書きさせる」挙動は廃止した (#70 の解消)。
  * - 着地 row が `fallingBlock.row` より小さい (= もう通り過ぎてる) 場合も
  *   その着地 row をそのまま返す。着地したかどうかの判定は呼び出し側が
  *   `fallingBlock.row >= landingRow` で行う (水中物理で振動して row が
@@ -73,9 +88,9 @@ export function findLandingRow(state: GameState): number | null {
   if (falling === null) return null
   const cells = fallingCells(falling)
 
-  // ピースが跨ぐ列ごとに、その列で最も下にあるピースセルがスタック /
-  // 床に接するアンカー行を求め、最も小さい (= 最初に接する) ものを
-  // 着地行とする。
+  // ピースが跨ぐ列ごとに、その列で最も下にあるピースセルが、現在位置
+  // より下の最初の障害物 / 床に接するアンカー行を求め、最も小さい
+  // (= 最初に接する) ものを着地行とする。
   let landing: number | null = null
   const seenDCols = new Set<number>()
   for (const cell of cells) {
@@ -84,24 +99,48 @@ export function findLandingRow(state: GameState): number | null {
     const col = falling.col + cell.dCol
     if (col < 0 || col >= state.cols) return null
     let bottomDRow = -Infinity
+    let topDRow = Infinity
     for (const other of cells) {
-      if (other.dCol === cell.dCol && other.dRow > bottomDRow) {
-        bottomDRow = other.dRow
-      }
+      if (other.dCol !== cell.dCol) continue
+      if (other.dRow > bottomDRow) bottomDRow = other.dRow
+      if (other.dRow < topDRow) topDRow = other.dRow
     }
 
-    // 列内の最上段にあるブロックの row を探す。
-    let firstBlockRow = state.rows // = 何もない場合の番兵
-    for (let r = 0; r < state.rows; r++) {
+    // 現在位置より下の最初の固定セルを探す (Issue #149)。走査はその列で
+    // 最も上にあるピースセルの現在行 (切り上げ) から始める。ピースより
+    // 上にある固定セル (張り出し等) は障害物として数えない。
+    //
+    // 例外 (防御): ピースのセルが占める行範囲内に固定セルがある =
+    // ピースがスタックにめり込んだ局面では、その列の最上セルを
+    // 障害物とする (旧来の満杯列はみ出し着地の意味論を保つ)。範囲は
+    // 最上セルの floor 行から最下セルの floor 行までとする。最下セルが
+    // 小数行で下の障害物へ fractionally に触れているだけの通常の着地
+    // 接近 (障害物は ceil 行にある) はめり込みではないため含めない。
+    // 通常プレイでは横移動・回転の衝突判定と着地判定がめり込み局面を
+    // 作らないため、この分岐が実プレイの着地行に影響することはない。
+    const spanLo = Math.floor(falling.row + topDRow)
+    const spanHi = Math.floor(falling.row + bottomDRow)
+    let embedded = false
+    for (let r = Math.max(0, spanLo); r <= Math.min(state.rows - 1, spanHi); r++) {
       if (state.board[r][col] !== null) {
-        firstBlockRow = r
+        embedded = true
+        break
+      }
+    }
+    const scanStart = embedded
+      ? 0
+      : Math.max(0, Math.ceil(falling.row + topDRow))
+    let obstacleRow = state.rows // = 盤面の底 (何もない場合の番兵)
+    for (let r = scanStart; r < state.rows; r++) {
+      if (state.board[r][col] !== null) {
+        obstacleRow = r
         break
       }
     }
 
-    // 満杯列では firstBlockRow = 0 となり、その列の寄与は
+    // 満杯列の上にピースが居れば obstacleRow = 0 となり、その列の寄与は
     // -1 - bottomDRow (はみ出し側) になる。
-    const candidate = firstBlockRow - 1 - bottomDRow
+    const candidate = obstacleRow - 1 - bottomDRow
     if (landing === null || candidate < landing) landing = candidate
   }
   return landing
