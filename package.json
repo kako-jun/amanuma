@@ -7,7 +7,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && node --input-type=commonjs -e \"const f=require('fs'),p='dist/sw.js';f.writeFileSync(p,f.readFileSync(p,'utf-8').replace('__BUILD_DATE__',new Date(Date.now()+9*36e5).toISOString().split('T')[0]))\"",
     "preview": "vite preview",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

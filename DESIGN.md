@@ -282,6 +282,14 @@ The end of a match is not a separate screen. When a match is decided, the game d
 - In versus, a thin player-colour accent bar runs under each unit's plinth
 - Fallback only (any digit texture missing): plain numeric score in Inter 700, the pre-#109 display
 
+### PWA (Issue #196)
+
+amanuma is installable as a PWA, following the sibling app esuna's pattern (manifest + network-first service worker whose cache name is stamped with the build date at build time; see `public/manifest.webmanifest`, `public/sw.js` and the `build` script in `package.json`).
+
+- **Icon**: the game's beaker — the wide-mouth / narrow-bottom trapezoid silhouette filled with cyan-blue water, holding warm orange / coral / gold blocks (complementary to the blue) — on the dark navy `#0f0f1a` background, no text, bold simple shapes that stay readable at 48 px. The subject sits inside the central ~80% safe zone, so the 512 px icon doubles as the maskable icon (esuna pattern). Source art is `tools/pwa-icon-source.png`; the committed outputs `public/pwa-icon-192.png` / `public/pwa-icon-512.png` are derived by `tools/make-pwa-icons.py` — regenerate with that script rather than hand-editing the PNGs.
+- **Colours**: `theme_color` and `background_color` are both `#0f0f1a` (the `bg` token above, matching the existing theme-color meta).
+- **Orientation**: the manifest sets `orientation: "any"` — a deliberate deviation from esuna's `portrait`, because amanuma supports both portrait and landscape layouts (§8).
+
 ## 5. Layout Principles
 
 - Scene switching (title / single / versus / options) is instant — no slide, pan or zoom transition animation. The result is not a scene switch at all (Issue #150): it is an overlay over the frozen final board on the game screen itself (see "Result Overlay" above)
