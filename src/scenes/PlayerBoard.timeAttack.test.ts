@@ -7,7 +7,7 @@
  *   解決した時点で盤面 + はみ出しの 7 が 0 になっていればクリア
  *   (status='cleared'、onTimeAttackComplete 発火、次スポーンなし)。
  *   ただしシーケンス開始時点で 7 が無かった盤面はクリアにならない
- *   (ゲート: startChainSequence が固定後に取るスナップショット)。
+ *   (ゲート: トリガーとなったピースが固定される前に取るスナップショット)。
  * - 777 (7 の 3 連続特別消去) は通常のゲーム内メカニクスに戻った。
  *   777 を消しても最後の 7 が残ればランは続くし、連鎖は 777 の
  *   ステップで打ち切られない。
@@ -472,12 +472,14 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     expect(b.fallingBlock).not.toBeNull()
   })
 
-  it('EDGE-02: ゲートのスナップショットは固定後 (startChainSequence) に取られる — 落下中の 7 が固定されてもクリアにならない', async () => {
+  it('EDGE-02: 落下中の 7 が固定されてもクリアにならない', async () => {
     // 開始時点では盤面に 7 は無く、落下中の 7 がそのまま固定される。
-    // スナップショットが固定前に取られていれば「7 ゼロ → ゼロ」の
-    // 空虚クリアになりうるが、固定後 (countSevens=1) に取るため
-    // ゲート (開始時 > 0) を満たさず、そもそも判定対象にならない。
-    // あわせて、固定された 7 は消えずに残る。
+    // このケースでクリアにならない本当の理由は、固定された 7 が
+    // 消えずに残り、終了時の countSevens が 1 であることであり、
+    // スナップショットのタイミング (固定前 = 0 / 固定後 = 1) に
+    // よらずクリアにはならない (固定後スナップショット 1 は
+    // ゲート (> 0) を満たすが、終了時カウントが 1 のため不成立)。
+    // タイミングを識別できるケースは EDGE-09 が固定する。
     const onTimeAttackComplete = vi.fn()
     const state = createInitialGameState()
     state.mode = 'timeAttack'
@@ -495,6 +497,51 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     expect(countSevens(state)).toBe(1)
     expect(state.status).toBe('playing')
     expect(onTimeAttackComplete).not.toHaveBeenCalled()
+    expect(state.fallingBlock).not.toBeNull()
+  })
+
+  it('EDGE-09: 7 が最初から無い盤面で、落下ピース自身の 7 が同連鎖で全消しされてもクリアにならない (ゲートは固定前スナップショット)', async () => {
+    // 盤面 + はみ出しに 7 は 1 個も無い。落下ピースは全セル 7 の
+    // 横ストレート 3 で、最下段に固定されると横 777 の特別消去が
+    // 成立し、自分自身の 7 が同連鎖で全て消える。
+    // ゲートのスナップショットを固定後に取ると 3 (> 0) となり、
+    // 終了時 0 と合わせて「最後の 7 が消えた」と誤判定してクリアに
+    // なってしまう。固定前 (countSevens は落下ピースを数えない) に
+    // 取れば 0 であり、お題の 7 が最初から無かった盤面はクリアに
+    // ならないのが正しい。
+    const onTimeAttackComplete = vi.fn()
+    const onGameOver = vi.fn()
+    const state = createInitialGameState()
+    state.mode = 'timeAttack'
+    expect(countSevens(state)).toBe(0)
+    state.fallingBlock = {
+      value: 7,
+      col: 2,
+      row: 9,
+      velocity: 0,
+      cells: [
+        { value: 7, dCol: 0, dRow: 0 },
+        { value: 7, dCol: 1, dRow: 0 },
+        { value: 7, dCol: 2, dRow: 0 },
+      ],
+    }
+    pb = new PlayerBoard({ onTimeAttackComplete, onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+
+    pb.update(ticker(16))
+    await wait(20)
+
+    // 特別消去自体は起きる (3 セル消去でスコアが付き、7 は 0)。
+    expect(state.score).toBe(80)
+    expect(countSevens(state)).toBe(0)
+    // しかしお題の 7 は最初から無かったためクリアにはならず、
+    // ランは続き次スポーンする。
+    expect(state.status).toBe('playing')
+    expect(onTimeAttackComplete).not.toHaveBeenCalled()
+    expect(onGameOver).not.toHaveBeenCalled()
     expect(state.fallingBlock).not.toBeNull()
   })
 
