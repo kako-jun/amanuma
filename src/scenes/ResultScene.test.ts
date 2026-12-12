@@ -676,9 +676,8 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     s.destroy()
   })
 
-  it('コールバックがある行だけが作られ、1/2/3 が対応するコールバックを呼ぶ', () => {
+  it('コールバックがある行だけが作られ、1/2 が対応するコールバックを呼ぶ', () => {
     const onKifuYaml = vi.fn()
-    const onKifuMarkdown = vi.fn()
     const onReplay = vi.fn()
     const s = new ResultScene({
       kind: 'gameover',
@@ -686,27 +685,51 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
       onRestart: vi.fn(),
       onTitle: vi.fn(),
       onKifuYaml,
-      onKifuMarkdown,
       onReplay,
       now: fakeNow,
     })
     const rows = internalsOf(s).kifuRows
-    expect(rows.map(r => r.action)).toEqual(['yaml', 'markdown', 'replay'])
+    expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
     expect(rows.map(r => r.text.text)).toEqual([
       '棋譜 (YAML) [1]',
-      '棋譜 (Markdown) [2]',
-      'リプレイ [3]',
+      'リプレイ [2]',
     ])
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
     fire('1')
     expect(onKifuYaml).toHaveBeenCalledTimes(1)
-    expect(onKifuMarkdown).not.toHaveBeenCalled()
+    expect(onReplay).not.toHaveBeenCalled()
     fire('2')
-    expect(onKifuMarkdown).toHaveBeenCalledTimes(1)
+    expect(onReplay).toHaveBeenCalledTimes(1)
     fire('3')
     expect(onReplay).toHaveBeenCalledTimes(1)
     unsub()
+    s.destroy()
+  })
+
+  it('両コールバック時、棋譜行は KIFU_ROW_HEIGHT 間隔で並び、リプレイ行は 2 行目 (index 1) に来る (Issue #195)', () => {
+    // ResultScene.ts の実値を applyLayout describe と同じ流儀で固定する:
+    // KIFU_ROW_HEIGHT = 36、KIFU_ROWS_OFFSET = 64。landscape の
+    // buttonsStartY = 40、ボタンの step = 56 + 24 = 80 (いずれも
+    // TC-97-R-01 で固定済み) なので、先頭行は 40 + 80 + 64 = 184。
+    const KIFU_ROW_HEIGHT = 36
+    const ROWS_START_Y = 184
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml: vi.fn(),
+      onReplay: vi.fn(),
+      now: fakeNow,
+    })
+    const rows = internalsOf(s).kifuRows
+    expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
+    expect(rows[0].text.y).toBe(ROWS_START_Y)
+    // リプレイ行は YAML 行のちょうど 1 行下。Markdown 行があった頃の
+    // 3 行目 (index 2, y = ROWS_START_Y + 2 * KIFU_ROW_HEIGHT) ではない。
+    expect(rows[1].text.y - rows[0].text.y).toBe(KIFU_ROW_HEIGHT)
+    expect(rows[1].text.y).toBe(ROWS_START_Y + KIFU_ROW_HEIGHT)
     s.destroy()
   })
 
@@ -728,10 +751,14 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
       'yaml',
       'replay',
     ])
+    expect(internalsOf(s).kifuRows.map(r => r.text.text)).toEqual([
+      '棋譜 (YAML) [1]',
+      'リプレイ [2]',
+    ])
     fire('1')
     expect(onKifuYaml).toHaveBeenCalledTimes(1)
     fire('2')
-    expect(onReplay).not.toHaveBeenCalled()
+    expect(onReplay).toHaveBeenCalledTimes(1)
     fire('3')
     expect(onReplay).toHaveBeenCalledTimes(1)
     unsub()
@@ -749,14 +776,205 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
       now: fakeNow,
     })
     expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual(['replay'])
+    // 行が 1 つだけでも番号は繰り上がらない (リプレイは常に [2])。
+    expect(internalsOf(s).kifuRows[0].text.text).toBe('リプレイ [2]')
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
     fire('1')
-    fire('2')
     expect(onReplay).not.toHaveBeenCalled()
+    fire('2')
+    expect(onReplay).toHaveBeenCalledTimes(1)
     fire('3')
     expect(onReplay).toHaveBeenCalledTimes(1)
     unsub()
+    s.destroy()
+  })
+
+  it('YAML のコールバックだけでもその行だけが作られ、2/3 は inert (YAML のみ, Issue #195)', () => {
+    const onKifuYaml = vi.fn()
+    const s = new ResultScene({
+      kind: 'win',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml,
+      now: fakeNow,
+    })
+    const rows = internalsOf(s).kifuRows
+    expect(rows.map(r => r.action)).toEqual(['yaml'])
+    expect(rows.map(r => r.text.text)).toEqual(['棋譜 (YAML) [1]'])
+    const unsub = s.attachInputs(kb)
+    nowValue = RESULT_INPUT_GRACE_MS
+    fire('1')
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    fire('2')
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    fire('3')
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    unsub()
+    s.destroy()
+  })
+
+  it('setKifuActions で既存の行がある場合は行を作り直さず、コールバックだけが差し替わる', () => {
+    const oldOnKifuYaml = vi.fn()
+    const oldOnReplay = vi.fn()
+    const s = new ResultScene({
+      kind: 'win',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml: oldOnKifuYaml,
+      onReplay: oldOnReplay,
+      now: fakeNow,
+    })
+    expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual([
+      'yaml',
+      'replay',
+    ])
+    const newOnKifuYaml = vi.fn()
+    const newOnReplay = vi.fn()
+    s.setKifuActions({ onKifuYaml: newOnKifuYaml, onReplay: newOnReplay })
+    // 行の数・並びは変わらない (二重追加されない)。
+    expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual([
+      'yaml',
+      'replay',
+    ])
+    expect(internalsOf(s).kifuRows.map(r => r.text.text)).toEqual([
+      '棋譜 (YAML) [1]',
+      'リプレイ [2]',
+    ])
+    const unsub = s.attachInputs(kb)
+    nowValue = RESULT_INPUT_GRACE_MS
+    fire('1')
+    expect(newOnKifuYaml).toHaveBeenCalledTimes(1)
+    expect(oldOnKifuYaml).not.toHaveBeenCalled()
+    fire('2')
+    expect(newOnReplay).toHaveBeenCalledTimes(1)
+    expect(oldOnReplay).not.toHaveBeenCalled()
+    unsub()
+    s.destroy()
+  })
+
+  it('setKifuActions でコールバックを外すと、そのキーは inert になる', () => {
+    const onKifuYaml = vi.fn()
+    const onReplay = vi.fn()
+    const s = new ResultScene({
+      kind: 'win',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml,
+      onReplay,
+      now: fakeNow,
+    })
+    expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual([
+      'yaml',
+      'replay',
+    ])
+    const newOnKifuYaml = vi.fn()
+    s.setKifuActions({ onKifuYaml: newOnKifuYaml })
+    const unsub = s.attachInputs(kb)
+    nowValue = RESULT_INPUT_GRACE_MS
+    fire('2')
+    expect(onReplay).not.toHaveBeenCalled()
+    expect(newOnKifuYaml).not.toHaveBeenCalled()
+    fire('1')
+    expect(newOnKifuYaml).toHaveBeenCalledTimes(1)
+    expect(onKifuYaml).not.toHaveBeenCalled()
+    unsub()
+    s.destroy()
+  })
+
+  it('棋譜 (YAML) 行の pointertap で onKifuYaml が呼ばれる', () => {
+    const stubPointerEvent = {} as FederatedPointerEvent
+    const onKifuYaml = vi.fn()
+    const onReplay = vi.fn()
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml,
+      onReplay,
+      now: fakeNow,
+    })
+    const rows = internalsOf(s).kifuRows
+    expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
+    nowValue = RESULT_INPUT_GRACE_MS
+    rows[0].text.emit('pointertap', stubPointerEvent)
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    expect(onReplay).not.toHaveBeenCalled()
+    s.destroy()
+  })
+
+  it('リプレイ行の pointertap で onReplay が呼ばれる', () => {
+    const stubPointerEvent = {} as FederatedPointerEvent
+    const onKifuYaml = vi.fn()
+    const onReplay = vi.fn()
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml,
+      onReplay,
+      now: fakeNow,
+    })
+    const rows = internalsOf(s).kifuRows
+    expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
+    nowValue = RESULT_INPUT_GRACE_MS
+    rows[1].text.emit('pointertap', stubPointerEvent)
+    expect(onReplay).toHaveBeenCalledTimes(1)
+    expect(onKifuYaml).not.toHaveBeenCalled()
+    s.destroy()
+  })
+
+  it('setKifuActions で差し替えた後の棋譜行 pointertap は新しいコールバックを呼ぶ', () => {
+    const stubPointerEvent = {} as FederatedPointerEvent
+    const oldOnKifuYaml = vi.fn()
+    const oldOnReplay = vi.fn()
+    const s = new ResultScene({
+      kind: 'win',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml: oldOnKifuYaml,
+      onReplay: oldOnReplay,
+      now: fakeNow,
+    })
+    const newOnKifuYaml = vi.fn()
+    const newOnReplay = vi.fn()
+    s.setKifuActions({ onKifuYaml: newOnKifuYaml, onReplay: newOnReplay })
+    const rows = internalsOf(s).kifuRows
+    nowValue = RESULT_INPUT_GRACE_MS
+    rows[0].text.emit('pointertap', stubPointerEvent)
+    expect(newOnKifuYaml).toHaveBeenCalledTimes(1)
+    expect(oldOnKifuYaml).not.toHaveBeenCalled()
+    rows[1].text.emit('pointertap', stubPointerEvent)
+    expect(newOnReplay).toHaveBeenCalledTimes(1)
+    expect(oldOnReplay).not.toHaveBeenCalled()
+    s.destroy()
+  })
+
+  it('入力猶予期間内の棋譜行 pointertap ではコールバックは呼ばれない', () => {
+    const stubPointerEvent = {} as FederatedPointerEvent
+    const onKifuYaml = vi.fn()
+    const onReplay = vi.fn()
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml,
+      onReplay,
+      now: fakeNow,
+    })
+    const rows = internalsOf(s).kifuRows
+    nowValue = RESULT_INPUT_GRACE_MS - 1
+    rows[0].text.emit('pointertap', stubPointerEvent)
+    rows[1].text.emit('pointertap', stubPointerEvent)
+    expect(onKifuYaml).not.toHaveBeenCalled()
+    expect(onReplay).not.toHaveBeenCalled()
     s.destroy()
   })
 })

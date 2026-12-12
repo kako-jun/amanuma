@@ -1585,3 +1585,27 @@ describe('main.ts 静的ガード (Issue #183)', () => {
     expect(otherCases).not.toContain('refreshLanguage()')
   })
 })
+
+describe('main.ts 静的ガード (Issue #195: 棋譜エクスポートは YAML のみ)', () => {
+  it('K195-S01 [S]: kifuActionsFor は onKifuYaml を YAML ダウンロードへ、onReplay を showReplay へ配線し、Markdown 経路は無い', () => {
+    const start = mainSource.indexOf('function kifuActionsFor')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const end = mainSource.indexOf('function showResult', start)
+    expect(end).toBeGreaterThan(start)
+    const body = mainSource.slice(start, end)
+    // YAML: kifuFilename (拡張子引数なし = 常に .yaml) で
+    // serializeKifuYaml の結果を text/yaml としてダウンロードする。
+    expect(body).toContain('onKifuYaml: () =>')
+    expect(body).toContain('downloadTextFile(')
+    expect(body).toContain('kifuFilename(kifu)')
+    expect(body).toContain('serializeKifuYaml(kifu)')
+    expect(body).toContain("'text/yaml;charset=utf-8'")
+    // リプレイは showReplay へ委ねる。
+    expect(body).toContain('onReplay: () => showReplay(kifu)')
+    // Markdown エクスポートの残骸は無い。識別子 2 つは main.ts 全体に
+    // 無いことを固定する ('md' は汎用すぎるため slice 範囲のまま)。
+    expect(mainSource).not.toContain('onKifuMarkdown')
+    expect(mainSource).not.toContain('renderKifuMarkdown')
+    expect(body).not.toContain("'md'")
+  })
+})

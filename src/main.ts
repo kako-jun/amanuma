@@ -39,7 +39,6 @@ import {
 } from './scenes/resultOverlay'
 import { OptionsScene } from './scenes/OptionsScene'
 import { serializeKifuYaml } from './kifu/yaml'
-import { renderKifuMarkdown } from './kifu/markdown'
 import { downloadTextFile, kifuFilename } from './kifu/download'
 import { simulateKifu } from './kifu/replay'
 import type { KifuRecord } from './kifu/types'
@@ -1527,21 +1526,14 @@ async function bootstrap(): Promise<void> {
   /** 棋譜レコードから ResultScene 用のアクション群を作る (Issue #168)。 */
   function kifuActionsFor(kifu: KifuRecord): {
     onKifuYaml: () => void
-    onKifuMarkdown: () => void
     onReplay: () => void
   } {
     return {
       onKifuYaml: () =>
         downloadTextFile(
-          kifuFilename(kifu, 'yaml'),
+          kifuFilename(kifu),
           serializeKifuYaml(kifu),
           'text/yaml;charset=utf-8'
-        ),
-      onKifuMarkdown: () =>
-        downloadTextFile(
-          kifuFilename(kifu, 'md'),
-          renderKifuMarkdown(kifu),
-          'text/markdown;charset=utf-8'
         ),
       onReplay: () => showReplay(kifu),
     }
