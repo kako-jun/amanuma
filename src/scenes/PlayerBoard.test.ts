@@ -20,7 +20,12 @@ import { BoardEffects } from './effects/BoardEffects'
 import { BubbleParticleSystem } from './effects/BubbleParticleSystem'
 import { SplashDropletSystem } from './effects/SplashDropletSystem'
 import { WaterSurface } from './effects/WaterSurface'
-import { AIR_PHASE_MS, SPAWN_ROW } from '../game/spawn'
+import {
+  AIR_PHASE_MS,
+  SPAWN_ROW,
+  WATER_ENTRY_ROW,
+  hasEnteredWater,
+} from '../game/spawn'
 import { LOCK_DELAY_MS } from '../game/lockDelay'
 import { freeFallVelocityAtRow } from '../physics/UnderwaterPhysics'
 import {
@@ -30,7 +35,7 @@ import {
   markGarbageBoardCell,
 } from '../game/board'
 import type { SoundManager } from '../audio/SoundManager'
-import { FAST_FALL_VELOCITY } from '../input/constants'
+import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
 import {
   BLOCK_COLORS,
   CELL_SIZE,
@@ -3624,6 +3629,303 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
     pb!.update(ticker(16))
     expect(state.fallingBlock!.velocity).toBeCloseTo(expected + 18 * 0.016, 6)
     expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+  })
+})
+
+/**
+ * 着水ゲートの追加観点 (Issue #174、テスト設計パスの不足分)。
+ *
+ * 既存の AIR-08/09・FF-01・FF105-12/17/18・W1–W5 が基本を固定済みで、
+ * ここでは境界の内訳 (述語のみ / スプラッシュラッチのみ)、多セル
+ * ピースの最下セル判定、破棄された押下の副作用ゼロ、軌道等価性、
+ * 凍結との相互作用を追加で固定する。
+ */
+describe('PlayerBoard の着水ゲート追加観点 (Issue #174)', () => {
+  let pb: PlayerBoard | null = null
+  let extra: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    if (extra && !extra.destroyed) extra.destroy()
+    extra = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  type Falling = NonNullable<GameState['fallingBlock']>
+  interface GateInternals {
+    fastFallLatched: boolean
+    fastFallLatchBlock: Falling | null
+    fastFallHeld: boolean
+    fastFallHeldBlock: Falling | null
+    enteredWaterBlock: Falling | null
+  }
+  function internals(board: PlayerBoard): GateInternals {
+    return board as unknown as GateInternals
+  }
+
+  function makeBoard(state: GameState): void {
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb.initWithState(state)
+  }
+
+  /** 空盤面 + 落下ブロックの state (board[0][0]=7 は cleared 抑止の常套)。 */
+  function fallingState(falling: {
+    value: BlockValue
+    col: number
+    row: number
+    velocity: number
+    cells?: Falling['cells']
+  }): GameState {
+    const state = freshState()
+    state.board[0][0] = 7
+    state.fallingBlock = { ...falling }
+    return state
+  }
+
+  it('N174-04: 最下セルだけが着水した縦ドミノ (アンカー -1.5 / 最下セル -0.5) の tryDrop はブースト + ラッチが効き、横向き (maxDRow 0) の -0.51 は全破棄', () => {
+    const state = fallingState({
+      value: 2,
+      col: 2,
+      row: -1.5,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 2, dCol: 0, dRow: 1 },
+      ],
+    })
+    makeBoard(state)
+    // アンカーは水面より上でも、最下セルがちょうど WATER_ENTRY_ROW に
+    // 達していれば着水済みとして扱われる。
+    expect(hasEnteredWater(state.fallingBlock!)).toBe(true)
+
+    pb!.tryDrop()
+    expect(state.fallingBlock!.velocity).toBe(DROP_BOOST_VELOCITY)
+    expect(internals(pb!).fastFallLatched).toBe(true)
+    expect(internals(pb!).fastFallLatchBlock).toBe(state.fallingBlock)
+    pb!.destroy()
+    pb = null
+
+    // 対照: 横向きピース (最下セル = アンカー行) が -0.51 では未着水で、
+    // tryDrop はブーストもラッチも残さず完全に破棄される。
+    const flat = fallingState({
+      value: 2,
+      col: 2,
+      row: -0.51,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 2, dCol: 1, dRow: 0 },
+      ],
+    })
+    makeBoard(flat)
+    expect(hasEnteredWater(flat.fallingBlock!)).toBe(false)
+
+    pb!.tryDrop()
+    expect(flat.fallingBlock!.velocity).toBe(0)
+    expect(internals(pb!).fastFallLatched).toBe(false)
+    expect(internals(pb!).fastFallLatchBlock).toBeNull()
+  })
+
+  it('N174-05: 単セルがちょうど -0.5 (スプラッシュラッチ無し) でも述語だけで tryDrop が効く', () => {
+    const state = fallingState({
+      value: 2,
+      col: 2,
+      row: WATER_ENTRY_ROW,
+      velocity: 0,
+    })
+    makeBoard(state)
+    // initWithState 直後は着水スプラッシュを踏んでいないため、判定は
+    // 位置述語 (hasEnteredWater) 側だけで立つ局面であることを固定する。
+    expect(internals(pb!).enteredWaterBlock).toBeNull()
+    expect(hasEnteredWater(state.fallingBlock!)).toBe(true)
+
+    pb!.tryDrop()
+    expect(state.fallingBlock!.velocity).toBe(DROP_BOOST_VELOCITY)
+    expect(internals(pb!).fastFallLatched).toBe(true)
+    expect(internals(pb!).fastFallLatchBlock).toBe(state.fallingBlock)
+  })
+
+  it('N174-06: 着水 1 ステップ手前 (-0.51) の押下は破棄され、そのステップで跨いでも速度は無ブーストのまま', () => {
+    const state = fallingState({
+      value: 2,
+      col: 2,
+      row: -0.51,
+      velocity: 1.0,
+    })
+    makeBoard(state)
+
+    pb!.tryDrop()
+    expect(state.fallingBlock!.velocity).toBe(1.0)
+    expect(internals(pb!).fastFallLatched).toBe(false)
+
+    // 空中区間 (a=18) の 1 ステップで水面を跨ぐ: v = 1.0 + 18*0.016、
+    // row = -0.51 + v*0.016 = -0.489392。跨いだ事実をもって破棄された
+    // 押下が遡って効くことはない。
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.row).toBeGreaterThanOrEqual(WATER_ENTRY_ROW)
+    expect(state.fallingBlock!.row).toBeCloseTo(-0.489392, 6)
+    expect(state.fallingBlock!.velocity).toBeCloseTo(1.288, 6)
+    expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+    expect(internals(pb!).fastFallLatched).toBe(false)
+  })
+
+  it('N174-07: スプラッシュラッチのみで立つ局面 (着水後に回転して最下セルが水面より上へ戻った縦ドミノ) でも tryDrop が効く', () => {
+    const state = fallingState({
+      value: 2,
+      col: 2,
+      row: -1.8,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 2, dCol: 0, dRow: 1 },
+      ],
+    })
+    makeBoard(state)
+    const falling = state.fallingBlock!
+
+    // 自然落下で着水させ、スプラッシュラッチが対象ピースに立つ。
+    for (
+      let i = 0;
+      i < 200 && internals(pb!).enteredWaterBlock !== falling;
+      i++
+    ) {
+      pb!.update(ticker(16))
+    }
+    expect(internals(pb!).enteredWaterBlock).toBe(falling)
+    expect(hasEnteredWater(falling)).toBe(true)
+
+    // 横向きへ回転すると最下セル = アンカー行になり、水面より上へ戻る
+    // (述語は false)。残る着水根拠はスプラッシュラッチだけになる。
+    pb!.tryRotate('right')
+    expect(falling.cells).toHaveLength(2)
+    expect(hasEnteredWater(falling)).toBe(false)
+    expect(internals(pb!).enteredWaterBlock).toBe(falling)
+
+    // OR ゲートのラッチ側だけで tryDrop が効くこと。
+    const velocityBefore = falling.velocity
+    pb!.tryDrop()
+    expect(falling.velocity).toBeCloseTo(
+      velocityBefore + DROP_BOOST_VELOCITY,
+      10
+    )
+    expect(internals(pb!).fastFallLatched).toBe(true)
+    expect(internals(pb!).fastFallLatchBlock).toBe(falling)
+  })
+
+  it('N174-10: 空中・水面上の ↓ 連打は無入力と完全等価 (毎ステップの速度・着地ステップ数まで一致)', () => {
+    const mkState = (): GameState => {
+      const s = freshState()
+      s.board[0][0] = 7
+      s.fallingBlock = { value: 2, col: 2, row: SPAWN_ROW, velocity: 0 }
+      return s
+    }
+    const stateA = mkState()
+    const stateB = mkState()
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb.initWithState(stateA)
+    extra = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    extra.initWithState(stateB)
+
+    // A だけ、ホバー中と水面より上の落下中に毎ステップ ↓ を押す。
+    // B は無入力。両者は各ステップで row / velocity が完全一致し、
+    // 同じステップ数で固定 (fallingBlock 消滅) するはずである。
+    let steps = 0
+    while (stateA.fallingBlock !== null && steps < 2000) {
+      if (stateA.fallingBlock.row < WATER_ENTRY_ROW) pb.tryDrop()
+      pb.update(ticker(16))
+      extra.update(ticker(16))
+      steps++
+      expect(stateB.fallingBlock === null).toBe(stateA.fallingBlock === null)
+      if (stateA.fallingBlock !== null && stateB.fallingBlock !== null) {
+        expect(stateA.fallingBlock.row).toBe(stateB.fallingBlock.row)
+        expect(stateA.fallingBlock.velocity).toBe(stateB.fallingBlock.velocity)
+      }
+    }
+    expect(stateA.fallingBlock).toBeNull()
+    expect(stateB.fallingBlock).toBeNull()
+    expect(steps).toBeGreaterThan(0)
+    expect(internals(pb).fastFallLatched).toBe(false)
+  })
+
+  it('N174-11: 破棄された押下はスプラッシュ副作用を持たず、自然な着水でちょうど 1 回だけ出る', () => {
+    const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
+    const state = fallingState({
+      value: 2,
+      col: 2,
+      row: -1.5,
+      velocity: 0,
+    })
+    makeBoard(state)
+    const falling = state.fallingBlock!
+
+    pb!.tryDrop()
+    // 押下時点ではスプラッシュも着水ラッチも一切出ない。
+    expect(onEnterWater).not.toHaveBeenCalled()
+    expect(internals(pb!).enteredWaterBlock).toBeNull()
+
+    // 自然に跨ぐまではラッチは null のまま。
+    while (falling.row < WATER_ENTRY_ROW) {
+      pb!.update(ticker(16))
+      if (falling.row < WATER_ENTRY_ROW) {
+        expect(internals(pb!).enteredWaterBlock).toBeNull()
+        expect(onEnterWater).not.toHaveBeenCalled()
+      }
+    }
+    // 跨いだステップでちょうど 1 回だけ発火し、ラッチが立つ。
+    expect(onEnterWater).toHaveBeenCalledTimes(1)
+    expect(internals(pb!).enteredWaterBlock).toBe(falling)
+
+    // その後も二重発火しない。
+    for (let i = 0; i < 10; i++) pb!.update(ticker(16))
+    expect(onEnterWater).toHaveBeenCalledTimes(1)
+  })
+
+  it('N174-12: 空中で破棄された startFastFall の後の endFastFall は速度をクランプも変更もしない', () => {
+    const state = fallingState({
+      value: 2,
+      col: 2,
+      row: -1.5,
+      velocity: 3.0,
+    })
+    makeBoard(state)
+
+    pb!.startFastFall()
+    expect(internals(pb!).fastFallHeld).toBe(false)
+    expect(internals(pb!).fastFallHeldBlock).toBeNull()
+
+    // 保持が立っていない以上、end 側の空中クランプ (自由落下速度への
+    // 切り下げ) も走らない: 自然速度 3.0 はそのまま残る。
+    expect(() => pb!.endFastFall()).not.toThrow()
+    expect(internals(pb!).fastFallHeld).toBe(false)
+    expect(state.fallingBlock!.velocity).toBe(3.0)
+  })
+
+  it('N174-13: freezeForResult は tryDrop のラッチを対象参照ごと解除し、以後 state は不変', () => {
+    const state = fallingState({
+      value: 2,
+      col: 2,
+      row: 3.0,
+      velocity: 0,
+    })
+    makeBoard(state)
+
+    pb!.tryDrop()
+    expect(internals(pb!).fastFallLatched).toBe(true)
+    expect(internals(pb!).fastFallLatchBlock).toBe(state.fallingBlock)
+
+    pb!.freezeForResult()
+    expect(internals(pb!).fastFallLatched).toBe(false)
+    expect(internals(pb!).fastFallLatchBlock).toBeNull()
+    expect(internals(pb!).fastFallHeld).toBe(false)
+
+    const frozen = JSON.parse(JSON.stringify(state)) as GameState
+    for (let i = 0; i < 20; i++) pb!.update(ticker(16))
+    expect(pb!.getState()).toEqual(frozen)
   })
 })
 
