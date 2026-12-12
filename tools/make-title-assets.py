@@ -8,9 +8,14 @@
 - ロゴ `title-logo.png`: "A-MA-NU-MA" を太字で大きく描き、縦に
   潰して「広く・低い」プロポーションにした上でドット格子へ
   サンプリングし、グリフに重なるセルを LED ドットとして点灯させる。
-  色は淡いシアン白。ドットの下にぼかしたコピー (グロー) を敷き、
-  背景は透明。強いドロップシャドウは付けない (承認済み合成図の
-  見え方に合わせ、グローは柔らかいものだけにする)。
+  色はほぼ純白に寄せたシアン白で、ドットの下にぼかしたコピー
+  (グロー) を 2 回重ねて敷き、発光感を強める。さらにその下には
+  ワードマーク全体のシルエットを黒くぼかして少し下へずらした
+  ドロップシャドウを敷き、背景から文字を浮き立たせる (Issue #194
+  のユーザー指示による。#112 の「強いドロップシャドウは付けない」
+  という方針は本 Issue で置き換えられた)。シャドウ・グローが
+  切れないよう、キャンバスには四周に余白 (LOGO_PADDING_PX) を取り、
+  ドットフィールドはその内側に置く。背景は透明。
 - メニュー `title-menu-{ja,en}-{continue,single,versus,options}.png`:
   太いゴシック体の白文字 + 柔らかいシアン白のグロー、背景は透明。
   言語ごとに 1 セット (日本語 4 点 / 英語 4 点)。
@@ -47,10 +52,20 @@ LOGO_CELL_PX = 24
 LOGO_DOT_RADIUS_PX = 8
 # セルの平均輝度がこの値 (0..255) を超えたらドットを点灯させる。
 LOGO_LIT_THRESHOLD = 64
-# ロゴ色: 淡いシアン白。
-LOGO_DOT_COLOR = (224, 248, 255, 255)
+# ロゴ色: 発光感を強めるため、ほぼ純白に寄せたシアン白 (Issue #194)。
+LOGO_DOT_COLOR = (248, 253, 255, 255)
 LOGO_GLOW_COLOR = (150, 225, 245, 255)
-LOGO_GLOW_BLUR_PX = 10
+LOGO_GLOW_BLUR_PX = 16
+# ドロップシャドウ (Issue #194): ワードマーク全体のシルエットを
+# 黒で描き、ぼかして少し下 (+ 右へ僅か) へずらし、2 回重ねて
+# 明るい背景の上でも芯が黒く残る濃さにする。
+LOGO_SHADOW_COLOR = (0, 0, 0, 255)
+LOGO_SHADOW_BLUR_PX = 10
+LOGO_SHADOW_OFFSET_PX = (4, 10)
+# キャンバス四周の余白 [px]。シャドウのずらし + ぼかしとグローの
+# ハローが切れない幅に取る。ドットフィールドはキャンバスの
+# (LOGO_PADDING_PX, LOGO_PADDING_PX) の位置に置かれる。
+LOGO_PADDING_PX = 64
 
 # メニュー描画パラメータ。
 MENU_FONT_SIZE = 128
@@ -114,11 +129,35 @@ def render_logo() -> Image.Image:
                 r = LOGO_DOT_RADIUS_PX
                 dd.ellipse([cx - r, cy - r, cx + r, cy + r], fill=LOGO_DOT_COLOR)
 
-    # 柔らかいグロー: ドット層をシアンで染めたぼかしを下に敷く。
-    glow = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
-    glow.paste(Image.new("RGBA", (out_w, out_h), LOGO_GLOW_COLOR), (0, 0), dots)
+    # キャンバス: ドットフィールド + 四周の余白 (シャドウ / ハローの
+    # 逃げ場)。ドットフィールドの原点は (pad, pad)。
+    pad = LOGO_PADDING_PX
+    canvas_size = (out_w + pad * 2, out_h + pad * 2)
+    out = Image.new("RGBA", canvas_size, (0, 0, 0, 0))
+
+    # ドロップシャドウ (最下層): ドット層のシルエットを黒で描き、
+    # ぼかして少し下へずらす。2 回重ねて芯の濃さを保つ。
+    shadow = Image.new("RGBA", canvas_size, (0, 0, 0, 0))
+    shadow.paste(
+        Image.new("RGBA", (out_w, out_h), LOGO_SHADOW_COLOR),
+        (pad + LOGO_SHADOW_OFFSET_PX[0], pad + LOGO_SHADOW_OFFSET_PX[1]),
+        dots,
+    )
+    shadow = shadow.filter(ImageFilter.GaussianBlur(LOGO_SHADOW_BLUR_PX))
+    out = Image.alpha_composite(out, shadow)
+    out = Image.alpha_composite(out, shadow)
+
+    # 強いグロー: ドット層をシアンで染めたぼかしを 2 回重ねて敷く
+    # (メニューと同じ流儀)。ドット同士が溶けて面にならないよう、
+    # ぼかしはドット半径・セルピッチに対して控えめに保つ。
+    glow = Image.new("RGBA", canvas_size, (0, 0, 0, 0))
+    glow.paste(Image.new("RGBA", (out_w, out_h), LOGO_GLOW_COLOR), (pad, pad), dots)
     glow = glow.filter(ImageFilter.GaussianBlur(LOGO_GLOW_BLUR_PX))
-    out = Image.alpha_composite(glow, dots)
+    out = Image.alpha_composite(out, glow)
+    out = Image.alpha_composite(out, glow)
+
+    # 本体: ドット層をフィールド原点へ重ねる。
+    out.alpha_composite(dots, (pad, pad))
     return out
 
 

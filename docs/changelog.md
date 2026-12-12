@@ -14,6 +14,11 @@
   - P1 の Next パネル横の空きは 52px → 84px になり、英語ラベル「ON DECK」(61.9px 幅) を置いた場合でも P2 盤面まで 22.1px のクリアランスが残る寸法になった (なお #73 の最終決定でラベル自体は撤去された)
 ## Unreleased
 
+- **タイトルロゴに黒いドロップシャドウと強いグローを付けた (#194)**
+  - ユーザー指示により、`title-logo.png` のドット層のシルエットを黒くぼかして少し下 (アセット座標で右 4px / 下 10px、ぼかし 10px、2 回重ね) へずらしたドロップシャドウを最下層に敷き、背景から文字が浮き立つようにした。#112 の「強いドロップシャドウは付けない」という方針は本 Issue で置き換えられた
+  - 発光感も強めた: ドット色を (224, 248, 255) からほぼ純白の (248, 253, 255) へ寄せ、グローはぼかし 16px を 2 回重ねる方式 (メニューと同じ流儀) にした。ドットの半径・セルピッチは不変で、ドットマトリクスとして 1 粒ずつ分かれて見える形は保っている
+  - シャドウとハローが切れないようキャンバスに四周 64px の余白 (`LOGO_PADDING_PX`) を追加し、アセットは 2976×168 → 3104×296 になった。ドットフィールドはキャンバスの (64, 64) に置かれる
+  - 表示側はグリフ部の幾何を不変に保つ: `titleLayout` の `logoX / logoY / logoWidth / logoHeight` はグリフ部の位置・大きさのまま据え置き、新規定数 (`TITLE_LOGO_GLYPH_WIDTH_PX` 等) と純粋関数 `titleLogoSpritePlacement` でスプライトのスケール (グリフ幅基準) と余白分の左上ずらしへ変換する。`TITLE_LOGO_ASPECT` は余白込みキャンバスの比 (296/3104) を指すようになり、グリフ部の比は `TITLE_LOGO_GLYPH_ASPECT` (168/2976) として分けた。メニュー画像 8 点はバイト不変
 - **PWA 対応を追加した (#196)**
   - 姉妹アプリ esuna の方式に倣い、`public/manifest.webmanifest` (name/short_name は `amanuma`、theme_color / background_color は `#0f0f1a`、display は standalone) と `public/sw.js` (network-first + ランタイムキャッシュ、CACHE_NAME はビルド時に JST のビルド日を `amanuma-YYYY-MM-DD` へスタンプ) を追加し、`index.html` から manifest リンク + apple-touch-icon + Service Worker 登録を行うようにした。ビルドスクリプト (`package.json` の `build`) に esuna と同じ dist/sw.js へのスタンプ工程を追加した
   - orientation は esuna の portrait と異なり `any` とした (amanuma は縦長 / 横長レイアウトの両対応のため)
