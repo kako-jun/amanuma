@@ -124,6 +124,9 @@ describe('problemPanel の目標表示 (Issue #200)', () => {
       panel.refresh()
       panel.setMode(null)
     }).not.toThrow()
+  })
+})
+
 describe('problemPanel のボタン CSS (Issue #198)', () => {
   const css = readFileSync('src/index.css', 'utf8')
 
