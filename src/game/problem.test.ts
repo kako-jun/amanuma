@@ -683,7 +683,9 @@ describe('problemFromPuzzle / 棋譜互換レコード (Issue #169)', () => {
     const kifu = makeProblemKifu(problem, moves, outcome)
     expect(kifu.version).toBe(1)
     expect(kifu.kind).toBe('amanuma-problem-kifu')
-    expect(kifu.problem).toBe(problem)
+    // ヘッダは参照ではなく防御コピー (レビュー NIT-8、PRB-24 で固定)。
+    expect(kifu.problem).not.toBe(problem)
+    expect(kifu.problem).toEqual(problem)
     expect(kifu.moves).toEqual(moves)
     expect(kifu.outcome).toEqual(outcome)
 
@@ -691,6 +693,34 @@ describe('problemFromPuzzle / 棋譜互換レコード (Issue #169)', () => {
     moves.push({ cells: [{ value: 1, dCol: 0, dRow: 0 }], col: 0, row: 9 })
     expect(kifu.moves).toHaveLength(1)
     expect(kifu.moves[0].cells[0].value).toBe(3)
+  })
+
+  it('P169-PRB-24: makeProblemKifu のヘッダ不変性 — 記録後に元の問題定義 (goal / board / dealt) を書き換えても棋譜は変わらない (レビュー NIT-8)', () => {
+    const problem = seedProblem({
+      board: Array.from({ length: 10 }, () => '.....'),
+      dealt: [{ shape: 'single', values: [3] }],
+    })
+    const kifu = makeProblemKifu(problem, [], {
+      success: true,
+      movesUsed: 0,
+      score: 0,
+    })
+    expect(kifu.problem).not.toBe(problem)
+    expect(kifu.problem.board).not.toBe(problem.board)
+    expect(kifu.problem.dealt).not.toBe(problem.dealt)
+    expect(kifu.problem.goal).not.toBe(problem.goal)
+
+    // 呼び出し側の問題定義を後から書き換える。
+    problem.board![9] = '77777'
+    problem.dealt![0].values[0] = 6
+    ;(problem.goal as { type: string }).type = 'clearTargets'
+    problem.seed = 'rewritten'
+
+    // 記録済みの棋譜ヘッダは記録時点のまま。
+    expect(kifu.problem.board![9]).toBe('.....')
+    expect(kifu.problem.dealt![0].values[0]).toBe(3)
+    expect(kifu.problem.goal).toEqual({ type: 'make777' })
+    expect(kifu.problem.seed).toBe('prb-seed')
   })
 
   it('P169-PRB-23: serializeProblemKifu は JSON.parse で深く一致する形へ往復する', () => {

@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildProblemQuery,
   buildProblemUrl,
+  isShareableProblemSession,
   parseProblemFromSearch,
   sessionFromProblem,
   type ProblemSession,
@@ -239,5 +240,53 @@ describe('problemUrl (Issue #169)', () => {
       garbage: true,
     })
     expect(versusGarbage.garbage).toBe(true)
+  })
+
+  it('P169-URL-09: isShareableProblemSession — 共有リンクで表現できるのは純シード問題だけ (レビュー SHOULD-5)', () => {
+    const pureSeed: ProblemDefinition = {
+      version: 1,
+      id: 'pure-seed',
+      cols: 5,
+      rows: 10,
+      seed: 's',
+      goal: { type: 'make777' },
+    }
+    // 純シード問題はリンクで完全に表現できる。
+    expect(isShareableProblemSession(sessionFromProblem(pureSeed))).toBe(true)
+
+    // 盤面のみの問題は seed が無くリンク化できない (URL-07)。
+    const boardOnly: ProblemDefinition = {
+      version: 1,
+      id: 'board-only',
+      cols: 5,
+      rows: 10,
+      board: Array.from({ length: 10 }, () => '.....'),
+      goal: { type: 'clearTargets' },
+    }
+    expect(isShareableProblemSession(sessionFromProblem(boardOnly))).toBe(
+      false
+    )
+
+    // seed + 盤面: リンクは盤面を黙って落として別の問題になるため不可。
+    expect(
+      isShareableProblemSession(
+        sessionFromProblem({ ...pureSeed, board: boardOnly.board })
+      )
+    ).toBe(false)
+
+    // seed + 明示配布列: リンクは配布列を黙って落とすため不可。
+    expect(
+      isShareableProblemSession(
+        sessionFromProblem({
+          ...pureSeed,
+          dealt: [{ shape: 'single', values: [3] }],
+        })
+      )
+    ).toBe(false)
+
+    // seed が空文字でも不可。
+    expect(
+      isShareableProblemSession(sessionFromProblem({ ...pureSeed, seed: '' }))
+    ).toBe(false)
   })
 })

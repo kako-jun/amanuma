@@ -33,6 +33,7 @@
  */
 import type { GameDifficulty, GameMode } from '../types/GameState'
 import type { ProblemDefinition, ProblemGoal } from '../types/Problem'
+import { isGarbageEnabled } from './problem'
 
 export const PROBLEM_QUERY_PARAM = 'problem'
 
@@ -88,8 +89,32 @@ export function sessionFromProblem(problem: ProblemDefinition): ProblemSession {
     mode: problem.mode ?? 'scoreAttack',
     versus,
     difficulty: problem.difficulty ?? 'easy',
-    garbage: versus ? (problem.garbage ?? false) : false,
+    // お邪魔 ON/OFF の決定は problem.ts の isGarbageEnabled を正本とする
+    // (Issue #169 レビュー NIT-7: ここで再実装しない)。
+    garbage: isGarbageEnabled(problem),
   }
+}
+
+/**
+ * セッションが共有リンクで完全に表現できるか (Issue #169 レビュー
+ * SHOULD-5)。
+ *
+ * リンクが運べるのはシード (と目標・セッション設定) だけであり、
+ * 盤面 (board) や明示配布列 (dealt) を持つ問題はリンク化できない:
+ * board のみの問題は seed が空になりパースできない (P169-URL-07)、
+ * seed + board/dealt の問題はリンクがそれらを黙って落として別の
+ * 問題になってしまう。したがって共有リンクを出してよいのは
+ * 「seed があり、board も dealt も無い」純シード問題のセッション
+ * だけである。
+ */
+export function isShareableProblemSession(session: ProblemSession): boolean {
+  const { problem } = session
+  return (
+    problem.seed !== undefined &&
+    problem.seed.length > 0 &&
+    problem.board === undefined &&
+    problem.dealt === undefined
+  )
 }
 
 function parsePositiveInt(raw: string | null): number | null {

@@ -552,10 +552,25 @@ export function makeProblemKifu(
   moves: readonly ProblemMove[],
   outcome?: ProblemAttemptOutcome
 ): ProblemKifu {
+  // ヘッダ (問題定義) も moves / outcome と同じく防御コピーする
+  // (Issue #169 レビュー NIT-8): 参照のまま保持すると、呼び出し側が
+  // 後から問題定義を書き換えたときに記録済みの棋譜まで書き換わって
+  // しまう。board / dealt / goal の入れ子もコピーする。
+  const problemCopy: ProblemDefinition = {
+    ...problem,
+    goal: { ...problem.goal },
+  }
+  if (problem.board !== undefined) problemCopy.board = [...problem.board]
+  if (problem.dealt !== undefined) {
+    problemCopy.dealt = problem.dealt.map(d => ({
+      shape: d.shape,
+      values: [...d.values],
+    }))
+  }
   const kifu: ProblemKifu = {
     version: 1,
     kind: 'amanuma-problem-kifu',
-    problem,
+    problem: problemCopy,
     moves: moves.map(m => ({
       ...m,
       cells: m.cells.map(c => ({ ...c })),

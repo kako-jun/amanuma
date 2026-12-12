@@ -107,6 +107,10 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
       const seed = handlers.getSeed()
       seedLabel.textContent = seed !== null ? `SEED: ${seed}` : ''
       copySeedButton.hidden = seed === null
+      // 共有リンクで表現できない問題 (盤面 / 明示配布列つき) では
+      // リンクコピーを出さない (Issue #169 レビュー SHOULD-5:
+      // 出しても壊れたリンクか別の問題になるため)。
+      copyLinkButton.hidden = handlers.getShareUrl() === null
     }
   }
   return {
