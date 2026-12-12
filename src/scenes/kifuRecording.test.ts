@@ -519,23 +519,40 @@ describe('棋譜記録 レビュー修正 (PR #171 #3 / #4)', () => {
   })
 
   it('#3: 勝者が連鎖中に敗者がトップアウトしても、静定後の局面で確定した棋譜が検証を通る', async () => {
+    // Issue #200 設計改訂後のタイミング契約: 決着の確定 (settled +
+    // 両盤面凍結) は即時だが、勝ち通知は両盤面の連鎖静定まで遅延する。
+    // したがって決着確定時点では勝ちコールバックはまだ発火しておらず、
+    // コールバック (main.ts と同じくその中で finishKifu を呼ぶ) が
+    // 来るのは静定後で、その時点では両盤面とも静定しているため
+    // finishKifu はレコードを同期的に返す (旧契約: コールバックが
+    // 決着直後に来て、P1 連鎖中のため finishKifu が null を返し、
+    // レコードは静定後に onKifuRecord で届く)。
     let kifuAtDecision: KifuRecord | null | undefined
     let winnerChainingAtDecision = false
+    let winNotifiedAtDecision: boolean | undefined
     let delivered: KifuRecord | null = null
     let resolveDelivered: () => void = () => {}
     const deliveredPromise = new Promise<void>(r => {
       resolveDelivered = r
     })
+    const deliver = (record: KifuRecord | null): void => {
+      if (record === null || delivered !== null) return
+      delivered = record
+      resolveDelivered()
+    }
     const scene = new VersusScene(
       {
         onP1Win: () => {
-          // main.ts と同じく、勝敗確定の瞬間に finishKifu を呼ぶ。
-          winnerChainingAtDecision = scene.p1.isChainSequenceActive
+          // main.ts と同じく、勝ち通知の中で finishKifu を呼ぶ。
+          // 遅延契約では通知時点で両盤面とも静定しているため、
+          // ここで同期的にレコードが返る。
           kifuAtDecision = scene.finishKifu(0, 'win')
+          deliver(kifuAtDecision)
         },
         onKifuRecord: record => {
-          delivered = record
-          resolveDelivered()
+          // 同期パスで届いた場合は呼ばれない。保険として、遅延確定
+          // パスで届いた場合も同じ受け口で受ける (実質は弱めない)。
+          deliver(record)
         },
       },
       null,
@@ -571,12 +588,20 @@ describe('棋譜記録 レビュー修正 (PR #171 #3 / #4)', () => {
     scene.p1.tryHardDrop()
     scene.p2.tryHardDrop()
 
-    // 決着時点では P1 が連鎖中のため、棋譜は同期確定しない。
-    for (let i = 0; i < 100 && kifuAtDecision === undefined; i++) {
+    // 決着確定の観測点: シーンの settled が立つまで待つ (従来テストが
+    // コールバック発火を待っていたのと同じポーリング位置)。この時点
+    // では P1 はまだ連鎖中であり、勝ち通知はまだ発火していない。
+    const isSettled = (): boolean =>
+      (scene as unknown as { settled: boolean }).settled
+    for (let i = 0; i < 100 && !isSettled(); i++) {
       await wait(10)
     }
+    expect(isSettled()).toBe(true)
+    winnerChainingAtDecision = scene.p1.isChainSequenceActive
+    winNotifiedAtDecision = kifuAtDecision !== undefined
     expect(winnerChainingAtDecision).toBe(true)
-    expect(kifuAtDecision).toBeNull()
+    expect(winNotifiedAtDecision).toBe(false)
+    expect(kifuAtDecision).toBeUndefined()
 
     await Promise.race([
       deliveredPromise,
@@ -584,8 +609,12 @@ describe('棋譜記録 レビュー修正 (PR #171 #3 / #4)', () => {
         throw new Error('kifu was not delivered after quiescence')
       }),
     ])
+    // 静定後の勝ち通知の中で finishKifu が同期的に返したレコード。
+    expect(kifuAtDecision).not.toBeNull()
+    expect(kifuAtDecision).not.toBeUndefined()
     const record = delivered!
     expect(record).not.toBeNull()
+    expect(record).toBe(kifuAtDecision)
     expect(record.result.winner).toBe(0)
     expect(record.result.kind).toBe('win')
     // 勝者の手は連鎖完了まで観測されている (2 連鎖・4 個消去)。

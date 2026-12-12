@@ -36,8 +36,8 @@ describe('i18n 辞書 (Issue #203)', () => {
     localStorage.clear()
   })
 
-  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 38 (#199 で replayHint を撤去し操作ボタン 4 キーを追加)', () => {
-    expect(Object.keys(STRINGS.ja)).toHaveLength(38)
+  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 41 (#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加)', () => {
+    expect(Object.keys(STRINGS.ja)).toHaveLength(41)
     expect(Object.keys(STRINGS.en).sort()).toEqual(
       Object.keys(STRINGS.ja).sort()
     )
@@ -57,6 +57,7 @@ describe('i18n 辞書 (Issue #203)', () => {
       setupDifficulty: ['value'],
       resultMoves: ['moves'],
       problemDetail: ['moves', 'score'],
+      goalScoreWithinMoves: ['maxMoves', 'targetScore'],
       versusMovesDetail: ['p1', 'p2'],
       replayInitialStep: ['total'],
       replayStep: ['step', 'total'],
@@ -65,12 +66,12 @@ describe('i18n 辞書 (Issue #203)', () => {
       const jaNames = placeholderNames(STRINGS.ja[key])
       const enNames = placeholderNames(STRINGS.en[key])
       expect(enNames, key).toEqual(jaNames)
-      // テンプレートを持つのは上の 7 キーだけで、残り 31 キーは無い。
+      // テンプレートを持つのは上の 8 キーだけで、残り 33 キーは無い。
       expect(jaNames, key).toEqual(expected[key] ?? [])
     }
   })
 
-  it('I18N-04: STRINGS.ja は現在の ja 文言 38 件とバイト単位で一致する (#204 / #195 の追随込み)', () => {
+  it('I18N-04: STRINGS.ja は現在の ja 文言 41 件とバイト単位で一致する (#204 / #195 の追随込み)', () => {
     expect(STRINGS.ja).toEqual({
       modeTimeAttack: 'タイムアタック',
       modeScoreAttack: 'スコアアタック',
@@ -95,6 +96,9 @@ describe('i18n 辞書 (Issue #203)', () => {
       kifuYamlRow: '棋譜 (YAML)',
       replayRow: 'リプレイ',
       problemDetail: '{moves} 手 / SCORE: {score}',
+      goalMake777: '目標: 777を作る',
+      goalClearTargets: '目標: 7を全部消す',
+      goalScoreWithinMoves: '目標: {maxMoves}手以内に{targetScore}点',
       versusMovesDetail: 'P1: {p1} 手 / P2: {p2} 手',
       verifiedLabel: '解あり検証済み',
       replayToTitle: 'タイトルへ',

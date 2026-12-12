@@ -779,6 +779,11 @@ describe('VersusScene のタイムアタック決着と凍結 (Issue #150)', () 
     expect(p2.status).toBe('cleared')
     expect(p1.status).toBe('playing')
     expect(p1.fallingBlock).toBeNull()
+    // P1 の連鎖ステップ自体は完走する (TC-150-21 本体と同じ見方):
+    // 1 段目 2 個グループ 80 × 連鎖倍率 1 = 80、2 段目 777 の
+    // 600 × 連鎖倍率 3 = 1800 で合計 1880 点、連鎖数は 2。
+    expect(p1.score).toBe(1880)
+    expect(p1.chainCount).toBe(2)
     // settle されていない (TC-150-21 本体と同じ見方)。
     expect(vs.p1.getPendingGarbageIn().length).toBeGreaterThanOrEqual(3)
     expect(p1.board.flat().filter(c => c !== null)).toHaveLength(1)
@@ -843,5 +848,68 @@ describe('VersusScene のタイムアタック決着と凍結 (Issue #150)', () 
     expect(vs.p2.getState()).toEqual(frozenP2)
     expect([...vs.p1.getPendingGarbageIn()]).toEqual(pendingP1AfterDecision)
     expect([...vs.p2.getPendingGarbageIn()]).toEqual(pendingP2AfterDecision)
+  })
+})
+
+/**
+ * 対戦の gameover 決着後の両盤面凍結 (Issue #200)。
+ *
+ * TA 勝ち側の凍結は TC-150-21 が固定する。ここでは通常の gameover
+ * 決着 (P1 トップアウト → P2 勝ち) でも両盤面が決着時点のまま
+ * 完全に止まることを固定する (P200-VS-02)。
+ */
+describe('VersusScene の gameover 決着と凍結 (Issue #200)', () => {
+  let vs: VersusScene | null = null
+  afterEach(() => {
+    if (vs && !vs.destroyed) vs.destroy()
+    vs = null
+    vi.restoreAllMocks()
+  })
+
+  function snapshot(state: GameState): GameState {
+    return JSON.parse(JSON.stringify(state)) as GameState
+  }
+
+  it('P200-VS-02 [PRES]: P1 のトップアウトで P2 勝ちが確定した後は両盤面とも完全に凍結する', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    vs = new VersusScene({ onP1Win, onP2Win }, null, {
+      chainStepDelayMs: 0,
+    })
+    const p1 = topOutSetup('scoreAttack')
+    const p2 = idleState('scoreAttack')
+    vs.initWithStates(p1, p2)
+
+    vs.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) vs.p1.update(ticker(16)) // Issue #141: ロックディレイを消化。
+    await wait(20)
+
+    expect(p1.status).toBe('gameover')
+    expect(p1.overflowCells).toEqual([{ value: 2, col: 0, row: -1 }])
+    expect(onP2Win).toHaveBeenCalledTimes(1)
+    expect(onP1Win).not.toHaveBeenCalled()
+
+    const frozenP1 = snapshot(p1)
+    const frozenP2 = snapshot(p2)
+    for (let i = 0; i < 50; i++) vs.update(ticker(1000))
+    vs.p1.tryMove(1)
+    vs.p1.tryHardDrop()
+    vs.p2.tryMove(1)
+    vs.p2.tryDrop()
+    vs.p2.tryHardDrop()
+    vs.p2.togglePause()
+    await wait(50)
+    for (let i = 0; i < 50; i++) vs.update(ticker(1000))
+
+    expect(vs.p1.getState()).toEqual(frozenP1)
+    expect(vs.p2.getState()).toEqual(frozenP2)
+    expect(p1.score).toBe(frozenP1.score)
+    expect(p2.score).toBe(frozenP2.score)
+    expect(p1.elapsedMs).toBe(frozenP1.elapsedMs)
+    expect(p2.elapsedMs).toBe(frozenP2.elapsedMs)
+    expect(p2.fallingBlock).toEqual(frozenP2.fallingBlock)
+    expect(p1.overflowCells).toEqual([{ value: 2, col: 0, row: -1 }])
+    expect(onP2Win).toHaveBeenCalledTimes(1)
+    expect(onP1Win).not.toHaveBeenCalled()
   })
 })
