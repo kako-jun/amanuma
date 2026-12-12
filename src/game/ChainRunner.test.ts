@@ -1014,4 +1014,3 @@ describe('runChain とお邪魔由来マーク (Issue #159)', () => {
     expect(markedCells(state)).toEqual([[3, 2]])
   })
 })
-
