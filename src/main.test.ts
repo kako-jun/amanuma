@@ -1586,6 +1586,31 @@ describe('main.ts 静的ガード (Issue #183)', () => {
   })
 })
 
+describe('main.ts 静的ガード (Issue #197)', () => {
+  it('QA197-R09 [S]: 中央 ticker が resultScene.update() を存在・未破棄ガード付きで 1 回だけ呼び、activeSceneKey でゲートしない', () => {
+    // これは配線の形を固定するプロキシであり、反転・再描画の挙動そのものは
+    // ResultScene.test.ts の QA197-R02〜R04 が固定する。
+    const tickerBody = functionBody(mainSource, 'app.ticker.add(ticker =>')
+    // null-safe な呼び出しが ticker 本体内にちょうど 1 回ある。
+    expect(tickerBody).toContain(
+      'if (resultScene && !resultScene.destroyed) resultScene.update()'
+    )
+    expect(tickerBody.match(/resultScene\.update\(\)/g)).toHaveLength(1)
+    // main.ts 全体 (コメント除去後のコード) でも呼び出しはこの 1 箇所だけ。
+    expect(mainCode.match(/resultScene\.update\(\)/g)).toHaveLength(1)
+    // リザルトはオーバーレイ (Issue #150) でアクティブシーンではないため、
+    // 呼び出しは activeSceneKey でゲートしない。ここで固定するのは
+    // 呼び出しを含むガード文が activeSceneKey に触れないことだけであり、
+    // ticker 本体全体の activeSceneKey 参照回数は固定しない (無関係な
+    // ゲート付き更新が将来 ticker に増えても壊れないように)。
+    const resultLine = tickerBody
+      .split('\n')
+      .find(line => line.includes('resultScene.update()'))
+    expect(resultLine).toBeDefined()
+    expect(resultLine).not.toContain('activeSceneKey')
+  })
+})
+
 describe('main.ts 静的ガード (Issue #195: 棋譜エクスポートは YAML のみ)', () => {
   it('K195-S01 [S]: kifuActionsFor は onKifuYaml を YAML ダウンロードへ、onReplay を showReplay へ配線し、Markdown 経路は無い', () => {
     const start = mainSource.indexOf('function kifuActionsFor')
