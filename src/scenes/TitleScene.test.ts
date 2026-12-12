@@ -21,7 +21,19 @@ import {
   type TitleAction,
 } from './TitleScene'
 import { OptionsScene } from './OptionsScene'
-import { CLICKABLE_FILL, CLICKABLE_FONT_FAMILY } from './clickableStyle'
+import {
+  CLICKABLE_FILL,
+  CLICKABLE_FONT_FAMILY,
+  CLICKABLE_FONT_WEIGHT,
+  CLICKABLE_GLOW_ALPHA,
+  CLICKABLE_GLOW_BLUR_RATIO,
+  CLICKABLE_GLOW_COLOR,
+  CLICKABLE_HOVER_GLOW_ALPHA,
+  CLICKABLE_HOVER_GLOW_BLUR_RATIO,
+  CLICKABLE_LETTER_SPACING,
+  clickableHoverTextStyle,
+  clickableTextStyle,
+} from './clickableStyle'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { setLanguage } from '../lib/language'
 import { titleLayout, VIEW_H } from './layout'
@@ -513,10 +525,10 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
     }
     tap(scene, 'シングル')
     expect(internals.setupEntries.map(e => e.centerY)).toEqual([
-      180, 226, 272, 318,
+      160, 206, 272, 318,
     ])
     expect(internals.setupEntries.map(e => e.node.y)).toEqual([
-      180, 226, 272, 318,
+      160, 206, 272, 318,
     ])
     // メイン段は Issue #112 で右下配置 (3 行) になった。
     expect(internals.entries.map(e => e.centerY)).toEqual([187, 249, 311])
@@ -666,13 +678,13 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     })
   })
 
-  it('TC-85-T-12: portrait 適用で選択段の行は従来配置 (180,226,272,318) のまま追随する', () => {
+  it('TC-85-T-12: portrait 適用で選択段の行は Issue #201 の追加間隔込み配置 (160,206,272,318) に追随する', () => {
     const s = makeScene()
     s.applyLayout(420, 740)
     const { setupEntries } = internals(s) as unknown as {
       setupEntries: EntryShape[]
     }
-    expect(setupEntries.map(e => e.centerY)).toEqual([180, 226, 272, 318])
+    expect(setupEntries.map(e => e.centerY)).toEqual([160, 206, 272, 318])
   })
 
   it('TC-85-T-14: applyLayout(420, 740) の連続適用は冪等で、要素の二重追加もない', () => {
@@ -771,7 +783,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     const { setupEntries } = internals(s) as unknown as {
       setupEntries: EntryShape[]
     }
-    expect(setupEntries.map(e => e.centerY)).toEqual([186, 228, 270, 312])
+    expect(setupEntries.map(e => e.centerY)).toEqual([166, 208, 270, 312])
   })
 
   it('TC-99-T-03: 800×650 → 800×700 → 800×650 の往復で全て完全復帰し、800×700 の二重適用は冪等 (Issue #99)', () => {
@@ -2113,7 +2125,423 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
 })
 
 /**
+ * 選択段の「はじめる」強調と左端固定 (TC-201, Issue #201)。
+ *
+ * - 行 2 (はじめる) の直前に追加間隔 20px が入り、行のタップ判定は
+ *   行ピッチのまま (間隔は難易度行と「はじめる」行の判定の間の死域)。
+ * - 「はじめる」は常時、共有スタイルの塗りだけを共有グローの色
+ *   (CLICKABLE_GLOW_COLOR) に変えた専用スタイルを持ち、hover でも
+ *   他の行の hover でも変わらない。全行が常駐グローを持つ。
+ * - モード / 難易度行は左端固定 (anchor.x = 0) で、値の語が変わっても
+ *   ラベルの左端が動かない。「はじめる」/「もどる」は中央寄せのまま。
+ */
+describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201)', () => {
+  interface EntryShape {
+    label: string
+    node: import('pixi.js').Container
+    text: Text | null
+    hitArea: Rectangle
+    centerY: number
+    hovered: boolean
+  }
+  interface Internals {
+    entries: EntryShape[]
+    setupEntries: EntryShape[]
+    continueEntry: EntryShape | null
+    underline: Graphics
+  }
+  const internals = (s: TitleScene): Internals => s as unknown as Internals
+
+  /**
+   * jsdom には Canvas 2D が無いため、PIXI のテキスト計測
+   * (CanvasTextMetrics) が text.width を読むと例外になる。下線と
+   * 実左端の検証に必要な計測だけを、実寸の導出と同じ
+   * 「1 字 = 20px」の決定的なスタブへ差し替える (字間は PIXI 側が
+   * letterSpacing から加算する)。
+   */
+  let savedCanvasRenderingContext2D: unknown
+  function stubCanvasTextMetrics(): void {
+    savedCanvasRenderingContext2D = (
+      globalThis as Record<string, unknown>
+    ).CanvasRenderingContext2D
+    ;(globalThis as Record<string, unknown>).CanvasRenderingContext2D =
+      class {}
+    const ctx = {
+      font: '',
+      letterSpacing: '0px',
+      textLetterSpacing: '0px',
+      measureText: (text: string) => {
+        const width = [...text].length * 20
+        return {
+          width,
+          actualBoundingBoxLeft: 0,
+          actualBoundingBoxRight: width,
+          actualBoundingBoxAscent: 20,
+          actualBoundingBoxDescent: 0,
+        }
+      },
+    }
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      (() => ctx) as never
+    )
+  }
+
+  beforeEach(() => {
+    stubCanvasTextMetrics()
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    if (savedCanvasRenderingContext2D === undefined) {
+      delete (globalThis as Record<string, unknown>)
+        .CanvasRenderingContext2D
+    } else {
+      ;(globalThis as Record<string, unknown>).CanvasRenderingContext2D =
+        savedCanvasRenderingContext2D
+    }
+  })
+
+  const scenes: TitleScene[] = []
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  function makeScene(): {
+    scene: TitleScene
+    started: { kind: string; mode: string; difficulty: string }[]
+  } {
+    const started: { kind: string; mode: string; difficulty: string }[] = []
+    const scene = new TitleScene(
+      () => undefined,
+      null,
+      (kind, selection) =>
+        started.push({
+          kind,
+          mode: selection.mode,
+          difficulty: selection.difficulty,
+        })
+    )
+    scenes.push(scene)
+    return { scene, started }
+  }
+
+  /** 選択段の行を添字で引く (0=モード, 1=難易度, 2=はじめる, 3=もどる)。 */
+  function setupEntry(scene: TitleScene, index: number): EntryShape {
+    const e = internals(scene).setupEntries[index]
+    if (!e) throw new Error(`選択段の行 ${index} が見つからない`)
+    return e
+  }
+
+  function entryOf(scene: TitleScene, label: string): EntryShape {
+    const t = internals(scene)
+    const all = [
+      ...t.entries,
+      ...t.setupEntries,
+      ...(t.continueEntry ? [t.continueEntry] : []),
+    ]
+    const e = all.find(x => x.label === label)
+    if (!e) throw new Error(`メニュー行「${label}」が見つからない`)
+    return e
+  }
+
+  function tap(scene: TitleScene, label: string): void {
+    entryOf(scene, label).node.emit('pointertap', {} as FederatedPointerEvent)
+  }
+
+  function tapSetup(scene: TitleScene, index: number): void {
+    setupEntry(scene, index).node.emit(
+      'pointertap',
+      {} as FederatedPointerEvent
+    )
+  }
+
+  function textOf(entry: EntryShape): Text {
+    if (!entry.text) throw new Error('選択段のテキスト行でない')
+    return entry.text
+  }
+
+  // 共有 factory の通常時グロー (全行に常駐する)。
+  const BASE_SHADOW = {
+    color: CLICKABLE_GLOW_COLOR,
+    alpha: CLICKABLE_GLOW_ALPHA,
+    blur: 20 * CLICKABLE_GLOW_BLUR_RATIO,
+    angle: 0,
+    distance: 0,
+  }
+  // 共有 factory の hover 時グロー (alpha と blur を強めたもの)。
+  const HOVER_SHADOW = {
+    color: CLICKABLE_GLOW_COLOR,
+    alpha: CLICKABLE_HOVER_GLOW_ALPHA,
+    blur: 20 * CLICKABLE_HOVER_GLOW_BLUR_RATIO,
+    angle: 0,
+    distance: 0,
+  }
+
+  it('TC-201-T-01: 選択段の中心は既定 [166, 208, 270, 312]、portrait で [160, 206, 272, 318]、landscape へ戻すと復帰する', () => {
+    const { scene } = makeScene()
+    const centers = () => internals(scene).setupEntries.map(e => e.centerY)
+    const nodeYs = () => internals(scene).setupEntries.map(e => e.node.y)
+    expect(centers()).toEqual([166, 208, 270, 312])
+    expect(nodeYs()).toEqual([166, 208, 270, 312])
+
+    scene.applyLayout(420, 740)
+    expect(centers()).toEqual([160, 206, 272, 318])
+    expect(nodeYs()).toEqual([160, 206, 272, 318])
+
+    // 往復は冪等: landscape の値へ完全に戻る。
+    scene.applyLayout(800, 650)
+    expect(centers()).toEqual([166, 208, 270, 312])
+    expect(nodeYs()).toEqual([166, 208, 270, 312])
+  })
+
+  it('TC-201-T-02: 全選択段行の hitArea は行ピッチの高さのままで、追加間隔は難易度行と「はじめる」行の判定の間の 20px の死域になる (両向き)', () => {
+    const { scene } = makeScene()
+    for (const [viewW, viewH] of [
+      [800, 650],
+      [420, 740],
+    ] as const) {
+      scene.applyLayout(viewW, viewH)
+      const layout = titleLayout(viewW, viewH)
+      const rows = internals(scene).setupEntries
+      for (const e of rows) {
+        expect(e.hitArea.height).toBe(layout.setupLineHeight)
+        expect(e.hitArea.y).toBe(-layout.setupLineHeight / 2)
+      }
+      // 難易度行の判定下端 < 「はじめる」行の判定上端 (重ならない)。
+      const difficulty = rows[1]
+      const start = rows[2]
+      const difficultyBottom =
+        difficulty.centerY + difficulty.hitArea.y + difficulty.hitArea.height
+      const startTop = start.centerY + start.hitArea.y
+      expect(startTop).toBeGreaterThan(difficultyBottom)
+      expect(startTop - difficultyBottom).toBe(20)
+    }
+  })
+
+  it('TC-201-T-03: 静止時、「はじめる」だけが塗りが共有グロー色で、他行は基本スタイル (白)。全行が共有 factory の常駐グローを持ち、書体は同一', () => {
+    const { scene } = makeScene()
+    const mode = textOf(setupEntry(scene, 0))
+    const difficulty = textOf(setupEntry(scene, 1))
+    const start = textOf(setupEntry(scene, 2))
+    const back = textOf(setupEntry(scene, 3))
+
+    expect(CLICKABLE_GLOW_COLOR).toBe(0xa5e8fa)
+    expect(start.style.fill).toBe(CLICKABLE_GLOW_COLOR)
+    expect(difficulty.style.fill).toBe(CLICKABLE_FILL)
+    expect(difficulty.style.fill).toBe(0xffffff)
+    expect(start.style.fill).not.toBe(difficulty.style.fill)
+    // 書体・字間は共有 factory と同一 (違うのは「はじめる」の塗りだけ)。
+    expect(start.style.fontFamily).toBe(difficulty.style.fontFamily)
+    expect(start.style.fontFamily).toBe(CLICKABLE_FONT_FAMILY)
+    expect(start.style.fontSize).toBe(difficulty.style.fontSize)
+    expect(start.style.fontWeight).toBe(difficulty.style.fontWeight)
+    expect(start.style.fontWeight).toBe(CLICKABLE_FONT_WEIGHT)
+    expect(start.style.letterSpacing).toBe(difficulty.style.letterSpacing)
+    expect(start.style.letterSpacing).toBe(CLICKABLE_LETTER_SPACING)
+    expect(start.style.letterSpacing).toBe(0)
+
+    // 全行が基本スタイルと同じ常駐グローを持つ (blur は 20 × 14/128)。
+    expect(BASE_SHADOW.blur).toBeCloseTo(2.1875, 5)
+    expect(start.style.dropShadow).toMatchObject(BASE_SHADOW)
+    expect(start.style.dropShadow).toEqual(difficulty.style.dropShadow)
+    expect(start.style.dropShadow).toEqual(
+      clickableTextStyle(20).dropShadow
+    )
+    for (const other of [mode, difficulty, back]) {
+      expect(other.style.fill).toBe(CLICKABLE_FILL)
+      expect(other.style.dropShadow).toMatchObject(BASE_SHADOW)
+    }
+  })
+
+  it('TC-201-T-04: 難易度行は pointerover で共有 factory の hover スタイルへ切り替わり、pointerout で基本スタイルへ戻る', () => {
+    const { scene } = makeScene()
+    const difficultyEntry = setupEntry(scene, 1)
+    const difficulty = textOf(difficultyEntry)
+    expect(difficulty.style.fill).toBe(CLICKABLE_FILL)
+    expect(difficulty.style.dropShadow).toMatchObject(BASE_SHADOW)
+
+    difficultyEntry.node.emit('pointerover', {} as FederatedPointerEvent)
+    expect(difficultyEntry.hovered).toBe(true)
+    // hover でも塗りは白のまま、グローだけが強まる (factory の hover)。
+    expect(difficulty.style.fill).toBe(CLICKABLE_FILL)
+    expect(difficulty.style.fill).toBe(
+      clickableHoverTextStyle(20).fill
+    )
+    expect(difficulty.style.dropShadow).toMatchObject(HOVER_SHADOW)
+    expect(difficulty.style.dropShadow).toEqual(
+      clickableHoverTextStyle(20).dropShadow
+    )
+
+    difficultyEntry.node.emit('pointerout', {} as FederatedPointerEvent)
+    expect(difficultyEntry.hovered).toBe(false)
+    expect(difficulty.style.fill).toBe(CLICKABLE_FILL)
+    expect(difficulty.style.dropShadow).toMatchObject(BASE_SHADOW)
+    expect(difficulty.style.dropShadow).toEqual(
+      clickableTextStyle(20).dropShadow
+    )
+  })
+
+  it('TC-201-T-05: 「はじめる」の hover 往復は専用スタイルのまま (hovered は false に戻る) で、他行の hover 往復でも変わらない', () => {
+    const { scene } = makeScene()
+    const startEntry = setupEntry(scene, 2)
+    const start = textOf(startEntry)
+
+    startEntry.node.emit('pointerover', {} as FederatedPointerEvent)
+    expect(startEntry.hovered).toBe(true)
+    expect(start.style.fill).toBe(CLICKABLE_GLOW_COLOR)
+    expect(start.style.dropShadow).toMatchObject(BASE_SHADOW)
+    startEntry.node.emit('pointerout', {} as FederatedPointerEvent)
+    expect(startEntry.hovered).toBe(false)
+    expect(start.style.fill).toBe(CLICKABLE_GLOW_COLOR)
+    expect(start.style.dropShadow).toMatchObject(BASE_SHADOW)
+
+    // 難易度行の hover 往復は「はじめる」のスタイルへ波及しない。
+    const difficultyEntry = setupEntry(scene, 1)
+    difficultyEntry.node.emit('pointerover', {} as FederatedPointerEvent)
+    difficultyEntry.node.emit('pointerout', {} as FederatedPointerEvent)
+    expect(start.style.fill).toBe(CLICKABLE_GLOW_COLOR)
+    expect(start.style.dropShadow).toMatchObject(BASE_SHADOW)
+  })
+
+  it('TC-201-T-06: 難易度・モードの全ての語でラベル左端 (anchor.x = 0, x 固定) は動かず、「はじめる」/「もどる」は中央寄せのまま', () => {
+    const { scene } = makeScene()
+    tap(scene, 'シングル')
+    expect(scene.getStage()).toBe('setup')
+
+    // 難易度: やさしい → ふつう → むずかしい → やさしい の全語で固定。
+    const difficultyEntry = setupEntry(scene, 1)
+    const difficulty = textOf(difficultyEntry)
+    const difficultyWords: string[] = []
+    const difficultyXs: number[] = []
+    const difficultyAnchors: number[] = []
+    const difficultyLefts: number[] = []
+    for (let i = 0; i < 4; i++) {
+      difficultyWords.push(scene.getSelection().difficulty)
+      difficultyXs.push(difficulty.x)
+      difficultyAnchors.push(difficulty.anchor.x)
+      // 描画上の実左端 (update() の下線と同じ式)。定数だけでなく
+      // 実左端そのものが全語で不変であることを守る。
+      difficultyLefts.push(
+        difficultyEntry.node.x +
+          difficulty.x -
+          difficulty.anchor.x * difficulty.width
+      )
+      if (i < 3) tapSetup(scene, 1)
+    }
+    expect(difficultyWords).toEqual(['easy', 'normal', 'hard', 'easy'])
+    expect(difficultyAnchors).toEqual([0, 0, 0, 0])
+    expect(difficultyXs).toEqual([-90, -90, -90, -90])
+    expect(difficultyEntry.node.x).toBe(0)
+    expect(difficultyLefts).toEqual([-90, -90, -90, -90])
+
+    // モード: タイムアタック → スコアアタック → タイムアタック でも固定。
+    const modeEntry = setupEntry(scene, 0)
+    const mode = textOf(modeEntry)
+    const modeWords: string[] = []
+    const modeXs: number[] = []
+    const modeAnchors: number[] = []
+    const modeLefts: number[] = []
+    for (let i = 0; i < 3; i++) {
+      modeWords.push(scene.getSelection().mode)
+      modeXs.push(mode.x)
+      modeAnchors.push(mode.anchor.x)
+      modeLefts.push(modeEntry.node.x + mode.x - mode.anchor.x * mode.width)
+      if (i < 2) tapSetup(scene, 0)
+    }
+    expect(modeWords).toEqual(['timeAttack', 'scoreAttack', 'timeAttack'])
+    expect(modeAnchors).toEqual([0, 0, 0])
+    expect(modeXs).toEqual([-110, -110, -110])
+    expect(modeEntry.node.x).toBe(0)
+    expect(modeLefts).toEqual([-110, -110, -110])
+
+    // 固定語の行は従来通り中央寄せ。
+    expect(textOf(setupEntry(scene, 2)).anchor.x).toBe(0.5)
+    expect(textOf(setupEntry(scene, 3)).anchor.x).toBe(0.5)
+  })
+
+  it('TC-201-T-07: モード / 難易度を変えて「もどる」→再入場しても、「はじめる」の専用スタイルと行中心は変わらない', () => {
+    const { scene } = makeScene()
+    tap(scene, 'シングル')
+    tapSetup(scene, 0) // モード循環 (ラベル更新)
+    tapSetup(scene, 1) // 難易度循環 (ラベル更新)
+    tap(scene, 'もどる')
+    expect(scene.getStage()).toBe('main')
+
+    tap(scene, 'シングル')
+    expect(scene.getStage()).toBe('setup')
+    const start = textOf(setupEntry(scene, 2))
+    expect(start.style.fill).toBe(CLICKABLE_GLOW_COLOR)
+    expect(start.style.dropShadow).toMatchObject(BASE_SHADOW)
+    expect(internals(scene).setupEntries.map(e => e.centerY)).toEqual([
+      166, 208, 270, 312,
+    ])
+    expect(internals(scene).setupEntries.map(e => e.node.y)).toEqual([
+      166, 208, 270, 312,
+    ])
+  })
+
+  it('TC-201-T-08: 非既定のモード / 難易度を選んで「はじめる」を押すと onStartGame が選択どおりちょうど 1 回発火する', () => {
+    const { scene, started } = makeScene()
+    tap(scene, 'バトル')
+    tapSetup(scene, 0) // timeAttack → scoreAttack
+    tapSetup(scene, 1) // easy → normal
+    tapSetup(scene, 1) // normal → hard
+    expect(scene.getSelection()).toEqual({
+      mode: 'scoreAttack',
+      difficulty: 'hard',
+    })
+    tap(scene, 'はじめる')
+    expect(started).toEqual([
+      { kind: 'versus', mode: 'scoreAttack', difficulty: 'hard' },
+    ])
+  })
+
+  it('TC-201-T-09: 選択段で hover した行の下線はテキストの実左端から実幅で引かれる (難易度 = 左端固定 −90、「はじめる」= 0 − w/2)', () => {
+    const { scene } = makeScene()
+    tap(scene, 'シングル')
+    expect(scene.getStage()).toBe('setup')
+
+    // 下線 Graphics の bounds (TC-85-T-15 と同じ読み方)。線幅 1 の
+    // ため bounds は線の両端へ 0.5px ずつ広がる (y を中心で読むのと
+    // 同じ理由で、x は両端から 0.5px 差し引いて読む)。
+    const underlineBounds = () => internals(scene).underline.getLocalBounds()
+
+    // 難易度行 (左端固定、anchor.x = 0): 下線は行中心基準 −90 から
+    // テキストの実幅ぶん引かれる。
+    const difficultyEntry = setupEntry(scene, 1)
+    const difficulty = textOf(difficultyEntry)
+    difficultyEntry.node.emit('pointerover', {} as FederatedPointerEvent)
+    scene.update(16)
+    const difficultyWidth = difficulty.width
+    let b = underlineBounds()
+    expect(b.minX).toBeCloseTo(-90 - 0.5, 5)
+    expect(b.maxX).toBeCloseTo(-90 + difficultyWidth + 0.5, 5)
+    expect(b.maxX - b.minX - 1).toBeCloseTo(difficultyWidth, 5)
+    expect((b.minY + b.maxY) / 2).toBeCloseTo(difficultyEntry.centerY + 17, 5)
+    difficultyEntry.node.emit('pointerout', {} as FederatedPointerEvent)
+
+    // 「はじめる」(中央寄せ、anchor.x = 0.5): 下線は中心
+    // (text.x = 0) − w/2 から引かれる。
+    const startEntry = setupEntry(scene, 2)
+    const start = textOf(startEntry)
+    startEntry.node.emit('pointerover', {} as FederatedPointerEvent)
+    scene.update(16)
+    const startWidth = start.width
+    const startLeft = 0 - startWidth / 2
+    b = underlineBounds()
+    expect(b.minX).toBeCloseTo(startLeft - 0.5, 5)
+    expect(b.maxX).toBeCloseTo(startLeft + startWidth + 0.5, 5)
+    expect(b.maxX - b.minX - 1).toBeCloseTo(startWidth, 5)
+    expect((b.minY + b.maxY) / 2).toBeCloseTo(startEntry.centerY + 17, 5)
+  })
+})
+
+/**
  * 選択段の共有クリック可能スタイル (Issue #198)。
+ *
+ * Issue #201 の例外 (「はじめる」の塗りだけ CLICKABLE_GLOW_COLOR、
+ * モード / 難易度行の左端固定) を含めた形で共有スタイルを守る。
  */
 describe('TitleScene の選択段スタイル (Issue #198)', () => {
   const scenes: TitleScene[] = []
@@ -2159,17 +2587,33 @@ describe('TitleScene の選択段スタイル (Issue #198)', () => {
     return (s as unknown as { setupEntries: SetupEntryShape[] }).setupEntries
   }
 
-  it('TC-198-T-01: 選択段の全行は共有クリック可能スタイル (20px) で align center、text.x は 0', () => {
+  it('TC-198-T-01: 選択段の全行は共有クリック可能スタイル (20px) で align center、中央寄せ行の text.x は 0 (Issue #201 の左端固定行と「はじめる」の塗りを除く)', () => {
     const scene = new TitleScene(() => {})
     scenes.push(scene)
     const entries = setupEntriesOf(scene)
     expect(entries.length).toBe(4)
-    for (const entry of entries) {
+    // 行順: 0=モード (左端 -110), 1=難易度 (左端 -90),
+    // 2=はじめる (中央寄せ x=0、塗りのみ CLICKABLE_GLOW_COLOR),
+    // 3=もどる (中央寄せ x=0)。
+    const expectedX = [-110, -90, 0, 0]
+    entries.forEach((entry, i) => {
       if (!entry.text) throw new Error('選択段の text が見つからない')
-      expectClickable(entry.text.style, 20)
+      if (i === 2) {
+        // 「はじめる」は塗りだけが違うので、塗り以外を共有として守る。
+        expect(entry.text.style.fill).toBe(CLICKABLE_GLOW_COLOR)
+        const fill = entry.text.style.fill
+        entry.text.style.fill = CLICKABLE_FILL
+        try {
+          expectClickable(entry.text.style, 20)
+        } finally {
+          entry.text.style.fill = fill
+        }
+      } else {
+        expectClickable(entry.text.style, 20)
+      }
       expect(entry.text.style.align).toBe('center')
-      expect(entry.text.x).toBe(0)
-    }
+      expect(entry.text.x).toBe(expectedX[i])
+    })
   })
 
   it('TC-198-T-02: 選択段の行は hover で hover スタイルへ切り替わり、pointerout で元のインスタンスに戻る', () => {

@@ -21,6 +21,8 @@ import {
   PORTRAIT_VIEW_W,
   SCORE_RIGHT_CLEARANCE_PX,
   SCORE_TOP_PX,
+  SETUP_START_GAP_PX,
+  SETUP_START_ROW_INDEX,
   TITLE_LOGO_GLYPH_ASPECT,
   TITLE_LOGO_GLYPH_HEIGHT_PX,
   TITLE_LOGO_GLYPH_WIDTH_PX,
@@ -46,6 +48,7 @@ import {
   resultLayout,
   scoreDisplayAnchor,
   scoreDisplayFitScale,
+  setupRowCenterY,
   titleLayout,
   titleLogoSpritePlacement,
   singleLayout,
@@ -730,8 +733,9 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       menuLineHeight: 60,
       menuImageHeight: 88,
       menuHitWidth: 320,
-      setupStartY: 186,
+      setupStartY: 166,
       setupLineHeight: 42,
+      setupStartGapPx: 20,
     })
   })
 
@@ -749,8 +753,9 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       menuLineHeight: 62,
       menuImageHeight: 84,
       menuHitWidth: 320,
-      setupStartY: 180,
+      setupStartY: 160,
       setupLineHeight: 46,
+      setupStartGapPx: 20,
     })
   })
 
@@ -862,7 +867,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     expect(title.logoWidth).toBe(600)
     expect(title.menuStartY).toBe(172)
     // 選択段の配置は寸法に依存しない据え置き値。
-    expect(title.setupStartY).toBe(186)
+    expect(title.setupStartY).toBe(166)
     expect(title.setupLineHeight).toBe(42)
     // 設定も上端アンカー連鎖 (215 / +110 / +64 / +64、言語行は Issue #183)
     // がそのまま追従する。
@@ -969,13 +974,13 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     const landCanon = titleLayout(800, 650)
     for (const k of constFields) expect(land[k]).toBe(landCanon[k])
     expect([land.menuLineHeight, land.menuImageHeight]).toEqual([60, 88])
-    expect([land.setupStartY, land.setupLineHeight]).toEqual([186, 42])
+    expect([land.setupStartY, land.setupLineHeight]).toEqual([166, 42])
     // portrait 構図: 420×800 は 420×740 と構図定数が全て一致する。
     const port = titleLayout(420, 800)
     const portCanon = titleLayout(420, 740)
     for (const k of constFields) expect(port[k]).toBe(portCanon[k])
     expect([port.menuLineHeight, port.menuImageHeight]).toEqual([62, 84])
-    expect([port.setupStartY, port.setupLineHeight]).toEqual([180, 46])
+    expect([port.setupStartY, port.setupLineHeight]).toEqual([160, 46])
   })
 
   it('TC-99-L-06: モード一貫性スイープ — 境界前後を含む寸法で title / options / layoutModeForWindow の mode が常に一致する (Issue #99)', () => {
@@ -1107,8 +1112,9 @@ describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () 
       menuLineHeight: 60,
       menuImageHeight: 88,
       menuHitWidth: 320,
-      setupStartY: 186,
+      setupStartY: 166,
       setupLineHeight: 42,
+      setupStartGapPx: 20,
     })
     expect(layout.logoX + 250).toBe(20)
     expect(250 - layout.menuRightX).toBe(8)
@@ -1171,7 +1177,7 @@ describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () 
     expect(land.menuLineHeight).toBe(60)
     expect(land.menuImageHeight).toBe(88)
     expect(land.menuHitWidth).toBe(320)
-    expect(land.setupStartY).toBe(186)
+    expect(land.setupStartY).toBe(166)
     expect(land.setupLineHeight).toBe(42)
 
     const port = titleLayout(420, 740)
@@ -1180,7 +1186,7 @@ describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () 
     expect(port.menuLineHeight).toBe(62)
     expect(port.menuImageHeight).toBe(84)
     expect(port.menuHitWidth).toBe(320)
-    expect(port.setupStartY).toBe(180)
+    expect(port.setupStartY).toBe(160)
     expect(port.setupLineHeight).toBe(46)
   })
 
@@ -1732,5 +1738,49 @@ describe('T112: titleLayout にヒーロー系フィールドは無い (Issue #1
     expect(portrait).not.toHaveProperty('heroHeight')
     expect(portrait).not.toHaveProperty('heroCenterY')
     expect(portrait).not.toHaveProperty('bubbleTopY')
+  })
+})
+
+/**
+ * 選択段の「はじめる」直前の追加間隔 (Issue #201)。
+ *
+ * 行ピッチは据え置きで、行 2 (はじめる) 以降だけが SETUP_START_GAP_PX
+ * 分下がる。難易度→はじめる の中心間距離はピッチ + gap、
+ * はじめる→もどる は通常ピッチのままであることを両向きで固定する。
+ */
+describe('layout: setupRowCenterY の追加間隔 (Issue #201)', () => {
+  it('TC-201-L-01: SETUP_START_GAP_PX は 20 で、titleLayout の setupStartGapPx は両向きとも 20、追加間隔は行 2 から入る', () => {
+    expect(SETUP_START_GAP_PX).toBe(20)
+    expect(SETUP_START_ROW_INDEX).toBe(2)
+    expect(titleLayout(800, 650).setupStartGapPx).toBe(20)
+    expect(titleLayout(420, 740).setupStartGapPx).toBe(20)
+    expect(titleLayout(800, 650).setupStartGapPx).toBe(SETUP_START_GAP_PX)
+    expect(titleLayout(420, 740).setupStartGapPx).toBe(SETUP_START_GAP_PX)
+  })
+
+  it('TC-201-L-02: setupRowCenterY は landscape で [166, 208, 270, 312]、portrait で [160, 206, 272, 318]', () => {
+    const landscape = titleLayout(800, 650)
+    expect([0, 1, 2, 3].map(i => setupRowCenterY(landscape, i))).toEqual([
+      166, 208, 270, 312,
+    ])
+    const portrait = titleLayout(420, 740)
+    expect([0, 1, 2, 3].map(i => setupRowCenterY(portrait, i))).toEqual([
+      160, 206, 272, 318,
+    ])
+  })
+
+  it('TC-201-L-03: 難易度→はじめる はピッチ + 20 でモード→難易度 (ピッチ) より広く、はじめる→もどる はピッチのまま (両向き)', () => {
+    for (const layout of [titleLayout(800, 650), titleLayout(420, 740)]) {
+      const pitch = layout.setupLineHeight
+      const centers = [0, 1, 2, 3].map(i => setupRowCenterY(layout, i))
+      const modeToDifficulty = centers[1] - centers[0]
+      const difficultyToStart = centers[2] - centers[1]
+      const startToBack = centers[3] - centers[2]
+      expect(modeToDifficulty).toBe(pitch)
+      expect(difficultyToStart).toBe(pitch + 20)
+      expect(difficultyToStart).toBe(pitch + SETUP_START_GAP_PX)
+      expect(difficultyToStart).toBeGreaterThan(modeToDifficulty)
+      expect(startToBack).toBe(pitch)
+    }
   })
 })
