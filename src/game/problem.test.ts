@@ -732,3 +732,283 @@ describe('problemFromPuzzle / 棋譜互換レコード (Issue #169)', () => {
     expect(JSON.parse(serializeProblemKifu(kifu))).toEqual(kifu)
   })
 })
+
+describe('verification フィールドの検証・直列化 (Issue #175)', () => {
+  /** 検証記録つきの問題 (garbage も持ち、フィールド順の確認に使う)。 */
+  function verifiedProblem(): ProblemDefinition {
+    return {
+      ...seedProblem({ garbage: true }),
+      verification: {
+        solvable: 'verified',
+        solution: [
+          { cells: [{ value: 7, dCol: 0, dRow: 0 }], col: 2, row: 9 },
+        ],
+      },
+    }
+  }
+
+  it('P175-PRB-01: verification は往復で深く一致し、直列化では garbage の後に 1 回だけ現れる', () => {
+    const p = verifiedProblem()
+    const text = serializeProblem(p)
+    const parsed = parseProblem(text)
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    expect(parsed.value).toEqual(p)
+    const reparsed = parseProblem(serializeProblem(parsed.value))
+    expect(reparsed.ok).toBe(true)
+    if (reparsed.ok) expect(reparsed.value).toEqual(p)
+    // フィールド順は固定: verification は garbage の後ろに 1 回だけ。
+    expect(text.split('verification').length - 1).toBe(1)
+    expect(text.indexOf('"verification"')).toBeGreaterThan(
+      text.indexOf('"garbage"')
+    )
+  })
+
+  it('P175-PRB-02: verification の無い従来形式は undefined のまま読み込め、直列化にも現れない', () => {
+    const legacy = seedProblem({ garbage: true })
+    const parsed = parseProblem(serializeProblem(legacy))
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    expect(parsed.value.verification).toBeUndefined()
+    expect(serializeProblem(parsed.value)).not.toContain('verification')
+  })
+
+  it('P175-PRB-03: solvable の不正値・欠落は verification.solvable を指す error で弾く (throw しない)', () => {
+    const solution = [
+      { cells: [{ value: 7, dCol: 0, dRow: 0 }], col: 2, row: 9 },
+    ]
+    const cases: [string, Record<string, unknown>][] = [
+      ["'unsolvable'", { solvable: 'unsolvable', solution }],
+      ["'unknown'", { solvable: 'unknown', solution }],
+      ['true', { solvable: true, solution }],
+      ['1', { solvable: 1, solution }],
+      ['欠落', { solution }],
+    ]
+    for (const [name, verification] of cases) {
+      const text = JSON.stringify({
+        version: 1,
+        id: 't',
+        cols: 5,
+        rows: 10,
+        seed: 's',
+        goal: { type: 'make777' },
+        verification,
+      })
+      let result: ReturnType<typeof parseProblem> | undefined
+      expect(() => {
+        result = parseProblem(text)
+      }, name).not.toThrow()
+      expect(result?.ok, name).toBe(false)
+      if (result && !result.ok) {
+        expect(result.error, name).toContain('verification.solvable')
+      }
+    }
+  })
+
+  it('P175-PRB-04: solution / 手 / セルの不正形はすべて { ok: false, error: 非空 } で弾く', () => {
+    const move = { cells: [{ value: 7, dCol: 0, dRow: 0 }], col: 2, row: 9 }
+    const cases: [string, unknown][] = [
+      ['solution 欠落', { solvable: 'verified' }],
+      ['solution が空配列', { solvable: 'verified', solution: [] }],
+      ['solution が配列でない', { solvable: 'verified', solution: 'x' }],
+      [
+        '手の cells が空',
+        { solvable: 'verified', solution: [{ cells: [], col: 2, row: 9 }] },
+      ],
+      [
+        '手の col が非整数',
+        { solvable: 'verified', solution: [{ ...move, col: 1.5 }] },
+      ],
+      [
+        '手の row が非整数',
+        { solvable: 'verified', solution: [{ ...move, row: 9.5 }] },
+      ],
+      [
+        'セル値 0',
+        {
+          solvable: 'verified',
+          solution: [
+            { cells: [{ value: 0, dCol: 0, dRow: 0 }], col: 2, row: 9 },
+          ],
+        },
+      ],
+      [
+        'セル値 8',
+        {
+          solvable: 'verified',
+          solution: [
+            { cells: [{ value: 8, dCol: 0, dRow: 0 }], col: 2, row: 9 },
+          ],
+        },
+      ],
+      [
+        'セルの dCol が非整数',
+        {
+          solvable: 'verified',
+          solution: [
+            { cells: [{ value: 7, dCol: 0.5, dRow: 0 }], col: 2, row: 9 },
+          ],
+        },
+      ],
+      ['verification 自体が文字列', 'verified'],
+      ['verification 自体が null', null],
+    ]
+    for (const [name, verification] of cases) {
+      const text = JSON.stringify({
+        version: 1,
+        id: 't',
+        cols: 5,
+        rows: 10,
+        seed: 's',
+        goal: { type: 'make777' },
+        verification,
+      })
+      let result: ReturnType<typeof parseProblem> | undefined
+      expect(() => {
+        result = parseProblem(text)
+      }, name).not.toThrow()
+      expect(result?.ok, name).toBe(false)
+      if (result && !result.ok) {
+        expect(result.error.length, name).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  it('P175-PRB-06: 顔としてありえない検証記録 (手数超過 / col・row 範囲外 / セル重複 / セル数超過) をフィールドを指す error で弾く', () => {
+    const move = { cells: [{ value: 7, dCol: 0, dRow: 0 }], col: 2, row: 9 }
+    const cases: [string, Record<string, unknown>, unknown, string][] = [
+      // [名前, goal, verification, error に含まれるべき語]
+      [
+        'scoreWithinMoves の maxMoves を超える手数',
+        { type: 'scoreWithinMoves', targetScore: 100, maxMoves: 1 },
+        { solvable: 'verified', solution: [move, move] },
+        'solution',
+      ],
+      [
+        'col が盤面の列範囲外 (大きすぎ)',
+        { type: 'make777' },
+        { solvable: 'verified', solution: [{ ...move, col: 5 }] },
+        'col',
+      ],
+      [
+        'col が負',
+        { type: 'make777' },
+        { solvable: 'verified', solution: [{ ...move, col: -1 }] },
+        'col',
+      ],
+      [
+        'row が盤面の行範囲外',
+        { type: 'make777' },
+        { solvable: 'verified', solution: [{ ...move, row: 10 }] },
+        'row',
+      ],
+      [
+        'row がはみ出し着地の下限 (-3) 未満',
+        { type: 'make777' },
+        { solvable: 'verified', solution: [{ ...move, row: -4 }] },
+        'row',
+      ],
+      [
+        '同一手内で (dCol, dRow) が重複',
+        { type: 'make777' },
+        {
+          solvable: 'verified',
+          solution: [
+            {
+              cells: [
+                { value: 7, dCol: 0, dRow: 0 },
+                { value: 7, dCol: 0, dRow: 0 },
+              ],
+              col: 2,
+              row: 9,
+            },
+          ],
+        },
+        'cells',
+      ],
+      [
+        'セル数が最大の合法ピース (3) を超える',
+        { type: 'make777' },
+        {
+          solvable: 'verified',
+          solution: [
+            {
+              cells: [
+                { value: 1, dCol: 0, dRow: 0 },
+                { value: 2, dCol: 1, dRow: 0 },
+                { value: 3, dCol: 2, dRow: 0 },
+                { value: 4, dCol: 3, dRow: 0 },
+              ],
+              col: 0,
+              row: 9,
+            },
+          ],
+        },
+        'cells',
+      ],
+    ]
+    for (const [name, goal, verification, needle] of cases) {
+      const text = JSON.stringify({
+        version: 1,
+        id: 't',
+        cols: 5,
+        rows: 10,
+        seed: 's',
+        goal,
+        verification,
+      })
+      let result: ReturnType<typeof parseProblem> | undefined
+      expect(() => {
+        result = parseProblem(text)
+      }, name).not.toThrow()
+      expect(result?.ok, name).toBe(false)
+      if (result && !result.ok) {
+        expect(result.error.length, name).toBeGreaterThan(0)
+        expect(result.error, name).toContain(needle)
+      }
+    }
+    // 境界内: はみ出し着地の row -1 は正当な記録として受理する。
+    const okText = JSON.stringify({
+      version: 1,
+      id: 't',
+      cols: 5,
+      rows: 10,
+      seed: 's',
+      goal: { type: 'make777' },
+      verification: {
+        solvable: 'verified',
+        solution: [{ ...move, row: -1 }],
+      },
+    })
+    expect(parseProblem(okText).ok).toBe(true)
+    // 境界ちょうど: row = -3 (= -MAX_PIECE_CELLS、はみ出し着地の
+    // 下限そのもの) も正当な記録として受理する (上の -4 却下と対)。
+    const lowerBoundText = JSON.stringify({
+      version: 1,
+      id: 't',
+      cols: 5,
+      rows: 10,
+      seed: 's',
+      goal: { type: 'make777' },
+      verification: {
+        solvable: 'verified',
+        solution: [{ ...move, row: -3 }],
+      },
+    })
+    expect(parseProblem(lowerBoundText).ok).toBe(true)
+  })
+
+  it('P175-PRB-05: 棋譜経由でも verification は往復し、makeProblemKifu は検証記録を深くコピーする', () => {
+    const problem = verifiedProblem()
+    const kifu = makeProblemKifu(problem, problem.verification!.solution)
+    const parsed = parseProblem(serializeProblemKifu(kifu))
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) {
+      expect(parsed.value.verification).toEqual(problem.verification)
+    }
+
+    // 記録後に元の検証記録を書き換えても棋譜は変わらない。
+    problem.verification!.solution[0].col = 99
+    expect(kifu.problem.verification!.solution[0].col).toBe(2)
+  })
+})

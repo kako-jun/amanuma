@@ -66,6 +66,7 @@ import type {
   ProblemGoal,
   ProblemKifu,
   ProblemMove,
+  ProblemVerification,
 } from '../types/Problem'
 
 export type ProblemResult<T> =
@@ -390,6 +391,18 @@ export function validateProblem(
     return { ok: false, error: 'problem.versus must be a boolean' }
   if (p.garbage !== undefined && typeof p.garbage !== 'boolean')
     return { ok: false, error: 'problem.garbage must be a boolean' }
+  // 解あり検証の記録 (Issue #175): 任意項目。検証済みマーカーは
+  // ソルバーが構成した模範解答を伴う場合にだけ受理する。
+  let verification: ProblemVerification | undefined
+  if (p.verification !== undefined) {
+    const v = validateVerification(p.verification, {
+      goal: goal.value,
+      cols: cols as number,
+      rows: rows as number,
+    })
+    if (!v.ok) return v
+    verification = v.value
+  }
 
   const problem: ProblemDefinition = {
     version: 1,
@@ -407,7 +420,128 @@ export function validateProblem(
   if (p.difficulty !== undefined)
     problem.difficulty = p.difficulty as ProblemDefinition['difficulty']
   if (p.garbage !== undefined) problem.garbage = p.garbage as boolean
+  if (verification !== undefined) problem.verification = verification
   return { ok: true, value: problem }
+}
+
+/**
+ * 合法ピースの最大セル数 (形状定義 `SHAPE_CELL_OFFSETS` から導出)。
+ *
+ * 現在の形状は最大 3 セル (l / j / straight)。検証記録の手が
+ * 持ちうるセル数の上限であり、着地行の下限 (はみ出し着地で
+ * アンカーが盤面の上に来る深さ) の根拠にもなる。
+ */
+const MAX_PIECE_CELLS = Math.max(
+  ...Object.values(SHAPE_CELL_OFFSETS).map(offsets => offsets.length)
+)
+
+/**
+ * 解あり検証の記録 (Issue #175) を検証し、正規化したコピーを返す。
+ *
+ * 受理するのは `solvable: 'verified'` + 模範解答の手列だけ。
+ * それ以外の状態値 (例えば解なしを主張する値) は形式として存在
+ * しないため、不正として弾く。手列には顔としてありえない記録も
+ * 弾く境界チェックを課す:
+ * - scoreWithinMoves では手数が目標の maxMoves を超えない。
+ * - col は盤面の列範囲内。
+ * - row はアンカーの着地行。着地は盤面最上段の上に最大でピースの
+ *   高さぶんはみ出して固定されうる (満杯列への着地では row が
+ *   負になる。実測例: はみ出しセルを残す解で row = -1) ため、
+ *   下限は -MAX_PIECE_CELLS、上限は rows 未満とする。
+ * - 1 手のセル数は最大の合法ピース以下で、(dCol, dRow) の重複は無い。
+ */
+function validateVerification(
+  raw: unknown,
+  context: { goal: ProblemGoal; cols: number; rows: number }
+): ProblemResult<ProblemVerification> {
+  if (typeof raw !== 'object' || raw === null)
+    return { ok: false, error: 'problem.verification must be an object' }
+  const v = raw as Record<string, unknown>
+  if (v.solvable !== 'verified')
+    return {
+      ok: false,
+      error: 'problem.verification.solvable must be "verified"',
+    }
+  if (!Array.isArray(v.solution) || v.solution.length === 0)
+    return {
+      ok: false,
+      error: 'problem.verification.solution must be a non-empty array',
+    }
+  if (
+    context.goal.type === 'scoreWithinMoves' &&
+    v.solution.length > context.goal.maxMoves
+  )
+    return {
+      ok: false,
+      error: `problem.verification.solution must have at most ${context.goal.maxMoves} moves for goal.maxMoves`,
+    }
+  const solution: ProblemMove[] = []
+  for (let i = 0; i < v.solution.length; i++) {
+    const m = v.solution[i] as Record<string, unknown>
+    if (
+      typeof m !== 'object' ||
+      m === null ||
+      !Array.isArray(m.cells) ||
+      m.cells.length === 0 ||
+      !Number.isInteger(m.col) ||
+      !Number.isInteger(m.row)
+    )
+      return {
+        ok: false,
+        error: `problem.verification.solution[${i}] is invalid`,
+      }
+    if ((m.col as number) < 0 || (m.col as number) >= context.cols)
+      return {
+        ok: false,
+        error: `problem.verification.solution[${i}].col must be in [0, ${context.cols})`,
+      }
+    if (
+      (m.row as number) < -MAX_PIECE_CELLS ||
+      (m.row as number) >= context.rows
+    )
+      return {
+        ok: false,
+        error: `problem.verification.solution[${i}].row must be in [${-MAX_PIECE_CELLS}, ${context.rows})`,
+      }
+    if (m.cells.length > MAX_PIECE_CELLS)
+      return {
+        ok: false,
+        error: `problem.verification.solution[${i}].cells must have at most ${MAX_PIECE_CELLS} cells`,
+      }
+    const cells: ProblemMove['cells'] = []
+    const seenOffsets = new Set<string>()
+    for (const c of m.cells as Record<string, unknown>[]) {
+      if (
+        typeof c !== 'object' ||
+        c === null ||
+        !isBlockValue(c.value) ||
+        !Number.isInteger(c.dCol) ||
+        !Number.isInteger(c.dRow)
+      )
+        return {
+          ok: false,
+          error: `problem.verification.solution[${i}] has an invalid cell`,
+        }
+      const offsetKey = `${c.dCol as number},${c.dRow as number}`
+      if (seenOffsets.has(offsetKey))
+        return {
+          ok: false,
+          error: `problem.verification.solution[${i}].cells has a duplicate offset (${offsetKey})`,
+        }
+      seenOffsets.add(offsetKey)
+      cells.push({
+        value: c.value as BlockValue,
+        dCol: c.dCol as number,
+        dRow: c.dRow as number,
+      })
+    }
+    solution.push({
+      cells,
+      col: m.col as number,
+      row: m.row as number,
+    })
+  }
+  return { ok: true, value: { solvable: 'verified', solution } }
 }
 
 /** 問題定義を JSON テキストへ直列化する (フィールド順は固定)。 */
@@ -427,6 +561,8 @@ export function serializeProblem(problem: ProblemDefinition): string {
   if (problem.versus !== undefined) ordered.versus = problem.versus
   if (problem.difficulty !== undefined) ordered.difficulty = problem.difficulty
   if (problem.garbage !== undefined) ordered.garbage = problem.garbage
+  if (problem.verification !== undefined)
+    ordered.verification = problem.verification
   return JSON.stringify(ordered, null, 2)
 }
 
@@ -566,6 +702,15 @@ export function makeProblemKifu(
       shape: d.shape,
       values: [...d.values],
     }))
+  }
+  if (problem.verification !== undefined) {
+    problemCopy.verification = {
+      solvable: problem.verification.solvable,
+      solution: problem.verification.solution.map(m => ({
+        ...m,
+        cells: m.cells.map(c => ({ ...c })),
+      })),
+    }
   }
   const kifu: ProblemKifu = {
     version: 1,

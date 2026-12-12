@@ -20,6 +20,7 @@
 > Issue #168 で棋譜 (対戦 1 回分の記録・共有・再生) を追加した: 純粋モジュール群 `src/kifu/` (形式 v1、YAML 正典) が記録・直列化・再シミュレーションを担い、記録は `PlayerBoard` の観測コールバック経由でゲーム挙動に影響せずに行う。お邪魔配置は純粋関数 `dropGarbageValues` (`src/game/garbage.ts`) へ抽出して実プレイと再生で共有し、再生画面は `ReplayScene` を `SceneManager` のシーンとして追加した。詳細は下記「棋譜 (Issue #168)」と形式仕様 `docs/kifu.md` 参照。
 > Issue #169 でシード付き決定的開始と問題 (詰め問題) を追加した: シード PRNG (`src/game/seededRng.ts`)、問題形式・目標評価・棋譜互換レコード (`src/types/Problem.ts` / `src/game/problem.ts`)、共有リンク (`src/game/problemUrl.ts`)、問題パネル (`src/lib/problemPanel.ts`)。詳細は下記「問題とシード付き開始 (Issue #169)」参照。
 > Issue #176 でニキシー管表示器に手数メーターを追加した: 手数は `PlayerBoard.movesUsed` を単一の真実とし、`GameState.moves` (任意項目) として codec を往復する。詳細は下記「スコア表示 (Issue #109)」参照。
+> Issue #175 で問題ソルバー (`src/game/problemSolver.ts`) による解あり検証を追加した: 幅優先探索で実際に解いて模範解答を構成し、検証済み問題には問題形式の任意フィールド `verification` と問題パネルの「解あり検証済み」マーカーが付く。詳細は下記「解あり検証ソルバー (Issue #175)」参照。
 
 ## 技術スタック
 
@@ -82,6 +83,7 @@ src/
 │   ├── seededRng.ts        # シード付き PRNG (FNV-1a ハッシュ + mulberry32、整数演算のみ) (Issue #169)
 │   ├── problem.ts          # 問題の純粋ロジック (シード盤面生成・配布列・目標評価・検証/直列化・棋譜互換レコード) (Issue #169)
 │   ├── problemUrl.ts       # 問題リンク (共有 URL) の純粋ロジック (生成・パース) (Issue #169)
+│   ├── problemSolver.ts    # 問題ソルバー: 幅優先探索で解ありを構成的に検証し模範解答を返す (Issue #175)
 │   ├── gravityVisualTransfer.ts # 重力で沈む積みセルの描画補間引き継ぎマッチング (純粋関数、GRAVITY_VISUAL_TRANSFER_MAX_DROP_ROWS) (Issue #164)
 │   ├── sharedSequence.ts   # 対戦用の共有乱数列: シード付き PRNG + 消費者別カーソル (Issue #147)
 │   └── spawn.ts            # スポーン処理の一本化 + Next キュー進行 + 着水判定 enteredWater (Issue #68)
@@ -246,6 +248,19 @@ Issue #56 では起動時に復元候補があれば即座にシングルプレ�
 - **対戦の扱い**: 対戦問題では両盤面に同じ問題目標を設定し、先に目標を達成した側・失敗した側の結果を `VersusScene` の `onProblemEnd` 経由で受けて `lastProblemOutcome` に保持し、勝敗リザルトの詳細行に使う。お邪魔は `VersusScene.setGarbageEnabled` で切り替え、`transferGarbage` は OFF の間、相手の保留へ送る前に破棄する (消費自体は行う)。問題のお邪魔可否は純粋関数 `isGarbageEnabled` (シングルでは不問、対戦問題では `garbage ?? false`) が決める。通常開始では `clearProblemSession` が `setGarbageEnabled(true)` に戻すため、通常対戦は従来通り ON で不変。
 - **リザルト**: 問題の結果は手数が第一の指標で、`main.ts` が詳細テキスト `${movesUsed} 手 / SCORE: ${score}` を `ResultScene` の `detailText` として渡す (シングルは `onProblemEnd`、対戦は勝敗コールバックが `lastProblemOutcome` から組み立てる)。
 - **既知の制限**: `GameState.seed` は gameStateCodec の往復対象に含めない (codec の形式を変えないための意図的な選択)。そのため復元したランはシード表示なしで再開する。問題棋譜のエクスポート / 再生 UI は Issue #168 の範囲。
+
+#### 解あり検証ソルバー (Issue #175)
+
+問題が手数制限内に解けることを、実際に解いて構成的に示す仕組み。プレイヤー向けの意味は rules.md「解あり検証」参照。
+
+- **結果は 2 状態だけ (用語規律)**: `solveProblem` / `verifyProblem` (`src/game/problemSolver.ts`) は `'verified'` (模範解答の手列つき) か `'unverified'` を返す。「解なし」という結果は型にも形式にも存在しない — 探索の打ち切り (予算切れ) と本当の解なしは区別できないため、検証側は決して解なしを主張しない。
+- **シミュレーションの一本化**: 1 手の適用は棋譜リプレイ (`simulateKifu`、Issue #168) と実プレイが共有する純粋関数の列そのもの (着地計算 `findLandingRow` → ロック `lockFallingBlock` → ロック直後 settle `settleAfterLock` → 連鎖 `runChain`、待機時間はすべて 0) を使う。ソルバーは自分のコピー上でのみシミュレーションし、ライブの `GameState` を一切触らない。お邪魔はシングル問題の検証では発生しないため扱わない (対戦問題も P1 側の単独解決として検証する)。
+- **探索 (幅優先)**: 幅優先探索で最短の解を先に返す。1 手 = 配布列の次の 1 ピースを 1 回置くこと。配置候補は「スポーン姿勢から右回転 0〜3 回の姿勢 (重複は除く) × アンカー列」の落下配置のみで、着地行は `findLandingRow` が決める。**落下中の横移動で張り出しの下へ滑り込ませる配置は探索範囲に含めない** — その種の解しか持たない問題は unverified になるだけで、誤った検証済みには決してならない。ロックできない配置 (固定が全体 no-op) は候補から除外し、連鎖解決後にはみ出しセルが残る分岐は水面ルールで打ち切る (ただし目標達成の判定は実プレイと同じく水面ルールより先に行う)。
+- **枝刈り**: 盤面の正規直列化 (`encodeBoardRows`、棋譜側の codec を再利用) と深さをキーに訪問済み局面をメモ化する。同じ深さで同じ盤面に同等以上のスコアで到達済みなら再展開しない (同じ深さでは次に来るピースも残り手数も同一なので、その到達が他方を支配する)。深さが違えば次に来るピースが異なり未来が変わるため、深さをまたいだ支配は成立しない — キーには必ず深さを含める。
+- **予算 (名前付き定数、`problemSolver.ts`)**: `SOLVER_MAX_NODES = 20_000` (展開した配置シミュレーション数の上限)、`SOLVER_MAX_MS = 3_000` ms (経過時間の上限。計測は `SOLVER_TIME_CHECK_INTERVAL_NODES = 32` 展開ごとに行い、計測自体のオーバーヘッドを抑える。ただし 1 回の配置シミュレーションは原子的で中断できないため、時間予算はシミュレーションの間にのみ効き、単発のシミュレーション分だけ超過しうる)、`SOLVER_DEFAULT_MAX_MOVES = 10` (手数上限を持たない目標 `make777` / `clearTargets` の既定手数上限)。`scoreWithinMoves` では目標自身の `maxMoves` が常に優先される。実効手数上限は `min(手数上限, ノード上限)` で頭打ちになる (深さは展開数を超えられないため結論は変わらず、巨大な `maxMoves` でも配布列を事前に実体化しない。ピースは深さごとに遅延生成する)。いずれの予算を超えても結果は unverified。テスト・著者ツール向けに `SolverOptions` で上書きできるが、既定値が製品側の契約である。
+- **決定的ゲート**: シードが無く明示配布列が実効手数上限に満たない問題は、末尾の配布が `Math.random` 依存になり検証ラインがプレイヤーの受け取る列と一致しないため、探索せず unverified を返す。ソルバーは `Math.random` を一切消費しない (バックグラウンド検証がライブゲームの配布列をずらさないため。初期キューの生成が配布列を超えて引く場合も、構築専用コピーで決定的に保つ)。
+- **検証記録と棋譜**: `verifyProblem` は解が見つかれば、検証記録 `verification: { solvable: 'verified', solution }` を付けた問題定義のコピー (入力は mutate しない) と、模範解答を手列に持つ棋譜互換レコード (`makeProblemKifu`) を返す。`verification` は問題形式の任意フィールドで、検証・直列化 (`validateProblem` / `serializeProblem`) はこのフィールドも往復する。持たない従来形式の問題はそのまま読み込める (後方互換)。
+- **開始時検証とパネル表示 (`main.ts` / `problemPanel.ts`)**: 問題開始 (取り込み / シード / リンクの全経路) のたびに、`main.ts` が未検証の問題について `verifyProblem` をバックグラウンドで 1 回だけ起動する (fire-and-forget で、開始はブロックしない)。検証済みになったらセッションの問題定義を検証済みコピーへ差し替え、問題パネルがシード表示の隣に「解あり検証済み」マーカーを出す (検証済みのときだけ表示し、未検証では何も出さない)。
 
 ### ローテーション
 

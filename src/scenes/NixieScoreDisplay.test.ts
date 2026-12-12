@@ -16,6 +16,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  ColorMatrixFilter,
   Graphics,
   Sprite,
   type Container,
@@ -25,7 +26,13 @@ import {
 import { NixieScoreDisplay, type NixieTextureSet } from './NixieScoreDisplay'
 import {
   DELTA_VISIBLE_MS,
+  NIXIE_SHADOW_FEATHER_RATIO,
+  NIXIE_SHADOW_PEAK_ALPHA,
+  deltaAlphaAt,
+  nixieDigitStrengthMatrix,
+  nixieFlickerAt,
   nixieRowWidthPx,
+  nixieShadowRect,
   nixieUnitLayout,
   type NixieUnitLayout,
 } from '../game/scoreDisplay'
@@ -596,6 +603,10 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
   })
 
   it('NXD-18: artwork のスコア行フリッカーは alpha 0.92〜1.0 の範囲に収まる', () => {
+    // Issue #177 で観測点をコンテナ alpha からスプライト alpha へ移した:
+    // 明滅は行コンテナではなく桁スプライトごとに掛かる (コンテナ alpha は
+    // 常に 1)。意図 (フリッカーが穏やかな範囲に収まる) は従来どおりで、
+    // 厳密な帯域 [0.965, 1.0] と変動の固定は NXD-28 が担う。
     const display = make({
       mode: 'full',
       scale: 1,
@@ -605,7 +616,7 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     const alphas: number[] = []
     for (let i = 0; i < 100; i++) {
       display.update(16, false)
-      alphas.push(scoreRow!.container.alpha)
+      alphas.push(...visibleSprites(scoreRow!).map(s => s.alpha))
     }
     expect(Math.min(...alphas)).toBeGreaterThanOrEqual(0.92)
     expect(Math.max(...alphas)).toBeLessThanOrEqual(1.0)
@@ -896,6 +907,763 @@ describe('NixieScoreDisplay の手数表示 (Issue #176, artwork)', () => {
         expect(d.unitWidth).toBe(layout.width)
         expect(d.unitHeight).toBe(layout.height)
       }
+    }
+  })
+})
+
+/**
+ * NixieScoreDisplay の質感処理 (Issue #177): 数字の濃さ (ColorMatrix)、
+ * 柔らかい影、桁ごとの明滅。描画だけの処理であり、レイアウト・表示
+ * 文字列・差分の窓には触れないことを、スプライトの実状態から固定する。
+ */
+describe('NixieScoreDisplay 質感 (Issue #177)', () => {
+  let displays: NixieScoreDisplay[] = []
+
+  afterEach(() => {
+    for (const d of displays) d.destroy({ children: true })
+    displays = []
+    vi.restoreAllMocks()
+  })
+
+  function make(
+    options: ConstructorParameters<typeof NixieScoreDisplay>[0]
+  ): NixieScoreDisplay {
+    const d = new NixieScoreDisplay(options)
+    displays.push(d)
+    return d
+  }
+
+  /** 行の全スプライト (不可視のプール分を含む)。 */
+  function allSprites(row: GlyphRowInternals): Sprite[] {
+    return row.container.children as Sprite[]
+  }
+
+  /** 行の表示中スプライトの alpha を左から順に返す。 */
+  function alphasOf(row: GlyphRowInternals): number[] {
+    return visibleSprites(row).map(s => s.alpha)
+  }
+
+  /** null でない行 (score / delta / time) を順に返す。 */
+  function rowsOf(d: NixieScoreDisplay): GlyphRowInternals[] {
+    const { scoreRow, deltaRow, timeRow } = artworkInternals(d)
+    return [scoreRow, deltaRow, timeRow].filter(
+      (r): r is GlyphRowInternals => r !== null
+    )
+  }
+
+  /** 行コンテナに強化 ColorMatrix フィルタが 1 つだけ掛かっていること。 */
+  function expectStrengthFilter(row: GlyphRowInternals): void {
+    const filters = row.container.filters ?? []
+    expect(filters).toHaveLength(1)
+    expect(filters[0]).toBeInstanceOf(ColorMatrixFilter)
+    const matrix = Array.from(
+      (filters[0] as ColorMatrixFilter).matrix as ArrayLike<number>
+    )
+    const expected = nixieDigitStrengthMatrix()
+    expect(matrix).toHaveLength(20)
+    matrix.forEach((v, i) => expect(v).toBeCloseTo(expected[i], 10))
+  }
+
+  it('NXD-25: artwork の全行 (full / score / time) に強化 ColorMatrix フィルタが 1 つだけ掛かる', () => {
+    const cases = [
+      ['full', 3],
+      ['score', 2],
+      ['time', 1],
+    ] as const
+    for (const [mode, rowCount] of cases) {
+      const d = make({ mode, textures: artworkTextures() })
+      const rows = rowsOf(d)
+      expect(rows).toHaveLength(rowCount)
+      for (const row of rows) expectStrengthFilter(row)
+    }
+  })
+
+  it('NXD-26: jsdom (影テクスチャ null) では例外なく構築でき、影は付かず、子の数と順序は影なし構成通り (手数行を含む)', () => {
+    // artwork: 台座スプライト + 4 行コンテナのみ (艶も jsdom では無い)。
+    // 行は #109 の 3 行に #176 の手数行を加えた 4 行で、影が付かない
+    // ことは #177 の主張としてそのまま固定する。
+    const d = make({ mode: 'full', textures: artworkTextures() })
+    const { layout, scoreRow, deltaRow, movesRow, timeRow } =
+      artworkInternals(d)
+    expect(d.children).toHaveLength(5)
+    const base = d.children[0] as Sprite
+    expect(base).toBeInstanceOf(Sprite)
+    expect(base.x).toBe(0)
+    expect(base.y).toBe(layout.base.y)
+    expect(d.children[1]).toBe(scoreRow!.container)
+    expect(d.children[2]).toBe(deltaRow!.container)
+    expect(d.children[3]).toBe(movesRow!.container)
+    expect(d.children[4]).toBe(timeRow!.container)
+    // 影スプライト (負座標・alpha 0.5) は存在しない。
+    expect(d.children.some(c => c.x < 0 || c.y < 0)).toBe(false)
+    expect(d.children.filter(c => c instanceof Sprite)).toHaveLength(1)
+
+    // fallback (既定テクスチャ): テキスト 4 点のみ、影は付かない。
+    const f = make({ mode: 'full' })
+    expect(f.renderMode).toBe('fallback')
+    expect(f.children).toHaveLength(4)
+    expect(f.children.filter(c => c instanceof Sprite)).toHaveLength(0)
+    expect(f.children[0]).toBe(internals(f).fallbackScore)
+    expect(f.children[1]).toBe(internals(f).fallbackDelta)
+    expect(f.children[2]).toBe(internals(f).fallbackMoves)
+    expect(f.children[3]).toBe(internals(f).fallbackTime)
+  })
+
+  it('NXD-28: スコア行の明滅はスプライト alpha [0.965, 1.0] の帯域で変動し、コンテナ alpha は 1 のまま、桁ごとに異なる', () => {
+    const d = make({ mode: 'full', textures: artworkTextures() })
+    const { scoreRow } = artworkInternals(d)
+    const perStep: number[][] = []
+    for (let i = 0; i < 200; i++) {
+      d.update(16, false)
+      expect(scoreRow!.container.alpha).toBe(1)
+      perStep.push(alphasOf(scoreRow!))
+    }
+    const flat = perStep.reduce<number[]>((acc, s) => acc.concat(s), [])
+    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.965)
+    expect(Math.max(...flat)).toBeLessThanOrEqual(1.0)
+    // 明滅は実際に変動している (定数ではない)。
+    expect(Math.min(...flat)).toBeLessThan(Math.max(...flat))
+    // 桁ごとに位相が違う: 少なくとも 1 ステップでは桁同士の alpha が一致しない。
+    expect(perStep.some(step => new Set(step).size > 1)).toBe(true)
+  })
+
+  it('NXD-29: 差分・時間行も同じ帯域で明滅し、同一入力の 2 台は完全同期し、異常な deltaMS では位相が進まず、running=false でも明滅は進む', () => {
+    // 差分・時間行の帯域 (差分はフェードのプラトー域で見る)。
+    const d = make({ mode: 'full', textures: artworkTextures() })
+    const { deltaRow, timeRow } = artworkInternals(d)
+    d.notifyGain(80)
+    d.update(500, false) // age 500: フェードイン完了後、フェードアウト前のプラトー。
+    for (let i = 0; i < 100; i++) {
+      d.update(16, false)
+      for (const a of [...alphasOf(deltaRow!), ...alphasOf(timeRow!)]) {
+        expect(a).toBeGreaterThanOrEqual(0.965)
+        expect(a).toBeLessThanOrEqual(1.0)
+      }
+    }
+
+    // running=false でも明滅は進む (経過時間は進まない)。
+    const d2 = make({ mode: 'full', textures: artworkTextures() })
+    const { scoreRow: scoreRow2 } = artworkInternals(d2)
+    const series: number[][] = []
+    for (let i = 0; i < 50; i++) {
+      d2.update(16, false)
+      series.push(alphasOf(scoreRow2!))
+    }
+    expect(d2.getElapsedMs()).toBe(0)
+    const flat2 = series.reduce<number[]>((acc, s) => acc.concat(s), [])
+    expect(Math.min(...flat2)).toBeLessThan(Math.max(...flat2))
+
+    // 決定性: 同一構築・同一入力列の 2 台は全ステップで alpha が一致する。
+    const a1 = make({ mode: 'full', textures: artworkTextures() })
+    const a2 = make({ mode: 'full', textures: artworkTextures() })
+    a1.setScore(120)
+    a2.setScore(120)
+    a1.notifyGain(80)
+    a2.notifyGain(80)
+    for (let i = 0; i < 60; i++) {
+      const running = i % 2 === 0
+      a1.update(16, running)
+      a2.update(16, running)
+      for (const key of ['scoreRow', 'deltaRow', 'timeRow'] as const) {
+        expect(alphasOf(artworkInternals(a1)[key]!)).toEqual(
+          alphasOf(artworkInternals(a2)[key]!)
+        )
+      }
+    }
+
+    // update(NaN) / update(負値): 例外なく、明滅の位相も経過時間も進まない。
+    const before = alphasOf(scoreRow2!)
+    expect(() => {
+      d2.update(Number.NaN, true)
+      d2.update(-100, true)
+    }).not.toThrow()
+    expect(alphasOf(scoreRow2!)).toEqual(before)
+    expect(d2.getElapsedMs()).toBe(0)
+  })
+
+  it('NXD-30: 差分行の alpha はフェード × 明滅の合成になり、窓切れでは位相によらず全スプライト 0 になる', () => {
+    const clamp01 = (v: number): number => Math.min(1, Math.max(0, v))
+    const expectedAlphas = (shownAtMs: number, nowMs: number): number[] =>
+      Array.from({ length: 3 }, (_, i) =>
+        clamp01(
+          deltaAlphaAt({ value: 80, shownAtMs }, nowMs) *
+            nixieFlickerAt(nowMs, i)
+        )
+      )
+
+    const d = make({ mode: 'full', textures: artworkTextures() })
+    const { deltaRow } = artworkInternals(d)
+    d.notifyGain(80) // shownAtMs = 0、差分文字列は '+80' (3 グリフ)。
+    // フェードイン域 (age 60 → フェード 0.5) でも合成式どおり。
+    d.update(60, false)
+    allSprites(deltaRow!)
+      .slice(0, 3)
+      .forEach((s, i) =>
+        expect(s.alpha).toBeCloseTo(expectedAlphas(0, 60)[i], 10)
+      )
+    // プラトー (age 1060 → フェード 1)。
+    d.update(1000, false)
+    allSprites(deltaRow!)
+      .slice(0, 3)
+      .forEach((s, i) =>
+        expect(s.alpha).toBeCloseTo(expectedAlphas(0, 1060)[i], 10)
+      )
+    const plateau = alphasOf(deltaRow!)
+    // フェードアウト域 (age 2900 → フェード 1/6): 合成式どおりで、
+    // プラトーの最小値より厳密に小さい。
+    d.update(1840, false)
+    allSprites(deltaRow!)
+      .slice(0, 3)
+      .forEach((s, i) =>
+        expect(s.alpha).toBeCloseTo(expectedAlphas(0, 2900)[i], 10)
+      )
+    const fadingOut = alphasOf(deltaRow!)
+    expect(Math.max(...fadingOut)).toBeLessThan(Math.min(...plateau))
+    // 窓切れ: 行が消え、全スプライト (プールの不可視分を含む) が 0。
+    d.update(200, false)
+    expect(d.getDeltaString()).toBeNull()
+    for (const s of allSprites(deltaRow!)) expect(s.alpha).toBe(0)
+
+    // どの明滅位相で窓が切れても同じ (開始位相をずらして繰り返す)。
+    for (const preAdvance of [137, 291, 1000]) {
+      const dd = make({ mode: 'full', textures: artworkTextures() })
+      const row = artworkInternals(dd).deltaRow!
+      dd.update(preAdvance, false)
+      dd.notifyGain(80)
+      dd.update(DELTA_VISIBLE_MS + 100, false)
+      expect(dd.getDeltaString()).toBeNull()
+      for (const s of allSprites(row)) expect(s.alpha).toBe(0)
+    }
+  })
+
+  it('NXD-31: 対戦ユニット (score scale 0.62 + accent / 共有 time scale 0.8) も同じ処理を受け、影の矩形はユニットに比例する', () => {
+    const compact = make({
+      mode: 'score',
+      scale: 0.62,
+      accentColor: UI_P1,
+      textures: artworkTextures(),
+    })
+    const ci = artworkInternals(compact)
+    expect(ci.scoreRow).not.toBeNull()
+    expect(ci.deltaRow).not.toBeNull()
+    expect(ci.timeRow).toBeNull()
+    for (const row of rowsOf(compact)) expectStrengthFilter(row)
+    const series: number[][] = []
+    for (let i = 0; i < 100; i++) {
+      compact.update(16, false)
+      series.push(alphasOf(ci.scoreRow!))
+    }
+    const flat = series.reduce<number[]>((acc, s) => acc.concat(s), [])
+    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.965)
+    expect(Math.max(...flat)).toBeLessThanOrEqual(1.0)
+    expect(Math.min(...flat)).toBeLessThan(Math.max(...flat))
+
+    // 影の矩形はユニットの scale に比例する (レイアウト経由の確認)。
+    const scoreRect1 = nixieShadowRect(nixieUnitLayout(1, 'score'))
+    const scoreRect062 = nixieShadowRect(nixieUnitLayout(0.62, 'score'))
+    expect(scoreRect062.x).toBeCloseTo(scoreRect1.x * 0.62, 10)
+    expect(scoreRect062.y).toBeCloseTo(scoreRect1.y * 0.62, 10)
+    expect(scoreRect062.width).toBeCloseTo(
+      nixieUnitLayout(0.62, 'score').width + -scoreRect062.x * 2,
+      10
+    )
+    const timeRect1 = nixieShadowRect(nixieUnitLayout(1, 'time'))
+    const timeRect08 = nixieShadowRect(nixieUnitLayout(0.8, 'time'))
+    expect(timeRect08.x).toBeCloseTo(timeRect1.x * 0.8, 10)
+    expect(timeRect08.y).toBeCloseTo(timeRect1.y * 0.8, 10)
+
+    // 共有 time ユニット (スコア・差分行なし) も壊れず、その行が明滅する。
+    const shared = make({
+      mode: 'time',
+      scale: 0.8,
+      textures: artworkTextures(),
+    })
+    const si = artworkInternals(shared)
+    expect(si.scoreRow).toBeNull()
+    expect(si.deltaRow).toBeNull()
+    expect(si.timeRow).not.toBeNull()
+    expectStrengthFilter(si.timeRow!)
+    const tSeries: number[][] = []
+    expect(() => {
+      for (let i = 0; i < 100; i++) {
+        shared.update(16, true)
+        tSeries.push(alphasOf(si.timeRow!))
+      }
+    }).not.toThrow()
+    const tFlat = tSeries.reduce<number[]>((acc, s) => acc.concat(s), [])
+    expect(Math.min(...tFlat)).toBeGreaterThanOrEqual(0.965)
+    expect(Math.max(...tFlat)).toBeLessThanOrEqual(1.0)
+    expect(Math.min(...tFlat)).toBeLessThan(Math.max(...tFlat))
+  })
+
+  it('NXD-32: fallback でも明滅は同じ帯域で掛かり、差分はフェード × 明滅になり、フィルタも影も付かない', () => {
+    const d = make({ mode: 'full' })
+    expect(d.renderMode).toBe('fallback')
+    const { fallbackScore, fallbackDelta, fallbackTime } = internals(d)
+    // ColorMatrix フィルタは付かない (数字の濃さはアートワーク専用)。
+    for (const t of [fallbackScore!, fallbackDelta!, fallbackTime!]) {
+      const filters = (t as unknown as { filters: unknown[] | null }).filters
+      expect(filters == null || filters.length === 0).toBe(true)
+    }
+    // 影の経路は artwork と同じく試みられるが、jsdom では付かない。
+    expect(d.children.filter(c => c instanceof Sprite)).toHaveLength(0)
+
+    const scoreAlphas: number[] = []
+    const timeAlphas: number[] = []
+    for (let i = 0; i < 100; i++) {
+      d.update(16, false)
+      scoreAlphas.push(fallbackScore!.alpha)
+      timeAlphas.push(fallbackTime!.alpha)
+    }
+    for (const a of [...scoreAlphas, ...timeAlphas]) {
+      expect(a).toBeGreaterThanOrEqual(0.965)
+      expect(a).toBeLessThanOrEqual(1.0)
+    }
+    expect(Math.min(...scoreAlphas)).toBeLessThan(Math.max(...scoreAlphas))
+    expect(Math.min(...timeAlphas)).toBeLessThan(Math.max(...timeAlphas))
+
+    // 差分: alpha = min(1, フェード × 明滅 (添字 1))、窓切れでちょうど 0。
+    let nowMs = 1600 // 上のループで進んだ表示器の蓄積時計。
+    d.notifyGain(80)
+    d.update(500, false)
+    nowMs += 500 // age 500: プラトー (フェード 1)。
+    const fade = deltaAlphaAt({ value: 80, shownAtMs: 1600 }, nowMs)
+    expect(fade).toBe(1)
+    expect(fallbackDelta!.alpha).toBeCloseTo(
+      Math.min(1, fade * nixieFlickerAt(nowMs, 1)),
+      10
+    )
+    d.update(DELTA_VISIBLE_MS, false)
+    expect(d.getDeltaString()).toBeNull()
+    expect(fallbackDelta!.alpha).toBe(0)
+  })
+
+  it('NXD-33: 質感処理はレイアウト寸法・行位置・表示文字列・再描画抑制に触れない', () => {
+    const d = make({ mode: 'full', textures: artworkTextures() })
+    const ai = artworkInternals(d)
+    const before = {
+      unitWidth: d.unitWidth,
+      unitHeight: d.unitHeight,
+      layoutWidth: ai.layout.width,
+      layoutHeight: ai.layout.height,
+      scorePos: { x: ai.scoreRow!.container.x, y: ai.scoreRow!.container.y },
+      deltaPos: { x: ai.deltaRow!.container.x, y: ai.deltaRow!.container.y },
+      timePos: { x: ai.timeRow!.container.x, y: ai.timeRow!.container.y },
+      score: d.getScoreString(),
+      time: d.getTimeString(),
+    }
+    d.notifyGain(80)
+    for (let i = 0; i < 300; i++) d.update(16, false)
+    expect(d.unitWidth).toBe(before.unitWidth)
+    expect(d.unitHeight).toBe(before.unitHeight)
+    expect(ai.layout.width).toBe(before.layoutWidth)
+    expect(ai.layout.height).toBe(before.layoutHeight)
+    expect(ai.scoreRow!.container.x).toBe(before.scorePos.x)
+    expect(ai.scoreRow!.container.y).toBe(before.scorePos.y)
+    expect(ai.deltaRow!.container.x).toBe(before.deltaPos.x)
+    expect(ai.deltaRow!.container.y).toBe(before.deltaPos.y)
+    expect(ai.timeRow!.container.x).toBe(before.timePos.x)
+    expect(ai.timeRow!.container.y).toBe(before.timePos.y)
+    expect(d.getScoreString()).toBe(before.score)
+    expect(d.getTimeString()).toBe(before.time)
+
+    // 再描画抑制 (同値 setScore / 同文字列 setElapsedMs) は大量の update
+    // の後も効く (fallback の text setter で観測)。
+    const f = make({ mode: 'full' })
+    const scoreText = internals(f).fallbackScore!
+    const timeText = internals(f).fallbackTime!
+    const scoreSpy = vi.spyOn(scoreText, 'text', 'set')
+    const timeSpy = vi.spyOn(timeText, 'text', 'set')
+    f.setScore(120)
+    expect(scoreSpy).toHaveBeenCalledTimes(1)
+    f.setElapsedMs(65_000)
+    expect(timeSpy).toHaveBeenCalledTimes(1)
+    for (let i = 0; i < 100; i++) f.update(16, false)
+    f.setScore(120)
+    expect(scoreSpy).toHaveBeenCalledTimes(1)
+    f.setElapsedMs(65_500) // 表示文字列は 01:05 のまま。
+    expect(timeSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('NXD-34: notifyGain の直後 (update を挟まない) の差分 alpha はプラトー alpha を引きずらずフェード 0 の合成値に戻る (artwork / fallback 両方)', () => {
+    const clamp01 = (v: number): number => Math.min(1, Math.max(0, v))
+    // このテストが固定する範囲: 通知直後の差分 alpha が前フレームの
+    // プラトー alpha を引きずらず、フェード 0 の合成値に戻ること。
+    // 両区間とも新規差分は age 0 でフェードが 0 のため、明滅の値その
+    // ものは結果に効かず、このテスト単独では notify 経路での明滅の
+    // 再評価の欠落は検出できない。その固定は NXD-35 が担う。
+    // artwork: 蓄積時計を prior update で既知の値 (1000ms) へ進めてから
+    // notifyGain し、update を挟まずにスプライト alpha を見る。
+    // 新規差分は shownAtMs = 1000 で age 0 のためフェードは 0 で、
+    // 合成値も 0 — 通知フレームで差分が素の alpha で閃いてはならない。
+    const d = make({ mode: 'full', textures: artworkTextures() })
+    const { deltaRow } = artworkInternals(d)
+    d.update(1000, false)
+    d.notifyGain(80)
+    const fadeAtNotify = deltaAlphaAt({ value: 80, shownAtMs: 1000 }, 1000)
+    allSprites(deltaRow!)
+      .slice(0, 3)
+      .forEach((s, i) =>
+        expect(s.alpha).toBeCloseTo(
+          clamp01(fadeAtNotify * nixieFlickerAt(1000, i)),
+          10
+        )
+      )
+    // プラトーまで進めた後の再通知でも同じく、通知直後の alpha は
+    // 前フレームのプラトー alpha を引きずらず合成値 (フェード 0) になる。
+    d.update(500, false)
+    expect(Math.max(...alphasOf(deltaRow!))).toBeGreaterThan(0.9)
+    d.notifyGain(20) // nowMs = 1500、差分は +100 に合算され窓が張り直される。
+    const fadeAtSecond = deltaAlphaAt({ value: 100, shownAtMs: 1500 }, 1500)
+    allSprites(deltaRow!)
+      .slice(0, 4)
+      .forEach((s, i) =>
+        expect(s.alpha).toBeCloseTo(
+          clamp01(fadeAtSecond * nixieFlickerAt(1500, i)),
+          10
+        )
+      )
+
+    // fallback: alpha は min(1, フェード × 明滅 (添字 1)) に一致する。
+    const f = make({ mode: 'full' })
+    const { fallbackDelta } = internals(f)
+    f.update(1000, false)
+    f.notifyGain(80)
+    expect(fallbackDelta!.alpha).toBeCloseTo(
+      Math.min(1, fadeAtNotify * nixieFlickerAt(1000, 1)),
+      10
+    )
+    f.update(500, false)
+    f.notifyGain(20)
+    expect(fallbackDelta!.alpha).toBeCloseTo(
+      Math.min(1, fadeAtSecond * nixieFlickerAt(1500, 1)),
+      10
+    )
+  })
+
+  it('NXD-35: refreshDeltaRow は現在の蓄積時計で明滅を評価し直す (前フレームの位相で stale にならない)', () => {
+    // notifyGain 経路のフェードは新規・合算とも age 0 で 0 になるため、
+    // 明滅の再評価そのものは「時計だけが進み、差分はプラトー (フェード
+    // 1) にある状態で refreshDeltaRow を再実行する」形で固定する。
+    // 蓄積時計の前進は内部状態の直接設定で再現する (壁時計は使わない)。
+    // refreshDeltaRow から applyFlicker(nowMs) を落とすと、スプライトは
+    // 前フレーム (500ms) の位相のままになり、このテストが落ちる。
+    const clamp01 = (v: number): number => Math.min(1, Math.max(0, v))
+    interface RefreshInternals {
+      nowMs: number
+      refreshDeltaRow: () => void
+    }
+    const d = make({ mode: 'full', textures: artworkTextures() })
+    const { deltaRow } = artworkInternals(d)
+    d.notifyGain(80) // shownAtMs = 0。
+    d.update(500, false) // age 500: プラトー (フェード 1)、位相は 500ms。
+    const ri = d as unknown as RefreshInternals
+    ri.nowMs = 1060
+    ri.refreshDeltaRow()
+    allSprites(deltaRow!)
+      .slice(0, 3)
+      .forEach((s, i) =>
+        expect(s.alpha).toBeCloseTo(
+          clamp01(
+            deltaAlphaAt({ value: 80, shownAtMs: 0 }, 1060) *
+              nixieFlickerAt(1060, i)
+          ),
+          10
+        )
+      )
+    // 前フレーム (500ms) の位相とは実際に異なる値になっている。
+    expect(alphasOf(deltaRow!)).not.toEqual(
+      Array.from({ length: 3 }, (_, i) =>
+        clamp01(
+          deltaAlphaAt({ value: 80, shownAtMs: 0 }, 500) *
+            nixieFlickerAt(500, i)
+        )
+      )
+    )
+
+    // fallback 差分も同じ再評価を受ける (添字 1)。
+    const f = make({ mode: 'full' })
+    const { fallbackDelta } = internals(f)
+    f.notifyGain(80)
+    f.update(500, false)
+    const rf = f as unknown as RefreshInternals
+    rf.nowMs = 1060
+    rf.refreshDeltaRow()
+    expect(fallbackDelta!.alpha).toBeCloseTo(
+      Math.min(
+        1,
+        deltaAlphaAt({ value: 80, shownAtMs: 0 }, 1060) *
+          nixieFlickerAt(1060, 1)
+      ),
+      10
+    )
+
+    // fallback の識別ケース: 上の 1060ms では明滅倍率が 1 を超え、
+    // min(1, …) で 1 に張り付くため、再評価を落としても alpha が
+    // 変わらず欠落を検出できない。倍率が 1 未満になる位相なら、
+    // 再評価の有無が alpha の差として観測できる。shownAtMs = 0 の
+    // プラトー (フェード 1) のまま蓄積時計を 150ms の位相で評価し直す
+    // ケースがそれで、倍率は nixieFlickerAt(150, 1) ≈ 0.9881 < 1。
+    // 前段の 500ms 時点の alpha は倍率 1.0146… がクランプされた 1 で、
+    // 再評価を落とすとこの 1 が stale に残り、下の合成値と食い違う。
+    const g = make({ mode: 'full' })
+    const { fallbackDelta: gDelta } = internals(g)
+    g.notifyGain(80) // shownAtMs = 0。
+    g.update(500, false)
+    expect(gDelta!.alpha).toBe(1) // クランプされた stale 値 (前提)。
+    expect(nixieFlickerAt(150, 1)).toBeLessThan(1) // 識別ケースの前提。
+    const rg = g as unknown as RefreshInternals
+    rg.nowMs = 150
+    rg.refreshDeltaRow()
+    expect(gDelta!.alpha).toBeCloseTo(
+      Math.min(
+        1,
+        deltaAlphaAt({ value: 80, shownAtMs: 0 }, 150) *
+          nixieFlickerAt(150, 1)
+      ),
+      10
+    )
+    expect(gDelta!.alpha).toBeLessThan(1)
+  })
+
+  it('NXD-36: 構築直後 (update 前) の fallback スコア・時間行は nowMs = 0 の明滅を合成済みである', () => {
+    const f = make({ mode: 'full' })
+    expect(f.renderMode).toBe('fallback')
+    const { fallbackScore, fallbackTime } = internals(f)
+    expect(fallbackScore!.alpha).toBeCloseTo(
+      Math.min(1, nixieFlickerAt(0, 0)),
+      10
+    )
+    expect(fallbackTime!.alpha).toBeCloseTo(
+      Math.min(1, nixieFlickerAt(0, 2)),
+      10
+    )
+    // 時間行 (添字 2) は位相がずれているため、素の 1 ではない。
+    expect(fallbackTime!.alpha).toBeLessThan(1)
+    expect(fallbackTime!.alpha).toBeGreaterThanOrEqual(0.965)
+  })
+})
+
+describe('NixieScoreDisplay 影テクスチャ (Issue #177)', () => {
+  it('NXD-27: Canvas 2D が使える環境では影スプライトがちょうど 1 枚、最背面に影の矩形どおり敷かれ、四辺のフェザーで alpha が実際に削られる', async () => {
+    // jsdom には Canvas 2D の実装が無いため、実 canvas 要素の
+    // getContext だけをスタブへ差し替える (plates.test.ts と同じ流儀)。
+    // スタブは no-op ではなく alpha バッファを持つ最小限のシミュレーション:
+    // 黒塗りと destination-out のグラデーション削りを実際にバッファへ
+    // 適用するため、getShadowTexture の削りループを消すと辺・隅の alpha が
+    // 1 のまま残り、このテストが落ちる (硬い黒い矩形の回帰検出)。
+    // 影テクスチャはモジュール内でキャッシュされるため、
+    // resetModules + 動的 import で新しいモジュール実体に対して構築する。
+    interface SimStop {
+      offset: number
+      alpha: number
+    }
+    class SimGradient {
+      readonly stops: SimStop[] = []
+
+      constructor(
+        readonly x0: number,
+        readonly y0: number,
+        readonly x1: number,
+        readonly y1: number
+      ) {}
+
+      addColorStop(offset: number, color: string): void {
+        const m = /rgba?\(([^)]+)\)/.exec(color)
+        const parts = m ? m[1].split(',').map(s => Number(s.trim())) : []
+        this.stops.push({ offset, alpha: parts.length >= 4 ? parts[3] : 1 })
+      }
+
+      /** 画素中心 (x, y) におけるグラデーションの alpha (端でクランプ)。 */
+      alphaAt(x: number, y: number): number {
+        const dx = this.x1 - this.x0
+        const dy = this.y1 - this.y0
+        const len2 = dx * dx + dy * dy
+        let t =
+          len2 === 0 ? 0 : ((x - this.x0) * dx + (y - this.y0) * dy) / len2
+        t = Math.min(1, Math.max(0, t))
+        const stops = [...this.stops].sort((a, b) => a.offset - b.offset)
+        if (stops.length === 0) return 0
+        if (t <= stops[0].offset) return stops[0].alpha
+        for (let i = 1; i < stops.length; i++) {
+          if (t <= stops[i].offset) {
+            const prev = stops[i - 1]
+            const span = stops[i].offset - prev.offset
+            const f = span === 0 ? 0 : (t - prev.offset) / span
+            return prev.alpha + (stops[i].alpha - prev.alpha) * f
+          }
+        }
+        return stops[stops.length - 1].alpha
+      }
+    }
+    interface SimFill {
+      gco: string
+      gradient: SimGradient | null
+    }
+    class SimContext {
+      readonly alpha: Float32Array
+      readonly fills: SimFill[] = []
+      fillStyle: string | SimGradient = ''
+      globalCompositeOperation = 'source-over'
+
+      constructor(
+        readonly width: number,
+        readonly height: number
+      ) {
+        this.alpha = new Float32Array(width * height)
+      }
+
+      createLinearGradient(
+        x0: number,
+        y0: number,
+        x1: number,
+        y1: number
+      ): SimGradient {
+        return new SimGradient(x0, y0, x1, y1)
+      }
+
+      fillRect(x: number, y: number, w: number, h: number): void {
+        const gradient =
+          this.fillStyle instanceof SimGradient ? this.fillStyle : null
+        this.fills.push({ gco: this.globalCompositeOperation, gradient })
+        const xFrom = Math.max(0, x)
+        const yFrom = Math.max(0, y)
+        const xTo = Math.min(this.width, x + w)
+        const yTo = Math.min(this.height, y + h)
+        for (let py = yFrom; py < yTo; py++) {
+          for (let px = xFrom; px < xTo; px++) {
+            const i = py * this.width + px
+            if (this.globalCompositeOperation === 'destination-out') {
+              const src = gradient ? gradient.alphaAt(px + 0.5, py + 0.5) : 1
+              this.alpha[i] *= 1 - src
+            } else if (gradient) {
+              this.alpha[i] = gradient.alphaAt(px + 0.5, py + 0.5)
+            } else {
+              this.alpha[i] = 1
+            }
+          }
+        }
+      }
+
+      alphaAt(px: number, py: number): number {
+        return this.alpha[py * this.width + px]
+      }
+    }
+    const contexts: SimContext[] = []
+    const originalCreateElement = document.createElement.bind(document)
+    const spy = vi.spyOn(document, 'createElement').mockImplementation(((
+      tag: string
+    ) => {
+      const el = originalCreateElement(tag)
+      if (tag === 'canvas') {
+        const canvas = el as HTMLCanvasElement
+        canvas.getContext = (() => {
+          const ctx = new SimContext(canvas.width, canvas.height)
+          contexts.push(ctx)
+          return ctx
+        }) as never
+      }
+      return el
+    }) as never)
+    vi.resetModules()
+    try {
+      const mod = await import('./NixieScoreDisplay')
+      const pixi = await import('pixi.js')
+      const d = new mod.NixieScoreDisplay({
+        mode: 'full',
+        textures: artworkTextures(),
+      })
+      const versus: InstanceType<typeof mod.NixieScoreDisplay>[] = []
+      try {
+        const layout = (d as unknown as ArtworkInternals).layout
+        const rect = nixieShadowRect(layout)
+        const shadow = d.children[0] as InstanceType<typeof pixi.Sprite>
+        expect(shadow).toBeInstanceOf(pixi.Sprite)
+        expect(shadow.alpha).toBe(NIXIE_SHADOW_PEAK_ALPHA)
+        expect(shadow.x).toBeCloseTo(rect.x, 10)
+        expect(shadow.y).toBeCloseTo(rect.y, 10)
+        expect(shadow.width).toBeCloseTo(rect.width, 10)
+        expect(shadow.height).toBeCloseTo(rect.height, 10)
+        // 影はちょうど 1 枚だけ (負座標へ広がる子は影だけ)。
+        expect(d.children.filter(c => c.x < 0 || c.y < 0)).toHaveLength(1)
+
+        // フェザーの実効: 影キャンバス (192×96) の alpha バッファを見る。
+        const W = 192
+        const H = 96
+        const shadowCtx = contexts.find(c => c.width === W && c.height === H)
+        expect(shadowCtx).toBeDefined()
+        // destination-out の塗りは四辺ぶんの 4 回で、各グラデーションは
+        // NIXIE_SHADOW_FEATHER_RATIO ぶんの幅を持つ。
+        const erosion = shadowCtx!.fills.filter(
+          f => f.gco === 'destination-out'
+        )
+        expect(erosion).toHaveLength(4)
+        const fadeX = W * NIXIE_SHADOW_FEATHER_RATIO
+        const fadeY = H * NIXIE_SHADOW_FEATHER_RATIO
+        const expectedSpans: [number, number, number, number][] = [
+          [0, 0, fadeX, 0],
+          [W, 0, W - fadeX, 0],
+          [0, 0, 0, fadeY],
+          [0, H, 0, H - fadeY],
+        ]
+        for (const span of expectedSpans) {
+          const found = erosion.some(f => {
+            const g = f.gradient!
+            return (
+              Math.abs(g.x0 - span[0]) < 1e-9 &&
+              Math.abs(g.y0 - span[1]) < 1e-9 &&
+              Math.abs(g.x1 - span[2]) < 1e-9 &&
+              Math.abs(g.y1 - span[3]) < 1e-9
+            )
+          })
+          expect(found).toBe(true)
+        }
+        // 隅と各辺は alpha ほぼ 0 まで削られ (画素中心評価のため厳密な
+        // 0 ではなく 0.02 未満)、中央は 1 を保ち、フェザーの中間は
+        // 中間の値になる — 削りループが無ければ辺・隅は 1 のままになる。
+        expect(shadowCtx!.alphaAt(0, 0)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(W - 1, 0)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(0, H - 1)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(W - 1, H - 1)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(W / 2, 0)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(W / 2, H - 1)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(0, H / 2)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(W - 1, H / 2)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(W / 2, H / 2)).toBe(1)
+        const midFeather = shadowCtx!.alphaAt(Math.floor(fadeX / 2), H / 2)
+        expect(midFeather).toBeGreaterThan(0.2)
+        expect(midFeather).toBeLessThan(0.8)
+
+        // 対戦構成 (コンパクト score / 共有 time) も、テクスチャが
+        // 生成できる環境では実際に影スプライトを受け取る (NXD-31 の
+        // 矩形比例の確認に加え、実物の有無をここで固定する)。
+        for (const [mode, scale] of [
+          ['score', 0.62],
+          ['time', 0.8],
+        ] as const) {
+          const v = new mod.NixieScoreDisplay({
+            mode,
+            scale,
+            textures: artworkTextures(),
+          })
+          versus.push(v)
+          const vLayout = (v as unknown as ArtworkInternals).layout
+          const vRect = nixieShadowRect(vLayout)
+          const vShadow = v.children[0] as InstanceType<typeof pixi.Sprite>
+          expect(vShadow).toBeInstanceOf(pixi.Sprite)
+          expect(vShadow.alpha).toBe(NIXIE_SHADOW_PEAK_ALPHA)
+          expect(vShadow.x).toBeCloseTo(vRect.x, 10)
+          expect(vShadow.y).toBeCloseTo(vRect.y, 10)
+          expect(vShadow.width).toBeCloseTo(vRect.width, 10)
+          expect(vShadow.height).toBeCloseTo(vRect.height, 10)
+          expect(v.children.filter(c => c.x < 0 || c.y < 0)).toHaveLength(1)
+        }
+      } finally {
+        d.destroy({ children: true })
+        for (const v of versus) v.destroy({ children: true })
+      }
+    } finally {
+      spy.mockRestore()
     }
   })
 })

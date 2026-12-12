@@ -79,6 +79,7 @@ import {
   type ProblemSession,
 } from './game/problemUrl'
 import type { ProblemDefinition } from './types/Problem'
+import { verifyProblem } from './game/problemSolver'
 import { initProblemPanel, type ProblemPanel } from './lib/problemPanel'
 import {
   fallingCells,
@@ -327,6 +328,44 @@ async function bootstrap(): Promise<void> {
     // 記録の正本は棋譜テキスト。現時点ではコンソールへ残し、#168 の
     // エクスポート UI 着地時にこの組み立てをそのまま使う。
     console.info('[amanuma] problem kifu:', serializeProblemKifu(kifu))
+  }
+
+  /**
+   * 開始した問題の解あり検証 (Issue #175)。
+   *
+   * 検証記録を持たない問題は、開始をブロックせず裏でソルバーを
+   * 1 回だけ走らせる。解が見つかればセッションの問題へ検証記録
+   * (模範解答つき) を差し替え、パネルの「解あり検証済み」表示を
+   * 更新する。見つからなければ未検証のまま何もしない
+   * (解なしとは決して表示しない)。
+   */
+  /** 検証が進行中の問題 (同一オブジェクトへの並行起動を防ぐ)。 */
+  const problemsVerifying = new Set<ProblemDefinition>()
+
+  function verifyStartedProblem(problem: ProblemDefinition): void {
+    if (problem.verification !== undefined) return
+    // 同じ問題オブジェクトの検証が既に走っていれば並行起動しない。
+    if (problemsVerifying.has(problem)) return
+    problemsVerifying.add(problem)
+    void verifyProblem(problem)
+      .then(result => {
+        if (result.status !== 'verified') return
+        // 検証中に別セッションへ移っていたら差し替えない。
+        if (currentProblemSession?.problem !== problem) return
+        currentProblemSession.problem = result.problem
+        console.info(
+          '[amanuma] problem verified solvable (Issue #175):',
+          result.problem.id,
+          `${result.kifu.moves.length} moves`
+        )
+        problemPanel?.refresh()
+      })
+      .catch(() => {
+        // 検証の失敗は静かに未検証のままにする (解なしとは表示しない)。
+      })
+      .finally(() => {
+        problemsVerifying.delete(problem)
+      })
   }
 
   /** 通常開始では問題セッションを持ち越さない (Issue #169)。 */
@@ -819,6 +858,7 @@ async function bootstrap(): Promise<void> {
         return
       }
       startProblem(sessionFromProblem(parsed.value))
+      verifyStartedProblem(parsed.value)
     },
     onStartSeed: (seed: string) => {
       const problem: ProblemDefinition = {
@@ -830,6 +870,7 @@ async function bootstrap(): Promise<void> {
         goal: { type: 'make777' },
       }
       startProblem(sessionFromProblem(problem))
+      verifyStartedProblem(problem)
     },
     // 共有リンクで完全に表現できる (純シード) 問題のときだけリンクを
     // 作る (Issue #169 レビュー SHOULD-5)。盤面 / 明示配布列つきの
@@ -844,6 +885,12 @@ async function bootstrap(): Promise<void> {
       gameScene.getState()?.seed ??
       versusScene.p1.getState()?.seed ??
       null,
+    // 解あり検証済み (Issue #175) の問題だけマーカーを出す。
+    // 未検証は null (無表示) で、「解なし」の表示は存在しない。
+    getVerificationLabel: () =>
+      currentProblemSession?.problem.verification !== undefined
+        ? '解あり検証済み'
+        : null,
   })
   problemPanel.setMode('title')
 
@@ -859,6 +906,7 @@ async function bootstrap(): Promise<void> {
     if (problemLink.ok) {
       stripProblemQueryParams()
       startProblem(problemLink.session)
+      verifyStartedProblem(problemLink.session.problem)
     } else {
       console.error('[amanuma] invalid problem link:', problemLink.error)
     }
