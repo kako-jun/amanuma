@@ -5727,7 +5727,10 @@ describe('PlayerBoard の Issue #145 空中回転と保留お邪魔同期', () =
     board.garbageReceived(3)
     expect(state.pendingGarbage).toEqual([1, 1, 4])
 
-    board.update(ticker(16)) // 着地 → 連鎖 → ターン境界 settle。
+    // Issue #141 のロックディレイ (500ms) が入ったため、着地しただけでは
+    // 固定されない。ディレイ満了まで update を回して固定 → 連鎖 →
+    // ターン境界 settle へ進める (本テストの前提は settle の順序のみ)。
+    for (let i = 0; i < 40; i++) board.update(ticker(16))
     await waitForCondition(() => arrived && state.status === 'gameover')
 
     // 未配置の残分 [1, 1] (col0/col1 満杯) の後ろに、settle 中の到着分 [2]。
