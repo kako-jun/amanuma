@@ -165,6 +165,46 @@ body {
 .problem-panel__button:hover {
   text-shadow: 0 0 3.06px rgba(165, 232, 250, 0.95);
 }
-.problem-panel__seed {
+.problem-panel__seed,
+.problem-panel__goal {
   font-variant-numeric: tabular-nums;
+}
+
+/* ゲームモード (Issue #209): ゲーム画面の操作要素は原則右下に置くため、
+   左上アンカーを外して右下へ固定し、内容も右寄せの細い列にする
+   (タイトル画面メニューの右下配置と同じ流儀)。タイトルモードは
+   右下をタイトルメニューが占めるため、上の左上配置のまま。
+   幅は max-width min(100px, 24vw) に抑える: パネルはウィンドウ右下に固定されるため、
+   幅が内容で広がると左端が盤面グリッドへ食い込む。標準ビュー寸法
+   (縦持ち 420×740 / 対戦 800×650) では 100px のとき左端は縦持ちで
+   308px 以上 (グリッド右端 304px を 4px クリア)、対戦で 688px 以上
+   (P2 グリッド右端 662px をクリア) になる。24vw の上限はそれより狭い
+   縦持ちウィンドウでもパネルをグリッドの外に保つためのもので、対戦では
+   標準ビューより狭いウィンドウでパネルは実質レターボックス帯に収まり、
+   ビューに近いアスペクト比では理論上数 px の食い込みがあり得る。 */
+.problem-panel--game {
+  left: auto;
+  top: auto;
+  right: 12px;
+  bottom: 12px;
+  align-items: flex-end;
+  text-align: right;
+  max-width: min(100px, 24vw);
+}
+.problem-panel--game .problem-panel__section {
+  align-items: flex-end;
+}
+.problem-panel--game .problem-panel__button {
+  font-size: 12px;
+  padding: 4px 6px;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.problem-panel--game .problem-panel__seed {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

@@ -67,6 +67,7 @@ import {
   buildGameStateFromProblem,
   makeProblemKifu,
   parseProblem,
+  problemGoalLabelKey,
   serializeProblemKifu,
   type ProblemBuild,
 } from './game/problem'
@@ -557,15 +558,20 @@ async function bootstrap(): Promise<void> {
     {
       // トップアウト決着でも、タイムアタック対戦では勝者の経過時間を
       // 表示する (docs/rules.md)。勝者側の state でモードを判定する。
-      onP1Win: () => {
+      onP1Win: (outcome) => {
         const state = versusScene.p1.getState()
         const kifu = versusScene.finishKifu(0, 'win')
-        if (lastProblemOutcome !== null) {
+        // 問題由来の決着では VersusScene が確定時点の outcome を
+        // 運んでくる (Issue #200 レビュー M1)。それがあれば共有の
+        // lastProblemOutcome より優先する (遅延中に相手側の結果で
+        // 上書きされていても、決着側の手数 / スコアを表示する)。
+        const problemOutcome = outcome ?? lastProblemOutcome
+        if (problemOutcome !== null) {
           showResult({
             kind: 'win',
             detailText: t('problemDetail', {
-              moves: lastProblemOutcome.movesUsed,
-              score: lastProblemOutcome.score,
+              moves: problemOutcome.movesUsed,
+              score: problemOutcome.score,
             }),
             kifu,
           })
@@ -588,15 +594,18 @@ async function bootstrap(): Promise<void> {
           })
         }
       },
-      onP2Win: () => {
+      onP2Win: (outcome) => {
         const state = versusScene.p2.getState()
         const kifu = versusScene.finishKifu(1, 'win')
-        if (lastProblemOutcome !== null) {
+        // onP1Win と同じく、運ばれてきた決着側 outcome を優先する
+        // (Issue #200 レビュー M1)。
+        const problemOutcome = outcome ?? lastProblemOutcome
+        if (problemOutcome !== null) {
           showResult({
             kind: 'lose',
             detailText: t('problemDetail', {
-              moves: lastProblemOutcome.movesUsed,
-              score: lastProblemOutcome.score,
+              moves: problemOutcome.movesUsed,
+              score: problemOutcome.score,
             }),
             kifu,
           })
@@ -630,14 +639,17 @@ async function bootstrap(): Promise<void> {
       // 問題対戦の成功も VersusScene.handleProblemEnd 経由でここへ届く
       // (Issue #169): その場合は onP*Win と同じく手数 detailText を出す
       // (棋譜はどちらの分岐でも finishKifu で確定する)。
-      onP1TimeAttackWin: () => {
+      onP1TimeAttackWin: (outcome) => {
         const kifu = versusScene.finishKifu(0, 'timeAttack')
-        if (lastProblemOutcome !== null) {
+        // onP1Win と同じく、運ばれてきた決着側 outcome を優先する
+        // (Issue #200 レビュー M1)。
+        const problemOutcome = outcome ?? lastProblemOutcome
+        if (problemOutcome !== null) {
           showResult({
             kind: 'win',
             detailText: t('problemDetail', {
-              moves: lastProblemOutcome.movesUsed,
-              score: lastProblemOutcome.score,
+              moves: problemOutcome.movesUsed,
+              score: problemOutcome.score,
             }),
             kifu,
           })
@@ -650,14 +662,17 @@ async function bootstrap(): Promise<void> {
           })
         }
       },
-      onP2TimeAttackWin: () => {
+      onP2TimeAttackWin: (outcome) => {
         const kifu = versusScene.finishKifu(1, 'timeAttack')
-        if (lastProblemOutcome !== null) {
+        // onP1Win と同じく、運ばれてきた決着側 outcome を優先する
+        // (Issue #200 レビュー M1)。
+        const problemOutcome = outcome ?? lastProblemOutcome
+        if (problemOutcome !== null) {
           showResult({
             kind: 'lose',
             detailText: t('problemDetail', {
-              moves: lastProblemOutcome.movesUsed,
-              score: lastProblemOutcome.score,
+              moves: problemOutcome.movesUsed,
+              score: problemOutcome.score,
             }),
             kifu,
           })
@@ -981,6 +996,17 @@ async function bootstrap(): Promise<void> {
       currentProblemSession?.problem.verification !== undefined
         ? t('verifiedLabel')
         : null,
+    // 現在の問題の目標表示 (Issue #200)。目標種別から辞書キーへの
+    // 対応は純粋関数 problemGoalLabelKey が決め、文言は辞書から
+    // 現在の言語で引く (パネルは言語変更時に apply() でハンドラを
+    // 読み直すため、目標表示も言語設定に追随する)。セッションが
+    // 無ければ無表示。
+    getGoalLabel: () => {
+      const label = problemGoalLabelKey(
+        currentProblemSession?.problem.goal ?? null
+      )
+      return label === null ? null : t(label.key, label.params)
+    },
   })
   syncProblemPanelMode()
 

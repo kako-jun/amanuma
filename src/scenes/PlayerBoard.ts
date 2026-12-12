@@ -68,7 +68,11 @@ import {
   stepLockDelay,
 } from '../game/lockDelay'
 import { advanceElapsedMs, isTimeAttackCleared } from '../game/mode'
-import { evaluateProblemGoal, hasSevenRunClear } from '../game/problem'
+import {
+  consumeSevenRunClears,
+  evaluateProblemGoal,
+  findSevenRunKeys,
+} from '../game/problem'
 import type {
   ProblemAttemptOutcome,
   ProblemGoal,
@@ -357,6 +361,30 @@ export class PlayerBoard extends Container {
   /** 現在の連鎖シーケンス中に 777 系特別消去が成立したか (Issue #169)。 */
   private problemSevenRunInSequence = false
   /**
+   * make777 帰属ゲートの「未消費」集合 (Issue #200): ラン開始時点の
+   * 盤面に既に存在していた 7 連続の正規キーのうち、まだ一度も
+   * 消えていないもの。
+   *
+   * 開始時点で揃っている 777 はプレイヤーが作ったものではないため、
+   * それがそのまま消えても成功に数えない。ただし消えた時点でその
+   * キーは消費され、後で同じセル位置にプレイヤーが新たに形成した
+   * 777 は成功に数える (規則と消費の遷移は純粋層の
+   * `consumeSevenRunClears` が担う)。本集合はラン単位の状態で、
+   * スナップショットは「目標が設定されている間の initWithState」と
+   * 「state がある状態での setProblemGoal」で取り直し、その後は
+   * ランの全シーケンスを通して消費が進む: 実運用 (main.ts) は
+   * 目標設定 → initWithState の順だが、テスト等の逆順でも開始盤面を
+   * 指すよう両経路で取る。リスタートは新しい state で
+   * initWithState されるため、そのたびに新しい開始盤面で取り直される。
+   */
+  private problemPendingSevenRunKeys: Set<string> = new Set()
+
+  /** ラン開始時点の 7 連続スナップショットを取り直す (Issue #200)。 */
+  private snapshotInitialSevenRuns(state: GameState): void {
+    this.problemPendingSevenRunKeys =
+      this.problemGoal !== null ? findSevenRunKeys(state) : new Set()
+  }
+  /**
    * 使用手数 (= ロックが成立したピース数、Issue #169 で問題用に導入、
    * Issue #176 で全ランの記録へ一般化)。
    *
@@ -526,6 +554,9 @@ export class PlayerBoard extends Container {
   setProblemGoal(goal: ProblemGoal | null): void {
     this.problemGoal = goal
     this.problemSevenRunInSequence = false
+    // 目標設定が initWithState より後になる経路でも開始盤面の
+    // スナップショットが取れるようにする (Issue #200)。
+    if (this.state !== null) this.snapshotInitialSevenRuns(this.state)
   }
 
   /** 現在の問題目標 (未設定なら null)。 */
@@ -569,6 +600,10 @@ export class PlayerBoard extends Container {
   /** 任意の GameState で (再) 初期化する。 */
   initWithState(state: GameState): void {
     this.state = state
+    // ラン開始時点の 7 連続スナップショット (Issue #200)。目標が
+    // 設定されている間だけ意味を持ち、リスタートのたびに新しい
+    // 開始盤面で取り直す。
+    this.snapshotInitialSevenRuns(state)
     this.frozenForResult = false
     this.isChaining = false
     // 連鎖シーケンスの所有権も手放す (Issue #87 レビュー S2)。旧 state の
@@ -1409,7 +1444,18 @@ export class PlayerBoard extends Container {
         // イベントから判定する。問題が設定されていない通常プレイ
         // では何もしない (777 でランは終わらない、Issue #148)。
         if (this.problemGoal?.type === 'make777') {
-          if (hasSevenRunClear(state, positions)) {
+          // 帰属ゲート (Issue #200): 未消費の配布フォーメーションと
+          // 同じセル位置の連続は成功に数えない。消えた連続は消費
+          // されるため、後で同じ位置に再形成された 777 は成功に
+          // 数える。プレイヤーが作った 777 だけが
+          // problemSevenRunInSequence を立てる。
+          const attribution = consumeSevenRunClears(
+            state,
+            positions,
+            this.problemPendingSevenRunKeys
+          )
+          this.problemPendingSevenRunKeys = attribution.nextPending
+          if (attribution.credited) {
             this.problemSevenRunInSequence = true
           }
         }

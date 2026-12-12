@@ -21,6 +21,13 @@
  * - プレイ中 (シード付き / 問題): 現在のシード表示とコピー、
  *   共有リンクのコピー。
  *
+ * 配置はモードで変わる (Issue #209): ゲーム画面の操作要素は原則
+ * 右下に置く (タイトル画面のメニューと同じ流儀) ため、'game' モードは
+ * ルートへ `problem-panel--game` クラスを付けて右下に固定する。
+ * 一方 'problem' モード (タイトル問題段) はタイトル画面の右下を
+ * メニューが占めるため、従来通り左上に置く。誤タップが危険な「戻る」はこの原則の例外で
+ * 左上のまま (BackButton 側の話であり、このパネルは触らない)。
+ *
  * ゲーム本体 (PixiJS) には依存せず、表示切替とコールバックだけを持つ。
  * DOM が無い環境では全て no-op。
  *
@@ -81,6 +88,14 @@ export interface ProblemPanelHandlers {
    * (未検証は無表示 — 「解なし」の表示は存在しない)。
    */
   getVerificationLabel?: () => string | null
+  /**
+   * 現在の問題の目標ラベルを返す (Issue #200)。
+   * 目標が無い (通常プレイ等) なら null で無表示。ラベルの文言は
+   * 純粋関数 `problemGoalLabelKey` (src/game/problem.ts) が決める
+   * 辞書キーとパラメータを、呼び出し側 (src/main.ts) が現在の言語で
+   * `t(...)` により組み立てる。
+   */
+  getGoalLabel?: () => string | null
 }
 
 /**
@@ -285,6 +300,9 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   // 解あり検証済みマーカー (Issue #175)。検証済みのときだけ出す。
   const verificationLabel = el('span', 'problem-panel__seed', '')
   verificationLabel.hidden = true
+  // 現在の目標表示 (Issue #200)。目標が無いときは無表示。
+  const goalLabel = el('span', 'problem-panel__goal', '')
+  goalLabel.hidden = true
   const copySeedButton = el(
     'button',
     'problem-panel__button',
@@ -303,7 +321,13 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     const url = handlers.getShareUrl()
     if (url !== null) void copyText(url)
   })
-  seedBox.append(seedLabel, verificationLabel, copySeedButton, copyLinkButton)
+  seedBox.append(
+    seedLabel,
+    goalLabel,
+    verificationLabel,
+    copySeedButton,
+    copyLinkButton
+  )
 
   root.append(formBox, pasteBox, seedBox)
   document.body.appendChild(root)
@@ -311,6 +335,9 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   let mode: ProblemPanelMode = null
   const apply = (): void => {
     root.hidden = mode === null
+    // 'game' モードだけ右下配置にする (Issue #209、CSS の
+    // .problem-panel--game が右下アンカーを担う)。
+    root.classList.toggle('problem-panel--game', mode === 'game')
     formBox.hidden = mode !== 'problem'
     pasteBox.hidden = mode !== 'problem'
     seedBox.hidden = mode !== 'game'
@@ -320,6 +347,9 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
       const verification = handlers.getVerificationLabel?.() ?? null
       verificationLabel.textContent = verification ?? ''
       verificationLabel.hidden = verification === null
+      const goal = handlers.getGoalLabel?.() ?? null
+      goalLabel.textContent = goal ?? ''
+      goalLabel.hidden = goal === null
       copySeedButton.hidden = seed === null
       // 共有リンクで表現できない問題 (盤面 / 明示配布列つき) では
       // リンクコピーを出さない (Issue #169 レビュー SHOULD-5:
