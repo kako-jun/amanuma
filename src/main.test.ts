@@ -13,6 +13,8 @@
  * (散文コメントの存在は固定しない: コメント整理で壊れる固定はしない)。
  */
 import { describe, expect, it } from 'vitest'
+import { isFooterVisibleForScene } from './lib/visit-counter'
+import { boardVisibilityForScene } from './scenes/resultOverlay'
 
 const modules = import.meta.glob<string>('./**/*.ts', {
   query: '?raw',
@@ -198,6 +200,580 @@ describe('main.ts 静的ガード (Issue #134)', () => {
   it("BB134-S08: M キー (cmd === 'mute') が sound.toggleMute() に配線されている (G1b)", () => {
     expect(mainSource).toMatch(/cmd === 'mute'\) sound\.toggleMute\(\)/)
     expect(mainSource.match(/sound\.toggleMute\(\)/g)).toHaveLength(1)
+  })
+})
+
+/**
+ * Issue #146 の静的ガード [S]。盤面コンテナの可視制御が `setActiveScene`
+ * に集約されていることを、上の #134 ガードと同じ流儀で固定する。
+ * シーンレベルの [C] テストは scenes/titleScoreLeak146.test.ts 側にある。
+ * A1 (代入文そのものと main.ts 全体の出現回数) は同ファイルの既存テスト、
+ * B1 (bootstrap 末尾の title 起動ペア) は BB134-S04 が既に固定している。
+ */
+
+/** 文字列リテラルを尊重しつつコメントだけを取り除いたソース。 */
+function codeOnly(source: string): string {
+  let out = ''
+  let i = 0
+  let quote: string | null = null
+  while (i < source.length) {
+    const c = source[i]
+    if (quote !== null) {
+      out += c
+      if (c === '\\') {
+        out += source[i + 1] ?? ''
+        i += 2
+        continue
+      }
+      if (c === quote) quote = null
+      i++
+      continue
+    }
+    if (c === "'" || c === '"' || c === '`') {
+      quote = c
+      out += c
+      i++
+      continue
+    }
+    if (c === '/' && source[i + 1] === '/') {
+      while (i < source.length && source[i] !== '\n') i++
+      continue
+    }
+    if (c === '/' && source[i + 1] === '*') {
+      i += 2
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/'))
+        i++
+      i += 2
+      continue
+    }
+    out += c
+    i++
+  }
+  return out
+}
+
+const mainCode = codeOnly(mainSource)
+
+/** `open` 位置の `{` から波括弧対応で本体を切り出す。 */
+function braceMatch(source: string, open: number): string {
+  let depth = 0
+  for (let i = open; i < source.length; i++) {
+    if (source[i] === '{') depth++
+    else if (source[i] === '}') {
+      depth--
+      if (depth === 0) return source.slice(open, i + 1)
+    }
+  }
+  throw new Error('unbalanced braces')
+}
+
+/**
+ * showResult の本体。引数オブジェクトリテラル `{ ... }` があるため
+ * functionBody の素朴な切り出しが効かず、`}): void {` の本体波括弧から取る。
+ */
+function showResultBody(): string {
+  const start = mainSource.indexOf('function showResult(')
+  expect(start).toBeGreaterThanOrEqual(0)
+  const sig = mainSource.indexOf('}): void {', start)
+  expect(sig).toBeGreaterThanOrEqual(0)
+  return braceMatch(mainSource, sig + '}): void '.length)
+}
+const SCENE_KEYS = ['title', 'single', 'versus', 'result', 'options'] as const
+
+/** setActiveScene 本体のうち switch より前の部分 (無条件代入が並ぶ領域)。 */
+function preSwitchBody(): string {
+  const body = functionBody(
+    mainSource,
+    'function setActiveScene(key: SceneKey): void'
+  )
+  return body.slice(0, body.indexOf('switch (key)'))
+}
+
+/** 代入文 `target = <rhs>` の右辺を取り出す。 */
+function assignmentRhs(body: string, target: string): string {
+  const m = body.match(new RegExp(`${target.replace(/\./g, '\\.')} = (.+)`))
+  expect(m, `assignment not found: ${target}`).not.toBeNull()
+  return m![1].trim()
+}
+
+/** `key` を束縛して右辺式を評価する (A1 の式そのものを真理値表にする)。 */
+function evalRhs(rhs: string, key: string): boolean {
+  const fn = new Function('key', `return Boolean(${rhs})`) as (
+    k: string
+  ) => boolean
+  return fn(key)
+}
+
+/** body 内の navigateTo / setActiveScene のキー文字リテラル一覧。 */
+function pairedKeys(rawBody: string): { nav: string[]; active: string[] } {
+  const body = codeOnly(rawBody)
+  const nav = [...body.matchAll(/navigateTo\('(\w+)'\)/g)].map(m => m[1])
+  const active = [...body.matchAll(/setActiveScene\('(\w+)'\)/g)].map(m => m[1])
+  return { nav: nav.sort(), active: active.sort() }
+}
+
+describe('main.ts 静的ガード (Issue #146)', () => {
+  it('T146-A2: 両代入は switch より前で無条件 (if に包まれない)、トグル形は main.ts に無い', () => {
+    const pre = preSwitchBody()
+    // switch より前に、独立した文として現れる。Issue #150 で右辺は
+    // 純粋関数 boardVisibilityForScene の結果へ変わった (形の変更のみで、
+    // 代入が setActiveScene の 1 箇所に集約される意図は不変)。
+    expect(pre).toMatch(
+      /^\s*gameScene\.board\.visible = boardVisibility\.single$/m
+    )
+    expect(pre).toMatch(/^\s*versusScene\.visible = boardVisibility\.versus$/m)
+    // 両代入を含む区間 (boardVisibility の算出から代入まで) に if 文が
+    // 無い = どちらの代入も条件付きでない。switch より前の領域全体では
+    // Issue #150 の dismissResultOverlay ガード (key !== 'result') が
+    // 唯一の if として存在するため、無条件性の検査は代入区間に限る。
+    const assignSegment = pre.slice(pre.indexOf('const boardVisibility'))
+    expect(assignSegment).not.toMatch(/\bif\s*\(/)
+    // トグル形 (!….visible の読み書き) は存在しない。
+    expect(mainSource).not.toMatch(/\.visible\s*=\s*!/)
+    expect(mainSource).not.toMatch(
+      /!\s*(gameScene\.board|versusScene|backButton)\.visible/
+    )
+  })
+
+  it('T146-A3: A1 の式が作る 5 キーの真理値表 (title/single/versus/result/options)', () => {
+    const body = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    const boardRhs = assignmentRhs(body, 'gameScene.board.visible')
+    const versusRhs = assignmentRhs(body, 'versusScene.visible')
+    // Issue #150 以降、右辺は boardVisibilityForScene(key, resultBase) の
+    // 結果そのものである (純粋関数が唯一の決定源)。ここではその配線を
+    // 固定した上で、オーバーレイ土台が無い (null) 場合の真理値表が
+    // Issue #146 の表と一致することを確認する。土台がある 'result' で
+    // 土台盤面が見えるのは Issue #150 の意図的な拡張であり、
+    // resultOverlay.test.ts の TC-150-25 が行列を固定している。
+    expect(boardRhs).toBe('boardVisibility.single')
+    expect(versusRhs).toBe('boardVisibility.versus')
+    expect(body).toContain('boardVisibilityForScene(key, resultBase)')
+    const table = Object.fromEntries(
+      SCENE_KEYS.map(k => {
+        const v = boardVisibilityForScene(k, null)
+        return [k, [v.single, v.versus]]
+      })
+    )
+    expect(table).toEqual({
+      title: [false, false],
+      single: [true, false],
+      versus: [false, true],
+      result: [false, false],
+      options: [false, false],
+    })
+  })
+
+  it("T146-C1: exitGameToTitle は setActiveScene('title') → navigateTo('title') の順で、両ケースの cancel が attachInputs 経由で共有する", () => {
+    const exitBody = functionBody(
+      mainSource,
+      'function exitGameToTitle(): void'
+    )
+    expect(exitBody.indexOf("setActiveScene('title')")).toBeGreaterThanOrEqual(
+      0
+    )
+    expect(exitBody.indexOf("setActiveScene('title')")).toBeLessThan(
+      exitBody.indexOf("sceneManager.navigateTo('title')")
+    )
+    const body = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    const singleCase = body.slice(
+      body.indexOf("case 'single':"),
+      body.indexOf("case 'versus':")
+    )
+    const versusCase = body.slice(
+      body.indexOf("case 'versus':"),
+      body.indexOf("case 'result':")
+    )
+    for (const sceneCase of [singleCase, versusCase]) {
+      // cancel コールバックとして exitGameToTitle が渡される形を固定する
+      // (BB134-S06 の包含チェックの拡張)。
+      expect(sceneCase).toMatch(
+        /attachInputs\(keyboard, touch, \(\) => \{[^}]*exitGameToTitle\(\)/
+      )
+    }
+  })
+
+  it("T146-C2: 対戦退出も同じ exitGameToTitle を使い、保存は activeSceneKey === 'single' のときだけ遷移前に行われる", () => {
+    const exitBody = functionBody(
+      mainSource,
+      'function exitGameToTitle(): void'
+    )
+    expect(exitBody).toContain(
+      "if (activeSceneKey === 'single') persistSingleRunIfResumable()"
+    )
+    expect(exitBody.indexOf('persistSingleRunIfResumable()')).toBeLessThan(
+      exitBody.indexOf("setActiveScene('title')")
+    )
+    // 保存経路の呼び出しは exitGameToTitle と visibilitychange の 2 箇所のみで、
+    // 対戦専用の退出経路 (保存付きの別関数) は存在しない。
+    expect(mainCode.match(/persistSingleRunIfResumable\(\)/g)).toHaveLength(3)
+    // 3 = 定義 + exitGameToTitle + visibilitychange ハンドラ。
+    expect(mainCode).toContain('function persistSingleRunIfResumable(): void')
+  })
+
+  it("T146-C3: ResultScene の onTitle コールバックが setActiveScene('title') + navigateTo('title') を持つ", () => {
+    const showBody = showResultBody()
+    const onTitle = functionBody(showBody, 'onTitle: () =>')
+    expect(onTitle).toContain("setActiveScene('title')")
+    expect(onTitle).toContain("sceneManager.navigateTo('title')")
+  })
+
+  it("T146-C4: OptionsScene の onBack コールバックが setActiveScene('title') + navigateTo('title') を持つ", () => {
+    const onBack = functionBody(mainSource, 'onBack: () =>')
+    expect(onBack).toContain("setActiveScene('title')")
+    expect(onBack).toContain("sceneManager.navigateTo('title')")
+  })
+
+  it('T146-C5: 全ての navigateTo( 呼び出し箇所が同じ関数/コールバック内の setActiveScene( と同じキーで対になる', () => {
+    const sites: Array<[string, string]> = [
+      ['exitGameToTitle', 'function exitGameToTitle(): void'],
+      ['options onBack', 'onBack: () =>'],
+      ['onTitleAction', 'function onTitleAction(action: TitleAction): void'],
+      ['startSingle', 'function startSingle(restoreState?: GameState): void'],
+      ['startVersus', 'function startVersus(): void'],
+    ]
+    for (const [label, marker] of sites) {
+      const { nav, active } = pairedKeys(functionBody(mainSource, marker))
+      expect(nav.length, `${label}: navigateTo site`).toBeGreaterThan(0)
+      expect(active, `${label}: paired keys`).toEqual(nav)
+    }
+    // showResult 本体 (本体 + onTitle/onRestart コールバックを含む) の対。
+    // Issue #150 で showResult は navigateTo('result') を呼ばなくなった
+    // (リザルトは土台画面の上に重ね、カメラを動かさない) ため、nav は
+    // onTitle の 'title' のみ、active は 'result' と 'title' になる。
+    // 「result への遷移はカメラを動かさない」こと自体は BB150-S01 が固定する。
+    const showPair = pairedKeys(showResultBody())
+    expect(showPair.nav).toEqual(['title'])
+    expect(showPair.active).toEqual(['result', 'title'])
+    // showResult 内の result onTitle コールバック単体でも対になる。
+    const showBody = showResultBody()
+    const onTitle = pairedKeys(functionBody(showBody, 'onTitle: () =>'))
+    expect(onTitle.nav).toEqual(['title'])
+    expect(onTitle.active).toEqual(['title'])
+    // bootstrap の初期化箇所は隣接する 2 文が対 (順序は navigate → setActive)。
+    expect(
+      mainSource.match(
+        /void sceneManager\.navigateTo\('title'\)\n\s*setActiveScene\('title'\)/g
+      )
+    ).toHaveLength(1)
+    // コード全体の navigateTo 呼び出しは上記 7 箇所ちょうど (定義・コメント除く)。
+    // Issue #146 時点の 8 箇所から、Issue #150 で showResult の
+    // navigateTo('result') が無くなった分だけ減っている。
+    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(7)
+    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(9)
+    // 9 = 定義 1 + 呼び出し 8 (bootstrap / exit / onBack / options /
+    // startSingle / startVersus / showResult 本体 / result onTitle)。
+  })
+
+  it("T146-D1: onTitleAction の case 'options' が setActiveScene('options') + navigateTo('options') を持つ", () => {
+    const body = functionBody(
+      mainSource,
+      'function onTitleAction(action: TitleAction): void'
+    )
+    const optionsCase = body.slice(
+      body.indexOf("case 'options':"),
+      body.indexOf("case 'exit':")
+    )
+    expect(optionsCase).toContain("setActiveScene('options')")
+    expect(optionsCase).toContain("sceneManager.navigateTo('options')")
+  })
+
+  it("T146-D2: gameScene の終了コールバックは showResult 経由で、showResult が setActiveScene('result') を持つ (navigateTo('result') は Issue #150 で廃止)", () => {
+    const onGameOver = functionBody(
+      mainSource,
+      'gameScene.onGameOver = (): void =>'
+    )
+    expect(onGameOver).toContain('showResult(')
+    const onComplete = functionBody(
+      mainSource,
+      'gameScene.onTimeAttackComplete = (): void =>'
+    )
+    expect(onComplete).toContain('showResult(')
+    const showBody = showResultBody()
+    expect(showBody).toContain("setActiveScene('result')")
+    // Issue #150: リザルトは別ページへ遷移せず土台の盤面の上に重ねるため、
+    // navigateTo('result') は呼ばない (BB150-S01 がコメント除去後の本体で固定)。
+    expect(codeOnly(showBody)).not.toContain("navigateTo('result')")
+  })
+
+  it('T146-D3: 対戦の終了コールバック 4 つ全てが showResult( を呼ぶ', () => {
+    // onP*Win はブロック本体、onP*TimeAttackWin は式本体の arrow
+    // (showResult({...})) なので、本体切り出しではなく marker 直後の
+    // 区間に showResult( が現れることを固定する。
+    for (const cb of [
+      'onP1Win: () =>',
+      'onP2Win: () =>',
+      'onP1TimeAttackWin: () =>',
+      'onP2TimeAttackWin: () =>',
+    ]) {
+      const i = mainSource.indexOf(cb)
+      expect(i, cb).toBeGreaterThanOrEqual(0)
+      expect(mainSource.slice(i, i + 300), cb).toContain('showResult(')
+    }
+  })
+
+  it("T146-E1: startSingle は initWithState → placeSingleBoard → setActiveScene('single') → navigateTo の順", () => {
+    // 本体内のコメントが setActiveScene('single') に言及するため、順序は
+    // コメントを除いたコードで測る。
+    const body = codeOnly(
+      functionBody(
+        mainSource,
+        'function startSingle(restoreState?: GameState): void'
+      )
+    )
+    const iInit = body.indexOf('gameScene.initWithState(state)')
+    const iPlace = body.indexOf('placeSingleBoard()')
+    const iActive = body.indexOf("setActiveScene('single')")
+    const iNav = body.indexOf("sceneManager.navigateTo('single')")
+    expect(iInit).toBeGreaterThanOrEqual(0)
+    expect(iPlace).toBeGreaterThan(iInit)
+    expect(iActive).toBeGreaterThan(iPlace)
+    expect(iNav).toBeGreaterThan(iActive)
+  })
+
+  it("T146-E2: startVersus は initWithStates の後に setActiveScene('versus') + navigateTo('versus')", () => {
+    const body = functionBody(mainSource, 'function startVersus(): void')
+    const iInit = body.indexOf('versusScene.initWithStates(s1, s2)')
+    const iActive = body.indexOf("setActiveScene('versus')")
+    const iNav = body.indexOf("sceneManager.navigateTo('versus')")
+    expect(iInit).toBeGreaterThanOrEqual(0)
+    expect(iActive).toBeGreaterThan(iInit)
+    expect(iNav).toBeGreaterThan(iActive)
+  })
+
+  it('T146-E3/E4: showResult の onRestart は cleared/gameover/timeAttack を startSingle、それ以外を startVersus へ振り分ける', () => {
+    const showBody = showResultBody()
+    const onRestart = functionBody(showBody, 'onRestart: () =>')
+    const iElse = onRestart.indexOf('else')
+    expect(iElse).toBeGreaterThan(0)
+    const ifBranch = onRestart.slice(0, iElse)
+    expect(ifBranch).toContain("opts.kind === 'cleared'")
+    expect(ifBranch).toContain("opts.kind === 'gameover'")
+    expect(ifBranch).toContain("opts.kind === 'timeAttack'")
+    expect(ifBranch).toContain('startSingle()')
+    expect(onRestart.slice(iElse)).toContain('startVersus()')
+  })
+
+  it('T146-E5: resumePendingContinue は startSingle(state) に委ね、独自の navigateTo / visible 操作を持たない', () => {
+    const body = functionBody(
+      mainSource,
+      'function resumePendingContinue(): void'
+    )
+    expect(body).toContain('startSingle(state)')
+    expect(body).not.toContain('navigateTo')
+    expect(body).not.toMatch(/\.visible/)
+  })
+
+  it('T146-E6: startSingle( / startVersus( の呼び出し元は {beginRun, onTitleAction, resumePendingContinue, result onRestart} + 定義のみ', () => {
+    // コメントを除いたコード全体での出現回数 (定義を含む)。
+    expect(mainCode.match(/startSingle\(/g)).toHaveLength(5)
+    expect(mainCode.match(/startVersus\(/g)).toHaveLength(4)
+    const beginRun = functionBody(
+      mainSource,
+      "function beginRun(kind: 'single' | 'versus'"
+    )
+    expect(beginRun).toContain('startSingle()')
+    expect(beginRun).toContain('startVersus()')
+    const onTitleAction = functionBody(
+      mainSource,
+      'function onTitleAction(action: TitleAction): void'
+    )
+    expect(onTitleAction).toContain('startSingle()')
+    expect(onTitleAction).toContain('startVersus()')
+    const resume = functionBody(
+      mainSource,
+      'function resumePendingContinue(): void'
+    )
+    expect(resume).toContain('startSingle(state)')
+    const showBody = showResultBody()
+    const onRestart = functionBody(showBody, 'onRestart: () =>')
+    expect(onRestart).toContain('startSingle()')
+    expect(onRestart).toContain('startVersus()')
+  })
+
+  it('T146-E7: ゲーム内リスタート経路 (setRestartSource の build / createVersusRestartSource) は setActiveScene も visible 代入も持たない', () => {
+    const startSingleBody = functionBody(
+      mainSource,
+      'function startSingle(restoreState?: GameState): void'
+    )
+    const build = functionBody(startSingleBody, 'build: () =>')
+    expect(build).not.toContain('setActiveScene')
+    expect(build).not.toMatch(/\.visible\s*=/)
+    const versusSource = sources['./scenes/versusRestartSource.ts']
+    expect(versusSource).toBeDefined()
+    expect(versusSource).not.toContain('setActiveScene')
+    expect(versusSource).not.toMatch(/\.visible\s*=/)
+    // main.ts 側の配線もファクトリ呼び出しのみで visible を触らない。
+    expect(mainSource).toContain(
+      'createVersusRestartSource(() => buildStateFromCurrentPuzzle())'
+    )
+  })
+
+  it('T146-F1/F2: setActiveScene の外で board/versus の visible を読み書き・退避するコードは無い (絶対代入のみが存在する)', () => {
+    // 参照そのものが setActiveScene 内の代入 1 回ずつだけ (読み出し・退避・復元なし)。
+    expect(mainCode.match(/gameScene\.board\.visible/g)).toHaveLength(1)
+    expect(mainCode.match(/versusScene\.visible/g)).toHaveLength(1)
+    expect(mainCode).not.toMatch(
+      /(const|let|var)\s+\w+\s*=\s*(gameScene\.board|versusScene)\.visible/
+    )
+  })
+
+  it('T146-G1: placeSingleBoard と refreshLayout は visible 代入を持たない', () => {
+    for (const marker of [
+      'function placeSingleBoard(): void',
+      'function refreshLayout(): void',
+    ]) {
+      expect(functionBody(mainSource, marker), marker).not.toMatch(
+        /\.visible\s*=/
+      )
+    }
+  })
+
+  it('T146-G2: setActiveScene は可視代入と switch の後に refreshLayout() を呼ぶ', () => {
+    const body = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    const iVisible = body.indexOf(
+      'versusScene.visible = boardVisibility.versus'
+    )
+    const iSwitch = body.indexOf('switch (key)')
+    const iRefresh = body.indexOf('refreshLayout()')
+    expect(iVisible).toBeGreaterThanOrEqual(0)
+    expect(iRefresh).toBeGreaterThan(iSwitch)
+    expect(iRefresh).toBeGreaterThan(iVisible)
+    expect(body.match(/refreshLayout\(\)/g)).toHaveLength(1)
+  })
+
+  it("T146-G3 [S]: bootstrap は refreshLayout() を最初の setActiveScene('title') より前に呼び、startSingle は placeSingleBoard() を setActiveScene('single') より前に呼ぶ", () => {
+    const iRefreshCall = mainSource.search(/^\s*refreshLayout\(\)$/m)
+    // bootstrap 末尾の title 起動ペアの位置 (素の最初の出現は OptionsScene の
+    // onBack 定義が先行するため、ペアの正規表現で位置を取る)。
+    const bootPair = mainSource.match(
+      /void sceneManager\.navigateTo\('title'\)\n\s*setActiveScene\('title'\)/
+    )
+    expect(bootPair?.index).toBeDefined()
+    expect(iRefreshCall).toBeGreaterThanOrEqual(0)
+    expect(iRefreshCall).toBeLessThan(bootPair!.index!)
+    const startSingleBody = codeOnly(
+      functionBody(
+        mainSource,
+        'function startSingle(restoreState?: GameState): void'
+      )
+    )
+    expect(startSingleBody.indexOf('placeSingleBoard()')).toBeLessThan(
+      startSingleBody.indexOf("setActiveScene('single')")
+    )
+  })
+
+  it('T146-H1: 表示器レベルの visible 代入は無く、setActiveScene 内の .visible = の対象は backButton / gameScene.board / versusScene のみ', () => {
+    expect(mainSource).not.toMatch(/(scoreDisplay|Display)\.visible\s*=/)
+    const body = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    const targets = [...body.matchAll(/([\w.]+)\.visible\s*=/g)].map(m => m[1])
+    expect(targets.sort()).toEqual([
+      'backButton',
+      'gameScene.board',
+      'versusScene',
+    ])
+  })
+
+  it('T146-I1: setActiveScene の switch 前に backButton / board / versus / フッターの 4 つが無条件に並ぶ', () => {
+    const pre = preSwitchBody()
+    const iBack = pre.indexOf(
+      "backButton.visible = key === 'single' || key === 'versus'"
+    )
+    const iBoard = pre.indexOf(
+      'gameScene.board.visible = boardVisibility.single'
+    )
+    const iVersus = pre.indexOf('versusScene.visible = boardVisibility.versus')
+    const iFooter = pre.indexOf(
+      'setFooterMetaVisible(isFooterVisibleForScene(key))'
+    )
+    expect(iBack).toBeGreaterThanOrEqual(0)
+    expect(iBoard).toBeGreaterThan(iBack)
+    expect(iVersus).toBeGreaterThan(iBoard)
+    expect(iFooter).toBeGreaterThan(iVersus)
+    // 4 つの無条件代入が並ぶ区間 (backButton 代入以降) に if は無い。
+    // 区間より前には Issue #150 の dismissResultOverlay ガードだけが
+    // if として存在する (T146-A2 の注記参照)。
+    expect(pre.slice(iBack)).not.toMatch(/\bif\s*\(/)
+  })
+
+  it('T146-I2: 統合真理値表 (back, B, V, footer): title→(F,F,F,T) / single→(T,T,F,F) / versus→(T,F,T,F) / result,options→(F,F,F,F)', () => {
+    const body = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    const backRhs = assignmentRhs(body, 'backButton.visible')
+    const boardRhs = assignmentRhs(body, 'gameScene.board.visible')
+    const versusRhs = assignmentRhs(body, 'versusScene.visible')
+    // Issue #150 以降、盤面側の右辺は boardVisibilityForScene の結果。
+    // オーバーレイ土台が無い (null) 場合の表が Issue #146 の統合表と
+    // 一致することを固定する (土台がある 'result' の拡張は TC-150-25)。
+    expect(boardRhs).toBe('boardVisibility.single')
+    expect(versusRhs).toBe('boardVisibility.versus')
+    const table = Object.fromEntries(
+      SCENE_KEYS.map(k => {
+        const v = boardVisibilityForScene(k, null)
+        return [
+          k,
+          [
+            evalRhs(backRhs, k),
+            v.single,
+            v.versus,
+            isFooterVisibleForScene(k),
+          ],
+        ]
+      })
+    )
+    expect(table).toEqual({
+      title: [false, false, false, true],
+      single: [true, true, false, false],
+      versus: [true, false, true, false],
+      result: [false, false, false, false],
+      options: [false, false, false, false],
+    })
+  })
+
+  it('T146-I3: 出現回数 — backButton.visible = は 2、setActiveScene 内の setFooterMetaVisible( は 1、各コンテナ代入は setActiveScene 内に 1 回ずつ', () => {
+    expect(mainSource.match(/backButton\.visible =/g)).toHaveLength(2)
+    const body = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    expect(body.match(/setFooterMetaVisible\(/g)).toHaveLength(1)
+    expect(body.match(/gameScene\.board\.visible =/g)).toHaveLength(1)
+    expect(body.match(/versusScene\.visible =/g)).toHaveLength(1)
+    // main.ts 全体での各 1 回は scenes/titleScoreLeak146.test.ts の既存テストが固定。
+  })
+
+  it('T146-I4: BackButton は exitGameToTitle で生成され、両ゲームシーンの Esc コールバックも同じ exitGameToTitle', () => {
+    expect(mainSource).toContain('new BackButton(() => exitGameToTitle())')
+    const body = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    const singleCase = body.slice(
+      body.indexOf("case 'single':"),
+      body.indexOf("case 'versus':")
+    )
+    const versusCase = body.slice(
+      body.indexOf("case 'versus':"),
+      body.indexOf("case 'result':")
+    )
+    for (const sceneCase of [singleCase, versusCase]) {
+      expect(sceneCase).toMatch(
+        /attachInputs\(keyboard, touch, \(\) => \{[^}]*exitGameToTitle\(\)/
+      )
+    }
   })
 })
 

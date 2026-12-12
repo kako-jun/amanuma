@@ -108,6 +108,20 @@ export function findLandingRow(state: GameState): number | null {
 }
 
 /**
+ * ロックで固定されたセルの位置 (Issue #143)。
+ *
+ * `lockFallingBlock` が固定した各セルの (value, col, row)。row < 0 は
+ * はみ出しセル。ロック直後の settle (`applyLockedCellsGravityStep`) が
+ * 「ピースのセル」を識別するための実行時情報であり、GameState には
+ * 保存しない (シリアライズ対象外)。
+ */
+export interface LockedCell {
+  value: BlockValue
+  col: number
+  row: number
+}
+
+/**
  * fallingBlock を固定し、`state.fallingBlock` を null にする。
  *
  * - mutate する。
@@ -125,13 +139,17 @@ export function findLandingRow(state: GameState): number | null {
  *   ため、この全体 no-op は防御的な扱いに留まり、通常プレイの着地が
  *   部分固定になることは元々なかった。
  *   呼び出し側で `findLandingRow` の戻り値を使って row を確定してから呼ぶことを推奨。
+ * - 戻り値 (Issue #143): 固定したセルの位置一覧 (`LockedCell[]`)。
+ *   固定しなかった場合 (fallingBlock が無い / 全体 no-op) は null。
+ *   呼び出し側はこれをロック直後の settle に渡し、固定されたセルの
+ *   うち接地していないものをセル単位で落とす。
  */
-export function lockFallingBlock(state: GameState): void {
+export function lockFallingBlock(state: GameState): LockedCell[] | null {
   const falling = state.fallingBlock
-  if (falling === null) return
+  if (falling === null) return null
   const anchorRow = Math.round(falling.row)
   const cells = fallingCells(falling)
-  const targets = cells.map(cell => ({
+  const targets: LockedCell[] = cells.map(cell => ({
     value: cell.value,
     col: falling.col + cell.dCol,
     row: anchorRow + cell.dRow,
@@ -141,19 +159,19 @@ export function lockFallingBlock(state: GameState): void {
   // 一意性から起きないが、既存はみ出しとの重複はありうる。
   const existingOverflow = state.overflowCells ?? []
   for (const target of targets) {
-    if (target.col < 0 || target.col >= state.cols) return
+    if (target.col < 0 || target.col >= state.cols) return null
     if (target.row < 0) {
       if (
         existingOverflow.some(
           o => o.col === target.col && o.row === target.row
         )
       ) {
-        return
+        return null
       }
       continue
     }
-    if (target.row >= state.rows) return
-    if (state.board[target.row][target.col] !== null) return
+    if (target.row >= state.rows) return null
+    if (state.board[target.row][target.col] !== null) return null
   }
   for (const target of targets) {
     if (target.row < 0) {
@@ -168,6 +186,7 @@ export function lockFallingBlock(state: GameState): void {
     state.board[target.row][target.col] = target.value
   }
   state.fallingBlock = null
+  return targets
 }
 
 /**
@@ -468,6 +487,97 @@ export function applyGravityStep(state: GameState): boolean {
   if (nextOverflow !== null) {
     nextOverflow.sort((a, b) => a.col - b.col || a.row - b.row)
     state.overflowCells = nextOverflow
+  }
+
+  return moved
+}
+
+/**
+ * ロックしたピースのセルだけに重力を 1 セル分適用する (Issue #143)。
+ *
+ * - mutate する (`state` と `cells` の各要素の row)。
+ * - 戻り値: 対象セルのうち 1 つでも動いたかどうか。呼び出し側は false に
+ *   なるまで繰り返し呼ぶことで、ロックしたセルをセル単位で落とし切れる
+ *   (連結の解除)。対象外のセルは一切動かさない。
+ * - 各対象セルは、自列にある対象外セルのうち自分の真下に最も近いもの
+ *   (無ければ床) と、その下に既に接地した対象セルとに支持される位置まで
+ *   落ちる。対象セル同士の上下順序は保たれる。同列の対象セルは下のもの
+ *   から目標行を決めるため、1 セル進めても衝突は起きない
+ *   (`applyGravityStep` と同じ考え方)。
+ * - はみ出しの対象セル (row < 0) も自列の行座標にあるセルとして参加し、
+ *   自列に空きがあれば 1 ステップごとに 1 セルずつ沈んで盤面内へ入る。
+ *   満杯列の上では支持が row 0 になるため動かず、はみ出しとして残る
+ *   (Issue #70 / #71 の意味論は変えない)。
+ * - 既に全対象セルが接地していれば false を返して何も変えない (冪等)。
+ *   1 セルピースは着地時点で必ず接地しているため、常に従来通り no-op。
+ */
+export function applyLockedCellsGravityStep(
+  state: GameState,
+  cells: readonly LockedCell[]
+): boolean {
+  if (cells.length === 0) return false
+  const { rows, board } = state
+  let moved = false
+
+  // 列ごとに処理する (対象セルは列を跨いで干渉しない)。
+  const cols = [...new Set(cells.map(c => c.col))]
+  for (const col of cols) {
+    const targets = cells.filter(c => c.col === col)
+    const targetKeys = new Set(targets.map(c => c.row))
+
+    // 支持になる対象外セルの行 (はみ出しは負、盤面は 0..rows-1)。
+    const blockers: number[] = []
+    for (const o of overflowCellsOf(state)) {
+      if (o.col === col && !targetKeys.has(o.row)) blockers.push(o.row)
+    }
+    for (let r = 0; r < rows; r++) {
+      if (board[r][col] !== null && !targetKeys.has(r)) blockers.push(r)
+    }
+
+    // 目標行: 下の対象セルから順に、真下の支持 (blocker か床) と
+    // 既に決まった下の対象セルの目標行 - 1 のうち小さい方。現在行より
+    // 上へは動かさない。
+    const sorted = [...targets].sort((a, b) => b.row - a.row)
+    const targetRowOf = new Map<LockedCell, number>()
+    let settledBelow: number | null = null
+    for (const cell of sorted) {
+      let support = rows // 床の番兵 (row = rows の直上が最下段)。
+      for (const b of blockers) {
+        if (b > cell.row && b < support) support = b
+      }
+      let target = support - 1
+      if (settledBelow !== null) target = Math.min(target, settledBelow - 1)
+      target = Math.max(target, cell.row)
+      targetRowOf.set(cell, target)
+      settledBelow = target
+    }
+    if (sorted.every(c => targetRowOf.get(c) === c.row)) continue
+
+    // 列内の対象セルを一旦取り除いてから、1 セル進めた位置へ書き戻す。
+    if (state.overflowCells) {
+      state.overflowCells = state.overflowCells.filter(
+        o => !(o.col === col && targetKeys.has(o.row))
+      )
+    }
+    for (const cell of targets) {
+      if (cell.row >= 0) board[cell.row][col] = null
+    }
+    for (const cell of targets) {
+      const target = targetRowOf.get(cell)!
+      if (cell.row < target) {
+        cell.row += 1
+        moved = true
+      }
+      if (cell.row < 0) {
+        ;(state.overflowCells ??= []).push({
+          value: cell.value,
+          col,
+          row: cell.row,
+        })
+      } else {
+        board[cell.row][col] = cell.value
+      }
+    }
   }
 
   return moved

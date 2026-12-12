@@ -72,7 +72,7 @@ src/
 │   └── spawn.ts            # スポーン処理の一本化 + Next キュー進行 + 着水判定 enteredWater (Issue #68)
 ├── input/                  # Issue #20
 │   ├── KeyboardManager.ts  # キーマップ → KeyboardCommand へ変換、handler に通知
-│   ├── TouchManager.ts     # PointerEvent → TouchCommand (ブロック基準 4 方向タップ・上下スワイプ) 分類
+│   ├── TouchManager.ts     # PointerEvent → TouchCommand (ブロック基準 4 方向タップ・上下スワイプ・2 本指回転、対戦は領域分割) 分類
 │   └── constants.ts        # DROP_BOOST_VELOCITY / FAST_FALL_VELOCITY 等の入力解釈用定数
 ├── audio/                  # Issue #22
 │   ├── SoundManager.ts     # WebAudio + HTMLAudioElement で SFX/BGM、ミュート永続化
@@ -315,7 +315,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 1. `state.status !== 'playing'` または `isChaining` なら描画のみ。
 2. `fallingBlock` が空中フェーズ (Issue #71) なら物理を進めずタイマーだけ減らす (下記「空中フェーズ」参照)。落下フェーズなら `stepUnderwaterPhysics(state, deltaMS)` で物理を進める。
 3. `findLandingRow(state)` で着地 row (アンカー行) を取得し、アンカー行 (`fallingBlock.row`) がそれ以上なら着地と判定。満杯列では着地 row は負になり得る (はみ出し着地)。
-4. 着地時は row をスナップして `lockFallingBlock(state)` → `runChain()` を起動 (`isChaining = true`)。
+4. 着地時は row をスナップして `lockFallingBlock(state)` → `runChain()` を起動 (`isChaining = true`)。Issue #143 以降、`lockFallingBlock` は固定したセルの位置一覧を返し、`PlayerBoard.runBoardChain` が `runChain` の前に `settleAfterLock` (50ms ごとに 1 セル、`applyLockedCellsGravityStep`) でそのセルだけを落とし切る: ピースの連結はロックの瞬間に解け、接地していないセルはセル単位で落ちてから初めて消去判定に参加する。対象はロックしたセルだけに限定し、既存セルに対する判定 → 消去 → 重力の順序 (`runChain` の契約) は変えない。
 5. `runChain` が解決したら:
    - 水面ルール (Issue #71): はみ出しセル (`state.overflowCells`) が 1 つでも残っていれば `state.status = 'gameover'`。合計 7 の消去は得点のみで、ターゲット 7 全消しでは終了しない (Issue #83 でスコア制に是正し、`cleared` 遷移は撤去)。
    - どちらでもなければ `spawnNextBlock(state)` (`src/game/spawn.ts`) でスポーンする: Next キュー `state.nextBlocks` (常に 2 個、`NEXT_QUEUE_LENGTH = 2`。[0] = 次に落ちるピース、[1] = その次) の先頭ピースを新しい `fallingBlock` にセットし、キューを 1 つ進めて末尾を `generatePiece()` で補充する。スポーンは空中へ常に行うため、スポーン不能による `gameover` は無い。
@@ -389,9 +389,9 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 - **ピースモデル** (`src/game/piece.ts`): `FallingBlock` はアンカー (`col` / `row` / `velocity` / `value` = アンカーセルの値) に加え、セル集合 `cells: { value, dCol, dRow }[]` (アンカーからの相対オフセット) を持つ。`cells` を持たない `fallingBlock` は 1 セルピースとして解釈する (`fallingCells()` が単一アンカーセルへフォールバックする)。形は `PieceShape` (single / domino / l / j / straight) で、既定の向きのオフセット表 `SHAPE_CELL_OFFSETS` と出現率 `PIECE_SHAPE_WEIGHTS` (single 50% / domino 20% / 3 セル各 10%) は `piece.ts` の定数が唯一の定義場所。`generatePiece(rng)` が形を抽選し、セルごとに `generateBlockValue(rng)` で値を引く。
 - **移動・着地の一般化** (`src/game/board.ts`): `canMoveFallingTo` は全セルを対象列で検証する (行は従来通り floor / ceil の両方)。`findLandingRow` はピースが跨ぐ列ごとに「その列で一番下のセル」が当たる位置を求め、最小の (= 最初に接する) アンカー行を返す。`lockFallingBlock` はセルごとに盤面 / はみ出しへ振り分ける (上記「はみ出しセル」参照)。
-- **回転** (`rotateFallingBlock(state, direction)`、`src/game/piece.ts` の純粋関数): オフセットをアンカー中心に 90° 回転 (CW: `(dCol, dRow) → (-dRow, dCol)`)。全セルが列範囲内・盤面行未満で、確定済みセルと重ならなければ成立。水面より上 (row < 0) は重なり判定の対象外。不成立ならアンカー列キック `[0, -1, +1]` の順に試し、全滅なら state を変えずに失敗を返す。入力はキーボード Z (左) / X (右) とタッチの 2 本指ひねり (累積 ±45°、`src/input/TouchManager.ts`)。空中フェーズでも回転でき、タイマーはリセットされない。
+- **回転** (`rotateFallingBlock(state, direction)`、`src/game/piece.ts` の純粋関数): オフセットをアンカー中心に 90° 回転 (CW: `(dCol, dRow) → (-dRow, dCol)`)。全セルが列範囲内・盤面行未満で、確定済みセルと重ならなければ成立。水面より上 (row < 0) は重なり判定の対象外。不成立ならアンカー列キック `[0, -1, +1]` の順に試し、全滅なら state を変えずに失敗を返す。入力はキーボード Z (左) / X (右) とタッチの 2 本指ジェスチャ (ひねり = 累積 ±45°、2 本指ドラッグ = 重心の水平移動 累積 ±50px、Issue #142。いずれも `src/input/TouchManager.ts`、詳細は下記「2 本指回転と対戦の領域分割」参照)。空中フェーズでも回転でき、タイマーはリセットされない。
 - **物理・描画**: 水中物理は従来通りアンカー (`row` / `velocity`) だけを進める。着水判定 (`enteredWater`) はピースの一番下のセルの行で判定する。`BoardRenderer` は落下ピースの全セルをはみ出しセルと同様にガラスブロック + 数字で描き、着地セルの visual はピース全体が rigid に沈み込むようアンカーの補間状態からセルごとの差分を足して引き継ぐ。テキストプールは実際の描画数 (占有盤面セル + はみ出し + 落下ピースのセル + 保留お邪魔) ちょうどまで拡張される。
-- **対戦**: 両プレイヤーとも同じスポーン経路 (`spawnNextBlock`) でピースを引く。P2 は自動落下のみで回転コマンドは発行されない。保留お邪魔は従来通り 1 セルずつ盤面へ落ち、確定したセルは通常セルとして扱われる (保留中は着地・連鎖・水面の各判定に参加しない)。
+- **対戦**: 両プレイヤーとも同じスポーン経路 (`spawnNextBlock`) でピースを引く。本 Issue 時点では P2 は自動落下のみで回転コマンドは発行されなかったが、Issue #142 で対戦タッチが画面中央の領域分割になったため、P2 領域の 2 本指ジェスチャは P2 盤面へ回転コマンドを送る (キーボードは引き続き P1 のみ)。保留お邪魔は従来通り 1 セルずつ盤面へ落ち、確定したセルは通常セルとして扱われる (保留中は着地・連鎖・水面の各判定に参加しない)。
 
 ### ガラスの実在感レイヤー (Issue #79)
 
@@ -450,10 +450,12 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 | タップ: 列ストリップ内かつ矩形より下 (y > `rect.bottomPx`) | `drop`     |
 | 長押し: 列ストリップ内かつ矩形より下を開始位置からほぼ動かず `dropHoldDelayMs` (既定 100ms) 以上押し続ける | `dropStart` (ポインタ終了で `dropEnd`) |
 | タップ: 矩形内 (4 辺ちょうどを含む)              | (コマンドなし = 無移動) |
+| 2 本指ひねり: 2 点間ベクトルの角度変化の累積が +45° 超 / -45° 未満 | `rotateRight` / `rotateLeft` (Issue #110) |
+| 2 本指ドラッグ: 2 点の重心の水平移動の累積が +50px 超 / -50px 未満 | `rotateRight` / `rotateLeft` (Issue #142) |
 
 - 左右判定は上下位置によらない。上下ゾーンは列ストリップ内 (`startPx <= x <= endPx`) のみに存在し、ストリップ外のタップはブロックより上 / 下でも左右移動になる (斜めタップでの上下誤爆防止)。
 - 横スワイプ・スワイプ未満の微動はタップ扱いに倒れ、開始位置で上表の分類を行う。
-- 2 本目以降のポインタは無視 (`active` で 1 本のみ追跡)。`pointercancel` で追跡解除。Issue #105 以降は window の `blur` と `detach()` でも追跡を打ち切り、長押し中なら先に `dropEnd` を発火する (加速が付いたまま残らないようにするため)。
+- ポインタは領域 (下記「2 本指回転と対戦の領域分割」参照) ごとのコンテキストで追跡する: 1 本目が単独ジェスチャ (`active`)、同じ領域の 2 本目が加わると 2 本指ジェスチャ (ひねり / ドラッグ) の組になり、単独分類は抑止される。`pointercancel` で追跡解除。Issue #105 以降は window の `blur` と `detach()` でも追跡を打ち切り、長押し中なら先に `dropEnd` を発火する (加速が付いたまま残らないようにするため)。
 - スワイプ閾値は `TouchManagerOptions.swipeThresholdPx` で差し替え可能 (既定 50px)。長押し開始までの時間は `TouchManagerOptions.dropHoldDelayMs` で差し替え可能 (既定 100ms、Issue #105)。
 
 #### タップ基準矩形 provider (`TapSplitProvider`)
@@ -461,8 +463,16 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 `TouchManager.setTapSplitProvider(provider)` で、落下ブロックの矩形 (canvas CSS px 座標系の `TapSplitRect { startPx, endPx, topPx, bottomPx }`) を返す provider を差し込める。provider は `pointerup` のたびに評価される (Issue #105 以降は長押し判定のタイマー満了時にも評価されうる。pointerdown では呼ばない)。
 
 - provider 未設定、provider が `null` を返したとき (落下ブロックが存在しない場面)、および provider が例外を投げたときは、従来の画面半分ルールにフォールバックする (x < canvas 幅 / 2 → `left`、それ以外 → `right`。中央ちょうどは右扱い)。provider は任意の拡張であり、その失敗で基本入力である左右移動を失わせないための設計。
-- 配線は `main.ts` の `setActiveScene` が担う: シングルでは `gameScene.board`、対戦では `versusScene.p1` (対戦のタッチは P1 のみ) の落下ブロックを参照する closure を設定し、タイトル / リザルトでは `null` を渡して解除する。closure は `layoutMode` / `viewW` 等の可変変数を参照するため、リサイズやレイアウトモード変更に自動で追従する。
+- 配線は `main.ts` の `setActiveScene` が担う: シングルでは `gameScene.board` の落下ブロックを参照する closure を既定領域へ設定する。対戦では Issue #142 以降、`setTapSplitProviderForRegion` で領域 `'p1'` / `'p2'` ごとに各盤面の落下ブロックを参照する closure を設定する (下記「2 本指回転と対戦の領域分割」参照)。タイトル / リザルトでは `null` を渡して解除する。closure は `layoutMode` / `viewW` 等の可変変数を参照するため、リサイズやレイアウトモード変更に自動で追従する。
 - 矩形の算出は `src/scenes/layout.ts` の純粋関数 `fallingBlockTapRect` が担う: 盤面原点 + 列・行 × `CELL_SIZE` でビュー座標の矩形を求め、canvas CSS サイズ / ビューサイズの比でスケールする。空中フェーズでは row が `SPAWN_ROW` (-2) のため `topPx` は負値になりうる (盤面より上空の矩形として正しい)。
+
+#### 2 本指回転と対戦の領域分割 (Issue #110 / #142)
+
+スマホでの回転は **2 本指ジェスチャのみ** で発火する。タップでは回転しない (斜めタップ回転は Issue #142 で提案されたが、左右移動だけしたいときに誤爆するため kako-jun が不採用にした。#84 のタップ分類は不変)。
+
+- **ひねり (Issue #110)**: 2 点間ベクトルの角度変化を累積し、`TWIST_ROTATE_THRESHOLD_RAD` (±45°) を超えたら `rotateRight` (時計回り) / `rotateLeft` を 1 回発火して再び溜め直す (re-arm)。
+- **2 本指ドラッグ (Issue #142)**: 2 点の重心 (centroid) の符号付き水平移動量を累積し、`TWIST_DRAG_THRESHOLD_PX` (±50px) を超えたら `rotateRight` (右へのなぞり) / `rotateLeft` (左へのなぞり) を 1 回発火して再び溜め直す。斜めドラッグは水平成分だけで判定し、純粋に縦方向のドラッグや、ほぼ静止した 2 本指では何も発火しない。どちらの測り方が発火しても **両方の累積をリセット** する (1 回の越境 = 回転 1 回)。単独タッチのタップ / スワイプ分類には一切手を入れない。
+- **領域分割 (Issue #142)**: 対戦は 1 画面ローカル 2 人プレイで、`TouchManager.setRegionResolver` に渡す resolver が押下位置から領域 id を決める。`main.ts` は対戦時に画面中央 (canvas CSS 幅の半分) で分割する resolver を配線する: 左半分 = `'p1'`、右半分 = `'p2'`、中央ちょうど (`x < width / 2` でない側) は `'p2'`。各ポインタは pointerdown の時点で領域へ固定され、以後その領域のコンテキストで追跡される。同じ領域の 2 本指だけが組になって 2 本指ジェスチャになり、別領域に 1 本ずつのポインタは回転にならず、それぞれ独立した単独ジェスチャとして自領域の provider (自盤面の落下ブロック矩形) で分類される。コマンドは `handler(cmd, regionId)` で通知され、`VersusScene` が `'p2'` のみ P2 盤面、それ以外 (既定領域・`'p1'`) を P1 盤面へ振り分ける。シングルでは resolver を設定しないため全ポインタが既定領域 (`DEFAULT_TOUCH_REGION`) になり、従来通りの挙動になる。`setRegionResolver(null)` は全領域の状態を破棄する。
 
 ### ソフトドロップ (fast-fall ラッチ、`PlayerBoard.tryDrop`)
 
@@ -482,7 +492,7 @@ Issue #84 で一発ブースト方式からラッチ式に作り替えた。
 - `dropStart` が発火したジェスチャでは、pointerup のタップ分類が 'drop' でも再発火しない (長押し区間にラッチを重ねない)。下スワイプの 'drop' は従来通り発火する。上ゾーンの長押しでは何も発火せず、ハードドロップは pointerup の 1 回だけ。
 - `PlayerBoard.startFastFall` は開始時点の落下ブロックに束縛された長押し状態 (`fastFallHeld` / `fastFallHeldBlock`) を立て、`endFastFall` で解除する。着地・スポーン・初期化でも解除される。
 - `endFastFall` の速度の戻し方は区間で異なる: 水中では速度に触らず、水中物理の粘性抵抗が終端速度へ自然に減衰させる。空中 (対象ブロックがまだ落下中で `row < WATER_ENTRY_ROW`) には抵抗が無く自然減衰しないため、スポーン位置から静止で自由落下した場合のその row での速度 (`src/physics/UnderwaterPhysics.ts` の純粋関数 `freeFallVelocityAtRow`) へ明示的にクランプして通常速度へ戻す。
-- シーン切替時の teardown は `TouchManager.detach` を経由しない (本番の `main.ts` は共有 Manager を付けたまま、`attachInputs` の戻り値の unsubscribe だけを呼ぶ) ため、`GameScene` / `VersusScene` (P1) の unsubscribe 自身が `endFastFall` を 1 回だけ呼んで長押しを終わらせる (繰り返し呼び出しは安全)。
+- シーン切替時の teardown は `TouchManager.detach` を経由しない (本番の `main.ts` は共有 Manager を付けたまま、`attachInputs` の戻り値の unsubscribe だけを呼ぶ) ため、`GameScene` / `VersusScene` の unsubscribe 自身が `endFastFall` を 1 回だけ呼んで長押しを終わらせる (繰り返し呼び出しは安全。対戦は P1 を無条件に、P2 は長押し中だったときだけ終わらせる)。
 - ラッチ (`fastFallLatched`) も Issue #105 で対象ブロックの参照 (`fastFallLatchBlock`) と対で記録するようになり、`update` は参照が一致するブロックにだけ速度下限を適用する。別ブロックの参照が残っていたら持ち越しとして解除するため、解除経路の取りこぼしがあっても次のブロックへは漏れない。長押し側も同様で、対象参照が現在のブロックと食い違っていたら `update` の判定時点で長押し状態自体を解除する。
 
 ### ハードドロップ (`PlayerBoard.tryHardDrop`)
@@ -620,7 +630,7 @@ Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`s
 - `src/game/randomBlocks.test.ts` — 境界値検証 + 100,000 試行で 7 の出現率が 2% に収束することを確認。
 - `src/game/ChainRunner.test.ts` — 単発消去、重力経由の 2 連鎖、7+7+7 + 重力後の連続消去、消去 0 件で即終了。`stepDelayMs: 0` で実時間 wait を除去。`onClear` フック (#19) の呼び出し回数 / 引数 / 呼び出しタイミング (clearCells 前) も検証。
 - `src/input/KeyboardManager.test.ts` — `KeyboardEvent` 発火でキー → コマンド変換、`preventDefault`、unsubscribe、attach 重複防御を検証 (jsdom)。Issue #84 で `ArrowUp` → `hardDrop`、テンキー (`e.code`) と数字キーの空間マッピング (5 = 無アクション、数字キー 2 は無割当) の検証を追加。
-- `src/input/TouchManager.test.ts` — `PointerEvent` 発火でタップ位置・上下スワイプの分類、閾値カスタム、2 本目無視、`pointercancel` を検証 (jsdom)。Issue #84 で provider によるブロック基準 4 方向分類 (矩形内 = 無移動、ストリップ外の上下 = 左右)、provider 未設定 / null / 例外時の画面半分フォールバックの検証を追加。Issue #105 で長押しソフトドロップ (`dropStart` / `dropEnd` の対発火、保持タイマー満了前の移動での取り消し、長押し後の pointerup で `drop` を再発火しないこと、上ゾーン長押しの無発火、pointercancel / window blur / detach での `dropEnd`、provider の評価タイミング) の検証を追加。
+- `src/input/TouchManager.test.ts` — `PointerEvent` 発火でタップ位置・上下スワイプの分類、閾値カスタム、2 本目無視、`pointercancel` を検証 (jsdom)。Issue #84 で provider によるブロック基準 4 方向分類 (矩形内 = 無移動、ストリップ外の上下 = 左右)、provider 未設定 / null / 例外時の画面半分フォールバックの検証を追加。Issue #105 で長押しソフトドロップ (`dropStart` / `dropEnd` の対発火、保持タイマー満了前の移動での取り消し、長押し後の pointerup で `drop` を再発火しないこと、上ゾーン長押しの無発火、pointercancel / window blur / detach での `dropEnd`、provider の評価タイミング) の検証を追加。Issue #142 で 2 本指ドラッグ回転 (重心の水平移動 ±50px で発火、斜めは水平成分のみ、縦のみ・静止は無発火、発火時に角度・ドラッグ両方の累積をリセット) と領域分割 (押下時に領域を固定、同領域の 2 本指のみ組になる、別領域のポインタは独立した単独ジェスチャとして自領域の provider で分類される) の検証を追加。
 - `src/scenes/effects/BubbleParticleSystem.test.ts` — `emitBubbles` での生成数、`update` の上昇移動、寿命到達での自動削除、`destroy()` のクリア (jsdom + 決定論的 RNG)。`kind: 'clear'` (#19) は `'land'` より上昇速度が遅いこと、速度レンジが -25..-45 px/s、寿命レンジが 1500..2500ms に収まることを検証。
 - `src/scenes/effects/WaterSurface.test.ts` — `splash` での登録、500ms 経過後の自動削除、複数 splash の独立寿命 (jsdom + 手動クロック)。
 - `src/scenes/effects/BeakerFrame.test.ts` — `getBackLayer` / `getFrontLayer` の取得、`destroy` 後の二重破棄耐性、デフォルト/カスタムオプションでの生成 (jsdom)。
@@ -705,7 +715,7 @@ class SceneManager {
 | Options | `Enter` / `Space` | サウンド切替 (`SoundManager.toggleMute()`)                 |
 | Single | `← → ↓ ↑ P R`      | 既存の GameScene と同じ。タッチも有効                      |
 | Single | (gameover) | ResultScene へ自動遷移                                     |
-| Versus | `← → ↓ ↑ R`        | P1 のみ操作可。P2 は本 Issue では待機。`R` は両盤面リスタート (Issue #87) |
+| Versus | `← → ↓ ↑ R`        | キーボードは P1 のみ操作可。タッチは画面中央で領域分割され右半分で P2 も操作可 (Issue #142)。`R` は両盤面リスタート (Issue #87) |
 | Result | `R` / `Enter`      | onRestart (シングルなら startSingle、対戦なら startVersus) |
 | Result | `Escape`           | onTitle (タイトルへ navigate)                              |
 
@@ -954,3 +964,9 @@ ShaderFilter / displacement のような重い処理は本 Issue では使わず
 `index.html` の `.footer-meta` (fixed・最下部・`pointer-events:none`) を `src/lib/visit-counter.ts` が埋める。canvas は viewport 高さいっぱいに広がるためレイアウトに参加させず重ねる。設定 (Nostalgic ID・本番ホスト名) は `VISIT_COUNTER_CONFIG` に集約。ビルド日は `build-date.ts` (JST) を `vite.config.ts` の `define` (`__BUILD_DATE__`) で注入。CSP は未設定のため connect-src 追加は不要。
 
 フッターはタイトル画面でのみ表示する (#132)。表示切り替えはシーン遷移の一本道 `src/main.ts` の `setActiveScene(key)` に集約し、そこで `visit-counter.ts` の純粋関数 `isFooterVisibleForScene(key)` (`'title'` のときだけ true) と適用関数 `setFooterMetaVisible(...)` を呼んで `.footer-meta` 要素の `hidden` プロパティを切り替える。`.footer-meta` は `display: flex` のため、`src/index.css` に `.footer-meta[hidden] { display: none; }` を明示しないと `hidden` が負ける。このフッター全体の表示状態は、カウンタ span (`#visit-counter`) 自身の `hidden` (取得完了まで隠す・取得失敗時は非表示のまま) とは独立で、互いに触らない。カウンタの取得・表示の挙動 (#66) 自体は不変。
+
+## ゲーム盤面コンテナの可視制御 (Issue #146)
+
+シングル盤面 (`GameScene.board`) は SceneManager の world に直接載り、対戦の表示器 3 つ (各プレイヤーのスコア + 共有の経過時間) と両盤面は `VersusScene` コンテナの子である。これらの可視切り替えはフッター (#132)・戻るボタン (#134) と同じく `setActiveScene(key)` に集約し、`gameScene.board.visible = key === 'single'` / `versusScene.visible = key === 'versus'` で、対応するゲーム画面がアクティブな間だけ表示する。
+
+背景: 修正前は盤面コンテナの visible を制御する仕組みが無く、ゲーム未開始 (起動直後) の盤面は `placeSingleBoard` が盤面サイズ 0 で早期 return するため world 原点 (0, 0) に残り、タイトル画面のカメラ (world 原点を画面左上に写す) に盤面の子のニキシー管スコア表示だけが入り込んで、タイトルロゴの左に見えていた。表示器だけを隠す対症はせず、盤面コンテナ自体を隠すのが本筋である。配置系 (`placeSingleBoard` / `refreshLayout`) は visible を触らないため、リサイズ・再配置で隠れた盤面が非ゲーム画面に蘇ることはない。再現とコンテナ可視のシーンレベル回帰テスト ([C] 群) は `src/scenes/titleScoreLeak146.test.ts` に、配線側の静的ガード (T146 [S] 群) は `src/main.test.ts` に固定した。
