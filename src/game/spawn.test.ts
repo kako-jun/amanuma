@@ -21,7 +21,13 @@
  * 0.9 <= r → straight。
  */
 import { describe, expect, it } from 'vitest'
-import { SPAWN_ROW, enteredWater, spawnColumn, spawnNextBlock } from './spawn'
+import {
+  SPAWN_ROW,
+  enteredWater,
+  hasEnteredWater,
+  spawnColumn,
+  spawnNextBlock,
+} from './spawn'
 import { SHAPE_CELL_OFFSETS, singleCellPiece } from './piece'
 import {
   createEmptyBoard,
@@ -254,6 +260,37 @@ describe('enteredWater (閾値 -0.5 の境界値)', () => {
 
   it('B8: -1 → -0.99 は false (スポーン直後は着水しない)', () => {
     expect(enteredWater(-1, -0.99)).toBe(false)
+  })
+})
+
+describe('hasEnteredWater (Issue #174、着水済みの状態述語)', () => {
+  function falling(row: number, cells?: PieceCell[]): FallingBlock {
+    return { value: 2, col: 2, row, velocity: 0, cells }
+  }
+
+  it('W1: スポーン位置 (row = SPAWN_ROW) は未着水', () => {
+    expect(hasEnteredWater(falling(SPAWN_ROW))).toBe(false)
+  })
+
+  it('W2: 最下セルがちょうど WATER_ENTRY_ROW (-0.5) で着水済み (>=)', () => {
+    expect(hasEnteredWater(falling(-0.5))).toBe(true)
+  })
+
+  it('W3: 最下セルが -0.51 では未着水', () => {
+    expect(hasEnteredWater(falling(-0.51))).toBe(false)
+  })
+
+  it('W4: 深水 (row = 3.0) は着水済み (復元された水中ブロック相当)', () => {
+    expect(hasEnteredWater(falling(3.0))).toBe(true)
+  })
+
+  it('W5: 多セルピースはアンカーではなく最下セルで判定する (縦ドミノ: アンカー -1.5 + 最下セル -0.5 で着水済み)', () => {
+    const cells: PieceCell[] = [
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 2, dCol: 0, dRow: 1 },
+    ]
+    expect(hasEnteredWater(falling(-1.5, cells))).toBe(true)
+    expect(hasEnteredWater(falling(-1.51, cells))).toBe(false)
   })
 })
 
