@@ -9,6 +9,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  buildFallbackSeededBoard,
   buildGameStateFromProblem,
   clearedSevenRunKeys,
   consumeSevenRunClears,
@@ -1201,6 +1202,120 @@ describe('Issue #200: 帰属ゲート / シード盤面の清浄化 / 目標ラ�
       '17121',
       '11271',
     ])
+  })
+
+  it('P200-PRB-08 [REG]: はみ出しセル同士の横連続は発明しない — 3 列のはみ出し縦連続だけが本物の連続の盤面では、開始スナップショットにある連続の消去は credited にならない (レビュー S1)', () => {
+    // 3 列それぞれが、はみ出しセル (row −1) + 盤面 row 0・row 1 で
+    // 縦の 7 連続を持つ盤面。本物の 7 連続はすべて開始時点の
+    // スナップショット (findSevenRunKeys) に入っている。
+    const state = createInitialGameState()
+    for (const c of [0, 1, 2]) {
+      state.board[0][c] = 7
+      state.board[1][c] = 7
+    }
+    state.overflowCells = [0, 1, 2].map(c => ({
+      value: 7 as const,
+      col: c,
+      row: -1,
+    }))
+    const pending = findSevenRunKeys(state)
+    for (const c of [0, 1, 2]) {
+      expect(pending).toContain(
+        sevenRunKey([overflowPositionKey(c, -1), key(0, c), key(1, c)])
+      )
+    }
+
+    // 全セルが消える消去イベント。検出される 7 連続キーはすべて
+    // スナップショット側と一致し、それ以外のキーは現れない。
+    const cleared = new Set<number>()
+    for (const c of [0, 1, 2]) {
+      cleared.add(overflowPositionKey(c, -1))
+      cleared.add(key(0, c))
+      cleared.add(key(1, c))
+    }
+    expect(new Set(clearedSevenRunKeys(state, cleared))).toEqual(pending)
+
+    // 修正前は、はみ出しセル 3 個を横に並べた「発明された」横連続の
+    // キーがスナップショットに無いため credited=true に化けていた。
+    // 本物の連続はすべて開始前から存在したので、成功には数えない。
+    const result = consumeSevenRunClears(state, cleared, pending)
+    expect(result.credited).toBe(false)
+    // 消えた連続はすべて消費され、未消費集合は空になる。
+    expect(result.nextPending).toEqual(new Set())
+  })
+
+  it('P200-PRB-09 [REG]: はみ出し 7 が本物の縦連続を延長する場合、findSevenRunKeys と clearedSevenRunKeys は同一キーで一致する (レビュー S1)', () => {
+    const state = createInitialGameState()
+    state.board[0][2] = 7
+    state.board[1][2] = 7
+    state.overflowCells = [{ value: 7, col: 2, row: -1 }]
+    const expectedKey = sevenRunKey([
+      overflowPositionKey(2, -1),
+      key(0, 2),
+      key(1, 2),
+    ])
+    // スナップショット側: はみ出しを含む縦連続がちょうどこのキーで現れる。
+    expect(findSevenRunKeys(state)).toEqual(new Set([expectedKey]))
+    // 消去側: 全セルが消えるとき、同じキーがそのまま返る。
+    const all = new Set([overflowPositionKey(2, -1), key(0, 2), key(1, 2)])
+    expect(clearedSevenRunKeys(state, all)).toEqual([expectedKey])
+    // 一部だけでは「消えた」ことにならない (両検出器で同じ意味論)。
+    expect(
+      clearedSevenRunKeys(state, new Set([key(0, 2), key(1, 2)]))
+    ).toEqual([])
+  })
+
+  it('P200-PRB-10 [REG]: buildFallbackSeededBoard は不変条件を構成で満たし決定的である (レビュー S2)', () => {
+    for (const [cols, rows] of [
+      [5, 10],
+      [4, 8],
+      [6, 12],
+    ] as const) {
+      const grid = buildFallbackSeededBoard(cols, rows)
+      expect(grid, `${cols}x${rows}`).toHaveLength(rows)
+      for (const row of grid) expect(row).toHaveLength(cols)
+      // 決定的: 2 回呼んでも同一盤面。
+      expect(buildFallbackSeededBoard(cols, rows)).toEqual(grid)
+
+      let sevens = 0
+      for (let c = 0; c < cols; c++) {
+        let height = 0
+        for (let r = 0; r < rows; r++) {
+          if (grid[r][c] === '7') sevens++
+          if (grid[r][c] !== '.') height++
+        }
+        // 各列の高さは 2〜4 (行数でクランプ)。
+        expect(height, `${cols}x${rows} col ${c}`).toBeGreaterThanOrEqual(2)
+        expect(height, `${cols}x${rows} col ${c}`).toBeLessThanOrEqual(
+          Math.min(4, rows)
+        )
+        // 浮きセルなし: 非空セルは下端から height 個だけに限る。
+        for (let r = 0; r < rows; r++) {
+          expect(grid[r][c] !== '.', `${cols}x${rows} (${r},${c})`).toBe(
+            r >= rows - height
+          )
+        }
+      }
+      // 7 は全体で 1〜3 個。標準サイズ (5,10) ではちょうど 3 個。
+      expect(sevens, `${cols}x${rows}`).toBeGreaterThanOrEqual(1)
+      expect(sevens, `${cols}x${rows}`).toBeLessThanOrEqual(3)
+      if (cols === 5 && rows === 10) expect(sevens).toBe(3)
+
+      // 消去グループは存在しない。
+      const state: GameState = {
+        ...createInitialGameState(),
+        cols,
+        rows,
+        board: grid.map(row =>
+          row.map(ch =>
+            ch === '.'
+              ? null
+              : (parseInt(ch, 10) as GameState['board'][number][number])
+          )
+        ),
+      }
+      expect(findClearGroups(state), `${cols}x${rows}`).toEqual([])
+    }
   })
 
   it('P200-PRB-07: problemGoalLabel — 目標種別ごとの表示ラベルと null', () => {

@@ -779,6 +779,11 @@ describe('VersusScene のタイムアタック決着と凍結 (Issue #150)', () 
     expect(p2.status).toBe('cleared')
     expect(p1.status).toBe('playing')
     expect(p1.fallingBlock).toBeNull()
+    // P1 の連鎖ステップ自体は完走する (TC-150-21 本体と同じ見方):
+    // 1 段目 2 個グループ 80 × 連鎖倍率 1 = 80、2 段目 777 の
+    // 600 × 連鎖倍率 3 = 1800 で合計 1880 点、連鎖数は 2。
+    expect(p1.score).toBe(1880)
+    expect(p1.chainCount).toBe(2)
     // settle されていない (TC-150-21 本体と同じ見方)。
     expect(vs.p1.getPendingGarbageIn().length).toBeGreaterThanOrEqual(3)
     expect(p1.board.flat().filter(c => c !== null)).toHaveLength(1)

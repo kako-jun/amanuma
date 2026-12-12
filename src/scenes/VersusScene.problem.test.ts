@@ -616,6 +616,108 @@ describe('VersusScene の問題対戦 (Issue #200: 決着後凍結と勝ち通�
     expect(onProblemEnd).toHaveBeenCalledTimes(2)
   })
 
+  it('P200-VS-06 [REG]: 遅延した勝ち通知は決着側の outcome を運ぶ — 遅延中に相手側の onProblemEnd が発火しても、その outcome には化けない (レビュー M1)', async () => {
+    // P200-VS-03 と同じ差し込み構成 (P2 の 2 段連鎖が進行中に P1 の
+    // 決着を確定させる) を、決着側 outcome を名前付きオブジェクトで
+    // 渡して再演する。P2 の連鎖完走で P2 自身の onProblemEnd も
+    // 発火する (発火順 ['p1','p2']) が、静定後に届く勝ち通知が運ぶ
+    // のは先着で決着を決めた P1 の outcome でなければならない。
+    // 修正前は遅延通知が後勝ちで P2 の outcome を運んでいた。
+    const p1Outcome: ProblemAttemptOutcome = {
+      success: true,
+      movesUsed: 3,
+      score: 600,
+    }
+    const buildMatch = (
+      callbacks: ConstructorParameters<typeof VersusScene>[0]
+    ): { match: VersusScene; p2State: GameState } => {
+      const match = new VersusScene(callbacks, null, {
+        chainStepDelayMs: 100,
+      })
+      const p1State = createInitialGameState()
+      p1State.mode = 'scoreAttack'
+      p1State.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
+      const p2State = createInitialGameState()
+      p2State.mode = 'scoreAttack'
+      p2State.board[6][2] = 7
+      p2State.board[7][2] = 7
+      p2State.board[8][2] = 3
+      p2State.board[8][3] = 4
+      p2State.board[9][2] = 7
+      p2State.fallingBlock = { value: 1, col: 0, row: 9, velocity: 0 }
+      match.initWithStates(p1State, p2State)
+      match.setProblemGoal({ type: 'make777' })
+      return { match, p2State }
+    }
+    /** P2 の 1 段目 (80 点) を観測してから P1 の決着を差し込む。 */
+    const decideDuringP2Chain = async (
+      match: VersusScene,
+      p2State: GameState
+    ): Promise<void> => {
+      match.p2.tryHardDrop()
+      const deadline = Date.now() + 5000
+      while (p2State.score !== 80) {
+        if (Date.now() > deadline) {
+          throw new Error('P200-VS-06: 1 段目の消去が観測できなかった')
+        }
+        await wait(5)
+      }
+      internals(match).handleProblemEnd('p1', p1Outcome)
+    }
+
+    // (a) onP1Win 経路: 遅延勝ち通知は決着側の outcome そのものを運ぶ。
+    const onProblemEnd = vi.fn()
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    const built = buildMatch({ onProblemEnd, onP1Win, onP2Win })
+    scene = built.match
+    await decideDuringP2Chain(scene, built.p2State)
+    // 遅延窓の中では勝ち通知はまだ来ない。
+    expect(onP1Win).not.toHaveBeenCalled()
+
+    await waitForCondition(() => onP1Win.mock.calls.length === 1)
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+    expect(onP2Win).not.toHaveBeenCalled()
+    // P2 自身の終了も評価され、onProblemEnd は ['p1','p2'] の順で
+    // 発火している。P2 の outcome は値が明確に異なる (1 手・1880 点)。
+    expect(onProblemEnd).toHaveBeenCalledTimes(2)
+    expect(onProblemEnd.mock.calls.map(c => c[0])).toEqual(['p1', 'p2'])
+    expect(onProblemEnd.mock.calls[0][1]).toBe(p1Outcome)
+    const p2Outcome = onProblemEnd.mock.calls[1][1] as ProblemAttemptOutcome
+    expect(p2Outcome).toEqual({ success: true, movesUsed: 1, score: 1880 })
+    // 勝ち通知の引数は決着側の outcome オブジェクトそのものであり、
+    // 遅延中に発火した P2 の outcome ではない。
+    expect(onP1Win).toHaveBeenCalledWith(p1Outcome)
+    expect(onP1Win.mock.calls[0][0]).toBe(p1Outcome)
+    expect(onP1Win.mock.calls[0][0]).not.toBe(p2Outcome)
+    expect(onP1Win.mock.calls[0][0]).not.toEqual(p2Outcome)
+
+    // (b) TimeAttackWin 経路: 問題成功は onP*TimeAttackWin を優先する
+    // ため (P169-VS-08)、遅延通知もそちらへ決着側の outcome を運ぶ。
+    const onProblemEndB = vi.fn()
+    const onP1WinB = vi.fn()
+    const onP1TimeAttackWin = vi.fn()
+    const builtB = buildMatch({
+      onProblemEnd: onProblemEndB,
+      onP1Win: onP1WinB,
+      onP1TimeAttackWin,
+    })
+    try {
+      await decideDuringP2Chain(builtB.match, builtB.p2State)
+      expect(onP1TimeAttackWin).not.toHaveBeenCalled()
+      await waitForCondition(
+        () => onP1TimeAttackWin.mock.calls.length === 1
+      )
+      expect(onP1TimeAttackWin).toHaveBeenCalledTimes(1)
+      expect(onP1TimeAttackWin).toHaveBeenCalledWith(p1Outcome)
+      expect(onP1TimeAttackWin.mock.calls[0][0]).toBe(p1Outcome)
+      expect(onP1WinB).not.toHaveBeenCalled()
+      expect(onProblemEndB.mock.calls.map(c => c[0])).toEqual(['p1', 'p2'])
+    } finally {
+      builtB.match.destroy()
+    }
+  })
+
   it('P200-VS-05: 連鎖静定前に新しい対戦へ差し替えると、保留中の勝ち通知は世代ガードで破棄され、新しい盤面は凍結されない', async () => {
     const onProblemEnd = vi.fn()
     const onP1Win = vi.fn()
