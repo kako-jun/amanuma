@@ -13,6 +13,13 @@
  *     +45° を超えたら 'rotateRight'、-45° を下回ったら 'rotateLeft' を
  *     1 回発火し、基準を取り直す。ひねりの組は下記の通りテリトリー
  *     単位で作る。
+ *   - 2 本指ドラッグ (Issue #142): 同じ組の重心の累積水平移動量が
+ *     +50px を超えたら 'rotateRight'、-50px を下回ったら 'rotateLeft'
+ *     を 1 回発火する。ひねりとドラッグのどちらが発火しても両方の
+ *     累積をリセットし、基準 (角度・重心) を取り直す。判定は角度を
+ *     先に評価し、1 回の更新で発火は最大 1 回。縦方向だけのドラッグは
+ *     水平成分がほぼ 0 のため発火しない (横成分のみを数え、縦支配の
+ *     打ち消しは単独スワイプと違って行わない)。
  *
  * タップ分類の基準 (Issue #84、左右は Issue #144 で変更):
  *   - 呼び出し側が `setTapSplitProvider` で、エリアごとの「落下
@@ -63,7 +70,8 @@
  *   (テリトリー数 1) では全ポインタがエリア 0 で、従来通り動く。
  *
  * ひねりとマルチタッチ (Issue #110 / #144):
- *   ひねりの組はテリトリー単位で作る。同じテリトリーの 2 本目が
+ *   ひねりの組はテリトリー単位で作る (2 本指ドラッグ (Issue #142)
+ *   の組も同じ)。同じテリトリーの 2 本目が
  *   押された時点で、その 2 本は単独分類をやめてひねり判定へ移る
  *   (進行中の単独ジェスチャ・長押しは打ち切る)。3 本目以降は同じ
  *   テリトリー内では分類を抑止される。別のテリトリーのポインタは
@@ -137,6 +145,13 @@ export type TouchCommandHandler = (cmd: TouchCommand, areaIndex: number) => void
  * 発火し、基準角度を取り直す。
  */
 export const TWIST_ROTATE_THRESHOLD_RAD = Math.PI / 4
+
+/**
+ * 2 本指ドラッグの回転発火閾値 [px] (Issue #142)。
+ * 2 本指の組の重心の累積水平移動量が ±50px を超えたら、その方向へ
+ * 1 回転発火し、基準重心を取り直す。
+ */
+export const TWIST_DRAG_THRESHOLD_PX = 50
 
 export interface TouchManagerOptions {
   /** 下スワイプ判定の最小縦距離 (px)。既定 50。 */
@@ -231,7 +246,7 @@ interface TrackedPointer {
   holdTimer: ReturnType<typeof setTimeout> | null
 }
 
-/** ひねり判定中の 2 本指の状態 (テリトリーごと, Issue #110 / #144)。 */
+/** ひねり判定中の 2 本指の状態 (テリトリーごと, Issue #110 / #142 / #144)。 */
 interface TwistPointers {
   /** ひねりの組をなす 2 本の pointerId (押下順)。 */
   ids: [number, number]
@@ -239,6 +254,10 @@ interface TwistPointers {
   lastAngle: number
   /** 基準角度からの累積角度変化 [rad] (画面座標系で + が時計回り)。 */
   cumulative: number
+  /** 直近に観測した 2 点の重心の x 座標 [px] (Issue #142)。 */
+  lastCentroidX: number
+  /** 基準重心からの累積水平移動量 [px] (Issue #142)。+ が右方向。 */
+  dragCumulative: number
 }
 
 export class TouchManager {
@@ -319,6 +338,8 @@ export class TouchManager {
       ids: [first.id, pointer.id],
       lastAngle: Math.atan2(y - first.currentY, x - first.currentX),
       cumulative: 0,
+      lastCentroidX: (first.currentX + x) / 2,
+      dragCumulative: 0,
     })
   }
 
@@ -493,17 +514,29 @@ export class TouchManager {
       ids: pair,
       lastAngle: Math.atan2(b.currentY - a.currentY, b.currentX - a.currentX),
       cumulative: 0,
+      // ドラッグ判定 (Issue #142) も角度と同じく、新しい組では基準
+      // 重心を取り直し累積をリセットする。構成が同じ場合は上の
+      // early-return で両方とも保持される。
+      lastCentroidX: (a.currentX + b.currentX) / 2,
+      dragCumulative: 0,
     })
   }
 
   /**
-   * ひねりの角度変化を進める (Issue #110、テリトリー単位)。
+   * ひねりの角度変化と 2 本指ドラッグを進める (Issue #110 / #142、
+   * テリトリー単位)。
    *
    * 2 点間ベクトルの角度の増分を累積し、+45° 超で 'rotateRight'
    * (画面上時計回り)、-45° 未満で 'rotateLeft' を 1 回発火して
    * 累積をリセットする (基準角度の取り直し)。発火にはその
    * テリトリーのエリア番号が付く。角度の増分は [-π, π] へ丸めて
    * ±180° 付近の巻き戻しを誤検出しない。
+   *
+   * ドラッグ (Issue #142) は 2 点の重心の水平移動量を累積し、
+   * +50px 超で 'rotateRight'、-50px 未満で 'rotateLeft' を発火する。
+   * 評価は角度を先に行い、どちらが発火しても両方の累積をリセット
+   * するため、1 回の更新で発火は最大 1 回になる。組以外の指の move
+   * では組の位置が変わらないため、角度にも重心にも寄与しない。
    */
   private updateTwist(areaIndex: number): void {
     const twist = this.twists.get(areaIndex)
@@ -517,11 +550,24 @@ export class TouchManager {
     while (delta < -Math.PI) delta += Math.PI * 2
     twist.lastAngle = angle
     twist.cumulative += delta
+    const centroidX = (a.currentX + b.currentX) / 2
+    twist.dragCumulative += centroidX - twist.lastCentroidX
+    twist.lastCentroidX = centroidX
     if (twist.cumulative > TWIST_ROTATE_THRESHOLD_RAD) {
       twist.cumulative = 0
+      twist.dragCumulative = 0
       this.dispatch('rotateRight', areaIndex)
     } else if (twist.cumulative < -TWIST_ROTATE_THRESHOLD_RAD) {
       twist.cumulative = 0
+      twist.dragCumulative = 0
+      this.dispatch('rotateLeft', areaIndex)
+    } else if (twist.dragCumulative > TWIST_DRAG_THRESHOLD_PX) {
+      twist.cumulative = 0
+      twist.dragCumulative = 0
+      this.dispatch('rotateRight', areaIndex)
+    } else if (twist.dragCumulative < -TWIST_DRAG_THRESHOLD_PX) {
+      twist.cumulative = 0
+      twist.dragCumulative = 0
       this.dispatch('rotateLeft', areaIndex)
     }
   }
@@ -610,7 +656,10 @@ export class TouchManager {
    * タップ分類の基準 provider を設定する (Issue #84 / #144)。
    *
    * シーン切り替え時に呼び出し側 (main.ts) が設定する。null を渡すと
-   * provider を解除し、左右判定は画面半分ルールに戻る。
+   * provider を解除し、左右判定は画面半分ルールに戻る。null の場合は
+   * 併せて追跡中の全ポインタの状態も破棄する (Issue #142 の領域
+   * リセットと同じ漏れ防止: シーン切り替えの途中でジェスチャが
+   * 残らないようにし、長押し中なら先に 'dropEnd' を発火する)。
    *
    * @param territoryCount テリトリー数。対戦 (画面中心で P1 / P2 に
    * 分割) では 2 を渡す。既定 1 (シングル: 全画面が 1 エリア)。
@@ -619,6 +668,7 @@ export class TouchManager {
     provider: TapSplitProvider | null,
     territoryCount: 1 | 2 = 1
   ): void {
+    if (provider === null) this.endAllPointers()
     this.tapSplitProvider = provider
     this.territoryCount = provider === null ? 1 : territoryCount
   }
