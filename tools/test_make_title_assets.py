@@ -30,17 +30,22 @@ What is pinned here:
      exactly the (64, 64) padding.
   5. Dot distinctness (valley between adjacent dots) and the lit-cell
      count sampled at grid centres.
-  6. Determinism: two generator runs are byte-identical to each other
-     and to the committed src/assets/ files. NOTE: byte-equality with
-     the committed files depends on the local Noto CJK Bold font build;
-     it was verified to hold in the development environment (and CI
-     installs fonts-noto-cjk for this gate). If a future font build
-     changes the bytes, keep the run-vs-run half and demote the
-     committed-equality half to a skip with the reason recorded here.
+  6. Determinism, split in two: (a) two generator runs are
+     byte-identical to each other — this always runs; (b) the generated
+     files are byte-identical to the committed src/assets/ files.
+     Half (b) depends on the exact Noto CJK / FreeType / Pillow builds,
+     so a distro update could change the bytes without any real
+     regression; it is therefore skippable by setting the environment
+     variable TITLE_ASSETS_SKIP_COMMITTED_EQUALITY=1 (CI sets it and
+     pins the Pillow/numpy versions instead — see the
+     `title-assets-gate` job in .github/workflows/ci.yml). Run (b)
+     locally without the variable when intentionally regenerating the
+     committed assets.
   7. Loose file-size sanity for the new logo (< 400 KB).
 """
 
 import hashlib
+import os
 import subprocess
 import sys
 import tempfile
@@ -116,6 +121,35 @@ class ShadowAndTone(unittest.TestCase):
         below = self.comp_lum[y1 + 10 : y1 + 40, x0 : x1 + 1].mean()
         above = self.comp_lum[y0 - 40 : y0 - 10, x0 : x1 + 1].mean()
         self.assertGreaterEqual(above - below, 5.0)
+
+    def test_shadow_band_right_is_darker_than_mirror_band_left(self):
+        x0, y0, x1, y1 = self.bbox
+        # Horizontal counterpart of the vertical band test above:
+        # band 10-40px right of the dot-core bbox vs the mirror band
+        # left of it, over the bbox's row range. The x-offset is only
+        # +4 with blur 10, so the band-mean difference is too small to
+        # assert robustly (measured on the final asset: right mean
+        # 251.49, left mean 252.60, difference only 1.11 luminance
+        # units). A shadow-mass centroid fares no better: the centroid
+        # of ALL shadow-only pixels vs the dot-core centroid is
+        # confounded by the glyph's inter-dot gap distribution
+        # (measured dx -5.45, i.e. negative despite the +4 offset).
+        # What does discriminate the direction cleanly is the count of
+        # shadow-only pixels (lum < 200 on the white composite, the
+        # same selection as the neutrality test: the bright cyan glow
+        # never gets that dark) inside the mirror bands. Measured on
+        # the final asset: right 54, left 0. Validated against
+        # regenerated variants of the asset: with the offset flipped
+        # to (-4, +10) the counts become right 0 / left 39, and with
+        # a zero x-offset right 16 / left 6 — so the thresholds below
+        # (about half the measured count) fail for both a flipped and
+        # a missing horizontal offset.
+        right_band = self.comp_lum[y0 : y1 + 1, x1 + 10 : x1 + 40]
+        left_band = self.comp_lum[y0 : y1 + 1, x0 - 40 : x0 - 10]
+        right_dark = int((right_band < 200).sum())
+        left_dark = int((left_band < 200).sum())
+        self.assertGreaterEqual(right_dark, 30)
+        self.assertGreaterEqual(right_dark - left_dark, 30)
 
     def test_shadow_darkening_is_neutral(self):
         x0, _, x1, y1 = self.bbox
@@ -217,20 +251,38 @@ class Determinism(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
 
-    def test_two_runs_byte_identical_and_match_committed_assets(self):
+    def test_two_runs_byte_identical(self):
+        # Run-vs-run determinism: always runs, independent of the
+        # local font / library builds.
         with tempfile.TemporaryDirectory() as tmp:
             run1 = Path(tmp) / "run1"
             run2 = Path(tmp) / "run2"
             self._run_generator(run1)
             self._run_generator(run2)
             for name in OUTPUT_NAMES:
-                hash1 = sha256(run1 / name)
-                self.assertEqual(hash1, sha256(run2 / name), msg=name)
-                # Byte-equality with the committed files: verified to
-                # hold in this environment (Noto CJK Bold present at
-                # the generator's FONT_PATH). See the module docstring
-                # for the font-build caveat.
-                self.assertEqual(hash1, sha256(ASSETS_DIR / name), msg=name)
+                self.assertEqual(
+                    sha256(run1 / name), sha256(run2 / name), msg=name
+                )
+
+    @unittest.skipIf(
+        os.environ.get("TITLE_ASSETS_SKIP_COMMITTED_EQUALITY") == "1",
+        "committed-assets byte-equality skipped via "
+        "TITLE_ASSETS_SKIP_COMMITTED_EQUALITY=1 (byte-equality depends "
+        "on the exact Noto CJK / FreeType / Pillow builds; CI sets this "
+        "and pins the library versions instead)",
+    )
+    def test_generated_assets_match_committed_assets(self):
+        # Byte-equality with the committed files: verified to hold in
+        # the development environment (Noto CJK Bold present at the
+        # generator's FONT_PATH). See the module docstring (item 6)
+        # for why this half is skippable.
+        with tempfile.TemporaryDirectory() as tmp:
+            run1 = Path(tmp) / "run1"
+            self._run_generator(run1)
+            for name in OUTPUT_NAMES:
+                self.assertEqual(
+                    sha256(run1 / name), sha256(ASSETS_DIR / name), msg=name
+                )
 
 
 if __name__ == "__main__":

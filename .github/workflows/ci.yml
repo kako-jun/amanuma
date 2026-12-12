@@ -63,12 +63,19 @@ jobs:
           python-version: '3.12'
 
       - name: Install Python dependencies
-        run: pip install pillow numpy
+        run: pip install pillow==10.2.0 numpy==1.26.4
 
       - name: Install Noto CJK font
         run: |
           sudo apt-get update
           sudo apt-get install -y fonts-noto-cjk
 
+      # Byte-equality with the committed assets depends on the exact
+      # Noto CJK / FreeType / Pillow builds, so CI skips that half
+      # (run-vs-run determinism and all structural assertions still
+      # run); the pinned installs above keep the remaining
+      # environment-sensitive surface as small as possible.
       - name: Title assets gate
+        env:
+          TITLE_ASSETS_SKIP_COMMITTED_EQUALITY: '1'
         run: python3 tools/test_make_title_assets.py

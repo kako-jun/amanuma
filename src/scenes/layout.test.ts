@@ -1195,7 +1195,10 @@ describe('layout: titleLogoSpritePlacement のグリフ矩形不変性 (Issue #1
   /**
    * スプライト配置 + 余白インセットから画面上のグリフ矩形を復元する。
    * グリフ矩形 = スプライト原点 + PADDING×scale を左上とし、
-   * 幅 logoWidth、高さ logoWidth × GLYPH_ASPECT の矩形。
+   * 幅・高さは配置スケール × グリフ画素寸法 (TITLE_LOGO_GLYPH_WIDTH_PX /
+   * TITLE_LOGO_GLYPH_HEIGHT_PX) で導出する。layout.logoWidth 経由にすると
+   * 「配置がグリフ寸法を保つ」こと自体を仮定してしまうため、配置から
+   * 独立に寸法を組み立てる。
    */
   function glyphRect(viewW: number, viewH: number) {
     const layout = titleLayout(viewW, viewH)
@@ -1203,8 +1206,8 @@ describe('layout: titleLogoSpritePlacement のグリフ矩形不変性 (Issue #1
     return {
       x: placement.x + TITLE_LOGO_PADDING_PX * placement.scale,
       y: placement.y + TITLE_LOGO_PADDING_PX * placement.scale,
-      width: layout.logoWidth,
-      height: layout.logoWidth * TITLE_LOGO_GLYPH_ASPECT,
+      width: placement.scale * TITLE_LOGO_GLYPH_WIDTH_PX,
+      height: placement.scale * TITLE_LOGO_GLYPH_HEIGHT_PX,
       scale: placement.scale,
     }
   }
