@@ -3459,3 +3459,130 @@ describe('BoardRenderer のお邪魔グレー描画 (Issue #159)', () => {
     renderer2.destroy({ children: true })
   })
 })
+
+// ----------------------------------------------------------------------
+// 観点 B: snap オプション (Issue #199、棋譜リプレイ専用)
+// ----------------------------------------------------------------------
+
+interface SnapVisualView {
+  x: number
+  y: number
+  vx: number
+  vy: number
+}
+interface SnapRendererInternals {
+  visuals: Map<number, SnapVisualView>
+  fallingVisual: SnapVisualView | null
+}
+function snapInternals(r: BoardRenderer): SnapRendererInternals {
+  return r as unknown as SnapRendererInternals
+}
+
+describe('BoardRenderer の snap 表示 (Issue #199)', () => {
+  it('B8: snap:true の積みセルは +16/+500/+5000ms のどの描画でも論理位置ちょうどで速度 0', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.board[9][2] = 3
+    const renderer = new BoardRenderer(state, { snap: true }, clock.now)
+    renderer.setState(state)
+    const key = 9 * state.cols + 2
+    for (const stepMs of [16, 500, 5000]) {
+      clock.advance(stepMs)
+      renderer.update()
+      const visual = snapInternals(renderer).visuals.get(key)
+      expect(visual).toBeDefined()
+      // 生成位置 (targetY-14) の -14px オフセットは決して現れない。
+      expect(visual!.x).toBe(2 * CELL_SIZE)
+      expect(visual!.y).toBe(9 * CELL_SIZE)
+      expect(visual!.vx).toBe(0)
+      expect(visual!.vy).toBe(0)
+    }
+    renderer.destroy({ children: true })
+  })
+
+  it('B9 (正の対照): snap 無しでは新規 visual は targetY-14 から始まる', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.board[9][2] = 3
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    const visual = snapInternals(renderer).visuals.get(9 * state.cols + 2)
+    expect(visual).toBeDefined()
+    expect(visual!.x).toBe(2 * CELL_SIZE)
+    expect(visual!.y).toBe(9 * CELL_SIZE - 14)
+    renderer.destroy({ children: true })
+  })
+
+  it('B10: snap:true の落下ブロック (小数 row 3.5) はどの時刻でも論理位置ちょうどに描かれる', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.fallingBlock = { value: 4, col: 1, row: 3.5, velocity: 0 }
+    const renderer = new BoardRenderer(state, { snap: true }, clock.now)
+    for (const stepMs of [0, 16, 500, 5000]) {
+      clock.advance(stepMs)
+      renderer.update()
+      const fv = snapInternals(renderer).fallingVisual
+      expect(fv).not.toBeNull()
+      expect({ x: fv!.x, y: fv!.y }).toEqual({
+        x: 1 * CELL_SIZE,
+        y: 3.5 * CELL_SIZE,
+      })
+      expect(fv!.vx).toBe(0)
+      expect(fv!.vy).toBe(0)
+      // 実際に描かれた位置 (getter) も横揺れ・バネ遅れなしで一致する。
+      expect(renderer.fallingBlockDrawnPosition).toEqual({
+        x: 1 * CELL_SIZE,
+        y: 3.5 * CELL_SIZE,
+      })
+    }
+    renderer.destroy({ children: true })
+  })
+
+  it('B11: snap:true のはみ出しセル (row -1) は複数回の描画でも (col*CELL_SIZE, -CELL_SIZE) ちょうど', () => {
+    const clock = makeClock()
+    const state = emptyState()
+    state.overflowCells = [{ value: 3, col: 2, row: -1 }]
+    const renderer = new BoardRenderer(state, { snap: true }, clock.now)
+    const key = overflowPositionKey(2, -1)
+    for (const stepMs of [16, 500, 5000]) {
+      clock.advance(stepMs)
+      renderer.update()
+      const visual = snapInternals(renderer).visuals.get(key)
+      expect(visual).toBeDefined()
+      expect(visual!.x).toBe(2 * CELL_SIZE)
+      expect(visual!.y).toBe(-CELL_SIZE)
+      expect(visual!.vx).toBe(0)
+      expect(visual!.vy).toBe(0)
+    }
+    renderer.destroy({ children: true })
+  })
+
+  it('B12: リプレイ式の差し替え (setState A → 描画 → setState B) で B のセルは初回描画から B の論理位置にある', () => {
+    const clock = makeClock()
+    const stateA = emptyState()
+    stateA.board[9][0] = 3
+    const renderer = new BoardRenderer(stateA, { snap: true }, clock.now)
+    renderer.update()
+    expect(
+      snapInternals(renderer).visuals.get(9 * stateA.cols + 0)?.y
+    ).toBe(9 * CELL_SIZE)
+
+    const stateB = emptyState()
+    stateB.board[5][3] = 4
+    renderer.setState(stateB)
+    // setState 直後 (内部 draw 済み) の時点で既に B の位置にある。
+    const visualB = snapInternals(renderer).visuals.get(5 * stateB.cols + 3)
+    expect(visualB).toBeDefined()
+    expect(visualB!.x).toBe(3 * CELL_SIZE)
+    expect(visualB!.y).toBe(5 * CELL_SIZE)
+    // A のセルの visual は持ち越されない。
+    expect(
+      snapInternals(renderer).visuals.has(9 * stateB.cols + 0)
+    ).toBe(false)
+    clock.advance(16)
+    renderer.update()
+    const after = snapInternals(renderer).visuals.get(5 * stateB.cols + 3)
+    expect(after!.x).toBe(3 * CELL_SIZE)
+    expect(after!.y).toBe(5 * CELL_SIZE)
+    renderer.destroy({ children: true })
+  })
+})
