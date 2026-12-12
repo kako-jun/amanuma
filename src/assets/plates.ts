@@ -206,7 +206,7 @@ export const REFRACTION_OFFSET_Y_PX = 2
  * この分だけ上からバンドが始まる (Issue #79、Issue #205 で 0.02 → 0.035 に拡大)。
  */
 export const BASE_GLASS_RISE_RATIO = 0.035
-/** 底ガラスバンドの最大 alpha (プレート底面 v=1 でこの値、Issue #79、Issue #205 で 0.45 → 0.65 に強化)。 */
+/** 底ガラスバンドの最大 alpha 係数 (縁フェード適用前、Issue #79、Issue #205 で 0.45 → 0.65 に強化)。実際の alpha は baseGlassEdgeFactor との積になり、プレート底面 v=1 では 0、中央列のピークは v≈0.94 付近で約 0.16。 */
 export const BASE_GLASS_MAX_ALPHA = 0.65
 
 /**

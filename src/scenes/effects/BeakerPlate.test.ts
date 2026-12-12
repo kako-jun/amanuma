@@ -356,9 +356,10 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(sprite!.alpha).toBe(0.85)
   })
 
-  it('P205-01: 実効ピーク影 alpha — 中心ストップ alpha 0.95 × CONTACT_SHADOW_ALPHA 0.85 ≈ 0.8075', () => {
-    // 中心ストップ alpha 0.95 は plates.test.ts の P79-31 で固定している
-    // (接地影グラデーション [0, rgba(10,8,28,0.95)]、Issue #205)。
+  it('P205-01: 実効ピーク影 alpha の算術メモ — 中心ストップ 0.95 × CONTACT_SHADOW_ALPHA 0.85 ≈ 0.8075', () => {
+    // これは実効ピークの算術を示すドキュメントであり、値の固定そのものは
+    // 中心ストップ側を plates.test.ts の P79-31 (グラデーション停止点の実測)、
+    // CONTACT_SHADOW_ALPHA 側を B79-10 がそれぞれ担う (Issue #205)。
     expect(0.95 * CONTACT_SHADOW_ALPHA).toBeCloseTo(0.8075, 10)
   })
 

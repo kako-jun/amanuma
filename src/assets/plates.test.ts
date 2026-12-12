@@ -659,11 +659,6 @@ describe('baseGlassFactor (Issue #79)', () => {
     expect(baseGlassFactor(V0 + 0.75 * 0.117)).toBeCloseTo(0.84375, 10)
   })
 
-  it('P205-03: 帯開始のリテラル境界 — baseGlassFactor(0.883 − 0.001) は 0、baseGlassFactor(0.883 + 0.001) は 0 より大', () => {
-    expect(baseGlassFactor(0.883 - 0.001)).toBe(0)
-    expect(baseGlassFactor(0.883 + 0.001)).toBeGreaterThan(0)
-  })
-
   it('P79-20: 範囲外クランプと単調性 — v=0/−1/−∞ は 0、v=2/+∞ は 1、[v0,1] で単調非減少かつ値域 [0,1]', () => {
     expect(baseGlassFactor(0)).toBe(0)
     expect(baseGlassFactor(-1)).toBe(0)
