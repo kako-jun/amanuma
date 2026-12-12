@@ -284,6 +284,7 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     fallingBlock,
     overflowBlock,
     overflowCells,
+    pendingGarbage,
     garbageCells,
     nextBlocks,
     score,
@@ -471,6 +472,24 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     })
   }
 
+  // 保留中のお邪魔 (Issue #145): 任意項目。無い場合は「保留なし」。
+  // ある場合は BlockValue の配列でなければならない (値の並びが回転検証の
+  // 占有位置を決めるため、不正な要素は全体を棄却する)。明示的な null は
+  // ラン設定フィールドと同じく「無い」とは扱わず不正値として棄却する。
+  // 件数の上限は overflowCells と同じく cols * rows (それを超える保留は
+  // 正規の局面ではありえないため、全体を棄却する)。
+  // 検証に通った場合のみ復元結果に含め、空のときはフィールド自体を
+  // 持たせない (はみ出しと同じ往復同一性の慣例)。
+  const validatedPendingGarbage: BlockValue[] = []
+  if (pendingGarbage !== undefined) {
+    if (!Array.isArray(pendingGarbage)) return null
+    if (pendingGarbage.length > colsN * rowsN) return null
+    for (const v of pendingGarbage) {
+      if (!isBlockValue(v)) return null
+      validatedPendingGarbage.push(v)
+    }
+  }
+
   // お邪魔由来マーク (Issue #159): 任意項目。無い場合は「マーク無し」
   // (Issue #159 以前のセーブは全てこちら — 後方互換)。ある場合は盤面と
   // 同寸法 (rows × cols) の boolean 二次元配列でなければ棄却する。
@@ -576,6 +595,9 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     status: status as GameStatus,
   }
   if (validatedOverflow.length > 0) restored.overflowCells = validatedOverflow
+  if (validatedPendingGarbage.length > 0) {
+    restored.pendingGarbage = validatedPendingGarbage
+  }
   if (validatedGarbage !== null) restored.garbageCells = validatedGarbage
   if (mode !== undefined) {
     // Issue #148 移行: 旧 'puzzle' セーブは timeAttack として復元する。
