@@ -36,8 +36,8 @@ describe('i18n 辞書 (Issue #203)', () => {
     localStorage.clear()
   })
 
-  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 35', () => {
-    expect(Object.keys(STRINGS.ja)).toHaveLength(35)
+  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 38 (#199 で replayHint を撤去し操作ボタン 4 キーを追加)', () => {
+    expect(Object.keys(STRINGS.ja)).toHaveLength(38)
     expect(Object.keys(STRINGS.en).sort()).toEqual(
       Object.keys(STRINGS.ja).sort()
     )
@@ -65,7 +65,7 @@ describe('i18n 辞書 (Issue #203)', () => {
       const jaNames = placeholderNames(STRINGS.ja[key])
       const enNames = placeholderNames(STRINGS.en[key])
       expect(enNames, key).toEqual(jaNames)
-      // テンプレートを持つのは上の 7 キーだけで、残り 28 キーは無い。
+      // テンプレートを持つのは上の 7 キーだけで、残り 31 キーは無い。
       expect(jaNames, key).toEqual(expected[key] ?? [])
     }
   })
