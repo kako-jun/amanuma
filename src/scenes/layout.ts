@@ -83,10 +83,10 @@ export function beakerPlateWidthPx(boardWidthPx: number): number {
   )
 }
 
-/** 接地影の楕円の高さ [px] (Issue #79)。 */
-export const CONTACT_SHADOW_HEIGHT_PX = 32
-/** 接地影の幅 = プレート幅 × この比率 (Issue #79)。 */
-export const CONTACT_SHADOW_WIDTH_RATIO = 1.08
+/** 接地影の楕円の高さ [px] (Issue #79、Issue #205 で 32 → 40 に拡大)。 */
+export const CONTACT_SHADOW_HEIGHT_PX = 40
+/** 接地影の幅 = プレート幅 × この比率 (Issue #79、Issue #205 で 1.08 → 1.12 に拡大)。 */
+export const CONTACT_SHADOW_WIDTH_RATIO = 1.12
 
 /**
  * 接地影の矩形 (Issue #79、PlayerBoard ローカル座標、純粋関数)。

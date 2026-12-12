@@ -19,10 +19,17 @@
   - 発光感も強めた: ドット色を (224, 248, 255) からほぼ純白の (248, 253, 255) へ寄せ、グローはぼかし 16px を 2 回重ねる方式 (メニューと同じ流儀) にした。ドットの半径・セルピッチは不変で、ドットマトリクスとして 1 粒ずつ分かれて見える形は保っている
   - シャドウとハローが切れないようキャンバスに四周 64px の余白 (`LOGO_PADDING_PX`) を追加し、アセットは 2976×168 → 3104×296 になった。ドットフィールドはキャンバスの (64, 64) に置かれる
   - 表示側はグリフ部の幾何を不変に保つ: `titleLayout` の `logoX / logoY / logoWidth / logoHeight` はグリフ部の位置・大きさのまま据え置き、新規定数 (`TITLE_LOGO_GLYPH_WIDTH_PX` 等) と純粋関数 `titleLogoSpritePlacement` でスプライトのスケール (グリフ幅基準) と余白分の左上ずらしへ変換する。`TITLE_LOGO_ASPECT` は余白込みキャンバスの比 (296/3104) を指すようになり、グリフ部の比は `TITLE_LOGO_GLYPH_ASPECT` (168/2976) として分けた。メニュー画像 8 点はバイト不変
+- **ビーカーの接地感を強めた: 接地影と底ガラス帯を濃くした (#205、2026-12-13)**
+  - ゲーム画面でビーカーが浮いて見える (接地影が弱い) という指摘を受け、描画のみを強化した。接地影は `CONTACT_SHADOW_ALPHA` を 0.5 → 0.85 (`src/scenes/effects/BeakerPlate.ts`)、テクスチャの放射グラデーションは中心 0.9 → 0.95・中間ストップ 0.55/0.45 → 0.6/0.6 (`src/assets/plates.ts` の `createContactShadowTexture`) とし、実効ピーク alpha は約 0.45 → 約 0.81 になった。影の矩形も `CONTACT_SHADOW_HEIGHT_PX` 32 → 40・`CONTACT_SHADOW_WIDTH_RATIO` 1.08 → 1.12 (`src/scenes/layout.ts`) と僅かに広げた。色は従来通り紺紫系 `rgb(10,8,28)` で純黒は使わず、暗くなった v4 背景プレートに馴染ませる
+  - 内側の底ガラス帯もあわせて強化した: `BASE_GLASS_MAX_ALPHA` 0.45 → 0.65、`BASE_GLASS_RISE_RATIO` 0.02 → 0.035 (`src/assets/plates.ts`)。帯は従来通りブロックと水の背後に描かれるため、最下段のブロックや水面ラインの判読性は変えていない
+  - ゲームプレイ幾何は不変: `BEAKER_INNER` を含むレイアウト寸法は接地影の矩形以外一切変更していない
 - **タイトルメニューの右マージンを 8px にし、対戦の表示名を「バトル / BATTLE」に変えた (#193)**
   - メイン段メニューの右マージンを 20px → 8px に変更 (ロゴの左マージン 20px は不変)。#186 の共有定数 `TITLE_EDGE_MARGIN_PX` は廃止し、`TITLE_LOGO_MARGIN_PX = 20` / `TITLE_MENU_RIGHT_MARGIN_PX = 8` の別定数にした (ユーザーの明示指定による意図的な非対称)
   - モードの表示名のみ変更: タイトルメニュー画像 (`title-menu-{ja,en}-versus.png`、ファイル名は不変) を「バトル」/「BATTLE」で再生成し、`TITLE_MENU_LABELS`・関連ドキュメントの表示名も追随させた。内部値 `versus`・セーブ形式・棋譜データ形式は不変
 
+- **言語設定をゲーム全体の UI に効かせた (#203、2026-12-12)**
+  - #183 の言語行はタイトル画面のメニュー画像セットだけを切り替えていたが、プレイヤー向け文字列の全てを型付き辞書 `src/lib/i18n.ts` (日本語を base locale とする 35 キー、`t(key, params?)` で参照) へ外出しし、`amanuma:lang` の設定が全画面に効くようにした。対象はタイトル選択段 (モード / 難易度 / はじめる / もどる)、設定画面 (見出し / サウンド / もどる。言語行は従来どおり日英併記)、戻るボタン、リザルト (見出し / ボタン / 手数 / 棋譜行 / リプレイ行)、リプレイ画面 (ヒント / ステップ表示)、問題パネル (DOM 6 件)、問題結果の詳細行と解あり検証済みマーカー、対戦の手数詳細
+  - 切り替えはリロードなしで同一セッション内に反映される (タイトルは従来の `refreshLanguage`、設定画面 / 戻るボタン / リプレイ画面 / 問題パネルは `onLanguageChange` 購読で追随)。日本語選択時の表示は従来とバイト単位で同一。ロゴとニキシー管の数字画像は言語非依存のまま、棋譜ファイル (YAML) は文書フォーマットとして対象外
 - **PWA 対応を追加した (#196)**
   - 姉妹アプリ esuna の方式に倣い、`public/manifest.webmanifest` (name/short_name は `amanuma`、theme_color / background_color は `#0f0f1a`、display は standalone) と `public/sw.js` (network-first + ランタイムキャッシュ、CACHE_NAME はビルド時に JST のビルド日を `amanuma-YYYY-MM-DD` へスタンプ) を追加し、`index.html` から manifest リンク + apple-touch-icon + Service Worker 登録を行うようにした。ビルドスクリプト (`package.json` の `build`) に esuna と同じ dist/sw.js へのスタンプ工程を追加した
   - orientation は esuna の portrait と異なり `any` とした (amanuma は縦長 / 横長レイアウトの両対応のため)

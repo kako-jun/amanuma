@@ -53,6 +53,24 @@ describe('problemPanel (Issue #169)', () => {
     }).not.toThrow()
   })
 
+  it('P203-LIB-03 [S]: 表示文言は辞書の panel* キー 6 件から引き、言語変更の再適用ブロックを持つ (Issue #203)', () => {
+    const panelSource = modules['./problemPanel.ts']
+    expect(panelSource).toBeDefined()
+    for (const call of [
+      "t('panelImportPlaceholder')",
+      "t('panelImportButton')",
+      "t('panelSeedPlaceholder')",
+      "t('panelSeedButton')",
+      "t('panelCopySeed')",
+      "t('panelCopyLink')",
+    ]) {
+      expect(panelSource).toContain(call)
+    }
+    // パネルはページの寿命の間生き続けるため、言語変更を購読して
+    // その場で文言を差し替えるブロックがある。
+    expect(panelSource).toContain('onLanguageChange(() => {')
+  })
+
   it('P169-LIB-01: DOM の無い環境では setMode / refresh が throw しない no-op パネルを返す', () => {
     expect(typeof document).toBe('undefined')
     const panel = initProblemPanel({

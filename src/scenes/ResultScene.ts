@@ -23,6 +23,7 @@ import { UI_PRIMARY, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 import type { SoundManager } from '../audio/SoundManager'
 import { resultLayout, type LayoutMode, type ResultLayout } from './layout'
 import { formatElapsedMs } from '../game/mode'
+import { t } from '../lib/i18n'
 
 // 'cleared' は汎用のクリア結果 (GameStatus の 'cleared' と対)。
 // Issue #108 / #148: 'timeAttack' はタイムアタック (= お題ゲーム) の
@@ -162,17 +163,19 @@ interface KifuRow {
 }
 
 function headlineText(kind: ResultKind): string {
+  // 表示文は辞書 (Issue #203) から引く。本シーンは結果ごとに作り直される
+  // ため、構築時の言語で確定してよい。
   switch (kind) {
     case 'cleared':
-      return 'クリア!'
+      return t('resultClear')
     case 'gameover':
-      return 'ゲームオーバー'
+      return t('resultGameOver')
     case 'win':
-      return 'あなたの勝ち'
+      return t('resultWin')
     case 'lose':
-      return 'あなたの負け'
+      return t('resultLose')
     case 'timeAttack':
-      return 'クリア!'
+      return t('resultClear')
   }
 }
 
@@ -264,7 +267,12 @@ export class ResultScene extends Container {
           : null
     const movesText =
       opts.moves !== undefined
-        ? `${Number.isFinite(opts.moves) && opts.moves > 0 ? Math.floor(opts.moves) : 0} 手`
+        ? t('resultMoves', {
+            moves:
+              Number.isFinite(opts.moves) && opts.moves > 0
+                ? Math.floor(opts.moves)
+                : 0,
+          })
         : null
     const detailText =
       opts.detailText !== undefined
@@ -293,8 +301,8 @@ export class ResultScene extends Container {
 
     // ボタン定義。
     const defs: { key: 'restart' | 'title'; label: string }[] = [
-      { key: 'restart', label: 'もう一度 (R)' },
-      { key: 'title', label: 'タイトルへ (Esc)' },
+      { key: 'restart', label: t('resultRetry') },
+      { key: 'title', label: t('resultToTitle') },
     ]
     for (let i = 0; i < defs.length; i++) {
       const cy = layout.buttonsStartY + i * (BUTTON_HEIGHT + BUTTON_GAP)
@@ -341,8 +349,8 @@ export class ResultScene extends Container {
       label: string
       cb?: () => void
     }[] = [
-      { action: 'yaml', label: '棋譜 (YAML) [1]', cb: this.opts.onKifuYaml },
-      { action: 'replay', label: 'リプレイ [2]', cb: this.opts.onReplay },
+      { action: 'yaml', label: t('kifuYamlRow'), cb: this.opts.onKifuYaml },
+      { action: 'replay', label: t('replayRow'), cb: this.opts.onReplay },
     ]
     for (const def of kifuDefs) {
       if (!def.cb) continue

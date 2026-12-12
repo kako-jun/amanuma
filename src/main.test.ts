@@ -68,13 +68,13 @@ describe('main.ts 静的ガード (Issue #134)', () => {
     expect(mainSource).not.toContain('MUTE_MARGIN')
   })
 
-  it('BB134-S03: サウンド ON/OFF ラベルを muted から作るのは OptionsScene だけ (A4)', () => {
+  it('BB134-S03: サウンド ON/OFF ラベルのリテラルは辞書 (i18n.ts) だけにあり、OptionsScene は muted から辞書キーで作る (A4, Issue #203)', () => {
     const labelOwners = Object.entries(sources)
       .filter(([, source]) => /'サウンド (OFF|ON)'/.test(source))
       .map(([path]) => path)
-    expect(labelOwners).toEqual(['./scenes/OptionsScene.ts'])
+    expect(labelOwners).toEqual(['./lib/i18n.ts'])
     expect(sources['./scenes/OptionsScene.ts']).toContain(
-      "muted ? 'サウンド OFF' : 'サウンド ON'"
+      "muted ? t('soundOff') : t('soundOn')"
     )
   })
 
@@ -945,9 +945,11 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     expect(singleEnd).toContain(
       "recordProblemKifu('single', gameScene.board.getLockedMoves(), outcome)"
     )
-    expect(singleEnd).toContain(
-      'detailText: `${outcome.movesUsed} 手 / SCORE: ${outcome.score}`'
-    )
+    // Issue #203: detailText は辞書経由の呼び出し形で固定する
+    // (ja のリテラル文言そのものは i18n.test.ts の I18N-04 が固定)。
+    expect(singleEnd).toContain("detailText: t('problemDetail', {")
+    expect(singleEnd).toContain('moves: outcome.movesUsed')
+    expect(singleEnd).toContain('score: outcome.score')
 
     const record = functionBody(
       mainSource,
@@ -1064,9 +1066,11 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     const p1 = functionBody(mainSource, 'onP1TimeAttackWin: () =>')
     expect(p1).toContain("versusScene.finishKifu(0, 'timeAttack')")
     expect(p1).toContain('if (lastProblemOutcome !== null)')
-    expect(p1).toContain(
-      'detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`'
-    )
+    // Issue #203: detailText は辞書経由の呼び出し形で固定する
+    // (ja のリテラル文言そのものは i18n.test.ts の I18N-04 が固定)。
+    expect(p1).toContain("detailText: t('problemDetail', {")
+    expect(p1).toContain('moves: lastProblemOutcome.movesUsed')
+    expect(p1).toContain('score: lastProblemOutcome.score')
     expect(p1).toContain("kind: 'win'")
     // 問題でない通常のタイムアタックは従来通り経過時間表示のまま。
     expect(p1).toContain('elapsedMs: versusScene.p1.getState()?.elapsedMs ?? 0')
@@ -1075,9 +1079,9 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     const p2 = functionBody(mainSource, 'onP2TimeAttackWin: () =>')
     expect(p2).toContain("versusScene.finishKifu(1, 'timeAttack')")
     expect(p2).toContain('if (lastProblemOutcome !== null)')
-    expect(p2).toContain(
-      'detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`'
-    )
+    expect(p2).toContain("detailText: t('problemDetail', {")
+    expect(p2).toContain('moves: lastProblemOutcome.movesUsed')
+    expect(p2).toContain('score: lastProblemOutcome.score')
     expect(p2).toContain("kind: 'lose'")
     expect(p2).toContain('elapsedMs: versusScene.p2.getState()?.elapsedMs ?? 0')
     expect(p2.indexOf('detailText:')).toBeLessThan(p2.indexOf('elapsedMs:'))
@@ -1364,7 +1368,9 @@ describe('main.ts 解あり検証の配線 (Issue #175)', () => {
     expect(snippet).toContain(
       'currentProblemSession?.problem.verification !== undefined'
     )
-    expect(snippet).toContain("'解あり検証済み'")
+    // Issue #203: 文言は辞書経由で引く (ja のリテラル文言そのものは
+    // i18n.test.ts の I18N-04 が固定)。
+    expect(snippet).toContain("t('verifiedLabel')")
     expect(snippet).toContain(': null')
   })
 
