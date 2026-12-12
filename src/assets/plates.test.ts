@@ -1872,7 +1872,7 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
     expect(pngDimensions(bytes)).toEqual({ width: 2976, height: 168 })
   })
 
-  it('TC-193-A-01: 再生成された対戦メニュー PNG の IHDR は ja 484×211 / en 568×191 (Issue #193)', () => {
+  it('TC-193-A-01: 対戦→バトル再生成後のメニュー PNG (コミット済み) の IHDR は ja 484×211 / en 568×191 (Issue #193)', () => {
     const ja = readFileSync(
       new URL('./title-menu-ja-versus.png', import.meta.url)
     )

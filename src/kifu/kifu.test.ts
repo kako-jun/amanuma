@@ -555,6 +555,7 @@ describe('棋譜 Markdown の詳細 (#11〜#17)', () => {
     expect(md).toContain('- 日時: 2026-12-12T01:30:00.000Z')
     expect(md).toContain('難易度: ふつう')
     expect(md).toContain('/ バトル')
+    expect(md).not.toContain('対戦')
     expect(md).toContain('- スコア: P1 70 / P2 0')
     expect(md).toContain('- 経過時間: 45230ms')
   })

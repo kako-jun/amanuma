@@ -242,7 +242,7 @@ describe('problemUrl (Issue #169)', () => {
     expect(versusGarbage.garbage).toBe(true)
   })
 
-  it('TC-193-P-01: 対戦セッションの生成クエリはワイヤリテラル「players=versus」を含む (Issue #193)', () => {
+  it('TC-193-P-02: 対戦セッションの生成クエリはワイヤリテラル「players=versus」を含む (Issue #193)', () => {
     const session = sessionFromProblem({
       version: 1,
       id: 'link-versus',
