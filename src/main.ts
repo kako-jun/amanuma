@@ -505,18 +505,41 @@ async function bootstrap(): Promise<void> {
         }
       },
       // タイムアタック対戦 (Issue #148): 勝者の経過時間を表示する。
-      onP1TimeAttackWin: () =>
-        showResult({
-          kind: 'win',
-          elapsedMs: versusScene.p1.getState()?.elapsedMs ?? 0,
-          kifu: versusScene.finishKifu(0, 'timeAttack'),
-        }),
-      onP2TimeAttackWin: () =>
-        showResult({
-          kind: 'lose',
-          elapsedMs: versusScene.p2.getState()?.elapsedMs ?? 0,
-          kifu: versusScene.finishKifu(1, 'timeAttack'),
-        }),
+      // 問題対戦の成功も VersusScene.handleProblemEnd 経由でここへ届く
+      // (Issue #169): その場合は onP*Win と同じく手数 detailText を出す
+      // (棋譜はどちらの分岐でも finishKifu で確定する)。
+      onP1TimeAttackWin: () => {
+        const kifu = versusScene.finishKifu(0, 'timeAttack')
+        if (lastProblemOutcome !== null) {
+          showResult({
+            kind: 'win',
+            detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`,
+            kifu,
+          })
+        } else {
+          showResult({
+            kind: 'win',
+            elapsedMs: versusScene.p1.getState()?.elapsedMs ?? 0,
+            kifu,
+          })
+        }
+      },
+      onP2TimeAttackWin: () => {
+        const kifu = versusScene.finishKifu(1, 'timeAttack')
+        if (lastProblemOutcome !== null) {
+          showResult({
+            kind: 'lose',
+            detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`,
+            kifu,
+          })
+        } else {
+          showResult({
+            kind: 'lose',
+            elapsedMs: versusScene.p2.getState()?.elapsedMs ?? 0,
+            kifu,
+          })
+        }
+      },
       // 問題対戦の終了 (Issue #169): 勝敗は VersusScene 側の先着確定が
       // 担い、ここでは棋譜記録だけを行う (結果表示は勝敗コールバック側)。
       onProblemEnd: (side, outcome) => {
