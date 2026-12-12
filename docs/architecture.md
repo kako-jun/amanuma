@@ -46,7 +46,8 @@ src/
 │   ├── NixieScoreDisplay.ts # ニキシー管スコア表示コンポーネント (合計点 / 差分 / 経過時間、テクスチャ欠け時は Inter plain text へフォールバック, Issue #109)
 │   ├── VersusScene.ts      # 対戦用シーン (PlayerBoard を 2 個 + お邪魔送信 MVP, Issue #21)
 │   ├── TitleScene.ts       # タイトル画面 (素のテキストメニュー 4 項目 + 条件付き「つづきから」行, Issue #21 / #85 / #133)
-│   ├── ResultScene.ts      # リザルト画面 (cleared/gameover/win/lose 表示, Issue #21)
+│   ├── ResultScene.ts      # リザルト表示 (cleared/gameover/win/lose 表示, Issue #21。Issue #150 以降は独立画面ではなくゲーム画面上のオーバーレイとして表示)
+│   ├── resultOverlay.ts    # リザルトオーバーレイの純粋判定 (土台シーン / 盤面可視 / レイアウト基準シーン、暗転 alpha, Issue #150)
 │   ├── OptionsScene.ts     # 設定画面 (サウンド ON/OFF のみ、タイトルから開く, Issue #85)
 │   ├── BackButton.ts       # 左上の「戻る」(素テキスト、ゲーム画面のみ表示, Issue #134)
 │   ├── BoardRenderer.ts    # PIXI.Graphics でボード・ブロック描画 + 斜光ライティング + shake API
@@ -194,7 +195,7 @@ Issue #56 では起動時に復元候補があれば即座にシングルプレ�
 - **対戦**: `VersusScene` は各盤面の `onTimeAttackComplete` を先着確定 (`settled`、Issue #60 の不変条件と同じ逐次発火の前提) で勝敗に変換し、専用コールバック `onP1TimeAttackWin` / `onP2TimeAttackWin` (未指定なら通常の勝ちコールバック) を発火する。スコアアタック対戦は新経路を使わず、従来通り相手の gameover のみで決まる。
 - **タイトル選択段**: `TitleScene` は 2 段構成になった。メイン段 (シングル / 対戦 / 設定 / 終了) でシングル / 対戦を選ぶと選択段 (モード循環行 / 難易度循環行 / はじめる / もどる) へ進む。両段とも素テキスト 4 行で、行配置は従来の `titleLayout` の寸法をそのまま使う (レイアウト寸法は不変)。開始は `onStartGame(kind, selection)` で `main.ts` へ通知される。Issue #133 以降は、再開可能なセーブがあるときだけメイン段の先頭 (「シングル」の 1 行上) に「つづきから」行が同じ素テキスト行として加わる (選択段では出ない。詳細は上記「起動プランと『つづきから』(Issue #133)」参照)。
 - **開始とリスタート**: `main.ts` は `runSelection` (モード + 難易度) と `runPuzzle` (開始時に `chooseStartingPuzzle` で選んだお題) を保持し、`buildGameStateFromPuzzle(puzzle, { mode, difficulty })` で state を構築する。リスタート (R / リザルトの「もう一度」) は同じお題・同じ設定で再構築するため、選択したモード/難易度が維持される。「つづきから」で再開する場合 (Issue #133、旧来の復元起動) は state 自身のラン設定を引き継ぐ。
-- **リザルト**: `ResultScene` に kind `'timeAttack'` (見出し「777達成!」) と `elapsedMs` オプションを追加した。`elapsedMs` がある場合はスコア行の位置に `TIME:` を優先表示する。モード別の表示分岐は rules.md「リザルト表示」参照。
+- **リザルト**: `ResultScene` に kind `'timeAttack'` (見出し「777達成!」) と `elapsedMs` オプションを追加した。`elapsedMs` がある場合はスコア行の位置に `TIME:` を優先表示する。モード別の表示分岐は rules.md「リザルト表示」参照。提示方法は Issue #150 で変更した (決着時に別画面へ遷移せず、最終盤面の上にオーバーレイ表示する。下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照)。
 
 ### ローテーション
 
@@ -353,7 +354,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
   | result | landscape (800×650) | portrait (420×740) |
   | options | landscape (800×650) | portrait (420×740) |
 
-  タイトル / 設定の配置は `layout.ts` の純粋関数 (`titleLayout(viewW, viewH)` / `optionsLayout(viewW, viewH)`、シーン中心原点の座標を返す) が決める (Issue #99)。両関数は受け取ったビュー寸法のアスペクトから構図 (縦長 = portrait) を導出し、各配置をビュー寸法へのアンカー式で返す: タイトルはロゴ組が上端アンカー (jpLabel は上端から portrait 52 / landscape 73px、logo はその 60px 下、水面ラインはさらに 46px 下)、ヒーローが中心アンカー (中心オフセット・表示高さは構図ごとの定数)、メニュー先頭がヒーロー下端アンカー (portrait 50 / landscape 10px 下)。設定は見出し・サウンド行・もどる行が上端アンカーの連鎖 (見出しは上端から portrait 154 / landscape 215px、各行間は構図ごとの定数)。標準寸法 (800×650 / 420×740) では #85 までの固定値と全値が数値的に一致する。リザルトの配置は従来通り `resultLayout(mode)` が決める。`TitleScene.applyLayout(viewW, viewH)` / `OptionsScene.applyLayout(viewW, viewH)` / `ResultScene.applyLayout(mode)` が表示オブジェクトへ反映するだけにする。`refreshLayout()` はアクティブシーンのモードでビュー寸法を決めるのに加え、タイトル / 設定には各シーン自身のゲーティング (`layoutModeForScene`) で求めたモードのビュー寸法 (`viewSizeForMode`) を、リザルトにはモードを毎回適用する (シーンごとに独立、状態は持たず配置だけ再計算)。全面写真はタイトル / 設定が自ビューの寸法で cover 計算し直すため、縦フレームでもフレーム全体を覆う (cover スケール計算は純粋関数 `coverScaleForView` に共通化)。リザルトは全面写真をシーン自身では持たず、シングルプレイと同じくステージの backdrop (環境プレート + 月明かり) を背景に使う。backdrop は `refreshLayout()` がビュー寸法へ cover し直すため、縦フレームでもフレーム全体を覆う。リザルトの portrait 構図は横長構図の縮小・中央寄せではなく、420×740 フレーム全体に見出し (y=-260)・スコア (y=-180)・ボタン (先頭 y=110) を縦に広げて配置する。シングル / 対戦とも同じ `ResultScene` を使うため、両方のリザルトが portrait 対象になる。入力猶予期間 (`RESULT_INPUT_GRACE_MS`、Issue #83) や Enter / クリック / タップの再試行経路は再配置では変更しない。
+  タイトル / 設定の配置は `layout.ts` の純粋関数 (`titleLayout(viewW, viewH)` / `optionsLayout(viewW, viewH)`、シーン中心原点の座標を返す) が決める (Issue #99)。両関数は受け取ったビュー寸法のアスペクトから構図 (縦長 = portrait) を導出し、各配置をビュー寸法へのアンカー式で返す: タイトルはロゴ組が上端アンカー (jpLabel は上端から portrait 52 / landscape 73px、logo はその 60px 下、水面ラインはさらに 46px 下)、ヒーローが中心アンカー (中心オフセット・表示高さは構図ごとの定数)、メニュー先頭がヒーロー下端アンカー (portrait 50 / landscape 10px 下)。設定は見出し・サウンド行・もどる行が上端アンカーの連鎖 (見出しは上端から portrait 154 / landscape 215px、各行間は構図ごとの定数)。標準寸法 (800×650 / 420×740) では #85 までの固定値と全値が数値的に一致する。リザルトの配置は従来通り `resultLayout(mode)` が決める。`TitleScene.applyLayout(viewW, viewH)` / `OptionsScene.applyLayout(viewW, viewH)` / `ResultScene.applyLayout(mode)` が表示オブジェクトへ反映するだけにする。`refreshLayout()` はアクティブシーンのモードでビュー寸法を決めるのに加え、タイトル / 設定には各シーン自身のゲーティング (`layoutModeForScene`) で求めたモードのビュー寸法 (`viewSizeForMode`) を、リザルトにはモードを毎回適用する (シーンごとに独立、状態は持たず配置だけ再計算)。Issue #150 以降、リザルト表示中のビュー寸法とリザルトへ適用するモードは土台シーン基準 (`layoutSceneKeyForResult`) で決める。全面写真はタイトル / 設定が自ビューの寸法で cover 計算し直すため、縦フレームでもフレーム全体を覆う (cover スケール計算は純粋関数 `coverScaleForView` に共通化)。リザルトは全面写真をシーン自身では持たず、シングルプレイと同じくステージの backdrop (環境プレート + 月明かり) を背景に使う。backdrop は `refreshLayout()` がビュー寸法へ cover し直すため、縦フレームでもフレーム全体を覆う。リザルトの portrait 構図は横長構図の縮小・中央寄せではなく、420×740 フレーム全体に見出し (y=-260)・スコア (y=-180)・ボタン (先頭 y=110) を縦に広げて配置する。シングル / 対戦とも同じ `ResultScene` を使う。Issue #150 以降、リザルト表示中のレイアウトモードは `'result'` 基準ではなく土台のゲーム画面基準で決める (`layoutSceneKeyForResult`、下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照): 土台がシングルなら従来通り portrait 対象で上記の構図になり、土台が対戦なら縦長ウィンドウでも横長ビューの構図で両盤面の上に重なる (対戦盤面は横長ビューでしか収まらないため)。入力猶予期間 (`RESULT_INPUT_GRACE_MS`、Issue #83) や Enter / クリック / タップの再試行経路は再配置では変更しない。
 
 ### スコア表示 (Issue #109)
 
@@ -670,7 +671,7 @@ DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピン
 
 ## シーン構成 (Issue #21)
 
-タイトル / シングル / 対戦 / リザルト / 設定の 5 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する。画面切り替えは即時で、カメラは対象シーンの座標へアニメーションなしにスナップする (旧実装の `cubicInOut` tween によるパン&ズーム遷移は kako の指示で撤去)。
+タイトル / シングル / 対戦 / リザルト / 設定の 5 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する。画面切り替えは即時で、カメラは対象シーンの座標へアニメーションなしにスナップする (旧実装の `cubicInOut` tween によるパン&ズーム遷移は kako の指示で撤去)。例外はリザルトで、Issue #150 以降は誌面上の独立ページへカメラを動かさず、決着したゲーム画面のページ上にオーバーレイとして表示する (下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照)。
 
 ### 誌面上のシーン配置 (`main.ts`)
 
@@ -679,7 +680,7 @@ DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピン
 | title  | (400, 325)          | 1.0   | `TitleScene` (ロゴ + シングル/対戦/設定/終了の素のテキストメニュー。再開可能なセーブがあるときだけ「つづきから」行が先頭に加わる, Issue #133) |
 | single | (1500, 325)         | 1.0   | `GameScene.board` (シングル用 `PlayerBoard`)                     |
 | versus | (2700, 325)         | 1.0   | `VersusScene` (2 つの `PlayerBoard` を横並び)                    |
-| result | (2000, 1200)        | 1.0   | `ResultScene` (cleared/gameover/win/lose に応じた見出し + score) |
+| result | (2000, 1200)        | 1.0   | `ResultScene` (cleared/gameover/win/lose に応じた見出し + score)。Issue #150 以降この変換は登録のみでカメラはここへ動かさず、`ResultScene` は土台ページ (single / versus) 上のオーバーレイとして配置する |
 | options | (400, 1200)        | 1.0   | `OptionsScene` (サウンド ON/OFF 切替 + もどる, Issue #85)        |
 
 座標は誌面ローカル (= world Container の子としての位置)。`SceneManager(VIEW_W, VIEW_H)` がカメラ中心 → ビューポート中心への変換 (`world.x/y/scale`) を担う。
@@ -714,7 +715,7 @@ class SceneManager {
 | Options | `Escape`          | タイトルへ戻る (= title へ navigate)                       |
 | Options | `Enter` / `Space` | サウンド切替 (`SoundManager.toggleMute()`)                 |
 | Single | `← → ↓ ↑ P R`      | 既存の GameScene と同じ。タッチも有効                      |
-| Single | (gameover) | ResultScene へ自動遷移                                     |
+| Single | (gameover) | 最終盤面の上に ResultScene をオーバーレイ表示 (画面遷移はしない, Issue #150) |
 | Versus | `← → ↓ ↑ R`        | キーボードは P1 のみ操作可。タッチは画面中央で領域分割され右半分で P2 も操作可 (Issue #142)。`R` は両盤面リスタート (Issue #87) |
 | Result | `R` / `Enter`      | onRestart (シングルなら startSingle、対戦なら startVersus) |
 | Result | `Escape`           | onTitle (タイトルへ navigate)                              |
@@ -967,6 +968,17 @@ ShaderFilter / displacement のような重い処理は本 Issue では使わず
 
 ## ゲーム盤面コンテナの可視制御 (Issue #146)
 
-シングル盤面 (`GameScene.board`) は SceneManager の world に直接載り、対戦の表示器 3 つ (各プレイヤーのスコア + 共有の経過時間) と両盤面は `VersusScene` コンテナの子である。これらの可視切り替えはフッター (#132)・戻るボタン (#134) と同じく `setActiveScene(key)` に集約し、`gameScene.board.visible = key === 'single'` / `versusScene.visible = key === 'versus'` で、対応するゲーム画面がアクティブな間だけ表示する。
+シングル盤面 (`GameScene.board`) は SceneManager の world に直接載り、対戦の表示器 3 つ (各プレイヤーのスコア + 共有の経過時間) と両盤面は `VersusScene` コンテナの子である。これらの可視切り替えはフッター (#132)・戻るボタン (#134) と同じく `setActiveScene(key)` に集約する。当初は `gameScene.board.visible = key === 'single'` / `versusScene.visible = key === 'versus'` で対応するゲーム画面がアクティブな間だけ表示していたが、Issue #150 以降は純粋関数 `boardVisibilityForScene(key, overlayBase)` (`src/scenes/resultOverlay.ts`) が唯一の決定源で、リザルト表示中は土台の盤面も可視に含まれる (下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照)。
 
 背景: 修正前は盤面コンテナの visible を制御する仕組みが無く、ゲーム未開始 (起動直後) の盤面は `placeSingleBoard` が盤面サイズ 0 で早期 return するため world 原点 (0, 0) に残り、タイトル画面のカメラ (world 原点を画面左上に写す) に盤面の子のニキシー管スコア表示だけが入り込んで、タイトルロゴの左に見えていた。表示器だけを隠す対症はせず、盤面コンテナ自体を隠すのが本筋である。配置系 (`placeSingleBoard` / `refreshLayout`) は visible を触らないため、リサイズ・再配置で隠れた盤面が非ゲーム画面に蘇ることはない。再現とコンテナ可視のシーンレベル回帰テスト ([C] 群) は `src/scenes/titleScoreLeak146.test.ts` に、配線側の静的ガード (T146 [S] 群) は `src/main.test.ts` に固定した。
+
+## リザルトオーバーレイと盤面凍結 (Issue #150)
+
+決着 (シングルの gameover、タイムアタックのクリア / トップアウト、対戦の勝敗) の瞬間に別ページのリザルト画面へ自動遷移するのをやめ、最終盤面を残したままその上にリザルトを重ねて表示する。リザルトの内容 (見出し / スコア / 経過時間 / 勝敗、「もう一度」「タイトルへ」、Issue #97 のレイアウト) は従来の `ResultScene` のまま変えていない。変わるのは提示だけである。
+
+- **オーバーレイの組み立て (`main.ts` の `showResult`)**: `navigateTo('result')` は呼ばずカメラは土台のゲーム画面 (single / versus) のページに留まる。`showResult` は暗転 (`Graphics`、色は `UI_BG`、alpha は `RESULT_OVERLAY_DIM_ALPHA = 0.55`) と新規の `ResultScene` を 1 つのオーバーレイコンテナに載せ、土台ページの位置へ置いて `SceneManager.world` に追加する。暗転はビュー全体を覆い、リサイズのたびに `layoutResultOverlay()` が描き直す。入力購読・BGM (`bgm-result`)・戻るボタン非表示は `setActiveScene('result')` の従来経路がそのまま担う。オーバーレイはリザルト以外のシーンへ移る際 (`setActiveScene` で `key !== 'result'` のとき) と次の `showResult` の冒頭で破棄する (`dismissResultOverlay`)。
+- **離脱は明示操作のみ**: リザルトを離れるのはプレイヤーの「もう一度」(リスタート) /「タイトルへ」だけであり、タイマー等による自動遷移は無い (入力猶予期間 `RESULT_INPUT_GRACE_MS` も従来通り)。
+- **盤面可視の一括判定 (`boardVisibilityForScene`)**: 純粋関数 `boardVisibilityForScene(key, overlayBase)` (`src/scenes/resultOverlay.ts`) が唯一の決定源で、Issue #146 の一括制御を拡張したもの。通常は対応するゲーム画面がアクティブなときだけその盤面が見え、タイトル / 設定では両盤面とも隠れる。`key === 'result'` のときだけ、土台 (`overlayBase`: 決着時点のアクティブシーンから `resultOverlayBaseFor` が決める `'single'` / `'versus'`) の盤面がオーバーレイの下に残って見える。土台でない側の盤面はリザルト中も隠れたままである。
+- **レイアウトは土台基準**: リザルト表示中のビュー寸法・レイアウトモードは純粋関数 `layoutSceneKeyForResult(key, overlayBase)` で土台シーン基準に決める。土台がシングルなら従来のリザルト判定 (portrait 対象) と一致し、土台が対戦なら縦長ウィンドウでも横長ビューのまま両盤面の上に重なる。
+- **盤面の凍結 (`PlayerBoard.freezeForResult`)**: 凍結は `status` を書き換えないランタイムフラグ (`frozenForResult`) で表し、解除は `initWithState` (リスタート / 新規開始) でのみ行う。凍結した盤面は `update` が描画のみになり、入力 API は全て no-op、fast-fall は解除され、経過時間も進まない。対戦では `VersusScene` が決着時に両盤面へ `freezeForResult()` を呼ぶ: 敗者は終端 status で既に止まっているが、勝者は `status = 'playing'` のままなので、凍結しないとリザルトの裏で落下・連鎖・スポーンが続いてしまう。凍結中はお邪魔の受け取り (`garbageReceived`)・排出 (`consumePendingGarbage`) も no-op / 0 で、保留お邪魔の settle へも進まない。シングルの盤面は決着時点で終端 status (`gameover` / `cleared`) になっており、従来通り描画のみの経路に入る。
+- **#143 の settle との接続**: ロック後 settle (`settleAfterLock`) の待機中に凍結が立った場合は、`ChainRunner` 側へ渡す `shouldStop` フック (`() => this.frozenForResult`) で settle を打ち切り、接地し切っていない盤面で消去判定 (連鎖) を開始しない。進行中だった連鎖の継続側も凍結を検知したら settle・水面判定・次スポーンへ進まずシーケンスを終える (自盤面の 777 達成の確定だけは凍結より優先する。Issue #108 の TD108-VS-05 の契約)。
