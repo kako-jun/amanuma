@@ -1148,6 +1148,9 @@ describe('ResultScene 見出しフォールバック (T208-F01, Issue #208)', ()
       expect(headline.anchor.x, kind).toBe(0.5)
       expect(headline.anchor.y, kind).toBe(0.5)
     }
+  })
+})
+
 // ----------------------------------------------------------------------
 // Issue #197: 猶予期間中はボタン / 棋譜行を無効表示 (薄く) にし、
 // 猶予明けに update() が通常表示へ 1 回だけ描き直す。
