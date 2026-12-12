@@ -110,10 +110,21 @@ export class GameScene {
           this.kifuRecorder.recordChainStep(0, clearedCount, chainLevel)
         },
         // 棋譜記録 (Issue #168): ロック / スポーン / お邪魔落下の観測。
-        onPieceLocked: (cells, anchorCol) => {
+        onPieceLocked: (cells, anchorCol, anchorRow) => {
           this.kifuRecorder.recordLock(
             0,
             anchorCol,
+            anchorRow,
+            cells,
+            this.board.getState()?.score ?? 0
+          )
+        },
+        // ロック no-op の連鎖シーケンスも 1 手として記録する (#4)。
+        onNoOpLockSequence: (cells, anchorCol, anchorRow) => {
+          this.kifuRecorder.recordLock(
+            0,
+            anchorCol,
+            anchorRow,
             cells,
             this.board.getState()?.score ?? 0
           )

@@ -709,6 +709,34 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     s.destroy()
   })
 
+  it('setKifuActions で棋譜行を後付けできる (対戦棋譜の遅延確定, PR #171 #3)', () => {
+    const s = new ResultScene({
+      kind: 'win',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      now: fakeNow,
+    })
+    expect(internalsOf(s).kifuRows).toEqual([])
+    const unsub = s.attachInputs(kb)
+    nowValue = RESULT_INPUT_GRACE_MS
+    const onKifuYaml = vi.fn()
+    const onReplay = vi.fn()
+    s.setKifuActions({ onKifuYaml, onReplay })
+    expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual([
+      'yaml',
+      'replay',
+    ])
+    fire('1')
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    fire('2')
+    expect(onReplay).not.toHaveBeenCalled()
+    fire('3')
+    expect(onReplay).toHaveBeenCalledTimes(1)
+    unsub()
+    s.destroy()
+  })
+
   it('一部のコールバックだけでもその行だけが作られ、欠けたキーは inert', () => {
     const onReplay = vi.fn()
     const s = new ResultScene({

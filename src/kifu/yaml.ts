@@ -106,6 +106,7 @@ export function serializeKifuYaml(record: KifuRecord): string {
       out.push(`  - player: ${m.player}`)
       out.push(`    piece: ${m.piece}`)
       out.push(`    col: ${m.col}`)
+      out.push(`    row: ${m.row}`)
       out.push(`    cells: ${inlineCells(m.cells)}`)
       out.push(`    cleared: ${m.cleared}`)
       out.push(`    chains: ${m.chains}`)
@@ -148,15 +149,24 @@ function toLines(text: string): Line[] {
   return lines
 }
 
+/**
+ * インライン配列の最大ネスト深さ。これを超える入力は
+ * {@link KifuParseError} で拒否する (深さ無制限の再帰で
+ * RangeError (スタック溢れ) を漏らさないため)。棋譜で実際に
+ * 現れるのは cells の 2 段までで、余裕を持たせた上限。
+ */
+const MAX_INLINE_DEPTH = 32
+
 /** インライン値 ([...] / スカラー) をパースする。 */
-function parseInline(text: string): unknown {
+function parseInline(text: string, depth = 0): unknown {
+  if (depth > MAX_INLINE_DEPTH) fail('inline array nesting too deep')
   const t = text.trim()
   if (t.startsWith('[')) {
     if (!t.endsWith(']')) fail(`malformed inline array: ${text}`)
     const inner = t.slice(1, -1).trim()
     if (inner === '') return []
     const parts: string[] = []
-    let depth = 0
+    let bracketDepth = 0
     let inString = false
     let start = 0
     for (let i = 0; i < inner.length; i++) {
@@ -166,15 +176,15 @@ function parseInline(text: string): unknown {
         continue
       }
       if (ch === '"') inString = true
-      else if (ch === '[') depth++
-      else if (ch === ']') depth--
-      else if (ch === ',' && depth === 0) {
+      else if (ch === '[') bracketDepth++
+      else if (ch === ']') bracketDepth--
+      else if (ch === ',' && bracketDepth === 0) {
         parts.push(inner.slice(start, i))
         start = i + 1
       }
     }
     parts.push(inner.slice(start))
-    return parts.map(p => parseInline(p))
+    return parts.map(p => parseInline(p, depth + 1))
   }
   if (t.startsWith('"')) {
     try {
@@ -194,29 +204,37 @@ function parseInline(text: string): unknown {
   fail(`unsupported scalar: ${text}`)
 }
 
+/**
+ * ブロック構造の最大ネスト深さ。parseInline と同じく、行数に比例して
+ * 深くなる再帰で RangeError を漏らさないための上限 (棋譜で実際に
+ * 現れるのは 4 段程度)。
+ */
+const MAX_BLOCK_DEPTH = 32
+
 class BlockParser {
   private pos = 0
   constructor(private readonly lines: Line[]) {}
 
   parseDocument(): unknown {
     if (this.lines.length === 0) fail('empty document')
-    const value = this.parseBlock(this.lines[0].indent)
+    const value = this.parseBlock(this.lines[0].indent, 0)
     if (this.pos < this.lines.length) {
       fail(`unexpected content at line: ${this.lines[this.pos].text}`)
     }
     return value
   }
 
-  private parseBlock(indent: number): unknown {
+  private parseBlock(indent: number, depth: number): unknown {
+    if (depth > MAX_BLOCK_DEPTH) fail('block nesting too deep')
     const first = this.lines[this.pos]
     if (!first || first.indent !== indent) fail('invalid indentation')
     if (first.text.startsWith('- ') || first.text === '-') {
-      return this.parseList(indent)
+      return this.parseList(indent, depth)
     }
-    return this.parseMap(indent)
+    return this.parseMap(indent, depth)
   }
 
-  private parseList(indent: number): unknown[] {
+  private parseList(indent: number, depth: number): unknown[] {
     const list: unknown[] = []
     while (this.pos < this.lines.length) {
       const line = this.lines[this.pos]
@@ -226,12 +244,12 @@ class BlockParser {
         this.pos++
         const next = this.lines[this.pos]
         if (!next || next.indent <= indent) fail('empty list item')
-        list.push(this.parseBlock(next.indent))
+        list.push(this.parseBlock(next.indent, depth + 1))
       } else if (/^[A-Za-z][A-Za-z0-9]*:/.test(rest)) {
         // `- key: value` 形式: この行を仮想的にインデント +2 のマップ行
         // として扱い、後続の同レベル行と合わせてマップとして読む。
         this.lines[this.pos] = { indent: indent + 2, text: rest }
-        list.push(this.parseMap(indent + 2))
+        list.push(this.parseMap(indent + 2, depth + 1))
       } else {
         list.push(parseInline(rest))
         this.pos++
@@ -240,7 +258,7 @@ class BlockParser {
     return list
   }
 
-  private parseMap(indent: number): Record<string, unknown> {
+  private parseMap(indent: number, depth: number): Record<string, unknown> {
     const map: Record<string, unknown> = {}
     while (this.pos < this.lines.length) {
       const line = this.lines[this.pos]
@@ -248,14 +266,19 @@ class BlockParser {
       const m = /^([A-Za-z][A-Za-z0-9]*):(?:\s+(.*))?$/.exec(line.text)
       if (!m) fail(`malformed mapping line: ${line.text}`)
       const key = m[1]
-      if (key in map) fail(`duplicate key: ${key}`)
+      // `key in map` はプロトタイプ継承で 'constructor' 等の初出キーを
+      // 重複と誤認するため、own プロパティで判定する (未知キーの
+      // accept-and-drop 契約を守る)。
+      if (Object.prototype.hasOwnProperty.call(map, key)) {
+        fail(`duplicate key: ${key}`)
+      }
       const rest = m[2]
       this.pos++
       if (rest === undefined || rest === '') {
         const next = this.lines[this.pos]
         if (!next || next.indent <= indent)
           fail(`missing value for key: ${key}`)
-        map[key] = this.parseBlock(next.indent)
+        map[key] = this.parseBlock(next.indent, depth + 1)
       } else {
         map[key] = parseInline(rest)
       }
@@ -381,7 +404,16 @@ export function parseKifuYaml(text: string): KifuRecord {
   const cols = asInt(doc.cols, 'cols', 1)
   const rows = asInt(doc.rows, 'rows', 1)
   const playedAt = asString(doc.playedAt, 'playedAt')
-  if (Number.isNaN(Date.parse(playedAt))) fail('playedAt must be ISO 8601')
+  // レコーダが実際に書く ISO 8601 UTC 形式 (Date#toISOString 相当:
+  // ミリ秒付き・Z 終端) だけを受理する。'2026-12-12' のような緩い
+  // 形式は Date.parse では通るが、ファイル名生成 (download.ts) が
+  // 完全な桁レイアウトを前提とするため、ここで弾く。
+  if (
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(playedAt) ||
+    Number.isNaN(Date.parse(playedAt))
+  ) {
+    fail('playedAt must be an ISO 8601 UTC timestamp')
+  }
 
   const initialBoards = parseBoards(
     doc.initialBoards,
@@ -422,8 +454,10 @@ export function parseKifuYaml(text: string): KifuRecord {
     if (piece >= pieces[player].length) {
       fail(`moves[${i}].piece out of range`)
     }
+    // garbageDropped は他の着手フィールドと同様に必須 (レコーダ /
+    // エミッタは常時書き出す。シングルでも空配列で書かれる)。
     const garbageDropped = asArray(
-      rec.garbageDropped ?? [],
+      rec.garbageDropped,
       `moves[${i}].garbageDropped`
     ).map((g, j) => {
       const gv = asInt(g, `moves[${i}].garbageDropped[${j}]`, 1)
@@ -434,6 +468,7 @@ export function parseKifuYaml(text: string): KifuRecord {
       player,
       piece,
       col: asInt(rec.col, `moves[${i}].col`),
+      row: asInt(rec.row, `moves[${i}].row`),
       cells: parseCells(rec.cells, `moves[${i}].cells`),
       cleared: asInt(rec.cleared, `moves[${i}].cleared`, 0),
       chains: asInt(rec.chains, `moves[${i}].chains`, 0),

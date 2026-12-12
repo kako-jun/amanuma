@@ -59,6 +59,15 @@ export interface VersusSceneCallbacks {
   onP1TimeAttackWin?: () => void
   /** タイムアタックで P2 が先に 777 を達成して勝った直後に呼ばれる。 */
   onP2TimeAttackWin?: () => void
+  /**
+   * 棋譜が遅延確定した際に呼ばれる (Issue #168 レビュー #3)。
+   *
+   * 決着時点でどちらかの盤面が連鎖シーケンスの途中だった場合、
+   * `finishKifu` は即座にはレコードを返さず、両盤面の静定後に
+   * 確定したレコードをここへ届ける (両盤面とも静定していた場合は
+   * `finishKifu` が同期的に返すため、本コールバックは呼ばれない)。
+   */
+  onKifuRecord?: (record: KifuRecord) => void
 }
 
 /**
@@ -113,6 +122,25 @@ export class VersusScene extends Container {
    * 記録を開始する。記録は観測のみで、挙動には影響しない。
    */
   readonly kifuRecorder = new KifuRecorder()
+  /**
+   * 対戦の世代番号 (Issue #168 レビュー #3)。`initWithStates` のたびに
+   * 進み、遅延確定中の棋譜が旧対戦のものなら破棄するために使う。
+   */
+  private kifuGameGeneration: number = 0
+  /**
+   * 静定待ちの棋譜確定 (Issue #168 レビュー #3)。プレイヤーごとに
+   * 静定時点の盤面・スコア・経過時間を捕捉し、揃ったら確定する。
+   */
+  private pendingKifuFinish: {
+    winner: 0 | 1
+    kind: 'win' | 'timeAttack'
+    generation: number
+    captured: ({
+      board: string[]
+      score: number
+      elapsedMs: number
+    } | null)[]
+  } | null = null
   /** 勝敗が確定したら true (以後の通知は抑止)。 */
   private settled: boolean = false
   /** R (restart) 用の state 供給源 (Issue #87)。未注入なら R は無視。 */
@@ -189,10 +217,20 @@ export class VersusScene extends Container {
         onGameOver: () => this.handleEnd('p1'),
         // タイムアタック対戦 (Issue #108): 先に 777 を達成した側の勝ち。
         onTimeAttackComplete: () => this.handleTimeAttackWin('p1'),
-        onPieceLocked: (cells, anchorCol) => {
+        onPieceLocked: (cells, anchorCol, anchorRow) => {
           this.kifuRecorder.recordLock(
             0,
             anchorCol,
+            anchorRow,
+            cells,
+            this.p1.getState()?.score ?? 0
+          )
+        },
+        onNoOpLockSequence: (cells, anchorCol, anchorRow) => {
+          this.kifuRecorder.recordLock(
+            0,
+            anchorCol,
+            anchorRow,
             cells,
             this.p1.getState()?.score ?? 0
           )
@@ -218,10 +256,20 @@ export class VersusScene extends Container {
         },
         onGameOver: () => this.handleEnd('p2'),
         onTimeAttackComplete: () => this.handleTimeAttackWin('p2'),
-        onPieceLocked: (cells, anchorCol) => {
+        onPieceLocked: (cells, anchorCol, anchorRow) => {
           this.kifuRecorder.recordLock(
             1,
             anchorCol,
+            anchorRow,
+            cells,
+            this.p2.getState()?.score ?? 0
+          )
+        },
+        onNoOpLockSequence: (cells, anchorCol, anchorRow) => {
+          this.kifuRecorder.recordLock(
+            1,
+            anchorCol,
+            anchorRow,
             cells,
             this.p2.getState()?.score ?? 0
           )
@@ -257,6 +305,9 @@ export class VersusScene extends Container {
    */
   initWithStates(p1State: GameState, p2State: GameState): void {
     this.settled = false
+    // 新しい対戦: 前の対戦の遅延確定は破棄する (レコーダも下で開始し直す)。
+    this.kifuGameGeneration++
+    this.pendingKifuFinish = null
     // 棋譜記録 (Issue #168): 両盤面の初期化 (初期ピースのスポーン観測が
     // その中で発火する) より前に、新しい対戦として記録を開始する。
     // モード / 難易度は P1 の state を正とする (両盤面は同一ラン設定で
@@ -353,6 +404,15 @@ export class VersusScene extends Container {
    * kind は勝敗の決まり方 (`win` = 相手のトップアウト、
    * `timeAttack` = 777 先着達成) を表し、勝者は `winner` に記録する。
    * 経過時間は両盤面の最大値。
+   *
+   * 確定のタイミング (レビュー #3): 決着時点でどちらかの盤面が連鎖
+   * シーケンスの途中なら、その盤面の記録は静定するまで確定できない
+   * (途中の盤面・スコアで確定すると再生と一致しない)。その場合は
+   * null を返し、両盤面が静定した時点でプレイヤーごとに盤面・
+   * スコアを捕捉して確定し、`onKifuRecord` で届ける。記録の終端は
+   * 「決着したシーケンスが静定した時点」であり、静定後に始まった
+   * 新しい手は記録に含めない (レコーダの封緘で保証する)。
+   * 両盤面とも静定していれば従来通り同期的に確定して返す。
    */
   finishKifu(winner: 0 | 1, kind: 'win' | 'timeAttack'): KifuRecord | null {
     const s1 = this.p1.getState()
@@ -360,14 +420,96 @@ export class VersusScene extends Container {
     if (s1 === null || s2 === null || !this.kifuRecorder.isRecording) {
       return null
     }
+    if (this.pendingKifuFinish !== null) return null
+    if (!this.p1.isChainSequenceActive && !this.p2.isChainSequenceActive) {
+      return this.buildKifuRecord(winner, kind, [
+        {
+          board: encodeBoardRows(s1),
+          score: s1.score,
+          elapsedMs: s1.elapsedMs ?? 0,
+        },
+        {
+          board: encodeBoardRows(s2),
+          score: s2.score,
+          elapsedMs: s2.elapsedMs ?? 0,
+        },
+      ])
+    }
+    // 遅延確定: 静定している側は今この時点の局面で封緘・捕捉し
+    // (この後に新しい手を始めても記録へ混入しない)、連鎖中の側は
+    // 静定を待ってから封緘・捕捉する。
+    const pending: NonNullable<VersusScene['pendingKifuFinish']> = {
+      winner,
+      kind,
+      generation: this.kifuGameGeneration,
+      captured: [null, null],
+    }
+    this.pendingKifuFinish = pending
+    const boards = [this.p1, this.p2] as const
+    for (const player of [0, 1] as const) {
+      const board = boards[player]
+      if (board.isChainSequenceActive) {
+        void board.whenChainSequenceQuiescent().then(() => {
+          this.captureKifuPlayer(pending, player)
+        })
+      } else {
+        this.captureKifuPlayer(pending, player)
+      }
+    }
+    return null
+  }
+
+  /**
+   * 静定したプレイヤーの局面を捕捉し、レコーダのそのプレイヤーを
+   * 封緘する (Issue #168 レビュー #3)。両プレイヤー分が揃ったら
+   * レコードを確定して `onKifuRecord` へ届ける。
+   */
+  private captureKifuPlayer(
+    pending: NonNullable<VersusScene['pendingKifuFinish']>,
+    player: 0 | 1
+  ): void {
+    if (
+      this.pendingKifuFinish !== pending ||
+      pending.generation !== this.kifuGameGeneration ||
+      !this.kifuRecorder.isRecording
+    ) {
+      return
+    }
+    const board = player === 0 ? this.p1 : this.p2
+    const state = board.getState()
+    if (state === null) return
+    // 世代が変わっていたら whenChainSequenceQuiescent が再初期化で
+    // 解決されたケースであり、上記ガードで既に弾かれている。
+    this.kifuRecorder.sealPlayer(player, state.score)
+    pending.captured[player] = {
+      board: encodeBoardRows(state),
+      score: state.score,
+      elapsedMs: state.elapsedMs ?? 0,
+    }
+    const [c1, c2] = pending.captured
+    if (c1 === null || c2 === null) return
+    this.pendingKifuFinish = null
+    const record = this.buildKifuRecord(pending.winner, pending.kind, [c1, c2])
+    if (record !== null) this.callbacks.onKifuRecord?.(record)
+  }
+
+  /** 捕捉済みの両盤面スナップショットから棋譜レコードを確定する。 */
+  private buildKifuRecord(
+    winner: 0 | 1,
+    kind: 'win' | 'timeAttack',
+    captured: [
+      { board: string[]; score: number; elapsedMs: number },
+      { board: string[]; score: number; elapsedMs: number },
+    ]
+  ): KifuRecord {
     return this.kifuRecorder.finish(
       {
         kind,
         winner,
-        scores: [s1.score, s2.score],
-        elapsedMs: Math.max(s1.elapsedMs ?? 0, s2.elapsedMs ?? 0),
+        scores: [captured[0].score, captured[1].score],
+        elapsedMs: Math.max(captured[0].elapsedMs, captured[1].elapsedMs),
       },
-      [encodeBoardRows(s1), encodeBoardRows(s2)]
+      [captured[0].board, captured[1].board]
     )
   }
 

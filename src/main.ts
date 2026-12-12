@@ -353,6 +353,14 @@ async function bootstrap(): Promise<void> {
           showResult({ kind: 'lose', kifu })
         }
       },
+      // 棋譜の遅延確定 (Issue #168 レビュー #3): 決着時に連鎖中だった
+      // 盤面があると finishKifu は null を返し、静定後にここへ届く。
+      // 表示中のリザルトへ棋譜行を後付けする。
+      onKifuRecord: record => {
+        if (resultScene && !resultScene.destroyed) {
+          resultScene.setKifuActions(kifuActionsFor(record))
+        }
+      },
       // タイムアタック対戦 (Issue #108): 勝者の経過時間を表示する。
       onP1TimeAttackWin: () =>
         showResult({
@@ -912,6 +920,29 @@ async function bootstrap(): Promise<void> {
       })
   }
 
+  /** 棋譜レコードから ResultScene 用のアクション群を作る (Issue #168)。 */
+  function kifuActionsFor(kifu: KifuRecord): {
+    onKifuYaml: () => void
+    onKifuMarkdown: () => void
+    onReplay: () => void
+  } {
+    return {
+      onKifuYaml: () =>
+        downloadTextFile(
+          kifuFilename(kifu, 'yaml'),
+          serializeKifuYaml(kifu),
+          'text/yaml;charset=utf-8'
+        ),
+      onKifuMarkdown: () =>
+        downloadTextFile(
+          kifuFilename(kifu, 'md'),
+          renderKifuMarkdown(kifu),
+          'text/markdown;charset=utf-8'
+        ),
+      onReplay: () => showReplay(kifu),
+    }
+  }
+
   function showResult(opts: {
     kind: ResultKind
     score?: number
@@ -928,25 +959,7 @@ async function bootstrap(): Promise<void> {
       elapsedMs: opts.elapsedMs,
       soundManager: sound,
       // 棋譜 (Issue #168): 記録がある結果だけダウンロード / リプレイ行を出す。
-      onKifuYaml:
-        kifu !== null
-          ? () =>
-              downloadTextFile(
-                kifuFilename(kifu, 'yaml'),
-                serializeKifuYaml(kifu),
-                'text/yaml;charset=utf-8'
-              )
-          : undefined,
-      onKifuMarkdown:
-        kifu !== null
-          ? () =>
-              downloadTextFile(
-                kifuFilename(kifu, 'md'),
-                renderKifuMarkdown(kifu),
-                'text/markdown;charset=utf-8'
-              )
-          : undefined,
-      onReplay: kifu !== null ? () => showReplay(kifu) : undefined,
+      ...(kifu !== null ? kifuActionsFor(kifu) : {}),
       onRestart: () => {
         // 直前のモードを判定する: cleared/gameover ならシングル、win/lose なら対戦。
         // 注 (Issue #83): 'cleared' はスコア制への是正で現行ルールからは

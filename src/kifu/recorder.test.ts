@@ -57,12 +57,12 @@ describe('KifuRecorder 対戦の交互記録 (#30)', () => {
       })
     }
     spawn(0, 3, 0)
-    rec.recordLock(0, 1, [{ value: 3, dCol: 0, dRow: 0 }], 0)
+    rec.recordLock(0, 1, 9, [{ value: 3, dCol: 0, dRow: 0 }], 0)
     spawn(1, 4, 0)
-    rec.recordLock(1, 2, [{ value: 4, dCol: 0, dRow: 0 }], 0)
+    rec.recordLock(1, 2, 9, [{ value: 4, dCol: 0, dRow: 0 }], 0)
     spawn(0, 5, 30) // P1 の 1 手目が +30 で確定する。
     spawn(1, 6, 10) // P2 の 1 手目が +10 で確定する。
-    rec.recordLock(0, 3, [{ value: 5, dCol: 0, dRow: 0 }], 30)
+    rec.recordLock(0, 3, 9, [{ value: 5, dCol: 0, dRow: 0 }], 30)
     const record = rec.finish(RESULT_VS, [EMPTY10, EMPTY10])
 
     expect(record.moves.map(m => m.player)).toEqual([0, 1, 0])
@@ -78,10 +78,10 @@ describe('KifuRecorder スコア差分 (#48)', () => {
     const rec = new KifuRecorder()
     startSingle(rec)
     rec.recordSpawn(0, { shape: 'single', cells: [[3, 0, 0]] })
-    rec.recordLock(0, 0, [{ value: 3, dCol: 0, dRow: 0 }], 0)
+    rec.recordLock(0, 0, 9, [{ value: 3, dCol: 0, dRow: 0 }], 0)
     rec.closePending(0, 70)
     rec.recordSpawn(0, { shape: 'single', cells: [[4, 0, 0]] })
-    rec.recordLock(0, 1, [{ value: 4, dCol: 0, dRow: 0 }], 70)
+    rec.recordLock(0, 1, 9, [{ value: 4, dCol: 0, dRow: 0 }], 70)
     const record = rec.finish(
       { kind: 'gameover', winner: null, scores: [190], elapsedMs: 900 },
       [EMPTY10]
@@ -98,7 +98,7 @@ describe('KifuRecorder 連鎖集計 (#52)', () => {
     const rec = new KifuRecorder()
     startSingle(rec)
     rec.recordSpawn(0, { shape: 'single', cells: [[3, 0, 0]] })
-    rec.recordLock(0, 0, [{ value: 3, dCol: 0, dRow: 0 }], 0)
+    rec.recordLock(0, 0, 9, [{ value: 3, dCol: 0, dRow: 0 }], 0)
     rec.recordChainStep(0, 2, 1)
     rec.recordChainStep(0, 3, 2)
     rec.closePending(0, 200)
@@ -114,7 +114,7 @@ describe('KifuRecorder 連鎖集計 (#52)', () => {
     const rec = new KifuRecorder()
     startVersus(rec)
     rec.recordSpawn(1, { shape: 'single', cells: [[3, 0, 0]] })
-    rec.recordLock(1, 0, [{ value: 3, dCol: 0, dRow: 0 }], 0)
+    rec.recordLock(1, 0, 9, [{ value: 3, dCol: 0, dRow: 0 }], 0)
     rec.recordChainStep(1, 2, 1) // 通常連鎖
     rec.recordGarbageDropped(1, [4])
     rec.recordChainStep(1, 2, 1) // お邪魔由来連鎖 (段数は別シーケンスで 1)
@@ -133,7 +133,7 @@ describe('KifuRecorder ライフサイクル (#54)', () => {
     const rec = new KifuRecorder()
     expect(rec.isRecording).toBe(false)
     rec.recordSpawn(0, { shape: 'single', cells: [[3, 0, 0]] })
-    rec.recordLock(0, 0, [{ value: 3, dCol: 0, dRow: 0 }], 0)
+    rec.recordLock(0, 0, 9, [{ value: 3, dCol: 0, dRow: 0 }], 0)
     rec.recordChainStep(0, 2, 1)
     rec.recordGarbageSent(0, 1)
     rec.recordGarbageDropped(0, [4])
@@ -150,14 +150,14 @@ describe('KifuRecorder ライフサイクル (#54)', () => {
     const rec = new KifuRecorder()
     startSingle(rec)
     rec.recordSpawn(0, { shape: 'single', cells: [[3, 0, 0]] })
-    rec.recordLock(0, 0, [{ value: 3, dCol: 0, dRow: 0 }], 0)
+    rec.recordLock(0, 0, 9, [{ value: 3, dCol: 0, dRow: 0 }], 0)
     const first = rec.finish(
       { kind: 'gameover', winner: null, scores: [50], elapsedMs: 3 },
       [EMPTY10]
     )
     expect(rec.isRecording).toBe(false)
     rec.recordSpawn(0, { shape: 'single', cells: [[4, 0, 0]] })
-    rec.recordLock(0, 1, [{ value: 4, dCol: 0, dRow: 0 }], 50)
+    rec.recordLock(0, 1, 9, [{ value: 4, dCol: 0, dRow: 0 }], 50)
     const second = rec.finish(
       { kind: 'gameover', winner: null, scores: [999], elapsedMs: 9 },
       [EMPTY10]
@@ -172,7 +172,7 @@ describe('KifuRecorder ライフサイクル (#54)', () => {
     const rec = new KifuRecorder()
     startSingle(rec)
     rec.recordSpawn(0, { shape: 'single', cells: [[3, 0, 0]] })
-    rec.recordLock(0, 0, [{ value: 3, dCol: 0, dRow: 0 }], 0)
+    rec.recordLock(0, 0, 9, [{ value: 3, dCol: 0, dRow: 0 }], 0)
     rec.finish({ kind: 'gameover', winner: null, scores: [50], elapsedMs: 3 }, [
       EMPTY10,
     ])
@@ -191,8 +191,8 @@ describe('KifuRecorder ライフサイクル (#54)', () => {
     startVersus(rec)
     rec.recordSpawn(0, { shape: 'single', cells: [[3, 0, 0]] })
     rec.recordSpawn(1, { shape: 'single', cells: [[4, 0, 0]] })
-    rec.recordLock(0, 0, [{ value: 3, dCol: 0, dRow: 0 }], 10)
-    rec.recordLock(1, 0, [{ value: 4, dCol: 0, dRow: 0 }], 20)
+    rec.recordLock(0, 0, 9, [{ value: 3, dCol: 0, dRow: 0 }], 10)
+    rec.recordLock(1, 0, 9, [{ value: 4, dCol: 0, dRow: 0 }], 20)
     const record = rec.finish(
       { kind: 'win', winner: 1, scores: [110, 220], elapsedMs: 7 },
       [EMPTY10, EMPTY10]
@@ -200,6 +200,45 @@ describe('KifuRecorder ライフサイクル (#54)', () => {
     expect(record.moves).toHaveLength(2)
     expect(record.moves.find(m => m.player === 0)!.score).toBe(100)
     expect(record.moves.find(m => m.player === 1)!.score).toBe(200)
+  })
+})
+
+describe('KifuRecorder row / 封緘 (PR #171 レビュー #6 / #3)', () => {
+  it('#6: recordLock のアンカー行が着手の row にそのまま残る', () => {
+    const rec = new KifuRecorder()
+    startSingle(rec)
+    rec.recordSpawn(0, { shape: 'single', cells: [[3, 0, 0]] })
+    rec.recordLock(0, 2, 7, [{ value: 3, dCol: 0, dRow: 0 }], 0)
+    const record = rec.finish(
+      { kind: 'gameover', winner: null, scores: [0], elapsedMs: 0 },
+      [EMPTY10]
+    )
+    expect(record.moves[0].row).toBe(7)
+    expect(record.moves[0].col).toBe(2)
+  })
+
+  it('#3: sealPlayer は観測中の手を確定し、以後のそのプレイヤーの観測を無視する', () => {
+    const rec = new KifuRecorder()
+    startVersus(rec)
+    rec.recordSpawn(0, { shape: 'single', cells: [[3, 0, 0]] })
+    rec.recordSpawn(1, { shape: 'single', cells: [[4, 0, 0]] })
+    rec.recordLock(0, 0, 9, [{ value: 3, dCol: 0, dRow: 0 }], 0)
+    rec.recordChainStep(0, 2, 1)
+    rec.sealPlayer(0, 70)
+    expect(rec.isSealed(0)).toBe(true)
+    expect(rec.isSealed(1)).toBe(false)
+    // 封緘後の P1 の観測 (新しい手の開始・消去・スポーン) は混入しない。
+    rec.recordLock(0, 1, 9, [{ value: 5, dCol: 0, dRow: 0 }], 70)
+    rec.recordChainStep(0, 3, 1)
+    rec.recordSpawn(0, { shape: 'single', cells: [[5, 0, 0]] })
+    rec.recordLock(1, 0, 9, [{ value: 4, dCol: 0, dRow: 0 }], 0)
+    const record = rec.finish(RESULT_VS, [EMPTY10, EMPTY10])
+    const p1Moves = record.moves.filter(m => m.player === 0)
+    expect(p1Moves).toHaveLength(1)
+    expect(p1Moves[0].score).toBe(70)
+    expect(p1Moves[0].cleared).toBe(2)
+    expect(record.pieces[0]).toHaveLength(1)
+    expect(record.moves.filter(m => m.player === 1)).toHaveLength(1)
   })
 })
 

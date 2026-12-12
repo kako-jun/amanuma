@@ -13,6 +13,7 @@ import { KifuRecorder, queuedPieceToKifu } from '../kifu/recorder'
 import { encodeBoardRows } from '../kifu/boardCodec'
 import { verifyKifu } from '../kifu/replay'
 import { parseKifuYaml, serializeKifuYaml } from '../kifu/yaml'
+import type { KifuRecord } from '../kifu/types'
 import { gameDifficultyOf, gameModeOf } from '../game/mode'
 
 function wait(ms: number): Promise<void> {
@@ -26,8 +27,10 @@ describe('棋譜記録 (PlayerBoard 観測フック経由)', () => {
       {
         onChain: (cleared, level) =>
           recorder.recordChainStep(0, cleared, level),
-        onPieceLocked: (cells, col) =>
-          recorder.recordLock(0, col, cells, board.getState()?.score ?? 0),
+        onPieceLocked: (cells, col, row) =>
+          recorder.recordLock(0, col, row, cells, board.getState()?.score ?? 0),
+        onNoOpLockSequence: (cells, col, row) =>
+          recorder.recordLock(0, col, row, cells, board.getState()?.score ?? 0),
         onPieceSpawned: piece => {
           recorder.closePending(0, board.getState()?.score ?? 0)
           recorder.recordSpawn(0, queuedPieceToKifu(piece))
@@ -154,8 +157,10 @@ function wiredBoard(
   const board = new PlayerBoard(
     {
       onChain: (cleared, level) => recorder.recordChainStep(0, cleared, level),
-      onPieceLocked: (cells, col) =>
-        recorder.recordLock(0, col, cells, board.getState()?.score ?? 0),
+      onPieceLocked: (cells, col, row) =>
+        recorder.recordLock(0, col, row, cells, board.getState()?.score ?? 0),
+      onNoOpLockSequence: (cells, col, row) =>
+        recorder.recordLock(0, col, row, cells, board.getState()?.score ?? 0),
       onPieceSpawned: piece => {
         recorder.closePending(0, board.getState()?.score ?? 0)
         recorder.recordSpawn(0, queuedPieceToKifu(piece))
@@ -433,6 +438,149 @@ describe('棋譜記録の忠実度 (#49〜#53)', () => {
     expect(record.moves[0].garbageDropped).toEqual([2, 5])
     expect(finalState.board[9][0]).toBe(5)
     board.destroy()
+  })
+})
+
+describe('棋譜記録 レビュー修正 (PR #171 #3 / #4)', () => {
+  it('#4: ロック no-op の連鎖シーケンス (お邪魔 settle の消去) が 1 手として記録され検証を通る', async () => {
+    const recorder = new KifuRecorder()
+    const board = wiredBoard(recorder, {
+      rng: (() => {
+        const seq = [6, 3]
+        let i = 0
+        return () => (seq[i++] - 1) / 6 + 0.01
+      })(),
+    })
+    const state = baseState(s => {
+      // 列 2 は満杯 + はみ出し (2, -1) が既にある。落下ブロック (3) は
+      // (2, -1) へ固定しようとして重複し、ロックが全体 no-op になる。
+      for (let r = 0; r < 10; r++) s.board[r][2] = 2
+      s.board[9][0] = 1
+      s.overflowCells = [{ value: 7, col: 2, row: -1 }]
+      s.fallingBlock = {
+        value: 3,
+        col: 2,
+        row: -1,
+        velocity: 0,
+        cells: [{ value: 3, dCol: 0, dRow: 0 }],
+      }
+    })
+    startRecording(recorder, board, state)
+    board.garbageReceived(2)
+    // ハードドロップ: 着地行 -1 まで進むが固定は no-op。それでも
+    // 連鎖シーケンスは起動し、保留お邪魔 [6, 3] が落ち、6 が列 0 の
+    // 1 の上に乗って 7 を作り消える。
+    board.tryHardDrop()
+    await wait(200)
+
+    const finalState = board.getState()!
+    expect(finalState.score).toBe(70)
+    const record = recorder.finish(
+      {
+        kind: 'gameover',
+        winner: null,
+        scores: [finalState.score],
+        elapsedMs: 1,
+      },
+      [encodeBoardRows(finalState)]
+    )
+    expect(record.moves).toHaveLength(1)
+    const move = record.moves[0]
+    expect(move.col).toBe(2)
+    expect(move.row).toBe(-1)
+    expect(move.cells).toEqual([[3, 0, 0]])
+    expect(move.cleared).toBe(2)
+    expect(move.chains).toBe(1)
+    expect(move.score).toBe(70)
+    expect(move.garbageDropped).toEqual([6, 3])
+    const verification = await verifyKifu(record)
+    expect(verification.mismatches).toEqual([])
+    expect(verification.ok).toBe(true)
+    board.destroy()
+  })
+
+  it('#3: 勝者が連鎖中に敗者がトップアウトしても、静定後の局面で確定した棋譜が検証を通る', async () => {
+    let kifuAtDecision: KifuRecord | null | undefined
+    let winnerChainingAtDecision = false
+    let delivered: KifuRecord | null = null
+    let resolveDelivered: () => void = () => {}
+    const deliveredPromise = new Promise<void>(r => {
+      resolveDelivered = r
+    })
+    const scene = new VersusScene(
+      {
+        onP1Win: () => {
+          // main.ts と同じく、勝敗確定の瞬間に finishKifu を呼ぶ。
+          winnerChainingAtDecision = scene.p1.isChainSequenceActive
+          kifuAtDecision = scene.finishKifu(0, 'win')
+        },
+        onKifuRecord: record => {
+          delivered = record
+          resolveDelivered()
+        },
+      },
+      null,
+      { chainStepDelayMs: 60 }
+    )
+    const p1 = baseState(s => {
+      // #24 と同じ 2 連鎖の組み立て (ステップ遅延 60ms で連鎖が
+      // しばらく続く)。
+      s.board[8][3] = 3
+      s.board[9][3] = 4
+      s.board[7][0] = 2
+      s.board[9][1] = 5
+      s.fallingBlock = {
+        value: 1,
+        col: 4,
+        row: -2,
+        velocity: 0,
+        cells: [{ value: 1, dCol: 0, dRow: 0 }],
+      }
+    })
+    const p2 = baseState(s => {
+      // 列 0 満杯: ハードドロップではみ出し固定 → 即トップアウト。
+      for (let r = 0; r < 10; r++) s.board[r][0] = 2
+      s.fallingBlock = {
+        value: 7,
+        col: 0,
+        row: -2,
+        velocity: 0,
+        cells: [{ value: 7, dCol: 0, dRow: 0 }],
+      }
+    })
+    scene.initWithStates(p1, p2)
+    scene.p1.tryHardDrop()
+    scene.p2.tryHardDrop()
+
+    // 決着時点では P1 が連鎖中のため、棋譜は同期確定しない。
+    for (let i = 0; i < 100 && kifuAtDecision === undefined; i++) {
+      await wait(10)
+    }
+    expect(winnerChainingAtDecision).toBe(true)
+    expect(kifuAtDecision).toBeNull()
+
+    await Promise.race([
+      deliveredPromise,
+      wait(5000).then(() => {
+        throw new Error('kifu was not delivered after quiescence')
+      }),
+    ])
+    const record = delivered!
+    expect(record).not.toBeNull()
+    expect(record.result.winner).toBe(0)
+    expect(record.result.kind).toBe('win')
+    // 勝者の手は連鎖完了まで観測されている (2 連鎖・4 個消去)。
+    const winnerMove = record.moves.find(m => m.player === 0)!
+    expect(winnerMove.cleared).toBe(4)
+    expect(winnerMove.chains).toBe(2)
+    // 最終盤面・スコアは静定時点の局面と一致する。
+    expect(record.finalBoards[0]).toEqual(encodeBoardRows(p1))
+    expect(record.finalBoards[1]).toEqual(encodeBoardRows(p2))
+    expect(record.result.scores).toEqual([p1.score, p2.score])
+    const verification = await verifyKifu(record)
+    expect(verification.mismatches).toEqual([])
+    expect(verification.ok).toBe(true)
+    scene.destroy()
   })
 })
 

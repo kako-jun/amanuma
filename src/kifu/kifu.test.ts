@@ -7,6 +7,7 @@
  * - リプレイ: 手構築した対戦を再シミュレーションし、記録した結果と
  *   一致すること (決定性の検証)
  */
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { GameState } from '../types/GameState'
 import { createEmptyBoard } from '../types/GameState'
@@ -14,6 +15,7 @@ import { findLandingRow, lockFallingBlock } from '../game/board'
 import { runChain, settleAfterLock } from '../game/ChainRunner'
 import { encodeBoardRows } from './boardCodec'
 import { dropGarbageValues } from '../game/garbage'
+import { is777Clear, isTimeAttack } from '../game/mode'
 import type { BlockValue, PieceCell } from '../types/GameState'
 import type { KifuPiece } from './types'
 import { KifuRecorder } from './recorder'
@@ -76,6 +78,7 @@ function sampleRecord(): KifuRecord {
         player: 0,
         piece: 0,
         col: 2,
+        row: 9,
         cells: [[3, 0, 0]],
         cleared: 2,
         chains: 1,
@@ -87,6 +90,7 @@ function sampleRecord(): KifuRecord {
         player: 1,
         piece: 0,
         col: 0,
+        row: 9,
         cells: [[2, 0, 0]],
         cleared: 0,
         chains: 0,
@@ -216,7 +220,13 @@ describe('棋譜リプレイ', () => {
     }
     const landing = findLandingRow(state)!
     state.fallingBlock.row = landing
-    recorder.recordLock(0, 2, [{ value: 3, dCol: 0, dRow: 0 }], state.score)
+    recorder.recordLock(
+      0,
+      2,
+      landing,
+      [{ value: 3, dCol: 0, dRow: 0 }],
+      state.score
+    )
     const locked = lockFallingBlock(state)!
     await settleAfterLock(state, locked, { gravityStepDelayMs: 0 })
     await runChain(state, {
@@ -237,7 +247,13 @@ describe('棋譜リプレイ', () => {
     }
     const landing2 = findLandingRow(state)!
     state.fallingBlock.row = landing2
-    recorder.recordLock(0, 2, [{ value: 4, dCol: 0, dRow: 0 }], state.score)
+    recorder.recordLock(
+      0,
+      2,
+      landing2,
+      [{ value: 4, dCol: 0, dRow: 0 }],
+      state.score
+    )
     const locked2 = lockFallingBlock(state)!
     await settleAfterLock(state, locked2, { gravityStepDelayMs: 0 })
     await runChain(state, {
@@ -353,6 +369,7 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
         player: 0,
         piece: i,
         col: i,
+        row: 9,
         cells: p.cells,
         cleared: 0,
         chains: 0,
@@ -387,6 +404,7 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
           player: 0,
           piece: 0,
           col: 0,
+          row: 9,
           cells: [[7, -1, -2]],
           cleared: 0,
           chains: 0,
@@ -398,6 +416,7 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
           player: 1,
           piece: 0,
           col: 4,
+          row: 9,
           cells: [[1, 0, 0]],
           cleared: 0,
           chains: 0,
@@ -524,6 +543,7 @@ describe('棋譜 Markdown の詳細 (#11〜#17)', () => {
           player: 0,
           piece: 0,
           col: 0,
+          row: 9,
           cells: [[3, 0, 0]],
           cleared: 0,
           chains: 0,
@@ -656,24 +676,42 @@ async function buildPlayedRecord(opts: {
       cells,
     }
     state.fallingBlock.row = findLandingRow(state)!
-    recorder.recordLock(move.player, move.col, cells, state.score)
+    recorder.recordLock(
+      move.player,
+      move.col,
+      Math.round(state.fallingBlock.row),
+      cells,
+      state.score
+    )
     const locked = lockFallingBlock(state)!
     await settleAfterLock(state, locked, { gravityStepDelayMs: 0 })
+    // タイムアタックの 777 停止は PlayerBoard と同じ規則で鏡写しする
+    // (onClear で検知 → そのステップで打ち切り → お邪魔落下へ進まない)。
+    let timeAttackCompleted = false
     const onClear = (positions: Set<number>, level: number): void => {
       recorder.recordChainStep(move.player, positions.size, level)
+      if (isTimeAttack(state) && is777Clear(state, positions)) {
+        timeAttackCompleted = true
+      }
       if (opts.versus) {
         recorder.recordGarbageSent(move.player, Math.floor(positions.size / 3))
       }
     }
-    await runChain(state, { stepDelayMs: 0, gravityStepDelayMs: 0, onClear })
-    let remaining = [...(move.garbageDropped ?? [])]
+    const chainOpts = {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+      onClear,
+      shouldStopAfterStep: () => timeAttackCompleted,
+    }
+    await runChain(state, chainOpts)
+    let remaining = timeAttackCompleted ? [] : [...(move.garbageDropped ?? [])]
     for (let attempt = 0; attempt < remaining.length + 1; attempt++) {
       if (remaining.length === 0) break
       const dropped = dropGarbageValues(state, remaining)
       remaining = dropped.unplaced
       if (dropped.placedValues.length === 0) break
       recorder.recordGarbageDropped(move.player, dropped.placedValues)
-      await runChain(state, { stepDelayMs: 0, gravityStepDelayMs: 0, onClear })
+      await runChain(state, chainOpts)
     }
   }
   const record = recorder.finish(
@@ -1080,5 +1118,217 @@ describe('棋譜 YAML 不正入力 (#37〜#46)', () => {
     const parsed = parseKifuYaml(valid() + 'unknownExtra: 5\n')
     expect(parsed).toEqual(sampleRecord())
     expect('unknownExtra' in parsed).toBe(false)
+  })
+})
+
+// ----------------------------------------------------------------------
+// PR #171 レビュー修正の固定
+// ----------------------------------------------------------------------
+
+describe('棋譜レビュー修正 (PR #171)', () => {
+  it('#1: シングルの 3 個消去ステップでも garbageSent は 0 のまま検証を通る', async () => {
+    const { record } = await buildPlayedRecord({
+      versus: false,
+      fill: s => {
+        s.board[9][0] = 3
+        s.board[9][1] = 2
+      },
+      moves: [
+        { player: 0, piece: { shape: 'single', cells: [[2, 0, 0]] }, col: 2 },
+      ],
+      kind: 'gameover',
+      winner: null,
+    })
+    // 3+2+2=7 で 3 個消去。シングルではお邪魔送信は存在しない。
+    expect(record.moves[0].cleared).toBe(3)
+    expect(record.moves[0].garbageSent).toBe(0)
+    const verification = await verifyKifu(record)
+    expect(verification.mismatches).toEqual([])
+    expect(verification.ok).toBe(true)
+    const sim = await simulateKifu(record)
+    expect(sim.computedOutcomes[0].garbageSent).toBe(0)
+  })
+
+  it('#2: タイムアタックの 777 ステップで連鎖が打ち切られ、重力で組める次の消去は起きない', async () => {
+    const { record } = await buildPlayedRecord({
+      versus: false,
+      mode: 'timeAttack',
+      fill: s => {
+        // 最下段に 7, 7。3 は列 0 の上空に浮き、4 は列 1 の 7 の上に
+        // 乗っている (この時点では横に並ばず消えない)。3 個目の 7 を
+        // 落とすと 777 で消え、重力で 3 と 4 が最下段に並んで 7 に
+        // なるはずだが、実プレイは 777 達成でランを終える。
+        s.board[9][0] = 7
+        s.board[9][1] = 7
+        s.board[7][0] = 3
+        s.board[8][1] = 4
+      },
+      moves: [
+        { player: 0, piece: { shape: 'single', cells: [[7, 0, 0]] }, col: 2 },
+      ],
+      kind: 'timeAttack',
+      winner: null,
+    })
+    expect(record.moves[0].cleared).toBe(3)
+    expect(record.moves[0].chains).toBe(1)
+    expect(record.moves[0].score).toBe(80)
+    // 3 と 4 は消えずに最下段へ落ちて残る。
+    expect(record.finalBoards[0][9]).toBe('34...')
+    expect(record.finalBoards[0][8]).toBe('.....')
+    const verification = await verifyKifu(record)
+    expect(verification.mismatches).toEqual([])
+    expect(verification.ok).toBe(true)
+    const sim = await simulateKifu(record)
+    expect(sim.finalStates[0].status).toBe('cleared')
+  })
+
+  it('#2: 対戦タイムアタックでも 777 停止が再現される', async () => {
+    const { record } = await buildPlayedRecord({
+      versus: true,
+      mode: 'timeAttack',
+      fill: (s, p) => {
+        if (p !== 0) return
+        s.board[9][0] = 7
+        s.board[9][1] = 7
+        s.board[7][0] = 3
+        s.board[8][1] = 4
+      },
+      moves: [
+        { player: 0, piece: { shape: 'single', cells: [[7, 0, 0]] }, col: 2 },
+      ],
+      kind: 'timeAttack',
+      winner: 0,
+    })
+    expect(record.moves[0].cleared).toBe(3)
+    expect(record.moves[0].chains).toBe(1)
+    expect(record.finalBoards[0][9]).toBe('34...')
+    const verification = await verifyKifu(record)
+    expect(verification.mismatches).toEqual([])
+    expect(verification.ok).toBe(true)
+  })
+
+  it('#5: 深くネストしたインライン配列は RangeError でなく KifuParseError', () => {
+    const deep = `${'['.repeat(5000)}${']'.repeat(5000)}`
+    const yaml = serializeKifuYaml(sampleRecord()).replace(
+      'scores: [70, 0]',
+      `scores: ${deep}`
+    )
+    expect(() => parseKifuYaml(yaml)).toThrow(KifuParseError)
+  })
+
+  it('#5: 深くネストしたブロックマップも KifuParseError', () => {
+    const lines: string[] = []
+    const depth = 5000
+    for (let i = 0; i < depth; i++) {
+      lines.push(`${'  '.repeat(i)}k${i}:`)
+    }
+    lines.push(`${'  '.repeat(depth)}k${depth}: 1`)
+    expect(() => parseKifuYaml(lines.join('\n'))).toThrow(KifuParseError)
+  })
+
+  it('#6: 張り出しの下の空洞へのロック (行を記録) が同じ最終盤面に再生される', async () => {
+    // (2, 8) に浮いたブロック (張り出し) があり、その真下 (2, 9) は
+    // 空洞。実プレイではピースを深さのある位置で横から滑り込ませて
+    // 空洞内でロックする。スポーン位置からの着地再計算では張り出し
+    // の上 (行 7) に固定されてしまうため、行の記録が要る。
+    const state: GameState = {
+      cols: 5,
+      rows: 10,
+      board: createEmptyBoard(),
+      fallingBlock: null,
+      nextBlocks: [],
+      score: 0,
+      chainCount: 0,
+      status: 'playing',
+      mode: 'scoreAttack',
+      difficulty: 'easy',
+      elapsedMs: 0,
+    }
+    state.board[8][2] = 5
+
+    const recorder = new KifuRecorder()
+    recorder.startGame({
+      mode: 'scoreAttack',
+      difficulty: 'easy',
+      versus: false,
+      cols: 5,
+      rows: 10,
+      initialBoards: [encodeBoardRows(state)],
+      playedAt: '2026-12-12T01:30:00.000Z',
+    })
+    recorder.recordSpawn(0, { shape: 'single', cells: [[4, 0, 0]] })
+
+    // 深さのある位置 (行 9) で隣の列から空洞へ滑り込ませてロック。
+    state.fallingBlock = {
+      value: 4,
+      col: 2,
+      row: 9,
+      velocity: 0,
+      cells: [{ value: 4, dCol: 0, dRow: 0 }],
+    }
+    const locked = lockFallingBlock(state)!
+    const anchorLocked = locked.find(l => l.col === 2)!
+    recorder.recordLock(
+      0,
+      2,
+      anchorLocked.row,
+      [{ value: 4, dCol: 0, dRow: 0 }],
+      state.score
+    )
+    await settleAfterLock(state, locked, { gravityStepDelayMs: 0 })
+    await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+      onClear: (positions, level) =>
+        recorder.recordChainStep(0, positions.size, level),
+    })
+    const record = recorder.finish(
+      { kind: 'gameover', winner: null, scores: [state.score], elapsedMs: 1 },
+      [encodeBoardRows(state)]
+    )
+    expect(record.moves[0].row).toBe(9)
+    expect(record.finalBoards[0][8]).toBe('..5..')
+    expect(record.finalBoards[0][9]).toBe('..4..')
+    const verification = await verifyKifu(record)
+    expect(verification.mismatches).toEqual([])
+    expect(verification.ok).toBe(true)
+  })
+
+  it('#7: docs/kifu.md の YAML 例がパーサでそのまま読める', () => {
+    const md = new TextDecoder().decode(
+      readFileSync(new URL('../../docs/kifu.md', import.meta.url))
+    )
+    const match = /```yaml\n([\s\S]*?)```/.exec(md)
+    expect(match).not.toBeNull()
+    const parsed = parseKifuYaml(match![1])
+    expect(parsed.format).toBe('amanuma-kifu')
+    expect(parsed.version).toBe(1)
+  })
+
+  it('#8: 未知キー constructor / toString は重複と誤認されず受理・破棄される', () => {
+    const valid = serializeKifuYaml(sampleRecord())
+    expect(parseKifuYaml(valid + 'constructor: 1\n')).toEqual(sampleRecord())
+    expect(parseKifuYaml(valid + 'toString: 2\n')).toEqual(sampleRecord())
+  })
+
+  it('#9: garbageDropped を欠いた着手は拒否される (必須フィールド)', () => {
+    const yaml = serializeKifuYaml(sampleRecord()).replace(
+      '    garbageDropped: []\n',
+      ''
+    )
+    expect(() => parseKifuYaml(yaml)).toThrow(KifuParseError)
+  })
+
+  it('#9: row を欠いた着手は拒否される (必須フィールド)', () => {
+    const yaml = serializeKifuYaml(sampleRecord()).replace('    row: 9\n', '')
+    expect(() => parseKifuYaml(yaml)).toThrow(KifuParseError)
+  })
+
+  it('#10: playedAt の緩い形式 (日付のみ) は拒否され、レコーダ形式は受理される', () => {
+    const valid = serializeKifuYaml(sampleRecord())
+    expect(() =>
+      parseKifuYaml(valid.replace('2026-12-12T01:30:00.000Z', '2026-12-12'))
+    ).toThrow(KifuParseError)
+    expect(parseKifuYaml(valid).playedAt).toBe('2026-12-12T01:30:00.000Z')
   })
 })

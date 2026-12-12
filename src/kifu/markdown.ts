@@ -77,7 +77,7 @@ export function renderKifuMarkdown(record: KifuRecord): string {
         ? ` / お邪魔 送信${m.garbageSent} 落下[${m.garbageDropped.join(',')}]`
         : ''
     lines.push(
-      `${i + 1}.${playerLabel} ${pieceLabel} を ${m.col} 列目に配置 — ${outcome}${garbage}`
+      `${i + 1}.${playerLabel} ${pieceLabel} を ${m.col} 列目に配置 (行 ${m.row}) — ${outcome}${garbage}`
     )
   })
   lines.push('')

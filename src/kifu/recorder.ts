@@ -57,6 +57,7 @@ export interface KifuGameHeader {
 interface PendingMove {
   pieceIndex: number
   col: number
+  row: number
   cells: KifuCellTriple[]
   cleared: number
   chains: number
@@ -71,6 +72,13 @@ export class KifuRecorder {
   private moves: KifuMove[] = []
   private currentPieceIndex: number[] = []
   private pending: (PendingMove | null)[] = []
+  /**
+   * 封緘済みプレイヤー (Issue #168 レビュー #3)。対戦の決着時に、記録の
+   * 終端境界 (決着した連鎖シーケンスの静定時点) でプレイヤーごとに
+   * 封緘する。以後の観測イベントはそのプレイヤーについては無視され、
+   * 境界より後に始まった新しい手が記録へ混入しない。
+   */
+  private sealed: boolean[] = []
   private finished: KifuRecord | null = null
 
   /** 記録中かどうか (startGame 済みで finish 前)。 */
@@ -89,12 +97,13 @@ export class KifuRecorder {
     this.moves = []
     this.currentPieceIndex = Array.from({ length: playerCount }, () => -1)
     this.pending = Array.from({ length: playerCount }, () => null)
+    this.sealed = Array.from({ length: playerCount }, () => false)
     this.finished = null
   }
 
   /** ピースのスポーンを記録する (そのプレイヤーの次の着手の対象になる)。 */
   recordSpawn(player: number, piece: KifuPiece): void {
-    if (!this.isRecording) return
+    if (!this.isRecording || this.sealed[player]) return
     const list = this.pieces[player]
     if (!list) return
     list.push({
@@ -107,20 +116,28 @@ export class KifuRecorder {
   /**
    * ロックを記録し、その手の観測を開始する。
    * `scoreBefore` は連鎖開始前の累計スコア (呼び出し側が渡す)。
+   * `anchorRow` は固定に実際に使われたアンカー行 (ロックしたセルの
+   * うちアンカーオフセット (0, 0) のセルの行)。
+   *
+   * ロックが no-op だった連鎖シーケンスについても、同じピースの
+   * セル配置・列・試みたアンカー行で本メソッドを呼び、シーケンスの
+   * 結果 (消去・スコア・お邪魔) を 1 手として記録する (docs/kifu.md)。
    */
   recordLock(
     player: number,
     col: number,
+    anchorRow: number,
     cells: readonly PieceCell[],
     scoreBefore: number
   ): void {
-    if (!this.isRecording) return
+    if (!this.isRecording || this.sealed[player]) return
     // 前の手が未確定のままなら、その手はここまでの観測で確定させる
     // (通常はスポーン / 終了で確定済みのため到達しない防御経路)。
     this.closePending(player, scoreBefore)
     this.pending[player] = {
       pieceIndex: Math.max(0, this.currentPieceIndex[player] ?? 0),
       col,
+      row: anchorRow,
       cells: cellsToTriples(cells),
       cleared: 0,
       chains: 0,
@@ -169,6 +186,7 @@ export class KifuRecorder {
       player,
       piece: p.pieceIndex,
       col: p.col,
+      row: p.row,
       cells: p.cells,
       cleared: p.cleared,
       chains: p.chains,
@@ -176,6 +194,25 @@ export class KifuRecorder {
       garbageSent: p.garbageSent,
       garbageDropped: [...p.garbageDropped],
     })
+  }
+
+  /**
+   * プレイヤーを封緘する (Issue #168 レビュー #3): 観測中の手は
+   * `currentScore` で確定し、以後そのプレイヤーの観測イベントは
+   * すべて無視する。対戦の記録終端は「決着時点」ではなく「決着した
+   * 連鎖シーケンスが静定した時点」であり、静定したプレイヤーから
+   * 順に封緘することで、静定後に始まった新しい手が記録へ混入しない。
+   * 既に封緘済みなら何もしない。
+   */
+  sealPlayer(player: number, currentScore: number): void {
+    if (!this.isRecording || this.sealed[player]) return
+    this.closePending(player, currentScore)
+    this.sealed[player] = true
+  }
+
+  /** プレイヤーが封緘済みか。 */
+  isSealed(player: number): boolean {
+    return this.sealed[player] ?? false
   }
 
   /**

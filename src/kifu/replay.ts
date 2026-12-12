@@ -13,9 +13,10 @@
  * 落ちたお邪魔の値はすべて記録に含まれる)。
  */
 import type { GameState, PieceCell } from '../types/GameState'
-import { findLandingRow, lockFallingBlock } from '../game/board'
+import { lockFallingBlock } from '../game/board'
 import { runChain, settleAfterLock } from '../game/ChainRunner'
 import { dropGarbageValues } from '../game/garbage'
+import { is777Clear, isTimeAttack } from '../game/mode'
 import { SPAWN_ROW } from '../game/spawn'
 import { pieceMaxDRow } from '../game/piece'
 import { createStateFromBoardRows, encodeBoardRows } from './boardCodec'
@@ -51,11 +52,18 @@ const NO_DELAY = { stepDelayMs: 0, gravityStepDelayMs: 0 } as const
  * 棋譜を再シミュレーションする。
  *
  * 手順 (1 手ごと):
- * 1. 記録された最終セル配置を持つピースを記録のアンカー列にスポーン
- *    させ、`findLandingRow` で着地行を求めて `lockFallingBlock` で固定。
+ * 1. 記録された最終セル配置を持つピースを記録のアンカー列・
+ *    アンカー行 (`row`) へ直接置いて `lockFallingBlock` で固定。
+ *    着地行をスポーン位置から再計算しないのは、横移動で空洞へ
+ *    滑り込ませたロックを再現するため (docs/kifu.md 参照)。
+ *    ロックが no-op の手 (実プレイで固定が全体 no-op だった手) は
+ *    固定も settle もせず、そのまま連鎖以降へ進む (実プレイの
+ *    `startChainSequence` と同じ)。
  * 2. `settleAfterLock` でロック直後のセル単位落下 (Issue #143)。
  * 3. `runChain` で連鎖解決。消去ステップごとに cleared / chains /
- *    お邪魔送信量 (実プレイと同じ `floor(消去数 / 3)`) を集計。
+ *    お邪魔送信量 (実プレイと同じ `floor(消去数 / 3)`、対戦のみ) を
+ *    集計。タイムアタックの 777 達成ステップでは実プレイ
+ *    (`PlayerBoard`) と同じく連鎖を打ち切り、お邪魔落下へ進まない。
  * 4. 記録された `garbageDropped` を `dropGarbageValues` で落とし、
  *    実プレイの settle と同じく「配置 → 連鎖 → 未配置分の再配置」を
  *    有界回数繰り返す。その連鎖の消去も同じ手の結果に集計する。
@@ -83,7 +91,7 @@ export async function simulateKifu(
 
   for (const move of record.moves) {
     const state = states[move.player]
-    const outcome = await applyRecordedMove(state, move)
+    const outcome = await applyRecordedMove(state, move, record.versus)
     computedOutcomes.push(outcome)
     snapshots.push(states.map(cloneState))
   }
@@ -99,17 +107,32 @@ export async function simulateKifu(
 /** 記録された 1 手を局面へ適用し、再計算した結果を返す (mutate する)。 */
 async function applyRecordedMove(
   state: GameState,
-  move: KifuMove
+  move: KifuMove,
+  versus: boolean
 ): Promise<ComputedMoveOutcome> {
   const scoreBefore = state.score
   let cleared = 0
   let chains = 0
   let garbageSent = 0
+  // タイムアタックの 777 達成 (Issue #108)。PlayerBoard と同じく
+  // onClear (消去直前・消去前の盤面) で検知し、そのステップで
+  // 連鎖を打ち切る。
+  let timeAttackCompleted = false
   const onClear = (positions: Set<number>, chainLevel: number): void => {
     cleared += positions.size
     if (chainLevel > chains) chains = chainLevel
-    // お邪魔送信量は PlayerBoard の onClear と同じ規則。
-    garbageSent += Math.floor(positions.size / 3)
+    if (isTimeAttack(state) && is777Clear(state, positions)) {
+      timeAttackCompleted = true
+    }
+    // お邪魔送信量は PlayerBoard の onClear と同じ規則。ただし
+    // シングルでは送信自体が存在しない (記録値も常に 0) ため、
+    // 集計は対戦のときだけ行う。
+    if (versus) garbageSent += Math.floor(positions.size / 3)
+  }
+  const chainOptions = {
+    ...NO_DELAY,
+    onClear,
+    shouldStopAfterStep: () => timeAttackCompleted,
   }
 
   const cells: PieceCell[] = move.cells.map(([value, dCol, dRow]) => ({
@@ -125,34 +148,49 @@ async function applyRecordedMove(
     velocity: 0,
     cells,
   }
-  const landingRow = findLandingRow(state)
-  if (landingRow === null) {
-    throw new Error(
-      `replay: cannot compute landing row for move of player ${move.player}`
-    )
+  // 記録されたアンカー行へ直接置く (着地の再計算はしない)。
+  state.fallingBlock.row = move.row
+  // 配置自体が盤面の範囲外なら記録の破損として loud に失敗する
+  // (col はパーサで範囲検証しない方針のため、ここで弾く)。
+  // 範囲内なのに固定できない場合は「ロックが全体 no-op だった手」
+  // であり、下でそのまま連鎖へ進むのが正しい再現になる。
+  for (const cell of cells) {
+    const targetCol = move.col + cell.dCol
+    const targetRow = move.row + cell.dRow
+    if (targetCol < 0 || targetCol >= state.cols || targetRow >= state.rows) {
+      throw new Error(
+        `replay: move of player ${move.player} places a cell out of board at (${targetCol}, ${targetRow})`
+      )
+    }
   }
-  state.fallingBlock.row = landingRow
   const lockedCells = lockFallingBlock(state)
-  if (lockedCells === null) {
-    throw new Error(
-      `replay: lock failed for move of player ${move.player} at col ${move.col}`
-    )
+  if (lockedCells !== null) {
+    await settleAfterLock(state, lockedCells, {
+      gravityStepDelayMs: 0,
+    })
   }
-  await settleAfterLock(state, lockedCells, {
-    gravityStepDelayMs: 0,
-  })
-  await runChain(state, { ...NO_DELAY, onClear })
+  // lockedCells === null は「ロックが全体 no-op だった手」: 実プレイ
+  // でも固定・settle は起きず連鎖シーケンスだけが走るため、ここでも
+  // そのまま連鎖へ進む (fallingBlock は残るが、次の手で上書きされる)。
+  await runChain(state, chainOptions)
 
-  // お邪魔落下 (ターン境界)。実プレイの settlePendingGarbage と同じ
-  // 有界ループ: 配置できたら連鎖を解決し、空きができれば残りを再配置。
-  let remaining = [...move.garbageDropped]
-  const maxAttempts = remaining.length + 1
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    if (remaining.length === 0) break
-    const result = dropGarbageValues(state, remaining)
-    remaining = result.unplaced
-    if (result.placedValues.length === 0) break
-    await runChain(state, { ...NO_DELAY, onClear })
+  if (timeAttackCompleted) {
+    // 777 達成でラン終了: 実プレイではお邪魔 settle・水面判定・
+    // 次スポーンのいずれよりも前に終了が確定する。
+    state.status = 'cleared'
+  } else {
+    // お邪魔落下 (ターン境界)。実プレイの settlePendingGarbage と同じ
+    // 有界ループ: 配置できたら連鎖を解決し、空きができれば残りを再配置。
+    let remaining = [...move.garbageDropped]
+    const maxAttempts = remaining.length + 1
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (remaining.length === 0) break
+      const result = dropGarbageValues(state, remaining)
+      remaining = result.unplaced
+      if (result.placedValues.length === 0) break
+      await runChain(state, chainOptions)
+    }
+    if (timeAttackCompleted) state.status = 'cleared'
   }
 
   return {
@@ -191,12 +229,11 @@ export async function verifyKifu(
 
   record.moves.forEach((move, i) => {
     const computed = simulation.computedOutcomes[i]
-    const fields: (keyof ComputedMoveOutcome)[] = [
-      'cleared',
-      'chains',
-      'score',
-      'garbageSent',
-    ]
+    // garbageSent は対戦でのみ意味を持つ (シングルでは送信自体が
+    // 無く、記録値・再計算値とも常に 0 のため照合対象外)。
+    const fields: (keyof ComputedMoveOutcome)[] = record.versus
+      ? ['cleared', 'chains', 'score', 'garbageSent']
+      : ['cleared', 'chains', 'score']
     for (const field of fields) {
       if (computed[field] !== move[field]) {
         mismatches.push({
