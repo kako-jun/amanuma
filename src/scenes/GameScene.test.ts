@@ -22,10 +22,7 @@ import { GameScene } from './GameScene'
 import { PlayerBoard } from './PlayerBoard'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
 import { KeyboardManager } from '../input/KeyboardManager'
-import {
-  DROP_BOOST_VELOCITY,
-  FAST_FALL_VELOCITY,
-} from '../input/constants'
+import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
 import { TouchManager } from '../input/TouchManager'
 import {
   SCORE_RIGHT_CLEARANCE_PX,
@@ -1145,9 +1142,8 @@ describe('GameScene の ↓/↑ オートリピートとスポーン直後の初
     // 再押下まで止めてしまっていないこと (過剰抑止でないこと) を固定する。
     fireKey('ArrowDown')
     expect(blockB.velocity).toBe(DROP_BOOST_VELOCITY)
-    const latched = (
-      scene!.board as unknown as { fastFallLatched: boolean }
-    ).fastFallLatched
+    const latched = (scene!.board as unknown as { fastFallLatched: boolean })
+      .fastFallLatched
     expect(latched).toBe(true)
 
     // 次のステップではラッチで FAST_FALL_VELOCITY まで引き上げられる

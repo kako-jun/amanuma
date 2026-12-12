@@ -627,10 +627,7 @@ async function bootstrap(): Promise<void> {
             x < canvasCssWidthPx / 2 ? 'p1' : 'p2'
         )
         const versusTapProvider =
-          (
-            board: typeof versusScene.p1,
-            boardX: 'p1BoardX' | 'p2BoardX'
-          ) =>
+          (board: typeof versusScene.p1, boardX: 'p1BoardX' | 'p2BoardX') =>
           (canvasCssWidthPx: number, canvasCssHeightPx: number) => {
             const falling = board.getState()?.fallingBlock ?? null
             if (falling === null) return null

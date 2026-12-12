@@ -1366,13 +1366,9 @@ describe('純粋関数の単体 (Issue #94)', () => {
     // 負になるのは中心間距離 < 5 + 3 = 8 の配置 (既に干渉圏内)。
     const self = { x: 0, y: 0, baseSizePx: 10 }
     // 距離 5: 生の上限 (5 − 5 − 3) / 6.25 = −0.48 → 0 にクランプ。
-    expect(
-      condensationGrowthLimit(self, [{ x: 5, y: 0, radiusPx: 5 }])
-    ).toBe(0)
+    expect(condensationGrowthLimit(self, [{ x: 5, y: 0, radiusPx: 5 }])).toBe(0)
     // 同位置 (距離 0): 生の上限 (0 − 5 − 3) / 6.25 = −1.28 → 0。
-    expect(
-      condensationGrowthLimit(self, [{ x: 0, y: 0, radiusPx: 5 }])
-    ).toBe(0)
+    expect(condensationGrowthLimit(self, [{ x: 0, y: 0, radiusPx: 5 }])).toBe(0)
     // 複数隣接でも、最小の生上限が負なら結果は 0 (負にはならない)。
     const limit = condensationGrowthLimit(self, [
       { x: 100, y: 0, radiusPx: 5 },
