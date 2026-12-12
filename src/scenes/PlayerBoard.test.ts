@@ -389,7 +389,9 @@ describe('PlayerBoard の着水スプラッシュのピース単位ラッチ (Is
   }
 
   /** 着水スプラッシュ (強さ 0.7) の発火回数。着地の 1.0 と区別する。 */
-  function enterWaterSplashCount(splash: ReturnType<typeof vi.spyOn>): number {
+  function enterWaterSplashCount(
+    splash: ReturnType<typeof vi.spyOn>
+  ): number {
     return splash.mock.calls.filter((c: unknown[]) => c[1] === 0.7).length
   }
 
@@ -4734,7 +4736,9 @@ describe('PlayerBoard の着水音の追加観点 (Issue #131)', () => {
     sfxCount(playSfx, 'block-land')
 
   /** 着水の視覚スプラッシュ (強さ 0.7) の発火回数。着地の 1.0 と区別する。 */
-  function enterWaterVisualCount(splash: ReturnType<typeof vi.spyOn>): number {
+  function enterWaterVisualCount(
+    splash: ReturnType<typeof vi.spyOn>
+  ): number {
     return splash.mock.calls.filter((c: unknown[]) => c[1] === 0.7).length
   }
 
