@@ -276,13 +276,12 @@ export class PlayerBoard extends Container {
   /** 問題挑戦の手リスト (棋譜互換、Issue #168 / #169)。 */
   private lockedMoves: ProblemMove[] = []
   /**
-   * スポーン補充のピースソース / RNG (Issue #169)。
+   * スポーン補充のピースソース (Issue #169)。
    * シード付き・問題プレイでは決定的なソースを差し替え、通常プレイでは
-   * 未設定 (従来通り Math.random) のままにする。
+   * 未設定 (従来通り Math.random 生成) のままにする。
    */
   private pieceSource: (() => import('../types/GameState').QueuedPiece) | null =
     null
-  private spawnRng: (() => number) | null = null
   /**
    * 受け取ったお邪魔の保留キュー (Issue #83、ぷよぷよ式)。
    *
@@ -323,6 +322,15 @@ export class PlayerBoard extends Container {
   private rng: () => number
 
   /**
+   * 既定のお邪魔 RNG (コンストラクタで確定、Issue #169 レビュー SHOULD-3)。
+   *
+   * `setSeededSources` でシード付き RNG に差し替えた後、ソースを
+   * クリアすると本値へ戻る。「既定」はコンストラクタ注入値であり、
+   * 未注入なら `Math.random`。
+   */
+  private readonly defaultRng: () => number
+
+  /**
    * 連鎖 1 ステップごとの待機時間 (ms) の上書き (任意注入)。
    *
    * 未指定なら `runChain` のデフォルト (`CHAIN_STEP_DELAY_MS`) のまま。
@@ -338,7 +346,8 @@ export class PlayerBoard extends Container {
   ) {
     super()
     this.soundManager = soundManager
-    this.rng = options.rng ?? Math.random
+    this.defaultRng = options.rng ?? Math.random
+    this.rng = this.defaultRng
     this.chainStepDelayMs = options.chainStepDelayMs
   }
 
@@ -365,15 +374,18 @@ export class PlayerBoard extends Container {
   /**
    * スポーン補充の決定的ソースを差し替える (Issue #169)。
    * シード付き配布列 (pieceSource) とお邪魔値 RNG をまとめて設定する。
-   * 引数を省略した要素は従来動作 (Math.random) のまま。
+   * 省略した要素は「未設定」として扱い、既定へ戻す: pieceSource は
+   * null (補充は通常の乱数生成)、お邪魔 RNG は既定 RNG
+   * (コンストラクタ注入値、未注入なら Math.random)。したがって
+   * `setSeededSources({})` はシード付きソースの完全なクリアであり、
+   * シード列が後続の通常プレイへ漏れることはない (レビュー SHOULD-3)。
    */
   setSeededSources(sources: {
     pieceSource?: () => import('../types/GameState').QueuedPiece
     garbageRng?: () => number
   }): void {
     this.pieceSource = sources.pieceSource ?? null
-    this.spawnRng = sources.pieceSource ? null : (this.spawnRng ?? null)
-    if (sources.garbageRng) this.rng = sources.garbageRng
+    this.rng = sources.garbageRng ?? this.defaultRng
   }
 
   /** 問題挑戦の使用手数 (Issue #169)。 */
@@ -1192,10 +1204,34 @@ export class PlayerBoard extends Container {
 
   /**
    * 着水後の連鎖を起動 (mutate)。
-   * 連鎖完了 → (タイムアタックはクリア判定) → 保留お邪魔の落下・連鎖
-   * 解決 → (同クリア判定) → 確定盤面での水面ルール判定
+   * 連鎖完了 → (終了判定: 問題目標があれば問題評価、無ければ
+   * タイムアタックのクリア判定) → 保留お邪魔の落下・連鎖
+   * 解決 → (同終了判定) → 確定盤面での水面ルール判定
    * → 次ブロックスポーン。
    */
+  /**
+   * 連鎖シーケンス確定時点の終了判定の振り分け (Issue #169 レビュー
+   * SHOULD-4 で確定した規則)。
+   *
+   * 問題目標が設定されている盤面では、問題評価 (`finishProblemIfDecided`)
+   * だけが終了判定者になる: タイムアタックモードの問題ランでも、
+   * 盤面の 7 全消しはタイムアタッククリアとしてランを終わらせず、
+   * 問題の成否 (onProblemEnd / 棋譜記録) でだけ終わる。問題目標が
+   * 無い盤面では従来通りタイムアタック判定 (`finishTimeAttackIfCleared`)
+   * のみが働き、挙動は一切変わらない。残る終了条件は水面ルールの
+   * gameover のみで、これは呼び出し側が本判定の後に見る。
+   */
+  private finishRunIfDecided(
+    state: GameState,
+    seq: number,
+    sevensAtSequenceStart: number
+  ): boolean {
+    if (this.problemGoal !== null) {
+      return this.finishProblemIfDecided(state, seq, sevensAtSequenceStart)
+    }
+    return this.finishTimeAttackIfCleared(state, seq, sevensAtSequenceStart)
+  }
+
   /**
    * タイムアタック (= お題ゲーム) のクリアでランを終了させる
    * (Issue #148)。盤面の 7 がすべて消えていれば status を終端
@@ -1250,14 +1286,12 @@ export class PlayerBoard extends Container {
           return
         }
 
-        // タイムアタック (Issue #148): 自分の連鎖で盤面の 7 をすべて
-        // 消していたらクリアで終了。お邪魔 settle や水面判定より優先する。
-        if (this.finishTimeAttackIfCleared(state, seq, sevensAtSequenceStart))
-          return
-
-        // 問題目標 (Issue #169): 問題挑戦時のみ、確定盤面で目標を
-        // 評価して終了させる。通常プレイ (目標未設定) では素通りする。
-        if (this.finishProblemIfDecided(state, seq, sevensAtSequenceStart))
+        // 終了判定 (Issue #148 / #169 レビュー SHOULD-4 で確定した規則):
+        // 問題目標が設定されている間は問題評価だけが終了判定者であり、
+        // タイムアタックのクリア判定はランを終わらせない。目標が無い
+        // 間は従来通りタイムアタック判定のみが働く。どちらの場合も
+        // お邪魔 settle や水面判定より優先する。
+        if (this.finishRunIfDecided(state, seq, sevensAtSequenceStart))
           return
 
         // ターン境界 (Issue #83): 現在のブロックの連鎖解決後・次スポーン前に、
@@ -1270,12 +1304,9 @@ export class PlayerBoard extends Container {
           return
         }
 
-        // お邪魔由来の連鎖で最後の 7 が消えた場合も同じくクリアで
-        // 終了する (Issue #148。自盤面で起きた消去である点は変わらない)。
-        if (this.finishTimeAttackIfCleared(state, seq, sevensAtSequenceStart))
-          return
-
-        if (this.finishProblemIfDecided(state, seq, sevensAtSequenceStart))
+        // お邪魔由来の連鎖で終了条件が成立した場合も同じ判定者で
+        // 終了する (Issue #148 / #169、上の finishRunIfDecided と同じ規則)。
+        if (this.finishRunIfDecided(state, seq, sevensAtSequenceStart))
           return
 
         // 終端 status (cleared / gameover) の確定はこの連鎖継続内でのみ行う。
@@ -1307,7 +1338,7 @@ export class PlayerBoard extends Container {
         if (
           !spawnNextBlock(
             state,
-            this.spawnRng ?? Math.random,
+            Math.random,
             this.pieceSource ?? undefined
           )
         ) {

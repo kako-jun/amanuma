@@ -3,9 +3,10 @@
  *
  * PlayerBoard.timeAttack.test.ts と同じハーネス流儀 (chainStepDelayMs=0 の
  * DI で連鎖を即時完了、ロックディレイは update の反復で消化)。
- * 盤面は原則 scoreAttack モードで用意し、タイムアタック自身のクリア条件
- * (Issue #148) と問題目標の相互作用はここでは固定しない (モード
- * timeAttack + 問題目標 make777 の優先関係は未決の仕様問題のため対象外)。
+ * 盤面は原則 scoreAttack モードで用意する。タイムアタック自身のクリア
+ * 条件 (Issue #148) と問題目標の優先関係はレビュー SHOULD-4 で確定した
+ * (問題目標がある間は問題評価だけが終了判定者) ため、PB-13〜PB-15 で
+ * timeAttack モード + 問題目標の相互作用も固定する。
  *
  * 固定する振る舞い:
  * - 目標 (make777 / clearTargets / scoreWithinMoves) の達成・失敗で
@@ -23,10 +24,15 @@ import {
   type GameState,
 } from '../types/GameState'
 import { countSevens } from '../game/board'
-import { singleCellPiece } from '../game/piece'
-import { createGarbageRng } from '../game/problem'
+import { generatePiece, singleCellPiece } from '../game/piece'
+import {
+  buildGameStateFromProblem,
+  createGarbageRng,
+  problemFromPuzzle,
+} from '../game/problem'
 import { generateGarbageValue } from '../game/seededRng'
 import type { ProblemAttemptOutcome, ProblemGoal } from '../types/Problem'
+import type { PuzzleDefinition } from '../types/Puzzle'
 
 function ticker(deltaMS: number): Ticker {
   return { deltaMS } as unknown as Ticker
@@ -397,5 +403,178 @@ describe('PlayerBoard の問題目標 (Issue #169)', () => {
   it('P169-PB-11: 通常の初期 state (問題から構築していない) の seed は undefined', () => {
     const state = createInitialGameState()
     expect(state.seed).toBeUndefined()
+  })
+
+  it('P169-PB-12: setSeededSources({}) はシード列を完全にクリアし、お邪魔 RNG とピース補充が既定へ戻る (レビュー SHOULD-3)', async () => {
+    const state = makeState()
+    state.fallingBlock = { value: 1, col: 0, row: 9, velocity: 0 }
+    // 既定 RNG は呼び出し時に Math.random へ委譲する形で注入する
+    // (本番の既定そのもの。コンストラクタが Math.random の参照を
+    // 捕捉する実装では spyOn で差し替えを観測できないための形)。
+    pb = new PlayerBoard({}, null, {
+      rng: () => Math.random(),
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+
+    // シード付きソースを差し替えると、保留お邪魔はシード列になる。
+    pb.setSeededSources({
+      pieceSource: () => singleCellPiece(6),
+      garbageRng: createGarbageRng('clear-seed'),
+    })
+    const seeded = createGarbageRng('clear-seed')
+    const seededValues = [
+      generateGarbageValue(seeded),
+      generateGarbageValue(seeded),
+    ] as BlockValue[]
+    pb.garbageReceived(2)
+    expect(pb.getPendingGarbageIn()).toEqual(seededValues)
+
+    // クリア後は既定へ戻る: お邪魔値は Math.random 由来になり、
+    // スポーン補充もスタブソースではなく Math.random 生成になる。
+    pb.setSeededSources({})
+    const spy = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    try {
+      pb.garbageReceived(3)
+      expect(pb.getPendingGarbageIn()).toEqual([...seededValues, 4, 4, 4])
+      pb.tryHardDrop()
+      await wait(20)
+      expect(state.nextBlocks[1]).toEqual(generatePiece(() => 0.5))
+      expect(state.nextBlocks[1]).not.toEqual(singleCellPiece(6))
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('P169-PB-13: timeAttack + make777 問題 — 777 成功は onProblemEnd で終わり、タイムアタッククリアにはならない (レビュー SHOULD-4a)', async () => {
+    const onProblemEnd = vi.fn()
+    const onTimeAttackComplete = vi.fn()
+    const state = makeState()
+    state.mode = 'timeAttack'
+    state.board[9][1] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 7, col: 3, row: 9, velocity: 0 }
+    pb = new PlayerBoard({ onProblemEnd, onTimeAttackComplete }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+    pb.setProblemGoal({ type: 'make777' })
+
+    pb.tryHardDrop()
+    await wait(20)
+
+    // 777 で盤面の 7 は全て消える (タイムアタック条件も同時に成立する)
+    // が、問題目標がある間は問題評価だけが終了判定者になる。
+    expect(countSevens(state)).toBe(0)
+    expect(state.status).toBe('cleared')
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+    expect(onProblemEnd).toHaveBeenCalledWith({
+      success: true,
+      movesUsed: 1,
+      score: state.score,
+    })
+    expect(onTimeAttackComplete).not.toHaveBeenCalled()
+  })
+
+  it('P169-PB-14: timeAttack + clearTargets 問題 — 目標 7 の全消しは問題成功として終わり、タイムアタッククリアにはならない (レビュー SHOULD-4b)', async () => {
+    const onProblemEnd = vi.fn()
+    const onTimeAttackComplete = vi.fn()
+    const state = makeState()
+    state.mode = 'timeAttack'
+    state.board[8][0] = 7
+    state.board[9][0] = 7
+    state.board[8][4] = 7
+    state.board[9][4] = 7
+    state.fallingBlock = { value: 7, col: 0, row: 7, velocity: 0 }
+    pb = new PlayerBoard({ onProblemEnd, onTimeAttackComplete }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+    pb.setProblemGoal({ type: 'clearTargets' })
+
+    // 1 手目: col0 の 7 が消えるが col4 の 2 個が残るため継続。
+    pb.tryHardDrop()
+    await wait(20)
+    expect(countSevens(state)).toBe(2)
+    expect(state.status).toBe('playing')
+    expect(onProblemEnd).not.toHaveBeenCalled()
+    expect(onTimeAttackComplete).not.toHaveBeenCalled()
+
+    // 2 手目: 最後の 7 が消える。タイムアタック条件も成立するが、
+    // 終了は問題成功 (onProblemEnd) でなければならない。
+    state.fallingBlock = { value: 7, col: 4, row: 7, velocity: 0 }
+    pb.tryHardDrop()
+    await wait(20)
+    expect(countSevens(state)).toBe(0)
+    expect(state.status).toBe('cleared')
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+    expect(onProblemEnd).toHaveBeenCalledWith({
+      success: true,
+      movesUsed: 2,
+      score: state.score,
+    })
+    expect(onTimeAttackComplete).not.toHaveBeenCalled()
+  })
+
+  it('P169-PB-15: problemFromPuzzle 変換 (timeAttack + clearTargets) でも成功は問題結果として記録される (レビュー SHOULD-4c)', async () => {
+    const puzzle: PuzzleDefinition = {
+      id: 'pz-ta',
+      title: 'pz',
+      cols: 5,
+      rows: 10,
+      board: [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '7...7',
+        '7...7',
+      ],
+      nextBlocks: [7, 7],
+      difficulty: 'easy',
+      mode: 'single',
+    }
+    const problem = problemFromPuzzle(puzzle)
+    // 変換の既定: モードは timeAttack、目標は clearTargets。
+    expect(problem.mode).toBe('timeAttack')
+    expect(problem.goal).toEqual({ type: 'clearTargets' })
+    const built = buildGameStateFromProblem(problem)
+    expect(built.ok).toBe(true)
+    if (!built.ok) return
+    const state = built.value.state
+    expect(state.mode).toBe('timeAttack')
+
+    const onProblemEnd = vi.fn()
+    const onTimeAttackComplete = vi.fn()
+    pb = new PlayerBoard({ onProblemEnd, onTimeAttackComplete }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+    pb.setProblemGoal(problem.goal)
+
+    state.fallingBlock = { value: 7, col: 0, row: 7, velocity: 0 }
+    pb.tryHardDrop()
+    await wait(20)
+    expect(countSevens(state)).toBe(2)
+    expect(state.status).toBe('playing')
+
+    state.fallingBlock = { value: 7, col: 4, row: 7, velocity: 0 }
+    pb.tryHardDrop()
+    await wait(20)
+    expect(state.status).toBe('cleared')
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+    expect(onProblemEnd).toHaveBeenCalledWith({
+      success: true,
+      movesUsed: 2,
+      score: state.score,
+    })
+    expect(onTimeAttackComplete).not.toHaveBeenCalled()
   })
 })
