@@ -5277,7 +5277,7 @@ describe('PlayerBoard のリザルト凍結 (Issue #150)', () => {
     expect(state.fallingBlock).toBeNull()
   })
 
-  it('TC-150-20: settle の複数イテレーション途中で凍結すると、未配置分は凍結後に再配置されない (Issue #150 レビュー M1)', async () => {
+  it('TC-150-28: settle の複数イテレーション途中で凍結すると、未配置分は凍結後に再配置されない (Issue #150 レビュー M1)', async () => {
     const onGameOver = vi.fn()
     const state = freshState()
     // col0 を 6 で満杯にする: settle 1 回目では col0 宛のお邪魔は

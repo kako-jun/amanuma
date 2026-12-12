@@ -948,12 +948,21 @@ describe('main.ts 静的ガード (Issue #150: リザルトのオーバーレイ
       "const url = 'https://example.com//path' // 実コメント",
       'const marker = "/* not a comment */"',
       'call(url, marker) /* 実ブロック */',
+      // エスケープされたクォートで文字列が閉じたと誤認せず、その後の
+      // // はリテラルの一部として残り、実コメントだけが除去される。
+      "const escaped = 'it\\'s // inside string' // 実コメント2",
+      // テンプレートリテラル内の // もコメント開始と誤認しない。
+      'const tpl = `tpl // inside template` // 実コメント3',
     ].join('\n')
     const stripped = stripComments(sample)
     expect(stripped).toContain("'https://example.com//path'")
     expect(stripped).toContain('"/* not a comment */"')
     expect(stripped).toContain('call(url, marker)')
+    expect(stripped).toContain("'it\\'s // inside string'")
+    expect(stripped).toContain('`tpl // inside template`')
     expect(stripped).not.toContain('実コメント')
     expect(stripped).not.toContain('実ブロック')
+    expect(stripped).not.toContain('実コメント2')
+    expect(stripped).not.toContain('実コメント3')
   })
 })
