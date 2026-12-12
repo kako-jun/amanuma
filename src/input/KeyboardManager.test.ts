@@ -322,6 +322,34 @@ describe('KeyboardManager の Issue #84 追加マッピング', () => {
     textarea.remove()
   })
 
+  it('KB-D01c: select / contentEditable へのキーもゲームコマンド化せず、preventDefault で入力を潰さない (Issue #187)', () => {
+    const select = document.createElement('select')
+    document.body.appendChild(select)
+    const evSelect = new KeyboardEvent('keydown', {
+      key: '4',
+      bubbles: true,
+      cancelable: true,
+    })
+    select.dispatchEvent(evSelect)
+    expect(received).toEqual([])
+    expect(evSelect.defaultPrevented).toBe(false)
+
+    const editable = document.createElement('div')
+    Object.defineProperty(editable, 'isContentEditable', { value: true })
+    document.body.appendChild(editable)
+    const evEdit = new KeyboardEvent('keydown', {
+      key: '1',
+      bubbles: true,
+      cancelable: true,
+    })
+    editable.dispatchEvent(evEdit)
+    expect(received).toEqual([])
+    expect(evEdit.defaultPrevented).toBe(false)
+
+    select.remove()
+    editable.remove()
+  })
+
   it('KB-D02: 数字キー 7 → left', () => {
     fireKey('7')
     expect(received).toEqual(['left'])

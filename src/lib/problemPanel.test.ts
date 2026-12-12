@@ -53,6 +53,16 @@ describe('problemPanel (Issue #169)', () => {
     }).not.toThrow()
   })
 
+  it("P187-LIB-01 [S]: パネルの表示モードは 'problem' | 'game' | null の 3 値だけ — 旧 setup 系モード (setup-seed / setup-text) は型にも文字列にも残っていない", () => {
+    const panelSource = modules['./problemPanel.ts']
+    expect(panelSource).toBeDefined()
+    expect(panelSource).toContain(
+      "export type ProblemPanelMode = 'problem' | 'game' | null"
+    )
+    expect(panelSource).not.toContain('setup-seed')
+    expect(panelSource).not.toContain('setup-text')
+  })
+
   it('P169-LIB-01: DOM の無い環境では setMode / refresh が throw しない no-op パネルを返す', () => {
     expect(typeof document).toBe('undefined')
     const panel = initProblemPanel({

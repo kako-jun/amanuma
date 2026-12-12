@@ -838,6 +838,27 @@ describe('VersusScene の hardDrop 配線 (Issue #84)', () => {
     expect(JSON.stringify(p2State)).toBe(p2Before)
   })
 
+  it("VS-HD03: 数字キー '4' (select4) は対戦中は従来通り P1 の左移動として届き、P2 の state は完全不変 (Issue #187)", () => {
+    const { p2State } = setupStates()
+    const p2Before = JSON.stringify(p2State)
+    const tryMove = vi.spyOn(PlayerBoard.prototype, 'tryMove')
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene!.attachInputs(keyboard, null)
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: '4',
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+
+    expect(tryMove).toHaveBeenCalledTimes(1)
+    expect(tryMove).toHaveBeenCalledWith(-1)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
   it('VS-HD02: タッチ hardDrop (上スワイプ) は P1 にだけ届き、P2 の state は完全不変', () => {
     const { p1State, p2State } = setupStates()
     const p2Before = JSON.stringify(p2State)

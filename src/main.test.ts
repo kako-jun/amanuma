@@ -1734,6 +1734,68 @@ describe('main.ts 静的ガード (Issue #187)', () => {
     expect(iJsonVerify).toBeGreaterThan(iJsonStart)
   })
 
+  it('P187-MN-06 [S]: startProblemFromPaste の振り分け詳細 — 空欄は即 return、JSON ("{" 始まり) はリンク解釈を経由せず、裸クエリ ("?" 無し・"=" 有り) は "?" を補って解釈し、リンク経路は start → verify → return の順で JSON へ落ちない', () => {
+    const body = functionBody(
+      mainSource,
+      'function startProblemFromPaste(text: string): void'
+    )
+    // 空欄ガードが全解釈より前にある。
+    const iEmpty = body.indexOf('if (trimmed.length === 0) return')
+    const iGate = body.indexOf("if (!trimmed.startsWith('{'))")
+    expect(iEmpty).toBeGreaterThanOrEqual(0)
+    expect(iGate).toBeGreaterThan(iEmpty)
+    // リンク解釈は "{" 始まりでない場合だけ (JSON は直接 parseProblem へ)。
+    const iLink = body.indexOf('parseProblemFromSearch(search)')
+    expect(iLink).toBeGreaterThan(iGate)
+    // URL 全体 → クエリ切り出し、"?" を含む文字列 → そのまま、
+    // 裸クエリ (パラメータ列そのもの) → "?" を補う、の 3 経路。
+    expect(body).toContain('search = new URL(trimmed).search')
+    expect(body).toContain('search = trimmed.slice(q)')
+    expect(body).toContain('search = `?${trimmed}`')
+    // リンク経路: start → verify → return (JSON 経路へは落ちない)。
+    const iLinkStart = body.indexOf('startProblem(linked.session)')
+    const iLinkVerify = body.indexOf(
+      'verifyStartedProblem(linked.session.problem)'
+    )
+    const iJson = body.indexOf('const parsed = parseProblem(trimmed)')
+    expect(iLinkStart).toBeGreaterThan(iLink)
+    expect(iLinkVerify).toBeGreaterThan(iLinkStart)
+    expect(body.slice(iLinkVerify, iJson)).toContain('return')
+    // JSON 経路の不正ガードは console.error + return で開始へ進まない。
+    const iJsonGuard = body.indexOf('if (!parsed.ok)')
+    const iJsonStart = body.indexOf(
+      'startProblem(sessionFromProblem(parsed.value))'
+    )
+    expect(body.slice(iJsonGuard, iJsonStart)).toContain('console.error(')
+    expect(body.slice(iJsonGuard, iJsonStart)).toContain('return')
+  })
+
+  it('P187-MN-07 [S]: onStartProblemForm の目標構築 — scoreWithinMoves は targetScore / maxMoves を載せ、それ以外の目標は { type } のみ、id は problem-<seed>', () => {
+    const formHandler = handlerSlice(
+      'onStartProblemForm: values => {',
+      'onStartPaste: (text: string) => {'
+    )
+    expect(formHandler).toContain('id: `problem-${values.seed}`')
+    const iScoreType = formHandler.indexOf("type: 'scoreWithinMoves'")
+    expect(iScoreType).toBeGreaterThanOrEqual(0)
+    expect(formHandler).toContain('targetScore: values.goalScore')
+    expect(formHandler).toContain('maxMoves: values.goalMoves')
+    // make777 / clearTargets は数値を持たない { type } 形 (else 分岐)。
+    const iElseGoal = formHandler.indexOf('goal = { type: values.goal }')
+    expect(iElseGoal).toBeGreaterThan(iScoreType)
+  })
+
+  it('P187-MN-08 [S]: 廃止した旧設計の識別子は src 全体 (非テスト) のどこにも残っていない — TitleStartKind / TITLE_START_KIND / setup-seed / setup-text', () => {
+    const offenders: string[] = []
+    for (const [path, source] of Object.entries(sources)) {
+      if (source.includes('TitleStartKind')) offenders.push(`${path}:TitleStartKind`)
+      if (source.includes('TITLE_START_KIND')) offenders.push(`${path}:TITLE_START_KIND`)
+      if (source.includes("'setup-seed'")) offenders.push(`${path}:setup-seed`)
+      if (source.includes("'setup-text'")) offenders.push(`${path}:setup-text`)
+    }
+    expect(offenders).toEqual([])
+  })
+
   it('P187-MN-05 [S]: 共有リンク開始は問題段を経由しない — problemLink ブロックは段 / パネルモードを一切参照せず、クエリ除去 → startProblem → verify の順で直接開始する', () => {
     const start = mainSource.indexOf('if (problemLink !== null)')
     expect(start).toBeGreaterThanOrEqual(0)

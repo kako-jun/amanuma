@@ -187,6 +187,48 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     expect(handlers.onStartPaste).toHaveBeenCalledTimes(1)
   })
 
+  it('P187-PNL-09: シードだけ入れて他は既定のまま開始すると、旧シード開始と等価な指定一式 (make777 / scoreAttack / single / easy / お邪魔 off) が渡る', () => {
+    panel.setMode('problem')
+    const { seed } = formControls()
+    seed.value = 'bare-seed-1'
+    button('問題を開始').click()
+    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartProblemForm).toHaveBeenCalledWith({
+      seed: 'bare-seed-1',
+      goal: 'make777',
+      goalScore: 500,
+      goalMoves: 10,
+      mode: 'scoreAttack',
+      players: 'single',
+      difficulty: 'easy',
+      garbage: false,
+    })
+  })
+
+  it('P187-PNL-10: お邪魔チェック ON と目標 clearTargets がそのまま渡り、clearTargets では数値行は出ない', () => {
+    panel.setMode('problem')
+    const { seed, goalScore, goalMoves, garbage, selects } = formControls()
+    selects[0].value = 'clearTargets'
+    selects[0].dispatchEvent(new Event('change'))
+    expect(
+      (goalScore.closest('.problem-panel__field') as HTMLElement).hidden
+    ).toBe(true)
+    expect(
+      (goalMoves.closest('.problem-panel__field') as HTMLElement).hidden
+    ).toBe(true)
+    garbage.checked = true
+    seed.value = 'g1'
+    button('問題を開始').click()
+    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartProblemForm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        seed: 'g1',
+        goal: 'clearTargets',
+        garbage: true,
+      })
+    )
+  })
+
   it('P187-PNL-07: game ではシード表示・検証ラベル・コピーボタンが出て、コピーは現在のシード / リンクを書く', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(window.navigator, 'clipboard', {

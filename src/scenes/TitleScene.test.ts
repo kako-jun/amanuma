@@ -2207,4 +2207,128 @@ describe('TitleScene の問題段 (P187, Issue #187)', () => {
       'もどる',
     ])
   })
+
+  it('P187-T-05: 段ごとの表示行は排他 — 問題段では問題段の行だけ、Esc で戻るとメイン段の行だけが見える', () => {
+    const { scene } = makeScene()
+    attach(scene)
+    const vis = (): { main: boolean[]; setup: boolean[]; problem: boolean[] } => {
+      const t = scene as unknown as {
+        entries: EntryShape[]
+        setupEntries: EntryShape[]
+        problemEntries: EntryShape[]
+      }
+      return {
+        main: t.entries.map(e => e.node.visible),
+        setup: t.setupEntries.map(e => e.node.visible),
+        problem: t.problemEntries.map(e => e.node.visible),
+      }
+    }
+    // メイン段: メイン段の行だけ。
+    expect(vis()).toEqual({
+      main: [true, true, true, true],
+      setup: [false, false, false, false],
+      problem: [false],
+    })
+    // 選択段: 選択段の行だけ (問題フォームは選択段では出ない根拠)。
+    tap(scene, 'シングル')
+    expect(vis()).toEqual({
+      main: [false, false, false, false],
+      setup: [true, true, true, true],
+      problem: [false],
+    })
+    tap(scene, 'もどる')
+    // 問題段: 「もどる」行だけ (フォーム本体は DOM パネル側)。
+    tap(scene, '問題')
+    expect(vis()).toEqual({
+      main: [false, false, false, false],
+      setup: [false, false, false, false],
+      problem: [true],
+    })
+    // Esc で戻るとメイン段の行だけに戻る (パネルも同期で隠れる前提)。
+    fire('Escape')
+    expect(scene.getStage()).toBe('main')
+    expect(vis()).toEqual({
+      main: [true, true, true, true],
+      setup: [false, false, false, false],
+      problem: [false],
+    })
+  })
+
+  it("P187-T-06: 問題段では Esc 以外のキー (1 / 2 / 4 / Enter) は無効で、選択段では '3' / '4' は無効", () => {
+    const { scene, selected, stageChanges } = makeScene()
+    attach(scene)
+    fire('3')
+    expect(scene.getStage()).toBe('problem')
+    expect(stageChanges).toHaveLength(1)
+    for (const key of ['1', '2', '4', 'Enter']) fire(key)
+    expect(scene.getStage()).toBe('problem')
+    expect(selected).toEqual([])
+    expect(stageChanges).toHaveLength(1)
+
+    fire('Escape')
+    fire('1') // 選択段 (シングル) へ
+    expect(scene.getStage()).toBe('setup')
+    const changesAtSetup = stageChanges.length
+    fire('3') // 選択段に種類行は無い: 問題段へも設定へも行かない。
+    fire('4')
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getSelection()).toEqual({
+      mode: 'timeAttack',
+      difficulty: 'easy',
+    })
+    expect(selected).toEqual([])
+    expect(stageChanges).toHaveLength(changesAtSetup)
+  })
+
+  it('P187-T-07: 問題段の「もどる」行は選択段と同じ配置規則に追随する (landscape 186 / portrait 180、行高 42 / 46)', () => {
+    const { scene } = makeScene()
+    const t = scene as unknown as {
+      problemEntries: (EntryShape & {
+        centerY: number
+        hitArea: { y: number; height: number }
+      })[]
+    }
+    expect(t.problemEntries).toHaveLength(1)
+    expect(t.problemEntries[0].centerY).toBe(186)
+    expect(t.problemEntries[0].node.y).toBe(186)
+    expect(t.problemEntries[0].hitArea.height).toBe(42)
+    expect(t.problemEntries[0].hitArea.y).toBe(-21)
+
+    scene.applyLayout(420, 740)
+    expect(t.problemEntries[0].centerY).toBe(180)
+    expect(t.problemEntries[0].node.y).toBe(180)
+    expect(t.problemEntries[0].hitArea.height).toBe(46)
+    expect(t.problemEntries[0].hitArea.y).toBe(-23)
+
+    scene.applyLayout(800, 650)
+    expect(t.problemEntries[0].centerY).toBe(186)
+    expect(t.problemEntries[0].node.y).toBe(186)
+  })
+
+  it('P187-T-08: 「つづきから」を含むメイン段 5 行のタップ判定は両向きともシーン実体でもビュー内に収まる', () => {
+    const { scene } = makeScene()
+    type Row = EntryShape & {
+      centerY: number
+      hitArea: { y: number; height: number }
+    }
+    const rowsOf = (): Row[] => {
+      const t = scene as unknown as {
+        entries: Row[]
+        continueEntry: Row | null
+      }
+      if (!t.continueEntry) throw new Error('「つづきから」行が見つからない')
+      return [...t.entries, t.continueEntry]
+    }
+    // landscape (800×650): 半高 325。
+    for (const e of rowsOf()) {
+      expect(e.centerY + e.hitArea.y).toBeGreaterThanOrEqual(-325)
+      expect(e.centerY + e.hitArea.y + e.hitArea.height).toBeLessThanOrEqual(325)
+    }
+    // portrait (420×740): 半高 370。
+    scene.applyLayout(420, 740)
+    for (const e of rowsOf()) {
+      expect(e.centerY + e.hitArea.y).toBeGreaterThanOrEqual(-370)
+      expect(e.centerY + e.hitArea.y + e.hitArea.height).toBeLessThanOrEqual(370)
+    }
+  })
 })

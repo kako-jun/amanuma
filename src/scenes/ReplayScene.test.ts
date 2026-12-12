@@ -155,6 +155,22 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     scene.destroy()
   })
 
+  it("P187-RP-01: select4 (数字キー '4') は再生中は従来通り left と同じく 1 手戻る (Issue #187)", () => {
+    const { scene, onExit } = threeStepScene()
+    const fake = fakeKeyboard()
+    const unsub = scene.attachInputs(fake.keyboard)
+    fake.dispatch('right')
+    fake.dispatch('right')
+    expect(scene.currentStep).toBe(2)
+    fake.dispatch('select4')
+    expect(scene.currentStep).toBe(1)
+    fake.dispatch('select4')
+    expect(scene.currentStep).toBe(0)
+    expect(onExit).not.toHaveBeenCalled()
+    unsub()
+    scene.destroy()
+  })
+
   it('#72: ステップラベルがステップに追随し、各レンダラへそのステップの局面が渡る', () => {
     const initial = stateWith(0)
     const after1 = stateWith(70)
