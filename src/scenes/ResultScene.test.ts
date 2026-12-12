@@ -707,6 +707,32 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     s.destroy()
   })
 
+  it('両コールバック時、棋譜行は KIFU_ROW_HEIGHT 間隔で並び、リプレイ行は 2 行目 (index 1) に来る (Issue #195)', () => {
+    // ResultScene.ts の実値を applyLayout describe と同じ流儀で固定する:
+    // KIFU_ROW_HEIGHT = 36、KIFU_ROWS_OFFSET = 64。landscape の
+    // buttonsStartY = 40、ボタンの step = 56 + 24 = 80 (いずれも
+    // TC-97-R-01 で固定済み) なので、先頭行は 40 + 80 + 64 = 184。
+    const KIFU_ROW_HEIGHT = 36
+    const ROWS_START_Y = 184
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml: vi.fn(),
+      onReplay: vi.fn(),
+      now: fakeNow,
+    })
+    const rows = internalsOf(s).kifuRows
+    expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
+    expect(rows[0].text.y).toBe(ROWS_START_Y)
+    // リプレイ行は YAML 行のちょうど 1 行下。Markdown 行があった頃の
+    // 3 行目 (index 2, y = ROWS_START_Y + 2 * KIFU_ROW_HEIGHT) ではない。
+    expect(rows[1].text.y - rows[0].text.y).toBe(KIFU_ROW_HEIGHT)
+    expect(rows[1].text.y).toBe(ROWS_START_Y + KIFU_ROW_HEIGHT)
+    s.destroy()
+  })
+
   it('setKifuActions で棋譜行を後付けできる (対戦棋譜の遅延確定, PR #171 #3)', () => {
     const s = new ResultScene({
       kind: 'win',

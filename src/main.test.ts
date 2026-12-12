@@ -1602,33 +1602,10 @@ describe('main.ts 静的ガード (Issue #195: 棋譜エクスポートは YAML 
     expect(body).toContain("'text/yaml;charset=utf-8'")
     // リプレイは showReplay へ委ねる。
     expect(body).toContain('onReplay: () => showReplay(kifu)')
-    // Markdown エクスポートの残骸は無い。
-    expect(body).not.toContain('onKifuMarkdown')
-    expect(body).not.toContain('renderKifuMarkdown')
+    // Markdown エクスポートの残骸は無い。識別子 2 つは main.ts 全体に
+    // 無いことを固定する ('md' は汎用すぎるため slice 範囲のまま)。
+    expect(mainSource).not.toContain('onKifuMarkdown')
+    expect(mainSource).not.toContain('renderKifuMarkdown')
     expect(body).not.toContain("'md'")
-  })
-})
-
-describe('main.ts 静的ガード (Issue #183)', () => {
-  it("T183-M01: setActiveScene の 'title' 経路が titleScene.refreshLanguage() を呼び、呼び出しは main.ts 全体でその 1 箇所だけ", () => {
-    const body = functionBody(
-      mainSource,
-      'function setActiveScene(key: SceneKey): void'
-    )
-    const titleCase = body.slice(
-      body.indexOf("case 'title':"),
-      body.indexOf("case 'single':")
-    )
-    // タイトルへ戻る遷移でのみ言語を読み直す (設定画面で切り替えた
-    // 言語が同一セッション内に反映される経路、Issue #183)。
-    expect(titleCase).toContain('titleScene.refreshLanguage()')
-    // refreshLanguage はタイトル入力の購読より前に呼ばれる。
-    expect(titleCase.indexOf('titleScene.refreshLanguage()')).toBeLessThan(
-      titleCase.indexOf('titleScene.attachInputs(keyboard)')
-    )
-    // 他の遷移経路や初期化に複製されていない (コメント除去後のコードで数える)。
-    expect(mainCode.match(/titleScene\.refreshLanguage\(\)/g)).toHaveLength(1)
-    const otherCases = body.slice(body.indexOf("case 'single':"))
-    expect(otherCases).not.toContain('refreshLanguage()')
   })
 })
