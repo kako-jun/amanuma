@@ -92,6 +92,21 @@ body {
   font-size: 14px;
   color: #fff;
 }
+/* ゲームモード (Issue #209): ゲーム画面の操作要素は原則右下に置くため、
+   左上アンカーを外して右下へ固定し、内容も右寄せの細い列にする
+   (タイトル画面メニューの右下配置と同じ流儀)。タイトルモードは
+   右下をタイトルメニューが占めるため、上の左上配置のまま。 */
+.problem-panel--game {
+  left: auto;
+  top: auto;
+  right: 12px;
+  bottom: 12px;
+  align-items: flex-end;
+  text-align: right;
+}
+.problem-panel--game .problem-panel__section {
+  align-items: flex-end;
+}
 .problem-panel[hidden],
 .problem-panel__section[hidden] {
   display: none;
