@@ -30,12 +30,23 @@
  *   誤った検証済みには決してならない。
  * - 手数上限: `scoreWithinMoves` は目標の `maxMoves`、それ以外の
  *   目標は {@link SOLVER_DEFAULT_MAX_MOVES} (オプションで上書き可)。
+ *   実効上限はさらにノード予算で頭打ちになる (深さは展開した
+ *   ノード数を超えられないため、`min(手数上限, ノード上限)` まで
+ *   探索しても結論は変わらない)。配布ピースは深さごとに遅延生成
+ *   するため、巨大な maxMoves でも事前に列を実体化しない。
+ * - 決定的ゲート: シードが無く明示配布列が実効手数上限に満たない
+ *   問題は、末尾の配布が Math.random 依存になり検証ラインが
+ *   プレイヤーの受け取る列と一致しないため、探索せず unverified
+ *   を返す。ソルバーは Math.random を一切消費しない (消費すると
+ *   バックグラウンド検証がライブゲームの配布列をずらしてしまう)。
  *
  * [枝刈り]
- * - 盤面の正規直列化 (`encodeBoardRows`) をキーに訪問済み局面を
- *   メモ化する。同じ盤面に「より少ない手数かつ同等以上のスコア」
- *   で到達済みなら再展開しない (到達済みの方が常に少なくとも
- *   同じだけ有望)。幅優先なので初回到達が最小手数である。
+ * - 盤面の正規直列化 (`encodeBoardRows`) と深さをキーに訪問済み
+ *   局面をメモ化する。同じ深さで同じ盤面に同等以上のスコアで
+ *   到達済みなら再展開しない (同じ深さでは次に来るピースも残り
+ *   手数も同一なので、その到達が他方を支配する)。深さが違えば
+ *   次に来るピースが異なり未来が変わるため、深さをまたいだ支配は
+ *   成立しない — そのためキーには必ず深さを含める。
  * - ロックできない配置 (固定が全体 no-op になる配置) は候補から
  *   除外する。
  * - 連鎖解決後にはみ出しセルが残る分岐は水面ルールで gameover の
@@ -87,11 +98,14 @@ export const SOLVER_MAX_NODES = 20_000
  * 検証が UI を実質ブロックしない範囲として選んだ。
  * 時間計測は {@link SOLVER_TIME_CHECK_INTERVAL_NODES} 展開ごとに
  * 行い、計測自体のオーバーヘッドを無視できる量に抑える。
+ * 正直な注意: 1 回の配置シミュレーションは原子的で中断できない
+ * ため、時間予算はシミュレーションの間にのみ効く。単発の
+ * シミュレーションが長い場合は、その 1 回分だけ予算を超えうる。
  */
 export const SOLVER_MAX_MS = 3_000
 
 /** 時間予算のチェック間隔 (展開数)。 */
-export const SOLVER_TIME_CHECK_INTERVAL_NODES = 256
+export const SOLVER_TIME_CHECK_INTERVAL_NODES = 32
 
 /**
  * 手数上限を持たない目標 (make777 / clearTargets) に対する
@@ -139,19 +153,36 @@ export function solverMoveLimit(
   return options.maxMoves ?? SOLVER_DEFAULT_MAX_MOVES
 }
 
-/** 姿勢 (回転 0〜3 回) の重複を除いたセル集合一覧を返す。 */
+/**
+ * 姿勢 (回転 0〜3 回) の重複を除いたセル集合一覧を返す。
+ *
+ * 重複判定の前に平行移動を正規化する (最小 dCol / 最小 dRow を
+ * 0 に揃える。値はセルに付随したまま移動する)。回転だけでは
+ * アンカーの取り方が違うだけで平行移動で重なる姿勢 (例: ドミノの
+ * 180° 回転) が相異なる姿勢として残ってしまうためで、正規化後は
+ * 平行移動で一致する姿勢は 1 つに畳まれる。アンカー列の列挙は
+ * 正規化後のオフセット基準で行われ、記録される手もその基準に
+ * なる (絶対配置の集合は変わらない)。
+ */
 function distinctOrientations(piece: QueuedPiece): PieceCell[][] {
   const orientations: PieceCell[][] = []
   const seen = new Set<string>()
   let cells: PieceCell[] = piece.cells.map(c => ({ ...c }))
   for (let r = 0; r < 4; r++) {
-    const key = cells
+    const minDCol = Math.min(...cells.map(c => c.dCol))
+    const minDRow = Math.min(...cells.map(c => c.dRow))
+    const normalized: PieceCell[] = cells.map(c => ({
+      value: c.value,
+      dCol: c.dCol - minDCol,
+      dRow: c.dRow - minDRow,
+    }))
+    const key = normalized
       .map(c => `${c.value}:${c.dCol},${c.dRow}`)
       .sort()
       .join('|')
     if (!seen.has(key)) {
       seen.add(key)
-      orientations.push(cells)
+      orientations.push(normalized)
     }
     cells = rotateCells(cells, 'right')
   }
@@ -245,16 +276,52 @@ export async function solveProblem(
   const maxNodes = options.maxNodes ?? SOLVER_MAX_NODES
   const maxMs = options.maxMs ?? SOLVER_MAX_MS
   const moveLimit = solverMoveLimit(problem, options)
-  const built = buildGameStateFromProblem(problem)
-  if (!built.ok || moveLimit <= 0)
-    return { status: 'unverified', nodesExplored: 0 }
+  if (moveLimit <= 0) return { status: 'unverified', nodesExplored: 0 }
 
-  // 配布列は先頭から moveLimit 手ぶんを決定的に用意する
-  // (buildGameStateFromProblem のキュー消費とは独立の新規ソース:
-  // 同じ問題からは常に同じ列が得られる)。
+  // 実効手数上限 (M2): BFS の深さは展開したノード数を超えられない
+  // ため、深さをノード予算で頭打ちにしても結論は変わらない。
+  // 巨大な maxMoves (例: 細工された scoreWithinMoves) でも、確保や
+  // 生成が予算比例に収まる。
+  const effectiveLimit = Math.min(moveLimit, maxNodes)
+
+  // 決定的ゲート (M1): シードが無く、明示配布列が実効手数上限に
+  // 満たない問題は配布列の末尾が Math.random 依存になる。その列で
+  // 「検証」してもプレイヤーが実際に受け取るピースとは一致せず、
+  // しかもソルバーが Math.random を消費するとライブゲームの配布列
+  // までずれてしまう。状態構築・ピース生成の前に unverified で返す。
+  if (
+    problem.seed === undefined &&
+    (problem.dealt?.length ?? 0) < effectiveLimit
+  ) {
+    return { status: 'unverified', nodesExplored: 0 }
+  }
+
+  // 初期状態の構築。シードなし問題で dealt が 1 個だけの場合、
+  // buildGameStateFromProblem の初期キュー生成 (先頭 2 個) が
+  // dealt を超えて Math.random を引いてしまうため、構築専用の
+  // コピーでは dealt を末尾ピースの繰り返しで 2 個に水増しする。
+  // 初期キューの中身は探索にも検証ラインにも使われない (配置は
+  // 下記の自前ソースが決め、盤面キーも盤面 + はみ出しのみから作る)
+  // ため、この水増しは検証結果に影響しない。元問題は mutate しない。
+  // シード問題ではソースが独立インスタンス同士で干渉しない。
+  const buildProblem: ProblemDefinition =
+    problem.seed === undefined && problem.dealt?.length === 1
+      ? { ...problem, dealt: [problem.dealt[0], problem.dealt[0]] }
+      : problem
+  const built = buildGameStateFromProblem(buildProblem)
+  if (!built.ok) return { status: 'unverified', nodesExplored: 0 }
+
+  // 配布列は深さごとに遅延生成する (M2): 深さ i のピースは、その
+  // 深さを初めて展開するときにだけ引く。事前に実効手数上限ぶんを
+  // 実体化しないため、巨大な maxMoves でも予算チェック前に
+  // ハングしない (buildGameStateFromProblem のキュー消費とは独立の
+  // 新規ソース: 同じ問題からは常に同じ列が得られる)。
   const source = createPieceSource(problem)
   const pieces: QueuedPiece[] = []
-  for (let i = 0; i < moveLimit; i++) pieces.push(source())
+  const pieceAt = (depth: number): QueuedPiece => {
+    while (pieces.length <= depth) pieces.push(source())
+    return pieces[depth]
+  }
 
   const startedAt = Date.now()
   let nodesExplored = 0
@@ -263,22 +330,21 @@ export async function solveProblem(
     (nodesExplored % SOLVER_TIME_CHECK_INTERVAL_NODES === 0 &&
       Date.now() - startedAt >= maxMs)
 
-  // 訪問済み: 盤面キー → その盤面へ到達した最小手数と、そのときの
-  // 最高スコア。到達済みより (手数が多く、スコアも上回らない)
-  // 局面は再展開しない。
-  const visited = new Map<string, { movesUsed: number; score: number }>()
+  // 訪問済み: 「深さ/盤面」キー → その (深さ, 盤面) へ到達した
+  // 最高スコア。未来は深さ (次に来るピース) に依存するため、
+  // 支配は同じ深さの中でのみ成立する (ヘッダの [枝刈り] 参照)。
+  const visited = new Map<string, number>()
   const initial = built.value.state
-  visited.set(canonicalBoardKey(initial), {
-    movesUsed: 0,
-    score: initial.score,
-  })
+  visited.set(`0/${canonicalBoardKey(initial)}`, initial.score)
 
+  // BFS キューは shift() (O(n)) を避け、ヘッドインデックスで進める。
   const queue: SearchNode[] = [{ state: initial, moves: [] }]
-  while (queue.length > 0) {
-    const node = queue.shift()!
+  let queueHead = 0
+  while (queueHead < queue.length) {
+    const node = queue[queueHead++]
     const depth = node.moves.length
-    if (depth >= moveLimit) continue
-    const piece = pieces[depth]
+    if (depth >= effectiveLimit) continue
+    const piece = pieceAt(depth)
     for (const cells of distinctOrientations(piece)) {
       // -0 を +0 へ正規化する (rotateCells と同じ理由: 深い等価判定で
       // 区別され、棋譜の往復一致が崩れる)。
@@ -315,16 +381,12 @@ export async function solveProblem(
             nodesExplored,
           }
         }
-        const key = canonicalBoardKey(child)
-        const seen = visited.get(key)
-        if (
-          seen !== undefined &&
-          seen.movesUsed <= depth + 1 &&
-          seen.score >= child.score
-        ) {
+        const key = `${depth + 1}/${canonicalBoardKey(child)}`
+        const seenScore = visited.get(key)
+        if (seenScore !== undefined && seenScore >= child.score) {
           continue
         }
-        visited.set(key, { movesUsed: depth + 1, score: child.score })
+        visited.set(key, child.score)
         queue.push({ state: child, moves: [...node.moves, move] })
       }
     }
@@ -360,9 +422,15 @@ export async function verifyProblem(
   if (solved.status !== 'verified') {
     return { status: 'unverified', nodesExplored: solved.nodesExplored }
   }
+  // 検証記録の solution はソルバー内部の手列と配列・要素の同一性を
+  // 共有しない (棋譜側は makeProblemKifu が深くコピーする。問題側も
+  // 同じく深くコピーし、片方の書き換えが他方へ波及しないようにする)。
   const verification: ProblemVerification = {
     solvable: 'verified',
-    solution: solved.moves,
+    solution: solved.moves.map(m => ({
+      ...m,
+      cells: m.cells.map(c => ({ ...c })),
+    })),
   }
   const verifiedProblem: ProblemDefinition = {
     ...problem,

@@ -14,7 +14,7 @@
  *
  * 盤面文字列: 5 列 × 10 行、0 行目 = 最上段、`.` = 空。
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   SOLVER_DEFAULT_MAX_MOVES,
   SOLVER_MAX_MS,
@@ -327,6 +327,26 @@ describe('verifyProblem のパッケージング (Issue #175)', () => {
     expect(input.verification).toBeUndefined()
   })
 
+  it('P175-SLV-37: 検証記録の solution は棋譜側の手列と配列・要素の同一性を共有しない (N4)', async () => {
+    const result = await verifyProblem(fixtureF1())
+    expect(result.status).toBe('verified')
+    if (result.status !== 'verified') return
+    const solution = result.problem.verification!.solution
+    // 配列としても要素としても、棋譜側 (moves / ヘッダの問題側の
+    // 検証記録) とは別オブジェクトであること。
+    expect(solution).not.toBe(result.kifu.moves)
+    expect(solution).not.toBe(result.kifu.problem.verification!.solution)
+    expect(solution[0]).not.toBe(result.kifu.moves[0])
+    expect(solution[0].cells).not.toBe(result.kifu.moves[0].cells)
+    expect(solution[0].cells[0]).not.toBe(result.kifu.moves[0].cells[0])
+    // 問題側の solution を書き換えても棋譜側は無事。
+    solution[0].col = 99
+    solution[0].cells[0].value = 1
+    expect(result.kifu.moves[0].col).toBe(2)
+    expect(result.kifu.moves[0].cells[0].value).toBe(7)
+    expect(result.kifu.problem.verification!.solution[0].col).toBe(2)
+  })
+
   it('P175-SLV-32: verifyProblem を 2 回呼ぶと問題・棋譜とも深く一致する', async () => {
     const a = await verifyProblem(fixtureF1())
     const b = await verifyProblem(fixtureF1())
@@ -335,6 +355,111 @@ describe('verifyProblem のパッケージング (Issue #175)', () => {
     if (a.status !== 'verified' || b.status !== 'verified') return
     expect(b.problem).toEqual(a.problem)
     expect(b.kifu).toEqual(a.kifu)
+  })
+})
+
+describe('決定的ゲート・遅延生成・深さ別枝刈り (Issue #175 レビュー M1/M2/S1)', () => {
+  it('P175-SLV-33: シードなしで dealt が手数上限に満たない問題は探索せず unverified (nodesExplored 0)', async () => {
+    // F1 と同じ盤面・配布だがシードが無い。実効手数上限は既定 10
+    // で dealt は 1 個しかないため、末尾の配布は Math.random 依存に
+    // なる。ゲートが無ければ 1 手目の dealt だけで「検証済み」に
+    // なってしまう (プレイヤーが受け取る列と無関係な検証になる)。
+    const problem = baseProblem({
+      id: 'fx-33',
+      board: [...EMPTY_ROWS_9, '77...'],
+      dealt: [{ shape: 'single', values: [7] }],
+    })
+    const result = await solveProblem(problem)
+    assertTwoState(result)
+    expect(result).toEqual({ status: 'unverified', nodesExplored: 0 })
+  })
+
+  it('P175-SLV-34: solveProblem は Math.random を一切消費しない (シード問題 / dealt 完備問題 / dealt 1 個のキュー水増し経路)', async () => {
+    let calls = 0
+    const spy = vi.spyOn(Math, 'random').mockImplementation(() => {
+      calls++
+      throw new Error('Math.random must not be consumed by the solver')
+    })
+    try {
+      // (a) シード問題: 配布列はシード RNG の独立インスタンスから。
+      const seeded = await solveProblem(fixtureF1())
+      expect(seeded.status).toBe('verified')
+      // (b) dealt が手数上限を完全に覆う問題 (シードなし)。
+      const dealtFull = await solveProblem(fixtureF4(), { maxMoves: 3 })
+      expect(dealtFull.status).toBe('unverified')
+      // (c) シードなし dealt 1 個 + 手数上限 1: 初期キューの 2 枠目が
+      // dealt を超えて Math.random を引く経路。構築専用コピーの
+      // 水増しで決定的に保たれ、解も検証済みになる。
+      const single = await solveProblem(
+        baseProblem({
+          id: 'fx-34',
+          board: [...EMPTY_ROWS_9, '77...'],
+          dealt: [{ shape: 'single', values: [7] }],
+        }),
+        { maxMoves: 1 }
+      )
+      expect(single.status).toBe('verified')
+      expect(calls).toBe(0)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('P175-SLV-35: 巨大な maxMoves でも予算が即座に bind する (遅延生成 + 実効上限のクランプ)', async () => {
+    // maxMoves 2,000,000 を事前に実体化すると予算チェック前に
+    // ハングする。実効上限は min(maxMoves, maxNodes) = 1 に
+    // クランプされ、ピースは深さごとに遅延生成される。
+    // 決定的ゲートも実効上限で判定するため dealt 1 個で足りる。
+    const problem = baseProblem({
+      id: 'fx-35',
+      board: [...EMPTY_BOARD],
+      dealt: [{ shape: 'single', values: [1] }],
+      goal: {
+        type: 'scoreWithinMoves',
+        targetScore: 100,
+        maxMoves: 2_000_000,
+      },
+    })
+    const startedAt = Date.now()
+    const result = await solveProblem(problem, { maxNodes: 1, maxMs: 1 })
+    const elapsed = Date.now() - startedAt
+    assertTwoState(result)
+    expect(result.status).toBe('unverified')
+    expect(result.nodesExplored).toBeLessThanOrEqual(1)
+    expect(elapsed).toBeLessThan(1_000)
+  })
+
+  it('P175-SLV-36: 同じ盤面への異なる深さでの到達は枝刈りされない (nodesExplored で固定)', async () => {
+    // このフィクスチャでは、同じ盤面に異なる深さで (次に来る
+    // ピースが異なる状態で) 到達する経路が実際に発生する。
+    // 盤面だけをキーにした旧メモ化では、浅い深さへの到達が
+    // 深い深さへの到達を (スコア条件つきで) 支配してしまい、
+    // 展開数が 194 に減る (旧実装に計測を入れて深さ跨ぎの
+    // 枝刈りが 7 件起きることを実測で確認済み)。
+    // 深さをキーに含める修正後は、深さが違えば再展開されるため
+    // 218 展開になる。ピースの値はすべて相異なる (ドミノ [4,1] /
+    // L [1,4,1] の回転は平行移動正規化 (N5) でも畳まれない) ため、
+    // この差は深さ別枝刈りだけに帰属する。
+    const problem: ProblemDefinition = {
+      version: 1,
+      id: 'fx-36',
+      cols: 3,
+      rows: 6,
+      board: ['261', '461', '23.', '.64', '316', '.6.'],
+      dealt: [
+        { shape: 'domino', values: [4, 1] },
+        { shape: 'single', values: [1] },
+        { shape: 'l', values: [1, 4, 1] },
+      ],
+      goal: { type: 'make777' },
+    }
+    const result = await solveProblem(problem, {
+      maxMoves: 3,
+      maxNodes: 3000,
+    })
+    assertTwoState(result)
+    expect(result.status).toBe('unverified')
+    expect(result.nodesExplored).toBe(218)
   })
 })
 
@@ -384,7 +509,7 @@ describe('予算と打ち切り (Issue #175)', () => {
 
   it('P175-SLV-13: シードのみ問題は maxNodes:50 でノード予算が先に bind する', async () => {
     // 実測で確認済み: 50 展開では解に届かず、ノード予算が打ち切る
-    // (時間チェックは 256 展開ごとなので、この規模では bind しない)。
+    // (時間チェックは 32 展開ごとだが、50 展開は 3 秒に届かない)。
     const result = await solveProblem(seedOnlyProblem(), { maxNodes: 50 })
     assertTwoState(result)
     expect(result).toEqual({ status: 'unverified', nodesExplored: 50 })
@@ -423,8 +548,8 @@ describe('予算と打ち切り (Issue #175)', () => {
     const a = await solveProblem(fixtureF2())
     const b = await solveProblem(fixtureF2())
     expect(b).toEqual(a)
-    // シードのみ問題: ノード予算 (120 < 時間チェック間隔 256) が
-    // 先に bind する規模なので、時間予算は結果に影響しない。
+    // シードのみ問題: 120 展開は 3 秒の時間予算に届かない規模
+    // なので、時間予算は結果に影響せずノード予算だけが bind する。
     const s1 = await solveProblem(seedOnlyProblem(), { maxNodes: 120 })
     const s2 = await solveProblem(seedOnlyProblem(), { maxNodes: 120 })
     assertTwoState(s1)
@@ -580,15 +705,18 @@ describe('solverMoveLimit の優先順位 (Issue #175)', () => {
 
 describe('回転の重複排除と nodesExplored (Issue #175)', () => {
   it('P175-SLV-24: 空盤面 1 手の展開数は姿勢の相異数 × 列数に一致する', async () => {
-    // distinctOrientations は (値, dCol, dRow) の正規化されていない
-    // オフセット集合をキーにするため、ドミノは回転 4 姿勢がすべて
-    // 相異なる姿勢として数えられる (値が対称な [2,2] でも、
-    // 平行移動で重なる姿勢同士は同一視されない)。
-    // ドミノの列数: 横向き (右伸び) 4 + 縦向き (下伸び) 5 +
-    // 横向き (左伸び) 4 + 縦向き (上伸び) 5 = 18。
+    // distinctOrientations は重複判定の前に平行移動を正規化する
+    // (最小 dCol / dRow を 0 に揃える。値はセルに付随する) ため、
+    // 平行移動で重なる姿勢は同一視される (N5)。
+    // ドミノ [2,2]: 180° 回転は平行移動で元の姿勢に一致し、値も
+    // 同じため畳まれる。残るのは横向き (列数 4) + 縦向き (列数 5)
+    // = 9。
+    // ドミノ [2,3]: 値が異なるため 4 姿勢すべて相異なる:
+    // 横 [2,3] 4 + 縦 (2 の下に 3) 5 + 横 [3,2] 4 + 縦 (3 の下に 2) 5
+    // = 18。
     const cases: [ProblemDefinition['dealt'], number][] = [
       [[{ shape: 'single', values: [1] }], 5],
-      [[{ shape: 'domino', values: [2, 2] }], 18],
+      [[{ shape: 'domino', values: [2, 2] }], 9],
       [[{ shape: 'domino', values: [2, 3] }], 18],
     ]
     for (const [dealt, expected] of cases) {
