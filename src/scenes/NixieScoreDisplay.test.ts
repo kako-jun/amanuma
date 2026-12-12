@@ -989,6 +989,132 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     f.setElapsedMs(65_500) // 表示文字列は 01:05 のまま。
     expect(timeSpy).toHaveBeenCalledTimes(1)
   })
+
+  it('NXD-34: notifyGain の直後 (update を挟まない) の差分 alpha はフェード × 明滅の合成値に一致する (artwork / fallback 両方)', () => {
+    const clamp01 = (v: number): number => Math.min(1, Math.max(0, v))
+    // artwork: 蓄積時計を prior update で既知の値 (1000ms) へ進めてから
+    // notifyGain し、update を挟まずにスプライト alpha を見る。
+    // 新規差分は shownAtMs = 1000 で age 0 のためフェードは 0 で、
+    // 合成値も 0 — 通知フレームで差分が素の alpha で閃いてはならない。
+    const d = make({ mode: 'full', textures: artworkTextures() })
+    const { deltaRow } = artworkInternals(d)
+    d.update(1000, false)
+    d.notifyGain(80)
+    const fadeAtNotify = deltaAlphaAt({ value: 80, shownAtMs: 1000 }, 1000)
+    allSprites(deltaRow!)
+      .slice(0, 3)
+      .forEach((s, i) =>
+        expect(s.alpha).toBeCloseTo(
+          clamp01(fadeAtNotify * nixieFlickerAt(1000, i)),
+          10
+        )
+      )
+    // プラトーまで進めた後の再通知でも同じく、通知直後の alpha は
+    // 前フレームのプラトー alpha を引きずらず合成値 (フェード 0) になる。
+    d.update(500, false)
+    expect(Math.max(...alphasOf(deltaRow!))).toBeGreaterThan(0.9)
+    d.notifyGain(20) // nowMs = 1500、差分は +100 に合算され窓が張り直される。
+    const fadeAtSecond = deltaAlphaAt({ value: 100, shownAtMs: 1500 }, 1500)
+    allSprites(deltaRow!)
+      .slice(0, 4)
+      .forEach((s, i) =>
+        expect(s.alpha).toBeCloseTo(
+          clamp01(fadeAtSecond * nixieFlickerAt(1500, i)),
+          10
+        )
+      )
+
+    // fallback: alpha は min(1, フェード × 明滅 (添字 1)) に一致する。
+    const f = make({ mode: 'full' })
+    const { fallbackDelta } = internals(f)
+    f.update(1000, false)
+    f.notifyGain(80)
+    expect(fallbackDelta!.alpha).toBeCloseTo(
+      Math.min(1, fadeAtNotify * nixieFlickerAt(1000, 1)),
+      10
+    )
+    f.update(500, false)
+    f.notifyGain(20)
+    expect(fallbackDelta!.alpha).toBeCloseTo(
+      Math.min(1, fadeAtSecond * nixieFlickerAt(1500, 1)),
+      10
+    )
+  })
+
+  it('NXD-35: refreshDeltaRow は現在の蓄積時計で明滅を評価し直す (前フレームの位相で stale にならない)', () => {
+    // notifyGain 経路のフェードは新規・合算とも age 0 で 0 になるため、
+    // 明滅の再評価そのものは「時計だけが進み、差分はプラトー (フェード
+    // 1) にある状態で refreshDeltaRow を再実行する」形で固定する。
+    // 蓄積時計の前進は内部状態の直接設定で再現する (壁時計は使わない)。
+    // refreshDeltaRow から applyFlicker(nowMs) を落とすと、スプライトは
+    // 前フレーム (500ms) の位相のままになり、このテストが落ちる。
+    const clamp01 = (v: number): number => Math.min(1, Math.max(0, v))
+    interface RefreshInternals {
+      nowMs: number
+      refreshDeltaRow: () => void
+    }
+    const d = make({ mode: 'full', textures: artworkTextures() })
+    const { deltaRow } = artworkInternals(d)
+    d.notifyGain(80) // shownAtMs = 0。
+    d.update(500, false) // age 500: プラトー (フェード 1)、位相は 500ms。
+    const ri = d as unknown as RefreshInternals
+    ri.nowMs = 1060
+    ri.refreshDeltaRow()
+    allSprites(deltaRow!)
+      .slice(0, 3)
+      .forEach((s, i) =>
+        expect(s.alpha).toBeCloseTo(
+          clamp01(
+            deltaAlphaAt({ value: 80, shownAtMs: 0 }, 1060) *
+              nixieFlickerAt(1060, i)
+          ),
+          10
+        )
+      )
+    // 前フレーム (500ms) の位相とは実際に異なる値になっている。
+    expect(alphasOf(deltaRow!)).not.toEqual(
+      Array.from({ length: 3 }, (_, i) =>
+        clamp01(
+          deltaAlphaAt({ value: 80, shownAtMs: 0 }, 500) *
+            nixieFlickerAt(500, i)
+        )
+      )
+    )
+
+    // fallback 差分も同じ再評価を受ける (添字 1)。
+    const f = make({ mode: 'full' })
+    const { fallbackDelta } = internals(f)
+    f.notifyGain(80)
+    f.update(500, false)
+    const rf = f as unknown as RefreshInternals
+    rf.nowMs = 1060
+    rf.refreshDeltaRow()
+    expect(fallbackDelta!.alpha).toBeCloseTo(
+      Math.min(
+        1,
+        deltaAlphaAt({ value: 80, shownAtMs: 0 }, 1060) *
+          nixieFlickerAt(1060, 1)
+      ),
+      10
+    )
+  })
+
+  it('NXD-36: 構築直後 (update 前) の fallback スコア・時間行は nowMs = 0 の明滅を合成済みである', () => {
+    const f = make({ mode: 'full' })
+    expect(f.renderMode).toBe('fallback')
+    const { fallbackScore, fallbackTime } = internals(f)
+    expect(fallbackScore!.alpha).toBeCloseTo(
+      Math.min(1, nixieFlickerAt(0, 0)),
+      10
+    )
+    expect(fallbackTime!.alpha).toBeCloseTo(
+      Math.min(1, nixieFlickerAt(0, 2)),
+      10
+    )
+    // 時間行 (添字 2) は位相がずれているため、素の 1 ではない。
+    expect(fallbackTime!.alpha).toBeLessThan(1)
+    expect(fallbackTime!.alpha).toBeGreaterThanOrEqual(0.965)
+  })
 })
 
 describe('NixieScoreDisplay 影テクスチャ (Issue #177)', () => {

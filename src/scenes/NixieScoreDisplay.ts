@@ -629,6 +629,11 @@ export class NixieScoreDisplay extends Container {
   }
 
   private refreshScoreRow(): void {
+    // フォールバック行も構築・再描画の時点でフレーム経路 (update) と
+    // 同じ明滅を合成する (最初の update 前の 1 フレーム目から揃える)。
+    if (this.fallbackScore) {
+      this.fallbackScore.alpha = Math.min(1, nixieFlickerAt(this.nowMs, 0))
+    }
     if (this.renderedScore === this.scoreString) return
     this.renderedScore = this.scoreString
     if (this.scoreRow && this.layout.scoreRow) {
@@ -675,6 +680,11 @@ export class NixieScoreDisplay extends Container {
   }
 
   private refreshTimeRow(): void {
+    // スコア行と同じく、フォールバック時間行も再描画の時点で明滅を
+    // 合成する (update のフォールバック時間行と同じ添字 2)。
+    if (this.fallbackTime) {
+      this.fallbackTime.alpha = Math.min(1, nixieFlickerAt(this.nowMs, 2))
+    }
     if (this.renderedTime === this.timeString) return
     this.renderedTime = this.timeString
     if (this.timeRow) {
