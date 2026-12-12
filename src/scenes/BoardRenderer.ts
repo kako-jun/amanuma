@@ -83,6 +83,18 @@ export interface BoardRendererOptions {
   cellSize: number
   /** ボード枠線の太さ (互換のため保持。v2 では枠線はプレート側が担う) */
   borderWidth: number
+  /**
+   * スナップ表示 (Issue #199、棋譜リプレイ専用)。
+   *
+   * true のとき、バネ補間・漂い・落下ブロックの横揺れを一切使わず、
+   * 全セルを論理位置そのものへ即座に描く。リプレイは独立した
+   * スナップショット列を 1 手ずつ差し替えるため、通常の補間では
+   * 差し替えのたびに全セルの補間状態が作り直され (生成位置は目標の
+   * 14px 上)、盤面全体が跳ねて見える。スナップ表示ではステップ
+   * 切り替えで描画位置が 1px も動かない。ライブのゲーム経路
+   * (PlayerBoard の通常生成) では指定しない (従来通り false)。
+   */
+  snap?: boolean
 }
 
 const DEFAULT_OPTIONS: BoardRendererOptions = {
@@ -669,7 +681,14 @@ export class BoardRenderer extends Container {
           visual = this.spawnCellVisual(c, targetX, targetY)
           this.visuals.set(key, visual)
         }
-        if (dtSec > 0) {
+        if (this.options.snap) {
+          // スナップ表示 (Issue #199): 補間状態の生成位置に依らず
+          // 論理位置そのものへ固定する。
+          visual.x = targetX
+          visual.y = targetY
+          visual.vx = 0
+          visual.vy = 0
+        } else if (dtSec > 0) {
           ;[visual.x, visual.vx] = springStep(
             visual.x,
             visual.vx,
@@ -687,7 +706,9 @@ export class BoardRenderer extends Container {
             dtSec
           )
         }
-        const drift = Math.sin(nowMs * 0.0011 + visual.phase) * SETTLED_DRIFT_PX
+        const drift = this.options.snap
+          ? 0
+          : Math.sin(nowMs * 0.0011 + visual.phase) * SETTLED_DRIFT_PX
         // お邪魔由来セルは値によらず灰色で描く (Issue #159)。
         this.drawBlock(
           visual.x + drift,
@@ -736,7 +757,12 @@ export class BoardRenderer extends Container {
         visual = this.spawnCellVisual(overflow.col, targetX, targetY)
         this.visuals.set(key, visual)
       }
-      if (dtSec > 0) {
+      if (this.options.snap) {
+        visual.x = targetX
+        visual.y = targetY
+        visual.vx = 0
+        visual.vy = 0
+      } else if (dtSec > 0) {
         ;[visual.x, visual.vx] = springStep(
           visual.x,
           visual.vx,
@@ -754,7 +780,9 @@ export class BoardRenderer extends Container {
           dtSec
         )
       }
-      const drift = Math.sin(nowMs * 0.0011 + visual.phase) * SETTLED_DRIFT_PX
+      const drift = this.options.snap
+        ? 0
+        : Math.sin(nowMs * 0.0011 + visual.phase) * SETTLED_DRIFT_PX
       this.drawBlock(
         visual.x + drift,
         visual.y,
@@ -800,7 +828,13 @@ export class BoardRenderer extends Container {
       // fv.owner.col を直接見るため、同期のタイミングには依存しない。
       // fv.col は「現在追随中の列」のミラーとして毎フレーム同期しておく。
       fv.col = falling.col
-      if (dtSec > 0) {
+      if (this.options.snap) {
+        // スナップ表示 (Issue #199): 落下ブロックも論理位置へ固定する。
+        fv.x = targetX
+        fv.y = targetY
+        fv.vx = 0
+        fv.vy = 0
+      } else if (dtSec > 0) {
         ;[fv.x, fv.vx] = springStep(
           fv.x,
           fv.vx,
@@ -819,8 +853,9 @@ export class BoardRenderer extends Container {
         )
       }
       fv.lastSeenMs = nowMs
-      const sway =
-        Math.sin(nowMs * FALLING_SWAY_SPEED + fv.phase * 7) * FALLING_SWAY_PX
+      const sway = this.options.snap
+        ? 0
+        : Math.sin(nowMs * FALLING_SWAY_SPEED + fv.phase * 7) * FALLING_SWAY_PX
       // 本体描画 (および抑止中に描くはずだった位置) の左上を記録する
       // (Issue #103 レビュー S-1)。下の drawBlock 呼び出しと必ず同じ
       // 値を使うこと。

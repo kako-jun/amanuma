@@ -11,7 +11,9 @@
  * ハードコードされていた文字列そのものであり、I18N-04 がその全量を
  * リテラルで固定する (日本語表示を変えないためのピン)。なお
  * backButton は #204 の「もどる」統一、棋譜行は #195 の Markdown 廃止
- * (リプレイは [2] へ繰り上げ) に追随した現在の文言を固定する。
+ * に追随した文言を固定する。キー注釈 ((R) / (Esc) / [1] / [2]) と
+ * replayHint は #199 で撤去し、リプレイ操作ボタンの文言
+ * (replayPrev / replayNext / replayPause / replayResume) を追加した。
  * I18N-05 は欠番: 「en で各画面が英語になる」観点はシーン別テスト
  * (T203-* / TC-203-* / BB203-* / P203-*) が担う。
  */
@@ -34,8 +36,8 @@ describe('i18n 辞書 (Issue #203)', () => {
     localStorage.clear()
   })
 
-  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 35', () => {
-    expect(Object.keys(STRINGS.ja)).toHaveLength(35)
+  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 38 (#199 で replayHint を撤去し操作ボタン 4 キーを追加)', () => {
+    expect(Object.keys(STRINGS.ja)).toHaveLength(38)
     expect(Object.keys(STRINGS.en).sort()).toEqual(
       Object.keys(STRINGS.ja).sort()
     )
@@ -63,12 +65,12 @@ describe('i18n 辞書 (Issue #203)', () => {
       const jaNames = placeholderNames(STRINGS.ja[key])
       const enNames = placeholderNames(STRINGS.en[key])
       expect(enNames, key).toEqual(jaNames)
-      // テンプレートを持つのは上の 7 キーだけで、残り 28 キーは無い。
+      // テンプレートを持つのは上の 7 キーだけで、残り 31 キーは無い。
       expect(jaNames, key).toEqual(expected[key] ?? [])
     }
   })
 
-  it('I18N-04: STRINGS.ja は現在の ja 文言 35 件とバイト単位で一致する (#204 / #195 の追随込み)', () => {
+  it('I18N-04: STRINGS.ja は現在の ja 文言 38 件とバイト単位で一致する (#204 / #195 の追随込み)', () => {
     expect(STRINGS.ja).toEqual({
       modeTimeAttack: 'タイムアタック',
       modeScoreAttack: 'スコアアタック',
@@ -87,16 +89,19 @@ describe('i18n 辞書 (Issue #203)', () => {
       resultGameOver: 'ゲームオーバー',
       resultWin: 'あなたの勝ち',
       resultLose: 'あなたの負け',
-      resultRetry: 'もう一度 (R)',
-      resultToTitle: 'タイトルへ (Esc)',
+      resultRetry: 'もう一度',
+      resultToTitle: 'タイトルへ',
       resultMoves: '{moves} 手',
-      kifuYamlRow: '棋譜 (YAML) [1]',
-      replayRow: 'リプレイ [2]',
+      kifuYamlRow: '棋譜 (YAML)',
+      replayRow: 'リプレイ',
       problemDetail: '{moves} 手 / SCORE: {score}',
       versusMovesDetail: 'P1: {p1} 手 / P2: {p2} 手',
       verifiedLabel: '解あり検証済み',
-      replayHint: '← →: ステップ / Esc: タイトルへ',
       replayToTitle: 'タイトルへ',
+      replayPrev: '前へ',
+      replayNext: '次へ',
+      replayPause: '一時停止',
+      replayResume: '再生',
       replayInitialStep: '初期局面 (0 / {total} 手)',
       replayStep: '{step} 手目 / {total} 手',
       panelImportButton: '問題を開始',

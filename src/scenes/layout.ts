@@ -613,8 +613,12 @@ export const TITLE_MENU_BOTTOM_MARGIN_PX = 28
  *   「つづきから」は先頭行の 1 行上に同じピッチで現れる
  *   (常設行は動かない、Issue #133)。
  * - 選択段 (モード / 難易度 / はじめる / もどる) は従来通りの
- *   素テキスト行で、配置も従来値 (setupStartY / setupLineHeight)
- *   を据え置く。
+ *   素テキスト行で、行間 (setupLineHeight) は従来値を据え置く。
+ *   ただし Issue #201 で「はじめる」の直前に追加間隔
+ *   ({@link SETUP_START_GAP_PX}) が入るため、選択段全体はその分
+ *   (20px) 上へ寄せてアンカーする (setupStartY は landscape 166 /
+ *   portrait 160): 段の最終行「もどる」が Issue #201 以前と
+ *   同じ位置を保ち、追加間隔は下方向ではなく上方向へ吸収される。
  * 全面写真の cover 計算はこの viewW / viewH を使うため、
  * どのビュー寸法でも写真がビュー全体を覆う。
  */
@@ -649,13 +653,70 @@ export interface TitleLayout {
   menuImageHeight: number
   /** メイン段メニューのタップ判定幅 [px] (右端から左へ)。 */
   menuHitWidth: number
-  /** 選択段の先頭項目の中心 y (従来値の据え置き)。 */
+  /**
+   * 選択段の先頭項目の中心 y (landscape 166 / portrait 160)。
+   *
+   * Issue #201 以前は landscape 186 / portrait 180 だったが、
+   * 「はじめる」直前の追加間隔 ({@link SETUP_START_GAP_PX}) の分だけ
+   * 段全体を上へずらした値: 最終行「もどる」の中心が Issue #201
+   * 以前 (landscape 312 / portrait 318) のまま変わらないよう、
+   * 追加間隔を下方向ではなく上方向へ吸収するためのアンカー。
+   */
   setupStartY: number
   /** 選択段の行間 (= タップ判定の行高) [px] (従来値の据え置き)。 */
   setupLineHeight: number
+  /**
+   * 「はじめる」行の直前に挿入する追加の縦間隔 [px] (Issue #201)。
+   * {@link SETUP_START_GAP_PX} と同値。
+   */
+  setupStartGapPx: number
 }
 
-/** タイトル画面のレイアウトを計算する (純粋関数、Issue #99 / #112)。 */
+/**
+ * 選択段で「難易度」行と「はじめる」行の間に挿入する追加の縦間隔 [px]
+ * (Issue #201)。
+ *
+ * 選択段の行ピッチ (横長 42 / 縦長 46) の約半分にあたる 20px とし、
+ * 「はじめる」を行群 (モード / 難易度) から視覚的に切り離す。行の
+ * タップ判定の高さは setupLineHeight のまま変えないため、この間隔は
+ * 難易度行と「はじめる」行の判定の間の死域になる (意図通り)。
+ */
+export const SETUP_START_GAP_PX = 20
+
+/** 選択段で追加間隔が入る最初の行の添字 (0=モード, 1=難易度, 2=はじめる, 3=もどる、Issue #201)。 */
+export const SETUP_START_ROW_INDEX = 2
+
+/**
+ * 選択段の行の中心 y を返す (純粋関数、Issue #201)。
+ *
+ * 行 0 / 1 は `setupStartY + rowIndex × setupLineHeight` の従来位置、
+ * 行 2 (はじめる) 以降は {@link SETUP_START_GAP_PX} 分だけ下へずれる。
+ * そのため 難易度→はじめる の中心間距離はピッチ + gap、
+ * はじめる→もどる は通常ピッチのままになる。TitleScene の構築時と
+ * `applyLayout` の両方がこの関数を共用する。
+ */
+export function setupRowCenterY(
+  layout: Pick<
+    TitleLayout,
+    'setupStartY' | 'setupLineHeight' | 'setupStartGapPx'
+  >,
+  rowIndex: number
+): number {
+  return (
+    layout.setupStartY +
+    rowIndex * layout.setupLineHeight +
+    (rowIndex >= SETUP_START_ROW_INDEX ? layout.setupStartGapPx : 0)
+  )
+}
+
+/**
+ * タイトル画面のレイアウトを計算する (純粋関数、Issue #99 / #112)。
+ *
+ * 選択段は setupStartY (landscape 166 / portrait 160) を先頭に
+ * アンカーする: Issue #201 の追加間隔の分だけ段全体を上へずらし、
+ * 最終行「もどる」が Issue #201 以前の位置を保つようにした
+ * (追加間隔は下方向ではなく上方向へ吸収する)。
+ */
 export function titleLayout(viewW: number, viewH: number): TitleLayout {
   const mode = layoutModeForWindow(viewW, viewH)
   const portrait = mode === 'portrait'
@@ -681,10 +742,15 @@ export function titleLayout(viewW: number, viewH: number): TitleLayout {
     menuLineHeight,
     menuImageHeight: portrait ? 84 : 88,
     menuHitWidth: 320,
-    // 選択段は中央寄せテキストの 4 行 (モード / 難易度 / はじめる /
-    // もどる、Issue #108)。配置は従来値の据え置き。
-    setupStartY: portrait ? 180 : 186,
+    // 選択段は Issue #108 の 4 行、素テキスト行。「はじめる」の
+    // 直前には Issue #201 の追加間隔が入る (行位置の導出は
+    // setupRowCenterY が担う) ため、先頭は追加間隔の分だけ上へ
+    // ずらす (従来 landscape 186 / portrait 180 → 166 / 160):
+    // 最終行「もどる」が Issue #201 以前と同じ中心 (landscape
+    // 312 / portrait 318) を保ち、追加間隔は下ではなく上へ吸収される。
+    setupStartY: portrait ? 160 : 166,
     setupLineHeight: portrait ? 46 : 42,
+    setupStartGapPx: SETUP_START_GAP_PX,
   }
 }
 
