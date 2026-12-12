@@ -483,6 +483,17 @@ export class PlayerBoard extends Container {
    */
   private readonly chainStepDelayMs: number | undefined
 
+  /**
+   * 棋譜リプレイ用のスナップ描画 (Issue #199)。
+   *
+   * true のとき、内蔵 BoardRenderer をスナップ表示 (バネ補間なし) で
+   * 生成する。リプレイは {@link showReplayState} で独立した
+   * スナップショットを差し替える読み取り専用表示であり、ライブの
+   * 補間を持ち込むとステップごとに盤面全体が跳ねるため、生成時に
+   * だけ切り替える。通常プレイでは未指定 (false) で従来通り。
+   */
+  private readonly snapRenderer: boolean
+
   constructor(
     private readonly callbacks: PlayerBoardCallbacks = {},
     soundManager: SoundManager | null = null,
@@ -490,6 +501,7 @@ export class PlayerBoard extends Container {
       rng?: () => number
       spawnRng?: () => number
       chainStepDelayMs?: number
+      snapRenderer?: boolean
     } = {}
   ) {
     super()
@@ -498,6 +510,7 @@ export class PlayerBoard extends Container {
     this.rng = this.defaultRng
     this.spawnRng = options.spawnRng ?? (() => Math.random())
     this.chainStepDelayMs = options.chainStepDelayMs
+    this.snapRenderer = options.snapRenderer ?? false
   }
 
   /** SoundManager を後から差し替える。null で音呼出を無効化。 */
@@ -657,7 +670,10 @@ export class PlayerBoard extends Container {
     this.addChild(beakerBack)
     this.beaker = beaker
 
-    const renderer = new BoardRenderer(state, { cellSize: CELL_SIZE })
+    const renderer = new BoardRenderer(state, {
+      cellSize: CELL_SIZE,
+      snap: this.snapRenderer,
+    })
     // 盤面の左上 (0,0) に置く。配置 (中央寄せなど) は外部の親 Container に任せる。
     renderer.x = 0
     renderer.y = 0
@@ -753,6 +769,43 @@ export class PlayerBoard extends Container {
       // 棋譜記録 (Issue #168): 初期ピースのスポーンを観測する。
       this.notifyPieceSpawned(state)
     }
+  }
+
+  /**
+   * 棋譜リプレイ用の読み取り専用表示差し替え (Issue #199)。
+   *
+   * `initWithState` が構築したライブと同じ構成 (プレート / ビーカー /
+   * BoardRenderer / 水面・泡の演出 / Next パネル) をそのまま再利用し、
+   * 表示する局面だけを差し替える。`initWithState` をステップごとに
+   * 呼び直す方式は、子コンポーネント一式の再構築でステップ切り替えが
+   * 重くなるうえ、スポーン観測などの初期化副作用も伴うため採らない。
+   *
+   * 本メソッドは盤面を一切進行させない: 呼び出し側 (ReplayScene) は
+   * 初期化直後に {@link freezeForResult} で凍結し、以後 `update` は
+   * 描画のみの経路になる。Next パネルへはキュー進行シグナルを
+   * 送らない (無関係な局面への差し替えとして即座に定位置へ置かれる)
+   * ため、飛行アニメーションや落下ブロック描画抑止も起きない。
+   * スナップ表示はコンストラクタの `snapRenderer` オプションが担う。
+   */
+  showReplayState(state: GameState): void {
+    if (this.renderer === null || this.nextPanel === null) {
+      this.initWithState(state)
+      this.freezeForResult()
+      return
+    }
+    this.state = state
+    this.isChaining = false
+    this.pendingSettleCells = null
+    this.enteredWaterBlock = null
+    // Next の飛行シグナルは新しい fallingBlock の出現で判定されるため、
+    // 差し替え先のブロックをシグナル済みとして記録し、次フレームの
+    // update で進行と誤認されないようにする。
+    this.advanceSignalledFor = state.fallingBlock
+    this.prevFallingRow =
+      state.fallingBlock !== null ? fallingLowestRow(state.fallingBlock) : null
+    this.renderer.setState(state)
+    this.nextPanel.setQueue(state.nextBlocks)
+    this.syncPendingGarbage()
   }
 
   /** 現在の state (参照)。 */
