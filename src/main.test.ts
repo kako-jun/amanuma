@@ -1300,4 +1300,20 @@ describe('main.ts 解あり検証の配線 (Issue #175)', () => {
     // 検証済みになったらパネル表示を更新する。
     expect(body).toContain('problemPanel?.refresh()')
   })
+
+  it('P175-MN-03 [S]: verifyStartedProblem の promise 連鎖は rejection を処理し、同一問題の並行検証を抑える (N2/N3)', () => {
+    const body = functionBody(mainSource, 'function verifyStartedProblem')
+    // N2: .then の後ろに .catch があり、未処理 rejection を残さない
+    // (失敗時は静かに未検証のままにする)。
+    expect(body).toContain('.catch(')
+    expect(body.indexOf('.catch(')).toBeGreaterThan(body.indexOf('.then('))
+    // N3: 検証中の問題は Set で追跡し、同じ問題オブジェクトへの
+    // 並行起動を skip する。完了時 (成否によらず) には除去する。
+    expect(mainSource).toContain(
+      'const problemsVerifying = new Set<ProblemDefinition>()'
+    )
+    expect(body).toContain('if (problemsVerifying.has(problem)) return')
+    expect(body).toContain('problemsVerifying.add(problem)')
+    expect(body).toContain('problemsVerifying.delete(problem)')
+  })
 })

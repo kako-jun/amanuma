@@ -338,20 +338,33 @@ async function bootstrap(): Promise<void> {
    * 更新する。見つからなければ未検証のまま何もしない
    * (解なしとは決して表示しない)。
    */
+  /** 検証が進行中の問題 (同一オブジェクトへの並行起動を防ぐ)。 */
+  const problemsVerifying = new Set<ProblemDefinition>()
+
   function verifyStartedProblem(problem: ProblemDefinition): void {
     if (problem.verification !== undefined) return
-    void verifyProblem(problem).then(result => {
-      if (result.status !== 'verified') return
-      // 検証中に別セッションへ移っていたら差し替えない。
-      if (currentProblemSession?.problem !== problem) return
-      currentProblemSession.problem = result.problem
-      console.info(
-        '[amanuma] problem verified solvable (Issue #175):',
-        result.problem.id,
-        `${result.kifu.moves.length} moves`
-      )
-      problemPanel?.refresh()
-    })
+    // 同じ問題オブジェクトの検証が既に走っていれば並行起動しない。
+    if (problemsVerifying.has(problem)) return
+    problemsVerifying.add(problem)
+    void verifyProblem(problem)
+      .then(result => {
+        if (result.status !== 'verified') return
+        // 検証中に別セッションへ移っていたら差し替えない。
+        if (currentProblemSession?.problem !== problem) return
+        currentProblemSession.problem = result.problem
+        console.info(
+          '[amanuma] problem verified solvable (Issue #175):',
+          result.problem.id,
+          `${result.kifu.moves.length} moves`
+        )
+        problemPanel?.refresh()
+      })
+      .catch(() => {
+        // 検証の失敗は静かに未検証のままにする (解なしとは表示しない)。
+      })
+      .finally(() => {
+        problemsVerifying.delete(problem)
+      })
   }
 
   /** 通常開始では問題セッションを持ち越さない (Issue #169)。 */
