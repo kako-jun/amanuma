@@ -1488,3 +1488,16 @@ describe('layout: 戻るボタン (Issue #134)', () => {
     expect(backButtonPosition()).toEqual({ x: 8, y: 8 })
   })
 })
+
+describe('T112: titleLayout にヒーロー系フィールドは無い (Issue #112/#113)', () => {
+  it('T112-02: heroHeight / heroCenterY / bubbleTopY を持たない (landscape / portrait)', () => {
+    const landscape = titleLayout(800, 650)
+    expect(landscape).not.toHaveProperty('heroHeight')
+    expect(landscape).not.toHaveProperty('heroCenterY')
+    expect(landscape).not.toHaveProperty('bubbleTopY')
+    const portrait = titleLayout(420, 740)
+    expect(portrait).not.toHaveProperty('heroHeight')
+    expect(portrait).not.toHaveProperty('heroCenterY')
+    expect(portrait).not.toHaveProperty('bubbleTopY')
+  })
+})

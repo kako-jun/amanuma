@@ -1,0 +1,266 @@
+/**
+ * TitleScene のプレート実テクスチャ経路のテスト (Issue #112 / #113)。
+ *
+ * 通常の TitleScene.test.ts はテクスチャ未読み込み (全て null) の jsdom
+ * 環境で構造とフォールバックを固定する。ここでは plates モジュールを
+ * モックし、言語 × 項目ごとに別個体のセンチネルテクスチャを返すことで、
+ * 「テクスチャがある場合」の配線 (背景スプライト / ロゴ / メニュー画像行)
+ * を固定する。
+ *
+ * モックは importOriginal の spread が必須: layout.ts が plates から
+ * 定数 (BEAKER_INNER 等) を import するため、丸ごと差し替えると壊れる。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Graphics, Sprite, Texture, type FederatedPointerEvent } from 'pixi.js'
+
+type MenuKind = 'continue' | 'single' | 'versus' | 'options'
+type Lang = 'ja' | 'en'
+type MenuTexMap = Record<Lang, Record<MenuKind, Texture>>
+
+/** モックとテスト本体で共有する可変状態 (vi.hoisted)。 */
+const h = vi.hoisted(() => ({
+  /** センチネル本体 (モック factory が生成して格納する)。 */
+  roomTex: null as Texture | null,
+  logoTex: null as Texture | null,
+  menuTex: null as MenuTexMap | null,
+  /** getter が実際に返す値 (テストごとに差し替え可能)。 */
+  room: null as Texture | null,
+  logo: null as Texture | null,
+  menu: null as MenuTexMap | null,
+  menuCalls: [] as string[],
+  beakerCalls: 0,
+  envCalls: 0,
+}))
+
+vi.mock('../assets/plates', async importOriginal => {
+  const pixi = await import('pixi.js')
+  const mk = (width: number, height: number): Texture =>
+    new pixi.Texture({
+      source: new pixi.TextureSource({ width, height }),
+    })
+  const roomTex = mk(1600, 1200)
+  const logoTex = mk(2976, 168)
+  const menuTex: MenuTexMap = {
+    ja: {
+      continue: mk(640, 200),
+      single: mk(608, 220),
+      versus: mk(420, 200),
+      options: mk(400, 200),
+    },
+    en: {
+      continue: mk(620, 190),
+      single: mk(558, 195),
+      versus: mk(560, 195),
+      options: mk(600, 195),
+    },
+  }
+  h.roomTex = roomTex
+  h.logoTex = logoTex
+  h.menuTex = menuTex
+  h.room = roomTex
+  h.logo = logoTex
+  h.menu = menuTex
+  const original = await importOriginal<typeof import('../assets/plates')>()
+  return {
+    ...original,
+    getTitleRoomTexture: () => h.room,
+    getTitleLogoTexture: () => h.logo,
+    getTitleMenuTexture: (lang: Lang, kind: MenuKind) => {
+      h.menuCalls.push(`${lang}:${kind}`)
+      return h.menu ? h.menu[lang][kind] : null
+    },
+    getBeakerTexture: () => {
+      h.beakerCalls++
+      return null
+    },
+    getEnvTexture: () => {
+      h.envCalls++
+      return null
+    },
+  }
+})
+
+import { TitleScene } from './TitleScene'
+
+interface EntryShape {
+  action: string
+  label: string
+  node: import('pixi.js').Container
+  sprite: Sprite | null
+  displayWidth: number
+  centerY: number
+}
+interface Internals {
+  entries: EntryShape[]
+  setupEntries: EntryShape[]
+  continueEntry: EntryShape | null
+  bgSprite: Sprite | null
+  logoSprite: Sprite | null
+  grade: Graphics | null
+  language: string
+}
+const internals = (s: TitleScene): Internals => s as unknown as Internals
+
+describe('TitleScene (モック済みプレート, Issue #112)', () => {
+  const scenes: TitleScene[] = []
+
+  beforeEach(() => {
+    localStorage.clear()
+    h.room = h.roomTex
+    h.logo = h.logoTex
+    h.menu = h.menuTex
+    h.menuCalls = []
+    h.beakerCalls = 0
+    h.envCalls = 0
+  })
+
+  afterEach(() => {
+    localStorage.clear()
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  function makeScene(
+    onSelect: (action: string) => void = () => undefined
+  ): TitleScene {
+    const scene = new TitleScene(action => onSelect(action))
+    scenes.push(scene)
+    return scene
+  }
+
+  it('T112-01: 背景プレートがあると bgSprite が先頭 child になり、直後に grade が続く。ビーカー / 環境テクスチャは引かない', () => {
+    const scene = makeScene()
+    const t = internals(scene)
+    expect(t.bgSprite).not.toBeNull()
+    expect(t.bgSprite!.texture).toBe(h.roomTex)
+    expect(t.bgSprite!.anchor.x).toBe(0.5)
+    expect(t.bgSprite!.anchor.y).toBe(0.5)
+    // 背景は最初の child で、その直後がグレード (Graphics)。
+    expect(scene.children[0]).toBe(t.bgSprite)
+    expect(t.grade).not.toBeNull()
+    expect(scene.children[1]).toBe(t.grade)
+    expect(scene.children[1]).toBeInstanceOf(Graphics)
+    // 旧ヒーロービーカー / 盤面背景のテクスチャは構築時に一切引かない。
+    expect(h.beakerCalls).toBe(0)
+    expect(h.envCalls).toBe(0)
+  })
+
+  it('T112-02 (センチネル側): 子スプライトのテクスチャは title 系センチネルだけであり、素性不明のテクスチャは混ざらない', () => {
+    const scene = makeScene()
+    const allowed = new Set<Texture>([
+      h.roomTex!,
+      h.logoTex!,
+      ...Object.values(h.menuTex!.ja),
+      ...Object.values(h.menuTex!.en),
+      Texture.EMPTY,
+    ])
+    const sprites: Sprite[] = []
+    const walk = (node: import('pixi.js').Container): void => {
+      for (const child of node.children) {
+        if (child instanceof Sprite) sprites.push(child)
+        walk(child as import('pixi.js').Container)
+      }
+    }
+    walk(scene)
+    // 背景 + ロゴ + メニュー画像行 (3 + つづきから 1) が見つかる。
+    expect(sprites.length).toBeGreaterThanOrEqual(6)
+    for (const sprite of sprites) {
+      expect(allowed.has(sprite.texture)).toBe(true)
+    }
+  })
+
+  it('T112-04: ロゴは言語によらず同一テクスチャで、左上 (0,0) アンカー、landscape で (-380, -305)・幅 600 に配置される', () => {
+    localStorage.setItem('amanuma:lang', 'ja')
+    const jaScene = makeScene()
+    localStorage.setItem('amanuma:lang', 'en')
+    const enScene = makeScene()
+
+    const jaLogo = internals(jaScene).logoSprite
+    const enLogo = internals(enScene).logoSprite
+    expect(jaLogo).not.toBeNull()
+    expect(enLogo).not.toBeNull()
+    // 言語が違ってもロゴテクスチャは同一オブジェクト (言語引数を持たない)。
+    expect(jaLogo!.texture).toBe(h.logoTex)
+    expect(enLogo!.texture).toBe(h.logoTex)
+    expect(jaLogo!.texture).toBe(enLogo!.texture)
+    expect(jaLogo!.anchor.x).toBe(0)
+    expect(jaLogo!.anchor.y).toBe(0)
+
+    jaScene.applyLayout(800, 650)
+    expect(jaLogo!.x).toBe(-380)
+    expect(jaLogo!.y).toBe(-305)
+    expect(jaLogo!.scale.x).toBeCloseTo(600 / 2976, 10)
+  })
+
+  it('T112-08: メニュー画像は言語 × 項目のペアで引かれ、表示幅は画像比 × menuImageHeight(88) で決まる', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const enScene = makeScene()
+    // 構築時に en の 4 項目 (常設 3 + つづきから) が引かれる。
+    expect(h.menuCalls).toEqual([
+      'en:single',
+      'en:versus',
+      'en:options',
+      'en:continue',
+    ])
+    const t = internals(enScene)
+    const byAction = new Map<string, EntryShape>()
+    for (const e of t.entries) byAction.set(e.action, e)
+    if (t.continueEntry) byAction.set(t.continueEntry.action, t.continueEntry)
+    for (const kind of ['single', 'versus', 'options', 'continue'] as const) {
+      const entry = byAction.get(kind)
+      expect(entry).toBeDefined()
+      expect(entry!.sprite).not.toBeNull()
+      expect(entry!.sprite!.texture).toBe(h.menuTex!.en[kind])
+    }
+
+    enScene.applyLayout(800, 650)
+    const enSingleTex = h.menuTex!.en.single
+    const enSingle = byAction.get('single')!
+    expect(enSingle.displayWidth).toBeCloseTo(
+      enSingleTex.width * (88 / enSingleTex.height),
+      10
+    )
+
+    // ja の single センチネル (608×220) とは表示幅が異なる。
+    localStorage.setItem('amanuma:lang', 'ja')
+    const jaScene = makeScene()
+    jaScene.applyLayout(800, 650)
+    const jaSingle = internals(jaScene).entries.find(
+      e => e.action === 'single'
+    )!
+    const jaSingleTex = h.menuTex!.ja.single
+    expect(jaSingle.displayWidth).toBeCloseTo(
+      jaSingleTex.width * (88 / jaSingleTex.height),
+      10
+    )
+    expect(jaSingle.displayWidth).not.toBeCloseTo(enSingle.displayWidth, 5)
+  })
+
+  it('T112-25a: 背景だけある (ロゴ / メニュー欠落) 場合も構築・レイアウト・タップが成立する', () => {
+    h.logo = null
+    h.menu = null
+    const scene = makeScene()
+    const t = internals(scene)
+    expect(t.bgSprite).not.toBeNull()
+    expect(t.grade).not.toBeNull()
+    expect(t.logoSprite).toBeNull()
+    expect(() => scene.applyLayout(420, 740)).not.toThrow()
+    // メニュー画像が無くてもノードはタップでき、選択段へ進む。
+    t.entries[0].node.emit('pointertap', {} as FederatedPointerEvent)
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getPendingKind()).toBe('single')
+  })
+
+  it('T112-25b: ロゴだけある (背景欠落) 場合、ロゴは左上に置かれ bgSprite / grade は null', () => {
+    h.room = null
+    const scene = makeScene()
+    const t = internals(scene)
+    expect(t.bgSprite).toBeNull()
+    expect(t.grade).toBeNull()
+    expect(t.logoSprite).not.toBeNull()
+    scene.applyLayout(800, 650)
+    expect(t.logoSprite!.x).toBe(-380)
+    expect(t.logoSprite!.y).toBe(-305)
+  })
+})

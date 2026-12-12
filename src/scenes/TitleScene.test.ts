@@ -6,11 +6,23 @@
  * `attachInputs` 経由のコールバック発火だけは確認できる。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Graphics, Rectangle, Text, type FederatedPointerEvent } from 'pixi.js'
-import { GAME_MODE_LABELS, TitleScene, type TitleAction } from './TitleScene'
+import {
+  Graphics,
+  Rectangle,
+  Text,
+  Texture,
+  type FederatedPointerEvent,
+} from 'pixi.js'
+import {
+  GAME_MODE_LABELS,
+  TITLE_MENU_LABELS,
+  TitleScene,
+  type TitleAction,
+} from './TitleScene'
 import { OptionsScene } from './OptionsScene'
 import { KeyboardManager } from '../input/KeyboardManager'
-import { VIEW_H } from './layout'
+import { setLanguage } from '../lib/language'
+import { titleLayout, VIEW_H } from './layout'
 
 describe('TitleScene', () => {
   let keyboard: KeyboardManager
@@ -1348,5 +1360,434 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     for (let i = 1; i < portRanges.length; i++) {
       expect(portRanges[i][0]).toBeGreaterThanOrEqual(portRanges[i - 1][1])
     }
+  })
+})
+
+/**
+ * タイトル再構成の追加観点 (T112, Issue #112 / #113)。
+ *
+ * 既存の describe 群が ja ラベル・配置・Esc 無動作・hover tint・つづきから
+ * 規則 (T133 / TC133)・選択マトリクスを固定済みのため、ここでは重複を
+ * 避けて以下だけを固定する:
+ * - ヒーロービーカー廃止の静的ガード (T112-02)
+ * - メニュー言語セット (ラベル定数 / en 構築 / 構築後切替の無効) (T112-06/07/09)
+ * - 「終了」がどの経路からも発火しないキーボード総当たり (T112-11)
+ * - en でのつづきから行の配置不変 (T112-12)
+ * - en でのアクション発火と選択段 (セットアップは日本語のまま) (T112-14/15/16)
+ * - テクスチャ全 null 時のフォールバック構造と操作 (T112-22/23)
+ *
+ * 言語は構築時に getLanguage() で確定する (ライブ切替は無い) ため、
+ * 言語系のテストは localStorage を構築前に seed する。
+ */
+const titleSceneSource = import.meta.glob<string>('./TitleScene.ts', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+})['./TitleScene.ts']
+
+describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
+  interface EntryShape {
+    action: TitleAction
+    label: string
+    node: import('pixi.js').Container
+    sprite: import('pixi.js').Sprite | null
+    hitArea: Rectangle
+    centerY: number
+  }
+  interface Internals {
+    entries: EntryShape[]
+    setupEntries: EntryShape[]
+    continueEntry: EntryShape | null
+    bgSprite: unknown
+    logoSprite: unknown
+    grade: unknown
+    language: string
+  }
+  const internals = (s: TitleScene): Internals => s as unknown as Internals
+
+  const scenes: TitleScene[] = []
+  const unsubs: (() => void)[] = []
+  let keyboard: KeyboardManager
+
+  beforeEach(() => {
+    localStorage.clear()
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+  })
+
+  afterEach(() => {
+    for (const u of unsubs.splice(0)) u()
+    keyboard.detach()
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    localStorage.clear()
+  })
+
+  interface Recorder {
+    selected: TitleAction[]
+    started: { kind: string; mode: string; difficulty: string }[]
+    continued: number
+  }
+
+  function makeScene(opts: { attach?: boolean } = {}): {
+    scene: TitleScene
+    rec: Recorder
+  } {
+    const rec: Recorder = { selected: [], started: [], continued: 0 }
+    const scene = new TitleScene(
+      action => rec.selected.push(action),
+      null,
+      (kind, selection) =>
+        rec.started.push({
+          kind,
+          mode: selection.mode,
+          difficulty: selection.difficulty,
+        }),
+      () => {
+        rec.continued++
+      }
+    )
+    scenes.push(scene)
+    if (opts.attach) unsubs.push(scene.attachInputs(keyboard))
+    return { scene, rec }
+  }
+
+  function entryOf(scene: TitleScene, label: string): EntryShape {
+    const t = internals(scene)
+    const all = [
+      ...t.entries,
+      ...t.setupEntries,
+      ...(t.continueEntry ? [t.continueEntry] : []),
+    ]
+    const e = all.find(x => x.label === label)
+    if (!e) throw new Error(`メニュー行「${label}」が見つからない`)
+    return e
+  }
+
+  function tap(scene: TitleScene, label: string): void {
+    entryOf(scene, label).node.emit('pointertap', {} as FederatedPointerEvent)
+  }
+
+  function fire(key: string): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    )
+  }
+
+  it('T112-02: 内部に hero / heroMask / bubbles は無く、TitleScene.ts は getBeakerTexture も hero も参照しない', () => {
+    const { scene } = makeScene()
+    const t = internals(scene) as unknown as Record<string, unknown>
+    expect(t).not.toHaveProperty('hero')
+    expect(t).not.toHaveProperty('heroMask')
+    expect(t).not.toHaveProperty('bubbles')
+    // 静的ガード (対象は TitleScene.ts のみ): ヒーロービーカーの
+    // テクスチャ取得と hero という語そのものが残っていない。
+    expect(titleSceneSource).not.toContain('getBeakerTexture')
+    expect(titleSceneSource.toLowerCase()).not.toContain('hero')
+  })
+
+  it('T112-06: TITLE_MENU_LABELS は ja / en の 2 セットを正確に持つ', () => {
+    expect(TITLE_MENU_LABELS.ja).toEqual({
+      continue: 'つづきから',
+      single: 'シングル',
+      versus: '対戦',
+      options: '設定',
+    })
+    expect(TITLE_MENU_LABELS.en).toEqual({
+      continue: 'CONTINUE',
+      single: 'SINGLE',
+      versus: 'VERSUS',
+      options: 'SETTINGS',
+    })
+  })
+
+  it('T112-07: en 構築では英語ラベルになり、ja 明示 / 未設定では日本語。順序と centerY は言語不変', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const en = makeScene().scene
+    expect(internals(en).language).toBe('en')
+    expect(internals(en).entries.map(e => e.label)).toEqual([
+      'SINGLE',
+      'VERSUS',
+      'SETTINGS',
+    ])
+    expect(internals(en).continueEntry?.label).toBe('CONTINUE')
+    expect(internals(en).entries.map(e => e.centerY)).toEqual([147, 207, 267])
+
+    localStorage.setItem('amanuma:lang', 'ja')
+    const ja = makeScene().scene
+    expect(internals(ja).entries.map(e => e.label)).toEqual([
+      'シングル',
+      '対戦',
+      '設定',
+    ])
+    expect(internals(ja).continueEntry?.label).toBe('つづきから')
+    expect(internals(ja).entries.map(e => e.centerY)).toEqual([147, 207, 267])
+
+    localStorage.removeItem('amanuma:lang')
+    const unset = makeScene().scene
+    expect(internals(unset).language).toBe('ja')
+    expect(internals(unset).entries.map(e => e.label)).toEqual([
+      'シングル',
+      '対戦',
+      '設定',
+    ])
+  })
+
+  it('T112-09: 構築後の setLanguage は既存シーンに影響せず、新規構築したシーンだけが追随する', () => {
+    const { scene } = makeScene()
+    expect(internals(scene).language).toBe('ja')
+    setLanguage('en')
+    // 既存シーンの言語・ラベルは構築時のまま (ライブ切替は無い)。
+    expect(internals(scene).language).toBe('ja')
+    expect(internals(scene).entries.map(e => e.label)).toEqual([
+      'シングル',
+      '対戦',
+      '設定',
+    ])
+    const fresh = makeScene().scene
+    expect(internals(fresh).language).toBe('en')
+    expect(internals(fresh).entries.map(e => e.label)).toEqual([
+      'SINGLE',
+      'VERSUS',
+      'SETTINGS',
+    ])
+  })
+
+  it('T112-11: キーボード総当たりでも「終了」は発火せず、つづきからは c/C のみ、最後の Escape でメイン段のまま', () => {
+    const { scene, rec } = makeScene({ attach: true })
+    const keys = [
+      '1',
+      '2',
+      '3',
+      'c',
+      'C',
+      'Enter',
+      ' ',
+      'Escape',
+      '4',
+      'a',
+      'x',
+      'Delete',
+    ]
+    const sweep = (): void => {
+      for (const key of keys) {
+        const continuedBefore = rec.continued
+        fire(key)
+        // つづきからは c / C のときだけ発火する。
+        if (key === 'c' || key === 'C') {
+          if (scene.getContinueAvailable()) {
+            expect(rec.continued).toBe(continuedBefore + 1)
+          } else {
+            expect(rec.continued).toBe(continuedBefore)
+          }
+        } else {
+          expect(rec.continued).toBe(continuedBefore)
+        }
+        // 選択段へ進んだキーは Escape でメイン段へ戻してから次へ。
+        if (scene.getStage() === 'setup') {
+          fire('Escape')
+          expect(scene.getStage()).toBe('main')
+        }
+      }
+    }
+
+    // 候補なし: c / C でも何も起きない。
+    sweep()
+    expect(rec.continued).toBe(0)
+    for (const a of rec.selected) {
+      expect(['single', 'versus', 'options']).toContain(a)
+    }
+
+    // 候補あり: c / C だけが onContinue を発火する。
+    scene.setContinueAvailable(true)
+    sweep()
+    expect(rec.continued).toBe(2)
+    for (const a of rec.selected) {
+      expect(['single', 'versus', 'options']).toContain(a)
+    }
+
+    // 最後に Escape: メイン段のままで、それ自体はコールバックを発火しない。
+    const snapshot = {
+      selected: rec.selected.length,
+      started: rec.started.length,
+      continued: rec.continued,
+    }
+    fire('Escape')
+    expect(scene.getStage()).toBe('main')
+    expect(rec.selected.length).toBe(snapshot.selected)
+    expect(rec.started.length).toBe(snapshot.started)
+    expect(rec.continued).toBe(snapshot.continued)
+  })
+
+  it('T112-12 (en): つづきからの表示切替で既存行の配置は変わらず、行は先頭の 1 行上に来る (landscape / portrait)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const { scene } = makeScene()
+    const t = internals(scene)
+    const snapshot = () =>
+      t.entries.map(e => ({
+        centerY: e.centerY,
+        x: e.node.x,
+        y: e.node.y,
+      }))
+    const before = snapshot()
+
+    scene.setContinueAvailable(true)
+    const cont = t.continueEntry
+    if (!cont) throw new Error('つづきから行が無い')
+    expect(cont.node.visible).toBe(true)
+    expect(cont.label).toBe('CONTINUE')
+    const layout = titleLayout(800, 650)
+    expect(cont.centerY).toBe(layout.menuStartY - layout.menuLineHeight)
+    expect(cont.centerY).toBe(87)
+    expect(snapshot()).toEqual(before)
+
+    scene.setContinueAvailable(false)
+    expect(cont.node.visible).toBe(false)
+    expect(snapshot()).toEqual(before)
+
+    // portrait でも同じ規則 (先頭 187 − ピッチ 62 = 125)。
+    scene.setContinueAvailable(true)
+    scene.applyLayout(420, 740)
+    expect(cont.centerY).toBe(125)
+  })
+
+  it('T112-14 (en): タップ経路 — SETTINGS は即発火、SINGLE/VERSUS は選択段経由、CONTINUE は専用経路', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const { scene, rec } = makeScene()
+
+    tap(scene, 'SETTINGS')
+    expect(rec.selected).toEqual(['options'])
+    expect(scene.getStage()).toBe('main')
+
+    tap(scene, 'SINGLE')
+    expect(rec.selected).toEqual(['options']) // 増えない
+    expect(rec.started).toEqual([])
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getPendingKind()).toBe('single')
+    tap(scene, 'はじめる')
+    expect(rec.started).toEqual([
+      { kind: 'single', mode: 'timeAttack', difficulty: 'easy' },
+    ])
+    expect(scene.getStage()).toBe('main')
+
+    tap(scene, 'VERSUS')
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getPendingKind()).toBe('versus')
+    tap(scene, 'はじめる')
+    expect(rec.started).toEqual([
+      { kind: 'single', mode: 'timeAttack', difficulty: 'easy' },
+      { kind: 'versus', mode: 'timeAttack', difficulty: 'easy' },
+    ])
+
+    scene.setContinueAvailable(true)
+    tap(scene, 'CONTINUE')
+    expect(rec.continued).toBe(1)
+    expect(rec.selected).toEqual(['options'])
+    expect(rec.started).toHaveLength(2)
+  })
+
+  it('T112-15 (en): キー経路 — 1/2 は選択段、3 は設定、C はつづきから。選択段では 1/2 が循環し Enter で開始、Escape で戻る', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const { scene, rec } = makeScene({ attach: true })
+    scene.setContinueAvailable(true)
+
+    fire('1')
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getPendingKind()).toBe('single')
+    fire('1') // モード循環
+    expect(scene.getSelection().mode).toBe('scoreAttack')
+    fire('2') // 難易度循環
+    expect(scene.getSelection().difficulty).toBe('normal')
+    fire('Enter')
+    expect(rec.started).toEqual([
+      { kind: 'single', mode: 'scoreAttack', difficulty: 'normal' },
+    ])
+    expect(scene.getStage()).toBe('main')
+
+    fire('2')
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getPendingKind()).toBe('versus')
+    fire('Escape')
+    expect(scene.getStage()).toBe('main')
+    expect(rec.started).toHaveLength(1)
+
+    fire('3')
+    expect(rec.selected).toEqual(['options'])
+
+    fire('C')
+    expect(rec.continued).toBe(1)
+  })
+
+  it('T112-16 (en): 選択段のラベルはローカライズされず日本語のまま、循環も同じ表示で更新される', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const { scene } = makeScene()
+    tap(scene, 'SINGLE')
+    expect(scene.getStage()).toBe('setup')
+    const labels = () => internals(scene).setupEntries.map(e => e.label)
+    expect(labels()).toEqual([
+      'モード：タイムアタック',
+      '難易度：やさしい',
+      'はじめる',
+      'もどる',
+    ])
+    tap(scene, 'モード：タイムアタック')
+    expect(labels()[0]).toBe('モード：スコアアタック')
+    tap(scene, '難易度：やさしい')
+    expect(labels()[1]).toBe('難易度：ふつう')
+  })
+
+  it('T112-22: テクスチャ全 null では背景 / ロゴ / グレードは無く、画像行は空スプライト (不可視) でもノードと判定は成立する', () => {
+    const { scene } = makeScene()
+    const t = internals(scene)
+    expect(t.bgSprite).toBeNull()
+    expect(t.grade).toBeNull()
+    expect(t.logoSprite).toBeNull()
+
+    const menuEntries = [
+      ...t.entries,
+      ...(t.continueEntry ? [t.continueEntry] : []),
+    ]
+    expect(menuEntries).toHaveLength(4)
+    for (const e of menuEntries) {
+      expect(e.sprite).not.toBeNull()
+      expect(e.sprite!.texture).toBe(Texture.EMPTY)
+      expect(e.sprite!.visible).toBe(false)
+      expect(e.hitArea).toEqual(new Rectangle(-320, -30, 320, 60))
+    }
+    // メイン段の常設行はメイン段で見えている。つづきから行は候補が
+    // 有効化されるまで隠れている (Issue #133 の規則)。
+    for (const e of t.entries) expect(e.node.visible).toBe(true)
+    expect(t.continueEntry?.node.visible).toBe(false)
+    scene.setContinueAvailable(true)
+    expect(t.continueEntry?.node.visible).toBe(true)
+
+    // child の内訳: 下線 1 + メイン段 3 + 選択段 4 + つづきから 1 = 9。
+    expect(scene.children.length).toBe(9)
+  })
+
+  it('T112-23: テクスチャ全 null でもタップ / hover / update が全経路で成立する', () => {
+    const { scene, rec } = makeScene()
+    tap(scene, '設定')
+    expect(rec.selected).toEqual(['options'])
+
+    tap(scene, 'シングル')
+    expect(scene.getStage()).toBe('setup')
+    tap(scene, 'はじめる')
+    expect(rec.started).toEqual([
+      { kind: 'single', mode: 'timeAttack', difficulty: 'easy' },
+    ])
+
+    scene.setContinueAvailable(true)
+    tap(scene, 'つづきから')
+    expect(rec.continued).toBe(1)
+
+    const options = entryOf(scene, '設定')
+    expect(() => {
+      options.node.emit('pointerover', {} as FederatedPointerEvent)
+      scene.update(16)
+      options.node.emit('pointerout', {} as FederatedPointerEvent)
+      scene.update(16)
+    }).not.toThrow()
   })
 })
