@@ -343,7 +343,7 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(plate.getShadowSprite()).toBeNull()
   })
 
-  it('B79-10 (DT-2 行3): 接地影は contactShadowRect の矩形で alpha 0.5', () => {
+  it('B79-10 (DT-2 行3): 接地影は contactShadowRect の矩形で alpha 0.85', () => {
     const plate = makePlate()
     const sprite = plate.getShadowSprite()
     expect(sprite).not.toBeNull()
@@ -352,8 +352,15 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(sprite!.y).toBeCloseTo(rect.y, 6)
     expect(sprite!.width).toBeCloseTo(rect.width, 6)
     expect(sprite!.height).toBeCloseTo(rect.height, 6)
-    expect(CONTACT_SHADOW_ALPHA).toBe(0.5)
-    expect(sprite!.alpha).toBe(0.5)
+    expect(CONTACT_SHADOW_ALPHA).toBe(0.85)
+    expect(sprite!.alpha).toBe(0.85)
+  })
+
+  it('P205-01: 実効ピーク影 alpha の算術メモ — 中心ストップ 0.95 × CONTACT_SHADOW_ALPHA 0.85 ≈ 0.8075', () => {
+    // これは実効ピークの算術を示すドキュメントであり、値の固定そのものは
+    // 中心ストップ側を plates.test.ts の P79-31 (グラデーション停止点の実測)、
+    // CONTACT_SHADOW_ALPHA 側を B79-10 がそれぞれ担う (Issue #205)。
+    expect(0.95 * CONTACT_SHADOW_ALPHA).toBeCloseTo(0.8075, 10)
   })
 
   it('B79-11 (DT-2 行4): 接地影はキャッシュされ、2回目は同一インスタンスを返す', () => {
@@ -379,15 +386,15 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(plate.getBaseGlassSprite()).toBeNull()
   })
 
-  it('B79-14 (DT-3 行3): 底ガラス帯の幾何 — x=plateX、width=plateWidth、y=plateY+0.898×plateHeight、height=0.102×plateHeight', () => {
+  it('B79-14 (DT-3 行3): 底ガラス帯の幾何 — x=plateX、width=plateWidth、y=plateY+0.883×plateHeight、height=0.117×plateHeight', () => {
     const plate = makePlate()
     const sprite = plate.getBaseGlassSprite()
     expect(sprite).not.toBeNull()
     const back = plate.getBackSprite()!
     expect(sprite!.x).toBeCloseTo(back.x, 6)
     expect(sprite!.width).toBeCloseTo(back.width, 6)
-    expect(sprite!.y).toBeCloseTo(back.y + 0.898 * back.height, 6)
-    expect(sprite!.height).toBeCloseTo(0.102 * back.height, 6)
+    expect(sprite!.y).toBeCloseTo(back.y + 0.883 * back.height, 6)
+    expect(sprite!.height).toBeCloseTo(0.117 * back.height, 6)
   })
 
   it('B79-15 (DT-3 行4): 底ガラスはキャッシュされ、2回目は同一インスタンスを返す', () => {

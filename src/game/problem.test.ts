@@ -310,6 +310,16 @@ describe('serialize / parse の往復 (Issue #169)', () => {
     }
   })
 
+  it('TC-193-P-01: serializeProblem の出力はワイヤリテラル `"versus": true` キーをそのまま含む (Issue #193)', () => {
+    const text = serializeProblem(
+      seedProblem({ versus: true, difficulty: 'easy' })
+    )
+    // 往復の深い一致ではなく、直列化文字列そのものを固定する
+    // (キー名の改名は外部互換を壊すため)。
+    expect(text).toContain('"versus": true')
+    expect(text.split('\n').map(l => l.trim())).toContain('"versus": true,')
+  })
+
   it('P169-PRB-11: parseProblem は棋譜で包んだテキストからも問題を取り出せる', () => {
     const p = maximalProblem({ type: 'make777' })
     const text = serializeProblemKifu(makeProblemKifu(p, []))
