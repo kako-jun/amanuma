@@ -215,7 +215,11 @@ describe('VersusScene の共有配布列 (Issue #147)', () => {
 
   function pressR(): void {
     window.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true })
+      new KeyboardEvent('keydown', {
+        key: 'r',
+        bubbles: true,
+        cancelable: true,
+      })
     )
   }
 
@@ -321,9 +325,7 @@ describe('VersusScene の共有配布列 (Issue #147)', () => {
     startMatch(scene, s1, s2)
 
     const checkpoints = [0, 1, 2, 5, 8]
-    const windowsAt = (
-      side: 'p1' | 'p2'
-    ): Map<number, WindowSnapshot> => {
+    const windowsAt = (side: 'p1' | 'p2'): Map<number, WindowSnapshot> => {
       const s = side === 'p1' ? s1 : s2
       const map = new Map<number, WindowSnapshot>()
       map.set(0, snapshotWindow(s))

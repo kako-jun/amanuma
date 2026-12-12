@@ -5018,7 +5018,10 @@ describe('PlayerBoard の乱数源分離 (Issue #147)', () => {
   }
 
   /** 現在の fallingBlock を着地させ、次のスポーンが完了するまで待つ。 */
-  async function landAndWaitSpawn(board: PlayerBoard, state: GameState): Promise<void> {
+  async function landAndWaitSpawn(
+    board: PlayerBoard,
+    state: GameState
+  ): Promise<void> {
     const prev = state.fallingBlock
     board.update(ticker(16))
     await waitFor(
