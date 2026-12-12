@@ -1303,10 +1303,15 @@ describe('main.ts 解あり検証の配線 (Issue #175)', () => {
 
   it('P175-MN-03 [S]: verifyStartedProblem の promise 連鎖は rejection を処理し、同一問題の並行検証を抑える (N2/N3)', () => {
     const body = functionBody(mainSource, 'function verifyStartedProblem')
-    // N2: .then の後ろに .catch があり、未処理 rejection を残さない
-    // (失敗時は静かに未検証のままにする)。
-    expect(body).toContain('.catch(')
-    expect(body.indexOf('.catch(')).toBeGreaterThan(body.indexOf('.then('))
+    // N2: 連鎖の順序は .then → .catch → .finally で、未処理
+    // rejection を残さない (失敗時は静かに未検証のままにする)。
+    // .catch が同じ連鎖に属することは、この順序で固定する。
+    const thenIdx = body.indexOf('.then(')
+    const catchIdx = body.indexOf('.catch(')
+    const finallyIdx = body.indexOf('.finally(')
+    expect(thenIdx).toBeGreaterThanOrEqual(0)
+    expect(catchIdx).toBeGreaterThan(thenIdx)
+    expect(finallyIdx).toBeGreaterThan(catchIdx)
     // N3: 検証中の問題は Set で追跡し、同じ問題オブジェクトへの
     // 並行起動を skip する。完了時 (成否によらず) には除去する。
     expect(mainSource).toContain(
@@ -1314,6 +1319,13 @@ describe('main.ts 解あり検証の配線 (Issue #175)', () => {
     )
     expect(body).toContain('if (problemsVerifying.has(problem)) return')
     expect(body).toContain('problemsVerifying.add(problem)')
-    expect(body).toContain('problemsVerifying.delete(problem)')
+    // 除去は .finally(...) ブロックの中で行われること (関数内の
+    // どこかにあるだけでは足りない)。finally は連鎖の末尾なので、
+    // .finally( 以降の部分文字列がそのブロックに相当する。
+    const finallyBlock = body.slice(finallyIdx)
+    expect(finallyBlock).toContain('problemsVerifying.delete(problem)')
+    expect(body.indexOf('problemsVerifying.delete(')).toBeGreaterThan(
+      finallyIdx
+    )
   })
 })
