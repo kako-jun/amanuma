@@ -171,6 +171,16 @@ export class VersusScene extends Container {
   } | null = null
   /** 勝敗が確定したら true (以後の通知は抑止)。 */
   private settled: boolean = false
+  /**
+   * 勝ち通知の遅延発火用世代番号 (Issue #200 設計改訂)。決着時点で
+   * どちらかの盤面が連鎖シーケンスの途中だった場合、勝ち通知
+   * (onP1Win 等) は両盤面の静定まで遅延する。`initWithStates` の
+   * たびに進み、遅延中の通知が新しい対戦へ漏れたら破棄するために
+   * 使う (棋譜用の `kifuGameGeneration` とは独立のカウンタ)。
+   */
+  private winNotifyGeneration: number = 0
+  /** シーン破棄済みか (Issue #200 設計改訂)。遅延中の勝ち通知を破棄する。 */
+  private sceneDestroyed: boolean = false
   /** R (restart) 用の state 供給源 (Issue #87)。未注入なら R は無視。 */
   private restartSource: VersusRestartSource | null = null
   /**
@@ -466,6 +476,8 @@ export class VersusScene extends Container {
    */
   initWithStates(p1State: GameState, p2State: GameState): void {
     this.settled = false
+    // 新しい対戦: 前の対戦の遅延中の勝ち通知は破棄する (Issue #200)。
+    this.winNotifyGeneration++
     // 新しい対戦: 前の対戦の遅延確定は破棄する (レコーダも下で開始し直す)。
     this.kifuGameGeneration++
     this.pendingKifuFinish = null
@@ -593,6 +605,23 @@ export class VersusScene extends Container {
     }
     if (this.pendingKifuFinish !== null) return null
     if (!this.p1.isChainSequenceActive && !this.p2.isChainSequenceActive) {
+      // 決着手 → 相手の手の順に封緘してから確定する (Issue #200
+      // 設計改訂)。勝ち通知が両盤面の静定まで遅延されるようになった
+      // ため、本メソッドが静定後に呼ばれた時点では両プレイヤーの
+      // 最終手が未確定のまま残っている。レコーダの finish は
+      // プレイヤー順に未確定の手を閉じるため、そのままでは決着後に
+      // 完了した相手の手が決着手より前に並び、再生側の「決着後の手」
+      // 判定 (実プレイではお邪魔がフラッシュされないため
+      // garbageSent = 0) と食い違って検証が壊れる。遅延確定パス
+      // (captureKifuPlayer) が静定順に封緘するのと同じ完了順序を、
+      // ここでも決着を起こした側を先に封緘することで再現する。
+      // 決着を起こした側: トップアウト決着 (win) では敗者、
+      // タイムアタック決着では勝者。
+      const decider = kind === 'win' ? (winner === 0 ? 1 : 0) : winner
+      const other = decider === 0 ? 1 : 0
+      const states = [s1, s2] as const
+      this.kifuRecorder.sealPlayer(decider, states[decider].score)
+      this.kifuRecorder.sealPlayer(other, states[other].score)
       return this.buildKifuRecord(winner, kind, [
         {
           board: encodeBoardRows(s1),
@@ -1014,8 +1043,7 @@ export class VersusScene extends Container {
     // (Issue #150)。敗者側は既に終端 status だが、対で凍結しておく。
     this.freezeBothBoardsForResult()
     const winner = side === 'p1' ? 'p2' : 'p1'
-    if (winner === 'p1') this.callbacks.onP1Win?.()
-    else this.callbacks.onP2Win?.()
+    this.notifyWinWhenQuiescent(winner, 'win')
   }
 
   /**
@@ -1031,11 +1059,62 @@ export class VersusScene extends Container {
     this.settled = true
     // gameover 決着と同じく、両盤面を凍結してから勝ちを通知する (Issue #150)。
     this.freezeBothBoardsForResult()
-    if (winner === 'p1') {
-      ;(this.callbacks.onP1TimeAttackWin ?? this.callbacks.onP1Win)?.()
-    } else {
-      ;(this.callbacks.onP2TimeAttackWin ?? this.callbacks.onP2Win)?.()
+    this.notifyWinWhenQuiescent(winner, 'timeAttack')
+  }
+
+  /**
+   * 勝ち通知を両盤面の連鎖シーケンス静定後に発火する (Issue #200
+   * 設計改訂: 「決着の確定」と「結果の表示」の分離)。
+   *
+   * 決着の確定 (settled + 両盤面の凍結) は呼び出し側で即時に行われ、
+   * 入力・落下・新規シーケンスはその場で止まる。ただし実行中の連鎖
+   * シーケンスは現在の手の原子的な解決として最後まで完走する
+   * (Issue #150。連鎖の進捗はデータとして記録されず棋譜の再生で
+   * 再導出されるため、途中で打ち切ると棋譜検証が壊れる、Issue #168)。
+   * したがって勝ち通知 (= リザルト表示) だけを両盤面の静定まで
+   * 遅延させ、リザルトの背面ではどちらの盤面も二度と変化しない
+   * ことを保証する。両盤面とも既に静定していれば従来通り同期的に
+   * 発火する (通常ケースのタイミングは変えない)。
+   *
+   * 遅延中に新しい対戦へ差し替わった (`initWithStates` で世代が
+   * 進んだ) 場合や、シーンが破棄された場合は通知を破棄し、新しい
+   * 対戦やタイトル画面へ発火しない。なお問題終了の通知
+   * (`callbacks.onProblemEnd`、棋譜記録) は本遅延の対象ではなく、
+   * 従来通り即時に発火する (main.ts が勝ち通知より前に
+   * `lastProblemOutcome` を読む前提のため)。
+   */
+  private notifyWinWhenQuiescent(
+    winner: 'p1' | 'p2',
+    kind: 'win' | 'timeAttack'
+  ): void {
+    const fire = (): void => {
+      if (kind === 'timeAttack') {
+        if (winner === 'p1') {
+          ;(this.callbacks.onP1TimeAttackWin ?? this.callbacks.onP1Win)?.()
+        } else {
+          ;(this.callbacks.onP2TimeAttackWin ?? this.callbacks.onP2Win)?.()
+        }
+      } else if (winner === 'p1') {
+        this.callbacks.onP1Win?.()
+      } else {
+        this.callbacks.onP2Win?.()
+      }
     }
+    if (!this.p1.isChainSequenceActive && !this.p2.isChainSequenceActive) {
+      fire()
+      return
+    }
+    const generation = this.winNotifyGeneration
+    void Promise.all([
+      this.p1.whenChainSequenceQuiescent(),
+      this.p2.whenChainSequenceQuiescent(),
+    ]).then(() => {
+      // 世代が進んだ = 対戦が差し替わった。再初期化でも静定 Promise
+      // は解決されるため、ここで世代と破棄を確認して破棄する。
+      if (this.sceneDestroyed) return
+      if (generation !== this.winNotifyGeneration) return
+      fire()
+    })
   }
 
   /**
@@ -1053,6 +1132,8 @@ export class VersusScene extends Container {
   }
 
   override destroy(options?: Parameters<Container['destroy']>[0]): void {
+    // 遅延中の勝ち通知は破棄する (タイトル画面等へ発火しない)。
+    this.sceneDestroyed = true
     super.destroy(options ?? { children: true })
   }
 }

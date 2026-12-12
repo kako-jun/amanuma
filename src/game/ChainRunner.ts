@@ -39,14 +39,6 @@ export interface ChainResult {
   totalClears: number
   /** 連鎖段数 (1 = 単発、2 = 2 連鎖、...、0 = 何も消えなかった)。 */
   chainLevel: number
-  /**
-   * `shouldStop` により途中で打ち切られたか (Issue #200)。
-   * true の場合、その時点までの消去・加点は確定しているが連鎖は
-   * 完了していない。呼び出し側は完了した連鎖と区別して扱うこと
-   * (例: リザルト凍結で打ち切られた連鎖は終了判定を行わない)。
-   * 打ち切られなかった場合はフィールド自体が無い (従来形と同一)。
-   */
-  stopped?: boolean
 }
 
 export interface RunChainOptions {
@@ -80,17 +72,6 @@ export interface RunChainOptions {
     chainLevel: number,
     groups: readonly ClearGroup[]
   ) => void
-  /**
-   * 中断判定 (任意、Issue #200)。`settleAfterLock` の `shouldStop`
-   * と同じパターン: ループ先頭・各待機の後 (消去前・重力前・重力
-   * ループ内) で評価し、true ならそれ以上消去・重力を進めずに
-   * 打ち切る (戻り値の `stopped` が true になる)。リザルト表示用に
-   * 盤面が凍結された場合 (Issue #150)、連鎖の残りが凍結後に
-   * リザルト背面で進み続けないようにするために
-   * `PlayerBoard.runBoardChain` が渡す。未指定なら最後まで解く
-   * (従来通り)。
-   */
-  shouldStop?: () => boolean
   // Issue #148: タイムアタックの 777 達成で連鎖を打ち切る
   // shouldStopAfterStep は廃止された (777 は通常の消去として扱い、
   // クリア判定は連鎖完了後に PlayerBoard が行う)。
@@ -353,8 +334,6 @@ export async function runChain(
 
   let chainLevel = 0
   let totalClears = 0
-  let stopped = false
-  const shouldStop = (): boolean => opts.shouldStop?.() ?? false
 
   // 連鎖外: chainCount は 0 から開始。最終的に消去なしなら 0 のまま。
   state.chainCount = 0
@@ -365,14 +344,6 @@ export async function runChain(
     // 従来通り位置集合を渡す。
     const groups = findClearGroups(state)
     if (groups.length === 0) break
-    // 中断判定 (Issue #200): 消去グループが残っている場合にだけ
-    // 評価する。グループが尽きた時点で連鎖は完了しており、その
-    // 後に凍結されても「完了した連鎖」として扱う (呼び出し側の
-    // 終了判定は通常通り行われる。同時達成の意味論 TD108-VS-05)。
-    if (shouldStop()) {
-      stopped = true
-      break
-    }
     const positions = new Set<number>()
     for (const group of groups) {
       for (const key of group.positions) positions.add(key)
@@ -382,13 +353,6 @@ export async function runChain(
 
     // 消去の直前に 1 ステップ wait (= 着水エフェクト → 爆発の溜め)。
     await delay(stepDelayMs)
-
-    // 待機中に凍結されたら、この段の消去自体を始めない (Issue #200)。
-    if (shouldStop()) {
-      stopped = true
-      chainLevel--
-      break
-    }
 
     // 消去直前に通知フック (#19): GameScene 側で位置情報を元に泡を発火する。
     // clearCells 後だと位置情報が失われるので必ずここで呼ぶ。
@@ -405,33 +369,13 @@ export async function runChain(
     // 重力の直前に 1 ステップ wait (= 爆発演出の見せ場)。
     await delay(stepDelayMs)
 
-    // 待機中に凍結されたら重力へ進まない (Issue #200)。
-    if (shouldStop()) {
-      stopped = true
-      break
-    }
-
     // 重力は 1 セルずつ段階的に適用する (Issue #107)。ステップ間に
     // gravityStepDelayMs 待機し、動かなくなったステップの後には
-    // 待機しない (次ループの再判定へすぐ進む)。凍結されたら
-    // 重力の途中でも打ち切る (Issue #200)。
+    // 待機しない (次ループの再判定へすぐ進む)。
     while (applyGravityStep(state)) {
-      if (shouldStop()) {
-        stopped = true
-        break
-      }
       await delay(gravityStepDelayMs)
-      if (shouldStop()) {
-        stopped = true
-        break
-      }
     }
-    if (stopped) break
   }
 
-  // stopped は打ち切られた場合だけ付ける (完了した連鎖の戻り値は
-  // 従来と完全に同じ形に保ち、既存の消費者の等価判定を壊さない)。
-  const result: ChainResult = { totalClears, chainLevel }
-  if (stopped) result.stopped = true
-  return result
+  return { totalClears, chainLevel }
 }

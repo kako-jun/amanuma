@@ -1334,12 +1334,7 @@ export class PlayerBoard extends Container {
    * は起きない (お邪魔はスタックの上に接地して置かれるため元々不要。
    * 理由の詳細は `settleAfterLock` の JSDoc 参照)。
    */
-  /**
-   * 戻り値 (Issue #200): 連鎖がリザルト凍結で打ち切られたら true
-   * (settle の凍結打ち切りを含む)。完了した連鎖は false。呼び出し側
-   * (startChainSequence) は true の場合に終了判定を行わない。
-   */
-  private async runBoardChain(state: GameState): Promise<boolean> {
+  private async runBoardChain(state: GameState): Promise<void> {
     const settleCells = this.pendingSettleCells
     this.pendingSettleCells = null
     if (settleCells !== null && settleCells.length > 0) {
@@ -1362,17 +1357,14 @@ export class PlayerBoard extends Container {
       // いない盤面で消去判定を始めると Issue #143 の不変条件 (判定は接地
       // した盤面だけを見る) が崩れるため、連鎖自体を開始しない。継続側
       // (startChainSequence) の凍結チェックがシーケンスを終了させる。
-      if (this.frozenForResult) return true
+      if (this.frozenForResult) return
     }
-    const result = await runChain(state, {
+    return runChain(state, {
       // テスト用 DI (未指定なら runChain 側のデフォルト CHAIN_STEP_DELAY_MS)。
       stepDelayMs: this.chainStepDelayMs,
       // Issue #107: 重力ステップ間の待機も同じ DI に追随させる。未指定なら
       // runChain 側のデフォルト (GRAVITY_STEP_DELAY_MS) のまま。
       gravityStepDelayMs: this.chainStepDelayMs,
-      // 中断判定 (Issue #200): リザルト凍結が立ったら連鎖の残りを
-      // 進めない。settleAfterLock の shouldStop と同じ配線。
-      shouldStop: () => this.frozenForResult,
       // S13: ChainRunner が chainLevel (increment 後の値) を渡してくれる。
       // 旧実装の `state.chainCount + 1` 推定 (clearCells 前は chainCount が未更新)
       // は脆かったため、引数で受け取る方式に統一。
@@ -1428,8 +1420,7 @@ export class PlayerBoard extends Container {
         this.soundManager?.playSfx('block-clear')
         if (chainLevel >= 2) this.soundManager?.playSfx('chain-up')
       },
-    })
-    return result.stopped === true
+    }).then(() => undefined)
   }
 
   /**
@@ -1708,20 +1699,10 @@ export class PlayerBoard extends Container {
     this.chainSeq = seq
     this.isChaining = true
     void this.runBoardChain(state)
-      .then(async chainStopped => {
+      .then(async () => {
         if (this.state !== state) {
           // 中断された手のお邪魔は送らない (新しい対局へ持ち越さない)。
           this.discardMoveScore(seq)
-          this.endChainSequence(seq)
-          return
-        }
-
-        // リザルト凍結で打ち切られた連鎖 (Issue #200): 連鎖は完了
-        // していないため終了判定 (finishRunIfDecided) は行わず、
-        // 凍結側のチェックポイントでシーケンスを終える。対して
-        // 完了した連鎖は、途中で凍結されていても下の終了判定を
-        // 通常通り評価する (同時達成の意味論、TD108-VS-05)。
-        if (chainStopped) {
           this.endChainSequence(seq)
           return
         }
