@@ -18,7 +18,9 @@
  * - `title-room.jpg`: タイトル画面専用の背景プレート (Issue #112、
  *   水彩の実験室と雨の窓)。使うのはタイトル画面だけ。あわせてタイトル
  *   専用のロゴ / メニュー画像 (title-logo.png / title-menu-*.png、
- *   生成は tools/make-title-assets.py) もここで読み込む。
+ *   生成は tools/make-title-assets.py) もここで読み込む。あわせて
+ *   リザルト見出し画像 (result-heading-*.png、Issue #208、同じ
+ *   生成スクリプトの出力) もここで読み込む。
  * - `title-room-wide.jpg`: タイトル画面の横長用背景プレート (Issue #111)。
  *   縦長プレートを横長ビューへ cover で切り出すと構図が大きく欠けるため、
  *   ビューの向き ({@link PlateOrientation}) で `title-room.jpg` (縦長) と
@@ -52,6 +54,14 @@ import titleMenuEnContinueUrl from './title-menu-en-continue.png'
 import titleMenuEnSingleUrl from './title-menu-en-single.png'
 import titleMenuEnVersusUrl from './title-menu-en-versus.png'
 import titleMenuEnOptionsUrl from './title-menu-en-options.png'
+import resultHeadingJaGameoverUrl from './result-heading-ja-gameover.png'
+import resultHeadingJaClearedUrl from './result-heading-ja-cleared.png'
+import resultHeadingJaWinUrl from './result-heading-ja-win.png'
+import resultHeadingJaLoseUrl from './result-heading-ja-lose.png'
+import resultHeadingEnGameoverUrl from './result-heading-en-gameover.png'
+import resultHeadingEnClearedUrl from './result-heading-en-cleared.png'
+import resultHeadingEnWinUrl from './result-heading-en-win.png'
+import resultHeadingEnLoseUrl from './result-heading-en-lose.png'
 import type { Language } from '../lib/language'
 
 /**
@@ -260,6 +270,28 @@ export function baseGlassAlpha(u: number, v: number): number {
 /** タイトル画面メイン段のメニュー項目 (Issue #112)。 */
 export type TitleMenuKind = 'continue' | 'single' | 'versus' | 'options'
 
+/** リザルト見出しの種類 (Issue #208)。ResultScene の ResultKind のうち
+ * 'timeAttack' は 'cleared' の画像を使うため、ここには含めない。 */
+export type ResultHeadingKind = 'gameover' | 'cleared' | 'win' | 'lose'
+
+const RESULT_HEADING_URLS: Record<
+  Language,
+  Record<ResultHeadingKind, string>
+> = {
+  ja: {
+    gameover: resultHeadingJaGameoverUrl,
+    cleared: resultHeadingJaClearedUrl,
+    win: resultHeadingJaWinUrl,
+    lose: resultHeadingJaLoseUrl,
+  },
+  en: {
+    gameover: resultHeadingEnGameoverUrl,
+    cleared: resultHeadingEnClearedUrl,
+    win: resultHeadingEnWinUrl,
+    lose: resultHeadingEnLoseUrl,
+  },
+}
+
 const TITLE_MENU_URLS: Record<Language, Record<TitleMenuKind, string>> = {
   ja: {
     continue: titleMenuJaContinueUrl,
@@ -295,6 +327,13 @@ const titleMenuTextures: Record<
 > = {
   ja: { continue: null, single: null, versus: null, options: null },
   en: { continue: null, single: null, versus: null, options: null },
+}
+const resultHeadingTextures: Record<
+  Language,
+  Record<ResultHeadingKind, Texture | null>
+> = {
+  ja: { gameover: null, cleared: null, win: null, lose: null },
+  en: { gameover: null, cleared: null, win: null, lose: null },
 }
 let causticsTexture: Texture | null = null
 let featherTexture: Texture | null = null
@@ -576,6 +615,21 @@ export async function loadPlates(): Promise<void> {
         titleMenus[langIndex * titleKinds.length + kindIndex]
     })
   })
+  // リザルト見出し画像 (Issue #208): タイトル文字と同じ生成スクリプトの
+  // 出力。こちらもアセット単位で独立に読み、失敗した点だけ null に落とす
+  // (ResultScene は null の間は従来の Text 見出しへフォールバックする)。
+  const headingKinds = ['gameover', 'cleared', 'win', 'lose'] as const
+  const headingTextures = await Promise.all(
+    titleLangs.flatMap(lang =>
+      headingKinds.map(kind => loadOrNull(RESULT_HEADING_URLS[lang][kind]))
+    )
+  )
+  titleLangs.forEach((lang, langIndex) => {
+    headingKinds.forEach((kind, kindIndex) => {
+      resultHeadingTextures[lang][kind] =
+        headingTextures[langIndex * headingKinds.length + kindIndex]
+    })
+  })
   if (causticsTexture) {
     // コースティクスは TilingSprite で流すため繰り返しを許可する。
     causticsTexture.source.wrapMode = 'repeat'
@@ -649,6 +703,18 @@ export function getTitleMenuTexture(
   kind: TitleMenuKind
 ): Texture | null {
   return titleMenuTextures[lang][kind]
+}
+
+/**
+ * リザルト見出し画像 (Issue #208)。
+ * 言語 × 見出し種別で 1 点。未読み込み時は null
+ * (ResultScene は Text 見出しへフォールバックする)。
+ */
+export function getResultHeadingTexture(
+  lang: Language,
+  kind: ResultHeadingKind
+): Texture | null {
+  return resultHeadingTextures[lang][kind]
 }
 
 export function getCausticsTexture(): Texture | null {

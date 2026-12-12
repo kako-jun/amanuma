@@ -56,6 +56,7 @@ This gray is a deliberate, single exception to the per-number palette above: gar
 | Button labels | `Inter` | 14–16px | 600 |
 | Title logo | Generated artwork (`title-logo.png`), not text | 2976×168 px asset, displayed 600 px wide in landscape / 380 px in portrait (see "Title Screen") | — |
 | Title main-stage menu | Generated artwork (`title-menu-{ja,en}-*.png`), not text | Per-item assets (see "Title Artwork"); displayed at 88 px height in landscape / 84 px in portrait | — |
+| Result headings | Generated artwork (`result-heading-{ja,en}-*.png`), not text | Per-kind assets (see "Title Artwork"); displayed at 64 px height, width capped at 720 px landscape / 380 px portrait | — |
 | Plain-text rows (title setup stage, options, back button) | `Inter` | 20px, letter-spacing 6 | 600 |
 
 Inter is used throughout for its clean legibility at both large and small sizes, critical for mobile touch labels. The title screen's logo and main-stage menu are the exception: since Issue #112 they are generated image assets, not Inter text (see "Title Artwork" below). The title setup stage (モード / 難易度 / はじめる / もどる), the options screen and the back button still use the plain-text row above, because the setup rows carry dynamic values. The score display itself is not a font: its digits are generated-artwork sprites (Nixie tubes, Issue #109), and the Inter score row above is only the fallback used when a digit texture fails to load.
@@ -98,8 +99,18 @@ The title screen's logo and main-stage menu are generated image assets, not runt
 | `title-menu-en-single.png` | "SINGLE", same treatment | 558×195, ~61 KB |
 | `title-menu-en-versus.png` | "VERSUS", same treatment | 594×195, ~66 KB |
 | `title-menu-en-options.png` | "SETTINGS", same treatment | 724×195, ~77 KB |
+| `result-heading-ja-gameover.png` | 「ゲームオーバー」 in the logo's LED dot-matrix lettering (pale cyan-white dots + cyan glow, transparent background, no vertical squash, finer 20 px grid), Issue #208 | 1780×240, ~116 KB |
+| `result-heading-en-gameover.png` | "GAME OVER", same treatment | 1460×180, ~107 KB |
+| `result-heading-ja-cleared.png` | 「クリア!」, same treatment | 860×220, ~67 KB |
+| `result-heading-en-cleared.png` | "CLEAR!", same treatment | 900×180, ~69 KB |
+| `result-heading-ja-win.png` | 「あなたの勝ち」, same treatment | 1520×240, ~165 KB |
+| `result-heading-en-win.png` | "YOU WIN", same treatment | 1100×180, ~68 KB |
+| `result-heading-ja-lose.png` | 「あなたの負け」, same treatment | 1520×240, ~164 KB |
+| `result-heading-en-lose.png` | "YOU LOSE", same treatment | 1240×180, ~79 KB |
 
-- **Language selection**: a minimal language setting (`src/lib/language.ts`, localStorage key `amanuma:lang`, `'ja' | 'en'`, default `'ja'`) chooses which menu image set the title main stage shows. It is the setting's only consumer, and nothing else in the app is localized by it. Since Issue #183 the options screen has a visible language row that switches it (see the Options Screen section); returning to the title re-reads the setting (`TitleScene.refreshLanguage`, called from `main.ts` on the transition to the title), so the new image set applies within the same session without a reload.
+- **State headings are image art, never plain text (Issue #208)**: explanatory / state headings on the result screen (game over, clear, win, lose) are generated image assets in the title-lettering family (the logo's LED dot-matrix treatment), so they can never be mistaken for buttons. The heading sprite is non-interactive. Clickable elements remain shared-style text (the result screen's 「もう一度」 / 「タイトルへ」 glass buttons and the plain-text kifu rows are unchanged). If a heading texture fails to load, `ResultScene` falls back to the former plain-text heading so the state is never left unlabelled. Display: 64 px high (`HEADLINE_DISPLAY_HEIGHT_PX`), scaled down further when a long heading would exceed 720 px wide in landscape / 380 px in portrait.
+
+- **Language selection**: a minimal language setting (`src/lib/language.ts`, localStorage key `amanuma:lang`, `'ja' | 'en'`, default `'ja'`) chooses which menu image set the title main stage shows. Since Issue #208 it also chooses the result-heading image set; nothing else in the app is localized by it. Since Issue #183 the options screen has a visible language row that switches it (see the Options Screen section); returning to the title re-reads the setting (`TitleScene.refreshLanguage`, called from `main.ts` on the transition to the title), so the new image set applies within the same session without a reload.
 - Loading follows the plates pattern (loaded in `loadPlates()` in the `main.ts` bootstrap); a texture that fails to load stays null and that element is simply not drawn.
 
 ### Effect Artwork (`src/assets/fx-*.png`, `src/assets/effects.ts`, Issue #82)
@@ -247,7 +258,7 @@ The problem (seeded-puzzle) entry point: a minimal DOM overlay in the HTML shell
 The end of a match is not a separate screen. When a match is decided, the game does not navigate away: the final board stays on screen, frozen, and the result is presented as an overlay on top of it.
 
 - **Dim**: the overlay is the §6 overlay treatment — the `bg` colour (`UI_BG`, `#0f0f1a`, never pure black) filled over the whole view at alpha 0.55 (`RESULT_OVERLAY_DIM_ALPHA` in `src/scenes/resultOverlay.ts`). The dim is translucent on purpose: the final board must remain visible through it, never hidden behind an opaque panel.
-- **Content**: unchanged from the former result screen — heading, score or elapsed time, win/lose, and the 「もう一度」 / 「タイトルへ」 actions, in the Issue #97 layout (spread over the full height in the portrait composition). Only the presentation changed, not the content. Since Issue #176 the move count is also shown: appended to the primary line as ` / N 手` (or shown alone when there is no primary line); versus score attack shows both players' counts (`P1: N 手 / P2: M 手`), while problem results keep the Issue #169 detail text verbatim.
+- **Content**: unchanged from the former result screen — heading, score or elapsed time, win/lose, and the 「もう一度」 / 「タイトルへ」 actions, in the Issue #97 layout (spread over the full height in the portrait composition). Only the presentation changed, not the content. Since Issue #208 the heading itself is a generated image asset in the title-lettering family, not plain text (see "Title Artwork"): state headings are image art so they cannot be mistaken for buttons, while the clickable actions below them remain shared-style text buttons. Since Issue #176 the move count is also shown: appended to the primary line as ` / N 手` (or shown alone when there is no primary line); versus score attack shows both players' counts (`P1: N 手 / P2: M 手`), while problem results keep the Issue #169 detail text verbatim.
 - **Frozen board(s)**: single play keeps its final board; versus keeps both final boards, both frozen at settlement (the winner's board no longer keeps playing underneath). Frozen boards accept no input and do not advance.
 - **Leaving is explicit only**: there is no auto-navigation and no timer — the overlay stays until the player chooses restart or back-to-title.
 - **Layout follows the base game screen**: the overlay is composed for the board it covers — the portrait composition over a portrait single board, the landscape composition over the versus boards even in a portrait window.
