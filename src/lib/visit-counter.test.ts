@@ -405,10 +405,10 @@ describe('フッター配置の静的ガード (T202, Issue #202)', () => {
     expect(cssBlock('.footer-meta')).toContain(
       'padding: 0 20px calc(4px + env(safe-area-inset-bottom))'
     )
-    // 20px はタイトル画面の共有端マージン TITLE_EDGE_MARGIN_PX と同値。
+    // 20px はタイトル画面のロゴ左マージン TITLE_LOGO_MARGIN_PX と同値。
     // CSS と layout 定数が黙ってずれないよう、定数側からも照合する。
-    const match = layoutTs.match(/TITLE_EDGE_MARGIN_PX\s*=\s*(\d+)/)
-    expect(match, 'TITLE_EDGE_MARGIN_PX not found').not.toBeNull()
+    const match = layoutTs.match(/TITLE_LOGO_MARGIN_PX\s*=\s*(\d+)/)
+    expect(match, 'TITLE_LOGO_MARGIN_PX not found').not.toBeNull()
     expect(cssBlock('.footer-meta')).toContain(
       `padding: 0 ${match![1]}px calc(4px + env(safe-area-inset-bottom))`
     )
