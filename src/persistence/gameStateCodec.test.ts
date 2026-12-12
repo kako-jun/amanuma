@@ -1106,9 +1106,7 @@ describe('gameStateCodec の旧形式 v2 移行 (Issue #110)', () => {
 
   it('MIG-04: v2 でも不正な overflowBlock (value=0) は全体が null になる', () => {
     const legacy = { ...makeState(), overflowBlock: { value: 0, col: 1 } }
-    expect(
-      deserializeGameState(encodeRaw({ v: 2, state: legacy }))
-    ).toBeNull()
+    expect(deserializeGameState(encodeRaw({ v: 2, state: legacy }))).toBeNull()
   })
 })
 

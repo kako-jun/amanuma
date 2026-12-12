@@ -9,8 +9,13 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { BlockValue, BoardCell, GameState } from '../types/GameState'
-import { runChain } from './ChainRunner'
-import { lockFallingBlock, overflowPositionKey } from './board'
+import { runChain, scoreGainForClear, settleAfterLock } from './ChainRunner'
+import {
+  applyLockedCellsGravityStep,
+  findClearablePositions,
+  lockFallingBlock,
+  overflowPositionKey,
+} from './board'
 import { singleCellPiece } from './piece'
 
 function makeState(rows: string[]): GameState {
@@ -230,6 +235,83 @@ describe('runChain', () => {
 })
 
 /**
+ * ロック直後の settle (Issue #143)。
+ *
+ * `settleAfterLock` はロックしたセルだけを落とし切り、その後の
+ * `runChain` の判定は接地した盤面から始まる。
+ */
+describe('settleAfterLock (Issue #143)', () => {
+  it('STL-01: 接地済みの盤面では即 false で盤面不変・遅延なし', async () => {
+    const state = makeState(['.....', '.....', '.34..'])
+    const cells = [
+      { value: 3 as BlockValue, col: 1, row: 2 },
+      { value: 4 as BlockValue, col: 2, row: 2 },
+    ]
+    await expect(
+      settleAfterLock(state, cells, { gravityStepDelayMs: 0 })
+    ).resolves.toBe(false)
+    expect(state.board[2][1]).toBe(3)
+    expect(state.board[2][2]).toBe(4)
+  })
+
+  it('STL-02: 架かったセルが接地してから判定が始まり、落下先で初めて消去が成立する', async () => {
+    // col2 のスタック (row2-3 = 6) の上にドミノが架かる局面:
+    //   row 0: . . . . .
+    //   row 1: . 6 4 . .   ← ロック位置 (6 は col1 のスタック上に接地、
+    //   row 2: . 6 . . .       4 は col2 の空きの上に浮いている)
+    //   row 3: . 6 . . 3
+    // 浮いた 4 が最下段へ落ちると (3,3) の 3 と 4+3=7 で初めて消える。
+    // ロック位置のまま判定すると row1 の 6+4=10 で消去は成立しない。
+    const state = makeState(['.....', '.64..', '.6...', '.6.3.'])
+    const cells = [
+      { value: 6 as BlockValue, col: 1, row: 1 },
+      { value: 4 as BlockValue, col: 2, row: 1 },
+    ]
+    await expect(
+      settleAfterLock(state, cells, { gravityStepDelayMs: 0 })
+    ).resolves.toBe(true)
+    expect(state.board[3][2]).toBe(4)
+    expect(state.board[1][2]).toBeNull()
+    expect(cells[1].row).toBe(3)
+
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    expect(result.totalClears).toBe(2)
+    expect(result.chainLevel).toBe(1)
+    expect(state.board[3][2]).toBeNull()
+    expect(state.board[3][3]).toBeNull()
+    // 接地していた 6 は消去に参加せず残る。
+    expect(state.board[1][1]).toBe(6)
+  })
+
+  it('STL-03: 浮いた位置では消える組み合わせでも、接地後は消えなければ runChain は消去 0 で終わる', async () => {
+    // ロック位置では横 3+4=7 だが、4 が落ちると組み合わせが崩れる局面:
+    //   row 1: . 3 4 . .   ← ロック位置 (3 は col1 のスタック上に接地)
+    //   row 3: . 6 . 6 .   ← 4 の落下先は (3,2)、下は床ではなく (3,3)=6 と
+    //                          横並びだが 4+6=10 で消えない
+    const state = makeState(['.....', '.34..', '.6...', '.6.6.'])
+    const cells = [
+      { value: 3 as BlockValue, col: 1, row: 1 },
+      { value: 4 as BlockValue, col: 2, row: 1 },
+    ]
+    await settleAfterLock(state, cells, { gravityStepDelayMs: 0 })
+    // col2 に支持は無いので 4 は最下段 (3,2) へ接地する。
+    expect(state.board[3][2]).toBe(4)
+    expect(state.board[1][2]).toBeNull()
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    expect(result.totalClears).toBe(0)
+    expect(result.chainLevel).toBe(0)
+    expect(state.board[1][1]).toBe(3)
+    expect(state.board[3][2]).toBe(4)
+  })
+})
+
+/**
  * はみ出しブロック (Issue #71) と連鎖の相互作用。
  *
  * はみ出しは消去数・スコアに数えられ、自列下部の消去では重力で盤面内へ
@@ -401,5 +483,197 @@ describe('runChain (Issue #110 多セルピース)', () => {
     // 残るのは L のアンカーセル 1 だけ (重力で最下段へ落ちた)。
     expect(state.board[4][2]).toBe(1)
     expect(state.board.flat().filter(c => c !== null)).toHaveLength(1)
+  })
+})
+
+/**
+ * settle と判定の境界の残り観点 (Issue #143 テスト設計パス)。
+ *
+ * STL-01〜03 で固定済みの観点 (接地済み no-op / 落下先での初成立 /
+ * 接地後に崩れる組み合わせ) は再掲しない。ここでは「最初の onClear は
+ * settle 収束後にだけ来て座標は接地後のもの」「落下通過点で一時的に
+ * 成立する 7 は消えない」「settle が作る 1 段目 → 重力が作る 2 段目」
+ * 「既存連鎖盤面への settle 前置の無影響」「接地セル皆無の対象群は
+ * 接地するまで判定されない」を固定する。
+ */
+describe('settleAfterLock (Issue #143 追加観点)', () => {
+  it('STL-04 (観点 2c): 最初の onClear は settle 収束後にだけ発火し、位置集合は接地後の座標で渡される', async () => {
+    // STL-02 と同じ局面: 浮いた 4 が最下段へ落ちて初めて 4+3=7 が成立する。
+    const state = makeState(['.....', '.64..', '.6...', '.6.3.'])
+    const cells = [
+      { value: 6 as BlockValue, col: 1, row: 1 },
+      { value: 4 as BlockValue, col: 2, row: 1 },
+    ]
+    await settleAfterLock(state, cells, { gravityStepDelayMs: 0 })
+
+    const seen: { positions: Set<number>; fallingCellRow: unknown }[] = []
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+      onClear: positions => {
+        seen.push({
+          positions: new Set(positions),
+          // onClear 時点で 4 は既に接地位置 (3,2) に居るはず。
+          fallingCellRow: state.board[3][2],
+        })
+      },
+    })
+    expect(result.chainLevel).toBe(1)
+    expect(seen).toHaveLength(1)
+    // 位置集合はロック位置 (row 1) ではなく接地後 (row 3) の座標。
+    expect(seen[0].positions).toEqual(new Set([3 * 5 + 2, 3 * 5 + 3]))
+    expect(seen[0].fallingCellRow).toBe(4)
+    expect(state.board[1][2]).toBeNull()
+  })
+
+  it('STL-05 (観点 2c): 落下通過点で一時的に合計 7 が成立しても、そのセルは消えずに接地まで落ち切る', async () => {
+    // 4 が col2 を row2 → row5 へ落ちる途中、row4 で (4,1) の 3 と
+    // 横に 3+4=7 が一時的に成立する。settle 中は判定されないため
+    // 消えず、接地位置 (row5) では組み合わせが無いので残る。
+    const state = makeState([
+      '.....',
+      '.....',
+      '..4..',
+      '.....',
+      '.3...',
+      '.....',
+    ])
+    const cells = [{ value: 4 as BlockValue, col: 2, row: 2 }]
+
+    // 2 ステップ進めると 4 は row4 に来て、判定すれば消える状態になる
+    // (危険が実在することの確認)。
+    expect(applyLockedCellsGravityStep(state, cells)).toBe(true)
+    expect(applyLockedCellsGravityStep(state, cells)).toBe(true)
+    expect(state.board[4][2]).toBe(4)
+    expect(findClearablePositions(state)).toEqual(
+      new Set([4 * 5 + 1, 4 * 5 + 2])
+    )
+
+    // settle を完了させてから判定しても消去は起きない。
+    await settleAfterLock(state, cells, { gravityStepDelayMs: 0 })
+    expect(state.board[5][2]).toBe(4)
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    expect(result).toEqual({ totalClears: 0, chainLevel: 0 })
+    expect(state.board[5][2]).toBe(4)
+    // 消去が無かったため重力も掛からず、3 は浮いた位置のまま残る。
+    expect(state.board[4][1]).toBe(3)
+  })
+
+  it('STL-06 (観点 5a): settle が作った消去が 1 段目になり、その重力が 2 段目を作る (位置集合・スコア式まで固定)', async () => {
+    //   row 0: . . . 2 .
+    //   row 1: . 6 4 . .   ← ロック直後 (6 は接地、4 は col2 の空きに浮く)
+    //   row 2: . 6 . . .
+    //   row 3: . 6 . . .
+    //   row 4: . 6 . . .
+    //   row 5: . 6 . 3 5
+    // settle: 4 が (5,2) へ落ち、(5,3) の 3 と 4+3=7 で 1 段目。
+    // 重力: col3 の 2 が (5,3) へ落ち、(5,4) の 5 と 2+5=7 で 2 段目。
+    const state = makeState([
+      '...2.',
+      '.64..',
+      '.6...',
+      '.6...',
+      '.6...',
+      '.6.35',
+    ])
+    const cells = [
+      { value: 6 as BlockValue, col: 1, row: 1 },
+      { value: 4 as BlockValue, col: 2, row: 1 },
+    ]
+    // ロック位置のままでは消去は成立しない。
+    expect(findClearablePositions(state).size).toBe(0)
+
+    await expect(
+      settleAfterLock(state, cells, { gravityStepDelayMs: 0 })
+    ).resolves.toBe(true)
+    expect(state.board[5][2]).toBe(4)
+
+    const seen: { positions: Set<number>; level: number }[] = []
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+      onClear: (positions, level) => {
+        seen.push({ positions: new Set(positions), level })
+      },
+    })
+    expect(result).toEqual({ totalClears: 4, chainLevel: 2 })
+    expect(state.chainCount).toBe(2)
+    expect(seen).toHaveLength(2)
+    expect(seen[0].level).toBe(1)
+    expect(seen[0].positions).toEqual(new Set([5 * 5 + 2, 5 * 5 + 3]))
+    expect(seen[1].level).toBe(2)
+    expect(seen[1].positions).toEqual(new Set([5 * 5 + 3, 5 * 5 + 4]))
+    // スコアは 1 ステップごとの式 (消去数*10 + 段数*50) の合計。
+    expect(state.score).toBe(scoreGainForClear(2, 1) + scoreGainForClear(2, 2))
+    expect(state.score).toBe(190)
+    // 接地していた 6 はどちらの消去にも参加せず残る。
+    expect(state.board[1][1]).toBe(6)
+  })
+
+  it('STL-07 (観点 5b): 既存の連鎖盤面に settle を前置しても、消去・重力・再判定の結果は従来と完全一致する', async () => {
+    // 既存の 2 連鎖フィクスチャ (runChain の 2 連鎖テストと同一盤面)。
+    const fixture = ['..3..', '..4..', '..2..', '.5...']
+    const baseline = makeState(fixture)
+    const baselineResult = await runChain(baseline, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+
+    // 接地済みセルだけを対象に settle を前置した盤面。
+    const withSettle = makeState(fixture)
+    await expect(
+      settleAfterLock(
+        withSettle,
+        [{ value: 5 as BlockValue, col: 1, row: 3 }],
+        { gravityStepDelayMs: 0 }
+      )
+    ).resolves.toBe(false)
+    const settledResult = await runChain(withSettle, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+
+    expect(settledResult).toEqual(baselineResult)
+    expect(settledResult).toEqual({ totalClears: 4, chainLevel: 2 })
+    expect(withSettle.board).toEqual(baseline.board)
+    expect(withSettle.score).toBe(baseline.score)
+    expect(withSettle.chainCount).toBe(baseline.chainCount)
+  })
+
+  it('STL-08 (観点 7d): 接地セル皆無の対象群は、ロック位置で成立する組み合わせでも接地するまで判定されない', async () => {
+    // 手組みの対象群: どちらのセルも真下に支持が無い。ロック位置
+    // (row 2) のままなら横 3+4=7 で消えるが、支持の高さが違うため
+    // settle で組み合わせが崩れ、接地後は消去にならない。
+    //   row 2: . 3 4 . .   ← 対象群 (両方とも浮いている)
+    //   row 5: . 6 . . .   ← col1 の支持 (top row 5)、col2 は床まで空
+    const state = makeState([
+      '.....',
+      '.....',
+      '.34..',
+      '.....',
+      '.....',
+      '.6...',
+    ])
+    const cells = [
+      { value: 3 as BlockValue, col: 1, row: 2 },
+      { value: 4 as BlockValue, col: 2, row: 2 },
+    ]
+    expect(findClearablePositions(state).size).toBeGreaterThan(0)
+
+    await settleAfterLock(state, cells, { gravityStepDelayMs: 0 })
+    // 3 は支持の上の row 4、4 は床の row 5 へ接地する。
+    expect(state.board[4][1]).toBe(3)
+    expect(state.board[5][2]).toBe(4)
+
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    expect(result).toEqual({ totalClears: 0, chainLevel: 0 })
+    expect(state.board[4][1]).toBe(3)
+    expect(state.board[5][2]).toBe(4)
   })
 })

@@ -6,12 +6,7 @@
  * `attachInputs` 経由のコールバック発火だけは確認できる。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  Graphics,
-  Rectangle,
-  Text,
-  type FederatedPointerEvent,
-} from 'pixi.js'
+import { Graphics, Rectangle, Text, type FederatedPointerEvent } from 'pixi.js'
 import { GAME_MODE_LABELS, TitleScene, type TitleAction } from './TitleScene'
 import { OptionsScene } from './OptionsScene'
 import { KeyboardManager } from '../input/KeyboardManager'
@@ -264,10 +259,7 @@ describe('TitleScene のモード/難易度選択 (Issue #108)', () => {
   })
 
   it('MODE-01: GAME_MODE_LABELS のキーはちょうど [timeAttack, scoreAttack] で、ラベルは タイムアタック / スコアアタック (お題 は無い)', () => {
-    expect(Object.keys(GAME_MODE_LABELS)).toEqual([
-      'timeAttack',
-      'scoreAttack',
-    ])
+    expect(Object.keys(GAME_MODE_LABELS)).toEqual(['timeAttack', 'scoreAttack'])
     expect(GAME_MODE_LABELS.timeAttack).toBe('タイムアタック')
     expect(GAME_MODE_LABELS.scoreAttack).toBe('スコアアタック')
     expect(Object.values(GAME_MODE_LABELS)).not.toContain('お題')
@@ -1241,10 +1233,7 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     single.scene.setContinueAvailable(true)
     tap(single.scene, 'シングル')
     tap(single.scene, MODE_LABEL[single.scene.getSelection().mode])
-    tap(
-      single.scene,
-      DIFFICULTY_LABEL[single.scene.getSelection().difficulty]
-    )
+    tap(single.scene, DIFFICULTY_LABEL[single.scene.getSelection().difficulty])
     tap(single.scene, 'はじめる')
     expect(single.rec.started).toEqual([
       { kind: 'single', mode: 'scoreAttack', difficulty: 'normal' },

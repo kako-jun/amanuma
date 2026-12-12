@@ -17,7 +17,13 @@
  * 成立過程も見えるようになる。
  */
 import type { GameState } from '../types/GameState'
-import { applyGravityStep, clearCells, findClearablePositions } from './board'
+import {
+  applyGravityStep,
+  applyLockedCellsGravityStep,
+  clearCells,
+  findClearablePositions,
+  type LockedCell,
+} from './board'
 
 /** 連鎖 1 ステップごとのデフォルト待機時間 (ms)。 */
 export const CHAIN_STEP_DELAY_MS = 250
@@ -84,6 +90,72 @@ function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
+export interface SettleAfterLockOptions {
+  /**
+   * 重力 1 セルごとの待機時間 (ms) (Issue #107)。
+   * `runChain` の `gravityStepDelayMs` と同じ値を使うこと。
+   * テスト時に 0 にするためのフック。
+   */
+  gravityStepDelayMs?: number
+}
+
+/**
+ * ロック直後の settle: ロックしたピースのセルのうち接地していないものを
+ * 1 セルずつ落として接地させる (Issue #143)。
+ *
+ * - mutate する (`state` と `cells` の row)。戻り値: 1 セルでも動いたか。
+ * - 多セルピースはロックの瞬間に連結が解ける (Issue #143)。
+ *   `lockFallingBlock` (Issue #110) はピース全体を剛体として固定するため、
+ *   隙間の上に架かったセルは宙に浮いたまま盤面セルになる。本関数は
+ *   そのセルだけを `applyLockedCellsGravityStep` の反復でセル単位に
+ *   落とし切ってから返す。合計 7 の消去判定は接地したセルからだけ行う —
+ *   落下途中のセルは本関数が完了するまで判定に一切参加しない
+ *   (呼び出し側は本関数の完了後に初めて判定を始めること)。
+ * - 対象はロックしたピースのセル (`cells` = `lockFallingBlock` の戻り値)
+ *   だけに限定する。盤面全体へ `applyGravityStep` をかける方式は採らない:
+ *   ロック前から盤面にあるセルは本関数の対象ではなく、それらに対する
+ *   「判定 → 消去 → 重力」の順序は従来通り `runChain` が担う (盤面全体を
+ *   先に落とし切ると、消去後の重力で初めて落ちるはずの既存セルまで
+ *   判定前に落ちてしまい、連鎖の組み立てが変わってしまう)。
+ * - ステップ間には `gravityStepDelayMs` (デフォルト
+ *   {@link GRAVITY_STEP_DELAY_MS}) の wait を挟み、`runChain` 内の重力と
+ *   同じ速さで落下が見えるようにする (Issue #107)。最初のステップで
+ *   何も動かなければ wait は 1 回も入らない: 接地したセルだけのロック
+ *   (1 セルピースの通常ロックを含む) では完全な no-op で、余分な
+ *   遅延は発生しない。
+ * - はみ出しセル (Issue #71 / #110) も対象に含むが、満杯列の上では
+ *   支持が盤面最上段になるため動かず、はみ出しとして残る。水面ルールの
+ *   判定材料 (はみ出し残存) は壊れない。自列に空きがある場合は
+ *   `applyGravityStep` と同じ規則で 1 セルずつ沈む。
+ *
+ * 置き場所の判断 (Issue #143): settle は「ロックに付随する処理」であって
+ * 連鎖解決 (`runChain`) 自体の契約は変えない。`runChain` は渡された盤面を
+ * そのまま判定する単位であり、その順序は Issue #107 のステップ順序
+ * テストが固定している。実運用で `runChain` を呼ぶのは
+ * `PlayerBoard.runBoardChain` の 1 箇所だけ (対戦も VersusScene が
+ * PlayerBoard 経由で呼ぶ。お邪魔 settle からの再呼び出しも同じ経路) で、
+ * そちらがロック経路 (通常着地 / ハードドロップ) の共通入口になっている。
+ * したがって `PlayerBoard.runBoardChain` が本関数を `runChain` の直前に
+ * 実行することで、「判定は常に (ロックしたセルについては) 接地した
+ * 盤面だけを見る」という不変条件が全ての実運用経路で成立する。
+ * タイムアタックの 777 判定 (`mode.ts` の `is777Clear`) は `runChain` の
+ * `onClear` が渡す消去位置を読むだけなので、settle 後の接地盤面に対する
+ * 結果がそのまま渡り、意味は従来通り保たれる。
+ */
+export async function settleAfterLock(
+  state: GameState,
+  cells: readonly LockedCell[],
+  opts: SettleAfterLockOptions = {}
+): Promise<boolean> {
+  const gravityStepDelayMs = opts.gravityStepDelayMs ?? GRAVITY_STEP_DELAY_MS
+  let moved = false
+  while (applyLockedCellsGravityStep(state, cells)) {
+    moved = true
+    await delay(gravityStepDelayMs)
+  }
+  return moved
+}
+
 /**
  * 着水確定後の処理: 消去 → 重力 → 再判定をループ。
  *
@@ -94,6 +166,10 @@ function delay(ms: number): Promise<void> {
  * - 各ステップ間で `stepDelayMs` 待機する (デフォルト {@link CHAIN_STEP_DELAY_MS})。
  * - 重力は `applyGravityStep` で 1 セルずつ適用し、ステップ間で
  *   `gravityStepDelayMs` 待機する (デフォルト {@link GRAVITY_STEP_DELAY_MS})。
+ * - 本関数は渡された盤面をそのまま判定する。ロック直後の浮いたセルを
+ *   接地させる settle (Issue #143) は呼び出し側が本関数の前に
+ *   {@link settleAfterLock} で済ませる前提 (実運用の呼び出しは
+ *   `PlayerBoard.runBoardChain` のみで、そちらが常に行う)。
  */
 export async function runChain(
   state: GameState,

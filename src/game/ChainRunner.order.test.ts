@@ -22,7 +22,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BlockValue, BoardCell, GameState } from '../types/GameState'
-import { GRAVITY_STEP_DELAY_MS, runChain } from './ChainRunner'
+import { GRAVITY_STEP_DELAY_MS, runChain, settleAfterLock } from './ChainRunner'
 import { singleCellPiece } from './piece'
 
 function makeState(rows: string[]): GameState {
@@ -530,5 +530,83 @@ describe('runChain 重力ステップ順序 (Issue #107, フェイクタイマ�
     const result = await promise
     expect(result).toEqual({ totalClears: 2, chainLevel: 1 })
     expect(state.overflowCells ?? []).toEqual([])
+  })
+})
+
+/**
+ * ロック直後 settle のタイミング (Issue #143)。
+ *
+ * `settleAfterLock` は動いたステップの後でのみ `gravityStepDelayMs` の
+ * delay を挟む。接地済みのロックでは delay は 1 回も入らず、落下距離に
+ * 比例した時間だけ最初の消去判定が遅れることをフェイクタイマーで縛る。
+ */
+describe('settleAfterLock タイミング (Issue #143, フェイクタイマー)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const GRAVITY_MS = 50
+
+  it('STL-T1 (観点 3a): 完全に支持されたピースの settle は重力ステップ delay を 1 回も消費せず即解決する', async () => {
+    // 最下段に接地した横ドミノ (両セルとも支持あり)。
+    const state = makeState(['.....', '.....', '.34..'])
+    const cells = [
+      { value: 3 as BlockValue, col: 1, row: 2 },
+      { value: 4 as BlockValue, col: 2, row: 2 },
+    ]
+    let resolved: boolean | null = null
+    const promise = settleAfterLock(state, cells, {
+      gravityStepDelayMs: GRAVITY_MS,
+    }).then(moved => {
+      resolved = moved
+    })
+
+    // タイマーを 1ms も進めなくても解決する (delay が張られていない)。
+    await vi.advanceTimersByTimeAsync(0)
+    expect(resolved).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+    await promise
+    // 盤面は不変。
+    expect(state.board[2][1]).toBe(3)
+    expect(state.board[2][2]).toBe(4)
+  })
+
+  it('STL-T2 (観点 7h): 落下距離 3 の settle は最初の消去までに 落下距離 × gravityStepDelayMs を加算する', async () => {
+    // 4 が row1 → row4 へ 3 セル落ちて、(4,3) の 3 と初めて消去を作る。
+    const state = makeState(['.....', '..4..', '.....', '.....', '...3.'])
+    const cells = [{ value: 4 as BlockValue, col: 2, row: 1 }]
+    const clearCalls: Set<number>[] = []
+
+    const promise = (async () => {
+      await settleAfterLock(state, cells, {
+        gravityStepDelayMs: GRAVITY_MS,
+      })
+      return runChain(state, {
+        stepDelayMs: 0,
+        gravityStepDelayMs: 0,
+        onClear: positions => {
+          clearCalls.push(new Set(positions))
+        },
+      })
+    })()
+
+    // 3 ステップ × 50ms = 150ms のうち 149ms 時点: セル自体は 3 ステップ
+    // 目 (t=100ms) で接地位置に到達しているが、settle の最後の delay が
+    // 終わるまでは判定 (onClear) は始まらない。
+    await vi.advanceTimersByTimeAsync(3 * GRAVITY_MS - 1)
+    expect(state.board[4][2]).toBe(4)
+    expect(clearCalls).toHaveLength(0)
+
+    // ちょうど 150ms で settle が終わり、最初の消去が発火する。
+    await vi.advanceTimersByTimeAsync(1)
+    expect(clearCalls).toHaveLength(1)
+    expect(clearCalls[0]).toEqual(new Set([4 * 5 + 2, 4 * 5 + 3]))
+
+    const result = await promise
+    expect(result).toEqual({ totalClears: 2, chainLevel: 1 })
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

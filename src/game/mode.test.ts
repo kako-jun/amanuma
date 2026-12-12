@@ -43,7 +43,6 @@ function stateWith(rows: string[]): GameState {
   return state
 }
 
-
 describe('advanceElapsedMs 追加観点 (TD108, Issue #108)', () => {
   it('TD108-TIME-04: advanceElapsedMs の Infinity / NaN 境界', () => {
     // 非有限の蓄積値は 0 として扱い、有限の delta だけが加わる。
