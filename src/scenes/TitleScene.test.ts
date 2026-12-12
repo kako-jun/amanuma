@@ -172,9 +172,9 @@ describe('TitleScene', () => {
       '対戦',
       '設定',
     ])
-    // 右下・右寄せ: 全行の node.x は右端 (376)、中心 y は [147, 207, 267]。
+    // 右下・右寄せ: 全行の node.x は右端 (380)、中心 y は [147, 207, 267]。
     expect(internals.entries.map(e => e.centerY)).toEqual([147, 207, 267])
-    for (const e of internals.entries) expect(e.node.x).toBe(376)
+    for (const e of internals.entries) expect(e.node.x).toBe(380)
     for (const e of internals.entries) expect(e.node.visible).toBe(true)
   })
 
@@ -646,7 +646,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     for (const e of entries) {
       expect(e.hitArea.height).toBe(62)
       expect(e.hitArea.y).toBe(-31)
-      expect(e.node.x).toBe(186) // 右端アンカー (420/2 − 24)
+      expect(e.node.x).toBe(190) // 右端アンカー (420/2 − 20)
     }
   })
 
@@ -660,7 +660,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
       expect(e.node.y).toBe(147 + i * 60)
       expect(e.hitArea.height).toBe(60)
       expect(e.hitArea.y).toBe(-30)
-      expect(e.node.x).toBe(376)
+      expect(e.node.x).toBe(380)
     })
   })
 
@@ -791,6 +791,73 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
 
     s.applyLayout(800, 650)
     expect(snap()).toEqual(initial)
+  })
+
+  it('TC-186-T-01: 既定 landscape (800×650) ではメイン段と「つづきから」の全行が右端 380 に揃い、hitArea の絶対範囲は [60, 380] (Issue #186)', () => {
+    const s = makeScene()
+    const t = internals(s) as unknown as {
+      entries: EntryShape[]
+      continueEntry: EntryShape | null
+    }
+    if (!t.continueEntry) throw new Error('「つづきから」行が見つからない')
+    const all = [...t.entries, t.continueEntry]
+    for (const e of all) {
+      expect(e.node.x).toBe(380)
+      expect(e.node.x).toBe(titleLayout(800, 650).menuRightX)
+      expect(e.hitArea.x).toBe(-320)
+      expect(e.hitArea.y).toBe(-30)
+      expect(e.hitArea.width).toBe(320)
+      expect(e.hitArea.height).toBe(60)
+      expect(e.node.x + e.hitArea.x).toBe(60)
+      expect(e.node.x + e.hitArea.x + e.hitArea.width).toBe(380)
+    }
+    expect(t.entries.map(e => e.centerY)).toEqual([147, 207, 267])
+    expect(t.continueEntry.centerY).toBe(87)
+    expect(t.continueEntry.node.x).toBe(380)
+  })
+
+  it('TC-186-T-02: portrait (420×740) ではメイン段と「つづきから」の全行が右端 190 に揃い、hitArea の絶対範囲は [-130, 190] (Issue #186)', () => {
+    const s = makeScene()
+    s.applyLayout(420, 740)
+    const t = internals(s) as unknown as {
+      entries: EntryShape[]
+      continueEntry: EntryShape | null
+    }
+    if (!t.continueEntry) throw new Error('「つづきから」行が見つからない')
+    const all = [...t.entries, t.continueEntry]
+    for (const e of all) {
+      expect(e.node.x).toBe(190)
+      expect(e.node.x).toBe(titleLayout(420, 740).menuRightX)
+      expect(e.hitArea.x).toBe(-320)
+      expect(e.hitArea.y).toBe(-31)
+      expect(e.hitArea.width).toBe(320)
+      expect(e.hitArea.height).toBe(62)
+      expect(e.node.x + e.hitArea.x).toBe(-130)
+      expect(e.node.x + e.hitArea.x + e.hitArea.width).toBe(190)
+    }
+    expect(t.entries.map(e => e.centerY)).toEqual([187, 249, 311])
+    expect(t.continueEntry.centerY).toBe(125)
+    expect(t.continueEntry.node.x).toBe(190)
+  })
+
+  it('TC-186-T-03: landscape ではロゴは従来通り左上 (−380, −305) に logoWidth 600 のスケールで配置される (Issue #186)', () => {
+    const s = makeScene()
+    const applied: number[] = []
+    const fakeLogo = {
+      texture: { width: 2976, height: 168 },
+      x: 0,
+      y: 0,
+      scale: {
+        set: (v: number) => {
+          applied.push(v)
+        },
+      },
+    }
+    ;(internals(s) as { logoSprite: unknown }).logoSprite = fakeLogo
+    s.applyLayout(800, 650)
+    expect(fakeLogo.x).toBe(-380)
+    expect(fakeLogo.y).toBe(-305)
+    expect(applied[applied.length - 1]).toBeCloseTo(600 / 2976, 10)
   })
 })
 
