@@ -306,7 +306,7 @@ async function bootstrap(): Promise<void> {
     const state = gameScene.getState()
     // タイムアタックでトップアウトした場合は経過時間も併せて出す
     // (ResultScene は elapsedMs を優先表示する)。
-    if (state?.mode === 'timeAttack') {
+    if (state && isTimeAttack(state)) {
       showResult({ kind: 'gameover', elapsedMs: state.elapsedMs ?? 0 })
     } else {
       showResult({ kind: 'gameover', score: state?.score })
