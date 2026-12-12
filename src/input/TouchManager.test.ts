@@ -8,7 +8,11 @@
  * を返すため、テスト用に上書きする。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TouchManager, type TouchCommand } from './TouchManager'
+import {
+  TouchManager,
+  TWIST_DRAG_THRESHOLD_PX,
+  type TouchCommand,
+} from './TouchManager'
 
 describe('TouchManager', () => {
   let canvas: HTMLCanvasElement
@@ -1092,5 +1096,1016 @@ describe('TouchManager の 2 本指ひねり (Issue #110)', () => {
     fire('pointerup', 2, P1.x, P1.y)
     fire('pointerup', 1, P1.x, P1.y)
     expect(received).toEqual(['rotateRight'])
+  })
+})
+
+/**
+ * 2 本指ひねりの追加ケース (Issue #142 のテスト設計パスで追加)。
+ *
+ * TW-3 の鏡像 (負方向の厳密閾値)、発火後の逆方向、±180° 巻き戻しを
+ * 跨ぐ累積、組以外の指の無寄与、pointercancel での組再編、blur での
+ * 全リセットを固定する。配置は既存 TW 系と同じ (P1=(100,300) 固定、
+ * P2 は半径 100 の円弧上)。
+ */
+describe('TouchManager の 2 本指ひねり追加ケース (Issue #142)', () => {
+  let canvas: HTMLCanvasElement
+  let manager: TouchManager
+  let received: TouchCommand[]
+
+  function mockRect(el: HTMLElement): void {
+    el.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+  }
+
+  function fire(
+    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+    pointerId: number,
+    x: number,
+    y: number
+  ): void {
+    const ev = new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId,
+      clientX: x,
+      clientY: y,
+    })
+    canvas.dispatchEvent(ev)
+  }
+
+  const P1 = { x: 100, y: 300 }
+  function arc(deg: number): { x: number; y: number } {
+    const rad = (deg * Math.PI) / 180
+    return {
+      x: P1.x + 100 * Math.cos(rad),
+      y: P1.y + 100 * Math.sin(rad),
+    }
+  }
+
+  function startTwist(): void {
+    fire('pointerdown', 1, P1.x, P1.y)
+    const start = arc(0)
+    fire('pointerdown', 2, start.x, start.y)
+  }
+
+  function moveP2To(deg: number): void {
+    const p = arc(deg)
+    fire('pointermove', 2, p.x, p.y)
+  }
+
+  function releaseAll(): void {
+    fire('pointerup', 2, P1.x, P1.y)
+    fire('pointerup', 1, P1.x, P1.y)
+  }
+
+  beforeEach(() => {
+    canvas = document.createElement('canvas')
+    document.body.appendChild(canvas)
+    mockRect(canvas)
+    manager = new TouchManager()
+    received = []
+    manager.onCommand(cmd => received.push(cmd))
+    manager.attach(canvas)
+  })
+
+  afterEach(() => {
+    manager.detach()
+    canvas.remove()
+  })
+
+  it('TW-11: 累積ちょうど -45° では発火せず、-1° 追加で rotateLeft が 1 回出る (TW-3 の鏡像)', () => {
+    startTwist()
+    // 相対ベクトル (100, -100) = ちょうど -45°。閾値は「下回ったら」なので不発。
+    fire('pointermove', 2, P1.x + 100, P1.y - 100)
+    expect(received).toEqual([])
+    moveP2To(-46)
+    expect(received).toEqual(['rotateLeft'])
+    releaseAll()
+    expect(received).toEqual(['rotateLeft'])
+  })
+
+  it('TW-14: +50° で rotateRight が発火し、新基準から -50° で rotateLeft が続く', () => {
+    startTwist()
+    for (const deg of [10, 20, 30, 40, 50]) moveP2To(deg)
+    expect(received).toEqual(['rotateRight'])
+    // 発火時点 (50°) が新基準。そこから -50° で累積 -50° < -45°。
+    for (const deg of [40, 30, 20, 10, 0]) moveP2To(deg)
+    expect(received).toEqual(['rotateRight', 'rotateLeft'])
+    releaseAll()
+    expect(received).toEqual(['rotateRight', 'rotateLeft'])
+  })
+
+  it('TW-15: P2 が約 -179° から -x 軸を跨いで約 +179° へ動いても (真の回転約 -2°) 発火しない', () => {
+    fire('pointerdown', 1, P1.x, P1.y)
+    const start = arc(-179)
+    fire('pointerdown', 2, start.x, start.y)
+    // -179 → -179.5 → (+179.5 は -180.5 の巻き戻し) → +179。
+    // 巻き戻しを丸めた真の増分は -0.5, -1.0, -0.5 の累積 -2°。
+    for (const deg of [-179.5, 179.5, 179]) moveP2To(deg)
+    expect(received).toEqual([])
+    releaseAll()
+    expect(received).toEqual([])
+  })
+
+  it('TW-16: P2 が 170° から ±180° を跨いで -140° まで進むと (真の累積 +50°) rotateRight が 1 回出る', () => {
+    fire('pointerdown', 1, P1.x, P1.y)
+    const start = arc(170)
+    fire('pointerdown', 2, start.x, start.y)
+    // 各歩は 10° 以下。180 の次は -170 (増分 +10° として丸められる)。
+    for (const deg of [180, -170, -160, -150]) moveP2To(deg)
+    expect(received).toEqual([])
+    moveP2To(-140)
+    expect(received).toEqual(['rotateRight'])
+    releaseAll()
+    expect(received).toEqual(['rotateRight'])
+  })
+
+  it('TW-17: 組 (1,2) 以外の pointer3 だけを大きく動かしても何も発火しない', () => {
+    startTwist()
+    fire('pointerdown', 3, 300, 100)
+    // pointer3 の大きな弧移動 + 水平移動。組の角度にも重心にも寄与しない。
+    fire('pointermove', 3, 350, 250)
+    fire('pointermove', 3, 250, 400)
+    fire('pointermove', 3, 50, 350)
+    fire('pointermove', 3, 380, 120)
+    expect(received).toEqual([])
+    fire('pointerup', 3, 380, 120)
+    releaseAll()
+    expect(received).toEqual([])
+  })
+
+  it('TW-18: 組の指が pointercancel で離れても、新組 (1,3) で累積リセットのうえひねりを継続できる (TW-9 の cancel 版)', () => {
+    const P3 = { x: 300, y: 100 }
+    const R3 = Math.hypot(P3.x - P1.x, P3.y - P1.y)
+    function arc3(deg: number): { x: number; y: number } {
+      const rad = (deg * Math.PI) / 180
+      return {
+        x: P1.x + R3 * Math.cos(rad),
+        y: P1.y + R3 * Math.sin(rad),
+      }
+    }
+    startTwist()
+    moveP2To(30)
+    expect(received).toEqual([])
+    fire('pointerdown', 3, P3.x, P3.y)
+    fire('pointercancel', 2, P1.x, P1.y)
+    // 新組 (1,3) の基準はその時点の角度 (-45°)、旧累積 +30° は持ち越されない。
+    for (const deg of [-35, -25, -15]) {
+      const p = arc3(deg)
+      fire('pointermove', 3, p.x, p.y)
+    }
+    expect(received).toEqual([])
+    for (const deg of [-5, 6]) {
+      const p = arc3(deg)
+      fire('pointermove', 3, p.x, p.y)
+    }
+    expect(received).toEqual(['rotateRight'])
+    fire('pointerup', 3, P1.x, P1.y)
+    fire('pointerup', 1, P1.x, P1.y)
+    expect(received).toEqual(['rotateRight'])
+  })
+
+  it('TW-19: ひねり途中の window blur で全てリセットされ、その後の move/up は無発火、後の単独タップは通常分類される', () => {
+    startTwist()
+    moveP2To(30)
+    expect(received).toEqual([])
+    window.dispatchEvent(new Event('blur'))
+    // blur 後の残り指の move / up は一切発火しない。
+    moveP2To(80)
+    fire('pointermove', 1, 150, 350)
+    releaseAll()
+    expect(received).toEqual([])
+    // 新しい単独タップは通常通り分類される。
+    fire('pointerdown', 3, 50, 100)
+    fire('pointerup', 3, 50, 100)
+    expect(received).toEqual(['left'])
+  })
+})
+
+/**
+ * 単独タッチが回転に化けないこと (Issue #142)。
+ *
+ * 回転は 2 本指ジェスチャ専用 (kako の確定仕様)。単独指の斜めドリフト・
+ * 横優勢ドラッグ・円弧トレースはいずれも従来のタップ / スワイプ分類に
+ * 落ち、rotateLeft / rotateRight は決して出ない。分類基準は #84 の
+ * ブロック矩形 (ストリップ 160..208) を使う。
+ */
+describe('TouchManager の単独タッチ非回転 (Issue #142)', () => {
+  let canvas: HTMLCanvasElement
+  let manager: TouchManager
+  let received: TouchCommand[]
+
+  const RECT = { startPx: 160, endPx: 208, topPx: 200, bottomPx: 248 }
+
+  function mockRect(el: HTMLElement): void {
+    el.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+  }
+
+  function fire(
+    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+    options: { pointerId?: number; clientX?: number; clientY?: number } = {}
+  ): void {
+    const ev = new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId: options.pointerId ?? 1,
+      clientX: options.clientX ?? 0,
+      clientY: options.clientY ?? 0,
+    })
+    canvas.dispatchEvent(ev)
+  }
+
+  function gesture(x1: number, y1: number, x2: number, y2: number): void {
+    fire('pointerdown', { clientX: x1, clientY: y1 })
+    fire('pointermove', { clientX: x2, clientY: y2 })
+    fire('pointerup', { clientX: x2, clientY: y2 })
+  }
+
+  beforeEach(() => {
+    canvas = document.createElement('canvas')
+    canvas.width = 400
+    canvas.height = 600
+    document.body.appendChild(canvas)
+    mockRect(canvas)
+    manager = new TouchManager()
+    received = []
+    manager.onCommand(cmd => received.push(cmd))
+    manager.attach(canvas)
+    manager.setTapSplitProvider(() => RECT)
+  })
+
+  afterEach(() => {
+    manager.detach()
+    canvas.remove()
+  })
+
+  it('TM-D1: 単独指の斜めドリフト (dx=+30, dy=+30、共に閾値未満) は開始位置の左右分類になり、回転は出ない', () => {
+    // ストリップより左から開始 → left。
+    gesture(100, 300, 130, 330)
+    expect(received).toEqual(['left'])
+    // ストリップより右から開始 → right。
+    gesture(300, 300, 330, 330)
+    expect(received).toEqual(['left', 'right'])
+  })
+
+  it('TM-D2: 単独指の横優勢ドラッグ (dx=+80, dy=+40) はストリップ右開始で right になり、drop にも回転にもならない', () => {
+    gesture(300, 300, 380, 340)
+    expect(received).toEqual(['right'])
+  })
+
+  it('TM-D3: 単独指が円弧を 1 周トレースしても回転コマンドは出ない (開始位置のタップ分類のみ)', () => {
+    // 中心 (200,300)・半径 100 の円を 180° の位置から 1 周して戻る。
+    const center = { x: 200, y: 300 }
+    function onCircle(deg: number): { x: number; y: number } {
+      const rad = (deg * Math.PI) / 180
+      return {
+        x: center.x + 100 * Math.cos(rad),
+        y: center.y + 100 * Math.sin(rad),
+      }
+    }
+    const start = onCircle(180)
+    fire('pointerdown', { clientX: start.x, clientY: start.y })
+    for (const deg of [225, 270, 315, 360, 405, 450, 495, 540]) {
+      const p = onCircle(deg)
+      fire('pointermove', { clientX: p.x, clientY: p.y })
+    }
+    fire('pointerup', { clientX: start.x, clientY: start.y })
+    // 開始位置 (100,300) はストリップより左で、移動量 0 のタップ扱い。
+    expect(received).toEqual(['left'])
+    expect(received).not.toContain('rotateLeft')
+    expect(received).not.toContain('rotateRight')
+  })
+})
+
+/**
+ * 2 本指ドラッグの回転判定 (Issue #142)。
+ *
+ * 組の重心の累積水平移動量が ±TWIST_DRAG_THRESHOLD_PX (= 50、厳密に
+ * 超えたときだけ) を超えたら回転を 1 回発火し、角度・ドラッグ両方の
+ * 累積をリセットして基準を取り直す。角度が先に評価され、1 回の更新で
+ * 発火は最大 1 回。縦成分は打ち消し条件にならない (横成分のみ数える)。
+ *
+ * 配置: pair は (100,300) と (200,300) の水平 100px 間隔。
+ * sweep は両指を同じオフセットで小刻みに動かし、組ベクトルを一定に保つ。
+ */
+describe('TouchManager の 2 本指ドラッグ (Issue #142)', () => {
+  let canvas: HTMLCanvasElement
+  let manager: TouchManager
+  let received: TouchCommand[]
+
+  const T = TWIST_DRAG_THRESHOLD_PX
+
+  function mockRect(el: HTMLElement): void {
+    el.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+  }
+
+  const pos = new Map<number, { x: number; y: number }>()
+
+  function fire(
+    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+    pointerId: number,
+    x: number,
+    y: number
+  ): void {
+    const ev = new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId,
+      clientX: x,
+      clientY: y,
+    })
+    canvas.dispatchEvent(ev)
+  }
+
+  function down(id: number, x: number, y: number): void {
+    pos.set(id, { x, y })
+    fire('pointerdown', id, x, y)
+  }
+  function move(id: number, x: number, y: number): void {
+    pos.set(id, { x, y })
+    fire('pointermove', id, x, y)
+  }
+  function up(id: number): void {
+    const p = pos.get(id) ?? { x: 0, y: 0 }
+    fire('pointerup', id, p.x, p.y)
+    pos.delete(id)
+  }
+
+  /** 標準の組 (1,2) を水平 100px 間隔で置く。 */
+  function startPair(): void {
+    down(1, 100, 300)
+    down(2, 200, 300)
+  }
+
+  /**
+   * ids の全指を合計 (dx, dy) だけ、小刻み (1 歩あたり最大 step px) に
+   * 同じオフセットで動かす。組ベクトルは一定に保たれる。
+   */
+  function sweep(ids: number[], dx: number, dy: number, step = 10): void {
+    const steps = Math.max(
+      1,
+      Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / step)
+    )
+    const incX = dx / steps
+    const incY = dy / steps
+    for (let i = 0; i < steps; i++) {
+      for (const id of ids) {
+        const p = pos.get(id)!
+        move(id, p.x + incX, p.y + incY)
+      }
+    }
+  }
+
+  function endGesture(ids: number[]): void {
+    for (const id of ids) up(id)
+  }
+
+  beforeEach(() => {
+    canvas = document.createElement('canvas')
+    document.body.appendChild(canvas)
+    mockRect(canvas)
+    manager = new TouchManager()
+    received = []
+    manager.onCommand(cmd => received.push(cmd))
+    manager.attach(canvas)
+    pos.clear()
+  })
+
+  afterEach(() => {
+    manager.detach()
+    canvas.remove()
+    pos.clear()
+  })
+
+  it('TD-1: 右へ T-10 の sweep でも、別ジェスチャで左へ T-10 の sweep でも発火しない', () => {
+    expect(T).toBe(50)
+    startPair()
+    sweep([1, 2], T - 10, 0)
+    expect(received).toEqual([])
+    endGesture([1, 2])
+
+    startPair()
+    sweep([1, 2], -(T - 10), 0)
+    expect(received).toEqual([])
+    endGesture([1, 2])
+    expect(received).toEqual([])
+  })
+
+  it('TD-2: 右 sweep は閾値を跨ぐ歩でだけ rotateRight が 1 回出て、左の鏡像も同じ', () => {
+    startPair()
+    // 10px × 5 = 50 は「超えて」いないので不発。
+    for (let i = 0; i < 5; i++) sweep([1, 2], 10, 0)
+    expect(received).toEqual([])
+    // 次の 10px で累積 60 > 50 → この歩でちょうど 1 回。
+    sweep([1, 2], 10, 0)
+    expect(received).toEqual(['rotateRight'])
+    endGesture([1, 2])
+
+    received = []
+    startPair()
+    for (let i = 0; i < 5; i++) sweep([1, 2], -10, 0)
+    expect(received).toEqual([])
+    sweep([1, 2], -10, 0)
+    expect(received).toEqual(['rotateLeft'])
+    endGesture([1, 2])
+  })
+
+  it('TD-3: 発火後さらに T+10 進めるともう 1 回だけ出て、その後の T-10 では出ない', () => {
+    startPair()
+    sweep([1, 2], T + 10, 0)
+    expect(received).toEqual(['rotateRight'])
+    // 発火で累積は 0 に戻っている。もう T+10 で 2 回目がちょうど 1 回。
+    sweep([1, 2], T + 10, 0)
+    expect(received).toEqual(['rotateRight', 'rotateRight'])
+    // さらに T-10 では 3 回目は出ない。
+    sweep([1, 2], T - 10, 0)
+    expect(received).toEqual(['rotateRight', 'rotateRight'])
+    endGesture([1, 2])
+  })
+
+  it('TD-4: 縦成分が横成分より大きい斜め sweep でも、横成分が閾値を超えれば回転が 1 回ずつ出る', () => {
+    // 各方向とも合計 (dx, dy) = (±66, ±110): |dy| > |dx| でも打ち消されない。
+    const cases: {
+      dx: number
+      dy: number
+      expected: TouchCommand
+    }[] = [
+      { dx: 66, dy: -110, expected: 'rotateRight' },
+      { dx: 66, dy: 110, expected: 'rotateRight' },
+      { dx: -66, dy: -110, expected: 'rotateLeft' },
+      { dx: -66, dy: 110, expected: 'rotateLeft' },
+    ]
+    for (const c of cases) {
+      received = []
+      startPair()
+      sweep([1, 2], c.dx, c.dy)
+      expect(received).toEqual([c.expected])
+      endGesture([1, 2])
+    }
+  })
+
+  it('TD-5: 真下 200px でも、別ジェスチャの真上 200px でも何も発火しない (回転も drop/hardDrop もなし)', () => {
+    startPair()
+    sweep([1, 2], 0, 200)
+    expect(received).toEqual([])
+    endGesture([1, 2])
+    expect(received).toEqual([])
+
+    startPair()
+    sweep([1, 2], 0, -200)
+    expect(received).toEqual([])
+    endGesture([1, 2])
+    expect(received).toEqual([])
+  })
+
+  it('TD-6: ±5px の往復 jitter 20 回でも、T-1 までの単調な creep でも発火しない', () => {
+    startPair()
+    for (let i = 0; i < 20; i++) {
+      sweep([1, 2], i % 2 === 0 ? 5 : -5, 0, 5)
+    }
+    expect(received).toEqual([])
+    endGesture([1, 2])
+
+    startPair()
+    sweep([1, 2], T - 1, 0, 7)
+    expect(received).toEqual([])
+    endGesture([1, 2])
+  })
+
+  it('TD-7: 右 T-10 の後に左へ大きく戻すと、正味の累積が -T を下回る歩でだけ rotateLeft が 1 回出る', () => {
+    startPair()
+    sweep([1, 2], T - 10, 0)
+    expect(received).toEqual([])
+    // 左へ (T-10)+(T+10) = 100 戻す計画のうち 90 まで: 正味 -50 は
+    // 「下回って」いないので不発。
+    sweep([1, 2], -90, 0)
+    expect(received).toEqual([])
+    // 残り 10 で正味 -60 < -50 → ここでちょうど 1 回。
+    sweep([1, 2], -10, 0)
+    expect(received).toEqual(['rotateLeft'])
+    endGesture([1, 2])
+  })
+
+  it('TD-8: ドラッグ累積が約 T-10 のときに角度が +45° を超えると、その歩で rotateRight が 1 回だけ出て、後の +15px 移動では再発火しない', () => {
+    startPair()
+    // まず平行移動でドラッグ累積を T-10 = 40 まで貯める (角度は不変)。
+    sweep([1, 2], T - 10, 0)
+    expect(received).toEqual([])
+    // P1 (140,300) を中心に P2 を円弧上でひねる。角度が 45° を超える
+    // 歩 (50°) で発火し、両累積がリセットされる。
+    const center = { x: 140, y: 300 }
+    for (const deg of [10, 20, 30, 40, 50]) {
+      const rad = (deg * Math.PI) / 180
+      move(2, center.x + 100 * Math.cos(rad), center.y + 100 * Math.sin(rad))
+    }
+    expect(received).toEqual(['rotateRight'])
+    // ドラッグ累積もリセット済みなので、さらに右へ 15px では出ない。
+    sweep([1, 2], 15, 0, 5)
+    expect(received).toEqual(['rotateRight'])
+    endGesture([1, 2])
+  })
+
+  it('TD-9: 角度が約 +40° のときにドラッグが +T を超えると rotateRight が 1 回だけ出て、後の +10° のひねりでは再発火しない', () => {
+    startPair()
+    // P2 を +40° までひねる (角度累積 40°、未発火)。
+    for (const deg of [10, 20, 30, 40]) {
+      const rad = (deg * Math.PI) / 180
+      move(2, 100 + 100 * Math.cos(rad), 300 + 100 * Math.sin(rad))
+    }
+    expect(received).toEqual([])
+    // 平行移動でドラッグを跨がせる。ひねりで重心が左へ寄った分を含む
+    // ため +60 では未達、+70 で発火する (角度累積は 40° のまま保持)。
+    sweep([1, 2], 60, 0)
+    expect(received).toEqual([])
+    sweep([1, 2], 10, 0)
+    expect(received).toEqual(['rotateRight'])
+    // 角度累積もリセット済みなので、さらに +10° ひねっても出ない。
+    const p1 = pos.get(1)!
+    const p2 = pos.get(2)!
+    const base = Math.atan2(p2.y - p1.y, p2.x - p1.x)
+    const r = Math.hypot(p2.x - p1.x, p2.y - p1.y)
+    const next = base + (10 * Math.PI) / 180
+    move(2, p1.x + r * Math.cos(next), p1.y + r * Math.sin(next))
+    expect(received).toEqual(['rotateRight'])
+    endGesture([1, 2])
+  })
+
+  it('TD-11: 組の指が離れて組が (1,3) に作り直されるとドラッグ累積はリセットされる', () => {
+    startPair()
+    down(3, 300, 300)
+    sweep([1, 2], T - 10, 0)
+    expect(received).toEqual([])
+    // pointer2 が離れ、組は (1,3) へ。ドラッグ累積はリセットされる。
+    up(2)
+    sweep([1, 3], T - 10, 0)
+    expect(received).toEqual([])
+    // さらに +11px で新組の累積が 51 > 50 → ちょうど 1 回。
+    sweep([1, 3], 11, 0)
+    expect(received).toEqual(['rotateRight'])
+    endGesture([1, 3])
+  })
+
+  it('TD-12: 3 本目が加わっても組が同じならドラッグ累積は保持される', () => {
+    startPair()
+    sweep([1, 2], T - 10, 0)
+    expect(received).toEqual([])
+    down(3, 300, 100)
+    // 組 (1,2) は不変で累積 40 は保持される。+11px で 51 > 50 → 1 回。
+    sweep([1, 2], 11, 0)
+    expect(received).toEqual(['rotateRight'])
+    endGesture([1, 2, 3])
+  })
+
+  it('TD-13: 部分ドラッグ後に指を 1 本ずつ (残りを動かしてから) 離しても何も出ず、その後の単独ジェスチャは通常通り', () => {
+    startPair()
+    sweep([1, 2], T - 10, 0)
+    up(2)
+    // 残りの指を大きく動かしてから離しても、単独分類へは復帰しない。
+    const p1 = pos.get(1)!
+    move(1, p1.x + 120, p1.y + 60)
+    up(1)
+    expect(received).toEqual([])
+    // 全て離れた後の単独タップは通常分類される。
+    down(4, 50, 100)
+    up(4)
+    expect(received).toEqual(['left'])
+    // 単独の下スワイプは drop になる。
+    down(5, 100, 100)
+    move(5, 100, 200)
+    up(5)
+    expect(received).toEqual(['left', 'drop'])
+  })
+
+  it('TD-14: pointer2 だけを組軸方向へ動かすと重心移動はその半分で測られる (移動 T+10 では不発、総移動 2T 超で 1 回)', () => {
+    startPair()
+    // P2 だけ +60 (T+10): 重心は +30 しか動かず不発。
+    for (let i = 0; i < 6; i++) {
+      const p = pos.get(2)!
+      move(2, p.x + 10, p.y)
+    }
+    expect(received).toEqual([])
+    // P2 の総移動が 110 (重心 +55 > 50) に達する歩で 1 回だけ発火する。
+    for (let i = 0; i < 6; i++) {
+      const p = pos.get(2)!
+      move(2, p.x + 10, p.y)
+    }
+    expect(received).toEqual(['rotateRight'])
+    endGesture([1, 2])
+    expect(received).toEqual(['rotateRight'])
+  })
+})
+
+/**
+ * 領域 (リージョン) 分割のピニング (Issue #142、対戦ローカル 2 人プレイ)。
+ *
+ * resolver は本番 (main.ts) と同じ形: canvas の左半分が 'p1'、右半分が
+ * 'p2'。コマンドは (cmd, regionId) のタプルで記録し、どの領域へ
+ * 振り分けられたかまで含めて固定する。fake timers はこの describe 内
+ * に閉じる (長押し系 RG-5 / RG-9 / RG-11 用)。
+ */
+describe('TouchManager の領域分割 (Issue #142)', () => {
+  let canvas: HTMLCanvasElement
+  let manager: TouchManager
+  let received: [TouchCommand, string][]
+
+  const HALF_RESOLVER = (
+    x: number,
+    _y: number,
+    w: number,
+    _h: number
+  ): string => (x < w / 2 ? 'p1' : 'p2')
+
+  /** 左半分の 'drop' ゾーンを作る p1 用矩形 (ストリップ 80..120)。 */
+  const P1_RECT = { startPx: 80, endPx: 120, topPx: 200, bottomPx: 248 }
+  /** 右半分の分類用 p2 矩形 (ストリップ 280..320)。 */
+  const P2_RECT = { startPx: 280, endPx: 320, topPx: 200, bottomPx: 248 }
+
+  function mockRect(el: HTMLElement): void {
+    el.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+  }
+
+  const pos = new Map<number, { x: number; y: number }>()
+
+  function fire(
+    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+    pointerId: number,
+    x: number,
+    y: number
+  ): void {
+    const ev = new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId,
+      clientX: x,
+      clientY: y,
+    })
+    canvas.dispatchEvent(ev)
+  }
+
+  function down(id: number, x: number, y: number): void {
+    pos.set(id, { x, y })
+    fire('pointerdown', id, x, y)
+  }
+  function move(id: number, x: number, y: number): void {
+    pos.set(id, { x, y })
+    fire('pointermove', id, x, y)
+  }
+  function up(id: number): void {
+    const p = pos.get(id) ?? { x: 0, y: 0 }
+    fire('pointerup', id, p.x, p.y)
+    pos.delete(id)
+  }
+  function tap(id: number, x: number, y: number): void {
+    down(id, x, y)
+    up(id)
+  }
+
+  /** center を中心に半径 r・角度 deg (画面座標で時計回りが正) の点。 */
+  function arc(
+    center: { x: number; y: number },
+    r: number,
+    deg: number
+  ): { x: number; y: number } {
+    const rad = (deg * Math.PI) / 180
+    return {
+      x: center.x + r * Math.cos(rad),
+      y: center.y + r * Math.sin(rad),
+    }
+  }
+
+  /** ids の全指を同じオフセットで小刻みに動かす (組ベクトル一定)。 */
+  function sweep(ids: number[], dx: number, dy: number, step = 10): void {
+    const steps = Math.max(
+      1,
+      Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / step)
+    )
+    const incX = dx / steps
+    const incY = dy / steps
+    for (let i = 0; i < steps; i++) {
+      for (const id of ids) {
+        const p = pos.get(id)!
+        move(id, p.x + incX, p.y + incY)
+      }
+    }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    canvas = document.createElement('canvas')
+    document.body.appendChild(canvas)
+    mockRect(canvas)
+    manager = new TouchManager()
+    received = []
+    manager.onCommand((cmd, regionId) => received.push([cmd, regionId]))
+    manager.attach(canvas)
+    manager.setRegionResolver(HALF_RESOLVER)
+    pos.clear()
+  })
+
+  afterEach(() => {
+    manager.detach()
+    canvas.remove()
+    pos.clear()
+    vi.useRealTimers()
+  })
+
+  it('RG-1: 左右に分かれたポインタは互いに抑止されない独立した単独タップになる', () => {
+    down(1, 50, 100)
+    down(2, 300, 100)
+    up(1)
+    expect(received).toEqual([['left', 'p1']])
+    up(2)
+    expect(received).toEqual([
+      ['left', 'p1'],
+      ['right', 'p2'],
+    ])
+    expect(
+      received.some(([cmd]) => cmd === 'rotateLeft' || cmd === 'rotateRight')
+    ).toBe(false)
+  })
+
+  it('RG-2: 半分ずつに分かれたポインタがひねり様の弧を描いても、どちらの領域にも回転は出ない', () => {
+    // pointer1 (p1) を中心に pointer2 (p2) が +50° の弧を描く配置。
+    // 領域を跨いで組になれば rotateRight が出るはずの動き。
+    down(1, 50, 300)
+    down(2, 250, 300)
+    for (const deg of [10, 20, 30, 40, 50]) {
+      const p = arc({ x: 50, y: 300 }, 200, deg)
+      move(2, p.x, p.y)
+    }
+    expect(received).toEqual([])
+    up(2)
+    up(1)
+    // 離した時点の分類 (p2 は下スワイプの drop、p1 は left) は出るが、
+    // 回転だけは最後まで出ない。
+    expect(received).toEqual([
+      ['drop', 'p2'],
+      ['left', 'p1'],
+    ])
+    expect(
+      received.some(([cmd]) => cmd === 'rotateLeft' || cmd === 'rotateRight')
+    ).toBe(false)
+  })
+
+  it('RG-3: 同一半分内のひねりはその領域にだけ回転を出す (左 +50° → p1、右 -50° → p2)', () => {
+    down(1, 50, 300)
+    down(2, 150, 300)
+    for (const deg of [10, 20, 30, 40, 50]) {
+      const p = arc({ x: 50, y: 300 }, 100, deg)
+      move(2, p.x, p.y)
+    }
+    expect(received).toEqual([['rotateRight', 'p1']])
+    up(2)
+    up(1)
+    expect(received).toEqual([['rotateRight', 'p1']])
+
+    down(3, 250, 300)
+    down(4, 350, 300)
+    for (const deg of [-10, -20, -30, -40, -50]) {
+      const p = arc({ x: 250, y: 300 }, 100, deg)
+      move(4, p.x, p.y)
+    }
+    expect(received).toEqual([
+      ['rotateRight', 'p1'],
+      ['rotateLeft', 'p2'],
+    ])
+    up(4)
+    up(3)
+    expect(received).toEqual([
+      ['rotateRight', 'p1'],
+      ['rotateLeft', 'p2'],
+    ])
+  })
+
+  it('RG-4: 同一半分内の 2 本指ドラッグはその領域にだけ回転を出す (右 sweep → p2、左 sweep → p1)', () => {
+    down(1, 230, 300)
+    down(2, 320, 300)
+    sweep([1, 2], 60, 0)
+    expect(received).toEqual([['rotateRight', 'p2']])
+    up(2)
+    up(1)
+
+    down(3, 70, 300)
+    down(4, 160, 300)
+    sweep([3, 4], -60, 0)
+    expect(received).toEqual([
+      ['rotateRight', 'p2'],
+      ['rotateLeft', 'p1'],
+    ])
+    up(4)
+    up(3)
+    expect(received).toEqual([
+      ['rotateRight', 'p2'],
+      ['rotateLeft', 'p1'],
+    ])
+  })
+
+  it('RG-5: 左半分の長押し (dropStart/dropEnd) と右半分のタップが同時並行で独立に進む', () => {
+    manager.setTapSplitProviderForRegion('p1', () => P1_RECT)
+    // (100, 300) は p1 矩形のストリップ内で矩形より下 = 'drop' ゾーン。
+    down(1, 100, 300)
+    vi.advanceTimersByTime(100)
+    expect(received).toEqual([['dropStart', 'p1']])
+    // 長押しを保持したまま右半分をタップする (p2 は provider なし →
+    // 半分ルールで right)。
+    tap(2, 300, 100)
+    expect(received).toEqual([
+      ['dropStart', 'p1'],
+      ['right', 'p2'],
+    ])
+    up(1)
+    expect(received).toEqual([
+      ['dropStart', 'p1'],
+      ['right', 'p2'],
+      ['dropEnd', 'p1'],
+    ])
+  })
+
+  it('RG-6: 領域は pointerdown で固定され、中央を跨いで動いても 2 本目の指と p1 で組になる', () => {
+    down(1, 100, 300)
+    // pointer1 は右半分へ大きく移動するが、領域は 'p1' のまま。
+    move(1, 260, 300)
+    // 2 本目は左半分に置く。組は (260,300) と (160,300) で角度 180°。
+    down(2, 160, 300)
+    for (const deg of [190, 200, 210, 220, 230]) {
+      const p = arc({ x: 260, y: 300 }, 100, deg)
+      move(2, p.x, p.y)
+    }
+    expect(received).toEqual([['rotateRight', 'p1']])
+    up(2)
+    up(1)
+    expect(received).toEqual([['rotateRight', 'p1']])
+  })
+
+  it('RG-7: x = canvas 幅 / 2 ちょうどの pointerdown は p2 に解決される', () => {
+    tap(1, 200, 100)
+    expect(received).toEqual([['right', 'p2']])
+  })
+
+  it('RG-8a: resolver が null を返すと既定領域に倒れ、ひねりは default で発火する', () => {
+    manager.setRegionResolver(() => null)
+    down(1, 100, 300)
+    down(2, 200, 300)
+    for (const deg of [10, 20, 30, 40, 50]) {
+      const p = arc({ x: 100, y: 300 }, 100, deg)
+      move(2, p.x, p.y)
+    }
+    expect(received).toEqual([['rotateRight', 'default']])
+    up(2)
+    up(1)
+    expect(received).toEqual([['rotateRight', 'default']])
+  })
+
+  it('RG-8b: resolver が例外を投げても既定領域に倒れ、ひねりは default で発火する', () => {
+    manager.setRegionResolver(() => {
+      throw new Error('resolver failure')
+    })
+    down(1, 100, 300)
+    down(2, 200, 300)
+    for (const deg of [10, 20, 30, 40, 50]) {
+      const p = arc({ x: 100, y: 300 }, 100, deg)
+      move(2, p.x, p.y)
+    }
+    expect(received).toEqual([['rotateRight', 'default']])
+    up(2)
+    up(1)
+    expect(received).toEqual([['rotateRight', 'default']])
+  })
+
+  it('RG-9: setRegionResolver(null) をジェスチャ途中で呼ぶと、蓄積途中のひねりは以後何も発火しない', () => {
+    down(1, 50, 300)
+    down(2, 150, 300)
+    for (const deg of [10, 20, 30]) {
+      const p = arc({ x: 50, y: 300 }, 100, deg)
+      move(2, p.x, p.y)
+    }
+    expect(received).toEqual([])
+    manager.setRegionResolver(null)
+    // 状態は全て消えているため、閾値を超えるまで回しても無発火。
+    for (const deg of [40, 50, 60, 80]) {
+      const p = arc({ x: 50, y: 300 }, 100, deg)
+      move(2, p.x, p.y)
+    }
+    up(2)
+    up(1)
+    expect(received).toEqual([])
+  })
+
+  it('RG-9b: setRegionResolver(null) の時点で長押し中の領域には dropEnd が届く', () => {
+    manager.setTapSplitProviderForRegion('p1', () => P1_RECT)
+    down(1, 100, 300)
+    vi.advanceTimersByTime(100)
+    expect(received).toEqual([['dropStart', 'p1']])
+    manager.setRegionResolver(null)
+    expect(received).toEqual([
+      ['dropStart', 'p1'],
+      ['dropEnd', 'p1'],
+    ])
+    up(1)
+    expect(received).toEqual([
+      ['dropStart', 'p1'],
+      ['dropEnd', 'p1'],
+    ])
+  })
+
+  it('RG-10: タップ分類は各領域自身の provider で行われる', () => {
+    manager.setTapSplitProviderForRegion('p1', () => P1_RECT)
+    manager.setTapSplitProviderForRegion('p2', () => P2_RECT)
+    // (100,300): 自領域 p1 の矩形ではストリップ内・矩形より下 = drop。
+    // p2 の矩形で分類すれば startPx より左で left になる位置。
+    tap(1, 100, 300)
+    expect(received).toEqual([['drop', 'p1']])
+    // (300,100): 自領域 p2 の矩形ではストリップ内・矩形より上 = hardDrop。
+    // p1 の矩形で分類すれば endPx より右で right になる位置。
+    tap(2, 300, 100)
+    expect(received).toEqual([
+      ['drop', 'p1'],
+      ['hardDrop', 'p2'],
+    ])
+  })
+
+  it('RG-11: window blur で全領域がリセットされ、長押し領域には dropEnd が届き、以後どちらの領域も発火しない', () => {
+    manager.setTapSplitProviderForRegion('p1', () => P1_RECT)
+    // 左半分: 長押し中。
+    down(1, 100, 300)
+    vi.advanceTimersByTime(100)
+    expect(received).toEqual([['dropStart', 'p1']])
+    // 右半分: ひねり途中 (+30°、未発火)。
+    down(2, 250, 300)
+    down(3, 340, 300)
+    for (const deg of [10, 20, 30]) {
+      const p = arc({ x: 250, y: 300 }, 90, deg)
+      move(3, p.x, p.y)
+    }
+    expect(received).toEqual([['dropStart', 'p1']])
+
+    window.dispatchEvent(new Event('blur'))
+    expect(received).toEqual([
+      ['dropStart', 'p1'],
+      ['dropEnd', 'p1'],
+    ])
+    // blur 後の move / up はどちらの領域からも何も出さない。
+    for (const deg of [40, 50, 60, 80]) {
+      const p = arc({ x: 250, y: 300 }, 90, deg)
+      move(3, p.x, p.y)
+    }
+    up(3)
+    up(2)
+    up(1)
+    expect(received).toEqual([
+      ['dropStart', 'p1'],
+      ['dropEnd', 'p1'],
+    ])
   })
 })

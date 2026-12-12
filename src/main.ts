@@ -561,17 +561,29 @@ async function bootstrap(): Promise<void> {
     activeSceneKey = key
     // 戻るボタン (Issue #134) はゲーム画面でのみ表示する。
     backButton.visible = key === 'single' || key === 'versus'
+    // ゲーム盤面コンテナ (Issue #146) は対応するゲーム画面でのみ表示する。
+    // シングル盤面は world に直接載るため、未初期化の間は world 原点に
+    // 残り、タイトル画面のカメラに表示器 (盤面の子の NixieScoreDisplay)
+    // だけが入り込んで見えていた。表示器だけを隠す対症はせず、盤面
+    // コンテナ自体の可視をここで一括制御する (対戦も同じ: 表示器 3 つと
+    // 両盤面は VersusScene コンテナの子なので、コンテナで一括制御できる)。
+    // 配置 (placeSingleBoard 等) は visible を触らないため、リサイズや
+    // 再配置で隠れた盤面が非ゲーム画面に蘇ることはない。
+    gameScene.board.visible = key === 'single'
+    versusScene.visible = key === 'versus'
     // フッター (カウンタ / バージョン) はタイトル画面だけに表示する
     // (Issue #132)。全てのシーン遷移がここを通るので、表示切替も
     // ここに集約する (起動時の 'title' 呼び出しで初期状態も決まる)。
     setFooterMetaVisible(isFooterVisibleForScene(key))
     switch (key) {
       case 'title':
+        touch.setRegionResolver(null)
         touch.setTapSplitProvider(null)
         activeUnsub = titleScene.attachInputs(keyboard)
         sound.playBgm('bgm-title', { fadeMs: 500 })
         break
       case 'single':
+        touch.setRegionResolver(null)
         // タップ左右判定は落下ブロック基準にする (Issue #84)。provider は
         // pointerup 時に評価される closure なので、layoutMode / viewW は
         // placeSingleBoard と同じ可変変数を参照し、リサイズ・レイアウト
@@ -605,45 +617,65 @@ async function bootstrap(): Promise<void> {
         })
         sound.playBgm('bgm-game', { fadeMs: 500 })
         break
-      case 'versus':
-        // 対戦のタッチは P1 のみ (既存) なので、P1 盤面の落下ブロックを
-        // 基準にする (Issue #84)。対戦は横長ビュー専用なので viewW は
-        // VIEW_W 固定。
-        touch.setTapSplitProvider((canvasCssWidthPx, canvasCssHeightPx) => {
-          const falling = versusScene.p1.getState()?.fallingBlock ?? null
-          if (falling === null) return null
-          const { width: boardW, height: boardH } =
-            versusScene.p1.getBoardSize()
-          if (boardW === 0 || boardH === 0) return null
-          const layout = versusLayout(boardW, boardH)
-          const cells = fallingCells(falling)
-          return fallingBlockTapRect({
-            boardViewXPx: layout.p1BoardX,
-            boardViewYPx: layout.boardY,
-            col: falling.col + pieceMinDCol(cells),
-            row: falling.row + pieceMinDRow(cells),
-            colSpan: pieceMaxDCol(cells) - pieceMinDCol(cells) + 1,
-            rowSpan: pieceMaxDRow(cells) - pieceMinDRow(cells) + 1,
-            cellSizePx: CELL_SIZE,
-            viewWPx: VIEW_W,
-            viewHPx: VIEW_H,
-            canvasCssWidthPx,
-            canvasCssHeightPx,
-          })
-        })
+      case 'versus': {
+        // 対戦のタッチは画面中央で左右に分割する (Issue #142): 左半分は
+        // P1 ('p1')、右半分は P2 ('p2') の領域になり、各プレイヤーの
+        // タップは自盤面の落下ブロックを基準に分類する (Issue #84)。
+        // 対戦は横長ビュー専用なので viewW は VIEW_W 固定。
+        touch.setRegionResolver(
+          (x, _y, canvasCssWidthPx, _canvasCssHeightPx) =>
+            x < canvasCssWidthPx / 2 ? 'p1' : 'p2'
+        )
+        const versusTapProvider =
+          (
+            board: typeof versusScene.p1,
+            boardX: 'p1BoardX' | 'p2BoardX'
+          ) =>
+          (canvasCssWidthPx: number, canvasCssHeightPx: number) => {
+            const falling = board.getState()?.fallingBlock ?? null
+            if (falling === null) return null
+            const { width: boardW, height: boardH } = board.getBoardSize()
+            if (boardW === 0 || boardH === 0) return null
+            const layout = versusLayout(boardW, boardH)
+            const cells = fallingCells(falling)
+            return fallingBlockTapRect({
+              boardViewXPx: layout[boardX],
+              boardViewYPx: layout.boardY,
+              col: falling.col + pieceMinDCol(cells),
+              row: falling.row + pieceMinDRow(cells),
+              colSpan: pieceMaxDCol(cells) - pieceMinDCol(cells) + 1,
+              rowSpan: pieceMaxDRow(cells) - pieceMinDRow(cells) + 1,
+              cellSizePx: CELL_SIZE,
+              viewWPx: VIEW_W,
+              viewHPx: VIEW_H,
+              canvasCssWidthPx,
+              canvasCssHeightPx,
+            })
+          }
+        touch.setTapSplitProviderForRegion(
+          'p1',
+          versusTapProvider(versusScene.p1, 'p1BoardX')
+        )
+        touch.setTapSplitProviderForRegion(
+          'p2',
+          versusTapProvider(versusScene.p2, 'p2BoardX')
+        )
         activeUnsub = versusScene.attachInputs(keyboard, touch, () => {
           // S5/S6: Esc でタイトルへ戻る (戻るボタンと同一経路、Issue #134)。
           exitGameToTitle()
         })
         sound.playBgm('bgm-versus', { fadeMs: 500 })
         break
+      }
       case 'result':
+        touch.setRegionResolver(null)
         touch.setTapSplitProvider(null)
         if (resultScene) activeUnsub = resultScene.attachInputs(keyboard)
         // result は短い曲なのでループしない。
         sound.playBgm('bgm-result', { fadeMs: 500, loop: false })
         break
       case 'options':
+        touch.setRegionResolver(null)
         touch.setTapSplitProvider(null)
         activeUnsub = optionsScene.attachInputs(keyboard)
         // BGM は切り替えない (タイトルの bgm-title をそのまま鳴らし続ける)。
