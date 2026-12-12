@@ -757,6 +757,7 @@ export class NixieScoreDisplay extends Container {
     // 窓・立ち上がり・消え際は従来どおりに保たれる。
     this.scoreRow?.applyFlicker(this.nowMs)
     this.deltaRow?.applyFlicker(this.nowMs)
+    this.movesRow?.applyFlicker(this.nowMs)
     this.timeRow?.applyFlicker(this.nowMs)
     // plain text フォールバックも同じ明滅を受ける (行 = 1 グリフ扱いで
     // 桁位置に相当する添字を渡し、ユニット内での位相の並びを揃える)。
@@ -765,6 +766,9 @@ export class NixieScoreDisplay extends Container {
     }
     if (this.fallbackTime) {
       this.fallbackTime.alpha = Math.min(1, nixieFlickerAt(this.nowMs, 2))
+    }
+    if (this.fallbackMoves) {
+      this.fallbackMoves.alpha = Math.min(1, nixieFlickerAt(this.nowMs, 3))
     }
     if (this.fallbackDelta && this.delta !== null) {
       const fade = deltaAlphaAt(this.delta, this.nowMs)

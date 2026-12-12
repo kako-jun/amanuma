@@ -1442,6 +1442,50 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     expect(fallbackTime!.alpha).toBeLessThan(1)
     expect(fallbackTime!.alpha).toBeGreaterThanOrEqual(0.965)
   })
+
+  it('M176-NXD-13: 手数行も全行明滅 (Issue #177) を受け、artwork / fallback とも alpha が蓄積時計で進む (Issue #176 / #177)', () => {
+    // artwork: 手数行の各グリフが他行と同じく桁ごとの明滅を受ける。
+    const d = make({ mode: 'full', textures: artworkTextures() })
+    const { movesRow } = artworkInternals(d)
+    expect(movesRow).not.toBeNull()
+    const perStep: number[][] = []
+    for (let step = 1; step <= 100; step++) {
+      d.update(16, false)
+      const nowMs = step * 16
+      expect(movesRow!.container.alpha).toBe(1)
+      const alphas = alphasOf(movesRow!)
+      expect(alphas).toHaveLength(3) // 手数 '000'
+      alphas.forEach((a, i) =>
+        expect(a).toBeCloseTo(Math.min(1, nixieFlickerAt(nowMs, i)), 10)
+      )
+      perStep.push(alphas)
+    }
+    const flat = perStep.reduce<number[]>((acc, s) => acc.concat(s), [])
+    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.965)
+    expect(Math.max(...flat)).toBeLessThanOrEqual(1.0)
+    // 明滅は実際に変動している (setText 時の静的な alpha のままではない)。
+    expect(Math.min(...flat)).toBeLessThan(Math.max(...flat))
+
+    // fallback: 手数 text も同じ明滅を受ける (行 = 1 グリフ扱い、添字 3)。
+    const f = make({ mode: 'full' })
+    expect(f.renderMode).toBe('fallback')
+    const { fallbackMoves } = internals(f)
+    const movesAlphas: number[] = []
+    for (let step = 1; step <= 100; step++) {
+      f.update(16, false)
+      const nowMs = step * 16
+      expect(fallbackMoves!.alpha).toBeCloseTo(
+        Math.min(1, nixieFlickerAt(nowMs, 3)),
+        10
+      )
+      movesAlphas.push(fallbackMoves!.alpha)
+    }
+    for (const a of movesAlphas) {
+      expect(a).toBeGreaterThanOrEqual(0.965)
+      expect(a).toBeLessThanOrEqual(1.0)
+    }
+    expect(Math.min(...movesAlphas)).toBeLessThan(Math.max(...movesAlphas))
+  })
 })
 
 describe('NixieScoreDisplay 影テクスチャ (Issue #177)', () => {
