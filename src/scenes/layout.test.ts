@@ -317,10 +317,10 @@ describe('layout: プレート幅と接地影 (Issue #79)', () => {
 
   it('L79-03: contactShadowRect(240, 480) の実値', () => {
     const rect = contactShadowRect(BOARD_W, BOARD_H)
-    expect(rect.x).toBeCloseTo(-52.2279793, 6)
-    expect(rect.y).toBeCloseTo(514.2040816, 6)
-    expect(rect.width).toBeCloseTo(335.7512953, 6)
-    expect(rect.height).toBe(32)
+    expect(rect.x).toBeCloseTo(-58.4455958, 6)
+    expect(rect.y).toBeCloseTo(510.2040816, 6)
+    expect(rect.width).toBeCloseTo(348.1865285, 6)
+    expect(rect.height).toBe(40)
   })
 
   it('L79-04: 影の中心線 (rect.y + height/2) はプレート底面 = 480 + 下はみ出し ≈ 530.2040816', () => {
@@ -339,25 +339,25 @@ describe('layout: プレート幅と接地影 (Issue #79)', () => {
     expect(centerX).not.toBeCloseTo(BOARD_W / 2, 6)
   })
 
-  it('L79-06: 定数固定 CONTACT_SHADOW_WIDTH_RATIO=1.08 / CONTACT_SHADOW_HEIGHT_PX=32', () => {
-    expect(CONTACT_SHADOW_WIDTH_RATIO).toBe(1.08)
-    expect(CONTACT_SHADOW_HEIGHT_PX).toBe(32)
+  it('L79-06: 定数固定 CONTACT_SHADOW_WIDTH_RATIO=1.12 / CONTACT_SHADOW_HEIGHT_PX=40', () => {
+    expect(CONTACT_SHADOW_WIDTH_RATIO).toBe(1.12)
+    expect(CONTACT_SHADOW_HEIGHT_PX).toBe(40)
   })
 
-  it('L79-07: 線形性 — 盤面2倍で影の width は2倍、height は 32 のまま', () => {
+  it('L79-07: 線形性 — 盤面2倍で影の width は2倍、height は 40 のまま', () => {
     const base = contactShadowRect(BOARD_W, BOARD_H)
     const doubled = contactShadowRect(BOARD_W * 2, BOARD_H * 2)
     expect(doubled.width).toBeCloseTo(base.width * 2, 10)
-    expect(doubled.height).toBe(32)
-    expect(base.height).toBe(32)
+    expect(doubled.height).toBe(40)
+    expect(base.height).toBe(40)
   })
 
-  it('L79-08: 退化入力 contactShadowRect(0, 0) は width 0・x 0・y −16 (現行挙動の固定)', () => {
+  it('L79-08: 退化入力 contactShadowRect(0, 0) は width 0・x 0・y −20 (現行挙動の固定)', () => {
     const rect = contactShadowRect(0, 0)
     expect(rect.width).toBe(0)
     expect(rect.x).toBe(0)
-    expect(rect.y).toBe(-16)
-    expect(rect.height).toBe(32)
+    expect(rect.y).toBe(-20)
+    expect(rect.height).toBe(40)
   })
 })
 

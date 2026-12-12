@@ -14,6 +14,10 @@
   - P1 の Next パネル横の空きは 52px → 84px になり、英語ラベル「ON DECK」(61.9px 幅) を置いた場合でも P2 盤面まで 22.1px のクリアランスが残る寸法になった (なお #73 の最終決定でラベル自体は撤去された)
 ## Unreleased
 
+- **ビーカーの接地感を強めた: 接地影と底ガラス帯を濃くした (#205、2026-12-13)**
+  - ゲーム画面でビーカーが浮いて見える (接地影が弱い) という指摘を受け、描画のみを強化した。接地影は `CONTACT_SHADOW_ALPHA` を 0.5 → 0.85 (`src/scenes/effects/BeakerPlate.ts`)、テクスチャの放射グラデーションは中心 0.9 → 0.95・中間ストップ 0.55/0.45 → 0.6/0.6 (`src/assets/plates.ts` の `createContactShadowTexture`) とし、実効ピーク alpha は約 0.45 → 約 0.81 になった。影の矩形も `CONTACT_SHADOW_HEIGHT_PX` 32 → 40・`CONTACT_SHADOW_WIDTH_RATIO` 1.08 → 1.12 (`src/scenes/layout.ts`) と僅かに広げた。色は従来通り紺紫系 `rgb(10,8,28)` で純黒は使わず、暗くなった v4 背景プレートに馴染ませる
+  - 内側の底ガラス帯もあわせて強化した: `BASE_GLASS_MAX_ALPHA` 0.45 → 0.65、`BASE_GLASS_RISE_RATIO` 0.02 → 0.035 (`src/assets/plates.ts`)。帯は従来通りブロックと水の背後に描かれるため、最下段のブロックや水面ラインの判読性は変えていない
+  - ゲームプレイ幾何は不変: `BEAKER_INNER` を含むレイアウト寸法は接地影の矩形以外一切変更していない
 - **タイトルメニューの右マージンを 8px にし、対戦の表示名を「バトル / BATTLE」に変えた (#193)**
   - メイン段メニューの右マージンを 20px → 8px に変更 (ロゴの左マージン 20px は不変)。#186 の共有定数 `TITLE_EDGE_MARGIN_PX` は廃止し、`TITLE_LOGO_MARGIN_PX = 20` / `TITLE_MENU_RIGHT_MARGIN_PX = 8` の別定数にした (ユーザーの明示指定による意図的な非対称)
   - モードの表示名のみ変更: タイトルメニュー画像 (`title-menu-{ja,en}-versus.png`、ファイル名は不変) を「バトル」/「BATTLE」で再生成し、`TITLE_MENU_LABELS`・関連ドキュメントの表示名も追随させた。内部値 `versus`・セーブ形式・棋譜データ形式は不変
