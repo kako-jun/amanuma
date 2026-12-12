@@ -52,6 +52,66 @@ export function overflowCellsOf(state: GameState): readonly OverflowCell[] {
   return state.overflowCells ?? []
 }
 
+// ----------------------------------------------------------------------
+// お邪魔由来マーク (Issue #159)
+// ----------------------------------------------------------------------
+//
+// 盤面は値しか保持しないため、お邪魔由来かどうかは `state.garbageCells`
+// (盤面と同寸法の boolean グリッド) と `OverflowCell.garbage` で保持する
+// (設計の詳細は GameState.garbageCells の JSDoc 参照)。以下の移動系関数は
+// 全て値とマークを対で運ぶ。マークが一切無い局面ではグリッド自体を
+// 作らない (フィールドの有無による往復同一性を崩さないため、
+// はみ出しフィールドと同じ方針)。
+
+/** (row, col) の盤面セルがお邪魔由来か。mutate しない。 */
+export function isGarbageBoardCell(
+  state: GameState,
+  row: number,
+  col: number
+): boolean {
+  return state.garbageCells?.[row]?.[col] === true
+}
+
+/** グリッドが無ければ盤面と同寸法の全 false グリッドを作る。mutate する。 */
+function ensureGarbageGrid(state: GameState): boolean[][] {
+  if (state.garbageCells === undefined) {
+    state.garbageCells = Array.from({ length: state.rows }, () =>
+      Array.from({ length: state.cols }, () => false)
+    )
+  }
+  return state.garbageCells
+}
+
+/**
+ * (row, col) の盤面セルをお邪魔由来としてマークする。mutate する。
+ * お邪魔が盤面へ着地する経路 (PlayerBoard の dropPendingGarbage) 専用。
+ */
+export function markGarbageBoardCell(
+  state: GameState,
+  row: number,
+  col: number
+): void {
+  ensureGarbageGrid(state)[row][col] = true
+}
+
+/**
+ * (row, col) のマークを設定する。mutate する。
+ * false の設定はグリッドが既にあるときだけ書き、無い局面にグリッドを
+ * 作らない。true の設定は必要ならグリッドを作る。
+ */
+function setGarbageMark(
+  state: GameState,
+  row: number,
+  col: number,
+  garbage: boolean
+): void {
+  if (garbage) {
+    ensureGarbageGrid(state)[row][col] = true
+  } else if (state.garbageCells !== undefined) {
+    state.garbageCells[row][col] = false
+  }
+}
+
 /**
  * fallingBlock が着地すべき整数 row を返す。着地しないなら null。
  *
@@ -184,6 +244,9 @@ export function lockFallingBlock(state: GameState): LockedCell[] | null {
       continue
     }
     state.board[target.row][target.col] = target.value
+    // プレイヤー自身のピースはお邪魔由来ではない (Issue #159)。固定先に
+    // 残っていたマークがあれば落とす (通常は空セルなのでマークも無い)。
+    setGarbageMark(state, target.row, target.col, false)
   }
   state.fallingBlock = null
   return targets
@@ -342,6 +405,9 @@ export function clearCells(state: GameState, positions: Set<number>): number {
     if (row < 0 || row >= rows || col < 0 || col >= cols) continue
     if (board[row][col] !== null) {
       board[row][col] = null
+      // マークはセルと一緒に消える (Issue #159)。はみ出し側はセル自体が
+      // リストから除かれるため、マーク (OverflowCell.garbage) も一緒に消える。
+      setGarbageMark(state, row, col, false)
       cleared++
     }
   }
@@ -368,22 +434,34 @@ export function applyGravity(state: GameState): boolean {
   const nextOverflow: OverflowCell[] = []
 
   for (let c = 0; c < cols; c++) {
-    const values: BlockValue[] = []
+    // 値とお邪魔由来マーク (Issue #159) を対で集める。マークは値と
+    // 一緒に下詰めされ、盤面へ書き戻る / はみ出しへ押し出される。
+    const values: { value: BlockValue; garbage: boolean }[] = []
     const columnOverflow = previousOverflow
       .filter(o => o.col === c)
       .sort((a, b) => a.row - b.row)
-    for (const o of columnOverflow) values.push(o.value)
+    for (const o of columnOverflow) {
+      values.push({ value: o.value, garbage: o.garbage === true })
+    }
     for (let r = 0; r < rows; r++) {
       const cell = board[r][c]
-      if (cell !== null) values.push(cell)
+      if (cell !== null) {
+        values.push({ value: cell, garbage: isGarbageBoardCell(state, r, c) })
+      }
     }
 
     // 下から詰めて書き戻す。盤面に収まらなかった分は vi 以下に残る。
     let vi = values.length - 1
     let writeRow = rows - 1
     for (; writeRow >= 0 && vi >= 0; writeRow--) {
-      if (board[writeRow][c] !== values[vi]) moved = true
-      board[writeRow][c] = values[vi]
+      if (
+        board[writeRow][c] !== values[vi].value ||
+        isGarbageBoardCell(state, writeRow, c) !== values[vi].garbage
+      ) {
+        moved = true
+      }
+      board[writeRow][c] = values[vi].value
+      setGarbageMark(state, writeRow, c, values[vi].garbage)
       vi--
     }
     // 残りの上段は null で埋める。
@@ -392,6 +470,7 @@ export function applyGravity(state: GameState): boolean {
         board[r][c] = null
         moved = true
       }
+      setGarbageMark(state, r, c, false)
     }
 
     // 盤面に収まらなかった先頭側の値は、row 0 の直上に詰めた
@@ -399,11 +478,20 @@ export function applyGravity(state: GameState): boolean {
     const leftover = vi + 1
     const newColumnOverflow: OverflowCell[] = []
     for (let i = 0; i < leftover; i++) {
-      newColumnOverflow.push({ value: values[i], col: c, row: i - leftover })
+      newColumnOverflow.push({
+        value: values[i].value,
+        col: c,
+        row: i - leftover,
+        ...(values[i].garbage ? { garbage: true } : {}),
+      })
     }
     if (
-      JSON.stringify(columnOverflow.map(o => [o.value, o.row])) !==
-      JSON.stringify(newColumnOverflow.map(o => [o.value, o.row]))
+      JSON.stringify(
+        columnOverflow.map(o => [o.value, o.row, o.garbage === true])
+      ) !==
+      JSON.stringify(
+        newColumnOverflow.map(o => [o.value, o.row, o.garbage === true])
+      )
     ) {
       moved = true
     }
@@ -446,15 +534,23 @@ export function applyGravityStep(state: GameState): boolean {
 
   for (let c = 0; c < cols; c++) {
     // 列内のブロックを行座標 (はみ出しは負、盤面は 0..rows-1) で
-    // 上から順に集める。
-    const entries: { pos: number; value: BlockValue }[] = []
+    // 上から順に集める。お邪魔由来マーク (Issue #159) も値と対で運ぶ。
+    const entries: { pos: number; value: BlockValue; garbage: boolean }[] = []
     const columnOverflow = previousOverflow
       .filter(o => o.col === c)
       .sort((a, b) => a.row - b.row)
-    for (const o of columnOverflow) entries.push({ pos: o.row, value: o.value })
+    for (const o of columnOverflow) {
+      entries.push({ pos: o.row, value: o.value, garbage: o.garbage === true })
+    }
     for (let r = 0; r < rows; r++) {
       const cell = board[r][c]
-      if (cell !== null) entries.push({ pos: r, value: cell })
+      if (cell !== null) {
+        entries.push({
+          pos: r,
+          value: cell,
+          garbage: isGarbageBoardCell(state, r, c),
+        })
+      }
     }
     if (entries.length === 0) continue
 
@@ -468,7 +564,10 @@ export function applyGravityStep(state: GameState): boolean {
     moved = true
 
     // 列を一旦空にしてから、1 セル進めた位置へ書き戻す。
-    for (let r = 0; r < rows; r++) board[r][c] = null
+    for (let r = 0; r < rows; r++) {
+      board[r][c] = null
+      setGarbageMark(state, r, c, false)
+    }
     if (nextOverflow === null) {
       nextOverflow = previousOverflow.filter(o => o.col !== c)
     } else {
@@ -477,9 +576,15 @@ export function applyGravityStep(state: GameState): boolean {
     entries.forEach((entry, i) => {
       const pos = newPositions[i]
       if (pos < 0) {
-        nextOverflow!.push({ value: entry.value, col: c, row: pos })
+        nextOverflow!.push({
+          value: entry.value,
+          col: c,
+          row: pos,
+          ...(entry.garbage ? { garbage: true } : {}),
+        })
       } else {
         board[pos][c] = entry.value
+        setGarbageMark(state, pos, c, entry.garbage)
       }
     })
   }
@@ -560,7 +665,10 @@ export function applyLockedCellsGravityStep(
       )
     }
     for (const cell of targets) {
-      if (cell.row >= 0) board[cell.row][col] = null
+      if (cell.row >= 0) {
+        board[cell.row][col] = null
+        setGarbageMark(state, cell.row, col, false)
+      }
     }
     for (const cell of targets) {
       const target = targetRowOf.get(cell)!
@@ -576,6 +684,10 @@ export function applyLockedCellsGravityStep(
         })
       } else {
         board[cell.row][col] = cell.value
+        // 対象セルはロックしたプレイヤー自身のピースであり、お邪魔由来
+        // マークは付かない (Issue #159)。支持側 (対象外) のセルは動か
+        // ないため、そのマークもそのまま残る。
+        setGarbageMark(state, cell.row, col, false)
       }
     }
   }

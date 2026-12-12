@@ -17,6 +17,12 @@
  * 移行する (数値キュー → 1 セルピース、単一はみ出し → row -1 の
  * はみ出しセル 1 個、cells を持たない fallingBlock → 1 セルピース)。
  *
+ * Issue #159 でお邪魔由来マーク (`garbageCells` / `OverflowCell.garbage`)
+ * を任意項目として追加した。形式の追加のみで破壊的変更ではないため
+ * バージョンは 3 のまま据え置く: 旧形式 (マーク無し) は「お邪魔無し」
+ * としてそのまま復元でき、マークを含む局面を旧バージョンが読む場合も
+ * 未知フィールドとして無視される (色が通常色に戻るだけで局面は壊れない)。
+ *
  * URL クエリ (`?state=...`) に載せる前提のため、出力は `encodeURIComponent` 済みの
  * URL セーフな文字列にする。`deserializeGameState` は対称に `decodeURIComponent` する。
  *
@@ -276,6 +282,7 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     fallingBlock,
     overflowBlock,
     overflowCells,
+    garbageCells,
     nextBlocks,
     score,
     chainCount,
@@ -430,10 +437,17 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
       const key = `${oc.col},${oc.row}`
       if (seen.has(key)) return null
       seen.add(key)
+      // お邪魔由来マーク (Issue #159): 任意項目。ある場合は boolean で
+      // なければ棄却し、true のときだけ復元結果に含める (false は
+      // 「マーク無し」と同一視して往復同一性を保つ)。
+      if (oc.garbage !== undefined && typeof oc.garbage !== 'boolean') {
+        return null
+      }
       validatedOverflow.push({
         value: oc.value,
         col: oc.col as number,
         row: oc.row as number,
+        ...(oc.garbage === true ? { garbage: true } : {}),
       })
     }
   } else if (overflowBlock !== undefined && overflowBlock !== null) {
@@ -452,6 +466,32 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
       col: ob.col as number,
       row: -1,
     })
+  }
+
+  // お邪魔由来マーク (Issue #159): 任意項目。無い場合は「マーク無し」
+  // (Issue #159 以前のセーブは全てこちら — 後方互換)。ある場合は盤面と
+  // 同寸法 (rows × cols) の boolean 二次元配列でなければ棄却する。
+  // 復元結果には true が 1 つでもある場合のみ含める (全 false の
+  // グリッドは「マーク無し」と同一視し、往復同一性を保つ)。
+  let validatedGarbage: boolean[][] | null = null
+  if (garbageCells !== undefined && garbageCells !== null) {
+    if (!Array.isArray(garbageCells) || garbageCells.length !== rowsN) {
+      return null
+    }
+    validatedGarbage = []
+    let anyGarbage = false
+    for (let r = 0; r < rowsN; r++) {
+      const grow = garbageCells[r]
+      if (!Array.isArray(grow) || grow.length !== colsN) return null
+      const validatedGrow: boolean[] = []
+      for (let c = 0; c < colsN; c++) {
+        if (typeof grow[c] !== 'boolean') return null
+        if (grow[c]) anyGarbage = true
+        validatedGrow.push(grow[c])
+      }
+      validatedGarbage.push(validatedGrow)
+    }
+    if (!anyGarbage) validatedGarbage = null
   }
 
   // score / chainCount: 非負の有限数。
@@ -523,6 +563,7 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     status: status as GameStatus,
   }
   if (validatedOverflow.length > 0) restored.overflowCells = validatedOverflow
+  if (validatedGarbage !== null) restored.garbageCells = validatedGarbage
   if (mode !== undefined) restored.mode = mode as GameMode
   if (difficulty !== undefined) {
     restored.difficulty = difficulty as GameDifficulty

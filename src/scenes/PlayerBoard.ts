@@ -44,6 +44,7 @@ import {
   canMoveFallingTo,
   findLandingRow,
   lockFallingBlock,
+  markGarbageBoardCell,
   type LockedCell,
 } from '../game/board'
 import { runChain, settleAfterLock } from '../game/ChainRunner'
@@ -931,6 +932,10 @@ export class PlayerBoard extends Container {
         return
       }
       state.board[landingRow][col] = value
+      // お邪魔由来マーク (Issue #159): 盤面へ入ったお邪魔は値によらず
+      // 灰色で描く。以後このマークは重力・連鎖の移動に値と一緒に追随し、
+      // 消去で一緒に消える (src/game/board.ts の移動系関数が運ぶ)。
+      markGarbageBoardCell(state, landingRow, col)
       placed++
     })
     return { placed, unplaced }
