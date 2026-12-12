@@ -53,6 +53,12 @@ file):
      running the generator reproduces the committed
      src/assets/title-menu-{ja,en}-{versus,problem}.png
      byte-identically (also covered for all outputs by item 6b above).
+
+Issue #208 pins:
+  10. HEADING_ITEMS content: the four result-heading entries
+      (gameover / cleared / win / lose) with their JA/EN labels, and
+      OUTPUT_NAMES covering all 19 generator outputs (logo 1 /
+      menus 10 / headings 8) for the determinism pins in item 6.
 """
 
 import hashlib
@@ -94,11 +100,21 @@ OUTPUT_NAMES = [
     "title-menu-ja-continue.png",
     "title-menu-ja-single.png",
     "title-menu-ja-versus.png",
+    "title-menu-ja-problem.png",
     "title-menu-ja-options.png",
     "title-menu-en-continue.png",
     "title-menu-en-single.png",
     "title-menu-en-versus.png",
+    "title-menu-en-problem.png",
     "title-menu-en-options.png",
+    "result-heading-ja-gameover.png",
+    "result-heading-ja-cleared.png",
+    "result-heading-ja-win.png",
+    "result-heading-ja-lose.png",
+    "result-heading-en-gameover.png",
+    "result-heading-en-cleared.png",
+    "result-heading-en-win.png",
+    "result-heading-en-lose.png",
 ]
 
 
@@ -324,6 +340,19 @@ class MenuItems(unittest.TestCase):
         self.assertEqual(
             {item[0] for item in gen.MENU_ITEMS},
             {"continue", "single", "versus", "problem", "options"},
+        )
+
+
+class HeadingItems(unittest.TestCase):
+    def test_heading_items_content_is_pinned(self):
+        self.assertEqual(
+            gen.HEADING_ITEMS,
+            [
+                ("gameover", "ゲームオーバー", "GAME OVER"),
+                ("cleared", "クリア!", "CLEAR!"),
+                ("win", "あなたの勝ち", "YOU WIN"),
+                ("lose", "あなたの負け", "YOU LOSE"),
+            ],
         )
 
 
