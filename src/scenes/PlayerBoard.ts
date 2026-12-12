@@ -791,6 +791,9 @@ export class PlayerBoard extends Container {
     if (this.renderer === null || this.nextPanel === null) {
       this.initWithState(state)
       this.freezeForResult()
+      // 初期局面のキューが短い (0 / 1 個) 場合、initWithState 内の
+      // setQueue では表示されないため、ここで記録通りに直す。
+      this.nextPanel?.setQueueExact(state.nextBlocks)
       return
     }
     this.state = state
@@ -804,7 +807,10 @@ export class PlayerBoard extends Container {
     this.prevFallingRow =
       state.fallingBlock !== null ? fallingLowestRow(state.fallingBlock) : null
     this.renderer.setState(state)
-    this.nextPanel.setQueue(state.nextBlocks)
+    // リプレイでは記録通りのキュー長 (0 / 1 個) もそのまま表示する:
+    // setQueue は要素不足を弾いて前の局面を持ち越すため、専用の
+    // setQueueExact を使う (Issue #199 レビュー should-1)。
+    this.nextPanel.setQueueExact(state.nextBlocks)
     this.syncPendingGarbage()
   }
 

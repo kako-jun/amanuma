@@ -226,7 +226,7 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
   })
 })
 
-describe('ReplayScene の終了行スタイル (Issue #198)', () => {
+describe('ReplayScene の終了ボタンスタイル (Issue #198、#199 で終了行から操作ボタンへ)', () => {
   function expectClickable(style: TextStyle, fontSize: number, hover = false) {
     expect(style.fontFamily).toBe(CLICKABLE_FONT_FAMILY)
     expect(style.fontSize).toBe(fontSize)
@@ -249,32 +249,29 @@ describe('ReplayScene の終了行スタイル (Issue #198)', () => {
   }
 
   function exitTextOf(scene: ReplayScene): Text {
-    // 終了行のラベルは Issue #203 で辞書化されたため、文言ではなく
-    // クリック可能な唯一の Text (cursor pointer) で特定する。
-    const t = scene.children.find(
-      c => c instanceof Text && c.cursor === 'pointer'
-    )
-    if (!t) throw new Error('終了行が見つからない')
-    return t as Text
+    // Issue #199 で終了行は操作行の「タイトルへ」ボタン (タップ可能な
+    // テキストボタン) へ置き換わったため、その Text を内部参照で特定する。
+    const internals = scene as unknown as { exitButton: { text: Text } }
+    return internals.exitButton.text
   }
 
-  it('TC-198-RP-01: 終了行は通常時に共有クリック可能スタイル (16px) で eventMode static / cursor pointer', () => {
+  it('TC-198-RP-01: 終了ボタンは通常時に共有クリック可能スタイル (20px) で eventMode static / cursor pointer', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
     const exitText = exitTextOf(scene)
-    expectClickable(exitText.style, 16)
+    expectClickable(exitText.style, 20)
     expect(exitText.eventMode).toBe('static')
     expect(exitText.cursor).toBe('pointer')
     scene.destroy()
   })
 
-  it('TC-198-RP-02: 終了行の hover で hover スタイルになり、pointerout で戻り、pointertap で onExit が 1 回呼ばれる', () => {
+  it('TC-198-RP-02: 終了ボタンの hover で hover スタイルになり、pointerout で戻り、pointertap で onExit が 1 回呼ばれる', () => {
     const onExit = vi.fn()
     const scene = new ReplayScene({ onExit })
     const exitText = exitTextOf(scene)
     exitText.emit('pointerover', {} as FederatedPointerEvent)
-    expectClickable(exitText.style, 16, true)
+    expectClickable(exitText.style, 20, true)
     exitText.emit('pointerout', {} as FederatedPointerEvent)
-    expectClickable(exitText.style, 16)
+    expectClickable(exitText.style, 20)
     exitText.emit('pointertap', {} as FederatedPointerEvent)
     expect(onExit).toHaveBeenCalledTimes(1)
     scene.destroy()
@@ -286,7 +283,7 @@ describe('ReplayScene の終了行スタイル (Issue #198)', () => {
 // 観点 C〜F: ReplayScene の構造・安定性・一時停止・キー注記なし (Issue #199)
 // ----------------------------------------------------------------------
 
-import type { FederatedPointerEvent } from 'pixi.js'
+// (FederatedPointerEvent はファイル先頭で import 済み)
 import { CELL_SIZE } from '../constants/colors'
 import type { BlockValue, QueuedPiece } from '../types/GameState'
 import { BoardRenderer } from './BoardRenderer'
@@ -388,7 +385,7 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
     scene.destroy()
   })
 
-  it('C15: ステップ往復と自動送りを繰り返しても盤面の位置・スケールと盤面インスタンスは不変', () => {
+  it('C15: ステップ往復と自動送りを繰り返しても盤面コンテナの位置・スケールと盤面インスタンスは不変 (セル単位のピクセル安定は BoardRenderer の snap テスト B8–B12 が担う)', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
     const snapshots = Array.from({ length: 12 }, (_, i) => [
       stateWith((i + 1) * 10),
@@ -469,17 +466,43 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
     scene.destroy()
   })
 
-  it('C19: 操作テキストは 4 種が各 1 つだけあり、全て eventMode=static で hitArea の高さ 48', () => {
+  it('C19: 操作テキストは 4 種が各 1 つだけあり、全て eventMode=static で hitArea がスロット全体 (幅 = スロット幅、高さ 48、中心 = 基準点)', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
     const texts = collectTexts(scene)
+    // ラベル → スロット幅 (ReplayScene の makeButton 呼び出しと対応。
+    // 終了ボタンは英語ラベルの収まりのため 160)。
+    const slotWidths: Record<string, number> = {
+      前へ: 96,
+      一時停止: 128,
+      次へ: 96,
+      タイトルへ: 160,
+    }
     for (const label of CONTROL_LABELS) {
       const matches = texts.filter(t => t.text === label)
       expect(matches, `label "${label}"`).toHaveLength(1)
       expect(matches[0].eventMode).toBe('static')
-      const hitArea = matches[0].hitArea as { height: number } | null
-      expect(hitArea).not.toBeNull()
+      const slotW = slotWidths[label]
+      const hitArea = matches[0].hitArea as {
+        x: number
+        y: number
+        width: number
+        height: number
+        contains(x: number, y: number): boolean
+      } | null
+      expect(hitArea, `label "${label}"`).not.toBeNull()
+      // 判定矩形はテキスト基準点 (anchor 0.5) を中心にスロット全体を覆う。
+      expect(hitArea!.x).toBe(-slotW / 2)
+      expect(hitArea!.y).toBe(-24)
+      expect(hitArea!.width).toBe(slotW)
       expect(hitArea!.height).toBe(48)
+      // 中心と四隅の内側は含み、1px 外は含まない (配置の固定)。
+      expect(hitArea!.contains(0, 0)).toBe(true)
+      expect(hitArea!.contains(slotW / 2 - 1, 23)).toBe(true)
+      expect(hitArea!.contains(-slotW / 2 + 1, -23)).toBe(true)
+      expect(hitArea!.contains(slotW / 2 + 1, 0)).toBe(false)
+      expect(hitArea!.contains(0, 25)).toBe(false)
+      expect(hitArea!.contains(0, -25)).toBe(false)
     }
     scene.destroy()
   })

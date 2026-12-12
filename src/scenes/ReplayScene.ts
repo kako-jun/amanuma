@@ -121,7 +121,9 @@ export class ReplayScene extends Container {
       this.stepForward()
     )
     this.nextButton = forward
-    const exit = this.makeButton(t('replayToTitle'), 128, () =>
+    // 終了ボタンのスロットは広めに取る: 英語の 'BACK TO TITLE' は
+    // 20px では 128px に収まらず、判定外へ字形がはみ出すため (レビュー nit)。
+    const exit = this.makeButton(t('replayToTitle'), 160, () =>
       this.opts.onExit()
     )
     this.exitButton = exit
