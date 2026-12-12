@@ -25,7 +25,13 @@
  */
 import type { Ticker } from 'pixi.js'
 import { Container } from 'pixi.js'
-import type { BlockValue, FallingBlock, GameState } from '../types/GameState'
+import type {
+  BlockValue,
+  FallingBlock,
+  GameState,
+  PieceCell,
+  QueuedPiece,
+} from '../types/GameState'
 import { CELL_SIZE } from '../constants/colors'
 import { BoardRenderer } from './BoardRenderer'
 import { NextPanel } from './NextPanel'
@@ -47,6 +53,7 @@ import {
   type LockedCell,
 } from '../game/board'
 import { runChain, settleAfterLock } from '../game/ChainRunner'
+import { dropGarbageValues } from '../game/garbage'
 import {
   lockDelayOnRestore,
   refreshLockDelayOnAction,
@@ -56,6 +63,7 @@ import { advanceElapsedMs, is777Clear, isTimeAttack } from '../game/mode'
 import {
   fallingCells,
   fallingLowestRow,
+  inferPieceShape,
   pieceBottomCell,
   pieceMaxDCol,
   pieceMaxDRow,
@@ -96,6 +104,29 @@ export interface PlayerBoardCallbacks {
    * 対戦は達成した側の勝ちとして扱う。
    */
   onTimeAttackComplete?: () => void
+  /**
+   * ピースがロックされた瞬間に 1 回だけ呼ばれる (Issue #168、棋譜記録用)。
+   *
+   * 通常着地 (ロックディレイ満了) とハードドロップの両ロック経路から、
+   * 連鎖シーケンスが始まる前に発火する。引数はロック時のアンカー列と、
+   * 最終セル配置 (アンカー相対の値・オフセット)。lock が no-op だった
+   * 場合は呼ばれない。観測専用で、ゲームの挙動には一切影響しない。
+   */
+  onPieceLocked?: (cells: readonly PieceCell[], anchorCol: number) => void
+  /**
+   * 新しいピースがスポーンした直後に呼ばれる (Issue #168、棋譜記録用)。
+   *
+   * 初期化時の初期ピースと、連鎖シーケンス末尾の次ピーススポーンの
+   * 両方で発火する。スポーンは「前の手の連鎖・お邪魔落下が全て終わった」
+   * 境界でもあるため、観測側はこの発火で前の手を確定できる。
+   */
+  onPieceSpawned?: (piece: QueuedPiece) => void
+  /**
+   * 保留お邪魔がターン境界で盤面へ実際に落ちた際に呼ばれる
+   * (Issue #168、棋譜記録用)。引数は盤内に入った値の並び (配置順)。
+   * 盤内に入らなかった分は含まれない。
+   */
+  onGarbageDropped?: (values: readonly BlockValue[]) => void
 }
 
 /**
@@ -497,12 +528,46 @@ export class PlayerBoard extends Container {
 
     if (state.fallingBlock !== null) {
       this.soundManager?.playSfx('block-spawn')
+      // 棋譜記録 (Issue #168): 初期ピースのスポーンを観測する。
+      this.notifyPieceSpawned(state)
     }
   }
 
   /** 現在の state (参照)。 */
   getState(): GameState | null {
     return this.state
+  }
+
+  /**
+   * スポーン観測の発火 (Issue #168)。現在の fallingBlock を
+   * `QueuedPiece` として再構成して通知する。形状はスポーン時の
+   * セル配置から推定する (`inferPieceShape`)。
+   */
+  private notifyPieceSpawned(state: GameState): void {
+    if (!this.callbacks.onPieceSpawned) return
+    const falling = state.fallingBlock
+    if (falling === null) return
+    const cells = fallingCells(falling).map(c => ({ ...c }))
+    this.callbacks.onPieceSpawned({ shape: inferPieceShape(cells), cells })
+  }
+
+  /**
+   * ロック観測の発火 (Issue #168)。ロック前の fallingBlock (アンカー
+   * 位置) と固定されたセル一覧から、アンカー相対の最終セル配置を
+   * 復元して通知する。
+   */
+  private notifyPieceLocked(
+    fallingBefore: FallingBlock,
+    locked: readonly LockedCell[]
+  ): void {
+    if (!this.callbacks.onPieceLocked) return
+    const anchorRow = Math.round(fallingBefore.row)
+    const cells: PieceCell[] = locked.map(lc => ({
+      value: lc.value,
+      dCol: lc.col - fallingBefore.col,
+      dRow: lc.row - anchorRow,
+    }))
+    this.callbacks.onPieceLocked(cells, fallingBefore.col)
   }
 
   private refractionAttached = false
@@ -832,6 +897,10 @@ export class PlayerBoard extends Container {
           // その場合は下記の通りタイマーを尽きた状態で保持して固定を
           // 再試行させるため、settle 対象もその再試行で改めて記録される。
           this.pendingSettleCells = lockFallingBlock(state)
+          // 棋譜記録 (Issue #168): 実際に固定できた場合だけロックを観測する。
+          if (this.pendingSettleCells !== null) {
+            this.notifyPieceLocked(expiringBlock, this.pendingSettleCells)
+          }
           if (
             state.fallingBlock !== null &&
             state.fallingBlock === expiringBlock
@@ -1011,31 +1080,14 @@ export class PlayerBoard extends Container {
     state: GameState,
     queue: readonly BlockValue[]
   ): { placed: number; unplaced: BlockValue[] } {
-    const unplaced: BlockValue[] = []
-    let placed = 0
-    queue.forEach((value, i) => {
-      const col = i % state.cols
-      // 自列にはみ出しが居る列は、row 0 の上に既に乗っているため満杯扱い。
-      if ((state.overflowCells ?? []).some(o => o.col === col)) {
-        unplaced.push(value)
-        return
-      }
-      let topRow = -1
-      for (let r = 0; r < state.rows; r++) {
-        if (state.board[r][col] !== null) {
-          topRow = r
-          break
-        }
-      }
-      const landingRow = topRow === -1 ? state.rows - 1 : topRow - 1
-      if (landingRow < 0) {
-        unplaced.push(value)
-        return
-      }
-      state.board[landingRow][col] = value
-      placed++
-    })
-    return { placed, unplaced }
+    // 配置規則の実体は純粋関数 `dropGarbageValues` (src/game/garbage.ts)
+    // に一本化されている (棋譜リプレイと共有するため, Issue #168)。
+    const result = dropGarbageValues(state, queue)
+    // 棋譜記録 (Issue #168): 盤内に入った値だけを観測する。
+    if (result.placedValues.length > 0) {
+      this.callbacks.onGarbageDropped?.(result.placedValues)
+    }
+    return { placed: result.placedValues.length, unplaced: result.unplaced }
   }
 
   /**
@@ -1146,6 +1198,9 @@ export class PlayerBoard extends Container {
         // 新ブロックは空中フェーズから始まる (Issue #71)。
         this.airPhaseRemainingMs = AIR_PHASE_MS
         this.soundManager?.playSfx('block-spawn')
+        // 棋譜記録 (Issue #168): 次ピースのスポーンを観測する。この時点で
+        // 前の手の連鎖・お邪魔落下は全て終わっている。
+        this.notifyPieceSpawned(state)
         this.endChainSequence(seq)
       })
       .catch(() => {
@@ -1400,6 +1455,10 @@ export class PlayerBoard extends Container {
     this.clearLockDelay()
     // Issue #143: 通常着地パスと同じく、固定されたセルを settle 対象に記録。
     this.pendingSettleCells = lockFallingBlock(state)
+    // 棋譜記録 (Issue #168): 実際に固定できた場合だけロックを観測する。
+    if (this.pendingSettleCells !== null) {
+      this.notifyPieceLocked(falling, this.pendingSettleCells)
+    }
     const locked = state.fallingBlock === null
     if (locked && !touchdownFeedbackFired) {
       // はみ出し着地 (最下セルが盤面より上) は通常パスと同様 onLand を出さない。

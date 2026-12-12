@@ -72,6 +72,26 @@ export const PIECE_SHAPE_WEIGHTS: readonly {
   { shape: 'straight', weight: 0.1 },
 ]
 
+/**
+ * セル配置 (スポーン時の正規形) から形状を推定する。
+ *
+ * 落下ブロック (`FallingBlock`) は形状名を持たないため、オフセット
+ * 集合を `SHAPE_CELL_OFFSETS` と照合して復元する。照合できない
+ * 手構築ピースは `single` に倒す。mutate しない。
+ */
+export function inferPieceShape(cells: readonly PieceCell[]): PieceShape {
+  const key = (list: readonly { dCol: number; dRow: number }[]): string =>
+    list
+      .map(c => `${c.dCol},${c.dRow}`)
+      .sort()
+      .join('|')
+  const target = key(cells)
+  for (const shape of Object.keys(SHAPE_CELL_OFFSETS) as PieceShape[]) {
+    if (key(SHAPE_CELL_OFFSETS[shape]) === target) return shape
+  }
+  return 'single'
+}
+
 /** 値 1 つだけの 1 セルピースを作る (旧形式・お題キューの移行用)。 */
 export function singleCellPiece(value: BlockValue): QueuedPiece {
   return { shape: 'single', cells: [{ value, dCol: 0, dRow: 0 }] }

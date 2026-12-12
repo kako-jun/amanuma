@@ -16,7 +16,10 @@ import { PlayerBoard } from './PlayerBoard'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import { spawnNextBlock } from '../game/spawn'
-import { isTimeAttack } from '../game/mode'
+import { gameDifficultyOf, gameModeOf, isTimeAttack } from '../game/mode'
+import { KifuRecorder, queuedPieceToKifu } from '../kifu/recorder'
+import { encodeBoardRows } from '../kifu/boardCodec'
+import type { KifuRecord } from '../kifu/types'
 import { scoreGainForClear, type NixieDisplayMode } from '../game/scoreDisplay'
 import {
   SCORE_TOP_PX,
@@ -46,6 +49,12 @@ export class GameScene {
   private restartSource: RestartSource | null = null
   private inputUnsubscribers: (() => void)[] = []
   private onExitToTitle: (() => void) | null = null
+  /**
+   * 棋譜レコーダ (Issue #168)。`initWithState` のたびに新しい対戦として
+   * 記録を開始し、PlayerBoard の観測コールバックで着手を集める。
+   * 記録は観測のみで、ゲームの挙動・タイミング・乱数消費には影響しない。
+   */
+  readonly kifuRecorder = new KifuRecorder()
   /** ゲームオーバー通知 (Issue #21、ResultScene 遷移用)。 */
   onGameOver: (() => void) | null = null
   /** タイムアタック 777 達成通知 (Issue #108、ResultScene 遷移用)。 */
@@ -97,6 +106,29 @@ export class GameScene {
           this.scoreDisplay.notifyGain(
             scoreGainForClear(clearedCount, chainLevel)
           )
+          // 棋譜記録 (Issue #168): 消去ステップを観測中の手へ集計する。
+          this.kifuRecorder.recordChainStep(0, clearedCount, chainLevel)
+        },
+        // 棋譜記録 (Issue #168): ロック / スポーン / お邪魔落下の観測。
+        onPieceLocked: (cells, anchorCol) => {
+          this.kifuRecorder.recordLock(
+            0,
+            anchorCol,
+            cells,
+            this.board.getState()?.score ?? 0
+          )
+        },
+        onPieceSpawned: piece => {
+          // スポーンは前の手の全解決が終わった境界: 前の手を現在スコアで
+          // 確定してから、新しいピースを記録する。
+          this.kifuRecorder.closePending(
+            0,
+            this.board.getState()?.score ?? 0
+          )
+          this.kifuRecorder.recordSpawn(0, queuedPieceToKifu(piece))
+        },
+        onGarbageDropped: values => {
+          this.kifuRecorder.recordGarbageDropped(0, values)
         },
       },
       soundManager
@@ -193,6 +225,16 @@ export class GameScene {
    * 親 (誌面 Container) 側で配置を決める。
    */
   initWithState(state: GameState): void {
+    // 棋譜記録 (Issue #168): 盤面初期化 (初期ピースのスポーン観測が
+    // その中で発火する) より前に、新しい対戦として記録を開始する。
+    this.kifuRecorder.startGame({
+      mode: gameModeOf(state),
+      difficulty: gameDifficultyOf(state),
+      versus: false,
+      cols: state.cols,
+      rows: state.rows,
+      initialBoards: [encodeBoardRows(state)],
+    })
     this.board.initWithState(state)
     // 表示器のモードを state に合わせる (Issue #108 × #109): タイム
     // アタックなら `time` モードへ、それ以外なら `full` モードへ。
@@ -261,6 +303,27 @@ export class GameScene {
   /** 現在の state (デバッグ・テスト用、参照を返す)。 */
   getState(): GameState | null {
     return this.board.getState()
+  }
+
+  /**
+   * 棋譜を確定して返す (Issue #168)。結果表示のタイミングで main.ts が
+   * 呼ぶ。未開始 / 終端でない局面では null。
+   * 結果の規約: シングルでは kind は `gameover` (水面ルール) か
+   * `timeAttack` (777 達成)、winner は null (docs/kifu.md 参照)。
+   */
+  finishKifu(): KifuRecord | null {
+    const state = this.board.getState()
+    if (state === null || !this.kifuRecorder.isRecording) return null
+    if (state.status !== 'gameover' && state.status !== 'cleared') return null
+    return this.kifuRecorder.finish(
+      {
+        kind: state.status === 'cleared' ? 'timeAttack' : 'gameover',
+        winner: null,
+        scores: [state.score],
+        elapsedMs: state.elapsedMs ?? 0,
+      },
+      [encodeBoardRows(state)]
+    )
   }
 
   /**

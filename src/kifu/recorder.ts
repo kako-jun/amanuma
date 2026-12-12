@@ -16,10 +16,11 @@ import type {
   GameDifficulty,
   GameMode,
   PieceCell,
-  PieceShape,
   QueuedPiece,
 } from '../types/GameState'
-import { SHAPE_CELL_OFFSETS } from '../game/piece'
+import { inferPieceShape } from '../game/piece'
+
+export { inferPieceShape }
 import {
   KIFU_FORMAT,
   KIFU_VERSION,
@@ -37,27 +38,6 @@ export function cellsToTriples(
   return cells.map(
     c => [c.value, c.dCol, c.dRow] as const
   ) as KifuCellTriple[]
-}
-
-/**
- * スポーン時のセル配置 (正規形) から形状を推定する。
- *
- * 落下ブロック (`FallingBlock`) は形状名を持たないため、スポーン時の
- * オフセット集合を `SHAPE_CELL_OFFSETS` と照合して復元する。照合でき
- * ない手構築ピースは `single` に倒す (形状は情報用途であり、再生は
- * セル配置そのものを使うため再生結果には影響しない)。
- */
-export function inferPieceShape(cells: readonly PieceCell[]): PieceShape {
-  const key = (list: readonly { dCol: number; dRow: number }[]): string =>
-    list
-      .map(c => `${c.dCol},${c.dRow}`)
-      .sort()
-      .join('|')
-  const target = key(cells)
-  for (const shape of Object.keys(SHAPE_CELL_OFFSETS) as PieceShape[]) {
-    if (key(SHAPE_CELL_OFFSETS[shape]) === target) return shape
-  }
-  return 'single'
 }
 
 /** `QueuedPiece` を棋譜のピース表現へ変換する。 */
