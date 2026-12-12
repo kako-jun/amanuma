@@ -14,6 +14,10 @@
   - P1 の Next パネル横の空きは 52px → 84px になり、英語ラベル「ON DECK」(61.9px 幅) を置いた場合でも P2 盤面まで 22.1px のクリアランスが残る寸法になった (なお #73 の最終決定でラベル自体は撤去された)
 ## Unreleased
 
+- **PWA 対応を追加した (#196)**
+  - 姉妹アプリ esuna の方式に倣い、`public/manifest.webmanifest` (name/short_name は `amanuma`、theme_color / background_color は `#0f0f1a`、display は standalone) と `public/sw.js` (network-first + ランタイムキャッシュ、CACHE_NAME はビルド時に JST のビルド日を `amanuma-YYYY-MM-DD` へスタンプ) を追加し、`index.html` から manifest リンク + apple-touch-icon + Service Worker 登録を行うようにした。ビルドスクリプト (`package.json` の `build`) に esuna と同じ dist/sw.js へのスタンプ工程を追加した
+  - orientation は esuna の portrait と異なり `any` とした (amanuma は縦長 / 横長レイアウトの両対応のため)
+  - アイコンは、水色の水と暖色 (オレンジ / コーラル / 金) のブロックが入った台形ビーカー (口広・底細) を紺背景 `#0f0f1a` に描いた文字なしの生成アート。512 は maskable 兼用 (esuna 流儀) だが、原画の被写体は中央 ~80% の正方形には収まる一方で口・底の角が Ø80% の円からはみ出していた (実測: 最大半径は半幅比 0.953、被写体画素の 3.26% が円外) ため、生成スクリプトが被写体を実測して最大半径が半幅比 0.78 (円の内側、AA 余白込み) になるよう原画を ≈0.82 倍に縮小し、原画の端からサンプリングした背景色のキャンバス中央に合成する (生成後の 512 で円外の被写体画素 0% を実測確認)。apple-touch-icon は Apple 慣例の 180×180 を別途 `public/apple-touch-icon.png` として同じ処理で生成し、`index.html` のリンク先もそちらに変更した。原画は `tools/pwa-icon-source.png`、出力 `public/pwa-icon-192.png` / `public/pwa-icon-512.png` / `public/apple-touch-icon.png` はコミット済みスクリプト `tools/make-pwa-icons.py` で決定的に生成する。48px へ縮小してもビーカーとブロックが判別できることを目視確認した
 - **タイトル画面フッターの左右位置を揃えた (#202)**
   - 訪問カウンタ (`#visit-counter`) の左端を 12px → 20px に変更し、タイトル画面の共有端マージン (`TITLE_EDGE_MARGIN_PX` = 20px、ロゴの左マージン) と揃えた。ビルドバージョン (`#build-version`) は `margin-left: auto` で右寄せし、右端を画面右端から 20px の位置に置くようにした (Issue #112 で両方とも左下に寄せていた配置からの変更)。メニューの下マージンは 28px (ゲームビュー単位) で、標準レイアウトでは最下部の細いフッターバーは右下のメニュー積みと重ならない (縦・横キャプチャで確認済み)。フッターの下パディング・文字まわり (フォントサイズ・色・不透明度) は不変で、表示は従来通りタイトル画面のみ
 - **リザルトの入力猶予期間中はボタンと棋譜行を無効表示にした (#197)**

@@ -7,6 +7,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="theme-color" content="#0f0f1a" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <!-- DESIGN.md 指定のフォント (Inter)。
          PIXI.Text 側で fontFamily に "Inter, system-ui, sans-serif" を指定しているため、
          ここで Google Fonts から読み込んでおく。 -->
@@ -26,5 +28,12 @@
       <span id="build-version"></span>
     </footer>
     <script type="module" src="/src/main.ts"></script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function(e) {
+          console.error('Service Worker registration failed:', e)
+        })
+      }
+    </script>
   </body>
 </html>
