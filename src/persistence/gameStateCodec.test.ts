@@ -1962,3 +1962,76 @@ describe('gameStateCodec のお邪魔由来マーク検証 (Issue #159)', () => 
     expect(restored!.garbageCells).toEqual(garbageCells)
   })
 })
+
+describe('gameStateCodec の moves (Issue #176)', () => {
+  it('M176-CDC-01: moves:42 が往復で保存され、moves:0 も「在る」値として往復する', () => {
+    const state = makeState({ moves: 42 })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored?.moves).toBe(42)
+    expect(restored).toEqual(state)
+
+    const zero = makeState({ moves: 0 })
+    const restoredZero = deserializeGameState(serializeGameState(zero))
+    expect(restoredZero?.moves).toBe(0)
+    expect(restoredZero && 'moves' in restoredZero).toBe(true)
+    expect(restoredZero).toEqual(zero)
+  })
+
+  it('M176-CDC-02: moves キーが無い state は、復元結果にも moves を持たない', () => {
+    const state = makeState()
+    expect('moves' in state).toBe(false)
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+    expect(restored && 'moves' in restored).toBe(false)
+  })
+
+  it('M176-CDC-03: moves: null は明示的に不正で全体が null になる', () => {
+    const env = encodeRaw({
+      v: GAME_STATE_FORMAT_VERSION,
+      state: { ...makeState(), moves: null },
+    })
+    expect(deserializeGameState(env)).toBeNull()
+  })
+
+  it('M176-CDC-04: 不正な moves (負値・非整数・文字列・真偽値・オブジェクト・配列) は全体が null になる', () => {
+    // NaN / Infinity はここには含めない: JSON.stringify は両者を
+    // null へ変換するため、encodeRaw 経由では M176-CDC-03 の
+    // 明示的 null ケースと重複し、デコーダの数値検証を実際には
+    // 通らない (レビュー N4)。非有限値は M176-CDC-04b で扱う。
+    const invalid: unknown[] = [-1, 1.5, '42', true, {}, []]
+    for (const moves of invalid) {
+      const env = encodeRaw({
+        v: GAME_STATE_FORMAT_VERSION,
+        state: { ...makeState(), moves },
+      })
+      expect(deserializeGameState(env)).toBeNull()
+    }
+  })
+
+  it('M176-CDC-04b: 非有限な moves は手書きペイロードの 1e999 リテラル経由で実際に検証へ届き、全体が null になる', () => {
+    // デコーダは文字列専用で、JSON には NaN リテラルが存在せず
+    // Infinity リテラルも無いため、stringify 経由では非有限値を
+    // 届けられない。代わりに JSON テキストへ指数リテラル 1e999 を
+    // 手書きする: JSON.parse はこれを Infinity として読み取るため、
+    // デコーダの数値検証 (Number.isInteger 等) が実際に働く。
+    function encodeWithMovesToken(token: string): string {
+      const base = JSON.stringify({
+        v: GAME_STATE_FORMAT_VERSION,
+        state: { ...makeState(), moves: 0 },
+      })
+      const replaced = base.replace('"moves":0', `"moves":${token}`)
+      expect(replaced).not.toBe(base)
+      return encodeURIComponent(replaced)
+    }
+    for (const token of ['1e999', '-1e999']) {
+      const env = encodeWithMovesToken(token)
+      // ペイロードが本当に非有限値として parse されること (検証に
+      // 届いていること) を先に固定する。
+      const parsed = JSON.parse(decodeURIComponent(env)) as {
+        state: { moves: number }
+      }
+      expect(Number.isFinite(parsed.state.moves)).toBe(false)
+      expect(deserializeGameState(env)).toBeNull()
+    }
+  })
+})

@@ -784,3 +784,94 @@ describe('ResultScene の detailText (Issue #169)', () => {
     }
   })
 })
+
+describe('ResultScene の手数表示 (Issue #176)', () => {
+  interface ResultInternals {
+    scoreText: Text | null
+  }
+  const internals = (s: ResultScene): ResultInternals =>
+    s as unknown as ResultInternals
+
+  const scenes: ResultScene[] = []
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  function build(opts: {
+    kind: ResultKind
+    score?: number
+    elapsedMs?: number
+    moves?: number
+    detailText?: string
+  }): ResultScene {
+    const s = new ResultScene({
+      ...opts,
+      onRestart: () => {},
+      onTitle: () => {},
+    })
+    scenes.push(s)
+    return s
+  }
+
+  function allTexts(s: ResultScene): string[] {
+    return s.children
+      .filter((c): c is Text => c instanceof Text)
+      .map(c => c.text)
+  }
+
+  it('M176-RS-01: gameover + score + moves は "SCORE: 1234 / 7 手"', () => {
+    const s = build({ kind: 'gameover', score: 1234, moves: 7 })
+    expect(internals(s).scoreText?.text).toBe('SCORE: 1234 / 7 手')
+  })
+
+  it('M176-RS-02: timeAttack + elapsedMs + moves は "TIME: 1:01.001 / 7 手" で SCORE 行は無い', () => {
+    const s = build({ kind: 'timeAttack', elapsedMs: 61001, moves: 7 })
+    expect(internals(s).scoreText?.text).toBe('TIME: 1:01.001 / 7 手')
+    expect(allTexts(s).some(t => t.includes('SCORE:'))).toBe(false)
+  })
+
+  it('M176-RS-03: 主表示が無い win + moves だけなら手数だけの行になる', () => {
+    const s = build({ kind: 'win', moves: 5 })
+    expect(internals(s).scoreText).not.toBeNull()
+    expect(internals(s).scoreText?.text).toBe('5 手')
+  })
+
+  it('M176-RS-04: moves 無しでは従来表示とバイト同一 (回帰)', () => {
+    const g = build({ kind: 'gameover', score: 1234 })
+    expect(internals(g).scoreText?.text).toBe('SCORE: 1234')
+    const t = build({ kind: 'timeAttack', elapsedMs: 5000 })
+    expect(internals(t).scoreText?.text).toBe('TIME: 0:05.000')
+  })
+
+  it('M176-RS-05: moves のサニタイズ (0 はそのまま、負値・NaN は 0、小数は切り捨て)', () => {
+    expect(
+      internals(build({ kind: 'gameover', score: 100, moves: 0 })).scoreText
+        ?.text
+    ).toBe('SCORE: 100 / 0 手')
+    expect(
+      internals(build({ kind: 'gameover', score: 100, moves: -3 })).scoreText
+        ?.text
+    ).toBe('SCORE: 100 / 0 手')
+    expect(
+      internals(build({ kind: 'gameover', score: 100, moves: 7.9 })).scoreText
+        ?.text
+    ).toBe('SCORE: 100 / 7 手')
+    expect(
+      internals(build({ kind: 'gameover', score: 100, moves: Number.NaN }))
+        .scoreText?.text
+    ).toBe('SCORE: 100 / 0 手')
+  })
+
+  it('M176-RS-06: detailText がある場合は moves prop を無視して detailText をそのまま出す', () => {
+    const s = build({
+      kind: 'timeAttack',
+      score: 9999,
+      elapsedMs: 61001,
+      moves: 3,
+      detailText: '3 手 / SCORE: 1200',
+    })
+    expect(internals(s).scoreText?.text).toBe('3 手 / SCORE: 1200')
+  })
+})

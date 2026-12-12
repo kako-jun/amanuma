@@ -41,6 +41,7 @@ import { UI_P1, UI_P2 } from '../constants/colors'
 interface Internals {
   fallbackScore: Text | null
   fallbackDelta: Text | null
+  fallbackMoves: Text | null
   fallbackTime: Text | null
 }
 
@@ -83,6 +84,7 @@ interface ArtworkInternals {
   layout: NixieUnitLayout
   scoreRow: GlyphRowInternals | null
   deltaRow: GlyphRowInternals | null
+  movesRow: GlyphRowInternals | null
   timeRow: GlyphRowInternals | null
 }
 
@@ -621,6 +623,294 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
   })
 })
 
+describe('NixieScoreDisplay の手数表示 (Issue #176, fallback)', () => {
+  let displays: NixieScoreDisplay[] = []
+
+  afterEach(() => {
+    for (const d of displays) d.destroy({ children: true })
+    displays = []
+    vi.restoreAllMocks()
+  })
+
+  function make(
+    options: ConstructorParameters<typeof NixieScoreDisplay>[0]
+  ): NixieScoreDisplay {
+    const d = new NixieScoreDisplay(options)
+    displays.push(d)
+    return d
+  }
+
+  it('M176-NXD-01: 初期表示は 000 (full / score とも)。time モードは手数を持たない', () => {
+    const full = make({ mode: 'full' })
+    expect(full.getMovesString()).toBe('000')
+    expect(internals(full).fallbackMoves?.text).toBe('000')
+
+    const score = make({ mode: 'score' })
+    expect(score.getMovesString()).toBe('000')
+    expect(internals(score).fallbackMoves?.text).toBe('000')
+
+    const time = make({ mode: 'time' })
+    expect(internals(time).fallbackMoves).toBeNull()
+    expect((time as unknown as { movesRow: unknown }).movesRow).toBeNull()
+  })
+
+  it('M176-NXD-02: setMoves は 3 桁 0 埋めで追従し、1000 では伸びる', () => {
+    const d = make({ mode: 'full' })
+    d.setMoves(7)
+    expect(d.getMovesString()).toBe('007')
+    expect(internals(d).fallbackMoves?.text).toBe('007')
+    d.setMoves(1000)
+    expect(d.getMovesString()).toBe('1000')
+    expect(internals(d).fallbackMoves?.text).toBe('1000')
+  })
+
+  it('M176-NXD-03: 上限付きは 7/10、上限を外すと 007 に戻る', () => {
+    const d = make({ mode: 'full' })
+    d.setMoves(7, 10)
+    expect(d.getMovesString()).toBe('7/10')
+    expect(internals(d).fallbackMoves?.text).toBe('7/10')
+    d.setMoves(7, null)
+    expect(d.getMovesString()).toBe('007')
+    expect(internals(d).fallbackMoves?.text).toBe('007')
+  })
+
+  it('M176-NXD-04: setMoves は変化時のみ fallback text を書き換える (同値・同整形値は冪等)', () => {
+    const d = make({ mode: 'full' })
+    const text = internals(d).fallbackMoves!
+    const setSpy = vi.spyOn(text, 'text', 'set')
+
+    d.setMoves(0)
+    expect(setSpy).toHaveBeenCalledTimes(0)
+
+    d.setMoves(7)
+    expect(setSpy).toHaveBeenCalledTimes(1)
+    expect(setSpy.mock.calls[0][0]).toBe('007')
+
+    d.setMoves(7)
+    expect(setSpy).toHaveBeenCalledTimes(1)
+
+    // 7.9 は整形後に '007' と同値になるため再描画しない。
+    d.setMoves(7.9)
+    expect(setSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('M176-NXD-05: 手数が同値でも上限だけ変われば再描画する', () => {
+    const d = make({ mode: 'full' })
+    const text = internals(d).fallbackMoves!
+    const setSpy = vi.spyOn(text, 'text', 'set')
+
+    d.setMoves(7)
+    expect(setSpy).toHaveBeenCalledTimes(1)
+    expect(setSpy.mock.calls[0][0]).toBe('007')
+
+    d.setMoves(7, 10)
+    expect(setSpy).toHaveBeenCalledTimes(2)
+    expect(setSpy.mock.calls[1][0]).toBe('7/10')
+
+    d.setMoves(7, 20)
+    expect(setSpy).toHaveBeenCalledTimes(3)
+    expect(setSpy.mock.calls[2][0]).toBe('7/20')
+
+    d.setMoves(7, undefined)
+    expect(setSpy).toHaveBeenCalledTimes(4)
+    expect(setSpy.mock.calls[3][0]).toBe('007')
+  })
+
+  it('M176-NXD-12 (N2): fallback (full) の手数 text は手数グリフ高さを使い、スロット下端へ揃う', () => {
+    const d = make({ mode: 'full', scale: 1 })
+    const layout = nixieUnitLayout(1, 'full')
+    const fb = internals(d).fallbackMoves!
+    // フォントサイズは artwork の手数グリフ高さ (18 * scale) と一致する。
+    expect(fb.style.fontSize).toBe(18)
+    expect(layout.movesRow).not.toBeNull()
+    const slotBottom = layout.movesRow!.y + layout.movesRow!.height
+    // 下端揃え: 描画側は naturalHeight を測って y = slotBottom −
+    // naturalHeight * fit と置く。jsdom では Canvas 計測ができず
+    // naturalHeight は 0 に倒れる (refreshMovesRow の try/catch) ため、
+    // このハーネスでは y 自体がスロット下端に一致することで固定する
+    // (実 Canvas では y + 描画高さがスロット下端になる同式)。
+    expect(fb.y).toBeCloseTo(slotBottom, 5)
+    d.setMoves(7)
+    expect(fb.y).toBeCloseTo(slotBottom, 5)
+  })
+
+  it('M176-NXD-10: reset 後は手数表示が 000 に戻る (リセット契約)', () => {
+    const d = make({ mode: 'full' })
+    d.setMoves(7)
+    expect(d.getMovesString()).toBe('007')
+    d.reset()
+    expect(d.getMovesString()).toBe('000')
+    expect(internals(d).fallbackMoves?.text).toBe('000')
+  })
+})
+
+describe('NixieScoreDisplay の手数表示 (Issue #176, artwork)', () => {
+  let displays: NixieScoreDisplay[] = []
+
+  afterEach(() => {
+    for (const d of displays) d.destroy({ children: true })
+    displays = []
+    vi.restoreAllMocks()
+  })
+
+  function make(
+    options: ConstructorParameters<typeof NixieScoreDisplay>[0]
+  ): NixieScoreDisplay {
+    const d = new NixieScoreDisplay(options)
+    displays.push(d)
+    return d
+  }
+
+  it('M176-NXD-06: full (scale 1) の手数行はスコア行左端の空きに置かれ、スコア行と重ならない', () => {
+    const d = make({ mode: 'full', scale: 1, textures: artworkTextures() })
+    expect(d.renderMode).toBe('artwork')
+    const { layout, scoreRow, movesRow } = artworkInternals(d)
+
+    d.setMoves(7)
+    const labels = visibleSprites(movesRow!).map(s =>
+      Number(textureLabel(s).replace('digit-', ''))
+    )
+    expect(labels).toEqual([0, 0, 7])
+    expect(movesRow!.container.x).toBe(layout.padX)
+    expect(movesRow!.container.y).toBe(layout.movesRow!.y)
+    // 右端はスコア行の左端を超えない。
+    expect(movesRow!.container.x + movesRow!.width).toBeLessThanOrEqual(
+      scoreRow!.container.x
+    )
+
+    d.setMoves(999)
+    expect(movesRow!.container.x + movesRow!.width).toBeLessThanOrEqual(
+      scoreRow!.container.x
+    )
+
+    // 4 桁へ伸びた場合も同じ不変条件を要求する (既知の重なりリスク)。
+    d.setMoves(1000)
+    expect(d.getMovesString()).toBe('1000')
+    expect(movesRow!.container.x + movesRow!.width).toBeLessThanOrEqual(
+      scoreRow!.container.x
+    )
+
+    d.setMoves(1000, 10)
+    expect(d.getMovesString()).toBe('1000/10')
+    expect(movesRow!.container.x + movesRow!.width).toBeLessThanOrEqual(
+      scoreRow!.container.x
+    )
+  })
+
+  it('M176-NXD-07: score (scale 0.62) の手数行は小表示行の右端に置かれ、差分行と重ならない', () => {
+    const d = make({
+      mode: 'score',
+      scale: 0.62,
+      textures: artworkTextures(),
+    })
+    const { layout, deltaRow, movesRow } = artworkInternals(d)
+
+    d.setMoves(7)
+    expect(movesRow!.container.x + movesRow!.width).toBeCloseTo(
+      d.unitWidth - layout.padX,
+      10
+    )
+    expect(movesRow!.container.y).toBe(layout.smallRow.y)
+
+    // 最大級の差分 (+16760) が出ている間も、差分行の右端は
+    // 手数行の左端を超えない。
+    d.notifyGain(16760)
+    expect(d.getDeltaString()).toBe('+16760')
+    expect(deltaRow!.container.x + deltaRow!.width).toBeLessThanOrEqual(
+      movesRow!.container.x
+    )
+
+    d.setMoves(7, 10)
+    expect(d.getMovesString()).toBe('7/10')
+    expect(deltaRow!.container.x + deltaRow!.width).toBeLessThanOrEqual(
+      movesRow!.container.x
+    )
+  })
+
+  it('M176-NXD-08: slash テクスチャが無い場合はスロット幅だけ確保して描かない (桁位置は不変)', () => {
+    const noSlashTextures = artworkTextures()
+    noSlashTextures.slash = null
+    const noSlash = make({ mode: 'full', scale: 1, textures: noSlashTextures })
+    const withSlashTextures = artworkTextures()
+    withSlashTextures.slash = fakeTexture('slash')
+    const withSlash = make({
+      mode: 'full',
+      scale: 1,
+      textures: withSlashTextures,
+    })
+
+    noSlash.setMoves(7, 10)
+    withSlash.setMoves(7, 10)
+    expect(noSlash.getMovesString()).toBe('7/10')
+
+    const rowNo = artworkInternals(noSlash).movesRow!
+    const rowWith = artworkInternals(withSlash).movesRow!
+    const spritesNo = rowNo.container.children as Sprite[]
+    const spritesWith = rowWith.container.children as Sprite[]
+    // '7/10' は 4 グリフ。'/' (添字 1) だけが不可視になり、
+    // 後続グリフ (添字 2, 3) の x は slash 有りの表示と一致する
+    // (= スロット幅が保持され桁位置がずれない)。
+    expect(spritesNo).toHaveLength(4)
+    expect(spritesNo[1].visible).toBe(false)
+    expect(spritesWith[1].visible).toBe(true)
+    expect(spritesNo[2].x).toBe(spritesWith[2].x)
+    expect(spritesNo[3].x).toBe(spritesWith[3].x)
+    expect(rowNo.width).toBe(rowWith.width)
+  })
+
+  it('M176-NXD-11 (S1): full でスコアが 7 桁 (1000000) へ伸びても手数行は実際のスコア行左端を超えない', () => {
+    const d = make({ mode: 'full', scale: 1, textures: artworkTextures() })
+    d.setScore(1000000)
+    expect(d.getScoreString()).toBe('1000000')
+    const { scoreRow, movesRow } = artworkInternals(d)
+    const scoreLeft = scoreRow!.container.x
+
+    d.setMoves(7)
+    expect(d.getMovesString()).toBe('007')
+    expect(movesRow!.container.x + movesRow!.width).toBeLessThanOrEqual(
+      scoreLeft
+    )
+
+    // 上限形でも同じ不変条件を満たす。
+    d.setMoves(7, 10)
+    expect(d.getMovesString()).toBe('7/10')
+    expect(movesRow!.container.x + movesRow!.width).toBeLessThanOrEqual(
+      scoreLeft
+    )
+
+    // スコアを後から 7 桁へ伸ばした場合も手数行が再フィットする。
+    const d2 = make({ mode: 'full', scale: 1, textures: artworkTextures() })
+    d2.setMoves(7)
+    d2.setScore(1000000)
+    const rows2 = artworkInternals(d2)
+    expect(
+      rows2.movesRow!.container.x + rows2.movesRow!.width
+    ).toBeLessThanOrEqual(rows2.scoreRow!.container.x)
+  })
+
+  it('M176-NXD-09: ユニット寸法は手数の桁が伸びても layout のまま不変 (artwork / fallback 両方)', () => {
+    const cases: ['full' | 'score', number][] = [
+      ['full', 1],
+      ['score', 0.62],
+    ]
+    for (const [mode, scale] of cases) {
+      const layout = nixieUnitLayout(scale, mode)
+      const art = make({ mode, scale, textures: artworkTextures() })
+      const fb = make({ mode, scale })
+      for (const d of [art, fb]) {
+        expect(d.unitWidth).toBe(layout.width)
+        expect(d.unitHeight).toBe(layout.height)
+        d.setMoves(1000)
+        expect(d.unitWidth).toBe(layout.width)
+        expect(d.unitHeight).toBe(layout.height)
+        d.setMoves(7, 10)
+        expect(d.unitWidth).toBe(layout.width)
+        expect(d.unitHeight).toBe(layout.height)
+      }
+    }
+  })
+})
+
 /**
  * NixieScoreDisplay の質感処理 (Issue #177): 数字の濃さ (ColorMatrix)、
  * 柔らかい影、桁ごとの明滅。描画だけの処理であり、レイアウト・表示
@@ -688,30 +978,35 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     }
   })
 
-  it('NXD-26: jsdom (影テクスチャ null) では例外なく構築でき、影は付かず、子の数と順序は #177 以前と同一', () => {
-    // artwork: 台座スプライト + 3 行コンテナのみ (艶も jsdom では無い)。
+  it('NXD-26: jsdom (影テクスチャ null) では例外なく構築でき、影は付かず、子の数と順序は影なし構成通り (手数行を含む)', () => {
+    // artwork: 台座スプライト + 4 行コンテナのみ (艶も jsdom では無い)。
+    // 行は #109 の 3 行に #176 の手数行を加えた 4 行で、影が付かない
+    // ことは #177 の主張としてそのまま固定する。
     const d = make({ mode: 'full', textures: artworkTextures() })
-    const { layout, scoreRow, deltaRow, timeRow } = artworkInternals(d)
-    expect(d.children).toHaveLength(4)
+    const { layout, scoreRow, deltaRow, movesRow, timeRow } =
+      artworkInternals(d)
+    expect(d.children).toHaveLength(5)
     const base = d.children[0] as Sprite
     expect(base).toBeInstanceOf(Sprite)
     expect(base.x).toBe(0)
     expect(base.y).toBe(layout.base.y)
     expect(d.children[1]).toBe(scoreRow!.container)
     expect(d.children[2]).toBe(deltaRow!.container)
-    expect(d.children[3]).toBe(timeRow!.container)
+    expect(d.children[3]).toBe(movesRow!.container)
+    expect(d.children[4]).toBe(timeRow!.container)
     // 影スプライト (負座標・alpha 0.5) は存在しない。
     expect(d.children.some(c => c.x < 0 || c.y < 0)).toBe(false)
     expect(d.children.filter(c => c instanceof Sprite)).toHaveLength(1)
 
-    // fallback (既定テクスチャ): テキスト 3 点のみ、影は付かない。
+    // fallback (既定テクスチャ): テキスト 4 点のみ、影は付かない。
     const f = make({ mode: 'full' })
     expect(f.renderMode).toBe('fallback')
-    expect(f.children).toHaveLength(3)
+    expect(f.children).toHaveLength(4)
     expect(f.children.filter(c => c instanceof Sprite)).toHaveLength(0)
     expect(f.children[0]).toBe(internals(f).fallbackScore)
     expect(f.children[1]).toBe(internals(f).fallbackDelta)
-    expect(f.children[2]).toBe(internals(f).fallbackTime)
+    expect(f.children[2]).toBe(internals(f).fallbackMoves)
+    expect(f.children[3]).toBe(internals(f).fallbackTime)
   })
 
   it('NXD-28: スコア行の明滅はスプライト alpha [0.965, 1.0] の帯域で変動し、コンテナ alpha は 1 のまま、桁ごとに異なる', () => {
@@ -1146,6 +1441,80 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     // 時間行 (添字 2) は位相がずれているため、素の 1 ではない。
     expect(fallbackTime!.alpha).toBeLessThan(1)
     expect(fallbackTime!.alpha).toBeGreaterThanOrEqual(0.965)
+  })
+
+  it('M176-NXD-13: 手数行も全行明滅 (Issue #177) を受け、artwork / fallback とも alpha が蓄積時計で進む (Issue #176 / #177)', () => {
+    // artwork: 手数行の各グリフが他行と同じく桁ごとの明滅を受ける。
+    const d = make({ mode: 'full', textures: artworkTextures() })
+    const { movesRow } = artworkInternals(d)
+    expect(movesRow).not.toBeNull()
+    const perStep: number[][] = []
+    for (let step = 1; step <= 100; step++) {
+      d.update(16, false)
+      const nowMs = step * 16
+      expect(movesRow!.container.alpha).toBe(1)
+      const alphas = alphasOf(movesRow!)
+      expect(alphas).toHaveLength(3) // 手数 '000'
+      alphas.forEach((a, i) =>
+        expect(a).toBeCloseTo(Math.min(1, nixieFlickerAt(nowMs, i)), 10)
+      )
+      perStep.push(alphas)
+    }
+    const flat = perStep.reduce<number[]>((acc, s) => acc.concat(s), [])
+    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.965)
+    expect(Math.max(...flat)).toBeLessThanOrEqual(1.0)
+    // 明滅は実際に変動している (setText 時の静的な alpha のままではない)。
+    expect(Math.min(...flat)).toBeLessThan(Math.max(...flat))
+
+    // fallback: 手数 text も同じ明滅を受ける (行 = 1 グリフ扱い、添字 3)。
+    const f = make({ mode: 'full' })
+    expect(f.renderMode).toBe('fallback')
+    const { fallbackMoves } = internals(f)
+    // 構築 (refresh) の時点でも、最初の update 前から明滅が合成されている
+    // (スコア行・時間行の refresh と同じ。nowMs = 0、添字 3 では 1)。
+    expect(fallbackMoves!.alpha).toBeCloseTo(
+      Math.min(1, nixieFlickerAt(0, 3)),
+      10
+    )
+    const movesAlphas: number[] = []
+    for (let step = 1; step <= 100; step++) {
+      f.update(16, false)
+      const nowMs = step * 16
+      expect(fallbackMoves!.alpha).toBeCloseTo(
+        Math.min(1, nixieFlickerAt(nowMs, 3)),
+        10
+      )
+      movesAlphas.push(fallbackMoves!.alpha)
+    }
+    for (const a of movesAlphas) {
+      expect(a).toBeGreaterThanOrEqual(0.965)
+      expect(a).toBeLessThanOrEqual(1.0)
+    }
+    expect(Math.min(...movesAlphas)).toBeLessThan(Math.max(...movesAlphas))
+
+    // refresh 時点の合成を固定する識別ケース: 構築直後 (nowMs = 0、
+    // 添字 3) では明滅倍率が約 1.0296 で、min(1, …) で 1 に張り付くため、
+    // 上の構築時主張だけでは refreshMovesRow の明滅合成を落としても
+    // alpha が Pixi Text の既定値 1 と一致してしまい欠落を検出できない。
+    // そこで倍率が 1 未満になる位相まで蓄積時計を進めてから、
+    // alpha をセンチネル値で上書きし、update を挟まずに refresh を
+    // 起こす (setMoves の値変化が refreshMovesRow を呼ぶ)。refresh 側の
+    // 合成が無ければセンチネル値がそのまま残り、この主張が落ちる。
+    const g = make({ mode: 'full' })
+    expect(g.renderMode).toBe('fallback')
+    const { fallbackMoves: gMoves } = internals(g)
+    for (let step = 1; step <= 20; step++) g.update(16, false)
+    const refreshNowMs = 20 * 16 // 320ms: 倍率 ≈ 0.9704 < 1 の位相。
+    expect(nixieFlickerAt(refreshNowMs, 3)).toBeLessThan(1)
+    gMoves!.alpha = 0.5
+    g.setMoves(1)
+    expect(g.getMovesString()).toBe('001')
+    expect(gMoves!.alpha).toBeCloseTo(
+      Math.min(1, nixieFlickerAt(refreshNowMs, 3)),
+      10
+    )
+    expect(gMoves!.alpha).toBeLessThan(1)
+    expect(gMoves!.alpha).not.toBe(0.5)
   })
 })
 

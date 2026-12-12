@@ -293,6 +293,7 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     mode,
     difficulty,
     elapsedMs,
+    moves,
   } = obj
 
   // cols / rows: 正の整数。
@@ -583,6 +584,16 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
   ) {
     return null
   }
+  // 使用手数 (Issue #176): 任意項目。無い場合はフィールド自体を
+  // 持たせない (往復同一性)。ある場合は非負の整数でなければ棄却する
+  // (手数はロック回数であり、小数・負値は局面としてありえない)。
+  // 明示的な null は elapsedMs 等のラン設定と同じく不正値として棄却する。
+  if (
+    moves !== undefined &&
+    (typeof moves !== 'number' || !Number.isInteger(moves) || moves < 0)
+  ) {
+    return null
+  }
 
   const restored: GameState = {
     cols: colsN,
@@ -607,5 +618,6 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     restored.difficulty = difficulty as GameDifficulty
   }
   if (elapsedMs !== undefined) restored.elapsedMs = elapsedMs as number
+  if (moves !== undefined) restored.moves = moves as number
   return restored
 }

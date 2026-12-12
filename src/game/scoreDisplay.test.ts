@@ -19,6 +19,8 @@ import {
   DELTA_FADE_IN_MS,
   DELTA_FADE_OUT_MS,
   DELTA_VISIBLE_MS,
+  MOVES_DIGIT_COUNT,
+  NIXIE_MOVES_GLYPH_HEIGHT_PX,
   NIXIE_DIGIT_ALPHA_GAIN,
   NIXIE_DIGIT_COLOR_GAIN,
   NIXIE_FLICKER_AMPLITUDE,
@@ -33,6 +35,7 @@ import {
   deltaAfterGain,
   deltaAlphaAt,
   formatElapsedMs,
+  formatMovesDigits,
   formatScoreDigits,
   isDeltaVisible,
   nixieDigitStrengthMatrix,
@@ -310,6 +313,95 @@ describe('nixieUnitLayout (Issue #109)', () => {
   })
 })
 
+describe('formatMovesDigits (Issue #176)', () => {
+  it('M176-NX-01: 上限なしは 3 桁 0 埋めで、境界値を固定する', () => {
+    expect(MOVES_DIGIT_COUNT).toBe(3)
+    expect(formatMovesDigits(0)).toBe('000')
+    expect(formatMovesDigits(9)).toBe('009')
+    expect(formatMovesDigits(10)).toBe('010')
+    expect(formatMovesDigits(99)).toBe('099')
+    expect(formatMovesDigits(100)).toBe('100')
+    expect(formatMovesDigits(999)).toBe('999')
+  })
+
+  it('M176-NX-02: 999 を超えたら切り捨てずに伸ばす', () => {
+    expect(formatMovesDigits(1000)).toBe('1000')
+    expect(formatMovesDigits(12345)).toBe('12345')
+  })
+
+  it('M176-NX-03: 上限付きは 現在/上限 (0 埋めしない)', () => {
+    expect(formatMovesDigits(7, 10)).toBe('7/10')
+    expect(formatMovesDigits(0, 10)).toBe('0/10')
+    expect(formatMovesDigits(10, 10)).toBe('10/10')
+    expect(formatMovesDigits(1000, 10)).toBe('1000/10')
+  })
+
+  it('M176-NX-04: 不正・欠落した上限は「上限なし」として plain 形になる', () => {
+    const limits: (number | null | undefined)[] = [
+      undefined,
+      null,
+      0,
+      -3,
+      2.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+    ]
+    for (const limit of limits) {
+      expect(formatMovesDigits(7, limit)).toBe('007')
+    }
+  })
+
+  it('M176-NX-05: 手数入力の防御 (負値・非有限は 0、小数は切り捨て) は上限形でも同じ', () => {
+    expect(formatMovesDigits(-5)).toBe('000')
+    expect(formatMovesDigits(Number.NaN)).toBe('000')
+    expect(formatMovesDigits(Number.POSITIVE_INFINITY)).toBe('000')
+    expect(formatMovesDigits(7.9)).toBe('007')
+    expect(formatMovesDigits(-5, 10)).toBe('0/10')
+    expect(formatMovesDigits(7.9, 10)).toBe('7/10')
+    expect(formatMovesDigits(Number.NaN, 10)).toBe('0/10')
+  })
+})
+
+describe('nixieUnitLayout の手数行と絶対寸法 (Issue #176)', () => {
+  it('M176-NX-06: ユニットの外形寸法は #176 以前の絶対値のまま (ゴールデン)', () => {
+    // 2026-12-12 に実測した絶対値。手数は既存の空きへ置くため、
+    // ユニットの幅・高さはどのモード・scale でも変わらない。
+    const golden: [number, 'full' | 'score' | 'time', number, number][] = [
+      [1, 'full', 242.02666666666664, 103.07104166666666],
+      [1, 'score', 192, 94.375],
+      [1, 'time', 129.22666666666666, 38.463229166666665],
+      [0.62, 'score', 119.03999999999999, 58.5125],
+      [0.8, 'time', 103.38133333333333, 30.770583333333335],
+      [0.5, 'full', 121.01333333333332, 51.53552083333333],
+    ]
+    for (const [scale, mode, width, height] of golden) {
+      const layout = nixieUnitLayout(scale, mode)
+      expect(layout.width).toBeCloseTo(width, 10)
+      expect(layout.height).toBeCloseTo(height, 10)
+    }
+  })
+
+  it('M176-NX-07: movesRow のスロット幾何 (time は無し、full はスコア行下端揃え、score は smallRow と同一)', () => {
+    expect(nixieUnitLayout(1, 'time').movesRow).toBeNull()
+
+    const full = nixieUnitLayout(1, 'full')
+    expect(full.movesRow).not.toBeNull()
+    expect(full.movesRow!.height).toBe(18)
+    expect(full.movesRow!.height).toBe(NIXIE_MOVES_GLYPH_HEIGHT_PX)
+    // スコア行の下端揃え。
+    expect(full.movesRow!.y + full.movesRow!.height).toBe(
+      full.scoreRow!.y + full.scoreRow!.height
+    )
+    expect(full.movesRow!.y).toBeGreaterThanOrEqual(full.scoreRow!.y)
+
+    const score = nixieUnitLayout(1, 'score')
+    expect(score.movesRow).toEqual(score.smallRow)
+
+    // scale に線形。
+    expect(nixieUnitLayout(0.5, 'full').movesRow!.height).toBe(9)
+  })
+})
+
 describe('質感パラメータと純粋関数 (Issue #177)', () => {
   it('NX-26: 数字グリフの利得は色 1.18 / alpha 1.35 で、alpha 利得の方が大きい', () => {
     expect(NIXIE_DIGIT_COLOR_GAIN).toBe(1.18)
@@ -405,6 +497,8 @@ describe('質感パラメータと純粋関数 (Issue #177)', () => {
       scoreRow: null,
       smallRow: { y: 0, height: 0 },
       base: { y: 0, height: 0 },
+      movesRow: null,
+      movesAvailableWidth: null,
     }
     const rect = nixieShadowRect(degenerate)
     expect(rect.x).toBeCloseTo(0, 12)

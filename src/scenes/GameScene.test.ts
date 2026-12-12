@@ -1898,3 +1898,214 @@ describe('GameScene の着水ゲート配線 (Issue #174)', () => {
     expect(gate().airPhaseRemainingMs).toBe(AIR_PHASE_MS)
   })
 })
+
+describe('GameScene の手数表示 (Issue #176)', () => {
+  let scene: GameScene | null = null
+
+  afterEach(() => {
+    if (scene) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  /** フォールバック表示の手数 Text。 */
+  function fallbackMovesTextOf(s: GameScene): Text {
+    return (scoreDisplayOf(s) as unknown as { fallbackMoves: Text })
+      .fallbackMoves
+  }
+
+  /** 着地直前の落下ブロックを持つ fresh state。 */
+  function landingState(): GameState {
+    const state = freshState()
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    return state
+  }
+
+  /** prev とは別のピースがスポーンするまで待つ。 */
+  async function waitSpawn(
+    state: GameState,
+    prev: GameState['fallingBlock']
+  ): Promise<void> {
+    await waitForCondition(
+      () => state.fallingBlock !== null && state.fallingBlock !== prev
+    )
+  }
+
+  it('M176-GS-01: ハードドロップの手数は update を挟まず同期で表示へ届く (1 手遅れなし)', async () => {
+    scene = new GameScene(null)
+    const state = landingState()
+    scene.initWithState(state)
+    const display = scoreDisplayOf(scene)
+    expect(display.getMovesString()).toBe('000')
+    expect(fallbackMovesTextOf(scene).text).toBe('000')
+
+    const first = state.fallingBlock
+    scene.board.tryHardDrop()
+    // update を 1 回も呼ばないうちに表示が進んでいること。
+    expect(display.getMovesString()).toBe('001')
+    expect(fallbackMovesTextOf(scene).text).toBe('001')
+
+    // スポーンした次ピースを落とす (着地位置へ進めてからハードドロップ)。
+    await waitSpawn(state, first)
+    state.fallingBlock!.row = 8.99
+    scene.board.tryHardDrop()
+    expect(display.getMovesString()).toBe('002')
+    expect(fallbackMovesTextOf(scene).text).toBe('002')
+  })
+
+  it('M176-GS-02: ロックディレイ経路でも、カウンタが 1 になった update と同じフレームで表示が 001 になる', async () => {
+    scene = new GameScene(null)
+    const state = landingState()
+    const piece = state.fallingBlock
+    scene.initWithState(state)
+    const display = scoreDisplayOf(scene)
+
+    const pairs: [number, string][] = []
+    for (let i = 0; i < 60; i++) {
+      scene.update(ticker(16))
+      pairs.push([scene.board.getMovesUsed(), display.getMovesString()])
+    }
+    // カウンタ 1 のペアはすべて表示も '001' (カウンタだけ先行する
+    // フレームが存在しない)。
+    const ones = pairs.filter(([count]) => count === 1)
+    expect(ones.length).toBeGreaterThan(0)
+    for (const [, shown] of ones) expect(shown).toBe('001')
+    // 最初にカウンタが 1 になったペア自体が '001' を示している。
+    const firstOne = pairs.findIndex(([count]) => count === 1)
+    expect(pairs[firstOne][1]).toBe('001')
+
+    // 連鎖完了 + 次スポーン後も表示は '001' のまま。
+    await waitForCondition(
+      () => state.fallingBlock !== null && state.fallingBlock !== piece
+    )
+    scene.update(ticker(16))
+    expect(display.getMovesString()).toBe('001')
+  })
+
+  it('M176-GS-03: メーター・内部カウンタ・state.moves は常に一致する (3 手後)', async () => {
+    scene = new GameScene(null)
+    const state = landingState()
+    scene.initWithState(state)
+    const display = scoreDisplayOf(scene)
+    expect(display.getMovesString()).toBe('000')
+    expect(scene.board.getMovesUsed()).toBe(0)
+    expect(state.moves).toBe(0)
+
+    for (let n = 1; n <= 3; n++) {
+      const prev = state.fallingBlock
+      scene.board.tryHardDrop()
+      expect(scene.board.getMovesUsed()).toBe(n)
+      if (n < 3) {
+        await waitSpawn(state, prev)
+        state.fallingBlock!.row = 8.99
+      }
+    }
+    expect(scene.board.getMovesUsed()).toBe(3)
+    expect(state.moves).toBe(3)
+    expect(display.getMovesString()).toBe('003')
+  })
+
+  it('M176-GS-04: scoreWithinMoves 問題では 現在/上限 がシーン表示に出て、ロックと同期する', async () => {
+    scene = new GameScene(null)
+    const state = landingState()
+    scene.initWithState(state)
+    scene.setProblemGoal({
+      type: 'scoreWithinMoves',
+      targetScore: 99999,
+      maxMoves: 10,
+    })
+    const display = scoreDisplayOf(scene)
+
+    scene.update(ticker(16)) // バックストップの追従 tick。
+    expect(display.getMovesString()).toBe('0/10')
+
+    const first = state.fallingBlock
+    scene.board.tryHardDrop()
+    // 追加の tick なしで即時に進む。
+    expect(display.getMovesString()).toBe('1/10')
+
+    await waitSpawn(state, first)
+    state.fallingBlock!.row = 8.99
+    scene.board.tryHardDrop()
+    expect(display.getMovesString()).toBe('2/10')
+  })
+
+  it('M176-GS-05: 上限の無い問題目標 (make777 / clearTargets) では plain 表示のまま', async () => {
+    for (const goal of [
+      { type: 'make777' },
+      { type: 'clearTargets' },
+    ] as const) {
+      scene = new GameScene(null)
+      const state = landingState()
+      scene.initWithState(state)
+      scene.setProblemGoal(goal)
+      const display = scoreDisplayOf(scene)
+      scene.update(ticker(16))
+      expect(display.getMovesString()).toBe('000')
+      expect(display.getMovesString()).not.toContain('/')
+      scene.board.tryHardDrop()
+      expect(display.getMovesString()).toBe('001')
+      scene.destroy()
+      scene = null
+    }
+  })
+
+  it('M176-GS-06: 問題目標が無ければロック後も plain 表示 (スラッシュなし)', async () => {
+    scene = new GameScene(null)
+    const state = landingState()
+    scene.initWithState(state)
+    scene.board.tryHardDrop()
+    const shown = scoreDisplayOf(scene).getMovesString()
+    expect(shown).toBe('001')
+    expect(shown).not.toContain('/')
+  })
+
+  it('M176-GS-07: initWithState の復元で手数表示が保存値から始まり、旧形式 state では 000', async () => {
+    scene = new GameScene(null)
+    const restored = landingState()
+    restored.moves = 42
+    restored.score = 500
+    scene.initWithState(restored)
+    const display = scoreDisplayOf(scene)
+    // update を呼ばなくても復元値が出ている。
+    expect(display.getMovesString()).toBe('042')
+    expect(scene.board.getMovesUsed()).toBe(42)
+
+    scene.board.tryHardDrop()
+    expect(display.getMovesString()).toBe('043')
+
+    // Issue #176 以前の state (moves キー無し) は 0 から。
+    const legacy = landingState()
+    delete legacy.moves
+    scene.initWithState(legacy)
+    expect(display.getMovesString()).toBe('000')
+    expect(scene.board.getMovesUsed()).toBe(0)
+  })
+
+  it('M176-GS-08: 再初期化で手数表示が漏れず 000 に戻る', async () => {
+    scene = new GameScene(null)
+    const state = landingState()
+    scene.initWithState(state)
+    const first = state.fallingBlock
+    scene.board.tryHardDrop()
+    await waitSpawn(state, first)
+    state.fallingBlock!.row = 8.99
+    scene.board.tryHardDrop()
+    expect(scoreDisplayOf(scene).getMovesString()).toBe('002')
+
+    scene.initWithState(freshState())
+    expect(scoreDisplayOf(scene).getMovesString()).toBe('000')
+    expect(scene.board.getMovesUsed()).toBe(0)
+  })
+
+  it('M176-GS-09: codec を往復した state の復元でも手数表示が保存値から始まる', () => {
+    scene = new GameScene(null)
+    const state = landingState()
+    state.moves = 42
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).not.toBeNull()
+    scene.initWithState(restored!)
+    expect(scoreDisplayOf(scene).getMovesString()).toBe('042')
+    expect(scene.board.getMovesUsed()).toBe(42)
+  })
+})

@@ -7,6 +7,11 @@
  *   加点から数秒でフェードアウトする (窓の管理は純粋関数
  *   `src/game/scoreDisplay.ts` 側)。
  * - 経過時間: 小さい管で下行右に出す (`MM:SS`、1 時間以上は `H:MM:SS`)。
+ * - 手数 (Issue #176): full ではスコア行左端の空きに小さい管で出し
+ *   (右寄せスコアの左側)、対戦コンパクト表示では小表示行の右端
+ *   (経過時間の席) に出す。どちらのモードでもユニットの寸法は
+ *   Issue #109 から変えない (レイアウト計算は `nixieUnitLayout` 側)。
+ *   手数上限付き問題では `現在/上限` で出す。
  * - 台座: 真鍮天板 + ウォールナットの台座写真を下に敷き、管の足元を
  *   食い込ませて「台座に管が立っている」構図にする。
  * - ガラスの艶: 各行の上に Canvas 生成の縦グラデーション (ハイライト)
@@ -46,16 +51,21 @@ import {
   deltaAfterGain,
   deltaAlphaAt,
   formatElapsedMs,
+  formatMovesDigits,
   formatScoreDigits,
   isDeltaVisible,
   nixieDigitStrengthMatrix,
   nixieFlickerAt,
+  nixieMovesAvailableWidth,
+  nixieMovesRowWidthPx,
+  nixieRowFitScale,
   nixieShadowRect,
   nixieUnitLayout,
   NIXIE_GLYPH_ASPECT,
   NIXIE_GLYPH_GAP_RATIO,
   NIXIE_SHADOW_FEATHER_RATIO,
   NIXIE_SHADOW_PEAK_ALPHA,
+  NIXIE_SLASH_GLYPH_WIDTH_RATIO,
   type NixieDisplayMode,
   type NixieUnitLayout,
   type ScoreDelta,
@@ -75,6 +85,13 @@ export interface NixieTextureSet {
   plus: Texture | null
   colon: Texture | null
   base: Texture | null
+  /**
+   * `/` グリフ (Issue #176、手数の `現在/上限` 表示用)。生成アートワークの
+   * 記号点は + と : のみのため、既定では Canvas 生成のフィラメント風
+   * スラッシュ (艶テクスチャと同じ「コード生成の光の層」の流儀) を使う。
+   * 未指定 / null の場合はスロット幅だけ確保して描かない。
+   */
+  slash?: Texture | null
 }
 
 export interface NixieScoreDisplayOptions {
@@ -94,7 +111,52 @@ function defaultTextures(): NixieTextureSet {
     plus: getNixiePlusTexture(),
     colon: getNixieColonTexture(),
     base: getNixieBaseTexture(),
+    slash: getSlashTexture(),
   }
+}
+
+let slashTextureCache: Texture | null | undefined
+
+/**
+ * `/` グリフの Canvas 生成テクスチャ (Issue #176)。
+ *
+ * 生成アートワークにスラッシュ管は無いため、艶 (sheen) と同じく
+ * Canvas で生成する光の層として用意する: オレンジのフィラメントを
+ * 模したグロー付きの斜線。生成できない環境 (jsdom 等) では null を
+ * 返し、その場合は GlyphRow がスロット幅だけ確保して描かない
+ * (fallback 表示では Text が `/` をそのまま描くため表示は壊れない)。
+ */
+function getSlashTexture(): Texture | null {
+  if (slashTextureCache !== undefined) return slashTextureCache
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = 54
+    canvas.height = 144
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      slashTextureCache = null
+      return null
+    }
+    ctx.strokeStyle = 'rgb(255,154,60)'
+    ctx.lineWidth = 9
+    ctx.lineCap = 'round'
+    ctx.shadowColor = 'rgba(255,122,26,0.9)'
+    ctx.shadowBlur = 14
+    ctx.beginPath()
+    ctx.moveTo(12, 130)
+    ctx.lineTo(42, 14)
+    ctx.stroke()
+    slashTextureCache = Texture.from(canvas)
+  } catch {
+    slashTextureCache = null
+  }
+  return slashTextureCache
+}
+
+/** 1 グリフの幅 [px]。`/` は細いグリフとして通常幅より細く描く (Issue #176)。 */
+function glyphWidthPx(ch: string, glyphHeightPx: number): number {
+  const full = glyphHeightPx * NIXIE_GLYPH_ASPECT
+  return ch === '/' ? full * NIXIE_SLASH_GLYPH_WIDTH_RATIO : full
 }
 
 let sheenTextureCache: Texture | null | undefined
@@ -184,6 +246,7 @@ class GlyphRow {
   readonly container = new Container()
   private sprites: Sprite[] = []
   private currentText = ''
+  private currentGlyphHeight = 0
   /** 行全体の基礎 alpha (差分行のフェード値。スコア・時間行は 1)。 */
   private baseAlpha = 1
   /** 明滅の評価に使う表示器の蓄積時計 [ms] (`applyFlicker` で更新)。 */
@@ -206,6 +269,7 @@ class GlyphRow {
     }
     if (ch === '+') return this.textures.plus
     if (ch === ':') return this.textures.colon
+    if (ch === '/') return this.textures.slash ?? null
     return null
   }
 
@@ -215,9 +279,15 @@ class GlyphRow {
    * 描かない (記号が欠けても桁位置がずれないようにするため)。
    */
   setText(text: string, glyphHeightPx: number): void {
-    if (text === this.currentText && this.sprites.length > 0) return
+    if (
+      text === this.currentText &&
+      glyphHeightPx === this.currentGlyphHeight &&
+      this.sprites.length > 0
+    ) {
+      return
+    }
     this.currentText = text
-    const glyphW = glyphHeightPx * NIXIE_GLYPH_ASPECT
+    this.currentGlyphHeight = glyphHeightPx
     const gap = glyphHeightPx * NIXIE_GLYPH_GAP_RATIO
     let x = 0
     for (let i = 0; i < text.length; i++) {
@@ -235,6 +305,7 @@ class GlyphRow {
       } else {
         sprite.visible = false
       }
+      const glyphW = glyphWidthPx(text[i], glyphHeightPx)
       sprite.x = x
       sprite.y = 0
       sprite.width = glyphW
@@ -298,12 +369,14 @@ export class NixieScoreDisplay extends Container {
 
   private readonly scoreRow: GlyphRow | null
   private readonly deltaRow: GlyphRow | null
+  private readonly movesRow: GlyphRow | null
   private readonly timeRow: GlyphRow | null
   private readonly scoreSheen: Sprite | null
   private readonly smallSheen: Sprite | null
 
   private readonly fallbackScore: Text | null
   private readonly fallbackDelta: Text | null
+  private readonly fallbackMoves: Text | null
   private readonly fallbackTime: Text | null
 
   /** 内部時計 [ms] (差分のフェード判定用、常時進む)。 */
@@ -312,11 +385,14 @@ export class NixieScoreDisplay extends Container {
   private elapsedMs = 0
   private scoreString = formatScoreDigits(0)
   private timeString = formatElapsedMs(0)
+  private movesString = formatMovesDigits(0)
   private delta: ScoreDelta | null = null
   private deltaString: string | null = null
   /** 描画済み文字列のキャッシュ (再描画の要否判定用、reset で落とす)。 */
   private renderedScore: string | null = null
   private renderedTime: string | null = null
+  private renderedMoves: string | null = null
+  private renderedMovesAvailable: number | null | undefined = undefined
   private renderedDelta: string | null = null
 
   constructor(options: NixieScoreDisplayOptions = {}) {
@@ -368,6 +444,7 @@ export class NixieScoreDisplay extends Container {
       this.scoreRow =
         this.layout.scoreRow !== null ? new GlyphRow(this.textures) : null
       this.deltaRow = this.mode !== 'time' ? new GlyphRow(this.textures) : null
+      this.movesRow = this.mode !== 'time' ? new GlyphRow(this.textures) : null
       this.timeRow = this.mode !== 'score' ? new GlyphRow(this.textures) : null
       if (this.scoreRow && this.layout.scoreRow) {
         this.scoreRow.container.y = this.layout.scoreRow.y
@@ -376,6 +453,10 @@ export class NixieScoreDisplay extends Container {
       if (this.deltaRow) {
         this.deltaRow.container.y = this.layout.smallRow.y
         this.addChild(this.deltaRow.container)
+      }
+      if (this.movesRow && this.layout.movesRow) {
+        this.movesRow.container.y = this.layout.movesRow.y
+        this.addChild(this.movesRow.container)
       }
       if (this.timeRow) {
         this.timeRow.container.y = this.layout.smallRow.y
@@ -395,10 +476,12 @@ export class NixieScoreDisplay extends Container {
       }
       this.fallbackScore = null
       this.fallbackDelta = null
+      this.fallbackMoves = null
       this.fallbackTime = null
     } else {
       this.scoreRow = null
       this.deltaRow = null
+      this.movesRow = null
       this.timeRow = null
       this.scoreSheen = null
       this.smallSheen = null
@@ -440,6 +523,39 @@ export class NixieScoreDisplay extends Container {
         this.fallbackDelta.y = this.layout.smallRow.y
         this.addChild(this.fallbackDelta)
       }
+      // 手数 (Issue #176): 配置は artwork と同じ規則 (full はスコア行
+      // 左端の空き、score は小表示行の右寄せ — 経過時間の席)。
+      // full では artwork の手数グリフ高さ (18 * scale) をフォント
+      // サイズとして使い、スロット下端へ揃える (レビュー N2)。score
+      // では movesRow == smallRow のため従来の小表示サイズを使う。
+      const movesSize =
+        this.mode === 'full' && this.layout.movesRow !== null
+          ? this.layout.movesRow.height
+          : smallSize
+      this.fallbackMoves =
+        this.mode !== 'time'
+          ? new Text({
+              text: this.movesString,
+              style: {
+                fontFamily: 'Inter, system-ui, sans-serif',
+                fontSize: movesSize,
+                fontWeight: '600',
+                fill: UI_TEXT_PRIMARY,
+              },
+            })
+          : null
+      if (this.fallbackMoves) {
+        if (this.mode === 'score') {
+          this.fallbackMoves.anchor.set(1, 0)
+          this.fallbackMoves.x = this.layout.width - this.layout.padX
+          this.fallbackMoves.y = this.layout.smallRow.y
+        } else {
+          this.fallbackMoves.anchor.set(0, 0)
+          this.fallbackMoves.x = this.layout.padX
+          this.fallbackMoves.y = this.layout.movesRow?.y ?? 0
+        }
+        this.addChild(this.fallbackMoves)
+      }
       this.fallbackTime =
         this.mode !== 'score'
           ? new Text({
@@ -467,6 +583,7 @@ export class NixieScoreDisplay extends Container {
 
     this.refreshScoreRow()
     this.refreshTimeRow()
+    this.refreshMovesRow()
     this.refreshDeltaRow()
   }
 
@@ -504,6 +621,29 @@ export class NixieScoreDisplay extends Container {
     return this.timeString
   }
 
+  /** 現在表示している手数の文字列 (テスト・観測用、Issue #176)。 */
+  getMovesString(): string {
+    return this.movesString
+  }
+
+  /**
+   * 手数を設定する (Issue #176、変化時のみ再描画)。
+   *
+   * 値の出所は PlayerBoard の手数 (ロック成立時にだけ増える単一の
+   * 真実) であり、本表示器は数え直さない。シーン側はロック観測
+   * (onPieceLocked) の時点で即座に、加えて毎フレームの追従でも
+   * 本メソッドを呼ぶため、表示はロックしたその手で必ず進む
+   * (1 手遅れは起きない)。`limit` は手数上限付き問題
+   * (Issue #169 の scoreWithinMoves) のときだけ渡し、その場合は
+   * `現在/上限` で表示する。
+   */
+  setMoves(moves: number, limit?: number | null): void {
+    const next = formatMovesDigits(moves, limit)
+    if (next === this.movesString) return
+    this.movesString = next
+    this.refreshMovesRow()
+  }
+
   /** 現在表示している差分 (`+N`)。表示窓の外では null。 */
   getDeltaString(): string | null {
     return isDeltaVisible(this.delta, this.nowMs) ? this.deltaString : null
@@ -524,12 +664,16 @@ export class NixieScoreDisplay extends Container {
     this.delta = null
     this.deltaString = null
     this.timeString = formatElapsedMs(0)
+    this.movesString = formatMovesDigits(0)
     // 描画キャッシュだけを落とし、現在の論理値を出し直す。
     this.renderedScore = null
     this.renderedTime = null
+    this.renderedMoves = null
+    this.renderedMovesAvailable = undefined
     this.renderedDelta = null
     this.refreshScoreRow()
     this.refreshTimeRow()
+    this.refreshMovesRow()
     this.refreshDeltaRow()
   }
 
@@ -539,6 +683,9 @@ export class NixieScoreDisplay extends Container {
     if (next === this.scoreString) return
     this.scoreString = next
     this.refreshScoreRow()
+    // スコアが 7 桁以上へ伸びると full の手数スロットは狭くなる
+    // (レビュー S1) ため、スコア変化時は手数行も再フィットする。
+    this.refreshMovesRow()
   }
 
   /**
@@ -610,6 +757,7 @@ export class NixieScoreDisplay extends Container {
     // 窓・立ち上がり・消え際は従来どおりに保たれる。
     this.scoreRow?.applyFlicker(this.nowMs)
     this.deltaRow?.applyFlicker(this.nowMs)
+    this.movesRow?.applyFlicker(this.nowMs)
     this.timeRow?.applyFlicker(this.nowMs)
     // plain text フォールバックも同じ明滅を受ける (行 = 1 グリフ扱いで
     // 桁位置に相当する添字を渡し、ユニット内での位相の並びを揃える)。
@@ -618,6 +766,9 @@ export class NixieScoreDisplay extends Container {
     }
     if (this.fallbackTime) {
       this.fallbackTime.alpha = Math.min(1, nixieFlickerAt(this.nowMs, 2))
+    }
+    if (this.fallbackMoves) {
+      this.fallbackMoves.alpha = Math.min(1, nixieFlickerAt(this.nowMs, 3))
     }
     if (this.fallbackDelta && this.delta !== null) {
       const fade = deltaAlphaAt(this.delta, this.nowMs)
@@ -675,6 +826,96 @@ export class NixieScoreDisplay extends Container {
         1,
         alpha * nixieFlickerAt(this.nowMs, 1)
       )
+    }
+    this.refreshSmallSheen()
+  }
+
+  /**
+   * 手数行の配置 (Issue #176): full はスコア行左端の空きへ左寄せ
+   * (小さい管、スコア行の下端揃え — 位置と高さは layout.movesRow)、
+   * score (対戦コンパクト) は小表示行の右端へ右寄せに置く。
+   *
+   * 桁が伸びて自然幅がスロット幅を超えたら、文字列は切り捨てず
+   * グリフを一様に縮小してスロットへ収める (フィット計算は純粋関数
+   * `nixieRowFitScale`)。スロット幅は full では現在のスコア文字列に
+   * 応じた実効幅 (`nixieMovesAvailableWidth`、レビュー S1: 7 桁以上の
+   * スコアでは右アンカーのスコア行が左へ伸びた分だけ狭くなる)、
+   * score では layout の基準値。縮小時は下端揃えを保つよう行の y を
+   * 下げる。自然に収まる文字列はスケール 1 で従来どおり描く。
+   * フォールバック text も同じフィットを同じスロット幅へ適用する。
+   * 幾何の共有範囲: full ではフォールバックも手数グリフ高さを
+   * フォントサイズとしスロット下端へ揃える (レビュー N2) が、
+   * score では movesRow == smallRow のため小表示行の従来配置を保つ。
+   */
+  private refreshMovesRow(): void {
+    // スコア行・時間行と同じく、フォールバック手数行も再描画の時点で
+    // 明滅を合成する (update のフォールバック手数行と同じ添字 3)。
+    if (this.fallbackMoves) {
+      this.fallbackMoves.alpha = Math.min(1, nixieFlickerAt(this.nowMs, 3))
+    }
+    const available = nixieMovesAvailableWidth(
+      this.layout,
+      this.mode,
+      this.scoreString
+    )
+    if (
+      this.renderedMoves === this.movesString &&
+      this.renderedMovesAvailable === available
+    ) {
+      return
+    }
+    this.renderedMoves = this.movesString
+    this.renderedMovesAvailable = available
+    if (this.movesRow && this.layout.movesRow) {
+      const designedHeight = this.layout.movesRow.height
+      const naturalWidth = nixieMovesRowWidthPx(
+        this.movesString,
+        designedHeight
+      )
+      const fit =
+        available !== null ? nixieRowFitScale(naturalWidth, available) : 1
+      const glyphHeight = designedHeight * fit
+      this.movesRow.setText(this.movesString, glyphHeight)
+      // 下端揃え: 縮小した分だけ行の上端を下げる。
+      this.movesRow.container.y =
+        this.layout.movesRow.y + (designedHeight - glyphHeight)
+      this.movesRow.container.x =
+        this.mode === 'score'
+          ? this.layout.width - this.layout.padX - this.movesRow.width
+          : this.layout.padX
+    }
+    if (this.fallbackMoves) {
+      this.fallbackMoves.text = this.movesString
+      // 自然寸法を測り直してから、artwork と同じフィットを掛ける。
+      // 計測できない環境 (jsdom 等、Canvas 未実装) では等倍に倒す
+      // (装飾レイヤーは表示計測の失敗で壊れない、という契約)。
+      this.fallbackMoves.scale.set(1)
+      let naturalWidth = 0
+      let naturalHeight = 0
+      try {
+        naturalWidth = this.fallbackMoves.width
+        naturalHeight = this.fallbackMoves.height
+      } catch {
+        naturalWidth = 0
+        naturalHeight = 0
+      }
+      const fit =
+        available !== null ? nixieRowFitScale(naturalWidth, available) : 1
+      this.fallbackMoves.scale.set(fit)
+      if (this.mode === 'full' && this.layout.movesRow !== null) {
+        // スロット下端揃え (レビュー N2): フィット後も text 自身の
+        // 自然な下端ではなく、スロット (movesRow) の下端に合わせる。
+        const slotBottom =
+          this.layout.movesRow.y + this.layout.movesRow.height
+        this.fallbackMoves.y = slotBottom - naturalHeight * fit
+      } else {
+        const baseY =
+          this.mode === 'score'
+            ? this.layout.smallRow.y
+            : (this.layout.movesRow?.y ?? this.layout.smallRow.y)
+        // 下端揃え: 縮小した分だけ text の上端を下げる。
+        this.fallbackMoves.y = baseY + naturalHeight * (1 - fit)
+      }
     }
     this.refreshSmallSheen()
   }

@@ -19,6 +19,7 @@
 > Issue #148 でゲームモードを 3 種から 2 種 (タイムアタック / スコアアタック) に整理した: タイムアタックはお題のゲームそのものになり、旧「お題」モードと「777 成立でラン終了」は廃止した。詳細は下記「ゲームモード (Issue #108 / #148)」参照。
 > Issue #168 で棋譜 (対戦 1 回分の記録・共有・再生) を追加した: 純粋モジュール群 `src/kifu/` (形式 v1、YAML 正典) が記録・直列化・再シミュレーションを担い、記録は `PlayerBoard` の観測コールバック経由でゲーム挙動に影響せずに行う。お邪魔配置は純粋関数 `dropGarbageValues` (`src/game/garbage.ts`) へ抽出して実プレイと再生で共有し、再生画面は `ReplayScene` を `SceneManager` のシーンとして追加した。詳細は下記「棋譜 (Issue #168)」と形式仕様 `docs/kifu.md` 参照。
 > Issue #169 でシード付き決定的開始と問題 (詰め問題) を追加した: シード PRNG (`src/game/seededRng.ts`)、問題形式・目標評価・棋譜互換レコード (`src/types/Problem.ts` / `src/game/problem.ts`)、共有リンク (`src/game/problemUrl.ts`)、問題パネル (`src/lib/problemPanel.ts`)。詳細は下記「問題とシード付き開始 (Issue #169)」参照。
+> Issue #176 でニキシー管表示器に手数メーターを追加した: 手数は `PlayerBoard.movesUsed` を単一の真実とし、`GameState.moves` (任意項目) として codec を往復する。詳細は下記「スコア表示 (Issue #109)」参照。
 > Issue #175 で問題ソルバー (`src/game/problemSolver.ts`) による解あり検証を追加した: 幅優先探索で実際に解いて模範解答を構成し、検証済み問題には問題形式の任意フィールド `verification` と問題パネルの「解あり検証済み」マーカーが付く。詳細は下記「解あり検証ソルバー (Issue #175)」参照。
 
 ## 技術スタック
@@ -48,7 +49,7 @@ src/
 │   ├── SceneManager.ts     # 巨大誌面 (world) と navigateTo() による即時シーン切り替え (Issue #21)
 │   ├── PlayerBoard.ts      # 1 プレイヤー分の物理・連鎖・スポーン + レイアウト統括 (演出は BoardEffects に委譲, Issue #21/#57)
 │   ├── GameScene.ts        # シングル用シーン (PlayerBoard を 1 個保持する薄いラッパ)
-│   ├── NixieScoreDisplay.ts # ニキシー管スコア表示コンポーネント (合計点 / 差分 / 経過時間、テクスチャ欠け時は Inter plain text へフォールバック, Issue #109)
+│   ├── NixieScoreDisplay.ts # ニキシー管スコア表示コンポーネント (合計点 / 差分 / 経過時間 / 手数、テクスチャ欠け時は Inter plain text へフォールバック, Issue #109 / #176)
 │   ├── VersusScene.ts      # 対戦用シーン (PlayerBoard を 2 個 + お邪魔送信 MVP, Issue #21)
 │   ├── TitleScene.ts       # タイトル画面 (素のテキストメニュー 4 項目 + 条件付き「つづきから」行, Issue #21 / #85 / #133)
 │   ├── ResultScene.ts      # リザルト表示 (cleared/gameover/win/lose 表示 + 棋譜行, Issue #21 / #168。Issue #150 以降は独立画面ではなくゲーム画面上のオーバーレイとして表示)
@@ -431,6 +432,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 - **経過時間の時計**: 開始点は `GameScene.initWithState` / `VersusScene.initWithStates` で、リスタート (再初期化) で 0 に戻る。スコアアタックでは復元した局面でも表示器の内部時計は 0 から始まる (時刻はシーン層のランタイム状態として持ち、表示に使う経過時間は `GameState` には依存しない)。例外はタイムアタック (Issue #108、Issue #148 でも維持): `GameState.elapsedMs` が正典であり、表示器は `setElapsedMs` でその値に同期されるため、復元したランは保存時点の経過時間から表示される (対戦の共有表示は両盤面の `elapsedMs` の最大値に同期する)。進むのはプレイ中 (`status === 'playing'`、対戦は勝敗が未確定 (`!settled`) でどちらか一方が playing) のフレーム時間だけであり、ポーズ中は止まる。差分のフェード判定用の内部時計は常時進む。
 - **表示レイアウトとゲームモードの分離 (Issue #148)**: シングルの表示器はゲームモードによらず常に `full` (スコア + 差分 + 経過時間) である。Issue #108 ではタイムアタック時に `time` モード (経過時間のみ) へ切り替えていたが、タイムアタックがスコアも付くお題ゲームそのものになったため廃止した (表示器の生成時から `full` 固定で、載せ替えは無い)。上記の時刻駆動 (タイムアタックは `state.elapsedMs` 同期、内部時計は進めない) は表示レイアウトとは独立に維持する。
 - **配置**: シングルは盤面上端より上の帯に吊るし、帯に収まるフィットスケール (`layout.ts` の `scoreDisplayFitScale`、`min(1, 帯 / 自然高さ)`: 横長 ≈0.929、縦持ち 1.0) を掛ける。対戦は表示器のモードを分ける: 各プレイヤー用は `score` モード (スコア + 差分のみ) を 0.62 倍 (`VERSUS_NIXIE_SCALE`) で自盤面の真上に右寄せし、台座下端にプレイヤー色のアクセント帯 (P1 `#10b981` / P2 `#f59e0b`) を引く。対戦のコンパクトユニットでもスコアが 7 桁になると行は右端アンカーのまま左へ伸び、台座の左端から ≈14px はみ出す (ユニット幅は変わらない。full ユニットで公認されたのと同じ成長方向)。経過時間は `time` モードの共有ユニット 1 つを 0.8 倍 (`VERSUS_NIXIE_TIME_SCALE`) で上端中央に置く (配置は純粋関数 `versusNixieLayout`)。
+- **手数メーター (Issue #176)**: 手数の単一の真実は `PlayerBoard.movesUsed` (Issue #169 の問題ロジックが使っていたカウンタ) で、`recordLockedMove()` が成功したロックのたびに 1 回だけ加算する (ロック no-op は数えない)。値は直列化可能な `GameState.moves?: number` へ書き戻され、codec が v3 形式の任意項目として検証・復元する (形式バージョンは据え置き、無い旧セーブは 0 扱い) ため、復元したランは保存時点の手数から続く。表示の配線はロック観測コールバックが担う: `recordLockedMove()` は `onPieceLocked` より前に済んでいるため、`GameScene` / `VersusScene` がそのコールバック内で表示器の `setMoves(board.getMovesUsed(), limit)` を呼ぶと、手数は数えたロックの瞬間に進む (あわせて毎フレームの追従でも同じ値を渡し、復元・初期化などロック観測を通らない経路でも表示が単一の真実に一致する)。整形は `scoreDisplay.ts` の純粋関数 `formatMovesDigits` (素の手数は 3 桁 0 埋めで切り捨てず伸ばす、`scoreWithinMoves` 問題のときだけ上限付きで `現在/上限`) と、スロット幅へ収める `nixieRowFitScale` が担う。配置は `nixieUnitLayout` の `movesRow` / `movesAvailableWidth` (full はスコア行左端の空き、score は小表示行の右端) で、ユニット寸法は Issue #109 から不変。
 
 ### 空中フェーズ (Issue #71)
 

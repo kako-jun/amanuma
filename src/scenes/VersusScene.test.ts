@@ -3382,3 +3382,159 @@ describe('VersusScene の着水ゲート (Issue #174)', () => {
     expect(JSON.stringify(p2State)).toBe(p2Before)
   })
 })
+
+describe('VersusScene の手数表示 (Issue #176)', () => {
+  let scene: VersusScene | null = null
+
+  afterEach(() => {
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  interface NixieInternals {
+    p1Display: NixieScoreDisplay
+    p2Display: NixieScoreDisplay
+    timeDisplay: NixieScoreDisplay
+  }
+  function displays(s: VersusScene): NixieInternals {
+    return s as unknown as NixieInternals
+  }
+
+  /** 着地直前の落下ブロックを持つ fresh state。 */
+  function landingState(): GameState {
+    const state = freshState()
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    return state
+  }
+
+  /** prev とは別のピースがスポーンするまで待つ。 */
+  async function waitSpawn(
+    state: GameState,
+    prev: GameState['fallingBlock']
+  ): Promise<void> {
+    await waitForCondition(
+      () => state.fallingBlock !== null && state.fallingBlock !== prev
+    )
+    state.fallingBlock!.row = 8.99
+  }
+
+  it('M176-VS-01: 初期表示は両者 000 で、共有の時間表示は手数を持たない', () => {
+    scene = new VersusScene({})
+    scene.initWithStates(freshState(), freshState())
+    const { p1Display, p2Display, timeDisplay } = displays(scene)
+    expect(p1Display.getMovesString()).toBe('000')
+    expect(p2Display.getMovesString()).toBe('000')
+    const timeInternals = timeDisplay as unknown as {
+      layout: { movesRow: unknown }
+      fallbackMoves: unknown
+    }
+    expect(timeInternals.layout.movesRow).toBeNull()
+    expect(timeInternals.fallbackMoves).toBeNull()
+  })
+
+  it('M176-VS-02: P1 のハードドロップは update なしで P1 表示だけに即時反映され、P2 は不変 (独立性)', async () => {
+    scene = new VersusScene({})
+    const p1State = landingState()
+    const p2State = landingState()
+    scene.initWithStates(p1State, p2State)
+    const { p1Display, p2Display } = displays(scene)
+
+    scene.p1.tryHardDrop()
+    // scene.update を挟まず同期で観測する。
+    expect(p1Display.getMovesString()).toBe('001')
+    expect(scene.p1.getMovesUsed()).toBe(1)
+    expect(p1State.moves).toBe(1)
+    expect(p2Display.getMovesString()).toBe('000')
+    expect(scene.p2.getMovesUsed()).toBe(0)
+    expect(p2State.moves ?? 0).toBe(0)
+  })
+
+  it('M176-VS-03: 交代にロックしても手数は各プレイヤー独立に数える (P2×2, P1×1)', async () => {
+    scene = new VersusScene({})
+    const p1State = landingState()
+    const p2State = landingState()
+    scene.initWithStates(p1State, p2State)
+    const { p1Display, p2Display } = displays(scene)
+
+    let prev = p2State.fallingBlock
+    scene.p2.tryHardDrop()
+    await waitSpawn(p2State, prev)
+    prev = p2State.fallingBlock
+    scene.p2.tryHardDrop()
+    await waitSpawn(p2State, prev)
+
+    prev = p1State.fallingBlock
+    scene.p1.tryHardDrop()
+
+    expect(p1Display.getMovesString()).toBe('001')
+    expect(p2Display.getMovesString()).toBe('002')
+    expect(scene.p1.getMovesUsed()).toBe(1)
+    expect(scene.p2.getMovesUsed()).toBe(2)
+    expect(p1State.moves).toBe(1)
+    expect(p2State.moves).toBe(2)
+  })
+
+  it('M176-VS-04: 対戦問題の上限は両者に 現在/上限 で出て、ロックは自プレイヤーだけ進む', async () => {
+    scene = new VersusScene({})
+    const p1State = landingState()
+    const p2State = landingState()
+    scene.initWithStates(p1State, p2State)
+    const { p1Display, p2Display } = displays(scene)
+
+    scene.setProblemGoal({
+      type: 'scoreWithinMoves',
+      targetScore: 99999,
+      maxMoves: 10,
+    })
+    scene.update(ticker(16))
+    expect(p1Display.getMovesString()).toBe('0/10')
+    expect(p2Display.getMovesString()).toBe('0/10')
+
+    scene.p1.tryHardDrop()
+    expect(p1Display.getMovesString()).toBe('1/10')
+    expect(p2Display.getMovesString()).toBe('0/10')
+
+    // 上限の無い目標では両者 plain に戻る (新規局面で固定)。
+    scene.initWithStates(landingState(), landingState())
+    scene.setProblemGoal({ type: 'make777' })
+    scene.update(ticker(16))
+    expect(p1Display.getMovesString()).toBe('000')
+    expect(p2Display.getMovesString()).toBe('000')
+  })
+
+  it('M176-VS-05: 再初期化で両者の手数表示とカウンタが 0 に戻る', async () => {
+    scene = new VersusScene({})
+    const p1State = landingState()
+    const p2State = landingState()
+    scene.initWithStates(p1State, p2State)
+    scene.p1.tryHardDrop()
+    scene.p2.tryHardDrop()
+    const { p1Display, p2Display } = displays(scene)
+    expect(p1Display.getMovesString()).toBe('001')
+    expect(p2Display.getMovesString()).toBe('001')
+
+    scene.initWithStates(freshState(), freshState())
+    expect(p1Display.getMovesString()).toBe('000')
+    expect(p2Display.getMovesString()).toBe('000')
+    expect(scene.p1.getMovesUsed()).toBe(0)
+    expect(scene.p2.getMovesUsed()).toBe(0)
+  })
+
+  it('M176-VS-06: 復元した対戦 state の手数はそのまま表示・カウンタになる (シングルと同じ規則)', () => {
+    scene = new VersusScene({})
+    const p1State = landingState()
+    p1State.moves = 42
+    const p2State = landingState()
+    p2State.moves = 7
+    scene.initWithStates(p1State, p2State)
+    const { p1Display, p2Display } = displays(scene)
+    expect(p1Display.getMovesString()).toBe('042')
+    expect(p2Display.getMovesString()).toBe('007')
+    expect(scene.p1.getMovesUsed()).toBe(42)
+    expect(scene.p2.getMovesUsed()).toBe(7)
+  })
+})

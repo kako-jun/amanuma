@@ -35,6 +35,12 @@ export interface ResultSceneOptions {
    */
   elapsedMs?: number
   /**
+   * 使用手数 (Issue #176)。渡された場合は詳細行へ `N 手` として含める。
+   * detailText が指定されている場合はそちらが優先する (問題結果の
+   * `N 手 / SCORE: M` 形式は #169 で確定済みのため二重に足さない)。
+   */
+  moves?: number
+  /**
    * 詳細行の文言を直接指定する (Issue #169: 問題挑戦では手数が
    * 第一の指標になるため、`N 手 / SCORE: M` の形で渡す)。
    * 指定時は elapsedMs / score より優先する。
@@ -186,15 +192,28 @@ export class ResultScene extends Container {
     this.addChild(headline)
 
     // スコア / 経過時間 (任意)。表示文はモードで決まる: タイムアタックは
-    // 経過時間、それ以外はスコア (Issue #108)。位置・スタイルは共通。
+    // 経過時間、それ以外はスコア (Issue #108、elapsedMs 優先の従来規則を
+    // 維持する)。位置・スタイルは共通。
+    // Issue #176: 手数が渡された場合は、その主表示の後ろへ ` / N 手` を
+    // 付け足す (主表示が無い場合は手数だけの行にする)。これでリザルトの
+    // スクリーンショットに手数が必ず残る。detailText 指定時
+    // (問題結果、Issue #169) はそちらをそのまま使う (手数は既に含まれる)。
+    const primaryText =
+      opts.elapsedMs !== undefined
+        ? `TIME: ${formatElapsedMs(opts.elapsedMs)}`
+        : opts.score !== undefined
+          ? `SCORE: ${opts.score}`
+          : null
+    const movesText =
+      opts.moves !== undefined
+        ? `${Number.isFinite(opts.moves) && opts.moves > 0 ? Math.floor(opts.moves) : 0} 手`
+        : null
     const detailText =
       opts.detailText !== undefined
         ? opts.detailText
-        : opts.elapsedMs !== undefined
-          ? `TIME: ${formatElapsedMs(opts.elapsedMs)}`
-          : opts.score !== undefined
-            ? `SCORE: ${opts.score}`
-            : null
+        : primaryText !== null && movesText !== null
+          ? `${primaryText} / ${movesText}`
+          : (primaryText ?? movesText)
     if (detailText !== null) {
       const score = new Text({
         text: detailText,
