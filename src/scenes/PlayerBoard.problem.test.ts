@@ -580,3 +580,194 @@ describe('PlayerBoard の問題目標 (Issue #169)', () => {
     expect(onTimeAttackComplete).not.toHaveBeenCalled()
   })
 })
+
+describe('PlayerBoard の手数カウンタ (Issue #176)', () => {
+  let pb: PlayerBoard | null = null
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+  })
+
+  function board(
+    callbacks: {
+      onProblemEnd?: (o: ProblemAttemptOutcome) => void
+      onNoOpLockSequence?: (
+        cells: readonly import('../types/GameState').PieceCell[],
+        anchorCol: number,
+        anchorRow: number
+      ) => void
+    } = {}
+  ): PlayerBoard {
+    pb = new PlayerBoard(callbacks, null, { rng: () => 0, chainStepDelayMs: 0 })
+    return pb
+  }
+
+  /**
+   * ハードドロップ後にスポーンしたピースを通常着地パス (空中フェーズ →
+   * 落下 → ロックディレイ) でロックするまで駆動する。
+   */
+  async function driveSpawnedPieceNormalLock(
+    state: GameState,
+    targetMoves: number
+  ): Promise<void> {
+    await wait(30) // 連鎖シーケンス完了と次スポーンを待つ。
+    expect(state.fallingBlock).not.toBeNull()
+    pb!.update(ticker(2000)) // 空中フェーズ (AIR_PHASE_MS) を満了させる。
+    for (let i = 0; i < 300 && pb!.getMovesUsed() < targetMoves; i++) {
+      pb!.update(ticker(50))
+    }
+    await wait(20)
+  }
+
+  /** N3-01 (Issue #71) と同じ overflow-overlap の no-op 土台を作る。 */
+  function noOpState(): GameState {
+    const state = makeState()
+    for (let r = 0; r < state.rows; r++) state.board[r][1] = 6
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
+    for (let r = 0; r < state.rows; r++) state.board[r][3] = 6
+    state.board[9][0] = 7
+    state.fallingBlock = { value: 3, col: 1, row: 8.99, velocity: 5 }
+    return state
+  }
+
+  it('M176-PB-01: state.moves への書き戻しはハードドロップ・通常ロックの両経路で即時に起きる', async () => {
+    const state = makeState()
+    state.fallingBlock = { value: 3, col: 0, row: 9, velocity: 0 }
+    board()
+    pb!.initWithState(state)
+
+    // ハードドロップ: 戻った時点で既に書き戻されている (連鎖完了を待たない)。
+    pb!.tryHardDrop()
+    expect(pb!.getMovesUsed()).toBe(1)
+    expect(state.moves).toBe(1)
+    expect(pb!.getLockedMoves()).toHaveLength(1)
+    await wait(20)
+
+    // 通常着地パス (ロックディレイ経由) でも同じく 2 になる。
+    await driveSpawnedPieceNormalLock(state, 2)
+    expect(pb!.getMovesUsed()).toBe(2)
+    expect(state.moves).toBe(2)
+    expect(pb!.getLockedMoves()).toHaveLength(2)
+  })
+
+  it('M176-PB-02: 複数段の連鎖でも 1 手はちょうど 1 と数える (P169-PB-03 の盤面)', async () => {
+    const state = makeState()
+    // P169-PB-03 と同じ: 777 が連鎖 2 段目で初めて揃う盤面。
+    state.board[6][2] = 7
+    state.board[7][2] = 7
+    state.board[8][2] = 3
+    state.board[8][3] = 4
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 0, row: 9, velocity: 0 }
+    board()
+    pb!.initWithState(state)
+    pb!.setProblemGoal({ type: 'make777' })
+
+    pb!.tryHardDrop()
+    await wait(30)
+
+    expect(state.chainCount).toBe(2)
+    expect(pb!.getMovesUsed()).toBe(1)
+    expect(state.moves).toBe(1)
+    expect(pb!.getLockedMoves()).toHaveLength(1)
+  })
+
+  it('M176-PB-03a: ロックディレイ満了時の lock no-op は手数に数えない (N3-01 の土台)', async () => {
+    const onNoOpLockSequence = vi.fn()
+    const state = noOpState()
+    board({ onNoOpLockSequence })
+    pb!.initWithState(state)
+
+    pb!.update(ticker(16)) // 着地 (まだ固定されない)。
+    for (let i = 0; i < 40; i++) pb!.update(ticker(16)) // ディレイ満了 → lock 試行が no-op。
+    await wait(10)
+
+    // no-op が実際に起きたこと (観測が 1 回、ピースは未固定のまま)。
+    expect(onNoOpLockSequence).toHaveBeenCalledTimes(1)
+    expect(state.fallingBlock).not.toBeNull()
+    expect(pb!.getMovesUsed()).toBe(0)
+    expect(state.moves).toBe(0)
+    expect(pb!.getLockedMoves()).toHaveLength(0)
+  })
+
+  it('M176-PB-03b: ハードドロップ経路の lock no-op も手数に数えない', async () => {
+    const onNoOpLockSequence = vi.fn()
+    const state = noOpState()
+    board({ onNoOpLockSequence })
+    pb!.initWithState(state)
+
+    pb!.tryHardDrop()
+    await wait(10)
+
+    expect(onNoOpLockSequence).toHaveBeenCalledTimes(1)
+    expect(state.fallingBlock).not.toBeNull()
+    expect(pb!.getMovesUsed()).toBe(0)
+    expect(state.moves).toBe(0)
+    expect(pb!.getLockedMoves()).toHaveLength(0)
+  })
+
+  it('M176-PB-03c: no-op の後に同じピースが救済されて固定されたら、手数は合計ちょうど 1 (N3-04 の土台)', async () => {
+    const state = makeState()
+    // N3-04 と同じ: 既存はみ出しが連鎖で沈み、同じピースが後で固定できる盤面。
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
+    state.board[0][1] = 3
+    for (let r = 1; r < state.rows; r++) state.board[r][1] = 6
+    state.board[0][2] = 4
+    state.fallingBlock = { value: 3, col: 1, row: 8.99, velocity: 5 }
+    board()
+    pb!.initWithState(state)
+
+    pb!.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) pb!.update(ticker(16)) // ディレイ満了 → lock は no-op → 連鎖。
+    await wait(10) // 連鎖完了: 既存はみ出しが沈む (救済)。
+    expect(state.status).toBe('playing')
+    expect(pb!.getMovesUsed()).toBe(0)
+
+    pb!.update(ticker(16)) // 固定の再試行が成功する。
+    expect(state.fallingBlock).toBeNull()
+    await wait(10)
+    expect(pb!.getMovesUsed()).toBe(1)
+    expect(state.moves).toBe(1)
+    expect(pb!.getLockedMoves()).toHaveLength(1)
+  })
+
+  it('M176-PB-04: initWithState は state.moves からカウンタを復元し、不正値は 0 から始める', async () => {
+    const state = makeState()
+    state.moves = 42
+    state.fallingBlock = { value: 3, col: 0, row: 9, velocity: 0 }
+    board()
+    pb!.initWithState(state)
+    expect(pb!.getMovesUsed()).toBe(42)
+
+    pb!.tryHardDrop()
+    expect(pb!.getMovesUsed()).toBe(43)
+    expect(state.moves).toBe(43)
+    await wait(20)
+
+    for (const bad of [-3, 1.5]) {
+      const s2 = makeState()
+      s2.moves = bad
+      pb!.initWithState(s2)
+      expect(pb!.getMovesUsed()).toBe(0)
+    }
+  })
+
+  it('M176-PB-05: 再初期化で手数と手リストはリセットされる (moves 無しの新 state)', async () => {
+    const state = makeState()
+    state.fallingBlock = { value: 3, col: 0, row: 9, velocity: 0 }
+    board()
+    pb!.initWithState(state)
+    pb!.tryHardDrop()
+    await wait(20)
+    await driveSpawnedPieceNormalLock(state, 2)
+    expect(pb!.getMovesUsed()).toBe(2)
+    expect(pb!.getLockedMoves()).toHaveLength(2)
+
+    const fresh = makeState()
+    delete fresh.moves
+    expect('moves' in fresh).toBe(false)
+    pb!.initWithState(fresh)
+    expect(pb!.getMovesUsed()).toBe(0)
+    expect(pb!.getLockedMoves()).toEqual([])
+  })
+})

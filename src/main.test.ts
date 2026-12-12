@@ -1272,3 +1272,75 @@ describe('main.ts 静的ガード (Issue #150: リザルトのオーバーレイ
     expect(stripped).not.toContain('実コメント3')
   })
 })
+
+describe('main.ts の手数リザルト配線 (Issue #176)', () => {
+  /** marker から次の marker までの区間を切り出す。 */
+  function section(source: string, from: string, to: string): string {
+    const start = source.indexOf(from)
+    expect(start, `marker not found: ${from}`).toBeGreaterThanOrEqual(0)
+    const end = source.indexOf(to, start + from.length)
+    expect(end, `marker not found: ${to}`).toBeGreaterThan(start)
+    return source.slice(start, end)
+  }
+
+  const versusDetail =
+    'P1: ${versusScene.p1.getMovesUsed()} 手 / P2: ${versusScene.p2.getMovesUsed()} 手'
+
+  it('M176-S01: 対戦スコアアタックの勝敗 (onP1Win / onP2Win の通常分岐) は両者の手数を detailText で併記する', () => {
+    const p1Win = section(mainSource, 'onP1Win: () => {', 'onP2Win: () => {')
+    const p2Win = section(mainSource, 'onP2Win: () => {', 'onKifuRecord')
+    for (const handler of [p1Win, p2Win]) {
+      // 問題分岐 (lastProblemOutcome) でもタイムアタック分岐でもない
+      // 通常分岐の showResult が、両者の手数を併記した detailText を渡す。
+      expect(handler).toContain('showResult({')
+      expect(handler).toContain(`detailText: \`${versusDetail}\``)
+    }
+    // 併記テンプレートは両ハンドラに 1 回ずつだけ現れる。
+    expect(mainSource.split(versusDetail)).toHaveLength(3)
+  })
+
+  it('M176-S02: タイムアタックは勝者だけの手数を moves で渡し、シングルは board の手数、showResult は moves を ResultScene へ転送する', () => {
+    const p1Win = section(mainSource, 'onP1Win: () => {', 'onP2Win: () => {')
+    expect(p1Win).toContain('moves: versusScene.p1.getMovesUsed()')
+    expect(p1Win).not.toContain('moves: versusScene.p2.getMovesUsed()')
+
+    const p2Win = section(mainSource, 'onP2Win: () => {', 'onKifuRecord')
+    expect(p2Win).toContain('moves: versusScene.p2.getMovesUsed()')
+    expect(p2Win).not.toContain('moves: versusScene.p1.getMovesUsed()')
+
+    // シングル: onGameOver (両分岐) と onTimeAttackComplete が
+    // gameScene.board の手数を渡す (出現は合計 3 回)。
+    const onGameOver = section(
+      mainSource,
+      'gameScene.onGameOver = ',
+      'gameScene.onTimeAttackComplete = '
+    )
+    expect(
+      onGameOver.split('moves: gameScene.board.getMovesUsed()')
+    ).toHaveLength(3)
+    const onTimeAttack = section(
+      mainSource,
+      'gameScene.onTimeAttackComplete = ',
+      'gameScene.onProblemEnd = '
+    )
+    expect(onTimeAttack).toContain('moves: gameScene.board.getMovesUsed()')
+    expect(
+      mainSource.split('moves: gameScene.board.getMovesUsed()')
+    ).toHaveLength(4)
+
+    // showResult は受け取った moves を ResultScene の options へ転送する
+    // (ResultScene 生成箇所までの区間で固定する)。
+    const showResultHead = section(
+      mainSource,
+      'function showResult(opts: {',
+      'resultScene = new ResultScene({'
+    )
+    const construction = section(
+      mainSource,
+      'resultScene = new ResultScene({',
+      'onRestart: () => {'
+    )
+    expect(showResultHead).toContain('moves?: number')
+    expect(construction).toContain('moves: opts.moves,')
+  })
+})

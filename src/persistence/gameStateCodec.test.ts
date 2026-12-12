@@ -1962,3 +1962,54 @@ describe('gameStateCodec のお邪魔由来マーク検証 (Issue #159)', () => 
     expect(restored!.garbageCells).toEqual(garbageCells)
   })
 })
+
+describe('gameStateCodec の moves (Issue #176)', () => {
+  it('M176-CDC-01: moves:42 が往復で保存され、moves:0 も「在る」値として往復する', () => {
+    const state = makeState({ moves: 42 })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored?.moves).toBe(42)
+    expect(restored).toEqual(state)
+
+    const zero = makeState({ moves: 0 })
+    const restoredZero = deserializeGameState(serializeGameState(zero))
+    expect(restoredZero?.moves).toBe(0)
+    expect(restoredZero && 'moves' in restoredZero).toBe(true)
+    expect(restoredZero).toEqual(zero)
+  })
+
+  it('M176-CDC-02: moves キーが無い state は、復元結果にも moves を持たない', () => {
+    const state = makeState()
+    expect('moves' in state).toBe(false)
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+    expect(restored && 'moves' in restored).toBe(false)
+  })
+
+  it('M176-CDC-03: moves: null は明示的に不正で全体が null になる', () => {
+    const env = encodeRaw({
+      v: GAME_STATE_FORMAT_VERSION,
+      state: { ...makeState(), moves: null },
+    })
+    expect(deserializeGameState(env)).toBeNull()
+  })
+
+  it('M176-CDC-04: 不正な moves (負値・非整数・文字列・真偽値・NaN・Infinity・オブジェクト・配列) は全体が null になる', () => {
+    const invalid: unknown[] = [
+      -1,
+      1.5,
+      '42',
+      true,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      {},
+      [],
+    ]
+    for (const moves of invalid) {
+      const env = encodeRaw({
+        v: GAME_STATE_FORMAT_VERSION,
+        state: { ...makeState(), moves },
+      })
+      expect(deserializeGameState(env)).toBeNull()
+    }
+  })
+})
