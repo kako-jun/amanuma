@@ -104,7 +104,11 @@ body {
 /* ゲームモード (Issue #209): ゲーム画面の操作要素は原則右下に置くため、
    左上アンカーを外して右下へ固定し、内容も右寄せの細い列にする
    (タイトル画面メニューの右下配置と同じ流儀)。タイトルモードは
-   右下をタイトルメニューが占めるため、上の左上配置のまま。 */
+   右下をタイトルメニューが占めるため、上の左上配置のまま。
+   幅は max-width 100px に抑える: パネルはウィンドウ右下に固定されるため、
+   幅が内容で広がると左端が盤面グリッドへ食い込む。100px のとき左端は
+   幅 420px の縦持ちビューで 308px 以上 (グリッド右端 304px を 4px クリア)、
+   幅 800px の対戦ビューで 688px 以上 (P2 グリッド右端 662px をクリア) になる。 */
 .problem-panel--game {
   left: auto;
   top: auto;
@@ -112,9 +116,21 @@ body {
   bottom: 12px;
   align-items: flex-end;
   text-align: right;
+  max-width: 100px;
 }
 .problem-panel--game .problem-panel__section {
   align-items: flex-end;
+}
+.problem-panel--game .problem-panel__button {
+  font-size: 12px;
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+.problem-panel--game .problem-panel__seed {
+  max-width: 100px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .problem-panel[hidden],
 .problem-panel__section[hidden] {
