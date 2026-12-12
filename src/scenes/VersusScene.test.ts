@@ -2242,10 +2242,21 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     )
     scene.update(ticker(16))
 
-    // お邪魔分 (2 セル・1 段) の加点は scoreGainForClear と一致する。
-    const expected = scoreGainForClear(2, 1)
+    // お邪魔分 (2 個グループ・1 段) の加点は scoreGainForClear と一致する
+    // (Issue #166: お邪魔由来でも通常と同じ計算 = 2²×20 = 80)。
+    const expected = scoreGainForClear(
+      [
+        {
+          positions: new Set([0, 1]),
+          blockCount: 2,
+          isSevenRun: false,
+          sevenRunLength: null,
+        },
+      ],
+      1
+    )
     expect(p2State.score).toBe(expected)
-    expect(p2Display.getScoreString()).toBe('000070')
+    expect(p2Display.getScoreString()).toBe('000080')
     expect(p2Display.getDeltaString()).toBe(`+${expected}`)
     // P1 には届かない。
     expect(p1Display.getDeltaString()).toBeNull()

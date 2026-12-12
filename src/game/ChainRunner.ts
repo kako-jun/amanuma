@@ -21,9 +21,12 @@ import {
   applyGravityStep,
   applyLockedCellsGravityStep,
   clearCells,
-  findClearablePositions,
+  findClearGroups,
+  type ClearGroup,
   type LockedCell,
 } from './board'
+
+export type { ClearGroup }
 
 /** 連鎖 1 ステップごとのデフォルト待機時間 (ms)。 */
 export const CHAIN_STEP_DELAY_MS = 250
@@ -51,17 +54,24 @@ export interface RunChainOptions {
    *
    * 引数:
    * - `positions`: 消去対象セル位置の `Set<row * cols + col>` (= board の通り
-   *   `findClearablePositions` が返したそのもの)。
+   *   `findClearablePositions` が返したそのもの = `groups` の和集合)。
    * - `chainLevel`: 現在の連鎖段 (1 始まり、increment 後の値)。1 段目 = 単発、
    *   2 段目以降 = 連鎖。S13 で追加 (呼出側で `state.chainCount + 1` を推定する
    *   脆い実装を避けるため)。
+   * - `groups`: このステップの消去グループ一覧 (Issue #166、`findClearGroups`
+   *   の戻り値そのもの)。スコア表示側が実加点と同じ
+   *   {@link scoreGainForClear} を計算するために使う。
    *
    * GameScene 側で各位置に水中爆発エフェクト (Issue #19) を発火するための通知フック。
    * コールバック内で state を破壊的に変更してはいけない (描画系の発火専用)。
    *
    * 何も消去がないステップ (ループ終了条件) では呼ばれない。
    */
-  onClear?: (positions: Set<number>, chainLevel: number) => void
+  onClear?: (
+    positions: Set<number>,
+    chainLevel: number,
+    groups: readonly ClearGroup[]
+  ) => void
   /**
    * 1 ステップの消去 + 重力解決が終わった直後に呼ばれ、true を返すと
    * そのステップで連鎖を打ち切る (Issue #108)。
@@ -73,24 +83,154 @@ export interface RunChainOptions {
   shouldStopAfterStep?: (positions: Set<number>, chainLevel: number) => boolean
 }
 
-/** スコア: 消去 1 セルあたりの点数 (Issue #109 で式を一本化)。 */
-export const SCORE_PER_CLEARED_BLOCK = 10
-/** スコア: 連鎖 1 段あたりの点数 (Issue #109 で式を一本化)。 */
-export const SCORE_PER_CHAIN_LEVEL = 50
+// ----------------------------------------------------------------------
+// スコアリング (Issue #166 で全面改定、式の一本化は Issue #109 の原則を維持)
+//
+// 調整可能な数値はすべてこのブロックの名前付き定数に集約する。
+// ----------------------------------------------------------------------
 
 /**
- * 1 消去ステップの加点 (純粋関数、Issue #109)。
+ * スコア: 合計 7 グループの基本点の係数。
+ * 基本点 = (使ったブロック数)² × 本係数 (2 個 = 80、3 個 = 180、
+ * 4 個 = 320、5 個 = 500)。
+ */
+export const SCORE_GROUP_BASE_PER_BLOCK_SQUARED = 20
+
+/**
+ * スコア: 同時消しボーナスの係数。同じステップで G ≥ 2 グループが
+ * 消えたら、そのステップのグループ基本点合計に
+ * `(1 + 本係数 × (G − 1))` を掛ける (控えめなボーナス)。
+ */
+export const SCORE_SIMULTANEOUS_BONUS_PER_EXTRA_GROUP = 0.5
+
+/** スコア: 7 連続 3 個 ("777") のグループ基本点 (通常の基本点を置き換える)。 */
+export const SCORE_SEVEN_RUN_3 = 600
+/** スコア: 7 連続 4 個 ("7777") のグループ基本点 (通常の基本点を置き換える)。 */
+export const SCORE_SEVEN_RUN_4 = 2000
+/**
+ * スコア: 7 連続 5 個以上 ("77777") のグループ基本点 (通常の基本点を
+ * 置き換える)。5 個以上はすべてこの最高区分で、長さでは増えない。
+ */
+export const SCORE_SEVEN_RUN_5_OR_MORE = 6000
+
+/**
+ * 連鎖倍率 (純粋関数、Issue #166): 段数 n に対して n(n+1)/2。
+ * L1 = ×1、L2 = ×3、L3 = ×6、L4 = ×10、L5 = ×15。同時消しボーナス
+ * より連鎖が明確に得になるよう、スコアの主軸はこの倍率が担う。
+ * 1 未満・非有限の段数は ×0 として扱う (実運用では段数は 1 以上)。
+ */
+export function chainMultiplierForLevel(chainLevel: number): number {
+  if (!Number.isFinite(chainLevel) || chainLevel < 1) return 0
+  const n = Math.floor(chainLevel)
+  return (n * (n + 1)) / 2
+}
+
+/**
+ * 同時消し倍率 (純粋関数、Issue #166): グループ数 G に対して
+ * G ≤ 1 なら ×1、G ≥ 2 なら ×(1 + 0.5 × (G − 1))。
+ */
+export function simultaneousMultiplierForGroupCount(
+  groupCount: number
+): number {
+  if (!Number.isFinite(groupCount) || groupCount <= 1) return 1
+  return (
+    1 + SCORE_SIMULTANEOUS_BONUS_PER_EXTRA_GROUP * (Math.floor(groupCount) - 1)
+  )
+}
+
+/**
+ * 7 連続の長さに対する置き換え基本点 (純粋関数、Issue #166)。
+ * 3 → 600、4 → 2000、5 以上 → 6000。3 未満・非有限は null
+ * (7 連続グループではない)。
+ */
+export function sevenRunScoreForLength(runLength: number): number | null {
+  if (!Number.isFinite(runLength) || runLength < 3) return null
+  if (runLength === 3) return SCORE_SEVEN_RUN_3
+  if (runLength === 4) return SCORE_SEVEN_RUN_4
+  return SCORE_SEVEN_RUN_5_OR_MORE
+}
+
+/**
+ * グループ 1 件の基本点 (純粋関数、Issue #166)。
  *
- * `runChain` の加点と、スコア表示側の差分表示 (`src/game/scoreDisplay.ts`)
- * は必ずこの式を共有する。式を別々に書くと表示だけずれる事故になるため、
- * 加点が必要な箇所はすべてここを通すこと。
+ * - 7 連続グループ: {@link sevenRunScoreForLength} で通常の基本点を
+ *   置き換える (長さが不正な場合は通常計算へフォールバックする防御)。
+ * - 合計 7 グループ: (ブロック数)² × {@link SCORE_GROUP_BASE_PER_BLOCK_SQUARED}。
+ * - お邪魔由来のブロックは通常ブロックと区別しない (由来は見ない、
+ *   Issue #159 / #166)。
+ */
+export function groupBaseScore(group: ClearGroup): number {
+  if (group.isSevenRun && group.sevenRunLength !== null) {
+    const replaced = sevenRunScoreForLength(group.sevenRunLength)
+    if (replaced !== null) return replaced
+  }
+  return (
+    group.blockCount * group.blockCount * SCORE_GROUP_BASE_PER_BLOCK_SQUARED
+  )
+}
+
+/**
+ * 1 消去ステップの加点 (純粋関数、Issue #109 の一本化 + Issue #166 の式)。
+ *
+ * 加点 = (各グループの基本点の合計)
+ *      × 同時消し倍率 (グループ数 G)
+ *      × 連鎖倍率 (段数 n の n(n+1)/2)。
+ *
+ * `runChain` の加点と、スコア表示側の差分表示 (`src/game/scoreDisplay.ts`
+ * 経由で再エクスポート) は必ずこの関数を共有する。式を別々に書くと
+ * 表示だけずれる事故になるため、加点が必要な箇所はすべてここを通すこと。
+ * グループが無ければ加点は 0。
  */
 export function scoreGainForClear(
-  clearedCount: number,
+  groups: readonly ClearGroup[],
   chainLevel: number
 ): number {
+  if (groups.length === 0) return 0
+  const baseTotal = groups.reduce((sum, g) => sum + groupBaseScore(g), 0)
+  const gain =
+    baseTotal *
+    simultaneousMultiplierForGroupCount(groups.length) *
+    chainMultiplierForLevel(chainLevel)
+  // 倍率は 0.5 刻み・基本点は 20 の倍数 (7 連続は 200 の倍数) のため
+  // 数学的には常に整数になるが、浮動小数の誤差を丸めて整数で返す。
+  return Math.round(gain)
+}
+
+/**
+ * スコア: お邪魔送信量のしきい値ラダー (Issue #166 改定、kako 決定
+ * 2026-12-12)。1 手 (1 ロックから始まる連鎖シーケンス全体) の合計
+ * スコアが到達したしきい値の数が、相手へ送るお邪魔の個数になる。
+ * 連鎖段数や消去数からは決まらない。しきい値は:
+ * 1 個目 = {@link GARBAGE_FIRST_THRESHOLD}、2 個目 =
+ * {@link GARBAGE_SECOND_THRESHOLD}、3 個目以降は
+ * {@link GARBAGE_THRESHOLD_STEP} ごと (2000, 3000, ...)。
+ * (当初の「floor(合計 / 1000)」案は kako の修正でラダーに置き換わった:
+ * 1000 到達は 2 個目であり、最初のハードルはもっと低くする。)
+ */
+export const GARBAGE_FIRST_THRESHOLD = 200
+/** スコア: お邪魔 2 個目のしきい値 (Issue #166 改定)。 */
+export const GARBAGE_SECOND_THRESHOLD = 1000
+/** スコア: お邪魔 3 個目以降のしきい値間隔 (Issue #166 改定)。 */
+export const GARBAGE_THRESHOLD_STEP = 1000
+
+/**
+ * 1 手の合計スコアからお邪魔送信量を決める (純粋関数、Issue #166 改定)。
+ *
+ * 到達したしきい値の数: 200 未満 → 0、200〜999 → 1、1000〜1999 → 2、
+ * 以降 1000 ごとに +1 (例: 2000 → 3、6000 → 7)。負・非有限のスコアは
+ * 0 個として扱う (防御)。呼び出し側 (PlayerBoard) は連鎖シーケンスの
+ * 全ステップの加点を合計してから本関数を 1 回だけ適用すること —
+ * ステップごとに適用すると合計が合わなくなる。
+ */
+export function garbageCountForMoveScore(moveScore: number): number {
+  if (!Number.isFinite(moveScore) || moveScore < GARBAGE_FIRST_THRESHOLD) {
+    return 0
+  }
+  if (moveScore < GARBAGE_SECOND_THRESHOLD) return 1
+  // 2 個目 (SECOND) 到達済み。以降は STEP ごとに +1。
   return (
-    clearedCount * SCORE_PER_CLEARED_BLOCK + chainLevel * SCORE_PER_CHAIN_LEVEL
+    2 +
+    Math.floor((moveScore - GARBAGE_SECOND_THRESHOLD) / GARBAGE_THRESHOLD_STEP)
   )
 }
 
@@ -171,7 +311,8 @@ export async function settleAfterLock(
  * - state を mutate する (`state.board`, `state.score`, `state.chainCount`)。
  * - 連鎖段数を `state.chainCount` に書き込む。最終値は最後に成立した連鎖の段数。
  *   何も消えなければ 0 にリセット。
- * - スコアリングは旧スリーセブン準拠: `消去数 * 10 + 連鎖段数 * 50`。
+ * - スコアリングは Issue #166 の式 ({@link scoreGainForClear}):
+ *   グループ基本点の合計 × 同時消し倍率 × 連鎖倍率 (n(n+1)/2)。
  * - 各ステップ間で `stepDelayMs` 待機する (デフォルト {@link CHAIN_STEP_DELAY_MS})。
  * - 重力は `applyGravityStep` で 1 セルずつ適用し、ステップ間で
  *   `gravityStepDelayMs` 待機する (デフォルト {@link GRAVITY_STEP_DELAY_MS})。
@@ -194,8 +335,15 @@ export async function runChain(
   state.chainCount = 0
 
   while (true) {
-    const positions = findClearablePositions(state)
-    if (positions.size === 0) break
+    // Issue #166: 検出はグループ単位が正本。平坦な位置集合はその和集合で、
+    // 従来の消費者 (onClear / shouldStopAfterStep / clearCells) へは
+    // 従来通り位置集合を渡す。
+    const groups = findClearGroups(state)
+    if (groups.length === 0) break
+    const positions = new Set<number>()
+    for (const group of groups) {
+      for (const key of group.positions) positions.add(key)
+    }
 
     chainLevel++
 
@@ -205,11 +353,13 @@ export async function runChain(
     // 消去直前に通知フック (#19): GameScene 側で位置情報を元に泡を発火する。
     // clearCells 後だと位置情報が失われるので必ずここで呼ぶ。
     // S13: chainLevel (increment 後の値 = 「現在の連鎖段」) も引数で渡す。
-    opts.onClear?.(positions, chainLevel)
+    // Issue #166: groups も渡し、表示側が実加点と同じ式で差分を計算できる
+    // ようにする。
+    opts.onClear?.(positions, chainLevel, groups)
 
     const cleared = clearCells(state, positions)
     totalClears += cleared
-    state.score += scoreGainForClear(cleared, chainLevel)
+    state.score += scoreGainForClear(groups, chainLevel)
     state.chainCount = chainLevel
 
     // 重力の直前に 1 ステップ wait (= 爆発演出の見せ場)。

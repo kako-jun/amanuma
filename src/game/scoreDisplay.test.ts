@@ -152,12 +152,32 @@ describe('差分表示の窓 (Issue #109)', () => {
   })
 })
 
-describe('scoreGainForClear の一本化 (Issue #109)', () => {
-  it('NX-14: 式は 消去数×10 + 連鎖段数×50', () => {
-    expect(scoreGainForClear(0, 1)).toBe(50)
-    expect(scoreGainForClear(2, 1)).toBe(70)
-    expect(scoreGainForClear(3, 2)).toBe(130)
-    expect(scoreGainForClear(10, 3)).toBe(250)
+describe('scoreGainForClear の一本化 (Issue #109 / #166)', () => {
+  const group = (blockCount: number) => ({
+    positions: new Set(Array.from({ length: blockCount }, (_, i) => i)),
+    blockCount,
+    isSevenRun: false,
+    sevenRunLength: null,
+  })
+  const sevenRun = (length: number) => ({
+    positions: new Set(Array.from({ length }, (_, i) => i)),
+    blockCount: length,
+    isSevenRun: true,
+    sevenRunLength: length,
+  })
+
+  it('NX-14: 式は Issue #166 (グループ基本点 × 同時消し倍率 × 連鎖倍率)', () => {
+    // グループ無しは 0。
+    expect(scoreGainForClear([], 1)).toBe(0)
+    // 2 個グループ単独・L1: 2²×20 ×1 ×1 = 80 (worked example)。
+    expect(scoreGainForClear([group(2)], 1)).toBe(80)
+    // 2 個グループ ×2 の同時消し・L1: (80+80) ×1.5 ×1 = 240。
+    expect(scoreGainForClear([group(2), group(2)], 1)).toBe(240)
+    // 同じ 2 グループを 2 連鎖で分けた場合の 2 段目: 80 ×1 ×3 = 240。
+    expect(scoreGainForClear([group(2)], 2)).toBe(240)
+    // 777 (3 連続)・L1 = 600、77777 (5 連続)・L2 = 6000×3 = 18000。
+    expect(scoreGainForClear([sevenRun(3)], 1)).toBe(600)
+    expect(scoreGainForClear([sevenRun(5)], 2)).toBe(18000)
   })
 
   function makeState(rows: string[]): GameState {
@@ -184,20 +204,20 @@ describe('scoreGainForClear の一本化 (Issue #109)', () => {
   }
 
   it('NX-15: runChain の実加点は onClear ごとの scoreGainForClear の合計と一致する', async () => {
-    // ChainRunner.test.ts で検証済みの 2 連鎖盤面 (スコア 190)。
+    // ChainRunner.test.ts で検証済みの 2 連鎖盤面 (Issue #166 のスコア 320)。
     const state = makeState(['..3..', '..4..', '..2..', '.5...'])
     const gains: number[] = []
     const before = state.score
     await runChain(state, {
       stepDelayMs: 0,
       gravityStepDelayMs: 0,
-      onClear: (positions, chainLevel) => {
-        gains.push(scoreGainForClear(positions.size, chainLevel))
+      onClear: (_positions, chainLevel, groups) => {
+        gains.push(scoreGainForClear(groups, chainLevel))
       },
     })
-    // 1 段目 (2 セル, 段 1) = 70、2 段目 (2 セル, 段 2) = 120。
-    expect(gains).toEqual([70, 120])
-    expect(state.score - before).toBe(190)
+    // 1 段目 (2 個グループ, 段 1) = 80、2 段目 (2 個グループ, 段 2) = 80×3 = 240。
+    expect(gains).toEqual([80, 240])
+    expect(state.score - before).toBe(320)
     expect(state.score - before).toBe(gains.reduce((sum, g) => sum + g, 0))
   })
 })

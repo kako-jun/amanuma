@@ -306,7 +306,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 `applyGravityStep` は `board.ts` の純粋関数で、各ブロックを `applyGravity` が一括で置く最終位置へ向けて 1 セルだけ進める。繰り返し適用すると `applyGravity` 1 回と **完全に同じ最終盤面に収束** し、収束後は false を返して何も変えない (冪等)。はみ出しブロック (Issue #71) も自列の最上段より上のブロックとして参加し、1 ステップに 1 セルずつ沈む。`applyGravity` 自体は一括版として残る。
 
-スコアリングは旧スリーセブン準拠で `消去数 * 10 + 連鎖段数 * 50`。式は Issue #109 で `ChainRunner.ts` の `scoreGainForClear(cleared, chainLevel)` に一本化し、ニキシー管表示の差分表示も同じ関数を使うため、表示と実加点がずれることはない。何も消えなければ `chainCount` を 0 にリセットして即解決する。
+スコアリングは Issue #166 の式: ステップごとに「グループ基本点の合計 × 同時消し倍率 × 連鎖倍率 n(n+1)/2」(グループ検出は `board.ts` の `findClearGroups` が正本で、`findClearablePositions` はその和集合)。式は Issue #109 で `ChainRunner.ts` の `scoreGainForClear(groups, chainLevel)` に一本化し、ニキシー管表示の差分表示も同じ関数を使うため、表示と実加点がずれることはない。何も消えなければ `chainCount` を 0 にリセットして即解決する。お邪魔送信量は 1 手の合計スコアのしきい値ラダー (200 / 1000 / 以降 +1000 ごと、`garbageCountForMoveScore`) で、PlayerBoard が連鎖シーケンス完了時に 1 回だけ確定して VersusScene へ通知する (Issue #166 改定)。
 
 テスト時は `runChain(state, { stepDelayMs: 0, gravityStepDelayMs: 0 })` で待機を消せる。
 

@@ -9,10 +9,16 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { BlockValue, BoardCell, GameState } from '../types/GameState'
-import { runChain, scoreGainForClear, settleAfterLock } from './ChainRunner'
+import {
+  garbageCountForMoveScore,
+  runChain,
+  scoreGainForClear,
+  settleAfterLock,
+} from './ChainRunner'
 import {
   applyLockedCellsGravityStep,
   findClearablePositions,
+  findClearGroups,
   lockFallingBlock,
   overflowPositionKey,
 } from './board'
@@ -606,9 +612,19 @@ describe('settleAfterLock (Issue #143 追加観点)', () => {
     expect(seen[0].positions).toEqual(new Set([5 * 5 + 2, 5 * 5 + 3]))
     expect(seen[1].level).toBe(2)
     expect(seen[1].positions).toEqual(new Set([5 * 5 + 3, 5 * 5 + 4]))
-    // スコアは 1 ステップごとの式 (消去数*10 + 段数*50) の合計。
-    expect(state.score).toBe(scoreGainForClear(2, 1) + scoreGainForClear(2, 2))
-    expect(state.score).toBe(190)
+    // スコアは 1 ステップごとの式 (Issue #166: 2 個グループ = 80 点に
+    // 連鎖倍率 L1 ×1 / L2 ×3) の合計 = 80 + 240。
+    const twoBlockGroup = {
+      positions: new Set([0, 1]),
+      blockCount: 2,
+      isSevenRun: false,
+      sevenRunLength: null,
+    }
+    expect(state.score).toBe(
+      scoreGainForClear([twoBlockGroup], 1) +
+        scoreGainForClear([twoBlockGroup], 2)
+    )
+    expect(state.score).toBe(320)
     // 接地していた 6 はどちらの消去にも参加せず残る。
     expect(state.board[1][1]).toBe(6)
   })
@@ -675,5 +691,104 @@ describe('settleAfterLock (Issue #143 追加観点)', () => {
     expect(result).toEqual({ totalClears: 0, chainLevel: 0 })
     expect(state.board[4][1]).toBe(3)
     expect(state.board[5][2]).toBe(4)
+  })
+})
+
+/**
+ * 新スコア設計 (Issue #166) の worked examples と、お邪魔しきい値
+ * ラダー (Issue #166 改定) の固定。
+ */
+describe('スコア設計 (Issue #166)', () => {
+  it('SC166-01: 2 個グループ単独・L1 = 80', async () => {
+    const state = makeState(['.....', '.....', '.34..'])
+    await runChain(state, { stepDelayMs: 0, gravityStepDelayMs: 0 })
+    expect(state.score).toBe(80)
+  })
+
+  it('SC166-02: 2 個グループ ×2 の同時消し・L1 = (80+80)×1.5 = 240', async () => {
+    const state = makeState(['34.34'])
+    const groups = findClearGroups(state)
+    expect(groups).toHaveLength(2)
+    expect(groups.every(g => !g.isSevenRun && g.blockCount === 2)).toBe(true)
+    await runChain(state, { stepDelayMs: 0, gravityStepDelayMs: 0 })
+    expect(state.score).toBe(240)
+  })
+
+  it('SC166-03: 同じ 2 グループを 2 連鎖で分けると 80×1 + 80×3 = 320 (同時消しより連鎖が得)', async () => {
+    const state = makeState(['..3..', '..4..', '..2..', '.5...'])
+    await runChain(state, { stepDelayMs: 0, gravityStepDelayMs: 0 })
+    expect(state.score).toBe(320)
+  })
+
+  it('SC166-04: 777 (3 連続)・L1 = 600、グループは sevenRun として識別される', async () => {
+    const state = makeState(['.777.'])
+    const groups = findClearGroups(state)
+    expect(groups).toHaveLength(1)
+    expect(groups[0].isSevenRun).toBe(true)
+    expect(groups[0].sevenRunLength).toBe(3)
+    await runChain(state, { stepDelayMs: 0, gravityStepDelayMs: 0 })
+    expect(state.score).toBe(600)
+  })
+
+  it('SC166-05: 77777 (5 連続) が 2 段目で消えると 6000×3 = 18000 (1 段目 80 と合わせて 18080)', async () => {
+    // col0 の 3+4 が 1 段目に消え、重力で col2 の 7 が最下段へ落ちて
+    // 横 77777 が 2 段目に成立する盤面。
+    const state = makeState(['3.7..', '4....', '77.77'])
+    const gains: number[] = []
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+      onClear: (_positions, chainLevel, groups) => {
+        gains.push(scoreGainForClear(groups, chainLevel))
+      },
+    })
+    expect(result.chainLevel).toBe(2)
+    expect(gains).toEqual([80, 18000])
+    expect(state.score).toBe(18080)
+  })
+
+  it('SC166-06: 7777 (4 連続)・L1 = 2000、5 個以上は 6000 で頭打ち', async () => {
+    const four = makeState(['7777.'])
+    await runChain(four, { stepDelayMs: 0, gravityStepDelayMs: 0 })
+    expect(four.score).toBe(2000)
+    const six = makeState(['777777'])
+    const groups = findClearGroups(six)
+    expect(groups).toHaveLength(1)
+    expect(groups[0].sevenRunLength).toBe(6)
+    await runChain(six, { stepDelayMs: 0, gravityStepDelayMs: 0 })
+    expect(six.score).toBe(6000)
+  })
+
+  it('SC166-07: findClearGroups の和集合は findClearablePositions と一致する', () => {
+    const state = makeState(['..7..', '.34..', '..3..', '..4..'])
+    const union = new Set<number>()
+    for (const g of findClearGroups(state)) {
+      for (const k of g.positions) union.add(k)
+    }
+    expect(union).toEqual(findClearablePositions(state))
+    expect(union.size).toBeGreaterThan(0)
+  })
+})
+
+describe('お邪魔しきい値ラダー (Issue #166 改定)', () => {
+  it('GB166-01: ラダーの worked examples', () => {
+    expect(garbageCountForMoveScore(80)).toBe(0)
+    expect(garbageCountForMoveScore(240)).toBe(1)
+    expect(garbageCountForMoveScore(600)).toBe(1) // 777
+    expect(garbageCountForMoveScore(999)).toBe(1)
+    expect(garbageCountForMoveScore(1000)).toBe(2)
+    expect(garbageCountForMoveScore(1200)).toBe(2) // 600+600 の連鎖合計
+    expect(garbageCountForMoveScore(2000)).toBe(3) // 7777
+    expect(garbageCountForMoveScore(6000)).toBe(7) // 77777
+  })
+
+  it('GB166-02: 境界 (199 は 0、200 は 1、2999 は 3、3000 は 4) と防御', () => {
+    expect(garbageCountForMoveScore(199)).toBe(0)
+    expect(garbageCountForMoveScore(200)).toBe(1)
+    expect(garbageCountForMoveScore(2999)).toBe(3)
+    expect(garbageCountForMoveScore(3000)).toBe(4)
+    expect(garbageCountForMoveScore(0)).toBe(0)
+    expect(garbageCountForMoveScore(-500)).toBe(0)
+    expect(garbageCountForMoveScore(Number.NaN)).toBe(0)
   })
 })

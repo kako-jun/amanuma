@@ -439,7 +439,7 @@ export class NixieScoreDisplay extends Container {
 
   /**
    * 加点を差分表示へ通知する。加点の計算は呼び出し側が
-   * `scoreGainForClear(cleared, chainLevel)` で行う (式の一本化)。
+   * `scoreGainForClear(groups, chainLevel)` で行う (式の一本化、Issue #166)。
    */
   notifyGain(gain: number): void {
     const next = deltaAfterGain(this.delta, gain, this.nowMs)
