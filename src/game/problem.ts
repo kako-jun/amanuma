@@ -360,28 +360,52 @@ export function hasSevenRunClear(
   return clearedSevenRunKeys(state, positions).length > 0
 }
 
+/** {@link consumeSevenRunClears} の結果。 */
+export interface SevenRunAttribution {
+  /** この消去イベントでプレイヤーが作った 777 が 1 件でも消えたか。 */
+  credited: boolean
+  /**
+   * 消費後の「未消費」集合 (新しい Set。入力は mutate しない)。
+   * 消去された 7 連続のキーは、帰属の成否にかかわらずすべて除かれる。
+   */
+  nextPending: Set<string>
+}
+
 /**
- * make777 の帰属ゲート (Issue #200、純粋)。
+ * make777 の帰属ゲート (Issue #200、純粋)。「消費 (consumption)」
+ * 意味論:
  *
- * 消去イベントに含まれる 7 連続のうち、ラン開始時点の盤面に
- * 同じセル位置で既に存在していたものは「プレイヤーが作った 777」
- * ではないため成功に数えない。開始後に形成された 777 (重力で
- * 連鎖 2 段目に揃う場合を含む) は従来通り数える。既存の 777 が
- * 消えること自体は通常の特別消去 (スコア) として扱い、本関数は
- * 「ランを成功で終わらせるか」だけを絞る。
+ * `pendingSevenRunKeys` はラン開始時点の盤面に既に存在していた
+ * 7 連続のキーのうち、まだ一度も消えていないもの («未消費» の
+ * 配布フォーメーション) の集合である。消去イベントに含まれる
+ * 7 連続は、そのキーが未消費集合に無い場合にだけ「プレイヤーが
+ * 作った 777」として成功に数える (開始後に形成された 777 —
+ * 重力で連鎖 2 段目に揃う場合を含む — は常に対象)。
  *
- * `initialSevenRunKeys` は {@link findSevenRunKeys} でラン開始時に
- * 取ったスナップショット。実プレイ (PlayerBoard) とソルバー
- * (problemSolver) が本関数を共有し、規則を 1 実装に保つ。
+ * そして消去された 7 連続のキーはすべて未消費集合から取り除く:
+ * 配布フォーメーションは消えた時点で消費済みであり、その後
+ * 同じセル位置にプレイヤーが新たに 777 を形成した場合は、
+ * キーが一致しても正当に成功に数える (純粋な位置集合の同一性
+ * だけで判定すると、この再形成が永久に弾かれてしまう)。
+ * 既存の 777 が消えること自体は通常の特別消去 (スコア) として
+ * 扱い、本関数は「ランを成功で終わらせるか」と未消費集合の
+ * 遷移だけを担う。
+ *
+ * 初期集合は {@link findSevenRunKeys} でラン開始時に取る。
+ * 実プレイ (PlayerBoard、ラン単位の状態) とソルバー
+ * (problemSolver、探索ノード単位の状態) が本関数を共有し、
+ * 規則を 1 実装に保つ。
  */
-export function hasNewSevenRunClear(
+export function consumeSevenRunClears(
   state: GameState,
   positions: ReadonlySet<number>,
-  initialSevenRunKeys: ReadonlySet<string>
-): boolean {
-  return clearedSevenRunKeys(state, positions).some(
-    key => !initialSevenRunKeys.has(key)
-  )
+  pendingSevenRunKeys: ReadonlySet<string>
+): SevenRunAttribution {
+  const cleared = clearedSevenRunKeys(state, positions)
+  const credited = cleared.some(key => !pendingSevenRunKeys.has(key))
+  const nextPending = new Set(pendingSevenRunKeys)
+  for (const key of cleared) nextPending.delete(key)
+  return { credited, nextPending }
 }
 
 // ---------------------------------------------------------------------------

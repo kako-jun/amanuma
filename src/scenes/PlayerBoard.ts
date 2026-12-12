@@ -69,9 +69,9 @@ import {
 } from '../game/lockDelay'
 import { advanceElapsedMs, isTimeAttackCleared } from '../game/mode'
 import {
+  consumeSevenRunClears,
   evaluateProblemGoal,
   findSevenRunKeys,
-  hasNewSevenRunClear,
 } from '../game/problem'
 import type {
   ProblemAttemptOutcome,
@@ -361,23 +361,27 @@ export class PlayerBoard extends Container {
   /** 現在の連鎖シーケンス中に 777 系特別消去が成立したか (Issue #169)。 */
   private problemSevenRunInSequence = false
   /**
-   * ラン開始時点の盤面に既に存在していた 7 連続の正規キー集合
-   * (Issue #200、make777 の帰属ゲート)。
+   * make777 帰属ゲートの「未消費」集合 (Issue #200): ラン開始時点の
+   * 盤面に既に存在していた 7 連続の正規キーのうち、まだ一度も
+   * 消えていないもの。
    *
    * 開始時点で揃っている 777 はプレイヤーが作ったものではないため、
-   * それがそのまま消えても成功に数えない (規則は純粋層の
-   * `hasNewSevenRunClear` が担う)。スナップショットは「目標が設定
-   * されている間の initWithState」と「state がある状態での
-   * setProblemGoal」で取り直す: 実運用 (main.ts) は目標設定 →
-   * initWithState の順だが、テスト等の逆順でも開始盤面を指すよう
-   * 両経路で取る。リスタートは新しい state で initWithState される
-   * ため、そのたびに新しい開始盤面で取り直される。
+   * それがそのまま消えても成功に数えない。ただし消えた時点でその
+   * キーは消費され、後で同じセル位置にプレイヤーが新たに形成した
+   * 777 は成功に数える (規則と消費の遷移は純粋層の
+   * `consumeSevenRunClears` が担う)。本集合はラン単位の状態で、
+   * スナップショットは「目標が設定されている間の initWithState」と
+   * 「state がある状態での setProblemGoal」で取り直し、その後は
+   * ランの全シーケンスを通して消費が進む: 実運用 (main.ts) は
+   * 目標設定 → initWithState の順だが、テスト等の逆順でも開始盤面を
+   * 指すよう両経路で取る。リスタートは新しい state で
+   * initWithState されるため、そのたびに新しい開始盤面で取り直される。
    */
-  private problemInitialSevenRunKeys: ReadonlySet<string> = new Set()
+  private problemPendingSevenRunKeys: Set<string> = new Set()
 
   /** ラン開始時点の 7 連続スナップショットを取り直す (Issue #200)。 */
   private snapshotInitialSevenRuns(state: GameState): void {
-    this.problemInitialSevenRunKeys =
+    this.problemPendingSevenRunKeys =
       this.problemGoal !== null ? findSevenRunKeys(state) : new Set()
   }
   /**
@@ -1389,16 +1393,18 @@ export class PlayerBoard extends Container {
         // イベントから判定する。問題が設定されていない通常プレイ
         // では何もしない (777 でランは終わらない、Issue #148)。
         if (this.problemGoal?.type === 'make777') {
-          // 帰属ゲート (Issue #200): ラン開始時点で既に揃っていた
-          // 777 と同じセル位置の連続は成功に数えない。開始後に
-          // 形成された 777 だけが problemSevenRunInSequence を立てる。
-          if (
-            hasNewSevenRunClear(
-              state,
-              positions,
-              this.problemInitialSevenRunKeys
-            )
-          ) {
+          // 帰属ゲート (Issue #200): 未消費の配布フォーメーションと
+          // 同じセル位置の連続は成功に数えない。消えた連続は消費
+          // されるため、後で同じ位置に再形成された 777 は成功に
+          // 数える。プレイヤーが作った 777 だけが
+          // problemSevenRunInSequence を立てる。
+          const attribution = consumeSevenRunClears(
+            state,
+            positions,
+            this.problemPendingSevenRunKeys
+          )
+          this.problemPendingSevenRunKeys = attribution.nextPending
+          if (attribution.credited) {
             this.problemSevenRunInSequence = true
           }
         }

@@ -11,13 +11,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildGameStateFromProblem,
   clearedSevenRunKeys,
+  consumeSevenRunClears,
   createGarbageRng,
   createPieceSource,
   dealtPieceToQueued,
   evaluateProblemGoal,
   findSevenRunKeys,
   generateSeededBoard,
-  hasNewSevenRunClear,
   hasSevenRunClear,
   isGarbageEnabled,
   makeProblemKifu,
@@ -1045,30 +1045,30 @@ describe('Issue #200: 帰属ゲート / シード盤面の清浄化 / 目標ラ�
     ).toEqual([standingKey])
     // ゲート: 同じセル位置の連続が消えても「新しい 777」ではない。
     expect(
-      hasNewSevenRunClear(
+      consumeSevenRunClears(
         standing,
         new Set([key(9, 0), key(9, 1), key(9, 2)]),
         initial
-      )
+      ).credited
     ).toBe(false)
 
     // 開始後に形成された連続 (最下段 cols 2-4) はスナップショットに
     // 無いため、同じゲートを通る。
     const shifted = stateOf([...Array.from({ length: 9 }, () => '.....'), '..777'])
     expect(
-      hasNewSevenRunClear(
+      consumeSevenRunClears(
         shifted,
         new Set([key(9, 2), key(9, 3), key(9, 4)]),
         initial
-      )
+      ).credited
     ).toBe(true)
     // スナップショットが空なら、立っていた連続でも当然に数える。
     expect(
-      hasNewSevenRunClear(
+      consumeSevenRunClears(
         standing,
         new Set([key(9, 0), key(9, 1), key(9, 2)]),
         new Set()
-      )
+      ).credited
     ).toBe(true)
   })
 

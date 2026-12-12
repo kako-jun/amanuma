@@ -41,12 +41,19 @@
  *   バックグラウンド検証がライブゲームの配布列をずらしてしまう)。
  *
  * [枝刈り]
- * - 盤面の正規直列化 (`encodeBoardRows`) と深さをキーに訪問済み
- *   局面をメモ化する。同じ深さで同じ盤面に同等以上のスコアで
- *   到達済みなら再展開しない (同じ深さでは次に来るピースも残り
- *   手数も同一なので、その到達が他方を支配する)。深さが違えば
- *   次に来るピースが異なり未来が変わるため、深さをまたいだ支配は
- *   成立しない — そのためキーには必ず深さを含める。
+ * - 盤面の正規直列化 (`encodeBoardRows`) と深さと make777 帰属
+ *   ゲートの未消費集合 (下記) をキーに訪問済み局面をメモ化する。
+ *   同じ深さで同じ盤面に同等以上のスコアで到達済みなら再展開
+ *   しない (同じ深さでは次に来るピースも残り手数も同一なので、
+ *   その到達が他方を支配する)。深さが違えば次に来るピースが
+ *   異なり未来が変わるため、深さをまたいだ支配は成立しない —
+ *   そのためキーには必ず深さを含める。未消費集合も未来を変える:
+ *   同じ盤面でも未消費集合が小さい経路の方が帰属ゲートを通り
+ *   やすく (厳密に許容的)、集合の異なる 2 経路は等価ではない。
+ *   そのため未消費集合の正規エンコーディングもキーに含める
+ *   (保守的だが健全: 等価でない局面を潰すことは決してない。
+ *   未消費集合は経路に沿って縮小しかしないため、深さ上限と
+ *   ノード予算による終了性は変わらない)。
  * - ロックできない配置 (固定が全体 no-op になる配置) は候補から
  *   除外する。
  * - 連鎖解決後にはみ出しセルが残る分岐は水面ルールで gameover の
@@ -64,10 +71,10 @@ import { countSevens, findLandingRow, lockFallingBlock } from './board'
 import { runChain, settleAfterLock } from './ChainRunner'
 import {
   buildGameStateFromProblem,
+  consumeSevenRunClears,
   createPieceSource,
   evaluateProblemGoal,
   findSevenRunKeys,
-  hasNewSevenRunClear,
   makeProblemKifu,
 } from './problem'
 import { anchorCellValue, pieceMaxDRow, rotateCells } from './piece'
@@ -198,6 +205,12 @@ function canonicalBoardKey(state: GameState): string {
 interface SearchNode {
   state: GameState
   moves: ProblemMove[]
+  /**
+   * make777 帰属ゲートの未消費集合 (Issue #200): このノードへ
+   * 至る経路でまだ一度も消えていない、初期盤面由来の 7 連続
+   * キー。経路ごとに異なるため盤面と一緒にノードが保持する。
+   */
+  pendingSevenRunKeys: ReadonlySet<string>
 }
 
 /** 配置シミュレーションの結果。 */
@@ -205,6 +218,8 @@ interface PlacementOutcome {
   kind: 'success' | 'continue'
   /** 着地したアンカー行 (模範解答の記録用、整数)。 */
   landingRow: number
+  /** この配置の連鎖を通した後の未消費集合 (子ノードへ引き継ぐ)。 */
+  nextPendingSevenRunKeys: ReadonlySet<string>
 }
 
 /**
@@ -221,11 +236,14 @@ async function simulatePlacement(
   col: number,
   goal: ProblemDefinition['goal'],
   movesUsed: number,
-  initialSevenRunKeys: ReadonlySet<string>
+  pendingSevenRunKeys: ReadonlySet<string>
 ): Promise<PlacementOutcome | null> {
   // 目標ゲート (Issue #148 と同じ): ピース固定前の 7 の個数を取る。
   const sevensAtStart = countSevens(state)
   let sevenRunAchieved = false
+  // 帰属ゲートの未消費集合 (Issue #200): この配置の連鎖の消去
+  // イベントごとに消費が進むため、配置内でも in/out で引き継ぐ。
+  let pendingAfter = pendingSevenRunKeys
   state.fallingBlock = {
     value: anchorCellValue(cells),
     col,
@@ -244,13 +262,18 @@ async function simulatePlacement(
     gravityStepDelayMs: 0,
     onClear: positions => {
       // 帰属ゲート (Issue #200): 実プレイ (PlayerBoard) と同じく、
-      // シミュレーション開始時点で既に揃っていた 777 と同じセル
-      // 位置の連続は成功に数えない (共有の純粋関数で判定する)。
-      if (
-        goal.type === 'make777' &&
-        hasNewSevenRunClear(state, positions, initialSevenRunKeys)
-      ) {
-        sevenRunAchieved = true
+      // 未消費の配布フォーメーションと同じセル位置の連続は成功に
+      // 数えない。ただし消えた連続は消費され、後で同じ位置に
+      // 再形成された 777 は成功に数える (共有の純粋関数で判定し、
+      // 消費後の集合を次の消去イベント・子ノードへ引き継ぐ)。
+      if (goal.type === 'make777') {
+        const attribution = consumeSevenRunClears(
+          state,
+          positions,
+          pendingAfter
+        )
+        pendingAfter = attribution.nextPending
+        if (attribution.credited) sevenRunAchieved = true
       }
     },
   })
@@ -262,12 +285,13 @@ async function simulatePlacement(
     score: state.score,
     movesUsed,
   })
-  if (verdict === 'success') return { kind: 'success', landingRow }
+  if (verdict === 'success')
+    return { kind: 'success', landingRow, nextPendingSevenRunKeys: pendingAfter }
   if (verdict === 'failure') return null
   // 水面ルール: はみ出しが残る局面は gameover のため分岐を打ち切る
   // (目標達成の判定は上記で先に済ませている — 実プレイと同じ順序)。
   if ((state.overflowCells?.length ?? 0) > 0) return null
-  return { kind: 'continue', landingRow }
+  return { kind: 'continue', landingRow, nextPendingSevenRunKeys: pendingAfter }
 }
 
 /**
@@ -347,20 +371,34 @@ export async function solveProblem(
     (nodesExplored % SOLVER_TIME_CHECK_INTERVAL_NODES === 0 &&
       Date.now() - startedAt >= maxMs)
 
-  // 訪問済み: 「深さ/盤面」キー → その (深さ, 盤面) へ到達した
-  // 最高スコア。未来は深さ (次に来るピース) に依存するため、
-  // 支配は同じ深さの中でのみ成立する (ヘッダの [枝刈り] 参照)。
+  // 訪問済み: 「深さ/盤面/未消費集合」キー → その局面へ到達した
+  // 最高スコア。未来は深さ (次に来るピース) と未消費集合 (帰属
+  // ゲートの通りやすさ) に依存するため、支配はその両方が同じ
+  // 場合にのみ成立する (ヘッダの [枝刈り] 参照)。
   const visited = new Map<string, number>()
   const initial = built.value.state
   // make777 の帰属ゲート用スナップショット (Issue #200): シミュレーション
-  // 開始時点 (= 問題の初期盤面) に既に揃っていた 7 連続。探索の全ノードで
-  // 同じ集合を使う (手ごとの盤面で取り直すと、途中で形成された 777 まで
-  // 「最初からあったもの」扱いになってしまうため)。
+  // 開始時点 (= 問題の初期盤面) に既に揃っていた 7 連続。これが
+  // ルートノードの未消費集合になり、各経路で消費されながら
+  // 子ノードへ引き継がれる (探索全体で 1 つの集合を使い回すと、
+  // ある経路で配布フォーメーションが消えた後に同じ位置へ再形成
+  // された 777 まで弾いてしまうため、ノード単位で保持する)。
   const initialSevenRunKeys = findSevenRunKeys(initial)
-  visited.set(`0/${canonicalBoardKey(initial)}`, initial.score)
+  // 未消費集合の正規エンコーディング (訪問キー用)。キーは位置キー
+  // の文字列であり ';' を含まないため、結合が一意に復元できる。
+  const pendingKey = (pending: ReadonlySet<string>): string =>
+    [...pending].sort().join(';')
+  const visitedKey = (
+    depth: number,
+    state: GameState,
+    pending: ReadonlySet<string>
+  ): string => `${depth}/${canonicalBoardKey(state)}#${pendingKey(pending)}`
+  visited.set(visitedKey(0, initial, initialSevenRunKeys), initial.score)
 
   // BFS キューは shift() (O(n)) を避け、ヘッドインデックスで進める。
-  const queue: SearchNode[] = [{ state: initial, moves: [] }]
+  const queue: SearchNode[] = [
+    { state: initial, moves: [], pendingSevenRunKeys: initialSevenRunKeys },
+  ]
   let queueHead = 0
   while (queueHead < queue.length) {
     const node = queue[queueHead++]
@@ -384,7 +422,7 @@ export async function solveProblem(
           col,
           problem.goal,
           depth + 1,
-          initialSevenRunKeys
+          node.pendingSevenRunKeys
         )
         if (outcome === null) continue
         const move: ProblemMove = {
@@ -404,13 +442,21 @@ export async function solveProblem(
             nodesExplored,
           }
         }
-        const key = `${depth + 1}/${canonicalBoardKey(child)}`
+        const key = visitedKey(
+          depth + 1,
+          child,
+          outcome.nextPendingSevenRunKeys
+        )
         const seenScore = visited.get(key)
         if (seenScore !== undefined && seenScore >= child.score) {
           continue
         }
         visited.set(key, child.score)
-        queue.push({ state: child, moves: [...node.moves, move] })
+        queue.push({
+          state: child,
+          moves: [...node.moves, move],
+          pendingSevenRunKeys: outcome.nextPendingSevenRunKeys,
+        })
       }
     }
   }
