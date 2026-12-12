@@ -300,9 +300,11 @@ describe('OptionsScene', () => {
 
     languageRow(scene).emit('pointertap', {} as FederatedPointerEvent)
     expect(sm.isMuted()).toBe(false)
-    expect(soundRow(scene).text).toBe('サウンド ON')
+    // 言語が en に切り替わったため、サウンド行も英語で描き直される (Issue #203)。
+    expect(soundRow(scene).text).toBe('SOUND ON')
 
     soundRow(scene).emit('pointertap', {} as FederatedPointerEvent)
+    expect(soundRow(scene).text).toBe('SOUND OFF')
     expect(localStorage.getItem('amanuma:lang')).toBe('en')
     expect(languageRow(scene).text).toBe('言語 / Language: English')
   })
@@ -538,6 +540,56 @@ describe('OptionsScene', () => {
     expect(playSpy).toHaveBeenCalledWith('ui-select')
     expect(localStorage.getItem('amanuma:lang')).toBe('en')
     expect(sm.isMuted()).toBe(false)
+  })
+
+  // --------------------------------------------------------------------
+  // DT-1c: 全行のローカライズ (Issue #203)
+  // --------------------------------------------------------------------
+
+  /** 見出し Text (internals 経由で取得する。文言検索には頼らない)。 */
+  const headingOf = (scene: OptionsScene): Text =>
+    (scene as unknown as { heading: Text }).heading
+
+  it('TC-203-O-01: 保存済み en で生成すると見出し・サウンド行・もどる行が英語になり、ミュート時は SOUND OFF (Issue #203)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const { scene } = makeScene({ soundManager: new SoundManager() })
+    expect(headingOf(scene).text).toBe('SETTINGS')
+    expect(soundRow(scene).text).toBe('SOUND ON')
+    expect(backRow(scene).text).toBe('BACK')
+    expect(languageRow(scene).text).toBe('言語 / Language: English')
+
+    const muted = makeScene({
+      soundManager: new SoundManager({ muted: true }),
+    })
+    expect(soundRow(muted.scene).text).toBe('SOUND OFF')
+  })
+
+  it('TC-203-O-02: ja で生成した後に外部 setLanguage で見出し・サウンド行・もどる行が切り替わり、ja へ戻る (Issue #203)', () => {
+    const { scene } = makeScene({ soundManager: new SoundManager() })
+    expect(headingOf(scene).text).toBe('設定')
+    expect(soundRow(scene).text).toBe('サウンド ON')
+    expect(backRow(scene).text).toBe('もどる')
+
+    setLanguage('en')
+    expect(headingOf(scene).text).toBe('SETTINGS')
+    expect(soundRow(scene).text).toBe('SOUND ON')
+    expect(backRow(scene).text).toBe('BACK')
+
+    setLanguage('ja')
+    expect(headingOf(scene).text).toBe('設定')
+    expect(soundRow(scene).text).toBe('サウンド ON')
+    expect(backRow(scene).text).toBe('もどる')
+  })
+
+  it('TC-203-O-03: 先にミュートしてから言語を切り替えると、サウンド行は状態から再導出された SOUND OFF になる (リセットされない) (Issue #203)', () => {
+    const sm = new SoundManager()
+    const { scene } = makeScene({ soundManager: sm })
+    sm.toggleMute()
+    expect(soundRow(scene).text).toBe('サウンド OFF')
+
+    setLanguage('en')
+    expect(sm.isMuted()).toBe(true)
+    expect(soundRow(scene).text).toBe('SOUND OFF')
   })
 
   it('TC-O-11: muted=true の SoundManager で生成すると初期ラベルが「サウンド OFF」', () => {

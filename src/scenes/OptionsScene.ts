@@ -10,7 +10,8 @@
  * (SoundManager が保持し、`amanuma:muted` に永続化する) と
  * 言語 (Issue #183、`src/lib/language.ts` が `amanuma:lang` に
  * 永続化する) の 2 つである。言語はタイトル画面メイン段の
- * メニュー画像セットだけに効き、他の UI はローカライズしない。
+ * メニュー画像セットに加え、Issue #203 で本画面を含む各 UI の
+ * 文字列 (辞書 `src/lib/i18n.ts`) にも効く。
  * 言語行のラベルは切り替え前の言語でも探せるよう常に日英併記
  * (`言語 / Language: 日本語` / `言語 / Language: English`) とし、
  * 現在の選択を末尾に示す。
@@ -49,6 +50,7 @@ import {
   setLanguage,
   type Language,
 } from '../lib/language'
+import { t } from '../lib/i18n'
 import {
   VIEW_H,
   VIEW_W,
@@ -138,7 +140,7 @@ export class OptionsScene extends Container {
 
     // --- 見出し (最小限) ---
     const heading = new Text({
-      text: '設定',
+      text: t('optionsTitle'),
       style: {
         fontFamily: 'Inter, system-ui, sans-serif',
         fontSize: 15,
@@ -179,7 +181,7 @@ export class OptionsScene extends Container {
     this.refreshLanguageLabel()
 
     // --- もどる行 ---
-    this.backRow = this.addRow(layout.backRowY, () => this.back(), 'もどる')
+    this.backRow = this.addRow(layout.backRowY, () => this.back(), t('back'))
 
     // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
     // main.ts が applyLayout() を呼ぶ。
@@ -191,7 +193,12 @@ export class OptionsScene extends Container {
       : null
 
     // 言語も同じ流儀: 外部からの setLanguage に表示を追随させる。
-    this.unsubLanguage = onLanguageChange(() => this.refreshLanguageLabel())
+    // Issue #203 で言語行だけでなく、見出し・サウンド行・もどる行も
+    // 辞書経由になったため、それらも合わせて描き直す。
+    this.unsubLanguage = onLanguageChange(() => {
+      this.refreshLanguageLabel()
+      this.refreshLocalizedLabels()
+    })
 
     this.eventMode = 'static'
     this.cursor = 'default'
@@ -241,10 +248,26 @@ export class OptionsScene extends Container {
   // private
   // ----------------------------------------------------------------------
 
+  /**
+   * 言語に依存する表示 (見出し・サウンド行・もどる行) を現在の
+   * 言語で描き直す (Issue #203)。言語行は日英併記のため対象外で、
+   * `refreshLanguageLabel` が別に担う。
+   */
+  private refreshLocalizedLabels(): void {
+    this.heading.text = t('optionsTitle')
+    this.refreshSoundLabel()
+    if (this.backRow) {
+      this.backRow.text.text = t('back')
+      if (this.hoveredRow === this.backRow) {
+        this.drawUnderline(this.backRow)
+      }
+    }
+  }
+
   /** サウンド行の表示を SoundManager の現在値で描き直す。 */
   private refreshSoundLabel(): void {
     const muted = this.soundManager?.isMuted() ?? false
-    this.soundText.text = muted ? 'サウンド OFF' : 'サウンド ON'
+    this.soundText.text = muted ? t('soundOff') : t('soundOn')
     // hover 中にラベルが変わると幅も変わるため、下線を現在の
     // ラベル幅で描き直す (旧ラベル幅の下線が残らないように)。
     if (this.soundRow && this.hoveredRow === this.soundRow) {

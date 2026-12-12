@@ -28,7 +28,8 @@
  *
  * メニュー画像の言語: `src/lib/language.ts` の言語設定
  * (`amanuma:lang`、既定 'ja') で ja / en の画像セットを切り替える。
- * 言語設定の利用者はこのメイン段メニューだけである。言語は構築時に
+ * 選択段のテキスト行も Issue #203 で辞書 (`src/lib/i18n.ts`) 経由の
+ * ローカライズ対象になった。言語は構築時に
  * 読むが、全シーンは起動時に 1 度だけ構築され再利用されるため、
  * 設定画面 (Issue #183) で変更した場合はタイトルへ戻る際に
  * main.ts が `refreshLanguage` を呼び、画像セットを差し替える
@@ -62,6 +63,7 @@ import {
   type TitleMenuKind,
 } from '../assets/plates'
 import { getLanguage, type Language } from '../lib/language'
+import { STRINGS, t, type StringKey } from '../lib/i18n'
 import type { SoundManager } from '../audio/SoundManager'
 import type { GameDifficulty, GameMode } from '../types/GameState'
 import {
@@ -92,17 +94,28 @@ export type TitleStartHandler = (
 /** 「つづきから」選択通知 (Issue #133)。再開する state 自体は保持側 (main) が持つ。 */
 export type TitleContinueHandler = () => void
 
-/** モードの表示名 (Issue #108、Issue #148 で 2 択に整理)。 */
+/**
+ * モードの表示名 (Issue #108、Issue #148 で 2 択に整理)。
+ * 正本は辞書 (`src/lib/i18n.ts`、Issue #203) の ja 値であり、
+ * ここは互換のためにその値を再輸出するだけである。
+ */
 export const GAME_MODE_LABELS: Record<GameMode, string> = {
-  timeAttack: 'タイムアタック',
-  scoreAttack: 'スコアアタック',
+  timeAttack: STRINGS.ja.modeTimeAttack,
+  scoreAttack: STRINGS.ja.modeScoreAttack,
 }
 
-/** 難易度の表示名 (Issue #53 の分類表示と同じ語)。 */
+/** 難易度の表示名 (Issue #53 の分類表示と同じ語)。正本は辞書の ja 値。 */
 export const GAME_DIFFICULTY_LABELS: Record<GameDifficulty, string> = {
-  easy: 'やさしい',
-  normal: 'ふつう',
-  hard: 'むずかしい',
+  easy: STRINGS.ja.difficultyEasy,
+  normal: STRINGS.ja.difficultyNormal,
+  hard: STRINGS.ja.difficultyHard,
+}
+
+/** 難易度 → 辞書キーの対応 (Issue #203)。 */
+const DIFFICULTY_STRING_KEYS: Record<GameDifficulty, StringKey> = {
+  easy: 'difficultyEasy',
+  normal: 'difficultyNormal',
+  hard: 'difficultyHard',
 }
 
 /**
@@ -294,8 +307,16 @@ export class TitleScene extends Container {
         label: '',
         onTap: () => this.cycleDifficulty(),
       },
-      { role: 'start', label: 'はじめる', onTap: () => this.startGame() },
-      { role: 'back', label: 'もどる', onTap: () => this.showMain() },
+      {
+        role: 'start',
+        label: t('setupStart', undefined, this.language),
+        onTap: () => this.startGame(),
+      },
+      {
+        role: 'back',
+        label: t('back', undefined, this.language),
+        onTap: () => this.showMain(),
+      },
     ]
     for (let i = 0; i < setupDefs.length; i++) {
       const cy = layout.setupStartY + i * layout.setupLineHeight
@@ -422,8 +443,10 @@ export class TitleScene extends Container {
    * (setActiveScene('title')) のたびに本メソッドを呼ぶ。言語が
    * 変わっていなければ何もしない。差し替え対象はメイン段の画像行と
    * 「つづきから」行で、テクスチャ・ラベル・表示幅 (下線幅の元) を
-   * 新しい言語のもので置き換える。選択段のテキスト行は言語設定の
-   * 対象外 (ローカライズしない) ため触らない。
+   * 新しい言語のもので置き換える。選択段のテキスト行も Issue #203 で
+   * ローカライズ対象になったため、静的な「はじめる」「もどる」行の
+   * ラベルと、動的なモード / 難易度行 (`refreshSetupLabels`) も
+   * 新しい言語で描き直す。
    */
   refreshLanguage(): void {
     const next = getLanguage()
@@ -450,6 +473,19 @@ export class TitleScene extends Container {
         entry.displayWidth = 0
       }
     }
+    // 選択段の静的な行 (はじめる / もどる) も新しい言語へ差し替える
+    // (Issue #203)。動的なモード / 難易度行は refreshSetupLabels が担う。
+    for (const entry of this.setupEntries) {
+      if (!entry.text) continue
+      if (entry.setupRole === 'start') {
+        entry.label = t('setupStart', undefined, this.language)
+        entry.text.text = entry.label
+      } else if (entry.setupRole === 'back') {
+        entry.label = t('back', undefined, this.language)
+        entry.text.text = entry.label
+      }
+    }
+    this.refreshSetupLabels()
   }
 
   /** 現在の段 (Issue #108)。テスト・観測用。 */
@@ -540,15 +576,31 @@ export class TitleScene extends Container {
     this.refreshSetupLabels()
   }
 
-  /** 選択段の動的ラベル (モード / 難易度の現在値) を反映する。 */
+  /** 選択段の動的ラベル (モード / 難易度の現在値) を反映する (Issue #203)。 */
   private refreshSetupLabels(): void {
     for (const e of this.setupEntries) {
       if (!e.text) continue
       if (e.setupRole === 'mode') {
-        e.label = `モード：${GAME_MODE_LABELS[this.selection.mode]}`
+        const modeLabel = t(
+          this.selection.mode === 'timeAttack'
+            ? 'modeTimeAttack'
+            : 'modeScoreAttack',
+          undefined,
+          this.language
+        )
+        e.label = t('setupMode', { value: modeLabel }, this.language)
         e.text.text = e.label
       } else if (e.setupRole === 'difficulty') {
-        e.label = `難易度：${GAME_DIFFICULTY_LABELS[this.selection.difficulty]}`
+        const difficultyLabel = t(
+          DIFFICULTY_STRING_KEYS[this.selection.difficulty],
+          undefined,
+          this.language
+        )
+        e.label = t(
+          'setupDifficulty',
+          { value: difficultyLabel },
+          this.language
+        )
         e.text.text = e.label
       }
     }

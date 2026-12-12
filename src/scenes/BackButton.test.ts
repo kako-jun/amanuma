@@ -7,11 +7,18 @@
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Graphics, Rectangle, Text, type FederatedPointerEvent } from 'pixi.js'
-import { BackButton, LABEL_WIDTH_PX, LABEL_X } from './BackButton'
+import {
+  BackButton,
+  LABEL_WIDTH_PX,
+  LABEL_WIDTH_PX_BY_LANGUAGE,
+  LABEL_X,
+  labelWidthPx,
+} from './BackButton'
 import { BACK_BUTTON_HIT_WIDTH_PX, BACK_BUTTON_ROW_HEIGHT_PX } from './layout'
 import { UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import { setLanguage } from '../lib/language'
 
 describe('BackButton (Issue #134)', () => {
   const buttons: BackButton[] = []
@@ -201,5 +208,96 @@ describe('BackButton (Issue #134)', () => {
       const content = readFileSync(path, 'utf8')
       expect(content, path).not.toMatch(/['"`]戻る/)
     }
+  })
+})
+
+describe('BackButton のローカライズ (Issue #203)', () => {
+  const buttons: BackButton[] = []
+
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    for (const b of buttons.splice(0)) {
+      if (!b.destroyed) b.destroy()
+    }
+    localStorage.clear()
+  })
+
+  function makeButton(): BackButton {
+    const button = new BackButton(vi.fn())
+    buttons.push(button)
+    return button
+  }
+
+  function labelOf(button: BackButton): Text {
+    const label = button.children.find(c => c instanceof Text)
+    if (!label) throw new Error('label Text not found')
+    return label as Text
+  }
+
+  function underlineOf(button: BackButton): Graphics {
+    const g = button.children.find(c => c instanceof Graphics)
+    if (!g) throw new Error('underline Graphics not found')
+    return g as Graphics
+  }
+
+  /** 下線の線そのものの長さ (BB134-T12 と同じく stroke の 0.5×2 を除く)。 */
+  function underlineWidth(button: BackButton): number {
+    const b = underlineOf(button).getLocalBounds()
+    return b.maxX - b.minX - 1
+  }
+
+  it('BB203-T01: LABEL_WIDTH_PX_BY_LANGUAGE は { ja: 72, en: 74 } で、labelWidthPx がそれを返す', () => {
+    expect(LABEL_WIDTH_PX_BY_LANGUAGE).toEqual({ ja: 72, en: 74 })
+    expect(labelWidthPx('ja')).toBe(72)
+    expect(labelWidthPx('ja')).toBe(LABEL_WIDTH_PX)
+    expect(labelWidthPx('en')).toBe(74)
+  })
+
+  it('BB203-T02: 保存済み en で生成するとラベルは BACK、下線幅は約 74', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const button = makeButton()
+    expect(labelOf(button).text).toBe('BACK')
+    const b = underlineOf(button).getLocalBounds()
+    expect(b.minX).toBeCloseTo(3 - 0.5, 5)
+    expect(b.maxX).toBeCloseTo(3 + 74 + 0.5, 5)
+    expect(underlineWidth(button)).toBeCloseTo(74, 5)
+  })
+
+  it('BB203-T03: 言語変更は同じ個体のラベルと下線幅へその場で効いて往復し、destroy 後は例外なくラベルも変わらない', () => {
+    const button = makeButton()
+    expect(labelOf(button).text).toBe('もどる')
+    expect(underlineWidth(button)).toBeCloseTo(72, 5)
+
+    setLanguage('en')
+    expect(labelOf(button).text).toBe('BACK')
+    expect(underlineWidth(button)).toBeCloseTo(74, 5)
+
+    setLanguage('ja')
+    expect(labelOf(button).text).toBe('もどる')
+    expect(underlineWidth(button)).toBeCloseTo(72, 5)
+
+    // destroy 後は購読解除済み: setLanguage は例外なく、破棄済み
+    // ボタンへの再描画も走らない。destroy で Text.text 自体は null 化
+    // されるため、検証は OptionsScene の TC-183-O-08 と同じく
+    // 「text への代入が destroy 後に走らないこと」で見る。
+    const label = labelOf(button)
+    let assignments = 0
+    let current = label.text
+    Object.defineProperty(label, 'text', {
+      configurable: true,
+      get: () => current,
+      set: (v: string) => {
+        assignments++
+        current = v
+      },
+    })
+    button.destroy()
+    const afterDestroy = assignments
+    expect(() => setLanguage('en')).not.toThrow()
+    expect(assignments).toBe(afterDestroy)
+    expect(current).toBe('もどる')
   })
 })
