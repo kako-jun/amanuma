@@ -87,6 +87,15 @@ export interface VersusSceneCallbacks {
    * `finishKifu` が同期的に返すため、本コールバックは呼ばれない)。
    */
   onKifuRecord?: (record: KifuRecord) => void
+  /**
+   * 問題挑戦 (Issue #169) でどちらかが目標を達成 / 失敗したとき。
+   * 勝敗確定 (成功側の勝ち / 失敗側の負け) とは別に、記録表示用に
+   * 結果そのものも通知する。
+   */
+  onProblemEnd?: (
+    side: 'p1' | 'p2',
+    outcome: import('../types/Problem').ProblemAttemptOutcome
+  ) => void
 }
 
 /**
@@ -164,6 +173,44 @@ export class VersusScene extends Container {
   private settled: boolean = false
   /** R (restart) 用の state 供給源 (Issue #87)。未注入なら R は無視。 */
   private restartSource: VersusRestartSource | null = null
+  /**
+   * お邪魔送信の ON/OFF (Issue #169)。通常対戦は常に ON (従来通り)。
+   * 問題リンクの対戦は既定 OFF (同じ問題の並行解決) で、main が
+   * setGarbageEnabled で切り替える。OFF の間は transferGarbage が
+   * 一切送らない (スコア条件を満たしても送らない)。
+   */
+  private garbageEnabled = true
+  /**
+   * リスタート直前に最新の決定的ソース一式を引くプロバイダ (Issue #169)。
+   * リスタートの build が新しい問題ビルドを作った場合、そのビルドの
+   * ソースで両盤面を再バインドするために使う (レビュー MUST-1:
+   * 配布列だけでなくお邪魔 RNG も再構築した問題のものへ差し替える)。
+   */
+  private restartSourcesProvider:
+    | (() => {
+        p1: {
+          pieceSource: (() => import('../types/GameState').QueuedPiece) | null
+          garbageRng: (() => number) | null
+        } | null
+        p2: {
+          pieceSource: (() => import('../types/GameState').QueuedPiece) | null
+          garbageRng: (() => number) | null
+        } | null
+      } | null)
+    | null = null
+  /**
+   * 現在のランの決定的ソース一式 (Issue #169、プレイヤーごと)。
+   * リスタート時の再バインドとスポーン補充に使う。未設定 (通常対戦)
+   * は両方 null。
+   */
+  private p1SpawnSources: {
+    pieceSource: (() => import('../types/GameState').QueuedPiece) | null
+    garbageRng: (() => number) | null
+  } = { pieceSource: null, garbageRng: null }
+  private p2SpawnSources: {
+    pieceSource: (() => import('../types/GameState').QueuedPiece) | null
+    garbageRng: (() => number) | null
+  } = { pieceSource: null, garbageRng: null }
   /**
    * 対戦の共有列 (Issue #147)。ピース列とお邪魔値列の 2 本の
    * サブストリームを持ち、各盤面には消費者 (専用カーソル付き rng) を
@@ -297,6 +344,7 @@ export class VersusScene extends Container {
         onGarbageDropped: placements => {
           this.kifuRecorder.recordGarbageDropped(0, placements)
         },
+        onProblemEnd: outcome => this.handleProblemEnd('p1', outcome),
       },
       soundManager,
       {
@@ -343,6 +391,7 @@ export class VersusScene extends Container {
         onGarbageDropped: placements => {
           this.kifuRecorder.recordGarbageDropped(1, placements)
         },
+        onProblemEnd: outcome => this.handleProblemEnd('p2', outcome),
       },
       soundManager,
       {
@@ -620,6 +669,66 @@ export class VersusScene extends Container {
     this.restartSource = source
   }
 
+  /** リスタート用ソース一式のプロバイダを設定する (Issue #169)。 */
+  setRestartSourcesProvider(
+    provider:
+      | (() => {
+          p1: {
+            pieceSource:
+              | (() => import('../types/GameState').QueuedPiece)
+              | null
+            garbageRng: (() => number) | null
+          } | null
+          p2: {
+            pieceSource:
+              | (() => import('../types/GameState').QueuedPiece)
+              | null
+            garbageRng: (() => number) | null
+          } | null
+        } | null)
+      | null
+  ): void {
+    this.restartSourcesProvider = provider
+  }
+
+  /** お邪魔送信の ON/OFF を切り替える (Issue #169、問題対戦用)。 */
+  setGarbageEnabled(enabled: boolean): void {
+    this.garbageEnabled = enabled
+  }
+
+  /** 問題目標を両盤面へ設定する (Issue #169)。null で通常対戦に戻る。 */
+  setProblemGoal(goal: import('../types/Problem').ProblemGoal | null): void {
+    this.p1.setProblemGoal(goal)
+    this.p2.setProblemGoal(goal)
+  }
+
+  /**
+   * 両盤面へ決定的ソースを設定する (Issue #169)。
+   * ソースはプレイヤーごとに独立インスタンスを渡すこと (同じシードから
+   * 作った 2 つのソースが同一列を返すため、両者は同じ配布列になる)。
+   */
+  setSeededSources(
+    p1: {
+      pieceSource?: () => import('../types/GameState').QueuedPiece
+      garbageRng?: () => number
+    },
+    p2: {
+      pieceSource?: () => import('../types/GameState').QueuedPiece
+      garbageRng?: () => number
+    }
+  ): void {
+    this.p1.setSeededSources(p1)
+    this.p2.setSeededSources(p2)
+    this.p1SpawnSources = {
+      pieceSource: p1.pieceSource ?? null,
+      garbageRng: p1.garbageRng ?? null,
+    }
+    this.p2SpawnSources = {
+      pieceSource: p2.pieceSource ?? null,
+      garbageRng: p2.garbageRng ?? null,
+    }
+  }
+
   /** 1 フレームぶんの更新。両プレイヤーを進める。 */
   update(ticker: Ticker): void {
     this.p1.update(ticker)
@@ -786,18 +895,51 @@ export class VersusScene extends Container {
     if (source === null) return
     const next = source.build()
     if (next === null) return
+    // 両盤面のライブソースを再構築したランへ再バインドする
+    // (Issue #169 レビュー MUST-1、GameScene.restart と同じ規則)。
+    // build が新しい問題ビルドを作った場合はプロバイダ経由でその
+    // 新鮮なソース一式 (配布列 + お邪魔 RNG) を引き、両盤面へ設定
+    // し直す。これを欠くと以降のスポーン補充とお邪魔値が前ランの
+    // ソースの続きから出てしまい、シード付きランが再現しなくなる。
+    // 通常対戦では両方 null になり、盤面は既定 (コンストラクタ注入値、
+    // 対戦では共有列の消費者) へ戻る。
+    const provided = this.restartSourcesProvider?.() ?? null
+    const p1Sources =
+      provided !== null && provided.p1 !== null
+        ? provided.p1
+        : this.p1SpawnSources
+    const p2Sources =
+      provided !== null && provided.p2 !== null
+        ? provided.p2
+        : this.p2SpawnSources
+    if (provided !== null) {
+      this.p1SpawnSources = p1Sources
+      this.p2SpawnSources = p2Sources
+    }
+    this.p1.setSeededSources({
+      pieceSource: p1Sources.pieceSource ?? undefined,
+      garbageRng: p1Sources.garbageRng ?? undefined,
+    })
+    this.p2.setSeededSources({
+      pieceSource: p2Sources.pieceSource ?? undefined,
+      garbageRng: p2Sources.garbageRng ?? undefined,
+    })
     // Issue #147: スポーンより先に共有列を同じマッチシードで巻き戻す。
     // これで両盤面の消費者カーソルが 0 に戻り、リスタートの最初の
     // スポーンから対戦開始時と同一の列が配り直される。巻き戻しは
     // build 成功後にだけ行う (失敗したリスタートで進行中の列を
-    // 壊さない)。
+    // 壊さない)。問題対戦 (Issue #169) では盤面のソースが上の
+    // 再バインドで決定的ソースへ差し替わっており、共有列の消費者は
+    // 使われないため、巻き戻しは問題の再現性に影響しない。
     resetVersusSharedStreams(this.sharedStreams, this.matchSeed)
     // スポーン処理は src/game/spawn.ts に一本化 (Issue #68)。スポーンは
     // 空中へ常に行うため、リスタート直後も無条件に補充できる
-    // (GameScene.restart と同じ扱い)。引く rng は各盤面のスポーン用
-    // rng と同じ消費者のため、カーソルは盤面側へそのまま引き継がれる。
-    spawnNextBlock(next.p1State, this.p1PieceRng)
-    spawnNextBlock(next.p2State, this.p2PieceRng)
+    // (GameScene.restart と同じ扱い)。決定的ソース (pieceSource) が
+    // 設定されている問題対戦ではそちらが優先され (spawn.ts の契約)、
+    // 通常対戦では各盤面のスポーン用 rng と同じ消費者で引くため、
+    // カーソルは盤面側へそのまま引き継がれる。
+    spawnNextBlock(next.p1State, this.p1PieceRng, p1Sources.pieceSource ?? undefined)
+    spawnNextBlock(next.p2State, this.p2PieceRng, p2Sources.pieceSource ?? undefined)
     this.initWithStates(next.p1State, next.p2State)
   }
 
@@ -809,8 +951,26 @@ export class VersusScene extends Container {
    */
   private transferGarbage(from: PlayerBoard, to: PlayerBoard): number {
     const n = from.consumePendingGarbage()
+    // お邪魔 OFF (Issue #169 の問題対戦) では、溜まった分を消費だけして
+    // 一切送らない (並行解決への干渉を構造的に無くす)。棋譜記録
+    // (Issue #168) へ返す送信数は 0 (送っていないため)。
+    if (!this.garbageEnabled) return 0
     if (n > 0) to.garbageReceived(n)
     return n
+  }
+
+  /**
+   * 問題挑戦の終了を勝敗へ変換する (Issue #169)。
+   * 成功した側の勝ち (タイムアタッククリアと同じ先着確定)、
+   * 失敗した側の負け (gameover と同じ先着確定)。
+   */
+  private handleProblemEnd(
+    side: 'p1' | 'p2',
+    outcome: import('../types/Problem').ProblemAttemptOutcome
+  ): void {
+    this.callbacks.onProblemEnd?.(side, outcome)
+    if (outcome.success) this.handleTimeAttackWin(side)
+    else this.handleEnd(side)
   }
 
   /**

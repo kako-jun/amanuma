@@ -196,6 +196,14 @@ The way out of a run: a plain-text 「戻る」 at the top-left of the game scre
 - **Look**: the title-menu idiom, not a button — plain text 「戻る」 (Inter 20 px, weight 600, letter-spacing 6, no frame or fill), with the same hover response as the title / options rows (cyan glow + underline). The tap target is a full row of 46 px height and at least the label's width.
 - **Behaviour**: tapping it (or pressing Esc, the same exit path) returns to the title screen. For single play, the in-progress state is first saved under the same rule as the existing auto-save (Issue #56: resumable `playing` / `paused` states only, never terminal states), so leaving does not silently discard a run — the save goes to the same single slot and resumable rule that Issue #133's boot plan reads, so on the next launch the title screen offers it through its explicit 「つづきから」 entry. Versus has no save mechanism (the save slot holds a single `GameState` only), so leaving a versus match saves nothing and leaves any existing single-player save untouched.
 
+### Problem Panel (`src/lib/problemPanel.ts`, Issue #169)
+
+The problem (seeded-puzzle) entry point: a minimal DOM overlay in the HTML shell, outside the canvas — the same layer as the footer, not an in-canvas scene element. It carries no artwork and introduces no new colours or fonts.
+
+- **Placement / visibility**: fixed at the view's top-left (12 px), max-width 320 px, stacked sections with 8 px gaps. Exactly three visibility modes, switched by scene: on the title screen it shows the import section; during a seeded / problem run (single or versus) it shows the seed section; everywhere else (normal play, result, options) it is hidden entirely.
+- **Look**: the HTML-shell glass-button idiom — Inter 14 px, white text on the `#0f0f1a` background family, inputs and buttons with a 1 px violet border (`rgba(124,58,237,0.5)`, the `primary` token) and 8 px radius; buttons use a translucent violet fill (`rgba(124,58,237,0.2)`) at weight 600. The seed readout uses tabular numerals.
+- **Title mode**: a textarea for pasting problem text (JSON) with a 「問題を開始」 button, and a seed input with a 「シードで開始」 button — plain labelled controls, no explanatory text beyond the placeholders.
+- **Game mode**: the current seed as `SEED: <seed>` text (the seed label and its copy button are hidden when the run has no seed), plus 「シードをコピー」 and 「リンクをコピー」 buttons that copy the seed and the share link to the clipboard (the link button is hidden when the current problem cannot be fully represented by a share link, i.e. it carries an explicit board or dealt sequence). A failed clipboard write is silent — the seed stays visible on the panel, so nothing is lost.
 ### Result Overlay (`src/scenes/ResultScene.ts` + `src/scenes/resultOverlay.ts`, Issue #150)
 
 The end of a match is not a separate screen. When a match is decided, the game does not navigate away: the final board stays on screen, frozen, and the result is presented as an overlay on top of it.
@@ -241,7 +249,7 @@ The end of a match is not a separate screen. When a match is decided, the game d
 ## 5. Layout Principles
 
 - Scene switching (title / single / versus / options) is instant — no slide, pan or zoom transition animation. The result is not a scene switch at all (Issue #150): it is an overlay over the frozen final board on the game screen itself (see "Result Overlay" above)
-- The only in-game screen chrome besides the score display is the plain-text 「戻る」 at the top-left of the game screens (Issue #134); there is no mute overlay (sound is toggled on the options screen or with the M key)
+- The only in-game screen chrome besides the score display is the plain-text 「戻る」 at the top-left of the game screens (Issue #134); there is no mute overlay (sound is toggled on the options screen or with the M key). The one addition is the HTML-shell problem panel (Issue #169, see "Problem Panel" above): visible on the title screen and during seeded / problem runs only, and hidden in normal play
 - Game canvas is the centerpiece, all UI radiates outward
 - The Nixie score display sits in the band above the board (single play) or above each board plus a shared time unit top-centre (versus)
 - Touch controls positioned below the canvas on mobile

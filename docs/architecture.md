@@ -18,6 +18,7 @@
 > Issue #109 でスコア表示を右上の plain text (Inter) から生成アートワークのニキシー管表示 (`src/scenes/NixieScoreDisplay.ts`) へ置き換え、対戦にも表示した。表示の純粋ロジックは `src/game/scoreDisplay.ts`、読み込みは `src/assets/nixie.ts` (プレート / エフェクトと同じ装飾レイヤー契約)。詳細は下記「スコア表示 (Issue #109)」参照。
 > Issue #148 でゲームモードを 3 種から 2 種 (タイムアタック / スコアアタック) に整理した: タイムアタックはお題のゲームそのものになり、旧「お題」モードと「777 成立でラン終了」は廃止した。詳細は下記「ゲームモード (Issue #108 / #148)」参照。
 > Issue #168 で棋譜 (対戦 1 回分の記録・共有・再生) を追加した: 純粋モジュール群 `src/kifu/` (形式 v1、YAML 正典) が記録・直列化・再シミュレーションを担い、記録は `PlayerBoard` の観測コールバック経由でゲーム挙動に影響せずに行う。お邪魔配置は純粋関数 `dropGarbageValues` (`src/game/garbage.ts`) へ抽出して実プレイと再生で共有し、再生画面は `ReplayScene` を `SceneManager` のシーンとして追加した。詳細は下記「棋譜 (Issue #168)」と形式仕様 `docs/kifu.md` 参照。
+> Issue #169 でシード付き決定的開始と問題 (詰め問題) を追加した: シード PRNG (`src/game/seededRng.ts`)、問題形式・目標評価・棋譜互換レコード (`src/types/Problem.ts` / `src/game/problem.ts`)、共有リンク (`src/game/problemUrl.ts`)、問題パネル (`src/lib/problemPanel.ts`)。詳細は下記「問題とシード付き開始 (Issue #169)」参照。
 
 ## 技術スタック
 
@@ -37,7 +38,8 @@ src/
 │   └── colors.ts           # DESIGN.md 準拠 BLOCK_COLORS / UI_* + CELL_SIZE / BOARD_BORDER_WIDTH 等
 ├── types/
 │   ├── GameState.ts        # GameState / BlockValue / FallingBlock 型 + ファクトリ
-│   └── Puzzle.ts           # PuzzleDefinition / PuzzleCollection / PuzzleLoadResult 型 + PuzzleDifficulty / PuzzleMode 型
+│   ├── Puzzle.ts           # PuzzleDefinition / PuzzleCollection / PuzzleLoadResult 型 + PuzzleDifficulty / PuzzleMode 型
+│   └── Problem.ts          # ProblemDefinition / ProblemGoal / ProblemKifu 型 (Issue #169)
 ├── data/
 │   ├── puzzles.json        # お題コレクション (9 件: tutorial-01〜03 + 難易度別 6 件、全件 difficulty / mode 分類つき)
 │   └── loadPuzzle.ts       # listPuzzles / listPuzzlesByDifficulty / listPuzzlesByMode / getPuzzleById / buildGameStateFromPuzzle / PuzzleRotation
@@ -76,6 +78,9 @@ src/
 │   ├── piece.ts            # ピースモデル (形・出現率・生成・回転・落下セル列挙) (Issue #110)
 │   ├── lockDelay.ts        # ロックディレイの純粋関数群 (接地判定・タイマー進行・復元導出、LOCK_DELAY_MS) (Issue #141)
 │   ├── rotationAnimation.ts # 回転アニメーションの描画専用補間計算 (回転検知・相対角・オフセット回転、ROTATION_ANIMATION_MS) (Issue #141)
+│   ├── seededRng.ts        # シード付き PRNG (FNV-1a ハッシュ + mulberry32、整数演算のみ) (Issue #169)
+│   ├── problem.ts          # 問題の純粋ロジック (シード盤面生成・配布列・目標評価・検証/直列化・棋譜互換レコード) (Issue #169)
+│   ├── problemUrl.ts       # 問題リンク (共有 URL) の純粋ロジック (生成・パース) (Issue #169)
 │   ├── gravityVisualTransfer.ts # 重力で沈む積みセルの描画補間引き継ぎマッチング (純粋関数、GRAVITY_VISUAL_TRANSFER_MAX_DROP_ROWS) (Issue #164)
 │   ├── sharedSequence.ts   # 対戦用の共有乱数列: シード付き PRNG + 消費者別カーソル (Issue #147)
 │   └── spawn.ts            # スポーン処理の一本化 + Next キュー進行 + 着水判定 enteredWater (Issue #68)
@@ -91,14 +96,16 @@ src/
 │   ├── gameStateCodec.ts   # GameState ⇄ 文字列 の純粋 codec (バージョンエンベロープ + 検証つき deserialize、DOM 非依存)
 │   ├── bootPlan.ts         # 起動プランの純粋決定 (常時タイトル着地 + 「つづきから」候補, Issue #133)
 │   └── saveStorage.ts      # localStorage 単一スロット save/load + URL ?state= 読取 (codec を包む不純アダプタ)
-└── kifu/                   # Issue #168 (棋譜。セーブ用 codec とは別形式、形式仕様は docs/kifu.md)
-    ├── types.ts            # KifuRecord 等の形式 v1 型 (format: amanuma-kifu, version: 1)
-    ├── boardCodec.ts       # 盤面 ⇄ 文字列行のエンコード/デコード + 局面再構築
-    ├── yaml.ts             # YAML 最小サブセットの手実装エミッタ/パーサ (不正入力は KifuParseError)
-    ├── markdown.ts         # 人間可読版 Markdown の生成 (renderKifuMarkdown)
-    ├── recorder.ts         # KifuRecorder: 観測イベントを集めて KifuRecord を組み立てる
-    ├── replay.ts           # simulateKifu (実プレイと同じ純粋関数列で再計算) / verifyKifu (記録との照合)
-    └── download.ts         # downloadTextFile / kifuFilename (amanuma-kifu-YYYYMMDD-HHmm.<ext>)
+├── kifu/                   # Issue #168 (棋譜。セーブ用 codec とは別形式、形式仕様は docs/kifu.md)
+│   ├── types.ts            # KifuRecord 等の形式 v1 型 (format: amanuma-kifu, version: 1)
+│   ├── boardCodec.ts       # 盤面 ⇄ 文字列行のエンコード/デコード + 局面再構築
+│   ├── yaml.ts             # YAML 最小サブセットの手実装エミッタ/パーサ (不正入力は KifuParseError)
+│   ├── markdown.ts         # 人間可読版 Markdown の生成 (renderKifuMarkdown)
+│   ├── recorder.ts         # KifuRecorder: 観測イベントを集めて KifuRecord を組み立てる
+│   ├── replay.ts           # simulateKifu (実プレイと同じ純粋関数列で再計算) / verifyKifu (記録との照合)
+│   └── download.ts         # downloadTextFile / kifuFilename (amanuma-kifu-YYYYMMDD-HHmm.<ext>)
+└── lib/
+    └── problemPanel.ts     # 問題パネル (canvas 外の DOM オーバーレイ: 問題取り込み / シード開始 / シード・リンクのコピー, Issue #169)
 index.html                  # <div id="root"></div> に canvas をマウント (+ Inter Web フォント読込)
 public/
 └── sounds/                 # SFX 7 種 + BGM 4 種を投入する (README.md 参照)
@@ -220,6 +227,24 @@ Issue #56 では起動時に復元候補があれば即座にシングルプレ�
 - **クリア勝ち経路の復活とゲート**: Issue #83 で撤去した「ターゲット 7 全消しで `cleared`」の判定方式・優先順位 (連鎖解決後 → お邪魔 settle 後、水面ルールより優先) をタイムアタック限定で復活させた。ただし無条件の復活ではなく、トリガーとなったピースが固定される前の時点で 7 が残っていた場合に限る空振り防止ゲートを付けた (お題として成立していない局面で、7 が最初から無いことをもって即クリアにしないため)。
 - **codec の decode 移行**: セーブ形式のバージョンは v3 のまま上げない。旧 `'puzzle'` セーブは検証では受理し、復元時に `'timeAttack'` へ読み替える (追加・読み替えのみの非破壊変更)。#133 の「つづきから」候補も同じ codec を通るため、旧 puzzle セーブはタイムアタックとして再開される。それ以外の不正なモード値は従来通り全体を棄却する。
 - **ニキシー表示の full 統一**: Issue #109 と #108 の連携 (タイムアタック時は表示器を経過時間のみの `time` モードへ切り替える) を見直し、シングルの表示器は両モードとも `full` (スコア + 差分 + 経過時間) に統一した。タイムアタックもスコアが付くお題ゲームになったため、プレイ中にスコアが見えないのは不自然という判断で、クリアタイムはリザルトで表示する。時刻の駆動は表示レイアウトと独立に維持する: タイムアタックでは従来通り `state.elapsedMs` が正典で表示器はそれに同期し (復元したランは保存時点から時計が再開する)、内部時計は進めない。
+
+### 問題とシード付き開始 (Issue #169)
+
+詰将棋型の「作られた問題」を、シードで決定論的に再現できる形で追加した。プレイヤー向けの形式仕様は rules.md「問題 (詰め問題) とシード付き開始」参照。ここでは仕組みだけを記す。
+
+- **シード PRNG (`src/game/seededRng.ts`)**: 文字列シードを FNV-1a で 32bit 整数へハッシュし、mulberry32 で `[0, 1)` の列を生成する (`hashSeed` / `createSeededRng`)。プラットフォーム非依存の整数演算 (`Math.imul` と符号なしシフト) のみで実装するため、同じシードからは再起動・別マシンでも常に同じ列が得られる。お邪魔値 1 つを引く `generateGarbageValue(rng)` もここに置き、従来の `Math.floor(rng()*6)+1` と同じ式・同じ分布を保つ。本モジュールはシード付き開始・問題開始の経路でのみ使い、シードなしの通常ゲームは従来通り `Math.random` で不変。
+- **目的別ストリーム (`src/game/problem.ts`)**: シードは接尾辞を変えてハッシュし直すことで目的別の独立ストリームに分ける: `${seed}:board` (盤面を明示しないシード問題の初期盤面生成)、`${seed}:dealt` (配布列: ピースの形と各セル値、Next キューを含む)、`${seed}:garbage` (お邪魔値 1..6)。ストリームが独立しているため、あるストリームの消費が別のストリームを乱さない (お邪魔の発生タイミングで配布列がずれることはない)。シード盤面生成 `generateSeededBoard` は既存お題の形に倣い、各列に 2〜4 個の 1 / 2 主体ブロックを積み、その中の 1〜3 個を 7 に置き換える。
+- **配布列 (`createPieceSource`)**: 明示 `dealt` を先頭から順に配り、尽きたら `${seed}:dealt` の生成列、シードも無ければ `Math.random` の生成列で補充する。同じ問題から 2 つのソースを作れば同一列が得られるため、対戦では両プレイヤーに独立した同一ビルド (同じ初期盤面・同じ配布列) を渡す (Issue #147 の一般化)。`buildGameStateFromProblem` が問題定義から開始 `GameState` (初期キューは配布列の先頭 2 ピース) と、スポーン補充を担う `pieceSource` とお邪魔専用 `garbageRng` をまとめて返す。`GameState` にはシードをプリミティブフィールド `seed` として持たせる (プレイ中のシード表示・コピー用)。
+- **問題形式と検証 (`src/types/Problem.ts` / `problem.ts`)**: `ProblemDefinition` は不変の定義データ (規律2: 定義データと実行時状態の分離) で、初期盤面 (文字列行配列 or シード生成) + 配布列 (seed or 明示 dealt) + `goal` + セッション設定 (`mode` / `versus` / `difficulty` / `garbage`) を持つ。`validateProblem` / `parseProblem` / `serializeProblem` が JSON との往復を担い (parse → serialize → parse で同一)、不正入力は throw せず `{ ok: false, error }` の結果型 `ProblemResult` で返す (盤面もシードも無い問題、範囲外の値、不正な goal 等はすべて却下)。`parseProblem` は棋譜形式 (`kind: 'amanuma-problem-kifu'`) で渡された場合にヘッダの問題定義を取り出す。
+- **目標評価 (`evaluateProblemGoal` / `hasSevenRunClear`)**: 目標は `make777` / `clearTargets` / `scoreWithinMoves` の 3 種 (型は `ProblemGoal`)。評価は純粋関数 `evaluateProblemGoal` が担い、`PlayerBoard.finishProblemIfDecided` が連鎖シーケンスの確定時点 (自分の連鎖後 / お邪魔 settle 後) に、水面ルール・次スポーンより前に呼ぶ。成功なら `status = 'cleared'`、失敗 (`scoreWithinMoves` の手数超過のみ) なら `'gameover'` で終了し、`onProblemEnd` で結果 (成功可否・使用手数・スコア) を通知する。777 系特別消去の検知 `hasSevenRunClear` は消去直前の盤面 + 消去位置集合に対して、値 7 のセルが縦または横に 3 個以上連続して消去対象に含まれるかを見る (消去後では値が失われるため、`runChain` の `onClear` で判定する)。`clearTargets` には空振り防止ゲートがある: シーケンス開始時点で盤面にあった 7 の個数が 1 個以上の場合にだけ、残り 0 を成功とする (最初から 7 が無い盤面は成功にならない。タイムアタックのクリアゲートと同じ考え方)。**問題目標が未設定 (`setProblemGoal(null)`) の間は評価自体を行わない**ため、通常モードの終了条件には一切影響しない (Issue #148 の 777 終了廃止を維持。make777 の成功終了は問題挑戦時のみ)。
+- **手数と棋譜互換レコード**: `PlayerBoard` はロックが成立したピースを手として記録する (`recordLockedMove`: 手数 `movesUsed` と、ロック時のセル集合 + アンカー位置の手リスト `lockedMoves`。通常着地・ハードドロップの両経路で同じ形)。問題は「手が空の棋譜」として設計し、挑戦記録は `ProblemKifu` (`{version, kind: 'amanuma-problem-kifu', problem, moves, outcome?}`、`makeProblemKifu` / `serializeProblemKifu`) で組み立てる。現時点では `main.ts` の `recordProblemKifu` がコンソールへ記録するのみで、ダウンロード / 再生 UI は Issue #168 の範囲 (未着地)。
+- **既存お題の変換 (`problemFromPuzzle`)**: Issue #53 の `PuzzleDefinition` を問題形式へ変換する機構のみを用意した (盤面はそのまま、`nextBlocks` は 1 セルピースの明示配布列に、目標は既定で `clearTargets`)。お題データ自体の移行は行っていない。
+- **開始経路の配線 (`main.ts`)**: 問題開始は専用のシーン遷移を足さず、既存の開始経路に寄せる (Issue #146 の静的ガードが開始元・遷移の集合を固定しているため)。`startProblem(session)` が共通入口で、シングルはビルド済み state を `pendingProblemSingle` 経由で `startSingle` に消費させ、対戦は 2 つの独立ビルドを `pendingProblemVersus` 経由で渡す。リスタートは同じ問題を `buildGameStateFromProblem` で再構築する。通常開始 (`beginRun`) は `clearProblemSession()` で問題セッション・目標・決定的ソースをすべて解除するため、通常プレイへ問題の状態が漏れることはない。
+- **リンク開始 (`src/game/problemUrl.ts`)**: 純粋関数 `parseProblemFromSearch(search)` がクエリを解釈する。問題パラメータが無ければ null (通常起動、Issue #133 の経路へ)、あれば `{ ok: true, session }` か `{ ok: false, error }` を返す。`main.ts` の bootstrap は通常の起動プランより後に本モジュールで URL を解釈し、正常な問題リンクなら `stripProblemQueryParams()` でパラメータ (problem / seed / goal / goalScore / goalMoves / mode / players / difficulty / garbage) を URL から除去してから `startProblem` でタイトルを経由せず直接開始する。不正なリンクは開始せずタイトルに留まる。リンクが作る問題は `id: link-<seed>`、`cols: 5` / `rows: 10` 固定で、盤面明示の問題は URL に載らない (問題テキスト取り込みが補完経路)。生成側 `buildProblemQuery` / `buildProblemUrl` は全パラメータを明示的に書き出し、`sessionFromProblem` が問題定義からリンク用セッション (既定: mode = scoreAttack、difficulty = easy、対戦問題の garbage = OFF) を組み立てる。パース側の既定値は problemUrl.ts の冒頭表が正本。
+- **問題パネル (`src/lib/problemPanel.ts`)**: canvas 外の DOM オーバーレイで、表示切替とコールバックだけを持つ最小 UI (ゲーム本体には依存しない。DOM が無い環境では全て no-op)。タイトル表示中は取り込み入口 (問題テキストの貼り付け開始 / シード入力での開始。シード開始の問題は目標 `make777` で組み立てる)、シード付き / 問題プレイ中は現在のシード表示と「シードをコピー」「リンクをコピー」、それ以外 (通常プレイ) では非表示。表示モードの切替は `main.ts` の `setActiveScene` が担う。共有リンクは `currentProblemSession` から `buildProblemUrl` で都度生成するが、リンクで完全に表現できる純シード問題 (盤面・明示配布列なし) のセッションに限る (`isShareableProblemSession` が判定し、それ以外ではパネルのリンクコピーも表示されない)。
+- **対戦の扱い**: 対戦問題では両盤面に同じ問題目標を設定し、先に目標を達成した側・失敗した側の結果を `VersusScene` の `onProblemEnd` 経由で受けて `lastProblemOutcome` に保持し、勝敗リザルトの詳細行に使う。お邪魔は `VersusScene.setGarbageEnabled` で切り替え、`transferGarbage` は OFF の間、相手の保留へ送る前に破棄する (消費自体は行う)。問題のお邪魔可否は純粋関数 `isGarbageEnabled` (シングルでは不問、対戦問題では `garbage ?? false`) が決める。通常開始では `clearProblemSession` が `setGarbageEnabled(true)` に戻すため、通常対戦は従来通り ON で不変。
+- **リザルト**: 問題の結果は手数が第一の指標で、`main.ts` が詳細テキスト `${movesUsed} 手 / SCORE: ${score}` を `ResultScene` の `detailText` として渡す (シングルは `onProblemEnd`、対戦は勝敗コールバックが `lastProblemOutcome` から組み立てる)。
+- **既知の制限**: `GameState.seed` は gameStateCodec の往復対象に含めない (codec の形式を変えないための意図的な選択)。そのため復元したランはシード表示なしで再開する。問題棋譜のエクスポート / 再生 UI は Issue #168 の範囲。
 
 ### ローテーション
 

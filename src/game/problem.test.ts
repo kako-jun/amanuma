@@ -1,0 +1,734 @@
+/**
+ * 問題形式 (Issue #169) の純粋ロジックのユニットテスト。
+ *
+ * 対象: `src/game/problem.ts`。
+ * - シード決定性 (盤面・配布列・お邪魔列はストリーム分離で互いに影響しない)
+ * - serialize / parse の往復と、不正入力での { ok: false } (throw しない)
+ * - 777 系特別消去の検知 (hasSevenRunClear) と目標評価 (evaluateProblemGoal)
+ * - 既存お題 (PuzzleDefinition) からの変換と棋譜互換レコード
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  buildGameStateFromProblem,
+  createGarbageRng,
+  createPieceSource,
+  dealtPieceToQueued,
+  evaluateProblemGoal,
+  generateSeededBoard,
+  hasSevenRunClear,
+  isGarbageEnabled,
+  makeProblemKifu,
+  parseProblem,
+  problemFromPuzzle,
+  serializeProblem,
+  serializeProblemKifu,
+} from './problem'
+import { generateGarbageValue } from './seededRng'
+import { generatePiece, singleCellPiece } from './piece'
+import { overflowPositionKey } from './board'
+import {
+  createInitialGameState,
+  type GameState,
+  type QueuedPiece,
+} from '../types/GameState'
+import type {
+  ProblemDefinition,
+  ProblemGoal,
+  ProblemMove,
+} from '../types/Problem'
+import type { PuzzleDefinition } from '../types/Puzzle'
+
+function seedProblem(
+  overrides: Partial<ProblemDefinition> = {}
+): ProblemDefinition {
+  return {
+    version: 1,
+    id: 'seed-problem',
+    cols: 5,
+    rows: 10,
+    seed: 'prb-seed',
+    goal: { type: 'make777' },
+    ...overrides,
+  }
+}
+
+function drawN(source: () => QueuedPiece, n: number): QueuedPiece[] {
+  return Array.from({ length: n }, () => source())
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('buildGameStateFromProblem の決定性 (Issue #169)', () => {
+  it('P169-PRB-01: シードのみの問題を 2 回構築すると盤面と初期キューが深く一致し、続きの 10 ピースも一致する', () => {
+    const problem = seedProblem()
+    const a = buildGameStateFromProblem(problem)
+    const b = buildGameStateFromProblem(problem)
+    expect(a.ok).toBe(true)
+    expect(b.ok).toBe(true)
+    if (!a.ok || !b.ok) return
+    expect(b.value.state.board).toEqual(a.value.state.board)
+    expect(b.value.state.nextBlocks).toEqual(a.value.state.nextBlocks)
+    expect(drawN(b.value.pieceSource, 10)).toEqual(
+      drawN(a.value.pieceSource, 10)
+    )
+  })
+
+  it('P169-PRB-02: キュー連続性 — 初期キュー 2 個 + ソースの続き 3 個が、新規ソースの先頭 5 個と一致する', () => {
+    const problem = seedProblem()
+    const built = buildGameStateFromProblem(problem)
+    expect(built.ok).toBe(true)
+    if (!built.ok) return
+    const viaBuild = [
+      ...built.value.state.nextBlocks,
+      ...drawN(built.value.pieceSource, 3),
+    ]
+    const fresh = drawN(createPieceSource(problem), 5)
+    expect(viaBuild).toEqual(fresh)
+  })
+
+  it('P169-PRB-03: シードが異なれば盤面か先頭 10 ピースの配布が異なる', () => {
+    const a = buildGameStateFromProblem(seedProblem({ seed: 'seed-a' }))
+    const b = buildGameStateFromProblem(seedProblem({ seed: 'seed-b' }))
+    expect(a.ok).toBe(true)
+    expect(b.ok).toBe(true)
+    if (!a.ok || !b.ok) return
+    const piecesA = drawN(a.value.pieceSource, 10)
+    const piecesB = drawN(b.value.pieceSource, 10)
+    const boardDiffers =
+      JSON.stringify(a.value.state.board) !==
+      JSON.stringify(b.value.state.board)
+    const piecesDiffer = JSON.stringify(piecesA) !== JSON.stringify(piecesB)
+    expect(boardDiffers || piecesDiffer).toBe(true)
+  })
+
+  it('P169-PRB-04: ソース独立性 — 同じ問題から作った 2 つのソースを交互に引いても位置ごとに一致する (共有クロージャ状態なし)', () => {
+    const problem = seedProblem({
+      dealt: [
+        { shape: 'single', values: [5] },
+        { shape: 'domino', values: [3, 4] },
+      ],
+    })
+    const a = createPieceSource(problem)
+    const b = createPieceSource(problem)
+    const seqA: QueuedPiece[] = []
+    const seqB: QueuedPiece[] = []
+    for (let i = 0; i < 6; i++) {
+      seqA.push(a())
+      seqB.push(b())
+    }
+    expect(seqB).toEqual(seqA)
+  })
+
+  it('P169-PRB-05: ストリーム独立性 — お邪魔 RNG を先に消費しても、盤面を先に生成しても、配布列は変わらない', () => {
+    const problem = seedProblem()
+    const baseline = drawN(createPieceSource(problem), 5)
+
+    const garbage = createGarbageRng(problem.seed)
+    for (let i = 0; i < 5; i++) generateGarbageValue(garbage)
+    expect(drawN(createPieceSource(problem), 5)).toEqual(baseline)
+
+    generateSeededBoard(problem.seed!, problem.cols, problem.rows)
+    expect(drawN(createPieceSource(problem), 5)).toEqual(baseline)
+  })
+
+  it('P169-PRB-06: シード経路は Math.random に触れない (throw するスタブでも結果不変・例外なし)', () => {
+    const problem = seedProblem()
+    const expectedBoard = generateSeededBoard(problem.seed!)
+    const expectedPieces = drawN(createPieceSource(problem), 5)
+    const expectedGarbage = (() => {
+      const rng = createGarbageRng(problem.seed)
+      return Array.from({ length: 5 }, () => generateGarbageValue(rng))
+    })()
+
+    vi.spyOn(Math, 'random').mockImplementation(() => {
+      throw new Error('Math.random must not be used on the seeded path')
+    })
+
+    expect(generateSeededBoard(problem.seed!)).toEqual(expectedBoard)
+    expect(drawN(createPieceSource(problem), 5)).toEqual(expectedPieces)
+    const rng = createGarbageRng(problem.seed)
+    expect(
+      Array.from({ length: 5 }, () => generateGarbageValue(rng))
+    ).toEqual(expectedGarbage)
+  })
+
+  it('P169-PRB-07: 明示配布列は順に消費され、尽きたらシード列へ切れ目なく続く', () => {
+    const dealt = [
+      { shape: 'single', values: [5] },
+      { shape: 'domino', values: [3, 4] },
+    ] as ProblemDefinition['dealt']
+    const source = createPieceSource(seedProblem({ dealt }))
+    const drawn = drawN(source, 6)
+    expect(drawn[0]).toEqual(dealtPieceToQueued(dealt![0]))
+    expect(drawn[1]).toEqual(dealtPieceToQueued(dealt![1]))
+    // 3 個目以降はシードのみのソースの先頭列と一致する。
+    const seedOnly = drawN(createPieceSource(seedProblem()), 4)
+    expect(drawn.slice(2)).toEqual(seedOnly)
+  })
+
+  it('P169-PRB-08: 明示盤面はそのまま構築され (`.`=null、0 行目=最上段)、seed/mode/difficulty/status/score が定義通りになる', () => {
+    const board = [
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '..7..',
+      '12.7.',
+    ]
+    const built = buildGameStateFromProblem(
+      seedProblem({
+        board,
+        mode: 'timeAttack',
+        difficulty: 'hard',
+      })
+    )
+    expect(built.ok).toBe(true)
+    if (!built.ok) return
+    const { state } = built.value
+    expect(state.board[0]).toEqual([null, null, null, null, null])
+    expect(state.board[8][2]).toBe(7)
+    expect(state.board[9]).toEqual([1, 2, null, 7, null])
+    expect(state.seed).toBe('prb-seed')
+    expect(state.mode).toBe('timeAttack')
+    expect(state.difficulty).toBe('hard')
+    expect(state.status).toBe('playing')
+    expect(state.score).toBe(0)
+  })
+
+  it('P169-PRB-08b: mode / difficulty 省略時は scoreAttack / easy が既定になる', () => {
+    const board = Array.from({ length: 10 }, () => '.....')
+    const built = buildGameStateFromProblem({
+      version: 1,
+      id: 'board-only',
+      cols: 5,
+      rows: 10,
+      board,
+      goal: { type: 'clearTargets' },
+    })
+    expect(built.ok).toBe(true)
+    if (!built.ok) return
+    expect(built.value.state.mode).toBe('scoreAttack')
+    expect(built.value.state.difficulty).toBe('easy')
+    expect(built.value.state.seed).toBeUndefined()
+  })
+
+  it('P169-PRB-09: 盤面もシードも無い問題は throw せず { ok: false } を返す', () => {
+    const problem: ProblemDefinition = {
+      version: 1,
+      id: 'empty',
+      cols: 5,
+      rows: 10,
+      goal: { type: 'make777' },
+    }
+    let result: ReturnType<typeof buildGameStateFromProblem> | undefined
+    expect(() => {
+      result = buildGameStateFromProblem(problem)
+    }).not.toThrow()
+    expect(result?.ok).toBe(false)
+    if (result && !result.ok) expect(result.error.length).toBeGreaterThan(0)
+  })
+
+  it('P169-PRB-24: シードも明示配布も無いソースは従来通り Math.random で生成する', () => {
+    const values = [0.1, 0.5, 0.9, 0.3, 0.7, 0.2, 0.6, 0.4, 0.8, 0.05]
+    const makeStub = (): (() => number) => {
+      let i = 0
+      return () => values[i++ % values.length]
+    }
+    const expectedRng = makeStub()
+    const expected = Array.from({ length: 3 }, () => generatePiece(expectedRng))
+
+    vi.spyOn(Math, 'random').mockImplementation(makeStub())
+    const source = createPieceSource({})
+    expect(drawN(source, 3)).toEqual(expected)
+  })
+})
+
+describe('serialize / parse の往復 (Issue #169)', () => {
+  /** 全フィールド + 指定ゴールの最大構成の問題。 */
+  function maximalProblem(goal: ProblemGoal): ProblemDefinition {
+    return {
+      version: 1,
+      id: 'max-1',
+      title: '最大構成の問題',
+      cols: 5,
+      rows: 10,
+      board: [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '..7..',
+        '11211',
+      ],
+      seed: 'max-seed',
+      dealt: [
+        { shape: 'single', values: [7] },
+        { shape: 'domino', values: [3, 4] },
+        { shape: 'l', values: [1, 2, 3] },
+        { shape: 'j', values: [4, 5, 6] },
+        { shape: 'straight', values: [7, 7, 7] },
+      ],
+      goal,
+      mode: 'timeAttack',
+      versus: true,
+      difficulty: 'hard',
+      garbage: true,
+    }
+  }
+
+  const goals: ProblemGoal[] = [
+    { type: 'make777' },
+    { type: 'clearTargets' },
+    { type: 'scoreWithinMoves', targetScore: 500, maxMoves: 9 },
+  ]
+
+  it('P169-PRB-10: 最大構成の問題は serialize→parse で深く一致し、parse→serialize→parse も安定する (全ゴール種)', () => {
+    for (const goal of goals) {
+      const p = maximalProblem(goal)
+      const parsed = parseProblem(serializeProblem(p))
+      expect(parsed.ok).toBe(true)
+      if (!parsed.ok) continue
+      expect(parsed.value).toEqual(p)
+      const reparsed = parseProblem(serializeProblem(parsed.value))
+      expect(reparsed.ok).toBe(true)
+      if (reparsed.ok) expect(reparsed.value).toEqual(p)
+    }
+  })
+
+  it('P169-PRB-11: parseProblem は棋譜で包んだテキストからも問題を取り出せる', () => {
+    const p = maximalProblem({ type: 'make777' })
+    const text = serializeProblemKifu(makeProblemKifu(p, []))
+    const parsed = parseProblem(text)
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) expect(parsed.value).toEqual(p)
+  })
+
+  it('P169-PRB-12: 不正入力はすべて throw せず { ok: false, error: 非空 } を返す', () => {
+    const base = {
+      version: 1,
+      id: 't',
+      cols: 5,
+      rows: 10,
+      seed: 's',
+      goal: { type: 'make777' },
+    }
+    const boardOf = (rows: string[]): Record<string, unknown> => ({
+      ...base,
+      seed: undefined,
+      board: rows,
+    })
+    const emptyRows = Array.from({ length: 10 }, () => '.....')
+    const cases: [string, string][] = [
+      ['非 JSON', 'this is not json {'],
+      ['JSON null', 'null'],
+      ['配列', '[]'],
+      ['空の id', JSON.stringify({ ...base, id: '' })],
+      [
+        '盤面の行数不一致',
+        JSON.stringify(boardOf(emptyRows.slice(0, 9))),
+      ],
+      [
+        '盤面の行長不一致',
+        JSON.stringify(boardOf([...emptyRows.slice(0, 9), '....'])),
+      ],
+      [
+        "盤面の不正文字 '0'",
+        JSON.stringify(boardOf([...emptyRows.slice(0, 9), '...0.'])),
+      ],
+      [
+        "盤面の不正文字 '8'",
+        JSON.stringify(boardOf([...emptyRows.slice(0, 9), '...8.'])),
+      ],
+      [
+        "盤面の不正文字 'x'",
+        JSON.stringify(boardOf([...emptyRows.slice(0, 9), '...x.'])),
+      ],
+      [
+        'dealt の不正な形',
+        JSON.stringify({
+          ...base,
+          dealt: [{ shape: 'square', values: [1] }],
+        }),
+      ],
+      [
+        'dealt の values 長不一致',
+        JSON.stringify({
+          ...base,
+          dealt: [{ shape: 'domino', values: [3] }],
+        }),
+      ],
+      [
+        'dealt の範囲外の値',
+        JSON.stringify({
+          ...base,
+          dealt: [{ shape: 'single', values: [8] }],
+        }),
+      ],
+      [
+        '未知のゴール種別',
+        JSON.stringify({ ...base, goal: { type: 'bogus' } }),
+      ],
+      [
+        'scoreWithinMoves の targetScore=0',
+        JSON.stringify({
+          ...base,
+          goal: { type: 'scoreWithinMoves', targetScore: 0, maxMoves: 3 },
+        }),
+      ],
+      [
+        'scoreWithinMoves の maxMoves が負',
+        JSON.stringify({
+          ...base,
+          goal: { type: 'scoreWithinMoves', targetScore: 100, maxMoves: -1 },
+        }),
+      ],
+      [
+        'scoreWithinMoves の targetScore が非整数',
+        JSON.stringify({
+          ...base,
+          goal: { type: 'scoreWithinMoves', targetScore: 1.5, maxMoves: 3 },
+        }),
+      ],
+      ['version ≠ 1', JSON.stringify({ ...base, version: 2 })],
+      ['不正な mode', JSON.stringify({ ...base, mode: 'puzzle' })],
+      [
+        '不正な difficulty',
+        JSON.stringify({ ...base, difficulty: 'extreme' }),
+      ],
+      ['versus が非 boolean', JSON.stringify({ ...base, versus: 'yes' })],
+      ['garbage が非 boolean', JSON.stringify({ ...base, garbage: 1 })],
+      [
+        '盤面もシードも無い',
+        JSON.stringify({
+          version: 1,
+          id: 't',
+          cols: 5,
+          rows: 10,
+          goal: { type: 'make777' },
+        }),
+      ],
+    ]
+    for (const [name, text] of cases) {
+      let result: ReturnType<typeof parseProblem> | undefined
+      expect(() => {
+        result = parseProblem(text)
+      }, name).not.toThrow()
+      expect(result?.ok, name).toBe(false)
+      if (result && !result.ok) {
+        expect(result.error.length, name).toBeGreaterThan(0)
+      }
+    }
+  })
+})
+
+describe('hasSevenRunClear (Issue #169)', () => {
+  function stateWith(cells: [number, number, number][]): GameState {
+    const state = createInitialGameState()
+    for (const [row, col, value] of cells) {
+      state.board[row][col] = value as GameState['board'][number][number]
+    }
+    return state
+  }
+  const key = (row: number, col: number): number => row * 5 + col
+
+  it('P169-PRB-13: 縦 3・横 4・横 5 の 7 連続を検出する', () => {
+    const vertical = stateWith([
+      [7, 2, 7],
+      [8, 2, 7],
+      [9, 2, 7],
+    ])
+    expect(
+      hasSevenRunClear(vertical, new Set([key(7, 2), key(8, 2), key(9, 2)]))
+    ).toBe(true)
+
+    const horizontal4 = stateWith([
+      [9, 0, 7],
+      [9, 1, 7],
+      [9, 2, 7],
+      [9, 3, 7],
+    ])
+    expect(
+      hasSevenRunClear(
+        horizontal4,
+        new Set([key(9, 0), key(9, 1), key(9, 2), key(9, 3)])
+      )
+    ).toBe(true)
+
+    const horizontal5 = stateWith([
+      [9, 0, 7],
+      [9, 1, 7],
+      [9, 2, 7],
+      [9, 3, 7],
+      [9, 4, 7],
+    ])
+    expect(
+      hasSevenRunClear(
+        horizontal5,
+        new Set([key(9, 0), key(9, 1), key(9, 2), key(9, 3), key(9, 4)])
+      )
+    ).toBe(true)
+  })
+
+  it('P169-PRB-14: 7 が 2 個だけ・間隔のある 3 個・斜め 3 個・7 を含まない合計 7 消去は検出しない', () => {
+    const two = stateWith([
+      [8, 2, 7],
+      [9, 2, 7],
+    ])
+    expect(hasSevenRunClear(two, new Set([key(8, 2), key(9, 2)]))).toBe(false)
+
+    const gapped = stateWith([
+      [9, 0, 7],
+      [9, 1, 7],
+      [9, 3, 7],
+    ])
+    expect(
+      hasSevenRunClear(gapped, new Set([key(9, 0), key(9, 1), key(9, 3)]))
+    ).toBe(false)
+
+    const diagonal = stateWith([
+      [7, 0, 7],
+      [8, 1, 7],
+      [9, 2, 7],
+    ])
+    expect(
+      hasSevenRunClear(diagonal, new Set([key(7, 0), key(8, 1), key(9, 2)]))
+    ).toBe(false)
+
+    const sumClear = stateWith([
+      [9, 0, 3],
+      [9, 1, 4],
+    ])
+    expect(
+      hasSevenRunClear(sumClear, new Set([key(9, 0), key(9, 1)]))
+    ).toBe(false)
+  })
+
+  it('P169-PRB-15: はみ出しセル (row −1) も縦連続に参加し、state を mutate しない', () => {
+    const state = stateWith([
+      [0, 2, 7],
+      [1, 2, 7],
+    ])
+    state.overflowCells = [{ value: 7, col: 2, row: -1 }]
+    const positions = new Set([overflowPositionKey(2, -1), key(0, 2), key(1, 2)])
+    const snapshot = JSON.stringify(state)
+    expect(hasSevenRunClear(state, positions)).toBe(true)
+    expect(JSON.stringify(state)).toBe(snapshot)
+    expect(positions.size).toBe(3)
+  })
+})
+
+describe('evaluateProblemGoal / isGarbageEnabled (Issue #169)', () => {
+  const baseInput = {
+    sevenRunAchieved: false,
+    sevensRemaining: 0,
+    sevensAtStart: 0,
+    score: 0,
+    movesUsed: 0,
+  }
+
+  it('P169-PRB-16: make777 は sevenRunAchieved のときだけ success で、他は継続', () => {
+    const goal: ProblemGoal = { type: 'make777' }
+    expect(
+      evaluateProblemGoal({ ...baseInput, goal, sevenRunAchieved: true })
+    ).toBe('success')
+    expect(
+      evaluateProblemGoal({
+        ...baseInput,
+        goal,
+        sevenRunAchieved: false,
+        score: 99999,
+        sevensRemaining: 0,
+        sevensAtStart: 5,
+      })
+    ).toBeNull()
+  })
+
+  it('P169-PRB-17: clearTargets は「開始時に 7 があり、残り 0」のときだけ success', () => {
+    const goal: ProblemGoal = { type: 'clearTargets' }
+    expect(
+      evaluateProblemGoal({
+        ...baseInput,
+        goal,
+        sevensAtStart: 2,
+        sevensRemaining: 0,
+      })
+    ).toBe('success')
+    // 最初から 7 が無い盤面は空振り成功にしない。
+    expect(
+      evaluateProblemGoal({
+        ...baseInput,
+        goal,
+        sevensAtStart: 0,
+        sevensRemaining: 0,
+      })
+    ).toBeNull()
+    expect(
+      evaluateProblemGoal({
+        ...baseInput,
+        goal,
+        sevensAtStart: 2,
+        sevensRemaining: 1,
+      })
+    ).toBeNull()
+  })
+
+  it('P169-PRB-18: scoreWithinMoves の境界 (上限手数ちょうどで達成=成功 / 未達=失敗、途中は継続、早期達成=成功)', () => {
+    const goal: ProblemGoal = {
+      type: 'scoreWithinMoves',
+      targetScore: 500,
+      maxMoves: 9,
+    }
+    expect(
+      evaluateProblemGoal({ ...baseInput, goal, score: 500, movesUsed: 9 })
+    ).toBe('success')
+    expect(
+      evaluateProblemGoal({ ...baseInput, goal, score: 499, movesUsed: 9 })
+    ).toBe('failure')
+    expect(
+      evaluateProblemGoal({ ...baseInput, goal, score: 499, movesUsed: 8 })
+    ).toBeNull()
+    expect(
+      evaluateProblemGoal({ ...baseInput, goal, score: 500, movesUsed: 3 })
+    ).toBe('success')
+  })
+
+  it('P169-PRB-19: isGarbageEnabled の既定 — 対戦+未指定は false、対戦+true は true、シングルは false', () => {
+    const base = seedProblem()
+    expect(isGarbageEnabled({ ...base, versus: true })).toBe(false)
+    expect(isGarbageEnabled({ ...base, versus: true, garbage: true })).toBe(
+      true
+    )
+    expect(isGarbageEnabled({ ...base, versus: false, garbage: true })).toBe(
+      false
+    )
+    expect(isGarbageEnabled({ ...base })).toBe(false)
+  })
+})
+
+describe('problemFromPuzzle / 棋譜互換レコード (Issue #169)', () => {
+  const puzzle: PuzzleDefinition = {
+    id: 'pz1',
+    title: 'お題1',
+    cols: 5,
+    rows: 10,
+    board: [
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '..7..',
+      '11211',
+    ],
+    nextBlocks: [3, 4, 5],
+    difficulty: 'normal',
+    mode: 'versus',
+  }
+
+  it('P169-PRB-20: 変換した問題を構築すると盤面がお題とセル単位で一致し、初期キューはお題の nextBlocks の単体ピースで始まる', () => {
+    const built = buildGameStateFromProblem(problemFromPuzzle(puzzle))
+    expect(built.ok).toBe(true)
+    if (!built.ok) return
+    const { state } = built.value
+    for (let r = 0; r < puzzle.rows; r++) {
+      for (let c = 0; c < puzzle.cols; c++) {
+        const ch = puzzle.board[r][c]
+        expect(state.board[r][c]).toBe(ch === '.' ? null : Number(ch))
+      }
+    }
+    expect(state.nextBlocks[0]).toEqual(singleCellPiece(3))
+    expect(state.nextBlocks[1]).toEqual(singleCellPiece(4))
+  })
+
+  it('P169-PRB-21: problemFromPuzzle の写像 (id / mode / versus / 既定ゴール / difficulty / 盤面コピー)', () => {
+    const problem = problemFromPuzzle(puzzle)
+    expect(problem.id).toBe('puzzle-pz1')
+    expect(problem.mode).toBe('timeAttack')
+    expect(problem.versus).toBe(true)
+    expect(problem.goal).toEqual({ type: 'clearTargets' })
+    expect(problem.difficulty).toBe('normal')
+    // ゴールは上書きできる。
+    expect(problemFromPuzzle(puzzle, { type: 'make777' }).goal).toEqual({
+      type: 'make777',
+    })
+    // シングル用途のお題は versus=false。
+    expect(problemFromPuzzle({ ...puzzle, mode: 'single' }).versus).toBe(false)
+    // 盤面はコピー: 変換後にお題を書き換えても問題へ影響しない。
+    expect(problem.board).not.toBe(puzzle.board)
+    const original = problem.board![9]
+    puzzle.board[9] = '77777'
+    expect(problem.board![9]).toBe(original)
+    puzzle.board[9] = original
+  })
+
+  it('P169-PRB-22: makeProblemKifu の形と防御コピー (入力 moves を後から書き換えても棋譜は変わらない)', () => {
+    const problem = seedProblem()
+    const moves: ProblemMove[] = [
+      { cells: [{ value: 3, dCol: 0, dRow: 0 }], col: 2, row: 9 },
+    ]
+    const outcome = { success: true, movesUsed: 1, score: 80 }
+    const kifu = makeProblemKifu(problem, moves, outcome)
+    expect(kifu.version).toBe(1)
+    expect(kifu.kind).toBe('amanuma-problem-kifu')
+    // ヘッダは参照ではなく防御コピー (レビュー NIT-8、PRB-25 で固定)。
+    expect(kifu.problem).not.toBe(problem)
+    expect(kifu.problem).toEqual(problem)
+    expect(kifu.moves).toEqual(moves)
+    expect(kifu.outcome).toEqual(outcome)
+
+    moves[0].cells[0].value = 6
+    moves.push({ cells: [{ value: 1, dCol: 0, dRow: 0 }], col: 0, row: 9 })
+    expect(kifu.moves).toHaveLength(1)
+    expect(kifu.moves[0].cells[0].value).toBe(3)
+  })
+
+  it('P169-PRB-25: makeProblemKifu のヘッダ不変性 — 記録後に元の問題定義 (goal / board / dealt) を書き換えても棋譜は変わらない (レビュー NIT-8)', () => {
+    const problem = seedProblem({
+      board: Array.from({ length: 10 }, () => '.....'),
+      dealt: [{ shape: 'single', values: [3] }],
+    })
+    const kifu = makeProblemKifu(problem, [], {
+      success: true,
+      movesUsed: 0,
+      score: 0,
+    })
+    expect(kifu.problem).not.toBe(problem)
+    expect(kifu.problem.board).not.toBe(problem.board)
+    expect(kifu.problem.dealt).not.toBe(problem.dealt)
+    expect(kifu.problem.goal).not.toBe(problem.goal)
+
+    // 呼び出し側の問題定義を後から書き換える。
+    problem.board![9] = '77777'
+    problem.dealt![0].values[0] = 6
+    ;(problem.goal as { type: string }).type = 'clearTargets'
+    problem.seed = 'rewritten'
+
+    // 記録済みの棋譜ヘッダは記録時点のまま。
+    expect(kifu.problem.board![9]).toBe('.....')
+    expect(kifu.problem.dealt![0].values[0]).toBe(3)
+    expect(kifu.problem.goal).toEqual({ type: 'make777' })
+    expect(kifu.problem.seed).toBe('prb-seed')
+  })
+
+  it('P169-PRB-23: serializeProblemKifu は JSON.parse で深く一致する形へ往復する', () => {
+    const kifu = makeProblemKifu(
+      seedProblem(),
+      [{ cells: [{ value: 7, dCol: 0, dRow: 0 }], col: 2, row: 9 }],
+      { success: false, movesUsed: 1, score: 0 }
+    )
+    expect(JSON.parse(serializeProblemKifu(kifu))).toEqual(kifu)
+  })
+})

@@ -59,6 +59,31 @@ export class GameScene {
   onGameOver: (() => void) | null = null
   /** タイムアタックのクリア通知 (Issue #148、ResultScene 遷移用)。 */
   onTimeAttackComplete: (() => void) | null = null
+  /** 問題挑戦の終了通知 (Issue #169)。 */
+  onProblemEnd:
+    | ((outcome: import('../types/Problem').ProblemAttemptOutcome) => void)
+    | null = null
+  /**
+   * リスタート直前に最新の決定的ソース一式を引くプロバイダ (Issue #169)。
+   * リスタート用の state 構築 (RestartSource.build) が新しい問題ビルドを
+   * 作った場合、そのビルドのソースで盤面を再バインドするために使う
+   * (レビュー MUST-1: リスタートは配布列だけでなくお邪魔 RNG も
+   * 再構築した問題のものへ差し替える)。
+   */
+  private restartSourcesProvider:
+    | (() => {
+        pieceSource: (() => import('../types/GameState').QueuedPiece) | null
+        garbageRng: (() => number) | null
+      } | null)
+    | null = null
+  /**
+   * 現在のランの決定的ソース一式 (Issue #169)。リスタート時の再バインドと
+   * スポーン補充に使う。未設定 (通常ラン) は両方 null。
+   */
+  private spawnSources: {
+    pieceSource: (() => import('../types/GameState').QueuedPiece) | null
+    garbageRng: (() => number) | null
+  } = { pieceSource: null, garbageRng: null }
   /**
    * プレイ中のスコア表示 (Issue #83 で plain text として導入、Issue #109
    * でニキシー管表示へ置き換え)。
@@ -92,6 +117,7 @@ export class GameScene {
       {
         onGameOver: () => this.onGameOver?.(),
         onTimeAttackComplete: () => this.onTimeAttackComplete?.(),
+        onProblemEnd: outcome => this.onProblemEnd?.(outcome),
         // 差分表示 (Issue #109): 消去ステップごとに、その段の加点を
         // 表示器へ通知する。加点の式は ChainRunner と共有の
         // `scoreGainForClear` (scoreDisplay.ts 経由で再エクスポート)。
@@ -197,6 +223,35 @@ export class GameScene {
 
   setRestartSource(source: RestartSource | null): void {
     this.restartSource = source
+  }
+
+  /** 問題目標と決定的ソースを盤面へ委譲する (Issue #169)。 */
+  setProblemGoal(goal: import('../types/Problem').ProblemGoal | null): void {
+    this.board.setProblemGoal(goal)
+  }
+
+  /** リスタート用ソース一式のプロバイダを設定する (Issue #169)。 */
+  setRestartSourcesProvider(
+    provider:
+      | (() => {
+          pieceSource: (() => import('../types/GameState').QueuedPiece) | null
+          garbageRng: (() => number) | null
+        } | null)
+      | null
+  ): void {
+    this.restartSourcesProvider = provider
+  }
+
+  /** シード付きソースを盤面へ委譲し、リスタート用にも保持する (Issue #169)。 */
+  setSeededSources(sources: {
+    pieceSource?: () => import('../types/GameState').QueuedPiece
+    garbageRng?: () => number
+  }): void {
+    this.spawnSources = {
+      pieceSource: sources.pieceSource ?? null,
+      garbageRng: sources.garbageRng ?? null,
+    }
+    this.board.setSeededSources(sources)
   }
 
   /**
@@ -470,10 +525,30 @@ export class GameScene {
     if (source === null) return
     const nextState = source.build()
     if (nextState === null) return
+    // 盤面のライブソースを再構築したランへ再バインドする (Issue #169
+    // レビュー MUST-1)。build が新しい問題ビルドを作った場合は
+    // プロバイダ経由でその新鮮なソース一式 (配布列 + お邪魔 RNG) を
+    // 引き、盤面へ設定し直す。これを欠くと、リスタート直後の 1 回の
+    // スポーンだけ新ソースで、以降のスポーン補充とお邪魔値が前ランの
+    // ソースの続き (消費済み位置) から出てしまい、シード付きランが
+    // 再現しなくなる。通常ランでは両方 null になり、盤面は既定
+    // (Math.random) へ戻る。
+    const provided = this.restartSourcesProvider?.() ?? null
+    const pieceSource =
+      provided !== null ? provided.pieceSource : this.spawnSources.pieceSource
+    const garbageRng =
+      provided !== null ? provided.garbageRng : this.spawnSources.garbageRng
+    if (provided !== null) {
+      this.spawnSources = { pieceSource, garbageRng }
+    }
+    this.board.setSeededSources({
+      pieceSource: pieceSource ?? undefined,
+      garbageRng: garbageRng ?? undefined,
+    })
     // スポーン処理は src/game/spawn.ts に一本化 (Issue #68)。
     // スポーンは空中へ常に行うため、リスタート直後も無条件に補充できる
     // (Issue #71 でスポーン不能の概念自体を廃止し、水面ルールに一本化)。
-    spawnNextBlock(nextState, Math.random)
+    spawnNextBlock(nextState, Math.random, pieceSource ?? undefined)
     this.initWithState(nextState)
   }
 }

@@ -73,3 +73,56 @@ body {
 .footer-meta #build-version {
   margin-left: auto;
 }
+
+/* 問題パネル (Issue #169)。DESIGN.md の HTML シェル側ガラスボタンと
+   同じ流儀: Inter、背景 #0f0f1a 系、枠は UI_PRIMARY (#7c3aed)。 */
+.problem-panel {
+  position: fixed;
+  left: 12px;
+  top: 12px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 320px;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 14px;
+  color: #fff;
+}
+.problem-panel[hidden],
+.problem-panel__section[hidden] {
+  display: none;
+}
+.problem-panel__section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.problem-panel__row {
+  display: flex;
+  gap: 8px;
+}
+.problem-panel__textarea,
+.problem-panel__input {
+  background: rgba(15, 15, 26, 0.85);
+  color: #fff;
+  border: 1px solid rgba(124, 58, 237, 0.5);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 14px;
+}
+.problem-panel__button {
+  background: rgba(124, 58, 237, 0.2);
+  color: #fff;
+  border: 1px solid rgba(124, 58, 237, 0.5);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.problem-panel__seed {
+  font-variant-numeric: tabular-nums;
+}
