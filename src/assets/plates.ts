@@ -517,15 +517,23 @@ export async function loadPlates(): Promise<void> {
   // (タイトル画面だけが使い、ゲーム盤面・設定画面の背景は従来通り
   // env-room.jpg)、LED ドットロゴ、言語別メニュー画像。
   // こちらもアセット単位で独立に読み、失敗した点だけ null に落とす。
-  titleRoomTexture = await loadOrNull(titleRoomUrl)
-  titleLogoTexture = await loadOrNull(titleLogoUrl)
-  for (const lang of ['ja', 'en'] as const) {
-    for (const kind of ['continue', 'single', 'versus', 'options'] as const) {
-      titleMenuTextures[lang][kind] = await loadOrNull(
-        TITLE_MENU_URLS[lang][kind]
-      )
-    }
-  }
+  const titleLangs = ['ja', 'en'] as const
+  const titleKinds = ['continue', 'single', 'versus', 'options'] as const
+  const [titleRoom, titleLogo, ...titleMenus] = await Promise.all([
+    loadOrNull(titleRoomUrl),
+    loadOrNull(titleLogoUrl),
+    ...titleLangs.flatMap(lang =>
+      titleKinds.map(kind => loadOrNull(TITLE_MENU_URLS[lang][kind]))
+    ),
+  ])
+  titleRoomTexture = titleRoom
+  titleLogoTexture = titleLogo
+  titleLangs.forEach((lang, langIndex) => {
+    titleKinds.forEach((kind, kindIndex) => {
+      titleMenuTextures[lang][kind] =
+        titleMenus[langIndex * titleKinds.length + kindIndex]
+    })
+  })
   if (causticsTexture) {
     // コースティクスは TilingSprite で流すため繰り返しを許可する。
     causticsTexture.source.wrapMode = 'repeat'
