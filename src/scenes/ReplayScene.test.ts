@@ -1,0 +1,189 @@
+/**
+ * ReplayScene のテスト (Issue #168)。
+ */
+import { describe, expect, it, vi } from 'vitest'
+import { createInitialGameState, type GameState } from '../types/GameState'
+import { REPLAY_STEP_INTERVAL_MS, ReplayScene } from './ReplayScene'
+
+function stateWith(score: number): GameState {
+  const s = createInitialGameState()
+  s.score = score
+  s.board[9][0] = 3
+  return s
+}
+
+describe('ReplayScene', () => {
+  it('ステップ前後移動と自動送りが動く', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    const initial = stateWith(0)
+    const after1 = stateWith(70)
+    const after2 = stateWith(140)
+    scene.setReplay([initial], [[after1], [after2]])
+    expect(scene.stepCount).toBe(3)
+    expect(scene.currentStep).toBe(0)
+
+    scene.stepForward()
+    expect(scene.currentStep).toBe(1)
+    scene.stepBack()
+    expect(scene.currentStep).toBe(0)
+    scene.stepBack()
+    expect(scene.currentStep).toBe(0)
+
+    // 自動送り: 間隔ぶん進めると 1 手進み、末尾で止まる。
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(1)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(2)
+    scene.update(REPLAY_STEP_INTERVAL_MS * 3)
+    expect(scene.currentStep).toBe(2)
+    scene.destroy()
+  })
+
+  it('対戦 (2 盤面) でも構築できる', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay(
+      [stateWith(0), stateWith(0)],
+      [[stateWith(10), stateWith(20)]]
+    )
+    expect(scene.stepCount).toBe(2)
+    scene.stepForward()
+    expect(scene.currentStep).toBe(1)
+    scene.destroy()
+  })
+})
+
+// ----------------------------------------------------------------------
+// 観点 #68〜#72: ReplayScene の詳細
+// ----------------------------------------------------------------------
+
+import type { KeyboardManager } from '../input/KeyboardManager'
+import type { Text } from 'pixi.js'
+
+interface ReplayInternals {
+  stepLabel: Text
+  renderers: { state: unknown }[]
+}
+
+const internalsOf = (s: ReplayScene): ReplayInternals =>
+  s as unknown as ReplayInternals
+
+/** onCommand を捕捉するだけのフェイク KeyboardManager。 */
+function fakeKeyboard() {
+  let handler: ((cmd: string) => void) | null = null
+  const keyboard = {
+    onCommand: (h: (cmd: string) => void) => {
+      handler = h
+      return () => {
+        handler = null
+      }
+    },
+  } as unknown as KeyboardManager
+  return {
+    keyboard,
+    dispatch: (cmd: string) => handler?.(cmd),
+    get subscribed() {
+      return handler !== null
+    },
+  }
+}
+
+describe('ReplayScene の詳細 (#68〜#72)', () => {
+  function threeStepScene(onExit = vi.fn()) {
+    const scene = new ReplayScene({ onExit })
+    scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
+    return { scene, onExit }
+  }
+
+  it('#68: stepForward は末尾でクランプする', () => {
+    const { scene } = threeStepScene()
+    for (let i = 0; i < 5; i++) scene.stepForward()
+    expect(scene.currentStep).toBe(scene.stepCount - 1)
+    expect(scene.currentStep).toBe(2)
+    scene.destroy()
+  })
+
+  it('#69: 自動送りの蓄積 (400+400ms で 1 手) と手動ステップでのリセット', () => {
+    const { scene } = threeStepScene()
+    scene.update(400)
+    expect(scene.currentStep).toBe(0)
+    scene.update(400)
+    expect(scene.currentStep).toBe(1)
+    // 手動で戻すと蓄積もリセットされる: 400ms では進まない。
+    scene.stepBack()
+    expect(scene.currentStep).toBe(0)
+    scene.update(400)
+    expect(scene.currentStep).toBe(0)
+    scene.update(400)
+    expect(scene.currentStep).toBe(1)
+    scene.destroy()
+  })
+
+  it('#70: setReplay 前の update は no-op で、2 回目の setReplay はステップ 0 に戻る', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    expect(scene.stepCount).toBe(0)
+    scene.update(REPLAY_STEP_INTERVAL_MS * 2)
+    expect(scene.currentStep).toBe(0)
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    scene.stepForward()
+    expect(scene.currentStep).toBe(1)
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    expect(scene.currentStep).toBe(0)
+    expect(scene.stepCount).toBe(2)
+    scene.destroy()
+  })
+
+  it('#71: attachInputs のキー対応 (右/confirm 前進、左 後退、cancel 終了、その他無視、解除で停止)', () => {
+    const { scene, onExit } = threeStepScene()
+    const fake = fakeKeyboard()
+    const unsub = scene.attachInputs(fake.keyboard)
+    fake.dispatch('right')
+    expect(scene.currentStep).toBe(1)
+    fake.dispatch('confirm')
+    expect(scene.currentStep).toBe(2)
+    fake.dispatch('left')
+    expect(scene.currentStep).toBe(1)
+    fake.dispatch('drop')
+    fake.dispatch('rotateRight')
+    expect(scene.currentStep).toBe(1)
+    expect(onExit).not.toHaveBeenCalled()
+    fake.dispatch('cancel')
+    expect(onExit).toHaveBeenCalledTimes(1)
+    unsub()
+    expect(fake.subscribed).toBe(false)
+    fake.dispatch('right')
+    expect(scene.currentStep).toBe(1)
+    scene.destroy()
+  })
+
+  it('#72: ステップラベルがステップに追随し、各レンダラへそのステップの局面が渡る', () => {
+    const initial = stateWith(0)
+    const after1 = stateWith(70)
+    const after2 = stateWith(140)
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([initial], [[after1], [after2]])
+    const internals = internalsOf(scene)
+    expect(internals.stepLabel.text).toBe('初期局面 (0 / 2 手)')
+    expect(internals.renderers[0].state).toBe(initial)
+    scene.stepForward()
+    expect(internals.stepLabel.text).toBe('1 手目 / 2 手')
+    expect(internals.renderers[0].state).toBe(after1)
+    scene.stepForward()
+    expect(internals.stepLabel.text).toBe('2 手目 / 2 手')
+    expect(internals.renderers[0].state).toBe(after2)
+    scene.destroy()
+  })
+
+  it('#72: 対戦では各レンダラへ対応プレイヤーのスナップショットが渡る', () => {
+    const p1a = stateWith(0)
+    const p2a = stateWith(0)
+    const p1b = stateWith(10)
+    const p2b = stateWith(20)
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([p1a, p2a], [[p1b, p2b]])
+    scene.stepForward()
+    const internals = internalsOf(scene)
+    expect(internals.renderers[0].state).toBe(p1b)
+    expect(internals.renderers[1].state).toBe(p2b)
+    scene.destroy()
+  })
+})

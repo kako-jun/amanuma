@@ -374,6 +374,7 @@ export type LayoutSceneKey =
   | 'versus'
   | 'result'
   | 'options'
+  | 'replay'
 
 /**
  * portrait レイアウトを持つシーン (Issue #75 / #85 / #97)。

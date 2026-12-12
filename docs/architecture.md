@@ -17,6 +17,7 @@
 > Issue #133 で起動時の自動復元を廃止した: 起動・リロードは復元候補の有無にかかわらず必ずタイトル画面に着地し、候補は自動開始せずタイトル画面の「つづきから」候補として保持するだけにした。起動プランの決定は純粋関数 `planBootRestore` (`src/persistence/bootPlan.ts`) が担い、再開は「つづきから」の明示的な選択時に既存の `startSingle(state)` 経路でのみ行う。詳細は下記「起動プランと『つづきから』(Issue #133)」参照。
 > Issue #109 でスコア表示を右上の plain text (Inter) から生成アートワークのニキシー管表示 (`src/scenes/NixieScoreDisplay.ts`) へ置き換え、対戦にも表示した。表示の純粋ロジックは `src/game/scoreDisplay.ts`、読み込みは `src/assets/nixie.ts` (プレート / エフェクトと同じ装飾レイヤー契約)。詳細は下記「スコア表示 (Issue #109)」参照。
 > Issue #148 でゲームモードを 3 種から 2 種 (タイムアタック / スコアアタック) に整理した: タイムアタックはお題のゲームそのものになり、旧「お題」モードと「777 成立でラン終了」は廃止した。詳細は下記「ゲームモード (Issue #108 / #148)」参照。
+> Issue #168 で棋譜 (対戦 1 回分の記録・共有・再生) を追加した: 純粋モジュール群 `src/kifu/` (形式 v1、YAML 正典) が記録・直列化・再シミュレーションを担い、記録は `PlayerBoard` の観測コールバック経由でゲーム挙動に影響せずに行う。お邪魔配置は純粋関数 `dropGarbageValues` (`src/game/garbage.ts`) へ抽出して実プレイと再生で共有し、再生画面は `ReplayScene` を `SceneManager` のシーンとして追加した。詳細は下記「棋譜 (Issue #168)」と形式仕様 `docs/kifu.md` 参照。
 > Issue #169 でシード付き決定的開始と問題 (詰め問題) を追加した: シード PRNG (`src/game/seededRng.ts`)、問題形式・目標評価・棋譜互換レコード (`src/types/Problem.ts` / `src/game/problem.ts`)、共有リンク (`src/game/problemUrl.ts`)、問題パネル (`src/lib/problemPanel.ts`)。詳細は下記「問題とシード付き開始 (Issue #169)」参照。
 
 ## 技術スタック
@@ -49,7 +50,8 @@ src/
 │   ├── NixieScoreDisplay.ts # ニキシー管スコア表示コンポーネント (合計点 / 差分 / 経過時間、テクスチャ欠け時は Inter plain text へフォールバック, Issue #109)
 │   ├── VersusScene.ts      # 対戦用シーン (PlayerBoard を 2 個 + お邪魔送信 MVP, Issue #21)
 │   ├── TitleScene.ts       # タイトル画面 (素のテキストメニュー 4 項目 + 条件付き「つづきから」行, Issue #21 / #85 / #133)
-│   ├── ResultScene.ts      # リザルト表示 (cleared/gameover/win/lose 表示, Issue #21。Issue #150 以降は独立画面ではなくゲーム画面上のオーバーレイとして表示)
+│   ├── ResultScene.ts      # リザルト表示 (cleared/gameover/win/lose 表示 + 棋譜行, Issue #21 / #168。Issue #150 以降は独立画面ではなくゲーム画面上のオーバーレイとして表示)
+│   ├── ReplayScene.ts      # 棋譜の再生画面 (読み取り専用、スナップショット列のステップ表示, Issue #168)
 │   ├── resultOverlay.ts    # リザルトオーバーレイの純粋判定 (土台シーン / 盤面可視 / レイアウト基準シーン、暗転 alpha, Issue #150)
 │   ├── OptionsScene.ts     # 設定画面 (サウンド ON/OFF のみ、タイトルから開く, Issue #85)
 │   ├── BackButton.ts       # 左上の「戻る」(素テキスト、ゲーム画面のみ表示, Issue #134)
@@ -69,6 +71,7 @@ src/
 ├── game/
 │   ├── board.ts            # 着地計算 / ブロック固定 / 消去判定 / 重力 / 7 個数集計 / 横移動衝突判定
 │   ├── ChainRunner.ts      # 着水後の消去・重力・再判定を Promise チェーンで実行 (onClear フック、加点式 scoreGainForClear の唯一の定義)
+│   ├── garbage.ts          # お邪魔配置の純粋関数 dropGarbageValues / placeGarbageValueAtColumn (PlayerBoard から抽出、実プレイと棋譜再生で共有。配置時に Issue #159 のお邪魔由来マークも付ける, Issue #168)
 │   ├── mode.ts             # ゲームモード/難易度の純粋ロジック: タイムアタックのクリア判定・経過時間・開始盤面選択 (Issue #108 / #148)
 │   ├── scoreDisplay.ts     # ニキシー管表示の純粋ロジック (数字 / 経過時間の整形、差分の表示窓、ユニット寸法。scoreGainForClear を再エクスポート, Issue #109)
 │   ├── randomBlocks.ts     # 1〜7 のブロック生成 (7 は 2%、1〜6 は残り 98% を等分)
@@ -93,6 +96,14 @@ src/
 │   ├── gameStateCodec.ts   # GameState ⇄ 文字列 の純粋 codec (バージョンエンベロープ + 検証つき deserialize、DOM 非依存)
 │   ├── bootPlan.ts         # 起動プランの純粋決定 (常時タイトル着地 + 「つづきから」候補, Issue #133)
 │   └── saveStorage.ts      # localStorage 単一スロット save/load + URL ?state= 読取 (codec を包む不純アダプタ)
+├── kifu/                   # Issue #168 (棋譜。セーブ用 codec とは別形式、形式仕様は docs/kifu.md)
+│   ├── types.ts            # KifuRecord 等の形式 v1 型 (format: amanuma-kifu, version: 1)
+│   ├── boardCodec.ts       # 盤面 ⇄ 文字列行のエンコード/デコード + 局面再構築
+│   ├── yaml.ts             # YAML 最小サブセットの手実装エミッタ/パーサ (不正入力は KifuParseError)
+│   ├── markdown.ts         # 人間可読版 Markdown の生成 (renderKifuMarkdown)
+│   ├── recorder.ts         # KifuRecorder: 観測イベントを集めて KifuRecord を組み立てる
+│   ├── replay.ts           # simulateKifu (実プレイと同じ純粋関数列で再計算) / verifyKifu (記録との照合)
+│   └── download.ts         # downloadTextFile / kifuFilename (amanuma-kifu-YYYYMMDD-HHmm.<ext>)
 └── lib/
     └── problemPanel.ts     # 問題パネル (canvas 外の DOM オーバーレイ: 問題取り込み / シード開始 / シード・リンクのコピー, Issue #169)
 index.html                  # <div id="root"></div> に canvas をマウント (+ Inter Web フォント読込)
@@ -745,7 +756,7 @@ DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピン
 
 ## シーン構成 (Issue #21)
 
-タイトル / シングル / 対戦 / リザルト / 設定の 5 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する。画面切り替えは即時で、カメラは対象シーンの座標へアニメーションなしにスナップする (旧実装の `cubicInOut` tween によるパン&ズーム遷移は kako の指示で撤去)。例外はリザルトで、Issue #150 以降は誌面上の独立ページへカメラを動かさず、決着したゲーム画面のページ上にオーバーレイとして表示する (下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照)。
+タイトル / シングル / 対戦 / リザルト / 設定の 5 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する (Issue #168 で棋譜再生画面が 6 つ目として加わった)。画面切り替えは即時で、カメラは対象シーンの座標へアニメーションなしにスナップする (旧実装の `cubicInOut` tween によるパン&ズーム遷移は kako の指示で撤去)。例外はリザルトで、Issue #150 以降は誌面上の独立ページへカメラを動かさず、決着したゲーム画面のページ上にオーバーレイとして表示する (下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照)。
 
 ### 誌面上のシーン配置 (`main.ts`)
 
@@ -756,6 +767,7 @@ DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピン
 | versus | (2700, 325)         | 1.0   | `VersusScene` (2 つの `PlayerBoard` を横並び)                    |
 | result | (2000, 1200)        | 1.0   | `ResultScene` (cleared/gameover/win/lose に応じた見出し + score)。Issue #150 以降この変換は登録のみでカメラはここへ動かさず、`ResultScene` は土台ページ (single / versus) 上のオーバーレイとして配置する |
 | options | (400, 1200)        | 1.0   | `OptionsScene` (サウンド ON/OFF 切替 + もどる, Issue #85)        |
+| replay  | (3200, 1200)       | 1.0   | `ReplayScene` (棋譜の再生画面、読み取り専用, Issue #168)          |
 
 座標は誌面ローカル (= world Container の子としての位置)。`SceneManager(VIEW_W, VIEW_H)` がカメラ中心 → ビューポート中心への変換 (`world.x/y/scale`) を担う。
 
@@ -1061,6 +1073,15 @@ ShaderFilter / displacement のような重い処理は本 Issue では使わず
 
 背景: 修正前は盤面コンテナの visible を制御する仕組みが無く、ゲーム未開始 (起動直後) の盤面は `placeSingleBoard` が盤面サイズ 0 で早期 return するため world 原点 (0, 0) に残り、タイトル画面のカメラ (world 原点を画面左上に写す) に盤面の子のニキシー管スコア表示だけが入り込んで、タイトルロゴの左に見えていた。表示器だけを隠す対症はせず、盤面コンテナ自体を隠すのが本筋である。配置系 (`placeSingleBoard` / `refreshLayout`) は visible を触らないため、リサイズ・再配置で隠れた盤面が非ゲーム画面に蘇ることはない。再現とコンテナ可視のシーンレベル回帰テスト ([C] 群) は `src/scenes/titleScoreLeak146.test.ts` に、配線側の静的ガード (T146 [S] 群) は `src/main.test.ts` に固定した。
 
+## 棋譜 (Issue #168)
+
+対戦 1 回分を「初期局面 + 全着手の時系列」として記録・共有・再生するサブシステム。セーブ/継続用の codec (`src/persistence/gameStateCodec.ts`) が「再開用の局面スナップショット」なのに対し、棋譜は共有・検証・再生を目的とする別形式で、正典は YAML (形式仕様は `docs/kifu.md`)。
+
+- **純粋モジュール群 `src/kifu/`**: 形式 v1 の型 (`types.ts`)、盤面エンコード (`boardCodec.ts`、お題定義と同じ文字列表記)、依存追加を避けて手実装した YAML 最小サブセットのエミッタ/パーサ (`yaml.ts`、検証付きで不正入力は `KifuParseError`)、人間可読版 Markdown 生成 (`markdown.ts`)、記録の組み立て (`recorder.ts` の `KifuRecorder`)、再シミュレーションと照合 (`replay.ts` の `simulateKifu` / `verifyKifu`)、ダウンロード補助 (`download.ts`)。いずれも PixiJS / DOM 非依存 (ダウンロードの実発火を除く) で、`record → YAML → parse → record` の往復同一性をテストで固定している。
+- **記録の配線 (観測専用)**: `PlayerBoardCallbacks` に観測フックを 4 つ追加した — `onPieceLocked` (両ロック経路から固定できた場合にだけ連鎖開始前に 1 回、アンカー列・行付き)、`onNoOpLockSequence` (ロックが全体 no-op でも起動する連鎖シーケンスを 1 手として記録する)、`onPieceSpawned` (スポーン = 前の手の確定境界)、`onGarbageDropped` (ターン境界の settle 試行ごとに、その試行で盤内に入った配置 (値 + 列))。連鎖の消去は既存の `onChain` をそのまま使い、お邪魔送信量は `VersusScene.transferGarbage` が実際に転送した個数を観測する。レコーダは `GameScene.initWithState` / `VersusScene.initWithStates` で開始し、`main.ts` の `showResult` 経路で各シーンの `finishKifu()` により確定する。対戦の `finishKifu` は、決着時に連鎖中の盤面があると確定を遅延させ、両盤面の静定 (`PlayerBoard.whenChainSequenceQuiescent`) を待ってプレイヤーごとに局面を捕捉・封緘 (`KifuRecorder.sealPlayer`) してから確定し、`onKifuRecord` 経由で `ResultScene.setKifuActions` に後付けする。配線はゲームの挙動・タイミング・乱数消費に影響しない (お邪魔の値はゲームが既に決めたものを読むだけ)。
+- **お邪魔配置の共有化**: 再生でも実プレイと同じ配置規則が必要なため、お邪魔の落下・再配置処理を `PlayerBoard` から純粋関数 (`src/game/garbage.ts`) へ抽出した。1 個の着地計算は `placeGarbageValueAtColumn` に一本化し、実プレイの settle はキューの列巡回を担う `dropGarbageValues` 経由で、棋譜再生は記録された (値, 列) を直接渡して、それぞれ使う。棋譜の `garbageDropped` は試行 × `[値, 列]` で配置そのものを記録する (値だけでは、配置できなかった値がある手で再生の列割り当てが実プレイとずれるため)。
+- **再生**: `simulateKifu` は初期盤面から `GameState` を再構築し、着手ごとに記録された最終セル配置を記録のアンカー列・行へ直接置いて `lockFallingBlock` → `settleAfterLock` (Issue #143) → `runChain` の順 (PlayerBoard のロックパスと同一順序、待機時間は全て 0) で適用し、その手の `garbageDropped` の試行ごとに記録された (値, 列) を `placeGarbageValueAtColumn` で落として試行間に連鎖を解決する (実プレイの settle ループと正確に対応)。タイムアタック (Issue #148) では 777 は通常の消去として連鎖を最後まで解き、連鎖完了後 (および settle 後) に実プレイと同じゲート付き判定 (`isTimeAttackCleared`) でクリアを再現する。お邪魔送信量は実プレイと同じ純粋関数 `garbageCountForMoveScore` (Issue #166 のしきい値ラダー) で手の合計スコアから再計算する。着手ごとに全プレイヤーの局面スナップショット (ディープコピー) を残し、`verifyKifu` が再計算した cleared / chains / score / garbageSent (対戦のみ) / garbageDropped・最終盤面・最終スコアを記録と照合する。
+- **再生画面とリザルト配線**: `ReplayScene` は `SceneManager` に登録された読み取り専用シーン (誌面座標は上記「シーン構成」の表参照) で、スナップショット列を `BoardRenderer` で表示し、`REPLAY_STEP_INTERVAL_MS` (800ms) ごとの自動送りと ←/→ キー (または confirm) でのステップ移動、Esc / 「タイトルへ」で終了できる。ライブのゲームへの入力転送は行わない。リザルト画面の棋譜行 (「棋譜 (YAML)」「棋譜 (Markdown)」「リプレイ」、キー `1` / `2` / `3`) は `main.ts` の `showResult` が棋譜確定時のみ `ResultScene` へコールバックとして渡し、ダウンロードは `downloadTextFile` + `kifuFilename` (`amanuma-kifu-YYYYMMDD-HHmm.<ext>`) で行う。
 ## リザルトオーバーレイと盤面凍結 (Issue #150)
 
 決着 (シングルの gameover、タイムアタックのクリア / トップアウト、対戦の勝敗) の瞬間に別ページのリザルト画面へ自動遷移するのをやめ、最終盤面を残したままその上にリザルトを重ねて表示する。リザルトの内容 (見出し / スコア / 経過時間 / 勝敗、「もう一度」「タイトルへ」、Issue #97 のレイアウト) は従来の `ResultScene` のまま変えていない。変わるのは提示だけである。

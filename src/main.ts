@@ -29,6 +29,7 @@ import {
 import { VersusScene } from './scenes/VersusScene'
 import { createVersusRestartSource } from './scenes/versusRestartSource'
 import { ResultScene, type ResultKind } from './scenes/ResultScene'
+import { ReplayScene } from './scenes/ReplayScene'
 import {
   RESULT_OVERLAY_DIM_ALPHA,
   boardVisibilityForScene,
@@ -37,6 +38,11 @@ import {
   type ResultOverlayBase,
 } from './scenes/resultOverlay'
 import { OptionsScene } from './scenes/OptionsScene'
+import { serializeKifuYaml } from './kifu/yaml'
+import { renderKifuMarkdown } from './kifu/markdown'
+import { downloadTextFile, kifuFilename } from './kifu/download'
+import { simulateKifu } from './kifu/replay'
+import type { KifuRecord } from './kifu/types'
 import { KeyboardManager } from './input/KeyboardManager'
 import { TouchManager } from './input/TouchManager'
 import { createInitialGameState } from './types/GameState'
@@ -125,6 +131,7 @@ const SCENE_TRANSFORMS = {
   versus: { x: 2700, y: 325, scale: 1 },
   result: { x: 2000, y: 1200, scale: 1 },
   options: { x: 400, y: 1200, scale: 1 },
+  replay: { x: 3200, y: 1200, scale: 1 },
 } as const
 
 async function bootstrap(): Promise<void> {
@@ -421,18 +428,21 @@ async function bootstrap(): Promise<void> {
 
   gameScene.onGameOver = (): void => {
     const state = gameScene.getState()
+    // 棋譜 (Issue #168): 結果確定のこの時点で記録を確定させる。
+    const kifu = gameScene.finishKifu()
     // タイムアタックでトップアウトした場合は経過時間も併せて出す
     // (ResultScene は elapsedMs を優先表示する)。
     if (state && isTimeAttack(state)) {
-      showResult({ kind: 'gameover', elapsedMs: state.elapsedMs ?? 0 })
+      showResult({ kind: 'gameover', elapsedMs: state.elapsedMs ?? 0, kifu })
     } else {
-      showResult({ kind: 'gameover', score: state?.score })
+      showResult({ kind: 'gameover', score: state?.score, kifu })
     }
   }
   gameScene.onTimeAttackComplete = (): void => {
     showResult({
       kind: 'timeAttack',
       elapsedMs: gameScene.getState()?.elapsedMs ?? 0,
+      kifu: gameScene.finishKifu(),
     })
   }
   // 問題挑戦の終了 (Issue #169): 手数が第一の指標。棋譜互換レコードも
@@ -443,6 +453,11 @@ async function bootstrap(): Promise<void> {
       kind: outcome.success ? 'timeAttack' : 'gameover',
       detailText: `${outcome.movesUsed} 手 / SCORE: ${outcome.score}`,
       elapsedMs: gameScene.getState()?.elapsedMs ?? 0,
+      // 問題ゲームも 1 回のゲームとして棋譜 (#168) を確定する: 問題の
+      // 成否で status は終端 ('cleared' / 'gameover') に確定済みのため、
+      // 通常の終了と同じく finishKifu で記録を閉じる (閉じないと記録が
+      // 次の開始まで未確定のまま残る)。
+      kifu: gameScene.finishKifu(),
     })
   }
 
@@ -453,41 +468,78 @@ async function bootstrap(): Promise<void> {
       // 表示する (docs/rules.md)。勝者側の state でモードを判定する。
       onP1Win: () => {
         const state = versusScene.p1.getState()
+        const kifu = versusScene.finishKifu(0, 'win')
         if (lastProblemOutcome !== null) {
           showResult({
             kind: 'win',
             detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`,
+            kifu,
           })
         } else if (state && isTimeAttack(state)) {
-          showResult({ kind: 'win', elapsedMs: state.elapsedMs ?? 0 })
+          showResult({ kind: 'win', elapsedMs: state.elapsedMs ?? 0, kifu })
         } else {
-          showResult({ kind: 'win' })
+          showResult({ kind: 'win', kifu })
         }
       },
       onP2Win: () => {
         const state = versusScene.p2.getState()
+        const kifu = versusScene.finishKifu(1, 'win')
         if (lastProblemOutcome !== null) {
           showResult({
             kind: 'lose',
             detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`,
+            kifu,
           })
         } else if (state && isTimeAttack(state)) {
-          showResult({ kind: 'lose', elapsedMs: state.elapsedMs ?? 0 })
+          showResult({ kind: 'lose', elapsedMs: state.elapsedMs ?? 0, kifu })
         } else {
-          showResult({ kind: 'lose' })
+          showResult({ kind: 'lose', kifu })
+        }
+      },
+      // 棋譜の遅延確定 (Issue #168 レビュー #3): 決着時に連鎖中だった
+      // 盤面があると finishKifu は null を返し、静定後にここへ届く。
+      // 表示中のリザルトへ棋譜行を後付けする。
+      onKifuRecord: record => {
+        if (resultScene && !resultScene.destroyed) {
+          resultScene.setKifuActions(kifuActionsFor(record))
         }
       },
       // タイムアタック対戦 (Issue #148): 勝者の経過時間を表示する。
-      onP1TimeAttackWin: () =>
-        showResult({
-          kind: 'win',
-          elapsedMs: versusScene.p1.getState()?.elapsedMs ?? 0,
-        }),
-      onP2TimeAttackWin: () =>
-        showResult({
-          kind: 'lose',
-          elapsedMs: versusScene.p2.getState()?.elapsedMs ?? 0,
-        }),
+      // 問題対戦の成功も VersusScene.handleProblemEnd 経由でここへ届く
+      // (Issue #169): その場合は onP*Win と同じく手数 detailText を出す
+      // (棋譜はどちらの分岐でも finishKifu で確定する)。
+      onP1TimeAttackWin: () => {
+        const kifu = versusScene.finishKifu(0, 'timeAttack')
+        if (lastProblemOutcome !== null) {
+          showResult({
+            kind: 'win',
+            detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`,
+            kifu,
+          })
+        } else {
+          showResult({
+            kind: 'win',
+            elapsedMs: versusScene.p1.getState()?.elapsedMs ?? 0,
+            kifu,
+          })
+        }
+      },
+      onP2TimeAttackWin: () => {
+        const kifu = versusScene.finishKifu(1, 'timeAttack')
+        if (lastProblemOutcome !== null) {
+          showResult({
+            kind: 'lose',
+            detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`,
+            kifu,
+          })
+        } else {
+          showResult({
+            kind: 'lose',
+            elapsedMs: versusScene.p2.getState()?.elapsedMs ?? 0,
+            kifu,
+          })
+        }
+      },
       // 問題対戦の終了 (Issue #169): 勝敗は VersusScene 側の先着確定が
       // 担い、ここでは棋譜記録だけを行う (結果表示は勝敗コールバック側)。
       onProblemEnd: (side, outcome) => {
@@ -516,6 +568,17 @@ async function bootstrap(): Promise<void> {
   optionsScene.x = SCENE_TRANSFORMS.options.x
   optionsScene.y = SCENE_TRANSFORMS.options.y
   sceneManager.world.addChild(optionsScene)
+
+  // --- Replay (Issue #168, 棋譜再生) ---
+  const replayScene = new ReplayScene({
+    onExit: () => {
+      setActiveScene('title')
+      void sceneManager.navigateTo('title')
+    },
+  })
+  replayScene.x = SCENE_TRANSFORMS.replay.x
+  replayScene.y = SCENE_TRANSFORMS.replay.y
+  sceneManager.world.addChild(replayScene)
 
   // ---------------------------------------------------------------------
   // レイアウト再計算 (Issue #75 / #85)
@@ -661,6 +724,7 @@ async function bootstrap(): Promise<void> {
   sceneManager.registerScene('versus', SCENE_TRANSFORMS.versus)
   sceneManager.registerScene('result', SCENE_TRANSFORMS.result)
   sceneManager.registerScene('options', SCENE_TRANSFORMS.options)
+  sceneManager.registerScene('replay', SCENE_TRANSFORMS.replay)
   // 初期カメラは title にスナップ。
   void sceneManager.navigateTo('title')
   setActiveScene('title')
@@ -674,6 +738,8 @@ async function bootstrap(): Promise<void> {
     titleScene.update(ticker.deltaMS)
     gameScene.update(ticker)
     versusScene.update(ticker)
+    // 棋譜リプレイ (Issue #168): アクティブな間だけ自動送りを進める。
+    if (activeSceneKey === 'replay') replayScene.update(ticker.deltaMS)
     // 月明かりはシーン・ゲーム状態と無関係に自律で進める (背景演出)。
     moonlight.update(ticker.deltaMS)
   })
@@ -988,6 +1054,11 @@ async function bootstrap(): Promise<void> {
         touch.setTapSplitProvider(null)
         activeUnsub = optionsScene.attachInputs(keyboard)
         // BGM は切り替えない (タイトルの bgm-title をそのまま鳴らし続ける)。
+        break
+      case 'replay':
+        touch.setTapSplitProvider(null)
+        activeUnsub = replayScene.attachInputs(keyboard)
+        // BGM は切り替えない (リザルトの bgm-result をそのまま鳴らし続ける)。
         break
     }
     // シーンが変わると縦レイアウトの適用可否も変わるため再計算する
@@ -1328,12 +1399,50 @@ async function bootstrap(): Promise<void> {
     void sceneManager.navigateTo('versus')
   }
 
+  /** 棋譜リプレイ画面へ遷移する (Issue #168)。再生は非同期に再計算する。 */
+  function showReplay(record: KifuRecord): void {
+    void simulateKifu(record)
+      .then(sim => {
+        replayScene.setReplay(sim.initialStates, sim.snapshots)
+        setActiveScene('replay')
+        void sceneManager.navigateTo('replay')
+      })
+      .catch((e: unknown) => {
+        console.error('[amanuma] kifu replay failed:', e)
+      })
+  }
+
+  /** 棋譜レコードから ResultScene 用のアクション群を作る (Issue #168)。 */
+  function kifuActionsFor(kifu: KifuRecord): {
+    onKifuYaml: () => void
+    onKifuMarkdown: () => void
+    onReplay: () => void
+  } {
+    return {
+      onKifuYaml: () =>
+        downloadTextFile(
+          kifuFilename(kifu, 'yaml'),
+          serializeKifuYaml(kifu),
+          'text/yaml;charset=utf-8'
+        ),
+      onKifuMarkdown: () =>
+        downloadTextFile(
+          kifuFilename(kifu, 'md'),
+          renderKifuMarkdown(kifu),
+          'text/markdown;charset=utf-8'
+        ),
+      onReplay: () => showReplay(kifu),
+    }
+  }
+
   function showResult(opts: {
     kind: ResultKind
     score?: number
     elapsedMs?: number
+    kifu?: KifuRecord | null
     detailText?: string
   }): void {
+    const kifu = opts.kifu ?? null
     // 仕組みの選択 (Issue #150): ResultScene の内容 (見出し / スコア /
     // 経過時間 / 「もう一度」「タイトルへ」、Issue #97 のレイアウト) は
     // そのまま再利用し、提示だけを変える。SceneManager の別ページへ
@@ -1359,6 +1468,8 @@ async function bootstrap(): Promise<void> {
       elapsedMs: opts.elapsedMs,
       detailText: opts.detailText,
       soundManager: sound,
+      // 棋譜 (Issue #168): 記録がある結果だけダウンロード / リプレイ行を出す。
+      ...(kifu !== null ? kifuActionsFor(kifu) : {}),
       onRestart: () => {
         // 問題セッション中は同じ問題を再構築してやり直す (Issue #169)。
         if (currentProblemSession !== null) {

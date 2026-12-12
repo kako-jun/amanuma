@@ -627,6 +627,140 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
   })
 })
 
+// ----------------------------------------------------------------------
+// 観点 #64: ResultScene の棋譜行 (Issue #168)
+// ----------------------------------------------------------------------
+
+describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
+  interface KifuInternals {
+    kifuRows: { action: string; text: Text }[]
+  }
+  const internalsOf = (s: ResultScene): KifuInternals =>
+    s as unknown as KifuInternals
+
+  let kb: KeyboardManager
+  let nowValue = 0
+  const fakeNow = (): number => nowValue
+
+  beforeEach(() => {
+    nowValue = 0
+    kb = new KeyboardManager()
+    kb.attach(window)
+  })
+
+  afterEach(() => {
+    kb.detach()
+  })
+
+  function fire(key: string): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    )
+  }
+
+  it('コールバックが無い結果では棋譜行は存在せず、1/2/3 は inert', () => {
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      now: fakeNow,
+    })
+    expect(internalsOf(s).kifuRows).toEqual([])
+    const unsub = s.attachInputs(kb)
+    nowValue = RESULT_INPUT_GRACE_MS
+    fire('1')
+    fire('2')
+    fire('3')
+    unsub()
+    s.destroy()
+  })
+
+  it('コールバックがある行だけが作られ、1/2/3 が対応するコールバックを呼ぶ', () => {
+    const onKifuYaml = vi.fn()
+    const onKifuMarkdown = vi.fn()
+    const onReplay = vi.fn()
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onKifuYaml,
+      onKifuMarkdown,
+      onReplay,
+      now: fakeNow,
+    })
+    const rows = internalsOf(s).kifuRows
+    expect(rows.map(r => r.action)).toEqual(['yaml', 'markdown', 'replay'])
+    expect(rows.map(r => r.text.text)).toEqual([
+      '棋譜 (YAML) [1]',
+      '棋譜 (Markdown) [2]',
+      'リプレイ [3]',
+    ])
+    const unsub = s.attachInputs(kb)
+    nowValue = RESULT_INPUT_GRACE_MS
+    fire('1')
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    expect(onKifuMarkdown).not.toHaveBeenCalled()
+    fire('2')
+    expect(onKifuMarkdown).toHaveBeenCalledTimes(1)
+    fire('3')
+    expect(onReplay).toHaveBeenCalledTimes(1)
+    unsub()
+    s.destroy()
+  })
+
+  it('setKifuActions で棋譜行を後付けできる (対戦棋譜の遅延確定, PR #171 #3)', () => {
+    const s = new ResultScene({
+      kind: 'win',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      now: fakeNow,
+    })
+    expect(internalsOf(s).kifuRows).toEqual([])
+    const unsub = s.attachInputs(kb)
+    nowValue = RESULT_INPUT_GRACE_MS
+    const onKifuYaml = vi.fn()
+    const onReplay = vi.fn()
+    s.setKifuActions({ onKifuYaml, onReplay })
+    expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual([
+      'yaml',
+      'replay',
+    ])
+    fire('1')
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    fire('2')
+    expect(onReplay).not.toHaveBeenCalled()
+    fire('3')
+    expect(onReplay).toHaveBeenCalledTimes(1)
+    unsub()
+    s.destroy()
+  })
+
+  it('一部のコールバックだけでもその行だけが作られ、欠けたキーは inert', () => {
+    const onReplay = vi.fn()
+    const s = new ResultScene({
+      kind: 'win',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onReplay,
+      now: fakeNow,
+    })
+    expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual(['replay'])
+    const unsub = s.attachInputs(kb)
+    nowValue = RESULT_INPUT_GRACE_MS
+    fire('1')
+    fire('2')
+    expect(onReplay).not.toHaveBeenCalled()
+    fire('3')
+    expect(onReplay).toHaveBeenCalledTimes(1)
+    unsub()
+    s.destroy()
+  })
+})
+
 describe('ResultScene の detailText (Issue #169)', () => {
   interface ResultInternals {
     scoreText: Text | null

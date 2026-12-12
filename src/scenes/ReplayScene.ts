@@ -1,0 +1,201 @@
+/**
+ * 棋譜リプレイ再生画面 (Issue #168)。
+ *
+ * `simulateKifu` が再計算したスナップショット列を `BoardRenderer`
+ * (読み取り専用表示) で 1 手ずつ表示する。自動送り (既定で
+ * {@link REPLAY_STEP_INTERVAL_MS} ごと) と手動ステップ (前 / 次)、
+ * 終了 (タイトルへ) だけを持つ読み取り専用ビューで、ライブのゲーム
+ * へ入力を転送することは一切ない。
+ *
+ * 配置はシーン中心原点: シングルは盤面 1 つを中央に、対戦は 2 盤面を
+ * 横並びにする。ステップ表示と操作ヒントは素のテキスト。
+ */
+import { Container, Text } from 'pixi.js'
+import type { GameState } from '../types/GameState'
+import { CELL_SIZE, UI_TEXT_PRIMARY } from '../constants/colors'
+import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
+import { BoardRenderer } from './BoardRenderer'
+
+/** 自動送りの間隔 [ms] (Issue #168)。 */
+export const REPLAY_STEP_INTERVAL_MS = 800
+
+/** 対戦再生時の 2 盤面の間隔 [px] (VersusScene のレイアウトと同値)。 */
+const REPLAY_VERSUS_GAP_PX = 96
+
+export interface ReplaySceneOptions {
+  /** 終了 (Esc / 「タイトルへ」行) の通知先。 */
+  onExit: () => void
+}
+
+export class ReplayScene extends Container {
+  private readonly opts: ReplaySceneOptions
+  private renderers: BoardRenderer[] = []
+  /** steps[0] = 初期局面、steps[i] = i 手目の直後。 */
+  private steps: GameState[][] = []
+  private stepIndex = 0
+  private elapsedSinceStepMs = 0
+  private readonly stepLabel: Text
+  private boardLayer = new Container()
+
+  constructor(opts: ReplaySceneOptions) {
+    super()
+    this.opts = opts
+
+    const label = new Text({
+      text: '',
+      style: {
+        fontFamily: 'Inter, system-ui, sans-serif',
+        fontSize: 20,
+        fontWeight: '700',
+        fill: UI_TEXT_PRIMARY,
+        align: 'center',
+      },
+    })
+    label.anchor.set(0.5)
+    label.y = -290
+    this.stepLabel = label
+    this.addChild(this.boardLayer)
+    this.addChild(label)
+
+    const hint = new Text({
+      text: '← →: ステップ / Esc: タイトルへ',
+      style: {
+        fontFamily: 'Inter, system-ui, sans-serif',
+        fontSize: 14,
+        fontWeight: '600',
+        fill: UI_TEXT_PRIMARY,
+        align: 'center',
+      },
+    })
+    hint.anchor.set(0.5)
+    hint.y = 290
+    hint.alpha = 0.7
+    this.addChild(hint)
+
+    const exitText = new Text({
+      text: 'タイトルへ',
+      style: {
+        fontFamily: 'Inter, system-ui, sans-serif',
+        fontSize: 16,
+        fontWeight: '600',
+        fill: UI_TEXT_PRIMARY,
+        align: 'center',
+      },
+    })
+    exitText.anchor.set(0.5)
+    exitText.y = 258
+    exitText.eventMode = 'static'
+    exitText.cursor = 'pointer'
+    exitText.on('pointertap', () => this.opts.onExit())
+    this.addChild(exitText)
+  }
+
+  /**
+   * 再生データをセットする。`initialStates` がステップ 0、
+   * `snapshots` (着手ごとの全プレイヤー局面) がそれに続く。
+   */
+  setReplay(initialStates: GameState[], snapshots: GameState[][]): void {
+    this.steps = [initialStates, ...snapshots]
+    this.stepIndex = 0
+    this.elapsedSinceStepMs = 0
+    for (const r of this.renderers) r.destroy({ children: true })
+    this.renderers = []
+    this.boardLayer.removeChildren()
+
+    const playerCount = initialStates.length
+    const boardW = (initialStates[0]?.cols ?? 0) * CELL_SIZE
+    const boardH = (initialStates[0]?.rows ?? 0) * CELL_SIZE
+    const totalW =
+      playerCount === 2 ? boardW * 2 + REPLAY_VERSUS_GAP_PX : boardW
+    for (let p = 0; p < playerCount; p++) {
+      const renderer = new BoardRenderer(initialStates[p], {
+        cellSize: CELL_SIZE,
+      })
+      renderer.x = -totalW / 2 + p * (boardW + REPLAY_VERSUS_GAP_PX)
+      renderer.y = -boardH / 2
+      this.renderers.push(renderer)
+      this.boardLayer.addChild(renderer)
+    }
+    this.showStep()
+  }
+
+  /** 現在のステップ番号 (0 = 初期局面)。 */
+  get currentStep(): number {
+    return this.stepIndex
+  }
+
+  /** 総ステップ数 (初期局面を含む)。 */
+  get stepCount(): number {
+    return this.steps.length
+  }
+
+  /** 1 手進める (末尾では止まる)。 */
+  stepForward(): void {
+    if (this.stepIndex < this.steps.length - 1) {
+      this.stepIndex++
+      this.elapsedSinceStepMs = 0
+      this.showStep()
+    }
+  }
+
+  /** 1 手戻す (先頭では止まる)。 */
+  stepBack(): void {
+    if (this.stepIndex > 0) {
+      this.stepIndex--
+      this.elapsedSinceStepMs = 0
+      this.showStep()
+    }
+  }
+
+  /**
+   * 自動送りの駆動 (main の Ticker から、リプレイ画面がアクティブな
+   * 間だけ呼ばれる)。末尾に着いたら自動送りは止まる (巻き戻さない)。
+   */
+  update(deltaMS: number): void {
+    if (this.steps.length === 0) return
+    if (this.stepIndex >= this.steps.length - 1) return
+    this.elapsedSinceStepMs += deltaMS
+    if (this.elapsedSinceStepMs >= REPLAY_STEP_INTERVAL_MS) {
+      this.stepForward()
+    }
+    for (const r of this.renderers) r.update()
+  }
+
+  /** KeyboardManager の購読: ←/→ でステップ、Esc で終了。 */
+  attachInputs(keyboard: KeyboardManager): () => void {
+    const handler = (cmd: KeyboardCommand): void => {
+      switch (cmd) {
+        case 'right':
+        case 'confirm':
+          this.stepForward()
+          break
+        case 'left':
+          this.stepBack()
+          break
+        case 'cancel':
+          this.opts.onExit()
+          break
+        default:
+          break
+      }
+    }
+    return keyboard.onCommand(handler)
+  }
+
+  private showStep(): void {
+    const states = this.steps[this.stepIndex]
+    if (!states) return
+    for (let p = 0; p < this.renderers.length; p++) {
+      this.renderers[p].setState(states[p])
+    }
+    const total = this.steps.length - 1
+    this.stepLabel.text =
+      this.stepIndex === 0
+        ? `初期局面 (0 / ${total} 手)`
+        : `${this.stepIndex} 手目 / ${total} 手`
+  }
+
+  override destroy(options?: Parameters<Container['destroy']>[0]): void {
+    super.destroy(options ?? { children: true })
+  }
+}

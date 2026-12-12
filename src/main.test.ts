@@ -460,6 +460,9 @@ describe('main.ts 静的ガード (Issue #146)', () => {
       ['onTitleAction', 'function onTitleAction(action: TitleAction): void'],
       ['startSingle', 'function startSingle(restoreState?: GameState): void'],
       ['startVersus', 'function startVersus(): void'],
+      // Issue #168: 棋譜リプレイの遷移と終了も同じ対の規則に従う。
+      ['showReplay', 'function showReplay(record: KifuRecord): void'],
+      ['replay onExit', 'onExit: () =>'],
     ]
     for (const [label, marker] of sites) {
       const { nav, active } = pairedKeys(functionBody(mainSource, marker))
@@ -485,13 +488,17 @@ describe('main.ts 静的ガード (Issue #146)', () => {
         /void sceneManager\.navigateTo\('title'\)\n\s*setActiveScene\('title'\)/g
       )
     ).toHaveLength(1)
-    // コード全体の navigateTo 呼び出しは上記 7 箇所ちょうど (定義・コメント除く)。
-    // Issue #146 時点の 8 箇所から、Issue #150 で showResult の
-    // navigateTo('result') が無くなった分だけ減っている。
-    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(7)
-    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(9)
-    // 9 = 定義 1 + 呼び出し 8 (bootstrap / exit / onBack / options /
-    // startSingle / startVersus / showResult 本体 / result onTitle)。
+    // コード全体の navigateTo 呼び出しは上記 9 箇所ちょうど (定義・コメント除く)。
+    // 内訳: main 側 7 箇所 (bootstrap / exit / onBack / options /
+    // startSingle / startVersus / result onTitle — Issue #150 で
+    // showResult の navigateTo('result') が無くなった分だけ #146 時点の
+    // 8 箇所から減っている) + 棋譜 (Issue #168) の 2 箇所
+    // (showReplay / replay onExit)。
+    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(9)
+    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(11)
+    // 11 = 定義 1 + 呼び出し 10 (bootstrap / exit / onBack / options /
+    // startSingle / startVersus / showResult 本体 / result onTitle /
+    // showReplay / replay onExit)。
   })
 
   it("T146-D1: onTitleAction の case 'options' が setActiveScene('options') + navigateTo('options') を持つ", () => {
@@ -526,9 +533,8 @@ describe('main.ts 静的ガード (Issue #146)', () => {
   })
 
   it('T146-D3: 対戦の終了コールバック 4 つ全てが showResult( を呼ぶ', () => {
-    // onP*Win はブロック本体、onP*TimeAttackWin は式本体の arrow
-    // (showResult({...})) なので、本体切り出しではなく marker 直後の
-    // 区間に showResult( が現れることを固定する。
+    // 本体切り出しではなく marker 直後の区間に showResult( が
+    // 現れることを固定する (本体の形に依存しない切り出し)。
     for (const cb of [
       'onP1Win: () =>',
       'onP2Win: () =>',
@@ -871,8 +877,13 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     // 遷移呼び出しの総数は Issue #146 の T146-C5 固定と同一 (新規追加なし)。
     // 注: #150 のオーバーレイ化で navigateTo('result') が消えたため、
     // T146-C5 と同じく 7 (main 取り込み時に 8 → 7 へ追随)。
-    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(7)
-    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(9)
+    // 注: #168 (棋譜リプレイ画面) 統合時に 9 / 11 へ再導出: 増分 +2 / +2 は
+    // #169 の問題開始ではなく #168 の ReplayScene 遷移 (showReplay の
+    // navigateTo('replay') / setActiveScene('replay') とリプレイからの
+    // 戻り遷移) で、T146-C5 側の固定値 (9 / 11) と一致する。#169 自身の
+    // 新規遷移が無いことは不変。
+    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(9)
+    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(11)
   })
 
   it('P169-MN-03 [S]: リンクからの問題開始は problemLink !== null ガードの中でのみ起きる', () => {
@@ -1042,6 +1053,33 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     expect(problemBranch).toContain('s1 = problemStart.p1.state')
     expect(problemBranch).toContain('s2 = problemStart.p2.state')
     expect(problemBranch).not.toContain('buildStateFromCurrentPuzzle')
+  })
+
+  it('P169-MN-12 [S]: 対戦問題の成功は TimeAttackWin 経由でも手数 detailText + 棋譜で表示される (レビュー SHOULD: #172 由来の表示欠落)', () => {
+    // VersusScene.handleProblemEnd は問題成功を handleTimeAttackWin へ
+    // 流し、そちらは onP*Win より onP*TimeAttackWin を優先する。よって
+    // 問題の detailText は TimeAttackWin 側にも無ければ結果に出ない
+    // (失敗経路の onP*Win 側だけでは不十分)。
+    const p1 = functionBody(mainSource, 'onP1TimeAttackWin: () =>')
+    expect(p1).toContain("versusScene.finishKifu(0, 'timeAttack')")
+    expect(p1).toContain('if (lastProblemOutcome !== null)')
+    expect(p1).toContain(
+      'detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`'
+    )
+    expect(p1).toContain("kind: 'win'")
+    // 問題でない通常のタイムアタックは従来通り経過時間表示のまま。
+    expect(p1).toContain('elapsedMs: versusScene.p1.getState()?.elapsedMs ?? 0')
+    expect(p1.indexOf('detailText:')).toBeLessThan(p1.indexOf('elapsedMs:'))
+
+    const p2 = functionBody(mainSource, 'onP2TimeAttackWin: () =>')
+    expect(p2).toContain("versusScene.finishKifu(1, 'timeAttack')")
+    expect(p2).toContain('if (lastProblemOutcome !== null)')
+    expect(p2).toContain(
+      'detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`'
+    )
+    expect(p2).toContain("kind: 'lose'")
+    expect(p2).toContain('elapsedMs: versusScene.p2.getState()?.elapsedMs ?? 0')
+    expect(p2.indexOf('detailText:')).toBeLessThan(p2.indexOf('elapsedMs:'))
   })
 })
 

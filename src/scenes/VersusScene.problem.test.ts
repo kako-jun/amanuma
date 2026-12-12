@@ -14,6 +14,9 @@
  * - setProblemGoal は両盤面へ伝播し、null で両方解除される。
  * - 問題の成否で終わる手でも、その手の合計スコアのラダー分のお邪魔が
  *   終了通知より前に相手へ届く (お邪魔 ON のとき)。OFF では届かない。
+ * - TimeAttackWin コールバックが指定されている場合、問題成功は
+ *   onP*Win フォールバックではなくそちらへ届く (main.ts はその経路で
+ *   問題の detailText を表示するため、この優先順位が表示の前提になる)。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { VersusScene } from './VersusScene'
@@ -195,6 +198,58 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
       expect(onProblemEnd2.mock.calls[0][1]).toBe(failure)
       expect(onP2Win2).toHaveBeenCalledTimes(1)
       expect(onP1Win2).not.toHaveBeenCalled()
+    } finally {
+      scene2.destroy()
+    }
+  })
+
+  it('P169-VS-08: TimeAttackWin 指定時は問題成功が onP*Win ではなく onP*TimeAttackWin へ届き、onProblemEnd が先に発火する', () => {
+    // main.ts は onProblemEnd で lastProblemOutcome を保持し、
+    // onP*TimeAttackWin がそれを見て detailText を組む。よって
+    // (1) 成功は TimeAttackWin を優先し、(2) onProblemEnd が
+    // TimeAttackWin より先に発火することが表示の前提条件になる。
+    const order: string[] = []
+    const record =
+      (name: string) =>
+      (): void => {
+        order.push(name)
+      }
+    scene = new VersusScene({
+      onP1Win: record('onP1Win'),
+      onP2Win: record('onP2Win'),
+      onP1TimeAttackWin: record('onP1TimeAttackWin'),
+      onP2TimeAttackWin: record('onP2TimeAttackWin'),
+      onProblemEnd: record('onProblemEnd'),
+    })
+    scene.initWithStates(createInitialGameState(), createInitialGameState())
+
+    internals(scene).handleProblemEnd('p1', {
+      success: true,
+      movesUsed: 3,
+      score: 120,
+    })
+    expect(order).toEqual(['onProblemEnd', 'onP1TimeAttackWin'])
+
+    // P2 成功側も対称に TimeAttackWin が優先される。
+    order.length = 0
+    const scene2 = new VersusScene({
+      onP1Win: record('onP1Win'),
+      onP2Win: record('onP2Win'),
+      onP1TimeAttackWin: record('onP1TimeAttackWin'),
+      onP2TimeAttackWin: record('onP2TimeAttackWin'),
+      onProblemEnd: record('onProblemEnd'),
+    })
+    try {
+      scene2.initWithStates(
+        createInitialGameState(),
+        createInitialGameState()
+      )
+      internals(scene2).handleProblemEnd('p2', {
+        success: true,
+        movesUsed: 5,
+        score: 340,
+      })
+      expect(order).toEqual(['onProblemEnd', 'onP2TimeAttackWin'])
     } finally {
       scene2.destroy()
     }

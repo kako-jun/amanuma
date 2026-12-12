@@ -60,7 +60,10 @@ import {
   versusNixieLayout,
 } from './layout'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
-import { isTimeAttack } from '../game/mode'
+import { gameDifficultyOf, gameModeOf, isTimeAttack } from '../game/mode'
+import { KifuRecorder, queuedPieceToKifu } from '../kifu/recorder'
+import { encodeBoardRows } from '../kifu/boardCodec'
+import type { KifuRecord } from '../kifu/types'
 import type { SoundManager } from '../audio/SoundManager'
 
 export interface VersusSceneCallbacks {
@@ -75,6 +78,15 @@ export interface VersusSceneCallbacks {
   onP1TimeAttackWin?: () => void
   /** タイムアタックで P2 が先にクリア (7 全消し) して勝った直後に呼ばれる。 */
   onP2TimeAttackWin?: () => void
+  /**
+   * 棋譜が遅延確定した際に呼ばれる (Issue #168 レビュー #3)。
+   *
+   * 決着時点でどちらかの盤面が連鎖シーケンスの途中だった場合、
+   * `finishKifu` は即座にはレコードを返さず、両盤面の静定後に
+   * 確定したレコードをここへ届ける (両盤面とも静定していた場合は
+   * `finishKifu` が同期的に返すため、本コールバックは呼ばれない)。
+   */
+  onKifuRecord?: (record: KifuRecord) => void
   /**
    * 問題挑戦 (Issue #169) でどちらかが目標を達成 / 失敗したとき。
    * 勝敗確定 (成功側の勝ち / 失敗側の負け) とは別に、記録表示用に
@@ -133,6 +145,30 @@ export class VersusScene extends Container {
   private readonly p1Label: Text
   private readonly p2Label: Text
   private readonly callbacks: VersusSceneCallbacks
+  /**
+   * 棋譜レコーダ (Issue #168)。`initWithStates` のたびに新しい対戦として
+   * 記録を開始する。記録は観測のみで、挙動には影響しない。
+   */
+  readonly kifuRecorder = new KifuRecorder()
+  /**
+   * 対戦の世代番号 (Issue #168 レビュー #3)。`initWithStates` のたびに
+   * 進み、遅延確定中の棋譜が旧対戦のものなら破棄するために使う。
+   */
+  private kifuGameGeneration: number = 0
+  /**
+   * 静定待ちの棋譜確定 (Issue #168 レビュー #3)。プレイヤーごとに
+   * 静定時点の盤面・スコア・経過時間を捕捉し、揃ったら確定する。
+   */
+  private pendingKifuFinish: {
+    winner: 0 | 1
+    kind: 'win' | 'timeAttack'
+    generation: number
+    captured: ({
+      board: string[]
+      score: number
+      elapsedMs: number
+    } | null)[]
+  } | null = null
   /** 勝敗が確定したら true (以後の通知は抑止)。 */
   private settled: boolean = false
   /** R (restart) 用の state 供給源 (Issue #87)。未注入なら R は無視。 */
@@ -266,13 +302,48 @@ export class VersusScene extends Container {
     // (onMoveComplete) でまとめて転送する。
     this.p1 = new PlayerBoard(
       {
-        onChain: (_clearedCount, chainLevel, groups) => {
+        onChain: (clearedCount, chainLevel, groups) => {
           this.p1Display.notifyGain(scoreGainForClear(groups, chainLevel))
+          // 棋譜記録 (Issue #168): 消去ステップを観測中の手へ集計する。
+          this.kifuRecorder.recordChainStep(0, clearedCount, chainLevel)
         },
-        onMoveComplete: () => this.transferGarbage(this.p1, this.p2),
+        // 棋譜記録 (Issue #168): お邪魔送信は Issue #166 改定で
+        // ステップごとではなく手の完了時 (onMoveComplete) にまとめて
+        // 転送されるため、実際に相手へ送った個数 (transferGarbage の
+        // 消費分) はここで観測する。pending の手はまだ確定していない
+        // (次のスポーンで確定する) ため、その手の garbageSent へ積める。
+        onMoveComplete: () => {
+          const sent = this.transferGarbage(this.p1, this.p2)
+          this.kifuRecorder.recordGarbageSent(0, sent)
+        },
         onGameOver: () => this.handleEnd('p1'),
         // タイムアタック対戦 (Issue #148): 先にクリアした側の勝ち。
         onTimeAttackComplete: () => this.handleTimeAttackWin('p1'),
+        onPieceLocked: (cells, anchorCol, anchorRow) => {
+          this.kifuRecorder.recordLock(
+            0,
+            anchorCol,
+            anchorRow,
+            cells,
+            this.p1.getState()?.score ?? 0
+          )
+        },
+        onNoOpLockSequence: (cells, anchorCol, anchorRow) => {
+          this.kifuRecorder.recordLock(
+            0,
+            anchorCol,
+            anchorRow,
+            cells,
+            this.p1.getState()?.score ?? 0
+          )
+        },
+        onPieceSpawned: piece => {
+          this.kifuRecorder.closePending(0, this.p1.getState()?.score ?? 0)
+          this.kifuRecorder.recordSpawn(0, queuedPieceToKifu(piece))
+        },
+        onGarbageDropped: placements => {
+          this.kifuRecorder.recordGarbageDropped(0, placements)
+        },
         onProblemEnd: outcome => this.handleProblemEnd('p1', outcome),
       },
       soundManager,
@@ -285,12 +356,41 @@ export class VersusScene extends Container {
     )
     this.p2 = new PlayerBoard(
       {
-        onChain: (_clearedCount, chainLevel, groups) => {
+        onChain: (clearedCount, chainLevel, groups) => {
           this.p2Display.notifyGain(scoreGainForClear(groups, chainLevel))
+          this.kifuRecorder.recordChainStep(1, clearedCount, chainLevel)
         },
-        onMoveComplete: () => this.transferGarbage(this.p2, this.p1),
+        onMoveComplete: () => {
+          const sent = this.transferGarbage(this.p2, this.p1)
+          this.kifuRecorder.recordGarbageSent(1, sent)
+        },
         onGameOver: () => this.handleEnd('p2'),
         onTimeAttackComplete: () => this.handleTimeAttackWin('p2'),
+        onPieceLocked: (cells, anchorCol, anchorRow) => {
+          this.kifuRecorder.recordLock(
+            1,
+            anchorCol,
+            anchorRow,
+            cells,
+            this.p2.getState()?.score ?? 0
+          )
+        },
+        onNoOpLockSequence: (cells, anchorCol, anchorRow) => {
+          this.kifuRecorder.recordLock(
+            1,
+            anchorCol,
+            anchorRow,
+            cells,
+            this.p2.getState()?.score ?? 0
+          )
+        },
+        onPieceSpawned: piece => {
+          this.kifuRecorder.closePending(1, this.p2.getState()?.score ?? 0)
+          this.kifuRecorder.recordSpawn(1, queuedPieceToKifu(piece))
+        },
+        onGarbageDropped: placements => {
+          this.kifuRecorder.recordGarbageDropped(1, placements)
+        },
         onProblemEnd: outcome => this.handleProblemEnd('p2', outcome),
       },
       soundManager,
@@ -356,6 +456,21 @@ export class VersusScene extends Container {
    */
   initWithStates(p1State: GameState, p2State: GameState): void {
     this.settled = false
+    // 新しい対戦: 前の対戦の遅延確定は破棄する (レコーダも下で開始し直す)。
+    this.kifuGameGeneration++
+    this.pendingKifuFinish = null
+    // 棋譜記録 (Issue #168): 両盤面の初期化 (初期ピースのスポーン観測が
+    // その中で発火する) より前に、新しい対戦として記録を開始する。
+    // モード / 難易度は P1 の state を正とする (両盤面は同一ラン設定で
+    // 構築されるのが通常経路)。
+    this.kifuRecorder.startGame({
+      mode: gameModeOf(p1State),
+      difficulty: gameDifficultyOf(p1State),
+      versus: true,
+      cols: p1State.cols,
+      rows: p1State.rows,
+      initialBoards: [encodeBoardRows(p1State), encodeBoardRows(p2State)],
+    })
     this.p1.initWithState(p1State)
     this.p2.initWithState(p2State)
 
@@ -431,6 +546,121 @@ export class VersusScene extends Container {
     return (
       (p1State !== null && isTimeAttack(p1State)) ||
       (p2State !== null && isTimeAttack(p2State))
+    )
+  }
+
+  /**
+   * 棋譜を確定して返す (Issue #168)。結果表示のタイミングで main.ts が
+   * 勝者と結果種別を渡して呼ぶ。結果の規約 (docs/kifu.md): 対戦では
+   * kind は勝敗の決まり方 (`win` = 相手のトップアウト、
+   * `timeAttack` = 777 先着達成) を表し、勝者は `winner` に記録する。
+   * 経過時間は両盤面の最大値。
+   *
+   * 確定のタイミング (レビュー #3): 決着時点でどちらかの盤面が連鎖
+   * シーケンスの途中なら、その盤面の記録は静定するまで確定できない
+   * (途中の盤面・スコアで確定すると再生と一致しない)。その場合は
+   * null を返し、両盤面が静定した時点でプレイヤーごとに盤面・
+   * スコアを捕捉して確定し、`onKifuRecord` で届ける。記録の終端は
+   * 「決着したシーケンスが静定した時点」であり、静定後に始まった
+   * 新しい手は記録に含めない (レコーダの封緘で保証する)。
+   * 両盤面とも静定していれば従来通り同期的に確定して返す。
+   */
+  finishKifu(winner: 0 | 1, kind: 'win' | 'timeAttack'): KifuRecord | null {
+    const s1 = this.p1.getState()
+    const s2 = this.p2.getState()
+    if (s1 === null || s2 === null || !this.kifuRecorder.isRecording) {
+      return null
+    }
+    if (this.pendingKifuFinish !== null) return null
+    if (!this.p1.isChainSequenceActive && !this.p2.isChainSequenceActive) {
+      return this.buildKifuRecord(winner, kind, [
+        {
+          board: encodeBoardRows(s1),
+          score: s1.score,
+          elapsedMs: s1.elapsedMs ?? 0,
+        },
+        {
+          board: encodeBoardRows(s2),
+          score: s2.score,
+          elapsedMs: s2.elapsedMs ?? 0,
+        },
+      ])
+    }
+    // 遅延確定: 静定している側は今この時点の局面で封緘・捕捉し
+    // (この後に新しい手を始めても記録へ混入しない)、連鎖中の側は
+    // 静定を待ってから封緘・捕捉する。
+    const pending: NonNullable<VersusScene['pendingKifuFinish']> = {
+      winner,
+      kind,
+      generation: this.kifuGameGeneration,
+      captured: [null, null],
+    }
+    this.pendingKifuFinish = pending
+    const boards = [this.p1, this.p2] as const
+    for (const player of [0, 1] as const) {
+      const board = boards[player]
+      if (board.isChainSequenceActive) {
+        void board.whenChainSequenceQuiescent().then(() => {
+          this.captureKifuPlayer(pending, player)
+        })
+      } else {
+        this.captureKifuPlayer(pending, player)
+      }
+    }
+    return null
+  }
+
+  /**
+   * 静定したプレイヤーの局面を捕捉し、レコーダのそのプレイヤーを
+   * 封緘する (Issue #168 レビュー #3)。両プレイヤー分が揃ったら
+   * レコードを確定して `onKifuRecord` へ届ける。
+   */
+  private captureKifuPlayer(
+    pending: NonNullable<VersusScene['pendingKifuFinish']>,
+    player: 0 | 1
+  ): void {
+    if (
+      this.pendingKifuFinish !== pending ||
+      pending.generation !== this.kifuGameGeneration ||
+      !this.kifuRecorder.isRecording
+    ) {
+      return
+    }
+    const board = player === 0 ? this.p1 : this.p2
+    const state = board.getState()
+    if (state === null) return
+    // 世代が変わっていたら whenChainSequenceQuiescent が再初期化で
+    // 解決されたケースであり、上記ガードで既に弾かれている。
+    this.kifuRecorder.sealPlayer(player, state.score)
+    pending.captured[player] = {
+      board: encodeBoardRows(state),
+      score: state.score,
+      elapsedMs: state.elapsedMs ?? 0,
+    }
+    const [c1, c2] = pending.captured
+    if (c1 === null || c2 === null) return
+    this.pendingKifuFinish = null
+    const record = this.buildKifuRecord(pending.winner, pending.kind, [c1, c2])
+    if (record !== null) this.callbacks.onKifuRecord?.(record)
+  }
+
+  /** 捕捉済みの両盤面スナップショットから棋譜レコードを確定する。 */
+  private buildKifuRecord(
+    winner: 0 | 1,
+    kind: 'win' | 'timeAttack',
+    captured: [
+      { board: string[]; score: number; elapsedMs: number },
+      { board: string[]; score: number; elapsedMs: number },
+    ]
+  ): KifuRecord {
+    return this.kifuRecorder.finish(
+      {
+        kind,
+        winner,
+        scores: [captured[0].score, captured[1].score],
+        elapsedMs: Math.max(captured[0].elapsedMs, captured[1].elapsedMs),
+      },
+      [captured[0].board, captured[1].board]
     )
   }
 
@@ -719,12 +949,14 @@ export class VersusScene extends Container {
    * ステップごとではなく手の完了時 (PlayerBoard の onMoveComplete) に
    * まとめて 1 回だけ行う。
    */
-  private transferGarbage(from: PlayerBoard, to: PlayerBoard): void {
+  private transferGarbage(from: PlayerBoard, to: PlayerBoard): number {
     const n = from.consumePendingGarbage()
     // お邪魔 OFF (Issue #169 の問題対戦) では、溜まった分を消費だけして
-    // 一切送らない (並行解決への干渉を構造的に無くす)。
-    if (!this.garbageEnabled) return
+    // 一切送らない (並行解決への干渉を構造的に無くす)。棋譜記録
+    // (Issue #168) へ返す送信数は 0 (送っていないため)。
+    if (!this.garbageEnabled) return 0
     if (n > 0) to.garbageReceived(n)
+    return n
   }
 
   /**
