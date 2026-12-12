@@ -422,7 +422,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 スポーンしたブロックは即座には落ちず、空中フェーズから始まる。
 
 - **長さ**: 単一定数 `AIR_PHASE_MS = 2000` (ms、`src/game/spawn.ts` に export)。空中フェーズ中は水中物理を適用せず、`fallingBlock.row` は `SPAWN_ROW` に留まる (描画側の sine 揺れは従来通り)。左右移動 (`tryMove`) は有効で、列を選び直し続けることができる。
-- **終了**: タイマー満了で落下フェーズへ遷移し、以後は現行通り `stepUnderwaterPhysics` → `enteredWater` で着水スプラッシュ → `findLandingRow` で着地。↓ (`tryDrop`) は空中フェーズを即時終了して落下を開始する (既存の高速落下操作の意味を空中でも維持する解釈)。Issue #84 で追加したハードドロップ (`tryHardDrop`) も空中フェーズを終了し、そのまま直接着地する。
+- **終了**: タイマー満了で落下フェーズへ遷移し、以後は現行通り `stepUnderwaterPhysics` → `enteredWater` で着水スプラッシュ → `findLandingRow` で着地。Issue #84 で追加したハードドロップ (`tryHardDrop`) は空中フェーズを終了し、そのまま直接着地する。↓ (`tryDrop`) は Issue #174 以降、着水前は無効なため空中フェーズを終了しない (かつては即時終了していたが、誤爆防止のため廃止)。
 - **フレーム単位の消費**: 満了したフレームは丸ごと空中フェーズとして消費される (そのフレームでは落下は始まらない) ため、実効ホバー時間は `AIR_PHASE_MS` + 最大 1 フレームになる (AIR-03 テストで固定済みの意味論)。
 - **タイマーの保持場所**: `PlayerBoard.airPhaseRemainingMs` (GameState には持たせない)。`update` は `status='playing'` かつ非連鎖時のみ物理・タイマーを進めるため、ポーズ中・連鎖中は自然に止まる。
 - **復元**: gameStateCodec の形式は変えない。復元・初期化 (`initWithState`) 時、fallingBlock が `row <= SPAWN_ROW` なら空中フェーズ (タイマーは全量 `AIR_PHASE_MS` にリセット = 安全側)、水中 (`row > SPAWN_ROW`) なら落下フェーズ (タイマー 0) として導出する。なお Issue #75 で `SPAWN_ROW` が -1 → -2 に変わったため、導出式は不変でも境界値の変化で分類が変わる: #75 以前のセーブで空中ホバー中だった `fallingBlock.row = -1` は、従来は空中フェーズとして復元されたが、新コードでは落下フェーズとして再開される (形式バージョンは据え置きで受理される)。
@@ -563,7 +563,8 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 Issue #84 で一発ブースト方式からラッチ式に作り替えた。
 
-- `tryDrop()` は即時応答として従来通り `falling.velocity` に `DROP_BOOST_VELOCITY` を加算し (空中フェーズ中はフェーズを即時終了)、あわせて fast-fall ラッチ (`fastFallLatched`) を立てる。
+- `tryDrop()` は即時応答として従来通り `falling.velocity` に `DROP_BOOST_VELOCITY` を加算し、あわせて fast-fall ラッチ (`fastFallLatched`) を立てる。
+- **着水前は無効 (Issue #174)**: ピースが着水するまで `tryDrop()` は完全な no-op で、ブーストもラッチも残らない (空中での押下は破棄され、着水後に持ち越されない)。判定は `PlayerBoard.hasFallingEnteredWater` (着水スプラッシュのラッチ `enteredWaterBlock` が対象ピースを指すか、純粋関数 `hasEnteredWater` (`src/game/spawn.ts`、最下セルが `WATER_ENTRY_ROW` 以上) のどちらか)。位置述語を併用するため、復元された水中ブロック (スプラッシュのエッジを踏んでいない) でも即座に fast-fall できる。長押し側 (`startFastFall`) も同じゲートを通るため、全入力経路 (キーボード ↓ / タッチの下スワイプ・下タップ・下ゾーン長押し、対戦の両プレイヤー) で規則が揃う。
 - ラッチ中は毎 `update` の物理ステップ前に `velocity` が `FAST_FALL_VELOCITY = 12.0` rows/s (`src/input/constants.ts`、水中物理の `MAX_VELOCITY` と同値) を下回らないよう引き上げる。物理ステップ自体 (着水クッションの `ENTRY_DRAG` を含む) には手を入れないため、着水クッション (PR #86) はそのまま効く。
 - ラッチの解除は着地パス (`update` の着地 / `tryHardDrop`)、スポーン継続、`initWithState` に限定して管理する (解除漏れがあると次のブロックが勝手に高速落下するため)。Issue #105 以降は対象ブロック参照の照合 (次節) と `destroy` でも解除される。
 - 実測 (空盤面 5×10、スポーン→着地、16ms ステップ模擬): 旧方式の `tryDrop` 1 回で落下時間 1424ms だったものが、ラッチ併用で 944ms (約 34% 短縮)。
@@ -575,7 +576,7 @@ Issue #84 で一発ブースト方式からラッチ式に作り替えた。
 
 - `TouchManager` は pointerdown から `dropHoldDelayMs` (既定 100ms) の間、開始位置からスワイプ閾値以上動かずに押され続けた場合に、開始位置をタップ分類して 'drop' ゾーンなら `dropStart` を発火する。ポインタ終了 (pointerup / pointercancel / window blur / detach) で `dropEnd` を発火する。provider は pointerdown では呼ばず (既存の評価回数仕様を維持)、長押し判定のタイマー満了時にだけ追加で評価する。
 - `dropStart` が発火したジェスチャでは、pointerup のタップ分類が 'drop' でも再発火しない (長押し区間にラッチを重ねない)。下スワイプの 'drop' は従来通り発火する。上ゾーンの長押しでは何も発火せず、ハードドロップは pointerup の 1 回だけ。
-- `PlayerBoard.startFastFall` は開始時点の落下ブロックに束縛された長押し状態 (`fastFallHeld` / `fastFallHeldBlock`) を立て、`endFastFall` で解除する。着地・スポーン・初期化でも解除される。
+- `PlayerBoard.startFastFall` は開始時点の落下ブロックに束縛された長押し状態 (`fastFallHeld` / `fastFallHeldBlock`) を立て、`endFastFall` で解除する。着地・スポーン・初期化でも解除される。Issue #174 以降は `tryDrop` と同じ着水ゲートを通るため、空中で押し始めた長押しは保持状態自体が立たず、着水を跨いで押し続けても加速しない (着水後に押し直す必要がある)。
 - `endFastFall` の速度の戻し方は区間で異なる: 水中では速度に触らず、水中物理の粘性抵抗が終端速度へ自然に減衰させる。空中 (対象ブロックがまだ落下中で `row < WATER_ENTRY_ROW`) には抵抗が無く自然減衰しないため、スポーン位置から静止で自由落下した場合のその row での速度 (`src/physics/UnderwaterPhysics.ts` の純粋関数 `freeFallVelocityAtRow`) へ明示的にクランプして通常速度へ戻す。
 - シーン切替時の teardown は `TouchManager.detach` を経由しない (本番の `main.ts` は共有 Manager を付けたまま、`attachInputs` の戻り値の unsubscribe だけを呼ぶ) ため、`GameScene` / `VersusScene` の unsubscribe 自身が `endFastFall` を 1 回だけ呼んで長押しを終わらせる (繰り返し呼び出しは安全。対戦は P1 を無条件に、P2 は長押し中だったときだけ終わらせる)。
 - ラッチ (`fastFallLatched`) も Issue #105 で対象ブロックの参照 (`fastFallLatchBlock`) と対で記録するようになり、`update` は参照が一致するブロックにだけ速度下限を適用する。別ブロックの参照が残っていたら持ち越しとして解除するため、解除経路の取りこぼしがあっても次のブロックへは漏れない。長押し側も同様で、対象参照が現在のブロックと食い違っていたら `update` の判定時点で長押し状態自体を解除する。
