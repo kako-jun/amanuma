@@ -28,7 +28,8 @@
  *
  * メニュー画像の言語: `src/lib/language.ts` の言語設定
  * (`amanuma:lang`、既定 'ja') で ja / en の画像セットを切り替える。
- * 言語設定の利用者はこのメイン段メニューだけである。言語は構築時に
+ * 選択段のテキスト行も Issue #203 で辞書 (`src/lib/i18n.ts`) 経由の
+ * ローカライズ対象になった。言語は構築時に
  * 読むが、全シーンは起動時に 1 度だけ構築され再利用されるため、
  * 設定画面 (Issue #183) で変更した場合はタイトルへ戻る際に
  * main.ts が `refreshLanguage` を呼び、画像セットを差し替える
@@ -44,17 +45,10 @@
  * 現れる。起動時の自動復元は廃止され、再開はこの行の明示的な選択
  * (タップ / C キー) でのみ行う。セーブが無ければ行自体を出さない。
  */
-import {
-  Container,
-  Graphics,
-  Rectangle,
-  Sprite,
-  Text,
-  TextStyle,
-  Texture,
-} from 'pixi.js'
+import { Container, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
-import { UI_BG, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import { UI_BG, UI_SECONDARY } from '../constants/colors'
+import { clickableHoverTextStyle, clickableTextStyle } from './clickableStyle'
 import {
   getTitleLogoTexture,
   getTitleMenuTexture,
@@ -62,6 +56,7 @@ import {
   type TitleMenuKind,
 } from '../assets/plates'
 import { getLanguage, type Language } from '../lib/language'
+import { STRINGS, t, type StringKey } from '../lib/i18n'
 import type { SoundManager } from '../audio/SoundManager'
 import type { GameDifficulty, GameMode } from '../types/GameState'
 import {
@@ -69,6 +64,7 @@ import {
   VIEW_W,
   coverScaleForView,
   titleLayout,
+  titleLogoSpritePlacement,
   type TitleLayout,
 } from './layout'
 
@@ -92,17 +88,28 @@ export type TitleStartHandler = (
 /** 「つづきから」選択通知 (Issue #133)。再開する state 自体は保持側 (main) が持つ。 */
 export type TitleContinueHandler = () => void
 
-/** モードの表示名 (Issue #108、Issue #148 で 2 択に整理)。 */
+/**
+ * モードの表示名 (Issue #108、Issue #148 で 2 択に整理)。
+ * 正本は辞書 (`src/lib/i18n.ts`、Issue #203) の ja 値であり、
+ * ここは互換のためにその値を再輸出するだけである。
+ */
 export const GAME_MODE_LABELS: Record<GameMode, string> = {
-  timeAttack: 'タイムアタック',
-  scoreAttack: 'スコアアタック',
+  timeAttack: STRINGS.ja.modeTimeAttack,
+  scoreAttack: STRINGS.ja.modeScoreAttack,
 }
 
-/** 難易度の表示名 (Issue #53 の分類表示と同じ語)。 */
+/** 難易度の表示名 (Issue #53 の分類表示と同じ語)。正本は辞書の ja 値。 */
 export const GAME_DIFFICULTY_LABELS: Record<GameDifficulty, string> = {
-  easy: 'やさしい',
-  normal: 'ふつう',
-  hard: 'むずかしい',
+  easy: STRINGS.ja.difficultyEasy,
+  normal: STRINGS.ja.difficultyNormal,
+  hard: STRINGS.ja.difficultyHard,
+}
+
+/** 難易度 → 辞書キーの対応 (Issue #203)。 */
+const DIFFICULTY_STRING_KEYS: Record<GameDifficulty, StringKey> = {
+  easy: 'difficultyEasy',
+  normal: 'difficultyNormal',
+  hard: 'difficultyHard',
 }
 
 /**
@@ -156,29 +163,10 @@ interface MenuEntry {
   onTap?: () => void
 }
 
-const menuBaseStyle = new TextStyle({
-  fontFamily: 'Inter, system-ui, sans-serif',
-  fontSize: 20,
-  fontWeight: '600',
-  fill: UI_TEXT_PRIMARY,
-  align: 'center',
-  letterSpacing: 6,
-})
-const menuHoverStyle = new TextStyle({
-  fontFamily: 'Inter, system-ui, sans-serif',
-  fontSize: 20,
-  fontWeight: '600',
-  fill: 0xd9fbff,
-  align: 'center',
-  letterSpacing: 6,
-  dropShadow: {
-    color: UI_SECONDARY,
-    alpha: 0.85,
-    blur: 8,
-    angle: 0,
-    distance: 0,
-  },
-})
+// 選択段の行スタイルは clickableStyle.ts の共有スタイル (Issue #198:
+// メイン段メニュー画像と同じ書体・白・シアングロー、サイズのみ 20px)。
+const menuBaseStyle = clickableTextStyle(20)
+const menuHoverStyle = clickableHoverTextStyle(20)
 
 /** 画像行の通常時 tint (等倍 = 画像そのまま)。 */
 const MENU_TINT_NORMAL = 0xffffff
@@ -294,8 +282,16 @@ export class TitleScene extends Container {
         label: '',
         onTap: () => this.cycleDifficulty(),
       },
-      { role: 'start', label: 'はじめる', onTap: () => this.startGame() },
-      { role: 'back', label: 'もどる', onTap: () => this.showMain() },
+      {
+        role: 'start',
+        label: t('setupStart', undefined, this.language),
+        onTap: () => this.startGame(),
+      },
+      {
+        role: 'back',
+        label: t('back', undefined, this.language),
+        onTap: () => this.showMain(),
+      },
     ]
     for (let i = 0; i < setupDefs.length; i++) {
       const cy = layout.setupStartY + i * layout.setupLineHeight
@@ -365,10 +361,12 @@ export class TitleScene extends Container {
         .fill({ color: UI_BG, alpha: 0.28 })
     }
     if (this.logoSprite) {
-      const scale = layout.logoWidth / this.logoSprite.texture.width
-      this.logoSprite.scale.set(scale)
-      this.logoSprite.x = layout.logoX
-      this.logoSprite.y = layout.logoY
+      // ロゴ画像はキャンバス四周に余白を持つ (Issue #194) ため、
+      // グリフ部が layout の位置・大きさに来る配置へ変換して置く。
+      const placement = titleLogoSpritePlacement(layout)
+      this.logoSprite.scale.set(placement.scale)
+      this.logoSprite.x = placement.x
+      this.logoSprite.y = placement.y
     }
 
     for (let i = 0; i < this.entries.length; i++) {
@@ -422,8 +420,10 @@ export class TitleScene extends Container {
    * (setActiveScene('title')) のたびに本メソッドを呼ぶ。言語が
    * 変わっていなければ何もしない。差し替え対象はメイン段の画像行と
    * 「つづきから」行で、テクスチャ・ラベル・表示幅 (下線幅の元) を
-   * 新しい言語のもので置き換える。選択段のテキスト行は言語設定の
-   * 対象外 (ローカライズしない) ため触らない。
+   * 新しい言語のもので置き換える。選択段のテキスト行も Issue #203 で
+   * ローカライズ対象になったため、静的な「はじめる」「もどる」行の
+   * ラベルと、動的なモード / 難易度行 (`refreshSetupLabels`) も
+   * 新しい言語で描き直す。
    */
   refreshLanguage(): void {
     const next = getLanguage()
@@ -450,6 +450,19 @@ export class TitleScene extends Container {
         entry.displayWidth = 0
       }
     }
+    // 選択段の静的な行 (はじめる / もどる) も新しい言語へ差し替える
+    // (Issue #203)。動的なモード / 難易度行は refreshSetupLabels が担う。
+    for (const entry of this.setupEntries) {
+      if (!entry.text) continue
+      if (entry.setupRole === 'start') {
+        entry.label = t('setupStart', undefined, this.language)
+        entry.text.text = entry.label
+      } else if (entry.setupRole === 'back') {
+        entry.label = t('back', undefined, this.language)
+        entry.text.text = entry.label
+      }
+    }
+    this.refreshSetupLabels()
   }
 
   /** 現在の段 (Issue #108)。テスト・観測用。 */
@@ -540,15 +553,31 @@ export class TitleScene extends Container {
     this.refreshSetupLabels()
   }
 
-  /** 選択段の動的ラベル (モード / 難易度の現在値) を反映する。 */
+  /** 選択段の動的ラベル (モード / 難易度の現在値) を反映する (Issue #203)。 */
   private refreshSetupLabels(): void {
     for (const e of this.setupEntries) {
       if (!e.text) continue
       if (e.setupRole === 'mode') {
-        e.label = `モード：${GAME_MODE_LABELS[this.selection.mode]}`
+        const modeLabel = t(
+          this.selection.mode === 'timeAttack'
+            ? 'modeTimeAttack'
+            : 'modeScoreAttack',
+          undefined,
+          this.language
+        )
+        e.label = t('setupMode', { value: modeLabel }, this.language)
         e.text.text = e.label
       } else if (e.setupRole === 'difficulty') {
-        e.label = `難易度：${GAME_DIFFICULTY_LABELS[this.selection.difficulty]}`
+        const difficultyLabel = t(
+          DIFFICULTY_STRING_KEYS[this.selection.difficulty],
+          undefined,
+          this.language
+        )
+        e.label = t(
+          'setupDifficulty',
+          { value: difficultyLabel },
+          this.language
+        )
         e.text.text = e.label
       }
     }
@@ -774,7 +803,9 @@ export class TitleScene extends Container {
   private addSetupItem(label: string, cy: number): MenuEntry {
     const text = new Text({ text: label, style: menuBaseStyle })
     text.anchor.set(0.5)
-    text.x = 3 // letterSpacing 分の光学補正
+    // 共有スタイルは letterSpacing 0 (Issue #198) のため、旧 letterSpacing
+    // 分の光学補正は不要。
+    text.x = 0
     text.y = 0
 
     const node = new Container()

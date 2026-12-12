@@ -6,6 +6,7 @@
  * no-op パネルを返す契約であり、ここではその契約だけを固定する
  * (jsdom でのパネル表示テストは行わない)。
  */
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { initProblemPanel } from './problemPanel'
 
@@ -51,6 +52,24 @@ describe('problemPanel (Issue #169)', () => {
       panel.setMode('game')
       panel.refresh()
     }).not.toThrow()
+  })
+
+  it('P203-LIB-03 [S]: 表示文言は辞書の panel* キー 6 件から引き、言語変更の再適用ブロックを持つ (Issue #203)', () => {
+    const panelSource = modules['./problemPanel.ts']
+    expect(panelSource).toBeDefined()
+    for (const call of [
+      "t('panelImportPlaceholder')",
+      "t('panelImportButton')",
+      "t('panelSeedPlaceholder')",
+      "t('panelSeedButton')",
+      "t('panelCopySeed')",
+      "t('panelCopyLink')",
+    ]) {
+      expect(panelSource).toContain(call)
+    }
+    // パネルはページの寿命の間生き続けるため、言語変更を購読して
+    // その場で文言を差し替えるブロックがある。
+    expect(panelSource).toContain('onLanguageChange(() => {')
   })
 
   it('P169-LIB-01: DOM の無い環境では setMode / refresh が throw しない no-op パネルを返す', () => {
@@ -105,5 +124,40 @@ describe('problemPanel の目標表示 (Issue #200)', () => {
       panel.refresh()
       panel.setMode(null)
     }).not.toThrow()
+describe('problemPanel のボタン CSS (Issue #198)', () => {
+  const css = readFileSync('src/index.css', 'utf8')
+
+  function cssBlock(selector: string): string {
+    const start = css.indexOf(`${selector} {`)
+    expect(start, `selector not found: ${selector}`).toBeGreaterThanOrEqual(0)
+    const open = css.indexOf('{', start)
+    const close = css.indexOf('}', open)
+    return css.slice(open, close + 1).replace(/\s+/g, ' ')
+  }
+
+  it('P198-LIB-01 [S]: .problem-panel__button は枠なしの共有クリック可能スタイル (太ゴシック・白・シアングロー)', () => {
+    const block = cssBlock('.problem-panel__button')
+    expect(block).toContain('background: transparent')
+    expect(block).toContain('border: none')
+    expect(block).toContain('color: #fff')
+    expect(block).toContain('font-weight: 700')
+    expect(block).toContain('text-shadow: 0 0 1.53px rgba(165, 232, 250, 0.6)')
+    expect(block).toContain('cursor: pointer')
+    expect(block).toContain("'Noto Sans CJK JP'")
+    expect(block).not.toContain('Inter')
+    expect(block).not.toContain('124, 58, 237')
+    expect(block).not.toContain('border-radius')
+  })
+
+  it('P198-LIB-02 [S]: .problem-panel__button:hover はキャンバス版と同じ単一シャドウでグローが強まる', () => {
+    const block = cssBlock('.problem-panel__button:hover')
+    expect(block).toContain('text-shadow: 0 0 3.06px rgba(165, 232, 250, 0.95)')
+    expect(block).not.toContain('14px')
+  })
+
+  it('P198-LIB-03 [S]: .problem-panel 自体は統一対象外で Inter のまま (クリック可能でない表示は変えない)', () => {
+    const block = cssBlock('.problem-panel')
+    expect(block).toContain('Inter')
+    expect(block).not.toContain('Noto Sans CJK JP')
   })
 })

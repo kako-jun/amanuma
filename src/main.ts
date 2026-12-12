@@ -81,6 +81,7 @@ import {
 import type { ProblemDefinition } from './types/Problem'
 import { verifyProblem } from './game/problemSolver'
 import { initProblemPanel, type ProblemPanel } from './lib/problemPanel'
+import { t } from './lib/i18n'
 import {
   fallingCells,
   pieceMaxDCol,
@@ -513,7 +514,10 @@ async function bootstrap(): Promise<void> {
     recordProblemKifu('single', gameScene.board.getLockedMoves(), outcome)
     showResult({
       kind: outcome.success ? 'timeAttack' : 'gameover',
-      detailText: `${outcome.movesUsed} 手 / SCORE: ${outcome.score}`,
+      detailText: t('problemDetail', {
+        moves: outcome.movesUsed,
+        score: outcome.score,
+      }),
       elapsedMs: gameScene.getState()?.elapsedMs ?? 0,
       // 問題ゲームも 1 回のゲームとして棋譜 (#168) を確定する: 問題の
       // 成否で status は終端 ('cleared' / 'gameover') に確定済みのため、
@@ -539,7 +543,10 @@ async function bootstrap(): Promise<void> {
         if (problemOutcome !== null) {
           showResult({
             kind: 'win',
-            detailText: `${problemOutcome.movesUsed} 手 / SCORE: ${problemOutcome.score}`,
+            detailText: t('problemDetail', {
+              moves: problemOutcome.movesUsed,
+              score: problemOutcome.score,
+            }),
             kifu,
           })
         } else if (state && isTimeAttack(state)) {
@@ -570,7 +577,10 @@ async function bootstrap(): Promise<void> {
         if (problemOutcome !== null) {
           showResult({
             kind: 'lose',
-            detailText: `${problemOutcome.movesUsed} 手 / SCORE: ${problemOutcome.score}`,
+            detailText: t('problemDetail', {
+              moves: problemOutcome.movesUsed,
+              score: problemOutcome.score,
+            }),
             kifu,
           })
         } else if (state && isTimeAttack(state)) {
@@ -611,7 +621,10 @@ async function bootstrap(): Promise<void> {
         if (problemOutcome !== null) {
           showResult({
             kind: 'win',
-            detailText: `${problemOutcome.movesUsed} 手 / SCORE: ${problemOutcome.score}`,
+            detailText: t('problemDetail', {
+              moves: problemOutcome.movesUsed,
+              score: problemOutcome.score,
+            }),
             kifu,
           })
         } else {
@@ -631,7 +644,10 @@ async function bootstrap(): Promise<void> {
         if (problemOutcome !== null) {
           showResult({
             kind: 'lose',
-            detailText: `${problemOutcome.movesUsed} 手 / SCORE: ${problemOutcome.score}`,
+            detailText: t('problemDetail', {
+              moves: problemOutcome.movesUsed,
+              score: problemOutcome.score,
+            }),
             kifu,
           })
         } else {
@@ -926,7 +942,7 @@ async function bootstrap(): Promise<void> {
     // 未検証は null (無表示) で、「解なし」の表示は存在しない。
     getVerificationLabel: () =>
       currentProblemSession?.problem.verification !== undefined
-        ? '解あり検証済み'
+        ? t('verifiedLabel')
         : null,
     // 現在の問題の目標表示 (Issue #200)。文言は純粋関数
     // problemGoalLabel が決め、セッションが無ければ無表示。
