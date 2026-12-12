@@ -12,7 +12,7 @@
  * 再現されなければならない。乱数は一切使わない (配られたピースと
  * 落ちたお邪魔の値・列はすべて記録に含まれる)。
  */
-import type { GameState, PieceCell } from '../types/GameState'
+import type { GameState, PieceCell, QueuedPiece } from '../types/GameState'
 import { countSevens, lockFallingBlock } from '../game/board'
 import {
   garbageCountForMoveScore,
@@ -21,10 +21,19 @@ import {
 } from '../game/ChainRunner'
 import { placeGarbageValueAtColumn } from '../game/garbage'
 import { isTimeAttackCleared } from '../game/mode'
-import { SPAWN_ROW } from '../game/spawn'
-import { pieceMaxDRow } from '../game/piece'
+import { SPAWN_ROW, spawnColumn } from '../game/spawn'
+import {
+  anchorCellValue,
+  pieceMaxDRow,
+  pieceSpawnColumn,
+} from '../game/piece'
 import { createStateFromBoardRows, encodeBoardRows } from './boardCodec'
-import type { KifuGarbagePlacement, KifuMove, KifuRecord } from './types'
+import type {
+  KifuGarbagePlacement,
+  KifuMove,
+  KifuPiece,
+  KifuRecord,
+} from './types'
 
 /** 1 手ぶんの再計算結果 (記録との照合用)。 */
 export interface ComputedMoveOutcome {
@@ -50,6 +59,53 @@ export interface KifuSimulation {
 
 function cloneState(state: GameState): GameState {
   return structuredClone(state)
+}
+
+/** 棋譜のピース記録を Next キュー / 落下ピース用の形式へ変換する。 */
+function queuedPieceOf(piece: KifuPiece): QueuedPiece {
+  return {
+    shape: piece.shape,
+    cells: piece.cells.map(([value, dCol, dRow]) => ({ value, dCol, dRow })),
+  }
+}
+
+/**
+ * スポーン済みピース列から、その時点の落下ピースと Next キューを
+ * 局面へ復元する (Issue #199)。
+ *
+ * 記録の `pieces` はスポーン順の列であり、インデックス `fallingIndex`
+ * のピースが落下中、`fallingIndex + 1` / `+ 2` が Next キューの
+ * 1 つ目 / 2 つ目になる (実プレイの `spawnNextBlock` と同じ並び)。
+ * 落下位置は実プレイのスポーン規則そのもの (スポーン列・スポーン行)
+ * で導く。記録に無いピース (対局終了までにスポーンされなかった
+ * キュー末尾) は復元できないため、キューは記録にある範囲だけを
+ * 保持する (無いものを捏造しない)。
+ */
+function applySpawnedPieces(
+  state: GameState,
+  pieces: readonly KifuPiece[],
+  fallingIndex: number
+): void {
+  const falling = pieces[fallingIndex]
+  if (falling) {
+    const queued = queuedPieceOf(falling)
+    state.fallingBlock = {
+      value: anchorCellValue(queued.cells),
+      col: pieceSpawnColumn(
+        state.cols,
+        queued.cells,
+        spawnColumn(state.cols)
+      ),
+      row: SPAWN_ROW - pieceMaxDRow(queued.cells),
+      velocity: 0,
+      cells: queued.cells,
+    }
+  } else {
+    state.fallingBlock = null
+  }
+  state.nextBlocks = [pieces[fallingIndex + 1], pieces[fallingIndex + 2]]
+    .filter((p): p is KifuPiece => p !== undefined)
+    .map(queuedPieceOf)
 }
 
 const NO_DELAY = { stepDelayMs: 0, gravityStepDelayMs: 0 } as const
@@ -86,6 +142,10 @@ const NO_DELAY = { stepDelayMs: 0, gravityStepDelayMs: 0 } as const
  *    落とし、実プレイの settle と同じく試行ごとに連鎖を解決してから
  *    次の試行へ進む。その連鎖の消去・加点も同じ手の結果に集計する。
  * 5. 全プレイヤーの局面スナップショットを記録する。
+ * 6. スナップショットには表示用の落下ピース / Next キューも載せる
+ *    (Issue #199): 初期局面はスポーン列の先頭から、手の直後は
+ *    その手の次のスポーンから `applySpawnedPieces` で復元する。
+ *    終端 (クリア / 水面ルールの gameover) ではスポーンしない。
  */
 export async function simulateKifu(
   record: KifuRecord
@@ -102,6 +162,12 @@ export async function simulateKifu(
         record.difficulty
       )
     )
+  }
+  // 初期局面の落下ピース / Next キューは、記録のスポーン列の先頭から
+  // 復元する (Issue #199)。盤面だけの初期局面ではリプレイ画面に
+  // Next が出ないため、ここで実プレイ開始時と同じ並びを載せる。
+  for (let p = 0; p < playerCount; p++) {
+    applySpawnedPieces(states[p], record.pieces[p] ?? [], 0)
   }
   const initialStates = states.map(cloneState)
   const snapshots: GameState[][] = []
@@ -126,6 +192,19 @@ export async function simulateKifu(
       decidingMoveIndex >= 0 && i > decidingMoveIndex
     )
     computedOutcomes.push(outcome)
+    // 手が終わった境界では、実プレイと同じく次のピースがスポーンし
+    // Next キューが 1 つ進んだ局面が表示される (Issue #199)。終端
+    // (クリア / ゲームオーバー) ではスポーンは起きないため、
+    // status が 'playing' のときだけ復元する。着手しなかった側の
+    // 落下ピース / キューはクローンでそのまま保持される。
+    const moverState = states[move.player]
+    if (moverState.status === 'playing') {
+      applySpawnedPieces(
+        moverState,
+        record.pieces[move.player] ?? [],
+        move.piece + 1
+      )
+    }
     snapshots.push(states.map(cloneState))
   }
 
@@ -257,6 +336,20 @@ async function applyRecordedMove(
     }
     // 実プレイはお邪魔 settle 後にもクリア判定を行う (水面判定より前)。
     if (timeAttackCleared()) state.status = 'cleared'
+  }
+
+  // 水面ルール (Issue #199 で再生にも導入): 全て終わって盤面が確定した
+  // 時点ではみ出しセルが残っていれば gameover で、実プレイでは次
+  // ピースのスポーンは起きない。スナップショットの終端判定 (スポーン
+  // 復元の可否) に使うためのもので、照合対象の結果には影響しない。
+  // なお実プレイのもう 1 つの gameover 条件「盤内に入り切らなかった
+  // 未配置のお邪魔」は、記録に残らない (配置できた分だけが
+  // garbageDropped に記録される) ため再生では再現できない。
+  if (
+    state.status !== 'cleared' &&
+    (state.overflowCells?.length ?? 0) > 0
+  ) {
+    state.status = 'gameover'
   }
 
   const score = state.score - scoreBefore

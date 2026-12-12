@@ -1076,3 +1076,58 @@ describe('NextPanel の移動ターゲット追随 (Issue #103 S-1 修正ラウ�
     panel.destroy({ children: true })
   })
 })
+
+describe('NextPanel.setQueueExact (Issue #199 レビュー should-1)', () => {
+  it('GX1: 2 個揃ったキューは通常の setQueue と同じ表示になる', () => {
+    const panel = new NextPanel()
+    const p = internals(panel)
+    panel.setQueueExact([singleCellPiece(3), singleCellPiece(5)])
+    expect(p.shown).toEqual([singleCellPiece(3), singleCellPiece(5)])
+    expect(p.nextText.text).toBe('3')
+    expect(p.next2Text.text).toBe('5')
+    expect(p.nextText.visible).toBe(true)
+    expect(p.next2Text.visible).toBe(true)
+    panel.destroy({ children: true })
+  })
+
+  it('GX2: 1 個のキューでは 2 つ目を隠し、前に表示したピースを持ち越さない', () => {
+    const panel = new NextPanel()
+    const p = internals(panel)
+    panel.setQueueExact([singleCellPiece(3), singleCellPiece(5)])
+    expect(p.next2Text.visible).toBe(true)
+    panel.setQueueExact([singleCellPiece(4)])
+    expect(p.nextText.text).toBe('4')
+    expect(p.nextText.visible).toBe(true)
+    // 2 つ目は前の局面の '5' を残さず不可視になる。
+    expect(p.next2Text.visible).toBe(false)
+    expect(p.next2Fallback.visible).toBe(false)
+    expect(p.shown).toBeNull()
+    panel.destroy({ children: true })
+  })
+
+  it('GX3: 空のキューでは両方を隠す', () => {
+    const panel = new NextPanel()
+    const p = internals(panel)
+    panel.setQueueExact([singleCellPiece(3), singleCellPiece(5)])
+    panel.setQueueExact([])
+    expect(p.nextText.visible).toBe(false)
+    expect(p.nextFallback.visible).toBe(false)
+    expect(p.next2Text.visible).toBe(false)
+    expect(p.next2Fallback.visible).toBe(false)
+    expect(p.shown).toBeNull()
+    panel.destroy({ children: true })
+  })
+
+  it('GX4: 短いキューの後に 2 個揃えば通常表示へ戻る', () => {
+    const panel = new NextPanel()
+    const p = internals(panel)
+    panel.setQueueExact([singleCellPiece(4)])
+    panel.setQueueExact([singleCellPiece(2), singleCellPiece(6)])
+    expect(p.shown).toEqual([singleCellPiece(2), singleCellPiece(6)])
+    expect(p.nextText.text).toBe('2')
+    expect(p.next2Text.text).toBe('6')
+    expect(p.nextText.visible).toBe(true)
+    expect(p.next2Text.visible).toBe(true)
+    panel.destroy({ children: true })
+  })
+})

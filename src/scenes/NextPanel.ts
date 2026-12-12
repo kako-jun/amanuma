@@ -377,6 +377,44 @@ export class NextPanel extends Container {
   }
 
   /**
+   * キューを過不足なくそのまま表示する (Issue #199 レビュー should-1)。
+   *
+   * リプレイ専用: 記録が尽きてキューが 0 / 1 個になった局面では、
+   * ライブ用の {@link setQueue} は要素不足を no-op で弾くため、前の
+   * 局面のピースが表示に残ってしまう (記録に無いピースの捏造になる)。
+   * こちらは不足分のスロットを隠し、表示を記録へ一致させる。
+   * 2 個揃っている場合は通常の差し替えへ委ねる。ライブ経路は
+   * 従来通り setQueue だけを使う (こちらは呼ばない)。
+   */
+  setQueueExact(nextBlocks: readonly QueuedPiece[]): void {
+    const first = nextBlocks[0]
+    const second = nextBlocks[1]
+    if (first !== undefined && second !== undefined) {
+      this.setQueue(nextBlocks)
+      return
+    }
+    this.animation = null
+    this.shown = null
+    this.shownSignature = null
+    this.flyPose = { ...FIRST_POSE }
+    this.refreshPieceVisibility(this.fly, false)
+    this.detachFly()
+    if (first !== undefined) {
+      this.setPieceValue(this.slot1, first)
+      this.setPiecePose(this.slot1, FIRST_POSE)
+    } else {
+      this.hidePiece(this.slot1)
+    }
+    this.hidePiece(this.slot2)
+  }
+
+  /** プレビューを空にして全セルを隠す。 */
+  private hidePiece(piece: PreviewPiece): void {
+    piece.piece = null
+    this.refreshPieceVisibility(piece, false)
+  }
+
+  /**
    * アニメーションを 1 フレーム進める。PlayerBoard.update から毎フレーム
    * 呼ばれる前提で、Ticker への自己購読はしない。
    */
