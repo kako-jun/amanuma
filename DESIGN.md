@@ -253,18 +253,14 @@ The end of a match is not a separate screen. When a match is decided, the game d
 - **Leaving is explicit only**: there is no auto-navigation and no timer — the overlay stays until the player chooses restart or back-to-title.
 - **Layout follows the base game screen**: the overlay is composed for the board it covers — the portrait composition over a portrait single board, the landscape composition over the versus boards even in a portrait window.
 
-### Glass Buttons (HTML shell only)
-- Background: linear gradient with semi-transparent violet
-- `backdrop-filter: blur(8px)`
-- Border: 1px solid `rgba(124,58,237,0.3)`
-- Border-radius: 8px
-- Transition: `0.15s ease`
-- Hover: brighter gradient, stronger border
+### Buttons (HTML shell only)
+- The only HTML-shell buttons are the problem panel's; they are not glass buttons. Per the §3 clickable-text rule (Issue #198) they are frameless text in the shared bold-gothic stack — white with the cyan glow, no background, border or radius (the CSS equivalent of `clickableStyle.ts`, in `src/index.css`)
+- Hover: the glow intensifies, using the same blur/alpha formula as the canvas style
 
 ### Touch Control Buttons
 - Desktop: `64px` square
 - Mobile: `52px` square
-- Background: glass gradient (same as above)
+- Background: none — touch input is gesture-based on the canvas (`TouchManager`), so there is no touch-button element to style
 - Touch-action: manipulation (prevent double-tap zoom)
 - Minimum tap target maintained at 48px
 
@@ -305,7 +301,7 @@ The end of a match is not a separate screen. When a match is decided, the game d
 | Beaker | Beaker plate, feather-masked edges, caustics flowing over the board | Game area — the visual focus |
 | Blocks | Translucent glass: transparent body layers + strong surface layers (bevel, specular, rim) | Gameplay pieces |
 | UI panels | Glass blur + subtle shadow (HTML shell); the in-canvas score unit is Nixie artwork on its plinth, not a panel | Controls; score display |
-| Buttons | Glass gradient + border (HTML shell only; the in-canvas title main-stage menu is generated artwork, and its setup-stage / options rows are plain text) | Interactive elements |
+| Buttons | Frameless shared clickable text (§3 clickable-text rule — no glass gradient or border, HTML shell and in-canvas alike; the in-canvas title main-stage menu is generated artwork) | Interactive elements |
 | Overlays | Dark semi-transparent bg | Pause screen, game over, and the result overlay (Issue #150): the `bg` colour (`UI_BG`, `#0f0f1a`) at alpha 0.55 (`RESULT_OVERLAY_DIM_ALPHA`) laid over the frozen final board, so the board stays visible through the dim while the result text reads clearly |
 
 In-canvas depth comes from the photographs themselves and from the glass blocks' surface layers; in the HTML shell, glow effects (box-shadow with color) are the depth cue. Shadows use violet or cyan tints, never pure black.
@@ -320,7 +316,7 @@ In-canvas depth comes from the photographs themselves and from the glass blocks'
 - Keep the title screen minimal: full-bleed title plate, image logo floating top-left, image menu stacked bottom-right, almost no explanatory text
 - Keep the game canvas frameless: no border or glow around it, so the scene artwork runs full-bleed to its edges
 - Keep all HTML-shell transitions at `0.15s`
-- Use glass morphism for HTML-shell buttons and panels
+- Use glass morphism for HTML-shell panels; buttons are frameless clickable text (§3 rule)
 - Ensure touch buttons meet minimum 48px tap targets
 - Distinguish P1 (green) and P2 (amber) consistently
 
@@ -362,7 +358,7 @@ When building new UI elements for amanuma:
 - **Title screen**: Full-bleed dedicated title plate (`title-room.jpg`), generated LED dot-matrix logo image floating top-left, generated menu images stacked bottom-right (no button frames, no hero beaker, no 「終了」 item); the setup stage's dynamic rows stay plain text; minimal explanatory text
 - **Primary accent**: `#7c3aed` (violet) for borders, glows, active states
 - **Secondary accent**: `#06b6d4` (cyan) for highlights, secondary indicators
-- **Glass buttons**: Semi-transparent gradient bg, blur(8px), violet border, 8px radius — HTML shell only
+- **Buttons**: Frameless shared clickable text (§3 clickable-text rule, Issue #198) — no glass gradient, border or radius, in the HTML shell and in-canvas alike
 - **Canvas border**: none — the game canvas has no border, frame or glow; the scene artwork is full-bleed
 - **Touch targets**: 64px desktop / 52px mobile, never below 48px
 - **Player colors**: P1 = `#10b981`, P2 = `#f59e0b` — use consistently
