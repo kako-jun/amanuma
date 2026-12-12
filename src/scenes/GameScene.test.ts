@@ -31,8 +31,18 @@ import {
   singleLayout,
 } from './layout'
 import { nixieUnitLayout, scoreGainForClear } from '../game/scoreDisplay'
-import { AIR_PHASE_MS, SPAWN_ROW } from '../game/spawn'
-import { createInitialGameState, type GameState } from '../types/GameState'
+import { AIR_PHASE_MS, SPAWN_ROW, spawnNextBlock } from '../game/spawn'
+import {
+  buildGameStateFromProblem,
+  createGarbageRng,
+} from '../game/problem'
+import { generateGarbageValue } from '../game/seededRng'
+import type { ProblemDefinition } from '../types/Problem'
+import {
+  createInitialGameState,
+  type BlockValue,
+  type GameState,
+} from '../types/GameState'
 import {
   deserializeGameState,
   serializeGameState,
@@ -1475,5 +1485,115 @@ describe('GameScene の問題配線 (Issue #169)', () => {
 
     expect(state.status).toBe('playing')
     expect(state.nextBlocks[1]).toEqual(stubPiece)
+  })
+
+  it('P169-GS-02: R リスタートで盤面のライブソース (配布列 + お邪魔 RNG) が再構築した問題へ再バインドされ、配布列とお邪魔列が先頭から再現される (レビュー MUST-1)', async () => {
+    // 盤面は空、配布は 5/6 の単体ピース交互 (合計 7 の消去は起きず、
+    // 7 も出ないため問題は終わらない)。シードはお邪魔列を決める。
+    const problem: ProblemDefinition = {
+      version: 1,
+      id: 'rst-single',
+      cols: 5,
+      rows: 10,
+      board: Array.from({ length: 10 }, () => '.....'),
+      seed: 'rst-seed',
+      dealt: [5, 6, 5, 6, 5, 6, 5, 6].map(v => ({
+        shape: 'single' as const,
+        values: [v as BlockValue],
+      })),
+      goal: { type: 'make777' },
+    }
+    type Sources = {
+      pieceSource: () => GameState['nextBlocks'][number]
+      garbageRng: () => number
+    }
+    scene = new GameScene(null)
+    // main.ts の配線と同じ形: build が新しいビルドのソース一式を
+    // latest へ差し替え、プロバイダがそれを restart へ渡す。
+    let latest: Sources | null = null
+    scene.setRestartSource({
+      build: () => {
+        const reb = buildGameStateFromProblem(problem)
+        if (!reb.ok) return null
+        latest = {
+          pieceSource: reb.value.pieceSource,
+          garbageRng: reb.value.garbageRng,
+        }
+        return reb.value.state
+      },
+    })
+    scene.setRestartSourcesProvider(() => latest)
+    const built = buildGameStateFromProblem(problem)
+    if (!built.ok) throw new Error(built.error)
+    latest = {
+      pieceSource: built.value.pieceSource,
+      garbageRng: built.value.garbageRng,
+    }
+    scene.setProblemGoal(problem.goal)
+    scene.setSeededSources({
+      pieceSource: built.value.pieceSource,
+      garbageRng: built.value.garbageRng,
+    })
+    const state = built.value.state
+    spawnNextBlock(state, Math.random, built.value.pieceSource)
+    scene.initWithState(state)
+
+    // ランを進める: 1 手ロックして配布列を 4 個目まで消費し、
+    // お邪魔 RNG も 2 個分進める (リスタート前のソース位置をずらす)。
+    scene.board.tryHardDrop()
+    await waitForCondition(
+      () => scene!.board.getMovesUsed() === 1 && state.fallingBlock !== null
+    )
+    scene.board.garbageReceived(2)
+
+    const keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    const unsub = scene.attachInputs(keyboard, null)
+    try {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'r',
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+      const restarted = scene.getState()
+      expect(restarted).not.toBeNull()
+      expect(restarted).not.toBe(state)
+      if (restarted === null) return
+
+      // リスタート直後のキューと落下ピースは、新鮮なビルド + スポーン
+      // と完全一致する (配布列が先頭から再現される)。
+      const fresh = buildGameStateFromProblem(problem)
+      if (!fresh.ok) throw new Error(fresh.error)
+      spawnNextBlock(fresh.value.state, Math.random, fresh.value.pieceSource)
+      expect(restarted.nextBlocks).toEqual(fresh.value.state.nextBlocks)
+      expect(restarted.fallingBlock?.cells).toEqual(
+        fresh.value.state.fallingBlock?.cells
+      )
+
+      // お邪魔列も先頭から再現される (前ランの続きではない)。
+      const freshGarbage = createGarbageRng('rst-seed')
+      const expectedGarbage = Array.from({ length: 3 }, () =>
+        generateGarbageValue(freshGarbage)
+      )
+      scene.board.garbageReceived(3)
+      expect(scene.board.getPendingGarbageIn()).toEqual(expectedGarbage)
+
+      // リスタート後のロック補充も再バインドされたソースの続き
+      // (配布 4 個目 = 6) で、前ランの消費済みソースではない。
+      scene.board.tryHardDrop()
+      await waitForCondition(
+        () =>
+          scene!.board.getMovesUsed() === 1 && restarted.fallingBlock !== null
+      )
+      expect(restarted.nextBlocks).toEqual([
+        singleCellPiece(5),
+        singleCellPiece(6),
+      ])
+    } finally {
+      unsub()
+      keyboard.detach()
+    }
   })
 })

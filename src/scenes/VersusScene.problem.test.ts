@@ -15,13 +15,39 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { VersusScene } from './VersusScene'
+import { createVersusRestartSource } from './versusRestartSource'
 import type { PlayerBoard } from './PlayerBoard'
-import { createInitialGameState } from '../types/GameState'
-import { buildGameStateFromProblem } from '../game/problem'
+import { KeyboardManager } from '../input/KeyboardManager'
+import {
+  createInitialGameState,
+  type BlockValue,
+  type GameState,
+} from '../types/GameState'
+import { spawnNextBlock } from '../game/spawn'
+import { singleCellPiece } from '../game/piece'
+import {
+  buildGameStateFromProblem,
+  createGarbageRng,
+} from '../game/problem'
+import { generateGarbageValue } from '../game/seededRng'
 import type {
   ProblemAttemptOutcome,
   ProblemDefinition,
 } from '../types/Problem'
+
+const wait = (ms: number): Promise<void> =>
+  new Promise(resolve => setTimeout(resolve, ms))
+
+/** 状態変化ベースの完了待ち (VersusScene.test.ts の waitForCondition と同型)。 */
+async function waitForCondition(cond: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5000
+  while (!cond()) {
+    if (Date.now() > deadline) {
+      throw new Error('waitForCondition: 条件が満たされなかった')
+    }
+    await wait(5)
+  }
+}
 
 interface VersusSceneInternals {
   transferGarbage(from: PlayerBoard, to: PlayerBoard): void
@@ -182,5 +208,128 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
     scene.setProblemGoal(null)
     expect(scene.p1.getProblemGoal()).toBeNull()
     expect(scene.p2.getProblemGoal()).toBeNull()
+  })
+
+  it('P169-VS-06: R リスタートで両盤面のライブソース (配布列 + お邪魔 RNG) が再構築した問題へ再バインドされ、配布列とお邪魔列が先頭から再現される (レビュー MUST-1)', async () => {
+    // シングル側 GS-02 と同じ問題 (空盤面 + 5/6 交互配布 + シード)。
+    const problem: ProblemDefinition = {
+      version: 1,
+      id: 'rst-versus',
+      cols: 5,
+      rows: 10,
+      board: Array.from({ length: 10 }, () => '.....'),
+      seed: 'rst-seed',
+      dealt: [5, 6, 5, 6, 5, 6, 5, 6].map(v => ({
+        shape: 'single' as const,
+        values: [v as BlockValue],
+      })),
+      goal: { type: 'make777' },
+      versus: true,
+    }
+    type Sources = {
+      pieceSource: () => GameState['nextBlocks'][number]
+      garbageRng: () => number
+    }
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    // main.ts の配線と同じ形: 2 回の build のソース一式を順に集め、
+    // 揃った時点で latest へ差し替える。プロバイダが restart へ渡す。
+    let latest: { p1: Sources; p2: Sources } | null = null
+    const pending: Sources[] = []
+    scene.setRestartSource(
+      createVersusRestartSource(() => {
+        const r = buildGameStateFromProblem(problem)
+        if (!r.ok) return r
+        pending.push({
+          pieceSource: r.value.pieceSource,
+          garbageRng: r.value.garbageRng,
+        })
+        if (pending.length === 2) {
+          latest = { p1: pending[0], p2: pending[1] }
+          pending.length = 0
+        }
+        return { ok: true, state: r.value.state }
+      })
+    )
+    scene.setRestartSourcesProvider(() => latest)
+    const b1 = buildGameStateFromProblem(problem)
+    const b2 = buildGameStateFromProblem(problem)
+    if (!b1.ok || !b2.ok) throw new Error('problem build failed')
+    latest = {
+      p1: {
+        pieceSource: b1.value.pieceSource,
+        garbageRng: b1.value.garbageRng,
+      },
+      p2: {
+        pieceSource: b2.value.pieceSource,
+        garbageRng: b2.value.garbageRng,
+      },
+    }
+    scene.setProblemGoal(problem.goal)
+    scene.setSeededSources(
+      { pieceSource: b1.value.pieceSource, garbageRng: b1.value.garbageRng },
+      { pieceSource: b2.value.pieceSource, garbageRng: b2.value.garbageRng }
+    )
+    spawnNextBlock(b1.value.state, Math.random, b1.value.pieceSource)
+    spawnNextBlock(b2.value.state, Math.random, b2.value.pieceSource)
+    scene.initWithStates(b1.value.state, b2.value.state)
+
+    // P1 のランを進める: 1 手ロックして配布列を消費し、お邪魔 RNG も進める。
+    scene.p1.tryHardDrop()
+    await waitForCondition(
+      () =>
+        scene!.p1.getMovesUsed() === 1 &&
+        scene!.p1.getState()?.fallingBlock !== null
+    )
+    scene.p1.garbageReceived(2)
+
+    const keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    const unsub = scene.attachInputs(keyboard, null)
+    try {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'r',
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+      const p1State = scene.p1.getState()
+      const p2State = scene.p2.getState()
+      expect(p1State).not.toBeNull()
+      expect(p2State).not.toBeNull()
+      if (p1State === null || p2State === null) return
+      // 両盤面とも配布列が先頭から再現される (スポーン後のキュー)。
+      expect(p1State.nextBlocks).toEqual([
+        singleCellPiece(6),
+        singleCellPiece(5),
+      ])
+      expect(p2State.nextBlocks).toEqual([
+        singleCellPiece(6),
+        singleCellPiece(5),
+      ])
+
+      // P1 のお邪魔列も先頭から再現される (前ランの続きではない)。
+      const freshGarbage = createGarbageRng('rst-seed')
+      const expectedGarbage = Array.from({ length: 3 }, () =>
+        generateGarbageValue(freshGarbage)
+      )
+      scene.p1.garbageReceived(3)
+      expect(scene.p1.getPendingGarbageIn()).toEqual(expectedGarbage)
+
+      // リスタート後のロック補充も再バインドされたソースの続き
+      // (配布 4 個目 = 6) で、前ランの消費済みソースではない。
+      scene.p1.tryHardDrop()
+      await waitForCondition(
+        () =>
+          scene!.p1.getMovesUsed() === 1 && p1State.fallingBlock !== null
+      )
+      expect(p1State.nextBlocks).toEqual([
+        singleCellPiece(5),
+        singleCellPiece(6),
+      ])
+    } finally {
+      unsub()
+      keyboard.detach()
+    }
   })
 })

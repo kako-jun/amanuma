@@ -125,20 +125,37 @@ export class VersusScene extends Container {
    * 一切送らない (スコア条件を満たしても送らない)。
    */
   private garbageEnabled = true
-  /** リスタート直前に最新ソースを引くプロバイダ (Issue #169)。 */
-  private restartPieceSourceProvider:
+  /**
+   * リスタート直前に最新の決定的ソース一式を引くプロバイダ (Issue #169)。
+   * リスタートの build が新しい問題ビルドを作った場合、そのビルドの
+   * ソースで両盤面を再バインドするために使う (レビュー MUST-1:
+   * 配布列だけでなくお邪魔 RNG も再構築した問題のものへ差し替える)。
+   */
+  private restartSourcesProvider:
     | (() => {
-        p1: (() => import('../types/GameState').QueuedPiece) | null
-        p2: (() => import('../types/GameState').QueuedPiece) | null
+        p1: {
+          pieceSource: (() => import('../types/GameState').QueuedPiece) | null
+          garbageRng: (() => number) | null
+        } | null
+        p2: {
+          pieceSource: (() => import('../types/GameState').QueuedPiece) | null
+          garbageRng: (() => number) | null
+        } | null
       } | null)
     | null = null
-  /** リスタート時のスポーン補充に使うピースソース (Issue #169)。 */
-  private p1SpawnPieceSource:
-    | (() => import('../types/GameState').QueuedPiece)
-    | null = null
-  private p2SpawnPieceSource:
-    | (() => import('../types/GameState').QueuedPiece)
-    | null = null
+  /**
+   * 現在のランの決定的ソース一式 (Issue #169、プレイヤーごと)。
+   * リスタート時の再バインドとスポーン補充に使う。未設定 (通常対戦)
+   * は両方 null。
+   */
+  private p1SpawnSources: {
+    pieceSource: (() => import('../types/GameState').QueuedPiece) | null
+    garbageRng: (() => number) | null
+  } = { pieceSource: null, garbageRng: null }
+  private p2SpawnSources: {
+    pieceSource: (() => import('../types/GameState').QueuedPiece) | null
+    garbageRng: (() => number) | null
+  } = { pieceSource: null, garbageRng: null }
 
   constructor(
     callbacks: VersusSceneCallbacks = {},
@@ -328,16 +345,26 @@ export class VersusScene extends Container {
     this.restartSource = source
   }
 
-  /** リスタート用ピースソースのプロバイダを設定する (Issue #169)。 */
-  setRestartPieceSourceProvider(
+  /** リスタート用ソース一式のプロバイダを設定する (Issue #169)。 */
+  setRestartSourcesProvider(
     provider:
       | (() => {
-          p1: (() => import('../types/GameState').QueuedPiece) | null
-          p2: (() => import('../types/GameState').QueuedPiece) | null
+          p1: {
+            pieceSource:
+              | (() => import('../types/GameState').QueuedPiece)
+              | null
+            garbageRng: (() => number) | null
+          } | null
+          p2: {
+            pieceSource:
+              | (() => import('../types/GameState').QueuedPiece)
+              | null
+            garbageRng: (() => number) | null
+          } | null
         } | null)
       | null
   ): void {
-    this.restartPieceSourceProvider = provider
+    this.restartSourcesProvider = provider
   }
 
   /** お邪魔送信の ON/OFF を切り替える (Issue #169、問題対戦用)。 */
@@ -368,8 +395,14 @@ export class VersusScene extends Container {
   ): void {
     this.p1.setSeededSources(p1)
     this.p2.setSeededSources(p2)
-    this.p1SpawnPieceSource = p1.pieceSource ?? null
-    this.p2SpawnPieceSource = p2.pieceSource ?? null
+    this.p1SpawnSources = {
+      pieceSource: p1.pieceSource ?? null,
+      garbageRng: p1.garbageRng ?? null,
+    }
+    this.p2SpawnSources = {
+      pieceSource: p2.pieceSource ?? null,
+      garbageRng: p2.garbageRng ?? null,
+    }
   }
 
   /** 1 フレームぶんの更新。両プレイヤーを進める。 */
@@ -536,19 +569,46 @@ export class VersusScene extends Container {
     if (source === null) return
     const next = source.build()
     if (next === null) return
+    // 両盤面のライブソースを再構築したランへ再バインドする
+    // (Issue #169 レビュー MUST-1、GameScene.restart と同じ規則)。
+    // build が新しい問題ビルドを作った場合はプロバイダ経由でその
+    // 新鮮なソース一式 (配布列 + お邪魔 RNG) を引き、両盤面へ設定
+    // し直す。これを欠くと以降のスポーン補充とお邪魔値が前ランの
+    // ソースの続きから出てしまい、シード付きランが再現しなくなる。
+    // 通常対戦では両方 null になり、盤面は既定 (Math.random) へ戻る。
+    const provided = this.restartSourcesProvider?.() ?? null
+    const p1Sources =
+      provided !== null && provided.p1 !== null
+        ? provided.p1
+        : this.p1SpawnSources
+    const p2Sources =
+      provided !== null && provided.p2 !== null
+        ? provided.p2
+        : this.p2SpawnSources
+    if (provided !== null) {
+      this.p1SpawnSources = p1Sources
+      this.p2SpawnSources = p2Sources
+    }
+    this.p1.setSeededSources({
+      pieceSource: p1Sources.pieceSource ?? undefined,
+      garbageRng: p1Sources.garbageRng ?? undefined,
+    })
+    this.p2.setSeededSources({
+      pieceSource: p2Sources.pieceSource ?? undefined,
+      garbageRng: p2Sources.garbageRng ?? undefined,
+    })
     // スポーン処理は src/game/spawn.ts に一本化 (Issue #68)。スポーンは
     // 空中へ常に行うため、リスタート直後も無条件に補充できる
     // (GameScene.restart と同じ扱い)。
-    const provided = this.restartPieceSourceProvider?.()
     spawnNextBlock(
       next.p1State,
       Math.random,
-      provided?.p1 ?? this.p1SpawnPieceSource ?? undefined
+      p1Sources.pieceSource ?? undefined
     )
     spawnNextBlock(
       next.p2State,
       Math.random,
-      provided?.p2 ?? this.p2SpawnPieceSource ?? undefined
+      p2Sources.pieceSource ?? undefined
     )
     this.initWithStates(next.p1State, next.p2State)
   }
