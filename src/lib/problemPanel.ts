@@ -110,7 +110,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   const verificationLabel = el('span', 'problem-panel__seed', '')
   verificationLabel.hidden = true
   // 現在の目標表示 (Issue #200)。目標が無いときは無表示。
-  const goalLabel = el('span', 'problem-panel__seed', '')
+  const goalLabel = el('span', 'problem-panel__goal', '')
   goalLabel.hidden = true
   const copySeedButton = el(
     'button',

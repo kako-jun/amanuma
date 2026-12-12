@@ -147,6 +147,7 @@ body {
 .problem-panel__button:hover {
   text-shadow: 0 0 3.06px rgba(165, 232, 250, 0.95);
 }
-.problem-panel__seed {
+.problem-panel__seed,
+.problem-panel__goal {
   font-variant-numeric: tabular-nums;
 }
