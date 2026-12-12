@@ -278,6 +278,15 @@ export async function solveProblem(
   const moveLimit = solverMoveLimit(problem, options)
   if (moveLimit <= 0) return { status: 'unverified', nodesExplored: 0 }
 
+  // ノード予算が 0 以下では 1 展開もできないため、状態構築の前に
+  // 早期 return する。これが無いと実効手数上限が 0 以下になって
+  // 下の決定的ゲート (dealt.length < effectiveLimit) が発火せず、
+  // シードなし・dealt 空の問題で buildGameStateFromProblem の
+  // 初期キュー生成が Math.random を消費してしまう (結果は
+  // unverified のままでも、「ソルバーは Math.random を一切
+  // 消費しない」という不変条件が破れる)。
+  if (maxNodes <= 0) return { status: 'unverified', nodesExplored: 0 }
+
   // 実効手数上限 (M2): BFS の深さは展開したノード数を超えられない
   // ため、深さをノード予算で頭打ちにしても結論は変わらない。
   // 巨大な maxMoves (例: 細工された scoreWithinMoves) でも、確保や

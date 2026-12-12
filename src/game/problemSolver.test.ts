@@ -405,6 +405,32 @@ describe('決定的ゲート・遅延生成・深さ別枝刈り (Issue #175 レ
     }
   })
 
+  it('P175-SLV-38: シードなし dealt 空 + maxNodes:0 でも Math.random を消費せず unverified (退化予算の早期 return)', async () => {
+    // 回帰: maxNodes <= 0 では実効手数上限が 0 になり決定的ゲート
+    // (dealt.length < effectiveLimit) が発火しないため、早期 return
+    // が無いと buildGameStateFromProblem の初期キュー生成が
+    // Math.random を引いてしまう (probe: seedless + dealt: [] で
+    // 4 回)。予算 0 以下では状態構築自体を行わないことで塞ぐ。
+    let calls = 0
+    const spy = vi.spyOn(Math, 'random').mockImplementation(() => {
+      calls++
+      throw new Error('Math.random must not be consumed by the solver')
+    })
+    try {
+      const problem = baseProblem({
+        id: 'fx-38',
+        board: [...EMPTY_ROWS_9, '77...'],
+        dealt: [],
+      })
+      const result = await solveProblem(problem, { maxNodes: 0 })
+      assertTwoState(result)
+      expect(result).toEqual({ status: 'unverified', nodesExplored: 0 })
+      expect(calls).toBe(0)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('P175-SLV-35: 巨大な maxMoves でも予算が即座に bind する (遅延生成 + 実効上限のクランプ)', async () => {
     // maxMoves 2,000,000 を事前に実体化すると予算チェック前に
     // ハングする。実効上限は min(maxMoves, maxNodes) = 1 に
