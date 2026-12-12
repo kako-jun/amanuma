@@ -64,7 +64,7 @@ MENU_GLOW_BLUR_PX = 14
 MENU_ITEMS: list[tuple[str, str, str]] = [
     ("continue", "つづきから", "CONTINUE"),
     ("single", "シングル", "SINGLE"),
-    ("versus", "対戦", "VERSUS"),
+    ("versus", "バトル", "BATTLE"),
     ("options", "設定", "SETTINGS"),
 ]
 

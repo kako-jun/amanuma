@@ -14,6 +14,10 @@
   - P1 の Next パネル横の空きは 52px → 84px になり、英語ラベル「ON DECK」(61.9px 幅) を置いた場合でも P2 盤面まで 22.1px のクリアランスが残る寸法になった (なお #73 の最終決定でラベル自体は撤去された)
 ## Unreleased
 
+- **タイトルメニューの右マージンを 8px にし、対戦の表示名を「バトル / BATTLE」に変えた (#193)**
+  - メイン段メニューの右マージンを 20px → 8px に変更 (ロゴの左マージン 20px は不変)。#186 の共有定数 `TITLE_EDGE_MARGIN_PX` は廃止し、`TITLE_LOGO_MARGIN_PX = 20` / `TITLE_MENU_RIGHT_MARGIN_PX = 8` の別定数にした (ユーザーの明示指定による意図的な非対称)
+  - モードの表示名のみ変更: タイトルメニュー画像 (`title-menu-{ja,en}-versus.png`、ファイル名は不変) を「バトル」/「BATTLE」で再生成し、`TITLE_MENU_LABELS`・関連ドキュメントの表示名も追随させた。内部値 `versus`・セーブ形式・棋譜データ形式は不変
+
 - **PWA 対応を追加した (#196)**
   - 姉妹アプリ esuna の方式に倣い、`public/manifest.webmanifest` (name/short_name は `amanuma`、theme_color / background_color は `#0f0f1a`、display は standalone) と `public/sw.js` (network-first + ランタイムキャッシュ、CACHE_NAME はビルド時に JST のビルド日を `amanuma-YYYY-MM-DD` へスタンプ) を追加し、`index.html` から manifest リンク + apple-touch-icon + Service Worker 登録を行うようにした。ビルドスクリプト (`package.json` の `build`) に esuna と同じ dist/sw.js へのスタンプ工程を追加した
   - orientation は esuna の portrait と異なり `any` とした (amanuma は縦長 / 横長レイアウトの両対応のため)

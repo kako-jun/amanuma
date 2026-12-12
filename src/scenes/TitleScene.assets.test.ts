@@ -297,7 +297,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     }
     expect(all.map(e => e.label)).toEqual([
       'SINGLE',
-      'VERSUS',
+      'BATTLE',
       'SETTINGS',
       'CONTINUE',
     ])
@@ -328,7 +328,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     }
     expect(all.map(e => e.label)).toEqual([
       'シングル',
-      '対戦',
+      'バトル',
       '設定',
       'つづきから',
     ])
@@ -356,7 +356,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     // テクスチャが無い行の表示幅は構築時 (初期値) と同じ 0 になり、
     // 前の言語 (ja) の幅は残らない。
     expect(versus.displayWidth).toBe(0)
-    expect(versus.label).toBe('VERSUS')
+    expect(versus.label).toBe('BATTLE')
     // 他の行は通常通り en セットへ差し替わる。
     for (const kind of ['single', 'options', 'continue'] as const) {
       const entry = byAction.get(kind)!
@@ -376,7 +376,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
       jaVersusTex.width * (88 / jaVersusTex.height),
       10
     )
-    expect(versus.label).toBe('対戦')
+    expect(versus.label).toBe('バトル')
   })
 
   it('T112-25b: ロゴだけある (背景欠落) 場合、ロゴは左上に置かれ bgSprite / grade は null', () => {

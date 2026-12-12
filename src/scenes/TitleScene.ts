@@ -16,7 +16,7 @@
  *   ビーカー演出には触れない。
  * - メイン段のメニューは生成画像の行 (大きな太字 + 柔らかい
  *   グロー) を右下に積み、右端で揃える。常設行は シングル /
- *   対戦 / 設定 の 3 行で、「終了」行は無い (ブラウザでは閉じる
+ *   バトル / 設定 の 3 行で、「終了」行は無い (ブラウザでは閉じる
  *   意味を持たないため Issue #112 で廃止)。
  * - hover / 選択フィードバック: 画像行は色味を淡いシアンへ
  *   寄せる tint 変化 + 下線グラフィックで応答する (旧テキスト行の
@@ -118,13 +118,13 @@ export const TITLE_MENU_LABELS: Record<
   ja: {
     continue: 'つづきから',
     single: 'シングル',
-    versus: '対戦',
+    versus: 'バトル',
     options: '設定',
   },
   en: {
     continue: 'CONTINUE',
     single: 'SINGLE',
-    versus: 'VERSUS',
+    versus: 'BATTLE',
     options: 'SETTINGS',
   },
 }
@@ -206,12 +206,12 @@ export class TitleScene extends Container {
   private continueEntry: MenuEntry | null = null
   private continueAvailable = false
   /**
-   * 現在の段 (Issue #108): 'main' = シングル/対戦/設定、
-   * 'setup' = モード/難易度選択。シングル/対戦を選ぶと即開始せず
+   * 現在の段 (Issue #108): 'main' = シングル/バトル/設定、
+   * 'setup' = モード/難易度選択。シングル/バトルを選ぶと即開始せず
    * 選択段へ進み、「はじめる」で初めて開始する。
    */
   private stage: 'main' | 'setup' = 'main'
-  /** 選択段で開始待ちの種別 (シングル / 対戦)。 */
+  /** 選択段で開始待ちの種別 (シングル / バトル)。 */
   private pendingKind: 'single' | 'versus' = 'single'
   /** 現在のラン設定 (Issue #108)。既定は タイムアタック / やさしい (Issue #148)。 */
   private selection: RunSelection = { mode: 'timeAttack', difficulty: 'easy' }
@@ -467,7 +467,7 @@ export class TitleScene extends Container {
     return this.pendingKind
   }
 
-  /** シングル / 対戦の選択段へ進む (Issue #108)。即開始はしない。 */
+  /** シングル / バトルの選択段へ進む (Issue #108)。即開始はしない。 */
   private openSetup(kind: 'single' | 'versus'): void {
     this.soundManager?.playSfx('ui-select')
     this.pendingKind = kind
@@ -695,7 +695,7 @@ export class TitleScene extends Container {
       entry.onTap()
       return
     }
-    // メイン段の シングル / 対戦 は Issue #108 で選択段へ進むだけ
+    // メイン段の シングル / バトル は Issue #108 で選択段へ進むだけ
     // (開始は「はじめる」)。
     if (target === this.entries && entry.action === 'single') {
       this.openSetup('single')
