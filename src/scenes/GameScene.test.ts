@@ -30,7 +30,7 @@ import {
   scoreDisplayAnchor,
   singleLayout,
 } from './layout'
-import { nixieUnitLayout } from '../game/scoreDisplay'
+import { nixieUnitLayout, scoreGainForClear } from '../game/scoreDisplay'
 import { AIR_PHASE_MS, SPAWN_ROW } from '../game/spawn'
 import { createInitialGameState, type GameState } from '../types/GameState'
 import {
@@ -292,6 +292,10 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
   it('QA109-36: 経過時間は initWithState を起点にプレイ中だけ進み、ポーズで止まり、再初期化で 0 に戻る', () => {
     scene = new GameScene(null)
     const state = freshState()
+    // Issue #148 (NIX-04): 本テストは表示器の内部時計の固定。
+    // 既定が timeAttack になると state 駆動に切り替わるため、
+    // 内部時計が残る scoreAttack を明示する (state 駆動は NIX-02)。
+    state.mode = 'scoreAttack'
     scene.initWithState(state)
     const display = scoreDisplayOf(scene)
     expect(display.getElapsedMs()).toBe(0)
@@ -309,7 +313,9 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     expect(display.getTimeString()).toBe('01:02')
 
     // 再初期化 (R リスタート・復元起動と同じ経路) で 0 に戻る。
-    scene.initWithState(freshState())
+    const reinited = freshState()
+    reinited.mode = 'scoreAttack'
+    scene.initWithState(reinited)
     expect(display.getElapsedMs()).toBe(0)
     expect(display.getTimeString()).toBe('00:00')
   })
@@ -346,6 +352,11 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
     scene = new GameScene(null)
     const state = sevenOnlyState()
+    // Issue #148: 本テストの意図 (console ノイズ無しの一連フロー) は
+    // モード非依存。既定 timeAttack では 7 全消しでクリア終了し
+    // 「次スポーンして playing が続く」前提が崩れるため scoreAttack
+    // を明示する。
+    state.mode = 'scoreAttack'
     scene.initWithState(state)
 
     scene.update(ticker(16)) // 着地。
@@ -417,6 +428,7 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     const display = scoreDisplayOf(scene)
 
     const state = freshState()
+    state.mode = 'scoreAttack' // Issue #148 (NIX-04): 内部時計の固定のため明示。
     scene.initWithState(state)
     scene.update(ticker(30_000))
     expect(display.getTimeString()).toBe('00:30')
@@ -429,6 +441,7 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
 
     // cleared でも同じく凍結する。
     const clearedState = freshState()
+    clearedState.mode = 'scoreAttack'
     scene.initWithState(clearedState)
     scene.update(ticker(30_000))
     expect(display.getTimeString()).toBe('00:30')
@@ -441,12 +454,17 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
 
   it('QA109-40: score 500 の復元 state で initWithState すると時計は 0 から、スコアは 500 で表示される', () => {
     scene = new GameScene(null)
-    scene.initWithState(freshState())
+    // Issue #148 (NIX-04): 「時計は 0 から」は内部時計 (scoreAttack) の
+    // 固定。timeAttack の復元は保存済み elapsedMs を出す (NIX-03)。
+    const first = freshState()
+    first.mode = 'scoreAttack'
+    scene.initWithState(first)
     scene.update(ticker(61_000)) // 先に時計を進めておく。
     const display = scoreDisplayOf(scene)
     expect(display.getTimeString()).toBe('01:01')
 
     const restored = freshState()
+    restored.mode = 'scoreAttack'
     restored.score = 500
     scene.initWithState(restored)
 
@@ -861,8 +879,9 @@ describe('GameScene のモード別 HUD とリスタート (TD108, Issue #108)',
    *
    * Issue #109 との統合 (マージ解消): HUD は plain text の `scoreText`
    * ではなくニキシー管表示器が担うため、TD108 の観測点も表示器側へ
-   * 移した。タイムアタックでは表示器が `time` モード (経過時間のみ、
-   * スコア行なし) に切り替わり、時刻は `state.elapsedMs` 駆動になる。
+   * 移した。Issue #148 で表示器は常時 `full` に統一され、タイム
+   * アタックでもスコア行を持つ。時刻はタイムアタックでは
+   * `state.elapsedMs` 駆動、スコアアタックでは表示器の内部時計。
    * ゲーム中 HUD の時刻整形は表示器の `MM:SS` (ミリ秒の精度は
    * ResultScene の `TIME: M:SS.mmm` 表示が担う)。
    */
@@ -877,57 +896,104 @@ describe('GameScene のモード別 HUD とリスタート (TD108, Issue #108)',
     return { score: display.fallbackScore, time: display.fallbackTime }
   }
 
-  it('TD108-TIME-06: HUD はタイムアタックでニキシー管 time モード (経過時間のみ)、お題/スコアアタックで full モード (スコア) になる', () => {
+  it('NIX-01 (旧 TD108-TIME-06): 表示は常時 full で、タイムアタックでもスコア行があり、表示器インスタンスはモードを跨いで同一', () => {
     scene = new GameScene(null)
+    const display = scoreDisplayOf(scene)
 
     const ta = freshState()
     ta.mode = 'timeAttack'
+    ta.score = 250
     ta.elapsedMs = 0
     ta.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
     scene.initWithState(ta)
-    // タイムアタック: 表示器は time モードでスコア行を持たず、
-    // 経過時間は state.elapsedMs (0) から出す。
-    expect(fallbackRowsOf(scene).score).toBeNull()
+    // Issue #148: ニキシー表示は常時 'full'。タイムアタックでも
+    // スコア行 (フォールバック 'SCORE: 250' / '000250') と時間行の
+    // 両方を持つ (旧仕様の time モード = スコア行なし、は廃止)。
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 250')
+    expect(display.getScoreString()).toBe('000250')
     expect(fallbackRowsOf(scene).time?.text).toBe('00:00')
-    expect(scoreDisplayOf(scene).getTimeString()).toBe('00:00')
-
-    // 経過時間が進むと表示も追随する (state.elapsedMs 駆動)。
-    scene.update(ticker(1500))
-    expect(scene.getState()?.elapsedMs).toBe(1500)
-    expect(scoreDisplayOf(scene).getElapsedMs()).toBe(1500)
-    expect(scoreDisplayOf(scene).getTimeString()).toBe('00:01')
-    expect(fallbackRowsOf(scene).time?.text).toBe('00:01')
-
-    const puzzle = freshState()
-    puzzle.mode = 'puzzle'
-    puzzle.score = 0
-    scene.initWithState(puzzle)
-    // お題: 表示器は full モードに戻り、スコアを出す。
-    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 0')
-    expect(scoreDisplayOf(scene).getScoreString()).toBe('000000')
+    expect(display.getTimeString()).toBe('00:00')
 
     const sa = freshState()
     sa.mode = 'scoreAttack'
     sa.score = 250
     scene.initWithState(sa)
     expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 250')
-    expect(scoreDisplayOf(scene).getScoreString()).toBe('000250')
+    expect(display.getScoreString()).toBe('000250')
+
+    const ta2 = freshState()
+    ta2.mode = 'timeAttack'
+    ta2.score = 250
+    scene.initWithState(ta2)
+    // モード切替で表示器は作り直されない (同一インスタンス)。
+    expect(scoreDisplayOf(scene)).toBe(display)
   })
 
-  it('TD108-TIME-07: 復元したタイムアタックは update 前から保存済み elapsedMs を表示する', () => {
+  it('NIX-02: タイムアタックの経過時間は state 駆動で、二重加算されず state.elapsedMs と完全一致する', () => {
+    scene = new GameScene(null)
+    const ta = freshState()
+    ta.mode = 'timeAttack'
+    ta.score = 250
+    ta.elapsedMs = 0
+    ta.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
+    scene.initWithState(ta)
+    const display = scoreDisplayOf(scene)
+
+    scene.update(ticker(1500))
+    // 表示器の内部時計ではなく state.elapsedMs への同期なので、
+    // 1500ms の update で表示はちょうど 1500 (二重加算なら 3000)。
+    expect(scene.getState()?.elapsedMs).toBe(1500)
+    expect(display.getElapsedMs()).toBe(1500)
+    expect(display.getElapsedMs()).toBe(scene.getState()?.elapsedMs)
+    expect(display.getTimeString()).toBe('00:01')
+    // スコア行は現在のスコアを出す。
+    expect(display.getScoreString()).toBe('000250')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 250')
+  })
+
+  it('NIX-03 (旧 TD108-TIME-07): 復元したタイムアタックは update 前から保存済み elapsedMs とスコアを表示する', () => {
     scene = new GameScene(null)
 
     const restored = freshState()
     restored.mode = 'timeAttack'
     restored.elapsedMs = 65_000
+    restored.score = 500
     restored.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
     scene.initWithState(restored)
 
     // update() を一切呼ばなくても、initWithState の reset → refresh
-    // 同期で表示器は保存時点の経過時間 (65 秒 = 01:05) を出している。
+    // 同期で表示器は保存時点の経過時間 (65 秒 = 01:05) とスコアを
+    // 出している。
     expect(scoreDisplayOf(scene).getElapsedMs()).toBe(65_000)
     expect(scoreDisplayOf(scene).getTimeString()).toBe('01:05')
     expect(fallbackRowsOf(scene).time?.text).toBe('01:05')
+    expect(scoreDisplayOf(scene).getScoreString()).toBe('000500')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 500')
+  })
+
+  it('NIX-05: タイムアタックでも最後の 7 でない消去の差分 (+N) が表示され、スコア文字列が更新される', async () => {
+    scene = new GameScene(null)
+    const state = twoChainState()
+    state.mode = 'timeAttack'
+    // 最後の 7 ではないことを保証する残存 7 (連鎖には参加しない)。
+    state.board[0][0] = 7
+    scene.initWithState(state)
+    const display = scoreDisplayOf(scene)
+
+    scene.update(ticker(16)) // 着地 → 連鎖開始 (QA109-37 と同じ盤面)。
+    await waitForCondition(
+      () => state.score === 190 && state.fallingBlock !== null
+    )
+    scene.update(ticker(16))
+
+    // 2 連鎖の加点は scoreGainForClear の合計と一致し、差分表示にも届く。
+    const expectedGain = scoreGainForClear(2, 1) + scoreGainForClear(2, 2)
+    expect(expectedGain).toBe(190)
+    expect(state.score).toBe(expectedGain)
+    expect(state.status).toBe('playing') // 7 が残るためクリアではない。
+    expect(display.getDeltaString()).toBe(`+${expectedGain}`)
+    expect(display.getScoreString()).toBe('000190')
+    expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 190')
   })
 
   it('TD108-SER-08: シングルのリスタートはお題とラン設定を保持し、計測をリセットする', () => {
@@ -1223,6 +1289,103 @@ describe('GameScene の復元ラウンドトリップ (TC133, Issue #133)', () =
     scene.initWithState(restored)
     // update() を回さない初期化直後の観測: 復元した局面がそのまま保持される。
     expect(scene.getState()).toEqual(original)
+  })
+})
+
+/**
+ * シングルプレイ不変 (Issue #147 テスト設計 TD147-18)。
+ *
+ * GameScene は PlayerBoard を rng 無指定で作り、リスタートも
+ * `spawnNextBlock(nextState, Math.random)` を使う。共有列は対戦専用で、
+ * シングルには一切混入しない。Math.random を stub に差し替えると
+ * 全スポーンが決定的に再現できることで、そのことを間接的に縛る
+ * (シード概念が GameScene の公開面に無いこともあわせて確認する)。
+ */
+describe('GameScene のシングル不変 (Issue #147)', () => {
+  let scene: GameScene | null = null
+  let keyboard: KeyboardManager | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    unsub?.()
+    unsub = null
+    keyboard?.detach()
+    keyboard = null
+    if (scene) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function isChaining(board: PlayerBoard): boolean {
+    return (board as unknown as { isChaining: boolean }).isChaining
+  }
+
+  /** stub (0.5) 由来の補充ピース: generatePiece(0.5) = domino(3,3)。 */
+  const stubDomino = {
+    shape: 'domino',
+    cells: [
+      { value: 3, dCol: 0, dRow: 0 },
+      { value: 3, dCol: 1, dRow: 0 },
+    ],
+  }
+  const single = (value: number): unknown => ({
+    shape: 'single',
+    cells: [{ value, dCol: 0, dRow: 0 }],
+  })
+
+  it('TD147-18: GameScene 経由のシングルは共有列を使わず、全スポーンが Math.random stub から決定的に再現できる', async () => {
+    // PlayerBoard の既定値は構築時点で評価されるため、構築前に stub する。
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    scene = new GameScene(null)
+    // シード概念は GameScene の公開面に存在しない。
+    expect(
+      (scene as unknown as { getMatchSeed?: unknown }).getMatchSeed
+    ).toBeUndefined()
+
+    const state = freshState()
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    scene.initWithState(state)
+
+    // 初期スポーン → 着地 → 次スポーン。
+    const firstFalling = state.fallingBlock
+    scene.board.update(ticker(16))
+    await waitForCondition(
+      () =>
+        state.fallingBlock !== null &&
+        state.fallingBlock !== firstFalling &&
+        !isChaining(scene!.board)
+    )
+    expect(state.fallingBlock!.value).toBe(1)
+    expect(state.nextBlocks).toEqual([single(2), stubDomino])
+
+    // リスタート → スポーン (GameScene.restart の Math.random 経路)。
+    scene.setRestartSource({ build: () => freshState() })
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene.attachInputs(keyboard, null)
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'r',
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+    const restarted = scene.board.getState()!
+    expect(restarted).not.toBe(state)
+    expect(restarted.fallingBlock!.value).toBe(1)
+    expect(restarted.nextBlocks).toEqual([single(2), stubDomino])
+
+    // リスタート後も着地 → 次スポーンが stub から決定的に進む。
+    const restartedFalling = restarted.fallingBlock
+    scene.board.tryHardDrop()
+    await waitForCondition(
+      () =>
+        restarted.fallingBlock !== null &&
+        restarted.fallingBlock !== restartedFalling &&
+        !isChaining(scene!.board)
+    )
+    expect(restarted.fallingBlock!.value).toBe(2)
+    expect(restarted.nextBlocks).toEqual([stubDomino, stubDomino])
   })
 })
 

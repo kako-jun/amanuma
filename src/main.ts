@@ -36,7 +36,7 @@ import {
   buildGameStateFromPuzzle,
   listPuzzles,
 } from './data/loadPuzzle'
-import { chooseStartingPuzzle, isTimeAttack } from './game/mode'
+import { chooseStartingPuzzle, gameModeOf, isTimeAttack } from './game/mode'
 import type { PuzzleDefinition } from './types/Puzzle'
 import {
   readGameStateFromUrl,
@@ -222,7 +222,7 @@ async function bootstrap(): Promise<void> {
    * リスタートでは同じ盤面を同じ設定で再構築する (R キーの意味を
    * 「同じランをやり直す」に保つ)。
    */
-  let runSelection: RunSelection = { mode: 'puzzle', difficulty: 'easy' }
+  let runSelection: RunSelection = { mode: 'timeAttack', difficulty: 'easy' }
   let runPuzzle: PuzzleDefinition | null = null
 
   /**
@@ -307,7 +307,7 @@ async function bootstrap(): Promise<void> {
     const state = gameScene.getState()
     // タイムアタックでトップアウトした場合は経過時間も併せて出す
     // (ResultScene は elapsedMs を優先表示する)。
-    if (state?.mode === 'timeAttack') {
+    if (state && isTimeAttack(state)) {
       showResult({ kind: 'gameover', elapsedMs: state.elapsedMs ?? 0 })
     } else {
       showResult({ kind: 'gameover', score: state?.score })
@@ -341,7 +341,7 @@ async function bootstrap(): Promise<void> {
           showResult({ kind: 'lose' })
         }
       },
-      // タイムアタック対戦 (Issue #108): 勝者の経過時間を表示する。
+      // タイムアタック対戦 (Issue #148): 勝者の経過時間を表示する。
       onP1TimeAttackWin: () =>
         showResult({
           kind: 'win',
@@ -804,7 +804,10 @@ async function bootstrap(): Promise<void> {
     // (開始盤面は復元元が不明なため現在のお題にフォールバック)。
     if (restoreState) {
       runSelection = {
-        mode: restoreState.mode ?? 'puzzle',
+        // Issue #148: 復元 state のモードは gameModeOf で正規化する
+        // (未指定は timeAttack。旧 'puzzle' セーブは codec の読み込み時に
+        // timeAttack へ移行済みのため、ここでも同じ結果になる)。
+        mode: gameModeOf(restoreState),
         difficulty: restoreState.difficulty ?? 'easy',
       }
     }
@@ -845,9 +848,12 @@ async function bootstrap(): Promise<void> {
     // should#3 / immutable 規約の例外: s1/s2 は buildGameStateFromPuzzle か
     // createInitialGameState がここで新規生成した別オブジェクトなので、破壊的 mutate
     // しても外部の共有 state を書き換えない (GameState.ts の immutable 規約に抵触しない)。
-    for (const s of [s1, s2]) {
-      spawnNextBlock(s, Math.random)
-    }
+    // Issue #147: 新規対戦では共有列のシードを引き直してから、両者の
+    // 初期スポーンも共有ピース列で引く (両者同一内容になる)。スポーンの
+    // 実体は VersusScene 側が持ち、main は順序 (引き直し → 補充 →
+    // 初期化) だけを担う。
+    versusScene.beginNewMatch()
+    versusScene.spawnInitialBlocks(s1, s2)
     versusScene.initWithStates(s1, s2)
     // VersusScene は (versus.x, versus.y) を「中心」と見做すよう自身の中で
     // 中央寄せしているので、シーン位置のままで OK。

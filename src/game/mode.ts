@@ -1,30 +1,35 @@
 /**
- * ゲームモード / 難易度の純粋ロジック (Issue #108)。
+ * ゲームモード / 難易度の純粋ロジック (Issue #108、Issue #148 で改訂)。
  *
- * 設計判断 (Issue #108、オーナー決定 2026-12-12):
- * - モード (`puzzle` / `timeAttack` / `scoreAttack`)、シングル/対戦、
+ * 設計判断 (Issue #108 / #148、オーナー決定 2026-12-12):
+ * - モードは 2 値 (`timeAttack` / `scoreAttack`)。モード、シングル/対戦、
  *   難易度 (`easy` / `normal` / `hard`) は直交する 3 軸であり、
  *   ラン設定は GameState のプリミティブフィールド (`mode` /
  *   `difficulty` / `elapsedMs`) として保持する。よって任意局面から
  *   `initWithState` / `initWithStates` で開始・再開でき、codec でも
  *   そのまま往復できる (定義データである PuzzleDefinition には
  *   可変のラン設定を入れない)。
- * - 777 達成の定義: 「7 のブロックが 3 つ以上連続する特別消去」を
- *   含む消去ステップが成立したこと。判定は既存の消去判定
- *   (`findClearablePositions`) が返した消去位置集合に対して行い、
- *   新しい消去ルールは作らない。ランは、そのステップの消去と重力
- *   解決が終わった直後 (次の連鎖ステップ・お邪魔 settle・水面判定・
- *   次スポーンのいずれよりも前) に終了する — ChainRunner の
- *   `shouldStopAfterStep` フックで実現する。
+ * - タイムアタック = お題のゲームそのもの (Issue #148): 最初から
+ *   積まれているお題 (目標の 7) をすべて消してクリアする速さを競う。
+ *   クリア判定は {@link isTimeAttackCleared}: 連鎖 (とお邪魔 settle) が
+ *   解決し盤面が確定した時点で、盤面に残る 7 の個数 (`countSevens`、
+ *   はみ出しセルを含む) が 0 であること。Issue #83 以前に存在した
+ *   クリア判定と同じ方式で、判定タイミングも連鎖継続内・水面ルール
+ *   (gameover) 判定より前である。シングルはクリアまでの経過時間が
+ *   結果、対戦は先にクリアした側の勝ち。
+ * - 「7 が 3 つ以上連続する特別消去 (777)」は通常のゲーム内
+ *   メカニクスとして従来通り残る (消去判定 `findClearablePositions`
+ *   側のルール)。Issue #108 にあった「777 成立でラン終了」のルールは
+ *   Issue #148 で廃止した (判定関数 `is777Clear` と ChainRunner の
+ *   打ち切りフックも撤去)。
  * - 難易度の効果は「開始盤面プール」のみ: 開始盤面は選択した難易度に
  *   分類され、かつ用途 (single / versus) が一致するお題から選ぶ
  *   (Issue #53 の分類メタデータ)。落下速度・出現率など他のパラメータ
  *   は難易度で変えない (直交性の維持: 難易度を変えてもモードの
  *   終了条件・勝敗は変わらない)。
- * - スコアアタックの開始盤面も同じプールから選ぶ。お題の
- *   `targetBlocks` は全モードで情報用途のみであり、スコアアタックでは
- *   特に「ターゲットは存在しない」ものとして扱う (7 は通常ブロック
- *   として得点源になるだけ)。
+ * - スコアアタックの開始盤面も同じプールから選ぶが、ターゲットは
+ *   存在しないものとして扱う (クリア判定は行わず、7 は通常ブロック
+ *   として得点源になるだけ)。終了は水面ルールのトップアウトのみ。
  * - スコアアタック対戦の勝敗は既存対戦と同一 (先に水面ルールで
  *   トップアウトした側の負け)。スコア比較による決着は導入しない
  *   (P2 が自動落下の現行対戦ではスコア比較が勝敗形式として
@@ -33,17 +38,16 @@
  * 本モジュールは PixiJS / DOM / Math.random / Date.now に依存しない
  * 純粋関数のみ (乱数は引数で注入する)。
  */
-import {
-  decodeOverflowPositionKey,
-  isOverflowPositionKey,
-  overflowCellsOf,
-  overflowPositionKey,
-} from './board'
+import { countSevens } from './board'
 import type { GameDifficulty, GameMode, GameState } from '../types/GameState'
 import type { PuzzleDefinition, PuzzleMode } from '../types/Puzzle'
 
-/** モード未指定 (旧 state) のときの既定モード。 */
-export const DEFAULT_GAME_MODE: GameMode = 'puzzle'
+/**
+ * モード未指定 (旧 state) のときの既定モード。
+ * Issue #148 で `'puzzle'` を廃止し、タイムアタック (= お題ゲーム) を
+ * 既定とした (旧 `'puzzle'` セーブの読み替えは codec 側で行う)。
+ */
+export const DEFAULT_GAME_MODE: GameMode = 'timeAttack'
 
 /**
  * 難易度未指定のときの既定難易度。
@@ -68,80 +72,24 @@ export function isTimeAttack(state: GameState): boolean {
 }
 
 /**
- * 消去位置集合が 777 (7 の 3 つ以上連続の特別消去) を含むか。
+ * タイムアタック (= お題ゲーム) のクリア判定 (Issue #148)。
  *
- * - mutate しない。`state` は消去**前**の盤面であること
- *   (ChainRunner の `onClear` は clearCells の直前に呼ばれるため、
- *   PlayerBoard はその時点で本関数を呼ぶ)。
- * - 縦・横どちらの連続でもよい。連続は消去位置集合の中で途切れない
- *   並びとして数える (消去されない 7 が間に入る並びは連続ではない)。
- * - はみ出しセル (キー `overflowPositionKey(col, row)`) は自列の
- *   自分の行 (row <= -1) として縦の連続に参加する (既存の消去判定と
- *   同じ扱い)。横の連続には参加しない。
- * - 合計 7 の通常消去に 7 が 1 個含まれるだけでは false
- *   (単独の 7 は特別消去ではない)。
+ * 盤面に残る 7 の個数 (`countSevens`: 盤面セル + はみ出しセル。
+ * 落下中・Next の 7 は数えない) が 0 ならクリア。スコアアタックでは
+ * 常に false (ターゲットは存在せず、7 を消し切ってもランは続く)。
+ *
+ * 呼び出し側 (PlayerBoard) は、連鎖とお邪魔 settle が解決して盤面が
+ * 確定した時点でだけ本関数を呼ぶこと (落下中・連鎖途中の盤面で
+ * 判定しない)。加えて、その連鎖のトリガーとなったピースが固定
+ * される前の時点で 7 が 1 個以上残っていたことも確認すること:
+ * 7 が最初から無い盤面 (お題として成立していない局面) まで即
+ * クリアにしてしまうと、「最後の 7 が消えた」というクリアの意味が
+ * 崩れるため (PlayerBoard 側で固定直前の `countSevens` を保持して
+ * ゲートする。固定後に取ると固定したピース自身の 7 がゲートを
+ * 武装させてしまう)。
  */
-export function is777Clear(
-  state: GameState,
-  positions: ReadonlySet<number>
-): boolean {
-  if (positions.size < 3) return false
-  const { cols } = state
-  // key → 座標 (row, col)。はみ出しセルは (col, row) ごとに一意な
-  // 負のキーで表され、row は -1 以下 (Issue #110 のエンコーディング)。
-  const coordOf = (key: number): { row: number; col: number } => {
-    if (isOverflowPositionKey(key)) return decodeOverflowPositionKey(key)
-    return { row: Math.floor(key / cols), col: key % cols }
-  }
-  const keyOf = (row: number, col: number): number =>
-    row < 0 ? overflowPositionKey(col, row) : row * cols + col
-  const valueAt = (key: number): number | null => {
-    if (isOverflowPositionKey(key)) {
-      const { col, row } = decodeOverflowPositionKey(key)
-      return (
-        overflowCellsOf(state).find(o => o.col === col && o.row === row)
-          ?.value ?? null
-      )
-    }
-    const row = Math.floor(key / cols)
-    const col = key % cols
-    if (row < 0 || row >= state.rows || col < 0 || col >= cols) return null
-    return state.board[row][col]
-  }
-
-  for (const key of positions) {
-    if (valueAt(key) !== 7) continue
-    const coord = coordOf(key)
-    // 横方向と縦方向に、このセルから始まる連続を数える。
-    for (const [dr, dc] of [
-      [0, 1],
-      [1, 0],
-    ] as const) {
-      // はみ出し (row < 0) は横方向の連続には参加しない (既存の
-      // 消去判定と同じ: 横セグメントは盤面行だけ)。横方向は打ち切る。
-      if (coord.row < 0 && dr === 0) continue
-      let run = 0
-      let r = coord.row
-      let c = coord.col
-      while (true) {
-        // keyOf(r, c) = r * cols + c は範囲外の座標では単射でない:
-        // 例えば (8, 5) のキーは (9, 0) と衝突し、横の連続が行境界を
-        // 跨いでしまう。キーを計算する前に座標の範囲を必ず検証する
-        // (横: col が [0, cols) 内、縦: row が盤面内。はみ出しの
-        // 負の row は自列の縦方向でのみ有効で、row を増やしていくと
-        // row 0 (盤面最上段) へ進む)。
-        if (c < 0 || c >= cols) break
-        if (r >= state.rows) break
-        const k = keyOf(r, c)
-        if (!positions.has(k) || valueAt(k) !== 7) break
-        run++
-        r += dr
-        c += dc
-      }
-      if (run >= 3) return true
-    }
-  }
-  return false
+export function isTimeAttackCleared(state: GameState): boolean {
+  return isTimeAttack(state) && countSevens(state) === 0
 }
 
 /**

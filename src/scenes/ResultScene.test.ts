@@ -145,9 +145,10 @@ describe('ResultScene の経過時間表示 (TD108-TIME-05, Issue #108)', () => 
       .map(c => c.text)
   }
 
-  it('TD108-TIME-05a: timeAttack は見出し「777達成!」と TIME: 1:01.001 を出す', () => {
+  it('TA-02 (旧 TD108-TIME-05a): timeAttack は見出し「クリア!」と TIME: 1:01.001 を出す', () => {
     const s = build({ kind: 'timeAttack', elapsedMs: 61001 })
-    expect(internals(s).headline.text).toBe('777達成!')
+    expect(internals(s).headline.text).toBe('クリア!')
+    expect(internals(s).headline.text).not.toBe('777達成!')
     expect(internals(s).scoreText?.text).toBe('TIME: 1:01.001')
   })
 

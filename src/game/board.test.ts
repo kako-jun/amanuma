@@ -21,7 +21,9 @@ import {
   countSevens,
   findClearablePositions,
   findLandingRow,
+  isGarbageBoardCell,
   lockFallingBlock,
+  markGarbageBoardCell,
 } from './board'
 import { singleCellPiece } from './piece'
 import { createInitialGameState } from '../types/GameState'
@@ -2074,5 +2076,47 @@ describe('applyLockedCellsGravityStep (Issue #143 追加観点)', () => {
     const snapshot = JSON.stringify(settled)
     expect(applyLockedCellsGravityStep(settled, locked)).toBe(false)
     expect(JSON.stringify(settled)).toBe(snapshot)
+  })
+})
+
+describe('お邪魔由来マークと消去判定の不変条件 (Issue #159)', () => {
+  it('G159-V01: マークは合計 7 の消去判定を変えない (お邪魔 3 + 通常 4 / 通常 3 + お邪魔 4 / お邪魔 3 + 通常 3)', () => {
+    // マーク付きお邪魔 3 + 通常 4 → 両方消去対象。
+    const a = makeState(['34.'])
+    markGarbageBoardCell(a, 0, 0)
+    expect(isGarbageBoardCell(a, 0, 0)).toBe(true)
+    expect(decodePositions(findClearablePositions(a), a.cols)).toEqual([
+      { row: 0, col: 0 },
+      { row: 0, col: 1 },
+    ])
+
+    // 通常 3 + マーク付きお邪魔 4 → 両方消去対象 (鏡像)。
+    const b = makeState(['34.'])
+    markGarbageBoardCell(b, 0, 1)
+    expect(decodePositions(findClearablePositions(b), b.cols)).toEqual([
+      { row: 0, col: 0 },
+      { row: 0, col: 1 },
+    ])
+
+    // マーク付きお邪魔 3 + 通常 3 (合計 6) → 消去対象なし。
+    const c = makeState(['33.'])
+    markGarbageBoardCell(c, 0, 0)
+    expect(findClearablePositions(c).size).toBe(0)
+  })
+
+  it('G159-V02: 単独のマーク付きお邪魔 7 は消去対象にならない (マークがルールへ漏れないことの探り)', () => {
+    // 本番経路ではお邪魔に 7 は配られない。手作りで置いても、単独 7 の
+    // 特別ルール (3 連続でのみ消去) がマークで変わらないことを固定する。
+    const state = makeState(['7..'])
+    markGarbageBoardCell(state, 0, 0)
+    expect(isGarbageBoardCell(state, 0, 0)).toBe(true)
+    expect(findClearablePositions(state).size).toBe(0)
+  })
+
+  it('G159-V03: countSevens はマーク付きお邪魔 7・通常 7・はみ出しのお邪魔 7 を全て数える', () => {
+    const state = makeState(['77.'])
+    markGarbageBoardCell(state, 0, 0) // (0,0) の 7 をお邪魔由来に
+    state.overflowCells = [{ value: 7, col: 2, row: -1, garbage: true }]
+    expect(countSevens(state)).toBe(3)
   })
 })
