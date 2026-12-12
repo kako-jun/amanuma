@@ -791,7 +791,8 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       viewH: 650,
       headingY: -110,
       soundRowY: 0,
-      backRowY: 64,
+      languageRowY: 64,
+      backRowY: 128,
       rowHeight: 46,
     })
   })
@@ -803,20 +804,25 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       viewH: 740,
       headingY: -216,
       soundRowY: -32,
-      backRowY: 48,
+      languageRowY: 48,
+      backRowY: 128,
       rowHeight: 46,
     })
   })
 
-  it('TC-85-L-16: options portrait の 2 行は重ならず 34px の死域が残り、rowHeight 46 は両モード不変', () => {
+  it('TC-85-L-16: options portrait の 3 行は重ならず各行間に 34px の死域が残り、rowHeight 46 は両モード不変', () => {
     const portrait = optionsLayout(420, 740)
     const soundTop = portrait.soundRowY - portrait.rowHeight / 2
     const soundBottom = portrait.soundRowY + portrait.rowHeight / 2
+    const languageTop = portrait.languageRowY - portrait.rowHeight / 2
+    const languageBottom = portrait.languageRowY + portrait.rowHeight / 2
     const backTop = portrait.backRowY - portrait.rowHeight / 2
     const backBottom = portrait.backRowY + portrait.rowHeight / 2
     expect([soundTop, soundBottom]).toEqual([-55, -9])
-    expect([backTop, backBottom]).toEqual([25, 71])
-    expect(backTop - soundBottom).toBe(34)
+    expect([languageTop, languageBottom]).toEqual([25, 71])
+    expect([backTop, backBottom]).toEqual([105, 151])
+    expect(languageTop - soundBottom).toBe(34)
+    expect(backTop - languageBottom).toBe(34)
     expect(portrait.rowHeight).toBe(46)
     expect(optionsLayout(800, 650).rowHeight).toBe(46)
   })
@@ -852,11 +858,13 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     // 選択段の配置は寸法に依存しない据え置き値。
     expect(title.setupStartY).toBe(186)
     expect(title.setupLineHeight).toBe(42)
-    // 設定も上端アンカー連鎖 (215 / +110 / +64) がそのまま追従する。
+    // 設定も上端アンカー連鎖 (215 / +110 / +64 / +64、言語行は Issue #183)
+    // がそのまま追従する。
     const options = optionsLayout(800, 700)
     expect(options.headingY).toBe(-135)
     expect(options.soundRowY).toBe(-25)
-    expect(options.backRowY).toBe(39)
+    expect(options.languageRowY).toBe(39)
+    expect(options.backRowY).toBe(103)
   })
 
   it('TC-99-L-03: portrait 非標準寸法 (420×800) では上端・下端アンカーがそのまま伸び、landscape の短い寸法 (800×600) ではずれの符号が逆になる (Issue #99)', () => {
@@ -872,8 +880,11 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     expect(options.headingY).toBe(-400 + 154)
     expect(options.headingY).toBe(-246)
     expect(options.soundRowY).toBe(options.headingY + 184)
-    expect(options.backRowY).toBe(options.soundRowY + 80)
-    expect([options.soundRowY, options.backRowY]).toEqual([-62, 18])
+    expect(options.languageRowY).toBe(options.soundRowY + 80)
+    expect(options.backRowY).toBe(options.languageRowY + 80)
+    expect([options.soundRowY, options.languageRowY, options.backRowY]).toEqual(
+      [-62, 18, 98]
+    )
 
     // 800×600 (標準 650 より 50px 低い): 上端アンカーは -viewH/2 に
     // 追従するため、標準寸法からのずれは +25 (800×700 の −25 と符号が逆)。
@@ -985,7 +996,8 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     expect(titleLayout(800, 651).menuStartY).toBe(147.5)
     expect(optionsLayout(800, 651).headingY).toBe(-110.5)
     expect(optionsLayout(800, 651).soundRowY).toBe(-0.5)
-    expect(optionsLayout(800, 651).backRowY).toBe(63.5)
+    expect(optionsLayout(800, 651).languageRowY).toBe(63.5)
+    expect(optionsLayout(800, 651).backRowY).toBe(127.5)
   })
 
   it('TC-99-M-01: ゲート合成値の固定 — layoutModeForScene + viewSizeForMode の合成で、縦長ウィンドウでは title / options が {420, 740}、versus は {800, 650}、横長・正方形では全シーン {800, 650}、合成寸法の mode はゲート結果と一致する (Issue #99)', () => {
@@ -1486,6 +1498,20 @@ describe('layout: 戻るボタン (Issue #134)', () => {
     first.x = 999
     first.y = 999
     expect(backButtonPosition()).toEqual({ x: 8, y: 8 })
+  })
+})
+
+describe('layout: optionsLayout の言語行 (Issue #183)', () => {
+  it('TC-183-L-01: 言語行はサウンド行の直下で、間隔は landscape 64 / portrait 80、行高 46 は不変', () => {
+    const landscape = optionsLayout(800, 650)
+    expect(landscape.languageRowY).toBe(landscape.soundRowY + 64)
+    expect(landscape.backRowY).toBe(landscape.languageRowY + 64)
+    expect(landscape.rowHeight).toBe(46)
+
+    const portrait = optionsLayout(420, 740)
+    expect(portrait.languageRowY).toBe(portrait.soundRowY + 80)
+    expect(portrait.backRowY).toBe(portrait.languageRowY + 80)
+    expect(portrait.rowHeight).toBe(46)
   })
 })
 

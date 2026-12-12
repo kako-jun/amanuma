@@ -252,6 +252,116 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     expect(scene.getPendingKind()).toBe('single')
   })
 
+  it('T183-A01: refreshLanguage で ja→en の実テクスチャと表示幅がメイン段 + つづきから全行で差し替わり、順序と centerY は不変 (Issue #183)', () => {
+    const scene = makeScene()
+    const t = internals(scene)
+    const all = [
+      ...t.entries,
+      ...(t.continueEntry ? [t.continueEntry] : []),
+    ]
+    const kinds = ['single', 'versus', 'options', 'continue'] as const
+    // 前提: ja セットが載っている。
+    for (const [i, kind] of kinds.entries()) {
+      expect(all[i].sprite!.texture).toBe(h.menuTex!.ja[kind])
+    }
+    const centerYs = all.map(e => e.centerY)
+    const actions = all.map(e => e.action)
+
+    localStorage.setItem('amanuma:lang', 'en')
+    scene.refreshLanguage()
+
+    expect(internals(scene).language).toBe('en')
+    for (const [i, kind] of kinds.entries()) {
+      const tex = h.menuTex!.en[kind]
+      expect(all[i].sprite!.texture).toBe(tex)
+      expect(all[i].sprite!.visible).toBe(true)
+      // 表示幅は新しいテクスチャの比 × menuImageHeight(88) で引き直される。
+      expect(all[i].displayWidth).toBeCloseTo(tex.width * (88 / tex.height), 10)
+    }
+    expect(all.map(e => e.label)).toEqual([
+      'SINGLE',
+      'VERSUS',
+      'SETTINGS',
+      'CONTINUE',
+    ])
+    expect(all.map(e => e.centerY)).toEqual(centerYs)
+    expect(all.map(e => e.action)).toEqual(actions)
+  })
+
+  it('T183-A02: refreshLanguage で en→ja へ戻すと実テクスチャと表示幅も ja セットへ戻る (Issue #183)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeScene()
+    const t = internals(scene)
+    const all = [
+      ...t.entries,
+      ...(t.continueEntry ? [t.continueEntry] : []),
+    ]
+    const kinds = ['single', 'versus', 'options', 'continue'] as const
+    const centerYs = all.map(e => e.centerY)
+
+    localStorage.setItem('amanuma:lang', 'ja')
+    scene.refreshLanguage()
+
+    expect(internals(scene).language).toBe('ja')
+    for (const [i, kind] of kinds.entries()) {
+      const tex = h.menuTex!.ja[kind]
+      expect(all[i].sprite!.texture).toBe(tex)
+      expect(all[i].sprite!.visible).toBe(true)
+      expect(all[i].displayWidth).toBeCloseTo(tex.width * (88 / tex.height), 10)
+    }
+    expect(all.map(e => e.label)).toEqual([
+      'シングル',
+      '対戦',
+      '設定',
+      'つづきから',
+    ])
+    expect(all.map(e => e.centerY)).toEqual(centerYs)
+  })
+
+  it('T183-A03: 差し替え先のテクスチャが 1 項目だけ null の場合、その行だけ Texture.EMPTY + 非表示になり、他行は差し替わり、戻すと復帰する (Issue #183)', () => {
+    const scene = makeScene()
+    const t = internals(scene)
+    const byAction = new Map<string, EntryShape>()
+    for (const e of t.entries) byAction.set(e.action, e)
+    if (t.continueEntry) byAction.set(t.continueEntry.action, t.continueEntry)
+
+    // en の versus だけテクスチャが無いセットへ差し替える。
+    h.menu = {
+      ja: h.menuTex!.ja,
+      en: { ...h.menuTex!.en, versus: null },
+    } as unknown as MenuTexMap
+    localStorage.setItem('amanuma:lang', 'en')
+    expect(() => scene.refreshLanguage()).not.toThrow()
+
+    const versus = byAction.get('versus')!
+    expect(versus.sprite!.texture).toBe(Texture.EMPTY)
+    expect(versus.sprite!.visible).toBe(false)
+    // テクスチャが無い行の表示幅は構築時 (初期値) と同じ 0 になり、
+    // 前の言語 (ja) の幅は残らない。
+    expect(versus.displayWidth).toBe(0)
+    expect(versus.label).toBe('VERSUS')
+    // 他の行は通常通り en セットへ差し替わる。
+    for (const kind of ['single', 'options', 'continue'] as const) {
+      const entry = byAction.get(kind)!
+      expect(entry.sprite!.texture).toBe(h.menuTex!.en[kind])
+      expect(entry.sprite!.visible).toBe(true)
+    }
+
+    // ja へ戻すと versus も復帰する。
+    h.menu = h.menuTex
+    localStorage.setItem('amanuma:lang', 'ja')
+    scene.refreshLanguage()
+    expect(versus.sprite!.texture).toBe(h.menuTex!.ja.versus)
+    expect(versus.sprite!.visible).toBe(true)
+    // 表示幅も ja セットの比 × menuImageHeight(88) へ復帰する。
+    const jaVersusTex = h.menuTex!.ja.versus
+    expect(versus.displayWidth).toBeCloseTo(
+      jaVersusTex.width * (88 / jaVersusTex.height),
+      10
+    )
+    expect(versus.label).toBe('対戦')
+  })
+
   it('T112-25b: ロゴだけある (背景欠落) 場合、ロゴは左上に置かれ bgSprite / grade は null', () => {
     h.room = null
     const scene = makeScene()

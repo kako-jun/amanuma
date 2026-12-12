@@ -653,9 +653,11 @@ export function titleLayout(viewW: number, viewH: number): TitleLayout {
  * 受け取った実際のビュー寸法 (viewW / viewH) から構図を決め
  * (縦長 = portrait)、全行を上端アンカーの連鎖で表す: 見出しは
  * 上端から (portrait 154 / landscape 215) px、サウンド行は見出しの
- * (portrait 184 / landscape 110) px 下、もどる行はサウンド行の
- * (portrait 80 / landscape 64) px 下。標準寸法 (landscape 800×650 /
- * portrait 420×740) では #85 で定めた固定値と数値的に一致する。
+ * (portrait 184 / landscape 110) px 下、言語行はサウンド行の
+ * (portrait 80 / landscape 64) px 下、もどる行は言語行の同じ間隔下
+ * (Issue #183 で言語行を追加し、設定行同士の間隔を均一に保った)。
+ * 標準寸法 (landscape 800×650 / portrait 420×740) では見出しと
+ * サウンド行が #85 で定めた固定値と数値的に一致する。
  * 行高 (タップ判定) は寸法によらず 46px を保つ。
  */
 export interface OptionsLayout {
@@ -666,6 +668,8 @@ export interface OptionsLayout {
   headingY: number
   /** サウンド行の中心 y。 */
   soundRowY: number
+  /** 言語行の中心 y (Issue #183)。 */
+  languageRowY: number
   /** もどる行の中心 y。 */
   backRowY: number
   /** 行高 (= タップ判定の高さ) [px]。 */
@@ -679,13 +683,15 @@ export function optionsLayout(viewW: number, viewH: number): OptionsLayout {
   // 見出しは上端アンカー (中心原点なので -viewH / 2 が上端)。
   const headingY = -viewH / 2 + (portrait ? 154 : 215)
   const soundRowY = headingY + (portrait ? 184 : 110)
+  const languageRowY = soundRowY + (portrait ? 80 : 64)
   return {
     mode,
     viewW,
     viewH,
     headingY,
     soundRowY,
-    backRowY: soundRowY + (portrait ? 80 : 64),
+    languageRowY,
+    backRowY: languageRowY + (portrait ? 80 : 64),
     rowHeight: 46,
   }
 }
