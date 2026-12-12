@@ -16,6 +16,10 @@
  *   (Issue #97)。配置は `layout.ts` の `resultLayout` が決め、
  *   `applyLayout(mode)` が反映する。シングル / 対戦とも同じ
  *   本シーンを使うため、両方のリザルトが portrait 対象になる。
+ * - ボタン (もう一度 / タイトルへ) と棋譜行は Issue #224 で
+ *   1 グループとして右下へ移した (グループ右端・最下行の下端は
+ *   タイトルメニューと同じマージン基準、相対順序は不変)。
+ *   見出し・スコア等の表示要素は動かさない。
  */
 import { Container, Graphics, Text } from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
@@ -366,7 +370,8 @@ export class ResultScene extends Container {
         text: def.label,
         style: resultClickableStyle,
       })
-      rowText.anchor.set(0.5)
+      // Issue #224: 棋譜行はグループ右端揃え (anchor (1, 0.5))。
+      rowText.anchor.set(1, 0.5)
       rowText.x = 0
       // 猶予中は無効表示、猶予明けに作られた行は通常表示 (Issue #197)。
       rowText.alpha = this.inputActive
@@ -422,18 +427,43 @@ export class ResultScene extends Container {
 
     this.headline.y = layout.headlineY
     if (this.scoreText) this.scoreText.y = layout.scoreY
+    // ボタン + 棋譜行は 1 グループとして右下に置く (Issue #224):
+    // グループ右端 = buttonsRightX、最下行の下端 =
+    // viewH/2 − TITLE_MENU_BOTTOM_MARGIN_PX (resultLayout の
+    // buttonsStartY が棋譜行なしの場合の下端アンカー)。
+    // 棋譜行がある場合はその分だけグループ全体を上へずらす。
+    // 相対順序 (もう一度 → タイトルへ → 棋譜 → リプレイ) は不変。
+    const rightX = layout.buttonsRightX
+    let buttonsStartY = layout.buttonsStartY
+    if (this.kifuRows.length > 0) {
+      // 棋譜行の最下行の下端を、棋譜行なしの場合の最終ボタン下端と
+      // 同じ位置に合わせるため、グループ全体を差分だけ上へずらす。
+      // 差分 = (棋譜ありの最終下端 − 棋譜なしの最終下端)
+      //      = KIFU_ROWS_OFFSET − BUTTON_HEIGHT/2
+      //        + n × KIFU_ROW_HEIGHT − KIFU_ROW_HEIGHT/2
+      // (n=2 で 90px)。
+      const shift =
+        KIFU_ROWS_OFFSET -
+        BUTTON_HEIGHT / 2 +
+        this.kifuRows.length * KIFU_ROW_HEIGHT -
+        KIFU_ROW_HEIGHT / 2
+      buttonsStartY -= shift
+    }
     for (let i = 0; i < this.buttons.length; i++) {
       const entry = this.buttons[i]
-      entry.centerY = layout.buttonsStartY + i * (BUTTON_HEIGHT + BUTTON_GAP)
+      entry.centerX = rightX - BUTTON_WIDTH / 2
+      entry.centerY = buttonsStartY + i * (BUTTON_HEIGHT + BUTTON_GAP)
+      entry.text.x = entry.centerX
       entry.text.y = entry.centerY
       this.drawButton(entry)
     }
     // 棋譜行はボタン群 (2 行) の下に KIFU_ROWS_OFFSET から行間隔で並ぶ。
     const rowsStartY =
-      layout.buttonsStartY +
+      buttonsStartY +
       (this.buttons.length - 1) * (BUTTON_HEIGHT + BUTTON_GAP) +
       KIFU_ROWS_OFFSET
     for (let i = 0; i < this.kifuRows.length; i++) {
+      this.kifuRows[i].text.x = rightX
       this.kifuRows[i].text.y = rowsStartY + i * KIFU_ROW_HEIGHT
     }
   }

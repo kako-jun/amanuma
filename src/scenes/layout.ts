@@ -647,6 +647,12 @@ export interface TitleLayout {
   menuRightX: number
   /** メイン段メニュー先頭項目 (シングル) の中心 y。 */
   menuStartY: number
+  /**
+   * 選択段の行バンドの右端 x (Issue #224)。
+   * メイン段メニューと同じ右マージン ({@link TITLE_MENU_RIGHT_MARGIN_PX})
+   * で、行バンド (ヒット幅 360px) はこの右端から左へ張る。
+   */
+  setupRightX: number
   /** メイン段メニュー行間 (= タップ判定の行高) [px]。 */
   menuLineHeight: number
   /** メイン段メニュー画像の表示高さ [px] (幅は画像比で決まる)。 */
@@ -654,13 +660,16 @@ export interface TitleLayout {
   /** メイン段メニューのタップ判定幅 [px] (右端から左へ)。 */
   menuHitWidth: number
   /**
-   * 選択段の先頭項目の中心 y (landscape 166 / portrait 160)。
+   * 選択段の先頭項目の中心 y (landscape 172 / portrait 207)。
    *
-   * Issue #201 以前は landscape 186 / portrait 180 だったが、
-   * 「はじめる」直前の追加間隔 ({@link SETUP_START_GAP_PX}) の分だけ
-   * 段全体を上へずらした値: 最終行「もどる」の中心が Issue #201
-   * 以前 (landscape 312 / portrait 318) のまま変わらないよう、
-   * 追加間隔を下方向ではなく上方向へ吸収するためのアンカー。
+   * Issue #224 で選択段は右下へ移り、下端アンカーになった:
+   * 最終の操作行「はじめる」(行 2) の中心が
+   * `viewH/2 − TITLE_MENU_BOTTOM_MARGIN_PX − setupLineHeight/2`
+   * (landscape 276 / portrait 319) に来るよう、先頭行を逆算した値。
+   * 「はじめる」直前の追加間隔 ({@link SETUP_START_GAP_PX}) は
+   * 従来通り行 1→2 の間に保つ。「もどる」は Issue #224 で段の
+   * 行スタックから外れ、左上の独立要素になった
+   * ({@link titleBackPosition})。
    */
   setupStartY: number
   /** 選択段の行間 (= タップ判定の行高) [px] (従来値の据え置き)。 */
@@ -721,6 +730,7 @@ export function titleLayout(viewW: number, viewH: number): TitleLayout {
   const mode = layoutModeForWindow(viewW, viewH)
   const portrait = mode === 'portrait'
   const menuLineHeight = portrait ? 62 : 60
+  const setupLineHeight = portrait ? 46 : 42
   const logoWidth = portrait
     ? viewW - TITLE_LOGO_MARGIN_PX * 2
     : Math.min(600, viewW - TITLE_LOGO_MARGIN_PX * 2)
@@ -729,6 +739,11 @@ export function titleLayout(viewW: number, viewH: number): TitleLayout {
   // 常設行は シングル / バトル / 問題 / 設定 の 4 行になった)。
   const lastRowCenterY =
     viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX - menuLineHeight / 2
+  // 選択段も下端アンカー (Issue #224): 最終の操作行「はじめる」
+  // (行 2) の中心をメイン段と同じ下マージン基準に置き、先頭行は
+  // 行ピッチ 2 つ分 + 追加間隔 (SETUP_START_GAP_PX) だけ上になる。
+  const startRowCenterY =
+    viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX - setupLineHeight / 2
   return {
     mode,
     viewW,
@@ -742,15 +757,40 @@ export function titleLayout(viewW: number, viewH: number): TitleLayout {
     menuLineHeight,
     menuImageHeight: portrait ? 84 : 88,
     menuHitWidth: 320,
-    // 選択段は Issue #108 の 4 行、素テキスト行。「はじめる」の
-    // 直前には Issue #201 の追加間隔が入る (行位置の導出は
-    // setupRowCenterY が担う) ため、先頭は追加間隔の分だけ上へ
-    // ずらす (従来 landscape 186 / portrait 180 → 166 / 160):
-    // 最終行「もどる」が Issue #201 以前と同じ中心 (landscape
-    // 312 / portrait 318) を保ち、追加間隔は下ではなく上へ吸収される。
-    setupStartY: portrait ? 160 : 166,
-    setupLineHeight: portrait ? 46 : 42,
+    setupRightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
+    setupStartY: startRowCenterY - 2 * setupLineHeight - SETUP_START_GAP_PX,
+    setupLineHeight,
     setupStartGapPx: SETUP_START_GAP_PX,
+  }
+}
+
+/**
+ * ロゴ下端とタイトル画面「もどる」行の間の間隔 [px] (Issue #224)。
+ */
+export const TITLE_BACK_GAP_PX = 12
+
+/**
+ * タイトル画面の「もどる」行の配置 (中心原点座標、純粋関数、Issue #224)。
+ *
+ * 選択段・問題段の「もどる」は行スタックから外した独立要素で、
+ * 全画面共通の例外として左上に置く (ゲーム画面の BackButton と
+ * 同じ扱い)。ただしタイトル画面の左上にはロゴが居るため、x は
+ * 左マージン ({@link BACK_BUTTON_MARGIN_PX}) 基準、行の中心 y は
+ * ロゴのグリフ下端より {@link TITLE_BACK_GAP_PX} + 行高の半分だけ
+ * 下に置き、ロゴと重ねない。返り値の x は行の左端 (ラベルは
+ * 左端固定アンカーでここから右へ伸びる)。
+ */
+export function titleBackPosition(layout: TitleLayout): {
+  x: number
+  y: number
+} {
+  return {
+    x: -layout.viewW / 2 + BACK_BUTTON_MARGIN_PX,
+    y:
+      layout.logoY +
+      layout.logoHeight +
+      TITLE_BACK_GAP_PX +
+      BACK_BUTTON_ROW_HEIGHT_PX / 2,
   }
 }
 
@@ -807,16 +847,30 @@ export interface OptionsLayout {
   backRowY: number
   /** 行高 (= タップ判定の高さ) [px]。 */
   rowHeight: number
+  /**
+   * 設定行バンドの右端 x (Issue #224)。
+   * タイトルメニューと同じ右マージンで、各行のバンド (ヒット幅ぶん)
+   * はこの右端から左へ張り、ラベルはバンド左端固定アンカーにする。
+   */
+  rowsRightX: number
+  /** もどる行の左端 x (Issue #224、左上マージン基準)。 */
+  backX: number
 }
 
 /** 設定画面のレイアウトを計算する (純粋関数、Issue #99)。 */
 export function optionsLayout(viewW: number, viewH: number): OptionsLayout {
   const mode = layoutModeForWindow(viewW, viewH)
   const portrait = mode === 'portrait'
-  // 見出しは上端アンカー (中心原点なので -viewH / 2 が上端)。
+  const rowHeight = 46
+  // 見出しは表示要素のため従来位置のまま (上端アンカー、Issue #224
+  // でも動かさない)。
   const headingY = -viewH / 2 + (portrait ? 154 : 215)
-  const soundRowY = headingY + (portrait ? 184 : 110)
-  const languageRowY = soundRowY + (portrait ? 80 : 64)
+  // 設定行は右下スタック (Issue #224): 最下行 (言語行) の中心を
+  // タイトルメニューと同じ下マージン基準に置き、サウンド行は
+  // 従来の行間 (portrait 80 / landscape 64) だけ上に置く。
+  const languageRowY =
+    viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX - rowHeight / 2
+  const soundRowY = languageRowY - (portrait ? 80 : 64)
   return {
     mode,
     viewW,
@@ -824,8 +878,12 @@ export function optionsLayout(viewW: number, viewH: number): OptionsLayout {
     headingY,
     soundRowY,
     languageRowY,
-    backRowY: languageRowY + (portrait ? 80 : 64),
-    rowHeight: 46,
+    // もどる行は全画面共通の例外として左上 (Issue #224):
+    // BackButton と同じマージン・行高で上端から吊るす。
+    backRowY: -viewH / 2 + BACK_BUTTON_MARGIN_PX + rowHeight / 2,
+    rowHeight,
+    rowsRightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
+    backX: -viewW / 2 + BACK_BUTTON_MARGIN_PX,
   }
 }
 
@@ -849,20 +907,53 @@ export interface ResultLayout {
   headlineY: number
   /** スコアの y。 */
   scoreY: number
-  /** 先頭ボタンの中心 y。 */
+  /**
+   * 先頭ボタンの中心 y (Issue #224 で下端アンカー化)。
+   * 棋譜行が無い場合の値: 最終ボタン (タイトルへ) の下端が
+   * `viewH/2 − TITLE_MENU_BOTTOM_MARGIN_PX` に来る位置。棋譜行が
+   * ある場合は ResultScene がグループ全体を同じ下端基準で
+   * 上へずらす。
+   */
   buttonsStartY: number
+  /** ボタン / 棋譜行グループの右端 x (Issue #224)。 */
+  buttonsRightX: number
 }
 
 /** リザルト画面のレイアウトを計算する (純粋関数)。 */
 export function resultLayout(mode: LayoutMode): ResultLayout {
   const { width: viewW, height: viewH } = viewSizeForMode(mode)
+  // ボタン寸法は ResultScene 側の定数 (高さ 56 / 間隔 24、2 行)。
+  // 最終ボタンの中心 = viewH/2 − 下マージン − 高さ/2、先頭ボタンは
+  // その 80px (56 + 24) 上。
+  const lastButtonCenterY =
+    viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX - 56 / 2
   return {
     mode,
     viewW,
     viewH,
     headlineY: mode === 'portrait' ? -260 : -120,
     scoreY: mode === 'portrait' ? -180 : -40,
-    buttonsStartY: mode === 'portrait' ? 110 : 40,
+    buttonsStartY: lastButtonCenterY - (56 + 24),
+    buttonsRightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
+  }
+}
+
+/**
+ * リプレイ操作行の配置 (中心原点座標、純粋関数、Issue #224)。
+ *
+ * 操作行 (前へ / 一時停止・再生 / 次へ / タイトルへ) は右下に置く:
+ * 行の右端 = ビュー右端 − {@link TITLE_MENU_RIGHT_MARGIN_PX}、
+ * 行の中心 y は下端から下マージン + ヒット高さの半分だけ上。
+ * 呼び出し側は合計幅から各ボタンの中心 x を左→右の順で割り出す。
+ */
+export function replayControlsRow(
+  viewW: number,
+  viewH: number,
+  hitHeightPx: number
+): { rightX: number; centerY: number } {
+  return {
+    rightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
+    centerY: viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX - hitHeightPx / 2,
   }
 }
 

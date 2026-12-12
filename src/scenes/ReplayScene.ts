@@ -15,23 +15,30 @@
  * は 1px も動かない (旧実装は setState のたびに全セルの補間状態が
  * 作り直され、盤面全体が跳ねて見えた)。
  *
- * 操作はタッチ (スマートフォン) を標準とする: 画面上部の操作行に
+ * 操作はタッチ (スマートフォン) を標準とする: 操作行に
  * 「前へ / 一時停止・再生 / 次へ / タイトルへ」のタップ可能な
  * テキストボタンを並べる。キーボード (←/→/Esc) も従来通り裏で
  * 効くが、キー名の注記は画面に出さない (Issue #199)。
  *
  * 配置はシーン中心原点: 盤面配置は layout.ts の `singleLayout` /
  * `versusLayout` (ビュー左上原点) を中心原点へ変換して使い、
- * ライブのゲーム画面と同じ下端アンカーの構図にする。操作行と
- * ステップ表示は盤面上端より上の帯に置く (盤面下端はプレート底面が
- * 画面下端近くまで来るため、下には置けない)。
+ * ライブのゲーム画面と同じ下端アンカーの構図にする。操作行は
+ * Issue #224 で右下へ移した (layout.ts の `replayControlsRow`、
+ * 順序は左→右で不変)。ステップ表示は表示要素のため従来通り
+ * 盤面上端より上の帯に置く。
  */
 import { Container, Rectangle, Text, type Ticker } from 'pixi.js'
 import type { GameState } from '../types/GameState'
 import { CELL_SIZE, UI_TEXT_PRIMARY } from '../constants/colors'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { PlayerBoard } from './PlayerBoard'
-import { singleLayout, versusLayout, VIEW_H, VIEW_W } from './layout'
+import {
+  replayControlsRow,
+  singleLayout,
+  versusLayout,
+  VIEW_H,
+  VIEW_W,
+} from './layout'
 import {
   clickableHoverTextStyle,
   clickableTextStyle,
@@ -42,8 +49,6 @@ import { onLanguageChange } from '../lib/language'
 /** 自動送りの間隔 [ms] (Issue #168)。 */
 export const REPLAY_STEP_INTERVAL_MS = 800
 
-/** 操作行の中心 y (シーン中心原点)。盤面上端 (-221 付近) より上の帯。 */
-const CONTROLS_Y = -256
 /** ステップ表示の中心 y (シーン中心原点)。 */
 const STEP_LABEL_Y = -300
 /** 操作ボタンのタップ判定の高さ [px] (最小タップターゲット 44px 以上)。 */
@@ -132,10 +137,15 @@ export class ReplayScene extends Container {
     const totalW =
       buttons.reduce((sum, b) => sum + b.slotWidthPx, 0) +
       gap * (buttons.length - 1)
-    let cursorX = -totalW / 2
+    // 操作行は右下 (Issue #224): 行の右端・中心 y は layout.ts の
+    // 純粋ヘルパーが決め、ボタンは左→右の順序 (前へ / 一時停止・
+    // 再生 / 次へ / タイトルへ、最右がタイトルへ) のまま右端から
+    // 逆算して並べる。
+    const row = replayControlsRow(VIEW_W, VIEW_H, CONTROL_HIT_HEIGHT_PX)
+    let cursorX = row.rightX - totalW
     for (const b of buttons) {
       b.container.x = cursorX + b.slotWidthPx / 2
-      b.container.y = CONTROLS_Y
+      b.container.y = row.centerY
       cursorX += b.slotWidthPx + gap
       this.addChild(b.container)
     }
