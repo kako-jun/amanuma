@@ -1,0 +1,104 @@
+/**
+ * クリック可能なテキストの共有スタイル (Issue #198)。
+ *
+ * 基準はタイトル画面メイン段のメニュー画像アセット
+ * (`tools/make-title-assets.py` が生成する `title-menu-*.png`):
+ * - フォント: Noto Sans CJK Bold (生成スクリプトの
+ *   `NotoSansCJK-Bold.ttc`)。実行時テキストでは同じ太ゴシックの
+ *   印象になるよう、'Noto Sans CJK JP' を先頭に和文太ゴシックの
+ *   フォールバックを連ね、weight 700 で描く。
+ * - 塗り: 純白 (255, 255, 255) = `UI_TEXT_PRIMARY`。
+ * - グロー: 淡いシアン白 (165, 232, 250) = 0xa5e8fa。アセットは
+ *   128px フォントに blur 14px のグローを敷くので、比率は
+ *   14 / 128 ≒ 0.11。実行時テキストでも blur = fontSize × 0.11
+ *   とし、サイズが変わっても印象が比例して保たれるようにする。
+ *   通常時もグローは常駐し (アセットは常時光っている)、hover で
+ *   alpha と blur を強める。
+ * - letterSpacing: 0 (自然な字間)。アセットは PIL の既定字間
+ *   (追加のトラッキングなし) で描かれており、従来の行が使っていた
+ *   6px は 20px フォントでは 0.3em にもなる広さで、アセットの
+ *   印象とは別物だった。メニュー画像の印象に揃えることが目的なので、
+ *   字間は足さない (旧 letterSpacing 分の光学補正 x オフセットも
+ *   各利用側で廃止した)。
+ *
+ * サイズだけは利用側ごとに変えてよい唯一の可変要素であり、
+ * それ以外 (書体・ウェイト・色・グロー) は全てここで固定する。
+ * 新しいクリック可能テキストを足すときは、ローカルにスタイルを
+ * 書かず必ず本モジュールの factory を使うこと (DESIGN.md §3)。
+ */
+import { TextStyle, type TextStyleOptions } from 'pixi.js'
+import { UI_TEXT_PRIMARY } from '../constants/colors'
+
+/** メニュー画像アセットと同じ太ゴシックのフォントスタック。 */
+export const CLICKABLE_FONT_FAMILY =
+  "'Noto Sans CJK JP', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', 'Yu Gothic', sans-serif"
+
+/** メニュー画像アセットのウェイト (Bold)。 */
+export const CLICKABLE_FONT_WEIGHT = '700'
+
+/** メニュー画像アセットの塗り (純白)。 */
+export const CLICKABLE_FILL = UI_TEXT_PRIMARY
+
+/** メニュー画像アセットのグロー色 (淡いシアン白, 165/232/250)。 */
+export const CLICKABLE_GLOW_COLOR = 0xa5e8fa
+
+/** グロー blur の対フォントサイズ比 (アセット: 14px / 128px)。 */
+export const CLICKABLE_GLOW_BLUR_RATIO = 14 / 128
+
+/** 通常時グローの alpha (アセットの常駐グローに相当)。 */
+export const CLICKABLE_GLOW_ALPHA = 0.6
+
+/** hover 時グローの alpha (通常時より強める)。 */
+export const CLICKABLE_HOVER_GLOW_ALPHA = 0.95
+
+/** hover 時は blur も通常時の倍に強める。 */
+export const CLICKABLE_HOVER_GLOW_BLUR_RATIO = CLICKABLE_GLOW_BLUR_RATIO * 2
+
+/** 字間はアセットと同じ自然な字間 (追加トラッキングなし)。 */
+export const CLICKABLE_LETTER_SPACING = 0
+
+type ClickableStyleOptions = Pick<TextStyleOptions, 'align'>
+
+/** 通常時の共有スタイルを fontSize ごとに作る。 */
+export function clickableTextStyle(
+  fontSize: number,
+  opts: ClickableStyleOptions = {}
+): TextStyle {
+  return new TextStyle({
+    fontFamily: CLICKABLE_FONT_FAMILY,
+    fontSize,
+    fontWeight: CLICKABLE_FONT_WEIGHT,
+    fill: CLICKABLE_FILL,
+    align: opts.align ?? 'center',
+    letterSpacing: CLICKABLE_LETTER_SPACING,
+    dropShadow: {
+      color: CLICKABLE_GLOW_COLOR,
+      alpha: CLICKABLE_GLOW_ALPHA,
+      blur: fontSize * CLICKABLE_GLOW_BLUR_RATIO,
+      angle: 0,
+      distance: 0,
+    },
+  })
+}
+
+/** hover 時の共有スタイル (グロー強化版)。塗りは通常時と同じ純白。 */
+export function clickableHoverTextStyle(
+  fontSize: number,
+  opts: ClickableStyleOptions = {}
+): TextStyle {
+  return new TextStyle({
+    fontFamily: CLICKABLE_FONT_FAMILY,
+    fontSize,
+    fontWeight: CLICKABLE_FONT_WEIGHT,
+    fill: CLICKABLE_FILL,
+    align: opts.align ?? 'center',
+    letterSpacing: CLICKABLE_LETTER_SPACING,
+    dropShadow: {
+      color: CLICKABLE_GLOW_COLOR,
+      alpha: CLICKABLE_HOVER_GLOW_ALPHA,
+      blur: fontSize * CLICKABLE_HOVER_GLOW_BLUR_RATIO,
+      angle: 0,
+      distance: 0,
+    },
+  })
+}

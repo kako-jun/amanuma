@@ -58,7 +58,8 @@ describe('ReplayScene', () => {
 // ----------------------------------------------------------------------
 
 import type { KeyboardManager } from '../input/KeyboardManager'
-import type { Text } from 'pixi.js'
+import { Text, type FederatedPointerEvent, type TextStyle } from 'pixi.js'
+import { CLICKABLE_FILL, CLICKABLE_FONT_FAMILY } from './clickableStyle'
 
 interface ReplayInternals {
   stepLabel: Text
@@ -188,6 +189,62 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     scene.destroy()
   })
 })
+
+describe('ReplayScene の終了行スタイル (Issue #198)', () => {
+  function expectClickable(style: TextStyle, fontSize: number, hover = false) {
+    expect(style.fontFamily).toBe(CLICKABLE_FONT_FAMILY)
+    expect(style.fontSize).toBe(fontSize)
+    expect(style.fontWeight).toBe('700')
+    expect(style.fill).toBe(CLICKABLE_FILL)
+    expect(style.letterSpacing).toBe(0)
+    const s = style.dropShadow as {
+      color: unknown
+      alpha: number
+      blur: number
+      angle: number
+      distance: number
+    } | null
+    expect(s).not.toBeNull()
+    expect(s?.color).toBe(0xa5e8fa)
+    expect(s?.alpha).toBe(hover ? 0.95 : 0.6)
+    expect(s?.blur).toBeCloseTo(fontSize * (hover ? 2 : 1) * (14 / 128), 5)
+    expect(s?.angle).toBe(0)
+    expect(s?.distance).toBe(0)
+  }
+
+  function exitTextOf(scene: ReplayScene): Text {
+    // 終了行のラベルは Issue #203 で辞書化されたため、文言ではなく
+    // クリック可能な唯一の Text (cursor pointer) で特定する。
+    const t = scene.children.find(
+      c => c instanceof Text && c.cursor === 'pointer'
+    )
+    if (!t) throw new Error('終了行が見つからない')
+    return t as Text
+  }
+
+  it('TC-198-RP-01: 終了行は通常時に共有クリック可能スタイル (16px) で eventMode static / cursor pointer', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    const exitText = exitTextOf(scene)
+    expectClickable(exitText.style, 16)
+    expect(exitText.eventMode).toBe('static')
+    expect(exitText.cursor).toBe('pointer')
+    scene.destroy()
+  })
+
+  it('TC-198-RP-02: 終了行の hover で hover スタイルになり、pointerout で戻り、pointertap で onExit が 1 回呼ばれる', () => {
+    const onExit = vi.fn()
+    const scene = new ReplayScene({ onExit })
+    const exitText = exitTextOf(scene)
+    exitText.emit('pointerover', {} as FederatedPointerEvent)
+    expectClickable(exitText.style, 16, true)
+    exitText.emit('pointerout', {} as FederatedPointerEvent)
+    expectClickable(exitText.style, 16)
+    exitText.emit('pointertap', {} as FederatedPointerEvent)
+    expect(onExit).toHaveBeenCalledTimes(1)
+    scene.destroy()
+  })
+})
+
 
 // ----------------------------------------------------------------------
 // 観点 (Issue #203): ReplayScene のローカライズ

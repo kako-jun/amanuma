@@ -21,8 +21,13 @@ import {
   PORTRAIT_VIEW_W,
   SCORE_RIGHT_CLEARANCE_PX,
   SCORE_TOP_PX,
-  TITLE_LOGO_ASPECT,
+  SETUP_START_GAP_PX,
+  SETUP_START_ROW_INDEX,
+  TITLE_LOGO_GLYPH_ASPECT,
+  TITLE_LOGO_GLYPH_HEIGHT_PX,
+  TITLE_LOGO_GLYPH_WIDTH_PX,
   TITLE_LOGO_MARGIN_PX,
+  TITLE_LOGO_PADDING_PX,
   TITLE_MENU_RIGHT_MARGIN_PX,
   VIEW_H,
   VIEW_W,
@@ -43,7 +48,9 @@ import {
   resultLayout,
   scoreDisplayAnchor,
   scoreDisplayFitScale,
+  setupRowCenterY,
   titleLayout,
+  titleLogoSpritePlacement,
   singleLayout,
   versusLayout,
   versusNixieLayout,
@@ -720,14 +727,15 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       logoX: -380,
       logoY: -305,
       logoWidth: 600,
-      logoHeight: 600 * TITLE_LOGO_ASPECT,
+      logoHeight: 600 * TITLE_LOGO_GLYPH_ASPECT,
       menuRightX: 392,
       menuStartY: 147,
       menuLineHeight: 60,
       menuImageHeight: 88,
       menuHitWidth: 320,
-      setupStartY: 186,
+      setupStartY: 166,
       setupLineHeight: 42,
+      setupStartGapPx: 20,
     })
   })
 
@@ -739,14 +747,15 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       logoX: -190,
       logoY: -350,
       logoWidth: 380,
-      logoHeight: 380 * TITLE_LOGO_ASPECT,
+      logoHeight: 380 * TITLE_LOGO_GLYPH_ASPECT,
       menuRightX: 202,
       menuStartY: 187,
       menuLineHeight: 62,
       menuImageHeight: 84,
       menuHitWidth: 320,
-      setupStartY: 180,
+      setupStartY: 160,
       setupLineHeight: 46,
+      setupStartGapPx: 20,
     })
   })
 
@@ -772,13 +781,13 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     }
   })
 
-  it('TC-85-L-13: ロゴ寸法は両寸法とも logoWidth × TITLE_LOGO_ASPECT の導出式を満たす', () => {
+  it('TC-85-L-13: ロゴ寸法は両寸法とも logoWidth × TITLE_LOGO_GLYPH_ASPECT の導出式を満たす (Issue #194 でグリフ部の比へ)', () => {
     for (const [viewW, viewH] of [
       [800, 650],
       [420, 740],
     ] as const) {
       const layout = titleLayout(viewW, viewH)
-      expect(layout.logoHeight).toBe(layout.logoWidth * TITLE_LOGO_ASPECT)
+      expect(layout.logoHeight).toBe(layout.logoWidth * TITLE_LOGO_GLYPH_ASPECT)
       expect(layout.logoHeight).toBeGreaterThan(0)
       expect(layout.logoWidth).toBeLessThanOrEqual(
         viewW - 40 // 左右マージン 20 × 2
@@ -858,7 +867,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     expect(title.logoWidth).toBe(600)
     expect(title.menuStartY).toBe(172)
     // 選択段の配置は寸法に依存しない据え置き値。
-    expect(title.setupStartY).toBe(186)
+    expect(title.setupStartY).toBe(166)
     expect(title.setupLineHeight).toBe(42)
     // 設定も上端アンカー連鎖 (215 / +110 / +64 / +64、言語行は Issue #183)
     // がそのまま追従する。
@@ -965,13 +974,13 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     const landCanon = titleLayout(800, 650)
     for (const k of constFields) expect(land[k]).toBe(landCanon[k])
     expect([land.menuLineHeight, land.menuImageHeight]).toEqual([60, 88])
-    expect([land.setupStartY, land.setupLineHeight]).toEqual([186, 42])
+    expect([land.setupStartY, land.setupLineHeight]).toEqual([166, 42])
     // portrait 構図: 420×800 は 420×740 と構図定数が全て一致する。
     const port = titleLayout(420, 800)
     const portCanon = titleLayout(420, 740)
     for (const k of constFields) expect(port[k]).toBe(portCanon[k])
     expect([port.menuLineHeight, port.menuImageHeight]).toEqual([62, 84])
-    expect([port.setupStartY, port.setupLineHeight]).toEqual([180, 46])
+    expect([port.setupStartY, port.setupLineHeight]).toEqual([160, 46])
   })
 
   it('TC-99-L-06: モード一貫性スイープ — 境界前後を含む寸法で title / options / layoutModeForWindow の mode が常に一致する (Issue #99)', () => {
@@ -1097,14 +1106,15 @@ describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () 
       logoX: -230,
       logoY: -230,
       logoWidth: 460,
-      logoHeight: 460 * TITLE_LOGO_ASPECT,
+      logoHeight: 460 * TITLE_LOGO_GLYPH_ASPECT,
       menuRightX: 242,
       menuStartY: 72,
       menuLineHeight: 60,
       menuImageHeight: 88,
       menuHitWidth: 320,
-      setupStartY: 186,
+      setupStartY: 166,
       setupLineHeight: 42,
+      setupStartGapPx: 20,
     })
     expect(layout.logoX + 250).toBe(20)
     expect(250 - layout.menuRightX).toBe(8)
@@ -1156,7 +1166,7 @@ describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () 
       expect(layout.logoX).toBe(c.logoX)
       expect(layout.logoY).toBe(c.logoY)
       expect(layout.logoWidth).toBe(c.logoWidth)
-      expect(layout.logoHeight).toBe(c.logoWidth * TITLE_LOGO_ASPECT)
+      expect(layout.logoHeight).toBe(c.logoWidth * TITLE_LOGO_GLYPH_ASPECT)
     }
   })
 
@@ -1167,7 +1177,7 @@ describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () 
     expect(land.menuLineHeight).toBe(60)
     expect(land.menuImageHeight).toBe(88)
     expect(land.menuHitWidth).toBe(320)
-    expect(land.setupStartY).toBe(186)
+    expect(land.setupStartY).toBe(166)
     expect(land.setupLineHeight).toBe(42)
 
     const port = titleLayout(420, 740)
@@ -1176,7 +1186,7 @@ describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () 
     expect(port.menuLineHeight).toBe(62)
     expect(port.menuImageHeight).toBe(84)
     expect(port.menuHitWidth).toBe(320)
-    expect(port.setupStartY).toBe(180)
+    expect(port.setupStartY).toBe(160)
     expect(port.setupLineHeight).toBe(46)
   })
 
@@ -1201,6 +1211,60 @@ describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () 
     for (const p of paths) {
       expect(sources[p], p).not.toContain(removedName)
     }
+  })
+})
+
+describe('layout: titleLogoSpritePlacement のグリフ矩形不変性 (Issue #194)', () => {
+  /**
+   * スプライト配置 + 余白インセットから画面上のグリフ矩形を復元する。
+   * グリフ矩形 = スプライト原点 + PADDING×scale を左上とし、
+   * 幅・高さは配置スケール × グリフ画素寸法 (TITLE_LOGO_GLYPH_WIDTH_PX /
+   * TITLE_LOGO_GLYPH_HEIGHT_PX) で導出する。layout.logoWidth 経由にすると
+   * 「配置がグリフ寸法を保つ」こと自体を仮定してしまうため、配置から
+   * 独立に寸法を組み立てる。
+   */
+  function glyphRect(viewW: number, viewH: number) {
+    const layout = titleLayout(viewW, viewH)
+    const placement = titleLogoSpritePlacement(layout)
+    return {
+      x: placement.x + TITLE_LOGO_PADDING_PX * placement.scale,
+      y: placement.y + TITLE_LOGO_PADDING_PX * placement.scale,
+      width: placement.scale * TITLE_LOGO_GLYPH_WIDTH_PX,
+      height: placement.scale * TITLE_LOGO_GLYPH_HEIGHT_PX,
+      scale: placement.scale,
+    }
+  }
+
+  it('TC-194-L-01: landscape 800×650 のグリフ矩形は変更前 (原点 (−380, −305), 幅 600) のまま', () => {
+    const rect = glyphRect(800, 650)
+    expect(rect.scale).toBe(600 / TITLE_LOGO_GLYPH_WIDTH_PX)
+    expect(rect.x).toBeCloseTo(-380, 10)
+    expect(rect.y).toBeCloseTo(-305, 10)
+    expect(rect.width).toBe(600)
+    expect(rect.height).toBeCloseTo(
+      (600 * TITLE_LOGO_GLYPH_HEIGHT_PX) / TITLE_LOGO_GLYPH_WIDTH_PX,
+      10
+    )
+    expect(rect.height).toBeCloseTo(600 * (168 / 2976), 10)
+  })
+
+  it('TC-194-L-02: portrait 420×740 のグリフ矩形は変更前 (原点 (−190, −350), 幅 380) のまま', () => {
+    const rect = glyphRect(420, 740)
+    expect(rect.scale).toBe(380 / TITLE_LOGO_GLYPH_WIDTH_PX)
+    expect(rect.x).toBeCloseTo(-190, 10)
+    expect(rect.y).toBeCloseTo(-350, 10)
+    expect(rect.width).toBe(380)
+    expect(rect.height).toBeCloseTo(
+      (380 * TITLE_LOGO_GLYPH_HEIGHT_PX) / TITLE_LOGO_GLYPH_WIDTH_PX,
+      10
+    )
+  })
+
+  it('TC-194-L-03: landscape 800×700 のグリフ矩形 y は変更前の −330 のまま', () => {
+    const rect = glyphRect(800, 700)
+    expect(rect.x).toBeCloseTo(-380, 10)
+    expect(rect.y).toBeCloseTo(-330, 10)
+    expect(rect.width).toBe(600)
   })
 })
 
@@ -1674,5 +1738,49 @@ describe('T112: titleLayout にヒーロー系フィールドは無い (Issue #1
     expect(portrait).not.toHaveProperty('heroHeight')
     expect(portrait).not.toHaveProperty('heroCenterY')
     expect(portrait).not.toHaveProperty('bubbleTopY')
+  })
+})
+
+/**
+ * 選択段の「はじめる」直前の追加間隔 (Issue #201)。
+ *
+ * 行ピッチは据え置きで、行 2 (はじめる) 以降だけが SETUP_START_GAP_PX
+ * 分下がる。難易度→はじめる の中心間距離はピッチ + gap、
+ * はじめる→もどる は通常ピッチのままであることを両向きで固定する。
+ */
+describe('layout: setupRowCenterY の追加間隔 (Issue #201)', () => {
+  it('TC-201-L-01: SETUP_START_GAP_PX は 20 で、titleLayout の setupStartGapPx は両向きとも 20、追加間隔は行 2 から入る', () => {
+    expect(SETUP_START_GAP_PX).toBe(20)
+    expect(SETUP_START_ROW_INDEX).toBe(2)
+    expect(titleLayout(800, 650).setupStartGapPx).toBe(20)
+    expect(titleLayout(420, 740).setupStartGapPx).toBe(20)
+    expect(titleLayout(800, 650).setupStartGapPx).toBe(SETUP_START_GAP_PX)
+    expect(titleLayout(420, 740).setupStartGapPx).toBe(SETUP_START_GAP_PX)
+  })
+
+  it('TC-201-L-02: setupRowCenterY は landscape で [166, 208, 270, 312]、portrait で [160, 206, 272, 318]', () => {
+    const landscape = titleLayout(800, 650)
+    expect([0, 1, 2, 3].map(i => setupRowCenterY(landscape, i))).toEqual([
+      166, 208, 270, 312,
+    ])
+    const portrait = titleLayout(420, 740)
+    expect([0, 1, 2, 3].map(i => setupRowCenterY(portrait, i))).toEqual([
+      160, 206, 272, 318,
+    ])
+  })
+
+  it('TC-201-L-03: 難易度→はじめる はピッチ + 20 でモード→難易度 (ピッチ) より広く、はじめる→もどる はピッチのまま (両向き)', () => {
+    for (const layout of [titleLayout(800, 650), titleLayout(420, 740)]) {
+      const pitch = layout.setupLineHeight
+      const centers = [0, 1, 2, 3].map(i => setupRowCenterY(layout, i))
+      const modeToDifficulty = centers[1] - centers[0]
+      const difficultyToStart = centers[2] - centers[1]
+      const startToBack = centers[3] - centers[2]
+      expect(modeToDifficulty).toBe(pitch)
+      expect(difficultyToStart).toBe(pitch + 20)
+      expect(difficultyToStart).toBe(pitch + SETUP_START_GAP_PX)
+      expect(difficultyToStart).toBeGreaterThan(modeToDifficulty)
+      expect(startToBack).toBe(pitch)
+    }
   })
 })

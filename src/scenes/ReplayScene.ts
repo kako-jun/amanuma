@@ -15,6 +15,7 @@ import type { GameState } from '../types/GameState'
 import { CELL_SIZE, UI_TEXT_PRIMARY } from '../constants/colors'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { BoardRenderer } from './BoardRenderer'
+import { clickableHoverTextStyle, clickableTextStyle } from './clickableStyle'
 import { t } from '../lib/i18n'
 import { onLanguageChange } from '../lib/language'
 
@@ -79,20 +80,24 @@ export class ReplayScene extends Container {
     this.hintText = hint
     this.addChild(hint)
 
+    // 終了行のスタイルは clickableStyle.ts の共有スタイル (Issue #198、
+    // サイズのみ 16px)。hover でグローを強める応答を今回から付ける。
+    const exitBaseStyle = clickableTextStyle(16)
+    const exitHoverStyle = clickableHoverTextStyle(16)
     const exitText = new Text({
       text: t('replayToTitle'),
-      style: {
-        fontFamily: 'Inter, system-ui, sans-serif',
-        fontSize: 16,
-        fontWeight: '600',
-        fill: UI_TEXT_PRIMARY,
-        align: 'center',
-      },
+      style: exitBaseStyle,
     })
     exitText.anchor.set(0.5)
     exitText.y = 258
     exitText.eventMode = 'static'
     exitText.cursor = 'pointer'
+    exitText.on('pointerover', () => {
+      exitText.style = exitHoverStyle
+    })
+    exitText.on('pointerout', () => {
+      exitText.style = exitBaseStyle
+    })
     exitText.on('pointertap', () => this.opts.onExit())
     this.exitText = exitText
     this.addChild(exitText)
