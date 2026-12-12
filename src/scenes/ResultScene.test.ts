@@ -4,11 +4,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Graphics, Text, type FederatedPointerEvent } from 'pixi.js'
 import {
+  RESULT_BUTTON_DISABLED_BORDER_ALPHA,
+  RESULT_BUTTON_DISABLED_FILL_ALPHA,
   RESULT_DISABLED_TEXT_ALPHA,
   RESULT_INPUT_GRACE_MS,
   ResultScene,
+  resultButtonVisual,
   type ResultKind,
 } from './ResultScene'
+import { UI_PRIMARY, UI_SECONDARY } from '../constants/colors'
 import { KeyboardManager } from '../input/KeyboardManager'
 import type { SoundManager } from '../audio/SoundManager'
 
@@ -281,7 +285,9 @@ describe('ResultScene 入力猶予期間 (Issue #83)', () => {
 
   // Issue #197 で追随: 猶予期間中も pointerover/out の受付自体は従来通り
   // (例外なし・コールバックなし) だが、hover ハイライトは出さず無効表示を
-  // 維持する。ハイライトが出ないこと自体は QA197-R05 が固定する。
+  // 維持する。ハイライトの抑制そのものは見た目選択ヘルパーを固定する
+  // QA197-R10 が固定し、QA197-R05 は状態 (hovered / ラベル alpha /
+  // isInputActive) の観点からそれを裏付ける。
   it('QA83-R06: 猶予期間内の hover (pointerover/out) は妨げられず、コールバックも発火しない', () => {
     t = RESULT_INPUT_GRACE_MS - 1
     const [restartBtn] = buttonGraphics(graceScene)
@@ -884,7 +890,9 @@ describe('ResultScene の手数表示 (Issue #176)', () => {
 // Issue #197: 猶予期間中はボタン / 棋譜行を無効表示 (薄く) にし、
 // 猶予明けに update() が通常表示へ 1 回だけ描き直す。
 // 観測点は Text.alpha と isInputActive と再描画回数 (Graphics の
-// clear 呼び出し) のみで、描画命令の中の fill / stroke alpha は見ない。
+// clear 呼び出し) で、描画命令の中の fill / stroke alpha は直接は
+// 見ない。塗り / 枠の選択そのものは、描画から切り出した純粋関数
+// `resultButtonVisual` を QA197-R10 が固定する。
 // ----------------------------------------------------------------------
 
 describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
@@ -1006,6 +1014,9 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
       RESULT_DISABLED_TEXT_ALPHA,
     ])
     const [restartBtn, titleBtn] = buttonGraphics(s)
+    // カーソルも無効表示に合わせ、生成時点では 'default' (Issue #197)。
+    expect(restartBtn.cursor).toBe('default')
+    expect(titleBtn.cursor).toBe('default')
     restartBtn.emit('pointertap', stubPointerEvent)
     titleBtn.emit('pointertap', stubPointerEvent)
     expect(onRestart).not.toHaveBeenCalled()
@@ -1023,6 +1034,9 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     s.update()
     expect(s.isInputActive).toBe(true)
     expect(buttonLabelAlphas(s)).toEqual([1, 1])
+    // 反転でカーソルも 'pointer' へ切り替わる (Issue #197)。
+    expect(restartBtn.cursor).toBe('pointer')
+    expect(titleBtn.cursor).toBe('pointer')
     expect(clearCountFor(clearSpy, restartBtn)).toBe(1)
     expect(clearCountFor(clearSpy, titleBtn)).toBe(1)
     // 追加の update() (同時刻・さらに後) では二度と描き直さない。
@@ -1080,14 +1094,18 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     expect(b.playSfx).not.toHaveBeenCalled()
   })
 
-  it('QA197-R05: hover は猶予中はハイライトせず無効表示を維持し、反転後の fresh な pointerover で hover 状態になる', () => {
+  it('QA197-R05: hover は猶予中も無効表示の状態を維持し、反転後の fresh な pointerover で hover 状態になる', () => {
+    // 注: ハイライト (塗り / 枠) の抑制そのものはこのケースでは観測せず、
+    // 見た目選択ヘルパーを固定する QA197-R10 が固定する。ここでは状態
+    // (ラベル alpha / isInputActive / hovered) が猶予中に変わらないことと、
+    // 反転後の pointerover で hover 状態が立つことを固定する。
     const { s, onRestart, onTitle } = build()
     const [restartBtn] = buttonGraphics(s)
     t = RESULT_INPUT_GRACE_MS - 1
     expect(() => {
       restartBtn.emit('pointerover', stubPointerEvent)
     }).not.toThrow()
-    // 猶予中: 見た目は無効のまま (ラベル alpha も isInputActive も不変)。
+    // 猶予中: 状態は無効のまま (ラベル alpha も isInputActive も不変)。
     expect(s.isInputActive).toBe(false)
     expect(internals(s).buttons[0].text.alpha).toBe(RESULT_DISABLED_TEXT_ALPHA)
     expect(onRestart).not.toHaveBeenCalled()
@@ -1116,6 +1134,12 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
       RESULT_DISABLED_TEXT_ALPHA,
       RESULT_DISABLED_TEXT_ALPHA,
     ])
+    // カーソルも無効表示に合わせ、生成時点では全行 'default' (Issue #197)。
+    expect(rows.map(r => r.text.cursor)).toEqual([
+      'default',
+      'default',
+      'default',
+    ])
     // 猶予中の棋譜入力ピンは既存ケースに無い欠落 (ボタン / 通常キーのみ
     // QA83 が固定)。行タップとキー 1/2/3 の両経路とも発火しない。
     t = RESULT_INPUT_GRACE_MS - 1
@@ -1135,6 +1159,12 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
       KIFU_ACTIVE_ALPHA,
       KIFU_ACTIVE_ALPHA,
     ])
+    // 反転でカーソルも全行 'pointer' へ切り替わる (Issue #197)。
+    expect(rows.map(r => r.text.cursor)).toEqual([
+      'pointer',
+      'pointer',
+      'pointer',
+    ])
     // 反転後の行タップはその行のコールバックだけを 1 回呼ぶ。
     rows[1].text.emit('pointertap', stubPointerEvent)
     expect(onKifuMarkdown).toHaveBeenCalledTimes(1)
@@ -1143,6 +1173,7 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
   })
 
   it('QA197-R07: setKifuActions で後付けした行は生成時点の表示状態で生まれる (猶予中は無効 alpha、反転後は通常 alpha)', () => {
+    // シーン A の話を完結させてからシーン B を始める。
     // シーン A: 猶予中に後付け → 無効 alpha で生まれ、反転で通常 alpha。
     t = 0
     const a = build()
@@ -1155,16 +1186,17 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
       RESULT_DISABLED_TEXT_ALPHA,
       RESULT_DISABLED_TEXT_ALPHA,
     ])
-
-    // シーン B: 先に反転させてから後付け → 最初から通常 alpha。
-    t = 0
-    const b = build()
     t = RESULT_INPUT_GRACE_MS
     a.s.update()
     expect(aRows.map(r => r.text.alpha)).toEqual([
       KIFU_ACTIVE_ALPHA,
       KIFU_ACTIVE_ALPHA,
     ])
+
+    // シーン B: 先に反転させてから後付け → 最初から通常 alpha。
+    t = 0
+    const b = build()
+    t = RESULT_INPUT_GRACE_MS
     b.s.update()
     expect(b.s.isInputActive).toBe(true)
     const bYaml = vi.fn()
@@ -1187,5 +1219,30 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     s.applyLayout('landscape')
     expect(s.isInputActive).toBe(true)
     expect(buttonLabelAlphas(s)).toEqual([1, 1])
+  })
+
+  it('QA197-R10: resultButtonVisual は (inputActive × hovered) の 4 組合せで塗り / 枠 / ラベルを固定する', () => {
+    // 無効表示 (猶予中): hover していてもハイライトせず、無効値のまま。
+    const disabledVisual = {
+      fillAlpha: RESULT_BUTTON_DISABLED_FILL_ALPHA,
+      borderAlpha: RESULT_BUTTON_DISABLED_BORDER_ALPHA,
+      borderColor: UI_PRIMARY,
+      textAlpha: RESULT_DISABLED_TEXT_ALPHA,
+    }
+    expect(resultButtonVisual(false, false)).toEqual(disabledVisual)
+    expect(resultButtonVisual(false, true)).toEqual(disabledVisual)
+    // 通常表示: hover なしは従来値、hover ありはハイライト値。
+    expect(resultButtonVisual(true, false)).toEqual({
+      fillAlpha: 0.2,
+      borderAlpha: 0.5,
+      borderColor: UI_PRIMARY,
+      textAlpha: 1,
+    })
+    expect(resultButtonVisual(true, true)).toEqual({
+      fillAlpha: 0.35,
+      borderAlpha: 0.9,
+      borderColor: UI_SECONDARY,
+      textAlpha: 1,
+    })
   })
 })

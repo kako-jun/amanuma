@@ -101,6 +101,40 @@ export const RESULT_BUTTON_DISABLED_FILL_ALPHA = 0.08
 export const RESULT_BUTTON_DISABLED_BORDER_ALPHA = 0.2
 export const RESULT_DISABLED_TEXT_ALPHA = 0.35
 
+/**
+ * ボタンの見た目の選択 (Issue #197)。
+ *
+ * 入力が有効かどうかと hover 状態から、塗り / 枠 / ラベルの alpha と
+ * 枠色を決める純粋関数。猶予中 (`inputActive` が false) は hover して
+ * いてもハイライトせず、無効表示の値を返す。`drawButton` はこの結果を
+ * そのまま描画に使う。Graphics の描画命令を観測せずに固定できるよう、
+ * 選択ロジックだけを切り出してある。
+ */
+export function resultButtonVisual(
+  inputActive: boolean,
+  hovered: boolean
+): {
+  fillAlpha: number
+  borderAlpha: number
+  borderColor: number
+  textAlpha: number
+} {
+  if (!inputActive) {
+    return {
+      fillAlpha: RESULT_BUTTON_DISABLED_FILL_ALPHA,
+      borderAlpha: RESULT_BUTTON_DISABLED_BORDER_ALPHA,
+      borderColor: UI_PRIMARY,
+      textAlpha: RESULT_DISABLED_TEXT_ALPHA,
+    }
+  }
+  return {
+    fillAlpha: hovered ? 0.35 : 0.2,
+    borderAlpha: hovered ? 0.9 : 0.5,
+    borderColor: hovered ? UI_SECONDARY : UI_PRIMARY,
+    textAlpha: 1,
+  }
+}
+
 interface ButtonAction {
   key: 'restart' | 'title'
   label: string
@@ -338,7 +372,9 @@ export class ResultScene extends Container {
         ? KIFU_ROW_ALPHA
         : RESULT_DISABLED_TEXT_ALPHA
       rowText.eventMode = 'static'
-      rowText.cursor = 'pointer'
+      // カーソルも入力状態に合わせる (Issue #197): 猶予中は 'default'、
+      // 有効化後は 'pointer' (`update()` の反転でも切り替える)。
+      rowText.cursor = this.inputActive ? 'pointer' : 'default'
       rowText.on('pointertap', () => {
         if (this.isInInputGracePeriod()) return
         // コールバックは発火時点で opts から引く (setKifuActions の
@@ -412,8 +448,14 @@ export class ResultScene extends Container {
     if (this.inputActive) return
     if (this.isInInputGracePeriod()) return
     this.inputActive = true
-    for (const entry of this.buttons) this.drawButton(entry)
-    for (const row of this.kifuRows) row.text.alpha = KIFU_ROW_ALPHA
+    for (const entry of this.buttons) {
+      entry.graphics.cursor = 'pointer'
+      this.drawButton(entry)
+    }
+    for (const row of this.kifuRows) {
+      row.text.alpha = KIFU_ROW_ALPHA
+      row.text.cursor = 'pointer'
+    }
   }
 
   /**
@@ -469,7 +511,9 @@ export class ResultScene extends Container {
   ): void {
     const g = new Graphics()
     g.eventMode = 'static'
-    g.cursor = 'pointer'
+    // カーソルも入力状態に合わせる (Issue #197): 猶予中は 'default'、
+    // 有効化後は 'pointer' (`update()` の反転でも切り替える)。
+    g.cursor = this.inputActive ? 'pointer' : 'default'
 
     const text = new Text({
       text: label,
@@ -528,26 +572,19 @@ export class ResultScene extends Container {
     const x = centerX - BUTTON_WIDTH / 2
     const y = centerY - BUTTON_HEIGHT / 2
     // 猶予中は hover していてもハイライトせず、塗り・枠・ラベルを
-    // 薄くした無効表示を維持する (Issue #197)。ラベルの alpha も
-    // ここで揃えるため、hover / applyLayout 経由の再描画でも
-    // 表示状態がずれない。
-    const disabled = !this.inputActive
-    const fillAlpha = disabled
-      ? RESULT_BUTTON_DISABLED_FILL_ALPHA
-      : hovered
-        ? 0.35
-        : 0.2
-    const borderAlpha = disabled
-      ? RESULT_BUTTON_DISABLED_BORDER_ALPHA
-      : hovered
-        ? 0.9
-        : 0.5
-    const borderColor = !disabled && hovered ? UI_SECONDARY : UI_PRIMARY
-    entry.text.alpha = disabled ? RESULT_DISABLED_TEXT_ALPHA : 1
+    // 薄くした無効表示を維持する (Issue #197)。見た目の選択は
+    // `resultButtonVisual` に委ね、ラベルの alpha もここで揃えるため、
+    // hover / applyLayout 経由の再描画でも表示状態がずれない。
+    const visual = resultButtonVisual(this.inputActive, hovered)
+    entry.text.alpha = visual.textAlpha
     g.clear()
     g.roundRect(x, y, BUTTON_WIDTH, BUTTON_HEIGHT, BUTTON_RADIUS)
-      .fill({ color: UI_PRIMARY, alpha: fillAlpha })
-      .stroke({ color: borderColor, width: 1, alpha: borderAlpha })
+      .fill({ color: UI_PRIMARY, alpha: visual.fillAlpha })
+      .stroke({
+        color: visual.borderColor,
+        width: 1,
+        alpha: visual.borderAlpha,
+      })
   }
 
   override destroy(options?: Parameters<Container['destroy']>[0]): void {

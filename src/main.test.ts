@@ -1599,17 +1599,14 @@ describe('main.ts 静的ガード (Issue #197)', () => {
     // main.ts 全体 (コメント除去後のコード) でも呼び出しはこの 1 箇所だけ。
     expect(mainCode.match(/resultScene\.update\(\)/g)).toHaveLength(1)
     // リザルトはオーバーレイ (Issue #150) でアクティブシーンではないため、
-    // 呼び出しは activeSceneKey でゲートしない。ticker 本体内の
-    // activeSceneKey 参照は replay の自動送り分岐だけである。
+    // 呼び出しは activeSceneKey でゲートしない。ここで固定するのは
+    // 呼び出しを含むガード文が activeSceneKey に触れないことだけであり、
+    // ticker 本体全体の activeSceneKey 参照回数は固定しない (無関係な
+    // ゲート付き更新が将来 ticker に増えても壊れないように)。
     const resultLine = tickerBody
       .split('\n')
       .find(line => line.includes('resultScene.update()'))
     expect(resultLine).toBeDefined()
     expect(resultLine).not.toContain('activeSceneKey')
-    const activeKeyLines = tickerBody
-      .split('\n')
-      .filter(line => line.includes('activeSceneKey'))
-    expect(activeKeyLines).toHaveLength(1)
-    expect(activeKeyLines[0]).toContain("activeSceneKey === 'replay'")
   })
 })
