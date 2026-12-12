@@ -821,6 +821,7 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     const opt = options as unknown as {
       heading: Text
       soundRow: { centerY: number }
+      languageRow: { centerY: number }
       backRow: { centerY: number }
     }
 
@@ -830,7 +831,8 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     expect(titleEntries.map(e => e.centerY)).toEqual([187, 249, 311])
     expect(opt.heading.y).toBe(-110)
     expect(opt.soundRow.centerY).toBe(0)
-    expect(opt.backRow.centerY).toBe(64)
+    expect(opt.languageRow.centerY).toBe(64)
+    expect(opt.backRow.centerY).toBe(128)
 
     // 逆順 (Title を先に landscape、Options を後に portrait) でも独立。
     title.applyLayout(800, 650)
@@ -838,7 +840,8 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     expect(titleEntries.map(e => e.centerY)).toEqual([147, 207, 267])
     expect(opt.heading.y).toBe(-216)
     expect(opt.soundRow.centerY).toBe(-32)
-    expect(opt.backRow.centerY).toBe(48)
+    expect(opt.languageRow.centerY).toBe(48)
+    expect(opt.backRow.centerY).toBe(128)
   })
 
   it('TC-85-X-02: bgSprite (タイトル専用プレート) の cover スケールは portrait で max(420/texW, 740/texH) になりフレーム全体を覆う', () => {
@@ -1552,6 +1555,141 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
       'VERSUS',
       'SETTINGS',
     ])
+  })
+
+  it('T183-01: refreshLanguage で同一セッション内でもメニュー画像セット (ラベル) が新しい言語へ切り替わる (Issue #183)', () => {
+    const { scene } = makeScene()
+    expect(internals(scene).language).toBe('ja')
+
+    // 設定画面で言語を切り替えた相当: 保存だけでは既存シーンは
+    // 変わらず (T112-09)、タイトルへ戻る際の refreshLanguage で反映される。
+    setLanguage('en')
+    scene.refreshLanguage()
+    expect(internals(scene).language).toBe('en')
+    expect(internals(scene).entries.map(e => e.label)).toEqual([
+      'SINGLE',
+      'VERSUS',
+      'SETTINGS',
+    ])
+    expect(internals(scene).continueEntry?.label).toBe('CONTINUE')
+    // 順序と centerY は言語で変わらない。
+    expect(internals(scene).entries.map(e => e.centerY)).toEqual([147, 207, 267])
+
+    // 戻すこともでき、変わっていない場合の再呼び出しは no-op。
+    setLanguage('ja')
+    scene.refreshLanguage()
+    scene.refreshLanguage()
+    expect(internals(scene).language).toBe('ja')
+    expect(internals(scene).entries.map(e => e.label)).toEqual([
+      'シングル',
+      '対戦',
+      '設定',
+    ])
+    expect(internals(scene).continueEntry?.label).toBe('つづきから')
+  })
+
+  it('T183-02: refreshLanguage は言語が変わっていなければ厳密な no-op (テクスチャ参照・表示幅・ラベル・child 数が不変) (Issue #183)', () => {
+    const { scene } = makeScene()
+    const t = internals(scene)
+    const imageEntries = [
+      ...t.entries,
+      ...(t.continueEntry ? [t.continueEntry] : []),
+    ]
+    const snapshot = () => ({
+      textures: imageEntries.map(e => e.sprite!.texture),
+      visibles: imageEntries.map(e => e.sprite!.visible),
+      displayWidths: imageEntries.map(
+        e => (e as unknown as { displayWidth: number }).displayWidth
+      ),
+      labels: imageEntries.map(e => e.label),
+      childCount: scene.children.length,
+    })
+    const before = snapshot()
+
+    // 保存値も構築時と同じ 'ja' のまま再呼び出しする。
+    scene.refreshLanguage()
+    scene.refreshLanguage()
+
+    const after = snapshot()
+    // テクスチャは参照同一性まで含めて不変 (差し替えが走っていない)。
+    for (let i = 0; i < before.textures.length; i++) {
+      expect(after.textures[i]).toBe(before.textures[i])
+      expect(after.visibles[i]).toBe(before.visibles[i])
+    }
+    expect(after.displayWidths).toEqual(before.displayWidths)
+    expect(after.labels).toEqual(before.labels)
+    expect(after.childCount).toBe(before.childCount)
+    expect(internals(scene).language).toBe('ja')
+  })
+
+  it('T183-03: refreshLanguage は段・選択・開始待ち種別を保持し、選択段のテキスト行は日本語のまま。つづきから行が無効でも例外なし (Issue #183)', () => {
+    const { scene } = makeScene()
+    // つづきから行が無効 (セーブ無し) の状態でメイン段から差し替える。
+    expect(scene.getContinueAvailable()).toBe(false)
+    setLanguage('en')
+    expect(() => scene.refreshLanguage()).not.toThrow()
+    setLanguage('ja')
+    scene.refreshLanguage()
+
+    // 選択段へ進み、モードを循環させた状態で差し替える。
+    tap(scene, 'シングル')
+    tap(scene, 'モード：タイムアタック')
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getSelection()).toEqual({
+      mode: 'scoreAttack',
+      difficulty: 'easy',
+    })
+    setLanguage('en')
+    scene.refreshLanguage()
+
+    expect(internals(scene).language).toBe('en')
+    // 段・選択・開始待ち種別は差し替えで動かない。
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.getPendingKind()).toBe('single')
+    expect(scene.getSelection()).toEqual({
+      mode: 'scoreAttack',
+      difficulty: 'easy',
+    })
+    // 選択段のテキスト行はローカライズ対象外で日本語のまま。
+    expect(internals(scene).setupEntries.map(e => e.label)).toEqual([
+      'モード：スコアアタック',
+      '難易度：やさしい',
+      'はじめる',
+      'もどる',
+    ])
+    expect(
+      internals(scene).setupEntries.map(
+        e => (e as unknown as { text: Text | null }).text?.text
+      )
+    ).toEqual([
+      'モード：スコアアタック',
+      '難易度：やさしい',
+      'はじめる',
+      'もどる',
+    ])
+  })
+
+  it('T183-04: en 構築後に保存値が不正値へ壊れると、refreshLanguage は ja セットへ倒れる (Issue #183)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const { scene } = makeScene()
+    expect(internals(scene).language).toBe('en')
+    expect(internals(scene).entries.map(e => e.label)).toEqual([
+      'SINGLE',
+      'VERSUS',
+      'SETTINGS',
+    ])
+
+    // 保存値が外部要因で不正値に壊れた状態でタイトルへ戻る相当。
+    localStorage.setItem('amanuma:lang', 'fr')
+    scene.refreshLanguage()
+
+    expect(internals(scene).language).toBe('ja')
+    expect(internals(scene).entries.map(e => e.label)).toEqual([
+      'シングル',
+      '対戦',
+      '設定',
+    ])
+    expect(internals(scene).continueEntry?.label).toBe('つづきから')
   })
 
   it('T112-11: キーボード総当たりでも「終了」は発火せず、つづきからは c/C のみ、最後の Escape でメイン段のまま', () => {

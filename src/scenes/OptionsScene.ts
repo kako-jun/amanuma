@@ -1,14 +1,19 @@
 /**
- * 設定 (オプション) 画面 (Issue #85)。
+ * 設定 (オプション) 画面 (Issue #85、Issue #183 で言語行を追加)。
  *
  * ゲーム画面右上の MuteButton の「ON」が何の切替か分かりにくいという
  * 指摘を受け、タイトルから開ける設定画面として新設した。
  * Issue #134 で右上の MuteButton オーバーレイ自体が撤去され、サウンドの
  * ON/OFF を切り替える見える UI は本画面のサウンド行が唯一になった
  * (他に M キーのショートカットが同じ状態を切り替える)。
- * プレイヤーが変更できる設定は現状サウンドのミュートのみ
- * (SoundManager が保持し、`amanuma:muted` に永続化する)。
- * 他の設定項目は存在しないので、ここにも足さない。
+ * プレイヤーが変更できる設定はサウンドのミュート
+ * (SoundManager が保持し、`amanuma:muted` に永続化する) と
+ * 言語 (Issue #183、`src/lib/language.ts` が `amanuma:lang` に
+ * 永続化する) の 2 つである。言語はタイトル画面メイン段の
+ * メニュー画像セットだけに効き、他の UI はローカライズしない。
+ * 言語行のラベルは切り替え前の言語でも探せるよう常に日英併記
+ * (`言語 / Language: 日本語` / `言語 / Language: English`) とし、
+ * 現在の選択を末尾に示す。
  *
  * デザインは TitleScene と同じ言語 (DESIGN.md「凝っているがシンプル」):
  * - 全面に環境写真プレート + 紺グレード (α0.28) で可読性確保。
@@ -16,11 +21,15 @@
  * - 設定行・「もどる」行は素のテキスト (20px、letter-spacing 6、枠なし)。
  *   hover でグロー + 下線、タップ判定は行全体。
  *
- * 状態は持たない: 表示は SoundManager の現在値だけから描き、
- * 変化は `SoundManager.onMuteChange` で受けて即再描画する
- * (M キー等、本画面の外からの切替にも同じ通知で追随する)。
+ * 状態は持たない: 表示は SoundManager / 言語設定の現在値だけから描き、
+ * 変化は `SoundManager.onMuteChange` / `onLanguageChange` で受けて
+ * 即再描画する (M キー等、本画面の外からの切替にも同じ通知で追随する)。
  *
- * キーボード: `cancel` (Esc) → もどる、`confirm` (Enter / Space) → サウンド切替。
+ * キーボード: `cancel` (Esc) → もどる、`confirm` (Enter / Space) →
+ * サウンド切替 (従来通り)。設定行が 2 行になったため、タイトル画面の
+ * メイン段と同じ「数字キーが行を直接指す」流儀 (カーソル選択は持たない)
+ * で `select1` (1) → サウンド切替、`select2` (2) → 言語切替も割り当てる
+ * (Issue #183)。ポインタ (マウス / タッチ) が主経路であることは従来通り。
  */
 import {
   Container,
@@ -34,6 +43,12 @@ import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_BG, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 import { getEnvTexture } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
+import {
+  getLanguage,
+  onLanguageChange,
+  setLanguage,
+  type Language,
+} from '../lib/language'
 import {
   VIEW_H,
   VIEW_W,
@@ -87,14 +102,17 @@ export class OptionsScene extends Container {
   private readonly opts: OptionsSceneOptions
   private readonly soundManager: SoundManager | null
   private readonly soundText: Text
+  private readonly languageText: Text
   private readonly underline: Graphics
   private readonly unsubMute: (() => void) | null
+  private readonly unsubLanguage: () => void
   /** 現在適用中のレイアウト (配置は layout.ts の純粋関数で決まる)。 */
   private layout: OptionsLayout = optionsLayout(VIEW_W, VIEW_H)
   private envSprite: Sprite | null = null
   private grade: Graphics | null = null
   private readonly heading: Text
   private soundRow: RowEntry | null = null
+  private languageRow: RowEntry | null = null
   private backRow: RowEntry | null = null
   /** 現在 hover 中の行 (下線の追随先)。hover が無ければ null。 */
   private hoveredRow: RowEntry | null = null
@@ -147,6 +165,19 @@ export class OptionsScene extends Container {
     this.soundText = soundRow.text
     this.refreshSoundLabel()
 
+    // --- 言語行 (Issue #183) ---
+    // ラベルは日英併記のため他の行より長いので、タップ判定幅だけ
+    // 広げる (400px: portrait ビュー幅 420px の内側に収まる)。
+    const languageRow = this.addRow(
+      layout.languageRowY,
+      () => this.toggleLanguage(),
+      undefined,
+      400
+    )
+    this.languageRow = languageRow
+    this.languageText = languageRow.text
+    this.refreshLanguageLabel()
+
     // --- もどる行 ---
     this.backRow = this.addRow(layout.backRowY, () => this.back(), 'もどる')
 
@@ -159,6 +190,9 @@ export class OptionsScene extends Container {
       ? this.soundManager.onMuteChange(() => this.refreshSoundLabel())
       : null
 
+    // 言語も同じ流儀: 外部からの setLanguage に表示を追随させる。
+    this.unsubLanguage = onLanguageChange(() => this.refreshLanguageLabel())
+
     this.eventMode = 'static'
     this.cursor = 'default'
   }
@@ -167,13 +201,21 @@ export class OptionsScene extends Container {
    * KeyboardManager のコマンドを subscribe する。
    * 戻り値は unsubscribe。
    * - cancel (Esc) → もどる
-   * - confirm (Enter / Space) → サウンド切替
+   * - confirm (Enter / Space) → サウンド切替 (従来通り)
+   * - select1 (1) → サウンド切替、select2 (2) → 言語切替 (Issue #183)
+   *
+   * 数字キーの割り当てはタイトル画面メイン段の流儀 (1 / 2 / 3 が
+   * 行を直接指す) に倣ったもので、カーソルによる行選択は持たない。
+   * select3 以降には割り当てない (設定行は 2 行だけである)。
    *
    * 長押しのオートリピートについて (現行仕様): KeyboardManager は
    * confirm / cancel 等については keydown のリピートを素通しする
    * 既存設計のため (drop / hardDrop のリピートは Issue #129 で抑止)、
    * Enter / Space を長押しすると confirm がリピート回数分発火し、
-   * ミュートもその回数分反転する。これは現行仕様として固定する。
+   * ミュートもその回数分反転する。select1 / select2 も同じ扱いで、
+   * リピートは素通しされるため、`1` / `2` を長押しするとリピート
+   * 1 回ごとにサウンド / 言語が 1 回切り替わる (confirm と同じ方針)。
+   * これは現行仕様として固定する (select2 側は TC-183-O-14 が固定)。
    */
   attachInputs(keyboard: KeyboardManager): () => void {
     const handler = (cmd: KeyboardCommand): void => {
@@ -182,7 +224,11 @@ export class OptionsScene extends Container {
           this.back()
           break
         case 'confirm':
+        case 'select1':
           this.toggleSound()
+          break
+        case 'select2':
+          this.toggleLanguage()
           break
         default:
           break
@@ -210,6 +256,30 @@ export class OptionsScene extends Container {
     // 切替音は鳴らさない (ミュートへ切り替えた直後に鳴らしても
     // 聞こえないため)。
     this.soundManager?.toggleMute()
+  }
+
+  /**
+   * 言語行の表示を言語設定の現在値で描き直す (Issue #183)。
+   * ラベルは切り替え前の言語でも探せるよう常に日英併記とし、
+   * 末尾に現在の選択を示す。
+   */
+  private refreshLanguageLabel(): void {
+    const lang = getLanguage()
+    this.languageText.text =
+      lang === 'ja' ? '言語 / Language: 日本語' : '言語 / Language: English'
+    // hover 中にラベルが変わると幅も変わるため、サウンド行と同じく
+    // 下線を現在のラベル幅で描き直す。
+    if (this.languageRow && this.hoveredRow === this.languageRow) {
+      this.drawUnderline(this.languageRow)
+    }
+  }
+
+  private toggleLanguage(): void {
+    // 切替音は鳴らさない (サウンド行と同じく、設定変更そのものは無音)。
+    // 表示の更新は setLanguage の通知 (onLanguageChange) 経由で
+    // refreshLanguageLabel が担う。
+    const next: Language = getLanguage() === 'ja' ? 'en' : 'ja'
+    setLanguage(next)
   }
 
   private back(): void {
@@ -246,6 +316,9 @@ export class OptionsScene extends Container {
     }
     this.heading.y = layout.headingY
     if (this.soundRow) this.placeRow(this.soundRow, layout.soundRowY, layout)
+    if (this.languageRow) {
+      this.placeRow(this.languageRow, layout.languageRowY, layout)
+    }
     if (this.backRow) this.placeRow(this.backRow, layout.backRowY, layout)
     // hover 中の行があれば、下線をその行の新しい位置へ描き直す
     // (再配置前の位置に残留させない)。
@@ -272,9 +345,16 @@ export class OptionsScene extends Container {
 
   /**
    * 素のテキスト行を追加する。hover でグロー + 下線、タップ判定は行全体。
-   * `label` 省略時は表示テキストを呼び出し側が管理する (サウンド行)。
+   * `label` 省略時は表示テキストを呼び出し側が管理する
+   * (サウンド行・言語行)。`hitWidth` はタップ判定の幅で、長いラベルの
+   * 行 (言語行) だけ広げるためにある (省略時は従来の 220px)。
    */
-  private addRow(cy: number, onTap: () => void, label?: string): RowEntry {
+  private addRow(
+    cy: number,
+    onTap: () => void,
+    label?: string,
+    hitWidth = 220
+  ): RowEntry {
     const text = new Text({ text: label ?? '', style: rowBaseStyle })
     text.anchor.set(0.5)
     text.x = 3 // letterSpacing 分の光学補正 (TitleScene と同じ)
@@ -282,9 +362,9 @@ export class OptionsScene extends Container {
     text.eventMode = 'static'
     text.cursor = 'pointer'
     const hitArea = new Rectangle(
-      -110,
+      -hitWidth / 2,
       -this.layout.rowHeight / 2,
-      220,
+      hitWidth,
       this.layout.rowHeight
     )
     text.hitArea = hitArea
@@ -308,6 +388,7 @@ export class OptionsScene extends Container {
 
   override destroy(options?: Parameters<Container['destroy']>[0]): void {
     this.unsubMute?.()
+    this.unsubLanguage()
     super.destroy(options ?? { children: true })
   }
 }

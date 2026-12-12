@@ -55,7 +55,7 @@ src/
 │   ├── ResultScene.ts      # リザルト表示 (cleared/gameover/win/lose 表示 + 棋譜行, Issue #21 / #168。Issue #150 以降は独立画面ではなくゲーム画面上のオーバーレイとして表示)
 │   ├── ReplayScene.ts      # 棋譜の再生画面 (読み取り専用、スナップショット列のステップ表示, Issue #168)
 │   ├── resultOverlay.ts    # リザルトオーバーレイの純粋判定 (土台シーン / 盤面可視 / レイアウト基準シーン、暗転 alpha, Issue #150)
-│   ├── OptionsScene.ts     # 設定画面 (サウンド ON/OFF のみ、タイトルから開く, Issue #85)
+│   ├── OptionsScene.ts     # 設定画面 (サウンド ON/OFF + 言語切替、タイトルから開く, Issue #85 / #183)
 │   ├── BackButton.ts       # 左上の「戻る」(素テキスト、ゲーム画面のみ表示, Issue #134)
 │   ├── BoardRenderer.ts    # PIXI.Graphics でボード・ブロック描画 + 斜光ライティング + shake API
 │   ├── NextPanel.ts        # Next 表示パネル (盤面右外に次の 2 つをラベルなしで縦 2 段表示, Issue #68 / #73)
@@ -421,7 +421,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
   | result | landscape (800×650) | portrait (420×740) |
   | options | landscape (800×650) | portrait (420×740) |
 
-  タイトル / 設定の配置は `layout.ts` の純粋関数 (`titleLayout(viewW, viewH)` / `optionsLayout(viewW, viewH)`、シーン中心原点の座標を返す) が決める (Issue #99)。両関数は受け取ったビュー寸法のアスペクトから構図 (縦長 = portrait) を導出し、各配置をビュー寸法へのアンカー式で返す: タイトルはロゴ組が上端アンカー (jpLabel は上端から portrait 52 / landscape 73px、logo はその 60px 下、水面ラインはさらに 46px 下)、ヒーローが中心アンカー (中心オフセット・表示高さは構図ごとの定数)、メニュー先頭がヒーロー下端アンカー (portrait 50 / landscape 10px 下)。設定は見出し・サウンド行・もどる行が上端アンカーの連鎖 (見出しは上端から portrait 154 / landscape 215px、各行間は構図ごとの定数)。標準寸法 (800×650 / 420×740) では #85 までの固定値と全値が数値的に一致する。リザルトの配置は従来通り `resultLayout(mode)` が決める。`TitleScene.applyLayout(viewW, viewH)` / `OptionsScene.applyLayout(viewW, viewH)` / `ResultScene.applyLayout(mode)` が表示オブジェクトへ反映するだけにする。`refreshLayout()` はアクティブシーンのモードでビュー寸法を決めるのに加え、タイトル / 設定には各シーン自身のゲーティング (`layoutModeForScene`) で求めたモードのビュー寸法 (`viewSizeForMode`) を、リザルトにはモードを毎回適用する (シーンごとに独立、状態は持たず配置だけ再計算)。Issue #150 以降、リザルト表示中のビュー寸法とリザルトへ適用するモードは土台シーン基準 (`layoutSceneKeyForResult`) で決める。全面写真はタイトル / 設定が自ビューの寸法で cover 計算し直すため、縦フレームでもフレーム全体を覆う (cover スケール計算は純粋関数 `coverScaleForView` に共通化)。リザルトは全面写真をシーン自身では持たず、シングルプレイと同じくステージの backdrop (環境プレート + 月明かり) を背景に使う。backdrop は `refreshLayout()` がビュー寸法へ cover し直すため、縦フレームでもフレーム全体を覆う。リザルトの portrait 構図は横長構図の縮小・中央寄せではなく、420×740 フレーム全体に見出し (y=-260)・スコア (y=-180)・ボタン (先頭 y=110) を縦に広げて配置する。シングル / 対戦とも同じ `ResultScene` を使う。Issue #150 以降、リザルト表示中のレイアウトモードは `'result'` 基準ではなく土台のゲーム画面基準で決める (`layoutSceneKeyForResult`、下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照): 土台がシングルなら従来通り portrait 対象で上記の構図になり、土台が対戦なら縦長ウィンドウでも横長ビューの構図で両盤面の上に重なる (対戦盤面は横長ビューでしか収まらないため)。入力猶予期間 (`RESULT_INPUT_GRACE_MS`、Issue #83) や Enter / クリック / タップの再試行経路は再配置では変更しない。
+  タイトル / 設定の配置は `layout.ts` の純粋関数 (`titleLayout(viewW, viewH)` / `optionsLayout(viewW, viewH)`、シーン中心原点の座標を返す) が決める (Issue #99)。両関数は受け取ったビュー寸法のアスペクトから構図 (縦長 = portrait) を導出し、各配置をビュー寸法へのアンカー式で返す: タイトルはロゴ組が上端アンカー (jpLabel は上端から portrait 52 / landscape 73px、logo はその 60px 下、水面ラインはさらに 46px 下)、ヒーローが中心アンカー (中心オフセット・表示高さは構図ごとの定数)、メニュー先頭がヒーロー下端アンカー (portrait 50 / landscape 10px 下)。設定は見出し・サウンド行・言語行・もどる行が上端アンカーの連鎖 (見出しは上端から portrait 154 / landscape 215px、サウンド行は見出しの portrait 184 / landscape 110px 下、言語行はサウンド行の portrait 80 / landscape 64px 下、もどる行は言語行の同じ間隔下、Issue #183)。標準寸法 (800×650 / 420×740) では見出しとサウンド行が #85 で定めた固定値と数値的に一致し、言語行 (landscape 64 / portrait 48) ともどる行 (両構図とも 128) は #183 で言語行を追加したことに伴う新しい値である。リザルトの配置は従来通り `resultLayout(mode)` が決める。`TitleScene.applyLayout(viewW, viewH)` / `OptionsScene.applyLayout(viewW, viewH)` / `ResultScene.applyLayout(mode)` が表示オブジェクトへ反映するだけにする。`refreshLayout()` はアクティブシーンのモードでビュー寸法を決めるのに加え、タイトル / 設定には各シーン自身のゲーティング (`layoutModeForScene`) で求めたモードのビュー寸法 (`viewSizeForMode`) を、リザルトにはモードを毎回適用する (シーンごとに独立、状態は持たず配置だけ再計算)。Issue #150 以降、リザルト表示中のビュー寸法とリザルトへ適用するモードは土台シーン基準 (`layoutSceneKeyForResult`) で決める。全面写真はタイトル / 設定が自ビューの寸法で cover 計算し直すため、縦フレームでもフレーム全体を覆う (cover スケール計算は純粋関数 `coverScaleForView` に共通化)。リザルトは全面写真をシーン自身では持たず、シングルプレイと同じくステージの backdrop (環境プレート + 月明かり) を背景に使う。backdrop は `refreshLayout()` がビュー寸法へ cover し直すため、縦フレームでもフレーム全体を覆う。リザルトの portrait 構図は横長構図の縮小・中央寄せではなく、420×740 フレーム全体に見出し (y=-260)・スコア (y=-180)・ボタン (先頭 y=110) を縦に広げて配置する。シングル / 対戦とも同じ `ResultScene` を使う。Issue #150 以降、リザルト表示中のレイアウトモードは `'result'` 基準ではなく土台のゲーム画面基準で決める (`layoutSceneKeyForResult`、下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照): 土台がシングルなら従来通り portrait 対象で上記の構図になり、土台が対戦なら縦長ウィンドウでも横長ビューの構図で両盤面の上に重なる (対戦盤面は横長ビューでしか収まらないため)。入力猶予期間 (`RESULT_INPUT_GRACE_MS`、Issue #83) や Enter / クリック / タップの再試行経路は再配置では変更しない。
 
 ### スコア表示 (Issue #109)
 
@@ -784,7 +784,7 @@ DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピン
 | single | (1500, 325)         | 1.0   | `GameScene.board` (シングル用 `PlayerBoard`)                     |
 | versus | (2700, 325)         | 1.0   | `VersusScene` (2 つの `PlayerBoard` を横並び)                    |
 | result | (2000, 1200)        | 1.0   | `ResultScene` (cleared/gameover/win/lose に応じた見出し + score)。Issue #150 以降この変換は登録のみでカメラはここへ動かさず、`ResultScene` は土台ページ (single / versus) 上のオーバーレイとして配置する |
-| options | (400, 1200)        | 1.0   | `OptionsScene` (サウンド ON/OFF 切替 + もどる, Issue #85)        |
+| options | (400, 1200)        | 1.0   | `OptionsScene` (サウンド ON/OFF + 言語切替 + もどる, Issue #85 / #183) |
 | replay  | (3200, 1200)       | 1.0   | `ReplayScene` (棋譜の再生画面、読み取り専用, Issue #168)          |
 
 座標は誌面ローカル (= world Container の子としての位置)。`SceneManager(VIEW_W, VIEW_H)` がカメラ中心 → ビューポート中心への変換 (`world.x/y/scale`) を担う。
@@ -818,6 +818,8 @@ class SceneManager {
 | Title  | `Escape` / `Enter` | 終了 (ブラウザでは no-op) / シングル開始                   |
 | Options | `Escape`          | タイトルへ戻る (= title へ navigate)                       |
 | Options | `Enter` / `Space` | サウンド切替 (`SoundManager.toggleMute()`)                 |
+| Options | `1`                | サウンド切替 (`SoundManager.toggleMute()`)                 |
+| Options | `2`                | 言語切替 (Issue #183)                                      |
 | Single | `← → ↓ ↑ P R`      | 既存の GameScene と同じ。タッチも有効                      |
 | Single | (gameover) | 最終盤面の上に ResultScene をオーバーレイ表示 (画面遷移はしない, Issue #150) |
 | Versus | `← → ↓ ↑ R`        | キーボードは P1 のみ操作可。タッチは両プレイヤー操作可 (画面中央のテリトリー分割, Issue #142 / #144)。`R` は両盤面リスタート (Issue #87) |

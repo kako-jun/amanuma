@@ -28,7 +28,11 @@
  *
  * メニュー画像の言語: `src/lib/language.ts` の言語設定
  * (`amanuma:lang`、既定 'ja') で ja / en の画像セットを切り替える。
- * 本変更での言語設定の利用者はこのメイン段メニューだけである。
+ * 言語設定の利用者はこのメイン段メニューだけである。言語は構築時に
+ * 読むが、全シーンは起動時に 1 度だけ構築され再利用されるため、
+ * 設定画面 (Issue #183) で変更した場合はタイトルへ戻る際に
+ * main.ts が `refreshLanguage` を呼び、画像セットを差し替える
+ * (リロードなしで同一セッション内に反映される)。
  *
  * キーボード操作: メイン段は 1 / 2 / 3 / C / Enter
  * (1 / 2 / Enter は Issue #108 で即開始ではなく選択段へ進む)。
@@ -189,8 +193,11 @@ export class TitleScene extends Container {
   private readonly onStartGame: TitleStartHandler | null
   private readonly onContinue: TitleContinueHandler | null
   private readonly soundManager: SoundManager | null
-  /** メニュー画像の言語 (構築時に言語設定から決める、Issue #112)。 */
-  private readonly language: Language = getLanguage()
+  /**
+   * メニュー画像の言語 (構築時に言語設定から決める、Issue #112)。
+   * 設定画面での変更は `refreshLanguage` が差し替える (Issue #183)。
+   */
+  private language: Language = getLanguage()
   /**
    * 「つづきから」行 (Issue #133)。メイン段・選択段とは独立に持ち、
    * 再開可能なセーブがあるときだけメイン段に表示する。
@@ -401,6 +408,46 @@ export class TitleScene extends Container {
         const scale = layout.menuImageHeight / tex.height
         entry.sprite.scale.set(scale)
         entry.displayWidth = tex.width * scale
+      }
+    }
+  }
+
+  /**
+   * 言語設定を読み直し、メイン段メニュー画像セットを差し替える
+   * (Issue #183)。
+   *
+   * 本シーンは起動時に 1 度だけ構築され再利用されるため、構築時の
+   * 読み取りだけでは設定画面で変更した言語が同一セッション内に
+   * 反映されない。そこで main.ts がタイトルへ戻る遷移
+   * (setActiveScene('title')) のたびに本メソッドを呼ぶ。言語が
+   * 変わっていなければ何もしない。差し替え対象はメイン段の画像行と
+   * 「つづきから」行で、テクスチャ・ラベル・表示幅 (下線幅の元) を
+   * 新しい言語のもので置き換える。選択段のテキスト行は言語設定の
+   * 対象外 (ローカライズしない) ため触らない。
+   */
+  refreshLanguage(): void {
+    const next = getLanguage()
+    if (next === this.language) return
+    this.language = next
+    const imageEntries = [...this.entries]
+    if (this.continueEntry) imageEntries.push(this.continueEntry)
+    for (const entry of imageEntries) {
+      // 画像行の action はそのまま画像種別 (TitleMenuKind) である。
+      const kind = entry.action as TitleMenuKind
+      const tex = getTitleMenuTexture(next, kind)
+      if (entry.sprite) {
+        entry.sprite.texture = tex ?? Texture.EMPTY
+        entry.sprite.visible = tex !== null
+      }
+      entry.label = TITLE_MENU_LABELS[next][kind]
+      // 表示幅・スケールを新しいテクスチャで引き直す。
+      this.placeMenuImageEntry(entry, this.layout)
+      if (!tex) {
+        // テクスチャが無い行は構築時の初期値と同じ表示幅 0 に戻す
+        // (placeMenuImageEntry は Texture.EMPTY からは実幅を引けない
+        // ため、前の言語の幅が残ると見えない行に hover 下線幅だけが
+        // 残ってしまう。Issue #183)。
+        entry.displayWidth = 0
       }
     }
   }
