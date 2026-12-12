@@ -67,7 +67,7 @@ import {
   buildGameStateFromProblem,
   makeProblemKifu,
   parseProblem,
-  problemGoalLabel,
+  problemGoalLabelKey,
   serializeProblemKifu,
   type ProblemBuild,
 } from './game/problem'
@@ -944,10 +944,17 @@ async function bootstrap(): Promise<void> {
       currentProblemSession?.problem.verification !== undefined
         ? t('verifiedLabel')
         : null,
-    // 現在の問題の目標表示 (Issue #200)。文言は純粋関数
-    // problemGoalLabel が決め、セッションが無ければ無表示。
-    getGoalLabel: () =>
-      problemGoalLabel(currentProblemSession?.problem.goal ?? null),
+    // 現在の問題の目標表示 (Issue #200)。目標種別から辞書キーへの
+    // 対応は純粋関数 problemGoalLabelKey が決め、文言は辞書から
+    // 現在の言語で引く (パネルは言語変更時に apply() でハンドラを
+    // 読み直すため、目標表示も言語設定に追随する)。セッションが
+    // 無ければ無表示。
+    getGoalLabel: () => {
+      const label = problemGoalLabelKey(
+        currentProblemSession?.problem.goal ?? null
+      )
+      return label === null ? null : t(label.key, label.params)
+    },
   })
   problemPanel.setMode('title')
 

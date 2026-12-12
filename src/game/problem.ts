@@ -55,6 +55,7 @@ import {
   DEFAULT_COLS,
   DEFAULT_ROWS,
 } from '../types/GameState'
+import { t, type StringKey } from '../lib/i18n'
 import { generatePiece, SHAPE_CELL_OFFSETS } from './piece'
 import { createSeededRng } from './seededRng'
 import { countSevens, findClearGroups } from './board'
@@ -447,22 +448,47 @@ export function evaluateProblemGoal(
 }
 
 /**
- * 問題の目標の表示ラベル (純粋、Issue #200)。
+ * 問題の目標と表示ラベルの辞書キー + パラメータの対応 (純粋、Issue #200)。
  *
- * プレイ中の問題パネルが現在の目標を示すための文字列。目標が
- * 無ければ (null) 表示自体が無いため null を返す。ラベルの対応は
- * 本関数が一本化し、パネル側は結果を表示するだけにする。
+ * 目標種別から辞書キーへの分岐は本関数が一本化する。呼び出し側
+ * (main.ts の問題パネルハンドラ) は本関数の結果を現在の言語で
+ * `t(key, params)` へ通して表示文字列を組み立てるため、目標表示も
+ * 他のパネル文字列と同じく言語設定に追随する。目標が無ければ
+ * (null) 表示自体が無いため null を返す。
  */
-export function problemGoalLabel(goal: ProblemGoal | null): string | null {
+export function problemGoalLabelKey(
+  goal: ProblemGoal | null
+): { key: StringKey; params?: Record<string, number> } | null {
   if (goal === null) return null
   switch (goal.type) {
     case 'make777':
-      return '目標: 777を作る'
+      return { key: 'goalMake777' }
     case 'clearTargets':
-      return '目標: 7を全部消す'
+      return { key: 'goalClearTargets' }
     case 'scoreWithinMoves':
-      return `目標: ${goal.maxMoves}手以内に${goal.targetScore}点`
+      return {
+        key: 'goalScoreWithinMoves',
+        params: { maxMoves: goal.maxMoves, targetScore: goal.targetScore },
+      }
   }
+}
+
+/**
+ * 問題の目標の表示ラベル (純粋、Issue #200)。
+ *
+ * プレイ中の問題パネルが現在の目標を示すための文字列。目標が
+ * 無ければ (null) 表示自体が無いため null を返す。
+ *
+ * 本関数は日本語 (正本) の表示を返すもので、文言の正本は辞書
+ * (src/lib/i18n.ts) である: {@link problemGoalLabelKey} の対応を
+ * 言語 'ja' で引くことで導出するため、目標種別ごとの分岐と文言は
+ * 言語追随側の表示と決してずれない。言語を切り替えたい表示は
+ * 本関数ではなく `problemGoalLabelKey` + `t(...)` を使うこと。
+ */
+export function problemGoalLabel(goal: ProblemGoal | null): string | null {
+  const label = problemGoalLabelKey(goal)
+  if (label === null) return null
+  return t(label.key, label.params, 'ja')
 }
 
 /** 問題でお邪魔を送るか (対戦問題の既定は OFF、Issue #169)。 */
