@@ -531,11 +531,12 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
       setupEntries: { centerY: number; node: import('pixi.js').Container }[]
     }
     tap(scene, 'シングル')
+    // Issue #224: 行 0-2 は右下スタック [207, 253, 319]、行 3 (もどる) は左上。
     expect(internals.setupEntries.map(e => e.centerY)).toEqual([
-      160, 206, 272, 318,
+      207, 253, 319, -293.5483870967742,
     ])
     expect(internals.setupEntries.map(e => e.node.y)).toEqual([
-      160, 206, 272, 318,
+      207, 253, 319, -293.5483870967742,
     ])
     // メイン段は Issue #112 で右下配置 (4 行) になった。
     expect(internals.entries.map(e => e.centerY)).toEqual([125, 187, 249, 311])
@@ -689,13 +690,13 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     })
   })
 
-  it('TC-85-T-12: portrait 適用で選択段の行は Issue #201 の追加間隔込み配置 (160,206,272,318) に追随する', () => {
+  it('TC-85-T-12: portrait 適用で選択段の行は Issue #201 の追加間隔込み配置 (207,253,319、もどるは左上) に追随する (Issue #224)', () => {
     const s = makeScene()
     s.applyLayout(420, 740)
     const { setupEntries } = internals(s) as unknown as {
       setupEntries: EntryShape[]
     }
-    expect(setupEntries.map(e => e.centerY)).toEqual([160, 206, 272, 318])
+    expect(setupEntries.map(e => e.centerY)).toEqual([207, 253, 319, -293.5483870967742])
   })
 
   it('TC-85-T-14: applyLayout(420, 740) の連続適用は冪等で、要素の二重追加もない', () => {
@@ -790,11 +791,13 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
       expect(e.hitArea.height).toBe(60)
       expect(e.hitArea.y).toBe(-30)
     }
-    // 選択段は据え置き値のため不変。
+    // 選択段は Issue #224 で下端アンカーのため 800×700 では下へずれる。
     const { setupEntries } = internals(s) as unknown as {
       setupEntries: EntryShape[]
     }
-    expect(setupEntries.map(e => e.centerY)).toEqual([166, 208, 270, 312])
+    expect(setupEntries.map(e => e.centerY)).toEqual([
+      197, 239, 301, -261.1290322580645,
+    ])
   })
 
   it('TC-99-T-03: 800×650 → 800×700 → 800×650 の往復で全て完全復帰し、800×700 の二重適用は冪等 (Issue #99)', () => {
@@ -974,18 +977,18 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     title.applyLayout(420, 740)
     expect(titleEntries.map(e => e.centerY)).toEqual([125, 187, 249, 311])
     expect(opt.heading.y).toBe(-110)
-    expect(opt.soundRow.centerY).toBe(0)
-    expect(opt.languageRow.centerY).toBe(64)
-    expect(opt.backRow.centerY).toBe(128)
+    expect(opt.soundRow.centerY).toBe(210)
+    expect(opt.languageRow.centerY).toBe(274)
+    expect(opt.backRow.centerY).toBe(-294)
 
     // 逆順 (Title を先に landscape、Options を後に portrait) でも独立。
     title.applyLayout(800, 650)
     options.applyLayout(420, 740)
     expect(titleEntries.map(e => e.centerY)).toEqual([87, 147, 207, 267])
     expect(opt.heading.y).toBe(-216)
-    expect(opt.soundRow.centerY).toBe(-32)
-    expect(opt.languageRow.centerY).toBe(48)
-    expect(opt.backRow.centerY).toBe(128)
+    expect(opt.soundRow.centerY).toBe(239)
+    expect(opt.languageRow.centerY).toBe(319)
+    expect(opt.backRow.centerY).toBe(-339)
   })
 
   it('TC-85-X-02: bgSprite (タイトル専用プレート) の cover スケールは portrait で max(420/texW, 740/texH) になりフレーム全体を覆う', () => {
@@ -2127,8 +2130,9 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     scene.setContinueAvailable(true)
     expect(t.continueEntry?.node.visible).toBe(true)
 
-    // child の内訳: 下線 1 + メイン段 4 + 選択段 4 + 問題段 1 + つづきから 1 = 11。
-    expect(scene.children.length).toBe(11)
+    // child の内訳: 下線 1 + メイン段 4 + 選択段 4 + 問題段 1 +
+    // 問題段の人数行 2 (Issue #223) + つづきから 1 = 13。
+    expect(scene.children.length).toBe(13)
   })
 
   it('T112-23: テクスチャ全 null でもタップ / hover / update が全経路で成立する', () => {
@@ -2372,16 +2376,29 @@ describe('TitleScene の問題段 (P187, Issue #187)', () => {
     })
   })
 
-  it("P187-T-06: 問題段では Esc 以外のキー (1 / 2 / 4 / Enter) は無効で、選択段では '3' / '4' は無効", () => {
+  it("P187-T-06: 問題段 players フェーズでは '4' / Enter は無効で '1' は人数選択として form フェーズへ進み、選択段では '3' / '4' は無効 (Issue #223)", () => {
     const { scene, selected, stageChanges } = makeScene()
     attach(scene)
     fire('3')
     expect(scene.getStage()).toBe('problem')
+    expect(scene.getProblemPhase()).toBe('players')
     expect(stageChanges).toHaveLength(1)
-    for (const key of ['1', '2', '4', 'Enter']) fire(key)
+    for (const key of ['4', 'Enter']) fire(key)
     expect(scene.getStage()).toBe('problem')
+    expect(scene.getProblemPhase()).toBe('players')
     expect(selected).toEqual([])
     expect(stageChanges).toHaveLength(1)
+    // '1' は人数 (シングル) の選択として form フェーズへ進む。
+    fire('1')
+    expect(scene.getStage()).toBe('problem')
+    expect(scene.getProblemPhase()).toBe('form')
+    expect(scene.getProblemPlayers()).toBe('single')
+    expect(selected).toEqual([])
+    expect(stageChanges).toHaveLength(2)
+    // form フェーズの Esc は人数を選び直す players フェーズへ戻る。
+    fire('Escape')
+    expect(scene.getStage()).toBe('problem')
+    expect(scene.getProblemPhase()).toBe('players')
 
     fire('Escape')
     fire('1') // 選択段 (シングル) へ
@@ -2398,7 +2415,7 @@ describe('TitleScene の問題段 (P187, Issue #187)', () => {
     expect(stageChanges).toHaveLength(changesAtSetup)
   })
 
-  it('P187-T-07: 問題段の「もどる」行は選択段と同じ配置規則に追随する (landscape 166 / portrait 160、行高 42 / 46。setupStartY は Issue #201 の値)', () => {
+  it('P187-T-07: 問題段の「もどる」行は Issue #224 で左上の独立要素 (ロゴの下、titleBackPosition) に追随する (行高 42 / 46)', () => {
     const { scene } = makeScene()
     const t = scene as unknown as {
       problemEntries: (EntryShape & {
@@ -2407,20 +2424,22 @@ describe('TitleScene の問題段 (P187, Issue #187)', () => {
       })[]
     }
     expect(t.problemEntries).toHaveLength(1)
-    expect(t.problemEntries[0].centerY).toBe(166)
-    expect(t.problemEntries[0].node.y).toBe(166)
+    expect(t.problemEntries[0].centerY).toBeCloseTo(-236.129, 3)
+    expect(t.problemEntries[0].node.y).toBeCloseTo(-236.129, 3)
+    expect(t.problemEntries[0].node.x).toBe(-392)
     expect(t.problemEntries[0].hitArea.height).toBe(42)
     expect(t.problemEntries[0].hitArea.y).toBe(-21)
 
     scene.applyLayout(420, 740)
-    expect(t.problemEntries[0].centerY).toBe(160)
-    expect(t.problemEntries[0].node.y).toBe(160)
+    expect(t.problemEntries[0].centerY).toBeCloseTo(-293.548, 3)
+    expect(t.problemEntries[0].node.y).toBeCloseTo(-293.548, 3)
+    expect(t.problemEntries[0].node.x).toBe(-202)
     expect(t.problemEntries[0].hitArea.height).toBe(46)
     expect(t.problemEntries[0].hitArea.y).toBe(-23)
 
     scene.applyLayout(800, 650)
-    expect(t.problemEntries[0].centerY).toBe(166)
-    expect(t.problemEntries[0].node.y).toBe(166)
+    expect(t.problemEntries[0].centerY).toBeCloseTo(-236.129, 3)
+    expect(t.problemEntries[0].node.y).toBeCloseTo(-236.129, 3)
   })
 
   it('P187-T-08: 「つづきから」を含むメイン段 5 行のタップ判定は両向きともシーン実体でもビュー内に収まる', () => {
@@ -2605,21 +2624,21 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     distance: 0,
   }
 
-  it('TC-201-T-01: 選択段の中心は既定 [166, 208, 270, 312]、portrait で [160, 206, 272, 318]、landscape へ戻すと復帰する', () => {
+  it('TC-201-T-01: 選択段の中心は既定 [172, 214, 276, もどる左上]、portrait で [207, 253, 319, もどる左上]、landscape へ戻すと復帰する (Issue #224)', () => {
     const { scene } = makeScene()
     const centers = () => internals(scene).setupEntries.map(e => e.centerY)
     const nodeYs = () => internals(scene).setupEntries.map(e => e.node.y)
-    expect(centers()).toEqual([166, 208, 270, 312])
-    expect(nodeYs()).toEqual([166, 208, 270, 312])
+    expect(centers()).toEqual([172, 214, 276, -236.1290322580645])
+    expect(nodeYs()).toEqual([172, 214, 276, -236.1290322580645])
 
     scene.applyLayout(420, 740)
-    expect(centers()).toEqual([160, 206, 272, 318])
-    expect(nodeYs()).toEqual([160, 206, 272, 318])
+    expect(centers()).toEqual([207, 253, 319, -293.5483870967742])
+    expect(nodeYs()).toEqual([207, 253, 319, -293.5483870967742])
 
     // 往復は冪等: landscape の値へ完全に戻る。
     scene.applyLayout(800, 650)
-    expect(centers()).toEqual([166, 208, 270, 312])
-    expect(nodeYs()).toEqual([166, 208, 270, 312])
+    expect(centers()).toEqual([172, 214, 276, -236.1290322580645])
+    expect(nodeYs()).toEqual([172, 214, 276, -236.1290322580645])
   })
 
   it('TC-201-T-02: 全選択段行の hitArea は行ピッチの高さのままで、追加間隔は難易度行と「はじめる」行の判定の間の 20px の死域になる (両向き)', () => {
@@ -2731,7 +2750,7 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     expect(start.style.dropShadow).toMatchObject(BASE_SHADOW)
   })
 
-  it('TC-201-T-06: 難易度・モードの全ての語でラベル左端 (anchor.x = 0, x 固定) は動かず、「はじめる」/「もどる」は中央寄せのまま', () => {
+  it('TC-201-T-06: 難易度・モードの全ての語でラベル左端 (anchor.x = 0, x 固定) は動かず、「はじめる」はバンド中央寄せのまま', () => {
     const { scene } = makeScene()
     tap(scene, 'シングル')
     expect(scene.getStage()).toBe('setup')
@@ -2759,8 +2778,9 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     expect(difficultyWords).toEqual(['easy', 'normal', 'hard', 'easy'])
     expect(difficultyAnchors).toEqual([0, 0, 0, 0])
     expect(difficultyXs).toEqual([-90, -90, -90, -90])
-    expect(difficultyEntry.node.x).toBe(0)
-    expect(difficultyLefts).toEqual([-90, -90, -90, -90])
+    // Issue #224: ノードはバンド中心 (右端 392 − 180 = 212)、実左端は 122 で不変。
+    expect(difficultyEntry.node.x).toBe(212)
+    expect(difficultyLefts).toEqual([122, 122, 122, 122])
 
     // モード: タイムアタック → スコアアタック → タイムアタック でも固定。
     const modeEntry = setupEntry(scene, 0)
@@ -2779,12 +2799,13 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     expect(modeWords).toEqual(['timeAttack', 'scoreAttack', 'timeAttack'])
     expect(modeAnchors).toEqual([0, 0, 0])
     expect(modeXs).toEqual([-110, -110, -110])
-    expect(modeEntry.node.x).toBe(0)
-    expect(modeLefts).toEqual([-110, -110, -110])
+    expect(modeEntry.node.x).toBe(212)
+    expect(modeLefts).toEqual([102, 102, 102])
 
-    // 固定語の行は従来通り中央寄せ。
+    // 「はじめる」はバンド中央寄せのまま。「もどる」は Issue #224 で
+    // 左上の独立要素となり左端固定アンカー。
     expect(textOf(setupEntry(scene, 2)).anchor.x).toBe(0.5)
-    expect(textOf(setupEntry(scene, 3)).anchor.x).toBe(0.5)
+    expect(textOf(setupEntry(scene, 3)).anchor.x).toBe(0)
   })
 
   it('TC-201-T-07: モード / 難易度を変えて「もどる」→再入場しても、「はじめる」の専用スタイルと行中心は変わらない', () => {
@@ -2801,10 +2822,10 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     expect(start.style.fill).toBe(CLICKABLE_GLOW_COLOR)
     expect(start.style.dropShadow).toMatchObject(BASE_SHADOW)
     expect(internals(scene).setupEntries.map(e => e.centerY)).toEqual([
-      166, 208, 270, 312,
+      172, 214, 276, -236.1290322580645,
     ])
     expect(internals(scene).setupEntries.map(e => e.node.y)).toEqual([
-      166, 208, 270, 312,
+      172, 214, 276, -236.1290322580645,
     ])
   })
 
@@ -2824,7 +2845,7 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     ])
   })
 
-  it('TC-201-T-09: 選択段で hover した行の下線はテキストの実左端から実幅で引かれる (難易度 = 左端固定 −90、「はじめる」= 0 − w/2)', () => {
+  it('TC-201-T-09: 選択段で hover した行の下線はテキストの実左端から実幅で引かれる (難易度 = 左端固定 122、「はじめる」= 212 − w/2)', () => {
     const { scene } = makeScene()
     tap(scene, 'シングル')
     expect(scene.getStage()).toBe('setup')
@@ -2834,28 +2855,28 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     // 同じ理由で、x は両端から 0.5px 差し引いて読む)。
     const underlineBounds = () => internals(scene).underline.getLocalBounds()
 
-    // 難易度行 (左端固定、anchor.x = 0): 下線は行中心基準 −90 から
-    // テキストの実幅ぶん引かれる。
+    // 難易度行 (左端固定、anchor.x = 0): 下線は実左端
+    // (ノード x 212 + ラベル x −90 = 122) からテキストの実幅ぶん引かれる。
     const difficultyEntry = setupEntry(scene, 1)
     const difficulty = textOf(difficultyEntry)
     difficultyEntry.node.emit('pointerover', {} as FederatedPointerEvent)
     scene.update(16)
     const difficultyWidth = difficulty.width
     let b = underlineBounds()
-    expect(b.minX).toBeCloseTo(-90 - 0.5, 5)
-    expect(b.maxX).toBeCloseTo(-90 + difficultyWidth + 0.5, 5)
+    expect(b.minX).toBeCloseTo(122 - 0.5, 5)
+    expect(b.maxX).toBeCloseTo(122 + difficultyWidth + 0.5, 5)
     expect(b.maxX - b.minX - 1).toBeCloseTo(difficultyWidth, 5)
     expect((b.minY + b.maxY) / 2).toBeCloseTo(difficultyEntry.centerY + 17, 5)
     difficultyEntry.node.emit('pointerout', {} as FederatedPointerEvent)
 
-    // 「はじめる」(中央寄せ、anchor.x = 0.5): 下線は中心
-    // (text.x = 0) − w/2 から引かれる。
+    // 「はじめる」(中央寄せ、anchor.x = 0.5): 下線はバンド中心
+    // (ノード x 212 + text.x = 0) − w/2 から引かれる。
     const startEntry = setupEntry(scene, 2)
     const start = textOf(startEntry)
     startEntry.node.emit('pointerover', {} as FederatedPointerEvent)
     scene.update(16)
     const startWidth = start.width
-    const startLeft = 0 - startWidth / 2
+    const startLeft = 212 - startWidth / 2
     b = underlineBounds()
     expect(b.minX).toBeCloseTo(startLeft - 0.5, 5)
     expect(b.maxX).toBeCloseTo(startLeft + startWidth + 0.5, 5)

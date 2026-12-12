@@ -216,12 +216,16 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
   it('T112-08: メニュー画像は言語 × 項目のペアで引かれ、表示幅は画像比 × menuImageHeight(88) で決まる', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const enScene = makeScene()
-    // 構築時に en の 5 項目 (常設 4 + つづきから) が引かれる。
+    // 構築時に en の項目が引かれる: 常設 4 + 問題段の人数行 2
+    // (Issue #223、メイン段と同じ single / versus 画像を再利用) +
+    // つづきから 1。
     expect(h.menuCalls).toEqual([
       'en:single',
       'en:versus',
       'en:problem',
       'en:options',
+      'en:single',
+      'en:versus',
       'en:continue',
     ])
     const t = internals(enScene)

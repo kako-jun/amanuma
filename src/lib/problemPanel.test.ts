@@ -194,13 +194,15 @@ describe('problemPanel 配置の静的ガード (Issue #209)', () => {
     expect(seed).toContain('text-overflow: ellipsis')
   })
 
-  it('P209-CSS-02 [S]: ベースの .problem-panel は従来通り左上固定で、右下アンカーを持たない', () => {
+  it('P224-CSS-02 [S]: ベースの .problem-panel は Issue #224 で右下固定 (problem モード) になり、左上アンカーを持たない', () => {
     const block = cssBlock('.problem-panel')
     expect(block).toContain('position: fixed')
-    expect(block).toContain('left: 12px')
-    expect(block).toContain('top: 12px')
-    expect(block).not.toContain('right:')
-    expect(block).not.toContain('bottom:')
+    expect(block).toContain('right: 12px')
+    expect(block).toContain('bottom: 40px')
+    expect(block).toContain('left: auto')
+    expect(block).toContain('top: auto')
+    expect(block).not.toContain('left: 12px')
+    expect(block).not.toContain('top: 12px')
   })
 
   it('P209-CSS-03 [S]: --game ルールはベースの後に定義され、左上値を再指定せず display も触らない。配下セクションも右寄せになる', () => {

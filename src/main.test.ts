@@ -1740,7 +1740,8 @@ describe('main.ts 静的ガード (Issue #187)', () => {
       'rows: 10',
       'seed: values.seed',
       'mode: values.mode',
-      "versus: values.players === 'versus'",
+      // Issue #223: versus はフォーム値ではなく問題段の人数選択が正本。
+      "versus: titleScene.getProblemPlayers() === 'versus'",
       'difficulty: values.difficulty',
       'garbage: values.garbage',
     ]) {
