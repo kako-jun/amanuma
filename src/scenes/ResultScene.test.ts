@@ -708,8 +708,8 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     const rows = internalsOf(s).kifuRows
     expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
     expect(rows.map(r => r.text.text)).toEqual([
-      '棋譜 (YAML) [1]',
-      'リプレイ [2]',
+      '棋譜 (YAML)',
+      'リプレイ',
     ])
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
