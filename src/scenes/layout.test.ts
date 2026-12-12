@@ -21,7 +21,10 @@ import {
   PORTRAIT_VIEW_W,
   SCORE_RIGHT_CLEARANCE_PX,
   SCORE_TOP_PX,
+  TITLE_EDGE_MARGIN_PX,
   TITLE_LOGO_ASPECT,
+  TITLE_LOGO_MARGIN_PX,
+  TITLE_MENU_RIGHT_MARGIN_PX,
   VIEW_H,
   VIEW_W,
   backButtonPosition,
@@ -719,7 +722,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       logoY: -305,
       logoWidth: 600,
       logoHeight: 600 * TITLE_LOGO_ASPECT,
-      menuRightX: 376,
+      menuRightX: 380,
       menuStartY: 147,
       menuLineHeight: 60,
       menuImageHeight: 88,
@@ -738,7 +741,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       logoY: -350,
       logoWidth: 380,
       logoHeight: 380 * TITLE_LOGO_ASPECT,
-      menuRightX: 186,
+      menuRightX: 190,
       menuStartY: 187,
       menuLineHeight: 62,
       menuImageHeight: 84,
@@ -927,7 +930,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       expect(a.logoY).toBe(b.logoY)
     }
     expect(titleLayout(1000, 650).logoX).toBe(-480)
-    expect(titleLayout(1000, 650).menuRightX).toBe(476)
+    expect(titleLayout(1000, 650).menuRightX).toBe(480)
     expect(titleLayout(300, 740).logoWidth).toBe(260)
 
     // 非標準寸法でも viewW / viewH は引数のエコーである。
@@ -1052,6 +1055,135 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
         expect(layout.mode).toBe(mode)
       }
     }
+  })
+})
+
+describe('layout: titleLayout の左右端マージン対称化 (Issue #186)', () => {
+  it('TC-186-L-01: TITLE_EDGE_MARGIN_PX は 20 で、ロゴ左マージンとメニュー右マージンはともに同じ単一定数を共有する', () => {
+    expect(TITLE_EDGE_MARGIN_PX).toBe(20)
+    expect(TITLE_LOGO_MARGIN_PX).toBe(20)
+    expect(TITLE_MENU_RIGHT_MARGIN_PX).toBe(20)
+    expect(TITLE_LOGO_MARGIN_PX).toBe(TITLE_EDGE_MARGIN_PX)
+    expect(TITLE_MENU_RIGHT_MARGIN_PX).toBe(TITLE_EDGE_MARGIN_PX)
+    expect(TITLE_LOGO_MARGIN_PX).toBe(TITLE_MENU_RIGHT_MARGIN_PX)
+  })
+
+  it('TC-186-L-02: titleLayout(800, 650) は左端・右端とも 20px の対称マージンで、menuRightX = −logoX = 380', () => {
+    const layout = titleLayout(800, 650)
+    expect(layout.logoX + layout.viewW / 2).toBe(20)
+    expect(layout.logoX + layout.viewW / 2).toBe(TITLE_EDGE_MARGIN_PX)
+    expect(layout.viewW / 2 - layout.menuRightX).toBe(20)
+    expect(layout.viewW / 2 - layout.menuRightX).toBe(TITLE_EDGE_MARGIN_PX)
+    expect(layout.viewW / 2 - layout.menuRightX).toBe(
+      layout.logoX + layout.viewW / 2
+    )
+    expect(layout.menuRightX).toBe(380)
+    expect(layout.menuRightX).toBe(-layout.logoX)
+  })
+
+  it('TC-186-L-03: titleLayout(420, 740) は左端・右端とも 20px の対称マージンで、menuRightX = −logoX = 190', () => {
+    const layout = titleLayout(420, 740)
+    expect(layout.logoX + layout.viewW / 2).toBe(20)
+    expect(layout.logoX + layout.viewW / 2).toBe(TITLE_EDGE_MARGIN_PX)
+    expect(layout.viewW / 2 - layout.menuRightX).toBe(20)
+    expect(layout.viewW / 2 - layout.menuRightX).toBe(TITLE_EDGE_MARGIN_PX)
+    expect(layout.viewW / 2 - layout.menuRightX).toBe(
+      layout.logoX + layout.viewW / 2
+    )
+    expect(layout.menuRightX).toBe(190)
+    expect(layout.menuRightX).toBe(-layout.logoX)
+  })
+
+  it('TC-186-L-04: titleLayout(500, 500) の全フィールドが正方形 landscape 構図の実値と一致し、左右マージンは対称に 20px', () => {
+    const layout = titleLayout(500, 500)
+    expect(layout).toEqual({
+      mode: 'landscape',
+      viewW: 500,
+      viewH: 500,
+      logoX: -230,
+      logoY: -230,
+      logoWidth: 460,
+      logoHeight: 460 * TITLE_LOGO_ASPECT,
+      menuRightX: 230,
+      menuStartY: 72,
+      menuLineHeight: 60,
+      menuImageHeight: 88,
+      menuHitWidth: 320,
+      setupStartY: 186,
+      setupLineHeight: 42,
+    })
+    expect(layout.logoX + 250).toBe(20)
+    expect(250 - layout.menuRightX).toBe(20)
+  })
+
+  it('TC-186-L-05: 寸法スイープ — どの寸法でも logoX / menuRightX は対称で、両端のマージンは 20px', () => {
+    const cases: {
+      viewW: number
+      viewH: number
+      mode: 'landscape' | 'portrait'
+      logoX: number
+      menuRightX: number
+    }[] = [
+      { viewW: 1000, viewH: 650, mode: 'landscape', logoX: -480, menuRightX: 480 },
+      { viewW: 800, viewH: 700, mode: 'landscape', logoX: -380, menuRightX: 380 },
+      { viewW: 800, viewH: 651, mode: 'landscape', logoX: -380, menuRightX: 380 },
+      { viewW: 800, viewH: 600, mode: 'landscape', logoX: -380, menuRightX: 380 },
+      { viewW: 300, viewH: 740, mode: 'portrait', logoX: -130, menuRightX: 130 },
+      { viewW: 420, viewH: 800, mode: 'portrait', logoX: -190, menuRightX: 190 },
+      { viewW: 500, viewH: 501, mode: 'portrait', logoX: -230, menuRightX: 230 },
+      { viewW: 700, viewH: 800, mode: 'portrait', logoX: -330, menuRightX: 330 },
+    ]
+    for (const c of cases) {
+      const layout = titleLayout(c.viewW, c.viewH)
+      expect(layout.mode).toBe(c.mode)
+      expect(layout.logoX).toBe(c.logoX)
+      expect(layout.menuRightX).toBe(c.menuRightX)
+      expect(layout.logoX + c.viewW / 2).toBe(20)
+      expect(c.viewW / 2 - layout.menuRightX).toBe(20)
+    }
+  })
+
+  it('TC-186-L-06: ロゴのフィールドだけを切り出しても従来値のまま (logoX / logoY / logoWidth / logoHeight の非回帰)', () => {
+    const cases: {
+      viewW: number
+      viewH: number
+      logoX: number
+      logoY: number
+      logoWidth: number
+    }[] = [
+      { viewW: 800, viewH: 650, logoX: -380, logoY: -305, logoWidth: 600 },
+      { viewW: 420, viewH: 740, logoX: -190, logoY: -350, logoWidth: 380 },
+      { viewW: 500, viewH: 500, logoX: -230, logoY: -230, logoWidth: 460 },
+      { viewW: 1000, viewH: 650, logoX: -480, logoY: -305, logoWidth: 600 },
+      { viewW: 300, viewH: 740, logoX: -130, logoY: -350, logoWidth: 260 },
+    ]
+    for (const c of cases) {
+      const layout = titleLayout(c.viewW, c.viewH)
+      expect(layout.logoX).toBe(c.logoX)
+      expect(layout.logoY).toBe(c.logoY)
+      expect(layout.logoWidth).toBe(c.logoWidth)
+      expect(layout.logoHeight).toBe(c.logoWidth * TITLE_LOGO_ASPECT)
+    }
+  })
+
+  it('TC-186-L-07: メニュー右端以外の構図フィールドは両モードとも従来値のまま (非回帰の集中ピン)', () => {
+    const land = titleLayout(800, 650)
+    expect(land.mode).toBe('landscape')
+    expect(land.menuStartY).toBe(147)
+    expect(land.menuLineHeight).toBe(60)
+    expect(land.menuImageHeight).toBe(88)
+    expect(land.menuHitWidth).toBe(320)
+    expect(land.setupStartY).toBe(186)
+    expect(land.setupLineHeight).toBe(42)
+
+    const port = titleLayout(420, 740)
+    expect(port.mode).toBe('portrait')
+    expect(port.menuStartY).toBe(187)
+    expect(port.menuLineHeight).toBe(62)
+    expect(port.menuImageHeight).toBe(84)
+    expect(port.menuHitWidth).toBe(320)
+    expect(port.setupStartY).toBe(180)
+    expect(port.setupLineHeight).toBe(46)
   })
 })
 
