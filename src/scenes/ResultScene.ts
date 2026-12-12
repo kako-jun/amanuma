@@ -55,10 +55,9 @@ export interface ResultSceneOptions {
   /**
    * 棋譜 (Issue #168) の任意アクション。いずれかが渡された場合だけ、
    * ボタンの下に素のテキスト行として表示する (棋譜が無い結果では
-   * 行自体を出さない)。キーボードは 1 = YAML / 2 = Markdown / 3 = リプレイ。
+   * 行自体を出さない)。キーボードは 1 = YAML / 2 = リプレイ。
    */
   onKifuYaml?: () => void
-  onKifuMarkdown?: () => void
   onReplay?: () => void
   /**
    * 任意の SoundManager 注入 (Issue #22)。
@@ -158,7 +157,7 @@ const KIFU_ROWS_OFFSET = 64
 const KIFU_ROW_ALPHA = 0.85
 
 interface KifuRow {
-  action: 'yaml' | 'markdown' | 'replay'
+  action: 'yaml' | 'replay'
   text: Text
 }
 
@@ -320,16 +319,14 @@ export class ResultScene extends Container {
    * 対戦の棋譜は両盤面の連鎖シーケンス静定後に遅延確定する場合が
    * あり、その場合はリザルト表示時点ではコールバックが無い。
    * 確定した時点で本メソッドで渡すと、行が無ければ作り、あれば
-   * コールバックだけ差し替える。キーボード 1/2/3 は `this.opts` を
+   * コールバックだけ差し替える。キーボード 1/2 は `this.opts` を
    * 都度読むため、差し替えだけで有効になる。
    */
   setKifuActions(actions: {
     onKifuYaml?: () => void
-    onKifuMarkdown?: () => void
     onReplay?: () => void
   }): void {
     this.opts.onKifuYaml = actions.onKifuYaml
-    this.opts.onKifuMarkdown = actions.onKifuMarkdown
     this.opts.onReplay = actions.onReplay
     if (this.kifuRows.length === 0) {
       this.addKifuRows()
@@ -345,12 +342,7 @@ export class ResultScene extends Container {
       cb?: () => void
     }[] = [
       { action: 'yaml', label: '棋譜 (YAML) [1]', cb: this.opts.onKifuYaml },
-      {
-        action: 'markdown',
-        label: '棋譜 (Markdown) [2]',
-        cb: this.opts.onKifuMarkdown,
-      },
-      { action: 'replay', label: 'リプレイ [3]', cb: this.opts.onReplay },
+      { action: 'replay', label: 'リプレイ [2]', cb: this.opts.onReplay },
     ]
     for (const def of kifuDefs) {
       if (!def.cb) continue
@@ -379,12 +371,7 @@ export class ResultScene extends Container {
         if (this.isInInputGracePeriod()) return
         // コールバックは発火時点で opts から引く (setKifuActions の
         // 後付け・差し替えに追随するため、キーボード経路と同じ)。
-        const cb =
-          action === 'yaml'
-            ? this.opts.onKifuYaml
-            : action === 'markdown'
-              ? this.opts.onKifuMarkdown
-              : this.opts.onReplay
+        const cb = action === 'yaml' ? this.opts.onKifuYaml : this.opts.onReplay
         if (!cb) return
         this.soundManager?.playSfx('ui-select')
         cb()
@@ -477,7 +464,7 @@ export class ResultScene extends Container {
           this.soundManager?.playSfx('ui-select')
           this.opts.onTitle()
           break
-        // 棋譜 (Issue #168): 1 / 2 / 3 は行がある場合だけ発火する。
+        // 棋譜 (Issue #168): 1 / 2 は行がある場合だけ発火する。
         case 'select1':
           if (this.opts.onKifuYaml) {
             this.soundManager?.playSfx('ui-select')
@@ -485,12 +472,6 @@ export class ResultScene extends Container {
           }
           break
         case 'select2':
-          if (this.opts.onKifuMarkdown) {
-            this.soundManager?.playSfx('ui-select')
-            this.opts.onKifuMarkdown()
-          }
-          break
-        case 'select3':
           if (this.opts.onReplay) {
             this.soundManager?.playSfx('ui-select')
             this.opts.onReplay()
