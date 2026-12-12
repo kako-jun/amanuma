@@ -462,9 +462,7 @@ export class PlayerBoard extends Container {
     // ロック直後 settle の対象 (Issue #143) も前盤面のものを持ち越さない。
     this.pendingSettleCells = null
     this.prevFallingRow =
-      state.fallingBlock !== null
-        ? fallingLowestRow(state.fallingBlock)
-        : null
+      state.fallingBlock !== null ? fallingLowestRow(state.fallingBlock) : null
 
     if (state.fallingBlock !== null) {
       this.soundManager?.playSfx('block-spawn')
@@ -1294,9 +1292,7 @@ export class PlayerBoard extends Container {
     // スポーン継続が新ピースの行で上書きする。no-op 時は着地行が
     // 次フレームの prevRow になり、着水の誤発火・不発火を防ぐ)。
     this.prevFallingRow =
-      state.fallingBlock !== null
-        ? fallingLowestRow(state.fallingBlock)
-        : null
+      state.fallingBlock !== null ? fallingLowestRow(state.fallingBlock) : null
     this.startChainSequence()
     // 飛行中のハードドロップは、その場で飛行と描画抑止を終える
     // (Issue #103 レビュー round 2 should-2)。ロックされたブロックは

@@ -385,9 +385,7 @@ describe('PlayerBoard の着水スプラッシュのピース単位ラッチ (Is
   }
 
   /** 着水スプラッシュ (強さ 0.7) の発火回数。着地の 1.0 と区別する。 */
-  function enterWaterSplashCount(
-    splash: ReturnType<typeof vi.spyOn>
-  ): number {
+  function enterWaterSplashCount(splash: ReturnType<typeof vi.spyOn>): number {
     return splash.mock.calls.filter((c: unknown[]) => c[1] === 0.7).length
   }
 
@@ -4028,9 +4026,7 @@ describe('PlayerBoard の Next 飛行連携 (Issue #103)', () => {
           (drawn?.x ?? Number.NaN)
       )
     ).toBeLessThan(1)
-    expect(Math.abs(poseAfterMove.y - (drawn?.y ?? Number.NaN))).toBeLessThan(
-      1
-    )
+    expect(Math.abs(poseAfterMove.y - (drawn?.y ?? Number.NaN))).toBeLessThan(1)
     pb.update(ticker103(300))
     expect(suppressedOf(pb)).toBe(false)
   })
@@ -4667,9 +4663,7 @@ describe('PlayerBoard の着水音の追加観点 (Issue #131)', () => {
     sfxCount(playSfx, 'block-land')
 
   /** 着水の視覚スプラッシュ (強さ 0.7) の発火回数。着地の 1.0 と区別する。 */
-  function enterWaterVisualCount(
-    splash: ReturnType<typeof vi.spyOn>
-  ): number {
+  function enterWaterVisualCount(splash: ReturnType<typeof vi.spyOn>): number {
     return splash.mock.calls.filter((c: unknown[]) => c[1] === 0.7).length
   }
 
@@ -4853,11 +4847,7 @@ describe('PlayerBoard の着水音の追加観点 (Issue #131)', () => {
 
     // ピース 2 を空中フェーズ明けから落下させ、着水させる。
     board.update(ticker(AIR_PHASE_MS))
-    for (
-      let i = 0;
-      i < 200 && splashSfxCount(playSfx) < 2;
-      i++
-    ) {
+    for (let i = 0; i < 200 && splashSfxCount(playSfx) < 2; i++) {
       board.update(ticker(50))
     }
     expect(splashSfxCount(playSfx)).toBe(2)
@@ -4911,11 +4901,7 @@ describe('PlayerBoard の着水音の追加観点 (Issue #131)', () => {
     expect(splashSfxCount(playSfx)).toBe(0)
     expect(state.fallingBlock?.row).toBeLessThan(-0.5)
 
-    for (
-      let i = 0;
-      i < 200 && splashSfxCount(playSfx) < 1;
-      i++
-    ) {
+    for (let i = 0; i < 200 && splashSfxCount(playSfx) < 1; i++) {
       board.update(ticker(50))
     }
     expect(splashSfxCount(playSfx)).toBe(1)
@@ -4986,11 +4972,7 @@ describe('PlayerBoard の着水音の追加観点 (Issue #131)', () => {
 
     // 次に B を空中明けから落下させて跨がせる (A も交互に進め続ける)。
     boardB.update(ticker(AIR_PHASE_MS))
-    for (
-      let i = 0;
-      i < 200 && splashSfxCount(playB) < 1;
-      i++
-    ) {
+    for (let i = 0; i < 200 && splashSfxCount(playB) < 1; i++) {
       boardB.update(ticker(50))
       boardA.update(ticker(50))
     }

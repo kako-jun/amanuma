@@ -343,15 +343,9 @@ describe('VersusScene の配置と Next パネル (Issue #68)', () => {
     const draws = [0.1, 0.95]
     let drawIndex = 0
     expect(spawnNextBlock(p1State, () => draws[drawIndex++] ?? 0)).toBe(true)
-    expect(p1State.nextBlocks).toEqual([
-      singleCellPiece(2),
-      singleCellPiece(6),
-    ])
+    expect(p1State.nextBlocks).toEqual([singleCellPiece(2), singleCellPiece(6)])
 
-    expect(p2State.nextBlocks).toEqual([
-      singleCellPiece(3),
-      singleCellPiece(4),
-    ])
+    expect(p2State.nextBlocks).toEqual([singleCellPiece(3), singleCellPiece(4)])
     expect(p2State.fallingBlock).toBeNull()
     expect(panelOf(scene.p2).shown).toEqual([
       singleCellPiece(3),
@@ -2515,9 +2509,7 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
     expect(p1State.fallingBlock).toBeNull() // シーケンス継続中。
 
     // 消去ステップの onChain で 1 個届く。
-    await waitForCondition(
-      () => scene!.p2.getPendingGarbageIn().length === 1
-    )
+    await waitForCondition(() => scene!.p2.getPendingGarbageIn().length === 1)
     expect(scene.p2.getPendingGarbageIn()).toHaveLength(1)
     // P2 の盤面へはまだ落ちていない (P2 のターン境界は来ていない)。
     expect(p2State.board.flat().every(c => c === null)).toBe(true)
@@ -2767,7 +2759,12 @@ describe('VersusScene の領域分割配線 (Issue #142)', () => {
   }
 
   /** (cx, cy) 中心・半径 100 の弧上で pointer を deg まで小刻みに回す。 */
-  function twistTo(pointerId: number, cx: number, cy: number, degs: number[]): void {
+  function twistTo(
+    pointerId: number,
+    cx: number,
+    cy: number,
+    degs: number[]
+  ): void {
     for (const deg of degs) {
       const rad = (deg * Math.PI) / 180
       firePointer(

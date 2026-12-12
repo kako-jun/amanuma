@@ -279,8 +279,10 @@ export class TouchManager {
   private resolveRegion(x: number, y: number, rect: DOMRect): string {
     if (this.regionResolver === null) return DEFAULT_TOUCH_REGION
     try {
-      return this.regionResolver(x, y, rect.width, rect.height) ??
+      return (
+        this.regionResolver(x, y, rect.width, rect.height) ??
         DEFAULT_TOUCH_REGION
+      )
     } catch {
       // resolver は任意の拡張なので、その例外で基本入力を失わせない。
       return DEFAULT_TOUCH_REGION

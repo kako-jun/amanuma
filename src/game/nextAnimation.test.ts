@@ -211,9 +211,7 @@ describe('enteringSecondPose', () => {
     expect(pose.y).toBe(102.5)
     expect(pose.size).toBe(32)
     expect(pose.alpha).toBeCloseTo(0.74375)
-    expect(pose).toEqual(
-      queueAdvancePoses(0.5, FIRST, SECOND, SPAWN).entering
-    )
+    expect(pose).toEqual(queueAdvancePoses(0.5, FIRST, SECOND, SPAWN).entering)
   })
 
   it('A23: progress はクランプされる (-1 は 0 と、2 は 1 と同じ)', () => {

@@ -1064,7 +1064,11 @@ describe('pickVariation 追加観点 (#131)', () => {
 
   it('観点11 (残り): splashParams は 1 本のストリームの連続呼出で毎回変わる', () => {
     const stream = lcg(2024)
-    const seq = [splashParams(stream), splashParams(stream), splashParams(stream)]
+    const seq = [
+      splashParams(stream),
+      splashParams(stream),
+      splashParams(stream),
+    ]
     for (let i = 1; i < seq.length; i++) {
       const changed =
         seq[i].startFreq !== seq[i - 1].startFreq ||
@@ -1539,7 +1543,12 @@ describe('部分再生境界とエラーペイロード (#131)', () => {
     }
     let caught: unknown = null
     try {
-      playGlassLand(asCtx(landCtx), glassLandParams(() => 0), 1, () => 0.5)
+      playGlassLand(
+        asCtx(landCtx),
+        glassLandParams(() => 0),
+        1,
+        () => 0.5
+      )
     } catch (e) {
       caught = e
     }
@@ -1560,7 +1569,12 @@ describe('部分再生境界とエラーペイロード (#131)', () => {
     }
     caught = null
     try {
-      playGlassCrack(asCtx(crackCtx), glassCrackParams(() => 0), 1, () => 0.5)
+      playGlassCrack(
+        asCtx(crackCtx),
+        glassCrackParams(() => 0),
+        1,
+        () => 0.5
+      )
     } catch (e) {
       caught = e
     }
@@ -1581,7 +1595,12 @@ describe('部分再生境界とエラーペイロード (#131)', () => {
     }
     caught = null
     try {
-      playSplash(asCtx(splashCtx), splashParams(() => 0), 1, () => 0.5)
+      playSplash(
+        asCtx(splashCtx),
+        splashParams(() => 0),
+        1,
+        () => 0.5
+      )
     } catch (e) {
       caught = e
     }
