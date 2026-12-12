@@ -26,6 +26,7 @@ import {
 import { NixieScoreDisplay, type NixieTextureSet } from './NixieScoreDisplay'
 import {
   DELTA_VISIBLE_MS,
+  NIXIE_SHADOW_FEATHER_RATIO,
   NIXIE_SHADOW_PEAK_ALPHA,
   deltaAlphaAt,
   nixieDigitStrengthMatrix,
@@ -991,25 +992,123 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
 })
 
 describe('NixieScoreDisplay 影テクスチャ (Issue #177)', () => {
-  it('NXD-27: Canvas 2D が使える環境では影スプライトがちょうど 1 枚、最背面に影の矩形どおり敷かれる', async () => {
+  it('NXD-27: Canvas 2D が使える環境では影スプライトがちょうど 1 枚、最背面に影の矩形どおり敷かれ、四辺のフェザーで alpha が実際に削られる', async () => {
     // jsdom には Canvas 2D の実装が無いため、実 canvas 要素の
     // getContext だけをスタブへ差し替える (plates.test.ts と同じ流儀)。
+    // スタブは no-op ではなく alpha バッファを持つ最小限のシミュレーション:
+    // 黒塗りと destination-out のグラデーション削りを実際にバッファへ
+    // 適用するため、getShadowTexture の削りループを消すと辺・隅の alpha が
+    // 1 のまま残り、このテストが落ちる (硬い黒い矩形の回帰検出)。
     // 影テクスチャはモジュール内でキャッシュされるため、
     // resetModules + 動的 import で新しいモジュール実体に対して構築する。
-    const gradientStub = { addColorStop: () => {} }
-    const ctxStub = {
-      fillStyle: '',
-      globalCompositeOperation: '',
-      createLinearGradient: () => gradientStub,
-      fillRect: () => {},
+    interface SimStop {
+      offset: number
+      alpha: number
     }
+    class SimGradient {
+      readonly stops: SimStop[] = []
+
+      constructor(
+        readonly x0: number,
+        readonly y0: number,
+        readonly x1: number,
+        readonly y1: number
+      ) {}
+
+      addColorStop(offset: number, color: string): void {
+        const m = /rgba?\(([^)]+)\)/.exec(color)
+        const parts = m ? m[1].split(',').map(s => Number(s.trim())) : []
+        this.stops.push({ offset, alpha: parts.length >= 4 ? parts[3] : 1 })
+      }
+
+      /** 画素中心 (x, y) におけるグラデーションの alpha (端でクランプ)。 */
+      alphaAt(x: number, y: number): number {
+        const dx = this.x1 - this.x0
+        const dy = this.y1 - this.y0
+        const len2 = dx * dx + dy * dy
+        let t =
+          len2 === 0 ? 0 : ((x - this.x0) * dx + (y - this.y0) * dy) / len2
+        t = Math.min(1, Math.max(0, t))
+        const stops = [...this.stops].sort((a, b) => a.offset - b.offset)
+        if (stops.length === 0) return 0
+        if (t <= stops[0].offset) return stops[0].alpha
+        for (let i = 1; i < stops.length; i++) {
+          if (t <= stops[i].offset) {
+            const prev = stops[i - 1]
+            const span = stops[i].offset - prev.offset
+            const f = span === 0 ? 0 : (t - prev.offset) / span
+            return prev.alpha + (stops[i].alpha - prev.alpha) * f
+          }
+        }
+        return stops[stops.length - 1].alpha
+      }
+    }
+    interface SimFill {
+      gco: string
+      gradient: SimGradient | null
+    }
+    class SimContext {
+      readonly alpha: Float32Array
+      readonly fills: SimFill[] = []
+      fillStyle: string | SimGradient = ''
+      globalCompositeOperation = 'source-over'
+
+      constructor(
+        readonly width: number,
+        readonly height: number
+      ) {
+        this.alpha = new Float32Array(width * height)
+      }
+
+      createLinearGradient(
+        x0: number,
+        y0: number,
+        x1: number,
+        y1: number
+      ): SimGradient {
+        return new SimGradient(x0, y0, x1, y1)
+      }
+
+      fillRect(x: number, y: number, w: number, h: number): void {
+        const gradient =
+          this.fillStyle instanceof SimGradient ? this.fillStyle : null
+        this.fills.push({ gco: this.globalCompositeOperation, gradient })
+        const xFrom = Math.max(0, x)
+        const yFrom = Math.max(0, y)
+        const xTo = Math.min(this.width, x + w)
+        const yTo = Math.min(this.height, y + h)
+        for (let py = yFrom; py < yTo; py++) {
+          for (let px = xFrom; px < xTo; px++) {
+            const i = py * this.width + px
+            if (this.globalCompositeOperation === 'destination-out') {
+              const src = gradient ? gradient.alphaAt(px + 0.5, py + 0.5) : 1
+              this.alpha[i] *= 1 - src
+            } else if (gradient) {
+              this.alpha[i] = gradient.alphaAt(px + 0.5, py + 0.5)
+            } else {
+              this.alpha[i] = 1
+            }
+          }
+        }
+      }
+
+      alphaAt(px: number, py: number): number {
+        return this.alpha[py * this.width + px]
+      }
+    }
+    const contexts: SimContext[] = []
     const originalCreateElement = document.createElement.bind(document)
     const spy = vi.spyOn(document, 'createElement').mockImplementation(((
       tag: string
     ) => {
       const el = originalCreateElement(tag)
       if (tag === 'canvas') {
-        ;(el as HTMLCanvasElement).getContext = (() => ctxStub) as never
+        const canvas = el as HTMLCanvasElement
+        canvas.getContext = (() => {
+          const ctx = new SimContext(canvas.width, canvas.height)
+          contexts.push(ctx)
+          return ctx
+        }) as never
       }
       return el
     }) as never)
@@ -1021,6 +1120,7 @@ describe('NixieScoreDisplay 影テクスチャ (Issue #177)', () => {
         mode: 'full',
         textures: artworkTextures(),
       })
+      const versus: InstanceType<typeof mod.NixieScoreDisplay>[] = []
       try {
         const layout = (d as unknown as ArtworkInternals).layout
         const rect = nixieShadowRect(layout)
@@ -1033,8 +1133,81 @@ describe('NixieScoreDisplay 影テクスチャ (Issue #177)', () => {
         expect(shadow.height).toBeCloseTo(rect.height, 10)
         // 影はちょうど 1 枚だけ (負座標へ広がる子は影だけ)。
         expect(d.children.filter(c => c.x < 0 || c.y < 0)).toHaveLength(1)
+
+        // フェザーの実効: 影キャンバス (192×96) の alpha バッファを見る。
+        const W = 192
+        const H = 96
+        const shadowCtx = contexts.find(c => c.width === W && c.height === H)
+        expect(shadowCtx).toBeDefined()
+        // destination-out の塗りは四辺ぶんの 4 回で、各グラデーションは
+        // NIXIE_SHADOW_FEATHER_RATIO ぶんの幅を持つ。
+        const erosion = shadowCtx!.fills.filter(
+          f => f.gco === 'destination-out'
+        )
+        expect(erosion).toHaveLength(4)
+        const fadeX = W * NIXIE_SHADOW_FEATHER_RATIO
+        const fadeY = H * NIXIE_SHADOW_FEATHER_RATIO
+        const expectedSpans: [number, number, number, number][] = [
+          [0, 0, fadeX, 0],
+          [W, 0, W - fadeX, 0],
+          [0, 0, 0, fadeY],
+          [0, H, 0, H - fadeY],
+        ]
+        for (const span of expectedSpans) {
+          const found = erosion.some(f => {
+            const g = f.gradient!
+            return (
+              Math.abs(g.x0 - span[0]) < 1e-9 &&
+              Math.abs(g.y0 - span[1]) < 1e-9 &&
+              Math.abs(g.x1 - span[2]) < 1e-9 &&
+              Math.abs(g.y1 - span[3]) < 1e-9
+            )
+          })
+          expect(found).toBe(true)
+        }
+        // 隅と各辺は alpha ほぼ 0 まで削られ (画素中心評価のため厳密な
+        // 0 ではなく 0.02 未満)、中央は 1 を保ち、フェザーの中間は
+        // 中間の値になる — 削りループが無ければ辺・隅は 1 のままになる。
+        expect(shadowCtx!.alphaAt(0, 0)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(W - 1, 0)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(0, H - 1)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(W - 1, H - 1)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(W / 2, 0)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(W / 2, H - 1)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(0, H / 2)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(W - 1, H / 2)).toBeLessThan(0.02)
+        expect(shadowCtx!.alphaAt(W / 2, H / 2)).toBe(1)
+        const midFeather = shadowCtx!.alphaAt(Math.floor(fadeX / 2), H / 2)
+        expect(midFeather).toBeGreaterThan(0.2)
+        expect(midFeather).toBeLessThan(0.8)
+
+        // 対戦構成 (コンパクト score / 共有 time) も、テクスチャが
+        // 生成できる環境では実際に影スプライトを受け取る (NXD-31 の
+        // 矩形比例の確認に加え、実物の有無をここで固定する)。
+        for (const [mode, scale] of [
+          ['score', 0.62],
+          ['time', 0.8],
+        ] as const) {
+          const v = new mod.NixieScoreDisplay({
+            mode,
+            scale,
+            textures: artworkTextures(),
+          })
+          versus.push(v)
+          const vLayout = (v as unknown as ArtworkInternals).layout
+          const vRect = nixieShadowRect(vLayout)
+          const vShadow = v.children[0] as InstanceType<typeof pixi.Sprite>
+          expect(vShadow).toBeInstanceOf(pixi.Sprite)
+          expect(vShadow.alpha).toBe(NIXIE_SHADOW_PEAK_ALPHA)
+          expect(vShadow.x).toBeCloseTo(vRect.x, 10)
+          expect(vShadow.y).toBeCloseTo(vRect.y, 10)
+          expect(vShadow.width).toBeCloseTo(vRect.width, 10)
+          expect(vShadow.height).toBeCloseTo(vRect.height, 10)
+          expect(v.children.filter(c => c.x < 0 || c.y < 0)).toHaveLength(1)
+        }
       } finally {
         d.destroy({ children: true })
+        for (const v of versus) v.destroy({ children: true })
       }
     } finally {
       spy.mockRestore()

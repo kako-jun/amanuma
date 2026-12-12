@@ -661,7 +661,16 @@ export class NixieScoreDisplay extends Container {
     }
     const alpha = this.delta !== null ? deltaAlphaAt(this.delta, this.nowMs) : 0
     this.deltaRow?.setAlpha(alpha)
-    if (this.fallbackDelta) this.fallbackDelta.alpha = alpha
+    // 通知経路でもフレーム経路 (update) と同じ合成にする: 明滅は表示器の
+    // 現在の蓄積時計で評価し直し (前フレームの位相で 1 フレーム stale に
+    // しない)、フォールバック差分にもフェード × 明滅を同じく掛ける。
+    this.deltaRow?.applyFlicker(this.nowMs)
+    if (this.fallbackDelta) {
+      this.fallbackDelta.alpha = Math.min(
+        1,
+        alpha * nixieFlickerAt(this.nowMs, 1)
+      )
+    }
     this.refreshSmallSheen()
   }
 

@@ -138,13 +138,7 @@ export const NIXIE_DIGIT_COLOR_GAIN = 1.18
  */
 export const NIXIE_DIGIT_ALPHA_GAIN = 1.35
 
-/**
- * 数字グリフ強化用の ColorMatrix (4×5、行優先) を返す (純粋関数)。
- * RGB は {@link NIXIE_DIGIT_COLOR_GAIN} 倍、alpha は
- * {@link NIXIE_DIGIT_ALPHA_GAIN} 倍し、オフセットは持たない
- * (黒い部分を持ち上げて管全体が白むことを避けるため)。
- */
-/** ColorMatrix (4×5 = 20 要素) のタプル型。Pixi の `ColorMatrix` と同形。 */
+/** ColorMatrix (4×5 = 20 要素、行優先) のタプル型。Pixi の `ColorMatrix` と同形。 */
 export type NixieColorMatrix = [
   number,
   number,
@@ -168,6 +162,12 @@ export type NixieColorMatrix = [
   number,
 ]
 
+/**
+ * 数字グリフ強化用の ColorMatrix (4×5、行優先) を返す (純粋関数)。
+ * RGB は {@link NIXIE_DIGIT_COLOR_GAIN} 倍、alpha は
+ * {@link NIXIE_DIGIT_ALPHA_GAIN} 倍し、オフセットは持たない
+ * (黒い部分を持ち上げて管全体が白むことを避けるため)。
+ */
 export function nixieDigitStrengthMatrix(): NixieColorMatrix {
   const c = NIXIE_DIGIT_COLOR_GAIN
   const a = NIXIE_DIGIT_ALPHA_GAIN
