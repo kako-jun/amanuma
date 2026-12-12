@@ -44,17 +44,10 @@
  * 現れる。起動時の自動復元は廃止され、再開はこの行の明示的な選択
  * (タップ / C キー) でのみ行う。セーブが無ければ行自体を出さない。
  */
-import {
-  Container,
-  Graphics,
-  Rectangle,
-  Sprite,
-  Text,
-  TextStyle,
-  Texture,
-} from 'pixi.js'
+import { Container, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
-import { UI_BG, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import { UI_BG, UI_SECONDARY } from '../constants/colors'
+import { clickableHoverTextStyle, clickableTextStyle } from './clickableStyle'
 import {
   getTitleLogoTexture,
   getTitleMenuTexture,
@@ -156,29 +149,10 @@ interface MenuEntry {
   onTap?: () => void
 }
 
-const menuBaseStyle = new TextStyle({
-  fontFamily: 'Inter, system-ui, sans-serif',
-  fontSize: 20,
-  fontWeight: '600',
-  fill: UI_TEXT_PRIMARY,
-  align: 'center',
-  letterSpacing: 6,
-})
-const menuHoverStyle = new TextStyle({
-  fontFamily: 'Inter, system-ui, sans-serif',
-  fontSize: 20,
-  fontWeight: '600',
-  fill: 0xd9fbff,
-  align: 'center',
-  letterSpacing: 6,
-  dropShadow: {
-    color: UI_SECONDARY,
-    alpha: 0.85,
-    blur: 8,
-    angle: 0,
-    distance: 0,
-  },
-})
+// 選択段の行スタイルは clickableStyle.ts の共有スタイル (Issue #198:
+// メイン段メニュー画像と同じ書体・白・シアングロー、サイズのみ 20px)。
+const menuBaseStyle = clickableTextStyle(20)
+const menuHoverStyle = clickableHoverTextStyle(20)
 
 /** 画像行の通常時 tint (等倍 = 画像そのまま)。 */
 const MENU_TINT_NORMAL = 0xffffff
@@ -774,7 +748,9 @@ export class TitleScene extends Container {
   private addSetupItem(label: string, cy: number): MenuEntry {
     const text = new Text({ text: label, style: menuBaseStyle })
     text.anchor.set(0.5)
-    text.x = 3 // letterSpacing 分の光学補正
+    // 共有スタイルは letterSpacing 0 (Issue #198) のため、旧 letterSpacing
+    // 分の光学補正は不要。
+    text.x = 0
     text.y = 0
 
     const node = new Container()

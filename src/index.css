@@ -77,8 +77,9 @@ body {
   margin-left: 0;
 }
 
-/* 問題パネル (Issue #169)。DESIGN.md の HTML シェル側ガラスボタンと
-   同じ流儀: Inter、背景 #0f0f1a 系、枠は UI_PRIMARY (#7c3aed)。 */
+/* 問題パネル (Issue #169)。背景 #0f0f1a 系。ボタンは Issue #198 で
+   他のクリック可能テキストと同じ流儀 (タイトルメニュー画像と同じ
+   太ゴシック・白・シアングロー、枠なし) に統一した。 */
 .problem-panel {
   position: fixed;
   left: 12px;
@@ -88,7 +89,9 @@ body {
   flex-direction: column;
   gap: 8px;
   max-width: 320px;
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family:
+    'Noto Sans CJK JP', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI',
+    'Yu Gothic', sans-serif;
   font-size: 14px;
   color: #fff;
 }
@@ -115,16 +118,26 @@ body {
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 14px;
 }
+/* Issue #198: src/scenes/clickableStyle.ts の共有スタイルの CSS 等価。
+   枠・塗りを持たない素のグロー文字とし、padding はクリック領域の
+   確保のためだけに残す (見た目には出ない)。 */
 .problem-panel__button {
-  background: rgba(124, 58, 237, 0.2);
+  background: transparent;
   color: #fff;
-  border: 1px solid rgba(124, 58, 237, 0.5);
-  border-radius: 8px;
+  border: none;
   padding: 6px 10px;
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family:
+    'Noto Sans CJK JP', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI',
+    'Yu Gothic', sans-serif;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
+  text-shadow: 0 0 6px rgba(165, 232, 250, 0.8);
   cursor: pointer;
+}
+.problem-panel__button:hover {
+  text-shadow:
+    0 0 6px rgba(165, 232, 250, 0.95),
+    0 0 14px rgba(165, 232, 250, 0.8);
 }
 .problem-panel__seed {
   font-variant-numeric: tabular-nums;

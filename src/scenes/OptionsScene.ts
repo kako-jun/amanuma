@@ -18,8 +18,9 @@
  * デザインは TitleScene と同じ言語 (DESIGN.md「凝っているがシンプル」):
  * - 全面に環境写真プレート + 紺グレード (α0.28) で可読性確保。
  * - 見出しは小さな「設定」のみ。説明文は足さない。
- * - 設定行・「もどる」行は素のテキスト (20px、letter-spacing 6、枠なし)。
- *   hover でグロー + 下線、タップ判定は行全体。
+ * - 設定行・「もどる」行は素のテキスト (20px、枠なし)。スタイルは
+ *   clickableStyle.ts の共有スタイル (Issue #198: タイトルメニュー画像と
+ *   同じ書体・白・シアングロー)。hover でグロー強化 + 下線、タップ判定は行全体。
  *
  * 状態は持たない: 表示は SoundManager / 言語設定の現在値だけから描き、
  * 変化は `SoundManager.onMuteChange` / `onLanguageChange` で受けて
@@ -31,16 +32,10 @@
  * で `select1` (1) → サウンド切替、`select2` (2) → 言語切替も割り当てる
  * (Issue #183)。ポインタ (マウス / タッチ) が主経路であることは従来通り。
  */
-import {
-  Container,
-  Graphics,
-  Rectangle,
-  Sprite,
-  Text,
-  TextStyle,
-} from 'pixi.js'
+import { Container, Graphics, Rectangle, Sprite, Text } from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_BG, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import { clickableHoverTextStyle, clickableTextStyle } from './clickableStyle'
 import { getEnvTexture } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
 import {
@@ -74,29 +69,10 @@ interface RowEntry {
   centerY: number
 }
 
-const rowBaseStyle = new TextStyle({
-  fontFamily: 'Inter, system-ui, sans-serif',
-  fontSize: 20,
-  fontWeight: '600',
-  fill: UI_TEXT_PRIMARY,
-  align: 'center',
-  letterSpacing: 6,
-})
-const rowHoverStyle = new TextStyle({
-  fontFamily: 'Inter, system-ui, sans-serif',
-  fontSize: 20,
-  fontWeight: '600',
-  fill: 0xd9fbff,
-  align: 'center',
-  letterSpacing: 6,
-  dropShadow: {
-    color: UI_SECONDARY,
-    alpha: 0.85,
-    blur: 8,
-    angle: 0,
-    distance: 0,
-  },
-})
+// 行スタイルは clickableStyle.ts の共有スタイル (Issue #198:
+// タイトルメニュー画像と同じ書体・白・シアングロー、サイズのみ 20px)。
+const rowBaseStyle = clickableTextStyle(20)
+const rowHoverStyle = clickableHoverTextStyle(20)
 
 export class OptionsScene extends Container {
   private readonly opts: OptionsSceneOptions
@@ -357,7 +333,9 @@ export class OptionsScene extends Container {
   ): RowEntry {
     const text = new Text({ text: label ?? '', style: rowBaseStyle })
     text.anchor.set(0.5)
-    text.x = 3 // letterSpacing 分の光学補正 (TitleScene と同じ)
+    // 共有スタイルは letterSpacing 0 (Issue #198) のため、旧 letterSpacing
+    // 分の光学補正は不要。
+    text.x = 0
     text.y = cy
     text.eventMode = 'static'
     text.cursor = 'pointer'

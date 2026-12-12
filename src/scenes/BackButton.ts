@@ -6,8 +6,10 @@
  * 撤去と引き換えに新設した (音の ON/OFF は設定画面のサウンド行が担う)。
  *
  * デザインはタイトル / 設定画面の素テキスト行と同じ言語 (DESIGN.md):
- * - 枠・塗りなしの素のテキスト (Inter 20px、weight 600、letter-spacing 6)。
- * - hover でシアンのグロー + 下線 (TitleScene / OptionsScene と同じ応答)。
+ * - 枠・塗りなしの素のテキスト。スタイルは clickableStyle.ts の共有
+ *   スタイル (Issue #198: タイトルメニュー画像と同じ書体・白・
+ *   シアングロー、サイズのみ 20px)。
+ * - hover でグローの強化 + 下線 (TitleScene / OptionsScene と同じ応答)。
  * - タップ判定はテキストより広く取る (高さは
  *   {@link BACK_BUTTON_ROW_HEIGHT_PX} = 46px)。
  *
@@ -17,36 +19,20 @@
  * 親の Container (= `app.stage`) に追加する想定で、表示 / 非表示の
  * 切り替えも呼び出し側が行う (タイトル画面自身には出さない)。
  */
-import { Container, Graphics, Rectangle, Text, TextStyle } from 'pixi.js'
-import { UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import { Container, Graphics, Rectangle, Text } from 'pixi.js'
+import { UI_SECONDARY } from '../constants/colors'
+import { clickableHoverTextStyle, clickableTextStyle } from './clickableStyle'
 import { BACK_BUTTON_HIT_WIDTH_PX, BACK_BUTTON_ROW_HEIGHT_PX } from './layout'
 
-const baseStyle = new TextStyle({
-  fontFamily: 'Inter, system-ui, sans-serif',
-  fontSize: 20,
-  fontWeight: '600',
-  fill: UI_TEXT_PRIMARY,
-  align: 'left',
-  letterSpacing: 6,
-})
-const hoverStyle = new TextStyle({
-  fontFamily: 'Inter, system-ui, sans-serif',
-  fontSize: 20,
-  fontWeight: '600',
-  fill: 0xd9fbff,
-  align: 'left',
-  letterSpacing: 6,
-  dropShadow: {
-    color: UI_SECONDARY,
-    alpha: 0.85,
-    blur: 8,
-    angle: 0,
-    distance: 0,
-  },
-})
+const baseStyle = clickableTextStyle(20, { align: 'left' })
+const hoverStyle = clickableHoverTextStyle(20, { align: 'left' })
 
-/** ラベルの左端の光学補正 [px] (letterSpacing 分、TitleScene と同じ流儀)。 */
-export const LABEL_X = 3
+/**
+ * ラベルの左端オフセット [px]。
+ * 旧スタイルの letterSpacing 6 に合わせた光学補正 (+3) は、共有スタイルが
+ * letterSpacing 0 (Issue #198) になったため不要になり、0 とする。
+ */
+export const LABEL_X = 0
 /** hover 下線の、ラベル中心からの縦オフセット [px] (OptionsScene と同じ)。 */
 const UNDERLINE_OFFSET_Y = 17
 /**
@@ -58,15 +44,15 @@ const UNDERLINE_OFFSET_Y = 17
  * (テスト環境では canvas が無く例外になる) で落ちる。そこで実測と
  * 同じ式で推定を組み立てる:
  * - 全角 2 字 (戻・る) の送りは各 1em = 20px → 40px。
- * - letter-spacing 6px は、Pixi の計測 (CanvasTextMetrics) では
- *   字間 (grapheme 数 − 1 = 1 箇所) にだけ乗り、末尾には乗らない
- *   → +6px (旧値 52 は末尾分も数えた二重計上で、誤りだった)。
- * 合計 46px。フォールバック先フォントによって送りが僅かにずれる
+ * - 共有スタイルは letterSpacing 0 (Issue #198) なので、字間の
+ *   上乗せは無い (旧スタイルでは letter-spacing 6px が字間 1 箇所に
+ *   乗り、合計 46px だった)。
+ * 合計 40px。フォールバック先フォントによって送りが僅かにずれる
  * 可能性は残る推定値であり、実測値ではない (hover 装飾の下線なので、
  * 誤差の影響は見た目の数 px に留まる)。値の固定は BackButton.test.ts
  * の BB134-T12 が担う。
  */
-export const LABEL_WIDTH_PX = 46
+export const LABEL_WIDTH_PX = 40
 
 export class BackButton extends Container {
   private readonly labelText: Text
