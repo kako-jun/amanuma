@@ -212,7 +212,10 @@ export class OptionsScene extends Container {
    * confirm / cancel 等については keydown のリピートを素通しする
    * 既存設計のため (drop / hardDrop のリピートは Issue #129 で抑止)、
    * Enter / Space を長押しすると confirm がリピート回数分発火し、
-   * ミュートもその回数分反転する。これは現行仕様として固定する。
+   * ミュートもその回数分反転する。select1 / select2 も同じ扱いで、
+   * リピートは素通しされるため、`1` / `2` を長押しするとリピート
+   * 1 回ごとにサウンド / 言語が 1 回切り替わる (confirm と同じ方針)。
+   * これは現行仕様として固定する (select2 側は TC-183-O-14 が固定)。
    */
   attachInputs(keyboard: KeyboardManager): () => void {
     const handler = (cmd: KeyboardCommand): void => {

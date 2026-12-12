@@ -55,7 +55,7 @@ src/
 │   ├── ResultScene.ts      # リザルト表示 (cleared/gameover/win/lose 表示 + 棋譜行, Issue #21 / #168。Issue #150 以降は独立画面ではなくゲーム画面上のオーバーレイとして表示)
 │   ├── ReplayScene.ts      # 棋譜の再生画面 (読み取り専用、スナップショット列のステップ表示, Issue #168)
 │   ├── resultOverlay.ts    # リザルトオーバーレイの純粋判定 (土台シーン / 盤面可視 / レイアウト基準シーン、暗転 alpha, Issue #150)
-│   ├── OptionsScene.ts     # 設定画面 (サウンド ON/OFF のみ、タイトルから開く, Issue #85)
+│   ├── OptionsScene.ts     # 設定画面 (サウンド ON/OFF + 言語切替、タイトルから開く, Issue #85 / #183)
 │   ├── BackButton.ts       # 左上の「戻る」(素テキスト、ゲーム画面のみ表示, Issue #134)
 │   ├── BoardRenderer.ts    # PIXI.Graphics でボード・ブロック描画 + 斜光ライティング + shake API
 │   ├── NextPanel.ts        # Next 表示パネル (盤面右外に次の 2 つをラベルなしで縦 2 段表示, Issue #68 / #73)
@@ -818,6 +818,8 @@ class SceneManager {
 | Title  | `Escape` / `Enter` | 終了 (ブラウザでは no-op) / シングル開始                   |
 | Options | `Escape`          | タイトルへ戻る (= title へ navigate)                       |
 | Options | `Enter` / `Space` | サウンド切替 (`SoundManager.toggleMute()`)                 |
+| Options | `1`                | サウンド切替 (`SoundManager.toggleMute()`)                 |
+| Options | `2`                | 言語切替 (Issue #183)                                      |
 | Single | `← → ↓ ↑ P R`      | 既存の GameScene と同じ。タッチも有効                      |
 | Single | (gameover) | 最終盤面の上に ResultScene をオーバーレイ表示 (画面遷移はしない, Issue #150) |
 | Versus | `← → ↓ ↑ R`        | キーボードは P1 のみ操作可。タッチは両プレイヤー操作可 (画面中央のテリトリー分割, Issue #142 / #144)。`R` は両盤面リスタート (Issue #87) |

@@ -71,20 +71,38 @@ describe('language (Issue #112)', () => {
     expect(seen).toEqual(['en', 'ja'])
   })
 
-  it('T183-02: 保存が例外を投げても setLanguage は通知だけ行い、getLanguage は旧値のまま (Issue #183)', () => {
-    localStorage.setItem('amanuma:lang', 'ja')
+  it('T183-02: 保存が例外を投げると購読者へは実効値 (未保存なら既定 ja) が通知される (Issue #183)', () => {
+    // 何も保存されていない状態で setItem が例外を投げる。
     const seen: string[] = []
     const unsub = onLanguageChange(lang => seen.push(lang))
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('storage unavailable')
     })
     try {
-      // 保存できない環境でも setLanguage 自体は投げず、購読者へは
-      // 新しい値で通知する (language.ts の doc コメント通りの契約)。
+      // 保存できない環境でも setLanguage 自体は投げず通知は行うが、
+      // 購読者へ渡るのは要求した 'en' ではなく実効値 'ja' である
+      // (language.ts の doc コメント通りの契約)。
       expect(() => setLanguage('en')).not.toThrow()
-      expect(seen).toEqual(['en'])
-      // ただし保存は成立していないため、読み直すと旧値 'ja' のまま。
+      expect(seen).toEqual(['ja'])
       expect(getLanguage()).toBe('ja')
+    } finally {
+      unsub()
+    }
+  })
+
+  it('T183-05: 保存済み en がある状態で保存が例外を投げると購読者へは実効値 en が通知される (Issue #183)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const seen: string[] = []
+    const unsub = onLanguageChange(lang => seen.push(lang))
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage unavailable')
+    })
+    try {
+      // 'ja' への切替を要求しても保存は成立しないため、実効値は
+      // 以前に保存されていた 'en' のままとなり、それが通知される。
+      expect(() => setLanguage('ja')).not.toThrow()
+      expect(seen).toEqual(['en'])
+      expect(getLanguage()).toBe('en')
     } finally {
       unsub()
     }

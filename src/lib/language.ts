@@ -18,7 +18,9 @@
  *
  * 変化通知は `onLanguageChange` (SoundManager の `onMuteChange`
  * と同じ流儀): 設定画面の言語行はこれを購読し、外部からの変更
- * (将来の別 UI やテスト) にも表示を追随させる。
+ * (将来の別 UI やテスト) にも表示を追随させる。購読者へ渡る値は
+ * 常に現在の実効言語 (`getLanguage()` の値) であり、要求した値とは
+ * 限らない (永続化に失敗した場合は後述の `setLanguage` を参照)。
  */
 
 /** 対応言語。タイトルメニュー画像は言語ごとに 1 セット持つ。 */
@@ -47,9 +49,12 @@ export function getLanguage(): Language {
 }
 
 /**
- * 言語を保存し、購読者へ通知する。localStorage が使えない環境では
- * 保存は no-op だが、通知は行う (表示側は `getLanguage` で読み直す
- * ため、その場合は既定値のままになる)。
+ * 言語を保存し、購読者へ通知する。購読者へ渡る値は常に現在の
+ * 実効言語であり、書き込み試行後に `getLanguage()` で読み直した値が
+ * 渡る (SoundManager の `onMuteChange` が常に実際の状態を通知する
+ * のと同じ流儀)。そのため localStorage が使えない環境では保存は
+ * 成立しないが通知は行い、渡る値は要求した値ではなく、以前に保存
+ * されていた値があればそれが、無ければ既定の 'ja' になる。
  * 現在の呼び出し元は設定画面の言語行 (Issue #183) とテストである。
  */
 export function setLanguage(lang: Language): void {
@@ -60,7 +65,8 @@ export function setLanguage(lang: Language): void {
   } catch {
     // 保存できなくても表示は継続できるため握りつぶす。
   }
-  for (const listener of [...languageListeners]) listener(lang)
+  const effective = getLanguage()
+  for (const listener of [...languageListeners]) listener(effective)
 }
 
 /**
