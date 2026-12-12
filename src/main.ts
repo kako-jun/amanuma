@@ -250,6 +250,21 @@ async function bootstrap(): Promise<void> {
   let lastProblemOutcome:
     | import('./types/Problem').ProblemAttemptOutcome
     | null = null
+  /**
+   * 開始待ちの問題ビルド (Issue #169)。問題開始は既存の開始経路
+   * (startSingle / startVersus の内部) で消費する。開始経路の呼び出し
+   * 元と遷移呼び出しの集合は静的ガード (Issue #146) が固定しているため、
+   * 問題開始専用の遷移は足さず、ビルド済み state をここ経由で渡す。
+   */
+  let pendingProblemSingle: {
+    build: ProblemBuild
+    session: ProblemSession
+  } | null = null
+  let pendingProblemVersus: {
+    p1: ProblemBuild
+    p2: ProblemBuild
+    session: ProblemSession
+  } | null = null
   /** 直近に構築した問題ビルドのピースソース (リスタート補充用)。 */
   let latestProblemPieceSource: (() => GameState['nextBlocks'][number]) | null =
     null
@@ -990,6 +1005,8 @@ async function bootstrap(): Promise<void> {
     // Issue #108: 復元 state がラン設定を持つ場合はそれを引き継ぎ、
     // R リスタートでも同じモード/難易度で再構築されるようにする
     // (開始盤面は復元元が不明なため現在のお題にフォールバック)。
+    const problemStart = pendingProblemSingle
+    pendingProblemSingle = null
     if (restoreState) {
       runSelection = {
         // Issue #148: 復元 state のモードは gameModeOf で正規化する
@@ -999,9 +1016,11 @@ async function bootstrap(): Promise<void> {
         difficulty: restoreState.difficulty ?? 'easy',
       }
     }
-    const state = restoreState
-      ? ensureFalling(restoreState)
-      : ensureFallingState()
+    const state = problemStart
+      ? ensureFalling(problemStart.build.state, problemStart.build.pieceSource)
+      : restoreState
+        ? ensureFalling(restoreState)
+        : ensureFallingState()
     gameScene.initWithState(state)
     // SceneManager 統合モード: board を single ページ内に配置する。
     // 配置は layout.ts の純粋関数 (Issue #75) でビュー左上原点に計算し、
@@ -1013,6 +1032,16 @@ async function bootstrap(): Promise<void> {
 
     gameScene.setRestartSource({
       build: () => {
+        // 問題開始 (Issue #169) では同じ問題を再構築してやり直す。
+        if (problemStart !== null) {
+          const reb = buildGameStateFromProblem(problemStart.session.problem)
+          if (!reb.ok) {
+            console.error('[amanuma] problem restart failed:', reb.error)
+            return null
+          }
+          latestProblemPieceSource = reb.value.pieceSource
+          return reb.value.state
+        }
         const r = buildStateFromCurrentPuzzle()
         if (!r.ok) {
           console.error('[amanuma] restart failed:', r.error)
@@ -1057,24 +1086,11 @@ async function bootstrap(): Promise<void> {
       garbageRng: build.garbageRng,
     })
     gameScene.setRestartPieceSourceProvider(() => latestProblemPieceSource)
-    // startSingle と同じ開始手順を問題用に辿る (開始元の集合を静的
-    // ガードが固定しているため、問題開始は専用経路として独立させる)。
-    const state = ensureFalling(build.state, build.pieceSource)
-    gameScene.initWithState(state)
-    placeSingleBoard()
-    gameScene.setRestartSource({
-      build: () => {
-        const reb = buildGameStateFromProblem(session.problem)
-        if (!reb.ok) {
-          console.error('[amanuma] problem restart failed:', reb.error)
-          return null
-        }
-        latestProblemPieceSource = reb.value.pieceSource
-        return reb.value.state
-      },
-    })
-    setActiveScene('single')
-    void sceneManager.navigateTo('single')
+    // 開始は既存経路 (onTitleAction → startSingle) に委ね、ビルド済みの
+    // 問題 state は pendingProblemSingle 経由で startSingle が消費する
+    // (開始元・遷移の集合を固定する Issue #146 の静的ガードに従う)。
+    pendingProblemSingle = { build, session }
+    onTitleAction('single')
   }
 
   function startProblemVersus(session: ProblemSession): void {
@@ -1098,45 +1114,43 @@ async function bootstrap(): Promise<void> {
       p2: b2.value.pieceSource,
     }
     versusScene.setRestartPieceSourceProvider(() => latestVersusPieceSources)
-    spawnNextBlock(b1.value.state, Math.random, b1.value.pieceSource)
-    spawnNextBlock(b2.value.state, Math.random, b2.value.pieceSource)
-    versusScene.initWithStates(b1.value.state, b2.value.state)
-    // リスタート用の再構築: 2 回の build のソースを順に集め、揃った
-    // 時点でリスタート補充用に差し替える (VersusScene.restart は
-    // build 完了後にプロバイダを引くため、この順序で正しく伝わる)。
-    const pendingSources: (() => GameState['nextBlocks'][number])[] = []
-    versusScene.setRestartSource(
-      createVersusRestartSource(() => {
-        const r = buildGameStateFromProblem(session.problem)
-        if (!r.ok) return r
-        pendingSources.push(r.value.pieceSource)
-        if (pendingSources.length === 2) {
-          latestVersusPieceSources = {
-            p1: pendingSources[0],
-            p2: pendingSources[1],
-          }
-          pendingSources.length = 0
-        }
-        return { ok: true, state: r.value.state }
-      })
-    )
-    versusScene.setRestartPieceSourceProvider(() => latestVersusPieceSources)
-    setActiveScene('versus')
-    void sceneManager.navigateTo('versus')
+    // 開始は既存経路 (onTitleAction → startVersus) に委ね、ビルド済みの
+    // 2 つの問題 state は pendingProblemVersus 経由で startVersus が
+    // 消費する (シングル側と同じ理由、Issue #146 の静的ガード)。
+    pendingProblemVersus = { p1: b1.value, p2: b2.value, session }
+    onTitleAction('versus')
   }
 
   function startVersus(): void {
+    // 問題開始 (Issue #169) では、ビルド済みの同一問題 state の組を
+    // pendingProblemVersus 経由で受け取る (両者とも独立参照で、初期
+    // 盤面・配布列は同一)。通常開始は従来通り同一お題から 2 つ作る。
+    const problemStart = pendingProblemVersus
+    pendingProblemVersus = null
     // 同一お題から 2 つの独立した state を作る。
     const r1 = buildStateFromCurrentPuzzle()
     const r2 = buildStateFromCurrentPuzzle()
-    const s1 = r1.ok ? r1.state : createInitialGameState()
-    const s2 = r2.ok ? r2.state : createInitialGameState()
+    const s1 = problemStart
+      ? problemStart.p1.state
+      : r1.ok
+        ? r1.state
+        : createInitialGameState()
+    const s2 = problemStart
+      ? problemStart.p2.state
+      : r2.ok
+        ? r2.state
+        : createInitialGameState()
     // どちらも fallingBlock 未設定なら Next で補充。
     // should#3 / immutable 規約の例外: s1/s2 は buildGameStateFromPuzzle か
     // createInitialGameState がここで新規生成した別オブジェクトなので、破壊的 mutate
     // しても外部の共有 state を書き換えない (GameState.ts の immutable 規約に抵触しない)。
-    for (const s of [s1, s2]) {
-      spawnNextBlock(s, Math.random)
+    if (problemStart) {
+      spawnNextBlock(s1, Math.random, problemStart.p1.pieceSource)
+      spawnNextBlock(s2, Math.random, problemStart.p2.pieceSource)
+    } else {
+      for (const s of [s1, s2]) {
+        spawnNextBlock(s, Math.random)
+      }
     }
     versusScene.initWithStates(s1, s2)
     // VersusScene は (versus.x, versus.y) を「中心」と見做すよう自身の中で
@@ -1148,9 +1162,33 @@ async function bootstrap(): Promise<void> {
     // (シングル側 build の失敗時と同じ扱い)。fallingBlock の補充は
     // VersusScene.restart 側で行う。build の実体は単体テスト可能な
     // ファクトリ (versusRestartSource.ts) に切り出してある (レビュー S3)。
-    versusScene.setRestartSource(
-      createVersusRestartSource(() => buildStateFromCurrentPuzzle())
-    )
+    if (problemStart) {
+      // 問題のリスタート (Issue #169): 同じ問題を再構築する。2 回の
+      // build のソースを順に集め、揃った時点でリスタート補充用に
+      // 差し替える (VersusScene.restart は build 完了後にプロバイダを
+      // 引くため、この順序で正しく伝わる)。
+      const problem = problemStart.session.problem
+      const pendingSources: (() => GameState['nextBlocks'][number])[] = []
+      versusScene.setRestartSource(
+        createVersusRestartSource(() => {
+          const r = buildGameStateFromProblem(problem)
+          if (!r.ok) return r
+          pendingSources.push(r.value.pieceSource)
+          if (pendingSources.length === 2) {
+            latestVersusPieceSources = {
+              p1: pendingSources[0],
+              p2: pendingSources[1],
+            }
+            pendingSources.length = 0
+          }
+          return { ok: true, state: r.value.state }
+        })
+      )
+    } else {
+      versusScene.setRestartSource(
+        createVersusRestartSource(() => buildStateFromCurrentPuzzle())
+      )
+    }
 
     setActiveScene('versus')
     void sceneManager.navigateTo('versus')
