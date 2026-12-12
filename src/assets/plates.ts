@@ -580,8 +580,8 @@ export async function loadPlates(): Promise<void> {
   featherTexture = createFeatherTexture()
   // 屈折用テクスチャも読み込み時に事前生成する (Issue #79)。
   // Issue #111: 生成元は env 写真ではなくゲーム盤面プレートにし、
-  // 向き別 (縦長 game-room.jpg 1104×2112 / 横長 game-room-wide.jpg
-  // 1920×1200) に 1 点ずつ作る。水を通して見える背景のタッチを
+  // 向き別 (縦長 game-room.jpg 1152×2048 / 横長 game-room-wide.jpg
+  // 1920×1280) に 1 点ずつ作る。水を通して見える背景のタッチを
   // 実際の backdrop と揃えるためである。
   // 水域マスク / 接地影 / 底ガラスは各 getter の初回アクセス時に
   // 遅延生成する (生成は一度きりで毎フレームではない)。
