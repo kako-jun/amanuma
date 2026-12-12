@@ -492,6 +492,10 @@ export class VersusScene extends Container {
    */
   initWithStates(p1State: GameState, p2State: GameState): void {
     this.settled = false
+    // 再初期化されたインスタンスは破棄済みではない (Issue #200
+    // レビュー N1)。destroy() 済みフラグが残ると、以後の遅延中の
+    // 勝ち通知がすべて破棄されてしまうため、ここで解除する。
+    this.sceneDestroyed = false
     // 新しい対戦: 前の対戦の遅延中の勝ち通知は破棄する (Issue #200)。
     this.winNotifyGeneration++
     // 新しい対戦: 前の対戦の遅延確定は破棄する (レコーダも下で開始し直す)。
