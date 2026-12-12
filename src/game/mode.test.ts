@@ -311,6 +311,6 @@ describe('isTimeAttackCleared (Issue #148、SA-05)', () => {
     expect(isTimeAttackCleared(overflowSeven)).toBe(false)
     // 注: 7 ゼロの timeAttack が純粋関数レベルで true になるのは仕様通り。
     // 「最初から 7 が無い盤面をクリアにしない」ゲートは PlayerBoard 側
-    // (シーケンス開始時スナップショット) が担う (EDGE-01 / EDGE-02)。
+    // (固定前スナップショット) が担う (EDGE-01 / EDGE-02 / EDGE-09)。
   })
 })

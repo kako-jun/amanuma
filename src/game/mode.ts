@@ -80,11 +80,13 @@ export function isTimeAttack(state: GameState): boolean {
  *
  * 呼び出し側 (PlayerBoard) は、連鎖とお邪魔 settle が解決して盤面が
  * 確定した時点でだけ本関数を呼ぶこと (落下中・連鎖途中の盤面で
- * 判定しない)。加えて、その連鎖シーケンスの開始時点で 7 が 1 個以上
- * 残っていたことも確認すること: 7 が最初から無い盤面 (お題として
- * 成立していない局面) まで即クリアにしてしまうと、「最後の 7 が
- * 消えた」というクリアの意味が崩れるため (PlayerBoard 側で
- * シーケンス開始時の `countSevens` を保持してゲートする)。
+ * 判定しない)。加えて、その連鎖のトリガーとなったピースが固定
+ * される前の時点で 7 が 1 個以上残っていたことも確認すること:
+ * 7 が最初から無い盤面 (お題として成立していない局面) まで即
+ * クリアにしてしまうと、「最後の 7 が消えた」というクリアの意味が
+ * 崩れるため (PlayerBoard 側で固定直前の `countSevens` を保持して
+ * ゲートする。固定後に取ると固定したピース自身の 7 がゲートを
+ * 武装させてしまう)。
  */
 export function isTimeAttackCleared(state: GameState): boolean {
   return isTimeAttack(state) && countSevens(state) === 0

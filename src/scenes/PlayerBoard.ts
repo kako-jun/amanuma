@@ -722,6 +722,12 @@ export class PlayerBoard extends Container {
         state.fallingBlock.row = landingRow
         // 着地で fast-fall 状態 (ラッチ・長押し) を解除する (Issue #84 / #105)。
         this.clearFastFall()
+        // クリア判定のゲート用 (Issue #148 レビュー S1): 固定される
+        // 直前の 7 の個数を取る。countSevens は盤面 + はみ出しのみを
+        // 数え落下ピースを含まないため、固定前に取れば「お題として
+        // 最初から盤面にあった 7」だけが数えられ、固定したピース
+        // 自身の 7 がゲートを武装させることはない。
+        const sevensAtSequenceStart = countSevens(state)
         // Issue #143: 固定されたセル一覧を settle 対象として記録する
         // (runBoardChain が連鎖開始前に消費する)。no-op 時は null。
         this.pendingSettleCells = lockFallingBlock(state)
@@ -744,7 +750,7 @@ export class PlayerBoard extends Container {
         // startChainSequence は lock が no-op でも起動する (現状維持)。
         // 既存はみ出しの解消 (沈み込み) や水面ルールでの gameover 確定は
         // この連鎖継続に依存しており、止めると自己回復が壊れるため。
-        this.startChainSequence()
+        this.startChainSequence(sevensAtSequenceStart)
       }
     }
 
@@ -949,9 +955,10 @@ export class PlayerBoard extends Container {
     seq: number,
     sevensAtSequenceStart: number
   ): boolean {
-    // シーケンス開始時点で 7 が無かった盤面はクリアにしない
-    // (isTimeAttackCleared のコメント参照: 最後の 7 が消えた瞬間が
-    // クリアであり、最初から無いのはお題として成立していない)。
+    // トリガーとなったピースが固定される前の時点で 7 が無かった
+    // 盤面はクリアにしない (isTimeAttackCleared のコメント参照:
+    // 最後の 7 が消えた瞬間がクリアであり、最初から無いのは
+    // お題として成立していない)。
     if (sevensAtSequenceStart <= 0) return false
     if (!isTimeAttackCleared(state)) return false
     state.status = 'cleared'
@@ -961,14 +968,21 @@ export class PlayerBoard extends Container {
     return true
   }
 
-  private startChainSequence(): void {
+  /**
+   * @param sevensAtSequenceStart クリア判定のゲート用: トリガーと
+   * なったピースが固定される直前に呼び出し側 (着地パス / ハード
+   * ドロップ) が取った残り 7 の個数。固定後に取ると、固定した
+   * ピース自身の 7 がゲートを武装させてしまい、そのピースの 7 が
+   * 同連鎖で全て消えただけで (お題の 7 が最初から無い盤面でも)
+   * クリアと誤判定する (Issue #148 レビュー S1)。countSevens は
+   * 盤面 + はみ出しのみを数え落下ピースを含まないため、固定前に
+   * 取ればお題として最初からあった 7 だけが数えられる。連鎖・
+   * settle の消去でしか 7 は減らないため、ゲートが 1 以上で
+   * 終了時に 0 なら「このシーケンスで最後の 7 が消えた」と言える。
+   */
+  private startChainSequence(sevensAtSequenceStart: number): void {
     const state = this.state
     if (state === null) return
-    // クリア判定のゲート用: このシーケンス開始時点 (落下ブロックは
-    // 固定済み) の残り 7 の個数。連鎖・settle の消去でしか 7 は
-    // 減らないため、終了時に 0 なら「このシーケンスで最後の 7 が
-    // 消えた」と言える。
-    const sevensAtSequenceStart = countSevens(state)
 
     const seq = ++this.chainSeqCounter
     this.chainSeq = seq
@@ -1248,6 +1262,10 @@ export class PlayerBoard extends Container {
     falling.row = landingRow
     // 着地で fast-fall 状態 (ラッチ・長押し) を解除する (Issue #84 / #105)。
     this.clearFastFall()
+    // クリア判定のゲート用 (Issue #148 レビュー S1): 通常着地パスと
+    // 同じく、固定される直前の 7 の個数を取る (countSevens は落下
+    // ピースを含まないため、お題として最初からあった 7 だけが数えられる)。
+    const sevensAtSequenceStart = countSevens(state)
     // Issue #143: 通常着地パスと同じく、固定されたセルを settle 対象に記録。
     this.pendingSettleCells = lockFallingBlock(state)
     const locked = state.fallingBlock === null
@@ -1263,7 +1281,7 @@ export class PlayerBoard extends Container {
     // 次フレームの prevRow になり、着水の誤発火・不発火を防ぐ)。
     this.prevFallingRow =
       state.fallingBlock !== null ? fallingLowestRow(state.fallingBlock) : null
-    this.startChainSequence()
+    this.startChainSequence(sevensAtSequenceStart)
     // 飛行中のハードドロップは、その場で飛行と描画抑止を終える
     // (Issue #103 レビュー round 2 should-2)。ロックされたブロックは
     // 確定セルとして描かれるため、飛行プレビューとの二重表示を防ぐ。
