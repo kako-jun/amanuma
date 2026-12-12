@@ -3095,8 +3095,9 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
       let n = 0
       while (state.fallingBlock !== null && n < 1000) {
         // Issue #174: 着水前の ↓ は無効なため、着水した最初のステップで
-        // 1 回だけ押す (プレイヤーが着水を見て押す最速の入力)。
-        if (useDrop && state.fallingBlock.row >= -0.5) {
+        // 1 回だけ押す (プレイヤーが着水を見て押す最速の入力)。着水の
+        // 判定はゲートと同じく最下セル基準 (hasEnteredWater) で行う。
+        if (useDrop && hasEnteredWater(state.fallingBlock)) {
           board.tryDrop()
           useDrop = false
         }
