@@ -88,7 +88,7 @@ describe('problemPanel のボタン CSS (Issue #198)', () => {
     expect(block).toContain('border: none')
     expect(block).toContain('color: #fff')
     expect(block).toContain('font-weight: 700')
-    expect(block).toContain('text-shadow: 0 0 6px rgba(165, 232, 250, 0.8)')
+    expect(block).toContain('text-shadow: 0 0 1.53px rgba(165, 232, 250, 0.6)')
     expect(block).toContain('cursor: pointer')
     expect(block).toContain("'Noto Sans CJK JP'")
     expect(block).not.toContain('Inter')
@@ -96,15 +96,15 @@ describe('problemPanel のボタン CSS (Issue #198)', () => {
     expect(block).not.toContain('border-radius')
   })
 
-  it('P198-LIB-02 [S]: .problem-panel__button:hover はグローが二重に強まる', () => {
+  it('P198-LIB-02 [S]: .problem-panel__button:hover はキャンバス版と同じ単一シャドウでグローが強まる', () => {
     const block = cssBlock('.problem-panel__button:hover')
-    expect(block).toContain('0 0 6px rgba(165, 232, 250, 0.95)')
-    expect(block).toContain('0 0 14px rgba(165, 232, 250, 0.8)')
+    expect(block).toContain('text-shadow: 0 0 3.06px rgba(165, 232, 250, 0.95)')
+    expect(block).not.toContain('14px')
   })
 
-  it('P198-LIB-03 [S]: .problem-panel は Noto Sans CJK JP で Inter を含まない', () => {
+  it('P198-LIB-03 [S]: .problem-panel 自体は統一対象外で Inter のまま (クリック可能でない表示は変えない)', () => {
     const block = cssBlock('.problem-panel')
-    expect(block).toContain("'Noto Sans CJK JP'")
-    expect(block).not.toContain('Inter')
+    expect(block).toContain('Inter')
+    expect(block).not.toContain('Noto Sans CJK JP')
   })
 })

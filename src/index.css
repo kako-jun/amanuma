@@ -89,9 +89,7 @@ body {
   flex-direction: column;
   gap: 8px;
   max-width: 320px;
-  font-family:
-    'Noto Sans CJK JP', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI',
-    'Yu Gothic', sans-serif;
+  font-family: 'Inter', system-ui, sans-serif;
   font-size: 14px;
   color: #fff;
 }
@@ -120,7 +118,10 @@ body {
 }
 /* Issue #198: src/scenes/clickableStyle.ts の共有スタイルの CSS 等価。
    枠・塗りを持たない素のグロー文字とし、padding はクリック領域の
-   確保のためだけに残す (見た目には出ない)。 */
+   確保のためだけに残す (見た目には出ない)。グローの blur は
+   キャンバス版と同じ式 (フォントサイズ × 14/128、hover は 2 倍) で
+   14px に対して通常時 ≈1.53px / hover ≈3.06px、alpha は通常時 0.6 /
+   hover 0.95 とし、単一のシャドウで印象を揃える。 */
 .problem-panel__button {
   background: transparent;
   color: #fff;
@@ -131,13 +132,11 @@ body {
     'Yu Gothic', sans-serif;
   font-size: 14px;
   font-weight: 700;
-  text-shadow: 0 0 6px rgba(165, 232, 250, 0.8);
+  text-shadow: 0 0 1.53px rgba(165, 232, 250, 0.6);
   cursor: pointer;
 }
 .problem-panel__button:hover {
-  text-shadow:
-    0 0 6px rgba(165, 232, 250, 0.95),
-    0 0 14px rgba(165, 232, 250, 0.8);
+  text-shadow: 0 0 3.06px rgba(165, 232, 250, 0.95);
 }
 .problem-panel__seed {
   font-variant-numeric: tabular-nums;

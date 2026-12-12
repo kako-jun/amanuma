@@ -2049,7 +2049,7 @@ describe('TitleScene の選択段スタイル (Issue #198)', () => {
     const scene = new TitleScene(() => {})
     scenes.push(scene)
     const entries = setupEntriesOf(scene)
-    expect(entries.length).toBeGreaterThan(0)
+    expect(entries.length).toBe(4)
     for (const entry of entries) {
       if (!entry.text) throw new Error('選択段の text が見つからない')
       expectClickable(entry.text.style, 20)
