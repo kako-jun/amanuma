@@ -16,6 +16,8 @@ import { CELL_SIZE, UI_TEXT_PRIMARY } from '../constants/colors'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { BoardRenderer } from './BoardRenderer'
 import { clickableHoverTextStyle, clickableTextStyle } from './clickableStyle'
+import { t } from '../lib/i18n'
+import { onLanguageChange } from '../lib/language'
 
 /** 自動送りの間隔 [ms] (Issue #168)。 */
 export const REPLAY_STEP_INTERVAL_MS = 800
@@ -36,6 +38,10 @@ export class ReplayScene extends Container {
   private stepIndex = 0
   private elapsedSinceStepMs = 0
   private readonly stepLabel: Text
+  private readonly hintText: Text
+  private readonly exitText: Text
+  /** 言語変更の購読解除 (Issue #203)。 */
+  private readonly unsubLanguage: () => void
   private boardLayer = new Container()
 
   constructor(opts: ReplaySceneOptions) {
@@ -59,7 +65,7 @@ export class ReplayScene extends Container {
     this.addChild(label)
 
     const hint = new Text({
-      text: '← →: ステップ / Esc: タイトルへ',
+      text: t('replayHint'),
       style: {
         fontFamily: 'Inter, system-ui, sans-serif',
         fontSize: 14,
@@ -71,6 +77,7 @@ export class ReplayScene extends Container {
     hint.anchor.set(0.5)
     hint.y = 290
     hint.alpha = 0.7
+    this.hintText = hint
     this.addChild(hint)
 
     // 終了行のスタイルは clickableStyle.ts の共有スタイル (Issue #198、
@@ -78,7 +85,7 @@ export class ReplayScene extends Container {
     const exitBaseStyle = clickableTextStyle(16)
     const exitHoverStyle = clickableHoverTextStyle(16)
     const exitText = new Text({
-      text: 'タイトルへ',
+      text: t('replayToTitle'),
       style: exitBaseStyle,
     })
     exitText.anchor.set(0.5)
@@ -92,7 +99,19 @@ export class ReplayScene extends Container {
       exitText.style = exitBaseStyle
     })
     exitText.on('pointertap', () => this.opts.onExit())
+    this.exitText = exitText
     this.addChild(exitText)
+
+    // 本シーンは main.ts が 1 度だけ生成して使い回すため、言語変更を
+    // 購読して静的テキストと表示中のステップ表示をその場で差し替える
+    // (Issue #203、OptionsScene / BackButton の購読と同じ流儀)。
+    this.unsubLanguage = onLanguageChange(() => {
+      this.hintText.text = t('replayHint')
+      this.exitText.text = t('replayToTitle')
+      // ステップが読み込まれていれば表示中のラベルも更新する
+      // (showStep はデータが無いとき内部で何もしない)。
+      this.showStep()
+    })
   }
 
   /**
@@ -196,11 +215,12 @@ export class ReplayScene extends Container {
     const total = this.steps.length - 1
     this.stepLabel.text =
       this.stepIndex === 0
-        ? `初期局面 (0 / ${total} 手)`
-        : `${this.stepIndex} 手目 / ${total} 手`
+        ? t('replayInitialStep', { total })
+        : t('replayStep', { step: this.stepIndex, total })
   }
 
   override destroy(options?: Parameters<Container['destroy']>[0]): void {
+    this.unsubLanguage()
     super.destroy(options ?? { children: true })
   }
 }
