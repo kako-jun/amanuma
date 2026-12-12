@@ -974,4 +974,50 @@ describe('PlayerBoard の問題目標 (Issue #200: 帰属ゲートと決着後�
     expect(state.chainCount).toBe(frozen.chainCount)
     expect(onProblemEnd).toHaveBeenCalledTimes(1)
   })
+
+  it('P200-PB-09 [REG]: 配布 777 が消えた後、同じ位置に新しく作った 777 は消費意味論で成功になる', async () => {
+    // 消費意味論 (consumeSevenRunClears) の固定: 1 手目で最下段の
+    // 配布 777 (row9 cols 0-2) が消えると、その位置キーは pending
+    // 集合から消費 (除去) される。row8 の 77 は重力で最下段に落ち、
+    // 2 手目の単体 7 で全く同じ位置集合 (row9 cols 0-2) に新しい
+    // 777 が形成されると、それは未消費のため成功として数えられる。
+    // 位置同一性ゲート (消費なしの旧実装) では同じ位置集合である
+    // ことを理由に弾かれ、成功にならない。
+    const onProblemEnd = vi.fn()
+    const state = makeState()
+    state.board[9][0] = 7
+    state.board[9][1] = 7
+    state.board[9][2] = 7
+    state.board[8][0] = 7
+    state.board[8][1] = 7
+    state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+    board({ onProblemEnd })
+    pb!.initWithState(state)
+    pb!.setProblemGoal({ type: 'make777' })
+
+    // 1 手目: 消去に関与しない単体 1 を落とす。配布 777 は消えて
+    // スコア 600 が付くが、帰属しないためランは続く。
+    pb!.tryHardDrop()
+    await wait(20)
+    expect(state.score).toBe(600)
+    expect(state.status).toBe('playing')
+    expect(onProblemEnd).not.toHaveBeenCalled()
+    // row8 の 77 が重力で最下段 cols 0-1 に落ちている。
+    expect(state.board[9][0]).toBe(7)
+    expect(state.board[9][1]).toBe(7)
+    expect(state.board[9][2]).toBeNull()
+
+    // 2 手目: 単体 7 を col2 の最下段に落とし、配布 777 と同じ
+    // 位置集合 (row9 cols 0-2) に新しい 777 を形成する。
+    state.fallingBlock = { value: 7, col: 2, row: 9, velocity: 0 }
+    pb!.tryHardDrop()
+    await wait(20)
+    expect(state.status).toBe('cleared')
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+    expect(onProblemEnd).toHaveBeenCalledWith({
+      success: true,
+      movesUsed: 2,
+      score: 1200,
+    })
+  })
 })

@@ -957,4 +957,38 @@ describe('Issue #200: ソルバーの帰属ゲート同等性', () => {
     expect(result.moves).toHaveLength(2)
     expect(result.score).toBe(1200)
   })
+
+  it('P200-SLV-05 [REG]: 1 手目で配布された 777 が消えた後、同じ位置に新しく作った 777 は消費意味論で帰属し検証済みになる', async () => {
+    // 消費意味論 (consumeSevenRunClears) の固定: 1 手目で最下段の
+    // 配布 777 が消えると、その位置キーは pending 集合から消費
+    // (除去) される。2 手目に row8 の 77 が落ちて単体 7 と合わさり、
+    // 全く同じ位置集合 (最下段 cols 0-2) に新しい 777 が形成されると、
+    // それは未消費のためプレイヤーの達成として数えられる。
+    // 位置同一性ゲート (消費なしの旧実装) では 2 手目の連続が開始時
+    // の連続と同じ位置集合であることを理由に弾かれ、このケースは
+    // 未検証になって失敗する (P200-SLV-04 の旧フィクスチャで実測済み)。
+    const problem = baseProblem({
+      id: 'fx-200-5',
+      board: [...EMPTY_ROWS_8, '77...', '777..'],
+      seed: 'fx-200-5',
+      dealt: [
+        { shape: 'single', values: [1] },
+        { shape: 'single', values: [7] },
+      ],
+    })
+    const result = await solveProblem(problem)
+    assertTwoState(result)
+    expect(result.status).toBe('verified')
+    if (result.status !== 'verified') return
+    expect(result.moves).toHaveLength(2)
+    // 600 (配布連続の消去: スコアは付くが帰属しない) + 600
+    // (プレイヤーが再形成した 777) = 1200。
+    expect(result.score).toBe(1200)
+    // リプレイ同等性 (P200-SLV-03 と同じ経路): 最終スコアが一致する。
+    const sim = await simulateKifu(
+      problemMovesToKifuRecord(problem, result.moves)
+    )
+    expect(sim.finalStates[0].score).toBe(1200)
+    expect(countSevens(sim.finalStates[0])).toBe(0)
+  })
 })
