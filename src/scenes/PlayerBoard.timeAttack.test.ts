@@ -78,7 +78,8 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(20)
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
+    await wait(10)
 
     expect(state.status).toBe('cleared')
     expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
@@ -105,7 +106,8 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(20)
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
+    await wait(10)
 
     expect(countSevens(state)).toBe(0)
     expect(state.status).toBe('cleared')
@@ -123,6 +125,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     // 777 は消えてスコアが付くが、最後の 7 ではないので終了しない。
@@ -156,6 +159,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(30)
 
     // 両ステップが実行された: 1 段目 3*10+1*50=80、2 段目 2*10+2*50=120。
@@ -177,7 +181,8 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(20)
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
+    await wait(10)
 
     expect(countSevens(state)).toBe(0)
     expect(state.status).toBe('playing')
@@ -221,7 +226,8 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
-    await wait(20)
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
+    await wait(10)
 
     expect(state.score).toBeGreaterThan(0)
     expect(countSevens(state)).toBe(1)
@@ -296,6 +302,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(state.status).toBe('cleared')
@@ -319,6 +326,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(state.status).toBe('cleared')
@@ -340,6 +348,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(countSevens(state)).toBe(1)
@@ -363,6 +372,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     // 7 は全て消えるがランは終わらず、残ったはみ出しで gameover。
@@ -386,6 +396,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.garbageReceived(4)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(30)
 
     expect(countSevens(state)).toBe(0)
@@ -419,6 +430,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.garbageReceived(1)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(30)
 
     // 自連鎖で全ての 7 が消え、settle で 7 が戻ることもないため
@@ -443,6 +455,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     try {
       boardA.initWithState(a)
       boardA.update(ticker(16))
+      for (let i = 0; i < 40; i++) boardA.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
       await wait(20)
       expect(a.score).toBeGreaterThan(0)
       expect(a.status).toBe('playing')
@@ -464,6 +477,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(b)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(b.board[9][2]).toBe(1)
@@ -491,6 +505,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(state.board[9][0]).toBe(7)
@@ -532,6 +547,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     // 特別消去自体は起きる (3 セル消去でスコアが付き、7 は 0)。
@@ -565,6 +581,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(countSevens(state)).toBe(1) // はみ出しの 7 だけが残る。
@@ -590,6 +607,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(countSevens(state)).toBe(0)
@@ -616,6 +634,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(countSevens(state)).toBe(0)
@@ -638,6 +657,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(restored)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(restored.status).toBe('cleared')
@@ -663,6 +683,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(restored)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     // Issue #148: 既定モードは timeAttack (旧 puzzle ではない) ため、
@@ -706,6 +727,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
     expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
@@ -727,16 +749,26 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     })
     pb.initWithState(state)
 
-    pb.update(ticker(100)) // 着地 → 連鎖開始
+    pb.update(ticker(100)) // 着地済み (Issue #141: ロックディレイ中)。
     expect(state.status).toBe('playing')
-    pb.update(ticker(100)) // 連鎖解決中も playing のため進む
+    pb.update(ticker(100)) // 猶予中も playing のため経過時間は進む。
     expect(state.elapsedMs).toBe(200)
+
+    // 猶予 (500ms) を消化し切ると固定 → 連鎖開始。以後も連鎖解決中は
+    // playing のため経過時間は進み続ける。
+    pb.update(ticker(100))
+    pb.update(ticker(100))
+    pb.update(ticker(100)) // ここで固定され連鎖が始まる (elapsed=500)。
+    pb.update(ticker(100)) // 連鎖解決中。
+    pb.update(ticker(100)) // 連鎖解決中。
+    expect(state.elapsedMs).toBe(700)
+    expect(state.status).toBe('playing')
 
     await wait(600)
     expect(state.status).toBe('cleared')
     expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
     const frozen = state.elapsedMs
-    expect(frozen).toBe(200)
+    expect(frozen).toBe(700)
     pb.update(ticker(1000))
     expect(state.elapsedMs).toBe(frozen)
   })
@@ -767,6 +799,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
       try {
         board.initWithState(s)
         board.update(ticker(16))
+        for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
         await wait(20)
         expect(s.status).toBe('cleared')
         expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
@@ -789,6 +822,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
       try {
         board.initWithState(s)
         board.update(ticker(16))
+        for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
         await wait(20)
         expect(s.status).toBe('playing')
         expect(onTimeAttackComplete).not.toHaveBeenCalled()

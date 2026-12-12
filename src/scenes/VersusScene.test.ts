@@ -389,7 +389,8 @@ describe('VersusScene の水面ルール実配線 (Issue #71)', () => {
     p2State.fallingBlock = { value: 2, col: 1, row: 8.99, velocity: 5 }
     scene.initWithStates(p1State, p2State)
 
-    scene.p2.update(ticker(16)) // はみ出し着地 → 連鎖 (消去なし) → gameover。
+    scene.p2.update(ticker(16)) // はみ出し着地。
+    for (let i = 0; i < 40; i++) scene.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(10)
 
     expect(p2State.status).toBe('gameover')
@@ -421,7 +422,8 @@ describe('VersusScene の水面ルール実配線 (Issue #71)', () => {
     p2State.fallingBlock = { value: 3, col: 2, row: -1, velocity: 0 }
     scene.initWithStates(p1State, p2State)
 
-    scene.p1.update(ticker(16)) // P1 着地 → 連鎖開始。
+    scene.p1.update(ticker(16)) // P1 着地。
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // chainStepDelayMs=0 (DI) で連鎖は即時完了する。完了は「お邪魔到達 +
     // 次スポーン」の状態変化で待つ (固定長の実時間 wait はしない)。
     await waitForCondition(
@@ -519,7 +521,8 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
 
-    scene.p1.update(ticker(16)) // P1 着地 → 2 ステップ連鎖開始。
+    scene.p1.update(ticker(16)) // P1 着地。
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // stepDelayMs=0 (DI) で連鎖は即時完了する。完了は状態変化で待つ。
     await waitForCondition(
       () =>
@@ -543,6 +546,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     scene.initWithStates(p1State, p2State)
 
     scene.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
       () =>
         scene!.p2.getPendingGarbageIn().length === 1 &&
@@ -563,6 +567,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     scene.initWithStates(p1State, p2State)
 
     scene.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // stepDelayMs=100 (DI): 1 段目の消去は 1 ステップ境界で発火し、
     // 2 段目は 3 ステップ境界まで発火しない。1 段目分の到達を状態変化で
     // 待ち、その時点 (ステップ境界) で 2 段目分がまだ届いていないことを
@@ -590,8 +595,10 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     p2State.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
     scene.initWithStates(p1State, p2State)
 
-    scene.p2.update(ticker(16)) // 先に P2 の連鎖を開始する。
-    scene.p1.update(ticker(16)) // 直後に P1 の連鎖 (送信は P2 連鎖中に届く)。
+    scene.p2.update(ticker(16)) // 先に P2 を着地させる。
+    for (let i = 0; i < 40; i++) scene.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・P2 の連鎖開始まで進める。
+    scene.p1.update(ticker(16)) // 直後に P1 を着地させる。
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・P1 の連鎖開始まで進める (送信は P2 連鎖中に届く)。
     // stepDelayMs=0 (DI): 両連鎖とも即時完了する。P2 の連鎖継続
     // (マイクロタスク) が先にキューされるため、P1 の送信は P2 の連鎖中に
     // 届く順序が保たれる。完了は両盤面の次スポーンで待つ。
@@ -625,6 +632,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     scene.initWithStates(p1State, p2State)
 
     scene.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p1State.fallingBlock !== null)
 
     expect(garbageCount(p2State)).toBe(0) // 終端の盤面には入らない。
@@ -683,7 +691,9 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
     scene.initWithStates(p1State, p2State)
 
     scene.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     scene.p2.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // stepDelayMs=0 (DI): 両連鎖とも即時完了する。完了は両盤面の
     // 次スポーンで待つ。
     await waitForCondition(
@@ -727,6 +737,7 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
 
     // 第 1 段階: P1 が 7 を全消しする。勝敗は確定しない。
     scene.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p1State.fallingBlock !== null)
     expect(p1State.status).toBe('playing')
     expect(onP1Win).not.toHaveBeenCalled()
@@ -740,6 +751,7 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
     // P1 勝ちが確定する。
     scene.p2.togglePause()
     scene.p2.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p2State.status === 'gameover')
     expect(p2State.status).toBe('gameover')
     expect(onP1Win).toHaveBeenCalledTimes(1)
@@ -1055,7 +1067,8 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
 
-    scene.p1.update(ticker(16)) // 着地 → 2 ステップ連鎖開始。
+    scene.p1.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // 1 段目の onClear が発火し、お邪魔 1 個が旧 P2 へ届いた時点で
     // runChain はまだステップ間 (重力前の delay) にいる。2 段目の
     // onClear はこの後 (重力 delay + 消去前 delay = 約 200ms) まで
@@ -1159,7 +1172,8 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     scene.p1.garbageReceived(1)
     expect(scene.p1.getPendingGarbageIn()).toEqual([4])
 
-    scene.p1.update(ticker(16)) // 着地 → 自連鎖なし → settle 開始。
+    scene.p1.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // お邪魔が盤面へ落ちた (= settle の中に入った) ことを観測して待つ。
     await waitForCondition(() => p1State.board[8][0] === 4)
     expect(isChaining(scene.p1)).toBe(true)
@@ -1210,7 +1224,8 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     p2State.overflowCells = [{ value: 2, col: 1, row: -1 }]
     scene.initWithStates(p1State, p2State)
 
-    scene.p2.update(ticker(16)) // P2 着地 → 2 ステップ連鎖開始。
+    scene.p2.update(ticker(16)) // P2 着地。
+    for (let i = 0; i < 40; i++) scene.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // 1 段目のお邪魔 1 個が旧 P1 へ届いた時点でステップ間に入る。
     await waitForCondition(() => scene!.p1.getPendingGarbageIn().length === 1)
     expect(isChaining(scene.p2)).toBe(true)
@@ -1259,7 +1274,8 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
 
-    scene.p1.update(ticker(16)) // 旧連鎖開始。
+    scene.p1.update(ticker(16)) // 旧盤面の着地。
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => scene!.p2.getPendingGarbageIn().length === 1)
 
     // 新盤面は着地寸前のブロックを持つ 2 ステップ連鎖局面にする
@@ -1276,6 +1292,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
 
     // 新盤面の連鎖を即座に開始する (合計約 400ms 走る)。
     scene.p1.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     expect(isChaining(scene.p1)).toBe(true)
 
     // 旧連鎖は旧 state の上で完走する。ただし chainCount=2 の観測だけでは
@@ -2064,7 +2081,8 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     scene.initWithStates(p1State, p2State)
     const { p1Display, p2Display } = displays(scene)
 
-    scene.update(ticker(16)) // 着地 → 連鎖開始。
+    scene.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p1State.score > 0)
     scene.update(ticker(16))
 
@@ -2105,7 +2123,8 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
       scene.p2 as unknown as { pendingGarbageIn: BlockValue[] }
     ).pendingGarbageIn = [4]
 
-    scene.update(ticker(16)) // P2 着地 → 自連鎖なし → ターン境界でお邪魔落下。
+    scene.update(ticker(16)) // P2 着地。
+    for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
       () => p2State.score > 0 && p2State.fallingBlock !== null
     )
@@ -2133,7 +2152,8 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     scene.initWithStates(p1State, p2State)
     const { p1Display, p2Display } = displays(scene)
 
-    scene.update(ticker(16)) // 着地 → 連鎖開始。
+    scene.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p2State.score > 0)
     scene.update(ticker(16))
 
@@ -2174,7 +2194,8 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     scene.initWithStates(p1State, p2State)
     const { p1Display, p2Display, timeDisplay } = displays(scene)
 
-    scene.update(ticker(16)) // P1 着地 → 連鎖開始。
+    scene.update(ticker(16)) // P1 着地。
+    for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p1State.score > 0)
     scene.update(ticker(1000)) // 差分が出て、共有時計も進んだ状態にする。
     expect(p1Display.getDeltaString()).toBe('+80')
@@ -2205,6 +2226,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     const { p1Display } = displays(scene)
 
     scene.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => p1State.score > 0)
     scene.update(ticker(16))
     expect(p1Display.getDeltaString()).toBe('+80')
@@ -2300,7 +2322,10 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
       chainStepDelayMs: 0,
     })
     ref.initWithState(refState)
-    ref.update(ticker(16))
+    // Issue #141 のロックディレイ (500ms) を消化してロックさせる。
+    for (let i = 0; i < 100 && refState.fallingBlock !== null; i++) {
+      ref.update(ticker(16))
+    }
     await waitForCondition(() => refState.fallingBlock !== null)
     ref.destroy()
 
@@ -2322,7 +2347,11 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
 
-    scene.update(ticker(16))
+    // Issue #141 のロックディレイ (500ms) を消化してロックさせる
+    // (P2 のピースは空中フェーズ 2000ms の途中であり盤面は無傷)。
+    for (let i = 0; i < 100 && p1State.fallingBlock !== null; i++) {
+      scene.update(ticker(16))
+    }
     await waitForCondition(() => p1State.fallingBlock !== null)
 
     expect(p1State.board).toEqual(refState.board)
@@ -2355,7 +2384,10 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
 
-    scene.update(ticker(16))
+    // Issue #141 のロックディレイ (500ms) を消化してロックさせる。
+    for (let i = 0; i < 100 && p1State.fallingBlock !== null; i++) {
+      scene.update(ticker(16))
+    }
     await waitForCondition(() => p1State.fallingBlock !== null)
 
     expect(p1State.board[4][2]).toBe(3)
@@ -2389,7 +2421,11 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
 
-    scene.p1.update(ticker(16)) // P1 着地 → settle → 連鎖開始。
+    // P1 着地 → Issue #141 のロックディレイ (500ms) を消化して
+    // ロック → settle → 連鎖開始。
+    for (let i = 0; i < 100 && p1State.fallingBlock !== null; i++) {
+      scene.p1.update(ticker(16))
+    }
     // settle (落下距離 3 × 100ms) の途中では消去がまだ起きていない
     // ため、お邪魔は届いていない (公称完了は約 400ms 先)。
     await wait(150)

@@ -327,7 +327,8 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
 
     const oldState = sevenOnlyState()
     scene.initWithState(oldState)
-    scene.update(ticker(16)) // 着地 → 連鎖開始 (解決は約 500ms 後)。
+    scene.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
 
     // 連鎖の継続が返る前に別 state へ差し替える。
     const newState = freshState()
@@ -358,7 +359,8 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     state.mode = 'scoreAttack'
     scene.initWithState(state)
 
-    scene.update(ticker(16)) // 着地 → 連鎖 → スコア加算 → 次スポーン。
+    scene.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(1000)
     scene.update(ticker(16)) // 完了後のフレームでスコア表示を追従させる。
 
@@ -386,7 +388,8 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     scene.initWithState(state)
     const display = scoreDisplayOf(scene)
 
-    scene.update(ticker(16)) // 着地 → 連鎖開始。
+    scene.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
       () => state.score === 190 && state.fallingBlock !== null
     )
@@ -403,7 +406,8 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     scene = new GameScene(null)
     const oldState = sevenOnlyState()
     scene.initWithState(oldState)
-    scene.update(ticker(16)) // 着地 → 連鎖開始 (解決は約 500ms 後)。
+    scene.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) scene.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
 
     // 連鎖の継続が返る前に別 state へ差し替える (QA83-33 と同じ setup)。
     const newState = freshState()
@@ -1099,6 +1103,7 @@ describe('GameScene の ↓/↑ オートリピートとスポーン直後の初
 
     // A を着地させ、連鎖継続で B がスポーンするまで待つ。
     scene!.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
       () => state.fallingBlock !== null && state.fallingBlock !== blockA
     )
@@ -1154,6 +1159,7 @@ describe('GameScene の ↓/↑ オートリピートとスポーン直後の初
     expect(state.fallingBlock!.velocity).toBeGreaterThan(0)
 
     scene!.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
       () => state.fallingBlock !== null && state.fallingBlock !== blockA
     )
@@ -1190,6 +1196,7 @@ describe('GameScene の ↓/↑ オートリピートとスポーン直後の初
 
     fireKey('ArrowDown')
     scene!.update(ticker(16))
+    for (let i = 0; i < 40; i++) scene!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
       () => state.fallingBlock !== null && state.fallingBlock !== blockA
     )

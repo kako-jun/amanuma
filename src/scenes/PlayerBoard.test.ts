@@ -320,7 +320,9 @@ describe('PlayerBoard の着水スプラッシュ (Issue #68)', () => {
     pb = new PlayerBoard({}, null, { rng: () => 0 })
     pb.initWithState(state)
 
-    pb.update(ticker(16)) // 着地 → 連鎖シーケンス開始。
+    pb.update(ticker(16)) // 着地 (Issue #141: ここではまだ固定されない)。
+    // ロックディレイ (500ms) を消化して固定 → 連鎖シーケンス開始まで進める。
+    for (let i = 0; i < 40; i++) pb.update(ticker(16))
     // runChain (消去なし) の継続で次ブロックがスポーンされるまで待つ。
     await new Promise(resolve => setTimeout(resolve, 10))
 
@@ -353,7 +355,9 @@ describe('PlayerBoard の着水スプラッシュ (Issue #68)', () => {
     pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
     pb.initWithState(state)
 
-    pb.update(ticker(16)) // col=1 の上に着地 (はみ出し) → 連鎖シーケンス開始。
+    pb.update(ticker(16)) // col=1 の上に着地 (はみ出し)。
+    // Issue #141: ロックディレイ (500ms) を消化して固定 → 連鎖開始まで進める。
+    for (let i = 0; i < 40; i++) pb.update(ticker(16))
     await new Promise(resolve => setTimeout(resolve, 10))
 
     expect(state.status).toBe('gameover')
@@ -641,7 +645,9 @@ describe('PlayerBoard の空中フェーズ (Issue #71)', () => {
     pb = new PlayerBoard({}, null, { rng: () => 0 })
     pb.initWithState(state)
 
-    pb.update(ticker(16)) // 着地 → 連鎖 (消去なし) → 次スポーン。
+    pb.update(ticker(16)) // 着地。
+    // Issue #141: ロックディレイ (500ms) を消化して固定 → 連鎖 → 次スポーンへ。
+    for (let i = 0; i < 40; i++) pb.update(ticker(16))
     await new Promise(resolve => setTimeout(resolve, 10))
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
 
@@ -761,6 +767,11 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
   const wait = (ms: number): Promise<void> =>
     new Promise(resolve => setTimeout(resolve, ms))
 
+  /** Issue #141: 着地後のロックディレイ (500ms) を消化し、固定・連鎖開始まで進める。 */
+  function driveLockDelay(): void {
+    for (let i = 0; i < 40; i++) pb!.update(ticker(16))
+  }
+
   /** col=1 が満杯 (6 で統一) で、着地寸前のブロックがはみ出しになる F5 系の土台。 */
   function overflowLandingState(): GameState {
     const state = freshState()
@@ -794,6 +805,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    driveLockDelay()
     await wait(10) // chainStepDelayMs=0 (DI) のため連鎖は Promise 解決のみで完了する。
 
     // 7 全消しは得点のみで終了条件ではない (スコア制)。はみ出しが残るため
@@ -820,6 +832,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    driveLockDelay()
     await wait(10)
 
     expect(state.status).toBe('playing')
@@ -844,6 +857,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    driveLockDelay()
     await wait(10)
 
     expect(state.status).toBe('playing')
@@ -870,6 +884,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    driveLockDelay()
     await wait(10)
 
     expect(state.status).toBe('gameover')
@@ -886,7 +901,8 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     })
     pb.initWithState(state)
 
-    pb.update(ticker(16)) // はみ出し着地 → 連鎖 (消去なし) → gameover。
+    pb.update(ticker(16)) // はみ出し着地。
+    driveLockDelay() // Issue #141: 固定 → 連鎖 (消去なし) → gameover。
     await wait(10)
     expect(state.status).toBe('gameover')
     expect(onGameOver).toHaveBeenCalledTimes(1)
@@ -904,6 +920,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16)) // 満杯列の上へ着地 (landingRow=-1)。
+    driveLockDelay() // Issue #141: 固定まで進める。
     await wait(10)
 
     // 着地自体は起きて、はみ出しとして固定されている。
@@ -917,6 +934,7 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    driveLockDelay()
     await wait(10)
     expect(state.status).toBe('gameover')
     pb.update(ticker(16))
@@ -931,7 +949,8 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(state)
 
-    pb.update(ticker(16)) // 着地 → 連鎖 (消去なし) → スポーン。
+    pb.update(ticker(16)) // 着地。
+    driveLockDelay() // Issue #141: 固定 → 連鎖 (消去なし) → スポーン。
     await wait(10)
 
     // キュー先頭 (4) がスポーンし、キューは [5, 補充] に進む。
@@ -992,8 +1011,11 @@ describe('PlayerBoard の水面ルール優先順位 (Issue #71 B2)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(AIR_PHASE_MS)) // 空中満了。
-    for (let i = 0; i < 10 && state.status === 'playing'; i++) {
-      pb.update(ticker(50)) // 落下 → はみ出し着地 → 連鎖開始。
+    // Issue #141: ロックディレイ (500ms) ぶん余分にステップが要るため、
+    // 反復上限を旧 10 回から広げている (落下 → はみ出し着地 → 猶予 →
+    // 固定 → 連鎖開始)。
+    for (let i = 0; i < 40 && state.status === 'playing'; i++) {
+      pb.update(ticker(50))
       await wait(10)
     }
     expect(state.status).toBe('gameover')
@@ -1038,7 +1060,9 @@ describe('PlayerBoard の描画ポップバック非回帰 (Issue #71 RND-10)', 
     pb = new PlayerBoard({}, null, { rng: () => 0 })
     pb.initWithState(state)
 
-    pb.update(ticker(16)) // 1 個目が着地 → 連鎖 → 次スポーン (空中)。
+    pb.update(ticker(16)) // 1 個目が着地。
+    // Issue #141: ロックディレイ (500ms) を消化して固定 → 連鎖 → 次スポーンへ。
+    for (let i = 0; i < 40; i++) pb.update(ticker(16))
     await new Promise(resolve => setTimeout(resolve, 10))
     const second = state.fallingBlock
     expect(second?.row).toBe(SPAWN_ROW)
@@ -1073,10 +1097,13 @@ describe('PlayerBoard の描画ポップバック非回帰 (Issue #71 RND-10)', 
  * lock が no-op のときの着地演出 (Issue #71 レビュー N3)。
  *
  * 既にはみ出しがある状態で別の満杯列へ着地すると、lockFallingBlock は
- * no-op になり fallingBlock が残る。この場合、固定されていないので
- * block-land SFX と BoardEffects.onLand は出さない。ただし
- * startChainSequence は起動し、既存はみ出しの確定判定 (残存すれば
- * gameover) まで進むことを固定する。
+ * no-op になり fallingBlock が残る。ただし startChainSequence は起動し、
+ * 既存はみ出しの確定判定 (残存すれば gameover) まで進むことを固定する。
+ *
+ * Issue #141 での変更: 着地音 (block-land) は「固定できた場合」ではなく
+ * 「着地の瞬間」に鳴らす仕様になったため、lock が no-op になる局面でも
+ * block-land は 1 回鳴る (旧 N3 の「出ない」は #141 で上書きされた)。
+ * onLand ははみ出し着地 (最下セルが盤面より上) では従来通り出ない。
  */
 describe('PlayerBoard の lock no-op 時の着地演出 (Issue #71 レビュー N3)', () => {
   let pb: PlayerBoard | null = null
@@ -1094,7 +1121,7 @@ describe('PlayerBoard の lock no-op 時の着地演出 (Issue #71 レビュー 
   const wait = (ms: number): Promise<void> =>
     new Promise(resolve => setTimeout(resolve, ms))
 
-  it('N3-01: 着地先のはみ出し位置が既存はみ出しと重なると lock は no-op になり、block-land と onLand は出ないが連鎖継続で gameover まで確定する', async () => {
+  it('N3-01: 着地先のはみ出し位置が既存はみ出しと重なると lock は no-op になるが、block-land は着地時に鳴り (Issue #141)、連鎖継続で gameover まで確定する', async () => {
     const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
     const onGameOver = vi.fn()
     const playSfx = vi.fn()
@@ -1114,18 +1141,24 @@ describe('PlayerBoard の lock no-op 時の着地演出 (Issue #71 レビュー 
     pb = new PlayerBoard({ onGameOver }, soundManager, { rng: () => 0 })
     pb.initWithState(state)
 
-    pb.update(ticker(16)) // col=1 の上へ着地試行 → lock は no-op。
+    pb.update(ticker(16)) // col=1 の上へ着地 (Issue #141: まだ固定されない)。
 
-    // lock が no-op: fallingBlock は固定されず残り、既存はみ出しも不変。
+    // 着地時点: fallingBlock は固定されず残り、既存はみ出しも不変。
     expect(state.fallingBlock).not.toBeNull()
     expect(state.fallingBlock?.col).toBe(1)
     expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
-    // (a) block-land SFX は呼ばれない (init の block-spawn は対象外)。
+    // (a) Issue #141: block-land SFX は着地の瞬間に 1 回鳴る (固定の成否は
+    // 待たない。init の block-spawn は対象外)。
     expect(
       playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'block-land')
-    ).toHaveLength(0)
-    // (b) BoardEffects.onLand は呼ばれない。
+    ).toHaveLength(1)
+    // (b) BoardEffects.onLand は呼ばれない (はみ出し着地は盤面より上)。
     expect(onLand).not.toHaveBeenCalled()
+
+    // ロックディレイ満了で lock を試行するが no-op (はみ出し位置が重なる)。
+    for (let i = 0; i < 40; i++) pb.update(ticker(16))
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
 
     // (c) それでも連鎖継続が起動し、既存はみ出しの残存で gameover が
     // 確定する (game-over SFX と onGameOver で継続の到達を固定する)。
@@ -1138,6 +1171,62 @@ describe('PlayerBoard の lock no-op 時の着地演出 (Issue #71 レビュー 
     // 終端でも未固定の fallingBlock と既存はみ出しはそのまま保持される。
     expect(state.fallingBlock).not.toBeNull()
     expect(state.overflowCells).toEqual([{ value: 2, col: 1, row: -1 }])
+  })
+
+  it('N3-04: lock が no-op でも連鎖で既存はみ出しが沈んで救済された場合、同じピースに着地音は二度鳴らず、2 回目の全量ディレイ無しで即座に固定を再試行する (Issue #141 レビュー)', async () => {
+    const onGameOver = vi.fn()
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    const state = freshState()
+    // 既存はみ出し (col=1, row=-1)。着地先のはみ出し位置がこれと重なる
+    // ため、満了時の lock は no-op になる (N3-01 と同じ土台)。
+    state.overflowCells = [{ value: 2, col: 1, row: -1 }]
+    // col=1: row=0 は 3、row=1..9 は 6。row=0 の 3 は横の 4 (col=2) と
+    // 合計 7 で連鎖消去され、既存はみ出しが row=0 へ沈み込む (救済)。
+    // 縦の部分列では合計 7 は作らない (2+3=5、3+6=9、6 単独・連続とも不可)。
+    state.board[0][1] = 3
+    for (let r = 1; r < state.rows; r++) state.board[r][1] = 6
+    state.board[0][2] = 4
+    state.fallingBlock = { value: 3, col: 1, row: 8.99, velocity: 5 }
+    pb = new PlayerBoard({ onGameOver }, soundManager, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+    const landCount = (): number =>
+      playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'block-land').length
+
+    pb.update(ticker(16)) // col=1 の上 (row=-1) へ着地。
+    expect(landCount()).toBe(1)
+    const piece = state.fallingBlock
+    expect(piece).not.toBeNull()
+
+    // ディレイ満了 → lock は no-op → 連鎖が起動する。
+    for (let i = 0; i < 40; i++) pb.update(ticker(16))
+    await wait(10) // 連鎖完了: row=0 が消え、既存はみ出しが沈む。
+
+    // 救済された: はみ出しは盤内 (row=0) へ沈み、gameover にならない。
+    // 未固定の同じピースが着地行 (row=-1) に残ったまま通常ループへ戻る。
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+    expect(state.overflowCells ?? []).toEqual([])
+    expect(state.board[0][1]).toBe(2)
+    expect(state.fallingBlock).toBe(piece)
+    expect(landCount()).toBe(1)
+
+    // 次の update で固定が再試行される: ピースは一度も支えを失って
+    // いないため、着地音は二度鳴らず、全量 500ms の再ディレイも無い。
+    // はみ出し位置 (col=1, row=-1) は空いたため今度は固定できる。
+    pb.update(ticker(16))
+    expect(state.fallingBlock).toBeNull()
+    expect(state.overflowCells).toEqual([{ value: 3, col: 1, row: -1 }])
+    expect(landCount()).toBe(1)
+
+    // 再試行で固定されたはみ出しは沈まず残るため、連鎖継続で gameover。
+    await wait(10)
+    expect(state.status).toBe('gameover')
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+    expect(landCount()).toBe(1)
   })
 })
 
@@ -1180,7 +1269,9 @@ describe('PlayerBoard の lock 成功時の着地演出 (Issue #71 レビュー�
     pb = new PlayerBoard({}, soundManager, { rng: () => 0 })
     pb.initWithState(state)
 
-    pb.update(ticker(16)) // 満杯列の上へ着地 → はみ出しとして固定。
+    pb.update(ticker(16)) // 満杯列の上へ着地。
+    // Issue #141: ロックディレイ (500ms) を消化してはみ出しとして固定。
+    for (let i = 0; i < 40; i++) pb.update(ticker(16))
     await wait(10)
 
     // 固定自体は成功している (はみ出しとして保持される)。
@@ -1205,7 +1296,9 @@ describe('PlayerBoard の lock 成功時の着地演出 (Issue #71 レビュー�
     pb = new PlayerBoard({}, soundManager, { rng: () => 0 })
     pb.initWithState(state)
 
-    pb.update(ticker(16)) // 着地 → 固定。
+    pb.update(ticker(16)) // 着地。
+    // Issue #141: ロックディレイ (500ms) を消化して固定。
+    for (let i = 0; i < 40; i++) pb.update(ticker(16))
     await wait(10)
 
     // 固定自体は成功している (盤面に置かれ、落下ブロックは消える)。
@@ -1401,7 +1494,8 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
     })
     pb.initWithState(state)
 
-    pb.update(ticker(16)) // 着地 → 連鎖 (7+7+7 消去)。
+    pb.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10) // chainStepDelayMs=0 (DI) のため連鎖は Promise 解決のみで完了する。
 
     // 連鎖は実際に走り、盤面の 7 は全て消えている。
@@ -1418,6 +1512,7 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
     expect(state.status).toBe('playing')
@@ -1434,6 +1529,7 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
     // 3 セル消去 × 10 + 1 連鎖 × 50 = 80。終了ボーナス等は無い。
@@ -1453,6 +1549,7 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
     // 連鎖自体は走っている (block-clear が 1 回鳴る)。
@@ -1480,6 +1577,7 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
     pb.initWithState(state)
 
     pb.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
     expect(state.board.flat().filter(c => c === 7)).toHaveLength(1) // 7 は 1 個残ったまま (重力で落下はする)。
@@ -1498,7 +1596,8 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
     })
     pb.initWithState(state)
 
-    pb.update(ticker(16)) // 着地 → 連鎖 (消去なし) → 次スポーン。
+    pb.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(50)
 
     expect(state.board[9][2]).toBe(1) // 着地ブロックは盤面に残る。
@@ -1590,6 +1689,7 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     board.initWithState(state)
 
     board.update(ticker(16))
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
     expect(consumed).toEqual([2]) // floor(6/3) が発火時点で既に入っている。
@@ -1607,6 +1707,7 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     const { consumed } = boardRecordingConsume(state)
 
     pb!.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
     expect(consumed).toEqual([1])
@@ -1620,6 +1721,7 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     const { consumed } = boardRecordingConsume(state)
 
     pb!.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
     expect(consumed).toEqual([0])
@@ -1637,6 +1739,7 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     const { consumed } = boardRecordingConsume(state)
 
     pb!.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
     expect(consumed).toEqual([1])
@@ -1652,6 +1755,7 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     const { consumed } = boardRecordingConsume(state)
 
     pb!.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
     expect(consumed).toEqual([2])
@@ -1668,6 +1772,7 @@ describe('PlayerBoard のお邪魔加算順序 (Issue #83 DT-2)', () => {
     const { consumed } = boardRecordingConsume(state)
 
     pb!.update(ticker(16))
+    for (let i = 0; i < 40; i++) pb!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化。
     await wait(10)
 
     expect(consumed).toEqual([3])
@@ -1791,7 +1896,8 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     expect(state.board[8][2]).toBeNull()
     expect(state.board[9][1]).toBe(4)
 
-    board.update(ticker(16)) // 着地 → 自連鎖開始 (stepDelay 100ms)。
+    board.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     // 自連鎖の消去が起きた時点でも、保留分はまだ盤面に現れていない。
     await waitForCondition(() => state.board[9][0] === null)
     expect(board.getPendingGarbageIn()).toEqual([2, 3, 4])
@@ -1830,7 +1936,8 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     expect(state.status).toBe('playing')
     expect(onGameOver).not.toHaveBeenCalled()
 
-    board.update(ticker(16)) // 着地 → 連鎖なし → ターン境界。
+    board.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => state.status === 'gameover')
 
     // 落下先の列 (0,1,2) は全て満杯で 1 個も入らず、未配置が残るため
@@ -1859,7 +1966,8 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     board.garbageReceived(3)
     expect(board.getPendingGarbageIn()).toEqual([4, 5, 6])
 
-    board.update(ticker(16)) // はみ出し着地 → 自連鎖なし → ターン境界。
+    board.update(ticker(16)) // はみ出し着地。
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
       () =>
         state.fallingBlock !== null && board.getPendingGarbageIn().length === 0
@@ -1890,6 +1998,7 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     expect(board.getPendingGarbageIn()).toEqual([4])
 
     board.update(ticker(16))
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => state.status === 'gameover')
 
     // お邪魔連鎖自体は起きた (col=0 が消去され、スコアが付いた)。
@@ -1914,7 +2023,8 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
       { rng: rngSeq([0.2, 0.4]), chainStepDelayMs: 100 }
     )
 
-    board.update(ticker(16)) // 着地 → 連鎖開始 (stepDelay 100ms で連鎖中)。
+    board.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定 → 連鎖開始 (stepDelay 100ms で連鎖中) まで進める。
     expect((board as unknown as { isChaining: boolean }).isChaining).toBe(true)
     // 連鎖の真っ最中に受け取る: 破棄されずキューに入り、盤面には出ない。
     board.garbageReceived(2)
@@ -1950,6 +2060,7 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     expect(board.getPendingGarbageIn()).toEqual([5, 4, 6])
 
     board.update(ticker(16))
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
       () =>
         state.fallingBlock !== null && board.getPendingGarbageIn().length === 0
@@ -1980,6 +2091,7 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     expect(board.getPendingGarbageIn()).toEqual([6, 4])
 
     board.update(ticker(16))
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => state.status === 'gameover')
 
     // お邪魔連鎖は起きた (col=1 が空き、スコアが付いた)。
@@ -2023,7 +2135,8 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     board.garbageReceived(1)
     expect(board.getPendingGarbageIn()).toEqual([4])
 
-    board.update(ticker(16)) // 着地 → 自連鎖なし → ターン境界 (settle)。
+    board.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
       () => state.fallingBlock !== null && state.fallingBlock.row === SPAWN_ROW
     )
@@ -2081,7 +2194,8 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     board.garbageReceived(2)
     expect(board.getPendingGarbageIn()).toEqual([6, 4])
 
-    board.update(ticker(16)) // 着地 → 自連鎖なし → ターン境界 (settle)。
+    board.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => state.status === 'gameover')
 
     expect(observed).toBe(true)
@@ -2128,6 +2242,7 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     state.board[8][2] = 3
     state.board[9][2] = 4
     board.update(ticker(16))
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
       () =>
         state.fallingBlock !== null && board.getPendingGarbageIn().length === 0
@@ -2167,7 +2282,8 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     // 再開すると通常通り着地し、そのターン境界で保留が落ちる。
     board.togglePause()
     expect(state.status).toBe('playing')
-    board.update(ticker(16)) // 着地 → 連鎖なし → ターン境界。
+    board.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
       () =>
         state.fallingBlock !== null && board.getPendingGarbageIn().length === 0
@@ -2578,6 +2694,10 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
     const stateA = setup()
     const playSfxA = makeBoard(stateA)
     pb!.update(ticker(16))
+    // Issue #141: 自然着地側はロックディレイ (500ms) を消化してから
+    // 固定される。ハードドロップ側は即固定のため、最終結果の一致を
+    // 見るには自然側の猶予を消化し切る必要がある。
+    for (let i = 0; i < 40; i++) pb!.update(ticker(16))
     await wait(10)
     const resultA = {
       board: JSON.stringify(stateA.board),
@@ -2866,7 +2986,7 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
     expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
   })
 
-  it('FF-10: 落下時間 — tryDrop 1 回の着地ステップ数 M は無入力 N の 0.8 倍未満で、絶対レンジ 45〜75 に収まる', () => {
+  it('FF-10: 落下時間 — tryDrop 1 回の着地ステップ数 M は無入力 N の 0.8 倍未満で、絶対レンジ (ロックディレイ込み) に収まる', () => {
     function countSteps(useDrop: boolean): number {
       const state = fallingState(
         { value: 2, col: 2, row: -1.5, velocity: 0 },
@@ -2890,8 +3010,11 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
     const n = countSteps(false)
     const m = countSteps(true)
     expect(m).toBeLessThan(n * 0.8)
-    expect(m).toBeGreaterThanOrEqual(45)
-    expect(m).toBeLessThanOrEqual(75)
+    // Issue #141: 着地ステップ数にはロックディレイ (500ms ≈ 32 ステップ
+    // @16ms) が無入力・tryDrop の双方へ一律に加わるため、絶対レンジは
+    // 旧 45〜75 から 32 ステップぶん広げている (比率条件は不変)。
+    expect(m).toBeGreaterThanOrEqual(45 + 32)
+    expect(m).toBeLessThanOrEqual(75 + 32)
   })
 
   it('FF-11: ポーズを挟んでもラッチは維持され、再開後も高速落下する', () => {
@@ -3296,9 +3419,11 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
 
     pb!.startFastFall()
     expect(getHeld(pb!)).toBe(true)
-    pb!.update(ticker(16)) // はみ出しとして着地・固定される。
-    expect(state.fallingBlock).toBeNull()
+    pb!.update(ticker(16)) // はみ出しとして着地 (Issue #141: 長押しは着地で解除)。
     expect(getHeld(pb!)).toBe(false)
+    // ロックディレイ (500ms) を消化すると、はみ出しとして固定される。
+    for (let i = 0; i < 40; i++) pb!.update(ticker(16))
+    expect(state.fallingBlock).toBeNull()
 
     await waitFor(() => state.status === 'gameover')
     expect(state.status).toBe('gameover')
@@ -3409,7 +3534,9 @@ describe('PlayerBoard の重力ステップ DI (Issue #107)', () => {
     pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
     pb.initWithState(state)
 
-    pb.update(ticker(16)) // 着地 → 連鎖シーケンス開始。
+    pb.update(ticker(16)) // 着地。
+    // Issue #141: ロックディレイ (500ms) を消化して固定 → 連鎖開始。
+    for (let i = 0; i < 40; i++) pb.update(ticker(16))
     await wait(10)
 
     // 重力ステップ (9 セル分) まで完了し、7 が最下段へ落ち切っている。
@@ -3433,7 +3560,10 @@ describe('PlayerBoard の重力ステップ DI (Issue #107)', () => {
     pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 40 })
     pb.initWithState(state)
 
-    pb.update(ticker(16)) // 着地 → 連鎖シーケンス開始。
+    pb.update(ticker(16)) // 着地。
+    // Issue #141: ロックディレイ (500ms、ticker 時間) を同期的に消化して
+    // 固定 → 連鎖開始。以後の実時間の公称値は従来通り。
+    for (let i = 0; i < 40; i++) pb.update(ticker(16))
     // 公称値: step delay (40ms × 2) + 重力ステップ (40ms × 9) = 約 440ms。
     // gravityStepDelayMs が 0 に固定されていたら約 80ms で完了してしまう。
     // タイマーは早く発火しないため、200ms 時点で未完了であることは
@@ -3518,7 +3648,8 @@ describe('PlayerBoard の多セルピース統合 (Issue #110)', () => {
     }
     const board = boardWith(state, { onGameOver })
 
-    board.update(ticker(16)) // 着地 (landing=-2) → 連鎖 (消去なし)。
+    board.update(ticker(16)) // 着地 (landing=-2)。
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => state.status === 'gameover')
 
     expect(onGameOver).toHaveBeenCalledTimes(1)
@@ -3552,6 +3683,7 @@ describe('PlayerBoard の多セルピース統合 (Issue #110)', () => {
     const board = boardWith(state, { onGameOver })
 
     board.update(ticker(16))
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(() => state.status === 'gameover')
 
     // col3 でははみ出し 5 + row0 の 2 (+ row1 の 5) が消え、はみ出しは
@@ -3590,6 +3722,7 @@ describe('PlayerBoard の多セルピース統合 (Issue #110)', () => {
     const naturalState = fixture()
     const natural = boardWith(naturalState)
     natural.update(ticker(16))
+    for (let i = 0; i < 40; i++) natural.update(ticker(16)) // Issue #141: ロックディレイを消化して固定。
     await wait(10)
     const naturalSplash = onEnterWater.mock.calls.length
     const naturalLand = onLand.mock.calls.length
@@ -4453,6 +4586,12 @@ describe('PlayerBoard の飛行到達点の描画位置導出 (Issue #103 S-1 �
     pb!.tryDrop()
 
     pb!.update(ticker103(16))
+    // Issue #141: 着地してもロックディレイ (500ms) の間は固定されない。
+    // 飛行と抑止は「ロックするまで」続くのが #141 後の正しい姿で、
+    // ロックした update のサイクル内で終わることは変わらない。
+    expect(state.fallingBlock).not.toBeNull()
+    expect(panel.isFlightActive()).toBe(true)
+    for (let i = 0; i < 40; i++) pb!.update(ticker103(16))
     // ロックした同じ update の直後で全て終わっている。
     expect(state.fallingBlock).toBeNull()
     expect(panel.isFlightActive()).toBe(false)
@@ -5103,7 +5242,10 @@ describe('PlayerBoard のピース崩壊 (Issue #143 追加観点)', () => {
     const naturalState = fixture()
     const naturalOnChain = vi.fn()
     const natural = boardWith(naturalState, { onChain: naturalOnChain })
-    natural.update(ticker(16))
+    // Issue #141 のロックディレイ (500ms) を消化してロックさせる。
+    for (let i = 0; i < 100 && naturalState.fallingBlock !== null; i++) {
+      natural.update(ticker(16))
+    }
     // ロック直後の同期時点: スポーンはまだ無く、判定もまだ始まらない
     // (4 は接地位置 (9,3) に到達していない)。
     expect(naturalState.fallingBlock).toBeNull()
