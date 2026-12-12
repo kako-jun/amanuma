@@ -68,7 +68,11 @@ import {
   stepLockDelay,
 } from '../game/lockDelay'
 import { advanceElapsedMs, isTimeAttackCleared } from '../game/mode'
-import { evaluateProblemGoal, hasSevenRunClear } from '../game/problem'
+import {
+  evaluateProblemGoal,
+  findSevenRunKeys,
+  hasNewSevenRunClear,
+} from '../game/problem'
 import type {
   ProblemAttemptOutcome,
   ProblemGoal,
@@ -357,6 +361,26 @@ export class PlayerBoard extends Container {
   /** 現在の連鎖シーケンス中に 777 系特別消去が成立したか (Issue #169)。 */
   private problemSevenRunInSequence = false
   /**
+   * ラン開始時点の盤面に既に存在していた 7 連続の正規キー集合
+   * (Issue #200、make777 の帰属ゲート)。
+   *
+   * 開始時点で揃っている 777 はプレイヤーが作ったものではないため、
+   * それがそのまま消えても成功に数えない (規則は純粋層の
+   * `hasNewSevenRunClear` が担う)。スナップショットは「目標が設定
+   * されている間の initWithState」と「state がある状態での
+   * setProblemGoal」で取り直す: 実運用 (main.ts) は目標設定 →
+   * initWithState の順だが、テスト等の逆順でも開始盤面を指すよう
+   * 両経路で取る。リスタートは新しい state で initWithState される
+   * ため、そのたびに新しい開始盤面で取り直される。
+   */
+  private problemInitialSevenRunKeys: ReadonlySet<string> = new Set()
+
+  /** ラン開始時点の 7 連続スナップショットを取り直す (Issue #200)。 */
+  private snapshotInitialSevenRuns(state: GameState): void {
+    this.problemInitialSevenRunKeys =
+      this.problemGoal !== null ? findSevenRunKeys(state) : new Set()
+  }
+  /**
    * 使用手数 (= ロックが成立したピース数、Issue #169 で問題用に導入、
    * Issue #176 で全ランの記録へ一般化)。
    *
@@ -513,6 +537,9 @@ export class PlayerBoard extends Container {
   setProblemGoal(goal: ProblemGoal | null): void {
     this.problemGoal = goal
     this.problemSevenRunInSequence = false
+    // 目標設定が initWithState より後になる経路でも開始盤面の
+    // スナップショットが取れるようにする (Issue #200)。
+    if (this.state !== null) this.snapshotInitialSevenRuns(this.state)
   }
 
   /** 現在の問題目標 (未設定なら null)。 */
@@ -556,6 +583,10 @@ export class PlayerBoard extends Container {
   /** 任意の GameState で (再) 初期化する。 */
   initWithState(state: GameState): void {
     this.state = state
+    // ラン開始時点の 7 連続スナップショット (Issue #200)。目標が
+    // 設定されている間だけ意味を持ち、リスタートのたびに新しい
+    // 開始盤面で取り直す。
+    this.snapshotInitialSevenRuns(state)
     this.frozenForResult = false
     this.isChaining = false
     // 連鎖シーケンスの所有権も手放す (Issue #87 レビュー S2)。旧 state の
@@ -1299,7 +1330,12 @@ export class PlayerBoard extends Container {
    * は起きない (お邪魔はスタックの上に接地して置かれるため元々不要。
    * 理由の詳細は `settleAfterLock` の JSDoc 参照)。
    */
-  private async runBoardChain(state: GameState): Promise<void> {
+  /**
+   * 戻り値 (Issue #200): 連鎖がリザルト凍結で打ち切られたら true
+   * (settle の凍結打ち切りを含む)。完了した連鎖は false。呼び出し側
+   * (startChainSequence) は true の場合に終了判定を行わない。
+   */
+  private async runBoardChain(state: GameState): Promise<boolean> {
     const settleCells = this.pendingSettleCells
     this.pendingSettleCells = null
     if (settleCells !== null && settleCells.length > 0) {
@@ -1322,14 +1358,17 @@ export class PlayerBoard extends Container {
       // いない盤面で消去判定を始めると Issue #143 の不変条件 (判定は接地
       // した盤面だけを見る) が崩れるため、連鎖自体を開始しない。継続側
       // (startChainSequence) の凍結チェックがシーケンスを終了させる。
-      if (this.frozenForResult) return
+      if (this.frozenForResult) return true
     }
-    return runChain(state, {
+    const result = await runChain(state, {
       // テスト用 DI (未指定なら runChain 側のデフォルト CHAIN_STEP_DELAY_MS)。
       stepDelayMs: this.chainStepDelayMs,
       // Issue #107: 重力ステップ間の待機も同じ DI に追随させる。未指定なら
       // runChain 側のデフォルト (GRAVITY_STEP_DELAY_MS) のまま。
       gravityStepDelayMs: this.chainStepDelayMs,
+      // 中断判定 (Issue #200): リザルト凍結が立ったら連鎖の残りを
+      // 進めない。settleAfterLock の shouldStop と同じ配線。
+      shouldStop: () => this.frozenForResult,
       // S13: ChainRunner が chainLevel (increment 後の値) を渡してくれる。
       // 旧実装の `state.chainCount + 1` 推定 (clearCells 前は chainCount が未更新)
       // は脆かったため、引数で受け取る方式に統一。
@@ -1350,7 +1389,16 @@ export class PlayerBoard extends Container {
         // イベントから判定する。問題が設定されていない通常プレイ
         // では何もしない (777 でランは終わらない、Issue #148)。
         if (this.problemGoal?.type === 'make777') {
-          if (hasSevenRunClear(state, positions)) {
+          // 帰属ゲート (Issue #200): ラン開始時点で既に揃っていた
+          // 777 と同じセル位置の連続は成功に数えない。開始後に
+          // 形成された 777 だけが problemSevenRunInSequence を立てる。
+          if (
+            hasNewSevenRunClear(
+              state,
+              positions,
+              this.problemInitialSevenRunKeys
+            )
+          ) {
             this.problemSevenRunInSequence = true
           }
         }
@@ -1374,7 +1422,8 @@ export class PlayerBoard extends Container {
         this.soundManager?.playSfx('block-clear')
         if (chainLevel >= 2) this.soundManager?.playSfx('chain-up')
       },
-    }).then(() => undefined)
+    })
+    return result.stopped === true
   }
 
   /**
@@ -1653,10 +1702,20 @@ export class PlayerBoard extends Container {
     this.chainSeq = seq
     this.isChaining = true
     void this.runBoardChain(state)
-      .then(async () => {
+      .then(async chainStopped => {
         if (this.state !== state) {
           // 中断された手のお邪魔は送らない (新しい対局へ持ち越さない)。
           this.discardMoveScore(seq)
+          this.endChainSequence(seq)
+          return
+        }
+
+        // リザルト凍結で打ち切られた連鎖 (Issue #200): 連鎖は完了
+        // していないため終了判定 (finishRunIfDecided) は行わず、
+        // 凍結側のチェックポイントでシーケンスを終える。対して
+        // 完了した連鎖は、途中で凍結されていても下の終了判定を
+        // 通常通り評価する (同時達成の意味論、TD108-VS-05)。
+        if (chainStopped) {
           this.endChainSequence(seq)
           return
         }
