@@ -48,6 +48,21 @@ import { isResumableStatus } from './persistence/gameStateCodec'
 import { planBootRestore, type BootPlan } from './persistence/bootPlan'
 import { spawnNextBlock } from './game/spawn'
 import {
+  buildGameStateFromProblem,
+  makeProblemKifu,
+  parseProblem,
+  serializeProblemKifu,
+  type ProblemBuild,
+} from './game/problem'
+import {
+  buildProblemUrl,
+  parseProblemFromSearch,
+  sessionFromProblem,
+  type ProblemSession,
+} from './game/problemUrl'
+import type { ProblemDefinition } from './types/Problem'
+import { initProblemPanel, type ProblemPanel } from './lib/problemPanel'
+import {
   fallingCells,
   pieceMaxDCol,
   pieceMaxDRow,
@@ -226,6 +241,50 @@ async function bootstrap(): Promise<void> {
   let runPuzzle: PuzzleDefinition | null = null
 
   /**
+   * 現在の問題セッション (Issue #169)。リンク開始・問題取り込み・
+   * シード開始でのみセットされ、通常開始 (beginRun) でクリアされる。
+   * リスタートはこのセッションを同じ設定で再構築する。
+   */
+  let currentProblemSession: ProblemSession | null = null
+  /** 直近の問題挑戦の結果 (対戦の結果表示で手数を出すため)。 */
+  let lastProblemOutcome:
+    | import('./types/Problem').ProblemAttemptOutcome
+    | null = null
+  /** 直近に構築した問題ビルドのピースソース (リスタート補充用)。 */
+  let latestProblemPieceSource: (() => GameState['nextBlocks'][number]) | null =
+    null
+  let latestVersusPieceSources: {
+    p1: (() => GameState['nextBlocks'][number]) | null
+    p2: (() => GameState['nextBlocks'][number]) | null
+  } | null = null
+  /** 問題パネル (Issue #169 の DOM オーバーレイ)。 */
+  let problemPanel: ProblemPanel | null = null
+
+  /** 問題挑戦の棋譜互換レコードを組み立てて保持・記録する (Issue #169)。 */
+  function recordProblemKifu(
+    _kind: 'single' | 'versus',
+    moves: import('./types/Problem').ProblemMove[],
+    outcome: import('./types/Problem').ProblemAttemptOutcome
+  ): void {
+    if (currentProblemSession === null) return
+    const kifu = makeProblemKifu(currentProblemSession.problem, moves, outcome)
+    // 記録の正本は棋譜テキスト。現時点ではコンソールへ残し、#168 の
+    // エクスポート UI 着地時にこの組み立てをそのまま使う。
+    console.info('[amanuma] problem kifu:', serializeProblemKifu(kifu))
+  }
+
+  /** 通常開始では問題セッションを持ち越さない (Issue #169)。 */
+  function clearProblemSession(): void {
+    currentProblemSession = null
+    lastProblemOutcome = null
+    gameScene.setProblemGoal(null)
+    gameScene.setSeededSources({})
+    versusScene.setProblemGoal(null)
+    versusScene.setGarbageEnabled(true)
+    versusScene.setSeededSources({}, {})
+  }
+
+  /**
    * このセッションの「つづきから」候補 (Issue #133)。起動時に復元候補
    * (URL `?state=` / localStorage セーブ) があれば捕捉して保持するが、
    * 自動では開始しない。タイトル画面で「つづきから」が明示的に選ばれた
@@ -251,6 +310,7 @@ async function bootstrap(): Promise<void> {
 
   /** タイトルで開始が確定したときのラン設定と開始盤面を確定する。 */
   function beginRun(kind: 'single' | 'versus', selection: RunSelection): void {
+    clearProblemSession()
     runSelection = { ...selection }
     runPuzzle = chooseStartingPuzzle(
       listPuzzles(),
@@ -270,11 +330,15 @@ async function bootstrap(): Promise<void> {
    * 復元経路 (deserialize) でも往復ごとに参照非共有な fresh オブジェクトが渡るため、
    * 外部の共有 state を書き換える恐れがない (GameState.ts の immutable 規約に抵触しない)。
    */
-  function ensureFalling(state: GameState): GameState {
+  function ensureFalling(
+    state: GameState,
+    pieceSource?: () => GameState['nextBlocks'][number]
+  ): GameState {
     // スポーン処理は src/game/spawn.ts に一本化 (Issue #68)。
     // スポーンは空中へ常に行うため、初期化・復元時も無条件に補充できる
     // (Issue #71 でスポーン不能の概念自体を廃止し、水面ルールに一本化)。
-    spawnNextBlock(state, Math.random)
+    // Issue #169: 問題プレイでは決定的なピースソースで補充する。
+    spawnNextBlock(state, Math.random, pieceSource)
     return state
   }
   function ensureFallingState(): ReturnType<typeof createInitialGameState> {
@@ -319,6 +383,16 @@ async function bootstrap(): Promise<void> {
       elapsedMs: gameScene.getState()?.elapsedMs ?? 0,
     })
   }
+  // 問題挑戦の終了 (Issue #169): 手数が第一の指標。棋譜互換レコードも
+  // ここで組み立てて保持する (Issue #168 方向)。
+  gameScene.onProblemEnd = (outcome): void => {
+    recordProblemKifu('single', gameScene.board.getLockedMoves(), outcome)
+    showResult({
+      kind: outcome.success ? 'timeAttack' : 'gameover',
+      detailText: `${outcome.movesUsed} 手 / SCORE: ${outcome.score}`,
+      elapsedMs: gameScene.getState()?.elapsedMs ?? 0,
+    })
+  }
 
   // --- Versus ---
   const versusScene = new VersusScene(
@@ -327,7 +401,12 @@ async function bootstrap(): Promise<void> {
       // 表示する (docs/rules.md)。勝者側の state でモードを判定する。
       onP1Win: () => {
         const state = versusScene.p1.getState()
-        if (state && isTimeAttack(state)) {
+        if (lastProblemOutcome !== null) {
+          showResult({
+            kind: 'win',
+            detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`,
+          })
+        } else if (state && isTimeAttack(state)) {
           showResult({ kind: 'win', elapsedMs: state.elapsedMs ?? 0 })
         } else {
           showResult({ kind: 'win' })
@@ -335,7 +414,12 @@ async function bootstrap(): Promise<void> {
       },
       onP2Win: () => {
         const state = versusScene.p2.getState()
-        if (state && isTimeAttack(state)) {
+        if (lastProblemOutcome !== null) {
+          showResult({
+            kind: 'lose',
+            detailText: `${lastProblemOutcome.movesUsed} 手 / SCORE: ${lastProblemOutcome.score}`,
+          })
+        } else if (state && isTimeAttack(state)) {
           showResult({ kind: 'lose', elapsedMs: state.elapsedMs ?? 0 })
         } else {
           showResult({ kind: 'lose' })
@@ -352,6 +436,16 @@ async function bootstrap(): Promise<void> {
           kind: 'lose',
           elapsedMs: versusScene.p2.getState()?.elapsedMs ?? 0,
         }),
+      // 問題対戦の終了 (Issue #169): 勝敗は VersusScene 側の先着確定が
+      // 担い、ここでは棋譜記録だけを行う (結果表示は勝敗コールバック側)。
+      onProblemEnd: (side, outcome) => {
+        recordProblemKifu(
+          'versus',
+          (side === 'p1' ? versusScene.p1 : versusScene.p2).getLockedMoves(),
+          outcome
+        )
+        lastProblemOutcome = outcome
+      },
     },
     sound
   )
@@ -508,6 +602,60 @@ async function bootstrap(): Promise<void> {
   // という点だけであり、param 除去の扱いは従来通り。
   if (bootPlan.continueFromUrl) stripStateQueryParam()
 
+  // --------------------------------------------------------------------
+  // 問題パネルとリンク開始 (Issue #169)
+  // --------------------------------------------------------------------
+  // パネルはタイトルでの問題取り込み (テキスト / シード) と、プレイ中の
+  // シード表示・コピー、共有リンクのコピーを担う最小 UI (DOM)。
+  problemPanel = initProblemPanel({
+    onImportProblem: (text: string) => {
+      const parsed = parseProblem(text)
+      if (!parsed.ok) {
+        console.error('[amanuma] invalid problem text:', parsed.error)
+        return
+      }
+      startProblem(sessionFromProblem(parsed.value))
+    },
+    onStartSeed: (seed: string) => {
+      const problem: ProblemDefinition = {
+        version: 1,
+        id: `seed-${seed}`,
+        cols: 5,
+        rows: 10,
+        seed,
+        goal: { type: 'make777' },
+      }
+      startProblem(sessionFromProblem(problem))
+    },
+    getShareUrl: () =>
+      currentProblemSession !== null
+        ? buildProblemUrl(window.location.href, currentProblemSession)
+        : null,
+    getSeed: () =>
+      currentProblemSession?.problem.seed ??
+      gameScene.getState()?.seed ??
+      versusScene.p1.getState()?.seed ??
+      null,
+  })
+  problemPanel.setMode('title')
+
+  // リンク開始 (Issue #169): 問題パラメータがある URL はタイトル画面を
+  // 経由せず、そのまま問題を開始する (セッションはパラメータが完全に
+  // 決める)。パラメータが無い通常起動は Issue #133 通りタイトル着地で、
+  // 本ブロックは何もしない。不正なリンクは開始せずタイトルに留まる。
+  const problemLink =
+    typeof window !== 'undefined' && window.location
+      ? parseProblemFromSearch(window.location.search)
+      : null
+  if (problemLink !== null) {
+    if (problemLink.ok) {
+      stripProblemQueryParams()
+      startProblem(problemLink.session)
+    } else {
+      console.error('[amanuma] invalid problem link:', problemLink.error)
+    }
+  }
+
   // 最小限の保存トリガ: ページが非表示になる直前に、シングルプレイ中の
   // 現局面を localStorage に自動セーブする。入力体系・UI は変更しない。
   // must#1: 終端状態 (cleared / gameover) は保存しない。保存すると次回起動で
@@ -576,6 +724,16 @@ async function bootstrap(): Promise<void> {
     // (Issue #132)。全てのシーン遷移がここを通るので、表示切替も
     // ここに集約する (起動時の 'title' 呼び出しで初期状態も決まる)。
     setFooterMetaVisible(isFooterVisibleForScene(key))
+    // 問題パネル (Issue #169): タイトルでは取り込み入口、問題プレイ中は
+    // シード表示、それ以外 (通常プレイ) では出さない。
+    problemPanel?.setMode(
+      key === 'title'
+        ? 'title'
+        : (key === 'single' || key === 'versus') &&
+            currentProblemSession !== null
+          ? 'game'
+          : null
+    )
     switch (key) {
       case 'title':
         touch.setTapSplitProvider(null)
@@ -793,6 +951,36 @@ async function bootstrap(): Promise<void> {
     }
   }
 
+  /** URL から問題リンクのパラメータだけを除去する (Issue #169)。 */
+  function stripProblemQueryParams(): void {
+    if (typeof window === 'undefined' || typeof history === 'undefined') return
+    if (!window.location || typeof history.replaceState !== 'function') return
+    try {
+      const url = new URL(window.location.href)
+      const keys = [
+        'problem',
+        'seed',
+        'goal',
+        'goalScore',
+        'goalMoves',
+        'mode',
+        'players',
+        'difficulty',
+        'garbage',
+      ]
+      let removed = false
+      for (const k of keys) {
+        if (url.searchParams.has(k)) {
+          url.searchParams.delete(k)
+          removed = true
+        }
+      }
+      if (removed) history.replaceState(history.state, '', url.toString())
+    } catch {
+      /* 不正 URL 等は握りつぶす (開始自体は成功済み) */
+    }
+  }
+
   /**
    * @param restoreState 復元起動する GameState (Issue #56)。省略時は現在のお題から構築。
    */
@@ -838,6 +1026,105 @@ async function bootstrap(): Promise<void> {
     void sceneManager.navigateTo('single')
   }
 
+  /**
+   * 問題セッションを開始する (Issue #169)。
+   *
+   * リンク開始・問題取り込み・シード開始の共通入口。タイトル画面の
+   * 選択段は経由しない (セッション設定は問題/リンクが完全に決める)。
+   * 対戦では両プレイヤーに独立した同一ビルド (同じ初期盤面・同じ
+   * 配布列) を渡す (Issue #147 の一般化)。
+   */
+  function startProblem(session: ProblemSession): void {
+    currentProblemSession = session
+    lastProblemOutcome = null
+    runSelection = { mode: session.mode, difficulty: session.difficulty }
+    if (session.versus) startProblemVersus(session)
+    else startProblemSingle(session)
+    problemPanel?.refresh()
+  }
+
+  function startProblemSingle(session: ProblemSession): void {
+    const built = buildGameStateFromProblem(session.problem)
+    if (!built.ok) {
+      console.error('[amanuma] failed to build problem:', built.error)
+      return
+    }
+    const build: ProblemBuild = built.value
+    latestProblemPieceSource = build.pieceSource
+    gameScene.setProblemGoal(session.problem.goal)
+    gameScene.setSeededSources({
+      pieceSource: build.pieceSource,
+      garbageRng: build.garbageRng,
+    })
+    gameScene.setRestartPieceSourceProvider(() => latestProblemPieceSource)
+    // startSingle と同じ開始手順を問題用に辿る (開始元の集合を静的
+    // ガードが固定しているため、問題開始は専用経路として独立させる)。
+    const state = ensureFalling(build.state, build.pieceSource)
+    gameScene.initWithState(state)
+    placeSingleBoard()
+    gameScene.setRestartSource({
+      build: () => {
+        const reb = buildGameStateFromProblem(session.problem)
+        if (!reb.ok) {
+          console.error('[amanuma] problem restart failed:', reb.error)
+          return null
+        }
+        latestProblemPieceSource = reb.value.pieceSource
+        return reb.value.state
+      },
+    })
+    setActiveScene('single')
+    void sceneManager.navigateTo('single')
+  }
+
+  function startProblemVersus(session: ProblemSession): void {
+    const b1 = buildGameStateFromProblem(session.problem)
+    const b2 = buildGameStateFromProblem(session.problem)
+    if (!b1.ok || !b2.ok) {
+      console.error(
+        '[amanuma] failed to build problem:',
+        !b1.ok ? b1.error : !b2.ok ? b2.error : ''
+      )
+      return
+    }
+    versusScene.setProblemGoal(session.problem.goal)
+    versusScene.setGarbageEnabled(session.garbage)
+    versusScene.setSeededSources(
+      { pieceSource: b1.value.pieceSource, garbageRng: b1.value.garbageRng },
+      { pieceSource: b2.value.pieceSource, garbageRng: b2.value.garbageRng }
+    )
+    latestVersusPieceSources = {
+      p1: b1.value.pieceSource,
+      p2: b2.value.pieceSource,
+    }
+    versusScene.setRestartPieceSourceProvider(() => latestVersusPieceSources)
+    spawnNextBlock(b1.value.state, Math.random, b1.value.pieceSource)
+    spawnNextBlock(b2.value.state, Math.random, b2.value.pieceSource)
+    versusScene.initWithStates(b1.value.state, b2.value.state)
+    // リスタート用の再構築: 2 回の build のソースを順に集め、揃った
+    // 時点でリスタート補充用に差し替える (VersusScene.restart は
+    // build 完了後にプロバイダを引くため、この順序で正しく伝わる)。
+    const pendingSources: (() => GameState['nextBlocks'][number])[] = []
+    versusScene.setRestartSource(
+      createVersusRestartSource(() => {
+        const r = buildGameStateFromProblem(session.problem)
+        if (!r.ok) return r
+        pendingSources.push(r.value.pieceSource)
+        if (pendingSources.length === 2) {
+          latestVersusPieceSources = {
+            p1: pendingSources[0],
+            p2: pendingSources[1],
+          }
+          pendingSources.length = 0
+        }
+        return { ok: true, state: r.value.state }
+      })
+    )
+    versusScene.setRestartPieceSourceProvider(() => latestVersusPieceSources)
+    setActiveScene('versus')
+    void sceneManager.navigateTo('versus')
+  }
+
   function startVersus(): void {
     // 同一お題から 2 つの独立した state を作る。
     const r1 = buildStateFromCurrentPuzzle()
@@ -873,6 +1160,7 @@ async function bootstrap(): Promise<void> {
     kind: ResultKind
     score?: number
     elapsedMs?: number
+    detailText?: string
   }): void {
     if (resultScene && !resultScene.destroyed) {
       resultScene.destroy()
@@ -881,8 +1169,14 @@ async function bootstrap(): Promise<void> {
       kind: opts.kind,
       score: opts.score,
       elapsedMs: opts.elapsedMs,
+      detailText: opts.detailText,
       soundManager: sound,
       onRestart: () => {
+        // 問題セッション中は同じ問題を再構築してやり直す (Issue #169)。
+        if (currentProblemSession !== null) {
+          startProblem(currentProblemSession)
+          return
+        }
         // 直前のモードを判定する: cleared/gameover ならシングル、win/lose なら対戦。
         // 注 (Issue #83): 'cleared' はスコア制への是正で現行ルールからは
         // 発生しないが、GameStatus / ResultKind の 'cleared' 温存 (将来の

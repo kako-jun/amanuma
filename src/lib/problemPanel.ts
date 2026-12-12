@@ -1,0 +1,119 @@
+/**
+ * 問題パネル (Issue #169、DOM オーバーレイ)。
+ *
+ * 最小限の著者/プレイヤー向け UI を canvas 外の DOM で提供する
+ * (フッター表示と同じ「HTML シェル」側の仕組み。色・フォントは
+ * DESIGN.md のトークン: 背景 #0f0f1a / Inter / ガラスボタン)。
+ *
+ * - タイトル表示中: 問題テキスト (JSON) の貼り付け開始と、シード入力
+ *   での開始 (シード問題) の入口。
+ * - プレイ中 (シード付き / 問題): 現在のシード表示とコピー、
+ *   共有リンクのコピー。
+ *
+ * ゲーム本体 (PixiJS) には依存せず、表示切替とコールバックだけを持つ。
+ * DOM が無い環境では全て no-op。
+ */
+
+export interface ProblemPanelHandlers {
+  /** 問題テキストで開始する (パースと開始は呼び出し側)。 */
+  onImportProblem: (text: string) => void
+  /** シードだけで開始する (シード問題、目標は make777)。 */
+  onStartSeed: (seed: string) => void
+  /** 現在のセッションの共有リンクを返す (無ければ null)。 */
+  getShareUrl: () => string | null
+  /** 現在のシードを返す (無ければ null)。 */
+  getSeed: () => string | null
+}
+
+export interface ProblemPanel {
+  /** 表示モード: 'title' = 取り込み入口、'game' = シード表示、null = 非表示。 */
+  setMode: (mode: 'title' | 'game' | null) => void
+  /** シード表示を現在の値へ更新する。 */
+  refresh: () => void
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+  text?: string
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag)
+  node.className = className
+  if (text !== undefined) node.textContent = text
+  return node
+}
+
+async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    /* クリップボード不可用環境では黙って諦める (表示は残る) */
+  }
+}
+
+/** 問題パネルを生成して body へ取り付ける。 */
+export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
+  if (typeof document === 'undefined' || !document.body) {
+    return { setMode: () => undefined, refresh: () => undefined }
+  }
+  const root = el('div', 'problem-panel')
+  root.hidden = true
+
+  // --- 取り込み入口 (タイトル) ---
+  const importBox = el('div', 'problem-panel__section')
+  const textarea = el('textarea', 'problem-panel__textarea')
+  textarea.placeholder = '問題テキスト (JSON) を貼り付け'
+  textarea.rows = 3
+  const importButton = el('button', 'problem-panel__button', '問題を開始')
+  importButton.addEventListener('click', () => {
+    const text = textarea.value.trim()
+    if (text.length > 0) handlers.onImportProblem(text)
+  })
+  const seedRow = el('div', 'problem-panel__row')
+  const seedInput = el('input', 'problem-panel__input')
+  seedInput.placeholder = 'シード'
+  const seedButton = el('button', 'problem-panel__button', 'シードで開始')
+  seedButton.addEventListener('click', () => {
+    const seed = seedInput.value.trim()
+    if (seed.length > 0) handlers.onStartSeed(seed)
+  })
+  seedRow.append(seedInput, seedButton)
+  importBox.append(textarea, importButton, seedRow)
+
+  // --- シード表示 (プレイ中) ---
+  const seedBox = el('div', 'problem-panel__section')
+  const seedLabel = el('span', 'problem-panel__seed', '')
+  const copySeedButton = el('button', 'problem-panel__button', 'シードをコピー')
+  copySeedButton.addEventListener('click', () => {
+    const seed = handlers.getSeed()
+    if (seed !== null) void copyText(seed)
+  })
+  const copyLinkButton = el('button', 'problem-panel__button', 'リンクをコピー')
+  copyLinkButton.addEventListener('click', () => {
+    const url = handlers.getShareUrl()
+    if (url !== null) void copyText(url)
+  })
+  seedBox.append(seedLabel, copySeedButton, copyLinkButton)
+
+  root.append(importBox, seedBox)
+  document.body.appendChild(root)
+
+  let mode: 'title' | 'game' | null = null
+  const apply = (): void => {
+    root.hidden = mode === null
+    importBox.hidden = mode !== 'title'
+    seedBox.hidden = mode !== 'game'
+    if (mode === 'game') {
+      const seed = handlers.getSeed()
+      seedLabel.textContent = seed !== null ? `SEED: ${seed}` : ''
+      copySeedButton.hidden = seed === null
+    }
+  }
+  return {
+    setMode: next => {
+      mode = next
+      apply()
+    },
+    refresh: apply,
+  }
+}
