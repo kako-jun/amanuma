@@ -981,6 +981,21 @@ describe('verification フィールドの検証・直列化 (Issue #175)', () =>
       },
     })
     expect(parseProblem(okText).ok).toBe(true)
+    // 境界ちょうど: row = -3 (= -MAX_PIECE_CELLS、はみ出し着地の
+    // 下限そのもの) も正当な記録として受理する (上の -4 却下と対)。
+    const lowerBoundText = JSON.stringify({
+      version: 1,
+      id: 't',
+      cols: 5,
+      rows: 10,
+      seed: 's',
+      goal: { type: 'make777' },
+      verification: {
+        solvable: 'verified',
+        solution: [{ ...move, row: -3 }],
+      },
+    })
+    expect(parseProblem(lowerBoundText).ok).toBe(true)
   })
 
   it('P175-PRB-05: 棋譜経由でも verification は往復し、makeProblemKifu は検証記録を深くコピーする', () => {
