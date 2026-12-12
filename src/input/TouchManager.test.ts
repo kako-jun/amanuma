@@ -1137,10 +1137,9 @@ describe('TouchManager のコンテナ中心タップ分類 (Issue #144)', () =>
     topPx: 200,
     bottomPx: 248,
   }
-  const split = (
-    rect: TapStripRect | null,
-    centerPx = 200
-  ): TapSplitInfo => ({ areas: [{ rect, centerPx }] })
+  const split = (rect: TapStripRect | null, centerPx = 200): TapSplitInfo => ({
+    areas: [{ rect, centerPx }],
+  })
 
   function mockRect(el: HTMLElement, width = 400, height = 600): void {
     el.getBoundingClientRect = (): DOMRect =>
@@ -1509,7 +1508,12 @@ describe('TouchManager の対戦テリトリー分類 (Issue #144)', () => {
     // pointer1 (60,300) を軸に pointer2 を半径 80 で +50° 回す。
     fire('pointerdown', 1, 60, 300)
     fire('pointerdown', 2, 140, 300)
-    fire('pointermove', 2, 60 + 80 * Math.cos((50 * Math.PI) / 180), 300 + 80 * Math.sin((50 * Math.PI) / 180))
+    fire(
+      'pointermove',
+      2,
+      60 + 80 * Math.cos((50 * Math.PI) / 180),
+      300 + 80 * Math.sin((50 * Math.PI) / 180)
+    )
     expect(received).toEqual([['rotateRight', 0]])
     fire('pointerup', 2, 140, 300)
     fire('pointerup', 1, 60, 300)
@@ -1519,7 +1523,12 @@ describe('TouchManager の対戦テリトリー分類 (Issue #144)', () => {
   it('TM144V-07: ひねりはテリトリー内だけ — エリア 1 の 2 本指ひねりは (rotateRight,1) だけを発火する', () => {
     fire('pointerdown', 1, 260, 300)
     fire('pointerdown', 2, 340, 300)
-    fire('pointermove', 2, 260 + 80 * Math.cos((50 * Math.PI) / 180), 300 + 80 * Math.sin((50 * Math.PI) / 180))
+    fire(
+      'pointermove',
+      2,
+      260 + 80 * Math.cos((50 * Math.PI) / 180),
+      300 + 80 * Math.sin((50 * Math.PI) / 180)
+    )
     expect(received).toEqual([['rotateRight', 1]])
     fire('pointerup', 2, 340, 300)
     fire('pointerup', 1, 260, 300)
@@ -1624,7 +1633,12 @@ describe('TouchManager の対戦テリトリー分類 (Issue #144)', () => {
     }, 2)
     fire('pointerdown', 1, 260, 300)
     fire('pointerdown', 2, 340, 300)
-    fire('pointermove', 2, 260 + 80 * Math.cos((50 * Math.PI) / 180), 300 + 80 * Math.sin((50 * Math.PI) / 180))
+    fire(
+      'pointermove',
+      2,
+      260 + 80 * Math.cos((50 * Math.PI) / 180),
+      300 + 80 * Math.sin((50 * Math.PI) / 180)
+    )
     expect(received).toEqual([['rotateRight', 1]])
     fire('pointerup', 2, 340, 300)
     fire('pointerup', 1, 260, 300)
@@ -1940,7 +1954,6 @@ describe('TouchManager の 2 本指ひねり追加ケース (Issue #142)', () =>
   })
 })
 
-
 /**
  * 単独タッチが回転に化けないこと (Issue #142)。
  *
@@ -2051,7 +2064,6 @@ describe('TouchManager の単独タッチ非回転 (Issue #142)', () => {
     expect(received).not.toContain('rotateRight')
   })
 })
-
 
 /**
  * 2 本指ドラッグの回転判定 (Issue #142)。
@@ -2383,7 +2395,6 @@ describe('TouchManager の 2 本指ドラッグ (Issue #142)', () => {
     expect(received).toEqual(['rotateRight'])
   })
 })
-
 
 /**
  * テリトリー分割のピニング (Issue #142 の領域分割を Issue #144 の
