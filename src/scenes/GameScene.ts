@@ -121,10 +121,7 @@ export class GameScene {
         onPieceSpawned: piece => {
           // スポーンは前の手の全解決が終わった境界: 前の手を現在スコアで
           // 確定してから、新しいピースを記録する。
-          this.kifuRecorder.closePending(
-            0,
-            this.board.getState()?.score ?? 0
-          )
+          this.kifuRecorder.closePending(0, this.board.getState()?.score ?? 0)
           this.kifuRecorder.recordSpawn(0, queuedPieceToKifu(piece))
         },
         onGarbageDropped: values => {

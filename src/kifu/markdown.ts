@@ -52,10 +52,7 @@ export function renderKifuMarkdown(record: KifuRecord): string {
 
   record.initialBoards.forEach((board, i) => {
     lines.push(
-      boardBlock(
-        record.versus ? `初期盤面 (P${i + 1})` : '初期盤面',
-        board
-      )
+      boardBlock(record.versus ? `初期盤面 (P${i + 1})` : '初期盤面', board)
     )
   })
 

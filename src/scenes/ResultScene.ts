@@ -37,6 +37,14 @@ export interface ResultSceneOptions {
   onRestart: () => void
   onTitle: () => void
   /**
+   * 棋譜 (Issue #168) の任意アクション。いずれかが渡された場合だけ、
+   * ボタンの下に素のテキスト行として表示する (棋譜が無い結果では
+   * 行自体を出さない)。キーボードは 1 = YAML / 2 = Markdown / 3 = リプレイ。
+   */
+  onKifuYaml?: () => void
+  onKifuMarkdown?: () => void
+  onReplay?: () => void
+  /**
    * 任意の SoundManager 注入 (Issue #22)。
    * 注入があれば、表示時に kind に応じた SFX (`puzzle-cleared` / `game-over`) を
    * 鳴らし、ボタン操作時に `ui-select` を鳴らす。
@@ -80,6 +88,16 @@ const BUTTON_HEIGHT = 56
 const BUTTON_GAP = 24
 const BUTTON_RADIUS = 8
 
+/** 棋譜行 (Issue #168): ボタン群の下に置く素テキスト行の行間 [px]。 */
+const KIFU_ROW_HEIGHT = 36
+/** 棋譜行: 最終ボタンの中心から先頭行までのオフセット [px]。 */
+const KIFU_ROWS_OFFSET = 64
+
+interface KifuRow {
+  action: 'yaml' | 'markdown' | 'replay'
+  text: Text
+}
+
 function headlineText(kind: ResultKind): string {
   switch (kind) {
     case 'cleared':
@@ -106,6 +124,8 @@ export class ResultScene extends Container {
   private layout: ResultLayout = resultLayout('landscape')
   private readonly headline: Text
   private readonly scoreText: Text | null = null
+  /** 棋譜アクション行 (Issue #168)。コールバックが無い場合は空。 */
+  private readonly kifuRows: KifuRow[] = []
 
   constructor(opts: ResultSceneOptions) {
     super()
@@ -194,6 +214,49 @@ export class ResultScene extends Container {
       this.addButton(defs[i].key, defs[i].label, 0, cy)
     }
 
+    // 棋譜行 (Issue #168): DESIGN.md の流儀でボタン枠を持たない素の
+    // テキスト行として、ボタン群の下に置く。コールバックがある
+    // アクションだけ行を作る。
+    const kifuDefs: {
+      action: KifuRow['action']
+      label: string
+      cb?: () => void
+    }[] = [
+      { action: 'yaml', label: '棋譜 (YAML) [1]', cb: opts.onKifuYaml },
+      {
+        action: 'markdown',
+        label: '棋譜 (Markdown) [2]',
+        cb: opts.onKifuMarkdown,
+      },
+      { action: 'replay', label: 'リプレイ [3]', cb: opts.onReplay },
+    ]
+    for (const def of kifuDefs) {
+      if (!def.cb) continue
+      const cb = def.cb
+      const rowText = new Text({
+        text: def.label,
+        style: {
+          fontFamily: 'Inter, system-ui, sans-serif',
+          fontSize: 16,
+          fontWeight: '600',
+          fill: UI_TEXT_PRIMARY,
+          align: 'center',
+        },
+      })
+      rowText.anchor.set(0.5)
+      rowText.x = 0
+      rowText.alpha = 0.85
+      rowText.eventMode = 'static'
+      rowText.cursor = 'pointer'
+      rowText.on('pointertap', () => {
+        if (this.isInInputGracePeriod()) return
+        this.soundManager?.playSfx('ui-select')
+        cb()
+      })
+      this.kifuRows.push({ action: def.action, text: rowText })
+      this.addChild(rowText)
+    }
+
     // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
     // main.ts が applyLayout() を呼ぶ。
     this.applyLayout('landscape')
@@ -224,6 +287,14 @@ export class ResultScene extends Container {
       entry.text.y = entry.centerY
       this.drawButton(entry)
     }
+    // 棋譜行はボタン群 (2 行) の下に KIFU_ROWS_OFFSET から行間隔で並ぶ。
+    const rowsStartY =
+      layout.buttonsStartY +
+      (this.buttons.length - 1) * (BUTTON_HEIGHT + BUTTON_GAP) +
+      KIFU_ROWS_OFFSET
+    for (let i = 0; i < this.kifuRows.length; i++) {
+      this.kifuRows[i].text.y = rowsStartY + i * KIFU_ROW_HEIGHT
+    }
   }
 
   /**
@@ -244,6 +315,25 @@ export class ResultScene extends Container {
         case 'cancel':
           this.soundManager?.playSfx('ui-select')
           this.opts.onTitle()
+          break
+        // 棋譜 (Issue #168): 1 / 2 / 3 は行がある場合だけ発火する。
+        case 'select1':
+          if (this.opts.onKifuYaml) {
+            this.soundManager?.playSfx('ui-select')
+            this.opts.onKifuYaml()
+          }
+          break
+        case 'select2':
+          if (this.opts.onKifuMarkdown) {
+            this.soundManager?.playSfx('ui-select')
+            this.opts.onKifuMarkdown()
+          }
+          break
+        case 'select3':
+          if (this.opts.onReplay) {
+            this.soundManager?.playSfx('ui-select')
+            this.opts.onReplay()
+          }
           break
         default:
           break

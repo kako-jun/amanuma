@@ -141,7 +141,8 @@ function toLines(text: string): Line[] {
   for (const raw of text.split(/\r?\n/)) {
     if (raw.trim() === '') continue
     const indent = raw.length - raw.trimStart().length
-    if (raw.slice(0, indent).includes('\t')) fail('tab indentation is not allowed')
+    if (raw.slice(0, indent).includes('\t'))
+      fail('tab indentation is not allowed')
     lines.push({ indent, text: raw.trim() })
   }
   return lines
@@ -252,7 +253,8 @@ class BlockParser {
       this.pos++
       if (rest === undefined || rest === '') {
         const next = this.lines[this.pos]
-        if (!next || next.indent <= indent) fail(`missing value for key: ${key}`)
+        if (!next || next.indent <= indent)
+          fail(`missing value for key: ${key}`)
         map[key] = this.parseBlock(next.indent)
       } else {
         map[key] = parseInline(rest)

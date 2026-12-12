@@ -23,7 +23,13 @@ export interface SceneTransform {
   scale: number
 }
 
-export type SceneKey = 'title' | 'single' | 'versus' | 'result' | 'options'
+export type SceneKey =
+  | 'title'
+  | 'single'
+  | 'versus'
+  | 'result'
+  | 'options'
+  | 'replay'
 
 export class SceneManager {
   /** 巨大誌面コンテナ。各シーンの親。 */

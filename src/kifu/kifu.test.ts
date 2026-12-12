@@ -30,13 +30,41 @@ function sampleRecord(): KifuRecord {
     cols: 5,
     rows: 10,
     initialBoards: [
-      ['.....', '.....', '.....', '.....', '.....', '.....', '.....', '.....', '.....', '34...'],
-      ['.....', '.....', '.....', '.....', '.....', '.....', '.....', '.....', '.....', '...56'],
+      [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '34...',
+      ],
+      [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '...56',
+      ],
     ],
     pieces: [
       [
         { shape: 'single', cells: [[3, 0, 0]] },
-        { shape: 'domino', cells: [[6, 0, 0], [1, 1, 0]] },
+        {
+          shape: 'domino',
+          cells: [
+            [6, 0, 0],
+            [1, 1, 0],
+          ],
+        },
       ],
       [{ shape: 'single', cells: [[2, 0, 0]] }],
     ],
@@ -66,8 +94,30 @@ function sampleRecord(): KifuRecord {
     ],
     result: { kind: 'win', winner: 0, scores: [70, 0], elapsedMs: 45230 },
     finalBoards: [
-      ['.....', '.....', '.....', '.....', '.....', '.....', '.....', '.....', '.....', '.....'],
-      ['.....', '.....', '.....', '.....', '.....', '.....', '.....', '.....', '.....', '4..56'],
+      [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+      ],
+      [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '4..56',
+      ],
     ],
   }
 }
@@ -154,7 +204,13 @@ describe('棋譜リプレイ', () => {
     recorder.recordSpawn(0, { shape: 'single', cells: [[3, 0, 0]] })
 
     // 1 手目: 3 を 2 列目に置く (3+4 は消えず、3 は残る)。
-    state.fallingBlock = { value: 3, col: 2, row: -2, velocity: 0, cells: [{ value: 3, dCol: 0, dRow: 0 }] }
+    state.fallingBlock = {
+      value: 3,
+      col: 2,
+      row: -2,
+      velocity: 0,
+      cells: [{ value: 3, dCol: 0, dRow: 0 }],
+    }
     const landing = findLandingRow(state)!
     state.fallingBlock.row = landing
     recorder.recordLock(0, 2, [{ value: 3, dCol: 0, dRow: 0 }], state.score)
@@ -169,7 +225,13 @@ describe('棋譜リプレイ', () => {
     recorder.recordSpawn(0, { shape: 'single', cells: [[4, 0, 0]] })
 
     // 2 手目: 4 を 2 列目に置くと 3+4=7 で消える。
-    state.fallingBlock = { value: 4, col: 2, row: -2, velocity: 0, cells: [{ value: 4, dCol: 0, dRow: 0 }] }
+    state.fallingBlock = {
+      value: 4,
+      col: 2,
+      row: -2,
+      velocity: 0,
+      cells: [{ value: 4, dCol: 0, dRow: 0 }],
+    }
     const landing2 = findLandingRow(state)!
     state.fallingBlock.row = landing2
     recorder.recordLock(0, 2, [{ value: 4, dCol: 0, dRow: 0 }], state.score)
@@ -183,7 +245,12 @@ describe('棋譜リプレイ', () => {
     })
 
     const record = recorder.finish(
-      { kind: 'gameover', winner: null, scores: [state.score], elapsedMs: 1000 },
+      {
+        kind: 'gameover',
+        winner: null,
+        scores: [state.score],
+        elapsedMs: 1000,
+      },
       [encodeBoardRows(state)]
     )
 
@@ -205,8 +272,6 @@ describe('棋譜リプレイ', () => {
     record.moves[0].score = 9999
     const verification = await verifyKifu(record)
     expect(verification.ok).toBe(false)
-    expect(
-      verification.mismatches.some(m => m.field === 'score')
-    ).toBe(true)
+    expect(verification.mismatches.some(m => m.field === 'score')).toBe(true)
   })
 })

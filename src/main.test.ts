@@ -416,6 +416,9 @@ describe('main.ts 静的ガード (Issue #146)', () => {
       ['onTitleAction', 'function onTitleAction(action: TitleAction): void'],
       ['startSingle', 'function startSingle(restoreState?: GameState): void'],
       ['startVersus', 'function startVersus(): void'],
+      // Issue #168: 棋譜リプレイの遷移と終了も同じ対の規則に従う。
+      ['showReplay', 'function showReplay(record: KifuRecord): void'],
+      ['replay onExit', 'onExit: () =>'],
     ]
     for (const [label, marker] of sites) {
       const { nav, active } = pairedKeys(functionBody(mainSource, marker))
@@ -437,11 +440,12 @@ describe('main.ts 静的ガード (Issue #146)', () => {
         /void sceneManager\.navigateTo\('title'\)\n\s*setActiveScene\('title'\)/g
       )
     ).toHaveLength(1)
-    // コード全体の navigateTo 呼び出しは上記 8 箇所ちょうど (定義・コメント除く)。
-    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(8)
-    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(9)
-    // 9 = 定義 1 + 呼び出し 8 (bootstrap / exit / onBack / options /
-    // startSingle / startVersus / showResult 本体 / result onTitle)。
+    // コード全体の navigateTo 呼び出しは上記 10 箇所ちょうど (定義・コメント除く)。
+    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(10)
+    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(11)
+    // 11 = 定義 1 + 呼び出し 10 (bootstrap / exit / onBack / options /
+    // startSingle / startVersus / showResult 本体 / result onTitle /
+    // showReplay / replay onExit)。
   })
 
   it("T146-D1: onTitleAction の case 'options' が setActiveScene('options') + navigateTo('options') を持つ", () => {

@@ -32,12 +32,8 @@ import {
 } from './types'
 
 /** ピースのセル集合を棋譜のタプル形式へ変換する。 */
-export function cellsToTriples(
-  cells: readonly PieceCell[]
-): KifuCellTriple[] {
-  return cells.map(
-    c => [c.value, c.dCol, c.dRow] as const
-  ) as KifuCellTriple[]
+export function cellsToTriples(cells: readonly PieceCell[]): KifuCellTriple[] {
+  return cells.map(c => [c.value, c.dCol, c.dRow] as const) as KifuCellTriple[]
 }
 
 /** `QueuedPiece` を棋譜のピース表現へ変換する。 */
@@ -85,7 +81,10 @@ export class KifuRecorder {
   /** 対戦開始。初期盤面はこの時点の局面から呼び出し側がエンコードして渡す。 */
   startGame(header: KifuGameHeader): void {
     const playerCount = header.versus ? 2 : 1
-    this.header = { ...header, initialBoards: header.initialBoards.map(b => [...b]) }
+    this.header = {
+      ...header,
+      initialBoards: header.initialBoards.map(b => [...b]),
+    }
     this.pieces = Array.from({ length: playerCount }, () => [])
     this.moves = []
     this.currentPieceIndex = Array.from({ length: playerCount }, () => -1)
@@ -98,7 +97,10 @@ export class KifuRecorder {
     if (!this.isRecording) return
     const list = this.pieces[player]
     if (!list) return
-    list.push({ shape: piece.shape, cells: piece.cells.map(c => [...c] as unknown as KifuCellTriple) })
+    list.push({
+      shape: piece.shape,
+      cells: piece.cells.map(c => [...c] as unknown as KifuCellTriple),
+    })
     this.currentPieceIndex[player] = list.length - 1
   }
 
@@ -129,7 +131,11 @@ export class KifuRecorder {
   }
 
   /** 連鎖 1 ステップの消去を観測する (お邪魔由来の連鎖も同じ手に集計)。 */
-  recordChainStep(player: number, clearedCount: number, chainLevel: number): void {
+  recordChainStep(
+    player: number,
+    clearedCount: number,
+    chainLevel: number
+  ): void {
     const p = this.pending[player]
     if (!p) return
     p.cleared += clearedCount

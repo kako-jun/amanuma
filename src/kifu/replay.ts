@@ -13,10 +13,7 @@
  * 落ちたお邪魔の値はすべて記録に含まれる)。
  */
 import type { GameState, PieceCell } from '../types/GameState'
-import {
-  findLandingRow,
-  lockFallingBlock,
-} from '../game/board'
+import { findLandingRow, lockFallingBlock } from '../game/board'
 import { runChain, settleAfterLock } from '../game/ChainRunner'
 import { dropGarbageValues } from '../game/garbage'
 import { SPAWN_ROW } from '../game/spawn'
@@ -210,8 +207,8 @@ export async function verifyKifu(
         })
       }
     }
-    const droppedSorted = [...move.garbageDropped].sort((a, b) => a - b)
-    void droppedSorted // 落下値そのものは入力として使うため照合対象外。
+    // garbageDropped は再生への入力として使うため照合対象外
+    // (落下した結果は最終盤面の照合に現れる)。
   })
 
   simulation.finalStates.forEach((state, p) => {

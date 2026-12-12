@@ -23,8 +23,7 @@ import { createEmptyBoard } from '../types/GameState'
 export function encodeBoardRows(state: GameState): string[] {
   const overflow = state.overflowCells ?? []
   // 最も上のはみ出し行 (最も負) が先頭行になる。
-  const topRow =
-    overflow.length > 0 ? Math.min(...overflow.map(o => o.row)) : 0
+  const topRow = overflow.length > 0 ? Math.min(...overflow.map(o => o.row)) : 0
   const rows: string[] = []
   for (let r = topRow; r < state.rows; r++) {
     let line = ''
@@ -65,7 +64,9 @@ export function decodeBoardRows(
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     if (line.length !== cols) {
-      throw new Error(`board row ${i} has length ${line.length}, expected ${cols}`)
+      throw new Error(
+        `board row ${i} has length ${line.length}, expected ${cols}`
+      )
     }
     const row = i - extra
     for (let c = 0; c < cols; c++) {
