@@ -178,21 +178,28 @@ describe('BackButton (Issue #134)', () => {
   })
 
   it('BB204-T01: プレイヤー向けラベルに「戻る」表記が残っていない (#204)', () => {
-    // src/scenes/ 配下の UI 文字列ソース (*.ts、テストを除く) を走査し、
-    // 引用符で囲まれた文字列リテラル '戻る' が残っていないことを固定する。
-    // 素の部分文字列「戻る」は対象にしない: コメント内の動詞
-    // (書き戻る、タイトルへ戻る等) は正当であり、弾いてはならない。
+    // src/ 配下の全ソース (*.ts、テストを除く) を再帰的に走査し、
+    // 「戻る」で始まる文字列リテラル ('戻る'、'戻る (Esc)' 等) が
+    // 残っていないことを固定する。素の部分文字列「戻る」は対象に
+    // しない: コメント内の動詞 (書き戻る、タイトルへ戻る等) は
+    // 正当であり、弾いてはならない。文字列連結で組み立てたラベル
+    // ('戻' + 'る') はこの pin では捕捉できない (既知の残余)。
     // src/scenes/ のテストは jsdom 環境で走るため import.meta.url が
     // file スキームにならない (visit-counter.test.ts の静的ガードと同じ事情)。
     // リポジトリルート (npm test の実行ディレクトリ) から相対で読む。
-    const scenesDir = 'src/scenes'
-    const sources = readdirSync(scenesDir).filter(
-      name => name.endsWith('.ts') && !name.endsWith('.test.ts')
-    )
+    const collect = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+        const path = join(dir, entry.name)
+        if (entry.isDirectory()) return collect(path)
+        return entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')
+          ? [path]
+          : []
+      })
+    const sources = collect('src')
     expect(sources.length).toBeGreaterThan(0)
-    for (const name of sources) {
-      const content = readFileSync(join(scenesDir, name), 'utf8')
-      expect(content, name).not.toMatch(/['"`]戻る['"`]/)
+    for (const path of sources) {
+      const content = readFileSync(path, 'utf8')
+      expect(content, path).not.toMatch(/['"`]戻る/)
     }
   })
 })
