@@ -21,9 +21,16 @@ import {
   countSevens,
   findClearablePositions,
   findLandingRow,
+  isGarbageBoardCell,
   lockFallingBlock,
+  markGarbageBoardCell,
 } from './board'
 import { singleCellPiece } from './piece'
+import { createInitialGameState } from '../types/GameState'
+import {
+  deserializeGameState,
+  serializeGameState,
+} from '../persistence/gameStateCodec'
 
 /** 文字列ボードから GameState を作る。 `.` = null、`1`〜`7` = ブロック。 */
 function makeState(
@@ -374,6 +381,310 @@ describe('findLandingRow (Issue #71 はみ出し)', () => {
       fallingBlock: { value: 1, col: 99, row: 0, velocity: 0 },
     })
     expect(findLandingRow(state)).toBeNull()
+  })
+})
+
+describe('findLandingRow (Issue #149 横穴)', () => {
+  // col2: row1 = 張り出し、row2..3 = 空洞、row4 = 空洞の床 (5 行盤面)。
+  const cavityRows = ['.....', '..1..', '.....', '.....', '..2..']
+
+  it('LND-149-01: 空洞内に居るピースは張り出しを無視し、空洞の床の 1 つ上に着地する', () => {
+    const state = makeState(cavityRows, {
+      fallingBlock: { value: 3, col: 2, row: 2.5, velocity: 0 },
+    })
+    // 旧仕様 (列の最上セル基準) では 0 が返り、row >= 0 で最上部へ
+    // ワープ着地していた。正しくは床 (row4) の 1 つ上 = 3。
+    expect(findLandingRow(state)).toBe(3)
+  })
+
+  it('LND-149-02: 張り出しより上に居るピースは従来通り張り出しの 1 つ上に着地する', () => {
+    const state = makeState(cavityRows, {
+      fallingBlock: { value: 3, col: 2, row: -1, velocity: 0 },
+    })
+    expect(findLandingRow(state)).toBe(0)
+  })
+
+  it('LND-149-03: 空洞の下に床が無ければ盤面の底に着地する', () => {
+    const state = makeState(['.....', '..1..', '.....', '.....', '.....'], {
+      fallingBlock: { value: 3, col: 2, row: 2.5, velocity: 0 },
+    })
+    expect(findLandingRow(state)).toBe(4)
+  })
+})
+
+describe('findLandingRow (Issue #149 フォローアップ)', () => {
+  // col2: row4 = 張り出し、row5..7 = 空洞、row8 = 空洞の床、row9 = 支え。
+  const fracRows = [
+    '.....',
+    '.....',
+    '.....',
+    '.....',
+    '..1..',
+    '.....',
+    '.....',
+    '.....',
+    '..2..',
+    '..4..',
+  ]
+
+  it('LND-149-04 (FRAC-NEAR-FLOOR): 床の直上に小数行で居るピースはめり込み扱いされず、床の 1 つ上に着地する', () => {
+    // 最下セルの floor 行は 7 で床 (row8) はその ceil 行にあるだけなので、
+    // めり込み防御分岐ではなく通常走査になり、着地行は 7。
+    for (const row of [7.1, 7.5, 7.9]) {
+      const state = makeState(fracRows, {
+        fallingBlock: { value: 3, col: 2, row, velocity: 0 },
+      })
+      expect(findLandingRow(state)).toBe(7)
+    }
+  })
+
+  it('LND-149-05 (EMB-MIXED-MULTI): めり込み列のフォールバックと通常列の走査は列ごとに独立に効く', () => {
+    // 横ドミノ (アンカー col1 row6、セル (1,6) (2,6))。
+    // col1: row6 に固定セルが重なる (めり込み) + スタック最上部 row3
+    //   → フォールバック候補 = 3 - 1 = 2。
+    // col2: 張り出し row4、床 row9 の素直な空洞列
+    //   → 通常走査候補 = 9 - 1 = 8。
+    // 全体は min(2, 8) = 2 (フォールバックは列単位)。
+    const state = makeState(
+      [
+        '.....',
+        '.....',
+        '.....',
+        '.1...',
+        '..2..',
+        '.....',
+        '.4...',
+        '.....',
+        '.....',
+        '..5..',
+      ],
+      {
+        fallingBlock: {
+          value: 3,
+          col: 1,
+          row: 6,
+          velocity: 0,
+          cells: [
+            { value: 3, dCol: 0, dRow: 0 },
+            { value: 3, dCol: 1, dRow: 0 },
+          ],
+        },
+      }
+    )
+    expect(findLandingRow(state)).toBe(2)
+
+    // 対照: col2 だけの 1 セルピース (同じ row6) はめり込んでおらず、
+    // 通常走査で空洞の床の 1 つ上 = 8 になる。
+    const single = makeState(
+      [
+        '.....',
+        '.....',
+        '.....',
+        '.1...',
+        '..2..',
+        '.....',
+        '.4...',
+        '.....',
+        '.....',
+        '..5..',
+      ],
+      { fallingBlock: { value: 3, col: 2, row: 6, velocity: 0 } }
+    )
+    expect(findLandingRow(single)).toBe(8)
+  })
+
+  it('LND-149-06 (CODEC-EMBEDDED): codec はめり込み局面を受け入れ、着地計算は最上部フォールバックになる', () => {
+    // fallingBlock (単セル col2 row6) が固定セル (6,2) と重なる局面。
+    // codec は重なりを検証しないためデコードは成功し (outcome a)、
+    // findLandingRow は col2 のめり込み防御分岐で最上セル (張り出し
+    // row4) を障害物とするため着地行は 3 (<= 6、空洞の床基準の 8 ではない)。
+    const state = createInitialGameState()
+    state.board[4][2] = 1
+    state.board[6][2] = 4
+    state.board[9][2] = 2
+    state.fallingBlock = { value: 3, col: 2, row: 6, velocity: 0 }
+
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).not.toBeNull()
+    expect(restored?.fallingBlock).toEqual({
+      value: 3,
+      col: 2,
+      row: 6,
+      velocity: 0,
+    })
+    expect(findLandingRow(restored as GameState)).toBe(3)
+  })
+
+  it('LND-149-07 (DOM-CAVITY-ONE-COL): ドミノは空洞列ではなく隣列のスタックに乗って着地する', () => {
+    // col1: rows8-9 にスタック。col2: 張り出し row4、床 row9 のみで
+    // rows5-8 は空。ドミノが anchor col1 row7 まで来た局面では
+    // col1 候補 = 7、col2 候補 = 8 なので着地行は 7。
+    const state = makeState(
+      [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '..1..',
+        '.....',
+        '.....',
+        '.....',
+        '.2...',
+        '.45..',
+      ],
+      {
+        fallingBlock: {
+          value: 3,
+          col: 1,
+          row: 7,
+          velocity: 0,
+          cells: [
+            { value: 3, dCol: 0, dRow: 0 },
+            { value: 3, dCol: 1, dRow: 0 },
+          ],
+        },
+      }
+    )
+    expect(findLandingRow(state)).toBe(7)
+    lockFallingBlock(state)
+    expect(state.board[7][1]).toBe(3)
+    expect(state.board[7][2]).toBe(3)
+    // col2 のセルは床 (row9) ではなく row7 に乗り、row8 は空のまま。
+    expect(state.board[8][2]).toBeNull()
+  })
+
+  it('LND-149-08 (L-STEP-FLOORS): 段違いの床では浅い側の列が着地行を決める', () => {
+    // 天井 (2,4) (3,4)。col2 は天井の下に床 row9 のみ、col3 は
+    // rows7-9 が埋まっている。L (スポーン向き) が anchor col2 row5 に
+    // 滑り込んだ局面: col2 候補 = 9 - 1 - 1 = 7、col3 候補 = 7 - 1 - 1
+    // = 5 なので着地アンカーは 5。
+    const state = makeState(
+      [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '..11.',
+        '.....',
+        '.....',
+        '...2.',
+        '...4.',
+        '..56.',
+      ],
+      {
+        fallingBlock: {
+          value: 3,
+          col: 2,
+          row: 5,
+          velocity: 0,
+          cells: [
+            { value: 3, dCol: 0, dRow: 0 },
+            { value: 3, dCol: 0, dRow: 1 },
+            { value: 3, dCol: 1, dRow: 1 },
+          ],
+        },
+      }
+    )
+    expect(findLandingRow(state)).toBe(5)
+    lockFallingBlock(state)
+    expect(state.board[5][2]).toBe(3)
+    expect(state.board[6][2]).toBe(3)
+    expect(state.board[6][3]).toBe(3)
+    // col2 の深い空洞 (rows7-8) には落ちない。
+    expect(state.board[7][2]).toBeNull()
+    expect(state.board[8][2]).toBeNull()
+  })
+
+  it('LND-149-09 (DOUBLE-DECKER): 二段空洞では下段の空洞の床に着地する', () => {
+    // col2: rows3, 6, 9 のみ (上段空洞 rows4-5、下段空洞 rows7-8)。
+    const state = makeState(
+      [
+        '.....',
+        '.....',
+        '.....',
+        '..1..',
+        '.....',
+        '.....',
+        '..2..',
+        '.....',
+        '.....',
+        '..4..',
+      ],
+      { fallingBlock: { value: 3, col: 1, row: 7, velocity: 0 } }
+    )
+    // 隣列 col1 の row7 から col2 への横移動は許可される。
+    expect(canMoveFallingTo(state, 2)).toBe(true)
+    // 滑り込んだ後は上段空洞ではなく下段空洞の床 (row9) の 1 つ上。
+    if (state.fallingBlock) state.fallingBlock.col = 2
+    expect(findLandingRow(state)).toBe(8)
+  })
+
+  it('LND-149-10 (BOTTOM-BOUNDARIES a): 床が最下段なら横入りピースはその 1 つ上に着地する', () => {
+    // col2: 張り出し row6、床セル row9、rows7-8 は空。
+    const state = makeState(
+      [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '..1..',
+        '.....',
+        '.....',
+        '..2..',
+      ],
+      { fallingBlock: { value: 3, col: 2, row: 7, velocity: 0 } }
+    )
+    expect(findLandingRow(state)).toBe(8)
+  })
+
+  it('LND-149-11 (BOTTOM-BOUNDARIES b): 下に何も無ければ盤面の底 (最下段) に着地する', () => {
+    // col2: 張り出し row6 のみ、下は全て空。
+    const state = makeState(
+      [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '..1..',
+        '.....',
+        '.....',
+        '.....',
+      ],
+      { fallingBlock: { value: 3, col: 2, row: 7, velocity: 0 } }
+    )
+    expect(findLandingRow(state)).toBe(9)
+  })
+
+  it('LND-149-12 (PARTIAL-DESCENT-ENTRY): 張り出しの高さでは横移動が拒否され、空洞に入って初めて許可される', () => {
+    // col2: 張り出し row5、空洞 rows6-8、床 row9。col1 のピースが
+    // 右へ入れるのは、張り出しと重なる行範囲を抜けた row6.0 から。
+    const state = makeState(
+      [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '..1..',
+        '.....',
+        '.....',
+        '.....',
+        '..2..',
+      ],
+      { fallingBlock: { value: 3, col: 1, row: 4.5, velocity: 0 } }
+    )
+    const falling = state.fallingBlock
+    if (!falling) throw new Error('fallingBlock が必要')
+    for (const row of [4.5, 5.0, 5.5]) {
+      falling.row = row
+      expect(canMoveFallingTo(state, 2)).toBe(false)
+    }
+    falling.row = 6.0
+    expect(canMoveFallingTo(state, 2)).toBe(true)
   })
 })
 
@@ -792,9 +1103,7 @@ describe('applyGravityStep (Issue #107)', () => {
     const instant = gravityResult(rows)
     expect(toRows(stepped)).toEqual(toRows(instant))
     expect(toRows(stepped)).toEqual(['.', '.', '.', '1', '2', '3'])
-    expect(stepped.overflowCells ?? []).toEqual(
-      instant.overflowCells ?? []
-    )
+    expect(stepped.overflowCells ?? []).toEqual(instant.overflowCells ?? [])
   })
 
   it('GRVS-08: 満杯・静止盤面ではステップも applyGravity も no-op で一致する', () => {
@@ -1290,9 +1599,7 @@ describe('同列複数はみ出しの重力 (Issue #110)', () => {
     expect(state.board[1][1]).toBe(3)
     expect(state.overflowCells ?? []).toEqual([])
     expect(state.board).toEqual(gravityClone.board)
-    expect(state.overflowCells ?? []).toEqual(
-      gravityClone.overflowCells ?? []
-    )
+    expect(state.overflowCells ?? []).toEqual(gravityClone.overflowCells ?? [])
   })
 
   it('GRV-M2: 空き 1 つの列では下のはみ出しだけが入り、上は row -1 に詰め直される', () => {
@@ -1380,7 +1687,11 @@ describe('applyLockedCellsGravityStep (Issue #143)', () => {
     expect(state.board[0][0]).toBe(1) // 対象外は不動。
 
     // 収束まで: 4 は (7,3) へ落ち着き、col2 の 2 セルは元の位置のまま。
-    for (let i = 0; i < 20 && applyLockedCellsGravityStep(state, locked!); i++) {
+    for (
+      let i = 0;
+      i < 20 && applyLockedCellsGravityStep(state, locked!);
+      i++
+    ) {
       // 収束待ち。
     }
     expect(state.board[3][2]).toBe(2)
@@ -1434,7 +1745,11 @@ describe('applyLockedCellsGravityStep (Issue #143)', () => {
     expect(applyLockedCellsGravityStep(state2, cells2)).toBe(true)
     expect(state2.overflowCells ?? []).toEqual([])
     expect(state2.board[0][1]).toBe(5)
-    for (let i = 0; i < 20 && applyLockedCellsGravityStep(state2, cells2); i++) {
+    for (
+      let i = 0;
+      i < 20 && applyLockedCellsGravityStep(state2, cells2);
+      i++
+    ) {
       // 収束待ち。
     }
     expect(state2.board[8][1]).toBe(5) // (9,1) の 6 の上に接地。
@@ -1502,7 +1817,11 @@ describe('applyLockedCellsGravityStep (Issue #143 追加観点)', () => {
     expect(state.board[0][0]).toBe(1)
 
     // 収束まで: 4 は床 (row 9) へ。接地側と対象外セルは元の位置のまま。
-    for (let i = 0; i < 20 && applyLockedCellsGravityStep(state, locked!); i++) {
+    for (
+      let i = 0;
+      i < 20 && applyLockedCellsGravityStep(state, locked!);
+      i++
+    ) {
       // 収束待ち。
     }
     expect(state.board[9][3]).toBe(4)
@@ -1637,7 +1956,11 @@ describe('applyLockedCellsGravityStep (Issue #143 追加観点)', () => {
       { value: 4, col: 2, row: -1 },
     ])
 
-    for (let i = 0; i < 30 && applyLockedCellsGravityStep(state, locked!); i++) {
+    for (
+      let i = 0;
+      i < 30 && applyLockedCellsGravityStep(state, locked!);
+      i++
+    ) {
       // 収束待ち。
     }
     // col0 (満杯): はみ出しのまま残る。
@@ -1753,5 +2076,47 @@ describe('applyLockedCellsGravityStep (Issue #143 追加観点)', () => {
     const snapshot = JSON.stringify(settled)
     expect(applyLockedCellsGravityStep(settled, locked)).toBe(false)
     expect(JSON.stringify(settled)).toBe(snapshot)
+  })
+})
+
+describe('お邪魔由来マークと消去判定の不変条件 (Issue #159)', () => {
+  it('G159-V01: マークは合計 7 の消去判定を変えない (お邪魔 3 + 通常 4 / 通常 3 + お邪魔 4 / お邪魔 3 + 通常 3)', () => {
+    // マーク付きお邪魔 3 + 通常 4 → 両方消去対象。
+    const a = makeState(['34.'])
+    markGarbageBoardCell(a, 0, 0)
+    expect(isGarbageBoardCell(a, 0, 0)).toBe(true)
+    expect(decodePositions(findClearablePositions(a), a.cols)).toEqual([
+      { row: 0, col: 0 },
+      { row: 0, col: 1 },
+    ])
+
+    // 通常 3 + マーク付きお邪魔 4 → 両方消去対象 (鏡像)。
+    const b = makeState(['34.'])
+    markGarbageBoardCell(b, 0, 1)
+    expect(decodePositions(findClearablePositions(b), b.cols)).toEqual([
+      { row: 0, col: 0 },
+      { row: 0, col: 1 },
+    ])
+
+    // マーク付きお邪魔 3 + 通常 3 (合計 6) → 消去対象なし。
+    const c = makeState(['33.'])
+    markGarbageBoardCell(c, 0, 0)
+    expect(findClearablePositions(c).size).toBe(0)
+  })
+
+  it('G159-V02: 単独のマーク付きお邪魔 7 は消去対象にならない (マークがルールへ漏れないことの探り)', () => {
+    // 本番経路ではお邪魔に 7 は配られない。手作りで置いても、単独 7 の
+    // 特別ルール (3 連続でのみ消去) がマークで変わらないことを固定する。
+    const state = makeState(['7..'])
+    markGarbageBoardCell(state, 0, 0)
+    expect(isGarbageBoardCell(state, 0, 0)).toBe(true)
+    expect(findClearablePositions(state).size).toBe(0)
+  })
+
+  it('G159-V03: countSevens はマーク付きお邪魔 7・通常 7・はみ出しのお邪魔 7 を全て数える', () => {
+    const state = makeState(['77.'])
+    markGarbageBoardCell(state, 0, 0) // (0,0) の 7 をお邪魔由来に
+    state.overflowCells = [{ value: 7, col: 2, row: -1, garbage: true }]
+    expect(countSevens(state)).toBe(3)
   })
 })

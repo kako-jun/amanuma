@@ -165,9 +165,7 @@ export function pieceMaxDRow(cells: readonly PieceCell[]): number {
  * 形状ごとの値: single 0 / domino 1 / straight 2 / l 1 / j 1。
  * mutate しない。
  */
-export function pieceRotationCycleMaxDRow(
-  cells: readonly PieceCell[]
-): number {
+export function pieceRotationCycleMaxDRow(cells: readonly PieceCell[]): number {
   let max = pieceMaxDRow(cells)
   let rotated = cells
   for (let i = 0; i < 3; i++) {
@@ -271,6 +269,11 @@ export const ROTATION_KICKS: readonly number[] = [0, -1, 1]
  *
  * - mutate する (成功時のみ)。失敗したら state は一切変わらない。
  * - その場で成立しなければ、アンカー列キック [0, -1, +1] の順に試す。
+ * - 回転可否は「結果のみ」で判定する (Issue #141): 判定は回転後の最終
+ *   セル配置 (`canPlaceCells`) に対してだけ行い、回転途中の掃引経路
+ *   (中間姿勢) は一切衝突判定しない。描画側の滑らかな回転アニメーション
+ *   (`src/game/rotationAnimation.ts`) も描画専用で、本関数の結果には
+ *   干渉しない。
  * - 空中フェーズ・落下フェーズのどちらでも呼べる (フェーズ管理は
  *   呼び出し側の責務で、本関数はタイマーに触れない)。
  *

@@ -46,7 +46,7 @@ import {
   buildGameStateFromPuzzle,
   listPuzzles,
 } from './data/loadPuzzle'
-import { chooseStartingPuzzle, isTimeAttack } from './game/mode'
+import { chooseStartingPuzzle, gameModeOf, isTimeAttack } from './game/mode'
 import type { PuzzleDefinition } from './types/Puzzle'
 import {
   readGameStateFromUrl,
@@ -71,6 +71,7 @@ import {
   VIEW_H,
   VIEW_W,
   backButtonPosition,
+  containerCenterPx,
   fallingBlockTapRect,
   layoutModeForScene,
   singleLayout,
@@ -241,7 +242,7 @@ async function bootstrap(): Promise<void> {
    * リスタートでは同じ盤面を同じ設定で再構築する (R キーの意味を
    * 「同じランをやり直す」に保つ)。
    */
-  let runSelection: RunSelection = { mode: 'puzzle', difficulty: 'easy' }
+  let runSelection: RunSelection = { mode: 'timeAttack', difficulty: 'easy' }
   let runPuzzle: PuzzleDefinition | null = null
 
   /**
@@ -326,7 +327,7 @@ async function bootstrap(): Promise<void> {
     const state = gameScene.getState()
     // タイムアタックでトップアウトした場合は経過時間も併せて出す
     // (ResultScene は elapsedMs を優先表示する)。
-    if (state?.mode === 'timeAttack') {
+    if (state && isTimeAttack(state)) {
       showResult({ kind: 'gameover', elapsedMs: state.elapsedMs ?? 0 })
     } else {
       showResult({ kind: 'gameover', score: state?.score })
@@ -360,7 +361,7 @@ async function bootstrap(): Promise<void> {
           showResult({ kind: 'lose' })
         }
       },
-      // タイムアタック対戦 (Issue #108): 勝者の経過時間を表示する。
+      // タイムアタック対戦 (Issue #148): 勝者の経過時間を表示する。
       onP1TimeAttackWin: () =>
         showResult({
           kind: 'win',
@@ -649,39 +650,54 @@ async function bootstrap(): Promise<void> {
     setFooterMetaVisible(isFooterVisibleForScene(key))
     switch (key) {
       case 'title':
-        touch.setRegionResolver(null)
         touch.setTapSplitProvider(null)
         activeUnsub = titleScene.attachInputs(keyboard)
         sound.playBgm('bgm-title', { fadeMs: 500 })
         break
       case 'single':
-        touch.setRegionResolver(null)
-        // タップ左右判定は落下ブロック基準にする (Issue #84)。provider は
-        // pointerup 時に評価される closure なので、layoutMode / viewW は
-        // placeSingleBoard と同じ可変変数を参照し、リサイズ・レイアウト
-        // モード変更に自動で追従する。fallingBlock が無ければ null を返し、
-        // そのタップは画面半分ルールにフォールバックする。
+        // タップ分類の上下ゾーンは落下ブロック基準 (Issue #84)、左右は
+        // コンテナ (ビーカー) の中心基準にする (Issue #144)。コンテナ
+        // 中心は落下ブロックとは独立にレイアウトから決まるため、
+        // fallingBlock が無くても provider は中心を返し、左右判定は
+        // 画面半分ルールに落ちない (rect だけが null になる)。
+        // provider は pointerup 時に評価される closure なので、
+        // layoutMode / viewW は placeSingleBoard と同じ可変変数を参照し、
+        // リサイズ・レイアウトモード変更に自動で追従する。
         touch.setTapSplitProvider((canvasCssWidthPx, canvasCssHeightPx) => {
-          const falling = gameScene.board.getState()?.fallingBlock ?? null
-          if (falling === null) return null
           const { width: boardW, height: boardH } =
             gameScene.board.getBoardSize()
           if (boardW === 0 || boardH === 0) return null
           const layout = singleLayout(layoutMode, boardW, boardH)
-          const cells = fallingCells(falling)
-          return fallingBlockTapRect({
-            boardViewXPx: layout.boardX,
-            boardViewYPx: layout.boardY,
-            col: falling.col + pieceMinDCol(cells),
-            row: falling.row + pieceMinDRow(cells),
-            colSpan: pieceMaxDCol(cells) - pieceMinDCol(cells) + 1,
-            rowSpan: pieceMaxDRow(cells) - pieceMinDRow(cells) + 1,
-            cellSizePx: CELL_SIZE,
-            viewWPx: viewW,
-            viewHPx: viewH,
-            canvasCssWidthPx,
-            canvasCssHeightPx,
-          })
+          const falling = gameScene.board.getState()?.fallingBlock ?? null
+          const cells = falling === null ? null : fallingCells(falling)
+          return {
+            areas: [
+              {
+                rect:
+                  falling === null || cells === null
+                    ? null
+                    : fallingBlockTapRect({
+                        boardViewXPx: layout.boardX,
+                        boardViewYPx: layout.boardY,
+                        col: falling.col + pieceMinDCol(cells),
+                        row: falling.row + pieceMinDRow(cells),
+                        colSpan: pieceMaxDCol(cells) - pieceMinDCol(cells) + 1,
+                        rowSpan: pieceMaxDRow(cells) - pieceMinDRow(cells) + 1,
+                        cellSizePx: CELL_SIZE,
+                        viewWPx: viewW,
+                        viewHPx: viewH,
+                        canvasCssWidthPx,
+                        canvasCssHeightPx,
+                      }),
+                centerPx: containerCenterPx({
+                  boardViewXPx: layout.boardX,
+                  boardWidthPx: boardW,
+                  viewWPx: viewW,
+                  canvasCssWidthPx,
+                }),
+              },
+            ],
+          }
         })
         activeUnsub = gameScene.attachInputs(keyboard, touch, () => {
           // S5/S6: Esc でタイトルへ戻る (戻るボタンと同一経路、Issue #134)。
@@ -689,65 +705,84 @@ async function bootstrap(): Promise<void> {
         })
         sound.playBgm('bgm-game', { fadeMs: 500 })
         break
-      case 'versus': {
-        // 対戦のタッチは画面中央で左右に分割する (Issue #142): 左半分は
-        // P1 ('p1')、右半分は P2 ('p2') の領域になり、各プレイヤーの
-        // タップは自盤面の落下ブロックを基準に分類する (Issue #84)。
+      case 'versus':
+        // 対戦は 1 画面のローカル 2 人プレイ (Issue #144): 画面中心を
+        // 境界に、左テリトリー = P1 / 右テリトリー = P2 として両者が
+        // 同時にタップできる。provider は両盤面分 (P1 / P2 の順) の
+        // 分類基準を返し、テリトリー数 2 を併せて登録する。各エリアの
+        // 上下ゾーンはそのプレイヤーの落下ブロック基準 (Issue #84)、
+        // 左右はそのプレイヤーのコンテナ (ビーカー) 中心基準。
+        // コンテナ中心はレイアウトから常に供給されるため、片方に
+        // fallingBlock が無くてもその側の左右判定は成立する
+        // (rect だけが null になる)。盤面サイズが未確定 (0) の盤面は
+        // そのエリアだけを利用不可 (centerPx: null) として返し、
+        // 健全な側の分類は維持する (provider 全体は落とさない)。
         // 対戦は横長ビュー専用なので viewW は VIEW_W 固定。
-        touch.setRegionResolver(
-          (x, _y, canvasCssWidthPx, _canvasCssHeightPx) =>
-            x < canvasCssWidthPx / 2 ? 'p1' : 'p2'
-        )
-        const versusTapProvider =
-          (
+        touch.setTapSplitProvider((canvasCssWidthPx, canvasCssHeightPx) => {
+          const areaFor = (
             board: typeof versusScene.p1,
-            boardX: 'p1BoardX' | 'p2BoardX'
-          ) =>
-          (canvasCssWidthPx: number, canvasCssHeightPx: number) => {
-            const falling = board.getState()?.fallingBlock ?? null
-            if (falling === null) return null
+            boardViewXPx: number,
+            boardViewYPx: number
+          ) => {
             const { width: boardW, height: boardH } = board.getBoardSize()
-            if (boardW === 0 || boardH === 0) return null
-            const layout = versusLayout(boardW, boardH)
-            const cells = fallingCells(falling)
-            return fallingBlockTapRect({
-              boardViewXPx: layout[boardX],
-              boardViewYPx: layout.boardY,
-              col: falling.col + pieceMinDCol(cells),
-              row: falling.row + pieceMinDRow(cells),
-              colSpan: pieceMaxDCol(cells) - pieceMinDCol(cells) + 1,
-              rowSpan: pieceMaxDRow(cells) - pieceMinDRow(cells) + 1,
-              cellSizePx: CELL_SIZE,
-              viewWPx: VIEW_W,
-              viewHPx: VIEW_H,
-              canvasCssWidthPx,
-              canvasCssHeightPx,
-            })
+            // サイズ未確定のエリアは利用不可として返す: このエリアの
+            // ポインタは TouchManager 側で画面半分ルールに落ちる。
+            if (boardW === 0 || boardH === 0) {
+              return { rect: null, centerPx: null }
+            }
+            const falling = board.getState()?.fallingBlock ?? null
+            const cells = falling === null ? null : fallingCells(falling)
+            return {
+              rect:
+                falling === null || cells === null
+                  ? null
+                  : fallingBlockTapRect({
+                      boardViewXPx,
+                      boardViewYPx,
+                      col: falling.col + pieceMinDCol(cells),
+                      row: falling.row + pieceMinDRow(cells),
+                      colSpan: pieceMaxDCol(cells) - pieceMinDCol(cells) + 1,
+                      rowSpan: pieceMaxDRow(cells) - pieceMinDRow(cells) + 1,
+                      cellSizePx: CELL_SIZE,
+                      viewWPx: VIEW_W,
+                      viewHPx: VIEW_H,
+                      canvasCssWidthPx,
+                      canvasCssHeightPx,
+                    }),
+              centerPx: containerCenterPx({
+                boardViewXPx,
+                boardWidthPx: boardW,
+                viewWPx: VIEW_W,
+                canvasCssWidthPx,
+              }),
+            }
           }
-        touch.setTapSplitProviderForRegion(
-          'p1',
-          versusTapProvider(versusScene.p1, 'p1BoardX')
-        )
-        touch.setTapSplitProviderForRegion(
-          'p2',
-          versusTapProvider(versusScene.p2, 'p2BoardX')
-        )
+          // レイアウトは両盤面共通の寸法から求める。片方のサイズが
+          // 未確定なら健全な方を使い、両方とも未確定のときだけ
+          // provider 全体を null にする (画面半分ルール)。
+          const p1Size = versusScene.p1.getBoardSize()
+          const p2Size = versusScene.p2.getBoardSize()
+          const size =
+            p1Size.width !== 0 && p1Size.height !== 0 ? p1Size : p2Size
+          if (size.width === 0 || size.height === 0) return null
+          const layout = versusLayout(size.width, size.height)
+          const p1 = areaFor(versusScene.p1, layout.p1BoardX, layout.boardY)
+          const p2 = areaFor(versusScene.p2, layout.p2BoardX, layout.boardY)
+          return { areas: [p1, p2] }
+        }, 2)
         activeUnsub = versusScene.attachInputs(keyboard, touch, () => {
           // S5/S6: Esc でタイトルへ戻る (戻るボタンと同一経路、Issue #134)。
           exitGameToTitle()
         })
         sound.playBgm('bgm-versus', { fadeMs: 500 })
         break
-      }
       case 'result':
-        touch.setRegionResolver(null)
         touch.setTapSplitProvider(null)
         if (resultScene) activeUnsub = resultScene.attachInputs(keyboard)
         // result は短い曲なのでループしない。
         sound.playBgm('bgm-result', { fadeMs: 500, loop: false })
         break
       case 'options':
-        touch.setRegionResolver(null)
         touch.setTapSplitProvider(null)
         activeUnsub = optionsScene.attachInputs(keyboard)
         // BGM は切り替えない (タイトルの bgm-title をそのまま鳴らし続ける)。
@@ -841,7 +876,10 @@ async function bootstrap(): Promise<void> {
     // (開始盤面は復元元が不明なため現在のお題にフォールバック)。
     if (restoreState) {
       runSelection = {
-        mode: restoreState.mode ?? 'puzzle',
+        // Issue #148: 復元 state のモードは gameModeOf で正規化する
+        // (未指定は timeAttack。旧 'puzzle' セーブは codec の読み込み時に
+        // timeAttack へ移行済みのため、ここでも同じ結果になる)。
+        mode: gameModeOf(restoreState),
         difficulty: restoreState.difficulty ?? 'easy',
       }
     }
@@ -882,9 +920,12 @@ async function bootstrap(): Promise<void> {
     // should#3 / immutable 規約の例外: s1/s2 は buildGameStateFromPuzzle か
     // createInitialGameState がここで新規生成した別オブジェクトなので、破壊的 mutate
     // しても外部の共有 state を書き換えない (GameState.ts の immutable 規約に抵触しない)。
-    for (const s of [s1, s2]) {
-      spawnNextBlock(s, Math.random)
-    }
+    // Issue #147: 新規対戦では共有列のシードを引き直してから、両者の
+    // 初期スポーンも共有ピース列で引く (両者同一内容になる)。スポーンの
+    // 実体は VersusScene 側が持ち、main は順序 (引き直し → 補充 →
+    // 初期化) だけを担う。
+    versusScene.beginNewMatch()
+    versusScene.spawnInitialBlocks(s1, s2)
     versusScene.initWithStates(s1, s2)
     // VersusScene は (versus.x, versus.y) を「中心」と見做すよう自身の中で
     // 中央寄せしているので、シーン位置のままで OK。

@@ -12,7 +12,8 @@
  * - 演出 (波紋・泡・横揺れ) は `BoardEffects` に委譲し、意味のあるイベント
  *   (`onEnterWater` / `onLand` / `onClear`) を発火するだけにする (Issue #57 / #68)
  * - 連鎖時の clear 演出フックと、(対戦用) 消去数の通知
- * - gameover への遷移検知 (終了条件は水面ルールのみ、Issue #83 でスコア制に是正)
+ * - 終端への遷移検知 (タイムアタックは 7 全消しで cleared、Issue #148。
+ *   それ以外は水面ルールの gameover のみ、Issue #83)
  *
  * 外部 (`GameScene` / `VersusScene`) は次を行う:
  * - `update(deltaMS)` を毎フレーム呼ぶ
@@ -42,12 +43,19 @@ import {
 } from '../physics/UnderwaterPhysics'
 import {
   canMoveFallingTo,
+  countSevens,
   findLandingRow,
   lockFallingBlock,
+  markGarbageBoardCell,
   type LockedCell,
 } from '../game/board'
 import { runChain, settleAfterLock } from '../game/ChainRunner'
-import { advanceElapsedMs, is777Clear, isTimeAttack } from '../game/mode'
+import {
+  lockDelayOnRestore,
+  refreshLockDelayOnAction,
+  stepLockDelay,
+} from '../game/lockDelay'
+import { advanceElapsedMs, isTimeAttackCleared } from '../game/mode'
 import {
   fallingCells,
   fallingLowestRow,
@@ -85,10 +93,10 @@ export interface PlayerBoardCallbacks {
    */
   onGameOver?: () => void
   /**
-   * タイムアタックで 777 を初めて達成し、ランが終了した直後に呼ばれる
-   * (Issue #108)。status は `'cleared'` (終端) に確定済みで、
-   * 経過時間は `state.elapsedMs` が結果になる。シングルは結果表示、
-   * 対戦は達成した側の勝ちとして扱う。
+   * タイムアタック (= お題ゲーム) で盤面の 7 をすべて消してクリアし、
+   * ランが終了した直後に呼ばれる (Issue #148)。status は `'cleared'`
+   * (終端) に確定済みで、経過時間は `state.elapsedMs` が結果になる。
+   * シングルは結果表示、対戦はクリアした側の勝ちとして扱う。
    */
   onTimeAttackComplete?: () => void
 }
@@ -172,6 +180,33 @@ export class PlayerBoard extends Container {
    */
   private airPhaseRemainingMs: number = 0
   /**
+   * ロックディレイの残り時間 (ms, Issue #141)。
+   *
+   * 着地しても即固定せず、このタイマーが尽きるまで固定を遅らせる。
+   * 進行・リセット・キャンセルの計算は純粋関数 (`src/game/lockDelay.ts`)
+   * に委ね、ここでは「残り時間」と「対象ブロックの参照」の保持だけを行う。
+   *
+   * 空中フェーズタイマーと同じく GameState には持たせないランタイム状態。
+   * 復元時は `initWithState` が `lockDelayOnRestore` で導出する (着地済み
+   * なら全量で再開 = 安全側)。対象ブロック (`lockDelayBlock`) への束縛は
+   * fast-fall ラッチ (Issue #105) と同じ考え方で、ブロックが差し替わったら
+   * update 側の照合で持ち越しを解除するため、次のピースへタイマーが
+   * 漏れることは構造的にない。
+   */
+  private lockDelayRemainingMs: number | null = null
+  /** ロックディレイが対象とする落下ブロックの参照 (Issue #141)。 */
+  private lockDelayBlock: FallingBlock | null = null
+  /**
+   * 復元で導出されたタイマーの着地フィードバックが未発火か (Issue #141)。
+   *
+   * `initWithState` で着地済みと導出されたピースは、タイマーが始動済みの
+   * 状態で復元されるため `stepLockDelay` の `justGrounded` が立たない。
+   * そのままだと着地音・着地演出が永久に発火しないため、復元時に本
+   * フラグを立て、最初の接地 update で着地フィードバックを 1 回だけ
+   * 発火させる (タイマー全量での再開 = 安全側、という復元方針と対)。
+   */
+  private lockDelayClickPending: boolean = false
+  /**
    * fast-fall ラッチ (Issue #84)。tryDrop で立ち、着地・スポーン・
    * 初期化で解除される。立っている間は毎 update の物理ステップ前に
    * fallingBlock.velocity が FAST_FALL_VELOCITY を下回らないよう
@@ -242,12 +277,6 @@ export class PlayerBoard extends Container {
    */
   private settleRemaining: BlockValue[] = []
   /**
-   * タイムアタックで 777 を達成済みか (Issue #108)。現在の連鎖
-   * シーケンス内で onClear が検知して立て、startChainSequence の
-   * 継続が終了処理に使う。initWithState とシーケンス開始時にリセット。
-   */
-  private timeAttackCompleted: boolean = false
-  /**
    * リザルト表示中の凍結 (Issue #150)。対戦で勝敗が確定したとき、
    * VersusScene が両盤面へ立てるランタイムフラグ (GameState には
    * 持たせない)。勝者側の盤面は status が 'playing' のまま終端しない
@@ -268,8 +297,19 @@ export class PlayerBoard extends Container {
    *
    * `garbageReceived` で 1..6 のお邪魔色を決めるのに使う。既定は `Math.random` だが、
    * テストや決定論的シミュレーションのために差し替え可能にしている。
+   * 対戦では VersusScene が共有お邪魔列の消費者を差し込む (Issue #147)。
    */
   private readonly rng: () => number
+
+  /**
+   * スポーン用乱数生成器 (Issue #147)。
+   *
+   * 連鎖後の次ピース補充 (`spawnNextBlock`) で使う。既定は `Math.random`
+   * で、シングルプレイの挙動は従来と変わらない。対戦では VersusScene が
+   * 共有ピース列の消費者を差し込み、両プレイヤーに同じ列が配られる。
+   * お邪魔用の `rng` とは別系統にし、一方の消費が他方をずらさない。
+   */
+  private readonly spawnRng: () => number
 
   /**
    * 連鎖 1 ステップごとの待機時間 (ms) の上書き (任意注入)。
@@ -283,11 +323,16 @@ export class PlayerBoard extends Container {
   constructor(
     private readonly callbacks: PlayerBoardCallbacks = {},
     soundManager: SoundManager | null = null,
-    options: { rng?: () => number; chainStepDelayMs?: number } = {}
+    options: {
+      rng?: () => number
+      spawnRng?: () => number
+      chainStepDelayMs?: number
+    } = {}
   ) {
     super()
     this.soundManager = soundManager
     this.rng = options.rng ?? Math.random
+    this.spawnRng = options.spawnRng ?? Math.random
     this.chainStepDelayMs = options.chainStepDelayMs
   }
 
@@ -300,7 +345,6 @@ export class PlayerBoard extends Container {
   initWithState(state: GameState): void {
     this.state = state
     this.frozenForResult = false
-    this.timeAttackCompleted = false
     this.isChaining = false
     // 連鎖シーケンスの所有権も手放す (Issue #87 レビュー S2)。旧 state の
     // 連鎖継続が残っていても、その ID は二度と所有者にならない。
@@ -317,6 +361,13 @@ export class PlayerBoard extends Container {
       state.fallingBlock !== null && state.fallingBlock.row <= SPAWN_ROW
         ? AIR_PHASE_MS
         : 0
+    // ロックディレイの復元 (Issue #141): 着地済みのピースは残り時間が
+    // 分からないため全量で再開し (即固定しない安全側)、浮いていれば
+    // タイマー無し。導出は純粋関数 lockDelayOnRestore に委ねる。
+    this.lockDelayRemainingMs = lockDelayOnRestore(state)
+    this.lockDelayBlock =
+      this.lockDelayRemainingMs !== null ? state.fallingBlock : null
+    this.lockDelayClickPending = this.lockDelayRemainingMs !== null
 
     if (this.renderer) {
       this.renderer.destroy({ children: true })
@@ -731,41 +782,114 @@ export class PlayerBoard extends Container {
           ? fallingLowestRow(state.fallingBlock)
           : null
 
-      const landingRow = findLandingRow(state)
+      // ロックディレイ (Issue #141): 着地しても即固定せず、タイマー
+      // (LOCK_DELAY_MS) が尽きてから従来の固定パスへ進む。タイマーの
+      // 進行・始動・満了・キャンセルの判定は純粋関数 stepLockDelay に
+      // 委ね、ここでは残り時間と対象ブロック参照の保持、着地位置への
+      // 静止、演出・音の発火、満了時の固定だけを行う。
+      //
+      // 対象ブロック束縛 (fast-fall ラッチ Issue #105 と同じ最終防衛線):
+      // 残り時間が別ブロックのものなら持ち越しとみなして捨てる。
       if (
-        landingRow !== null &&
-        state.fallingBlock !== null &&
-        state.fallingBlock.row >= landingRow
+        this.lockDelayRemainingMs !== null &&
+        this.lockDelayBlock !== state.fallingBlock
       ) {
-        const landedFalling = state.fallingBlock
-        const landedCol = landedFalling.col
-        const bottomCell = pieceBottomCell(fallingCells(landedFalling))
-        state.fallingBlock.row = landingRow
-        // 着地で fast-fall 状態 (ラッチ・長押し) を解除する (Issue #84 / #105)。
-        this.clearFastFall()
-        // Issue #143: 固定されたセル一覧を settle 対象として記録する
-        // (runBoardChain が連鎖開始前に消費する)。no-op 時は null。
-        this.pendingSettleCells = lockFallingBlock(state)
-        // lock の成否は fallingBlock の有無の変化で判定する (Issue #71
-        // レビュー N3)。既にはみ出しがある状態で別の満杯列に着地すると
-        // lockFallingBlock は no-op になり fallingBlock が残る。その場合、
-        // 固定されていないのに着地音・着水演出を出すのは不正確なので、
-        // block-land SFX と onLand は実際に固定できた場合にだけ出す。
-        const locked = state.fallingBlock === null
-        if (locked) {
-          // はみ出し着地 (最下セルが盤面より上, Issue #71) は水面より上で
-          // 水に触れていないため、着水スプラッシュ (onLand) は出さない。
-          // 多セルピースでは最下セルの着地位置を代表点にする (Issue #110)。
-          const bottomRow = landingRow + bottomCell.dRow
+        this.clearLockDelay()
+      }
+      const lockStep = stepLockDelay(
+        state,
+        this.lockDelayRemainingMs,
+        ticker.deltaMS
+      )
+      this.lockDelayRemainingMs = lockStep.remainingMs
+      if (lockStep.justGrounded) this.lockDelayBlock = state.fallingBlock
+      const groundedNow =
+        lockStep.justGrounded ||
+        lockStep.expired ||
+        lockStep.remainingMs !== null
+      // 復元で着地済みと導出されたピースは justGrounded が立たないため、
+      // 未発火フラグが残っていれば最初の接地 update を着地として扱う。
+      // 浮いた (タイマーがキャンセルされた) 場合はフラグも捨てる。
+      const touchdown =
+        lockStep.justGrounded || (this.lockDelayClickPending && groundedNow)
+      if (!groundedNow) this.lockDelayClickPending = false
+      if (groundedNow && state.fallingBlock !== null) {
+        // 着地中は着地行に静止させる。物理ステップが毎フレーム row を
+        // 着地行より下へ進めようとするため、ここで位置と速度を確定し、
+        // 猶予中のピースがめり込んだり速度を溜め込んだりしないように
+        // する (支えを失って再落下するときは速度 0 から落ち直す)。
+        const landingRow = findLandingRow(state)
+        if (landingRow !== null) {
+          state.fallingBlock.row = landingRow
+          state.fallingBlock.velocity = 0
+        }
+        if (touchdown) {
+          this.lockDelayClickPending = false
+          this.lockDelayBlock = state.fallingBlock
+          const landedFalling = state.fallingBlock
+          const landedCol = landedFalling.col
+          const bottomCell = pieceBottomCell(fallingCells(landedFalling))
+          // 着地で fast-fall 状態 (ラッチ・長押し) を解除する
+          // (Issue #84 / #105)。固定の瞬間ではなく着地の瞬間が解除点
+          // になる (猶予中に速度下限を持ち越さないため)。
+          this.clearFastFall()
+          // 着地音 (block-land) と着地演出 (onLand) は Issue #141 で
+          // 「着地の瞬間」に一本化した。旧仕様 (固定できた場合にだけ
+          // 出す、Issue #71 レビュー N3) とは変わるが、クリック音は
+          // 接地のフィードバックであり、固定の成否 (はみ出し重複での
+          // lock no-op 等) を待つと猶予ぶん遅れて不自然になるため。
+          // はみ出し着地 (最下セルが盤面より上, Issue #71) は水面より
+          // 上で水に触れていないため、着水スプラッシュ (onLand) は
+          // 従来通り出さない。多セルピースでは最下セルの着地位置を
+          // 代表点にする (Issue #110)。
+          const bottomRow = (landingRow ?? landedFalling.row) + bottomCell.dRow
           if (bottomRow >= 0) {
             this.boardEffects?.onLand(bottomRow, landedCol + bottomCell.dCol)
           }
           this.soundManager?.playSfx('block-land')
         }
-        // startChainSequence は lock が no-op でも起動する (現状維持)。
-        // 既存はみ出しの解消 (沈み込み) や水面ルールでの gameover 確定は
-        // この連鎖継続に依存しており、止めると自己回復が壊れるため。
-        this.startChainSequence()
+        if (lockStep.expired) {
+          // 固定は従来の lock パスそのまま (連鎖・着水/水面判定の
+          // at-lock 意味論は変えない)。対戦のお邪魔 settle も従来通り
+          // この固定後の連鎖シーケンス内でのみ起きるため、ターン境界の
+          // 規則は保たれる (固定が LOCK_DELAY_MS ぶん遅れるだけ)。
+          const expiringBlock = state.fallingBlock
+          // クリア判定のゲート用 (Issue #148 レビュー S1): 固定される
+          // 直前の 7 の個数を取る。countSevens は盤面 + はみ出しのみを
+          // 数え落下ピースを含まないため、固定前に取れば「お題として
+          // 最初から盤面にあった 7」だけが数えられ、固定したピース
+          // 自身の 7 がゲートを武装させることはない。ロックディレイの
+          // 猶予中は盤面が変化しない (連鎖も他の固定も走らない) ため、
+          // 着地時ではなく実際の固定の直前に取るのが正しい意味論になる。
+          const sevensAtSequenceStart = countSevens(state)
+          // Issue #143: 固定されたセル一覧を settle 対象として記録する
+          // (runBoardChain が連鎖開始前に消費する)。no-op 時は null で、
+          // その場合は下記の通りタイマーを尽きた状態で保持して固定を
+          // 再試行させるため、settle 対象もその再試行で改めて記録される。
+          this.pendingSettleCells = lockFallingBlock(state)
+          if (
+            state.fallingBlock !== null &&
+            state.fallingBlock === expiringBlock
+          ) {
+            // lock が no-op だった (Issue #71: はみ出し位置が既存はみ出し
+            // と重なる場合)。ピースは着地したままで、支えを失っても
+            // 再着地してもいないため、タイマーを捨ててしまうと次の
+            // update で justGrounded が再発し、着地音が二重に鳴って
+            // 全量の猶予がもう一度課されてしまう。代わりにタイマーを
+            // 尽きた状態 (残り 0・対象ブロック束縛は維持) で保持し、
+            // 連鎖継続の後、次 update で着地音なし・追加の猶予なしに
+            // 固定を再試行させる (残り 0 は次の step で即 expired になる)。
+            this.lockDelayRemainingMs = 0
+            this.lockDelayBlock = expiringBlock
+            this.lockDelayClickPending = false
+          } else {
+            this.clearLockDelay()
+          }
+          // startChainSequence は lock が no-op でも起動する (現状維持)。
+          // 既存はみ出しの解消 (沈み込み) や水面ルールでの gameover 確定は
+          // この連鎖継続に依存しており、止めると自己回復が壊れるため。
+          this.startChainSequence(sevensAtSequenceStart)
+        }
       }
     }
 
@@ -835,14 +959,6 @@ export class PlayerBoard extends Container {
         // 相手盤面へのお邪魔転送に漏れてしまう。state の同一性で判定する
         // ため、シングルプレイ側の (見た目だけの) 漏れも同時に防げる。
         if (this.state !== state) return
-        // タイムアタックの 777 判定 (Issue #108): onClear は clearCells の
-        // 直前に呼ばれるため、state は消去前の盤面であり、純粋関数
-        // is777Clear で「このステップが 777 を含むか」を判定できる。
-        // 達成したら shouldStopAfterStep でこのステップ限りで連鎖を
-        // 打ち切り、シーケンス継続側がランを終了させる。
-        if (isTimeAttack(state) && is777Clear(state, positions)) {
-          this.timeAttackCompleted = true
-        }
         // 相変化ゴースト (Issue #64 must#1): 消去位置は ChainRunner が
         // 既に知っているので、Renderer にはフレーム差分で推測させず
         // ここで明示的に渡す。onClear は clearCells の直前に呼ばれるため、
@@ -863,9 +979,6 @@ export class PlayerBoard extends Container {
         this.soundManager?.playSfx('block-clear')
         if (chainLevel >= 2) this.soundManager?.playSfx('chain-up')
       },
-      // Issue #108: 777 を達成したステップで連鎖を打ち切る
-      // (ラン終了の定義は src/game/mode.ts の冒頭コメント参照)。
-      shouldStopAfterStep: () => this.timeAttackCompleted,
     }).then(() => undefined)
   }
 
@@ -959,6 +1072,10 @@ export class PlayerBoard extends Container {
         return
       }
       state.board[landingRow][col] = value
+      // お邪魔由来マーク (Issue #159): 盤面へ入ったお邪魔は値によらず
+      // 灰色で描く。以後このマークは重力・連鎖の移動に値と一緒に追随し、
+      // 消去で一緒に消える (src/game/board.ts の移動系関数が運ぶ)。
+      markGarbageBoardCell(state, landingRow, col)
       placed++
     })
     return { placed, unplaced }
@@ -978,18 +1095,30 @@ export class PlayerBoard extends Container {
 
   /**
    * 着水後の連鎖を起動 (mutate)。
-   * 連鎖完了 → 保留お邪魔の落下・連鎖解決 → 確定盤面での水面ルール判定
+   * 連鎖完了 → (タイムアタックはクリア判定) → 保留お邪魔の落下・連鎖
+   * 解決 → (同クリア判定) → 確定盤面での水面ルール判定
    * → 次ブロックスポーン。
    */
   /**
-   * タイムアタックの 777 達成でランを終了させる (Issue #108)。
-   * 達成済みなら status を終端 (`'cleared'`) に確定し true を返す。
-   * お邪魔 settle・水面判定・次スポーンのいずれよりも前に呼ぶこと
-   * (達成が水面ルールより優先される — 同じ連鎖で両方が起きても
-   * 777 達成の勝ち/記録として終了する)。
+   * タイムアタック (= お題ゲーム) のクリアでランを終了させる
+   * (Issue #148)。盤面の 7 がすべて消えていれば status を終端
+   * (`'cleared'`) に確定し true を返す。判定は純粋関数
+   * `isTimeAttackCleared` に委ねる。
+   * 水面判定・次スポーンより前に呼ぶこと (クリアが水面ルールより
+   * 優先される — 同じ連鎖で両方が起きてもクリアの勝ち/記録として
+   * 終了する。Issue #83 以前のクリア判定と同じ優先順位)。
    */
-  private finishTimeAttackIfCompleted(state: GameState, seq: number): boolean {
-    if (!this.timeAttackCompleted) return false
+  private finishTimeAttackIfCleared(
+    state: GameState,
+    seq: number,
+    sevensAtSequenceStart: number
+  ): boolean {
+    // トリガーとなったピースが固定される前の時点で 7 が無かった
+    // 盤面はクリアにしない (isTimeAttackCleared のコメント参照:
+    // 最後の 7 が消えた瞬間がクリアであり、最初から無いのは
+    // お題として成立していない)。
+    if (sevensAtSequenceStart <= 0) return false
+    if (!isTimeAttackCleared(state)) return false
     state.status = 'cleared'
     this.endChainSequence(seq)
     this.soundManager?.playSfx('puzzle-cleared')
@@ -997,10 +1126,21 @@ export class PlayerBoard extends Container {
     return true
   }
 
-  private startChainSequence(): void {
+  /**
+   * @param sevensAtSequenceStart クリア判定のゲート用: トリガーと
+   * なったピースが固定される直前に呼び出し側 (着地パス / ハード
+   * ドロップ) が取った残り 7 の個数。固定後に取ると、固定した
+   * ピース自身の 7 がゲートを武装させてしまい、そのピースの 7 が
+   * 同連鎖で全て消えただけで (お題の 7 が最初から無い盤面でも)
+   * クリアと誤判定する (Issue #148 レビュー S1)。countSevens は
+   * 盤面 + はみ出しのみを数え落下ピースを含まないため、固定前に
+   * 取ればお題として最初からあった 7 だけが数えられる。連鎖・
+   * settle の消去でしか 7 は減らないため、ゲートが 1 以上で
+   * 終了時に 0 なら「このシーケンスで最後の 7 が消えた」と言える。
+   */
+  private startChainSequence(sevensAtSequenceStart: number): void {
     const state = this.state
     if (state === null) return
-    this.timeAttackCompleted = false
 
     const seq = ++this.chainSeqCounter
     this.chainSeq = seq
@@ -1012,14 +1152,15 @@ export class PlayerBoard extends Container {
           return
         }
 
-        // タイムアタック (Issue #108): 777 達成で即終了。お邪魔 settle や
-        // 水面判定より優先する。
-        if (this.finishTimeAttackIfCompleted(state, seq)) return
+        // タイムアタック (Issue #148): 自分の連鎖で盤面の 7 をすべて
+        // 消していたらクリアで終了。お邪魔 settle や水面判定より優先する。
+        if (this.finishTimeAttackIfCleared(state, seq, sevensAtSequenceStart))
+          return
 
         // リザルト表示中の凍結 (Issue #150): 対戦で相手側の決着により
         // 凍結された盤面は、進行中だった連鎖の継続で settle・水面判定・
         // 次スポーンへ進まない (最終盤面は決着時点のまま保つ)。ただし
-        // 自盤面の 777 達成の確定 (上の finishTimeAttackIfCompleted) は
+        // 自盤面のクリア確定 (上の finishTimeAttackIfCleared) は
         // 凍結より優先する: 同時達成でも自盤面の status は 'cleared' に
         // 確定し、勝敗通知だけが VersusScene の先着で抑止される
         // (TD108-VS-05)。決着を起こした側自身の継続は、コールバック
@@ -1045,16 +1186,19 @@ export class PlayerBoard extends Container {
           return
         }
 
-        // お邪魔由来の連鎖で 777 が成立した場合も同じく終了する
-        // (Issue #108。自盤面で起きた消去である点は変わらない)。
-        if (this.finishTimeAttackIfCompleted(state, seq)) return
+        // お邪魔由来の連鎖で最後の 7 が消えた場合も同じくクリアで
+        // 終了する (Issue #148。自盤面で起きた消去である点は変わらない)。
+        if (this.finishTimeAttackIfCleared(state, seq, sevensAtSequenceStart))
+          return
 
-        // 終端 status (gameover) の確定はこの連鎖継続内でのみ行う。
+        // 終端 status (cleared / gameover) の確定はこの連鎖継続内でのみ行う。
         // VersusScene の settled 先着不変条件 (引き分け不在・Issue #60) がこれに
         // 依存しているため、同期的な gameover パス等を足すときは onDraw 撤去判断を
         // 再検討すること。
-        // Issue #83: 合計 7 の消去は得点にのみ効き、ターゲット 7 を全消ししても
-        // ゲームは終わらない (スコア制)。終了条件は下の水面ルールのみ。
+        // Issue #83 / #148: スコアアタックでは合計 7 の消去は得点にのみ
+        // 効き、7 を全消ししてもゲームは終わらない。タイムアタックの
+        // クリアは上の分岐が担い、ここまで来たランの終了条件は下の
+        // 水面ルールのみ。
 
         // 水面ルール (Issue #71 + #83): お邪魔の落下・連鎖解決まで全て終わり
         // 盤面が確定した時点で判定する。はみ出しブロックが残っているか、
@@ -1073,7 +1217,7 @@ export class PlayerBoard extends Container {
         // スポーンは空中へ常に行う (スポーン不能による gameover は廃止)。
         // fallingBlock が残っている異常系でのみ false になりうるが、その場合は
         // スポーンせず通常ループへ戻す (終端 status はここでは確定しない)。
-        if (!spawnNextBlock(state)) {
+        if (!spawnNextBlock(state, this.spawnRng)) {
           this.endChainSequence(seq)
           return
         }
@@ -1086,6 +1230,8 @@ export class PlayerBoard extends Container {
             : null
         // 新ブロックへ fast-fall 状態を持ち越さない (Issue #84 / #105)。
         this.clearFastFall()
+        // 新ブロックへロックディレイを持ち越さない (Issue #141)。
+        this.clearLockDelay()
         // 新ブロックは空中フェーズから始まる (Issue #71)。
         this.airPhaseRemainingMs = AIR_PHASE_MS
         this.soundManager?.playSfx('block-spawn')
@@ -1114,6 +1260,9 @@ export class PlayerBoard extends Container {
     const newCol = falling.col + deltaCol
     if (!canMoveFallingTo(state, newCol)) return
     falling.col = newCol
+    // ロックディレイ (Issue #141): 接地中の成功した移動はタイマーを
+    // リセットする。移動で支えを失った場合はキャンセルされる。
+    this.refreshLockDelayAfterAction()
   }
 
   /**
@@ -1211,6 +1360,34 @@ export class PlayerBoard extends Container {
     this.fastFallHeldBlock = null
   }
 
+  /** ロックディレイのタイマーと対象ブロック参照を解除する (Issue #141)。 */
+  private clearLockDelay(): void {
+    this.lockDelayRemainingMs = null
+    this.lockDelayBlock = null
+    this.lockDelayClickPending = false
+  }
+
+  /**
+   * 接地中に成功した移動・回転の後のタイマー調整 (Issue #141)。
+   *
+   * 計算は純粋関数 refreshLockDelayOnAction に委ねる: 接地したままなら
+   * 全量リセット (上限なし)、支えを失って浮いたらキャンセル。タイマーが
+   * 動いていない (未着地) ときは何もしない — 着地の始動と着地音は
+   * update 側の stepLockDelay が担う。
+   */
+  private refreshLockDelayAfterAction(): void {
+    const state = this.state
+    if (state === null || this.lockDelayRemainingMs === null) return
+    this.lockDelayRemainingMs = refreshLockDelayOnAction(
+      state,
+      this.lockDelayRemainingMs
+    )
+    if (this.lockDelayRemainingMs === null) {
+      this.lockDelayBlock = null
+      this.lockDelayClickPending = false
+    }
+  }
+
   /** fast-fall 状態 (ラッチ・長押し) を対象ブロック参照ごと全て解除する。 */
   private clearFastFall(): void {
     this.fastFallLatched = false
@@ -1264,6 +1441,8 @@ export class PlayerBoard extends Container {
    *   - lockFallingBlock が実際に固定した場合 (fallingBlock が消えた
    *     場合) のみ、着地行 >= 0 で onLand と block-land SFX を出す
    *     (通常パスの「lock が no-op のとき演出・音を出さない」規則)。
+   *     ただしロックディレイ中のピースは着地の瞬間に発火済みのため、
+   *     ここでは再発火しない (Issue #141 レビュー)。
    *   - startChainSequence は lock が no-op でも起動する (通常パスと
    *     同じ現行規則。終端 status の確定は従来通り連鎖継続内のみ)。
    *   - fast-fall ラッチは着地で解除する。
@@ -1303,10 +1482,27 @@ export class PlayerBoard extends Container {
     falling.row = landingRow
     // 着地で fast-fall 状態 (ラッチ・長押し) を解除する (Issue #84 / #105)。
     this.clearFastFall()
+    // ロックディレイ (Issue #141) 中のピースは、タイマー始動時 (着地の
+    // 瞬間) に着地音・着地演出を既に発火済みである。そのピースをここで
+    // 固定しても着地フィードバックを二重に出さない。ただし復元で導出
+    // されたタイマーは着地フィードバックが未発火 (lockDelayClickPending)
+    // なので、その場合は従来通りここで発火する。
+    const touchdownFeedbackFired =
+      this.lockDelayRemainingMs !== null &&
+      this.lockDelayBlock === falling &&
+      !this.lockDelayClickPending
+    // ハードドロップはロックディレイ (Issue #141) を経由せず即固定する。
+    // 接地中でタイマーが回っているピースへのハードドロップも同様で、
+    // タイマーはここで破棄する (固定後のピースに残さない)。
+    this.clearLockDelay()
+    // クリア判定のゲート用 (Issue #148 レビュー S1): 通常着地パスと
+    // 同じく、固定される直前の 7 の個数を取る (countSevens は落下
+    // ピースを含まないため、お題として最初からあった 7 だけが数えられる)。
+    const sevensAtSequenceStart = countSevens(state)
     // Issue #143: 通常着地パスと同じく、固定されたセルを settle 対象に記録。
     this.pendingSettleCells = lockFallingBlock(state)
     const locked = state.fallingBlock === null
-    if (locked) {
+    if (locked && !touchdownFeedbackFired) {
       // はみ出し着地 (最下セルが盤面より上) は通常パスと同様 onLand を出さない。
       if (bottomRow >= 0) {
         this.boardEffects?.onLand(bottomRow, landedCol + bottomCell.dCol)
@@ -1318,7 +1514,7 @@ export class PlayerBoard extends Container {
     // 次フレームの prevRow になり、着水の誤発火・不発火を防ぐ)。
     this.prevFallingRow =
       state.fallingBlock !== null ? fallingLowestRow(state.fallingBlock) : null
-    this.startChainSequence()
+    this.startChainSequence(sevensAtSequenceStart)
     // 飛行中のハードドロップは、その場で飛行と描画抑止を終える
     // (Issue #103 レビュー round 2 should-2)。ロックされたブロックは
     // 確定セルとして描かれるため、飛行プレビューとの二重表示を防ぐ。
@@ -1341,7 +1537,12 @@ export class PlayerBoard extends Container {
     if (state.status !== 'playing') return
     if (this.isChaining) return
     if (state.fallingBlock === null) return
-    rotateFallingBlock(state, direction)
+    // ロックディレイ (Issue #141): 接地中の成功した回転はタイマーを
+    // リセットする。回転で支えを失った場合はキャンセルされる。
+    // 回転に失敗した場合はタイマーに触れない。
+    if (rotateFallingBlock(state, direction)) {
+      this.refreshLockDelayAfterAction()
+    }
   }
 
   /**
@@ -1442,6 +1643,7 @@ export class PlayerBoard extends Container {
   /** PIXI の destroy をオーバーライドして state を解放する。 */
   override destroy(options?: Parameters<Container['destroy']>[0]): void {
     this.clearFastFall()
+    this.clearLockDelay()
     this.boardEffects?.destroy(options)
     this.plate?.destroy()
     this.condensation?.destroy(options)

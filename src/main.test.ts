@@ -197,9 +197,33 @@ describe('main.ts 静的ガード (Issue #134)', () => {
     )
   })
 
+  it('TD148-S01: 復元時のラン選択は gameModeOf(restoreState) で導出される (SAVE-06 の静的ガード)', () => {
+    // bootstrap は import して単体テストできないため、復元 state の
+    // モード正規化が gameModeOf 経由であることだけを静的に固定する
+    // (振る舞い自体は codec + bootPlan + gameModeOf の各テストが担う)。
+    expect(mainSource).toContain('mode: gameModeOf(restoreState)')
+    expect(mainSource).toMatch(/from '\.\/game\/mode'/)
+    expect(mainSource).toContain('gameModeOf')
+  })
+
   it("BB134-S08: M キー (cmd === 'mute') が sound.toggleMute() に配線されている (G1b)", () => {
     expect(mainSource).toMatch(/cmd === 'mute'\) sound\.toggleMute\(\)/)
     expect(mainSource.match(/sound\.toggleMute\(\)/g)).toHaveLength(1)
+  })
+})
+
+describe('main.ts の対戦開始配線 (Issue #147)', () => {
+  it('TD147-20: startVersus は beginNewMatch → spawnInitialBlocks → initWithStates の順で呼ぶ', () => {
+    // 順序が契約: シード引き直しは初期スポーンより前、初期スポーンは
+    // 初期化 (空中フェーズ判定) より前。テキストレベルの固定であり、
+    // 振る舞いの等価性はシーン側の TD147-03/08/09 が担保する。
+    const body = functionBody(mainSource, 'function startVersus(): void')
+    const iBegin = body.indexOf('versusScene.beginNewMatch()')
+    const iSpawn = body.indexOf('versusScene.spawnInitialBlocks(s1, s2)')
+    const iInit = body.indexOf('versusScene.initWithStates(s1, s2)')
+    expect(iBegin).toBeGreaterThanOrEqual(0)
+    expect(iSpawn).toBeGreaterThan(iBegin)
+    expect(iInit).toBeGreaterThan(iSpawn)
   })
 })
 

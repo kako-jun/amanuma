@@ -11,7 +11,7 @@
  * を固定する。Texture.from はモックし、描画呼び出しだけを記録する。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { CELL_SIZE } from '../../constants/colors'
+import { CELL_SIZE, GARBAGE_BLOCK_COLOR } from '../../constants/colors'
 
 vi.mock('pixi.js', () => ({
   Texture: {
@@ -190,5 +190,80 @@ describe('glassBlock', () => {
     const second = mod.getGlassBlockTexture(3)
     expect(first).not.toBeNull()
     expect(second).toBe(first)
+  })
+})
+
+describe('glassBlock のお邪魔テクスチャ (Issue #159)', () => {
+  beforeEach(() => {
+    vi.resetModules()
+    vi.restoreAllMocks()
+  })
+
+  function stubCanvas(rec: CtxRecorder): void {
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: vi.fn(() => rec.ctx),
+    }
+    vi.spyOn(document, 'createElement').mockImplementation(
+      () => canvas as unknown as HTMLElement
+    )
+  }
+
+  // GARBAGE_BLOCK_COLOR = 0x9aa0a6 = rgb(154, 160, 166) を通常ブロックと
+  // 同じ生成式 (lighten 0.3 / darken 0.02 / darken 0.42、α 0.5/0.44/0.6)
+  // に通した本体グラデーションの停止点。
+  const EXPECTED_BODY_STOPS = [
+    'rgba(184,189,193,0.5)',
+    'rgba(151,157,163,0.44)',
+    'rgba(89,93,96,0.6)',
+  ]
+  // エンボス数字の彫り本体は darken 0.74・不透明: rgb(40, 42, 43)。
+  const EXPECTED_EMBOSS = 'rgba(40,42,43,1)'
+
+  it('G159-P03: getGarbageGlassBlockTexture(v) は全値で GARBAGE_BLOCK_COLOR 由来の同一グラデーションを持ち、数字だけが値ごとに変わる', async () => {
+    // 色定数そのものが前提と一致していることも固定する。
+    expect(GARBAGE_BLOCK_COLOR).toBe(0x9aa0a6)
+    const rec = makeCtxRecorder()
+    stubCanvas(rec)
+    const mod = await import('./glassBlock')
+    const bodyStopsPerValue: string[][] = []
+    for (const v of [1, 2, 3, 4, 5, 6] as const) {
+      const gradBefore = rec.gradients.length
+      const textBefore = rec.fillTexts.length
+      const texture = mod.getGarbageGlassBlockTexture(v)
+      expect(texture).not.toBeNull()
+      // この呼び出しで最初に作られる線形グラデーションが本体。
+      const body = rec.gradients[gradBefore]
+      bodyStopsPerValue.push(body.stops.map(([, color]) => color))
+      // 数字は光 rim / 影 rim / 彫り本体の 3 度描きで、全て String(v)。
+      const texts = rec.fillTexts.slice(textBefore)
+      expect(texts.map(f => f.text)).toEqual([
+        String(v),
+        String(v),
+        String(v),
+      ])
+      expect(texts[2].fillStyle).toBe(EXPECTED_EMBOSS)
+    }
+    // 本体グラデーションは値によらず全て同一で、通常色ではなくグレー由来。
+    for (const stops of bodyStopsPerValue) {
+      expect(stops).toEqual(EXPECTED_BODY_STOPS)
+    }
+  })
+
+  it('G159-P03b: お邪魔テクスチャは通常テクスチャと別物で、再取得ではキャッシュの同一オブジェクトを返す', async () => {
+    const rec = makeCtxRecorder()
+    stubCanvas(rec)
+    const mod = await import('./glassBlock')
+    const garbage = mod.getGarbageGlassBlockTexture(3)
+    const normal = mod.getGlassBlockTexture(3)
+    expect(garbage).not.toBeNull()
+    expect(normal).not.toBeNull()
+    expect(garbage).not.toBe(normal)
+    // キャッシュ: 再取得は再生成せず同一オブジェクトを返し、
+    // Canvas 描画 (グラデーション生成) も増えない。
+    const gradCount = rec.gradients.length
+    expect(mod.getGarbageGlassBlockTexture(3)).toBe(garbage)
+    expect(rec.gradients.length).toBe(gradCount)
   })
 })

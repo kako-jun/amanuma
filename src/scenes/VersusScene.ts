@@ -8,16 +8,27 @@
  * MVP 仕様 (Issue #21):
  * - お邪魔送信レート: `floor(消去数 / 3)` (PlayerBoard 側で決定)。
  * - 勝敗判定: 相手が gameover になったら勝ち (Issue #83 で一本化)。
+ *
+ * 対戦の公平性 (Issue #147):
+ * - 初期盤面は同一お題から構築するため両者で同一内容 (参照は独立)。
+ * - 落下ピースの列とお邪魔の値は、マッチシードから作る共有列
+ *   (`src/game/sharedSequence.ts`) を両盤面が消費者カーソルで引く。
+ *   片方が速く進んでも相手の列はずれず、お邪魔列とピース列は互いに
+ *   干渉しない。リスタートは同じマッチシードで列を巻き戻し、開始時と
+ *   同じ列を配り直す。タイトルから新規に対戦を始める場合は
+ *   `beginNewMatch()` が新しいシードを引き直す。
+ * - 対戦の state は永続化されない (保存・復元はシングル専用) ため、
+ *   列の途中位置をセーブへ載せる仕組みは持たない。
  * - スコアは `runChain` が両盤面とも集計しており (GameState.score)、
  *   Issue #109 で各プレイヤーのニキシー管表示 (スコア + 差分) と
  *   共有の経過時間表示を追加した。
  *
  * 入力割り当て:
- * - P1: KeyboardCommand (← → ↓) → 左の盤面
- * - P2: 物理キーが足りないので、本 Issue ではキーボード制御は P1 のみ。
- *   P2 にもタイマー駆動の物理は流すため、操作なしだとブロックは自然落下で
- *   沈み続け、最終的に列が埋まって `gameover` → P1 の不戦勝になる。
- *   2 盤面が並ぶ絵の確認用 MVP であり、ゲームバランスとしては未完成。
+ * - キーボード: KeyboardCommand (← → ↓) → P1 の盤面のみ (P2 の
+ *   キーバインドは無い)。
+ * - タッチ: Issue #144 でローカル 2 人プレイ対応。画面中心を境界と
+ *   するテリトリー (左 = P1 / 右 = P2) ごとに独立に分類され、
+ *   各プレイヤーが自分の盤面を操作する (詳細は `attachInputs`)。
  *
  * 将来 (Phase 3 後):
  * - P2 キーバインド (WASD) もしくは CPU AI / ネット対戦
@@ -30,6 +41,12 @@ import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import type { GameState } from '../types/GameState'
 import { spawnNextBlock } from '../game/spawn'
+import {
+  createVersusSharedStreams,
+  generateMatchSeed,
+  resetVersusSharedStreams,
+  type VersusSharedStreams,
+} from '../game/sharedSequence'
 import { scoreGainForClear } from '../game/scoreDisplay'
 import { UI_P1, UI_P2 } from '../constants/colors'
 import {
@@ -50,11 +67,11 @@ export interface VersusSceneCallbacks {
   /** P2 が勝った直後に呼ばれる。 */
   onP2Win?: () => void
   /**
-   * タイムアタックで P1 が先に 777 を達成して勝った直後に呼ばれる
-   * (Issue #108)。未指定なら `onP1Win` で代替する。
+   * タイムアタックで P1 が先にクリア (7 全消し) して勝った直後に
+   * 呼ばれる (Issue #148)。未指定なら `onP1Win` で代替する。
    */
   onP1TimeAttackWin?: () => void
-  /** タイムアタックで P2 が先に 777 を達成して勝った直後に呼ばれる。 */
+  /** タイムアタックで P2 が先にクリア (7 全消し) して勝った直後に呼ばれる。 */
   onP2TimeAttackWin?: () => void
 }
 
@@ -109,14 +126,41 @@ export class VersusScene extends Container {
   private settled: boolean = false
   /** R (restart) 用の state 供給源 (Issue #87)。未注入なら R は無視。 */
   private restartSource: VersusRestartSource | null = null
+  /**
+   * 対戦の共有列 (Issue #147)。ピース列とお邪魔値列の 2 本の
+   * サブストリームを持ち、各盤面には消費者 (専用カーソル付き rng) を
+   * 1 本ずつ配る。消費者関数そのものは生成時に作って固定し、列の
+   * 巻き戻し・差し替えはストリーム側の reset で行うため、盤面への
+   * 配線は対戦中ずっと変わらない。
+   */
+  private readonly sharedStreams: VersusSharedStreams
+  /** P1 用のピース列消費者 (初期スポーンと盤面内スポーンで共有)。 */
+  private readonly p1PieceRng: () => number
+  /** P2 用のピース列消費者。 */
+  private readonly p2PieceRng: () => number
+  /**
+   * 現在のマッチシード (Issue #147)。リスタートはこのシードで列を
+   * 巻き戻すため、同じ列が配り直される。新規対戦 (`beginNewMatch`)
+   * では、オプションで固定されていない限り引き直す。
+   */
+  private matchSeed: number
+  /** テスト等でシードが固定されているか (true なら引き直さない)。 */
+  private readonly matchSeedPinned: boolean
 
   constructor(
     callbacks: VersusSceneCallbacks = {},
     soundManager: SoundManager | null = null,
-    options: { chainStepDelayMs?: number } = {}
+    options: { chainStepDelayMs?: number; matchSeed?: number } = {}
   ) {
     super()
     this.callbacks = callbacks
+    this.matchSeedPinned = options.matchSeed !== undefined
+    this.matchSeed = options.matchSeed ?? generateMatchSeed()
+    this.sharedStreams = createVersusSharedStreams(this.matchSeed)
+    this.p1PieceRng = this.sharedStreams.piece.createConsumer()
+    this.p2PieceRng = this.sharedStreams.piece.createConsumer()
+    const p1GarbageRng = this.sharedStreams.garbage.createConsumer()
+    const p2GarbageRng = this.sharedStreams.garbage.createConsumer()
 
     // P1 (緑) / P2 (アンバー) のラベル。DESIGN.md 4.5 Player Indicators。
     this.p1Label = new Text({
@@ -175,11 +219,16 @@ export class VersusScene extends Container {
           this.transferGarbage(this.p1, this.p2)
         },
         onGameOver: () => this.handleEnd('p1'),
-        // タイムアタック対戦 (Issue #108): 先に 777 を達成した側の勝ち。
+        // タイムアタック対戦 (Issue #148): 先にクリアした側の勝ち。
         onTimeAttackComplete: () => this.handleTimeAttackWin('p1'),
       },
       soundManager,
-      { chainStepDelayMs: options.chainStepDelayMs }
+      {
+        chainStepDelayMs: options.chainStepDelayMs,
+        // Issue #147: ピース列・お邪魔値列とも共有列の消費者を配る。
+        rng: p1GarbageRng,
+        spawnRng: this.p1PieceRng,
+      }
     )
     this.p2 = new PlayerBoard(
       {
@@ -191,7 +240,11 @@ export class VersusScene extends Container {
         onTimeAttackComplete: () => this.handleTimeAttackWin('p2'),
       },
       soundManager,
-      { chainStepDelayMs: options.chainStepDelayMs }
+      {
+        chainStepDelayMs: options.chainStepDelayMs,
+        rng: p2GarbageRng,
+        spawnRng: this.p2PieceRng,
+      }
     )
 
     // 仮配置 (initWithStates で再配置する)。
@@ -201,6 +254,42 @@ export class VersusScene extends Container {
     this.p2.y = 0
     this.addChild(this.p1)
     this.addChild(this.p2)
+  }
+
+  /** 現在のマッチシード (Issue #147)。テスト・観測用。 */
+  getMatchSeed(): number {
+    return this.matchSeed
+  }
+
+  /**
+   * 新規の対戦を開始する前に共有列を引き直す (Issue #147)。
+   *
+   * シードがオプションで固定されていない限り新しいマッチシードを
+   * 1 つ引き、ピース列・お邪魔値列の両方をその列の先頭へ巻き戻す
+   * (全消費者のカーソルも 0 に戻る)。タイトル / リザルトからの新規
+   * 開始 (`main.ts` の `startVersus`) が、初期スポーンの前に呼ぶ。
+   * R リスタートは本メソッドではなく同じシードでの巻き戻しを使う
+   * (`restart` 参照) ため、開始時と同じ列がそのまま配り直される。
+   */
+  beginNewMatch(): void {
+    if (!this.matchSeedPinned) {
+      this.matchSeed = generateMatchSeed()
+    }
+    resetVersusSharedStreams(this.sharedStreams, this.matchSeed)
+  }
+
+  /**
+   * 両 state へ最初の fallingBlock を共有ピース列から補充する
+   * (Issue #147)。
+   *
+   * 各盤面の消費者で引くため、両者の最初のピースと Next キューの
+   * 補充分は同一内容になり、カーソルはそのまま各盤面のスポーン用
+   * rng (同じ消費者) へ引き継がれる。`initWithStates` の前に呼ぶ
+   * こと (初期化側が fallingBlock を見て空中フェーズを決めるため)。
+   */
+  spawnInitialBlocks(p1State: GameState, p2State: GameState): void {
+    spawnNextBlock(p1State, this.p1PieceRng)
+    spawnNextBlock(p2State, this.p2PieceRng)
   }
 
   /**
@@ -336,14 +425,15 @@ export class VersusScene extends Container {
   /**
    * KeyboardManager / TouchManager の購読。
    *
-   * 本 Issue ではキーボードは P1 のみ操作可能 (P2 はキー未割当)。
-   * P2 はオートプレイなしだが、画面右半分の自領域へのタッチで操作できる。
+   * キーボードは P1 のみ操作可能 (← → ↓ 等)。P2 はキーボードでは
+   * 操作できない。
+   * タッチは Issue #144 でローカル 2 人プレイ対応になった: TouchManager
+   * が画面中心を境界とするテリトリー (エリア 0 = P1 / エリア 1 = P2)
+   * 付きでコマンドを通知し、ここでエリアに対応するプレイヤーの盤面へ
+   * 振り分ける。両テリトリーの同時タップは独立に届く。
    *
    * S5/S6: Esc (`cancel`) はゲーム中タイトルへ戻すフックを叩く。
-   * N22: TouchManager も任意で受け取り、タッチを通せるようにする。
-   * Issue #142: タッチは領域 (regionId) で振り分ける。'p2' は P2 の盤面、
-   * それ以外 (既定領域・'p1') は P1 の盤面へ送るため、画面右半分への
-   * タッチで P2 を操作できる。
+   * N22: TouchManager も任意で受け取り、タッチを盤面操作に通せるようにする。
    *
    * @param keyboard キーボード入力 Manager。
    * @param touch 任意の TouchManager。null で無効化。
@@ -390,15 +480,11 @@ export class VersusScene extends Container {
       }
     }
     unsubs.push(keyboard.onCommand(keyHandler))
-    // P2 が長押し fast-fall 中か (配線経由の dropStart / dropEnd で追跡
-    // する)。購読解除時の後始末で使う (下記)。
-    let p2FastFallHeld = false
     if (touch) {
-      const touchHandler = (cmd: TouchCommand, regionId: string): void => {
-        // 領域で対象盤面を決める (Issue #142): 'p2' のみ P2、それ以外
-        // (既定領域・'p1') は P1。既定領域を P1 に倒すことで、領域を
-        // 使わない従来の配線・テストもそのまま P1 操作になる。
-        const board = regionId === 'p2' ? this.p2 : this.p1
+      // タッチはエリア (テリトリー) に対応するプレイヤーへ振り分ける
+      // (Issue #144)。エリア 0 = P1、エリア 1 = P2。
+      const touchHandler = (cmd: TouchCommand, areaIndex: number): void => {
+        const board = areaIndex === 1 ? this.p2 : this.p1
         switch (cmd) {
           case 'left':
             board.tryMove(-1)
@@ -411,11 +497,9 @@ export class VersusScene extends Container {
             break
           case 'dropStart':
             // ブロック下の長押し: 押している間だけ加速 (Issue #105)。
-            if (board === this.p2) p2FastFallHeld = true
             board.startFastFall()
             break
           case 'dropEnd':
-            if (board === this.p2) p2FastFallHeld = false
             board.endFastFall()
             break
           case 'hardDrop':
@@ -435,14 +519,12 @@ export class VersusScene extends Container {
     return (): void => {
       if (unsubscribed) return
       unsubscribed = true
-      // シーン切替は TouchManager.detach を経由しないため、両盤面の長押し
-      // fast-fall は購読解除の時点で終わらせる (Issue #105 レビュー S2)。
+      // シーン切替は TouchManager.detach を経由しないため、両プレイヤーの
+      // 長押し fast-fall は購読解除の時点で終わらせる (Issue #105
+      // レビュー S2、Issue #144 で P2 のタッチ長押しも対象になった)。
       // 繰り返し呼んでも安全なよう 1 回だけ実行する。
-      // P2 側は長押し中 (dropStart 受信済み) のときだけ endFastFall を
-      // 呼ぶ: PlayerBoard.endFastFall は長押し中でなければ完全な no-op
-      // (保持参照の解除のみ) なので、効果は無条件呼び出しと同一。
       this.p1.endFastFall()
-      if (p2FastFallHeld) this.p2.endFastFall()
+      this.p2.endFastFall()
       for (const u of unsubs) u()
     }
   }
@@ -461,17 +543,26 @@ export class VersusScene extends Container {
    * 初期状態に戻る = 新規の対戦開始と等価。再初期化時点で旧盤面の連鎖が
    * 走っていても、その継続の副作用は PlayerBoard 側の state 同一性
    * ガードで抑止される (Issue #87 レビュー M1)。
+   * 共有列は同じマッチシードで巻き戻すため、配布列も開始時と同一に
+   * なる (Issue #147。新規開始のシード引き直しとは異なる)。
    */
   private restart(): void {
     const source = this.restartSource
     if (source === null) return
     const next = source.build()
     if (next === null) return
+    // Issue #147: スポーンより先に共有列を同じマッチシードで巻き戻す。
+    // これで両盤面の消費者カーソルが 0 に戻り、リスタートの最初の
+    // スポーンから対戦開始時と同一の列が配り直される。巻き戻しは
+    // build 成功後にだけ行う (失敗したリスタートで進行中の列を
+    // 壊さない)。
+    resetVersusSharedStreams(this.sharedStreams, this.matchSeed)
     // スポーン処理は src/game/spawn.ts に一本化 (Issue #68)。スポーンは
     // 空中へ常に行うため、リスタート直後も無条件に補充できる
-    // (GameScene.restart と同じ扱い)。
-    spawnNextBlock(next.p1State, Math.random)
-    spawnNextBlock(next.p2State, Math.random)
+    // (GameScene.restart と同じ扱い)。引く rng は各盤面のスポーン用
+    // rng と同じ消費者のため、カーソルは盤面側へそのまま引き継がれる。
+    spawnNextBlock(next.p1State, this.p1PieceRng)
+    spawnNextBlock(next.p2State, this.p2PieceRng)
     this.initWithStates(next.p1State, next.p2State)
   }
 
@@ -507,10 +598,10 @@ export class VersusScene extends Container {
   }
 
   /**
-   * タイムアタックの 777 先着達成で勝敗を確定する (Issue #108)。
+   * タイムアタックの先着クリアで勝敗を確定する (Issue #148)。
    *
    * gameover の先着確定と同じく、2 盤面の終了通知はイベントループ上で
-   * 逐次発火するため先着で勝者が確定し、同時達成は観測できない
+   * 逐次発火するため先着で勝者が確定し、同時クリアは観測できない
    * (Issue #60 の不変条件と同じ)。スコアアタック対戦は本経路を使わず、
    * 従来通り相手の gameover のみで決まる。
    */

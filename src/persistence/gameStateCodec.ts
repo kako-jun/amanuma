@@ -16,6 +16,17 @@
  * バージョンを 2 → 3 に上げた。v2 形式は破棄せず、読み込み時に新形式へ
  * 移行する (数値キュー → 1 セルピース、単一はみ出し → row -1 の
  * はみ出しセル 1 個、cells を持たない fallingBlock → 1 セルピース)。
+ * Issue #148 でモードが 2 値 (timeAttack / scoreAttack) に整理され、
+ * 旧 `'puzzle'` モードは廃止された。形式バージョンは上げず、読み込み時に
+ * `mode: 'puzzle'` を `'timeAttack'` へ移行する (追加・読み替えのみの
+ * 非破壊変更のため。#133 の「つづきから」候補も本 codec を通るため、
+ * 旧 puzzle セーブはそのまま timeAttack として再開できる)。
+ *
+ * Issue #159 でお邪魔由来マーク (`garbageCells` / `OverflowCell.garbage`)
+ * を任意項目として追加した。形式の追加のみで破壊的変更ではないため
+ * バージョンは 3 のまま据え置く: 旧形式 (マーク無し) は「お邪魔無し」
+ * としてそのまま復元でき、マークを含む局面を旧バージョンが読む場合も
+ * 未知フィールドとして無視される (色が通常色に戻るだけで局面は壊れない)。
  *
  * URL クエリ (`?state=...`) に載せる前提のため、出力は `encodeURIComponent` 済みの
  * URL セーフな文字列にする。`deserializeGameState` は対称に `decodeURIComponent` する。
@@ -252,10 +263,7 @@ export function deserializeGameState(input: string): GameState | null {
   // v2 (旧形式) は検証・移行して受理する (Issue #110)。
   if (raw === null || typeof raw !== 'object') return null
   const env = raw as Record<string, unknown>
-  if (
-    env.v !== GAME_STATE_FORMAT_VERSION &&
-    env.v !== LEGACY_FORMAT_VERSION
-  ) {
+  if (env.v !== GAME_STATE_FORMAT_VERSION && env.v !== LEGACY_FORMAT_VERSION) {
     return null
   }
   if (env.state === null || typeof env.state !== 'object') return null
@@ -276,6 +284,7 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     fallingBlock,
     overflowBlock,
     overflowCells,
+    garbageCells,
     nextBlocks,
     score,
     chainCount,
@@ -363,8 +372,9 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     // 見る: スポーン行は SPAWN_ROW - maxDRow で、回転後の最上セルでも
     // MIN_FALLING_ROW を下回らず、最下セルは着地行の制約で rows 未満に
     // 収まるため、正規の局面は全てこの範囲に入る。
-    const effectiveCells: readonly PieceCell[] =
-      cells ?? [{ value: fb.value, dCol: 0, dRow: 0 }]
+    const effectiveCells: readonly PieceCell[] = cells ?? [
+      { value: fb.value, dCol: 0, dRow: 0 },
+    ]
     for (const cell of effectiveCells) {
       const absCol = (fb.col as number) + cell.dCol
       if (absCol < 0 || absCol >= colsN) return null
@@ -430,10 +440,17 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
       const key = `${oc.col},${oc.row}`
       if (seen.has(key)) return null
       seen.add(key)
+      // お邪魔由来マーク (Issue #159): 任意項目。ある場合は boolean で
+      // なければ棄却し、true のときだけ復元結果に含める (false は
+      // 「マーク無し」と同一視して往復同一性を保つ)。
+      if (oc.garbage !== undefined && typeof oc.garbage !== 'boolean') {
+        return null
+      }
       validatedOverflow.push({
         value: oc.value,
         col: oc.col as number,
         row: oc.row as number,
+        ...(oc.garbage === true ? { garbage: true } : {}),
       })
     }
   } else if (overflowBlock !== undefined && overflowBlock !== null) {
@@ -452,6 +469,42 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
       col: ob.col as number,
       row: -1,
     })
+  }
+
+  // お邪魔由来マーク (Issue #159): 任意項目。無い場合は「マーク無し」
+  // (Issue #159 以前のセーブは全てこちら — 後方互換)。ある場合は盤面と
+  // 同寸法 (rows × cols) の boolean 二次元配列でなければ棄却する。
+  // 復元結果には true が 1 つでもある場合のみ含める (全 false の
+  // グリッドは「マーク無し」と同一視し、往復同一性を保つ)。
+  // 空セル (board が null) への true マークは意味的に矛盾するため棄却
+  // する (PR #167 レビュー nit): マークは実在するセルの属性であり、
+  // 対応するセルが無いマークは「マーク無し」と等価な表現ではない。
+  // 正規化 (落として受理) するのは全 false グリッドや
+  // OverflowCell.garbage: false のような等価な別表現だけであり、
+  // 寸法不整合・型違い・はみ出しの重複など他の意味的不整合と同じく、
+  // 矛盾したマークはセーブ全体を棄却する。
+  let validatedGarbage: boolean[][] | null = null
+  if (garbageCells !== undefined && garbageCells !== null) {
+    if (!Array.isArray(garbageCells) || garbageCells.length !== rowsN) {
+      return null
+    }
+    validatedGarbage = []
+    let anyGarbage = false
+    for (let r = 0; r < rowsN; r++) {
+      const grow = garbageCells[r]
+      if (!Array.isArray(grow) || grow.length !== colsN) return null
+      const validatedGrow: boolean[] = []
+      for (let c = 0; c < colsN; c++) {
+        if (typeof grow[c] !== 'boolean') return null
+        if (grow[c]) {
+          if (validatedBoard[r][c] === null) return null
+          anyGarbage = true
+        }
+        validatedGrow.push(grow[c])
+      }
+      validatedGarbage.push(validatedGrow)
+    }
+    if (!anyGarbage) validatedGarbage = null
   }
 
   // score / chainCount: 非負の有限数。
@@ -480,18 +533,18 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
   // 扱わず不正値として棄却する — null を「無し」として受け入れるのは
   // はみ出し系フィールド (overflowCells / 旧 overflowBlock) のみであり、
   // ラン設定 3 フィールドとは方針が異なる (TD108-SER-02 で固定)。
-  const VALID_MODES: readonly GameMode[] = [
-    'puzzle',
-    'timeAttack',
-    'scoreAttack',
-  ]
+  const VALID_MODES: readonly GameMode[] = ['timeAttack', 'scoreAttack']
   const VALID_DIFFICULTIES: readonly GameDifficulty[] = [
     'easy',
     'normal',
     'hard',
   ]
+  // Issue #148: 旧 `'puzzle'` は検証では受理し、下の復元時に
+  // `'timeAttack'` へ読み替える (移行読み込み)。それ以外の不正値は
+  // 従来通り全体を棄却する。
   if (
     mode !== undefined &&
+    mode !== 'puzzle' &&
     (typeof mode !== 'string' || !VALID_MODES.includes(mode as GameMode))
   ) {
     return null
@@ -523,7 +576,11 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     status: status as GameStatus,
   }
   if (validatedOverflow.length > 0) restored.overflowCells = validatedOverflow
-  if (mode !== undefined) restored.mode = mode as GameMode
+  if (validatedGarbage !== null) restored.garbageCells = validatedGarbage
+  if (mode !== undefined) {
+    // Issue #148 移行: 旧 'puzzle' セーブは timeAttack として復元する。
+    restored.mode = mode === 'puzzle' ? 'timeAttack' : (mode as GameMode)
+  }
   if (difficulty !== undefined) {
     restored.difficulty = difficulty as GameDifficulty
   }
