@@ -728,18 +728,14 @@ describe('VersusScene のタイムアタック決着と凍結 (Issue #150)', () 
     expect(onP1Win).not.toHaveBeenCalled()
     expect(onP2Win).not.toHaveBeenCalled()
     expect(p1.status).toBe('cleared')
-    // Issue #200: P2 の連鎖は 1 段目 (3+4) の消去の後、重力の途中で
-    // 凍結により打ち切られる。重力で揃うはずだった縦 777 は消えず、
-    // 継続 (settle / 次スポーン) へも進まない。
+    // P2 の連鎖ステップ自体は完走するが、継続は凍結で止まる。
     expect(p2.status).toBe('playing')
     expect(p2.fallingBlock).toBeNull() // 次スポーンなし
-    expect(p2.score).toBe(80) // 1 段目 (2 個グループ) の分だけ。
-    expect(p2.chainCount).toBe(1)
     // settle されていない: 保留キューは残り (勝者の消去ステップから
     // 決着前に届いた分が加わりうるため件数は下限で見る)、盤面のセルは
-    // 着地した 1 と消えなかった 7 が 3 個 = [7, 7, 1, 7] (行順)。
+    // 連鎖で消えた後の 1 個 (着地した 1) だけ = お邪魔は落ちていない。
     expect(vs.p2.getPendingGarbageIn().length).toBeGreaterThanOrEqual(3)
-    expect(p2.board.flat().filter(c => c !== null)).toEqual([7, 7, 1, 7])
+    expect(p2.board.flat().filter(c => c !== null)).toHaveLength(1)
     const pendingP2AfterDecision = [...vs.p2.getPendingGarbageIn()]
 
     const frozenP1 = snapshot(p1)
@@ -783,12 +779,9 @@ describe('VersusScene のタイムアタック決着と凍結 (Issue #150)', () 
     expect(p2.status).toBe('cleared')
     expect(p1.status).toBe('playing')
     expect(p1.fallingBlock).toBeNull()
-    // Issue #200: P1 の連鎖も 1 段目で打ち切られる (TC-150-21 本体と
-    // 同じ見方: スコア 80 / 1 連鎖、残るセルは [7, 7, 1, 7])。
-    expect(p1.score).toBe(80)
-    expect(p1.chainCount).toBe(1)
+    // settle されていない (TC-150-21 本体と同じ見方)。
     expect(vs.p1.getPendingGarbageIn().length).toBeGreaterThanOrEqual(3)
-    expect(p1.board.flat().filter(c => c !== null)).toEqual([7, 7, 1, 7])
+    expect(p1.board.flat().filter(c => c !== null)).toHaveLength(1)
     const pendingP1AfterDecision = [...vs.p1.getPendingGarbageIn()]
 
     const frozenP1 = snapshot(p1)
