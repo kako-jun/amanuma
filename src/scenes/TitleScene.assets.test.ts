@@ -44,7 +44,7 @@ vi.mock('../assets/plates', async importOriginal => {
   // 横長プレートのセンチネル (Issue #111)。縦長 (4:3) とアスペクトが
   // 異なる寸法にし、cover スケールで向きの取り違えを検出できるようにする。
   const wideTex = mk(1920, 1200)
-  const logoTex = mk(2976, 168)
+  const logoTex = mk(3104, 296)
   const menuTex: MenuTexMap = {
     ja: {
       continue: mk(640, 200),
@@ -205,8 +205,9 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     expect(jaLogo!.anchor.y).toBe(0)
 
     jaScene.applyLayout(800, 650)
-    expect(jaLogo!.x).toBe(-380)
-    expect(jaLogo!.y).toBe(-305)
+    // Issue #194: スプライト左上はグリフ左上 (-380, -305) から余白 64px 分を引いた位置。
+    expect(jaLogo!.x).toBeCloseTo(-380 - 64 * (600 / 2976), 10)
+    expect(jaLogo!.y).toBeCloseTo(-305 - 64 * (600 / 2976), 10)
     expect(jaLogo!.scale.x).toBeCloseTo(600 / 2976, 10)
   })
 
@@ -390,8 +391,9 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     expect(t.grade).toBeNull()
     expect(t.logoSprite).not.toBeNull()
     scene.applyLayout(800, 650)
-    expect(t.logoSprite!.x).toBe(-380)
-    expect(t.logoSprite!.y).toBe(-305)
+    // Issue #194: スプライト左上はグリフ左上 (-380, -305) から余白 64px 分を引いた位置。
+    expect(t.logoSprite!.x).toBeCloseTo(-380 - 64 * (600 / 2976), 10)
+    expect(t.logoSprite!.y).toBeCloseTo(-305 - 64 * (600 / 2976), 10)
   })
 
   it('T111-C1: 横長 applyLayout(800,650) では背景が横長プレートになり、scale は横長寸法の cover', () => {

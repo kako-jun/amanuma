@@ -734,7 +734,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     const s = makeScene()
     const applied: number[] = []
     const fakeLogo = {
-      texture: { width: 2976, height: 168 },
+      texture: { width: 3104, height: 296 },
       x: 0,
       y: 0,
       scale: {
@@ -746,8 +746,9 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     ;(internals(s) as { logoSprite: unknown }).logoSprite = fakeLogo
     s.applyLayout(420, 740)
     expect(applied[applied.length - 1]).toBeCloseTo(380 / 2976, 10)
-    expect(fakeLogo.x).toBe(-190)
-    expect(fakeLogo.y).toBe(-350)
+    // Issue #194: スプライト左上はグリフ左上 (-190, -350) から余白 64px 分を引いた位置。
+    expect(fakeLogo.x).toBeCloseTo(-190 - 64 * (380 / 2976), 10)
+    expect(fakeLogo.y).toBeCloseTo(-350 - 64 * (380 / 2976), 10)
   })
 
   it('TC-99-T-02: 非標準寸法 (800×700) ではロゴ・メニューが端アンカーで −25→+25 方向へずれ、選択段は不変 (Issue #99 / #112)', () => {
@@ -841,7 +842,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     expect(t.continueEntry.node.x).toBe(202)
   })
 
-  it('TC-193-T-03: 同一シーンでの向き切替往復 (800×650 → 420×740 → 800×650) でメニュー右端は 392 → 202 → 392、ロゴ左端は −380 → −190 → −380 と動き、残留が無い (Issue #193)', () => {
+  it('TC-193-T-03: 同一シーンでの向き切替往復 (800×650 → 420×740 → 800×650) でメニュー右端は 392 → 202 → 392、ロゴのスプライト左端はグリフ左端 (−380 → −190 → −380) から余白分ずれた位置と動き、残留が無い (Issue #193 / #194)', () => {
     const s = makeScene()
     const t = internals(s) as unknown as {
       entries: EntryShape[]
@@ -853,7 +854,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     // テスト環境では未生成)。
     const logoScales: number[] = []
     const fakeLogo = {
-      texture: { width: 2976, height: 168 },
+      texture: { width: 3104, height: 296 },
       x: 0,
       y: 0,
       scale: {
@@ -878,12 +879,13 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     s.applyLayout(800, 650)
     const initial = snap()
     expect(initial.menuRightXs).toEqual([392, 392, 392, 392])
-    expect(initial.logoX).toBe(-380)
+    // Issue #194: スプライト左上はグリフ左上 (-380) から余白 64px 分を引いた位置。
+    expect(initial.logoX).toBeCloseTo(-380 - 64 * (600 / 2976), 10)
 
     s.applyLayout(420, 740)
     const portrait = snap()
     expect(portrait.menuRightXs).toEqual([202, 202, 202, 202])
-    expect(portrait.logoX).toBe(-190)
+    expect(portrait.logoX).toBeCloseTo(-190 - 64 * (380 / 2976), 10)
 
     s.applyLayout(800, 650)
     // 往復後は初期スナップショットと完全一致する (残留なし)。
@@ -894,7 +896,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     const s = makeScene()
     const applied: number[] = []
     const fakeLogo = {
-      texture: { width: 2976, height: 168 },
+      texture: { width: 3104, height: 296 },
       x: 0,
       y: 0,
       scale: {
@@ -905,8 +907,9 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     }
     ;(internals(s) as { logoSprite: unknown }).logoSprite = fakeLogo
     s.applyLayout(800, 650)
-    expect(fakeLogo.x).toBe(-380)
-    expect(fakeLogo.y).toBe(-305)
+    // Issue #194: スプライト左上はグリフ左上 (-380, -305) から余白 64px 分を引いた位置。
+    expect(fakeLogo.x).toBeCloseTo(-380 - 64 * (600 / 2976), 10)
+    expect(fakeLogo.y).toBeCloseTo(-305 - 64 * (600 / 2976), 10)
     expect(applied[applied.length - 1]).toBeCloseTo(600 / 2976, 10)
   })
 })
@@ -988,7 +991,7 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     scenes.push(title)
     const logoScales: number[] = []
     const fakeLogo = {
-      texture: { width: 2976, height: 168 },
+      texture: { width: 3104, height: 296 },
       x: 0,
       y: 0,
       scale: {
@@ -1000,8 +1003,9 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     ;(title as unknown as { logoSprite: unknown }).logoSprite = fakeLogo
     title.applyLayout(420, 740)
     expect(logoScales[logoScales.length - 1]).toBeCloseTo(380 / 2976, 10)
-    expect(fakeLogo.x).toBe(-190)
-    expect(fakeLogo.y).toBe(-350)
+    // Issue #194: スプライト左上はグリフ左上 (-190, -350) から余白 64px 分を引いた位置。
+    expect(fakeLogo.x).toBeCloseTo(-190 - 64 * (380 / 2976), 10)
+    expect(fakeLogo.y).toBeCloseTo(-350 - 64 * (380 / 2976), 10)
   })
 
   it('TC-99-X-04: cover の律速辺が反転する — 正方形テクスチャでは 420×740 で縦辺律速 (7.4)、1000×650 で横辺律速 (10)。800×700 でもロゴは logoWidth 600・左上 (−380, −330) を保つ (Issue #99 / #112)', () => {
@@ -1037,7 +1041,7 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     // スケール 600/texW、左上は上端・左端アンカーで (−380, −330)。
     const logoScales: number[] = []
     const fakeLogo = {
-      texture: { width: 2976, height: 168 },
+      texture: { width: 3104, height: 296 },
       x: 0,
       y: 0,
       scale: {
@@ -1049,8 +1053,9 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     ;(title as unknown as { logoSprite: unknown }).logoSprite = fakeLogo
     title.applyLayout(800, 700)
     expect(logoScales[logoScales.length - 1]).toBeCloseTo(600 / 2976, 10)
-    expect(fakeLogo.x).toBe(-380)
-    expect(fakeLogo.y).toBe(-330)
+    // Issue #194: スプライト左上はグリフ左上 (-380, -330) から余白 64px 分を引いた位置。
+    expect(fakeLogo.x).toBeCloseTo(-380 - 64 * (600 / 2976), 10)
+    expect(fakeLogo.y).toBeCloseTo(-330 - 64 * (600 / 2976), 10)
   })
 })
 
