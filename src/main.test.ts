@@ -1506,6 +1506,41 @@ describe('main.ts のゲーム盤面プレート配線 (T111, Issue #111)', () =
     expect(body).toContain('backdrop.texture = gameTex')
   })
 
+  it('T111-D4: 初期 backdrop は initialGameTex の null ガード内でのみ生成される (両プレート失敗時は backdrop なし)', () => {
+    // ガードを消すと両ゲームプレート失敗時に null テクスチャで
+    // Sprite を作ってしまうため、ガードと生成が一体であることを
+    // 連続したソース文字列で固定する。
+    expect(mainSource).toContain(
+      "const initialGameTex = getGameRoomTexture('landscape')"
+    )
+    expect(mainSource).toContain('let backdrop: Sprite | null = null')
+    expect(mainSource).toContain(
+      'if (initialGameTex) {\n    backdrop = new Sprite(initialGameTex)'
+    )
+    // ガードの外で backdrop を生成していないこともあわせて固定する:
+    // Sprite 生成は上記の 1 箇所だけ。
+    expect(mainSource.match(/new Sprite\(initialGameTex\)/g)).toHaveLength(1)
+  })
+
+  it('T111-D5: refreshLayout は gameTex の null ガード内でのみ backdrop を再スケールする (再選択が null なら stale な再スケールなし)', () => {
+    const body = functionBody(mainSource, 'function refreshLayout(): void')
+    // ガードを消すと再選択が null のときに null テクスチャの寸法で
+    // cover を計算してしまうため、取得直後のガードと、その内側でのみ
+    // テクスチャ差し替え / cover 計算が起きることを固定する。
+    expect(body).toContain(
+      'const gameTex = getGameRoomTexture(layoutMode)\n      if (gameTex) {'
+    )
+    const guardIdx = body.indexOf('if (gameTex) {')
+    expect(guardIdx).toBeGreaterThanOrEqual(0)
+    expect(body.indexOf('backdrop.texture = gameTex')).toBeGreaterThan(guardIdx)
+    expect(body.indexOf('backdrop.scale.set(coverScale)')).toBeGreaterThan(
+      guardIdx
+    )
+    // cover 計算もガードの内側だけ: gameTex の寸法参照はガード以降。
+    expect(body.indexOf('viewW / gameTex.width')).toBeGreaterThan(guardIdx)
+    expect(body.indexOf('viewH / gameTex.height')).toBeGreaterThan(guardIdx)
+  })
+
   it('T111-E2: backdrop の再選択ブロックはシーンキーの条件分岐にネストされていない', () => {
     const body = functionBody(mainSource, 'function refreshLayout(): void')
     const idx = body.indexOf('if (backdrop) {')

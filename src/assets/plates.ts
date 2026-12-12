@@ -313,7 +313,7 @@ let baseGlassTexture: Texture | null = null
  * 描画可能な画像ソースが無い・例外時は null (blur なしコピーも作らない:
  * 鮮明なコピーを重ねても屈折にはならず無駄なため)。
  */
-function createRefractedEnvTexture(source: Texture | null): Texture | null {
+function createRefractedPlateTexture(source: Texture | null): Texture | null {
   try {
     if (!source || typeof document === 'undefined') return null
     const resource = (
@@ -519,7 +519,11 @@ function createFeatherTexture(): Texture | null {
 }
 
 /**
- * プレート 3 点を読み込む。失敗しても例外を投げず null のままにする。
+ * 全プレートアセットを読み込む: ビーカー / 環境 / コースティクス、
+ * ゲーム盤面プレート 2 点 (縦長・横長)、タイトル画面プレート 2 点
+ * (縦長・横長)、タイトルロゴ、言語別メニュー画像 8 点 (2 言語 ×
+ * 4 項目)。失敗しても例外を投げず、失敗した点だけ null のままにする。
+ * あわせてフェザーマスクと向き別屈折テクスチャも事前生成する。
  *
  * 読み込みはアセット単位で独立させる (Issue #64 should#2): 1 点の
  * 失敗で全プレートが落ちると、残りの写真まで失われて背景が丸ごと
@@ -586,8 +590,8 @@ export async function loadPlates(): Promise<void> {
   // 水域マスク / 接地影 / 底ガラスは各 getter の初回アクセス時に
   // 遅延生成する (生成は一度きりで毎フレームではない)。
   refractedGameTextures = {
-    portrait: createRefractedEnvTexture(gameRoomTexture),
-    landscape: createRefractedEnvTexture(gameRoomWideTexture),
+    portrait: createRefractedPlateTexture(gameRoomTexture),
+    landscape: createRefractedPlateTexture(gameRoomWideTexture),
   }
 }
 
@@ -668,15 +672,6 @@ export function getRefractedGameTexture(
   return orientation === 'landscape'
     ? (refractedGameTextures.landscape ?? refractedGameTextures.portrait)
     : (refractedGameTextures.portrait ?? refractedGameTextures.landscape)
-}
-
-/**
- * 互換用の別名 (Issue #111 以前の呼び出し向け)。生成元は env 写真では
- * なくゲーム盤面プレート (横長) になっている。向きを選ぶ呼び出しは
- * {@link getRefractedGameTexture} を使うこと。
- */
-export function getRefractedEnvTexture(): Texture | null {
-  return getRefractedGameTexture('landscape')
 }
 
 /** 水域マスク (屈折スプライト用、Issue #79)。遅延生成・null 安全。 */

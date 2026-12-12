@@ -42,7 +42,6 @@ import {
   getEnvTexture,
   getFeatherTexture,
   getGameRoomTexture,
-  getRefractedEnvTexture,
   getRefractedGameTexture,
   getWaterRegionMaskTexture,
   loadPlates,
@@ -948,7 +947,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
   it('P79-23: 読み込み前は新規4 getter (屈折 / 水域マスク / 接地影 / 底ガラス) も null', () => {
     // トップレベルモジュールは先行テストで loadPlates (全失敗) 済みだが、
     // 屈折は生成されておらず、遅延3種も document 無し環境では null。
-    expect(getRefractedEnvTexture()).toBeNull()
+    expect(getRefractedGameTexture('landscape')).toBeNull()
     expect(getRefractedGameTexture('portrait')).toBeNull()
     expect(getRefractedGameTexture('landscape')).toBeNull()
     expect(getGameRoomTexture('portrait')).toBeNull()
@@ -971,7 +970,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
       expect(s.fresh.getGameRoomTexture('landscape')).toBeNull()
       expect(s.fresh.getRefractedGameTexture('portrait')).toBeNull()
       expect(s.fresh.getRefractedGameTexture('landscape')).toBeNull()
-      expect(s.fresh.getRefractedEnvTexture()).toBeNull()
+      expect(s.fresh.getRefractedGameTexture('landscape')).toBeNull()
       // document 無し環境では遅延3種も null (loadPlates 非依存の現行仕様)。
       expect(s.fresh.getWaterRegionMaskTexture()).toBeNull()
       expect(s.fresh.getContactShadowTexture()).toBeNull()
@@ -998,7 +997,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
       // どちらの向きの屈折にも影響しない。
       expect(s.fresh.getRefractedGameTexture('portrait')).not.toBeNull()
       expect(s.fresh.getRefractedGameTexture('landscape')).not.toBeNull()
-      expect(s.fresh.getRefractedEnvTexture()).not.toBeNull()
+      expect(s.fresh.getRefractedGameTexture('landscape')).not.toBeNull()
       expect(errorSpy).not.toHaveBeenCalled()
     } finally {
       s.cleanup()
@@ -1020,7 +1019,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
       expect(s.fresh.getGameRoomTexture('landscape')).toBe(s.gameWideTex)
       expect(s.fresh.getRefractedGameTexture('portrait')).not.toBeNull()
       expect(s.fresh.getRefractedGameTexture('landscape')).not.toBeNull()
-      expect(s.fresh.getRefractedEnvTexture()).not.toBeNull()
+      expect(s.fresh.getRefractedGameTexture('landscape')).not.toBeNull()
     } finally {
       s.cleanup()
     }
@@ -1048,7 +1047,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
       expect(s.fresh.getGameRoomTexture('landscape')).toBe(s.gameWideTex)
       expect(s.fresh.getRefractedGameTexture('portrait')).toBeNull()
       expect(s.fresh.getRefractedGameTexture('landscape')).toBeNull()
-      expect(s.fresh.getRefractedEnvTexture()).toBeNull()
+      expect(s.fresh.getRefractedGameTexture('landscape')).toBeNull()
     } finally {
       s.cleanup()
     }
@@ -1069,7 +1068,9 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
       expect(portraitOnly.fresh.getRefractedGameTexture('landscape')).toBe(
         portraitVariant
       )
-      expect(portraitOnly.fresh.getRefractedEnvTexture()).toBe(portraitVariant)
+      expect(portraitOnly.fresh.getRefractedGameTexture('landscape')).toBe(
+        portraitVariant
+      )
     } finally {
       portraitOnly.cleanup()
     }
@@ -1087,7 +1088,9 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
       expect(wideOnly.fresh.getRefractedGameTexture('portrait')).toBe(
         wideVariant
       )
-      expect(wideOnly.fresh.getRefractedEnvTexture()).toBe(wideVariant)
+      expect(wideOnly.fresh.getRefractedGameTexture('landscape')).toBe(
+        wideVariant
+      )
     } finally {
       wideOnly.cleanup()
     }
@@ -1121,7 +1124,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
       expect(recWide!.drawImageCalls[0][0]).toBe(wideResource)
       expect(recWide!.drawImageCalls[0].slice(1)).toEqual([0, 0])
       // Texture.from には各 variant の canvas 要素そのものが渡され、
-      // getter は向きごとにその variant を返す。互換 alias は横長。
+      // getter は向きごとにその variant を返す。
       const portraitCanvas = s.fromCalls.find(
         c => (c as { width: number }).width === 300
       )
@@ -1139,9 +1142,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
       expect(portraitVariant.__canvas).toBe(portraitCanvas)
       expect(wideVariant.__canvas).toBe(wideCanvas)
       expect(portraitVariant).not.toBe(wideVariant)
-      expect(s.fresh.getRefractedEnvTexture()).toBe(
-        s.fresh.getRefractedGameTexture('landscape')
-      )
+      expect(s.fresh.getRefractedGameTexture('landscape')).toBe(wideVariant)
     } finally {
       s.cleanup()
     }
@@ -1178,7 +1179,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
     try {
       await s.fresh.loadPlates()
       return {
-        refracted: s.fresh.getRefractedEnvTexture(),
+        refracted: s.fresh.getRefractedGameTexture('landscape'),
         fromCount: s.fromCalls.length,
       }
     } finally {
@@ -1224,7 +1225,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
     })
     try {
       await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
-      expect(s.fresh.getRefractedEnvTexture()).toBeNull()
+      expect(s.fresh.getRefractedGameTexture('landscape')).toBeNull()
       expect(s.fromCalls).toHaveLength(0)
     } finally {
       s.cleanup()
@@ -1240,7 +1241,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
     })
     try {
       await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
-      expect(s.fresh.getRefractedEnvTexture()).toBeNull()
+      expect(s.fresh.getRefractedGameTexture('landscape')).toBeNull()
       expect(s.fromCalls).toHaveLength(0)
     } finally {
       s.cleanup()
@@ -1256,7 +1257,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
     })
     try {
       await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
-      expect(s.fresh.getRefractedEnvTexture()).toBeNull()
+      expect(s.fresh.getRefractedGameTexture('landscape')).toBeNull()
     } finally {
       s.cleanup()
     }
@@ -1272,7 +1273,7 @@ describe('Issue #79: 生成テクスチャとフォールバック (Canvas ス�
     try {
       await expect(s.fresh.loadPlates()).resolves.toBeUndefined()
       // 鮮明な blur なしコピーを屈折として作らない (doc コメント通りの挙動)。
-      expect(s.fresh.getRefractedEnvTexture()).toBeNull()
+      expect(s.fresh.getRefractedGameTexture('landscape')).toBeNull()
       expect(s.fromCalls).toHaveLength(0)
     } finally {
       s.cleanup()

@@ -38,8 +38,6 @@ vi.mock('../../assets/plates', async importOriginal => {
       orientation === 'landscape'
         ? texState.refractedLandscape
         : texState.refractedPortrait,
-    // 互換 alias は横長 variant を指す (実 getter と同じ)。
-    getRefractedEnvTexture: () => texState.refractedLandscape,
     getWaterRegionMaskTexture: () => texState.waterMask,
     getContactShadowTexture: () => texState.shadow,
     getBaseGlassTexture: () => texState.baseGlass,
@@ -127,7 +125,13 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(plate.getRefractionMask()).toBeNull()
   })
 
-  it('B79-02 (DT-1 行2): 屈折テクスチャが無ければ context を設定しても sprite / mask ともに null', () => {
+  it('B79-02 (DT-1 行2): 屈折テクスチャが無ければ context を設定しても sprite / mask ともに null (注: このモックは向き間フォールバックを持たない厳密モックであり、実 getter のフォールバック挙動は plates.test.ts で担保する)', () => {
+    // 前提の注意: ここの plates モックは要求された向きのセンチネルだけを
+    // 返し、もう一方の向きへのフォールバックはしない。実 getter
+    // (getRefractedGameTexture) は欠けた向きをもう一方で補うため、
+    // この「null なら sprite / mask も null」という前提はこのモック
+    // に対してのみ成り立つ。実 getter のフォールバック挙動そのものは
+    // plates.test.ts 側で固定している。
     texState.refractedLandscape = null
     const plate = makePlate()
     plate.setBackdropContext(CTX)
@@ -286,7 +290,14 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(sprite.texture).toBe(texState.refractedPortrait)
   })
 
-  it('T111-F5: 向きの屈折テクスチャが null なら、新規プレートではその向きの context で sprite / mask ともに null', () => {
+  it('T111-F5: 向きの屈折テクスチャが null なら、新規プレートではその向きの context で sprite / mask ともに null (注: このモックは向き間フォールバックを持たない厳密モックであり、実 getter のフォールバック挙動は plates.test.ts で担保する)', () => {
+    // 前提の注意: ここの plates モックは要求された向きのセンチネルだけを
+    // 返し、もう一方の向きへのフォールバックはしない。実 getter
+    // (getRefractedGameTexture) は欠けた向きをもう一方で補うため、
+    // 実 getter 経由ではこのケースでも sprite は null にならない。
+    // このテストが固定するのは「モックが null を返したときにプレートが
+    // sprite / mask を作らない」ことであり、実 getter のフォールバック
+    // 挙動そのものは plates.test.ts 側で固定している。
     texState.refractedPortrait = null
     const portraitPlate = makePlate()
     portraitPlate.setBackdropContext(PORTRAIT_CTX)
