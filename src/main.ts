@@ -68,6 +68,7 @@ import {
   buildGameStateFromProblem,
   makeProblemKifu,
   parseProblem,
+  problemGoalLabel,
   serializeProblemKifu,
   type ProblemBuild,
 } from './game/problem'
@@ -911,6 +912,10 @@ async function bootstrap(): Promise<void> {
       currentProblemSession?.problem.verification !== undefined
         ? '解あり検証済み'
         : null,
+    // 現在の問題の目標表示 (Issue #200)。文言は純粋関数
+    // problemGoalLabel が決め、セッションが無ければ無表示。
+    getGoalLabel: () =>
+      problemGoalLabel(currentProblemSession?.problem.goal ?? null),
   })
   problemPanel.setMode('title')
 

@@ -29,6 +29,12 @@ export interface ProblemPanelHandlers {
    * (未検証は無表示 — 「解なし」の表示は存在しない)。
    */
   getVerificationLabel?: () => string | null
+  /**
+   * 現在の問題の目標ラベルを返す (Issue #200)。
+   * 目標が無い (通常プレイ等) なら null で無表示。ラベルの文言は
+   * 純粋関数 `problemGoalLabel` (src/game/problem.ts) が決める。
+   */
+  getGoalLabel?: () => string | null
 }
 
 export interface ProblemPanel {
@@ -92,6 +98,9 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   // 解あり検証済みマーカー (Issue #175)。検証済みのときだけ出す。
   const verificationLabel = el('span', 'problem-panel__seed', '')
   verificationLabel.hidden = true
+  // 現在の目標表示 (Issue #200)。目標が無いときは無表示。
+  const goalLabel = el('span', 'problem-panel__seed', '')
+  goalLabel.hidden = true
   const copySeedButton = el('button', 'problem-panel__button', 'シードをコピー')
   copySeedButton.addEventListener('click', () => {
     const seed = handlers.getSeed()
@@ -102,7 +111,13 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     const url = handlers.getShareUrl()
     if (url !== null) void copyText(url)
   })
-  seedBox.append(seedLabel, verificationLabel, copySeedButton, copyLinkButton)
+  seedBox.append(
+    seedLabel,
+    goalLabel,
+    verificationLabel,
+    copySeedButton,
+    copyLinkButton
+  )
 
   root.append(importBox, seedBox)
   document.body.appendChild(root)
@@ -118,6 +133,9 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
       const verification = handlers.getVerificationLabel?.() ?? null
       verificationLabel.textContent = verification ?? ''
       verificationLabel.hidden = verification === null
+      const goal = handlers.getGoalLabel?.() ?? null
+      goalLabel.textContent = goal ?? ''
+      goalLabel.hidden = goal === null
       copySeedButton.hidden = seed === null
       // 共有リンクで表現できない問題 (盤面 / 明示配布列つき) では
       // リンクコピーを出さない (Issue #169 レビュー SHOULD-5:
