@@ -34,6 +34,12 @@ export interface ResultSceneOptions {
    * 経過時間を優先する (タイムアタックの結果は時間)。
    */
   elapsedMs?: number
+  /**
+   * 詳細行の文言を直接指定する (Issue #169: 問題挑戦では手数が
+   * 第一の指標になるため、`N 手 / SCORE: M` の形で渡す)。
+   * 指定時は elapsedMs / score より優先する。
+   */
+  detailText?: string
   onRestart: () => void
   onTitle: () => void
   /**
@@ -160,11 +166,13 @@ export class ResultScene extends Container {
     // スコア / 経過時間 (任意)。表示文はモードで決まる: タイムアタックは
     // 経過時間、それ以外はスコア (Issue #108)。位置・スタイルは共通。
     const detailText =
-      opts.elapsedMs !== undefined
-        ? `TIME: ${formatElapsedMs(opts.elapsedMs)}`
-        : opts.score !== undefined
-          ? `SCORE: ${opts.score}`
-          : null
+      opts.detailText !== undefined
+        ? opts.detailText
+        : opts.elapsedMs !== undefined
+          ? `TIME: ${formatElapsedMs(opts.elapsedMs)}`
+          : opts.score !== undefined
+            ? `SCORE: ${opts.score}`
+            : null
     if (detailText !== null) {
       const score = new Text({
         text: detailText,

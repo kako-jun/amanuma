@@ -56,6 +56,15 @@ export interface VersusSceneCallbacks {
   onP1TimeAttackWin?: () => void
   /** タイムアタックで P2 が先にクリア (7 全消し) して勝った直後に呼ばれる。 */
   onP2TimeAttackWin?: () => void
+  /**
+   * 問題挑戦 (Issue #169) でどちらかが目標を達成 / 失敗したとき。
+   * 勝敗確定 (成功側の勝ち / 失敗側の負け) とは別に、記録表示用に
+   * 結果そのものも通知する。
+   */
+  onProblemEnd?: (
+    side: 'p1' | 'p2',
+    outcome: import('../types/Problem').ProblemAttemptOutcome
+  ) => void
 }
 
 /**
@@ -109,6 +118,27 @@ export class VersusScene extends Container {
   private settled: boolean = false
   /** R (restart) 用の state 供給源 (Issue #87)。未注入なら R は無視。 */
   private restartSource: VersusRestartSource | null = null
+  /**
+   * お邪魔送信の ON/OFF (Issue #169)。通常対戦は常に ON (従来通り)。
+   * 問題リンクの対戦は既定 OFF (同じ問題の並行解決) で、main が
+   * setGarbageEnabled で切り替える。OFF の間は transferGarbage が
+   * 一切送らない (スコア条件を満たしても送らない)。
+   */
+  private garbageEnabled = true
+  /** リスタート直前に最新ソースを引くプロバイダ (Issue #169)。 */
+  private restartPieceSourceProvider:
+    | (() => {
+        p1: (() => import('../types/GameState').QueuedPiece) | null
+        p2: (() => import('../types/GameState').QueuedPiece) | null
+      } | null)
+    | null = null
+  /** リスタート時のスポーン補充に使うピースソース (Issue #169)。 */
+  private p1SpawnPieceSource:
+    | (() => import('../types/GameState').QueuedPiece)
+    | null = null
+  private p2SpawnPieceSource:
+    | (() => import('../types/GameState').QueuedPiece)
+    | null = null
 
   constructor(
     callbacks: VersusSceneCallbacks = {},
@@ -177,6 +207,7 @@ export class VersusScene extends Container {
         onGameOver: () => this.handleEnd('p1'),
         // タイムアタック対戦 (Issue #148): 先にクリアした側の勝ち。
         onTimeAttackComplete: () => this.handleTimeAttackWin('p1'),
+        onProblemEnd: outcome => this.handleProblemEnd('p1', outcome),
       },
       soundManager,
       { chainStepDelayMs: options.chainStepDelayMs }
@@ -189,6 +220,7 @@ export class VersusScene extends Container {
         },
         onGameOver: () => this.handleEnd('p2'),
         onTimeAttackComplete: () => this.handleTimeAttackWin('p2'),
+        onProblemEnd: outcome => this.handleProblemEnd('p2', outcome),
       },
       soundManager,
       { chainStepDelayMs: options.chainStepDelayMs }
@@ -294,6 +326,50 @@ export class VersusScene extends Container {
   /** R (restart) 用の state 供給源を差し替える (Issue #87)。null で無効化。 */
   setRestartSource(source: VersusRestartSource | null): void {
     this.restartSource = source
+  }
+
+  /** リスタート用ピースソースのプロバイダを設定する (Issue #169)。 */
+  setRestartPieceSourceProvider(
+    provider:
+      | (() => {
+          p1: (() => import('../types/GameState').QueuedPiece) | null
+          p2: (() => import('../types/GameState').QueuedPiece) | null
+        } | null)
+      | null
+  ): void {
+    this.restartPieceSourceProvider = provider
+  }
+
+  /** お邪魔送信の ON/OFF を切り替える (Issue #169、問題対戦用)。 */
+  setGarbageEnabled(enabled: boolean): void {
+    this.garbageEnabled = enabled
+  }
+
+  /** 問題目標を両盤面へ設定する (Issue #169)。null で通常対戦に戻る。 */
+  setProblemGoal(goal: import('../types/Problem').ProblemGoal | null): void {
+    this.p1.setProblemGoal(goal)
+    this.p2.setProblemGoal(goal)
+  }
+
+  /**
+   * 両盤面へ決定的ソースを設定する (Issue #169)。
+   * ソースはプレイヤーごとに独立インスタンスを渡すこと (同じシードから
+   * 作った 2 つのソースが同一列を返すため、両者は同じ配布列になる)。
+   */
+  setSeededSources(
+    p1: {
+      pieceSource?: () => import('../types/GameState').QueuedPiece
+      garbageRng?: () => number
+    },
+    p2: {
+      pieceSource?: () => import('../types/GameState').QueuedPiece
+      garbageRng?: () => number
+    }
+  ): void {
+    this.p1.setSeededSources(p1)
+    this.p2.setSeededSources(p2)
+    this.p1SpawnPieceSource = p1.pieceSource ?? null
+    this.p2SpawnPieceSource = p2.pieceSource ?? null
   }
 
   /** 1 フレームぶんの更新。両プレイヤーを進める。 */
@@ -463,8 +539,17 @@ export class VersusScene extends Container {
     // スポーン処理は src/game/spawn.ts に一本化 (Issue #68)。スポーンは
     // 空中へ常に行うため、リスタート直後も無条件に補充できる
     // (GameScene.restart と同じ扱い)。
-    spawnNextBlock(next.p1State, Math.random)
-    spawnNextBlock(next.p2State, Math.random)
+    const provided = this.restartPieceSourceProvider?.()
+    spawnNextBlock(
+      next.p1State,
+      Math.random,
+      provided?.p1 ?? this.p1SpawnPieceSource ?? undefined
+    )
+    spawnNextBlock(
+      next.p2State,
+      Math.random,
+      provided?.p2 ?? this.p2SpawnPieceSource ?? undefined
+    )
     this.initWithStates(next.p1State, next.p2State)
   }
 
@@ -475,7 +560,24 @@ export class VersusScene extends Container {
    */
   private transferGarbage(from: PlayerBoard, to: PlayerBoard): void {
     const n = from.consumePendingGarbage()
+    // お邪魔 OFF (Issue #169 の問題対戦) では、溜まった分を消費だけして
+    // 一切送らない (並行解決への干渉を構造的に無くす)。
+    if (!this.garbageEnabled) return
     if (n > 0) to.garbageReceived(n)
+  }
+
+  /**
+   * 問題挑戦の終了を勝敗へ変換する (Issue #169)。
+   * 成功した側の勝ち (タイムアタッククリアと同じ先着確定)、
+   * 失敗した側の負け (gameover と同じ先着確定)。
+   */
+  private handleProblemEnd(
+    side: 'p1' | 'p2',
+    outcome: import('../types/Problem').ProblemAttemptOutcome
+  ): void {
+    this.callbacks.onProblemEnd?.(side, outcome)
+    if (outcome.success) this.handleTimeAttackWin(side)
+    else this.handleEnd(side)
   }
 
   /**
