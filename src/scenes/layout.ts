@@ -552,10 +552,16 @@ export function singleLayout(
  */
 export const TITLE_LOGO_ASPECT = 168 / 2976
 
-/** タイトルロゴの左上マージン [px] (Issue #112)。 */
-export const TITLE_LOGO_MARGIN_PX = 20
-/** タイトルメニュー (メイン段) の右マージン [px] (Issue #112)。 */
-export const TITLE_MENU_RIGHT_MARGIN_PX = 24
+/**
+ * タイトル画面の端マージン [px] (Issue #112、Issue #186 で統一)。
+ * ロゴの左マージンとメニュー (メイン段) の右マージンはこの単一の
+ * 定数を共有し、左右対称になるよう構成する (片方だけがずれることはない)。
+ */
+export const TITLE_EDGE_MARGIN_PX = 20
+/** タイトルロゴの左上マージン [px]。{@link TITLE_EDGE_MARGIN_PX} と同値 (Issue #186)。 */
+export const TITLE_LOGO_MARGIN_PX = TITLE_EDGE_MARGIN_PX
+/** タイトルメニュー (メイン段) の右マージン [px]。ロゴの左マージンと対称になるよう {@link TITLE_EDGE_MARGIN_PX} と同値 (Issue #186)。 */
+export const TITLE_MENU_RIGHT_MARGIN_PX = TITLE_EDGE_MARGIN_PX
 /** タイトルメニュー (メイン段) の下マージン [px] (Issue #112)。 */
 export const TITLE_MENU_BOTTOM_MARGIN_PX = 28
 
@@ -572,7 +578,8 @@ export const TITLE_MENU_BOTTOM_MARGIN_PX = 28
  *   (左上隅から {@link TITLE_LOGO_MARGIN_PX} のマージン)。
  *   中央のヒーロービーカーとテキストロゴ組は廃止した (Issue #113)。
  * - メイン段メニューは画像行を右下に積み、右端で揃える
- *   (右マージン {@link TITLE_MENU_RIGHT_MARGIN_PX}、最終行の下端は
+ *   (右マージン {@link TITLE_MENU_RIGHT_MARGIN_PX} — ロゴの左マージンと
+ *   同じ {@link TITLE_EDGE_MARGIN_PX} を共有し左右対称、Issue #186、最終行の下端は
  *   下マージン {@link TITLE_MENU_BOTTOM_MARGIN_PX})。常設行は
  *   シングル / 対戦 / 設定の 3 行で、「つづきから」は先頭行の
  *   1 行上に同じピッチで現れる (常設行は動かない、Issue #133)。
