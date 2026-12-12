@@ -24,6 +24,7 @@ import type { Ticker } from 'pixi.js'
 import { PlayerBoard } from './PlayerBoard'
 import { BoardEffects } from './effects/BoardEffects'
 import { LOCK_DELAY_MS } from '../game/lockDelay'
+import { hasEnteredWater } from '../game/spawn'
 import type { SoundManager } from '../audio/SoundManager'
 import { createInitialGameState, type GameState } from '../types/GameState'
 
@@ -86,13 +87,23 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
   /**
    * スポーン済みの次ピースを fast-fall で落とし、着地音が targetCount 回に
    * なるまで update を回す。着地したフレームで止まる。
+   *
+   * Issue #174: 着水前の tryDrop は no-op のため、スポーン直後に押しても
+   * 落ちない。まず通常の update で空中フェーズと落下を進め、最下セルが
+   * 着水した (hasEnteredWater) 時点で初めて tryDrop を 1 回だけ押し、
+   * 以後は fast-fall で高速に配送する。
    */
   function dropUntilLandClick(
     playSfx: ReturnType<typeof vi.fn>,
     targetCount: number
   ): void {
-    pb!.tryDrop()
+    let dropped = false
     for (let i = 0; i < 1000 && landSfxCount(playSfx) < targetCount; i++) {
+      const falling = pb!.getState()?.fallingBlock ?? null
+      if (!dropped && falling !== null && hasEnteredWater(falling)) {
+        pb!.tryDrop()
+        dropped = true
+      }
       pb!.update(ticker(16))
     }
     expect(landSfxCount(playSfx)).toBe(targetCount)

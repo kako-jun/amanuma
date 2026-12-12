@@ -23,7 +23,7 @@ import { PlayerBoard } from './PlayerBoard'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
-import { TouchManager } from '../input/TouchManager'
+import { TouchManager, type TouchCommand } from '../input/TouchManager'
 import {
   SCORE_RIGHT_CLEARANCE_PX,
   SCORE_TOP_PX,
@@ -1271,7 +1271,7 @@ describe('GameScene の ↓/↑ オートリピートとスポーン直後の初
     }
   })
 
-  it('GS129-04: B のスポーン後に改めて ↓ を押す (repeat: false) と、B に即座にブースト + ラッチがかかる', async () => {
+  it('GS129-04: B のスポーン後に改めて ↓ を押す (repeat: false) と、着水後の押下で B にブースト + ラッチがかかる', async () => {
     const state = freshState()
     state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 0 }
     setupFalling(state)
@@ -1287,19 +1287,36 @@ describe('GameScene の ↓/↑ オートリピートとスポーン直後の初
     expect(blockB.row).toBe(SPAWN_ROW)
     expect(blockB.velocity).toBe(0)
 
-    // 離してから改めて押した相当の新しい押下。リピート抑止が本物の
-    // 再押下まで止めてしまっていないこと (過剰抑止でないこと) を固定する。
-    fireKey('ArrowDown')
-    expect(blockB.velocity).toBe(DROP_BOOST_VELOCITY)
-    const latched = (scene!.board as unknown as { fastFallLatched: boolean })
-      .fastFallLatched
-    expect(latched).toBe(true)
+    const latched = (): boolean =>
+      (scene!.board as unknown as { fastFallLatched: boolean }).fastFallLatched
 
-    // 次のステップではラッチで FAST_FALL_VELOCITY まで引き上げられる
-    // (空中区間の加速度は正だが MAX_VELOCITY クランプで 12.0 に一致)。
+    // 離してから改めて押した相当の新しい押下は B へ届くが、Issue #174
+    // 以降は着水前の ↓ は無効なため、空中フェーズ中のこの押下は
+    // ブーストもラッチも残さず破棄される。
+    fireKey('ArrowDown')
+    expect(blockB.velocity).toBe(0)
+    expect(latched()).toBe(false)
+    expect(blockB.row).toBe(SPAWN_ROW)
+
+    // B を着水まで進める (空中フェーズ満了 → 自由落下 → 着水)。
+    scene!.update(ticker(AIR_PHASE_MS))
+    for (let i = 0; i < 100 && blockB.row < -0.5; i++) {
+      scene!.update(ticker(16))
+    }
+    expect(blockB.row).toBeGreaterThanOrEqual(-0.5)
+    expect(latched()).toBe(false)
+
+    // 着水後の新しい押下 (repeat: false) には即座にブースト + ラッチが
+    // かかる。リピート抑止が本物の再押下まで止めてしまっていないこと
+    // (過剰抑止でないこと) を固定する。
+    const velocityBefore = blockB.velocity
+    fireKey('ArrowDown')
+    expect(blockB.velocity).toBeCloseTo(velocityBefore + DROP_BOOST_VELOCITY, 6)
+    expect(latched()).toBe(true)
+
+    // 次のステップではラッチと物理クランプで FAST_FALL_VELOCITY に一致する。
     scene!.update(ticker(16))
     expect(state.fallingBlock).toBe(blockB)
-    expect(blockB.row).toBeGreaterThan(SPAWN_ROW)
     expect(blockB.velocity).toBe(FAST_FALL_VELOCITY)
   })
 })
@@ -1735,6 +1752,150 @@ describe('GameScene の問題配線 (Issue #169)', () => {
       unsub()
       keyboard.detach()
     }
+  })
+})
+
+/**
+ * GameScene の着水ゲート配線 (Issue #174、テスト設計パスの不足分)。
+ *
+ * シングルプレイで、空中フェーズ中のタッチ 'drop' / 'dropStart'、
+ * オートリピートを跨いだ ↓、テンキー 2 (Numpad2) がいずれも
+ * PlayerBoard の着水ゲートで破棄されることを実 Manager 経由で固定する。
+ * 既存の GS129-04 がキーボード ↓ の基本 (空中破棄 → 着水後の再押下で
+ * 有効) を固定済みで、ここはその周辺経路の追加観点。
+ */
+describe('GameScene の着水ゲート配線 (Issue #174)', () => {
+  let scene: GameScene | null = null
+  let keyboard: KeyboardManager | null = null
+  let touch: TouchManager | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (keyboard) keyboard.detach()
+    keyboard = null
+    touch = null
+    if (scene) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function fireKey(key: string, repeat = false, code?: string): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key,
+        code,
+        repeat,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  }
+
+  function fireKeyUp(key: string): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true })
+    )
+  }
+
+  /** TouchManager の private dispatch を直接叩いてコマンドを配線へ流す。 */
+  function dispatchTouch(cmd: TouchCommand, areaIndex = 0): void {
+    ;(
+      touch as unknown as {
+        dispatch(c: TouchCommand, a: number): void
+      }
+    ).dispatch(cmd, areaIndex)
+  }
+
+  interface BoardGate {
+    fastFallLatched: boolean
+    fastFallHeld: boolean
+    airPhaseRemainingMs: number
+  }
+  function gate(): BoardGate {
+    return scene!.board as unknown as BoardGate
+  }
+
+  /** ホバー中 (空中フェーズ) の単セルピースを持つ局面を作る。 */
+  function setupHovering(): GameState {
+    const state = freshState()
+    state.board[0][0] = 7
+    state.fallingBlock = { value: 2, col: 2, row: SPAWN_ROW, velocity: 0 }
+    scene = new GameScene(null)
+    scene.initWithState(state)
+    return state
+  }
+
+  it('N174-03: 空中フェーズ中のタッチ drop / dropStart はどちらも破棄され、空中タイマーも消費されない', () => {
+    const state = setupHovering()
+    touch = new TouchManager()
+    unsub = scene!.attachInputs(null, touch)
+    expect(gate().airPhaseRemainingMs).toBe(AIR_PHASE_MS)
+
+    dispatchTouch('drop')
+    expect(state.fallingBlock!.velocity).toBe(0)
+    expect(state.fallingBlock!.row).toBe(SPAWN_ROW)
+    expect(gate().fastFallLatched).toBe(false)
+    expect(gate().airPhaseRemainingMs).toBe(AIR_PHASE_MS)
+
+    dispatchTouch('dropStart')
+    expect(state.fallingBlock!.velocity).toBe(0)
+    expect(state.fallingBlock!.row).toBe(SPAWN_ROW)
+    expect(gate().fastFallHeld).toBe(false)
+    expect(gate().fastFallLatched).toBe(false)
+    expect(gate().airPhaseRemainingMs).toBe(AIR_PHASE_MS)
+  })
+
+  it('N174-08: 空中で押した ↓ は着水を跨いだオートリピートでも効かず、離して押し直して初めて効く', () => {
+    const state = setupHovering()
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene!.attachInputs(keyboard, null)
+    const block = state.fallingBlock!
+
+    // 空中フェーズ中の初回押下 (repeat: false) はゲートで破棄される。
+    fireKey('ArrowDown')
+    expect(block.velocity).toBe(0)
+    expect(gate().fastFallLatched).toBe(false)
+
+    // 押し続けたまま着水させる (空中満了 → 自由落下 → 着水)。
+    scene!.update(ticker(AIR_PHASE_MS))
+    for (let i = 0; i < 100 && block.row < -0.5; i++) {
+      scene!.update(ticker(16))
+    }
+    expect(block.row).toBeGreaterThanOrEqual(-0.5)
+    expect(gate().fastFallLatched).toBe(false)
+
+    // 着水後に届くオートリピート (repeat: true) は新しい押下ではない
+    // ため、やはり何も起きない。
+    const velocityBefore = block.velocity
+    fireKey('ArrowDown', true)
+    expect(block.velocity).toBe(velocityBefore)
+    expect(gate().fastFallLatched).toBe(false)
+
+    // 離してから改めて押した押下で初めてブースト + ラッチがかかる。
+    fireKeyUp('ArrowDown')
+    fireKey('ArrowDown')
+    expect(block.velocity).toBeCloseTo(velocityBefore + DROP_BOOST_VELOCITY, 6)
+    expect(gate().fastFallLatched).toBe(true)
+  })
+
+  it('N174-09: 空中フェーズ中のテンキー 2 (Numpad2) も ArrowDown と同じく破棄される', () => {
+    const state = setupHovering()
+    const tryDrop = vi.spyOn(PlayerBoard.prototype, 'tryDrop')
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene!.attachInputs(keyboard, null)
+
+    fireKey('2', false, 'Numpad2')
+
+    // 経路自体は tryDrop まで届いているが、着水ゲートで破棄される。
+    expect(tryDrop).toHaveBeenCalledTimes(1)
+    expect(state.fallingBlock!.velocity).toBe(0)
+    expect(state.fallingBlock!.row).toBe(SPAWN_ROW)
+    expect(gate().fastFallLatched).toBe(false)
+    expect(gate().airPhaseRemainingMs).toBe(AIR_PHASE_MS)
   })
 })
 

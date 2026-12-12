@@ -33,9 +33,9 @@ import { UI_P1, UI_P2 } from '../constants/colors'
 import { BoardRenderer } from './BoardRenderer'
 import type { SoundManager } from '../audio/SoundManager'
 import { KeyboardManager } from '../input/KeyboardManager'
-import { TouchManager } from '../input/TouchManager'
+import { TouchManager, type TouchCommand } from '../input/TouchManager'
 import { AIR_PHASE_MS, SPAWN_ROW, spawnNextBlock } from '../game/spawn'
-import { FAST_FALL_VELOCITY } from '../input/constants'
+import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
 import {
   createInitialGameState,
   type BlockValue,
@@ -3246,6 +3246,139 @@ describe('VersusScene の領域分割配線 (Issue #142)', () => {
     release()
     // 長押し中だった P2 には、購読解除の後始末で endFastFall が届く。
     expect(p2End).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+})
+
+/**
+ * VersusScene の着水ゲート (Issue #174、テスト設計パスの不足分)。
+ *
+ * 対戦ではキーボードは P1 にだけ届き、P2 はタッチのみが操作経路に
+ * なる。その非対称な 2 経路それぞれで、空中フェーズ中の ↓ が破棄
+ * され相手盤面へ漏れないこと、着水後の再押下で初めて効くことを
+ * 固定する。
+ */
+describe('VersusScene の着水ゲート (Issue #174)', () => {
+  let scene: VersusScene | null = null
+  let keyboard: KeyboardManager | null = null
+  let touch: TouchManager | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (keyboard) keyboard.detach()
+    keyboard = null
+    touch = null
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  /** TouchManager の private dispatch を直接叩いてコマンドを配線へ流す。 */
+  function dispatchTouch(cmd: TouchCommand, areaIndex: number): void {
+    ;(
+      touch as unknown as {
+        dispatch(c: TouchCommand, a: number): void
+      }
+    ).dispatch(cmd, areaIndex)
+  }
+
+  interface BoardGate {
+    fastFallLatched: boolean
+    fastFallLatchBlock: unknown
+    fastFallHeld: boolean
+  }
+  function gate(board: PlayerBoard): BoardGate {
+    return board as unknown as BoardGate
+  }
+
+  /** 両者ともホバー中 (空中フェーズ) の局面を作る。 */
+  function setupHovering(): { p1State: GameState; p2State: GameState } {
+    const p1State = freshState()
+    p1State.board[0][0] = 7
+    p1State.fallingBlock = { value: 1, col: 2, row: SPAWN_ROW, velocity: 0 }
+    const p2State = freshState()
+    p2State.board[0][0] = 7
+    p2State.fallingBlock = { value: 4, col: 1, row: SPAWN_ROW, velocity: 0 }
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene.initWithStates(p1State, p2State)
+    return { p1State, p2State }
+  }
+
+  it('N174-01: P2 の空中タッチ drop / dropStart は破棄され P1 は不変、着水後の drop で初めて効く', () => {
+    const { p1State, p2State } = setupHovering()
+    const p1Before = JSON.stringify(p1State)
+    keyboard = new KeyboardManager()
+    touch = new TouchManager()
+    unsub = scene!.attachInputs(keyboard, touch)
+    const p2Block = p2State.fallingBlock!
+
+    // P2 テリトリー (areaIndex 1) の下タップ相当: ゲートで破棄される。
+    dispatchTouch('drop', 1)
+    expect(p2Block.velocity).toBe(0)
+    expect(p2Block.row).toBe(SPAWN_ROW)
+    expect(gate(scene!.p2).fastFallLatched).toBe(false)
+
+    // P2 テリトリーの下ゾーン長押し開始相当: 保持状態も立たない。
+    dispatchTouch('dropStart', 1)
+    expect(p2Block.velocity).toBe(0)
+    expect(p2Block.row).toBe(SPAWN_ROW)
+    expect(gate(scene!.p2).fastFallHeld).toBe(false)
+    expect(gate(scene!.p2).fastFallLatched).toBe(false)
+
+    // P1 はどちらの入力でも完全不変。
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+
+    // P2 を着水まで進める (空中満了 → 自由落下 → 着水)。破棄された
+    // 押下が持ち越されていないため、着水してもラッチは立たない。
+    scene!.p2.update(ticker(AIR_PHASE_MS))
+    for (let i = 0; i < 100 && p2Block.row < -0.5; i++) {
+      scene!.p2.update(ticker(16))
+    }
+    expect(p2Block.row).toBeGreaterThanOrEqual(-0.5)
+    expect(gate(scene!.p2).fastFallLatched).toBe(false)
+    expect(p2Block.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+
+    // 着水後の改めての drop で初めてブースト + ラッチが P2 にかかる。
+    const velocityBefore = p2Block.velocity
+    dispatchTouch('drop', 1)
+    expect(p2Block.velocity).toBeCloseTo(
+      velocityBefore + DROP_BOOST_VELOCITY,
+      6
+    )
+    expect(gate(scene!.p2).fastFallLatched).toBe(true)
+    expect(gate(scene!.p2).fastFallLatchBlock).toBe(p2Block)
+
+    // それでも P1 は完全不変のまま。
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+  })
+
+  it('N174-02: P1 の空中キーボード drop は破棄され、P2 は完全不変', () => {
+    const { p1State, p2State } = setupHovering()
+    const p1Before = JSON.stringify(p1State)
+    const p2Before = JSON.stringify(p2State)
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene!.attachInputs(keyboard, null)
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'ArrowDown',
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+
+    // P1 はホバーのまま (ブースト・ラッチなし)、P2 は完全不変。
+    expect(p1State.fallingBlock!.velocity).toBe(0)
+    expect(p1State.fallingBlock!.row).toBe(SPAWN_ROW)
+    expect(gate(scene!.p1).fastFallLatched).toBe(false)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
     expect(JSON.stringify(p2State)).toBe(p2Before)
   })
 })
