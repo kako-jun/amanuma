@@ -41,8 +41,8 @@ describe('problemPanel (Issue #169)', () => {
 
   it('P175-LIB-02: getVerificationLabel を含むハンドラでも no-DOM 環境では no-op パネルを返す', () => {
     const panel = initProblemPanel({
-      onImportProblem: vi.fn(),
-      onStartSeed: vi.fn(),
+      onStartProblemForm: vi.fn(),
+      onStartPaste: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
       getVerificationLabel: () => '解あり検証済み',
@@ -56,14 +56,13 @@ describe('problemPanel (Issue #169)', () => {
   it('P169-LIB-01: DOM の無い環境では setMode / refresh が throw しない no-op パネルを返す', () => {
     expect(typeof document).toBe('undefined')
     const panel = initProblemPanel({
-      onImportProblem: vi.fn(),
-      onStartSeed: vi.fn(),
+      onStartProblemForm: vi.fn(),
+      onStartPaste: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
     })
     expect(() => {
-      panel.setMode('setup-seed')
-      panel.setMode('setup-text')
+      panel.setMode('problem')
       panel.setMode('game')
       panel.setMode(null)
       panel.refresh()

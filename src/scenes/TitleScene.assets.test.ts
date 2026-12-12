@@ -13,7 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Graphics, Sprite, Texture, type FederatedPointerEvent } from 'pixi.js'
 
-type MenuKind = 'continue' | 'single' | 'versus' | 'options'
+type MenuKind = 'continue' | 'single' | 'versus' | 'problem' | 'options'
 type Lang = 'ja' | 'en'
 type MenuTexMap = Record<Lang, Record<MenuKind, Texture>>
 
@@ -50,12 +50,14 @@ vi.mock('../assets/plates', async importOriginal => {
       continue: mk(640, 200),
       single: mk(608, 220),
       versus: mk(420, 200),
+      problem: mk(352, 214),
       options: mk(400, 200),
     },
     en: {
       continue: mk(620, 190),
       single: mk(558, 195),
       versus: mk(560, 195),
+      problem: mk(716, 195),
       options: mk(600, 195),
     },
   }
@@ -180,7 +182,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
       }
     }
     walk(scene)
-    // 背景 + ロゴ + メニュー画像行 (3 + つづきから 1) が見つかる。
+    // 背景 + ロゴ + メニュー画像行 (4 + つづきから 1) が見つかる。
     expect(sprites.length).toBeGreaterThanOrEqual(6)
     for (const sprite of sprites) {
       expect(allowed.has(sprite.texture)).toBe(true)
@@ -213,10 +215,11 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
   it('T112-08: メニュー画像は言語 × 項目のペアで引かれ、表示幅は画像比 × menuImageHeight(88) で決まる', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const enScene = makeScene()
-    // 構築時に en の 4 項目 (常設 3 + つづきから) が引かれる。
+    // 構築時に en の 5 項目 (常設 4 + つづきから) が引かれる。
     expect(h.menuCalls).toEqual([
       'en:single',
       'en:versus',
+      'en:problem',
       'en:options',
       'en:continue',
     ])
@@ -224,7 +227,13 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     const byAction = new Map<string, EntryShape>()
     for (const e of t.entries) byAction.set(e.action, e)
     if (t.continueEntry) byAction.set(t.continueEntry.action, t.continueEntry)
-    for (const kind of ['single', 'versus', 'options', 'continue'] as const) {
+    for (const kind of [
+      'single',
+      'versus',
+      'problem',
+      'options',
+      'continue',
+    ] as const) {
       const entry = byAction.get(kind)
       expect(entry).toBeDefined()
       expect(entry!.sprite).not.toBeNull()
@@ -276,7 +285,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
       ...t.entries,
       ...(t.continueEntry ? [t.continueEntry] : []),
     ]
-    const kinds = ['single', 'versus', 'options', 'continue'] as const
+    const kinds = ['single', 'versus', 'problem', 'options', 'continue'] as const
     // 前提: ja セットが載っている。
     for (const [i, kind] of kinds.entries()) {
       expect(all[i].sprite!.texture).toBe(h.menuTex!.ja[kind])
@@ -298,6 +307,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     expect(all.map(e => e.label)).toEqual([
       'SINGLE',
       'VERSUS',
+      'PROBLEM',
       'SETTINGS',
       'CONTINUE',
     ])
@@ -313,7 +323,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
       ...t.entries,
       ...(t.continueEntry ? [t.continueEntry] : []),
     ]
-    const kinds = ['single', 'versus', 'options', 'continue'] as const
+    const kinds = ['single', 'versus', 'problem', 'options', 'continue'] as const
     const centerYs = all.map(e => e.centerY)
 
     localStorage.setItem('amanuma:lang', 'ja')
@@ -329,6 +339,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     expect(all.map(e => e.label)).toEqual([
       'シングル',
       '対戦',
+      '問題',
       '設定',
       'つづきから',
     ])
@@ -358,7 +369,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     expect(versus.displayWidth).toBe(0)
     expect(versus.label).toBe('VERSUS')
     // 他の行は通常通り en セットへ差し替わる。
-    for (const kind of ['single', 'options', 'continue'] as const) {
+    for (const kind of ['single', 'problem', 'options', 'continue'] as const) {
       const entry = byAction.get(kind)!
       expect(entry.sprite!.texture).toBe(h.menuTex!.en[kind])
       expect(entry.sprite!.visible).toBe(true)

@@ -815,7 +815,9 @@ export class VersusScene extends Container {
     const unsubs: (() => void)[] = []
     const keyHandler = (cmd: KeyboardCommand): void => {
       switch (cmd) {
+        // select4 は数字キー 4 (Issue #187)。対戦中は従来通り左 (Issue #84)。
         case 'left':
+        case 'select4':
           this.p1.tryMove(-1)
           break
         case 'right':

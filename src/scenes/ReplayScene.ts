@@ -169,7 +169,9 @@ export class ReplayScene extends Container {
         case 'confirm':
           this.stepForward()
           break
+        // select4 は数字キー 4 (Issue #187)。再生中は従来通り左 (Issue #84)。
         case 'left':
+        case 'select4':
           this.stepBack()
           break
         case 'cancel':

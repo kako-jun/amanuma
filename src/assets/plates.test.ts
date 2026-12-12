@@ -1637,7 +1637,7 @@ describe('タイトル専用アセット (T112, Issue #112)', () => {
   }
 
   const LANGS = ['ja', 'en'] as const
-  const KINDS = ['continue', 'single', 'versus', 'options'] as const
+  const KINDS = ['continue', 'single', 'versus', 'problem', 'options'] as const
 
   it('T112-03: 全アセット成功時、タイトル系 getter は担当センチネルをそのまま返す', async () => {
     const { fresh, sentinelFor, sentinelForFile } = await loadFreshPlates(
@@ -1879,15 +1879,17 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
     expect(jpegDimensions(bytes)).toEqual({ width: 1920, height: 1200 })
   })
 
-  it('メニュー PNG 8 点と title-room.jpg が存在し、空でない', () => {
+  it('メニュー PNG 10 点と title-room.jpg が存在し、空でない', () => {
     const files = [
       'title-menu-ja-continue.png',
       'title-menu-ja-single.png',
       'title-menu-ja-versus.png',
+      'title-menu-ja-problem.png',
       'title-menu-ja-options.png',
       'title-menu-en-continue.png',
       'title-menu-en-single.png',
       'title-menu-en-versus.png',
+      'title-menu-en-problem.png',
       'title-menu-en-options.png',
       'title-room.jpg',
     ]

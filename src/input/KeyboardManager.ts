@@ -16,11 +16,15 @@
  *   r / R      → 'restart'
  *   1          → 'select1'        (Issue #21: タイトル画面で「シングル」)
  *   2          → 'select2'        (Issue #21: タイトル画面で「対戦」)
- *   3          → 'select3'        (Issue #85: タイトル画面で「設定」)
+ *   3          → 'select3'        (Issue #85: タイトル画面で「設定」、Issue #187 で「問題」へ付け替え)
+ *   4          → 'select4'        (Issue #187: タイトル画面で「設定」。タイトル以外では
+ *                                  従来の空間マッピングの左として各シーンが解釈する)
  *   c / C      → 'selectContinue' (Issue #133: タイトル画面で「つづきから」。数字キーは
  *                                  1〜3 が選択用、4 以降は空間マッピング (左/右) に割当済みのため、
  *                                  Continue の頭文字 c を使う。タイトル以外では無視される)
- *   4 / 7      → 'left'           (Issue #84: テンキー配置の空間マッピングを数字キーにも適用。
+ *   7          → 'left'           (Issue #84: テンキー配置の空間マッピングを数字キーにも適用。
+ *                                  4 は Issue #187 で select4 へ付け替えたため、左として
+ *                                  使うシーンは select4 を left と同じに解釈する)
  *   6 / 9      → 'right'           2 は select2 と衝突するため割り当てない。5 は中央 = 無アクション)
  *   8          → 'hardDrop'
  *   テンキー (e.code = Numpad1..9) → タップの 4 方向マッピングを空間的に写した配置 (Issue #84):
@@ -52,6 +56,7 @@ export type KeyboardCommand =
   | 'select1'
   | 'select2'
   | 'select3'
+  | 'select4'
   | 'selectContinue'
   | 'cancel'
   | 'confirm'
@@ -75,6 +80,22 @@ export class KeyboardManager {
     // attach 先によって event の具象型が KeyboardEvent ではない可能性があるため
     // 最小限のダックタイピングで判定する。
     const e = event as KeyboardEvent
+    // DOM フォーム (問題パネル等、Issue #187) に入力中はゲームキーとして
+    // 扱わない: フィールド自身のキー動作 (文字入力・貼り付け) を優先し、
+    // preventDefault で入力を潰したりゲームコマンドへ化けさせたりしない。
+    const target = e.target as
+      | { tagName?: string; isContentEditable?: boolean }
+      | null
+      | undefined
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable === true)
+    ) {
+      return
+    }
     // テンキーの数字は e.key では数字キーと区別できないため、先に e.code で
     // 判定する (Issue #84)。テンキー以外では undefined が返り、通常の
     // e.key 判定へフォールスルーする。
@@ -178,12 +199,13 @@ export class KeyboardManager {
         return 'select2'
       case '3':
         return 'select3'
+      case '4':
+        return 'select4'
       case 'c':
       case 'C':
         return 'selectContinue'
       // 数字キー側の空間マッピング (Issue #84)。2 は select2 と衝突するため
       // 割り当てず、5 は中央 = 無アクション (未対応のまま)。
-      case '4':
       case '7':
         return 'left'
       case '6':

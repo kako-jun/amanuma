@@ -8,6 +8,10 @@
  * パースや開始の意味論は main.ts 側 (main.test.ts の P187-MN-*) と
  * game/problem.test.ts が担い、ここでは「パネルが正しい値を正しい
  * ハンドラへ渡すこと」だけを見る。
+ *
+ * 設計 (Issue #187 訂正後): 問題開始はメイン段の「問題」行から進む
+ * 問題段の 1 入口で、入力方法はフォーム指定と貼り付けの 2 つ。
+ * シードだけの指定もフォームの問題開始として賄う。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -18,16 +22,16 @@ import {
 
 describe('problemPanel 実 DOM (Issue #187)', () => {
   let handlers: ProblemPanelHandlers & {
-    onImportProblem: ReturnType<typeof vi.fn>
-    onStartSeed: ReturnType<typeof vi.fn>
+    onStartProblemForm: ReturnType<typeof vi.fn>
+    onStartPaste: ReturnType<typeof vi.fn>
   }
   let panel: ProblemPanel
 
   beforeEach(() => {
     document.body.innerHTML = ''
     handlers = {
-      onImportProblem: vi.fn(),
-      onStartSeed: vi.fn(),
+      onStartProblemForm: vi.fn(),
+      onStartPaste: vi.fn(),
       getShareUrl: () => 'https://example.test/?problem=1&seed=abc123',
       getSeed: () => 'abc123',
       getVerificationLabel: () => '解あり検証済み',
@@ -45,7 +49,7 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     return el as HTMLElement
   }
 
-  /** セクションは生成順に [問題テキスト, シード入口, シード表示]。 */
+  /** セクションは生成順に [フォーム, 貼り付け, シード表示]。 */
   function sections(): HTMLElement[] {
     return Array.from(
       root().querySelectorAll('.problem-panel__section')
@@ -60,76 +64,127 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     return b as HTMLButtonElement
   }
 
+  /** フォームの入力群 (生成順)。 */
+  function formControls(): {
+    seed: HTMLInputElement
+    goalScore: HTMLInputElement
+    goalMoves: HTMLInputElement
+    garbage: HTMLInputElement
+    selects: HTMLSelectElement[]
+  } {
+    const [formBox] = sections()
+    const inputs = Array.from(
+      formBox.querySelectorAll('.problem-panel__input')
+    ) as HTMLInputElement[]
+    const selects = Array.from(
+      formBox.querySelectorAll('.problem-panel__select')
+    ) as HTMLSelectElement[]
+    return {
+      seed: inputs[0],
+      goalScore: inputs[1],
+      goalMoves: inputs[2],
+      garbage: inputs[3],
+      selects,
+    }
+  }
+
   it('P187-PNL-01: 生成直後と setMode(null) ではパネル全体が隠れている (タイトルメイン段・起動時の状態)', () => {
     expect(root().hidden).toBe(true)
-    panel.setMode('setup-seed')
+    panel.setMode('problem')
     expect(root().hidden).toBe(false)
     panel.setMode(null)
     expect(root().hidden).toBe(true)
   })
 
-  it('P187-PNL-02: setup-seed ではシード入口だけが見え、問題テキスト入口とプレイ中表示は隠れる', () => {
-    panel.setMode('setup-seed')
-    const [textBox, seedImport, seedBox] = sections()
+  it('P187-PNL-02: problem ではフォームと貼り付けだけが見え、game ではシード表示だけが見える', () => {
+    panel.setMode('problem')
+    const [formBox, pasteBox, seedBox] = sections()
     expect(root().hidden).toBe(false)
-    expect(seedImport.hidden).toBe(false)
-    expect(textBox.hidden).toBe(true)
+    expect(formBox.hidden).toBe(false)
+    expect(pasteBox.hidden).toBe(false)
     expect(seedBox.hidden).toBe(true)
+
+    panel.setMode('game')
+    expect(formBox.hidden).toBe(true)
+    expect(pasteBox.hidden).toBe(true)
+    expect(seedBox.hidden).toBe(false)
   })
 
-  it('P187-PNL-03: setup-text では問題テキスト入口だけが見え、シード入口とプレイ中表示は隠れる', () => {
-    panel.setMode('setup-text')
-    const [textBox, seedImport, seedBox] = sections()
-    expect(root().hidden).toBe(false)
-    expect(textBox.hidden).toBe(false)
-    expect(seedImport.hidden).toBe(true)
-    expect(seedBox.hidden).toBe(true)
+  it('P187-PNL-03: フォームの既定値は URL 開始の既定と同じ (make777 / scoreAttack / single / easy / お邪魔 off) で、目標スコア・手数上限の行は隠れている', () => {
+    panel.setMode('problem')
+    const { seed, goalScore, goalMoves, garbage, selects } = formControls()
+    expect(seed.value).toBe('')
+    const [goal, mode, players, difficulty] = selects
+    expect(goal.value).toBe('make777')
+    expect(mode.value).toBe('scoreAttack')
+    expect(players.value).toBe('single')
+    expect(difficulty.value).toBe('easy')
+    expect(garbage.checked).toBe(false)
+    // scoreWithinMoves でない間は数値フィールドの行は出ない。
+    expect((goalScore.closest('.problem-panel__field') as HTMLElement).hidden).toBe(true)
+    expect((goalMoves.closest('.problem-panel__field') as HTMLElement).hidden).toBe(true)
   })
 
-  it('P187-PNL-04: どのモードでも取り込み入口 2 つが同時に見えることはなく、game では両方とも隠れる', () => {
-    for (const mode of ['setup-seed', 'setup-text', 'game', null] as const) {
-      panel.setMode(mode)
-      const [textBox, seedImport, seedBox] = sections()
-      // 少なくとも一方は隠れている (= 同時に見えることはない)。
-      expect(textBox.hidden || seedImport.hidden).toBe(true)
-      if (mode === 'game') {
-        expect(textBox.hidden).toBe(true)
-        expect(seedImport.hidden).toBe(true)
-        expect(seedBox.hidden).toBe(false)
-      }
-    }
+  it('P187-PNL-04: フォーム + 「問題を開始」で onStartProblemForm が指定一式で 1 回呼ばれ、シード空欄では呼ばれない', () => {
+    panel.setMode('problem')
+    const { seed, selects } = formControls()
+    seed.value = '  my-seed-42  '
+    selects[1].value = 'timeAttack'
+    selects[2].value = 'versus'
+    selects[3].value = 'hard'
+    button('問題を開始').click()
+    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartProblemForm).toHaveBeenCalledWith({
+      seed: 'my-seed-42',
+      goal: 'make777',
+      goalScore: 500,
+      goalMoves: 10,
+      mode: 'timeAttack',
+      players: 'versus',
+      difficulty: 'hard',
+      garbage: false,
+    })
+
+    seed.value = '   '
+    button('問題を開始').click()
+    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
   })
 
-  it('P187-PNL-05: シード入力 + 「シードで開始」で onStartSeed が trim 済みの値で 1 回呼ばれ、空欄では呼ばれない', () => {
-    panel.setMode('setup-seed')
-    const input = root().querySelector(
-      '.problem-panel__input'
-    ) as HTMLInputElement
-    input.value = '  my-seed-42  '
-    button('シードで開始').click()
-    expect(handlers.onStartSeed).toHaveBeenCalledTimes(1)
-    expect(handlers.onStartSeed).toHaveBeenCalledWith('my-seed-42')
-
-    input.value = '   '
-    button('シードで開始').click()
-    expect(handlers.onStartSeed).toHaveBeenCalledTimes(1)
+  it('P187-PNL-05: 目標を scoreWithinMoves にすると目標スコア・手数上限の行が出て、数値が渡る', () => {
+    panel.setMode('problem')
+    const { seed, goalScore, goalMoves, selects } = formControls()
+    selects[0].value = 'scoreWithinMoves'
+    selects[0].dispatchEvent(new Event('change'))
+    expect((goalScore.closest('.problem-panel__field') as HTMLElement).hidden).toBe(false)
+    expect((goalMoves.closest('.problem-panel__field') as HTMLElement).hidden).toBe(false)
+    seed.value = 's1'
+    goalScore.value = '1200'
+    goalMoves.value = '7'
+    button('問題を開始').click()
+    expect(handlers.onStartProblemForm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        seed: 's1',
+        goal: 'scoreWithinMoves',
+        goalScore: 1200,
+        goalMoves: 7,
+      })
+    )
   })
 
-  it('P187-PNL-06: 問題テキスト + 「問題を開始」で onImportProblem が trim 済みのテキストで 1 回呼ばれ、空欄では呼ばれない', () => {
-    panel.setMode('setup-text')
+  it('P187-PNL-06: 貼り付け + 「貼り付けで開始」で onStartPaste が trim 済みのテキストで 1 回呼ばれ、空欄では呼ばれない', () => {
+    panel.setMode('problem')
     const textarea = root().querySelector(
       '.problem-panel__textarea'
     ) as HTMLTextAreaElement
-    const json =
-      '{"version":1,"id":"p1","cols":5,"rows":10,"seed":"s1","goal":{"type":"make777"}}'
-    textarea.value = `  ${json}  `
-    button('問題を開始').click()
-    expect(handlers.onImportProblem).toHaveBeenCalledTimes(1)
-    expect(handlers.onImportProblem).toHaveBeenCalledWith(json)
+    const url = 'https://example.test/?problem=1&seed=s1&goal=make777'
+    textarea.value = `  ${url}  `
+    button('貼り付けで開始').click()
+    expect(handlers.onStartPaste).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartPaste).toHaveBeenCalledWith(url)
 
     textarea.value = '   '
-    button('問題を開始').click()
-    expect(handlers.onImportProblem).toHaveBeenCalledTimes(1)
+    button('貼り付けで開始').click()
+    expect(handlers.onStartPaste).toHaveBeenCalledTimes(1)
   })
 
   it('P187-PNL-07: game ではシード表示・検証ラベル・コピーボタンが出て、コピーは現在のシード / リンクを書く', async () => {
@@ -160,8 +215,8 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
   it('P187-PNL-08: game で refresh() するとシード表示が現在の getSeed() の値へ更新される', () => {
     let seed: string | null = 'first'
     const p2 = initProblemPanel({
-      onImportProblem: vi.fn(),
-      onStartSeed: vi.fn(),
+      onStartProblemForm: vi.fn(),
+      onStartPaste: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => seed,
     })

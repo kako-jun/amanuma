@@ -5,22 +5,65 @@
  * (フッター表示と同じ「HTML シェル」側の仕組み。色・フォントは
  * DESIGN.md のトークン: 背景 #0f0f1a / Inter / ガラスボタン)。
  *
- * - タイトル画面の選択段 (Issue #187): 開始の種類が「シード」のときは
- *   シード入力での開始 (シード問題) の入口、「問題テキスト」のときは
- *   問題テキスト (JSON) の貼り付け開始の入口。タイトル画面のメイン段
- *   には入口を出さない。
+ * - タイトル画面の問題段 (Issue #187): 問題開始フォーム。問題 URL を
+ *   開く外部経路のゲーム内版であり、指定と開始の意味論は URL 開始と
+ *   同一。入力方法は 2 つあり、どちらも同じ 1 つの問題指定を表す:
+ *   (a) フォームフィールド (シード / 目標 / モード / プレイヤー /
+ *   難易度 / お邪魔) で指定を組み立てる、(b) 問題 URL (またはその
+ *   クエリ文字列) か問題 JSON をそのまま貼り付ける。開始ボタンは
+ *   入力方法ごとに分かれており (「問題を開始」/「貼り付けで開始」)、
+ *   どちらの指定で始めるかは押したボタンで一意に決まる。シードだけ入れて他を既定のまま
+ *   にするのも、このフォームによる問題開始である (シード開始という
+ *   特別な機能は無い)。タイトル画面のメイン段・選択段ではフォームは
+ *   出ない。
  * - プレイ中 (シード付き / 問題): 現在のシード表示とコピー、
  *   共有リンクのコピー。
  *
  * ゲーム本体 (PixiJS) には依存せず、表示切替とコールバックだけを持つ。
  * DOM が無い環境では全て no-op。
  */
+import type { GameDifficulty, GameMode } from '../types/GameState'
+import type { ProblemGoal } from '../types/Problem'
+
+/** 問題開始フォームの値一式 (Issue #187)。#169 の問題指定に対応する。 */
+export interface ProblemFormValues {
+  seed: string
+  goal: ProblemGoal['type']
+  /** goal = scoreWithinMoves の目標スコア (それ以外では不問)。 */
+  goalScore: number
+  /** goal = scoreWithinMoves の手数上限 (それ以外では不問)。 */
+  goalMoves: number
+  mode: GameMode
+  players: 'single' | 'versus'
+  difficulty: GameDifficulty
+  garbage: boolean
+}
+
+/**
+ * フォームの既定値 (Issue #187)。URL 開始 (parseProblemFromSearch) の
+ * 既定と同一: 目標 make777 / モード scoreAttack / シングル /
+ * 難易度 easy / お邪魔 off。シードだけ入れた場合は旧シード開始と
+ * 同じセッション (5×10 / make777) になる。goalScore / goalMoves は
+ * URL 形式に既定が無いためフォーム側の初期値として置く。
+ */
+export const PROBLEM_FORM_DEFAULTS: Omit<ProblemFormValues, 'seed'> = {
+  goal: 'make777',
+  goalScore: 500,
+  goalMoves: 10,
+  mode: 'scoreAttack',
+  players: 'single',
+  difficulty: 'easy',
+  garbage: false,
+}
 
 export interface ProblemPanelHandlers {
-  /** 問題テキストで開始する (パースと開始は呼び出し側)。 */
-  onImportProblem: (text: string) => void
-  /** シードだけで開始する (シード問題、目標は make777)。 */
-  onStartSeed: (seed: string) => void
+  /** フォームの指定で問題を開始する (セッション構築と開始は呼び出し側)。 */
+  onStartProblemForm: (values: ProblemFormValues) => void
+  /**
+   * 貼り付けテキストで問題を開始する (URL / クエリ / JSON の解釈と
+   * 開始は呼び出し側。不正なテキストでは開始しない)。
+   */
+  onStartPaste: (text: string) => void
   /** 現在のセッションの共有リンクを返す (無ければ null)。 */
   getShareUrl: () => string | null
   /** 現在のシードを返す (無ければ null)。 */
@@ -35,10 +78,10 @@ export interface ProblemPanelHandlers {
 
 /**
  * 表示モード (Issue #187):
- * 'setup-seed' = 選択段のシード入口、'setup-text' = 選択段の問題テキスト
- * 入口、'game' = プレイ中のシード表示、null = 非表示。
+ * 'problem' = タイトル問題段の問題開始フォーム、'game' = プレイ中の
+ * シード表示、null = 非表示。
  */
-export type ProblemPanelMode = 'setup-seed' | 'setup-text' | 'game' | null
+export type ProblemPanelMode = 'problem' | 'game' | null
 
 export interface ProblemPanel {
   /** 表示モードを設定する。 */
@@ -66,6 +109,29 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
+/** ラベル付きフィールドの行を作る。 */
+function fieldRow(labelText: string, control: HTMLElement): HTMLElement {
+  const row = el('label', 'problem-panel__field')
+  const label = el('span', 'problem-panel__label', labelText)
+  row.append(label, control)
+  return row
+}
+
+function selectOf(
+  className: string,
+  options: readonly (readonly [string, string])[],
+  value: string
+): HTMLSelectElement {
+  const select = el('select', className)
+  for (const [v, label] of options) {
+    const opt = el('option', '', label)
+    opt.value = v
+    select.append(opt)
+  }
+  select.value = value
+  return select
+}
+
 /** 問題パネルを生成して body へ取り付ける。 */
 export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   if (typeof document === 'undefined' || !document.body) {
@@ -74,30 +140,102 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   const root = el('div', 'problem-panel')
   root.hidden = true
 
-  // --- 取り込み入口 (タイトル画面の選択段、Issue #187) ---
-  // シード入口と問題テキスト入口は別セクションにし、選択段で選んだ
-  // 開始の種類に応じた一方だけを表示する。
-  const textBox = el('div', 'problem-panel__section')
-  const textarea = el('textarea', 'problem-panel__textarea')
-  textarea.placeholder = '問題テキスト (JSON) を貼り付け'
-  textarea.rows = 3
-  const importButton = el('button', 'problem-panel__button', '問題を開始')
-  importButton.addEventListener('click', () => {
-    const text = textarea.value.trim()
-    if (text.length > 0) handlers.onImportProblem(text)
-  })
-  const seedBoxImport = el('div', 'problem-panel__section')
-  const seedRow = el('div', 'problem-panel__row')
+  // --- 問題開始フォーム (タイトル画面の問題段、Issue #187) ---
+  const formBox = el('div', 'problem-panel__section')
   const seedInput = el('input', 'problem-panel__input')
   seedInput.placeholder = 'シード'
-  const seedButton = el('button', 'problem-panel__button', 'シードで開始')
-  seedButton.addEventListener('click', () => {
+  const goalSelect = selectOf(
+    'problem-panel__select',
+    [
+      ['make777', '777を作る'],
+      ['clearTargets', '盤面の7を全て消す'],
+      ['scoreWithinMoves', '手数以内に目標スコア'],
+    ] as const,
+    PROBLEM_FORM_DEFAULTS.goal
+  )
+  const goalScoreInput = el('input', 'problem-panel__input')
+  goalScoreInput.type = 'number'
+  goalScoreInput.min = '1'
+  goalScoreInput.value = String(PROBLEM_FORM_DEFAULTS.goalScore)
+  const goalMovesInput = el('input', 'problem-panel__input')
+  goalMovesInput.type = 'number'
+  goalMovesInput.min = '1'
+  goalMovesInput.value = String(PROBLEM_FORM_DEFAULTS.goalMoves)
+  const goalScoreRow = fieldRow('目標スコア', goalScoreInput)
+  const goalMovesRow = fieldRow('手数上限', goalMovesInput)
+  const syncGoalRows = (): void => {
+    const needsScore = goalSelect.value === 'scoreWithinMoves'
+    goalScoreRow.hidden = !needsScore
+    goalMovesRow.hidden = !needsScore
+  }
+  goalSelect.addEventListener('change', syncGoalRows)
+  syncGoalRows()
+  const modeSelect = selectOf(
+    'problem-panel__select',
+    [
+      ['timeAttack', 'タイムアタック'],
+      ['scoreAttack', 'スコアアタック'],
+    ] as const,
+    PROBLEM_FORM_DEFAULTS.mode
+  )
+  const playersSelect = selectOf(
+    'problem-panel__select',
+    [
+      ['single', 'シングル'],
+      ['versus', '対戦'],
+    ] as const,
+    PROBLEM_FORM_DEFAULTS.players
+  )
+  const difficultySelect = selectOf(
+    'problem-panel__select',
+    [
+      ['easy', 'やさしい'],
+      ['normal', 'ふつう'],
+      ['hard', 'むずかしい'],
+    ] as const,
+    PROBLEM_FORM_DEFAULTS.difficulty
+  )
+  const garbageInput = el('input', 'problem-panel__input')
+  garbageInput.type = 'checkbox'
+  garbageInput.checked = PROBLEM_FORM_DEFAULTS.garbage
+  const formStartButton = el('button', 'problem-panel__button', '問題を開始')
+  formStartButton.addEventListener('click', () => {
     const seed = seedInput.value.trim()
-    if (seed.length > 0) handlers.onStartSeed(seed)
+    if (seed.length === 0) return
+    handlers.onStartProblemForm({
+      seed,
+      goal: goalSelect.value as ProblemFormValues['goal'],
+      goalScore: Number(goalScoreInput.value),
+      goalMoves: Number(goalMovesInput.value),
+      mode: modeSelect.value as GameMode,
+      players: playersSelect.value as ProblemFormValues['players'],
+      difficulty: difficultySelect.value as GameDifficulty,
+      garbage: garbageInput.checked,
+    })
   })
-  seedRow.append(seedInput, seedButton)
-  seedBoxImport.append(seedRow)
-  textBox.append(textarea, importButton)
+  formBox.append(
+    fieldRow('シード', seedInput),
+    fieldRow('目標', goalSelect),
+    goalScoreRow,
+    goalMovesRow,
+    fieldRow('モード', modeSelect),
+    fieldRow('プレイヤー', playersSelect),
+    fieldRow('難易度', difficultySelect),
+    fieldRow('お邪魔', garbageInput),
+    formStartButton
+  )
+
+  // --- 貼り付け (同じ問題段、同じ指定のもう 1 つの入力方法) ---
+  const pasteBox = el('div', 'problem-panel__section')
+  const pasteArea = el('textarea', 'problem-panel__textarea')
+  pasteArea.placeholder = '問題URL または 問題JSON を貼り付け'
+  pasteArea.rows = 3
+  const pasteStartButton = el('button', 'problem-panel__button', '貼り付けで開始')
+  pasteStartButton.addEventListener('click', () => {
+    const text = pasteArea.value.trim()
+    if (text.length > 0) handlers.onStartPaste(text)
+  })
+  pasteBox.append(pasteArea, pasteStartButton)
 
   // --- シード表示 (プレイ中) ---
   const seedBox = el('div', 'problem-panel__section')
@@ -117,14 +255,14 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   })
   seedBox.append(seedLabel, verificationLabel, copySeedButton, copyLinkButton)
 
-  root.append(textBox, seedBoxImport, seedBox)
+  root.append(formBox, pasteBox, seedBox)
   document.body.appendChild(root)
 
   let mode: ProblemPanelMode = null
   const apply = (): void => {
     root.hidden = mode === null
-    textBox.hidden = mode !== 'setup-text'
-    seedBoxImport.hidden = mode !== 'setup-seed'
+    formBox.hidden = mode !== 'problem'
+    pasteBox.hidden = mode !== 'problem'
     seedBox.hidden = mode !== 'game'
     if (mode === 'game') {
       const seed = handlers.getSeed()

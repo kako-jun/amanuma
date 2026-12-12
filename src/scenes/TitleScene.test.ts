@@ -100,14 +100,20 @@ describe('TitleScene', () => {
     expect(selected).toEqual([])
   })
 
-  it('3 キーで "options" が選択される (Issue #85)', () => {
-    fire('3')
+  it('4 キーで "options" が選択される (Issue #85、Issue #187 で 3 から付け替え)', () => {
+    fire('4')
     expect(selected).toEqual(['options'])
+  })
+
+  it('3 キーで問題段へ進む (Issue #187、開始はしない)', () => {
+    fire('3')
+    expect(selected).toEqual([])
+    expect(scene.getStage()).toBe('problem')
   })
 
   it('未対応キーは発火しない', () => {
     fire('a')
-    fire('4')
+    fire('5')
     fire('p')
     expect(selected).toEqual([])
   })
@@ -165,15 +171,16 @@ describe('TitleScene', () => {
     expect(selected).toEqual([])
   })
 
-  it('TC-T-05: メイン段は画像行 3 項目が シングル／対戦／設定 の順で右下に並ぶ (Issue #112)', () => {
+  it('TC-T-05: メイン段は画像行 4 項目が シングル／対戦／問題／設定 の順で右下に並ぶ (Issue #112 / #187)', () => {
     const internals = scene as unknown as { entries: EntryShape[] }
     expect(internals.entries.map(e => e.label)).toEqual([
       'シングル',
       '対戦',
+      '問題',
       '設定',
     ])
-    // 右下・右寄せ: 全行の node.x は右端 (380)、中心 y は [147, 207, 267]。
-    expect(internals.entries.map(e => e.centerY)).toEqual([147, 207, 267])
+    // 右下・右寄せ: 全行の node.x は右端 (380)、中心 y は [87, 147, 207, 267]。
+    expect(internals.entries.map(e => e.centerY)).toEqual([87, 147, 207, 267])
     for (const e of internals.entries) expect(e.node.x).toBe(380)
     for (const e of internals.entries) expect(e.node.visible).toBe(true)
   })
@@ -511,13 +518,13 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
     }
     tap(scene, 'シングル')
     expect(internals.setupEntries.map(e => e.centerY)).toEqual([
-      153, 199, 245, 291, 337,
+      180, 226, 272, 318,
     ])
     expect(internals.setupEntries.map(e => e.node.y)).toEqual([
-      153, 199, 245, 291, 337,
+      180, 226, 272, 318,
     ])
-    // メイン段は Issue #112 で右下配置 (3 行) になった。
-    expect(internals.entries.map(e => e.centerY)).toEqual([187, 249, 311])
+    // メイン段は Issue #112 で右下配置 (4 行) になった。
+    expect(internals.entries.map(e => e.centerY)).toEqual([125, 187, 249, 311])
     for (const e of internals.setupEntries) expect(e.node.visible).toBe(true)
   })
 })
@@ -557,7 +564,7 @@ describe('TitleScene の選択段キーボード操作 (TD108, Issue #108)', () 
     )
   }
 
-  it('MODE-03 (旧 TD108-SEL-02): 選択段では 1 = モード循環 (周期 2)、2 = 難易度循環、3 = 種類循環 (Issue #187) で、軸は独立し、未対応キーは何もしない', () => {
+  it('MODE-03 (旧 TD108-SEL-02): 選択段では 1 = モード循環 (周期 2)、2 = 難易度循環で、軸は独立し、未対応キーは何もしない', () => {
     fire('1') // メイン段: シングルの選択段へ
     expect(scene.getStage()).toBe('setup')
     expect(scene.getSelection()).toEqual({
@@ -584,15 +591,11 @@ describe('TitleScene の選択段キーボード操作 (TD108, Issue #108)', () 
     expect(scene.getSelection().difficulty).toBe('easy')
     expect(scene.getSelection().mode).toBe('scoreAttack')
 
-    // 3 は種類を循環させ (Issue #187: 通常 → シード → 問題テキスト →
-    // 通常)、モード / 難易度には影響せず、開始もしない。
-    expect(scene.getStartKind()).toBe('normal')
+    // 3 / 4 は選択段では割り当てが無く、選択を変えず開始もしない
+    // (問題段へはメイン段からのみ進む、Issue #187)。
     fire('3')
-    expect(scene.getStartKind()).toBe('seed')
-    fire('3')
-    expect(scene.getStartKind()).toBe('problemText')
-    fire('3')
-    expect(scene.getStartKind()).toBe('normal')
+    fire('4')
+    expect(scene.getStage()).toBe('setup')
     // 未対応キーは選択を変えず、開始もしない。
     fire('a')
     expect(scene.getSelection()).toEqual({
@@ -645,12 +648,12 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     return (b.minY + b.maxY) / 2
   }
 
-  it('TC-85-T-10: portrait 適用でメイン段 3 行の centerY / node.y が 187,249,311、hitArea は height 62・y −31', () => {
+  it('TC-85-T-10: portrait 適用でメイン段 4 行の centerY / node.y が 125,187,249,311、hitArea は height 62・y −31', () => {
     const s = makeScene()
     s.applyLayout(420, 740)
     const { entries } = internals(s)
-    expect(entries.map(e => e.centerY)).toEqual([187, 249, 311])
-    expect(entries.map(e => e.node.y)).toEqual([187, 249, 311])
+    expect(entries.map(e => e.centerY)).toEqual([125, 187, 249, 311])
+    expect(entries.map(e => e.node.y)).toEqual([125, 187, 249, 311])
     for (const e of entries) {
       expect(e.hitArea.height).toBe(62)
       expect(e.hitArea.y).toBe(-31)
@@ -664,21 +667,21 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     s.applyLayout(800, 650)
     const { entries } = internals(s)
     entries.forEach((e, i) => {
-      expect(e.centerY).toBe(147 + i * 60)
-      expect(e.node.y).toBe(147 + i * 60)
+      expect(e.centerY).toBe(87 + i * 60)
+      expect(e.node.y).toBe(87 + i * 60)
       expect(e.hitArea.height).toBe(60)
       expect(e.hitArea.y).toBe(-30)
       expect(e.node.x).toBe(380)
     })
   })
 
-  it('TC-85-T-12: portrait 適用で選択段 5 行は配置 (153,199,245,291,337) に追随し、全行のタップ判定がビュー高 (半高 370) 内に収まる (Issue #187)', () => {
+  it('TC-85-T-12: portrait 適用で選択段 4 行は配置 (180,226,272,318) に追随し、全行のタップ判定がビュー高 (半高 370) 内に収まる', () => {
     const s = makeScene()
     s.applyLayout(420, 740)
     const { setupEntries } = internals(s) as unknown as {
       setupEntries: EntryShape[]
     }
-    expect(setupEntries.map(e => e.centerY)).toEqual([153, 199, 245, 291, 337])
+    expect(setupEntries.map(e => e.centerY)).toEqual([180, 226, 272, 318])
     // 全行のタップ判定 (中心 ± hitArea) がビュー高 (半高 370) 内に収まる。
     for (const e of setupEntries) {
       expect(e.hitArea.height).toBe(46)
@@ -706,7 +709,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
   it('TC-85-T-15: hover 中に applyLayout しても、次回 update() で下線が新しい行位置に描かれる', () => {
     const s = makeScene()
     const { entries } = internals(s)
-    const entry = entries[2] // 「設定」: landscape 中心 267 → portrait 311
+    const entry = entries[3] // 「設定」: landscape 中心 267 → portrait 311
     entry.displayWidth = 120
     entry.node.emit('pointerover', {} as FederatedPointerEvent)
     s.applyLayout(420, 740)
@@ -721,7 +724,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     expect(internals(s).bgSprite).toBeNull()
     expect(internals(s).logoSprite).toBeNull()
     expect(() => s.applyLayout(420, 740)).not.toThrow()
-    expect(internals(s).entries.map(e => e.centerY)).toEqual([187, 249, 311])
+    expect(internals(s).entries.map(e => e.centerY)).toEqual([125, 187, 249, 311])
   })
 
   it('TC-85-T-17: applyLayout 前後で console.error / warn が増えない', () => {
@@ -743,7 +746,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     const s = makeScene()
     s.applyLayout(420, 740)
     const { entries } = internals(s)
-    expect(entries.map(e => e.centerY)).toEqual([187, 249, 311])
+    expect(entries.map(e => e.centerY)).toEqual([125, 187, 249, 311])
   })
 
   it('TC-99-T-01: portrait 適用でロゴ画像が左上 (logoX=−190, logoY=−350) に logoWidth 380 で配置される (Issue #112)', () => {
@@ -770,13 +773,13 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     const s = makeScene()
     const t = internals(s)
     // 前提: 生成直後は 800×650 の配置。
-    expect(t.entries.map(e => e.centerY)).toEqual([147, 207, 267])
+    expect(t.entries.map(e => e.centerY)).toEqual([87, 147, 207, 267])
 
     s.applyLayout(800, 700)
 
     // メイン段は下端アンカーのため viewH の +50 に追従して +25 ずれる。
-    expect(t.entries.map(e => e.centerY)).toEqual([172, 232, 292])
-    expect(t.entries.map(e => e.node.y)).toEqual([172, 232, 292])
+    expect(t.entries.map(e => e.centerY)).toEqual([112, 172, 232, 292])
+    expect(t.entries.map(e => e.node.y)).toEqual([112, 172, 232, 292])
     for (const e of t.entries) {
       expect(e.hitArea.height).toBe(60)
       expect(e.hitArea.y).toBe(-30)
@@ -785,7 +788,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     const { setupEntries } = internals(s) as unknown as {
       setupEntries: EntryShape[]
     }
-    expect(setupEntries.map(e => e.centerY)).toEqual([126, 168, 210, 252, 294])
+    expect(setupEntries.map(e => e.centerY)).toEqual([186, 228, 270, 312])
   })
 
   it('TC-99-T-03: 800×650 → 800×700 → 800×650 の往復で全て完全復帰し、800×700 の二重適用は冪等 (Issue #99)', () => {
@@ -802,7 +805,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
 
     s.applyLayout(800, 700)
     const mid = snap()
-    expect(mid.centers).toEqual([172, 232, 292])
+    expect(mid.centers).toEqual([112, 172, 232, 292])
     s.applyLayout(800, 700) // 二重適用
     expect(snap()).toEqual(mid)
 
@@ -828,8 +831,8 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
       expect(e.node.x + e.hitArea.x).toBe(60)
       expect(e.node.x + e.hitArea.x + e.hitArea.width).toBe(380)
     }
-    expect(t.entries.map(e => e.centerY)).toEqual([147, 207, 267])
-    expect(t.continueEntry.centerY).toBe(87)
+    expect(t.entries.map(e => e.centerY)).toEqual([87, 147, 207, 267])
+    expect(t.continueEntry.centerY).toBe(27)
     expect(t.continueEntry.node.x).toBe(380)
   })
 
@@ -852,8 +855,8 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
       expect(e.node.x + e.hitArea.x).toBe(-130)
       expect(e.node.x + e.hitArea.x + e.hitArea.width).toBe(190)
     }
-    expect(t.entries.map(e => e.centerY)).toEqual([187, 249, 311])
-    expect(t.continueEntry.centerY).toBe(125)
+    expect(t.entries.map(e => e.centerY)).toEqual([125, 187, 249, 311])
+    expect(t.continueEntry.centerY).toBe(63)
     expect(t.continueEntry.node.x).toBe(190)
   })
 
@@ -912,7 +915,7 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     // 先に Options (landscape)、後から Title (portrait) の順で適用。
     options.applyLayout(800, 650)
     title.applyLayout(420, 740)
-    expect(titleEntries.map(e => e.centerY)).toEqual([187, 249, 311])
+    expect(titleEntries.map(e => e.centerY)).toEqual([125, 187, 249, 311])
     expect(opt.heading.y).toBe(-110)
     expect(opt.soundRow.centerY).toBe(0)
     expect(opt.languageRow.centerY).toBe(64)
@@ -921,7 +924,7 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     // 逆順 (Title を先に landscape、Options を後に portrait) でも独立。
     title.applyLayout(800, 650)
     options.applyLayout(420, 740)
-    expect(titleEntries.map(e => e.centerY)).toEqual([147, 207, 267])
+    expect(titleEntries.map(e => e.centerY)).toEqual([87, 147, 207, 267])
     expect(opt.heading.y).toBe(-216)
     expect(opt.soundRow.centerY).toBe(-32)
     expect(opt.languageRow.centerY).toBe(48)
@@ -1100,17 +1103,17 @@ describe('TitleScene の「つづきから」行 (Issue #133)', () => {
 
   it('T133-04: 「つづきから」行はメイン段先頭の 1 行上で、メイン段 4 行の配置は不変', () => {
     scene.setContinueAvailable(true)
-    // landscape: メニュー先頭 147、行ピッチ 60 → つづきからは 87。
-    expect(continueEntry().centerY).toBe(87)
+    // landscape: メニュー先頭 87、行ピッチ 60 → つづきからは 27。
+    expect(continueEntry().centerY).toBe(27)
     const mainYs = (
       scene as unknown as { entries: { centerY: number }[] }
     ).entries
       .map(e => e.centerY)
       .sort((a, b) => a - b)
-    expect(mainYs).toEqual([147, 207, 267])
-    // portrait でも同じ規則 (先頭 187、ピッチ 62 → 125)。
+    expect(mainYs).toEqual([87, 147, 207, 267])
+    // portrait でも同じ規則 (先頭 125、ピッチ 62 → 63)。
     scene.applyLayout(420, 740)
-    expect(continueEntry().centerY).toBe(125)
+    expect(continueEntry().centerY).toBe(63)
   })
 
   it('T133-05: 選択段では「つづきから」行は隠れ、メイン段へ戻ると再び現れる', () => {
@@ -1349,7 +1352,7 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     expect(rowVisible(scene, 'つづきから')).toBe(true)
   })
 
-  it('TC133-09: 候補があっても Enter / 1 / 2 / 3 は従来通りで、つづきからは C (大文字) のみ', () => {
+  it('TC133-09: 候補があっても Enter / 1 / 2 / 3 は従来通り (3 は問題段) で、つづきからは C (大文字) のみ', () => {
     const { scene, rec } = makeScene()
     scene.setContinueAvailable(true)
 
@@ -1374,8 +1377,11 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     fire('Escape')
 
     fire('3')
-    expect(rec.selected).toEqual(['options'])
+    expect(scene.getStage()).toBe('problem')
+    expect(rec.selected).toEqual([])
     expect(rec.continued).toBe(0)
+    fire('Escape')
+    expect(scene.getStage()).toBe('main')
 
     // 大文字 C でも selectContinue として発火する。
     fire('C')
@@ -1429,20 +1435,20 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
         e.centerY + e.hitArea.y + e.hitArea.height,
       ]
     }
-    const labels = ['つづきから', 'シングル', '対戦', '設定']
+    const labels = ['つづきから', 'シングル', '対戦', '問題', '設定']
 
-    // landscape: 候補 [57,117)、シングル [117,177) — 接するが重ならない。
-    expect(rangeOf('つづきから')).toEqual([57, 117])
-    expect(rangeOf('シングル')).toEqual([117, 177])
+    // landscape: 候補 [-3,57)、シングル [57,117) — 接するが重ならない。
+    expect(rangeOf('つづきから')).toEqual([-3, 57])
+    expect(rangeOf('シングル')).toEqual([57, 117])
     const landRanges = labels.map(rangeOf)
     for (let i = 1; i < landRanges.length; i++) {
       expect(landRanges[i][0]).toBeGreaterThanOrEqual(landRanges[i - 1][1])
     }
 
-    // portrait: 行ピッチ 62 でも同じ規則 (候補 [94,156)、シングル [156,218))。
+    // portrait: 行ピッチ 62 でも同じ規則 (候補 [32,94)、シングル [94,156))。
     scene.applyLayout(420, 740)
-    expect(rangeOf('つづきから')).toEqual([94, 156])
-    expect(rangeOf('シングル')).toEqual([156, 218])
+    expect(rangeOf('つづきから')).toEqual([32, 94])
+    expect(rangeOf('シングル')).toEqual([94, 156])
     const portRanges = labels.map(rangeOf)
     for (let i = 1; i < portRanges.length; i++) {
       expect(portRanges[i][0]).toBeGreaterThanOrEqual(portRanges[i - 1][1])
@@ -1579,12 +1585,14 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
       continue: 'つづきから',
       single: 'シングル',
       versus: '対戦',
+      problem: '問題',
       options: '設定',
     })
     expect(TITLE_MENU_LABELS.en).toEqual({
       continue: 'CONTINUE',
       single: 'SINGLE',
       versus: 'VERSUS',
+      problem: 'PROBLEM',
       options: 'SETTINGS',
     })
   })
@@ -1596,20 +1604,22 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(en).entries.map(e => e.label)).toEqual([
       'SINGLE',
       'VERSUS',
+      'PROBLEM',
       'SETTINGS',
     ])
     expect(internals(en).continueEntry?.label).toBe('CONTINUE')
-    expect(internals(en).entries.map(e => e.centerY)).toEqual([147, 207, 267])
+    expect(internals(en).entries.map(e => e.centerY)).toEqual([87, 147, 207, 267])
 
     localStorage.setItem('amanuma:lang', 'ja')
     const ja = makeScene().scene
     expect(internals(ja).entries.map(e => e.label)).toEqual([
       'シングル',
       '対戦',
+      '問題',
       '設定',
     ])
     expect(internals(ja).continueEntry?.label).toBe('つづきから')
-    expect(internals(ja).entries.map(e => e.centerY)).toEqual([147, 207, 267])
+    expect(internals(ja).entries.map(e => e.centerY)).toEqual([87, 147, 207, 267])
 
     localStorage.removeItem('amanuma:lang')
     const unset = makeScene().scene
@@ -1617,6 +1627,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(unset).entries.map(e => e.label)).toEqual([
       'シングル',
       '対戦',
+      '問題',
       '設定',
     ])
   })
@@ -1630,6 +1641,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).entries.map(e => e.label)).toEqual([
       'シングル',
       '対戦',
+      '問題',
       '設定',
     ])
     const fresh = makeScene().scene
@@ -1637,6 +1649,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(fresh).entries.map(e => e.label)).toEqual([
       'SINGLE',
       'VERSUS',
+      'PROBLEM',
       'SETTINGS',
     ])
   })
@@ -1653,12 +1666,13 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).entries.map(e => e.label)).toEqual([
       'SINGLE',
       'VERSUS',
+      'PROBLEM',
       'SETTINGS',
     ])
     expect(internals(scene).continueEntry?.label).toBe('CONTINUE')
     // 順序と centerY は言語で変わらない。
     expect(internals(scene).entries.map(e => e.centerY)).toEqual([
-      147, 207, 267,
+      87, 147, 207, 267,
     ])
 
     // 戻すこともでき、変わっていない場合の再呼び出しは no-op。
@@ -1669,6 +1683,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).entries.map(e => e.label)).toEqual([
       'シングル',
       '対戦',
+      '問題',
       '設定',
     ])
     expect(internals(scene).continueEntry?.label).toBe('つづきから')
@@ -1740,7 +1755,6 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).setupEntries.map(e => e.label)).toEqual([
       'モード：スコアアタック',
       '難易度：やさしい',
-      '種類：通常',
       'はじめる',
       'もどる',
     ])
@@ -1751,7 +1765,6 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     ).toEqual([
       'モード：スコアアタック',
       '難易度：やさしい',
-      '種類：通常',
       'はじめる',
       'もどる',
     ])
@@ -1764,6 +1777,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).entries.map(e => e.label)).toEqual([
       'SINGLE',
       'VERSUS',
+      'PROBLEM',
       'SETTINGS',
     ])
 
@@ -1775,6 +1789,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).entries.map(e => e.label)).toEqual([
       'シングル',
       '対戦',
+      '問題',
       '設定',
     ])
     expect(internals(scene).continueEntry?.label).toBe('つづきから')
@@ -1810,8 +1825,8 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
         } else {
           expect(rec.continued).toBe(continuedBefore)
         }
-        // 選択段へ進んだキーは Escape でメイン段へ戻してから次へ。
-        if (scene.getStage() === 'setup') {
+        // 選択段 / 問題段へ進んだキーは Escape でメイン段へ戻してから次へ。
+        if (scene.getStage() !== 'main') {
           fire('Escape')
           expect(scene.getStage()).toBe('main')
         }
@@ -1865,17 +1880,17 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(cont.label).toBe('CONTINUE')
     const layout = titleLayout(800, 650)
     expect(cont.centerY).toBe(layout.menuStartY - layout.menuLineHeight)
-    expect(cont.centerY).toBe(87)
+    expect(cont.centerY).toBe(27)
     expect(snapshot()).toEqual(before)
 
     scene.setContinueAvailable(false)
     expect(cont.node.visible).toBe(false)
     expect(snapshot()).toEqual(before)
 
-    // portrait でも同じ規則 (先頭 187 − ピッチ 62 = 125)。
+    // portrait でも同じ規則 (先頭 125 − ピッチ 62 = 63)。
     scene.setContinueAvailable(true)
     scene.applyLayout(420, 740)
-    expect(cont.centerY).toBe(125)
+    expect(cont.centerY).toBe(63)
   })
 
   it('T112-14 (en): タップ経路 — SETTINGS は即発火、SINGLE/VERSUS は選択段経由、CONTINUE は専用経路', () => {
@@ -1913,7 +1928,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(rec.started).toHaveLength(2)
   })
 
-  it('T112-15 (en): キー経路 — 1/2 は選択段、3 は設定、C はつづきから。選択段では 1/2 が循環し Enter で開始、Escape で戻る', () => {
+  it('T112-15 (en): キー経路 — 1/2 は選択段、3 は問題段、4 は設定、C はつづきから。選択段では 1/2 が循環し Enter で開始、Escape で戻る', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const { scene, rec } = makeScene({ attach: true })
     scene.setContinueAvailable(true)
@@ -1939,6 +1954,12 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(rec.started).toHaveLength(1)
 
     fire('3')
+    expect(scene.getStage()).toBe('problem')
+    expect(rec.selected).toEqual([])
+    fire('Escape')
+    expect(scene.getStage()).toBe('main')
+
+    fire('4')
     expect(rec.selected).toEqual(['options'])
 
     fire('C')
@@ -1954,7 +1975,6 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(labels()).toEqual([
       'モード：タイムアタック',
       '難易度：やさしい',
-      '種類：通常',
       'はじめる',
       'もどる',
     ])
@@ -1975,7 +1995,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
       ...t.entries,
       ...(t.continueEntry ? [t.continueEntry] : []),
     ]
-    expect(menuEntries).toHaveLength(4)
+    expect(menuEntries).toHaveLength(5)
     for (const e of menuEntries) {
       expect(e.sprite).not.toBeNull()
       expect(e.sprite!.texture).toBe(Texture.EMPTY)
@@ -1989,8 +2009,8 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     scene.setContinueAvailable(true)
     expect(t.continueEntry?.node.visible).toBe(true)
 
-    // child の内訳: 下線 1 + メイン段 3 + 選択段 5 + つづきから 1 = 10。
-    expect(scene.children.length).toBe(10)
+    // child の内訳: 下線 1 + メイン段 4 + 選択段 4 + 問題段 1 + つづきから 1 = 11。
+    expect(scene.children.length).toBe(11)
   })
 
   it('T112-23: テクスチャ全 null でもタップ / hover / update が全経路で成立する', () => {
@@ -2020,18 +2040,19 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
 })
 
 /**
- * 開始の種類 (種類行) の追加観点 (P187, Issue #187)。
+ * 問題段 (問題行) の追加観点 (P187, Issue #187)。
  *
- * 実装者が更新した MODE-03 (キー '3' の選択段での循環) と行ラベル
- * 既定値 (種類：通常) の固定と重複しないよう、ここでは以下だけを見る:
- * - 種類行のタップ循環とラベルの追随、他軸への無影響 (P187-T-01)。
- * - onSetupChange が openSetup / cycleStartKind / showMain の各遷移で
+ * 設計訂正後の形を固定する:
+ * - メイン段の「問題」行 (3 行目) のタップで問題段へ進み、開始も
+ *   onSelect も発火しない (開始は DOM フォーム側、P187-T-01)。
+ * - onStageChange が openProblem / openSetup / showMain の各遷移で
  *   ちょうど 1 回ずつ発火すること (main.ts の syncProblemPanelMode が
  *   パネル表示を追随できる根拠、P187-T-02)。
- * - メイン段ではキー '3' が従来通り options で、種類は変わらず
- *   onSetupChange も発火しないこと (P187-T-03)。
+ * - メイン段の番号キーは行順: '3' = 問題段、'4' = 設定 (P187-T-03)。
+ * - 問題段からは Esc / 「もどる」でメイン段へ戻り、選択段は 4 行で
+ *   種類行を持たない (P187-T-04)。
  */
-describe('TitleScene の開始の種類 (P187, Issue #187)', () => {
+describe('TitleScene の問題段 (P187, Issue #187)', () => {
   let keyboard: KeyboardManager
   const scenes: TitleScene[] = []
   const unsubs: (() => void)[] = []
@@ -2053,19 +2074,19 @@ describe('TitleScene の開始の種類 (P187, Issue #187)', () => {
   function makeScene(): {
     scene: TitleScene
     selected: TitleAction[]
-    setupChanges: number[]
+    stageChanges: number[]
   } {
     const selected: TitleAction[] = []
-    const setupChanges: number[] = []
+    const stageChanges: number[] = []
     const scene = new TitleScene(
       action => selected.push(action),
       null,
       null,
       null,
-      () => setupChanges.push(1)
+      () => stageChanges.push(1)
     )
     scenes.push(scene)
-    return { scene, selected, setupChanges }
+    return { scene, selected, stageChanges }
   }
 
   function attach(scene: TitleScene): void {
@@ -2083,94 +2104,107 @@ describe('TitleScene の開始の種類 (P187, Issue #187)', () => {
     node: import('pixi.js').Container
     text: Text | null
   }
+  function allEntries(scene: TitleScene): EntryShape[] {
+    const internals = scene as unknown as {
+      entries: EntryShape[]
+      setupEntries: EntryShape[]
+      problemEntries: EntryShape[]
+    }
+    return [
+      ...internals.entries,
+      ...internals.setupEntries,
+      ...internals.problemEntries,
+    ]
+  }
   function setupLabels(scene: TitleScene): string[] {
     const internals = scene as unknown as { setupEntries: EntryShape[] }
     return internals.setupEntries.map(e => e.label)
   }
   function tap(scene: TitleScene, label: string): void {
-    const internals = scene as unknown as {
-      entries: EntryShape[]
-      setupEntries: EntryShape[]
-    }
-    const e = [...internals.entries, ...internals.setupEntries].find(
-      x => x.label === label
-    )
+    const e = allEntries(scene).find(x => x.label === label)
     if (!e) throw new Error(`メニュー行「${label}」が見つからない`)
     e.node.emit('pointertap', {} as FederatedPointerEvent)
   }
 
-  it('P187-T-01: 種類行は選択段の 3 行目にあり、タップで 通常→シード→問題テキスト→通常 と循環してラベルが追随し、モード / 難易度は変わらない', () => {
-    const { scene } = makeScene()
-    tap(scene, 'シングル')
-    expect(scene.getStage()).toBe('setup')
-    // 行順: モード / 難易度 / 種類 / はじめる / もどる。
-    expect(setupLabels(scene)).toEqual([
-      'モード：タイムアタック',
-      '難易度：やさしい',
-      '種類：通常',
-      'はじめる',
-      'もどる',
+  it('P187-T-01: 「問題」行はメイン段の 3 行目にあり、タップで問題段へ進むだけで開始も onSelect も発火しない', () => {
+    const { scene, selected } = makeScene()
+    const internals = scene as unknown as {
+      entries: EntryShape[]
+      problemEntries: EntryShape[]
+    }
+    expect(internals.entries.map(e => e.label)).toEqual([
+      'シングル',
+      '対戦',
+      '問題',
+      '設定',
     ])
-    expect(scene.getStartKind()).toBe('normal')
-
-    tap(scene, '種類：通常')
-    expect(scene.getStartKind()).toBe('seed')
-    expect(setupLabels(scene)[2]).toBe('種類：シード')
-
-    tap(scene, '種類：シード')
-    expect(scene.getStartKind()).toBe('problemText')
-    expect(setupLabels(scene)[2]).toBe('種類：問題テキスト')
-
-    tap(scene, '種類：問題テキスト')
-    expect(scene.getStartKind()).toBe('normal')
-    expect(setupLabels(scene)[2]).toBe('種類：通常')
-
-    // 種類の循環は他の軸と段に影響しない。
+    tap(scene, '問題')
+    expect(scene.getStage()).toBe('problem')
+    expect(selected).toEqual([])
+    // 問題段で見えるのは「もどる」行だけ (フォーム本体は DOM パネル)。
+    expect(internals.problemEntries.map(e => e.label)).toEqual(['もどる'])
+    for (const e of internals.problemEntries)
+      expect(e.node.visible).toBe(true)
+    for (const e of internals.entries) expect(e.node.visible).toBe(false)
+    // 問題段を開いてもラン設定は変わらない。
     expect(scene.getSelection()).toEqual({
       mode: 'timeAttack',
       difficulty: 'easy',
     })
-    expect(scene.getStage()).toBe('setup')
   })
 
-  it('P187-T-02: onSetupChange は選択段を開く / 種類を回す / メイン段へ戻るたびにちょうど 1 回発火する', () => {
-    const { scene, setupChanges } = makeScene()
-    expect(setupChanges).toHaveLength(0)
+  it('P187-T-02: onStageChange は問題段を開く / 選択段を開く / メイン段へ戻るたびにちょうど 1 回発火する', () => {
+    const { scene, stageChanges } = makeScene()
+    expect(stageChanges).toHaveLength(0)
+
+    tap(scene, '問題') // openProblem
+    expect(stageChanges).toHaveLength(1)
+
+    tap(scene, 'もどる') // showMain (問題段の行)
+    expect(scene.getStage()).toBe('main')
+    expect(stageChanges).toHaveLength(2)
 
     tap(scene, '対戦') // openSetup
-    expect(scene.getPendingKind()).toBe('versus')
-    expect(setupChanges).toHaveLength(1)
+    expect(stageChanges).toHaveLength(3)
 
-    tap(scene, '種類：通常') // cycleStartKind
-    expect(setupChanges).toHaveLength(2)
-    tap(scene, '種類：シード')
-    expect(setupChanges).toHaveLength(3)
-
-    tap(scene, 'もどる') // showMain
+    tap(scene, 'もどる') // showMain (選択段の行)
     expect(scene.getStage()).toBe('main')
-    expect(setupChanges).toHaveLength(4)
+    expect(stageChanges).toHaveLength(4)
   })
 
-  it("P187-T-03: メイン段のキー '3' は従来通り options を発火し、開始の種類は通常のまま変わらず、onSetupChange も発火しない", () => {
-    const { scene, selected, setupChanges } = makeScene()
+  it("P187-T-03: メイン段のキー '3' は問題段へ進み (options は発火しない)、'4' が options を発火する", () => {
+    const { scene, selected, stageChanges } = makeScene()
     attach(scene)
     fire('3')
+    expect(scene.getStage()).toBe('problem')
+    expect(selected).toEqual([])
+    expect(stageChanges).toHaveLength(1)
+    fire('Escape')
+    expect(scene.getStage()).toBe('main')
+    fire('4')
     expect(selected).toEqual(['options'])
     expect(scene.getStage()).toBe('main')
-    expect(scene.getStartKind()).toBe('normal')
-    expect(setupChanges).toHaveLength(0)
   })
 
-  it('P187-T-04: 種類はメイン段へ戻っても保持され、別の選択段を開いても同じ種類から再開する', () => {
+  it('P187-T-04: 問題段では Esc / 「もどる」でメイン段へ戻り、選択段は 4 行で種類行を持たない', () => {
     const { scene } = makeScene()
-    tap(scene, 'シングル')
-    tap(scene, '種類：通常')
-    tap(scene, '種類：シード')
-    expect(scene.getStartKind()).toBe('problemText')
+    attach(scene)
+    fire('3')
+    expect(scene.getStage()).toBe('problem')
+    fire('Escape')
+    expect(scene.getStage()).toBe('main')
+
+    tap(scene, '問題')
     tap(scene, 'もどる')
-    tap(scene, '対戦')
+    expect(scene.getStage()).toBe('main')
+
+    tap(scene, 'シングル')
     expect(scene.getStage()).toBe('setup')
-    expect(scene.getStartKind()).toBe('problemText')
-    expect(setupLabels(scene)[2]).toBe('種類：問題テキスト')
+    expect(setupLabels(scene)).toEqual([
+      'モード：タイムアタック',
+      '難易度：やさしい',
+      'はじめる',
+      'もどる',
+    ])
   })
 })

@@ -11,9 +11,10 @@
   色は淡いシアン白。ドットの下にぼかしたコピー (グロー) を敷き、
   背景は透明。強いドロップシャドウは付けない (承認済み合成図の
   見え方に合わせ、グローは柔らかいものだけにする)。
-- メニュー `title-menu-{ja,en}-{continue,single,versus,options}.png`:
+- メニュー `title-menu-{ja,en}-{continue,single,versus,problem,options}.png`:
   太いゴシック体の白文字 + 柔らかいシアン白のグロー、背景は透明。
-  言語ごとに 1 セット (日本語 4 点 / 英語 4 点)。
+  言語ごとに 1 セット (日本語 5 点 / 英語 5 点)。`problem` は
+  Issue #187 の問題開始行 (日本語「問題」/ 英語 "PROBLEM")。
 
 フォント: このマシンに存在する
 `/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc`
@@ -65,6 +66,7 @@ MENU_ITEMS: list[tuple[str, str, str]] = [
     ("continue", "つづきから", "CONTINUE"),
     ("single", "シングル", "SINGLE"),
     ("versus", "対戦", "VERSUS"),
+    ("problem", "問題", "PROBLEM"),
     ("options", "設定", "SETTINGS"),
 ]
 
