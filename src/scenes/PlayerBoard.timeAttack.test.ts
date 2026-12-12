@@ -567,3 +567,135 @@ describe('PlayerBoard のゲームモード (Issue #108)', () => {
     expect(state.elapsedMs).toBe(150)
   })
 })
+
+/**
+ * タイムアタック 777 とピース崩壊の相互作用 (Issue #143)。
+ *
+ * 777 の判定は settle 後の接地盤面に対してのみ行われる: 落下で初めて
+ * 揃う 777 はランを終了させ、ロック位置では揃っていても落下で崩れる
+ * 777 は終了させない。他モードでは settle 後の 777 も通常消去である。
+ */
+describe('PlayerBoard の 777 とピース崩壊 (Issue #143)', () => {
+  let pb: PlayerBoard | null = null
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+  })
+
+  /**
+   * 横ドミノ (7, 7) が col2 のスタックに架かり、浮いた 7 が col3 へ
+   * 落ちて初めて縦 7,7,7 が揃う盤面。ロック位置 (row 4) では 777 は
+   * どこにも成立していない。
+   */
+  function settleSevenSetup(mode: GameState['mode']): GameState {
+    const state = createInitialGameState()
+    state.mode = mode
+    for (let r = 5; r < 10; r++) state.board[r][2] = 6
+    state.board[8][3] = 7
+    state.board[9][3] = 7
+    state.fallingBlock = {
+      value: 7,
+      col: 2,
+      row: 0,
+      velocity: 5,
+      cells: [
+        { value: 7, dCol: 0, dRow: 0 },
+        { value: 7, dCol: 1, dRow: 0 },
+      ],
+    }
+    return state
+  }
+
+  it('TA143-01 (観点 7i-i): settle で初めて揃う 777 はタイムアタックのランを終了させる', async () => {
+    const onTimeAttackComplete = vi.fn()
+    const onGameOver = vi.fn()
+    const state = settleSevenSetup('timeAttack')
+    pb = new PlayerBoard({ onTimeAttackComplete, onGameOver }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+
+    pb.tryHardDrop()
+    await wait(10)
+
+    expect(state.status).toBe('cleared')
+    expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
+    expect(onGameOver).not.toHaveBeenCalled()
+    // 終了後は次スポーンしない。
+    expect(state.fallingBlock).toBeNull()
+    // 777 は消去されている (3 セル消去 ×10 + 1 連鎖 ×50 = 80)。
+    expect(state.score).toBe(80)
+    expect(state.board[7][3]).toBeNull()
+    expect(state.board[8][3]).toBeNull()
+    expect(state.board[9][3]).toBeNull()
+  })
+
+  it('TA143-02 (観点 7i-ii): ロック位置では 777 でも、落下で崩れるならランは終了しない', async () => {
+    const onTimeAttackComplete = vi.fn()
+    const state = createInitialGameState()
+    state.mode = 'timeAttack'
+    // row 4 に既存の 7 (col0) があり、col0 / col1 とも top row 5 のスタック。
+    for (let r = 5; r < 10; r++) {
+      state.board[r][0] = 6
+      state.board[r][1] = 6
+    }
+    state.board[4][0] = 7
+    // 横ドミノ (7, 7): ロック位置では row 4 に 7,7,7 が並ぶが、
+    // (4,2) の 7 は空の col2 へ落ちて組み合わせが崩れる。
+    state.fallingBlock = {
+      value: 7,
+      col: 1,
+      row: 0,
+      velocity: 5,
+      cells: [
+        { value: 7, dCol: 0, dRow: 0 },
+        { value: 7, dCol: 1, dRow: 0 },
+      ],
+    }
+    pb = new PlayerBoard({ onTimeAttackComplete }, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+
+    pb.tryHardDrop()
+    await wait(10)
+
+    expect(state.status).toBe('playing')
+    expect(onTimeAttackComplete).not.toHaveBeenCalled()
+    // 消去自体が起きておらず、次スポーンして続く。
+    expect(state.score).toBe(0)
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.board[4][0]).toBe(7)
+    expect(state.board[4][1]).toBe(7)
+    expect(state.board[4][2]).toBeNull()
+    expect(state.board[9][2]).toBe(7)
+  })
+
+  it('TA143-03 (観点 7i-iii): puzzle / scoreAttack では settle 後の 777 も通常消去で、ランは続く', async () => {
+    for (const mode of ['puzzle', 'scoreAttack'] as const) {
+      const onTimeAttackComplete = vi.fn()
+      const state = settleSevenSetup(mode)
+      pb = new PlayerBoard({ onTimeAttackComplete }, null, {
+        rng: () => 0,
+        chainStepDelayMs: 0,
+      })
+      pb.initWithState(state)
+
+      pb.tryHardDrop()
+      await wait(10)
+
+      expect(state.status).toBe('playing')
+      expect(onTimeAttackComplete).not.toHaveBeenCalled()
+      // 通常消去として加点され、次スポーンして続く。
+      expect(state.score).toBe(80)
+      expect(state.chainCount).toBe(1)
+      expect(state.fallingBlock).not.toBeNull()
+      expect(state.board[8][3]).toBeNull()
+
+      pb.destroy()
+      pb = null
+    }
+  })
+})

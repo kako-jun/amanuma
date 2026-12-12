@@ -2256,3 +2256,540 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     expect(timeDisplay.unitHeight).toBe(timeLayout.height)
   })
 })
+
+/**
+ * 対戦でのピース崩壊 (Issue #143)。
+ *
+ * ロック → settle → 判定の順序は PlayerBoard 経由で両盤面に共通する。
+ * ここでは VersusScene の update 経由で、架かりピースの最終盤面が
+ * 単独プレイと一致すること、消去が無ければお邪魔が送られないこと、
+ * settle が作った消去のお邪魔がその消去ステップで相手へ届くことを
+ * 固定する。
+ */
+describe('VersusScene のピース崩壊 (Issue #143)', () => {
+  let scene: VersusScene | null = null
+
+  afterEach(() => {
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  it('VS143-01 (観点 6a): 架かりドミノの settle は対戦でも単独プレイと同一の最終盤面・スコアになり、P2 は無傷', async () => {
+    // 単独プレイの参照結果 (DS143-04 と同じ局面: 4 が落ちて 4+3=7)。
+    const refState = freshState()
+    for (let r = 6; r < 10; r++) refState.board[r][2] = 6
+    refState.board[9][4] = 3
+    refState.fallingBlock = {
+      value: 6,
+      col: 2,
+      row: 5.5,
+      velocity: 5,
+      cells: [
+        { value: 6, dCol: 0, dRow: 0 },
+        { value: 4, dCol: 1, dRow: 0 },
+      ],
+    }
+    const ref = new PlayerBoard({}, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    ref.initWithState(refState)
+    // Issue #141 のロックディレイ (500ms) を消化してロックさせる。
+    for (let i = 0; i < 100 && refState.fallingBlock !== null; i++) {
+      ref.update(ticker(16))
+    }
+    await waitForCondition(() => refState.fallingBlock !== null)
+    ref.destroy()
+
+    // 対戦: 同一局面を P1 に置き、VersusScene.update 経由で進める。
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1State = freshState()
+    for (let r = 6; r < 10; r++) p1State.board[r][2] = 6
+    p1State.board[9][4] = 3
+    p1State.fallingBlock = {
+      value: 6,
+      col: 2,
+      row: 5.5,
+      velocity: 5,
+      cells: [
+        { value: 6, dCol: 0, dRow: 0 },
+        { value: 4, dCol: 1, dRow: 0 },
+      ],
+    }
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+
+    // Issue #141 のロックディレイ (500ms) を消化してロックさせる
+    // (P2 のピースは空中フェーズ 2000ms の途中であり盤面は無傷)。
+    for (let i = 0; i < 100 && p1State.fallingBlock !== null; i++) {
+      scene.update(ticker(16))
+    }
+    await waitForCondition(() => p1State.fallingBlock !== null)
+
+    expect(p1State.board).toEqual(refState.board)
+    expect(p1State.score).toBe(refState.score)
+    expect(p1State.score).toBe(70)
+    expect(p1State.chainCount).toBe(1)
+    // P2 は無傷。消去数 2 では floor(2/3) = 0 でお邪魔も届かない。
+    expect(p2State.board.flat().every(c => c === null)).toBe(true)
+    expect(p2State.score).toBe(0)
+    expect(p2State.status).toBe('playing')
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
+  })
+
+  it('VS143-02 (観点 6a): 消去のない架かりピースでは P2 へお邪魔が送られず、P2 盤面は空のまま', async () => {
+    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const p1State = freshState()
+    for (let r = 5; r < 10; r++) p1State.board[r][2] = 6
+    p1State.board[9][3] = 6
+    // 横ドミノ (3, 4): 3 は (4,2) に接地し、4 は (8,3) へ落ちる。消去なし。
+    p1State.fallingBlock = {
+      value: 3,
+      col: 2,
+      row: 4.9,
+      velocity: 5,
+      cells: [
+        { value: 3, dCol: 0, dRow: 0 },
+        { value: 4, dCol: 1, dRow: 0 },
+      ],
+    }
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+
+    // Issue #141 のロックディレイ (500ms) を消化してロックさせる。
+    for (let i = 0; i < 100 && p1State.fallingBlock !== null; i++) {
+      scene.update(ticker(16))
+    }
+    await waitForCondition(() => p1State.fallingBlock !== null)
+
+    expect(p1State.board[4][2]).toBe(3)
+    expect(p1State.board[8][3]).toBe(4)
+    expect(p1State.score).toBe(0)
+    expect(p1State.chainCount).toBe(0)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
+    expect(p2State.board.flat().every(c => c === null)).toBe(true)
+    expect(p2State.status).toBe('playing')
+  })
+
+  it('VS143-03 (観点 6b): settle が作った消去のお邪魔は、その消去ステップで floor(消去数/3) が相手へ届く', async () => {
+    scene = new VersusScene({}, null, { chainStepDelayMs: 100 })
+    const p1State = freshState()
+    for (let r = 5; r < 10; r++) p1State.board[r][2] = 6
+    p1State.board[8][3] = 7
+    p1State.board[9][3] = 7
+    // 横ドミノ (7, 7): (4,2) の 7 は接地し、(4,3) の 7 は浮いて
+    // ロックされ、settle で (7,3) へ落ちて col3 の縦 7,7,7 を作る。
+    // 消去数 3 → floor(3/3) = 1 個がそのステップで届く。
+    p1State.fallingBlock = {
+      value: 7,
+      col: 2,
+      row: 4.9,
+      velocity: 5,
+      cells: [
+        { value: 7, dCol: 0, dRow: 0 },
+        { value: 7, dCol: 1, dRow: 0 },
+      ],
+    }
+    const p2State = freshState()
+    scene.initWithStates(p1State, p2State)
+
+    // P1 着地 → Issue #141 のロックディレイ (500ms) を消化して
+    // ロック → settle → 連鎖開始。
+    for (let i = 0; i < 100 && p1State.fallingBlock !== null; i++) {
+      scene.p1.update(ticker(16))
+    }
+    // settle (落下距離 3 × 100ms) の途中では消去がまだ起きていない
+    // ため、お邪魔は届いていない (公称完了は約 400ms 先)。
+    await wait(150)
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(0)
+    expect(p1State.fallingBlock).toBeNull() // シーケンス継続中。
+
+    // 消去ステップの onChain で 1 個届く。
+    await waitForCondition(
+      () => scene!.p2.getPendingGarbageIn().length === 1
+    )
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(1)
+    // P2 の盤面へはまだ落ちていない (P2 のターン境界は来ていない)。
+    expect(p2State.board.flat().every(c => c === null)).toBe(true)
+
+    await waitForCondition(() => p1State.fallingBlock !== null)
+    expect(p1State.score).toBe(80) // 3 セル消去 ×10 + 1 連鎖 ×50。
+    expect(p1State.chainCount).toBe(1)
+    // 送信側 pending は排出済みで滞留しない。
+    expect(scene.p1.consumePendingGarbage()).toBe(0)
+  })
+})
+
+/**
+ * VersusScene の回転配線追加ケース (Issue #142)。
+ *
+ * VS-R1b の鏡像 (CCW ひねり) と、2 本指ドラッグ (Issue #142) が実
+ * TouchManager 経由で P1 のピースだけを回し、P2 が完全不変であることを
+ * 固定する。
+ */
+describe('VersusScene の回転配線追加 (Issue #142)', () => {
+  let scene: VersusScene | null = null
+  let touch: TouchManager | null = null
+  let canvas: HTMLCanvasElement | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (touch) touch.detach()
+    touch = null
+    if (canvas) canvas.remove()
+    canvas = null
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function setupStates(): { p1State: GameState; p2State: GameState } {
+    const p1State = freshState()
+    p1State.board[0][0] = 7
+    p1State.fallingBlock = {
+      value: 2,
+      col: 2,
+      row: 3.5,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 4, dCol: 1, dRow: 1 },
+      ],
+    }
+    const p2State = freshState()
+    p2State.board[0][0] = 7
+    p2State.fallingBlock = { value: 4, col: 1, row: 2.5, velocity: 1 }
+    scene = new VersusScene({})
+    scene.initWithStates(p1State, p2State)
+
+    canvas = document.createElement('canvas')
+    canvas.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+    document.body.appendChild(canvas)
+    touch = new TouchManager()
+    touch.attach(canvas)
+    unsub = scene.attachInputs(new KeyboardManager(), touch)
+    return { p1State, p2State }
+  }
+
+  function firePointer(
+    type: 'pointerdown' | 'pointermove' | 'pointerup',
+    pointerId: number,
+    x: number,
+    y: number
+  ): void {
+    canvas!.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId,
+        clientX: x,
+        clientY: y,
+      })
+    )
+  }
+
+  function offsetPairs(state: GameState): string[] {
+    return (state.fallingBlock?.cells ?? []).map(c => `${c.dCol},${c.dRow}`)
+  }
+
+  it('VS-R2: 実 TouchManager の -50° ひねりで P1 のピースが CCW 写像になり、P2 の state は完全不変', () => {
+    const { p1State, p2State } = setupStates()
+    const p2Before = JSON.stringify(p2State)
+
+    firePointer('pointerdown', 1, 100, 300)
+    firePointer('pointerdown', 2, 200, 300)
+    for (const deg of [-10, -20, -30, -40, -50]) {
+      const rad = (deg * Math.PI) / 180
+      firePointer(
+        'pointermove',
+        2,
+        100 + 100 * Math.cos(rad),
+        300 + 100 * Math.sin(rad)
+      )
+    }
+    firePointer('pointerup', 2, 100, 300)
+    firePointer('pointerup', 1, 100, 300)
+
+    // piece.ts rotateCells の CCW 写像: (dCol,dRow) → (dRow,-dCol)。
+    expect(offsetPairs(p1State)).toEqual(['0,0', '1,0', '1,-1'])
+    expect(p1State.fallingBlock?.col).toBe(2)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('TD-15: 実 TouchManager の右方向 2 本指ドラッグで P1 のピースが CW 回転し、P2 の state は完全不変', () => {
+    const { p1State, p2State } = setupStates()
+    const p2Before = JSON.stringify(p2State)
+
+    // pair (100,300)-(200,300) を組ベクトル一定のまま右へ合計 60px
+    // (重心の累積が 50 を超えた時点で rotateRight が 1 回発火する)。
+    firePointer('pointerdown', 1, 100, 300)
+    firePointer('pointerdown', 2, 200, 300)
+    let p1x = 100
+    let p2x = 200
+    for (let i = 0; i < 6; i++) {
+      p1x += 10
+      p2x += 10
+      firePointer('pointermove', 1, p1x, 300)
+      firePointer('pointermove', 2, p2x, 300)
+    }
+    firePointer('pointerup', 2, p2x, 300)
+    firePointer('pointerup', 1, p1x, 300)
+
+    expect(offsetPairs(p1State)).toEqual(['0,0', '-1,0', '-1,1'])
+    expect(p1State.fallingBlock?.col).toBe(2)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+})
+
+/**
+ * VersusScene の領域分割配線 (Issue #142、VS-P 系)。
+ *
+ * 実 TouchManager に main.ts と同じ画面半分 resolver
+ * (左 = 'p1'、右 = 'p2') を設定し、scene.attachInputs 経由で
+ * 領域ごとに正しい盤面へだけコマンドが届くことを固定する。
+ * 両盤面とも VS-R1b と同じ L ピースを持たせ、回転の CW 写像
+ * [(0,0), (-1,0), (-1,1)] をどちらの盤面でも観測できるようにする。
+ */
+describe('VersusScene の領域分割配線 (Issue #142)', () => {
+  let scene: VersusScene | null = null
+  let touch: TouchManager | null = null
+  let canvas: HTMLCanvasElement | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (touch) touch.detach()
+    touch = null
+    if (canvas) canvas.remove()
+    canvas = null
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  function lPiece(col: number): GameState['fallingBlock'] {
+    return {
+      value: 2,
+      col,
+      row: 3.5,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 3, dCol: 0, dRow: 1 },
+        { value: 4, dCol: 1, dRow: 1 },
+      ],
+    }
+  }
+
+  function setupStates(): { p1State: GameState; p2State: GameState } {
+    const p1State = freshState()
+    p1State.board[0][0] = 7
+    p1State.fallingBlock = lPiece(2)
+    const p2State = freshState()
+    p2State.board[0][0] = 7
+    p2State.fallingBlock = lPiece(2)
+    scene = new VersusScene({})
+    scene.initWithStates(p1State, p2State)
+
+    canvas = document.createElement('canvas')
+    canvas.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+    document.body.appendChild(canvas)
+    touch = new TouchManager()
+    touch.attach(canvas)
+    // main.ts の対戦配線と同じ画面半分 resolver。
+    touch.setRegionResolver((x, _y, canvasCssWidthPx, _canvasCssHeightPx) =>
+      x < canvasCssWidthPx / 2 ? 'p1' : 'p2'
+    )
+    unsub = scene.attachInputs(new KeyboardManager(), touch)
+    return { p1State, p2State }
+  }
+
+  function firePointer(
+    type: 'pointerdown' | 'pointermove' | 'pointerup',
+    pointerId: number,
+    x: number,
+    y: number
+  ): void {
+    canvas!.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId,
+        clientX: x,
+        clientY: y,
+      })
+    )
+  }
+
+  function offsetPairs(state: GameState): string[] {
+    return (state.fallingBlock?.cells ?? []).map(c => `${c.dCol},${c.dRow}`)
+  }
+
+  /** (cx, cy) 中心・半径 100 の弧上で pointer を deg まで小刻みに回す。 */
+  function twistTo(pointerId: number, cx: number, cy: number, degs: number[]): void {
+    for (const deg of degs) {
+      const rad = (deg * Math.PI) / 180
+      firePointer(
+        'pointermove',
+        pointerId,
+        cx + 100 * Math.cos(rad),
+        cy + 100 * Math.sin(rad)
+      )
+    }
+  }
+
+  it('VS-P1: 右半分だけのひねりで P2 のピースが CW 回転し、P1 の state は完全不変', () => {
+    const { p1State, p2State } = setupStates()
+    const p1Before = JSON.stringify(p1State)
+
+    firePointer('pointerdown', 1, 250, 300)
+    firePointer('pointerdown', 2, 350, 300)
+    twistTo(2, 250, 300, [10, 20, 30, 40, 50])
+    firePointer('pointerup', 2, 250, 300)
+    firePointer('pointerup', 1, 250, 300)
+
+    expect(offsetPairs(p2State)).toEqual(['0,0', '-1,0', '-1,1'])
+    expect(p2State.fallingBlock?.col).toBe(2)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+  })
+
+  it('VS-P2: 左半分だけのひねりで P1 のピースが CW 回転し、P2 の state は完全不変', () => {
+    const { p1State, p2State } = setupStates()
+    const p2Before = JSON.stringify(p2State)
+
+    firePointer('pointerdown', 1, 50, 300)
+    firePointer('pointerdown', 2, 150, 300)
+    twistTo(2, 50, 300, [10, 20, 30, 40, 50])
+    firePointer('pointerup', 2, 50, 300)
+    firePointer('pointerup', 1, 50, 300)
+
+    expect(offsetPairs(p1State)).toEqual(['0,0', '-1,0', '-1,1'])
+    expect(p1State.fallingBlock?.col).toBe(2)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('VS-P3: 左右同時タップで P1 は左へ、P2 は右へ動き、互いの盤面に影響しない', () => {
+    const { p1State, p2State } = setupStates()
+    // provider 未設定 → 画面半分ルール: 左タップ = left、右タップ = right。
+    firePointer('pointerdown', 1, 50, 100)
+    firePointer('pointerdown', 2, 300, 100)
+    firePointer('pointerup', 1, 50, 100)
+    firePointer('pointerup', 2, 300, 100)
+
+    expect(p1State.fallingBlock?.col).toBe(1)
+    expect(p2State.fallingBlock?.col).toBe(3)
+  })
+
+  it('VS-P4: 半分ずつに分かれたポインタのひねり試行では、どちらの盤面のピースも回転しない', () => {
+    const { p1State, p2State } = setupStates()
+    const p1Before = JSON.stringify(p1State)
+    const p2Before = JSON.stringify(p2State)
+
+    // pointer1 (左半分) を中心に pointer2 (右半分) が +50° の弧を描く。
+    // 領域を跨いで組になれば回転が出るはずの動き。
+    firePointer('pointerdown', 1, 50, 300)
+    firePointer('pointerdown', 2, 250, 300)
+    for (const deg of [10, 20, 30, 40, 50]) {
+      const rad = (deg * Math.PI) / 180
+      firePointer(
+        'pointermove',
+        2,
+        50 + 200 * Math.cos(rad),
+        300 + 200 * Math.sin(rad)
+      )
+    }
+
+    expect(offsetPairs(p1State)).toEqual(['0,0', '0,1', '1,1'])
+    expect(offsetPairs(p2State)).toEqual(['0,0', '0,1', '1,1'])
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('VS-P5: 右半分だけの右方向 2 本指ドラッグで P2 のピースが CW 回転し、P1 の state は完全不変', () => {
+    const { p1State, p2State } = setupStates()
+    const p1Before = JSON.stringify(p1State)
+
+    firePointer('pointerdown', 1, 230, 300)
+    firePointer('pointerdown', 2, 320, 300)
+    let p1x = 230
+    let p2x = 320
+    for (let i = 0; i < 6; i++) {
+      p1x += 10
+      p2x += 10
+      firePointer('pointermove', 1, p1x, 300)
+      firePointer('pointermove', 2, p2x, 300)
+    }
+    firePointer('pointerup', 2, p2x, 300)
+    firePointer('pointerup', 1, p1x, 300)
+
+    expect(offsetPairs(p2State)).toEqual(['0,0', '-1,0', '-1,1'])
+    expect(p2State.fallingBlock?.col).toBe(2)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+  })
+
+  it('VS-P6: P2 の長押しが実際に有効な状態で unsubscribe すると、P2 の endFastFall が呼ばれる', () => {
+    vi.useFakeTimers()
+    const { p2State } = setupStates()
+    const p2Before = JSON.stringify(p2State)
+    // 右半分の長押し位置 (300,300) が 'drop' ゾーンになる p2 用 provider。
+    touch!.setTapSplitProviderForRegion('p2', () => ({
+      startPx: 280,
+      endPx: 320,
+      topPx: 200,
+      bottomPx: 248,
+    }))
+    const p2Start = vi.spyOn(scene!.p2, 'startFastFall')
+    const p2End = vi.spyOn(scene!.p2, 'endFastFall')
+
+    firePointer('pointerdown', 1, 300, 300)
+    vi.advanceTimersByTime(100)
+    expect(p2Start).toHaveBeenCalledTimes(1)
+    expect(p2End).not.toHaveBeenCalled()
+
+    const release = unsub!
+    unsub = null
+    release()
+    // 長押し中だった P2 には、購読解除の後始末で endFastFall が届く。
+    expect(p2End).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+})

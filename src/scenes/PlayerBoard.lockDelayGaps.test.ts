@@ -330,7 +330,10 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     expect(state.board[8][2]).toBeNull()
     pb!.update(ticker(1))
     expect(state.board[8][2]).toBe(1)
-    expect(state.board[8][1]).toBe(2)
+    // (8,1) の 2 は下が空いているため、Issue #143 の settle で
+    // (9,1) へ落ちてから判定される。
+    expect(state.board[8][1]).toBeNull()
+    expect(state.board[9][1]).toBe(2)
   })
 
   it('LD-V15: 段差を跨いだまま支えが他方のセルへ移る移動は、キャンセルではなくリセットで、着地音は再発しない', () => {
@@ -367,7 +370,10 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     expect(state.board[8][3]).toBeNull()
     pb!.update(ticker(1))
     expect(state.board[8][3]).toBe(1)
-    expect(state.board[8][4]).toBe(2)
+    // (8,4) の 2 は下が空いているため、Issue #143 の settle で
+    // (9,4) へ落ちてから判定される。
+    expect(state.board[8][4]).toBeNull()
+    expect(state.board[9][4]).toBe(2)
   })
 
   it('LD-V17: 空中からのハードドロップは即固定し、次ピースへタイマー状態を残さない (自前の全量 + 着地音)', async () => {
@@ -451,10 +457,12 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     pb!.update(ticker(499))
     expect(state.board[8][2]).toBeNull()
     pb!.update(ticker(1))
-    // 回転後の形で固定される (ペグはそのまま)。
-    expect(state.board[8][2]).toBe(1)
+    // 回転後の形で固定される (ペグはそのまま)。ただし (8,2) の 1 は
+    // 下が空いているため、Issue #143 の settle で (9,2) へ落ちてから
+    // 判定される。
+    expect(state.board[8][2]).toBeNull()
     expect(state.board[8][3]).toBe(2)
-    expect(state.board[9][2]).toBeNull()
+    expect(state.board[9][2]).toBe(1)
     expect(state.board[9][3]).toBe(5)
   })
 

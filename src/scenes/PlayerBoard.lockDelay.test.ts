@@ -167,9 +167,12 @@ describe('PlayerBoard のロックディレイ (Issue #141)', () => {
     expect(state.board[8][2]).toBeNull()
     expect(state.board[8][1]).toBeNull()
     expect(state.board[9][1]).toBeNull()
-    // 猶予を消化すると回転後の形で固定される。
+    // 猶予を消化すると回転後の形で固定される。ただし (8,2) の 2 は
+    // 下が空いているため、Issue #143 の settle で (9,2) へ落ちてから
+    // 判定される (ロックしたセルは接地するまで消去判定に参加しない)。
     for (let i = 0; i < 40; i++) pb!.update(ticker(16))
-    expect(state.board[8][2]).toBe(2)
+    expect(state.board[8][2]).toBeNull()
+    expect(state.board[9][2]).toBe(2)
     expect(state.board[8][1]).toBe(3)
     expect(state.board[9][1]).toBe(4)
   })
