@@ -214,7 +214,11 @@ export function findLandingRow(state: GameState): number | null {
     const spanLo = Math.floor(falling.row + topDRow)
     const spanHi = Math.floor(falling.row + bottomDRow)
     let embedded = false
-    for (let r = Math.max(0, spanLo); r <= Math.min(state.rows - 1, spanHi); r++) {
+    for (
+      let r = Math.max(0, spanLo);
+      r <= Math.min(state.rows - 1, spanHi);
+      r++
+    ) {
       if (state.board[r][col] !== null) {
         embedded = true
         break
@@ -323,6 +327,36 @@ export function lockFallingBlock(state: GameState): LockedCell[] | null {
 }
 
 /**
+ * 消去グループ 1 件 (Issue #166)。
+ *
+ * スコアリング (Issue #166) は「グループ単位」で計算するため、消去検出は
+ * 位置の平坦な集合だけでなく、グループごとの構成も返せる必要がある。
+ * 1 グループは次のいずれか:
+ * - 合計 7 グループ: 1 つの連続区間 (縦または横) の中で合計が 7 になる
+ *   部分列 1 つ。部分列同士がセルを共有することもある (例: [6,1,6] の
+ *   [6,1] と [1,6]) — その場合は別グループとして数える (従来の
+ *   `processSegment` が部分列を全列挙していた意味論のまま)。
+ * - 7 連続グループ (特別消去): 1 つの連続区間の中で値 7 が 3 個以上
+ *   連続する「最大の」連続 1 つ。長さは {@link ClearGroup.sevenRunLength}。
+ *   従来の特別ルール (board.ts の `processSegment`) が抽出していた
+ *   連続そのものであり、合計 7 グループとは重ならない (7 を含む部分列は
+ *   単独の 7 を除き合計が 7 を超えるため、通常ルールではマッチしない)。
+ *
+ * 縦と横は別々に走査するため、十字型に交わる消去では交点のセルを
+ * 共有する 2 グループ (縦 1 件 + 横 1 件) になる。
+ */
+export interface ClearGroup {
+  /** グループを構成するセル位置の集合 (`row * cols + col`、はみ出しは負キー)。 */
+  positions: Set<number>
+  /** グループを構成するブロック数 (= `positions.size`)。 */
+  blockCount: number
+  /** 7 連続の特別消去グループか。 */
+  isSevenRun: boolean
+  /** 7 連続の長さ (`isSevenRun` のときのみ非 null、3 以上)。 */
+  sevenRunLength: number | null
+}
+
+/**
  * 消去対象の座標を集合で返す (`row * cols + col` で 1 次元化)。
  *
  * - mutate しない。
@@ -337,9 +371,31 @@ export function lockFallingBlock(state: GameState): LockedCell[] | null {
  *   で表す。横セグメントには参加しない。
  *
  * 計算量: 列ごと・行ごとに O(n^2) で部分列を試すが、5x10 程度なら十分軽量。
+ *
+ * 実装は {@link findClearGroups} の和集合であり、両者は常に対象セルが
+ * 一致する (検出の一本化、Issue #166)。
  */
 export function findClearablePositions(state: GameState): Set<number> {
   const result = new Set<number>()
+  for (const group of findClearGroups(state)) {
+    for (const key of group.positions) result.add(key)
+  }
+  return result
+}
+
+/**
+ * 消去グループの一覧を返す (Issue #166)。
+ *
+ * - mutate しない。
+ * - 戻り値の全グループの位置の和集合が {@link findClearablePositions} と
+ *   完全に一致する (本関数が検出の正本で、平坦な集合はその射影)。
+ * - 走査順は従来通り「縦 (列ごと) → 横 (行ごと)」で、各区間内では
+ *   合計 7 グループ (部分列の列挙順) → 7 連続グループの順に並ぶ。
+ * - お邪魔由来のブロックも通常ブロックと区別しない: グループは値と
+ *   位置だけで決まり、由来情報は一切見ない (Issue #159 / #166)。
+ */
+export function findClearGroups(state: GameState): ClearGroup[] {
+  const groups: ClearGroup[] = []
   const { rows, cols, board } = state
   const overflow = overflowCellsOf(state)
 
@@ -366,7 +422,7 @@ export function findClearablePositions(state: GameState): Set<number> {
       }
       // 区切り (null or 末尾) で segment を flush。
       if ((cell === null || r === rows) && segment.length > 0) {
-        processSegment(segment, result)
+        processSegment(segment, groups)
         segment = []
       }
     }
@@ -381,28 +437,30 @@ export function findClearablePositions(state: GameState): Set<number> {
         segment.push({ key: r * cols + c, value: cell })
       }
       if ((cell === null || c === cols) && segment.length > 0) {
-        processSegment(segment, result)
+        processSegment(segment, groups)
         segment = []
       }
     }
   }
 
-  return result
+  return groups
 }
 
 /**
- * 連続区間 (隣接した非 null セルの並び) に対して消去判定を適用する。
+ * 連続区間 (隣接した非 null セルの並び) に対して消去判定を適用し、
+ * 見つけたグループを `groups` へ追加する (Issue #166)。
  *
  * - 全部分列 (start..end inclusive) の合計をチェック
  *   - 合計 = 7 で、かつ 7 単独 (長さ 1 で値 7) は対象外
- *   - 合計 = 7 を満たす部分列内のすべての位置を `out` に追加
- * - 7 の連続: 区間内で値 7 が 3 個以上連続したらその位置を `out` に追加
+ *   - 合計 = 7 を満たす部分列 1 つが合計 7 グループ 1 件になる
+ * - 7 の連続: 区間内で値 7 が 3 個以上連続する最大の連続 1 つが
+ *   7 連続グループ 1 件になる
  *
  * `entries` は `{ key, value }[]` で、key は座標を 1 次元化したもの。
  */
 function processSegment(
   entries: { key: number; value: BlockValue }[],
-  out: Set<number>
+  groups: ClearGroup[]
 ): void {
   const n = entries.length
   if (n === 0) return
@@ -420,14 +478,21 @@ function processSegment(
         if (length === 1 && entries[start].value === 7) {
           continue
         }
+        const positions = new Set<number>()
         for (let i = start; i <= end; i++) {
-          out.add(entries[i].key)
+          positions.add(entries[i].key)
         }
+        groups.push({
+          positions,
+          blockCount: positions.size,
+          isSevenRun: false,
+          sevenRunLength: null,
+        })
       }
     }
   }
 
-  // 特別ルール: 値 7 が 3 個以上連続している区間。
+  // 特別ルール: 値 7 が 3 個以上連続している区間 (最大の連続が 1 グループ)。
   let runStart = -1
   for (let i = 0; i <= n; i++) {
     const isSeven = i < n && entries[i].value === 7
@@ -436,9 +501,16 @@ function processSegment(
     } else if (!isSeven && runStart !== -1) {
       const length = i - runStart
       if (length >= 3) {
+        const positions = new Set<number>()
         for (let j = runStart; j < i; j++) {
-          out.add(entries[j].key)
+          positions.add(entries[j].key)
         }
+        groups.push({
+          positions,
+          blockCount: positions.size,
+          isSevenRun: true,
+          sevenRunLength: length,
+        })
       }
       runStart = -1
     }

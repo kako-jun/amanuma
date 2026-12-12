@@ -116,10 +116,8 @@ export class GameScene {
         // 加算されるのと同じステップ) で呼ばれるため、差分は実加点と
         // 必ず一致する。表示器はモード切替で差し替わることがあるため、
         // 参照は呼び出し時点の `this.scoreDisplay` で解決する。
-        onChain: (clearedCount, chainLevel) => {
-          this.scoreDisplay.notifyGain(
-            scoreGainForClear(clearedCount, chainLevel)
-          )
+        onChain: (_clearedCount, chainLevel, groups) => {
+          this.scoreDisplay.notifyGain(scoreGainForClear(groups, chainLevel))
         },
       },
       soundManager

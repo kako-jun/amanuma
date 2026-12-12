@@ -90,8 +90,9 @@ describe('PlayerBoard の問題目標 (Issue #169)', () => {
       movesUsed: 1,
       score: state.score,
     })
-    // 横 777 の消去スコア (3 セル・1 段 = 80)。
-    expect(state.score).toBe(80)
+    // 横 777 の消去スコア (Issue #166 の式: 777 特別消去の基本点 600、
+    // 同時消し 1 グループ・連鎖 1 段で倍率はいずれも ×1)。
+    expect(state.score).toBe(600)
   })
 
   it('P169-PB-02: make777 — 通常の合計 7 消去 (777 でない) では終わらず、次スポーンして続く', async () => {
@@ -106,7 +107,7 @@ describe('PlayerBoard の問題目標 (Issue #169)', () => {
     pb!.tryHardDrop()
     await wait(20)
 
-    expect(state.score).toBe(70) // 2 セル・1 段の通常消去。
+    expect(state.score).toBe(80) // 2 セル・1 段の通常消去 (基本点 2² × 20、Issue #166)。
     expect(state.status).toBe('playing')
     expect(onProblemEnd).not.toHaveBeenCalled()
     expect(state.fallingBlock).not.toBeNull()
@@ -132,11 +133,12 @@ describe('PlayerBoard の問題目標 (Issue #169)', () => {
     expect(state.chainCount).toBe(2)
     expect(state.status).toBe('cleared')
     expect(onProblemEnd).toHaveBeenCalledTimes(1)
-    // 1 段目 70 + 2 段目 130 = 200。
+    // Issue #166 の式: 1 段目 80 (2 セル基本点) + 2 段目 1800
+    // (777 基本点 600 × 連鎖倍率 3) = 1880。
     expect(onProblemEnd).toHaveBeenCalledWith({
       success: true,
       movesUsed: 1,
-      score: 200,
+      score: 1880,
     })
   })
 
@@ -155,7 +157,7 @@ describe('PlayerBoard の問題目標 (Issue #169)', () => {
     pb!.tryHardDrop()
     await wait(20)
 
-    expect(state.score).toBe(80) // 777 消去自体は通常消去として起きる。
+    expect(state.score).toBe(600) // 777 消去自体は通常消去として起きる (基本点 600、Issue #166)。
     expect(state.status).toBe('playing')
     expect(onProblemEnd).not.toHaveBeenCalled()
     expect(state.fallingBlock).not.toBeNull()
@@ -223,7 +225,7 @@ describe('PlayerBoard の問題目標 (Issue #169)', () => {
       maxMoves: 2,
     }
 
-    // 成功ケース: 1 手目は無得点、2 手目に 3+4 消去 (70 点) で到達。
+    // 成功ケース: 1 手目は無得点、2 手目に 3+4 消去 (80 点、Issue #166 の式) で到達。
     const onProblemEnd = vi.fn()
     const state = makeState()
     state.board[9][0] = 3
@@ -247,7 +249,7 @@ describe('PlayerBoard の問題目標 (Issue #169)', () => {
     expect(onProblemEnd).toHaveBeenCalledWith({
       success: true,
       movesUsed: 2,
-      score: 70,
+      score: 80,
     })
 
     // 失敗ケース: 2 手目も無得点のまま上限到達。

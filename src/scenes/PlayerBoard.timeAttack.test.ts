@@ -88,8 +88,9 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     expect(state.fallingBlock).toBeNull()
     // 盤面 + はみ出しの 7 は 0。
     expect(countSevens(state)).toBe(0)
-    // 消去のスコアは通常通り付く (3 セル・1 段 = 80)。
-    expect(state.score).toBe(80)
+    // 消去のスコアは通常通り付く (Issue #166: 777 の基本点 600 ×
+    // 連鎖倍率 1 = 600。旧式の 3 セル・1 段 = 80 から再計算)。
+    expect(state.score).toBe(600)
     expect(state.elapsedMs ?? 0).toBeGreaterThanOrEqual(12345)
   })
 
@@ -129,7 +130,8 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     await wait(20)
 
     // 777 は消えてスコアが付くが、最後の 7 ではないので終了しない。
-    expect(state.score).toBe(80)
+    // Issue #166: 777 の基本点 600 × 連鎖倍率 1 = 600 (旧式の 80 から再計算)。
+    expect(state.score).toBe(600)
     expect(countSevens(state)).toBe(1)
     expect(state.status).toBe('playing')
     expect(onTimeAttackComplete).not.toHaveBeenCalled()
@@ -162,9 +164,11 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(30)
 
-    // 両ステップが実行された: 1 段目 3*10+1*50=80、2 段目 2*10+2*50=120。
+    // 両ステップが実行された: Issue #166 の式では 1 段目 777 の
+    // 600 × 連鎖倍率 1 = 600、2 段目 2 個グループ 80 × 連鎖倍率 3
+    // = 240 で合計 840 (旧式の 80 + 120 = 200 から再計算)。
     expect(state.chainCount).toBe(2)
-    expect(state.score).toBe(200)
+    expect(state.score).toBe(840)
     expect(countSevens(state)).toBe(1)
     expect(state.status).toBe('playing')
     expect(onTimeAttackComplete).not.toHaveBeenCalled()
@@ -309,8 +313,10 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
     expect(onGameOver).not.toHaveBeenCalled()
     expect(state.chainCount).toBe(2)
-    // スコアは両ステップ分: 1 段目 2*10+1*50=70、2 段目 3*10+2*50=130。
-    expect(state.score).toBe(200)
+    // スコアは両ステップ分 (Issue #166 の式で再計算): 1 段目
+    // 2 個グループ 80 × 連鎖倍率 1 = 80、2 段目 777 の 600 ×
+    // 連鎖倍率 3 = 1800。合計 1880。
+    expect(state.score).toBe(1880)
     // 次スポーンはしない。
     expect(state.fallingBlock).toBeNull()
   })
@@ -448,10 +454,14 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     a.mode = 'timeAttack'
     a.board[9][0] = 3
     a.fallingBlock = { value: 4, col: 1, row: 9, velocity: 0 }
-    const boardA = new PlayerBoard({ onTimeAttackComplete: onCompleteA }, null, {
-      rng: () => 0,
-      chainStepDelayMs: 0,
-    })
+    const boardA = new PlayerBoard(
+      { onTimeAttackComplete: onCompleteA },
+      null,
+      {
+        rng: () => 0,
+        chainStepDelayMs: 0,
+      }
+    )
     try {
       boardA.initWithState(a)
       boardA.update(ticker(16))
@@ -550,8 +560,9 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     for (let i = 0; i < 40; i++) pb.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await wait(20)
 
-    // 特別消去自体は起きる (3 セル消去でスコアが付き、7 は 0)。
-    expect(state.score).toBe(80)
+    // 特別消去自体は起きる (Issue #166: 777 の基本点 600 でスコアが
+    // 付き、7 は 0。旧式の 80 から再計算)。
+    expect(state.score).toBe(600)
     expect(countSevens(state)).toBe(0)
     // しかしお題の 7 は最初から無かったためクリアにはならず、
     // ランは続き次スポーンする。
@@ -808,7 +819,8 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
         board.destroy()
       }
     }
-    expect(taScores).toEqual([80, 80, 80])
+    // Issue #166: 777 の基本点 600 × 連鎖倍率 1 (旧式の 80 から再計算)。
+    expect(taScores).toEqual([600, 600, 600])
 
     const saScores: number[] = []
     for (const difficulty of difficulties) {
@@ -832,7 +844,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
         board.destroy()
       }
     }
-    expect(saScores).toEqual([80, 80, 80])
+    expect(saScores).toEqual([600, 600, 600])
   })
 
   it('TD108-DIFF-06: 難易度は物理にも影響しない (落下行と速度が毎フレーム一致)', () => {
@@ -944,8 +956,9 @@ describe('PlayerBoard の 777 とピース崩壊 (Issue #143)', () => {
     await wait(10)
 
     // 777 は settle 後の接地盤面で判定され、通常の特別消去として
-    // 消える (3 セル消去 ×10 + 1 連鎖 ×50 = 80)。
-    expect(state.score).toBe(80)
+    // 消える (Issue #148)。スコアは Issue #166 の式: 7 連続 3 個の
+    // 基本点 600 × 連鎖倍率 1 = 600 (旧式の 80 から再計算)。
+    expect(state.score).toBe(600)
     expect(state.board[7][3]).toBeNull()
     expect(state.board[8][3]).toBeNull()
     expect(state.board[9][3]).toBeNull()
@@ -1018,8 +1031,8 @@ describe('PlayerBoard の 777 とピース崩壊 (Issue #143)', () => {
 
       expect(state.status).toBe('playing')
       expect(onTimeAttackComplete).not.toHaveBeenCalled()
-      // 通常消去として加点され、次スポーンして続く。
-      expect(state.score).toBe(80)
+      // 通常消去として加点され、次スポーンして続く (777 = 600、Issue #166)。
+      expect(state.score).toBe(600)
       expect(state.chainCount).toBe(1)
       expect(state.fallingBlock).not.toBeNull()
       expect(state.board[8][3]).toBeNull()
