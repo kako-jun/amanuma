@@ -1614,6 +1614,22 @@ describe('TouchManager の対戦テリトリー分類 (Issue #144)', () => {
       ['right', 1],
     ])
   })
+
+  it('TM144V-13: provider が例外を投げてもエリア 1 の 2 本指ひねりは組になり (rotateRight,1) が発火する', () => {
+    // provider は pointerdown / pointermove では呼ばれず、唯一の
+    // 呼び出し箇所も例外を捕捉するため、例外を投げる provider でも
+    // ひねりの組化と回転発火は壊れない。
+    manager.setTapSplitProvider(() => {
+      throw new Error('provider failure')
+    }, 2)
+    fire('pointerdown', 1, 260, 300)
+    fire('pointerdown', 2, 340, 300)
+    fire('pointermove', 2, 260 + 80 * Math.cos((50 * Math.PI) / 180), 300 + 80 * Math.sin((50 * Math.PI) / 180))
+    expect(received).toEqual([['rotateRight', 1]])
+    fire('pointerup', 2, 340, 300)
+    fire('pointerup', 1, 260, 300)
+    expect(received).toEqual([['rotateRight', 1]])
+  })
 })
 
 /**
