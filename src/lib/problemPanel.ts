@@ -83,6 +83,33 @@ export interface ProblemPanelHandlers {
  */
 export type ProblemPanelMode = 'problem' | 'game' | null
 
+/**
+ * 現在のシーンとタイトル画面の段からパネルの表示モードを決める
+ * 純粋関数 (Issue #187)。
+ *
+ * - タイトル画面では、問題段が開いているときだけ 'problem'
+ *   (メイン段・選択段では非表示)。
+ * - 問題セッション中の single / versus では 'game'。
+ * - それ以外は非表示 (null)。
+ *
+ * シーン側に依存しないよう文字列で受け取る (visit-counter の
+ * `isFooterVisibleForScene` と同じ流儀)。main.ts の
+ * `syncProblemPanelMode` はこの判定を適用するだけにする。
+ */
+export function problemPanelModeFor(
+  sceneKey: string,
+  titleStage: string,
+  hasProblemSession: boolean
+): ProblemPanelMode {
+  if (sceneKey === 'title') {
+    return titleStage === 'problem' ? 'problem' : null
+  }
+  if ((sceneKey === 'single' || sceneKey === 'versus') && hasProblemSession) {
+    return 'game'
+  }
+  return null
+}
+
 export interface ProblemPanel {
   /** 表示モードを設定する。 */
   setMode: (mode: ProblemPanelMode) => void

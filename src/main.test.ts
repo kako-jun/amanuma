@@ -14,6 +14,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { isFooterVisibleForScene } from './lib/visit-counter'
+import { problemPanelModeFor } from './lib/problemPanel'
 import { boardVisibilityForScene } from './scenes/resultOverlay'
 import { versusScoreAttackDetailText } from './game/scoreDisplay'
 
@@ -1587,12 +1588,16 @@ describe('main.ts 静的ガード (Issue #183)', () => {
 })
 
 /**
- * Issue #187 の main.ts 配線に対する静的ガード [S]。
+ * Issue #187 の main.ts 配線に対するガード。
  *
  * 問題開始の入口がタイトルメイン段の「問題」行 (問題段) になった
- * ことに伴う配線 (syncProblemPanelMode の真理値表、TitleScene の
- * onStageChange 接続、フォーム / 貼り付け開始ハンドラの構築) を
- * 固定する。挙動そのものは TitleScene.test.ts の P187-T-* と
+ * ことに伴う配線を固定する。パネルモードの真理値表は、main.ts が
+ * 委ねる純粋関数 `problemPanelModeFor` (lib/problemPanel) を実際に
+ * 呼んで固定する (P187-MN-01、挙動テスト)。bootstrap() のクロージャ
+ * 内でしか成立せず実行できない配線 (TitleScene の onStageChange 接続、
+ * 純粋関数への委譲、起動直後の同期、共有リンク開始が問題段を経由
+ * しないこと) だけは静的ガード [S] で固定する (P187-MN-02 / 05)。
+ * 段の挙動そのものは TitleScene.test.ts の P187-T-* と
  * problemPanel.dom.test.ts の P187-PNL-*、パース可否は
  * game/problem.test.ts が担う。共有リンク開始は P169-MN-01/03 が
  * 既に固定しており、ここでは「リンク開始が問題段を経由しない」
@@ -1621,35 +1626,53 @@ describe('main.ts 静的ガード (Issue #187)', () => {
     return mainSource.slice(start, end)
   }
 
-  it('P187-MN-01 [S]: syncProblemPanelMode の真理値表 — title+問題段だけ problem、title の他段は非表示、問題セッション中の single/versus だけ game、それ以外は非表示', () => {
-    const body = functionBody(
-      mainSource,
-      'function syncProblemPanelMode(): void'
-    )
-    // パネル未生成では何もしない。
-    expect(body).toContain('if (problemPanel === null) return')
-    // タイトル画面: 問題段のときだけ 'problem'、メイン段・選択段は非表示。
-    const iTitle = body.indexOf("activeSceneKey === 'title'")
-    const iStage = body.indexOf("titleScene.getStage() === 'problem'")
-    expect(iTitle).toBeGreaterThanOrEqual(0)
-    expect(iStage).toBeGreaterThan(iTitle)
-    expect(body).toContain("? 'problem' : null")
-    // 旧 setup 系モードは main.ts のどこからも指定されない。
+  it('P187-MN-01: problemPanelModeFor の真理値表 — title+問題段だけ problem、title の他段は非表示、問題セッション中の single/versus だけ game、それ以外は非表示', () => {
+    // タイトル画面: 問題段のときだけ 'problem'、メイン段・選択段は
+    // 非表示。問題セッションの有無はタイトル画面では結果に影響しない。
+    for (const hasSession of [false, true]) {
+      expect(problemPanelModeFor('title', 'problem', hasSession)).toBe(
+        'problem'
+      )
+      expect(problemPanelModeFor('title', 'main', hasSession)).toBeNull()
+      expect(problemPanelModeFor('title', 'setup', hasSession)).toBeNull()
+    }
+    // プレイ中: 問題セッションがある single / versus のときだけ 'game'
+    // (タイトル画面の段は結果に影響しない)。
+    for (const stage of ['main', 'setup', 'problem']) {
+      expect(problemPanelModeFor('single', stage, true)).toBe('game')
+      expect(problemPanelModeFor('versus', stage, true)).toBe('game')
+      expect(problemPanelModeFor('single', stage, false)).toBeNull()
+      expect(problemPanelModeFor('versus', stage, false)).toBeNull()
+    }
+    // それ以外のシーンは、段・セッションによらず常に非表示。
+    for (const scene of ['result', 'options', 'replay']) {
+      for (const stage of ['main', 'setup', 'problem']) {
+        for (const hasSession of [false, true]) {
+          expect(problemPanelModeFor(scene, stage, hasSession)).toBeNull()
+        }
+      }
+    }
+    // 旧 setup 系モード / 旧 'title' モードは main.ts のどこからも
+    // 指定されない (モード値域そのものは P187-LIB-01 が固定)。
     expect(mainCode).not.toContain("'setup-seed'")
     expect(mainCode).not.toContain("'setup-text'")
-    // プレイ中: 問題セッションがある single / versus のときだけ game。
-    const iGame = body.indexOf("problemPanel.setMode('game')")
-    expect(body).toContain("activeSceneKey === 'single'")
-    expect(body).toContain("activeSceneKey === 'versus'")
-    expect(body).toContain('currentProblemSession !== null')
-    expect(iGame).toBeGreaterThan(iStage)
-    // 末尾の既定は非表示 (最後の文が setMode(null))。
-    expect(body.trimEnd()).toMatch(/problemPanel\.setMode\(null\)\s*\}$/)
-    // 旧 'title' モードは main.ts のどこからも指定されない。
     expect(mainCode).not.toContain("setMode('title')")
   })
 
-  it('P187-MN-02 [S]: TitleScene は onStageChange として syncProblemPanelMode を受け取り、setActiveScene も同じ同期を通り、起動直後 (メイン段) にも同期が走る', () => {
+  it('P187-MN-02 [S]: TitleScene は onStageChange として syncProblemPanelMode を受け取り、setActiveScene も同じ同期を通り、起動直後 (メイン段) にも同期が走る。syncProblemPanelMode は真理値表 (P187-MN-01) の純粋関数へ委譲する', () => {
+    // 委譲配線: bootstrap() のクロージャ内にあるため実行では固定
+    // できない。パネル未生成では何もせず、生成済みなら現在のシーン /
+    // 段 / 問題セッション有無を problemPanelModeFor へ渡して適用する。
+    const syncBody = functionBody(
+      mainSource,
+      'function syncProblemPanelMode(): void'
+    )
+    expect(syncBody).toContain('if (problemPanel === null) return')
+    expect(codeOnly(syncBody)).toContain('problemPanel.setMode(')
+    expect(codeOnly(syncBody)).toContain('problemPanelModeFor(')
+    expect(codeOnly(syncBody)).toContain('activeSceneKey')
+    expect(codeOnly(syncBody)).toContain('titleScene.getStage()')
+    expect(codeOnly(syncBody)).toContain('currentProblemSession !== null')
     // TitleScene 生成: 5 番目の引数が onStageChange。
     const constructed = mainSource.indexOf('new TitleScene(')
     expect(constructed).toBeGreaterThanOrEqual(0)

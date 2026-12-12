@@ -80,7 +80,11 @@ import {
 } from './game/problemUrl'
 import type { ProblemDefinition } from './types/Problem'
 import { verifyProblem } from './game/problemSolver'
-import { initProblemPanel, type ProblemPanel } from './lib/problemPanel'
+import {
+  initProblemPanel,
+  problemPanelModeFor,
+  type ProblemPanel,
+} from './lib/problemPanel'
 import {
   fallingCells,
   pieceMaxDCol,
@@ -331,24 +335,18 @@ async function bootstrap(): Promise<void> {
    *
    * 問題開始フォームは、タイトル画面の問題段が開いているときだけ
    * 出す (メイン段・選択段では出さない)。問題プレイ中はシード表示、
-   * それ以外は非表示。
+   * それ以外は非表示。判定そのものは純粋関数 `problemPanelModeFor`
+   * (lib/problemPanel) に委ね、ここでは現在の状態を渡して適用するだけ。
    */
   function syncProblemPanelMode(): void {
     if (problemPanel === null) return
-    if (activeSceneKey === 'title') {
-      problemPanel.setMode(
-        titleScene.getStage() === 'problem' ? 'problem' : null
+    problemPanel.setMode(
+      problemPanelModeFor(
+        activeSceneKey,
+        titleScene.getStage(),
+        currentProblemSession !== null
       )
-      return
-    }
-    if (
-      (activeSceneKey === 'single' || activeSceneKey === 'versus') &&
-      currentProblemSession !== null
-    ) {
-      problemPanel.setMode('game')
-      return
-    }
-    problemPanel.setMode(null)
+    )
   }
 
   /** 問題挑戦の棋譜互換レコードを組み立てて保持・記録する (Issue #169)。 */
