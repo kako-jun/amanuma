@@ -426,7 +426,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 ロック直後の settle (Issue #143、`applyLockedCellsGravityStep`) と消去後の連鎖重力 (Issue #107、`applyGravityStep`) は論理的には 50ms (`GRAVITY_STEP_DELAY_MS`) ごとに 1 セルずつセルを沈めるが、描画側の補間状態 (`CellVisual`) は論理位置をキーに保持されていたため、1 セル動くたびに旧位置の visual が破棄され、新位置では「目標の 14px 上・速度 0」から作り直されて描画がガクガクしていた。本 Issue は描画専用の引き継ぎを追加し、論理状態・判定・タイミングには一切触れていない。
 
-- **純粋モジュール `gravityVisualTransfer.ts`**: `matchGravityVisualTransfers(prev, next, maxDropRows?)` が、前フレームと今フレームの列内セル並び (はみ出しセルは負の row で含む) から、順序保存・値一致の条件の下で対応数を最大化し、同数なら合計落下量が最小になる対応付けを返す。定数 `GRAVITY_VISUAL_TRANSFER_MAX_DROP_ROWS = 2` が引き継ぎを認める描画フレーム間の最大落下行数で (通常は 1 ステップ、2 はフレーム落ち 1 回ぶんの余裕)、これを超えるジャンプは同一ブロックとみなさず従来の生成挙動 (目標の 14px 上からバネで落ち着く) に委ねる。
+- **純粋モジュール `gravityVisualTransfer.ts`**: `matchGravityVisualTransfers(prev, next, maxDropRows?)` が、前フレームと今フレームの列内セル並び (はみ出しセルは負の row で含む) から、順序保存・値一致の条件の下で対応数を最大化し、同数なら合計落下量が最小になる対応付けを返す。定数 `GRAVITY_VISUAL_TRANSFER_MAX_DROP_ROWS = 2` が引き継ぎを認める描画フレーム間の最大落下行数で (通常は 1 ステップ、2 は描画間隔が 50〜100 ms 程度空いた場合（長いフレーム/カクつき）の余裕)、これを超えるジャンプは同一ブロックとみなさず従来の生成挙動 (目標の 14px 上からバネで落ち着く) に委ねる。
 - **スナップショットと移し替え (`BoardRenderer`)**: `BoardRenderer` は前回 draw 時点の列ごとの積みセル並びを `prevSettledColumns` に保持し、毎 draw の補間状態の掃除より先に、対応付いたセルの visual (描画位置と速度ごと) を新しい論理位置のキーへ移し替える。これにより既存の位置バネ (`SPRING_K = 210` / `SPRING_DAMPING = 0.82`、不変) がステップを跨いで連続し、複数ステップの沈み込みが 1 回の滑らかな落下として描かれ、最終セルへ正確に収束する。`setState` はスナップショットを破棄する (別盤面の対応付けを持ち込まない)。
 - **引き継ぎの対象外 (従来経路のまま)**: 消去されたセルは `notifyCleared` が visual を破棄済みのため前側の候補から外れ、引き継がれることはない (ゴーストは従来通り `notifyCleared` だけが作る)。着地したピースのセルは前フレームのスナップショットに無いため対応付かず、`spawnCellVisual` の falling 引き継ぎ (Issue #68 / #110) が従来通り担う。初期配置・復元・手構築の差し替え (スナップショットが無い、または落下量が上限超) も従来の「14px 上から生成」になる。
 

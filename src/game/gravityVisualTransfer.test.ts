@@ -92,7 +92,7 @@ describe('matchGravityVisualTransfers (Issue #164)', () => {
     expect(
       matchGravityVisualTransfers(cells([[8, 5]]), cells([[far, 5]]))
     ).toEqual([])
-    // 上限ちょうど (フレーム落ちで 2 ステップ進んだケース) は引き継ぐ。
+    // 上限ちょうど (描画間隔が 50〜100 ms 程度空いて 2 ステップ進んだケース) は引き継ぐ。
     const just = 8 + GRAVITY_VISUAL_TRANSFER_MAX_DROP_ROWS
     expect(
       matchGravityVisualTransfers(cells([[8, 5]]), cells([[just, 5]]))
