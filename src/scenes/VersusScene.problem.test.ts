@@ -471,7 +471,7 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
   })
 })
 
-describe('VersusScene の問題対戦 (Issue #200: 決着後凍結と連鎖打ち切り)', () => {
+describe('VersusScene の問題対戦 (Issue #200: 決着後凍結と勝ち通知の遅延)', () => {
   let scene: VersusScene | null = null
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
@@ -537,7 +537,7 @@ describe('VersusScene の問題対戦 (Issue #200: 決着後凍結と連鎖打�
     expect(onP2Win).not.toHaveBeenCalled()
   })
 
-  it('P200-VS-03 [REG]: 相手の決着で凍結された盤面の連鎖は 1 段目で打ち切られ、2 段目の 777 は背後で完成しない', async () => {
+  it('P200-VS-03 [REG]: 相手の決着で両盤面は即時凍結するが勝ち通知は連鎖静定まで遅延し、進行中の連鎖は完走して自身の終了判定も評価される', async () => {
     const onProblemEnd = vi.fn()
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
@@ -576,21 +576,106 @@ describe('VersusScene の問題対戦 (Issue #200: 決着後凍結と連鎖打�
       score: 600,
     })
 
-    await wait(1000)
-    for (let i = 0; i < 20; i++) scene.update(ticker(100))
-
-    // 凍結後は 2 段目が進まない: スコアは 1 段目の 80 のまま、7 は
-    // 3 個残り、連鎖は 1 段で止まる。修正前は背後で連鎖が完走して
-    // 1880 点・7 は 0 個・2 回目の onProblemEnd まで発火していた。
-    expect(p2State.score).toBe(80)
-    expect(p2State.chainCount).toBe(1)
-    expect(countSevens(p2State)).toBe(3)
-    expect(p2State.status).toBe('playing')
-    expect(p2State.fallingBlock).toBeNull()
+    // 決着確定の直後 (2 段目の遅延窓の中): 両盤面は凍結済みだが、
+    // 勝ち通知は P2 の連鎖シーケンス静定まで遅延され、まだ来ない。
+    // onProblemEnd は遅延対象ではないため P1 分は既に発火している。
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
     expect(onProblemEnd).toHaveBeenCalledTimes(1)
     expect(onProblemEnd.mock.calls[0][0]).toBe('p1')
+    // P2 は入力・タイマー面で凍結している: 入力試行で何も変わらない。
+    const p2FallingAtDecision = p2State.fallingBlock
+    scene.p2.tryMove(1)
+    scene.p2.tryDrop()
+    scene.p2.tryHardDrop()
+    expect(p2State.fallingBlock).toEqual(p2FallingAtDecision)
+    expect(p2State.score).toBe(80)
+
+    // 静定後: 勝ち通知がちょうど 1 回届き、P2 の連鎖は打ち切られず
+    // 完走する (2 段目 777 = 600×3 = 1800、合計 1880)。P2 自身の
+    // 問題評価も完走中に評価され、'cleared' に確定して P2 分の
+    // onProblemEnd も発火する。発火順は決定的: P1 分は直接呼び出しで
+    // 同期発火済みであり、P2 分はそれ以降の連鎖完了時にしか来ない。
+    await waitForCondition(() => onP1Win.mock.calls.length === 1)
     expect(onP1Win).toHaveBeenCalledTimes(1)
     expect(onP2Win).not.toHaveBeenCalled()
+    expect(p2State.score).toBe(1880)
+    expect(countSevens(p2State)).toBe(0)
+    expect(p2State.status).toBe('cleared')
+    expect(onProblemEnd).toHaveBeenCalledTimes(2)
+    expect(onProblemEnd.mock.calls.map(c => c[0])).toEqual(['p1', 'p2'])
+
+    // リザルト表示後は完全停止: どちらの盤面も背後で変化しない。
+    const frozenP1 = snapshot(p1State)
+    const frozenP2 = snapshot(p2State)
+    for (let i = 0; i < 20; i++) scene.update(ticker(100))
+    await wait(50)
+    expect(scene.p1.getState()).toEqual(frozenP1)
+    expect(scene.p2.getState()).toEqual(frozenP2)
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+    expect(onProblemEnd).toHaveBeenCalledTimes(2)
+  })
+
+  it('P200-VS-05: 連鎖静定前に新しい対戦へ差し替えると、保留中の勝ち通知は世代ガードで破棄され、新しい盤面は凍結されない', async () => {
+    const onProblemEnd = vi.fn()
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    scene = new VersusScene({ onProblemEnd, onP1Win, onP2Win }, null, {
+      chainStepDelayMs: 100,
+    })
+    // P200-VS-03 と同じ決着差し込み: P2 の 2 段連鎖が進行中に
+    // P1 の決着を確定させ、勝ち通知を保留状態にする。
+    const p1State = createInitialGameState()
+    p1State.mode = 'scoreAttack'
+    p1State.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
+    const p2State = createInitialGameState()
+    p2State.mode = 'scoreAttack'
+    p2State.board[6][2] = 7
+    p2State.board[7][2] = 7
+    p2State.board[8][2] = 3
+    p2State.board[8][3] = 4
+    p2State.board[9][2] = 7
+    p2State.fallingBlock = { value: 1, col: 0, row: 9, velocity: 0 }
+    scene.initWithStates(p1State, p2State)
+    scene.setProblemGoal({ type: 'make777' })
+
+    scene.p2.tryHardDrop()
+    const deadline = Date.now() + 5000
+    while (p2State.score !== 80) {
+      if (Date.now() > deadline) {
+        throw new Error('P200-VS-05: 1 段目の消去が観測できなかった')
+      }
+      await wait(5)
+    }
+    internals(scene).handleProblemEnd('p1', {
+      success: true,
+      movesUsed: 1,
+      score: 600,
+    })
+    expect(onP1Win).not.toHaveBeenCalled()
+
+    // 静定前に新しい対戦へ差し替える (世代が進む)。
+    const freshP1 = createInitialGameState()
+    freshP1.mode = 'scoreAttack'
+    freshP1.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
+    const freshP2 = createInitialGameState()
+    freshP2.mode = 'scoreAttack'
+    freshP2.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
+    scene.initWithStates(freshP1, freshP2)
+
+    // 旧連鎖の残り遅延を十分に超えて待ち、更新も駆動する。
+    await wait(1000)
+    for (let i = 0; i < 10; i++) scene.update(ticker(100))
+    await wait(50)
+
+    // 保留中だった旧対戦の勝ち通知は決して発火しない。
+    expect(onP1Win).not.toHaveBeenCalled()
+    expect(onP2Win).not.toHaveBeenCalled()
+    // 新しい対戦の盤面は凍結されていない: 経過時間が update で進む。
+    const elapsedBefore = freshP1.elapsedMs ?? 0
+    for (let i = 0; i < 5; i++) scene.update(ticker(100))
+    expect(freshP1.elapsedMs ?? 0).toBeGreaterThan(elapsedBefore)
+    expect(freshP1.status).toBe('playing')
   })
 
   it('P200-VS-04 [PRES]: 両盤面が同時に 777 を達成しても勝ち通知は 1 回だけで、両方とも cleared に確定し次スポーンしない', async () => {
