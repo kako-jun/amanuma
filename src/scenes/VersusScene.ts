@@ -67,17 +67,33 @@ import type { KifuRecord } from '../kifu/types'
 import type { SoundManager } from '../audio/SoundManager'
 
 export interface VersusSceneCallbacks {
-  /** P1 が勝った直後に呼ばれる。 */
-  onP1Win?: () => void
-  /** P2 が勝った直後に呼ばれる。 */
-  onP2Win?: () => void
+  /**
+   * P1 が勝った直後に呼ばれる。
+   *
+   * 決着が問題終了 (`onProblemEnd`) 由来の場合、決着を決めた側の
+   * outcome が引数で渡る (Issue #200 レビュー M1)。勝ち通知が
+   * 連鎖静定まで遅延しても、確定時点の outcome がそのまま届く。
+   * 問題由来でない決着では undefined。
+   */
+  onP1Win?: (
+    outcome?: import('../types/Problem').ProblemAttemptOutcome
+  ) => void
+  /** P2 が勝った直後に呼ばれる。引数の意味は `onP1Win` と同じ。 */
+  onP2Win?: (
+    outcome?: import('../types/Problem').ProblemAttemptOutcome
+  ) => void
   /**
    * タイムアタックで P1 が先にクリア (7 全消し) して勝った直後に
    * 呼ばれる (Issue #148)。未指定なら `onP1Win` で代替する。
+   * 引数の意味は `onP1Win` と同じ。
    */
-  onP1TimeAttackWin?: () => void
+  onP1TimeAttackWin?: (
+    outcome?: import('../types/Problem').ProblemAttemptOutcome
+  ) => void
   /** タイムアタックで P2 が先にクリア (7 全消し) して勝った直後に呼ばれる。 */
-  onP2TimeAttackWin?: () => void
+  onP2TimeAttackWin?: (
+    outcome?: import('../types/Problem').ProblemAttemptOutcome
+  ) => void
   /**
    * 棋譜が遅延確定した際に呼ばれる (Issue #168 レビュー #3)。
    *
@@ -1022,8 +1038,12 @@ export class VersusScene extends Container {
     outcome: import('../types/Problem').ProblemAttemptOutcome
   ): void {
     this.callbacks.onProblemEnd?.(side, outcome)
-    if (outcome.success) this.handleTimeAttackWin(side)
-    else this.handleEnd(side)
+    // 決着を決めた outcome は確定したこの時点で捕捉し、勝ち通知まで
+    // そのまま運ぶ (Issue #200 レビュー M1)。遅延中に相手盤面が
+    // 自身の onProblemEnd を発火しても、通知が運ぶのは決着側の
+    // outcome でなければならない。
+    if (outcome.success) this.handleTimeAttackWin(side, outcome)
+    else this.handleEnd(side, outcome)
   }
 
   /**
@@ -1036,14 +1056,17 @@ export class VersusScene extends Container {
    * 付近のコメント参照: 2 盤面の終了通知はイベントループ上で必ず逐次発火するため
    * 先着で勝者が確定し、同時終了は構造的に観測できない)。
    */
-  private handleEnd(side: 'p1' | 'p2'): void {
+  private handleEnd(
+    side: 'p1' | 'p2',
+    outcome?: import('../types/Problem').ProblemAttemptOutcome
+  ): void {
     if (this.settled) return
     this.settled = true
     // リザルト表示中も両盤面を残すため、勝者側もその場で凍結する
     // (Issue #150)。敗者側は既に終端 status だが、対で凍結しておく。
     this.freezeBothBoardsForResult()
     const winner = side === 'p1' ? 'p2' : 'p1'
-    this.notifyWinWhenQuiescent(winner, 'win')
+    this.notifyWinWhenQuiescent(winner, 'win', outcome)
   }
 
   /**
@@ -1054,12 +1077,15 @@ export class VersusScene extends Container {
    * (Issue #60 の不変条件と同じ)。スコアアタック対戦は本経路を使わず、
    * 従来通り相手の gameover のみで決まる。
    */
-  private handleTimeAttackWin(winner: 'p1' | 'p2'): void {
+  private handleTimeAttackWin(
+    winner: 'p1' | 'p2',
+    outcome?: import('../types/Problem').ProblemAttemptOutcome
+  ): void {
     if (this.settled) return
     this.settled = true
     // gameover 決着と同じく、両盤面を凍結してから勝ちを通知する (Issue #150)。
     this.freezeBothBoardsForResult()
-    this.notifyWinWhenQuiescent(winner, 'timeAttack')
+    this.notifyWinWhenQuiescent(winner, 'timeAttack', outcome)
   }
 
   /**
@@ -1080,24 +1106,35 @@ export class VersusScene extends Container {
    * 進んだ) 場合や、シーンが破棄された場合は通知を破棄し、新しい
    * 対戦やタイトル画面へ発火しない。なお問題終了の通知
    * (`callbacks.onProblemEnd`、棋譜記録) は本遅延の対象ではなく、
-   * 従来通り即時に発火する (main.ts が勝ち通知より前に
-   * `lastProblemOutcome` を読む前提のため)。
+   * 従来通り即時に発火する。
+   *
+   * 問題由来の決着では、決着を決めた outcome を確定時点で捕捉し、
+   * 勝ち通知の引数としてそのまま運ぶ (Issue #200 レビュー M1)。
+   * 遅延中に相手盤面が自身の `onProblemEnd` を発火しても、勝ち
+   * 通知が受け取るのは決着側の outcome であり、main.ts 側の共有
+   * 状態の後勝ちで結果表示が化けることはない (保証は「捕捉した
+   * outcome が届くこと」であって、共有状態の読み順ではない)。
    */
   private notifyWinWhenQuiescent(
     winner: 'p1' | 'p2',
-    kind: 'win' | 'timeAttack'
+    kind: 'win' | 'timeAttack',
+    outcome?: import('../types/Problem').ProblemAttemptOutcome
   ): void {
     const fire = (): void => {
       if (kind === 'timeAttack') {
         if (winner === 'p1') {
-          ;(this.callbacks.onP1TimeAttackWin ?? this.callbacks.onP1Win)?.()
+          ;(this.callbacks.onP1TimeAttackWin ?? this.callbacks.onP1Win)?.(
+            outcome
+          )
         } else {
-          ;(this.callbacks.onP2TimeAttackWin ?? this.callbacks.onP2Win)?.()
+          ;(this.callbacks.onP2TimeAttackWin ?? this.callbacks.onP2Win)?.(
+            outcome
+          )
         }
       } else if (winner === 'p1') {
-        this.callbacks.onP1Win?.()
+        this.callbacks.onP1Win?.(outcome)
       } else {
-        this.callbacks.onP2Win?.()
+        this.callbacks.onP2Win?.(outcome)
       }
     }
     if (!this.p1.isChainSequenceActive && !this.p2.isChainSequenceActive) {
