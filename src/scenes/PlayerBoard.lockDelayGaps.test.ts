@@ -7,7 +7,8 @@
  * - 正確な 500ms 境界と単一フレームのオーバーシュート (LD-V03)
  * - 猶予中のピン留め (行・速度) と支え除去後の静止からの再落下 (LD-V04)
  * - 次ピースへのタイマー漏れが無いこと (LD-V05 / LD-V17)
- * - 失敗した移動・回転ではタイマーがリセットされないこと (LD-V09 / LD-V10)
+ * - 失敗した移動・回転ではタイマーがリセットされないこと (LD-V09 / LD-V10、
+ *   保留お邪魔が原因の回転棄却を含む LD-V10b)
  * - 空中での操作がタイマーを先行始動・先行消費しないこと (LD-V11)
  * - 回転で支えを失うとキャンセルされ、再着地で着地音が再発すること (LD-V14)
  * - 段差を跨いだまま支えが移る移動はリセット (キャンセルではない) (LD-V15)
@@ -256,6 +257,68 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     expect(state.board[9][1]).toBe(2)
     expect(state.board[9][2]).toBe(3)
     expect(state.board[9][3]).toBe(4)
+  })
+
+  it('LD-V10b: 猶予中の回転が保留お邪魔干渉で棄却された場合はタイマーはリセットされず、状態はバイト同一で、元のスケジュールで固定される (対照: お邪魔無しでは同じ回転が成功する)', () => {
+    // 高いスタック (col=1 の row 1..9) の上に乗った縦ドミノ。アンカー
+    // row=-1 で接地し、下セル (1,0) がスタックに支えられる。CW 回転の
+    // 結果セルは (1,-1) / (0,-1) で保留お邪魔の占有行 (row -1) にかかり、
+    // キック -1 / +1 の結果セルもそれぞれ (0,-1) / (2,-1) を含むため、
+    // 保留お邪魔 3 個 (col 0..2, row -1) で全キックがお邪魔だけを理由に
+    // 塞がれる (回転結果セルは盤面セルとは一切重ならない)。
+    function stackedDominoState(): GameState {
+      const state = freshState()
+      for (let r = 1; r < state.rows; r++) state.board[r][1] = 6
+      state.fallingBlock = {
+        value: 2,
+        col: 1,
+        row: -1,
+        velocity: 0,
+        cells: [
+          { value: 2, dCol: 0, dRow: 0 },
+          { value: 3, dCol: 0, dRow: 1 },
+        ],
+      }
+      return state
+    }
+
+    // 対照: お邪魔が無ければ同じ接地・同じ残り時間から同じ回転が成功
+    // する (棄却の原因が保留お邪魔であることの帰属)。
+    const controlState = stackedDominoState()
+    makeBoard(controlState)
+    // 復元時点で接地しているため、タイマーは全量で再開している。
+    expect(internals().lockDelayRemainingMs).toBe(LOCK_DELAY_MS)
+    pb!.update(ticker(16))
+    pb!.update(ticker(384))
+    expect(internals().lockDelayRemainingMs).toBe(100)
+    pb!.tryRotate('right')
+    expect(controlState.fallingBlock?.cells).toEqual([
+      { value: 2, dCol: 0, dRow: 0 },
+      { value: 3, dCol: -1, dRow: 0 },
+    ])
+    pb!.destroy()
+    pb = null
+
+    // 本体: 保留お邪魔 3 個があると回転は棄却され、タイマーは
+    // リフレッシュされない。
+    const state = stackedDominoState()
+    makeBoard(state)
+    pb!.garbageReceived(3) // rng=0 → [1, 1, 1]、占有は (0..2, -1)。
+    expect(state.pendingGarbage).toEqual([1, 1, 1])
+    pb!.update(ticker(16))
+    pb!.update(ticker(384))
+    expect(internals().lockDelayRemainingMs).toBe(100)
+
+    const before = JSON.stringify(state)
+    pb!.tryRotate('right') // 全キックが保留お邪魔で塞がれ棄却される。
+    expect(JSON.stringify(state)).toBe(before)
+    expect(internals().lockDelayRemainingMs).toBe(100) // リフレッシュされていない。
+
+    pb!.update(ticker(99))
+    expect(state.board[0][1]).toBeNull()
+    pb!.update(ticker(1)) // 着地からの合計 500ms で固定 (リフレッシュされていたら 900ms)。
+    expect(state.fallingBlock).toBeNull()
+    expect(state.board[0][1]).toBe(3)
   })
 
   it('LD-V11: 空中での移動・回転はタイマーを始動も先行消費もせず、着地から全量 500ms が使える', () => {
@@ -531,6 +594,11 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
   it('PS-V03: 連鎖中の入力はタイマー状態を作らず、次ピースの着地ディレイはきれいな全量 500ms になる', async () => {
     const playSfx = vi.fn()
     const state = freshState()
+    // Issue #148: 本テストの意図は連鎖中入力と着地ディレイであり、
+    // 7 全消しでランが終了するモードは対象外。既定モードが
+    // timeAttack になったため scoreAttack を明示する
+    // (timeAttack では同じ盤面がクリアになる)。
+    state.mode = 'scoreAttack'
     // 固定すると 7 の列が消える 1 ステップ連鎖の局面。
     state.board[7][2] = 7
     state.board[8][2] = 7

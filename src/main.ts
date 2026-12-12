@@ -6,12 +6,15 @@
  * - `SceneManager` の world を stage に追加し、その中に Title / Single / Versus /
  *   Result / Options の 5 シーンを誌面ローカル座標で配置
  * - シーン遷移は `SceneManager.navigateTo()` で即時切り替え (遷移アニメーションなし)
+ * - リザルト (Issue #150) は例外: 決着時にカメラはゲーム画面から動かさず、
+ *   ResultScene をゲーム画面のページ上にオーバーレイとして重ねる
+ *   (最後の盤面を残すため。詳細は `showResult` 参照)
  *
  * 入力フォワーディング:
  * - 「今アクティブなシーン」だけが KeyboardManager の onCommand を購読する。
  *   `setActiveScene(key)` で前の購読を解除し、新しいシーンの `attachInputs` を呼ぶ。
  */
-import { Application, Sprite } from 'pixi.js'
+import { Application, Container, Graphics, Sprite } from 'pixi.js'
 import { getEnvTexture, loadPlates } from './assets/plates'
 import { loadEffectTextures } from './assets/effects'
 import { loadNixieTextures } from './assets/nixie'
@@ -27,6 +30,13 @@ import { VersusScene } from './scenes/VersusScene'
 import { createVersusRestartSource } from './scenes/versusRestartSource'
 import { ResultScene, type ResultKind } from './scenes/ResultScene'
 import { ReplayScene } from './scenes/ReplayScene'
+import {
+  RESULT_OVERLAY_DIM_ALPHA,
+  boardVisibilityForScene,
+  layoutSceneKeyForResult,
+  resultOverlayBaseFor,
+  type ResultOverlayBase,
+} from './scenes/resultOverlay'
 import { OptionsScene } from './scenes/OptionsScene'
 import { serializeKifuYaml } from './kifu/yaml'
 import { renderKifuMarkdown } from './kifu/markdown'
@@ -42,7 +52,7 @@ import {
   buildGameStateFromPuzzle,
   listPuzzles,
 } from './data/loadPuzzle'
-import { chooseStartingPuzzle, isTimeAttack } from './game/mode'
+import { chooseStartingPuzzle, gameModeOf, isTimeAttack } from './game/mode'
 import type { PuzzleDefinition } from './types/Puzzle'
 import {
   readGameStateFromUrl,
@@ -220,6 +230,16 @@ async function bootstrap(): Promise<void> {
 
   let activeUnsub: (() => void) | null = null
   let resultScene: ResultScene | null = null
+  /**
+   * リザルトオーバーレイ (Issue #150)。決着時に土台のゲーム画面の
+   * ページ上へ載せるコンテナで、暗転 (Graphics) + ResultScene を子に
+   * 持つ。土台 (`resultBase`) は決着時点のアクティブシーンで決まる。
+   * リザルト以外のシーンへ移るときに `dismissResultOverlay` で破棄する
+   * ため、タイトル画面に盤面とリザルトが同時に漏れることはない。
+   */
+  let resultOverlay: Container | null = null
+  let resultDim: Graphics | null = null
+  let resultBase: ResultOverlayBase | null = null
 
   /**
    * 現在のラン設定 (Issue #108)。タイトル画面の選択段で決まり、
@@ -229,7 +249,7 @@ async function bootstrap(): Promise<void> {
    * リスタートでは同じ盤面を同じ設定で再構築する (R キーの意味を
    * 「同じランをやり直す」に保つ)。
    */
-  let runSelection: RunSelection = { mode: 'puzzle', difficulty: 'easy' }
+  let runSelection: RunSelection = { mode: 'timeAttack', difficulty: 'easy' }
   let runPuzzle: PuzzleDefinition | null = null
 
   /**
@@ -316,7 +336,7 @@ async function bootstrap(): Promise<void> {
     const kifu = gameScene.finishKifu()
     // タイムアタックでトップアウトした場合は経過時間も併せて出す
     // (ResultScene は elapsedMs を優先表示する)。
-    if (state?.mode === 'timeAttack') {
+    if (state && isTimeAttack(state)) {
       showResult({ kind: 'gameover', elapsedMs: state.elapsedMs ?? 0, kifu })
     } else {
       showResult({ kind: 'gameover', score: state?.score, kifu })
@@ -361,7 +381,7 @@ async function bootstrap(): Promise<void> {
           resultScene.setKifuActions(kifuActionsFor(record))
         }
       },
-      // タイムアタック対戦 (Issue #108): 勝者の経過時間を表示する。
+      // タイムアタック対戦 (Issue #148): 勝者の経過時間を表示する。
       onP1TimeAttackWin: () =>
         showResult({
           kind: 'win',
@@ -442,10 +462,14 @@ async function bootstrap(): Promise<void> {
 
   /** ウィンドウ寸法とアクティブシーンからビュー寸法と配置を再計算する。 */
   function refreshLayout(): void {
+    // リザルト表示中はビューも土台のゲーム画面のままなので、レイアウト
+    // モードは土台シーン基準で判定する (Issue #150、純粋関数は
+    // resultOverlay.ts)。特に縦長ウィンドウの対戦は横長ビューのまま
+    // でなければ両盤面が収まらない。
     layoutMode = layoutModeForScene(
       window.innerWidth,
       window.innerHeight,
-      activeSceneKey
+      layoutSceneKeyForResult(activeSceneKey, resultBase) as LayoutSceneKey
     )
     const size = viewSizeForMode(layoutMode)
     viewW = size.width
@@ -487,13 +511,53 @@ async function bootstrap(): Promise<void> {
       layoutModeForScene(window.innerWidth, window.innerHeight, 'options')
     )
     optionsScene.applyLayout(optionsViewSize.width, optionsViewSize.height)
-    // リザルトもシーン自身のゲーティングで再配置する (Issue #97)。
-    // ResultScene は showResult のたびに作り直されるため、存在する
-    // ときだけ適用する (遷移直後は setActiveScene 経由の本関数で
-    // アクティブ時点のモードが適用される)。
-    resultScene?.applyLayout(
-      layoutModeForScene(window.innerWidth, window.innerHeight, 'result')
-    )
+    // リザルトも再配置する (Issue #97 / #150)。ResultScene は
+    // showResult のたびに作り直されるため、存在するときだけ適用する。
+    // モードは土台シーン基準の layoutMode をそのまま使う: 土台が
+    // シングルなら従来のリザルト判定 (portrait 対象) と一致し、土台が
+    // 対戦なら横長ビューの構図で両盤面の上に重なる。
+    resultScene?.applyLayout(layoutMode)
+    layoutResultOverlay()
+  }
+
+  /**
+   * リザルトオーバーレイを土台シーンのページ位置へ置き、暗転を現在の
+   * ビュー寸法で描き直す (Issue #150)。
+   *
+   * オーバーレイは誌面上の土台ページ中心に置かれる (カメラはゲーム
+   * 画面に留まったままなので、ページ中心 = ビュー中心になる)。暗転は
+   * ビュー全体を覆う矩形で、リサイズのたびに描き直す。色は DESIGN.md
+   * の bg トークン (UI_BG、純黒ではない) を薄く敷く (§6 Overlays)。
+   */
+  function layoutResultOverlay(): void {
+    if (resultOverlay === null || resultBase === null) return
+    const transform = SCENE_TRANSFORMS[resultBase]
+    resultOverlay.x = transform.x
+    resultOverlay.y = transform.y
+    if (resultDim !== null) {
+      resultDim.clear()
+      resultDim
+        .rect(-viewW / 2, -viewH / 2, viewW, viewH)
+        .fill({ color: UI_BG, alpha: RESULT_OVERLAY_DIM_ALPHA })
+    }
+  }
+
+  /**
+   * リザルトオーバーレイを破棄する (Issue #150)。
+   *
+   * ResultScene はオーバーレイコンテナの子なので、コンテナごと
+   * 破棄すれば暗転と一緒に片付く。リザルト以外のシーンへの遷移
+   * (setActiveScene) と、次の showResult の冒頭で呼ぶ。オーバーレイが
+   * 無いときは何もしない。
+   */
+  function dismissResultOverlay(): void {
+    if (resultOverlay !== null && !resultOverlay.destroyed) {
+      resultOverlay.destroy({ children: true })
+    }
+    resultOverlay = null
+    resultDim = null
+    resultScene = null
+    resultBase = null
   }
   refreshLayout()
   window.addEventListener('resize', refreshLayout)
@@ -595,19 +659,27 @@ async function bootstrap(): Promise<void> {
   function setActiveScene(key: SceneKey): void {
     activeUnsub?.()
     activeUnsub = null
+    // リザルトオーバーレイはリザルト表示中だけ存在する (Issue #150)。
+    // 別のシーンへ移る際に残すと、ゲーム画面へ戻ったときに決着済みの
+    // リザルトが盤面の上に蘇ってしまうため、ここで一括して破棄する。
+    if (key !== 'result') dismissResultOverlay()
     activeSceneKey = key
     // 戻るボタン (Issue #134) はゲーム画面でのみ表示する。
     backButton.visible = key === 'single' || key === 'versus'
-    // ゲーム盤面コンテナ (Issue #146) は対応するゲーム画面でのみ表示する。
-    // シングル盤面は world に直接載るため、未初期化の間は world 原点に
-    // 残り、タイトル画面のカメラに表示器 (盤面の子の NixieScoreDisplay)
-    // だけが入り込んで見えていた。表示器だけを隠す対症はせず、盤面
-    // コンテナ自体の可視をここで一括制御する (対戦も同じ: 表示器 3 つと
-    // 両盤面は VersusScene コンテナの子なので、コンテナで一括制御できる)。
+    // ゲーム盤面の可視はここで一括制御する (Issue #146 の方針を
+    // Issue #150 へ拡張)。シングル盤面は world に直接載るため、放置すると
+    // タイトル画面のカメラに盤面 (や子のスコア表示器 NixieScoreDisplay)
+    // が入り込む。表示器だけを隠す対症はせず、盤面コンテナ自体の可視を
+    // ここで一括制御する (対戦も同じ: 表示器と両盤面は VersusScene
+    // コンテナの子なので、コンテナで一括制御できる)。
+    // リザルト表示中だけは、土台の盤面がリザルトの下に残って見える
+    // (純粋判定は resultOverlay.ts の boardVisibilityForScene が唯一の
+    // 決定源であり、'title' / 'options' 等では両盤面とも隠れる)。
     // 配置 (placeSingleBoard 等) は visible を触らないため、リサイズや
     // 再配置で隠れた盤面が非ゲーム画面に蘇ることはない。
-    gameScene.board.visible = key === 'single'
-    versusScene.visible = key === 'versus'
+    const boardVisibility = boardVisibilityForScene(key, resultBase)
+    gameScene.board.visible = boardVisibility.single
+    versusScene.visible = boardVisibility.versus
     // フッター (カウンタ / バージョン) はタイトル画面だけに表示する
     // (Issue #132)。全てのシーン遷移がここを通るので、表示切替も
     // ここに集約する (起動時の 'title' 呼び出しで初期状態も決まる)。
@@ -845,7 +917,10 @@ async function bootstrap(): Promise<void> {
     // (開始盤面は復元元が不明なため現在のお題にフォールバック)。
     if (restoreState) {
       runSelection = {
-        mode: restoreState.mode ?? 'puzzle',
+        // Issue #148: 復元 state のモードは gameModeOf で正規化する
+        // (未指定は timeAttack。旧 'puzzle' セーブは codec の読み込み時に
+        // timeAttack へ移行済みのため、ここでも同じ結果になる)。
+        mode: gameModeOf(restoreState),
         difficulty: restoreState.difficulty ?? 'easy',
       }
     }
@@ -886,9 +961,12 @@ async function bootstrap(): Promise<void> {
     // should#3 / immutable 規約の例外: s1/s2 は buildGameStateFromPuzzle か
     // createInitialGameState がここで新規生成した別オブジェクトなので、破壊的 mutate
     // しても外部の共有 state を書き換えない (GameState.ts の immutable 規約に抵触しない)。
-    for (const s of [s1, s2]) {
-      spawnNextBlock(s, Math.random)
-    }
+    // Issue #147: 新規対戦では共有列のシードを引き直してから、両者の
+    // 初期スポーンも共有ピース列で引く (両者同一内容になる)。スポーンの
+    // 実体は VersusScene 側が持ち、main は順序 (引き直し → 補充 →
+    // 初期化) だけを担う。
+    versusScene.beginNewMatch()
+    versusScene.spawnInitialBlocks(s1, s2)
     versusScene.initWithStates(s1, s2)
     // VersusScene は (versus.x, versus.y) を「中心」と見做すよう自身の中で
     // 中央寄せしているので、シーン位置のままで OK。
@@ -949,10 +1027,26 @@ async function bootstrap(): Promise<void> {
     elapsedMs?: number
     kifu?: KifuRecord | null
   }): void {
-    if (resultScene && !resultScene.destroyed) {
-      resultScene.destroy()
-    }
     const kifu = opts.kifu ?? null
+    // 仕組みの選択 (Issue #150): ResultScene の内容 (見出し / スコア /
+    // 経過時間 / 「もう一度」「タイトルへ」、Issue #97 のレイアウト) は
+    // そのまま再利用し、提示だけを変える。SceneManager の別ページへ
+    // カメラを動かす (navigateTo('result')) のではなく、土台のゲーム
+    // 画面のページ上に暗転 + ResultScene のオーバーレイコンテナを載せ、
+    // アクティブシーンだけを 'result' へ切り替える (入力購読・BGM・
+    // 戻るボタン非表示は従来の 'result' 経路がそのまま担う)。これにより
+    // 最後の盤面が画面に残り続け、遷移はプレイヤーの明示操作
+    // (もう一度 / タイトルへ) のときにだけ起きる。タイマー等による
+    // 自動遷移は無い (ResultScene の入力猶予も従来通り)。
+    // 再入 (既にリザルト表示中の showResult) では土台を保つ (Issue #150
+    // レビュー S1): dismissResultOverlay が resultBase を null へ戻し、
+    // activeSceneKey は 'result' のため resultOverlayBaseFor は 'single'
+    // へ倒れてしまい、対戦のリザルトがシングル盤面の上に付け替わって
+    // しまう。破棄より前に前回の土台を控え、再入時はそれを優先する。
+    const previousBase = activeSceneKey === 'result' ? resultBase : null
+    dismissResultOverlay()
+    const base = previousBase ?? resultOverlayBaseFor(activeSceneKey)
+    resultBase = base
     resultScene = new ResultScene({
       kind: opts.kind,
       score: opts.score,
@@ -980,12 +1074,20 @@ async function bootstrap(): Promise<void> {
         void sceneManager.navigateTo('title')
       },
     })
-    resultScene.x = SCENE_TRANSFORMS.result.x
-    resultScene.y = SCENE_TRANSFORMS.result.y
-    sceneManager.world.addChild(resultScene)
+    const overlay = new Container()
+    const dim = new Graphics()
+    overlay.addChild(dim)
+    overlay.addChild(resultScene)
+    resultOverlay = overlay
+    resultDim = dim
+    sceneManager.world.addChild(overlay)
 
+    // オーバーレイの配置と ResultScene のレイアウトは、直後の
+    // setActiveScene('result') → refreshLayout() が土台シーン基準で
+    // 適用する (layoutResultOverlay / applyLayout)。
     setActiveScene('result')
-    void sceneManager.navigateTo('result')
+    // カメラは動かさない: navigateTo('result') は呼ばず、土台のゲーム
+    // 画面 (single / versus) のページに留まる (Issue #150)。
   }
 }
 

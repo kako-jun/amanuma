@@ -486,7 +486,9 @@ describe('棋譜記録 レビュー修正 (PR #171 #3 / #4)', () => {
     await wait(200)
 
     const finalState = board.getState()!
-    expect(finalState.score).toBe(70)
+    // 消去は 6+1=7 の 2 個グループ: 新スコア式 (Issue #166) で
+    // 基本点 2²×20 = 80 点。
+    expect(finalState.score).toBe(80)
     const record = recorder.finish(
       {
         kind: 'gameover',
@@ -503,7 +505,7 @@ describe('棋譜記録 レビュー修正 (PR #171 #3 / #4)', () => {
     expect(move.cells).toEqual([[3, 0, 0]])
     expect(move.cleared).toBe(2)
     expect(move.chains).toBe(1)
-    expect(move.score).toBe(70)
+    expect(move.score).toBe(80)
     expect(move.garbageDropped).toEqual([
       [
         [6, 0],
@@ -750,10 +752,11 @@ describe('棋譜記録 シーン配線 (#31 / #33 / #55)', () => {
     const scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
     const p1 = baseState(s => {
       s.board[9][0] = 3
-      s.board[9][1] = 2
+      s.board[9][1] = 1
+      s.board[9][2] = 1
       s.fallingBlock = {
         value: 2,
-        col: 2,
+        col: 3,
         row: -2,
         velocity: 0,
         cells: [{ value: 2, dCol: 0, dRow: 0 }],
@@ -776,8 +779,9 @@ describe('棋譜記録 シーン配線 (#31 / #33 / #55)', () => {
     const record = scene.finishKifu(0, 'win')!
     const m1 = record.moves.find(m => m.player === 0)!
     const m2 = record.moves.find(m => m.player === 1)!
-    // P1: 3 個消去 (3+2+2=7) → 実転送は floor(3/3) = 1 個、加点は自分の分のみ。
-    expect(m1.cleared).toBe(3)
+    // P1: 4 個消去 (3+1+1+2=7、基本点 4²×20 = 320 点) → しきい値
+    // ラダー (Issue #166) で実転送は 1 個、加点は自分の分のみ。
+    expect(m1.cleared).toBe(4)
     expect(m1.garbageSent).toBe(1)
     expect(m1.score).toBe(p1.score)
     expect(m1.score).toBeGreaterThan(0)

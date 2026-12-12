@@ -52,6 +52,99 @@ export function overflowCellsOf(state: GameState): readonly OverflowCell[] {
   return state.overflowCells ?? []
 }
 
+// ----------------------------------------------------------------------
+// お邪魔由来マーク (Issue #159)
+// ----------------------------------------------------------------------
+//
+// 盤面は値しか保持しないため、お邪魔由来かどうかは `state.garbageCells`
+// (盤面と同寸法の boolean グリッド) と `OverflowCell.garbage` で保持する
+// (設計の詳細は GameState.garbageCells の JSDoc 参照)。以下の移動系関数は
+// 全て値とマークを対で運ぶ。マークが一切無い局面ではグリッド自体を
+// 作らない (フィールドの有無による往復同一性を崩さないため、
+// はみ出しフィールドと同じ方針)。同じ理由で、マークを消す操作の結果
+// グリッドが全 false になったら、その場でグリッド自体を取り除く
+// (`setGarbageMark` の false 経路が一元的に行う — PR #167 レビュー nit)。
+// これにより「マーク無しの live 局面」は、グリッドを持ったことがあるか
+// どうかにかかわらず常にフィールド不在の形になり、codec の decode 側
+// 正規化 (全 false → フィールド無し) と live 側で形が一致する。
+
+/** (row, col) の盤面セルがお邪魔由来か。mutate しない。 */
+export function isGarbageBoardCell(
+  state: GameState,
+  row: number,
+  col: number
+): boolean {
+  return state.garbageCells?.[row]?.[col] === true
+}
+
+/** グリッドが無ければ盤面と同寸法の全 false グリッドを作る。mutate する。 */
+function ensureGarbageGrid(state: GameState): boolean[][] {
+  if (state.garbageCells === undefined) {
+    state.garbageCells = Array.from({ length: state.rows }, () =>
+      Array.from({ length: state.cols }, () => false)
+    )
+  }
+  return state.garbageCells
+}
+
+/**
+ * (row, col) の盤面セルをお邪魔由来としてマークする。mutate する。
+ * お邪魔が盤面へ着地する経路 (PlayerBoard の dropPendingGarbage) 専用。
+ */
+export function markGarbageBoardCell(
+  state: GameState,
+  row: number,
+  col: number
+): void {
+  ensureGarbageGrid(state)[row][col] = true
+}
+
+/**
+ * グリッドが全 false なら、グリッド自体を取り除く。mutate する。
+ * マークを消す全ての経路は `setGarbageMark` の false 経路を通るため、
+ * ここで一元的に剪定すれば、最後のマークが消えた局面は常に
+ * 「グリッドを持ったことのない局面」と同じ形 (フィールド不在) になる。
+ * 全 false のグリッドを取り除いても `isGarbageBoardCell` の結果は
+ * 変わらない (不在でも false) ため、重力系関数の途中経過で呼んでも
+ * 安全であり、その後 true を書く場合は `ensureGarbageGrid` が作り直す。
+ */
+function pruneGarbageGridIfEmpty(state: GameState): void {
+  if (
+    state.garbageCells !== undefined &&
+    state.garbageCells.every(row => row.every(cell => !cell))
+  ) {
+    // 代入で undefined にするのではなくフィールド自体を消す
+    // (`in` 演算子でも不在になるようにし、マークを持ったことのない
+    // 局面と形を完全に一致させる)。
+    delete state.garbageCells
+  }
+}
+
+/**
+ * (row, col) のマークを設定する。mutate する。
+ * false の設定はグリッドが既にあるときだけ書き、無い局面にグリッドを
+ * 作らない。true の設定は必要ならグリッドを作る。
+ * false の設定で最後のマークが消えた場合はグリッド自体を取り除く
+ * (`pruneGarbageGridIfEmpty`)。マークを消す経路は全てここを通る:
+ * `clearCells` の消去、`lockFallingBlock` の固定、`applyGravity` /
+ * `applyGravityStep` の列書き戻し (値がはみ出しへ押し出された場合を
+ * 含む)、`applyLockedCellsGravityStep` の対象セル取り除き — いずれも
+ * 書き戻しの過程で false を書くため、最終マークの消失は必ず捕捉される。
+ */
+function setGarbageMark(
+  state: GameState,
+  row: number,
+  col: number,
+  garbage: boolean
+): void {
+  if (garbage) {
+    ensureGarbageGrid(state)[row][col] = true
+  } else if (state.garbageCells !== undefined) {
+    state.garbageCells[row][col] = false
+    pruneGarbageGridIfEmpty(state)
+  }
+}
+
 /**
  * fallingBlock が着地すべき整数 row を返す。着地しないなら null。
  *
@@ -121,7 +214,11 @@ export function findLandingRow(state: GameState): number | null {
     const spanLo = Math.floor(falling.row + topDRow)
     const spanHi = Math.floor(falling.row + bottomDRow)
     let embedded = false
-    for (let r = Math.max(0, spanLo); r <= Math.min(state.rows - 1, spanHi); r++) {
+    for (
+      let r = Math.max(0, spanLo);
+      r <= Math.min(state.rows - 1, spanHi);
+      r++
+    ) {
       if (state.board[r][col] !== null) {
         embedded = true
         break
@@ -221,9 +318,42 @@ export function lockFallingBlock(state: GameState): LockedCell[] | null {
       continue
     }
     state.board[target.row][target.col] = target.value
+    // プレイヤー自身のピースはお邪魔由来ではない (Issue #159)。固定先に
+    // 残っていたマークがあれば落とす (通常は空セルなのでマークも無い)。
+    setGarbageMark(state, target.row, target.col, false)
   }
   state.fallingBlock = null
   return targets
+}
+
+/**
+ * 消去グループ 1 件 (Issue #166)。
+ *
+ * スコアリング (Issue #166) は「グループ単位」で計算するため、消去検出は
+ * 位置の平坦な集合だけでなく、グループごとの構成も返せる必要がある。
+ * 1 グループは次のいずれか:
+ * - 合計 7 グループ: 1 つの連続区間 (縦または横) の中で合計が 7 になる
+ *   部分列 1 つ。部分列同士がセルを共有することもある (例: [6,1,6] の
+ *   [6,1] と [1,6]) — その場合は別グループとして数える (従来の
+ *   `processSegment` が部分列を全列挙していた意味論のまま)。
+ * - 7 連続グループ (特別消去): 1 つの連続区間の中で値 7 が 3 個以上
+ *   連続する「最大の」連続 1 つ。長さは {@link ClearGroup.sevenRunLength}。
+ *   従来の特別ルール (board.ts の `processSegment`) が抽出していた
+ *   連続そのものであり、合計 7 グループとは重ならない (7 を含む部分列は
+ *   単独の 7 を除き合計が 7 を超えるため、通常ルールではマッチしない)。
+ *
+ * 縦と横は別々に走査するため、十字型に交わる消去では交点のセルを
+ * 共有する 2 グループ (縦 1 件 + 横 1 件) になる。
+ */
+export interface ClearGroup {
+  /** グループを構成するセル位置の集合 (`row * cols + col`、はみ出しは負キー)。 */
+  positions: Set<number>
+  /** グループを構成するブロック数 (= `positions.size`)。 */
+  blockCount: number
+  /** 7 連続の特別消去グループか。 */
+  isSevenRun: boolean
+  /** 7 連続の長さ (`isSevenRun` のときのみ非 null、3 以上)。 */
+  sevenRunLength: number | null
 }
 
 /**
@@ -241,9 +371,31 @@ export function lockFallingBlock(state: GameState): LockedCell[] | null {
  *   で表す。横セグメントには参加しない。
  *
  * 計算量: 列ごと・行ごとに O(n^2) で部分列を試すが、5x10 程度なら十分軽量。
+ *
+ * 実装は {@link findClearGroups} の和集合であり、両者は常に対象セルが
+ * 一致する (検出の一本化、Issue #166)。
  */
 export function findClearablePositions(state: GameState): Set<number> {
   const result = new Set<number>()
+  for (const group of findClearGroups(state)) {
+    for (const key of group.positions) result.add(key)
+  }
+  return result
+}
+
+/**
+ * 消去グループの一覧を返す (Issue #166)。
+ *
+ * - mutate しない。
+ * - 戻り値の全グループの位置の和集合が {@link findClearablePositions} と
+ *   完全に一致する (本関数が検出の正本で、平坦な集合はその射影)。
+ * - 走査順は従来通り「縦 (列ごと) → 横 (行ごと)」で、各区間内では
+ *   合計 7 グループ (部分列の列挙順) → 7 連続グループの順に並ぶ。
+ * - お邪魔由来のブロックも通常ブロックと区別しない: グループは値と
+ *   位置だけで決まり、由来情報は一切見ない (Issue #159 / #166)。
+ */
+export function findClearGroups(state: GameState): ClearGroup[] {
+  const groups: ClearGroup[] = []
   const { rows, cols, board } = state
   const overflow = overflowCellsOf(state)
 
@@ -270,7 +422,7 @@ export function findClearablePositions(state: GameState): Set<number> {
       }
       // 区切り (null or 末尾) で segment を flush。
       if ((cell === null || r === rows) && segment.length > 0) {
-        processSegment(segment, result)
+        processSegment(segment, groups)
         segment = []
       }
     }
@@ -285,28 +437,30 @@ export function findClearablePositions(state: GameState): Set<number> {
         segment.push({ key: r * cols + c, value: cell })
       }
       if ((cell === null || c === cols) && segment.length > 0) {
-        processSegment(segment, result)
+        processSegment(segment, groups)
         segment = []
       }
     }
   }
 
-  return result
+  return groups
 }
 
 /**
- * 連続区間 (隣接した非 null セルの並び) に対して消去判定を適用する。
+ * 連続区間 (隣接した非 null セルの並び) に対して消去判定を適用し、
+ * 見つけたグループを `groups` へ追加する (Issue #166)。
  *
  * - 全部分列 (start..end inclusive) の合計をチェック
  *   - 合計 = 7 で、かつ 7 単独 (長さ 1 で値 7) は対象外
- *   - 合計 = 7 を満たす部分列内のすべての位置を `out` に追加
- * - 7 の連続: 区間内で値 7 が 3 個以上連続したらその位置を `out` に追加
+ *   - 合計 = 7 を満たす部分列 1 つが合計 7 グループ 1 件になる
+ * - 7 の連続: 区間内で値 7 が 3 個以上連続する最大の連続 1 つが
+ *   7 連続グループ 1 件になる
  *
  * `entries` は `{ key, value }[]` で、key は座標を 1 次元化したもの。
  */
 function processSegment(
   entries: { key: number; value: BlockValue }[],
-  out: Set<number>
+  groups: ClearGroup[]
 ): void {
   const n = entries.length
   if (n === 0) return
@@ -324,14 +478,21 @@ function processSegment(
         if (length === 1 && entries[start].value === 7) {
           continue
         }
+        const positions = new Set<number>()
         for (let i = start; i <= end; i++) {
-          out.add(entries[i].key)
+          positions.add(entries[i].key)
         }
+        groups.push({
+          positions,
+          blockCount: positions.size,
+          isSevenRun: false,
+          sevenRunLength: null,
+        })
       }
     }
   }
 
-  // 特別ルール: 値 7 が 3 個以上連続している区間。
+  // 特別ルール: 値 7 が 3 個以上連続している区間 (最大の連続が 1 グループ)。
   let runStart = -1
   for (let i = 0; i <= n; i++) {
     const isSeven = i < n && entries[i].value === 7
@@ -340,9 +501,16 @@ function processSegment(
     } else if (!isSeven && runStart !== -1) {
       const length = i - runStart
       if (length >= 3) {
+        const positions = new Set<number>()
         for (let j = runStart; j < i; j++) {
-          out.add(entries[j].key)
+          positions.add(entries[j].key)
         }
+        groups.push({
+          positions,
+          blockCount: positions.size,
+          isSevenRun: true,
+          sevenRunLength: length,
+        })
       }
       runStart = -1
     }
@@ -375,6 +543,9 @@ export function clearCells(state: GameState, positions: Set<number>): number {
     if (row < 0 || row >= rows || col < 0 || col >= cols) continue
     if (board[row][col] !== null) {
       board[row][col] = null
+      // マークはセルと一緒に消える (Issue #159)。はみ出し側はセル自体が
+      // リストから除かれるため、マーク (OverflowCell.garbage) も一緒に消える。
+      setGarbageMark(state, row, col, false)
       cleared++
     }
   }
@@ -401,22 +572,34 @@ export function applyGravity(state: GameState): boolean {
   const nextOverflow: OverflowCell[] = []
 
   for (let c = 0; c < cols; c++) {
-    const values: BlockValue[] = []
+    // 値とお邪魔由来マーク (Issue #159) を対で集める。マークは値と
+    // 一緒に下詰めされ、盤面へ書き戻る / はみ出しへ押し出される。
+    const values: { value: BlockValue; garbage: boolean }[] = []
     const columnOverflow = previousOverflow
       .filter(o => o.col === c)
       .sort((a, b) => a.row - b.row)
-    for (const o of columnOverflow) values.push(o.value)
+    for (const o of columnOverflow) {
+      values.push({ value: o.value, garbage: o.garbage === true })
+    }
     for (let r = 0; r < rows; r++) {
       const cell = board[r][c]
-      if (cell !== null) values.push(cell)
+      if (cell !== null) {
+        values.push({ value: cell, garbage: isGarbageBoardCell(state, r, c) })
+      }
     }
 
     // 下から詰めて書き戻す。盤面に収まらなかった分は vi 以下に残る。
     let vi = values.length - 1
     let writeRow = rows - 1
     for (; writeRow >= 0 && vi >= 0; writeRow--) {
-      if (board[writeRow][c] !== values[vi]) moved = true
-      board[writeRow][c] = values[vi]
+      if (
+        board[writeRow][c] !== values[vi].value ||
+        isGarbageBoardCell(state, writeRow, c) !== values[vi].garbage
+      ) {
+        moved = true
+      }
+      board[writeRow][c] = values[vi].value
+      setGarbageMark(state, writeRow, c, values[vi].garbage)
       vi--
     }
     // 残りの上段は null で埋める。
@@ -425,6 +608,7 @@ export function applyGravity(state: GameState): boolean {
         board[r][c] = null
         moved = true
       }
+      setGarbageMark(state, r, c, false)
     }
 
     // 盤面に収まらなかった先頭側の値は、row 0 の直上に詰めた
@@ -432,11 +616,20 @@ export function applyGravity(state: GameState): boolean {
     const leftover = vi + 1
     const newColumnOverflow: OverflowCell[] = []
     for (let i = 0; i < leftover; i++) {
-      newColumnOverflow.push({ value: values[i], col: c, row: i - leftover })
+      newColumnOverflow.push({
+        value: values[i].value,
+        col: c,
+        row: i - leftover,
+        ...(values[i].garbage ? { garbage: true } : {}),
+      })
     }
     if (
-      JSON.stringify(columnOverflow.map(o => [o.value, o.row])) !==
-      JSON.stringify(newColumnOverflow.map(o => [o.value, o.row]))
+      JSON.stringify(
+        columnOverflow.map(o => [o.value, o.row, o.garbage === true])
+      ) !==
+      JSON.stringify(
+        newColumnOverflow.map(o => [o.value, o.row, o.garbage === true])
+      )
     ) {
       moved = true
     }
@@ -479,15 +672,23 @@ export function applyGravityStep(state: GameState): boolean {
 
   for (let c = 0; c < cols; c++) {
     // 列内のブロックを行座標 (はみ出しは負、盤面は 0..rows-1) で
-    // 上から順に集める。
-    const entries: { pos: number; value: BlockValue }[] = []
+    // 上から順に集める。お邪魔由来マーク (Issue #159) も値と対で運ぶ。
+    const entries: { pos: number; value: BlockValue; garbage: boolean }[] = []
     const columnOverflow = previousOverflow
       .filter(o => o.col === c)
       .sort((a, b) => a.row - b.row)
-    for (const o of columnOverflow) entries.push({ pos: o.row, value: o.value })
+    for (const o of columnOverflow) {
+      entries.push({ pos: o.row, value: o.value, garbage: o.garbage === true })
+    }
     for (let r = 0; r < rows; r++) {
       const cell = board[r][c]
-      if (cell !== null) entries.push({ pos: r, value: cell })
+      if (cell !== null) {
+        entries.push({
+          pos: r,
+          value: cell,
+          garbage: isGarbageBoardCell(state, r, c),
+        })
+      }
     }
     if (entries.length === 0) continue
 
@@ -501,7 +702,10 @@ export function applyGravityStep(state: GameState): boolean {
     moved = true
 
     // 列を一旦空にしてから、1 セル進めた位置へ書き戻す。
-    for (let r = 0; r < rows; r++) board[r][c] = null
+    for (let r = 0; r < rows; r++) {
+      board[r][c] = null
+      setGarbageMark(state, r, c, false)
+    }
     if (nextOverflow === null) {
       nextOverflow = previousOverflow.filter(o => o.col !== c)
     } else {
@@ -510,9 +714,15 @@ export function applyGravityStep(state: GameState): boolean {
     entries.forEach((entry, i) => {
       const pos = newPositions[i]
       if (pos < 0) {
-        nextOverflow!.push({ value: entry.value, col: c, row: pos })
+        nextOverflow!.push({
+          value: entry.value,
+          col: c,
+          row: pos,
+          ...(entry.garbage ? { garbage: true } : {}),
+        })
       } else {
         board[pos][c] = entry.value
+        setGarbageMark(state, pos, c, entry.garbage)
       }
     })
   }
@@ -593,7 +803,10 @@ export function applyLockedCellsGravityStep(
       )
     }
     for (const cell of targets) {
-      if (cell.row >= 0) board[cell.row][col] = null
+      if (cell.row >= 0) {
+        board[cell.row][col] = null
+        setGarbageMark(state, cell.row, col, false)
+      }
     }
     for (const cell of targets) {
       const target = targetRowOf.get(cell)!
@@ -609,6 +822,10 @@ export function applyLockedCellsGravityStep(
         })
       } else {
         board[cell.row][col] = cell.value
+        // 対象セルはロックしたプレイヤー自身のピースであり、お邪魔由来
+        // マークは付かない (Issue #159)。支持側 (対象外) のセルは動か
+        // ないため、そのマークもそのまま残る。
+        setGarbageMark(state, cell.row, col, false)
       }
     }
   }
@@ -656,8 +873,9 @@ export function canMoveFallingTo(state: GameState, newCol: number): boolean {
  * 盤面に残っている 7 ブロックの個数を返す。
  *
  * - mutate しない。
- * - Issue #83 でスコア制に是正したため、現行ルールのクリア判定には使わない。
- *   はみ出し計数込みの純粋関数として、将来のパズルモード用に残す。
+ * - Issue #148: タイムアタック (= お題ゲーム) のクリア判定
+ *   (`isTimeAttackCleared` in `src/game/mode.ts`) が使う。はみ出しセルも
+ *   盤面上の 7 として数える。
  */
 export function countSevens(state: GameState): number {
   const { rows, cols, board } = state

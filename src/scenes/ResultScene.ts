@@ -20,9 +20,9 @@ import type { SoundManager } from '../audio/SoundManager'
 import { resultLayout, type LayoutMode, type ResultLayout } from './layout'
 import { formatElapsedMs } from '../game/mode'
 
-// Issue #83: スコア制への是正で現行ルールから 'cleared' 結果は発生しなくなったが、
-// 将来のパズルモード用に kind としては残す (GameStatus の 'cleared' と同じ理由)。
-// Issue #108: 'timeAttack' はタイムアタックの 777 達成結果 (経過時間を表示)。
+// 'cleared' は汎用のクリア結果 (GameStatus の 'cleared' と対)。
+// Issue #108 / #148: 'timeAttack' はタイムアタック (= お題ゲーム) の
+// クリア結果で、結果として経過時間を表示する。
 export type ResultKind = 'cleared' | 'gameover' | 'win' | 'lose' | 'timeAttack'
 
 export interface ResultSceneOptions {
@@ -53,7 +53,7 @@ export interface ResultSceneOptions {
    * `game-over` を鳴らしているため、ResultScene からは
    * 鳴らさない (二重発火を防ぐ)。対戦 (`win` / `lose`) は VersusScene →
    * ResultScene 遷移で初めて勝敗が確定するため、ResultScene 側でのみ鳴らす。
-   * (`cleared` は Issue #83 以降は将来のパズルモード用に残置。)
+   * (シングルの `cleared` / `timeAttack` は PlayerBoard 側で発火済み。)
    */
   soundManager?: SoundManager | null
   /**
@@ -109,7 +109,7 @@ function headlineText(kind: ResultKind): string {
     case 'lose':
       return 'あなたの負け'
     case 'timeAttack':
-      return '777達成!'
+      return 'クリア!'
   }
 }
 

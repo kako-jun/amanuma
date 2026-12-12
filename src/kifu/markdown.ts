@@ -8,8 +8,7 @@
 import type { KifuRecord } from './types'
 
 const MODE_LABELS: Record<KifuRecord['mode'], string> = {
-  puzzle: 'お題',
-  timeAttack: 'タイムアタック',
+  timeAttack: 'タイムアタック (お題)',
   scoreAttack: 'スコアアタック',
 }
 const DIFFICULTY_LABELS: Record<KifuRecord['difficulty'], string> = {
@@ -23,9 +22,9 @@ function resultSummary(record: KifuRecord): string {
   if (record.versus) {
     const winner =
       result.winner === null ? '勝者なし' : `P${result.winner + 1} の勝ち`
-    return result.kind === 'timeAttack' ? `777達成 — ${winner}` : winner
+    return result.kind === 'timeAttack' ? `お題クリア — ${winner}` : winner
   }
-  return result.kind === 'timeAttack' ? '777達成' : 'ゲームオーバー'
+  return result.kind === 'timeAttack' ? 'お題クリア' : 'ゲームオーバー'
 }
 
 function boardBlock(title: string, board: readonly string[]): string {

@@ -13,10 +13,14 @@
  * 落ちたお邪魔の値・列はすべて記録に含まれる)。
  */
 import type { GameState, PieceCell } from '../types/GameState'
-import { lockFallingBlock } from '../game/board'
-import { runChain, settleAfterLock } from '../game/ChainRunner'
+import { countSevens, lockFallingBlock } from '../game/board'
+import {
+  garbageCountForMoveScore,
+  runChain,
+  settleAfterLock,
+} from '../game/ChainRunner'
 import { placeGarbageValueAtColumn } from '../game/garbage'
-import { is777Clear, isTimeAttack } from '../game/mode'
+import { isTimeAttackCleared } from '../game/mode'
 import { SPAWN_ROW } from '../game/spawn'
 import { pieceMaxDRow } from '../game/piece'
 import { createStateFromBoardRows, encodeBoardRows } from './boardCodec'
@@ -62,14 +66,25 @@ const NO_DELAY = { stepDelayMs: 0, gravityStepDelayMs: 0 } as const
  *    固定も settle もせず、そのまま連鎖以降へ進む (実プレイの
  *    `startChainSequence` と同じ)。
  * 2. `settleAfterLock` でロック直後のセル単位落下 (Issue #143)。
- * 3. `runChain` で連鎖解決。消去ステップごとに cleared / chains /
- *    お邪魔送信量 (実プレイと同じ `floor(消去数 / 3)`、対戦のみ) を
- *    集計。タイムアタックの 777 達成ステップでは実プレイ
- *    (`PlayerBoard`) と同じく連鎖を打ち切り、お邪魔落下へ進まない。
+ * 3. `runChain` で連鎖解決。消去ステップごとに cleared / chains を
+ *    集計し、スコアは `runChain` が実プレイと同じ式
+ *    (`scoreGainForClear`、Issue #166) で `state.score` へ加える。
+ *    お邪魔送信量はステップごとには換算せず、手全体 (お邪魔 settle
+ *    の連鎖を含む) の合計スコアを実プレイと同じ純粋関数
+ *    `garbageCountForMoveScore` (しきい値ラダー、Issue #166) で
+ *    最後に 1 回だけ換算する (対戦のみ)。ただし対戦の決着手より
+ *    後ろに記録された相手の手は、決着時点の盤面凍結 (Issue #150)
+ *    で実プレイ側の送信自体が起きていないため、換算せず 0 とする
+ *    (`findDecidingMoveIndex` 参照)。
+ *    タイムアタック (Issue #148) のクリア判定も実プレイと同じ:
+ *    777 は通常の消去として連鎖を最後まで解き、連鎖完了後 (および
+ *    お邪魔 settle 後) に「固定前の 7 が 1 個以上あり、盤面の 7 が
+ *    0 個」ならクリア。連鎖完了時点でクリアしていれば実プレイと
+ *    同じくお邪魔落下へ進まない。
  * 4. 記録された `garbageDropped` の試行を順に再現する: 各試行の
  *    (値, 列) を共有の配置関数 `placeGarbageValueAtColumn` でその列へ
  *    落とし、実プレイの settle と同じく試行ごとに連鎖を解決してから
- *    次の試行へ進む。その連鎖の消去も同じ手の結果に集計する。
+ *    次の試行へ進む。その連鎖の消去・加点も同じ手の結果に集計する。
  * 5. 全プレイヤーの局面スナップショットを記録する。
  */
 export async function simulateKifu(
@@ -92,9 +107,24 @@ export async function simulateKifu(
   const snapshots: GameState[][] = []
   const computedOutcomes: ComputedMoveOutcome[] = []
 
-  for (const move of record.moves) {
+  // 対戦の決着手のインデックス (記録順)。決着を起こしたプレイヤーの
+  // 最後の手が決着手であり、それより後ろに記録された相手の手は、
+  // 決着時点の凍結 (Issue #150) でシーケンスが打ち切られた手である
+  // (実プレイではその手のお邪魔はフラッシュされず送られない —
+  // `applyRecordedMove` の garbageSent 計算参照)。決着手の特定は
+  // result からのみ決まる: トップアウト決着 (kind 'win') では敗者、
+  // タイムアタック決着では勝者が決着を起こした側になる。
+  const decidingMoveIndex = findDecidingMoveIndex(record)
+
+  for (let i = 0; i < record.moves.length; i++) {
+    const move = record.moves[i]
     const state = states[move.player]
-    const outcome = await applyRecordedMove(state, move, record.versus)
+    const outcome = await applyRecordedMove(
+      state,
+      move,
+      record.versus,
+      decidingMoveIndex >= 0 && i > decidingMoveIndex
+    )
     computedOutcomes.push(outcome)
     snapshots.push(states.map(cloneState))
   }
@@ -107,37 +137,57 @@ export async function simulateKifu(
   }
 }
 
+/**
+ * 対戦の決着手 (記録順のインデックス) を返す。該当なし (シングル /
+ * 勝者なし) は -1。
+ *
+ * 根拠: 決着を起こした側のシーケンスは決着時点で既に終わっており
+ * (gameover / クリアはシーケンス継続の終端分岐で確定する)、その手は
+ * 記録の捕捉順でも相手の未完の手より前に来る。相手が決着時点で
+ * シーケンス中だった場合、その手は静定後に捕捉され決着手の後ろに
+ * 記録される (VersusScene.finishKifu の遅延確定)。
+ */
+function findDecidingMoveIndex(record: KifuRecord): number {
+  if (!record.versus) return -1
+  const winner = record.result.winner
+  if (winner === null) return -1
+  const decidingPlayer =
+    record.result.kind === 'timeAttack' ? winner : 1 - winner
+  let index = -1
+  record.moves.forEach((move, i) => {
+    if (move.player === decidingPlayer) index = i
+  })
+  return index
+}
+
 /** 記録された 1 手を局面へ適用し、再計算した結果を返す (mutate する)。 */
 async function applyRecordedMove(
   state: GameState,
   move: KifuMove,
-  versus: boolean
+  versus: boolean,
+  postDecision = false
 ): Promise<ComputedMoveOutcome> {
   const scoreBefore = state.score
   let cleared = 0
   let chains = 0
-  let garbageSent = 0
   const computedGarbageDropped: KifuGarbagePlacement[][] = []
-  // タイムアタックの 777 達成 (Issue #108)。PlayerBoard と同じく
-  // onClear (消去直前・消去前の盤面) で検知し、そのステップで
-  // 連鎖を打ち切る。
-  let timeAttackCompleted = false
+  // タイムアタックのクリア判定ゲート (Issue #148): 実プレイ
+  // (PlayerBoard) と同じく、トリガーとなったピースが固定される前の
+  // 盤面の 7 の個数を保持する。固定後に取ると固定したピース自身の
+  // 7 がゲートを武装させてしまうため、必ずロックより前に取る。
+  const sevensAtSequenceStart = countSevens(state)
   const onClear = (positions: Set<number>, chainLevel: number): void => {
     cleared += positions.size
     if (chainLevel > chains) chains = chainLevel
-    if (isTimeAttack(state) && is777Clear(state, positions)) {
-      timeAttackCompleted = true
-    }
-    // お邪魔送信量は PlayerBoard の onClear と同じ規則。ただし
-    // シングルでは送信自体が存在しない (記録値も常に 0) ため、
-    // 集計は対戦のときだけ行う。
-    if (versus) garbageSent += Math.floor(positions.size / 3)
   }
   const chainOptions = {
     ...NO_DELAY,
     onClear,
-    shouldStopAfterStep: () => timeAttackCompleted,
   }
+  // 実プレイと同じクリア判定: 連鎖 (と settle) が解決した時点で、
+  // ゲートを通過し盤面の 7 が 0 個ならクリアでラン終了。
+  const timeAttackCleared = (): boolean =>
+    sevensAtSequenceStart > 0 && isTimeAttackCleared(state)
 
   const cells: PieceCell[] = move.cells.map(([value, dCol, dRow]) => ({
     value,
@@ -178,9 +228,9 @@ async function applyRecordedMove(
   // そのまま連鎖へ進む (fallingBlock は残るが、次の手で上書きされる)。
   await runChain(state, chainOptions)
 
-  if (timeAttackCompleted) {
-    // 777 達成でラン終了: 実プレイではお邪魔 settle・水面判定・
-    // 次スポーンのいずれよりも前に終了が確定する。
+  if (timeAttackCleared()) {
+    // タイムアタック達成でラン終了: 実プレイではお邪魔 settle・
+    // 水面判定・次スポーンのいずれよりも前に終了が確定する。
     state.status = 'cleared'
   } else {
     // お邪魔落下 (ターン境界)。実プレイの settlePendingGarbage と
@@ -205,14 +255,28 @@ async function applyRecordedMove(
       if (placedAttempt.length === 0) break
       await runChain(state, chainOptions)
     }
-    if (timeAttackCompleted) state.status = 'cleared'
+    // 実プレイはお邪魔 settle 後にもクリア判定を行う (水面判定より前)。
+    if (timeAttackCleared()) state.status = 'cleared'
   }
 
+  const score = state.score - scoreBefore
   return {
     cleared,
     chains,
-    score: state.score - scoreBefore,
-    garbageSent,
+    score,
+    // お邪魔送信量 (Issue #166): 実プレイの flushMoveGarbage と同じく、
+    // 手全体の合計スコア (初期連鎖 + お邪魔 settle の連鎖) を
+    // しきい値ラダーで 1 回だけ換算する。シングルでは送信自体が
+    // 存在しない (記録値も常に 0) ため、換算は対戦のときだけ行う。
+    // 例外は決着後に記録された相手の手 (postDecision): 決着時点の
+    // 盤面凍結 (Issue #150) でシーケンスが打ち切られ、実プレイでは
+    // フラッシュ自体が起きないため、スコアがラダーに達していても
+    // 送信は 0 が正しい再現になる。
+    garbageSent: versus
+      ? postDecision
+        ? 0
+        : garbageCountForMoveScore(score)
+      : 0,
     garbageDropped: computedGarbageDropped,
   }
 }

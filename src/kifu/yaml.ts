@@ -331,7 +331,13 @@ function asBool(v: unknown, what: string): boolean {
   return v
 }
 
-const GAME_MODES: readonly GameMode[] = ['puzzle', 'timeAttack', 'scoreAttack']
+const GAME_MODES: readonly GameMode[] = ['timeAttack', 'scoreAttack']
+/**
+ * 廃止された旧モード名 (Issue #148)。セーブ codec と同じ方針で、
+ * 形式バージョンは上げず、読み込み時に `'timeAttack'` へ移行する
+ * (Issue #148 以前に書かれた棋譜もそのまま読み・再生できる)。
+ */
+const LEGACY_PUZZLE_MODE = 'puzzle'
 const DIFFICULTIES: readonly GameDifficulty[] = ['easy', 'normal', 'hard']
 const PIECE_SHAPES: readonly PieceShape[] = [
   'single',
@@ -403,8 +409,12 @@ export function parseKifuYaml(text: string): KifuRecord {
   if (doc.version !== KIFU_VERSION) {
     fail(`unsupported version: ${String(doc.version)}`)
   }
-  const mode = asString(doc.mode, 'mode') as GameMode
-  if (!GAME_MODES.includes(mode)) fail(`invalid mode: ${mode}`)
+  const rawMode = asString(doc.mode, 'mode')
+  // Issue #148 移行: 旧 'puzzle' 棋譜は timeAttack として読み替える。
+  const mode = (
+    rawMode === LEGACY_PUZZLE_MODE ? 'timeAttack' : rawMode
+  ) as GameMode
+  if (!GAME_MODES.includes(mode)) fail(`invalid mode: ${rawMode}`)
   const difficulty = asString(doc.difficulty, 'difficulty') as GameDifficulty
   if (!DIFFICULTIES.includes(difficulty)) {
     fail(`invalid difficulty: ${difficulty}`)

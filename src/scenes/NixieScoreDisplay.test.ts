@@ -161,6 +161,15 @@ describe('NixieScoreDisplay (Issue #109)', () => {
     expect(internals(display).fallbackDelta?.text).toBe('')
   })
 
+  it('NXD-03b (§12): 大きな加点も切り捨てない — スコア 19200 は 019200、差分 60000 は +60000', () => {
+    display = new NixieScoreDisplay({ mode: 'full' })
+    display.setScore(19200)
+    expect(display.getScoreString()).toBe('019200')
+    display.notifyGain(60000)
+    expect(display.getDeltaString()).toBe('+60000')
+    expect(internals(display).fallbackDelta?.text).toBe('+60000')
+  })
+
   it('NXD-04: 加点 0 は差分を出さない', () => {
     display = new NixieScoreDisplay({ mode: 'full' })
     display.notifyGain(0)

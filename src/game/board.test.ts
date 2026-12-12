@@ -20,9 +20,13 @@ import {
   clearCells,
   countSevens,
   findClearablePositions,
+  findClearGroups,
   findLandingRow,
+  isGarbageBoardCell,
   lockFallingBlock,
+  markGarbageBoardCell,
 } from './board'
+import { runChain } from './ChainRunner'
 import { singleCellPiece } from './piece'
 import { createInitialGameState } from '../types/GameState'
 import {
@@ -195,6 +199,89 @@ describe('findClearablePositions', () => {
       { row: 0, col: 5 },
       { row: 0, col: 6 },
     ])
+  })
+})
+
+describe('findClearGroups (Issue #166 テスト設計 §12)', () => {
+  it('SC166-30 (§12): [6,1,6] は中央セルを共有する 2 グループになり、スコア 240 だが totalClears は 3', async () => {
+    const state = makeState(['616'])
+    const groups = findClearGroups(state)
+    expect(groups).toHaveLength(2)
+    // 両グループが中央 (col=1) のキーを共有する。
+    expect(groups[0].positions.has(1)).toBe(true)
+    expect(groups[1].positions.has(1)).toBe(true)
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    // (80+80)×1.5 = 240。消去セルは和集合の 3 個だけ。
+    expect(state.score).toBe(240)
+    expect(result.totalClears).toBe(3)
+  })
+
+  it('SC166-31 (§12): 縦横クロスは交点セルを共有する 2 グループになり、スコア 240 / totalClears 3', async () => {
+    // 10 行 × 5 列: 縦 [3,4] が col2 の row8-9、横 [4,3] が row9 の
+    // col2-3 で、(9,2) の 4 を共有する。
+    const rows = Array.from({ length: 10 }, () => '.....')
+    rows[8] = '..3..'
+    rows[9] = '..43.'
+    const state = makeState(rows)
+    const groups = findClearGroups(state)
+    expect(groups).toHaveLength(2)
+    const crossKey = 9 * state.cols + 2
+    expect(groups.every(g => g.positions.has(crossKey))).toBe(true)
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    expect(state.score).toBe(240)
+    expect(result.totalClears).toBe(3)
+  })
+
+  it('SC166-32 (§12): findClearGroups の和集合は findClearablePositions と一致する (共有・クロス両盤面)', () => {
+    const boards = [
+      makeState(['616']),
+      (() => {
+        const rows = Array.from({ length: 10 }, () => '.....')
+        rows[8] = '..3..'
+        rows[9] = '..43.'
+        return makeState(rows)
+      })(),
+    ]
+    for (const state of boards) {
+      const union = new Set<number>()
+      for (const g of findClearGroups(state)) {
+        for (const k of g.positions) union.add(k)
+      }
+      expect(union).toEqual(findClearablePositions(state))
+      expect(union.size).toBe(3)
+    }
+  })
+
+  it('SC166-33 (§12): はみ出し行の 7 は自列の盤面 7 と縦に繋がって 7 連続グループになり、はみ出しセルも消える', async () => {
+    const state = makeState(['..7..', '..7..', '.....'])
+    state.overflowCells = [{ value: 7, col: 2, row: -1 }]
+    const groups = findClearGroups(state)
+    expect(groups).toHaveLength(1)
+    expect(groups[0].isSevenRun).toBe(true)
+    expect(groups[0].sevenRunLength).toBe(3)
+    expect(groups[0].positions.has(overflowPositionKey(2, -1))).toBe(true)
+    const result = await runChain(state, {
+      stepDelayMs: 0,
+      gravityStepDelayMs: 0,
+    })
+    expect(state.score).toBe(600)
+    expect(result.totalClears).toBe(3)
+    expect(state.overflowCells ?? []).toEqual([])
+  })
+
+  it('SC166-34 (§12): はみ出しの 7 は横グループを作らない', () => {
+    // 盤面 row0 に 7 が 2 つ並んでいても、はみ出しは横セグメントに
+    // 参加しないため 7 連続にはならない。
+    const state = makeState(['77...', '.....'])
+    state.overflowCells = [{ value: 7, col: 2, row: -1 }]
+    expect(findClearGroups(state)).toHaveLength(0)
+    expect(findClearablePositions(state).size).toBe(0)
   })
 })
 
@@ -2074,5 +2161,47 @@ describe('applyLockedCellsGravityStep (Issue #143 追加観点)', () => {
     const snapshot = JSON.stringify(settled)
     expect(applyLockedCellsGravityStep(settled, locked)).toBe(false)
     expect(JSON.stringify(settled)).toBe(snapshot)
+  })
+})
+
+describe('お邪魔由来マークと消去判定の不変条件 (Issue #159)', () => {
+  it('G159-V01: マークは合計 7 の消去判定を変えない (お邪魔 3 + 通常 4 / 通常 3 + お邪魔 4 / お邪魔 3 + 通常 3)', () => {
+    // マーク付きお邪魔 3 + 通常 4 → 両方消去対象。
+    const a = makeState(['34.'])
+    markGarbageBoardCell(a, 0, 0)
+    expect(isGarbageBoardCell(a, 0, 0)).toBe(true)
+    expect(decodePositions(findClearablePositions(a), a.cols)).toEqual([
+      { row: 0, col: 0 },
+      { row: 0, col: 1 },
+    ])
+
+    // 通常 3 + マーク付きお邪魔 4 → 両方消去対象 (鏡像)。
+    const b = makeState(['34.'])
+    markGarbageBoardCell(b, 0, 1)
+    expect(decodePositions(findClearablePositions(b), b.cols)).toEqual([
+      { row: 0, col: 0 },
+      { row: 0, col: 1 },
+    ])
+
+    // マーク付きお邪魔 3 + 通常 3 (合計 6) → 消去対象なし。
+    const c = makeState(['33.'])
+    markGarbageBoardCell(c, 0, 0)
+    expect(findClearablePositions(c).size).toBe(0)
+  })
+
+  it('G159-V02: 単独のマーク付きお邪魔 7 は消去対象にならない (マークがルールへ漏れないことの探り)', () => {
+    // 本番経路ではお邪魔に 7 は配られない。手作りで置いても、単独 7 の
+    // 特別ルール (3 連続でのみ消去) がマークで変わらないことを固定する。
+    const state = makeState(['7..'])
+    markGarbageBoardCell(state, 0, 0)
+    expect(isGarbageBoardCell(state, 0, 0)).toBe(true)
+    expect(findClearablePositions(state).size).toBe(0)
+  })
+
+  it('G159-V03: countSevens はマーク付きお邪魔 7・通常 7・はみ出しのお邪魔 7 を全て数える', () => {
+    const state = makeState(['77.'])
+    markGarbageBoardCell(state, 0, 0) // (0,0) の 7 をお邪魔由来に
+    state.overflowCells = [{ value: 7, col: 2, row: -1, garbage: true }]
+    expect(countSevens(state)).toBe(3)
   })
 })

@@ -16,14 +16,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Graphics, Texture } from 'pixi.js'
 import { Graphics as PixiGraphics } from 'pixi.js'
 import { BoardRenderer, crackMaskRect } from './BoardRenderer'
-import { applyGravity, clearCells, overflowPositionKey } from '../game/board'
+import {
+  applyGravity,
+  clearCells,
+  isGarbageBoardCell,
+  markGarbageBoardCell,
+  overflowPositionKey,
+} from '../game/board'
 import {
   createInitialGameState,
   type BlockValue,
   type FallingBlock,
   type GameState,
 } from '../types/GameState'
-import { BLOCK_COLORS, CELL_SIZE } from '../constants/colors'
+import { BLOCK_COLORS, CELL_SIZE, GARBAGE_BLOCK_COLOR } from '../constants/colors'
 
 /**
  * エフェクトアートワークの差し込み (Issue #82 の BR / NG 系テスト用)。
@@ -76,13 +82,24 @@ const glassMock = vi.hoisted(() => ({
     orig: { width: 192, height: 192 },
     frame: { x: 0, y: 0, width: 192, height: 192 },
   },
+  // お邪魔 (灰色) テクスチャ (Issue #159)。通常テクスチャとは別個体で、
+  // sprite.texture の同一性で「灰色が選ばれた」ことを検証できるようにする。
+  garbageTexture: {
+    width: 192,
+    height: 192,
+    orig: { width: 192, height: 192 },
+    frame: { x: 0, y: 0, width: 192, height: 192 },
+  },
 }))
 
 vi.mock('./effects/glassBlock', async importOriginal => {
   const actual = await importOriginal<typeof import('./effects/glassBlock')>()
   return {
     ...actual,
-    getGlassBlockTexture: () => (glassMock.enabled ? glassMock.texture : null),
+    getGlassBlockTexture: () =>
+      glassMock.enabled ? glassMock.texture : null,
+    getGarbageGlassBlockTexture: () =>
+      glassMock.enabled ? glassMock.garbageTexture : null,
   }
 })
 
@@ -3209,5 +3226,236 @@ describe('BoardRenderer の fallingBlockDrawnPosition (Issue #103 S-1)', () => {
     expect(pos!.y).toBeLessThan(4 * CELL_SIZE)
 
     renderer.destroy({ children: true })
+  })
+})
+
+/**
+ * お邪魔ブロックのグレー描画 (Issue #159、観点 G159-P01/P02/K03/N01/N02)。
+ *
+ * 保留表示・盤面セル・はみ出し・消去ゴーストの全経路で、お邪魔由来の
+ * ブロックは値によらず GARBAGE_BLOCK_COLOR (グレー) で描かれ、通常
+ * ブロックは値ごとの色のままであることを固定する。観測は §8 の代理
+ * 指標を使う: ガラス経路では sprite.texture の同一性 (glassMock の
+ * お邪魔用フェイクテクスチャ)、ベクター経路では Graphics.fill の
+ * 実引数 (本体の塗りは alpha 無し) と textPool の数字。
+ */
+interface GarbageRendererInternals {
+  spritePool: {
+    visible: boolean
+    texture: unknown
+    x: number
+    y: number
+  }[]
+  spriteCursor: number
+  textPool: { visible: boolean; text: string }[]
+  ghosts: { garbage: boolean }[]
+}
+function garbageInternals(r: BoardRenderer): GarbageRendererInternals {
+  return r as unknown as GarbageRendererInternals
+}
+
+/** 今フレームに使われ、かつ表示中の本体スプライト (描画順)。 */
+function visibleBlockSprites(r: BoardRenderer): { texture: unknown; y: number }[] {
+  const internals = garbageInternals(r)
+  return internals.spritePool
+    .slice(0, internals.spriteCursor)
+    .filter(s => s.visible)
+}
+
+describe('BoardRenderer のお邪魔グレー描画 (Issue #159)', () => {
+  afterEach(() => {
+    glassMock.enabled = false
+    fxMock.enabled = false
+    vi.restoreAllMocks()
+  })
+
+  it('G159-P01: 保留お邪魔 [1..6] は全値グレーで描かれ、数字は値のまま表示される', () => {
+    // ガラス経路: テクスチャ同一性で色源を固定する。
+    glassMock.enabled = true
+    const clock = makeClock()
+    const state = emptyState()
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    renderer.setPendingGarbage([1, 2, 3, 4, 5, 6])
+    clock.advance(16)
+    renderer.update()
+    const sprites = visibleBlockSprites(renderer)
+    expect(sprites).toHaveLength(6)
+    for (const s of sprites) {
+      expect(s.texture).toBe(glassMock.garbageTexture)
+      expect(s.texture).not.toBe(glassMock.texture)
+    }
+    renderer.destroy({ children: true })
+    glassMock.enabled = false
+
+    // ベクター経路: 本体の塗り色と数字テキストで固定する。
+    const fillSpy = vi.spyOn(PixiGraphics.prototype, 'fill')
+    const clock2 = makeClock()
+    const state2 = emptyState()
+    const renderer2 = new BoardRenderer(state2, {}, clock2.now)
+    renderer2.setPendingGarbage([1, 2, 3, 4, 5, 6])
+    fillSpy.mockClear()
+    clock2.advance(16)
+    renderer2.update()
+    const mainFills = fillSpy.mock.calls
+      .map(c => c[0] as unknown as { color: number; alpha?: number })
+      .filter(f => f.alpha === undefined)
+    // 本体の塗りは 6 個全て GARBAGE_BLOCK_COLOR で、値ごとの色は 1 つも無い。
+    expect(mainFills.map(f => f.color)).toEqual([
+      GARBAGE_BLOCK_COLOR,
+      GARBAGE_BLOCK_COLOR,
+      GARBAGE_BLOCK_COLOR,
+      GARBAGE_BLOCK_COLOR,
+      GARBAGE_BLOCK_COLOR,
+      GARBAGE_BLOCK_COLOR,
+    ])
+    for (const v of [1, 2, 3, 4, 5, 6] as BlockValue[]) {
+      expect(mainFills.some(f => f.color === BLOCK_COLORS[v])).toBe(false)
+    }
+    // 数字はグレーでも値のまま読める。
+    const texts = garbageInternals(renderer2).textPool.filter(t => t.visible)
+    expect(texts.map(t => t.text)).toEqual(['1', '2', '3', '4', '5', '6'])
+    renderer2.destroy({ children: true })
+  })
+
+  it('G159-P02: 保留お邪魔が列数を超えて 2 段目へ折り返しても全てグレーで描かれる', () => {
+    glassMock.enabled = true
+    const clock = makeClock()
+    const state = emptyState()
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    // 7 個 (列数 5 + 2): 2 段目 (row -2) へ折り返す分も対象。
+    renderer.setPendingGarbage([1, 2, 3, 4, 5, 6, 1])
+    clock.advance(16)
+    renderer.update()
+    const sprites = visibleBlockSprites(renderer)
+    expect(sprites).toHaveLength(7)
+    for (const s of sprites) {
+      expect(s.texture).toBe(glassMock.garbageTexture)
+    }
+    // 実際に 2 段に分かれて描かれている (スプライトの y が 2 種類)。
+    expect(new Set(sprites.map(s => Math.round(s.y))).size).toBe(2)
+    renderer.destroy({ children: true })
+  })
+
+  it('G159-K03: マーク付き盤面セルと garbage はみ出しのゴーストは、発光段階で両方ともグレーのハローになる', () => {
+    fxMock.enabled = true
+    const clock = makeClock()
+    const state = emptyState()
+    state.board[9][0] = 3
+    markGarbageBoardCell(state, 9, 0)
+    state.overflowCells = [{ value: 4, col: 2, row: -1, garbage: true }]
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    settle(renderer, clock)
+
+    renderer.notifyCleared(
+      new Set([9 * state.cols + 0, overflowPositionKey(2, -1)])
+    )
+    expect(renderer.activeGhostCount).toBe(2)
+    // 両ゴーストともお邪魔由来として記録される。
+    expect(garbageInternals(renderer).ghosts.map(g => g.garbage)).toEqual([
+      true,
+      true,
+    ])
+
+    clock.advance(750) // p = 0.5 (発光段階)
+    renderer.update()
+    const visible = visibleFxSprites(renderer)
+    const halos = visible.filter(s => s.tint === GARBAGE_BLOCK_COLOR)
+    const cores = visible.filter(s => s.tint === 0xffffff)
+    // ゴースト 2 個ぶんのハローが両方ともグレーで、白い芯と対になる。
+    expect(halos).toHaveLength(2)
+    expect(cores).toHaveLength(2)
+    expect(visible.some(s => s.tint === BLOCK_COLORS[3])).toBe(false)
+    expect(visible.some(s => s.tint === BLOCK_COLORS[4])).toBe(false)
+
+    renderer.destroy({ children: true })
+  })
+
+  it('G159-N01: マーク付きお邪魔 3 と通常の 3 が並ぶと、お邪魔だけがグレーになり、数字は両方 3 のまま', () => {
+    // 状態側の前提: (9,0) だけがマークされている。
+    const clock = makeClock()
+    const state = emptyState()
+    state.board[9][0] = 3
+    state.board[9][1] = 3
+    markGarbageBoardCell(state, 9, 0)
+    expect(isGarbageBoardCell(state, 9, 0)).toBe(true)
+    expect(isGarbageBoardCell(state, 9, 1)).toBe(false)
+
+    // ガラス経路: 描画順 (行優先) で、お邪魔はグレー用・通常は通常用。
+    glassMock.enabled = true
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    clock.advance(16)
+    renderer.update()
+    const sprites = visibleBlockSprites(renderer)
+    expect(sprites).toHaveLength(2)
+    expect(sprites[0].texture).toBe(glassMock.garbageTexture)
+    expect(sprites[1].texture).toBe(glassMock.texture)
+    renderer.destroy({ children: true })
+    glassMock.enabled = false
+
+    // ベクター経路: 本体の塗り色の順序と、両方とも数字は '3'。
+    const fillSpy = vi.spyOn(PixiGraphics.prototype, 'fill')
+    const clock2 = makeClock()
+    const renderer2 = new BoardRenderer(state, {}, clock2.now)
+    fillSpy.mockClear()
+    clock2.advance(16)
+    renderer2.update()
+    const mainColors = fillSpy.mock.calls
+      .map(c => c[0] as unknown as { color: number; alpha?: number })
+      .filter(f => f.alpha === undefined)
+      .map(f => f.color)
+    expect(mainColors).toEqual([GARBAGE_BLOCK_COLOR, BLOCK_COLORS[3]])
+    const texts = garbageInternals(renderer2).textPool.filter(t => t.visible)
+    expect(texts.map(t => t.text)).toEqual(['3', '3'])
+    renderer2.destroy({ children: true })
+  })
+
+  it('G159-N02: マーク付きお邪魔 3 が盤面にある間も、落下ピース (単セル / 多セル) は通常色で描かれる', () => {
+    glassMock.enabled = true
+
+    // 単セルピース (値 3)。
+    const clock = makeClock()
+    const state = emptyState()
+    state.board[9][0] = 3
+    markGarbageBoardCell(state, 9, 0)
+    state.fallingBlock = { value: 3, col: 2, row: 3, velocity: 0 }
+    const renderer = new BoardRenderer(state, {}, clock.now)
+    settle(renderer, clock)
+    const sprites = visibleBlockSprites(renderer)
+    // グレーのテクスチャは盤面のお邪魔 1 個だけ。残像・本体は通常色。
+    expect(
+      sprites.filter(s => s.texture === glassMock.garbageTexture)
+    ).toHaveLength(1)
+    expect(
+      sprites.filter(s => s.texture === glassMock.texture).length
+    ).toBeGreaterThanOrEqual(1)
+    renderer.destroy({ children: true })
+
+    // 多セルピース (値 3 を含む L 型)。
+    const clock2 = makeClock()
+    const state2 = emptyState()
+    state2.board[9][0] = 3
+    markGarbageBoardCell(state2, 9, 0)
+    state2.fallingBlock = {
+      value: 3,
+      col: 2,
+      row: 3,
+      velocity: 0,
+      cells: [
+        { value: 3, dCol: 0, dRow: 0 },
+        { value: 1, dCol: 1, dRow: 0 },
+        { value: 2, dCol: 0, dRow: 1 },
+      ],
+    }
+    const renderer2 = new BoardRenderer(state2, {}, clock2.now)
+    settle(renderer2, clock2)
+    const sprites2 = visibleBlockSprites(renderer2)
+    expect(
+      sprites2.filter(s => s.texture === glassMock.garbageTexture)
+    ).toHaveLength(1)
+    // 本体 3 セルぶん以上が通常色で描かれる。
+    expect(
+      sprites2.filter(s => s.texture === glassMock.texture).length
+    ).toBeGreaterThanOrEqual(3)
+    renderer2.destroy({ children: true })
   })
 })

@@ -14,6 +14,7 @@
  * 記録された列への再配置が実プレイの配置と必ず一致する。
  */
 import type { BlockValue, GameState } from '../types/GameState'
+import { markGarbageBoardCell } from './board'
 
 /** お邪魔 1 個の配置結果 (値と割り当てられた列)。 */
 export interface GarbagePlacement {
@@ -59,6 +60,11 @@ export function placeGarbageValueAtColumn(
     return false
   }
   state.board[landingRow][col] = value
+  // お邪魔由来マーク (Issue #159): 盤面へ入ったお邪魔は値によらず
+  // 灰色で描く。実プレイ・棋譜リプレイの双方が本関数を通るため、
+  // マーク付けもここへ一本化する (マークは以後、重力・連鎖の移動に
+  // 値と一緒に追随し、消去で一緒に消える — src/game/board.ts)。
+  markGarbageBoardCell(state, landingRow, col)
   return true
 }
 

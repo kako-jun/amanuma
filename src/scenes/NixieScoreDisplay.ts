@@ -22,8 +22,9 @@
  * 渡されるフレーム時間だけを蓄積する。経過時間は `running` の間だけ
  * 進む (ポーズ中は止まる)。差分のフェード判定用の内部時計は常時進む。
  * 時刻はシーン層のランタイム状態として持ち GameState には入れない。
- * 例外はタイムアタック (Issue #108): そちらは `GameState.elapsedMs`
- * が正典であり、本表示器は `setElapsedMs` でその値に同期される。
+ * 例外はタイムアタック (Issue #108 / #148): そちらは表示モード
+ * (`full`) とは独立に、`GameState.elapsedMs` が経過時間の正典であり、
+ * 本表示器は `setElapsedMs` でその値に同期される。
  */
 import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
 import {
@@ -425,9 +426,11 @@ export class NixieScoreDisplay extends Container {
    * `elapsedMs` (PlayerBoard が加算し、codec で往復する) が正典になる。
    * その場合の時刻表示は内部時計ではなく本メソッドで毎フレーム同期し、
    * 呼び出し側は `update` の `running` を false にして内部時計側の
-   * 加算を止める (二重加算防止)。それ以外のモードでは従来通り内部
-   * 時計 (`update` の蓄積) が時刻を持つ。文字列が変わったときだけ
-   * 再描画する。
+   * 加算を止める (二重加算防止)。Issue #148 でタイムアタックの表示
+   * モードは `full` (スコア + 差分 + 経過時間) になったが、この時刻の
+   * 駆動方式は表示モードとは独立に維持する。スコアアタックでは従来
+   * 通り内部時計 (`update` の蓄積) が時刻を持つ。文字列が変わった
+   * ときだけ再描画する。
    */
   setElapsedMs(ms: number): void {
     this.elapsedMs = Number.isFinite(ms) && ms > 0 ? ms : 0
@@ -439,7 +442,7 @@ export class NixieScoreDisplay extends Container {
 
   /**
    * 加点を差分表示へ通知する。加点の計算は呼び出し側が
-   * `scoreGainForClear(cleared, chainLevel)` で行う (式の一本化)。
+   * `scoreGainForClear(groups, chainLevel)` で行う (式の一本化、Issue #166)。
    */
   notifyGain(gain: number): void {
     const next = deltaAfterGain(this.delta, gain, this.nowMs)

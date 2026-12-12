@@ -11,11 +11,15 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { GameState } from '../types/GameState'
 import { createEmptyBoard } from '../types/GameState'
-import { findLandingRow, lockFallingBlock } from '../game/board'
-import { runChain, settleAfterLock } from '../game/ChainRunner'
+import { countSevens, findLandingRow, lockFallingBlock } from '../game/board'
+import {
+  garbageCountForMoveScore,
+  runChain,
+  settleAfterLock,
+} from '../game/ChainRunner'
 import { encodeBoardRows } from './boardCodec'
 import { dropGarbageValues } from '../game/garbage'
-import { is777Clear, isTimeAttack } from '../game/mode'
+import { isTimeAttackCleared } from '../game/mode'
 import type { BlockValue, PieceCell } from '../types/GameState'
 import type { KifuPiece } from './types'
 import { KifuRecorder } from './recorder'
@@ -432,7 +436,7 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
 
   it('#7: モード / 難易度 / 結果種別の行列が往復する', () => {
     const combos: Partial<KifuRecord>[] = [
-      { mode: 'puzzle', difficulty: 'easy' },
+      { mode: 'timeAttack', difficulty: 'easy' },
       {
         mode: 'timeAttack',
         difficulty: 'hard',
@@ -445,7 +449,7 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
         result: { kind: 'win', winner: 1, scores: [3, 4], elapsedMs: 5 },
       },
       {
-        mode: 'puzzle',
+        mode: 'scoreAttack',
         difficulty: 'normal',
         versus: true,
         result: { kind: 'lose', winner: 0, scores: [3, 4], elapsedMs: 5 },
@@ -461,6 +465,17 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
       const record = minimalRecord(combo)
       expect(parseKifuYaml(serializeKifuYaml(record))).toEqual(record)
     }
+  })
+
+  it('#7b: 旧モード puzzle の棋譜は timeAttack へ読み替えて受理する (Issue #148 移行)', () => {
+    const yaml = serializeKifuYaml(minimalRecord()).replace(
+      'mode: scoreAttack',
+      'mode: puzzle'
+    )
+    const parsed = parseKifuYaml(yaml)
+    expect(parsed.mode).toBe('timeAttack')
+    // 読み替え後は現行モードで再シリアライズされる (往復で安定)。
+    expect(serializeKifuYaml(parsed)).toContain('mode: timeAttack')
   })
 
   it('#8: 再シリアライズがバイト安定 (serialize(parse(serialize(r))) === serialize(r))', () => {
@@ -584,13 +599,13 @@ describe('棋譜 Markdown の詳細 (#11〜#17)', () => {
       result: { kind: 'timeAttack', winner: 1, scores: [0, 9], elapsedMs: 1 },
     })
     expect(renderKifuMarkdown(vsTimeAttack)).toContain(
-      '- 結果: 777達成 — P2 の勝ち'
+      '- 結果: お題クリア — P2 の勝ち'
     )
     const singleTimeAttack = minimalRecord({
       mode: 'timeAttack',
       result: { kind: 'timeAttack', winner: null, scores: [9], elapsedMs: 1 },
     })
-    expect(renderKifuMarkdown(singleTimeAttack)).toContain('- 結果: 777達成')
+    expect(renderKifuMarkdown(singleTimeAttack)).toContain('- 結果: お題クリア')
     expect(renderKifuMarkdown(minimalRecord())).toContain(
       '- 結果: ゲームオーバー'
     )
@@ -683,28 +698,28 @@ async function buildPlayedRecord(opts: {
       cells,
       state.score
     )
+    // タイムアタックのクリア判定ゲート (Issue #148): PlayerBoard と
+    // 同じく固定前の盤面の 7 の個数を保持する。countSevens は落下中
+    // ピースを数えないため、固定直前に取れば実プレイと一致する。
+    const sevensAtSequenceStart = countSevens(state)
+    const scoreBefore = state.score
     const locked = lockFallingBlock(state)!
     await settleAfterLock(state, locked, { gravityStepDelayMs: 0 })
-    // タイムアタックの 777 停止は PlayerBoard と同じ規則で鏡写しする
-    // (onClear で検知 → そのステップで打ち切り → お邪魔落下へ進まない)。
-    let timeAttackCompleted = false
     const onClear = (positions: Set<number>, level: number): void => {
       recorder.recordChainStep(move.player, positions.size, level)
-      if (isTimeAttack(state) && is777Clear(state, positions)) {
-        timeAttackCompleted = true
-      }
-      if (opts.versus) {
-        recorder.recordGarbageSent(move.player, Math.floor(positions.size / 3))
-      }
     }
     const chainOpts = {
       stepDelayMs: 0,
       gravityStepDelayMs: 0,
       onClear,
-      shouldStopAfterStep: () => timeAttackCompleted,
     }
     await runChain(state, chainOpts)
-    let remaining = timeAttackCompleted ? [] : [...(move.garbageDropped ?? [])]
+    // Issue #148: 777 は通常の消去 (連鎖は打ち切らない)。クリアは
+    // 連鎖完了後 (と settle 後) に「盤面の 7 が 0」で判定し、連鎖
+    // 完了時点でクリアしていればお邪魔落下へ進まない。
+    const clearedNow = (): boolean =>
+      sevensAtSequenceStart > 0 && isTimeAttackCleared(state)
+    let remaining = clearedNow() ? [] : [...(move.garbageDropped ?? [])]
     for (let attempt = 0; attempt < remaining.length + 1; attempt++) {
       if (remaining.length === 0) break
       const dropped = dropGarbageValues(state, remaining)
@@ -712,6 +727,15 @@ async function buildPlayedRecord(opts: {
       if (dropped.placedValues.length === 0) break
       recorder.recordGarbageDropped(move.player, dropped.placements)
       await runChain(state, chainOpts)
+    }
+    // お邪魔送信 (Issue #166): ステップごとではなく、手全体の合計
+    // スコア (初期連鎖 + お邪魔 settle の連鎖) をしきい値ラダーで
+    // 1 回だけ換算して記録する (実プレイの flushMoveGarbage と同じ)。
+    if (opts.versus) {
+      recorder.recordGarbageSent(
+        move.player,
+        garbageCountForMoveScore(state.score - scoreBefore)
+      )
     }
   }
   const record = recorder.finish(
@@ -734,11 +758,12 @@ async function versusRecord(): Promise<KifuRecord> {
     fill: (s, p) => {
       if (p === 0) {
         s.board[9][0] = 3
-        s.board[9][1] = 2
+        s.board[9][1] = 1
+        s.board[9][2] = 1
       }
     },
     moves: [
-      { player: 0, piece: { shape: 'single', cells: [[2, 0, 0]] }, col: 2 },
+      { player: 0, piece: { shape: 'single', cells: [[2, 0, 0]] }, col: 3 },
       {
         player: 1,
         piece: { shape: 'single', cells: [[6, 0, 0]] },
@@ -765,14 +790,61 @@ describe('棋譜リプレイ 対戦 (#20〜#22)', () => {
     expect(record.finalBoards[1][9]).toBe('4...6')
   })
 
-  it('#21: garbageSent は消去ステップごとの floor(消去数/3) で再現される', async () => {
+  it('#21: garbageSent は 1 手合計スコアのしきい値ラダー (Issue #166) で再現される', async () => {
     const record = await versusRecord()
-    // P1 の手: 3 個消去 → floor(3/3) = 1。P2 の手: 消去なし → 0。
-    expect(record.moves[0].cleared).toBe(3)
+    // P1 の手: 3+1+1+2 = 7 を 4 個で消去 → 基本点 4²×20 = 320 点。
+    // ラダー (200 で 1 個目、1000 で 2 個目) により garbageSent = 1。
+    // 旧ルール (ステップごと floor(消去数/3)) でも 1 になる数値だが、
+    // スコアは新式の 320 で固定し、ラダー換算であることを #21b で切り分ける。
+    expect(record.moves[0].cleared).toBe(4)
+    expect(record.moves[0].score).toBe(320)
     expect(record.moves[0].garbageSent).toBe(1)
     expect(record.moves[1].garbageSent).toBe(0)
     const sim = await simulateKifu(record)
     expect(sim.computedOutcomes.map(o => o.garbageSent)).toEqual([1, 0])
+  })
+
+  it('#21b: ラダーの境界 — 180 点 (3 個消去) では送らず、777 (600 点) では 1 個送る', async () => {
+    // 3 個消去 (基本点 3²×20 = 180) は最初のしきい値 200 に届かない。
+    // 旧ルール floor(3/3) = 1 と結果が分かれるケースでラダーを固定する。
+    const small = await buildPlayedRecord({
+      versus: true,
+      fill: (s, p) => {
+        if (p === 0) {
+          s.board[9][0] = 3
+          s.board[9][1] = 2
+        }
+      },
+      moves: [
+        { player: 0, piece: { shape: 'single', cells: [[2, 0, 0]] }, col: 2 },
+      ],
+      kind: 'win',
+      winner: 0,
+    })
+    expect(small.record.moves[0].score).toBe(180)
+    expect(small.record.moves[0].garbageSent).toBe(0)
+    const smallSim = await simulateKifu(small.record)
+    expect(smallSim.computedOutcomes[0].garbageSent).toBe(0)
+
+    // 777 (基本点 600) は 200 を超え 1000 未満 → 1 個。
+    const sevenRun = await buildPlayedRecord({
+      versus: true,
+      fill: (s, p) => {
+        if (p === 0) {
+          s.board[9][0] = 7
+          s.board[9][1] = 7
+        }
+      },
+      moves: [
+        { player: 0, piece: { shape: 'single', cells: [[7, 0, 0]] }, col: 2 },
+      ],
+      kind: 'win',
+      winner: 0,
+    })
+    expect(sevenRun.record.moves[0].score).toBe(600)
+    expect(sevenRun.record.moves[0].garbageSent).toBe(1)
+    const sevenSim = await simulateKifu(sevenRun.record)
+    expect(sevenSim.computedOutcomes[0].garbageSent).toBe(1)
   })
 
   it('#22: garbageDropped [4,2] が列巡回で落ち、発生した連鎖がその手に集計され最終盤面に残る', async () => {
@@ -1160,15 +1232,17 @@ describe('棋譜レビュー修正 (PR #171)', () => {
     expect(sim.computedOutcomes[0].garbageSent).toBe(0)
   })
 
-  it('#2: タイムアタックの 777 ステップで連鎖が打ち切られ、重力で組める次の消去は起きない', async () => {
+  it('#2: タイムアタックでは 777 は通常消去として連鎖が続き、全ての 7 が消えた時点でクリアになる (Issue #148)', async () => {
     const { record } = await buildPlayedRecord({
       versus: false,
       mode: 'timeAttack',
       fill: s => {
         // 最下段に 7, 7。3 は列 0 の上空に浮き、4 は列 1 の 7 の上に
         // 乗っている (この時点では横に並ばず消えない)。3 個目の 7 を
-        // 落とすと 777 で消え、重力で 3 と 4 が最下段に並んで 7 に
-        // なるはずだが、実プレイは 777 達成でランを終える。
+        // 落とすと 777 で消え (600 点)、重力で 3 と 4 が最下段に並んで
+        // 7 になり 2 連鎖目で消える (80 × 連鎖倍率 3 = 240 点)。
+        // Issue #148 以前は 777 成立で連鎖を打ち切っていたが、現在は
+        // 連鎖を最後まで解き、盤面の 7 が 0 になったことでクリアする。
         s.board[9][0] = 7
         s.board[9][1] = 7
         s.board[7][0] = 3
@@ -1180,11 +1254,11 @@ describe('棋譜レビュー修正 (PR #171)', () => {
       kind: 'timeAttack',
       winner: null,
     })
-    expect(record.moves[0].cleared).toBe(3)
-    expect(record.moves[0].chains).toBe(1)
-    expect(record.moves[0].score).toBe(80)
-    // 3 と 4 は消えずに最下段へ落ちて残る。
-    expect(record.finalBoards[0][9]).toBe('34...')
+    expect(record.moves[0].cleared).toBe(5)
+    expect(record.moves[0].chains).toBe(2)
+    expect(record.moves[0].score).toBe(840)
+    // 3 と 4 も 2 連鎖目で消え、最下段は空になる。
+    expect(record.finalBoards[0][9]).toBe('.....')
     expect(record.finalBoards[0][8]).toBe('.....')
     const verification = await verifyKifu(record)
     expect(verification.mismatches).toEqual([])
@@ -1193,7 +1267,7 @@ describe('棋譜レビュー修正 (PR #171)', () => {
     expect(sim.finalStates[0].status).toBe('cleared')
   })
 
-  it('#2: 対戦タイムアタックでも 777 停止が再現される', async () => {
+  it('#2: 対戦タイムアタックでも連鎖完走後のクリア判定が再現され、クリアした手のお邪魔も送られる', async () => {
     const { record } = await buildPlayedRecord({
       versus: true,
       mode: 'timeAttack',
@@ -1210,12 +1284,17 @@ describe('棋譜レビュー修正 (PR #171)', () => {
       kind: 'timeAttack',
       winner: 0,
     })
-    expect(record.moves[0].cleared).toBe(3)
-    expect(record.moves[0].chains).toBe(1)
-    expect(record.finalBoards[0][9]).toBe('34...')
+    expect(record.moves[0].cleared).toBe(5)
+    expect(record.moves[0].chains).toBe(2)
+    expect(record.finalBoards[0][9]).toBe('.....')
+    // 合計 840 点 → ラダーで 1 個 (実プレイもクリア経路で終了通知の
+    // 前にフラッシュする、Issue #166)。
+    expect(record.moves[0].garbageSent).toBe(1)
     const verification = await verifyKifu(record)
     expect(verification.mismatches).toEqual([])
     expect(verification.ok).toBe(true)
+    const sim = await simulateKifu(record)
+    expect(sim.finalStates[0].status).toBe('cleared')
   })
 
   it('#5: 深くネストしたインライン配列は RangeError でなく KifuParseError', () => {
