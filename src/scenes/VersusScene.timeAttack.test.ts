@@ -224,9 +224,10 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
   })
 
   it('VS-04 (旧 TD108-VS-02): P2 が受けたお邪魔の settle 連鎖で P2 の 7 が全て消えると P2 の勝ちになる', async () => {
-    // お邪魔の値を全て 4 に固定する (Issue #147): 共有列化で Math.random
+    // お邪魔の値を固定する (Issue #147): 共有列化で Math.random
     // の stub は盤面へ届かなくなったため、matchSeed: 7086 のピン留めに
-    // 替える (共有お邪魔列の先頭 6 個が全て 4。前提は下の toEqual で縛る)。
+    // 替える (共有お邪魔列の先頭 6 個が全て 4 で、settle の成立に必要な
+    // 値 4 が最初に届く。前提は下の toEqual で 20 個全て縛る)。
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
@@ -248,10 +249,11 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     // (600×6 + 80×3) × 5 (G=9 の同時消し倍率) = 19200 点 →
     // ラダー 20 個がちょうど届く (旧ルールの 5 個から再計算)。
     expect(p1.score).toBe(19200)
-    expect(vs.p2.getPendingGarbageIn()).toHaveLength(20)
-    // Issue #147: 値の前提 (共有お邪魔列の先頭 6 個が全て 4) は
-    // 先頭分で縛る。
-    expect(vs.p2.getPendingGarbageIn().slice(0, 6)).toEqual([4, 4, 4, 4, 4, 4])
+    // Issue #147: 値の前提は届いた 20 個全てを正確に縛る
+    // (matchSeed: 7086 の共有お邪魔列から P2 が引く先頭 20 個)。
+    expect(vs.p2.getPendingGarbageIn()).toEqual([
+      4, 4, 4, 4, 4, 4, 2, 2, 3, 4, 3, 2, 2, 2, 6, 1, 2, 1, 6, 5,
+    ])
     expect(p1.status).toBe('playing')
 
     // P2 の着地 → settle 連鎖で最後の 7 が消える。

@@ -1176,6 +1176,37 @@ export class PlayerBoard extends Container {
   }
 
   /**
+   * タイムアタックのクリアでこのシーケンスを終了できるか試みる
+   * (Issue #148 / #166、レビュー nit の構造対策)。
+   *
+   * クリア条件を満たすときだけ、この手のお邪魔を先にフラッシュして
+   * から {@link finishTimeAttackIfCleared} で終了させ、true を返す。
+   * フラッシュは終了通知 (onTimeAttackComplete) より前・クリア経路
+   * でのみ・ちょうど 1 回だけ、という順序と回数をここに閉じ込める。
+   *
+   * クリアで終了しなかった場合は false を返し、呼び出し側は通常の
+   * シーケンス終了経路へフォールスルーする (そちらで必ず
+   * `endChainSequence` が実行されるため、`isChaining` が立ったままに
+   * なる経路は存在しない)。現行では finishTimeAttackIfCleared は
+   * ここで確認した 2 条件を同期的に再判定するだけなので、ガードを
+   * 通過した後に false を返すことはないが、将来その契約が変わっても
+   * 安全なよう、戻り値で分岐する形にしておく。万一フラッシュ後に
+   * false で戻った場合も、後段の `flushMoveGarbage` は
+   * `moveGarbageFlushed` ガードで no-op になるため二重送信には
+   * ならない。
+   */
+  private tryFinishTimeAttack(
+    state: GameState,
+    seq: number,
+    sevensAtSequenceStart: number
+  ): boolean {
+    if (sevensAtSequenceStart <= 0) return false
+    if (!isTimeAttackCleared(state)) return false
+    this.flushMoveGarbage()
+    return this.finishTimeAttackIfCleared(state, seq, sevensAtSequenceStart)
+  }
+
+  /**
    * 1 手のお邪魔送信量を確定し、対戦側へ通知する (Issue #166 改定)。
    *
    * - 換算は {@link garbageCountForMoveScore} (しきい値ラダー) を 1 回だけ。
@@ -1250,9 +1281,7 @@ export class PlayerBoard extends Container {
         // 消していたらクリアで終了。お邪魔 settle や水面判定より優先する。
         // お邪魔は終了通知 (onTimeAttackComplete) より前に確定させる
         // (Issue #166 改定: クリアした手の分も相手へ送る)。
-        if (sevensAtSequenceStart > 0 && isTimeAttackCleared(state)) {
-          this.flushMoveGarbage()
-          this.finishTimeAttackIfCleared(state, seq, sevensAtSequenceStart)
+        if (this.tryFinishTimeAttack(state, seq, sevensAtSequenceStart)) {
           return
         }
 
@@ -1272,9 +1301,7 @@ export class PlayerBoard extends Container {
         // settle の連鎖の加点も moveScore に合計済みのため、ここで
         // フラッシュすれば手全体 (初期連鎖 + settle 連鎖) を 1 回で
         // 送れる (Issue #166 改定)。フラッシュは終了通知より前。
-        if (sevensAtSequenceStart > 0 && isTimeAttackCleared(state)) {
-          this.flushMoveGarbage()
-          this.finishTimeAttackIfCleared(state, seq, sevensAtSequenceStart)
+        if (this.tryFinishTimeAttack(state, seq, sevensAtSequenceStart)) {
           return
         }
 
