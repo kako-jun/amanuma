@@ -16,6 +16,11 @@
  * - 論理位置 → 描画位置をバネ (spring) で補間する。ブロックは硬い
  *   ガラスなので、着地時のスクアッシュ (縦つぶれ変形) は付けない
  *   (Issue #106)。沈み込みは位置バネの追随だけで表現する
+ * - 重力で 1 セルずつ沈む積みセル (Issue #143 の settle / Issue #107 の
+ *   連鎖重力) は、補間状態 (描画位置・速度) を新しい論理位置へ引き継ぎ、
+ *   バネをステップ跨ぎで連続させる (Issue #164、
+ *   `src/game/gravityVisualTransfer.ts`)。引き継ぎが無いと 1 セル動く
+ *   たびに visual が作り直され、描画が跳んでガクガクする
  * - 落下中ブロックは水の中を sin でゆらゆら揺れ、薄い残像を引く
  * - 消去されたブロックは即座に消さず、ゴーストが浮き上がりながら
  *   溶けるようにフェードする (BoardEffects の上昇泡と重なる)。
@@ -44,12 +49,18 @@ import {
 } from '../game/rotationAnimation'
 import {
   decodeOverflowPositionKey,
+  isGarbageBoardCell,
   isOverflowPositionKey,
   overflowCellsOf,
   overflowPositionKey,
 } from '../game/board'
+import {
+  matchGravityVisualTransfers,
+  type GravityCellRef,
+} from '../game/gravityVisualTransfer'
 import { fallingCells } from '../game/piece'
 import {
+  getGarbageGlassBlockTexture,
   getGlassBlockTexture,
   GLASS_TEXTURE_LOGICAL_SIZE,
 } from './effects/glassBlock'
@@ -63,6 +74,7 @@ import {
   BLOCK_COLORS,
   BOARD_BORDER_WIDTH,
   CELL_SIZE,
+  GARBAGE_BLOCK_COLOR,
   UI_TEXT_PRIMARY,
 } from '../constants/colors'
 
@@ -238,6 +250,8 @@ interface Ghost {
   cx: number
   cy: number
   value: BlockValue
+  /** お邪魔由来か (Issue #159)。true ならゴーストも灰色で溶ける。 */
+  garbage?: boolean
   startMs: number
   phase: number
 }
@@ -300,9 +314,17 @@ export class BoardRenderer extends Container {
   /** 積みブロックの描画補間状態 (key = row * cols + col)。 */
   private visuals = new Map<number, CellVisual>()
   /**
-   * 保留お邪魔の値の並び (Issue #83)。GameState には含まれない描画専用
-   * データで、PlayerBoard が `setPendingGarbage` で同期する。判定には
-   * 一切使わない。
+   * 前回 draw 時点の、列ごとの積みセル並び (はみ出し含む、row 昇順)
+   * のスナップショット (Issue #164)。重力で下へ動いたセルの補間状態を
+   * 新しい論理位置へ引き継ぐための対応付けに使う。setState で破棄する
+   * (別盤面の対応付けを持ち込まない)。
+   */
+  private prevSettledColumns: Map<number, GravityCellRef[]> | null = null
+  /**
+   * 保留お邪魔の値の並び (Issue #83)。描画専用コピーで、PlayerBoard が
+   * `setPendingGarbage` で同期する。本コピー自体は判定には使わない
+   * (回転検証が読むモデル側の参照元は `GameState.pendingGarbage` で、
+   * PlayerBoard が同じ並びをそちらへも同期する、Issue #145)。
    */
   private pendingGarbage: BlockValue[] = []
   private fallingVisual: FallingVisual | null = null
@@ -365,6 +387,7 @@ export class BoardRenderer extends Container {
     this.state = state
     // 補間状態は state ごとに作り直す (別盤面の残像を持ち込まない)。
     this.visuals = new Map()
+    this.prevSettledColumns = null
     this.fallingVisual = null
     this.lastFallingDrawnPosition = null
     this.lastFallingRotAngleDeg = 0
@@ -526,6 +549,7 @@ export class BoardRenderer extends Container {
             ? visual.y + cellSize / 2
             : overflow.row * cellSize + cellSize / 2,
           value: overflow.value,
+          garbage: overflow.garbage === true,
           startMs: nowMs,
           phase: key * 1.37,
         })
@@ -542,6 +566,7 @@ export class BoardRenderer extends Container {
         cx: visual ? visual.x + cellSize / 2 : c * cellSize + cellSize / 2,
         cy: visual ? visual.y + cellSize / 2 : r * cellSize + cellSize / 2,
         value,
+        garbage: isGarbageBoardCell(state, r, c),
         startMs: nowMs,
         phase: key * 1.37,
       })
@@ -581,10 +606,16 @@ export class BoardRenderer extends Container {
     // 着水セル横揺れの時刻フィルタ (Issue #17)。
     this.shakes = this.shakes.filter(s => nowMs - s.startMs < SHAKE_DURATION_MS)
 
+    // 重力で下へ動いた積みセルの補間状態を引き継ぐ (Issue #164)。
+    // 掃除より先に行い、動いたセルの visual が「消えたセル」と誤って
+    // 落ちないようにする。
+    this.transferSettledVisuals(state)
+
     // 補間状態の掃除: 今フレームにブロックが無いセルの visual は破棄する。
     // これはゴースト生成ではない (must#1)。消去ゴーストは notifyCleared
-    // だけが作る。重力で下へ動いたブロックは旧セルの visual がここで
-    // 落ち、着地セルで新規 visual が生まれる (spawnCellVisual)。
+    // だけが作る。重力で下へ動いたブロックの visual は上の
+    // transferSettledVisuals で新位置へ移し替え済みなので、ここで落ちる
+    // のは本当に消えたセル (手構築の差し替え等) の分だけになる。
     for (const key of this.visuals.keys()) {
       // はみ出しセルの visual は盤面セルではないため個別に掃除する。
       if (isOverflowPositionKey(key)) {
@@ -657,7 +688,14 @@ export class BoardRenderer extends Container {
           )
         }
         const drift = Math.sin(nowMs * 0.0011 + visual.phase) * SETTLED_DRIFT_PX
-        this.drawBlock(visual.x + drift, visual.y, cell, textIndex)
+        // お邪魔由来セルは値によらず灰色で描く (Issue #159)。
+        this.drawBlock(
+          visual.x + drift,
+          visual.y,
+          cell,
+          textIndex,
+          isGarbageBoardCell(state, r, c)
+        )
         textIndex++
       }
     }
@@ -671,11 +709,13 @@ export class BoardRenderer extends Container {
     for (let i = 0; i < this.pendingGarbage.length; i++) {
       const col = i % state.cols
       const row = -1 - Math.floor(i / state.cols)
+      // 保留お邪魔は全てお邪魔由来なので値によらず灰色で描く (Issue #159)。
       this.drawBlock(
         col * cellSize,
         row * cellSize,
         this.pendingGarbage[i],
-        textIndex
+        textIndex,
+        true
       )
       textIndex++
     }
@@ -715,7 +755,13 @@ export class BoardRenderer extends Container {
         )
       }
       const drift = Math.sin(nowMs * 0.0011 + visual.phase) * SETTLED_DRIFT_PX
-      this.drawBlock(visual.x + drift, visual.y, overflow.value, textIndex)
+      this.drawBlock(
+        visual.x + drift,
+        visual.y,
+        overflow.value,
+        textIndex,
+        overflow.garbage === true
+      )
       textIndex++
     }
 
@@ -960,7 +1006,8 @@ export class BoardRenderer extends Container {
   private drawGhost(gh: Ghost, nowMs: number): void {
     const { cellSize } = this.options
     const fx = this.fxGraphics
-    const color = BLOCK_COLORS[gh.value]
+    // お邪魔由来のゴーストは灰色の光で溶ける (Issue #159)。
+    const color = gh.garbage ? GARBAGE_BLOCK_COLOR : BLOCK_COLORS[gh.value]
     const p = (nowMs - gh.startMs) / GHOST_DURATION_MS
     const seed = gh.phase * 13.7 + gh.value * 7.3
 
@@ -979,7 +1026,14 @@ export class BoardRenderer extends Container {
     const bodyCy = gh.cy + jitter * 0.6
     const bodySize = cellSize * bodyScale
     if (bodyAlpha > 0.01) {
-      this.drawBlockShape(bodyCx, bodyCy, bodySize, gh.value, bodyAlpha)
+      this.drawBlockShape(
+        bodyCx,
+        bodyCy,
+        bodySize,
+        gh.value,
+        bodyAlpha,
+        gh.garbage === true
+      )
     }
 
     // --- 崩壊: ヒビと破片 ----------------------------------------------
@@ -1177,6 +1231,96 @@ export class BoardRenderer extends Container {
     return sprite
   }
 
+  /** 積みセル (はみ出し含む) の (col, row) に対応する visuals のキー。 */
+  private settledVisualKey(state: GameState, col: number, row: number): number {
+    return row < 0 ? overflowPositionKey(col, row) : row * state.cols + col
+  }
+
+  /**
+   * 重力で下へ動いた積みセルの補間状態を新しい論理位置へ引き継ぐ
+   * (Issue #164)。
+   *
+   * ロック直後の settle (Issue #143) と消去後の連鎖重力 (Issue #107) は
+   * 論理的には 1 ステップ = 1 セルずつセルを沈める。補間状態は論理位置
+   * キーで保持されるため、引き継ぎが無いと 1 セル動くたびに visual が
+   * 破棄 → 新位置で「目標の 14px 上・速度 0」から作り直され、描画が
+   * 毎ステップ (セルサイズ − 14) px 跳ぶ (ガクガクの原因)。
+   *
+   * ここでは前回 draw の列内セル並び (スナップショット) と今フレームの
+   * 並びを純粋関数 {@link matchGravityVisualTransfers} で対応付け、
+   * 対応したセルの visual (描画位置・速度ごと) を新しいキーへ移し替える。
+   * 既存の位置バネがステップを跨いで連続するため、複数ステップの
+   * 沈み込みは 1 回の滑らかな落下になり、バネの目標は論理位置そのもの
+   * なので最終セルへ正確に収束する (残留オフセットは積みブロックの
+   * 漂い ±0.7px のみ)。論理タイミング (`GRAVITY_STEP_DELAY_MS`)・
+   * 判定には一切触れない、描画レイヤーだけの処理。
+   *
+   * 引き継ぎの対象外 (従来経路のまま):
+   * - 消去されたセル: notifyCleared が visual を破棄済みなので前側の
+   *   候補から外れる (ゴーストは従来通り notifyCleared だけが作る)。
+   * - 着地したピースのセル: 前フレームの盤面スナップショットに無い
+   *   ため対応付かず、spawnCellVisual の falling 引き継ぎ (#68/#110)
+   *   が従来通り担う。
+   * - 初期配置・復元・手構築の差し替え: スナップショットが無い
+   *   (初回 draw / setState 直後) か、落下量が上限を超えるため
+   *   対応付かず、従来の「14px 上から生成」になる。
+   */
+  private transferSettledVisuals(state: GameState): void {
+    // 今フレームの列内セル並び (はみ出しは負 row で盤面セルの上に並ぶ)。
+    const current = new Map<number, GravityCellRef[]>()
+    const pushCell = (col: number, row: number, value: BlockValue): void => {
+      const list = current.get(col)
+      if (list) list.push({ row, value })
+      else current.set(col, [{ row, value }])
+    }
+    for (const o of overflowCellsOf(state)) pushCell(o.col, o.row, o.value)
+    for (let r = 0; r < state.rows; r++) {
+      for (let c = 0; c < state.cols; c++) {
+        const cell = state.board[r][c]
+        if (cell !== null) pushCell(c, r, cell)
+      }
+    }
+    for (const list of current.values()) list.sort((a, b) => a.row - b.row)
+
+    const prev = this.prevSettledColumns
+    this.prevSettledColumns = current
+    if (prev === null) return
+
+    // 移し替えは 2 段階で行う: 先に全ての移動元を取り除いてから
+    // 移動先へ書き込む。1 件ずつ移すと、ランが一斉に沈むケースで
+    // 「移動先 = 別のセルの移動元」が先に上書きされ、visual が連鎖的に
+    // ずれてしまう (移動元の visual を移動先から再取得してしまう)。
+    const moving: { toKey: number; visual: CellVisual }[] = []
+    for (const [col, nextCells] of current) {
+      const prevCells = prev.get(col)
+      if (!prevCells) continue
+      // 補間状態が現存するセルだけを前側の候補にする。消去されたセルは
+      // notifyCleared で visual が破棄されているため、ここで自然に
+      // 除外される (消えたセルの visual を別セルへ誤配しない)。
+      const prevWithVisual = prevCells.filter(cell =>
+        this.visuals.has(this.settledVisualKey(state, col, cell.row))
+      )
+      if (prevWithVisual.length === 0) continue
+      for (const transfer of matchGravityVisualTransfers(
+        prevWithVisual,
+        nextCells
+      )) {
+        if (transfer.fromRow === transfer.toRow) continue
+        const fromKey = this.settledVisualKey(state, col, transfer.fromRow)
+        const visual = this.visuals.get(fromKey)
+        if (!visual) continue
+        moving.push({
+          toKey: this.settledVisualKey(state, col, transfer.toRow),
+          visual,
+        })
+        this.visuals.delete(fromKey)
+      }
+    }
+    for (const { toKey, visual } of moving) {
+      this.visuals.set(toKey, visual)
+    }
+  }
+
   /**
    * 積みブロックの補間状態を生成する。
    *
@@ -1271,9 +1415,14 @@ export class BoardRenderer extends Container {
     cy: number,
     sizePx: number,
     value: BlockValue,
-    alpha: number
+    alpha: number,
+    garbage: boolean = false
   ): void {
-    const texture = this.useGlass ? getGlassBlockTexture(value) : null
+    const texture = this.useGlass
+      ? garbage
+        ? getGarbageGlassBlockTexture(value)
+        : getGlassBlockTexture(value)
+      : null
     if (texture) {
       // ガラススプライトで形だけを引く (数字も含むが α で溶ける前提)。
       const sprite = this.nextSprite()
@@ -1289,7 +1438,7 @@ export class BoardRenderer extends Container {
       return
     }
     const { cellSize } = this.options
-    const color = BLOCK_COLORS[value]
+    const color = garbage ? GARBAGE_BLOCK_COLOR : BLOCK_COLORS[value]
     const ratio = sizePx / cellSize
     const pad = 0.75 * ratio
     const inner = sizePx - pad * 2
@@ -1313,10 +1462,14 @@ export class BoardRenderer extends Container {
     x: number,
     y: number,
     value: BlockValue,
-    textIndex: number
+    textIndex: number,
+    garbage: boolean = false
   ): void {
     const { cellSize } = this.options
-    const color = BLOCK_COLORS[value]
+    // お邪魔由来 (garbage) は値によらずグレー (Issue #159)。ガラス
+    // テクスチャ・ベクター描画のどちらでもティントだけが変わり、
+    // 数字 (エンボス / テキスト) の描き方は通常ブロックと同一。
+    const color = garbage ? GARBAGE_BLOCK_COLOR : BLOCK_COLORS[value]
 
     // ブロック本体。v4 で余白を 2px → 0.75px に詰め、隣接ブロックとの
     // 隙間を 4px → 1.5px にした (積んだサイコロのように密に接する見え方)。
@@ -1331,7 +1484,11 @@ export class BoardRenderer extends Container {
     // 半透明ガラスサイコロテクスチャ (数字のエンボス込み) で表示する。
     // テクスチャ内での本体の占有率 (46.5/48) に合わせて拡縮し、
     // 本体の下端中心をアンカーにする。
-    const texture = this.useGlass ? getGlassBlockTexture(value) : null
+    const texture = this.useGlass
+      ? garbage
+        ? getGarbageGlassBlockTexture(value)
+        : getGlassBlockTexture(value)
+      : null
     if (texture) {
       const sprite = this.nextSprite()
       sprite.texture = texture

@@ -125,8 +125,14 @@ describe('Issue #146: タイトル画面へのスコア表示漏れ', () => {
     // シングル盤面は single のときだけ、対戦シーンは versus のときだけ
     // 表示する。切替は setActiveScene 内の各 1 箇所に集約する
     // (Issue #132 のフッターと同じ流儀)。
-    expect(body).toContain("gameScene.board.visible = key === 'single'")
-    expect(body).toContain("versusScene.visible = key === 'versus'")
+    // Issue #150 で右辺は純粋関数 boardVisibilityForScene(key, resultBase)
+    // の結果へ変わった。土台が無い通常遷移では、single のときだけ
+    // シングル盤面が、versus のときだけ対戦シーンが見えるという
+    // Issue #146 の意図は純粋関数側の真理値表 (TC-150-25 / T146-A3) が
+    // 固定しており、ここでは集約配線の形を固定する。
+    expect(body).toContain('boardVisibilityForScene(key, resultBase)')
+    expect(body).toContain('gameScene.board.visible = boardVisibility.single')
+    expect(body).toContain('versusScene.visible = boardVisibility.versus')
     expect(mainSource.match(/gameScene\.board\.visible =/g)).toHaveLength(1)
     expect(mainSource.match(/versusScene\.visible =/g)).toHaveLength(1)
   })

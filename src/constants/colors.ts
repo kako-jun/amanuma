@@ -29,6 +29,18 @@ export const BLOCK_COLORS: Record<BlockValue, number> = {
   7: 0xff6bff, // Magenta (= ターゲット)
 } as const
 
+/**
+ * お邪魔ブロックの色 (Issue #159): 中立グレー `#9aa0a6`。
+ *
+ * お邪魔は値 (1..6) によらず一律このグレーで描く (値ごとの色は付けない)。
+ * DESIGN.md §2 のブロック色パレットの外にある唯一の例外で、お邪魔を
+ * 「色が無い」ことで通常ブロックと区別するための色。半透明ガラス描画
+ * (DESIGN.md §4) の各層 (グラデーション / ベベル / エンボス数字) は
+ * 通常ブロックと同一のパイプラインを通し、この色はそのティントとして
+ * 使う。エンボス数字はこの色を濃くした色で彫られるため可読性は保たれる。
+ */
+export const GARBAGE_BLOCK_COLOR = 0x9aa0a6
+
 /** 画面背景 (`bg`)。`PIXI.Application` の background と一致させる。 */
 export const UI_BG = 0x0f0f1a
 

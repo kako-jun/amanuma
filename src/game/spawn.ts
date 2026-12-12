@@ -84,7 +84,10 @@ export function spawnNextBlock(
   // (loadPuzzle / gameStateCodec) が保証する。ここの ?? フォールバックは
   // initWithState 等で任意局面 (キュー長不足) が渡された場合に落とさない
   // ための防御であり、通常経路では発火しない (方針は docs/architecture.md
-  // 「スポーンと Next キュー」参照)。
+  // 「スポーンと Next キュー」参照)。なお、万一キュー長不足の局面が渡ると
+  // フォールバックの消費する rng の引き数が可変になり、盤面間で 1 スポーン
+  // あたりの引き数がずれ得るが、本番の生成元は常に長さ 2 のキューを作る
+  // ため実際には起こらない (Issue #147 レビュー注記)。
   const first = state.nextBlocks[0] ?? generate()
   const second = state.nextBlocks[1] ?? generate()
   state.fallingBlock = {

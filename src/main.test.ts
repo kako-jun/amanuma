@@ -14,6 +14,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { isFooterVisibleForScene } from './lib/visit-counter'
+import { boardVisibilityForScene } from './scenes/resultOverlay'
 
 const modules = import.meta.glob<string>('./**/*.ts', {
   query: '?raw',
@@ -211,6 +212,21 @@ describe('main.ts 静的ガード (Issue #134)', () => {
   })
 })
 
+describe('main.ts の対戦開始配線 (Issue #147)', () => {
+  it('TD147-20: startVersus は beginNewMatch → spawnInitialBlocks → initWithStates の順で呼ぶ', () => {
+    // 順序が契約: シード引き直しは初期スポーンより前、初期スポーンは
+    // 初期化 (空中フェーズ判定) より前。テキストレベルの固定であり、
+    // 振る舞いの等価性はシーン側の TD147-03/08/09 が担保する。
+    const body = functionBody(mainSource, 'function startVersus(): void')
+    const iBegin = body.indexOf('versusScene.beginNewMatch()')
+    const iSpawn = body.indexOf('versusScene.spawnInitialBlocks(s1, s2)')
+    const iInit = body.indexOf('versusScene.initWithStates(s1, s2)')
+    expect(iBegin).toBeGreaterThanOrEqual(0)
+    expect(iSpawn).toBeGreaterThan(iBegin)
+    expect(iInit).toBeGreaterThan(iSpawn)
+  })
+})
+
 /**
  * Issue #146 の静的ガード [S]。盤面コンテナの可視制御が `setActiveScene`
  * に集約されていることを、上の #134 ガードと同じ流儀で固定する。
@@ -323,11 +339,19 @@ function pairedKeys(rawBody: string): { nav: string[]; active: string[] } {
 describe('main.ts 静的ガード (Issue #146)', () => {
   it('T146-A2: 両代入は switch より前で無条件 (if に包まれない)、トグル形は main.ts に無い', () => {
     const pre = preSwitchBody()
-    // switch より前に、独立した文として現れる。
-    expect(pre).toMatch(/^\s*gameScene\.board\.visible = key === 'single'$/m)
-    expect(pre).toMatch(/^\s*versusScene\.visible = key === 'versus'$/m)
-    // switch より前の領域に if 文自体が無い = どちらの代入も条件付きでない。
-    expect(pre).not.toMatch(/\bif\s*\(/)
+    // switch より前に、独立した文として現れる。Issue #150 で右辺は
+    // 純粋関数 boardVisibilityForScene の結果へ変わった (形の変更のみで、
+    // 代入が setActiveScene の 1 箇所に集約される意図は不変)。
+    expect(pre).toMatch(
+      /^\s*gameScene\.board\.visible = boardVisibility\.single$/m
+    )
+    expect(pre).toMatch(/^\s*versusScene\.visible = boardVisibility\.versus$/m)
+    // 両代入を含む区間 (boardVisibility の算出から代入まで) に if 文が
+    // 無い = どちらの代入も条件付きでない。switch より前の領域全体では
+    // Issue #150 の dismissResultOverlay ガード (key !== 'result') が
+    // 唯一の if として存在するため、無条件性の検査は代入区間に限る。
+    const assignSegment = pre.slice(pre.indexOf('const boardVisibility'))
+    expect(assignSegment).not.toMatch(/\bif\s*\(/)
     // トグル形 (!….visible の読み書き) は存在しない。
     expect(mainSource).not.toMatch(/\.visible\s*=\s*!/)
     expect(mainSource).not.toMatch(
@@ -342,9 +366,20 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     )
     const boardRhs = assignmentRhs(body, 'gameScene.board.visible')
     const versusRhs = assignmentRhs(body, 'versusScene.visible')
-    // B === (key === 'single'), V === (key === 'versus') を全キーで評価する。
+    // Issue #150 以降、右辺は boardVisibilityForScene(key, resultBase) の
+    // 結果そのものである (純粋関数が唯一の決定源)。ここではその配線を
+    // 固定した上で、オーバーレイ土台が無い (null) 場合の真理値表が
+    // Issue #146 の表と一致することを確認する。土台がある 'result' で
+    // 土台盤面が見えるのは Issue #150 の意図的な拡張であり、
+    // resultOverlay.test.ts の TC-150-25 が行列を固定している。
+    expect(boardRhs).toBe('boardVisibility.single')
+    expect(versusRhs).toBe('boardVisibility.versus')
+    expect(body).toContain('boardVisibilityForScene(key, resultBase)')
     const table = Object.fromEntries(
-      SCENE_KEYS.map(k => [k, [evalRhs(boardRhs, k), evalRhs(versusRhs, k)]])
+      SCENE_KEYS.map(k => {
+        const v = boardVisibilityForScene(k, null)
+        return [k, [v.single, v.versus]]
+      })
     )
     expect(table).toEqual({
       title: [false, false],
@@ -431,9 +466,13 @@ describe('main.ts 静的ガード (Issue #146)', () => {
       expect(nav.length, `${label}: navigateTo site`).toBeGreaterThan(0)
       expect(active, `${label}: paired keys`).toEqual(nav)
     }
-    // showResult 本体 (本体 + onTitle/onRestart コールバックを含む) でも対になる。
+    // showResult 本体 (本体 + onTitle/onRestart コールバックを含む) の対。
+    // Issue #150 で showResult は navigateTo('result') を呼ばなくなった
+    // (リザルトは土台画面の上に重ね、カメラを動かさない) ため、nav は
+    // onTitle の 'title' のみ、active は 'result' と 'title' になる。
+    // 「result への遷移はカメラを動かさない」こと自体は BB150-S01 が固定する。
     const showPair = pairedKeys(showResultBody())
-    expect(showPair.nav).toEqual(['result', 'title'])
+    expect(showPair.nav).toEqual(['title'])
     expect(showPair.active).toEqual(['result', 'title'])
     // showResult 内の result onTitle コールバック単体でも対になる。
     const showBody = showResultBody()
@@ -446,8 +485,10 @@ describe('main.ts 静的ガード (Issue #146)', () => {
         /void sceneManager\.navigateTo\('title'\)\n\s*setActiveScene\('title'\)/g
       )
     ).toHaveLength(1)
-    // コード全体の navigateTo 呼び出しは上記 8 箇所ちょうど (定義・コメント除く)。
-    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(8)
+    // コード全体の navigateTo 呼び出しは上記 7 箇所ちょうど (定義・コメント除く)。
+    // Issue #146 時点の 8 箇所から、Issue #150 で showResult の
+    // navigateTo('result') が無くなった分だけ減っている。
+    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(7)
     expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(9)
     // 9 = 定義 1 + 呼び出し 8 (bootstrap / exit / onBack / options /
     // startSingle / startVersus / showResult 本体 / result onTitle)。
@@ -466,7 +507,7 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     expect(optionsCase).toContain("sceneManager.navigateTo('options')")
   })
 
-  it("T146-D2: gameScene の終了コールバックは showResult 経由で、showResult が setActiveScene('result') + navigateTo('result') を持つ", () => {
+  it("T146-D2: gameScene の終了コールバックは showResult 経由で、showResult が setActiveScene('result') を持つ (navigateTo('result') は Issue #150 で廃止)", () => {
     const onGameOver = functionBody(
       mainSource,
       'gameScene.onGameOver = (): void =>'
@@ -479,10 +520,9 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     expect(onComplete).toContain('showResult(')
     const showBody = showResultBody()
     expect(showBody).toContain("setActiveScene('result')")
-    expect(showBody).toContain("sceneManager.navigateTo('result')")
-    expect(showBody.indexOf("setActiveScene('result')")).toBeLessThan(
-      showBody.indexOf("sceneManager.navigateTo('result')")
-    )
+    // Issue #150: リザルトは別ページへ遷移せず土台の盤面の上に重ねるため、
+    // navigateTo('result') は呼ばない (BB150-S01 がコメント除去後の本体で固定)。
+    expect(codeOnly(showBody)).not.toContain("navigateTo('result')")
   })
 
   it('T146-D3: 対戦の終了コールバック 4 つ全てが showResult( を呼ぶ', () => {
@@ -623,7 +663,9 @@ describe('main.ts 静的ガード (Issue #146)', () => {
       mainSource,
       'function setActiveScene(key: SceneKey): void'
     )
-    const iVisible = body.indexOf("versusScene.visible = key === 'versus'")
+    const iVisible = body.indexOf(
+      'versusScene.visible = boardVisibility.versus'
+    )
     const iSwitch = body.indexOf('switch (key)')
     const iRefresh = body.indexOf('refreshLayout()')
     expect(iVisible).toBeGreaterThanOrEqual(0)
@@ -672,8 +714,10 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     const iBack = pre.indexOf(
       "backButton.visible = key === 'single' || key === 'versus'"
     )
-    const iBoard = pre.indexOf("gameScene.board.visible = key === 'single'")
-    const iVersus = pre.indexOf("versusScene.visible = key === 'versus'")
+    const iBoard = pre.indexOf(
+      'gameScene.board.visible = boardVisibility.single'
+    )
+    const iVersus = pre.indexOf('versusScene.visible = boardVisibility.versus')
     const iFooter = pre.indexOf(
       'setFooterMetaVisible(isFooterVisibleForScene(key))'
     )
@@ -681,7 +725,10 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     expect(iBoard).toBeGreaterThan(iBack)
     expect(iVersus).toBeGreaterThan(iBoard)
     expect(iFooter).toBeGreaterThan(iVersus)
-    expect(pre).not.toMatch(/\bif\s*\(/)
+    // 4 つの無条件代入が並ぶ区間 (backButton 代入以降) に if は無い。
+    // 区間より前には Issue #150 の dismissResultOverlay ガードだけが
+    // if として存在する (T146-A2 の注記参照)。
+    expect(pre.slice(iBack)).not.toMatch(/\bif\s*\(/)
   })
 
   it('T146-I2: 統合真理値表 (back, B, V, footer): title→(F,F,F,T) / single→(T,T,F,F) / versus→(T,F,T,F) / result,options→(F,F,F,F)', () => {
@@ -692,16 +739,24 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     const backRhs = assignmentRhs(body, 'backButton.visible')
     const boardRhs = assignmentRhs(body, 'gameScene.board.visible')
     const versusRhs = assignmentRhs(body, 'versusScene.visible')
+    // Issue #150 以降、盤面側の右辺は boardVisibilityForScene の結果。
+    // オーバーレイ土台が無い (null) 場合の表が Issue #146 の統合表と
+    // 一致することを固定する (土台がある 'result' の拡張は TC-150-25)。
+    expect(boardRhs).toBe('boardVisibility.single')
+    expect(versusRhs).toBe('boardVisibility.versus')
     const table = Object.fromEntries(
-      SCENE_KEYS.map(k => [
-        k,
-        [
-          evalRhs(backRhs, k),
-          evalRhs(boardRhs, k),
-          evalRhs(versusRhs, k),
-          isFooterVisibleForScene(k),
-        ],
-      ])
+      SCENE_KEYS.map(k => {
+        const v = boardVisibilityForScene(k, null)
+        return [
+          k,
+          [
+            evalRhs(backRhs, k),
+            v.single,
+            v.versus,
+            isFooterVisibleForScene(k),
+          ],
+        ]
+      })
     )
     expect(table).toEqual({
       title: [false, false, false, true],
@@ -814,7 +869,9 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     expect(startVersus).toContain('const problemStart = pendingProblemVersus')
 
     // 遷移呼び出しの総数は Issue #146 の T146-C5 固定と同一 (新規追加なし)。
-    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(8)
+    // 注: #150 のオーバーレイ化で navigateTo('result') が消えたため、
+    // T146-C5 と同じく 7 (main 取り込み時に 8 → 7 へ追随)。
+    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(7)
     expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(9)
   })
 
@@ -985,5 +1042,195 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     expect(problemBranch).toContain('s1 = problemStart.p1.state')
     expect(problemBranch).toContain('s2 = problemStart.p2.state')
     expect(problemBranch).not.toContain('buildStateFromCurrentPuzzle')
+  })
+})
+
+describe('main.ts 静的ガード (Issue #150: リザルトのオーバーレイ表示)', () => {
+  /**
+   * 署名に `{ ... }` 型リテラルを含む関数の本体を切り出す。
+   * `functionBody` は marker 直後の最初の `{` を本体開始とみなすため、
+   * showResult (引数型がオブジェクト型) には使えない。ここでは
+   * 本体開始を示す `openMarker` (末尾が `{`) を別に指定する。
+   */
+  function bodyFromOpenMarker(
+    source: string,
+    startMarker: string,
+    openMarker: string
+  ): string {
+    const start = source.indexOf(startMarker)
+    expect(start, `marker not found: ${startMarker}`).toBeGreaterThanOrEqual(0)
+    const openAt = source.indexOf(openMarker, start)
+    expect(openAt, `open marker not found: ${openMarker}`).toBeGreaterThanOrEqual(0)
+    const open = openAt + openMarker.length - 1
+    let depth = 0
+    for (let i = open; i < source.length; i++) {
+      if (source[i] === '{') depth++
+      else if (source[i] === '}') {
+        depth--
+        if (depth === 0) return source.slice(open, i + 1)
+      }
+    }
+    throw new Error(`unbalanced braces after: ${startMarker}`)
+  }
+
+  function showResultBody(): string {
+    return bodyFromOpenMarker(
+      mainSource,
+      'function showResult(opts: {',
+      '): void {'
+    )
+  }
+
+  /**
+   * ブロックコメントと行コメントを除去する (散文中の言及を呼び出しと誤認しないため)。
+   *
+   * 文字列リテラル ('...' / "..." / `...`) の中は走査をスキップし、その
+   * 中に現れる `//` や `/*` をコメント開始と誤認しない (Issue #150
+   * レビュー N3)。エスケープ (`\'` 等) は 2 文字まとめて読み飛ばす。
+   */
+  function stripComments(body: string): string {
+    let out = ''
+    let i = 0
+    while (i < body.length) {
+      const ch = body[i]
+      const next = body[i + 1]
+      if (ch === '/' && next === '/') {
+        // 行コメント: 改行まで読み飛ばす (改行自体は残す)。
+        while (i < body.length && body[i] !== '\n') i++
+      } else if (ch === '/' && next === '*') {
+        // ブロックコメント: 終端まで読み飛ばす。
+        i += 2
+        while (i < body.length && !(body[i] === '*' && body[i + 1] === '/')) {
+          i++
+        }
+        i += 2
+      } else if (ch === "'" || ch === '"' || ch === '`') {
+        // 文字列リテラルはそのまま写し、中身をコメントとして扱わない。
+        const quote = ch
+        out += ch
+        i++
+        while (i < body.length && body[i] !== quote) {
+          if (body[i] === '\\') {
+            out += body.slice(i, i + 2)
+            i += 2
+          } else {
+            out += body[i]
+            i++
+          }
+        }
+        if (i < body.length) {
+          out += body[i]
+          i++
+        }
+      } else {
+        out += ch
+        i++
+      }
+    }
+    return out
+  }
+
+  it("BB150-S01: showResult は setActiveScene('result') で切り替え、navigateTo('result') を呼ばない", () => {
+    // 注: showResult のコメントには「navigateTo('result') は呼ばず」と
+    // 散文として正当に現れるため、判定はコメント除去後の本体で行う
+    // (禁止したいのは実際の呼び出しであり、散文の言及ではない)。
+    const body = stripComments(showResultBody())
+    expect(body).toContain('dismissResultOverlay()')
+    expect(body).toContain("setActiveScene('result')")
+    expect(body).not.toMatch(/navigateTo\(\s*'result'\s*\)/)
+  })
+
+  it('BB150-S02: showResult にタイマーによる自動遷移 (setTimeout / setInterval) が無い', () => {
+    const body = stripComments(showResultBody())
+    expect(body).not.toContain('setTimeout')
+    expect(body).not.toContain('setInterval')
+  })
+
+  it('BB150-S03: オーバーレイの破棄は dismissResultOverlay に集約され、showResult の冒頭と setActiveScene の非 result 遷移で呼ばれる', () => {
+    const showBody = showResultBody()
+    // 冒頭 (ResultScene 生成より前) で前回のオーバーレイを破棄する。
+    expect(showBody.indexOf('dismissResultOverlay()')).toBeGreaterThanOrEqual(0)
+    expect(showBody.indexOf('dismissResultOverlay()')).toBeLessThan(
+      showBody.indexOf('new ResultScene(')
+    )
+    // setActiveScene は result 以外への遷移で必ず破棄する。
+    const setActiveBody = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    expect(setActiveBody).toContain("if (key !== 'result') dismissResultOverlay()")
+    // 破棄はオーバーレイ / 暗転 / シーン / 土台を一緒に null へ戻す。
+    const dismissBody = functionBody(
+      mainSource,
+      'function dismissResultOverlay(): void'
+    )
+    expect(dismissBody).toContain('resultOverlay = null')
+    expect(dismissBody).toContain('resultDim = null')
+    expect(dismissBody).toContain('resultScene = null')
+    expect(dismissBody).toContain('resultBase = null')
+  })
+
+  it('BB150-S04: setActiveScene は盤面可視を boardVisibilityForScene の結果で一括代入する', () => {
+    const body = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    expect(body).toContain('boardVisibilityForScene(key, resultBase)')
+    expect(body).toContain('gameScene.board.visible = boardVisibility.single')
+    expect(body).toContain('versusScene.visible = boardVisibility.versus')
+  })
+
+  it('BB150-S05: refreshLayout はレイアウト判定に土台シーン基準のキーを渡し、ResultScene へも適用する', () => {
+    const body = functionBody(mainSource, 'function refreshLayout(): void')
+    expect(body).toContain('layoutModeForScene(')
+    expect(body).toContain('layoutSceneKeyForResult(activeSceneKey, resultBase)')
+    // 土台基準のキーは layoutModeForScene の引数として渡される。
+    expect(body.indexOf('layoutSceneKeyForResult(activeSceneKey, resultBase)')).toBeLessThan(
+      body.indexOf('resultScene?.applyLayout(')
+    )
+    expect(body).toContain('resultScene?.applyLayout(')
+  })
+
+  it('BB150-S06: showResult は再入時に前回の土台を保持する (dismiss で resultBase を失わない)', () => {
+    // Issue #150 レビュー S1: dismissResultOverlay() は resultBase を
+    // null へ戻すため、土台の再計算を破棄後に行うと 'result' 経由では
+    // resultOverlayBaseFor が 'single' へ倒れ、対戦のリザルトが
+    // シングル盤面の上に付け替わってしまう。破棄より前に前回の土台を
+    // 控え、再計算ではそれを優先することを固定する。
+    const body = stripComments(showResultBody())
+    expect(body).toContain(
+      "const previousBase = activeSceneKey === 'result' ? resultBase : null"
+    )
+    expect(body.indexOf('const previousBase')).toBeLessThan(
+      body.indexOf('dismissResultOverlay()')
+    )
+    expect(body).toContain(
+      'const base = previousBase ?? resultOverlayBaseFor(activeSceneKey)'
+    )
+  })
+
+  it('BB150-S07: stripComments は文字列リテラル内の // や /* をコメントとして除去しない', () => {
+    // Issue #150 レビュー N3: 文字列中のコメント開始記号はリテラル
+    // の一部として残り、実コメントだけが除去されることを固定する。
+    const sample = [
+      "const url = 'https://example.com//path' // 実コメント",
+      'const marker = "/* not a comment */"',
+      'call(url, marker) /* 実ブロック */',
+      // エスケープされたクォートで文字列が閉じたと誤認せず、その後の
+      // // はリテラルの一部として残り、実コメントだけが除去される。
+      "const escaped = 'it\\'s // inside string' // 実コメント2",
+      // テンプレートリテラル内の // もコメント開始と誤認しない。
+      'const tpl = `tpl // inside template` // 実コメント3',
+    ].join('\n')
+    const stripped = stripComments(sample)
+    expect(stripped).toContain("'https://example.com//path'")
+    expect(stripped).toContain('"/* not a comment */"')
+    expect(stripped).toContain('call(url, marker)')
+    expect(stripped).toContain("'it\\'s // inside string'")
+    expect(stripped).toContain('`tpl // inside template`')
+    expect(stripped).not.toContain('実コメント')
+    expect(stripped).not.toContain('実ブロック')
+    expect(stripped).not.toContain('実コメント2')
+    expect(stripped).not.toContain('実コメント3')
   })
 })

@@ -8,6 +8,17 @@
  * MVP 仕様 (Issue #21):
  * - お邪魔送信レート: `floor(消去数 / 3)` (PlayerBoard 側で決定)。
  * - 勝敗判定: 相手が gameover になったら勝ち (Issue #83 で一本化)。
+ *
+ * 対戦の公平性 (Issue #147):
+ * - 初期盤面は同一お題から構築するため両者で同一内容 (参照は独立)。
+ * - 落下ピースの列とお邪魔の値は、マッチシードから作る共有列
+ *   (`src/game/sharedSequence.ts`) を両盤面が消費者カーソルで引く。
+ *   片方が速く進んでも相手の列はずれず、お邪魔列とピース列は互いに
+ *   干渉しない。リスタートは同じマッチシードで列を巻き戻し、開始時と
+ *   同じ列を配り直す。タイトルから新規に対戦を始める場合は
+ *   `beginNewMatch()` が新しいシードを引き直す。
+ * - 対戦の state は永続化されない (保存・復元はシングル専用) ため、
+ *   列の途中位置をセーブへ載せる仕組みは持たない。
  * - スコアは `runChain` が両盤面とも集計しており (GameState.score)、
  *   Issue #109 で各プレイヤーのニキシー管表示 (スコア + 差分) と
  *   共有の経過時間表示を追加した。
@@ -30,6 +41,12 @@ import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import type { GameState } from '../types/GameState'
 import { spawnNextBlock } from '../game/spawn'
+import {
+  createVersusSharedStreams,
+  generateMatchSeed,
+  resetVersusSharedStreams,
+  type VersusSharedStreams,
+} from '../game/sharedSequence'
 import { scoreGainForClear } from '../game/scoreDisplay'
 import { UI_P1, UI_P2 } from '../constants/colors'
 import {
@@ -156,14 +173,41 @@ export class VersusScene extends Container {
     pieceSource: (() => import('../types/GameState').QueuedPiece) | null
     garbageRng: (() => number) | null
   } = { pieceSource: null, garbageRng: null }
+  /**
+   * 対戦の共有列 (Issue #147)。ピース列とお邪魔値列の 2 本の
+   * サブストリームを持ち、各盤面には消費者 (専用カーソル付き rng) を
+   * 1 本ずつ配る。消費者関数そのものは生成時に作って固定し、列の
+   * 巻き戻し・差し替えはストリーム側の reset で行うため、盤面への
+   * 配線は対戦中ずっと変わらない。
+   */
+  private readonly sharedStreams: VersusSharedStreams
+  /** P1 用のピース列消費者 (初期スポーンと盤面内スポーンで共有)。 */
+  private readonly p1PieceRng: () => number
+  /** P2 用のピース列消費者。 */
+  private readonly p2PieceRng: () => number
+  /**
+   * 現在のマッチシード (Issue #147)。リスタートはこのシードで列を
+   * 巻き戻すため、同じ列が配り直される。新規対戦 (`beginNewMatch`)
+   * では、オプションで固定されていない限り引き直す。
+   */
+  private matchSeed: number
+  /** テスト等でシードが固定されているか (true なら引き直さない)。 */
+  private readonly matchSeedPinned: boolean
 
   constructor(
     callbacks: VersusSceneCallbacks = {},
     soundManager: SoundManager | null = null,
-    options: { chainStepDelayMs?: number } = {}
+    options: { chainStepDelayMs?: number; matchSeed?: number } = {}
   ) {
     super()
     this.callbacks = callbacks
+    this.matchSeedPinned = options.matchSeed !== undefined
+    this.matchSeed = options.matchSeed ?? generateMatchSeed()
+    this.sharedStreams = createVersusSharedStreams(this.matchSeed)
+    this.p1PieceRng = this.sharedStreams.piece.createConsumer()
+    this.p2PieceRng = this.sharedStreams.piece.createConsumer()
+    const p1GarbageRng = this.sharedStreams.garbage.createConsumer()
+    const p2GarbageRng = this.sharedStreams.garbage.createConsumer()
 
     // P1 (緑) / P2 (アンバー) のラベル。DESIGN.md 4.5 Player Indicators。
     this.p1Label = new Text({
@@ -227,7 +271,12 @@ export class VersusScene extends Container {
         onProblemEnd: outcome => this.handleProblemEnd('p1', outcome),
       },
       soundManager,
-      { chainStepDelayMs: options.chainStepDelayMs }
+      {
+        chainStepDelayMs: options.chainStepDelayMs,
+        // Issue #147: ピース列・お邪魔値列とも共有列の消費者を配る。
+        rng: p1GarbageRng,
+        spawnRng: this.p1PieceRng,
+      }
     )
     this.p2 = new PlayerBoard(
       {
@@ -240,7 +289,11 @@ export class VersusScene extends Container {
         onProblemEnd: outcome => this.handleProblemEnd('p2', outcome),
       },
       soundManager,
-      { chainStepDelayMs: options.chainStepDelayMs }
+      {
+        chainStepDelayMs: options.chainStepDelayMs,
+        rng: p2GarbageRng,
+        spawnRng: this.p2PieceRng,
+      }
     )
 
     // 仮配置 (initWithStates で再配置する)。
@@ -250,6 +303,42 @@ export class VersusScene extends Container {
     this.p2.y = 0
     this.addChild(this.p1)
     this.addChild(this.p2)
+  }
+
+  /** 現在のマッチシード (Issue #147)。テスト・観測用。 */
+  getMatchSeed(): number {
+    return this.matchSeed
+  }
+
+  /**
+   * 新規の対戦を開始する前に共有列を引き直す (Issue #147)。
+   *
+   * シードがオプションで固定されていない限り新しいマッチシードを
+   * 1 つ引き、ピース列・お邪魔値列の両方をその列の先頭へ巻き戻す
+   * (全消費者のカーソルも 0 に戻る)。タイトル / リザルトからの新規
+   * 開始 (`main.ts` の `startVersus`) が、初期スポーンの前に呼ぶ。
+   * R リスタートは本メソッドではなく同じシードでの巻き戻しを使う
+   * (`restart` 参照) ため、開始時と同じ列がそのまま配り直される。
+   */
+  beginNewMatch(): void {
+    if (!this.matchSeedPinned) {
+      this.matchSeed = generateMatchSeed()
+    }
+    resetVersusSharedStreams(this.sharedStreams, this.matchSeed)
+  }
+
+  /**
+   * 両 state へ最初の fallingBlock を共有ピース列から補充する
+   * (Issue #147)。
+   *
+   * 各盤面の消費者で引くため、両者の最初のピースと Next キューの
+   * 補充分は同一内容になり、カーソルはそのまま各盤面のスポーン用
+   * rng (同じ消費者) へ引き継がれる。`initWithStates` の前に呼ぶ
+   * こと (初期化側が fallingBlock を見て空中フェーズを決めるため)。
+   */
+  spawnInitialBlocks(p1State: GameState, p2State: GameState): void {
+    spawnNextBlock(p1State, this.p1PieceRng)
+    spawnNextBlock(p2State, this.p2PieceRng)
   }
 
   /**
@@ -563,6 +652,8 @@ export class VersusScene extends Container {
    * 初期状態に戻る = 新規の対戦開始と等価。再初期化時点で旧盤面の連鎖が
    * 走っていても、その継続の副作用は PlayerBoard 側の state 同一性
    * ガードで抑止される (Issue #87 レビュー M1)。
+   * 共有列は同じマッチシードで巻き戻すため、配布列も開始時と同一に
+   * なる (Issue #147。新規開始のシード引き直しとは異なる)。
    */
   private restart(): void {
     const source = this.restartSource
@@ -575,7 +666,8 @@ export class VersusScene extends Container {
     // 新鮮なソース一式 (配布列 + お邪魔 RNG) を引き、両盤面へ設定
     // し直す。これを欠くと以降のスポーン補充とお邪魔値が前ランの
     // ソースの続きから出てしまい、シード付きランが再現しなくなる。
-    // 通常対戦では両方 null になり、盤面は既定 (Math.random) へ戻る。
+    // 通常対戦では両方 null になり、盤面は既定 (コンストラクタ注入値、
+    // 対戦では共有列の消費者) へ戻る。
     const provided = this.restartSourcesProvider?.() ?? null
     const p1Sources =
       provided !== null && provided.p1 !== null
@@ -597,19 +689,22 @@ export class VersusScene extends Container {
       pieceSource: p2Sources.pieceSource ?? undefined,
       garbageRng: p2Sources.garbageRng ?? undefined,
     })
+    // Issue #147: スポーンより先に共有列を同じマッチシードで巻き戻す。
+    // これで両盤面の消費者カーソルが 0 に戻り、リスタートの最初の
+    // スポーンから対戦開始時と同一の列が配り直される。巻き戻しは
+    // build 成功後にだけ行う (失敗したリスタートで進行中の列を
+    // 壊さない)。問題対戦 (Issue #169) では盤面のソースが上の
+    // 再バインドで決定的ソースへ差し替わっており、共有列の消費者は
+    // 使われないため、巻き戻しは問題の再現性に影響しない。
+    resetVersusSharedStreams(this.sharedStreams, this.matchSeed)
     // スポーン処理は src/game/spawn.ts に一本化 (Issue #68)。スポーンは
     // 空中へ常に行うため、リスタート直後も無条件に補充できる
-    // (GameScene.restart と同じ扱い)。
-    spawnNextBlock(
-      next.p1State,
-      Math.random,
-      p1Sources.pieceSource ?? undefined
-    )
-    spawnNextBlock(
-      next.p2State,
-      Math.random,
-      p2Sources.pieceSource ?? undefined
-    )
+    // (GameScene.restart と同じ扱い)。決定的ソース (pieceSource) が
+    // 設定されている問題対戦ではそちらが優先され (spawn.ts の契約)、
+    // 通常対戦では各盤面のスポーン用 rng と同じ消費者で引くため、
+    // カーソルは盤面側へそのまま引き継がれる。
+    spawnNextBlock(next.p1State, this.p1PieceRng, p1Sources.pieceSource ?? undefined)
+    spawnNextBlock(next.p2State, this.p2PieceRng, p2Sources.pieceSource ?? undefined)
     this.initWithStates(next.p1State, next.p2State)
   }
 
@@ -653,6 +748,9 @@ export class VersusScene extends Container {
   private handleEnd(side: 'p1' | 'p2'): void {
     if (this.settled) return
     this.settled = true
+    // リザルト表示中も両盤面を残すため、勝者側もその場で凍結する
+    // (Issue #150)。敗者側は既に終端 status だが、対で凍結しておく。
+    this.freezeBothBoardsForResult()
     const winner = side === 'p1' ? 'p2' : 'p1'
     if (winner === 'p1') this.callbacks.onP1Win?.()
     else this.callbacks.onP2Win?.()
@@ -669,11 +767,27 @@ export class VersusScene extends Container {
   private handleTimeAttackWin(winner: 'p1' | 'p2'): void {
     if (this.settled) return
     this.settled = true
+    // gameover 決着と同じく、両盤面を凍結してから勝ちを通知する (Issue #150)。
+    this.freezeBothBoardsForResult()
     if (winner === 'p1') {
       ;(this.callbacks.onP1TimeAttackWin ?? this.callbacks.onP1Win)?.()
     } else {
       ;(this.callbacks.onP2TimeAttackWin ?? this.callbacks.onP2Win)?.()
     }
+  }
+
+  /**
+   * 勝敗確定時に両盤面をリザルト表示用に凍結する (Issue #150)。
+   *
+   * リザルトは盤面の上に重ねて表示され、両盤面とも最後の盤面として
+   * 残る。敗者は終端 status で既に止まっているが、勝者は 'playing' の
+   * ままなので、凍結しないとリザルトの裏で落下が続いてしまう。
+   * 凍結の実体は PlayerBoard 側のランタイムフラグで、リスタート
+   * (`initWithStates`) で解除される。
+   */
+  private freezeBothBoardsForResult(): void {
+    this.p1.freezeForResult()
+    this.p2.freezeForResult()
   }
 
   override destroy(options?: Parameters<Container['destroy']>[0]): void {

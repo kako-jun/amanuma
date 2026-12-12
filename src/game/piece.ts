@@ -20,6 +20,49 @@ import type {
 import { generateBlockValue } from './randomBlocks'
 
 /**
+ * セル中心が水面下になるアンカー行相当の閾値 (Issue #145)。
+ *
+ * セル中心は `rowFloat + 0.5` で、水面は board y=0。中心が水面下に
+ * あるのは `rowFloat + 0.5 > 0` のときで、定数の値は着水閾値
+ * `WATER_ENTRY_ROW = -0.5` (src/game/spawn.ts) と共通。ただし境界の
+ * 述語は異なる: `enteredWater` は `nextRow >= -0.5` (水面到達で着水)
+ * とするのに対し、沈水の棄却は `rowFloat > -0.5` の厳密な超過のみで、
+ * 中心がちょうど水面にある場合は許容する。
+ * spawn.ts は本モジュールに依存するため循環 import を避け、ここでは
+ * 同値を定数として参照する (値を変えるときは spawn.ts と揃えること)。
+ */
+const WATER_ENTRY_ROW_VALUE = -0.5
+
+/**
+ * 保留中のお邪魔の値の並び (受け取り順) を返す (Issue #145)。mutate しない。
+ *
+ * モデル側の参照元は `GameState.pendingGarbage` のみ (設計は
+ * src/types/GameState.ts のフィールドコメント参照)。PlayerBoard が
+ * 運用キューと同期を取るため、純粋関数はここを読むだけでよい。
+ * フィールドが無い局面 (シングル・旧セーブ等) は空として扱う。
+ */
+export function pendingGarbageOf(state: GameState): readonly BlockValue[] {
+  return state.pendingGarbage ?? []
+}
+
+/**
+ * 保留中のお邪魔が占める盤面座標 (col, row) の集合を返す (Issue #145)。
+ *
+ * 並び順に水面のすぐ上 (row -1) へ左から置き、列数を超えた分は
+ * 1 段ずつ上へ折り返す — BoardRenderer の描画規則と同一の配置。
+ * 保留が列数以下なら row -1 の列 [0, 件数) がそのまま占有範囲になる。
+ * mutate しない。
+ */
+export function pendingGarbagePositions(
+  state: GameState
+): readonly { col: number; row: number }[] {
+  return pendingGarbageOf(state).map((_, i) => ({
+    col: i % state.cols,
+    row: -1 - Math.floor(i / state.cols),
+  }))
+}
+
+/**
  * 形状ごとの正規 (スポーン時) セルオフセット。
  *
  * アンカーセルは常に (0, 0) で、配列の先頭に置く。スポーン時の向きは
@@ -228,6 +271,19 @@ export function rotateCells(
   )
 }
 
+/** 回転検証の追加条件 (Issue #145)。{@link rotateFallingBlock} の引数と共用。 */
+export interface RotationValidationOptions {
+  /**
+   * 落下ピースが空中フェーズ (容器の上空で待機中) にあるか。
+   *
+   * フェーズの所有者は PlayerBoard (`airPhaseRemainingMs`) で、本関数は
+   * タイマーを持たないため、呼び出し側が明示的に渡す (隠れたグローバルや
+   * 行からの推測はしない)。true のときだけ「沈水ルール」が効く。
+   * 既定 (未指定) は false = 落下フェーズ扱いで、従来の呼び出しは不変。
+   */
+  inAirPhase?: boolean
+}
+
 /**
  * 回転後のセル集合が、アンカー列 `anchorCol` で成立するかを判定する。
  *
@@ -237,6 +293,16 @@ export function rotateCells(
  * - 盤面内 (行 >= 0) のセルが、既に固定された盤面セルと重ならないこと。
  *   アンカー行が浮動小数で揺れるため、衝突判定は `canMoveFallingTo` と
  *   同じく floor / ceil の両方の整数行で見る
+ * - 保留中のお邪魔干渉 (Issue #145): セルが保留お邪魔の占有位置
+ *   ({@link pendingGarbagePositions}: row -1 の段、折り返し含む) と
+ *   重ならないこと。行の扱いは盤面衝突と同じ floor / ceil の両方で見る。
+ *   保留が無ければこの検査は無条件に通る (シングル等は従来通り)。
+ * - 沈水ルール (Issue #145、空中フェーズのみ): `options.inAirPhase` が
+ *   true のとき、いずれかのセルの中心 (`rowFloat + 0.5`) が水面
+ *   (board y=0) より下になる姿勢は不可。直線 3 マスは軸が端のブロック
+ *   のため、スポーン (アンカー行 -2) で縦にすると最下セルが row 0
+ *   (中心 +0.5) に届き、空中待機中なのに先端が沈んで見えるため。
+ *   落下フェーズでは本ルールは適用せず、通常の入水は従来通り。
  *
  * mutate しない。
  */
@@ -244,16 +310,28 @@ function canPlaceCells(
   state: GameState,
   cells: readonly PieceCell[],
   anchorCol: number,
-  anchorRow: number
+  anchorRow: number,
+  options: RotationValidationOptions = {}
 ): boolean {
+  const garbagePositions = pendingGarbagePositions(state)
   for (const cell of cells) {
     const col = anchorCol + cell.dCol
     if (col < 0 || col >= state.cols) return false
     const rowFloat = anchorRow + cell.dRow
     if (rowFloat >= state.rows) return false
+    // 沈水ルール (空中フェーズのみ、Issue #145): セル中心が水面下に
+    // なる姿勢は不可。閾値は着水判定 (WATER_ENTRY_ROW) と同値。
+    if (options.inAirPhase === true && rowFloat > WATER_ENTRY_ROW_VALUE) {
+      return false
+    }
     const rFloor = Math.floor(rowFloat)
     const rCeil = Math.ceil(rowFloat)
     for (const r of new Set([rFloor, rCeil])) {
+      // 保留お邪魔干渉 (Issue #145): 占有位置は盤面の上 (負の行) に
+      // あるため、盤面範囲のスキップより前に見る。
+      if (garbagePositions.some(p => p.row === r && p.col === col)) {
+        return false
+      }
       if (r < 0 || r >= state.rows) continue
       if (state.board[r][col] !== null) return false
     }
@@ -265,30 +343,37 @@ function canPlaceCells(
 export const ROTATION_KICKS: readonly number[] = [0, -1, 1]
 
 /**
- * 落下ピースをアンカー中心に 90° 回転させる (Issue #110)。
+ * 落下ピースをアンカー中心に 90° 回転させる (Issue #110 / #145)。
  *
  * - mutate する (成功時のみ)。失敗したら state は一切変わらない。
  * - その場で成立しなければ、アンカー列キック [0, -1, +1] の順に試す。
+ *   Issue #145 の追加検証 (保留お邪魔干渉・空中フェーズの沈水ルール) は
+ *   全キック候補に同じく適用する (`canPlaceCells` 参照)。
  * - 回転可否は「結果のみ」で判定する (Issue #141): 判定は回転後の最終
  *   セル配置 (`canPlaceCells`) に対してだけ行い、回転途中の掃引経路
  *   (中間姿勢) は一切衝突判定しない。描画側の滑らかな回転アニメーション
  *   (`src/game/rotationAnimation.ts`) も描画専用で、本関数の結果には
  *   干渉しない。
  * - 空中フェーズ・落下フェーズのどちらでも呼べる (フェーズ管理は
- *   呼び出し側の責務で、本関数はタイマーに触れない)。
+ *   呼び出し側の責務で、本関数はタイマーに触れない)。空中フェーズか
+ *   どうかは `options.inAirPhase` で明示的に渡すこと (沈水ルールの
+ *   適用可否が変わる。未指定は落下フェーズ扱い)。
  *
  * @returns 回転できたら true。
  */
 export function rotateFallingBlock(
   state: GameState,
-  direction: RotateDirection
+  direction: RotateDirection,
+  options: RotationValidationOptions = {}
 ): boolean {
   const falling = state.fallingBlock
   if (falling === null) return false
   const rotated = rotateCells(fallingCells(falling), direction)
   for (const kick of ROTATION_KICKS) {
     const anchorCol = falling.col + kick
-    if (!canPlaceCells(state, rotated, anchorCol, falling.row)) continue
+    if (!canPlaceCells(state, rotated, anchorCol, falling.row, options)) {
+      continue
+    }
     falling.cells = rotated
     falling.col = anchorCol
     // アンカーセルの値は回転しても変わらないが、不変条件

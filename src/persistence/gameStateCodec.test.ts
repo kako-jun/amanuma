@@ -12,7 +12,7 @@
  * - 冪等・純粋 (入力を破壊しない)
  */
 import { describe, expect, it } from 'vitest'
-import type { BoardCell, GameState } from '../types/GameState'
+import type { BlockValue, BoardCell, GameState } from '../types/GameState'
 import { singleCellPiece } from '../game/piece'
 import {
   GAME_STATE_FORMAT_VERSION,
@@ -1702,5 +1702,263 @@ describe('gameStateCodec のラン設定 (Issue #108)', () => {
     expect(restored?.mode).toBe('scoreAttack')
     expect(restored && 'difficulty' in restored).toBe(false)
     expect(restored && 'elapsedMs' in restored).toBe(false)
+  })
+})
+
+/**
+ * pendingGarbage の永続化 (Issue #145)。
+ *
+ * 任意項目として追加され、欠落 / 空は「保留なし」で、復元結果に
+ * プロパティ自体を持たせない (overflowCells と同じ慣例)。不正な値
+ * (明示 null・非配列・不正要素) は全体を null で弾く。長さの上限は
+ * overflowCells と同じく cols * rows で、上限ちょうどを CDC-PG7、
+ * 上限超過の棄却を CDC-PG9 で固定する。
+ */
+describe('gameStateCodec の pendingGarbage (Issue #145)', () => {
+  /** 生の state オブジェクトに pendingGarbage を差し込んでエンコードする。 */
+  function encodeWithPending(pendingGarbage: unknown): string {
+    const state = { ...makeState(), pendingGarbage }
+    return encodeRaw({ v: GAME_STATE_FORMAT_VERSION, state })
+  }
+
+  it('CDC-PG1: pendingGarbage=[3,1,7] が順序・値そのまま往復復元される (1 と 7 は妥当な BlockValue)', () => {
+    const state = makeState({ pendingGarbage: [3, 1, 7] })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+    expect(restored?.pendingGarbage).toEqual([3, 1, 7])
+  })
+
+  it('CDC-PG2: pendingGarbage 項目欠落は復元成功し、結果に pendingGarbage プロパティが無い', () => {
+    const restored = deserializeGameState(
+      encodeRaw({ v: GAME_STATE_FORMAT_VERSION, state: makeState() })
+    )
+    expect(restored).not.toBeNull()
+    expect(restored && 'pendingGarbage' in restored).toBe(false)
+  })
+
+  it('CDC-PG3: pendingGarbage:[] は「無し」として扱われプロパティが付かず、再シリアライズは欠落局面と一致する', () => {
+    const state = makeState({ pendingGarbage: [] })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).not.toBeNull()
+    expect(restored && 'pendingGarbage' in restored).toBe(false)
+    expect(serializeGameState(restored!)).toBe(serializeGameState(makeState()))
+  })
+
+  it('CDC-PG4: pendingGarbage=null (明示) は全体が null になる', () => {
+    expect(deserializeGameState(encodeWithPending(null))).toBeNull()
+  })
+
+  it('CDC-PG5: pendingGarbage が非配列 (3 / "3" / {0:3} / true) は全体が null になる', () => {
+    for (const bad of [3, '3', { 0: 3 }, true]) {
+      expect(deserializeGameState(encodeWithPending(bad))).toBeNull()
+    }
+  })
+
+  it('CDC-PG6: 不正な要素 ([0] / [8] / [1.5] / ["3"] / [null] / [3,0]) は全体が null になる', () => {
+    for (const bad of [[0], [8], [1.5], ['3'], [null], [3, 0]]) {
+      expect(deserializeGameState(encodeWithPending(bad))).toBeNull()
+    }
+  })
+
+  it('CDC-PG7: 長さ 12 の pendingGarbage がそのまま往復復元される (makeState は 3×4 で上限 cols*rows=12 ちょうど)', () => {
+    const values: BlockValue[] = [1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5]
+    const state = makeState({ pendingGarbage: values })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored?.pendingGarbage).toEqual(values)
+    expect(restored?.pendingGarbage).toHaveLength(12)
+  })
+
+  it('CDC-PG8: pendingGarbage と overflowCells の両方が往復で保持される', () => {
+    const state = makeState({
+      pendingGarbage: [2, 3],
+      overflowCells: [{ value: 3, col: 2, row: -1 }],
+    })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+    expect(restored?.pendingGarbage).toEqual([2, 3])
+    expect(restored?.overflowCells).toEqual([{ value: 3, col: 2, row: -1 }])
+  })
+
+  it('CDC-PG9: pendingGarbage の長さ 13 が上限 (cols*rows=12) を超えると全体が null になる', () => {
+    const overCap: BlockValue[] = Array.from(
+      { length: 13 },
+      (_, i) => ((i % 7) + 1) as BlockValue
+    )
+    expect(deserializeGameState(encodeWithPending(overCap))).toBeNull()
+  })
+})
+
+describe('gameStateCodec のお邪魔由来マーク検証 (Issue #159)', () => {
+  /** 妥当な局面をシリアライズし、エンベロープ生 JSON として取り出す。 */
+  function rawEnvelope(state: GameState): {
+    v: number
+    state: Record<string, unknown>
+  } {
+    return JSON.parse(decodeURIComponent(serializeGameState(state))) as {
+      v: number
+      state: Record<string, unknown>
+    }
+  }
+
+  it('G159-S01: garbageCells: null は「マーク無し」として復元される', () => {
+    const raw = rawEnvelope(makeState())
+    raw.state.garbageCells = null
+    const restored = deserializeGameState(encodeRaw(raw))
+    expect(restored).not.toBeNull()
+    expect(restored!.garbageCells).toBeUndefined()
+    expect(restored && 'garbageCells' in restored).toBe(false)
+  })
+
+  it('G159-S02: 行長が cols と合わない garbageCells (短い行 / 長い行) は棄却される', () => {
+    // makeState は 4 行 × 3 列。外側の行数は正しいが 1 行だけ長さが違う。
+    const shortRow = rawEnvelope(makeState())
+    shortRow.state.garbageCells = [
+      [false, false, false],
+      [false, false],
+      [false, false, false],
+      [false, false, false],
+    ]
+    expect(deserializeGameState(encodeRaw(shortRow))).toBeNull()
+
+    const longRow = rawEnvelope(makeState())
+    longRow.state.garbageCells = [
+      [false, false, false],
+      [false, false, false, false],
+      [false, false, false],
+      [false, false, false],
+    ]
+    expect(deserializeGameState(encodeRaw(longRow))).toBeNull()
+  })
+
+  it('G159-S03: garbageCells がオブジェクト / 文字列の場合は棄却される', () => {
+    const asObject = rawEnvelope(makeState())
+    asObject.state.garbageCells = { 0: [true, false, false] }
+    expect(deserializeGameState(encodeRaw(asObject))).toBeNull()
+
+    const asString = rawEnvelope(makeState())
+    asString.state.garbageCells = 'true,false,false'
+    expect(deserializeGameState(encodeRaw(asString))).toBeNull()
+  })
+
+  it('G159-S04: 全 false の同寸法グリッドは「マーク無し」へ正規化されて復元される', () => {
+    const raw = rawEnvelope(makeState())
+    raw.state.garbageCells = [
+      [false, false, false],
+      [false, false, false],
+      [false, false, false],
+      [false, false, false],
+    ]
+    const restored = deserializeGameState(encodeRaw(raw))
+    expect(restored).not.toBeNull()
+    expect(restored!.garbageCells).toBeUndefined()
+    expect(restored && 'garbageCells' in restored).toBe(false)
+  })
+
+  it('G159-S05a: はみ出しの garbage が文字列 "true" の場合は棄却される', () => {
+    const state = makeState({
+      overflowCells: [{ value: 5, col: 1, row: -1 }],
+    })
+    const raw = rawEnvelope(state)
+    ;(raw.state.overflowCells as Record<string, unknown>[])[0].garbage =
+      'true'
+    expect(deserializeGameState(encodeRaw(raw))).toBeNull()
+  })
+
+  it('G159-S05b: はみ出しの garbage: false はフラグを落として復元される', () => {
+    const state = makeState({
+      overflowCells: [{ value: 5, col: 1, row: -1, garbage: false }],
+    })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).not.toBeNull()
+    expect(restored!.overflowCells).toEqual([{ value: 5, col: 1, row: -1 }])
+    expect(
+      restored!.overflowCells![0] &&
+        'garbage' in restored!.overflowCells![0]
+    ).toBe(false)
+  })
+
+  it('G159-S05c: 盤面グリッド無しで、はみ出しマークだけの局面が往復保持される', () => {
+    const state = makeState({
+      overflowCells: [{ value: 5, col: 1, row: -1, garbage: true }],
+    })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+    expect(restored!.garbageCells).toBeUndefined()
+    expect(restored!.overflowCells).toEqual([
+      { value: 5, col: 1, row: -1, garbage: true },
+    ])
+  })
+
+  it('G159-S06: 旧形式の単一 overflowBlock から復元したはみ出しセルに garbage プロパティは付かない', () => {
+    const legacy = { ...makeState(), overflowBlock: { value: 3, col: 2 } }
+    const restored = deserializeGameState(encodeRaw({ v: 2, state: legacy }))
+    expect(restored).not.toBeNull()
+    expect(restored!.overflowCells).toEqual([{ value: 3, col: 2, row: -1 }])
+    expect(
+      restored!.overflowCells![0] &&
+        'garbage' in restored!.overflowCells![0]
+    ).toBe(false)
+    expect(restored!.garbageCells).toBeUndefined()
+  })
+
+  it('G159-S07: 形式バージョンは 3 のままで、マーク付き局面のエンベロープも v:3 を運ぶ', () => {
+    expect(GAME_STATE_FORMAT_VERSION).toBe(3)
+    const board = emptyBoard(4, 3)
+    board[3][0] = 3
+    const garbageCells = [
+      [false, false, false],
+      [false, false, false],
+      [false, false, false],
+      [true, false, false],
+    ]
+    const state = makeState({ board, garbageCells })
+    const raw = rawEnvelope(state)
+    expect(raw.v).toBe(3)
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+    expect(restored!.garbageCells).toEqual(garbageCells)
+  })
+
+  it('G159-S08: 空セル (board が null) への garbageCells マークは棄却される', () => {
+    // makeState の盤面は全セル null。その空セルへの true マークは
+    // 実在しないセルの属性であり意味的に矛盾するため、寸法不整合や
+    // 型違いと同様にセーブ全体が棄却される (PR #167 レビュー nit)。
+    const raw = rawEnvelope(makeState())
+    raw.state.garbageCells = [
+      [false, false, false],
+      [false, true, false],
+      [false, false, false],
+      [false, false, false],
+    ]
+    expect(deserializeGameState(encodeRaw(raw))).toBeNull()
+
+    // 占有セルへの正当なマークと混在していても、空セルへのマークが
+    // 1 つあれば全体が棄却される (部分的に落として受理はしない)。
+    const board = emptyBoard(4, 3)
+    board[3][0] = 3
+    const mixed = rawEnvelope(makeState({ board }))
+    mixed.state.garbageCells = [
+      [false, false, false],
+      [false, true, false],
+      [false, false, false],
+      [true, false, false],
+    ]
+    expect(deserializeGameState(encodeRaw(mixed))).toBeNull()
+  })
+
+  it('G159-S09: 占有セルへの garbageCells マークは従来通り復元される (対照)', () => {
+    const board = emptyBoard(4, 3)
+    board[3][0] = 3
+    board[3][1] = 4
+    const garbageCells = [
+      [false, false, false],
+      [false, false, false],
+      [false, false, false],
+      [true, false, false],
+    ]
+    const state = makeState({ board, garbageCells })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+    expect(restored!.garbageCells).toEqual(garbageCells)
   })
 })

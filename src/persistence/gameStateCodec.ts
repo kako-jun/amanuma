@@ -22,6 +22,12 @@
  * 非破壊変更のため。#133 の「つづきから」候補も本 codec を通るため、
  * 旧 puzzle セーブはそのまま timeAttack として再開できる)。
  *
+ * Issue #159 でお邪魔由来マーク (`garbageCells` / `OverflowCell.garbage`)
+ * を任意項目として追加した。形式の追加のみで破壊的変更ではないため
+ * バージョンは 3 のまま据え置く: 旧形式 (マーク無し) は「お邪魔無し」
+ * としてそのまま復元でき、マークを含む局面を旧バージョンが読む場合も
+ * 未知フィールドとして無視される (色が通常色に戻るだけで局面は壊れない)。
+ *
  * URL クエリ (`?state=...`) に載せる前提のため、出力は `encodeURIComponent` 済みの
  * URL セーフな文字列にする。`deserializeGameState` は対称に `decodeURIComponent` する。
  *
@@ -278,6 +284,8 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     fallingBlock,
     overflowBlock,
     overflowCells,
+    pendingGarbage,
+    garbageCells,
     nextBlocks,
     score,
     chainCount,
@@ -433,10 +441,17 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
       const key = `${oc.col},${oc.row}`
       if (seen.has(key)) return null
       seen.add(key)
+      // お邪魔由来マーク (Issue #159): 任意項目。ある場合は boolean で
+      // なければ棄却し、true のときだけ復元結果に含める (false は
+      // 「マーク無し」と同一視して往復同一性を保つ)。
+      if (oc.garbage !== undefined && typeof oc.garbage !== 'boolean') {
+        return null
+      }
       validatedOverflow.push({
         value: oc.value,
         col: oc.col as number,
         row: oc.row as number,
+        ...(oc.garbage === true ? { garbage: true } : {}),
       })
     }
   } else if (overflowBlock !== undefined && overflowBlock !== null) {
@@ -455,6 +470,60 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
       col: ob.col as number,
       row: -1,
     })
+  }
+
+  // 保留中のお邪魔 (Issue #145): 任意項目。無い場合は「保留なし」。
+  // ある場合は BlockValue の配列でなければならない (値の並びが回転検証の
+  // 占有位置を決めるため、不正な要素は全体を棄却する)。明示的な null は
+  // ラン設定フィールドと同じく「無い」とは扱わず不正値として棄却する。
+  // 件数の上限は overflowCells と同じく cols * rows (それを超える保留は
+  // 正規の局面ではありえないため、全体を棄却する)。
+  // 検証に通った場合のみ復元結果に含め、空のときはフィールド自体を
+  // 持たせない (はみ出しと同じ往復同一性の慣例)。
+  const validatedPendingGarbage: BlockValue[] = []
+  if (pendingGarbage !== undefined) {
+    if (!Array.isArray(pendingGarbage)) return null
+    if (pendingGarbage.length > colsN * rowsN) return null
+    for (const v of pendingGarbage) {
+      if (!isBlockValue(v)) return null
+      validatedPendingGarbage.push(v)
+    }
+  }
+
+  // お邪魔由来マーク (Issue #159): 任意項目。無い場合は「マーク無し」
+  // (Issue #159 以前のセーブは全てこちら — 後方互換)。ある場合は盤面と
+  // 同寸法 (rows × cols) の boolean 二次元配列でなければ棄却する。
+  // 復元結果には true が 1 つでもある場合のみ含める (全 false の
+  // グリッドは「マーク無し」と同一視し、往復同一性を保つ)。
+  // 空セル (board が null) への true マークは意味的に矛盾するため棄却
+  // する (PR #167 レビュー nit): マークは実在するセルの属性であり、
+  // 対応するセルが無いマークは「マーク無し」と等価な表現ではない。
+  // 正規化 (落として受理) するのは全 false グリッドや
+  // OverflowCell.garbage: false のような等価な別表現だけであり、
+  // 寸法不整合・型違い・はみ出しの重複など他の意味的不整合と同じく、
+  // 矛盾したマークはセーブ全体を棄却する。
+  let validatedGarbage: boolean[][] | null = null
+  if (garbageCells !== undefined && garbageCells !== null) {
+    if (!Array.isArray(garbageCells) || garbageCells.length !== rowsN) {
+      return null
+    }
+    validatedGarbage = []
+    let anyGarbage = false
+    for (let r = 0; r < rowsN; r++) {
+      const grow = garbageCells[r]
+      if (!Array.isArray(grow) || grow.length !== colsN) return null
+      const validatedGrow: boolean[] = []
+      for (let c = 0; c < colsN; c++) {
+        if (typeof grow[c] !== 'boolean') return null
+        if (grow[c]) {
+          if (validatedBoard[r][c] === null) return null
+          anyGarbage = true
+        }
+        validatedGrow.push(grow[c])
+      }
+      validatedGarbage.push(validatedGrow)
+    }
+    if (!anyGarbage) validatedGarbage = null
   }
 
   // score / chainCount: 非負の有限数。
@@ -526,6 +595,10 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     status: status as GameStatus,
   }
   if (validatedOverflow.length > 0) restored.overflowCells = validatedOverflow
+  if (validatedPendingGarbage.length > 0) {
+    restored.pendingGarbage = validatedPendingGarbage
+  }
+  if (validatedGarbage !== null) restored.garbageCells = validatedGarbage
   if (mode !== undefined) {
     // Issue #148 移行: 旧 'puzzle' セーブは timeAttack として復元する。
     restored.mode = mode === 'puzzle' ? 'timeAttack' : (mode as GameMode)

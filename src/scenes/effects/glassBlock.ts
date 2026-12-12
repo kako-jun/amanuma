@@ -37,7 +37,11 @@
  */
 import { Texture } from 'pixi.js'
 import type { BlockValue } from '../../types/GameState'
-import { BLOCK_COLORS, CELL_SIZE } from '../../constants/colors'
+import {
+  BLOCK_COLORS,
+  CELL_SIZE,
+  GARBAGE_BLOCK_COLOR,
+} from '../../constants/colors'
 
 /**
  * 本体グラデーションの α 停止点 (Issue #79)。
@@ -59,6 +63,8 @@ export const GLASS_DIGIT_FONT_PX = 28
 export const LEGACY_DIGIT_FONT_PX = 20
 
 const cache = new Map<BlockValue, Texture | null>()
+/** お邪魔 (灰色) テクスチャのキャッシュ (Issue #159)。値ごとに数字が違うため値キー。 */
+const garbageCache = new Map<BlockValue, Texture | null>()
 
 /** 0xRRGGBB を [r, g, b] (0..255) に分解する。 */
 function rgb(color: number): [number, number, number] {
@@ -114,8 +120,17 @@ function roundRectPath(
 /**
  * 値 `value` のガラスブロックテクスチャを生成する。
  * Canvas が使えない環境では null。
+ *
+ * `color` は本体ティント (Issue #159): 通常ブロックは値ごとの色、
+ * お邪魔は一律グレー (`GARBAGE_BLOCK_COLOR`) を渡す。生成パイプライン
+ * (グラデーション / ベベル / エンボス数字) は色によらず同一で、
+ * エンボス数字もティントを濃くした色で彫られるため、お邪魔でも
+ * 数字の可読性は通常ブロックと同じ仕組みで保たれる。
  */
-function createGlassBlockTexture(value: BlockValue): Texture | null {
+function createGlassBlockTexture(
+  value: BlockValue,
+  color: number = BLOCK_COLORS[value]
+): Texture | null {
   if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
   const size = GLASS_TEXTURE_LOGICAL_SIZE * SS
@@ -123,8 +138,6 @@ function createGlassBlockTexture(value: BlockValue): Texture | null {
   canvas.height = size
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
-
-  const color = BLOCK_COLORS[value]
   // 本体: セル内の余白 0.75px (論理) を除いた 46.5px 四方 (占有率 96.9%、
   // 隣接ブロックとの隙間は 1.5px)。v3 は 44px (91.7%、隙間 4px) で
   // 「離れ過ぎ」と指摘されたため詰めた。角はサイコロらしく丸める (論理 8px)。
@@ -350,6 +363,22 @@ export function getGlassBlockTexture(value: BlockValue): Texture | null {
   if (cached !== undefined) return cached
   const texture = createGlassBlockTexture(value)
   cache.set(value, texture)
+  return texture
+}
+
+/**
+ * お邪魔ブロックのガラスブロックテクスチャ (Issue #159)。
+ * 値によらずグレー (`GARBAGE_BLOCK_COLOR`) のティントで、数字だけが
+ * 値ごとに変わる。通常ブロックと同じ生成パイプラインを通す。
+ * Canvas が使えない環境では null を返し続ける。
+ */
+export function getGarbageGlassBlockTexture(
+  value: BlockValue
+): Texture | null {
+  const cached = garbageCache.get(value)
+  if (cached !== undefined) return cached
+  const texture = createGlassBlockTexture(value, GARBAGE_BLOCK_COLOR)
+  garbageCache.set(value, texture)
   return texture
 }
 
