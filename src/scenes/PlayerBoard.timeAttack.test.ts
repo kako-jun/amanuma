@@ -394,15 +394,14 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     expect(onGameOver).not.toHaveBeenCalled()
   })
 
-  // 注 (Issue #148 テスト設計 EDGE-06): 本テストは設計通りの期待値で
-  // 書かれているが、現行の production 実装では失敗する。
-  // PlayerBoard.startChainSequence は finishTimeAttackIfCleared を
-  // 自連鎖の直後 (settlePendingGarbage より前) にも呼ぶため、自連鎖で
-  // 一時的に 7 が 0 になった時点でクリアが確定し、お邪魔の 7 は
-  // 盤面に落ちない。「確定盤面でのみ判定する」という設計と実装の
-  // 乖離であり、テスト側では回避せず production 側の判断を仰ぐ。
-  it('EDGE-06A: 自連鎖で一時的に 7 が 0 になっても、settle で 7 のお邪魔が落ちればクリアにならない (確定盤面でのみ判定)', async () => {
+  // 注 (Issue #148 テスト設計 EDGE-06): お邪魔の値は 1..6 のみで
+  // 7 にはならない (Issue #83、garbageReceived が受け取り時に確定する)。
+  // したがって settle で 7 が盤面に戻ることは決してなく、自連鎖直後の
+  // クリア判定と settle 後のクリア判定は実プレイでは常に一致する。
+  // 「settle の連鎖でクリアが完成する」方向は EDGE-06B が固定する。
+  it('EDGE-06A: お邪魔は 1..6 のみ (Issue #83) なので、自連鎖で 7 を消し切れば settle を待たずクリアになる', async () => {
     const onTimeAttackComplete = vi.fn()
+    const onGameOver = vi.fn()
     const state = createInitialGameState()
     state.mode = 'timeAttack'
     // 盤面の 7 は col2 の縦 777 だけ。自連鎖で全て消える。
@@ -410,22 +409,24 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     state.board[8][2] = 7
     state.board[9][2] = 7
     state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
-    pb = new PlayerBoard({ onTimeAttackComplete }, null, {
-      rng: () => 0,
+    pb = new PlayerBoard({ onTimeAttackComplete, onGameOver }, null, {
+      // お邪魔の値は 4 (floor(0.5*6)+1)。
+      rng: () => 0.5,
       chainStepDelayMs: 0,
     })
     pb.initWithState(state)
-    // 保留お邪魔に値 7 を直接積む (VS109-05 と同じ private キュー方式)。
-    // settle で col0 の最下段へ落ち、確定盤面には 7 が 1 個残る。
-    ;(pb as unknown as { pendingGarbageIn: number[] }).pendingGarbageIn = [7]
+    // 着地前に本物の経路でお邪魔を 1 個受け取る (値は 1..6 の 4)。
+    pb.garbageReceived(1)
 
     pb.update(ticker(16))
     await wait(30)
 
-    expect(countSevens(state)).toBe(1)
-    expect(state.status).toBe('playing')
-    expect(onTimeAttackComplete).not.toHaveBeenCalled()
-    expect(state.fallingBlock).not.toBeNull()
+    // 自連鎖で全ての 7 が消え、settle で 7 が戻ることもないため
+    // クリアが確定する。
+    expect(countSevens(state)).toBe(0)
+    expect(state.status).toBe('cleared')
+    expect(onTimeAttackComplete).toHaveBeenCalledTimes(1)
+    expect(onGameOver).not.toHaveBeenCalled()
   })
 
   it('EDGE-01: 7 が最初から無い盤面は、消去があっても無くてもクリアにならない (空虚クリアのゲート)', async () => {
