@@ -103,10 +103,13 @@ function formatClassificationValue(value: unknown): string {
  */
 /**
  * ラン設定 (Issue #108)。モードと難易度は直交する軸として
- * 別々に渡す。省略時は従来通り `puzzle` / `easy` (既定値) になる。
+ * 別々に渡す。省略時は `timeAttack` / `easy` (既定値、Issue #148) になる。
  * 開始盤面そのもの (board / nextBlocks) はモードによらずお題のまま:
- * スコアアタックでも開始盤面は難易度プールのお題を使い、
- * `targetBlocks` は全モードで情報用途のみ (ターゲットとしては無効)。
+ * スコアアタックでも開始盤面は難易度プールのお題を使う。`targetBlocks`
+ * 自体は定義データ側の情報用途のままで GameState には持ち込まない:
+ * タイムアタック (Issue #148) のクリア判定は、盤面に残る 7 の個数
+ * (`countSevens`) が 0 になったことで行う (Issue #83 以前のクリア
+ * 判定と同じ方式。スコアアタックではこの判定自体を行わない)。
  */
 export interface RunConfig {
   mode?: GameMode
@@ -237,7 +240,7 @@ export function buildGameStateFromPuzzle(
     chainCount: 0,
     status: 'playing',
     // ラン設定 (Issue #108): プリミティブのみで保持し、直列化可能に保つ。
-    mode: run?.mode ?? 'puzzle',
+    mode: run?.mode ?? 'timeAttack',
     difficulty: run?.difficulty ?? 'easy',
     elapsedMs: 0,
   }

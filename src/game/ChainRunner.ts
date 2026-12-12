@@ -62,15 +62,6 @@ export interface RunChainOptions {
    * 何も消去がないステップ (ループ終了条件) では呼ばれない。
    */
   onClear?: (positions: Set<number>, chainLevel: number) => void
-  /**
-   * 1 ステップの消去 + 重力解決が終わった直後に呼ばれ、true を返すと
-   * そのステップで連鎖を打ち切る (Issue #108)。
-   *
-   * タイムアタックの 777 達成終了に使う: 達成したステップは最後まで
-   * 解決し (消去・得点・重力は通常通り)、それ以降の連鎖ステップには
-   * 進まない。引数はそのステップの消去位置と連鎖段。
-   */
-  shouldStopAfterStep?: (positions: Set<number>, chainLevel: number) => boolean
 }
 
 /** スコア: 消去 1 セルあたりの点数 (Issue #109 で式を一本化)。 */
@@ -147,9 +138,10 @@ export interface SettleAfterLockOptions {
  * したがって `PlayerBoard.runBoardChain` が本関数を `runChain` の直前に
  * 実行することで、「判定は常に (ロックしたセルについては) 接地した
  * 盤面だけを見る」という不変条件が全ての実運用経路で成立する。
- * タイムアタックの 777 判定 (`mode.ts` の `is777Clear`) は `runChain` の
- * `onClear` が渡す消去位置を読むだけなので、settle 後の接地盤面に対する
- * 結果がそのまま渡り、意味は従来通り保たれる。
+ * タイムアタックのクリア判定 (Issue #148) は、settle 後の接地盤面に
+ * 対して `runChain` が連鎖を実行した後、`PlayerBoard` が
+ * `isTimeAttackCleared` で盤面に残る 7 の有無を見て行う。777 の消去は
+ * 通常の消去として扱われ、それ自体ではクリアにならない。
  */
 export async function settleAfterLock(
   state: GameState,
@@ -221,10 +213,6 @@ export async function runChain(
     while (applyGravityStep(state)) {
       await delay(gravityStepDelayMs)
     }
-
-    // Issue #108: 打ち切り判定 (タイムアタックの 777 達成など)。
-    // ステップの解決が完了したこの時点でだけ判定し、途中では止めない。
-    if (opts.shouldStopAfterStep?.(positions, chainLevel)) break
   }
 
   return { totalClears, chainLevel }

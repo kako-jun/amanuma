@@ -50,11 +50,11 @@ export interface VersusSceneCallbacks {
   /** P2 が勝った直後に呼ばれる。 */
   onP2Win?: () => void
   /**
-   * タイムアタックで P1 が先に 777 を達成して勝った直後に呼ばれる
-   * (Issue #108)。未指定なら `onP1Win` で代替する。
+   * タイムアタックで P1 が先にクリア (7 全消し) して勝った直後に
+   * 呼ばれる (Issue #148)。未指定なら `onP1Win` で代替する。
    */
   onP1TimeAttackWin?: () => void
-  /** タイムアタックで P2 が先に 777 を達成して勝った直後に呼ばれる。 */
+  /** タイムアタックで P2 が先にクリア (7 全消し) して勝った直後に呼ばれる。 */
   onP2TimeAttackWin?: () => void
 }
 
@@ -175,7 +175,7 @@ export class VersusScene extends Container {
           this.transferGarbage(this.p1, this.p2)
         },
         onGameOver: () => this.handleEnd('p1'),
-        // タイムアタック対戦 (Issue #108): 先に 777 を達成した側の勝ち。
+        // タイムアタック対戦 (Issue #148): 先にクリアした側の勝ち。
         onTimeAttackComplete: () => this.handleTimeAttackWin('p1'),
       },
       soundManager,
@@ -497,10 +497,10 @@ export class VersusScene extends Container {
   }
 
   /**
-   * タイムアタックの 777 先着達成で勝敗を確定する (Issue #108)。
+   * タイムアタックの先着クリアで勝敗を確定する (Issue #148)。
    *
    * gameover の先着確定と同じく、2 盤面の終了通知はイベントループ上で
-   * 逐次発火するため先着で勝者が確定し、同時達成は観測できない
+   * 逐次発火するため先着で勝者が確定し、同時クリアは観測できない
    * (Issue #60 の不変条件と同じ)。スコアアタック対戦は本経路を使わず、
    * 従来通り相手の gameover のみで決まる。
    */

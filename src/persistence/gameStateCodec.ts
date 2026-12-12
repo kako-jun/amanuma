@@ -16,6 +16,11 @@
  * バージョンを 2 → 3 に上げた。v2 形式は破棄せず、読み込み時に新形式へ
  * 移行する (数値キュー → 1 セルピース、単一はみ出し → row -1 の
  * はみ出しセル 1 個、cells を持たない fallingBlock → 1 セルピース)。
+ * Issue #148 でモードが 2 値 (timeAttack / scoreAttack) に整理され、
+ * 旧 `'puzzle'` モードは廃止された。形式バージョンは上げず、読み込み時に
+ * `mode: 'puzzle'` を `'timeAttack'` へ移行する (追加・読み替えのみの
+ * 非破壊変更のため。#133 の「つづきから」候補も本 codec を通るため、
+ * 旧 puzzle セーブはそのまま timeAttack として再開できる)。
  *
  * URL クエリ (`?state=...`) に載せる前提のため、出力は `encodeURIComponent` 済みの
  * URL セーフな文字列にする。`deserializeGameState` は対称に `decodeURIComponent` する。
@@ -478,18 +483,18 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
   // 扱わず不正値として棄却する — null を「無し」として受け入れるのは
   // はみ出し系フィールド (overflowCells / 旧 overflowBlock) のみであり、
   // ラン設定 3 フィールドとは方針が異なる (TD108-SER-02 で固定)。
-  const VALID_MODES: readonly GameMode[] = [
-    'puzzle',
-    'timeAttack',
-    'scoreAttack',
-  ]
+  const VALID_MODES: readonly GameMode[] = ['timeAttack', 'scoreAttack']
   const VALID_DIFFICULTIES: readonly GameDifficulty[] = [
     'easy',
     'normal',
     'hard',
   ]
+  // Issue #148: 旧 `'puzzle'` は検証では受理し、下の復元時に
+  // `'timeAttack'` へ読み替える (移行読み込み)。それ以外の不正値は
+  // 従来通り全体を棄却する。
   if (
     mode !== undefined &&
+    mode !== 'puzzle' &&
     (typeof mode !== 'string' || !VALID_MODES.includes(mode as GameMode))
   ) {
     return null
@@ -521,7 +526,10 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     status: status as GameStatus,
   }
   if (validatedOverflow.length > 0) restored.overflowCells = validatedOverflow
-  if (mode !== undefined) restored.mode = mode as GameMode
+  if (mode !== undefined) {
+    // Issue #148 移行: 旧 'puzzle' セーブは timeAttack として復元する。
+    restored.mode = mode === 'puzzle' ? 'timeAttack' : (mode as GameMode)
+  }
   if (difficulty !== undefined) {
     restored.difficulty = difficulty as GameDifficulty
   }

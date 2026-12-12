@@ -487,6 +487,10 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
   /** 1 ステップで 7+7+7 (N=3) が消える局面。着地ブロックは col=4。 */
   function oneStepChainState(): GameState {
     const state = freshState()
+    // Issue #148: お邪魔送信タイミングの意図はモード非依存のエンドレス
+    // 局面。既定が timeAttack になり 7 全消しで勝敗が確定してしまう
+    // ため、scoreAttack を明示する。
+    state.mode = 'scoreAttack'
     state.board[7][2] = 7
     state.board[8][2] = 7
     state.board[9][2] = 7
@@ -500,6 +504,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
    */
   function twoStepChainState(): GameState {
     const state = freshState()
+    state.mode = 'scoreAttack' // Issue #148: oneStepChainState と同じ理由。
     state.board[7][1] = 7
     state.board[8][1] = 7
     state.board[9][1] = 7
@@ -583,6 +588,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
     const p1State = oneStepChainState() // N=3 → 1 個送る側。
     const p2State = freshState()
+    p2State.mode = 'scoreAttack' // Issue #148: 送信側と同じくエンドレス局面。
     // P2 側も実連鎖中にする (3+4 の 1 ステップ連鎖)。
     p2State.board[9][0] = 3
     p2State.board[9][1] = 4
@@ -663,6 +669,10 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
   /** 盤面の 7 が 7+7+7 で全て消える局面 (QA83-13 系と同型)。 */
   function sevenAllClearState(): GameState {
     const state = freshState()
+    // Issue #148 (SA-04): 「7 全消しでも勝敗が決まらない」のは
+    // スコアアタック対戦の仕様。timeAttack では先着クリアが勝ちに
+    // なるため、scoreAttack を明示する。
+    state.mode = 'scoreAttack'
     state.board[7][2] = 7
     state.board[8][2] = 7
     state.board[9][2] = 7
@@ -670,7 +680,7 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
     return state
   }
 
-  it('QA83-18: 両盤面とも実連鎖で 7 を全消ししても settled せず勝敗コールバックは 0 回', async () => {
+  it('SA-04 (旧 QA83-18): スコアアタック対戦では両盤面とも実連鎖で 7 を全消ししても settled せず勝敗コールバックは 0 回', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     scene = new VersusScene({ onP1Win, onP2Win }, null, {
@@ -708,6 +718,7 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
     })
     const p1State = sevenAllClearState()
     const p2State = freshState()
+    p2State.mode = 'scoreAttack' // Issue #148: SA-04 と同じエンドレス対戦。
     // P2: はみ出しが連鎖で救済されず残る水面ルール局面 (まだ駆動しない)。
     // 第 1 段階で P1 のお邪魔が飛んでくるが、Issue #83 の保留キュー化により
     // paused 中でも盤面へは書かれずキューに積まれるだけなので、盤面の局面は
@@ -1254,6 +1265,12 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   it('VS87-21: restart 後に新盤面で始まった連鎖の isChaining を、旧連鎖の継続が落とさない (レビュー S2)', async () => {
     scene = new VersusScene({}, null, { chainStepDelayMs: 100 })
     const p1State = twoStepChainState()
+    // Issue #148: 本テストの意図 (restart と連鎖継続の所有権) は
+    // モード非依存。twoStepChainState は 7 を全消しするため、既定の
+    // timeAttack ではクリアで次スポーンしなくなり意図が崩れる。
+    // 共有フィクスチャ自体は VS87-04 / VS87-20 も使うため触らず、
+    // ここで使う state にだけ scoreAttack を明示する。
+    p1State.mode = 'scoreAttack'
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
 
@@ -1264,6 +1281,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     // 新盤面は着地寸前のブロックを持つ 2 ステップ連鎖局面にする
     // (restart の spawnNextBlock は fallingBlock 既存なら no-op)。
     const nextP1 = twoStepChainState()
+    nextP1.mode = 'scoreAttack' // 同上 (VS87-21 の盤面だけに明示)。
     const nextP2 = freshState()
     const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
     scene.setRestartSource({ build })
@@ -2161,7 +2179,15 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
 
   it('VS109-03: 共有の経過時間はプレイ中だけ進み、勝敗確定で止まる', () => {
     scene = new VersusScene({})
-    scene.initWithStates(freshState(), freshState())
+    // Issue #148: 本テストの意図は内部時計経路 (決着で止まる)。
+    // 既定が timeAttack になると表示は state 駆動になり、決着後も
+    // プレイ中盤面の elapsedMs に追随してしまうため、内部時計経路の
+    // 残る scoreAttack を明示する (state 駆動の追随は VS108-TIME-02)。
+    const vs109p1 = freshState()
+    vs109p1.mode = 'scoreAttack'
+    const vs109p2 = freshState()
+    vs109p2.mode = 'scoreAttack'
+    scene.initWithStates(vs109p1, vs109p2)
     const { timeDisplay } = displays(scene)
 
     scene.update(ticker(61_000))
