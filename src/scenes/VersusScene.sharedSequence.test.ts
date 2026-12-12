@@ -24,6 +24,7 @@ import { VersusScene, type VersusSceneCallbacks } from './VersusScene'
 import type { PlayerBoard } from './PlayerBoard'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { AIR_PHASE_MS } from '../game/spawn'
+import { LOCK_DELAY_MS } from '../game/lockDelay'
 import { buildGameStateFromPuzzle, type RunConfig } from '../data/loadPuzzle'
 import type { PuzzleDefinition } from '../types/Puzzle'
 import {
@@ -152,7 +153,8 @@ async function driveLandingCycle(
   // 差し替え直後は盤面側の空中フェーズタイマーが残っているため、
   // まず満了させる (この update ではブロックは動かない)。
   board.update(ticker(AIR_PHASE_MS))
-  board.update(ticker(16)) // 着地 → 連鎖シーケンス開始。
+  board.update(ticker(16)) // 着地 (Issue #141 のロックディレイ始動)。
+  board.update(ticker(LOCK_DELAY_MS)) // 猶予満了 → 固定 → 連鎖シーケンス開始。
   await waitForCondition(
     () =>
       state.fallingBlock !== null &&
@@ -542,7 +544,8 @@ describe('VersusScene の共有配布列 (Issue #147)', () => {
     chainState.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
     scene.initWithStates(chainState, freshState())
 
-    scene.p1.update(ticker(16)) // 着地 → 2 ステップ連鎖開始。
+    scene.p1.update(ticker(16)) // 着地 (Issue #141 のロックディレイ始動)。
+    scene.p1.update(ticker(LOCK_DELAY_MS)) // 猶予満了 → 固定 → 2 ステップ連鎖開始。
     // 1 段目が発火し、お邪魔 1 個が P2 へ届いた時点でステップ間にいる。
     await waitForCondition(() => scene.p2.getPendingGarbageIn().length === 1)
     expect(isChaining(scene.p1)).toBe(true)

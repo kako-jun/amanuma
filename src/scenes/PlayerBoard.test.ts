@@ -21,6 +21,7 @@ import { BubbleParticleSystem } from './effects/BubbleParticleSystem'
 import { SplashDropletSystem } from './effects/SplashDropletSystem'
 import { WaterSurface } from './effects/WaterSurface'
 import { AIR_PHASE_MS, SPAWN_ROW } from '../game/spawn'
+import { LOCK_DELAY_MS } from '../game/lockDelay'
 import { freeFallVelocityAtRow } from '../physics/UnderwaterPhysics'
 import { findClearablePositions, findLandingRow } from '../game/board'
 import type { SoundManager } from '../audio/SoundManager'
@@ -5163,6 +5164,8 @@ describe('PlayerBoard の乱数源分離 (Issue #147)', () => {
   ): Promise<void> {
     const prev = state.fallingBlock
     board.update(ticker(16))
+    // Issue #141 のロックディレイを満了させて固定 → 連鎖 → スポーンへ進める。
+    board.update(ticker(LOCK_DELAY_MS))
     await waitFor(
       () =>
         state.fallingBlock !== null &&
