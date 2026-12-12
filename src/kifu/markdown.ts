@@ -72,9 +72,13 @@ export function renderKifuMarkdown(record: KifuRecord): string {
       m.cleared > 0
         ? `${m.cleared}個消去 / ${m.chains}連鎖 / +${m.score}点`
         : `消去なし / +${m.score}点`
+    // お邪魔落下は試行ごとに「値@列」を並べ、試行の区切りは ` | `。
+    const droppedLabel = m.garbageDropped
+      .map(attempt => attempt.map(([v, c]) => `${v}@${c}列`).join(','))
+      .join(' | ')
     const garbage =
       record.versus && (m.garbageSent > 0 || m.garbageDropped.length > 0)
-        ? ` / お邪魔 送信${m.garbageSent} 落下[${m.garbageDropped.join(',')}]`
+        ? ` / お邪魔 送信${m.garbageSent} 落下[${droppedLabel}]`
         : ''
     lines.push(
       `${i + 1}.${playerLabel} ${pieceLabel} を ${m.col} 列目に配置 (行 ${m.row}) — ${outcome}${garbage}`

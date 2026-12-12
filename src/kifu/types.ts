@@ -29,6 +29,16 @@ export const KIFU_VERSION = 1
  */
 export type KifuCellTriple = readonly [BlockValue, number, number]
 
+/**
+ * お邪魔 1 個の配置記録: `[値, 割り当てられた列]`。
+ *
+ * セルのタプルと同じく、YAML 上で簡潔に書けるタプル形式を正典とする。
+ * 列まで記録するのは、実プレイの列割り当て (キューのインデックス順の
+ * 列巡回) が「配置できなかった値」を読み飛ばすため、値の並びだけでは
+ * 再生時に別の列へ落ちてしまうからである (PR #171 レビュー round 3)。
+ */
+export type KifuGarbagePlacement = readonly [BlockValue, number]
+
 /** 配られたピース 1 個の記録。スポーン時の向き (正規形) で保持する。 */
 export interface KifuPiece {
   shape: PieceShape
@@ -63,10 +73,16 @@ export interface KifuMove {
   /** 対戦: この手で相手へ送ったお邪魔の個数。シングルでは 0。 */
   garbageSent: number
   /**
-   * 対戦: この手のターン境界で自分の盤面へ落ちたお邪魔の値の並び。
-   * シングル / 落下が無ければ空配列。
+   * 対戦: この手のターン境界で自分の盤面へ落ちたお邪魔の配置。
+   *
+   * settle 試行 (配置 → 連鎖 → 未配置分の再配置、の 1 周) ごとの
+   * リストであり、各試行は配置順の `[値, 列]` ペアの並び。試行の
+   * 境界と列の両方を保持しないと、配置できなかった値がある手で
+   * 再生の列割り当てが実プレイとずれる。シングル / 落下が無ければ
+   * 空配列。盤内に入らなかった値は含まれない (後で配置された手に
+   * 記録される)。
    */
-  garbageDropped: BlockValue[]
+  garbageDropped: KifuGarbagePlacement[][]
 }
 
 /** 対戦結果の種別。規約は `docs/kifu.md` 参照。 */

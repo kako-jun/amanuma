@@ -135,8 +135,8 @@ export class GameScene {
           this.kifuRecorder.closePending(0, this.board.getState()?.score ?? 0)
           this.kifuRecorder.recordSpawn(0, queuedPieceToKifu(piece))
         },
-        onGarbageDropped: values => {
-          this.kifuRecorder.recordGarbageDropped(0, values)
+        onGarbageDropped: placements => {
+          this.kifuRecorder.recordGarbageDropped(0, placements)
         },
       },
       soundManager

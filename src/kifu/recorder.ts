@@ -12,19 +12,20 @@
  * その手のスコアとして記録する。
  */
 import type {
-  BlockValue,
   GameDifficulty,
   GameMode,
   PieceCell,
   QueuedPiece,
 } from '../types/GameState'
 import { inferPieceShape } from '../game/piece'
+import type { GarbagePlacement } from '../game/garbage'
 
 export { inferPieceShape }
 import {
   KIFU_FORMAT,
   KIFU_VERSION,
   type KifuCellTriple,
+  type KifuGarbagePlacement,
   type KifuMove,
   type KifuPiece,
   type KifuRecord,
@@ -63,7 +64,7 @@ interface PendingMove {
   chains: number
   scoreBefore: number
   garbageSent: number
-  garbageDropped: BlockValue[]
+  garbageDropped: KifuGarbagePlacement[][]
 }
 
 export class KifuRecorder {
@@ -166,11 +167,25 @@ export class KifuRecorder {
     p.garbageSent += count
   }
 
-  /** 自分の盤面へ落ちたお邪魔の値を観測する (ターン境界)。 */
-  recordGarbageDropped(player: number, values: readonly BlockValue[]): void {
+  /**
+   * 自分の盤面へ落ちたお邪魔を観測する (ターン境界)。
+   *
+   * settle 試行ごとに 1 回呼ばれ、その試行で配置された (値, 列) の
+   * 並びを 1 試行分としてそのまま積む。試行の境界と列を落とすと、
+   * 配置できなかった値がある手で再生が実プレイとずれるため、
+   * 値だけに潰してはいけない (PR #171 レビュー round 3)。
+   */
+  recordGarbageDropped(
+    player: number,
+    placements: readonly GarbagePlacement[]
+  ): void {
     const p = this.pending[player]
-    if (!p) return
-    p.garbageDropped.push(...values)
+    if (!p || placements.length === 0) return
+    p.garbageDropped.push(
+      placements.map(
+        pl => [pl.value, pl.col] as unknown as KifuGarbagePlacement
+      )
+    )
   }
 
   /**
@@ -192,7 +207,7 @@ export class KifuRecorder {
       chains: p.chains,
       score: Math.max(0, currentScore - p.scoreBefore),
       garbageSent: p.garbageSent,
-      garbageDropped: [...p.garbageDropped],
+      garbageDropped: p.garbageDropped.map(attempt => [...attempt]),
     })
   }
 

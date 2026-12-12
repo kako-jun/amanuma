@@ -5,22 +5,22 @@
  * (着地計算 → ロック → ロック直後 settle → 連鎖 → お邪魔落下 → 連鎖)
  * で再シミュレーションする。実プレイ側の対応箇所は
  * `PlayerBoard` のロックパス + `startChainSequence` で、お邪魔配置は
- * 共有の純粋関数 `dropGarbageValues` を使う。待機時間はすべて 0 に
- * して即時に完了させる (演出は再生の対象ではない)。
+ * 共有の純粋関数 `placeGarbageValueAtColumn` を使う。待機時間はすべて
+ * 0 にして即時に完了させる (演出は再生の対象ではない)。
  *
  * 決定的であることが要件: 同じ棋譜からは常に同じ最終盤面・スコアが
  * 再現されなければならない。乱数は一切使わない (配られたピースと
- * 落ちたお邪魔の値はすべて記録に含まれる)。
+ * 落ちたお邪魔の値・列はすべて記録に含まれる)。
  */
 import type { GameState, PieceCell } from '../types/GameState'
 import { lockFallingBlock } from '../game/board'
 import { runChain, settleAfterLock } from '../game/ChainRunner'
-import { dropGarbageValues } from '../game/garbage'
+import { placeGarbageValueAtColumn } from '../game/garbage'
 import { is777Clear, isTimeAttack } from '../game/mode'
 import { SPAWN_ROW } from '../game/spawn'
 import { pieceMaxDRow } from '../game/piece'
 import { createStateFromBoardRows, encodeBoardRows } from './boardCodec'
-import type { KifuMove, KifuRecord } from './types'
+import type { KifuGarbagePlacement, KifuMove, KifuRecord } from './types'
 
 /** 1 手ぶんの再計算結果 (記録との照合用)。 */
 export interface ComputedMoveOutcome {
@@ -28,6 +28,8 @@ export interface ComputedMoveOutcome {
   chains: number
   score: number
   garbageSent: number
+  /** 再生で実際に配置できたお邪魔 (記録と同じ試行 × [値, 列] 構造)。 */
+  garbageDropped: KifuGarbagePlacement[][]
 }
 
 /** リプレイ結果。 */
@@ -64,9 +66,10 @@ const NO_DELAY = { stepDelayMs: 0, gravityStepDelayMs: 0 } as const
  *    お邪魔送信量 (実プレイと同じ `floor(消去数 / 3)`、対戦のみ) を
  *    集計。タイムアタックの 777 達成ステップでは実プレイ
  *    (`PlayerBoard`) と同じく連鎖を打ち切り、お邪魔落下へ進まない。
- * 4. 記録された `garbageDropped` を `dropGarbageValues` で落とし、
- *    実プレイの settle と同じく「配置 → 連鎖 → 未配置分の再配置」を
- *    有界回数繰り返す。その連鎖の消去も同じ手の結果に集計する。
+ * 4. 記録された `garbageDropped` の試行を順に再現する: 各試行の
+ *    (値, 列) を共有の配置関数 `placeGarbageValueAtColumn` でその列へ
+ *    落とし、実プレイの settle と同じく試行ごとに連鎖を解決してから
+ *    次の試行へ進む。その連鎖の消去も同じ手の結果に集計する。
  * 5. 全プレイヤーの局面スナップショットを記録する。
  */
 export async function simulateKifu(
@@ -114,6 +117,7 @@ async function applyRecordedMove(
   let cleared = 0
   let chains = 0
   let garbageSent = 0
+  const computedGarbageDropped: KifuGarbagePlacement[][] = []
   // タイムアタックの 777 達成 (Issue #108)。PlayerBoard と同じく
   // onClear (消去直前・消去前の盤面) で検知し、そのステップで
   // 連鎖を打ち切る。
@@ -179,15 +183,26 @@ async function applyRecordedMove(
     // 次スポーンのいずれよりも前に終了が確定する。
     state.status = 'cleared'
   } else {
-    // お邪魔落下 (ターン境界)。実プレイの settlePendingGarbage と同じ
-    // 有界ループ: 配置できたら連鎖を解決し、空きができれば残りを再配置。
-    let remaining = [...move.garbageDropped]
-    const maxAttempts = remaining.length + 1
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      if (remaining.length === 0) break
-      const result = dropGarbageValues(state, remaining)
-      remaining = result.unplaced
-      if (result.placedValues.length === 0) break
+    // お邪魔落下 (ターン境界)。実プレイの settlePendingGarbage と
+    // 同じく「試行ごとに配置 → 連鎖」を繰り返すが、配置は記録された
+    // (値, 列) をそのまま使う: 実プレイの列割り当てはキューの
+    // インデックス順の巡回で、配置できなかった値は読み飛ばされる
+    // ため、値の並びから列を再導出すると別の列へ落ちてしまう
+    // (PR #171 レビュー round 3)。着地計算は実プレイと共有の
+    // placeGarbageValueAtColumn が担う。
+    for (const attempt of move.garbageDropped) {
+      const placedAttempt: KifuGarbagePlacement[] = []
+      for (const [value, col] of attempt) {
+        if (placeGarbageValueAtColumn(state, value, col)) {
+          placedAttempt.push([value, col] as KifuGarbagePlacement)
+        }
+      }
+      computedGarbageDropped.push(placedAttempt)
+      // 実プレイは「1 個も配置できなかった試行」で settle を打ち切る
+      // (連鎖も走らない)。記録上の試行はすべて 1 個以上配置できた
+      // はずなので、ここに来るのは再生が実プレイからずれた場合だけ
+      // であり、打ち切りも含めて実プレイの規則通りに振る舞う。
+      if (placedAttempt.length === 0) break
       await runChain(state, chainOptions)
     }
     if (timeAttackCompleted) state.status = 'cleared'
@@ -198,6 +213,7 @@ async function applyRecordedMove(
     chains,
     score: state.score - scoreBefore,
     garbageSent,
+    garbageDropped: computedGarbageDropped,
   }
 }
 
@@ -218,8 +234,8 @@ export interface KifuVerification {
 }
 
 /**
- * 棋譜を再生し、再計算結果 (各着手の消去・連鎖・スコア・お邪魔送信、
- * 最終盤面、最終スコア) を記録と照合する。
+ * 棋譜を再生し、再計算結果 (各着手の消去・連鎖・スコア・お邪魔送信・
+ * お邪魔配置、最終盤面、最終スコア) を記録と照合する。
  */
 export async function verifyKifu(
   record: KifuRecord
@@ -231,9 +247,10 @@ export async function verifyKifu(
     const computed = simulation.computedOutcomes[i]
     // garbageSent は対戦でのみ意味を持つ (シングルでは送信自体が
     // 無く、記録値・再計算値とも常に 0 のため照合対象外)。
-    const fields: (keyof ComputedMoveOutcome)[] = record.versus
-      ? ['cleared', 'chains', 'score', 'garbageSent']
-      : ['cleared', 'chains', 'score']
+    const fields: ('cleared' | 'chains' | 'score' | 'garbageSent')[] =
+      record.versus
+        ? ['cleared', 'chains', 'score', 'garbageSent']
+        : ['cleared', 'chains', 'score']
     for (const field of fields) {
       if (computed[field] !== move[field]) {
         mismatches.push({
@@ -244,8 +261,22 @@ export async function verifyKifu(
         })
       }
     }
-    // garbageDropped は再生への入力として使うため照合対象外
-    // (落下した結果は最終盤面の照合に現れる)。
+    // garbageDropped は再生への入力でもあるが、再生で実際に配置
+    // できた試行 × (値, 列) と記録を構造ごと照合する: 記録された
+    // 配置が再生局面では配置できない (= 再生が実プレイからずれて
+    // いる) 場合に、最終盤面の差異だけでなくこのフィールドでも
+    // 不一致として現れる。
+    if (
+      JSON.stringify(computed.garbageDropped) !==
+      JSON.stringify(move.garbageDropped)
+    ) {
+      mismatches.push({
+        moveIndex: i,
+        field: 'garbageDropped',
+        expected: move.garbageDropped,
+        actual: computed.garbageDropped,
+      })
+    }
   })
 
   simulation.finalStates.forEach((state, p) => {

@@ -239,8 +239,8 @@ export class VersusScene extends Container {
           this.kifuRecorder.closePending(0, this.p1.getState()?.score ?? 0)
           this.kifuRecorder.recordSpawn(0, queuedPieceToKifu(piece))
         },
-        onGarbageDropped: values => {
-          this.kifuRecorder.recordGarbageDropped(0, values)
+        onGarbageDropped: placements => {
+          this.kifuRecorder.recordGarbageDropped(0, placements)
         },
       },
       soundManager,
@@ -278,8 +278,8 @@ export class VersusScene extends Container {
           this.kifuRecorder.closePending(1, this.p2.getState()?.score ?? 0)
           this.kifuRecorder.recordSpawn(1, queuedPieceToKifu(piece))
         },
-        onGarbageDropped: values => {
-          this.kifuRecorder.recordGarbageDropped(1, values)
+        onGarbageDropped: placements => {
+          this.kifuRecorder.recordGarbageDropped(1, placements)
         },
       },
       soundManager,

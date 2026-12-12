@@ -53,7 +53,7 @@ import {
   type LockedCell,
 } from '../game/board'
 import { runChain, settleAfterLock } from '../game/ChainRunner'
-import { dropGarbageValues } from '../game/garbage'
+import { dropGarbageValues, type GarbagePlacement } from '../game/garbage'
 import {
   lockDelayOnRestore,
   refreshLockDelayOnAction,
@@ -144,10 +144,13 @@ export interface PlayerBoardCallbacks {
   onPieceSpawned?: (piece: QueuedPiece) => void
   /**
    * 保留お邪魔がターン境界で盤面へ実際に落ちた際に呼ばれる
-   * (Issue #168、棋譜記録用)。引数は盤内に入った値の並び (配置順)。
-   * 盤内に入らなかった分は含まれない。
+   * (Issue #168、棋譜記録用)。settle 試行 (配置 → 連鎖 → 再配置の
+   * 1 周) ごとに 1 回発火し、引数はその試行で盤内に入った配置
+   * (値 + 割り当て列、配置順)。盤内に入らなかった分は含まれない。
+   * 試行の境界と列まで観測するのは、値の並びだけでは再生時に
+   * 列割り当てが再現できないため (PR #171 レビュー round 3)。
    */
-  onGarbageDropped?: (values: readonly BlockValue[]) => void
+  onGarbageDropped?: (placements: readonly GarbagePlacement[]) => void
 }
 
 /**
@@ -1131,9 +1134,10 @@ export class PlayerBoard extends Container {
     // 配置規則の実体は純粋関数 `dropGarbageValues` (src/game/garbage.ts)
     // に一本化されている (棋譜リプレイと共有するため, Issue #168)。
     const result = dropGarbageValues(state, queue)
-    // 棋譜記録 (Issue #168): 盤内に入った値だけを観測する。
-    if (result.placedValues.length > 0) {
-      this.callbacks.onGarbageDropped?.(result.placedValues)
+    // 棋譜記録 (Issue #168): この試行で盤内に入った配置 (値 + 列) を
+    // 試行単位で観測する。
+    if (result.placements.length > 0) {
+      this.callbacks.onGarbageDropped?.(result.placements)
     }
     return { placed: result.placedValues.length, unplaced: result.unplaced }
   }

@@ -25,6 +25,7 @@ import {
   KIFU_FORMAT,
   KIFU_VERSION,
   type KifuCellTriple,
+  type KifuGarbagePlacement,
   type KifuMove,
   type KifuPiece,
   type KifuRecord,
@@ -53,6 +54,15 @@ function inlineNumberArray(values: readonly number[]): string {
 
 function inlineCells(cells: readonly KifuCellTriple[]): string {
   return `[${cells.map(c => `[${c[0]}, ${c[1]}, ${c[2]}]`).join(', ')}]`
+}
+
+function inlineGarbageDropped(
+  attempts: readonly (readonly KifuGarbagePlacement[])[]
+): string {
+  const inner = attempts
+    .map(attempt => `[${attempt.map(p => `[${p[0]}, ${p[1]}]`).join(', ')}]`)
+    .join(', ')
+  return `[${inner}]`
 }
 
 function quote(s: string): string {
@@ -112,7 +122,7 @@ export function serializeKifuYaml(record: KifuRecord): string {
       out.push(`    chains: ${m.chains}`)
       out.push(`    score: ${m.score}`)
       out.push(`    garbageSent: ${m.garbageSent}`)
-      out.push(`    garbageDropped: ${inlineNumberArray(m.garbageDropped)}`)
+      out.push(`    garbageDropped: ${inlineGarbageDropped(m.garbageDropped)}`)
     }
   }
 
@@ -456,13 +466,36 @@ export function parseKifuYaml(text: string): KifuRecord {
     }
     // garbageDropped は他の着手フィールドと同様に必須 (レコーダ /
     // エミッタは常時書き出す。シングルでも空配列で書かれる)。
-    const garbageDropped = asArray(
+    // 形は settle 試行ごとの [値, 列] ペアのリスト。値はお邪魔の
+    // 範囲 (1〜6)、列は盤面内 (0 <= col < cols) を検証する。
+    const garbageDropped: KifuGarbagePlacement[][] = asArray(
       rec.garbageDropped,
       `moves[${i}].garbageDropped`
-    ).map((g, j) => {
-      const gv = asInt(g, `moves[${i}].garbageDropped[${j}]`, 1)
-      if (gv > 6) fail('garbage values must be <= 6')
-      return gv as BlockValue
+    ).map((attemptRaw, a) => {
+      const attempt = asArray(attemptRaw, `moves[${i}].garbageDropped[${a}]`)
+      return attempt.map((pairRaw, j) => {
+        const pair = asArray(pairRaw, `moves[${i}].garbageDropped[${a}][${j}]`)
+        if (pair.length !== 2) {
+          fail(
+            `moves[${i}].garbageDropped[${a}][${j}] must be a [value, col] pair`
+          )
+        }
+        const gv = asInt(
+          pair[0],
+          `moves[${i}].garbageDropped[${a}][${j}][0]`,
+          1
+        )
+        if (gv > 6) fail('garbage values must be <= 6')
+        const col = asInt(
+          pair[1],
+          `moves[${i}].garbageDropped[${a}][${j}][1]`,
+          0
+        )
+        if (col >= cols) {
+          fail(`moves[${i}].garbageDropped[${a}][${j}][1] must be < cols`)
+        }
+        return [gv as BlockValue, col] as KifuGarbagePlacement
+      })
     })
     return {
       player,
