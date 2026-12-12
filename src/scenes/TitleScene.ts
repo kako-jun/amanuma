@@ -306,7 +306,7 @@ export class TitleScene extends Container {
       this.addMenuImageItem(defs[i].action, cy)
     }
 
-    // --- 選択段 (Issue #108): モード / 難易度 / はじめる / もどる ---
+    // --- 選択段 (Issue #108、種類行は Issue #187): モード / 難易度 / 種類 / はじめる / もどる ---
     // 動的な値を含むため従来通りの素テキスト行 (ボタン枠は付けない)。
     // モード行・難易度行はタップするたびに次の値へ循環する。
     const setupDefs: {
