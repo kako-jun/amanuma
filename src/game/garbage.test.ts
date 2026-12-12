@@ -303,6 +303,54 @@ describe('お邪魔由来マーク: はみ出し→盤面の輸送と境界 (Iss
     expect(isGarbageBoardCell(state, 1, 0)).toBe(false)
   })
 
+  it('G159-R01: clearCells で最後のマークが消えると garbageCells フィールド自体が取り除かれる', () => {
+    const state = makeState(['34.', '...', '...'])
+    markGarbageBoardCell(state, 0, 0)
+    expect(state.garbageCells).toBeDefined()
+    expect(clearCells(state, new Set([0]))).toBe(1)
+    // 全 false グリッドを残さず、マークを持ったことのない局面と同じ形になる。
+    expect(state.garbageCells).toBeUndefined()
+    expect(state && 'garbageCells' in state).toBe(false)
+  })
+
+  it('G159-R02: マークが 1 つ残る場合はグリッドは保持される', () => {
+    const state = makeState(['34.', '...', '...'])
+    markGarbageBoardCell(state, 0, 0)
+    markGarbageBoardCell(state, 0, 1)
+    expect(clearCells(state, new Set([0]))).toBe(1)
+    expect(state.garbageCells).toBeDefined()
+    expect(markedCells(state)).toEqual([[0, 1]])
+  })
+
+  it('G159-R03: applyGravity の列書き戻しで最後のマークが消えるとグリッドは取り除かれる', () => {
+    // 空セルへのマーク (live 局面では通常あり得ないが、重力の書き戻しは
+    // 値のあるセルだけを運ぶため、このマークは書き戻しで消える)。
+    // 書き戻し結果が全 false ならグリッド自体を残さないことを固定する。
+    const state = makeState(['3..', '...', '4..'])
+    markGarbageBoardCell(state, 0, 1) // 空セル (0,1) へのマーク
+    expect(state.garbageCells).toBeDefined()
+    applyGravity(state)
+    expect(state.board[1][0]).toBe(3)
+    expect(state.board[2][0]).toBe(4)
+    expect(markedCells(state)).toEqual([])
+    expect(state.garbageCells).toBeUndefined()
+  })
+
+  it('G159-R04: 最後のマークを消去した後の重力でもグリッドは復活しない', () => {
+    // K01 と同じ消去 → 重力の流れで、live 局面の形 (フィールド不在) が
+    // 重力後も保たれることを固定する。
+    const state = makeState(['5..', '4..', '3..'])
+    markGarbageBoardCell(state, 2, 0)
+    const positions = new Set([1 * state.cols + 0, 2 * state.cols + 0])
+    expect(clearCells(state, positions)).toBe(2)
+    expect(state.garbageCells).toBeUndefined()
+    applyGravity(state)
+    expect(state.board[2][0]).toBe(5)
+    expect(state.garbageCells).toBeUndefined()
+    expect(applyGravityStep(state)).toBe(false)
+    expect(state.garbageCells).toBeUndefined()
+  })
+
   it('G159-E05: isGarbageBoardCell は空セル・負の行・範囲外座標でも throw せず false を返す', () => {
     const state = makeState(['3..', '...', '...'])
     markGarbageBoardCell(state, 0, 0)

@@ -471,6 +471,13 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
   // 同寸法 (rows × cols) の boolean 二次元配列でなければ棄却する。
   // 復元結果には true が 1 つでもある場合のみ含める (全 false の
   // グリッドは「マーク無し」と同一視し、往復同一性を保つ)。
+  // 空セル (board が null) への true マークは意味的に矛盾するため棄却
+  // する (PR #167 レビュー nit): マークは実在するセルの属性であり、
+  // 対応するセルが無いマークは「マーク無し」と等価な表現ではない。
+  // 正規化 (落として受理) するのは全 false グリッドや
+  // OverflowCell.garbage: false のような等価な別表現だけであり、
+  // 寸法不整合・型違い・はみ出しの重複など他の意味的不整合と同じく、
+  // 矛盾したマークはセーブ全体を棄却する。
   let validatedGarbage: boolean[][] | null = null
   if (garbageCells !== undefined && garbageCells !== null) {
     if (!Array.isArray(garbageCells) || garbageCells.length !== rowsN) {
@@ -484,7 +491,10 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
       const validatedGrow: boolean[] = []
       for (let c = 0; c < colsN; c++) {
         if (typeof grow[c] !== 'boolean') return null
-        if (grow[c]) anyGarbage = true
+        if (grow[c]) {
+          if (validatedBoard[r][c] === null) return null
+          anyGarbage = true
+        }
         validatedGrow.push(grow[c])
       }
       validatedGarbage.push(validatedGrow)

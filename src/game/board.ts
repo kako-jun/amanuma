@@ -61,7 +61,12 @@ export function overflowCellsOf(state: GameState): readonly OverflowCell[] {
 // (設計の詳細は GameState.garbageCells の JSDoc 参照)。以下の移動系関数は
 // 全て値とマークを対で運ぶ。マークが一切無い局面ではグリッド自体を
 // 作らない (フィールドの有無による往復同一性を崩さないため、
-// はみ出しフィールドと同じ方針)。
+// はみ出しフィールドと同じ方針)。同じ理由で、マークを消す操作の結果
+// グリッドが全 false になったら、その場でグリッド自体を取り除く
+// (`setGarbageMark` の false 経路が一元的に行う — PR #167 レビュー nit)。
+// これにより「マーク無しの live 局面」は、グリッドを持ったことがあるか
+// どうかにかかわらず常にフィールド不在の形になり、codec の decode 側
+// 正規化 (全 false → フィールド無し) と live 側で形が一致する。
 
 /** (row, col) の盤面セルがお邪魔由来か。mutate しない。 */
 export function isGarbageBoardCell(
@@ -95,9 +100,36 @@ export function markGarbageBoardCell(
 }
 
 /**
+ * グリッドが全 false なら、グリッド自体を取り除く。mutate する。
+ * マークを消す全ての経路は `setGarbageMark` の false 経路を通るため、
+ * ここで一元的に剪定すれば、最後のマークが消えた局面は常に
+ * 「グリッドを持ったことのない局面」と同じ形 (フィールド不在) になる。
+ * 全 false のグリッドを取り除いても `isGarbageBoardCell` の結果は
+ * 変わらない (不在でも false) ため、重力系関数の途中経過で呼んでも
+ * 安全であり、その後 true を書く場合は `ensureGarbageGrid` が作り直す。
+ */
+function pruneGarbageGridIfEmpty(state: GameState): void {
+  if (
+    state.garbageCells !== undefined &&
+    state.garbageCells.every(row => row.every(cell => !cell))
+  ) {
+    // 代入で undefined にするのではなくフィールド自体を消す
+    // (`in` 演算子でも不在になるようにし、マークを持ったことのない
+    // 局面と形を完全に一致させる)。
+    delete state.garbageCells
+  }
+}
+
+/**
  * (row, col) のマークを設定する。mutate する。
  * false の設定はグリッドが既にあるときだけ書き、無い局面にグリッドを
  * 作らない。true の設定は必要ならグリッドを作る。
+ * false の設定で最後のマークが消えた場合はグリッド自体を取り除く
+ * (`pruneGarbageGridIfEmpty`)。マークを消す経路は全てここを通る:
+ * `clearCells` の消去、`lockFallingBlock` の固定、`applyGravity` /
+ * `applyGravityStep` の列書き戻し (値がはみ出しへ押し出された場合を
+ * 含む)、`applyLockedCellsGravityStep` の対象セル取り除き — いずれも
+ * 書き戻しの過程で false を書くため、最終マークの消失は必ず捕捉される。
  */
 function setGarbageMark(
   state: GameState,
@@ -109,6 +141,7 @@ function setGarbageMark(
     ensureGarbageGrid(state)[row][col] = true
   } else if (state.garbageCells !== undefined) {
     state.garbageCells[row][col] = false
+    pruneGarbageGridIfEmpty(state)
   }
 }
 

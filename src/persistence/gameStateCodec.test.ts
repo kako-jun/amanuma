@@ -1778,4 +1778,47 @@ describe('gameStateCodec のお邪魔由来マーク検証 (Issue #159)', () => 
     expect(restored).toEqual(state)
     expect(restored!.garbageCells).toEqual(garbageCells)
   })
+
+  it('G159-S08: 空セル (board が null) への garbageCells マークは棄却される', () => {
+    // makeState の盤面は全セル null。その空セルへの true マークは
+    // 実在しないセルの属性であり意味的に矛盾するため、寸法不整合や
+    // 型違いと同様にセーブ全体が棄却される (PR #167 レビュー nit)。
+    const raw = rawEnvelope(makeState())
+    raw.state.garbageCells = [
+      [false, false, false],
+      [false, true, false],
+      [false, false, false],
+      [false, false, false],
+    ]
+    expect(deserializeGameState(encodeRaw(raw))).toBeNull()
+
+    // 占有セルへの正当なマークと混在していても、空セルへのマークが
+    // 1 つあれば全体が棄却される (部分的に落として受理はしない)。
+    const board = emptyBoard(4, 3)
+    board[3][0] = 3
+    const mixed = rawEnvelope(makeState({ board }))
+    mixed.state.garbageCells = [
+      [false, false, false],
+      [false, true, false],
+      [false, false, false],
+      [true, false, false],
+    ]
+    expect(deserializeGameState(encodeRaw(mixed))).toBeNull()
+  })
+
+  it('G159-S09: 占有セルへの garbageCells マークは従来通り復元される (対照)', () => {
+    const board = emptyBoard(4, 3)
+    board[3][0] = 3
+    board[3][1] = 4
+    const garbageCells = [
+      [false, false, false],
+      [false, false, false],
+      [false, false, false],
+      [true, false, false],
+    ]
+    const state = makeState({ board, garbageCells })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+    expect(restored!.garbageCells).toEqual(garbageCells)
+  })
 })
