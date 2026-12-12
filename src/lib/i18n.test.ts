@@ -108,10 +108,10 @@ describe('i18n 辞書 (Issue #203)', () => {
       replayResume: '再生',
       replayInitialStep: '初期局面 (0 / {total} 手)',
       replayStep: '{step} 手目 / {total} 手',
-      panelImportPlaceholder: '問題テキスト (JSON) を貼り付け',
       panelImportButton: '問題を開始',
       panelSeedPlaceholder: 'シード',
-      panelSeedButton: 'シードで開始',
+      panelPastePlaceholder: '問題URL または 問題JSON を貼り付け',
+      panelPasteButton: '貼り付けで開始',
       panelCopySeed: 'シードをコピー',
       panelCopyLink: 'リンクをコピー',
     })

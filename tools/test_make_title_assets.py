@@ -47,11 +47,12 @@ Issue #193 pins (merged in from the #193 branch's version of this
 file):
   8. MENU_ITEMS content: exactly one ("versus", "バトル", "BATTLE")
      entry (the Issue #193 rename of the versus menu label) and the
-     suffix set unchanged {continue, single, versus, options}.
-  9. Regeneration guard for the two versus menu PNGs: running the
-     generator reproduces the committed
-     src/assets/title-menu-{ja,en}-versus.png byte-identically
-     (also covered for all outputs by item 6b above).
+     suffix set {continue, single, versus, problem, options}
+     (problem added by Issue #187).
+  9. Regeneration guard for the versus and problem menu PNGs:
+     running the generator reproduces the committed
+     src/assets/title-menu-{ja,en}-{versus,problem}.png
+     byte-identically (also covered for all outputs by item 6b above).
 """
 
 import hashlib
@@ -310,6 +311,7 @@ class MenuItems(unittest.TestCase):
                 ("continue", "つづきから", "CONTINUE"),
                 ("single", "シングル", "SINGLE"),
                 ("versus", "バトル", "BATTLE"),
+                ("problem", "問題", "PROBLEM"),
                 ("options", "設定", "SETTINGS"),
             ],
         )
@@ -321,7 +323,7 @@ class MenuItems(unittest.TestCase):
     def test_suffix_set_is_unchanged(self):
         self.assertEqual(
             {item[0] for item in gen.MENU_ITEMS},
-            {"continue", "single", "versus", "options"},
+            {"continue", "single", "versus", "problem", "options"},
         )
 
 
@@ -335,6 +337,8 @@ class VersusRegeneration(unittest.TestCase):
             for name in (
                 "title-menu-ja-versus.png",
                 "title-menu-en-versus.png",
+                "title-menu-ja-problem.png",
+                "title-menu-en-problem.png",
             ):
                 regenerated = (out_dir / name).read_bytes()
                 committed = (ASSETS_DIR / name).read_bytes()

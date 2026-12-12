@@ -672,6 +672,21 @@ describe('GameScene の hardDrop 配線 (Issue #84)', () => {
     expect(tryDrop).toHaveBeenCalledTimes(1)
   })
 
+  it("P187-GS-01: 数字キー '4' (select4) はゲーム中は従来通り左移動として board へ届く (Issue #187)", () => {
+    const tryMove = vi.spyOn(PlayerBoard.prototype, 'tryMove')
+    const tryHardDrop = vi.spyOn(PlayerBoard.prototype, 'tryHardDrop')
+    setupScene()
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene!.attachInputs(keyboard, null)
+
+    fireKey('4')
+
+    expect(tryMove).toHaveBeenCalledTimes(1)
+    expect(tryMove).toHaveBeenCalledWith(-1)
+    expect(tryHardDrop).not.toHaveBeenCalled()
+  })
+
   it('GS-04: タッチ left / right / drop の転送が従来通り (回帰)', () => {
     const tryMove = vi.spyOn(PlayerBoard.prototype, 'tryMove')
     const tryDrop = vi.spyOn(PlayerBoard.prototype, 'tryDrop')

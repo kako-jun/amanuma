@@ -42,8 +42,8 @@ describe('problemPanel (Issue #169)', () => {
 
   it('P175-LIB-02: getVerificationLabel を含むハンドラでも no-DOM 環境では no-op パネルを返す', () => {
     const panel = initProblemPanel({
-      onImportProblem: vi.fn(),
-      onStartSeed: vi.fn(),
+      onStartProblemForm: vi.fn(),
+      onStartPaste: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
       getVerificationLabel: () => '解あり検証済み',
@@ -53,6 +53,17 @@ describe('problemPanel (Issue #169)', () => {
       panel.refresh()
     }).not.toThrow()
   })
+
+  it("P187-LIB-01 [S]: パネルの表示モードは 'problem' | 'game' | null の 3 値だけ — 旧 setup 系モード (setup-seed / setup-text) は型にも文字列にも残っていない", () => {
+    const panelSource = modules['./problemPanel.ts']
+    expect(panelSource).toBeDefined()
+    expect(panelSource).toContain(
+      "export type ProblemPanelMode = 'problem' | 'game' | null"
+    )
+    expect(panelSource).not.toContain('setup-seed')
+    expect(panelSource).not.toContain('setup-text')
+  })
+
 
   it('P209-LIB-01 [S]: apply() は game モードのときだけ problem-panel--game クラスを付ける行をちょうど 1 つ持つ', () => {
     const panelSource = modules['./problemPanel.ts']
@@ -68,14 +79,14 @@ describe('problemPanel (Issue #169)', () => {
     expect(toggleLines).toHaveLength(1)
   })
 
-  it('P203-LIB-03 [S]: 表示文言は辞書の panel* キー 6 件から引き、言語変更の再適用ブロックを持つ (Issue #203)', () => {
+  it('P203-LIB-03 [S]: 表示文言は辞書の panel* キー 6 件から引き、言語変更の再適用ブロックを持つ (Issue #203、#187 のフォーム/貼り付け構成へ追随)', () => {
     const panelSource = modules['./problemPanel.ts']
     expect(panelSource).toBeDefined()
     for (const call of [
-      "t('panelImportPlaceholder')",
+      "t('panelPastePlaceholder')",
+      "t('panelPasteButton')",
       "t('panelImportButton')",
       "t('panelSeedPlaceholder')",
-      "t('panelSeedButton')",
       "t('panelCopySeed')",
       "t('panelCopyLink')",
     ]) {
@@ -89,13 +100,13 @@ describe('problemPanel (Issue #169)', () => {
   it('P169-LIB-01: DOM の無い環境では setMode / refresh が throw しない no-op パネルを返す', () => {
     expect(typeof document).toBe('undefined')
     const panel = initProblemPanel({
-      onImportProblem: vi.fn(),
-      onStartSeed: vi.fn(),
+      onStartProblemForm: vi.fn(),
+      onStartPaste: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
     })
     expect(() => {
-      panel.setMode('title')
+      panel.setMode('problem')
       panel.setMode('game')
       panel.setMode(null)
       panel.refresh()
@@ -116,19 +127,20 @@ describe('problemPanel の目標表示 (Issue #200)', () => {
     expect(panelSource).toContain('goalLabel.textContent = goal ?? ')
     expect(panelSource).toContain('goalLabel.hidden = goal === null')
     // 目標ラベルはプレイ中セクション (seedBox) にだけ入り、
-    // 取り込みセクション (importBox) には入らない。
+    // フォーム / 貼り付けセクション (formBox / pasteBox) には入らない。
     expect(panelSource).toContain(
       'seedBox.append(\n    seedLabel,\n    goalLabel,\n    verificationLabel,'
     )
     expect(panelSource).toContain(
-      'importBox.append(textarea, importButton, seedRow)'
+      'pasteBox.append(pasteArea, pasteStartButton)'
     )
+    expect(panelSource).not.toContain('formBox.append(\n    seedLabel')
   })
 
   it('P200-LIB-02 [PRES]: getGoalLabel を含むハンドラでも no-DOM 環境では no-op パネルを返す', () => {
     const panel = initProblemPanel({
-      onImportProblem: vi.fn(),
-      onStartSeed: vi.fn(),
+      onStartProblemForm: vi.fn(),
+      onStartPaste: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
       getGoalLabel: () => '目標: 777を作る',

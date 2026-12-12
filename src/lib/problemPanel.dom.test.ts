@@ -1,14 +1,22 @@
 // @vitest-environment jsdom
 /**
- * 問題パネルの実 DOM テスト (Issue #209 / Issue #203)。
+ * 問題パネル (Issue #187) の実 DOM テスト。
  *
- * problemPanel.test.ts は Node 環境で no-op 契約と静的ガードだけを固定する。
- * ここでは jsdom で実際のパネルを組み立て、(a) 'game' モードで右下配置
- * クラス (problem-panel--game) が付き外しされることとモードごとの表示
- * 切替・コピー操作 (Issue #209)、(b) 表示文言とその言語変更へのその場の
- * 追随 (Issue #203) を固定する。vitest.config は src/lib/** を node 環境で
- * 実行するため、先頭の docblock で jsdom を指定する。
- * ノードは BEM クラス (problem-panel__*) で引く。
+ * problemPanel.test.ts は Node 環境での no-op 契約とソース固定だけを
+ * 担うため、ここでは jsdom で実際のパネルを生成し、モードごとの
+ * セクション表示とボタン経由のコールバック発火を固定する。
+ * パースや開始の意味論は main.ts 側 (main.test.ts の P187-MN-*) と
+ * game/problem.test.ts が担い、ここでは「パネルが正しい値を正しい
+ * ハンドラへ渡すこと」だけを見る。
+ *
+ * 設計 (Issue #187 訂正後): 問題開始はメイン段の「問題」行から進む
+ * 問題段の 1 入口で、入力方法はフォーム指定と貼り付けの 2 つ。
+ * シードだけの指定もフォームの問題開始として賄う。
+ *
+ * Issue #209 の観点 (game モードの右下配置クラス) は本ファイル後半の
+ * P209-DOM-* が担い、モード名とセクション構成は #187 の形
+ * ('problem' モード、フォーム / 貼り付け / シード表示の 3 節) へ
+ * 追随させてある。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -16,17 +24,282 @@ import {
   type ProblemPanel,
   type ProblemPanelHandlers,
 } from './problemPanel'
+
+describe('problemPanel 実 DOM (Issue #187)', () => {
+  let handlers: ProblemPanelHandlers & {
+    onStartProblemForm: ReturnType<typeof vi.fn>
+    onStartPaste: ReturnType<typeof vi.fn>
+  }
+  let panel: ProblemPanel
+
+  beforeEach(() => {
+    document.body.innerHTML = ''
+    handlers = {
+      onStartProblemForm: vi.fn(),
+      onStartPaste: vi.fn(),
+      getShareUrl: () => 'https://example.test/?problem=1&seed=abc123',
+      getSeed: () => 'abc123',
+      getVerificationLabel: () => '解あり検証済み',
+    }
+    panel = initProblemPanel(handlers)
+  })
+
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  function root(): HTMLElement {
+    const el = document.querySelector('.problem-panel')
+    if (!el) throw new Error('問題パネルが生成されていない')
+    return el as HTMLElement
+  }
+
+  /** セクションは生成順に [フォーム, 貼り付け, シード表示]。 */
+  function sections(): HTMLElement[] {
+    return Array.from(
+      root().querySelectorAll('.problem-panel__section')
+    ) as HTMLElement[]
+  }
+
+  function button(label: string): HTMLButtonElement {
+    const b = Array.from(root().querySelectorAll('button')).find(
+      x => x.textContent === label
+    )
+    if (!b) throw new Error(`ボタン「${label}」が見つからない`)
+    return b as HTMLButtonElement
+  }
+
+  /** フォームの入力群 (生成順)。 */
+  function formControls(): {
+    seed: HTMLInputElement
+    goalScore: HTMLInputElement
+    goalMoves: HTMLInputElement
+    garbage: HTMLInputElement
+    selects: HTMLSelectElement[]
+  } {
+    const [formBox] = sections()
+    const inputs = Array.from(
+      formBox.querySelectorAll('.problem-panel__input')
+    ) as HTMLInputElement[]
+    const selects = Array.from(
+      formBox.querySelectorAll('.problem-panel__select')
+    ) as HTMLSelectElement[]
+    return {
+      seed: inputs[0],
+      goalScore: inputs[1],
+      goalMoves: inputs[2],
+      garbage: inputs[3],
+      selects,
+    }
+  }
+
+  it('P187-PNL-01: 生成直後と setMode(null) ではパネル全体が隠れている (タイトルメイン段・起動時の状態)', () => {
+    expect(root().hidden).toBe(true)
+    panel.setMode('problem')
+    expect(root().hidden).toBe(false)
+    panel.setMode(null)
+    expect(root().hidden).toBe(true)
+  })
+
+  it('P187-PNL-02: problem ではフォームと貼り付けだけが見え、game ではシード表示だけが見える', () => {
+    panel.setMode('problem')
+    const [formBox, pasteBox, seedBox] = sections()
+    expect(root().hidden).toBe(false)
+    expect(formBox.hidden).toBe(false)
+    expect(pasteBox.hidden).toBe(false)
+    expect(seedBox.hidden).toBe(true)
+
+    panel.setMode('game')
+    expect(formBox.hidden).toBe(true)
+    expect(pasteBox.hidden).toBe(true)
+    expect(seedBox.hidden).toBe(false)
+  })
+
+  it('P187-PNL-03: フォームの既定値は URL 開始の既定と同じ (make777 / scoreAttack / single / easy / お邪魔 off) で、目標スコア・手数上限の行は隠れている', () => {
+    panel.setMode('problem')
+    const { seed, goalScore, goalMoves, garbage, selects } = formControls()
+    expect(seed.value).toBe('')
+    const [goal, mode, players, difficulty] = selects
+    expect(goal.value).toBe('make777')
+    expect(mode.value).toBe('scoreAttack')
+    expect(players.value).toBe('single')
+    expect(difficulty.value).toBe('easy')
+    expect(garbage.checked).toBe(false)
+    // scoreWithinMoves でない間は数値フィールドの行は出ない。
+    expect((goalScore.closest('.problem-panel__field') as HTMLElement).hidden).toBe(true)
+    expect((goalMoves.closest('.problem-panel__field') as HTMLElement).hidden).toBe(true)
+  })
+
+  it('P187-PNL-04: フォーム + 「問題を開始」で onStartProblemForm が指定一式で 1 回呼ばれ、シード空欄では呼ばれない', () => {
+    panel.setMode('problem')
+    const { seed, selects } = formControls()
+    seed.value = '  my-seed-42  '
+    selects[1].value = 'timeAttack'
+    selects[2].value = 'versus'
+    selects[3].value = 'hard'
+    button('問題を開始').click()
+    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartProblemForm).toHaveBeenCalledWith({
+      seed: 'my-seed-42',
+      goal: 'make777',
+      goalScore: 500,
+      goalMoves: 10,
+      mode: 'timeAttack',
+      players: 'versus',
+      difficulty: 'hard',
+      garbage: false,
+    })
+
+    seed.value = '   '
+    button('問題を開始').click()
+    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
+  })
+
+  it('P187-PNL-05: 目標を scoreWithinMoves にすると目標スコア・手数上限の行が出て、数値が渡る', () => {
+    panel.setMode('problem')
+    const { seed, goalScore, goalMoves, selects } = formControls()
+    selects[0].value = 'scoreWithinMoves'
+    selects[0].dispatchEvent(new Event('change'))
+    expect((goalScore.closest('.problem-panel__field') as HTMLElement).hidden).toBe(false)
+    expect((goalMoves.closest('.problem-panel__field') as HTMLElement).hidden).toBe(false)
+    seed.value = 's1'
+    goalScore.value = '1200'
+    goalMoves.value = '7'
+    button('問題を開始').click()
+    expect(handlers.onStartProblemForm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        seed: 's1',
+        goal: 'scoreWithinMoves',
+        goalScore: 1200,
+        goalMoves: 7,
+      })
+    )
+  })
+
+  it('P187-PNL-06: 貼り付け + 「貼り付けで開始」で onStartPaste が trim 済みのテキストで 1 回呼ばれ、空欄では呼ばれない', () => {
+    panel.setMode('problem')
+    const textarea = root().querySelector(
+      '.problem-panel__textarea'
+    ) as HTMLTextAreaElement
+    const url = 'https://example.test/?problem=1&seed=s1&goal=make777'
+    textarea.value = `  ${url}  `
+    button('貼り付けで開始').click()
+    expect(handlers.onStartPaste).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartPaste).toHaveBeenCalledWith(url)
+
+    textarea.value = '   '
+    button('貼り付けで開始').click()
+    expect(handlers.onStartPaste).toHaveBeenCalledTimes(1)
+  })
+
+  it('P187-PNL-09: シードだけ入れて他は既定のまま開始すると、旧シード開始と等価な指定一式 (make777 / scoreAttack / single / easy / お邪魔 off) が渡る', () => {
+    panel.setMode('problem')
+    const { seed } = formControls()
+    seed.value = 'bare-seed-1'
+    button('問題を開始').click()
+    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartProblemForm).toHaveBeenCalledWith({
+      seed: 'bare-seed-1',
+      goal: 'make777',
+      goalScore: 500,
+      goalMoves: 10,
+      mode: 'scoreAttack',
+      players: 'single',
+      difficulty: 'easy',
+      garbage: false,
+    })
+  })
+
+  it('P187-PNL-10: お邪魔チェック ON と目標 clearTargets がそのまま渡り、clearTargets では数値行は出ない', () => {
+    panel.setMode('problem')
+    const { seed, goalScore, goalMoves, garbage, selects } = formControls()
+    selects[0].value = 'clearTargets'
+    selects[0].dispatchEvent(new Event('change'))
+    expect(
+      (goalScore.closest('.problem-panel__field') as HTMLElement).hidden
+    ).toBe(true)
+    expect(
+      (goalMoves.closest('.problem-panel__field') as HTMLElement).hidden
+    ).toBe(true)
+    garbage.checked = true
+    seed.value = 'g1'
+    button('問題を開始').click()
+    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartProblemForm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        seed: 'g1',
+        goal: 'clearTargets',
+        garbage: true,
+      })
+    )
+  })
+
+  it('P187-PNL-07: game ではシード表示・検証ラベル・コピーボタンが出て、コピーは現在のシード / リンクを書く', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(window.navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    panel.setMode('game')
+    const [, , seedBox] = sections()
+    expect(seedBox.hidden).toBe(false)
+    const labels = Array.from(seedBox.querySelectorAll('.problem-panel__seed'))
+    expect(labels.map(x => x.textContent)).toContain('SEED: abc123')
+    const verification = labels.find(x => x.textContent === '解あり検証済み')
+    expect(verification).toBeDefined()
+    expect((verification as HTMLElement).hidden).toBe(false)
+    expect(button('シードをコピー').hidden).toBe(false)
+    expect(button('リンクをコピー').hidden).toBe(false)
+
+    button('シードをコピー').click()
+    expect(writeText).toHaveBeenCalledWith('abc123')
+    button('リンクをコピー').click()
+    expect(writeText).toHaveBeenCalledWith(
+      'https://example.test/?problem=1&seed=abc123'
+    )
+  })
+
+  it('P187-PNL-08: game で refresh() するとシード表示が現在の getSeed() の値へ更新される', () => {
+    let seed: string | null = 'first'
+    const p2 = initProblemPanel({
+      onStartProblemForm: vi.fn(),
+      onStartPaste: vi.fn(),
+      getShareUrl: () => null,
+      getSeed: () => seed,
+    })
+    p2.setMode('game')
+    const labelOf = (): string =>
+      Array.from(document.querySelectorAll('.problem-panel__seed'))
+        .map(x => x.textContent ?? '')
+        .filter(t => t.startsWith('SEED:'))
+        .join('')
+    expect(labelOf()).toContain('SEED: first')
+    seed = 'second'
+    p2.refresh()
+    expect(labelOf()).toContain('SEED: second')
+    expect(labelOf()).not.toContain('first')
+  })
+})
+
+/**
+ * 言語追随 (Issue #203、#187 のフォーム/貼り付け構成へ追随させたもの)。
+ *
+ * #203 の旧構成 (取り込み + シード開始) の 6 文言のうち、シード開始は
+ * #187 で廃止され、取り込みは貼り付けへ置き換わった。ここでは存続 /
+ * 後継の 6 文言 (貼り付け placeholder / 貼り付けボタン / シード
+ * placeholder / フォーム開始ボタン / コピー 2 件) が辞書から引かれ、
+ * 言語変更で同じノードのまま切り替わることを固定する。
+ */
 import { setLanguage } from './language'
 import { t } from './i18n'
-
 const SHARE_URL = 'https://example.invalid/?seed=abc123'
 
 function makeHandlers(
   overrides: Partial<ProblemPanelHandlers> = {}
 ): ProblemPanelHandlers {
   return {
-    onImportProblem: vi.fn(),
-    onStartSeed: vi.fn(),
+    onStartProblemForm: vi.fn(),
+    onStartPaste: vi.fn(),
     getShareUrl: () => SHARE_URL,
     getSeed: () => 'abc123',
     ...overrides,
@@ -70,20 +343,22 @@ describe('problemPanel DOM (Issue #209)', () => {
     const node = root()
     expect(node.classList.contains('problem-panel--game')).toBe(true)
     expect(node.hidden).toBe(false)
-    const [importBox, seedBox] = sections()
+    const [formBox, pasteBox, seedBox] = sections()
     expect(seedBox.hidden).toBe(false)
-    expect(importBox.hidden).toBe(true)
+    expect(formBox.hidden).toBe(true)
+    expect(pasteBox.hidden).toBe(true)
     expect(seedLabel().textContent).toBe('SEED: abc123')
   })
 
-  it('P209-DOM-02: title モードでは右下クラスが無く、取り込み節だけが見える', () => {
+  it('P209-DOM-02: problem モードでは右下クラスが無く、フォーム節と貼り付け節だけが見える', () => {
     const panel = initProblemPanel(makeHandlers())
-    panel.setMode('title')
+    panel.setMode('problem')
     const node = root()
     expect(node.classList.contains('problem-panel--game')).toBe(false)
     expect(node.hidden).toBe(false)
-    const [importBox, seedBox] = sections()
-    expect(importBox.hidden).toBe(false)
+    const [formBox, pasteBox, seedBox] = sections()
+    expect(formBox.hidden).toBe(false)
+    expect(pasteBox.hidden).toBe(false)
     expect(seedBox.hidden).toBe(true)
   })
 
@@ -101,13 +376,13 @@ describe('problemPanel DOM (Issue #209)', () => {
     const panel = initProblemPanel(makeHandlers())
     const node = root()
 
-    panel.setMode('title')
+    panel.setMode('problem')
     expect(node.classList.contains('problem-panel--game')).toBe(false)
 
     panel.setMode('game')
     expect(node.classList.contains('problem-panel--game')).toBe(true)
 
-    panel.setMode('title')
+    panel.setMode('problem')
     expect(node.classList.contains('problem-panel--game')).toBe(false)
 
     panel.setMode('game')
@@ -154,72 +429,6 @@ describe('problemPanel DOM (Issue #209)', () => {
     expect(seedLabel().textContent).toBe('')
   })
 })
-
-function stubHandlers() {
-  return {
-    onImportProblem: vi.fn(),
-    onStartSeed: vi.fn(),
-    getShareUrl: () => null,
-    getSeed: () => null,
-    // main.ts と同じ流儀: 現在の言語の検証済みマーカーを返す。
-    getVerificationLabel: () => t('verifiedLabel'),
-  }
-}
-
-function nodes() {
-  const textarea = document.querySelector<HTMLTextAreaElement>(
-    '.problem-panel__textarea'
-  )
-  const input = document.querySelector<HTMLInputElement>(
-    '.problem-panel__input'
-  )
-  // DOM 順: 問題を開始 / シードで開始 / シードをコピー / リンクをコピー。
-  const buttons = document.querySelectorAll<HTMLButtonElement>(
-    '.problem-panel__button'
-  )
-  if (!textarea || !input || buttons.length !== 4) {
-    throw new Error('問題パネルのノードが揃っていない')
-  }
-  return {
-    textarea,
-    input,
-    importButton: buttons[0],
-    seedButton: buttons[1],
-    copySeedButton: buttons[2],
-    copyLinkButton: buttons[3],
-  }
-}
-
-/** 6 つの表示文言を [textarea placeholder, import, seed placeholder, seed, copy-seed, copy-link] で返す。 */
-function panelTexts(): (string | null)[] {
-  const n = nodes()
-  return [
-    n.textarea.placeholder,
-    n.importButton.textContent,
-    n.input.placeholder,
-    n.seedButton.textContent,
-    n.copySeedButton.textContent,
-    n.copyLinkButton.textContent,
-  ]
-}
-
-const JA_TEXTS = [
-  '問題テキスト (JSON) を貼り付け',
-  '問題を開始',
-  'シード',
-  'シードで開始',
-  'シードをコピー',
-  'リンクをコピー',
-]
-const EN_TEXTS = [
-  'Paste problem text (JSON)',
-  'Start problem',
-  'Seed',
-  'Start with seed',
-  'Copy seed',
-  'Copy link',
-]
-
 describe('problemPanel DOM (Issue #203)', () => {
   beforeEach(() => {
     localStorage.clear()
@@ -230,6 +439,72 @@ describe('problemPanel DOM (Issue #203)', () => {
     localStorage.clear()
     document.body.innerHTML = ''
   })
+
+  function stubHandlers() {
+    return {
+      onStartProblemForm: vi.fn(),
+      onStartPaste: vi.fn(),
+      getShareUrl: () => null,
+      getSeed: () => null,
+      // main.ts と同じ流儀: 現在の言語の検証済みマーカーを返す。
+      getVerificationLabel: () => t('verifiedLabel'),
+    }
+  }
+
+  function nodes() {
+    const textarea = document.querySelector<HTMLTextAreaElement>(
+      '.problem-panel__textarea'
+    )
+    const input = document.querySelector<HTMLInputElement>(
+      '.problem-panel__input'
+    )
+    // DOM 順: 問題を開始 (フォーム) / 貼り付けで開始 / シードをコピー /
+    // リンクをコピー。
+    const buttons = document.querySelectorAll<HTMLButtonElement>(
+      '.problem-panel__button'
+    )
+    if (!textarea || !input || buttons.length !== 4) {
+      throw new Error('問題パネルのノードが揃っていない')
+    }
+    return {
+      textarea,
+      input,
+      formStartButton: buttons[0],
+      pasteButton: buttons[1],
+      copySeedButton: buttons[2],
+      copyLinkButton: buttons[3],
+    }
+  }
+
+  /** 6 つの表示文言を [貼り付け placeholder, 貼り付け, シード placeholder, フォーム開始, copy-seed, copy-link] で返す。 */
+  function panelTexts(): (string | null)[] {
+    const n = nodes()
+    return [
+      n.textarea.placeholder,
+      n.pasteButton.textContent,
+      n.input.placeholder,
+      n.formStartButton.textContent,
+      n.copySeedButton.textContent,
+      n.copyLinkButton.textContent,
+    ]
+  }
+
+  const JA_TEXTS = [
+    '問題URL または 問題JSON を貼り付け',
+    '貼り付けで開始',
+    'シード',
+    '問題を開始',
+    'シードをコピー',
+    'リンクをコピー',
+  ]
+  const EN_TEXTS = [
+    'Paste a problem URL or problem JSON',
+    'Start from paste',
+    'Seed',
+    'Start problem',
+    'Copy seed',
+    'Copy link',
+  ]
 
   it('P203-LIB-01: 保存済み en で生成すると 6 つの表示文言が英語になる', () => {
     localStorage.setItem('amanuma:lang', 'en')
@@ -245,7 +520,7 @@ describe('problemPanel DOM (Issue #203)', () => {
     setLanguage('en')
     // ノードは作り直されず、同じ要素の文言だけが差し替わる。
     expect(nodes().textarea).toBe(before.textarea)
-    expect(nodes().importButton).toBe(before.importButton)
+    expect(nodes().pasteButton).toBe(before.pasteButton)
     expect(panelTexts()).toEqual(EN_TEXTS)
 
     setLanguage('ja')

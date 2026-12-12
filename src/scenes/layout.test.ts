@@ -714,7 +714,8 @@ function nixieHeightOfSingle(): number {
  * タイトル／設定画面の縦持ち対応 (Issue #85 追加スコープ) のレイアウト固定。
  * titleLayout / optionsLayout の実値を固定するテストはここが初出。
  * title は Issue #112 で再構成した (ロゴ画像を左上、メイン段
- * メニュー画像を右下、選択段は従来値の据え置き)。
+ * メニュー画像を右下、選択段は従来値の据え置き。メイン段は
+ * Issue #187 で 4 行になり、開始位置が 1 行分上へ移動した)。
  * options は #85 で新設した画面として新規に定めた値である。
  * その実態に合う形で、両モードの実値をここで固定する。
  */
@@ -729,7 +730,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       logoWidth: 600,
       logoHeight: 600 * TITLE_LOGO_GLYPH_ASPECT,
       menuRightX: 392,
-      menuStartY: 147,
+      menuStartY: 87,
       menuLineHeight: 60,
       menuImageHeight: 88,
       menuHitWidth: 320,
@@ -749,7 +750,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       logoWidth: 380,
       logoHeight: 380 * TITLE_LOGO_GLYPH_ASPECT,
       menuRightX: 202,
-      menuStartY: 187,
+      menuStartY: 125,
       menuLineHeight: 62,
       menuImageHeight: 84,
       menuHitWidth: 320,
@@ -762,8 +763,8 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
   it('TC-85-L-12: portrait では全要素がフレーム (半高 370) 内に収まる', () => {
     const layout = titleLayout(420, 740)
     const halfH = layout.viewH / 2
-    // 最後尾メニュー (3 項目目) の中心と、その hitArea 下端。
-    const lastCenterY = layout.menuStartY + 2 * layout.menuLineHeight
+    // 最後尾メニュー (4 項目目) の中心と、その hitArea 下端。
+    const lastCenterY = layout.menuStartY + 3 * layout.menuLineHeight
     expect(lastCenterY).toBe(311)
     expect(lastCenterY + layout.menuLineHeight / 2).toBe(342)
     expect(lastCenterY + layout.menuLineHeight / 2).toBeLessThanOrEqual(halfH)
@@ -775,10 +776,39 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       layout.viewW / 2
     )
     // 全メニュー項目の中心がフレーム内にある。
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       const cy = layout.menuStartY + i * layout.menuLineHeight
       expect(Math.abs(cy)).toBeLessThanOrEqual(halfH)
     }
+  })
+
+  it('TC-187-L-01: メイン段 4 行と「つづきから」行のタップ判定 (中心 ± 行高/2) が両向きともビュー高内に収まり、選択段は Issue #201 の値 (166/160, 42/46) (Issue #187)', () => {
+    // メイン段は 4 行 (シングル / バトル / 問題 / 設定) に増えたが、
+    // 下端アンカーのため最終行の位置は不変で、増えた分は上方向へ
+    // 伸びる。先頭の 1 行上に出る「つづきから」まで含めて全行の
+    // タップ判定がビュー内に収まることをここで守る。
+    const cases = [
+      { viewW: 800, viewH: 650, centers: [87, 147, 207, 267], cont: 27 },
+      { viewW: 420, viewH: 740, centers: [125, 187, 249, 311], cont: 63 },
+    ] as const
+    for (const { viewW, viewH, centers, cont } of cases) {
+      const layout = titleLayout(viewW, viewH)
+      const halfH = viewH / 2
+      const actual = Array.from(
+        { length: 4 },
+        (_, i) => layout.menuStartY + i * layout.menuLineHeight
+      )
+      expect(actual).toEqual([...centers])
+      for (const cy of [...actual, cont]) {
+        expect(cy - layout.menuLineHeight / 2).toBeGreaterThanOrEqual(-halfH)
+        expect(cy + layout.menuLineHeight / 2).toBeLessThanOrEqual(halfH)
+      }
+      expect(layout.menuStartY - layout.menuLineHeight).toBe(cont)
+    }
+    // 選択段 (4 行) の先頭位置は Issue #201 で追加間隔の分だけ
+    // 上へずれた値 (従来 186/180 → 166/160) を保つ。
+    expect(titleLayout(800, 650).setupStartY).toBe(166)
+    expect(titleLayout(420, 740).setupStartY).toBe(160)
   })
 
   it('TC-85-L-13: ロゴ寸法は両寸法とも logoWidth × TITLE_LOGO_GLYPH_ASPECT の導出式を満たす (Issue #194 でグリフ部の比へ)', () => {
@@ -846,7 +876,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     // 戻り値を破壊しても次の呼び出しは元の実値を返す (共有オブジェクトでない)。
     t1.menuStartY = 9999
     o1.soundRowY = 9999
-    expect(titleLayout(420, 740).menuStartY).toBe(187)
+    expect(titleLayout(420, 740).menuStartY).toBe(125)
     expect(optionsLayout(420, 740).soundRowY).toBe(-32)
   })
 
@@ -865,7 +895,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     expect(title.logoY).toBe(-330)
     expect(title.logoX).toBe(-380)
     expect(title.logoWidth).toBe(600)
-    expect(title.menuStartY).toBe(172)
+    expect(title.menuStartY).toBe(112)
     // 選択段の配置は寸法に依存しない据え置き値。
     expect(title.setupStartY).toBe(166)
     expect(title.setupLineHeight).toBe(42)
@@ -885,7 +915,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     expect(title.logoY).toBe(-400 + 20)
     expect(title.logoY).toBe(-380)
     expect(title.logoX).toBe(-190)
-    expect(title.menuStartY).toBe(217)
+    expect(title.menuStartY).toBe(155)
 
     const options = optionsLayout(420, 800)
     expect(options.headingY).toBe(-400 + 154)
@@ -1004,7 +1034,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
   it('TC-99-L-07: 奇数寸法でも丸めは入らない — 800×651 で半端な .5 がそのまま返る (Issue #99)', () => {
     expect(titleLayout(800, 651).logoY).toBe(-305.5)
     expect(titleLayout(800, 651).logoX).toBe(-380)
-    expect(titleLayout(800, 651).menuStartY).toBe(147.5)
+    expect(titleLayout(800, 651).menuStartY).toBe(87.5)
     expect(optionsLayout(800, 651).headingY).toBe(-110.5)
     expect(optionsLayout(800, 651).soundRowY).toBe(-0.5)
     expect(optionsLayout(800, 651).languageRowY).toBe(63.5)
@@ -1108,7 +1138,7 @@ describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () 
       logoWidth: 460,
       logoHeight: 460 * TITLE_LOGO_GLYPH_ASPECT,
       menuRightX: 242,
-      menuStartY: 72,
+      menuStartY: 12,
       menuLineHeight: 60,
       menuImageHeight: 88,
       menuHitWidth: 320,
@@ -1173,7 +1203,7 @@ describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () 
   it('TC-186-L-07: メニュー右端以外の構図フィールドは両モードとも従来値のまま (非回帰の集中ピン)', () => {
     const land = titleLayout(800, 650)
     expect(land.mode).toBe('landscape')
-    expect(land.menuStartY).toBe(147)
+    expect(land.menuStartY).toBe(87)
     expect(land.menuLineHeight).toBe(60)
     expect(land.menuImageHeight).toBe(88)
     expect(land.menuHitWidth).toBe(320)
@@ -1182,7 +1212,7 @@ describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () 
 
     const port = titleLayout(420, 740)
     expect(port.mode).toBe('portrait')
-    expect(port.menuStartY).toBe(187)
+    expect(port.menuStartY).toBe(125)
     expect(port.menuLineHeight).toBe(62)
     expect(port.menuImageHeight).toBe(84)
     expect(port.menuHitWidth).toBe(320)

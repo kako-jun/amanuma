@@ -609,8 +609,9 @@ export const TITLE_MENU_BOTTOM_MARGIN_PX = 28
  *   (右マージン {@link TITLE_MENU_RIGHT_MARGIN_PX} = 8px — ロゴの左
  *   マージン 20px より端に近い非対称配置、Issue #193、最終行の下端は
  *   下マージン {@link TITLE_MENU_BOTTOM_MARGIN_PX})。常設行は
- *   シングル / バトル / 設定の 3 行で、「つづきから」は先頭行の
- *   1 行上に同じピッチで現れる (常設行は動かない、Issue #133)。
+ *   シングル / バトル / 問題 / 設定の 4 行で (問題は Issue #187)、
+ *   「つづきから」は先頭行の 1 行上に同じピッチで現れる
+ *   (常設行は動かない、Issue #133)。
  * - 選択段 (モード / 難易度 / はじめる / もどる) は従来通りの
  *   素テキスト行で、行間 (setupLineHeight) は従来値を据え置く。
  *   ただし Issue #201 で「はじめる」の直前に追加間隔
@@ -724,7 +725,8 @@ export function titleLayout(viewW: number, viewH: number): TitleLayout {
     ? viewW - TITLE_LOGO_MARGIN_PX * 2
     : Math.min(600, viewW - TITLE_LOGO_MARGIN_PX * 2)
   // メイン段は下端アンカー: 最終行 (設定) の中心を先に決め、
-  // 先頭行 (シングル) は 2 行分上になる。
+  // 先頭行 (シングル) は 3 行分上になる (Issue #187 で問題行を追加し
+  // 常設行は シングル / バトル / 問題 / 設定 の 4 行になった)。
   const lastRowCenterY =
     viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX - menuLineHeight / 2
   return {
@@ -736,7 +738,7 @@ export function titleLayout(viewW: number, viewH: number): TitleLayout {
     logoWidth,
     logoHeight: logoWidth * TITLE_LOGO_GLYPH_ASPECT,
     menuRightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
-    menuStartY: lastRowCenterY - 2 * menuLineHeight,
+    menuStartY: lastRowCenterY - 3 * menuLineHeight,
     menuLineHeight,
     menuImageHeight: portrait ? 84 : 88,
     menuHitWidth: 320,

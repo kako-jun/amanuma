@@ -474,7 +474,10 @@ export class GameScene {
 
   private handleKeyboard(cmd: KeyboardCommand): void {
     switch (cmd) {
+      // select4 は数字キー 4 (Issue #187 で select へ付け替え)。ゲーム中は
+      // 従来の空間マッピング通り左移動として解釈する (Issue #84)。
       case 'left':
+      case 'select4':
         this.board.tryMove(-1)
         break
       case 'right':

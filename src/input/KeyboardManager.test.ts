@@ -301,9 +301,53 @@ describe('KeyboardManager の Issue #84 追加マッピング', () => {
     expect(received).toEqual(['confirm'])
   })
 
-  it('KB-D01: 数字キー 4 → left', () => {
+  it('KB-D01: 数字キー 4 → select4 (Issue #187 でタイトル選択キーへ付け替え。ゲーム中は各シーンが left として解釈する)', () => {
     fireKey('4')
-    expect(received).toEqual(['left'])
+    expect(received).toEqual(['select4'])
+  })
+
+  it('KB-D01b: フォーム入力 (input / textarea / select) へのキーはゲームコマンド化しない (Issue #187)', () => {
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true })
+    )
+    const textarea = document.createElement('textarea')
+    document.body.appendChild(textarea)
+    textarea.dispatchEvent(
+      new KeyboardEvent('keydown', { key: '3', bubbles: true, cancelable: true })
+    )
+    expect(received).toEqual([])
+    input.remove()
+    textarea.remove()
+  })
+
+  it('KB-D01c: select / contentEditable へのキーもゲームコマンド化せず、preventDefault で入力を潰さない (Issue #187)', () => {
+    const select = document.createElement('select')
+    document.body.appendChild(select)
+    const evSelect = new KeyboardEvent('keydown', {
+      key: '4',
+      bubbles: true,
+      cancelable: true,
+    })
+    select.dispatchEvent(evSelect)
+    expect(received).toEqual([])
+    expect(evSelect.defaultPrevented).toBe(false)
+
+    const editable = document.createElement('div')
+    Object.defineProperty(editable, 'isContentEditable', { value: true })
+    document.body.appendChild(editable)
+    const evEdit = new KeyboardEvent('keydown', {
+      key: '1',
+      bubbles: true,
+      cancelable: true,
+    })
+    editable.dispatchEvent(evEdit)
+    expect(received).toEqual([])
+    expect(evEdit.defaultPrevented).toBe(false)
+
+    select.remove()
+    editable.remove()
   })
 
   it('KB-D02: 数字キー 7 → left', () => {
