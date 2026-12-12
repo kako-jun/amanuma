@@ -30,6 +30,7 @@ import {
   beakerPlateWidthPx,
   boardTopForBottomAnchor,
   contactShadowRect,
+  containerCenterPx,
   coverScaleForView,
   fallingBlockTapRect,
   layoutModeForScene,
@@ -1141,6 +1142,84 @@ describe('layout: fallingBlockTapRect (Issue #84)', () => {
     const rect = fallingBlockTapRect({ ...base, canvasCssWidthPx: 400 })
     expect(rect.endPx - rect.startPx).toBe(48 * 0.5)
     expect(rect.bottomPx - rect.topPx).toBe(48 * 1)
+  })
+})
+
+describe('layout: containerCenterPx (Issue #144)', () => {
+  it('TM-LC01: 導出式と一致する — (boardViewX − 左はみ出し + プレート幅/2) × (canvasCssWidth / viewW)', () => {
+    const boardW = 240
+    const expected =
+      (86 -
+        beakerPlateLeftOverflowPx(boardW) +
+        beakerPlateWidthPx(boardW) / 2) *
+      (800 / 800)
+    expect(
+      containerCenterPx({
+        boardViewXPx: 86,
+        boardWidthPx: boardW,
+        viewWPx: 800,
+        canvasCssWidthPx: 800,
+      })
+    ).toBeCloseTo(expected, 10)
+  })
+
+  it('TM-LC02: 実値ピン — boardViewX=0, boardW=240, viewW=800, canvasCssWidth=800 で盤面左端 + 約 115.65 (盤面中心 120 ではない)', () => {
+    // BEAKER_INNER left=0.128 / right=0.9: 左はみ出し = 240*0.128/0.772
+    // ≈ 39.7927、プレート幅 ≈ 310.8808、中心 = -39.7927 + 155.4404
+    // ≈ 115.6477。
+    const center = containerCenterPx({
+      boardViewXPx: 0,
+      boardWidthPx: 240,
+      viewWPx: 800,
+      canvasCssWidthPx: 800,
+    })
+    expect(center).toBeCloseTo(115.65, 2)
+    expect(center).not.toBeCloseTo(120, 2)
+  })
+
+  it('TM-LC03: canvasCssWidth=400 (scale 0.5) では中心も半分になる', () => {
+    const at800 = containerCenterPx({
+      boardViewXPx: 0,
+      boardWidthPx: 240,
+      viewWPx: 800,
+      canvasCssWidthPx: 800,
+    })
+    const at400 = containerCenterPx({
+      boardViewXPx: 0,
+      boardWidthPx: 240,
+      viewWPx: 800,
+      canvasCssWidthPx: 400,
+    })
+    expect(at400).toBeCloseTo(at800 / 2, 10)
+  })
+
+  it('TM-LC04: boardViewX のオフセットは中心へそのまま (× scale) 乗る', () => {
+    const base = containerCenterPx({
+      boardViewXPx: 0,
+      boardWidthPx: 240,
+      viewWPx: 800,
+      canvasCssWidthPx: 800,
+    })
+    const shifted = containerCenterPx({
+      boardViewXPx: 86,
+      boardWidthPx: 240,
+      viewWPx: 800,
+      canvasCssWidthPx: 800,
+    })
+    expect(shifted - base).toBeCloseTo(86, 10)
+    const shiftedHalfScale = containerCenterPx({
+      boardViewXPx: 86,
+      boardWidthPx: 240,
+      viewWPx: 800,
+      canvasCssWidthPx: 400,
+    })
+    const baseHalfScale = containerCenterPx({
+      boardViewXPx: 0,
+      boardWidthPx: 240,
+      viewWPx: 800,
+      canvasCssWidthPx: 400,
+    })
+    expect(shiftedHalfScale - baseHalfScale).toBeCloseTo(43, 10)
   })
 })
 

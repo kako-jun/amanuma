@@ -16,6 +16,7 @@
 > Issue #56 で `src/persistence/` (GameState シリアライズ/復元 codec + localStorage/URL アダプタ) を追加し、URL クエリ `?state=` とセーブデータからの任意局面復元・タブ非表示時の自動セーブを導入した。復元・自動セーブの対象は再開可能な status (`playing` / `paused`) のみで、終端状態 (`cleared` / `gameover`) は純粋述語 `isResumableStatus` / `pickResumableState` で弾く (復元すると操作不能に固まるため)。URL `?state=` 由来の候補を採用した後は `history.replaceState` で param を除去し、以降は localStorage を正本にする (採用時の扱いは Issue #133 でも維持。下記参照)。
 > Issue #133 で起動時の自動復元を廃止した: 起動・リロードは復元候補の有無にかかわらず必ずタイトル画面に着地し、候補は自動開始せずタイトル画面の「つづきから」候補として保持するだけにした。起動プランの決定は純粋関数 `planBootRestore` (`src/persistence/bootPlan.ts`) が担い、再開は「つづきから」の明示的な選択時に既存の `startSingle(state)` 経路でのみ行う。詳細は下記「起動プランと『つづきから』(Issue #133)」参照。
 > Issue #109 でスコア表示を右上の plain text (Inter) から生成アートワークのニキシー管表示 (`src/scenes/NixieScoreDisplay.ts`) へ置き換え、対戦にも表示した。表示の純粋ロジックは `src/game/scoreDisplay.ts`、読み込みは `src/assets/nixie.ts` (プレート / エフェクトと同じ装飾レイヤー契約)。詳細は下記「スコア表示 (Issue #109)」参照。
+> Issue #148 でゲームモードを 3 種から 2 種 (タイムアタック / スコアアタック) に整理した: タイムアタックはお題のゲームそのものになり、旧「お題」モードと「777 成立でラン終了」は廃止した。詳細は下記「ゲームモード (Issue #108 / #148)」参照。
 
 ## 技術スタック
 
@@ -65,7 +66,7 @@ src/
 ├── game/
 │   ├── board.ts            # 着地計算 / ブロック固定 / 消去判定 / 重力 / 7 個数集計 / 横移動衝突判定
 │   ├── ChainRunner.ts      # 着水後の消去・重力・再判定を Promise チェーンで実行 (onClear フック、加点式 scoreGainForClear の唯一の定義)
-│   ├── mode.ts             # ゲームモード/難易度の純粋ロジック: 777 判定・経過時間・開始盤面選択 (Issue #108)
+│   ├── mode.ts             # ゲームモード/難易度の純粋ロジック: タイムアタックのクリア判定・経過時間・開始盤面選択 (Issue #108 / #148)
 │   ├── scoreDisplay.ts     # ニキシー管表示の純粋ロジック (数字 / 経過時間の整形、差分の表示窓、ユニット寸法。scoreGainForClear を再エクスポート, Issue #109)
 │   ├── randomBlocks.ts     # 1〜7 のブロック生成 (7 は 2%、1〜6 は残り 98% を等分)
 │   ├── piece.ts            # ピースモデル (形・出現率・生成・回転・落下セル列挙) (Issue #110)
@@ -74,7 +75,7 @@ src/
 │   └── spawn.ts            # スポーン処理の一本化 + Next キュー進行 + 着水判定 enteredWater (Issue #68)
 ├── input/                  # Issue #20
 │   ├── KeyboardManager.ts  # キーマップ → KeyboardCommand へ変換、handler に通知
-│   ├── TouchManager.ts     # PointerEvent → TouchCommand (ブロック基準 4 方向タップ・上下スワイプ・2 本指回転、対戦は領域分割) 分類
+│   ├── TouchManager.ts     # PointerEvent → TouchCommand (コンテナ中心左右・列ストリップ上下の 4 方向タップ・上下スワイプ・2 本指回転、対戦はテリトリー分割) 分類
 │   └── constants.ts        # DROP_BOOST_VELOCITY / FAST_FALL_VELOCITY 等の入力解釈用定数
 ├── audio/                  # Issue #22
 │   ├── SoundManager.ts     # WebAudio + HTMLAudioElement で SFX/BGM、ミュート永続化
@@ -185,18 +186,26 @@ Issue #56 では起動時に復元候補があれば即座にシングルプレ�
 
 `listPuzzles()` (全件) は従来通りで、`PuzzleRotation` は任意のお題リストを受け取れるため、絞り込んだリストをそのままローテーションに渡せる。難易度・用途による選択 UI は Issue #108 で実装した (下記「ゲームモード (Issue #108)」参照)。`PuzzleRotation` は復元時などのフォールバックとして残る。
 
-### ゲームモード (Issue #108)
+### ゲームモード (Issue #108 / #148)
 
-モード / シングル・対戦 / 難易度を直交する 3 軸として追加した (#125 の選択 UI 配線を本 Issue に統合)。
+モード / シングル・対戦 / 難易度を直交する 3 軸として追加した (#125 の選択 UI 配線を本 Issue に統合)。Issue #148 でモードを 3 種から 2 種に整理した (設計判断は本節末尾の「Issue #148 の設計判断」参照)。
 
-- **ラン設定の保持場所**: `GameState` の任意フィールド `mode` (`'puzzle' | 'timeAttack' | 'scoreAttack'`) / `difficulty` (`'easy' | 'normal' | 'hard'`) / `elapsedMs` (number)。いずれもプリミティブのみで、GameState の直列化可能性を保つ。定義データ (`PuzzleDefinition`) には可変のラン設定を入れない。未指定の旧 state は純粋関数 `gameModeOf` / `gameDifficultyOf` (`src/game/mode.ts`) が既定値 (`puzzle` / `easy`) に正規化する。codec (`gameStateCodec`) は 3 フィールドを任意項目として検証し、不正値なら全体を棄却する (#108 自体は形式バージョンを上げず任意フィールドとして追加した — 現行の v3 形式 (Issue #110) にもそのまま相乗りし、v2 セーブのラン設定も移行読み込みで保持される。追加項目のみの非破壊変更という点は、はみ出し系フィールドと同じ。ただし明示的な null の扱いは異なり、はみ出し系フィールド (`overflowCells` / 旧 `overflowBlock`) は null を「無し」として受け入れるのに対し、ラン設定 3 フィールドは null を不正値として全体を棄却する)。
-- **純粋ロジックは `src/game/mode.ts`**: 777 判定 `is777Clear(state, positions)` (消去前の盤面 + `findClearablePositions` の消去位置集合に対して、7 の 3 つ以上の連続が消去に含まれるかを判定。はみ出しは自列 row -1 として縦連続に参加)、経過時間 `advanceElapsedMs` / `formatElapsedMs`、開始盤面選択 `chooseStartingPuzzle(puzzles, difficulty, versus, rng)` (難易度 × 用途の一致プール → 難易度のみ一致 → 全件のフォールバック付き、RNG 注入可能)。いずれも PixiJS / DOM / Math.random / Date.now 非依存で境界値テストを持つ。
-- **777 達成終了の配線**: `ChainRunner.runChain` に `shouldStopAfterStep` フックを追加し、達成したステップの消去・重力解決が終わった時点で連鎖を打ち切る。`PlayerBoard` は `onClear` (clearCells 直前 = 消去前の盤面が読める時点) で `is777Clear` を評価してフラグを立て、連鎖シーケンス継続側が お邪魔 settle・水面判定・次スポーンより前に `status = 'cleared'` を確定して `onTimeAttackComplete` を発火する (達成は水面ルールより優先)。お邪魔由来の連鎖で成立した場合も、settle 後の同じチェックで終了する。
-- **経過時間**: `PlayerBoard.update` が `status === 'playing'` の間だけ `advanceElapsedMs` で `state.elapsedMs` を進める (ポーズ・終端では止まる)。シングルの右上表示は `GameScene` がタイムアタック時に表示器を `time` モードへ切り替え、`state.elapsedMs` を `MM:SS` (1 時間以上は `H:MM:SS`) で表示する (`TIME:` 接頭辞やミリ秒は付けない。ミリ秒精度の `TIME: M:SS.mmm` 表示は ResultScene のリザルト表示のみ)。
+- **ラン設定の保持場所**: `GameState` の任意フィールド `mode` (`'timeAttack' | 'scoreAttack'`、Issue #148 で `'puzzle'` を廃止) / `difficulty` (`'easy' | 'normal' | 'hard'`) / `elapsedMs` (number)。いずれもプリミティブのみで、GameState の直列化可能性を保つ。定義データ (`PuzzleDefinition`) には可変のラン設定を入れない。未指定の旧 state は純粋関数 `gameModeOf` / `gameDifficultyOf` (`src/game/mode.ts`) が既定値 (`timeAttack` / `easy`、Issue #148 で既定モードを変更) に正規化する。codec (`gameStateCodec`) は 3 フィールドを任意項目として検証し、不正値なら全体を棄却する (#108 自体は形式バージョンを上げず任意フィールドとして追加した — 現行の v3 形式 (Issue #110) にもそのまま相乗りし、v2 セーブのラン設定も移行読み込みで保持される。追加項目のみの非破壊変更という点は、はみ出し系フィールドと同じ。ただし明示的な null の扱いは異なり、はみ出し系フィールド (`overflowCells` / 旧 `overflowBlock`) は null を「無し」として受け入れるのに対し、ラン設定 3 フィールドは null を不正値として全体を棄却する)。Issue #148 の codec 移行 (旧 `'puzzle'` の読み替え) は下記「Issue #148 の設計判断」参照。
+- **純粋ロジックは `src/game/mode.ts`**: タイムアタックのクリア判定 `isTimeAttackCleared(state)` (盤面セル + はみ出しセルの 7 の個数 `countSevens` が 0 ならクリア。スコアアタックでは常に false)、経過時間 `advanceElapsedMs` / `formatElapsedMs`、開始盤面選択 `chooseStartingPuzzle(puzzles, difficulty, versus, rng)` (難易度 × 用途の一致プール → 難易度のみ一致 → 全件のフォールバック付き、RNG 注入可能)。いずれも PixiJS / DOM / Math.random / Date.now 非依存で境界値テストを持つ。
+- **クリア判定の配線 (Issue #148)**: `PlayerBoard` は連鎖解決後とお邪魔 settle 後の 2 か所で `isTimeAttackCleared` を判定し、クリアなら水面判定・次スポーンより前に `status = 'cleared'` を確定して `onTimeAttackComplete` を発火する (クリアは水面ルールより優先)。Issue #83 以前に存在したクリア判定と同じ方式・優先順位を、タイムアタックに限定して復活させたものである。あわせて空振り防止のゲートがある: `PlayerBoard` はトリガーとなったピースが固定される前の時点の `countSevens` を保持し、1 個以上あった場合にだけ終了時の 0 を「最後の 7 が消えた」クリアとして扱う (7 が最初から無い盤面では即クリアにならない。固定後に取ると固定したピース自身の 7 がゲートを武装させてしまう)。Issue #108 の 777 終了配線 (`ChainRunner.runChain` の `shouldStopAfterStep` フックと `is777Clear`) は撤去した。
+- **経過時間**: `PlayerBoard.update` が `status === 'playing'` の間だけ `advanceElapsedMs` で `state.elapsedMs` を進める (ポーズ・終端では止まる)。シングルの右上表示は両モードとも表示器の `full` モード (スコア + 差分 + 経過時間) で、`state.elapsedMs` は経過時間行の駆動に使う (Issue #148 で `time` モードへの切替を廃止。詳細は下記「スコア表示 (Issue #109)」参照。ミリ秒精度の `TIME: M:SS.mmm` 表示は ResultScene のリザルト表示のみ)。
 - **対戦**: `VersusScene` は各盤面の `onTimeAttackComplete` を先着確定 (`settled`、Issue #60 の不変条件と同じ逐次発火の前提) で勝敗に変換し、専用コールバック `onP1TimeAttackWin` / `onP2TimeAttackWin` (未指定なら通常の勝ちコールバック) を発火する。スコアアタック対戦は新経路を使わず、従来通り相手の gameover のみで決まる。
-- **タイトル選択段**: `TitleScene` は 2 段構成になった。メイン段 (シングル / 対戦 / 設定 / 終了) でシングル / 対戦を選ぶと選択段 (モード循環行 / 難易度循環行 / はじめる / もどる) へ進む。両段とも素テキスト 4 行で、行配置は従来の `titleLayout` の寸法をそのまま使う (レイアウト寸法は不変)。開始は `onStartGame(kind, selection)` で `main.ts` へ通知される。Issue #133 以降は、再開可能なセーブがあるときだけメイン段の先頭 (「シングル」の 1 行上) に「つづきから」行が同じ素テキスト行として加わる (選択段では出ない。詳細は上記「起動プランと『つづきから』(Issue #133)」参照)。
+- **タイトル選択段**: `TitleScene` は 2 段構成になった。メイン段 (シングル / 対戦 / 設定 / 終了) でシングル / 対戦を選ぶと選択段 (モード循環行 / 難易度循環行 / はじめる / もどる) へ進む。モード循環行は Issue #148 で タイムアタック → スコアアタック の 2 択循環になり、既定は タイムアタック / やさしい。両段とも素テキスト 4 行で、行配置は従来の `titleLayout` の寸法をそのまま使う (レイアウト寸法は不変)。開始は `onStartGame(kind, selection)` で `main.ts` へ通知される。Issue #133 以降は、再開可能なセーブがあるときだけメイン段の先頭 (「シングル」の 1 行上) に「つづきから」行が同じ素テキスト行として加わる (選択段では出ない。詳細は上記「起動プランと『つづきから』(Issue #133)」参照)。
 - **開始とリスタート**: `main.ts` は `runSelection` (モード + 難易度) と `runPuzzle` (開始時に `chooseStartingPuzzle` で選んだお題) を保持し、`buildGameStateFromPuzzle(puzzle, { mode, difficulty })` で state を構築する。リスタート (R / リザルトの「もう一度」) は同じお題・同じ設定で再構築するため、選択したモード/難易度が維持される。「つづきから」で再開する場合 (Issue #133、旧来の復元起動) は state 自身のラン設定を引き継ぐ。
-- **リザルト**: `ResultScene` に kind `'timeAttack'` (見出し「777達成!」) と `elapsedMs` オプションを追加した。`elapsedMs` がある場合はスコア行の位置に `TIME:` を優先表示する。モード別の表示分岐は rules.md「リザルト表示」参照。
+- **リザルト**: `ResultScene` に kind `'timeAttack'` (見出しは Issue #148 で「777達成!」から「クリア!」へ変更) と `elapsedMs` オプションを追加した。`elapsedMs` がある場合はスコア行の位置に `TIME:` を優先表示する。モード別の表示分岐は rules.md「リザルト表示」参照。
+
+#### Issue #148 の設計判断
+
+- **2 モードへの整理**: Issue #108 の 3 モード (お題 / タイムアタック / スコアアタック) のうち「お題」と「タイムアタック」は実質同じゲームだった (お題 = 目標の 7 が積まれた盤面で時間を競う遊び) ため、オーナー判断 (2026-12-12) で統合した。残る 2 モードは **タイムアタック = お題のゲームそのもの** (シングルはクリアタイムが結果、対戦は先着クリアが勝ち) と **スコアアタック = エンドレス** (ターゲットなし、水面ルールのトップアウトまでスコアを競う) で、難易度は両モードに直交する軸として残る。タイトルの既定は タイムアタック / やさしい。
+- **777 終了の廃止**: Issue #108 の「777 を初めて成立させた時点でラン終了」は廃止した。7 が 3 つ以上連続する特別消去そのものは通常のゲーム内メカニクスとして残り、ランを終わらせるのは盤面の 7 の全消し (クリア) のみである。
+- **クリア勝ち経路の復活とゲート**: Issue #83 で撤去した「ターゲット 7 全消しで `cleared`」の判定方式・優先順位 (連鎖解決後 → お邪魔 settle 後、水面ルールより優先) をタイムアタック限定で復活させた。ただし無条件の復活ではなく、トリガーとなったピースが固定される前の時点で 7 が残っていた場合に限る空振り防止ゲートを付けた (お題として成立していない局面で、7 が最初から無いことをもって即クリアにしないため)。
+- **codec の decode 移行**: セーブ形式のバージョンは v3 のまま上げない。旧 `'puzzle'` セーブは検証では受理し、復元時に `'timeAttack'` へ読み替える (追加・読み替えのみの非破壊変更)。#133 の「つづきから」候補も同じ codec を通るため、旧 puzzle セーブはタイムアタックとして再開される。それ以外の不正なモード値は従来通り全体を棄却する。
+- **ニキシー表示の full 統一**: Issue #109 と #108 の連携 (タイムアタック時は表示器を経過時間のみの `time` モードへ切り替える) を見直し、シングルの表示器は両モードとも `full` (スコア + 差分 + 経過時間) に統一した。タイムアタックもスコアが付くお題ゲームになったため、プレイ中にスコアが見えないのは不自然という判断で、クリアタイムはリザルトで表示する。時刻の駆動は表示レイアウトと独立に維持する: タイムアタックでは従来通り `state.elapsedMs` が正典で表示器はそれに同期し (復元したランは保存時点から時計が再開する)、内部時計は進めない。
 
 ### ローテーション
 
@@ -319,7 +328,8 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 3. `findLandingRow(state)` で着地 row (アンカー行) を取得し、アンカー行 (`fallingBlock.row`) がそれ以上なら着地と判定。満杯列では着地 row は負になり得る (はみ出し着地)。
 4. 着地時は即固定せず、ロックディレイ (Issue #141、下記「ロックディレイと回転アニメーション」参照) が始まる: 着地音・着地演出はこの着地の瞬間に発火し、タイマー (`LOCK_DELAY_MS` = 500ms) が尽きてから row をスナップして `lockFallingBlock(state)` → `runChain()` を起動 (`isChaining = true`) する従来の固定パスへ進む。Issue #143 以降、`lockFallingBlock` は固定したセルの位置一覧を返し、`PlayerBoard.runBoardChain` が `runChain` の前に `settleAfterLock` (50ms ごとに 1 セル、`applyLockedCellsGravityStep`) でそのセルだけを落とし切る: ピースの連結はロックの瞬間に解け、接地していないセルはセル単位で落ちてから初めて消去判定に参加する。対象はロックしたセルだけに限定し、既存セルに対する判定 → 消去 → 重力の順序 (`runChain` の契約) は変えない。
 5. `runChain` が解決したら:
-   - 水面ルール (Issue #71): はみ出しセル (`state.overflowCells`) が 1 つでも残っていれば `state.status = 'gameover'`。合計 7 の消去は得点のみで、ターゲット 7 全消しでは終了しない (Issue #83 でスコア制に是正し、`cleared` 遷移は撤去)。
+   - タイムアタックのクリア判定 (Issue #148): 連鎖解決後 (とお邪魔 settle 後) に盤面の 7 が 0 なら `state.status = 'cleared'` で終了する (水面ルールより優先。トリガーとなったピースの固定前の時点で 7 が無かった場合は空振りクリアにしない。詳細は上記「ゲームモード (Issue #108 / #148)」参照)。スコアアタックではこの判定は行わず、合計 7 の消去は得点のみである (Issue #83 のスコア制)。
+   - 水面ルール (Issue #71): はみ出しセル (`state.overflowCells`) が 1 つでも残っていれば `state.status = 'gameover'`。
    - どちらでもなければ `spawnNextBlock(state)` (`src/game/spawn.ts`) でスポーンする: Next キュー `state.nextBlocks` (常に 2 個、`NEXT_QUEUE_LENGTH = 2`。[0] = 次に落ちるピース、[1] = その次) の先頭ピースを新しい `fallingBlock` にセットし、キューを 1 つ進めて末尾を `generatePiece()` で補充する。スポーンは空中へ常に行うため、スポーン不能による `gameover` は無い。
 6. `isChaining = false` に戻して通常ループに復帰。
 
@@ -364,8 +374,9 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 - **3 つの表示**: 合計スコア (大きい管、6 桁 0 埋め。桁を超えたら切り捨てず管を増やす)、差分 (最新の消去・連鎖の加点を `+N` で小さい管に出す)、経過時間 (小さい管、`MM:SS`、1 時間以上は `H:MM:SS`)。整形・差分の表示窓・ユニット寸法はすべて `src/game/scoreDisplay.ts` の純粋関数で、時刻は引数注入のためテストで全挙動を固定できる。
 - **差分の表示窓**: 加点から 3 秒間 (`DELTA_VISIBLE_MS`) 表示し、窓の内側で次の加点が来たら合算して窓をその時点から張り直す (連鎖の各段が個別に点滅せず、連鎖全体の加点として読める)。入り際 120ms でフェードイン、末尾 600ms でフェードアウトする。加点の値は `scoreGainForClear` (上記「消去・連鎖ロジック」参照) で実加点と一本化している。
-- **経過時間の時計**: 開始点は `GameScene.initWithState` / `VersusScene.initWithStates` で、リスタート (再初期化) で 0 に戻る。タイムアタック以外では復元した局面でも表示器の内部時計は 0 から始まる (時刻はシーン層のランタイム状態として持ち、表示に使う経過時間は `GameState` には依存しない)。例外はタイムアタック (Issue #108): `GameState.elapsedMs` が正典であり、表示器は `setElapsedMs` でその値に同期されるため、復元したランは保存時点の経過時間から表示される (対戦の共有表示は両盤面の `elapsedMs` の最大値に同期する)。進むのはプレイ中 (`status === 'playing'`、対戦は勝敗が未確定 (`!settled`) でどちらか一方が playing) のフレーム時間だけであり、ポーズ中は止まる。差分のフェード判定用の内部時計は常時進む。
-- **配置**: シングルは盤面上端より上の帯に吊るし、帯に収まるフィットスケール (`layout.ts` の `scoreDisplayFitScale`、`min(1, 帯 / 自然高さ)`: 横長 ≈0.929、縦持ち 1.0) を掛ける。対戦はモードを分ける: 各プレイヤー用は `score` モード (スコア + 差分のみ) を 0.62 倍 (`VERSUS_NIXIE_SCALE`) で自盤面の真上に右寄せし、台座下端にプレイヤー色のアクセント帯 (P1 `#10b981` / P2 `#f59e0b`) を引く。対戦のコンパクトユニットでもスコアが 7 桁になると行は右端アンカーのまま左へ伸び、台座の左端から ≈14px はみ出す (ユニット幅は変わらない。full ユニットで公認されたのと同じ成長方向)。経過時間は `time` モードの共有ユニット 1 つを 0.8 倍 (`VERSUS_NIXIE_TIME_SCALE`) で上端中央に置く (配置は純粋関数 `versusNixieLayout`)。
+- **経過時間の時計**: 開始点は `GameScene.initWithState` / `VersusScene.initWithStates` で、リスタート (再初期化) で 0 に戻る。スコアアタックでは復元した局面でも表示器の内部時計は 0 から始まる (時刻はシーン層のランタイム状態として持ち、表示に使う経過時間は `GameState` には依存しない)。例外はタイムアタック (Issue #108、Issue #148 でも維持): `GameState.elapsedMs` が正典であり、表示器は `setElapsedMs` でその値に同期されるため、復元したランは保存時点の経過時間から表示される (対戦の共有表示は両盤面の `elapsedMs` の最大値に同期する)。進むのはプレイ中 (`status === 'playing'`、対戦は勝敗が未確定 (`!settled`) でどちらか一方が playing) のフレーム時間だけであり、ポーズ中は止まる。差分のフェード判定用の内部時計は常時進む。
+- **表示レイアウトとゲームモードの分離 (Issue #148)**: シングルの表示器はゲームモードによらず常に `full` (スコア + 差分 + 経過時間) である。Issue #108 ではタイムアタック時に `time` モード (経過時間のみ) へ切り替えていたが、タイムアタックがスコアも付くお題ゲームそのものになったため廃止した (表示器の生成時から `full` 固定で、載せ替えは無い)。上記の時刻駆動 (タイムアタックは `state.elapsedMs` 同期、内部時計は進めない) は表示レイアウトとは独立に維持する。
+- **配置**: シングルは盤面上端より上の帯に吊るし、帯に収まるフィットスケール (`layout.ts` の `scoreDisplayFitScale`、`min(1, 帯 / 自然高さ)`: 横長 ≈0.929、縦持ち 1.0) を掛ける。対戦は表示器のモードを分ける: 各プレイヤー用は `score` モード (スコア + 差分のみ) を 0.62 倍 (`VERSUS_NIXIE_SCALE`) で自盤面の真上に右寄せし、台座下端にプレイヤー色のアクセント帯 (P1 `#10b981` / P2 `#f59e0b`) を引く。対戦のコンパクトユニットでもスコアが 7 桁になると行は右端アンカーのまま左へ伸び、台座の左端から ≈14px はみ出す (ユニット幅は変わらない。full ユニットで公認されたのと同じ成長方向)。経過時間は `time` モードの共有ユニット 1 つを 0.8 倍 (`VERSUS_NIXIE_TIME_SCALE`) で上端中央に置く (配置は純粋関数 `versusNixieLayout`)。
 
 ### 空中フェーズ (Issue #71)
 
@@ -394,7 +405,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 - **移動・着地の一般化** (`src/game/board.ts`): `canMoveFallingTo` は全セルを対象列で検証する (行は従来通り floor / ceil の両方)。`findLandingRow` はピースが跨ぐ列ごとに「その列で一番下のセル」が当たる位置を求め、最小の (= 最初に接する) アンカー行を返す。障害物はピースの現在位置より下だけを探す (Issue #149): その列で最も上のピースセルの現在行 (切り上げ) から下向きに走査し、最初に見つかる固定セルか盤面の底が障害物になるため、張り出しの下の空洞へ横から滑り込んだピースは空洞の底に着地できる (旧仕様は列の最上セルを無条件に障害物としていたため、空洞に入ったピースが現在位置より上のスタック最上部へワープして固定されていた)。唯一の例外はピースのセル範囲内に固定セルがある「めり込み」局面 (手作業で構築・復元された局面等、通常プレイでは到達不能) で、その列では最上セルを障害物とする旧来の挙動を防御的に残す。`lockFallingBlock` はセルごとに盤面 / はみ出しへ振り分ける (上記「はみ出しセル」参照)。
 - **回転** (`rotateFallingBlock(state, direction)`、`src/game/piece.ts` の純粋関数): オフセットをアンカー中心に 90° 回転 (CW: `(dCol, dRow) → (-dRow, dCol)`)。全セルが列範囲内・盤面行未満で、確定済みセルと重ならなければ成立。水面より上 (row < 0) は重なり判定の対象外。不成立ならアンカー列キック `[0, -1, +1]` の順に試し、全滅なら state を変えずに失敗を返す。入力はキーボード Z (左) / X (右) とタッチの 2 本指ジェスチャ (ひねり = 累積 ±45°、2 本指ドラッグ = 重心の水平移動 累積 ±50px、Issue #142。いずれも `src/input/TouchManager.ts`、詳細は下記「2 本指回転と対戦の領域分割」参照)。空中フェーズでも回転でき、タイマーはリセットされない。Issue #141 で、可否は回転後の最終配置のみで判定すること (掃引経路は判定しない) を明記し、描画側に 100ms の回転アニメーションを追加した (下記「ロックディレイと回転アニメーション」参照)。
 - **物理・描画**: 水中物理は従来通りアンカー (`row` / `velocity`) だけを進める。着水判定 (`enteredWater`) はピースの一番下のセルの行で判定する。`BoardRenderer` は落下ピースの全セルをはみ出しセルと同様にガラスブロック + 数字で描き、着地セルの visual はピース全体が rigid に沈み込むようアンカーの補間状態からセルごとの差分を足して引き継ぐ。テキストプールは実際の描画数 (占有盤面セル + はみ出し + 落下ピースのセル + 保留お邪魔) ちょうどまで拡張される。
-- **対戦**: 両プレイヤーとも同じスポーン経路 (`spawnNextBlock`) でピースを引く。本 Issue 時点では P2 は自動落下のみで回転コマンドは発行されなかったが、Issue #142 で対戦タッチが画面中央の領域分割になったため、P2 領域の 2 本指ジェスチャは P2 盤面へ回転コマンドを送る (キーボードは引き続き P1 のみ)。保留お邪魔は従来通り 1 セルずつ盤面へ落ち、確定したセルは通常セルとして扱われる (保留中は着地・連鎖・水面の各判定に参加しない)。
+- **対戦**: 両プレイヤーとも同じスポーン経路 (`spawnNextBlock`) でピースを引く。本 Issue 時点では P2 は自動落下のみで回転コマンドは発行されなかったが、Issue #142 / #144 で対戦タッチが画面中央のテリトリー分割になったため、P2 テリトリーの 2 本指ジェスチャは P2 盤面へ回転コマンドを送る (キーボードは引き続き P1 のみ)。保留お邪魔は従来通り 1 セルずつ盤面へ落ち、確定したセルは通常セルとして扱われる (保留中は着地・連鎖・水面の各判定に参加しない)。
 
 ### ロックディレイと回転アニメーション (Issue #141)
 
@@ -454,14 +465,14 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 ### タッチ (`TouchManager`)
 
-`PointerEvent` を購読し、touchstart / mousedown を統一して扱う。通常コマンドの判定は `pointerup` 時 (開始位置 + 移動量)。スワイプ判定が最優先で、タップは落下ブロックの矩形を基準に 4 方向へ分類する (Issue #84)。例外は長押しソフトドロップ (Issue #105) で、pointerdown 後の保持タイマー満了時に `dropStart`、ポインタ終了時に `dropEnd` を発火する (詳細は下記「長押しソフトドロップ」参照)。
+`PointerEvent` を購読し、touchstart / mousedown を統一して扱う。通常コマンドの判定は `pointerup` 時 (開始位置 + 移動量)。スワイプ判定が最優先で、タップは 4 方向へ分類する: 上下は落下ブロックの矩形を基準にし (Issue #84)、左右はコンテナ (ビーカー) の中心を基準にする (Issue #144)。対戦では画面中心を境界とするテリトリーごとに分類し、そのプレイヤーへ振り分ける (詳細は下記)。例外は長押しソフトドロップ (Issue #105) で、pointerdown 後の保持タイマー満了時に `dropStart`、ポインタ終了時に `dropEnd` を発火する (詳細は下記「長押しソフトドロップ」参照)。
 
 | ジェスチャ                                       | コマンド   |
 | ------------------------------------------------ | ---------- |
 | 下スワイプ (dy >= 50px かつ \|dy\| > \|dx\|)     | `drop`     |
 | 上スワイプ (dy <= -50px かつ \|dy\| > \|dx\|)    | `hardDrop` |
-| タップ: 矩形より左 (x < `rect.startPx`)          | `left`     |
-| タップ: 矩形より右 (x > `rect.endPx`)            | `right`    |
+| タップ: 列ストリップ外かつコンテナ中心より左 (x < `area.centerPx`) | `left`     |
+| タップ: 列ストリップ外かつコンテナ中心以上 (x >= `area.centerPx`) | `right`    |
 | タップ: 列ストリップ内かつ矩形より上 (y < `rect.topPx`)    | `hardDrop` |
 | タップ: 列ストリップ内かつ矩形より下 (y > `rect.bottomPx`) | `drop`     |
 | 長押し: 列ストリップ内かつ矩形より下を開始位置からほぼ動かず `dropHoldDelayMs` (既定 100ms) 以上押し続ける | `dropStart` (ポインタ終了で `dropEnd`) |
@@ -469,26 +480,28 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 | 2 本指ひねり: 2 点間ベクトルの角度変化の累積が +45° 超 / -45° 未満 | `rotateRight` / `rotateLeft` (Issue #110) |
 | 2 本指ドラッグ: 2 点の重心の水平移動の累積が +50px 超 / -50px 未満 | `rotateRight` / `rotateLeft` (Issue #142) |
 
-- 左右判定は上下位置によらない。上下ゾーンは列ストリップ内 (`startPx <= x <= endPx`) のみに存在し、ストリップ外のタップはブロックより上 / 下でも左右移動になる (斜めタップでの上下誤爆防止)。
+- 左右判定は上下位置によらず、そのエリアのコンテナ中心 (`centerPx`) を基準にする (Issue #144)。上下ゾーンは列ストリップ内 (`startPx <= x <= endPx`) のみに存在し、ストリップ外のタップはブロックより上 / 下でも左右移動になる (斜めタップでの上下誤爆防止)。
 - 横スワイプ・スワイプ未満の微動はタップ扱いに倒れ、開始位置で上表の分類を行う。
-- ポインタは領域 (下記「2 本指回転と対戦の領域分割」参照) ごとのコンテキストで追跡する: 1 本目が単独ジェスチャ (`active`)、同じ領域の 2 本目が加わると 2 本指ジェスチャ (ひねり / ドラッグ) の組になり、単独分類は抑止される。`pointercancel` で追跡解除。Issue #105 以降は window の `blur` と `detach()` でも追跡を打ち切り、長押し中なら先に `dropEnd` を発火する (加速が付いたまま残らないようにするため)。
+- ポインタは pointerId ごとに全て独立に追跡する。同じテリトリーの 2 本目が押されると、その 2 本は単独分類をやめて 2 本指ジェスチャ (ひねり / ドラッグ) の判定へ移り、3 本目以降は同じテリトリー内では分類が抑止される。別のテリトリーのポインタは互いに影響せず、それぞれ独立に分類される (対戦の同時タップは両方とも発火する)。`pointercancel` でそのポインタの追跡を解除する。Issue #105 以降は window の `blur` と `detach()` でも全ポインタの追跡を打ち切り、長押し中なら先に `dropEnd` を発火する (加速が付いたまま残らないようにするため)。
 - スワイプ閾値は `TouchManagerOptions.swipeThresholdPx` で差し替え可能 (既定 50px)。長押し開始までの時間は `TouchManagerOptions.dropHoldDelayMs` で差し替え可能 (既定 100ms、Issue #105)。
 
-#### タップ基準矩形 provider (`TapSplitProvider`)
+#### タップ基準 provider (`TapSplitProvider`)
 
-`TouchManager.setTapSplitProvider(provider)` で、落下ブロックの矩形 (canvas CSS px 座標系の `TapSplitRect { startPx, endPx, topPx, bottomPx }`) を返す provider を差し込める。provider は `pointerup` のたびに評価される (Issue #105 以降は長押し判定のタイマー満了時にも評価されうる。pointerdown では呼ばない)。
+`TouchManager.setTapSplitProvider(provider, territoryCount?)` で、エリアごとの分類基準 (canvas CSS px 座標系の `TapSplitInfo { areas: [{ rect: TapStripRect | null, centerPx: number | null }] }`) を返す provider を差し込める。コマンドはエリア番号付きで通知される (`TouchCommandHandler(cmd, areaIndex)`)。provider は `pointerup` のたびに評価される (Issue #105 以降は長押し判定のタイマー満了時にも評価されうる。pointerdown では呼ばない)。
 
-- provider 未設定、provider が `null` を返したとき (落下ブロックが存在しない場面)、および provider が例外を投げたときは、従来の画面半分ルールにフォールバックする (x < canvas 幅 / 2 → `left`、それ以外 → `right`。中央ちょうどは右扱い)。provider は任意の拡張であり、その失敗で基本入力である左右移動を失わせないための設計。
-- 配線は `main.ts` の `setActiveScene` が担う: シングルでは `gameScene.board` の落下ブロックを参照する closure を既定領域へ設定する。対戦では Issue #142 以降、`setTapSplitProviderForRegion` で領域 `'p1'` / `'p2'` ごとに各盤面の落下ブロックを参照する closure を設定する (下記「2 本指回転と対戦の領域分割」参照)。タイトル / リザルトでは `null` を渡して解除する。closure は `layoutMode` / `viewW` 等の可変変数を参照するため、リサイズやレイアウトモード変更に自動で追従する。
+- 画面半分ルールへのフォールバックは、provider 全体が使えない場合 (provider が全く設定されていない / provider が null を返した / provider が例外を投げた) と、そのポインタのエリアが info に無い・利用不可 (`centerPx: null`・非有限値) の場合に、そのポインタについてだけ行われる (x < canvas 幅 / 2 → `left`、それ以外 → `right`。中央ちょうどは右扱い)。他エリアの基準を借りることはない。落下ブロックが無いエリアは rect: null で返され、左右判定はそのエリアのコンテナ中心でそのまま行う。対戦では片方の盤面サイズが未確定でも、そのエリアだけが利用不可になり健全な側の分類は維持される。provider は任意の拡張であり、その失敗で基本入力である左右移動を失わせないための設計。
+- 配線は `main.ts` の `setActiveScene` が担う: シングルでは `gameScene.board` (エリア 1 件)、対戦では `versusScene.p1` / `p2` 両方 (エリア 2 件 + テリトリー数 2) の落下ブロックとコンテナ中心を参照する closure を設定し、タイトル / リザルトでは `null` を渡して解除する。closure は `layoutMode` / `viewW` 等の可変変数を参照するため、リサイズやレイアウトモード変更に自動で追従する。
+- テリトリー (対戦, Issue #144): テリトリー数 2 のとき、画面中心 (canvas CSS 幅 / 2) が境界になり、pointerdown 位置で各ポインタのテリトリー (0 = P1 / 1 = P2) が固定される。各ポインタは独立に追跡・分類され (長押しもポインタ単位)、コマンドのエリア番号で `VersusScene` が対応プレイヤーへ振り分ける。ひねり (#110) の組はテリトリー単位で作り、別テリトリーの指同士は組にならず互いの分類も抑止しない。シングル (テリトリー数 1) では全ポインタがエリア 0 で従来通りの挙動になる。
 - 矩形の算出は `src/scenes/layout.ts` の純粋関数 `fallingBlockTapRect` が担う: 盤面原点 + 列・行 × `CELL_SIZE` でビュー座標の矩形を求め、canvas CSS サイズ / ビューサイズの比でスケールする。空中フェーズでは row が `SPAWN_ROW` (-2) のため `topPx` は負値になりうる (盤面より上空の矩形として正しい)。
+- 左右判定の基準 `centerPx` (Issue #144) はコンテナ (ビーカー = プレート写真) の中心で、`layout.ts` の純粋関数 `containerCenterPx` が担う: ビュー座標で `(boardViewX - beakerPlateLeftOverflowPx(boardW) + beakerPlateWidthPx(boardW) / 2) * (canvasCssWidthPx / viewW)` (プレート左端 + プレート幅 / 2 を `fallingBlockTapRect` と同じ横スケールで変換。`contactShadowRect` の centerX と同じ導出)。盤面幅 240px では盤面左端 + 約 115.65px で、盤面中心 (+120px) とは異なる。シングル・対戦の各盤面で共用し、`main.ts` の provider がエリアごとに矩形と中心を合わせて返す。
 
-#### 2 本指回転と対戦の領域分割 (Issue #110 / #142)
+#### 2 本指回転と対戦のテリトリー分割 (Issue #110 / #142 / #144)
 
-スマホでの回転は **2 本指ジェスチャのみ** で発火する。タップでは回転しない (斜めタップ回転は Issue #142 で提案されたが、左右移動だけしたいときに誤爆するため kako-jun が不採用にした。#84 のタップ分類は不変)。
+スマホでの回転は **2 本指ジェスチャのみ** で発火する。タップでは回転しない (斜めタップ回転は Issue #142 で提案されたが、左右移動だけしたいときに誤爆するため kako-jun が不採用にした。タップ分類は上下が #84 の列ストリップ基準、左右が #144 のコンテナ中心基準)。
 
 - **ひねり (Issue #110)**: 2 点間ベクトルの角度変化を累積し、`TWIST_ROTATE_THRESHOLD_RAD` (±45°) を超えたら `rotateRight` (時計回り) / `rotateLeft` を 1 回発火して再び溜め直す (re-arm)。
 - **2 本指ドラッグ (Issue #142)**: 2 点の重心 (centroid) の符号付き水平移動量を累積し、`TWIST_DRAG_THRESHOLD_PX` (±50px) を超えたら `rotateRight` (右へのなぞり) / `rotateLeft` (左へのなぞり) を 1 回発火して再び溜め直す。斜めドラッグは水平成分だけで判定し、純粋に縦方向のドラッグや、ほぼ静止した 2 本指では何も発火しない。どちらの測り方が発火しても **両方の累積をリセット** する (1 回の越境 = 回転 1 回)。単独タッチのタップ / スワイプ分類には一切手を入れない。
-- **領域分割 (Issue #142)**: 対戦は 1 画面ローカル 2 人プレイで、`TouchManager.setRegionResolver` に渡す resolver が押下位置から領域 id を決める。`main.ts` は対戦時に画面中央 (canvas CSS 幅の半分) で分割する resolver を配線する: 左半分 = `'p1'`、右半分 = `'p2'`、中央ちょうど (`x < width / 2` でない側) は `'p2'`。各ポインタは pointerdown の時点で領域へ固定され、以後その領域のコンテキストで追跡される。同じ領域の 2 本指だけが組になって 2 本指ジェスチャになり、別領域に 1 本ずつのポインタは回転にならず、それぞれ独立した単独ジェスチャとして自領域の provider (自盤面の落下ブロック矩形) で分類される。コマンドは `handler(cmd, regionId)` で通知され、`VersusScene` が `'p2'` のみ P2 盤面、それ以外 (既定領域・`'p1'`) を P1 盤面へ振り分ける。シングルでは resolver を設定しないため全ポインタが既定領域 (`DEFAULT_TOUCH_REGION`) になり、従来通りの挙動になる。`setRegionResolver(null)` は全領域の状態を破棄する。
+- **テリトリー分割 (Issue #142 の領域分割を Issue #144 の統合モデルで実装)**: 対戦は 1 画面ローカル 2 人プレイで、provider 登録時にテリトリー数 2 を渡すと画面中心 (canvas CSS 幅 / 2) が境界になる: 左半分 = エリア 0 (P1)、右半分 = エリア 1 (P2)、中央ちょうど (`x < width / 2` でない側) は P2。各ポインタは pointerdown の時点でテリトリーへ固定され、以後そのテリトリーで追跡される。同じテリトリーの 2 本指だけが組になって 2 本指ジェスチャ (ひねり / ドラッグ) になり、別テリトリーに 1 本ずつのポインタは回転にならず、それぞれ独立した単独ジェスチャとして自エリアの provider 基準 (自盤面のコンテナ中心 + 落下ブロックの列ストリップ) で分類される。コマンドは `handler(cmd, areaIndex)` で通知され、`VersusScene` がエリア 1 を P2 盤面、それ以外 (0) を P1 盤面へ振り分ける。シングルではテリトリー数 1 のため全ポインタがエリア 0 になり、従来通りの挙動になる。`setTapSplitProvider(null)` は provider の解除と併せて全ポインタの状態を破棄する (Issue #142 の領域リセットと同じ漏れ防止)。
 
 ### ソフトドロップ (fast-fall ラッチ、`PlayerBoard.tryDrop`)
 
@@ -647,7 +660,7 @@ Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`s
 - `src/game/randomBlocks.test.ts` — 境界値検証 + 100,000 試行で 7 の出現率が 2% に収束することを確認。
 - `src/game/ChainRunner.test.ts` — 単発消去、重力経由の 2 連鎖、7+7+7 + 重力後の連続消去、消去 0 件で即終了。`stepDelayMs: 0` で実時間 wait を除去。`onClear` フック (#19) の呼び出し回数 / 引数 / 呼び出しタイミング (clearCells 前) も検証。
 - `src/input/KeyboardManager.test.ts` — `KeyboardEvent` 発火でキー → コマンド変換、`preventDefault`、unsubscribe、attach 重複防御を検証 (jsdom)。Issue #84 で `ArrowUp` → `hardDrop`、テンキー (`e.code`) と数字キーの空間マッピング (5 = 無アクション、数字キー 2 は無割当) の検証を追加。
-- `src/input/TouchManager.test.ts` — `PointerEvent` 発火でタップ位置・上下スワイプの分類、閾値カスタム、2 本目無視、`pointercancel` を検証 (jsdom)。Issue #84 で provider によるブロック基準 4 方向分類 (矩形内 = 無移動、ストリップ外の上下 = 左右)、provider 未設定 / null / 例外時の画面半分フォールバックの検証を追加。Issue #105 で長押しソフトドロップ (`dropStart` / `dropEnd` の対発火、保持タイマー満了前の移動での取り消し、長押し後の pointerup で `drop` を再発火しないこと、上ゾーン長押しの無発火、pointercancel / window blur / detach での `dropEnd`、provider の評価タイミング) の検証を追加。Issue #142 で 2 本指ドラッグ回転 (重心の水平移動 ±50px で発火、斜めは水平成分のみ、縦のみ・静止は無発火、発火時に角度・ドラッグ両方の累積をリセット) と領域分割 (押下時に領域を固定、同領域の 2 本指のみ組になる、別領域のポインタは独立した単独ジェスチャとして自領域の provider で分類される) の検証を追加。
+- `src/input/TouchManager.test.ts` — `PointerEvent` 発火でタップ位置・上下スワイプの分類、閾値カスタム、ポインタごとの独立追跡 (同じテリトリーの 2 本目はひねりへ移行し、別テリトリーのポインタは独立に分類)、`pointercancel` を検証 (jsdom)。Issue #84 で provider によるブロック基準 4 方向分類 (矩形内 = 無移動、ストリップ外の上下 = 左右)、provider 未設定 / null / 例外時の画面半分フォールバックの検証を追加。Issue #144 で左右判定はコンテナ中心基準へ変更され、対戦はテリトリー分割 (画面中心境界・ポインタ独立分類・エリア付き通知) とエリア別 provider 形式になった (ストリップ内の上下ゾーンはブロック基準のまま)。Issue #105 で長押しソフトドロップ (`dropStart` / `dropEnd` の対発火、保持タイマー満了前の移動での取り消し、長押し後の pointerup で `drop` を再発火しないこと、上ゾーン長押しの無発火、pointercancel / window blur / detach での `dropEnd`、provider の評価タイミング) の検証を追加。 Issue #142 で 2 本指ドラッグ回転 (重心の水平移動 ±50px で発火、斜めは水平成分のみ、縦のみ・静止は無発火、発火時に角度・ドラッグ両方の累積をリセット) と、テリトリー単位の回転 (同じテリトリーの 2 本指のみ組になる) の検証を追加。
 - `src/scenes/effects/BubbleParticleSystem.test.ts` — `emitBubbles` での生成数、`update` の上昇移動、寿命到達での自動削除、`destroy()` のクリア (jsdom + 決定論的 RNG)。`kind: 'clear'` (#19) は `'land'` より上昇速度が遅いこと、速度レンジが -25..-45 px/s、寿命レンジが 1500..2500ms に収まることを検証。
 - `src/scenes/effects/WaterSurface.test.ts` — `splash` での登録、500ms 経過後の自動削除、複数 splash の独立寿命 (jsdom + 手動クロック)。
 - `src/scenes/effects/BeakerFrame.test.ts` — `getBackLayer` / `getFrontLayer` の取得、`destroy` 後の二重破棄耐性、デフォルト/カスタムオプションでの生成 (jsdom)。
@@ -732,7 +745,7 @@ class SceneManager {
 | Options | `Enter` / `Space` | サウンド切替 (`SoundManager.toggleMute()`)                 |
 | Single | `← → ↓ ↑ P R`      | 既存の GameScene と同じ。タッチも有効                      |
 | Single | (gameover) | ResultScene へ自動遷移                                     |
-| Versus | `← → ↓ ↑ R`        | キーボードは P1 のみ操作可。タッチは画面中央で領域分割され右半分で P2 も操作可 (Issue #142)。`R` は両盤面リスタート (Issue #87) |
+| Versus | `← → ↓ ↑ R`        | キーボードは P1 のみ操作可。タッチは両プレイヤー操作可 (画面中央のテリトリー分割, Issue #142 / #144)。`R` は両盤面リスタート (Issue #87) |
 | Result | `R` / `Enter`      | onRestart (シングルなら startSingle、対戦なら startVersus) |
 | Result | `Escape`           | onTitle (タイトルへ navigate)                              |
 
@@ -837,7 +850,7 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 | `block-splash`   | `PlayerBoard` の着水処理 (水面通過時、`onEnterWater` と同じラッチでピースごとに 1 回。ハードドロップ経路も同じ、復元直後の水中ブロックでは鳴らない)。WebAudio 合成 (Issue #131) |
 | `block-clear`    | `runChain` の `onClear` (連鎖各段の消去音)。WebAudio 合成 (Issue #106) |
 | `chain-up`       | 2 連鎖目以降に `block-clear` と重ねて発火                        |
-| `puzzle-cleared` | 対戦 win 時 (Issue #83 以降は cleared 遷移自体が無い)                  |
+| `puzzle-cleared` | 対戦 win 時 / タイムアタックのクリア確定時 (`PlayerBoard`、Issue #148 で cleared 遷移が復活) |
 | `game-over`      | `state.status = 'gameover'` 遷移時 / 対戦 lose 時                |
 | `ui-select`      | タイトル / リザルトのボタン操作 + キーボード confirm/cancel など |
 

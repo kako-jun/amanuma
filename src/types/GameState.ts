@@ -77,27 +77,32 @@ export interface FallingBlock {
  * - `playing` ↔ `paused` の双方向遷移を想定
  * - `cleared` / `gameover` は終端状態 (再遊技時は新規 state を作る)
  *
- * 注 (Issue #83): スコア制への是正で、現行ルールでは `cleared` へは遷移しない
+ * 注 (Issue #83 / #148): スコアアタックでは `cleared` へは遷移しない
  * (合計 7 の消去は得点のみで、終了条件は水面ルールの gameover のみ)。
- * `'cleared'` リテラルは将来のパズルモード用と、セーブ codec
- * (gameStateCodec) の形式互換のために残す。
+ * `cleared` はタイムアタック (= お題ゲーム、Issue #148) で盤面の 7 を
+ * すべて消したときの終端状態として使う。
  */
 export type GameStatus = 'playing' | 'paused' | 'cleared' | 'gameover'
 
 /**
- * ゲームモード (Issue #108)。直交する 3 軸のうちの 1 つ:
- * モード / シングル・対戦 / 難易度は互いに独立に選べる。
+ * ゲームモード (Issue #108 で導入、Issue #148 で 2 値に整理)。
+ * 直交する 3 軸のうちの 1 つ: モード / シングル・対戦 / 難易度は
+ * 互いに独立に選べる。
  *
- * - `puzzle`: 従来のお題モード (スコア制、水面ルールのみで終了)。
- * - `timeAttack`: タイムアタック。7 を 3 つ以上連続させた消去 (777) を
- *   初めて成立させた時点でラン終了。シングルは経過時間が結果、
- *   対戦は先に達成した側の勝ち。
- * - `scoreAttack`: スコアアタック。エンドレス (お題のターゲットは無効)、
+ * - `timeAttack`: タイムアタック = お題のゲームそのもの。最初から
+ *   積まれているお題 (目標の 7) をすべて消してクリアする速さを競う。
+ *   シングルはクリアまでの経過時間が結果、対戦は先にクリアした側の
+ *   勝ち。トップアウトすれば gameover (対戦は負け)。
+ * - `scoreAttack`: スコアアタック。エンドレス (ターゲットは存在しない)、
  *   水面ルールでトップアウトするまでスコアを競う。対戦も従来通り
  *   先にトップアウトした側の負け (スコア比較はしない — 既存の対戦
  *   勝敗形式との一貫性を優先した判断、docs/rules.md 参照)。
+ *
+ * Issue #148 以前は独立モードだった `'puzzle'` は廃止した。旧セーブの
+ * `'puzzle'` は codec の読み込み時に `timeAttack` へ移行する
+ * (`gameStateCodec` 参照)。
  */
-export type GameMode = 'puzzle' | 'timeAttack' | 'scoreAttack'
+export type GameMode = 'timeAttack' | 'scoreAttack'
 
 /**
  * 難易度 (Issue #108)。お題の難易度分類 (Issue #53 の
@@ -179,9 +184,9 @@ export interface GameState {
   chainCount: number
   status: GameStatus
   /**
-   * ゲームモード (Issue #108)。任意項目: 無い場合は `'puzzle'` として
-   * 扱う (Issue #108 以前の state / セーブとの後方互換。純粋関数
-   * `gameModeOf` が正規化する)。プリミティブのみで保持するため
+   * ゲームモード (Issue #108 / #148)。任意項目: 無い場合は
+   * `'timeAttack'` として扱う (Issue #108 以前の state / セーブとの
+   * 後方互換。純粋関数 `gameModeOf` が正規化する)。プリミティブのみで保持するため
    * GameState の直列化可能性は保たれる (codec は任意項目として検証する)。
    */
   mode?: GameMode
@@ -236,7 +241,7 @@ export function createInitialGameState(): GameState {
     score: 0,
     chainCount: 0,
     status: 'playing',
-    mode: 'puzzle',
+    mode: 'timeAttack',
     difficulty: 'easy',
     elapsedMs: 0,
   }
