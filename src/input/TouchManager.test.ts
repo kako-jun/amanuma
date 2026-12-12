@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   TouchManager,
   TWIST_DRAG_THRESHOLD_PX,
+  type TapSplitInfo,
+  type TapStripRect,
   type TouchCommand,
 } from './TouchManager'
 
@@ -213,7 +215,8 @@ describe('TouchManager', () => {
  * 基準 rect は { startPx: 160, endPx: 208, topPx: 200, bottomPx: 248 }
  * (幅 48 の列ストリップ)、canvas は 400×600。分類は開始位置 (pointerdown
  * 座標) で行われる。
- * - ストリップ外 → 上下位置によらず left / right
+ * - ストリップ外 → 上下位置によらず、エリアの中心 (fixture では
+ *   centerPx = 200) を基準に left / right (Issue #144)
  * - ストリップ内 → 矩形より上 hardDrop / 下 drop / 矩形内は無発火
  * - provider 未設定 / null / 例外 → 画面半分ルールへフォールバック
  * - スワイプ判定は provider 評価より優先する
@@ -224,6 +227,15 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
   let received: TouchCommand[]
 
   const RECT = { startPx: 160, endPx: 208, topPx: 200, bottomPx: 248 }
+  // Issue #144: provider は { areas: [{ rect, centerPx }] } を返す。
+  // この describe の中心は 200 (canvas 半分と同値) に置く: 既存テストの
+  // 期待値は「ストリップ外は中心基準」の中心 = 200 として読み替えられる
+  // (中心が効く判別は #144 専用 describe で中心をずらして固定する)。
+  const CENTER_PX = 200
+  const INFO: TapSplitInfo = { areas: [{ rect: RECT, centerPx: CENTER_PX }] }
+  const infoFor = (rect: TapStripRect): TapSplitInfo => ({
+    areas: [{ rect, centerPx: CENTER_PX }],
+  })
 
   function mockRect(el: HTMLElement, width = 400, height = 600): void {
     el.getBoundingClientRect = (): DOMRect =>
@@ -281,7 +293,7 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
     received = []
     manager.onCommand(cmd => received.push(cmd))
     manager.attach(canvas)
-    manager.setTapSplitProvider(() => RECT)
+    manager.setTapSplitProvider(() => INFO)
   })
 
   afterEach(() => {
@@ -354,7 +366,7 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
     expect(received).toEqual([])
   })
 
-  it('TM-14: x = startPx-1 (159) は矩形内 y でも left', () => {
+  it('TM-14: x = startPx-1 (159) は矩形内 y でも left (左右の境界はブロック端ではなくエリア中心 200, Issue #144 で再ラベル)', () => {
     tap(159, 224)
     expect(received).toEqual(['left'])
   })
@@ -369,7 +381,7 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
     expect(received).toEqual([])
   })
 
-  it('TM-17: x = endPx+1 (209) は矩形内 y でも right', () => {
+  it('TM-17: x = endPx+1 (209) は矩形内 y でも right (209 >= 中心 200 のため。境界はブロック端ではない, Issue #144 で再ラベル)', () => {
     tap(209, 224)
     expect(received).toEqual(['right'])
   })
@@ -436,7 +448,7 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
   })
 
   it('TM-27: 下スワイプ時は provider が呼ばれない (スワイプ優先)', () => {
-    const provider = vi.fn(() => RECT)
+    const provider = vi.fn(() => INFO)
     manager.setTapSplitProvider(provider)
     gesture(100, 100, 100, 200)
     expect(received).toEqual(['drop'])
@@ -444,7 +456,7 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
   })
 
   it('TM-28: 上スワイプ時は provider が呼ばれない (スワイプ優先)', () => {
-    const provider = vi.fn(() => RECT)
+    const provider = vi.fn(() => INFO)
     manager.setTapSplitProvider(provider)
     gesture(100, 300, 100, 200)
     expect(received).toEqual(['hardDrop'])
@@ -452,7 +464,7 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
   })
 
   it('TM-29: provider の引数は (canvas 幅 400, 高さ 600)', () => {
-    const provider = vi.fn(() => RECT)
+    const provider = vi.fn(() => INFO)
     manager.setTapSplitProvider(provider)
     tap(100, 100)
     expect(provider).toHaveBeenCalledTimes(1)
@@ -460,7 +472,7 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
   })
 
   it('TM-30: provider は pointerup ごとに 1 回だけ呼ばれる (down/move では 0 回、2 タップで計 2 回)', () => {
-    const provider = vi.fn(() => RECT)
+    const provider = vi.fn(() => INFO)
     manager.setTapSplitProvider(provider)
     fire('pointerdown', { clientX: 100, clientY: 100 })
     fire('pointermove', { clientX: 100, clientY: 110 })
@@ -472,12 +484,14 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
   })
 
   it('TM-31: down 後に provider の返す矩形を差し替えると up 時点の矩形で分類される', () => {
-    let current = RECT
+    let current = INFO
     manager.setTapSplitProvider(() => current)
-    // down 時点の矩形では (184, 224) は矩形内 = 無発火のはず。
+    // down 時点の基準では (184, 224) はストリップ内・矩形内 = 無発火のはず。
     fire('pointerdown', { clientX: 184, clientY: 224 })
-    // up の前に矩形を差し替える: x=184 は新矩形より左になる。
-    current = { startPx: 300, endPx: 348, topPx: 200, bottomPx: 248 }
+    // up の前に基準を差し替える: 新ストリップは x=300..348 で、184 は
+    // ストリップ外。左右はブロック端ではなくエリア中心 (200) 基準に
+    // なるため、184 < 200 で left (Issue #144 で TM-31 を再ラベル)。
+    current = infoFor({ startPx: 300, endPx: 348, topPx: 200, bottomPx: 248 })
     fire('pointerup', { clientX: 184, clientY: 224 })
     expect(received).toEqual(['left'])
   })
@@ -489,47 +503,42 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
     expect(received).toEqual(['left'])
   })
 
-  it('TM-33: provider を A から B へ差し替えると B の矩形が使われる', () => {
-    manager.setTapSplitProvider(() => ({
-      startPx: 300,
-      endPx: 348,
-      topPx: 200,
-      bottomPx: 248,
-    }))
-    // A の矩形なら right (250 > 208)、B の矩形なら left (250 < 300)。
+  it('TM-33: provider を A から B へ差し替えると B の基準 (ストリップ + 中心) が使われる (Issue #144 で再ピン)', () => {
+    // B: ストリップ x=300..348、中心 200。
+    manager.setTapSplitProvider(() =>
+      infoFor({ startPx: 300, endPx: 348, topPx: 200, bottomPx: 248 })
+    )
+    // B が効いている判別: B のストリップ内・矩形より上 → hardDrop
+    // (A のままならストリップ外で中心基準の right になる位置)。
+    tap(324, 100)
+    expect(received).toEqual(['hardDrop'])
+    // (250, 224): B のストリップ外なので、B の中心 200 基準で
+    // 250 >= 200 → right (旧仕様の「B の矩形左端 300 より左 = left」
+    // ではない。左右の境界は矩形端ではなく中心, Issue #144)。
     tap(250, 224)
-    expect(received).toEqual(['left'])
+    expect(received).toEqual(['hardDrop', 'right'])
   })
 
   it('TM-34: topPx/bottomPx が負の矩形 (landscape 空中) ではストリップ内 y=0 → drop', () => {
-    manager.setTapSplitProvider(() => ({
-      startPx: 160,
-      endPx: 208,
-      topPx: -96,
-      bottomPx: -48,
-    }))
+    manager.setTapSplitProvider(() =>
+      infoFor({ startPx: 160, endPx: 208, topPx: -96, bottomPx: -48 })
+    )
     tap(184, 0)
     expect(received).toEqual(['drop'])
   })
 
   it('TM-35a: topPx=7 の矩形で y=6 → hardDrop', () => {
-    manager.setTapSplitProvider(() => ({
-      startPx: 160,
-      endPx: 208,
-      topPx: 7,
-      bottomPx: 55,
-    }))
+    manager.setTapSplitProvider(() =>
+      infoFor({ startPx: 160, endPx: 208, topPx: 7, bottomPx: 55 })
+    )
     tap(184, 6)
     expect(received).toEqual(['hardDrop'])
   })
 
   it('TM-35b: topPx=7 の矩形で y=7 ちょうど → 無発火', () => {
-    manager.setTapSplitProvider(() => ({
-      startPx: 160,
-      endPx: 208,
-      topPx: 7,
-      bottomPx: 55,
-    }))
+    manager.setTapSplitProvider(() =>
+      infoFor({ startPx: 160, endPx: 208, topPx: 7, bottomPx: 55 })
+    )
     tap(184, 7)
     expect(received).toEqual([])
   })
@@ -577,6 +586,12 @@ describe('TouchManager の長押しソフトドロップ (Issue #105)', () => {
   let received: TouchCommand[]
 
   const RECT = { startPx: 160, endPx: 208, topPx: 200, bottomPx: 248 }
+  // Issue #144: provider の新形式。中心 200 はこの describe の分類では
+  // 判別に効かない (長押し判定はストリップ内ゾーンか左右のみ)。
+  const INFO: TapSplitInfo = { areas: [{ rect: RECT, centerPx: 200 }] }
+  const infoFor = (rect: TapStripRect): TapSplitInfo => ({
+    areas: [{ rect, centerPx: 200 }],
+  })
   /** ストリップ内・矩形より下 = 'drop' ゾーン。 */
   const BELOW = { x: 184, y: 300 }
   /** ストリップ内・矩形より上 = 'hardDrop' ゾーン。 */
@@ -631,7 +646,7 @@ describe('TouchManager の長押しソフトドロップ (Issue #105)', () => {
     received = []
     manager.onCommand(cmd => received.push(cmd))
     manager.attach(canvas)
-    manager.setTapSplitProvider(() => RECT)
+    manager.setTapSplitProvider(() => INFO)
   })
 
   afterEach(() => {
@@ -661,7 +676,7 @@ describe('TouchManager の長押しソフトドロップ (Issue #105)', () => {
     received = []
     manager.onCommand(cmd => received.push(cmd))
     manager.attach(canvas)
-    manager.setTapSplitProvider(() => RECT)
+    manager.setTapSplitProvider(() => INFO)
 
     down(BELOW)
     vi.advanceTimersByTime(100)
@@ -789,7 +804,7 @@ describe('TouchManager の長押しソフトドロップ (Issue #105)', () => {
   })
 
   it('TM105-16: provider 評価回数 — クイックタップは up 時の 1 回、長押しはタイマー満了時 + up 時の 2 回、down 時は 0 回', () => {
-    const provider = vi.fn(() => RECT)
+    const provider = vi.fn(() => INFO)
     manager.setTapSplitProvider(provider)
 
     down(BELOW)
@@ -807,11 +822,11 @@ describe('TouchManager の長押しソフトドロップ (Issue #105)', () => {
   })
 
   it('TM105-17: 長押し判定はタイマー満了時点の矩形で分類される (down 後に矩形が差し替わると dropStart は出ない)', () => {
-    let current = RECT
+    let current = INFO
     manager.setTapSplitProvider(() => current)
     down(BELOW)
     // 満了前に矩形を差し替える: (184, 300) は新矩形より上 = hardDrop ゾーン。
-    current = { startPx: 160, endPx: 208, topPx: 400, bottomPx: 448 }
+    current = infoFor({ startPx: 160, endPx: 208, topPx: 400, bottomPx: 448 })
     vi.advanceTimersByTime(500)
     expect(received).toEqual([])
     up(BELOW)
@@ -834,12 +849,9 @@ describe('TouchManager の長押しソフトドロップ (Issue #105)', () => {
   })
 
   it('TM105-19: 空中フェーズの負矩形 (topPx:-96, bottomPx:-48) でも y=0 の長押しで dropStart / dropEnd が出る', () => {
-    manager.setTapSplitProvider(() => ({
-      startPx: 160,
-      endPx: 208,
-      topPx: -96,
-      bottomPx: -48,
-    }))
+    manager.setTapSplitProvider(() =>
+      infoFor({ startPx: 160, endPx: 208, topPx: -96, bottomPx: -48 })
+    )
     down({ x: 184, y: 0 })
     vi.advanceTimersByTime(150)
     expect(received).toEqual(['dropStart'])
@@ -1100,13 +1112,661 @@ describe('TouchManager の 2 本指ひねり (Issue #110)', () => {
 })
 
 /**
- * 2 本指ひねりの追加ケース (Issue #142 のテスト設計パスで追加)。
+ * コンテナ中心基準のタップ分類 (Issue #144)。
  *
- * TW-3 の鏡像 (負方向の厳密閾値)、発火後の逆方向、±180° 巻き戻しを
- * 跨ぐ累積、組以外の指の無寄与、pointercancel での組再編、blur での
- * 全リセットを固定する。配置は既存 TW 系と同じ (P1=(100,300) 固定、
- * P2 は半径 100 の円弧上)。
+ * 左右判定の基準は落下ブロックの端でも canvas の中心でもなく、エリアの
+ * コンテナ中心 (provider の centerPx)。ストリップ (列) は上下ゾーン
+ * (ブロック基準) だけを決め、左右には一切関与しないことを、中心と
+ * ストリップ位置を独立に動かして固定する。canvas は 400×600。
  */
+describe('TouchManager のコンテナ中心タップ分類 (Issue #144)', () => {
+  let canvas: HTMLCanvasElement
+  let manager: TouchManager
+  let received: TouchCommand[]
+  let info: TapSplitInfo
+
+  const STRIP_LEFT: TapStripRect = {
+    startPx: 40,
+    endPx: 88,
+    topPx: 200,
+    bottomPx: 248,
+  }
+  const STRIP_RIGHT: TapStripRect = {
+    startPx: 312,
+    endPx: 360,
+    topPx: 200,
+    bottomPx: 248,
+  }
+  const split = (rect: TapStripRect | null, centerPx = 200): TapSplitInfo => ({
+    areas: [{ rect, centerPx }],
+  })
+
+  function mockRect(el: HTMLElement, width = 400, height = 600): void {
+    el.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: width,
+        bottom: height,
+        width,
+        height,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+  }
+
+  function fire(
+    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+    options: { pointerId?: number; clientX?: number; clientY?: number } = {}
+  ): void {
+    const ev = new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId: options.pointerId ?? 1,
+      clientX: options.clientX ?? 0,
+      clientY: options.clientY ?? 0,
+    })
+    canvas.dispatchEvent(ev)
+  }
+
+  function tap(x: number, y: number): void {
+    fire('pointerdown', { clientX: x, clientY: y })
+    fire('pointermove', { clientX: x, clientY: y })
+    fire('pointerup', { clientX: x, clientY: y })
+  }
+
+  beforeEach(() => {
+    canvas = document.createElement('canvas')
+    canvas.width = 400
+    canvas.height = 600
+    document.body.appendChild(canvas)
+    mockRect(canvas)
+    manager = new TouchManager()
+    received = []
+    manager.onCommand(cmd => received.push(cmd))
+    manager.attach(canvas)
+    info = split(STRIP_LEFT)
+    manager.setTapSplitProvider(() => info)
+  })
+
+  afterEach(() => {
+    manager.detach()
+    canvas.remove()
+  })
+
+  it('TM144-01: 方向安定性 — ストリップが左端→右端へ動いても、中心 (200) 固定なら同じタップの左右は変わらない', () => {
+    info = split(STRIP_LEFT)
+    tap(150, 100)
+    tap(250, 100)
+    info = split(STRIP_RIGHT)
+    tap(150, 100)
+    tap(250, 100)
+    expect(received).toEqual(['left', 'right', 'left', 'right'])
+  })
+
+  it('TM144-02: down→up 間に provider の中心が差し替わると、up 時点の中心で分類される', () => {
+    info = split(null, 200)
+    fire('pointerdown', { clientX: 150, clientY: 100 })
+    // down 時点の中心 200 では left になる位置。中心を 120 へ差し替える。
+    info = split(null, 120)
+    fire('pointerup', { clientX: 150, clientY: 100 })
+    expect(received).toEqual(['right'])
+  })
+
+  it('TM144-03: 列×側マトリクス (判別子) — ストリップ左端 {40..88} でも x=150 は中心より左で left (旧ブロック基準なら right)', () => {
+    info = split(STRIP_LEFT)
+    tap(150, 100)
+    expect(received).toEqual(['left'])
+  })
+
+  it('TM144-04: 列×側マトリクス (判別子) — ストリップ右端 {312..360} でも x=250 は中心より右で right (旧ブロック基準なら left)', () => {
+    info = split(STRIP_RIGHT)
+    tap(250, 100)
+    expect(received).toEqual(['right'])
+  })
+
+  it('TM144-05: 中心を跨ぐストリップ {176..224} の対照 — ストリップ外は中心基準、ストリップ内・矩形内は無発火', () => {
+    info = split({ startPx: 176, endPx: 224, topPx: 200, bottomPx: 248 })
+    tap(150, 100)
+    tap(250, 100)
+    tap(200, 224)
+    expect(received).toEqual(['left', 'right'])
+  })
+
+  it('TM144-06: 変位したストリップ {312..360} の上下ゾーン — (336,100) hardDrop / (336,300) drop / (336,224) 無発火', () => {
+    info = split(STRIP_RIGHT)
+    tap(336, 100)
+    tap(336, 300)
+    tap(336, 224)
+    expect(received).toEqual(['hardDrop', 'drop'])
+  })
+
+  it('TM144-07: 変位したストリップ {40..88} の上下ゾーン — (64,100) hardDrop / (64,300) drop / (64,224) 無発火', () => {
+    info = split(STRIP_LEFT)
+    tap(64, 100)
+    tap(64, 300)
+    tap(64, 224)
+    expect(received).toEqual(['hardDrop', 'drop'])
+  })
+
+  it('TM144-08: 中心境界 — x=199 → left、x=200 (=中心) → right、x=201 → right (ストリップは 200 を覆わない)', () => {
+    info = split(STRIP_LEFT)
+    tap(199, 100)
+    tap(200, 100)
+    tap(201, 100)
+    expect(received).toEqual(['left', 'right', 'right'])
+  })
+
+  it('TM144-09: 小数の中心 200.5 — x=200 → left、x=201 → right', () => {
+    info = split(null, 200.5)
+    tap(200, 100)
+    tap(201, 100)
+    expect(received).toEqual(['left', 'right'])
+  })
+
+  it('TM144-10: ストリップが中心に勝つ — ストリップ {160..208}・中心 200 でも、ストリップ内は上下ゾーンが優先される', () => {
+    info = split({ startPx: 160, endPx: 208, topPx: 200, bottomPx: 248 })
+    tap(205, 100)
+    tap(205, 300)
+    tap(205, 224)
+    tap(195, 100)
+    tap(195, 300)
+    expect(received).toEqual(['hardDrop', 'drop', 'hardDrop', 'drop'])
+  })
+
+  it('TM144-11: 中心を覆う広いストリップ {176..272} では (250,224) は right ではなく無発火 (ストリップ内・矩形内)', () => {
+    info = split({ startPx: 176, endPx: 272, topPx: 200, bottomPx: 248 })
+    tap(250, 224)
+    expect(received).toEqual([])
+  })
+
+  it('TM144-12: 落下ブロック無し (rect null) でも中心は供給され、(150,100) left / (250,100) right', () => {
+    info = split(null, 200)
+    tap(150, 100)
+    tap(250, 100)
+    expect(received).toEqual(['left', 'right'])
+  })
+
+  it('TM144-13: フォールバック — provider 未設定では画面半分ルール (x=199 left / x=200 right)', () => {
+    manager.setTapSplitProvider(null)
+    tap(199, 100)
+    tap(200, 100)
+    expect(received).toEqual(['left', 'right'])
+  })
+
+  it('TM144-14: フォールバック — provider が例外を投げても伝播せず画面半分ルールで分類される', () => {
+    manager.setTapSplitProvider(() => {
+      throw new Error('provider failure')
+    })
+    expect(() => tap(100, 100)).not.toThrow()
+    expect(received).toEqual(['left'])
+  })
+
+  it('TM144-15: フォールバック — provider が null を返すと画面半分ルールで分類される', () => {
+    manager.setTapSplitProvider(() => null)
+    tap(300, 100)
+    expect(received).toEqual(['right'])
+  })
+
+  it('TM144-16: 開始位置が支配する — down (190,100) から閾値未満で (210,110) へ流れても開始位置で left', () => {
+    info = split(null, 200)
+    fire('pointerdown', { clientX: 190, clientY: 100 })
+    fire('pointermove', { clientX: 210, clientY: 110 })
+    fire('pointerup', { clientX: 210, clientY: 110 })
+    expect(received).toEqual(['left'])
+  })
+
+  it('TM144-17: 旧形式 (単一矩形) の返却は読み替えず画面半分ルールに落ちる (互換シム廃止)', () => {
+    // エリア分割前の単一矩形をそのまま返しても TapSplitInfo として
+    // 受け付けない。ストリップ {40..88} の上下ゾーンではなく、
+    // 画面半分ルール (x < 200 → left) で分類される。
+    const legacy = STRIP_LEFT as unknown as TapSplitInfo
+    manager.setTapSplitProvider(() => legacy)
+    tap(64, 100)
+    tap(64, 300)
+    expect(received).toEqual(['left', 'left'])
+  })
+
+  it('TM144-18: provider が undefined を返しても伝播せず画面半分ルールで分類される', () => {
+    manager.setTapSplitProvider(
+      () => undefined as unknown as TapSplitInfo | null
+    )
+    expect(() => tap(100, 100)).not.toThrow()
+    expect(() => tap(300, 100)).not.toThrow()
+    expect(received).toEqual(['left', 'right'])
+  })
+
+  it('TM144-19: provider が { areas: [null] } を返しても伝播せず、そのポインタは画面半分ルールで分類される', () => {
+    manager.setTapSplitProvider(
+      () => ({ areas: [null] }) as unknown as TapSplitInfo
+    )
+    expect(() => tap(100, 100)).not.toThrow()
+    expect(() => tap(300, 100)).not.toThrow()
+    expect(received).toEqual(['left', 'right'])
+  })
+
+  it('TM144-20: centerPx が NaN のエリアは利用不可として画面半分ルールに落ち、ストリップ内でも上下ゾーンにならない', () => {
+    info = split(STRIP_LEFT, NaN)
+    // ストリップ {40..88} 内・矩形より上 / 下でも hardDrop / drop には
+    // ならず、画面半分ルール (x < 200 → left) で分類される。
+    tap(64, 100)
+    tap(64, 300)
+    tap(250, 100)
+    expect(received).toEqual(['left', 'left', 'right'])
+  })
+})
+
+/**
+ * 対戦テリトリーのタップ分類 (Issue #144)。
+ *
+ * territoryCount = 2: テリトリーは pointerdown の x と canvas 半分 (200)
+ * で固定され (左 = エリア 0 / P1、右 = エリア 1 / P2)、分類はエリア
+ * ごとの中心 (area0 = 100、area1 = 300) とストリップで行う。コマンドは
+ * (cmd, areaIndex) で記録する。canvas は 400×600。
+ */
+describe('TouchManager の対戦テリトリー分類 (Issue #144)', () => {
+  let canvas: HTMLCanvasElement
+  let manager: TouchManager
+  let received: [TouchCommand, number][]
+  let info: TapSplitInfo
+
+  const STRIP_P1: TapStripRect = {
+    startPx: 40,
+    endPx: 88,
+    topPx: 200,
+    bottomPx: 248,
+  }
+  const STRIP_P2: TapStripRect = {
+    startPx: 312,
+    endPx: 360,
+    topPx: 200,
+    bottomPx: 248,
+  }
+  const versusInfo = (
+    rect0: TapStripRect | null,
+    rect1: TapStripRect | null
+  ): TapSplitInfo => ({
+    areas: [
+      { rect: rect0, centerPx: 100 },
+      { rect: rect1, centerPx: 300 },
+    ],
+  })
+
+  function mockRect(el: HTMLElement, width = 400, height = 600): void {
+    el.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: width,
+        bottom: height,
+        width,
+        height,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+  }
+
+  function fire(
+    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+    pointerId: number,
+    x: number,
+    y: number
+  ): void {
+    const ev = new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId,
+      clientX: x,
+      clientY: y,
+    })
+    canvas.dispatchEvent(ev)
+  }
+
+  function tap(pointerId: number, x: number, y: number): void {
+    fire('pointerdown', pointerId, x, y)
+    fire('pointerup', pointerId, x, y)
+  }
+
+  beforeEach(() => {
+    canvas = document.createElement('canvas')
+    canvas.width = 400
+    canvas.height = 600
+    document.body.appendChild(canvas)
+    mockRect(canvas)
+    manager = new TouchManager()
+    received = []
+    manager.onCommand((cmd, areaIndex) => received.push([cmd, areaIndex]))
+    manager.attach(canvas)
+    info = versusInfo(null, null)
+    manager.setTapSplitProvider(() => info, 2)
+  })
+
+  afterEach(() => {
+    manager.detach()
+    canvas.remove()
+  })
+
+  it('TM144V-01: 各エリアの中心基準 — (120,100) → (right,0)、(80,100) → (left,0)、(280,100) → (left,1)、(320,100) → (right,1)', () => {
+    tap(1, 120, 100)
+    tap(1, 80, 100)
+    tap(1, 280, 100)
+    tap(1, 320, 100)
+    expect(received).toEqual([
+      ['right', 0],
+      ['left', 0],
+      ['left', 1],
+      ['right', 1],
+    ])
+  })
+
+  it('TM144V-02: コンテナ外のタップも無効化されない — (10,100) → (left,0)、(390,100) → (right,1)', () => {
+    tap(1, 10, 100)
+    tap(1, 390, 100)
+    expect(received).toEqual([
+      ['left', 0],
+      ['right', 1],
+    ])
+  })
+
+  it('TM144V-03: テリトリーは開始位置で固定 — down (190,100) から半分を越えて (210,110) へ流れてもエリア 0 で分類される', () => {
+    fire('pointerdown', 1, 190, 100)
+    fire('pointermove', 1, 210, 110)
+    fire('pointerup', 1, 210, 110)
+    // 開始位置 190 はエリア 0 の中心 100 以上 → right、エリアは 0 のまま。
+    expect(received).toEqual([['right', 0]])
+  })
+
+  it('TM144V-04: 両テリトリー同時タップは独立に発火する — A を離すと (right,0)、B を離すと (left,1)', () => {
+    fire('pointerdown', 1, 120, 100)
+    fire('pointerdown', 2, 280, 100)
+    fire('pointerup', 1, 120, 100)
+    expect(received).toEqual([['right', 0]])
+    fire('pointerup', 2, 280, 100)
+    expect(received).toEqual([
+      ['right', 0],
+      ['left', 1],
+    ])
+  })
+
+  it('TM144V-05: エリアごとのストリップ — P2 ストリップ {312..360} 内 (336,100) → (hardDrop,1)、P1 ストリップ {40..88} 内 (64,100) → (hardDrop,0)', () => {
+    info = versusInfo(STRIP_P1, STRIP_P2)
+    tap(1, 336, 100)
+    tap(1, 64, 100)
+    expect(received).toEqual([
+      ['hardDrop', 1],
+      ['hardDrop', 0],
+    ])
+  })
+
+  it('TM144V-06: ひねりはテリトリー内だけ — エリア 0 の 2 本指ひねりは (rotateRight,0) だけを発火する', () => {
+    // pointer1 (60,300) を軸に pointer2 を半径 80 で +50° 回す。
+    fire('pointerdown', 1, 60, 300)
+    fire('pointerdown', 2, 140, 300)
+    fire(
+      'pointermove',
+      2,
+      60 + 80 * Math.cos((50 * Math.PI) / 180),
+      300 + 80 * Math.sin((50 * Math.PI) / 180)
+    )
+    expect(received).toEqual([['rotateRight', 0]])
+    fire('pointerup', 2, 140, 300)
+    fire('pointerup', 1, 60, 300)
+    expect(received).toEqual([['rotateRight', 0]])
+  })
+
+  it('TM144V-07: ひねりはテリトリー内だけ — エリア 1 の 2 本指ひねりは (rotateRight,1) だけを発火する', () => {
+    fire('pointerdown', 1, 260, 300)
+    fire('pointerdown', 2, 340, 300)
+    fire(
+      'pointermove',
+      2,
+      260 + 80 * Math.cos((50 * Math.PI) / 180),
+      300 + 80 * Math.sin((50 * Math.PI) / 180)
+    )
+    expect(received).toEqual([['rotateRight', 1]])
+    fire('pointerup', 2, 340, 300)
+    fire('pointerup', 1, 260, 300)
+    expect(received).toEqual([['rotateRight', 1]])
+  })
+
+  it('TM144V-08: テリトリーを跨ぐ 2 本指は組にならない — 相対角度が 45° を超えて動いても rotate は出ず、各指のタップは独立に分類される', () => {
+    fire('pointerdown', 1, 100, 300)
+    fire('pointerdown', 2, 300, 300)
+    // 2 点間ベクトルは (200,0) → (50,100) で約 +63° 変化するが、
+    // テリトリーが違うためひねりの組にはならない。
+    fire('pointermove', 2, 150, 400)
+    expect(received).toEqual([])
+    // 横優勢の移動はタップ扱いで開始位置 (300,300) をエリア 1 の
+    // 中心 300 で分類 → right。
+    fire('pointerup', 2, 150, 400)
+    expect(received).toEqual([['right', 1]])
+    // もう一方の指も単独タップとして分類される (抑止されない)。
+    // 開始位置 100 はエリア 0 の中心 100 以上 → right。
+    fire('pointerup', 1, 100, 300)
+    expect(received).toEqual([
+      ['right', 1],
+      ['right', 0],
+    ])
+  })
+
+  it('TM144V-09: エリア 1 に落下ブロックが無くても (rect null) 中心 300 で分類される — (280,100) → (left,1)', () => {
+    info = versusInfo(STRIP_P1, null)
+    tap(1, 280, 100)
+    expect(received).toEqual([['left', 1]])
+  })
+
+  it('TM144V-10: info にエリア 1 が無い場合、そのポインタは他エリアの基準を借りず画面半分ルールで分類される', () => {
+    // エリアは 1 件だけ。エリア 0 のストリップ {160..288} は
+    // テリトリー境界 (200) を跨いでエリア 1 側へ張り出している。
+    info = {
+      areas: [
+        {
+          rect: { startPx: 160, endPx: 288, topPx: 200, bottomPx: 248 },
+          centerPx: 100,
+        },
+      ],
+    }
+    // エリア 0 のポインタは従来通りエリア 0 のストリップで分類される。
+    tap(1, 180, 100)
+    // エリア 1 のポインタはエリアが欠けているため、エリア 0 の
+    // ストリップ (借りれば hardDrop / drop) ではなく画面半分ルール
+    // (x >= 200 → right、ストリップゾーン無し) で分類され、
+    // areaIndex は 1 のまま通知される。
+    tap(1, 260, 100)
+    tap(1, 260, 300)
+    expect(received).toEqual([
+      ['hardDrop', 0],
+      ['right', 1],
+      ['right', 1],
+    ])
+  })
+
+  it('TM144V-11: centerPx が null のエリア (利用不可) はそのポインタだけ画面半分ルールに落ち、健全なエリアは維持される', () => {
+    // 対戦で片方の盤面サイズが未確定のときの表現 (main.ts の provider):
+    // areas はインデックスを揃えたまま、利用不可エリアは
+    // centerPx: null で返る。rect があってもエリアごと無効になる。
+    info = {
+      areas: [
+        { rect: STRIP_P1, centerPx: 100 },
+        { rect: STRIP_P2, centerPx: null },
+      ],
+    }
+    // 健全なエリア 0 は中心 100 / ストリップで従来通り分類される。
+    tap(1, 120, 100)
+    tap(1, 64, 100)
+    // エリア 1 は利用不可: P2 ストリップ {312..360} 内でも上下ゾーンに
+    // ならず、画面半分ルール (x >= 200 → right) で分類される。
+    tap(1, 336, 100)
+    tap(1, 336, 300)
+    expect(received).toEqual([
+      ['right', 0],
+      ['hardDrop', 0],
+      ['right', 1],
+      ['right', 1],
+    ])
+  })
+
+  it('TM144V-12: areas[1] が null でも伝播せず、エリア 1 のポインタは画面半分ルールで分類される', () => {
+    info = {
+      areas: [{ rect: STRIP_P1, centerPx: 100 }, null],
+    } as unknown as TapSplitInfo
+    expect(() => tap(1, 336, 100)).not.toThrow()
+    expect(() => tap(1, 336, 300)).not.toThrow()
+    expect(received).toEqual([
+      ['right', 1],
+      ['right', 1],
+    ])
+  })
+
+  it('TM144V-13: provider が例外を投げてもエリア 1 の 2 本指ひねりは組になり (rotateRight,1) が発火する', () => {
+    // provider は pointerdown / pointermove では呼ばれず、唯一の
+    // 呼び出し箇所も例外を捕捉するため、例外を投げる provider でも
+    // ひねりの組化と回転発火は壊れない。
+    manager.setTapSplitProvider(() => {
+      throw new Error('provider failure')
+    }, 2)
+    fire('pointerdown', 1, 260, 300)
+    fire('pointerdown', 2, 340, 300)
+    fire(
+      'pointermove',
+      2,
+      260 + 80 * Math.cos((50 * Math.PI) / 180),
+      300 + 80 * Math.sin((50 * Math.PI) / 180)
+    )
+    expect(received).toEqual([['rotateRight', 1]])
+    fire('pointerup', 2, 340, 300)
+    fire('pointerup', 1, 260, 300)
+    expect(received).toEqual([['rotateRight', 1]])
+  })
+})
+
+/**
+ * 長押しソフトドロップと #144 分類の相互作用 (fake timers)。
+ *
+ * - シングル: ストリップ内の下ゾーン長押しは従来通り dropStart/dropEnd。
+ *   ストリップ外の長押しは drop ゾーンではないため dropStart は出ず、
+ *   離した時点で中心基準の左右になる。
+ * - 対戦: エリア 1 (P2) のストリップ下ゾーン長押しは areaIndex 1 付きで
+ *   dropStart/dropEnd が対で出る。
+ */
+describe('TouchManager の長押しとコンテナ中心分類 (Issue #105 / #144)', () => {
+  let canvas: HTMLCanvasElement
+  let manager: TouchManager
+  let received: [TouchCommand, number][]
+
+  const STRIP_RIGHT: TapStripRect = {
+    startPx: 312,
+    endPx: 360,
+    topPx: 200,
+    bottomPx: 248,
+  }
+
+  function mockRect(el: HTMLElement, width = 400, height = 600): void {
+    el.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: width,
+        bottom: height,
+        width,
+        height,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+  }
+
+  function fire(
+    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+    pointerId: number,
+    x: number,
+    y: number
+  ): void {
+    const ev = new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId,
+      clientX: x,
+      clientY: y,
+    })
+    canvas.dispatchEvent(ev)
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    canvas = document.createElement('canvas')
+    canvas.width = 400
+    canvas.height = 600
+    document.body.appendChild(canvas)
+    mockRect(canvas)
+    manager = new TouchManager()
+    received = []
+    manager.onCommand((cmd, areaIndex) => received.push([cmd, areaIndex]))
+    manager.attach(canvas)
+  })
+
+  afterEach(() => {
+    manager.detach()
+    canvas.remove()
+    vi.useRealTimers()
+  })
+
+  it('TM144H-01: シングル — ストリップ内・下ゾーンの長押しは dropStart/dropEnd の対 (areaIndex 0)', () => {
+    manager.setTapSplitProvider(() => ({
+      areas: [{ rect: STRIP_RIGHT, centerPx: 200 }],
+    }))
+    fire('pointerdown', 1, 336, 300)
+    vi.advanceTimersByTime(100)
+    expect(received).toEqual([['dropStart', 0]])
+    fire('pointerup', 1, 336, 300)
+    expect(received).toEqual([
+      ['dropStart', 0],
+      ['dropEnd', 0],
+    ])
+  })
+
+  it('TM144H-02: シングル — ストリップ外 (150,300) の長押しでは dropStart は出ず、離した時点で中心基準の left になる', () => {
+    manager.setTapSplitProvider(() => ({
+      areas: [{ rect: STRIP_RIGHT, centerPx: 200 }],
+    }))
+    fire('pointerdown', 1, 150, 300)
+    vi.advanceTimersByTime(500)
+    expect(received).toEqual([])
+    fire('pointerup', 1, 150, 300)
+    expect(received).toEqual([['left', 0]])
+  })
+
+  it('TM144H-03: 対戦 — エリア 1 のストリップ下ゾーン長押しは areaIndex 1 付きの dropStart/dropEnd になる', () => {
+    manager.setTapSplitProvider(
+      () => ({
+        areas: [
+          {
+            rect: { startPx: 40, endPx: 88, topPx: 200, bottomPx: 248 },
+            centerPx: 100,
+          },
+          { rect: STRIP_RIGHT, centerPx: 300 },
+        ],
+      }),
+      2
+    )
+    fire('pointerdown', 1, 336, 300)
+    vi.advanceTimersByTime(100)
+    expect(received).toEqual([['dropStart', 1]])
+    fire('pointerup', 1, 336, 300)
+    expect(received).toEqual([
+      ['dropStart', 1],
+      ['dropEnd', 1],
+    ])
+  })
+})
 describe('TouchManager の 2 本指ひねり追加ケース (Issue #142)', () => {
   let canvas: HTMLCanvasElement
   let manager: TouchManager
@@ -1299,8 +1959,9 @@ describe('TouchManager の 2 本指ひねり追加ケース (Issue #142)', () =>
  *
  * 回転は 2 本指ジェスチャ専用 (kako の確定仕様)。単独指の斜めドリフト・
  * 横優勢ドラッグ・円弧トレースはいずれも従来のタップ / スワイプ分類に
- * 落ち、rotateLeft / rotateRight は決して出ない。分類基準は #84 の
- * ブロック矩形 (ストリップ 160..208) を使う。
+ * 落ち、rotateLeft / rotateRight は決して出ない。分類は統合モデル
+ * (Issue #144) の provider で、ストリップ 160..208 とその中点 184 を
+ * コンテナ中心として供給する (ストリップ外の左右は中心基準になる)。
  */
 describe('TouchManager の単独タッチ非回転 (Issue #142)', () => {
   let canvas: HTMLCanvasElement
@@ -1356,7 +2017,9 @@ describe('TouchManager の単独タッチ非回転 (Issue #142)', () => {
     received = []
     manager.onCommand(cmd => received.push(cmd))
     manager.attach(canvas)
-    manager.setTapSplitProvider(() => RECT)
+    manager.setTapSplitProvider(() => ({
+      areas: [{ rect: RECT, centerPx: 184 }],
+    }))
   })
 
   afterEach(() => {
@@ -1734,24 +2397,23 @@ describe('TouchManager の 2 本指ドラッグ (Issue #142)', () => {
 })
 
 /**
- * 領域 (リージョン) 分割のピニング (Issue #142、対戦ローカル 2 人プレイ)。
+ * テリトリー分割のピニング (Issue #142 の領域分割を Issue #144 の
+ * 統合モデルへ移植したもの)。
  *
- * resolver は本番 (main.ts) と同じ形: canvas の左半分が 'p1'、右半分が
- * 'p2'。コマンドは (cmd, regionId) のタプルで記録し、どの領域へ
- * 振り分けられたかまで含めて固定する。fake timers はこの describe 内
- * に閉じる (長押し系 RG-5 / RG-9 / RG-11 用)。
+ * #142 の resolver (文字列 regionId) は #144 のテリトリー数 + エリア
+ * 番号 (0 = P1 / 1 = P2) に置き換わったため、コマンドは
+ * (cmd, areaIndex) のタプルで記録する。provider は () => null を
+ * テリトリー数 2 で登録し、分類は画面半分ルールに落としつつ分割
+ * だけを有効にする。RG-8a / RG-8b (resolver の null / 例外時の既定
+ * 領域フォールバック) は、resolver 自体が統合モデルに存在しないため
+ * 廃止した (provider の失敗時フォールバックは TM144-14 / 15 が固定
+ * する)。fake timers はこの describe 内に閉じる (長押し系
+ * RG-5 / RG-9 / RG-11 用)。
  */
 describe('TouchManager の領域分割 (Issue #142)', () => {
   let canvas: HTMLCanvasElement
   let manager: TouchManager
-  let received: [TouchCommand, string][]
-
-  const HALF_RESOLVER = (
-    x: number,
-    _y: number,
-    w: number,
-    _h: number
-  ): string => (x < w / 2 ? 'p1' : 'p2')
+  let received: [TouchCommand, number][]
 
   /** 左半分の 'drop' ゾーンを作る p1 用矩形 (ストリップ 80..120)。 */
   const P1_RECT = { startPx: 80, endPx: 120, topPx: 200, bottomPx: 248 }
@@ -1847,9 +2509,9 @@ describe('TouchManager の領域分割 (Issue #142)', () => {
     mockRect(canvas)
     manager = new TouchManager()
     received = []
-    manager.onCommand((cmd, regionId) => received.push([cmd, regionId]))
+    manager.onCommand((cmd, areaIndex) => received.push([cmd, areaIndex]))
     manager.attach(canvas)
-    manager.setRegionResolver(HALF_RESOLVER)
+    manager.setTapSplitProvider(() => null, 2)
     pos.clear()
   })
 
@@ -1864,11 +2526,11 @@ describe('TouchManager の領域分割 (Issue #142)', () => {
     down(1, 50, 100)
     down(2, 300, 100)
     up(1)
-    expect(received).toEqual([['left', 'p1']])
+    expect(received).toEqual([['left', 0]])
     up(2)
     expect(received).toEqual([
-      ['left', 'p1'],
-      ['right', 'p2'],
+      ['left', 0],
+      ['right', 1],
     ])
     expect(
       received.some(([cmd]) => cmd === 'rotateLeft' || cmd === 'rotateRight')
@@ -1890,8 +2552,8 @@ describe('TouchManager の領域分割 (Issue #142)', () => {
     // 離した時点の分類 (p2 は下スワイプの drop、p1 は left) は出るが、
     // 回転だけは最後まで出ない。
     expect(received).toEqual([
-      ['drop', 'p2'],
-      ['left', 'p1'],
+      ['drop', 1],
+      ['left', 0],
     ])
     expect(
       received.some(([cmd]) => cmd === 'rotateLeft' || cmd === 'rotateRight')
@@ -1905,10 +2567,10 @@ describe('TouchManager の領域分割 (Issue #142)', () => {
       const p = arc({ x: 50, y: 300 }, 100, deg)
       move(2, p.x, p.y)
     }
-    expect(received).toEqual([['rotateRight', 'p1']])
+    expect(received).toEqual([['rotateRight', 0]])
     up(2)
     up(1)
-    expect(received).toEqual([['rotateRight', 'p1']])
+    expect(received).toEqual([['rotateRight', 0]])
 
     down(3, 250, 300)
     down(4, 350, 300)
@@ -1917,14 +2579,14 @@ describe('TouchManager の領域分割 (Issue #142)', () => {
       move(4, p.x, p.y)
     }
     expect(received).toEqual([
-      ['rotateRight', 'p1'],
-      ['rotateLeft', 'p2'],
+      ['rotateRight', 0],
+      ['rotateLeft', 1],
     ])
     up(4)
     up(3)
     expect(received).toEqual([
-      ['rotateRight', 'p1'],
-      ['rotateLeft', 'p2'],
+      ['rotateRight', 0],
+      ['rotateLeft', 1],
     ])
   })
 
@@ -1932,7 +2594,7 @@ describe('TouchManager の領域分割 (Issue #142)', () => {
     down(1, 230, 300)
     down(2, 320, 300)
     sweep([1, 2], 60, 0)
-    expect(received).toEqual([['rotateRight', 'p2']])
+    expect(received).toEqual([['rotateRight', 1]])
     up(2)
     up(1)
 
@@ -1940,41 +2602,49 @@ describe('TouchManager の領域分割 (Issue #142)', () => {
     down(4, 160, 300)
     sweep([3, 4], -60, 0)
     expect(received).toEqual([
-      ['rotateRight', 'p2'],
-      ['rotateLeft', 'p1'],
+      ['rotateRight', 1],
+      ['rotateLeft', 0],
     ])
     up(4)
     up(3)
     expect(received).toEqual([
-      ['rotateRight', 'p2'],
-      ['rotateLeft', 'p1'],
+      ['rotateRight', 1],
+      ['rotateLeft', 0],
     ])
   })
 
   it('RG-5: 左半分の長押し (dropStart/dropEnd) と右半分のタップが同時並行で独立に進む', () => {
-    manager.setTapSplitProviderForRegion('p1', () => P1_RECT)
+    manager.setTapSplitProvider(
+      () => ({
+        areas: [
+          { rect: P1_RECT, centerPx: 100 },
+          { rect: null, centerPx: null },
+        ],
+      }),
+      2
+    )
     // (100, 300) は p1 矩形のストリップ内で矩形より下 = 'drop' ゾーン。
     down(1, 100, 300)
     vi.advanceTimersByTime(100)
-    expect(received).toEqual([['dropStart', 'p1']])
+    expect(received).toEqual([['dropStart', 0]])
     // 長押しを保持したまま右半分をタップする (p2 は provider なし →
     // 半分ルールで right)。
     tap(2, 300, 100)
     expect(received).toEqual([
-      ['dropStart', 'p1'],
-      ['right', 'p2'],
+      ['dropStart', 0],
+      ['right', 1],
     ])
     up(1)
     expect(received).toEqual([
-      ['dropStart', 'p1'],
-      ['right', 'p2'],
-      ['dropEnd', 'p1'],
+      ['dropStart', 0],
+      ['right', 1],
+      ['dropEnd', 0],
     ])
   })
 
   it('RG-6: 領域は pointerdown で固定され、中央を跨いで動いても 2 本目の指と p1 で組になる', () => {
     down(1, 100, 300)
-    // pointer1 は右半分へ大きく移動するが、領域は 'p1' のまま。
+    // pointer1 は右半分へ大きく移動するが、領域は 0 のまま。
     move(1, 260, 300)
     // 2 本目は左半分に置く。組は (260,300) と (160,300) で角度 180°。
     down(2, 160, 300)
@@ -1982,48 +2652,18 @@ describe('TouchManager の領域分割 (Issue #142)', () => {
       const p = arc({ x: 260, y: 300 }, 100, deg)
       move(2, p.x, p.y)
     }
-    expect(received).toEqual([['rotateRight', 'p1']])
+    expect(received).toEqual([['rotateRight', 0]])
     up(2)
     up(1)
-    expect(received).toEqual([['rotateRight', 'p1']])
+    expect(received).toEqual([['rotateRight', 0]])
   })
 
   it('RG-7: x = canvas 幅 / 2 ちょうどの pointerdown は p2 に解決される', () => {
     tap(1, 200, 100)
-    expect(received).toEqual([['right', 'p2']])
+    expect(received).toEqual([['right', 1]])
   })
 
-  it('RG-8a: resolver が null を返すと既定領域に倒れ、ひねりは default で発火する', () => {
-    manager.setRegionResolver(() => null)
-    down(1, 100, 300)
-    down(2, 200, 300)
-    for (const deg of [10, 20, 30, 40, 50]) {
-      const p = arc({ x: 100, y: 300 }, 100, deg)
-      move(2, p.x, p.y)
-    }
-    expect(received).toEqual([['rotateRight', 'default']])
-    up(2)
-    up(1)
-    expect(received).toEqual([['rotateRight', 'default']])
-  })
-
-  it('RG-8b: resolver が例外を投げても既定領域に倒れ、ひねりは default で発火する', () => {
-    manager.setRegionResolver(() => {
-      throw new Error('resolver failure')
-    })
-    down(1, 100, 300)
-    down(2, 200, 300)
-    for (const deg of [10, 20, 30, 40, 50]) {
-      const p = arc({ x: 100, y: 300 }, 100, deg)
-      move(2, p.x, p.y)
-    }
-    expect(received).toEqual([['rotateRight', 'default']])
-    up(2)
-    up(1)
-    expect(received).toEqual([['rotateRight', 'default']])
-  })
-
-  it('RG-9: setRegionResolver(null) をジェスチャ途中で呼ぶと、蓄積途中のひねりは以後何も発火しない', () => {
+  it('RG-9: setTapSplitProvider(null) をジェスチャ途中で呼ぶと、蓄積途中のひねりは以後何も発火しない', () => {
     down(1, 50, 300)
     down(2, 150, 300)
     for (const deg of [10, 20, 30]) {
@@ -2031,7 +2671,7 @@ describe('TouchManager の領域分割 (Issue #142)', () => {
       move(2, p.x, p.y)
     }
     expect(received).toEqual([])
-    manager.setRegionResolver(null)
+    manager.setTapSplitProvider(null)
     // 状態は全て消えているため、閾値を超えるまで回しても無発火。
     for (const deg of [40, 50, 60, 80]) {
       const p = arc({ x: 50, y: 300 }, 100, deg)
@@ -2042,45 +2682,68 @@ describe('TouchManager の領域分割 (Issue #142)', () => {
     expect(received).toEqual([])
   })
 
-  it('RG-9b: setRegionResolver(null) の時点で長押し中の領域には dropEnd が届く', () => {
-    manager.setTapSplitProviderForRegion('p1', () => P1_RECT)
+  it('RG-9b: setTapSplitProvider(null) の時点で長押し中のテリトリーには dropEnd が届く', () => {
+    manager.setTapSplitProvider(
+      () => ({
+        areas: [
+          { rect: P1_RECT, centerPx: 100 },
+          { rect: null, centerPx: null },
+        ],
+      }),
+      2
+    )
     down(1, 100, 300)
     vi.advanceTimersByTime(100)
-    expect(received).toEqual([['dropStart', 'p1']])
-    manager.setRegionResolver(null)
+    expect(received).toEqual([['dropStart', 0]])
+    manager.setTapSplitProvider(null)
     expect(received).toEqual([
-      ['dropStart', 'p1'],
-      ['dropEnd', 'p1'],
+      ['dropStart', 0],
+      ['dropEnd', 0],
     ])
     up(1)
     expect(received).toEqual([
-      ['dropStart', 'p1'],
-      ['dropEnd', 'p1'],
+      ['dropStart', 0],
+      ['dropEnd', 0],
     ])
   })
 
   it('RG-10: タップ分類は各領域自身の provider で行われる', () => {
-    manager.setTapSplitProviderForRegion('p1', () => P1_RECT)
-    manager.setTapSplitProviderForRegion('p2', () => P2_RECT)
+    manager.setTapSplitProvider(
+      () => ({
+        areas: [
+          { rect: P1_RECT, centerPx: 100 },
+          { rect: P2_RECT, centerPx: 300 },
+        ],
+      }),
+      2
+    )
     // (100,300): 自領域 p1 の矩形ではストリップ内・矩形より下 = drop。
     // p2 の矩形で分類すれば startPx より左で left になる位置。
     tap(1, 100, 300)
-    expect(received).toEqual([['drop', 'p1']])
+    expect(received).toEqual([['drop', 0]])
     // (300,100): 自領域 p2 の矩形ではストリップ内・矩形より上 = hardDrop。
     // p1 の矩形で分類すれば endPx より右で right になる位置。
     tap(2, 300, 100)
     expect(received).toEqual([
-      ['drop', 'p1'],
-      ['hardDrop', 'p2'],
+      ['drop', 0],
+      ['hardDrop', 1],
     ])
   })
 
   it('RG-11: window blur で全領域がリセットされ、長押し領域には dropEnd が届き、以後どちらの領域も発火しない', () => {
-    manager.setTapSplitProviderForRegion('p1', () => P1_RECT)
+    manager.setTapSplitProvider(
+      () => ({
+        areas: [
+          { rect: P1_RECT, centerPx: 100 },
+          { rect: null, centerPx: null },
+        ],
+      }),
+      2
+    )
     // 左半分: 長押し中。
     down(1, 100, 300)
     vi.advanceTimersByTime(100)
-    expect(received).toEqual([['dropStart', 'p1']])
+    expect(received).toEqual([['dropStart', 0]])
     // 右半分: ひねり途中 (+30°、未発火)。
     down(2, 250, 300)
     down(3, 340, 300)
@@ -2088,12 +2751,12 @@ describe('TouchManager の領域分割 (Issue #142)', () => {
       const p = arc({ x: 250, y: 300 }, 90, deg)
       move(3, p.x, p.y)
     }
-    expect(received).toEqual([['dropStart', 'p1']])
+    expect(received).toEqual([['dropStart', 0]])
 
     window.dispatchEvent(new Event('blur'))
     expect(received).toEqual([
-      ['dropStart', 'p1'],
-      ['dropEnd', 'p1'],
+      ['dropStart', 0],
+      ['dropEnd', 0],
     ])
     // blur 後の move / up はどちらの領域からも何も出さない。
     for (const deg of [40, 50, 60, 80]) {
@@ -2104,8 +2767,8 @@ describe('TouchManager の領域分割 (Issue #142)', () => {
     up(2)
     up(1)
     expect(received).toEqual([
-      ['dropStart', 'p1'],
-      ['dropEnd', 'p1'],
+      ['dropStart', 0],
+      ['dropEnd', 0],
     ])
   })
 })

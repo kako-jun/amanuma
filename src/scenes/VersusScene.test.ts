@@ -1655,11 +1655,13 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
 /**
  * VersusScene の長押しソフトドロップ配線 (Issue #105)。
  *
- * タッチの 'dropStart' / 'dropEnd' は P1 の盤面にだけ届き、P2 の state は
- * 完全不変であることを実 Manager 経由で固定する (VS-HD の対)。シーン
- * 単体テストでは tap split provider は既定では設定されないため、main.ts
- * と同様に provider を明示設定する (固定矩形で分類する)。fake timers は
- * この describe 内に閉じて使う。
+ * VS105-01 / 02: 左テリトリー (P1) の長押しの 'dropStart' / 'dropEnd' は
+ * P1 の盤面にだけ届き、P2 の state は完全不変であることを実 Manager
+ * 経由で固定する (VS-HD の対)。VS105-03: Issue #144 で P2 もタッチ
+ * 長押しできるようになったため、teardown (unsubscribe) で両プレイヤーの
+ * 長押しが終わることを固定する。シーン単体テストでは tap split provider
+ * は既定では設定されないため、main.ts と同様に provider を明示設定する
+ * (固定矩形で分類する)。fake timers はこの describe 内に閉じて使う。
  */
 describe('VersusScene の長押し配線 (Issue #105)', () => {
   let scene: VersusScene | null = null
@@ -1668,6 +1670,10 @@ describe('VersusScene の長押し配線 (Issue #105)', () => {
   let unsub: (() => void) | null = null
 
   const RECT = { startPx: 160, endPx: 208, topPx: 200, bottomPx: 248 }
+  /** P2 のストリップ (右テリトリー内, Issue #144)。 */
+  const RECT_P2 = { startPx: 312, endPx: 360, topPx: 200, bottomPx: 248 }
+  /** P2 ストリップ内・矩形より下 = P2 の 'drop' ゾーン。 */
+  const BELOW_P2 = { x: 336, y: 300 }
   const BELOW = { x: 184, y: 300 }
 
   afterEach(() => {
@@ -1690,13 +1696,14 @@ describe('VersusScene の長押し配線 (Issue #105)', () => {
   function firePointer(
     type: 'pointerdown' | 'pointermove' | 'pointerup',
     x: number,
-    y: number
+    y: number,
+    pointerId = 1
   ): void {
     canvas!.dispatchEvent(
       new PointerEvent(type, {
         bubbles: true,
         cancelable: true,
-        pointerId: 1,
+        pointerId,
         clientX: x,
         clientY: y,
       })
@@ -1733,8 +1740,18 @@ describe('VersusScene の長押し配線 (Issue #105)', () => {
     document.body.appendChild(canvas)
     touch = new TouchManager()
     touch.attach(canvas)
-    // main.ts と同様、シーン側で tap split provider を明示設定する。
-    touch.setTapSplitProvider(() => RECT)
+    // main.ts と同様、シーン側で tap split provider を明示設定する
+    // (Issue #144: エリアごとの { rect, centerPx }、テリトリー数 2)。
+    // 中心はこの describe の分類 (ストリップ内ゾーン) では判別に効かない。
+    touch.setTapSplitProvider(
+      () => ({
+        areas: [
+          { rect: RECT, centerPx: 200 },
+          { rect: RECT_P2, centerPx: 300 },
+        ],
+      }),
+      2
+    )
     unsub = scene.attachInputs(new KeyboardManager(), touch)
     return { p1State, p2State }
   }
@@ -1789,29 +1806,150 @@ describe('VersusScene の長押し配線 (Issue #105)', () => {
     expect(JSON.stringify(p2State)).toBe(p2Before)
   })
 
-  it('VS105-03: 長押し中に attachInputs の unsubscribe で teardown すると P1 の endFastFall が 1 回だけ届き、P2 は不変 (レビュー S2)', () => {
-    const { p2State } = setup(3.5)
-    const p2Before = JSON.stringify(p2State)
+  it('VS105-03: 長押し中に attachInputs の unsubscribe で teardown すると両プレイヤーの endFastFall が 1 回ずつ届く (レビュー S2、Issue #144 で P2 のタッチ長押しも対象になり再ピン)', () => {
+    setup(3.5)
     const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
     const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
 
-    firePointer('pointerdown', BELOW.x, BELOW.y)
+    // P1 が左テリトリーで長押しを開始する。
+    firePointer('pointerdown', BELOW.x, BELOW.y, 1)
     vi.advanceTimersByTime(100)
     expect(start).toHaveBeenCalledTimes(1)
+    // P2 も右テリトリーで同時に長押しできる (Issue #144)。
+    firePointer('pointerdown', BELOW_P2.x, BELOW_P2.y, 2)
+    vi.advanceTimersByTime(100)
+    expect(start).toHaveBeenCalledTimes(2)
     expect(end).not.toHaveBeenCalled()
 
-    // 本番のシーン切替経路 (unsubscribe) で P1 の長押しが終わる。
+    // 本番のシーン切替経路 (unsubscribe) で両プレイヤーの長押しが終わる。
     unsub!()
-    expect(end).toHaveBeenCalledTimes(1)
+    expect(end).toHaveBeenCalledTimes(2)
 
     // 繰り返し呼び出しは安全で、二重には届かない。
     expect(() => unsub!()).not.toThrow()
-    expect(end).toHaveBeenCalledTimes(1)
+    expect(end).toHaveBeenCalledTimes(2)
 
     // 購読解除後の pointerup では二重に届かない。
-    firePointer('pointerup', BELOW.x, BELOW.y)
-    expect(end).toHaveBeenCalledTimes(1)
+    firePointer('pointerup', BELOW.x, BELOW.y, 1)
+    firePointer('pointerup', BELOW_P2.x, BELOW_P2.y, 2)
+    expect(end).toHaveBeenCalledTimes(2)
+  })
+})
+
+/**
+ * VersusScene のテリトリー別タップ配線 (Issue #144)。
+ *
+ * 対戦タッチは画面中心 (canvas 半分) を境界とするテリトリーで振り分け、
+ * 左右は各プレイヤーのコンテナ中心で判定する。provider は main.ts の
+ * 対戦 provider を模す: 対戦レイアウト (ビュー 800 幅、盤面 240 幅、
+ * p1BoardX = 86 / p2BoardX = 422) のコンテナ中心はビュー座標で
+ * 約 201.65 / 約 537.65 で、モック canvas 400 幅では scale 0.5 で
+ * 約 100.8 / 約 268.8 になる。画面半分は 200。
+ * 判別位置: x=150 は P1 の中心 (≈100.8) より右で P1 の 'right'
+ * (画面半分ルールなら left)、x=250 は画面半分の右で P2 テリトリー、
+ * P2 の中心 (≈268.8) より左で P2 の 'left'。
+ */
+describe('VersusScene のテリトリー別タップ配線 (Issue #144)', () => {
+  let scene: VersusScene | null = null
+  let touch: TouchManager | null = null
+  let canvas: HTMLCanvasElement | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (touch) touch.detach()
+    touch = null
+    if (canvas) canvas.remove()
+    canvas = null
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function firePointer(
+    type: 'pointerdown' | 'pointermove' | 'pointerup',
+    x: number,
+    y: number
+  ): void {
+    canvas!.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        clientX: x,
+        clientY: y,
+      })
+    )
+  }
+
+  function tap(x: number, y: number): void {
+    firePointer('pointerdown', x, y)
+    firePointer('pointerup', x, y)
+  }
+
+  /** 両者とも落下中の局面を作り、2 エリア provider でタッチを配線する。 */
+  function setup(): { p1State: GameState; p2State: GameState } {
+    const p1State = freshState()
+    p1State.board[0][0] = 7
+    p1State.fallingBlock = { value: 1, col: 2, row: 3.5, velocity: 0 }
+    const p2State = freshState()
+    p2State.board[0][0] = 7
+    p2State.fallingBlock = { value: 4, col: 1, row: 2.5, velocity: 1 }
+    scene = new VersusScene({})
+    scene.initWithStates(p1State, p2State)
+
+    canvas = document.createElement('canvas')
+    canvas.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+    document.body.appendChild(canvas)
+    touch = new TouchManager()
+    touch.attach(canvas)
+    touch.setTapSplitProvider(
+      () => ({
+        areas: [
+          { rect: null, centerPx: 100.8 },
+          { rect: null, centerPx: 268.8 },
+        ],
+      }),
+      2
+    )
+    unsub = scene.attachInputs(new KeyboardManager(), touch)
+    return { p1State, p2State }
+  }
+
+  it('VS144-01: 左半分のタップ (x=150) は P1 のコンテナ中心基準で right になり P1 だけが動き、P2 の state は完全不変', () => {
+    const { p1State, p2State } = setup()
+    const p2Before = JSON.stringify(p2State)
+    const colBefore = p1State.fallingBlock!.col
+
+    tap(150, 100)
+
+    expect(p1State.fallingBlock!.col).toBe(colBefore + 1)
     expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('VS144-02: 右半分のタップ (x=250) は P2 のコンテナ中心基準で left になり P2 だけが動き、P1 の state は完全不変', () => {
+    const { p1State, p2State } = setup()
+    const p1Before = JSON.stringify(p1State)
+    const colBefore = p2State.fallingBlock!.col
+
+    tap(250, 100)
+
+    expect(p2State.fallingBlock!.col).toBe(colBefore - 1)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
   })
 })
 
@@ -2560,8 +2698,8 @@ describe('VersusScene の回転配線追加 (Issue #142)', () => {
 /**
  * VersusScene の領域分割配線 (Issue #142、VS-P 系)。
  *
- * 実 TouchManager に main.ts と同じ画面半分 resolver
- * (左 = 'p1'、右 = 'p2') を設定し、scene.attachInputs 経由で
+ * 実 TouchManager にテリトリー数 2 (左 = P1、右 = P2、Issue #144 の
+ * 統合モデル) を設定し、scene.attachInputs 経由で
  * 領域ごとに正しい盤面へだけコマンドが届くことを固定する。
  * 両盤面とも VS-R1b と同じ L ピースを持たせ、回転の CW 写像
  * [(0,0), (-1,0), (-1,1)] をどちらの盤面でも観測できるようにする。
@@ -2627,10 +2765,10 @@ describe('VersusScene の領域分割配線 (Issue #142)', () => {
     document.body.appendChild(canvas)
     touch = new TouchManager()
     touch.attach(canvas)
-    // main.ts の対戦配線と同じ画面半分 resolver。
-    touch.setRegionResolver((x, _y, canvasCssWidthPx, _canvasCssHeightPx) =>
-      x < canvasCssWidthPx / 2 ? 'p1' : 'p2'
-    )
+    // 統合モデル (Issue #144/#142): テリトリー数 2 で provider を登録
+    // する。provider が null を返すため分類は画面半分ルールに落ちるが、
+    // テリトリー分割 (左 = P1 / 右 = P2) は有効なままになる。
+    touch.setTapSplitProvider(() => null, 2)
     unsub = scene.attachInputs(new KeyboardManager(), touch)
     return { p1State, p2State }
   }
@@ -2767,13 +2905,20 @@ describe('VersusScene の領域分割配線 (Issue #142)', () => {
     vi.useFakeTimers()
     const { p2State } = setupStates()
     const p2Before = JSON.stringify(p2State)
-    // 右半分の長押し位置 (300,300) が 'drop' ゾーンになる p2 用 provider。
-    touch!.setTapSplitProviderForRegion('p2', () => ({
-      startPx: 280,
-      endPx: 320,
-      topPx: 200,
-      bottomPx: 248,
-    }))
+    // 右半分の長押し位置 (300,300) が 'drop' ゾーンになる P2 用 provider
+    // (統合モデル: areas[1] に P2 のストリップを持たせ、テリトリー数 2)。
+    touch!.setTapSplitProvider(
+      () => ({
+        areas: [
+          { rect: null, centerPx: null },
+          {
+            rect: { startPx: 280, endPx: 320, topPx: 200, bottomPx: 248 },
+            centerPx: 300,
+          },
+        ],
+      }),
+      2
+    )
     const p2Start = vi.spyOn(scene!.p2, 'startFastFall')
     const p2End = vi.spyOn(scene!.p2, 'endFastFall')
 

@@ -637,6 +637,31 @@ describe('GameScene の hardDrop 配線 (Issue #84)', () => {
     expect(tryMove).toHaveBeenNthCalledWith(2, 1)
     expect(tryDrop).toHaveBeenCalledTimes(1)
   })
+
+  it('GS144-01: provider 設定時はコンテナ中心の左右でブロックが動く (中心 100: x=50 → -1、x=150 → +1)', () => {
+    // GS-04 は provider 未設定 (画面半分フォールバック) の回帰。
+    // ここでは main.ts と同様に provider を設定し、中心を canvas 半分
+    // (200) とは違う 100 に置く: x=150 は画面半分ルールなら left、
+    // コンテナ中心基準なら right になる判別位置 (Issue #144)。
+    const tryMove = vi.spyOn(PlayerBoard.prototype, 'tryMove')
+    setupScene()
+    canvas = makeTouchCanvas()
+    touch = new TouchManager()
+    touch.attach(canvas)
+    touch.setTapSplitProvider(() => ({
+      areas: [{ rect: null, centerPx: 100 }],
+    }))
+    unsub = scene!.attachInputs(null, touch)
+
+    firePointer('pointerdown', 50, 100)
+    firePointer('pointerup', 50, 100)
+    firePointer('pointerdown', 150, 100)
+    firePointer('pointerup', 150, 100)
+
+    expect(tryMove).toHaveBeenCalledTimes(2)
+    expect(tryMove).toHaveBeenNthCalledWith(1, -1)
+    expect(tryMove).toHaveBeenNthCalledWith(2, 1)
+  })
 })
 
 /**
@@ -713,7 +738,11 @@ describe('GameScene の長押し配線 (Issue #105)', () => {
     touch = new TouchManager()
     touch.attach(canvas)
     // main.ts と同様、シーン側で tap split provider を明示設定する。
-    touch.setTapSplitProvider(() => RECT)
+    // Issue #144: provider は { areas: [{ rect, centerPx }] } 形式。
+    // 中心 200 はこの describe の分類 (ストリップ内ゾーン) では判別に効かない。
+    touch.setTapSplitProvider(() => ({
+      areas: [{ rect: RECT, centerPx: 200 }],
+    }))
     unsub = scene.attachInputs(null, touch)
   }
 

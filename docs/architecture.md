@@ -74,7 +74,7 @@ src/
 │   └── spawn.ts            # スポーン処理の一本化 + Next キュー進行 + 着水判定 enteredWater (Issue #68)
 ├── input/                  # Issue #20
 │   ├── KeyboardManager.ts  # キーマップ → KeyboardCommand へ変換、handler に通知
-│   ├── TouchManager.ts     # PointerEvent → TouchCommand (ブロック基準 4 方向タップ・上下スワイプ・2 本指回転、対戦は領域分割) 分類
+│   ├── TouchManager.ts     # PointerEvent → TouchCommand (コンテナ中心左右・列ストリップ上下の 4 方向タップ・上下スワイプ・2 本指回転、対戦はテリトリー分割) 分類
 │   └── constants.ts        # DROP_BOOST_VELOCITY / FAST_FALL_VELOCITY 等の入力解釈用定数
 ├── audio/                  # Issue #22
 │   ├── SoundManager.ts     # WebAudio + HTMLAudioElement で SFX/BGM、ミュート永続化
@@ -393,7 +393,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 - **移動・着地の一般化** (`src/game/board.ts`): `canMoveFallingTo` は全セルを対象列で検証する (行は従来通り floor / ceil の両方)。`findLandingRow` はピースが跨ぐ列ごとに「その列で一番下のセル」が当たる位置を求め、最小の (= 最初に接する) アンカー行を返す。障害物はピースの現在位置より下だけを探す (Issue #149): その列で最も上のピースセルの現在行 (切り上げ) から下向きに走査し、最初に見つかる固定セルか盤面の底が障害物になるため、張り出しの下の空洞へ横から滑り込んだピースは空洞の底に着地できる (旧仕様は列の最上セルを無条件に障害物としていたため、空洞に入ったピースが現在位置より上のスタック最上部へワープして固定されていた)。唯一の例外はピースのセル範囲内に固定セルがある「めり込み」局面 (手作業で構築・復元された局面等、通常プレイでは到達不能) で、その列では最上セルを障害物とする旧来の挙動を防御的に残す。`lockFallingBlock` はセルごとに盤面 / はみ出しへ振り分ける (上記「はみ出しセル」参照)。
 - **回転** (`rotateFallingBlock(state, direction)`、`src/game/piece.ts` の純粋関数): オフセットをアンカー中心に 90° 回転 (CW: `(dCol, dRow) → (-dRow, dCol)`)。全セルが列範囲内・盤面行未満で、確定済みセルと重ならなければ成立。水面より上 (row < 0) は重なり判定の対象外。不成立ならアンカー列キック `[0, -1, +1]` の順に試し、全滅なら state を変えずに失敗を返す。入力はキーボード Z (左) / X (右) とタッチの 2 本指ジェスチャ (ひねり = 累積 ±45°、2 本指ドラッグ = 重心の水平移動 累積 ±50px、Issue #142。いずれも `src/input/TouchManager.ts`、詳細は下記「2 本指回転と対戦の領域分割」参照)。空中フェーズでも回転でき、タイマーはリセットされない。Issue #141 で、可否は回転後の最終配置のみで判定すること (掃引経路は判定しない) を明記し、描画側に 100ms の回転アニメーションを追加した (下記「ロックディレイと回転アニメーション」参照)。
 - **物理・描画**: 水中物理は従来通りアンカー (`row` / `velocity`) だけを進める。着水判定 (`enteredWater`) はピースの一番下のセルの行で判定する。`BoardRenderer` は落下ピースの全セルをはみ出しセルと同様にガラスブロック + 数字で描き、着地セルの visual はピース全体が rigid に沈み込むようアンカーの補間状態からセルごとの差分を足して引き継ぐ。テキストプールは実際の描画数 (占有盤面セル + はみ出し + 落下ピースのセル + 保留お邪魔) ちょうどまで拡張される。
-- **対戦**: 両プレイヤーとも同じスポーン経路 (`spawnNextBlock`) でピースを引く。本 Issue 時点では P2 は自動落下のみで回転コマンドは発行されなかったが、Issue #142 で対戦タッチが画面中央の領域分割になったため、P2 領域の 2 本指ジェスチャは P2 盤面へ回転コマンドを送る (キーボードは引き続き P1 のみ)。保留お邪魔は従来通り 1 セルずつ盤面へ落ち、確定したセルは通常セルとして扱われる (保留中は着地・連鎖・水面の各判定に参加しない)。
+- **対戦**: 両プレイヤーとも同じスポーン経路 (`spawnNextBlock`) でピースを引く。本 Issue 時点では P2 は自動落下のみで回転コマンドは発行されなかったが、Issue #142 / #144 で対戦タッチが画面中央のテリトリー分割になったため、P2 テリトリーの 2 本指ジェスチャは P2 盤面へ回転コマンドを送る (キーボードは引き続き P1 のみ)。保留お邪魔は従来通り 1 セルずつ盤面へ落ち、確定したセルは通常セルとして扱われる (保留中は着地・連鎖・水面の各判定に参加しない)。
 
 ### ロックディレイと回転アニメーション (Issue #141)
 
@@ -453,14 +453,14 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 ### タッチ (`TouchManager`)
 
-`PointerEvent` を購読し、touchstart / mousedown を統一して扱う。通常コマンドの判定は `pointerup` 時 (開始位置 + 移動量)。スワイプ判定が最優先で、タップは落下ブロックの矩形を基準に 4 方向へ分類する (Issue #84)。例外は長押しソフトドロップ (Issue #105) で、pointerdown 後の保持タイマー満了時に `dropStart`、ポインタ終了時に `dropEnd` を発火する (詳細は下記「長押しソフトドロップ」参照)。
+`PointerEvent` を購読し、touchstart / mousedown を統一して扱う。通常コマンドの判定は `pointerup` 時 (開始位置 + 移動量)。スワイプ判定が最優先で、タップは 4 方向へ分類する: 上下は落下ブロックの矩形を基準にし (Issue #84)、左右はコンテナ (ビーカー) の中心を基準にする (Issue #144)。対戦では画面中心を境界とするテリトリーごとに分類し、そのプレイヤーへ振り分ける (詳細は下記)。例外は長押しソフトドロップ (Issue #105) で、pointerdown 後の保持タイマー満了時に `dropStart`、ポインタ終了時に `dropEnd` を発火する (詳細は下記「長押しソフトドロップ」参照)。
 
 | ジェスチャ                                       | コマンド   |
 | ------------------------------------------------ | ---------- |
 | 下スワイプ (dy >= 50px かつ \|dy\| > \|dx\|)     | `drop`     |
 | 上スワイプ (dy <= -50px かつ \|dy\| > \|dx\|)    | `hardDrop` |
-| タップ: 矩形より左 (x < `rect.startPx`)          | `left`     |
-| タップ: 矩形より右 (x > `rect.endPx`)            | `right`    |
+| タップ: 列ストリップ外かつコンテナ中心より左 (x < `area.centerPx`) | `left`     |
+| タップ: 列ストリップ外かつコンテナ中心以上 (x >= `area.centerPx`) | `right`    |
 | タップ: 列ストリップ内かつ矩形より上 (y < `rect.topPx`)    | `hardDrop` |
 | タップ: 列ストリップ内かつ矩形より下 (y > `rect.bottomPx`) | `drop`     |
 | 長押し: 列ストリップ内かつ矩形より下を開始位置からほぼ動かず `dropHoldDelayMs` (既定 100ms) 以上押し続ける | `dropStart` (ポインタ終了で `dropEnd`) |
@@ -468,26 +468,28 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 | 2 本指ひねり: 2 点間ベクトルの角度変化の累積が +45° 超 / -45° 未満 | `rotateRight` / `rotateLeft` (Issue #110) |
 | 2 本指ドラッグ: 2 点の重心の水平移動の累積が +50px 超 / -50px 未満 | `rotateRight` / `rotateLeft` (Issue #142) |
 
-- 左右判定は上下位置によらない。上下ゾーンは列ストリップ内 (`startPx <= x <= endPx`) のみに存在し、ストリップ外のタップはブロックより上 / 下でも左右移動になる (斜めタップでの上下誤爆防止)。
+- 左右判定は上下位置によらず、そのエリアのコンテナ中心 (`centerPx`) を基準にする (Issue #144)。上下ゾーンは列ストリップ内 (`startPx <= x <= endPx`) のみに存在し、ストリップ外のタップはブロックより上 / 下でも左右移動になる (斜めタップでの上下誤爆防止)。
 - 横スワイプ・スワイプ未満の微動はタップ扱いに倒れ、開始位置で上表の分類を行う。
-- ポインタは領域 (下記「2 本指回転と対戦の領域分割」参照) ごとのコンテキストで追跡する: 1 本目が単独ジェスチャ (`active`)、同じ領域の 2 本目が加わると 2 本指ジェスチャ (ひねり / ドラッグ) の組になり、単独分類は抑止される。`pointercancel` で追跡解除。Issue #105 以降は window の `blur` と `detach()` でも追跡を打ち切り、長押し中なら先に `dropEnd` を発火する (加速が付いたまま残らないようにするため)。
+- ポインタは pointerId ごとに全て独立に追跡する。同じテリトリーの 2 本目が押されると、その 2 本は単独分類をやめて 2 本指ジェスチャ (ひねり / ドラッグ) の判定へ移り、3 本目以降は同じテリトリー内では分類が抑止される。別のテリトリーのポインタは互いに影響せず、それぞれ独立に分類される (対戦の同時タップは両方とも発火する)。`pointercancel` でそのポインタの追跡を解除する。Issue #105 以降は window の `blur` と `detach()` でも全ポインタの追跡を打ち切り、長押し中なら先に `dropEnd` を発火する (加速が付いたまま残らないようにするため)。
 - スワイプ閾値は `TouchManagerOptions.swipeThresholdPx` で差し替え可能 (既定 50px)。長押し開始までの時間は `TouchManagerOptions.dropHoldDelayMs` で差し替え可能 (既定 100ms、Issue #105)。
 
-#### タップ基準矩形 provider (`TapSplitProvider`)
+#### タップ基準 provider (`TapSplitProvider`)
 
-`TouchManager.setTapSplitProvider(provider)` で、落下ブロックの矩形 (canvas CSS px 座標系の `TapSplitRect { startPx, endPx, topPx, bottomPx }`) を返す provider を差し込める。provider は `pointerup` のたびに評価される (Issue #105 以降は長押し判定のタイマー満了時にも評価されうる。pointerdown では呼ばない)。
+`TouchManager.setTapSplitProvider(provider, territoryCount?)` で、エリアごとの分類基準 (canvas CSS px 座標系の `TapSplitInfo { areas: [{ rect: TapStripRect | null, centerPx: number | null }] }`) を返す provider を差し込める。コマンドはエリア番号付きで通知される (`TouchCommandHandler(cmd, areaIndex)`)。provider は `pointerup` のたびに評価される (Issue #105 以降は長押し判定のタイマー満了時にも評価されうる。pointerdown では呼ばない)。
 
-- provider 未設定、provider が `null` を返したとき (落下ブロックが存在しない場面)、および provider が例外を投げたときは、従来の画面半分ルールにフォールバックする (x < canvas 幅 / 2 → `left`、それ以外 → `right`。中央ちょうどは右扱い)。provider は任意の拡張であり、その失敗で基本入力である左右移動を失わせないための設計。
-- 配線は `main.ts` の `setActiveScene` が担う: シングルでは `gameScene.board` の落下ブロックを参照する closure を既定領域へ設定する。対戦では Issue #142 以降、`setTapSplitProviderForRegion` で領域 `'p1'` / `'p2'` ごとに各盤面の落下ブロックを参照する closure を設定する (下記「2 本指回転と対戦の領域分割」参照)。タイトル / リザルトでは `null` を渡して解除する。closure は `layoutMode` / `viewW` 等の可変変数を参照するため、リサイズやレイアウトモード変更に自動で追従する。
+- 画面半分ルールへのフォールバックは、provider 全体が使えない場合 (provider が全く設定されていない / provider が null を返した / provider が例外を投げた) と、そのポインタのエリアが info に無い・利用不可 (`centerPx: null`・非有限値) の場合に、そのポインタについてだけ行われる (x < canvas 幅 / 2 → `left`、それ以外 → `right`。中央ちょうどは右扱い)。他エリアの基準を借りることはない。落下ブロックが無いエリアは rect: null で返され、左右判定はそのエリアのコンテナ中心でそのまま行う。対戦では片方の盤面サイズが未確定でも、そのエリアだけが利用不可になり健全な側の分類は維持される。provider は任意の拡張であり、その失敗で基本入力である左右移動を失わせないための設計。
+- 配線は `main.ts` の `setActiveScene` が担う: シングルでは `gameScene.board` (エリア 1 件)、対戦では `versusScene.p1` / `p2` 両方 (エリア 2 件 + テリトリー数 2) の落下ブロックとコンテナ中心を参照する closure を設定し、タイトル / リザルトでは `null` を渡して解除する。closure は `layoutMode` / `viewW` 等の可変変数を参照するため、リサイズやレイアウトモード変更に自動で追従する。
+- テリトリー (対戦, Issue #144): テリトリー数 2 のとき、画面中心 (canvas CSS 幅 / 2) が境界になり、pointerdown 位置で各ポインタのテリトリー (0 = P1 / 1 = P2) が固定される。各ポインタは独立に追跡・分類され (長押しもポインタ単位)、コマンドのエリア番号で `VersusScene` が対応プレイヤーへ振り分ける。ひねり (#110) の組はテリトリー単位で作り、別テリトリーの指同士は組にならず互いの分類も抑止しない。シングル (テリトリー数 1) では全ポインタがエリア 0 で従来通りの挙動になる。
 - 矩形の算出は `src/scenes/layout.ts` の純粋関数 `fallingBlockTapRect` が担う: 盤面原点 + 列・行 × `CELL_SIZE` でビュー座標の矩形を求め、canvas CSS サイズ / ビューサイズの比でスケールする。空中フェーズでは row が `SPAWN_ROW` (-2) のため `topPx` は負値になりうる (盤面より上空の矩形として正しい)。
+- 左右判定の基準 `centerPx` (Issue #144) はコンテナ (ビーカー = プレート写真) の中心で、`layout.ts` の純粋関数 `containerCenterPx` が担う: ビュー座標で `(boardViewX - beakerPlateLeftOverflowPx(boardW) + beakerPlateWidthPx(boardW) / 2) * (canvasCssWidthPx / viewW)` (プレート左端 + プレート幅 / 2 を `fallingBlockTapRect` と同じ横スケールで変換。`contactShadowRect` の centerX と同じ導出)。盤面幅 240px では盤面左端 + 約 115.65px で、盤面中心 (+120px) とは異なる。シングル・対戦の各盤面で共用し、`main.ts` の provider がエリアごとに矩形と中心を合わせて返す。
 
-#### 2 本指回転と対戦の領域分割 (Issue #110 / #142)
+#### 2 本指回転と対戦のテリトリー分割 (Issue #110 / #142 / #144)
 
-スマホでの回転は **2 本指ジェスチャのみ** で発火する。タップでは回転しない (斜めタップ回転は Issue #142 で提案されたが、左右移動だけしたいときに誤爆するため kako-jun が不採用にした。#84 のタップ分類は不変)。
+スマホでの回転は **2 本指ジェスチャのみ** で発火する。タップでは回転しない (斜めタップ回転は Issue #142 で提案されたが、左右移動だけしたいときに誤爆するため kako-jun が不採用にした。タップ分類は上下が #84 の列ストリップ基準、左右が #144 のコンテナ中心基準)。
 
 - **ひねり (Issue #110)**: 2 点間ベクトルの角度変化を累積し、`TWIST_ROTATE_THRESHOLD_RAD` (±45°) を超えたら `rotateRight` (時計回り) / `rotateLeft` を 1 回発火して再び溜め直す (re-arm)。
 - **2 本指ドラッグ (Issue #142)**: 2 点の重心 (centroid) の符号付き水平移動量を累積し、`TWIST_DRAG_THRESHOLD_PX` (±50px) を超えたら `rotateRight` (右へのなぞり) / `rotateLeft` (左へのなぞり) を 1 回発火して再び溜め直す。斜めドラッグは水平成分だけで判定し、純粋に縦方向のドラッグや、ほぼ静止した 2 本指では何も発火しない。どちらの測り方が発火しても **両方の累積をリセット** する (1 回の越境 = 回転 1 回)。単独タッチのタップ / スワイプ分類には一切手を入れない。
-- **領域分割 (Issue #142)**: 対戦は 1 画面ローカル 2 人プレイで、`TouchManager.setRegionResolver` に渡す resolver が押下位置から領域 id を決める。`main.ts` は対戦時に画面中央 (canvas CSS 幅の半分) で分割する resolver を配線する: 左半分 = `'p1'`、右半分 = `'p2'`、中央ちょうど (`x < width / 2` でない側) は `'p2'`。各ポインタは pointerdown の時点で領域へ固定され、以後その領域のコンテキストで追跡される。同じ領域の 2 本指だけが組になって 2 本指ジェスチャになり、別領域に 1 本ずつのポインタは回転にならず、それぞれ独立した単独ジェスチャとして自領域の provider (自盤面の落下ブロック矩形) で分類される。コマンドは `handler(cmd, regionId)` で通知され、`VersusScene` が `'p2'` のみ P2 盤面、それ以外 (既定領域・`'p1'`) を P1 盤面へ振り分ける。シングルでは resolver を設定しないため全ポインタが既定領域 (`DEFAULT_TOUCH_REGION`) になり、従来通りの挙動になる。`setRegionResolver(null)` は全領域の状態を破棄する。
+- **テリトリー分割 (Issue #142 の領域分割を Issue #144 の統合モデルで実装)**: 対戦は 1 画面ローカル 2 人プレイで、provider 登録時にテリトリー数 2 を渡すと画面中心 (canvas CSS 幅 / 2) が境界になる: 左半分 = エリア 0 (P1)、右半分 = エリア 1 (P2)、中央ちょうど (`x < width / 2` でない側) は P2。各ポインタは pointerdown の時点でテリトリーへ固定され、以後そのテリトリーで追跡される。同じテリトリーの 2 本指だけが組になって 2 本指ジェスチャ (ひねり / ドラッグ) になり、別テリトリーに 1 本ずつのポインタは回転にならず、それぞれ独立した単独ジェスチャとして自エリアの provider 基準 (自盤面のコンテナ中心 + 落下ブロックの列ストリップ) で分類される。コマンドは `handler(cmd, areaIndex)` で通知され、`VersusScene` がエリア 1 を P2 盤面、それ以外 (0) を P1 盤面へ振り分ける。シングルではテリトリー数 1 のため全ポインタがエリア 0 になり、従来通りの挙動になる。`setTapSplitProvider(null)` は provider の解除と併せて全ポインタの状態を破棄する (Issue #142 の領域リセットと同じ漏れ防止)。
 
 ### ソフトドロップ (fast-fall ラッチ、`PlayerBoard.tryDrop`)
 
@@ -646,7 +648,7 @@ Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`s
 - `src/game/randomBlocks.test.ts` — 境界値検証 + 100,000 試行で 7 の出現率が 2% に収束することを確認。
 - `src/game/ChainRunner.test.ts` — 単発消去、重力経由の 2 連鎖、7+7+7 + 重力後の連続消去、消去 0 件で即終了。`stepDelayMs: 0` で実時間 wait を除去。`onClear` フック (#19) の呼び出し回数 / 引数 / 呼び出しタイミング (clearCells 前) も検証。
 - `src/input/KeyboardManager.test.ts` — `KeyboardEvent` 発火でキー → コマンド変換、`preventDefault`、unsubscribe、attach 重複防御を検証 (jsdom)。Issue #84 で `ArrowUp` → `hardDrop`、テンキー (`e.code`) と数字キーの空間マッピング (5 = 無アクション、数字キー 2 は無割当) の検証を追加。
-- `src/input/TouchManager.test.ts` — `PointerEvent` 発火でタップ位置・上下スワイプの分類、閾値カスタム、2 本目無視、`pointercancel` を検証 (jsdom)。Issue #84 で provider によるブロック基準 4 方向分類 (矩形内 = 無移動、ストリップ外の上下 = 左右)、provider 未設定 / null / 例外時の画面半分フォールバックの検証を追加。Issue #105 で長押しソフトドロップ (`dropStart` / `dropEnd` の対発火、保持タイマー満了前の移動での取り消し、長押し後の pointerup で `drop` を再発火しないこと、上ゾーン長押しの無発火、pointercancel / window blur / detach での `dropEnd`、provider の評価タイミング) の検証を追加。Issue #142 で 2 本指ドラッグ回転 (重心の水平移動 ±50px で発火、斜めは水平成分のみ、縦のみ・静止は無発火、発火時に角度・ドラッグ両方の累積をリセット) と領域分割 (押下時に領域を固定、同領域の 2 本指のみ組になる、別領域のポインタは独立した単独ジェスチャとして自領域の provider で分類される) の検証を追加。
+- `src/input/TouchManager.test.ts` — `PointerEvent` 発火でタップ位置・上下スワイプの分類、閾値カスタム、ポインタごとの独立追跡 (同じテリトリーの 2 本目はひねりへ移行し、別テリトリーのポインタは独立に分類)、`pointercancel` を検証 (jsdom)。Issue #84 で provider によるブロック基準 4 方向分類 (矩形内 = 無移動、ストリップ外の上下 = 左右)、provider 未設定 / null / 例外時の画面半分フォールバックの検証を追加。Issue #144 で左右判定はコンテナ中心基準へ変更され、対戦はテリトリー分割 (画面中心境界・ポインタ独立分類・エリア付き通知) とエリア別 provider 形式になった (ストリップ内の上下ゾーンはブロック基準のまま)。Issue #105 で長押しソフトドロップ (`dropStart` / `dropEnd` の対発火、保持タイマー満了前の移動での取り消し、長押し後の pointerup で `drop` を再発火しないこと、上ゾーン長押しの無発火、pointercancel / window blur / detach での `dropEnd`、provider の評価タイミング) の検証を追加。 Issue #142 で 2 本指ドラッグ回転 (重心の水平移動 ±50px で発火、斜めは水平成分のみ、縦のみ・静止は無発火、発火時に角度・ドラッグ両方の累積をリセット) と、テリトリー単位の回転 (同じテリトリーの 2 本指のみ組になる) の検証を追加。
 - `src/scenes/effects/BubbleParticleSystem.test.ts` — `emitBubbles` での生成数、`update` の上昇移動、寿命到達での自動削除、`destroy()` のクリア (jsdom + 決定論的 RNG)。`kind: 'clear'` (#19) は `'land'` より上昇速度が遅いこと、速度レンジが -25..-45 px/s、寿命レンジが 1500..2500ms に収まることを検証。
 - `src/scenes/effects/WaterSurface.test.ts` — `splash` での登録、500ms 経過後の自動削除、複数 splash の独立寿命 (jsdom + 手動クロック)。
 - `src/scenes/effects/BeakerFrame.test.ts` — `getBackLayer` / `getFrontLayer` の取得、`destroy` 後の二重破棄耐性、デフォルト/カスタムオプションでの生成 (jsdom)。
@@ -731,7 +733,7 @@ class SceneManager {
 | Options | `Enter` / `Space` | サウンド切替 (`SoundManager.toggleMute()`)                 |
 | Single | `← → ↓ ↑ P R`      | 既存の GameScene と同じ。タッチも有効                      |
 | Single | (gameover) | ResultScene へ自動遷移                                     |
-| Versus | `← → ↓ ↑ R`        | キーボードは P1 のみ操作可。タッチは画面中央で領域分割され右半分で P2 も操作可 (Issue #142)。`R` は両盤面リスタート (Issue #87) |
+| Versus | `← → ↓ ↑ R`        | キーボードは P1 のみ操作可。タッチは両プレイヤー操作可 (画面中央のテリトリー分割, Issue #142 / #144)。`R` は両盤面リスタート (Issue #87) |
 | Result | `R` / `Enter`      | onRestart (シングルなら startSingle、対戦なら startVersus) |
 | Result | `Escape`           | onTitle (タイトルへ navigate)                              |
 
