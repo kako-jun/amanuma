@@ -142,42 +142,65 @@ function gridHasClearableGroup(
 }
 
 /**
- * 決定的な修復 (Issue #200): 消去グループの先頭セルを空セルにする
- * 操作を、グループが無くなるまで繰り返す。セルを取り除く操作は
- * 新しいグループを決して作らない (区間は分割され、残る部分列は
- * 元の部分列の部分集合) ため、除去セル数の上限で必ず終了する。
- * 再抽選が上限に達した場合の最終手段であり、通常は到達しない。
+ * 再抽選上限後の最終フォールバック盤面 (Issue #200、レビュー S2)。
+ *
+ * 旧実装は抽選盤面のセルをその場で空白化する「修復」だったため、
+ * 列の高さが 2 未満になったり 7 が 0 個になったり浮きブロックが
+ * 残ったりと、docs/rules.md が述べるシード盤面の不変条件 (各列
+ * 2〜4 個の 1/2 ブロック、7 は 1〜3 個、消去グループ無し) を
+ * 壊しうる。本関数は不変条件を **構成によって** 満たす盤面を
+ * (cols, rows) から決定的に組み立てる (乱数は使わない):
+ *
+ * 1. 各列に高さ 2〜4 (列番号から決定的に決まる) の 2 を積む。
+ *    値 2 だけの盤面は、縦横どちらの連続部分列の合計も偶数にしか
+ *    ならないため、合計 7 グループも 7 連続も存在しない。
+ * 2. 7 を決定的な候補順 (列の昇順・列内は下から) に 1 個ずつ置き、
+ *    {@link findClearGroups} が空のままの場合だけ採用する。最大
+ *    3 個まで置く。1 個目・2 個目は (合計が 7 を超えるか単独 7 に
+ *    しかならず、7 連続は 3 個必要なので) 常に採用されるため、
+ *    7 の個数は必ず 1〜3 個に収まる。
+ * 3. 返す前に `findClearGroups` で再検証する。万一グループが
+ *    残っていた場合は 7 を先頭の 1 個だけ残して他を 2 へ戻す
+ *    (2 だけ + 7 が 1 個の盤面は上記の理由で常に清浄)。
+ *
+ * テストから直接呼べるよう export する。
  */
-function repairSeededBoard(
-  grid: string[][],
+export function buildFallbackSeededBoard(
   cols: number,
   rows: number
 ): string[][] {
-  const repaired = grid.map(r => [...r])
-  let guard = cols * rows
-  while (guard-- > 0 && gridHasClearableGroup(repaired, cols, rows)) {
-    const board: BoardCell[][] = createEmptyBoard(rows, cols)
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const ch = repaired[r][c]
-        board[r][c] = ch === '.' ? null : (parseInt(ch, 10) as BlockValue)
-      }
+  const grid: string[][] = Array.from({ length: rows }, () =>
+    Array.from({ length: cols }, () => '.')
+  )
+  const filled: { row: number; col: number }[] = []
+  for (let c = 0; c < cols; c++) {
+    const height = Math.min(rows, 2 + (c % 3)) // 2..4
+    for (let i = 0; i < height; i++) {
+      const row = rows - 1 - i
+      grid[row][c] = '2'
+      filled.push({ row, col: c })
     }
-    const probe: GameState = {
-      cols,
-      rows,
-      board,
-      fallingBlock: null,
-      nextBlocks: [],
-      score: 0,
-      chainCount: 0,
-      status: 'playing',
-    }
-    const first = findClearGroups(probe)[0]
-    const key = [...first.positions].sort((a, b) => a - b)[0]
-    repaired[Math.floor(key / cols)][key % cols] = '.'
   }
-  return repaired
+  let placedSevens = 0
+  for (const cell of filled) {
+    if (placedSevens >= 3) break
+    grid[cell.row][cell.col] = '7'
+    if (gridHasClearableGroup(grid, cols, rows)) {
+      grid[cell.row][cell.col] = '2'
+    } else {
+      placedSevens++
+    }
+  }
+  // 最終検証 (構成上は到達しない安全網)。
+  if (gridHasClearableGroup(grid, cols, rows)) {
+    let keptSeven = false
+    for (const cell of filled) {
+      if (grid[cell.row][cell.col] !== '7') continue
+      if (keptSeven) grid[cell.row][cell.col] = '2'
+      keptSeven = true
+    }
+  }
+  return grid
 }
 
 export function generateSeededBoard(
@@ -202,7 +225,10 @@ export function generateSeededBoard(
     grid = drawSeededBoard(rng, cols, rows)
   }
   if (gridHasClearableGroup(grid, cols, rows)) {
-    grid = repairSeededBoard(grid, cols, rows)
+    // 再抽選でも綺麗にならなかった場合の最終手段: 不変条件を
+    // 構成によって満たす決定的なフォールバック盤面に差し替える
+    // (レビュー S2。抽選盤面そのものは使わない)。
+    grid = buildFallbackSeededBoard(cols, rows)
   }
   return grid.map(r => r.join(''))
 }
