@@ -227,10 +227,10 @@ Opened from the title menu's 「設定」. It was created because the in-game mu
 
 ### Back Button (`src/scenes/BackButton.ts`, Issue #134)
 
-The way out of a run: a plain-text 「戻る」 at the top-left of the game screens, replacing the removed top-right mute overlay.
+The way out of a run: a plain-text 「もどる」 at the top-left of the game screens, replacing the removed top-right mute overlay.
 
 - **Placement / visibility**: fixed at the view's top-left (8 px margin, aligned with the score band's top) as a stage-level overlay, shown only while the single-player or versus game screen is active. It never appears on the title screen. The result overlay (which already has its own 「タイトルへ」 button) and the options screen (which already has its 「もどる」 row) do not get one — every screen keeps exactly one visible way back, in its own idiom.
-- **Look**: the plain-text row idiom (as on the title setup stage and the options screen), not a button — plain text 「戻る」 (Inter 20 px, weight 600, letter-spacing 6, no frame or fill), with the same hover response as those rows (cyan glow + underline). The tap target is a full row of 46 px height and at least the label's width.
+- **Look**: the plain-text row idiom (as on the title setup stage and the options screen), not a button — plain text 「もどる」 (Inter 20 px, weight 600, letter-spacing 6, no frame or fill), with the same hover response as those rows (cyan glow + underline). The tap target is a full row of 46 px height and at least the label's width.
 - **Behaviour**: tapping it (or pressing Esc, the same exit path) returns to the title screen. For single play, the in-progress state is first saved under the same rule as the existing auto-save (Issue #56: resumable `playing` / `paused` states only, never terminal states), so leaving does not silently discard a run — the save goes to the same single slot and resumable rule that Issue #133's boot plan reads, so on the next launch the title screen offers it through its explicit 「つづきから」 entry. Versus has no save mechanism (the save slot holds a single `GameState` only), so leaving a versus match saves nothing and leaves any existing single-player save untouched.
 
 ### Problem Panel (`src/lib/problemPanel.ts`, Issue #169)
@@ -295,7 +295,7 @@ amanuma is installable as a PWA, following the sibling app esuna's pattern (mani
 ## 5. Layout Principles
 
 - Scene switching (title / single / versus / options) is instant — no slide, pan or zoom transition animation. The result is not a scene switch at all (Issue #150): it is an overlay over the frozen final board on the game screen itself (see "Result Overlay" above)
-- The only in-game screen chrome besides the score display is the plain-text 「戻る」 at the top-left of the game screens (Issue #134); there is no mute overlay (sound is toggled on the options screen or with the M key). The one addition is the HTML-shell problem panel (Issue #169, see "Problem Panel" above): visible on the title screen and during seeded / problem runs only, and hidden in normal play
+- The only in-game screen chrome besides the score display is the plain-text 「もどる」 at the top-left of the game screens (Issue #134); there is no mute overlay (sound is toggled on the options screen or with the M key). The one addition is the HTML-shell problem panel (Issue #169, see "Problem Panel" above): visible on the title screen and during seeded / problem runs only, and hidden in normal play
 - Game canvas is the centerpiece, all UI radiates outward
 - The Nixie score display sits in the band above the board (single play) or above each board plus a shared time unit top-centre (versus)
 - Touch controls positioned below the canvas on mobile
