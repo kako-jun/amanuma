@@ -21,6 +21,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Ticker } from 'pixi.js'
 import { PlayerBoard } from './PlayerBoard'
+import { BoardEffects } from './effects/BoardEffects'
 import { LOCK_DELAY_MS } from '../game/lockDelay'
 import type { SoundManager } from '../audio/SoundManager'
 import { createInitialGameState, type GameState } from '../types/GameState'
@@ -169,6 +170,7 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
 
   it('LD-V05: タイマーを部分消費したピースがハードドロップで固定されても、次ピースは自前の着地から全量 500ms と自前の着地音を持つ', async () => {
     const playSfx = vi.fn()
+    const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
     const state = aboutToLandState()
     makeBoard(state, playSfx)
 
@@ -178,6 +180,11 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     pb!.tryHardDrop() // 残り 284ms を抱えたまま固定される。
     expect(state.board[9][2]).toBe(1)
     expect(state.fallingBlock).toBeNull()
+    // 着地フィードバックは着地の瞬間の 1 回だけ: 猶予中のハードドロップが
+    // 着地音・onLand を二重に発火しない (Issue #141 レビュー)。
+    expect(landSfxCount(playSfx)).toBe(1)
+    expect(onLand).toHaveBeenCalledTimes(1)
+    expect(onLand).toHaveBeenCalledWith(9, 2)
 
     await flushChain() // ピース B がスポーンする。
     expect(state.fallingBlock).not.toBeNull()

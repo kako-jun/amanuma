@@ -596,9 +596,9 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
     scene.initWithStates(p1State, p2State)
 
     scene.p2.update(ticker(16)) // 先に P2 を着地させる。
-    for (let i = 0; i < 40; i++) scene.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。 // P2 の連鎖開始。
+    for (let i = 0; i < 40; i++) scene.p2.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・P2 の連鎖開始まで進める。
     scene.p1.update(ticker(16)) // 直後に P1 を着地させる。
-    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。 // P1 の連鎖 (送信は P2 連鎖中に届く)。
+    for (let i = 0; i < 40; i++) scene.p1.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・P1 の連鎖開始まで進める (送信は P2 連鎖中に届く)。
     // stepDelayMs=0 (DI): 両連鎖とも即時完了する。P2 の連鎖継続
     // (マイクロタスク) が先にキューされるため、P1 の送信は P2 の連鎖中に
     // 届く順序が保たれる。完了は両盤面の次スポーンで待つ。

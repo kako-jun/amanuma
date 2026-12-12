@@ -1347,6 +1347,8 @@ export class PlayerBoard extends Container {
    *   - lockFallingBlock が実際に固定した場合 (fallingBlock が消えた
    *     場合) のみ、着地行 >= 0 で onLand と block-land SFX を出す
    *     (通常パスの「lock が no-op のとき演出・音を出さない」規則)。
+   *     ただしロックディレイ中のピースは着地の瞬間に発火済みのため、
+   *     ここでは再発火しない (Issue #141 レビュー)。
    *   - startChainSequence は lock が no-op でも起動する (通常パスと
    *     同じ現行規則。終端 status の確定は従来通り連鎖継続内のみ)。
    *   - fast-fall ラッチは着地で解除する。
@@ -1385,6 +1387,15 @@ export class PlayerBoard extends Container {
     falling.row = landingRow
     // 着地で fast-fall 状態 (ラッチ・長押し) を解除する (Issue #84 / #105)。
     this.clearFastFall()
+    // ロックディレイ (Issue #141) 中のピースは、タイマー始動時 (着地の
+    // 瞬間) に着地音・着地演出を既に発火済みである。そのピースをここで
+    // 固定しても着地フィードバックを二重に出さない。ただし復元で導出
+    // されたタイマーは着地フィードバックが未発火 (lockDelayClickPending)
+    // なので、その場合は従来通りここで発火する。
+    const touchdownFeedbackFired =
+      this.lockDelayRemainingMs !== null &&
+      this.lockDelayBlock === falling &&
+      !this.lockDelayClickPending
     // ハードドロップはロックディレイ (Issue #141) を経由せず即固定する。
     // 接地中でタイマーが回っているピースへのハードドロップも同様で、
     // タイマーはここで破棄する (固定後のピースに残さない)。
@@ -1392,7 +1403,7 @@ export class PlayerBoard extends Container {
     // Issue #143: 通常着地パスと同じく、固定されたセルを settle 対象に記録。
     this.pendingSettleCells = lockFallingBlock(state)
     const locked = state.fallingBlock === null
-    if (locked) {
+    if (locked && !touchdownFeedbackFired) {
       // はみ出し着地 (最下セルが盤面より上) は通常パスと同様 onLand を出さない。
       if (bottomRow >= 0) {
         this.boardEffects?.onLand(bottomRow, landedCol + bottomCell.dCol)

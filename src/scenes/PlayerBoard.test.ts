@@ -2015,7 +2015,7 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     )
 
     board.update(ticker(16)) // 着地。
-    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。 // 固定 → 連鎖開始 (stepDelay 100ms で連鎖中)。
+    for (let i = 0; i < 40; i++) board.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定 → 連鎖開始 (stepDelay 100ms で連鎖中) まで進める。
     expect((board as unknown as { isChaining: boolean }).isChaining).toBe(true)
     // 連鎖の真っ最中に受け取る: 破棄されずキューに入り、盤面には出ない。
     board.garbageReceived(2)
