@@ -63,7 +63,7 @@ import { CLICKABLE_FILL, CLICKABLE_FONT_FAMILY } from './clickableStyle'
 
 interface ReplayInternals {
   stepLabel: Text
-  renderers: { state: unknown }[]
+  boards: { getState(): unknown }[]
 }
 
 const internalsOf = (s: ReplayScene): ReplayInternals =>
@@ -157,7 +157,7 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     scene.destroy()
   })
 
-  it('#72: ステップラベルがステップに追随し、各レンダラへそのステップの局面が渡る', () => {
+  it('#72: ステップラベルがステップに追随し、各盤面へそのステップの局面が渡る', () => {
     const initial = stateWith(0)
     const after1 = stateWith(70)
     const after2 = stateWith(140)
@@ -165,17 +165,17 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     scene.setReplay([initial], [[after1], [after2]])
     const internals = internalsOf(scene)
     expect(internals.stepLabel.text).toBe('初期局面 (0 / 2 手)')
-    expect(internals.renderers[0].state).toBe(initial)
+    expect(internals.boards[0].getState()).toBe(initial)
     scene.stepForward()
     expect(internals.stepLabel.text).toBe('1 手目 / 2 手')
-    expect(internals.renderers[0].state).toBe(after1)
+    expect(internals.boards[0].getState()).toBe(after1)
     scene.stepForward()
     expect(internals.stepLabel.text).toBe('2 手目 / 2 手')
-    expect(internals.renderers[0].state).toBe(after2)
+    expect(internals.boards[0].getState()).toBe(after2)
     scene.destroy()
   })
 
-  it('#72: 対戦では各レンダラへ対応プレイヤーのスナップショットが渡る', () => {
+  it('#72: 対戦では各盤面へ対応プレイヤーのスナップショットが渡る', () => {
     const p1a = stateWith(0)
     const p2a = stateWith(0)
     const p1b = stateWith(10)
@@ -184,8 +184,44 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     scene.setReplay([p1a, p2a], [[p1b, p2b]])
     scene.stepForward()
     const internals = internalsOf(scene)
-    expect(internals.renderers[0].state).toBe(p1b)
-    expect(internals.renderers[1].state).toBe(p2b)
+    expect(internals.boards[0].getState()).toBe(p1b)
+    expect(internals.boards[1].getState()).toBe(p2b)
+    scene.destroy()
+  })
+
+  it('#199: 一時停止中は自動送りが止まり、再開で再び進む', () => {
+    const { scene } = threeStepScene()
+    expect(scene.isPaused).toBe(false)
+    scene.togglePlayPause()
+    expect(scene.isPaused).toBe(true)
+    scene.update(REPLAY_STEP_INTERVAL_MS * 3)
+    expect(scene.currentStep).toBe(0)
+    // 手動ステップは一時停止中でも効く。
+    scene.stepForward()
+    expect(scene.currentStep).toBe(1)
+    scene.togglePlayPause()
+    expect(scene.isPaused).toBe(false)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(2)
+    scene.destroy()
+  })
+
+  it('#199: 画面テキストにキー注記 (Esc / 矢印) が含まれない', () => {
+    const { scene } = threeStepScene()
+    const texts: string[] = []
+    const walk = (obj: unknown): void => {
+      const o = obj as { text?: unknown; children?: unknown[] }
+      if (typeof o.text === 'string') texts.push(o.text)
+      for (const c of o.children ?? []) walk(c)
+    }
+    walk(scene)
+    for (const t of texts) {
+      expect(t).not.toMatch(/Esc|←|→/)
+    }
+    // 操作ボタン (前へ / 一時停止 / 次へ / タイトルへ) が表示されている。
+    expect(texts).toContain('前へ')
+    expect(texts).toContain('次へ')
+    expect(texts).toContain('タイトルへ')
     scene.destroy()
   })
 })

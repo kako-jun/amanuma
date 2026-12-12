@@ -1,48 +1,93 @@
 /**
- * 棋譜リプレイ再生画面 (Issue #168)。
+ * 棋譜リプレイ再生画面 (Issue #168、Issue #199 で全面改修)。
  *
- * `simulateKifu` が再計算したスナップショット列を `BoardRenderer`
- * (読み取り専用表示) で 1 手ずつ表示する。自動送り (既定で
- * {@link REPLAY_STEP_INTERVAL_MS} ごと) と手動ステップ (前 / 次)、
- * 終了 (タイトルへ) だけを持つ読み取り専用ビューで、ライブのゲーム
- * へ入力を転送することは一切ない。
+ * `simulateKifu` が再計算したスナップショット列を、ライブのゲームと
+ * 同じ構成 (PlayerBoard: ビーカープレート / ビーカー枠 / 水面・泡の
+ * 演出 / Next パネル) で 1 手ずつ表示する読み取り専用ビュー。
+ * 旧実装は素の BoardRenderer だけを置いていたため、ビーカーも
+ * Next 表示も描かれなかった (Issue #199)。
  *
- * 配置はシーン中心原点: シングルは盤面 1 つを中央に、対戦は 2 盤面を
- * 横並びにする。ステップ表示と操作ヒントは素のテキスト。
+ * 盤面の進行は一切させない: 各 PlayerBoard は初期化直後に
+ * `freezeForResult` で凍結し、ステップ切り替えは
+ * `PlayerBoard.showReplayState` で表示局面だけを差し替える。
+ * 描画はスナップ表示 (コンストラクタの `snapRenderer`) で、バネ補間を
+ * 使わないため、ステップを切り替えても盤面の位置・ブロックの描画位置
+ * は 1px も動かない (旧実装は setState のたびに全セルの補間状態が
+ * 作り直され、盤面全体が跳ねて見えた)。
+ *
+ * 操作はタッチ (スマートフォン) を標準とする: 画面上部の操作行に
+ * 「前へ / 一時停止・再生 / 次へ / タイトルへ」のタップ可能な
+ * テキストボタンを並べる。キーボード (←/→/Esc) も従来通り裏で
+ * 効くが、キー名の注記は画面に出さない (Issue #199)。
+ *
+ * 配置はシーン中心原点: 盤面配置は layout.ts の `singleLayout` /
+ * `versusLayout` (ビュー左上原点) を中心原点へ変換して使い、
+ * ライブのゲーム画面と同じ下端アンカーの構図にする。操作行と
+ * ステップ表示は盤面上端より上の帯に置く (盤面下端はプレート底面が
+ * 画面下端近くまで来るため、下には置けない)。
  */
-import { Container, Text } from 'pixi.js'
+import { Container, Rectangle, Text, type Ticker } from 'pixi.js'
 import type { GameState } from '../types/GameState'
 import { CELL_SIZE, UI_TEXT_PRIMARY } from '../constants/colors'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
-import { BoardRenderer } from './BoardRenderer'
-import { clickableHoverTextStyle, clickableTextStyle } from './clickableStyle'
+import { PlayerBoard } from './PlayerBoard'
+import { singleLayout, versusLayout, VIEW_H, VIEW_W } from './layout'
+import {
+  clickableHoverTextStyle,
+  clickableTextStyle,
+} from './clickableStyle'
 import { t } from '../lib/i18n'
 import { onLanguageChange } from '../lib/language'
 
 /** 自動送りの間隔 [ms] (Issue #168)。 */
 export const REPLAY_STEP_INTERVAL_MS = 800
 
-/** 対戦再生時の 2 盤面の間隔 [px] (VersusScene のレイアウトと同値)。 */
-const REPLAY_VERSUS_GAP_PX = 96
+/** 操作行の中心 y (シーン中心原点)。盤面上端 (-221 付近) より上の帯。 */
+const CONTROLS_Y = -256
+/** ステップ表示の中心 y (シーン中心原点)。 */
+const STEP_LABEL_Y = -300
+/** 操作ボタンのタップ判定の高さ [px] (最小タップターゲット 44px 以上)。 */
+const CONTROL_HIT_HEIGHT_PX = 48
+/** 操作ボタンのフォントサイズ [px] (共有スタイルへ渡す唯一の可変要素)。 */
+const CONTROL_FONT_SIZE_PX = 20
 
 export interface ReplaySceneOptions {
-  /** 終了 (Esc / 「タイトルへ」行) の通知先。 */
+  /** 終了 (「タイトルへ」ボタン / Esc) の通知先。 */
   onExit: () => void
+}
+
+/**
+ * 操作ボタンのスタイルは共有のクリック可能テキストスタイル
+ * (Issue #198、clickableStyle.ts) を使う。サイズだけ 20px を指定し、
+ * 書体・ウェイト・色・グローはタイトルメニュー画像の印象に統一する
+ * (DESIGN.md §3: ローカルにスタイルを書かない)。
+ */
+const buttonBaseStyle = clickableTextStyle(CONTROL_FONT_SIZE_PX)
+const buttonHoverStyle = clickableHoverTextStyle(CONTROL_FONT_SIZE_PX)
+
+interface ControlButton {
+  container: Container
+  text: Text
+  /** 操作行の配置計算に使うスロット幅 [px] (= タップ判定の幅)。 */
+  slotWidthPx: number
 }
 
 export class ReplayScene extends Container {
   private readonly opts: ReplaySceneOptions
-  private renderers: BoardRenderer[] = []
+  private boards: PlayerBoard[] = []
   /** steps[0] = 初期局面、steps[i] = i 手目の直後。 */
   private steps: GameState[][] = []
   private stepIndex = 0
   private elapsedSinceStepMs = 0
+  /** 自動送りの一時停止 (Issue #199)。入場時は false = 自動再生。 */
+  private paused = false
   private readonly stepLabel: Text
-  private readonly hintText: Text
-  private readonly exitText: Text
-  /** 言語変更の購読解除 (Issue #203)。 */
+  private readonly boardLayer = new Container()
+  private readonly prevButton: ControlButton
+  private readonly playPauseButton: ControlButton
+  private readonly nextButton: ControlButton
+  private readonly exitButton: ControlButton
   private readonly unsubLanguage: () => void
-  private boardLayer = new Container()
 
   constructor(opts: ReplaySceneOptions) {
     super()
@@ -59,86 +104,126 @@ export class ReplayScene extends Container {
       },
     })
     label.anchor.set(0.5)
-    label.y = -290
+    label.y = STEP_LABEL_Y
     this.stepLabel = label
     this.addChild(this.boardLayer)
     this.addChild(label)
 
-    const hint = new Text({
-      text: t('replayHint'),
-      style: {
-        fontFamily: 'Inter, system-ui, sans-serif',
-        fontSize: 14,
-        fontWeight: '600',
-        fill: UI_TEXT_PRIMARY,
-        align: 'center',
-      },
-    })
-    hint.anchor.set(0.5)
-    hint.y = 290
-    hint.alpha = 0.7
-    this.hintText = hint
-    this.addChild(hint)
-
-    // 終了行のスタイルは clickableStyle.ts の共有スタイル (Issue #198、
-    // サイズのみ 16px)。hover でグローを強める応答を今回から付ける。
-    const exitBaseStyle = clickableTextStyle(16)
-    const exitHoverStyle = clickableHoverTextStyle(16)
-    const exitText = new Text({
-      text: t('replayToTitle'),
-      style: exitBaseStyle,
-    })
-    exitText.anchor.set(0.5)
-    exitText.y = 258
-    exitText.eventMode = 'static'
-    exitText.cursor = 'pointer'
-    exitText.on('pointerover', () => {
-      exitText.style = exitHoverStyle
-    })
-    exitText.on('pointerout', () => {
-      exitText.style = exitBaseStyle
-    })
-    exitText.on('pointertap', () => this.opts.onExit())
-    this.exitText = exitText
-    this.addChild(exitText)
+    // 操作行 (Issue #199): 前へ / 一時停止・再生 / 次へ / タイトルへ。
+    // 全て pointertap だけで操作でき、キーボードは不要。
+    const back = this.makeButton(t('replayPrev'), 96, () => this.stepBack())
+    this.prevButton = back
+    const playPause = this.makeButton(t('replayPause'), 128, () =>
+      this.togglePlayPause()
+    )
+    this.playPauseButton = playPause
+    const forward = this.makeButton(t('replayNext'), 96, () =>
+      this.stepForward()
+    )
+    this.nextButton = forward
+    const exit = this.makeButton(t('replayToTitle'), 128, () =>
+      this.opts.onExit()
+    )
+    this.exitButton = exit
+    const buttons = [back, playPause, forward, exit]
+    const gap = 12
+    const totalW =
+      buttons.reduce((sum, b) => sum + b.slotWidthPx, 0) +
+      gap * (buttons.length - 1)
+    let cursorX = -totalW / 2
+    for (const b of buttons) {
+      b.container.x = cursorX + b.slotWidthPx / 2
+      b.container.y = CONTROLS_Y
+      cursorX += b.slotWidthPx + gap
+      this.addChild(b.container)
+    }
 
     // 本シーンは main.ts が 1 度だけ生成して使い回すため、言語変更を
-    // 購読して静的テキストと表示中のステップ表示をその場で差し替える
-    // (Issue #203、OptionsScene / BackButton の購読と同じ流儀)。
+    // 購読して操作ボタンと表示中のステップ表示をその場で差し替える
+    // (Issue #203 の購読と同じ流儀、Issue #199 でボタン化に追随)。
     this.unsubLanguage = onLanguageChange(() => {
-      this.hintText.text = t('replayHint')
-      this.exitText.text = t('replayToTitle')
+      this.prevButton.text.text = t('replayPrev')
+      this.playPauseButton.text.text = this.paused
+        ? t('replayResume')
+        : t('replayPause')
+      this.nextButton.text.text = t('replayNext')
+      this.exitButton.text.text = t('replayToTitle')
       // ステップが読み込まれていれば表示中のラベルも更新する
       // (showStep はデータが無いとき内部で何もしない)。
       this.showStep()
     })
   }
 
+  /** タップ可能なテキストボタンを作る。判定はスロット全体 (高さ 48px)。 */
+  private makeButton(
+    label: string,
+    slotWidthPx: number,
+    onTap: () => void
+  ): ControlButton {
+    const container = new Container()
+    const text = new Text({ text: label, style: buttonBaseStyle })
+    text.anchor.set(0.5)
+    text.eventMode = 'static'
+    text.cursor = 'pointer'
+    text.hitArea = new Rectangle(
+      -slotWidthPx / 2,
+      -CONTROL_HIT_HEIGHT_PX / 2,
+      slotWidthPx,
+      CONTROL_HIT_HEIGHT_PX
+    )
+    text.on('pointerover', () => {
+      text.style = buttonHoverStyle
+    })
+    text.on('pointerout', () => {
+      text.style = buttonBaseStyle
+    })
+    text.on('pointertap', onTap)
+    container.addChild(text)
+    return { container, text, slotWidthPx }
+  }
+
   /**
    * 再生データをセットする。`initialStates` がステップ 0、
    * `snapshots` (着手ごとの全プレイヤー局面) がそれに続く。
+   * 入場時は自動再生 (一時停止しない) 状態に戻る。
    */
   setReplay(initialStates: GameState[], snapshots: GameState[][]): void {
     this.steps = [initialStates, ...snapshots]
     this.stepIndex = 0
     this.elapsedSinceStepMs = 0
-    for (const r of this.renderers) r.destroy({ children: true })
-    this.renderers = []
+    this.setPaused(false)
+    for (const b of this.boards) b.destroy({ children: true })
+    this.boards = []
     this.boardLayer.removeChildren()
 
     const playerCount = initialStates.length
     const boardW = (initialStates[0]?.cols ?? 0) * CELL_SIZE
     const boardH = (initialStates[0]?.rows ?? 0) * CELL_SIZE
-    const totalW =
-      playerCount === 2 ? boardW * 2 + REPLAY_VERSUS_GAP_PX : boardW
+    // ライブのゲーム画面と同じレイアウト関数で盤面左上 (ビュー座標) を
+    // 決め、シーン中心原点へ変換する。Next パネルは PlayerBoard が
+    // 盤面右外へ自前で置く (対戦では P1 のパネルが 2 盤面の間に収まる)。
+    const positions =
+      playerCount === 2
+        ? (() => {
+            const v = versusLayout(boardW, boardH)
+            return [
+              { x: v.p1BoardX, y: v.boardY },
+              { x: v.p2BoardX, y: v.boardY },
+            ]
+          })()
+        : [singleLayout('landscape', boardW, boardH)].map(l => ({
+            x: l.boardX,
+            y: l.boardY,
+          }))
     for (let p = 0; p < playerCount; p++) {
-      const renderer = new BoardRenderer(initialStates[p], {
-        cellSize: CELL_SIZE,
-      })
-      renderer.x = -totalW / 2 + p * (boardW + REPLAY_VERSUS_GAP_PX)
-      renderer.y = -boardH / 2
-      this.renderers.push(renderer)
-      this.boardLayer.addChild(renderer)
+      const board = new PlayerBoard({}, null, { snapRenderer: true })
+      board.initWithState(initialStates[p])
+      // 凍結して以後は描画のみ (落下・連鎖・スポーンは進めない)。
+      board.freezeForResult()
+      board.x = positions[p].x - VIEW_W / 2
+      board.y = positions[p].y - VIEW_H / 2
+      this.boards.push(board)
+      this.boardLayer.addChild(board)
     }
     this.showStep()
   }
@@ -151,6 +236,24 @@ export class ReplayScene extends Container {
   /** 総ステップ数 (初期局面を含む)。 */
   get stepCount(): number {
     return this.steps.length
+  }
+
+  /** 自動送りが一時停止中か (Issue #199)。 */
+  get isPaused(): boolean {
+    return this.paused
+  }
+
+  /** 自動送りの一時停止 / 再開を切り替える。 */
+  togglePlayPause(): void {
+    this.setPaused(!this.paused)
+  }
+
+  private setPaused(paused: boolean): void {
+    this.paused = paused
+    this.elapsedSinceStepMs = 0
+    this.playPauseButton.text.text = paused
+      ? t('replayResume')
+      : t('replayPause')
   }
 
   /** 1 手進める (末尾では止まる)。 */
@@ -172,20 +275,24 @@ export class ReplayScene extends Container {
   }
 
   /**
-   * 自動送りの駆動 (main の Ticker から、リプレイ画面がアクティブな
-   * 間だけ呼ばれる)。末尾に着いたら自動送りは止まる (巻き戻さない)。
+   * 駆動 (main の Ticker から、リプレイ画面がアクティブな間だけ
+   * 呼ばれる)。自動送りは一時停止中・末尾では進まない (巻き戻さない)。
+   * 盤面の描画更新 (水面・泡などの演出) は一時停止中も続ける。
    */
   update(deltaMS: number): void {
-    if (this.steps.length === 0) return
-    if (this.stepIndex >= this.steps.length - 1) return
-    this.elapsedSinceStepMs += deltaMS
-    if (this.elapsedSinceStepMs >= REPLAY_STEP_INTERVAL_MS) {
-      this.stepForward()
+    if (this.steps.length > 0 && !this.paused) {
+      if (this.stepIndex < this.steps.length - 1) {
+        this.elapsedSinceStepMs += deltaMS
+        if (this.elapsedSinceStepMs >= REPLAY_STEP_INTERVAL_MS) {
+          this.stepForward()
+        }
+      }
     }
-    for (const r of this.renderers) r.update()
+    const ticker = { deltaMS } as Ticker
+    for (const b of this.boards) b.update(ticker)
   }
 
-  /** KeyboardManager の購読: ←/→ でステップ、Esc で終了。 */
+  /** KeyboardManager の購読: ←/→ でステップ、Esc で終了 (画面に注記は出さない)。 */
   attachInputs(keyboard: KeyboardManager): () => void {
     const handler = (cmd: KeyboardCommand): void => {
       switch (cmd) {
@@ -209,8 +316,8 @@ export class ReplayScene extends Container {
   private showStep(): void {
     const states = this.steps[this.stepIndex]
     if (!states) return
-    for (let p = 0; p < this.renderers.length; p++) {
-      this.renderers[p].setState(states[p])
+    for (let p = 0; p < this.boards.length; p++) {
+      this.boards[p].showReplayState(states[p])
     }
     const total = this.steps.length - 1
     this.stepLabel.text =
