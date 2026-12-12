@@ -51,6 +51,7 @@ declare module 'node:child_process' {
   ): string
 }
 
+// 注意: @types/node を導入すると、その global な `process` 宣言と衝突するため、この宣言は削除すること。
 declare const process: {
   env: Record<string, string | undefined>
 }

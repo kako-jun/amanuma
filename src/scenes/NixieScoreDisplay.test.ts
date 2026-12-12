@@ -1403,8 +1403,8 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     // 変わらず欠落を検出できない。倍率が 1 未満になる位相なら、
     // 再評価の有無が alpha の差として観測できる。shownAtMs = 0 の
     // プラトー (フェード 1) のまま蓄積時計を 150ms の位相で評価し直す
-    // ケースがそれで、倍率は nixieFlickerAt(150, 1) ≈ 0.9881 < 1。
-    // 前段の 500ms 時点の alpha は倍率 1.0146… がクランプされた 1 で、
+    // ケースがそれで、倍率は nixieFlickerAt(150, 1) ≈ 0.9932 < 1。
+    // 前段の 500ms 時点の alpha は倍率 1.0083… がクランプされた 1 で、
     // 再評価を落とすとこの 1 が stale に残り、下の合成値と食い違う。
     const g = make({ mode: 'full' })
     const { fallbackDelta: gDelta } = internals(g)
@@ -1439,7 +1439,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     )
     // 時間行 (添字 2) は位相がずれているため、素の 1 ではない。
     expect(fallbackTime!.alpha).toBeLessThan(1)
-    expect(fallbackTime!.alpha).toBeGreaterThanOrEqual(0.965)
+    expect(fallbackTime!.alpha).toBeGreaterThanOrEqual(0.98)
   })
 
   it('M176-NXD-13: 手数行も全行明滅 (Issue #177) を受け、artwork / fallback とも alpha が蓄積時計で進む (Issue #176 / #177)', () => {
@@ -1460,7 +1460,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
       perStep.push(alphas)
     }
     const flat = perStep.reduce<number[]>((acc, s) => acc.concat(s), [])
-    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.965)
+    expect(Math.min(...flat)).toBeGreaterThanOrEqual(0.98)
     expect(Math.max(...flat)).toBeLessThanOrEqual(1.0)
     // 明滅は実際に変動している (setText 時の静的な alpha のままではない)。
     expect(Math.min(...flat)).toBeLessThan(Math.max(...flat))
@@ -1486,13 +1486,13 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
       movesAlphas.push(fallbackMoves!.alpha)
     }
     for (const a of movesAlphas) {
-      expect(a).toBeGreaterThanOrEqual(0.965)
+      expect(a).toBeGreaterThanOrEqual(0.98)
       expect(a).toBeLessThanOrEqual(1.0)
     }
     expect(Math.min(...movesAlphas)).toBeLessThan(Math.max(...movesAlphas))
 
     // refresh 時点の合成を固定する識別ケース: 構築直後 (nowMs = 0、
-    // 添字 3) では明滅倍率が約 1.0296 で、min(1, …) で 1 に張り付くため、
+    // 添字 3) では明滅倍率が約 1.0169 で、min(1, …) で 1 に張り付くため、
     // 上の構築時主張だけでは refreshMovesRow の明滅合成を落としても
     // alpha が Pixi Text の既定値 1 と一致してしまい欠落を検出できない。
     // そこで倍率が 1 未満になる位相まで蓄積時計を進めてから、
@@ -1503,7 +1503,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     expect(g.renderMode).toBe('fallback')
     const { fallbackMoves: gMoves } = internals(g)
     for (let step = 1; step <= 20; step++) g.update(16, false)
-    const refreshNowMs = 20 * 16 // 320ms: 倍率 ≈ 0.9704 < 1 の位相。
+    const refreshNowMs = 20 * 16 // 320ms: 倍率 ≈ 0.9831 < 1 の位相。
     expect(nixieFlickerAt(refreshNowMs, 3)).toBeLessThan(1)
     gMoves!.alpha = 0.5
     g.setMoves(1)
