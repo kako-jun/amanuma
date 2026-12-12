@@ -771,3 +771,207 @@ describe('PlayerBoard の手数カウンタ (Issue #176)', () => {
     expect(pb!.getLockedMoves()).toEqual([])
   })
 })
+
+describe('PlayerBoard の問題目標 (Issue #200: 帰属ゲートと決着後凍結)', () => {
+  let pb: PlayerBoard | null = null
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+  })
+
+  function board(
+    callbacks: { onProblemEnd?: (o: ProblemAttemptOutcome) => void } = {},
+    rng: () => number = () => 0
+  ): PlayerBoard {
+    pb = new PlayerBoard(callbacks, null, { rng, chainStepDelayMs: 0 })
+    return pb
+  }
+
+  function snapshot(state: GameState): GameState {
+    return JSON.parse(JSON.stringify(state)) as GameState
+  }
+
+  it('P200-PB-01 [REG]: 最初から揃っている横 777 が 1 手目で消えても成功にならず、スコアだけ付いてランは続く', async () => {
+    const onProblemEnd = vi.fn()
+    const state = makeState()
+    state.board[9][0] = 7
+    state.board[9][1] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+    board({ onProblemEnd })
+    pb!.initWithState(state)
+    pb!.setProblemGoal({ type: 'make777' })
+
+    pb!.tryHardDrop()
+    await wait(20)
+
+    // 立っていた 777 の消去スコア (600) は通常通り付く。
+    expect(state.score).toBe(600)
+    expect(state.board[9][0]).toBeNull()
+    expect(state.board[9][1]).toBeNull()
+    expect(state.board[9][2]).toBeNull()
+    // しかしプレイヤーが作った 777 ではないため終了しない。
+    expect(state.status).toBe('playing')
+    expect(onProblemEnd).not.toHaveBeenCalled()
+    expect(state.fallingBlock).not.toBeNull() // 次スポーンしている。
+    expect(pb!.getMovesUsed()).toBe(1)
+  })
+
+  it('P200-PB-02 [REG]: 立っていた 777 と通常グループが同時消しされても成功にならない (スコアは同時消し倍率込み)', async () => {
+    const onProblemEnd = vi.fn()
+    const state = makeState()
+    // 最下段: 777 (立っていた連続) + 3、その右に落下する 4 で 3+4 も
+    // 同じステップで消える。
+    state.board[9][0] = 7
+    state.board[9][1] = 7
+    state.board[9][2] = 7
+    state.board[9][3] = 3
+    state.fallingBlock = { value: 4, col: 4, row: 9, velocity: 0 }
+    board({ onProblemEnd })
+    pb!.initWithState(state)
+    pb!.setProblemGoal({ type: 'make777' })
+
+    pb!.tryHardDrop()
+    await wait(20)
+
+    // Issue #166 の式: (777 の 600 + 2 個グループの 80) × 同時消し
+    // 倍率 1.5 = 1020。消去自体は通常通り起きる。
+    expect(state.score).toBe(1020)
+    expect(state.status).toBe('playing')
+    expect(onProblemEnd).not.toHaveBeenCalled()
+    expect(state.fallingBlock).not.toBeNull()
+  })
+
+  it('P200-PB-03 [REG]: 最初から揃っている縦 777 が消えても成功にならない', async () => {
+    const onProblemEnd = vi.fn()
+    const state = makeState()
+    state.board[7][2] = 7
+    state.board[8][2] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 0, row: 9, velocity: 0 }
+    board({ onProblemEnd })
+    pb!.initWithState(state)
+    pb!.setProblemGoal({ type: 'make777' })
+
+    pb!.tryHardDrop()
+    await wait(20)
+
+    expect(state.score).toBe(600)
+    expect(state.status).toBe('playing')
+    expect(onProblemEnd).not.toHaveBeenCalled()
+    expect(state.fallingBlock).not.toBeNull()
+    expect(pb!.getMovesUsed()).toBe(1)
+  })
+
+  it('P200-PB-04: 重力で落ちて新しい位置に揃った 777 は正当な達成として成功になる (2 連鎖)', async () => {
+    // 設計フィクスチャ (row8 '777..' / row9 '223..') は、row8 の 777
+    // 自体が消去グループとして 1 段目に 223 と同時消しされてしまう
+    // (実測: (600+180)×1.5 = 1170、帰属ゲートで不成立) ため、縦型の
+    // ずらし局面に替える: col2 の 7,7 と最下段の 7 の間にある
+    // 2+2+3 が 1 段目で消え、7 が落ちて新しい位置集合で縦 777 が
+    // 揃い、2 段目で消える。期待値 (2 連鎖 / 180 + 600×3 = 1980) は
+    // 設計通り。
+    const onProblemEnd = vi.fn()
+    const state = makeState()
+    state.board[6][2] = 7
+    state.board[7][2] = 7
+    state.board[8][2] = 2
+    state.board[8][3] = 2
+    state.board[8][4] = 3
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 1, col: 0, row: 9, velocity: 0 }
+    board({ onProblemEnd })
+    pb!.initWithState(state)
+    pb!.setProblemGoal({ type: 'make777' })
+
+    pb!.tryHardDrop()
+    await wait(40)
+
+    expect(state.chainCount).toBe(2)
+    expect(state.score).toBe(1980)
+    expect(state.status).toBe('cleared')
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+    expect(onProblemEnd).toHaveBeenCalledWith({
+      success: true,
+      movesUsed: 1,
+      score: 1980,
+    })
+  })
+
+  it('P200-PB-05 [PRES]: 問題クリアの決着後は盤面が完全に凍結する (入力・時間経過でも変わらない)', async () => {
+    const onProblemEnd = vi.fn()
+    const state = makeState()
+    // P169-PB-01 と同じ成功局面。
+    state.board[9][1] = 7
+    state.board[9][2] = 7
+    state.fallingBlock = { value: 7, col: 3, row: 9, velocity: 0 }
+    board({ onProblemEnd })
+    pb!.initWithState(state)
+    pb!.setProblemGoal({ type: 'make777' })
+
+    pb!.tryHardDrop()
+    await wait(20)
+    expect(state.status).toBe('cleared')
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+
+    const frozen = snapshot(state)
+    for (let i = 0; i < 50; i++) pb!.update(ticker(1000))
+    pb!.tryMove(1)
+    pb!.tryDrop()
+    pb!.tryHardDrop()
+    pb!.togglePause()
+    await wait(50)
+    for (let i = 0; i < 50; i++) pb!.update(ticker(1000))
+
+    expect(state).toEqual(frozen)
+    expect(state.score).toBe(frozen.score)
+    expect(state.elapsedMs).toBe(frozen.elapsedMs)
+    expect(state.fallingBlock).toEqual(frozen.fallingBlock)
+    expect(state.chainCount).toBe(frozen.chainCount)
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+  })
+
+  it('P200-PB-06 [PRES]: 問題失敗 (手数超過) の決着後も盤面が完全に凍結する', async () => {
+    const onProblemEnd = vi.fn()
+    const goal: ProblemGoal = {
+      type: 'scoreWithinMoves',
+      targetScore: 70,
+      maxMoves: 2,
+    }
+    const state = makeState()
+    state.fallingBlock = { value: 1, col: 4, row: 9, velocity: 0 }
+    board({ onProblemEnd })
+    pb!.initWithState(state)
+    pb!.setProblemGoal(goal)
+
+    // P169-PB-06 の失敗分岐: 2 手とも無得点で上限到達。
+    pb!.tryHardDrop()
+    await wait(20)
+    state.fallingBlock = { value: 1, col: 3, row: 9, velocity: 0 }
+    pb!.tryHardDrop()
+    await wait(20)
+    expect(state.status).toBe('gameover')
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+    expect(onProblemEnd).toHaveBeenCalledWith({
+      success: false,
+      movesUsed: 2,
+      score: 0,
+    })
+
+    const frozen = snapshot(state)
+    for (let i = 0; i < 50; i++) pb!.update(ticker(1000))
+    pb!.tryMove(1)
+    pb!.tryDrop()
+    pb!.tryHardDrop()
+    pb!.togglePause()
+    await wait(50)
+    for (let i = 0; i < 50; i++) pb!.update(ticker(1000))
+
+    expect(state).toEqual(frozen)
+    expect(state.score).toBe(frozen.score)
+    expect(state.elapsedMs).toBe(frozen.elapsedMs)
+    expect(state.fallingBlock).toEqual(frozen.fallingBlock)
+    expect(state.chainCount).toBe(frozen.chainCount)
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+  })
+})

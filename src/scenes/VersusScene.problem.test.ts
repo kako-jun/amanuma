@@ -30,6 +30,7 @@ import {
 } from '../types/GameState'
 import { spawnNextBlock } from '../game/spawn'
 import { singleCellPiece } from '../game/piece'
+import { countSevens } from '../game/board'
 import {
   buildGameStateFromProblem,
   createGarbageRng,
@@ -467,5 +468,168 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
     } finally {
       sceneOff.destroy()
     }
+  })
+})
+
+describe('VersusScene の問題対戦 (Issue #200: 決着後凍結と連鎖打ち切り)', () => {
+  let scene: VersusScene | null = null
+  afterEach(() => {
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+  })
+
+  function ticker(deltaMS: number): import('pixi.js').Ticker {
+    return { deltaMS } as unknown as import('pixi.js').Ticker
+  }
+
+  function snapshot(state: GameState): GameState {
+    return JSON.parse(JSON.stringify(state)) as GameState
+  }
+
+  it('P200-VS-01 [PRES]: 問題勝利の決着後は両盤面とも完全に凍結し、相手の落下中ブロックも動かない', async () => {
+    const onProblemEnd = vi.fn()
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    scene = new VersusScene({ onProblemEnd, onP1Win, onP2Win }, null, {
+      chainStepDelayMs: 0,
+    })
+    // P1 は P169-VS-07 と同じ 777 成功局面。P2 は空中フェーズの
+    // 落下中ブロックを持つプレイ中の盤面。
+    const p1State = createInitialGameState()
+    p1State.mode = 'scoreAttack'
+    p1State.board[9][1] = 7
+    p1State.board[9][2] = 7
+    p1State.fallingBlock = { value: 7, col: 3, row: 9, velocity: 0 }
+    const p2State = createInitialGameState()
+    p2State.mode = 'scoreAttack'
+    p2State.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
+    scene.initWithStates(p1State, p2State)
+    scene.setProblemGoal({ type: 'make777' })
+
+    scene.p1.tryHardDrop()
+    await waitForCondition(() => onProblemEnd.mock.calls.length === 1)
+    expect(onProblemEnd.mock.calls[0][0]).toBe('p1')
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+    expect(onP2Win).not.toHaveBeenCalled()
+
+    const frozenP1 = snapshot(p1State)
+    const frozenP2 = snapshot(p2State)
+    for (let i = 0; i < 50; i++) scene.update(ticker(1000))
+    scene.p2.tryMove(1)
+    scene.p2.tryDrop()
+    scene.p2.tryHardDrop()
+    scene.p2.togglePause()
+    scene.p1.tryMove(1)
+    scene.p1.tryHardDrop()
+    await wait(50)
+    for (let i = 0; i < 50; i++) scene.update(ticker(1000))
+
+    expect(scene.p1.getState()).toEqual(frozenP1)
+    expect(scene.p2.getState()).toEqual(frozenP2)
+    expect(p2State.score).toBe(frozenP2.score)
+    expect(p2State.elapsedMs).toBe(frozenP2.elapsedMs)
+    // P2 の落下中ブロックは決着時点の位置のまま (進みも固定もしない)。
+    expect(p2State.fallingBlock).toEqual(frozenP2.fallingBlock)
+    expect(p2State.fallingBlock).not.toBeNull()
+    expect(p2State.chainCount).toBe(frozenP2.chainCount)
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+    expect(onP2Win).not.toHaveBeenCalled()
+  })
+
+  it('P200-VS-03 [REG]: 相手の決着で凍結された盤面の連鎖は 1 段目で打ち切られ、2 段目の 777 は背後で完成しない', async () => {
+    const onProblemEnd = vi.fn()
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    scene = new VersusScene({ onProblemEnd, onP1Win, onP2Win }, null, {
+      chainStepDelayMs: 100,
+    })
+    // P1 は些細なプレイ中盤面。P2 は P169-PB-03 と同じ 2 段連鎖局面
+    // (1 段目 3+4 → 重力で縦 777 が 2 段目)。
+    const p1State = createInitialGameState()
+    p1State.mode = 'scoreAttack'
+    p1State.fallingBlock = { value: 1, col: 0, row: -2, velocity: 0 }
+    const p2State = createInitialGameState()
+    p2State.mode = 'scoreAttack'
+    p2State.board[6][2] = 7
+    p2State.board[7][2] = 7
+    p2State.board[8][2] = 3
+    p2State.board[8][3] = 4
+    p2State.board[9][2] = 7
+    p2State.fallingBlock = { value: 1, col: 0, row: 9, velocity: 0 }
+    scene.initWithStates(p1State, p2State)
+    scene.setProblemGoal({ type: 'make777' })
+
+    scene.p2.tryHardDrop()
+    // 1 段目 (80 点) が確定し、2 段目が遅延中であることを観測してから
+    // P1 側の決着を差し込む (2 つの連鎖を競合させない決定的構成)。
+    const deadline = Date.now() + 5000
+    while (p2State.score !== 80) {
+      if (Date.now() > deadline) {
+        throw new Error('P200-VS-03: 1 段目の消去が観測できなかった')
+      }
+      await wait(5)
+    }
+    internals(scene).handleProblemEnd('p1', {
+      success: true,
+      movesUsed: 1,
+      score: 600,
+    })
+
+    await wait(1000)
+    for (let i = 0; i < 20; i++) scene.update(ticker(100))
+
+    // 凍結後は 2 段目が進まない: スコアは 1 段目の 80 のまま、7 は
+    // 3 個残り、連鎖は 1 段で止まる。修正前は背後で連鎖が完走して
+    // 1880 点・7 は 0 個・2 回目の onProblemEnd まで発火していた。
+    expect(p2State.score).toBe(80)
+    expect(p2State.chainCount).toBe(1)
+    expect(countSevens(p2State)).toBe(3)
+    expect(p2State.status).toBe('playing')
+    expect(p2State.fallingBlock).toBeNull()
+    expect(onProblemEnd).toHaveBeenCalledTimes(1)
+    expect(onProblemEnd.mock.calls[0][0]).toBe('p1')
+    expect(onP1Win).toHaveBeenCalledTimes(1)
+    expect(onP2Win).not.toHaveBeenCalled()
+  })
+
+  it('P200-VS-04 [PRES]: 両盤面が同時に 777 を達成しても勝ち通知は 1 回だけで、両方とも cleared に確定し次スポーンしない', async () => {
+    const onP1Win = vi.fn()
+    const onP2Win = vi.fn()
+    const onP1TimeAttackWin = vi.fn()
+    const onP2TimeAttackWin = vi.fn()
+    scene = new VersusScene(
+      { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
+      null,
+      { chainStepDelayMs: 0 }
+    )
+    // 両盤面とも P169-PB-01 と同じ make777 局面 (TC-150-23 の問題版)。
+    const make777State = (): GameState => {
+      const state = createInitialGameState()
+      state.mode = 'scoreAttack'
+      state.board[9][1] = 7
+      state.board[9][2] = 7
+      state.fallingBlock = { value: 7, col: 3, row: 9, velocity: 0 }
+      return state
+    }
+    const p1State = make777State()
+    const p2State = make777State()
+    scene.initWithStates(p1State, p2State)
+    scene.setProblemGoal({ type: 'make777' })
+
+    scene.p1.tryHardDrop()
+    scene.p2.tryHardDrop()
+    await wait(30)
+
+    expect(p1State.status).toBe('cleared')
+    expect(p2State.status).toBe('cleared')
+    const winNotifications =
+      onP1Win.mock.calls.length +
+      onP2Win.mock.calls.length +
+      onP1TimeAttackWin.mock.calls.length +
+      onP2TimeAttackWin.mock.calls.length
+    expect(winNotifications).toBe(1)
+    expect(p1State.fallingBlock).toBeNull()
+    expect(p2State.fallingBlock).toBeNull()
   })
 })

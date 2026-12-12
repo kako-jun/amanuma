@@ -10,22 +10,27 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildGameStateFromProblem,
+  clearedSevenRunKeys,
   createGarbageRng,
   createPieceSource,
   dealtPieceToQueued,
   evaluateProblemGoal,
+  findSevenRunKeys,
   generateSeededBoard,
+  hasNewSevenRunClear,
   hasSevenRunClear,
   isGarbageEnabled,
   makeProblemKifu,
   parseProblem,
   problemFromPuzzle,
+  problemGoalLabel,
   serializeProblem,
   serializeProblemKifu,
+  sevenRunKey,
 } from './problem'
 import { generateGarbageValue } from './seededRng'
 import { generatePiece, singleCellPiece } from './piece'
-import { overflowPositionKey } from './board'
+import { findClearGroups, overflowPositionKey } from './board'
 import {
   createInitialGameState,
   type GameState,
@@ -1010,5 +1015,196 @@ describe('verification フィールドの検証・直列化 (Issue #175)', () =>
     // 記録後に元の検証記録を書き換えても棋譜は変わらない。
     problem.verification!.solution[0].col = 99
     expect(kifu.problem.verification!.solution[0].col).toBe(2)
+  })
+})
+
+describe('Issue #200: 帰属ゲート / シード盤面の清浄化 / 目標ラベル', () => {
+  /** 文字列行配列 (5 列 × 10 行) を GameState へ変換する。 */
+  function stateOf(rows: string[]): GameState {
+    const state = createInitialGameState()
+    for (let r = 0; r < rows.length; r++) {
+      for (let c = 0; c < rows[r].length; c++) {
+        const ch = rows[r][c]
+        state.board[r][c] =
+          ch === '.' ? null : (parseInt(ch, 10) as GameState['board'][number][number])
+      }
+    }
+    return state
+  }
+  const key = (row: number, col: number): number => row * 5 + col
+
+  it('P200-PRB-01 [REG]: 帰属ゲート — 開始時点で揃っていた 7 連続の消去は成功に数えず、開始後に形成された連続は数える', () => {
+    // 最下段に横 777 が立っている盤面。
+    const standing = stateOf([...Array.from({ length: 9 }, () => '.....'), '777..'])
+    const initial = findSevenRunKeys(standing)
+    const standingKey = sevenRunKey([key(9, 0), key(9, 1), key(9, 2)])
+    expect(initial).toEqual(new Set([standingKey]))
+    // 消去される連続のキーは開始スナップショットと一致する。
+    expect(
+      clearedSevenRunKeys(standing, new Set([key(9, 0), key(9, 1), key(9, 2)]))
+    ).toEqual([standingKey])
+    // ゲート: 同じセル位置の連続が消えても「新しい 777」ではない。
+    expect(
+      hasNewSevenRunClear(
+        standing,
+        new Set([key(9, 0), key(9, 1), key(9, 2)]),
+        initial
+      )
+    ).toBe(false)
+
+    // 開始後に形成された連続 (最下段 cols 2-4) はスナップショットに
+    // 無いため、同じゲートを通る。
+    const shifted = stateOf([...Array.from({ length: 9 }, () => '.....'), '..777'])
+    expect(
+      hasNewSevenRunClear(
+        shifted,
+        new Set([key(9, 2), key(9, 3), key(9, 4)]),
+        initial
+      )
+    ).toBe(true)
+    // スナップショットが空なら、立っていた連続でも当然に数える。
+    expect(
+      hasNewSevenRunClear(
+        standing,
+        new Set([key(9, 0), key(9, 1), key(9, 2)]),
+        new Set()
+      )
+    ).toBe(true)
+  })
+
+  it('P200-PRB-02 [REG]: シード盤面コーパス (seed-0..seed-499) はすべて消去グループを持たない', () => {
+    for (let i = 0; i < 500; i++) {
+      const seed = `seed-${i}`
+      const state = stateOf(generateSeededBoard(seed))
+      expect(findClearGroups(state), seed).toEqual([])
+    }
+  })
+
+  it('P200-PRB-03 [REG]: seed-178 は清浄化され、修正前の盤面 (最下段 77722) とは異なる', () => {
+    const board = generateSeededBoard('seed-178')
+    expect(findClearGroups(stateOf(board))).toEqual([])
+    // 修正前の生成結果 (ベース c009ef5 で実測したリテラル)。
+    const preFix = [
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.1...',
+      '22212',
+      '77722',
+    ]
+    expect(board).not.toEqual(preFix)
+    // 修正後の決定的な結果そのものも固定する (最下 3 行は
+    // ....2 / 12111 / 27221)。
+    expect(board).toEqual([
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '....2',
+      '12111',
+      '27221',
+    ])
+  })
+
+  it('P200-PRB-04 [PRES]: 生成の決定性 — 同じシードは常に同じ盤面で、配布列の消費に影響されない', () => {
+    for (const seed of ['seed-178', 'seed-3', 'prb-seed', 'seed-499']) {
+      const first = generateSeededBoard(seed)
+      expect(generateSeededBoard(seed)).toEqual(first)
+      // 配布列ストリームを引いても盤面ストリームは変わらない。
+      const source = createPieceSource({ seed })
+      source()
+      source()
+      expect(generateSeededBoard(seed)).toEqual(first)
+    }
+  })
+
+  it('P200-PRB-05 [PRES]: シード盤面の不変条件 — 10 行 × 5 列、各列は下詰めで高さ 2〜4、7 は全体で 1〜3 個', () => {
+    // 違反は文字列で集めて最後に一括で縛る (シードごとに expect を
+    // 繰り返すと 500 件のコーパスでは実行時間が膨らむため)。
+    const violations: string[] = []
+    for (let i = 0; i < 500; i++) {
+      const seed = `seed-${i}`
+      const board = generateSeededBoard(seed)
+      if (board.length !== 10) violations.push(`${seed}: rows=${board.length}`)
+      let sevens = 0
+      for (const row of board) {
+        if (row.length !== 5) violations.push(`${seed}: row "${row}"`)
+        for (const ch of row) {
+          if (!'127.'.includes(ch)) violations.push(`${seed}: char "${ch}"`)
+          if (ch === '7') sevens++
+        }
+      }
+      if (sevens < 1 || sevens > 3)
+        violations.push(`${seed}: sevens=${sevens}`)
+      for (let c = 0; c < 5; c++) {
+        let height = 0
+        let seenEmpty = false
+        let contiguous = true
+        for (let r = 9; r >= 0; r--) {
+          if (board[r][c] === '.') {
+            seenEmpty = true
+          } else {
+            // 空セルの下にブロックがある列は無い (下詰め)。
+            if (seenEmpty) contiguous = false
+            height++
+          }
+        }
+        if (!contiguous) violations.push(`${seed}: col ${c} not contiguous`)
+        if (height < 2 || height > 4)
+          violations.push(`${seed}: col ${c} height=${height}`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  it('P200-PRB-06 [PRES]: 修正前から清浄だったシード (seed-3 / seed-4) はバイト単位で従来と同一', () => {
+    // リテラルはベース c009ef5 の生成器で実測したもの。1 回目の抽選で
+    // 綺麗な盤面は再抽選されないため、修正後も完全一致するはず。
+    expect(generateSeededBoard('seed-3')).toEqual([
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '...2.',
+      '...2.',
+      '72722',
+      '21171',
+    ])
+    expect(generateSeededBoard('seed-4')).toEqual([
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '.....',
+      '12..2',
+      '17121',
+      '11271',
+    ])
+  })
+
+  it('P200-PRB-07: problemGoalLabel — 目標種別ごとの表示ラベルと null', () => {
+    expect(problemGoalLabel({ type: 'make777' })).toBe('目標: 777を作る')
+    expect(problemGoalLabel({ type: 'clearTargets' })).toBe(
+      '目標: 7を全部消す'
+    )
+    expect(
+      problemGoalLabel({
+        type: 'scoreWithinMoves',
+        targetScore: 500,
+        maxMoves: 9,
+      })
+    ).toBe('目標: 9手以内に500点')
+    expect(problemGoalLabel(null)).toBeNull()
   })
 })

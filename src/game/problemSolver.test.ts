@@ -641,7 +641,7 @@ describe('目標タイプごとの検証 (Issue #175)', () => {
     expect(result.moves).toHaveLength(2)
   })
 
-  it('P175-SLV-25: 現在の意味論の固定 — (a) 7 の無い盤面の clearTargets は空振り成功しない / (b) 立っている 777 は 0 手では成功せず 1 手で消える', async () => {
+  it('P175-SLV-25: 現在の意味論の固定 — (a) 7 の無い盤面の clearTargets は空振り成功しない / (b) 立っている 777 は 1 手で消えても make777 は成立しない (Issue #200 で反転)', async () => {
     const noSevens = baseProblem({
       id: 'fx-25a',
       board: [...EMPTY_BOARD],
@@ -652,6 +652,11 @@ describe('目標タイプごとの検証 (Issue #175)', () => {
     assertTwoState(a)
     expect(a.status).toBe('unverified')
 
+    // (b) Issue #200 で反転: 立っている 777 はプレイヤーが作ったもの
+    // ではないため、何か 1 手置いて連鎖解決でそれが消えても (スコア
+    // 600 は付くが) make777 の成功には数えない。配布は単体 1 のみで、
+    // 他に 777 を作る材料も無いため未検証になる。修正前はこの局面が
+    // 1 手で verified になっていた (早期終了バグのソルバー側の顔)。
     const standing = baseProblem({
       id: 'fx-25b',
       board: [...EMPTY_ROWS_9, '777..'],
@@ -660,12 +665,12 @@ describe('目標タイプごとの検証 (Issue #175)', () => {
     })
     const b = await solveProblem(standing)
     assertTwoState(b)
-    expect(b.status).toBe('verified')
-    if (b.status !== 'verified') return
-    // ソルバーは 0 手の解を返さない: 何か 1 手置くと連鎖解決で
-    // 立っていた 777 が消え、make777 が成立する。
-    expect(b.moves).toHaveLength(1)
-  })
+    expect(b.status).toBe('unverified')
+    expect(b).not.toHaveProperty('moves')
+    expect(b).not.toHaveProperty('score')
+    // 既定予算 (3 秒) まで探索し切る局面のため、テストのタイムアウトは
+    // 長めに取る (並行実行時の負荷で壁時計が膨らむ)。
+  }, 20_000)
 })
 
 describe('solverMoveLimit の優先順位 (Issue #175)', () => {
@@ -865,5 +870,91 @@ describe('非破壊性 (Issue #175)', () => {
     const verified = await verifyProblem(fixtureF1())
     expect(['verified', 'unverified']).toContain(verified.status)
     expect(JSON.stringify(verified)).not.toContain('unsolvable')
+  })
+})
+
+describe('Issue #200: ソルバーの帰属ゲート同等性', () => {
+  const EMPTY_ROWS_8 = Array.from({ length: 8 }, () => '.....')
+
+  it('P200-SLV-01 [REG]: 立っている 777 の問題は verifyProblem でも未検証で、検証記録は作られない (P175-SLV-25(b) のパッケージング側)', async () => {
+    // P175-SLV-25(b) は solveProblem レベルで同じ局面を固定する。
+    // ここでは verifyProblem 経由でも検証記録・棋譜が一切作られない
+    // ことを固定する。
+    const standing = baseProblem({
+      id: 'fx-25b',
+      board: [...EMPTY_ROWS_9, '777..'],
+      seed: 'fx-25b',
+      dealt: [{ shape: 'single', values: [1] }],
+    })
+    const result = await verifyProblem(standing)
+    assertTwoState(result as SolveResult)
+    expect(result.status).toBe('unverified')
+    expect(result).not.toHaveProperty('problem')
+    expect(result).not.toHaveProperty('kifu')
+    // P175-SLV-25(b) と同じく既定予算まで探索し切る局面。
+  }, 20_000)
+
+  it('P200-SLV-03 [PRES]: 重力で位置がずれた 777 はプレイヤーの達成として 1 手で検証済みになり、リプレイでも一致する', async () => {
+    // 設計フィクスチャ (row8 '777..' / row9 '223..') は、row8 の 777
+    // 自体が消去グループとして 1 段目に 223 と同時消しされてしまう
+    // (実測: (600+180)×1.5 = 1170、帰属ゲートで不成立) ため、「1 段目
+    // の消去で 7 が落ちて新しい位置で揃う」局面にはならない。そこで
+    // 縦型のずらし局面に替える: col2 の 7,7 と最下段の 7 の間に
+    // 2+2+3 (180 点) のグループがあり、1 段目でそれが消えると 7 が
+    // 落ちて縦 777 が新しい位置集合で揃い、2 段目で消える。
+    // 期待値 (1 手 / 180 + 600×3 = 1980) は設計通り。
+    const problem = baseProblem({
+      id: 'fx-200-shift',
+      board: [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '..7..',
+        '..7..',
+        '..223',
+        '..7..',
+      ],
+      seed: 'fx-200-shift',
+      dealt: [{ shape: 'single', values: [1] }],
+    })
+    const result = await solveProblem(problem)
+    assertTwoState(result)
+    expect(result.status).toBe('verified')
+    if (result.status !== 'verified') return
+    expect(result.moves).toHaveLength(1)
+    expect(result.score).toBe(1980)
+    // リプレイ同等性 (P175-SLV-02 と同じ経路): 最終スコアが一致する。
+    const sim = await simulateKifu(
+      problemMovesToKifuRecord(problem, result.moves)
+    )
+    expect(sim.finalStates[0].score).toBe(1980)
+    expect(countSevens(sim.finalStates[0])).toBe(0)
+  })
+
+  it('P200-SLV-04 [REG]: 1 手目で立っていた 777 が消え (600 点は付くが不成立)、2 手目に別の位置で作った 777 で検証済みになる', async () => {
+    // 設計フィクスチャ (row8 '77...' / row9 '777..') では、2 手目の
+    // 777 が開始時点の連続と全く同じセル位置集合 (最下段 cols 0-2)
+    // に再形成されるため、位置キーで判定する帰属ゲートに弾かれて
+    // 未検証になる (実測)。そこで row8 の 77 を cols 2-3 に置き、
+    // 2 手目の連続が最下段 cols 2-4 (新しい位置集合) に形成される
+    // 局面に替える。期待値 (2 手 / 600 + 600 = 1200) は設計通り。
+    const problem = baseProblem({
+      id: 'fx-200-4',
+      board: [...EMPTY_ROWS_8, '..77.', '777..'],
+      seed: 'fx-200-4',
+      dealt: [
+        { shape: 'single', values: [1] },
+        { shape: 'single', values: [7] },
+      ],
+    })
+    const result = await solveProblem(problem)
+    assertTwoState(result)
+    expect(result.status).toBe('verified')
+    if (result.status !== 'verified') return
+    expect(result.moves).toHaveLength(2)
+    expect(result.score).toBe(1200)
   })
 })

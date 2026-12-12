@@ -69,3 +69,41 @@ describe('problemPanel (Issue #169)', () => {
     }).not.toThrow()
   })
 })
+
+describe('problemPanel の目標表示 (Issue #200)', () => {
+  it('P200-LIB-01 [S][REG]: 目標ラベルは getGoalLabel で駆動され、プレイ中セクション (seedBox) の中だけに置かれる', () => {
+    const panelSource = modules['./problemPanel.ts']
+    expect(panelSource).toBeDefined()
+    // ハンドラは任意項目として宣言される。
+    expect(panelSource).toContain('getGoalLabel?: () => string | null')
+    // 生成直後は隠れている。
+    expect(panelSource).toContain('goalLabel.hidden = true')
+    // apply() 内でハンドラの返値に連動する。
+    expect(panelSource).toContain('handlers.getGoalLabel?.()')
+    expect(panelSource).toContain('goalLabel.textContent = goal ?? ')
+    expect(panelSource).toContain('goalLabel.hidden = goal === null')
+    // 目標ラベルはプレイ中セクション (seedBox) にだけ入り、
+    // 取り込みセクション (importBox) には入らない。
+    expect(panelSource).toContain(
+      'seedBox.append(\n    seedLabel,\n    goalLabel,\n    verificationLabel,'
+    )
+    expect(panelSource).toContain(
+      'importBox.append(textarea, importButton, seedRow)'
+    )
+  })
+
+  it('P200-LIB-02 [PRES]: getGoalLabel を含むハンドラでも no-DOM 環境では no-op パネルを返す', () => {
+    const panel = initProblemPanel({
+      onImportProblem: vi.fn(),
+      onStartSeed: vi.fn(),
+      getShareUrl: () => null,
+      getSeed: () => null,
+      getGoalLabel: () => '目標: 777を作る',
+    })
+    expect(() => {
+      panel.setMode('game')
+      panel.refresh()
+      panel.setMode(null)
+    }).not.toThrow()
+  })
+})
