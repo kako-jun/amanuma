@@ -100,8 +100,9 @@ export const GAME_DIFFICULTY_LABELS: Record<GameDifficulty, string> = {
 
 /**
  * メイン段メニュー画像のラベル (Issue #112)。表示そのものは
- * 言語別 PNG が担い、このラベルは項目の同定 (テスト・観測用) と
- * テクスチャ欠落時のフォールバック表示に使う。
+ * 言語別 PNG が担い、このラベルは項目の同定 (テスト・観測用) に使う。
+ * テクスチャ欠落時はスプライトを隠すだけで、テキストによる
+ * フォールバック表示はしない (DESIGN.md)。
  */
 export const TITLE_MENU_LABELS: Record<
   Language,
@@ -667,8 +668,10 @@ export class TitleScene extends Container {
     node.addChild(sprite)
     node.eventMode = 'static'
     node.cursor = 'pointer'
-    // タップ判定は画像より広く取る (右端から左へ menuHitWidth、
-    // 高さは行ピッチ全体)。
+    // タップ判定は右端アンカーの固定幅 menuHitWidth (320px、
+    // 高さは行ピッチ全体)。大半のグリフ範囲はこの幅に収まるが、
+    // en の CONTINUE (表示幅 ≈344px) / SETTINGS (≈327px) など
+    // 最も広い項目は、判定の左端を数 px はみ出して透明な余白側に広がる。
     const hitArea = new Rectangle(
       -this.layout.menuHitWidth,
       -this.layout.menuLineHeight / 2,

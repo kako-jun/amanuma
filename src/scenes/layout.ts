@@ -592,7 +592,11 @@ export interface TitleLayout {
   logoY: number
   /** ロゴ画像の表示幅 [px]。 */
   logoWidth: number
-  /** ロゴ画像の表示高さ [px] (= logoWidth × TITLE_LOGO_ASPECT)。 */
+  /**
+   * ロゴ画像の表示高さ [px] (= logoWidth × TITLE_LOGO_ASPECT)。
+   * TitleScene はテクスチャ幅からスケールを導くため生産コードの
+   * 消費者は無く、レイアウト契約としてテスト/将来利用のために保持する。
+   */
   logoHeight: number
   /** メイン段メニュー行の右端 x (右寄せアンカー)。 */
   menuRightX: number
@@ -615,10 +619,9 @@ export function titleLayout(viewW: number, viewH: number): TitleLayout {
   const mode = layoutModeForWindow(viewW, viewH)
   const portrait = mode === 'portrait'
   const menuLineHeight = portrait ? 62 : 60
-  const logoWidth = Math.min(
-    portrait ? viewW - TITLE_LOGO_MARGIN_PX * 2 : 600,
-    viewW - TITLE_LOGO_MARGIN_PX * 2
-  )
+  const logoWidth = portrait
+    ? viewW - TITLE_LOGO_MARGIN_PX * 2
+    : Math.min(600, viewW - TITLE_LOGO_MARGIN_PX * 2)
   // メイン段は下端アンカー: 最終行 (設定) の中心を先に決め、
   // 先頭行 (シングル) は 2 行分上になる。
   const lastRowCenterY =

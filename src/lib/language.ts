@@ -35,7 +35,11 @@ export function getLanguage(): Language {
   }
 }
 
-/** 言語を保存する。localStorage が使えない環境では no-op。 */
+/**
+ * 言語を保存する。localStorage が使えない環境では no-op。
+ * 言語 API の書き込み側だが、設定 UI は設計上存在しないため、
+ * 現在の呼び出し元はテストのみである。
+ */
 export function setLanguage(lang: Language): void {
   try {
     if (typeof localStorage === 'undefined') return
