@@ -127,6 +127,13 @@ export interface OverflowCell {
   col: number
   /** 行位置 (整数、-1 以下。-1 が水面のすぐ上)。 */
   row: number
+  /**
+   * お邪魔由来マーク (Issue #159)。true のとき、このはみ出しセルは
+   * お邪魔ブロック由来であり灰色で描く。盤面セル側のマークは
+   * `GameState.garbageCells` が担う (設計はそちらの JSDoc 参照)。
+   * 無い / false は通常セル (後方互換: 旧セーブには存在しない)。
+   */
+  garbage?: boolean
 }
 
 /**
@@ -145,6 +152,28 @@ export interface GameState {
    * わけではないため optional とし、参照側は `?? []` で正規化する)。
    */
   overflowCells?: OverflowCell[]
+  /**
+   * お邪魔由来マーク (Issue #159)。
+   *
+   * 設計: 盤面 (`board`) は値しか保持しないため、「このセルはお邪魔
+   * ブロック由来か」を値と並行する同寸法の boolean グリッドで保持する。
+   * `garbageCells[row][col] === true` の盤面セルは、値によらず灰色で
+   * 描画される (お邪魔は値 1..6 を持ち、合計 7 の消去には通常通り
+   * 参加する — 色だけが変わる)。はみ出しセル側のマークは
+   * `OverflowCell.garbage` が担う (はみ出しは盤面配列の外にあるため)。
+   *
+   * - マークはセルと一緒に動く: `src/game/board.ts` の全てのセル移動
+   *   経路 (applyGravity / applyGravityStep / applyLockedCellsGravityStep)
+   *   が値とマークを対で運び、消去 (clearCells) で値と一緒に消える。
+   * - お邪魔が盤面へ着地した時点 (PlayerBoard の dropPendingGarbage)
+   *   でのみ立てられる。プレイヤー自身のピースとお題の初期ブロックは
+   *   絶対にマークされない。
+   * - 任意項目: 無い場合は「マーク無し = 全て通常色」として扱う
+   *   (Issue #159 以前のセーブとの後方互換。codec は旧形式を
+   *   マーク無しとして復元する)。プリミティブ (boolean) のみで
+   *   保持するため GameState の直列化可能性は保たれる。
+   */
+  garbageCells?: boolean[][]
   /**
    * Next キュー (Issue #68 / #110)。常に `NEXT_QUEUE_LENGTH` (= 2) 個を保持する:
    * `[0]` = 次に落ちるピース、`[1]` = その次のピース。スポーンで 1 つ進み、

@@ -38,6 +38,14 @@ Violet and cyan remain the accent colours of the HTML shell, and the deep-navy g
 
 Block colors are chosen for maximum mutual distinguishability on the dark background. Each must remain identifiable at small sizes. Blocks are rendered as translucent coloured glass (see §4), so each colour must also stay identifiable when the water and caustics behind the block show through it.
 
+#### Garbage Block Color (Issue #159)
+
+| Name | Value | Usage |
+|---|---|---|
+| Garbage Gray | `#9aa0a6` | Garbage blocks (お邪魔ブロック) only — `GARBAGE_BLOCK_COLOR` in `src/constants/colors.ts` |
+
+This gray is a deliberate, single exception to the per-number palette above: garbage blocks (values 1–6) are rendered in this gray regardless of their value, in the pending display above the water, after landing on the board, and in their clear-animation ghosts, so players can tell garbage from their own blocks at a glance. Normal player blocks always keep their per-number colours. The gray glass texture is generated through the same glass pipeline as normal blocks (see §4), and the embossed number stays readable — only the colour changes, never the number or the game rules.
+
 ## 3. Typography
 
 | Role | Font | Size | Weight |
