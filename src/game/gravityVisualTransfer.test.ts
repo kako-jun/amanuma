@@ -158,4 +158,140 @@ describe('matchGravityVisualTransfers (Issue #164)', () => {
     expect(prev).toEqual(prevCopy)
     expect(next).toEqual(nextCopy)
   })
+
+  it('GVT-13: 順序が入れ替わる (追い越し) 対応は作らず、落下量最小の 1 件だけが対応付く', () => {
+    // (7,1) → (9,1) と (8,2) → (8,2) は順序保存では両立しない。
+    // 対応数 1 のうち合計落下量が最小なのは (8,2) → (8,2)。
+    const prev = cells([
+      [7, 1],
+      [8, 2],
+    ])
+    const next = cells([
+      [8, 2],
+      [9, 1],
+    ])
+    expect(matchGravityVisualTransfers(prev, next)).toEqual([
+      { fromRow: 8, toRow: 8 },
+    ])
+  })
+
+  it('GVT-14: 同値ランの一部だけが止まっても、止まったセルは同位置・沈んだセルは順序通り対応付く', () => {
+    const prev = cells([
+      [7, 3],
+      [8, 3],
+    ])
+    const next = cells([
+      [7, 3],
+      [9, 3],
+    ])
+    expect(matchGravityVisualTransfers(prev, next)).toEqual([
+      { fromRow: 7, toRow: 7 },
+      { fromRow: 8, toRow: 9 },
+    ])
+  })
+
+  it('GVT-15: ラン全体が上限ちょうどの落下でも順序通り全件対応付き、上限内訳の混在落下も全件対応付く', () => {
+    // 両セルとも上限 (2) ちょうどの落下。
+    expect(
+      matchGravityVisualTransfers(
+        cells([
+          [6, 1],
+          [7, 2],
+        ]),
+        cells([
+          [8, 1],
+          [9, 2],
+        ])
+      )
+    ).toEqual([
+      { fromRow: 6, toRow: 8 },
+      { fromRow: 7, toRow: 9 },
+    ])
+    // 落下量が 1 と 2 で混在するケース。
+    expect(
+      matchGravityVisualTransfers(
+        cells([
+          [6, 1],
+          [7, 2],
+        ]),
+        cells([
+          [7, 1],
+          [9, 2],
+        ])
+      )
+    ).toEqual([
+      { fromRow: 6, toRow: 7 },
+      { fromRow: 7, toRow: 9 },
+    ])
+  })
+
+  it('GVT-16: 上方向への移動は決して対応付けない', () => {
+    expect(
+      matchGravityVisualTransfers(cells([[9, 5]]), cells([[8, 5]]))
+    ).toEqual([])
+  })
+
+  it('GVT-17: 上のセルが消えても、値の違う下のセルの落下はそのセル自身と対応付く', () => {
+    const prev = cells([
+      [7, 2],
+      [8, 4],
+    ])
+    const next = cells([[9, 4]])
+    expect(matchGravityVisualTransfers(prev, next)).toEqual([
+      { fromRow: 8, toRow: 9 },
+    ])
+  })
+
+  it('GVT-18: 負 row のはみ出しランが連鎖して沈んでも順序通り全件対応付く', () => {
+    const prev = cells([
+      [-2, 2],
+      [-1, 3],
+      [9, 5],
+    ])
+    const next = cells([
+      [-1, 2],
+      [0, 3],
+      [9, 5],
+    ])
+    expect(matchGravityVisualTransfers(prev, next)).toEqual([
+      { fromRow: -2, toRow: -1 },
+      { fromRow: -1, toRow: 0 },
+      { fromRow: 9, toRow: 9 },
+    ])
+  })
+
+  it('GVT-19: 明示した maxDropRows がそのまま上限として効く', () => {
+    // maxDropRows = 0: 落下は引き継がないが、同位置は対応付く。
+    expect(
+      matchGravityVisualTransfers(cells([[8, 5]]), cells([[9, 5]]), 0)
+    ).toEqual([])
+    expect(
+      matchGravityVisualTransfers(cells([[8, 5]]), cells([[8, 5]]), 0)
+    ).toEqual([{ fromRow: 8, toRow: 8 }])
+    // maxDropRows = 1: 2 セル落下は引き継がない。
+    expect(
+      matchGravityVisualTransfers(cells([[8, 5]]), cells([[10, 5]]), 1)
+    ).toEqual([])
+    // maxDropRows = 5: 4 セル落下も引き継ぐ。
+    expect(
+      matchGravityVisualTransfers(cells([[5, 5]]), cells([[9, 5]]), 5)
+    ).toEqual([{ fromRow: 5, toRow: 9 }])
+  })
+
+  it('GVT-20: 同値セルの数が減っても、対応数は今フレーム側に一致し合計落下量最小の割り当てになる', () => {
+    const prev = cells([
+      [6, 3],
+      [7, 3],
+      [8, 3],
+    ])
+    const next = cells([
+      [8, 3],
+      [9, 3],
+    ])
+    // 最も上のセルが見送られ、7→8 / 8→9 (合計落下量 2) が選ばれる。
+    expect(matchGravityVisualTransfers(prev, next)).toEqual([
+      { fromRow: 7, toRow: 8 },
+      { fromRow: 8, toRow: 9 },
+    ])
+  })
 })
