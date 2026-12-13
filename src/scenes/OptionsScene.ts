@@ -19,7 +19,7 @@
  * デザインは TitleScene と同じ言語 (DESIGN.md「凝っているがシンプル」):
  * - 全面に環境写真プレート + 紺グレード (α0.28) で可読性確保。
  * - 見出し「設定」は専用の画面見出し画像 (Issue #257:
- *   settings-heading-{ja,en}.png、リザルト見出しと同じ見出し系統の
+ *   settings-heading-en.png、リザルト見出しと同じ見出し系統の
  *   画像アート) で出す。説明文は足さない。
  * - 設定行は素のテキスト (枠なし) だが、サイズは Issue #228 で
  *   タイトルメイン段と同一 (OPERABLE_FONT_SIZE_PX) に統一した。
@@ -201,7 +201,7 @@ export class OptionsScene extends Container {
   private envSprite: Sprite | null = null
   private grade: Graphics | null = null
   /** 見出し (Issue #257): 専用の画面見出し画像
-   * (settings-heading-{ja,en}.png) を使う Sprite。テクスチャが
+   * (settings-heading-en.png、Issue #262 で英語のみ) を使う Sprite。テクスチャが
    * 無い環境では従来の Text に倒す。 */
   private readonly heading: Sprite | Text
   private soundRow: RowEntry | null = null
@@ -231,11 +231,11 @@ export class OptionsScene extends Container {
 
     // --- 見出し (最小限) ---
     // Issue #257: 見出し「設定」は画面タイトルとして、リザルト見出しと
-    // 同じ見出し系統の専用画像 (settings-heading-{ja,en}.png) で出す
+    // 同じ見出し系統の専用画像 (settings-heading-en.png) で出す
     // (Issue #228 で流用していたメイン段のメニュー画像は廃止)。
     // テクスチャが無い環境では従来の小さな Text 見出しに
     // フォールバックする。
-    const headingTexture = getSettingsHeadingTexture(getLanguage())
+    const headingTexture = getSettingsHeadingTexture()
     if (headingTexture) {
       const sprite = new Sprite(headingTexture)
       sprite.anchor.set(0.5)
@@ -376,7 +376,7 @@ export class OptionsScene extends Container {
    */
   private refreshLocalizedLabels(): void {
     if (this.heading instanceof Sprite) {
-      const tex = getSettingsHeadingTexture(getLanguage())
+      const tex = getSettingsHeadingTexture()
       this.heading.texture = tex ?? this.heading.texture
       this.placeHeading()
     } else {

@@ -19,9 +19,10 @@
  *   水彩の実験室と雨の窓)。使うのはタイトル画面だけ。あわせてタイトル
  *   専用のロゴ / メニュー画像 (title-logo.png / title-menu-*.png、
  *   生成は tools/make-title-assets.py) もここで読み込む。あわせて
- *   リザルト見出し画像 (result-heading-*.png、Issue #208、同じ
- *   生成スクリプトの出力) と、設定画面見出し画像
- *   (settings-heading-*.png、Issue #257、同じ生成スクリプトの出力)
+ *   リザルト見出し画像 (result-heading-en-*.png、Issue #208、
+ *   英語のみは Issue #262、同じ生成スクリプトの出力) と、
+ *   設定画面見出し画像 (settings-heading-en.png、Issue #257、
+ *   英語のみは Issue #262、同じ生成スクリプトの出力)
  *   もここで読み込む。
  * - `title-room-wide.jpg`: タイトル画面の横長用背景プレート (Issue #111)。
  *   縦長プレートを横長ビューへ cover で切り出すと構図が大きく欠けるため、
@@ -66,15 +67,10 @@ import menuResultJaReplayUrl from './menu-result-ja-replay.png'
 import menuResultEnRetryUrl from './menu-result-en-retry.png'
 import menuResultEnKifuUrl from './menu-result-en-kifu.png'
 import menuResultEnReplayUrl from './menu-result-en-replay.png'
-import resultHeadingJaGameoverUrl from './result-heading-ja-gameover.png'
-import resultHeadingJaClearedUrl from './result-heading-ja-cleared.png'
-import resultHeadingJaWinUrl from './result-heading-ja-win.png'
-import resultHeadingJaLoseUrl from './result-heading-ja-lose.png'
 import resultHeadingEnGameoverUrl from './result-heading-en-gameover.png'
 import resultHeadingEnClearedUrl from './result-heading-en-cleared.png'
 import resultHeadingEnWinUrl from './result-heading-en-win.png'
 import resultHeadingEnLoseUrl from './result-heading-en-lose.png'
-import settingsHeadingJaUrl from './settings-heading-ja.png'
 import settingsHeadingEnUrl from './settings-heading-en.png'
 import type { Language } from '../lib/language'
 
@@ -288,33 +284,21 @@ export type TitleMenuKind = 'continue' | 'single' | 'versus' | 'problem' | 'opti
  * 'timeAttack' は 'cleared' の画像を使うため、ここには含めない。 */
 export type ResultHeadingKind = 'gameover' | 'cleared' | 'win' | 'lose'
 
-const RESULT_HEADING_URLS: Record<
-  Language,
-  Record<ResultHeadingKind, string>
-> = {
-  ja: {
-    gameover: resultHeadingJaGameoverUrl,
-    cleared: resultHeadingJaClearedUrl,
-    win: resultHeadingJaWinUrl,
-    lose: resultHeadingJaLoseUrl,
-  },
-  en: {
-    gameover: resultHeadingEnGameoverUrl,
-    cleared: resultHeadingEnClearedUrl,
-    win: resultHeadingEnWinUrl,
-    lose: resultHeadingEnLoseUrl,
-  },
+const RESULT_HEADING_URLS: Record<ResultHeadingKind, string> = {
+  gameover: resultHeadingEnGameoverUrl,
+  cleared: resultHeadingEnClearedUrl,
+  win: resultHeadingEnWinUrl,
+  lose: resultHeadingEnLoseUrl,
 }
 
 /**
- * 設定画面見出しの画像 (Issue #257)。リザルト見出しと同じ見出し系統
+ * 設定画面見出しの画像 (Issue #257、英語のみは Issue #262)。
+ * リザルト見出しと同じ見出し系統
  * (`tools/make-title-assets.py` の render_heading 出力) の画面見出し
  * 専用アセットで、リザルト見出しとは別系統のファイル名にする。
+ * 見出しは両 UI 言語とも英語のみ。
  */
-const SETTINGS_HEADING_URLS: Record<Language, string> = {
-  ja: settingsHeadingJaUrl,
-  en: settingsHeadingEnUrl,
-}
+const SETTINGS_HEADING_URL = settingsHeadingEnUrl
 
 const TITLE_MENU_URLS: Record<Language, Record<TitleMenuKind, string>> = {
   ja: {
@@ -334,12 +318,12 @@ const TITLE_MENU_URLS: Record<Language, Record<TitleMenuKind, string>> = {
 }
 
 /**
- * 設定画面見出し画像 (Issue #257)。
- * 言語で 1 点。未読み込み時は null
+ * 設定画面見出し画像 (Issue #257、英語のみは Issue #262)。
+ * 両 UI 言語とも英語アセット 1 点。未読み込み時は null
  * (OptionsScene は Text 見出しへフォールバックする)。
  */
-export function getSettingsHeadingTexture(lang: Language): Texture | null {
-  return settingsHeadingTextures[lang]
+export function getSettingsHeadingTexture(): Texture | null {
+  return settingsHeadingTexture
 }
 
 /**
@@ -392,17 +376,13 @@ const titleMenuTextures: Record<
   ja: { continue: null, single: null, versus: null, problem: null, options: null },
   en: { continue: null, single: null, versus: null, problem: null, options: null },
 }
-const resultHeadingTextures: Record<
-  Language,
-  Record<ResultHeadingKind, Texture | null>
-> = {
-  ja: { gameover: null, cleared: null, win: null, lose: null },
-  en: { gameover: null, cleared: null, win: null, lose: null },
+const resultHeadingTextures: Record<ResultHeadingKind, Texture | null> = {
+  gameover: null,
+  cleared: null,
+  win: null,
+  lose: null,
 }
-const settingsHeadingTextures: Record<Language, Texture | null> = {
-  ja: null,
-  en: null,
-}
+let settingsHeadingTexture: Texture | null = null
 const setupStartTextures: Record<Language, Texture | null> = {
   ja: null,
   en: null,
@@ -641,8 +621,9 @@ function createFeatherTexture(): Texture | null {
  * 全プレートアセットを読み込む: ビーカー / 環境 / コースティクス、
  * ゲーム盤面プレート 2 点 (縦長・横長)、タイトル画面プレート 2 点
  * (縦長・横長)、タイトルロゴ、言語別メニュー画像 10 点 (2 言語 ×
- * 5 項目)、言語別リザルト見出し画像 8 点 (2 言語 × 4 種別、
- * Issue #208)、言語別設定画面見出し画像 2 点 (Issue #257)。
+ * 5 項目)、英語リザルト見出し画像 4 点 (Issue #208、英語のみは
+ * Issue #262)、英語設定画面見出し画像 1 点 (Issue #257、
+ * 英語のみは Issue #262)。
  * 失敗しても例外を投げず、失敗した点だけ null のままにする。
  * あわせてフェザーマスクと向き別屈折テクスチャも事前生成する。
  *
@@ -708,26 +689,16 @@ export async function loadPlates(): Promise<void> {
   // (ResultScene は null の間は従来の Text 見出しへフォールバックする)。
   const headingKinds = ['gameover', 'cleared', 'win', 'lose'] as const
   const headingTextures = await Promise.all(
-    titleLangs.flatMap(lang =>
-      headingKinds.map(kind => loadOrNull(RESULT_HEADING_URLS[lang][kind]))
-    )
+    headingKinds.map(kind => loadOrNull(RESULT_HEADING_URLS[kind]))
   )
-  titleLangs.forEach((lang, langIndex) => {
-    headingKinds.forEach((kind, kindIndex) => {
-      resultHeadingTextures[lang][kind] =
-        headingTextures[langIndex * headingKinds.length + kindIndex]
-    })
+  headingKinds.forEach((kind, kindIndex) => {
+    resultHeadingTextures[kind] = headingTextures[kindIndex]
   })
   // 設定画面見出し画像 (Issue #257): リザルト見出しと同じ生成
   // スクリプトの出力。こちらもアセット単位で独立に読み、失敗した点
   // だけ null に落とす (OptionsScene は null の間は Text 見出しへ
   // フォールバックする)。
-  const settingsHeadingLoaded = await Promise.all(
-    titleLangs.map(lang => loadOrNull(SETTINGS_HEADING_URLS[lang]))
-  )
-  titleLangs.forEach((lang, i) => {
-    settingsHeadingTextures[lang] = settingsHeadingLoaded[i]
-  })
+  settingsHeadingTexture = await loadOrNull(SETTINGS_HEADING_URL)
   // 選択段「はじめる」/ リザルト操作行の画像 (Issue #228): メイン段と
   // 同じ MENU スタイルの生成画像。こちらもアセット単位で独立に読む。
   const setupStartLoaded = await Promise.all(
@@ -824,15 +795,15 @@ export function getTitleMenuTexture(
 }
 
 /**
- * リザルト見出し画像 (Issue #208)。
- * 言語 × 見出し種別で 1 点。未読み込み時は null
+ * リザルト見出し画像 (Issue #208、英語のみは Issue #262)。
+ * 両 UI 言語とも英語アセットを、見出し種別で 1 点返す。
+ * 未読み込み時は null
  * (ResultScene は Text 見出しへフォールバックする)。
  */
 export function getResultHeadingTexture(
-  lang: Language,
   kind: ResultHeadingKind
 ): Texture | null {
-  return resultHeadingTextures[lang][kind]
+  return resultHeadingTextures[kind]
 }
 
 /**
