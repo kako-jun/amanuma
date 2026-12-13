@@ -29,6 +29,7 @@ import {
   gameModeOf,
   isTimeAttackCleared,
 } from './mode'
+import { formatElapsedMs as canonicalFormatElapsedMs } from './scoreDisplay'
 
 function stateWith(rows: string[]): GameState {
   const state = createInitialGameState()
@@ -65,6 +66,10 @@ describe('advanceElapsedMs / formatElapsedMs (Issue #108)', () => {
     expect(advanceElapsedMs(100, -5)).toBe(100)
     expect(advanceElapsedMs(100, Number.NaN)).toBe(100)
     expect(advanceElapsedMs(-50, 10)).toBe(10)
+  })
+
+  it('E3b: mode の formatElapsedMs は scoreDisplay の正典関数の再エクスポートそのもの (Issue #236)', () => {
+    expect(formatElapsedMs).toBe(canonicalFormatElapsedMs)
   })
 
   it('E3: 整形の境界値', () => {

@@ -15,6 +15,11 @@ import {
   type ResultInfoEntry,
 } from './ResultInfoDisplay'
 import { resultInfoLayout, resultLayout } from './layout'
+import {
+  formatElapsedMs,
+  formatMovesDigits,
+  formatScoreDigits,
+} from '../game/scoreDisplay'
 
 const layout = resultLayout('landscape')
 
@@ -51,6 +56,29 @@ describe('resultInfoRowStrings (Issue #228)', () => {
     expect(
       resultInfoRowStrings({ elapsedMs: 5000, score: 0, moves: 0 })
     ).toEqual(['0:05.000', '000000', '000'])
+  })
+
+  it('N228-I-11: 境界値もライブ表示と同一整形 (Issue #236: TIME は時へ繰り上げず、SCORE / MOVES は超過で伸びる)', () => {
+    expect(
+      resultInfoRowStrings({ elapsedMs: 3661001, score: 1000000, moves: 1000 })
+    ).toEqual(['61:01.001', '1000000', '1000'])
+    expect(resultInfoRowStrings({ elapsedMs: 0 })).toEqual(['0:00.000', '', ''])
+    expect(resultInfoRowStrings({ elapsedMs: 599999 })).toEqual([
+      '9:59.999',
+      '',
+      '',
+    ])
+    // ライブ表示器と同一の共有関数 (scoreDisplay.formatElapsedMs 等) の
+    // 出力と一致すること — 表示箇所ごとの別整形に戻らないための固定。
+    expect(resultInfoRowStrings({ elapsedMs: 3661001 })[0]).toBe(
+      formatElapsedMs(3661001)
+    )
+    expect(resultInfoRowStrings({ score: 1000000 })[1]).toBe(
+      formatScoreDigits(1000000)
+    )
+    expect(resultInfoRowStrings({ moves: 1000 })[2]).toBe(
+      formatMovesDigits(1000)
+    )
   })
 
   it('N228-I-02: null / undefined の項目は空文字になり、行は常に 3 要素', () => {

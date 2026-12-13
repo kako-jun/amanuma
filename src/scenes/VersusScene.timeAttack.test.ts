@@ -569,9 +569,9 @@ describe('VersusScene の共有経過時間表示 (Issue #108 × #109)', () => {
     p2.elapsedMs = 65_000
     vs.initWithStates(p1, p2)
 
-    // initWithStates の reset → 最大値への同期で、update 前から 01:05。
+    // initWithStates の reset → 最大値への同期で、update 前から 1:05.000。
     expect(timeDisplayOf(vs).getElapsedMs()).toBe(65_000)
-    expect(timeDisplayOf(vs).getTimeString()).toBe('01:05')
+    expect(timeDisplayOf(vs).getTimeString()).toBe('1:05.000')
   })
 
   it('VS108-TIME-02: 片方の盤面が終端して elapsedMs が凍結しても、共有表示はプレイ中の盤面 (最大値) に追随する', () => {
@@ -592,14 +592,14 @@ describe('VersusScene の共有経過時間表示 (Issue #108 × #109)', () => {
     expect(p2.elapsedMs).toBe(10_000)
     expect(p1.elapsedMs).toBe(90_000)
     expect(timeDisplayOf(vs).getElapsedMs()).toBe(90_000)
-    expect(timeDisplayOf(vs).getTimeString()).toBe('01:30')
+    expect(timeDisplayOf(vs).getTimeString()).toBe('1:30.000')
 
     // プレイ中の P2 が P1 を追い越したら、表示は P2 に追随する。
     p2.elapsedMs = 95_000
     vs.update(ticker(16))
     expect(p2.elapsedMs).toBe(95_016)
     expect(timeDisplayOf(vs).getElapsedMs()).toBe(95_016)
-    expect(timeDisplayOf(vs).getTimeString()).toBe('01:35')
+    expect(timeDisplayOf(vs).getTimeString()).toBe('1:35.016')
   })
 
   it('VS108-TIME-03: タイムアタック以外 (スコアアタック) の対戦では共有表示は従来通り内部時計で free-run する', () => {
@@ -612,14 +612,14 @@ describe('VersusScene の共有経過時間表示 (Issue #108 × #109)', () => {
 
     // state.elapsedMs へは同期せず、表示器の内部時計は 0 から始まる。
     expect(timeDisplayOf(vs).getElapsedMs()).toBe(0)
-    expect(timeDisplayOf(vs).getTimeString()).toBe('00:00')
+    expect(timeDisplayOf(vs).getTimeString()).toBe('0:00.000')
 
     // フレーム時間ぶんだけ内部時計が進む (state 側は 65 秒になるが、
     // 表示はそちらには同期しない)。
     vs.update(ticker(5_000))
     expect(p1.elapsedMs).toBe(65_000)
     expect(timeDisplayOf(vs).getElapsedMs()).toBe(5_000)
-    expect(timeDisplayOf(vs).getTimeString()).toBe('00:05')
+    expect(timeDisplayOf(vs).getTimeString()).toBe('0:05.000')
   })
 })
 

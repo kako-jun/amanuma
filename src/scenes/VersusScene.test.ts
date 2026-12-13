@@ -2238,20 +2238,20 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     const { timeDisplay } = displays(scene)
 
     scene.update(ticker(61_000))
-    expect(timeDisplay.getTimeString()).toBe('01:01')
+    expect(timeDisplay.getTimeString()).toBe('1:01.000')
 
     // 両盤面ポーズ中は止まる。
     scene.p1.togglePause()
     scene.p2.togglePause()
     scene.update(ticker(10_000))
-    expect(timeDisplay.getTimeString()).toBe('01:01')
+    expect(timeDisplay.getTimeString()).toBe('1:01.000')
     scene.p1.togglePause()
     scene.p2.togglePause()
 
     // 勝敗が確定したら止まる。
     internals(scene).handleEnd('p1')
     scene.update(ticker(10_000))
-    expect(timeDisplay.getTimeString()).toBe('01:01')
+    expect(timeDisplay.getTimeString()).toBe('1:01.000')
   })
 
   it('VS109-04: 消去すると自プレイヤーの表示器へ差分 (+N) が届く', async () => {
@@ -2369,13 +2369,13 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     // P1 だけポーズしても、P2 がプレイ中なら共有時計は進む。
     scene.p1.togglePause()
     scene.update(ticker(61_000))
-    expect(timeDisplay.getTimeString()).toBe('01:01')
+    expect(timeDisplay.getTimeString()).toBe('1:01.000')
     expect(timeDisplay.getElapsedMs()).toBe(61_000)
 
     // 両方ポーズすると止まる。
     scene.p2.togglePause()
     scene.update(ticker(10_000))
-    expect(timeDisplay.getTimeString()).toBe('01:01')
+    expect(timeDisplay.getTimeString()).toBe('1:01.000')
     expect(timeDisplay.getElapsedMs()).toBe(61_000)
   })
 
@@ -2402,7 +2402,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     const newP2 = freshState()
     scene.initWithStates(newP1, newP2)
 
-    expect(timeDisplay.getTimeString()).toBe('00:00')
+    expect(timeDisplay.getTimeString()).toBe('0:00.000')
     expect(timeDisplay.getElapsedMs()).toBe(0)
     expect(p1Display.getDeltaString()).toBeNull()
     expect(p2Display.getDeltaString()).toBeNull()
@@ -3512,12 +3512,12 @@ describe('VersusScene の手数表示 (Issue #176)', () => {
       maxMoves: 10,
     })
     scene.update(ticker(16))
-    expect(p1Display.getMovesString()).toBe('0/10')
-    expect(p2Display.getMovesString()).toBe('0/10')
+    expect(p1Display.getMovesString()).toBe('00/10')
+    expect(p2Display.getMovesString()).toBe('00/10')
 
     scene.p1.tryHardDrop()
-    expect(p1Display.getMovesString()).toBe('1/10')
-    expect(p2Display.getMovesString()).toBe('0/10')
+    expect(p1Display.getMovesString()).toBe('01/10')
+    expect(p2Display.getMovesString()).toBe('00/10')
 
     // 上限の無い目標では両者 plain に戻る (新規局面で固定)。
     scene.initWithStates(landingState(), landingState())
