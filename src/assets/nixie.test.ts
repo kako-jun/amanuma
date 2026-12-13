@@ -268,7 +268,7 @@ const GLYPH_FILES = [
 const ALL_NIXIE_FILES = [...GLYPH_FILES, 'nixie-dot.png']
 
 describe('nixie アートワークの実ファイル検証 (Issue #188)', () => {
-  it('NXA-06: 実ファイルはグリフ 13 点のみで 8bit RGBA、台座ファイルは無く、グリフのサイズは 5–16KB の範囲 (Issue #241)', () => {
+  it('NXA-06: 実ファイルはグリフ 13 点のみで 8bit RGBA、台座ファイルは無く、グリフのサイズは 5–20KB の範囲 (Issue #241 / #244)', () => {
     for (const name of ALL_NIXIE_FILES) {
       const bytes = readFileSync(new URL(`./${name}`, import.meta.url))
       // IHDR データは byte 16 から: 幅 (16–19)・高さ (20–23) に続き、
@@ -280,33 +280,45 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
     expect(
       existsSync(new URL('./nixie-base.png', import.meta.url).pathname)
     ).toBe(false)
-    // グリフ 13 点のファイルサイズの tripwire (実測は約 6–12KB)。
+    // グリフ 13 点のファイルサイズの tripwire。Issue #244 の一様
+    // ズーム (1.4 倍) と細いグリフの拡幅で実測は約 7.9–17.1KB
+    // (最小はドット 7,909B、最大は数字 8 の 17,129B、数字 2 は
+    // 16,877B) になり、旧上限 16KB を超えた。帯域は実測に余裕を
+    // 持たせて 5–20KB とする (上限は肥大化の検出、下限は欠落・
+    // 空ファイルの検出が目的)。
     for (const name of ALL_NIXIE_FILES) {
       const size = readFileSync(
         new URL(`./${name}`, import.meta.url)
       ).byteLength
       expect(size).toBeGreaterThan(5 * 1024)
-      expect(size).toBeLessThan(16 * 1024)
+      expect(size).toBeLessThan(20 * 1024)
     }
   })
 
   it('NXA-07: 数字グリフの alpha 被覆率は読みやすさ優先の新原画の帯域にあり、12 点はすべて相異なる', () => {
-    // 新原画の実測: 被覆率 (alpha > 16) 0.224–0.246、明るい芯
-    // (alpha ≥ 180) 0.022–0.060。旧原画の被覆率は 0.429–0.471 で、
-    // 下の帯域には入らない。
+    // Issue #244 再実測: 被覆率 (alpha > 16) は数字 0.410–0.524
+    // (最小は数字 2 の 0.410、最大は拡幅された数字 1 の 0.524)、
+    // 明るい芯 (alpha ≥ 180) は 0.065–0.118。#244 の一様ズームで
+    // 管とフィラメントが枠のより多くを占めるため、被覆率は旧帯域
+    // (0.15–0.32) から大きく上がった。なお旧原画の被覆率
+    // 0.429–0.471 は新しい帯域と重なるので、この帯域はもはや
+    // 旧原画との判別には使えない — ここでの目的は、再生成で
+    // 被覆率が実測から大きく外れる (空白化・全面不透明化など)
+    // ことの検出に限る。
     for (let d = 0; d <= 9; d++) {
       const { png } = loadPng(`nixie-digit-${d}.png`)
       const coverage = alphaFraction(png, a => a > 16)
-      expect(coverage).toBeGreaterThanOrEqual(0.15)
-      expect(coverage).toBeLessThanOrEqual(0.32)
-      expect(alphaFraction(png, a => a >= 180)).toBeGreaterThanOrEqual(0.015)
+      expect(coverage).toBeGreaterThanOrEqual(0.35)
+      expect(coverage).toBeLessThanOrEqual(0.56)
+      expect(alphaFraction(png, a => a >= 180)).toBeGreaterThanOrEqual(0.04)
     }
     // 記号は芯の明るさの条項なしで、被覆率だけを見る。
+    // 実測: コロン 0.443、プラス 0.353。
     for (const name of ['nixie-colon.png', 'nixie-plus.png']) {
       const { png } = loadPng(name)
       const coverage = alphaFraction(png, a => a > 16)
-      expect(coverage).toBeGreaterThanOrEqual(0.1)
-      expect(coverage).toBeLessThanOrEqual(0.32)
+      expect(coverage).toBeGreaterThanOrEqual(0.3)
+      expect(coverage).toBeLessThanOrEqual(0.5)
     }
     // 12 点はすべて相異なるファイル (取り違え・複写の検出)。
     const hashes = GLYPH_FILES.map(name =>
@@ -406,20 +418,62 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
       }
       boxes.push({ minX, maxX, minY, maxY })
     }
-    // x は ±1 px の許容を持つ: 管のガラス端の描画は数字ごとに約 1 px
-    // ぶれるためで、このピンの目的は一様スケールのフィットの均一性で
-    // あって、端の画素単位の一致ではない。y の全高は厳密に固定する。
+    // x の許容は Issue #244 で広がった: 実測では大半の数字が
+    // minX = 21 / maxX = 74 なのに対し、拡幅 (±1px の max 合成を
+    // ズーム前に適用) された数字 1 だけが minX = 18 / maxX = 75 と
+    // なる。よって minX のばらつきは 3、maxX のばらつきは 1 が
+    // 実測どおりの姿であり、ピンはその値に合わせる。このピンの
+    // 目的は一様スケールのフィットの均一性であって、端の画素単位
+    // の一致ではない。y の全高は厳密に固定する。
     const minXSpread =
       Math.max(...boxes.map(box => box.minX)) -
       Math.min(...boxes.map(box => box.minX))
     const maxXSpread =
       Math.max(...boxes.map(box => box.maxX)) -
       Math.min(...boxes.map(box => box.maxX))
-    expect(minXSpread).toBeLessThanOrEqual(1)
+    expect(minXSpread).toBeLessThanOrEqual(3)
     expect(maxXSpread).toBeLessThanOrEqual(1)
     for (const box of boxes) {
       expect(box.minY).toBe(0)
       expect(box.maxY).toBe(143)
+    }
+  })
+
+  it('NXA-10: 数字 1 の明るい芯は 17px 以上に太く、全数字のフィラメント高さ占有率は 65% 以上 (Issue #244 の受入数値)', () => {
+    // #244 の受入条件そのものを回帰ピンにする: 生成器のズームや
+    // 拡幅が silently 消えると「1」が再び細くなって小さい表示行で
+    // 読めなくなるため、実 PNG をデコードして直接測る。
+    // 述語は生成側の実測と同じ alpha > 100 かつ R > 120。
+    interface BrightBox {
+      width: number
+      height: number
+    }
+    const brightBox = (png: DecodedPng): BrightBox => {
+      let minX = png.width
+      let maxX = -1
+      let minY = png.height
+      let maxY = -1
+      for (let y = 0; y < png.height; y++) {
+        for (let x = 0; x < png.width; x++) {
+          const i = (y * png.width + x) * 4
+          if (png.rgba[i + 3] > 100 && png.rgba[i] > 120) {
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
+            if (y < minY) minY = y
+            if (y > maxY) maxY = y
+          }
+        }
+      }
+      return { width: maxX - minX + 1, height: maxY - minY + 1 }
+    }
+    // 数字 1 の明るい芯の幅: 実測 19px (旧原画は 11px)。
+    const one = brightBox(loadPng('nixie-digit-1.png').png)
+    expect(one.width).toBeGreaterThanOrEqual(17)
+    // 全数字のフィラメント高さ占有率: 実測 98–102px / 144 =
+    // 68–71% (旧原画は約 50%)。
+    for (let d = 0; d <= 9; d++) {
+      const box = brightBox(loadPng(`nixie-digit-${d}.png`).png)
+      expect(box.height / 144).toBeGreaterThanOrEqual(0.65)
     }
   })
 })

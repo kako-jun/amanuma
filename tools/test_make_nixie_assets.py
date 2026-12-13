@@ -13,7 +13,9 @@ What is pinned here: glyph_canvas scales the cropped tube to fit the
 shared 96x144 canvas preserving aspect ratio and centres it, so a
 solid-white input's opaque content bbox is exactly the scaled size at
 the centred offset (wide input letterboxed vertically, tall input
-letterboxed horizontally). Legacy mode is also pinned (Issue #241):
+letterboxed horizontally) — as modified by the Issue #244 uniform
+zoom and thin-glyph widening, which are pinned directly as well.
+Legacy mode is also pinned (Issue #241):
 it takes 3 positional args and never writes nixie-base.png.
 """
 
@@ -47,21 +49,83 @@ def opaque_bbox(canvas: Image.Image) -> tuple[int, int, int, int]:
 class GlyphCanvasGeometry(unittest.TestCase):
     def test_wide_input_is_letterboxed_vertically(self):
         # 200x100 solid white: scale = min(96/200, 144/100) = 0.48, so
-        # the content is 96x48, centred vertically (y offset 48).
+        # the content is 96x48, centred vertically (y offset 48) — then
+        # the Issue #244 uniform zoom (GLYPH_ZOOM_FACTOR = 1.4 about
+        # the canvas centre) scales that 96x48 block to about 134x67
+        # and centre-crops it back to 96x144, so the fully opaque
+        # region measures (0, 39, 96, 105): full width, 66 px tall,
+        # still vertically centred (centre y = 72).
         canvas = gen.glyph_canvas(
             Image.new("RGB", (200, 100), (255, 255, 255)), (0, 0, 200, 100)
         )
         self.assertEqual(canvas.size, (96, 144))
-        self.assertEqual(opaque_bbox(canvas), (0, 48, 96, 96))
+        self.assertEqual(opaque_bbox(canvas), (0, 39, 96, 105))
 
     def test_tall_input_is_letterboxed_horizontally(self):
         # 100x200 solid white: scale = min(96/100, 144/200) = 0.72, so
-        # the content is 72x144, centred horizontally (x offset 12).
+        # the content is 72x144, centred horizontally (x offset 12) —
+        # then the Issue #244 zoom scales it to about 101x202 and
+        # centre-crops, so the fully opaque region measures
+        # (1, 0, 95, 144): 94 px wide, still horizontally centred
+        # (centre x = 48), full height.
         canvas = gen.glyph_canvas(
             Image.new("RGB", (100, 200), (255, 255, 255)), (0, 0, 100, 200)
         )
         self.assertEqual(canvas.size, (96, 144))
-        self.assertEqual(opaque_bbox(canvas), (12, 0, 84, 144))
+        self.assertEqual(opaque_bbox(canvas), (1, 0, 95, 144))
+
+
+class GlyphZoomAndWidening(unittest.TestCase):
+    """Issue #244 post-processing in glyph_canvas: the uniform zoom
+    and the thin-glyph widening must not silently disappear — if
+    either is dropped, small-size legibility (digit 1 above all)
+    regresses without any asset test noticing on the Python side."""
+
+    def test_zoom_glyph_canvas_enlarges_about_the_centre(self):
+        # A 16x24 opaque block centred on the canvas (bbox
+        # (40, 60, 56, 84), centre (48, 72)) grows by roughly the
+        # 1.4 factor — fully opaque bbox (37, 56, 59, 88), i.e.
+        # 22x32 — while its centre stays at (48, 72).
+        canvas = Image.new("RGBA", (96, 144), (0, 0, 0, 0))
+        ImageDraw.Draw(canvas).rectangle(
+            [40, 60, 55, 83], fill=(255, 255, 255, 255)
+        )
+        self.assertEqual(opaque_bbox(canvas), (40, 60, 56, 84))
+        zoomed = gen.zoom_glyph_canvas(canvas)
+        self.assertEqual(zoomed.size, (96, 144))
+        self.assertEqual(opaque_bbox(zoomed), (37, 56, 59, 88))
+
+    def test_widen_thin_glyph_grows_a_thin_stroke_by_one_px_each_side(self):
+        # A 2 px wide vertical stroke (x = 47..48) widened by the
+        # ±1 px max-composite becomes 4 px wide (x = 46..49); its
+        # vertical extent is unchanged.
+        canvas = Image.new("RGBA", (96, 144), (0, 0, 0, 0))
+        ImageDraw.Draw(canvas).rectangle(
+            [47, 20, 48, 120], fill=(255, 200, 100, 255)
+        )
+        self.assertEqual(opaque_bbox(canvas), (47, 20, 49, 121))
+        widened = gen.widen_thin_glyph(canvas)
+        self.assertEqual(opaque_bbox(widened), (46, 20, 50, 121))
+
+    def test_glyph_canvas_thin_stroke_is_wider_with_thin_flag(self):
+        # End-to-end through glyph_canvas: the same synthetic thin
+        # vertical stroke (a stand-in for digit 1's filament) comes
+        # out wider with thin=True than with thin=False. Measured
+        # alpha bbox widths: 17 px vs 14 px (the ±1 px pre-zoom
+        # widening, magnified by the 1.4 zoom).
+        def bar_canvas(thin: bool) -> Image.Image:
+            im = Image.new("RGB", (20, 100), (0, 0, 0))
+            ImageDraw.Draw(im).rectangle(
+                [9, 0, 10, 99], fill=(255, 255, 255)
+            )
+            return gen.glyph_canvas(im, (0, 0, 20, 100), thin=thin)
+
+        plain = bar_canvas(False).getchannel("A").getbbox()
+        widened = bar_canvas(True).getchannel("A").getbbox()
+        assert plain is not None and widened is not None
+        self.assertEqual(plain[2] - plain[0], 14)
+        self.assertEqual(widened[2] - widened[0], 17)
+        self.assertGreater(widened[2] - widened[0], plain[2] - plain[0])
 
 
 class DeriveDot(unittest.TestCase):

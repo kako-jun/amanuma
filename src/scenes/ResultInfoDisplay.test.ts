@@ -137,7 +137,7 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     d.destroy()
   })
 
-  it('N228-I-06: シングルではプレイヤーヘッダは不可視、対戦では P1 / P2 が可視で、ブロックは左右対称 (中心 ±170、右端は数字インク基準のクリアランス上限 +330)', () => {
+  it('N228-I-06: シングルではプレイヤーヘッダは不可視、対戦では P1 / P2 が可視で、ブロックは左右対称 (中心 ±169、右端は数字インク基準のクリアランス上限 +329)', () => {
     const single = new ResultInfoDisplay([{ score: 1 }], layout)
     const singleHeader = placedOf(single).find(p => p.kind === 'header')
     expect(singleHeader?.obj.visible).toBe(false)
@@ -153,20 +153,22 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     const headers = placedOf(versus).filter(p => p.kind === 'header')
     expect(headers.map(p => (p.obj as Text).text)).toEqual(['P1', 'P2'])
     for (const h of headers) expect(h.obj.visible).toBe(true)
-    // 対称性: resultInfoLayout のブロック中心は -170 / +170 で、
+    // 対称性: resultInfoLayout のブロック中心は -169 / +169 で、
     // ラベルの x (ブロック左端) も中心対称になる。右端 (= 中心 + 幅/2)
     // は数字インク基準のクリアランス上限
-    // (RESULT_INFO_VERSUS_MAX_RIGHT_X_PX = +330) に一致する
+    // (RESULT_INFO_VERSUS_MAX_RIGHT_X_PX = +329) に一致する
     // (ブロック端ではなく末尾数字のフィラメントインク端で
-    // 「度」インク開始 +327 と約 3.9px の間隔を保つ上限)。
+    // 「度」インク開始 +327 と約 3.4px の間隔を保つ上限。
+    // Issue #244 のグリフ拡大で中心・右端とも旧値 ±170 / +330 から
+    // 1px 内側へ移ったため、ラベル左端も P1 −329 / P2 +9 になる)。
     const blocks = resultInfoLayout(layout, 2)
-    expect(blocks.map(b => b.centerX)).toEqual([-170, 170])
-    expect(blocks[1].centerX + 320 / 2).toBe(330)
+    expect(blocks.map(b => b.centerX)).toEqual([-169, 169])
+    expect(blocks[1].centerX + 320 / 2).toBe(329)
     const labels = placedOf(versus).filter(p => p.kind === 'label')
     const p1LabelX = labels.filter(p => p.player === 0).map(p => p.obj.x)
     const p2LabelX = labels.filter(p => p.player === 1).map(p => p.obj.x)
-    expect(p1LabelX).toEqual([-330, -330, -330])
-    expect(p2LabelX).toEqual([10, 10, 10])
+    expect(p1LabelX).toEqual([-329, -329, -329])
+    expect(p2LabelX).toEqual([9, 9, 9])
     // 鏡像対称: P2 の左端 = -(P1 の左端) - ブロック幅 320。
     expect(p2LabelX).toEqual(p1LabelX.map(x => -x - 320))
     // 両プレイヤーとも同じ 3 行構造 (行中心 Y が一致)。

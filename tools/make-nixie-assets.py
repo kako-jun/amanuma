@@ -52,6 +52,28 @@ from PIL import Image, ImageDraw
 GLYPH_CANVAS_W = 96
 GLYPH_CANVAS_H = 144
 
+# 全グリフ共通の一様ズーム倍率 (Issue #244)。#188 の読みやすさ優先の
+# 原画でも、管をキャンバスに収める従来のフィットでは明るいフィラメント
+# 数字が枠の高さの約 50% しかなく、小さい表示行 (高さ 22px / 18px) では
+# 特に細いグリフが潰れて読めなかった。そこで管をフィットした後に全グリフ
+# を同じ倍率でキャンバス中心まわりに拡大し、あふれた分は切り捨てる
+# (ガラス管はもともと枠の高さいっぱいなので上下のキャップが切れ、側壁は
+# 残る。これは想定どおりで問題ない)。倍率は実測で決めた: 1.4 倍で
+# フィラメントの高さ占有率は約 50% → 約 70% になる。
+GLYPH_ZOOM_FACTOR = 1.4
+# 細いグリフ (数字の「1」とコロン) だけにズーム前に適用する横方向の
+# 拡幅量 [px] (Issue #244)。「1」の明るい芯は幅 11px しかなく、ズーム
+# だけでは小さい表示行で約 2px にしかならず消えてしまうため、芯そのもの
+# を太らせる。方法は決定的な max 合成: キャンバスを左右へこの量だけ
+# ずらした複製とチャンネルごとの最大値で合成すると、明るい芯が両側へ
+# 広がり、ハローも自然に広がる。他のグリフは原画の比率を保つ (細い
+# グリフの可読性を原画再現より優先するのは #188 の方針どおり)。
+# コロンから派生させるドット (dot モード) はコロンの拡幅をそのまま
+# 引き継ぐ。
+THIN_GLYPH_WIDEN_SHIFT_PX = 1
+# 拡幅の対象になるグリフのファイル名。数字の「1」とコロンのみ。
+THIN_GLYPH_NAMES = frozenset({"nixie-digit-1.png", "nixie-colon.png"})
+
 # 管の検出に使う輝度しきい値。ガラス管の縁は暗い (輝度 ~30-80) が
 # 純黒背景 (0-10) とは分離できる。
 TUBE_LUM_THRESHOLD = 28
@@ -104,8 +126,52 @@ def tube_bbox(
     return (x0, rows[0], x1, rows[-1] + 1)
 
 
-def glyph_canvas(im: Image.Image, bbox: tuple[int, int, int, int]) -> Image.Image:
-    """bbox を切り取り、輝度→alpha 化して共通キャンバスへ中央配置する。"""
+def _shifted_rgba(im: Image.Image, dx: int) -> Image.Image:
+    """RGBA 画像を横へ dx px ずらした複製を返す (はみ出しは切り捨て)。"""
+    out = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    out.alpha_composite(im, (dx, 0))
+    return out
+
+
+def widen_thin_glyph(canvas: Image.Image) -> Image.Image:
+    """細いグリフの明るい芯を横方向へ決定的に太らせる (Issue #244)。
+
+    元画像と左右へ {@link THIN_GLYPH_WIDEN_SHIFT_PX} ずらした複製を
+    チャンネルごとの最大値 (PIL の lighter) で合成する。最大値合成なので
+    明るい画素が両隣へ広がり、芯の幅は最大で左右合計 2px 増える。暗い
+    ガラス部分も同じだけ広がるが、ズームで側壁が切り捨てられる範囲では
+    影響は小さく、可読性優先の方針で許容する。
+    """
+    from PIL import ImageChops
+
+    shift = THIN_GLYPH_WIDEN_SHIFT_PX
+    widened = ImageChops.lighter(canvas, _shifted_rgba(canvas, -shift))
+    widened = ImageChops.lighter(widened, _shifted_rgba(canvas, shift))
+    return widened
+
+
+def zoom_glyph_canvas(canvas: Image.Image) -> Image.Image:
+    """キャンバス中心を中心に一様ズームし、中央の 96×144 を切り出す。"""
+    if GLYPH_ZOOM_FACTOR == 1.0:
+        return canvas
+    new_size = (
+        max(1, round(GLYPH_CANVAS_W * GLYPH_ZOOM_FACTOR)),
+        max(1, round(GLYPH_CANVAS_H * GLYPH_ZOOM_FACTOR)),
+    )
+    resized = canvas.resize(new_size, Image.LANCZOS)
+    left = (new_size[0] - GLYPH_CANVAS_W) // 2
+    top = (new_size[1] - GLYPH_CANVAS_H) // 2
+    return resized.crop((left, top, left + GLYPH_CANVAS_W, top + GLYPH_CANVAS_H))
+
+
+def glyph_canvas(
+    im: Image.Image, bbox: tuple[int, int, int, int], *, thin: bool = False
+) -> Image.Image:
+    """bbox を切り取り、輝度→alpha 化して共通キャンバスへ中央配置する。
+
+    配置の後に Issue #244 の後処理を全モード共通で適用する: 細いグリフ
+    (thin=True) は先に拡幅し、最後に全グリフを一様ズームする。
+    """
     crop = im.crop(bbox).convert("RGB")
     alpha = luminance(crop)
     rgba = crop.convert("RGBA")
@@ -122,7 +188,9 @@ def glyph_canvas(im: Image.Image, bbox: tuple[int, int, int, int]) -> Image.Imag
         resized,
         ((GLYPH_CANVAS_W - new_size[0]) // 2, (GLYPH_CANVAS_H - new_size[1]) // 2),
     )
-    return canvas
+    if thin:
+        canvas = widen_thin_glyph(canvas)
+    return zoom_glyph_canvas(canvas)
 
 
 def process_glyphs(raw_path: Path, names: list[str], out_dir: Path) -> None:
@@ -131,7 +199,7 @@ def process_glyphs(raw_path: Path, names: list[str], out_dir: Path) -> None:
     clusters = column_clusters(lum, len(names))
     for name, (x0, x1) in zip(names, clusters):
         bbox = tube_bbox(lum, x0, x1)
-        glyph_canvas(im, bbox).save(out_dir / name)
+        glyph_canvas(im, bbox, thin=name in THIN_GLYPH_NAMES).save(out_dir / name)
         print(f"{name}: bbox={bbox}")
 
 
@@ -230,9 +298,10 @@ def process_symbols_v2(raw_path: Path, out_dir: Path) -> None:
     glyph_canvas(im, plus_bbox).save(out_dir / "nixie-plus.png")
     print(f"nixie-plus.png: bbox={plus_bbox}")
     # ':' は最後から 2 本目の 3 点ドット管から、中央ドットを消して作る。
+    # コロンは細いグリフとして拡幅の対象 (Issue #244)。
     dotted_bbox = tube_bbox(lum, *clusters[-2])
     erased = erase_middle_dot(im, dotted_bbox)
-    glyph_canvas(erased, dotted_bbox).save(out_dir / "nixie-colon.png")
+    glyph_canvas(erased, dotted_bbox, thin=True).save(out_dir / "nixie-colon.png")
     print(f"nixie-colon.png: bbox={dotted_bbox}")
 
 
