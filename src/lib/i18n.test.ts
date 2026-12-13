@@ -182,15 +182,6 @@ describe('i18n 辞書 (Issue #203)', () => {
     }
   })
 
-  it('I18N-14: 旧リプレイ行ラベルそのもの (ja の完全一致「リプレイ」 / en の完全一致「REPLAY」) はどちらの辞書のどの値にも残っていない (Issue #270: replayRow は「リプレイ再生」 / "REPLAY PLAYBACK" へ改名。部分一致では新ラベルが引っかかるため完全一致で固定する)', () => {
-    for (const value of Object.values(STRINGS.ja)) {
-      expect(value).not.toBe('リプレイ')
-    }
-    for (const value of Object.values(STRINGS.en)) {
-      expect(value).not.toBe('REPLAY')
-    }
-  })
-
   it('I18N-13: ラベル:値 形のキーは区切り規約に従う — ja は全角「：」のみ、en は半角 ": " (Issue #256)', () => {
     // テンプレートキーは {value} 等を実値に置換した完成形で検証する。
     // なお言語行リテラル (OptionsScene の「言語 / Language：…」等、辞書キーでは
@@ -242,6 +233,15 @@ describe('i18n 辞書 (Issue #203)', () => {
     // 変わった en のサウンド行だけはここでも新値を固定する。
     expect(STRINGS.en.soundOn).toBe('SOUND: ON')
     expect(STRINGS.en.soundOff).toBe('SOUND: OFF')
+  })
+
+  it('I18N-14: 旧リプレイ行ラベルそのもの (ja の完全一致「リプレイ」 / en の完全一致「REPLAY」) はどちらの辞書のどの値にも残っていない (Issue #270: replayRow は「リプレイ再生」 / "REPLAY PLAYBACK" へ改名。部分一致では新ラベルが引っかかるため完全一致で固定する)', () => {
+    for (const value of Object.values(STRINGS.ja)) {
+      expect(value).not.toBe('リプレイ')
+    }
+    for (const value of Object.values(STRINGS.en)) {
+      expect(value).not.toBe('REPLAY')
+    }
   })
 
   it('I18N-12: 保存値が不正値 (fr) のときは ja に倒れる', () => {
