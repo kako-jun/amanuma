@@ -21,6 +21,18 @@
 - 出力: nixie-digit-{0..9}.png / nixie-plus.png / nixie-colon.png を
   OUT_DIR へ書く。
 
+使い方 (refine モード、Issue #250):
+    python3 tools/make-nixie-assets.py refine IN_DIR OUT_DIR
+
+コミット済みグリフ (IN_DIR の nixie-*.png 全点) を入力に、最終段
+(`refine_glyph`: フィラメント抽出 + 影の焼き込み) だけを通して
+OUT_DIR へ書く。シート生成パイプライン (従来 / v2) の出力に最終段を
+組み込んだ後の差し替え用で、コミット済みグリフはその出力そのもの
+なので、同じ最終段を通す結果と一致し、再生成は決定的に保たれる。
+注意: Issue #244 の一様ズームと細グリフ拡幅は既にコミット済みグリフ
+に含まれているため、refine では再適用しない (二重適用の防止)。
+ドットもコロンから派生した現行ファイルに同じ最終段を通すだけでよい。
+
 使い方 (v2 モード、Issue #188):
     python3 tools/make-nixie-assets.py v2 DIGITS_RAW SYMBOLS_RAW OUT_DIR
 
@@ -44,7 +56,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 # 全グリフ共通のキャンバス寸法 [px]。表示時の実寸 (主表示で高さ 40px) の
 # 約 2 倍で、src/game/scoreDisplay.ts の NIXIE_GLYPH_ASPECT (= 96 / 144)
@@ -73,6 +85,69 @@ GLYPH_ZOOM_FACTOR = 1.4
 THIN_GLYPH_WIDEN_SHIFT_PX = 1
 # 拡幅の対象になるグリフのファイル名。数字の「1」とコロンのみ。
 THIN_GLYPH_NAMES = frozenset({"nixie-digit-1.png", "nixie-colon.png"})
+
+# --- 最終段 (Issue #250): フィラメント抽出 + 影の焼き込み ------------
+# ユーザーの指摘: 「数字部分の四角い枠がみえている。本当は数字が背景
+# からはっきりうかぶように影をつけたい」。四角い枠の正体は管ガラス
+# 由来の薄い alpha (実測: 側壁は alpha ≤63、上下キャップの反射も
+# ≤74 程度で、キャンバスの約 30% を占める)。フィラメント芯とその
+# グローは alpha ≥64 にある。そこで alpha を整形する: 下限以下は 0、
+# 上限以上は無変更、その間は smoothstep の倍率で滑らかに落とす。
+# 倍率は 1 以下なので「alpha > 100 かつ R > 120」のような芯の述語が
+# 選ぶ画素集合は変わらない (上限以上は恒等、下限未満は元々述語を
+# 満たさない)。RGB は一切触らない。
+FILAMENT_ALPHA_FLOOR = 48
+FILAMENT_ALPHA_FULL = 96
+# 影はタイトルロゴの黒影と同じ流儀で焼き込む: 整形後のフィラメント
+# alpha を黒でぼかし、少しずらしてフィラメントの下に合成する。影は
+# フィラメントの形に沿い、矩形のパネルにはならない。パラメータは
+# 最も背景が煩い領域の実寸 crop で目視調整した最終値 (DESIGN.md に
+# 記録)。単位はアセット px (96×144 キャンバス基準)。
+SHADOW_OFFSET_PX = (3, 4)
+SHADOW_BLUR_RADIUS_PX = 3
+SHADOW_ALPHA_SCALE = 0.55
+
+
+def shape_filament_alpha(canvas: Image.Image) -> Image.Image:
+    """管ガラスの薄い alpha を落とし、フィラメント芯とグローを残す。"""
+    lut: list[int] = []
+    for a in range(256):
+        if a <= FILAMENT_ALPHA_FLOOR:
+            lut.append(0)
+        elif a >= FILAMENT_ALPHA_FULL:
+            lut.append(a)
+        else:
+            t = (a - FILAMENT_ALPHA_FLOOR) / (FILAMENT_ALPHA_FULL - FILAMENT_ALPHA_FLOOR)
+            s = t * t * (3 - 2 * t)
+            lut.append(round(a * s))
+    out = canvas.copy()
+    out.putalpha(canvas.getchannel("A").point(lut))
+    return out
+
+
+def bake_filament_shadow(canvas: Image.Image) -> Image.Image:
+    """フィラメントの形に沿った黒い影をグリフの下に焼き込む。"""
+    blurred = canvas.getchannel("A").filter(
+        ImageFilter.GaussianBlur(SHADOW_BLUR_RADIUS_PX)
+    )
+    shadow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    shadow.putalpha(blurred.point(lambda v: round(v * SHADOW_ALPHA_SCALE)))
+    base = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    base.alpha_composite(shadow, SHADOW_OFFSET_PX)
+    base.alpha_composite(canvas, (0, 0))
+    return base
+
+
+def refine_glyph(canvas: Image.Image) -> Image.Image:
+    """グリフ最終段 (Issue #250): フィラメント抽出 → 影の焼き込み。
+
+    シート生成パイプラインの最終段として `glyph_canvas` から呼ばれ、
+    refine モードではコミット済みグリフにこの段だけを通す。#244 の
+    ズーム・拡幅はここには含まれない (パイプライン側で適用済みで、
+    refine で再適用すると二重になる)。
+    """
+    return bake_filament_shadow(shape_filament_alpha(canvas))
+
 
 # 管の検出に使う輝度しきい値。ガラス管の縁は暗い (輝度 ~30-80) が
 # 純黒背景 (0-10) とは分離できる。
@@ -170,7 +245,8 @@ def glyph_canvas(
     """bbox を切り取り、輝度→alpha 化して共通キャンバスへ中央配置する。
 
     配置の後に Issue #244 の後処理を全モード共通で適用する: 細いグリフ
-    (thin=True) は先に拡幅し、最後に全グリフを一様ズームする。
+    (thin=True) は先に拡幅し、全グリフを一様ズームし、最後に
+    Issue #250 の最終段 (`refine_glyph`) を通す。
     """
     crop = im.crop(bbox).convert("RGB")
     alpha = luminance(crop)
@@ -190,7 +266,7 @@ def glyph_canvas(
     )
     if thin:
         canvas = widen_thin_glyph(canvas)
-    return zoom_glyph_canvas(canvas)
+    return refine_glyph(zoom_glyph_canvas(canvas))
 
 
 def process_glyphs(raw_path: Path, names: list[str], out_dir: Path) -> None:
@@ -343,7 +419,32 @@ def derive_dot(colon_path: Path, out_dir: Path) -> None:
     print(f"nixie-dot.png: dots={dots}, covered top={cover}")
 
 
+def refine_assets(in_dir: Path, out_dir: Path) -> None:
+    """IN_DIR の nixie-*.png 全点に最終段だけを通して OUT_DIR へ書く。
+
+    Issue #244 のズーム・拡幅はコミット済みグリフに適用済みなので
+    ここでは再適用しない (`refine_glyph` の docstring 参照)。
+    """
+    sources = sorted(in_dir.glob("nixie-*.png"))
+    if not sources:
+        raise SystemExit(f"refine 対象が無い: {in_dir}/nixie-*.png")
+    for src in sources:
+        im = Image.open(src).convert("RGBA")
+        refine_glyph(im).save(out_dir / src.name)
+        print(f"{src.name}: refined")
+
+
 def main(argv: list[str]) -> int:
+    # refine モード (Issue #250): コミット済みグリフに最終段だけを
+    # 通す。使い方: make-nixie-assets.py refine IN_DIR OUT_DIR
+    if len(argv) >= 2 and argv[1] == "refine":
+        if len(argv) != 4:
+            print(__doc__)
+            return 2
+        out_dir = Path(argv[3])
+        out_dir.mkdir(parents=True, exist_ok=True)
+        refine_assets(Path(argv[2]), out_dir)
+        return 0
     # dot モード (Issue #228): 既存の nixie-colon.png から nixie-dot.png
     # を派生させる。使い方: make-nixie-assets.py dot COLON_PNG OUT_DIR
     if len(argv) >= 2 and argv[1] == "dot":

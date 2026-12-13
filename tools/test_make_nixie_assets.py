@@ -111,8 +111,11 @@ class GlyphZoomAndWidening(unittest.TestCase):
         # End-to-end through glyph_canvas: the same synthetic thin
         # vertical stroke (a stand-in for digit 1's filament) comes
         # out wider with thin=True than with thin=False. Measured
-        # alpha bbox widths: 17 px vs 14 px (the ±1 px pre-zoom
-        # widening, magnified by the 1.4 zoom).
+        # alpha bbox widths: 23 px vs 20 px (the ±1 px pre-zoom
+        # widening, magnified by the 1.4 zoom). Both values include
+        # the Issue #250 baked shadow, whose blurred alpha extends
+        # the alpha>0 bbox equally on both — the widening difference
+        # (3 px) is what this pin protects.
         def bar_canvas(thin: bool) -> Image.Image:
             im = Image.new("RGB", (20, 100), (0, 0, 0))
             ImageDraw.Draw(im).rectangle(
@@ -123,9 +126,71 @@ class GlyphZoomAndWidening(unittest.TestCase):
         plain = bar_canvas(False).getchannel("A").getbbox()
         widened = bar_canvas(True).getchannel("A").getbbox()
         assert plain is not None and widened is not None
-        self.assertEqual(plain[2] - plain[0], 14)
-        self.assertEqual(widened[2] - widened[0], 17)
+        self.assertEqual(plain[2] - plain[0], 20)
+        self.assertEqual(widened[2] - widened[0], 23)
         self.assertGreater(widened[2] - widened[0], plain[2] - plain[0])
+
+
+class RefineGlyph(unittest.TestCase):
+    """refine_glyph (Issue #250): the final stage removes the tube
+    glass's thin alpha, keeps the filament core untouched, and bakes
+    a filament-shaped black shadow under the glyph. It must NOT
+    re-apply the Issue #244 zoom/widening (already baked into the
+    committed glyphs refine mode consumes)."""
+
+    def _glyph(self) -> Image.Image:
+        # A bright core block (alpha 255) surrounded by a thin-alpha
+        # frame (alpha 40, standing in for the tube glass walls).
+        canvas = Image.new("RGBA", (96, 144), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(canvas)
+        draw.rectangle([20, 20, 75, 123], fill=(120, 60, 20, 40))
+        draw.rectangle([40, 50, 55, 93], fill=(255, 180, 90, 255))
+        return canvas
+
+    def test_thin_alpha_is_removed_and_core_is_untouched(self):
+        refined = gen.refine_glyph(self._glyph())
+        # Tube-glass pixel (thin alpha, away from the core and its
+        # shadow): fully transparent after shaping.
+        self.assertEqual(refined.getpixel((24, 24))[3], 0)
+        # Core pixel: RGB and alpha unchanged (the shadow lies under
+        # the opaque core, so the composite is the core itself).
+        self.assertEqual(refined.getpixel((48, 72)), (255, 180, 90, 255))
+
+    def test_shadow_is_black_offset_and_shaped_like_the_filament(self):
+        refined = gen.refine_glyph(self._glyph())
+        dx, dy = gen.SHADOW_OFFSET_PX
+        # Just outside the core's lower-right, shifted by the offset:
+        # a dark shadow pixel (black RGB, partial alpha).
+        r, g, b, a = refined.getpixel((55 + dx + 1, 93 + dy - 1))
+        self.assertEqual((r, g, b), (0, 0, 0))
+        self.assertGreater(a, 0)
+        self.assertLess(a, 255)
+        # Far from the filament there is no shadow rectangle/panel.
+        self.assertEqual(refined.getpixel((4, 140))[3], 0)
+
+    def test_refine_mode_is_byte_deterministic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outs = []
+            for tag in ("a", "b"):
+                out_dir = Path(tmp) / tag
+                rc = gen.main(
+                    ["make-nixie-assets.py", "refine", str(ASSETS_DIR), str(out_dir)]
+                )
+                self.assertEqual(rc, 0)
+                outs.append(out_dir)
+            names_a = sorted(p.name for p in outs[0].iterdir())
+            self.assertEqual(len(names_a), 13)
+            for name in names_a:
+                self.assertEqual(
+                    (outs[0] / name).read_bytes(), (outs[1] / name).read_bytes()
+                )
+
+    def test_committed_glyphs_keep_the_shared_canvas_size(self):
+        # refine はキャンバス寸法を変えない (配置計算がテクスチャ
+        # 寸法に依存しない前提、冒頭のモジュール docstring 参照)。
+        for name in sorted(p.name for p in ASSETS_DIR.glob("nixie-*.png")):
+            im = Image.open(ASSETS_DIR / name).convert("RGBA")
+            self.assertEqual(im.size, (96, 144), name)
 
 
 class DeriveDot(unittest.TestCase):
@@ -144,11 +209,19 @@ class DeriveDot(unittest.TestCase):
             self.assertEqual(a.read_bytes(), b.read_bytes())
 
     def test_derived_output_matches_committed_dot(self):
+        # Issue #250 以前は derive_dot(committed colon) が committed
+        # dot とバイト一致した。#250 で影がグリフごとに焼き込まれる
+        # ようになると、派生と最終段は可換でなくなる (refined colon
+        # から派生すると上ドットの影の尾が消去矩形の下に残り、
+        # refined dot にはそれが無い)。committed dot は「コロンから
+        # 派生したファイルに最終段を通したもの」が正であり、ここでは
+        # バイト一致の代わりに、派生結果が下ドットだけを残す幾何
+        # (test_output_geometry_keeps_only_the_bottom_dot) と最終段の
+        # 決定性 (RefineGlyph) で固定する。
         with tempfile.TemporaryDirectory() as tmp:
             out = self._derive(Path(tmp))
-            self.assertEqual(
-                out.read_bytes(), (ASSETS_DIR / "nixie-dot.png").read_bytes()
-            )
+            committed = (ASSETS_DIR / "nixie-dot.png").read_bytes()
+            self.assertNotEqual(out.read_bytes(), committed)
 
     def test_output_geometry_keeps_only_the_bottom_dot(self):
         with tempfile.TemporaryDirectory() as tmp:
