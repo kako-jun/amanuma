@@ -122,6 +122,14 @@ vi.mock('../assets/plates', async importOriginal => {
 import { TitleScene } from './TitleScene'
 import { OptionsScene } from './OptionsScene'
 import { coverScaleForView } from './layout'
+import {
+  SETUP_START_INK,
+  TITLE_MENU_INK,
+  menuInkInsetPx,
+  setupStartInkShiftPx,
+  titleMenuInkShiftPx,
+  type TitleMenuKind,
+} from '../assets/plates'
 
 interface EntryShape {
   action: string
@@ -130,6 +138,7 @@ interface EntryShape {
   sprite: Sprite | null
   displayWidth: number
   centerY: number
+  spriteRightOffsetPx: number
 }
 interface Internals {
   entries: EntryShape[]
@@ -634,5 +643,122 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     const expected = coverScaleForView(420, 740, 1920, 1200)
     expect(t.bgSprite!.scale.x).toBeCloseTo(expected, 10)
     expect(t.bgSprite!.scale.y).toBeCloseTo(expected, 10)
+  })
+
+  // ------------------------------------------------------------------
+  // Issue #272 検証ピン (独立検証で追加): 画像行のインク補正ずらしが
+  // シーン側 (placeMenuImageEntry / 選択段「はじめる」配置) に実際に
+  // 適用されていること。menuInk.test.ts は表と純粋関数だけを固定して
+  // おり、シーン側でずらしを 0 に戻しても従来テストは落ちなかった。
+  // ------------------------------------------------------------------
+  it('M272-A-05: メイン段・つづきから・問題段人数行・「はじめる」の sprite.x は両言語×両向きでインク補正ずらし通りになり、インク右端が言語間で一致する (許容誤差 1e-8)', () => {
+    const kinds: TitleMenuKind[] = [
+      'single',
+      'versus',
+      'problem',
+      'options',
+      'continue',
+    ]
+    // インク右端 (グローバル) = node.x + sprite.x − 自言語インク引っ込み。
+    const inkRight = (
+      e: EntryShape,
+      lang: 'ja' | 'en',
+      displayH: number
+    ): number =>
+      e.node.x +
+      e.sprite!.x -
+      menuInkInsetPx(TITLE_MENU_INK[lang][e.action as TitleMenuKind], displayH)
+
+    for (const lang of ['ja', 'en'] as const) {
+      localStorage.setItem('amanuma:lang', lang)
+      const scene = makeScene()
+      const t = internals(scene)
+      const all = [
+        ...t.entries,
+        ...(t.continueEntry ? [t.continueEntry] : []),
+      ]
+      expect(all.map(e => e.action)).toEqual(kinds)
+      // landscape (表示高 88, 右端 392)
+      scene.applyLayout(800, 650)
+      for (const e of all) {
+        const kind = e.action as TitleMenuKind
+        expect(e.node.x, `${lang}/${kind} node.x L`).toBe(392)
+        expect(e.sprite!.x, `${lang}/${kind} sprite.x L`).toBeCloseTo(
+          titleMenuInkShiftPx(lang, kind, 88),
+          10
+        )
+        expect(
+          e.spriteRightOffsetPx,
+          `${lang}/${kind} underline right L`
+        ).toBeCloseTo(titleMenuInkShiftPx(lang, kind, 88), 10)
+        // インク右端は言語によらず 392 − 和文引っ込み に一致する。
+        expect(inkRight(e, lang, 88), `${lang}/${kind} inkRight L`).toBeCloseTo(
+          392 - menuInkInsetPx(TITLE_MENU_INK.ja[kind], 88),
+          8
+        )
+      }
+      if (lang === 'ja') {
+        for (const e of all) expect(e.sprite!.x).toBe(0)
+      } else {
+        // 英語では少なくとも problem 行は 0 でないずらしが実際に付く。
+        expect(
+          all.find(e => e.action === 'problem')!.sprite!.x
+        ).toBeCloseTo(titleMenuInkShiftPx('en', 'problem', 88), 10)
+        expect(
+          all.find(e => e.action === 'problem')!.sprite!.x
+        ).not.toBe(0)
+      }
+      // 問題段 players フェーズの人数行も同じずらしを受ける。
+      for (const p of t.problemPlayerEntries) {
+        const kind = p.action as TitleMenuKind
+        expect(p.node.x, `${lang}/${kind} players node.x L`).toBe(392)
+        expect(p.sprite!.x, `${lang}/${kind} players sprite.x L`).toBeCloseTo(
+          titleMenuInkShiftPx(lang, kind, 88),
+          10
+        )
+        expect(p.sprite!.x).toBeCloseTo(
+          all.find(e => e.action === kind)!.sprite!.x,
+          10
+        )
+      }
+      // 選択段「はじめる」: sprite.x = バンド半幅 310 + ずらし。
+      const start = t.setupEntries[2]
+      expect(start.sprite!.x, `${lang} start sprite.x L`).toBeCloseTo(
+        310 + setupStartInkShiftPx(lang, 88),
+        10
+      )
+      expect(start.spriteRightOffsetPx, `${lang} start offset L`).toBeCloseTo(
+        310 + setupStartInkShiftPx(lang, 88),
+        10
+      )
+      // portrait (表示高 84, 右端 202): ずらしは表示高で引き直される。
+      scene.applyLayout(420, 740)
+      for (const e of all) {
+        const kind = e.action as TitleMenuKind
+        expect(e.node.x, `${lang}/${kind} node.x P`).toBe(202)
+        expect(e.sprite!.x, `${lang}/${kind} sprite.x P`).toBeCloseTo(
+          titleMenuInkShiftPx(lang, kind, 84),
+          10
+        )
+        expect(inkRight(e, lang, 84), `${lang}/${kind} inkRight P`).toBeCloseTo(
+          202 - menuInkInsetPx(TITLE_MENU_INK.ja[kind], 84),
+          8
+        )
+      }
+      for (const p of t.problemPlayerEntries) {
+        const kind = p.action as TitleMenuKind
+        expect(p.node.x, `${lang}/${kind} players node.x P`).toBe(202)
+        expect(p.sprite!.x, `${lang}/${kind} players sprite.x P`).toBeCloseTo(
+          titleMenuInkShiftPx(lang, kind, 84),
+          10
+        )
+      }
+      expect(start.sprite!.x, `${lang} start sprite.x P`).toBeCloseTo(
+        310 + setupStartInkShiftPx(lang, 84),
+        10
+      )
+      // 参考: 「はじめる」の和文基準インク引っ込み (表の自己整合)。
+      expect(SETUP_START_INK.ja.canvasHeightPx).toBeGreaterThan(0)
+    }
   })
 })
