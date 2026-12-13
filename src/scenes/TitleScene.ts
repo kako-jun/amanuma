@@ -96,6 +96,7 @@ import type { SoundManager } from '../audio/SoundManager'
 import type { GameDifficulty, GameMode } from '../types/GameState'
 import {
   BACK_BUTTON_HIT_WIDTH_PX,
+  BACK_BUTTON_ROW_HEIGHT_PX,
   VIEW_H,
   VIEW_W,
   coverScaleForView,
@@ -236,6 +237,17 @@ const menuHoverStyle = clickableHoverTextStyle(OPERABLE_FONT_SIZE_PX)
  */
 const menuStartStyle = clickableTextStyle(OPERABLE_FONT_SIZE_PX)
 menuStartStyle.fill = CLICKABLE_GLOW_COLOR
+
+/**
+ * 「もどる」行専用のスタイル対 (Issue #228 修正)。
+ *
+ * 「もどる」はユーザーの例外指定で BackButton 扱い (20px、左上) の
+ * まま据え置くため、選択段・問題段の back 行は 50px の共有対では
+ * なく本対を使う (OptionsScene の backRowBaseStyle /
+ * backRowHoverStyle と同じ流儀)。
+ */
+const menuBackBaseStyle = clickableTextStyle(20)
+const menuBackHoverStyle = clickableHoverTextStyle(20)
 
 /**
  * モード行ラベルの左端 x [px] (行中心 = ノード原点基準、Issue #201)。
@@ -577,15 +589,13 @@ export class TitleScene extends Container {
    * ゲーム画面の BackButton と同じ扱い: 左マージン基準で、
    * ロゴの下に重ならない位置 (layout.ts の titleBackPosition)。
    *
-   * タップ判定の幅は BackButton と同じ BACK_BUTTON_HIT_WIDTH_PX
-   * (110) だが、高さは BackButton の BACK_BUTTON_ROW_HEIGHT_PX
-   * (46) ではなく選択段の行間 setupLineHeight (Issue #228 以降は
-   * メイン段と同じ 60 / 62) である。一方、中心 y は
-   * titleBackPosition が行高 46 を前提に (TITLE_BACK_GAP_PX 12 +
-   * 46/2 で) 計算するため、判定帯の上端はロゴのグリフ下端より
-   * 上へはみ出す計算になるが、「もどる」はユーザーの例外指定で
-   * BackButton 扱いのまま据え置く (Issue #228)。配置数値そのものは
-   * この実態のまま据え置く。
+   * タップ判定は BackButton と同じ寸法に揃える: 幅は
+   * BACK_BUTTON_HIT_WIDTH_PX (110)、高さは
+   * BACK_BUTTON_ROW_HEIGHT_PX (46)。中心 y は titleBackPosition が
+   * 行高 46 を前提に (TITLE_BACK_GAP_PX 12 + 46/2 で) 計算する
+   * ため、判定帯も 46 に揃えて初めて中心と帯が一致する (Issue #228
+   * 初版では高さだけ選択段の行間 setupLineHeight 60 / 62 を流用
+   * しており、帯の上端が意図より 7〜8px 上へはみ出していた)。
    */
   private placeBackEntry(entry: MenuEntry, layout: TitleLayout): void {
     const pos = titleBackPosition(layout)
@@ -594,8 +604,8 @@ export class TitleScene extends Container {
     entry.node.y = pos.y
     entry.hitArea.x = 0
     entry.hitArea.width = BACK_BUTTON_HIT_WIDTH_PX
-    entry.hitArea.y = -layout.setupLineHeight / 2
-    entry.hitArea.height = layout.setupLineHeight
+    entry.hitArea.y = -BACK_BUTTON_ROW_HEIGHT_PX / 2
+    entry.hitArea.height = BACK_BUTTON_ROW_HEIGHT_PX
   }
 
   /** 画像行 1 件をレイアウトへ反映する (右寄せ・右端アンカー)。 */
@@ -1173,6 +1183,7 @@ export class TitleScene extends Container {
     target: MenuEntry[] = this.setupEntries
   ): MenuEntry {
     const isStart = role === 'start'
+    const isBack = role === 'back'
     // 「はじめる」は静的ラベルのため、メイン段と同じ生成画像
     // (MENU スタイル) で出す (Issue #228)。テクスチャが無い環境
     // (テスト等) ではテキスト (メイン段と同サイズ + アクセント色)
@@ -1184,7 +1195,11 @@ export class TitleScene extends Container {
       ? null
       : new Text({
           text: label,
-          style: isStart ? menuStartStyle : menuBaseStyle,
+          style: isStart
+            ? menuStartStyle
+            : isBack
+              ? menuBackBaseStyle
+              : menuBaseStyle,
         })
     if (text) {
       if (role === 'mode' || role === 'difficulty') {
@@ -1261,13 +1276,23 @@ export class TitleScene extends Container {
       // 画像行はメイン段と同じく tint で応答する。
       if (entry.sprite) entry.sprite.tint = MENU_TINT_HOVER
       // 「はじめる」は既にアクセント済みのため hover でも同じスタイル。
-      if (text) text.style = isStart ? menuStartStyle : menuHoverStyle
+      if (text)
+        text.style = isStart
+          ? menuStartStyle
+          : isBack
+            ? menuBackHoverStyle
+            : menuHoverStyle
     })
     node.on('pointerout', () => {
       entry.hovered = false
       if (entry.sprite) entry.sprite.tint = MENU_TINT_NORMAL
       // 「はじめる」は menuBaseStyle ではなく専用スタイルへ戻す (Issue #201)。
-      if (text) text.style = isStart ? menuStartStyle : menuBaseStyle
+      if (text)
+        text.style = isStart
+          ? menuStartStyle
+          : isBack
+            ? menuBackBaseStyle
+            : menuBaseStyle
     })
     node.on('pointertap', () => {
       this.handleTap(entry, target)
