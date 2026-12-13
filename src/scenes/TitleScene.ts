@@ -618,7 +618,8 @@ export class TitleScene extends Container {
       // 「はじめる」画像行 (Issue #228) はメイン段の画像行と同寸に
       // 揃えるため、placeMenuImageEntry と同じ計算で現在の向きの
       // menuImageHeight へ再スケールする (スプライトの右端オフセット
-      // spriteRightOffsetPx はバンド半幅で向きに依らないため不変。
+      // spriteRightOffsetPx はバンド半幅 + インク補正ずらしで、
+      // 再スケールに合わせて下で引き直す。
       // hover 下線は displayWidth と layout.menuImageHeight から
       // 引かれるので、この追随で位置も揃う)。
       if (entry.sprite) {
