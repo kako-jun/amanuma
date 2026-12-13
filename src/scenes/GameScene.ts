@@ -291,7 +291,7 @@ export class GameScene {
     this.kifuRecorder.startGame({
       mode: gameModeOf(state),
       difficulty: gameDifficultyOf(state),
-      versus: false,
+      battle: false,
       cols: state.cols,
       rows: state.rows,
       initialBoards: [encodeBoardRows(state)],

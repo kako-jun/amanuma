@@ -5,18 +5,18 @@
  * problemPanel.test.ts は Node 環境での no-op 契約とソース固定だけを
  * 担うため、ここでは jsdom で実際のパネルを生成し、モードごとの
  * セクション表示とボタン経由のコールバック発火を固定する。
- * パースや開始の意味論は main.ts 側 (main.test.ts の P187-MN-*) と
- * game/problem.test.ts が担い、ここでは「パネルが正しい値を正しい
+ * パースや開始の意味論は game/problem.test.ts と
+ * game/problemUrl.test.ts が担い、ここでは「パネルが正しい値を正しい
  * ハンドラへ渡すこと」だけを見る。
  *
- * 設計 (Issue #187 訂正後): 問題開始はメイン段の「問題」行から進む
- * 問題段の 1 入口で、入力方法はフォーム指定と貼り付けの 2 つ。
- * シードだけの指定もフォームの問題開始として賄う。
+ * 設計 (Issue #187 訂正後、Issue #267 で単一エディタ化): 問題開始は
+ * メイン段の「問題」行から進む問題段の 1 入口で、フォームフィールドと
+ * JSON テキストエリアは 1 つの問題指定の 2 つのビューである。
+ * シードだけの指定もこのエディタによる問題開始として賄う。
  *
  * Issue #209 の観点 (game モードの右下配置クラス) は本ファイル後半の
- * P209-DOM-* が担い、モード名とセクション構成は #187 の形
- * ('problem' モード、フォーム / 貼り付け / シード表示の 3 節) へ
- * 追随させてある。
+ * P209-DOM-* が担い、モード名とセクション構成は #267 の形
+ * ('problem' モード、フォーム / シード表示の 2 節) へ追随させてある。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -24,19 +24,19 @@ import {
   type ProblemPanel,
   type ProblemPanelHandlers,
 } from './problemPanel'
+import { parseProblem, serializeProblem } from '../game/problem'
+import type { ProblemDefinition } from '../types/Problem'
 
 describe('problemPanel 実 DOM (Issue #187)', () => {
   let handlers: ProblemPanelHandlers & {
-    onStartProblemForm: ReturnType<typeof vi.fn>
-    onStartPaste: ReturnType<typeof vi.fn>
+    onStartProblem: ReturnType<typeof vi.fn>
   }
   let panel: ProblemPanel
 
   beforeEach(() => {
     document.body.innerHTML = ''
     handlers = {
-      onStartProblemForm: vi.fn(),
-      onStartPaste: vi.fn(),
+      onStartProblem: vi.fn(),
       getShareUrl: () => 'https://example.test/?problem=1&seed=abc123',
       getSeed: () => 'abc123',
       getVerificationLabel: () => '解あり検証済み',
@@ -54,7 +54,7 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     return el as HTMLElement
   }
 
-  /** セクションは生成順に [フォーム, 貼り付け, シード表示]。 */
+  /** セクションは生成順に [フォーム, シード表示] (Issue #267 で 2 節)。 */
   function sections(): HTMLElement[] {
     return Array.from(
       root().querySelectorAll('.problem-panel__section')
@@ -101,17 +101,16 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     expect(root().hidden).toBe(true)
   })
 
-  it('P187-PNL-02: problem ではフォームと貼り付けだけが見え、game ではシード表示だけが見える', () => {
+  it('P187-PNL-02: problem ではフォームだけが見え、game ではシード表示だけが見える (Issue #267 で 2 節構成)', () => {
     panel.setMode('problem')
-    const [formBox, pasteBox, seedBox] = sections()
+    const [formBox, seedBox] = sections()
+    expect(sections()).toHaveLength(2)
     expect(root().hidden).toBe(false)
     expect(formBox.hidden).toBe(false)
-    expect(pasteBox.hidden).toBe(false)
     expect(seedBox.hidden).toBe(true)
 
     panel.setMode('game')
     expect(formBox.hidden).toBe(true)
-    expect(pasteBox.hidden).toBe(true)
     expect(seedBox.hidden).toBe(false)
   })
 
@@ -132,31 +131,47 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     expect((goalMoves.closest('.problem-panel__field') as HTMLElement).hidden).toBe(true)
   })
 
-  it('P187-PNL-04: フォーム + 「問題を開始」で onStartProblemForm が指定一式で 1 回呼ばれ、シード空欄では呼ばれない', () => {
+  it('P187-PNL-04: フォーム + 「はじめる」で onStartProblem が ProblemDefinition 一式で 1 回呼ばれ、シードを空にすると開始できなくなる', () => {
     panel.setMode('problem')
     const { seed, selects } = formControls()
+    // フィールドの変更は input / change イベントで初めて反映される。
     seed.value = '  my-seed-42  '
+    seed.dispatchEvent(new Event('input'))
+    // シード欄自体へもトリム済みの値が書き戻される (フィールドと
+    // JSON の 2 ビュー一致のピン: 書き戻し行を消すとここで落ちる)。
+    expect(seed.value).toBe('my-seed-42')
     selects[1].value = 'timeAttack'
+    selects[1].dispatchEvent(new Event('change'))
     selects[2].value = 'hard'
-    button('問題を開始').click()
-    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
-    // 人数はフォーム値に含まれない (Issue #223: players フェーズの選択が正本)。
-    expect(handlers.onStartProblemForm).toHaveBeenCalledWith({
+    selects[2].dispatchEvent(new Event('change'))
+    button('はじめる').click()
+    expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
+    // 人数はフォーム値に含まれない (Issue #223: players フェーズの選択が
+    // 正本であり、ここでは未設定 = single のため versus: false)。
+    // シードは前後の空白を取り除いた値になる。
+    expect(handlers.onStartProblem).toHaveBeenCalledWith({
+      version: 1,
+      id: 'problem-my-seed-42',
+      cols: 5,
+      rows: 10,
       seed: 'my-seed-42',
-      goal: 'make777',
-      goalScore: 500,
-      goalMoves: 10,
+      goal: { type: 'make777' },
       mode: 'timeAttack',
+      versus: false,
       difficulty: 'hard',
       garbage: false,
     })
 
-    seed.value = '   '
-    button('問題を開始').click()
-    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
+    // シードを空にすると指定は不正 (盤面もシードも無い) になり、
+    // 開始ボタンは無効化され、クリックしても呼ばれない。
+    seed.value = ''
+    seed.dispatchEvent(new Event('input'))
+    expect(button('はじめる').disabled).toBe(true)
+    button('はじめる').click()
+    expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
   })
 
-  it('P187-PNL-05: 目標を scoreWithinMoves にすると目標スコア・手数上限の行が出て、数値が渡る', () => {
+  it('P187-PNL-05: 目標を scoreWithinMoves にすると目標スコア・手数上限の行が出て、数値が目標オブジェクトとして渡る', () => {
     panel.setMode('problem')
     const { seed, goalScore, goalMoves, selects } = formControls()
     selects[0].value = 'scoreWithinMoves'
@@ -164,47 +179,71 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     expect((goalScore.closest('.problem-panel__field') as HTMLElement).hidden).toBe(false)
     expect((goalMoves.closest('.problem-panel__field') as HTMLElement).hidden).toBe(false)
     seed.value = 's1'
+    seed.dispatchEvent(new Event('input'))
     goalScore.value = '1200'
+    goalScore.dispatchEvent(new Event('input'))
     goalMoves.value = '7'
-    button('問題を開始').click()
-    expect(handlers.onStartProblemForm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        seed: 's1',
-        goal: 'scoreWithinMoves',
-        goalScore: 1200,
-        goalMoves: 7,
-      })
-    )
+    goalMoves.dispatchEvent(new Event('input'))
+    button('はじめる').click()
+    expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
+    const started = handlers.onStartProblem.mock.calls[0][0] as ProblemDefinition
+    expect(started.goal).toEqual({
+      type: 'scoreWithinMoves',
+      targetScore: 1200,
+      maxMoves: 7,
+    })
   })
 
-  it('P187-PNL-06: 貼り付け + 「貼り付けで開始」で onStartPaste が trim 済みのテキストで 1 回呼ばれ、空欄では呼ばれない', () => {
+  it('P187-PNL-06: テキストエリアへ有効な問題 JSON を入れるとその指定が採用されてテキストが正規化され、「はじめる」で 1 回呼ばれる。空白だけでは採用されず開始できない', () => {
     panel.setMode('problem')
     const textarea = root().querySelector(
       '.problem-panel__textarea'
     ) as HTMLTextAreaElement
-    const url = 'https://example.test/?problem=1&seed=s1&goal=make777'
-    textarea.value = `  ${url}  `
-    button('貼り付けで開始').click()
-    expect(handlers.onStartPaste).toHaveBeenCalledTimes(1)
-    expect(handlers.onStartPaste).toHaveBeenCalledWith(url)
+    const spec: ProblemDefinition = {
+      version: 1,
+      id: 'paste-1',
+      cols: 5,
+      rows: 10,
+      seed: 'paste-seed',
+      goal: { type: 'make777' },
+      mode: 'scoreAttack',
+      versus: false,
+      difficulty: 'easy',
+      garbage: false,
+    }
+    textarea.value = serializeProblem(spec)
+    textarea.dispatchEvent(new Event('input'))
+    // 採用され、テキストは正規化 JSON へ置き換わる。
+    expect(textarea.value).toBe(serializeProblem(spec))
+    expect(button('はじめる').disabled).toBe(false)
+    button('はじめる').click()
+    expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartProblem).toHaveBeenCalledWith(spec)
 
+    // 空白だけのテキストは解釈できず、開始は無効化される。
     textarea.value = '   '
-    button('貼り付けで開始').click()
-    expect(handlers.onStartPaste).toHaveBeenCalledTimes(1)
+    textarea.dispatchEvent(new Event('input'))
+    expect(button('はじめる').disabled).toBe(true)
+    button('はじめる').click()
+    expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
   })
 
-  it('P187-PNL-09: シードだけ入れて他は既定のまま開始すると、旧シード開始と等価な指定一式 (make777 / scoreAttack / easy / お邪魔 off、人数はフォーム外) が渡る', () => {
+  it('P187-PNL-09: シードだけ入れて他は既定のまま開始すると、旧シード開始と等価な ProblemDefinition (make777 / scoreAttack / easy / お邪魔 off、人数はフォーム外) が渡る', () => {
     panel.setMode('problem')
     const { seed } = formControls()
     seed.value = 'bare-seed-1'
-    button('問題を開始').click()
-    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
-    expect(handlers.onStartProblemForm).toHaveBeenCalledWith({
+    seed.dispatchEvent(new Event('input'))
+    button('はじめる').click()
+    expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartProblem).toHaveBeenCalledWith({
+      version: 1,
+      id: 'problem-bare-seed-1',
+      cols: 5,
+      rows: 10,
       seed: 'bare-seed-1',
-      goal: 'make777',
-      goalScore: 500,
-      goalMoves: 10,
+      goal: { type: 'make777' },
       mode: 'scoreAttack',
+      versus: false,
       difficulty: 'easy',
       garbage: false,
     })
@@ -222,16 +261,15 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
       (goalMoves.closest('.problem-panel__field') as HTMLElement).hidden
     ).toBe(true)
     garbage.checked = true
+    garbage.dispatchEvent(new Event('change'))
     seed.value = 'g1'
-    button('問題を開始').click()
-    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
-    expect(handlers.onStartProblemForm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        seed: 'g1',
-        goal: 'clearTargets',
-        garbage: true,
-      })
-    )
+    seed.dispatchEvent(new Event('input'))
+    button('はじめる').click()
+    expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
+    const started = handlers.onStartProblem.mock.calls[0][0] as ProblemDefinition
+    expect(started.goal).toEqual({ type: 'clearTargets' })
+    expect(started.garbage).toBe(true)
+    expect(started.seed).toBe('g1')
   })
 
   it('P187-PNL-07: game ではシード表示・検証ラベル・コピーボタンが出て、コピーは現在のシード / リンクを書く', async () => {
@@ -241,7 +279,7 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
       configurable: true,
     })
     panel.setMode('game')
-    const [, , seedBox] = sections()
+    const [, seedBox] = sections()
     expect(seedBox.hidden).toBe(false)
     const labels = Array.from(seedBox.querySelectorAll('.problem-panel__seed'))
     expect(labels.map(x => x.textContent)).toContain('SEED: abc123')
@@ -262,8 +300,7 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
   it('P187-PNL-08: game で refresh() するとシード表示が現在の getSeed() の値へ更新される', () => {
     let seed: string | null = 'first'
     const p2 = initProblemPanel({
-      onStartProblemForm: vi.fn(),
-      onStartPaste: vi.fn(),
+      onStartProblem: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => seed,
     })
@@ -282,12 +319,10 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
 })
 
 /**
- * 言語追随 (Issue #203、#187 のフォーム/貼り付け構成へ追随させたもの)。
+ * 言語追随 (Issue #203、#267 の単一エディタ構成へ追随させたもの)。
  *
- * #203 の旧構成 (取り込み + シード開始) の 6 文言のうち、シード開始は
- * #187 で廃止され、取り込みは貼り付けへ置き換わった。ここでは存続 /
- * 後継の 6 文言 (貼り付け placeholder / 貼り付けボタン / シード
- * placeholder / フォーム開始ボタン / コピー 2 件) が辞書から引かれ、
+ * ここではパネルの表示文言 5 件 (JSON placeholder / シード
+ * placeholder / 開始ボタン / コピー 2 件) が辞書から引かれ、
  * 言語変更で同じノードのまま切り替わることを固定する。
  */
 import { setLanguage } from './language'
@@ -298,8 +333,7 @@ function makeHandlers(
   overrides: Partial<ProblemPanelHandlers> = {}
 ): ProblemPanelHandlers {
   return {
-    onStartProblemForm: vi.fn(),
-    onStartPaste: vi.fn(),
+    onStartProblem: vi.fn(),
     getShareUrl: () => SHARE_URL,
     getSeed: () => 'abc123',
     ...overrides,
@@ -343,22 +377,20 @@ describe('problemPanel DOM (Issue #209)', () => {
     const node = root()
     expect(node.classList.contains('problem-panel--game')).toBe(true)
     expect(node.hidden).toBe(false)
-    const [formBox, pasteBox, seedBox] = sections()
+    const [formBox, seedBox] = sections()
     expect(seedBox.hidden).toBe(false)
     expect(formBox.hidden).toBe(true)
-    expect(pasteBox.hidden).toBe(true)
     expect(seedLabel().textContent).toBe('SEED: abc123')
   })
 
-  it('P209-DOM-02: problem モードでは右下クラスが無く、フォーム節と貼り付け節だけが見える', () => {
+  it('P209-DOM-02: problem モードでは右下クラスが無く、フォーム節だけが見える', () => {
     const panel = initProblemPanel(makeHandlers())
     panel.setMode('problem')
     const node = root()
     expect(node.classList.contains('problem-panel--game')).toBe(false)
     expect(node.hidden).toBe(false)
-    const [formBox, pasteBox, seedBox] = sections()
+    const [formBox, seedBox] = sections()
     expect(formBox.hidden).toBe(false)
-    expect(pasteBox.hidden).toBe(false)
     expect(seedBox.hidden).toBe(true)
   })
 
@@ -468,8 +500,7 @@ describe('problemPanel DOM (Issue #203)', () => {
 
   function stubHandlers() {
     return {
-      onStartProblemForm: vi.fn(),
-      onStartPaste: vi.fn(),
+      onStartProblem: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
       // main.ts と同じ流儀: 現在の言語の検証済みマーカーを返す。
@@ -484,30 +515,27 @@ describe('problemPanel DOM (Issue #203)', () => {
     const input = document.querySelector<HTMLInputElement>(
       '.problem-panel__input'
     )
-    // DOM 順: 問題を開始 (フォーム) / 貼り付けで開始 / シードをコピー /
-    // リンクをコピー。
+    // DOM 順: はじめる (フォーム) / シードをコピー / リンクをコピー。
     const buttons = document.querySelectorAll<HTMLButtonElement>(
       '.problem-panel__button'
     )
-    if (!textarea || !input || buttons.length !== 4) {
+    if (!textarea || !input || buttons.length !== 3) {
       throw new Error('問題パネルのノードが揃っていない')
     }
     return {
       textarea,
       input,
       formStartButton: buttons[0],
-      pasteButton: buttons[1],
-      copySeedButton: buttons[2],
-      copyLinkButton: buttons[3],
+      copySeedButton: buttons[1],
+      copyLinkButton: buttons[2],
     }
   }
 
-  /** 6 つの表示文言を [貼り付け placeholder, 貼り付け, シード placeholder, フォーム開始, copy-seed, copy-link] で返す。 */
+  /** 5 つの表示文言を [JSON placeholder, シード placeholder, 開始, copy-seed, copy-link] で返す。 */
   function panelTexts(): (string | null)[] {
     const n = nodes()
     return [
       n.textarea.placeholder,
-      n.pasteButton.textContent,
       n.input.placeholder,
       n.formStartButton.textContent,
       n.copySeedButton.textContent,
@@ -516,23 +544,21 @@ describe('problemPanel DOM (Issue #203)', () => {
   }
 
   const JA_TEXTS = [
-    '問題URL または 問題JSON を貼り付け',
-    '貼り付けで開始',
+    '問題JSON または 問題URL を入力',
     'シード',
-    '問題を開始',
+    'はじめる',
     'シードをコピー',
     'リンクをコピー',
   ]
   const EN_TEXTS = [
-    'Paste a problem URL or problem JSON',
-    'Start from paste',
+    'Enter problem JSON or a problem URL',
     'Seed',
-    'Start problem',
+    'Start',
     'Copy seed',
     'Copy link',
   ]
 
-  it('P203-LIB-01: 保存済み en で生成すると 6 つの表示文言が英語になる', () => {
+  it('P203-LIB-01: 保存済み en で生成すると 5 つの表示文言が英語になる', () => {
     localStorage.setItem('amanuma:lang', 'en')
     initProblemPanel(stubHandlers())
     expect(panelTexts()).toEqual(EN_TEXTS)
@@ -546,7 +572,7 @@ describe('problemPanel DOM (Issue #203)', () => {
     setLanguage('en')
     // ノードは作り直されず、同じ要素の文言だけが差し替わる。
     expect(nodes().textarea).toBe(before.textarea)
-    expect(nodes().pasteButton).toBe(before.pasteButton)
+    expect(nodes().formStartButton).toBe(before.formStartButton)
     expect(panelTexts()).toEqual(EN_TEXTS)
 
     setLanguage('ja')
@@ -596,7 +622,7 @@ describe('problemPanel DOM の人数読み取り専用行 (Issue #223)', () => {
     expect(playersValueText()).toBe('シングル')
   })
 
-  it('P223-PNL-15b: 人数行は表示時点の選択を反映する (single で出した後に versus へ変わって refresh すると「バトル」になる)', () => {
+  it('P223-PNL-15b: 人数行は入場時点の選択で固定される (single で入場した後に versus へ変わっても refresh では変わらず、再入場で「バトル」になる) (Issue #267 で入場時初期化へ変更)', () => {
     let players: 'single' | 'versus' = 'single'
     const panel = initProblemPanel(
       makeHandlers({ getProblemPlayers: () => players })
@@ -605,6 +631,739 @@ describe('problemPanel DOM の人数読み取り専用行 (Issue #223)', () => {
     expect(playersValueText()).toBe('シングル')
     players = 'versus'
     panel.refresh()
+    // 入場後に選択が変わっても、表示中エディタの versus は入場時のまま。
+    expect(playersValueText()).toBe('シングル')
+    // 別モードへ出て再入場すると、その時点の選択で初期化される。
+    panel.setMode(null)
+    panel.setMode('problem')
     expect(playersValueText()).toBe('バトル')
+  })
+})
+
+/**
+ * 単一エディタ (Issue #267) の振る舞い。
+ *
+ * フォームフィールドと JSON テキストエリアは 1 つの問題指定の
+ * 2 つのビューであり、どちらを編集しても他方へ即座に反映される。
+ * 開始は常に「表示中のテキストをパースした指定」で行われ、
+ * 解釈できないテキストは保持したままエラーをその場表示して
+ * 開始を無効化する。エラー表示は変更経路を問わず単一の規則:
+ * 触れた後 (touched) は現在のテキストの解釈エラーが常に出る
+ * (フィールド変更で再生成したテキストが不正な場合も同じ)。
+ */
+describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    document.body.innerHTML = ''
+    setLanguage('ja')
+  })
+
+  afterEach(() => {
+    localStorage.clear()
+    document.body.innerHTML = ''
+  })
+
+  function makePanel267(players?: () => 'single' | 'versus') {
+    document.body.innerHTML = ''
+    const onStartProblem = vi.fn()
+    const handlers: ProblemPanelHandlers = {
+      onStartProblem,
+      getShareUrl: () => null,
+      getSeed: () => null,
+      ...(players ? { getProblemPlayers: players } : {}),
+    }
+    const panel = initProblemPanel(handlers)
+    panel.setMode('problem')
+    return { panel, onStartProblem }
+  }
+
+  function rootEl(): HTMLElement {
+    const node = document.querySelector<HTMLElement>('.problem-panel')
+    if (!node) throw new Error('問題パネルが生成されていない')
+    return node
+  }
+
+  function formBoxEl(): HTMLElement {
+    return rootEl().querySelectorAll<HTMLElement>(
+      '.problem-panel__section'
+    )[0]
+  }
+
+  function inputs(): HTMLInputElement[] {
+    return Array.from(
+      formBoxEl().querySelectorAll<HTMLInputElement>('.problem-panel__input')
+    )
+  }
+
+  function selects(): HTMLSelectElement[] {
+    return Array.from(
+      formBoxEl().querySelectorAll<HTMLSelectElement>('.problem-panel__select')
+    )
+  }
+
+  function seedInput(): HTMLInputElement {
+    return inputs()[0]
+  }
+
+  function goalScoreInput(): HTMLInputElement {
+    return inputs()[1]
+  }
+
+  function goalMovesInput(): HTMLInputElement {
+    return inputs()[2]
+  }
+
+  function garbageInput(): HTMLInputElement {
+    return inputs()[3]
+  }
+
+  function textareaEl(): HTMLTextAreaElement {
+    return rootEl().querySelector<HTMLTextAreaElement>(
+      '.problem-panel__textarea'
+    ) as HTMLTextAreaElement
+  }
+
+  function errorEl(): HTMLElement {
+    return rootEl().querySelector<HTMLElement>(
+      '.problem-panel__error'
+    ) as HTMLElement
+  }
+
+  function startButtonEl(): HTMLButtonElement {
+    const b = Array.from(rootEl().querySelectorAll('button')).find(
+      x => x.textContent === 'はじめる'
+    )
+    if (!b) throw new Error('「はじめる」ボタンが見つからない')
+    return b as HTMLButtonElement
+  }
+
+  function playersRowText(): string | null | undefined {
+    return rootEl().querySelector('.problem-panel__value')?.textContent
+  }
+
+  function numericRowsHidden(): [boolean, boolean] {
+    return [
+      (goalScoreInput().closest('.problem-panel__field') as HTMLElement)
+        .hidden,
+      (goalMovesInput().closest('.problem-panel__field') as HTMLElement)
+        .hidden,
+    ]
+  }
+
+  /** フィールドは .value の代入だけでは反映されず、input イベントが要る。 */
+  function typeSeed(value: string): void {
+    seedInput().value = value
+    seedInput().dispatchEvent(new Event('input'))
+  }
+
+  function typeText(text: string): void {
+    textareaEl().value = text
+    textareaEl().dispatchEvent(new Event('input'))
+  }
+
+  function changeSelect(index: number, value: string): void {
+    selects()[index].value = value
+    selects()[index].dispatchEvent(new Event('change'))
+  }
+
+  function parsedShown(): ProblemDefinition {
+    const result = parseProblem(textareaEl().value)
+    if (!result.ok) throw new Error(`表示テキストが不正: ${result.error}`)
+    return result.value
+  }
+
+  const SEED_SPEC: ProblemDefinition = {
+    version: 1,
+    id: 'problem-s267',
+    cols: 5,
+    rows: 10,
+    seed: 's267',
+    goal: { type: 'make777' },
+    mode: 'scoreAttack',
+    versus: false,
+    difficulty: 'easy',
+    garbage: false,
+  }
+
+  it('P267-PNL-01a: シード (input) を変えると JSON が再生成され、seed と id が追随して開始可能になる', () => {
+    makePanel267()
+    typeSeed('abc')
+    const spec = parsedShown()
+    expect(spec.seed).toBe('abc')
+    expect(spec.id).toBe('problem-abc')
+    expect(startButtonEl().disabled).toBe(false)
+  })
+
+  it('P267-PNL-01b: 目標 (change) を変えると JSON の goal が差し替わり、数値行の表示も追随する', () => {
+    makePanel267()
+    typeSeed('s267')
+    changeSelect(0, 'clearTargets')
+    expect(parsedShown().goal).toEqual({ type: 'clearTargets' })
+    expect(numericRowsHidden()).toEqual([true, true])
+    changeSelect(0, 'make777')
+    expect(parsedShown().goal).toEqual({ type: 'make777' })
+  })
+
+  it('P267-PNL-01c: 目標スコア (input) を変えると scoreWithinMoves の targetScore だけが変わる', () => {
+    makePanel267()
+    typeSeed('s267')
+    changeSelect(0, 'scoreWithinMoves')
+    goalScoreInput().value = '1200'
+    goalScoreInput().dispatchEvent(new Event('input'))
+    expect(parsedShown().goal).toEqual({
+      type: 'scoreWithinMoves',
+      targetScore: 1200,
+      maxMoves: 10,
+    })
+  })
+
+  it('P267-PNL-01d: 手数上限 (input) を変えると scoreWithinMoves の maxMoves だけが変わる', () => {
+    makePanel267()
+    typeSeed('s267')
+    changeSelect(0, 'scoreWithinMoves')
+    goalMovesInput().value = '7'
+    goalMovesInput().dispatchEvent(new Event('input'))
+    expect(parsedShown().goal).toEqual({
+      type: 'scoreWithinMoves',
+      targetScore: 500,
+      maxMoves: 7,
+    })
+  })
+
+  it('P267-PNL-01e: モード (change) を変えると JSON の mode だけが変わり、他は不変', () => {
+    makePanel267()
+    typeSeed('s267')
+    changeSelect(1, 'timeAttack')
+    expect(parsedShown()).toEqual({ ...SEED_SPEC, mode: 'timeAttack' })
+  })
+
+  it('P267-PNL-01f: 難易度 (change) を変えると JSON の difficulty だけが変わり、他は不変', () => {
+    makePanel267()
+    typeSeed('s267')
+    changeSelect(2, 'hard')
+    expect(parsedShown()).toEqual({ ...SEED_SPEC, difficulty: 'hard' })
+  })
+
+  it('P267-PNL-01g: お邪魔 (change) の ON / OFF が JSON の garbage へ反映される', () => {
+    makePanel267()
+    typeSeed('s267')
+    garbageInput().checked = true
+    garbageInput().dispatchEvent(new Event('change'))
+    expect(parsedShown().garbage).toBe(true)
+    garbageInput().checked = false
+    garbageInput().dispatchEvent(new Event('change'))
+    expect(parsedShown().garbage).toBe(false)
+  })
+
+  it('P267-PNL-02: 盤面つき問題 JSON を貼ると全フィールド (人数行含む) が同期し、テキストが正規化される', () => {
+    const { onStartProblem } = makePanel267(() => 'single')
+    const spec: ProblemDefinition = {
+      version: 1,
+      id: 'board-1',
+      title: '盤面つき問題',
+      cols: 4,
+      rows: 6,
+      board: ['....', '....', '....', '....', '.7..', '1234'],
+      seed: 'board-seed',
+      dealt: [
+        { shape: 'domino', values: [3, 4] },
+        { shape: 'single', values: [7] },
+      ],
+      goal: { type: 'clearTargets' },
+      mode: 'timeAttack',
+      versus: true,
+      difficulty: 'normal',
+      garbage: true,
+    }
+    typeText(serializeProblem(spec))
+    expect(seedInput().value).toBe('board-seed')
+    expect(selects()[0].value).toBe('clearTargets')
+    expect(selects()[1].value).toBe('timeAttack')
+    expect(selects()[2].value).toBe('normal')
+    expect(garbageInput().checked).toBe(true)
+    expect(playersRowText()).toBe('バトル')
+    expect(textareaEl().value).toBe(serializeProblem(spec))
+    startButtonEl().click()
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    expect(onStartProblem).toHaveBeenCalledWith(spec)
+  })
+
+  it('P267-PNL-03: scoreWithinMoves の JSON を貼ると目標 select と数値行 (1200 / 7) が同期し、人数行はシングルになる', () => {
+    makePanel267(() => 'versus')
+    const spec: ProblemDefinition = {
+      version: 1,
+      id: 'score-1',
+      cols: 5,
+      rows: 10,
+      seed: 'score-seed',
+      goal: { type: 'scoreWithinMoves', targetScore: 1200, maxMoves: 7 },
+      mode: 'scoreAttack',
+      versus: false,
+      difficulty: 'easy',
+      garbage: false,
+    }
+    typeText(serializeProblem(spec))
+    expect(selects()[0].value).toBe('scoreWithinMoves')
+    expect(numericRowsHidden()).toEqual([false, false])
+    expect(goalScoreInput().value).toBe('1200')
+    expect(goalMovesInput().value).toBe('7')
+    expect(playersRowText()).toBe('シングル')
+    expect(textareaEl().value).toBe(serializeProblem(spec))
+  })
+
+  it('P267-PNL-04: 棋譜ラッパ JSON を貼ると内側の問題が採用され、テキストは素の指定へ正規化される', () => {
+    const { onStartProblem } = makePanel267()
+    const inner: ProblemDefinition = {
+      version: 1,
+      id: 'kifu-1',
+      cols: 5,
+      rows: 10,
+      seed: 'kifu-seed',
+      goal: { type: 'make777' },
+      mode: 'scoreAttack',
+      versus: false,
+      difficulty: 'easy',
+      garbage: false,
+    }
+    typeText(
+      JSON.stringify({
+        kind: 'amanuma-problem-kifu',
+        problem: inner,
+        moves: [],
+      })
+    )
+    expect(textareaEl().value).toBe(serializeProblem(inner))
+    startButtonEl().click()
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    expect(onStartProblem).toHaveBeenCalledWith(inner)
+  })
+
+  it('P267-PNL-05: 共有 URL 全体を貼るとリンク指定として解釈され、全フィールドが同期してテキストはリンク指定の JSON へ正規化される', () => {
+    makePanel267(() => 'single')
+    typeText(
+      'https://example.test/?problem=1&seed=s1&goal=scoreWithinMoves&goalScore=800&goalMoves=9&mode=timeAttack&players=versus&difficulty=hard&garbage=on'
+    )
+    const linkSpec: ProblemDefinition = {
+      version: 1,
+      id: 'link-s1',
+      cols: 5,
+      rows: 10,
+      seed: 's1',
+      goal: { type: 'scoreWithinMoves', targetScore: 800, maxMoves: 9 },
+      mode: 'timeAttack',
+      versus: true,
+      difficulty: 'hard',
+      garbage: true,
+    }
+    expect(seedInput().value).toBe('s1')
+    expect(selects()[0].value).toBe('scoreWithinMoves')
+    expect(goalScoreInput().value).toBe('800')
+    expect(goalMovesInput().value).toBe('9')
+    expect(selects()[1].value).toBe('timeAttack')
+    expect(selects()[2].value).toBe('hard')
+    expect(garbageInput().checked).toBe(true)
+    expect(playersRowText()).toBe('バトル')
+    expect(textareaEl().value).toBe(serializeProblem(linkSpec))
+  })
+
+  it('P267-PNL-06: 裸クエリ (? 始まり) と裸パラメータ列もリンクとして解釈され、既定値で補完されて正規化される', () => {
+    makePanel267()
+    typeText('?problem=1&seed=s2')
+    let spec = parsedShown()
+    expect(spec.id).toBe('link-s2')
+    expect(spec.seed).toBe('s2')
+    expect(spec.goal).toEqual({ type: 'make777' })
+    expect(spec.mode).toBe('scoreAttack')
+    expect(spec.versus).toBe(false)
+    expect(spec.difficulty).toBe('easy')
+    expect(spec.garbage).toBe(false)
+
+    typeText('problem=1&seed=s3')
+    spec = parsedShown()
+    expect(spec.id).toBe('link-s3')
+    expect(spec.seed).toBe('s3')
+    expect(spec.goal).toEqual({ type: 'make777' })
+  })
+
+  it('P267-PNL-07: 不正な問題リンクはリンクのエラーをそのまま表示して JSON へ落ちず、問題パラメータの無い URL は JSON エラーになる', () => {
+    const first = makePanel267()
+    typeText('?problem=1&seed=s1&goal=bogus')
+    expect(errorEl().textContent).toBe('problem link: unknown goal "bogus"')
+    expect(startButtonEl().disabled).toBe(true)
+    startButtonEl().click()
+    expect(first.onStartProblem).not.toHaveBeenCalled()
+
+    const second = makePanel267()
+    typeText('https://example.test/')
+    expect(errorEl().textContent).toBe('problem text is not valid JSON')
+    expect(startButtonEl().disabled).toBe(true)
+    startButtonEl().click()
+    expect(second.onStartProblem).not.toHaveBeenCalled()
+  })
+
+  it('P267-PNL-08: 触れた後の不正テキストはエラーをその場表示しテキストを保持したまま開始を無効化する。フィールド変更で再生成した不正な指定も同じ規則でエラーが出る', () => {
+    const { onStartProblem } = makePanel267()
+    typeText('not a problem')
+    expect(errorEl().textContent).toBe('problem text is not valid JSON')
+    expect(textareaEl().value).toBe('not a problem')
+    expect(startButtonEl().disabled).toBe(true)
+    startButtonEl().click()
+    expect(onStartProblem).not.toHaveBeenCalled()
+
+    // JSON としては正しいが検証に落ちるテキストも検証エラーが出る。
+    typeText('{"version":1}')
+    expect(errorEl().textContent).toBe(
+      'problem.id must be a non-empty string'
+    )
+    expect(textareaEl().value).toBe('{"version":1}')
+    expect(startButtonEl().disabled).toBe(true)
+    startButtonEl().click()
+    expect(onStartProblem).not.toHaveBeenCalled()
+
+    // フィールド駆動: scoreWithinMoves で目標スコアを空にすると、
+    // 再生成されたテキストの検証エラーがそのまま表示される。
+    typeSeed('s8')
+    changeSelect(0, 'scoreWithinMoves')
+    expect(errorEl().textContent).toBe('')
+    goalScoreInput().value = ''
+    goalScoreInput().dispatchEvent(new Event('input'))
+    expect(errorEl().textContent).toBe(
+      'goal.targetScore must be a positive integer'
+    )
+    expect(startButtonEl().disabled).toBe(true)
+    startButtonEl().click()
+    expect(onStartProblem).not.toHaveBeenCalled()
+  })
+
+  it('P267-PNL-09: 未接触の初期状態ではテキストはシード無し初期指定の正規化 JSON で、エラーは空、開始は無効', () => {
+    const { onStartProblem } = makePanel267()
+    const initial: ProblemDefinition = {
+      version: 1,
+      id: 'problem-',
+      cols: 5,
+      rows: 10,
+      goal: { type: 'make777' },
+      mode: 'scoreAttack',
+      versus: false,
+      difficulty: 'easy',
+      garbage: false,
+    }
+    expect(textareaEl().value).toBe(serializeProblem(initial))
+    expect(errorEl().textContent).toBe('')
+    expect(startButtonEl().disabled).toBe(true)
+    startButtonEl().click()
+    expect(onStartProblem).not.toHaveBeenCalled()
+  })
+
+  it('P267-PNL-10: 不正テキストの状態からシードを編集するとテキストが有効な指定へ再生成され、エラーが消えて開始できる', () => {
+    const { onStartProblem } = makePanel267()
+    typeText('not a problem')
+    expect(errorEl().textContent).toBe('problem text is not valid JSON')
+    typeSeed('rebuilt-1')
+    const spec = parsedShown()
+    expect(spec.seed).toBe('rebuilt-1')
+    expect(errorEl().textContent).toBe('')
+    expect(startButtonEl().disabled).toBe(false)
+    startButtonEl().click()
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    expect(onStartProblem).toHaveBeenCalledWith({
+      version: 1,
+      id: 'problem-rebuilt-1',
+      cols: 5,
+      rows: 10,
+      seed: 'rebuilt-1',
+      goal: { type: 'make777' },
+      mode: 'scoreAttack',
+      versus: false,
+      difficulty: 'easy',
+      garbage: false,
+    })
+  })
+
+  it('P267-PNL-11: 開始は表示中のテキストをパースした指定そのもので行われる (フィールド構築・貼り付け採用の両経路)', () => {
+    const fieldBuilt = makePanel267()
+    typeSeed('exact-1')
+    const fieldText = textareaEl().value
+    startButtonEl().click()
+    expect(fieldBuilt.onStartProblem).toHaveBeenCalledTimes(1)
+    const fieldParsed = parseProblem(fieldText)
+    if (!fieldParsed.ok) throw new Error('フィールド構築テキストが不正')
+    expect(fieldBuilt.onStartProblem.mock.calls[0][0]).toEqual(
+      fieldParsed.value
+    )
+
+    const pasted = makePanel267()
+    const spec: ProblemDefinition = {
+      version: 1,
+      id: 'exact-2',
+      cols: 5,
+      rows: 10,
+      seed: 'exact-seed',
+      goal: { type: 'clearTargets' },
+      mode: 'timeAttack',
+      versus: true,
+      difficulty: 'hard',
+      garbage: true,
+    }
+    typeText(serializeProblem(spec))
+    const pasteText = textareaEl().value
+    startButtonEl().click()
+    expect(pasted.onStartProblem).toHaveBeenCalledTimes(1)
+    const pasteParsed = parseProblem(pasteText)
+    if (!pasteParsed.ok) throw new Error('貼り付けテキストが不正')
+    expect(pasted.onStartProblem.mock.calls[0][0]).toEqual(pasteParsed.value)
+    expect(pasted.onStartProblem.mock.calls[0][0]).toEqual(spec)
+  })
+
+  it('P267-PNL-12: 問題モードのフォーム節のボタンは「はじめる」1 つだけで、旧開始ボタンは無く、テキストエリアは 1 つ、セクションは 2 つ', () => {
+    makePanel267()
+    const formButtons = Array.from(formBoxEl().querySelectorAll('button'))
+    expect(formButtons).toHaveLength(1)
+    expect(formButtons[0].textContent).toBe('はじめる')
+    const allButtonTexts = Array.from(
+      rootEl().querySelectorAll('button')
+    ).map(b => b.textContent)
+    expect(allButtonTexts).not.toContain('貼り付けで開始')
+    expect(allButtonTexts).not.toContain('問題を開始')
+    expect(rootEl().querySelectorAll('textarea')).toHaveLength(1)
+    expect(rootEl().querySelectorAll('.problem-panel__section')).toHaveLength(
+      2
+    )
+  })
+
+  it('P267-PNL-14: 入場時の人数で versus が初期化される (versus スタブ / single スタブ / ハンドラ省略)', () => {
+    // 未接触の初期テキストはシードも盤面も無く parseProblem の検証は
+    // 通らないため、表示 JSON そのものを読んで versus を確認する。
+    const shownVersus = (): boolean =>
+      (JSON.parse(textareaEl().value) as ProblemDefinition).versus === true
+
+    makePanel267(() => 'versus')
+    expect(playersRowText()).toBe('バトル')
+    expect(shownVersus()).toBe(true)
+
+    makePanel267(() => 'single')
+    expect(playersRowText()).toBe('シングル')
+    expect(shownVersus()).toBe(false)
+
+    // getProblemPlayers 省略時は例外なくシングル扱い。
+    expect(() => makePanel267()).not.toThrow()
+    expect(playersRowText()).toBe('シングル')
+    expect(shownVersus()).toBe(false)
+  })
+
+  it('P267-PNL-15: 貼り付けた指定の versus が入場時の人数に優先する (両方向)', () => {
+    const versusSpec: ProblemDefinition = {
+      version: 1,
+      id: 'vs-1',
+      cols: 5,
+      rows: 10,
+      seed: 'vs-seed',
+      goal: { type: 'make777' },
+      mode: 'scoreAttack',
+      versus: true,
+      difficulty: 'easy',
+      garbage: false,
+    }
+    const singleEntry = makePanel267(() => 'single')
+    typeText(serializeProblem(versusSpec))
+    expect(playersRowText()).toBe('バトル')
+    startButtonEl().click()
+    expect(singleEntry.onStartProblem).toHaveBeenCalledTimes(1)
+    expect(
+      (singleEntry.onStartProblem.mock.calls[0][0] as ProblemDefinition)
+        .versus
+    ).toBe(true)
+
+    const versusEntry = makePanel267(() => 'versus')
+    typeText(serializeProblem({ ...versusSpec, versus: false }))
+    expect(playersRowText()).toBe('シングル')
+    startButtonEl().click()
+    expect(versusEntry.onStartProblem).toHaveBeenCalledTimes(1)
+    expect(
+      (versusEntry.onStartProblem.mock.calls[0][0] as ProblemDefinition)
+        .versus
+    ).toBe(false)
+  })
+
+  it('P267-PNL-16: versus:true を採用した後のフィールド編集でも versus は保持される', () => {
+    const { onStartProblem } = makePanel267(() => 'single')
+    typeText(
+      serializeProblem({
+        version: 1,
+        id: 'keep-vs',
+        cols: 5,
+        rows: 10,
+        seed: 'keep-seed',
+        goal: { type: 'make777' },
+        mode: 'scoreAttack',
+        versus: true,
+        difficulty: 'easy',
+        garbage: false,
+      })
+    )
+    typeSeed('edited-seed')
+    const spec = parsedShown()
+    expect(spec.versus).toBe(true)
+    expect(playersRowText()).toBe('バトル')
+    startButtonEl().click()
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    const started = onStartProblem.mock.calls[0][0] as ProblemDefinition
+    expect(started.versus).toBe(true)
+    expect(started.seed).toBe('edited-seed')
+  })
+
+  it('P267-PNL-18: 盤面つき検証済み指定を採用した後にフィールドを編集すると、盤面系は引き継がれ検証記録だけが落ち、id はシードから作り直される', () => {
+    const { onStartProblem } = makePanel267(() => 'single')
+    const spec: ProblemDefinition = {
+      version: 1,
+      id: 'verified-1',
+      title: '検証つき問題',
+      cols: 5,
+      rows: 10,
+      board: [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '..7..',
+        '11211',
+      ],
+      seed: 'vseed',
+      dealt: [{ shape: 'domino', values: [1, 2] }],
+      goal: { type: 'make777' },
+      mode: 'scoreAttack',
+      versus: true,
+      difficulty: 'easy',
+      garbage: false,
+      verification: {
+        solvable: 'verified',
+        solution: [
+          { cells: [{ value: 7, dCol: 0, dRow: 0 }], col: 2, row: 9 },
+        ],
+      },
+    }
+    typeText(serializeProblem(spec))
+    expect(textareaEl().value).toBe(serializeProblem(spec))
+
+    changeSelect(2, 'hard')
+    const rebuilt = parsedShown()
+    expect(rebuilt.board).toEqual(spec.board)
+    expect(rebuilt.dealt).toEqual(spec.dealt)
+    expect(rebuilt.title).toBe(spec.title)
+    expect(rebuilt.cols).toBe(spec.cols)
+    expect(rebuilt.rows).toBe(spec.rows)
+    expect('verification' in rebuilt).toBe(false)
+    expect(rebuilt.id).toBe('problem-vseed')
+    expect(rebuilt.versus).toBe(true)
+    expect(rebuilt.difficulty).toBe('hard')
+
+    startButtonEl().click()
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    const started = onStartProblem.mock.calls[0][0] as ProblemDefinition
+    expect(started.board).toEqual(spec.board)
+    expect(started.dealt).toEqual(spec.dealt)
+    expect(started.title).toBe(spec.title)
+    expect('verification' in started).toBe(false)
+    expect(started.id).toBe('problem-vseed')
+  })
+
+  it('P267-PNL-19: シード無しの盤面指定 (カスタム id) を採用した後にフィールドを編集しても、盤面・タイトルは引き継がれ検証記録だけが落ち、id は元のまま保持される', () => {
+    const { onStartProblem } = makePanel267(() => 'single')
+    const spec: ProblemDefinition = {
+      version: 1,
+      id: 'board-1',
+      title: 'シード無し盤面問題',
+      cols: 5,
+      rows: 10,
+      board: [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '..7..',
+        '11211',
+      ],
+      goal: { type: 'make777' },
+      mode: 'scoreAttack',
+      versus: false,
+      difficulty: 'easy',
+      garbage: false,
+      verification: {
+        solvable: 'verified',
+        solution: [
+          { cells: [{ value: 7, dCol: 0, dRow: 0 }], col: 2, row: 9 },
+        ],
+      },
+    }
+    typeText(serializeProblem(spec))
+    expect(textareaEl().value).toBe(serializeProblem(spec))
+    expect(seedInput().value).toBe('')
+
+    changeSelect(2, 'hard')
+    const rebuilt = parsedShown()
+    expect(rebuilt.board).toEqual(spec.board)
+    expect(rebuilt.title).toBe(spec.title)
+    expect('verification' in rebuilt).toBe(false)
+    // シードが無いので id は作り直されず、元の 'board-1' が残る
+    // (旧実装では 'problem-' へ潰れた)。
+    expect(rebuilt.id).toBe('board-1')
+    expect('seed' in rebuilt).toBe(false)
+    expect(rebuilt.difficulty).toBe('hard')
+
+    startButtonEl().click()
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    const started = onStartProblem.mock.calls[0][0] as ProblemDefinition
+    expect(started.id).toBe('board-1')
+    expect(started.board).toEqual(spec.board)
+    expect(started.title).toBe(spec.title)
+    expect('verification' in started).toBe(false)
+  })
+
+  it('P267-PNL-20: 編集中に言語を切り替えても、テキストの内容・エラー表示・開始の無効状態はそのまま保持され、開始ボタンの文言だけが切り替わる', () => {
+    makePanel267()
+    typeText('not a problem')
+    expect(errorEl().textContent).toBe('problem text is not valid JSON')
+    expect(startButtonEl().disabled).toBe(true)
+
+    setLanguage('en')
+    const enStart = Array.from(rootEl().querySelectorAll('button')).find(
+      x => x.textContent === 'Start'
+    ) as HTMLButtonElement
+    expect(enStart).toBeDefined()
+    expect(textareaEl().value).toBe('not a problem')
+    expect(errorEl().textContent).toBe('problem text is not valid JSON')
+    expect(enStart.disabled).toBe(true)
+
+    setLanguage('ja')
+    expect(startButtonEl().textContent).toBe('はじめる')
+    expect(textareaEl().value).toBe('not a problem')
+    expect(errorEl().textContent).toBe('problem text is not valid JSON')
+    expect(startButtonEl().disabled).toBe(true)
+  })
+
+  it('P267-PNL-21: フォームを離れて再入場すると、未採用の編集中テキストは破棄され、テキストは最後に採用した指定から再生成されてエラーが消える', () => {
+    const { panel } = makePanel267()
+    typeText(serializeProblem(SEED_SPEC))
+    expect(textareaEl().value).toBe(serializeProblem(SEED_SPEC))
+
+    // 採用されていない不正テキストを編集中に残したまま離れる。
+    typeText('not a problem')
+    expect(errorEl().textContent).toBe('problem text is not valid JSON')
+    expect(startButtonEl().disabled).toBe(true)
+
+    panel.setMode('game')
+    panel.setMode('problem')
+    expect(textareaEl().value).toBe(serializeProblem(SEED_SPEC))
+    expect(errorEl().textContent).toBe('')
+    // 開始状態は再生成された指定の有効性に一致する (この指定は有効)。
+    expect(startButtonEl().disabled).toBe(false)
   })
 })

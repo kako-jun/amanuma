@@ -2481,8 +2481,10 @@ describe('TitleScene の問題段 (P187, Issue #187)', () => {
  * - 「はじめる」は常時、共有スタイルの塗りだけを共有グローの色
  *   (CLICKABLE_GLOW_COLOR) に変えた専用スタイルを持ち、hover でも
  *   他の行の hover でも変わらない。全行が常駐グローを持つ。
- * - モード / 難易度行は左端固定 (anchor.x = 0) で、値の語が変わっても
- *   ラベルの左端が動かない。「はじめる」/「もどる」は中央寄せのまま。
+ * - モード / 難易度行は Issue #272 で右端固定 (anchor.x = 1) に
+ *   改定され、値の語が変わってもラベルの右端が setupRightX で
+ *   動かない (Issue #201 の左端固定は廃止)。「もどる」は左上の
+ *   独立要素のまま。
  */
 describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201)', () => {
   interface EntryShape {
@@ -2773,7 +2775,7 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     expect(start.style.dropShadow).toMatchObject(BASE_SHADOW)
   })
 
-  it('TC-201-T-06: 難易度・モードの全ての語でラベル左端 (anchor.x = 0, x = −270 固定) は動かず、「はじめる」はフォールバック表示でも右寄せ (anchor (1, 0.5), x=+310, 右端 = setupRightX 392)', () => {
+  it('TC-201-T-06: 難易度・モードの全ての語でラベル右端 (anchor.x = 1, x = +310 固定、右端 = setupRightX 392) は動かず、「はじめる」もフォールバック表示で右寄せ (Issue #272 で左端固定を改定)', () => {
     const { scene } = makeScene()
     tap(scene, 'シングル')
     expect(scene.getStage()).toBe('setup')
@@ -2784,27 +2786,28 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     const difficultyWords: string[] = []
     const difficultyXs: number[] = []
     const difficultyAnchors: number[] = []
-    const difficultyLefts: number[] = []
+    const difficultyRights: number[] = []
     for (let i = 0; i < 4; i++) {
       difficultyWords.push(scene.getSelection().difficulty)
       difficultyXs.push(difficulty.x)
       difficultyAnchors.push(difficulty.anchor.x)
-      // 描画上の実左端 (update() の下線と同じ式)。定数だけでなく
-      // 実左端そのものが全語で不変であることを守る。
-      difficultyLefts.push(
+      // 描画上の実右端 (update() の下線と同じ式の右端版)。定数だけでなく
+      // 実右端そのものが全語で不変であることを守る (Issue #272)。
+      difficultyRights.push(
         difficultyEntry.node.x +
           difficulty.x -
-          difficulty.anchor.x * difficulty.width
+          difficulty.anchor.x * difficulty.width +
+          difficulty.width
       )
       if (i < 3) tapSetup(scene, 1)
     }
     expect(difficultyWords).toEqual(['easy', 'normal', 'hard', 'easy'])
-    expect(difficultyAnchors).toEqual([0, 0, 0, 0])
-    expect(difficultyXs).toEqual([-270, -270, -270, -270])
-    // Issue #228: ノードはバンド左端 +310 (右端 392 − 620/2 + 310 = 82)、
-    // 実左端は 82 − 270 = −188 で不変 (N8: ジッター防止の全マトリクス)。
+    expect(difficultyAnchors).toEqual([1, 1, 1, 1])
+    expect(difficultyXs).toEqual([310, 310, 310, 310])
+    // ノードはバンド中心 (右端 392 − 620/2 = 82)、実右端は
+    // 82 + 310 = 392 = setupRightX で不変。
     expect(difficultyEntry.node.x).toBe(82)
-    expect(difficultyLefts).toEqual([-188, -188, -188, -188])
+    expect(difficultyRights).toEqual([392, 392, 392, 392])
 
     // モード: タイムアタック → スコアアタック → タイムアタック でも固定。
     const modeEntry = setupEntry(scene, 0)
@@ -2812,19 +2815,21 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     const modeWords: string[] = []
     const modeXs: number[] = []
     const modeAnchors: number[] = []
-    const modeLefts: number[] = []
+    const modeRights: number[] = []
     for (let i = 0; i < 3; i++) {
       modeWords.push(scene.getSelection().mode)
       modeXs.push(mode.x)
       modeAnchors.push(mode.anchor.x)
-      modeLefts.push(modeEntry.node.x + mode.x - mode.anchor.x * mode.width)
+      modeRights.push(
+        modeEntry.node.x + mode.x - mode.anchor.x * mode.width + mode.width
+      )
       if (i < 2) tapSetup(scene, 0)
     }
     expect(modeWords).toEqual(['timeAttack', 'scoreAttack', 'timeAttack'])
-    expect(modeAnchors).toEqual([0, 0, 0])
-    expect(modeXs).toEqual([-270, -270, -270])
+    expect(modeAnchors).toEqual([1, 1, 1])
+    expect(modeXs).toEqual([310, 310, 310])
     expect(modeEntry.node.x).toBe(82)
-    expect(modeLefts).toEqual([-188, -188, -188])
+    expect(modeRights).toEqual([392, 392, 392])
 
     // 「はじめる」は Issue #226/#228 で右寄せ: フォールバック表示では
     // anchor (1, 0.5)、text.x = +310 (バンド半幅)、字形の右端 =
@@ -2845,7 +2850,7 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     expect(textOf(setupEntry(scene, 3)).anchor.x).toBe(0)
   })
 
-  it('N228-T-10: モード 2 × 難易度 3 × 言語 ja/en の全組合せで、モード/難易度ラベルの anchor.x・text.x・ノード位置・実左端・判定が不変 (N8 アンチジッター全マトリクス)', () => {
+  it('N228-T-10: モード 2 × 難易度 3 × 言語 ja/en の全組合せで、モード/難易度ラベルの anchor.x・text.x・ノード位置・実右端・判定が不変 (Issue #272 の右端不変マトリクス)', () => {
     const modes = ['timeAttack', 'scoreAttack'] as const
     const difficulties = ['easy', 'normal', 'hard'] as const
     const snapshots = new Set<string>()
@@ -2862,9 +2867,9 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
         expect(scene.getStage()).toBe('setup')
         const modeEntry = setupEntry(scene, 0)
         const diffEntry = setupEntry(scene, 1)
-        const leftOf = (entry: EntryShape): number => {
+        const rightOf = (entry: EntryShape): number => {
           const text = textOf(entry)
-          return entry.node.x + text.x - text.anchor.x * text.width
+          return entry.node.x + text.x - text.anchor.x * text.width + text.width
         }
         for (const mode of modes) {
           while (scene.getSelection().mode !== mode) tapSetup(scene, 0)
@@ -2879,11 +2884,11 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
                 modeAnchor: modeText.anchor.x,
                 modeX: modeText.x,
                 modeNodeX: modeEntry.node.x,
-                modeLeft: leftOf(modeEntry),
+                modeRight: rightOf(modeEntry),
                 diffAnchor: diffText.anchor.x,
                 diffX: diffText.x,
                 diffNodeX: diffEntry.node.x,
-                diffLeft: leftOf(diffEntry),
+                diffRight: rightOf(diffEntry),
                 modeHit: [
                   modeEntry.hitArea.x,
                   modeEntry.hitArea.y,
@@ -2909,17 +2914,17 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     const only = JSON.parse([...snapshots][0]) as {
       modeAnchor: number
       modeX: number
-      modeLeft: number
+      modeRight: number
       diffAnchor: number
       diffX: number
-      diffLeft: number
+      diffRight: number
     }
-    expect(only.modeAnchor).toBe(0)
-    expect(only.diffAnchor).toBe(0)
-    expect(only.modeX).toBe(-270)
-    expect(only.diffX).toBe(-270)
-    expect(only.modeLeft).toBe(-188)
-    expect(only.diffLeft).toBe(-188)
+    expect(only.modeAnchor).toBe(1)
+    expect(only.diffAnchor).toBe(1)
+    expect(only.modeX).toBe(310)
+    expect(only.diffX).toBe(310)
+    expect(only.modeRight).toBe(392)
+    expect(only.diffRight).toBe(392)
   })
 
   it('TC-201-T-07: モード / 難易度を変えて「もどる」→再入場しても、「はじめる」の専用スタイルと行中心は変わらない', () => {
@@ -2959,7 +2964,7 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     ])
   })
 
-  it('TC-201-T-09: 選択段で hover した行の下線はテキストの実左端から実幅で引かれる (難易度 = 左端固定 −188、「はじめる」= setupRightX 392 − w、下線 dy は +34)', () => {
+  it('TC-201-T-09: 選択段で hover した行の下線はテキストの実左端から実幅で引かれる (難易度・「はじめる」とも右端 = setupRightX 392、下線 dy は +34)', () => {
     const { scene } = makeScene()
     tap(scene, 'シングル')
     expect(scene.getStage()).toBe('setup')
@@ -2969,16 +2974,17 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     // 同じ理由で、x は両端から 0.5px 差し引いて読む)。
     const underlineBounds = () => internals(scene).underline.getLocalBounds()
 
-    // 難易度行 (左端固定、anchor.x = 0): 下線は実左端
-    // (ノード x 82 + ラベル x −270 = −188) からテキストの実幅ぶん引かれる。
+    // 難易度行 (右寄せ、anchor.x = 1, text.x = +310): 下線は実左端
+    // (setupRightX 392 − 実幅) からテキストの実幅ぶん引かれる
+    // (Issue #272)。
     const difficultyEntry = setupEntry(scene, 1)
     const difficulty = textOf(difficultyEntry)
     difficultyEntry.node.emit('pointerover', {} as FederatedPointerEvent)
     scene.update(16)
     const difficultyWidth = difficulty.width
     let b = underlineBounds()
-    expect(b.minX).toBeCloseTo(-188 - 0.5, 5)
-    expect(b.maxX).toBeCloseTo(-188 + difficultyWidth + 0.5, 5)
+    expect(b.minX).toBeCloseTo(392 - difficultyWidth - 0.5, 5)
+    expect(b.maxX).toBeCloseTo(392 + 0.5, 5)
     expect(b.maxX - b.minX - 1).toBeCloseTo(difficultyWidth, 5)
     expect((b.minY + b.maxY) / 2).toBeCloseTo(difficultyEntry.centerY + 34, 5)
     difficultyEntry.node.emit('pointerout', {} as FederatedPointerEvent)
@@ -3000,7 +3006,8 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
 
   // ------------------------------------------------------------------
   // Issue #252: portrait 選択段のモード / 難易度行だけのスコープ例外
-  // (36px + 左端 −94)。landscape は従来通り 50px + 左端 −270。
+  // (36px)。landscape は従来通り 50px。アンカーは Issue #272 で
+  // 両向きとも右端固定 (x = +310) に統一した。
   // ------------------------------------------------------------------
 
   // portrait 例外の通常時グロー (blur は 36 × 14/128 = 3.9375)。
@@ -3020,7 +3027,7 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     distance: 0,
   }
 
-  it('P252-T-01: portrait (420×740) ではモード / 難易度行だけが例外の 36px + 左端 −94 になり、実左端は −202 (画面左端 + 8px) で、もどる行は 20px のまま', () => {
+  it('P252-T-01: portrait (420×740) ではモード / 難易度行だけが例外の 36px になり、右端は setupRightX 202 (右端固定、Issue #272) で、もどる行は 20px のまま', () => {
     const { scene } = makeScene()
     scene.applyLayout(420, 740)
     const mode = textOf(setupEntry(scene, 0))
@@ -3030,20 +3037,20 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
       expect(text.style.fontSize).not.toBe(OPERABLE_FONT_SIZE_PX)
       expect(text.style.dropShadow).toMatchObject(PORTRAIT_SHADOW)
       expect(text.style.dropShadow).toEqual(clickableTextStyle(36).dropShadow)
-      expect(text.x).toBe(-94)
-      expect(text.anchor.x).toBe(0)
+      expect(text.x).toBe(310)
+      expect(text.anchor.x).toBe(1)
     }
-    // 実左端 = ノード x (−108 = setupRightX 202 − バンド半幅 310) + −94。
+    // 実右端 = ノード x (−108 = setupRightX 202 − バンド半幅 310) + 310。
     for (const index of [0, 1]) {
       const entry = setupEntry(scene, index)
       expect(entry.node.x).toBe(-108)
-      expect(entry.node.x + textOf(entry).x).toBe(-202)
+      expect(entry.node.x + textOf(entry).x).toBe(202)
     }
     // 例外はモード / 難易度行だけ: もどる行は従来通り 20px。
     expect(textOf(setupEntry(scene, 3)).style.fontSize).toBe(20)
   })
 
-  it('P252-T-02: landscape (800×650) ではモード / 難易度行は従来通り 50px + 左端 −270 で、例外は一切かからない', () => {
+  it('P252-T-02: landscape (800×650) ではモード / 難易度行は従来通り 50px で、例外は一切かからない (右端固定は両向き共通、Issue #272)', () => {
     const { scene } = makeScene()
     scene.applyLayout(800, 650)
     for (const index of [0, 1]) {
@@ -3052,13 +3059,14 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
       expect(text.style.fontSize).toBe(OPERABLE_FONT_SIZE_PX)
       expect(text.style.fontSize).toBe(50)
       expect(text.style.dropShadow).toMatchObject(BASE_SHADOW)
-      expect(text.x).toBe(-270)
+      expect(text.x).toBe(310)
+      expect(text.anchor.x).toBe(1)
       expect(entry.node.x).toBe(82)
-      expect(entry.node.x + text.x).toBe(-188)
+      expect(entry.node.x + text.x).toBe(392)
     }
   })
 
-  it('P252-T-03: portrait → landscape → portrait の往復で例外 (36px / −94) と通常 (50px / −270) が完全に戻り、hover 中の向き切替でも hover 対のままサイズだけが追随する', () => {
+  it('P252-T-03: portrait → landscape → portrait の往復で例外 (36px) と通常 (50px) が完全に戻り、hover 中の向き切替でも hover 対のままサイズだけが追随する (x = +310 は両向き不変、Issue #272)', () => {
     const { scene } = makeScene()
     const modeEntry = setupEntry(scene, 0)
     const mode = textOf(modeEntry)
@@ -3067,8 +3075,8 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     scene.applyLayout(420, 740)
     expect(mode.style.fontSize).toBe(36)
     expect(difficulty.style.fontSize).toBe(36)
-    expect(mode.x).toBe(-94)
-    expect(difficulty.x).toBe(-94)
+    expect(mode.x).toBe(310)
+    expect(difficulty.x).toBe(310)
 
     // portrait で hover したまま landscape へ: hover 対のまま 50px へ。
     modeEntry.node.emit('pointerover', {} as FederatedPointerEvent)
@@ -3081,9 +3089,9 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     scene.applyLayout(800, 650)
     expect(mode.style.fontSize).toBe(OPERABLE_FONT_SIZE_PX)
     expect(mode.style.dropShadow).toMatchObject(HOVER_SHADOW)
-    expect(mode.x).toBe(-270)
+    expect(mode.x).toBe(310)
     expect(difficulty.style.fontSize).toBe(OPERABLE_FONT_SIZE_PX)
-    expect(difficulty.x).toBe(-270)
+    expect(difficulty.x).toBe(310)
     modeEntry.node.emit('pointerout', {} as FederatedPointerEvent)
     expect(mode.style.fontSize).toBe(OPERABLE_FONT_SIZE_PX)
     expect(mode.style.dropShadow).toMatchObject(BASE_SHADOW)
@@ -3092,12 +3100,12 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     scene.applyLayout(420, 740)
     expect(mode.style.fontSize).toBe(36)
     expect(mode.style.dropShadow).toMatchObject(PORTRAIT_SHADOW)
-    expect(mode.x).toBe(-94)
+    expect(mode.x).toBe(310)
     expect(difficulty.style.fontSize).toBe(36)
-    expect(difficulty.x).toBe(-94)
+    expect(difficulty.x).toBe(310)
   })
 
-  it('P252-T-04: portrait でもモード / 難易度の全ての語でラベル左端 (anchor.x = 0, x = −94 固定、実左端 −202) は動かない (Issue #201 の不変条件の portrait 形)', () => {
+  it('P252-T-04: portrait でもモード / 難易度の全ての語でラベル右端 (anchor.x = 1, x = +310 固定、実右端 202) は動かない (Issue #272 の不変条件の portrait 形)', () => {
     const { scene } = makeScene()
     tap(scene, 'シングル')
     expect(scene.getStage()).toBe('setup')
@@ -3106,44 +3114,48 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     const modeEntry = setupEntry(scene, 0)
     const mode = textOf(modeEntry)
     const modeWords: string[] = []
-    const modeLefts: number[] = []
+    const modeRights: number[] = []
     for (let i = 0; i < 3; i++) {
       modeWords.push(scene.getSelection().mode)
-      expect(mode.x).toBe(-94)
-      expect(mode.anchor.x).toBe(0)
+      expect(mode.x).toBe(310)
+      expect(mode.anchor.x).toBe(1)
       expect(mode.style.fontSize).toBe(36)
-      modeLefts.push(modeEntry.node.x + mode.x - mode.anchor.x * mode.width)
+      modeRights.push(
+        modeEntry.node.x + mode.x - mode.anchor.x * mode.width + mode.width
+      )
       if (i < 2) tapSetup(scene, 0)
     }
     expect(modeWords).toEqual(['timeAttack', 'scoreAttack', 'timeAttack'])
-    expect(modeLefts).toEqual([-202, -202, -202])
+    expect(modeRights).toEqual([202, 202, 202])
 
     const difficultyEntry = setupEntry(scene, 1)
     const difficulty = textOf(difficultyEntry)
     const difficultyWords: string[] = []
-    const difficultyLefts: number[] = []
+    const difficultyRights: number[] = []
     for (let i = 0; i < 4; i++) {
       difficultyWords.push(scene.getSelection().difficulty)
-      expect(difficulty.x).toBe(-94)
-      expect(difficulty.anchor.x).toBe(0)
+      expect(difficulty.x).toBe(310)
+      expect(difficulty.anchor.x).toBe(1)
       expect(difficulty.style.fontSize).toBe(36)
-      difficultyLefts.push(
+      difficultyRights.push(
         difficultyEntry.node.x +
           difficulty.x -
-          difficulty.anchor.x * difficulty.width
+          difficulty.anchor.x * difficulty.width +
+          difficulty.width
       )
       if (i < 3) tapSetup(scene, 1)
     }
     expect(difficultyWords).toEqual(['easy', 'normal', 'hard', 'easy'])
-    expect(difficultyLefts).toEqual([-202, -202, -202, -202])
+    expect(difficultyRights).toEqual([202, 202, 202, 202])
   })
 })
 
 /**
  * 選択段の共有クリック可能スタイル (Issue #198)。
  *
- * Issue #201 の例外 (「はじめる」の塗りだけ CLICKABLE_GLOW_COLOR、
- * モード / 難易度行の左端固定) を含めた形で共有スタイルを守る。
+ * Issue #201 の例外 (「はじめる」の塗りだけ CLICKABLE_GLOW_COLOR)
+ * を含めた形で共有スタイルを守る。モード / 難易度行のアンカーは
+ * Issue #272 で右端固定へ改定した。
  */
 describe('TitleScene の選択段スタイル (Issue #198)', () => {
   const scenes: TitleScene[] = []
@@ -3189,15 +3201,15 @@ describe('TitleScene の選択段スタイル (Issue #198)', () => {
     return (s as unknown as { setupEntries: SetupEntryShape[] }).setupEntries
   }
 
-  it('TC-198-T-01: 選択段のモード/難易度/はじめるは共有クリック可能スタイル (OPERABLE_FONT_SIZE_PX) で、もどるだけが 20px の専用対。text.x は [−270, −270, +310, 0] (Issue #201 の左端固定行と「はじめる」の塗り・右寄せを除く)', () => {
+  it('TC-198-T-01: 選択段のモード/難易度/はじめるは共有クリック可能スタイル (OPERABLE_FONT_SIZE_PX) で、もどるだけが 20px の専用対。text.x は [+310, +310, +310, 0] (モード/難易度/はじめるは Issue #272 で右寄せ、「はじめる」は塗りも専用)', () => {
     const scene = new TitleScene(() => {})
     scenes.push(scene)
     const entries = setupEntriesOf(scene)
     expect(entries.length).toBe(4)
-    // 行順: 0=モード (左端 -270), 1=難易度 (左端 -270),
+    // 行順: 0=モード (右寄せ x=+310), 1=難易度 (右寄せ x=+310),
     // 2=はじめる (右寄せ x=+310、anchor (1, 0.5)、塗りのみ CLICKABLE_GLOW_COLOR),
     // 3=もどる (x=0、20px 専用対)。
-    const expectedX = [-270, -270, 310, 0]
+    const expectedX = [310, 310, 310, 0]
     entries.forEach((entry, i) => {
       if (!entry.text) throw new Error('選択段の text が見つからない')
       const size = i === 3 ? 20 : OPERABLE_FONT_SIZE_PX
@@ -3508,7 +3520,7 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
     expect(back.hitArea.contains(110, 0)).toBe(false)
   })
 
-  it('P224-T-28: EN でも選択段のモード/難易度ラベルの左端オフセット (−270 / −270) とバンド位置は JA と同じ', () => {
+  it('P224-T-28: EN でも選択段のモード/難易度ラベルの右端オフセット (+310 / +310、右端固定) とバンド位置は JA と同じ (Issue #272)', () => {
     const scene = makeScene()
     const ints = internals(scene)
     const mainSingle = ints.entries.find(x => x.action === 'single')
@@ -3517,19 +3529,19 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
     const mode = ints.setupEntries[0]
     const difficulty = ints.setupEntries[1]
     const jaLabels = [mode.text?.text, difficulty.text?.text]
-    expect(mode.text?.x).toBe(-270)
-    expect(difficulty.text?.x).toBe(-270)
-    expect(mode.text?.anchor.x).toBe(0)
-    expect(difficulty.text?.anchor.x).toBe(0)
+    expect(mode.text?.x).toBe(310)
+    expect(difficulty.text?.x).toBe(310)
+    expect(mode.text?.anchor.x).toBe(1)
+    expect(difficulty.text?.anchor.x).toBe(1)
     setLanguage('en')
     scene.refreshLanguage()
-    // 文言は英語へ差し替わるが、左端オフセットとバンド位置は不変
-    // (#201 再発防止: EN の語で左端がずれないこと)。
+    // 文言は英語へ差し替わるが、右端オフセットとバンド位置は不変
+    // (#272 の再発防止: EN の語でも右端が setupRightX からずれないこと)。
     expect(mode.text?.text).not.toBe(jaLabels[0])
     expect(difficulty.text?.text).not.toBe(jaLabels[1])
-    expect(mode.text?.x).toBe(-270)
-    expect(difficulty.text?.x).toBe(-270)
-    expect(mode.text?.anchor.x).toBe(0)
+    expect(mode.text?.x).toBe(310)
+    expect(difficulty.text?.x).toBe(310)
+    expect(mode.text?.anchor.x).toBe(1)
     expect(mode.node.x).toBe(82)
     expect(difficulty.node.x).toBe(82)
   })

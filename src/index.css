@@ -105,12 +105,22 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  /* Issue #228: 50px ボタン (「貼り付けで開始」≈300px) が
-     1 行に収まるよう、フォームの最大幅を 420px へ広げた。 */
+  /* Issue #228: 50px ボタンが 1 行に収まるよう、フォームの
+     最大幅を 420px へ広げた。 */
   max-width: 420px;
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 14px;
   color: #fff;
+}
+/* Issue #267: 'problem' モードのフォームは横長ビューで窓より高く
+   なり、上端の行 (シード) が画面外に切れて届かなくなった。
+   要素を縮めず、パネル自体をビューポート内に収めてスクロール
+   させる: 高さ上限は bottom オフセット (40px) と上端の余白
+   (12px) を引いた分。'game' モードの節は短く影響を受けないよう、
+   --game でないパネル (= 'problem' モード) だけに適用する。 */
+.problem-panel:not(.problem-panel--game) {
+  max-height: calc(100dvh - 52px);
+  overflow-y: auto;
 }
 .problem-panel[hidden],
 .problem-panel__section[hidden],
@@ -174,6 +184,14 @@ body {
    対して通常時 ≈5.47px / hover ≈10.94px、alpha は通常時 0.6 /
    hover 0.95 とし、単一のシャドウで印象を揃える。 */
 .problem-panel__button {
+  /* Issue #272: フォームモードでもボタンを右下スタックの右端へ
+     揃える。従来はセクション (flex column) の stretch でボタンが
+     セクション幅いっぱいに広がり、ボタン内テキストが中央寄せに
+     なるため、インクの右端がパネル右端から大きく引っ込んでいた
+     (ゲームモードは section 側の align-items: flex-end で既に
+     右寄せ)。align-self: flex-end でボタン幅を内容幅に縮め、
+     両モードとも右端に付ける。 */
+  align-self: flex-end;
   background: transparent;
   color: #fff;
   border: none;
@@ -188,6 +206,26 @@ body {
 }
 .problem-panel__button:hover {
   text-shadow: 0 0 10.94px rgba(165, 232, 250, 0.95);
+}
+/* Issue #267: 無効な指定では「はじめる」を押せない。無効状態は
+   グローを落として薄くし、押せないことを見た目でも示す。 */
+.problem-panel__button:disabled {
+  opacity: 0.35;
+  text-shadow: none;
+  cursor: default;
+}
+.problem-panel__button:disabled:hover {
+  text-shadow: none;
+}
+/* Issue #267: テキストエリアの解釈エラーのその場表示。色は
+   DESIGN.md §2 の UI トークン `error` (#ff6b9d) を使う (ブロック色の
+   Rose と同じ hex だが、UI での使用はブロックパレットではなく
+   この UI トークンによって認められたもの)。 */
+.problem-panel__error {
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 12px;
+  color: #ff6b9d;
+  overflow-wrap: anywhere;
 }
 .problem-panel__value {
   /* Issue #228 最終掃討: 人数表示の値もフォームテキストの系統へ。 */

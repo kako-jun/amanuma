@@ -36,8 +36,8 @@ describe('i18n 辞書 (Issue #203)', () => {
     localStorage.clear()
   })
 
-  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 37 (#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / versusMovesDetail / replayInitialStep / replayStep) を両言語から削除)', () => {
-    expect(Object.keys(STRINGS.ja)).toHaveLength(37)
+  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 36 (#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / versusMovesDetail / replayInitialStep / replayStep) を両言語から削除、#267 で panel* キーを単一エディタ構成の 5 件へ差し替え)', () => {
+    expect(Object.keys(STRINGS.ja)).toHaveLength(36)
     expect(Object.keys(STRINGS.en).sort()).toEqual(
       Object.keys(STRINGS.ja).sort()
     )
@@ -62,12 +62,12 @@ describe('i18n 辞書 (Issue #203)', () => {
       const jaNames = placeholderNames(STRINGS.ja[key])
       const enNames = placeholderNames(STRINGS.en[key])
       expect(enNames, key).toEqual(jaNames)
-      // テンプレートを持つのは上の 4 キーだけで、残り 33 キーは無い。
+      // テンプレートを持つのは上の 4 キーだけで、残り 32 キーは無い。
       expect(jaNames, key).toEqual(expected[key] ?? [])
     }
   })
 
-  it('I18N-04: STRINGS.ja は現在の ja 文言 37 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除、#256 の区切り統一込み)', () => {
+  it('I18N-04: STRINGS.ja は現在の ja 文言 36 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除、#256 の区切り統一込み、#267 で panel* キーを単一エディタ構成へ差し替え)', () => {
     expect(STRINGS.ja).toEqual({
       modeTimeAttack: 'タイムアタック',
       modeScoreAttack: 'スコアアタック',
@@ -90,7 +90,7 @@ describe('i18n 辞書 (Issue #203)', () => {
       resultToTitle: 'タイトルへ',
       resultMoves: '{moves} 手',
       kifuRow: '棋譜',
-      replayRow: 'リプレイ',
+      replayRow: 'リプレイ再生',
       goalMake777: '目標：777を作る',
       goalClearTargets: '目標：7を全部消す',
       goalScoreWithinMoves: '目標：{maxMoves}手以内に{targetScore}点',
@@ -100,10 +100,9 @@ describe('i18n 辞書 (Issue #203)', () => {
       replayNext: '次へ',
       replayPause: '一時停止',
       replayResume: '再生',
-      panelImportButton: '問題を開始',
+      panelStartButton: 'はじめる',
       panelSeedPlaceholder: 'シード',
-      panelPastePlaceholder: '問題URL または 問題JSON を貼り付け',
-      panelPasteButton: '貼り付けで開始',
+      panelJsonPlaceholder: '問題JSON または 問題URL を入力',
       panelCopySeed: 'シードをコピー',
       panelCopyLink: 'リンクをコピー',
     })
@@ -233,6 +232,15 @@ describe('i18n 辞書 (Issue #203)', () => {
     // 変わった en のサウンド行だけはここでも新値を固定する。
     expect(STRINGS.en.soundOn).toBe('SOUND: ON')
     expect(STRINGS.en.soundOff).toBe('SOUND: OFF')
+  })
+
+  it('I18N-14: 旧リプレイ行ラベルそのもの (ja の完全一致「リプレイ」 / en の完全一致「REPLAY」) はどちらの辞書のどの値にも残っていない (Issue #270: replayRow は「リプレイ再生」 / "REPLAY PLAYBACK" へ改名。部分一致では新ラベルが引っかかるため完全一致で固定する)', () => {
+    for (const value of Object.values(STRINGS.ja)) {
+      expect(value).not.toBe('リプレイ')
+    }
+    for (const value of Object.values(STRINGS.en)) {
+      expect(value).not.toBe('REPLAY')
+    }
   })
 
   it('I18N-12: 保存値が不正値 (fr) のときは ja に倒れる', () => {

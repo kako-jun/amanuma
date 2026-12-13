@@ -19,6 +19,8 @@ import {
   RESULT_DISABLED_TEXT_ALPHA,
   RESULT_INPUT_GRACE_MS,
   ResultScene,
+  resultReplayEnPortraitMaxDisplayWidthPx,
+  resultRowImageScale,
   resultRowTextAlpha,
   type ResultKind,
   type ResultSceneOptions,
@@ -813,7 +815,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
     expect(rows.map(r => r.text?.text)).toEqual([
       '棋譜',
-      'リプレイ',
+      'リプレイ再生',
     ])
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
@@ -843,7 +845,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     expect(rows.map(r => r.text?.text)).toEqual([
       'もう一度',
       '棋譜',
-      'リプレイ',
+      'リプレイ再生',
     ])
     // 全行の kind 順は [retry, yaml, replay] で固定 (「タイトルへ」は
     // Issue #235 で左上の BackButton へ移り、行には含まれない)。
@@ -877,7 +879,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     ])
     expect(internalsOf(s).kifuRows.map(r => r.text?.text)).toEqual([
       '棋譜',
-      'リプレイ',
+      'リプレイ再生',
     ])
     fire('1')
     expect(onKifuYaml).toHaveBeenCalledTimes(1)
@@ -901,7 +903,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     })
     expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual(['replay'])
     // 行が 1 つだけでも番号は繰り上がらない (リプレイは常に [2])。
-    expect(internalsOf(s).kifuRows[0].text?.text).toBe('リプレイ')
+    expect(internalsOf(s).kifuRows[0].text?.text).toBe('リプレイ再生')
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
     fire('1')
@@ -968,7 +970,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     expect(internalsOf(s).rows.map(r => r.node)).toEqual(nodesBefore)
     expect(internalsOf(s).kifuRows.map(r => r.text?.text)).toEqual([
       '棋譜',
-      'リプレイ',
+      'リプレイ再生',
     ])
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
@@ -1894,6 +1896,32 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     expect(internals(s).actionRows.map(b => b.node.y)).toEqual([267])
   })
 
+  it('M272-R-01: en でも全操作行 (n=3) の右端は landscape 392 / portrait 202 でフォールバック文字 anchor.x=1 (Issue #272 独立検証で追加: 従来 EN は landscape・n=1 のみ固定だった)', () => {
+    const s = buildEn({
+      kind: 'gameover',
+      onKifuYaml: () => {},
+      onReplay: () => {},
+    })
+    const ints = internals(s)
+    const allRows = [...ints.actionRows, ...ints.kifuRows]
+    expect(allRows.map(r => r.text?.text)).toEqual([
+      'RETRY',
+      'KIFU',
+      'REPLAY PLAYBACK',
+    ])
+    for (const r of allRows) {
+      expect(r.node.x).toBe(392)
+      expect(r.text?.anchor.x).toBe(1)
+    }
+    expect(allRows.map(r => r.node.y)).toEqual([147, 207, 267])
+    s.applyLayout('portrait')
+    for (const r of allRows) {
+      expect(r.node.x).toBe(202)
+      expect(r.text?.anchor.x).toBe(1)
+    }
+    expect(allRows.map(r => r.node.y)).toEqual([187, 249, 311])
+  })
+
   it('T203-R-03: en でも情報ブロックは [TIME, SCORE, MOVES] の分離行で、ラベルは英語のまま (Issue #228)', () => {
     const s = buildEn({ kind: 'gameover', score: 1234, moves: 7 })
     expect(s.info.getRowStrings()).toEqual([['', '001234', '007']])
@@ -1909,7 +1937,7 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     })
     expect(internals(s).kifuRows.map(r => r.text?.text)).toEqual([
       'KIFU',
-      'REPLAY',
+      'REPLAY PLAYBACK',
     ])
 
     const late = buildEn({ kind: 'win' })
@@ -1920,7 +1948,7 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     })
     expect(internals(late).kifuRows.map(r => r.text?.text)).toEqual([
       'KIFU',
-      'REPLAY',
+      'REPLAY PLAYBACK',
     ])
   })
 
@@ -2006,7 +2034,7 @@ describe('ResultScene のキー注記なし (Issue #199, 観点 E)', () => {
       const ints = e26Internals(s)
       expect(ints.kifuRows.map(r => r.text?.text)).toEqual([
         '棋譜',
-        'リプレイ',
+        'リプレイ再生',
       ])
       expect(ints.actionRows.map(b => b.text?.text)).toEqual(['もう一度'])
       // 「タイトルへ」は左上の BackButton のラベルとして存在する。
@@ -2266,7 +2294,7 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
       expect(rows.map(r => r.text?.text)).toEqual([
         'もう一度',
         '棋譜',
-        'リプレイ',
+        'リプレイ再生',
       ])
       expect(rows.map(r => r.kind)).toEqual(['retry', 'yaml', 'replay'])
       for (let i = 1; i < rows.length; i++) {
@@ -2543,5 +2571,130 @@ describe('ResultScene の左上「タイトルへ」(Issue #235)', () => {
     titleLabel(s).emit('pointertap', stubPointerEvent)
     expect(onTitle).toHaveBeenCalledTimes(1)
     expect(playSfx).toHaveBeenCalledWith('ui-select')
+  })
+})
+
+// ----------------------------------------------------------------------
+// Issue #280: リプレイ行 (EN × portrait) の表示幅キャップの純粋関数ピン。
+// 発動セルは (kind=replay, language=en, mode=portrait, 高さ基準の
+// 表示幅が上限 404 超) の 1 セルだけ。他は全て従来式
+// menuImageHeight / texHeight。
+// ----------------------------------------------------------------------
+
+describe('ResultScene のリプレイ行幅キャップ純粋関数 (Issue #280)', () => {
+  it('T280-P01: resultReplayEnPortraitMaxDisplayWidthPx(420) は 404 (420 − マージン 8×2)', () => {
+    expect(resultReplayEnPortraitMaxDisplayWidthPx(420)).toBe(404)
+  })
+
+  it('T280-P02: resultReplayEnPortraitMaxDisplayWidthPx(800) は 784 (landscape では mode ゲートで未使用の「導出だけのピン」)', () => {
+    // landscape では resultRowImageScale の mode ゲートにより本関数の
+    // 値は使われない。ここは導出式そのもの (800 − 8×2) のピンに留める。
+    expect(resultReplayEnPortraitMaxDisplayWidthPx(800)).toBe(784)
+  })
+
+  it('T280-P03: 発動セル (replay, en, portrait, 実寸 1257×195, 高さ 84, 幅 420) は 404/1257 にキャップされる', () => {
+    expect(
+      resultRowImageScale('replay', 'en', 'portrait', 1257, 195, 84, 420)
+    ).toBeCloseTo(404 / 1257, 12)
+  })
+
+  it('T280-P04: mode 違い (replay, en, landscape) は従来式 88/195 のまま', () => {
+    expect(
+      resultRowImageScale('replay', 'en', 'landscape', 1257, 195, 88, 800)
+    ).toBeCloseTo(88 / 195, 12)
+  })
+
+  it('T280-P05: language 違い (replay, ja, portrait, 実寸 864×218) は従来式 84/218 のまま', () => {
+    expect(
+      resultRowImageScale('replay', 'ja', 'portrait', 864, 218, 84, 420)
+    ).toBeCloseTo(84 / 218, 12)
+  })
+
+  it('T280-P06: kind 違い (retry, en, portrait) は幅広テクスチャ (2000×200) でも従来式 84/200 のまま縮めない', () => {
+    expect(
+      resultRowImageScale('retry', 'en', 'portrait', 2000, 200, 84, 420)
+    ).toBeCloseTo(84 / 200, 12)
+  })
+
+  it("T280-P07: kind 違い (yaml, en, portrait) は幅広テクスチャ (2000×200) でも従来式 84/200 のまま (kind 名は 'yaml' であり 'kifu' は isKifu フラグ側の概念)", () => {
+    expect(
+      resultRowImageScale('yaml', 'en', 'portrait', 2000, 200, 84, 420)
+    ).toBeCloseTo(84 / 200, 12)
+  })
+
+  it('T280-P08: 発動条件内 (replay, en, portrait, 540×200) でも表示幅 226.8 が上限以下なら従来式 84/200 のまま縮めない', () => {
+    const scale = resultRowImageScale(
+      'replay',
+      'en',
+      'portrait',
+      540,
+      200,
+      84,
+      420
+    )
+    expect(scale).toBeCloseTo(84 / 200, 12)
+    expect(540 * scale).toBeCloseTo(226.8, 8)
+    expect(540 * scale).toBeLessThanOrEqual(404)
+  })
+
+  it('T280-P09: 境界−1 (replay, en, portrait, 403×84, 高さ 84) は等倍 1 のまま', () => {
+    expect(
+      resultRowImageScale('replay', 'en', 'portrait', 403, 84, 84, 420)
+    ).toBe(1)
+  })
+
+  it('T280-P10: 境界ちょうど (replay, en, portrait, 404×84, 高さ 84) は等号では縮めず等倍 1 で、表示幅換算は 404', () => {
+    const scale = resultRowImageScale(
+      'replay',
+      'en',
+      'portrait',
+      404,
+      84,
+      84,
+      420
+    )
+    expect(scale).toBe(1)
+    expect(404 * scale).toBe(404)
+  })
+
+  it('T280-P11: 境界+1 (replay, en, portrait, 405×84, 高さ 84) は 404/405 にキャップされる', () => {
+    expect(
+      resultRowImageScale('replay', 'en', 'portrait', 405, 84, 84, 420)
+    ).toBeCloseTo(404 / 405, 12)
+  })
+
+  it('T280-P12: 実寸系の境界−1側 (replay, en, portrait, 937×195) は従来式 84/195 のまま (texH=195 では等号点 937.857… が整数にならない)', () => {
+    // 高さ基準の表示幅が 404 に一致する texW は 404 × 195/84 =
+    // 937.857… で整数ではないため、整数 texW の境界は 937 (従来式側) と
+    // 938 (キャップ側) の間に落ちる。
+    expect(
+      resultRowImageScale('replay', 'en', 'portrait', 937, 195, 84, 420)
+    ).toBeCloseTo(84 / 195, 12)
+  })
+
+  it('T280-P13: 実寸系の境界+側 (replay, en, portrait, 938×195) は 404/938 にキャップされる', () => {
+    expect(
+      resultRowImageScale('replay', 'en', 'portrait', 938, 195, 84, 420)
+    ).toBeCloseTo(404 / 938, 12)
+  })
+
+  it('T280-P14: 代表セル (retry, ja, landscape, 2000×200) と (yaml, ja, portrait, 2000×200) はいずれも従来式のまま', () => {
+    expect(
+      resultRowImageScale('retry', 'ja', 'landscape', 2000, 200, 88, 800)
+    ).toBeCloseTo(88 / 200, 12)
+    expect(
+      resultRowImageScale('yaml', 'ja', 'portrait', 2000, 200, 84, 420)
+    ).toBeCloseTo(84 / 200, 12)
+  })
+
+  it('T280-P15: mode ゲート検出 (replay, en, landscape, 2000×195) は従来式 88/195 のまま (モードゲートが壊れると落ちる)', () => {
+    // 高さ基準の表示幅は 2000 × 88/195 ≈ 902.6 で、landscape の導出上限
+    // 784 を超える。mode ゲート (mode !== 'portrait') が壊れてキャップが
+    // landscape にも効くと 784/2000 ≈ 0.392 になり、この期待値と
+    // 食い違って落ちる (P04 は実寸テクスチャでは上限に対して非拘束で
+    // ゲートを検出できないため、この幅広テクスチャで検出する)。
+    expect(
+      resultRowImageScale('replay', 'en', 'landscape', 2000, 195, 88, 800)
+    ).toBeCloseTo(88 / 195, 12)
   })
 })

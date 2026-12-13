@@ -66,7 +66,6 @@ import { spawnNextBlock } from './game/spawn'
 import {
   buildGameStateFromProblem,
   makeProblemKifu,
-  parseProblem,
   problemGoalLabelKey,
   serializeProblemKifu,
   type ProblemBuild,
@@ -915,60 +914,17 @@ async function bootstrap(): Promise<void> {
   // --------------------------------------------------------------------
   // 問題パネルとリンク開始 (Issue #169、入口は Issue #187 で問題段へ)
   // --------------------------------------------------------------------
-  // パネルはタイトル画面の問題段での問題開始 (フォーム指定 / URL・
-  // JSON の貼り付け) と、プレイ中のシード表示・コピー、共有リンクの
+  // パネルはタイトル画面の問題段での問題開始 (単一エディタ、
+  // Issue #267) と、プレイ中のシード表示・コピー、共有リンクの
   // コピーを担う最小 UI (DOM)。起動直後はタイトルのメイン段なので
-  // フォームは出さない。開始は全て URL 開始と同じ startProblem +
+  // エディタは出さない。開始は全て URL 開始と同じ startProblem +
   // verifyStartedProblem の経路を通る (並行する開始経路は作らない)。
   problemPanel = initProblemPanel({
-    // 人数行の読み取り専用表示用 (Issue #223)。
+    // フォーム入場時の versus 初期化用 (Issue #223 / #267)。
     getProblemPlayers: () => titleScene.getProblemPlayers(),
-    onStartProblemForm: values => {
-      // フォームの指定から URL 形式と等価の問題定義を組み立てる。
-      // 既定値は URL 開始の既定と同一 (パネル側 PROBLEM_FORM_DEFAULTS)
-      // なので、シードだけ入れた場合は旧シード開始と同じセッション
-      // (5×10 / make777 / scoreAttack / シングル / easy) になる。
-      let goal: ProblemDefinition['goal']
-      if (values.goal === 'scoreWithinMoves') {
-        if (
-          !Number.isSafeInteger(values.goalScore) ||
-          values.goalScore <= 0 ||
-          !Number.isSafeInteger(values.goalMoves) ||
-          values.goalMoves <= 0
-        ) {
-          console.error(
-            '[amanuma] invalid problem form: goalScore and goalMoves must be positive integers'
-          )
-          return
-        }
-        goal = {
-          type: 'scoreWithinMoves',
-          targetScore: values.goalScore,
-          maxMoves: values.goalMoves,
-        }
-      } else {
-        goal = { type: values.goal }
-      }
-      const problem: ProblemDefinition = {
-        version: 1,
-        id: `problem-${values.seed}`,
-        cols: 5,
-        rows: 10,
-        seed: values.seed,
-        goal,
-        mode: values.mode,
-        // 人数はフォームの値ではなく、問題段 players フェーズの
-        // 一級の選択 (Issue #223) が正本。貼り付け開始はこの値を
-        // 使わず、貼られた指定の versus が優先される。
-        versus: titleScene.getProblemPlayers() === 'versus',
-        difficulty: values.difficulty,
-        garbage: values.garbage,
-      }
+    onStartProblem: problem => {
       startProblem(sessionFromProblem(problem))
       verifyStartedProblem(problem)
-    },
-    onStartPaste: (text: string) => {
-      startProblemFromPaste(text)
     },
     // 共有リンクで完全に表現できる (純シード) 問題のときだけリンクを
     // 作る (Issue #169 レビュー SHOULD-5)。盤面 / 明示配布列つきの
@@ -1442,56 +1398,9 @@ async function bootstrap(): Promise<void> {
   }
 
   /**
-   * 貼り付けテキストから問題を開始する (Issue #187)。
-   *
-   * 貼り付けは一級の入力: 問題 URL (全体・クエリ文字列・パラメータ列)
-   * でも問題 JSON でも、そのまま貼って開始できる。解釈は既存の
-   * パーサを再利用する — URL / クエリらしき入力は
-   * parseProblemFromSearch、JSON は parseProblem。どちらでも解釈
-   * できなければ開始しない (console.error のみ、従来のエラー経路と
-   * 同じ)。問題パラメータを含むが不正なリンクは JSON へフォール
-   * バックせず、そのままエラーにする。
-   */
-  function startProblemFromPaste(text: string): void {
-    const trimmed = text.trim()
-    if (trimmed.length === 0) return
-    if (!trimmed.startsWith('{')) {
-      // URL 全体からはクエリ部分を取り出す。クエリ文字列 / パラメータ
-      // 列そのものはそのまま parseProblemFromSearch へ渡せる形にする。
-      let search: string | null = null
-      try {
-        search = new URL(trimmed).search
-      } catch {
-        const q = trimmed.indexOf('?')
-        if (q >= 0) search = trimmed.slice(q)
-        else if (trimmed.includes('=')) search = `?${trimmed}`
-      }
-      if (search !== null) {
-        const linked = parseProblemFromSearch(search)
-        if (linked !== null) {
-          if (!linked.ok) {
-            console.error('[amanuma] invalid problem link:', linked.error)
-            return
-          }
-          startProblem(linked.session)
-          verifyStartedProblem(linked.session.problem)
-          return
-        }
-      }
-    }
-    const parsed = parseProblem(trimmed)
-    if (!parsed.ok) {
-      console.error('[amanuma] invalid problem text:', parsed.error)
-      return
-    }
-    startProblem(sessionFromProblem(parsed.value))
-    verifyStartedProblem(parsed.value)
-  }
-
-  /**
    * 問題セッションを開始する (Issue #169)。
    *
-   * リンク開始・問題段のフォーム開始・貼り付け開始の共通入口。
+   * リンク開始・問題段のエディタ開始の共通入口。
    * セッション設定は問題指定が完全に決めるため、選択段のモード /
    * 難易度は問題開始には適用されない (Issue #187)。
    * 対戦では両プレイヤーに独立した同一ビルド (同じ初期盤面・同じ
@@ -1713,7 +1622,7 @@ async function bootstrap(): Promise<void> {
       moves: opts.moves,
       info: opts.info,
       soundManager: sound,
-      // 棋譜 (Issue #168): 記録がある結果だけダウンロード / リプレイ行を出す。
+      // 棋譜 (Issue #168): 記録がある結果だけダウンロード / リプレイ再生行を出す。
       ...(kifu !== null ? kifuActionsFor(kifu) : {}),
       onRestart: () => {
         // 問題セッション中は同じ問題を再構築してやり直す (Issue #169)。

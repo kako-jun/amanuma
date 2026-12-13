@@ -7,11 +7,14 @@
  *   ラベル固定・スラッシュ複合行の廃止・ニキシー管表示
  *   (`ResultInfoDisplay`)。詳細は同ファイルのヘッダ参照。
  * - 操作要素はタイトルメインメニューとそっくり (Issue #226 / #228):
- *   「もう一度」「棋譜」「リプレイ」はメイン段と
+ *   「もう一度」「棋譜」「リプレイ再生」はメイン段と
  *   同じ生成画像 (MENU スタイル) の行として 1 つの縦スタックに統一し、
  *   右下・右寄せ・メイン段と同じ表示高さ・行ピッチで並べる
- *   (枠・センタリング・横並びは持たない)。画像が読めない環境では
- *   共有スタイルのテキスト (OPERABLE_FONT_SIZE_PX) へフォールバックする。
+ *   (枠・センタリング・横並びは持たない)。唯一の例外はリプレイ行の
+ *   EN × 縦のみ (Issue #280): 縦ビューからはみ出すため表示幅上限で
+ *   スケールをキャップする (`resultRowImageScale` 参照)。画像が
+ *   読めない環境では共有スタイルのテキスト
+ *   (OPERABLE_FONT_SIZE_PX) へフォールバックする。
  * - 「タイトルへ」は戻りナビゲーション級 (Issue #235、ユーザーの
  *   指示「タイトルへ はもどると同じ扱いで左上でいいのでは」):
  *   右下スタックには含めず、左上に BackButton 扱い (20px 例外サイズ、
@@ -48,6 +51,7 @@ import {
   backNavPosition,
   resultLayout,
   resultRowCenterY,
+  TITLE_MENU_RIGHT_MARGIN_PX,
   type LayoutMode,
   type ResultLayout,
 } from './layout'
@@ -55,6 +59,7 @@ import { BackButton, TITLE_BACK_BUTTON_OPTIONS } from './BackButton'
 import {
   getResultHeadingTexture,
   getResultRowTexture,
+  resultRowInkShiftPx,
   type ResultHeadingKind,
   type ResultRowKind,
 } from '../assets/plates'
@@ -95,7 +100,7 @@ export interface ResultSceneOptions {
   /**
    * 棋譜 (Issue #168) の任意アクション。いずれかが渡された場合だけ、
    * アクション行の下に画像行として表示する (棋譜が無い結果では
-   * 行自体を出さない)。キーボードは 1 = YAML / 2 = リプレイ。
+   * 行自体を出さない)。キーボードは 1 = YAML / 2 = リプレイ再生。
    */
   onKifuYaml?: () => void
   onReplay?: () => void
@@ -160,6 +165,55 @@ export function resultRowTextAlpha(
 ): number {
   if (!inputActive) return RESULT_DISABLED_TEXT_ALPHA
   return isKifuRow ? KIFU_ROW_ALPHA : 1
+}
+
+/**
+ * リプレイ行 (EN × portrait) の表示幅上限 [px] (Issue #280)。
+ *
+ * 行は右端が `rowsRightX` (= ビュー右端 − {@link TITLE_MENU_RIGHT_MARGIN_PX})
+ * にアンカーされるため、左端に同じマージンぶんのクリアランスを残すには
+ * 表示幅は `viewW − 右マージン − 左クリアランス` 以下でなければならない。
+ * 左クリアランスも右マージンと同じ {@link TITLE_MENU_RIGHT_MARGIN_PX} (8px)
+ * とするので、portrait (viewW 420) では 420 − 8 − 8 = 404px になる。
+ * 404 を直接書かず、レイアウト値 (viewW とマージン定数) から導出する。
+ */
+export function resultReplayEnPortraitMaxDisplayWidthPx(viewW: number): number {
+  return viewW - TITLE_MENU_RIGHT_MARGIN_PX * 2
+}
+
+/**
+ * 操作行画像の表示スケール (Issue #228、Issue #280 で例外追加)。
+ *
+ * 原則は全行一律に表示高さ基準: `menuImageHeight / texHeight`
+ * (landscape 88 / portrait 84)。唯一の例外がリプレイ行の EN × portrait
+ * (Issue #280、Issue #252 の「はみ出して邪魔な面だけ、その場合に限り
+ * 必要最小限に縮める」ルール): EN リプレイテクスチャ
+ * (menu-result-en-replay.png、1257×195) は高さ基準では表示幅
+ * 1257 × 84/195 ≈ 541.5px になり、420px の portrait ビューの左端から
+ * ≈129.5px はみ出してラベルが切れる。その場合だけ表示幅が
+ * {@link resultReplayEnPortraitMaxDisplayWidthPx} (portrait では 404px)
+ * を超えないようスケールをキャップする (現テクスチャでは
+ * 404/1257 ≈ 0.3214、表示高さ ≈62.7px)。それ以外の行・言語・向きは
+ * 従来式のまま (計算結果も従来と等価)。
+ * テキストフォールバック経路は対象外 (画像行だけの計測に基づく例外)。
+ */
+export function resultRowImageScale(
+  kind: ResultRowKind,
+  language: Language,
+  mode: LayoutMode,
+  texWidth: number,
+  texHeight: number,
+  menuImageHeight: number,
+  viewW: number
+): number {
+  const heightScale = menuImageHeight / texHeight
+  if (kind !== 'replay' || language !== 'en' || mode !== 'portrait') {
+    return heightScale
+  }
+  return Math.min(
+    heightScale,
+    resultReplayEnPortraitMaxDisplayWidthPx(viewW) / texWidth
+  )
 }
 
 interface RowEntry {
@@ -550,12 +604,15 @@ export class ResultScene extends Container {
     const navPos = backNavPosition(layout.viewW, layout.viewH)
     this.titleButton.x = navPos.x
     this.titleButton.y = navPos.y
-    // 操作行は全行 (もう一度 → 棋譜 → リプレイ) が
+    // 操作行は全行 (もう一度 → 棋譜 → リプレイ再生) が
     // 1 つの縦スタック (Issue #226 / #228): 右端 = rowsRightX、
     // 最下行の下端 = rowsBottomY (行数によらず固定、Issue #224 の
     // 不変条件)。各行の中心は resultRowCenterY が最下行から逆算する。
     // 画像はメイン段と同じ表示高さ (menuImageHeight 相当: landscape
-    // 88 / portrait 84) へスケールする。
+    // 88 / portrait 84) へスケールする。例外はリプレイ行の EN ×
+    // portrait のみ (Issue #280): 表示幅上限でキャップする
+    // (`resultRowImageScale` 参照)。行の x / y / ピッチ / hitArea は
+    // 例外でも変えない。
     const menuImageHeight = mode === 'portrait' ? 84 : 88
     for (let i = 0; i < this.rows.length; i++) {
       const entry = this.rows[i]
@@ -570,9 +627,24 @@ export class ResultScene extends Container {
       if (entry.sprite) {
         const tex = entry.sprite.texture
         if (tex.width > 0 && tex.height > 0) {
-          const scale = menuImageHeight / tex.height
+          const scale = resultRowImageScale(
+            entry.kind,
+            this.language,
+            mode,
+            tex.width,
+            tex.height,
+            menuImageHeight,
+            layout.viewW
+          )
           entry.sprite.scale.set(scale)
           entry.displayWidth = tex.width * scale
+          // Issue #272: タイトルメイン段と同じインク補正 (キャンバス
+          // 右端ではなくインク右端を両言語で揃える、和文は 0)。
+          entry.sprite.x = resultRowInkShiftPx(
+            this.language,
+            entry.kind,
+            menuImageHeight
+          )
         }
       }
     }
@@ -638,7 +710,9 @@ export class ResultScene extends Container {
       return
     }
     const menuImageHeight = this.layoutMode === 'portrait' ? 84 : 88
-    const right = hovered.node.x
+    // Issue #272: 下線の右端はインク補正でずれたキャンバス右端
+    // (node.x + sprite.x) に合わせる。
+    const right = hovered.node.x + (hovered.sprite?.x ?? 0)
     const y = hovered.node.y + menuImageHeight * 0.34
     this.underline.clear()
     this.underline

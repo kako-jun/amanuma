@@ -30,12 +30,13 @@
  *   Issue #201 で「はじめる」だけは行群から切り離す: 直前に追加
  *   間隔 (layout.ts の SETUP_START_GAP_PX) が入り、常時淡いシアン +
  *   グローの専用スタイル (menuStartStyle) を持つ。同 Issue で
- *   モード / 難易度行は中央寄せをやめて左端固定にし、値の語が
- *   変わってもラベルが動かないようにした。
+ *   モード / 難易度行は中央寄せをやめた (当初は左端固定; Issue #272
+ *   で右端固定へ改定した。詳細は下記のアンカー定数の注記参照)。
  * - 問題段 (Issue #187): メイン段の「問題」行は問題開始の入口で、
  *   問題 URL を開く外部経路のゲーム内版である。選ぶと問題段へ進み、
- *   問題パネル (DOM) が問題開始フォーム (指定フィールド + URL /
- *   JSON の貼り付け) を問題段の間だけ表示する。メイン段・選択段では
+ *   問題パネル (DOM) が問題開始エディタ (指定フィールドと JSON は
+ *   1 つの問題指定の 2 つのビューで、「はじめる」で開始する) を
+ *   問題段の間だけ表示する。メイン段・選択段では
  *   問題フォームは出ない。問題開始は問題指定がセッションを完全に
  *   決めるため、選択段のモード / 難易度は問題開始には適用されない。
  *   シードだけの指定も、他を既定のままにした問題開始としてこの
@@ -96,6 +97,8 @@ import {
   getTitleLogoTexture,
   getTitleMenuTexture,
   getTitleRoomTexture,
+  setupStartInkShiftPx,
+  titleMenuInkShiftPx,
   type TitleMenuKind,
 } from '../assets/plates'
 import { getLanguage, type Language } from '../lib/language'
@@ -258,26 +261,22 @@ const menuBackBaseStyle = clickableTextStyle(20)
 const menuBackHoverStyle = clickableHoverTextStyle(20)
 
 /**
- * モード行ラベルの左端 x [px] (行中心 = ノード原点基準、Issue #201)。
+ * モード / 難易度行のアンカー (Issue #272 で Issue #201 を改定)。
  *
- * モード / 難易度行は中央寄せをやめ、左端をこの位置に固定する
- * (anchor.x = 0)。値の語 (タイムアタック / やさしい 等) が変わっても
- * 接頭辞も値の左端も動かないため、ラベルがガクガクしない (Issue #201
- * の不変条件は Issue #228 でも維持する)。
- *
- * Issue #228 で文字サイズが OPERABLE_FONT_SIZE_PX (50px) になった
- * ため、最長ラベル「モード：タイムアタック」(全角 11 字 ≈ 550px) が
- * 行バンド (620px) の内側に収まるよう、左端はバンド左端 + 40px の
- * 位置 (-310 + 40 = -270) に置く。難易度行も同じ左端で揃える。
- * これは landscape の値であり、portrait では Issue #252 のスコープ
- * 例外 (下記) が優先する。
+ * Issue #201 以来、モード / 難易度行は「値の語が変わっても左端が
+ * 動かない」よう左端固定 (anchor.x = 0、バンド左端 + 40px) だった。
+ * 和文では値の語の幅がほぼ均一 (モード行 549.0 / 550.0px) なため
+ * 左端固定でも右端はほぼ揃って見えたが、英語では値の語の幅が
+ * 大きく違う (MODE: TIME ATTACK 494.7px / SCORE ATTACK 538.9px、
+ * DIFFICULTY: EASY 425.7px / NORMAL 517.3px / HARD 443.3px) ため、
+ * 右端が最大 154px もマージンから引っ込み「右下メニューが右寄せに
+ * なっていない」と読めた (Issue #272 のユーザー指摘)。そのため
+ * 本 Issue で右端固定 (anchor (1, 0.5)、x = +バンド半幅 =
+ * 「はじめる」行と同じ配置) へ改定する: 値の語が変わると左端
+ * (接頭辞の位置) は動くが、右端は setupRightX の線で常に揃う。
+ * Issue #201 の「接頭辞・値の左端は動かない」不変条件は本改定で
+ * 廃止する (DESIGN.md §3 に記録)。
  */
-const SETUP_MODE_LABEL_LEFT_X = -270
-/**
- * 難易度行ラベルの左端 x [px] (行中心基準、Issue #201 / #228)。
- * モード行と同じ左端で揃える ({@link SETUP_MODE_LABEL_LEFT_X} 参照)。
- */
-const SETUP_DIFFICULTY_LABEL_LEFT_X = -270
 
 /**
  * portrait 選択段のモード / 難易度行の文字サイズ [px] (Issue #252)。
@@ -298,26 +297,12 @@ const SETUP_DIFFICULTY_LABEL_LEFT_X = -270
  * 収まる最大の整数サイズは 36px (en でも 388.0px で収まる)。
  * 難易度行の最長は ja「難易度：むずかしい」(450.0px @50px → 324.0px)
  * / en「DIFFICULTY: NORMAL」(517.3px → 372.4px) で、同じ 36px で
- * 収まるため 2 行とも同サイズに揃える。
+ * 収まるため 2 行とも同サイズに揃える。Issue #272 で右端固定に
+ * 改定した後も、収まる条件 (ラベル幅 ≤ 404px) と本サイズは
+ * そのまま成り立つ (右端固定では左端 = 202 − ラベル幅 であり、
+ * 最長でも −194 で画面内マージン −202 の内側に収まる)。
  */
 const SETUP_LABEL_PORTRAIT_FONT_SIZE_PX = 36
-
-/**
- * portrait 時のモード行ラベルの左端 x [px] (行中心基準、Issue #252)。
- *
- * portrait のノード x は setupRightX (202) − バンド半幅 (310) =
- * −108。ラベルの実左端が画面左端 (−210) + 8px マージン = −202 に
- * 来るよう、text.x = −202 − (−108) = −94 とする。左端固定である
- * ことは landscape と同じで、値の語が変わっても動かない
- * (Issue #201 の不変条件は portrait でも維持する)。
- */
-const SETUP_MODE_LABEL_LEFT_X_PORTRAIT = -94
-/**
- * portrait 時の難易度行ラベルの左端 x [px] (行中心基準、Issue #252)。
- * モード行と同じ左端で揃える
- * ({@link SETUP_MODE_LABEL_LEFT_X_PORTRAIT} 参照)。
- */
-const SETUP_DIFFICULTY_LABEL_LEFT_X_PORTRAIT = -94
 
 /** portrait 選択段のモード / 難易度行専用のスタイル対 (Issue #252)。 */
 const menuPortraitBaseStyle = clickableTextStyle(
@@ -395,7 +380,7 @@ export class TitleScene extends Container {
   private layout: TitleLayout = titleLayout(VIEW_W, VIEW_H)
   /**
    * 現在のレイアウトが portrait か (Issue #252)。
-   * 選択段のモード / 難易度行のスコープ例外 (縮小スタイルと左端) の
+   * 選択段のモード / 難易度行のスコープ例外 (縮小スタイル) の
    * 適用判定に使う。`applyLayout` がレイアウトのたびに更新する。
    */
   private setupPortrait = false
@@ -606,8 +591,8 @@ export class TitleScene extends Container {
     }
     // 選択段の行は Issue #224 で右下へ移った: 行バンド (ヒット幅
     // SETUP_ROW_BAND_WIDTH_PX) の右端を setupRightX に揃え、ノード
-    // 原点はバンド中心に置く (ラベルの左端固定オフセットはバンド
-    // 基準で不変)。
+    // 原点はバンド中心に置く (ラベルは Issue #272 で全行右端固定、
+    // バンド右端に右端が一致する)。
     // 「はじめる」直前の追加間隔 (Issue #201) を含む行位置は構築時と
     // 同じ setupRowCenterY で引く。「もどる」行だけは行スタックから
     // 外し、左上の独立要素として titleBackPosition に置く。
@@ -621,26 +606,21 @@ export class TitleScene extends Container {
       entry.node.x = layout.setupRightX - SETUP_ROW_BAND_HALF_WIDTH_PX
       entry.node.y = entry.centerY
       // Issue #252: portrait ではモード / 難易度行だけスコープ例外
-      // (36px + 左端 −94) を適用し、landscape では従来の 50px +
-      // 左端 −270 へ戻す。左端はどちらの向きでも値の語に依らず固定
-      // (Issue #201)。スタイルは hover 状態に合わせて選び直す。
+      // (36px) を適用し、landscape では従来の 50px へ戻す。
+      // Issue #272: 両向きとも右端固定 (anchor (1, 0.5)、
+      // x = +バンド半幅) で text.x は向きに依らないため、ここでは
+      // スタイルだけを hover 状態に合わせて選び直す。
       if (
         entry.text &&
         (entry.setupRole === 'mode' || entry.setupRole === 'difficulty')
       ) {
-        entry.text.x = this.setupPortrait
-          ? entry.setupRole === 'mode'
-            ? SETUP_MODE_LABEL_LEFT_X_PORTRAIT
-            : SETUP_DIFFICULTY_LABEL_LEFT_X_PORTRAIT
-          : entry.setupRole === 'mode'
-            ? SETUP_MODE_LABEL_LEFT_X
-            : SETUP_DIFFICULTY_LABEL_LEFT_X
         entry.text.style = this.setupRowStyle(entry.setupRole, entry.hovered)
       }
       // 「はじめる」画像行 (Issue #228) はメイン段の画像行と同寸に
       // 揃えるため、placeMenuImageEntry と同じ計算で現在の向きの
       // menuImageHeight へ再スケールする (スプライトの右端オフセット
-      // spriteRightOffsetPx はバンド半幅で向きに依らないため不変。
+      // spriteRightOffsetPx はバンド半幅 + インク補正ずらしで、
+      // 再スケールに合わせて下で引き直す。
       // hover 下線は displayWidth と layout.menuImageHeight から
       // 引かれるので、この追随で位置も揃う)。
       if (entry.sprite) {
@@ -649,6 +629,14 @@ export class TitleScene extends Container {
           const scale = layout.menuImageHeight / tex.height
           entry.sprite.scale.set(scale)
           entry.displayWidth = tex.width * scale
+          // Issue #272: インク補正ずらしは表示高さで変わるため、
+          // 再スケールに合わせて引き直す (下線の右端も追随)。
+          const shift = setupStartInkShiftPx(
+            this.language,
+            layout.menuImageHeight
+          )
+          entry.sprite.x = SETUP_ROW_BAND_HALF_WIDTH_PX + shift
+          entry.spriteRightOffsetPx = SETUP_ROW_BAND_HALF_WIDTH_PX + shift
         }
       }
       entry.hitArea.x = -SETUP_ROW_BAND_HALF_WIDTH_PX
@@ -715,6 +703,18 @@ export class TitleScene extends Container {
         const scale = layout.menuImageHeight / tex.height
         entry.sprite.scale.set(scale)
         entry.displayWidth = tex.width * scale
+        // Issue #272: キャンバス右端ではなくインク (文字の芯) の右端が
+        // 両言語で同じ線に来るよう、言語別アセットのインク余白の
+        // 差分だけスプライトをずらす (和文は基準で 0、従来通り)。
+        // hover 下線の右端 (spriteRightOffsetPx) もキャンバス右端に
+        // 合わせて同じ量だけ追随させる。
+        const shift = titleMenuInkShiftPx(
+          this.language,
+          entry.action as TitleMenuKind,
+          layout.menuImageHeight
+        )
+        entry.sprite.x = shift
+        entry.spriteRightOffsetPx = shift
       }
     }
   }
@@ -776,6 +776,14 @@ export class TitleScene extends Container {
             const scale = this.layout.menuImageHeight / tex.height
             entry.sprite.scale.set(scale)
             entry.displayWidth = tex.width * scale
+            // Issue #272: 言語差し替え時はインク補正も新しい言語で
+            // 引き直す (下線の右端も追随)。
+            const shift = setupStartInkShiftPx(
+              next,
+              this.layout.menuImageHeight
+            )
+            entry.sprite.x = SETUP_ROW_BAND_HALF_WIDTH_PX + shift
+            entry.spriteRightOffsetPx = SETUP_ROW_BAND_HALF_WIDTH_PX + shift
           } else {
             entry.displayWidth = 0
           }
@@ -1043,9 +1051,10 @@ export class TitleScene extends Container {
           .stroke({ color: UI_SECONDARY, alpha: 0.9, width: 1 })
       } else if (hovered.text) {
         const w = hovered.text.width
-        // 下線はテキストの実左端から引く: 中央寄せ行 (anchor.x = 0.5)
-        // でも左端固定行 (モード / 難易度、anchor.x = 0、Issue #201)
-        // でも、左端 = node.x + text.x − anchor.x × w で共通に求まる。
+        // 下線はテキストの実左端から引く: 右寄せ行 (モード /
+        // 難易度 / はじめる、anchor.x = 1、Issue #272) でも左上の
+        // 「もどる」(anchor.x = 0) でも、左端 = node.x + text.x −
+        // anchor.x × w で共通に求まる。
         const left = hovered.node.x + hovered.text.x - hovered.text.anchor.x * w
         // 下線の縦位置は文字サイズに比例させる: 50px 行 (Issue #228)
         // は +34、「もどる」(20px、例外サイズ) は従来の +17。
@@ -1282,14 +1291,13 @@ export class TitleScene extends Container {
    * (Issue #201、{@link menuStartStyle}) を使い、hover の有無で
    * スタイルが変わらない。
    *
-   * モード / 難易度行は値の語が変わるたびに全体が再センタリングして
-   * ガクガクするのを防ぐため (Issue #201)、中央寄せではなく左端固定
-   * (anchor.x = 0、x = SETUP_MODE_LABEL_LEFT_X /
-   * SETUP_DIFFICULTY_LABEL_LEFT_X) にする。接頭辞 (「モード：」/
-   * 「難易度：」) の幅は不変なので、値の左端も固定される。
-   * portrait では Issue #252 の例外 (36px、左端は
-   * SETUP_MODE_LABEL_LEFT_X_PORTRAIT 等) を `applyLayout` が適用する
-   * (構築時は landscape 既定で作り、向きの確定後に差し替える)。
+   * モード / 難易度行は Issue #272 で「はじめる」と同じ右寄せにした
+   * (anchor (1, 0.5)、x = +SETUP_ROW_BAND_HALF_WIDTH_PX で右端が
+   * バンド右端 = setupRightX に一致する)。Issue #201 の左端固定は
+   * 英語で右端が大きく引っ込むため廃止した (定数コメント参照)。
+   * portrait では Issue #252 の例外 (36px) を `applyLayout` が
+   * スタイルだけ差し替える (構築時は landscape 既定で作り、向きの
+   * 確定後に差し替える)。
    * 「はじめる」は値を持たない固定語のため、Issue #226 でタイトル
    * メインメニューと同じ右寄せにした (anchor (1, 0.5)、
    * x = +SETUP_ROW_BAND_HALF_WIDTH_PX で行バンドの右端 = setupRightX
@@ -1323,11 +1331,10 @@ export class TitleScene extends Container {
         })
     if (text) {
       if (role === 'mode' || role === 'difficulty') {
-        text.anchor.set(0, 0.5)
-        text.x =
-          role === 'mode'
-            ? SETUP_MODE_LABEL_LEFT_X
-            : SETUP_DIFFICULTY_LABEL_LEFT_X
+        // Issue #272: 右寄せ (「はじめる」と同じ配置)。右端が
+        // バンド右端 (= setupRightX) に一致する。
+        text.anchor.set(1, 0.5)
+        text.x = SETUP_ROW_BAND_HALF_WIDTH_PX
       } else if (role === 'back') {
         // 「もどる」は Issue #224 で行スタックから外れた左上の独立要素:
         // ノード原点 (= 行の左端) から左端固定アンカーで右へ伸びる。
@@ -1351,7 +1358,11 @@ export class TitleScene extends Container {
       sprite = new Sprite(startTexture)
       sprite.anchor.set(1, 0.5)
       // 右端 = バンド右端 (テキストフォールバックと同じ配置)。
-      sprite.x = SETUP_ROW_BAND_HALF_WIDTH_PX
+      // Issue #272: メイン段と同じインク補正もここで効かせる
+      // (キャンバス右端ではなくインク右端を両言語で揃える)。
+      sprite.x =
+        SETUP_ROW_BAND_HALF_WIDTH_PX +
+        setupStartInkShiftPx(this.language, this.layout.menuImageHeight)
       sprite.y = 0
       const scale = this.layout.menuImageHeight / startTexture.height
       sprite.scale.set(scale)
@@ -1386,7 +1397,10 @@ export class TitleScene extends Container {
           (this.layout.menuImageHeight / startTexture!.height)
         : 0,
       setupRole: role,
-      spriteRightOffsetPx: sprite ? SETUP_ROW_BAND_HALF_WIDTH_PX : 0,
+      spriteRightOffsetPx: sprite
+        ? SETUP_ROW_BAND_HALF_WIDTH_PX +
+          setupStartInkShiftPx(this.language, this.layout.menuImageHeight)
+        : 0,
     }
     target.push(entry)
     this.addChild(node)
