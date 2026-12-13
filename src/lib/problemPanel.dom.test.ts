@@ -27,16 +27,14 @@ import {
 
 describe('problemPanel 実 DOM (Issue #187)', () => {
   let handlers: ProblemPanelHandlers & {
-    onStartProblemForm: ReturnType<typeof vi.fn>
-    onStartPaste: ReturnType<typeof vi.fn>
+    onStartProblem: ReturnType<typeof vi.fn>
   }
   let panel: ProblemPanel
 
   beforeEach(() => {
     document.body.innerHTML = ''
     handlers = {
-      onStartProblemForm: vi.fn(),
-      onStartPaste: vi.fn(),
+      onStartProblem: vi.fn(),
       getShareUrl: () => 'https://example.test/?problem=1&seed=abc123',
       getSeed: () => 'abc123',
       getVerificationLabel: () => '解あり検証済み',
@@ -139,9 +137,9 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     selects[1].value = 'timeAttack'
     selects[2].value = 'hard'
     button('問題を開始').click()
-    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
     // 人数はフォーム値に含まれない (Issue #223: players フェーズの選択が正本)。
-    expect(handlers.onStartProblemForm).toHaveBeenCalledWith({
+    expect(handlers.onStartProblem).toHaveBeenCalledWith({
       seed: 'my-seed-42',
       goal: 'make777',
       goalScore: 500,
@@ -153,7 +151,7 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
 
     seed.value = '   '
     button('問題を開始').click()
-    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
   })
 
   it('P187-PNL-05: 目標を scoreWithinMoves にすると目標スコア・手数上限の行が出て、数値が渡る', () => {
@@ -167,7 +165,7 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     goalScore.value = '1200'
     goalMoves.value = '7'
     button('問題を開始').click()
-    expect(handlers.onStartProblemForm).toHaveBeenCalledWith(
+    expect(handlers.onStartProblem).toHaveBeenCalledWith(
       expect.objectContaining({
         seed: 's1',
         goal: 'scoreWithinMoves',
@@ -185,12 +183,12 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     const url = 'https://example.test/?problem=1&seed=s1&goal=make777'
     textarea.value = `  ${url}  `
     button('貼り付けで開始').click()
-    expect(handlers.onStartPaste).toHaveBeenCalledTimes(1)
-    expect(handlers.onStartPaste).toHaveBeenCalledWith(url)
+    expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartProblem).toHaveBeenCalledWith(url)
 
     textarea.value = '   '
     button('貼り付けで開始').click()
-    expect(handlers.onStartPaste).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
   })
 
   it('P187-PNL-09: シードだけ入れて他は既定のまま開始すると、旧シード開始と等価な指定一式 (make777 / scoreAttack / easy / お邪魔 off、人数はフォーム外) が渡る', () => {
@@ -198,8 +196,8 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     const { seed } = formControls()
     seed.value = 'bare-seed-1'
     button('問題を開始').click()
-    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
-    expect(handlers.onStartProblemForm).toHaveBeenCalledWith({
+    expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartProblem).toHaveBeenCalledWith({
       seed: 'bare-seed-1',
       goal: 'make777',
       goalScore: 500,
@@ -224,8 +222,8 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     garbage.checked = true
     seed.value = 'g1'
     button('問題を開始').click()
-    expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
-    expect(handlers.onStartProblemForm).toHaveBeenCalledWith(
+    expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
+    expect(handlers.onStartProblem).toHaveBeenCalledWith(
       expect.objectContaining({
         seed: 'g1',
         goal: 'clearTargets',
@@ -262,8 +260,7 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
   it('P187-PNL-08: game で refresh() するとシード表示が現在の getSeed() の値へ更新される', () => {
     let seed: string | null = 'first'
     const p2 = initProblemPanel({
-      onStartProblemForm: vi.fn(),
-      onStartPaste: vi.fn(),
+      onStartProblem: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => seed,
     })
@@ -298,8 +295,7 @@ function makeHandlers(
   overrides: Partial<ProblemPanelHandlers> = {}
 ): ProblemPanelHandlers {
   return {
-    onStartProblemForm: vi.fn(),
-    onStartPaste: vi.fn(),
+    onStartProblem: vi.fn(),
     getShareUrl: () => SHARE_URL,
     getSeed: () => 'abc123',
     ...overrides,
@@ -468,8 +464,7 @@ describe('problemPanel DOM (Issue #203)', () => {
 
   function stubHandlers() {
     return {
-      onStartProblemForm: vi.fn(),
-      onStartPaste: vi.fn(),
+      onStartProblem: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
       // main.ts と同じ流儀: 現在の言語の検証済みマーカーを返す。

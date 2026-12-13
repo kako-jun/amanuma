@@ -7,17 +7,23 @@
  * クリック可能テキストの共有スタイル (太ゴシック・白・シアングロー、
  * 枠なし) に統一した)。
  *
- * - タイトル画面の問題段 (Issue #187): 問題開始フォーム。問題 URL を
- *   開く外部経路のゲーム内版であり、指定と開始の意味論は URL 開始と
- *   同一。入力方法は 2 つあり、どちらも同じ 1 つの問題指定を表す:
- *   (a) フォームフィールド (シード / 目標 / モード / 難易度 /
- *   お邪魔。人数はフィールドではなく読み取り専用行、後述) で
- *   指定を組み立てる、(b) 問題 URL (またはその
- *   クエリ文字列) か問題 JSON をそのまま貼り付ける。開始ボタンは
- *   入力方法ごとに分かれており (「問題を開始」/「貼り付けで開始」)、
- *   どちらの指定で始めるかは押したボタンで一意に決まる。シードだけ入れて他を既定のまま
- *   にするのも、このフォームによる問題開始である (シード開始という
- *   特別な機能は無い)。タイトル画面のメイン段・選択段ではフォームは
+ * - タイトル画面の問題段 (Issue #187、単一エディタ化は Issue #267):
+ *   問題開始エディタ。問題 URL を開く外部経路のゲーム内版であり、
+ *   指定と開始の意味論は URL 開始と同一。エディタは 1 つの問題指定
+ *   (ProblemDefinition) を正本として保持し、フォームフィールド
+ *   (シード / 目標 / モード / 難易度 / お邪魔。人数はフィールドでは
+ *   なく読み取り専用行、後述) と JSON テキストエリアはその 2 つの
+ *   ビューである: フィールドを変えると指定を再構築してテキストへ
+ *   正規化 JSON を反映し、テキストを編集して解釈できればその指定を
+ *   採用してフィールドへ反映する。開始ボタンは「はじめる」1 つだけ
+ *   で、テキストエリア下に置く。有効性は常に「現在テキストエリアに
+ *   表示されている文字列」を解釈できるかで判定し、ボタンは有効な
+ *   ときだけ押せ、押した場合は表示テキストをパースした指定をその
+ *   まま開始するため、表示と開始が食い違うことは構造的に無い。
+ *   解釈できないテキストは保持したままエラーをテキストエリア下に
+ *   その場表示し、開始を無効化する。シードだけ入れて他を既定のまま
+ *   にするのも、このエディタによる問題開始である (シード開始という
+ *   特別な機能は無い)。タイトル画面のメイン段・選択段ではエディタは
  *   出ない。
  * - プレイ中 (シード付き / 問題): 現在のシード表示とコピー、
  *   共有リンクのコピー。
@@ -32,8 +38,10 @@
  *
  * 人数 (プレイヤー) は Issue #223 でフォームの入力ではなくなった:
  * タイトル画面の問題段 players フェーズで一級の選択として選び、
- * フォームでは読み取り専用の行で表示するだけである。開始時の
- * versus 判定は呼び出し側 (main) がその選択から決める。
+ * フォームでは読み取り専用の行で表示するだけである。フォームへの
+ * 入場時にエディタの指定の versus をその選択で初期化し (Issue #267:
+ * 入場後はエディタの現在の versus を表示する)、テキストから採用した
+ * 指定の versus もこの行へ反映される。
  *
  * ゲーム本体 (PixiJS) には依存せず、表示切替とコールバックだけを持つ。
  * DOM が無い環境では全て no-op。
@@ -42,20 +50,9 @@
  * 生き続けるため言語変更を購読してその場で差し替える。
  */
 import type { GameDifficulty, GameMode } from '../types/GameState'
-import type { ProblemGoal } from '../types/Problem'
-
-/** 問題開始フォームの値一式 (Issue #187)。#169 の問題指定に対応する。 */
-export interface ProblemFormValues {
-  seed: string
-  goal: ProblemGoal['type']
-  /** goal = scoreWithinMoves の目標スコア (それ以外では不問)。 */
-  goalScore: number
-  /** goal = scoreWithinMoves の手数上限 (それ以外では不問)。 */
-  goalMoves: number
-  mode: GameMode
-  difficulty: GameDifficulty
-  garbage: boolean
-}
+import type { ProblemDefinition, ProblemGoal } from '../types/Problem'
+import { parseProblem, serializeProblem } from '../game/problem'
+import { parseProblemFromSearch } from '../game/problemUrl'
 
 /**
  * フォームの既定値 (Issue #187)。URL 開始 (parseProblemFromSearch) の
@@ -66,7 +63,14 @@ export interface ProblemFormValues {
  * 人数はフォームの値ではない (Issue #223): players フェーズの選択が
  * 正本であり、ここには含まない。
  */
-export const PROBLEM_FORM_DEFAULTS: Omit<ProblemFormValues, 'seed'> = {
+export const PROBLEM_FORM_DEFAULTS: {
+  goal: ProblemGoal['type']
+  goalScore: number
+  goalMoves: number
+  mode: GameMode
+  difficulty: GameDifficulty
+  garbage: boolean
+} = {
   goal: 'make777',
   goalScore: 500,
   goalMoves: 10,
@@ -78,21 +82,19 @@ import { t } from './i18n'
 import { onLanguageChange } from './language'
 
 export interface ProblemPanelHandlers {
-  /** フォームの指定で問題を開始する (セッション構築と開始は呼び出し側)。 */
-  onStartProblemForm: (values: ProblemFormValues) => void
+  /**
+   * 表示中のテキストからパースした問題指定で問題を開始する
+   * (Issue #267)。セッション構築と開始は呼び出し側。
+   */
+  onStartProblem: (problem: ProblemDefinition) => void
   /**
    * 問題段で選択済みの人数を返す (Issue #223)。
    * 人数はタイトル画面の問題段 players フェーズで一級の選択として
-   * 選ぶものであり、フォームの入力ではない。パネルはこれを
-   * 読み取り専用の行として表示し、開始時の versus 判定は
-   * 呼び出し側 (main) が同じ選択から決める。
+   * 選ぶものであり、フォームの入力ではない。パネルはフォームへの
+   * 入場時にエディタの指定の versus をこれで初期化し (Issue #267)、
+   * 読み取り専用の行として表示する。
    */
   getProblemPlayers?: () => 'single' | 'versus'
-  /**
-   * 貼り付けテキストで問題を開始する (URL / クエリ / JSON の解釈と
-   * 開始は呼び出し側。不正なテキストでは開始しない)。
-   */
-  onStartPaste: (text: string) => void
   /** 現在のセッションの共有リンクを返す (無ければ null)。 */
   getShareUrl: () => string | null
   /** 現在のシードを返す (無ければ null)。 */
@@ -115,7 +117,7 @@ export interface ProblemPanelHandlers {
 
 /**
  * 表示モード (Issue #187):
- * 'problem' = タイトル問題段の問題開始フォーム、'game' = プレイ中の
+ * 'problem' = タイトル問題段の問題開始エディタ、'game' = プレイ中の
  * シード表示、null = 非表示。
  */
 export type ProblemPanelMode = 'problem' | 'game' | null
@@ -218,6 +220,44 @@ function selectOf(
   return select
 }
 
+type InterpretedText =
+  | { ok: true; problem: ProblemDefinition }
+  | { ok: false; error: string }
+
+/**
+ * 表示中のテキストを問題指定として解釈する (Issue #267)。
+ *
+ * 旧 `startProblemFromPaste` (main.ts) の振り分けと同一: JSON
+ * (`{` 始まり) は parseProblem、URL / クエリらしき入力はクエリ部分を
+ * 取り出して parseProblemFromSearch。問題パラメータを含むが不正な
+ * リンクは JSON へフォールバックせず、そのエラーをそのまま返す。
+ * 問題パラメータの無いリンクらしき入力は parseProblem のエラーへ
+ * 落ちる。
+ */
+function interpretProblemText(text: string): InterpretedText {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith('{')) {
+    let search: string | null = null
+    try {
+      search = new URL(trimmed).search
+    } catch {
+      const q = trimmed.indexOf('?')
+      if (q >= 0) search = trimmed.slice(q)
+      else if (trimmed.includes('=')) search = `?${trimmed}`
+    }
+    if (search !== null) {
+      const linked = parseProblemFromSearch(search)
+      if (linked !== null) {
+        if (!linked.ok) return { ok: false, error: linked.error }
+        return { ok: true, problem: linked.session.problem }
+      }
+    }
+  }
+  const parsed = parseProblem(trimmed)
+  if (!parsed.ok) return { ok: false, error: parsed.error }
+  return { ok: true, problem: parsed.value }
+}
+
 /** 問題パネルを生成して body へ取り付ける。 */
 export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   if (typeof document === 'undefined' || !document.body) {
@@ -230,7 +270,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   const root = el('div', 'problem-panel')
   root.hidden = true
 
-  // --- 問題開始フォーム (タイトル画面の問題段、Issue #187) ---
+  // --- 問題開始エディタ (タイトル画面の問題段、Issue #187 / #267) ---
   const formBox = el('div', 'problem-panel__section')
   const seedInput = el('input', 'problem-panel__input')
   seedInput.placeholder = t('panelSeedPlaceholder')
@@ -258,7 +298,6 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     goalScoreRow.hidden = !needsScore
     goalMovesRow.hidden = !needsScore
   }
-  goalSelect.addEventListener('change', syncGoalRows)
   syncGoalRows()
   const modeSelect = selectOf(
     'problem-panel__select',
@@ -283,24 +322,139 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   const garbageInput = el('input', 'problem-panel__input')
   garbageInput.type = 'checkbox'
   garbageInput.checked = PROBLEM_FORM_DEFAULTS.garbage
-  const formStartButton = el(
-    'button',
-    'problem-panel__button',
-    t('panelImportButton')
-  )
-  formStartButton.addEventListener('click', () => {
+  // JSON テキストエリア: フィールドと同じ指定のもう 1 つのビュー。
+  const jsonArea = el('textarea', 'problem-panel__textarea')
+  jsonArea.placeholder = t('panelJsonPlaceholder')
+  jsonArea.rows = 16
+  const errorLine = el('div', 'problem-panel__error')
+  const startButton = el('button', 'problem-panel__button', t('panelStartButton'))
+
+  // エディタが保持する単一の正本の指定 (Issue #267)。初期値は
+  // フィールドの既定値から組み立てた、シードも盤面も無い (ゆえに
+  // まだ開始できない) 指定。
+  let currentSpec: ProblemDefinition = {
+    version: 1,
+    id: 'problem-',
+    cols: 5,
+    rows: 10,
+    goal:
+      PROBLEM_FORM_DEFAULTS.goal === 'clearTargets'
+        ? { type: 'clearTargets' }
+        : PROBLEM_FORM_DEFAULTS.goal === 'scoreWithinMoves'
+          ? {
+              type: 'scoreWithinMoves',
+              targetScore: PROBLEM_FORM_DEFAULTS.goalScore,
+              maxMoves: PROBLEM_FORM_DEFAULTS.goalMoves,
+            }
+          : { type: 'make777' },
+    mode: PROBLEM_FORM_DEFAULTS.mode,
+    versus: false,
+    difficulty: PROBLEM_FORM_DEFAULTS.difficulty,
+    garbage: PROBLEM_FORM_DEFAULTS.garbage,
+  }
+  // フォームへ入ってからユーザーが触れたか。エラー行は触れるまで
+  // 空のままにする (開始ボタンの無効化は最初から効く)。
+  let touched = false
+
+  /** 指定を全フィールドへ反映する (人数行を含む)。 */
+  const syncFieldsFromSpec = (spec: ProblemDefinition): void => {
+    seedInput.value = spec.seed ?? ''
+    goalSelect.value = spec.goal.type
+    if (spec.goal.type === 'scoreWithinMoves') {
+      goalScoreInput.value = String(spec.goal.targetScore)
+      goalMovesInput.value = String(spec.goal.maxMoves)
+    }
+    syncGoalRows()
+    modeSelect.value = spec.mode ?? 'scoreAttack'
+    difficultySelect.value = spec.difficulty ?? 'easy'
+    garbageInput.checked = spec.garbage ?? false
+    playersValue.textContent = spec.versus ? 'バトル' : 'シングル'
+  }
+
+  /**
+   * 表示中のテキストで有効性を再判定し、開始ボタンとエラー行を
+   * 同期する。`clearError` のときはエラー行を空にする (フィールド
+   * 変更時はエラーを消す、Issue #267 の遷移表)。
+   */
+  const refreshValidity = (clearError = false): void => {
+    const result = interpretProblemText(jsonArea.value)
+    startButton.disabled = !result.ok
+    errorLine.textContent =
+      !clearError && touched && !result.ok ? result.error : ''
+  }
+
+  /**
+   * フィールド変更: 現在の指定を土台にフォーム軸だけを上書きして
+   * 再構築し (board / dealt / title / cols / rows は引き継ぎ、
+   * verification は落とす — 編集した指定は未検証、Issue #175)、
+   * テキストへ正規化 JSON を反映する。versus は現在の指定から保持。
+   */
+  const onFieldChange = (): void => {
+    touched = true
     const seed = seedInput.value.trim()
-    if (seed.length === 0) return
-    handlers.onStartProblemForm({
-      seed,
-      goal: goalSelect.value as ProblemFormValues['goal'],
-      goalScore: Number(goalScoreInput.value),
-      goalMoves: Number(goalMovesInput.value),
+    let goal: ProblemGoal
+    if (goalSelect.value === 'scoreWithinMoves') {
+      goal = {
+        type: 'scoreWithinMoves',
+        targetScore: Number(goalScoreInput.value),
+        maxMoves: Number(goalMovesInput.value),
+      }
+    } else if (goalSelect.value === 'clearTargets') {
+      goal = { type: 'clearTargets' }
+    } else {
+      goal = { type: 'make777' }
+    }
+    const rebuilt: ProblemDefinition = {
+      ...currentSpec,
+      id: `problem-${seed}`,
+      goal,
       mode: modeSelect.value as GameMode,
       difficulty: difficultySelect.value as GameDifficulty,
       garbage: garbageInput.checked,
-    })
+    }
+    delete rebuilt.verification
+    if (seed.length > 0) rebuilt.seed = seed
+    else delete rebuilt.seed
+    currentSpec = rebuilt
+    jsonArea.value = serializeProblem(rebuilt)
+    refreshValidity(true)
+  }
+
+  /**
+   * テキスト編集: 解釈できればその指定を採用してフィールドへ反映し、
+   * テキストを正規化 JSON へ置き換える。解釈できなければテキストを
+   * 保持したままエラーを表示し、開始を無効化する。
+   */
+  const onTextInput = (): void => {
+    touched = true
+    const result = interpretProblemText(jsonArea.value)
+    if (result.ok) {
+      currentSpec = result.problem
+      syncFieldsFromSpec(result.problem)
+      jsonArea.value = serializeProblem(result.problem)
+    }
+    refreshValidity()
+  }
+
+  seedInput.addEventListener('input', onFieldChange)
+  goalSelect.addEventListener('change', () => {
+    syncGoalRows()
+    onFieldChange()
   })
+  goalScoreInput.addEventListener('input', onFieldChange)
+  goalMovesInput.addEventListener('input', onFieldChange)
+  modeSelect.addEventListener('change', onFieldChange)
+  difficultySelect.addEventListener('change', onFieldChange)
+  garbageInput.addEventListener('change', onFieldChange)
+  jsonArea.addEventListener('input', onTextInput)
+  startButton.addEventListener('click', () => {
+    // 表示テキストをパースした指定でだけ開始する (表示と開始が
+    // 食い違う余地を残さない)。
+    const result = interpretProblemText(jsonArea.value)
+    if (result.ok) handlers.onStartProblem(result.problem)
+  })
+  jsonArea.value = serializeProblem(currentSpec)
+  refreshValidity()
   formBox.append(
     fieldRow('シード', seedInput),
     fieldRow('目標', goalSelect),
@@ -310,24 +464,10 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     fieldRow('プレイヤー', playersValue),
     fieldRow('難易度', difficultySelect),
     fieldRow('お邪魔', garbageInput),
-    formStartButton
+    jsonArea,
+    errorLine,
+    startButton
   )
-
-  // --- 貼り付け (同じ問題段、同じ指定のもう 1 つの入力方法) ---
-  const pasteBox = el('div', 'problem-panel__section')
-  const pasteArea = el('textarea', 'problem-panel__textarea')
-  pasteArea.placeholder = t('panelPastePlaceholder')
-  pasteArea.rows = 3
-  const pasteStartButton = el(
-    'button',
-    'problem-panel__button',
-    t('panelPasteButton')
-  )
-  pasteStartButton.addEventListener('click', () => {
-    const text = pasteArea.value.trim()
-    if (text.length > 0) handlers.onStartPaste(text)
-  })
-  pasteBox.append(pasteArea, pasteStartButton)
 
   // --- シード表示 (プレイ中) ---
   const seedBox = el('div', 'problem-panel__section')
@@ -364,7 +504,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     copyLinkButton
   )
 
-  root.append(formBox, pasteBox, seedBox)
+  root.append(formBox, seedBox)
   document.body.appendChild(root)
 
   let mode: ProblemPanelMode = null
@@ -389,13 +529,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
       viewOrientation === 'landscape'
     )
     formBox.hidden = mode !== 'problem'
-    pasteBox.hidden = mode !== 'problem'
     seedBox.hidden = mode !== 'game'
-    if (mode === 'problem') {
-      // 人数行は選択済みの人数の読み取り専用表示 (Issue #223)。
-      const players = handlers.getProblemPlayers?.() ?? 'single'
-      playersValue.textContent = players === 'versus' ? 'バトル' : 'シングル'
-    }
     if (mode === 'game') {
       const seed = handlers.getSeed()
       seedLabel.textContent = seed !== null ? `SEED: ${seed}` : ''
@@ -413,15 +547,31 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     }
   }
 
+  /**
+   * フォームへの入場 (Issue #267): 別モードから 'problem' へ移る
+   * ときだけ、指定の versus を players フェーズの選択で初期化し
+   * (Issue #223: フェーズが入場時の正本)、テキストを再生成する。
+   * 他のフィールド値は従来通り保持される。既に 'problem' の間の
+   * 再設定は入場ではない。
+   */
+  const enterProblemForm = (): void => {
+    const players = handlers.getProblemPlayers?.() ?? 'single'
+    currentSpec = { ...currentSpec, versus: players === 'versus' }
+    touched = false
+    errorLine.textContent = ''
+    jsonArea.value = serializeProblem(currentSpec)
+    syncFieldsFromSpec(currentSpec)
+    refreshValidity()
+  }
+
   // パネルはページの寿命の間生き続ける (破棄経路は無い) ため、
   // 言語変更の購読は解除しない (Issue #203)。検証済みマーカーは
   // handlers 経由で言語依存の文言が返るため、apply() の再実行で追随
   // させる (プレイ中の言語切替でも古い言語のまま残らない)。
   onLanguageChange(() => {
     seedInput.placeholder = t('panelSeedPlaceholder')
-    formStartButton.textContent = t('panelImportButton')
-    pasteArea.placeholder = t('panelPastePlaceholder')
-    pasteStartButton.textContent = t('panelPasteButton')
+    startButton.textContent = t('panelStartButton')
+    jsonArea.placeholder = t('panelJsonPlaceholder')
     copySeedButton.textContent = t('panelCopySeed')
     copyLinkButton.textContent = t('panelCopyLink')
     apply()
@@ -429,7 +579,9 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
 
   return {
     setMode: next => {
+      const entering = next === 'problem' && mode !== 'problem'
       mode = next
+      if (entering) enterProblemForm()
       apply()
     },
     setViewOrientation: next => {

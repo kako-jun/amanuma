@@ -48,8 +48,7 @@ describe('problemPanel (Issue #169)', () => {
 
   it('P175-LIB-02: getVerificationLabel を含むハンドラでも no-DOM 環境では no-op パネルを返す', () => {
     const panel = initProblemPanel({
-      onStartProblemForm: vi.fn(),
-      onStartPaste: vi.fn(),
+      onStartProblem: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
       getVerificationLabel: () => '解あり検証済み',
@@ -106,8 +105,7 @@ describe('problemPanel (Issue #169)', () => {
   it('P169-LIB-01: DOM の無い環境では setMode / refresh が throw しない no-op パネルを返す', () => {
     expect(typeof document).toBe('undefined')
     const panel = initProblemPanel({
-      onStartProblemForm: vi.fn(),
-      onStartPaste: vi.fn(),
+      onStartProblem: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
     })
@@ -145,8 +143,7 @@ describe('problemPanel の目標表示 (Issue #200)', () => {
 
   it('P200-LIB-02 [PRES]: getGoalLabel を含むハンドラでも no-DOM 環境では no-op パネルを返す', () => {
     const panel = initProblemPanel({
-      onStartProblemForm: vi.fn(),
-      onStartPaste: vi.fn(),
+      onStartProblem: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
       getGoalLabel: () => '目標：777を作る',
@@ -330,8 +327,7 @@ describe('problemPanel のボタン CSS (Issue #198)', () => {
 describe('problemPanel の no-DOM 契約 (Issue #223)', () => {
   it('P223-LIB-33: DOM の無い環境では getProblemPlayers を含むハンドラでも全メソッド (setMode 全値 / refresh) が no-op で例外を出さない', () => {
     const panel = initProblemPanel({
-      onStartProblemForm: vi.fn(),
-      onStartPaste: vi.fn(),
+      onStartProblem: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
       getProblemPlayers: () => 'versus',
