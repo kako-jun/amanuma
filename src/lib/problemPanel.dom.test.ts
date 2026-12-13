@@ -542,3 +542,43 @@ describe('problemPanel DOM (Issue #203)', () => {
     expect(label()).toBe('解あり検証済み')
   })
 })
+
+describe('problemPanel DOM の人数読み取り専用行 (Issue #223)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  function playersValueText(): string | null | undefined {
+    return document.querySelector('.problem-panel__value')?.textContent
+  }
+
+  it('P223-PNL-15: getProblemPlayers が versus を返す状態で setMode(problem) すると人数行は「バトル」表示になる', () => {
+    const panel = initProblemPanel(
+      makeHandlers({ getProblemPlayers: () => 'versus' })
+    )
+    panel.setMode('problem')
+    expect(playersValueText()).toBe('バトル')
+  })
+
+  it('P223-PNL-16: getProblemPlayers 未設定の panel は setMode(problem) で人数行が「シングル」表示になり例外を出さない', () => {
+    const panel = initProblemPanel(makeHandlers())
+    expect(() => panel.setMode('problem')).not.toThrow()
+    expect(playersValueText()).toBe('シングル')
+  })
+
+  it('P223-PNL-15b: 人数行は表示時点の選択を反映する (single で出した後に versus へ変わって refresh すると「バトル」になる)', () => {
+    let players: 'single' | 'versus' = 'single'
+    const panel = initProblemPanel(
+      makeHandlers({ getProblemPlayers: () => players })
+    )
+    panel.setMode('problem')
+    expect(playersValueText()).toBe('シングル')
+    players = 'versus'
+    panel.refresh()
+    expect(playersValueText()).toBe('バトル')
+  })
+})

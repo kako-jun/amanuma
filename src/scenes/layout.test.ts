@@ -27,6 +27,7 @@ import {
   TITLE_LOGO_GLYPH_HEIGHT_PX,
   TITLE_LOGO_GLYPH_WIDTH_PX,
   TITLE_LOGO_MARGIN_PX,
+  TITLE_BACK_GAP_PX,
   TITLE_LOGO_PADDING_PX,
   TITLE_MENU_RIGHT_MARGIN_PX,
   VIEW_H,
@@ -49,6 +50,7 @@ import {
   scoreDisplayAnchor,
   scoreDisplayFitScale,
   setupRowCenterY,
+  titleBackPosition,
   titleLayout,
   titleLogoSpritePlacement,
   singleLayout,
@@ -1833,5 +1835,23 @@ describe('layout: setupRowCenterY の追加間隔 (Issue #201)', () => {
       expect(difficultyToStart).toBeGreaterThan(modeToDifficulty)
       expect(startToBack).toBe(pitch)
     }
+  })
+})
+
+describe('titleBackPosition (Issue #224)', () => {
+  it('P224-L-30: titleBackPosition は x=−viewW/2+8、中心 y − ロゴ下端 = TITLE_BACK_GAP_PX(12) + 行高半分(23) の純粋関数定義そのもの (両向き)', () => {
+    const landscape = titleLayout(800, 650)
+    const lp = titleBackPosition(landscape)
+    expect(lp.x).toBe(-800 / 2 + 8)
+    expect(lp.x).toBe(-392)
+    expect(lp.y - (landscape.logoY + landscape.logoHeight)).toBe(12 + 23)
+    expect(lp.y - (landscape.logoY + landscape.logoHeight)).toBe(
+      TITLE_BACK_GAP_PX + BACK_BUTTON_ROW_HEIGHT_PX / 2
+    )
+    const portrait = titleLayout(420, 740)
+    const pp = titleBackPosition(portrait)
+    expect(pp.x).toBe(-420 / 2 + 8)
+    expect(pp.x).toBe(-202)
+    expect(pp.y - (portrait.logoY + portrait.logoHeight)).toBe(12 + 23)
   })
 })

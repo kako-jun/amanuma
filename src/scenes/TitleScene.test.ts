@@ -2979,3 +2979,389 @@ describe('TitleScene の選択段スタイル (Issue #198)', () => {
     expect(entry.text.style).toBe(base)
   })
 })
+
+/**
+ * 問題段のサブフェーズ (Issue #223) と右下配置 (Issue #224) の追加観点。
+ *
+ * 既存の P187-T-* / TC-201-T-* が段遷移の基本と選択段の絶対値を固定して
+ * いるのに対し、ここでは players→form の状態遷移・人数の保持と上書き・
+ * 表示排他・ヒットバンド境界・言語切替追随だけを 1 テスト 1 観点で固定
+ * する。内部配列 (problemPlayerEntries 等) は TitleScene.test.ts の
+ * 既存流儀どおり internals 経由で参照する。
+ */
+import { problemPanelModeFor } from '../lib/problemPanel'
+import { ResultScene } from './ResultScene'
+
+describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', () => {
+  interface EntryT {
+    action: string
+    label: string
+    node: import('pixi.js').Container
+    text: Text | null
+    sprite: import('pixi.js').Sprite | null
+    hitArea: Rectangle
+    centerY: number
+    hovered: boolean
+  }
+  interface InternalsT {
+    entries: EntryT[]
+    setupEntries: EntryT[]
+    problemEntries: EntryT[]
+    problemPlayerEntries: EntryT[]
+    continueEntry: EntryT | null
+    underline: Graphics
+  }
+  const internals = (s: TitleScene): InternalsT => s as unknown as InternalsT
+
+  let keyboard: KeyboardManager
+  const scenes: TitleScene[] = []
+  const unsubs: (() => void)[] = []
+
+  beforeEach(() => {
+    localStorage.clear()
+    setLanguage('ja')
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+  })
+
+  afterEach(() => {
+    for (const u of unsubs.splice(0)) u()
+    keyboard.detach()
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    localStorage.clear()
+    setLanguage('ja')
+  })
+
+  function makeScene(onStageChange: () => void = () => undefined): TitleScene {
+    const scene = new TitleScene(
+      () => undefined,
+      null,
+      null,
+      null,
+      onStageChange
+    )
+    scenes.push(scene)
+    unsubs.push(scene.attachInputs(keyboard))
+    return scene
+  }
+
+  function fire(key: string): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    )
+  }
+
+  function tapEntry(entry: EntryT): void {
+    entry.node.emit('pointertap', {} as FederatedPointerEvent)
+  }
+
+  /** メイン段の「問題」行タップで問題段 (players) へ進む。 */
+  function openProblem(scene: TitleScene): void {
+    const e = internals(scene).entries.find(x => x.action === 'problem')
+    if (!e) throw new Error('問題行が見つからない')
+    tapEntry(e)
+  }
+
+  function playerEntry(scene: TitleScene, kind: 'single' | 'versus'): EntryT {
+    const e = internals(scene).problemPlayerEntries.find(
+      x => x.action === kind
+    )
+    if (!e) throw new Error(`人数行 ${kind} が見つからない`)
+    return e
+  }
+
+  it('P223-T-05: 問題段を開いただけ (players) ではパネルは出ず、人数を選んで form へ遷移した時点で初めて problemPanelModeFor が problem を返す', () => {
+    const onStageChange = vi.fn()
+    const scene = makeScene(onStageChange)
+    openProblem(scene)
+    expect(scene.getStage()).toBe('problem')
+    expect(scene.getProblemPhase()).toBe('players')
+    expect(onStageChange).toHaveBeenCalledTimes(1)
+    // 段だけではパネルは出ない (main の同期がこの純粋関数に委ねる前提)。
+    expect(
+      problemPanelModeFor(
+        'title',
+        scene.getStage(),
+        false,
+        scene.getProblemPhase()
+      )
+    ).toBeNull()
+    tapEntry(playerEntry(scene, 'versus'))
+    expect(scene.getProblemPhase()).toBe('form')
+    expect(onStageChange).toHaveBeenCalledTimes(2)
+    expect(
+      problemPanelModeFor(
+        'title',
+        scene.getStage(),
+        false,
+        scene.getProblemPhase()
+      )
+    ).toBe('problem')
+  })
+
+  it('P223-T-06: 人数行タップで バトル→form へ進み getProblemPlayers() が versus を返す', () => {
+    const scene = makeScene()
+    openProblem(scene)
+    tapEntry(playerEntry(scene, 'versus'))
+    expect(scene.getStage()).toBe('problem')
+    expect(scene.getProblemPhase()).toBe('form')
+    expect(scene.getProblemPlayers()).toBe('versus')
+  })
+
+  it('P223-T-07: form で もどるタップ→players へ戻り、人数を選び直すたびに最後の選択で上書きされる', () => {
+    const scene = makeScene()
+    openProblem(scene)
+    tapEntry(playerEntry(scene, 'versus'))
+    expect(scene.getProblemPlayers()).toBe('versus')
+    const back = internals(scene).problemEntries[0]
+    tapEntry(back)
+    expect(scene.getProblemPhase()).toBe('players')
+    expect(scene.getStage()).toBe('problem')
+    tapEntry(playerEntry(scene, 'single'))
+    expect(scene.getProblemPhase()).toBe('form')
+    expect(scene.getProblemPlayers()).toBe('single')
+    tapEntry(back)
+    tapEntry(playerEntry(scene, 'versus'))
+    expect(scene.getProblemPlayers()).toBe('versus')
+  })
+
+  it('P223-T-08: form フェーズでキー 1 / 2 を押しても phase・players は変わらない (DOM フォーム側へ委譲)', () => {
+    const onStageChange = vi.fn()
+    const scene = makeScene(onStageChange)
+    fire('3')
+    fire('1') // players: シングル確定 → form
+    expect(scene.getProblemPhase()).toBe('form')
+    expect(scene.getProblemPlayers()).toBe('single')
+    const calls = onStageChange.mock.calls.length
+    fire('1')
+    fire('2')
+    expect(scene.getProblemPhase()).toBe('form')
+    expect(scene.getProblemPlayers()).toBe('single')
+    expect(onStageChange).toHaveBeenCalledTimes(calls)
+  })
+
+  it('P223-T-09: problem→main→problem と再入すると必ず phase=players から開く', () => {
+    const scene = makeScene()
+    fire('3')
+    fire('2') // バトル確定 → form
+    expect(scene.getProblemPhase()).toBe('form')
+    fire('Escape') // form → players
+    expect(scene.getProblemPhase()).toBe('players')
+    fire('Escape') // players → main
+    expect(scene.getStage()).toBe('main')
+    fire('3')
+    expect(scene.getStage()).toBe('problem')
+    expect(scene.getProblemPhase()).toBe('players')
+  })
+
+  it('P223-T-10: 再入時も getProblemPlayers() は最後の選択を保持する (phase は players に戻るが人数は黙って初期値へ戻らない)', () => {
+    const scene = makeScene()
+    fire('3')
+    fire('2')
+    expect(scene.getProblemPlayers()).toBe('versus')
+    fire('Escape')
+    fire('Escape')
+    fire('3')
+    expect(scene.getProblemPhase()).toBe('players')
+    expect(scene.getProblemPlayers()).toBe('versus')
+  })
+
+  it('P223-T-14: 人数行は 1 回タップで form へ進み、その行は不可視になるため二重タップは届かない (onStageChange は遷移 1 回分だけ)', () => {
+    const onStageChange = vi.fn()
+    const scene = makeScene(onStageChange)
+    openProblem(scene)
+    const entry = playerEntry(scene, 'versus')
+    expect(entry.node.visible).toBe(true)
+    tapEntry(entry)
+    expect(scene.getProblemPhase()).toBe('form')
+    // form では人数行が隠れる = 実機のヒットテストでは 2 回目の
+    // タップはこの行に届かない (emit の直接発火は可視性を経由しない
+    // ため、ここでは「隠れること」自体を二重発火防止の根拠として固定)。
+    expect(entry.node.visible).toBe(false)
+    expect(onStageChange).toHaveBeenCalledTimes(2) // 開く 1 回 + 遷移 1 回
+  })
+
+  it('P224-T-17: problem/players では人数行 2 行と もどる だけが可視で、form では人数行が不可視になる (表示排他 DT-5)', () => {
+    const scene = makeScene()
+    openProblem(scene)
+    const ints = internals(scene)
+    for (const e of ints.problemPlayerEntries) {
+      expect(e.node.visible).toBe(true)
+    }
+    for (const e of ints.problemEntries) expect(e.node.visible).toBe(true)
+    for (const e of ints.entries) expect(e.node.visible).toBe(false)
+    for (const e of ints.setupEntries) expect(e.node.visible).toBe(false)
+    tapEntry(playerEntry(scene, 'single'))
+    for (const e of ints.problemPlayerEntries) {
+      expect(e.node.visible).toBe(false)
+    }
+    for (const e of ints.problemEntries) expect(e.node.visible).toBe(true)
+  })
+
+  it('P224-T-18: 問題段の全フェーズで「つづきから」行は不可視 (メイン段専用の行が問題段へ漏れない)', () => {
+    const scene = makeScene()
+    scene.setContinueAvailable(true)
+    const ints = internals(scene)
+    expect(ints.continueEntry?.node.visible).toBe(true)
+    openProblem(scene)
+    expect(ints.continueEntry?.node.visible).toBe(false)
+    tapEntry(playerEntry(scene, 'single'))
+    expect(scene.getProblemPhase()).toBe('form')
+    expect(ints.continueEntry?.node.visible).toBe(false)
+  })
+
+  it('P224-T-24: 選択段の行バンドは右端 392・左端 32 (landscape) で、バンド外は hitArea に含まれない', () => {
+    const scene = makeScene()
+    const ints = internals(scene)
+    for (const e of ints.setupEntries.slice(0, 3)) {
+      expect(e.node.x).toBe(212) // バンド中心 = 右端 392 − 180
+      expect(e.hitArea.x).toBe(-180)
+      expect(e.hitArea.width).toBe(360)
+      expect(e.hitArea.contains(-180, 0)).toBe(true) // 左端 32 相当
+      expect(e.hitArea.contains(179, 0)).toBe(true)
+      expect(e.hitArea.contains(180, 0)).toBe(false) // 右端 392 の 1px 外
+      expect(e.hitArea.contains(-181, 0)).toBe(false) // 左端 32 の 1px 外
+    }
+    // もどる はバンドのスタックには居ない (左上の独立要素)。
+    expect(ints.setupEntries[3].node.x).toBe(-392)
+  })
+
+  it('P224-T-25: タイトル もどる のヒット矩形は x∈[−392,−282]・幅 110 で、右隣 (−281 相当) は含まれない', () => {
+    const scene = makeScene()
+    openProblem(scene)
+    const back = internals(scene).problemEntries[0]
+    expect(back.node.x).toBe(-392)
+    expect(back.hitArea.x).toBe(0)
+    expect(back.hitArea.width).toBe(110)
+    expect(back.node.x + back.hitArea.width).toBe(-282)
+    expect(back.hitArea.contains(0, 0)).toBe(true)
+    expect(back.hitArea.contains(109, 0)).toBe(true)
+    expect(back.hitArea.contains(110, 0)).toBe(false)
+  })
+
+  it('P224-T-28: EN でも選択段のモード/難易度ラベルの左端オフセット (−110 / −90) とバンド位置は JA と同じ', () => {
+    const scene = makeScene()
+    const ints = internals(scene)
+    const mainSingle = ints.entries.find(x => x.action === 'single')
+    if (!mainSingle) throw new Error('シングル行が見つからない')
+    tapEntry(mainSingle)
+    const mode = ints.setupEntries[0]
+    const difficulty = ints.setupEntries[1]
+    const jaLabels = [mode.text?.text, difficulty.text?.text]
+    expect(mode.text?.x).toBe(-110)
+    expect(difficulty.text?.x).toBe(-90)
+    expect(mode.text?.anchor.x).toBe(0)
+    expect(difficulty.text?.anchor.x).toBe(0)
+    setLanguage('en')
+    scene.refreshLanguage()
+    // 文言は英語へ差し替わるが、左端オフセットとバンド中心は不変
+    // (#201 再発防止: EN の語で左端がずれないこと)。
+    expect(mode.text?.text).not.toBe(jaLabels[0])
+    expect(difficulty.text?.text).not.toBe(jaLabels[1])
+    expect(mode.text?.x).toBe(-110)
+    expect(difficulty.text?.x).toBe(-90)
+    expect(mode.text?.anchor.x).toBe(0)
+    expect(mode.node.x).toBe(212)
+    expect(difficulty.node.x).toBe(212)
+  })
+
+  it('P223-T-29: 言語切替で人数行のラベルが新言語セットへ差し替わり、右端アンカー位置 (node.x=392) と判定は変わらない', () => {
+    const scene = makeScene()
+    openProblem(scene)
+    const single = playerEntry(scene, 'single')
+    const versus = playerEntry(scene, 'versus')
+    expect(single.label).toBe('シングル')
+    expect(versus.label).toBe('バトル')
+    const before = {
+      x: single.node.x,
+      hitX: single.hitArea.x,
+      hitW: single.hitArea.width,
+    }
+    setLanguage('en')
+    scene.refreshLanguage()
+    expect(single.label).toBe('SINGLE')
+    expect(versus.label).toBe('BATTLE')
+    expect(single.node.x).toBe(before.x)
+    expect(single.node.x).toBe(392)
+    expect(single.hitArea.x).toBe(before.hitX)
+    expect(single.hitArea.width).toBe(before.hitW)
+    expect(single.sprite?.anchor.x).toBe(1)
+    expect(single.sprite?.anchor.y).toBe(0.5)
+  })
+
+  it('P224-T-34: hover 中に言語切替しても例外なく下線が追随し console error が出ない', () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const scene = makeScene()
+      const ints = internals(scene)
+      const mainSingle = ints.entries.find(x => x.action === 'single')
+      if (!mainSingle) throw new Error('シングル行が見つからない')
+      tapEntry(mainSingle)
+      const mode = ints.setupEntries[0]
+      mode.node.emit('pointerover', {} as FederatedPointerEvent)
+      expect(mode.hovered).toBe(true)
+      setLanguage('en')
+      expect(() => scene.refreshLanguage()).not.toThrow()
+      expect(mode.hovered).toBe(true)
+      expect(() => {
+        scene.update(50)
+        scene.update(50)
+        scene.update(50)
+      }).not.toThrow()
+      // 下線は hover 行へ追随してフェードインする。
+      expect(ints.underline.alpha).toBeGreaterThan(0.4)
+      expect(errSpy).not.toHaveBeenCalled()
+    } finally {
+      errSpy.mockRestore()
+    }
+  })
+
+  it('P224-T-31: portrait↔landscape 往復 2 回でも Title / Options / Result の右端・下端アンカーが初回値に復帰する', () => {
+    const title = makeScene()
+    const tInts = internals(title)
+    const options = new OptionsScene({ onBack: () => undefined })
+    const result = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: () => undefined,
+      onTitle: () => undefined,
+      now: () => 0,
+    })
+    try {
+      const oInts = options as unknown as {
+        soundRow: { text: Text } | null
+        languageRow: { text: Text } | null
+        backRow: { text: Text } | null
+      }
+      const rInts = result as unknown as {
+        buttons: { centerX: number; centerY: number; text: Text }[]
+      }
+      const snapshot = () => ({
+        setupX: tInts.setupEntries[0].node.x,
+        backX: tInts.problemEntries[0].node.x,
+        backY: tInts.problemEntries[0].node.y,
+        playerX: tInts.problemPlayerEntries[0].node.x,
+        soundX: oInts.soundRow?.text.x,
+        langX: oInts.languageRow?.text.x,
+        optBackX: oInts.backRow?.text.x,
+        resultCenters: rInts.buttons.map(b => [b.centerX, b.centerY]),
+        resultTextX: rInts.buttons.map(b => b.text.x),
+      })
+      const initial = snapshot()
+      for (let i = 0; i < 2; i++) {
+        title.applyLayout(420, 740)
+        options.applyLayout(420, 740)
+        result.applyLayout('portrait')
+        title.applyLayout(800, 650)
+        options.applyLayout(800, 650)
+        result.applyLayout('landscape')
+      }
+      expect(snapshot()).toEqual(initial)
+    } finally {
+      options.destroy()
+      result.destroy()
+    }
+  })
+})

@@ -275,3 +275,40 @@ describe('problemPanel のボタン CSS (Issue #198)', () => {
     expect(block).not.toContain('Noto Sans CJK JP')
   })
 })
+
+describe('problemPanel の no-DOM 契約 (Issue #223)', () => {
+  it('P223-LIB-33: DOM の無い環境では getProblemPlayers を含むハンドラでも全メソッド (setMode 全値 / refresh) が no-op で例外を出さない', () => {
+    const panel = initProblemPanel({
+      onStartProblemForm: vi.fn(),
+      onStartPaste: vi.fn(),
+      getShareUrl: () => null,
+      getSeed: () => null,
+      getProblemPlayers: () => 'versus',
+    })
+    expect(() => {
+      panel.setMode('problem')
+      panel.setMode('game')
+      panel.setMode(null)
+      panel.refresh()
+    }).not.toThrow()
+  })
+
+  it('P223-LIB-09 [S]: フォーム型 ProblemFormValues に players キーは無く、開始値オブジェクトにも混ざらない (フォーム型からの人数除去の波及防止)', () => {
+    const panelSource = modules['./problemPanel.ts']
+    expect(panelSource).toBeDefined()
+    const typeStart = panelSource.indexOf('export interface ProblemFormValues')
+    expect(typeStart).toBeGreaterThanOrEqual(0)
+    const typeEnd = panelSource.indexOf('}', typeStart)
+    const typeBody = panelSource.slice(typeStart, typeEnd)
+    expect(typeBody).not.toContain('players')
+    // 既定値オブジェクトにも players は無い。
+    const defaultsStart = panelSource.indexOf('PROBLEM_FORM_DEFAULTS')
+    const defaultsEnd = panelSource.indexOf('}', defaultsStart)
+    expect(panelSource.slice(defaultsStart, defaultsEnd)).not.toContain(
+      'players'
+    )
+    // フォーム開始時に組み立てる値オブジェクトにも players は無い。
+    expect(panelSource).not.toContain('players: playersSelect')
+    expect(panelSource).not.toContain('playersSelect')
+  })
+})

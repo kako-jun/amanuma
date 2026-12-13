@@ -780,3 +780,75 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.exitButton.text.text).toBe(exitAfterDestroy)
   })
 })
+
+describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
+  interface BtnT {
+    container: import('pixi.js').Container
+    text: Text
+    slotWidthPx: number
+  }
+  interface Replay224Internals {
+    prevButton: BtnT
+    playPauseButton: BtnT
+    nextButton: BtnT
+    exitButton: BtnT
+  }
+  const rInts = (s: ReplayScene): Replay224Internals =>
+    s as unknown as Replay224Internals
+
+  const scenes: ReplayScene[] = []
+  beforeEach(() => {
+    localStorage.clear()
+  })
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    localStorage.clear()
+  })
+
+  function makeReplay(): ReplayScene {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scenes.push(scene)
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    return scene
+  }
+
+  it('P224-RP-19: 操作行は右端 392・中心 y 273・最右ボタン (タイトルへ) 中心 x 312・行左端 −124 (landscape)', () => {
+    const scene = makeReplay()
+    const ints = rInts(scene)
+    const buttons = [
+      ints.prevButton,
+      ints.playPauseButton,
+      ints.nextButton,
+      ints.exitButton,
+    ]
+    // スロット幅と gap 12 の合計 = 96+128+96+160 + 12×3 = 516。
+    expect(buttons.map(b => b.slotWidthPx)).toEqual([96, 128, 96, 160])
+    for (const b of buttons) expect(b.container.y).toBe(273)
+    // 下端: 中心 273 + 判定高 48/2 = 297 = viewH/2 − 28。
+    expect(buttons[0].container.y + 24).toBe(650 / 2 - 28)
+    const leftEdge = buttons[0].container.x - buttons[0].slotWidthPx / 2
+    expect(leftEdge).toBe(-124)
+    expect(ints.exitButton.container.x).toBe(312)
+    expect(ints.exitButton.container.x + ints.exitButton.slotWidthPx / 2).toBe(
+      392
+    )
+    // 左→右の順序 (前へ / 一時停止 / 次へ / タイトルへ) は不変。
+    const xs = buttons.map(b => b.container.x)
+    expect([...xs].sort((a, b) => a - b)).toEqual(xs)
+  })
+
+  it('P224-RP-20: EN でもスロット幅・右端・中心 y は JA と不変 (文言の長さで配置が動かない)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeReplay()
+    const ints = rInts(scene)
+    expect(ints.exitButton.text.text).toBe('BACK TO TITLE')
+    expect(ints.prevButton.slotWidthPx).toBe(96)
+    expect(ints.playPauseButton.slotWidthPx).toBe(128)
+    expect(ints.nextButton.slotWidthPx).toBe(96)
+    expect(ints.exitButton.slotWidthPx).toBe(160)
+    expect(ints.exitButton.container.x).toBe(312)
+    expect(ints.exitButton.container.y).toBe(273)
+  })
+})

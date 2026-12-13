@@ -1769,3 +1769,98 @@ describe('ResultScene のキー注記なし (Issue #199, 観点 E)', () => {
     }
   })
 })
+
+describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
+  interface Result224Internals {
+    buttons: {
+      centerX: number
+      centerY: number
+      text: Text
+      graphics: Graphics
+    }[]
+    kifuRows: { action: string; text: Text }[]
+  }
+  const rInts = (s: ResultScene): Result224Internals =>
+    s as unknown as Result224Internals
+
+  const scenes: ResultScene[] = []
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  function buildResult(
+    opts: Partial<{
+      onKifuYaml: () => void
+      onReplay: () => void
+    }> = {}
+  ): ResultScene {
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      now: () => 0,
+      ...opts,
+    })
+    scenes.push(s)
+    return s
+  }
+
+  it('P224-R-21: 棋譜 1 行 (YAMLのみ / リプレイのみ) でも最下行の下端は n=0 と同じ viewH/2−28 で、先頭ボタン中心は L135 / P180', () => {
+    for (const opts of [
+      { onKifuYaml: vi.fn() },
+      { onReplay: vi.fn() },
+    ]) {
+      const s = buildResult(opts)
+      const ints = rInts(s)
+      expect(ints.kifuRows).toHaveLength(1)
+      expect(ints.buttons[0].centerY).toBe(135)
+      // 棋譜行の下端 = 中心 y + 行高 36/2。n=0 の最終ボタン下端 297 と一致。
+      expect(ints.kifuRows[0].text.y + 18).toBe(297)
+      expect(ints.kifuRows[0].text.y + 18).toBe(650 / 2 - 28)
+      s.applyLayout('portrait')
+      expect(ints.buttons[0].centerY).toBe(180)
+      expect(ints.kifuRows[0].text.y + 18).toBe(342)
+      expect(ints.kifuRows[0].text.y + 18).toBe(740 / 2 - 28)
+    }
+  })
+
+  it('P224-R-22: setKifuActions の後付け直後に棋譜行は text.x=buttonsRightX(392)・anchor.x=1 になり、ボタン群が n=2 位置へ再配置される', () => {
+    const s = buildResult()
+    const ints = rInts(s)
+    expect(ints.kifuRows).toHaveLength(0)
+    expect(ints.buttons.map(b => b.centerY)).toEqual([189, 269])
+    s.setKifuActions({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
+    expect(ints.kifuRows).toHaveLength(2)
+    for (const row of ints.kifuRows) {
+      expect(row.text.x).toBe(392)
+      expect(row.text.anchor.x).toBe(1)
+    }
+    expect(ints.buttons.map(b => b.centerY)).toEqual([99, 179])
+    expect(ints.buttons.map(b => b.centerX)).toEqual([282, 282])
+    s.applyLayout('portrait')
+    for (const row of ints.kifuRows) {
+      expect(row.text.x).toBe(202)
+    }
+    expect(ints.buttons.map(b => b.centerY)).toEqual([144, 224])
+  })
+
+  it('P224-R-23: ボタン Graphics の描画矩形の右端は 392 (landscape) / 202 (portrait) (stroke の 0.5px を除いた fill 右端)', () => {
+    const s = buildResult()
+    const ints = rInts(s)
+    for (const b of ints.buttons) {
+      const bounds = b.graphics.getLocalBounds()
+      // getLocalBounds は 1px stroke 分で各辺 0.5 広がる。
+      expect(bounds.maxX - 0.5).toBe(392)
+      expect(bounds.minX + 0.5).toBe(392 - 220)
+    }
+    s.applyLayout('portrait')
+    for (const b of ints.buttons) {
+      const bounds = b.graphics.getLocalBounds()
+      expect(bounds.maxX - 0.5).toBe(202)
+      expect(bounds.minX + 0.5).toBe(202 - 220)
+    }
+  })
+})

@@ -1287,3 +1287,92 @@ describe('OptionsScene', () => {
     })
   })
 })
+
+describe('OptionsScene 右下配置の追加観点 (Issue #224)', () => {
+  const scenes: OptionsScene[] = []
+
+  beforeEach(() => {
+    setupAudioMock()
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    localStorage.clear()
+    setLanguage('ja')
+    restoreAudioMock()
+  })
+
+  function makeOptScene(): OptionsScene {
+    const scene = new OptionsScene({
+      onBack: () => undefined,
+      soundManager: new SoundManager(),
+    })
+    scenes.push(scene)
+    return scene
+  }
+
+  interface RowT {
+    text: Text
+    hitArea: Rectangle
+    hitWidth: number
+    centerY: number
+  }
+  interface OptInternals {
+    soundRow: RowT | null
+    languageRow: RowT | null
+    backRow: RowT | null
+  }
+  const oInts = (s: OptionsScene): OptInternals => s as unknown as OptInternals
+
+  it('P224-O-26: 設定 もどる のヒット幅は 220 を明示 pin する (タイトル側 110 との差は既存の行バンド幅として意図的に維持)', () => {
+    const scene = makeOptScene()
+    const back = oInts(scene).backRow
+    if (!back) throw new Error('もどる行が無い')
+    expect(back.hitWidth).toBe(220)
+    expect(back.hitArea.width).toBe(220)
+    expect(back.hitArea.x).toBe(0)
+    expect(back.text.x).toBe(-392) // 左上マージン基準の左端
+    expect(back.hitArea.contains(219, 0)).toBe(true)
+    expect(back.hitArea.contains(220, 0)).toBe(false)
+    // portrait でも幅は変わらない。
+    scene.applyLayout(420, 740)
+    expect(back.hitArea.width).toBe(220)
+    expect(back.text.x).toBe(-202)
+  })
+
+  it('P224-O-27: サウンド行バンド左端 L172/P−18・言語行 L−8/P−198 は、値の語を全パターン切り替えても動かない', () => {
+    const scene = makeOptScene()
+    const ints = oInts(scene)
+    const sound = ints.soundRow
+    const language = ints.languageRow
+    if (!sound || !language) throw new Error('設定行が無い')
+    // landscape: サウンド ON→OFF、言語 ja→en→ja と全パターンを回す。
+    expect(sound.text.x).toBe(172)
+    expect(language.text.x).toBe(-8)
+    const soundLabels = new Set<string>()
+    const langLabels = new Set<string>()
+    for (let i = 0; i < 2; i++) {
+      soundLabels.add(sound.text.text)
+      sound.text.emit('pointertap', {} as FederatedPointerEvent)
+      expect(sound.text.x).toBe(172)
+    }
+    for (let i = 0; i < 2; i++) {
+      langLabels.add(language.text.text)
+      language.text.emit('pointertap', {} as FederatedPointerEvent)
+      expect(language.text.x).toBe(-8)
+    }
+    expect(soundLabels.size).toBe(2) // ON / OFF の両語を踏んだ
+    expect(langLabels.size).toBe(2) // ja / en の両語を踏んだ
+    // portrait: バンド左端は rowsRightX(202) − 行幅 で決まり直す。
+    scene.applyLayout(420, 740)
+    expect(sound.text.x).toBe(-18)
+    expect(language.text.x).toBe(-198)
+    sound.text.emit('pointertap', {} as FederatedPointerEvent)
+    expect(sound.text.x).toBe(-18)
+    language.text.emit('pointertap', {} as FederatedPointerEvent)
+    expect(language.text.x).toBe(-198)
+  })
+})
