@@ -18,6 +18,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   Graphics,
+  Rectangle,
   Sprite,
   Text,
   Texture,
@@ -647,5 +648,219 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
         )
       }
     }
+  })
+})
+
+describe('ResultScene リプレイ行の幅キャップ (Issue #280)', () => {
+  const scenes: ResultScene[] = []
+  let savedEnReplay: Texture | null = null
+
+  beforeEach(() => {
+    localStorage.clear()
+    h.nullFor = null
+    h.custom.clear()
+    h.calls = []
+    savedEnReplay = h.rowTex ? h.rowTex.en.replay : null
+  })
+
+  afterEach(() => {
+    // T280-S08 が差し替えた共有センチネルを必ず元へ戻す。
+    if (h.rowTex && savedEnReplay) h.rowTex.en.replay = savedEnReplay
+    localStorage.clear()
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  function build(opts: {
+    lang?: Lang
+    withYaml?: boolean
+    withReplay?: boolean
+    now?: () => number
+  }): ResultScene {
+    if (opts.lang) localStorage.setItem('amanuma:lang', opts.lang)
+    const scene = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: () => {},
+      onTitle: () => {},
+      now: opts.now,
+      onKifuYaml: opts.withYaml ? () => {} : undefined,
+      onReplay: opts.withReplay ? () => {} : undefined,
+    })
+    scenes.push(scene)
+    return scene
+  }
+
+  type Row = Internals['rows'][number]
+
+  function rowOf(s: ResultScene, kind: string): Row {
+    const row = internals(s).rows.find(r => r.kind === kind)
+    if (!row) throw new Error(`操作行 ${kind} が見つからない`)
+    return row
+  }
+
+  /** 構築後に sprite.texture を実寸へ差し替える (T208-L07 の流儀)。 */
+  function swapTexture(row: Row, width: number, height: number): void {
+    if (!row.sprite) throw new Error('画像行ではない (sprite が無い)')
+    row.sprite.texture = new Texture({
+      source: new TextureSource({ width, height }),
+    })
+  }
+
+  it('T280-S01: EN 構築 + replay 実寸 1257×195 差し替えで portrait の scale は 404/1257、表示幅 ≈404・表示高さ ≈62.7', () => {
+    const s = build({ lang: 'en', withReplay: true })
+    const replay = rowOf(s, 'replay')
+    swapTexture(replay, 1257, 195)
+    s.applyLayout('portrait')
+    expect(replay.sprite!.scale.x).toBeCloseTo(404 / 1257, 12)
+    expect(replay.sprite!.scale.y).toBe(replay.sprite!.scale.x)
+    expect(replay.displayWidth).toBeCloseTo(404, 8)
+    expect(195 * replay.sprite!.scale.y).toBeCloseTo((195 * 404) / 1257, 8)
+    expect(195 * replay.sprite!.scale.y).toBeCloseTo(62.7, 1)
+  })
+
+  it('T280-S02: キャップ時も左端は node.x − displayWidth = −202 (ビュー左端 +8) で、右端 rowsRightX = 202 は不変', () => {
+    const s = build({ lang: 'en', withReplay: true })
+    const replay = rowOf(s, 'replay')
+    swapTexture(replay, 1257, 195)
+    s.applyLayout('portrait')
+    expect(replay.node.x).toBe(202)
+    expect(replay.node.x - replay.displayWidth).toBeCloseTo(-202, 8)
+  })
+
+  it('T280-S03: キャップ発動前後で node.x / node.y / hitArea Rectangle(−520, −31, 520, 62) は完全不変 (hitArea は表示幅 404 でも固定 520 幅)', () => {
+    const s = build({ lang: 'en', withReplay: true })
+    const replay = rowOf(s, 'replay')
+    // 発動前: 共有センチネル (540×200) のまま portrait を適用する。
+    s.applyLayout('portrait')
+    const before = {
+      x: replay.node.x,
+      y: replay.node.y,
+      hitArea: replay.node.hitArea,
+    }
+    swapTexture(replay, 1257, 195)
+    s.applyLayout('portrait')
+    expect(replay.displayWidth).toBeCloseTo(404, 8)
+    expect(replay.node.x).toBe(before.x)
+    expect(replay.node.y).toBe(before.y)
+    expect(replay.node.hitArea).toEqual(before.hitArea)
+    expect(replay.node.hitArea).toEqual(new Rectangle(-520, -31, 520, 62))
+  })
+
+  it('T280-S04: portrait→landscape で scale 88/195・表示幅 ≈567.3 に戻り、再度 portrait で 404/1257 に戻る', () => {
+    const s = build({ lang: 'en', withReplay: true })
+    const replay = rowOf(s, 'replay')
+    swapTexture(replay, 1257, 195)
+    s.applyLayout('portrait')
+    expect(replay.sprite!.scale.x).toBeCloseTo(404 / 1257, 12)
+    s.applyLayout('landscape')
+    expect(replay.sprite!.scale.x).toBeCloseTo(88 / 195, 12)
+    expect(replay.displayWidth).toBeCloseTo((1257 * 88) / 195, 8)
+    expect(replay.displayWidth).toBeCloseTo(567.3, 1)
+    s.applyLayout('portrait')
+    expect(replay.sprite!.scale.x).toBeCloseTo(404 / 1257, 12)
+    expect(replay.displayWidth).toBeCloseTo(404, 8)
+  })
+
+  it('T280-S05: portrait の 2 回連続適用は冪等で、二重キャップは起きない', () => {
+    const s = build({ lang: 'en', withReplay: true })
+    const replay = rowOf(s, 'replay')
+    swapTexture(replay, 1257, 195)
+    s.applyLayout('portrait')
+    const scaleAfterFirst = replay.sprite!.scale.x
+    const widthAfterFirst = replay.displayWidth
+    s.applyLayout('portrait')
+    expect(replay.sprite!.scale.x).toBe(scaleAfterFirst)
+    expect(replay.sprite!.scale.x).toBeCloseTo(404 / 1257, 12)
+    expect(replay.displayWidth).toBe(widthAfterFirst)
+  })
+
+  it('T280-S06: JA 構築では replay に 1257×195 を流用しても portrait で 84/195 のまま (言語ゲートの証明)', () => {
+    const s = build({ lang: 'ja', withReplay: true })
+    const replay = rowOf(s, 'replay')
+    swapTexture(replay, 1257, 195)
+    s.applyLayout('portrait')
+    expect(replay.sprite!.scale.x).toBeCloseTo(84 / 195, 12)
+    expect(replay.displayWidth).toBeCloseTo((1257 * 84) / 195, 8)
+  })
+
+  it('T280-S07: EN portrait で retry / yaml に 2000×200 を載せても両行は 84/200 のままで、replay だけが縮む', () => {
+    const s = build({ lang: 'en', withYaml: true, withReplay: true })
+    const retry = rowOf(s, 'retry')
+    const yaml = rowOf(s, 'yaml')
+    const replay = rowOf(s, 'replay')
+    swapTexture(retry, 2000, 200)
+    swapTexture(yaml, 2000, 200)
+    swapTexture(replay, 1257, 195)
+    s.applyLayout('portrait')
+    expect(retry.sprite!.scale.x).toBeCloseTo(84 / 200, 12)
+    expect(yaml.sprite!.scale.x).toBeCloseTo(84 / 200, 12)
+    expect(replay.sprite!.scale.x).toBeCloseTo(404 / 1257, 12)
+  })
+
+  it('T280-S08: portrait 適用済みシーンへ setKifuActions({onReplay}) で replay 行を後付けすると、追加直後にキャップ済みになる', () => {
+    const s = build({ lang: 'en' })
+    s.applyLayout('portrait')
+    expect(internals(s).rows.map(r => r.kind)).toEqual(['retry'])
+    // 後付け行が実寸テクスチャで作られるよう、このテストの間だけ
+    // 共有センチネル (en replay) を実寸へ差し替える (afterEach で復元)。
+    if (!h.rowTex) throw new Error('rowTex センチネルが無い')
+    h.rowTex.en.replay = new Texture({
+      source: new TextureSource({ width: 1257, height: 195 }),
+    })
+    s.setKifuActions({ onReplay: () => {} })
+    // setKifuActions 内部の applyLayout(現在モード) で即座に反映される。
+    // テスト側から追加の applyLayout は呼ばない。
+    const replay = rowOf(s, 'replay')
+    expect(replay.sprite!.scale.x).toBeCloseTo(404 / 1257, 12)
+    expect(replay.displayWidth).toBeCloseTo(404, 8)
+  })
+
+  it('T280-S09: EN 構築後に localStorage を ja に変えて往復しても、キャップ有無は構築時言語 (en) のまま', () => {
+    const s = build({ lang: 'en', withReplay: true })
+    const replay = rowOf(s, 'replay')
+    swapTexture(replay, 1257, 195)
+    localStorage.setItem('amanuma:lang', 'ja')
+    s.applyLayout('landscape')
+    s.applyLayout('portrait')
+    expect(replay.sprite!.scale.x).toBeCloseTo(404 / 1257, 12)
+    expect(replay.displayWidth).toBeCloseTo(404, 8)
+  })
+
+  it('T280-S10: replay sprite の texture を {0,0} に差し替えて両 mode を適用しても例外なく、scale は前の値を保持し NaN / Infinity は出ない', () => {
+    const s = build({ lang: 'en', withReplay: true })
+    const replay = rowOf(s, 'replay')
+    swapTexture(replay, 1257, 195)
+    s.applyLayout('portrait')
+    const scaleBefore = replay.sprite!.scale.x
+    expect(scaleBefore).toBeCloseTo(404 / 1257, 12)
+    replay.sprite!.texture = { width: 0, height: 0 } as unknown as Texture
+    expect(() => {
+      s.applyLayout('portrait')
+      s.applyLayout('landscape')
+    }).not.toThrow()
+    expect(replay.sprite!.scale.x).toBe(scaleBefore)
+    expect(replay.sprite!.scale.y).toBe(scaleBefore)
+    expect(Number.isFinite(replay.sprite!.scale.x)).toBe(true)
+    expect(Number.isFinite(replay.sprite!.scale.y)).toBe(true)
+  })
+
+  it('T280-S11: hover 下線の幅はキャップ後の表示幅 ≈404 に一致する (下線の y 位置はピンしない)', () => {
+    let t = 0
+    const s = build({ lang: 'en', withReplay: true, now: () => t })
+    const replay = rowOf(s, 'replay')
+    swapTexture(replay, 1257, 195)
+    s.applyLayout('portrait')
+    t = RESULT_INPUT_GRACE_MS
+    s.update()
+    replay.node.emit('pointerover', {} as FederatedPointerEvent)
+    s.update()
+    const underline = internals(s).underline
+    expect(underline.alpha).toBeGreaterThan(0)
+    const b = underline.getLocalBounds()
+    // 線幅 1px ぶんを引いた実幅が表示幅に一致する (N228-S08 の流儀)。
+    expect(b.maxX - b.minX - 1).toBeCloseTo(replay.displayWidth, 5)
+    expect(b.maxX - b.minX - 1).toBeCloseTo(404, 5)
   })
 })
