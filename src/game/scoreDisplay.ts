@@ -13,7 +13,6 @@
  * 再エクスポートするだけ (差分表示が実加点とずれないための一本化)。
  */
 import { scoreGainForClear } from './ChainRunner'
-import { t } from '../lib/i18n'
 
 export { scoreGainForClear }
 export type { ClearGroup } from './ChainRunner'
@@ -617,20 +616,4 @@ export function nixieMovesAvailableWidth(
   const actualScoreRowWidth = nixieRowWidthPx(digitCount, layout.scoreRow.height)
   const contentWidth = layout.width - layout.padX * 2
   return contentWidth - actualScoreRowWidth
-}
-
-/**
- * 対戦スコアアタックのリザルト詳細文 (純粋関数、Issue #176 レビュー N3)。
- *
- * `P1: {p1} 手 / P2: {p2} 手` の形 (辞書、Issue #203) で両者の手数を
- * 併記する。手数は他の整形関数と同じく負値・非有限値を 0 へ倒し、
- * 小数は切り捨てる (言語解決は `t()` 経由で `getLanguage()` に委ねる)。
- */
-export function versusScoreAttackDetailText(
-  p1Moves: number,
-  p2Moves: number
-): string {
-  const p1 = Number.isFinite(p1Moves) ? Math.max(0, Math.floor(p1Moves)) : 0
-  const p2 = Number.isFinite(p2Moves) ? Math.max(0, Math.floor(p2Moves)) : 0
-  return t('versusMovesDetail', { p1, p2 })
 }

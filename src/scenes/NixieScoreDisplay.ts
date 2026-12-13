@@ -392,10 +392,25 @@ export class NixieGlyphRow {
   applyFlicker(nowMs: number): void {
     this.row.applyFlicker(nowMs)
   }
-  /** 数字グリフが全点揃っているか (フォールバック判定用)。 */
-  static artworkReady(textures?: NixieTextureSet): boolean {
+  /**
+   * 行の表示に必要なグリフが全点揃っているか (フォールバック判定用、
+   * Issue #228 レビュー修正)。
+   *
+   * 数字だけでなく、行の文字列が使う記号グリフ (`:` / `.`) も揃って
+   * いなければ false を返す (数字だけ揃った状態で TIME を描くと
+   * 区切りが無言で消えてしまうため)。`text` 省略時はリザルト情報
+   * ブロックが使うグリフ一式 (数字 + `:` + `.`) を要求する。
+   * `.` の解決は GlyphRow と同じく、注入テクスチャが未指定なら
+   * 既定 getter へ委ねる。
+   */
+  static artworkReady(textures?: NixieTextureSet, text?: string): boolean {
     const set = textures ?? defaultTextures()
-    return set.digits.every(t => t !== null)
+    if (!set.digits.every(t => t !== null)) return false
+    const needsColon = text === undefined || text.includes(':')
+    const needsDot = text === undefined || text.includes('.')
+    if (needsColon && set.colon === null) return false
+    if (needsDot && (set.dot ?? getNixieDotTexture()) === null) return false
+    return true
   }
 }
 

@@ -21,6 +21,7 @@ import {
   ResultScene,
   resultRowTextAlpha,
   type ResultKind,
+  type ResultSceneOptions,
 } from './ResultScene'
 import { KeyboardManager } from '../input/KeyboardManager'
 import type { SoundManager } from '../audio/SoundManager'
@@ -1095,19 +1096,24 @@ describe('ResultScene の detailText (Issue #169)', () => {
     return out
   }
 
-  it('P169-RS-01: detailText は Issue #228 で不活性 — 渡しても表示は情報ブロック (TIME/SCORE/MOVES) のままで、detailText の文言はどこにも現れず、行文字列に "/" は無い', () => {
+  it('P169-RS-01: detailText フィールドは Issue #228 レビュー修正で ResultSceneOptions から削除済み (型レベルで不在を固定) — 表示は情報ブロック (TIME/SCORE/MOVES) のみで、複合行の文言はどこにも現れず、行文字列に "/" は無い', () => {
+    // 型ピンの固定: detailText が ResultSceneOptions に戻ると
+    // この代入が型検査 (tsc) で落ちる。
+    type DetailTextAbsent =
+      'detailText' extends keyof ResultSceneOptions ? never : true
+    const detailTextAbsent: DetailTextAbsent = true
+    expect(detailTextAbsent).toBe(true)
     const s = new ResultScene({
       kind: 'timeAttack',
       score: 9999,
       elapsedMs: 61001,
-      detailText: '3 手 / SCORE: 1200',
       onRestart: () => {},
       onTitle: () => {},
     })
     try {
       // 表示は score / elapsedMs から導かれる統合ブロックのまま。
       expect(s.info.getRowStrings()).toEqual([['1:01.001', '009999', '']])
-      // detailText の文言そのものは子孫 Text のどこにも現れない。
+      // 旧複合行の文言は子孫 Text のどこにも現れない。
       expect(collectAllTexts(s)).not.toContain('3 手 / SCORE: 1200')
       // 情報ブロックの行文字列に "/" 複合表記は無い。
       for (const rows of s.info.getRowStrings()) {
@@ -1134,7 +1140,6 @@ describe('ResultScene の手数表示 (Issue #176)', () => {
     score?: number
     elapsedMs?: number
     moves?: number
-    detailText?: string
   }): ResultScene {
     const s = new ResultScene({
       ...opts,
@@ -1197,13 +1202,12 @@ describe('ResultScene の手数表示 (Issue #176)', () => {
     ).toEqual(['', '000100', '000'])
   })
 
-  it('M176-RS-06: detailText がある場合も moves prop は情報ブロックに反映され、detailText は表示されない', () => {
+  it('M176-RS-06: moves prop は情報ブロックに反映され、旧複合行の文言は表示されない (detailText フィールドは削除済み)', () => {
     const s = build({
       kind: 'timeAttack',
       score: 9999,
       elapsedMs: 61001,
       moves: 3,
-      detailText: '3 手 / SCORE: 1200',
     })
     expect(s.info.getRowStrings()).toEqual([['1:01.001', '009999', '003']])
     expect(allTexts(s)).not.toContain('3 手 / SCORE: 1200')

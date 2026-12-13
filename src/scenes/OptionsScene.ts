@@ -59,6 +59,7 @@ import {
 } from '../lib/language'
 import { t } from '../lib/i18n'
 import {
+  BACK_BUTTON_ROW_HEIGHT_PX,
   VIEW_H,
   VIEW_W,
   coverScaleForView,
@@ -412,11 +413,15 @@ export class OptionsScene extends Container {
     // Issue #224: 設定行はバンド右端 (rowsRightX) から左へ張るバンドの
     // 左端固定、もどる行は左上マージン (backX) から左端固定。
     // どちらの行もラベルの語が変わっても左端は動かない。
+    // 判定帯の高さは行ごとに違う: 設定行は layout.rowHeight、
+    // もどる行は BackButton 例外の BACK_BUTTON_ROW_HEIGHT_PX
+    // (layout.backRowHeight、Issue #228 レビュー修正)。
+    const hitHeight = row.isBack ? layout.backRowHeight : layout.rowHeight
     row.text.x = row.isBack ? layout.backX : layout.rowsRightX - row.hitWidth
     row.hitArea.x = 0
     row.hitArea.width = row.hitWidth
-    row.hitArea.y = -layout.rowHeight / 2
-    row.hitArea.height = layout.rowHeight
+    row.hitArea.y = -hitHeight / 2
+    row.hitArea.height = hitHeight
   }
 
   /**
@@ -443,12 +448,10 @@ export class OptionsScene extends Container {
     text.y = cy
     text.eventMode = 'static'
     text.cursor = 'pointer'
-    const hitArea = new Rectangle(
-      0,
-      -this.layout.rowHeight / 2,
-      hitWidth,
-      this.layout.rowHeight
-    )
+    // 初期の判定帯も placeRow と同じ規則 (もどる行は BackButton 例外
+    // の 46px、設定行はレイアウトの行高)。
+    const hitHeight = isBack ? BACK_BUTTON_ROW_HEIGHT_PX : this.layout.rowHeight
+    const hitArea = new Rectangle(0, -hitHeight / 2, hitWidth, hitHeight)
     text.hitArea = hitArea
     this.addChild(text)
 

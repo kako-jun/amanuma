@@ -16,7 +16,6 @@ import { describe, expect, it } from 'vitest'
 import { isFooterVisibleForScene } from './lib/visit-counter'
 import { problemPanelModeFor } from './lib/problemPanel'
 import { boardVisibilityForScene } from './scenes/resultOverlay'
-import { versusScoreAttackDetailText } from './game/scoreDisplay'
 
 const modules = import.meta.glob<string>('./**/*.ts', {
   query: '?raw',
@@ -1352,11 +1351,14 @@ describe('main.ts の手数リザルト配線 (Issue #176)', () => {
     expect(mainCode).not.toContain('versusScoreAttackDetailText(')
   })
 
-  it('M176-S01b: versusScoreAttackDetailText は与えた手数から正確な併記文字列を作る (0 を含む)', () => {
-    expect(versusScoreAttackDetailText(0, 0)).toBe('P1: 0 手 / P2: 0 手')
-    expect(versusScoreAttackDetailText(7, 12)).toBe('P1: 7 手 / P2: 12 手')
-    expect(versusScoreAttackDetailText(1, 0)).toBe('P1: 1 手 / P2: 0 手')
-    expect(versusScoreAttackDetailText(0, 3)).toBe('P1: 0 手 / P2: 3 手')
+  it('M176-S01b: 廃止された versusScoreAttackDetailText と複合行の辞書キー (versusMovesDetail / problemDetail / replayStep / replayInitialStep) は src の本番ソース全体に存在しない (Issue #228 レビュー修正: 不在の固定)', () => {
+    for (const [path, code] of Object.entries(sources)) {
+      expect(code, path).not.toContain('versusScoreAttackDetailText')
+      expect(code, path).not.toContain('versusMovesDetail')
+      expect(code, path).not.toContain('problemDetail')
+      expect(code, path).not.toContain('replayInitialStep')
+      expect(code, path).not.toContain('replayStep')
+    }
   })
 
   it('M176-S02: 手数は情報ブロック (info) で渡し、シングルは board の手数、showResult は info を ResultScene へ転送する', () => {

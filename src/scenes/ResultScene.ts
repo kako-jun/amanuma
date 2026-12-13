@@ -83,12 +83,6 @@ export interface ResultSceneOptions {
    * から 1 プレイヤー分を組み立てる (互換経路)。
    */
   info?: { players: ResultInfoEntry[] }
-  /**
-   * 旧詳細行の文言 (Issue #169)。Issue #228 でスラッシュ複合行は
-   * 廃止されたため、本フィールドは表示には使わない (互換のため
-   * 受け取るだけ)。情報は `info` / score / elapsedMs / moves で渡す。
-   */
-  detailText?: string
   onRestart: () => void
   onTitle: () => void
   /**

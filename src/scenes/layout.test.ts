@@ -53,9 +53,7 @@ import {
   RESULT_INFO_BLOCK_WIDTH_PX,
   RESULT_INFO_GLYPH_HEIGHT_PX,
   RESULT_INFO_HEADER_HEIGHT_PX,
-  RESULT_INFO_LABEL_WIDTH_PX,
   RESULT_INFO_ROW_PITCH_PX,
-  RESULT_INFO_VERSUS_LIFT_PX,
   RESULT_ROW_PITCH_PX,
   RESULT_ROW_PITCH_PORTRAIT_PX,
   scoreDisplayAnchor,
@@ -859,11 +857,17 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       headingY: -110,
       soundRowY: 207,
       languageRowY: 267,
-      backRowY: -287,
+      backRowY: -294,
       rowHeight: 60,
+      backRowHeight: BACK_BUTTON_ROW_HEIGHT_PX,
       rowsRightX: 392,
       backX: -392,
     })
+    // もどる行の中心は BackButton 例外の行高 (46) の半分で決まる
+    // (TitleScene のもどる行と同じ関係、Issue #228 レビュー修正)。
+    expect(optionsLayout(800, 650).backRowY).toBe(
+      -650 / 2 + 8 + BACK_BUTTON_ROW_HEIGHT_PX / 2
+    )
     // Issue #228: 設定行のピッチはタイトルメインメニューの行間と同一。
     expect(optionsLayout(800, 650).rowHeight).toBe(
       titleLayout(800, 650).menuLineHeight
@@ -878,11 +882,15 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       headingY: -216,
       soundRowY: 249,
       languageRowY: 311,
-      backRowY: -331,
+      backRowY: -339,
       rowHeight: 62,
+      backRowHeight: BACK_BUTTON_ROW_HEIGHT_PX,
       rowsRightX: 202,
       backX: -202,
     })
+    expect(optionsLayout(420, 740).backRowY).toBe(
+      -740 / 2 + 8 + BACK_BUTTON_ROW_HEIGHT_PX / 2
+    )
     expect(optionsLayout(420, 740).rowHeight).toBe(
       titleLayout(420, 740).menuLineHeight
     )
@@ -894,11 +902,13 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     const soundBottom = portrait.soundRowY + portrait.rowHeight / 2
     const languageTop = portrait.languageRowY - portrait.rowHeight / 2
     const languageBottom = portrait.languageRowY + portrait.rowHeight / 2
-    const backTop = portrait.backRowY - portrait.rowHeight / 2
-    const backBottom = portrait.backRowY + portrait.rowHeight / 2
+    // もどる行の帯は設定行の rowHeight ではなく BackButton 例外の
+    // backRowHeight (46) で張る (Issue #228 レビュー修正)。
+    const backTop = portrait.backRowY - portrait.backRowHeight / 2
+    const backBottom = portrait.backRowY + portrait.backRowHeight / 2
     expect([soundTop, soundBottom]).toEqual([218, 280])
     expect([languageTop, languageBottom]).toEqual([280, 342])
-    expect([backTop, backBottom]).toEqual([-362, -300])
+    expect([backTop, backBottom]).toEqual([-362, -316])
     // ピッチ = 判定高さのため、2 行の帯は辺を共有してタイル状に並ぶ。
     expect(languageTop - soundBottom).toBe(0)
     expect(portrait.languageRowY - portrait.soundRowY).toBe(
@@ -947,7 +957,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     expect(options.headingY).toBe(-135)
     expect(options.soundRowY).toBe(232)
     expect(options.languageRowY).toBe(292)
-    expect(options.backRowY).toBe(-312)
+    expect(options.backRowY).toBe(-319)
   })
 
   it('TC-99-L-03: portrait 非標準寸法 (420×800) では上端・下端アンカーがそのまま伸び、landscape の短い寸法 (800×600) ではずれの符号が逆になる (Issue #99)', () => {
@@ -963,12 +973,13 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     expect(options.headingY).toBe(-400 + 154)
     expect(options.headingY).toBe(-246)
     // Issue #224: 設定行は下端アンカー (言語行が最下行)、もどる行は左上アンカー。
-    // Issue #228: 行ピッチ = 判定高さ 62 (portrait) のため半ピッチは 31。
+    // Issue #228: 設定行の行ピッチ = 判定高さ 62 (portrait) のため半ピッチは 31。
+    // もどる行は BackButton 例外 (46) のため半分は 23 (レビュー修正)。
     expect(options.languageRowY).toBe(400 - 28 - 31)
     expect(options.soundRowY).toBe(options.languageRowY - 62)
-    expect(options.backRowY).toBe(-400 + 8 + 31)
+    expect(options.backRowY).toBe(-400 + 8 + 23)
     expect([options.soundRowY, options.languageRowY, options.backRowY]).toEqual(
-      [279, 341, -361]
+      [279, 341, -369]
     )
 
     // 800×600 (標準 650 より 50px 低い): 上端アンカーは -viewH/2 に
@@ -1093,7 +1104,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     expect(optionsLayout(800, 651).headingY).toBe(-110.5)
     expect(optionsLayout(800, 651).soundRowY).toBe(207.5)
     expect(optionsLayout(800, 651).languageRowY).toBe(267.5)
-    expect(optionsLayout(800, 651).backRowY).toBe(-287.5)
+    expect(optionsLayout(800, 651).backRowY).toBe(-294.5)
   })
 
   it('TC-99-M-01: ゲート合成値の固定 — layoutModeForScene + viewSizeForMode の合成で、縦長ウィンドウでは title / options が {420, 740}、versus は {800, 650}、横長・正方形では全シーン {800, 650}、合成寸法の mode はゲート結果と一致する (Issue #99)', () => {
@@ -1854,7 +1865,7 @@ describe('layout: optionsLayout の言語行 (Issue #183)', () => {
       landscape.soundRowY + landscape.rowHeight
     )
     expect(landscape.languageRowY - landscape.soundRowY).toBe(60)
-    expect(landscape.backRowY).toBe(-287)
+    expect(landscape.backRowY).toBe(-294)
     expect(landscape.rowHeight).toBe(60)
 
     const portrait = optionsLayout(420, 740)
@@ -1862,7 +1873,7 @@ describe('layout: optionsLayout の言語行 (Issue #183)', () => {
       portrait.soundRowY + portrait.rowHeight
     )
     expect(portrait.languageRowY - portrait.soundRowY).toBe(62)
-    expect(portrait.backRowY).toBe(-331)
+    expect(portrait.backRowY).toBe(-339)
     expect(portrait.rowHeight).toBe(62)
   })
 })
@@ -1943,13 +1954,11 @@ describe('titleBackPosition (Issue #224)', () => {
 })
 
 describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () => {
-  it('N228-L-01: 情報ブロックの寸法定数は layout.ts の公開値そのもの (行ピッチ 42 / グリフ高 30 / ブロック幅 320 / ラベル幅 92 / ヘッダ高 26 / 対戦持ち上げ 42)', () => {
+  it('N228-L-01: 情報ブロックの寸法定数は layout.ts の公開値そのもの (行ピッチ 42 / グリフ高 30 / ブロック幅 320 / ヘッダ高 26)', () => {
     expect(RESULT_INFO_ROW_PITCH_PX).toBe(42)
     expect(RESULT_INFO_GLYPH_HEIGHT_PX).toBe(30)
     expect(RESULT_INFO_BLOCK_WIDTH_PX).toBe(320)
-    expect(RESULT_INFO_LABEL_WIDTH_PX).toBe(92)
     expect(RESULT_INFO_HEADER_HEIGHT_PX).toBe(26)
-    expect(RESULT_INFO_VERSUS_LIFT_PX).toBe(42)
   })
 
   it('N228-L-02: シングルは中央 1 ブロック・ヘッダ無しで、行中心は scoreY 基準にピッチ 42 で並ぶ (両向き)', () => {
@@ -1970,24 +1979,34 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     }
   })
 
-  it('N228-L-03: 対戦は 2 ブロックが左右対称 (中心の和 = 0) で、ヘッダ付き・全体が VERSUS_LIFT 分だけ持ち上がる (両向き)', () => {
+  it('N228-L-03: 対戦は 2 ブロックが左右対称 (中心の和 = 0) で、データ行の y はシングルと完全に同一、ヘッダは TIME 行の上に置く (両向き、Issue #228 レビュー修正)', () => {
     const land = resultInfoLayout(resultLayout('landscape'), 2)
     expect(land).toHaveLength(2)
     expect(land.map(b => b.centerX)).toEqual([-205, 205])
     expect(land[0].centerX + land[1].centerX).toBe(0)
-    expect(land[0].headerCenterY).toBe(-69)
-    expect(land[1].headerCenterY).toBe(-69)
-    expect(land[0].rowCenterYs).toEqual([-35, 7, 49])
-    expect(land[1].rowCenterYs).toEqual([-35, 7, 49])
-    // シングルとの差: 持ち上げ (LIFT) で上がり、ヘッダ高ぶん下がる。
-    const single = resultInfoLayout(resultLayout('landscape'), 1)
-    expect(single[0].rowCenterYs[0] - land[0].rowCenterYs[0]).toBe(
-      RESULT_INFO_VERSUS_LIFT_PX - RESULT_INFO_HEADER_HEIGHT_PX
+    // データ行 (TIME / SCORE / MOVES) はシングルと完全に同じ y。
+    const singleLand = resultInfoLayout(resultLayout('landscape'), 1)
+    expect(land[0].rowCenterYs).toEqual([-19, 23, 65])
+    expect(land[1].rowCenterYs).toEqual([-19, 23, 65])
+    expect(land[0].rowCenterYs).toEqual(singleLand[0].rowCenterYs)
+    expect(land[1].rowCenterYs).toEqual(singleLand[0].rowCenterYs)
+    // ヘッダは対戦専用の追加要素で、TIME 行の上 (ブロック上端
+    // scoreY より上) に置く: 中心 = scoreY − ヘッダ高/2、下端 = scoreY。
+    expect(land[0].headerCenterY).toBe(-53)
+    expect(land[1].headerCenterY).toBe(-53)
+    expect(land[0].headerCenterY).toBe(
+      resultLayout('landscape').scoreY - RESULT_INFO_HEADER_HEIGHT_PX / 2
     )
+    expect(
+      (land[0].headerCenterY ?? 0) + RESULT_INFO_HEADER_HEIGHT_PX / 2
+    ).toBe(resultLayout('landscape').scoreY)
+    expect(land[0].headerCenterY).toBeLessThan(land[0].rowCenterYs[0])
     const port = resultInfoLayout(resultLayout('portrait'), 2)
+    const singlePort = resultInfoLayout(resultLayout('portrait'), 1)
     expect(port.map(b => b.centerX)).toEqual([-205, 205])
-    expect(port[0].headerCenterY).toBe(-209)
-    expect(port[0].rowCenterYs).toEqual([-175, -133, -91])
+    expect(port[0].headerCenterY).toBe(-193)
+    expect(port[0].rowCenterYs).toEqual([-159, -117, -75])
+    expect(port[0].rowCenterYs).toEqual(singlePort[0].rowCenterYs)
     expect(port[1].rowCenterYs).toEqual(port[0].rowCenterYs)
   })
 

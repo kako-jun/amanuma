@@ -857,8 +857,15 @@ export interface OptionsLayout {
   languageRowY: number
   /** もどる行の中心 y。 */
   backRowY: number
-  /** 行高 (= タップ判定の高さ) [px]。 */
+  /** 行高 (= タップ判定の高さ) [px]。設定行 (サウンド / 言語) のもの。 */
   rowHeight: number
+  /**
+   * もどる行の判定高さ [px] (Issue #228 レビュー修正)。
+   * もどる行は BackButton 例外のため、設定行の行高ではなく
+   * {@link BACK_BUTTON_ROW_HEIGHT_PX} (46) に従う (TitleScene の
+   * もどる行と同じ)。
+   */
+  backRowHeight: number
   /**
    * 設定行バンドの右端 x (Issue #224)。
    * タイトルメニューと同じ右マージンで、各行のバンド (ヒット幅ぶん)
@@ -874,8 +881,9 @@ export function optionsLayout(viewW: number, viewH: number): OptionsLayout {
   const mode = layoutModeForWindow(viewW, viewH)
   const portrait = mode === 'portrait'
   // 行ピッチ (= タップ判定の高さ) はタイトルメインメニューと同一に
-  // する (Issue #228)。「もどる」行の判定高さも本レイアウトの行高で
-  // 張るが、文字サイズは BackButton の例外 (20px) のままである。
+  // する (Issue #228)。ただし「もどる」行は BackButton 例外で、
+  // 中心・判定高さとも BACK_BUTTON_ROW_HEIGHT_PX (46) に従う
+  // (TitleScene のもどる行と同じ。文字サイズも例外の 20px)。
   const rowHeight = portrait ? 62 : 60
   // 見出しは表示要素のため従来位置のまま (上端アンカー、Issue #224
   // でも動かさない)。
@@ -895,9 +903,11 @@ export function optionsLayout(viewW: number, viewH: number): OptionsLayout {
     soundRowY,
     languageRowY,
     // もどる行は全画面共通の例外として左上 (Issue #224):
-    // BackButton と同じマージン・行高で上端から吊るす。
-    backRowY: -viewH / 2 + BACK_BUTTON_MARGIN_PX + rowHeight / 2,
+    // BackButton と同じマージン・行高 (BACK_BUTTON_ROW_HEIGHT_PX)
+    // で上端から吊るす。
+    backRowY: -viewH / 2 + BACK_BUTTON_MARGIN_PX + BACK_BUTTON_ROW_HEIGHT_PX / 2,
     rowHeight,
+    backRowHeight: BACK_BUTTON_ROW_HEIGHT_PX,
     rowsRightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
     backX: -viewW / 2 + BACK_BUTTON_MARGIN_PX,
   }
@@ -984,12 +994,10 @@ export const RESULT_INFO_GLYPH_HEIGHT_PX = 30
 /** リザルト情報ブロック 1 プレイヤー分の幅 [px] (ラベル列 + 数字列)。 */
 export const RESULT_INFO_BLOCK_WIDTH_PX = 320
 
-/** リザルト情報のラベル列幅 [px] (TIME / SCORE / MOVES の英語ラベル)。 */
-export const RESULT_INFO_LABEL_WIDTH_PX = 92
-
 /**
  * 対戦リザルトのプレイヤーヘッダ (P1 / P2) 行の高さ [px]。
- * ヘッダは各プレイヤーブロックの先頭に置き、左右対称にする。
+ * ヘッダは TIME 行の上に置く対戦専用の追加要素で、データ行
+ * (TIME / SCORE / MOVES) の位置には影響しない。左右対称。
  */
 export const RESULT_INFO_HEADER_HEIGHT_PX = 26
 
@@ -1007,41 +1015,36 @@ export interface ResultInfoBlockLayout {
  * リザルト情報ブロックの配置を計算する (純粋関数、Issue #228)。
  *
  * 統一レイアウトの規則:
- * - ブロックの上端は全種別で `scoreY` (従来のスコア行位置) に固定。
- * - 項目は TIME → SCORE → MOVES の順で、行ピッチは全種別共通。
+ * - データ行 (TIME / SCORE / MOVES) の中心 y は全種別で完全に同一:
+ *   ブロックの上端は全種別で `scoreY` (従来のスコア行位置) に固定し、
+ *   項目は TIME → SCORE → MOVES の順で共通の行ピッチで並ぶ。
  * - シングルは 1 ブロックを画面中央に置く。対戦は 2 ブロックを
- *   画面中央に対して左右対称に置き、各ブロックの先頭にプレイヤー
- *   ヘッダ (P1 / P2) を置く (ヘッダぶん行は下がるが、両ブロックで
- *   同じ構造・同じ相対位置を保つ)。
+ *   画面中央に対して左右対称に置く (各ブロックは自プレイヤーの
+ *   盤面側の半分に載る水平配置)。プレイヤーヘッダ (P1 / P2) は
+ *   対戦専用の追加要素として TIME 行の「上」に置き、データ行は
+ *   動かさない。ヘッダの帯 (scoreY − ヘッダ高 .. scoreY) は見出し
+ *   (headlineY 中心・高さ 64px) の下端との間に両向きとも 22px の
+ *   間隔が残る位置である。
  */
-/**
- * 対戦ブロックの持ち上げ量 [px] (Issue #228 実装調整)。
- * 対戦では情報ブロックが横に広く、最下行 (MOVES) が右下の操作行
- * スタックの最上行と縦に重なるため、ブロック全体を 1 行ピッチ分
- * 持ち上げて衝突を避ける。見出し (中心付近) とは横方向に
- * 重ならないため、持ち上げても見出しには触れない。シングルの
- * ブロック位置は scoreY 基準で不変。
- */
-export const RESULT_INFO_VERSUS_LIFT_PX = 42
-
 export function resultInfoLayout(
   layout: Pick<ResultLayout, 'mode' | 'scoreY'>,
   playerCount: number
 ): ResultInfoBlockLayout[] {
   const versus = playerCount >= 2
-  const topY = layout.scoreY - (versus ? RESULT_INFO_VERSUS_LIFT_PX : 0)
-  const headerH = versus ? RESULT_INFO_HEADER_HEIGHT_PX : 0
+  const topY = layout.scoreY
   const centers =
     playerCount >= 2
       ? [-RESULT_INFO_BLOCK_WIDTH_PX / 2 - 45, RESULT_INFO_BLOCK_WIDTH_PX / 2 + 45]
       : [0]
   return centers.map(centerX => ({
     centerX,
-    headerCenterY: versus ? topY + RESULT_INFO_HEADER_HEIGHT_PX / 2 : null,
+    headerCenterY: versus
+      ? topY - RESULT_INFO_HEADER_HEIGHT_PX / 2
+      : null,
     rowCenterYs: [
-      topY + headerH + RESULT_INFO_ROW_PITCH_PX / 2,
-      topY + headerH + RESULT_INFO_ROW_PITCH_PX * 1.5,
-      topY + headerH + RESULT_INFO_ROW_PITCH_PX * 2.5,
+      topY + RESULT_INFO_ROW_PITCH_PX / 2,
+      topY + RESULT_INFO_ROW_PITCH_PX * 1.5,
+      topY + RESULT_INFO_ROW_PITCH_PX * 2.5,
     ] as [number, number, number],
   }))
 }

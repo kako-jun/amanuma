@@ -25,7 +25,12 @@ import {
   CLICKABLE_FONT_FAMILY,
   OPERABLE_FONT_SIZE_PX,
 } from './clickableStyle'
-import { optionsLayout, VIEW_H, VIEW_W } from './layout'
+import {
+  BACK_BUTTON_ROW_HEIGHT_PX,
+  optionsLayout,
+  VIEW_H,
+  VIEW_W,
+} from './layout'
 import type { TextStyle } from 'pixi.js'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { SoundManager } from '../audio/SoundManager'
@@ -794,10 +799,12 @@ describe('OptionsScene', () => {
     expect(languageArea.contains(0, 237 - LAYOUT.languageRowY)).toBe(true)
     expect(languageArea.contains(0, 297 - LAYOUT.languageRowY)).toBe(false)
 
-    // もどる行は Issue #224 で左上の独立要素 (中心 y=−287) であり、
-    // 設定行とは隣接しない。自身の範囲だけを固定する。
-    expect(backArea.contains(0, -half)).toBe(true) // 上端 (全体 y=−317) は含む
-    expect(backArea.contains(0, half)).toBe(false) // 下端 (全体 y=−257) は含まない
+    // もどる行は Issue #224 で左上の独立要素 (中心 y=−294) であり、
+    // 設定行とは隣接しない。判定帯は BackButton 例外の 46px
+    // (半高 23、Issue #228 レビュー修正) で自身の範囲だけを固定する。
+    const backHalf = BACK_BUTTON_ROW_HEIGHT_PX / 2
+    expect(backArea.contains(0, -backHalf)).toBe(true) // 上端 (全体 y=−317) は含む
+    expect(backArea.contains(0, backHalf)).toBe(false) // 下端 (全体 y=−271) は含まない
 
     // 横方向も同じ規則: バンド左端 (ローカル x=0) を含み右端 (340) を含まない。
     expect(soundArea.contains(0, 0)).toBe(true)
@@ -1067,7 +1074,7 @@ describe('OptionsScene', () => {
       return (b.minY + b.maxY) / 2
     }
 
-    it('TC-85-O-10: portrait 適用で heading.y=−216、sound 行 centerY=249、language 行 centerY=311、back 行 centerY=−331 (Issue #224)、全行 hitArea は height 62・y −31、見出し y は optionsLayout().headingY と一致する', () => {
+    it('TC-85-O-10: portrait 適用で heading.y=−216、sound 行 centerY=249、language 行 centerY=311、back 行 centerY=−339 (Issue #224、BackButton 例外の中心は 46/2 で決まる: Issue #228 レビュー修正)、設定行 hitArea は height 62・y −31、back 行は BACK_BUTTON_ROW_HEIGHT_PX (46)・y −23、見出し y は optionsLayout().headingY と一致する', () => {
       const { scene } = makeScene({ soundManager: new SoundManager() })
       scene.applyLayout(420, 740)
       const o = internals(scene)
@@ -1077,12 +1084,15 @@ describe('OptionsScene', () => {
       expect(o.soundRow.text.y).toBe(249)
       expect(o.languageRow.centerY).toBe(311)
       expect(o.languageRow.text.y).toBe(311)
-      expect(o.backRow.centerY).toBe(-331)
-      expect(o.backRow.text.y).toBe(-331)
-      for (const row of [o.soundRow, o.languageRow, o.backRow]) {
+      expect(o.backRow.centerY).toBe(-339)
+      expect(o.backRow.text.y).toBe(-339)
+      expect(o.backRow.centerY).toBe(optionsLayout(420, 740).backRowY)
+      for (const row of [o.soundRow, o.languageRow]) {
         expect(row.hitArea.height).toBe(62)
         expect(row.hitArea.y).toBe(-31)
       }
+      expect(o.backRow.hitArea.height).toBe(BACK_BUTTON_ROW_HEIGHT_PX)
+      expect(o.backRow.hitArea.y).toBe(-BACK_BUTTON_ROW_HEIGHT_PX / 2)
     })
 
     it('TC-85-O-11: landscape→portrait→landscape の往復で全行の位置・hitArea が初期値に完全復帰する', () => {
@@ -1095,12 +1105,14 @@ describe('OptionsScene', () => {
       expect(o.soundRow.text.y).toBe(207)
       expect(o.languageRow.centerY).toBe(267)
       expect(o.languageRow.text.y).toBe(267)
-      expect(o.backRow.centerY).toBe(-287)
-      expect(o.backRow.text.y).toBe(-287)
-      for (const row of [o.soundRow, o.languageRow, o.backRow]) {
+      expect(o.backRow.centerY).toBe(-294)
+      expect(o.backRow.text.y).toBe(-294)
+      for (const row of [o.soundRow, o.languageRow]) {
         expect(row.hitArea.height).toBe(60)
         expect(row.hitArea.y).toBe(-30)
       }
+      expect(o.backRow.hitArea.height).toBe(BACK_BUTTON_ROW_HEIGHT_PX)
+      expect(o.backRow.hitArea.y).toBe(-BACK_BUTTON_ROW_HEIGHT_PX / 2)
     })
 
     it('TC-85-O-12: sound 行を hover して下線を出した状態で portrait を適用すると、下線が新しい行位置 (249+34) に追随する、あるいは消える', () => {
@@ -1152,9 +1164,10 @@ describe('OptionsScene', () => {
       // 言語行: 中心 311 → 全体 y ∈ [280, 342)。
       expect(languageArea.contains(0, 280 - 311)).toBe(true) // 上端 (全体 y=280) は含む
       expect(languageArea.contains(0, 342 - 311)).toBe(false) // 下端 (全体 y=342) は含まない
-      // もどる行は Issue #224 で左上の独立要素 (中心 −331) で隣接しない。
-      expect(backArea.contains(0, -31)).toBe(true) // 上端 (全体 y=−362) は含む
-      expect(backArea.contains(0, 31)).toBe(false) // 下端 (全体 y=−300) は含まない
+      // もどる行は Issue #224 で左上の独立要素 (中心 −339、判定帯は
+      // BackButton 例外の 46px) で隣接しない。
+      expect(backArea.contains(0, -23)).toBe(true) // 上端 (全体 y=−362) は含む
+      expect(backArea.contains(0, 23)).toBe(false) // 下端 (全体 y=−316) は含まない
     })
 
     it('TC-85-O-15: applyLayout(420, 740) の連続適用は冪等で、再描画が累積しない', () => {
@@ -1231,7 +1244,7 @@ describe('OptionsScene', () => {
       expect(applied[applied.length - 1]).toBeCloseTo(7, 10)
     })
 
-    it('TC-99-O-02: 非標準寸法 (800×700) では見出しは上端アンカーで −135、設定行は下端アンカーで 232 / 292、もどる行は左上で −312 へ移り、hitArea の高さは optionsLayout(800, 700).rowHeight (60) を保つ (Issue #99 / #224)', () => {
+    it('TC-99-O-02: 非標準寸法 (800×700) では見出しは上端アンカーで −135、設定行は下端アンカーで 232 / 292、もどる行は左上で −319 へ移り、設定行の hitArea の高さは optionsLayout(800, 700).rowHeight (60)、もどる行は backRowHeight (46) を保つ (Issue #99 / #224 / #228 レビュー修正)', () => {
       const { scene } = makeScene({ soundManager: new SoundManager() })
       scene.applyLayout(800, 700)
       const o = internals(scene)
@@ -1245,13 +1258,16 @@ describe('OptionsScene', () => {
       expect(o.languageRow.centerY).toBe(292)
       expect(o.languageRow.text.y).toBe(292)
       expect(o.backRow.centerY).toBe(expected.backRowY)
-      expect(o.backRow.centerY).toBe(-312)
-      expect(o.backRow.text.y).toBe(-312)
+      expect(o.backRow.centerY).toBe(-319)
+      expect(o.backRow.text.y).toBe(-319)
       // 行高 (タップ判定) は寸法によらずレイアウトの行高を保つ。
-      for (const row of [o.soundRow, o.languageRow, o.backRow]) {
+      for (const row of [o.soundRow, o.languageRow]) {
         expect(row.hitArea.height).toBe(expected.rowHeight)
         expect(row.hitArea.y).toBe(-expected.rowHeight / 2)
       }
+      expect(o.backRow.hitArea.height).toBe(expected.backRowHeight)
+      expect(o.backRow.hitArea.height).toBe(BACK_BUTTON_ROW_HEIGHT_PX)
+      expect(o.backRow.hitArea.y).toBe(-expected.backRowHeight / 2)
     })
 
     it('TC-183-O-20: 言語行を hover 中に portrait を適用すると下線が言語行の新位置 (311+34) へ追随し、言語行 hitArea の幅 640 は両向きで不変 (Issue #183 / #224)', () => {
@@ -1307,7 +1323,7 @@ describe('OptionsScene', () => {
       expect(mid.headingY).toBe(-135)
       expect(mid.soundCenterY).toBe(232)
       expect(mid.languageCenterY).toBe(292)
-      expect(mid.backCenterY).toBe(-312)
+      expect(mid.backCenterY).toBe(-319)
       scene.applyLayout(800, 700) // 二重適用は冪等
       expect(snap()).toEqual(mid)
 

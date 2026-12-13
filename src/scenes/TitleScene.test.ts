@@ -981,7 +981,7 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     expect(opt.heading.y).toBe(-110)
     expect(opt.soundRow.centerY).toBe(207)
     expect(opt.languageRow.centerY).toBe(267)
-    expect(opt.backRow.centerY).toBe(-287)
+    expect(opt.backRow.centerY).toBe(-294)
 
     // 逆順 (Title を先に landscape、Options を後に portrait) でも独立。
     title.applyLayout(800, 650)
@@ -990,7 +990,7 @@ describe('TitleScene / OptionsScene の独立性と cover (Issue #85)', () => {
     expect(opt.heading.y).toBe(-216)
     expect(opt.soundRow.centerY).toBe(249)
     expect(opt.languageRow.centerY).toBe(311)
-    expect(opt.backRow.centerY).toBe(-331)
+    expect(opt.backRow.centerY).toBe(-339)
   })
 
   it('TC-85-X-02: bgSprite (タイトル専用プレート) の cover スケールは portrait で max(420/texW, 740/texH) になりフレーム全体を覆う', () => {

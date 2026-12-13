@@ -138,6 +138,19 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     expect(p2LabelX).toEqual(p1LabelX.map(x => -x - 320))
     // 両プレイヤーとも同じ 3 行構造 (行中心 Y が一致)。
     expect(blocks[0].rowCenterYs).toEqual(blocks[1].rowCenterYs)
+    // データ行の実配置 y はシングルと完全に同一で、ヘッダは TIME 行の
+    // 上に置かれる (Issue #228 レビュー修正)。
+    const singleLabels = placedOf(single).filter(p => p.kind === 'label')
+    const versusLabels = placedOf(versus).filter(p => p.kind === 'label')
+    expect(versusLabels.filter(p => p.player === 0).map(p => p.obj.y)).toEqual(
+      singleLabels.map(p => p.obj.y)
+    )
+    expect(versusLabels.filter(p => p.player === 1).map(p => p.obj.y)).toEqual(
+      singleLabels.map(p => p.obj.y)
+    )
+    for (const h of headers) {
+      expect(h.obj.y).toBeLessThan(singleLabels[0].obj.y)
+    }
     expect(versus.getRowStrings()).toEqual([
       ['0:05.000', '000100', '003'],
       ['0:07.000', '000200', '005'],

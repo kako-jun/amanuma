@@ -1788,4 +1788,25 @@ describe('NixieGlyphRow のドットグリフ (Issue #228)', () => {
     expect(sprites[4].texture.label).toBe('dot')
     expect(NixieGlyphRow.artworkReady(dotTextures())).toBe(true)
   })
+
+  it('N228-NX-03: artworkReady は数字だけでなく行が必要とする ":" / "." グリフの欠落でも false になる (Issue #228 レビュー修正)', () => {
+    const full = dotTextures()
+    expect(NixieGlyphRow.artworkReady(full, '1:01.001')).toBe(true)
+    // コロン欠落: TIME 文字列 (":" を含む) では false、数字だけの行では true。
+    const noColon: NixieTextureSet = { ...full, colon: null }
+    expect(NixieGlyphRow.artworkReady(noColon, '1:01.001')).toBe(false)
+    expect(NixieGlyphRow.artworkReady(noColon, '001200')).toBe(true)
+    expect(NixieGlyphRow.artworkReady(noColon)).toBe(false)
+    // ドット欠落: "." を含む文字列では false、含まない行では true。
+    const noDot: NixieTextureSet = { ...full, dot: null }
+    expect(NixieGlyphRow.artworkReady(noDot, '1:01.001')).toBe(false)
+    expect(NixieGlyphRow.artworkReady(noDot, '1:01')).toBe(true)
+    expect(NixieGlyphRow.artworkReady(noDot)).toBe(false)
+    // 数字欠落は従来通り false。
+    const noDigit: NixieTextureSet = {
+      ...full,
+      digits: full.digits.map((d, i) => (i === 3 ? null : d)),
+    }
+    expect(NixieGlyphRow.artworkReady(noDigit, '001200')).toBe(false)
+  })
 })

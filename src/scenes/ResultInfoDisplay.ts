@@ -5,8 +5,11 @@
  * MOVES の情報ブロック。ユーザーの指示により:
  * - 統一レイアウト: 全リザルト種別 (シングルのゲームオーバー、
  *   タイムアタックのクリア、問題の成功 / 失敗、対戦の勝敗) で項目・
- *   順序・位置は同一 (`layout.ts` の `resultInfoLayout`)。対戦は
- *   プレイヤーごとのブロックを同じ構造で左右対称に置く。
+ *   順序・位置は同一 (`layout.ts` の `resultInfoLayout`): TIME /
+ *   SCORE / MOVES のデータ行の中心 y は種別によらず完全に一致する。
+ *   対戦はプレイヤーごとのブロックを同じ構造で左右対称に置き、
+ *   プレイヤーヘッダ (P1 / P2) は対戦専用の追加要素として TIME 行の
+ *   上に置く (データ行は動かさない)。
  * - スラッシュ区切りの複合行は廃止: 各データは自分の行を持つ
  *   (旧 `N 手 / SCORE: M`、`P1: N 手 / P2: M 手` は廃止)。
  * - ラベルは言語設定によらず英語 (TIME / SCORE / MOVES) で固定。
@@ -62,8 +65,14 @@ export function resultInfoRowStrings(
   ]
 }
 
+/**
+ * ラベルのスタイル (Issue #228 レビュー修正): 非操作ラベルも他の
+ * 掃討対象と同じく共有ゴシック書体 (CLICKABLE_FONT_FAMILY) に寄せる。
+ * サイズ 13px・alpha 0.72 の静かな添え字である点は不変 (ニキシー行の
+ * 識別ラベルであり、文字グリフは存在しない。DESIGN.md §3 の例外一覧)。
+ */
 const LABEL_STYLE = {
-  fontFamily: 'Inter, system-ui, sans-serif',
+  fontFamily: CLICKABLE_FONT_FAMILY,
   fontSize: 13,
   fontWeight: '600' as const,
   fill: UI_TEXT_PRIMARY,
