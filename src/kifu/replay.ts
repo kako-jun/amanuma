@@ -150,7 +150,7 @@ const NO_DELAY = { stepDelayMs: 0, gravityStepDelayMs: 0 } as const
 export async function simulateKifu(
   record: KifuRecord
 ): Promise<KifuSimulation> {
-  const playerCount = record.versus ? 2 : 1
+  const playerCount = record.battle ? 2 : 1
   const states: GameState[] = []
   for (let p = 0; p < playerCount; p++) {
     states.push(
@@ -188,7 +188,7 @@ export async function simulateKifu(
     const outcome = await applyRecordedMove(
       state,
       move,
-      record.versus,
+      record.battle,
       decidingMoveIndex >= 0 && i > decidingMoveIndex
     )
     computedOutcomes.push(outcome)
@@ -227,7 +227,7 @@ export async function simulateKifu(
  * 記録される (VersusScene.finishKifu の遅延確定)。
  */
 function findDecidingMoveIndex(record: KifuRecord): number {
-  if (!record.versus) return -1
+  if (!record.battle) return -1
   const winner = record.result.winner
   if (winner === null) return -1
   const decidingPlayer =
@@ -243,7 +243,7 @@ function findDecidingMoveIndex(record: KifuRecord): number {
 async function applyRecordedMove(
   state: GameState,
   move: KifuMove,
-  versus: boolean,
+  battle: boolean,
   postDecision = false
 ): Promise<ComputedMoveOutcome> {
   const scoreBefore = state.score
@@ -365,7 +365,7 @@ async function applyRecordedMove(
     // 盤面凍結 (Issue #150) でシーケンスが打ち切られ、実プレイでは
     // フラッシュ自体が起きないため、スコアがラダーに達していても
     // 送信は 0 が正しい再現になる。
-    garbageSent: versus
+    garbageSent: battle
       ? postDecision
         ? 0
         : garbageCountForMoveScore(score)
@@ -405,7 +405,7 @@ export async function verifyKifu(
     // garbageSent は対戦でのみ意味を持つ (シングルでは送信自体が
     // 無く、記録値・再計算値とも常に 0 のため照合対象外)。
     const fields: ('cleared' | 'chains' | 'score' | 'garbageSent')[] =
-      record.versus
+      record.battle
         ? ['cleared', 'chains', 'score', 'garbageSent']
         : ['cleared', 'chains', 'score']
     for (const field of fields) {

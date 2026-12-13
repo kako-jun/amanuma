@@ -1,7 +1,7 @@
 /**
  * 棋譜 YAML のシリアライズ / パース (Issue #168)。
  *
- * YAML ライブラリには依存せず、棋譜形式 v1 の固定スキーマに必要な
+ * YAML ライブラリには依存せず、棋譜形式 v2 の固定スキーマに必要な
  * ブロックスタイル YAML の最小サブセットだけを手実装する:
  *
  * - マップ: `key: value` / `key:` + インデントされたブロック
@@ -80,7 +80,7 @@ export function serializeKifuYaml(record: KifuRecord): string {
   out.push(`playedAt: ${quote(record.playedAt)}`)
   out.push(`mode: ${record.mode}`)
   out.push(`difficulty: ${record.difficulty}`)
-  out.push(`versus: ${record.versus}`)
+  out.push(`battle: ${record.battle}`)
   out.push(`cols: ${record.cols}`)
   out.push(`rows: ${record.rows}`)
 
@@ -419,8 +419,8 @@ export function parseKifuYaml(text: string): KifuRecord {
   if (!DIFFICULTIES.includes(difficulty)) {
     fail(`invalid difficulty: ${difficulty}`)
   }
-  const versus = asBool(doc.versus, 'versus')
-  const playerCount = versus ? 2 : 1
+  const battle = asBool(doc.battle, 'battle')
+  const playerCount = battle ? 2 : 1
   const cols = asInt(doc.cols, 'cols', 1)
   const rows = asInt(doc.rows, 'rows', 1)
   const playedAt = asString(doc.playedAt, 'playedAt')
@@ -551,7 +551,7 @@ export function parseKifuYaml(text: string): KifuRecord {
     playedAt,
     mode,
     difficulty,
-    versus,
+    battle,
     cols,
     rows,
     initialBoards,

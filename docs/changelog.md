@@ -14,6 +14,9 @@
   - P1 の Next パネル横の空きは 52px → 84px になり、英語ラベル「ON DECK」(61.9px 幅) を置いた場合でも P2 盤面まで 22.1px のクリアランスが残る寸法になった (なお #73 の最終決定でラベル自体は撤去された)
 ## Unreleased
 
+- **棋譜形式を v2 に上げ、必須項目 `versus` を `battle` へ改名した (#273)**
+  - kako 決定 (2026-12-13: 「棋譜の versus 項目も battle に変えて（互換なしで）」) により、`KIFU_VERSION` を 1 → 2 に上げ、棋譜レコード / YAML / レコーダのヘッダ / 再生の項目名を `versus` から `battle` へ改名した。旧 `versus` 項目のエイリアス読みは入れないため、v1 ファイルは `unsupported version: 1` で明確に拒否される
+  - 対象は棋譜のみで、問題定義 JSON の `versus` は対象外・変更なし
 - **画面見出しを UI 言語によらず英語のみの画像文字にした (#262)**
   - kako 決定 (2026-12-13) により、画面見出しは UI 言語が日本語でも英語でも英語のみの画像文字で表示するようにした。対象はリザルト見出し (GAME OVER / CLEAR / YOU WIN / YOU LOSE) と設定見出し (SETTINGS) で、#257 で導入した設定見出しの専用アセット化はこの形に置き換わる
   - 生成器 `tools/make-title-assets.py` の見出し生成を英語のみにし、総出力は 29 点 → 24 点になった。日本語の見出し PNG 5 点 (`result-heading-ja-gameover.png` / `result-heading-ja-cleared.png` / `result-heading-ja-win.png` / `result-heading-ja-lose.png` / `settings-heading-ja.png`) は削除した
