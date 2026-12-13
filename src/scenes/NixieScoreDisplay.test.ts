@@ -878,7 +878,7 @@ describe('NixieScoreDisplay の手数表示 (Issue #176, artwork)', () => {
     d.setMoves(7)
     // Issue #258: コア右端アンカー — スロット右端はアンカー + 補正量。
     // Issue #266: 小さい手数行はさらに中心揃えの左ずらし
-    // (shift(40 × 0.62, 22 × 0.62) = −1.705px) を受けるため、
+    // (shift(40 × 0.62, 22 × 0.62) = 1.705px) を受けるため、
     // スロット右端はアンカー + 補正量 − 1.705 の位置に来る
     // (高さは scale 済みのリテラルで書くこと)。
     expect(movesRow!.container.x + movesRow!.width).toBeCloseTo(
