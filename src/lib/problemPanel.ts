@@ -227,10 +227,10 @@ type InterpretedText =
 /**
  * 表示中のテキストを問題指定として解釈する (Issue #267)。
  *
- * 旧 `startProblemFromPaste` (main.ts) の振り分けと同一: JSON
- * (`{` 始まり) は parseProblem、URL / クエリらしき入力はクエリ部分を
- * 取り出して parseProblemFromSearch。問題パラメータを含むが不正な
- * リンクは JSON へフォールバックせず、そのエラーをそのまま返す。
+ * 入力の形で振り分ける: JSON (`{` 始まり) は parseProblem、
+ * URL / クエリらしき入力はクエリ部分を取り出して
+ * parseProblemFromSearch。問題パラメータを含むが不正なリンクは
+ * JSON へフォールバックせず、そのエラーをそのまま返す。
  * 問題パラメータの無いリンクらしき入力は parseProblem のエラーへ
  * 落ちる。
  */
@@ -391,10 +391,16 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
    * 再構築し (board / dealt / title / cols / rows は引き継ぎ、
    * verification は落とす — 編集した指定は未検証、Issue #175)、
    * テキストへ正規化 JSON を反映する。versus は現在の指定から保持。
+   * id はシードがあれば `problem-${seed}` へ作り直すが、シードが
+   * 無いときは現在の指定の id を保持する (盤面だけの指定の id を
+   * フィールド編集で潰さない)。
    */
   const onFieldChange = (): void => {
     touched = true
     const seed = seedInput.value.trim()
+    // シード欄へはトリム済みの値を書き戻し、フィールドと JSON の
+    // 2 つのビューが常に一致するようにする。
+    seedInput.value = seed
     let goal: ProblemGoal
     if (goalSelect.value === 'scoreWithinMoves') {
       goal = {
@@ -409,7 +415,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     }
     const rebuilt: ProblemDefinition = {
       ...currentSpec,
-      id: `problem-${seed}`,
+      id: seed.length > 0 ? `problem-${seed}` : currentSpec.id,
       goal,
       mode: modeSelect.value as GameMode,
       difficulty: difficultySelect.value as GameDifficulty,
