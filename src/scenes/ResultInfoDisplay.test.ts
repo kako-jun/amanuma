@@ -109,7 +109,7 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     d.destroy()
   })
 
-  it('N228-I-06: シングルではプレイヤーヘッダは不可視、対戦では P1 / P2 が可視で、ブロックは左右対称 (中心 ±205)', () => {
+  it('N228-I-06: シングルではプレイヤーヘッダは不可視、対戦では P1 / P2 が可視で、ブロックは左右対称 (中心 ±170、右端は操作行インクとのクリアランス上限 +330)', () => {
     const single = new ResultInfoDisplay([{ score: 1 }], layout)
     const singleHeader = placedOf(single).find(p => p.kind === 'header')
     expect(singleHeader?.obj.visible).toBe(false)
@@ -125,15 +125,18 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     const headers = placedOf(versus).filter(p => p.kind === 'header')
     expect(headers.map(p => (p.obj as Text).text)).toEqual(['P1', 'P2'])
     for (const h of headers) expect(h.obj.visible).toBe(true)
-    // 対称性: resultInfoLayout のブロック中心は -205 / +205 で、
-    // ラベルの x (ブロック左端) も中心対称になる。
+    // 対称性: resultInfoLayout のブロック中心は -170 / +170 で、
+    // ラベルの x (ブロック左端) も中心対称になる。右端 (= 中心 + 幅/2)
+    // は操作行アートワークのインク開始位置とのクリアランス上限
+    // (RESULT_INFO_VERSUS_MAX_RIGHT_X_PX = +330) に一致する。
     const blocks = resultInfoLayout(layout, 2)
-    expect(blocks.map(b => b.centerX)).toEqual([-205, 205])
+    expect(blocks.map(b => b.centerX)).toEqual([-170, 170])
+    expect(blocks[1].centerX + 320 / 2).toBe(330)
     const labels = placedOf(versus).filter(p => p.kind === 'label')
     const p1LabelX = labels.filter(p => p.player === 0).map(p => p.obj.x)
     const p2LabelX = labels.filter(p => p.player === 1).map(p => p.obj.x)
-    expect(p1LabelX).toEqual([-365, -365, -365])
-    expect(p2LabelX).toEqual([45, 45, 45])
+    expect(p1LabelX).toEqual([-330, -330, -330])
+    expect(p2LabelX).toEqual([10, 10, 10])
     // 鏡像対称: P2 の左端 = -(P1 の左端) - ブロック幅 320。
     expect(p2LabelX).toEqual(p1LabelX.map(x => -x - 320))
     // 両プレイヤーとも同じ 3 行構造 (行中心 Y が一致)。

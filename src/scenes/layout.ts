@@ -995,6 +995,41 @@ export const RESULT_INFO_GLYPH_HEIGHT_PX = 30
 export const RESULT_INFO_BLOCK_WIDTH_PX = 320
 
 /**
+ * 最上段のリザルト操作行アートワーク (もう一度) のうち、MOVES 行の
+ * 数字帯 (y 50..80) と y が重なる範囲で最も右の数字に干渉するインク
+ * (「度」) の開始 x [px] (landscape、Issue #228 レビュー修正 2 で
+ * fix2 スクリーンショットを画素実測: レイアウト座標 = 画素 x − 392)。
+ * 行全体のインク開始は「も」の +180 だが、数字帯と重なる範囲では
+ * 「も」+182..198 / 「う」+240..263 / 「度」+335..377 の 3 塊に分かれ、
+ * 右寄せ数字が右から近づく相手は「度」の +335 である。従来の中心
+ * ±205 (右端 +365) では MOVES の 2・3 桁目が「度」の画に重なっていた。
+ */
+export const RESULT_ROW_TOP_INK_START_X_PX = 335
+
+/** 対戦ブロック右端と操作行アートワークのインク開始位置との間隔 [px]。 */
+export const RESULT_INFO_VERSUS_INK_GAP_PX = 5
+
+/**
+ * 対戦 2 ブロックの中央での間隔 [px]: P1 の数字右端と P2 のラベル
+ * 左端の距離 (= 2 × 中心オフセット − ブロック幅)。中心を小さく
+ * しすぎると今度は中央で P1 の数字と P2 のラベルが重なるため、
+ * オフセットには下限もある (中心 ±140 / 右端 +300 では中央の重なり
+ * が −20..+20 の 40px 幅で発生することを fix3 試行で確認した)。
+ */
+export const RESULT_INFO_VERSUS_CENTER_GAP_PX = 20
+
+/**
+ * 対戦リザルト情報ブロックの右端の上限 x [px] (landscape)。
+ * ブロック右端 (= 最も広い情報行の右端、数字は右寄せなので全行共通)
+ * をインク開始位置から {@link RESULT_INFO_VERSUS_INK_GAP_PX} だけ
+ * 手前に抑える。この上限から決まる中心 (±170) は、中央間隔
+ * {@link RESULT_INFO_VERSUS_CENTER_GAP_PX} をちょうど満たす最小の
+ * 中心でもある。
+ */
+export const RESULT_INFO_VERSUS_MAX_RIGHT_X_PX =
+  RESULT_ROW_TOP_INK_START_X_PX - RESULT_INFO_VERSUS_INK_GAP_PX
+
+/**
  * 対戦リザルトのプレイヤーヘッダ (P1 / P2) 行の高さ [px]。
  * ヘッダは TIME 行の上に置く対戦専用の追加要素で、データ行
  * (TIME / SCORE / MOVES) の位置には影響しない。左右対称。
@@ -1019,12 +1054,24 @@ export interface ResultInfoBlockLayout {
  *   ブロックの上端は全種別で `scoreY` (従来のスコア行位置) に固定し、
  *   項目は TIME → SCORE → MOVES の順で共通の行ピッチで並ぶ。
  * - シングルは 1 ブロックを画面中央に置く。対戦は 2 ブロックを
- *   画面中央に対して左右対称に置く (各ブロックは自プレイヤーの
+ *   画面中央に対して左右対称に置く (各ブロック中心は自プレイヤーの
  *   盤面側の半分に載る水平配置)。プレイヤーヘッダ (P1 / P2) は
  *   対戦専用の追加要素として TIME 行の「上」に置き、データ行は
  *   動かさない。ヘッダの帯 (scoreY − ヘッダ高 .. scoreY) は見出し
  *   (headlineY 中心・高さ 64px) の下端との間に両向きとも 22px の
  *   間隔が残る位置である。
+ * - 対戦ブロックの中心オフセットは、最上段の操作行アートワークとの
+ *   干渉で決まる (Issue #228 レビュー修正 2): ブロック右端
+ *   (= 中心 + ブロック幅/2) が {@link RESULT_INFO_VERSUS_MAX_RIGHT_X_PX}
+ *   以下になる最大のオフセットを取る (landscape では中心 ±170、
+ *   右端 +330 で「度」インク開始 +335 との間隔 5px。この中心は中央で
+ *   P1 の数字と P2 のラベルが重ならないための下限
+ *   ({@link RESULT_INFO_VERSUS_CENTER_GAP_PX} = 20px をちょうど確保)
+ *   でもある)。portrait では対戦リザルト自体が表示されない (対戦の
+ *   土台は landscape 固定で、リザルトは土台のモードを使う) ため、
+ *   幾何の規則は「ブロックがビュー幅に収まる最大のオフセット」
+ *   (中心 ±50、右端 = ビュー右端 +210) とし、landscape の
+ *   クリアランス規則は適用しない。
  */
 export function resultInfoLayout(
   layout: Pick<ResultLayout, 'mode' | 'scoreY'>,
@@ -1032,10 +1079,13 @@ export function resultInfoLayout(
 ): ResultInfoBlockLayout[] {
   const versus = playerCount >= 2
   const topY = layout.scoreY
+  const { width: viewW } = viewSizeForMode(layout.mode)
+  const versusCenter = Math.min(
+    RESULT_INFO_VERSUS_MAX_RIGHT_X_PX - RESULT_INFO_BLOCK_WIDTH_PX / 2,
+    viewW / 2 - RESULT_INFO_BLOCK_WIDTH_PX / 2
+  )
   const centers =
-    playerCount >= 2
-      ? [-RESULT_INFO_BLOCK_WIDTH_PX / 2 - 45, RESULT_INFO_BLOCK_WIDTH_PX / 2 + 45]
-      : [0]
+    playerCount >= 2 ? [-versusCenter, versusCenter] : [0]
   return centers.map(centerX => ({
     centerX,
     headerCenterY: versus

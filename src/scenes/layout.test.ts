@@ -54,6 +54,10 @@ import {
   RESULT_INFO_GLYPH_HEIGHT_PX,
   RESULT_INFO_HEADER_HEIGHT_PX,
   RESULT_INFO_ROW_PITCH_PX,
+  RESULT_INFO_VERSUS_CENTER_GAP_PX,
+  RESULT_INFO_VERSUS_INK_GAP_PX,
+  RESULT_INFO_VERSUS_MAX_RIGHT_X_PX,
+  RESULT_ROW_TOP_INK_START_X_PX,
   RESULT_ROW_PITCH_PX,
   RESULT_ROW_PITCH_PORTRAIT_PX,
   scoreDisplayAnchor,
@@ -1982,7 +1986,32 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
   it('N228-L-03: 対戦は 2 ブロックが左右対称 (中心の和 = 0) で、データ行の y はシングルと完全に同一、ヘッダは TIME 行の上に置く (両向き、Issue #228 レビュー修正)', () => {
     const land = resultInfoLayout(resultLayout('landscape'), 2)
     expect(land).toHaveLength(2)
-    expect(land.map(b => b.centerX)).toEqual([-205, 205])
+    // 中心は関係式で固定する (レビュー修正 2): ブロック右端
+    // (= 中心 + 幅/2) が操作行アートワークのインク開始位置から
+    // INK_GAP だけ手前の上限に一致する (landscape: 中心 ±170、右端 +330)。
+    expect(land.map(b => b.centerX)).toEqual([-170, 170])
+    expect(land[1].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2).toBe(
+      RESULT_INFO_VERSUS_MAX_RIGHT_X_PX
+    )
+    expect(RESULT_INFO_VERSUS_MAX_RIGHT_X_PX).toBe(
+      RESULT_ROW_TOP_INK_START_X_PX - RESULT_INFO_VERSUS_INK_GAP_PX
+    )
+    expect(
+      land[1].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2
+    ).toBeLessThanOrEqual(
+      RESULT_ROW_TOP_INK_START_X_PX - RESULT_INFO_VERSUS_INK_GAP_PX
+    )
+    // 中央の間隔: P2 のラベル左端 (= 中心 − 幅/2) − P1 の数字右端
+    // (= −中心 + 幅/2) = 2×中心 − 幅 が CENTER_GAP を確保する
+    // (中心をこれ以上小さくすると中央で数字とラベルが重なる)。
+    expect(
+      land[1].centerX -
+        RESULT_INFO_BLOCK_WIDTH_PX / 2 -
+        (-land[1].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2)
+    ).toBe(RESULT_INFO_VERSUS_CENTER_GAP_PX)
+    // ブロック中心は自プレイヤー側の半分に載る。
+    expect(land[0].centerX).toBeLessThan(0)
+    expect(land[1].centerX).toBeGreaterThan(0)
     expect(land[0].centerX + land[1].centerX).toBe(0)
     // データ行 (TIME / SCORE / MOVES) はシングルと完全に同じ y。
     const singleLand = resultInfoLayout(resultLayout('landscape'), 1)
@@ -2003,22 +2032,40 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     expect(land[0].headerCenterY).toBeLessThan(land[0].rowCenterYs[0])
     const port = resultInfoLayout(resultLayout('portrait'), 2)
     const singlePort = resultInfoLayout(resultLayout('portrait'), 1)
-    expect(port.map(b => b.centerX)).toEqual([-205, 205])
+    // portrait の対戦リザルトは表示されない (対戦の土台は landscape
+    // 固定) ため、幾何は「ブロックがビュー幅に収まる最大のオフセット」
+    // (中心 ±50、右端 = ビュー右端 +210) で固定する。
+    expect(port.map(b => b.centerX)).toEqual([-50, 50])
+    expect(port[1].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2).toBe(
+      resultLayout('portrait').viewW / 2
+    )
     expect(port[0].headerCenterY).toBe(-193)
     expect(port[0].rowCenterYs).toEqual([-159, -117, -75])
     expect(port[0].rowCenterYs).toEqual(singlePort[0].rowCenterYs)
     expect(port[1].rowCenterYs).toEqual(port[0].rowCenterYs)
   })
 
-  it('N228-L-04: 幾何は mode ではなく scoreY だけに依存する (同じ scoreY では両モード同一)', () => {
+  it('N228-L-04: データ行の幾何は scoreY だけに依存し、対戦の中心オフセットだけが mode (ビュー幅) から決まる (レビュー修正 2)', () => {
     const a = resultInfoLayout({ mode: 'landscape', scoreY: -100 }, 2)
     const b = resultInfoLayout({ mode: 'portrait', scoreY: -100 }, 2)
-    expect(a).toEqual(b)
+    // 行 y とヘッダ y は両モード同一 (データ行位置の統一は不変)。
+    expect(a.map(x => x.rowCenterYs)).toEqual(b.map(x => x.rowCenterYs))
+    expect(a.map(x => x.headerCenterY)).toEqual(
+      b.map(x => x.headerCenterY)
+    )
+    // 中心は mode 由来: landscape はインククリアランス上限、portrait は
+    // ビュー幅に収まる上限で決まる。
+    expect(a.map(x => x.centerX)).toEqual([-170, 170])
+    expect(b.map(x => x.centerX)).toEqual([-50, 50])
+    // シングルは mode によらず中央 1 ブロックで、幾何は scoreY のみ。
     const c = resultInfoLayout({ mode: 'landscape', scoreY: 0 }, 1)
     expect(c[0].rowCenterYs).toEqual([
       RESULT_INFO_ROW_PITCH_PX / 2,
       RESULT_INFO_ROW_PITCH_PX * 1.5,
       RESULT_INFO_ROW_PITCH_PX * 2.5,
     ])
+    expect(
+      resultInfoLayout({ mode: 'portrait', scoreY: 0 }, 1)
+    ).toEqual(c)
   })
 })
