@@ -7,11 +7,16 @@
  *   ラベル固定・スラッシュ複合行の廃止・ニキシー管表示
  *   (`ResultInfoDisplay`)。詳細は同ファイルのヘッダ参照。
  * - 操作要素はタイトルメインメニューとそっくり (Issue #226 / #228):
- *   「もう一度」「タイトルへ」「棋譜」「リプレイ」はメイン段と
+ *   「もう一度」「棋譜」「リプレイ」はメイン段と
  *   同じ生成画像 (MENU スタイル) の行として 1 つの縦スタックに統一し、
  *   右下・右寄せ・メイン段と同じ表示高さ・行ピッチで並べる
  *   (枠・センタリング・横並びは持たない)。画像が読めない環境では
  *   共有スタイルのテキスト (OPERABLE_FONT_SIZE_PX) へフォールバックする。
+ * - 「タイトルへ」は戻りナビゲーション級 (Issue #235、ユーザーの
+ *   指示「タイトルへ はもどると同じ扱いで左上でいいのでは」):
+ *   右下スタックには含めず、左上に BackButton 扱い (20px 例外サイズ、
+ *   BackButton コンポーネントそのもの) で置く。入力猶予 (#197) の
+ *   間は操作行と同じく減光した無効表示にし、発火もしない。
  * - キーボード R / Enter で「もう一度」、Escape で「タイトルへ」
  * - 表示開始から `RESULT_INPUT_GRACE_MS` の間は入力を一切受け付けない
  *   (Issue #83: ゲームオーバーと同瞬間に表示されるため、プレイ中の
@@ -40,11 +45,13 @@ import {
 } from './clickableStyle'
 import type { SoundManager } from '../audio/SoundManager'
 import {
+  backNavPosition,
   resultLayout,
   resultRowCenterY,
   type LayoutMode,
   type ResultLayout,
 } from './layout'
+import { BackButton, TITLE_BACK_BUTTON_OPTIONS } from './BackButton'
 import {
   getResultHeadingTexture,
   getResultRowTexture,
@@ -141,7 +148,9 @@ export const KIFU_ROW_ALPHA = 0.85
  * 入力が有効かどうかと行の種別から、静止時の行 alpha だけを決める
  * 純粋関数。猶予中 (`inputActive` が false) は全行が無効表示
  * ({@link RESULT_DISABLED_TEXT_ALPHA})。有効時はアクション行
- * (もう一度 / タイトルへ) が 1.0、棋譜行が {@link KIFU_ROW_ALPHA}。
+ * (もう一度) が 1.0、棋譜行が {@link KIFU_ROW_ALPHA}。左上の
+ * 「タイトルへ」 (BackButton、Issue #235) の減光にも同じ関数を
+ * アクション行として使う。
  * hover 時は行側のハンドラが alpha を 1 へ上げる (この関数は
  * 静止時の値だけを担う)。
  */
@@ -175,8 +184,9 @@ interface RowEntry {
 /**
  * 操作行のタップ判定の幅 [px] (Issue #226、Issue #228 で拡大)。
  * 判定矩形は行の右端 (原点) から左へこの幅だけ張る。高さは
- * layout.ts の行ピッチ (= タップ判定の高さ)。幅は最も広い行
- * (英語 BACK TO TITLE、表示幅 ≈462px) を覆う値にする。
+ * layout.ts の行ピッチ (= タップ判定の高さ)。幅は最も広い行の
+ * 表示幅を十分に覆う値にする (Issue #235 で「タイトルへ」が
+ * スタックを離れた後も値は据え置く)。
  */
 const RESULT_ROW_HIT_WIDTH_PX = 520
 
@@ -265,6 +275,13 @@ export class ResultScene extends Container {
   private readonly infoDisplay: ResultInfoDisplay
   /** hover 下線 (TitleScene の画像行と同じ応答、Issue #228)。 */
   private readonly underline: Graphics
+  /**
+   * 左上の「タイトルへ」(Issue #235)。戻りナビゲーション級として
+   * BackButton コンポーネントをそのまま使い、「もどる」と同じ
+   * 20px・左上・下線の扱いにする。配置は applyLayout が
+   * `backNavPosition` で決める。
+   */
+  private readonly titleButton: BackButton
 
   constructor(opts: ResultSceneOptions) {
     super()
@@ -353,15 +370,27 @@ export class ResultScene extends Container {
     this.underline.alpha = 0
     this.addChild(this.underline)
 
-    // 操作行 (もう一度 / タイトルへ + 棋譜行)。位置は applyLayout が
+    // 左上の「タイトルへ」(Issue #235): 戻りナビゲーション級として
+    // BackButton をそのまま置く。入力猶予 (#197) の間は操作行と同じ
+    // 減光・無効表示にし、タップも発火させない (猶予の判定と減光は
+    // 操作行と同じ inputActive の機械を共有する)。
+    this.titleButton = new BackButton(
+      () => {
+        if (this.isInInputGracePeriod()) return
+        this.soundManager?.playSfx('ui-select')
+        this.opts.onTitle()
+      },
+      { ...TITLE_BACK_BUTTON_OPTIONS, labelKey: 'resultToTitle' }
+    )
+    this.titleButton.setEnabled(false)
+    this.titleButton.alpha = resultRowTextAlpha(false, false)
+    this.addChild(this.titleButton)
+
+    // 操作行 (もう一度 + 棋譜行)。位置は applyLayout が
     // 全行を 1 スタックとして決める。
     this.addRow('retry', false, () => {
       this.soundManager?.playSfx('ui-select')
       this.opts.onRestart()
-    })
-    this.addRow('title', false, () => {
-      this.soundManager?.playSfx('ui-select')
-      this.opts.onTitle()
     })
     this.addKifuRows()
 
@@ -435,11 +464,9 @@ export class ResultScene extends Container {
       const label =
         kind === 'retry'
           ? t('resultRetry')
-          : kind === 'title'
-            ? t('resultToTitle')
-            : kind === 'yaml'
-              ? t('kifuRow')
-              : t('replayRow')
+          : kind === 'yaml'
+            ? t('kifuRow')
+            : t('replayRow')
       text = new Text({ text: label, style: resultClickableStyle })
       text.anchor.set(1, 0.5)
       node.addChild(text)
@@ -521,7 +548,12 @@ export class ResultScene extends Container {
     // 情報ブロックは自身の applyLayout で再配置する (内部配置は
     // resultInfoLayout がモードごとに決める)。
     this.infoDisplay.applyLayout(layout)
-    // 操作行は全行 (もう一度 → タイトルへ → 棋譜 → リプレイ) が
+    // 左上の「タイトルへ」(Issue #235): ビュー左上から BackButton と
+    // 同じマージンに置く (中心原点への変換は backNavPosition)。
+    const navPos = backNavPosition(layout.viewW, layout.viewH)
+    this.titleButton.x = navPos.x
+    this.titleButton.y = navPos.y
+    // 操作行は全行 (もう一度 → 棋譜 → リプレイ) が
     // 1 つの縦スタック (Issue #226 / #228): 右端 = rowsRightX、
     // 最下行の下端 = rowsBottomY (行数によらず固定、Issue #224 の
     // 不変条件)。各行の中心は resultRowCenterY が最下行から逆算する。
@@ -564,6 +596,11 @@ export class ResultScene extends Container {
     return this.infoDisplay
   }
 
+  /** 左上の「タイトルへ」(テスト・観測用、Issue #235)。 */
+  get titleBackButton(): BackButton {
+    return this.titleButton
+  }
+
   /**
    * 入力猶予期間の終了を監視し、情報ブロックの明滅を進める
    * (Issue #197 / #228、main の Ticker から毎フレーム)。
@@ -581,6 +618,10 @@ export class ResultScene extends Container {
     if (this.inputActive) return
     if (this.isInInputGracePeriod()) return
     this.inputActive = true
+    // 左上の「タイトルへ」も同じ反転で有効化する (Issue #235):
+    // 減光を通常表示へ戻し、BackButton 側の入力も有効にする。
+    this.titleButton.alpha = resultRowTextAlpha(true, false)
+    this.titleButton.setEnabled(true)
     // 反転の反映: 猶予中にポインタが乗ったままの行は hover 表示で、
     // それ以外は通常表示で描き直す (全行均一)。
     for (const entry of this.rows) {

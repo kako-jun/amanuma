@@ -32,9 +32,11 @@
  * 新しいクリック可能テキストを足すときは、ローカルにスタイルを
  * 書かず必ず本モジュールの factory を使うこと (DESIGN.md §3)。
  *
- * 唯一の例外は「もどる」(BackButton 系): 全画面共通の例外として
- * 左上に置く要素であり、サイズも BackButton の 20px のまま据え置く
- * (ユーザーの「もどる以外すべて」指示の内側)。
+ * 唯一の例外は戻りナビゲーション級 (「もどる」「タイトルへ」、
+ * BackButton 系): 全画面共通の例外として左上に置く要素であり、
+ * サイズも BackButton の 20px のまま据え置く (ユーザーの
+ * 「もどる以外すべて」指示の内側。Issue #235 で「タイトルへ」も
+ * 同じ級として左上・BackButton 扱いになった)。
  */
 import { TextStyle, type TextStyleOptions } from 'pixi.js'
 import { UI_TEXT_PRIMARY } from '../constants/colors'

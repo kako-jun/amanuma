@@ -236,6 +236,25 @@ export function backButtonPosition(): { x: number; y: number } {
 }
 
 /**
+ * 中心原点シーン内の戻りナビゲーション要素の配置 (Issue #235)。
+ *
+ * リザルト / リプレイのようにシーン中心を原点とする画面では、左上の
+ * 戻り要素 (BackButton) のコンテナ原点をビューの左上隅から
+ * {@link BACK_BUTTON_MARGIN_PX} の位置に置く。stage 直下に置く
+ * ゲーム画面の {@link backButtonPosition} (ビュー左上原点) と同じ
+ * 見た目の位置になるよう、中心原点へ変換した値を返す。
+ */
+export function backNavPosition(
+  viewW: number,
+  viewH: number
+): { x: number; y: number } {
+  return {
+    x: -viewW / 2 + BACK_BUTTON_MARGIN_PX,
+    y: -viewH / 2 + BACK_BUTTON_MARGIN_PX,
+  }
+}
+
+/**
  * スコア表示のアンカー点 (右上) の PlayerBoard ローカル座標 (Issue #83)。
  *
  * スコア表示はシングルの盤面 (PlayerBoard) の子として world に載るため、
@@ -924,11 +943,13 @@ export function optionsLayout(viewW: number, viewH: number): OptionsLayout {
  * ない)。
  *
  * 操作行グループ (Issue #224 で右下化、Issue #226 で見た目統一):
- * もう一度 / タイトルへ / 棋譜 / リプレイは枠なし文字行の
+ * もう一度 / 棋譜 / リプレイは枠なし文字行の
  * 1 つの縦スタックであり、ここではグループの右端・最下行の下端・
  * 行ピッチだけを返す。各行の中心 y は行数に応じて
  * {@link resultRowCenterY} が最下行の下端から逆算する (行数が
  * 変わっても最下行の下端は動かない、Issue #224 の不変条件)。
+ * 「タイトルへ」は Issue #235 で戻りナビゲーション級として左上
+ * (BackButton 扱い) へ移り、本スタックには含まれない。
  */
 export interface ResultLayout {
   mode: LayoutMode
@@ -1180,7 +1201,7 @@ export function resultInfoLayout(
 /**
  * リザルト操作行の中心 y を返す (純粋関数、Issue #226)。
  *
- * 行は上から rowIndex = 0..rowCount-1 の順 (もう一度 → タイトルへ →
+ * 行は上から rowIndex = 0..rowCount-1 の順 (もう一度 →
  * 棋譜 → リプレイ) で、最下行 (rowIndex = rowCount-1) の下端が
  * {@link ResultLayout.rowsBottomY} に一致するよう、最下行から
  * 行ピッチずつ上へ逆算する。
@@ -1200,12 +1221,14 @@ export function resultRowCenterY(
 /**
  * リプレイ操作スタックの配置 (中心原点座標、純粋関数、Issue #226)。
  *
- * 操作要素 (前へ / 一時停止・再生 / 次へ / タイトルへ) はタイトル
+ * 操作要素 (前へ / 一時停止・再生 / 次へ) はタイトル
  * メインメニューと同じ見た目・配置の流儀で、右下の縦スタックにする:
  * スタックの右端 = ビュー右端 − {@link TITLE_MENU_RIGHT_MARGIN_PX}、
- * 最下行 (タイトルへ) の下端 = ビュー下端 − 下マージン、各行の中心は
+ * 最下行 (次へ) の下端 = ビュー下端 − 下マージン、各行の中心は
  * そこから行高 (= 行ピッチ) ずつ上へ並ぶ。返り値の rowCenterYs は
- * 呼び出し側の表示順 (上→下) と同じ順序である。
+ * 呼び出し側の表示順 (上→下) と同じ順序である。「タイトルへ」は
+ * Issue #235 で戻りナビゲーション級として左上 (BackButton 扱い) へ
+ * 移り、本スタックには含まれない。
  */
 export function replayControlsStack(
   viewW: number,

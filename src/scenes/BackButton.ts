@@ -1,9 +1,14 @@
 /**
- * 左上の「もどる」ボタン (Issue #134)。
+ * 左上の戻りナビゲーション要素 (Issue #134、Issue #235 で汎用化)。
  *
- * ゲーム画面 (シングル / 対戦) の左上に置き、タップでタイトル画面へ
- * 戻るための素のテキスト。右上に常駐していた MuteButton オーバーレイの
- * 撤去と引き換えに新設した (音の ON/OFF は設定画面のサウンド行が担う)。
+ * 戻りナビゲーション級 (「もどる」「タイトルへ」) の要素は全画面共通の
+ * 例外として左上に置く (ユーザーの指示: 「タイトルへ はもどると同じ
+ * 扱いで左上でいいのでは」、Issue #235)。本コンポーネントはその級の
+ * 共有実装であり、ラベルはオプションで差し替える (既定は「もどる」)。
+ * ゲーム画面 (シングル / 対戦) の左上では `main.ts` が「もどる」と
+ * して置き、タップでタイトル画面へ戻る。右上に常駐していた
+ * MuteButton オーバーレイの撤去と引き換えに新設した (音の ON/OFF は
+ * 設定画面のサウンド行が担う)。
  *
  * デザインはタイトル / 設定画面の素テキスト行と同じ言語 (DESIGN.md):
  * - 枠・塗りなしの素のテキスト。スタイルは clickableStyle.ts の共有
@@ -27,7 +32,7 @@ import {
   onLanguageChange,
   type Language,
 } from '../lib/language'
-import { t } from '../lib/i18n'
+import { t, type StringKey } from '../lib/i18n'
 import { BACK_BUTTON_HIT_WIDTH_PX, BACK_BUTTON_ROW_HEIGHT_PX } from './layout'
 
 const baseStyle = clickableTextStyle(20, { align: 'left' })
@@ -84,30 +89,85 @@ export function labelWidthPx(lang: Language): number {
   return LABEL_WIDTH_PX_BY_LANGUAGE[lang]
 }
 
+/**
+ * 「タイトルへ」ラベルの言語ごとの想定幅 [px] (Issue #235)。
+ *
+ * 導出は「もどる」と同じ式 (推定値、hover 下線の長さ用):
+ * - ja「タイトルへ」: 全角 5 字 × 1em (20px) = 100px。
+ * - en 'BACK TO TITLE': ラテン大文字 11 字 × 約 0.7em (14px) = 154px、
+ *   空白 2 箇所 × 約 0.3em (6px) = 12px、合計 166px。
+ */
+export const TITLE_LABEL_WIDTH_PX_BY_LANGUAGE: Record<Language, number> = {
+  ja: 100,
+  en: 166,
+}
+
+/**
+ * 「タイトルへ」のタップ判定の幅 [px] (Issue #235)。
+ * 最も広い en ラベル想定幅 (166px) を覆い、右側に僅かな余白を残す値。
+ * 「もどる」の {@link BACK_BUTTON_HIT_WIDTH_PX} (110) では en ラベルが
+ * 判定からはみ出すため、タイトルへ用は別に持つ。
+ */
+export const TITLE_HIT_WIDTH_PX = 190
+
+/** BackButton のラベル差し替えオプション (Issue #235)。 */
+export interface BackButtonOptions {
+  /** 辞書キー (既定は 'backButton' = 「もどる」)。 */
+  labelKey?: StringKey
+  /** 言語ごとのラベル想定幅 [px] (hover 下線の長さ用)。 */
+  labelWidthPxByLanguage?: Record<Language, number>
+  /** タップ判定の幅 [px]。 */
+  hitWidthPx?: number
+}
+
+/**
+ * 「タイトルへ」用の BackButton オプション (Issue #235)。
+ * リザルト / リプレイの左上要素はこれを渡して生成する。
+ */
+export const TITLE_BACK_BUTTON_OPTIONS: BackButtonOptions = {
+  labelWidthPxByLanguage: TITLE_LABEL_WIDTH_PX_BY_LANGUAGE,
+  hitWidthPx: TITLE_HIT_WIDTH_PX,
+}
+
 export class BackButton extends Container {
   private readonly labelText: Text
   private readonly underline: Graphics
   private readonly onTap: () => void
   private readonly unsubLanguage: () => void
+  private readonly labelKey: StringKey
+  private readonly labelWidthPxByLanguage: Record<Language, number>
   /** 現在の言語でのラベル想定幅 [px] (下線の長さ用、Issue #203)。 */
   private currentLabelWidthPx: number
+  /**
+   * 入力が有効かどうか (Issue #235)。リザルトの入力猶予 (#197) の
+   * 間は利用側が false にし、その間はタップを発火させず hover 表示も
+   * 出さない。ポインタの乗り状態自体は有効/無効によらず追跡し、
+   * 有効化の瞬間に hover 表示を即座に反映する (ResultScene の操作行と
+   * 同じ規律)。
+   */
+  private enabled = true
+  private hovered = false
 
-  constructor(onTap: () => void) {
+  constructor(onTap: () => void, options: BackButtonOptions = {}) {
     super()
     this.onTap = onTap
-    this.currentLabelWidthPx = labelWidthPx(getLanguage())
+    this.labelKey = options.labelKey ?? 'backButton'
+    this.labelWidthPxByLanguage =
+      options.labelWidthPxByLanguage ?? LABEL_WIDTH_PX_BY_LANGUAGE
+    const hitWidthPx = options.hitWidthPx ?? BACK_BUTTON_HIT_WIDTH_PX
+    this.currentLabelWidthPx = this.labelWidthPxByLanguage[getLanguage()]
 
-    this.labelText = new Text({ text: t('backButton'), style: baseStyle })
+    this.labelText = new Text({ text: t(this.labelKey), style: baseStyle })
     this.labelText.anchor.set(0, 0.5)
     this.labelText.x = LABEL_X
     this.labelText.y = BACK_BUTTON_ROW_HEIGHT_PX / 2
     this.labelText.eventMode = 'static'
     this.labelText.cursor = 'pointer'
-    // タップ判定は行全体 (高さ 46px、幅は layout.ts の固定値)。
+    // タップ判定は行全体 (高さ 46px、幅はオプションか layout.ts の固定値)。
     this.labelText.hitArea = new Rectangle(
       0,
       -BACK_BUTTON_ROW_HEIGHT_PX / 2,
-      BACK_BUTTON_HIT_WIDTH_PX,
+      hitWidthPx,
       BACK_BUTTON_ROW_HEIGHT_PX
     )
     this.addChild(this.labelText)
@@ -119,14 +179,16 @@ export class BackButton extends Container {
     this.addChild(this.underline)
 
     this.labelText.on('pointerover', () => {
-      this.labelText.style = hoverStyle
-      this.underline.alpha = 0.85
+      this.hovered = true
+      if (!this.enabled) return
+      this.applyHoverVisual()
     })
     this.labelText.on('pointerout', () => {
-      this.labelText.style = baseStyle
-      this.underline.alpha = 0
+      this.hovered = false
+      this.applyRestVisual()
     })
     this.labelText.on('pointertap', () => {
+      if (!this.enabled) return
       this.onTap()
     })
 
@@ -134,10 +196,45 @@ export class BackButton extends Container {
     // だけ生成する) ため、言語変更を購読してラベルと下線をその場で
     // 差し替える (Issue #203、OptionsScene の購読と同じ流儀)。
     this.unsubLanguage = onLanguageChange(lang => {
-      this.labelText.text = t('backButton', undefined, lang)
-      this.currentLabelWidthPx = labelWidthPx(lang)
+      this.labelText.text = t(this.labelKey, undefined, lang)
+      this.currentLabelWidthPx = this.labelWidthPxByLanguage[lang]
       this.redrawUnderline()
     })
+  }
+
+  /** 現在のラベル文字列 (テスト・観測用)。 */
+  get label(): string {
+    return this.labelText.text
+  }
+
+  /** 入力が有効かどうか (Issue #235)。 */
+  get isEnabled(): boolean {
+    return this.enabled
+  }
+
+  /**
+   * 入力の有効/無効を切り替える (Issue #235)。
+   * 無効化すると見た目は静止表示へ戻りカーソルも default になる
+   * (減光そのものは利用側が alpha で担う)。有効化の瞬間にポインタが
+   * 乗ったままなら hover 表示を即座に反映する。
+   */
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled
+    this.labelText.cursor = enabled ? 'pointer' : 'default'
+    if (enabled && this.hovered) this.applyHoverVisual()
+    else this.applyRestVisual()
+  }
+
+  /** hover 表示 (グロー強化 + 下線)。 */
+  private applyHoverVisual(): void {
+    this.labelText.style = hoverStyle
+    this.underline.alpha = 0.85
+  }
+
+  /** 静止表示 (通常スタイル + 下線なし)。 */
+  private applyRestVisual(): void {
+    this.labelText.style = baseStyle
+    this.underline.alpha = 0
   }
 
   /** hover 下線を現在の言語のラベル幅で引き直す (Issue #203)。 */

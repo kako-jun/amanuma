@@ -57,10 +57,14 @@ file):
 Issue #208 pins:
   10. HEADING_ITEMS content: the four result-heading entries
       (gameover / cleared / win / lose) with their JA/EN labels, and
-      OUTPUT_NAMES covering all 29 generator outputs (logo 1 /
-      menus 10 / headings 8 / setup start 2 / result rows 8 — the
-      last two groups added by Issue #228) for the determinism pins
-      in item 6.
+      OUTPUT_NAMES covering all generator outputs for the determinism
+      pins in item 6.
+
+Issue #235 pins:
+  11. RESULT_ITEMS no longer contains the "title" entry (「タイトルへ」
+      moved to the top-left BackButton as runtime text), so the
+      generator outputs 27 files (logo 1 / menus 10 / headings 8 /
+      setup start 2 / result rows 6) and OUTPUT_NAMES matches.
 """
 
 import hashlib
@@ -120,11 +124,9 @@ OUTPUT_NAMES = [
     "menu-setup-ja-start.png",
     "menu-setup-en-start.png",
     "menu-result-ja-retry.png",
-    "menu-result-ja-title.png",
     "menu-result-ja-kifu.png",
     "menu-result-ja-replay.png",
     "menu-result-en-retry.png",
-    "menu-result-en-title.png",
     "menu-result-en-kifu.png",
     "menu-result-en-replay.png",
 ]
@@ -394,31 +396,35 @@ class SetupAndResultItems(unittest.TestCase):
         self.assertEqual(gen.SETUP_ITEMS, [("start", "はじめる", "START")])
 
     def test_result_items_content_is_pinned(self):
+        # Issue #235: "title" （タイトルへ) は左上の BackButton
+        # (実行時テキスト) へ移ったため RESULT_ITEMS には含めない。
         self.assertEqual(
             gen.RESULT_ITEMS,
             [
                 ("retry", "もう一度", "RETRY"),
-                ("title", "タイトルへ", "BACK TO TITLE"),
                 ("kifu", "棋譜", "KIFU"),
                 ("replay", "リプレイ", "REPLAY"),
             ],
         )
 
-    def test_output_names_cover_all_29_generator_outputs(self):
-        self.assertEqual(len(OUTPUT_NAMES), 29)
+    def test_output_names_cover_all_27_generator_outputs(self):
+        self.assertEqual(len(OUTPUT_NAMES), 27)
         for name in (
             "menu-setup-ja-start.png",
             "menu-setup-en-start.png",
             "menu-result-ja-retry.png",
-            "menu-result-ja-title.png",
             "menu-result-ja-kifu.png",
             "menu-result-ja-replay.png",
             "menu-result-en-retry.png",
-            "menu-result-en-title.png",
             "menu-result-en-kifu.png",
             "menu-result-en-replay.png",
         ):
             self.assertIn(name, OUTPUT_NAMES)
+        for name in (
+            "menu-result-ja-title.png",
+            "menu-result-en-title.png",
+        ):
+            self.assertNotIn(name, OUTPUT_NAMES)
 
     def test_regenerated_setup_and_result_pngs_match_committed_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -428,7 +434,7 @@ class SetupAndResultItems(unittest.TestCase):
             )
             for name in (
                 "menu-setup-ja-start.png",
-                "menu-result-en-title.png",
+                "menu-result-en-kifu.png",
             ):
                 regenerated = (out_dir / name).read_bytes()
                 committed = (ASSETS_DIR / name).read_bytes()

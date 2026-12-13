@@ -3477,10 +3477,11 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
         resultNodeY: rInts.rows.map(r => r.node.y),
       })
       const initial = snapshot()
-      // Result は Issue #228 の操作行: node.x = [392, 392] (右端)、
-      // node.y = [207, 267] (landscape、ピッチ 60)。
-      expect(initial.resultNodeX).toEqual([392, 392])
-      expect(initial.resultNodeY).toEqual([207, 267])
+      // Result は Issue #228 の操作行: node.x = [392] (右端)、
+      // node.y = [267] (landscape)。Issue #235 で右下スタックは
+      // もう一度 のみになった (タイトルへは左上の BackButton)。
+      expect(initial.resultNodeX).toEqual([392])
+      expect(initial.resultNodeY).toEqual([267])
       for (let i = 0; i < 2; i++) {
         title.applyLayout(420, 740)
         options.applyLayout(420, 740)

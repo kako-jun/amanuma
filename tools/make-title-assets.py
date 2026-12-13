@@ -23,9 +23,11 @@
 - 選択段「はじめる」`menu-setup-{ja,en}-start.png` (Issue #228):
   選択段の静的行もメイン段とそっくりにするため、同じ MENU スタイルで
   生成する (日本語「はじめる」/ 英語 "START")。
-- リザルト操作行 `menu-result-{ja,en}-{retry,title,kifu,replay}.png`
+- リザルト操作行 `menu-result-{ja,en}-{retry,kifu,replay}.png`
   (Issue #228): リザルトの操作行もメイン段と同じ MENU スタイルで
-  生成する (見出しのドットマトリクス方式とは別系統)。
+  生成する (見出しのドットマトリクス方式とは別系統)。「タイトルへ」
+  は Issue #235 で戻りナビゲーション級 (左上・BackButton の実行時
+  テキスト) へ移ったため、リザルト行のアートワークには含めない。
 - リザルト見出し `result-heading-{ja,en}-{gameover,cleared,win,lose}.png`
   (Issue #208): 状態見出し (ゲームオーバー / クリア! / あなたの勝ち /
   あなたの負け、英語は GAME OVER / CLEAR! / YOU WIN / YOU LOSE) は
@@ -109,13 +111,13 @@ SETUP_ITEMS: list[tuple[str, str, str]] = [
 ]
 
 # リザルト操作行の項目 (Issue #228)。リザルトの操作行 (もう一度 /
-# タイトルへ / 棋譜 / リプレイ) は状態見出しのドットマトリクス
+# 棋譜 / リプレイ) は状態見出しのドットマトリクス
 # 方式ではなく、タイトルメインメニューと同じ MENU スタイルの画像で
 # 出す (操作要素はメニュー文字の流儀、という Issue #228 の規則)。
-# ファイル名は `menu-result-{ja,en}-{suffix}.png`。
+# ファイル名は `menu-result-{ja,en}-{suffix}.png`。「タイトルへ」は
+# Issue #235 で左上の BackButton (実行時テキスト) へ移ったため含めない。
 RESULT_ITEMS: list[tuple[str, str, str]] = [
     ("retry", "もう一度", "RETRY"),
-    ("title", "タイトルへ", "BACK TO TITLE"),
     ("kifu", "棋譜", "KIFU"),
     ("replay", "リプレイ", "REPLAY"),
 ]

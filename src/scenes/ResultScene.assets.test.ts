@@ -65,16 +65,16 @@ vi.mock('../assets/plates', async importOriginal => {
     },
   }
   h.tex = tex
+  // Issue #235: リザルト行のアートワークから title は削除された
+  // (「タイトルへ」は左上の BackButton = 実行時テキスト)。
   h.rowTex = {
     ja: {
       retry: mk(500, 200),
-      title: mk(700, 200),
       yaml: mk(640, 200),
       replay: mk(560, 200),
     },
     en: {
       retry: mk(520, 200),
-      title: mk(760, 200),
       yaml: mk(660, 200),
       replay: mk(540, 200),
     },
@@ -242,7 +242,7 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     expect(texts).toContain('TIME')
   })
 
-  it('T208-S06: スプライト経路の子構成は [headline Sprite, 情報ブロック, 下線 Graphics, 行ノード 2] の計 5 個 (直下 Text 0)、レイアウト往復後も不変', () => {
+  it('T208-S06: スプライト経路の子構成は [headline Sprite, 情報ブロック, 下線 Graphics, 左上タイトルへ, 行ノード 1] の計 5 個 (直下 Text 0)、レイアウト往復後も不変', () => {
     const { scene } = makeScene('cleared', { score: 1200 })
     const expectComposition = (): void => {
       expect(scene.children[0]).toBe(internals(scene).headline)
@@ -253,7 +253,8 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
       expect(scene.children.filter(c => c instanceof Text).length).toBe(0)
       // Graphics は hover 下線の 1 つだけ (行の枠 Graphics は廃止)。
       expect(scene.children.filter(c => c instanceof Graphics).length).toBe(1)
-      expect(scene.children.slice(3)).toEqual(
+      expect(scene.children[3]).toBe(scene.titleBackButton)
+      expect(scene.children.slice(4)).toEqual(
         internals(scene).rows.map(r => r.node)
       )
     }
@@ -478,7 +479,7 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
       onReplay: () => {},
     })
     const rows = internals(scene).rows
-    expect(rows.map(r => r.kind)).toEqual(['retry', 'title', 'yaml', 'replay'])
+    expect(rows.map(r => r.kind)).toEqual(['retry', 'yaml', 'replay'])
     for (const row of rows) {
       expect(row.sprite).not.toBeNull()
       expect(row.text).toBeNull()
@@ -501,6 +502,7 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     retry.node.emit('pointerout', {} as FederatedPointerEvent)
     expect(retry.sprite!.tint).toBe(0xffffff)
     // 棋譜行の静止時 alpha は 0.85。
+    expect(rows[1].node.alpha).toBe(0.85)
     expect(rows[2].node.alpha).toBe(0.85)
   })
 
@@ -550,14 +552,19 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     }
     const stubPointerEvent = {} as FederatedPointerEvent
     const buttons = internals(scene).rows.map(r => r.node)
-    expect(buttons.length).toBe(2)
+    expect(buttons.length).toBe(1)
+    // 左上「タイトルへ」(BackButton、Issue #235) のラベル。
+    const titleLabel = scene.titleBackButton.children.find(
+      c => c instanceof Text
+    )
+    if (!titleLabel) throw new Error('タイトルへ のラベル Text が見つからない')
     try {
       // 猶予内 (999ms): キーもボタンも inert で ui-select も鳴らない。
       t = RESULT_INPUT_GRACE_MS - 1
       fireKey('R')
       fireKey('Escape')
       buttons[0].emit('pointertap', stubPointerEvent)
-      buttons[1].emit('pointertap', stubPointerEvent)
+      titleLabel.emit('pointertap', stubPointerEvent)
       expect(onRestart).not.toHaveBeenCalled()
       expect(onTitle).not.toHaveBeenCalled()
       expect(playSfx).not.toHaveBeenCalledWith('ui-select')
@@ -571,7 +578,9 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
       expect(onTitle).toHaveBeenCalledTimes(1)
       buttons[0].emit('pointertap', stubPointerEvent)
       expect(onRestart).toHaveBeenCalledTimes(2)
-      buttons[1].emit('pointertap', stubPointerEvent)
+      // 左上「タイトルへ」は update() の入力反転で有効化されてから発火する。
+      scene.update()
+      titleLabel.emit('pointertap', stubPointerEvent)
       expect(onTitle).toHaveBeenCalledTimes(2)
     } finally {
       unsub()

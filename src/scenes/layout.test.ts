@@ -33,6 +33,7 @@ import {
   VIEW_H,
   VIEW_W,
   backButtonPosition,
+  backNavPosition,
   beakerPlateBottomOverflowPx,
   beakerPlateLeftOverflowPx,
   beakerPlateRightOverflowPx,
@@ -1958,6 +1959,38 @@ describe('titleBackPosition (Issue #224)', () => {
     expect(pp.x).toBe(-420 / 2 + 8)
     expect(pp.x).toBe(-202)
     expect(pp.y - (portrait.logoY + portrait.logoHeight)).toBe(12 + 23)
+  })
+})
+
+describe('backNavPosition (Issue #235)', () => {
+  it('P235-L-01: backNavPosition は中心原点で左上隅 + BACK_BUTTON_MARGIN_PX(8) を返す (landscape 800×650 / portrait 420×740)', () => {
+    expect(BACK_BUTTON_MARGIN_PX).toBe(8)
+    expect(backNavPosition(800, 650)).toEqual({ x: -392, y: -317 })
+    expect(backNavPosition(800, 650)).toEqual({
+      x: -800 / 2 + BACK_BUTTON_MARGIN_PX,
+      y: -650 / 2 + BACK_BUTTON_MARGIN_PX,
+    })
+    expect(backNavPosition(420, 740)).toEqual({ x: -202, y: -362 })
+    expect(backNavPosition(420, 740)).toEqual({
+      x: -420 / 2 + BACK_BUTTON_MARGIN_PX,
+      y: -740 / 2 + BACK_BUTTON_MARGIN_PX,
+    })
+  })
+
+  it('P235-L-02: 中心原点 → ビュー左上原点へ戻すと backButtonPosition と一致し、合成寸法でも定義通りで決定的', () => {
+    for (const [viewW, viewH] of [
+      [800, 650],
+      [420, 740],
+      [500, 500],
+      [1000, 300],
+    ] as const) {
+      const p = backNavPosition(viewW, viewH)
+      // ビュー左上原点へ戻した位置が stage 直下の BackButton と同じ。
+      expect(p.x + viewW / 2).toBe(backButtonPosition().x)
+      expect(p.y + viewH / 2).toBe(backButtonPosition().y)
+      expect(backNavPosition(viewW, viewH)).toEqual(p)
+      expect(backNavPosition(viewW, viewH)).not.toBe(p)
+    }
   })
 })
 

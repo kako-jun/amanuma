@@ -58,7 +58,12 @@ describe('ReplayScene', () => {
 // ----------------------------------------------------------------------
 
 import type { KeyboardManager } from '../input/KeyboardManager'
-import { Text, type FederatedPointerEvent, type TextStyle } from 'pixi.js'
+import {
+  Rectangle,
+  Text,
+  type FederatedPointerEvent,
+  type TextStyle,
+} from 'pixi.js'
 import {
   CLICKABLE_FILL,
   CLICKABLE_FONT_FAMILY,
@@ -322,7 +327,7 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
   })
 })
 
-describe('ReplayScene の終了ボタンスタイル (Issue #198、#199 で終了行から操作ボタンへ)', () => {
+describe('ReplayScene の終了ボタンスタイル (Issue #198、#199 で終了行から操作ボタンへ、#235 で左上 BackButton へ)', () => {
   function expectClickable(style: TextStyle, fontSize: number, hover = false) {
     expect(style.fontFamily).toBe(CLICKABLE_FONT_FAMILY)
     expect(style.fontSize).toBe(fontSize)
@@ -345,39 +350,44 @@ describe('ReplayScene の終了ボタンスタイル (Issue #198、#199 で終�
   }
 
   function exitTextOf(scene: ReplayScene): Text {
-    // Issue #199 で終了行は操作行の「タイトルへ」ボタン (タップ可能な
-    // テキストボタン) へ置き換わったため、その Text を内部参照で特定する。
-    const internals = scene as unknown as { exitButton: { text: Text } }
-    return internals.exitButton.text
+    // Issue #235 で「タイトルへ」は右下スタックを離れ、左上の
+    // BackButton (titleBackButton) になったため、そのラベル Text を特定する。
+    const label = scene.titleBackButton.children.find(c => c instanceof Text)
+    if (!label) throw new Error('タイトルへ のラベル Text が見つからない')
+    return label as Text
   }
 
-  it('TC-198-RP-01: 操作ボタンは全て通常時に共有クリック可能スタイル (OPERABLE_FONT_SIZE_PX) で eventMode static / cursor pointer、スタイル実体は 4 ボタンで共有される', () => {
+  it('TC-198-RP-01: 右下スタックの 3 ボタンは通常時に共有クリック可能スタイル (OPERABLE_FONT_SIZE_PX) でスタイル実体を共有し、左上「タイトルへ」は BackButton 級 (20px) の別スタイルで eventMode static / cursor pointer', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
     const exitText = exitTextOf(scene)
-    expectClickable(exitText.style, OPERABLE_FONT_SIZE_PX)
+    // 「タイトルへ」は BackButton 級: 20px の共有スタイル (OPERABLE ではない)。
+    expectClickable(exitText.style, 20)
+    expect(exitText.style.fontSize).not.toBe(OPERABLE_FONT_SIZE_PX)
     expect(exitText.eventMode).toBe('static')
     expect(exitText.cursor).toBe('pointer')
-    // 4 ボタン全てが同じ base スタイル実体を使う (factory の共有)。
+    // スタックの 3 ボタンは同じ base スタイル実体を使う (factory の共有)。
     const ints = scene as unknown as {
       prevButton: { text: Text }
       playPauseButton: { text: Text }
       nextButton: { text: Text }
     }
-    for (const b of [ints.prevButton, ints.playPauseButton, ints.nextButton]) {
-      expect(b.text.style).toBe(exitText.style)
+    const stack = [ints.prevButton, ints.playPauseButton, ints.nextButton]
+    for (const b of stack) {
+      expect(b.text.style).toBe(stack[0].text.style)
+      expect(b.text.style).not.toBe(exitText.style)
       expectClickable(b.text.style, OPERABLE_FONT_SIZE_PX)
     }
     scene.destroy()
   })
 
-  it('TC-198-RP-02: 終了ボタンの hover で hover スタイルになり、pointerout で戻り、pointertap で onExit が 1 回呼ばれる', () => {
+  it('TC-198-RP-02: 左上「タイトルへ」(BackButton) の hover で hover スタイルになり、pointerout で戻り、pointertap で onExit が 1 回呼ばれる', () => {
     const onExit = vi.fn()
     const scene = new ReplayScene({ onExit })
     const exitText = exitTextOf(scene)
     exitText.emit('pointerover', {} as FederatedPointerEvent)
-    expectClickable(exitText.style, OPERABLE_FONT_SIZE_PX, true)
+    expectClickable(exitText.style, 20, true)
     exitText.emit('pointerout', {} as FederatedPointerEvent)
-    expectClickable(exitText.style, OPERABLE_FONT_SIZE_PX)
+    expectClickable(exitText.style, 20)
     exitText.emit('pointertap', {} as FederatedPointerEvent)
     expect(onExit).toHaveBeenCalledTimes(1)
     scene.destroy()
@@ -396,6 +406,7 @@ import { BoardRenderer } from './BoardRenderer'
 import { NextPanel } from './NextPanel'
 import { PlayerBoard } from './PlayerBoard'
 import {
+  backNavPosition,
   replayControlsStack,
   scoreDisplayAnchor,
   singleLayout,
@@ -559,7 +570,10 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
     const onExit = vi.fn()
     const scene = new ReplayScene({ onExit })
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
-    findControl(scene, 'タイトルへ').emit('pointertap', stubPointerEvent)
+    const titleText = findControl(scene, 'タイトルへ')
+    // 「タイトルへ」は左上の BackButton (titleBackButton) のラベルである。
+    expect(scene.titleBackButton.children).toContain(titleText)
+    titleText.emit('pointertap', stubPointerEvent)
     expect(onExit).toHaveBeenCalledTimes(1)
     scene.destroy()
   })
@@ -580,19 +594,17 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
     scene.destroy()
   })
 
-  it('C19: 操作テキストは 4 種が各 1 つだけあり、全て eventMode=static・anchor (1, 0.5) で hitArea が右端アンカーから左へスロット全体 (幅 = スロット幅、高さ 60 = 行ピッチ)', () => {
+  it('C19: 右下スタックの操作テキストは 3 種が各 1 つだけあり、全て eventMode=static・anchor (1, 0.5) で hitArea が右端アンカーから左へスロット全体 (幅 = スロット幅、高さ 60 = 行ピッチ)、「タイトルへ」は左上 BackButton (anchor (0, 0.5)・判定 190×46)', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
     const texts = collectTexts(scene)
-    // ラベル → スロット幅 (ReplayScene の makeButton 呼び出しと対応。
-    // 終了ボタンは英語ラベル (50px で約 340px) の収まりのため 400)。
+    // ラベル → スロット幅 (ReplayScene の makeButton 呼び出しと対応)。
     const slotWidths: Record<string, number> = {
       前へ: 140,
       一時停止: 240,
       次へ: 140,
-      タイトルへ: 400,
     }
-    for (const label of CONTROL_LABELS) {
+    for (const label of ['前へ', '一時停止', '次へ'] as const) {
       const matches = texts.filter(t => t.text === label)
       expect(matches, `label "${label}"`).toHaveLength(1)
       expect(matches[0].eventMode).toBe('static')
@@ -623,6 +635,17 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
       expect(hitArea!.contains(-slotW / 2, 31)).toBe(false)
       expect(hitArea!.contains(-slotW / 2, -31)).toBe(false)
     }
+    // 「タイトルへ」は右下スタックには無く、左上の BackButton として
+    // ちょうど 1 つだけある (Issue #235): 左端アンカー (0, 0.5)、
+    // 判定は (0, −23) から 190×46 (TITLE_HIT_WIDTH_PX × 行高 46)。
+    const titleMatches = texts.filter(t => t.text === 'タイトルへ')
+    expect(titleMatches).toHaveLength(1)
+    const titleText = titleMatches[0]
+    expect(scene.titleBackButton.children).toContain(titleText)
+    expect(titleText.eventMode).toBe('static')
+    expect(titleText.anchor.x).toBe(0)
+    expect(titleText.anchor.y).toBe(0.5)
+    expect(titleText.hitArea).toEqual(new Rectangle(0, -23, 190, 46))
     scene.destroy()
   })
 })
@@ -797,14 +820,15 @@ describe('ReplayScene の対戦リプレイ (Issue #199, 観点 F)', () => {
 // ----------------------------------------------------------------------
 // 観点 (Issue #203): ReplayScene のローカライズ
 // (#199 でヒント文と終了行は操作ボタンへ置き換わったため、購読の
-//  追随先は 4 つの操作ボタンのラベルとステップラベルになった)
+//  追随先は操作ボタンのラベルとステップラベルになった。Issue #235 で
+//  「タイトルへ」は左上の BackButton になり、そのラベルは BackButton
+//  自身の言語購読が追随する)
 // ----------------------------------------------------------------------
 
 interface Replay203Internals {
   prevButton: { text: Text }
   playPauseButton: { text: Text }
   nextButton: { text: Text }
-  exitButton: { text: Text }
 }
 
 const internals203Of = (s: ReplayScene): Replay203Internals =>
@@ -837,7 +861,7 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.prevButton.text.text).toBe('PREV')
     expect(internals.playPauseButton.text.text).toBe('PAUSE')
     expect(internals.nextButton.text.text).toBe('NEXT')
-    expect(internals.exitButton.text.text).toBe('BACK TO TITLE')
+    expect(scene.titleBackButton.label).toBe('BACK TO TITLE')
   })
 
   it('T203-P-02: en でもニキシー手数表示は言語に依存せず N/M 形式で進み、ステップラベルのプレーンテキストは存在しない', () => {
@@ -860,7 +884,7 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.prevButton.text.text).toBe('前へ')
     expect(internals.playPauseButton.text.text).toBe('一時停止')
     expect(internals.nextButton.text.text).toBe('次へ')
-    expect(internals.exitButton.text.text).toBe('タイトルへ')
+    expect(scene.titleBackButton.label).toBe('タイトルへ')
     expect(stepLabelOf(scene)).toBeUndefined()
     expect(scene.getNixieMovesString()).toBe('0/2')
 
@@ -868,7 +892,7 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.prevButton.text.text).toBe('PREV')
     expect(internals.playPauseButton.text.text).toBe('PAUSE')
     expect(internals.nextButton.text.text).toBe('NEXT')
-    expect(internals.exitButton.text.text).toBe('BACK TO TITLE')
+    expect(scene.titleBackButton.label).toBe('BACK TO TITLE')
     // ニキシー表示は言語非依存 (数字グリフのみ)。
     expect(scene.getNixieMovesString()).toBe('0/2')
 
@@ -876,15 +900,31 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.prevButton.text.text).toBe('前へ')
     expect(internals.playPauseButton.text.text).toBe('一時停止')
     expect(internals.nextButton.text.text).toBe('次へ')
-    expect(internals.exitButton.text.text).toBe('タイトルへ')
+    expect(scene.titleBackButton.label).toBe('タイトルへ')
     expect(scene.getNixieMovesString()).toBe('0/2')
 
     // destroy 後は購読解除済み: setLanguage は例外なく、破棄済み
-    // シーンの文言も変わらない。
+    // シーンの文言も変わらない。「タイトルへ」のラベルは destroy で
+    // Text.text が null 化されるため、BackButton.test.ts の BB203-T03
+    // と同じく text への代入が destroy 後に走らないことで検証する。
+    const exitLabel = scene.titleBackButton.children.find(
+      c => c instanceof Text
+    ) as Text
+    let assignments = 0
+    let current = exitLabel.text
+    Object.defineProperty(exitLabel, 'text', {
+      configurable: true,
+      get: () => current,
+      set: (v: string) => {
+        assignments++
+        current = v
+      },
+    })
     scene.destroy()
-    const exitAfterDestroy = internals.exitButton.text.text
+    const afterDestroy = assignments
     expect(() => setLanguage('en')).not.toThrow()
-    expect(internals.exitButton.text.text).toBe(exitAfterDestroy)
+    expect(assignments).toBe(afterDestroy)
+    expect(current).toBe('タイトルへ')
   })
 })
 
@@ -898,7 +938,6 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
     prevButton: BtnT
     playPauseButton: BtnT
     nextButton: BtnT
-    exitButton: BtnT
   }
   const rInts = (s: ReplayScene): Replay224Internals =>
     s as unknown as Replay224Internals
@@ -921,98 +960,80 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
     return scene
   }
 
-  it('P226-RP-19: 操作スタックは全コンテナ x=392・y=[87,147,207,267] (replayControlsStack の導出通り、上→下: 前へ/一時停止・再生/次へ/タイトルへ)、最下行下端 297・最上行上端 57、判定左端は [252,152,252,-8]', () => {
+  it('P226-RP-19: 操作スタックは全コンテナ x=392・y=[147,207,267] (replayControlsStack の導出通り、上→下: 前へ/一時停止・再生/次へ)、最下行下端 297・最上行上端 117、判定左端は [252,152,252]、「タイトルへ」は左上 (backNavPosition)', () => {
     const scene = makeReplay()
     const ints = rInts(scene)
-    const buttons = [
-      ints.prevButton,
-      ints.playPauseButton,
-      ints.nextButton,
-      ints.exitButton,
-    ]
-    expect(buttons.map(b => b.slotWidthPx)).toEqual([140, 240, 140, 400])
+    const buttons = [ints.prevButton, ints.playPauseButton, ints.nextButton]
+    expect(buttons.map(b => b.slotWidthPx)).toEqual([140, 240, 140])
     expect(buttons.map(b => b.text.text)).toEqual([
       '前へ',
       '一時停止',
       '次へ',
-      'タイトルへ',
     ])
-    const stack = replayControlsStack(VIEW_W, VIEW_H, 60, 4)
+    const stack = replayControlsStack(VIEW_W, VIEW_H, 60, 3)
     for (const b of buttons) expect(b.container.x).toBe(stack.rightX)
     expect(stack.rightX).toBe(392)
     expect(buttons.map(b => b.container.y)).toEqual(stack.rowCenterYs)
-    expect(stack.rowCenterYs).toEqual([87, 147, 207, 267])
-    // 最下行の下端 = 267 + 30 = 297、最上行の上端 = 87 − 30 = 57。
-    expect(buttons[3].container.y + 30).toBe(297)
-    expect(buttons[0].container.y - 30).toBe(57)
+    expect(stack.rowCenterYs).toEqual([147, 207, 267])
+    // 最下行の下端 = 267 + 30 = 297、最上行の上端 = 147 − 30 = 117。
+    expect(buttons[2].container.y + 30).toBe(297)
+    expect(buttons[0].container.y - 30).toBe(117)
     // 判定左端 (グローバル) = 392 − スロット幅。
     expect(buttons.map(b => b.container.x - b.slotWidthPx)).toEqual([
-      252, 152, 252, -8,
+      252, 152, 252,
     ])
+    // 「タイトルへ」はスタックに無く、左上に BackButton として置かれる。
+    expect(scene.titleBackButton.x).toBe(backNavPosition(VIEW_W, VIEW_H).x)
+    expect(scene.titleBackButton.y).toBe(backNavPosition(VIEW_W, VIEW_H).y)
+    expect(backNavPosition(VIEW_W, VIEW_H)).toEqual({ x: -392, y: -317 })
   })
 
   it('P226-RP-20: EN でもスロット幅・右端・中心 y は JA と不変 (文言の長さで配置が動かない)', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const scene = makeReplay()
     const ints = rInts(scene)
-    expect(ints.exitButton.text.text).toBe('BACK TO TITLE')
+    expect(scene.titleBackButton.label).toBe('BACK TO TITLE')
     expect(
-      [
-        ints.prevButton,
-        ints.playPauseButton,
-        ints.nextButton,
-        ints.exitButton,
-      ].map(b => b.slotWidthPx)
-    ).toEqual([140, 240, 140, 400])
+      [ints.prevButton, ints.playPauseButton, ints.nextButton].map(
+        b => b.slotWidthPx
+      )
+    ).toEqual([140, 240, 140])
     for (const b of [
       ints.prevButton,
       ints.playPauseButton,
       ints.nextButton,
-      ints.exitButton,
     ]) {
       expect(b.container.x).toBe(392)
     }
     expect(
-      [
-        ints.prevButton,
-        ints.playPauseButton,
-        ints.nextButton,
-        ints.exitButton,
-      ].map(b => b.container.y)
-    ).toEqual([87, 147, 207, 267])
-    expect(ints.exitButton.container.x).toBe(392)
-    expect(ints.exitButton.container.y).toBe(267)
+      [ints.prevButton, ints.playPauseButton, ints.nextButton].map(
+        b => b.container.y
+      )
+    ).toEqual([147, 207, 267])
+    // 「タイトルへ」は EN でも左上 (backNavPosition) のまま。
+    expect(scene.titleBackButton.x).toBe(backNavPosition(VIEW_W, VIEW_H).x)
+    expect(scene.titleBackButton.y).toBe(backNavPosition(VIEW_W, VIEW_H).y)
   })
 
-  it('N226-RP-02: シーンのスタック幾何は全コンテナ x=392、y=[87,147,207,267] を表示順に持ち、y の重複がなく anchor は (1, 0.5)', () => {
+  it('N226-RP-02: シーンのスタック幾何は全コンテナ x=392、y=[147,207,267] を表示順に持ち、y の重複がなく anchor は (1, 0.5)', () => {
     const scene = makeReplay()
     const ints = rInts(scene)
-    const buttons = [
-      ints.prevButton,
-      ints.playPauseButton,
-      ints.nextButton,
-      ints.exitButton,
-    ]
-    expect(buttons.map(b => b.container.x)).toEqual([392, 392, 392, 392])
+    const buttons = [ints.prevButton, ints.playPauseButton, ints.nextButton]
+    expect(buttons.map(b => b.container.x)).toEqual([392, 392, 392])
     const ys = buttons.map(b => b.container.y)
-    expect(ys).toEqual([87, 147, 207, 267])
-    expect(new Set(ys).size).toBe(4)
+    expect(ys).toEqual([147, 207, 267])
+    expect(new Set(ys).size).toBe(3)
     for (const b of buttons) {
       expect(b.text.anchor.x).toBe(1)
       expect(b.text.anchor.y).toBe(0.5)
     }
   })
 
-  it('N226-RP-03: リプレイ判定は右端ローカル 0 (グローバル 392)・左端 −slotW (グローバル 252/152/252/-8)・高さ 60 で、縦に重なり・隙間なくタイルする', () => {
+  it('N226-RP-03: リプレイ判定は右端ローカル 0 (グローバル 392)・左端 −slotW (グローバル 252/152/252)・高さ 60 で、縦に重なり・隙間なくタイルする', () => {
     const scene = makeReplay()
     const ints = rInts(scene)
-    const buttons = [
-      ints.prevButton,
-      ints.playPauseButton,
-      ints.nextButton,
-      ints.exitButton,
-    ]
-    const expectedLefts = [252, 152, 252, -8]
+    const buttons = [ints.prevButton, ints.playPauseButton, ints.nextButton]
+    const expectedLefts = [252, 152, 252]
     buttons.forEach((b, i) => {
       const hit = b.text.hitArea as unknown as {
         x: number
@@ -1035,4 +1056,42 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
     }
   })
 
+})
+
+// ----------------------------------------------------------------------
+// Issue #235: リプレイの「タイトルへ」は左上の BackButton
+// ----------------------------------------------------------------------
+
+describe('ReplayScene の左上「タイトルへ」(Issue #235)', () => {
+  it('R235-RP-01: 右下スタックは [前へ, 一時停止, 次へ] の 3 つだけ、titleBackButton は左上 (backNavPosition) の BackButton 級 (20px) で、タップで onExit が発火する', () => {
+    const onExit = vi.fn()
+    const scene = new ReplayScene({ onExit })
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    const ints = scene as unknown as {
+      prevButton: { text: Text }
+      playPauseButton: { text: Text }
+      nextButton: { text: Text }
+    }
+    // スタックのラベルは 3 種のみ (タイトルへは含まれない)。
+    expect([
+      ints.prevButton.text.text,
+      ints.playPauseButton.text.text,
+      ints.nextButton.text.text,
+    ]).toEqual(['前へ', '一時停止', '次へ'])
+    // 左上・BackButton 級 (20px)。
+    const nav = backNavPosition(VIEW_W, VIEW_H)
+    expect(scene.titleBackButton.x).toBe(nav.x)
+    expect(scene.titleBackButton.y).toBe(nav.y)
+    expect(scene.titleBackButton.label).toBe('タイトルへ')
+    const label = scene.titleBackButton.children.find(
+      c => c instanceof Text
+    ) as Text
+    expect(label.style.fontSize).toBe(20)
+    expect(label.style.fontSize).not.toBe(OPERABLE_FONT_SIZE_PX)
+    expect(label.hitArea).toEqual(new Rectangle(0, -23, 190, 46))
+    // タップで終了コールバックがちょうど 1 回発火する。
+    label.emit('pointertap', stubPointerEvent)
+    expect(onExit).toHaveBeenCalledTimes(1)
+    scene.destroy()
+  })
 })
