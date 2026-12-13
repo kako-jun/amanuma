@@ -65,6 +65,13 @@ Issue #235 pins:
       moved to the top-left BackButton as runtime text), so the
       generator outputs 27 files (logo 1 / menus 10 / headings 8 /
       setup start 2 / result rows 6) and OUTPUT_NAMES matches.
+
+Issue #257 pins:
+  12. SETTINGS_HEADING_ITEMS content: the two settings-heading
+      entries (ja 「設定」 / en "SETTINGS"), rendered with
+      render_heading like the result headings, so the generator
+      outputs 29 files (the 27 above plus settings headings 2) and
+      OUTPUT_NAMES matches.
 """
 
 import hashlib
@@ -121,6 +128,8 @@ OUTPUT_NAMES = [
     "result-heading-en-cleared.png",
     "result-heading-en-win.png",
     "result-heading-en-lose.png",
+    "settings-heading-ja.png",
+    "settings-heading-en.png",
     "menu-setup-ja-start.png",
     "menu-setup-en-start.png",
     "menu-result-ja-retry.png",
@@ -370,6 +379,35 @@ class HeadingItems(unittest.TestCase):
         )
 
 
+class SettingsHeadingItems(unittest.TestCase):
+    """Issue #257: the settings screen heading is its own pair of
+    heading-system assets (settings-heading-{ja,en}.png), rendered
+    with render_heading, distinct from the result-heading-* files."""
+
+    def test_settings_heading_items_content_is_pinned(self):
+        self.assertEqual(
+            gen.SETTINGS_HEADING_ITEMS,
+            [
+                ("ja", "設定"),
+                ("en", "SETTINGS"),
+            ],
+        )
+
+    def test_regenerated_settings_heading_pngs_match_committed_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            self.assertEqual(
+                gen.main(["make-title-assets.py", str(out_dir)]), 0
+            )
+            for name in (
+                "settings-heading-ja.png",
+                "settings-heading-en.png",
+            ):
+                regenerated = (out_dir / name).read_bytes()
+                committed = (ASSETS_DIR / name).read_bytes()
+                self.assertEqual(regenerated, committed, msg=name)
+
+
 class VersusRegeneration(unittest.TestCase):
     def test_regenerated_versus_pngs_match_committed_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -407,9 +445,11 @@ class SetupAndResultItems(unittest.TestCase):
             ],
         )
 
-    def test_output_names_cover_all_27_generator_outputs(self):
-        self.assertEqual(len(OUTPUT_NAMES), 27)
+    def test_output_names_cover_all_29_generator_outputs(self):
+        self.assertEqual(len(OUTPUT_NAMES), 29)
         for name in (
+            "settings-heading-ja.png",
+            "settings-heading-en.png",
             "menu-setup-ja-start.png",
             "menu-setup-en-start.png",
             "menu-result-ja-retry.png",
