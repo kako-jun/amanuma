@@ -81,6 +81,21 @@ export function formatScoreDigits(
  *   既知のトレードオフ)。
  * 10 分以上では行はこの予算を超えて伸びる (切り捨てない)。
  * ユニット寸法は Issue #109 から変えないための値。
+ *
+ * Issue #271 で 100 分 ("100:00.000") の実害をセル幾何から判定した
+ * (画素実測ではなくセル基準の導出値、Issue #271 の記録による):
+ * - ライブ HUD (`full`): "100:00.000" の実幅は約 154.4px で、右
+ *   アンカーの行の左端は約 79.6 まで来る。上限近い差分との重なりは
+ *   最悪で約 25.2px まで広がるが、半透明グリフ同士の重なりであり
+ *   ユニット寸法・画面端の破綻は無い (上記の既知のトレードオフの
+ *   延長として許容する)。
+ * - 対戦の共有時計 (`time`): 行はユニットの不可視の右端を約 26.5px
+ *   超えて左へ伸びるが、最も近い隣接要素まで約 75px の間隔があり
+ *   重ならない。ユニットに枠は無いため見た目の破綻も無い。
+ * - リプレイ: ライブ表示と同じ表示器・同じ配置のため判定は同一。
+ * 破綻するのはリザルト情報ブロックだけであり、そちらの対処は
+ * Issue #271 の行フィット (`src/scenes/layout.ts` の
+ * `resultInfoRowFitScale`) で行う。本予算とライブ側の寸法は変えない。
  */
 export const NIXIE_TIME_ROW_GLYPH_BUDGET = 7
 
@@ -418,6 +433,74 @@ export const NIXIE_GLYPH_ASPECT = 96 / 144
 export const NIXIE_DIGIT_FILAMENT_END_RATIO = 70 / 96
 
 /**
+ * ニキシーグリフのフィラメントインクがグリフセル幅に占める左端の
+ * 開始位置の比率 (Issue #271 で実測)。
+ *
+ * 測定の出所: グリフ原画 `src/assets/nixie-*.png` (96×144 共通
+ * キャンバス) を画素実測した (フィラメントコアの判定は右端比率と
+ * 同じ alpha > 200 かつ R > 100)。インクの左端は、数字 '0' と
+ * '2'–'9' は x = 28、数字 '1' は x = 36、':' は x = 42 であった。
+ * '.' は自身の細セル ({@link NIXIE_DOT_GLYPH_WIDTH_RATIO} 倍幅) の
+ * 内側で x = 42 相当 (細セル幅に対する比率も 42/96)。
+ * 右端比率 ({@link NIXIE_DIGIT_FILAMENT_END_RATIO}) が全数字共通の
+ * 最悪値 1 本で足りたのに対し、左端はグリフごとに異なるため、
+ * 先頭グリフのインク開始位置を要する導出 (リザルト情報ブロックの
+ * 行フィット、Issue #271) はグリフ別の本定数群を使う。
+ */
+/** 数字グリフ ('0' と '2'–'9') のインク左端比率 = 28/96。 */
+export const NIXIE_DIGIT_INK_START_RATIO = 28 / 96
+/** 数字 '1' のインク左端比率 = 36/96 ('1' は細い字形で内側から始まる)。 */
+export const NIXIE_DIGIT_ONE_INK_START_RATIO = 36 / 96
+/** ':' グリフのインク左端比率 = 42/96。 */
+export const NIXIE_COLON_INK_START_RATIO = 42 / 96
+/** '.' グリフのインク左端比率 = 42/96 (自身の細セル幅に対する比率)。 */
+export const NIXIE_DOT_INK_START_RATIO = 42 / 96
+
+/**
+ * グリフ `ch` を高さ `glyphHeightPx` で描いたときの、セル左端から
+ * フィラメントインク開始位置までの内側余白 [px] (純粋関数、
+ * Issue #271)。
+ *
+ * 実測のあるグリフ (数字・':'・'.') は上記の実測比率から求める
+ * ('.' は細セル幅に比率を掛ける)。実測の無いグリフ ('/'・'+' 等) は
+ * 0 を返す: 内側余白を 0 と置くのは、インク開始位置を使う拘束
+ * (行フィット) にとって保守側 (必要以上に縮める側) であり、
+ * 実測の無い値を推定で置かないための規則である。
+ */
+export function nixieGlyphInkStartInsetPx(
+  ch: string,
+  glyphHeightPx: number
+): number {
+  const full = glyphHeightPx * NIXIE_GLYPH_ASPECT
+  if (ch >= '0' && ch <= '9') {
+    return (
+      full *
+      (ch === '1'
+        ? NIXIE_DIGIT_ONE_INK_START_RATIO
+        : NIXIE_DIGIT_INK_START_RATIO)
+    )
+  }
+  if (ch === ':') return full * NIXIE_COLON_INK_START_RATIO
+  if (ch === '.') {
+    return full * NIXIE_DOT_GLYPH_WIDTH_RATIO * NIXIE_DOT_INK_START_RATIO
+  }
+  return 0
+}
+
+/**
+ * 行文字列の先頭グリフのインク内側余白 [px] (純粋関数、Issue #271)。
+ * 空文字列は 0。右アンカー行では「行幅 − 本値」が、行の右端 (セル
+ * 右端) から先頭インク開始位置までの距離 (インク・スパン) になる。
+ */
+export function nixieRowLeadingInkInsetPx(
+  text: string,
+  glyphHeightPx: number
+): number {
+  if (text.length <= 0) return 0
+  return nixieGlyphInkStartInsetPx(text[0], glyphHeightPx)
+}
+
+/**
  * 右アンカー行の右寄せ補正量 [px] (純粋関数、Issue #258)。
  *
  * 行をスロット右端でアンカーすると、末尾グリフのフィラメントコアは
@@ -520,6 +603,38 @@ export function nixieMovesRowWidthPx(
   let width = 0
   for (const ch of text) {
     width += ch === '/' ? glyphW * NIXIE_SLASH_GLYPH_WIDTH_RATIO : glyphW
+  }
+  return width + (text.length - 1) * gap
+}
+
+/**
+ * 任意の行文字列を高さ `glyphHeightPx` で並べたときの自然な行幅
+ * [px] (純粋関数、Issue #271)。
+ *
+ * 描画側 (`GlyphRow`) の幅計算と必ず一致する: 通常グリフは
+ * 高さ × {@link NIXIE_GLYPH_ASPECT}、'/' は
+ * {@link NIXIE_SLASH_GLYPH_WIDTH_RATIO} 倍、'.' は
+ * {@link NIXIE_DOT_GLYPH_WIDTH_RATIO} 倍の細グリフとして数え、
+ * グリフ間に高さ × {@link NIXIE_GLYPH_GAP_RATIO} の間隔を挟む。
+ * {@link nixieMovesRowWidthPx} は手数専用で '.' を扱わないため、
+ * 時間文字列 (`M:SS.mmm`) の幅が要る導出はこちらを使う (手数側の
+ * 既存関数の挙動は変えない)。
+ */
+export function nixieRowTextWidthPx(
+  text: string,
+  glyphHeightPx: number
+): number {
+  if (text.length <= 0) return 0
+  const glyphW = glyphHeightPx * NIXIE_GLYPH_ASPECT
+  const gap = glyphHeightPx * NIXIE_GLYPH_GAP_RATIO
+  let width = 0
+  for (const ch of text) {
+    width +=
+      ch === '/'
+        ? glyphW * NIXIE_SLASH_GLYPH_WIDTH_RATIO
+        : ch === '.'
+          ? glyphW * NIXIE_DOT_GLYPH_WIDTH_RATIO
+          : glyphW
   }
   return width + (text.length - 1) * gap
 }
