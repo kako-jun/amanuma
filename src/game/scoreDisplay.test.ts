@@ -33,6 +33,7 @@ import {
   NIXIE_FLICKER_SECONDARY_RATE_RATIO,
   NIXIE_FLICKER_SECONDARY_WEIGHT,
   NIXIE_GLYPH_ASPECT,
+  NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO,
   NIXIE_DIGIT_FILAMENT_END_RATIO,
   NIXIE_COLON_INK_START_RATIO,
   NIXIE_DIGIT_478_INK_START_RATIO,
@@ -49,6 +50,7 @@ import {
   formatScoreDigits,
   isDeltaVisible,
   nixieDigitStrengthMatrix,
+  nixieFilamentCoreCentreAlignmentShiftPx,
   nixieFilamentCoreRightCompensationPx,
   nixieFlickerAt,
   nixieGlyphInkStartInsetPx,
@@ -690,6 +692,60 @@ describe('質感パラメータと純粋関数 (Issue #177)', () => {
     )
     // 空文字列は補正なし。
     expect(nixieFilamentCoreRightCompensationPx('', 40)).toBe(0)
+  })
+
+  it('NX-38: フィラメントコア幅比率は原画実測の 44/96 (Issue #266)', () => {
+    // 測定の出所: nixie-digit-0.png を画素実測すると、フィラメントコア
+    // (alpha ≥ 128) は x = 26..70、すなわちコア幅はスロット幅の 44/96。
+    expect(NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO).toBe(44 / 96)
+  })
+
+  it('NX-39: 中心揃えのずらし量はコア幅の差の半分 (符号付き、クランプなし) (Issue #266)', () => {
+    // full の基準 40 → 時間行 22: (40 − 22) 分のコア幅差の半分 = 2.75。
+    expect(nixieFilamentCoreCentreAlignmentShiftPx(40, 22)).toBeCloseTo(
+      2.75,
+      10
+    )
+    // 対戦 score (scale 0.62): 24.8 → 13.64 で 1.705。
+    expect(
+      nixieFilamentCoreCentreAlignmentShiftPx(40 * 0.62, 22 * 0.62)
+    ).toBeCloseTo(1.705, 10)
+    // リザルト情報ブロックの高さ 48 → 22: 26 × (2/3) × (44/96) / 2
+    // = 3.97222…。
+    expect(nixieFilamentCoreCentreAlignmentShiftPx(48, 22)).toBeCloseTo(
+      (26 * (2 / 3) * (44 / 96)) / 2,
+      10
+    )
+    // 高さが等しければずらしはちょうど 0。
+    expect(nixieFilamentCoreCentreAlignmentShiftPx(40, 40)).toBe(0)
+    expect(nixieFilamentCoreCentreAlignmentShiftPx(22, 22)).toBe(0)
+    // 対象行の方が大きい場合は負 (右ずらし) になり、クランプされない。
+    expect(nixieFilamentCoreCentreAlignmentShiftPx(22, 40)).toBeCloseTo(
+      -2.75,
+      10
+    )
+  })
+
+  it('NX-40: 中心揃えのずらし量の導出ピン — (基準高さ − 対象高さ) × アスペクト × コア幅比率 / 2 (Issue #266)', () => {
+    expect(nixieFilamentCoreCentreAlignmentShiftPx(40, 22)).toBeCloseTo(
+      ((40 - 22) *
+        NIXIE_GLYPH_ASPECT *
+        NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO) /
+        2,
+      10
+    )
+    // 31 → 17: (31 − 17) 分で 2.13888…。
+    expect(nixieFilamentCoreCentreAlignmentShiftPx(31, 17)).toBeCloseTo(
+      ((31 - 17) *
+        NIXIE_GLYPH_ASPECT *
+        NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO) /
+        2,
+      10
+    )
+    expect(nixieFilamentCoreCentreAlignmentShiftPx(31, 17)).toBeCloseTo(
+      2.138888888888889,
+      10
+    )
   })
 })
 

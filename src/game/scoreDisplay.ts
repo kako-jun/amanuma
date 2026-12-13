@@ -433,7 +433,18 @@ export const NIXIE_GLYPH_ASPECT = 96 / 144
 export const NIXIE_DIGIT_FILAMENT_END_RATIO = 70 / 96
 
 /**
- * ニキシーグリフのフィラメントインクがグリフセル幅に占める左端の
+ * ニキシー数字グリフ `0` のフィラメントコア (発光線の芯) の幅が
+ * グリフスロット (96×144 共通キャンバス) 幅に占める比率 (Issue #266)。
+ *
+ * 測定の出所: `nixie-digit-0.png` を画素実測すると、フィラメントコア
+ * (alpha ≥ 128) は x = 26..70、すなわちコア幅はスロット幅の 44/96。
+ * 右アンカー行同士で右端の桁 `0` の中心同士が一致するように揃える
+ * (ユーザーの基準「右端の桁0同士が並んだときに0の中心に同じ中心が
+ * くるように」) ための基礎値として使う。
+ */
+export const NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO = 44 / 96
+
+/** * ニキシーグリフのフィラメントインクがグリフセル幅に占める左端の
  * 開始位置の比率 (Issue #271 で実測)。
  *
  * 測定の出所: グリフ原画 `src/assets/nixie-*.png` (96×144 共通
@@ -534,6 +545,30 @@ export function nixieFilamentCoreRightCompensationPx(
         ? full * NIXIE_DOT_GLYPH_WIDTH_RATIO
         : full
   return slotWidth * (1 - NIXIE_DIGIT_FILAMENT_END_RATIO)
+}
+
+/**
+ * 右アンカー行を基準行に対して右端桁の中心で揃えるためのずらし量
+ * [px] (純粋関数、Issue #266)。
+ *
+ * フィラメントコアの幅はグリフ高さに比例するため、右端 (コア右端)
+ * で揃えると小さい行の右端桁の中心は大きい基準行の中心より右へ
+ * 寄って見える (錯覚)。基準行の高さ `referenceGlyphHeightPx` と
+ * 対象行の高さ `glyphHeightPx` から、コア幅
+ * `coreW(h) = h × {@link NIXIE_GLYPH_ASPECT} ×
+ * {@link NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO}` の差の半分だけ
+ * 対象行を左へずらすと、両行の右端桁 `0` の中心が一致する。
+ * 戻り値はその左ずらし量 (符号付き、高さが等しければ 0)。
+ * 本規則は大きさの違う右アンカー行について Issue #258 の右端揃えを
+ * 置き換えるもので、#258 のコア実測値自体が基礎として残る。
+ */
+export function nixieFilamentCoreCentreAlignmentShiftPx(
+  referenceGlyphHeightPx: number,
+  glyphHeightPx: number
+): number {
+  const coreW = (h: number) =>
+    h * NIXIE_GLYPH_ASPECT * NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO
+  return (coreW(referenceGlyphHeightPx) - coreW(glyphHeightPx)) / 2
 }
 
 /** グリフ間の間隔 = グリフ高さ × この比率。 */

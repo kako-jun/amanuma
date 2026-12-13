@@ -295,6 +295,8 @@ describe('ResultInfoDisplay フィラメントコア右端の監査ピン (Issue
     // いずれも数字で終わるため、末尾グリフの内側余白 (= 補正量) も
     // 全行同一になる。よってスロット右端アンカーのままでもコア右端は
     // 揃っており、本ブロックは #258 の修正対象外 (意図的に不変)。
+    // Issue #266 の中心揃えも同様に対象外: 全行が同じ高さ 48 のため
+    // shift(48, 48) = 0 で規則は空転する (N266 は NixieScoreDisplay 側のみ)。
     expect(RESULT_INFO_GLYPH_HEIGHT_PX).toBe(48)
     const versus = new ResultInfoDisplay(
       [

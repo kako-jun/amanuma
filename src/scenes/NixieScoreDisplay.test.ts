@@ -30,11 +30,13 @@ import {
 } from './NixieScoreDisplay'
 import {
   DELTA_VISIBLE_MS,
+  NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO,
   NIXIE_DOT_GLYPH_WIDTH_RATIO,
   NIXIE_GLYPH_ASPECT,
   NIXIE_GLYPH_GAP_RATIO,
   deltaAlphaAt,
   nixieDigitStrengthMatrix,
+  nixieFilamentCoreCentreAlignmentShiftPx,
   nixieFilamentCoreRightCompensationPx,
   nixieFlickerAt,
   nixieMovesRowWidthPx,
@@ -499,7 +501,16 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     display.notifyGain(9999)
     expect(display.getTimeString()).toBe('59:59.000')
     expect(display.getDeltaString()).toBe('+9999')
-    const { deltaRow, timeRow } = artworkInternals(display)
+    const { layout, deltaRow, timeRow } = artworkInternals(display)
+    // 時間行のスロット右端の正確なピン (Issue #266 で強化): 右アンカー +
+    // コア右端補正 (Issue #258) − 中心揃えの左ずらし (Issue #266)。
+    expect(timeRow!.container.x + timeRow!.width).toBeCloseTo(
+      display.unitWidth -
+        layout.padX +
+        nixieFilamentCoreRightCompensationPx('59:59.000', 22) -
+        nixieFilamentCoreCentreAlignmentShiftPx(40, 22),
+      10
+    )
     const deltaRight = deltaRow!.container.x + deltaRow!.width
     const timeLeft = timeRow!.container.x
     expect(deltaRight).toBeLessThanOrEqual(timeLeft)
@@ -522,15 +533,20 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     expect(timeRow!.width).toBeCloseTo(expectedTimeWidth, 10)
     // Issue #258: スロット右端はアンカー + 補正量の位置に来て、
     // フィラメントコアの右端がアンカー (幅 − 右パディング) に一致する。
+    // Issue #266: 小さい時間行はさらに中心揃えの左ずらし
+    // (shift(40, 22) = 2.75px) を受けるため、コア右端はアンカー −
+    // 2.75 の位置に来て、右端桁の中心がスコア行と一致する。
     expect(timeRow!.container.x + timeRow!.width).toBeCloseTo(
       display.unitWidth -
         layout.padX +
-        nixieFilamentCoreRightCompensationPx('60:00.000', 22),
+        nixieFilamentCoreRightCompensationPx('60:00.000', 22) -
+        nixieFilamentCoreCentreAlignmentShiftPx(40, 22),
       10
     )
     // ユニット幅は下行を予算形 (差分 +9999 + 間隔 + 時間 7 グリフ予算)
     // で見積もる。60 分形は予算を超えて伸びるが、+9999 程度の差分とは
-    // NXD-15 と同じく重ならない。
+    // NXD-15 と同じく重ならない (Issue #266 の左ずらしで 2.75px 余裕が
+    // 減っているが、それでも重ならない)。
     display.notifyGain(9999)
     expect(display.getDeltaString()).toBe('+9999')
     const deltaRight = deltaRow!.container.x + deltaRow!.width
@@ -612,9 +628,18 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     expect(display.getTimeString()).toBe('9:59.999')
     display.notifyGain(16760)
     expect(display.getDeltaString()).toBe('+16760')
-    const { deltaRow, timeRow } = artworkInternals(display)
+    const { layout, deltaRow, timeRow } = artworkInternals(display)
     // 差分行は符号 + 5 桁 = 6 グリフ分の幅を持つ。
     expect(deltaRow!.width).toBeCloseTo(nixieRowWidthPx(6, 22), 10)
+    // 時間行のスロット右端の正確なピン (NXD-15 と同じ形、Issue #266):
+    // 右アンカー + コア右端補正 (Issue #258) − 中心揃えの左ずらし。
+    expect(timeRow!.container.x + timeRow!.width).toBeCloseTo(
+      display.unitWidth -
+        layout.padX +
+        nixieFilamentCoreRightCompensationPx('9:59.999', 22) -
+        nixieFilamentCoreCentreAlignmentShiftPx(40, 22),
+      10
+    )
     const deltaRight = deltaRow!.container.x + deltaRow!.width
     const timeLeft = timeRow!.container.x
     expect(deltaRight).toBeLessThanOrEqual(timeLeft)
@@ -852,10 +877,15 @@ describe('NixieScoreDisplay の手数表示 (Issue #176, artwork)', () => {
 
     d.setMoves(7)
     // Issue #258: コア右端アンカー — スロット右端はアンカー + 補正量。
+    // Issue #266: 小さい手数行はさらに中心揃えの左ずらし
+    // (shift(40 × 0.62, 22 × 0.62) = 1.705px) を受けるため、
+    // スロット右端はアンカー + 補正量 − 1.705 の位置に来る
+    // (高さは scale 済みのリテラルで書くこと)。
     expect(movesRow!.container.x + movesRow!.width).toBeCloseTo(
       d.unitWidth -
         layout.padX +
-        nixieFilamentCoreRightCompensationPx('007', 22 * 0.62),
+        nixieFilamentCoreRightCompensationPx('007', 22 * 0.62) -
+        nixieFilamentCoreCentreAlignmentShiftPx(40 * 0.62, 22 * 0.62),
       10
     )
     expect(movesRow!.container.y).toBe(layout.smallRow.y)
@@ -870,6 +900,8 @@ describe('NixieScoreDisplay の手数表示 (Issue #176, artwork)', () => {
 
     d.setMoves(7, 10)
     expect(d.getMovesString()).toBe('07/10')
+    // 上限形 (07/10) の中心揃えの正確なピンは N266-NXD-04 が担う
+    // (Issue #266)。ここでは非重なりだけを見る。
     expect(deltaRow!.container.x + deltaRow!.width).toBeLessThanOrEqual(
       movesRow!.container.x
     )
@@ -1848,21 +1880,31 @@ describe('NixieGlyphRow のドットグリフ (Issue #228)', () => {
 })
 
 /**
- * 右アンカー行同士のフィラメントコア右端の不変条件 (Issue #258)。
+ * 右アンカー行同士のフィラメントコアの不変条件 (Issue #258、Issue #266)。
  *
  * 個別行の絶対位置のピンは NXD-13/14/16/21 と M176-NXD-07 が担う。
- * ここでは #258 の修正が保証すべき「行をまたいだ関係」そのものを
- * 固定する: 右アンカー行はグリフ高さ・文字列・行幅が違っても、
- * フィラメントコアの右端がすべて同一で、かつユニットの右マージン線
- * (layout.width − padX = unitWidth − padX、fitScale は既定 1) に
- * 一致する。コア右端は
+ * ここでは「行をまたいだ関係」そのものを固定する。
+ *
+ * - スコア行 (基準行) は Issue #258 のまま: フィラメントコアの右端が
+ *   ユニットの右マージン線 (layout.width − padX = unitWidth − padX、
+ *   fitScale は既定 1) に一致する。
+ * - 小さい右アンカー行 (full の時間行、score の手数行) は、大きさの
+ *   違う行については Issue #266 が #258 の右端揃えを置き換える:
+ *   コア右端はマージン線 − 中心揃えの左ずらし
+ *   (`nixieFilamentCoreCentreAlignmentShiftPx(基準行の高さ, 自行の高さ)`)
+ *   の位置に来て、代わりに右端桁のコア中心がスコア行と一致する。
+ *
+ * コア右端は
  *   row.container.x + row.width
  *     − nixieFilamentCoreRightCompensationPx(text, glyphHeight)
  * で計算する (スロット右端から末尾グリフの内側余白を差し引いた位置)。
- * どれか 1 行でも補正を落とす / 誤ると、その行のコアだけが左へ
+ * コア中心はコア右端 − コア幅/2
+ * (コア幅 = 高さ × NIXIE_GLYPH_ASPECT ×
+ * NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO)。
+ * どれか 1 行でも補正・ずらしを落とす / 誤ると、その行のコアだけが
  * ずれて等号が崩れる。
  */
-describe('NixieScoreDisplay 右アンカー行のコア右端不変条件 (Issue #258)', () => {
+describe('NixieScoreDisplay 右アンカー行のコア中心不変条件 (Issue #266、#258 を置き換え)', () => {
   let displays: NixieScoreDisplay[] = []
 
   afterEach(() => {
@@ -1892,6 +1934,21 @@ describe('NixieScoreDisplay 右アンカー行のコア右端不変条件 (Issue
     )
   }
 
+  /** フィラメントコアの中心 [px] (ユニット左上原点、Issue #266)。 */
+  function coreCentre(
+    row: GlyphRowInternals,
+    text: string,
+    glyphHeightPx: number
+  ): number {
+    return (
+      coreRightEnd(row, text, glyphHeightPx) -
+      (glyphHeightPx *
+        NIXIE_GLYPH_ASPECT *
+        NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO) /
+        2
+    )
+  }
+
   /**
    * 手数行の実効グリフ高さ [px]。行幅はグリフ高さに比例する
    * (nixieMovesRowWidthPx は高さの一次式) ため、実測の行幅から
@@ -1904,7 +1961,8 @@ describe('NixieScoreDisplay 右アンカー行のコア右端不変条件 (Issue
     return row.width / nixieMovesRowWidthPx(text, 1)
   }
 
-  it('N258-NXD-01: full (scale 1) ではスコア行と時間行のコア右端が一致し、右マージン線上にある (時間文字列の幅がスコア行と異なる場合)', () => {
+  it('N266-NXD-01: full (scale 1) ではスコア行のコア右端が右マージン線上にあり、時間行は中心揃えで右端桁の中心がスコア行と一致する (時間文字列の幅がスコア行と異なる場合)', () => {
+    // 旧 N258-NXD-01 (Issue #266 で右端一致から中心一致へ変更)。
     const d = make({ mode: 'full', scale: 1, textures: artworkTextures() })
     d.setScore(120)
     d.setElapsedMs(6_683)
@@ -1916,6 +1974,8 @@ describe('NixieScoreDisplay 右アンカー行のコア右端不変条件 (Issue
     expect(layout.scoreRow!.height).not.toBe(layout.smallRow.height)
 
     const margin = d.unitWidth - layout.padX
+    const shift = nixieFilamentCoreCentreAlignmentShiftPx(40, 22)
+    expect(shift).toBeCloseTo(2.75, 10)
     const scoreCore = coreRightEnd(
       scoreRow!,
       d.getScoreString(),
@@ -1926,12 +1986,34 @@ describe('NixieScoreDisplay 右アンカー行のコア右端不変条件 (Issue
       d.getTimeString(),
       layout.smallRow.height
     )
-    expect(scoreCore).toBeCloseTo(timeCore, 10)
+    // スコア行は #258 の右端ルールのままマージン線上。
     expect(scoreCore).toBeCloseTo(margin, 10)
-    expect(timeCore).toBeCloseTo(margin, 10)
+    // 時間行のコア右端はマージン線 − ずらし (2.75px) の位置で、
+    // スコア行のコア右端とは一致しない。
+    expect(timeCore).toBeCloseTo(margin - shift, 10)
+    expect(scoreCore).not.toBeCloseTo(timeCore, 5)
+    // 代わりに右端桁のコア中心が一致する: 中心はマージン線 −
+    // コア幅(40)/2 = マージン線 − 6.1111… の位置。
+    const scoreCentre = coreCentre(
+      scoreRow!,
+      d.getScoreString(),
+      layout.scoreRow!.height
+    )
+    const timeCentre = coreCentre(
+      timeRow!,
+      d.getTimeString(),
+      layout.smallRow.height
+    )
+    expect(timeCentre).toBeCloseTo(scoreCentre, 10)
+    expect(scoreCentre).toBeCloseTo(
+      margin -
+        (40 * NIXIE_GLYPH_ASPECT * NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO) / 2,
+      10
+    )
   })
 
-  it('N258-NXD-02: full (scale 1) で経過時間が 10 分以上 (文字列がさらに長く) になってもスコア行と時間行のコア右端は一致し、右マージン線上にある', () => {
+  it('N266-NXD-02: full (scale 1) で経過時間が 10 分以上 (文字列がさらに長く) になっても、時間行の右端桁の中心はスコア行と一致する', () => {
+    // 旧 N258-NXD-02 (Issue #266 で右端一致から中心一致へ変更)。
     const d = make({ mode: 'full', scale: 1, textures: artworkTextures() })
     d.setScore(120)
     d.setElapsedMs(612_345)
@@ -1942,6 +2024,8 @@ describe('NixieScoreDisplay 右アンカー行のコア右端不変条件 (Issue
     )
 
     const margin = d.unitWidth - layout.padX
+    const shift = nixieFilamentCoreCentreAlignmentShiftPx(40, 22)
+    expect(shift).toBeCloseTo(2.75, 10)
     const scoreCore = coreRightEnd(
       scoreRow!,
       d.getScoreString(),
@@ -1952,12 +2036,29 @@ describe('NixieScoreDisplay 右アンカー行のコア右端不変条件 (Issue
       d.getTimeString(),
       layout.smallRow.height
     )
-    expect(scoreCore).toBeCloseTo(timeCore, 10)
     expect(scoreCore).toBeCloseTo(margin, 10)
-    expect(timeCore).toBeCloseTo(margin, 10)
+    expect(timeCore).toBeCloseTo(margin - shift, 10)
+    expect(scoreCore).not.toBeCloseTo(timeCore, 5)
+    const scoreCentre = coreCentre(
+      scoreRow!,
+      d.getScoreString(),
+      layout.scoreRow!.height
+    )
+    const timeCentre = coreCentre(
+      timeRow!,
+      d.getTimeString(),
+      layout.smallRow.height
+    )
+    expect(timeCentre).toBeCloseTo(scoreCentre, 10)
+    expect(scoreCentre).toBeCloseTo(
+      margin -
+        (40 * NIXIE_GLYPH_ASPECT * NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO) / 2,
+      10
+    )
   })
 
-  it('N258-NXD-03: full (scale 1) でスコアが 7 桁 (1,000,000 以上) へ伸びてもスコア行のコア右端は右マージン線上のままで、時間行と一致する', () => {
+  it('N266-NXD-03: full (scale 1) でスコアが 7 桁 (1,000,000 以上) へ伸びてもスコア行のコア右端は右マージン線上のままで、時間行の中心はスコア行と一致する (ずらしは高さだけに依存する)', () => {
+    // 旧 N258-NXD-03 (Issue #266 で右端一致から中心一致へ変更)。
     const d = make({ mode: 'full', scale: 1, textures: artworkTextures() })
     d.setScore(1_234_567)
     d.setElapsedMs(6_683)
@@ -1966,6 +2067,9 @@ describe('NixieScoreDisplay 右アンカー行のコア右端不変条件 (Issue
     const { layout, scoreRow, timeRow } = artworkInternals(d)
 
     const margin = d.unitWidth - layout.padX
+    // スコアが 7 桁へ伸びてもずらしは 2.75px のまま (高さだけに依存)。
+    const shift = nixieFilamentCoreCentreAlignmentShiftPx(40, 22)
+    expect(shift).toBeCloseTo(2.75, 10)
     const scoreCore = coreRightEnd(
       scoreRow!,
       d.getScoreString(),
@@ -1976,12 +2080,29 @@ describe('NixieScoreDisplay 右アンカー行のコア右端不変条件 (Issue
       d.getTimeString(),
       layout.smallRow.height
     )
-    expect(scoreCore).toBeCloseTo(timeCore, 10)
     expect(scoreCore).toBeCloseTo(margin, 10)
-    expect(timeCore).toBeCloseTo(margin, 10)
+    expect(timeCore).toBeCloseTo(margin - shift, 10)
+    expect(scoreCore).not.toBeCloseTo(timeCore, 5)
+    const scoreCentre = coreCentre(
+      scoreRow!,
+      d.getScoreString(),
+      layout.scoreRow!.height
+    )
+    const timeCentre = coreCentre(
+      timeRow!,
+      d.getTimeString(),
+      layout.smallRow.height
+    )
+    expect(timeCentre).toBeCloseTo(scoreCentre, 10)
+    expect(scoreCentre).toBeCloseTo(
+      margin -
+        (40 * NIXIE_GLYPH_ASPECT * NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO) / 2,
+      10
+    )
   })
 
-  it('N258-NXD-04: score (scale 0.62) ではスコア行と手数行のコア右端が一致し、右マージン線上にある', () => {
+  it('N266-NXD-04: score (scale 0.62) ではスコア行のコア右端が右マージン線上にあり、手数行は中心揃えで右端桁の中心がスコア行と一致する', () => {
+    // 旧 N258-NXD-04 (Issue #266 で右端一致から中心一致へ変更)。
     const d = make({
       mode: 'score',
       scale: 0.62,
@@ -1999,17 +2120,43 @@ describe('NixieScoreDisplay 右アンカー行のコア右端不変条件 (Issue
     expect(movesHeight).not.toBeCloseTo(layout.scoreRow!.height, 5)
 
     const margin = d.unitWidth - layout.padX
+    // ずらしは shift(24.8, 13.64) = 1.705px。
+    const shift = nixieFilamentCoreCentreAlignmentShiftPx(
+      layout.scoreRow!.height,
+      movesHeight
+    )
+    expect(shift).toBeCloseTo(1.705, 10)
     const scoreCore = coreRightEnd(
       scoreRow!,
       d.getScoreString(),
       layout.scoreRow!.height
     )
     const movesCore = coreRightEnd(movesRow!, d.getMovesString(), movesHeight)
-    expect(scoreCore).toBeCloseTo(movesCore, 10)
+    // スコア行は #258 の右端ルールのままマージン線上。
     expect(scoreCore).toBeCloseTo(margin, 10)
-    expect(movesCore).toBeCloseTo(margin, 10)
+    // 手数行のコア右端はマージン線 − ずらし (1.705px) の位置で、
+    // スコア行のコア右端とは一致しない。
+    expect(movesCore).toBeCloseTo(margin - shift, 10)
+    expect(scoreCore).not.toBeCloseTo(movesCore, 5)
+    // 代わりに右端桁のコア中心が一致する: 中心はマージン線 −
+    // コア幅(24.8)/2 = マージン線 − 3.7889… の位置。
+    const scoreCentre = coreCentre(
+      scoreRow!,
+      d.getScoreString(),
+      layout.scoreRow!.height
+    )
+    const movesCentre = coreCentre(movesRow!, d.getMovesString(), movesHeight)
+    expect(movesCentre).toBeCloseTo(scoreCentre, 10)
+    expect(scoreCentre).toBeCloseTo(
+      margin -
+        (layout.scoreRow!.height *
+          NIXIE_GLYPH_ASPECT *
+          NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO) /
+          2,
+      10
+    )
 
-    // 上限形 (07/10、末尾は数字) でも同じ不変条件が成り立つ。
+    // 上限形 (07/10、末尾は数字) でも同じ中心揃えが成り立つ。
     d.setMoves(7, 10)
     expect(d.getMovesString()).toBe('07/10')
     const rows2 = artworkInternals(d)
@@ -2027,11 +2174,27 @@ describe('NixieScoreDisplay 右アンカー行のコア右端不変条件 (Issue
       d.getScoreString(),
       rows2.layout.scoreRow!.height
     )
-    expect(scoreCore2).toBeCloseTo(movesCore2, 10)
-    expect(movesCore2).toBeCloseTo(d.unitWidth - rows2.layout.padX, 10)
+    expect(scoreCore2).toBeCloseTo(d.unitWidth - rows2.layout.padX, 10)
+    expect(movesCore2).toBeCloseTo(
+      d.unitWidth - rows2.layout.padX - shift,
+      10
+    )
+    expect(scoreCore2).not.toBeCloseTo(movesCore2, 5)
+    const scoreCentre2 = coreCentre(
+      rows2.scoreRow!,
+      d.getScoreString(),
+      rows2.layout.scoreRow!.height
+    )
+    const movesCentre2 = coreCentre(
+      rows2.movesRow!,
+      d.getMovesString(),
+      movesHeight2
+    )
+    expect(movesCentre2).toBeCloseTo(scoreCentre2, 10)
   })
 
-  it('N258-NXD-05: score (scale 0.62) で手数行がフィット縮小 (fit < 1) しても、補正はフィット後の高さで計算されコア右端が一致する', () => {
+  it('N266-NXD-05: score (scale 0.62) で手数行がフィット縮小 (fit < 1) しても、補正と中心揃えのずらしはフィット後の高さで計算され、右端桁の中心が一致する', () => {
+    // 旧 N258-NXD-05 (Issue #266 で右端一致から中心一致へ変更)。
     const d = make({
       mode: 'score',
       scale: 0.62,
@@ -2051,15 +2214,133 @@ describe('NixieScoreDisplay 右アンカー行のコア右端不変条件 (Issue
     expect(movesHeight).toBeLessThan(layout.movesRow!.height)
 
     const margin = d.unitWidth - layout.padX
+    // ずらしはフィット後の高さで計算される: フィットで手数行が
+    // 小さくなるぶん、等倍時の 1.705px より大きい (≈2.057px)。
+    const shiftFit = nixieFilamentCoreCentreAlignmentShiftPx(
+      layout.scoreRow!.height,
+      movesHeight
+    )
+    expect(shiftFit).toBeGreaterThan(1.705)
+    expect(shiftFit).toBeCloseTo(2.057, 3)
     const scoreCore = coreRightEnd(
       scoreRow!,
       d.getScoreString(),
       layout.scoreRow!.height
     )
     const movesCore = coreRightEnd(movesRow!, d.getMovesString(), movesHeight)
-    expect(movesCore).toBeCloseTo(scoreCore, 10)
-    expect(movesCore).toBeCloseTo(margin, 10)
     expect(scoreCore).toBeCloseTo(margin, 10)
+    expect(movesCore).toBeCloseTo(margin - shiftFit, 10)
+    expect(scoreCore).not.toBeCloseTo(movesCore, 5)
+    // 右端桁のコア中心はフィット後でも一致する。
+    const scoreCentre = coreCentre(
+      scoreRow!,
+      d.getScoreString(),
+      layout.scoreRow!.height
+    )
+    const movesCentre = coreCentre(movesRow!, d.getMovesString(), movesHeight)
+    expect(movesCentre).toBeCloseTo(scoreCentre, 10)
+    expect(scoreCentre).toBeCloseTo(
+      margin -
+        (layout.scoreRow!.height *
+          NIXIE_GLYPH_ASPECT *
+          NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO) /
+          2,
+      10
+    )
+  })
+
+  it('N266-NXD-06: full (scale 1) で両行とも右端桁が 0 のとき、右端桁 0 の中心同士が一致する (ユーザーの基準そのもの、Issue #266)', () => {
+    const d = make({ mode: 'full', scale: 1, textures: artworkTextures() })
+    d.setScore(120)
+    d.setElapsedMs(60_000)
+    expect(d.getScoreString()).toBe('000120')
+    expect(d.getTimeString()).toBe('1:00.000')
+    // 前提: 両行とも右端桁は '0' で、グリフ高さは違う (40 ≠ 22)。
+    expect(d.getScoreString().endsWith('0')).toBe(true)
+    expect(d.getTimeString().endsWith('0')).toBe(true)
+    const { layout, scoreRow, timeRow } = artworkInternals(d)
+    expect(layout.scoreRow!.height).toBe(40)
+    expect(layout.smallRow.height).toBe(22)
+    expect(layout.scoreRow!.height).not.toBe(layout.smallRow.height)
+
+    const margin = d.unitWidth - layout.padX
+    const scoreCentre = coreCentre(
+      scoreRow!,
+      d.getScoreString(),
+      layout.scoreRow!.height
+    )
+    const timeCentre = coreCentre(
+      timeRow!,
+      d.getTimeString(),
+      layout.smallRow.height
+    )
+    // 右端桁 0 の中心同士が一致する (Δ = 0)。
+    expect(timeCentre).toBeCloseTo(scoreCentre, 10)
+    // スコア行の中心はマージン線 − コア幅(40)/2 の位置。
+    expect(scoreCentre).toBeCloseTo(
+      margin -
+        (40 * NIXIE_GLYPH_ASPECT * NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO) / 2,
+      10
+    )
+    // コア右端同士は中心揃えのずらし (2.75px) だけ離れている。
+    const scoreCore = coreRightEnd(
+      scoreRow!,
+      d.getScoreString(),
+      layout.scoreRow!.height
+    )
+    const timeCore = coreRightEnd(
+      timeRow!,
+      d.getTimeString(),
+      layout.smallRow.height
+    )
+    expect(timeCore).toBeCloseTo(scoreCore - 2.75, 10)
+  })
+
+  it('N266-NXD-07: score (scale 0.62) で両行とも右端桁が 0 のとき、右端桁 0 の中心同士が一致する (ユーザーの基準そのもの、Issue #266)', () => {
+    const d = make({
+      mode: 'score',
+      scale: 0.62,
+      textures: artworkTextures(),
+    })
+    d.setScore(120)
+    d.setMoves(10)
+    expect(d.getScoreString()).toBe('000120')
+    expect(d.getMovesString()).toBe('010')
+    // 前提: 両行とも右端桁は '0' で、グリフ高さは違う (24.8 ≠ 13.64)。
+    expect(d.getScoreString().endsWith('0')).toBe(true)
+    expect(d.getMovesString().endsWith('0')).toBe(true)
+    const { layout, scoreRow, movesRow } = artworkInternals(d)
+    const movesHeight = effectiveMovesGlyphHeight(movesRow!, d.getMovesString())
+    expect(movesHeight).toBeCloseTo(13.64, 10)
+    expect(layout.scoreRow!.height).toBeCloseTo(24.8, 10)
+    expect(movesHeight).not.toBeCloseTo(layout.scoreRow!.height, 5)
+
+    const margin = d.unitWidth - layout.padX
+    const scoreCentre = coreCentre(
+      scoreRow!,
+      d.getScoreString(),
+      layout.scoreRow!.height
+    )
+    const movesCentre = coreCentre(movesRow!, d.getMovesString(), movesHeight)
+    // 右端桁 0 の中心同士が一致する (Δ = 0)。
+    expect(movesCentre).toBeCloseTo(scoreCentre, 10)
+    // スコア行の中心はマージン線 − コア幅(24.8)/2 (= マージン線 − 3.7889…)。
+    expect(scoreCentre).toBeCloseTo(
+      margin -
+        (layout.scoreRow!.height *
+          NIXIE_GLYPH_ASPECT *
+          NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO) /
+          2,
+      10
+    )
+    // コア右端同士は中心揃えのずらし (1.705px) だけ離れている。
+    const scoreCore = coreRightEnd(
+      scoreRow!,
+      d.getScoreString(),
+      layout.scoreRow!.height
+    )
+    const movesCore = coreRightEnd(movesRow!, d.getMovesString(), movesHeight)
+    expect(movesCore).toBeCloseTo(scoreCore - 1.705, 10)
   })
 })
 
