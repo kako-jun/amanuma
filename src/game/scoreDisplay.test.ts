@@ -34,6 +34,11 @@ import {
   NIXIE_FLICKER_SECONDARY_WEIGHT,
   NIXIE_GLYPH_ASPECT,
   NIXIE_DIGIT_FILAMENT_END_RATIO,
+  NIXIE_COLON_INK_START_RATIO,
+  NIXIE_DIGIT_478_INK_START_RATIO,
+  NIXIE_DIGIT_INK_START_RATIO,
+  NIXIE_DIGIT_ONE_INK_START_RATIO,
+  NIXIE_DOT_INK_START_RATIO,
   NIXIE_DOT_GLYPH_WIDTH_RATIO,
   NIXIE_SLASH_GLYPH_WIDTH_RATIO,
   deltaAfterGain,
@@ -46,6 +51,9 @@ import {
   nixieDigitStrengthMatrix,
   nixieFilamentCoreRightCompensationPx,
   nixieFlickerAt,
+  nixieGlyphInkStartInsetPx,
+  nixieRowLeadingInkInsetPx,
+  nixieRowTextWidthPx,
   nixieRowWidthPx,
   nixieUnitLayout,
   SCORE_DIGIT_COUNT,
@@ -682,5 +690,61 @@ describe('質感パラメータと純粋関数 (Issue #177)', () => {
     )
     // 空文字列は補正なし。
     expect(nixieFilamentCoreRightCompensationPx('', 40)).toBe(0)
+  })
+})
+
+describe('nixieRowTextWidthPx とインク開始インクセット (Issue #271)', () => {
+  it('NX-37: 行幅は GlyphRow の規則そのもの (通常グリフ = 高さ×96/144、"." ×0.45、"/" ×0.55、間隔 0.08×高さ) で既知値を固定する', () => {
+    // リザルト情報ブロックの基準行とフィット対象行 (グリフ高さ 48)。
+    expect(nixieRowTextWidthPx('99:59.999', 48)).toBeCloseTo(301.12, 10)
+    expect(nixieRowTextWidthPx('100:00.000', 48)).toBeCloseTo(336.96, 10)
+    // "999:59.999" は "100:00.000" と同じセル構成 (全幅 9 本 + ドット)。
+    expect(nixieRowTextWidthPx('999:59.999', 48)).toBeCloseTo(336.96, 10)
+    expect(nixieRowTextWidthPx('1000:00.000', 48)).toBeCloseTo(372.8, 10)
+    // 数字のみ・スラッシュ混じり・短い時間。
+    expect(nixieRowTextWidthPx('999999', 48)).toBeCloseTo(211.2, 10)
+    expect(nixieRowTextWidthPx('07/10', 48)).toBeCloseTo(160.96, 10)
+    expect(nixieRowTextWidthPx('0:00.000', 48)).toBeCloseTo(265.28, 10)
+    expect(nixieRowTextWidthPx('3.5', 48)).toBeCloseTo(86.08, 10)
+    // 空文字列は 0、1 グリフは間隔なしでセル幅ちょうど。
+    expect(nixieRowTextWidthPx('', 48)).toBe(0)
+    expect(nixieRowTextWidthPx('7', 48)).toBeCloseTo(32, 10)
+    // 高さに線形 (高さ 22 では 48 の 22/48 倍)。
+    for (const t of ['99:59.999', '100:00.000', '07/10', '999999']) {
+      expect(nixieRowTextWidthPx(t, 22)).toBeCloseTo(
+        (nixieRowTextWidthPx(t, 48) * 22) / 48,
+        10
+      )
+    }
+  })
+
+  it('NX-38: インク左端比率は原画実測 (数字 0・2・3・5・6・9 は 28/96、4・7・8 は 27/96、"1" 36/96、":" 42/96、"." 42/96) で、先頭インク内余白は先頭グリフだけで決まる', () => {
+    expect(NIXIE_DIGIT_INK_START_RATIO).toBe(28 / 96)
+    expect(NIXIE_DIGIT_478_INK_START_RATIO).toBe(27 / 96)
+    expect(NIXIE_DIGIT_ONE_INK_START_RATIO).toBe(36 / 96)
+    expect(NIXIE_COLON_INK_START_RATIO).toBe(42 / 96)
+    expect(NIXIE_DOT_INK_START_RATIO).toBe(42 / 96)
+    // グリフ高さ 48 (セル幅 32) での内余白 [px] を全数字で固定する。
+    for (const d of ['0', '2', '3', '5', '6', '9']) {
+      expect(nixieGlyphInkStartInsetPx(d, 48)).toBeCloseTo(28 / 3, 10)
+    }
+    for (const d of ['4', '7', '8']) {
+      expect(nixieGlyphInkStartInsetPx(d, 48)).toBeCloseTo(9, 10)
+    }
+    expect(nixieGlyphInkStartInsetPx('9', 48)).toBeCloseTo(28 / 3, 10)
+    expect(nixieGlyphInkStartInsetPx('0', 48)).toBeCloseTo(28 / 3, 10)
+    expect(nixieGlyphInkStartInsetPx('1', 48)).toBeCloseTo(12, 10)
+    expect(nixieGlyphInkStartInsetPx(':', 48)).toBeCloseTo(14, 10)
+    // '.' は自身の細セル (32 × 0.45) に対する 42/96。
+    expect(nixieGlyphInkStartInsetPx('.', 48)).toBeCloseTo(6.3, 10)
+    // 実測の無いグリフは 0 (保守側: 必要以上に縮める側)。
+    expect(nixieGlyphInkStartInsetPx('/', 48)).toBe(0)
+    expect(nixieGlyphInkStartInsetPx('+', 48)).toBe(0)
+    // 行の先頭インク内余白は先頭グリフのみで決まる。
+    expect(nixieRowLeadingInkInsetPx('400:00.000', 48)).toBeCloseTo(9, 10)
+    expect(nixieRowLeadingInkInsetPx('100:00.000', 48)).toBeCloseTo(12, 10)
+    expect(nixieRowLeadingInkInsetPx('99:59.999', 48)).toBeCloseTo(28 / 3, 10)
+    expect(nixieRowLeadingInkInsetPx('999999', 48)).toBeCloseTo(28 / 3, 10)
+    expect(nixieRowLeadingInkInsetPx('', 48)).toBe(0)
   })
 })
