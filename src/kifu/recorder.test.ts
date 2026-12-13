@@ -8,11 +8,11 @@ import { KifuRecorder } from './recorder'
 
 const EMPTY10 = Array.from({ length: 10 }, () => '.....')
 
-function startVersus(rec: KifuRecorder): void {
+function startBattle(rec: KifuRecorder): void {
   rec.startGame({
     mode: 'scoreAttack',
     difficulty: 'normal',
-    versus: true,
+    battle: true,
     cols: 5,
     rows: 10,
     initialBoards: [EMPTY10, EMPTY10],
@@ -24,7 +24,7 @@ function startSingle(rec: KifuRecorder): void {
   rec.startGame({
     mode: 'scoreAttack',
     difficulty: 'easy',
-    versus: false,
+    battle: false,
     cols: 5,
     rows: 10,
     initialBoards: [EMPTY10],
@@ -42,7 +42,7 @@ const RESULT_VS = {
 describe('KifuRecorder 対戦の交互記録 (#30)', () => {
   it('両プレイヤーの lock/chain/spawn が着手順に並び、piece index はプレイヤーごとに独立', () => {
     const rec = new KifuRecorder()
-    startVersus(rec)
+    startBattle(rec)
     // シーン配線と同じく、スポーン観測は「前の手を現在スコアで確定 →
     // 新ピースを記録」の順で行う。
     const spawn = (
@@ -112,7 +112,7 @@ describe('KifuRecorder 連鎖集計 (#52)', () => {
 
   it('お邪魔由来の連鎖 (同じ手への後続ステップ) も同じ手に畳まれる', () => {
     const rec = new KifuRecorder()
-    startVersus(rec)
+    startBattle(rec)
     rec.recordSpawn(1, { shape: 'single', cells: [[3, 0, 0]] })
     rec.recordLock(1, 0, 9, [{ value: 3, dCol: 0, dRow: 0 }], 0)
     rec.recordChainStep(1, 2, 1) // 通常連鎖
@@ -129,7 +129,7 @@ describe('KifuRecorder 連鎖集計 (#52)', () => {
 
   it('お邪魔は試行ごとに分かれて記録され、(値, 列) が保持される (round 3)', () => {
     const rec = new KifuRecorder()
-    startVersus(rec)
+    startBattle(rec)
     rec.recordSpawn(0, { shape: 'single', cells: [[3, 0, 0]] })
     rec.recordLock(0, 0, 9, [{ value: 3, dCol: 0, dRow: 0 }], 0)
     // 試行 1: 3@列1 と 4@列2。試行 2: 6@列0。
@@ -212,7 +212,7 @@ describe('KifuRecorder ライフサイクル (#54)', () => {
 
   it('finish は観測中の手を result.scores[player] で確定する', () => {
     const rec = new KifuRecorder()
-    startVersus(rec)
+    startBattle(rec)
     rec.recordSpawn(0, { shape: 'single', cells: [[3, 0, 0]] })
     rec.recordSpawn(1, { shape: 'single', cells: [[4, 0, 0]] })
     rec.recordLock(0, 0, 9, [{ value: 3, dCol: 0, dRow: 0 }], 10)
@@ -243,7 +243,7 @@ describe('KifuRecorder row / 封緘 (PR #171 レビュー #6 / #3)', () => {
 
   it('#3: sealPlayer は観測中の手を確定し、以後のそのプレイヤーの観測を無視する', () => {
     const rec = new KifuRecorder()
-    startVersus(rec)
+    startBattle(rec)
     rec.recordSpawn(0, { shape: 'single', cells: [[3, 0, 0]] })
     rec.recordSpawn(1, { shape: 'single', cells: [[4, 0, 0]] })
     rec.recordLock(0, 0, 9, [{ value: 3, dCol: 0, dRow: 0 }], 0)

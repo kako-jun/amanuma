@@ -160,11 +160,11 @@ function problemMovesToKifuRecord(
   })
   return {
     format: 'amanuma-kifu',
-    version: 1,
+    version: 2,
     playedAt: '2026-12-12T00:00:00.000Z',
     mode: problem.mode ?? 'scoreAttack',
     difficulty: problem.difficulty ?? 'easy',
-    versus: false,
+    battle: false,
     cols: problem.cols,
     rows: problem.rows,
     initialBoards: [problem.board!],

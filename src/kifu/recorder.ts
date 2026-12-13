@@ -46,7 +46,7 @@ export function queuedPieceToKifu(piece: QueuedPiece): KifuPiece {
 export interface KifuGameHeader {
   mode: GameMode
   difficulty: GameDifficulty
-  versus: boolean
+  battle: boolean
   cols: number
   rows: number
   initialBoards: string[][]
@@ -89,7 +89,7 @@ export class KifuRecorder {
 
   /** 対戦開始。初期盤面はこの時点の局面から呼び出し側がエンコードして渡す。 */
   startGame(header: KifuGameHeader): void {
-    const playerCount = header.versus ? 2 : 1
+    const playerCount = header.battle ? 2 : 1
     this.header = {
       ...header,
       initialBoards: header.initialBoards.map(b => [...b]),
@@ -252,7 +252,7 @@ export class KifuRecorder {
       playedAt: header.playedAt ?? new Date().toISOString(),
       mode: header.mode,
       difficulty: header.difficulty,
-      versus: header.versus,
+      battle: header.battle,
       cols: header.cols,
       rows: header.rows,
       initialBoards: header.initialBoards,
