@@ -438,6 +438,84 @@ describe('SW キャッシュ名の一意スタンプ (Issue #269)', () => {
     expect(build).toContain(".split('.')[0]")
   })
 
+  it('T269-07: package.json のインラインスタンプ式を固定した Date.now で実際に評価すると jstBuildStamp(同値) と完全一致する', () => {
+    // T269-05 は式の文字列形状のピンに留まるため、ここでは式そのものを
+    // 実行して TS 実装と比較する。抽出は式の内部構造 (メソッド連鎖の
+    // 並びや演算子の形) には依存せず、build スクリプトの
+    // `node -e "..."` 本体を丸ごと取り出し、fs をスタブに差し替えて
+    // 実際に走らせる (依存するのは「node -e で dist/sw.js を読み書き
+    // する」という T196-11 が既に固定した外形だけ)。Date は固定値を
+    // 返すサブクラスに差し替えるため、式が Date.now() をどう使っても
+    // 同じ瞬間で評価できる。式が壊れれば (toISOString 落ち・秒落ち・
+    // JST 換算の演算順序入替等) 出力文字列が変わり、このテストが落ちる。
+    const scriptMatch = pkg.scripts.build.match(/-e\s*"((?:[^"\\]|\\.)*)"/)
+    expect(scriptMatch).not.toBeNull()
+    const script = scriptMatch![1].replace(/\\(.)/g, '$1')
+
+    const runStampScript = (fixedNow: number): string => {
+      let written: string | null = null
+      const fakeFs = {
+        readFileSync: (path: string): string => {
+          expect(path).toBe('dist/sw.js')
+          return "const CACHE_NAME = 'amanuma-__BUILD_STAMP__'"
+        },
+        writeFileSync: (_path: string, content: string): void => {
+          written = content
+        },
+      }
+      const FixedDate = class extends Date {
+        static override now(): number {
+          return fixedNow
+        }
+      }
+      const run = new Function('require', 'Date', script) as (
+        requireFn: (name: string) => unknown,
+        dateCtor: unknown
+      ) => void
+      run((name: string) => {
+        if (name !== 'fs') throw new Error(`unexpected require: ${name}`)
+        return fakeFs
+      }, FixedDate)
+      expect(written).not.toBeNull()
+      return written!
+    }
+
+    const cases: Array<{ now: number; stamp: string; label: string }> = [
+      {
+        // 通常日時 (JST 2026-12-13 23:36:26)。
+        now: Date.UTC(2026, 11, 13, 14, 36, 26),
+        stamp: '2026-12-13-233626',
+        label: '通常日時',
+      },
+      {
+        // JST 日界またぎ直前 (JST 2026-12-13 23:59:59)。
+        now: Date.UTC(2026, 11, 13, 14, 59, 59),
+        stamp: '2026-12-13-235959',
+        label: 'JST 日界またぎ直前',
+      },
+      {
+        // JST 日界またぎ直後 (JST 2026-12-14 00:00:00)。
+        now: Date.UTC(2026, 11, 13, 15, 0, 0),
+        stamp: '2026-12-14-000000',
+        label: 'JST 日界またぎ直後',
+      },
+      {
+        // 1 桁の月・日 (JST 2027-01-05 10:02:03、ゼロ埋めの固定)。
+        now: Date.UTC(2027, 0, 5, 1, 2, 3),
+        stamp: '2027-01-05-100203',
+        label: '1桁月日',
+      },
+    ]
+    for (const { now, stamp, label } of cases) {
+      // TS 実装側の期待値自体もケースごとに固定したうえで、
+      // インライン式の実行結果がそれと完全一致することを見る。
+      expect(jstBuildStamp(now), label).toBe(stamp)
+      expect(runStampScript(now), label).toBe(
+        `const CACHE_NAME = 'amanuma-${jstBuildStamp(now)}'`
+      )
+    }
+  })
+
   it('T269-06: フッター表示用 __BUILD_DATE__ は vite.config.ts で従来通り jstBuildDate (日付のみ) のまま', () => {
     const viteConfig = readFileSync('vite.config.ts', 'utf8')
     expect(viteConfig).toContain(

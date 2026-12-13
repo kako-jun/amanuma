@@ -631,6 +631,13 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
  * ビーカーテクスチャだけ null の場合は (現行仕様として) スプライトが
  * 付かないことを対で固定し、症状の形そのものをテストに残す。
  * ハーネスは上の BeakerPlate.test.ts と同じ texState モックを使う。
+ *
+ * 注意: T269-C1〜C3 は特性化テスト (characterization test) であり、
+ * 回帰ガードではない。いずれも PR #277 以前のコードでもパスする
+ * (症状はプレート読み込み側の無言の失敗で発生したもので、盤面側の
+ * 挙動自体は変わっていない)。ここでの役割は「症状の形」を固定して
+ * 将来の読者に残すことであり、再発防止の担保は読み込み側の
+ * リトライ + warn (plates.test.ts の T269-B1/B2 等) が担う。
  */
 describe('ビーカー存在のスモーク (Issue #269)', () => {
   const disposables: { destroy: () => void }[] = []

@@ -12,6 +12,7 @@ export function jstBuildDate(now: number = Date.now()): string {
  * dist/sw.js の `__BUILD_STAMP__` へ同じ形式でスタンプする
  * (そちらは TS を実行できないためインラインで同式を再現している)。
  * フッターのバージョン表示は従来通り {@link jstBuildDate} を使う。
+ * なお秒粒度のため、同秒内の再ビルドではスタンプが衝突しうる。
  */
 export function jstBuildStamp(now: number = Date.now()): string {
   return new Date(now + 9 * 60 * 60 * 1000)
