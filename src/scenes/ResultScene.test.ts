@@ -813,7 +813,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
     expect(rows.map(r => r.text?.text)).toEqual([
       '棋譜',
-      'リプレイ',
+      'リプレイ再生',
     ])
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
@@ -843,7 +843,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     expect(rows.map(r => r.text?.text)).toEqual([
       'もう一度',
       '棋譜',
-      'リプレイ',
+      'リプレイ再生',
     ])
     // 全行の kind 順は [retry, yaml, replay] で固定 (「タイトルへ」は
     // Issue #235 で左上の BackButton へ移り、行には含まれない)。
@@ -877,7 +877,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     ])
     expect(internalsOf(s).kifuRows.map(r => r.text?.text)).toEqual([
       '棋譜',
-      'リプレイ',
+      'リプレイ再生',
     ])
     fire('1')
     expect(onKifuYaml).toHaveBeenCalledTimes(1)
@@ -901,7 +901,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     })
     expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual(['replay'])
     // 行が 1 つだけでも番号は繰り上がらない (リプレイは常に [2])。
-    expect(internalsOf(s).kifuRows[0].text?.text).toBe('リプレイ')
+    expect(internalsOf(s).kifuRows[0].text?.text).toBe('リプレイ再生')
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
     fire('1')
@@ -968,7 +968,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     expect(internalsOf(s).rows.map(r => r.node)).toEqual(nodesBefore)
     expect(internalsOf(s).kifuRows.map(r => r.text?.text)).toEqual([
       '棋譜',
-      'リプレイ',
+      'リプレイ再生',
     ])
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
@@ -1935,7 +1935,7 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     })
     expect(internals(s).kifuRows.map(r => r.text?.text)).toEqual([
       'KIFU',
-      'REPLAY',
+      'REPLAY PLAYBACK',
     ])
 
     const late = buildEn({ kind: 'win' })
@@ -1946,7 +1946,7 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     })
     expect(internals(late).kifuRows.map(r => r.text?.text)).toEqual([
       'KIFU',
-      'REPLAY',
+      'REPLAY PLAYBACK',
     ])
   })
 
@@ -2032,7 +2032,7 @@ describe('ResultScene のキー注記なし (Issue #199, 観点 E)', () => {
       const ints = e26Internals(s)
       expect(ints.kifuRows.map(r => r.text?.text)).toEqual([
         '棋譜',
-        'リプレイ',
+        'リプレイ再生',
       ])
       expect(ints.actionRows.map(b => b.text?.text)).toEqual(['もう一度'])
       // 「タイトルへ」は左上の BackButton のラベルとして存在する。
@@ -2292,7 +2292,7 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
       expect(rows.map(r => r.text?.text)).toEqual([
         'もう一度',
         '棋譜',
-        'リプレイ',
+        'リプレイ再生',
       ])
       expect(rows.map(r => r.kind)).toEqual(['retry', 'yaml', 'replay'])
       for (let i = 1; i < rows.length; i++) {

@@ -7,7 +7,7 @@
  *   ラベル固定・スラッシュ複合行の廃止・ニキシー管表示
  *   (`ResultInfoDisplay`)。詳細は同ファイルのヘッダ参照。
  * - 操作要素はタイトルメインメニューとそっくり (Issue #226 / #228):
- *   「もう一度」「棋譜」「リプレイ」はメイン段と
+ *   「もう一度」「棋譜」「リプレイ再生」はメイン段と
  *   同じ生成画像 (MENU スタイル) の行として 1 つの縦スタックに統一し、
  *   右下・右寄せ・メイン段と同じ表示高さ・行ピッチで並べる
  *   (枠・センタリング・横並びは持たない)。画像が読めない環境では
@@ -96,7 +96,7 @@ export interface ResultSceneOptions {
   /**
    * 棋譜 (Issue #168) の任意アクション。いずれかが渡された場合だけ、
    * アクション行の下に画像行として表示する (棋譜が無い結果では
-   * 行自体を出さない)。キーボードは 1 = YAML / 2 = リプレイ。
+   * 行自体を出さない)。キーボードは 1 = YAML / 2 = リプレイ再生。
    */
   onKifuYaml?: () => void
   onReplay?: () => void
@@ -551,7 +551,7 @@ export class ResultScene extends Container {
     const navPos = backNavPosition(layout.viewW, layout.viewH)
     this.titleButton.x = navPos.x
     this.titleButton.y = navPos.y
-    // 操作行は全行 (もう一度 → 棋譜 → リプレイ) が
+    // 操作行は全行 (もう一度 → 棋譜 → リプレイ再生) が
     // 1 つの縦スタック (Issue #226 / #228): 右端 = rowsRightX、
     // 最下行の下端 = rowsBottomY (行数によらず固定、Issue #224 の
     // 不変条件)。各行の中心は resultRowCenterY が最下行から逆算する。
