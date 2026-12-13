@@ -210,8 +210,9 @@ body {
   text-shadow: none;
 }
 /* Issue #267: テキストエリアの解釈エラーのその場表示。色は
-   DESIGN.md のパレットにある Rose (#ff6b9d) を使う (暗背景で
-   読み取れる、注意を引く色として既存パレット内で最も近い)。 */
+   DESIGN.md §2 の UI トークン `error` (#ff6b9d) を使う (ブロック色の
+   Rose と同じ hex だが、UI での使用はブロックパレットではなく
+   この UI トークンによって認められたもの)。 */
 .problem-panel__error {
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 12px;

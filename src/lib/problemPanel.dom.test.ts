@@ -1267,4 +1267,100 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
     expect('verification' in started).toBe(false)
     expect(started.id).toBe('problem-vseed')
   })
+
+  it('P267-PNL-19: シード無しの盤面指定 (カスタム id) を採用した後にフィールドを編集しても、盤面・タイトルは引き継がれ検証記録だけが落ち、id は元のまま保持される', () => {
+    const { onStartProblem } = makePanel267(() => 'single')
+    const spec: ProblemDefinition = {
+      version: 1,
+      id: 'board-1',
+      title: 'シード無し盤面問題',
+      cols: 5,
+      rows: 10,
+      board: [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '..7..',
+        '11211',
+      ],
+      goal: { type: 'make777' },
+      mode: 'scoreAttack',
+      versus: false,
+      difficulty: 'easy',
+      garbage: false,
+      verification: {
+        solvable: 'verified',
+        solution: [
+          { cells: [{ value: 7, dCol: 0, dRow: 0 }], col: 2, row: 9 },
+        ],
+      },
+    }
+    typeText(serializeProblem(spec))
+    expect(textareaEl().value).toBe(serializeProblem(spec))
+    expect(seedInput().value).toBe('')
+
+    changeSelect(2, 'hard')
+    const rebuilt = parsedShown()
+    expect(rebuilt.board).toEqual(spec.board)
+    expect(rebuilt.title).toBe(spec.title)
+    expect('verification' in rebuilt).toBe(false)
+    // シードが無いので id は作り直されず、元の 'board-1' が残る
+    // (旧実装では 'problem-' へ潰れた)。
+    expect(rebuilt.id).toBe('board-1')
+    expect('seed' in rebuilt).toBe(false)
+    expect(rebuilt.difficulty).toBe('hard')
+
+    startButtonEl().click()
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    const started = onStartProblem.mock.calls[0][0] as ProblemDefinition
+    expect(started.id).toBe('board-1')
+    expect(started.board).toEqual(spec.board)
+    expect(started.title).toBe(spec.title)
+    expect('verification' in started).toBe(false)
+  })
+
+  it('P267-PNL-20: 編集中に言語を切り替えても、テキストの内容・エラー表示・開始の無効状態はそのまま保持され、開始ボタンの文言だけが切り替わる', () => {
+    makePanel267()
+    typeText('not a problem')
+    expect(errorEl().textContent).toBe('problem text is not valid JSON')
+    expect(startButtonEl().disabled).toBe(true)
+
+    setLanguage('en')
+    const enStart = Array.from(rootEl().querySelectorAll('button')).find(
+      x => x.textContent === 'Start'
+    ) as HTMLButtonElement
+    expect(enStart).toBeDefined()
+    expect(textareaEl().value).toBe('not a problem')
+    expect(errorEl().textContent).toBe('problem text is not valid JSON')
+    expect(enStart.disabled).toBe(true)
+
+    setLanguage('ja')
+    expect(startButtonEl().textContent).toBe('はじめる')
+    expect(textareaEl().value).toBe('not a problem')
+    expect(errorEl().textContent).toBe('problem text is not valid JSON')
+    expect(startButtonEl().disabled).toBe(true)
+  })
+
+  it('P267-PNL-21: フォームを離れて再入場すると、未採用の編集中テキストは破棄され、テキストは最後に採用した指定から再生成されてエラーが消える', () => {
+    const { panel } = makePanel267()
+    typeText(serializeProblem(SEED_SPEC))
+    expect(textareaEl().value).toBe(serializeProblem(SEED_SPEC))
+
+    // 採用されていない不正テキストを編集中に残したまま離れる。
+    typeText('not a problem')
+    expect(errorEl().textContent).toBe('problem text is not valid JSON')
+    expect(startButtonEl().disabled).toBe(true)
+
+    panel.setMode('game')
+    panel.setMode('problem')
+    expect(textareaEl().value).toBe(serializeProblem(SEED_SPEC))
+    expect(errorEl().textContent).toBe('')
+    // 開始状態は再生成された指定の有効性に一致する (この指定は有効)。
+    expect(startButtonEl().disabled).toBe(false)
+  })
 })
