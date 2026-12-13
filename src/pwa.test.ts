@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { jstBuildDate, jstBuildStamp } from '../build-date'
 
 interface ManifestIcon {
   src: string
@@ -367,5 +368,82 @@ describe('PWA 静的ガード (Issue #196)', () => {
     const maskable = readPublicFile('/pwa-icon-maskable-512.png')
     // @types/node を入れないため Buffer.equals ではなく sha256 で比べる。
     expect(sha256Hex(maskable)).not.toBe(sha256Hex(any))
+  })
+})
+
+/**
+ * SW キャッシュ名の一意性 (Issue #269)。
+ *
+ * 今回のデグレ: CACHE_NAME が日付のみ (amanuma-YYYY-MM-DD) だったため、
+ * 同日の再デプロイが同じキャッシュを共有し、古い JS と現行アセットが
+ * 混在してハッシュ付きアセットが 404 になり、ビーカー等のプレートが
+ * 無言で消えた。スタンプが「日付のみへ戻る」回帰を、関数・sw.js・
+ * package.json の 3 点それぞれで固定する。
+ */
+describe('SW キャッシュ名の一意スタンプ (Issue #269)', () => {
+  const sw = readFileSync('public/sw.js', 'utf8')
+  const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as {
+    scripts: { build: string }
+  }
+
+  it('T269-01: jstBuildStamp は日付のみでなく時刻部 (HHmmss) を含む形式である', () => {
+    const stamp = jstBuildStamp(Date.UTC(2026, 11, 13, 14, 36, 26))
+    // JST では 2026-12-13 23:36:26 (実装コミットの実例と同形式)。
+    expect(stamp).toBe('2026-12-13-233626')
+    expect(stamp).toMatch(/^\d{4}-\d{2}-\d{2}-\d{6}$/)
+    // 日付のみの形式 (旧 __BUILD_DATE__ 形式) には一致しない。
+    expect(stamp).not.toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(stamp.length).toBeGreaterThan(jstBuildDate().length)
+  })
+
+  it('T269-02: 同日でも 1 秒違えば jstBuildStamp は異なり、jstBuildDate は同じまま', () => {
+    const base = Date.UTC(2026, 11, 13, 14, 36, 26)
+    expect(jstBuildStamp(base + 1000)).toBe('2026-12-13-233627')
+    expect(jstBuildStamp(base + 1000)).not.toBe(jstBuildStamp(base))
+    // フッター表示用の日付は従来通り同日で不変 (時刻を含めない)。
+    expect(jstBuildDate(base + 1000)).toBe(jstBuildDate(base))
+    expect(jstBuildDate(base)).toBe('2026-12-13')
+  })
+
+  it('T269-03: jstBuildStamp は JST の日界をまたぐと日付部も切り替わる', () => {
+    // UTC 15:00 = JST 翌日 00:00:00。
+    expect(jstBuildStamp(Date.UTC(2026, 11, 13, 15, 0, 0))).toBe(
+      '2026-12-14-000000'
+    )
+    expect(jstBuildStamp(Date.UTC(2026, 11, 13, 14, 59, 59))).toBe(
+      '2026-12-13-235959'
+    )
+  })
+
+  it("T269-04: sw.js の CACHE_NAME は __BUILD_STAMP__ 由来で、__BUILD_DATE__ を含まない", () => {
+    const line = sw.match(/const CACHE_NAME = '[^']*'/)
+    expect(line).not.toBeNull()
+    expect(line![0]).toBe("const CACHE_NAME = 'amanuma-__BUILD_STAMP__'")
+    expect(line![0]).toContain('__BUILD_STAMP__')
+    expect(sw).not.toContain('__BUILD_DATE__')
+  })
+
+  it('T269-05: package.json の build は sw.js へ __BUILD_DATE__ ではなく __BUILD_STAMP__ を置換し、スタンプ式が時刻 (秒まで) を含む', () => {
+    const build = pkg.scripts.build
+    // 置換対象は __BUILD_STAMP__ のみで、日付のみの __BUILD_DATE__ は
+    // build スクリプトのどこにも現れない。
+    expect(build).not.toContain('__BUILD_DATE__')
+    expect(build).toContain('dist/sw.js')
+    expect(build).toMatch(/replace\('__BUILD_STAMP__',/)
+    // インラインのスタンプ式が JST 換算 (+9h) で日付と時刻を繋ぎ、
+    // コロンを除いて秒まで残す形であること (日付のみへの後退検出)。
+    expect(build).toContain('9*36e5')
+    expect(build).toContain(".replace('T','-')")
+    expect(build).toContain(".replace(/:/g,'')")
+    expect(build).toContain(".split('.')[0]")
+  })
+
+  it('T269-06: フッター表示用 __BUILD_DATE__ は vite.config.ts で従来通り jstBuildDate (日付のみ) のまま', () => {
+    const viteConfig = readFileSync('vite.config.ts', 'utf8')
+    expect(viteConfig).toContain(
+      '__BUILD_DATE__: JSON.stringify(jstBuildDate())'
+    )
+    // 一意スタンプは SW 専用であり、表示用 define へは混入しない。
+    expect(viteConfig).not.toContain('jstBuildStamp')
   })
 })
