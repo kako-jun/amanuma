@@ -9,6 +9,7 @@
  * バイナリとして読み、契約の形そのものを固定する
  * (プロキシとしての静的検証であり、SW の実行時挙動の検証ではない)。
  */
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
@@ -77,9 +78,15 @@ describe('PWA 静的ガード (Issue #196)', () => {
     expect(manifest.description.length).toBeGreaterThan(0)
   })
 
-  it('T196-02: manifest.icons の src 集合は 192 / 512 の 2 点で、各ファイルが存在し空でない', () => {
+  it('T196-02: manifest.icons の src 集合は 192 / 512 / maskable-512 の 3 点で、各ファイルが存在し空でない', () => {
     const srcs = new Set(manifest.icons.map(icon => icon.src))
-    expect(srcs).toEqual(new Set(['/pwa-icon-192.png', '/pwa-icon-512.png']))
+    expect(srcs).toEqual(
+      new Set([
+        '/pwa-icon-192.png',
+        '/pwa-icon-512.png',
+        '/pwa-icon-maskable-512.png',
+      ])
+    )
     // ファイル一覧はハードコードせず、manifest の各エントリから辿る。
     for (const icon of manifest.icons) {
       const bytes = readPublicFile(icon.src)
@@ -183,13 +190,41 @@ describe('PWA 静的ガード (Issue #196)', () => {
     expect(sw).toMatch(/caches\s*\.\s*match/)
   })
 
-  it('T196-13: tools/make-pwa-icons.py は原画・出力先・SIZES・出力名パターンを固定している', () => {
+  it('T196-13: tools/make-pwa-icons.py は 2 原画・出力先・SIZES・生成経路を固定している', () => {
     const py = readFileSync('tools/make-pwa-icons.py', 'utf8')
     expect(py.length).toBeGreaterThan(0)
-    expect(py).toContain('pwa-icon-source.png')
+    // #232 の 2 原画体制: 詳細原画と小原画が名前付き定数で定義され、
+    // どちらも load_source で読み込まれる。
+    expect(py).toContain(
+      'SOURCE = REPO_ROOT / "tools" / "pwa-icon-source.png"'
+    )
+    expect(py).toContain(
+      'SOURCE_SMALL = REPO_ROOT / "tools" / "pwa-icon-source-small.png"'
+    )
+    expect(py).toContain('load_source(SOURCE)')
+    expect(py).toContain('load_source(SOURCE_SMALL)')
     expect(py).toMatch(/OUT_DIR = REPO_ROOT \/ "public"/)
     expect(py).toContain('SIZES = (192, 512)')
+    expect(py).toContain('SIZE_SMALL, SIZE_LARGE = SIZES')
+    // `pwa-icon-{size}.png` は #232 以降 512 any 専用の経路
+    // (size = SIZE_LARGE) であり、192 は SIZE_SMALL を埋め込む別経路。
     expect(py).toContain('pwa-icon-{size}.png')
+    expect(py).toContain('pwa-icon-{SIZE_SMALL}.png')
+    // maskable は専用ファイル名リテラルで出す。
+    expect(py).toContain('pwa-icon-maskable-512.png')
+    // 生成経路の呼び出しピン: 512 any は詳細原画を compose し、
+    // maskable は小原画を compose し、192 / apple-touch-icon は
+    // 小原画を compose を通さず直接リサイズする。
+    // なお文字列ピンは「その呼び出しが書かれている」ことの固定であり、
+    // 余分な経路の不在までは証明できない。
+    expect(py).toContain('compose(src)')
+    expect(py).toContain('compose(src_small)')
+    expect(py).toContain('save_resized(src_small, SIZE_SMALL,')
+    expect(py).toMatch(
+      /save_resized\(\s*src_small, APPLE_TOUCH_ICON_SIZE,/
+    )
+    // maskable の Ø80% セーフゾーン内側に置く最大半径 (半幅比) の不変値。
+    expect(py).toContain('TARGET_MAX_RADIAL = 0.78')
     // apple-touch-icon は manifest 用 SIZES とは別の名前付き定数で出す。
     expect(py).toContain('APPLE_TOUCH_ICON_SIZE = 180')
     expect(py).toContain('apple-touch-icon.png')
@@ -227,5 +262,103 @@ describe('PWA 静的ガード (Issue #196)', () => {
       width: 180,
       height: 180,
     })
+  })
+
+  it('T196-17: manifest.icons の (src, sizes, purpose) 三つ組集合は 192 any / 512 any / 512 maskable の 3 組ちょうど', () => {
+    // #232 で maskable は 512 any とは別 src の専用ファイルに分離された。
+    // 三つ組の集合をちょうどで固定し、maskable が 512 any の src に
+    // 相乗りへ戻る (同一エントリの purpose 併記) 回帰を防ぐ。
+    const triples = new Set(
+      manifest.icons.map(
+        icon => `${icon.src} ${icon.sizes} ${icon.purpose ?? ''}`
+      )
+    )
+    expect(triples).toEqual(
+      new Set([
+        '/pwa-icon-192.png 192x192 any',
+        '/pwa-icon-512.png 512x512 any',
+        '/pwa-icon-maskable-512.png 512x512 maskable',
+      ])
+    )
+  })
+
+  it('T196-18: 出力 4 点は manifest に依存せず明示列挙で存在・非空・寸法を固定する', () => {
+    // manifest が指す先だけを辿る T196-02/03 と違い、ここでは出力の
+    // 全量を manifest 非依存に列挙する (manifest 側の欠落で出力の
+    // 検証自体が消える事故を防ぐ)。
+    const outputs: Array<[string, number]> = [
+      ['/pwa-icon-192.png', 192],
+      ['/pwa-icon-512.png', 512],
+      ['/pwa-icon-maskable-512.png', 512],
+      ['/apple-touch-icon.png', 180],
+    ]
+    for (const [src, size] of outputs) {
+      const bytes = readPublicFile(src)
+      expect(bytes.byteLength, src).toBeGreaterThan(0)
+      expect(pngDimensions(bytes), src).toEqual({
+        width: size,
+        height: size,
+      })
+    }
+  })
+
+  it('T196-19: tools/pwa-icon-source-small.png は正方形の有効な PNG', () => {
+    // T196-14 の小原画版。原画の解像度自体は生成側の都合で変わりうる
+    // ため、寸法の絶対値は固定せず正方形であることだけを契約とする。
+    const bytes = readFileSync(
+      new URL('../tools/pwa-icon-source-small.png', import.meta.url)
+    )
+    const { width, height } = pngDimensions(bytes)
+    expect(width).toBeGreaterThan(0)
+    expect(width).toBe(height)
+  })
+
+  it('T196-20: 2 原画 (詳細原画と小原画) のバイト列は一致しない', () => {
+    const detailed = readFileSync(
+      new URL('../tools/pwa-icon-source.png', import.meta.url)
+    )
+    const small = readFileSync(
+      new URL('../tools/pwa-icon-source-small.png', import.meta.url)
+    )
+    expect(small.equals(detailed)).toBe(false)
+  })
+
+  it('T196-21: コミット済み出力 4 点の sha256 を固定する', () => {
+    // 目的は意図せぬ差し替え・再生成ドリフトの検出。このテストは
+    // コミット済みファイルを読むだけで再生成はしないため、Pillow 等の
+    // 生成環境差の影響は受けない。原画や生成ロジックを意図的に変えて
+    // 再生成した場合は、出力の目視確認とあわせてこの期待値も更新する。
+    const expected = new Map<string, string>([
+      [
+        '/pwa-icon-512.png',
+        'c5eca969f9be8848eb20a2227b4ea11a38ddbdf563b46ae62ccae18c8c8a6ebc',
+      ],
+      [
+        '/pwa-icon-maskable-512.png',
+        '566537e49ef888a777b448a0829595ac0be753d5858fdf78785966e0a6be1829',
+      ],
+      [
+        '/pwa-icon-192.png',
+        '6933bf59cffa1321715ec24764787ee2a9dbcc50242b8092420223122fdfcd2c',
+      ],
+      [
+        '/apple-touch-icon.png',
+        '5dd1f4163c44e9feda3485f6f38df291b030422b93afe89f12e0bc08feab8671',
+      ],
+    ])
+    for (const [src, sha256] of expected) {
+      const actual = createHash('sha256')
+        .update(readPublicFile(src))
+        .digest('hex')
+      expect(actual, src).toBe(sha256)
+    }
+  })
+
+  it('T196-22: pwa-icon-512.png と pwa-icon-maskable-512.png のバイト列は一致しない', () => {
+    // any (詳細原画経由) と maskable (小原画経由) が同じ中身に
+    // 潰れる回帰を防ぐ。
+    const any = readPublicFile('/pwa-icon-512.png')
+    const maskable = readPublicFile('/pwa-icon-maskable-512.png')
+    expect(Buffer.from(maskable).equals(Buffer.from(any))).toBe(false)
   })
 })

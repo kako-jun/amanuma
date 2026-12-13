@@ -1,19 +1,42 @@
 #!/usr/bin/env python3
-"""PWA アイコン生成 (Issue #196)。
+"""PWA アイコン生成 (Issue #196、原画は Issue #229 で作り替え、Issue #232 で 2 原画体制)。
 
-原画 `tools/pwa-icon-source.png` (AI 生成の正方形アート: 暗い紺背景に
-水の入った台形ビーカーと暖色ブロック) から、PWA 用の 2 サイズと
-apple-touch-icon を `public/` へ決定的に書き出す。
+2 原画体制 (Issue #232):
+- 大サイズ表示 (512 の `any`) は詳細原画 `tools/pwa-icon-source.png`
+  を使う。ゲーム内ビーカー `src/assets/beaker.jpg` を参照して画像
+  生成した正方形アート: 暗い紺背景に、深い青い水の入った背の高い
+  細い円筒ガラス、底部のコースティクス (水の光模様)、水中に沈む
+  半透明な補色ガラスキューブ 3 個 — コーラルレッド / オレンジ / 金。
+- 小原画 `tools/pwa-icon-source-small.png` を使うのは、小サイズ表示
+  (192 の `any`・apple-touch-icon) と 512 の `maskable`。
+  maskable は表示サイズの区分ではなく用途 (マスク適用) の区分だが、
+  ホーム画面等でマスク付き・小さく表示されるため、小原画の規則に
+  従う。小原画は、背の高い円筒ガラスのクローズアップに、太く大きい
+  暖色ガラスキューブ 3 個、均一な深青の水、明るいリムを持つ、
+  太く簡略化したアート。
+- 理由: 詳細原画は 512 では正しいが、低解像度ではぼやけて暗い染みに
+  潰れる (ユーザーの言葉: 「低解像度でぼやけすぎ」)。そのため
+  48px / 32px 等の小サイズで表示される出力は、太く簡略化した
+  小原画から作る。
 
-maskable の円形セーフゾーン対策: 原画の被写体は中央 ~80% の正方形には
-収まっていたが、ビーカーの口・底の角が Ø80% の円 (半径 = 辺の 40%)
-からはみ出していた (実測: 被写体画素の 3.26% が円外、最大半径は
-半幅比 0.953)。そこで生成時に被写体を実測し、その最大半径が円の
-内側 (半幅比 0.78、AA 用の余白込み) に収まるよう原画全体を縮小して、
+出力と原画の対応:
+- `public/pwa-icon-512.png` (512x512, purpose any) ← 詳細原画を
+  compose() して 512 にリサイズ。
+- `public/pwa-icon-maskable-512.png` (512x512, purpose maskable)
+  ← 小原画を compose() (Ø80% セーフゾーン処理) して 512 にリサイズ。
+- `public/pwa-icon-192.png` (192x192, purpose any) ← 小原画を
+  そのまま (compose を通さず) 192 にリサイズ。
+- `public/apple-touch-icon.png` (180x180) ← 小原画をそのまま
+  180 にリサイズ。
+
+maskable の円形セーフゾーン対策: compose() は生成時に被写体を
+実測し、その最大半径が Ø80% の円 (半径 = 辺の 40%) の内側
+(半幅比 0.78、AA 用の余白込み) に収まるよう原画全体を縮小して、
 原画の端画素からサンプリングした背景色で塗ったキャンバス中央に
-合成する。縮小率は実測から決まる (現行原画では ≈0.82 倍)。合成の
-境界は被写体が無い背景同士の継ぎ目になるため、貼り付けマスクの縁を
-ぼかして継ぎ目を見えなくする。
+合成する。縮小率は実測から決まる (詳細原画では被写体の最大半径は
+半幅比 1.009、縮小率は ≈0.773 倍)。合成の境界は被写体が無い背景
+同士の継ぎ目になるため、貼り付けマスクの縁をぼかして継ぎ目を
+見えなくする。
 
 使い方:
     python3 tools/make-pwa-icons.py
@@ -31,9 +54,11 @@ from PIL import Image, ImageDraw, ImageFilter
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SOURCE = REPO_ROOT / "tools" / "pwa-icon-source.png"
+SOURCE_SMALL = REPO_ROOT / "tools" / "pwa-icon-source-small.png"
 OUT_DIR = REPO_ROOT / "public"
 
 SIZES = (192, 512)
+SIZE_SMALL, SIZE_LARGE = SIZES
 APPLE_TOUCH_ICON_SIZE = 180
 
 # 被写体とみなす色差 (背景色との RGB 各チャンネルの最大差) の閾値。
@@ -97,24 +122,42 @@ def compose(src: Image.Image) -> Image.Image:
     return canvas
 
 
-def main() -> None:
-    if not SOURCE.exists():
-        raise SystemExit(f"source not found: {SOURCE}")
-    src = Image.open(SOURCE).convert("RGB")
+def load_source(path: Path) -> Image.Image:
+    if not path.exists():
+        raise SystemExit(f"source not found: {path}")
+    src = Image.open(path).convert("RGB")
     if src.width != src.height:
         raise SystemExit(f"source must be square, got {src.size}")
+    return src
+
+
+def save_resized(image: Image.Image, size: int, path: Path) -> None:
+    out = image.resize((size, size), Image.LANCZOS)
+    out.save(path)
+    print(f"wrote {path} ({size}x{size})")
+
+
+def main() -> None:
+    src = load_source(SOURCE)
+    src_small = load_source(SOURCE_SMALL)
+
+    # 512 any: 詳細原画を compose() してからリサイズする
+    # (従来どおりの処理で、出力は従来と同一になる)。
     composed = compose(src)
-    for size in SIZES:
-        out = composed.resize((size, size), Image.LANCZOS)
-        path = OUT_DIR / f"pwa-icon-{size}.png"
-        out.save(path)
-        print(f"wrote {path} ({size}x{size})")
-    apple = composed.resize(
-        (APPLE_TOUCH_ICON_SIZE, APPLE_TOUCH_ICON_SIZE), Image.LANCZOS
+    size = SIZE_LARGE
+    save_resized(composed, size, OUT_DIR / f"pwa-icon-{size}.png")
+
+    # 512 maskable: 小原画を compose() (Ø80% セーフゾーン処理)
+    # してからリサイズする。
+    composed_small = compose(src_small)
+    maskable_path = OUT_DIR / "pwa-icon-maskable-512.png"
+    save_resized(composed_small, size, maskable_path)
+
+    # 192 any / apple-touch-icon: 小原画をそのままリサイズする。
+    save_resized(src_small, SIZE_SMALL, OUT_DIR / f"pwa-icon-{SIZE_SMALL}.png")
+    save_resized(
+        src_small, APPLE_TOUCH_ICON_SIZE, OUT_DIR / "apple-touch-icon.png"
     )
-    apple_path = OUT_DIR / "apple-touch-icon.png"
-    apple.save(apple_path)
-    print(f"wrote {apple_path} ({APPLE_TOUCH_ICON_SIZE}x{APPLE_TOUCH_ICON_SIZE})")
 
 
 if __name__ == "__main__":
