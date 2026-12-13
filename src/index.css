@@ -112,6 +112,16 @@ body {
   font-size: 14px;
   color: #fff;
 }
+/* Issue #267: 'problem' モードのフォームは横長ビューで窓より高く
+   なり、上端の行 (シード) が画面外に切れて届かなくなった。
+   要素を縮めず、パネル自体をビューポート内に収めてスクロール
+   させる: 高さ上限は bottom オフセット (40px) と上端の余白
+   (12px) を引いた分。'game' モードの節は短く影響を受けないよう、
+   --game でないパネル (= 'problem' モード) だけに適用する。 */
+.problem-panel:not(.problem-panel--game) {
+  max-height: calc(100dvh - 52px);
+  overflow-y: auto;
+}
 .problem-panel[hidden],
 .problem-panel__section[hidden],
 .problem-panel__field[hidden] {
