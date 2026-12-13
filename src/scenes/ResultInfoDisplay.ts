@@ -25,6 +25,14 @@
  * TIME は `M:SS.mmm`、SCORE は根拠ある 6 桁 0 埋め、MOVES は
  * 3 桁 0 埋め。桁・0 埋めの根拠は scoreDisplay.ts と DESIGN.md)。
  * 小数点グリフは Issue #228 で `nixie-dot.png` を追加。
+ *
+ * Issue #248: ユーザー指示「timeという文字と近すぎるので破綻しない
+ * 程度に離したほうがいい」を受け、ラベル列 (ラベルと対戦の
+ * プレイヤーヘッダ) をブロック左端から左へ
+ * `RESULT_INFO_LABEL_LEFT_OFFSET_PX` (12px) ずらしてラベルと数字の
+ * 間隔を広げた。数字 (digits / fallbackDigits) の位置は不変
+ * (対戦の数字インク側クリアランスに右への余地が無いため。導出は
+ * layout.ts の同定数のコメント参照)。
  */
 import { Container, Text } from 'pixi.js'
 import { UI_P1, UI_P2, UI_TEXT_PRIMARY } from '../constants/colors'
@@ -36,6 +44,7 @@ import {
 import {
   RESULT_INFO_BLOCK_WIDTH_PX,
   RESULT_INFO_GLYPH_HEIGHT_PX,
+  RESULT_INFO_LABEL_LEFT_OFFSET_PX,
   resultInfoLayout,
   type ResultLayout,
 } from './layout'
@@ -180,12 +189,15 @@ export class ResultInfoDisplay extends Container {
       if (!block) continue
       const leftX = block.centerX - RESULT_INFO_BLOCK_WIDTH_PX / 2
       const rightX = block.centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2
+      // ラベル列 (ヘッダとラベル) はブロック左端から左へずらす
+      // (Issue #248)。数字側は一切動かさない。
+      const labelX = leftX - RESULT_INFO_LABEL_LEFT_OFFSET_PX
       if (el.kind === 'header') {
         el.obj.visible = block.headerCenterY !== null
-        el.obj.x = leftX
+        el.obj.x = labelX
         el.obj.y = block.headerCenterY ?? 0
       } else if (el.kind === 'label') {
-        el.obj.x = leftX
+        el.obj.x = labelX
         el.obj.y = block.rowCenterYs[el.row]
       } else if (el.kind === 'digits') {
         const row = this.rows.find(r => r.container === el.obj)
