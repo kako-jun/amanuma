@@ -569,6 +569,7 @@ describe('棋譜 YAML 形式 v2 / battle フィールド (Issue #273)', () => {
     expect(noBattle.split('\n')).not.toContain('battle: true')
     expect(noBattle.split('\n')).not.toContain('battle: false')
     expect(() => parseKifuYaml(noBattle)).toThrow(KifuParseError)
+    expect(() => parseKifuYaml(noBattle)).toThrow('battle must be a boolean')
   })
 })
 
