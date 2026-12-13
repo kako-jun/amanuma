@@ -826,6 +826,146 @@ export function getResultRowTexture(
   return resultRowTextures[lang][kind]
 }
 
+/**
+ * メニュー画像アセットのインク (文字の芯) の幾何 (Issue #272)。
+ *
+ * 生成画像 (MENU スタイル) はテキストのバウンディングボックスに
+ * 一律 48px の余白を付けたキャンバスであり、スプライトはキャンバス
+ * 右端を画面の右マージンへアンカーする。しかし表示は高さ基準の
+ * 一様スケール (menuImageHeight / キャンバス高) のため、インク右端の
+ * マージンからの引っ込み量は `右余白 (実ピクセル) × スケール` で
+ * 決まり、キャンバス高が言語で違う (英語は大文字だけなので
+ * バウンディングボックスが低く 191–195px、和文は 208–220px) ぶん、
+ * 英語のインクが和文より内側に引っ込む (タイトル「問題」で
+ * 最大 ≈5.6px、リザルト「棋譜」で ≈6.0px)。Issue #272 の指摘
+ * (「英語にしたとき右寄せになってない」) の画像行側の根本原因。
+ *
+ * 対策はアセット再生成ではなくアンカー計算側の補正とする: 各
+ * アセットについて「白芯 (alpha > 200 かつ R > 200) の最も右の
+ * 画素列からキャンバス右端までの距離」とキャンバス高を実測して
+ * 持ち、表示時に和文アセットの引っ込み量との差分だけスプライトを
+ * 水平にずらし、インク右端を両言語で同じ線に揃える。和文は
+ * 基準 (ずらし 0) のため画素単位で従来通り変わらない。実測値の
+ * 正本は本表であり、`src/assets/menuInk.test.ts` が実 PNG を
+ * デコードして本表と一致することを固定する (アセット再生成で
+ * 幾何が変わったらテストが落ちて知らせる)。
+ */
+export interface MenuInkMetrics {
+  /** キャンバス高 [px]。 */
+  canvasHeightPx: number
+  /** 白芯の右端からキャンバス右端までの距離 [px]。 */
+  coreRightPadPx: number
+}
+
+/** タイトルメイン段メニュー画像のインク幾何 (Issue #272 実測)。 */
+export const TITLE_MENU_INK: Record<
+  Language,
+  Record<TitleMenuKind, MenuInkMetrics>
+> = {
+  ja: {
+    continue: { canvasHeightPx: 217, coreRightPadPx: 64 },
+    single: { canvasHeightPx: 220, coreRightPadPx: 52 },
+    versus: { canvasHeightPx: 211, coreRightPadPx: 52 },
+    problem: { canvasHeightPx: 214, coreRightPadPx: 51 },
+    options: { canvasHeightPx: 219, coreRightPadPx: 53 },
+  },
+  en: {
+    continue: { canvasHeightPx: 195, coreRightPadPx: 56 },
+    single: { canvasHeightPx: 195, coreRightPadPx: 55 },
+    versus: { canvasHeightPx: 191, coreRightPadPx: 56 },
+    problem: { canvasHeightPx: 195, coreRightPadPx: 59 },
+    options: { canvasHeightPx: 195, coreRightPadPx: 53 },
+  },
+}
+
+/** 選択段「はじめる」画像のインク幾何 (Issue #272 実測)。 */
+export const SETUP_START_INK: Record<Language, MenuInkMetrics> = {
+  ja: { canvasHeightPx: 208, coreRightPadPx: 64 },
+  en: { canvasHeightPx: 195, coreRightPadPx: 52 },
+}
+
+/** リザルト操作行画像のインク幾何 (Issue #272 実測)。 */
+export const RESULT_ROW_INK: Record<
+  Language,
+  Record<ResultRowKind, MenuInkMetrics>
+> = {
+  ja: {
+    retry: { canvasHeightPx: 218, coreRightPadPx: 53 },
+    yaml: { canvasHeightPx: 219, coreRightPadPx: 52 },
+    replay: { canvasHeightPx: 214, coreRightPadPx: 63 },
+  },
+  en: {
+    retry: { canvasHeightPx: 191, coreRightPadPx: 49 },
+    yaml: { canvasHeightPx: 193, coreRightPadPx: 59 },
+    replay: { canvasHeightPx: 191, coreRightPadPx: 49 },
+  },
+}
+
+/**
+ * 表示高さ `displayHeightPx` で表示したときのインク右端の
+ * 引っ込み量 [px] (キャンバス右端基準、純粋関数、Issue #272)。
+ */
+export function menuInkInsetPx(
+  metrics: MenuInkMetrics,
+  displayHeightPx: number
+): number {
+  return metrics.coreRightPadPx * (displayHeightPx / metrics.canvasHeightPx)
+}
+
+/**
+ * インク右端を和文アセットの引っ込み量へ揃えるためのスプライトの
+ * 水平ずらし [px] (純粋関数、Issue #272)。正 = 右へずらす。
+ * 和文アセット同士では 0 になる。
+ */
+export function menuInkShiftPx(
+  current: MenuInkMetrics,
+  jaReference: MenuInkMetrics,
+  displayHeightPx: number
+): number {
+  return (
+    menuInkInsetPx(current, displayHeightPx) -
+    menuInkInsetPx(jaReference, displayHeightPx)
+  )
+}
+
+/** タイトルメイン段の行のインク補正ずらし [px] (Issue #272)。 */
+export function titleMenuInkShiftPx(
+  lang: Language,
+  kind: TitleMenuKind,
+  displayHeightPx: number
+): number {
+  return menuInkShiftPx(
+    TITLE_MENU_INK[lang][kind],
+    TITLE_MENU_INK.ja[kind],
+    displayHeightPx
+  )
+}
+
+/** 選択段「はじめる」行のインク補正ずらし [px] (Issue #272)。 */
+export function setupStartInkShiftPx(
+  lang: Language,
+  displayHeightPx: number
+): number {
+  return menuInkShiftPx(
+    SETUP_START_INK[lang],
+    SETUP_START_INK.ja,
+    displayHeightPx
+  )
+}
+
+/** リザルト操作行のインク補正ずらし [px] (Issue #272)。 */
+export function resultRowInkShiftPx(
+  lang: Language,
+  kind: ResultRowKind,
+  displayHeightPx: number
+): number {
+  return menuInkShiftPx(
+    RESULT_ROW_INK[lang][kind],
+    RESULT_ROW_INK.ja[kind],
+    displayHeightPx
+  )
+}
+
 export function getCausticsTexture(): Texture | null {
   return causticsTexture
 }

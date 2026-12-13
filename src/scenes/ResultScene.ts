@@ -55,6 +55,7 @@ import { BackButton, TITLE_BACK_BUTTON_OPTIONS } from './BackButton'
 import {
   getResultHeadingTexture,
   getResultRowTexture,
+  resultRowInkShiftPx,
   type ResultHeadingKind,
   type ResultRowKind,
 } from '../assets/plates'
@@ -573,6 +574,13 @@ export class ResultScene extends Container {
           const scale = menuImageHeight / tex.height
           entry.sprite.scale.set(scale)
           entry.displayWidth = tex.width * scale
+          // Issue #272: タイトルメイン段と同じインク補正 (キャンバス
+          // 右端ではなくインク右端を両言語で揃える、和文は 0)。
+          entry.sprite.x = resultRowInkShiftPx(
+            this.language,
+            entry.kind,
+            menuImageHeight
+          )
         }
       }
     }
@@ -638,7 +646,9 @@ export class ResultScene extends Container {
       return
     }
     const menuImageHeight = this.layoutMode === 'portrait' ? 84 : 88
-    const right = hovered.node.x
+    // Issue #272: 下線の右端はインク補正でずれたキャンバス右端
+    // (node.x + sprite.x) に合わせる。
+    const right = hovered.node.x + (hovered.sprite?.x ?? 0)
     const y = hovered.node.y + menuImageHeight * 0.34
     this.underline.clear()
     this.underline

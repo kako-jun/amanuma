@@ -325,6 +325,11 @@ describe('problemPanel のボタン CSS (Issue #198)', () => {
     expect(block).toContain('Inter')
     expect(block).not.toContain('Noto Sans CJK JP')
   })
+
+  it('M272-CSS-01 [S]: フォームモードのボタンは align-self: flex-end でセクション右端に寄る (Issue #272: 既定 stretch + 中央揃えでインク右端がパネル右端から引っ込んでいた)', () => {
+    const block = cssBlock('.problem-panel__button')
+    expect(block).toContain('align-self: flex-end')
+  })
 })
 
 describe('problemPanel の no-DOM 契約 (Issue #223)', () => {

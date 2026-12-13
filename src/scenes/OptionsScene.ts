@@ -29,8 +29,11 @@
  *   のまま。hover でグロー強化 + 下線、タップ判定は行全体。
  * - 配置は Issue #224: 設定行 (サウンド / 言語) は右下スタック、
  *   「もどる」行だけは全画面共通の例外として左上。見出しは表示
- *   要素のため従来位置のまま。設定行のラベルはバンド左端固定
- *   アンカーで、値の語が変わっても左端は動かない。
+ *   要素のため従来位置のまま。設定行のラベルは Issue #272 で
+ *   右端固定アンカー (右端 = rowsRightX) に改定した (旧来の
+ *   バンド左端固定は英語ラベルの短さぶん右端が大きく引っ込み、
+ *   「右寄せになっていない」と読めたため。TitleScene 選択段と
+ *   同じ改定)。
  *
  * 状態は持たない: 表示は SoundManager / 言語設定の現在値だけから描き、
  * 変化は `SoundManager.onMuteChange` / `onLanguageChange` で受けて
@@ -117,8 +120,10 @@ const backRowHoverStyle = clickableHoverTextStyle(20)
  * 347.0px へ伸び、従来の判定幅 340px をはみ出した (en「SOUND: OFF」
  * 304.9px、ja「サウンド：ON」326.0px は従来幅でも収まる)。
  * 実測最大 347.0px を覆う最小の 10px 単位として 350px とする。
- * ラベルはバンド左端固定アンカーのため、判定幅がそのままラベル左端を
- * 決める (rowsRightX 自体は変えない)。
+ * Issue #272 でラベルは右端固定アンカーになったが、判定帯は
+ * 従来と同じ矩形 (rowsRightX から左へ 350px) のままであり、
+ * 本幅はその帯の幅として引き続き意味を持つ (rowsRightX 自体は
+ * 変えない)。
  */
 const SOUND_ROW_HIT_WIDTH_PX = 350
 
@@ -150,9 +155,12 @@ const LANGUAGE_ROW_PORTRAIT_FONT_SIZE_PX = 34
 
 /**
  * portrait 言語行のタップ判定幅 [px] (Issue #252)。
- * ラベルの左端が画面左端 (−210) + 8px マージン = −202 に来るよう、
- * rowsRightX (202) − 左端 (−202) = 404 とする (ラベルはバンド左端
- * 固定アンカーのため、判定幅がそのままラベル左端を決める)。
+ * ラベルの左端が画面左端 (−210) + 8px マージン = −202 より内側に
+ * 来るよう、rowsRightX (202) − 左端 (−202) = 404 とする。
+ * Issue #272 でラベルは右端固定アンカーになったが、最長ラベル
+ * (34px 時 en 401.0px / ja 395.6px) は本幅の内側に収まり、
+ * 左端も −199 / −193.6 でマージン −202 の内側に収まるため、
+ * 本幅は判定帯の幅としてそのまま成り立つ。
  */
 const LANGUAGE_ROW_PORTRAIT_HIT_WIDTH_PX = 404
 
@@ -493,10 +501,12 @@ export class OptionsScene extends Container {
     }
   }
 
-  /** hover 下線を指定行の現在位置に描く (ラベルは左端固定アンカー、Issue #224)。 */
+  /** hover 下線を指定行の現在位置に描く (設定行は右端固定アンカー、Issue #272)。 */
   private drawUnderline(entry: RowEntry): void {
     const w = entry.text.width
-    const left = entry.text.x
+    // 実左端はアンカーで共通に求まる: 設定行 (anchor.x = 1) では
+    // x − w、「もどる」行 (anchor.x = 0) では x そのもの。
+    const left = entry.text.x - entry.text.anchor.x * w
     // 下線の縦位置は文字サイズに比例: 50px 行は +34、「もどる」
     // (20px 例外) は従来の +17 (Issue #228)。portrait の言語行
     // (Issue #252 の 34px 例外) は同じ比率 (34/50) で +23 になる。
@@ -517,22 +527,26 @@ export class OptionsScene extends Container {
   private placeRow(row: RowEntry, cy: number, layout: OptionsLayout): void {
     row.centerY = cy
     row.text.y = cy
-    // Issue #224: 設定行はバンド右端 (rowsRightX) から左へ張るバンドの
-    // 左端固定、もどる行は左上マージン (backX) から左端固定。
-    // どちらの行もラベルの語が変わっても左端は動かない。
+    // Issue #224: 設定行はバンド右端 (rowsRightX) から左へ張るバンド、
+    // もどる行は左上マージン (backX) から左端固定。
+    // Issue #272: 設定行のラベルは右端固定アンカー (anchor.x = 1) で
+    // text.x = rowsRightX に置き、右端が常に rowsRightX の線に揃う
+    // (旧来の左端固定では英語の短いラベルほど右端が引っ込んだ)。
+    // 判定帯の矩形 (ビュー座標) は従来と同一: 設定行は
+    // [rowsRightX − hitWidth, rowsRightX] × 行高であり、Text ローカル
+    // では hitArea.x = −hitWidth になる (anchor とは独立)。
     // 判定帯の高さは行ごとに違う: 設定行は layout.rowHeight、
     // もどる行は BackButton 例外の BACK_BUTTON_ROW_HEIGHT_PX
     // (layout.backRowHeight、Issue #228 レビュー修正)。
     const hitHeight = row.isBack ? layout.backRowHeight : layout.rowHeight
     // Issue #252: portrait の言語行だけはスコープ例外の判定幅
-    // (404px) を使い、ラベル左端を画面内 (−202) へ収める。
-    // landscape では従来の 640px に戻る。
+    // (404px) を使う。landscape では従来の 640px に戻る。
     const hitWidth =
       row.isLanguage && layout.mode === 'portrait'
         ? LANGUAGE_ROW_PORTRAIT_HIT_WIDTH_PX
         : row.hitWidth
-    row.text.x = row.isBack ? layout.backX : layout.rowsRightX - hitWidth
-    row.hitArea.x = 0
+    row.text.x = row.isBack ? layout.backX : layout.rowsRightX
+    row.hitArea.x = row.isBack ? 0 : -hitWidth
     row.hitArea.width = hitWidth
     row.hitArea.y = -hitHeight / 2
     row.hitArea.height = hitHeight
@@ -576,17 +590,24 @@ export class OptionsScene extends Container {
       text: label ?? '',
       style: isBack ? backRowBaseStyle : rowBaseStyle,
     })
-    // Issue #224: 全行左端固定アンカー (値の語が変わっても左端が
-    // 動かない)。配置 x は placeRow がレイアウトから決める。
-    text.anchor.set(0, 0.5)
+    // Issue #272: 設定行は右端固定アンカー (anchor.x = 1)、
+    // もどる行だけ左端固定 (anchor.x = 0)。配置 x は placeRow が
+    // レイアウトから決める。
+    text.anchor.set(isBack ? 0 : 1, 0.5)
     text.x = 0
     text.y = cy
     text.eventMode = 'static'
     text.cursor = 'pointer'
     // 初期の判定帯も placeRow と同じ規則 (もどる行は BackButton 例外
-    // の 46px、設定行はレイアウトの行高)。
+    // の 46px、設定行はレイアウトの行高)。設定行の帯は Text
+    // ローカルで右端 (x = 0) から左へ張る。
     const hitHeight = isBack ? BACK_BUTTON_ROW_HEIGHT_PX : this.layout.rowHeight
-    const hitArea = new Rectangle(0, -hitHeight / 2, hitWidth, hitHeight)
+    const hitArea = new Rectangle(
+      isBack ? 0 : -hitWidth,
+      -hitHeight / 2,
+      hitWidth,
+      hitHeight
+    )
     text.hitArea = hitArea
     this.addChild(text)
 
