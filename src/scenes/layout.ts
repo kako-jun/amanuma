@@ -16,7 +16,7 @@ import {
   REFRACTION_OFFSET_X_PX,
   REFRACTION_OFFSET_Y_PX,
 } from '../assets/plates'
-import { nixieUnitLayout } from '../game/scoreDisplay'
+import { NIXIE_GLYPH_ASPECT, nixieUnitLayout } from '../game/scoreDisplay'
 
 /** 横長ビューの論理サイズ (従来の誌面ページサイズ)。 */
 export const VIEW_W = 800
@@ -613,7 +613,7 @@ export const TITLE_MENU_BOTTOM_MARGIN_PX = 28
  *   「つづきから」は先頭行の 1 行上に同じピッチで現れる
  *   (常設行は動かない、Issue #133)。
  * - 選択段 (モード / 難易度 / はじめる) は従来通りの素テキスト行で、
- *   行間 (setupLineHeight) は従来値を据え置く。Issue #224 で選択段は
+ *   行間 (setupLineHeight) は Issue #228 でメイン段の行間と同一にした。Issue #224 で選択段は
  *   右下へ移り下端アンカーになった: 最終の操作行「はじめる」の中心を
  *   下マージン基準に置き、先頭行 (setupStartY) はそこから逆算する
  *   (setupStartY フィールドのドキュメント参照)。Issue #201 の
@@ -662,7 +662,7 @@ export interface TitleLayout {
   /** メイン段メニューのタップ判定幅 [px] (右端から左へ)。 */
   menuHitWidth: number
   /**
-   * 選択段の先頭項目の中心 y (landscape 172 / portrait 207)。
+   * 選択段の先頭項目の中心 y (landscape 127 / portrait 167)。
    *
    * Issue #224 で選択段は右下へ移り、下端アンカーになった:
    * 最終の操作行「はじめる」(行 2) の中心が
@@ -674,7 +674,7 @@ export interface TitleLayout {
    * ({@link titleBackPosition})。
    */
   setupStartY: number
-  /** 選択段の行間 (= タップ判定の行高) [px] (従来値の据え置き)。 */
+  /** 選択段の行間 (= タップ判定の行高) [px]。Issue #228 でメイン段の行間と同一にした。 */
   setupLineHeight: number
   /**
    * 「はじめる」行の直前に挿入する追加の縦間隔 [px] (Issue #201)。
@@ -687,7 +687,8 @@ export interface TitleLayout {
  * 選択段で「難易度」行と「はじめる」行の間に挿入する追加の縦間隔 [px]
  * (Issue #201)。
  *
- * 選択段の行ピッチ (横長 42 / 縦長 46) の約半分にあたる 20px とし、
+ * 選択段の行ピッチ (Issue #228 以降はメイン段と同じ横長 60 / 縦長 62)
+ * の約 1/3 にあたる 20px とし、
  * 「はじめる」を行群 (モード / 難易度) から視覚的に切り離す。行の
  * タップ判定の高さは setupLineHeight のまま変えないため、この間隔は
  * 難易度行と「はじめる」行の判定の間の死域になる (意図通り)。
@@ -735,13 +736,16 @@ export function setupRowCenterY(
  * 選択段は Issue #224 で下端アンカーになった: 最終の操作行
  * 「はじめる」(行 2) の中心を下マージン基準に置き、setupStartY は
  * そこから行ピッチ 2 つ分 + Issue #201 の追加間隔だけ上へ逆算した
- * 先頭行 (行 0) の中心である (landscape 172 / portrait 207)。
+ * 先頭行 (行 0) の中心である (landscape 127 / portrait 167)。
  */
 export function titleLayout(viewW: number, viewH: number): TitleLayout {
   const mode = layoutModeForWindow(viewW, viewH)
   const portrait = mode === 'portrait'
   const menuLineHeight = portrait ? 62 : 60
-  const setupLineHeight = portrait ? 46 : 42
+  // 選択段の行ピッチもメイン段と同一にする (Issue #228: 選択段は
+  // メイン段とそっくり。行の文字サイズが OPERABLE_FONT_SIZE_PX に
+  // なったため、ピッチがメイン段未満だと行同士が重なる)。
+  const setupLineHeight = menuLineHeight
   const logoWidth = portrait
     ? viewW - TITLE_LOGO_MARGIN_PX * 2
     : Math.min(600, viewW - TITLE_LOGO_MARGIN_PX * 2)
@@ -834,15 +838,12 @@ export function titleLogoSpritePlacement(layout: TitleLayout): {
  * 全面表示＋オーバーレイ単一機構へ移行)。
  *
  * 座標は OptionsScene ローカル座標 (中心 = 画面中心) で返す。
- * 受け取った実際のビュー寸法 (viewW / viewH) から構図を決め
- * (縦長 = portrait)、全行を上端アンカーの連鎖で表す: 見出しは
- * 上端から (portrait 154 / landscape 215) px、サウンド行は見出しの
- * (portrait 184 / landscape 110) px 下、言語行はサウンド行の
- * (portrait 80 / landscape 64) px 下、もどる行は言語行の同じ間隔下
- * (Issue #183 で言語行を追加し、設定行同士の間隔を均一に保った)。
- * 標準寸法 (landscape 800×650 / portrait 420×740) では見出しと
- * サウンド行が #85 で定めた固定値と数値的に一致する。
- * 行高 (タップ判定) は寸法によらず 46px を保つ。
+ * 見出しは上端から (portrait 154 / landscape 215) px の表示要素。
+ * 設定行 (サウンド / 言語) は Issue #224 で右下スタックになり、
+ * Issue #228 で行ピッチ・文字サイズともタイトルメインメニューと
+ * 同一になった: 最下行 (言語行) の中心は下マージン基準、サウンド行は
+ * その 1 ピッチ上。「もどる」行だけは全画面共通の例外として左上
+ * (文字サイズも BackButton の 20px のまま)。
  */
 export interface OptionsLayout {
   mode: LayoutMode
@@ -856,8 +857,15 @@ export interface OptionsLayout {
   languageRowY: number
   /** もどる行の中心 y。 */
   backRowY: number
-  /** 行高 (= タップ判定の高さ) [px]。 */
+  /** 行高 (= タップ判定の高さ) [px]。設定行 (サウンド / 言語) のもの。 */
   rowHeight: number
+  /**
+   * もどる行の判定高さ [px] (Issue #228 レビュー修正)。
+   * もどる行は BackButton 例外のため、設定行の行高ではなく
+   * {@link BACK_BUTTON_ROW_HEIGHT_PX} (46) に従う (TitleScene の
+   * もどる行と同じ)。
+   */
+  backRowHeight: number
   /**
    * 設定行バンドの右端 x (Issue #224)。
    * タイトルメニューと同じ右マージンで、各行のバンド (ヒット幅ぶん)
@@ -872,16 +880,21 @@ export interface OptionsLayout {
 export function optionsLayout(viewW: number, viewH: number): OptionsLayout {
   const mode = layoutModeForWindow(viewW, viewH)
   const portrait = mode === 'portrait'
-  const rowHeight = 46
+  // 行ピッチ (= タップ判定の高さ) はタイトルメインメニューと同一に
+  // する (Issue #228)。ただし「もどる」行は BackButton 例外で、
+  // 中心・判定高さとも BACK_BUTTON_ROW_HEIGHT_PX (46) に従う
+  // (TitleScene のもどる行と同じ。文字サイズも例外の 20px)。
+  const rowHeight = portrait ? 62 : 60
   // 見出しは表示要素のため従来位置のまま (上端アンカー、Issue #224
   // でも動かさない)。
   const headingY = -viewH / 2 + (portrait ? 154 : 215)
   // 設定行は右下スタック (Issue #224): 最下行 (言語行) の中心を
   // タイトルメニューと同じ下マージン基準に置き、サウンド行は
-  // 従来の行間 (portrait 80 / landscape 64) だけ上に置く。
+  // 1 ピッチだけ上に置く (Issue #228 で行間もメインメニューと同一に
+  // した。従来は portrait 80 / landscape 64 の独自間隔だった)。
   const languageRowY =
     viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX - rowHeight / 2
-  const soundRowY = languageRowY - (portrait ? 80 : 64)
+  const soundRowY = languageRowY - rowHeight
   return {
     mode,
     viewW,
@@ -890,9 +903,11 @@ export function optionsLayout(viewW: number, viewH: number): OptionsLayout {
     soundRowY,
     languageRowY,
     // もどる行は全画面共通の例外として左上 (Issue #224):
-    // BackButton と同じマージン・行高で上端から吊るす。
-    backRowY: -viewH / 2 + BACK_BUTTON_MARGIN_PX + rowHeight / 2,
+    // BackButton と同じマージン・行高 (BACK_BUTTON_ROW_HEIGHT_PX)
+    // で上端から吊るす。
+    backRowY: -viewH / 2 + BACK_BUTTON_MARGIN_PX + BACK_BUTTON_ROW_HEIGHT_PX / 2,
     rowHeight,
+    backRowHeight: BACK_BUTTON_ROW_HEIGHT_PX,
     rowsRightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
     backX: -viewW / 2 + BACK_BUTTON_MARGIN_PX,
   }
@@ -935,11 +950,14 @@ export interface ResultLayout {
 }
 
 /**
- * リザルト操作行の行ピッチ [px] (Issue #226)。
- * 最小タップターゲット 44px を満たす 48px とし、全行 (ボタン由来の
- * 行も棋譜行も) で均一にする。
+ * リザルト操作行の行ピッチ [px] (Issue #226、Issue #228 で改定)。
+ * Issue #228 でタイトルメインメニューの行間と同一にした
+ * (landscape 60)。portrait は {@link RESULT_ROW_PITCH_PORTRAIT_PX}。
  */
-export const RESULT_ROW_PITCH_PX = 48
+export const RESULT_ROW_PITCH_PX = 60
+
+/** リザルト操作行の行ピッチ [px] (portrait、Issue #228)。 */
+export const RESULT_ROW_PITCH_PORTRAIT_PX = 62
 
 /** リザルト画面のレイアウトを計算する (純粋関数)。 */
 export function resultLayout(mode: LayoutMode): ResultLayout {
@@ -951,9 +969,212 @@ export function resultLayout(mode: LayoutMode): ResultLayout {
     headlineY: mode === 'portrait' ? -260 : -120,
     scoreY: mode === 'portrait' ? -180 : -40,
     rowsBottomY: viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX,
-    rowPitchPx: RESULT_ROW_PITCH_PX,
+    rowPitchPx:
+      mode === 'portrait'
+        ? RESULT_ROW_PITCH_PORTRAIT_PX
+        : RESULT_ROW_PITCH_PX,
     rowsRightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
   }
+}
+
+// ----------------------------------------------------------------------
+// リザルト情報ブロック (Issue #228 追加指示)
+// ----------------------------------------------------------------------
+
+/**
+ * リザルト情報ブロックの行ピッチ [px]。
+ * 情報ブロックは見出しの下に置く表示要素で、TIME / SCORE / MOVES の
+ * 3 行を全リザルト種別で同じ順序・同じ位置に並べる (統一レイアウト)。
+ */
+export const RESULT_INFO_ROW_PITCH_PX = 42
+
+/** リザルト情報のニキシー管グリフ高さ [px]。 */
+export const RESULT_INFO_GLYPH_HEIGHT_PX = 30
+
+/** リザルト情報ブロック 1 プレイヤー分の幅 [px] (ラベル列 + 数字列)。 */
+export const RESULT_INFO_BLOCK_WIDTH_PX = 320
+
+/**
+ * 最上段のリザルト操作行アートワーク (もう一度) のうち、MOVES 行の
+ * 数字帯 (scene y 50..80) と y が重なる範囲で最も右の数字に干渉する
+ * インク (「度」) の開始 x [px] (landscape)。
+ *
+ * 測定の出所 (Issue #228 レビュー修正 3 で再実測): 権威ある
+ * スクリーンショット `20261213-228-fix3-result-versus.png`
+ * (800×650、スケール 1.0) を画素実測した。レイアウト座標は
+ * 画素 x − 400 (800 幅の中心)。白コアの閾値 200 / 240 の両方で
+ * 一致: 数字帯内のインクは「も」+173..199 / 「う」+225..255 /
+ * 「度」+327..369 の 3 塊に分かれ、右寄せ数字が右から近づく相手は
+ * 「度」の +327 である。レビュー修正 2 の実測は中心オフセットに
+ * −392 を使っていたため絶対座標がすべて ≈+8 ずれていた
+ * (旧値 +335 は誤り)。従来の中心 ±205 (右端 +365) では MOVES の
+ * 2・3 桁目が「度」の画に重なっていた、という定性的な結論は不変。
+ */
+export const RESULT_ROW_TOP_INK_START_X_PX = 327
+
+/**
+ * ニキシー数字グリフのフィラメント (発光線) インクがグリフセル幅に
+ * 占める右端の比率 (最悪値、全数字共通の上限)。
+ *
+ * 測定の出所: グリフ原画 `src/assets/nixie-digit-*.png`
+ * (96×144 共通キャンバス) を画素実測した。フィラメントコア
+ * (alpha > 200 かつ R > 100) の最も右の画素は数字 2〜9 で x = 62
+ * (右端 = 63/96 ≈ 0.656)、数字 1 は x = 49 (50/96)、数字 0 は
+ * x = 61 (62/96)。つまり数字インクはセル右端まで届かず、セル幅の
+ * 約 34% の内側余白が常にある。これが「ブロック右端が操作行インク
+ * 塊の x 範囲内側にあっても数字インクは交わらない」ことの根拠であり、
+ * 拘束条件はブロック端ではなく数字インク端で立てる
+ * (レビュー修正 3)。
+ */
+export const RESULT_INFO_DIGIT_FILAMENT_END_RATIO = 63 / 96
+
+/**
+ * リザルト情報の数字グリフ 1 セルの幅 [px]
+ * (= グリフ高さ × {@link NIXIE_GLYPH_ASPECT} = 30 × 96/144 = 20)。
+ * 数字行は右寄せで、末尾グリフのセル右端がブロック右端に一致する
+ * (GlyphRow の行幅は末尾セルの右端で終わる)。
+ */
+export const RESULT_INFO_DIGIT_CELL_WIDTH_PX =
+  RESULT_INFO_GLYPH_HEIGHT_PX * NIXIE_GLYPH_ASPECT
+
+/**
+ * 右端が `blockRightXPx` の数字行について、末尾数字のフィラメント
+ * インクが到達しうる最大の x [px] (純粋関数)。
+ * = セル左端 (blockRight − セル幅) + セル幅 × フィラメント右端比率。
+ * ブロック右端 +330 では 330 − 20 + 20×(63/96) = 323.125。
+ */
+export function resultInfoDigitInkMaxEndXPx(blockRightXPx: number): number {
+  return (
+    blockRightXPx -
+    RESULT_INFO_DIGIT_CELL_WIDTH_PX +
+    RESULT_INFO_DIGIT_CELL_WIDTH_PX * RESULT_INFO_DIGIT_FILAMENT_END_RATIO
+  )
+}
+
+/**
+ * 対戦で要求する数字インク同士の最小間隔 [px]: 末尾数字の
+ * フィラメントインク端と「度」インク開始の間に最低この間隔を取る。
+ */
+export const RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX = 3
+
+/**
+ * 対戦 2 ブロックの中央での間隔 [px]: P1 の数字右端と P2 のラベル
+ * 左端の距離 (= 2 × 中心オフセット − ブロック幅)。中心を小さく
+ * しすぎると今度は中央で P1 の数字と P2 のラベルが重なるため、
+ * オフセットには下限もある (中心 ±140 / 右端 +300 では中央の重なり
+ * が −20..+20 の 40px 幅で発生することを fix3 試行で確認した)。
+ */
+export const RESULT_INFO_VERSUS_CENTER_GAP_PX = 20
+
+/**
+ * 対戦リザルト情報ブロックの右端 x [px] (landscape)。
+ *
+ * 導出 (レビュー修正 3 で数字インク基準に reformulate):
+ * - 上限 (数字インク側): 数字インク端が「度」開始 (+327) から
+ *   最小間隔 {@link RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX} (3px)
+ *   以上手前に来る条件は、フィラメントのセル内内側余白
+ *   (セル幅 × (1 − 比率) = 20 × 33/96 = 6.875px) を使って
+ *   右端 ≤ 327 − 3 + 6.875 = 330.875、整数では 330。
+ * - 下限 (中央間隔側): 中心 ≥ (ブロック幅 + 中央間隔) / 2 = 170、
+ *   すなわち右端 ≥ 330。
+ * 両方がちょうど 330 で一致するので、右端は 330 に一意に決まる
+ * (中心 ±170)。ブロック右端 +330 自体は「度」塊のコア x 範囲
+ * (+327..369) の内側にあるが、拘束はブロック端ではなく数字
+ * インク端であり、そちらは {@link RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX}
+ * の間隔を保つ。
+ */
+export const RESULT_INFO_VERSUS_MAX_RIGHT_X_PX = Math.floor(
+  RESULT_ROW_TOP_INK_START_X_PX -
+    RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX +
+    RESULT_INFO_DIGIT_CELL_WIDTH_PX *
+      (1 - RESULT_INFO_DIGIT_FILAMENT_END_RATIO)
+)
+
+/**
+ * 対戦での実際の数字インク間隔 [px]: 「度」インク開始 −
+ * 末尾数字フィラメントインクの最大到達 x
+ * = 327 − 323.125 = 3.875 (最悪値、数字 2〜9 が末尾の場合)。
+ * fix3 スクリーンショットで表示された MOVES「001」では末尾が
+ * 数字 1 (比率 50/96) のためインク端は +320 (実測 +318..320) で、
+ * 間隔は約 7px だった。
+ */
+export const RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX =
+  RESULT_ROW_TOP_INK_START_X_PX -
+  resultInfoDigitInkMaxEndXPx(RESULT_INFO_VERSUS_MAX_RIGHT_X_PX)
+
+/**
+ * 対戦リザルトのプレイヤーヘッダ (P1 / P2) 行の高さ [px]。
+ * ヘッダは TIME 行の上に置く対戦専用の追加要素で、データ行
+ * (TIME / SCORE / MOVES) の位置には影響しない。左右対称。
+ */
+export const RESULT_INFO_HEADER_HEIGHT_PX = 26
+
+/** リザルト情報ブロック 1 プレイヤー分の配置 (中心原点座標)。 */
+export interface ResultInfoBlockLayout {
+  /** ブロックの中心 x。シングルは 0、対戦は左右対称の 2 位置。 */
+  centerX: number
+  /** プレイヤーヘッダの中心 y (シングルでは null: ヘッダ無し)。 */
+  headerCenterY: number | null
+  /** TIME / SCORE / MOVES 各行の中心 y (この順で固定)。 */
+  rowCenterYs: [number, number, number]
+}
+
+/**
+ * リザルト情報ブロックの配置を計算する (純粋関数、Issue #228)。
+ *
+ * 統一レイアウトの規則:
+ * - データ行 (TIME / SCORE / MOVES) の中心 y は全種別で完全に同一:
+ *   ブロックの上端は全種別で `scoreY` (従来のスコア行位置) に固定し、
+ *   項目は TIME → SCORE → MOVES の順で共通の行ピッチで並ぶ。
+ * - シングルは 1 ブロックを画面中央に置く。対戦は 2 ブロックを
+ *   画面中央に対して左右対称に置く (各ブロック中心は自プレイヤーの
+ *   盤面側の半分に載る水平配置)。プレイヤーヘッダ (P1 / P2) は
+ *   対戦専用の追加要素として TIME 行の「上」に置き、データ行は
+ *   動かさない。ヘッダの帯 (scoreY − ヘッダ高 .. scoreY) は見出し
+ *   (headlineY 中心・高さ 64px) の下端との間に両向きとも 22px の
+ *   間隔が残る位置である。
+ * - 対戦ブロックの中心オフセットは、最上段の操作行アートワークとの
+ *   干渉で決まる (Issue #228 レビュー修正 2、導出はレビュー修正 3 で
+ *   数字インク基準に reformulate): ブロック右端
+ *   (= 中心 + ブロック幅/2) が {@link RESULT_INFO_VERSUS_MAX_RIGHT_X_PX}
+ *   以下になる最大のオフセットを取る (landscape では中心 ±170、
+ *   右端 +330。拘束はブロック端ではなく数字インク端: 末尾数字の
+ *   フィラメントインクは最悪でも +323.125 までしか届かず、「度」
+ *   インク開始 +327 との間隔は約 3.9px
+ *   ({@link RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX})。ブロック右端
+ *   +330 自体は「度」塊の x 範囲内側にある。この中心は中央で
+ *   P1 の数字と P2 のラベルが重ならないための下限
+ *   ({@link RESULT_INFO_VERSUS_CENTER_GAP_PX} = 20px をちょうど確保)
+ *   でもある)。portrait では対戦リザルト自体が表示されない (対戦の
+ *   土台は landscape 固定で、リザルトは土台のモードを使う) ため、
+ *   幾何の規則は「ブロックがビュー幅に収まる最大のオフセット」
+ *   (中心 ±50、右端 = ビュー右端 +210) とし、landscape の
+ *   クリアランス規則は適用しない。
+ */
+export function resultInfoLayout(
+  layout: Pick<ResultLayout, 'mode' | 'scoreY'>,
+  playerCount: number
+): ResultInfoBlockLayout[] {
+  const versus = playerCount >= 2
+  const topY = layout.scoreY
+  const { width: viewW } = viewSizeForMode(layout.mode)
+  const versusCenter = Math.min(
+    RESULT_INFO_VERSUS_MAX_RIGHT_X_PX - RESULT_INFO_BLOCK_WIDTH_PX / 2,
+    viewW / 2 - RESULT_INFO_BLOCK_WIDTH_PX / 2
+  )
+  const centers =
+    playerCount >= 2 ? [-versusCenter, versusCenter] : [0]
+  return centers.map(centerX => ({
+    centerX,
+    headerCenterY: versus
+      ? topY - RESULT_INFO_HEADER_HEIGHT_PX / 2
+      : null,
+    rowCenterYs: [
+      topY + RESULT_INFO_ROW_PITCH_PX / 2,
+      topY + RESULT_INFO_ROW_PITCH_PX * 1.5,
+      topY + RESULT_INFO_ROW_PITCH_PX * 2.5,
+    ] as [number, number, number],
+  }))
 }
 
 /**

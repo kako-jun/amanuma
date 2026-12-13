@@ -60,6 +60,7 @@ import {
   versusNixieLayout,
 } from './layout'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
+import { CLICKABLE_FONT_FAMILY } from './clickableStyle'
 import { gameDifficultyOf, gameModeOf, isTimeAttack } from '../game/mode'
 import { KifuRecorder, queuedPieceToKifu } from '../kifu/recorder'
 import { encodeBoardRows } from '../kifu/boardCodec'
@@ -274,10 +275,14 @@ export class VersusScene extends Container {
     const p2GarbageRng = this.sharedStreams.garbage.createConsumer()
 
     // P1 (緑) / P2 (アンバー) のラベル。DESIGN.md 4.5 Player Indicators。
+    // Issue #228 最終掃討: プレイヤー識別ラベルは操作要素ではないが、
+    // 素の Inter のまま残さず共有ゴシック書体 (CLICKABLE_FONT_FAMILY)
+    // へ寄せる (ニキシー管に P のグリフは無いため数字表示の系統には
+    // 入らない)。サイズ・色は従来通り。
     this.p1Label = new Text({
       text: 'P1',
       style: {
-        fontFamily: 'Inter, system-ui, sans-serif',
+        fontFamily: CLICKABLE_FONT_FAMILY,
         fontSize: 20,
         fontWeight: '700',
         fill: UI_P1, // p1-color (緑)
@@ -290,7 +295,7 @@ export class VersusScene extends Container {
     this.p2Label = new Text({
       text: 'P2',
       style: {
-        fontFamily: 'Inter, system-ui, sans-serif',
+        fontFamily: CLICKABLE_FONT_FAMILY,
         fontSize: 20,
         fontWeight: '700',
         fill: UI_P2, // p2-color (アンバー)

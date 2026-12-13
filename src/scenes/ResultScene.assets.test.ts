@@ -40,6 +40,8 @@ const h = vi.hoisted(() => ({
   custom: new Map<string, Texture>(),
   /** getter の呼び出し記録 (`${lang}:${kind}`)。 */
   calls: [] as string[],
+  /** 操作行画像のセンチネル (Issue #228)。 */
+  rowTex: null as Record<Lang, Record<string, Texture>> | null,
 }))
 
 vi.mock('../assets/plates', async importOriginal => {
@@ -63,6 +65,20 @@ vi.mock('../assets/plates', async importOriginal => {
     },
   }
   h.tex = tex
+  h.rowTex = {
+    ja: {
+      retry: mk(500, 200),
+      title: mk(700, 200),
+      yaml: mk(640, 200),
+      replay: mk(560, 200),
+    },
+    en: {
+      retry: mk(520, 200),
+      title: mk(760, 200),
+      yaml: mk(660, 200),
+      replay: mk(540, 200),
+    },
+  }
   const original = await importOriginal<typeof import('../assets/plates')>()
   return {
     ...original,
@@ -72,6 +88,8 @@ vi.mock('../assets/plates', async importOriginal => {
       if (h.nullFor === key) return null
       return h.custom.get(key) ?? tex[lang][kind]
     },
+    getResultRowTexture: (lang: Lang, kind: string) =>
+      h.rowTex ? (h.rowTex[lang][kind] ?? null) : null,
   }
 })
 
@@ -86,9 +104,28 @@ import type { SoundManager } from '../audio/SoundManager'
 
 interface Internals {
   headline: Sprite | Text
-  actionRows: { key: string; text: Text }[]
+  rows: {
+    kind: string
+    node: import('pixi.js').Container
+    sprite: Sprite | null
+    text: Text | null
+    displayWidth: number
+  }[]
+  underline: Graphics
 }
 const internals = (s: ResultScene): Internals => s as unknown as Internals
+
+/** 全子孫 Text の文言を集める。 */
+function collectTextStrings(root: unknown): string[] {
+  const out: string[] = []
+  const walk = (obj: unknown): void => {
+    const o = obj as { text?: unknown; children?: unknown[] }
+    if (typeof o.text === 'string') out.push(o.text)
+    for (const c of o.children ?? []) walk(c)
+  }
+  walk(root)
+  return out
+}
 
 const HEADING_KINDS = ['gameover', 'cleared', 'win', 'lose'] as const
 const OLD_HEADING_STRINGS = [
@@ -121,6 +158,8 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
       score?: number
       now?: () => number
       soundManager?: SoundManager | null
+      onKifuYaml?: () => void
+      onReplay?: () => void
     } = {}
   ): {
     scene: ResultScene
@@ -136,6 +175,8 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
       onTitle,
       now: opts.now,
       soundManager: opts.soundManager,
+      onKifuYaml: opts.onKifuYaml,
+      onReplay: opts.onReplay,
     })
     scenes.push(scene)
     return { scene, onRestart, onTitle }
@@ -187,30 +228,34 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     expect(h.calls).toEqual(['ja:win'])
   })
 
-  it('T208-S05: スプライト経路では見出しは Text でなく、子 Text のどれも旧見出し文言を持たない', () => {
+  it('T208-S05: スプライト経路では見出しは Text でなく、全子孫 Text のどれも旧見出し文言を持たない', () => {
     const { scene } = makeScene('cleared', { score: 1200 })
     const headline = internals(scene).headline
     expect(headline).toBeInstanceOf(Sprite)
     expect(headline).not.toBeInstanceOf(Text)
-    const texts = scene.children
-      .filter((c): c is Text => c instanceof Text)
-      .map(c => c.text)
+    const texts = collectTextStrings(scene)
     expect(texts.length).toBeGreaterThan(0)
     for (const old of OLD_HEADING_STRINGS) {
       expect(texts).not.toContain(old)
     }
+    // 情報ラベル等の通常 Text は子孫に存在する (走査が空でない担保)。
+    expect(texts).toContain('TIME')
   })
 
-  it('T208-S06: スプライト経路の子構成は headline 先頭で計 4 個 (Sprite 1 / Text 3 / Graphics 0)、レイアウト往復後も不変', () => {
+  it('T208-S06: スプライト経路の子構成は [headline Sprite, 情報ブロック, 下線 Graphics, 行ノード 2] の計 5 個 (直下 Text 0)、レイアウト往復後も不変', () => {
     const { scene } = makeScene('cleared', { score: 1200 })
     const expectComposition = (): void => {
       expect(scene.children[0]).toBe(internals(scene).headline)
       expect(scene.children[0]).toBeInstanceOf(Sprite)
-      expect(scene.children.length).toBe(4)
+      expect(scene.children[1]).toBe(scene.info)
+      expect(scene.children.length).toBe(5)
       expect(scene.children.filter(c => c instanceof Sprite).length).toBe(1)
-      expect(scene.children.filter(c => c instanceof Text).length).toBe(3)
-      // Issue #226: ボタン枠 Graphics は廃止され、子に 1 つも無い。
-      expect(scene.children.filter(c => c instanceof Graphics).length).toBe(0)
+      expect(scene.children.filter(c => c instanceof Text).length).toBe(0)
+      // Graphics は hover 下線の 1 つだけ (行の枠 Graphics は廃止)。
+      expect(scene.children.filter(c => c instanceof Graphics).length).toBe(1)
+      expect(scene.children.slice(3)).toEqual(
+        internals(scene).rows.map(r => r.node)
+      )
     }
     expectComposition()
     scene.applyLayout('portrait')
@@ -424,7 +469,69 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     expect(playSfx).not.toHaveBeenCalled()
   })
 
-  it('T208-I03: スプライト経路でも入力猶予と操作行の挙動はフォールバック時と同一 (猶予内 inert、境界で R / Escape / 操作行 Text が発火)', () => {
+  it('N228-S07: 操作行は getResultRowTexture の画像行になり (文字は無い)、表示高さは menuImageHeight (88)、hover で tint が変わり、猶予中はノード alpha 0.35 (Issue #228)', () => {
+    let t = 0
+    const { scene } = makeScene('gameover', {
+      score: 10,
+      now: () => t,
+      onKifuYaml: () => {},
+      onReplay: () => {},
+    })
+    const rows = internals(scene).rows
+    expect(rows.map(r => r.kind)).toEqual(['retry', 'title', 'yaml', 'replay'])
+    for (const row of rows) {
+      expect(row.sprite).not.toBeNull()
+      expect(row.text).toBeNull()
+      expect(row.sprite!.texture).toBe(h.rowTex!.ja[row.kind])
+      expect(row.sprite!.anchor.x).toBe(1)
+      expect(row.sprite!.anchor.y).toBe(0.5)
+      const tex = h.rowTex!.ja[row.kind]
+      expect(tex.height * row.sprite!.scale.y).toBeCloseTo(88, 8)
+      expect(row.displayWidth).toBeCloseTo(tex.width * (88 / tex.height), 8)
+      // 猶予中はノード alpha が無効表示 0.35。
+      expect(row.node.alpha).toBe(0.35)
+    }
+    // 猶予明け + update で有効表示になり、hover で tint が変わる。
+    t = RESULT_INPUT_GRACE_MS
+    scene.update()
+    const retry = rows[0]
+    expect(retry.node.alpha).toBe(1)
+    retry.node.emit('pointerover', {} as FederatedPointerEvent)
+    expect(retry.sprite!.tint).toBe(0x9fe6ff)
+    retry.node.emit('pointerout', {} as FederatedPointerEvent)
+    expect(retry.sprite!.tint).toBe(0xffffff)
+    // 棋譜行の静止時 alpha は 0.85。
+    expect(rows[2].node.alpha).toBe(0.85)
+  })
+
+  it('N228-S08: portrait では操作行画像の表示高さが 84 になり、下線は hover 行の表示幅で node.y + 88×0.34 (landscape) に引かれる (Issue #228)', () => {
+    let t = 0
+    const { scene } = makeScene('gameover', {
+      score: 10,
+      now: () => t,
+    })
+    const rows = internals(scene).rows
+    const retry = rows[0]
+    // landscape: 下線は表示幅ぶん、行中心 + menuImageHeight×0.34。
+    t = RESULT_INPUT_GRACE_MS
+    scene.update()
+    retry.node.emit('pointerover', {} as FederatedPointerEvent)
+    scene.update()
+    const underline = internals(scene).underline
+    expect(underline.alpha).toBeGreaterThan(0)
+    const b = underline.getLocalBounds()
+    expect(b.maxX - b.minX - 1).toBeCloseTo(retry.displayWidth, 5)
+    expect((b.minY + b.maxY) / 2).toBeCloseTo(retry.node.y + 88 * 0.34, 5)
+    // 右端は rowsRightX (392) に一致する。
+    expect(b.maxX - 0.5).toBeCloseTo(392, 5)
+    // portrait: 表示高さ 84 へ追随する。
+    scene.applyLayout('portrait')
+    const tex = h.rowTex!.ja.retry
+    expect(tex.height * retry.sprite!.scale.y).toBeCloseTo(84, 8)
+    expect(retry.displayWidth).toBeCloseTo(tex.width * (84 / tex.height), 8)
+  })
+
+  it('T208-I03: スプライト経路でも入力猶予と操作行の挙動はフォールバック時と同一 (猶予内 inert、境界で R / Escape / 操作行ノードが発火)', () => {
     let t = 0
     const playSfx = vi.fn()
     const soundManager = { playSfx } as unknown as SoundManager
@@ -442,7 +549,7 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
       )
     }
     const stubPointerEvent = {} as FederatedPointerEvent
-    const buttons = internals(scene).actionRows.map(r => r.text)
+    const buttons = internals(scene).rows.map(r => r.node)
     expect(buttons.length).toBe(2)
     try {
       // 猶予内 (999ms): キーもボタンも inert で ui-select も鳴らない。

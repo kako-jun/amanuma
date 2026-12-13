@@ -16,6 +16,7 @@ import {
   CLICKABLE_HOVER_GLOW_ALPHA,
   CLICKABLE_HOVER_GLOW_BLUR_RATIO,
   CLICKABLE_LETTER_SPACING,
+  OPERABLE_FONT_SIZE_PX,
   clickableHoverTextStyle,
   clickableTextStyle,
 } from './clickableStyle'
@@ -127,5 +128,66 @@ describe('clickableStyle (Issue #198)', () => {
     expect(sb?.blur).toBe(sa?.blur)
     expect(sb?.angle).toBe(sa?.angle)
     expect(sb?.distance).toBe(sa?.distance)
+  })
+
+  it('N228-CS-01: OPERABLE_FONT_SIZE_PX は 50 で、その blur は CSS 側の 2 桁丸め (5.47 / 10.94) の元になる', () => {
+    expect(OPERABLE_FONT_SIZE_PX).toBe(50)
+    const base = clickableTextStyle(OPERABLE_FONT_SIZE_PX)
+    expectClickable(base, OPERABLE_FONT_SIZE_PX)
+    const sb = base.dropShadow as { blur: number; alpha: number } | null
+    expect(sb?.blur).toBeCloseTo(5.46875, 5)
+    expect(sb?.blur).toBeCloseTo(
+      OPERABLE_FONT_SIZE_PX * CLICKABLE_GLOW_BLUR_RATIO,
+      5
+    )
+    expect(Math.round((sb?.blur ?? 0) * 100) / 100).toBe(5.47)
+    expect(sb?.alpha).toBe(CLICKABLE_GLOW_ALPHA)
+
+    const hover = clickableHoverTextStyle(OPERABLE_FONT_SIZE_PX)
+    expectClickable(hover, OPERABLE_FONT_SIZE_PX, true)
+    const sh = hover.dropShadow as { blur: number; alpha: number } | null
+    expect(sh?.blur).toBeCloseTo(10.9375, 5)
+    expect(Math.round((sh?.blur ?? 0) * 100) / 100).toBe(10.94)
+    expect(sh?.alpha).toBe(CLICKABLE_HOVER_GLOW_ALPHA)
+  })
+})
+
+describe('clickableStyle: 操作要素サイズの横断ガード (Issue #228)', () => {
+  const modules = import.meta.glob<string>('../**/*.ts', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  })
+  const sources = Object.fromEntries(
+    Object.entries(modules).filter(
+      ([path]) =>
+        !path.includes('.test.') && !path.endsWith('/clickableStyle.ts')
+    )
+  )
+
+  it('N228-CS-02 [S]: 全シーンの factory 呼び出しの引数は OPERABLE_FONT_SIZE_PX (または OPERABLE_FONT_SIZE_PX を指す別名定数) か、もどる例外の 20 だけである', () => {
+    // スキャンが空転していないこと。
+    expect(Object.keys(sources).length).toBeGreaterThan(10)
+    const callRe = /clickable(?:Hover)?TextStyle\(\s*([A-Za-z0-9_]+)/g
+    const seen: string[] = []
+    for (const [path, source] of Object.entries(sources)) {
+      for (const m of source.matchAll(callRe)) {
+        seen.push(`${path}: ${m[1]}`)
+        if (m[1] === 'OPERABLE_FONT_SIZE_PX' || m[1] === '20') continue
+        // 別名定数は、その定義自体が OPERABLE_FONT_SIZE_PX を指す
+        // ことを同じファイル内で確認できた場合だけ許す。
+        const aliasDef = new RegExp(
+          `const ${m[1]}\\s*(?::[^=\\n]+)?=\\s*OPERABLE_FONT_SIZE_PX\\b`
+        )
+        expect(
+          aliasDef.test(source),
+          `${path}: factory argument ${m[1]} is neither OPERABLE_FONT_SIZE_PX, an alias of it, nor the back-row 20`
+        ).toBe(true)
+      }
+    }
+    // 既知の呼び出し面が実際に走査できていること (空振り防止)。
+    expect(seen.length).toBeGreaterThanOrEqual(10)
+    expect(seen.some(s => s.endsWith(': 20'))).toBe(true)
+    expect(seen.some(s => s.endsWith(': OPERABLE_FONT_SIZE_PX'))).toBe(true)
   })
 })

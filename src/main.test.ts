@@ -16,7 +16,6 @@ import { describe, expect, it } from 'vitest'
 import { isFooterVisibleForScene } from './lib/visit-counter'
 import { problemPanelModeFor } from './lib/problemPanel'
 import { boardVisibilityForScene } from './scenes/resultOverlay'
-import { versusScoreAttackDetailText } from './game/scoreDisplay'
 
 const modules = import.meta.glob<string>('./**/*.ts', {
   query: '?raw',
@@ -940,7 +939,7 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     )
   })
 
-  it('P169-MN-06 [S]: 問題終了は棋譜記録 (makeProblemKifu + serializeProblemKifu) と手数 detailText へ配線される', () => {
+  it('P169-MN-06 [S]: 問題終了は棋譜記録 (makeProblemKifu + serializeProblemKifu) と情報ブロック (info) へ配線される', () => {
     const singleEnd = functionBody(
       mainSource,
       'gameScene.onProblemEnd = (outcome): void =>'
@@ -948,11 +947,17 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     expect(singleEnd).toContain(
       "recordProblemKifu('single', gameScene.board.getLockedMoves(), outcome)"
     )
-    // Issue #203: detailText は辞書経由の呼び出し形で固定する
-    // (ja のリテラル文言そのものは i18n.test.ts の I18N-04 が固定)。
-    expect(singleEnd).toContain("detailText: t('problemDetail', {")
+    // Issue #228: スラッシュ複合行 (detailText) は廃止され、手数・
+    // スコア・経過時間は情報ブロックの構造化データとして渡す。
+    expect(singleEnd).toContain('info: {')
     expect(singleEnd).toContain('moves: outcome.movesUsed')
     expect(singleEnd).toContain('score: outcome.score')
+    expect(singleEnd).toContain(
+      'elapsedMs: gameScene.getState()?.elapsedMs ?? null'
+    )
+    expect(singleEnd).not.toContain('detailText')
+    // detailText の配線は main.ts のどこにも残っていない。
+    expect(mainCode).not.toContain('detailText:')
 
     const record = functionBody(
       mainSource,
@@ -1061,48 +1066,59 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     expect(problemBranch).not.toContain('buildStateFromCurrentPuzzle')
   })
 
-  it('P169-MN-12 [S]: 対戦問題の成功は TimeAttackWin 経由でも手数 detailText + 棋譜で表示される (レビュー SHOULD: #172 由来の表示欠落)', () => {
+  it('P169-MN-12 [S]: 対戦問題の成功は TimeAttackWin 経由でも情報ブロック (versusResultInfo) + 棋譜で表示される (レビュー SHOULD: #172 由来の表示欠落)', () => {
     // VersusScene.handleProblemEnd は問題成功を handleTimeAttackWin へ
     // 流し、そちらは onP*Win より onP*TimeAttackWin を優先する。よって
-    // 問題の detailText は TimeAttackWin 側にも無ければ結果に出ない
+    // 問題の情報ブロック配線は TimeAttackWin 側にも無ければ結果に出ない
     // (失敗経路の onP*Win 側だけでは不十分)。
     const p1 = functionBody(mainSource, 'onP1TimeAttackWin: (outcome) =>')
     expect(p1).toContain("versusScene.finishKifu(0, 'timeAttack')")
     expect(p1).toContain('outcome ?? lastProblemOutcome')
-    expect(p1).toContain('if (problemOutcome !== null)')
-    // Issue #203: detailText は辞書経由の呼び出し形で固定する
-    // (ja のリテラル文言そのものは i18n.test.ts の I18N-04 が固定)。
-    expect(p1).toContain("detailText: t('problemDetail', {")
-    expect(p1).toContain('moves: problemOutcome.movesUsed')
-    expect(p1).toContain('score: problemOutcome.score')
+    // Issue #228: detailText ではなく versusResultInfo 経由で両者の
+    // TIME / SCORE / MOVES を渡し、決着側の手数 / スコアは
+    // versusResultInfo 内で outcome が上書きする。
+    expect(p1).toContain('info: versusResultInfo(problemOutcome, 0)')
     expect(p1).toContain("kind: 'win'")
-    // 問題でない通常のタイムアタックは従来通り経過時間表示のまま。
-    expect(p1).toContain('elapsedMs: versusScene.p1.getState()?.elapsedMs ?? 0')
-    expect(p1.indexOf('detailText:')).toBeLessThan(p1.indexOf('elapsedMs:'))
+    expect(p1).not.toContain('detailText')
 
     const p2 = functionBody(mainSource, 'onP2TimeAttackWin: (outcome) =>')
     expect(p2).toContain("versusScene.finishKifu(1, 'timeAttack')")
     expect(p2).toContain('outcome ?? lastProblemOutcome')
-    expect(p2).toContain('if (problemOutcome !== null)')
-    expect(p2).toContain("detailText: t('problemDetail', {")
-    expect(p2).toContain('moves: problemOutcome.movesUsed')
-    expect(p2).toContain('score: problemOutcome.score')
+    expect(p2).toContain('info: versusResultInfo(problemOutcome, 1)')
     expect(p2).toContain("kind: 'lose'")
-    expect(p2).toContain('elapsedMs: versusScene.p2.getState()?.elapsedMs ?? 0')
-    expect(p2.indexOf('detailText:')).toBeLessThan(p2.indexOf('elapsedMs:'))
+    expect(p2).not.toContain('detailText')
   })
 
-  it('P200-MN-01 [REG]: 対戦問題の M1 捕捉は onP1Win / onP2Win でも決着側 outcome を優先し、問題分岐を持つ', () => {
+  it('P200-MN-01 [REG]: 対戦問題の M1 捕捉は onP1Win / onP2Win でも決着側 outcome を優先し、versusResultInfo の上書きで反映される', () => {
     // P169-MN-12 が TimeAttackWin 側で固定した captured-outcome の形
     // (Issue #200 レビュー M1) が、通常の Win ハンドラ側にも同じく
     // あることを固定する (ラウンド2 レビュー NIT-1)。
     const p1 = functionBody(mainSource, 'onP1Win: (outcome) =>')
     expect(p1).toContain('outcome ?? lastProblemOutcome')
-    expect(p1).toContain('if (problemOutcome !== null)')
+    expect(p1).toContain('info: versusResultInfo(problemOutcome, 0)')
 
     const p2 = functionBody(mainSource, 'onP2Win: (outcome) =>')
     expect(p2).toContain('outcome ?? lastProblemOutcome')
-    expect(p2).toContain('if (problemOutcome !== null)')
+    expect(p2).toContain('info: versusResultInfo(problemOutcome, 1)')
+
+    // versusResultInfo 本体 (N12): 2 プレイヤー分を同じ形で組み立て、
+    // 問題由来の決着では勝者エントリの score / moves だけを outcome で
+    // 上書きし、elapsedMs は盤面側の値を保持する。
+    const infoStart = mainSource.indexOf('function versusResultInfo(')
+    expect(infoStart).toBeGreaterThanOrEqual(0)
+    const infoBody = mainSource.slice(infoStart, infoStart + 1200)
+    expect(infoBody).toContain('const players: ResultInfoEntry[]')
+    expect(infoBody).toContain('board.getMovesUsed()')
+    expect(infoBody).toContain('versusScene.p1')
+    expect(infoBody).toContain('versusScene.p2')
+    expect(infoBody).toContain('if (problemOutcome !== null)')
+    expect(infoBody).toContain('players[winnerIndex] = {')
+    expect(infoBody).toContain(
+      'elapsedMs: players[winnerIndex].elapsedMs'
+    )
+    expect(infoBody).toContain('score: problemOutcome.score')
+    expect(infoBody).toContain('moves: problemOutcome.movesUsed')
+    expect(infoBody).toContain('return { players }')
   })
 
   it('P200-MN-02 [S]: パネルの getGoalLabel は problemGoalLabelKey で辞書キーを決め、t(label.key, label.params) で文言を引く', () => {
@@ -1315,63 +1331,67 @@ describe('main.ts の手数リザルト配線 (Issue #176)', () => {
     return source.slice(start, end)
   }
 
-  it('M176-S01: 対戦スコアアタックの勝敗 (onP1Win / onP2Win の通常分岐) は両者の手数を detailText で併記する', () => {
+  it('M176-S01: 対戦の勝敗 (onP1Win / onP2Win) は両者の手数を情報ブロック (versusResultInfo) で渡す', () => {
     const p1Win = section(mainSource, 'onP1Win: (outcome) => {', 'onP2Win: (outcome) => {')
     const p2Win = section(mainSource, 'onP2Win: (outcome) => {', 'onKifuRecord')
-    for (const handler of [p1Win, p2Win]) {
-      // 問題分岐 (lastProblemOutcome) でもタイムアタック分岐でもない
-      // 通常分岐の showResult が、両者の手数を併記した detailText を
-      // 純粋ヘルパー経由で渡す (レビュー N3)。
-      expect(handler).toContain('showResult({')
-      expect(handler).toContain('detailText: versusScoreAttackDetailText(')
-      expect(handler).toContain('versusScene.p1.getMovesUsed()')
-      expect(handler).toContain('versusScene.p2.getMovesUsed()')
+    // Issue #228: 両者の手数の併記はスラッシュ複合行 (detailText) では
+    // なく、プレイヤーごとの情報ブロックとして渡す。
+    expect(p1Win).toContain('showResult({')
+    expect(p1Win).toContain('info: versusResultInfo(problemOutcome, 0)')
+    expect(p1Win).not.toContain('detailText')
+    expect(p2Win).toContain('showResult({')
+    expect(p2Win).toContain('info: versusResultInfo(problemOutcome, 1)')
+    expect(p2Win).not.toContain('detailText')
+    // 両者の手数は versusResultInfo が各盤面の getMovesUsed から取る。
+    const infoStart = mainSource.indexOf('function versusResultInfo(')
+    const infoBody = mainSource.slice(infoStart, infoStart + 1200)
+    expect(infoBody).toContain('moves: board.getMovesUsed()')
+    // detailText の配線は main.ts 全体に残っていない。
+    expect(mainCode).not.toContain('detailText:')
+    expect(mainCode).not.toContain('versusScoreAttackDetailText(')
+  })
+
+  it('M176-S01b: 廃止された versusScoreAttackDetailText と複合行の辞書キー (versusMovesDetail / problemDetail / replayStep / replayInitialStep) は src の本番ソース全体に存在しない (Issue #228 レビュー修正: 不在の固定)', () => {
+    for (const [path, code] of Object.entries(sources)) {
+      expect(code, path).not.toContain('versusScoreAttackDetailText')
+      expect(code, path).not.toContain('versusMovesDetail')
+      expect(code, path).not.toContain('problemDetail')
+      expect(code, path).not.toContain('replayInitialStep')
+      expect(code, path).not.toContain('replayStep')
     }
-    // ヘルパー呼び出しは両ハンドラに 1 回ずつだけ現れる。
-    expect(mainSource.split('versusScoreAttackDetailText(')).toHaveLength(3)
-    expect(mainSource).toContain(
-      "import { versusScoreAttackDetailText } from './game/scoreDisplay'"
-    )
   })
 
-  it('M176-S01b: versusScoreAttackDetailText は与えた手数から正確な併記文字列を作る (0 を含む)', () => {
-    expect(versusScoreAttackDetailText(0, 0)).toBe('P1: 0 手 / P2: 0 手')
-    expect(versusScoreAttackDetailText(7, 12)).toBe('P1: 7 手 / P2: 12 手')
-    expect(versusScoreAttackDetailText(1, 0)).toBe('P1: 1 手 / P2: 0 手')
-    expect(versusScoreAttackDetailText(0, 3)).toBe('P1: 0 手 / P2: 3 手')
-  })
-
-  it('M176-S02: タイムアタックは勝者だけの手数を moves で渡し、シングルは board の手数、showResult は moves を ResultScene へ転送する', () => {
+  it('M176-S02: 手数は情報ブロック (info) で渡し、シングルは board の手数、showResult は info を ResultScene へ転送する', () => {
+    // 対戦: 両ハンドラとも versusResultInfo 経由で両者の手数を渡す
+    // (勝者だけの手数という形は Issue #228 で廃止)。
     const p1Win = section(mainSource, 'onP1Win: (outcome) => {', 'onP2Win: (outcome) => {')
-    expect(p1Win).toContain('moves: versusScene.p1.getMovesUsed()')
-    expect(p1Win).not.toContain('moves: versusScene.p2.getMovesUsed()')
-
+    expect(p1Win).toContain('info: versusResultInfo(problemOutcome, 0)')
     const p2Win = section(mainSource, 'onP2Win: (outcome) => {', 'onKifuRecord')
-    expect(p2Win).toContain('moves: versusScene.p2.getMovesUsed()')
-    expect(p2Win).not.toContain('moves: versusScene.p1.getMovesUsed()')
+    expect(p2Win).toContain('info: versusResultInfo(problemOutcome, 1)')
 
-    // シングル: onGameOver (両分岐) と onTimeAttackComplete が
-    // gameScene.board の手数を渡す (出現は合計 3 回)。
+    // シングル: onGameOver と onTimeAttackComplete が情報ブロックの
+    // 1 件エントリとして board の手数を渡す (出現は合計 2 回)。
     const onGameOver = section(
       mainSource,
       'gameScene.onGameOver = ',
       'gameScene.onTimeAttackComplete = '
     )
-    expect(
-      onGameOver.split('moves: gameScene.board.getMovesUsed()')
-    ).toHaveLength(3)
+    expect(onGameOver).toContain('info: {')
+    expect(onGameOver).toContain('moves: gameScene.board.getMovesUsed()')
     const onTimeAttack = section(
       mainSource,
       'gameScene.onTimeAttackComplete = ',
       'gameScene.onProblemEnd = '
     )
+    expect(onTimeAttack).toContain('info: {')
     expect(onTimeAttack).toContain('moves: gameScene.board.getMovesUsed()')
     expect(
       mainSource.split('moves: gameScene.board.getMovesUsed()')
-    ).toHaveLength(4)
+    ).toHaveLength(3)
 
-    // showResult は受け取った moves を ResultScene の options へ転送する
-    // (ResultScene 生成箇所までの区間で固定する)。
+    // showResult は受け取った info を ResultScene の options へ転送する
+    // (ResultScene 生成箇所までの区間で固定する)。旧来のスカラー
+    // (moves 等) の転送は互換経路として残る。
     const showResultHead = section(
       mainSource,
       'function showResult(opts: {',
@@ -1383,7 +1403,9 @@ describe('main.ts の手数リザルト配線 (Issue #176)', () => {
       'onRestart: () => {'
     )
     expect(showResultHead).toContain('moves?: number')
+    expect(showResultHead).toContain('info?: { players: ResultInfoEntry[] }')
     expect(construction).toContain('moves: opts.moves,')
+    expect(construction).toContain('info: opts.info,')
   })
 })
 

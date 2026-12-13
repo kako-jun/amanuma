@@ -59,15 +59,23 @@ describe('ReplayScene', () => {
 
 import type { KeyboardManager } from '../input/KeyboardManager'
 import { Text, type FederatedPointerEvent, type TextStyle } from 'pixi.js'
-import { CLICKABLE_FILL, CLICKABLE_FONT_FAMILY } from './clickableStyle'
+import {
+  CLICKABLE_FILL,
+  CLICKABLE_FONT_FAMILY,
+  OPERABLE_FONT_SIZE_PX,
+} from './clickableStyle'
+import { formatScoreDigits } from '../game/scoreDisplay'
 
 interface ReplayInternals {
-  stepLabel: Text
   boards: { getState(): unknown }[]
 }
 
 const internalsOf = (s: ReplayScene): ReplayInternals =>
   s as unknown as ReplayInternals
+
+/** プレーンテキストのステップ表示が残っていないことの確認用。 */
+const stepLabelOf = (s: ReplayScene): unknown =>
+  (s as unknown as { stepLabel?: unknown }).stepLabel
 
 /** onCommand を捕捉するだけのフェイク KeyboardManager。 */
 function fakeKeyboard() {
@@ -173,21 +181,65 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     scene.destroy()
   })
 
-  it('#72: ステップラベルがステップに追随し、各盤面へそのステップの局面が渡る', () => {
+  it('#72: ステップ表示はプレーンテキストではなくニキシー表示器が担い、手数・スコアがステップに追随する (Issue #228)', () => {
     const initial = stateWith(0)
     const after1 = stateWith(70)
     const after2 = stateWith(140)
     const scene = new ReplayScene({ onExit: vi.fn() })
     scene.setReplay([initial], [[after1], [after2]])
     const internals = internalsOf(scene)
-    expect(internals.stepLabel.text).toBe('初期局面 (0 / 2 手)')
+    // プレーンテキストのステップラベルは廃止された。
+    expect(stepLabelOf(scene)).toBeUndefined()
     expect(internals.boards[0].getState()).toBe(initial)
+    // 手数はライブ表示器と同じ N/M 形式でステップに追随する。
+    expect(scene.getNixieMovesString()).toBe('0/2')
+    expect(scene.getNixieScoreString()).toBe(formatScoreDigits(0))
     scene.stepForward()
-    expect(internals.stepLabel.text).toBe('1 手目 / 2 手')
+    expect(scene.getNixieMovesString()).toBe('1/2')
+    expect(scene.getNixieScoreString()).toBe(formatScoreDigits(70))
     expect(internals.boards[0].getState()).toBe(after1)
     scene.stepForward()
-    expect(internals.stepLabel.text).toBe('2 手目 / 2 手')
+    expect(scene.getNixieMovesString()).toBe('2/2')
+    expect(scene.getNixieScoreString()).toBe(formatScoreDigits(140))
     expect(internals.boards[0].getState()).toBe(after2)
+    scene.stepBack()
+    expect(scene.getNixieMovesString()).toBe('1/2')
+    // 自動送りでも手数表示が追随し、末尾で止まる。
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.getNixieMovesString()).toBe('2/2')
+    scene.update(REPLAY_STEP_INTERVAL_MS * 3)
+    expect(scene.getNixieMovesString()).toBe('2/2')
+    // どのステップでもステップラベル風のプレーンテキストは存在しない。
+    for (const txt of collectTexts(scene)) {
+      expect(txt.text).not.toMatch(/手目|初期局面|MOVE \d|START \(/)
+    }
+    scene.destroy()
+  })
+
+  it('#72: スナップショットが無いリプレイでは手数は上限なし形式 "000" になる', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], [])
+    expect(scene.stepCount).toBe(1)
+    expect(scene.getNixieMovesString()).toBe('000')
+    scene.destroy()
+  })
+
+  it('#72: シングルのニキシー表示器はライブと同じアンカー・帯フィットの位置に置かれる', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    const display = (
+      scene as unknown as {
+        singleDisplay: { x: number; y: number; unitWidth: number } | null
+      }
+    ).singleDisplay
+    expect(display).not.toBeNull()
+    const layout = singleLayout('landscape', 5 * CELL_SIZE, 10 * CELL_SIZE)
+    const anchor = scoreDisplayAnchor(VIEW_W, layout.boardX, layout.boardY)
+    expect(display!.x).toBeCloseTo(
+      layout.boardX - VIEW_W / 2 + anchor.x - display!.unitWidth,
+      6
+    )
+    expect(display!.y).toBeCloseTo(layout.boardY - VIEW_H / 2 + anchor.y, 6)
     scene.destroy()
   })
 
@@ -202,6 +254,34 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     const internals = internalsOf(scene)
     expect(internals.boards[0].getState()).toBe(p1b)
     expect(internals.boards[1].getState()).toBe(p2b)
+    scene.destroy()
+  })
+
+  it('#72: 対戦リプレイでは両プレイヤーのニキシー手数・スコアがステップに追随し、表示器は versusNixieLayout の位置に置かれる (Issue #228)', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay(
+      [stateWith(0), stateWith(5)],
+      [[stateWith(10), stateWith(20)]]
+    )
+    expect(scene.getNixieMovesString(0)).toBe('0/1')
+    expect(scene.getNixieMovesString(1)).toBe('0/1')
+    expect(scene.getNixieScoreString(1)).toBe(formatScoreDigits(5))
+    scene.stepForward()
+    expect(scene.getNixieMovesString(0)).toBe('1/1')
+    expect(scene.getNixieMovesString(1)).toBe('1/1')
+    expect(scene.getNixieScoreString(0)).toBe(formatScoreDigits(10))
+    expect(scene.getNixieScoreString(1)).toBe(formatScoreDigits(20))
+    const ints = scene as unknown as {
+      p1Display: { x: number; y: number } | null
+      p2Display: { x: number; y: number } | null
+      timeDisplay: { x: number; y: number } | null
+    }
+    const v = versusNixieLayout(5 * CELL_SIZE, 10 * CELL_SIZE)
+    expect(ints.p1Display!.x).toBeCloseTo(v.p1Score.x - VIEW_W / 2, 6)
+    expect(ints.p1Display!.y).toBeCloseTo(v.p1Score.y - VIEW_H / 2, 6)
+    expect(ints.p2Display!.x).toBeCloseTo(v.p2Score.x - VIEW_W / 2, 6)
+    expect(ints.timeDisplay!.x).toBeCloseTo(v.time.x - VIEW_W / 2, 6)
+    expect(ints.timeDisplay!.y).toBeCloseTo(v.time.y - VIEW_H / 2, 6)
     scene.destroy()
   })
 
@@ -271,12 +351,22 @@ describe('ReplayScene の終了ボタンスタイル (Issue #198、#199 で終�
     return internals.exitButton.text
   }
 
-  it('TC-198-RP-01: 終了ボタンは通常時に共有クリック可能スタイル (20px) で eventMode static / cursor pointer', () => {
+  it('TC-198-RP-01: 操作ボタンは全て通常時に共有クリック可能スタイル (OPERABLE_FONT_SIZE_PX) で eventMode static / cursor pointer、スタイル実体は 4 ボタンで共有される', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
     const exitText = exitTextOf(scene)
-    expectClickable(exitText.style, 20)
+    expectClickable(exitText.style, OPERABLE_FONT_SIZE_PX)
     expect(exitText.eventMode).toBe('static')
     expect(exitText.cursor).toBe('pointer')
+    // 4 ボタン全てが同じ base スタイル実体を使う (factory の共有)。
+    const ints = scene as unknown as {
+      prevButton: { text: Text }
+      playPauseButton: { text: Text }
+      nextButton: { text: Text }
+    }
+    for (const b of [ints.prevButton, ints.playPauseButton, ints.nextButton]) {
+      expect(b.text.style).toBe(exitText.style)
+      expectClickable(b.text.style, OPERABLE_FONT_SIZE_PX)
+    }
     scene.destroy()
   })
 
@@ -285,9 +375,9 @@ describe('ReplayScene の終了ボタンスタイル (Issue #198、#199 で終�
     const scene = new ReplayScene({ onExit })
     const exitText = exitTextOf(scene)
     exitText.emit('pointerover', {} as FederatedPointerEvent)
-    expectClickable(exitText.style, 20, true)
+    expectClickable(exitText.style, OPERABLE_FONT_SIZE_PX, true)
     exitText.emit('pointerout', {} as FederatedPointerEvent)
-    expectClickable(exitText.style, 20)
+    expectClickable(exitText.style, OPERABLE_FONT_SIZE_PX)
     exitText.emit('pointertap', {} as FederatedPointerEvent)
     expect(onExit).toHaveBeenCalledTimes(1)
     scene.destroy()
@@ -305,7 +395,15 @@ import type { BlockValue, QueuedPiece } from '../types/GameState'
 import { BoardRenderer } from './BoardRenderer'
 import { NextPanel } from './NextPanel'
 import { PlayerBoard } from './PlayerBoard'
-import { singleLayout, versusLayout, VIEW_H, VIEW_W } from './layout'
+import {
+  replayControlsStack,
+  scoreDisplayAnchor,
+  singleLayout,
+  versusLayout,
+  versusNixieLayout,
+  VIEW_H,
+  VIEW_W,
+} from './layout'
 
 interface Replay199Internals {
   boards: PlayerBoard[]
@@ -482,17 +580,17 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
     scene.destroy()
   })
 
-  it('C19: 操作テキストは 4 種が各 1 つだけあり、全て eventMode=static・anchor (1, 0.5) で hitArea が右端アンカーから左へスロット全体 (幅 = スロット幅、高さ 48)', () => {
+  it('C19: 操作テキストは 4 種が各 1 つだけあり、全て eventMode=static・anchor (1, 0.5) で hitArea が右端アンカーから左へスロット全体 (幅 = スロット幅、高さ 60 = 行ピッチ)', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
     const texts = collectTexts(scene)
     // ラベル → スロット幅 (ReplayScene の makeButton 呼び出しと対応。
-    // 終了ボタンは英語ラベルの収まりのため 160)。
+    // 終了ボタンは英語ラベル (50px で約 340px) の収まりのため 400)。
     const slotWidths: Record<string, number> = {
-      前へ: 96,
-      一時停止: 128,
-      次へ: 96,
-      タイトルへ: 160,
+      前へ: 140,
+      一時停止: 240,
+      次へ: 140,
+      タイトルへ: 400,
     }
     for (const label of CONTROL_LABELS) {
       const matches = texts.filter(t => t.text === label)
@@ -511,19 +609,19 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
       expect(hitArea, `label "${label}"`).not.toBeNull()
       // 判定矩形は右端 (ローカル 0) から左へスロット幅ぶん張る。
       expect(hitArea!.x).toBe(-slotW)
-      expect(hitArea!.y).toBe(-24)
+      expect(hitArea!.y).toBe(-30)
       expect(hitArea!.width).toBe(slotW)
-      expect(hitArea!.height).toBe(48)
+      expect(hitArea!.height).toBe(60)
       expect(hitArea!.contains(-1, 0)).toBe(true)
       // 注: Pixi の Rectangle.contains は右端排他のため、右端ちょうど
       // (0, 0) は含まれない (仕様表の (0,0)=true とは異なる実装実挙動。
       // 最終報告で矛盾として明記する)。
       expect(hitArea!.contains(0, 0)).toBe(false)
       expect(hitArea!.contains(1, 0)).toBe(false)
-      expect(hitArea!.contains(-slotW + 1, -23)).toBe(true)
+      expect(hitArea!.contains(-slotW + 1, -29)).toBe(true)
       expect(hitArea!.contains(-slotW - 1, 0)).toBe(false)
-      expect(hitArea!.contains(-slotW / 2, 25)).toBe(false)
-      expect(hitArea!.contains(-slotW / 2, -25)).toBe(false)
+      expect(hitArea!.contains(-slotW / 2, 31)).toBe(false)
+      expect(hitArea!.contains(-slotW / 2, -31)).toBe(false)
     }
     scene.destroy()
   })
@@ -703,7 +801,6 @@ describe('ReplayScene の対戦リプレイ (Issue #199, 観点 F)', () => {
 // ----------------------------------------------------------------------
 
 interface Replay203Internals {
-  stepLabel: Text
   prevButton: { text: Text }
   playPauseButton: { text: Text }
   nextButton: { text: Text }
@@ -743,17 +840,20 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.exitButton.text.text).toBe('BACK TO TITLE')
   })
 
-  it('T203-P-02: en ではステップラベルが START (0 / 2 MOVES) → MOVE 1 / 2 と進む', () => {
+  it('T203-P-02: en でもニキシー手数表示は言語に依存せず N/M 形式で進み、ステップラベルのプレーンテキストは存在しない', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const scene = makeScene()
     scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
-    const internals = internals203Of(scene)
-    expect(internals.stepLabel.text).toBe('START (0 / 2 MOVES)')
+    expect(stepLabelOf(scene)).toBeUndefined()
+    expect(scene.getNixieMovesString()).toBe('0/2')
     scene.stepForward()
-    expect(internals.stepLabel.text).toBe('MOVE 1 / 2')
+    expect(scene.getNixieMovesString()).toBe('1/2')
+    for (const txt of collectTexts(scene)) {
+      expect(txt.text).not.toMatch(/START \(|MOVE \d/)
+    }
   })
 
-  it('T203-P-03: 言語変更は同じ個体の操作ボタン・ステップラベルへその場で効き、destroy 後は例外なく文言も変わらない', () => {
+  it('T203-P-03: 言語変更は同じ個体の操作ボタンへその場で効き、ニキシー手数表示は言語で変わらず、destroy 後は例外なく文言も変わらない', () => {
     const scene = makeScene()
     scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
     const internals = internals203Of(scene)
@@ -761,21 +861,23 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.playPauseButton.text.text).toBe('一時停止')
     expect(internals.nextButton.text.text).toBe('次へ')
     expect(internals.exitButton.text.text).toBe('タイトルへ')
-    expect(internals.stepLabel.text).toBe('初期局面 (0 / 2 手)')
+    expect(stepLabelOf(scene)).toBeUndefined()
+    expect(scene.getNixieMovesString()).toBe('0/2')
 
     setLanguage('en')
     expect(internals.prevButton.text.text).toBe('PREV')
     expect(internals.playPauseButton.text.text).toBe('PAUSE')
     expect(internals.nextButton.text.text).toBe('NEXT')
     expect(internals.exitButton.text.text).toBe('BACK TO TITLE')
-    expect(internals.stepLabel.text).toBe('START (0 / 2 MOVES)')
+    // ニキシー表示は言語非依存 (数字グリフのみ)。
+    expect(scene.getNixieMovesString()).toBe('0/2')
 
     setLanguage('ja')
     expect(internals.prevButton.text.text).toBe('前へ')
     expect(internals.playPauseButton.text.text).toBe('一時停止')
     expect(internals.nextButton.text.text).toBe('次へ')
     expect(internals.exitButton.text.text).toBe('タイトルへ')
-    expect(internals.stepLabel.text).toBe('初期局面 (0 / 2 手)')
+    expect(scene.getNixieMovesString()).toBe('0/2')
 
     // destroy 後は購読解除済み: setLanguage は例外なく、破棄済み
     // シーンの文言も変わらない。
@@ -819,7 +921,7 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
     return scene
   }
 
-  it('P226-RP-19: 操作スタックは全コンテナ x=392・y=[129,177,225,273] (上→下: 前へ/一時停止・再生/次へ/タイトルへ)、最下行下端 297・最上行上端 105、判定左端は [296,264,296,232]', () => {
+  it('P226-RP-19: 操作スタックは全コンテナ x=392・y=[87,147,207,267] (replayControlsStack の導出通り、上→下: 前へ/一時停止・再生/次へ/タイトルへ)、最下行下端 297・最上行上端 57、判定左端は [252,152,252,-8]', () => {
     const scene = makeReplay()
     const ints = rInts(scene)
     const buttons = [
@@ -828,21 +930,24 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
       ints.nextButton,
       ints.exitButton,
     ]
-    expect(buttons.map(b => b.slotWidthPx)).toEqual([96, 128, 96, 160])
+    expect(buttons.map(b => b.slotWidthPx)).toEqual([140, 240, 140, 400])
     expect(buttons.map(b => b.text.text)).toEqual([
       '前へ',
       '一時停止',
       '次へ',
       'タイトルへ',
     ])
-    for (const b of buttons) expect(b.container.x).toBe(392)
-    expect(buttons.map(b => b.container.y)).toEqual([129, 177, 225, 273])
-    // 最下行の下端 = 273 + 24 = 297、最上行の上端 = 129 − 24 = 105。
-    expect(buttons[3].container.y + 24).toBe(297)
-    expect(buttons[0].container.y - 24).toBe(105)
+    const stack = replayControlsStack(VIEW_W, VIEW_H, 60, 4)
+    for (const b of buttons) expect(b.container.x).toBe(stack.rightX)
+    expect(stack.rightX).toBe(392)
+    expect(buttons.map(b => b.container.y)).toEqual(stack.rowCenterYs)
+    expect(stack.rowCenterYs).toEqual([87, 147, 207, 267])
+    // 最下行の下端 = 267 + 30 = 297、最上行の上端 = 87 − 30 = 57。
+    expect(buttons[3].container.y + 30).toBe(297)
+    expect(buttons[0].container.y - 30).toBe(57)
     // 判定左端 (グローバル) = 392 − スロット幅。
     expect(buttons.map(b => b.container.x - b.slotWidthPx)).toEqual([
-      296, 264, 296, 232,
+      252, 152, 252, -8,
     ])
   })
 
@@ -858,7 +963,7 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
         ints.nextButton,
         ints.exitButton,
       ].map(b => b.slotWidthPx)
-    ).toEqual([96, 128, 96, 160])
+    ).toEqual([140, 240, 140, 400])
     for (const b of [
       ints.prevButton,
       ints.playPauseButton,
@@ -874,12 +979,12 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
         ints.nextButton,
         ints.exitButton,
       ].map(b => b.container.y)
-    ).toEqual([129, 177, 225, 273])
+    ).toEqual([87, 147, 207, 267])
     expect(ints.exitButton.container.x).toBe(392)
-    expect(ints.exitButton.container.y).toBe(273)
+    expect(ints.exitButton.container.y).toBe(267)
   })
 
-  it('N226-RP-02: シーンのスタック幾何は全コンテナ x=392、y=[129,177,225,273] を表示順に持ち、y の重複がなく anchor は (1, 0.5)', () => {
+  it('N226-RP-02: シーンのスタック幾何は全コンテナ x=392、y=[87,147,207,267] を表示順に持ち、y の重複がなく anchor は (1, 0.5)', () => {
     const scene = makeReplay()
     const ints = rInts(scene)
     const buttons = [
@@ -890,7 +995,7 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
     ]
     expect(buttons.map(b => b.container.x)).toEqual([392, 392, 392, 392])
     const ys = buttons.map(b => b.container.y)
-    expect(ys).toEqual([129, 177, 225, 273])
+    expect(ys).toEqual([87, 147, 207, 267])
     expect(new Set(ys).size).toBe(4)
     for (const b of buttons) {
       expect(b.text.anchor.x).toBe(1)
@@ -898,7 +1003,7 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
     }
   })
 
-  it('N226-RP-03: リプレイ判定は右端ローカル 0 (グローバル 392)・左端 −slotW (グローバル 296/264/296/232)・高さ 48 で、縦に重なり・隙間なくタイルする', () => {
+  it('N226-RP-03: リプレイ判定は右端ローカル 0 (グローバル 392)・左端 −slotW (グローバル 252/152/252/-8)・高さ 60 で、縦に重なり・隙間なくタイルする', () => {
     const scene = makeReplay()
     const ints = rInts(scene)
     const buttons = [
@@ -907,7 +1012,7 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
       ints.nextButton,
       ints.exitButton,
     ]
-    const expectedLefts = [296, 264, 296, 232]
+    const expectedLefts = [252, 152, 252, -8]
     buttons.forEach((b, i) => {
       const hit = b.text.hitArea as unknown as {
         x: number
@@ -919,13 +1024,13 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
       expect(b.container.x + hit.x + hit.width).toBe(392)
       expect(hit.x).toBe(-b.slotWidthPx)
       expect(b.container.x + hit.x).toBe(expectedLefts[i])
-      expect(hit.height).toBe(48)
-      expect(hit.y).toBe(-24)
+      expect(hit.height).toBe(60)
+      expect(hit.y).toBe(-30)
     })
     // 縦タイル: 上の行の下端 = 下の行の上端。
     for (let i = 1; i < buttons.length; i++) {
-      expect(buttons[i - 1].container.y + 24).toBe(
-        buttons[i].container.y - 24
+      expect(buttons[i - 1].container.y + 30).toBe(
+        buttons[i].container.y - 30
       )
     }
   })

@@ -56,6 +56,16 @@ import titleMenuEnSingleUrl from './title-menu-en-single.png'
 import titleMenuEnVersusUrl from './title-menu-en-versus.png'
 import titleMenuEnProblemUrl from './title-menu-en-problem.png'
 import titleMenuEnOptionsUrl from './title-menu-en-options.png'
+import menuSetupJaStartUrl from './menu-setup-ja-start.png'
+import menuSetupEnStartUrl from './menu-setup-en-start.png'
+import menuResultJaRetryUrl from './menu-result-ja-retry.png'
+import menuResultJaTitleUrl from './menu-result-ja-title.png'
+import menuResultJaYamlUrl from './menu-result-ja-yaml.png'
+import menuResultJaReplayUrl from './menu-result-ja-replay.png'
+import menuResultEnRetryUrl from './menu-result-en-retry.png'
+import menuResultEnTitleUrl from './menu-result-en-title.png'
+import menuResultEnYamlUrl from './menu-result-en-yaml.png'
+import menuResultEnReplayUrl from './menu-result-en-replay.png'
 import resultHeadingJaGameoverUrl from './result-heading-ja-gameover.png'
 import resultHeadingJaClearedUrl from './result-heading-ja-cleared.png'
 import resultHeadingJaWinUrl from './result-heading-ja-win.png'
@@ -312,6 +322,37 @@ const TITLE_MENU_URLS: Record<Language, Record<TitleMenuKind, string>> = {
 }
 
 /**
+ * 選択段「はじめる」の画像 (Issue #228)。メイン段と同じ MENU スタイル
+ * (`tools/make-title-assets.py` の SETUP_ITEMS)。
+ */
+const SETUP_START_URLS: Record<Language, string> = {
+  ja: menuSetupJaStartUrl,
+  en: menuSetupEnStartUrl,
+}
+
+/** リザルト操作行の種別 (Issue #228)。 */
+export type ResultRowKind = 'retry' | 'title' | 'yaml' | 'replay'
+
+/**
+ * リザルト操作行の画像 (Issue #228)。メイン段と同じ MENU スタイル
+ * (`tools/make-title-assets.py` の RESULT_ITEMS)。
+ */
+const RESULT_ROW_URLS: Record<Language, Record<ResultRowKind, string>> = {
+  ja: {
+    retry: menuResultJaRetryUrl,
+    title: menuResultJaTitleUrl,
+    yaml: menuResultJaYamlUrl,
+    replay: menuResultJaReplayUrl,
+  },
+  en: {
+    retry: menuResultEnRetryUrl,
+    title: menuResultEnTitleUrl,
+    yaml: menuResultEnYamlUrl,
+    replay: menuResultEnReplayUrl,
+  },
+}
+
+/**
  * 背景プレートの向き (Issue #111)。ビューの向き (縦長 = portrait、
  * それ以外 = landscape、`layoutModeForWindow` と同じ規則) で
  * タイトル / ゲーム盤面の背景プレートと屈折用テクスチャを切り替える。
@@ -338,6 +379,17 @@ const resultHeadingTextures: Record<
 > = {
   ja: { gameover: null, cleared: null, win: null, lose: null },
   en: { gameover: null, cleared: null, win: null, lose: null },
+}
+const setupStartTextures: Record<Language, Texture | null> = {
+  ja: null,
+  en: null,
+}
+const resultRowTextures: Record<
+  Language,
+  Record<ResultRowKind, Texture | null>
+> = {
+  ja: { retry: null, title: null, yaml: null, replay: null },
+  en: { retry: null, title: null, yaml: null, replay: null },
 }
 let causticsTexture: Texture | null = null
 let featherTexture: Texture | null = null
@@ -642,6 +694,26 @@ export async function loadPlates(): Promise<void> {
         headingTextures[langIndex * headingKinds.length + kindIndex]
     })
   })
+  // 選択段「はじめる」/ リザルト操作行の画像 (Issue #228): メイン段と
+  // 同じ MENU スタイルの生成画像。こちらもアセット単位で独立に読む。
+  const setupStartLoaded = await Promise.all(
+    titleLangs.map(lang => loadOrNull(SETUP_START_URLS[lang]))
+  )
+  titleLangs.forEach((lang, i) => {
+    setupStartTextures[lang] = setupStartLoaded[i]
+  })
+  const resultRowKinds = ['retry', 'title', 'yaml', 'replay'] as const
+  const resultRowLoaded = await Promise.all(
+    titleLangs.flatMap(lang =>
+      resultRowKinds.map(kind => loadOrNull(RESULT_ROW_URLS[lang][kind]))
+    )
+  )
+  titleLangs.forEach((lang, langIndex) => {
+    resultRowKinds.forEach((kind, kindIndex) => {
+      resultRowTextures[lang][kind] =
+        resultRowLoaded[langIndex * resultRowKinds.length + kindIndex]
+    })
+  })
   if (causticsTexture) {
     // コースティクスは TilingSprite で流すため繰り返しを許可する。
     causticsTexture.source.wrapMode = 'repeat'
@@ -727,6 +799,26 @@ export function getResultHeadingTexture(
   kind: ResultHeadingKind
 ): Texture | null {
   return resultHeadingTextures[lang][kind]
+}
+
+/**
+ * 選択段「はじめる」の画像 (Issue #228)。
+ * 言語で 1 点。未読み込み時は null (TitleScene はテキストへ倒す)。
+ */
+export function getSetupStartTexture(lang: Language): Texture | null {
+  return setupStartTextures[lang]
+}
+
+/**
+ * リザルト操作行の画像 (Issue #228)。
+ * 言語 × 行種別で 1 点。未読み込み時は null
+ * (ResultScene はテキスト行へフォールバックする)。
+ */
+export function getResultRowTexture(
+  lang: Language,
+  kind: ResultRowKind
+): Texture | null {
+  return resultRowTextures[lang][kind]
 }
 
 export function getCausticsTexture(): Texture | null {

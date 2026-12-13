@@ -105,7 +105,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: 320px;
+  /* Issue #228: 50px ボタン (「貼り付けで開始」≈300px) が
+     1 行に収まるよう、フォームの最大幅を 420px へ広げた。 */
+  max-width: 420px;
   font-family: 'Inter', system-ui, sans-serif;
   font-size: 14px;
   color: #fff;
@@ -122,6 +124,15 @@ body {
 }
 .problem-panel__label {
   min-width: 5em;
+  /* Issue #228 最終掃討: フィールドラベルは操作要素ではないが、
+     素の Inter のまま残さず、共有ゴシック書体 + 太字 + 小さな
+     グローで「フォーム/状態テキスト」の系統に寄せる。入力欄の
+     中身 (機能テキスト) は従来通り Inter のまま。 */
+  font-family:
+    'Noto Sans CJK JP', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI',
+    'Yu Gothic', sans-serif;
+  font-weight: 700;
+  text-shadow: 0 0 1.53px rgba(165, 232, 250, 0.6);
 }
 .problem-panel__select {
   background: rgba(15, 15, 26, 0.85);
@@ -154,8 +165,13 @@ body {
 /* Issue #198: src/scenes/clickableStyle.ts の共有スタイルの CSS 等価。
    枠・塗りを持たない素のグロー文字とし、padding はクリック領域の
    確保のためだけに残す (見た目には出ない)。グローの blur は
-   キャンバス版と同じ式 (フォントサイズ × 14/128、hover は 2 倍) で
-   14px に対して通常時 ≈1.53px / hover ≈3.06px、alpha は通常時 0.6 /
+   キャンバス版と同じ式 (フォントサイズ × 14/128、hover は 2 倍)。
+   Issue #228: ボタンのフォントサイズはキャンバスの操作要素と同一の
+   50px (OPERABLE_FONT_SIZE_PX) に統一した。DOM は CSS px で直接
+   指定できるため、キャンバスがビュー幅 = CSS 幅で表示される
+   ビューポート (スケール 1) では DOM 50px = 論理 50px として
+   対応する (対応の前提は DESIGN.md §3 に記録)。blur は 50px に
+   対して通常時 ≈5.47px / hover ≈10.94px、alpha は通常時 0.6 /
    hover 0.95 とし、単一のシャドウで印象を揃える。 */
 .problem-panel__button {
   background: transparent;
@@ -165,31 +181,44 @@ body {
   font-family:
     'Noto Sans CJK JP', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI',
     'Yu Gothic', sans-serif;
-  font-size: 14px;
+  font-size: 50px;
   font-weight: 700;
-  text-shadow: 0 0 1.53px rgba(165, 232, 250, 0.6);
+  text-shadow: 0 0 5.47px rgba(165, 232, 250, 0.6);
   cursor: pointer;
 }
 .problem-panel__button:hover {
-  text-shadow: 0 0 3.06px rgba(165, 232, 250, 0.95);
+  text-shadow: 0 0 10.94px rgba(165, 232, 250, 0.95);
+}
+.problem-panel__value {
+  /* Issue #228 最終掃討: 人数表示の値もフォームテキストの系統へ。 */
+  font-family:
+    'Noto Sans CJK JP', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI',
+    'Yu Gothic', sans-serif;
+  font-weight: 700;
+  text-shadow: 0 0 1.53px rgba(165, 232, 250, 0.6);
 }
 .problem-panel__seed,
 .problem-panel__goal {
   font-variant-numeric: tabular-nums;
+  /* Issue #228 最終掃討: シード / 目標 / 検証済み表示もフォーム
+     テキストの系統 (共有ゴシック・太字・小さなグロー) に寄せる。
+     中身の文字列そのものは機能テキストとして不変。 */
+  font-family:
+    'Noto Sans CJK JP', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI',
+    'Yu Gothic', sans-serif;
+  font-weight: 700;
+  text-shadow: 0 0 1.53px rgba(165, 232, 250, 0.6);
 }
 
 /* ゲームモード (Issue #209): ベースの .problem-panel が両モード共通の
    右下アンカーを担う ('problem' モードも右下で bottom 40px、Issue #224)。
    --game はその上書きとして、bottom を 12px に戻し、内容も右寄せの
    細い列にする (タイトル画面メニューの右下配置と同じ流儀)。
-   幅は max-width min(100px, 24vw) に抑える: パネルはウィンドウ右下に固定されるため、
-   幅が内容で広がると左端が盤面グリッドへ食い込む。標準ビュー寸法
-   (縦持ち 420×740 / 対戦 800×650) では 100px のとき左端は縦持ちで
-   308px 以上 (グリッド右端 304px を 4px クリア)、対戦で 688px 以上
-   (P2 グリッド右端 662px をクリア) になる。24vw の上限はそれより狭い
-   縦持ちウィンドウでもパネルをグリッドの外に保つためのもので、対戦では
-   標準ビューより狭いウィンドウでパネルは実質レターボックス帯に収まり、
-   ビューに近いアスペクト比では理論上数 px の食い込みがあり得る。 */
+   Issue #228: ボタンはゲームモードでも 50px のまま (小さくしない)。
+   従来の max-width min(100px, 24vw) と ellipsis は 50px のボタンを
+   切り捨ててしまうため撤去した。その結果、ゲームモードのパネルは
+   ボタン幅ぶん左へ広がり、標準ビューでは盤面右下へ重なり得る
+   (縮小・切り捨てで回避しない、Issue #228 の報告事項)。 */
 .problem-panel--game {
   left: auto;
   top: auto;
@@ -198,18 +227,15 @@ body {
   /* 'problem' モードの bottom (40px) を 'game' モードでは従来値へ戻す */
   align-items: flex-end;
   text-align: right;
-  max-width: min(100px, 24vw);
+  max-width: none;
 }
 .problem-panel--game .problem-panel__section {
   align-items: flex-end;
 }
 .problem-panel--game .problem-panel__button {
-  font-size: 12px;
+  /* Issue #228: ゲームモードでも 50px を維持し、切り捨てない。 */
   padding: 4px 6px;
   white-space: nowrap;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .problem-panel--game .problem-panel__seed {
   max-width: 100%;

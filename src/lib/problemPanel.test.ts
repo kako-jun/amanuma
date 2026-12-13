@@ -9,6 +9,12 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { initProblemPanel } from './problemPanel'
+import {
+  CLICKABLE_GLOW_ALPHA,
+  CLICKABLE_GLOW_BLUR_RATIO,
+  CLICKABLE_HOVER_GLOW_ALPHA,
+  OPERABLE_FONT_SIZE_PX,
+} from '../scenes/clickableStyle'
 
 const modules = import.meta.glob<string>('./**/*.ts', {
   query: '?raw',
@@ -176,17 +182,22 @@ describe('problemPanel 配置の静的ガード (Issue #209)', () => {
     expect(block).toContain('text-align: right')
   })
 
-  it('P209-CSS-01b [S]: .problem-panel--game は幅 100px に抑え、ボタンとシード表示がはみ出さない', () => {
-    expect(cssBlock('.problem-panel--game')).toContain(
-      'max-width: min(100px, 24vw)'
-    )
+  it('P209-CSS-01b [S]: .problem-panel--game は Issue #228 で幅キャップと切り捨てを撤去し (ボタンは 50px のまま縮小しない)、シード表示の ellipsis だけを残す', () => {
+    // パネル自体: キャップは撤去され max-width: none。
+    const game = cssBlock('.problem-panel--game')
+    expect(game).toContain('max-width: none')
+    // コメント (撤去の経緯説明) を除いた実ルール内に旧キャップは無い。
+    const rulesOnly = css.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(rulesOnly).not.toContain('min(100px, 24vw)')
+    // ボタン: font-size の上書き (縮小) も切り捨ても無い。
     const button = cssBlock('.problem-panel--game .problem-panel__button')
-    expect(button).toContain('font-size: 12px')
     expect(button).toContain('padding: 4px 6px')
     expect(button).toContain('white-space: nowrap')
-    expect(button).toContain('max-width: 100%')
-    expect(button).toContain('overflow: hidden')
-    expect(button).toContain('text-overflow: ellipsis')
+    expect(button).not.toContain('font-size')
+    expect(button).not.toContain('max-width')
+    expect(button).not.toContain('overflow')
+    expect(button).not.toContain('text-overflow')
+    // シードは読み取り専用の表示であり、ellipsis の 3 点セットは残る。
     const seed = cssBlock('.problem-panel--game .problem-panel__seed')
     expect(seed).toContain('max-width: 100%')
     expect(seed).toContain('white-space: nowrap')
@@ -249,24 +260,64 @@ describe('problemPanel のボタン CSS (Issue #198)', () => {
     return css.slice(open, close + 1).replace(/\s+/g, ' ')
   }
 
-  it('P198-LIB-01 [S]: .problem-panel__button は枠なしの共有クリック可能スタイル (太ゴシック・白・シアングロー)', () => {
+  it('P198-LIB-01 [S]: .problem-panel__button は枠なしの共有クリック可能スタイル (太ゴシック・白・シアングロー) で、サイズとグローは OPERABLE_FONT_SIZE_PX と同じ式で決まる', () => {
     const block = cssBlock('.problem-panel__button')
     expect(block).toContain('background: transparent')
     expect(block).toContain('border: none')
     expect(block).toContain('color: #fff')
     expect(block).toContain('font-weight: 700')
-    expect(block).toContain('text-shadow: 0 0 1.53px rgba(165, 232, 250, 0.6)')
+    expect(block).toContain('text-shadow: 0 0 5.47px rgba(165, 232, 250, 0.6)')
     expect(block).toContain('cursor: pointer')
     expect(block).toContain("'Noto Sans CJK JP'")
     expect(block).not.toContain('Inter')
     expect(block).not.toContain('124, 58, 237')
     expect(block).not.toContain('border-radius')
+    // パースして数値で固定する (N7): font-size はキャンバス側の
+    // OPERABLE_FONT_SIZE_PX と一致し、グロー blur は
+    // fontSize × CLICKABLE_GLOW_BLUR_RATIO (14/128) の 2 桁丸め。
+    const fontSize = Number(/font-size: ([\d.]+)px/.exec(block)?.[1])
+    expect(fontSize).toBe(OPERABLE_FONT_SIZE_PX)
+    const blur = Number(
+      /text-shadow: 0 0 ([\d.]+)px rgba\(165, 232, 250, ([\d.]+)\)/.exec(
+        block
+      )?.[1]
+    )
+    const alpha = Number(
+      /text-shadow: 0 0 [\d.]+px rgba\(165, 232, 250, ([\d.]+)\)/.exec(
+        block
+      )?.[1]
+    )
+    expect(blur).toBe(
+      Math.round(fontSize * CLICKABLE_GLOW_BLUR_RATIO * 100) / 100
+    )
+    expect(alpha).toBe(CLICKABLE_GLOW_ALPHA)
+    // フォーム全体の最大幅は 50px ボタンが 1 行に収まる 420px。
+    expect(cssBlock('.problem-panel')).toContain('max-width: 420px')
   })
 
   it('P198-LIB-02 [S]: .problem-panel__button:hover はキャンバス版と同じ単一シャドウでグローが強まる', () => {
     const block = cssBlock('.problem-panel__button:hover')
-    expect(block).toContain('text-shadow: 0 0 3.06px rgba(165, 232, 250, 0.95)')
+    expect(block).toContain(
+      'text-shadow: 0 0 10.94px rgba(165, 232, 250, 0.95)'
+    )
     expect(block).not.toContain('14px')
+    // hover blur は通常時の 2 倍 (キャンバス版の
+    // CLICKABLE_HOVER_GLOW_BLUR_RATIO と同じ関係)、alpha は hover 値。
+    const blur = Number(
+      /text-shadow: 0 0 ([\d.]+)px rgba\(165, 232, 250, ([\d.]+)\)/.exec(
+        block
+      )?.[1]
+    )
+    const alpha = Number(
+      /text-shadow: 0 0 [\d.]+px rgba\(165, 232, 250, ([\d.]+)\)/.exec(
+        block
+      )?.[1]
+    )
+    expect(blur).toBe(
+      Math.round(OPERABLE_FONT_SIZE_PX * CLICKABLE_GLOW_BLUR_RATIO * 2 * 100) /
+        100
+    )
+    expect(alpha).toBe(CLICKABLE_HOVER_GLOW_ALPHA)
   })
 
   it('P198-LIB-03 [S]: .problem-panel 自体は統一対象外で Inter のまま (クリック可能でない表示は変えない)', () => {

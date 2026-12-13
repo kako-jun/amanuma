@@ -81,8 +81,10 @@ import {
   CLICKABLE_GLOW_COLOR,
   clickableHoverTextStyle,
   clickableTextStyle,
+  OPERABLE_FONT_SIZE_PX,
 } from './clickableStyle'
 import {
+  getSetupStartTexture,
   getTitleLogoTexture,
   getTitleMenuTexture,
   getTitleRoomTexture,
@@ -94,6 +96,7 @@ import type { SoundManager } from '../audio/SoundManager'
 import type { GameDifficulty, GameMode } from '../types/GameState'
 import {
   BACK_BUTTON_HIT_WIDTH_PX,
+  BACK_BUTTON_ROW_HEIGHT_PX,
   VIEW_H,
   VIEW_W,
   coverScaleForView,
@@ -210,14 +213,21 @@ interface MenuEntry {
   displayWidth: number
   /** 選択段の行の役割 (Issue #108)。メイン段の行では undefined。 */
   setupRole?: 'mode' | 'difficulty' | 'start' | 'back'
+  /**
+   * 画像行の右端がノード原点からどれだけ右にあるか [px] (Issue #228)。
+   * メイン段の画像行はノード原点 = 右端のため 0。「はじめる」画像行は
+   * ノード原点が行バンド中心のため、バンド半幅ぶん右が右端になる。
+   */
+  spriteRightOffsetPx?: number
   /** タップ時の個別ハンドラ (選択段の行用)。あれば action より優先。 */
   onTap?: () => void
 }
 
 // 選択段の行スタイルは clickableStyle.ts の共有スタイル (Issue #198:
-// メイン段メニュー画像と同じ書体・白・シアングロー、サイズのみ 20px)。
-const menuBaseStyle = clickableTextStyle(20)
-const menuHoverStyle = clickableHoverTextStyle(20)
+// メイン段メニュー画像と同じ書体・白・シアングロー。サイズは
+// Issue #228 でメイン段と同一の OPERABLE_FONT_SIZE_PX に統一した)。
+const menuBaseStyle = clickableTextStyle(OPERABLE_FONT_SIZE_PX)
+const menuHoverStyle = clickableHoverTextStyle(OPERABLE_FONT_SIZE_PX)
 /**
  * 「はじめる」行専用の常時スタイル (Issue #201)。
  *
@@ -225,37 +235,54 @@ const menuHoverStyle = clickableHoverTextStyle(20)
  * (淡いシアン `CLICKABLE_GLOW_COLOR`) に変えたもの。書体・
  * ウェイト・字間・グローは他の行と同一である。
  */
-const menuStartStyle = clickableTextStyle(20)
+const menuStartStyle = clickableTextStyle(OPERABLE_FONT_SIZE_PX)
 menuStartStyle.fill = CLICKABLE_GLOW_COLOR
+
+/**
+ * 「もどる」行専用のスタイル対 (Issue #228 修正)。
+ *
+ * 「もどる」はユーザーの例外指定で BackButton 扱い (20px、左上) の
+ * まま据え置くため、選択段・問題段の back 行は 50px の共有対では
+ * なく本対を使う (OptionsScene の backRowBaseStyle /
+ * backRowHoverStyle と同じ流儀)。
+ */
+const menuBackBaseStyle = clickableTextStyle(20)
+const menuBackHoverStyle = clickableHoverTextStyle(20)
 
 /**
  * モード行ラベルの左端 x [px] (行中心 = ノード原点基準、Issue #201)。
  *
  * モード / 難易度行は中央寄せをやめ、左端をこの位置に固定する
  * (anchor.x = 0)。値の語 (タイムアタック / やさしい 等) が変わっても
- * 接頭辞も値の左端も動かないため、ラベルがガクガクしない。本値は
- * 最長ラベル「モード：タイムアタック」/「モード：スコアアタック」
- * (全角 11 字: 11 × 20px = 220px) の半幅である。letterSpacing は
- * 0 で、中央寄せ行は text.x = 0 のため、本左端は最長ラベルの
- * 従来の中央寄せ位置とちょうど一致する。
+ * 接頭辞も値の左端も動かないため、ラベルがガクガクしない (Issue #201
+ * の不変条件は Issue #228 でも維持する)。
+ *
+ * Issue #228 で文字サイズが OPERABLE_FONT_SIZE_PX (50px) になった
+ * ため、最長ラベル「モード：タイムアタック」(全角 11 字 ≈ 550px) が
+ * 行バンド (620px) の内側に収まるよう、左端はバンド左端 + 40px の
+ * 位置 (-310 + 40 = -270) に置く。難易度行も同じ左端で揃える。
+ * なお portrait ビュー (幅 420px) では 550px のラベルは画面幅を
+ * 超えるため、右下アンカーのまま左端が画面外へはみ出す (縮小は
+ * しない、Issue #228 の報告事項)。
  */
-const SETUP_MODE_LABEL_LEFT_X = -110
+const SETUP_MODE_LABEL_LEFT_X = -270
 /**
- * 難易度行ラベルの左端 x [px] (行中心基準、Issue #201)。
- * 最長ラベル「難易度：むずかしい」(全角 9 字: 9 × 20px = 180px)
- * の半幅 (導出は {@link SETUP_MODE_LABEL_LEFT_X} と同じ)。
+ * 難易度行ラベルの左端 x [px] (行中心基準、Issue #201 / #228)。
+ * モード行と同じ左端で揃える ({@link SETUP_MODE_LABEL_LEFT_X} 参照)。
  */
-const SETUP_DIFFICULTY_LABEL_LEFT_X = -90
+const SETUP_DIFFICULTY_LABEL_LEFT_X = -270
 
 /**
- * 選択段の行バンド幅 [px] (タップ判定の幅、従来値)。
+ * 選択段の行バンド幅 [px] (タップ判定の幅)。
  *
  * 行バンドの右端は `layout.setupRightX` に揃い、ノード原点はバンド
  * 中心に置く。「はじめる」の右寄せオフセット・判定矩形の左端・
  * `applyLayout` のノード x はすべてこの幅 (とその半幅) から導く
  * ことで、3 箇所の暗黙の連動を 1 定数に集約する (Issue #226 レビュー)。
+ * Issue #228 で文字サイズが 50px になったため、最長ラベル
+ * (≈550px) + 余白が収まる 620px へ広げた。
  */
-const SETUP_ROW_BAND_WIDTH_PX = 360
+const SETUP_ROW_BAND_WIDTH_PX = 620
 /** 行バンドの半幅 [px] (ノード原点 = バンド中心からのオフセット)。 */
 const SETUP_ROW_BAND_HALF_WIDTH_PX = SETUP_ROW_BAND_WIDTH_PX / 2
 
@@ -531,6 +558,20 @@ export class TitleScene extends Container {
       entry.centerY = setupRowCenterY(layout, i)
       entry.node.x = layout.setupRightX - SETUP_ROW_BAND_HALF_WIDTH_PX
       entry.node.y = entry.centerY
+      // 「はじめる」画像行 (Issue #228) はメイン段の画像行と同寸に
+      // 揃えるため、placeMenuImageEntry と同じ計算で現在の向きの
+      // menuImageHeight へ再スケールする (スプライトの右端オフセット
+      // spriteRightOffsetPx はバンド半幅で向きに依らないため不変。
+      // hover 下線は displayWidth と layout.menuImageHeight から
+      // 引かれるので、この追随で位置も揃う)。
+      if (entry.sprite) {
+        const tex = entry.sprite.texture
+        if (tex && tex.width > 0 && tex.height > 0) {
+          const scale = layout.menuImageHeight / tex.height
+          entry.sprite.scale.set(scale)
+          entry.displayWidth = tex.width * scale
+        }
+      }
       entry.hitArea.x = -SETUP_ROW_BAND_HALF_WIDTH_PX
       entry.hitArea.width = SETUP_ROW_BAND_WIDTH_PX
       entry.hitArea.y = -layout.setupLineHeight / 2
@@ -562,15 +603,13 @@ export class TitleScene extends Container {
    * ゲーム画面の BackButton と同じ扱い: 左マージン基準で、
    * ロゴの下に重ならない位置 (layout.ts の titleBackPosition)。
    *
-   * タップ判定の幅は BackButton と同じ BACK_BUTTON_HIT_WIDTH_PX
-   * (110) だが、高さは BackButton の BACK_BUTTON_ROW_HEIGHT_PX
-   * (46) ではなく選択段の行間 setupLineHeight (landscape 42 /
-   * portrait 46) である。一方、中心 y は titleBackPosition が
-   * 行高 46 を前提に (TITLE_BACK_GAP_PX 12 + 46/2 で) 計算するため、
-   * landscape では判定帯の上端はロゴのグリフ下端から
-   * 12 + (46 − 42) / 2 = 14px 下に来て、実ギャップは 14px になる
-   * (portrait は行間も 46 のため 12px のまま)。配置数値そのものは
-   * この実態のまま据え置く。
+   * タップ判定は BackButton と同じ寸法に揃える: 幅は
+   * BACK_BUTTON_HIT_WIDTH_PX (110)、高さは
+   * BACK_BUTTON_ROW_HEIGHT_PX (46)。中心 y は titleBackPosition が
+   * 行高 46 を前提に (TITLE_BACK_GAP_PX 12 + 46/2 で) 計算する
+   * ため、判定帯も 46 に揃えて初めて中心と帯が一致する (Issue #228
+   * 初版では高さだけ選択段の行間 setupLineHeight 60 / 62 を流用
+   * しており、帯の上端が意図より 7〜8px 上へはみ出していた)。
    */
   private placeBackEntry(entry: MenuEntry, layout: TitleLayout): void {
     const pos = titleBackPosition(layout)
@@ -579,8 +618,8 @@ export class TitleScene extends Container {
     entry.node.y = pos.y
     entry.hitArea.x = 0
     entry.hitArea.width = BACK_BUTTON_HIT_WIDTH_PX
-    entry.hitArea.y = -layout.setupLineHeight / 2
-    entry.hitArea.height = layout.setupLineHeight
+    entry.hitArea.y = -BACK_BUTTON_ROW_HEIGHT_PX / 2
+    entry.hitArea.height = BACK_BUTTON_ROW_HEIGHT_PX
   }
 
   /** 画像行 1 件をレイアウトへ反映する (右寄せ・右端アンカー)。 */
@@ -644,12 +683,28 @@ export class TitleScene extends Container {
     }
     // 選択段の静的な行 (はじめる / もどる) も新しい言語へ差し替える
     // (Issue #203)。動的なモード / 難易度行は refreshSetupLabels が担う。
+    // 「はじめる」は Issue #228 で画像行になったため、テクスチャを
+    // 差し替えて表示幅・スケールを引き直す (テキストフォールバック
+    // の場合は従来通り文言を差し替える)。
     for (const entry of this.setupEntries) {
-      if (!entry.text) continue
       if (entry.setupRole === 'start') {
         entry.label = t('setupStart', undefined, this.language)
-        entry.text.text = entry.label
+        if (entry.sprite) {
+          const tex = getSetupStartTexture(next)
+          entry.sprite.texture = tex ?? Texture.EMPTY
+          entry.sprite.visible = tex !== null
+          if (tex) {
+            const scale = this.layout.menuImageHeight / tex.height
+            entry.sprite.scale.set(scale)
+            entry.displayWidth = tex.width * scale
+          } else {
+            entry.displayWidth = 0
+          }
+        } else if (entry.text) {
+          entry.text.text = entry.label
+        }
       } else if (entry.setupRole === 'back') {
+        if (!entry.text) continue
         entry.label = t('back', undefined, this.language)
         entry.text.text = entry.label
       }
@@ -899,7 +954,9 @@ export class TitleScene extends Container {
       this.underline.clear()
       if (hovered.sprite) {
         // 画像行: 右端揃えのまま、グリフ幅ぶんだけ下線を引く。
-        const right = hovered.node.x
+        // 「はじめる」行はノード原点が行バンド中心のため、右端は
+        // spriteRightOffsetPx ぶん右 (Issue #228)。
+        const right = hovered.node.x + (hovered.spriteRightOffsetPx ?? 0)
         const y = hovered.centerY + this.layout.menuImageHeight * 0.34
         this.underline
           .moveTo(right - hovered.displayWidth, y)
@@ -911,9 +968,12 @@ export class TitleScene extends Container {
         // でも左端固定行 (モード / 難易度、anchor.x = 0、Issue #201)
         // でも、左端 = node.x + text.x − anchor.x × w で共通に求まる。
         const left = hovered.node.x + hovered.text.x - hovered.text.anchor.x * w
+        // 下線の縦位置は文字サイズに比例させる: 50px 行 (Issue #228)
+        // は +34、「もどる」(20px、例外サイズ) は従来の +17。
+        const underlineDy = hovered.setupRole === 'back' ? 17 : 34
         this.underline
-          .moveTo(left, hovered.centerY + 17)
-          .lineTo(left + w, hovered.centerY + 17)
+          .moveTo(left, hovered.centerY + underlineDy)
+          .lineTo(left + w, hovered.centerY + underlineDy)
           .stroke({ color: UI_SECONDARY, alpha: 0.9, width: 1 })
       }
     }
@@ -1137,37 +1197,64 @@ export class TitleScene extends Container {
     target: MenuEntry[] = this.setupEntries
   ): MenuEntry {
     const isStart = role === 'start'
-    const text = new Text({
-      text: label,
-      style: isStart ? menuStartStyle : menuBaseStyle,
-    })
-    if (role === 'mode' || role === 'difficulty') {
-      text.anchor.set(0, 0.5)
-      text.x =
-        role === 'mode'
-          ? SETUP_MODE_LABEL_LEFT_X
-          : SETUP_DIFFICULTY_LABEL_LEFT_X
-    } else if (role === 'back') {
-      // 「もどる」は Issue #224 で行スタックから外れた左上の独立要素:
-      // ノード原点 (= 行の左端) から左端固定アンカーで右へ伸びる。
-      text.anchor.set(0, 0.5)
-      text.x = 0
-    } else if (isStart) {
-      // 「はじめる」は右寄せ (Issue #226): ノード原点は行バンドの
-      // 中心 (applyLayout が setupRightX − 半幅 に置く) なので、
-      // anchor (1, 0.5) + x = +半幅 でテキストの右端がバンド右端
-      // (= setupRightX) に一致し、メイン段の画像行と面が揃う。
-      text.anchor.set(1, 0.5)
-      text.x = SETUP_ROW_BAND_HALF_WIDTH_PX
-    } else {
-      text.anchor.set(0.5)
-      text.x = 0
+    const isBack = role === 'back'
+    // 「はじめる」は静的ラベルのため、メイン段と同じ生成画像
+    // (MENU スタイル) で出す (Issue #228)。テクスチャが無い環境
+    // (テスト等) ではテキスト (メイン段と同サイズ + アクセント色)
+    // にフォールバックする。
+    const startTexture = isStart
+      ? getSetupStartTexture(getLanguage())
+      : null
+    const text = startTexture
+      ? null
+      : new Text({
+          text: label,
+          style: isStart
+            ? menuStartStyle
+            : isBack
+              ? menuBackBaseStyle
+              : menuBaseStyle,
+        })
+    if (text) {
+      if (role === 'mode' || role === 'difficulty') {
+        text.anchor.set(0, 0.5)
+        text.x =
+          role === 'mode'
+            ? SETUP_MODE_LABEL_LEFT_X
+            : SETUP_DIFFICULTY_LABEL_LEFT_X
+      } else if (role === 'back') {
+        // 「もどる」は Issue #224 で行スタックから外れた左上の独立要素:
+        // ノード原点 (= 行の左端) から左端固定アンカーで右へ伸びる。
+        text.anchor.set(0, 0.5)
+        text.x = 0
+      } else if (isStart) {
+        // 「はじめる」は右寄せ (Issue #226): ノード原点は行バンドの
+        // 中心 (applyLayout が setupRightX − 半幅 に置く) なので、
+        // anchor (1, 0.5) + x = +半幅 でテキストの右端がバンド右端
+        // (= setupRightX) に一致し、メイン段の画像行と面が揃う。
+        text.anchor.set(1, 0.5)
+        text.x = SETUP_ROW_BAND_HALF_WIDTH_PX
+      } else {
+        text.anchor.set(0.5)
+        text.x = 0
+      }
+      text.y = 0
     }
-    text.y = 0
+    let sprite: Sprite | null = null
+    if (startTexture) {
+      sprite = new Sprite(startTexture)
+      sprite.anchor.set(1, 0.5)
+      // 右端 = バンド右端 (テキストフォールバックと同じ配置)。
+      sprite.x = SETUP_ROW_BAND_HALF_WIDTH_PX
+      sprite.y = 0
+      const scale = this.layout.menuImageHeight / startTexture.height
+      sprite.scale.set(scale)
+    }
 
     const node = new Container()
     node.y = cy
-    node.addChild(text)
+    if (sprite) node.addChild(sprite)
+    if (text) node.addChild(text)
     node.eventMode = 'static'
     node.cursor = 'pointer'
     // タップ判定は文字より広く取る (行全体、幅は行バンド幅)。
@@ -1184,24 +1271,42 @@ export class TitleScene extends Container {
       label,
       node,
       text,
-      sprite: null,
+      sprite,
       hitArea,
       centerY: cy,
       hovered: false,
-      displayWidth: 0,
+      displayWidth: sprite
+        ? startTexture!.width *
+          (this.layout.menuImageHeight / startTexture!.height)
+        : 0,
+      setupRole: role,
+      spriteRightOffsetPx: sprite ? SETUP_ROW_BAND_HALF_WIDTH_PX : 0,
     }
     target.push(entry)
     this.addChild(node)
 
     node.on('pointerover', () => {
       entry.hovered = true
+      // 画像行はメイン段と同じく tint で応答する。
+      if (entry.sprite) entry.sprite.tint = MENU_TINT_HOVER
       // 「はじめる」は既にアクセント済みのため hover でも同じスタイル。
-      text.style = isStart ? menuStartStyle : menuHoverStyle
+      if (text)
+        text.style = isStart
+          ? menuStartStyle
+          : isBack
+            ? menuBackHoverStyle
+            : menuHoverStyle
     })
     node.on('pointerout', () => {
       entry.hovered = false
+      if (entry.sprite) entry.sprite.tint = MENU_TINT_NORMAL
       // 「はじめる」は menuBaseStyle ではなく専用スタイルへ戻す (Issue #201)。
-      text.style = isStart ? menuStartStyle : menuBaseStyle
+      if (text)
+        text.style = isStart
+          ? menuStartStyle
+          : isBack
+            ? menuBackBaseStyle
+            : menuBaseStyle
     })
     node.on('pointertap', () => {
       this.handleTap(entry, target)

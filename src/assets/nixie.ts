@@ -44,6 +44,7 @@ import digit8Url from './nixie-digit-8.png'
 import digit9Url from './nixie-digit-9.png'
 import plusUrl from './nixie-plus.png'
 import colonUrl from './nixie-colon.png'
+import dotUrl from './nixie-dot.png'
 import baseUrl from './nixie-base.png'
 
 const DIGIT_URLS = [
@@ -62,6 +63,7 @@ const DIGIT_URLS = [
 let digitTextures: (Texture | null)[] = DIGIT_URLS.map(() => null)
 let plusTexture: Texture | null = null
 let colonTexture: Texture | null = null
+let dotTexture: Texture | null = null
 let baseTexture: Texture | null = null
 
 /**
@@ -77,15 +79,17 @@ export async function loadNixieTextures(): Promise<void> {
       return null
     }
   }
-  const [digits, plus, colon, base] = await Promise.all([
+  const [digits, plus, colon, dot, base] = await Promise.all([
     Promise.all(DIGIT_URLS.map(loadOrNull)),
     loadOrNull(plusUrl),
     loadOrNull(colonUrl),
+    loadOrNull(dotUrl),
     loadOrNull(baseUrl),
   ])
   digitTextures = digits
   plusTexture = plus
   colonTexture = colon
+  dotTexture = dot
   baseTexture = base
 }
 
@@ -102,6 +106,15 @@ export function getNixiePlusTexture(): Texture | null {
 /** `:` グリフ (経過時間用、未読み込み・失敗は null)。 */
 export function getNixieColonTexture(): Texture | null {
   return colonTexture
+}
+
+/**
+ * `.` グリフ (Issue #228、リザルト情報の TIME 表示 `M:SS.mmm` 用)。
+ * 生成方法は `tools/make-nixie-assets.py` の dot モード参照
+ * (コロンの下ドットだけを残した派生グリフ)。未読み込み・失敗は null。
+ */
+export function getNixieDotTexture(): Texture | null {
+  return dotTexture
 }
 
 /** 台座写真 (未読み込み・失敗は null)。 */

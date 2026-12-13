@@ -1,34 +1,43 @@
 /**
  * リザルト画面 (Issue #21)。
  *
- * - 「クリア!」「ゲームオーバー」「あなたの勝ち」「あなたの負け」と score を表示
- * - 操作要素はタイトルメインメニューと同じ見た目 (Issue #226):
- *   「もう一度」「タイトルへ」「棋譜 (YAML)」「リプレイ」は枠なしの
- *   文字行として 1 つの縦スタックに統一し、右下・右寄せで並べる
- *   (ボタン枠・センタリング・横並びは持たない)
+ * - 「クリア!」「ゲームオーバー」「あなたの勝ち」「あなたの負け」の見出し画像と
+ *   情報ブロック (TIME / SCORE / MOVES) を表示
+ * - 情報ブロック (Issue #228 追加指示): 全種別で統一レイアウト・英語
+ *   ラベル固定・スラッシュ複合行の廃止・ニキシー管表示
+ *   (`ResultInfoDisplay`)。詳細は同ファイルのヘッダ参照。
+ * - 操作要素はタイトルメインメニューとそっくり (Issue #226 / #228):
+ *   「もう一度」「タイトルへ」「棋譜 (YAML)」「リプレイ」はメイン段と
+ *   同じ生成画像 (MENU スタイル) の行として 1 つの縦スタックに統一し、
+ *   右下・右寄せ・メイン段と同じ表示高さ・行ピッチで並べる
+ *   (枠・センタリング・横並びは持たない)。画像が読めない環境では
+ *   共有スタイルのテキスト (OPERABLE_FONT_SIZE_PX) へフォールバックする。
  * - キーボード R / Enter で「もう一度」、Escape で「タイトルへ」
  * - 表示開始から `RESULT_INPUT_GRACE_MS` の間は入力を一切受け付けない
  *   (Issue #83: ゲームオーバーと同瞬間に表示されるため、プレイ中の
  *   連続タップがボタンに当たって意図せず遷移するのを防ぐ)。
  *   自動遷移は無く、猶予が過ぎても入力が無ければ何も起きない。
  * - 猶予期間中は操作行を薄くした無効表示にし、入力できる
- *   ようには見せない (Issue #197: 通常表示のままだと最初のタップが
- *   黙って捨てられ、反応しないように見えるため)。猶予が明けたら
- *   `update()` が通常表示へ 1 回だけ描き直す。
+ *   ようには見せない (Issue #197)。猶予が明けたら `update()` が
+ *   通常表示へ 1 回だけ描き直す (画像行では sprite の alpha で行う)。
  * - 縦長ウィンドウでは縦フレーム (420×740) の portrait 構図になる
  *   (Issue #97)。配置は `layout.ts` の `resultLayout` が決め、
  *   `applyLayout(mode)` が反映する。シングル / 対戦とも同じ
  *   本シーンを使うため、両方のリザルトが portrait 対象になる。
- * - 操作行 (もう一度 / タイトルへ / 棋譜 / リプレイ) は Issue #224 で
- *   1 グループとして右下へ移し、Issue #226 で全行を枠なし文字行の
- *   縦スタックに統一した (グループ右端・最下行の下端はタイトル
- *   メニューと同じマージン基準、相対順序は不変)。
- *   見出し・スコア等の表示要素は動かさない。
+ * - 操作行グループは Issue #224 で右下へ移り、Issue #226 で見た目を
+ *   統一し、Issue #228 で画像化とサイズ統一 (メイン段と同一) をした
+ *   (グループ右端・最下行の下端はタイトルメニューと同じマージン
+ *   基準、相対順序は不変)。見出しは表示要素のため動かさない。
+ *   情報ブロックは従来のスコア行位置 (scoreY) を上端として置く。
  */
-import { Container, Rectangle, Sprite, Text } from 'pixi.js'
+import { Container, Graphics, Rectangle, Sprite, Text } from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
-import { UI_TEXT_PRIMARY } from '../constants/colors'
-import { clickableHoverTextStyle, clickableTextStyle } from './clickableStyle'
+import { UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import {
+  clickableHoverTextStyle,
+  clickableTextStyle,
+  OPERABLE_FONT_SIZE_PX,
+} from './clickableStyle'
 import type { SoundManager } from '../audio/SoundManager'
 import {
   resultLayout,
@@ -36,13 +45,18 @@ import {
   type LayoutMode,
   type ResultLayout,
 } from './layout'
-import { formatElapsedMs } from '../game/mode'
 import {
   getResultHeadingTexture,
+  getResultRowTexture,
   type ResultHeadingKind,
+  type ResultRowKind,
 } from '../assets/plates'
-import { getLanguage } from '../lib/language'
+import { getLanguage, type Language } from '../lib/language'
 import { t } from '../lib/i18n'
+import {
+  ResultInfoDisplay,
+  type ResultInfoEntry,
+} from './ResultInfoDisplay'
 
 // 'cleared' は汎用のクリア結果 (GameStatus の 'cleared' と対)。
 // Issue #108 / #148: 'timeAttack' はタイムアタック (= お題ゲーム) の
@@ -53,28 +67,27 @@ export interface ResultSceneOptions {
   kind: ResultKind
   score?: number
   /**
-   * 経過時間 [ms] (Issue #108)。渡された場合はスコア行の位置に
-   * `TIME: M:SS.mmm` を表示する。score と両方渡された場合は
-   * 経過時間を優先する (タイムアタックの結果は時間)。
+   * 経過時間 [ms] (Issue #108)。情報ブロックの TIME 項目になる。
+   * `info` が渡された場合はそちらが優先する。
    */
   elapsedMs?: number
   /**
-   * 使用手数 (Issue #176)。渡された場合は詳細行へ `N 手` として含める。
-   * detailText が指定されている場合はそちらが優先する (問題結果の
-   * `N 手 / SCORE: M` 形式は #169 で確定済みのため二重に足さない)。
+   * 使用手数 (Issue #176)。情報ブロックの MOVES 項目になる。
+   * `info` が渡された場合はそちらが優先する。
    */
   moves?: number
   /**
-   * 詳細行の文言を直接指定する (Issue #169: 問題挑戦では手数が
-   * 第一の指標になるため、`N 手 / SCORE: M` の形で渡す)。
-   * 指定時は elapsedMs / score より優先する。
+   * 情報ブロックの構造化データ (Issue #228)。プレイヤーごとの
+   * TIME / SCORE / MOVES を渡す (シングルは 1 件、対戦は 2 件で
+   * 左右対称ブロックになる)。未指定時は score / elapsedMs / moves
+   * から 1 プレイヤー分を組み立てる (互換経路)。
    */
-  detailText?: string
+  info?: { players: ResultInfoEntry[] }
   onRestart: () => void
   onTitle: () => void
   /**
    * 棋譜 (Issue #168) の任意アクション。いずれかが渡された場合だけ、
-   * アクション行の下に素のテキスト行として表示する (棋譜が無い結果では
+   * アクション行の下に画像行として表示する (棋譜が無い結果では
    * 行自体を出さない)。キーボードは 1 = YAML / 2 = リプレイ。
    */
   onKifuYaml?: () => void
@@ -93,8 +106,8 @@ export interface ResultSceneOptions {
   soundManager?: SoundManager | null
   /**
    * 任意の時刻ソース注入 (Issue #83)。
-   * 表示開始時刻の記録と入力猶予期間の判定に使う。
-   * 既定は `performance.now()` (BoardRenderer / WaterSurface と同じ流儀)。
+   * 表示開始時刻の記録と入力猶予期間の判定、情報ブロックの明滅の
+   * フレーム時間の導出に使う。既定は `performance.now()`。
    * テストでは実時間を使わず、この関数が返す値を進めて猶予を再現する。
    */
   now?: () => number
@@ -110,28 +123,27 @@ export interface ResultSceneOptions {
 export const RESULT_INPUT_GRACE_MS = 1000
 
 /**
- * 猶予期間中の無効表示のテキスト alpha (Issue #197)。
- * 全行のテキストを通常時より大きく下げ、「まだ押せない」ことが
- * 見た目で分かるようにする。猶予明けの通常表示は従来値
- * (アクション行 1.0、棋譜行 `KIFU_ROW_ALPHA`) に戻る。
+ * 猶予期間中の無効表示の alpha (Issue #197)。
+ * 全行を通常時より大きく下げ、「まだ押せない」ことが見た目で
+ * 分かるようにする。Issue #228 で行が画像化されたため、テキスト・
+ * スプライトの両方に同じ alpha を適用する。猶予明けの通常表示は
+ * 従来値 (アクション行 1.0、棋譜行 `KIFU_ROW_ALPHA`) に戻る。
  */
 export const RESULT_DISABLED_TEXT_ALPHA = 0.35
 
-/** 棋譜行テキストの通常時 alpha (Issue #168)。猶予中は `RESULT_DISABLED_TEXT_ALPHA`。 */
+/** 棋譜行の通常時 alpha (Issue #168)。猶予中は `RESULT_DISABLED_TEXT_ALPHA`。 */
 export const KIFU_ROW_ALPHA = 0.85
 
 /**
- * 操作行テキストの alpha の選択 (Issue #226、Issue #197 の
- * `resultButtonVisual` の後継)。
+ * 操作行 alpha の選択 (Issue #226、Issue #197 の `resultButtonVisual`
+ * の後継、Issue #228 で画像行にも同じ規則を適用)。
  *
- * 入力が有効かどうかと行の種別から、静止時のテキスト alpha だけを
- * 決める純粋関数。枠・塗りは Issue #226 で廃止したため、返すのは
- * alpha のみ。猶予中 (`inputActive` が false) は全行が無効表示
+ * 入力が有効かどうかと行の種別から、静止時の行 alpha だけを決める
+ * 純粋関数。猶予中 (`inputActive` が false) は全行が無効表示
  * ({@link RESULT_DISABLED_TEXT_ALPHA})。有効時はアクション行
  * (もう一度 / タイトルへ) が 1.0、棋譜行が {@link KIFU_ROW_ALPHA}。
  * hover 時は行側のハンドラが alpha を 1 へ上げる (この関数は
- * 静止時の値だけを担う)。Graphics を介さずに固定できるよう、
- * 選択ロジックだけを切り出してある。
+ * 静止時の値だけを担う)。
  */
 export function resultRowTextAlpha(
   inputActive: boolean,
@@ -141,35 +153,43 @@ export function resultRowTextAlpha(
   return isKifuRow ? KIFU_ROW_ALPHA : 1
 }
 
-interface ActionRow {
-  key: 'restart' | 'title'
-  text: Text
+interface RowEntry {
+  kind: ResultRowKind
+  /** 行のルート (配置・タップ判定はこのノードが担う)。 */
+  node: Container
+  /** MENU スタイル画像行 (テクスチャが無い環境では null)。 */
+  sprite: Sprite | null
+  /** テキストフォールバック (画像がある環境では null)。 */
+  text: Text | null
+  /** 画像行の表示幅 [px] (hover 下線の幅計算用)。 */
+  displayWidth: number
+  isKifu: boolean
   /**
-   * ポインタが行の上にあるか (Issue #226 レビューで復元)。
-   * 入力状態によらず pointerover / pointerout で追跡する。猶予中は
-   * 見た目 (スタイル・alpha) を一切変えないが、反転時にこの状態を
-   * 見て hover 表示を即座に反映する (猶予前 #226 以前の挙動との parity)。
+   * ポインタが行の上にあるか。入力状態によらず pointerover /
+   * pointerout で追跡する。猶予中は見た目を一切変えないが、反転時に
+   * この状態を見て hover 表示を即座に反映する (Issue #197 / #226)。
    */
   hovered: boolean
 }
 
 /**
- * 操作行のタップ判定の幅 [px] (Issue #226)。
- * 判定矩形は行の右端 (anchor (1, 0.5) の原点) から左へこの幅だけ
- * 張る。高さは layout.ts の行ピッチ (= タップ判定の高さ)。
+ * 操作行のタップ判定の幅 [px] (Issue #226、Issue #228 で拡大)。
+ * 判定矩形は行の右端 (原点) から左へこの幅だけ張る。高さは
+ * layout.ts の行ピッチ (= タップ判定の高さ)。幅は最も広い行
+ * (英語 BACK TO TITLE、表示幅 ≈462px) を覆う値にする。
  */
-const RESULT_ROW_HIT_WIDTH_PX = 240
+const RESULT_ROW_HIT_WIDTH_PX = 520
 
-/** 操作行の共有クリック可能スタイル (Issue #198、16px)。 */
-const resultClickableStyle = clickableTextStyle(16)
-const resultClickableHoverStyle = clickableHoverTextStyle(16)
+/** テキストフォールバック行の共有スタイル (Issue #228: メイン段と同サイズ)。 */
+const resultClickableStyle = clickableTextStyle(OPERABLE_FONT_SIZE_PX)
+const resultClickableHoverStyle = clickableHoverTextStyle(
+  OPERABLE_FONT_SIZE_PX
+)
 
-interface KifuRow {
-  action: 'yaml' | 'replay'
-  text: Text
-  /** ポインタが行の上にあるか ({@link ActionRow.hovered} と同じ規律)。 */
-  hovered: boolean
-}
+/** 画像行の通常時 tint (等倍 = 画像そのまま)。TitleScene と同じ。 */
+const ROW_TINT_NORMAL = 0xffffff
+/** 画像行の hover 時 tint (淡いシアン)。TitleScene の画像行と同じ。 */
+const ROW_TINT_HOVER = 0x9fe6ff
 
 function headlineText(kind: ResultKind): string {
   // 表示文は辞書 (Issue #203) から引く。本シーンは結果ごとに作り直される
@@ -215,11 +235,13 @@ const HEADLINE_MAX_WIDTH_PX: Record<LayoutMode, number> = {
 
 export class ResultScene extends Container {
   private readonly opts: ResultSceneOptions
-  private readonly actionRows: ActionRow[] = []
+  private readonly rows: RowEntry[] = []
   private readonly soundManager: SoundManager | null
   private readonly now: () => number
   /** 表示開始時刻 (`now()` 基準、Issue #83)。 */
   private readonly shownAt: number
+  /** 前回 `update()` を呼んだ時刻 (情報ブロックの明滅の差分導出用)。 */
+  private lastUpdateAt: number
   /**
    * 入力が有効な表示状態かどうか (Issue #197)。
    * 構築時は猶予期間中なので false (無効表示)。`update()` が猶予明けを
@@ -231,15 +253,18 @@ export class ResultScene extends Container {
   private layout: ResultLayout = resultLayout('landscape')
   /** 現在適用中のレイアウトモード (棋譜行の後付け再配置で使う)。 */
   private layoutMode: LayoutMode = 'landscape'
+  /** 構築時の言語 (画像セットの選択用、Issue #228)。 */
+  private readonly language: Language = getLanguage()
   /**
    * 見出し (Issue #208): 原則は生成画像の Sprite。テクスチャが
    * 未読み込み / 読み込み失敗 / テスト環境の場合は従来の Text に
    * フォールバックし、見出しが消えることはない。
    */
   private readonly headline: Sprite | Text
-  private readonly scoreText: Text | null = null
-  /** 棋譜アクション行 (Issue #168)。コールバックが無い場合は空。 */
-  private readonly kifuRows: KifuRow[] = []
+  /** 情報ブロック (Issue #228): TIME / SCORE / MOVES のニキシー表示。 */
+  private readonly infoDisplay: ResultInfoDisplay
+  /** hover 下線 (TitleScene の画像行と同じ応答、Issue #228)。 */
+  private readonly underline: Graphics
 
   constructor(opts: ResultSceneOptions) {
     super()
@@ -247,6 +272,7 @@ export class ResultScene extends Container {
     this.soundManager = opts.soundManager ?? null
     this.now = opts.now ?? (() => performance.now())
     this.shownAt = this.now()
+    this.lastUpdateAt = this.shownAt
 
     // 表示と同時に kind 別 SFX。
     // S8: シングル (gameover) は PlayerBoard で既に発火しているため、
@@ -276,10 +302,7 @@ export class ResultScene extends Container {
 
     // 見出し (Issue #208): 状態見出しはボタンと誤認されないよう、
     // タイトル文字と同じ系統の生成画像 (LED ドットマトリクス) で出す。
-    // スプライトは非インタラクティブ: Pixi の既定の振る舞いである
-    // 'passive' (自身はイベントを出さず、自身へのヒットテストも
-    // 行われない) を明示して固定し、リスナーも付けない。子を持たない
-    // leaf なので、結果として一切のポインタ対象にならない。
+    // スプライトは非インタラクティブを明示し、リスナーも付けない。
     // テクスチャが無い場合だけ従来の Text 見出しに倒す。
     const headingTexture = getResultHeadingTexture(
       getLanguage(),
@@ -311,65 +334,35 @@ export class ResultScene extends Container {
       this.addChild(headline)
     }
 
-    // スコア / 経過時間 (任意)。表示文はモードで決まる: タイムアタックは
-    // 経過時間、それ以外はスコア (Issue #108、elapsedMs 優先の従来規則を
-    // 維持する)。位置・スタイルは共通。
-    // Issue #176: 手数が渡された場合は、その主表示の後ろへ ` / N 手` を
-    // 付け足す (主表示が無い場合は手数だけの行にする)。これでリザルトの
-    // スクリーンショットに手数が必ず残る。detailText 指定時
-    // (問題結果、Issue #169) はそちらをそのまま使う (手数は既に含まれる)。
-    const primaryText =
-      opts.elapsedMs !== undefined
-        ? `TIME: ${formatElapsedMs(opts.elapsedMs)}`
-        : opts.score !== undefined
-          ? `SCORE: ${opts.score}`
-          : null
-    const movesText =
-      opts.moves !== undefined
-        ? t('resultMoves', {
-            moves:
-              Number.isFinite(opts.moves) && opts.moves > 0
-                ? Math.floor(opts.moves)
-                : 0,
-          })
-        : null
-    const detailText =
-      opts.detailText !== undefined
-        ? opts.detailText
-        : primaryText !== null && movesText !== null
-          ? `${primaryText} / ${movesText}`
-          : (primaryText ?? movesText)
-    if (detailText !== null) {
-      const score = new Text({
-        text: detailText,
-        style: {
-          fontFamily: 'Inter, system-ui, sans-serif',
-          fontSize: 24,
-          fontWeight: '700',
-          fill: UI_TEXT_PRIMARY,
-          align: 'center',
-        },
-      })
-      score.anchor.set(0.5)
-      score.alpha = 0.85
-      score.x = 0
-      score.y = layout.scoreY
-      this.scoreText = score
-      this.addChild(score)
-    }
-
-    // アクション行定義 (もう一度 / タイトルへ)。位置は applyLayout が
-    // 棋譜行と合わせた 1 スタックとして決める。
-    const defs: { key: 'restart' | 'title'; label: string }[] = [
-      { key: 'restart', label: t('resultRetry') },
-      { key: 'title', label: t('resultToTitle') },
+    // 情報ブロック (Issue #228): TIME / SCORE / MOVES を統一レイアウト・
+    // 英語ラベル・ニキシー管表示で出す。配置は layout.ts の
+    // resultInfoLayout が決め、上端は従来のスコア行位置 (scoreY)。
+    // 旧来のスラッシュ複合行 (detailText) は表示しない。
+    const players: ResultInfoEntry[] = opts.info?.players ?? [
+      {
+        elapsedMs: opts.elapsedMs,
+        score: opts.score,
+        moves: opts.moves,
+      },
     ]
-    for (const def of defs) {
-      this.addActionRow(def.key, def.label)
-    }
+    this.infoDisplay = new ResultInfoDisplay(players, layout)
+    this.addChild(this.infoDisplay)
 
-    // 棋譜行 (Issue #168): アクション行と同じ枠なし文字行として、
-    // スタックの続きに置く (Issue #226)。
+    // --- hover 下線 (画像行) ---
+    this.underline = new Graphics()
+    this.underline.alpha = 0
+    this.addChild(this.underline)
+
+    // 操作行 (もう一度 / タイトルへ + 棋譜行)。位置は applyLayout が
+    // 全行を 1 スタックとして決める。
+    this.addRow('retry', false, () => {
+      this.soundManager?.playSfx('ui-select')
+      this.opts.onRestart()
+    })
+    this.addRow('title', false, () => {
+      this.soundManager?.playSfx('ui-select')
+      this.opts.onTitle()
+    })
     this.addKifuRows()
 
     // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
@@ -387,7 +380,7 @@ export class ResultScene extends Container {
    * あり、その場合はリザルト表示時点ではコールバックが無い。
    * 確定した時点で本メソッドで渡すと、行が無ければ作り、あれば
    * コールバックだけ差し替える。キーボード 1/2 は `this.opts` を
-   * 都度読むため、差し替えだけで有効になる。
+   * 都度読むため、差し替えだけで有効になる (行の発火も opts を引く)。
    */
   setKifuActions(actions: {
     onKifuYaml?: () => void
@@ -395,7 +388,7 @@ export class ResultScene extends Container {
   }): void {
     this.opts.onKifuYaml = actions.onKifuYaml
     this.opts.onReplay = actions.onReplay
-    if (this.kifuRows.length === 0) {
+    if (!this.rows.some(r => r.isKifu)) {
       this.addKifuRows()
       this.applyLayout(this.layoutMode)
     }
@@ -403,85 +396,109 @@ export class ResultScene extends Container {
 
   /** 棋譜行を opts のコールバックから作る (ある分だけ)。 */
   private addKifuRows(): void {
-    const kifuDefs: {
-      action: KifuRow['action']
-      label: string
-      cb?: () => void
-    }[] = [
-      { action: 'yaml', label: t('kifuYamlRow'), cb: this.opts.onKifuYaml },
-      { action: 'replay', label: t('replayRow'), cb: this.opts.onReplay },
-    ]
-    for (const def of kifuDefs) {
-      if (!def.cb) continue
-      const action = def.action
-      // 棋譜行のスタイルは clickableStyle.ts の共有スタイル (Issue #198、
-      // サイズのみ 16px)。hover でグローを強める応答を今回から付ける。
-      const rowText = new Text({
-        text: def.label,
-        style: resultClickableStyle,
-      })
-      // Issue #224: 棋譜行はグループ右端揃え (anchor (1, 0.5))。
-      rowText.anchor.set(1, 0.5)
-      rowText.x = 0
-      // タップ判定はアクション行と均一に、右端から左へ張る矩形
-      // (高さ = 行ピッチ、Issue #226)。
-      rowText.hitArea = new Rectangle(
-        -RESULT_ROW_HIT_WIDTH_PX,
-        -this.layout.rowPitchPx / 2,
-        RESULT_ROW_HIT_WIDTH_PX,
-        this.layout.rowPitchPx
-      )
-      // 猶予中は無効表示、猶予明けに作られた行は通常表示 (Issue #197)。
-      rowText.alpha = resultRowTextAlpha(this.inputActive, true)
-      rowText.eventMode = 'static'
-      // カーソルも入力状態に合わせる (Issue #197): 猶予中は 'default'、
-      // 有効化後は 'pointer' (`update()` の反転でも切り替える)。
-      rowText.cursor = this.inputActive ? 'pointer' : 'default'
-      // hover のグロー強化 (Issue #198) は入力が有効なときだけ見た目に
-      // 効かせる (Issue #197: 猶予中は hover してもハイライトしない、
-      // アクション行と同じ規律)。ただし hover 状態そのものは入力状態に
-      // よらず追跡し、反転時にポインタが残っていれば hover 表示を即座に
-      // 反映する (Issue #226 レビュー)。alpha の戻し先も入力状態に
-      // 合わせる (有効時 `KIFU_ROW_ALPHA`、猶予中は無効表示)。
-      const entry: KifuRow = {
-        action: def.action,
-        text: rowText,
-        hovered: false,
-      }
-      rowText.on('pointerover', () => {
-        entry.hovered = true
-        if (!this.inputActive) return
-        rowText.style = resultClickableHoverStyle
-        rowText.alpha = 1
-      })
-      rowText.on('pointerout', () => {
-        entry.hovered = false
-        rowText.style = resultClickableStyle
-        rowText.alpha = resultRowTextAlpha(this.inputActive, true)
-      })
-      rowText.on('pointertap', () => {
-        if (this.isInInputGracePeriod()) return
-        // コールバックは発火時点で opts から引く (setKifuActions の
-        // 後付け・差し替えに追随するため、キーボード経路と同じ)。
-        const cb = action === 'yaml' ? this.opts.onKifuYaml : this.opts.onReplay
+    if (this.opts.onKifuYaml) {
+      this.addRow('yaml', true, () => {
+        const cb = this.opts.onKifuYaml
         if (!cb) return
         this.soundManager?.playSfx('ui-select')
         cb()
       })
-      this.kifuRows.push(entry)
-      this.addChild(rowText)
     }
+    if (this.opts.onReplay) {
+      this.addRow('replay', true, () => {
+        const cb = this.opts.onReplay
+        if (!cb) return
+        this.soundManager?.playSfx('ui-select')
+        cb()
+      })
+    }
+  }
+
+  /** 操作行 1 件を作る (画像行、無ければテキストフォールバック)。 */
+  private addRow(
+    kind: ResultRowKind,
+    isKifu: boolean,
+    onFire: () => void
+  ): void {
+    const node = new Container()
+    node.eventMode = 'static'
+    node.cursor = this.inputActive ? 'pointer' : 'default'
+    const tex = getResultRowTexture(this.language, kind)
+    let sprite: Sprite | null = null
+    let text: Text | null = null
+    let displayWidth = 0
+    if (tex) {
+      sprite = new Sprite(tex)
+      sprite.anchor.set(1, 0.5)
+      node.addChild(sprite)
+    } else {
+      const label =
+        kind === 'retry'
+          ? t('resultRetry')
+          : kind === 'title'
+            ? t('resultToTitle')
+            : kind === 'yaml'
+              ? t('kifuYamlRow')
+              : t('replayRow')
+      text = new Text({ text: label, style: resultClickableStyle })
+      text.anchor.set(1, 0.5)
+      node.addChild(text)
+    }
+    node.hitArea = new Rectangle(
+      -RESULT_ROW_HIT_WIDTH_PX,
+      -this.layout.rowPitchPx / 2,
+      RESULT_ROW_HIT_WIDTH_PX,
+      this.layout.rowPitchPx
+    )
+    const entry: RowEntry = {
+      kind,
+      node,
+      sprite,
+      text,
+      displayWidth,
+      isKifu,
+      hovered: false,
+    }
+    node.alpha = resultRowTextAlpha(this.inputActive, isKifu)
+    node.on('pointerover', () => {
+      entry.hovered = true
+      if (!this.inputActive) return
+      this.applyHoverVisual(entry)
+    })
+    node.on('pointerout', () => {
+      entry.hovered = false
+      this.applyRestVisual(entry)
+    })
+    node.on('pointertap', () => {
+      // 入力猶予期間中は発火しない (SFX も発火とセットで抑止、Issue #83)。
+      if (this.isInInputGracePeriod()) return
+      onFire()
+    })
+    this.rows.push(entry)
+    this.addChild(node)
+  }
+
+  /** hover 表示 (画像行は tint、テキスト行はグロー強化 + alpha 1)。 */
+  private applyHoverVisual(entry: RowEntry): void {
+    if (entry.sprite) entry.sprite.tint = ROW_TINT_HOVER
+    if (entry.text) entry.text.style = resultClickableHoverStyle
+    entry.node.alpha = 1
+  }
+
+  /** 静止表示 (入力状態に応じた alpha へ戻す)。 */
+  private applyRestVisual(entry: RowEntry): void {
+    if (entry.sprite) entry.sprite.tint = ROW_TINT_NORMAL
+    if (entry.text) entry.text.style = resultClickableStyle
+    entry.node.alpha = resultRowTextAlpha(this.inputActive, entry.isKifu)
   }
 
   /**
    * レイアウトモードに応じた配置を適用する (Issue #97)。
    *
    * 配置の数値は layout.ts の `resultLayout` (純粋関数) が決め、
-   * ここは表示オブジェクトへ反映するだけ。見出し・スコア・操作行は
-   * 縦フレーム (420×740) 全体に広がって配置される。背景はシーン
-   * 自身では持たず、ステージの backdrop がビュー寸法へ cover される
-   * (main.ts の `refreshLayout()`)。入力猶予期間や操作行の発火条件
-   * には一切触らない (再配置のみ)。
+   * ここは表示オブジェクトへ反映するだけ。見出し・情報ブロック・
+   * 操作行は縦フレーム (420×740) 全体に広がって配置される。
+   * 入力猶予期間や操作行の発火条件には一切触らない (再配置のみ)。
    */
   applyLayout(mode: LayoutMode): void {
     this.layoutMode = mode
@@ -501,18 +518,34 @@ export class ResultScene extends Container {
         this.headline.scale.set(scale)
       }
     }
-    if (this.scoreText) this.scoreText.y = layout.scoreY
+    // 情報ブロックは自身の applyLayout で再配置する (内部配置は
+    // resultInfoLayout がモードごとに決める)。
+    this.infoDisplay.applyLayout(layout)
     // 操作行は全行 (もう一度 → タイトルへ → 棋譜 → リプレイ) が
-    // 1 つの枠なし縦スタック (Issue #226): 右端 = rowsRightX、
+    // 1 つの縦スタック (Issue #226 / #228): 右端 = rowsRightX、
     // 最下行の下端 = rowsBottomY (行数によらず固定、Issue #224 の
     // 不変条件)。各行の中心は resultRowCenterY が最下行から逆算する。
-    const rows: Text[] = [
-      ...this.actionRows.map(r => r.text),
-      ...this.kifuRows.map(r => r.text),
-    ]
-    for (let i = 0; i < rows.length; i++) {
-      rows[i].x = layout.rowsRightX
-      rows[i].y = resultRowCenterY(layout, i, rows.length)
+    // 画像はメイン段と同じ表示高さ (menuImageHeight 相当: landscape
+    // 88 / portrait 84) へスケールする。
+    const menuImageHeight = mode === 'portrait' ? 84 : 88
+    for (let i = 0; i < this.rows.length; i++) {
+      const entry = this.rows[i]
+      entry.node.x = layout.rowsRightX
+      entry.node.y = resultRowCenterY(layout, i, this.rows.length)
+      entry.node.hitArea = new Rectangle(
+        -RESULT_ROW_HIT_WIDTH_PX,
+        -layout.rowPitchPx / 2,
+        RESULT_ROW_HIT_WIDTH_PX,
+        layout.rowPitchPx
+      )
+      if (entry.sprite) {
+        const tex = entry.sprite.texture
+        if (tex.width > 0 && tex.height > 0) {
+          const scale = menuImageHeight / tex.height
+          entry.sprite.scale.set(scale)
+          entry.displayWidth = tex.width * scale
+        }
+      }
     }
   }
 
@@ -526,41 +559,55 @@ export class ResultScene extends Container {
     return this.inputActive
   }
 
+  /** 情報ブロック (テスト・観測用、Issue #228)。 */
+  get info(): ResultInfoDisplay {
+    return this.infoDisplay
+  }
+
   /**
-   * 入力猶予期間の終了を監視する (Issue #197、main の Ticker から毎フレーム)。
+   * 入力猶予期間の終了を監視し、情報ブロックの明滅を進める
+   * (Issue #197 / #228、main の Ticker から毎フレーム)。
    *
-   * 猶予中は何もしない。猶予が明けた最初の呼び出しでだけ状態を反転させ、
-   * 操作行を通常表示へ描き直す。以後は反転済みなので描き直しは
-   * 二度と起きない。
+   * 猶予が明けた最初の呼び出しでだけ状態を反転させ、操作行を通常
+   * 表示へ描き直す。明滅のフレーム時間は注入時計 `now()` の差分から
+   * 導く (壁時計の絶対値には依存しない)。
    */
   update(): void {
+    const now = this.now()
+    const delta = Math.max(0, now - this.lastUpdateAt)
+    this.lastUpdateAt = now
+    this.infoDisplay.update(delta)
+    this.updateUnderline()
     if (this.inputActive) return
     if (this.isInInputGracePeriod()) return
     this.inputActive = true
-    // 反転の反映 (Issue #226 レビュー): 猶予中にポインタが乗ったままの
-    // 行は hover 表示 (hover スタイル + alpha 1) で、それ以外は通常表示
-    // (base スタイル + 静止時 alpha) で描き直す。アクション行・棋譜行で
-    // 均一に扱う。
-    for (const row of this.actionRows) {
-      row.text.cursor = 'pointer'
-      if (row.hovered) {
-        row.text.style = resultClickableHoverStyle
-        row.text.alpha = 1
-      } else {
-        row.text.style = resultClickableStyle
-        row.text.alpha = resultRowTextAlpha(true, false)
-      }
+    // 反転の反映: 猶予中にポインタが乗ったままの行は hover 表示で、
+    // それ以外は通常表示で描き直す (全行均一)。
+    for (const entry of this.rows) {
+      entry.node.cursor = 'pointer'
+      if (entry.hovered) this.applyHoverVisual(entry)
+      else this.applyRestVisual(entry)
     }
-    for (const row of this.kifuRows) {
-      row.text.cursor = 'pointer'
-      if (row.hovered) {
-        row.text.style = resultClickableHoverStyle
-        row.text.alpha = 1
-      } else {
-        row.text.style = resultClickableStyle
-        row.text.alpha = resultRowTextAlpha(true, true)
-      }
+  }
+
+  /** hover 中の画像行へ下線を追随させる (TitleScene と同じ応答)。 */
+  private updateUnderline(): void {
+    const hovered = this.inputActive
+      ? this.rows.find(r => r.hovered)
+      : undefined
+    if (!hovered || !hovered.sprite) {
+      this.underline.alpha = 0
+      return
     }
+    const menuImageHeight = this.layoutMode === 'portrait' ? 84 : 88
+    const right = hovered.node.x
+    const y = hovered.node.y + menuImageHeight * 0.34
+    this.underline.clear()
+    this.underline
+      .moveTo(right - hovered.displayWidth, y)
+      .lineTo(right, y)
+      .stroke({ color: UI_SECONDARY, alpha: 0.9, width: 1 })
+    this.underline.alpha = 0.85
   }
 
   /**
@@ -600,55 +647,6 @@ export class ResultScene extends Container {
       }
     }
     return keyboard.onCommand(handler)
-  }
-
-  private addActionRow(key: 'restart' | 'title', label: string): void {
-    // アクション行は棋譜行と同じ枠なし文字行 (Issue #226): 共有
-    // クリック可能スタイル (Issue #198、16px)、右端揃え
-    // anchor (1, 0.5)、判定は右端から左へ張る矩形。
-    const text = new Text({
-      text: label,
-      style: resultClickableStyle,
-    })
-    text.anchor.set(1, 0.5)
-    text.hitArea = new Rectangle(
-      -RESULT_ROW_HIT_WIDTH_PX,
-      -this.layout.rowPitchPx / 2,
-      RESULT_ROW_HIT_WIDTH_PX,
-      this.layout.rowPitchPx
-    )
-    text.alpha = resultRowTextAlpha(this.inputActive, false)
-    text.eventMode = 'static'
-    // カーソルも入力状態に合わせる (Issue #197): 猶予中は 'default'、
-    // 有効化後は 'pointer' (`update()` の反転でも切り替える)。
-    text.cursor = this.inputActive ? 'pointer' : 'default'
-
-    const entry: ActionRow = { key, text, hovered: false }
-    this.actionRows.push(entry)
-    this.addChild(text)
-
-    // hover のグロー強化は入力が有効なときだけ見た目に効かせる
-    // (Issue #197 の規律、棋譜行と同じ)。hover 状態そのものは入力状態に
-    // よらず追跡し、反転時にポインタが残っていれば hover 表示を即座に
-    // 反映する (Issue #226 レビュー)。alpha の戻し先は入力状態に従う。
-    text.on('pointerover', () => {
-      entry.hovered = true
-      if (!this.inputActive) return
-      text.style = resultClickableHoverStyle
-      text.alpha = 1
-    })
-    text.on('pointerout', () => {
-      entry.hovered = false
-      text.style = resultClickableStyle
-      text.alpha = resultRowTextAlpha(this.inputActive, false)
-    })
-    text.on('pointertap', () => {
-      // 入力猶予期間中は発火しない (SFX も発火とセットで抑止、Issue #83)。
-      if (this.isInInputGracePeriod()) return
-      this.soundManager?.playSfx('ui-select')
-      if (entry.key === 'restart') this.opts.onRestart()
-      else this.opts.onTitle()
-    })
   }
 
   /** 表示開始から `RESULT_INPUT_GRACE_MS` 未経過なら true (Issue #83)。 */

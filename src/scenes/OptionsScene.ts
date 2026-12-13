@@ -18,10 +18,14 @@
  *
  * デザインは TitleScene と同じ言語 (DESIGN.md「凝っているがシンプル」):
  * - 全面に環境写真プレート + 紺グレード (α0.28) で可読性確保。
- * - 見出しは小さな「設定」のみ。説明文は足さない。
- * - 設定行・「もどる」行は素のテキスト (20px、枠なし)。スタイルは
- *   clickableStyle.ts の共有スタイル (Issue #198: タイトルメニュー画像と
- *   同じ書体・白・シアングロー)。hover でグロー強化 + 下線、タップ判定は行全体。
+ * - 見出し「設定」はメイン段の生成画像をそのまま使う (Issue #228
+ *   最終掃討: 状態見出しは画像アートの系統)。説明文は足さない。
+ * - 設定行は素のテキスト (枠なし) だが、サイズは Issue #228 で
+ *   タイトルメイン段と同一 (OPERABLE_FONT_SIZE_PX) に統一した。
+ *   スタイルは clickableStyle.ts の共有スタイル (Issue #198:
+ *   タイトルメニュー画像と同じ書体・白・シアングロー)。
+ *   「もどる」行だけはユーザーの例外指定で BackButton 扱い (20px)
+ *   のまま。hover でグロー強化 + 下線、タップ判定は行全体。
  * - 配置は Issue #224: 設定行 (サウンド / 言語) は右下スタック、
  *   「もどる」行だけは全画面共通の例外として左上。見出しは表示
  *   要素のため従来位置のまま。設定行のラベルはバンド左端固定
@@ -40,8 +44,12 @@
 import { Container, Graphics, Rectangle, Sprite, Text } from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_BG, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
-import { clickableHoverTextStyle, clickableTextStyle } from './clickableStyle'
-import { getEnvTexture } from '../assets/plates'
+import {
+  clickableHoverTextStyle,
+  clickableTextStyle,
+  OPERABLE_FONT_SIZE_PX,
+} from './clickableStyle'
+import { getEnvTexture, getTitleMenuTexture } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
 import {
   getLanguage,
@@ -51,6 +59,7 @@ import {
 } from '../lib/language'
 import { t } from '../lib/i18n'
 import {
+  BACK_BUTTON_ROW_HEIGHT_PX,
   VIEW_H,
   VIEW_W,
   coverScaleForView,
@@ -80,9 +89,14 @@ interface RowEntry {
 }
 
 // 行スタイルは clickableStyle.ts の共有スタイル (Issue #198:
-// タイトルメニュー画像と同じ書体・白・シアングロー、サイズのみ 20px)。
-const rowBaseStyle = clickableTextStyle(20)
-const rowHoverStyle = clickableHoverTextStyle(20)
+// タイトルメニュー画像と同じ書体・白・シアングロー)。サイズは
+// Issue #228 でメイン段と同一の OPERABLE_FONT_SIZE_PX に統一した。
+// ただし「もどる」行だけはユーザーの例外指定 (BackButton 扱い、
+// 20px) のまま据え置くため、別のスタイル対を持つ。
+const rowBaseStyle = clickableTextStyle(OPERABLE_FONT_SIZE_PX)
+const rowHoverStyle = clickableHoverTextStyle(OPERABLE_FONT_SIZE_PX)
+const backRowBaseStyle = clickableTextStyle(20)
+const backRowHoverStyle = clickableHoverTextStyle(20)
 
 export class OptionsScene extends Container {
   private readonly opts: OptionsSceneOptions
@@ -96,7 +110,9 @@ export class OptionsScene extends Container {
   private layout: OptionsLayout = optionsLayout(VIEW_W, VIEW_H)
   private envSprite: Sprite | null = null
   private grade: Graphics | null = null
-  private readonly heading: Text
+  /** 見出し (Issue #228 最終掃討): メイン段の「設定」画像をそのまま
+   * 使う Sprite。テクスチャが無い環境では従来の Text に倒す。 */
+  private readonly heading: Sprite | Text
   private soundRow: RowEntry | null = null
   private languageRow: RowEntry | null = null
   private backRow: RowEntry | null = null
@@ -123,22 +139,34 @@ export class OptionsScene extends Container {
     }
 
     // --- 見出し (最小限) ---
-    const heading = new Text({
-      text: t('optionsTitle'),
-      style: {
-        fontFamily: 'Inter, system-ui, sans-serif',
-        fontSize: 15,
-        fontWeight: '600',
-        fill: UI_TEXT_PRIMARY,
-        align: 'center',
-        letterSpacing: 14,
-      },
-    })
-    heading.anchor.set(0.5)
-    heading.alpha = 0.78
-    heading.x = 7 // letterSpacing の右余りを相殺して光学中央へ (TitleScene と同じ)
-    this.heading = heading
-    this.addChild(heading)
+    // Issue #228 最終掃討: 見出し「設定」は状態見出しとして、メイン段の
+    // 生成画像 (options) をメイン段と同じ表示高さで出す。テクスチャが
+    // 無い環境では従来の小さな Text 見出しにフォールバックする。
+    const headingTexture = getTitleMenuTexture(getLanguage(), 'options')
+    if (headingTexture) {
+      const sprite = new Sprite(headingTexture)
+      sprite.anchor.set(0.5)
+      sprite.eventMode = 'passive'
+      this.heading = sprite
+      this.addChild(sprite)
+    } else {
+      const heading = new Text({
+        text: t('optionsTitle'),
+        style: {
+          fontFamily: 'Inter, system-ui, sans-serif',
+          fontSize: 15,
+          fontWeight: '600',
+          fill: UI_TEXT_PRIMARY,
+          align: 'center',
+          letterSpacing: 14,
+        },
+      })
+      heading.anchor.set(0.5)
+      heading.alpha = 0.78
+      heading.x = 7 // letterSpacing の右余りを相殺して光学中央へ (TitleScene と同じ)
+      this.heading = heading
+      this.addChild(heading)
+    }
 
     // --- hover 下線 (TitleScene と同じ応答) ---
     this.underline = new Graphics()
@@ -146,19 +174,27 @@ export class OptionsScene extends Container {
     this.addChild(this.underline)
 
     // --- サウンド行 ---
-    const soundRow = this.addRow(layout.soundRowY, () => this.toggleSound())
+    const soundRow = this.addRow(
+      layout.soundRowY,
+      () => this.toggleSound(),
+      undefined,
+      340
+    )
     this.soundRow = soundRow
     this.soundText = soundRow.text
     this.refreshSoundLabel()
 
     // --- 言語行 (Issue #183) ---
     // ラベルは日英併記のため他の行より長いので、タップ判定幅だけ
-    // 広げる (400px: portrait ビュー幅 420px の内側に収まる)。
+    // 広げる。Issue #228 で 50px 化したため最長ラベル
+    // 「言語 / Language: English」(≈600px) を覆う 640px とする
+    // (portrait では画面幅を超えるため右下アンカーのまま左へ
+    // はみ出す。縮小はしない)。
     const languageRow = this.addRow(
       layout.languageRowY,
       () => this.toggleLanguage(),
       undefined,
-      400
+      640
     )
     this.languageRow = languageRow
     this.languageText = languageRow.text
@@ -244,7 +280,13 @@ export class OptionsScene extends Container {
    * `refreshLanguageLabel` が別に担う。
    */
   private refreshLocalizedLabels(): void {
-    this.heading.text = t('optionsTitle')
+    if (this.heading instanceof Sprite) {
+      const tex = getTitleMenuTexture(getLanguage(), 'options')
+      this.heading.texture = tex ?? this.heading.texture
+      this.placeHeading()
+    } else {
+      this.heading.text = t('optionsTitle')
+    }
     this.refreshSoundLabel()
     if (this.backRow) {
       this.backRow.text.text = t('back')
@@ -327,7 +369,7 @@ export class OptionsScene extends Container {
         .rect(-layout.viewW / 2, -layout.viewH / 2, layout.viewW, layout.viewH)
         .fill({ color: UI_BG, alpha: 0.28 })
     }
-    this.heading.y = layout.headingY
+    this.placeHeading()
     if (this.soundRow) this.placeRow(this.soundRow, layout.soundRowY, layout)
     if (this.languageRow) {
       this.placeRow(this.languageRow, layout.languageRowY, layout)
@@ -338,14 +380,29 @@ export class OptionsScene extends Container {
     if (this.hoveredRow) this.drawUnderline(this.hoveredRow)
   }
 
+  /** 見出しの配置 (y と画像スケール)。 */
+  private placeHeading(): void {
+    this.heading.y = this.layout.headingY
+    if (this.heading instanceof Sprite) {
+      const tex = this.heading.texture
+      if (tex.width > 0 && tex.height > 0) {
+        const menuImageHeight = this.layout.mode === 'portrait' ? 84 : 88
+        this.heading.scale.set(menuImageHeight / tex.height)
+      }
+    }
+  }
+
   /** hover 下線を指定行の現在位置に描く (ラベルは左端固定アンカー、Issue #224)。 */
   private drawUnderline(entry: RowEntry): void {
     const w = entry.text.width
     const left = entry.text.x
+    // 下線の縦位置は文字サイズに比例: 50px 行は +34、「もどる」
+    // (20px 例外) は従来の +17 (Issue #228)。
+    const dy = entry.isBack ? 17 : 34
     this.underline.clear()
     this.underline
-      .moveTo(left, entry.centerY + 17)
-      .lineTo(left + w, entry.centerY + 17)
+      .moveTo(left, entry.centerY + dy)
+      .lineTo(left + w, entry.centerY + dy)
       .stroke({ color: UI_SECONDARY, alpha: 0.9, width: 1 })
     this.underline.alpha = 0.85
   }
@@ -356,11 +413,15 @@ export class OptionsScene extends Container {
     // Issue #224: 設定行はバンド右端 (rowsRightX) から左へ張るバンドの
     // 左端固定、もどる行は左上マージン (backX) から左端固定。
     // どちらの行もラベルの語が変わっても左端は動かない。
+    // 判定帯の高さは行ごとに違う: 設定行は layout.rowHeight、
+    // もどる行は BackButton 例外の BACK_BUTTON_ROW_HEIGHT_PX
+    // (layout.backRowHeight、Issue #228 レビュー修正)。
+    const hitHeight = row.isBack ? layout.backRowHeight : layout.rowHeight
     row.text.x = row.isBack ? layout.backX : layout.rowsRightX - row.hitWidth
     row.hitArea.x = 0
     row.hitArea.width = row.hitWidth
-    row.hitArea.y = -layout.rowHeight / 2
-    row.hitArea.height = layout.rowHeight
+    row.hitArea.y = -hitHeight / 2
+    row.hitArea.height = hitHeight
   }
 
   /**
@@ -376,7 +437,10 @@ export class OptionsScene extends Container {
     hitWidth = 220,
     isBack = false
   ): RowEntry {
-    const text = new Text({ text: label ?? '', style: rowBaseStyle })
+    const text = new Text({
+      text: label ?? '',
+      style: isBack ? backRowBaseStyle : rowBaseStyle,
+    })
     // Issue #224: 全行左端固定アンカー (値の語が変わっても左端が
     // 動かない)。配置 x は placeRow がレイアウトから決める。
     text.anchor.set(0, 0.5)
@@ -384,24 +448,22 @@ export class OptionsScene extends Container {
     text.y = cy
     text.eventMode = 'static'
     text.cursor = 'pointer'
-    const hitArea = new Rectangle(
-      0,
-      -this.layout.rowHeight / 2,
-      hitWidth,
-      this.layout.rowHeight
-    )
+    // 初期の判定帯も placeRow と同じ規則 (もどる行は BackButton 例外
+    // の 46px、設定行はレイアウトの行高)。
+    const hitHeight = isBack ? BACK_BUTTON_ROW_HEIGHT_PX : this.layout.rowHeight
+    const hitArea = new Rectangle(0, -hitHeight / 2, hitWidth, hitHeight)
     text.hitArea = hitArea
     this.addChild(text)
 
     const entry: RowEntry = { text, hitArea, centerY: cy, hitWidth, isBack }
 
     text.on('pointerover', () => {
-      text.style = rowHoverStyle
+      text.style = isBack ? backRowHoverStyle : rowHoverStyle
       this.hoveredRow = entry
       this.drawUnderline(entry)
     })
     text.on('pointerout', () => {
-      text.style = rowBaseStyle
+      text.style = isBack ? backRowBaseStyle : rowBaseStyle
       if (this.hoveredRow === entry) this.hoveredRow = null
       this.underline.alpha = 0
     })

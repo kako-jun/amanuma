@@ -62,6 +62,7 @@ import {
   nixieRowFitScale,
   nixieShadowRect,
   nixieUnitLayout,
+  NIXIE_DOT_GLYPH_WIDTH_RATIO,
   NIXIE_GLYPH_ASPECT,
   NIXIE_GLYPH_GAP_RATIO,
   NIXIE_SHADOW_FEATHER_RATIO,
@@ -75,6 +76,7 @@ import {
   getNixieBaseTexture,
   getNixieColonTexture,
   getNixieDigitTextures,
+  getNixieDotTexture,
   getNixiePlusTexture,
 } from '../assets/nixie'
 import { scoreDisplayFitScale } from './layout'
@@ -93,6 +95,11 @@ export interface NixieTextureSet {
    * 未指定 / null の場合はスロット幅だけ確保して描かない。
    */
   slash?: Texture | null
+  /**
+   * `.` グリフ (Issue #228)。生成アートワークの派生点
+   * (`nixie-dot.png`、コロンの下ドット)。未指定なら getter から取る。
+   */
+  dot?: Texture | null
 }
 
 export interface NixieScoreDisplayOptions {
@@ -113,6 +120,7 @@ function defaultTextures(): NixieTextureSet {
     colon: getNixieColonTexture(),
     base: getNixieBaseTexture(),
     slash: getSlashTexture(),
+    dot: getNixieDotTexture(),
   }
 }
 
@@ -154,10 +162,12 @@ function getSlashTexture(): Texture | null {
   return slashTextureCache
 }
 
-/** 1 グリフの幅 [px]。`/` は細いグリフとして通常幅より細く描く (Issue #176)。 */
+/** 1 グリフの幅 [px]。`/` と `.` は細いグリフとして通常幅より細く描く (Issue #176 / #228)。 */
 function glyphWidthPx(ch: string, glyphHeightPx: number): number {
   const full = glyphHeightPx * NIXIE_GLYPH_ASPECT
-  return ch === '/' ? full * NIXIE_SLASH_GLYPH_WIDTH_RATIO : full
+  if (ch === '/') return full * NIXIE_SLASH_GLYPH_WIDTH_RATIO
+  if (ch === '.') return full * NIXIE_DOT_GLYPH_WIDTH_RATIO
+  return full
 }
 
 let sheenTextureCache: Texture | null | undefined
@@ -272,6 +282,7 @@ class GlyphRow {
     if (ch === '+') return this.textures.plus
     if (ch === ':') return this.textures.colon
     if (ch === '/') return this.textures.slash ?? null
+    if (ch === '.') return this.textures.dot ?? getNixieDotTexture()
     return null
   }
 
@@ -348,6 +359,58 @@ class GlyphRow {
       const value = this.baseAlpha * nixieFlickerAt(this.flickerNowMs, i)
       this.sprites[i].alpha = Math.min(1, Math.max(0, value))
     }
+  }
+}
+
+/**
+ * ニキシー管グリフ列 1 行の公開ラッパ (Issue #228)。
+ *
+ * リザルト情報ブロック (ResultInfoDisplay) のように、ユニット表示器
+ * (`NixieScoreDisplay`) の外でニキシー管の数字列だけを同じ質感で
+ * 並べたい表示が使う。桁ごとの明滅・グリフ幅 (`.` と `/` の細幅を
+ * 含む) は表示器と同一の実装 (GlyphRow) をそのまま使う。
+ */
+export class NixieGlyphRow {
+  private readonly row: GlyphRow
+  constructor(textures?: NixieTextureSet) {
+    this.row = new GlyphRow(textures ?? defaultTextures())
+  }
+  /** 行のコンテナ (左上原点)。 */
+  get container(): Container {
+    return this.row.container
+  }
+  /** 現在の行幅 [px]。 */
+  get width(): number {
+    return this.row.width
+  }
+  setText(text: string, glyphHeightPx: number): void {
+    this.row.setText(text, glyphHeightPx)
+  }
+  setAlpha(alpha: number): void {
+    this.row.setAlpha(alpha)
+  }
+  applyFlicker(nowMs: number): void {
+    this.row.applyFlicker(nowMs)
+  }
+  /**
+   * 行の表示に必要なグリフが全点揃っているか (フォールバック判定用、
+   * Issue #228 レビュー修正)。
+   *
+   * 数字だけでなく、行の文字列が使う記号グリフ (`:` / `.`) も揃って
+   * いなければ false を返す (数字だけ揃った状態で TIME を描くと
+   * 区切りが無言で消えてしまうため)。`text` 省略時はリザルト情報
+   * ブロックが使うグリフ一式 (数字 + `:` + `.`) を要求する。
+   * `.` の解決は GlyphRow と同じく、注入テクスチャが未指定なら
+   * 既定 getter へ委ねる。
+   */
+  static artworkReady(textures?: NixieTextureSet, text?: string): boolean {
+    const set = textures ?? defaultTextures()
+    if (!set.digits.every(t => t !== null)) return false
+    const needsColon = text === undefined || text.includes(':')
+    const needsDot = text === undefined || text.includes('.')
+    if (needsColon && set.colon === null) return false
+    if (needsDot && (set.dot ?? getNixieDotTexture()) === null) return false
+    return true
   }
 }
 
