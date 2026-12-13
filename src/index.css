@@ -216,9 +216,14 @@ body {
    細い列にする (タイトル画面メニューの右下配置と同じ流儀)。
    Issue #228: ボタンはゲームモードでも 50px のまま (小さくしない)。
    従来の max-width min(100px, 24vw) と ellipsis は 50px のボタンを
-   切り捨ててしまうため撤去した。その結果、ゲームモードのパネルは
-   ボタン幅ぶん左へ広がり、標準ビューでは盤面右下へ重なり得る
-   (縮小・切り捨てで回避しない、Issue #228 の報告事項)。 */
+   切り捨ててしまうため撤去した。
+   Issue #252: その結果パネルが標準ビューで盤面右下のセルへ実際に
+   重なることが実測で確認されたため、ユーザーの新ルール
+   (「邪魔なくらいはみ出さなかったらそのままでもいいし、その時だけ
+   文字ちっちゃくして重ならんくすればそれでいい」) に基づき、
+   ゲームモードのボタンだけをスコープ例外として向き別に縮小する
+   (下記の @media ルール、DESIGN.md §3)。フォームモード
+   ('problem') のボタンは 50px のまま変えない。 */
 .problem-panel--game {
   left: auto;
   top: auto;
@@ -233,7 +238,8 @@ body {
   align-items: flex-end;
 }
 .problem-panel--game .problem-panel__button {
-  /* Issue #228: ゲームモードでも 50px を維持し、切り捨てない。 */
+  /* Issue #228: 切り捨てはしない (幅キャップ・ellipsis は撤去済み)。
+     サイズだけは Issue #252 の例外で向き別に下記 @media が上書きする。 */
   padding: 4px 6px;
   white-space: nowrap;
 }
@@ -242,4 +248,46 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Issue #252: ゲームモードのパネルボタン (と portrait のシード /
+   目標行) のスコープ例外。標準ビュー (キャンバス表示スケール 1、
+   DOM px = 論理 px) で盤面セル矩形と重ならない最大サイズを、
+   実ブラウザの DOM 実測で決めた値。グローの blur はベースと同じ
+   式 (フォントサイズ × 14/128、hover は 2 倍) で比例させる。
+   - landscape (800×650): 盤面は x 280..520 / y 104..584。ボタンは
+     全角 7 字 (「シードをコピー」「リンクをコピー」) で幅 =
+     7 × fontSize + padding 12px。右端 788 (800 − 12) から左端が
+     盤面右端 520 + 隙間 8 = 528 以上になる最大は 35px
+     (幅 257px、左端 531、隙間 11px)。シード / 目標行 (14px) は
+     この向きでは盤面に届かないため変えない。
+   - portrait (420×740): 盤面は x 64..304 / y 194..674。右端 408
+     (420 − 12) から左端が 304 + 8 = 312 以上になる最大は 12px
+     (幅 96px、左端 312、隙間 8px)。パネルは下端アンカーのため
+     ボタンを縮めるとシード / 目標行が盤面の下段へ近づく: 14px の
+     ままではシード行 (「SEED: …」) が横方向に盤面へ届くため、
+     portrait のゲームモードだけシード / 目標行も 11px へ縮める
+     (実測で両行とも盤面矩形と交わらないことを確認済み)。 */
+@media (orientation: landscape) {
+  .problem-panel--game .problem-panel__button {
+    font-size: 35px;
+    text-shadow: 0 0 3.83px rgba(165, 232, 250, 0.6);
+  }
+  .problem-panel--game .problem-panel__button:hover {
+    text-shadow: 0 0 7.66px rgba(165, 232, 250, 0.95);
+  }
+}
+@media (orientation: portrait) {
+  .problem-panel--game .problem-panel__button {
+    font-size: 12px;
+    text-shadow: 0 0 1.31px rgba(165, 232, 250, 0.6);
+  }
+  .problem-panel--game .problem-panel__button:hover {
+    text-shadow: 0 0 2.63px rgba(165, 232, 250, 0.95);
+  }
+  .problem-panel--game .problem-panel__seed,
+  .problem-panel--game .problem-panel__goal {
+    font-size: 11px;
+    text-shadow: 0 0 1.2px rgba(165, 232, 250, 0.6);
+  }
 }

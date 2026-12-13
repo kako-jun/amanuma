@@ -1270,7 +1270,7 @@ describe('OptionsScene', () => {
       expect(o.backRow.hitArea.y).toBe(-expected.backRowHeight / 2)
     })
 
-    it('TC-183-O-20: 言語行を hover 中に portrait を適用すると下線が言語行の新位置 (311+34) へ追随し、言語行 hitArea の幅 640 は両向きで不変 (Issue #183 / #224)', () => {
+    it('TC-183-O-20: 言語行を hover 中に portrait を適用すると下線が言語行の新位置 (311+23) へ追随し、言語行 hitArea の幅は portrait 404 / landscape 640 (Issue #183 / #224、portrait は Issue #252 で改定)', () => {
       const { scene } = makeScene({ soundManager: new SoundManager() })
       const o = internals(scene)
       stubWidth(o.languageRow.text)
@@ -1285,8 +1285,10 @@ describe('OptionsScene', () => {
 
       expect(o.languageRow.centerY).toBe(311)
       expect(o.underline.alpha).toBeCloseTo(0.85)
-      expect(underlineLineY(scene)).toBeCloseTo(311 + 34, 5)
-      expect((o.languageRow.text.hitArea as Rectangle | undefined)?.width).toBe(640)
+      // Issue #252: portrait の言語行は 34px 例外のため、下線 dy も
+      // 比例して +23 (34 × 34/50 の丸め) になる。
+      expect(underlineLineY(scene)).toBeCloseTo(311 + 23, 5)
+      expect((o.languageRow.text.hitArea as Rectangle | undefined)?.width).toBe(404)
 
       scene.applyLayout(800, 650)
       expect((o.languageRow.text.hitArea as Rectangle | undefined)?.width).toBe(640)
@@ -1388,7 +1390,7 @@ describe('OptionsScene 右下配置の追加観点 (Issue #224)', () => {
     expect(back.text.x).toBe(-202)
   })
 
-  it('P224-O-27: サウンド行バンド左端 L52/P−138・言語行 L−248/P−438 は、値の語を全パターン切り替えても動かない', () => {
+  it('P224-O-27: サウンド行バンド左端 L52/P−138・言語行 L−248/P−202 は、値の語を全パターン切り替えても動かない (言語行 portrait は Issue #252 で改定)', () => {
     const scene = makeOptScene()
     const ints = oInts(scene)
     const sound = ints.soundRow
@@ -1412,12 +1414,98 @@ describe('OptionsScene 右下配置の追加観点 (Issue #224)', () => {
     expect(soundLabels.size).toBe(2) // ON / OFF の両語を踏んだ
     expect(langLabels.size).toBe(2) // ja / en の両語を踏んだ
     // portrait: バンド左端は rowsRightX(202) − 行幅 で決まり直す。
+    // 言語行は Issue #252 の例外で判定幅 404 になるため −202。
     scene.applyLayout(420, 740)
     expect(sound.text.x).toBe(-138)
-    expect(language.text.x).toBe(-438)
+    expect(language.text.x).toBe(-202)
     sound.text.emit('pointertap', {} as FederatedPointerEvent)
     expect(sound.text.x).toBe(-138)
     language.text.emit('pointertap', {} as FederatedPointerEvent)
-    expect(language.text.x).toBe(-438)
+    expect(language.text.x).toBe(-202)
+  })
+
+  // ------------------------------------------------------------------
+  // Issue #252: portrait の言語行だけのスコープ例外 (34px + 判定幅
+  // 404px)。landscape の言語行と両向きのサウンド行は 50px のまま。
+  // ------------------------------------------------------------------
+
+  const shadowOf = (text: Text): { blur: number; alpha: number } | null =>
+    text.style.dropShadow as { blur: number; alpha: number } | null
+
+  // hover ハンドラは下線描画で text.width を読むため、jsdom では
+  // 計測だけを固定幅へ差し替える (既存の stubWidth と同じ流儀)。
+  function stubRowWidth(text: Text, w = 120): void {
+    Object.defineProperty(text, 'width', {
+      configurable: true,
+      get: () => w,
+    })
+  }
+
+  it('P252-O-01: portrait では言語行だけが例外の 34px (hover 対も 34px、判定幅 404) になり、サウンド行は 50px のまま', () => {
+    const scene = makeOptScene()
+    const ints = oInts(scene)
+    const sound = ints.soundRow
+    const language = ints.languageRow
+    if (!sound || !language) throw new Error('設定行が無い')
+    stubRowWidth(sound.text)
+    stubRowWidth(language.text)
+
+    scene.applyLayout(420, 740)
+    // 言語行: 34px 例外 (通常時 blur は 34 × 14/128 = 3.71875)。
+    expect(language.text.style.fontSize).toBe(34)
+    expect(language.text.style.fontSize).not.toBe(OPERABLE_FONT_SIZE_PX)
+    expect(shadowOf(language.text)?.blur).toBeCloseTo(34 * (14 / 128), 5)
+    expect(shadowOf(language.text)?.alpha).toBe(0.6)
+    expect(language.hitArea.width).toBe(404)
+    // hover 対も 34px (blur は 2 倍 = 7.4375、alpha 0.95)。
+    language.text.emit('pointerover', {} as FederatedPointerEvent)
+    expect(language.text.style.fontSize).toBe(34)
+    expect(shadowOf(language.text)?.blur).toBeCloseTo(34 * 2 * (14 / 128), 5)
+    expect(shadowOf(language.text)?.alpha).toBe(0.95)
+    language.text.emit('pointerout', {} as FederatedPointerEvent)
+    expect(language.text.style.fontSize).toBe(34)
+    expect(shadowOf(language.text)?.blur).toBeCloseTo(34 * (14 / 128), 5)
+    expect(shadowOf(language.text)?.alpha).toBe(0.6)
+    // サウンド行は portrait でも例外対象外: 50px のまま (hover も)。
+    expect(sound.text.style.fontSize).toBe(OPERABLE_FONT_SIZE_PX)
+    expect(sound.text.style.fontSize).toBe(50)
+    sound.text.emit('pointerover', {} as FederatedPointerEvent)
+    expect(sound.text.style.fontSize).toBe(50)
+    expect(shadowOf(sound.text)?.blur).toBeCloseTo(50 * 2 * (14 / 128), 5)
+    sound.text.emit('pointerout', {} as FederatedPointerEvent)
+    expect(sound.text.style.fontSize).toBe(50)
+  })
+
+  it('P252-O-02: landscape の言語行は 50px (hover 対も 50px、判定幅 640) で、portrait との往復で 34 / 50 が完全に戻り、hover 中の切替でも hover 対のままサイズが追随する', () => {
+    const scene = makeOptScene()
+    const ints = oInts(scene)
+    const language = ints.languageRow
+    if (!language) throw new Error('言語行が無い')
+    stubRowWidth(language.text)
+
+    // 構築直後 (landscape 既定) は 50px。
+    expect(language.text.style.fontSize).toBe(50)
+    expect(language.hitArea.width).toBe(640)
+    language.text.emit('pointerover', {} as FederatedPointerEvent)
+    expect(language.text.style.fontSize).toBe(50)
+    expect(shadowOf(language.text)?.alpha).toBe(0.95)
+
+    // hover したまま portrait へ: hover 対のまま 34px 例外へ。
+    scene.applyLayout(420, 740)
+    expect(language.text.style.fontSize).toBe(34)
+    expect(shadowOf(language.text)?.alpha).toBe(0.95)
+    expect(shadowOf(language.text)?.blur).toBeCloseTo(34 * 2 * (14 / 128), 5)
+    expect(language.hitArea.width).toBe(404)
+    language.text.emit('pointerout', {} as FederatedPointerEvent)
+    expect(language.text.style.fontSize).toBe(34)
+
+    // landscape へ戻すと 50px / 640 へ完全復帰し、再び portrait で 34。
+    scene.applyLayout(800, 650)
+    expect(language.text.style.fontSize).toBe(50)
+    expect(shadowOf(language.text)?.blur).toBeCloseTo(50 * (14 / 128), 5)
+    expect(language.hitArea.width).toBe(640)
+    scene.applyLayout(420, 740)
+    expect(language.text.style.fontSize).toBe(34)
+    expect(language.hitArea.width).toBe(404)
   })
 })

@@ -30,7 +30,10 @@
  * ライブのゲーム画面と同じ下端アンカーの構図にする。操作スタックは
  * layout.ts の `replayControlsStack` が決める (右下・右寄せ・縦積み、
  * 最下行 = 次へ)。操作行の文字サイズは Issue #228 でタイトル
- * メイン段と同一 (OPERABLE_FONT_SIZE_PX) に統一した。
+ * メイン段と同一 (OPERABLE_FONT_SIZE_PX) に統一した。ただし対戦
+ * リプレイの一時停止 / 再生行だけは Issue #252 のスコープ例外で
+ * 29px (P2 盤面の右下セルへ被らないため、導出は
+ * {@link VERSUS_PAUSE_FONT_SIZE_PX} 参照)。
  *
  * 何手目かの表示 (Issue #228 追加指示): プレーンテキストのステップ
  * 表示は廃止し、ライブプレイで右上に出るのと同じニキシー管表示器
@@ -39,7 +42,13 @@
  * ステップに追随する。問題の手数上限がある棋譜ではライブと同じ
  * N/M 形式になる。
  */
-import { Container, Rectangle, Text, type Ticker } from 'pixi.js'
+import {
+  Container,
+  Rectangle,
+  Text,
+  type TextStyle,
+  type Ticker,
+} from 'pixi.js'
 import type { GameState } from '../types/GameState'
 import { CELL_SIZE, UI_P1, UI_P2 } from '../constants/colors'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
@@ -75,6 +84,40 @@ const CONTROL_HIT_HEIGHT_PX = 60
 /** 操作ボタンのフォントサイズ [px] (Issue #228: メイン段と同一)。 */
 const CONTROL_FONT_SIZE_PX = OPERABLE_FONT_SIZE_PX
 
+/**
+ * 対戦リプレイの一時停止 / 再生行だけのフォントサイズ [px]
+ * (Issue #252)。
+ *
+ * Issue #228 の報告事項だった対戦リプレイでの重なり (50px の
+ * 「一時停止」が P2 盤面の右下セルへ被る) は実測で確認されたため、
+ * ユーザーの新ルール (「邪魔なくらいはみ出さなかったらそのままでも
+ * いいし、その時だけ文字ちっちゃくして重ならんくすればそれでいい」)
+ * に基づき、対戦リプレイの一時停止 / 再生行だけをスコープ例外
+ * として縮小する (DESIGN.md §3)。前へ / 次へ行と、シングルの
+ * リプレイは 50px のまま変えない。リプレイ画面は常時 landscape
+ * ビュー (800×650) で、portrait 幾何は存在しない
+ * (layout.ts の PORTRAIT_SCENES に対戦・リプレイは含まれない)。
+ *
+ * 導出: P2 盤面の右端 (中心原点) は versusLayout (盤面 240×480px)
+ * から contentWidthPx = 240×2 + 96 + 12 + 40 = 628、
+ * contentLeftPx = (800 − 628) / 2 = 86、p2BoardX = 86 + 240 + 96 =
+ * 422 (ビュー座標) → 右端 662 − 400 = +262。スタック右端は
+ * replayControlsStack の rightX = 392。8px の隙間を空けるには
+ * ラベル幅 ≤ 392 − 262 − 8 = 122px が必要で、最長ラベルは
+ * ja「一時停止」(4 字 = 4em) と en「RESUME」(50px 時 206.9px、
+ * 1em あたり 4.14px) の両方を見ると en が支配的:
+ * 206.9 × (29/50) = 120.0px ≤ 122px (左端 272、隙間 10px)、
+ * 30px では 124.1px で隙間が 5.9px まで縮むため 29px とする
+ * (ja「一時停止」は 116.0px、隙間 14px)。
+ */
+const VERSUS_PAUSE_FONT_SIZE_PX = 29
+
+/** 対戦リプレイの一時停止 / 再生行専用のスタイル対 (Issue #252)。 */
+const versusPauseBaseStyle = clickableTextStyle(VERSUS_PAUSE_FONT_SIZE_PX)
+const versusPauseHoverStyle = clickableHoverTextStyle(
+  VERSUS_PAUSE_FONT_SIZE_PX
+)
+
 export interface ReplaySceneOptions {
   /** 終了 (「タイトルへ」ボタン / Esc) の通知先。 */
   onExit: () => void
@@ -96,6 +139,10 @@ interface ControlButton {
   text: Text
   /** スタックのタップ判定の幅 [px] (右端から左へ張る)。 */
   slotWidthPx: number
+  /** 通常時のスタイル (Issue #252: 対戦の一時停止行だけ差し替わる)。 */
+  baseStyle: TextStyle
+  /** hover 時のスタイル (baseStyle と対で差し替わる)。 */
+  hoverStyle: TextStyle
 }
 
 export class ReplayScene extends Container {
@@ -206,15 +253,22 @@ export class ReplayScene extends Container {
       slotWidthPx,
       CONTROL_HIT_HEIGHT_PX
     )
+    const button: ControlButton = {
+      container,
+      text,
+      slotWidthPx,
+      baseStyle: buttonBaseStyle,
+      hoverStyle: buttonHoverStyle,
+    }
     text.on('pointerover', () => {
-      text.style = buttonHoverStyle
+      text.style = button.hoverStyle
     })
     text.on('pointerout', () => {
-      text.style = buttonBaseStyle
+      text.style = button.baseStyle
     })
     text.on('pointertap', onTap)
     container.addChild(text)
-    return { container, text, slotWidthPx }
+    return button
   }
 
   /**
@@ -232,6 +286,17 @@ export class ReplayScene extends Container {
     this.boardLayer.removeChildren()
 
     const playerCount = initialStates.length
+    // Issue #252: 対戦リプレイでは一時停止 / 再生行だけスコープ例外
+    // (29px) を適用し、シングルでは共有の 50px へ戻す。前へ / 次へ
+    // 行はどちらの場合も 50px のまま。
+    const versus = playerCount === 2
+    this.playPauseButton.baseStyle = versus
+      ? versusPauseBaseStyle
+      : buttonBaseStyle
+    this.playPauseButton.hoverStyle = versus
+      ? versusPauseHoverStyle
+      : buttonHoverStyle
+    this.playPauseButton.text.style = this.playPauseButton.baseStyle
     const boardW = (initialStates[0]?.cols ?? 0) * CELL_SIZE
     const boardH = (initialStates[0]?.rows ?? 0) * CELL_SIZE
     // ライブのゲーム画面と同じレイアウト関数で盤面左上 (ビュー座標) を

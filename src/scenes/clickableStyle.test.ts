@@ -165,15 +165,25 @@ describe('clickableStyle: 操作要素サイズの横断ガード (Issue #228)',
     )
   )
 
-  it('N228-CS-02 [S]: 全シーンの factory 呼び出しの引数は OPERABLE_FONT_SIZE_PX (または OPERABLE_FONT_SIZE_PX を指す別名定数) か、もどる例外の 20 だけである', () => {
+  it('N228-CS-02 [S]: 全シーンの factory 呼び出しの引数は OPERABLE_FONT_SIZE_PX (または OPERABLE_FONT_SIZE_PX を指す別名定数) か、もどる例外の 20 か、Issue #252 のスコープ例外定数だけである', () => {
     // スキャンが空転していないこと。
     expect(Object.keys(sources).length).toBeGreaterThan(10)
+    // Issue #252 のスコープ例外 (実測で邪魔になる面だけを必要最小限に
+    // 縮小する、ユーザーの新ルール)。例外はこの 3 定数だけであり、
+    // 新しい例外を足すときは Issue と DESIGN.md §3 の表と合わせて
+    // ここへも追加すること (無言の縮小を増やさないための番人)。
+    const issue252ExceptionArgs = new Set([
+      'SETUP_LABEL_PORTRAIT_FONT_SIZE_PX',
+      'LANGUAGE_ROW_PORTRAIT_FONT_SIZE_PX',
+      'VERSUS_PAUSE_FONT_SIZE_PX',
+    ])
     const callRe = /clickable(?:Hover)?TextStyle\(\s*([A-Za-z0-9_]+)/g
     const seen: string[] = []
     for (const [path, source] of Object.entries(sources)) {
       for (const m of source.matchAll(callRe)) {
         seen.push(`${path}: ${m[1]}`)
         if (m[1] === 'OPERABLE_FONT_SIZE_PX' || m[1] === '20') continue
+        if (issue252ExceptionArgs.has(m[1])) continue
         // 別名定数は、その定義自体が OPERABLE_FONT_SIZE_PX を指す
         // ことを同じファイル内で確認できた場合だけ許す。
         const aliasDef = new RegExp(

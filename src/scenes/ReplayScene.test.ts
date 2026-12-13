@@ -1095,3 +1095,111 @@ describe('ReplayScene の左上「タイトルへ」(Issue #235)', () => {
     scene.destroy()
   })
 })
+
+// ----------------------------------------------------------------------
+// Issue #252: 対戦リプレイの一時停止 / 再生行だけのスコープ例外 (29px)。
+// 前へ / 次へ行とシングルのリプレイは 50px のまま。
+// ----------------------------------------------------------------------
+
+describe('ReplayScene の対戦リプレイ例外サイズ (Issue #252)', () => {
+  interface Btn252 {
+    text: Text
+    baseStyle: TextStyle
+    hoverStyle: TextStyle
+  }
+  interface Replay252Internals {
+    prevButton: Btn252
+    playPauseButton: Btn252
+    nextButton: Btn252
+  }
+  const r252 = (s: ReplayScene): Replay252Internals =>
+    s as unknown as Replay252Internals
+
+  const scenes: ReplayScene[] = []
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  function makeReplay(playerCount: 1 | 2): ReplayScene {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scenes.push(scene)
+    if (playerCount === 2) {
+      scene.setReplay(
+        [stateWith(0), stateWith(0)],
+        [[stateWith(10), stateWith(20)]]
+      )
+    } else {
+      scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    }
+    return scene
+  }
+
+  it('P252-RP-01: 対戦リプレイでは一時停止行だけが例外の 29px (base / hover 対とも) になり、前へ / 次へは 50px のまま', () => {
+    const scene = makeReplay(2)
+    const ints = r252(scene)
+    // 一時停止行: 現在のスタイル・base・hover の全てが 29px 例外対。
+    expect(ints.playPauseButton.text.style.fontSize).toBe(29)
+    expect(ints.playPauseButton.text.style.fontSize).not.toBe(
+      OPERABLE_FONT_SIZE_PX
+    )
+    expect(ints.playPauseButton.baseStyle.fontSize).toBe(29)
+    expect(ints.playPauseButton.hoverStyle.fontSize).toBe(29)
+    expect(ints.playPauseButton.text.style).toBe(ints.playPauseButton.baseStyle)
+    // hover 往復でも 29px のまま (blur は 29 × 14/128 の通常 / 2 倍)。
+    const shadow = () =>
+      ints.playPauseButton.text.style.dropShadow as {
+        blur: number
+        alpha: number
+      } | null
+    expect(shadow()?.blur).toBeCloseTo(29 * (14 / 128), 5)
+    expect(shadow()?.alpha).toBe(0.6)
+    ints.playPauseButton.text.emit(
+      'pointerover',
+      {} as FederatedPointerEvent
+    )
+    expect(ints.playPauseButton.text.style.fontSize).toBe(29)
+    expect(ints.playPauseButton.text.style).toBe(
+      ints.playPauseButton.hoverStyle
+    )
+    expect(shadow()?.blur).toBeCloseTo(29 * 2 * (14 / 128), 5)
+    expect(shadow()?.alpha).toBe(0.95)
+    ints.playPauseButton.text.emit('pointerout', {} as FederatedPointerEvent)
+    expect(ints.playPauseButton.text.style.fontSize).toBe(29)
+    expect(ints.playPauseButton.text.style).toBe(ints.playPauseButton.baseStyle)
+    // 前へ / 次へは例外対象外: 50px の共有対のまま。
+    for (const b of [ints.prevButton, ints.nextButton]) {
+      expect(b.text.style.fontSize).toBe(OPERABLE_FONT_SIZE_PX)
+      expect(b.text.style.fontSize).toBe(50)
+      expect(b.baseStyle.fontSize).toBe(50)
+      expect(b.hoverStyle.fontSize).toBe(50)
+    }
+  })
+
+  it('P252-RP-02: シングルリプレイの一時停止行は 50px のままで、同じシーンへ対戦 → シングルと setReplay し直すと 29px → 50px へ戻る', () => {
+    const scene = makeReplay(1)
+    const ints = r252(scene)
+    expect(ints.playPauseButton.text.style.fontSize).toBe(50)
+    expect(ints.playPauseButton.baseStyle.fontSize).toBe(50)
+    expect(ints.playPauseButton.hoverStyle.fontSize).toBe(50)
+
+    // 対戦の棋譜を読み直すと例外がかかる。
+    scene.setReplay(
+      [stateWith(0), stateWith(0)],
+      [[stateWith(10), stateWith(20)]]
+    )
+    expect(ints.playPauseButton.text.style.fontSize).toBe(29)
+    expect(ints.playPauseButton.baseStyle.fontSize).toBe(29)
+    expect(ints.playPauseButton.hoverStyle.fontSize).toBe(29)
+    expect(ints.prevButton.text.style.fontSize).toBe(50)
+    expect(ints.nextButton.text.style.fontSize).toBe(50)
+
+    // シングルへ戻すと 50px 対へリセットされる (例外が残留しない)。
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    expect(ints.playPauseButton.text.style.fontSize).toBe(50)
+    expect(ints.playPauseButton.baseStyle.fontSize).toBe(50)
+    expect(ints.playPauseButton.hoverStyle.fontSize).toBe(50)
+    expect(ints.playPauseButton.text.style).toBe(ints.playPauseButton.baseStyle)
+  })
+})

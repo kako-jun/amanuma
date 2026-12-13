@@ -363,3 +363,137 @@ describe('problemPanel の no-DOM 契約 (Issue #223)', () => {
     expect(panelSource).not.toContain('playersSelect')
   })
 })
+
+describe('problemPanel のゲームモード例外 CSS (Issue #252)', () => {
+  const css = readFileSync('src/index.css', 'utf8')
+
+  /** 指定テキスト範囲内でセレクタのルールブロックを取り出す。 */
+  function cssBlockIn(scope: string, selector: string): string {
+    const start = scope.indexOf(selector)
+    expect(start, `selector not found: ${selector}`).toBeGreaterThanOrEqual(0)
+    const open = scope.indexOf('{', start)
+    const close = scope.indexOf('}', open)
+    return scope.slice(open, close + 1).replace(/\s+/g, ' ')
+  }
+
+  /** @media (orientation: ...) ブロック全体を取り出す。 */
+  function mediaBlock(orientation: 'landscape' | 'portrait'): string {
+    const marker = `@media (orientation: ${orientation})`
+    const start = css.indexOf(marker)
+    expect(start, `media block not found: ${marker}`).toBeGreaterThanOrEqual(
+      0
+    )
+    const next = css.indexOf('@media', start + marker.length)
+    return css.slice(start, next === -1 ? css.length : next)
+  }
+
+  function fontSizeOf(block: string): number {
+    return Number(/font-size: ([\d.]+)px/.exec(block)?.[1])
+  }
+
+  function shadowOf(block: string): { blur: number; alpha: number } {
+    const m =
+      /text-shadow: 0 0 ([\d.]+)px rgba\(165, 232, 250, ([\d.]+)\)/.exec(block)
+    return { blur: Number(m?.[1]), alpha: Number(m?.[2]) }
+  }
+
+  it('P252-CSS-01 [S]: landscape の @media ではゲームモードのボタンだけが 35px になり、グロー blur は 35 × 14/128 の 2 桁丸め (3.83 / hover 7.66)', () => {
+    const media = mediaBlock('landscape')
+    const button = cssBlockIn(
+      media,
+      '.problem-panel--game .problem-panel__button {'
+    )
+    expect(fontSizeOf(button)).toBe(35)
+    expect(fontSizeOf(button)).not.toBe(OPERABLE_FONT_SIZE_PX)
+    const base = shadowOf(button)
+    expect(base.blur).toBe(
+      Math.round(35 * CLICKABLE_GLOW_BLUR_RATIO * 100) / 100
+    )
+    expect(base.blur).toBe(3.83)
+    expect(base.alpha).toBe(CLICKABLE_GLOW_ALPHA)
+
+    const hover = cssBlockIn(
+      media,
+      '.problem-panel--game .problem-panel__button:hover {'
+    )
+    expect(hover).not.toContain('font-size')
+    const hov = shadowOf(hover)
+    expect(hov.blur).toBe(
+      Math.round(35 * CLICKABLE_GLOW_BLUR_RATIO * 2 * 100) / 100
+    )
+    expect(hov.blur).toBe(7.66)
+    expect(hov.alpha).toBe(0.95)
+    // シード / 目標行は landscape では変えない (ルール自体が無い)。
+    expect(media).not.toContain('.problem-panel__seed')
+    expect(media).not.toContain('.problem-panel__goal')
+  })
+
+  it('P252-CSS-02 [S]: portrait の @media ではゲームモードのボタンが 12px (blur 1.31 / hover 2.63)、シード / 目標行が 11px になる', () => {
+    const media = mediaBlock('portrait')
+    const button = cssBlockIn(
+      media,
+      '.problem-panel--game .problem-panel__button {'
+    )
+    expect(fontSizeOf(button)).toBe(12)
+    const base = shadowOf(button)
+    expect(base.blur).toBe(
+      Math.round(12 * CLICKABLE_GLOW_BLUR_RATIO * 100) / 100
+    )
+    expect(base.blur).toBe(1.31)
+    expect(base.alpha).toBe(CLICKABLE_GLOW_ALPHA)
+
+    const hover = cssBlockIn(
+      media,
+      '.problem-panel--game .problem-panel__button:hover {'
+    )
+    const hov = shadowOf(hover)
+    expect(hov.blur).toBe(
+      Math.round(12 * CLICKABLE_GLOW_BLUR_RATIO * 2 * 100) / 100
+    )
+    expect(hov.blur).toBe(2.63)
+    expect(hov.alpha).toBe(0.95)
+
+    // シード / 目標行は portrait のゲームモードだけ 11px へ縮める
+    // (結合セレクタで両クラスに同じルールがかかる)。
+    const seedStart = media.indexOf('.problem-panel--game .problem-panel__seed')
+    expect(seedStart).toBeGreaterThanOrEqual(0)
+    const seedOpen = media.indexOf('{', seedStart)
+    expect(
+      media.slice(seedStart, seedOpen)
+    ).toContain('.problem-panel--game .problem-panel__goal')
+    const seedBlock = media
+      .slice(seedOpen, media.indexOf('}', seedOpen) + 1)
+      .replace(/\s+/g, ' ')
+    expect(fontSizeOf(seedBlock)).toBe(11)
+    expect(shadowOf(seedBlock).blur).toBe(1.2)
+  })
+
+  it('P252-CSS-03 [S]: ベースの .problem-panel__button は 50px のまま (フォームモードは例外の影響を受けない) で、@media の縮小は --game スコープだけにかかる', () => {
+    // フォームモード ('problem') が使うベースルールは不変。
+    const baseStart = css.indexOf('.problem-panel__button {')
+    expect(baseStart).toBeGreaterThanOrEqual(0)
+    const baseOpen = css.indexOf('{', baseStart)
+    const baseBlock = css
+      .slice(baseOpen, css.indexOf('}', baseOpen) + 1)
+      .replace(/\s+/g, ' ')
+    expect(fontSizeOf(baseBlock)).toBe(OPERABLE_FONT_SIZE_PX)
+    expect(fontSizeOf(baseBlock)).toBe(50)
+    expect(shadowOf(baseBlock).blur).toBe(5.47)
+    // @media ブロック内の font-size は全て --game セレクタのルール内
+    // にだけ現れる (ベースセレクタ単体の上書きは無い)。
+    for (const orientation of ['landscape', 'portrait'] as const) {
+      const media = mediaBlock(orientation)
+      expect(media).not.toMatch(/(^|\n)\s*\.problem-panel__button\s*\{/)
+      expect(media).not.toMatch(/(^|\n)\s*\.problem-panel__seed/)
+      expect(media).not.toMatch(/(^|\n)\s*\.problem-panel__goal/)
+    }
+    // 非 @media の --game ボタンルールには font-size 自体が無い
+    // (縮小は @media 側だけが担う)。
+    const gameStart = css.indexOf(
+      '.problem-panel--game .problem-panel__button {'
+    )
+    const gameOpen = css.indexOf('{', gameStart)
+    const gameBlock = css.slice(gameOpen, css.indexOf('}', gameOpen) + 1)
+    expect(gameBlock).not.toContain('font-size')
+  })
+})
