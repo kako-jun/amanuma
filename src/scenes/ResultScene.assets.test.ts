@@ -91,6 +91,12 @@ import {
 } from './ResultScene'
 import { KeyboardManager } from '../input/KeyboardManager'
 import type { SoundManager } from '../audio/SoundManager'
+import {
+  RESULT_ROW_INK,
+  menuInkInsetPx,
+  resultRowInkShiftPx,
+  type ResultRowKind,
+} from '../assets/plates'
 
 interface Internals {
   headline: Sprite | Text
@@ -573,6 +579,73 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     } finally {
       unsub()
       keyboard.detach()
+    }
+  })
+// ------------------------------------------------------------------
+  // Issue #272 検証ピン (独立検証で追加): リザルト操作行のインク補正
+  // ずらしが ResultScene.applyLayout に実際に適用されていること。
+  // 従来は node.x / anchor だけが固定され、ずらしを 0 に戻しても
+  // テストが落ちなかった。
+  // ------------------------------------------------------------------
+  it('M272-A-06: リザルト操作行の sprite.x は両言語×両向きでインク補正ずらし通りになり、インク右端が言語間で一致する (許容誤差 1e-8)', () => {
+    for (const lang of ['ja', 'en'] as const) {
+      localStorage.setItem('amanuma:lang', lang)
+      const { scene } = makeScene('gameover', {
+        score: 10,
+        now: () => 0,
+        onKifuYaml: () => {},
+        onReplay: () => {},
+      })
+      const rows = internals(scene).rows
+      expect(rows.map(r => r.kind)).toEqual(['retry', 'yaml', 'replay'])
+      // landscape (表示高 88, 右端 392)
+      scene.applyLayout('landscape')
+      for (const row of rows) {
+        const kind = row.kind as ResultRowKind
+        expect(row.node.x, `${lang}/${kind} node.x L`).toBe(392)
+        expect(row.sprite!.x, `${lang}/${kind} sprite.x L`).toBeCloseTo(
+          resultRowInkShiftPx(lang, kind, 88),
+          10
+        )
+        // インク右端 = node.x + sprite.x − 自言語インク引っ込み が
+        // 言語によらず 392 − 和文引っ込み に一致する。
+        const inkRight =
+          row.node.x +
+          row.sprite!.x -
+          menuInkInsetPx(RESULT_ROW_INK[lang][kind], 88)
+        expect(inkRight, `${lang}/${kind} inkRight L`).toBeCloseTo(
+          392 - menuInkInsetPx(RESULT_ROW_INK.ja[kind], 88),
+          8
+        )
+      }
+      if (lang === 'ja') {
+        for (const row of rows) expect(row.sprite!.x).toBe(0)
+      } else {
+        const yaml = rows.find(r => r.kind === 'yaml')!
+        expect(yaml.sprite!.x).toBeCloseTo(
+          resultRowInkShiftPx('en', 'yaml', 88),
+          10
+        )
+        expect(yaml.sprite!.x).not.toBe(0)
+      }
+      // portrait (表示高 84, 右端 202)
+      scene.applyLayout('portrait')
+      for (const row of rows) {
+        const kind = row.kind as ResultRowKind
+        expect(row.node.x, `${lang}/${kind} node.x P`).toBe(202)
+        expect(row.sprite!.x, `${lang}/${kind} sprite.x P`).toBeCloseTo(
+          resultRowInkShiftPx(lang, kind, 84),
+          10
+        )
+        const inkRight =
+          row.node.x +
+          row.sprite!.x -
+          menuInkInsetPx(RESULT_ROW_INK[lang][kind], 84)
+        expect(inkRight, `${lang}/${kind} inkRight P`).toBeCloseTo(
+          202 - menuInkInsetPx(RESULT_ROW_INK.ja[kind], 84),
+          8
+        )
+      }
     }
   })
 })

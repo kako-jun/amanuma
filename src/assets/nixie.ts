@@ -74,12 +74,18 @@ let dotTexture: Texture | null = null
  */
 export async function loadNixieTextures(): Promise<void> {
   const loadOrNull = async (url: string): Promise<Texture | null> => {
-    try {
-      return await Assets.load<Texture>(url)
-    } catch {
-      // アートワークは装飾。この 1 点だけ null に落とす。
-      return null
+    // Issue #269: plates.ts と同じ流儀 (失敗時 1 回リトライ +
+    // 最終失敗時は対象 URL を console.warn に残す)。null 許容の
+    // 契約は維持し、最終失敗時はこの 1 点だけ null に落とす。
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await Assets.load<Texture>(url)
+      } catch {
+        // リトライへ進む (最終試行の失敗はループ後に warn する)。
+      }
     }
+    console.warn(`[nixie] failed to load texture after retry: ${url}`)
+    return null
   }
   const [digits, plus, colon, dot] = await Promise.all([
     Promise.all(DIGIT_URLS.map(loadOrNull)),
