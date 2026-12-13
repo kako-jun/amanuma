@@ -300,9 +300,11 @@ describe('nixieUnitLayout (Issue #109)', () => {
     const scoreRowWidth = nixieRowWidthPx(6, 40)
     expect(layout.width).toBeGreaterThanOrEqual(scoreRowWidth)
     // 下行の下限 = 差分 (+5 桁 = 6 グリフ) + 間隔 16 + 時間 7 グリフ予算
-    // (M:SS.mmm は `.` が細いグリフのため 9:59.999 まで実幅 7 本分、
-    // NIXIE_TIME_ROW_GLYPH_BUDGET)。10 分以上で時間行は予算を超えて
-    // 左へ伸びる (切り捨てない) が、ユニット幅はこの下限で決まる。
+    // (M:SS.mmm の予算は見積もりであり、9:59.999 の実幅は `.` が細い
+    // グリフでも約 7.45 本分 + 間隔 7 個で約 121.6px と、7 グリフ予算
+    // 約 113.2px を超える、NIXIE_TIME_ROW_GLYPH_BUDGET)。10 分以上で
+    // 時間行は予算を超えて左へ伸びる (切り捨てない) が、ユニット幅は
+    // この下限で決まる。
     const bottomRowWidth = nixieRowWidthPx(6, 22) + 16 + nixieRowWidthPx(7, 22)
     expect(bottomRowWidth).toBeGreaterThan(scoreRowWidth)
     expect(layout.width).toBeCloseTo(bottomRowWidth + 16, 10)
