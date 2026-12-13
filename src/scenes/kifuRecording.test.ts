@@ -69,7 +69,7 @@ describe('棋譜記録 (PlayerBoard 観測フック経由)', () => {
     recorder.startGame({
       mode: gameModeOf(state),
       difficulty: gameDifficultyOf(state),
-      versus: false,
+      battle: false,
       cols: state.cols,
       rows: state.rows,
       initialBoards: [encodeBoardRows(state)],
@@ -184,7 +184,7 @@ function startRecording(
   recorder.startGame({
     mode: gameModeOf(state),
     difficulty: gameDifficultyOf(state),
-    versus: false,
+    battle: false,
     cols: state.cols,
     rows: state.rows,
     initialBoards: [encodeBoardRows(state)],
@@ -761,7 +761,7 @@ describe('棋譜記録 シーン配線 (#31 / #33 / #55)', () => {
     scene.initWithStates(p1, p2)
     const record = scene.finishKifu(1, 'win')
     expect(record).not.toBeNull()
-    expect(record!.versus).toBe(true)
+    expect(record!.battle).toBe(true)
     expect(record!.result).toEqual({
       kind: 'win',
       winner: 1,
@@ -836,7 +836,7 @@ describe('棋譜記録 シーン配線 (#31 / #33 / #55)', () => {
     expect(record!.result.kind).toBe('gameover')
     expect(record!.result.winner).toBeNull()
     expect(record!.result.scores).toEqual([432])
-    expect(record!.versus).toBe(false)
+    expect(record!.battle).toBe(false)
     scene.destroy()
   })
 

@@ -19,6 +19,9 @@ import {
 import {
   NIXIE_DIGIT_FILAMENT_END_RATIO,
   NIXIE_GLYPH_ASPECT,
+  nixieRowFitScale,
+  nixieRowLeadingInkInsetPx,
+  nixieRowTextWidthPx,
   nixieUnitLayout,
 } from '../game/scoreDisplay'
 
@@ -1113,7 +1116,7 @@ export const RESULT_ROW_TOP_INK_START_X_PX = 327
  * (96×144 共通キャンバス) を画素実測した (Issue #244 で再実測)。
  * フィラメントコア (alpha > 200 かつ R > 100) の最も右の画素は
  * 数字 4 で x = 69 (右端 = 70/96 ≈ 0.729)、数字 2・3・5〜9 は
- * x = 68 (69/96)、数字 1 は x = 51 (52/96)、数字 0 は x = 67
+ * x = 68 (69/96)、数字 1 は x = 52 (53/96)、数字 0 は x = 67
  * (68/96)。#244 の一様ズーム (1.4 倍) でフィラメントが枠のより
  * 多くを占めるようになったため、右端比率は旧値 63/96 から上がり、
  * 数字インクのセル内内側余白はセル幅の約 27% になった。それでも
@@ -1150,6 +1153,108 @@ export function resultInfoDigitInkMaxEndXPx(blockRightXPx: number): number {
     RESULT_INFO_DIGIT_CELL_WIDTH_PX +
     RESULT_INFO_DIGIT_CELL_WIDTH_PX * RESULT_INFO_DIGIT_FILAMENT_END_RATIO
   )
+}
+
+/**
+ * リザルト情報ブロックのラベル ("TIME") のインク右端がブロック左端
+ * からどれだけ内側 (右) にあるか [px] (Issue #271 で導出)。
+ *
+ * 導出: PR #249 のスクリーンショット実測では、"9:59.999" の TIME 行
+ * でラベル–数字のインク間隔は 38px だった。"9:59.999" の幾何は
+ * 行幅 265.3px・先頭 '9' のインク内余白 28/96 × 32 ≈ 9.3px
+ * (`nixieGlyphInkStartInsetPx` の実測比率) なので、数字インク開始は
+ * ブロック左端 + (320 − 265.3 + 9.3) = +64.0、よってラベルインク
+ * 右端は 64.0 − 38 = +26.0、すなわちブロック左端 +26px である。
+ * ラベル列のセル左端はブロック左端 −12
+ * ({@link RESULT_INFO_LABEL_LEFT_OFFSET_PX}) だが、拘束はセルでは
+ * なくインク端で立てるため本値を使う。
+ */
+export const RESULT_INFO_LABEL_INK_RIGHT_END_OFFSET_PX = 26
+
+/**
+ * リザルト情報行フィットの基準文字列 (Issue #271)。
+ *
+ * ユーザー指摘: 「クリア時のタイムの分が2桁でもギリギリの幅だ
+ * 3桁ははいらない。そのタイムが出たら破綻するのでは」。分が無制限に
+ * 伸びる正典形式 `M:SS.mmm` (Issue #236、形式自体は変えない) では、
+ * 3 桁分 ("100:00.000"、行幅 337.0px) がブロック幅 320px を超える。
+ * そこで「2 桁分の最大幅までは現行表示と完全に同一 (スケール 1)」
+ * を不変条件とし、基準は 2 桁分の最大文字列である本値に取る。
+ * 本値の行幅は設計グリフ高さ 48 で 301.1px、その先頭インク開始は
+ * ブロック左端 +28.2px で、ラベルインク右端 (+26px) とのインク
+ * 間隔は約 2.2px — ユーザーの言う「ギリギリ」の実測的な姿である。
+ */
+export const RESULT_INFO_ROW_FIT_REFERENCE_TEXT = '99:59.999'
+
+/**
+ * 基準文字列の自然な行幅 [px] (設計グリフ高さ 48 で 301.1px)。
+ * 自然幅がこれ以下の行はフィットしない (スケール 1 で従来通り)。
+ */
+export const RESULT_INFO_ROW_FIT_REFERENCE_WIDTH_PX = nixieRowTextWidthPx(
+  RESULT_INFO_ROW_FIT_REFERENCE_TEXT,
+  RESULT_INFO_GLYPH_HEIGHT_PX
+)
+
+/**
+ * 基準文字列におけるラベル–数字のインク間隔 [px] (約 2.2px)。
+ * = (ブロック幅 − 基準行のインク・スパン) − ラベルインク右端
+ * オフセット。フィット後の行はこの間隔を下回らないことが
+ * {@link resultInfoRowFitScale} の拘束 (ii) である。
+ */
+export const RESULT_INFO_LABEL_INK_GAP_AT_REFERENCE_PX =
+  RESULT_INFO_BLOCK_WIDTH_PX -
+  (RESULT_INFO_ROW_FIT_REFERENCE_WIDTH_PX -
+    nixieRowLeadingInkInsetPx(
+      RESULT_INFO_ROW_FIT_REFERENCE_TEXT,
+      RESULT_INFO_GLYPH_HEIGHT_PX
+    )) -
+  RESULT_INFO_LABEL_INK_RIGHT_END_OFFSET_PX
+
+/**
+ * リザルト情報ブロックの 1 行に対する一様フィットスケール
+ * (純粋関数、Issue #271)。
+ *
+ * 自然幅が基準行 ({@link RESULT_INFO_ROW_FIT_REFERENCE_TEXT}) 以下
+ * の行は必ず 1 (配置・寸法は現行と完全に同一)。基準を超えた行だけ、
+ * 次の 2 条件を両方満たす最大の一様スケールへ縮小する:
+ * (i) フィット後の行幅 ≤ ブロック幅
+ *     {@link RESULT_INFO_BLOCK_WIDTH_PX} (320px)。
+ * (ii) フィット後の先頭グリフのインク開始 x が、基準行を等倍で
+ *     置いたときの先頭インク開始 x 以上 (右) であること。右アンカー
+ *     行ではインク開始 = 右端 − スケール × (行幅 − 先頭インク内余白)
+ *     なので、この条件は スケール ≤ 基準行のインク・スパン /
+ *     当該行のインク・スパン と等価であり、ラベルインクとの間隔が
+ *     基準行の約 2.2px を下回らないことを保証する。
+ * 拘束は (ii) が支配的である: "100:00.000" (行幅 337.0px、先頭 '1'
+ * のインク内余白 36/96 × 32 = 12px) では (i) は 320/337.0 ≈ 0.950、
+ * (ii) は 291.8/325.0 ≈ 0.898 となり、フィット後は幅約 302.6px・
+ * グリフ高さ約 43.1px。"999:59.999" でも (ii) が支配的で
+ * スケール約 0.891・幅約 300.1px・高さ約 42.8px になる。
+ *
+ * 対戦側の既存導出 (Issue #246 / #249) への影響: 行の右セル端は
+ * ブロック右端に固定されたままで、縮小は行の左端を右へ寄せ高さを
+ * 下げるだけである。末尾グリフのインク右端はセル内余白が縮む分
+ * (最悪でも 32 × 26/96 × (1 − スケール) ≈ 0.9px) だけ右へ寄るが、
+ * 「度」インクとの最小間隔を決める MOVES 行は最長でも "07/10"
+ * (約 161px、"999" は約 104px) で基準幅に届かず決して縮小しないため
+ * その導出は不変であり、中央のラベル間隔もインク基準で約 19.8px
+ * 以上を保ち重ならない。
+ */
+export function resultInfoRowFitScale(text: string): number {
+  const h = RESULT_INFO_GLYPH_HEIGHT_PX
+  const naturalWidth = nixieRowTextWidthPx(text, h)
+  if (naturalWidth <= RESULT_INFO_ROW_FIT_REFERENCE_WIDTH_PX) return 1
+  // (i) ブロック幅へ収めるスケール (既存の nixieRowFitScale の流儀)。
+  const widthFit = nixieRowFitScale(naturalWidth, RESULT_INFO_BLOCK_WIDTH_PX)
+  // (ii) 先頭インク開始位置のスケール: インク・スパン (行幅 − 先頭
+  // インク内余白) の比。浮動小数の丸めで境界を僅かに割らないよう、
+  // nixieRowFitScale と同じく 1e-9 の余裕を持たせる。
+  const referenceInkSpan =
+    RESULT_INFO_ROW_FIT_REFERENCE_WIDTH_PX -
+    nixieRowLeadingInkInsetPx(RESULT_INFO_ROW_FIT_REFERENCE_TEXT, h)
+  const inkSpan = naturalWidth - nixieRowLeadingInkInsetPx(text, h)
+  const inkFit = inkSpan > 0 ? (referenceInkSpan / inkSpan) * (1 - 1e-9) : 1
+  return Math.min(widthFit, inkFit)
 }
 
 /**
@@ -1211,9 +1316,9 @@ export const RESULT_INFO_VERSUS_MAX_RIGHT_X_PX = Math.floor(
  * 末尾数字フィラメントインクの最大到達 x
  * = 327 − 323.333 ≈ 3.667 (最悪値、数字 4 が末尾の場合)。
  * 最小間隔 {@link RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX} (3px)
- * 以上は保たれる。MOVES「001」のように末尾が数字 1 (比率 52/96)
- * の場合はインク端 = 332 − 32 + 32×(52/96) ≈ +317.333 で、間隔は
- * 約 9.7px になる。
+ * 以上は保たれる。MOVES「001」のように末尾が数字 1 (比率 53/96)
+ * の場合はインク端 = 332 − 32 + 32×(53/96) ≈ +317.667 で、間隔は
+ * 約 9.3px になる。
  */
 export const RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX =
   RESULT_ROW_TOP_INK_START_X_PX -

@@ -621,3 +621,106 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(texState.caustics!.destroyed).toBe(false)
   })
 })
+
+/**
+ * ビーカー存在のスモークピン (Issue #269)。
+ *
+ * 今回の症状は「テクスチャ読み込みが (無言で) 失敗し、盤面に
+ * ビーカー背面スプライトが付かない」形で現れた。読み込み済みの
+ * 状態では背面スプライトが必ず表示ツリーに入ることと、逆に
+ * ビーカーテクスチャだけ null の場合は (現行仕様として) スプライトが
+ * 付かないことを対で固定し、症状の形そのものをテストに残す。
+ * ハーネスは上の BeakerPlate.test.ts と同じ texState モックを使う。
+ *
+ * 注意: T269-C1〜C3 は特性化テスト (characterization test) であり、
+ * 回帰ガードではない。いずれも PR #277 以前のコードでもパスする
+ * (症状はプレート読み込み側の無言の失敗で発生したもので、盤面側の
+ * 挙動自体は変わっていない)。ここでの役割は「症状の形」を固定して
+ * 将来の読者に残すことであり、再発防止の担保は読み込み側の
+ * リトライ + warn (plates.test.ts の T269-B1/B2 等) が担う。
+ */
+describe('ビーカー存在のスモーク (Issue #269)', () => {
+  const disposables: { destroy: () => void }[] = []
+
+  beforeEach(() => {
+    texState.beaker = makeTexture(504, 1064)
+    texState.caustics = makeTexture(768, 768)
+    texState.feather = makeTexture(256, 512)
+    texState.refractedPortrait = makeTexture(512, 1024)
+    texState.refractedLandscape = makeTexture(1024, 1024)
+    texState.waterMask = makeTexture(256, 512)
+    texState.shadow = makeTexture(256, 64)
+    texState.baseGlass = makeTexture(1, 256)
+  })
+
+  afterEach(() => {
+    for (const d of disposables.splice(0)) {
+      try {
+        d.destroy()
+      } catch {
+        // 破棄済みでも後片付けは続ける。
+      }
+    }
+  })
+
+  function makeBoard(): PlayerBoard {
+    const pb = new PlayerBoard({}, null, { rng: () => 0 })
+    disposables.push({
+      destroy: () => {
+        if (!pb.destroyed) pb.destroy()
+      },
+    })
+    return pb
+  }
+
+  it('T269-C1: テクスチャ読み込み済みでは BeakerPlate の背面スプライトが存在し、テクスチャは beaker そのもの', () => {
+    const plate = new BeakerPlate(BOARD_W, BOARD_H)
+    disposables.push(plate)
+    const back = plate.getBackSprite()
+    expect(back).not.toBeNull()
+    expect(back!.texture).toBe(texState.beaker)
+    // フェザーマスクも対で生成される (back への装着は呼び出し側の
+    // 責務のため、装着の固定は T269-C2 側で行う)。
+    expect(plate.getBackMask()).not.toBeNull()
+  })
+
+  it('T269-C2: テクスチャ読み込み済みでシングル盤面 (PlayerBoard) を構築すると、ビーカー背面スプライトが表示ツリーに含まれる', () => {
+    const pb = makeBoard()
+    pb.initWithState(createInitialGameState())
+    const plate = plateOf(pb)
+    const back = plate.getBackSprite()
+    expect(back).not.toBeNull()
+    expect(back!.texture).toBe(texState.beaker)
+    // 表示ツリー (PlayerBoard の子) に実際に入っていること。
+    expect(pb.children).toContain(back)
+    // フェザーマスクも子に入り、back.mask として装着される。
+    const mask = plate.getBackMask()
+    expect(mask).not.toBeNull()
+    expect(pb.children).toContain(mask)
+    expect(back!.mask).toBe(mask)
+  })
+
+  it('T269-C3: ビーカーテクスチャだけ null の場合は (現行仕様) 背面スプライトが付かず、表示ツリーにも入らない — 今回の症状の形', () => {
+    texState.beaker = null
+    const plate = new BeakerPlate(BOARD_W, BOARD_H)
+    disposables.push(plate)
+    expect(plate.getBackSprite()).toBeNull()
+    expect(plate.getBackMask()).toBeNull()
+    // プレート変形が無いため、派生スプライト (接地影 / 底ガラス) も付かない。
+    expect(plate.getShadowSprite()).toBeNull()
+    expect(plate.getBaseGlassSprite()).toBeNull()
+
+    const pb = makeBoard()
+    pb.initWithState(createInitialGameState())
+    const boardPlate = plateOf(pb)
+    expect(boardPlate.getBackSprite()).toBeNull()
+    // 盤面自体はプレート無しでも構築できる (フォールバック契約) が、
+    // ビーカー背面に相当する子はツリーのどこにも存在しない。
+    expect(pb.children.length).toBeGreaterThan(0)
+    expect(
+      pb.children.some(
+        child => (child as { texture?: Texture }).texture === texState.beaker
+      )
+    ).toBe(false)
+  })
+})
