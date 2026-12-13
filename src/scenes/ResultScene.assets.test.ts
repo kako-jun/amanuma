@@ -3,7 +3,7 @@
  *
  * 通常の ResultScene.test.ts はテクスチャ未読み込み (全て null) の
  * jsdom 環境で Text フォールバックと従来動作を固定する。ここでは
- * plates モジュールをモックし、言語 × 見出し種別ごとに別個体の
+ * plates モジュールをモックし、見出し種別ごとに別個体の
  * センチネルテクスチャを返すことで、「テクスチャがある場合」の
  * 配線 (Sprite 見出し / スケーリング / 非インタラクティブ性) を固定する。
  *
@@ -12,9 +12,8 @@
  * (TitleScene.assets.test.ts と同じ流儀)。
  *
  * センチネルの寸法はコミット済み PNG の実寸 (T208-P05 で固定) に
- * 揃えてある: ja gameover 1908×368 / ja cleared 888×348 /
- * ja win・lose 1648×368 / en gameover 1588×308 / en cleared 928×308 /
- * en win 1228×308 / en lose 1368×308。
+ * 揃えてある (英語のみ, Issue #262): en gameover 1588×308 /
+ * en cleared 928×308 / en win 1228×308 / en lose 1368×308。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -28,17 +27,17 @@ import {
 
 type HeadingKind = 'gameover' | 'cleared' | 'win' | 'lose'
 type Lang = 'ja' | 'en'
-type HeadingTexMap = Record<Lang, Record<HeadingKind, Texture>>
+type HeadingTexMap = Record<HeadingKind, Texture>
 
 /** モックとテスト本体で共有する可変状態 (vi.hoisted)。 */
 const h = vi.hoisted(() => ({
   /** センチネル本体 (モック factory が生成して格納する)。 */
   tex: null as HeadingTexMap | null,
-  /** この `${lang}:${kind}` キーだけ getter が null を返す (T208-F02)。 */
+  /** この kind だけ getter が null を返す (T208-F02)。 */
   nullFor: null as string | null,
-  /** `${lang}:${kind}` → 差し替えテクスチャ (寸法系テスト用)。 */
+  /** kind → 差し替えテクスチャ (寸法系テスト用)。 */
   custom: new Map<string, Texture>(),
-  /** getter の呼び出し記録 (`${lang}:${kind}`)。 */
+  /** getter の呼び出し記録 (kind)。 */
   calls: [] as string[],
   /** 操作行画像のセンチネル (Issue #228)。 */
   rowTex: null as Record<Lang, Record<string, Texture>> | null,
@@ -51,18 +50,10 @@ vi.mock('../assets/plates', async importOriginal => {
       source: new pixi.TextureSource({ width, height }),
     })
   const tex: HeadingTexMap = {
-    ja: {
-      gameover: mk(1908, 368),
-      cleared: mk(888, 348),
-      win: mk(1648, 368),
-      lose: mk(1648, 368),
-    },
-    en: {
-      gameover: mk(1588, 308),
-      cleared: mk(928, 308),
-      win: mk(1228, 308),
-      lose: mk(1368, 308),
-    },
+    gameover: mk(1588, 308),
+    cleared: mk(928, 308),
+    win: mk(1228, 308),
+    lose: mk(1368, 308),
   }
   h.tex = tex
   // Issue #235: リザルト行のアートワークから title は削除された
@@ -82,11 +73,10 @@ vi.mock('../assets/plates', async importOriginal => {
   const original = await importOriginal<typeof import('../assets/plates')>()
   return {
     ...original,
-    getResultHeadingTexture: (lang: Lang, kind: HeadingKind) => {
-      const key = `${lang}:${kind}`
-      h.calls.push(key)
-      if (h.nullFor === key) return null
-      return h.custom.get(key) ?? tex[lang][kind]
+    getResultHeadingTexture: (kind: HeadingKind) => {
+      h.calls.push(kind)
+      if (h.nullFor === kind) return null
+      return h.custom.get(kind) ?? tex[kind]
     },
     getResultRowTexture: (lang: Lang, kind: string) =>
       h.rowTex ? (h.rowTex[lang][kind] ?? null) : null,
@@ -189,43 +179,43 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
   }
 
   for (const kind of HEADING_KINDS) {
-    it(`T208-S01 (${kind}): 見出しは Sprite で、テクスチャは (ja, ${kind}) のセンチネル、getter 呼び出しはちょうど 1 回`, () => {
+    it(`T208-S01 (${kind}): 見出しは Sprite で、テクスチャは英語のみ (${kind}) のセンチネル (Issue #262)、getter 呼び出しはちょうど 1 回`, () => {
       const { scene } = makeScene(kind)
       const headline = headlineSprite(scene)
-      expect(headline.texture).toBe(h.tex!.ja[kind])
-      expect(h.calls).toEqual([`ja:${kind}`])
+      expect(headline.texture).toBe(h.tex![kind])
+      expect(h.calls).toEqual([kind])
     })
   }
 
   it('T208-S02: timeAttack は cleared の画像を引き、cleared センチネルが載る', () => {
     const { scene } = makeScene('timeAttack')
     const headline = headlineSprite(scene)
-    expect(h.calls).toEqual(['ja:cleared'])
-    expect(headline.texture).toBe(h.tex!.ja.cleared)
+    expect(h.calls).toEqual(['cleared'])
+    expect(headline.texture).toBe(h.tex!.cleared)
   })
 
-  it('T208-S03: 同じ kind でも ja と en で別言語のセンチネルが選ばれる', () => {
+  it('T208-S03: JA モードでも EN モードでも同じ英語見出しセンチネルが選ばれる (英語のみ, Issue #262)', () => {
     const { scene: jaScene } = makeScene('gameover')
     localStorage.setItem('amanuma:lang', 'en')
     const { scene: enScene } = makeScene('gameover')
     const jaTex = headlineSprite(jaScene).texture
     const enTex = headlineSprite(enScene).texture
-    expect(jaTex).toBe(h.tex!.ja.gameover)
-    expect(enTex).toBe(h.tex!.en.gameover)
-    expect(jaTex).not.toBe(enTex)
-    expect(h.calls).toEqual(['ja:gameover', 'en:gameover'])
+    expect(jaTex).toBe(h.tex!.gameover)
+    expect(enTex).toBe(h.tex!.gameover)
+    expect(jaTex).toBe(enTex)
+    expect(h.calls).toEqual(['gameover', 'gameover'])
   })
 
   it('T208-S04: 構築後に localStorage の言語を変えて applyLayout を往復してもテクスチャは差し替わらない (構築時読みの固定)', () => {
     const { scene } = makeScene('win')
     const headline = headlineSprite(scene)
-    expect(headline.texture).toBe(h.tex!.ja.win)
+    expect(headline.texture).toBe(h.tex!.win)
     localStorage.setItem('amanuma:lang', 'en')
     scene.applyLayout('portrait')
     scene.applyLayout('landscape')
-    expect(headline.texture).toBe(h.tex!.ja.win)
+    expect(headline.texture).toBe(h.tex!.win)
     // applyLayout は getter を引き直さない。
-    expect(h.calls).toEqual(['ja:win'])
+    expect(h.calls).toEqual(['win'])
   })
 
   it('T208-S05: スプライト経路では見出しは Text でなく、全子孫 Text のどれも旧見出し文言を持たない', () => {
@@ -266,7 +256,7 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
   })
 
   it('T208-F02: 1 点だけ null の場合はその kind だけ Text フォールバックになり、他の kind は Sprite のまま', () => {
-    h.nullFor = 'ja:win'
+    h.nullFor = 'win'
     const { scene: winScene } = makeScene('win')
     const fallback = internals(winScene).headline
     expect(fallback).toBeInstanceOf(Text)
@@ -274,18 +264,18 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
 
     const { scene: loseScene } = makeScene('lose')
     const sprite = headlineSprite(loseScene)
-    expect(sprite.texture).toBe(h.tex!.ja.lose)
-    expect(h.calls).toEqual(['ja:win', 'ja:lose'])
+    expect(sprite.texture).toBe(h.tex!.lose)
+    expect(h.calls).toEqual(['win', 'lose'])
   })
 
   it('T208-F03: 言語 en で見出しテクスチャが null の場合は、フォールバック Text が英語文言になる (Issue #203 の i18n 見出し)', () => {
     localStorage.setItem('amanuma:lang', 'en')
-    h.nullFor = 'en:win'
+    h.nullFor = 'win'
     const { scene } = makeScene('win')
     const fallback = internals(scene).headline
     expect(fallback).toBeInstanceOf(Text)
     expect((fallback as Text).text).toBe('YOU WIN')
-    expect(h.calls).toEqual(['en:win'])
+    expect(h.calls).toEqual(['win'])
   })
 
   it('T208-L01: 見出しスプライトは anchor (0.5, 0.5) / x=0 / y=headlineY (landscape −120 / portrait −260)', () => {
@@ -309,44 +299,42 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     expect(HEADLINE_DISPLAY_HEIGHT_PX).toBe(64)
   })
 
-  it('T208-L03: 888×348 センチネル (ja cleared) では両モードとも scale = 64/348 で表示高さ 64、scale.x === scale.y', () => {
+  it('T208-L03: 928×308 センチネル (en cleared) では両モードとも scale = 64/308 で表示高さ 64、scale.x === scale.y', () => {
     const { scene } = makeScene('cleared')
     const headline = headlineSprite(scene)
-    const tex = h.tex!.ja.cleared
-    expect(tex.width).toBe(888)
-    expect(tex.height).toBe(348)
-    // landscape (構築時): min(64/348, 720/888) = 64/348。
-    expect(headline.scale.x).toBeCloseTo(64 / 348, 12)
+    const tex = h.tex!.cleared
+    expect(tex.width).toBe(928)
+    expect(tex.height).toBe(308)
+    // landscape (構築時): min(64/308, 720/928) = 64/308。
+    expect(headline.scale.x).toBeCloseTo(64 / 308, 12)
     expect(headline.scale.y).toBe(headline.scale.x)
     expect(tex.height * headline.scale.y).toBeCloseTo(64, 10)
-    // portrait: min(64/348, 380/888) でも 64/348 が小さいため不変。
+    // portrait: min(64/308, 380/928) でも 64/308 が小さいため不変。
     scene.applyLayout('portrait')
-    expect(headline.scale.x).toBeCloseTo(64 / 348, 12)
+    expect(headline.scale.x).toBeCloseTo(64 / 308, 12)
     expect(headline.scale.y).toBe(headline.scale.x)
     expect(tex.height * headline.scale.y).toBeCloseTo(64, 10)
   })
 
-  it('T208-L04: 1908×368 センチネル (ja gameover) の portrait でも高さ基準 64/368 が効き (幅 ≈331.8 < 380)、3000×100 では portrait 上限 380 が効く', () => {
+  it('T208-L04: 1588×308 センチネル (en gameover) の portrait でも高さ基準 64/308 が効き (幅 ≈330.0 < 380)、3000×100 では portrait 上限 380 が効く', () => {
     const { scene } = makeScene('gameover')
     const headline = headlineSprite(scene)
-    const tex = h.tex!.ja.gameover
-    expect(tex.width).toBe(1908)
-    expect(tex.height).toBe(368)
+    const tex = h.tex!.gameover
+    expect(tex.width).toBe(1588)
+    expect(tex.height).toBe(308)
     scene.applyLayout('portrait')
-    // #194 仕上げ (余白付き) の実寸では縦横比が下がり、portrait でも
-    // min(64/368, 380/1908) = 64/368 で幅上限には当たらない。
-    expect(headline.scale.x).toBeCloseTo(64 / 368, 12)
+    expect(headline.scale.x).toBeCloseTo(64 / 308, 12)
     expect(headline.scale.y).toBe(headline.scale.x)
     const displayWidth = tex.width * headline.scale.x
-    expect(displayWidth).toBeCloseTo((1908 * 64) / 368, 8)
-    expect(displayWidth).toBeCloseTo(331.8, 1)
+    expect(displayWidth).toBeCloseTo((1588 * 64) / 308, 8)
+    expect(displayWidth).toBeCloseTo(330.0, 1)
     expect(displayWidth).toBeLessThan(380)
     expect(tex.height * headline.scale.y).toBeCloseTo(64, 10)
 
     // 合成センチネル 3000×100: portrait では min(64/100, 380/3000)
     // = 380/3000 で幅上限が効き、表示高さは 64 未満になる。
     h.custom.set(
-      'ja:win',
+      'win',
       new Texture({
         source: new TextureSource({ width: 3000, height: 100 }),
       })
@@ -360,19 +348,19 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     expect(100 * wideHeadline.scale.y).toBeLessThan(64)
   })
 
-  it('T208-L05: 同じ横長センチネルの landscape では高さ基準 64/368 が効き (幅 ≈331.8 < 720)、3000×100 では landscape 上限 720 が効く', () => {
+  it('T208-L05: 同じ横長センチネルの landscape では高さ基準 64/308 が効き (幅 ≈330.0 < 720)、3000×100 では landscape 上限 720 が効く', () => {
     const { scene } = makeScene('gameover')
     const headline = headlineSprite(scene)
-    const tex = h.tex!.ja.gameover
-    // landscape (構築時): min(64/368, 720/1908) = 64/368。
-    expect(headline.scale.x).toBeCloseTo(64 / 368, 12)
+    const tex = h.tex!.gameover
+    // landscape (構築時): min(64/308, 720/1588) = 64/308。
+    expect(headline.scale.x).toBeCloseTo(64 / 308, 12)
     const displayWidth = tex.width * headline.scale.x
-    expect(displayWidth).toBeCloseTo((1908 * 64) / 368, 8)
+    expect(displayWidth).toBeCloseTo((1588 * 64) / 308, 8)
     expect(displayWidth).toBeLessThan(720)
 
     // 合成センチネル 3000×100: min(64/100, 720/3000) = 720/3000。
     h.custom.set(
-      'ja:win',
+      'win',
       new Texture({
         source: new TextureSource({ width: 3000, height: 100 }),
       })
@@ -421,7 +409,7 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     // 前提: 100×64 センチネルは landscape スケールがちょうど 1
     // (min(64/64, 720/100) = 1)。
     h.custom.set(
-      'ja:lose',
+      'lose',
       new Texture({
         source: new TextureSource({ width: 100, height: 64 }),
       })

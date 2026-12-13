@@ -624,10 +624,10 @@ describe('OptionsScene', () => {
    * 見出し (internals 経由で取得する。文言検索には頼らない)。
    *
    * Issue #257 以降、見出しの主経路は専用アセット
-   * (settings-heading-{ja,en}.png) の Sprite で、テクスチャが無い
+   * (settings-heading-en.png、Issue #262 で英語のみ) の Sprite で、テクスチャが無い
    * 場合のみプレーンテキストへフォールバックする (メニュー画像の
    * 流用は廃止)。本ファイルは plates の実モジュールを使い
-   * loadPlates を呼ばないため、getSettingsHeadingTexture は両言語とも
+   * loadPlates を呼ばないため、getSettingsHeadingTexture は
    * null を返し、見出しは常に Text フォールバックになる — その前提と
    * フォールバック側の文言・スタイルをここで固定する。Sprite 主経路
    * (テクスチャ差し替え・言語切替・64px + 幅キャップのスケール) は
@@ -636,9 +636,8 @@ describe('OptionsScene', () => {
   const headingOf = (scene: OptionsScene): Text =>
     (scene as unknown as { heading: Text }).heading
 
-  it('TC-257-O-01: 本ファイルの環境では設定見出しテクスチャは両言語とも null で、見出しは Sprite でなく Text フォールバック (fontSize 15・fontWeight 600・letterSpacing 14・fill UI_TEXT_PRIMARY・alpha 0.78・anchor (0.5, 0.5)・x=7) になる (Issue #257)', () => {
-    expect(getSettingsHeadingTexture('ja')).toBeNull()
-    expect(getSettingsHeadingTexture('en')).toBeNull()
+  it('TC-257-O-01: 本ファイルの環境では設定見出しテクスチャは null で、見出しは Sprite でなく Text フォールバック (fontSize 15・fontWeight 600・letterSpacing 14・fill UI_TEXT_PRIMARY・alpha 0.78・anchor (0.5, 0.5)・x=7) になる (Issue #257)', () => {
+    expect(getSettingsHeadingTexture()).toBeNull()
     const { scene } = makeScene({ soundManager: new SoundManager() })
     const heading = headingOf(scene)
     expect(heading).toBeInstanceOf(Text)

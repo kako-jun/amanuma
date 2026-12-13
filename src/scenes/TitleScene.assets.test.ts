@@ -36,9 +36,9 @@ const h = vi.hoisted(() => ({
   startTex: null as Record<Lang, Texture> | null,
   start: null as Record<Lang, Texture> | null,
   startCalls: [] as string[],
-  /** 設定画面見出し画像のセンチネル (Issue #257、実寸 628×368 / 1368×308)。 */
-  settingsTex: null as Record<Lang, Texture> | null,
-  settings: null as Record<Lang, Texture> | null,
+  /** 設定画面見出し画像のセンチネル (Issue #257 / 英語のみ #262、実寸 1368×308)。 */
+  settingsTex: null as Texture | null,
+  settings: null as Texture | null,
   settingsCalls: [] as string[],
 }))
 
@@ -73,10 +73,7 @@ vi.mock('../assets/plates', async importOriginal => {
     ja: mk(440, 200),
     en: mk(500, 200),
   }
-  const settingsTex: Record<Lang, Texture> = {
-    ja: mk(628, 368),
-    en: mk(1368, 308),
-  }
+  const settingsTex: Texture = mk(1368, 308)
   h.settingsTex = settingsTex
   h.settings = settingsTex
   h.roomTex = roomTex
@@ -107,9 +104,9 @@ vi.mock('../assets/plates', async importOriginal => {
       h.startCalls.push(lang)
       return h.start ? h.start[lang] : null
     },
-    getSettingsHeadingTexture: (lang: Lang) => {
-      h.settingsCalls.push(lang)
-      return h.settings ? h.settings[lang] : null
+    getSettingsHeadingTexture: () => {
+      h.settingsCalls.push('called')
+      return h.settings ?? null
     },
     getBeakerTexture: () => {
       h.beakerCalls++
@@ -597,34 +594,34 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     }
   })
 
-  it('T257-T-A03: 設定画面の見出しは専用の settings-heading 画像になり (Issue #228 の options 画像流用は廃止)、表示高さは ResultScene と同じ 64px で幅キャップ (landscape 720 / portrait 380) 内に収まり、言語切替でテクスチャが差し替わる (Issue #257)', () => {
+  it('T257-T-A03: 設定画面の見出しは専用の settings-heading 画像になり (Issue #228 の options 画像流用は廃止)、表示高さは ResultScene と同じ 64px で幅キャップ (landscape 720 / portrait 380) 内に収まり、言語切替でも英語テクスチャのまま (Issue #257 / #262)', () => {
     const options = new OptionsScene({ onBack: () => {} })
     scenes.push(options as unknown as TitleScene)
     const heading = (options as unknown as { heading: Sprite }).heading
     expect(heading).toBeInstanceOf(Sprite)
     // メニュー画像 (options) ではなく専用見出しセンチネルが載る。
-    expect(heading.texture).toBe(h.settingsTex!.ja)
+    expect(heading.texture).toBe(h.settingsTex!)
     expect(heading.texture).not.toBe(h.menuTex!.ja.options)
-    expect(h.settingsCalls).toEqual(['ja'])
-    // landscape: scale = min(64/368, 720/628) = 64/368 → 表示高さ 64。
-    expect(heading.scale.x).toBeCloseTo(64 / 368, 12)
+    expect(h.settingsCalls).toEqual(['called'])
+    // landscape: scale = min(64/308, 720/1368) = 64/308 → 表示高さ 64。
+    expect(heading.scale.x).toBeCloseTo(64 / 308, 12)
     expect(heading.texture.height * heading.scale.y).toBeCloseTo(64, 8)
     expect(heading.texture.width * heading.scale.x).toBeLessThan(720)
-    // portrait でも高さ基準が効き (幅 ≈109.2 < 380)、表示高さは 64 のまま。
+    // portrait でも高さ基準が効き (幅 ≈284.2 < 380)、表示高さは 64 のまま。
     options.applyLayout(420, 740)
-    expect(heading.scale.x).toBeCloseTo(64 / 368, 12)
+    expect(heading.scale.x).toBeCloseTo(64 / 308, 12)
     expect(heading.texture.height * heading.scale.y).toBeCloseTo(64, 8)
     expect(heading.texture.width * heading.scale.x).toBeLessThan(380)
-    // 言語切替 (refreshLocalizedLabels) で en の専用見出し画像へ差し替わる。
+    // 言語切替 (refreshLocalizedLabels) でも同じ英語見出し画像のまま (Issue #262)。
     options.applyLayout(800, 650)
     localStorage.setItem('amanuma:lang', 'en')
     ;(
       options as unknown as { refreshLocalizedLabels: () => void }
     ).refreshLocalizedLabels()
-    expect(heading.texture).toBe(h.settingsTex!.en)
+    expect(heading.texture).toBe(h.settingsTex!)
     expect(heading.texture).not.toBe(h.menuTex!.en.options)
     expect(heading.texture.height * heading.scale.y).toBeCloseTo(64, 8)
-    expect(h.settingsCalls).toEqual(['ja', 'en'])
+    expect(h.settingsCalls).toEqual(['called', 'called'])
   })
 
   it('T111-C7: 縦長プレート欠落時は縦長レイアウトでも横長プレートを横長寸法の cover で敷く (対称フォールバック)', () => {
