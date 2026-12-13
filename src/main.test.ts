@@ -68,9 +68,9 @@ describe('main.ts 静的ガード (Issue #134)', () => {
     expect(mainSource).not.toContain('MUTE_MARGIN')
   })
 
-  it('BB134-S03: サウンド ON/OFF ラベルのリテラルは辞書 (i18n.ts) だけにあり、OptionsScene は muted から辞書キーで作る (A4, Issue #203)', () => {
+  it('BB134-S03: サウンド：ON/OFF ラベルのリテラルは辞書 (i18n.ts) だけにあり、OptionsScene は muted から辞書キーで作る (A4, Issue #203)', () => {
     const labelOwners = Object.entries(sources)
-      .filter(([, source]) => /'サウンド (OFF|ON)'/.test(source))
+      .filter(([, source]) => /'サウンド：(OFF|ON)'/.test(source))
       .map(([path]) => path)
     expect(labelOwners).toEqual(['./lib/i18n.ts'])
     expect(sources['./scenes/OptionsScene.ts']).toContain(
