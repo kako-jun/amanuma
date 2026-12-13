@@ -124,8 +124,16 @@ GLASS_ALPHA_MAX = 128
 # 最も背景が煩い領域の実寸 crop で目視調整した最終値 (DESIGN.md に
 # 記録)。単位はアセット px (96×144 キャンバス基準)。
 SHADOW_OFFSET_PX = (3, 4)
-SHADOW_BLUR_RADIUS_PX = 3
-SHADOW_ALPHA_SCALE = 0.55
+# Issue #253: ユーザーの指摘「もうちょっと周りにぼやけた影があった
+# ほうがいい」を受け、ぼかし半径を #250 の 3 から 6 (約 2 倍) へ
+# 広げた。ぼかしを広げると影のピーク alpha が下がる: 倍率 0.55 の
+# ままだと実測で数字 64–84 (従来 97–110)、コロン/ドット 48、
+# プラス 36 まで薄くなり、小さいグリフの影が背景に埋もれるため、
+# 倍率を最小限だけ上げた。0.70 で数字 80–111 と従来の帯域にほぼ
+# 重なり、コロン/ドット 60、プラス 45 になる (いずれも #253 の
+# 実測)。offset は (3, 4) のまま据え置く。
+SHADOW_BLUR_RADIUS_PX = 6
+SHADOW_ALPHA_SCALE = 0.70
 
 
 def shape_filament_alpha(canvas: Image.Image) -> Image.Image:

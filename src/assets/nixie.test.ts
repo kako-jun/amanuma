@@ -268,7 +268,7 @@ const GLYPH_FILES = [
 const ALL_NIXIE_FILES = [...GLYPH_FILES, 'nixie-dot.png']
 
 describe('nixie アートワークの実ファイル検証 (Issue #188)', () => {
-  it('NXA-06: 実ファイルはグリフ 13 点のみで 8bit RGBA、台座ファイルは無く、グリフのサイズは 1–13KB の範囲で合計も固定する (Issue #241 / #244 / #250)', () => {
+  it('NXA-06: 実ファイルはグリフ 13 点のみで 8bit RGBA、台座ファイルは無く、グリフのサイズは 1–14KB の範囲で合計も固定する (Issue #241 / #244 / #250 / #253)', () => {
     for (const name of ALL_NIXIE_FILES) {
       const bytes = readFileSync(new URL(`./${name}`, import.meta.url))
       // IHDR データは byte 16 から: 幅 (16–19)・高さ (20–23) に続き、
@@ -280,16 +280,18 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
     expect(
       existsSync(new URL('./nixie-base.png', import.meta.url).pathname)
     ).toBe(false)
-    // グリフ 13 点のファイルサイズの tripwire。Issue #250 の
-    // レビュー修正で色ベースのガラス除去が入ったため、再実測は
-    // 最小がドット 1,575B、最大が数字 8 の 12,339B、13 点合計
-    // 101,124B (プラス 3,665B / コロン 2,916B も旧下限 4KB を
-    // 割る)。帯域は 1–13KB とする: 下限は欠落・空ファイルの
-    // 検出、上限はガラス残存ありの旧グリフ (fixture 実測
-    // 7,909–17,129B、数字・プラス・コロンは全点 13KB 超) を
-    // 落とす。合計も 90–110KB に固定し、ドット単点のように
-    // 個別帯域をすり抜ける旧グリフ (fixture 合計 195,812B) も
-    // 落とす。
+    // グリフ 13 点のファイルサイズの tripwire。Issue #253 で
+    // 影のぼかしを広げた (半径 3 → 6) ため、再実測は最小が
+    // ドット 1,885B、最大が数字 8 の 13,206B、13 点合計
+    // 111,235B (Issue #250 時点では最小 1,575B / 最大 12,339B /
+    // 合計 101,124B)。帯域は個別 1–14KB・合計 100–120KB に
+    // 更新する: 下限は欠落・空ファイルの検出。個別上限は
+    // 13,206B を収めるため 13KB から 14KB に広げたぶん、
+    // ガラス残存ありの旧グリフ (fixture 実測 7,909–17,129B)
+    // の小さい点 (数字 1 の 14,012B 等) は個別帯域をすり抜け
+    // うるが、合計上限 120KB が fixture 合計 195,812B を
+    // 大きく下回るため、旧グリフへの回帰は合計帯で必ず落ちる
+    // (個別帯だけだった #250 時点より検出は合計帯に寄せた)。
     let total = 0
     for (const name of ALL_NIXIE_FILES) {
       const size = readFileSync(
@@ -297,42 +299,53 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
       ).byteLength
       total += size
       expect(size).toBeGreaterThan(1 * 1024)
-      expect(size).toBeLessThan(13 * 1024)
+      expect(size).toBeLessThan(14 * 1024)
     }
-    expect(total).toBeGreaterThan(90 * 1024)
-    expect(total).toBeLessThan(110 * 1024)
+    expect(total).toBeGreaterThan(100 * 1024)
+    expect(total).toBeLessThan(120 * 1024)
   })
 
-  it('NXA-07: 数字グリフの alpha 被覆率はフィラメント + 影だけの新原画の帯域にあり、12 点はすべて相異なる (Issue #250)', () => {
-    // Issue #250 レビュー修正後の再実測: 色ベースのガラス除去で
-    // 被覆率 (alpha > 16) は数字 0.146–0.313 (最小は数字 1、
-    // 最大は数字 8) まで下がり、ガラス残存ありの旧グリフ
-    // (fixture 実測 0.410–0.524) とは重ならない。帯域は実測を
-    // 十分に含む 0.13–0.33 とする。明るい芯 (alpha ≥ 180) は
-    // 0.072–0.137 で、全数字が従来の下限条項 (≥ 0.04) を
-    // 満たすことは変わらないので、その条項は維持する。
+  it('NXA-07: 数字グリフの alpha 被覆率はフィラメント + 影だけの新原画の帯域にあり、12 点はすべて相異なる (Issue #250 / #253)', () => {
+    // Issue #253 後の再実測: 影のぼかしを広げた (半径 3 → 6、
+    // alpha 倍率 0.55 → 0.70) ため、被覆率 (alpha > 16) は
+    // 数字 0.202–0.417 (最小は数字 1、最大は数字 8) まで上が
+    // った (Issue #250 時点では 0.146–0.313)。帯域は実測を
+    // 含む 0.19–0.43 とする。注意: この帯域はガラス残存ありの
+    // 旧グリフ (fixture の数字別実測 0.410–0.524: 数字 2 の
+    // 0.410、数字 5 の 0.416 等) と数字 8 の新実測 0.417 を
+    // 挟んで重なるため、被覆率の帯域だけでは fixture への
+    // 回帰を分離できない。回帰検出は NXA-06 の合計帯
+    // (fixture 合計 195,812B)、NXA-12 の灰色残存ゼロ、
+    // NXA-14 の影の広がり (fixture は上方向 extent が全点
+    // 20px 以上) 等との組み合わせで担保する。明るい芯
+    // (alpha ≥ 180) は 0.071–0.136 で、全数字が従来の下限
+    // 条項 (≥ 0.04) を満たすことは変わらないので、その条項は
+    // 維持する。
     for (let d = 0; d <= 9; d++) {
       const { png } = loadPng(`nixie-digit-${d}.png`)
       const coverage = alphaFraction(png, a => a > 16)
-      expect(coverage).toBeGreaterThanOrEqual(0.13)
-      expect(coverage).toBeLessThanOrEqual(0.33)
+      expect(coverage).toBeGreaterThanOrEqual(0.19)
+      expect(coverage).toBeLessThanOrEqual(0.43)
       expect(alphaFraction(png, a => a >= 180)).toBeGreaterThanOrEqual(0.04)
     }
     // 記号は芯の明るさの条項なしで、被覆率だけを見る。ガラス
     // 除去で大きく下がったため、記号ごとに帯域を分ける:
-    // コロン実測 0.042 に対し 0.03–0.06 (上限は色ベース除去前の
-    // 実測 0.122 と fixture の 0.443 のどちらも下回り、ガラス
-    // 除去の回帰を検出できる)。プラス実測 0.091 に対し
-    // 0.075–0.105 (上限は除去前の実測 0.112 を下回る)。
+    // コロン実測 0.0605 (Issue #250 時点 0.042) に対し
+    // 0.03–0.065 (上限は色ベース除去前の実測 0.122 と fixture
+    // の 0.443 のどちらも下回り、ガラス除去の回帰を検出
+    // できる)。プラス実測 0.1052 (同 0.091) に対し
+    // 0.075–0.11 (上限は除去前の実測 0.112 を依然下回るため、
+    // 実測からの余裕は小さいが帯域は最小限の拡大に留める)。
     const colon = loadPng('nixie-colon.png').png
     const colonCoverage = alphaFraction(colon, a => a > 16)
     expect(colonCoverage).toBeGreaterThanOrEqual(0.03)
-    expect(colonCoverage).toBeLessThanOrEqual(0.06)
+    expect(colonCoverage).toBeLessThanOrEqual(0.065)
     const plus = loadPng('nixie-plus.png').png
     const plusCoverage = alphaFraction(plus, a => a > 16)
     expect(plusCoverage).toBeGreaterThanOrEqual(0.075)
-    expect(plusCoverage).toBeLessThanOrEqual(0.105)
-    // ドットも被覆率だけを見る。実測 0.021 に対し 0.015–0.035
+    expect(plusCoverage).toBeLessThanOrEqual(0.11)
+    // ドットも被覆率だけを見る。実測 0.0301 (Issue #253 で
+    // 0.021 から上昇) に対し帯域 0.015–0.035 は不変で収まる
     // (上限は色ベース除去前の実測 0.058 と fixture の 0.235 の
     // どちらも下回る)。
     const dot = loadPng('nixie-dot.png').png
@@ -408,17 +421,19 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
     expect(maxMiddle).toBeLessThan(128)
   })
 
-  it('NXA-09: 数字グリフのフィラメント芯 bbox は全数字で位置・大きさが揃う (Issue #250)', () => {
+  it('NXA-09: 数字グリフのフィラメント芯 bbox は全数字で位置・大きさが揃う (Issue #250 / #253)', () => {
     // Issue #250 で管ガラスが無くなり、alpha > 16 の bbox は
     // もはや「管が全高・x 範囲一致」という前提で測れない。
     // そこで bbox の規約をフィラメント芯 (alpha ≥ 180) の
     // 画素の最小/最大インデックス (両端含む) に揃え直し、
     // 芯の位置・大きさの均一性を固定する。
-    // 実測 (minX–maxX, minY–maxY, 高さ):
-    //   0: 27–68, 27–126, 100 / 1: 36–52, 25–122, 98
-    //   2: 28–69, 27–125, 99  / 3: 28–69, 27–125, 99
+    // 実測 (minX–maxX, minY–maxY, 高さ; Issue #253 後の再実測。
+    // #250 時点からは各辺 ±1px 以内の変動のみで、芯そのものが
+    // 動いていないことの確認を兼ねる):
+    //   0: 27–68, 27–125, 99  / 1: 36–52, 25–121, 97
+    //   2: 28–69, 27–125, 99  / 3: 28–69, 26–125, 100
     //   4: 27–69, 28–123, 96  / 5: 28–69, 28–125, 98
-    //   6: 27–69, 28–126, 99  / 7: 27–69, 28–123, 96
+    //   6: 27–69, 28–125, 98  / 7: 27–69, 28–123, 96
     //   8: 27–69, 27–125, 99  / 9: 27–69, 27–125, 99
     // 数字 1 は字形自体が細いため幅だけが狭く (17px)、高さと
     // y 位置は他と揃う。x 範囲の一致は 1 を除く太い数字同士で見る。
@@ -457,12 +472,12 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
       })
     }
     // 全数字共通: 芯の y 位置と高さが揃う (実測 minY 25–28、
-    // maxY 122–126、高さ 96–100)。
+    // maxY 121–125、高さ 96–100)。
     for (const box of boxes) {
       expect(box.minY).toBeGreaterThanOrEqual(25)
       expect(box.minY).toBeLessThanOrEqual(28)
-      expect(box.maxY).toBeGreaterThanOrEqual(122)
-      expect(box.maxY).toBeLessThanOrEqual(126)
+      expect(box.maxY).toBeGreaterThanOrEqual(121)
+      expect(box.maxY).toBeLessThanOrEqual(125)
       expect(box.height).toBeGreaterThanOrEqual(96)
       expect(box.height).toBeLessThanOrEqual(100)
     }
@@ -572,14 +587,14 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
   })
 
   it('NXA-13: フィラメント芯の右下に形に沿った黒い影が焼き込まれている (Issue #250)', () => {
-    // 影は芯を offset (+3, +4) ずらしてぼかし 3・alpha ×0.55 で
+    // 影は芯を offset (+3, +4) ずらしてぼかし 6・alpha ×0.70 で
     // 焼き込まれるため、黒い画素 (R・G・B とも ≤ 16 かつ
     // alpha > 16) のうち、右下方向を逆向きにたどると芯
     // (alpha ≥ 180) に届くものが大量に存在するはず。
     // 測定定義: 黒画素 (x, y) について dx ∈ [0, 6]・
     // dy ∈ [0, 7] のいずれかで (x − dx, y − dy) が芯画素に
     // なるものの数 (ぼかしで影が芯の輪郭より広がる分を含む)。
-    // 実測: 数字 487–910、コロン 260、プラス 567、ドット 130。
+    // 実測: 数字 508–895、コロン 284、プラス 522、ドット 150。
     // 影の無い旧原画では数字 1 が 0、数字 8 が 1、ドットが 0。
     for (const name of ALL_NIXIE_FILES) {
       const { png } = loadPng(name)
@@ -616,18 +631,28 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
     }
   })
 
-  it('NXA-14: 影の広がりは芯 bbox に対して下右へ偏り、上左へはほぼ広がらない (影パラメータの実測ピン、Issue #250)', () => {
-    // 影パラメータ (offset (+3, +4)・ぼかし半径 3・alpha ×0.55)
-    // のうち、方向と広がりをコミット済みアセットの実測で固定
-    // する (定数そのもののピンは生成器側の Python テストにある)。
+  it('NXA-14: 影の広がりは芯 bbox に対して下右へ偏り、上左へはぼかしの回り込みのみ (影パラメータの実測ピン、Issue #250 / #253)', () => {
+    // 影パラメータ (offset (+3, +4)・ぼかし半径 6・alpha ×0.70;
+    // Issue #253 で半径 3 → 6 / 倍率 0.55 → 0.70) のうち、
+    // 方向と広がりをコミット済みアセットの実測で固定する
+    // (定数そのもののピンは生成器側の Python テストにある)。
     // 黒い影画素 (max(R, G, B) ≤ 16 かつ alpha > 16) が芯
     // (alpha ≥ 180) の bbox の外側へどう広がるかを見る。
-    // 実測 (全 13 点): 右側の画素数 21–502 に対し左側 0–3、
-    // 下側 27–255 に対し上側 0–1。広がりの最大値 (bbox からの
-    // 距離) は右 4–8px・下 5–8px (offset + ぼかしの届く範囲)
-    // に対し、左は最大 2px (数字 0: 左画素 3px で extent 2px)、
-    // 上は最大 1px (いずれもぼかしの回り込みのみ)。
-    // 影が無い・中央対称・左上方向のいずれでもこのピンは落ちる。
+    // 実測 (全 13 点): 画素数は右 11–928 / 下 3–470 に対し
+    // 左 0–147 / 上 0–79 で、全点で右 > 左・下 > 上 (下右への
+    // 偏り)。広がりの最大値 (bbox からの距離) は右 2–12px・
+    // 下 1–12px に対し、左 ≤6px・上 ≤5px (ぼかしの回り込み
+    // のみで、offset の向きには届かない)。数字 10 点だけでは
+    // 画素数 右 300–928 / 下 132–470、extent は右 9–12px・
+    // 下 9–12px・左 2–6px・上 2–5px と全方向にハローが
+    // 広がる。最小ケースはプラス (画素数 右 11 / 下 3、
+    // extent 右 2px / 下 1px: 芯 bbox が横に広く影の多くが
+    // bbox 内に収まるため)。
+    // 影が無い・中央対称・左上方向のいずれでもこのピンは
+    // 落ちる。ガラス残存ありの旧グリフ (fixture) は全点で
+    // 落ちることも実測済み: 大半は 下 ≤ 上 (ガラスの反射が
+    // 上側に多い) で偏り条項に反し、残りも上 extent 20px
+    // 以上が上限 5px を大きく超える。
     for (const name of ALL_NIXIE_FILES) {
       const { png } = loadPng(name)
       let minX = png.width
@@ -679,16 +704,32 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
           }
         }
       }
-      expect(right).toBeGreaterThanOrEqual(15)
-      expect(left).toBeLessThanOrEqual(5)
-      expect(below).toBeGreaterThanOrEqual(20)
-      expect(above).toBeLessThanOrEqual(5)
-      expect(rightExtent).toBeGreaterThanOrEqual(3)
-      expect(rightExtent).toBeLessThanOrEqual(9)
-      expect(belowExtent).toBeGreaterThanOrEqual(4)
-      expect(belowExtent).toBeLessThanOrEqual(9)
-      expect(leftExtent).toBeLessThanOrEqual(2)
-      expect(aboveExtent).toBeLessThanOrEqual(2)
+      // 全 13 点共通: 影の存在 (画素数の下限は最小ケースの
+      // プラス実測 右 11 / 下 3 から)、下右への偏り (右 > 左・
+      // 下 > 上)、extent の帯 (下右は offset + ぼかしの届く
+      // 範囲、上左は回り込みのみ)。
+      expect(right).toBeGreaterThanOrEqual(10)
+      expect(below).toBeGreaterThanOrEqual(2)
+      expect(right).toBeGreaterThan(left)
+      expect(below).toBeGreaterThan(above)
+      expect(rightExtent).toBeGreaterThanOrEqual(2)
+      expect(rightExtent).toBeLessThanOrEqual(12)
+      expect(belowExtent).toBeGreaterThanOrEqual(1)
+      expect(belowExtent).toBeLessThanOrEqual(12)
+      expect(leftExtent).toBeLessThanOrEqual(6)
+      expect(aboveExtent).toBeLessThanOrEqual(5)
+      // 数字 10 点は影が厚く、画素数と下右 extent に強い下限を
+      // 置ける (実測: 右 ≥300 / 下 ≥132、extent 右・下とも
+      // 9–12px)。左・上にも extent ≥2px のハローがある
+      // (実測 左 2–6px / 上 2–5px)。
+      if (name.startsWith('nixie-digit-')) {
+        expect(right).toBeGreaterThanOrEqual(150)
+        expect(below).toBeGreaterThanOrEqual(100)
+        expect(rightExtent).toBeGreaterThanOrEqual(9)
+        expect(belowExtent).toBeGreaterThanOrEqual(9)
+        expect(leftExtent).toBeGreaterThanOrEqual(2)
+        expect(aboveExtent).toBeGreaterThanOrEqual(2)
+      }
     }
   })
 })
