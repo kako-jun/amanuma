@@ -179,8 +179,9 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     expect(p1LabelX).toEqual([-344, -344, -344])
     expect(p2LabelX).toEqual([0, 0, 0])
     // 鏡像対称: P2 のラベル x = -(P1 のラベル x) - ブロック幅 320
-    // - 2 × ずらし量 12 (ずらしは両ブロックの外向きに効くため、
-    // 鏡像式には両側分が入る。Issue #248)。
+    // - 2 × ずらし量 12 (ずらしは両ブロックとも左方向に効く:
+    // P1 には外向き、P2 には中央向き。鏡像式には両ブロック分の
+    // ずらしが入る。Issue #248)。
     expect(p2LabelX).toEqual(
       p1LabelX.map(
         x =>
