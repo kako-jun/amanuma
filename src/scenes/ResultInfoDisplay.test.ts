@@ -14,7 +14,12 @@ import {
   resultInfoRowStrings,
   type ResultInfoEntry,
 } from './ResultInfoDisplay'
-import { resultInfoLayout, resultLayout } from './layout'
+import {
+  RESULT_INFO_BLOCK_WIDTH_PX,
+  RESULT_INFO_LABEL_LEFT_OFFSET_PX,
+  resultInfoLayout,
+  resultLayout,
+} from './layout'
 import {
   formatElapsedMs,
   formatMovesDigits,
@@ -154,23 +159,34 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     expect(headers.map(p => (p.obj as Text).text)).toEqual(['P1', 'P2'])
     for (const h of headers) expect(h.obj.visible).toBe(true)
     // 対称性: resultInfoLayout のブロック中心は -172 / +172 で、
-    // ラベルの x (ブロック左端) も中心対称になる。右端 (= 中心 + 幅/2)
+    // ラベルの x も中心対称になる。右端 (= 中心 + 幅/2)
     // は数字インク基準のクリアランス上限
     // (RESULT_INFO_VERSUS_MAX_RIGHT_X_PX = +332) に一致する
     // (ブロック端ではなく末尾数字のフィラメントインク端で
     // 「度」インク開始 +327 と約 3.7px の間隔を保つ上限。
     // Issue #245 のグリフ拡大で中心・右端とも旧値 ±169 / +329 から
-    // 3px 外側へ移ったため、ラベル左端も P1 −332 / P2 +12 になる)。
+    // 3px 外側へ移った)。
+    // Issue #248: ラベルはブロック左端そのものではなく、ラベル =
+    // ブロック左端 − RESULT_INFO_LABEL_LEFT_OFFSET_PX (12) という
+    // 新しい導出になったため、ラベル左端は P1 −344 / P2 0 になる
+    // (ブロック幅 320・中心 ±172・右端 +332 は不変)。
     const blocks = resultInfoLayout(layout, 2)
     expect(blocks.map(b => b.centerX)).toEqual([-172, 172])
     expect(blocks[1].centerX + 320 / 2).toBe(332)
     const labels = placedOf(versus).filter(p => p.kind === 'label')
     const p1LabelX = labels.filter(p => p.player === 0).map(p => p.obj.x)
     const p2LabelX = labels.filter(p => p.player === 1).map(p => p.obj.x)
-    expect(p1LabelX).toEqual([-332, -332, -332])
-    expect(p2LabelX).toEqual([12, 12, 12])
-    // 鏡像対称: P2 の左端 = -(P1 の左端) - ブロック幅 320。
-    expect(p2LabelX).toEqual(p1LabelX.map(x => -x - 320))
+    expect(p1LabelX).toEqual([-344, -344, -344])
+    expect(p2LabelX).toEqual([0, 0, 0])
+    // 鏡像対称: P2 のラベル x = -(P1 のラベル x) - ブロック幅 320
+    // - 2 × ずらし量 12 (ずらしは両ブロックの外向きに効くため、
+    // 鏡像式には両側分が入る。Issue #248)。
+    expect(p2LabelX).toEqual(
+      p1LabelX.map(
+        x =>
+          -x - RESULT_INFO_BLOCK_WIDTH_PX - 2 * RESULT_INFO_LABEL_LEFT_OFFSET_PX
+      )
+    )
     // 両プレイヤーとも同じ 3 行構造 (行中心 Y が一致)。
     expect(blocks[0].rowCenterYs).toEqual(blocks[1].rowCenterYs)
     // データ行の実配置 y はシングルと完全に同一で、ヘッダは TIME 行の
@@ -189,6 +205,58 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     expect(versus.getRowStrings()).toEqual([
       ['0:05.000', '000100', '003'],
       ['0:07.000', '000200', '005'],
+    ])
+    versus.destroy()
+  })
+
+  it('N248-I-01: ラベル列はシングルでもブロック左端 − 12、対戦ヘッダも同じずらしを受け、数字 (fallbackDigits) の x は従来通りブロック右端 (Issue #248)', () => {
+    expect(RESULT_INFO_LABEL_LEFT_OFFSET_PX).toBe(12)
+    // シングル: ブロック中心 0 なので左端 −160、ラベル = 左端 − 12。
+    const single = new ResultInfoDisplay([{ score: 1 }], layout)
+    const singleBlocks = resultInfoLayout(layout, 1)
+    expect(singleBlocks.map(b => b.centerX)).toEqual([0])
+    const singleLabels = placedOf(single).filter(p => p.kind === 'label')
+    expect(singleLabels.map(p => p.obj.x)).toEqual([-172, -172, -172])
+    // 導出: ラベル = ブロック左端 (中心 − 幅/2) − ずらし量 (Issue #248)。
+    const singleLabelExpected =
+      singleBlocks[0].centerX -
+      RESULT_INFO_BLOCK_WIDTH_PX / 2 -
+      RESULT_INFO_LABEL_LEFT_OFFSET_PX
+    expect(singleLabelExpected).toBe(-172)
+    for (const p of singleLabels) expect(p.obj.x).toBe(singleLabelExpected)
+    // 数字は動かない: フォールバック数字の x はブロック右端 (+160)。
+    const singleDigits = placedOf(single).filter(
+      p => p.kind === 'fallbackDigits'
+    )
+    expect(singleDigits.map(p => p.obj.x)).toEqual([160, 160, 160])
+    single.destroy()
+
+    const versus = new ResultInfoDisplay(
+      [
+        { elapsedMs: 5000, score: 100, moves: 3 },
+        { elapsedMs: 7000, score: 200, moves: 5 },
+      ],
+      layout
+    )
+    // ヘッダ (P1 / P2) もラベルと同じ左端の列なので同じずらしを受ける:
+    // ヘッダ x は各プレイヤーのラベル x と一致する (P1 −344 / P2 0)。
+    const headers = placedOf(versus).filter(p => p.kind === 'header')
+    expect(headers.map(p => p.obj.x)).toEqual([-344, 0])
+    const versusLabels = placedOf(versus).filter(p => p.kind === 'label')
+    for (const player of [0, 1]) {
+      expect(headers[player].obj.x).toBe(
+        versusLabels.find(p => p.player === player)?.obj.x
+      )
+    }
+    // 数字は動かない: P1 の右端 −12 / P2 の右端 +332 のまま。
+    const versusDigits = placedOf(versus).filter(
+      p => p.kind === 'fallbackDigits'
+    )
+    expect(versusDigits.filter(p => p.player === 0).map(p => p.obj.x)).toEqual([
+      -12, -12, -12,
+    ])
+    expect(versusDigits.filter(p => p.player === 1).map(p => p.obj.x)).toEqual([
+      332, 332, 332,
     ])
     versus.destroy()
   })
