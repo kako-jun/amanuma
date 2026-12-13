@@ -558,6 +558,20 @@ export class TitleScene extends Container {
       entry.centerY = setupRowCenterY(layout, i)
       entry.node.x = layout.setupRightX - SETUP_ROW_BAND_HALF_WIDTH_PX
       entry.node.y = entry.centerY
+      // 「はじめる」画像行 (Issue #228) はメイン段の画像行と同寸に
+      // 揃えるため、placeMenuImageEntry と同じ計算で現在の向きの
+      // menuImageHeight へ再スケールする (スプライトの右端オフセット
+      // spriteRightOffsetPx はバンド半幅で向きに依らないため不変。
+      // hover 下線は displayWidth と layout.menuImageHeight から
+      // 引かれるので、この追随で位置も揃う)。
+      if (entry.sprite) {
+        const tex = entry.sprite.texture
+        if (tex && tex.width > 0 && tex.height > 0) {
+          const scale = layout.menuImageHeight / tex.height
+          entry.sprite.scale.set(scale)
+          entry.displayWidth = tex.width * scale
+        }
+      }
       entry.hitArea.x = -SETUP_ROW_BAND_HALF_WIDTH_PX
       entry.hitArea.width = SETUP_ROW_BAND_WIDTH_PX
       entry.hitArea.y = -layout.setupLineHeight / 2

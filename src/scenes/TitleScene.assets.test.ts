@@ -535,17 +535,23 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     expect(start.sprite!.tint).toBe(0x9fe6ff)
     start.node.emit('pointerout', {} as FederatedPointerEvent)
     expect(start.sprite!.tint).toBe(0xffffff)
-    // portrait: 観察 (デザイン外の実装事実) — applyLayout は選択段の
-    // 画像行を再スケールしないため、「はじめる」の表示高さは構築時の
-    // 88 のまま変わらない (メイン段・人数行は 84 へ追随する)。
+    // portrait: 「はじめる」もメイン段・人数行と同じく現在の
+    // レイアウトの menuImageHeight (84) へ追随する (Issue #228)。
     scene.applyLayout(420, 740)
+    expect(start.sprite!.scale.y).toBeCloseTo(84 / jaTex.height, 10)
+    expect(jaTex.height * start.sprite!.scale.y).toBeCloseTo(84, 8)
+    expect(start.displayWidth).toBeCloseTo(
+      jaTex.width * (84 / jaTex.height),
+      10
+    )
+    // landscape へ戻すと表示高さも 88 へ戻る。
+    scene.applyLayout(800, 650)
     expect(jaTex.height * start.sprite!.scale.y).toBeCloseTo(88, 8)
     expect(start.displayWidth).toBeCloseTo(
       jaTex.width * (88 / jaTex.height),
       10
     )
     // 言語切替で en センチネルへ差し替わり、表示幅も引き直される。
-    scene.applyLayout(800, 650)
     localStorage.setItem('amanuma:lang', 'en')
     scene.refreshLanguage()
     const enTex = h.startTex!.en
