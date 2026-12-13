@@ -137,6 +137,9 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     // フィールドの変更は input / change イベントで初めて反映される。
     seed.value = '  my-seed-42  '
     seed.dispatchEvent(new Event('input'))
+    // シード欄自体へもトリム済みの値が書き戻される (フィールドと
+    // JSON の 2 ビュー一致のピン: 書き戻し行を消すとここで落ちる)。
+    expect(seed.value).toBe('my-seed-42')
     selects[1].value = 'timeAttack'
     selects[1].dispatchEvent(new Event('change'))
     selects[2].value = 'hard'

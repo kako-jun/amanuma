@@ -396,7 +396,7 @@ In-canvas depth comes from the photographs themselves and from the glass blocks'
 - Make blocks opaque, thin-film translucent, or spaced apart with wide grooves
 - Put button frames/fills behind the title menu artwork, or explanatory text and key hints on the title screen
 - Use white or light backgrounds anywhere
-- Apply block game colors to UI elements (they are for gameplay only)
+- Apply block game colors to UI elements (they are for gameplay only; the UI `error` token in §2 is a separate UI token that happens to share Rose's hex — it is not a block-colour application)
 - Make touch buttons smaller than 52px on mobile
 - Use drop shadows with pure black — always tinted
 - Add competing glow colors to non-canvas elements
@@ -432,7 +432,7 @@ When building new UI elements for amanuma:
 - **Canvas border**: none — the game canvas has no border, frame or glow; the scene artwork is full-bleed
 - **Touch targets**: 64px desktop / 52px mobile, never below 48px
 - **Player colors**: P1 = `#10b981`, P2 = `#f59e0b` — use consistently
-- **Block colors**: Rose, coral, gold, mint, sky, purple, magenta — gameplay only
+- **Block colors**: Rose, coral, gold, mint, sky, purple, magenta — gameplay only (the UI `error` token in §2 is a separate UI token that happens to share Rose's hex; it is not a block-colour application)
 - **Transitions**: `0.15s ease` on all interactive elements
 - **Font**: Inter everywhere, loaded from Google Fonts — except clickable text, which uses the shared bold-gothic stack in `src/scenes/clickableStyle.ts` (§3 clickable-text rule, Issue #198)
 - **Framework**: Vanilla CSS for HTML UI; PixiJS for canvas rendering

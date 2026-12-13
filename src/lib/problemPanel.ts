@@ -399,8 +399,9 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     touched = true
     const seed = seedInput.value.trim()
     // シード欄へはトリム済みの値を書き戻し、フィールドと JSON の
-    // 2 つのビューが常に一致するようにする。
-    seedInput.value = seed
+    // 2 つのビューが常に一致するようにする。トリムで変わらない
+    // ときは代入自体をしない (キャレット位置を保つため)。
+    if (seedInput.value !== seed) seedInput.value = seed
     let goal: ProblemGoal
     if (goalSelect.value === 'scoreWithinMoves') {
       goal = {
