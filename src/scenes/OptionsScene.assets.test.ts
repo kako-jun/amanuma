@@ -14,22 +14,20 @@
  * (ResultScene.assets.test.ts / TitleScene.assets.test.ts と同じ流儀)。
  *
  * センチネルの寸法はコミット済み PNG の実寸に揃えてある:
- * settings-heading-ja 628×368 / settings-heading-en 1368×308。
+ * settings-heading-en 1368×308 (英語のみ, Issue #262)。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Sprite, Text, Texture, TextureSource } from 'pixi.js'
 
-type Lang = 'ja' | 'en'
-
 /** モックとテスト本体で共有する可変状態 (vi.hoisted)。 */
 const h = vi.hoisted(() => ({
   /** センチネル本体 (モック factory が生成して格納する)。 */
-  tex: null as Record<Lang, Texture> | null,
-  /** この言語だけ getter が null を返す。 */
-  nullFor: null as Lang | null,
-  /** 言語 → 差し替えテクスチャ (寸法系テスト用)。 */
-  custom: new Map<Lang, Texture>(),
-  /** getter の呼び出し記録 (言語)。 */
+  tex: null as Texture | null,
+  /** getter が null を返すかどうか。 */
+  nullFor: false as boolean,
+  /** 差し替えテクスチャ (寸法系テスト用)。 */
+  custom: null as Texture | null,
+  /** getter の呼び出し記録。 */
   calls: [] as string[],
 }))
 
@@ -39,18 +37,15 @@ vi.mock('../assets/plates', async importOriginal => {
     new pixi.Texture({
       source: new pixi.TextureSource({ width, height }),
     })
-  const tex: Record<Lang, Texture> = {
-    ja: mk(628, 368),
-    en: mk(1368, 308),
-  }
+  const tex: Texture = mk(1368, 308)
   h.tex = tex
   const original = await importOriginal<typeof import('../assets/plates')>()
   return {
     ...original,
-    getSettingsHeadingTexture: (lang: Lang) => {
-      h.calls.push(lang)
-      if (h.nullFor === lang) return null
-      return h.custom.get(lang) ?? tex[lang]
+    getSettingsHeadingTexture: () => {
+      h.calls.push('called')
+      if (h.nullFor) return null
+      return h.custom ?? tex
     },
   }
 })
@@ -113,8 +108,8 @@ describe('OptionsScene (モック済み設定見出し画像, Issue #257)', () =
   beforeEach(() => {
     setupAudioMock()
     localStorage.clear()
-    h.nullFor = null
-    h.custom.clear()
+    h.nullFor = false
+    h.custom = null
     h.calls = []
   })
 
@@ -142,11 +137,11 @@ describe('OptionsScene (モック済み設定見出し画像, Issue #257)', () =
     return heading as Sprite
   }
 
-  it('T257-S01: 見出しは Sprite で、テクスチャは ja センチネル、getter 呼び出しは構築時の 1 回、anchor (0.5, 0.5) / x=0 / y=optionsLayout の headingY、非インタラクティブで、子孫 Text に見出し文言は無い', () => {
+  it('T257-S01: 見出しは Sprite で、JA モードでもテクスチャは英語センチネル (Issue #262)、getter 呼び出しは構築時の 1 回、anchor (0.5, 0.5) / x=0 / y=optionsLayout の headingY、非インタラクティブで、子孫 Text に見出し文言は無い', () => {
     const scene = makeScene()
     const heading = headingSprite(scene)
-    expect(heading.texture).toBe(h.tex!.ja)
-    expect(h.calls).toEqual(['ja'])
+    expect(heading.texture).toBe(h.tex!)
+    expect(h.calls).toEqual(['called'])
     expect(heading.anchor.x).toBe(0.5)
     expect(heading.anchor.y).toBe(0.5)
     expect(heading.x).toBe(0)
@@ -160,32 +155,32 @@ describe('OptionsScene (モック済み設定見出し画像, Issue #257)', () =
     expect(texts).not.toContain('SETTINGS')
   })
 
-  it('T257-S02: 保存済み en で生成すると en センチネルが選ばれる', () => {
+  it('T257-S02: 保存済み en で生成しても同じ英語センチネルが選ばれる (Issue #262)', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const scene = makeScene()
-    expect(headingSprite(scene).texture).toBe(h.tex!.en)
-    expect(h.calls).toEqual(['en'])
+    expect(headingSprite(scene).texture).toBe(h.tex!)
+    expect(h.calls).toEqual(['called'])
   })
 
-  it('T257-S03: 外部 setLanguage で見出しテクスチャが言語のセンチネルへ切り替わり、スケールも引き直され、ja へ戻る', () => {
+  it('T257-S03: 外部 setLanguage でも見出しテクスチャは同じ英語センチネルのまま (Issue #262)、スケールも不変', () => {
     const scene = makeScene()
     const heading = headingSprite(scene)
-    expect(heading.scale.x).toBeCloseTo(64 / 368, 12)
+    expect(heading.scale.x).toBeCloseTo(64 / 308, 12)
 
     setLanguage('en')
-    expect(heading.texture).toBe(h.tex!.en)
+    expect(heading.texture).toBe(h.tex!)
     expect(heading.scale.x).toBeCloseTo(64 / 308, 12)
     expect(heading.scale.y).toBe(heading.scale.x)
-    expect(h.calls).toEqual(['ja', 'en'])
+    expect(h.calls).toEqual(['called', 'called'])
 
     setLanguage('ja')
-    expect(heading.texture).toBe(h.tex!.ja)
-    expect(heading.scale.x).toBeCloseTo(64 / 368, 12)
-    expect(h.calls).toEqual(['ja', 'en', 'ja'])
+    expect(heading.texture).toBe(h.tex!)
+    expect(heading.scale.x).toBeCloseTo(64 / 308, 12)
+    expect(h.calls).toEqual(['called', 'called', 'called'])
   })
 
-  it('T257-F01: ja テクスチャだけ null の場合は Text フォールバック (設定) になり、言語を en に切り替えても Sprite 化せず文言だけ SETTINGS へ切り替わる現行仕様', () => {
-    h.nullFor = 'ja'
+  it('T257-F01: テクスチャが null の場合は Text フォールバック (設定) になり、言語を en に切り替えても Sprite 化せず文言だけ SETTINGS へ切り替わる現行仕様', () => {
+    h.nullFor = true
     const scene = makeScene()
     const heading = internals(scene).heading
     expect(heading).toBeInstanceOf(Text)
@@ -198,41 +193,39 @@ describe('OptionsScene (モック済み設定見出し画像, Issue #257)', () =
     expect((after as Text).text).toBe('SETTINGS')
   })
 
-  it('T257-F02: Sprite 経路で切替先言語のテクスチャが null の場合は、現在のテクスチャを保持したまま Sprite のままでいる (tex ?? 現在値)', () => {
-    h.nullFor = 'en'
+  it('T257-F02: Sprite 経路で切替時にテクスチャが null の場合は、現在のテクスチャを保持したまま Sprite のままでいる (tex ?? 現在値)', () => {
     const scene = makeScene()
     const heading = headingSprite(scene)
+    h.nullFor = true
 
     setLanguage('en')
     expect(internals(scene).heading).toBeInstanceOf(Sprite)
-    expect(heading.texture).toBe(h.tex!.ja)
-    expect(heading.scale.x).toBeCloseTo(64 / 368, 12)
-    expect(h.calls).toEqual(['ja', 'en'])
+    expect(heading.texture).toBe(h.tex!)
+    expect(heading.scale.x).toBeCloseTo(64 / 308, 12)
+    expect(h.calls).toEqual(['called', 'called'])
   })
 
-  it('T257-L01: ja センチネル (628×368) は両モードとも scale = 64/368 で表示高さ 64、幅は上限未満、portrait で y は optionsLayout の headingY (−216)', () => {
+  it('T257-L01: 英語センチネル (1368×308) は両モードとも scale = 64/308 で表示高さ 64、幅は上限未満、portrait で y は optionsLayout の headingY (−216)', () => {
     const scene = makeScene()
     const heading = headingSprite(scene)
-    const tex = h.tex!.ja
-    // landscape (構築時): min(64/368, 720/628) = 64/368。
-    expect(heading.scale.x).toBeCloseTo(64 / 368, 12)
+    const tex = h.tex!
+    expect(heading.scale.x).toBeCloseTo(64 / 308, 12)
     expect(heading.scale.y).toBe(heading.scale.x)
     expect(tex.height * heading.scale.y).toBeCloseTo(64, 10)
     expect(tex.width * heading.scale.x).toBeLessThan(720)
-    // portrait: min(64/368, 380/628) でも 64/368 が小さいため不変。
     scene.applyLayout(420, 740)
-    expect(heading.scale.x).toBeCloseTo(64 / 368, 12)
+    expect(heading.scale.x).toBeCloseTo(64 / 308, 12)
     expect(tex.height * heading.scale.y).toBeCloseTo(64, 10)
     expect(tex.width * heading.scale.x).toBeLessThan(380)
     expect(heading.y).toBe(optionsLayout(420, 740).headingY)
     expect(heading.y).toBe(-216)
   })
 
-  it('T257-L02: en センチネル (1368×308) は scale = 64/308 で表示高さ 64、表示幅 ≈284.2 は landscape 上限 720 未満', () => {
+  it('T257-L02: 英語センチネル (1368×308) は scale = 64/308 で表示高さ 64、表示幅 ≈284.2 は landscape 上限 720 未満', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const scene = makeScene()
     const heading = headingSprite(scene)
-    const tex = h.tex!.en
+    const tex = h.tex!
     expect(heading.scale.x).toBeCloseTo(64 / 308, 12)
     expect(heading.scale.y).toBe(heading.scale.x)
     expect(tex.height * heading.scale.y).toBeCloseTo(64, 10)
@@ -241,12 +234,9 @@ describe('OptionsScene (モック済み設定見出し画像, Issue #257)', () =
   })
 
   it('T257-L03: 合成センチネル 3000×100 では幅キャップが効く (landscape 720/3000、portrait 380/3000) ため表示高さは 64 未満になる', () => {
-    h.custom.set(
-      'ja',
-      new Texture({
-        source: new TextureSource({ width: 3000, height: 100 }),
-      })
-    )
+    h.custom = new Texture({
+      source: new TextureSource({ width: 3000, height: 100 }),
+    })
     const scene = makeScene()
     const heading = headingSprite(scene)
     // landscape: min(64/100, 720/3000) = 720/3000。
@@ -285,7 +275,7 @@ describe('OptionsScene (モック済み設定見出し画像, Issue #257)', () =
     const scene = makeScene()
     const heading = headingSprite(scene)
     const before = heading.scale.x
-    expect(before).toBeCloseTo(64 / 368, 12)
+    expect(before).toBeCloseTo(64 / 308, 12)
     // 0 サイズは構築経由では再現できないため、ResultScene.assets.test.ts
     // (T208-L07) と同じく texture セッター経由で差し替える。
     heading.texture = { width: 0, height: 0 } as unknown as Texture

@@ -56,9 +56,9 @@ file):
 
 Issue #208 pins:
   10. HEADING_ITEMS content: the four result-heading entries
-      (gameover / cleared / win / lose) with their JA/EN labels, and
-      OUTPUT_NAMES covering all generator outputs for the determinism
-      pins in item 6.
+      (gameover / cleared / win / lose) with their EN labels only
+      (Issue #262), and OUTPUT_NAMES covering all generator outputs
+      for the determinism pins in item 6.
 
 Issue #235 pins:
   11. RESULT_ITEMS no longer contains the "title" entry (「タイトルへ」
@@ -67,11 +67,12 @@ Issue #235 pins:
       setup start 2 / result rows 6) and OUTPUT_NAMES matches.
 
 Issue #257 pins:
-  12. SETTINGS_HEADING_ITEMS content: the two settings-heading
-      entries (ja 「設定」 / en "SETTINGS"), rendered with
-      render_heading like the result headings, so the generator
-      outputs 29 files (the 27 above plus settings headings 2) and
-      OUTPUT_NAMES matches.
+  12. SETTINGS_HEADING_ITEMS content: the single settings-heading
+      entry (en "SETTINGS"), rendered with render_heading like the
+      result headings.
+  13. Issue #262: headings are English-only (JA result headings 4
+      and the JA settings heading 1 are removed), so the generator
+      outputs 24 files (29 − 5) and no JA heading files.
 """
 
 import hashlib
@@ -120,15 +121,10 @@ OUTPUT_NAMES = [
     "title-menu-en-versus.png",
     "title-menu-en-problem.png",
     "title-menu-en-options.png",
-    "result-heading-ja-gameover.png",
-    "result-heading-ja-cleared.png",
-    "result-heading-ja-win.png",
-    "result-heading-ja-lose.png",
     "result-heading-en-gameover.png",
     "result-heading-en-cleared.png",
     "result-heading-en-win.png",
     "result-heading-en-lose.png",
-    "settings-heading-ja.png",
     "settings-heading-en.png",
     "menu-setup-ja-start.png",
     "menu-setup-en-start.png",
@@ -371,24 +367,23 @@ class HeadingItems(unittest.TestCase):
         self.assertEqual(
             gen.HEADING_ITEMS,
             [
-                ("gameover", "ゲームオーバー", "GAME OVER"),
-                ("cleared", "クリア", "CLEAR"),
-                ("win", "あなたの勝ち", "YOU WIN"),
-                ("lose", "あなたの負け", "YOU LOSE"),
+                ("gameover", "GAME OVER"),
+                ("cleared", "CLEAR"),
+                ("win", "YOU WIN"),
+                ("lose", "YOU LOSE"),
             ],
         )
 
 
 class SettingsHeadingItems(unittest.TestCase):
-    """Issue #257: the settings screen heading is its own pair of
-    heading-system assets (settings-heading-{ja,en}.png), rendered
-    with render_heading, distinct from the result-heading-* files."""
+    """Issue #257 / #262: the settings screen heading is its own
+    English-only heading-system asset (settings-heading-en.png),
+    rendered with render_heading, distinct from result-heading-*."""
 
     def test_settings_heading_items_content_is_pinned(self):
         self.assertEqual(
             gen.SETTINGS_HEADING_ITEMS,
             [
-                ("ja", "設定"),
                 ("en", "SETTINGS"),
             ],
         )
@@ -400,7 +395,6 @@ class SettingsHeadingItems(unittest.TestCase):
                 gen.main(["make-title-assets.py", str(out_dir)]), 0
             )
             for name in (
-                "settings-heading-ja.png",
                 "settings-heading-en.png",
             ):
                 regenerated = (out_dir / name).read_bytes()
@@ -445,10 +439,9 @@ class SetupAndResultItems(unittest.TestCase):
             ],
         )
 
-    def test_output_names_cover_all_29_generator_outputs(self):
-        self.assertEqual(len(OUTPUT_NAMES), 29)
+    def test_output_names_cover_all_24_generator_outputs(self):
+        self.assertEqual(len(OUTPUT_NAMES), 24)
         for name in (
-            "settings-heading-ja.png",
             "settings-heading-en.png",
             "menu-setup-ja-start.png",
             "menu-setup-en-start.png",
@@ -463,8 +456,36 @@ class SetupAndResultItems(unittest.TestCase):
         for name in (
             "menu-result-ja-title.png",
             "menu-result-en-title.png",
+            "result-heading-ja-gameover.png",
+            "result-heading-ja-cleared.png",
+            "result-heading-ja-win.png",
+            "result-heading-ja-lose.png",
+            "settings-heading-ja.png",
         ):
             self.assertNotIn(name, OUTPUT_NAMES)
+
+    def test_generated_output_file_set_is_exactly_the_24_names(self):
+        # Issue #262 audit: the assertNotIn checks above only pin this
+        # module's own OUTPUT_NAMES constant, not what the generator
+        # actually writes. Enumerate a real run's output directory so
+        # that re-adding a JA heading output (or any extra file) to
+        # the generator fails here, even if the shared files' bytes
+        # stay identical.
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            self.assertEqual(
+                gen.main(["make-title-assets.py", str(out_dir)]), 0
+            )
+            produced = sorted(p.name for p in out_dir.iterdir())
+            self.assertEqual(produced, sorted(OUTPUT_NAMES))
+            for name in (
+                "result-heading-ja-gameover.png",
+                "result-heading-ja-cleared.png",
+                "result-heading-ja-win.png",
+                "result-heading-ja-lose.png",
+                "settings-heading-ja.png",
+            ):
+                self.assertNotIn(name, produced)
 
     def test_regenerated_setup_and_result_pngs_match_committed_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:

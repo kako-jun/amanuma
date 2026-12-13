@@ -321,10 +321,7 @@ export class ResultScene extends Container {
     // タイトル文字と同じ系統の生成画像 (LED ドットマトリクス) で出す。
     // スプライトは非インタラクティブを明示し、リスナーも付けない。
     // テクスチャが無い場合だけ従来の Text 見出しに倒す。
-    const headingTexture = getResultHeadingTexture(
-      getLanguage(),
-      headlineKind(opts.kind)
-    )
+    const headingTexture = getResultHeadingTexture(headlineKind(opts.kind))
     if (headingTexture) {
       const sprite = new Sprite(headingTexture)
       sprite.eventMode = 'passive'

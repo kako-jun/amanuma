@@ -28,21 +28,21 @@
   生成する (見出しのドットマトリクス方式とは別系統)。「タイトルへ」
   は Issue #235 で戻りナビゲーション級 (左上・BackButton の実行時
   テキスト) へ移ったため、リザルト行のアートワークには含めない。
-- リザルト見出し `result-heading-{ja,en}-{gameover,cleared,win,lose}.png`
-  (Issue #208): 状態見出し (ゲームオーバー / クリア / あなたの勝ち /
-  あなたの負け、英語は GAME OVER / CLEAR / YOU WIN / YOU LOSE) は
+- リザルト見出し `result-heading-en-{gameover,cleared,win,lose}.png`
+  (Issue #208、英語のみは Issue #262): 状態見出し
+  (GAME OVER / CLEAR / YOU WIN / YOU LOSE) は
   ボタンと誤認されないよう実行時 Text ではなく画像アートで出す。
   ロゴと同じ LED ドットマトリクス方式と #194 の仕上げ (黒い
   ドロップシャドウ + 強いグロー + 四周の余白) をそのまま流用するが、
   見出しはワードマークではないため縦潰しはせず、表示サイズ
   (高さ約 64px) でも判読できるようロゴより細かい格子で描く。
-  言語ごとに 1 セット (日本語 4 点 / 英語 4 点)。
-- 画面見出し `settings-heading-{ja,en}.png` (Issue #257):
-  設定画面のタイトル「設定」/ "SETTINGS" も、リザルト見出しと
+  Issue #262 以降、見出しは両 UI 言語とも英語のみ (英語 4 点)。
+- 画面見出し `settings-heading-en.png` (Issue #257、英語のみは
+  Issue #262): 設定画面のタイトル "SETTINGS" も、リザルト見出しと
   同じ見出し系統の画像アートで出すための専用アセット。
   リザルト見出し (`result-heading-*`) とは別系統の画面見出しで
   あることが分かるよう、ファイル名を分ける。描画は
-  `render_heading` をそのまま使う (日本語 1 点 / 英語 1 点)。
+  `render_heading` をそのまま使う (英語 1 点)。
 
 フォント: このマシンに存在する
 `/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc`
@@ -138,22 +138,21 @@ HEADING_CELL_PX = 20
 HEADING_DOT_RADIUS_PX = 7
 HEADING_PADDING_PX = LOGO_PADDING_PX
 
-# リザルト見出し項目: (ファイル名サフィックス, 日本語, 英語)。
-# 日本語の文言は ResultScene の見出し文言 (i18n 辞書) と一致させること。
-HEADING_ITEMS: list[tuple[str, str, str]] = [
-    ("gameover", "ゲームオーバー", "GAME OVER"),
-    ("cleared", "クリア", "CLEAR"),
-    ("win", "あなたの勝ち", "YOU WIN"),
-    ("lose", "あなたの負け", "YOU LOSE"),
+# リザルト見出し項目: (ファイル名サフィックス, 英語文言)。
+# Issue #262: 見出しは両 UI 言語とも英語のみ。
+HEADING_ITEMS: list[tuple[str, str]] = [
+    ("gameover", "GAME OVER"),
+    ("cleared", "CLEAR"),
+    ("win", "YOU WIN"),
+    ("lose", "YOU LOSE"),
 ]
 
-# 設定画面見出し項目 (Issue #257): (言語, 表示文言)。
-# 画面タイトルもリザルト見出しと同じ見出し系統の画像アートで出す
-# ための専用アセットで、ファイル名は `settings-heading-{ja,en}.png`
+# 設定画面見出し項目 (Issue #257、英語のみは Issue #262):
+# (言語サフィックス, 表示文言)。画面タイトルもリザルト見出しと
+# 同じ見出し系統の画像アートで出すための専用アセットで、
+# ファイル名は `settings-heading-en.png`
 # (リザルト見出しの `result-heading-*` とは別系統)。
-# 日本語の文言は i18n 辞書の optionsTitle と一致させること。
 SETTINGS_HEADING_ITEMS: list[tuple[str, str]] = [
-    ("ja", "設定"),
     ("en", "SETTINGS"),
 ]
 
@@ -322,12 +321,11 @@ def main(argv: list[str]) -> int:
             img.save(out_dir / name)
             print(f"{name}: {img.size[0]}x{img.size[1]} text={text}")
 
-    for suffix, ja, en in HEADING_ITEMS:
-        for lang, text in (("ja", ja), ("en", en)):
-            img = render_heading(text)
-            name = f"result-heading-{lang}-{suffix}.png"
-            img.save(out_dir / name)
-            print(f"{name}: {img.size[0]}x{img.size[1]} text={text}")
+    for suffix, text in HEADING_ITEMS:
+        img = render_heading(text)
+        name = f"result-heading-en-{suffix}.png"
+        img.save(out_dir / name)
+        print(f"{name}: {img.size[0]}x{img.size[1]} text={text}")
 
     for lang, text in SETTINGS_HEADING_ITEMS:
         img = render_heading(text)

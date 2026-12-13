@@ -1238,7 +1238,7 @@ describe('ResultScene の手数表示 (Issue #176)', () => {
 
 describe('ResultScene 見出しフォールバック (T208-F01, Issue #208)', () => {
   // 本ファイルは plates の実モジュールを使うが loadPlates を呼ばないため、
-  // getResultHeadingTexture は全 (言語, 種別) で null を返し、見出しは
+  // getResultHeadingTexture は全種別で null を返し、見出しは
   // 常に Text フォールバックになる。見出し文言そのものは TC-97-R-12 /
   // TA-02 が既に固定しているため、ここではスタイルと anchor の
   // 未固定分だけを全 kind (timeAttack 含む) で固定する。
