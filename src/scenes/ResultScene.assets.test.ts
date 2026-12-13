@@ -86,6 +86,7 @@ import type { SoundManager } from '../audio/SoundManager'
 
 interface Internals {
   headline: Sprite | Text
+  actionRows: { key: string; text: Text }[]
 }
 const internals = (s: ResultScene): Internals => s as unknown as Internals
 
@@ -200,14 +201,16 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     }
   })
 
-  it('T208-S06: スプライト経路の子構成は headline 先頭で計 6 個 (Sprite 1 / Text 3 / Graphics 2)、レイアウト往復後も不変', () => {
+  it('T208-S06: スプライト経路の子構成は headline 先頭で計 4 個 (Sprite 1 / Text 3 / Graphics 0)、レイアウト往復後も不変', () => {
     const { scene } = makeScene('cleared', { score: 1200 })
     const expectComposition = (): void => {
       expect(scene.children[0]).toBe(internals(scene).headline)
-      expect(scene.children.length).toBe(6)
+      expect(scene.children[0]).toBeInstanceOf(Sprite)
+      expect(scene.children.length).toBe(4)
       expect(scene.children.filter(c => c instanceof Sprite).length).toBe(1)
       expect(scene.children.filter(c => c instanceof Text).length).toBe(3)
-      expect(scene.children.filter(c => c instanceof Graphics).length).toBe(2)
+      // Issue #226: ボタン枠 Graphics は廃止され、子に 1 つも無い。
+      expect(scene.children.filter(c => c instanceof Graphics).length).toBe(0)
     }
     expectComposition()
     scene.applyLayout('portrait')
@@ -421,7 +424,7 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     expect(playSfx).not.toHaveBeenCalled()
   })
 
-  it('T208-I03: スプライト経路でも入力猶予とボタンの挙動はフォールバック時と同一 (猶予内 inert、境界で R / Escape / ボタンが発火)', () => {
+  it('T208-I03: スプライト経路でも入力猶予と操作行の挙動はフォールバック時と同一 (猶予内 inert、境界で R / Escape / 操作行 Text が発火)', () => {
     let t = 0
     const playSfx = vi.fn()
     const soundManager = { playSfx } as unknown as SoundManager
@@ -439,9 +442,7 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
       )
     }
     const stubPointerEvent = {} as FederatedPointerEvent
-    const buttons = scene.children.filter(
-      (c): c is Graphics => c instanceof Graphics
-    )
+    const buttons = internals(scene).actionRows.map(r => r.text)
     expect(buttons.length).toBe(2)
     try {
       // 猶予内 (999ms): キーもボタンも inert で ui-select も鳴らない。

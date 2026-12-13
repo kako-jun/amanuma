@@ -46,7 +46,10 @@ import {
   layoutModeForWindow,
   optionsLayout,
   refractionSpritePlacement,
+  replayControlsStack,
   resultLayout,
+  resultRowCenterY,
+  RESULT_ROW_PITCH_PX,
   scoreDisplayAnchor,
   scoreDisplayFitScale,
   setupRowCenterY,
@@ -1522,11 +1525,13 @@ describe('layout: resultLayout の実値固定 (Issue #97)', () => {
       viewH: 650,
       headlineY: -120,
       scoreY: -40,
-      buttonsStartY: 189,
-      buttonsRightX: 392,
+      rowsBottomY: 297,
+      rowPitchPx: 48,
+      rowsRightX: 392,
     })
     expect(layout.viewW).toBe(VIEW_W)
     expect(layout.viewH).toBe(VIEW_H)
+    expect(layout.rowPitchPx).toBe(RESULT_ROW_PITCH_PX)
   })
 
   it('TC-97-L-02: resultLayout(portrait) は 420×740 縦フレーム構図の実値と一致する', () => {
@@ -1537,11 +1542,13 @@ describe('layout: resultLayout の実値固定 (Issue #97)', () => {
       viewH: 740,
       headlineY: -260,
       scoreY: -180,
-      buttonsStartY: 234,
-      buttonsRightX: 202,
+      rowsBottomY: 342,
+      rowPitchPx: 48,
+      rowsRightX: 202,
     })
     expect(layout.viewW).toBe(PORTRAIT_VIEW_W)
     expect(layout.viewH).toBe(PORTRAIT_VIEW_H)
+    expect(layout.rowPitchPx).toBe(RESULT_ROW_PITCH_PX)
   })
 
   it('TC-97-L-03: 両モードとも {viewW, viewH} は viewSizeForMode と一致する', () => {
@@ -1555,15 +1562,56 @@ describe('layout: resultLayout の実値固定 (Issue #97)', () => {
     }
   })
 
-  it('TC-97-L-04: portrait は headline < score < buttons の順で、間隔は 80 / 414 (landscape は 80 / 229、ボタンは Issue #224 で下端アンカー)', () => {
+  it('TC-97-L-04: 両モードとも score − headline = 80、rowsBottomY − scoreY = 337 L / 522 P、先頭行中心 (n=2) − scoreY = 265 L / 450 P で先頭行中心 > scoreY', () => {
     const portrait = resultLayout('portrait')
-    expect(portrait.headlineY).toBeLessThan(portrait.scoreY)
-    expect(portrait.scoreY).toBeLessThan(portrait.buttonsStartY)
-    expect(portrait.scoreY - portrait.headlineY).toBe(80)
-    expect(portrait.buttonsStartY - portrait.scoreY).toBe(414)
     const landscape = resultLayout('landscape')
-    expect(landscape.scoreY - landscape.headlineY).toBe(80)
-    expect(landscape.buttonsStartY - landscape.scoreY).toBe(229)
+    for (const layout of [landscape, portrait]) {
+      expect(layout.scoreY - layout.headlineY).toBe(80)
+      const firstRowCenter = resultRowCenterY(layout, 0, 2)
+      expect(firstRowCenter).toBeGreaterThan(layout.scoreY)
+    }
+    expect(landscape.rowsBottomY - landscape.scoreY).toBe(337)
+    expect(portrait.rowsBottomY - portrait.scoreY).toBe(522)
+    expect(resultRowCenterY(landscape, 0, 2) - landscape.scoreY).toBe(265)
+    expect(resultRowCenterY(portrait, 0, 2) - portrait.scoreY).toBe(450)
+  })
+
+  it('N226-R-05: resultRowCenterY の表 (L {297,48} / P {342,48} / 合成 {100,10})', () => {
+    const L = { rowsBottomY: 297, rowPitchPx: 48 }
+    const P = { rowsBottomY: 342, rowPitchPx: 48 }
+    const centers = (
+      layout: { rowsBottomY: number; rowPitchPx: number },
+      n: number
+    ): number[] =>
+      Array.from({ length: n }, (_, i) => resultRowCenterY(layout, i, n))
+    expect(centers(L, 1)).toEqual([273])
+    expect(centers(L, 2)).toEqual([225, 273])
+    expect(centers(L, 3)).toEqual([177, 225, 273])
+    expect(centers(L, 4)).toEqual([129, 177, 225, 273])
+    expect(centers(P, 2)).toEqual([270, 318])
+    expect(centers(P, 4)).toEqual([174, 222, 270, 318])
+    expect(centers({ rowsBottomY: 100, rowPitchPx: 10 }, 2)).toEqual([85, 95])
+  })
+
+  it('N226-RP-01: replayControlsStack の表 (実寸・n=1・合成寸法) と、呼び出しごとに新しい配列を返すこと', () => {
+    expect(replayControlsStack(800, 650, 48, 4)).toEqual({
+      rightX: 392,
+      rowCenterYs: [129, 177, 225, 273],
+    })
+    expect(replayControlsStack(800, 650, 48, 1)).toEqual({
+      rightX: 392,
+      rowCenterYs: [273],
+    })
+    // 合成寸法 (400, 400, 40, 2): rightX = 200 − 8 = 192、
+    // bottomY = 200 − 28 = 172、中心 = 172 − 20 − (1−i)×40 → [112, 152]。
+    expect(replayControlsStack(400, 400, 40, 2)).toEqual({
+      rightX: 192,
+      rowCenterYs: [112, 152],
+    })
+    const a = replayControlsStack(800, 650, 48, 4)
+    const b = replayControlsStack(800, 650, 48, 4)
+    expect(a.rowCenterYs).toEqual(b.rowCenterYs)
+    expect(a.rowCenterYs).not.toBe(b.rowCenterYs)
   })
 
   it('TC-97-L-05: resultLayout は決定的で、戻りオブジェクトの破壊が次回結果に影響しない', () => {
