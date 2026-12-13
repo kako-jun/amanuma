@@ -109,7 +109,7 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     d.destroy()
   })
 
-  it('N228-I-06: シングルではプレイヤーヘッダは不可視、対戦では P1 / P2 が可視で、ブロックは左右対称 (中心 ±170、右端は操作行インクとのクリアランス上限 +330)', () => {
+  it('N228-I-06: シングルではプレイヤーヘッダは不可視、対戦では P1 / P2 が可視で、ブロックは左右対称 (中心 ±170、右端は数字インク基準のクリアランス上限 +330)', () => {
     const single = new ResultInfoDisplay([{ score: 1 }], layout)
     const singleHeader = placedOf(single).find(p => p.kind === 'header')
     expect(singleHeader?.obj.visible).toBe(false)
@@ -127,8 +127,10 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     for (const h of headers) expect(h.obj.visible).toBe(true)
     // 対称性: resultInfoLayout のブロック中心は -170 / +170 で、
     // ラベルの x (ブロック左端) も中心対称になる。右端 (= 中心 + 幅/2)
-    // は操作行アートワークのインク開始位置とのクリアランス上限
-    // (RESULT_INFO_VERSUS_MAX_RIGHT_X_PX = +330) に一致する。
+    // は数字インク基準のクリアランス上限
+    // (RESULT_INFO_VERSUS_MAX_RIGHT_X_PX = +330) に一致する
+    // (ブロック端ではなく末尾数字のフィラメントインク端で
+    // 「度」インク開始 +327 と約 3.9px の間隔を保つ上限)。
     const blocks = resultInfoLayout(layout, 2)
     expect(blocks.map(b => b.centerX)).toEqual([-170, 170])
     expect(blocks[1].centerX + 320 / 2).toBe(330)

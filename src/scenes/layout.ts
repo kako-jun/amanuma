@@ -16,7 +16,7 @@ import {
   REFRACTION_OFFSET_X_PX,
   REFRACTION_OFFSET_Y_PX,
 } from '../assets/plates'
-import { nixieUnitLayout } from '../game/scoreDisplay'
+import { NIXIE_GLYPH_ASPECT, nixieUnitLayout } from '../game/scoreDisplay'
 
 /** 横長ビューの論理サイズ (従来の誌面ページサイズ)。 */
 export const VIEW_W = 800
@@ -996,18 +996,66 @@ export const RESULT_INFO_BLOCK_WIDTH_PX = 320
 
 /**
  * 最上段のリザルト操作行アートワーク (もう一度) のうち、MOVES 行の
- * 数字帯 (y 50..80) と y が重なる範囲で最も右の数字に干渉するインク
- * (「度」) の開始 x [px] (landscape、Issue #228 レビュー修正 2 で
- * fix2 スクリーンショットを画素実測: レイアウト座標 = 画素 x − 392)。
- * 行全体のインク開始は「も」の +180 だが、数字帯と重なる範囲では
- * 「も」+182..198 / 「う」+240..263 / 「度」+335..377 の 3 塊に分かれ、
- * 右寄せ数字が右から近づく相手は「度」の +335 である。従来の中心
- * ±205 (右端 +365) では MOVES の 2・3 桁目が「度」の画に重なっていた。
+ * 数字帯 (scene y 50..80) と y が重なる範囲で最も右の数字に干渉する
+ * インク (「度」) の開始 x [px] (landscape)。
+ *
+ * 測定の出所 (Issue #228 レビュー修正 3 で再実測): 権威ある
+ * スクリーンショット `20261213-228-fix3-result-versus.png`
+ * (800×650、スケール 1.0) を画素実測した。レイアウト座標は
+ * 画素 x − 400 (800 幅の中心)。白コアの閾値 200 / 240 の両方で
+ * 一致: 数字帯内のインクは「も」+173..199 / 「う」+225..255 /
+ * 「度」+327..369 の 3 塊に分かれ、右寄せ数字が右から近づく相手は
+ * 「度」の +327 である。レビュー修正 2 の実測は中心オフセットに
+ * −392 を使っていたため絶対座標がすべて ≈+8 ずれていた
+ * (旧値 +335 は誤り)。従来の中心 ±205 (右端 +365) では MOVES の
+ * 2・3 桁目が「度」の画に重なっていた、という定性的な結論は不変。
  */
-export const RESULT_ROW_TOP_INK_START_X_PX = 335
+export const RESULT_ROW_TOP_INK_START_X_PX = 327
 
-/** 対戦ブロック右端と操作行アートワークのインク開始位置との間隔 [px]。 */
-export const RESULT_INFO_VERSUS_INK_GAP_PX = 5
+/**
+ * ニキシー数字グリフのフィラメント (発光線) インクがグリフセル幅に
+ * 占める右端の比率 (最悪値、全数字共通の上限)。
+ *
+ * 測定の出所: グリフ原画 `src/assets/nixie-digit-*.png`
+ * (96×144 共通キャンバス) を画素実測した。フィラメントコア
+ * (alpha > 200 かつ R > 100) の最も右の画素は数字 2〜9 で x = 62
+ * (右端 = 63/96 ≈ 0.656)、数字 1 は x = 49 (50/96)、数字 0 は
+ * x = 61 (62/96)。つまり数字インクはセル右端まで届かず、セル幅の
+ * 約 34% の内側余白が常にある。これが「ブロック右端が操作行インク
+ * 塊の x 範囲内側にあっても数字インクは交わらない」ことの根拠であり、
+ * 拘束条件はブロック端ではなく数字インク端で立てる
+ * (レビュー修正 3)。
+ */
+export const RESULT_INFO_DIGIT_FILAMENT_END_RATIO = 63 / 96
+
+/**
+ * リザルト情報の数字グリフ 1 セルの幅 [px]
+ * (= グリフ高さ × {@link NIXIE_GLYPH_ASPECT} = 30 × 96/144 = 20)。
+ * 数字行は右寄せで、末尾グリフのセル右端がブロック右端に一致する
+ * (GlyphRow の行幅は末尾セルの右端で終わる)。
+ */
+export const RESULT_INFO_DIGIT_CELL_WIDTH_PX =
+  RESULT_INFO_GLYPH_HEIGHT_PX * NIXIE_GLYPH_ASPECT
+
+/**
+ * 右端が `blockRightXPx` の数字行について、末尾数字のフィラメント
+ * インクが到達しうる最大の x [px] (純粋関数)。
+ * = セル左端 (blockRight − セル幅) + セル幅 × フィラメント右端比率。
+ * ブロック右端 +330 では 330 − 20 + 20×(63/96) = 323.125。
+ */
+export function resultInfoDigitInkMaxEndXPx(blockRightXPx: number): number {
+  return (
+    blockRightXPx -
+    RESULT_INFO_DIGIT_CELL_WIDTH_PX +
+    RESULT_INFO_DIGIT_CELL_WIDTH_PX * RESULT_INFO_DIGIT_FILAMENT_END_RATIO
+  )
+}
+
+/**
+ * 対戦で要求する数字インク同士の最小間隔 [px]: 末尾数字の
+ * フィラメントインク端と「度」インク開始の間に最低この間隔を取る。
+ */
+export const RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX = 3
 
 /**
  * 対戦 2 ブロックの中央での間隔 [px]: P1 の数字右端と P2 のラベル
@@ -1019,15 +1067,40 @@ export const RESULT_INFO_VERSUS_INK_GAP_PX = 5
 export const RESULT_INFO_VERSUS_CENTER_GAP_PX = 20
 
 /**
- * 対戦リザルト情報ブロックの右端の上限 x [px] (landscape)。
- * ブロック右端 (= 最も広い情報行の右端、数字は右寄せなので全行共通)
- * をインク開始位置から {@link RESULT_INFO_VERSUS_INK_GAP_PX} だけ
- * 手前に抑える。この上限から決まる中心 (±170) は、中央間隔
- * {@link RESULT_INFO_VERSUS_CENTER_GAP_PX} をちょうど満たす最小の
- * 中心でもある。
+ * 対戦リザルト情報ブロックの右端 x [px] (landscape)。
+ *
+ * 導出 (レビュー修正 3 で数字インク基準に reformulate):
+ * - 上限 (数字インク側): 数字インク端が「度」開始 (+327) から
+ *   最小間隔 {@link RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX} (3px)
+ *   以上手前に来る条件は、フィラメントのセル内内側余白
+ *   (セル幅 × (1 − 比率) = 20 × 33/96 = 6.875px) を使って
+ *   右端 ≤ 327 − 3 + 6.875 = 330.875、整数では 330。
+ * - 下限 (中央間隔側): 中心 ≥ (ブロック幅 + 中央間隔) / 2 = 170、
+ *   すなわち右端 ≥ 330。
+ * 両方がちょうど 330 で一致するので、右端は 330 に一意に決まる
+ * (中心 ±170)。ブロック右端 +330 自体は「度」塊のコア x 範囲
+ * (+327..369) の内側にあるが、拘束はブロック端ではなく数字
+ * インク端であり、そちらは {@link RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX}
+ * の間隔を保つ。
  */
-export const RESULT_INFO_VERSUS_MAX_RIGHT_X_PX =
-  RESULT_ROW_TOP_INK_START_X_PX - RESULT_INFO_VERSUS_INK_GAP_PX
+export const RESULT_INFO_VERSUS_MAX_RIGHT_X_PX = Math.floor(
+  RESULT_ROW_TOP_INK_START_X_PX -
+    RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX +
+    RESULT_INFO_DIGIT_CELL_WIDTH_PX *
+      (1 - RESULT_INFO_DIGIT_FILAMENT_END_RATIO)
+)
+
+/**
+ * 対戦での実際の数字インク間隔 [px]: 「度」インク開始 −
+ * 末尾数字フィラメントインクの最大到達 x
+ * = 327 − 323.125 = 3.875 (最悪値、数字 2〜9 が末尾の場合)。
+ * fix3 スクリーンショットで表示された MOVES「001」では末尾が
+ * 数字 1 (比率 50/96) のためインク端は +320 (実測 +318..320) で、
+ * 間隔は約 7px だった。
+ */
+export const RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX =
+  RESULT_ROW_TOP_INK_START_X_PX -
+  resultInfoDigitInkMaxEndXPx(RESULT_INFO_VERSUS_MAX_RIGHT_X_PX)
 
 /**
  * 対戦リザルトのプレイヤーヘッダ (P1 / P2) 行の高さ [px]。
@@ -1061,10 +1134,15 @@ export interface ResultInfoBlockLayout {
  *   (headlineY 中心・高さ 64px) の下端との間に両向きとも 22px の
  *   間隔が残る位置である。
  * - 対戦ブロックの中心オフセットは、最上段の操作行アートワークとの
- *   干渉で決まる (Issue #228 レビュー修正 2): ブロック右端
+ *   干渉で決まる (Issue #228 レビュー修正 2、導出はレビュー修正 3 で
+ *   数字インク基準に reformulate): ブロック右端
  *   (= 中心 + ブロック幅/2) が {@link RESULT_INFO_VERSUS_MAX_RIGHT_X_PX}
  *   以下になる最大のオフセットを取る (landscape では中心 ±170、
- *   右端 +330 で「度」インク開始 +335 との間隔 5px。この中心は中央で
+ *   右端 +330。拘束はブロック端ではなく数字インク端: 末尾数字の
+ *   フィラメントインクは最悪でも +323.125 までしか届かず、「度」
+ *   インク開始 +327 との間隔は約 3.9px
+ *   ({@link RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX})。ブロック右端
+ *   +330 自体は「度」塊の x 範囲内側にある。この中心は中央で
  *   P1 の数字と P2 のラベルが重ならないための下限
  *   ({@link RESULT_INFO_VERSUS_CENTER_GAP_PX} = 20px をちょうど確保)
  *   でもある)。portrait では対戦リザルト自体が表示されない (対戦の
