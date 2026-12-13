@@ -2,13 +2,16 @@
  * リザルト画面 (Issue #21)。
  *
  * - 「クリア!」「ゲームオーバー」「あなたの勝ち」「あなたの負け」と score を表示
- * - 「もう一度」「タイトルへ」のグラスボタン (DESIGN.md 準拠)
+ * - 操作要素はタイトルメインメニューと同じ見た目 (Issue #226):
+ *   「もう一度」「タイトルへ」「棋譜 (YAML)」「リプレイ」は枠なしの
+ *   文字行として 1 つの縦スタックに統一し、右下・右寄せで並べる
+ *   (ボタン枠・センタリング・横並びは持たない)
  * - キーボード R / Enter で「もう一度」、Escape で「タイトルへ」
  * - 表示開始から `RESULT_INPUT_GRACE_MS` の間は入力を一切受け付けない
  *   (Issue #83: ゲームオーバーと同瞬間に表示されるため、プレイ中の
  *   連続タップがボタンに当たって意図せず遷移するのを防ぐ)。
  *   自動遷移は無く、猶予が過ぎても入力が無ければ何も起きない。
- * - 猶予期間中はボタンと棋譜行を薄くした無効表示にし、入力できる
+ * - 猶予期間中は操作行を薄くした無効表示にし、入力できる
  *   ようには見せない (Issue #197: 通常表示のままだと最初のタップが
  *   黙って捨てられ、反応しないように見えるため)。猶予が明けたら
  *   `update()` が通常表示へ 1 回だけ描き直す。
@@ -16,17 +19,23 @@
  *   (Issue #97)。配置は `layout.ts` の `resultLayout` が決め、
  *   `applyLayout(mode)` が反映する。シングル / 対戦とも同じ
  *   本シーンを使うため、両方のリザルトが portrait 対象になる。
- * - ボタン (もう一度 / タイトルへ) と棋譜行は Issue #224 で
- *   1 グループとして右下へ移した (グループ右端・最下行の下端は
- *   タイトルメニューと同じマージン基準、相対順序は不変)。
+ * - 操作行 (もう一度 / タイトルへ / 棋譜 / リプレイ) は Issue #224 で
+ *   1 グループとして右下へ移し、Issue #226 で全行を枠なし文字行の
+ *   縦スタックに統一した (グループ右端・最下行の下端はタイトル
+ *   メニューと同じマージン基準、相対順序は不変)。
  *   見出し・スコア等の表示要素は動かさない。
  */
-import { Container, Graphics, Sprite, Text } from 'pixi.js'
+import { Container, Rectangle, Sprite, Text } from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
-import { UI_PRIMARY, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import { UI_TEXT_PRIMARY } from '../constants/colors'
 import { clickableHoverTextStyle, clickableTextStyle } from './clickableStyle'
 import type { SoundManager } from '../audio/SoundManager'
-import { resultLayout, type LayoutMode, type ResultLayout } from './layout'
+import {
+  resultLayout,
+  resultRowCenterY,
+  type LayoutMode,
+  type ResultLayout,
+} from './layout'
 import { formatElapsedMs } from '../game/mode'
 import {
   getResultHeadingTexture,
@@ -65,7 +74,7 @@ export interface ResultSceneOptions {
   onTitle: () => void
   /**
    * 棋譜 (Issue #168) の任意アクション。いずれかが渡された場合だけ、
-   * ボタンの下に素のテキスト行として表示する (棋譜が無い結果では
+   * アクション行の下に素のテキスト行として表示する (棋譜が無い結果では
    * 行自体を出さない)。キーボードは 1 = YAML / 2 = リプレイ。
    */
   onKifuYaml?: () => void
@@ -93,81 +102,58 @@ export interface ResultSceneOptions {
 
 /**
  * リザルト画面の入力猶予期間 [ms] (Issue #83)。
- * 表示開始からこの時間が経つまでは、ボタンの pointertap と
+ * 表示開始からこの時間が経つまでは、操作行の pointertap と
  * キーボード入力 (attachInputs の全コマンド) を一切受け付けない。
- * 猶予中はボタンと棋譜行を無効表示にし、hover ハイライトも出さない
+ * 猶予中は操作行を無効表示にし、hover ハイライトも出さない
  * (Issue #197)。
  */
 export const RESULT_INPUT_GRACE_MS = 1000
 
 /**
- * 猶予期間中の無効表示の alpha (Issue #197)。
- * ボタンの塗り / 枠と、ボタンラベル・棋譜行のテキストを通常時より
- * 大きく下げ、「まだ押せない」ことが見た目で分かるようにする。
- * 猶予明けの通常表示は従来値 (塗り 0.2 / 枠 0.5、ラベル 1.0、
- * 棋譜行 `KIFU_ROW_ALPHA`) に戻る。
+ * 猶予期間中の無効表示のテキスト alpha (Issue #197)。
+ * 全行のテキストを通常時より大きく下げ、「まだ押せない」ことが
+ * 見た目で分かるようにする。猶予明けの通常表示は従来値
+ * (アクション行 1.0、棋譜行 `KIFU_ROW_ALPHA`) に戻る。
  */
-export const RESULT_BUTTON_DISABLED_FILL_ALPHA = 0.08
-export const RESULT_BUTTON_DISABLED_BORDER_ALPHA = 0.2
 export const RESULT_DISABLED_TEXT_ALPHA = 0.35
 
+/** 棋譜行テキストの通常時 alpha (Issue #168)。猶予中は `RESULT_DISABLED_TEXT_ALPHA`。 */
+export const KIFU_ROW_ALPHA = 0.85
+
 /**
- * ボタンの見た目の選択 (Issue #197)。
+ * 操作行テキストの alpha の選択 (Issue #226、Issue #197 の
+ * `resultButtonVisual` の後継)。
  *
- * 入力が有効かどうかと hover 状態から、塗り / 枠 / ラベルの alpha と
- * 枠色を決める純粋関数。猶予中 (`inputActive` が false) は hover して
- * いてもハイライトせず、無効表示の値を返す。`drawButton` はこの結果を
- * そのまま描画に使う。Graphics の描画命令を観測せずに固定できるよう、
+ * 入力が有効かどうかと行の種別から、静止時のテキスト alpha だけを
+ * 決める純粋関数。枠・塗りは Issue #226 で廃止したため、返すのは
+ * alpha のみ。猶予中 (`inputActive` が false) は全行が無効表示
+ * ({@link RESULT_DISABLED_TEXT_ALPHA})。有効時はアクション行
+ * (もう一度 / タイトルへ) が 1.0、棋譜行が {@link KIFU_ROW_ALPHA}。
+ * hover 時は行側のハンドラが alpha を 1 へ上げる (この関数は
+ * 静止時の値だけを担う)。Graphics を介さずに固定できるよう、
  * 選択ロジックだけを切り出してある。
  */
-export function resultButtonVisual(
+export function resultRowTextAlpha(
   inputActive: boolean,
-  hovered: boolean
-): {
-  fillAlpha: number
-  borderAlpha: number
-  borderColor: number
-  textAlpha: number
-} {
-  if (!inputActive) {
-    return {
-      fillAlpha: RESULT_BUTTON_DISABLED_FILL_ALPHA,
-      borderAlpha: RESULT_BUTTON_DISABLED_BORDER_ALPHA,
-      borderColor: UI_PRIMARY,
-      textAlpha: RESULT_DISABLED_TEXT_ALPHA,
-    }
-  }
-  return {
-    fillAlpha: hovered ? 0.35 : 0.2,
-    borderAlpha: hovered ? 0.9 : 0.5,
-    borderColor: hovered ? UI_SECONDARY : UI_PRIMARY,
-    textAlpha: 1,
-  }
+  isKifuRow: boolean
+): number {
+  if (!inputActive) return RESULT_DISABLED_TEXT_ALPHA
+  return isKifuRow ? KIFU_ROW_ALPHA : 1
 }
 
-interface ButtonAction {
+interface ActionRow {
   key: 'restart' | 'title'
-  label: string
-  centerX: number
-  centerY: number
-  graphics: Graphics
   text: Text
-  hovered: boolean
 }
 
-const BUTTON_WIDTH = 220
-const BUTTON_HEIGHT = 56
-const BUTTON_GAP = 24
-const BUTTON_RADIUS = 8
+/**
+ * 操作行のタップ判定の幅 [px] (Issue #226)。
+ * 判定矩形は行の右端 (anchor (1, 0.5) の原点) から左へこの幅だけ
+ * 張る。高さは layout.ts の行ピッチ (= タップ判定の高さ)。
+ */
+const RESULT_ROW_HIT_WIDTH_PX = 240
 
-/** 棋譜行 (Issue #168): ボタン群の下に置く素テキスト行の行間 [px]。 */
-const KIFU_ROW_HEIGHT = 36
-/** 棋譜行: 最終ボタンの中心から先頭行までのオフセット [px]。 */
-const KIFU_ROWS_OFFSET = 64
-/** 棋譜行テキストの通常時 alpha (Issue #168)。猶予中は `RESULT_DISABLED_TEXT_ALPHA`。 */
-const KIFU_ROW_ALPHA = 0.85
-
-/** ボタン / 棋譜行の共有クリック可能スタイル (Issue #198、16px)。 */
+/** 操作行の共有クリック可能スタイル (Issue #198、16px)。 */
 const resultClickableStyle = clickableTextStyle(16)
 const resultClickableHoverStyle = clickableHoverTextStyle(16)
 
@@ -220,7 +206,7 @@ const HEADLINE_MAX_WIDTH_PX: Record<LayoutMode, number> = {
 
 export class ResultScene extends Container {
   private readonly opts: ResultSceneOptions
-  private readonly buttons: ButtonAction[] = []
+  private readonly actionRows: ActionRow[] = []
   private readonly soundManager: SoundManager | null
   private readonly now: () => number
   /** 表示開始時刻 (`now()` 基準、Issue #83)。 */
@@ -363,18 +349,18 @@ export class ResultScene extends Container {
       this.addChild(score)
     }
 
-    // ボタン定義。
+    // アクション行定義 (もう一度 / タイトルへ)。位置は applyLayout が
+    // 棋譜行と合わせた 1 スタックとして決める。
     const defs: { key: 'restart' | 'title'; label: string }[] = [
       { key: 'restart', label: t('resultRetry') },
       { key: 'title', label: t('resultToTitle') },
     ]
-    for (let i = 0; i < defs.length; i++) {
-      const cy = layout.buttonsStartY + i * (BUTTON_HEIGHT + BUTTON_GAP)
-      this.addButton(defs[i].key, defs[i].label, 0, cy)
+    for (const def of defs) {
+      this.addActionRow(def.key, def.label)
     }
 
-    // 棋譜行 (Issue #168): DESIGN.md の流儀でボタン枠を持たない素の
-    // テキスト行として、ボタン群の下に置く。
+    // 棋譜行 (Issue #168): アクション行と同じ枠なし文字行として、
+    // スタックの続きに置く (Issue #226)。
     this.addKifuRows()
 
     // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
@@ -428,18 +414,24 @@ export class ResultScene extends Container {
       // Issue #224: 棋譜行はグループ右端揃え (anchor (1, 0.5))。
       rowText.anchor.set(1, 0.5)
       rowText.x = 0
+      // タップ判定はアクション行と均一に、右端から左へ張る矩形
+      // (高さ = 行ピッチ、Issue #226)。
+      rowText.hitArea = new Rectangle(
+        -RESULT_ROW_HIT_WIDTH_PX,
+        -this.layout.rowPitchPx / 2,
+        RESULT_ROW_HIT_WIDTH_PX,
+        this.layout.rowPitchPx
+      )
       // 猶予中は無効表示、猶予明けに作られた行は通常表示 (Issue #197)。
-      rowText.alpha = this.inputActive
-        ? KIFU_ROW_ALPHA
-        : RESULT_DISABLED_TEXT_ALPHA
+      rowText.alpha = resultRowTextAlpha(this.inputActive, true)
       rowText.eventMode = 'static'
       // カーソルも入力状態に合わせる (Issue #197): 猶予中は 'default'、
       // 有効化後は 'pointer' (`update()` の反転でも切り替える)。
       rowText.cursor = this.inputActive ? 'pointer' : 'default'
       // hover のグロー強化 (Issue #198) は入力が有効なときだけ効かせる
-      // (Issue #197: 猶予中は hover してもハイライトしない、ボタン側の
-      // `resultButtonVisual` と同じ規律)。alpha の戻し先も入力状態に
-      // 合わせる (有効時 `KIFU_ROW_ALPHA`、猶予中は無効表示)。
+      // (Issue #197: 猶予中は hover してもハイライトしない、アクション行と
+      // 同じ規律)。alpha の戻し先も入力状態に合わせる (有効時
+      // `KIFU_ROW_ALPHA`、猶予中は無効表示)。
       rowText.on('pointerover', () => {
         if (!this.inputActive) return
         rowText.style = resultClickableHoverStyle
@@ -447,9 +439,7 @@ export class ResultScene extends Container {
       })
       rowText.on('pointerout', () => {
         rowText.style = resultClickableStyle
-        rowText.alpha = this.inputActive
-          ? KIFU_ROW_ALPHA
-          : RESULT_DISABLED_TEXT_ALPHA
+        rowText.alpha = resultRowTextAlpha(this.inputActive, true)
       })
       rowText.on('pointertap', () => {
         if (this.isInInputGracePeriod()) return
@@ -469,10 +459,10 @@ export class ResultScene extends Container {
    * レイアウトモードに応じた配置を適用する (Issue #97)。
    *
    * 配置の数値は layout.ts の `resultLayout` (純粋関数) が決め、
-   * ここは表示オブジェクトへ反映するだけ。見出し・スコア・ボタンは
+   * ここは表示オブジェクトへ反映するだけ。見出し・スコア・操作行は
    * 縦フレーム (420×740) 全体に広がって配置される。背景はシーン
    * 自身では持たず、ステージの backdrop がビュー寸法へ cover される
-   * (main.ts の `refreshLayout()`)。入力猶予期間やボタンの発火条件
+   * (main.ts の `refreshLayout()`)。入力猶予期間や操作行の発火条件
    * には一切触らない (再配置のみ)。
    */
   applyLayout(mode: LayoutMode): void {
@@ -494,44 +484,17 @@ export class ResultScene extends Container {
       }
     }
     if (this.scoreText) this.scoreText.y = layout.scoreY
-    // ボタン + 棋譜行は 1 グループとして右下に置く (Issue #224):
-    // グループ右端 = buttonsRightX、最下行の下端 =
-    // viewH/2 − TITLE_MENU_BOTTOM_MARGIN_PX (resultLayout の
-    // buttonsStartY が棋譜行なしの場合の下端アンカー)。
-    // 棋譜行がある場合はその分だけグループ全体を上へずらす。
-    // 相対順序 (もう一度 → タイトルへ → 棋譜 → リプレイ) は不変。
-    const rightX = layout.buttonsRightX
-    let buttonsStartY = layout.buttonsStartY
-    if (this.kifuRows.length > 0) {
-      // 棋譜行の最下行の下端を、棋譜行なしの場合の最終ボタン下端と
-      // 同じ位置に合わせるため、グループ全体を差分だけ上へずらす。
-      // 差分 = (棋譜ありの最終下端 − 棋譜なしの最終下端)
-      //      = KIFU_ROWS_OFFSET − BUTTON_HEIGHT/2
-      //        + n × KIFU_ROW_HEIGHT − KIFU_ROW_HEIGHT/2
-      // (n=2 で 90px)。
-      const shift =
-        KIFU_ROWS_OFFSET -
-        BUTTON_HEIGHT / 2 +
-        this.kifuRows.length * KIFU_ROW_HEIGHT -
-        KIFU_ROW_HEIGHT / 2
-      buttonsStartY -= shift
-    }
-    for (let i = 0; i < this.buttons.length; i++) {
-      const entry = this.buttons[i]
-      entry.centerX = rightX - BUTTON_WIDTH / 2
-      entry.centerY = buttonsStartY + i * (BUTTON_HEIGHT + BUTTON_GAP)
-      entry.text.x = entry.centerX
-      entry.text.y = entry.centerY
-      this.drawButton(entry)
-    }
-    // 棋譜行はボタン群 (2 行) の下に KIFU_ROWS_OFFSET から行間隔で並ぶ。
-    const rowsStartY =
-      buttonsStartY +
-      (this.buttons.length - 1) * (BUTTON_HEIGHT + BUTTON_GAP) +
-      KIFU_ROWS_OFFSET
-    for (let i = 0; i < this.kifuRows.length; i++) {
-      this.kifuRows[i].text.x = rightX
-      this.kifuRows[i].text.y = rowsStartY + i * KIFU_ROW_HEIGHT
+    // 操作行は全行 (もう一度 → タイトルへ → 棋譜 → リプレイ) が
+    // 1 つの枠なし縦スタック (Issue #226): 右端 = buttonsRightX、
+    // 最下行の下端 = rowsBottomY (行数によらず固定、Issue #224 の
+    // 不変条件)。各行の中心は resultRowCenterY が最下行から逆算する。
+    const rows: Text[] = [
+      ...this.actionRows.map(r => r.text),
+      ...this.kifuRows.map(r => r.text),
+    ]
+    for (let i = 0; i < rows.length; i++) {
+      rows[i].x = layout.buttonsRightX
+      rows[i].y = resultRowCenterY(layout, i, rows.length)
     }
   }
 
@@ -549,19 +512,19 @@ export class ResultScene extends Container {
    * 入力猶予期間の終了を監視する (Issue #197、main の Ticker から毎フレーム)。
    *
    * 猶予中は何もしない。猶予が明けた最初の呼び出しでだけ状態を反転させ、
-   * ボタンと棋譜行を通常表示へ描き直す。以後は反転済みなので描き直しは
+   * 操作行を通常表示へ描き直す。以後は反転済みなので描き直しは
    * 二度と起きない。
    */
   update(): void {
     if (this.inputActive) return
     if (this.isInInputGracePeriod()) return
     this.inputActive = true
-    for (const entry of this.buttons) {
-      entry.graphics.cursor = 'pointer'
-      this.drawButton(entry)
+    for (const row of this.actionRows) {
+      row.text.cursor = 'pointer'
+      row.text.alpha = resultRowTextAlpha(true, false)
     }
     for (const row of this.kifuRows) {
-      row.text.alpha = KIFU_ROW_ALPHA
+      row.text.alpha = resultRowTextAlpha(true, true)
       row.text.cursor = 'pointer'
     }
   }
@@ -605,56 +568,44 @@ export class ResultScene extends Container {
     return keyboard.onCommand(handler)
   }
 
-  private addButton(
-    key: 'restart' | 'title',
-    label: string,
-    cx: number,
-    cy: number
-  ): void {
-    const g = new Graphics()
-    g.eventMode = 'static'
-    // カーソルも入力状態に合わせる (Issue #197): 猶予中は 'default'、
-    // 有効化後は 'pointer' (`update()` の反転でも切り替える)。
-    g.cursor = this.inputActive ? 'pointer' : 'default'
-
-    // ボタン枠は従来通り。テキストだけ clickableStyle.ts の共有スタイル
-    // (Issue #198、サイズのみ 16px) に統一する。
+  private addActionRow(key: 'restart' | 'title', label: string): void {
+    // アクション行は棋譜行と同じ枠なし文字行 (Issue #226): 共有
+    // クリック可能スタイル (Issue #198、16px)、右端揃え
+    // anchor (1, 0.5)、判定は右端から左へ張る矩形。
     const text = new Text({
       text: label,
       style: resultClickableStyle,
     })
-    text.anchor.set(0.5)
-    text.x = cx
-    text.y = cy
+    text.anchor.set(1, 0.5)
+    text.hitArea = new Rectangle(
+      -RESULT_ROW_HIT_WIDTH_PX,
+      -this.layout.rowPitchPx / 2,
+      RESULT_ROW_HIT_WIDTH_PX,
+      this.layout.rowPitchPx
+    )
+    text.alpha = resultRowTextAlpha(this.inputActive, false)
+    text.eventMode = 'static'
+    // カーソルも入力状態に合わせる (Issue #197): 猶予中は 'default'、
+    // 有効化後は 'pointer' (`update()` の反転でも切り替える)。
+    text.cursor = this.inputActive ? 'pointer' : 'default'
 
-    const entry: ButtonAction = {
-      key,
-      label,
-      centerX: cx,
-      centerY: cy,
-      graphics: g,
-      text,
-      hovered: false,
-    }
-    this.buttons.push(entry)
-    this.addChild(g)
+    const entry: ActionRow = { key, text }
+    this.actionRows.push(entry)
     this.addChild(text)
-    this.drawButton(entry)
 
-    g.on('pointerover', () => {
-      entry.hovered = true
-      entry.text.style = resultClickableHoverStyle
-      this.drawButton(entry)
+    // hover のグロー強化は入力が有効なときだけ (Issue #197 の規律、
+    // 棋譜行と同じ)。alpha の戻し先は入力状態に従う。
+    text.on('pointerover', () => {
+      if (!this.inputActive) return
+      text.style = resultClickableHoverStyle
+      text.alpha = 1
     })
-    g.on('pointerout', () => {
-      entry.hovered = false
-      entry.text.style = resultClickableStyle
-      this.drawButton(entry)
+    text.on('pointerout', () => {
+      text.style = resultClickableStyle
+      text.alpha = resultRowTextAlpha(this.inputActive, false)
     })
-    g.on('pointertap', () => {
+    text.on('pointertap', () => {
       // 入力猶予期間中は発火しない (SFX も発火とセットで抑止、Issue #83)。
-      // pointerover / pointerout 自体は猶予中も受けるが、描画は
-      // drawButton が無効表示を維持する (Issue #197)。
       if (this.isInInputGracePeriod()) return
       this.soundManager?.playSfx('ui-select')
       if (entry.key === 'restart') this.opts.onRestart()
@@ -665,26 +616,6 @@ export class ResultScene extends Container {
   /** 表示開始から `RESULT_INPUT_GRACE_MS` 未経過なら true (Issue #83)。 */
   private isInInputGracePeriod(): boolean {
     return this.now() - this.shownAt < RESULT_INPUT_GRACE_MS
-  }
-
-  private drawButton(entry: ButtonAction): void {
-    const { graphics: g, centerX, centerY, hovered } = entry
-    const x = centerX - BUTTON_WIDTH / 2
-    const y = centerY - BUTTON_HEIGHT / 2
-    // 猶予中は hover していてもハイライトせず、塗り・枠・ラベルを
-    // 薄くした無効表示を維持する (Issue #197)。見た目の選択は
-    // `resultButtonVisual` に委ね、ラベルの alpha もここで揃えるため、
-    // hover / applyLayout 経由の再描画でも表示状態がずれない。
-    const visual = resultButtonVisual(this.inputActive, hovered)
-    entry.text.alpha = visual.textAlpha
-    g.clear()
-    g.roundRect(x, y, BUTTON_WIDTH, BUTTON_HEIGHT, BUTTON_RADIUS)
-      .fill({ color: UI_PRIMARY, alpha: visual.fillAlpha })
-      .stroke({
-        color: visual.borderColor,
-        width: 1,
-        alpha: visual.borderAlpha,
-      })
   }
 
   override destroy(options?: Parameters<Container['destroy']>[0]): void {

@@ -1111,7 +1111,10 @@ export class TitleScene extends Container {
    * (anchor.x = 0、x = SETUP_MODE_LABEL_LEFT_X /
    * SETUP_DIFFICULTY_LABEL_LEFT_X) にする。接頭辞 (「モード：」/
    * 「難易度：」) の幅は不変なので、値の左端も固定される。
-   * 「はじめる」/「もどる」は値を持たない固定語のため従来通り中央寄せ。
+   * 「はじめる」は値を持たない固定語のため、Issue #226 でタイトル
+   * メインメニューと同じ右寄せにした (anchor (1, 0.5)、x = +180 で
+   * 行バンドの右端 = setupRightX に右端が一致する)。「もどる」は
+   * 左上の独立要素で左端固定 (下記)。
    */
   private addSetupItem(
     label: string,
@@ -1135,6 +1138,13 @@ export class TitleScene extends Container {
       // ノード原点 (= 行の左端) から左端固定アンカーで右へ伸びる。
       text.anchor.set(0, 0.5)
       text.x = 0
+    } else if (isStart) {
+      // 「はじめる」は右寄せ (Issue #226): ノード原点は行バンドの
+      // 中心 (applyLayout が setupRightX − 180 に置く) なので、
+      // anchor (1, 0.5) + x = +180 でテキストの右端がバンド右端
+      // (= setupRightX) に一致し、メイン段の画像行と面が揃う。
+      text.anchor.set(1, 0.5)
+      text.x = 180
     } else {
       text.anchor.set(0.5)
       text.x = 0

@@ -902,13 +902,18 @@ export function optionsLayout(viewW: number, viewH: number): OptionsLayout {
  * リザルト画面のレイアウト一式 (Issue #97)。
  *
  * 座標は ResultScene ローカル座標 (中心 = 画面中心) で返す。
- * landscape は従来の 800×650 構図そのまま (見出し -120 / スコア -40 /
- * ボタン開始 40)。portrait は 420×740 の縦フレーム全体に構図を
- * 広げる: 見出しを上部へ、スコアをその下へ、ボタンを下半分へ
- * 縦に間隔を取って配置する (横長構図を縮小して中央に置く
- * レターボックスではない)。ボタン同士の間隔は ResultScene 側の
- * ボタン寸法 (高さ + 間隔) が決めるため、ここでは先頭ボタンの
- * 中心 y のみを返す。
+ * landscape は従来の 800×650 構図そのまま (見出し -120 / スコア -40)。
+ * portrait は 420×740 の縦フレーム全体に構図を広げる: 見出しを
+ * 上部へ、スコアをその下へ、操作行グループを下半分へ縦に間隔を
+ * 取って配置する (横長構図を縮小して中央に置くレターボックスでは
+ * ない)。
+ *
+ * 操作行グループ (Issue #224 で右下化、Issue #226 で見た目統一):
+ * もう一度 / タイトルへ / 棋譜 (YAML) / リプレイは枠なし文字行の
+ * 1 つの縦スタックであり、ここではグループの右端・最下行の下端・
+ * 行ピッチだけを返す。各行の中心 y は行数に応じて
+ * {@link resultRowCenterY} が最下行の下端から逆算する (行数が
+ * 変わっても最下行の下端は動かない、Issue #224 の不変条件)。
  */
 export interface ResultLayout {
   mode: LayoutMode
@@ -919,52 +924,84 @@ export interface ResultLayout {
   /** スコアの y。 */
   scoreY: number
   /**
-   * 先頭ボタンの中心 y (Issue #224 で下端アンカー化)。
-   * 棋譜行が無い場合の値: 最終ボタン (タイトルへ) の下端が
-   * `viewH/2 − TITLE_MENU_BOTTOM_MARGIN_PX` に来る位置。棋譜行が
-   * ある場合は ResultScene がグループ全体を同じ下端基準で
-   * 上へずらす。
+   * 操作行グループの最下行の下端 y (Issue #226)。
+   * `viewH/2 − TITLE_MENU_BOTTOM_MARGIN_PX` で、行数によらず固定。
    */
-  buttonsStartY: number
-  /** ボタン / 棋譜行グループの右端 x (Issue #224)。 */
+  rowsBottomY: number
+  /** 操作行の行ピッチ [px] (= 各行のタップ判定の高さ、{@link RESULT_ROW_PITCH_PX})。 */
+  rowPitchPx: number
+  /** 操作行グループの右端 x (Issue #224)。 */
   buttonsRightX: number
 }
+
+/**
+ * リザルト操作行の行ピッチ [px] (Issue #226)。
+ * 最小タップターゲット 44px を満たす 48px とし、全行 (ボタン由来の
+ * 行も棋譜行も) で均一にする。
+ */
+export const RESULT_ROW_PITCH_PX = 48
 
 /** リザルト画面のレイアウトを計算する (純粋関数)。 */
 export function resultLayout(mode: LayoutMode): ResultLayout {
   const { width: viewW, height: viewH } = viewSizeForMode(mode)
-  // ボタン寸法は ResultScene 側の定数 (高さ 56 / 間隔 24、2 行)。
-  // 最終ボタンの中心 = viewH/2 − 下マージン − 高さ/2、先頭ボタンは
-  // その 80px (56 + 24) 上。
-  const lastButtonCenterY =
-    viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX - 56 / 2
   return {
     mode,
     viewW,
     viewH,
     headlineY: mode === 'portrait' ? -260 : -120,
     scoreY: mode === 'portrait' ? -180 : -40,
-    buttonsStartY: lastButtonCenterY - (56 + 24),
+    rowsBottomY: viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX,
+    rowPitchPx: RESULT_ROW_PITCH_PX,
     buttonsRightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
   }
 }
 
 /**
- * リプレイ操作行の配置 (中心原点座標、純粋関数、Issue #224)。
+ * リザルト操作行の中心 y を返す (純粋関数、Issue #226)。
  *
- * 操作行 (前へ / 一時停止・再生 / 次へ / タイトルへ) は右下に置く:
- * 行の右端 = ビュー右端 − {@link TITLE_MENU_RIGHT_MARGIN_PX}、
- * 行の中心 y は下端から下マージン + ヒット高さの半分だけ上。
- * 呼び出し側は合計幅から各ボタンの中心 x を左→右の順で割り出す。
+ * 行は上から rowIndex = 0..rowCount-1 の順 (もう一度 → タイトルへ →
+ * 棋譜 → リプレイ) で、最下行 (rowIndex = rowCount-1) の下端が
+ * {@link ResultLayout.rowsBottomY} に一致するよう、最下行から
+ * 行ピッチずつ上へ逆算する。
  */
-export function replayControlsRow(
+export function resultRowCenterY(
+  layout: Pick<ResultLayout, 'rowsBottomY' | 'rowPitchPx'>,
+  rowIndex: number,
+  rowCount: number
+): number {
+  return (
+    layout.rowsBottomY -
+    layout.rowPitchPx / 2 -
+    (rowCount - 1 - rowIndex) * layout.rowPitchPx
+  )
+}
+
+/**
+ * リプレイ操作スタックの配置 (中心原点座標、純粋関数、Issue #226)。
+ *
+ * 操作要素 (前へ / 一時停止・再生 / 次へ / タイトルへ) はタイトル
+ * メインメニューと同じ見た目・配置の流儀で、右下の縦スタックにする:
+ * スタックの右端 = ビュー右端 − {@link TITLE_MENU_RIGHT_MARGIN_PX}、
+ * 最下行 (タイトルへ) の下端 = ビュー下端 − 下マージン、各行の中心は
+ * そこから行高 (= 行ピッチ) ずつ上へ並ぶ。返り値の rowCenterYs は
+ * 呼び出し側の表示順 (上→下) と同じ順序である。
+ */
+export function replayControlsStack(
   viewW: number,
   viewH: number,
-  hitHeightPx: number
-): { rightX: number; centerY: number } {
+  rowHeightPx: number,
+  rowCount: number
+): { rightX: number; rowCenterYs: number[] } {
+  const bottomY = viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX
+  const rowCenterYs: number[] = []
+  for (let i = 0; i < rowCount; i++) {
+    rowCenterYs.push(
+      bottomY - rowHeightPx / 2 - (rowCount - 1 - i) * rowHeightPx
+    )
+  }
   return {
     rightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
-    centerY: viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX - hitHeightPx / 2,
+    rowCenterYs,
   }
 }
 

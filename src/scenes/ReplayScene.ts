@@ -15,16 +15,18 @@
  * は 1px も動かない (旧実装は setState のたびに全セルの補間状態が
  * 作り直され、盤面全体が跳ねて見えた)。
  *
- * 操作はタッチ (スマートフォン) を標準とする: 操作行に
- * 「前へ / 一時停止・再生 / 次へ / タイトルへ」のタップ可能な
- * テキストボタンを並べる。キーボード (←/→/Esc) も従来通り裏で
- * 効くが、キー名の注記は画面に出さない (Issue #199)。
+ * 操作はタッチ (スマートフォン) を標準とする: 右下の縦スタックに
+ * 「前へ / 一時停止・再生 / 次へ / タイトルへ」のタップ可能な枠なし
+ * テキスト行を上からこの順で並べる (Issue #226: タイトルメインメニュー
+ * と同じ見た目・配置の流儀。横並び行は持たない)。キーボード
+ * (←/→/Esc) も従来通り裏で効くが、キー名の注記は画面に出さない
+ * (Issue #199)。
  *
  * 配置はシーン中心原点: 盤面配置は layout.ts の `singleLayout` /
  * `versusLayout` (ビュー左上原点) を中心原点へ変換して使い、
- * ライブのゲーム画面と同じ下端アンカーの構図にする。操作行は
- * Issue #224 で右下へ移した (layout.ts の `replayControlsRow`、
- * 順序は左→右で不変)。ステップ表示は表示要素のため従来通り
+ * ライブのゲーム画面と同じ下端アンカーの構図にする。操作スタックは
+ * layout.ts の `replayControlsStack` が決める (右下・右寄せ・縦積み、
+ * 最下行 = タイトルへ)。ステップ表示は表示要素のため従来通り
  * 盤面上端より上の帯に置く。
  */
 import { Container, Rectangle, Text, type Ticker } from 'pixi.js'
@@ -33,7 +35,7 @@ import { CELL_SIZE, UI_TEXT_PRIMARY } from '../constants/colors'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { PlayerBoard } from './PlayerBoard'
 import {
-  replayControlsRow,
+  replayControlsStack,
   singleLayout,
   versusLayout,
   VIEW_H,
@@ -73,7 +75,7 @@ const buttonHoverStyle = clickableHoverTextStyle(CONTROL_FONT_SIZE_PX)
 interface ControlButton {
   container: Container
   text: Text
-  /** 操作行の配置計算に使うスロット幅 [px] (= タップ判定の幅)。 */
+  /** スタックのタップ判定の幅 [px] (右端から左へ張る)。 */
   slotWidthPx: number
 }
 
@@ -133,21 +135,21 @@ export class ReplayScene extends Container {
     )
     this.exitButton = exit
     const buttons = [back, playPause, forward, exit]
-    const gap = 12
-    const totalW =
-      buttons.reduce((sum, b) => sum + b.slotWidthPx, 0) +
-      gap * (buttons.length - 1)
-    // 操作行は右下 (Issue #224): 行の右端・中心 y は layout.ts の
-    // 純粋ヘルパーが決め、ボタンは左→右の順序 (前へ / 一時停止・
-    // 再生 / 次へ / タイトルへ、最右がタイトルへ) のまま右端から
-    // 逆算して並べる。
-    const row = replayControlsRow(VIEW_W, VIEW_H, CONTROL_HIT_HEIGHT_PX)
-    let cursorX = row.rightX - totalW
-    for (const b of buttons) {
-      b.container.x = cursorX + b.slotWidthPx / 2
-      b.container.y = row.centerY
-      cursorX += b.slotWidthPx + gap
-      this.addChild(b.container)
+    // 操作要素は右下の縦スタック (Issue #226): スタックの右端・
+    // 各行の中心 y は layout.ts の純粋ヘルパーが決め、ボタンは
+    // 上→下の順序 (前へ / 一時停止・再生 / 次へ / タイトルへ、
+    // 最下行がタイトルへ) で右端に揃えて並べる。各コンテナは
+    // (右端, 行中心) に置き、テキストは右端アンカーで左へ伸びる。
+    const stack = replayControlsStack(
+      VIEW_W,
+      VIEW_H,
+      CONTROL_HIT_HEIGHT_PX,
+      buttons.length
+    )
+    for (let i = 0; i < buttons.length; i++) {
+      buttons[i].container.x = stack.rightX
+      buttons[i].container.y = stack.rowCenterYs[i]
+      this.addChild(buttons[i].container)
     }
 
     // 本シーンは main.ts が 1 度だけ生成して使い回すため、言語変更を
@@ -166,7 +168,12 @@ export class ReplayScene extends Container {
     })
   }
 
-  /** タップ可能なテキストボタンを作る。判定はスロット全体 (高さ 48px)。 */
+  /**
+   * タップ可能な枠なしテキスト行を作る (Issue #226)。
+   * テキストは右端アンカー (1, 0.5) でコンテナ原点 (= スタックの
+   * 右端) から左へ伸び、判定はスロット幅ぶん左へ張る矩形
+   * (高さ 48px = 行ピッチ)。
+   */
   private makeButton(
     label: string,
     slotWidthPx: number,
@@ -174,11 +181,11 @@ export class ReplayScene extends Container {
   ): ControlButton {
     const container = new Container()
     const text = new Text({ text: label, style: buttonBaseStyle })
-    text.anchor.set(0.5)
+    text.anchor.set(1, 0.5)
     text.eventMode = 'static'
     text.cursor = 'pointer'
     text.hitArea = new Rectangle(
-      -slotWidthPx / 2,
+      -slotWidthPx,
       -CONTROL_HIT_HEIGHT_PX / 2,
       slotWidthPx,
       CONTROL_HIT_HEIGHT_PX
