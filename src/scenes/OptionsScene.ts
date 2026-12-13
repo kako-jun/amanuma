@@ -107,6 +107,19 @@ const rowHoverStyle = clickableHoverTextStyle(OPERABLE_FONT_SIZE_PX)
 const backRowBaseStyle = clickableTextStyle(20)
 const backRowHoverStyle = clickableHoverTextStyle(20)
 
+/**
+ * サウンド行のタップ判定幅 [px] (Issue #256)。
+ *
+ * 導出 (Noto Sans CJK Bold、50px の実測幅): Issue #256 の区切り統一で
+ * ja の最長ラベル「サウンド：OFF」は旧「サウンド OFF」の 308.3px から
+ * 347.0px へ伸び、従来の判定幅 340px をはみ出した (en「SOUND: OFF」
+ * 304.9px、ja「サウンド：ON」326.0px は従来幅でも収まる)。
+ * 実測最大 347.0px を覆う最小の 10px 単位として 350px とする。
+ * ラベルはバンド左端固定アンカーのため、判定幅がそのままラベル左端を
+ * 決める (rowsRightX 自体は変えない)。
+ */
+const SOUND_ROW_HIT_WIDTH_PX = 350
+
 /** 言語行のタップ判定幅 [px] (landscape、Issue #183 / #228)。 */
 const LANGUAGE_ROW_HIT_WIDTH_PX = 640
 
@@ -229,7 +242,7 @@ export class OptionsScene extends Container {
       layout.soundRowY,
       () => this.toggleSound(),
       undefined,
-      340
+      SOUND_ROW_HIT_WIDTH_PX
     )
     this.soundRow = soundRow
     this.soundText = soundRow.text
