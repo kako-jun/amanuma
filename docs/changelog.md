@@ -14,6 +14,10 @@
   - P1 の Next パネル横の空きは 52px → 84px になり、英語ラベル「ON DECK」(61.9px 幅) を置いた場合でも P2 盤面まで 22.1px のクリアランスが残る寸法になった (なお #73 の最終決定でラベル自体は撤去された)
 ## Unreleased
 
+- **リザルトの棋譜リプレイ行のラベルを「リプレイ再生」 / "REPLAY PLAYBACK" に改めた (#270)**
+  - kako 指示 (2026-12-13): 「クリア画面の右下のリプレイがもう一度遊ぶ意味だと誤解されてしまう。リプレイ再生にしないと」。リザルト右下スタックの再生行は「もう一度」(= もう一度遊ぶ) と誤読されやすかったため、再生という行為そのものを名指すラベルへ改名した
+  - 生成器 `tools/make-title-assets.py` の `RESULT_ITEMS` の replay 項目を ("リプレイ", "REPLAY") → ("リプレイ再生", "REPLAY PLAYBACK") に変更し、`menu-result-ja-replay.png` / `menu-result-en-replay.png` の 2 点だけを再生成した (他の生成アセットは再生成でバイト不変であることを確認した)。辞書 `src/lib/i18n.ts` の `replayRow` フォールバックも同じ文言へ追随させた
+  - 対象は再生を開始するアクションラベルだけ: 棋譜リプレイという機能名・名詞としての「リプレイ」(リプレイ画面 / リプレイエンジン等) は不変。行の位置・サイズ・ピッチ・挙動も不変
 - **画面見出しを UI 言語によらず英語のみの画像文字にした (#262)**
   - kako 決定 (2026-12-13) により、画面見出しは UI 言語が日本語でも英語でも英語のみの画像文字で表示するようにした。対象はリザルト見出し (GAME OVER / CLEAR / YOU WIN / YOU LOSE) と設定見出し (SETTINGS) で、#257 で導入した設定見出しの専用アセット化はこの形に置き換わる
   - 生成器 `tools/make-title-assets.py` の見出し生成を英語のみにし、総出力は 29 点 → 24 点になった。日本語の見出し PNG 5 点 (`result-heading-ja-gameover.png` / `result-heading-ja-cleared.png` / `result-heading-ja-win.png` / `result-heading-ja-lose.png` / `settings-heading-ja.png`) は削除した
