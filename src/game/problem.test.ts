@@ -1319,9 +1319,9 @@ describe('Issue #200: 帰属ゲート / シード盤面の清浄化 / 目標ラ�
   })
 
   it('P200-PRB-07: problemGoalLabel — 目標種別ごとの表示ラベルと null', () => {
-    expect(problemGoalLabel({ type: 'make777' })).toBe('目標: 777を作る')
+    expect(problemGoalLabel({ type: 'make777' })).toBe('目標：777を作る')
     expect(problemGoalLabel({ type: 'clearTargets' })).toBe(
-      '目標: 7を全部消す'
+      '目標：7を全部消す'
     )
     expect(
       problemGoalLabel({
@@ -1329,7 +1329,7 @@ describe('Issue #200: 帰属ゲート / シード盤面の清浄化 / 目標ラ�
         targetScore: 500,
         maxMoves: 9,
       })
-    ).toBe('目標: 9手以内に500点')
+    ).toBe('目標：9手以内に500点')
     expect(problemGoalLabel(null)).toBeNull()
   })
 })

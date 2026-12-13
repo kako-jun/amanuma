@@ -182,7 +182,7 @@ describe('OptionsScene', () => {
     soundRow(scene).emit('pointertap', {} as FederatedPointerEvent)
 
     expect(sm.isMuted()).toBe(true)
-    expect(soundRow(scene).text).toBe('サウンド OFF')
+    expect(soundRow(scene).text).toBe('サウンド：OFF')
     expect(localStorage.getItem('amanuma:muted')).toBe('1')
     // 切替音は鳴らさない (ミュート直後に鳴らしても聞こえないため意図的に無音)。
     expect(playSpy).not.toHaveBeenCalled()
@@ -195,7 +195,7 @@ describe('OptionsScene', () => {
     soundRow(scene).emit('pointertap', {} as FederatedPointerEvent)
 
     expect(sm.isMuted()).toBe(false)
-    expect(soundRow(scene).text).toBe('サウンド ON')
+    expect(soundRow(scene).text).toBe('サウンド：ON')
     expect(localStorage.getItem('amanuma:muted')).toBe('0')
   })
 
@@ -206,7 +206,7 @@ describe('OptionsScene', () => {
     fire('Enter')
 
     expect(sm.isMuted()).toBe(true)
-    expect(soundRow(scene).text).toBe('サウンド OFF')
+    expect(soundRow(scene).text).toBe('サウンド：OFF')
   })
 
   it('TC-O-04: Space (confirm) でもサウンドが OFF になる', () => {
@@ -216,27 +216,27 @@ describe('OptionsScene', () => {
     fire(' ')
 
     expect(sm.isMuted()).toBe(true)
-    expect(soundRow(scene).text).toBe('サウンド OFF')
+    expect(soundRow(scene).text).toBe('サウンド：OFF')
   })
 
   it('TC-O-05 / TC-S-01: 外部からの toggleMute (ON→OFF) にラベルが追随する', () => {
     const sm = new SoundManager()
     const { scene } = makeScene({ soundManager: sm })
-    expect(soundRow(scene).text).toBe('サウンド ON')
+    expect(soundRow(scene).text).toBe('サウンド：ON')
 
     sm.toggleMute()
 
-    expect(soundRow(scene).text).toBe('サウンド OFF')
+    expect(soundRow(scene).text).toBe('サウンド：OFF')
   })
 
   it('TC-O-06 / TC-S-02: 外部からの toggleMute (OFF→ON) にラベルが追随する', () => {
     const sm = new SoundManager({ muted: true })
     const { scene } = makeScene({ soundManager: sm })
-    expect(soundRow(scene).text).toBe('サウンド OFF')
+    expect(soundRow(scene).text).toBe('サウンド：OFF')
 
     sm.toggleMute()
 
-    expect(soundRow(scene).text).toBe('サウンド ON')
+    expect(soundRow(scene).text).toBe('サウンド：ON')
   })
 
   it('TC-O-07: Enter で 2 回切り替えると ON に復帰し、ラベル・永続化も戻る', () => {
@@ -247,7 +247,7 @@ describe('OptionsScene', () => {
     fire('Enter')
 
     expect(sm.isMuted()).toBe(false)
-    expect(soundRow(scene).text).toBe('サウンド ON')
+    expect(soundRow(scene).text).toBe('サウンド：ON')
     expect(localStorage.getItem('amanuma:muted')).toBe('0')
   })
 
@@ -257,7 +257,7 @@ describe('OptionsScene', () => {
     expect(() =>
       soundRow(scene).emit('pointertap', {} as FederatedPointerEvent)
     ).not.toThrow()
-    expect(soundRow(scene).text).toBe('サウンド ON')
+    expect(soundRow(scene).text).toBe('サウンド：ON')
     expect(localStorage.getItem('amanuma:muted')).toBeNull()
   })
 
@@ -265,7 +265,7 @@ describe('OptionsScene', () => {
     const { scene } = makeScene({ attach: true })
 
     expect(() => fire('Enter')).not.toThrow()
-    expect(soundRow(scene).text).toBe('サウンド ON')
+    expect(soundRow(scene).text).toBe('サウンド：ON')
   })
 
   it('TC-O-10: 数字キーは行を直接指す (Issue #183 で改訂) — 1 でサウンド切替、2 で言語切替、3 では何も起きない', () => {
@@ -277,7 +277,7 @@ describe('OptionsScene', () => {
 
     fire('1')
     expect(sm.isMuted()).toBe(true)
-    expect(soundRow(scene).text).toBe('サウンド OFF')
+    expect(soundRow(scene).text).toBe('サウンド：OFF')
 
     fire('2')
     expect(localStorage.getItem('amanuma:lang')).toBe('en')
@@ -296,7 +296,7 @@ describe('OptionsScene', () => {
   it('TC-183-O-01: 言語行の初期ラベルは日英併記で現在の選択 (既定 ja) を示す', () => {
     const { scene } = makeScene({ soundManager: new SoundManager() })
 
-    expect(languageRow(scene).text).toBe('言語 / Language: 日本語')
+    expect(languageRow(scene).text).toBe('言語 / Language：日本語')
   })
 
   it('TC-183-O-02: 保存済み言語 en で生成すると初期ラベルが English になる', () => {
@@ -322,12 +322,12 @@ describe('OptionsScene', () => {
     languageRow(scene).emit('pointertap', {} as FederatedPointerEvent)
 
     expect(localStorage.getItem('amanuma:lang')).toBe('ja')
-    expect(languageRow(scene).text).toBe('言語 / Language: 日本語')
+    expect(languageRow(scene).text).toBe('言語 / Language：日本語')
   })
 
   it('TC-183-O-05: 外部からの setLanguage にラベルが追随する (onLanguageChange)', () => {
     const { scene } = makeScene({ soundManager: new SoundManager() })
-    expect(languageRow(scene).text).toBe('言語 / Language: 日本語')
+    expect(languageRow(scene).text).toBe('言語 / Language：日本語')
 
     setLanguage('en')
 
@@ -341,10 +341,10 @@ describe('OptionsScene', () => {
     languageRow(scene).emit('pointertap', {} as FederatedPointerEvent)
     expect(sm.isMuted()).toBe(false)
     // 言語が en に切り替わったため、サウンド行も英語で描き直される (Issue #203)。
-    expect(soundRow(scene).text).toBe('SOUND ON')
+    expect(soundRow(scene).text).toBe('SOUND: ON')
 
     soundRow(scene).emit('pointertap', {} as FederatedPointerEvent)
-    expect(soundRow(scene).text).toBe('SOUND OFF')
+    expect(soundRow(scene).text).toBe('SOUND: OFF')
     expect(localStorage.getItem('amanuma:lang')).toBe('en')
     expect(languageRow(scene).text).toBe('言語 / Language: English')
   })
@@ -357,8 +357,8 @@ describe('OptionsScene', () => {
     // Issue #224: hitArea はバンド左端 (ローカル x=0) 起点。
     expect(area.contains(0, 0)).toBe(true)
     expect(area.contains(640, 0)).toBe(false)
-    // サウンド行は 340px、もどる行は 220px。
-    expect((soundRow(scene).hitArea as Rectangle | undefined)?.width).toBe(340)
+    // サウンド行は 350px、もどる行は 220px。
+    expect((soundRow(scene).hitArea as Rectangle | undefined)?.width).toBe(350)
     expect((backRow(scene).hitArea as Rectangle | undefined)?.width).toBe(220)
   })
 
@@ -396,7 +396,7 @@ describe('OptionsScene', () => {
         languageRow(scene).emit('pointertap', {} as FederatedPointerEvent)
       ).not.toThrow()
       expect(getLanguage()).toBe('ja')
-      expect(languageRow(scene).text).toBe('言語 / Language: 日本語')
+      expect(languageRow(scene).text).toBe('言語 / Language：日本語')
     } finally {
       vi.restoreAllMocks()
     }
@@ -456,10 +456,10 @@ describe('OptionsScene', () => {
       expect(row.anchor.x).toBe(0)
       expect(row.anchor.y).toBe(0.5)
     }
-    // Issue #224: サウンド行 x = 右端 392 − 幅 340、言語行 x = 392 − 640、
+    // Issue #224: サウンド行 x = 右端 392 − 幅 350、言語行 x = 392 − 640、
     // もどる行 x = 左上マージン −392 (いずれもバンド左端)。
-    expect(sound.x).toBe(LAYOUT.rowsRightX - 340)
-    expect(sound.x).toBe(52)
+    expect(sound.x).toBe(LAYOUT.rowsRightX - 350)
+    expect(sound.x).toBe(42)
     expect(language.x).toBe(LAYOUT.rowsRightX - 640)
     expect(language.x).toBe(-248)
     expect(back.x).toBe(LAYOUT.backX)
@@ -498,7 +498,7 @@ describe('OptionsScene', () => {
 
     fire('2')
     expect(localStorage.getItem('amanuma:lang')).toBe('ja')
-    expect(languageRow(scene).text).toBe('言語 / Language: 日本語')
+    expect(languageRow(scene).text).toBe('言語 / Language：日本語')
 
     // もう 1 回で元の en に戻る (往復)。
     fire('2')
@@ -522,7 +522,7 @@ describe('OptionsScene', () => {
 
     expect(sm.isMuted()).toBe(false)
     expect(localStorage.getItem('amanuma:lang')).toBeNull()
-    expect(languageRow(scene).text).toBe('言語 / Language: 日本語')
+    expect(languageRow(scene).text).toBe('言語 / Language：日本語')
   })
 
   it('TC-183-O-14: select2 の keydown リピートは素通しされ、リピート回数分だけ言語が反転する現行仕様 (Issue #183)', () => {
@@ -540,7 +540,7 @@ describe('OptionsScene', () => {
 
     fireRepeat('2', 1)
     expect(localStorage.getItem('amanuma:lang')).toBe('ja')
-    expect(languageRow(scene).text).toBe('言語 / Language: 日本語')
+    expect(languageRow(scene).text).toBe('言語 / Language：日本語')
   })
 
   it('TC-183-O-15: 言語切替 (タップ・キーとも) は無音で、onBack も呼ばれない (Issue #183)', () => {
@@ -573,7 +573,7 @@ describe('OptionsScene', () => {
     localStorage.setItem('amanuma:lang', 'fr')
     const { scene } = makeScene({ soundManager: new SoundManager() })
 
-    expect(languageRow(scene).text).toBe('言語 / Language: 日本語')
+    expect(languageRow(scene).text).toBe('言語 / Language：日本語')
   })
 
   it('TC-183-O-18: 言語を切り替えた後にもどる行タップで onBack が 1 回だけ呼ばれ、ui-select が鳴り、言語は保持されミュートは不変 (Issue #183)', () => {
@@ -621,56 +621,56 @@ describe('OptionsScene', () => {
   const headingOf = (scene: OptionsScene): Text =>
     (scene as unknown as { heading: Text }).heading
 
-  it('TC-203-O-01: 保存済み en で生成すると見出し・サウンド行・もどる行が英語になり、ミュート時は SOUND OFF (Issue #203)', () => {
+  it('TC-203-O-01: 保存済み en で生成すると見出し・サウンド行・もどる行が英語になり、ミュート時は SOUND: OFF (Issue #203)', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const { scene } = makeScene({ soundManager: new SoundManager() })
     expect(headingOf(scene).text).toBe('SETTINGS')
-    expect(soundRow(scene).text).toBe('SOUND ON')
+    expect(soundRow(scene).text).toBe('SOUND: ON')
     expect(backRow(scene).text).toBe('BACK')
     expect(languageRow(scene).text).toBe('言語 / Language: English')
 
     const muted = makeScene({
       soundManager: new SoundManager({ muted: true }),
     })
-    expect(soundRow(muted.scene).text).toBe('SOUND OFF')
+    expect(soundRow(muted.scene).text).toBe('SOUND: OFF')
   })
 
   it('TC-203-O-02: ja で生成した後に外部 setLanguage で見出し・サウンド行・もどる行が切り替わり、ja へ戻る (Issue #203)', () => {
     const { scene } = makeScene({ soundManager: new SoundManager() })
     expect(headingOf(scene).text).toBe('設定')
-    expect(soundRow(scene).text).toBe('サウンド ON')
+    expect(soundRow(scene).text).toBe('サウンド：ON')
     expect(backRow(scene).text).toBe('もどる')
 
     setLanguage('en')
     expect(headingOf(scene).text).toBe('SETTINGS')
-    expect(soundRow(scene).text).toBe('SOUND ON')
+    expect(soundRow(scene).text).toBe('SOUND: ON')
     expect(backRow(scene).text).toBe('BACK')
 
     setLanguage('ja')
     expect(headingOf(scene).text).toBe('設定')
-    expect(soundRow(scene).text).toBe('サウンド ON')
+    expect(soundRow(scene).text).toBe('サウンド：ON')
     expect(backRow(scene).text).toBe('もどる')
   })
 
-  it('TC-203-O-03: 先にミュートしてから言語を切り替えると、サウンド行は状態から再導出された SOUND OFF になる (リセットされない) (Issue #203)', () => {
+  it('TC-203-O-03: 先にミュートしてから言語を切り替えると、サウンド行は状態から再導出された SOUND: OFF になる (リセットされない) (Issue #203)', () => {
     const sm = new SoundManager()
     const { scene } = makeScene({ soundManager: sm })
     sm.toggleMute()
-    expect(soundRow(scene).text).toBe('サウンド OFF')
+    expect(soundRow(scene).text).toBe('サウンド：OFF')
 
     setLanguage('en')
     expect(sm.isMuted()).toBe(true)
-    expect(soundRow(scene).text).toBe('SOUND OFF')
+    expect(soundRow(scene).text).toBe('SOUND: OFF')
   })
 
-  it('TC-O-11: muted=true の SoundManager で生成すると初期ラベルが「サウンド OFF」', () => {
+  it('TC-O-11: muted=true の SoundManager で生成すると初期ラベルが「サウンド：OFF」', () => {
     const sm = new SoundManager({ muted: true })
     const { scene } = makeScene({ soundManager: sm })
 
-    expect(soundRow(scene).text).toBe('サウンド OFF')
+    expect(soundRow(scene).text).toBe('サウンド：OFF')
   })
 
-  it('BB134-O01: 生成後に toggleMute でミュートした SoundManager でも初期ラベルが「サウンド OFF」', () => {
+  it('BB134-O01: 生成後に toggleMute でミュートした SoundManager でも初期ラベルが「サウンド：OFF」', () => {
     // TC-O-11 はコンストラクタ指定、本ケースは実行時の切替経路
     // (M キー等で生成後にミュートされた状態) から入る場合を固定する。
     const sm = new SoundManager()
@@ -678,7 +678,7 @@ describe('OptionsScene', () => {
     const { scene } = makeScene({ soundManager: sm })
 
     expect(sm.isMuted()).toBe(true)
-    expect(soundRow(scene).text).toBe('サウンド OFF')
+    expect(soundRow(scene).text).toBe('サウンド：OFF')
   })
 
   it('TC-O-20: サウンド行の二重タップで偶数回反転し ON に戻る', () => {
@@ -689,7 +689,7 @@ describe('OptionsScene', () => {
     soundRow(scene).emit('pointertap', {} as FederatedPointerEvent)
 
     expect(sm.isMuted()).toBe(false)
-    expect(soundRow(scene).text).toBe('サウンド ON')
+    expect(soundRow(scene).text).toBe('サウンド：ON')
     expect(localStorage.getItem('amanuma:muted')).toBe('0')
   })
 
@@ -759,13 +759,13 @@ describe('OptionsScene', () => {
     // 3 回発火すればミュートも 3 回反転する (奇数回 = 反転したまま)。
     fireRepeat('Enter', 3)
     expect(sm.isMuted()).toBe(true)
-    expect(soundRow(scene).text).toBe('サウンド OFF')
+    expect(soundRow(scene).text).toBe('サウンド：OFF')
     expect(localStorage.getItem('amanuma:muted')).toBe('1')
 
     // もう 1 回 (累計 4 回 = 偶数回) で元に戻る。
     fireRepeat('Enter', 1)
     expect(sm.isMuted()).toBe(false)
-    expect(soundRow(scene).text).toBe('サウンド ON')
+    expect(soundRow(scene).text).toBe('サウンド：ON')
     expect(localStorage.getItem('amanuma:muted')).toBe('0')
   })
 
@@ -806,9 +806,9 @@ describe('OptionsScene', () => {
     expect(backArea.contains(0, -backHalf)).toBe(true) // 上端 (全体 y=−317) は含む
     expect(backArea.contains(0, backHalf)).toBe(false) // 下端 (全体 y=−271) は含まない
 
-    // 横方向も同じ規則: バンド左端 (ローカル x=0) を含み右端 (340) を含まない。
+    // 横方向も同じ規則: バンド左端 (ローカル x=0) を含み右端 (350) を含まない。
     expect(soundArea.contains(0, 0)).toBe(true)
-    expect(soundArea.contains(340, 0)).toBe(false)
+    expect(soundArea.contains(350, 0)).toBe(false)
   })
 
   it('TC-O-17: hover で下線が表示され pointerout で消え、行を跨いでも残留しない', () => {
@@ -844,7 +844,7 @@ describe('OptionsScene', () => {
 
   /**
    * ラベル依存の Text.width スタブ (jsdom では canvas 計測が例外になるため)。
-   * 「サウンド ON」= 120、「サウンド OFF」= 150 とし、切替で幅が変わる
+   * 「サウンド：ON」= 120、「サウンド：OFF」= 150 とし、切替で幅が変わる
    * 状況を再現する。下線の bounds は線幅 1 の stroke 分だけ両側に
    * 0.5 ずつ広がる (中心・幅の観測は TC-85-O-12 と同じ getLocalBounds)。
    */
@@ -861,7 +861,7 @@ describe('OptionsScene', () => {
     return g as Graphics
   }
 
-  it('TC-85-O-18: サウンド行を hover 中にタップで切り替えると、下線が切替後ラベル (サウンド OFF) の幅で描き直される', () => {
+  it('TC-85-O-18: サウンド行を hover 中にタップで切り替えると、下線が切替後ラベル (サウンド：OFF) の幅で描き直される', () => {
     const sm = new SoundManager()
     const { scene } = makeScene({ soundManager: sm })
     const sound = soundRow(scene)
@@ -869,27 +869,27 @@ describe('OptionsScene', () => {
     const underline = underlineOf(scene)
 
     sound.emit('pointerover', {} as FederatedPointerEvent)
-    // 前提: 下線はバンド左端 (x=52) から ON ラベル幅 120 (stroke 込み)、
+    // 前提: 下線はバンド左端 (x=42) から ON ラベル幅 120 (stroke 込み)、
     // 行位置 y=207+34 (Issue #224 / #228)。
     let b = underline.getLocalBounds()
     expect(underline.alpha).toBeCloseTo(0.85)
-    expect(b.minX).toBeCloseTo(51.5, 5)
-    expect(b.maxX).toBeCloseTo(172.5, 5)
+    expect(b.minX).toBeCloseTo(41.5, 5)
+    expect(b.maxX).toBeCloseTo(162.5, 5)
     expect((b.minY + b.maxY) / 2).toBeCloseTo(241, 5)
 
     sound.emit('pointertap', {} as FederatedPointerEvent)
 
     // ラベルは OFF に変わり、下線は旧幅 (120) でなく OFF ラベル幅 150
     // で描き直され、位置・表示状態は維持される。
-    expect(sound.text).toBe('サウンド OFF')
+    expect(sound.text).toBe('サウンド：OFF')
     b = underline.getLocalBounds()
     expect(underline.alpha).toBeCloseTo(0.85)
-    expect(b.minX).toBeCloseTo(51.5, 5)
-    expect(b.maxX).toBeCloseTo(202.5, 5)
+    expect(b.minX).toBeCloseTo(41.5, 5)
+    expect(b.maxX).toBeCloseTo(192.5, 5)
     expect((b.minY + b.maxY) / 2).toBeCloseTo(241, 5)
   })
 
-  it('TC-85-O-19: サウンド行を hover 中に外部から toggleMute で切り替えると、下線が切替後ラベル (サウンド OFF) の幅で描き直される', () => {
+  it('TC-85-O-19: サウンド行を hover 中に外部から toggleMute で切り替えると、下線が切替後ラベル (サウンド：OFF) の幅で描き直される', () => {
     const sm = new SoundManager()
     const { scene } = makeScene({ soundManager: sm })
     const sound = soundRow(scene)
@@ -898,17 +898,17 @@ describe('OptionsScene', () => {
 
     sound.emit('pointerover', {} as FederatedPointerEvent)
     let b = underline.getLocalBounds()
-    expect(b.minX).toBeCloseTo(51.5, 5)
-    expect(b.maxX).toBeCloseTo(172.5, 5)
+    expect(b.minX).toBeCloseTo(41.5, 5)
+    expect(b.maxX).toBeCloseTo(162.5, 5)
 
     // M キー等、シーン外からの切替 (onMuteChange 経由の再描画)。
     sm.toggleMute()
 
-    expect(sound.text).toBe('サウンド OFF')
+    expect(sound.text).toBe('サウンド：OFF')
     b = underline.getLocalBounds()
     expect(underline.alpha).toBeCloseTo(0.85)
-    expect(b.minX).toBeCloseTo(51.5, 5)
-    expect(b.maxX).toBeCloseTo(202.5, 5)
+    expect(b.minX).toBeCloseTo(41.5, 5)
+    expect(b.maxX).toBeCloseTo(192.5, 5)
     expect((b.minY + b.maxY) / 2).toBeCloseTo(241, 5)
   })
 
@@ -963,7 +963,7 @@ describe('OptionsScene', () => {
     sm2.loadPersisted()
     const { scene: scene2 } = makeScene({ soundManager: sm2 })
 
-    expect(soundRow(scene2).text).toBe('サウンド OFF')
+    expect(soundRow(scene2).text).toBe('サウンド：OFF')
   })
 
   describe('TC-S-06: localStorage 値の同値分割 (loadPersisted)', () => {
@@ -1210,11 +1210,11 @@ describe('OptionsScene', () => {
       const sm = new SoundManager({ muted: true })
       const { scene } = makeScene({ soundManager: sm })
       const o = internals(scene)
-      expect(o.soundRow.text.text).toBe('サウンド OFF')
+      expect(o.soundRow.text.text).toBe('サウンド：OFF')
       scene.applyLayout(420, 740)
       scene.applyLayout(800, 650)
       expect(sm.isMuted()).toBe(true)
-      expect(o.soundRow.text.text).toBe('サウンド OFF')
+      expect(o.soundRow.text.text).toBe('サウンド：OFF')
     })
 
     it('TC-99-O-01: envSprite の cover スケールは適用寸法に追従する — 420×740 で max(420/200, 740/100)=7.4、800×700 で max(800/200, 700/100)=7 (Issue #99)', () => {
@@ -1390,21 +1390,21 @@ describe('OptionsScene 右下配置の追加観点 (Issue #224)', () => {
     expect(back.text.x).toBe(-202)
   })
 
-  it('P224-O-27: サウンド行バンド左端 L52/P−138・言語行 L−248/P−202 は、値の語を全パターン切り替えても動かない (言語行 portrait は Issue #252 で改定)', () => {
+  it('P224-O-27: サウンド行バンド左端 L42/P−148・言語行 L−248/P−202 は、値の語を全パターン切り替えても動かない (言語行 portrait は Issue #252 で改定)', () => {
     const scene = makeOptScene()
     const ints = oInts(scene)
     const sound = ints.soundRow
     const language = ints.languageRow
     if (!sound || !language) throw new Error('設定行が無い')
-    // landscape: サウンド ON→OFF、言語 ja→en→ja と全パターンを回す。
-    expect(sound.text.x).toBe(52)
+    // landscape: サウンド：ON→OFF、言語 ja→en→ja と全パターンを回す。
+    expect(sound.text.x).toBe(42)
     expect(language.text.x).toBe(-248)
     const soundLabels = new Set<string>()
     const langLabels = new Set<string>()
     for (let i = 0; i < 2; i++) {
       soundLabels.add(sound.text.text)
       sound.text.emit('pointertap', {} as FederatedPointerEvent)
-      expect(sound.text.x).toBe(52)
+      expect(sound.text.x).toBe(42)
     }
     for (let i = 0; i < 2; i++) {
       langLabels.add(language.text.text)
@@ -1416,10 +1416,10 @@ describe('OptionsScene 右下配置の追加観点 (Issue #224)', () => {
     // portrait: バンド左端は rowsRightX(202) − 行幅 で決まり直す。
     // 言語行は Issue #252 の例外で判定幅 404 になるため −202。
     scene.applyLayout(420, 740)
-    expect(sound.text.x).toBe(-138)
+    expect(sound.text.x).toBe(-148)
     expect(language.text.x).toBe(-202)
     sound.text.emit('pointertap', {} as FederatedPointerEvent)
-    expect(sound.text.x).toBe(-138)
+    expect(sound.text.x).toBe(-148)
     language.text.emit('pointertap', {} as FederatedPointerEvent)
     expect(language.text.x).toBe(-202)
   })

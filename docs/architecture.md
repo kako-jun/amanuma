@@ -55,7 +55,7 @@ src/
 │   ├── ResultScene.ts      # リザルト表示 (cleared/gameover/win/lose 表示 + 棋譜行, Issue #21 / #168。Issue #150 以降は独立画面ではなくゲーム画面上のオーバーレイとして表示)
 │   ├── ReplayScene.ts      # 棋譜の再生画面 (読み取り専用、スナップショット列のステップ表示, Issue #168)
 │   ├── resultOverlay.ts    # リザルトオーバーレイの純粋判定 (土台シーン / 盤面可視 / レイアウト基準シーン、暗転 alpha, Issue #150)
-│   ├── OptionsScene.ts     # 設定画面 (サウンド ON/OFF + 言語切替、タイトルから開く, Issue #85 / #183)
+│   ├── OptionsScene.ts     # 設定画面 (サウンド：ON/OFF 切替 + 言語切替、タイトルから開く, Issue #85 / #183)
 │   ├── BackButton.ts       # 左上の「もどる」(素テキスト、ゲーム画面のみ表示, Issue #134)
 │   ├── BoardRenderer.ts    # PIXI.Graphics でボード・ブロック描画 + 斜光ライティング + shake API
 │   ├── NextPanel.ts        # Next 表示パネル (盤面右外に次の 2 つをラベルなしで縦 2 段表示, Issue #68 / #73)
@@ -784,7 +784,7 @@ DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピン
 | single | (1500, 325)         | 1.0   | `GameScene.board` (シングル用 `PlayerBoard`)                     |
 | versus | (2700, 325)         | 1.0   | `VersusScene` (2 つの `PlayerBoard` を横並び)                    |
 | result | (2000, 1200)        | 1.0   | `ResultScene` (cleared/gameover/win/lose に応じた見出し + score)。Issue #150 以降この変換は登録のみでカメラはここへ動かさず、`ResultScene` は土台ページ (single / versus) 上のオーバーレイとして配置する |
-| options | (400, 1200)        | 1.0   | `OptionsScene` (サウンド ON/OFF + 言語切替 + もどる, Issue #85 / #183) |
+| options | (400, 1200)        | 1.0   | `OptionsScene` (サウンド：ON/OFF 切替 + 言語切替 + もどる, Issue #85 / #183) |
 | replay  | (3200, 1200)       | 1.0   | `ReplayScene` (棋譜の再生画面、読み取り専用, Issue #168)          |
 
 座標は誌面ローカル (= world Container の子としての位置)。`SceneManager(VIEW_W, VIEW_H)` がカメラ中心 → ビューポート中心への変換 (`world.x/y/scale`) を担う。

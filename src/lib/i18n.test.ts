@@ -67,7 +67,7 @@ describe('i18n 辞書 (Issue #203)', () => {
     }
   })
 
-  it('I18N-04: STRINGS.ja は現在の ja 文言 37 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除)', () => {
+  it('I18N-04: STRINGS.ja は現在の ja 文言 37 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除、#256 の区切り統一込み)', () => {
     expect(STRINGS.ja).toEqual({
       modeTimeAttack: 'タイムアタック',
       modeScoreAttack: 'スコアアタック',
@@ -80,8 +80,8 @@ describe('i18n 辞書 (Issue #203)', () => {
       back: 'もどる',
       backButton: 'もどる',
       optionsTitle: '設定',
-      soundOn: 'サウンド ON',
-      soundOff: 'サウンド OFF',
+      soundOn: 'サウンド：ON',
+      soundOff: 'サウンド：OFF',
       resultClear: 'クリア',
       resultGameOver: 'ゲームオーバー',
       resultWin: 'あなたの勝ち',
@@ -91,9 +91,9 @@ describe('i18n 辞書 (Issue #203)', () => {
       resultMoves: '{moves} 手',
       kifuRow: '棋譜',
       replayRow: 'リプレイ',
-      goalMake777: '目標: 777を作る',
-      goalClearTargets: '目標: 7を全部消す',
-      goalScoreWithinMoves: '目標: {maxMoves}手以内に{targetScore}点',
+      goalMake777: '目標：777を作る',
+      goalClearTargets: '目標：7を全部消す',
+      goalScoreWithinMoves: '目標：{maxMoves}手以内に{targetScore}点',
       verifiedLabel: '解あり検証済み',
       replayToTitle: 'タイトルへ',
       replayPrev: '前へ',
@@ -124,7 +124,7 @@ describe('i18n 辞書 (Issue #203)', () => {
   it('I18N-06: プレースホルダ置換が ja / en の両方で効く', () => {
     expect(
       t('goalScoreWithinMoves', { maxMoves: 7, targetScore: 1200 }, 'ja')
-    ).toBe('目標: 7手以内に1200点')
+    ).toBe('目標：7手以内に1200点')
     expect(
       t('goalScoreWithinMoves', { maxMoves: 7, targetScore: 1200 }, 'en')
     ).toBe('Goal: score 1200 within 7 moves')
@@ -180,6 +180,59 @@ describe('i18n 辞書 (Issue #203)', () => {
         expect(value).not.toContain('P1:')
       }
     }
+  })
+
+  it('I18N-13: ラベル:値 形のキーは区切り規約に従う — ja は全角「：」のみ、en は半角 ": " (Issue #256)', () => {
+    // テンプレートキーは {value} 等を実値に置換した完成形で検証する。
+    // なお言語行リテラル (OptionsScene の「言語 / Language：…」等、辞書キーでは
+    // ない完成形) は、ここではなく OptionsScene.test.ts の完全一致ピンで
+    // 固定されている。
+    const completed: Record<string, Record<'ja' | 'en', string>> = {
+      setupMode: {
+        ja: t('setupMode', { value: t('modeTimeAttack', undefined, 'ja') }, 'ja'),
+        en: t('setupMode', { value: t('modeTimeAttack', undefined, 'en') }, 'en'),
+      },
+      setupDifficulty: {
+        ja: t(
+          'setupDifficulty',
+          { value: t('difficultyNormal', undefined, 'ja') },
+          'ja'
+        ),
+        en: t(
+          'setupDifficulty',
+          { value: t('difficultyNormal', undefined, 'en') },
+          'en'
+        ),
+      },
+      soundOn: { ja: STRINGS.ja.soundOn, en: STRINGS.en.soundOn },
+      soundOff: { ja: STRINGS.ja.soundOff, en: STRINGS.en.soundOff },
+      goalMake777: { ja: STRINGS.ja.goalMake777, en: STRINGS.en.goalMake777 },
+      goalClearTargets: {
+        ja: STRINGS.ja.goalClearTargets,
+        en: STRINGS.en.goalClearTargets,
+      },
+      goalScoreWithinMoves: {
+        ja: t('goalScoreWithinMoves', { maxMoves: 7, targetScore: 1200 }, 'ja'),
+        en: t('goalScoreWithinMoves', { maxMoves: 7, targetScore: 1200 }, 'en'),
+      },
+    }
+    for (const [key, forms] of Object.entries(completed)) {
+      expect(forms.ja, `${key} ja`).toContain('：')
+      expect(forms.ja, `${key} ja`).not.toContain(': ')
+      expect(forms.ja, `${key} ja`).not.toContain(':')
+      // ja は区切りの直後に空白を置かない («サウンド： ON» のような
+      // 全角コロン+空白形も弾く)。
+      expect(forms.ja, `${key} ja`).not.toMatch(/[:：]\s/)
+      // 区切りはコロン1種のみ: スラッシュ区切りは ja / en とも混入させない。
+      expect(forms.ja, `${key} ja`).not.toContain(' / ')
+      expect(forms.en, `${key} en`).toContain(': ')
+      expect(forms.en, `${key} en`).not.toContain('：')
+      expect(forms.en, `${key} en`).not.toContain(' / ')
+    }
+    // en 辞書ピンは I18N-05 欠番のためシーン別テストが担うが、#256 で
+    // 変わった en のサウンド行だけはここでも新値を固定する。
+    expect(STRINGS.en.soundOn).toBe('SOUND: ON')
+    expect(STRINGS.en.soundOff).toBe('SOUND: OFF')
   })
 
   it('I18N-12: 保存値が不正値 (fr) のときは ja に倒れる', () => {

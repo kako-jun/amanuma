@@ -149,7 +149,7 @@ describe('problemPanel の目標表示 (Issue #200)', () => {
       onStartPaste: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
-      getGoalLabel: () => '目標: 777を作る',
+      getGoalLabel: () => '目標：777を作る',
     })
     expect(() => {
       panel.setMode('game')

@@ -13,7 +13,7 @@
  * メニュー画像セットに加え、Issue #203 で本画面を含む各 UI の
  * 文字列 (辞書 `src/lib/i18n.ts`) にも効く。
  * 言語行のラベルは切り替え前の言語でも探せるよう常に日英併記
- * (`言語 / Language: 日本語` / `言語 / Language: English`) とし、
+ * (`言語 / Language：日本語` / `言語 / Language: English`) とし、
  * 現在の選択を末尾に示す。
  *
  * デザインは TitleScene と同じ言語 (DESIGN.md「凝っているがシンプル」):
@@ -107,6 +107,19 @@ const rowHoverStyle = clickableHoverTextStyle(OPERABLE_FONT_SIZE_PX)
 const backRowBaseStyle = clickableTextStyle(20)
 const backRowHoverStyle = clickableHoverTextStyle(20)
 
+/**
+ * サウンド行のタップ判定幅 [px] (Issue #256)。
+ *
+ * 導出 (Noto Sans CJK Bold、50px の実測幅): Issue #256 の区切り統一で
+ * ja の最長ラベル「サウンド：OFF」は旧「サウンド OFF」の 308.3px から
+ * 347.0px へ伸び、従来の判定幅 340px をはみ出した (en「SOUND: OFF」
+ * 304.9px、ja「サウンド：ON」326.0px は従来幅でも収まる)。
+ * 実測最大 347.0px を覆う最小の 10px 単位として 350px とする。
+ * ラベルはバンド左端固定アンカーのため、判定幅がそのままラベル左端を
+ * 決める (rowsRightX 自体は変えない)。
+ */
+const SOUND_ROW_HIT_WIDTH_PX = 350
+
 /** 言語行のタップ判定幅 [px] (landscape、Issue #183 / #228)。 */
 const LANGUAGE_ROW_HIT_WIDTH_PX = 640
 
@@ -123,11 +136,13 @@ const LANGUAGE_ROW_HIT_WIDTH_PX = 640
  *
  * 導出 (Noto Sans CJK Bold の実測幅): 最長ラベル
  * 「言語 / Language: English」は 50px 時 589.6px (ja の
- * 「言語 / Language: 日本語」は 559.3px)。portrait で使える幅は
+ * 「言語 / Language：日本語」は Issue #256 の区切り統一で
+ * 旧「言語 / Language: 日本語」の 559.3px から 581.7px へ変わった)。
+ * portrait で使える幅は
  * 右端 rowsRightX = 202 (中心原点) から左マージン 8px (左端 −202)
  * までの 404px であり、589.6 × (34/50) = 401.0px ≤ 404px、
  * 35px では 412.8px > 404px となるため、収まる最大の整数サイズは
- * 34px (ja でも 380.4px で収まる)。
+ * 34px (ja でも 581.7 × (34/50) = 395.6px で収まる)。
  */
 const LANGUAGE_ROW_PORTRAIT_FONT_SIZE_PX = 34
 
@@ -227,7 +242,7 @@ export class OptionsScene extends Container {
       layout.soundRowY,
       () => this.toggleSound(),
       undefined,
-      340
+      SOUND_ROW_HIT_WIDTH_PX
     )
     this.soundRow = soundRow
     this.soundText = soundRow.text
@@ -372,7 +387,7 @@ export class OptionsScene extends Container {
   private refreshLanguageLabel(): void {
     const lang = getLanguage()
     this.languageText.text =
-      lang === 'ja' ? '言語 / Language: 日本語' : '言語 / Language: English'
+      lang === 'ja' ? '言語 / Language：日本語' : '言語 / Language: English'
     // hover 中にラベルが変わると幅も変わるため、サウンド行と同じく
     // 下線を現在のラベル幅で描き直す。
     if (this.languageRow && this.hoveredRow === this.languageRow) {

@@ -13,8 +13,12 @@
  * 構築時に言語を保持するシーン (TitleScene 等) が再読込なしに
  * 自分の保持値で描き直すためである。
  *
- * ja の値は各シーンにハードコードされていた文字列とバイト単位で
- * 同一に保つ (日本語表示は Issue #203 以前と変えない)。
+ * ja の値は原則として各シーンにハードコードされていた文字列と
+ * バイト単位で同一に保つ (日本語表示は Issue #203 以前と変えない)。
+ * 例外は Issue #256 の区切り統一で意図的に変更した値のみ:
+ * ラベルと値の区切りは全画面でコロン 1 種に統一し、ja は全角「：」、
+ * en は半角 ": " とする (サウンド行・目標表示が対象。タイトル選択段の
+ * モード / 難易度は従来から全角で、この規約に一致していた)。
  */
 import { getLanguage, type Language } from './language'
 
@@ -30,8 +34,8 @@ const ja = {
   back: 'もどる',
   backButton: 'もどる',
   optionsTitle: '設定',
-  soundOn: 'サウンド ON',
-  soundOff: 'サウンド OFF',
+  soundOn: 'サウンド：ON',
+  soundOff: 'サウンド：OFF',
   resultClear: 'クリア',
   resultGameOver: 'ゲームオーバー',
   resultWin: 'あなたの勝ち',
@@ -41,9 +45,9 @@ const ja = {
   resultMoves: '{moves} 手',
   kifuRow: '棋譜',
   replayRow: 'リプレイ',
-  goalMake777: '目標: 777を作る',
-  goalClearTargets: '目標: 7を全部消す',
-  goalScoreWithinMoves: '目標: {maxMoves}手以内に{targetScore}点',
+  goalMake777: '目標：777を作る',
+  goalClearTargets: '目標：7を全部消す',
+  goalScoreWithinMoves: '目標：{maxMoves}手以内に{targetScore}点',
   verifiedLabel: '解あり検証済み',
   replayToTitle: 'タイトルへ',
   replayPrev: '前へ',
@@ -73,8 +77,8 @@ const en: Record<StringKey, string> = {
   back: 'BACK',
   backButton: 'BACK',
   optionsTitle: 'SETTINGS',
-  soundOn: 'SOUND ON',
-  soundOff: 'SOUND OFF',
+  soundOn: 'SOUND: ON',
+  soundOff: 'SOUND: OFF',
   resultClear: 'CLEAR',
   resultGameOver: 'GAME OVER',
   resultWin: 'YOU WIN',
