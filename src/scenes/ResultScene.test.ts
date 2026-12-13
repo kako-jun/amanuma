@@ -785,7 +785,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     const rows = internalsOf(s).kifuRows
     expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
     expect(rows.map(r => r.text?.text)).toEqual([
-      '棋譜 (YAML)',
+      '棋譜',
       'リプレイ',
     ])
     const unsub = s.attachInputs(kb)
@@ -801,7 +801,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     s.destroy()
   })
 
-  it('TC-226-R-195: 両コールバック時、全行は均一ピッチ 60 の 1 スタックで、棋譜 (YAML) は index 2・リプレイは index 3 に来る (Issue #195 / #226 / #228)', () => {
+  it('TC-226-R-195: 両コールバック時、全行は均一ピッチ 60 の 1 スタックで、棋譜 は index 2・リプレイは index 3 に来る (Issue #195 / #226 / #228)', () => {
     const s = new ResultScene({
       kind: 'gameover',
       score: 10,
@@ -816,7 +816,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     expect(rows.map(r => r.text?.text)).toEqual([
       'もう一度',
       'タイトルへ',
-      '棋譜 (YAML)',
+      '棋譜',
       'リプレイ',
     ])
     // 全行の kind 順は [retry, title, yaml, replay] で固定。
@@ -828,7 +828,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     ])
     // landscape n=4 のスタック中心は [87, 147, 207, 267] で均一 60。
     expect(rows.map(r => r.node.y)).toEqual([87, 147, 207, 267])
-    // 棋譜 (YAML) は index 2 (y=207)、リプレイは index 3 (y=267)。
+    // 棋譜 は index 2 (y=207)、リプレイは index 3 (y=267)。
     expect(ints.kifuRows[0].node.y).toBe(207)
     expect(ints.kifuRows[1].node.y).toBe(267)
     expect(ints.kifuRows[1].node.y - ints.kifuRows[0].node.y).toBe(60)
@@ -854,7 +854,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
       'replay',
     ])
     expect(internalsOf(s).kifuRows.map(r => r.text?.text)).toEqual([
-      '棋譜 (YAML)',
+      '棋譜',
       'リプレイ',
     ])
     fire('1')
@@ -904,7 +904,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     })
     const rows = internalsOf(s).kifuRows
     expect(rows.map(r => r.action)).toEqual(['yaml'])
-    expect(rows.map(r => r.text?.text)).toEqual(['棋譜 (YAML)'])
+    expect(rows.map(r => r.text?.text)).toEqual(['棋譜'])
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
     fire('1')
@@ -945,7 +945,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     ])
     expect(internalsOf(s).rows.map(r => r.node)).toEqual(nodesBefore)
     expect(internalsOf(s).kifuRows.map(r => r.text?.text)).toEqual([
-      '棋譜 (YAML)',
+      '棋譜',
       'リプレイ',
     ])
     const unsub = s.attachInputs(kb)
@@ -990,7 +990,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     s.destroy()
   })
 
-  it('棋譜 (YAML) 行の pointertap で onKifuYaml が呼ばれる', () => {
+  it('棋譜 行の pointertap で onKifuYaml が呼ばれる', () => {
     const stubPointerEvent = {} as FederatedPointerEvent
     const onKifuYaml = vi.fn()
     const onReplay = vi.fn()
@@ -1889,7 +1889,7 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
       onReplay: () => {},
     })
     expect(internals(s).kifuRows.map(r => r.text?.text)).toEqual([
-      'KIFU (YAML)',
+      'KIFU',
       'REPLAY',
     ])
 
@@ -1900,7 +1900,7 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
       onReplay: () => {},
     })
     expect(internals(late).kifuRows.map(r => r.text?.text)).toEqual([
-      'KIFU (YAML)',
+      'KIFU',
       'REPLAY',
     ])
   })
@@ -1984,7 +1984,7 @@ describe('ResultScene のキー注記なし (Issue #199, 観点 E)', () => {
       }
       const ints = e26Internals(s)
       expect(ints.kifuRows.map(r => r.text?.text)).toEqual([
-        '棋譜 (YAML)',
+        '棋譜',
         'リプレイ',
       ])
       expect(ints.actionRows.map(b => b.text?.text)).toEqual([
@@ -2246,7 +2246,7 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
       expect(rows.map(r => r.text?.text)).toEqual([
         'もう一度',
         'タイトルへ',
-        '棋譜 (YAML)',
+        '棋譜',
         'リプレイ',
       ])
       expect(rows.map(r => r.kind)).toEqual([
@@ -2263,7 +2263,7 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
     const s3 = build226({ onKifuYaml: vi.fn() })
     const rows3 = allRows(s3)
     expect(rows3).toHaveLength(3)
-    expect(rows3[2].text?.text).toBe('棋譜 (YAML)')
+    expect(rows3[2].text?.text).toBe('棋譜')
     expect(rows3[2].node.y - rows3[1].node.y).toBe(60)
   })
 

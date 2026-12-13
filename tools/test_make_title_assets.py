@@ -121,11 +121,11 @@ OUTPUT_NAMES = [
     "menu-setup-en-start.png",
     "menu-result-ja-retry.png",
     "menu-result-ja-title.png",
-    "menu-result-ja-yaml.png",
+    "menu-result-ja-kifu.png",
     "menu-result-ja-replay.png",
     "menu-result-en-retry.png",
     "menu-result-en-title.png",
-    "menu-result-en-yaml.png",
+    "menu-result-en-kifu.png",
     "menu-result-en-replay.png",
 ]
 
@@ -399,7 +399,7 @@ class SetupAndResultItems(unittest.TestCase):
             [
                 ("retry", "もう一度", "RETRY"),
                 ("title", "タイトルへ", "BACK TO TITLE"),
-                ("yaml", "棋譜 (YAML)", "KIFU (YAML)"),
+                ("kifu", "棋譜", "KIFU"),
                 ("replay", "リプレイ", "REPLAY"),
             ],
         )
@@ -411,11 +411,11 @@ class SetupAndResultItems(unittest.TestCase):
             "menu-setup-en-start.png",
             "menu-result-ja-retry.png",
             "menu-result-ja-title.png",
-            "menu-result-ja-yaml.png",
+            "menu-result-ja-kifu.png",
             "menu-result-ja-replay.png",
             "menu-result-en-retry.png",
             "menu-result-en-title.png",
-            "menu-result-en-yaml.png",
+            "menu-result-en-kifu.png",
             "menu-result-en-replay.png",
         ):
             self.assertIn(name, OUTPUT_NAMES)

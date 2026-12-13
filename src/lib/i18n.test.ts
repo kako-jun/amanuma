@@ -89,7 +89,7 @@ describe('i18n 辞書 (Issue #203)', () => {
       resultRetry: 'もう一度',
       resultToTitle: 'タイトルへ',
       resultMoves: '{moves} 手',
-      kifuYamlRow: '棋譜 (YAML)',
+      kifuRow: '棋譜',
       replayRow: 'リプレイ',
       goalMake777: '目標: 777を作る',
       goalClearTargets: '目標: 7を全部消す',

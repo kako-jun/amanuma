@@ -23,7 +23,7 @@
 - 選択段「はじめる」`menu-setup-{ja,en}-start.png` (Issue #228):
   選択段の静的行もメイン段とそっくりにするため、同じ MENU スタイルで
   生成する (日本語「はじめる」/ 英語 "START")。
-- リザルト操作行 `menu-result-{ja,en}-{retry,title,yaml,replay}.png`
+- リザルト操作行 `menu-result-{ja,en}-{retry,title,kifu,replay}.png`
   (Issue #228): リザルトの操作行もメイン段と同じ MENU スタイルで
   生成する (見出しのドットマトリクス方式とは別系統)。
 - リザルト見出し `result-heading-{ja,en}-{gameover,cleared,win,lose}.png`
@@ -109,14 +109,14 @@ SETUP_ITEMS: list[tuple[str, str, str]] = [
 ]
 
 # リザルト操作行の項目 (Issue #228)。リザルトの操作行 (もう一度 /
-# タイトルへ / 棋譜 (YAML) / リプレイ) は状態見出しのドットマトリクス
+# タイトルへ / 棋譜 / リプレイ) は状態見出しのドットマトリクス
 # 方式ではなく、タイトルメインメニューと同じ MENU スタイルの画像で
 # 出す (操作要素はメニュー文字の流儀、という Issue #228 の規則)。
 # ファイル名は `menu-result-{ja,en}-{suffix}.png`。
 RESULT_ITEMS: list[tuple[str, str, str]] = [
     ("retry", "もう一度", "RETRY"),
     ("title", "タイトルへ", "BACK TO TITLE"),
-    ("yaml", "棋譜 (YAML)", "KIFU (YAML)"),
+    ("kifu", "棋譜", "KIFU"),
     ("replay", "リプレイ", "REPLAY"),
 ]
 

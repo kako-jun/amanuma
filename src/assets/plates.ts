@@ -60,11 +60,11 @@ import menuSetupJaStartUrl from './menu-setup-ja-start.png'
 import menuSetupEnStartUrl from './menu-setup-en-start.png'
 import menuResultJaRetryUrl from './menu-result-ja-retry.png'
 import menuResultJaTitleUrl from './menu-result-ja-title.png'
-import menuResultJaYamlUrl from './menu-result-ja-yaml.png'
+import menuResultJaKifuUrl from './menu-result-ja-kifu.png'
 import menuResultJaReplayUrl from './menu-result-ja-replay.png'
 import menuResultEnRetryUrl from './menu-result-en-retry.png'
 import menuResultEnTitleUrl from './menu-result-en-title.png'
-import menuResultEnYamlUrl from './menu-result-en-yaml.png'
+import menuResultEnKifuUrl from './menu-result-en-kifu.png'
 import menuResultEnReplayUrl from './menu-result-en-replay.png'
 import resultHeadingJaGameoverUrl from './result-heading-ja-gameover.png'
 import resultHeadingJaClearedUrl from './result-heading-ja-cleared.png'
@@ -341,13 +341,13 @@ const RESULT_ROW_URLS: Record<Language, Record<ResultRowKind, string>> = {
   ja: {
     retry: menuResultJaRetryUrl,
     title: menuResultJaTitleUrl,
-    yaml: menuResultJaYamlUrl,
+    yaml: menuResultJaKifuUrl,
     replay: menuResultJaReplayUrl,
   },
   en: {
     retry: menuResultEnRetryUrl,
     title: menuResultEnTitleUrl,
-    yaml: menuResultEnYamlUrl,
+    yaml: menuResultEnKifuUrl,
     replay: menuResultEnReplayUrl,
   },
 }
