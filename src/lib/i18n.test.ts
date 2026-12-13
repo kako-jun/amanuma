@@ -90,7 +90,7 @@ describe('i18n 辞書 (Issue #203)', () => {
       resultToTitle: 'タイトルへ',
       resultMoves: '{moves} 手',
       kifuRow: '棋譜',
-      replayRow: 'リプレイ',
+      replayRow: 'リプレイ再生',
       goalMake777: '目標：777を作る',
       goalClearTargets: '目標：7を全部消す',
       goalScoreWithinMoves: '目標：{maxMoves}手以内に{targetScore}点',
@@ -233,6 +233,15 @@ describe('i18n 辞書 (Issue #203)', () => {
     // 変わった en のサウンド行だけはここでも新値を固定する。
     expect(STRINGS.en.soundOn).toBe('SOUND: ON')
     expect(STRINGS.en.soundOff).toBe('SOUND: OFF')
+  })
+
+  it('I18N-14: 旧リプレイ行ラベルそのもの (ja の完全一致「リプレイ」 / en の完全一致「REPLAY」) はどちらの辞書のどの値にも残っていない (Issue #270: replayRow は「リプレイ再生」 / "REPLAY PLAYBACK" へ改名。部分一致では新ラベルが引っかかるため完全一致で固定する)', () => {
+    for (const value of Object.values(STRINGS.ja)) {
+      expect(value).not.toBe('リプレイ')
+    }
+    for (const value of Object.values(STRINGS.en)) {
+      expect(value).not.toBe('REPLAY')
+    }
   })
 
   it('I18N-12: 保存値が不正値 (fr) のときは ja に倒れる', () => {

@@ -117,7 +117,7 @@ SETUP_ITEMS: list[tuple[str, str, str]] = [
 ]
 
 # リザルト操作行の項目 (Issue #228)。リザルトの操作行 (もう一度 /
-# 棋譜 / リプレイ) は状態見出しのドットマトリクス
+# 棋譜 / リプレイ再生) は状態見出しのドットマトリクス
 # 方式ではなく、タイトルメインメニューと同じ MENU スタイルの画像で
 # 出す (操作要素はメニュー文字の流儀、という Issue #228 の規則)。
 # ファイル名は `menu-result-{ja,en}-{suffix}.png`。「タイトルへ」は
@@ -125,7 +125,7 @@ SETUP_ITEMS: list[tuple[str, str, str]] = [
 RESULT_ITEMS: list[tuple[str, str, str]] = [
     ("retry", "もう一度", "RETRY"),
     ("kifu", "棋譜", "KIFU"),
-    ("replay", "リプレイ", "REPLAY"),
+    ("replay", "リプレイ再生", "REPLAY PLAYBACK"),
 ]
 
 # リザルト見出し描画パラメータ (Issue #208)。ロゴと同じ LED
