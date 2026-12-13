@@ -24,14 +24,22 @@
 使い方 (refine モード、Issue #250):
     python3 tools/make-nixie-assets.py refine IN_DIR OUT_DIR
 
-コミット済みグリフ (IN_DIR の nixie-*.png 全点) を入力に、最終段
-(`refine_glyph`: フィラメント抽出 + 影の焼き込み) だけを通して
-OUT_DIR へ書く。シート生成パイプライン (従来 / v2) の出力に最終段を
-組み込んだ後の差し替え用で、コミット済みグリフはその出力そのもの
-なので、同じ最終段を通す結果と一致し、再生成は決定的に保たれる。
-注意: Issue #244 の一様ズームと細グリフ拡幅は既にコミット済みグリフ
-に含まれているため、refine では再適用しない (二重適用の防止)。
-ドットもコロンから派生した現行ファイルに同じ最終段を通すだけでよい。
+IN_DIR の nixie-*.png 全点に最終段 (`refine_glyph`: フィラメント
+抽出 + 影の焼き込み) だけを通して OUT_DIR へ書く。入力は必ず
+**refine 前** のグリフであること。refine 済みグリフ (現在の
+`src/assets/` のコミット済みグリフ) を入力にすると影が二重に
+焼き込まれ、抽出も二度かかるため、再生成には使えない。
+refine 前グリフ 13 点の fixture は `tools/nixie-fixture/` に置く
+(中身は origin/main の現行グリフ = PR #249 マージ時点のもの。
+`git show origin/main:src/assets/nixie-*.png` で取得し、sha256 が
+一致することを確認済み)。再生成の正規手順は:
+
+    python3 tools/make-nixie-assets.py refine tools/nixie-fixture src/assets
+
+注意: Issue #244 の一様ズームと細グリフ拡幅は fixture のグリフに
+既に含まれているため、refine では再適用しない (二重適用の防止)。
+ドットもコロンから派生した fixture のファイルに同じ最終段を通す
+だけでよい。
 
 使い方 (v2 モード、Issue #188):
     python3 tools/make-nixie-assets.py v2 DIGITS_RAW SYMBOLS_RAW OUT_DIR
@@ -98,6 +106,18 @@ THIN_GLYPH_NAMES = frozenset({"nixie-digit-1.png", "nixie-colon.png"})
 # 満たさない)。RGB は一切触らない。
 FILAMENT_ALPHA_FLOOR = 48
 FILAMENT_ALPHA_FULL = 96
+# ガラスの色ベース除去 (Issue #250 レビュー修正): alpha 整形だけでは
+# 管ガラスの灰色成分が残った (実測: コロンの x=27–31 列など、灰色・
+# alpha ≤59 の縦線が全グリフに残存)。refine 前グリフ 13 点の実測では、
+# 低彩度画素 (RGB の最大−最小 ≤ GLASS_CHROMA_MAX) は alpha ≤95 の
+# ガラス群と alpha ≥240 の白熱した芯 (44 px のみ) にきれいに分かれ、
+# その中間は存在しない。フィラメントのグローは橙色で彩度が高い。
+# そこで低彩度かつ alpha ≤ GLASS_ALPHA_MAX の画素はガラスとみなして
+# alpha を 0 にする。GLASS_ALPHA_MAX はガラス群の上限 (95) と白熱芯の
+# 下限 (240) の間で、どちらにも十分な余裕を持つ値。白熱芯とグローは
+# この除去にかからない。
+GLASS_CHROMA_MAX = 32
+GLASS_ALPHA_MAX = 128
 # 影はタイトルロゴの黒影と同じ流儀で焼き込む: 整形後のフィラメント
 # alpha を黒でぼかし、少しずらしてフィラメントの下に合成する。影は
 # フィラメントの形に沿い、矩形のパネルにはならない。パラメータは
@@ -109,7 +129,14 @@ SHADOW_ALPHA_SCALE = 0.55
 
 
 def shape_filament_alpha(canvas: Image.Image) -> Image.Image:
-    """管ガラスの薄い alpha を落とし、フィラメント芯とグローを残す。"""
+    """管ガラスを落とし、フィラメント芯とグローを残す。
+
+    2 段構え: alpha を smoothstep の LUT で整形したうえで、低彩度
+    かつ alpha ≤ GLASS_ALPHA_MAX の画素は管ガラスの灰色成分として
+    alpha を 0 にする (色ベース除去。GLASS_* 定数のコメントの
+    実測根拠を参照。LUT は単調で RGB を変えないため、整形の前後で
+    除去対象の集合は変わらない)。
+    """
     lut: list[int] = []
     for a in range(256):
         if a <= FILAMENT_ALPHA_FLOOR:
@@ -120,8 +147,19 @@ def shape_filament_alpha(canvas: Image.Image) -> Image.Image:
             t = (a - FILAMENT_ALPHA_FLOOR) / (FILAMENT_ALPHA_FULL - FILAMENT_ALPHA_FLOOR)
             s = t * t * (3 - 2 * t)
             lut.append(round(a * s))
+    alpha = canvas.getchannel("A").point(lut)
+    px = canvas.load()
+    apx = alpha.load()
+    w, h = canvas.size
+    for y in range(h):
+        for x in range(w):
+            a = apx[x, y]
+            if 0 < a <= GLASS_ALPHA_MAX:
+                r, g, b, _ = px[x, y]
+                if max(r, g, b) - min(r, g, b) <= GLASS_CHROMA_MAX:
+                    apx[x, y] = 0
     out = canvas.copy()
-    out.putalpha(canvas.getchannel("A").point(lut))
+    out.putalpha(alpha)
     return out
 
 
@@ -142,9 +180,12 @@ def refine_glyph(canvas: Image.Image) -> Image.Image:
     """グリフ最終段 (Issue #250): フィラメント抽出 → 影の焼き込み。
 
     シート生成パイプラインの最終段として `glyph_canvas` から呼ばれ、
-    refine モードではコミット済みグリフにこの段だけを通す。#244 の
-    ズーム・拡幅はここには含まれない (パイプライン側で適用済みで、
-    refine で再適用すると二重になる)。
+    refine モードでは refine 前グリフにこの段だけを通す。入力が
+    refine 済みグリフだと影が二重に焼き込まれるため、refine モードの
+    入力は必ず refine 前グリフ (fixture は `tools/nixie-fixture/`、
+    モジュール docstring の refine モードの節を参照) であること。
+    #244 のズーム・拡幅はここには含まれない (パイプライン側と
+    fixture のグリフに適用済みで、refine で再適用すると二重になる)。
     """
     return bake_filament_shadow(shape_filament_alpha(canvas))
 
@@ -422,8 +463,10 @@ def derive_dot(colon_path: Path, out_dir: Path) -> None:
 def refine_assets(in_dir: Path, out_dir: Path) -> None:
     """IN_DIR の nixie-*.png 全点に最終段だけを通して OUT_DIR へ書く。
 
-    Issue #244 のズーム・拡幅はコミット済みグリフに適用済みなので
-    ここでは再適用しない (`refine_glyph` の docstring 参照)。
+    IN_DIR は refine 前グリフの置き場所 (正規の fixture は
+    `tools/nixie-fixture/`)。refine 済みグリフを入れると二重適用に
+    なる。Issue #244 のズーム・拡幅は fixture のグリフに適用済み
+    なのでここでは再適用しない (`refine_glyph` の docstring 参照)。
     """
     sources = sorted(in_dir.glob("nixie-*.png"))
     if not sources:
@@ -435,8 +478,8 @@ def refine_assets(in_dir: Path, out_dir: Path) -> None:
 
 
 def main(argv: list[str]) -> int:
-    # refine モード (Issue #250): コミット済みグリフに最終段だけを
-    # 通す。使い方: make-nixie-assets.py refine IN_DIR OUT_DIR
+    # refine モード (Issue #250): refine 前グリフ (fixture) に最終段
+    # だけを通す。使い方: make-nixie-assets.py refine IN_DIR OUT_DIR
     if len(argv) >= 2 and argv[1] == "refine":
         if len(argv) != 4:
             print(__doc__)
