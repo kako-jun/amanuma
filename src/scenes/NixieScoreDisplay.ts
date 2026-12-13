@@ -9,6 +9,12 @@
  * - 経過時間: 小さい管で下行右に出す (正典形式 `M:SS.mmm`、Issue #236
  *   でリザルト情報ブロックと統一。桁ルールの根拠は
  *   `src/game/scoreDisplay.ts` の各整形関数が正典)。
+ * - 右アンカー行のアンカー (Issue #258): スコア行・full の経過時間行・
+ *   score の手数行は、グリフスロットの右端ではなくフィラメントコアの
+ *   右端 (スロット幅の 70/96、`NIXIE_DIGIT_FILAMENT_END_RATIO`) を
+ *   ユニットの右マージン線 (`layout.width − padX`) へ一致させる。
+ *   コアの内側余白はグリフ高さに比例するため、スロット右端アンカー
+ *   では大きなスコア行ほどコアが左へ寄って見えた。
  * - 手数 (Issue #176): full ではスコア行左端の空きに小さい管で出し
  *   (右寄せスコアの左側)、対戦コンパクト表示では小表示行の右端
  *   (経過時間の席) に出す。手数のためにユニットの寸法は変えない
@@ -62,6 +68,7 @@ import {
   formatScoreDigits,
   isDeltaVisible,
   nixieDigitStrengthMatrix,
+  nixieFilamentCoreRightCompensationPx,
   nixieFlickerAt,
   nixieMovesAvailableWidth,
   nixieMovesRowWidthPx,
@@ -800,8 +807,18 @@ export class NixieScoreDisplay extends Container {
     this.renderedScore = this.scoreString
     if (this.scoreRow && this.layout.scoreRow) {
       this.scoreRow.setText(this.scoreString, this.layout.scoreRow.height)
+      // 右アンカーはスロット右端ではなくフィラメントコアの右端で
+      // 揃える (Issue #258): 補正量だけ右へずらし、コア右端を
+      // layout.width − padX へ一致させる。艶 (scoreSheen) はこの
+      // container.x へ追従するため、行と一緒にずれる。
       this.scoreRow.container.x =
-        this.layout.width - this.layout.padX - this.scoreRow.width
+        this.layout.width -
+        this.layout.padX -
+        this.scoreRow.width +
+        nixieFilamentCoreRightCompensationPx(
+          this.scoreString,
+          this.layout.scoreRow.height
+        )
       if (this.scoreSheen) {
         this.scoreSheen.x = this.scoreRow.container.x
         this.scoreSheen.y = this.layout.scoreRow.y
@@ -892,7 +909,16 @@ export class NixieScoreDisplay extends Container {
         this.layout.movesRow.y + (designedHeight - glyphHeight)
       this.movesRow.container.x =
         this.mode === 'score'
-          ? this.layout.width - this.layout.padX - this.movesRow.width
+          ? // score モードの手数行は右アンカー: フィラメントコアの
+            // 右端で揃える (Issue #258)。補正には setText で実際に
+            // 使ったフィット後のグリフ高さを使う。
+            this.layout.width -
+            this.layout.padX -
+            this.movesRow.width +
+            nixieFilamentCoreRightCompensationPx(
+              this.movesString,
+              glyphHeight
+            )
           : this.layout.padX
     }
     if (this.fallbackMoves) {
@@ -941,10 +967,19 @@ export class NixieScoreDisplay extends Container {
     this.renderedTime = this.timeString
     if (this.timeRow) {
       this.timeRow.setText(this.timeString, this.layout.smallRow.height)
+      // 'time' モードは左アンカー (設計通り、Issue #258 でも不変)。
+      // それ以外 (full) は右アンカーで、フィラメントコアの右端を
+      // layout.width − padX へ一致させる (Issue #258)。
       this.timeRow.container.x =
         this.mode === 'time'
           ? this.layout.padX
-          : this.layout.width - this.layout.padX - this.timeRow.width
+          : this.layout.width -
+            this.layout.padX -
+            this.timeRow.width +
+            nixieFilamentCoreRightCompensationPx(
+              this.timeString,
+              this.layout.smallRow.height
+            )
     }
     if (this.fallbackTime) {
       // フォールバック (アートワーク読み込み失敗時のエラーパス) では

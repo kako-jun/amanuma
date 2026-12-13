@@ -16,6 +16,7 @@ import {
 } from './ResultInfoDisplay'
 import {
   RESULT_INFO_BLOCK_WIDTH_PX,
+  RESULT_INFO_GLYPH_HEIGHT_PX,
   RESULT_INFO_LABEL_LEFT_OFFSET_PX,
   resultInfoLayout,
   resultLayout,
@@ -24,6 +25,7 @@ import {
   formatElapsedMs,
   formatMovesDigits,
   formatScoreDigits,
+  nixieFilamentCoreRightCompensationPx,
 } from '../game/scoreDisplay'
 
 const layout = resultLayout('landscape')
@@ -285,3 +287,110 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     d.destroy()
   })
 })
+
+describe('ResultInfoDisplay フィラメントコア右端の監査ピン (Issue #258)', () => {
+  it('N258-RI-01: 全行 (TIME / SCORE / MOVES、対戦では両プレイヤー) のフィラメントコア右端はプレイヤーブロック内で同一 (グリフ高さ 48 で補正量も同一)', () => {
+    // 監査結論のピン (Issue #258): リザルト情報ブロックは全行が同じ
+    // グリフ高さ (RESULT_INFO_GLYPH_HEIGHT_PX = 48) で、表示文字列は
+    // いずれも数字で終わるため、末尾グリフの内側余白 (= 補正量) も
+    // 全行同一になる。よってスロット右端アンカーのままでもコア右端は
+    // 揃っており、本ブロックは #258 の修正対象外 (意図的に不変)。
+    expect(RESULT_INFO_GLYPH_HEIGHT_PX).toBe(48)
+    const versus = new ResultInfoDisplay(
+      [
+        { elapsedMs: 61001, score: 1200, moves: 7 },
+        { elapsedMs: 5000, score: 100, moves: 3 },
+      ],
+      layout
+    )
+    const blocks = resultInfoLayout(layout, 2)
+    const strings = versus.getRowStrings()
+    expect(strings).toEqual([
+      ['1:01.001', '001200', '007'],
+      ['0:05.000', '000100', '003'],
+    ])
+    const digits = placedOf(versus).filter(p => p.kind === 'fallbackDigits')
+    expect(digits).toHaveLength(6)
+
+    const coreByPlayer: number[][] = [[], []]
+    for (const p of digits) {
+      const text = strings[p.player][p.row]
+      expect(text.length).toBeGreaterThan(0)
+      const compensation = nixieFilamentCoreRightCompensationPx(
+        text,
+        RESULT_INFO_GLYPH_HEIGHT_PX
+      )
+      // 全行で補正量が同一であること自体が監査の前提 (同じ高さ 48、
+      // 末尾は通常幅の数字グリフ)。
+      expect(compensation).toBeCloseTo(
+        nixieFilamentCoreRightCompensationPx(
+          '0',
+          RESULT_INFO_GLYPH_HEIGHT_PX
+        ),
+        10
+      )
+      // このピンが固定する監査結論は 2 点: (i) フォールバック数字は
+      // anchor.x = 1 なので p.obj.x がスロット右端そのものであり、
+      // それがブロック右端に一致すること、(ii) 補正量が全行で同一で
+      // あること。よってコア右端は行幅を介さず直接
+      //   p.obj.x − compensation
+      // で求まる。
+      const coreRight = p.obj.x - compensation
+      coreByPlayer[p.player].push(coreRight)
+      // 各行のコア右端はそのプレイヤーブロックの右端から補正量だけ
+      // 内側の位置に一致する。
+      const blockRight =
+        blocks[p.player].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2
+      expect(p.obj.x).toBeCloseTo(blockRight, 10)
+      expect(coreRight).toBeCloseTo(blockRight - compensation, 10)
+    }
+    // プレイヤーブロック内では全行のコア右端が同一。
+    for (const cores of coreByPlayer) {
+      expect(cores).toHaveLength(3)
+      expect(cores[1]).toBeCloseTo(cores[0], 10)
+      expect(cores[2]).toBeCloseTo(cores[0], 10)
+    }
+    // 対戦の 2 ブロックは左右対称なので、コア右端の差はブロック
+    // 中心の差 (344) に一致する (絶対位置まで同一ではない)。
+    expect(coreByPlayer[1][0] - coreByPlayer[0][0]).toBeCloseTo(
+      blocks[1].centerX - blocks[0].centerX,
+      10
+    )
+    versus.destroy()
+
+    // シングルでも同じ: 3 行のコア右端はすべて同一で、ブロック右端
+    // (+160) から同一の補正量だけ内側にある。
+    const single = new ResultInfoDisplay(
+      [{ elapsedMs: 61001, score: 1200, moves: 7 }],
+      layout
+    )
+    const singleDigits = placedOf(single).filter(
+      p => p.kind === 'fallbackDigits'
+    )
+    const singleStrings = single.getRowStrings()[0]
+    const singleCores = singleDigits.map(p => {
+      const text = singleStrings[p.row]
+      const compensation = nixieFilamentCoreRightCompensationPx(
+        text,
+        RESULT_INFO_GLYPH_HEIGHT_PX
+      )
+      // フォールバック数字は anchor.x = 1 で p.obj.x がスロット右端
+      // そのものなので、コア右端は p.obj.x − 補正量 (上の監査ピンと
+      // 同じ導出)。
+      return p.obj.x - compensation
+    })
+    expect(singleCores).toHaveLength(3)
+    expect(singleCores[1]).toBeCloseTo(singleCores[0], 10)
+    expect(singleCores[2]).toBeCloseTo(singleCores[0], 10)
+    expect(singleCores[0]).toBeCloseTo(
+      RESULT_INFO_BLOCK_WIDTH_PX / 2 -
+        nixieFilamentCoreRightCompensationPx(
+          '0',
+          RESULT_INFO_GLYPH_HEIGHT_PX
+        ),
+      10
+    )
+    single.destroy()
+  })
+})
+

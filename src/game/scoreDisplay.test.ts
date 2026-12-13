@@ -33,6 +33,9 @@ import {
   NIXIE_FLICKER_SECONDARY_RATE_RATIO,
   NIXIE_FLICKER_SECONDARY_WEIGHT,
   NIXIE_GLYPH_ASPECT,
+  NIXIE_DIGIT_FILAMENT_END_RATIO,
+  NIXIE_DOT_GLYPH_WIDTH_RATIO,
+  NIXIE_SLASH_GLYPH_WIDTH_RATIO,
   deltaAfterGain,
   deltaAlphaAt,
   formatDeltaDigits,
@@ -41,6 +44,7 @@ import {
   formatScoreDigits,
   isDeltaVisible,
   nixieDigitStrengthMatrix,
+  nixieFilamentCoreRightCompensationPx,
   nixieFlickerAt,
   nixieRowWidthPx,
   nixieUnitLayout,
@@ -647,5 +651,36 @@ describe('質感パラメータと純粋関数 (Issue #177)', () => {
   it('NX-34: グリフのアスペクトは共通キャンバス 96×144 の比率そのもの (Issue #188)', () => {
     // tools/make-nixie-assets.py の GLYPH_CANVAS_W/H と一致させること。
     expect(NIXIE_GLYPH_ASPECT).toBe(96 / 144)
+  })
+
+  it('NX-35: フィラメントコア右端比率は原画実測の 70/96 (Issue #258)', () => {
+    expect(NIXIE_DIGIT_FILAMENT_END_RATIO).toBe(70 / 96)
+  })
+
+  it('NX-36: 右アンカー補正量は末尾グリフのスロット幅 × (1 − 70/96) (Issue #258)', () => {
+    // 通常グリフ (高さ 40): スロット 40×(96/144)=26.667、補正 ≈7.222。
+    expect(nixieFilamentCoreRightCompensationPx('000120', 40)).toBeCloseTo(
+      40 * NIXIE_GLYPH_ASPECT * (1 - 70 / 96),
+      10
+    )
+    // 高さ 22 では ≈3.972 (補正量はグリフ高さに比例する)。
+    expect(nixieFilamentCoreRightCompensationPx('0:00.000', 22)).toBeCloseTo(
+      22 * NIXIE_GLYPH_ASPECT * (1 - 70 / 96),
+      10
+    )
+    // 末尾が細グリフならそのスロット幅で数える。
+    expect(nixieFilamentCoreRightCompensationPx('07/', 22)).toBeCloseTo(
+      22 *
+        NIXIE_GLYPH_ASPECT *
+        NIXIE_SLASH_GLYPH_WIDTH_RATIO *
+        (1 - 70 / 96),
+      10
+    )
+    expect(nixieFilamentCoreRightCompensationPx('0.', 22)).toBeCloseTo(
+      22 * NIXIE_GLYPH_ASPECT * NIXIE_DOT_GLYPH_WIDTH_RATIO * (1 - 70 / 96),
+      10
+    )
+    // 空文字列は補正なし。
+    expect(nixieFilamentCoreRightCompensationPx('', 40)).toBe(0)
   })
 })

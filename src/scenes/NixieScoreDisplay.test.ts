@@ -35,7 +35,9 @@ import {
   NIXIE_GLYPH_GAP_RATIO,
   deltaAlphaAt,
   nixieDigitStrengthMatrix,
+  nixieFilamentCoreRightCompensationPx,
   nixieFlickerAt,
+  nixieMovesRowWidthPx,
   nixieRowWidthPx,
   nixieUnitLayout,
   type NixieUnitLayout,
@@ -449,9 +451,13 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
       Number(textureLabel(s).replace('digit-', ''))
     )
     expect(labels).toEqual([0, 0, 0, 1, 2, 0])
-    // 右寄せ: 行コンテナ x = ユニット幅 − 右パディング − 行幅 (> 0)。
+    // 右寄せ (Issue #258 でコア右端アンカーへ変更): 行コンテナ x =
+    // ユニット幅 − 右パディング − 行幅 + フィラメントコア補正量。
     expect(scoreRow!.container.x).toBeCloseTo(
-      display.unitWidth - layout.padX - scoreRow!.width,
+      display.unitWidth -
+        layout.padX -
+        scoreRow!.width +
+        nixieFilamentCoreRightCompensationPx('000120', 40),
       10
     )
     expect(scoreRow!.container.x).toBeGreaterThan(0)
@@ -473,7 +479,10 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     // (205.87px) より広く、以前の幅前提では左へあふれていた分が解消した。
     // ユニット自体はスコアの桁では伸びない。
     expect(scoreRow!.container.x).toBeCloseTo(
-      display.unitWidth - layout.padX - scoreRow!.width,
+      display.unitWidth -
+        layout.padX -
+        scoreRow!.width +
+        nixieFilamentCoreRightCompensationPx('1000000', 40),
       10
     )
     expect(scoreRow!.container.x).toBeGreaterThanOrEqual(0)
@@ -511,8 +520,12 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
       nixieRowWidthPx(9, 22) -
       (1 - NIXIE_DOT_GLYPH_WIDTH_RATIO) * 22 * NIXIE_GLYPH_ASPECT
     expect(timeRow!.width).toBeCloseTo(expectedTimeWidth, 10)
+    // Issue #258: スロット右端はアンカー + 補正量の位置に来て、
+    // フィラメントコアの右端がアンカー (幅 − 右パディング) に一致する。
     expect(timeRow!.container.x + timeRow!.width).toBeCloseTo(
-      display.unitWidth - layout.padX,
+      display.unitWidth -
+        layout.padX +
+        nixieFilamentCoreRightCompensationPx('60:00.000', 22),
       10
     )
     // ユニット幅は下行を予算形 (差分 +9999 + 間隔 + 時間 7 グリフ予算)
@@ -618,15 +631,19 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     expect(display.getScoreString()).toBe('1000000')
     const { layout, scoreRow } = artworkInternals(display)
     expect(scoreRow!.width).toBeCloseTo(nixieRowWidthPx(7, 40 * 0.62), 10)
-    // 右寄せ: 行の右端はユニットの右アンカー (幅 − 右パディング) に
-    // 一致したまま、左端だけがユニットの左へ ≈13.6px 伸びる (DESIGN.md で
-    // 公認された成長方向)。ユニット幅自体は桁数では変わらない。
+    // 右寄せ (Issue #258 でコア右端アンカーへ変更): フィラメントコアの
+    // 右端がユニットの右アンカー (幅 − 右パディング) に一致し、スロット
+    // 右端は補正量ぶん右へ出る。左端はユニットの左へ ≈9.1px 伸びる
+    // (旧スロットアンカーでは ≈13.6px、DESIGN.md で公認された成長方向)。
+    // ユニット幅自体は桁数では変わらない。
     expect(scoreRow!.container.x + scoreRow!.width).toBeCloseTo(
-      display.unitWidth - layout.padX,
+      display.unitWidth -
+        layout.padX +
+        nixieFilamentCoreRightCompensationPx('1000000', 40 * 0.62),
       10
     )
     expect(scoreRow!.container.x).toBeLessThan(0)
-    expect(scoreRow!.container.x).toBeCloseTo(-13.56, 2)
+    expect(scoreRow!.container.x).toBeCloseTo(-9.08, 2)
     expect(display.unitWidth).toBe(unitWidthBefore)
   })
 
@@ -834,8 +851,11 @@ describe('NixieScoreDisplay の手数表示 (Issue #176, artwork)', () => {
     const { layout, deltaRow, movesRow } = artworkInternals(d)
 
     d.setMoves(7)
+    // Issue #258: コア右端アンカー — スロット右端はアンカー + 補正量。
     expect(movesRow!.container.x + movesRow!.width).toBeCloseTo(
-      d.unitWidth - layout.padX,
+      d.unitWidth -
+        layout.padX +
+        nixieFilamentCoreRightCompensationPx('007', 22 * 0.62),
       10
     )
     expect(movesRow!.container.y).toBe(layout.smallRow.y)
@@ -1826,3 +1846,220 @@ describe('NixieGlyphRow のドットグリフ (Issue #228)', () => {
     expect(NixieGlyphRow.artworkReady(noDigit, '001200')).toBe(false)
   })
 })
+
+/**
+ * 右アンカー行同士のフィラメントコア右端の不変条件 (Issue #258)。
+ *
+ * 個別行の絶対位置のピンは NXD-13/14/16/21 と M176-NXD-07 が担う。
+ * ここでは #258 の修正が保証すべき「行をまたいだ関係」そのものを
+ * 固定する: 右アンカー行はグリフ高さ・文字列・行幅が違っても、
+ * フィラメントコアの右端がすべて同一で、かつユニットの右マージン線
+ * (layout.width − padX = unitWidth − padX、fitScale は既定 1) に
+ * 一致する。コア右端は
+ *   row.container.x + row.width
+ *     − nixieFilamentCoreRightCompensationPx(text, glyphHeight)
+ * で計算する (スロット右端から末尾グリフの内側余白を差し引いた位置)。
+ * どれか 1 行でも補正を落とす / 誤ると、その行のコアだけが左へ
+ * ずれて等号が崩れる。
+ */
+describe('NixieScoreDisplay 右アンカー行のコア右端不変条件 (Issue #258)', () => {
+  let displays: NixieScoreDisplay[] = []
+
+  afterEach(() => {
+    for (const d of displays) d.destroy({ children: true })
+    displays = []
+    vi.restoreAllMocks()
+  })
+
+  function make(
+    options: ConstructorParameters<typeof NixieScoreDisplay>[0]
+  ): NixieScoreDisplay {
+    const d = new NixieScoreDisplay(options)
+    displays.push(d)
+    return d
+  }
+
+  /** フィラメントコアの右端 [px] (ユニット左上原点)。 */
+  function coreRightEnd(
+    row: GlyphRowInternals,
+    text: string,
+    glyphHeightPx: number
+  ): number {
+    return (
+      row.container.x +
+      row.width -
+      nixieFilamentCoreRightCompensationPx(text, glyphHeightPx)
+    )
+  }
+
+  /**
+   * 手数行の実効グリフ高さ [px]。行幅はグリフ高さに比例する
+   * (nixieMovesRowWidthPx は高さの一次式) ため、実測の行幅から
+   * フィット後の高さを逆算する (フィット縮小が掛かっても正しい)。
+   */
+  function effectiveMovesGlyphHeight(
+    row: GlyphRowInternals,
+    text: string
+  ): number {
+    return row.width / nixieMovesRowWidthPx(text, 1)
+  }
+
+  it('N258-NXD-01: full (scale 1) ではスコア行と時間行のコア右端が一致し、右マージン線上にある (時間文字列の幅がスコア行と異なる場合)', () => {
+    const d = make({ mode: 'full', scale: 1, textures: artworkTextures() })
+    d.setScore(120)
+    d.setElapsedMs(6_683)
+    expect(d.getScoreString()).toBe('000120')
+    expect(d.getTimeString()).toBe('0:06.683')
+    const { layout, scoreRow, timeRow } = artworkInternals(d)
+    // 前提: 2 行は幅もグリフ高さも違う (同じ形同士の自明な一致ではない)。
+    expect(scoreRow!.width).not.toBeCloseTo(timeRow!.width, 5)
+    expect(layout.scoreRow!.height).not.toBe(layout.smallRow.height)
+
+    const margin = d.unitWidth - layout.padX
+    const scoreCore = coreRightEnd(
+      scoreRow!,
+      d.getScoreString(),
+      layout.scoreRow!.height
+    )
+    const timeCore = coreRightEnd(
+      timeRow!,
+      d.getTimeString(),
+      layout.smallRow.height
+    )
+    expect(scoreCore).toBeCloseTo(timeCore, 10)
+    expect(scoreCore).toBeCloseTo(margin, 10)
+    expect(timeCore).toBeCloseTo(margin, 10)
+  })
+
+  it('N258-NXD-02: full (scale 1) で経過時間が 10 分以上 (文字列がさらに長く) になってもスコア行と時間行のコア右端は一致し、右マージン線上にある', () => {
+    const d = make({ mode: 'full', scale: 1, textures: artworkTextures() })
+    d.setScore(120)
+    d.setElapsedMs(612_345)
+    expect(d.getTimeString()).toBe('10:12.345')
+    const { layout, scoreRow, timeRow } = artworkInternals(d)
+    expect(timeRow!.width).toBeGreaterThan(
+      nixieRowWidthPx(7, layout.smallRow.height)
+    )
+
+    const margin = d.unitWidth - layout.padX
+    const scoreCore = coreRightEnd(
+      scoreRow!,
+      d.getScoreString(),
+      layout.scoreRow!.height
+    )
+    const timeCore = coreRightEnd(
+      timeRow!,
+      d.getTimeString(),
+      layout.smallRow.height
+    )
+    expect(scoreCore).toBeCloseTo(timeCore, 10)
+    expect(scoreCore).toBeCloseTo(margin, 10)
+    expect(timeCore).toBeCloseTo(margin, 10)
+  })
+
+  it('N258-NXD-03: full (scale 1) でスコアが 7 桁 (1,000,000 以上) へ伸びてもスコア行のコア右端は右マージン線上のままで、時間行と一致する', () => {
+    const d = make({ mode: 'full', scale: 1, textures: artworkTextures() })
+    d.setScore(1_234_567)
+    d.setElapsedMs(6_683)
+    expect(d.getScoreString()).toBe('1234567')
+    expect(d.getScoreString().length).toBe(7)
+    const { layout, scoreRow, timeRow } = artworkInternals(d)
+
+    const margin = d.unitWidth - layout.padX
+    const scoreCore = coreRightEnd(
+      scoreRow!,
+      d.getScoreString(),
+      layout.scoreRow!.height
+    )
+    const timeCore = coreRightEnd(
+      timeRow!,
+      d.getTimeString(),
+      layout.smallRow.height
+    )
+    expect(scoreCore).toBeCloseTo(timeCore, 10)
+    expect(scoreCore).toBeCloseTo(margin, 10)
+    expect(timeCore).toBeCloseTo(margin, 10)
+  })
+
+  it('N258-NXD-04: score (scale 0.62) ではスコア行と手数行のコア右端が一致し、右マージン線上にある', () => {
+    const d = make({
+      mode: 'score',
+      scale: 0.62,
+      textures: artworkTextures(),
+    })
+    d.setScore(120)
+    d.setMoves(7)
+    expect(d.getScoreString()).toBe('000120')
+    expect(d.getMovesString()).toBe('007')
+    const { layout, scoreRow, movesRow } = artworkInternals(d)
+    // 前提: 2 行は幅もグリフ高さも違う。
+    expect(scoreRow!.width).not.toBeCloseTo(movesRow!.width, 5)
+    const movesHeight = effectiveMovesGlyphHeight(movesRow!, d.getMovesString())
+    expect(movesHeight).toBeCloseTo(layout.movesRow!.height, 10)
+    expect(movesHeight).not.toBeCloseTo(layout.scoreRow!.height, 5)
+
+    const margin = d.unitWidth - layout.padX
+    const scoreCore = coreRightEnd(
+      scoreRow!,
+      d.getScoreString(),
+      layout.scoreRow!.height
+    )
+    const movesCore = coreRightEnd(movesRow!, d.getMovesString(), movesHeight)
+    expect(scoreCore).toBeCloseTo(movesCore, 10)
+    expect(scoreCore).toBeCloseTo(margin, 10)
+    expect(movesCore).toBeCloseTo(margin, 10)
+
+    // 上限形 (07/10、末尾は数字) でも同じ不変条件が成り立つ。
+    d.setMoves(7, 10)
+    expect(d.getMovesString()).toBe('07/10')
+    const rows2 = artworkInternals(d)
+    const movesHeight2 = effectiveMovesGlyphHeight(
+      rows2.movesRow!,
+      d.getMovesString()
+    )
+    const movesCore2 = coreRightEnd(
+      rows2.movesRow!,
+      d.getMovesString(),
+      movesHeight2
+    )
+    const scoreCore2 = coreRightEnd(
+      rows2.scoreRow!,
+      d.getScoreString(),
+      rows2.layout.scoreRow!.height
+    )
+    expect(scoreCore2).toBeCloseTo(movesCore2, 10)
+    expect(movesCore2).toBeCloseTo(d.unitWidth - rows2.layout.padX, 10)
+  })
+
+  it('N258-NXD-05: score (scale 0.62) で手数行がフィット縮小 (fit < 1) しても、補正はフィット後の高さで計算されコア右端が一致する', () => {
+    const d = make({
+      mode: 'score',
+      scale: 0.62,
+      textures: artworkTextures(),
+    })
+    d.setScore(120)
+    // フィットを強制するための合成ケース: score モードの手数行の
+    // 利用可能幅はユニット内容幅 (≈109px) しかなく、通常の手数
+    // 文字列は等倍で収まるため、13 桁の手数で自然幅を上回らせる。
+    d.setMoves(9_999_999_999_999)
+    expect(d.getMovesString()).toBe('9999999999999')
+    const { layout, scoreRow, movesRow } = artworkInternals(d)
+
+    // 前提: 手数行の実効グリフ高さは設計値より厳密に小さい
+    // (= フィット縮小が実際に掛かっている)。
+    const movesHeight = effectiveMovesGlyphHeight(movesRow!, d.getMovesString())
+    expect(movesHeight).toBeLessThan(layout.movesRow!.height)
+
+    const margin = d.unitWidth - layout.padX
+    const scoreCore = coreRightEnd(
+      scoreRow!,
+      d.getScoreString(),
+      layout.scoreRow!.height
+    )
+    const movesCore = coreRightEnd(movesRow!, d.getMovesString(), movesHeight)
+    expect(movesCore).toBeCloseTo(scoreCore, 10)
+    expect(movesCore).toBeCloseTo(margin, 10)
+    expect(scoreCore).toBeCloseTo(margin, 10)
+  })
+})
+
