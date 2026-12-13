@@ -196,8 +196,10 @@ describe('メニュー画像のインク幾何 (Issue #272)', () => {
     expect(setupStartInkShiftPx('en', 88)).toBeCloseTo(-3.61, 2)
     // リザルト yaml (棋譜): 59×88/193 − 52×88/219 ≈ +6.01
     expect(resultRowInkShiftPx('en', 'yaml', 88)).toBeCloseTo(6.01, 2)
-    // リザルト replay: 49×88/191 − 63×88/214 ≈ −3.33
-    expect(resultRowInkShiftPx('en', 'replay', 88)).toBeCloseTo(-3.33, 2)
+    // リザルト replay: 49×88/195 − 54×88/218 ≈ +0.31
+    // (#270 でラベルが「リプレイ再生」/ "REPLAY PLAYBACK" に変わり
+    // 両言語のアセットが再生成されたため、実測値を更新した)
+    expect(resultRowInkShiftPx('en', 'replay', 88)).toBeCloseTo(0.31, 2)
     // 純粋関数の素性: 同一アセット同士は 0、表示高さに比例する。
     const m: MenuInkMetrics = { canvasHeightPx: 200, coreRightPadPx: 50 }
     expect(menuInkShiftPx(m, m, 88)).toBe(0)

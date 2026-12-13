@@ -1905,7 +1905,7 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     expect(allRows.map(r => r.text?.text)).toEqual([
       'RETRY',
       'KIFU',
-      'REPLAY',
+      'REPLAY PLAYBACK',
     ])
     for (const r of allRows) {
       expect(r.node.x).toBe(392)

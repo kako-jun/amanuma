@@ -900,12 +900,12 @@ export const RESULT_ROW_INK: Record<
   ja: {
     retry: { canvasHeightPx: 218, coreRightPadPx: 53 },
     yaml: { canvasHeightPx: 219, coreRightPadPx: 52 },
-    replay: { canvasHeightPx: 214, coreRightPadPx: 63 },
+    replay: { canvasHeightPx: 218, coreRightPadPx: 54 },
   },
   en: {
     retry: { canvasHeightPx: 191, coreRightPadPx: 49 },
     yaml: { canvasHeightPx: 193, coreRightPadPx: 59 },
-    replay: { canvasHeightPx: 191, coreRightPadPx: 49 },
+    replay: { canvasHeightPx: 195, coreRightPadPx: 49 },
   },
 }
 
