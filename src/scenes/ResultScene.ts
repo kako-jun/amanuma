@@ -443,7 +443,11 @@ export class ResultScene extends Container {
       // よらず追跡し、反転時にポインタが残っていれば hover 表示を即座に
       // 反映する (Issue #226 レビュー)。alpha の戻し先も入力状態に
       // 合わせる (有効時 `KIFU_ROW_ALPHA`、猶予中は無効表示)。
-      const entry: KifuRow = { action: def.action, text: rowText, hovered: false }
+      const entry: KifuRow = {
+        action: def.action,
+        text: rowText,
+        hovered: false,
+      }
       rowText.on('pointerover', () => {
         entry.hovered = true
         if (!this.inputActive) return
