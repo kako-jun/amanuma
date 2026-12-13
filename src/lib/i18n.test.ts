@@ -116,7 +116,7 @@ describe('i18n 辞書 (Issue #203)', () => {
   it('I18N-06b: パラメータ値に {…} や $& を含んでも、そのまま文字として差し込まれる (再帰置換しない)', () => {
     expect(
       t('goalScoreWithinMoves', { maxMoves: 1, targetScore: '{maxMoves}' }, 'en')
-    ).toBe('Goal: score {maxMoves} within 1 moves')
+    ).toBe('GOAL: SCORE {maxMoves} WITHIN 1 MOVES')
     expect(t('resultMoves', { moves: '$&' }, 'ja')).toBe('$& 手')
   })
 
@@ -126,7 +126,7 @@ describe('i18n 辞書 (Issue #203)', () => {
     ).toBe('目標：7手以内に1200点')
     expect(
       t('goalScoreWithinMoves', { maxMoves: 7, targetScore: 1200 }, 'en')
-    ).toBe('Goal: score 1200 within 7 moves')
+    ).toBe('GOAL: SCORE 1200 WITHIN 7 MOVES')
     expect(t('resultMoves', { moves: 3 }, 'en')).toBe('3 MOVES')
   })
 
@@ -150,7 +150,7 @@ describe('i18n 辞書 (Issue #203)', () => {
     expect(t('resultMoves', {}, 'en')).toBe('{moves} MOVES')
     expect(t('resultMoves', undefined, 'ja')).toBe('{moves} 手')
     expect(t('goalScoreWithinMoves', { maxMoves: 5 }, 'en')).toBe(
-      'Goal: score {targetScore} within 5 moves'
+      'GOAL: SCORE {targetScore} WITHIN 5 MOVES'
     )
     expect(t('resultMoves', { moves: 3, extra: 'x' }, 'en')).toBe('3 MOVES')
   })
@@ -247,5 +247,35 @@ describe('i18n 辞書 (Issue #203)', () => {
     localStorage.setItem('amanuma:lang', 'fr')
     expect(t('optionsTitle')).toBe('設定')
     expect(t('resultMoves', { moves: 2 })).toBe('2 手')
+  })
+
+  it('I18N-15: en のラベル / 操作要素 / 見出しは全て大文字で、小文字が許されるのは散文例外の 2 キーだけ (Issue #284)', () => {
+    // 分類は「除外方式」: ラベル側のキーを列挙するのではなく、散文として
+    // 通常表記を許す例外だけをここに明示し、en 辞書の全キーを走査する。
+    // 将来キーが増えたら自動でこの検査の対象になり、新しいラベルが
+    // 小文字混じりで追加されれば CI が落ちる。
+    const proseExceptions: StringKey[] = [
+      'panelSeedPlaceholder',
+      'panelJsonPlaceholder',
+    ]
+    // `{name}` プレースホルダ名は識別子 (小文字を含む) であって表示文言
+    // ではないため、小文字検査の前に取り除く ('MODE: {value}' /
+    // '{moves} MOVES' / 'GOAL: SCORE {targetScore} WITHIN {maxMoves} MOVES'
+    // が通るのはこのため)。
+    const stripPlaceholders = (value: string) => value.replace(/\{[^}]*\}/g, '')
+    // 例外でない全キーは小文字を含まない。
+    for (const key of Object.keys(STRINGS.en) as StringKey[]) {
+      if (proseExceptions.includes(key)) continue
+      expect(stripPlaceholders(STRINGS.en[key]), `en.${key}`).not.toMatch(
+        /[a-z]/
+      )
+    }
+    // 例外集合そのものを固定する: 小文字を実際に含むキーの集合が例外の
+    // 2 件と正確に一致すること (例外が黙って増えることも、例外指定が
+    // 陳腐化して残ることも、どちらもここで落ちる)。
+    const keysWithLowercase = (Object.keys(STRINGS.en) as StringKey[]).filter(
+      key => /[a-z]/.test(stripPlaceholders(STRINGS.en[key]))
+    )
+    expect(keysWithLowercase.sort()).toEqual([...proseExceptions].sort())
   })
 })

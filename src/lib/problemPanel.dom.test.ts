@@ -553,9 +553,9 @@ describe('problemPanel DOM (Issue #203)', () => {
   const EN_TEXTS = [
     'Enter problem JSON or a problem URL',
     'Seed',
-    'Start',
-    'Copy seed',
-    'Copy link',
+    'START',
+    'COPY SEED',
+    'COPY LINK',
   ]
 
   it('P203-LIB-01: 保存済み en で生成すると 5 つの表示文言が英語になる', () => {
@@ -1335,7 +1335,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
 
     setLanguage('en')
     const enStart = Array.from(rootEl().querySelectorAll('button')).find(
-      x => x.textContent === 'Start'
+      x => x.textContent === 'START'
     ) as HTMLButtonElement
     expect(enStart).toBeDefined()
     expect(textareaEl().value).toBe('not a problem')
