@@ -20,15 +20,19 @@
  *   同じく、アートワークが読めない環境では数字もテキストへ倒す
  *   装飾レイヤーの契約)。
  *
- * TIME の形式は従来のリザルト表示と同じ `M:SS.mmm`
- * (`src/game/mode.ts` の `formatElapsedMs`、小数点グリフは
- * Issue #228 で `nixie-dot.png` を追加)。SCORE は表示器と同じ
- * 6 桁 0 埋め、MOVES は 3 桁 0 埋め。
+ * TIME / SCORE / MOVES の形式はすべてライブ表示器と同一で、
+ * 整形の唯一の定義は `src/game/scoreDisplay.ts` (Issue #236 で統一:
+ * TIME は `M:SS.mmm`、SCORE は根拠ある 6 桁 0 埋め、MOVES は
+ * 3 桁 0 埋め。桁・0 埋めの根拠は scoreDisplay.ts と DESIGN.md)。
+ * 小数点グリフは Issue #228 で `nixie-dot.png` を追加。
  */
 import { Container, Text } from 'pixi.js'
 import { UI_P1, UI_P2, UI_TEXT_PRIMARY } from '../constants/colors'
-import { formatElapsedMs } from '../game/mode'
-import { formatMovesDigits, formatScoreDigits } from '../game/scoreDisplay'
+import {
+  formatElapsedMs,
+  formatMovesDigits,
+  formatScoreDigits,
+} from '../game/scoreDisplay'
 import {
   RESULT_INFO_BLOCK_WIDTH_PX,
   RESULT_INFO_GLYPH_HEIGHT_PX,

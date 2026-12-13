@@ -6,7 +6,9 @@
  * - 差分: 今回の消し・連鎖の加点 `+N` を小さい管で下行左に出し、
  *   加点から数秒でフェードアウトする (窓の管理は純粋関数
  *   `src/game/scoreDisplay.ts` 側)。
- * - 経過時間: 小さい管で下行右に出す (`MM:SS`、1 時間以上は `H:MM:SS`)。
+ * - 経過時間: 小さい管で下行右に出す (正典形式 `M:SS.mmm`、Issue #236
+ *   でリザルト情報ブロックと統一。桁ルールの根拠は
+ *   `src/game/scoreDisplay.ts` の各整形関数が正典)。
  * - 手数 (Issue #176): full ではスコア行左端の空きに小さい管で出し
  *   (右寄せスコアの左側)、対戦コンパクト表示では小表示行の右端
  *   (経過時間の席) に出す。どちらのモードでもユニットの寸法は
@@ -51,6 +53,7 @@ import {
 import {
   deltaAfterGain,
   deltaAlphaAt,
+  formatDeltaDigits,
   formatElapsedMs,
   formatMovesDigits,
   formatScoreDigits,
@@ -782,7 +785,7 @@ export class NixieScoreDisplay extends Container {
     const next = deltaAfterGain(this.delta, gain, this.nowMs)
     if (next === this.delta) return
     this.delta = next
-    this.deltaString = next !== null ? `+${next.value}` : null
+    this.deltaString = next !== null ? formatDeltaDigits(next.value) : null
     this.refreshDeltaRow()
   }
 
