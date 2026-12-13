@@ -16,14 +16,19 @@ import {
 } from './ResultInfoDisplay'
 import {
   RESULT_INFO_BLOCK_WIDTH_PX,
+  RESULT_INFO_GLYPH_HEIGHT_PX,
   RESULT_INFO_LABEL_LEFT_OFFSET_PX,
   resultInfoLayout,
   resultLayout,
 } from './layout'
 import {
+  NIXIE_DOT_GLYPH_WIDTH_RATIO,
+  NIXIE_GLYPH_ASPECT,
+  NIXIE_GLYPH_GAP_RATIO,
   formatElapsedMs,
   formatMovesDigits,
   formatScoreDigits,
+  nixieFilamentCoreRightCompensationPx,
 } from '../game/scoreDisplay'
 
 const layout = resultLayout('landscape')
@@ -285,3 +290,127 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     d.destroy()
   })
 })
+
+describe('ResultInfoDisplay フィラメントコア右端の監査ピン (Issue #258)', () => {
+  /**
+   * グリフ行の理論幅 [px] (GlyphRow の幅計算と同じ規則を純粋に再現):
+   * 通常グリフは高さ × NIXIE_GLYPH_ASPECT、'.' だけ細幅、間隔は
+   * 高さ × NIXIE_GLYPH_GAP_RATIO。フォールバック経路では Text の
+   * 実測幅が jsdom で取れないため、行幅はこちらで導出する。
+   */
+  function glyphRowWidthPx(text: string, glyphHeightPx: number): number {
+    if (text.length <= 0) return 0
+    const full = glyphHeightPx * NIXIE_GLYPH_ASPECT
+    const gap = glyphHeightPx * NIXIE_GLYPH_GAP_RATIO
+    let width = 0
+    for (const ch of text) {
+      width += ch === '.' ? full * NIXIE_DOT_GLYPH_WIDTH_RATIO : full
+    }
+    return width + (text.length - 1) * gap
+  }
+
+  it('N258-RI-01: 全行 (TIME / SCORE / MOVES、対戦では両プレイヤー) のフィラメントコア右端はプレイヤーブロック内で同一 (グリフ高さ 48 で補正量も同一)', () => {
+    // 監査結論のピン (Issue #258): リザルト情報ブロックは全行が同じ
+    // グリフ高さ (RESULT_INFO_GLYPH_HEIGHT_PX = 48) で、表示文字列は
+    // いずれも数字で終わるため、末尾グリフの内側余白 (= 補正量) も
+    // 全行同一になる。よってスロット右端アンカーのままでもコア右端は
+    // 揃っており、本ブロックは #258 の修正対象外 (意図的に不変)。
+    expect(RESULT_INFO_GLYPH_HEIGHT_PX).toBe(48)
+    const versus = new ResultInfoDisplay(
+      [
+        { elapsedMs: 61001, score: 1200, moves: 7 },
+        { elapsedMs: 5000, score: 100, moves: 3 },
+      ],
+      layout
+    )
+    const blocks = resultInfoLayout(layout, 2)
+    const strings = versus.getRowStrings()
+    expect(strings).toEqual([
+      ['1:01.001', '001200', '007'],
+      ['0:05.000', '000100', '003'],
+    ])
+    const digits = placedOf(versus).filter(p => p.kind === 'fallbackDigits')
+    expect(digits).toHaveLength(6)
+
+    const coreByPlayer: number[][] = [[], []]
+    for (const p of digits) {
+      const text = strings[p.player][p.row]
+      expect(text.length).toBeGreaterThan(0)
+      const compensation = nixieFilamentCoreRightCompensationPx(
+        text,
+        RESULT_INFO_GLYPH_HEIGHT_PX
+      )
+      // 全行で補正量が同一であること自体が監査の前提 (同じ高さ 48、
+      // 末尾は通常幅の数字グリフ)。
+      expect(compensation).toBeCloseTo(
+        nixieFilamentCoreRightCompensationPx(
+          '0',
+          RESULT_INFO_GLYPH_HEIGHT_PX
+        ),
+        10
+      )
+      // フォールバック数字は anchor.x = 1 で x がスロット右端そのもの。
+      // アートワーク経路では行コンテナ x はスロット左端になるため、
+      // コア右端は一般形では
+      //   digits.x + rowWidth − compensation
+      // であり、フォールバックでは digits.x = 左端 + rowWidth と
+      // 置き直して同じ式で評価する。
+      const rowWidth = glyphRowWidthPx(text, RESULT_INFO_GLYPH_HEIGHT_PX)
+      const artworkLeftX = p.obj.x - rowWidth
+      const coreRight = artworkLeftX + rowWidth - compensation
+      coreByPlayer[p.player].push(coreRight)
+      // 各行のコア右端はそのプレイヤーブロックの右端から補正量だけ
+      // 内側の位置に一致する。
+      const blockRight =
+        blocks[p.player].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2
+      expect(p.obj.x).toBeCloseTo(blockRight, 10)
+      expect(coreRight).toBeCloseTo(blockRight - compensation, 10)
+    }
+    // プレイヤーブロック内では全行のコア右端が同一。
+    for (const cores of coreByPlayer) {
+      expect(cores).toHaveLength(3)
+      expect(cores[1]).toBeCloseTo(cores[0], 10)
+      expect(cores[2]).toBeCloseTo(cores[0], 10)
+    }
+    // 対戦の 2 ブロックは左右対称なので、コア右端の差はブロック
+    // 中心の差 (344) に一致する (絶対位置まで同一ではない)。
+    expect(coreByPlayer[1][0] - coreByPlayer[0][0]).toBeCloseTo(
+      blocks[1].centerX - blocks[0].centerX,
+      10
+    )
+    versus.destroy()
+
+    // シングルでも同じ: 3 行のコア右端はすべて同一で、ブロック右端
+    // (+160) から同一の補正量だけ内側にある。
+    const single = new ResultInfoDisplay(
+      [{ elapsedMs: 61001, score: 1200, moves: 7 }],
+      layout
+    )
+    const singleDigits = placedOf(single).filter(
+      p => p.kind === 'fallbackDigits'
+    )
+    const singleStrings = single.getRowStrings()[0]
+    const singleCores = singleDigits.map(p => {
+      const text = singleStrings[p.row]
+      const compensation = nixieFilamentCoreRightCompensationPx(
+        text,
+        RESULT_INFO_GLYPH_HEIGHT_PX
+      )
+      const rowWidth = glyphRowWidthPx(text, RESULT_INFO_GLYPH_HEIGHT_PX)
+      return p.obj.x - rowWidth + rowWidth - compensation
+    })
+    expect(singleCores).toHaveLength(3)
+    expect(singleCores[1]).toBeCloseTo(singleCores[0], 10)
+    expect(singleCores[2]).toBeCloseTo(singleCores[0], 10)
+    expect(singleCores[0]).toBeCloseTo(
+      RESULT_INFO_BLOCK_WIDTH_PX / 2 -
+        nixieFilamentCoreRightCompensationPx(
+          '0',
+          RESULT_INFO_GLYPH_HEIGHT_PX
+        ),
+      10
+    )
+    single.destroy()
+  })
+})
+
