@@ -48,8 +48,7 @@ describe('problemPanel (Issue #169)', () => {
 
   it('P175-LIB-02: getVerificationLabel を含むハンドラでも no-DOM 環境では no-op パネルを返す', () => {
     const panel = initProblemPanel({
-      onStartProblemForm: vi.fn(),
-      onStartPaste: vi.fn(),
+      onStartProblem: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
       getVerificationLabel: () => '解あり検証済み',
@@ -85,29 +84,43 @@ describe('problemPanel (Issue #169)', () => {
     expect(toggleLines).toHaveLength(1)
   })
 
-  it('P203-LIB-03 [S]: 表示文言は辞書の panel* キー 6 件から引き、言語変更の再適用ブロックを持つ (Issue #203、#187 のフォーム/貼り付け構成へ追随)', () => {
+  it('P203-LIB-03 [S]: 表示文言は辞書の panel* キー 5 件から引き、言語変更の再適用ブロックを持つ (Issue #203、#267 の単一エディタ構成へ追随)', () => {
     const panelSource = modules['./problemPanel.ts']
     expect(panelSource).toBeDefined()
     for (const call of [
-      "t('panelPastePlaceholder')",
-      "t('panelPasteButton')",
-      "t('panelImportButton')",
+      "t('panelStartButton')",
+      "t('panelJsonPlaceholder')",
       "t('panelSeedPlaceholder')",
       "t('panelCopySeed')",
       "t('panelCopyLink')",
     ]) {
       expect(panelSource).toContain(call)
     }
+    // 旧構成 (貼り付け / 取り込み) のキーは引かない。
+    for (const gone of [
+      "t('panelPasteButton')",
+      "t('panelImportButton')",
+      "t('panelPastePlaceholder')",
+    ]) {
+      expect(panelSource).not.toContain(gone)
+    }
     // パネルはページの寿命の間生き続けるため、言語変更を購読して
-    // その場で文言を差し替えるブロックがある。
+    // その場で文言を差し替えるブロックがある。再適用では開始ボタンと
+    // JSON テキストエリアの placeholder が新しいキーの文言へ差し替わる。
     expect(panelSource).toContain('onLanguageChange(() => {')
+    const langStart = panelSource.indexOf('onLanguageChange(() => {')
+    const langBlock = panelSource.slice(
+      langStart,
+      panelSource.indexOf('})', langStart)
+    )
+    expect(langBlock).toContain("startButton.textContent = t('panelStartButton')")
+    expect(langBlock).toContain("jsonArea.placeholder = t('panelJsonPlaceholder')")
   })
 
   it('P169-LIB-01: DOM の無い環境では setMode / refresh が throw しない no-op パネルを返す', () => {
     expect(typeof document).toBe('undefined')
     const panel = initProblemPanel({
-      onStartProblemForm: vi.fn(),
-      onStartPaste: vi.fn(),
+      onStartProblem: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
     })
@@ -133,20 +146,28 @@ describe('problemPanel の目標表示 (Issue #200)', () => {
     expect(panelSource).toContain('goalLabel.textContent = goal ?? ')
     expect(panelSource).toContain('goalLabel.hidden = goal === null')
     // 目標ラベルはプレイ中セクション (seedBox) にだけ入り、
-    // フォーム / 貼り付けセクション (formBox / pasteBox) には入らない。
+    // 問題開始エディタのセクション (formBox) には入らない。
     expect(panelSource).toContain(
       'seedBox.append(\n    seedLabel,\n    goalLabel,\n    verificationLabel,'
     )
-    expect(panelSource).toContain(
-      'pasteBox.append(pasteArea, pasteStartButton)'
-    )
     expect(panelSource).not.toContain('formBox.append(\n    seedLabel')
+    // formBox へ入るのはエディタの構成要素 (JSON テキストエリア /
+    // エラー行 / 開始ボタン) で、目標ラベルは含まれない。
+    const formStart = panelSource.indexOf('formBox.append(')
+    expect(formStart).toBeGreaterThanOrEqual(0)
+    const formBlock = panelSource.slice(
+      formStart,
+      panelSource.indexOf('\n  )', formStart)
+    )
+    expect(formBlock).toContain('jsonArea')
+    expect(formBlock).toContain('errorLine')
+    expect(formBlock).toContain('startButton')
+    expect(formBlock).not.toContain('goalLabel')
   })
 
   it('P200-LIB-02 [PRES]: getGoalLabel を含むハンドラでも no-DOM 環境では no-op パネルを返す', () => {
     const panel = initProblemPanel({
-      onStartProblemForm: vi.fn(),
-      onStartPaste: vi.fn(),
+      onStartProblem: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
       getGoalLabel: () => '目標：777を作る',
@@ -339,8 +360,7 @@ describe('problemPanel のボタン CSS (Issue #198)', () => {
 describe('problemPanel の no-DOM 契約 (Issue #223)', () => {
   it('P223-LIB-33: DOM の無い環境では getProblemPlayers を含むハンドラでも全メソッド (setMode 全値 / refresh) が no-op で例外を出さない', () => {
     const panel = initProblemPanel({
-      onStartProblemForm: vi.fn(),
-      onStartPaste: vi.fn(),
+      onStartProblem: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
       getProblemPlayers: () => 'versus',
@@ -353,23 +373,19 @@ describe('problemPanel の no-DOM 契約 (Issue #223)', () => {
     }).not.toThrow()
   })
 
-  it('P223-LIB-09 [S]: フォーム型 ProblemFormValues に players キーは無く、開始値オブジェクトにも混ざらない (フォーム型からの人数除去の波及防止)', () => {
+  it('P223-LIB-09 [S]: 旧フォーム型 ProblemFormValues / 旧開始ハンドラ onStartProblemForm / playersSelect はパネルに残っておらず、PROBLEM_FORM_DEFAULTS にも players キーは無い (Issue #267 で型自体を廃止した不在ピン)', () => {
     const panelSource = modules['./problemPanel.ts']
     expect(panelSource).toBeDefined()
-    const typeStart = panelSource.indexOf('export interface ProblemFormValues')
-    expect(typeStart).toBeGreaterThanOrEqual(0)
-    const typeEnd = panelSource.indexOf('}', typeStart)
-    const typeBody = panelSource.slice(typeStart, typeEnd)
-    expect(typeBody).not.toContain('players')
-    // 既定値オブジェクトにも players は無い。
+    expect(panelSource).not.toContain('ProblemFormValues')
+    expect(panelSource).not.toContain('onStartProblemForm')
+    expect(panelSource).not.toContain('playersSelect')
+    // 既定値オブジェクトにも players は無い (人数はフォームの値では
+    // ない、Issue #223)。
     const defaultsStart = panelSource.indexOf('PROBLEM_FORM_DEFAULTS')
     const defaultsEnd = panelSource.indexOf('}', defaultsStart)
     expect(panelSource.slice(defaultsStart, defaultsEnd)).not.toContain(
       'players'
     )
-    // フォーム開始時に組み立てる値オブジェクトにも players は無い。
-    expect(panelSource).not.toContain('players: playersSelect')
-    expect(panelSource).not.toContain('playersSelect')
   })
 })
 
@@ -580,5 +596,121 @@ describe('problemPanel のゲームモード例外 CSS (Issue #252)', () => {
     )
     const refreshBody = mainSource.slice(refreshStart, refreshEnd)
     expect(refreshBody).toContain('problemPanel?.setViewOrientation(layoutMode)')
+  })
+})
+
+describe('problemPanel 単一エディタ化の残骸ガード (Issue #267)', () => {
+  const srcModules = import.meta.glob<string>('../**/*.ts', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  })
+  /** テストファイルを除いた src/ 配下の全ソース。 */
+  const srcSources = Object.fromEntries(
+    Object.entries(srcModules).filter(([path]) => !path.includes('.test.'))
+  )
+
+  /** コメントを除去し文字列リテラルは保持する (main.test.ts の codeOnly と同じ流儀)。 */
+  function codeOnly(source: string): string {
+    let out = ''
+    let i = 0
+    let quote: string | null = null
+    while (i < source.length) {
+      const c = source[i]
+      if (quote !== null) {
+        out += c
+        if (c === '\\') {
+          out += source[i + 1] ?? ''
+          i += 2
+          continue
+        }
+        if (c === quote) quote = null
+        i++
+        continue
+      }
+      if (c === "'" || c === '"' || c === '`') {
+        quote = c
+        out += c
+        i++
+        continue
+      }
+      if (c === '/' && source[i + 1] === '/') {
+        while (i < source.length && source[i] !== '\n') i++
+        continue
+      }
+      if (c === '/' && source[i + 1] === '*') {
+        i += 2
+        while (
+          i < source.length &&
+          !(source[i] === '*' && source[i + 1] === '/')
+        )
+          i++
+        i += 2
+        continue
+      }
+      out += c
+      i++
+    }
+    return out
+  }
+
+  it('P267-SRC-01 [S]: 旧開始経路の識別子・旧辞書キーは非テスト src 全体 (コメント除去後) のどこにも残っておらず、ProblemPanelHandlers の開始ハンドラは onStartProblem 1 つだけ。main.ts には startProblemFromPaste がコメント含め皆無', () => {
+    // スキャンが空転していないこと。
+    expect(Object.keys(srcSources).length).toBeGreaterThan(10)
+    expect(srcSources['../main.ts']).toBeDefined()
+    expect(srcSources['./problemPanel.ts']).toBeDefined()
+    const banned = [
+      'onStartPaste',
+      'onStartProblemForm',
+      'ProblemFormValues',
+      'panelPasteButton',
+      'panelImportButton',
+      'panelPastePlaceholder',
+    ] as const
+    const offenders: string[] = []
+    for (const [path, source] of Object.entries(srcSources)) {
+      const code = codeOnly(source)
+      for (const word of banned) {
+        if (code.includes(word)) offenders.push(`${path}:${word}`)
+      }
+    }
+    expect(offenders).toEqual([])
+    // ハンドラ型が宣言する開始ハンドラは onStartProblem ちょうど 1 つ。
+    const panelSource = srcSources['./problemPanel.ts']
+    const typeStart = panelSource.indexOf(
+      'export interface ProblemPanelHandlers'
+    )
+    expect(typeStart).toBeGreaterThanOrEqual(0)
+    const typeEnd = panelSource.indexOf('\n}', typeStart)
+    const typeBody = panelSource.slice(typeStart, typeEnd)
+    expect(typeBody.match(/onStart\w+/g)).toEqual(['onStartProblem'])
+    // main.ts はコメント含め完全にクリーン (厳密な RAW 不在ピン)。
+    expect(srcSources['../main.ts']).not.toContain('startProblemFromPaste')
+  })
+})
+
+describe('problemPanel のスクロールと無効ボタン CSS (Issue #267)', () => {
+  const css = readFileSync('src/index.css', 'utf8')
+
+  function cssBlock(selector: string): string {
+    const start = css.indexOf(`${selector} {`)
+    expect(start, `selector not found: ${selector}`).toBeGreaterThanOrEqual(0)
+    const open = css.indexOf('{', start)
+    const close = css.indexOf('}', open)
+    return css.slice(open, close + 1)
+  }
+
+  it('P267-CSS-01 [S]: :not(.problem-panel--game) のパネルだけがビューポート内スクロールを持ち、--game には高さ上限も overflow も無く、:disabled ボタンは薄く押せない見た目になる', () => {
+    // 完全なセレクタ文字列で引く (.problem-panel 単体では :not ルールに
+    // 誤マッチするため)。
+    const form = cssBlock('.problem-panel:not(.problem-panel--game)')
+    expect(form).toContain('max-height: calc(100dvh - 52px)')
+    expect(form).toContain('overflow-y: auto')
+    const game = cssBlock('.problem-panel--game')
+    expect(game).not.toContain('max-height')
+    expect(game).not.toContain('overflow')
+    const disabled = cssBlock('.problem-panel__button:disabled')
+    expect(disabled).toContain('opacity')
+    expect(disabled).toContain('cursor: default')
   })
 })

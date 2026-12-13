@@ -1423,13 +1423,16 @@ describe('main.ts 解あり検証の配線 (Issue #175)', () => {
     expect(snippet).toContain(': null')
   })
 
-  it('P175-MN-02 [S]: verifyStartedProblem は 3 つの開始経路から呼ばれ、検証済みでは早期 return し、セッション差し替えをガードする', () => {
-    // 呼び出し側: 取り込み / シード / 問題リンクの 3 経路。
-    expect(mainSource).toContain('verifyStartedProblem(parsed.value)')
+  it('P175-MN-02 [S]: verifyStartedProblem は 2 つの開始経路 (単一エディタの onStartProblem と問題リンク、Issue #267) から呼ばれ、検証済みでは早期 return し、セッション差し替えをガードする', () => {
+    // 呼び出し側: 単一エディタの onStartProblem ハンドラと問題リンクの
+    // 2 経路だけ (旧貼り付け経路の parsed.value 呼び出しは #267 で消滅)。
+    expect(mainSource).not.toContain('verifyStartedProblem(parsed.value)')
     expect(mainSource).toContain('verifyStartedProblem(problem)')
     expect(mainSource).toContain(
       'verifyStartedProblem(problemLink.session.problem)'
     )
+    // 出現は定義 1 + 呼び出し 2 のちょうど 3 回。
+    expect(mainSource.match(/verifyStartedProblem\(/g)).toHaveLength(3)
     const body = functionBody(mainSource, 'function verifyStartedProblem')
     // 検証記録を持つ問題ではソルバーを走らせない。
     expect(body).toContain('if (problem.verification !== undefined) return')
@@ -1693,15 +1696,6 @@ describe('main.ts 静的ガード (Issue #187)', () => {
     throw new Error('unbalanced braces')
   }
 
-  /** initProblemPanel のハンドラオブジェクト内、`from` から `to` までの区間。 */
-  function handlerSlice(from: string, to: string): string {
-    const start = mainSource.indexOf(from)
-    expect(start, `marker not found: ${from}`).toBeGreaterThanOrEqual(0)
-    const end = mainSource.indexOf(to, start)
-    expect(end, `marker not found: ${to}`).toBeGreaterThan(start)
-    return mainSource.slice(start, end)
-  }
-
   it('P187-MN-01: problemPanelModeFor の真理値表 — title+問題段だけ problem、title の他段は非表示、問題セッション中の single/versus だけ game、それ以外は非表示', () => {
     // タイトル画面: 問題段のときだけ 'problem'、メイン段・選択段は
     // 非表示。問題セッションの有無はタイトル画面では結果に影響しない。
@@ -1773,118 +1767,6 @@ describe('main.ts 静的ガード (Issue #187)', () => {
     expect(syncAfter).toBeLessThan(linkAfter)
   })
 
-  it('P187-MN-03 [S]: onStartProblemForm はフォーム指定から URL 形式と等価の問題定義 (version 1 / 5×10 / seed / goal / mode / versus / difficulty / garbage) を構築し、startProblem → verifyStartedProblem の順で開始する。scoreWithinMoves の数値が不正なら開始しない', () => {
-    const formHandler = handlerSlice(
-      'onStartProblemForm: values => {',
-      'onStartPaste: (text: string) => {'
-    )
-    for (const marker of [
-      'version: 1',
-      'cols: 5',
-      'rows: 10',
-      'seed: values.seed',
-      'mode: values.mode',
-      // Issue #223: versus はフォーム値ではなく問題段の人数選択が正本。
-      "versus: titleScene.getProblemPlayers() === 'versus'",
-      'difficulty: values.difficulty',
-      'garbage: values.garbage',
-    ]) {
-      expect(formHandler).toContain(marker)
-    }
-    // scoreWithinMoves の数値ガード (console.error + return) が開始より前。
-    const iGuard = formHandler.indexOf('Number.isSafeInteger(values.goalScore)')
-    const iStart = formHandler.indexOf(
-      'startProblem(sessionFromProblem(problem))'
-    )
-    const iVerify = formHandler.indexOf('verifyStartedProblem(problem)')
-    expect(iGuard).toBeGreaterThanOrEqual(0)
-    expect(formHandler.slice(iGuard, iStart)).toContain('console.error(')
-    expect(formHandler.slice(iGuard, iStart)).toContain('return')
-    expect(iStart).toBeGreaterThan(iGuard)
-    expect(iVerify).toBeGreaterThan(iStart)
-  })
-
-  it('P187-MN-04 [S]: startProblemFromPaste は URL / クエリを parseProblemFromSearch で、JSON を parseProblem で解釈し、どちらも不正なら開始しない', () => {
-    const body = functionBody(
-      mainSource,
-      'function startProblemFromPaste(text: string): void'
-    )
-    // URL / クエリ経路: URL 全体からはクエリを取り出して再利用パーサへ。
-    expect(body).toContain('new URL(trimmed)')
-    const iLink = body.indexOf('parseProblemFromSearch(search)')
-    const iLinkStart = body.indexOf('startProblem(linked.session)')
-    expect(iLink).toBeGreaterThanOrEqual(0)
-    expect(iLinkStart).toBeGreaterThan(iLink)
-    // 不正な問題リンクは console.error で止まり、JSON へ落ちない。
-    const iLinkGuard = body.indexOf('if (!linked.ok)')
-    expect(iLinkGuard).toBeGreaterThan(iLink)
-    expect(body.slice(iLinkGuard, iLinkStart)).toContain('console.error(')
-    expect(body.slice(iLinkGuard, iLinkStart)).toContain('return')
-    // JSON 経路: parseProblem の ok 分岐だけで開始する。
-    const iJson = body.indexOf('const parsed = parseProblem(trimmed)')
-    const iJsonGuard = body.indexOf('if (!parsed.ok)')
-    const iJsonStart = body.indexOf(
-      'startProblem(sessionFromProblem(parsed.value))'
-    )
-    const iJsonVerify = body.indexOf('verifyStartedProblem(parsed.value)')
-    expect(iJson).toBeGreaterThan(iLinkStart)
-    expect(iJsonGuard).toBeGreaterThan(iJson)
-    expect(body.slice(iJsonGuard, iJsonStart)).toContain('console.error(')
-    expect(iJsonStart).toBeGreaterThan(iJsonGuard)
-    expect(iJsonVerify).toBeGreaterThan(iJsonStart)
-  })
-
-  it('P187-MN-06 [S]: startProblemFromPaste の振り分け詳細 — 空欄は即 return、JSON ("{" 始まり) はリンク解釈を経由せず、裸クエリ ("?" 無し・"=" 有り) は "?" を補って解釈し、リンク経路は start → verify → return の順で JSON へ落ちない', () => {
-    const body = functionBody(
-      mainSource,
-      'function startProblemFromPaste(text: string): void'
-    )
-    // 空欄ガードが全解釈より前にある。
-    const iEmpty = body.indexOf('if (trimmed.length === 0) return')
-    const iGate = body.indexOf("if (!trimmed.startsWith('{'))")
-    expect(iEmpty).toBeGreaterThanOrEqual(0)
-    expect(iGate).toBeGreaterThan(iEmpty)
-    // リンク解釈は "{" 始まりでない場合だけ (JSON は直接 parseProblem へ)。
-    const iLink = body.indexOf('parseProblemFromSearch(search)')
-    expect(iLink).toBeGreaterThan(iGate)
-    // URL 全体 → クエリ切り出し、"?" を含む文字列 → そのまま、
-    // 裸クエリ (パラメータ列そのもの) → "?" を補う、の 3 経路。
-    expect(body).toContain('search = new URL(trimmed).search')
-    expect(body).toContain('search = trimmed.slice(q)')
-    expect(body).toContain('search = `?${trimmed}`')
-    // リンク経路: start → verify → return (JSON 経路へは落ちない)。
-    const iLinkStart = body.indexOf('startProblem(linked.session)')
-    const iLinkVerify = body.indexOf(
-      'verifyStartedProblem(linked.session.problem)'
-    )
-    const iJson = body.indexOf('const parsed = parseProblem(trimmed)')
-    expect(iLinkStart).toBeGreaterThan(iLink)
-    expect(iLinkVerify).toBeGreaterThan(iLinkStart)
-    expect(body.slice(iLinkVerify, iJson)).toContain('return')
-    // JSON 経路の不正ガードは console.error + return で開始へ進まない。
-    const iJsonGuard = body.indexOf('if (!parsed.ok)')
-    const iJsonStart = body.indexOf(
-      'startProblem(sessionFromProblem(parsed.value))'
-    )
-    expect(body.slice(iJsonGuard, iJsonStart)).toContain('console.error(')
-    expect(body.slice(iJsonGuard, iJsonStart)).toContain('return')
-  })
-
-  it('P187-MN-07 [S]: onStartProblemForm の目標構築 — scoreWithinMoves は targetScore / maxMoves を載せ、それ以外の目標は { type } のみ、id は problem-<seed>', () => {
-    const formHandler = handlerSlice(
-      'onStartProblemForm: values => {',
-      'onStartPaste: (text: string) => {'
-    )
-    expect(formHandler).toContain('id: `problem-${values.seed}`')
-    const iScoreType = formHandler.indexOf("type: 'scoreWithinMoves'")
-    expect(iScoreType).toBeGreaterThanOrEqual(0)
-    expect(formHandler).toContain('targetScore: values.goalScore')
-    expect(formHandler).toContain('maxMoves: values.goalMoves')
-    // make777 / clearTargets は数値を持たない { type } 形 (else 分岐)。
-    const iElseGoal = formHandler.indexOf('goal = { type: values.goal }')
-    expect(iElseGoal).toBeGreaterThan(iScoreType)
-  })
-
   it('P187-MN-08 [S]: 廃止した旧設計の識別子は src 全体 (非テスト) のどこにも残っていない — TitleStartKind / TITLE_START_KIND / setup-seed / setup-text', () => {
     const offenders: string[] = []
     for (const [path, source] of Object.entries(sources)) {
@@ -1912,6 +1794,39 @@ describe('main.ts 静的ガード (Issue #187)', () => {
     expect(iStrip).toBeGreaterThanOrEqual(0)
     expect(iStart).toBeGreaterThan(iStrip)
     expect(iVerify).toBeGreaterThan(iStart)
+  })
+})
+
+describe('main.ts 静的ガード (Issue #267: 単一エディタ開始)', () => {
+  function handlerSlice(from: string, to: string): string {
+    const start = mainSource.indexOf(from)
+    expect(start, `marker not found: ${from}`).toBeGreaterThanOrEqual(0)
+    const end = mainSource.indexOf(to, start)
+    expect(end, `marker not found: ${to}`).toBeGreaterThan(start)
+    return mainSource.slice(start, end)
+  }
+
+  it('P267-MN-01 [S]: initProblemPanel へ渡す開始ハンドラは onStartProblem 1 つだけで、その本体は startProblem(sessionFromProblem(problem)) → verifyStartedProblem(problem) の順に呼び、getProblemPlayers も従来通り渡す', () => {
+    // 初期化オブジェクト全体に開始ハンドラは onStartProblem ちょうど 1 つ
+    // (旧 onStartProblemForm / onStartPaste は存在しない)。
+    const initStart = mainSource.indexOf('problemPanel = initProblemPanel({')
+    expect(initStart).toBeGreaterThanOrEqual(0)
+    const initEnd = mainSource.indexOf('syncProblemPanelMode()', initStart)
+    const initBlock = mainSource.slice(initStart, initEnd)
+    expect(initBlock.match(/onStart\w+:/g)).toEqual(['onStartProblem:'])
+    // 本体: セッション構築 → 開始 → 検証の順 (P175-MN-02 の呼び出し側)。
+    const handler = handlerSlice(
+      'onStartProblem: problem => {',
+      'getShareUrl: () =>'
+    )
+    const iStart = handler.indexOf('startProblem(sessionFromProblem(problem))')
+    const iVerify = handler.indexOf('verifyStartedProblem(problem)')
+    expect(iStart).toBeGreaterThanOrEqual(0)
+    expect(iVerify).toBeGreaterThan(iStart)
+    // 人数の正本 (入場時の versus 初期化) は従来通り TitleScene から渡る。
+    expect(initBlock).toContain(
+      'getProblemPlayers: () => titleScene.getProblemPlayers()'
+    )
   })
 })
 
@@ -1969,21 +1884,11 @@ describe('main.ts 静的ガード (Issue #195: 棋譜エクスポートは YAML 
  *
  * DT-1 の第 4 引数 phase は既存 P187-MN-01 (3 引数呼び出し = 既定値の行)
  * では踏めていない行であり、ここで players / 未知値 / 既定値を固定する。
- * 人数伝播 (DT-3) と貼り付け異常系は bootstrap() のクロージャ内でしか
- * 成立しないため、既存 P187-MN-* と同じ流儀の静的ガード [S] で固定する:
- * フォーム開始は TitleScene の人数選択が正本であり、貼り付け開始は
- * 貼られた指定だけから決まり人数選択を一切参照しない、という非対称性が
- * DT-3 の要である。
+ * 人数伝播 (旧 DT-3) の静的ガードは Issue #267 の単一エディタ化で
+ * 開始経路自体が消えたため削除し、その実質はパネル側の DOM テスト
+ * (P267-PNL-14 / 15 / 16) が振る舞いで固定する。
  */
 describe('main.ts 静的ガード (Issue #223: フェーズ条件と人数伝播)', () => {
-  function handlerSlice223(from: string, to: string): string {
-    const start = mainSource.indexOf(from)
-    expect(start, `marker not found: ${from}`).toBeGreaterThanOrEqual(0)
-    const end = mainSource.indexOf(to, start)
-    expect(end, `marker not found: ${to}`).toBeGreaterThan(start)
-    return mainSource.slice(start, end)
-  }
-
   it('P223-MN-01: problemPanelModeFor は title+問題段でも players フェーズでは session 有無によらず null (パネル隠蔽、DT-1 行3)', () => {
     for (const hasSession of [false, true]) {
       expect(
@@ -2022,59 +1927,5 @@ describe('main.ts 静的ガード (Issue #223: フェーズ条件と人数伝播
     expect(codeOnly(mainSource)).toContain(
       'getProblemPlayers: () => titleScene.getProblemPlayers()'
     )
-  })
-
-  it('P223-MN-11 [S]: フォーム開始の versus は TitleScene の人数選択 (getProblemPlayers) が正本で、フォーム値 values.players は参照しない (DT-3 フォーム経路)', () => {
-    const formHandler = handlerSlice223(
-      'onStartProblemForm: values => {',
-      'onStartPaste: (text: string) => {'
-    )
-    expect(formHandler).toContain(
-      "versus: titleScene.getProblemPlayers() === 'versus'"
-    )
-    expect(formHandler).not.toContain('values.players')
-  })
-
-  it('P223-MN-12 [S]: 貼り付け開始 (JSON 経路) は解釈結果 parsed.value だけから開始し、人数選択 getProblemPlayers を参照しない (貼り付け優先、DT-3)', () => {
-    const body = functionBody(
-      mainSource,
-      'function startProblemFromPaste(text: string): void'
-    )
-    expect(body).toContain('startProblem(sessionFromProblem(parsed.value))')
-    expect(body).toContain('verifyStartedProblem(parsed.value)')
-    expect(body).not.toContain('getProblemPlayers')
-  })
-
-  it('P223-MN-13 [S]: 貼り付け開始 (リンク経路) は解釈結果 linked.session だけから開始し、人数選択 getProblemPlayers を参照しない (貼り付け優先、DT-3)', () => {
-    const body = functionBody(
-      mainSource,
-      'function startProblemFromPaste(text: string): void'
-    )
-    expect(body).toContain('parseProblemFromSearch(search)')
-    expect(body).toContain('startProblem(linked.session)')
-    expect(body).not.toContain('getProblemPlayers')
-  })
-
-  it('P223-MN-32 [S]: 不正な貼り付けでは開始へ進まず (両経路とも console.error + return が開始より前)、貼り付け処理はタイトルの段・フェーズ・人数に触れない', () => {
-    const body = functionBody(
-      mainSource,
-      'function startProblemFromPaste(text: string): void'
-    )
-    const iLinkGuard = body.indexOf('if (!linked.ok)')
-    const iLinkStart = body.indexOf('startProblem(linked.session)')
-    expect(iLinkGuard).toBeGreaterThanOrEqual(0)
-    expect(body.slice(iLinkGuard, iLinkStart)).toContain('console.error(')
-    expect(body.slice(iLinkGuard, iLinkStart)).toContain('return')
-    const iJsonGuard = body.indexOf('if (!parsed.ok)')
-    const iJsonStart = body.indexOf(
-      'startProblem(sessionFromProblem(parsed.value))'
-    )
-    expect(iJsonGuard).toBeGreaterThanOrEqual(0)
-    expect(body.slice(iJsonGuard, iJsonStart)).toContain('console.error(')
-    expect(body.slice(iJsonGuard, iJsonStart)).toContain('return')
-    // 開始の成否によらず、貼り付け処理自体はタイトル側の状態
-    // (段 / フェーズ / 人数 / パネルモード) を書き換えない。
-    expect(body).not.toContain('titleScene')
-    expect(body).not.toContain('setMode(')
   })
 })
