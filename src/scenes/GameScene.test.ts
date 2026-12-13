@@ -163,7 +163,7 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     }
   })
 
-  it('QA109-43: landscape では帯フィットで実効高さが帯と一致し、portrait では等倍のまま', () => {
+  it('QA109-43: landscape でも portrait でも帯フィットは等倍 (Issue #241 で自然高さが帯に収まる) で、寸法は自然寸法のまま', () => {
     scene = new GameScene(null)
     const display = scoreDisplayOf(scene)
     const naturalHeight = nixieUnitLayout(1, 'full').height
@@ -175,16 +175,19 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
       landscape.boardY
     )
     const band = landscape.boardY - SCORE_TOP_PX
-    // スケールは帯 / 自然高さ (実定数からの式で固定する)。
-    expect(display.scale.x).toBeCloseTo(band / naturalHeight, 10)
-    expect(display.scale.y).toBeCloseTo(band / naturalHeight, 10)
-    // 実効高さは帯で頭打ちになり、下端は盤面上端にちょうど一致する。
-    expect(display.unitHeight).toBeCloseTo(band, 6)
-    expect(landscape.boardY + display.y + display.unitHeight).toBeCloseTo(
-      landscape.boardY,
-      6
+    // Issue #241 で台座が無くなり自然高さ (71) が帯 (≈95.8) に
+    // 収まるため、landscape でもスケールは 1 (旧値は帯 / 自然高さ
+    // ≈0.929 で、実効高さは帯と一致していた)。
+    expect(naturalHeight).toBeCloseTo(71, 10)
+    expect(band).toBeGreaterThan(naturalHeight)
+    expect(display.scale.x).toBe(1)
+    expect(display.scale.y).toBe(1)
+    // 実効高さは自然高さのままで、下端は盤面上端より上に収まる。
+    expect(display.unitHeight).toBeCloseTo(naturalHeight, 10)
+    expect(landscape.boardY + display.y + display.unitHeight).toBeLessThan(
+      landscape.boardY
     )
-    // 右端は縮小後もビュー右端 − SCORE_RIGHT_CLEARANCE_PX のまま。
+    // 右端は等倍でもビュー右端 − SCORE_RIGHT_CLEARANCE_PX のまま。
     expect(display.x + display.unitWidth + landscape.boardX).toBeCloseTo(
       landscape.viewW - SCORE_RIGHT_CLEARANCE_PX,
       10
@@ -192,7 +195,7 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
 
     const portrait = singleLayout('portrait', 240, 480)
     scene.layoutScoreDisplay(portrait.viewW, portrait.boardX, portrait.boardY)
-    // portrait は帯が十分に広いため等倍に戻り、寸法は自然寸法のまま。
+    // portrait も帯が十分に広いため等倍で、寸法は自然寸法のまま。
     expect(display.scale.x).toBe(1)
     expect(display.unitHeight).toBeCloseTo(naturalHeight, 10)
     expect(portrait.boardY + display.y + display.unitHeight).toBeLessThan(

@@ -33,9 +33,6 @@ import {
   NIXIE_FLICKER_SECONDARY_RATE_RATIO,
   NIXIE_FLICKER_SECONDARY_WEIGHT,
   NIXIE_GLYPH_ASPECT,
-  NIXIE_SHADOW_FEATHER_RATIO,
-  NIXIE_SHADOW_MARGIN_RATIO,
-  NIXIE_SHADOW_PEAK_ALPHA,
   deltaAfterGain,
   deltaAlphaAt,
   formatDeltaDigits,
@@ -46,15 +43,14 @@ import {
   nixieDigitStrengthMatrix,
   nixieFlickerAt,
   nixieRowWidthPx,
-  nixieShadowRect,
   nixieUnitLayout,
   SCORE_DIGIT_COUNT,
   scoreGainForClear,
   TIME_MILLISECONDS_DIGIT_COUNT,
   TIME_SECONDS_DIGIT_COUNT,
-  type NixieUnitLayout,
   type ScoreDelta,
 } from './scoreDisplay'
+import * as scoreDisplayModule from './scoreDisplay'
 
 describe('formatScoreDigits (Issue #109)', () => {
   it('NX-01: 0 埋めで 6 桁に揃える', () => {
@@ -309,11 +305,14 @@ describe('nixieUnitLayout (Issue #109)', () => {
     expect(bottomRowWidth).toBeGreaterThan(scoreRowWidth)
     expect(layout.width).toBeCloseTo(bottomRowWidth + 16, 10)
     expect(layout.scoreRow).not.toBeNull()
-    // 台座は小表示行の下端に食い込み、ユニット下端 = 台座下端。
-    expect(layout.base.y).toBeLessThan(
-      layout.smallRow.y + layout.smallRow.height
+    // 台座は無い (Issue #241): レイアウトに台座の矩形は無く、
+    // ユニット下端 = 小表示行の下端。
+    expect(layout).not.toHaveProperty('base')
+    expect(layout.height).toBeCloseTo(
+      layout.smallRow.y + layout.smallRow.height,
+      10
     )
-    expect(layout.height).toBeCloseTo(layout.base.y + layout.base.height, 10)
+    expect(layout.height).toBeCloseTo(71, 10)
   })
 
   it('NX-18: score モードは full より幅が狭くならない (スコア行が同じ)', () => {
@@ -419,16 +418,18 @@ describe('formatMovesDigits (Issue #176)', () => {
 })
 
 describe('nixieUnitLayout の手数行と絶対寸法 (Issue #176)', () => {
-  it('M176-NX-06: ユニットの外形寸法は #176 以前の絶対値のまま (ゴールデン)', () => {
-    // 2026-12-12 に実測した絶対値。手数は既存の空きへ置くため、
-    // ユニットの幅・高さはどのモード・scale でも変わらない。
+  it('M176-NX-06: ユニットの外形寸法のゴールデン (幅は従来通り、高さは Issue #241 で小表示行の下端まで)', () => {
+    // 幅は 2026-12-12 に実測した絶対値のまま (手数は既存の空きへ
+    // 置くため変わらない)。高さは Issue #241 の台座撤去で
+    // 小表示行の下端までになった: full / score は 71·scale、
+    // time は 26·scale。
     const golden: [number, 'full' | 'score' | 'time', number, number][] = [
-      [1, 'full', 242.02666666666664, 103.07104166666666],
-      [1, 'score', 192, 94.375],
-      [1, 'time', 129.22666666666666, 38.463229166666665],
-      [0.62, 'score', 119.03999999999999, 58.5125],
-      [0.8, 'time', 103.38133333333333, 30.770583333333335],
-      [0.5, 'full', 121.01333333333332, 51.53552083333333],
+      [1, 'full', 242.02666666666664, 71],
+      [1, 'score', 192, 71],
+      [1, 'time', 129.22666666666666, 26],
+      [0.62, 'score', 119.03999999999999, 44.02],
+      [0.8, 'time', 103.38133333333333, 20.8],
+      [0.5, 'full', 121.01333333333332, 35.5],
     ]
     for (const [scale, mode, width, height] of golden) {
       const layout = nixieUnitLayout(scale, mode)
@@ -514,55 +515,39 @@ describe('質感パラメータと純粋関数 (Issue #177)', () => {
     expect(nixieDigitStrengthMatrix()[0]).toBe(c)
   })
 
-  it('NX-28: 影のパラメータは peak alpha 0.5 (0,1 の内側)、margin 比率 0.18、feather 比率 0.38 (0, 0.5 の内側)', () => {
-    expect(NIXIE_SHADOW_PEAK_ALPHA).toBe(0.5)
-    expect(NIXIE_SHADOW_PEAK_ALPHA).toBeGreaterThan(0)
-    expect(NIXIE_SHADOW_PEAK_ALPHA).toBeLessThan(1)
-    expect(NIXIE_SHADOW_MARGIN_RATIO).toBe(0.18)
-    expect(NIXIE_SHADOW_MARGIN_RATIO).toBeGreaterThan(0)
-    expect(NIXIE_SHADOW_FEATHER_RATIO).toBe(0.38)
-    expect(NIXIE_SHADOW_FEATHER_RATIO).toBeGreaterThan(0)
-    expect(NIXIE_SHADOW_FEATHER_RATIO).toBeLessThan(0.5)
+  it('NX-28: 影のパラメータ・矩形関数は export されておらず、レイアウトに台座も無い (Issue #241 で撤去)', () => {
+    // ユニット背後の影 (Issue #177) と台座は Issue #241 で撤去した。
+    // 影まわりの定数・関数がモジュールに残っていないことを固定する。
+    for (const name of [
+      'NIXIE_SHADOW_PEAK_ALPHA',
+      'NIXIE_SHADOW_MARGIN_RATIO',
+      'NIXIE_SHADOW_FEATHER_RATIO',
+      'NIXIE_BASE_HEIGHT_RATIO',
+      'NIXIE_BASE_OVERLAP_PX',
+      'nixieShadowRect',
+      'NixieShadowRect',
+    ]) {
+      expect(scoreDisplayModule).not.toHaveProperty(name)
+    }
+    for (const mode of ['full', 'score', 'time'] as const) {
+      expect(nixieUnitLayout(1, mode)).not.toHaveProperty('base')
+    }
   })
 
-  it('NX-29: 影の矩形はユニットを全方向へ高さ×0.18 広げ、scale に線形、高さ 0 では退化しても壊れない', () => {
-    for (const scale of [0.62, 0.8, 1]) {
-      const layout = nixieUnitLayout(scale, 'full')
-      const rect = nixieShadowRect(layout)
-      const margin = layout.height * NIXIE_SHADOW_MARGIN_RATIO
-      expect(rect.x).toBe(-layout.height * NIXIE_SHADOW_MARGIN_RATIO)
-      expect(rect.y).toBe(-layout.height * NIXIE_SHADOW_MARGIN_RATIO)
-      expect(rect.x).toBe(rect.y)
-      expect(rect.width).toBeCloseTo(layout.width + margin * 2, 10)
-      expect(rect.height).toBeCloseTo(layout.height + margin * 2, 10)
+  it('NX-29: ユニット高さは全モード・全 scale で小表示行の下端ちょうど (full / score は 71·scale、time は 26·scale、Issue #241)', () => {
+    for (const scale of [0.5, 0.62, 0.8, 1]) {
+      for (const mode of ['full', 'score', 'time'] as const) {
+        const layout = nixieUnitLayout(scale, mode)
+        expect(layout.height).toBeCloseTo(
+          layout.smallRow.y + layout.smallRow.height,
+          10
+        )
+        expect(layout.height).toBeCloseTo(
+          (mode === 'time' ? 26 : 71) * scale,
+          10
+        )
+      }
     }
-    // 線形性: scale を掛けると影の margin も同率で伸縮する。
-    const m1 = -nixieShadowRect(nixieUnitLayout(1, 'full')).x
-    const m062 = -nixieShadowRect(nixieUnitLayout(0.62, 'full')).x
-    const m08 = -nixieShadowRect(nixieUnitLayout(0.8, 'full')).x
-    expect(m062).toBeCloseTo(m1 * 0.62, 10)
-    expect(m08).toBeCloseTo(m1 * 0.8, 10)
-    // 退化したレイアウト (高さ 0): margin は 0 で、NaN や負寸法にならない。
-    const degenerate: NixieUnitLayout = {
-      width: 10,
-      height: 0,
-      padX: 0,
-      scoreRow: null,
-      smallRow: { y: 0, height: 0 },
-      base: { y: 0, height: 0 },
-      movesRow: null,
-      movesAvailableWidth: null,
-    }
-    const rect = nixieShadowRect(degenerate)
-    expect(rect.x).toBeCloseTo(0, 12)
-    expect(rect.y).toBeCloseTo(0, 12)
-    expect(rect.width).toBe(10)
-    expect(rect.height).toBe(0)
-    for (const v of [rect.x, rect.y, rect.width, rect.height]) {
-      expect(Number.isFinite(v)).toBe(true)
-    }
-    expect(rect.width).toBeGreaterThanOrEqual(0)
-    expect(rect.height).toBeGreaterThanOrEqual(0)
   })
 
   it('NX-30: 明滅倍率は密な掃引でも常に 1 ± 0.02 の範囲に収まる', () => {

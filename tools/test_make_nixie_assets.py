@@ -13,7 +13,8 @@ What is pinned here: glyph_canvas scales the cropped tube to fit the
 shared 96x144 canvas preserving aspect ratio and centres it, so a
 solid-white input's opaque content bbox is exactly the scaled size at
 the centred offset (wide input letterboxed vertically, tall input
-letterboxed horizontally).
+letterboxed horizontally). Legacy mode is also pinned (Issue #241):
+it takes 3 positional args and never writes nixie-base.png.
 """
 
 import importlib.util
@@ -21,7 +22,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 TOOLS_DIR = Path(__file__).resolve().parent
 ASSETS_DIR = TOOLS_DIR.parent / "src" / "assets"
@@ -104,6 +105,70 @@ class DeriveDot(unittest.TestCase):
             Image.new("RGBA", (96, 144), (0, 0, 0, 255)).save(bad)
             with self.assertRaises(SystemExit):
                 gen.derive_dot(bad, Path(tmp) / "out")
+
+
+def _sheet(tube_count: int) -> Image.Image:
+    """Black sheet with `tube_count` solid-white tubes in a row."""
+    tube_w, gap, height = 100, 40, 200
+    width = tube_count * tube_w + (tube_count - 1) * gap
+    im = Image.new("RGB", (width, height), (0, 0, 0))
+    draw = ImageDraw.Draw(im)
+    for i in range(tube_count):
+        x0 = i * (tube_w + gap)
+        draw.rectangle([x0, 20, x0 + tube_w - 1, 179], fill=(255, 255, 255))
+    return im
+
+
+class LegacyMode(unittest.TestCase):
+    """Legacy mode (Issue #241): takes exactly 3 positional args
+    (DIGITS_RAW SYMBOLS_RAW OUT_DIR) and writes glyphs only — the
+    base image (BASE_RAW / nixie-base.png) was removed."""
+
+    def _run_legacy(self, tmp: str) -> Path:
+        digits = Path(tmp) / "digits.png"
+        symbols = Path(tmp) / "symbols.png"
+        _sheet(10).save(digits)
+        _sheet(2).save(symbols)
+        out_dir = Path(tmp) / "out"
+        rc = gen.main(
+            ["make-nixie-assets.py", str(digits), str(symbols), str(out_dir)]
+        )
+        self.assertEqual(rc, 0)
+        return out_dir
+
+    def test_legacy_mode_writes_glyphs_only_and_no_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = self._run_legacy(tmp)
+            names = sorted(p.name for p in out_dir.iterdir())
+            expected = sorted(
+                [f"nixie-digit-{d}.png" for d in range(10)]
+                + ["nixie-plus.png", "nixie-colon.png"]
+            )
+            self.assertEqual(names, expected)
+            self.assertFalse((out_dir / "nixie-base.png").exists())
+
+    def test_legacy_mode_rejects_the_old_four_arg_form(self):
+        # The pre-#241 form (DIGITS_RAW SYMBOLS_RAW BASE_RAW OUT_DIR)
+        # is no longer accepted: main returns 2 and writes nothing.
+        with tempfile.TemporaryDirectory() as tmp:
+            digits = Path(tmp) / "digits.png"
+            symbols = Path(tmp) / "symbols.png"
+            base = Path(tmp) / "base.png"
+            _sheet(10).save(digits)
+            _sheet(2).save(symbols)
+            _sheet(1).save(base)
+            out_dir = Path(tmp) / "out"
+            rc = gen.main(
+                [
+                    "make-nixie-assets.py",
+                    str(digits),
+                    str(symbols),
+                    str(base),
+                    str(out_dir),
+                ]
+            )
+            self.assertEqual(rc, 2)
+            self.assertFalse(out_dir.exists())
 
 
 if __name__ == "__main__":
