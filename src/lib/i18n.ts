@@ -19,6 +19,10 @@
  * ラベルと値の区切りは全画面でコロン 1 種に統一し、ja は全角「：」、
  * en は半角 ": " とする (サウンド行・目標表示が対象。タイトル選択段の
  * モード / 難易度は従来から全角で、この規約に一致していた)。
+ *
+ * 英語のラベル / 操作要素 / 見出しは全て大文字で統一する
+ * (Issue #284)。散文 (入力欄のプレースホルダ、エラー文、説明文)
+ * は文頭大文字の通常表記のままにする。
  */
 import { getLanguage, type Language } from './language'
 
@@ -87,20 +91,20 @@ const en: Record<StringKey, string> = {
   resultMoves: '{moves} MOVES',
   kifuRow: 'KIFU',
   replayRow: 'REPLAY PLAYBACK',
-  goalMake777: 'Goal: make a 777',
-  goalClearTargets: 'Goal: clear all 7s',
-  goalScoreWithinMoves: 'Goal: score {targetScore} within {maxMoves} moves',
+  goalMake777: 'GOAL: MAKE A 777',
+  goalClearTargets: 'GOAL: CLEAR ALL 7S',
+  goalScoreWithinMoves: 'GOAL: SCORE {targetScore} WITHIN {maxMoves} MOVES',
   verifiedLabel: 'SOLUTION VERIFIED',
   replayToTitle: 'BACK TO TITLE',
   replayPrev: 'PREV',
   replayNext: 'NEXT',
   replayPause: 'PAUSE',
   replayResume: 'RESUME',
-  panelStartButton: 'Start',
+  panelStartButton: 'START',
   panelSeedPlaceholder: 'Seed',
   panelJsonPlaceholder: 'Enter problem JSON or a problem URL',
-  panelCopySeed: 'Copy seed',
-  panelCopyLink: 'Copy link',
+  panelCopySeed: 'COPY SEED',
+  panelCopyLink: 'COPY LINK',
 }
 
 /** 言語ごとの文字列辞書。 */

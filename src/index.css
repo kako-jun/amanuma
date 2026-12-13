@@ -316,7 +316,7 @@ body {
      portrait のゲームモードだけシード / 目標行も 11px へ縮める。
      目標行は幅キャップが無く (レビュー M1)、スコア目標
      (「目標: {maxMoves}手以内に{targetScore}点」/ EN
-     "Goal: score {targetScore} within {maxMoves} moves") のような
+     "GOAL: SCORE {targetScore} WITHIN {maxMoves} MOVES") のような
      長い目標文では行自体が横に広がり、パネル全体を押し広げて
      全行の左端が盤面へ入っていた。そのため portrait ではパネル
      自体に max-width 96px (= 使える幅いっぱい) を付け、目標行は
