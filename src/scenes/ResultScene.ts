@@ -144,6 +144,13 @@ export function resultRowTextAlpha(
 interface ActionRow {
   key: 'restart' | 'title'
   text: Text
+  /**
+   * ポインタが行の上にあるか (Issue #226 レビューで復元)。
+   * 入力状態によらず pointerover / pointerout で追跡する。猶予中は
+   * 見た目 (スタイル・alpha) を一切変えないが、反転時にこの状態を
+   * 見て hover 表示を即座に反映する (猶予前 #226 以前の挙動との parity)。
+   */
+  hovered: boolean
 }
 
 /**
@@ -160,6 +167,8 @@ const resultClickableHoverStyle = clickableHoverTextStyle(16)
 interface KifuRow {
   action: 'yaml' | 'replay'
   text: Text
+  /** ポインタが行の上にあるか ({@link ActionRow.hovered} と同じ規律)。 */
+  hovered: boolean
 }
 
 function headlineText(kind: ResultKind): string {
@@ -428,16 +437,21 @@ export class ResultScene extends Container {
       // カーソルも入力状態に合わせる (Issue #197): 猶予中は 'default'、
       // 有効化後は 'pointer' (`update()` の反転でも切り替える)。
       rowText.cursor = this.inputActive ? 'pointer' : 'default'
-      // hover のグロー強化 (Issue #198) は入力が有効なときだけ効かせる
-      // (Issue #197: 猶予中は hover してもハイライトしない、アクション行と
-      // 同じ規律)。alpha の戻し先も入力状態に合わせる (有効時
-      // `KIFU_ROW_ALPHA`、猶予中は無効表示)。
+      // hover のグロー強化 (Issue #198) は入力が有効なときだけ見た目に
+      // 効かせる (Issue #197: 猶予中は hover してもハイライトしない、
+      // アクション行と同じ規律)。ただし hover 状態そのものは入力状態に
+      // よらず追跡し、反転時にポインタが残っていれば hover 表示を即座に
+      // 反映する (Issue #226 レビュー)。alpha の戻し先も入力状態に
+      // 合わせる (有効時 `KIFU_ROW_ALPHA`、猶予中は無効表示)。
+      const entry: KifuRow = { action: def.action, text: rowText, hovered: false }
       rowText.on('pointerover', () => {
+        entry.hovered = true
         if (!this.inputActive) return
         rowText.style = resultClickableHoverStyle
         rowText.alpha = 1
       })
       rowText.on('pointerout', () => {
+        entry.hovered = false
         rowText.style = resultClickableStyle
         rowText.alpha = resultRowTextAlpha(this.inputActive, true)
       })
@@ -450,7 +464,7 @@ export class ResultScene extends Container {
         this.soundManager?.playSfx('ui-select')
         cb()
       })
-      this.kifuRows.push({ action: def.action, text: rowText })
+      this.kifuRows.push(entry)
       this.addChild(rowText)
     }
   }
@@ -485,7 +499,7 @@ export class ResultScene extends Container {
     }
     if (this.scoreText) this.scoreText.y = layout.scoreY
     // 操作行は全行 (もう一度 → タイトルへ → 棋譜 → リプレイ) が
-    // 1 つの枠なし縦スタック (Issue #226): 右端 = buttonsRightX、
+    // 1 つの枠なし縦スタック (Issue #226): 右端 = rowsRightX、
     // 最下行の下端 = rowsBottomY (行数によらず固定、Issue #224 の
     // 不変条件)。各行の中心は resultRowCenterY が最下行から逆算する。
     const rows: Text[] = [
@@ -493,7 +507,7 @@ export class ResultScene extends Container {
       ...this.kifuRows.map(r => r.text),
     ]
     for (let i = 0; i < rows.length; i++) {
-      rows[i].x = layout.buttonsRightX
+      rows[i].x = layout.rowsRightX
       rows[i].y = resultRowCenterY(layout, i, rows.length)
     }
   }
@@ -519,13 +533,29 @@ export class ResultScene extends Container {
     if (this.inputActive) return
     if (this.isInInputGracePeriod()) return
     this.inputActive = true
+    // 反転の反映 (Issue #226 レビュー): 猶予中にポインタが乗ったままの
+    // 行は hover 表示 (hover スタイル + alpha 1) で、それ以外は通常表示
+    // (base スタイル + 静止時 alpha) で描き直す。アクション行・棋譜行で
+    // 均一に扱う。
     for (const row of this.actionRows) {
       row.text.cursor = 'pointer'
-      row.text.alpha = resultRowTextAlpha(true, false)
+      if (row.hovered) {
+        row.text.style = resultClickableHoverStyle
+        row.text.alpha = 1
+      } else {
+        row.text.style = resultClickableStyle
+        row.text.alpha = resultRowTextAlpha(true, false)
+      }
     }
     for (const row of this.kifuRows) {
-      row.text.alpha = resultRowTextAlpha(true, true)
       row.text.cursor = 'pointer'
+      if (row.hovered) {
+        row.text.style = resultClickableHoverStyle
+        row.text.alpha = 1
+      } else {
+        row.text.style = resultClickableStyle
+        row.text.alpha = resultRowTextAlpha(true, true)
+      }
     }
   }
 
@@ -589,18 +619,22 @@ export class ResultScene extends Container {
     // 有効化後は 'pointer' (`update()` の反転でも切り替える)。
     text.cursor = this.inputActive ? 'pointer' : 'default'
 
-    const entry: ActionRow = { key, text }
+    const entry: ActionRow = { key, text, hovered: false }
     this.actionRows.push(entry)
     this.addChild(text)
 
-    // hover のグロー強化は入力が有効なときだけ (Issue #197 の規律、
-    // 棋譜行と同じ)。alpha の戻し先は入力状態に従う。
+    // hover のグロー強化は入力が有効なときだけ見た目に効かせる
+    // (Issue #197 の規律、棋譜行と同じ)。hover 状態そのものは入力状態に
+    // よらず追跡し、反転時にポインタが残っていれば hover 表示を即座に
+    // 反映する (Issue #226 レビュー)。alpha の戻し先は入力状態に従う。
     text.on('pointerover', () => {
+      entry.hovered = true
       if (!this.inputActive) return
       text.style = resultClickableHoverStyle
       text.alpha = 1
     })
     text.on('pointerout', () => {
+      entry.hovered = false
       text.style = resultClickableStyle
       text.alpha = resultRowTextAlpha(this.inputActive, false)
     })

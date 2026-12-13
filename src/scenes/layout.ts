@@ -931,7 +931,7 @@ export interface ResultLayout {
   /** 操作行の行ピッチ [px] (= 各行のタップ判定の高さ、{@link RESULT_ROW_PITCH_PX})。 */
   rowPitchPx: number
   /** 操作行グループの右端 x (Issue #224)。 */
-  buttonsRightX: number
+  rowsRightX: number
 }
 
 /**
@@ -952,7 +952,7 @@ export function resultLayout(mode: LayoutMode): ResultLayout {
     scoreY: mode === 'portrait' ? -180 : -40,
     rowsBottomY: viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX,
     rowPitchPx: RESULT_ROW_PITCH_PX,
-    buttonsRightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
+    rowsRightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
   }
 }
 

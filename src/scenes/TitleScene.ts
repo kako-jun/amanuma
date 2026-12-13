@@ -247,6 +247,18 @@ const SETUP_MODE_LABEL_LEFT_X = -110
  */
 const SETUP_DIFFICULTY_LABEL_LEFT_X = -90
 
+/**
+ * 選択段の行バンド幅 [px] (タップ判定の幅、従来値)。
+ *
+ * 行バンドの右端は `layout.setupRightX` に揃い、ノード原点はバンド
+ * 中心に置く。「はじめる」の右寄せオフセット・判定矩形の左端・
+ * `applyLayout` のノード x はすべてこの幅 (とその半幅) から導く
+ * ことで、3 箇所の暗黙の連動を 1 定数に集約する (Issue #226 レビュー)。
+ */
+export const SETUP_ROW_BAND_WIDTH_PX = 360
+/** 行バンドの半幅 [px] (ノード原点 = バンド中心からのオフセット)。 */
+const SETUP_ROW_BAND_HALF_WIDTH_PX = SETUP_ROW_BAND_WIDTH_PX / 2
+
 /** 画像行の通常時 tint (等倍 = 画像そのまま)。 */
 const MENU_TINT_NORMAL = 0xffffff
 /** 画像行の hover 時 tint: 淡いシアンへ寄せる (ヘッダコメント参照)。 */
@@ -504,8 +516,9 @@ export class TitleScene extends Container {
       this.placeMenuImageEntry(entry, layout)
     }
     // 選択段の行は Issue #224 で右下へ移った: 行バンド (ヒット幅
-    // 360px) の右端を setupRightX に揃え、ノード原点はバンド中心に
-    // 置く (ラベルの左端固定オフセットはバンド基準で不変)。
+    // SETUP_ROW_BAND_WIDTH_PX) の右端を setupRightX に揃え、ノード
+    // 原点はバンド中心に置く (ラベルの左端固定オフセットはバンド
+    // 基準で不変)。
     // 「はじめる」直前の追加間隔 (Issue #201) を含む行位置は構築時と
     // 同じ setupRowCenterY で引く。「もどる」行だけは行スタックから
     // 外し、左上の独立要素として titleBackPosition に置く。
@@ -516,10 +529,10 @@ export class TitleScene extends Container {
         continue
       }
       entry.centerY = setupRowCenterY(layout, i)
-      entry.node.x = layout.setupRightX - 180
+      entry.node.x = layout.setupRightX - SETUP_ROW_BAND_HALF_WIDTH_PX
       entry.node.y = entry.centerY
-      entry.hitArea.x = -180
-      entry.hitArea.width = 360
+      entry.hitArea.x = -SETUP_ROW_BAND_HALF_WIDTH_PX
+      entry.hitArea.width = SETUP_ROW_BAND_WIDTH_PX
       entry.hitArea.y = -layout.setupLineHeight / 2
       entry.hitArea.height = layout.setupLineHeight
     }
@@ -1112,8 +1125,9 @@ export class TitleScene extends Container {
    * SETUP_DIFFICULTY_LABEL_LEFT_X) にする。接頭辞 (「モード：」/
    * 「難易度：」) の幅は不変なので、値の左端も固定される。
    * 「はじめる」は値を持たない固定語のため、Issue #226 でタイトル
-   * メインメニューと同じ右寄せにした (anchor (1, 0.5)、x = +180 で
-   * 行バンドの右端 = setupRightX に右端が一致する)。「もどる」は
+   * メインメニューと同じ右寄せにした (anchor (1, 0.5)、
+   * x = +SETUP_ROW_BAND_HALF_WIDTH_PX で行バンドの右端 = setupRightX
+   * に右端が一致する)。「もどる」は
    * 左上の独立要素で左端固定 (下記)。
    */
   private addSetupItem(
@@ -1140,11 +1154,11 @@ export class TitleScene extends Container {
       text.x = 0
     } else if (isStart) {
       // 「はじめる」は右寄せ (Issue #226): ノード原点は行バンドの
-      // 中心 (applyLayout が setupRightX − 180 に置く) なので、
-      // anchor (1, 0.5) + x = +180 でテキストの右端がバンド右端
+      // 中心 (applyLayout が setupRightX − 半幅 に置く) なので、
+      // anchor (1, 0.5) + x = +半幅 でテキストの右端がバンド右端
       // (= setupRightX) に一致し、メイン段の画像行と面が揃う。
       text.anchor.set(1, 0.5)
-      text.x = 180
+      text.x = SETUP_ROW_BAND_HALF_WIDTH_PX
     } else {
       text.anchor.set(0.5)
       text.x = 0
@@ -1156,11 +1170,11 @@ export class TitleScene extends Container {
     node.addChild(text)
     node.eventMode = 'static'
     node.cursor = 'pointer'
-    // タップ判定は文字より広く取る (行全体、幅 360 は従来値)。
+    // タップ判定は文字より広く取る (行全体、幅は行バンド幅)。
     const hitArea = new Rectangle(
-      -180,
+      -SETUP_ROW_BAND_HALF_WIDTH_PX,
       -this.layout.setupLineHeight / 2,
-      360,
+      SETUP_ROW_BAND_WIDTH_PX,
       this.layout.setupLineHeight
     )
     node.hitArea = hitArea
