@@ -19,7 +19,7 @@ import type {
 /** 棋譜フォーマットの識別子 (YAML の `format` フィールド)。 */
 export const KIFU_FORMAT = 'amanuma-kifu'
 /** 棋譜フォーマットのバージョン (YAML の `version` フィールド)。 */
-export const KIFU_VERSION = 2
+export const KIFU_VERSION = 1
 
 /**
  * セル 1 個の記録表現: `[値, アンカー列からのオフセット, アンカー行からのオフセット]`。
@@ -99,7 +99,7 @@ export interface KifuResult {
   elapsedMs: number
 }
 
-/** 棋譜レコード全体 (形式 v2)。 */
+/** 棋譜レコード全体 (形式 v1)。 */
 export interface KifuRecord {
   format: typeof KIFU_FORMAT
   version: typeof KIFU_VERSION

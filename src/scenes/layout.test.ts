@@ -3,7 +3,7 @@
  *
  * 対象: `src/scenes/layout.ts` の下寄せアンカー・縦持ちレイアウト・
  * 対戦ジオメトリと、`SceneManager.setViewport` のカメラ維持。
- * VersusScene.test.ts の H1/H4/H5 はシーン実物 (中心原点) で同じ寸法を
+ * BattleScene.test.ts の H1/H4/H5 はシーン実物 (中心原点) で同じ寸法を
  * 固定しているため、ここではビュー左上原点の純粋関数の値を実値で固定し、
  * 重複ではなく「純粋関数層」と「シーン適用層」の二層で守る。
  */
@@ -62,10 +62,10 @@ import {
   resultInfoRowFitScale,
   RESULT_INFO_DIGIT_CELL_WIDTH_PX,
   RESULT_INFO_DIGIT_FILAMENT_END_RATIO,
-  RESULT_INFO_VERSUS_CENTER_GAP_PX,
-  RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX,
-  RESULT_INFO_VERSUS_MAX_RIGHT_X_PX,
-  RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX,
+  RESULT_INFO_BATTLE_CENTER_GAP_PX,
+  RESULT_INFO_BATTLE_DIGIT_INK_GAP_PX,
+  RESULT_INFO_BATTLE_MAX_RIGHT_X_PX,
+  RESULT_INFO_BATTLE_MIN_DIGIT_INK_GAP_PX,
   resultInfoDigitInkMaxEndXPx,
   RESULT_ROW_TOP_INK_START_X_PX,
   RESULT_ROW_PITCH_PX,
@@ -77,8 +77,8 @@ import {
   titleLayout,
   titleLogoSpritePlacement,
   singleLayout,
-  versusLayout,
-  versusNixieLayout,
+  battleLayout,
+  battleNixieLayout,
   viewSizeForMode,
 } from './layout'
 import {
@@ -94,7 +94,7 @@ import {
   nixieUnitLayout,
 } from '../game/scoreDisplay'
 import { SceneManager } from './SceneManager'
-import { VersusScene } from './VersusScene'
+import { BattleScene } from './BattleScene'
 import { createInitialGameState } from '../types/GameState'
 
 const BOARD_W = 240 // 5 列 × 48px
@@ -189,7 +189,7 @@ describe('layout: layoutModeForScene のシーン別ゲーティング (Issue #7
   })
 
   it('L6b: 縦長ウィンドウでも対戦は landscape', () => {
-    expect(layoutModeForScene(400, 800, 'versus')).toBe('landscape')
+    expect(layoutModeForScene(400, 800, 'battle')).toBe('landscape')
     // result は Issue #97 で portrait 対象になった (TC-97-L-10 で固定)。
   })
 
@@ -232,8 +232,8 @@ describe('SceneManager.setViewport (Issue #75 方針2)', () => {
   })
 })
 
-describe('versusLayout: 盤面間隔 96px とコンテンツ中央寄せ (Issue #75 方針4)', () => {
-  const layout = versusLayout(BOARD_W, BOARD_H)
+describe('battleLayout: 盤面間隔 96px とコンテンツ中央寄せ (Issue #75 方針4)', () => {
+  const layout = battleLayout(BOARD_W, BOARD_H)
 
   it('V4-01: p2.x - p1.x = 240 + 96 = 336 で、P1 盤面 x=86 / P2 盤面 x=422', () => {
     expect(layout.gapPx).toBe(96)
@@ -289,8 +289,8 @@ describe('versusLayout: 盤面間隔 96px とコンテンツ中央寄せ (Issue 
   })
 })
 
-describe('VersusScene: P2 パネル・ラベルのビュー内収まり (Issue #75 方針4)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene: P2 パネル・ラベルのビュー内収まり (Issue #75 方針4)', () => {
+  let scene: BattleScene | null = null
 
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
@@ -298,7 +298,7 @@ describe('VersusScene: P2 パネル・ラベルのビュー内収まり (Issue #
   })
 
   it('V4-10/V4-11: P2 パネル右端と P2 ラベル右端がビュー (800px) 内に収まる', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(createInitialGameState(), createInitialGameState())
 
     // シーン原点は画面中心なので +VIEW_W/2 でビュー左上原点に変換する。
@@ -492,7 +492,7 @@ describe('layout: refractionSpritePlacement (Issue #79)', () => {
   })
 
   it('L79-15: 対戦の原点分離 — p1 (x=86) と p2 (x=422) の配置 x の差は −336、y は一致する', () => {
-    const layout = versusLayout(BOARD_W, BOARD_H)
+    const layout = battleLayout(BOARD_W, BOARD_H)
     expect(layout.p1BoardX).toBe(86)
     expect(layout.p2BoardX).toBe(422)
     const base = {
@@ -637,19 +637,19 @@ describe('layout: スコア表示アンカー (Issue #83)', () => {
  * 盤面 240×480 前提。
  */
 describe('layout: 対戦ニキシー管表示 (Issue #109)', () => {
-  const versus = versusLayout(BOARD_W, BOARD_H)
-  const nixie = versusNixieLayout(BOARD_W, BOARD_H)
+  const battle = battleLayout(BOARD_W, BOARD_H)
+  const nixie = battleNixieLayout(BOARD_W, BOARD_H)
 
   it('NX109-L-01: 各表示は自盤面の右端に右寄せされ、上端は SCORE_TOP_PX', () => {
     expect(nixie.p1Score.y).toBe(SCORE_TOP_PX)
     expect(nixie.p2Score.y).toBe(SCORE_TOP_PX)
     expect(nixie.time.y).toBe(SCORE_TOP_PX)
     expect(nixie.p1Score.x + nixie.scoreUnitWidth).toBeCloseTo(
-      versus.p1BoardX + BOARD_W,
+      battle.p1BoardX + BOARD_W,
       10
     )
     expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeCloseTo(
-      versus.p2BoardX + BOARD_W,
+      battle.p2BoardX + BOARD_W,
       10
     )
   })
@@ -662,7 +662,7 @@ describe('layout: 対戦ニキシー管表示 (Issue #109)', () => {
   })
 
   it('NX109-L-03: 表示器の下端は P1/P2 ラベル帯 (盤面上端 - 28) より上', () => {
-    const labelTop = versus.boardY - 28
+    const labelTop = battle.boardY - 28
     expect(nixie.p1Score.y + nixie.scoreUnitHeight).toBeLessThan(labelTop)
     expect(nixie.p2Score.y + nixie.scoreUnitHeight).toBeLessThan(labelTop)
     expect(nixie.time.y + nixie.timeUnitHeight).toBeLessThan(labelTop)
@@ -1124,7 +1124,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     expect(optionsLayout(800, 651).backRowY).toBe(-294.5)
   })
 
-  it('TC-99-M-01: ゲート合成値の固定 — layoutModeForScene + viewSizeForMode の合成で、縦長ウィンドウでは title / options が {420, 740}、versus は {800, 650}、横長・正方形では全シーン {800, 650}、合成寸法の mode はゲート結果と一致する (Issue #99)', () => {
+  it('TC-99-M-01: ゲート合成値の固定 — layoutModeForScene + viewSizeForMode の合成で、縦長ウィンドウでは title / options が {420, 740}、battle は {800, 650}、横長・正方形では全シーン {800, 650}、合成寸法の mode はゲート結果と一致する (Issue #99)', () => {
     // このテストが固定するのは layoutModeForScene → viewSizeForMode の
     // 合成値と、合成寸法を layout 関数へ渡したときの mode 一貫性まで。
     // main.ts の refreshLayout がこの合成を実際に使っているか (配線自体) は
@@ -1138,7 +1138,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
       height: 740,
     })
     // 対戦は portrait 対象外のため、縦長ウィンドウでも横長サイズが渡る。
-    expect(viewSizeForMode(layoutModeForScene(400, 800, 'versus'))).toEqual({
+    expect(viewSizeForMode(layoutModeForScene(400, 800, 'battle'))).toEqual({
       width: 800,
       height: 650,
     })
@@ -1150,7 +1150,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
         'single',
         'title',
         'options',
-        'versus',
+        'battle',
         'result',
       ] as const) {
         expect(viewSizeForMode(layoutModeForScene(w, h, scene))).toEqual({
@@ -1389,8 +1389,8 @@ describe('layout: layoutModeForScene の境界補完 (Issue #85)', () => {
     expect(layoutModeForScene(500, 501, 'single')).toBe('portrait')
   })
 
-  it('TC-85-L-21: 境界+1 (500×501) でも versus は landscape', () => {
-    expect(layoutModeForScene(500, 501, 'versus')).toBe('landscape')
+  it('TC-85-L-21: 境界+1 (500×501) でも battle は landscape', () => {
+    expect(layoutModeForScene(500, 501, 'battle')).toBe('landscape')
     // result は Issue #97 で portrait 対象になった (TC-97-L-11 で固定)。
   })
 
@@ -1399,16 +1399,16 @@ describe('layout: layoutModeForScene の境界補完 (Issue #85)', () => {
       'single',
       'title',
       'options',
-      'versus',
+      'battle',
       'result',
     ] as const) {
       expect(layoutModeForScene(501, 500, scene)).toBe('landscape')
     }
   })
 
-  it('TC-85-L-23: 正方形 (500×500) では single / versus / result が landscape', () => {
+  it('TC-85-L-23: 正方形 (500×500) では single / battle / result が landscape', () => {
     expect(layoutModeForScene(500, 500, 'single')).toBe('landscape')
-    expect(layoutModeForScene(500, 500, 'versus')).toBe('landscape')
+    expect(layoutModeForScene(500, 500, 'battle')).toBe('landscape')
     expect(layoutModeForScene(500, 500, 'result')).toBe('landscape')
   })
 })
@@ -1773,9 +1773,9 @@ describe('layout: 戻るボタン (Issue #134)', () => {
     expect(rect.y + rect.h).toBeLessThan(single.boardY)
     expect(rect.x).toBeLessThan(single.boardX)
     expect(rect.y).toBeLessThan(single.boardY)
-    const versus = versusLayout(BOARD_W, BOARD_H)
-    expect(rect.x).toBeLessThan(versus.p1BoardX)
-    expect(rect.y).toBeLessThan(versus.boardY)
+    const battle = battleLayout(BOARD_W, BOARD_H)
+    expect(rect.x).toBeLessThan(battle.p1BoardX)
+    expect(rect.y).toBeLessThan(battle.boardY)
     const portrait = singleLayout('portrait', BOARD_W, BOARD_H)
     expect(rect.x).toBeLessThan(portrait.boardX)
     expect(rect.y).toBeLessThan(portrait.boardY)
@@ -1825,19 +1825,19 @@ describe('layout: 戻るボタン (Issue #134)', () => {
 
   it('BB134-05: 対戦のニキシー表示 (P1 / 共有時間) とシングルのスコア表示に重ならない', () => {
     const button = backButtonRect()
-    // 対戦: P1 スコアユニットと共有経過時間ユニット (versusNixieLayout)。
-    const versus = versusNixieLayout(BOARD_W, BOARD_H)
+    // 対戦: P1 スコアユニットと共有経過時間ユニット (battleNixieLayout)。
+    const battle = battleNixieLayout(BOARD_W, BOARD_H)
     const p1Unit = {
-      x: versus.p1Score.x,
-      y: versus.p1Score.y,
-      w: versus.scoreUnitWidth,
-      h: versus.scoreUnitHeight,
+      x: battle.p1Score.x,
+      y: battle.p1Score.y,
+      w: battle.scoreUnitWidth,
+      h: battle.scoreUnitHeight,
     }
     const timeUnit = {
-      x: versus.time.x,
-      y: versus.time.y,
-      w: versus.timeUnitWidth,
-      h: versus.timeUnitHeight,
+      x: battle.time.x,
+      y: battle.time.y,
+      w: battle.timeUnitWidth,
+      h: battle.timeUnitHeight,
     }
     expect(rectsIntersect(button, p1Unit)).toBe(false)
     expect(rectsIntersect(button, timeUnit)).toBe(false)
@@ -2049,9 +2049,9 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     // Issue #245 のグリフ拡大でセル幅が広がり上限が上がった)。
     expect(land.map(b => b.centerX)).toEqual([-172, 172])
     expect(land[1].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2).toBe(
-      RESULT_INFO_VERSUS_MAX_RIGHT_X_PX
+      RESULT_INFO_BATTLE_MAX_RIGHT_X_PX
     )
-    expect(RESULT_INFO_VERSUS_MAX_RIGHT_X_PX).toBe(332)
+    expect(RESULT_INFO_BATTLE_MAX_RIGHT_X_PX).toBe(332)
     // アンカーの実測値そのものを固定する (レビュー修正 3): fix3
     // スクリーンショット (800×650、レイアウト座標 = 画素 x − 400、
     // 白コア閾値 200/240 で一致) の「度」塊開始は +327。旧値 +335 は
@@ -2076,23 +2076,23 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     // 間隔 (3px) 以上・4px 未満であること (右端を 1px 右へずらすと
     // 最小間隔を割る = 上限として効く)。
     expect(
-      resultInfoDigitInkMaxEndXPx(RESULT_INFO_VERSUS_MAX_RIGHT_X_PX)
+      resultInfoDigitInkMaxEndXPx(RESULT_INFO_BATTLE_MAX_RIGHT_X_PX)
     ).toBeCloseTo(323.3333333333333, 6)
-    expect(RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX).toBeCloseTo(
+    expect(RESULT_INFO_BATTLE_DIGIT_INK_GAP_PX).toBeCloseTo(
       3.6666666666666856,
       6
     )
-    expect(RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX).toBeGreaterThanOrEqual(
-      RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX
+    expect(RESULT_INFO_BATTLE_DIGIT_INK_GAP_PX).toBeGreaterThanOrEqual(
+      RESULT_INFO_BATTLE_MIN_DIGIT_INK_GAP_PX
     )
     expect(
       RESULT_ROW_TOP_INK_START_X_PX -
-        resultInfoDigitInkMaxEndXPx(RESULT_INFO_VERSUS_MAX_RIGHT_X_PX + 1)
-    ).toBeLessThan(RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX)
+        resultInfoDigitInkMaxEndXPx(RESULT_INFO_BATTLE_MAX_RIGHT_X_PX + 1)
+    ).toBeLessThan(RESULT_INFO_BATTLE_MIN_DIGIT_INK_GAP_PX)
     // ブロック右端自体は「度」塊のコア範囲 (+327..369) の内側に
     // ある — それでも交わらないのは数字インクがセル右端まで
     // 届かないためであり、ブロック端基準の間隔は存在しない。
-    expect(RESULT_INFO_VERSUS_MAX_RIGHT_X_PX).toBeGreaterThan(
+    expect(RESULT_INFO_BATTLE_MAX_RIGHT_X_PX).toBeGreaterThan(
       RESULT_ROW_TOP_INK_START_X_PX
     )
     // 中央の間隔: これはブロック端同士の距離であり、P2 のブロック
@@ -2105,12 +2105,12 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     // ではなく中心 − 幅/2 − ずらし量 12 (= 0) で、セル基準では
     // 12px、P1 の数字インク端 (最悪約 −20.7) とのインク基準では
     // 約 20.7px で、重ならない。
-    expect(RESULT_INFO_VERSUS_CENTER_GAP_PX).toBe(24)
+    expect(RESULT_INFO_BATTLE_CENTER_GAP_PX).toBe(24)
     expect(
       land[1].centerX -
         RESULT_INFO_BLOCK_WIDTH_PX / 2 -
         (-land[1].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2)
-    ).toBe(RESULT_INFO_VERSUS_CENTER_GAP_PX)
+    ).toBe(RESULT_INFO_BATTLE_CENTER_GAP_PX)
     // ブロック中心は自プレイヤー側の半分に載る。
     expect(land[0].centerX).toBeLessThan(0)
     expect(land[1].centerX).toBeGreaterThan(0)

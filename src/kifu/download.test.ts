@@ -8,7 +8,7 @@ import type { KifuRecord } from './types'
 function recordWith(playedAt: string): KifuRecord {
   return {
     format: 'amanuma-kifu',
-    version: 2,
+    version: 1,
     playedAt,
     mode: 'scoreAttack',
     difficulty: 'normal',

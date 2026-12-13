@@ -116,7 +116,7 @@ export function createSharedStream(seed: number): SharedStream {
 }
 
 /** 対戦で使う共有ストリーム一式 (ピース列 + お邪魔値列)。 */
-export interface VersusSharedStreams {
+export interface BattleSharedStreams {
   /** 落下ピース (形・各セル値・Next キュー補充) の列。 */
   readonly piece: SharedStream
   /** お邪魔ブロックの値 (1..6) を決める列。ピース列とは独立。 */
@@ -124,9 +124,9 @@ export interface VersusSharedStreams {
 }
 
 /** マッチシードから対戦用の共有ストリーム一式を作る。 */
-export function createVersusSharedStreams(
+export function createBattleSharedStreams(
   matchSeed: number
-): VersusSharedStreams {
+): BattleSharedStreams {
   return {
     piece: createSharedStream(deriveStreamSeed(matchSeed, 0)),
     garbage: createSharedStream(deriveStreamSeed(matchSeed, 1)),
@@ -139,8 +139,8 @@ export function createVersusSharedStreams(
  * 同じ `matchSeed` を渡せば対戦開始時と完全に同じ列が最初から
  * 再生される。新しいシードを渡せば新しい列になる。
  */
-export function resetVersusSharedStreams(
-  streams: VersusSharedStreams,
+export function resetBattleSharedStreams(
+  streams: BattleSharedStreams,
   matchSeed: number
 ): void {
   streams.piece.reset(deriveStreamSeed(matchSeed, 0))

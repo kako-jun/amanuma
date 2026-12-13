@@ -85,13 +85,13 @@ describe('TitleScene', () => {
     expect(scene.getStage()).toBe('main')
   })
 
-  it('2 キーで "versus" の選択段へ進む (Issue #108)', () => {
+  it('2 キーで "battle" の選択段へ進む (Issue #108)', () => {
     fire('2')
     expect(selected).toEqual([])
     expect(scene.getStage()).toBe('setup')
-    expect(scene.getPendingKind()).toBe('versus')
+    expect(scene.getPendingKind()).toBe('battle')
     fire('Enter')
-    expect(selected).toEqual(['versus'])
+    expect(selected).toEqual(['battle'])
   })
 
   it('Escape は何も選択しない (「終了」行は Issue #112 で廃止)', () => {
@@ -146,7 +146,7 @@ describe('TitleScene', () => {
     fire('2')
     fire('Enter')
     fire('Escape')
-    expect(selected).toEqual(['single', 'versus'])
+    expect(selected).toEqual(['single', 'battle'])
   })
 
   interface EntryShape {
@@ -203,7 +203,7 @@ describe('TitleScene', () => {
   it('TC-T-06: 「設定」行 hitArea の境界は上端・左端を含み下端・右端を含まない (Issue #112)', () => {
     // 画像行の hitArea は右端アンカー: Rectangle(-320, -30, 320, 60)。
     const optionsArea = entryOf('設定').hitArea
-    const versusArea = entryOf('バトル').hitArea
+    const battleArea = entryOf('バトル').hitArea
     // 左上端 (-320, -30) は含む。
     expect(optionsArea.contains(-320, -30)).toBe(true)
     // 右端 (0) は含まない (右端そのものは行の外)。
@@ -212,8 +212,8 @@ describe('TitleScene', () => {
     expect(optionsArea.contains(-1, 30)).toBe(false)
     expect(optionsArea.contains(-1, 29)).toBe(true)
     // 「バトル」行も同じ形状。
-    expect(versusArea.contains(-320, -30)).toBe(true)
-    expect(versusArea.contains(0, 0)).toBe(false)
+    expect(battleArea.contains(-320, -30)).toBe(true)
+    expect(battleArea.contains(0, 0)).toBe(false)
   })
 
   it('TC-T-06b: 最終行「設定」hitArea の下端は画面内に収まる (Issue #112)', () => {
@@ -349,7 +349,7 @@ describe('TitleScene のモード/難易度選択 (Issue #108)', () => {
     ])
     tap('はじめる')
     expect(started).toEqual([
-      { kind: 'versus', mode: 'timeAttack', difficulty: 'easy' },
+      { kind: 'battle', mode: 'timeAttack', difficulty: 'easy' },
     ])
   })
 
@@ -476,7 +476,7 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
 
     tap(scene, 'バトル')
     expect(scene.getStage()).toBe('setup')
-    expect(scene.getPendingKind()).toBe('versus')
+    expect(scene.getPendingKind()).toBe('battle')
     expect(scene.getSelection()).toEqual({
       mode: 'scoreAttack',
       difficulty: 'hard',
@@ -484,13 +484,13 @@ describe('TitleScene の選択保持と開始マトリクス (TD108, Issue #108)
 
     tap(scene, 'はじめる')
     expect(started).toEqual([
-      { kind: 'versus', mode: 'scoreAttack', difficulty: 'hard' },
+      { kind: 'battle', mode: 'scoreAttack', difficulty: 'hard' },
     ])
   })
 
   it('DIFF-01 (旧 TD108-SEL-01): 2 モード × 3 難易度 × 2 種別 (12 通り) の開始マトリクスで onStartGame が正確な {kind, mode, difficulty} を受け取る', () => {
     for (const kindLabel of ['シングル', 'バトル'] as const) {
-      const kind = kindLabel === 'シングル' ? 'single' : 'versus'
+      const kind = kindLabel === 'シングル' ? 'single' : 'battle'
       MODES.forEach((mode, mi) => {
         DIFFICULTIES.forEach((difficulty, di) => {
           const { scene, started } = makeScene()
@@ -1383,15 +1383,15 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
     expect(single.rec.continued).toBe(0)
     expect(single.rec.selected).toEqual([])
 
-    const versus = makeScene()
-    versus.scene.setContinueAvailable(true)
-    tap(versus.scene, 'バトル')
-    tap(versus.scene, 'はじめる')
-    expect(versus.rec.started).toEqual([
-      { kind: 'versus', mode: 'timeAttack', difficulty: 'easy' },
+    const battle = makeScene()
+    battle.scene.setContinueAvailable(true)
+    tap(battle.scene, 'バトル')
+    tap(battle.scene, 'はじめる')
+    expect(battle.rec.started).toEqual([
+      { kind: 'battle', mode: 'timeAttack', difficulty: 'easy' },
     ])
-    expect(versus.rec.continued).toBe(0)
-    expect(versus.rec.selected).toEqual([])
+    expect(battle.rec.continued).toBe(0)
+    expect(battle.rec.selected).toEqual([])
   })
 
   it('TC133-05: 候補行はシングル / バトルどちらの選択段でも隠れ、「もどる」でメイン段に戻ると再び現れる', () => {
@@ -1409,7 +1409,7 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
 
     tap(scene, 'バトル')
     expect(scene.getStage()).toBe('setup')
-    expect(scene.getPendingKind()).toBe('versus')
+    expect(scene.getPendingKind()).toBe('battle')
     expect(rowVisible(scene, 'つづきから')).toBe(false)
     tap(scene, 'もどる')
     expect(scene.getStage()).toBe('main')
@@ -1436,7 +1436,7 @@ describe('TitleScene の「つづきから」追加観点 (TC133, Issue #133)', 
 
     fire('2')
     expect(scene.getStage()).toBe('setup')
-    expect(scene.getPendingKind()).toBe('versus')
+    expect(scene.getPendingKind()).toBe('battle')
     expect(rec.continued).toBe(0)
     fire('Escape')
 
@@ -1648,14 +1648,14 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(TITLE_MENU_LABELS.ja).toEqual({
       continue: 'つづきから',
       single: 'シングル',
-      versus: 'バトル',
+      battle: 'バトル',
       problem: '問題',
       options: '設定',
     })
     expect(TITLE_MENU_LABELS.en).toEqual({
       continue: 'CONTINUE',
       single: 'SINGLE',
-      versus: 'BATTLE',
+      battle: 'BATTLE',
       problem: 'PROBLEM',
       options: 'SETTINGS',
     })
@@ -1922,7 +1922,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     sweep()
     expect(rec.continued).toBe(0)
     for (const a of rec.selected) {
-      expect(['single', 'versus', 'options']).toContain(a)
+      expect(['single', 'battle', 'options']).toContain(a)
     }
 
     // 候補あり: c / C だけが onContinue を発火する。
@@ -1930,7 +1930,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     sweep()
     expect(rec.continued).toBe(2)
     for (const a of rec.selected) {
-      expect(['single', 'versus', 'options']).toContain(a)
+      expect(['single', 'battle', 'options']).toContain(a)
     }
 
     // 最後に Escape: メイン段のままで、それ自体はコールバックを発火しない。
@@ -1999,11 +1999,11 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
 
     tap(scene, 'BATTLE')
     expect(scene.getStage()).toBe('setup')
-    expect(scene.getPendingKind()).toBe('versus')
+    expect(scene.getPendingKind()).toBe('battle')
     tap(scene, 'START')
     expect(rec.started).toEqual([
       { kind: 'single', mode: 'timeAttack', difficulty: 'easy' },
-      { kind: 'versus', mode: 'timeAttack', difficulty: 'easy' },
+      { kind: 'battle', mode: 'timeAttack', difficulty: 'easy' },
     ])
 
     scene.setContinueAvailable(true)
@@ -2033,7 +2033,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
 
     fire('2')
     expect(scene.getStage()).toBe('setup')
-    expect(scene.getPendingKind()).toBe('versus')
+    expect(scene.getPendingKind()).toBe('battle')
     fire('Escape')
     expect(scene.getStage()).toBe('main')
     expect(rec.started).toHaveLength(1)
@@ -2960,7 +2960,7 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     })
     tap(scene, 'はじめる')
     expect(started).toEqual([
-      { kind: 'versus', mode: 'scoreAttack', difficulty: 'hard' },
+      { kind: 'battle', mode: 'scoreAttack', difficulty: 'hard' },
     ])
   })
 
@@ -3343,7 +3343,7 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
     tapEntry(e)
   }
 
-  function playerEntry(scene: TitleScene, kind: 'single' | 'versus'): EntryT {
+  function playerEntry(scene: TitleScene, kind: 'single' | 'battle'): EntryT {
     const e = internals(scene).problemPlayerEntries.find(
       x => x.action === kind
     )
@@ -3367,7 +3367,7 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
         scene.getProblemPhase()
       )
     ).toBeNull()
-    tapEntry(playerEntry(scene, 'versus'))
+    tapEntry(playerEntry(scene, 'battle'))
     expect(scene.getProblemPhase()).toBe('form')
     expect(onStageChange).toHaveBeenCalledTimes(2)
     expect(
@@ -3380,20 +3380,20 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
     ).toBe('problem')
   })
 
-  it('P223-T-06: 人数行タップで バトル→form へ進み getProblemPlayers() が versus を返す', () => {
+  it('P223-T-06: 人数行タップで バトル→form へ進み getProblemPlayers() が battle を返す', () => {
     const scene = makeScene()
     openProblem(scene)
-    tapEntry(playerEntry(scene, 'versus'))
+    tapEntry(playerEntry(scene, 'battle'))
     expect(scene.getStage()).toBe('problem')
     expect(scene.getProblemPhase()).toBe('form')
-    expect(scene.getProblemPlayers()).toBe('versus')
+    expect(scene.getProblemPlayers()).toBe('battle')
   })
 
   it('P223-T-07: form で もどるタップ→players へ戻り、人数を選び直すたびに最後の選択で上書きされる', () => {
     const scene = makeScene()
     openProblem(scene)
-    tapEntry(playerEntry(scene, 'versus'))
-    expect(scene.getProblemPlayers()).toBe('versus')
+    tapEntry(playerEntry(scene, 'battle'))
+    expect(scene.getProblemPlayers()).toBe('battle')
     const back = internals(scene).problemEntries[0]
     tapEntry(back)
     expect(scene.getProblemPhase()).toBe('players')
@@ -3402,8 +3402,8 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
     expect(scene.getProblemPhase()).toBe('form')
     expect(scene.getProblemPlayers()).toBe('single')
     tapEntry(back)
-    tapEntry(playerEntry(scene, 'versus'))
-    expect(scene.getProblemPlayers()).toBe('versus')
+    tapEntry(playerEntry(scene, 'battle'))
+    expect(scene.getProblemPlayers()).toBe('battle')
   })
 
   it('P223-T-08: form フェーズでキー 1 / 2 を押しても phase・players は変わらない (DOM フォーム側へ委譲)', () => {
@@ -3439,19 +3439,19 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
     const scene = makeScene()
     fire('3')
     fire('2')
-    expect(scene.getProblemPlayers()).toBe('versus')
+    expect(scene.getProblemPlayers()).toBe('battle')
     fire('Escape')
     fire('Escape')
     fire('3')
     expect(scene.getProblemPhase()).toBe('players')
-    expect(scene.getProblemPlayers()).toBe('versus')
+    expect(scene.getProblemPlayers()).toBe('battle')
   })
 
   it('P223-T-14: 人数行は 1 回タップで form へ進み、その行は不可視になるため二重タップは届かない (onStageChange は遷移 1 回分だけ)', () => {
     const onStageChange = vi.fn()
     const scene = makeScene(onStageChange)
     openProblem(scene)
-    const entry = playerEntry(scene, 'versus')
+    const entry = playerEntry(scene, 'battle')
     expect(entry.node.visible).toBe(true)
     tapEntry(entry)
     expect(scene.getProblemPhase()).toBe('form')
@@ -3550,9 +3550,9 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
     const scene = makeScene()
     openProblem(scene)
     const single = playerEntry(scene, 'single')
-    const versus = playerEntry(scene, 'versus')
+    const battle = playerEntry(scene, 'battle')
     expect(single.label).toBe('シングル')
-    expect(versus.label).toBe('バトル')
+    expect(battle.label).toBe('バトル')
     const before = {
       x: single.node.x,
       hitX: single.hitArea.x,
@@ -3561,7 +3561,7 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
     setLanguage('en')
     scene.refreshLanguage()
     expect(single.label).toBe('SINGLE')
-    expect(versus.label).toBe('BATTLE')
+    expect(battle.label).toBe('BATTLE')
     expect(single.node.x).toBe(before.x)
     expect(single.node.x).toBe(392)
     expect(single.hitArea.x).toBe(before.hitX)
@@ -3653,7 +3653,7 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
     const onStageChange = vi.fn()
     const scene = makeScene(onStageChange)
     openProblem(scene)
-    tapEntry(playerEntry(scene, 'versus'))
+    tapEntry(playerEntry(scene, 'battle'))
     expect(scene.getProblemPhase()).toBe('form')
     expect(
       problemPanelModeFor(
@@ -3689,11 +3689,11 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
   it('P223-T-36: タイトル再入場で phase が players に戻っても getProblemPlayers() は最後の選択を保持する', () => {
     const scene = makeScene()
     openProblem(scene)
-    tapEntry(playerEntry(scene, 'versus'))
-    expect(scene.getProblemPlayers()).toBe('versus')
+    tapEntry(playerEntry(scene, 'battle'))
+    expect(scene.getProblemPlayers()).toBe('battle')
     scene.resetProblemPhaseOnEnter()
     expect(scene.getProblemPhase()).toBe('players')
-    expect(scene.getProblemPlayers()).toBe('versus')
+    expect(scene.getProblemPlayers()).toBe('battle')
   })
 
   it('P223-T-37: 問題段の「もどる」ラベルは辞書 (back) 経由で、言語切替で EN では BACK に差し替わり JA へ戻る', () => {

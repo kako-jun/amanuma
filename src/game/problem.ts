@@ -16,7 +16,7 @@
  * [問題形式]
  * ProblemDefinition (src/types/Problem.ts) = 初期盤面 (文字列行配列 or
  * シード生成) + 配布列 (seed or 明示 dealt) + goal + セッション設定
- * (mode / versus / difficulty / garbage)。JSON で serializeProblem /
+ * (mode / battle / difficulty / garbage)。JSON で serializeProblem /
  * parseProblem が往復する (parse → serialize → parse で同一)。
  * Issue #168 の棋譜型は未着地のため、形式は「手が空の棋譜」として設計:
  * ProblemKifu のヘッダが問題定義そのもので、挑戦記録は moves を足すだけ。
@@ -31,7 +31,7 @@
  * [URL パラメータ形式] (詳細は src/game/problemUrl.ts)
  *   ?problem=1&seed=<seed>&goal=make777|clearTargets|scoreWithinMoves
  *     &goalScore=<n>&goalMoves=<n>&mode=timeAttack|scoreAttack
- *     &players=single|versus&difficulty=easy|normal|hard&garbage=on|off
+ *     &players=single|battle&difficulty=easy|normal|hard&garbage=on|off
  * リンク開始はタイトルを経由せず直接開始する (通常起動は Issue #133
  * 通りタイトル着地のまま)。盤面明示の問題は URL に載らないため、
  * 問題テキスト取り込みが補完経路になる。
@@ -493,7 +493,7 @@ export function problemGoalLabel(goal: ProblemGoal | null): string | null {
 
 /** 問題でお邪魔を送るか (対戦問題の既定は OFF、Issue #169)。 */
 export function isGarbageEnabled(problem: ProblemDefinition): boolean {
-  if (!problem.versus) return false // シングルでは不問 (送り先が無い)
+  if (!problem.battle) return false // シングルでは不問 (送り先が無い)
   return problem.garbage ?? false
 }
 
@@ -621,8 +621,8 @@ export function validateProblem(
     p.difficulty !== 'hard'
   )
     return { ok: false, error: `invalid difficulty "${String(p.difficulty)}"` }
-  if (p.versus !== undefined && typeof p.versus !== 'boolean')
-    return { ok: false, error: 'problem.versus must be a boolean' }
+  if (p.battle !== undefined && typeof p.battle !== 'boolean')
+    return { ok: false, error: 'problem.battle must be a boolean' }
   if (p.garbage !== undefined && typeof p.garbage !== 'boolean')
     return { ok: false, error: 'problem.garbage must be a boolean' }
   // 解あり検証の記録 (Issue #175): 任意項目。検証済みマーカーは
@@ -650,7 +650,7 @@ export function validateProblem(
   if (p.seed !== undefined) problem.seed = p.seed as string
   if (dealt !== undefined) problem.dealt = dealt
   if (p.mode !== undefined) problem.mode = p.mode as ProblemDefinition['mode']
-  if (p.versus !== undefined) problem.versus = p.versus as boolean
+  if (p.battle !== undefined) problem.battle = p.battle as boolean
   if (p.difficulty !== undefined)
     problem.difficulty = p.difficulty as ProblemDefinition['difficulty']
   if (p.garbage !== undefined) problem.garbage = p.garbage as boolean
@@ -792,7 +792,7 @@ export function serializeProblem(problem: ProblemDefinition): string {
   if (problem.dealt !== undefined) ordered.dealt = problem.dealt
   ordered.goal = problem.goal
   if (problem.mode !== undefined) ordered.mode = problem.mode
-  if (problem.versus !== undefined) ordered.versus = problem.versus
+  if (problem.battle !== undefined) ordered.battle = problem.battle
   if (problem.difficulty !== undefined) ordered.difficulty = problem.difficulty
   if (problem.garbage !== undefined) ordered.garbage = problem.garbage
   if (problem.verification !== undefined)
@@ -900,7 +900,7 @@ export function problemFromPuzzle(
     board: [...puzzle.board],
     goal,
     mode: 'timeAttack',
-    versus: puzzle.mode === 'versus',
+    battle: puzzle.mode === 'battle',
   }
   if (puzzle.nextBlocks !== undefined) {
     problem.dealt = puzzle.nextBlocks.map(v => ({

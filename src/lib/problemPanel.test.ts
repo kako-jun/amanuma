@@ -363,7 +363,7 @@ describe('problemPanel の no-DOM 契約 (Issue #223)', () => {
       onStartProblem: vi.fn(),
       getShareUrl: () => null,
       getSeed: () => null,
-      getProblemPlayers: () => 'versus',
+      getProblemPlayers: () => 'battle',
     })
     expect(() => {
       panel.setMode('problem')

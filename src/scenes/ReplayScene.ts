@@ -26,14 +26,14 @@
  * (Issue #199)。
  *
  * 配置はシーン中心原点: 盤面配置は layout.ts の `singleLayout` /
- * `versusLayout` (ビュー左上原点) を中心原点へ変換して使い、
+ * `battleLayout` (ビュー左上原点) を中心原点へ変換して使い、
  * ライブのゲーム画面と同じ下端アンカーの構図にする。操作スタックは
  * layout.ts の `replayControlsStack` が決める (右下・右寄せ・縦積み、
  * 最下行 = 次へ)。操作行の文字サイズは Issue #228 でタイトル
  * メイン段と同一 (OPERABLE_FONT_SIZE_PX) に統一した。ただし対戦
  * リプレイの一時停止 / 再生行だけは Issue #252 のスコープ例外で
  * 29px (P2 盤面の右下セルへ被らないため、導出は
- * {@link VERSUS_PAUSE_FONT_SIZE_PX} 参照)。
+ * {@link BATTLE_PAUSE_FONT_SIZE_PX} 参照)。
  *
  * 何手目かの表示 (Issue #228 追加指示): プレーンテキストのステップ
  * 表示は廃止し、ライブプレイで右上に出るのと同じニキシー管表示器
@@ -55,14 +55,14 @@ import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { PlayerBoard } from './PlayerBoard'
 import {
   SCORE_TOP_PX,
-  VERSUS_NIXIE_SCALE,
-  VERSUS_NIXIE_TIME_SCALE,
+  BATTLE_NIXIE_SCALE,
+  BATTLE_NIXIE_TIME_SCALE,
   backNavPosition,
   replayControlsStack,
   scoreDisplayAnchor,
   singleLayout,
-  versusLayout,
-  versusNixieLayout,
+  battleLayout,
+  battleNixieLayout,
   VIEW_H,
   VIEW_W,
 } from './layout'
@@ -98,7 +98,7 @@ const CONTROL_FONT_SIZE_PX = OPERABLE_FONT_SIZE_PX
  * ビュー (800×650) で、portrait 幾何は存在しない
  * (layout.ts の PORTRAIT_SCENES に対戦・リプレイは含まれない)。
  *
- * 導出: P2 盤面の右端 (中心原点) は versusLayout (盤面 240×480px)
+ * 導出: P2 盤面の右端 (中心原点) は battleLayout (盤面 240×480px)
  * から contentWidthPx = 240×2 + 96 + 12 + 40 = 628、
  * contentLeftPx = (800 − 628) / 2 = 86、p2BoardX = 86 + 240 + 96 =
  * 422 (ビュー座標) → 右端 662 − 400 = +262。スタック右端は
@@ -110,12 +110,12 @@ const CONTROL_FONT_SIZE_PX = OPERABLE_FONT_SIZE_PX
  * 30px では 124.1px で隙間が 5.9px まで縮むため 29px とする
  * (ja「一時停止」は 116.0px、隙間 14px)。
  */
-const VERSUS_PAUSE_FONT_SIZE_PX = 29
+const BATTLE_PAUSE_FONT_SIZE_PX = 29
 
 /** 対戦リプレイの一時停止 / 再生行専用のスタイル対 (Issue #252)。 */
-const versusPauseBaseStyle = clickableTextStyle(VERSUS_PAUSE_FONT_SIZE_PX)
-const versusPauseHoverStyle = clickableHoverTextStyle(
-  VERSUS_PAUSE_FONT_SIZE_PX
+const battlePauseBaseStyle = clickableTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
+const battlePauseHoverStyle = clickableHoverTextStyle(
+  BATTLE_PAUSE_FONT_SIZE_PX
 )
 
 export interface ReplaySceneOptions {
@@ -299,12 +299,12 @@ export class ReplayScene extends Container {
     // Issue #252: 対戦リプレイでは一時停止 / 再生行だけスコープ例外
     // (29px) を適用し、シングルでは共有の 50px へ戻す。前へ / 次へ
     // 行はどちらの場合も 50px のまま。
-    const versus = playerCount === 2
-    this.playPauseButton.baseStyle = versus
-      ? versusPauseBaseStyle
+    const battle = playerCount === 2
+    this.playPauseButton.baseStyle = battle
+      ? battlePauseBaseStyle
       : buttonBaseStyle
-    this.playPauseButton.hoverStyle = versus
-      ? versusPauseHoverStyle
+    this.playPauseButton.hoverStyle = battle
+      ? battlePauseHoverStyle
       : buttonHoverStyle
     // Issue #252 レビュー N1: 差し替えの瞬間に hover していたら
     // hover 側のスタイルを選び直す (無条件に base を付けると
@@ -320,7 +320,7 @@ export class ReplayScene extends Container {
     const positions =
       playerCount === 2
         ? (() => {
-            const v = versusLayout(boardW, boardH)
+            const v = battleLayout(boardW, boardH)
             return [
               { x: v.p1BoardX, y: v.boardY },
               { x: v.p2BoardX, y: v.boardY },
@@ -347,8 +347,8 @@ export class ReplayScene extends Container {
   /**
    * ニキシー表示器をライブのゲーム画面と同じ位置に置く
    * (Issue #228 追加指示)。シングルは GameScene の score 表示と
-   * 同じアンカー・帯フィット、対戦は VersusScene と同じ
-   * `versusNixieLayout` の配置 (ビュー左上原点 → 中心原点へ変換)。
+   * 同じアンカー・帯フィット、対戦は BattleScene と同じ
+   * `battleNixieLayout` の配置 (ビュー左上原点 → 中心原点へ変換)。
    * 前回の表示器は破棄して作り直す。
    */
   private buildNixieDisplays(
@@ -372,24 +372,24 @@ export class ReplayScene extends Container {
     this.p2Display = null
     this.timeDisplay = null
     if (playerCount === 2) {
-      const v = versusNixieLayout(boardW, boardH)
+      const v = battleNixieLayout(boardW, boardH)
       const p1 = new NixieScoreDisplay({
         mode: 'score',
-        scale: VERSUS_NIXIE_SCALE,
+        scale: BATTLE_NIXIE_SCALE,
         accentColor: UI_P1,
       })
       p1.x = v.p1Score.x - VIEW_W / 2
       p1.y = v.p1Score.y - VIEW_H / 2
       const p2 = new NixieScoreDisplay({
         mode: 'score',
-        scale: VERSUS_NIXIE_SCALE,
+        scale: BATTLE_NIXIE_SCALE,
         accentColor: UI_P2,
       })
       p2.x = v.p2Score.x - VIEW_W / 2
       p2.y = v.p2Score.y - VIEW_H / 2
       const time = new NixieScoreDisplay({
         mode: 'time',
-        scale: VERSUS_NIXIE_TIME_SCALE,
+        scale: BATTLE_NIXIE_TIME_SCALE,
       })
       time.x = v.time.x - VIEW_W / 2
       time.y = v.time.y - VIEW_H / 2

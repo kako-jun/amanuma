@@ -147,7 +147,7 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     button('はじめる').click()
     expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
     // 人数はフォーム値に含まれない (Issue #223: players フェーズの選択が
-    // 正本であり、ここでは未設定 = single のため versus: false)。
+    // 正本であり、ここでは未設定 = single のため battle: false)。
     // シードは前後の空白を取り除いた値になる。
     expect(handlers.onStartProblem).toHaveBeenCalledWith({
       version: 1,
@@ -157,7 +157,7 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
       seed: 'my-seed-42',
       goal: { type: 'make777' },
       mode: 'timeAttack',
-      versus: false,
+      battle: false,
       difficulty: 'hard',
       garbage: false,
     })
@@ -207,7 +207,7 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
       seed: 'paste-seed',
       goal: { type: 'make777' },
       mode: 'scoreAttack',
-      versus: false,
+      battle: false,
       difficulty: 'easy',
       garbage: false,
     }
@@ -243,7 +243,7 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
       seed: 'bare-seed-1',
       goal: { type: 'make777' },
       mode: 'scoreAttack',
-      versus: false,
+      battle: false,
       difficulty: 'easy',
       garbage: false,
     })
@@ -608,9 +608,9 @@ describe('problemPanel DOM の人数読み取り専用行 (Issue #223)', () => {
     return document.querySelector('.problem-panel__value')?.textContent
   }
 
-  it('P223-PNL-15: getProblemPlayers が versus を返す状態で setMode(problem) すると人数行は「バトル」表示になる', () => {
+  it('P223-PNL-15: getProblemPlayers が battle を返す状態で setMode(problem) すると人数行は「バトル」表示になる', () => {
     const panel = initProblemPanel(
-      makeHandlers({ getProblemPlayers: () => 'versus' })
+      makeHandlers({ getProblemPlayers: () => 'battle' })
     )
     panel.setMode('problem')
     expect(playersValueText()).toBe('バトル')
@@ -622,16 +622,16 @@ describe('problemPanel DOM の人数読み取り専用行 (Issue #223)', () => {
     expect(playersValueText()).toBe('シングル')
   })
 
-  it('P223-PNL-15b: 人数行は入場時点の選択で固定される (single で入場した後に versus へ変わっても refresh では変わらず、再入場で「バトル」になる) (Issue #267 で入場時初期化へ変更)', () => {
-    let players: 'single' | 'versus' = 'single'
+  it('P223-PNL-15b: 人数行は入場時点の選択で固定される (single で入場した後に battle へ変わっても refresh では変わらず、再入場で「バトル」になる) (Issue #267 で入場時初期化へ変更)', () => {
+    let players: 'single' | 'battle' = 'single'
     const panel = initProblemPanel(
       makeHandlers({ getProblemPlayers: () => players })
     )
     panel.setMode('problem')
     expect(playersValueText()).toBe('シングル')
-    players = 'versus'
+    players = 'battle'
     panel.refresh()
-    // 入場後に選択が変わっても、表示中エディタの versus は入場時のまま。
+    // 入場後に選択が変わっても、表示中エディタの battle は入場時のまま。
     expect(playersValueText()).toBe('シングル')
     // 別モードへ出て再入場すると、その時点の選択で初期化される。
     panel.setMode(null)
@@ -663,7 +663,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
     document.body.innerHTML = ''
   })
 
-  function makePanel267(players?: () => 'single' | 'versus') {
+  function makePanel267(players?: () => 'single' | 'battle') {
     document.body.innerHTML = ''
     const onStartProblem = vi.fn()
     const handlers: ProblemPanelHandlers = {
@@ -780,7 +780,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
     seed: 's267',
     goal: { type: 'make777' },
     mode: 'scoreAttack',
-    versus: false,
+    battle: false,
     difficulty: 'easy',
     garbage: false,
   }
@@ -871,7 +871,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
       ],
       goal: { type: 'clearTargets' },
       mode: 'timeAttack',
-      versus: true,
+      battle: true,
       difficulty: 'normal',
       garbage: true,
     }
@@ -889,7 +889,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
   })
 
   it('P267-PNL-03: scoreWithinMoves の JSON を貼ると目標 select と数値行 (1200 / 7) が同期し、人数行はシングルになる', () => {
-    makePanel267(() => 'versus')
+    makePanel267(() => 'battle')
     const spec: ProblemDefinition = {
       version: 1,
       id: 'score-1',
@@ -898,7 +898,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
       seed: 'score-seed',
       goal: { type: 'scoreWithinMoves', targetScore: 1200, maxMoves: 7 },
       mode: 'scoreAttack',
-      versus: false,
+      battle: false,
       difficulty: 'easy',
       garbage: false,
     }
@@ -921,7 +921,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
       seed: 'kifu-seed',
       goal: { type: 'make777' },
       mode: 'scoreAttack',
-      versus: false,
+      battle: false,
       difficulty: 'easy',
       garbage: false,
     }
@@ -941,7 +941,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
   it('P267-PNL-05: 共有 URL 全体を貼るとリンク指定として解釈され、全フィールドが同期してテキストはリンク指定の JSON へ正規化される', () => {
     makePanel267(() => 'single')
     typeText(
-      'https://example.test/?problem=1&seed=s1&goal=scoreWithinMoves&goalScore=800&goalMoves=9&mode=timeAttack&players=versus&difficulty=hard&garbage=on'
+      'https://example.test/?problem=1&seed=s1&goal=scoreWithinMoves&goalScore=800&goalMoves=9&mode=timeAttack&players=battle&difficulty=hard&garbage=on'
     )
     const linkSpec: ProblemDefinition = {
       version: 1,
@@ -951,7 +951,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
       seed: 's1',
       goal: { type: 'scoreWithinMoves', targetScore: 800, maxMoves: 9 },
       mode: 'timeAttack',
-      versus: true,
+      battle: true,
       difficulty: 'hard',
       garbage: true,
     }
@@ -974,7 +974,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
     expect(spec.seed).toBe('s2')
     expect(spec.goal).toEqual({ type: 'make777' })
     expect(spec.mode).toBe('scoreAttack')
-    expect(spec.versus).toBe(false)
+    expect(spec.battle).toBe(false)
     expect(spec.difficulty).toBe('easy')
     expect(spec.garbage).toBe(false)
 
@@ -1044,7 +1044,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
       rows: 10,
       goal: { type: 'make777' },
       mode: 'scoreAttack',
-      versus: false,
+      battle: false,
       difficulty: 'easy',
       garbage: false,
     }
@@ -1074,7 +1074,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
       seed: 'rebuilt-1',
       goal: { type: 'make777' },
       mode: 'scoreAttack',
-      versus: false,
+      battle: false,
       difficulty: 'easy',
       garbage: false,
     })
@@ -1101,7 +1101,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
       seed: 'exact-seed',
       goal: { type: 'clearTargets' },
       mode: 'timeAttack',
-      versus: true,
+      battle: true,
       difficulty: 'hard',
       garbage: true,
     }
@@ -1131,28 +1131,28 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
     )
   })
 
-  it('P267-PNL-14: 入場時の人数で versus が初期化される (versus スタブ / single スタブ / ハンドラ省略)', () => {
+  it('P267-PNL-14: 入場時の人数で battle が初期化される (battle スタブ / single スタブ / ハンドラ省略)', () => {
     // 未接触の初期テキストはシードも盤面も無く parseProblem の検証は
-    // 通らないため、表示 JSON そのものを読んで versus を確認する。
-    const shownVersus = (): boolean =>
-      (JSON.parse(textareaEl().value) as ProblemDefinition).versus === true
+    // 通らないため、表示 JSON そのものを読んで battle を確認する。
+    const shownBattle = (): boolean =>
+      (JSON.parse(textareaEl().value) as ProblemDefinition).battle === true
 
-    makePanel267(() => 'versus')
+    makePanel267(() => 'battle')
     expect(playersRowText()).toBe('バトル')
-    expect(shownVersus()).toBe(true)
+    expect(shownBattle()).toBe(true)
 
     makePanel267(() => 'single')
     expect(playersRowText()).toBe('シングル')
-    expect(shownVersus()).toBe(false)
+    expect(shownBattle()).toBe(false)
 
     // getProblemPlayers 省略時は例外なくシングル扱い。
     expect(() => makePanel267()).not.toThrow()
     expect(playersRowText()).toBe('シングル')
-    expect(shownVersus()).toBe(false)
+    expect(shownBattle()).toBe(false)
   })
 
-  it('P267-PNL-15: 貼り付けた指定の versus が入場時の人数に優先する (両方向)', () => {
-    const versusSpec: ProblemDefinition = {
+  it('P267-PNL-15: 貼り付けた指定の battle が入場時の人数に優先する (両方向)', () => {
+    const battleSpec: ProblemDefinition = {
       version: 1,
       id: 'vs-1',
       cols: 5,
@@ -1160,32 +1160,32 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
       seed: 'vs-seed',
       goal: { type: 'make777' },
       mode: 'scoreAttack',
-      versus: true,
+      battle: true,
       difficulty: 'easy',
       garbage: false,
     }
     const singleEntry = makePanel267(() => 'single')
-    typeText(serializeProblem(versusSpec))
+    typeText(serializeProblem(battleSpec))
     expect(playersRowText()).toBe('バトル')
     startButtonEl().click()
     expect(singleEntry.onStartProblem).toHaveBeenCalledTimes(1)
     expect(
       (singleEntry.onStartProblem.mock.calls[0][0] as ProblemDefinition)
-        .versus
+        .battle
     ).toBe(true)
 
-    const versusEntry = makePanel267(() => 'versus')
-    typeText(serializeProblem({ ...versusSpec, versus: false }))
+    const battleEntry = makePanel267(() => 'battle')
+    typeText(serializeProblem({ ...battleSpec, battle: false }))
     expect(playersRowText()).toBe('シングル')
     startButtonEl().click()
-    expect(versusEntry.onStartProblem).toHaveBeenCalledTimes(1)
+    expect(battleEntry.onStartProblem).toHaveBeenCalledTimes(1)
     expect(
-      (versusEntry.onStartProblem.mock.calls[0][0] as ProblemDefinition)
-        .versus
+      (battleEntry.onStartProblem.mock.calls[0][0] as ProblemDefinition)
+        .battle
     ).toBe(false)
   })
 
-  it('P267-PNL-16: versus:true を採用した後のフィールド編集でも versus は保持される', () => {
+  it('P267-PNL-16: battle:true を採用した後のフィールド編集でも battle は保持される', () => {
     const { onStartProblem } = makePanel267(() => 'single')
     typeText(
       serializeProblem({
@@ -1196,19 +1196,19 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
         seed: 'keep-seed',
         goal: { type: 'make777' },
         mode: 'scoreAttack',
-        versus: true,
+        battle: true,
         difficulty: 'easy',
         garbage: false,
       })
     )
     typeSeed('edited-seed')
     const spec = parsedShown()
-    expect(spec.versus).toBe(true)
+    expect(spec.battle).toBe(true)
     expect(playersRowText()).toBe('バトル')
     startButtonEl().click()
     expect(onStartProblem).toHaveBeenCalledTimes(1)
     const started = onStartProblem.mock.calls[0][0] as ProblemDefinition
-    expect(started.versus).toBe(true)
+    expect(started.battle).toBe(true)
     expect(started.seed).toBe('edited-seed')
   })
 
@@ -1236,7 +1236,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
       dealt: [{ shape: 'domino', values: [1, 2] }],
       goal: { type: 'make777' },
       mode: 'scoreAttack',
-      versus: true,
+      battle: true,
       difficulty: 'easy',
       garbage: false,
       verification: {
@@ -1258,7 +1258,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
     expect(rebuilt.rows).toBe(spec.rows)
     expect('verification' in rebuilt).toBe(false)
     expect(rebuilt.id).toBe('problem-vseed')
-    expect(rebuilt.versus).toBe(true)
+    expect(rebuilt.battle).toBe(true)
     expect(rebuilt.difficulty).toBe('hard')
 
     startButtonEl().click()
@@ -1293,7 +1293,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
       ],
       goal: { type: 'make777' },
       mode: 'scoreAttack',
-      versus: false,
+      battle: false,
       difficulty: 'easy',
       garbage: false,
       verification: {

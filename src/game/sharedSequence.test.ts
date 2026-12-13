@@ -11,11 +11,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   createSharedStream,
-  createVersusSharedStreams,
+  createBattleSharedStreams,
   deriveStreamSeed,
   generateMatchSeed,
   mulberry32,
-  resetVersusSharedStreams,
+  resetBattleSharedStreams,
 } from './sharedSequence'
 
 /** rng を n 回引いて配列で返す。 */
@@ -90,7 +90,7 @@ describe('createSharedStream の消費者カーソル', () => {
 
 describe('対戦用共有ストリーム (ピース列 / お邪魔値列)', () => {
   it('お邪魔列を引いてもピース列はずれない (逆も同じ)', () => {
-    const streams = createVersusSharedStreams(20261212)
+    const streams = createBattleSharedStreams(20261212)
     const piece = streams.piece.createConsumer()
     const garbage = streams.garbage.createConsumer()
 
@@ -99,7 +99,7 @@ describe('対戦用共有ストリーム (ピース列 / お邪魔値列)', () =
     draw(piece, 3)
     const garbageDraws = draw(garbage, 6)
 
-    const fresh = createVersusSharedStreams(20261212)
+    const fresh = createBattleSharedStreams(20261212)
     expect(pieceDraws).toEqual(draw(fresh.piece.createConsumer(), 6))
     // garbage は先に 7 個引いているので、その続きが返る。
     const freshGarbage = fresh.garbage.createConsumer()
@@ -108,25 +108,25 @@ describe('対戦用共有ストリーム (ピース列 / お邪魔値列)', () =
   })
 
   it('両プレイヤーの消費者は同じ列を引く', () => {
-    const streams = createVersusSharedStreams(555)
+    const streams = createBattleSharedStreams(555)
     const p1 = streams.piece.createConsumer()
     const p2 = streams.piece.createConsumer()
     draw(p1, 10)
     expect(draw(p2, 10)).toEqual(
-      draw(createVersusSharedStreams(555).piece.createConsumer(), 10)
+      draw(createBattleSharedStreams(555).piece.createConsumer(), 10)
     )
     expect(draw(p1, 4)).toEqual(draw(p2, 4))
   })
 
-  it('resetVersusSharedStreams で開始時と同じ列に戻る', () => {
-    const streams = createVersusSharedStreams(8080)
+  it('resetBattleSharedStreams で開始時と同じ列に戻る', () => {
+    const streams = createBattleSharedStreams(8080)
     const piece = streams.piece.createConsumer()
     const garbage = streams.garbage.createConsumer()
     const firstPiece = draw(piece, 5)
     const firstGarbage = draw(garbage, 5)
     draw(piece, 5)
     draw(garbage, 5)
-    resetVersusSharedStreams(streams, 8080)
+    resetBattleSharedStreams(streams, 8080)
     expect(draw(piece, 5)).toEqual(firstPiece)
     expect(draw(garbage, 5)).toEqual(firstGarbage)
   })

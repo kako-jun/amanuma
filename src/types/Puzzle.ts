@@ -17,7 +17,7 @@ import type { BlockValue, GameState } from './GameState'
 export type PuzzleDifficulty = 'easy' | 'normal' | 'hard'
 
 /** お題の用途分類。シングルプレイ用 / 対戦用 に対応する。 */
-export type PuzzleMode = 'single' | 'versus'
+export type PuzzleMode = 'single' | 'battle'
 
 /** 初期盤面 1 つ分の定義 (お題)。 */
 export interface PuzzleDefinition {

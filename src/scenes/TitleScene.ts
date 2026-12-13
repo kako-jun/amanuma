@@ -118,7 +118,7 @@ import {
   type TitleLayout,
 } from './layout'
 
-export type TitleAction = 'single' | 'versus' | 'problem' | 'options' | 'continue'
+export type TitleAction = 'single' | 'battle' | 'problem' | 'options' | 'continue'
 
 /** タイトル画面の段 (Issue #108 / #187)。 */
 export type TitleStage = 'main' | 'setup' | 'problem'
@@ -131,7 +131,7 @@ export type TitleStage = 'main' | 'setup' | 'problem'
 export type ProblemPhase = 'players' | 'form'
 
 /** 問題の人数選択 (Issue #223)。 */
-export type ProblemPlayers = 'single' | 'versus'
+export type ProblemPlayers = 'single' | 'battle'
 
 /**
  * ラン設定 (Issue #108)。モードと難易度は直交する 2 軸で、
@@ -144,7 +144,7 @@ export interface RunSelection {
 
 /** ゲーム開始通知 (モード/難易度選択つき、Issue #108)。 */
 export type TitleStartHandler = (
-  kind: 'single' | 'versus',
+  kind: 'single' | 'battle',
   selection: RunSelection
 ) => void
 
@@ -188,14 +188,14 @@ export const TITLE_MENU_LABELS: Record<
   ja: {
     continue: 'つづきから',
     single: 'シングル',
-    versus: 'バトル',
+    battle: 'バトル',
     problem: '問題',
     options: '設定',
   },
   en: {
     continue: 'CONTINUE',
     single: 'SINGLE',
-    versus: 'BATTLE',
+    battle: 'BATTLE',
     problem: 'PROBLEM',
     options: 'SETTINGS',
   },
@@ -339,7 +339,7 @@ export class TitleScene extends Container {
   private readonly problemEntries: MenuEntry[] = []
   /**
    * 問題段 players フェーズの人数行 (Issue #223)。
-   * メイン段と同じ生成画像アセット (single / versus) を同じ寸法・
+   * メイン段と同じ生成画像アセット (single / battle) を同じ寸法・
    * アンカーで再利用する画像行。
    */
   private readonly problemPlayerEntries: MenuEntry[] = []
@@ -372,7 +372,7 @@ export class TitleScene extends Container {
    */
   private stage: TitleStage = 'main'
   /** 選択段で開始待ちの種別 (シングル / バトル)。 */
-  private pendingKind: 'single' | 'versus' = 'single'
+  private pendingKind: 'single' | 'battle' = 'single'
   /** 現在のラン設定 (Issue #108)。既定は タイムアタック / やさしい (Issue #148)。 */
   private selection: RunSelection = { mode: 'timeAttack', difficulty: 'easy' }
   private readonly underline: Graphics
@@ -436,7 +436,7 @@ export class TitleScene extends Container {
     // --- メイン段メニュー (画像行、右下に右寄せで積む、Issue #112) ---
     const defs: { action: TitleMenuKind & TitleAction }[] = [
       { action: 'single' },
-      { action: 'versus' },
+      { action: 'battle' },
       { action: 'problem' },
       { action: 'options' },
     ]
@@ -491,7 +491,7 @@ export class TitleScene extends Container {
     {
       const playerDefs: { kind: ProblemPlayers; rowOffset: number }[] = [
         { kind: 'single', rowOffset: 2 },
-        { kind: 'versus', rowOffset: 3 },
+        { kind: 'battle', rowOffset: 3 },
       ]
       for (const def of playerDefs) {
         const cy = layout.menuStartY + def.rowOffset * layout.menuLineHeight
@@ -819,12 +819,12 @@ export class TitleScene extends Container {
   }
 
   /** 選択段で開始待ちの種別 (Issue #108)。 */
-  getPendingKind(): 'single' | 'versus' {
+  getPendingKind(): 'single' | 'battle' {
     return this.pendingKind
   }
 
   /** シングル / バトルの選択段へ進む (Issue #108)。即開始はしない。 */
-  private openSetup(kind: 'single' | 'versus'): void {
+  private openSetup(kind: 'single' | 'battle'): void {
     this.soundManager?.playSfx('ui-select')
     this.pendingKind = kind
     this.stage = 'setup'
@@ -1120,7 +1120,7 @@ export class TitleScene extends Container {
             this.chooseProblemPlayers('single')
           } else if (cmd === 'select2') {
             this.soundManager?.playSfx('ui-select')
-            this.chooseProblemPlayers('versus')
+            this.chooseProblemPlayers('battle')
           } else if (cmd === 'cancel') {
             this.soundManager?.playSfx('ui-select')
             this.showMain()
@@ -1136,7 +1136,7 @@ export class TitleScene extends Container {
           this.openSetup('single')
           break
         case 'select2':
-          this.openSetup('versus')
+          this.openSetup('battle')
           break
         case 'select3':
           this.openProblem()
@@ -1196,8 +1196,8 @@ export class TitleScene extends Container {
       this.openSetup('single')
       return
     }
-    if (target === this.entries && entry.action === 'versus') {
-      this.openSetup('versus')
+    if (target === this.entries && entry.action === 'battle') {
+      this.openSetup('battle')
       return
     }
     // メイン段の「問題」は問題段へ進むだけ (開始はパネルのフォーム)。

@@ -15,7 +15,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Ticker } from 'pixi.js'
-import { VersusScene } from './VersusScene'
+import { BattleScene } from './BattleScene'
 import { createInitialGameState, type GameState } from '../types/GameState'
 
 function ticker(deltaMS: number): Ticker {
@@ -51,8 +51,8 @@ function oneStepChainState(): GameState {
   return state
 }
 
-describe('VersusScene のロックディレイ (Issue #141)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene のロックディレイ (Issue #141)', () => {
+  let scene: BattleScene | null = null
 
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
@@ -61,7 +61,7 @@ describe('VersusScene のロックディレイ (Issue #141)', () => {
   })
 
   it('VS-V01: P1 のディレイ窓の間は連鎖・送信・お邪魔 settle のいずれも起きず、満了後に従来通り進む', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = oneStepChainState()
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
@@ -100,7 +100,7 @@ describe('VersusScene のロックディレイ (Issue #141)', () => {
   })
 
   it('VS-V02: ディレイは独立 — P2 が固定・連鎖・送信する間も P1 は粘り続け、届いたお邪魔は P1 の保留に留まる', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     p1State.fallingBlock = { value: 1, col: 2, row: 8.99, velocity: 5 }
     const p2State = oneStepChainState()
@@ -143,7 +143,7 @@ describe('VersusScene のロックディレイ (Issue #141)', () => {
   })
 
   it('VS-V03: 対戦のハードドロップはディレイを経由せず即固定し、同じ連鎖シーケンスで送信まで進む', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = oneStepChainState()
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)

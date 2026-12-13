@@ -1385,7 +1385,7 @@ describe('TouchManager の対戦テリトリー分類 (Issue #144)', () => {
     topPx: 200,
     bottomPx: 248,
   }
-  const versusInfo = (
+  const battleInfo = (
     rect0: TapStripRect | null,
     rect1: TapStripRect | null
   ): TapSplitInfo => ({
@@ -1443,7 +1443,7 @@ describe('TouchManager の対戦テリトリー分類 (Issue #144)', () => {
     received = []
     manager.onCommand((cmd, areaIndex) => received.push([cmd, areaIndex]))
     manager.attach(canvas)
-    info = versusInfo(null, null)
+    info = battleInfo(null, null)
     manager.setTapSplitProvider(() => info, 2)
   })
 
@@ -1495,7 +1495,7 @@ describe('TouchManager の対戦テリトリー分類 (Issue #144)', () => {
   })
 
   it('TM144V-05: エリアごとのストリップ — P2 ストリップ {312..360} 内 (336,100) → (hardDrop,1)、P1 ストリップ {40..88} 内 (64,100) → (hardDrop,0)', () => {
-    info = versusInfo(STRIP_P1, STRIP_P2)
+    info = battleInfo(STRIP_P1, STRIP_P2)
     tap(1, 336, 100)
     tap(1, 64, 100)
     expect(received).toEqual([
@@ -1556,7 +1556,7 @@ describe('TouchManager の対戦テリトリー分類 (Issue #144)', () => {
   })
 
   it('TM144V-09: エリア 1 に落下ブロックが無くても (rect null) 中心 300 で分類される — (280,100) → (left,1)', () => {
-    info = versusInfo(STRIP_P1, null)
+    info = battleInfo(STRIP_P1, null)
     tap(1, 280, 100)
     expect(received).toEqual([['left', 1]])
   })

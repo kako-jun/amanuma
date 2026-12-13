@@ -62,7 +62,7 @@ function ticker(deltaMS: number): Ticker {
 const wait = (ms: number): Promise<void> =>
   new Promise(resolve => setTimeout(resolve, ms))
 
-/** 状態変化ベースの完了待ち (VersusScene.test.ts の waitForCondition と同型)。 */
+/** 状態変化ベースの完了待ち (BattleScene.test.ts の waitForCondition と同型)。 */
 async function waitForCondition(cond: () => boolean): Promise<void> {
   const deadline = Date.now() + 5000
   while (!cond()) {

@@ -46,7 +46,7 @@ vi.mock('../../assets/plates', async importOriginal => {
 
 import { BeakerPlate, CONTACT_SHADOW_ALPHA } from './BeakerPlate'
 import { PlayerBoard } from '../PlayerBoard'
-import { VersusScene } from '../VersusScene'
+import { BattleScene } from '../BattleScene'
 import { GameScene } from '../GameScene'
 import {
   contactShadowRect,
@@ -484,8 +484,8 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(texState.baseGlass!.destroyed).toBe(false)
   })
 
-  it('B79-21 / T111-F3: VersusScene.initWithStates 後、両盤面に屈折が装着され (テクスチャは両盤面とも横長センチネル)、sprite の x が P1/P2 で 336 異なる', () => {
-    const scene = new VersusScene({})
+  it('B79-21 / T111-F3: BattleScene.initWithStates 後、両盤面に屈折が装着され (テクスチャは両盤面とも横長センチネル)、sprite の x が P1/P2 で 336 異なる', () => {
+    const scene = new BattleScene({})
     disposables.push({
       destroy: () => {
         if (!scene.destroyed) scene.destroy()

@@ -29,7 +29,7 @@ import type { KifuRecord } from './types'
 function sampleRecord(): KifuRecord {
   return {
     format: 'amanuma-kifu',
-    version: 2,
+    version: 1,
     playedAt: '2026-12-12T01:30:00.000Z',
     mode: 'scoreAttack',
     difficulty: 'normal',
@@ -148,7 +148,7 @@ describe('棋譜 YAML', () => {
 
   it('バージョン違いを拒否する', () => {
     const yaml = serializeKifuYaml(sampleRecord()).replace(
-      'version: 2',
+      'version: 1',
       'version: 3'
     )
     expect(() => parseKifuYaml(yaml)).toThrow(KifuParseError)
@@ -296,7 +296,7 @@ function minimalRecord(overrides: Partial<KifuRecord> = {}): KifuRecord {
   const boards = battle ? [EMPTY_BOARD, EMPTY_BOARD] : [EMPTY_BOARD]
   return {
     format: 'amanuma-kifu',
-    version: 2,
+    version: 1,
     playedAt: '2026-12-12T01:30:00.000Z',
     mode: 'scoreAttack',
     difficulty: 'normal',
@@ -486,7 +486,7 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
       `${label}:\n  - player: 0\n    board:\n${boardRows}  - player: 1\n    board:\n${boardRows}`
     const literal = [
       'format: amanuma-kifu',
-      'version: 2',
+      'version: 1',
       'playedAt: "2026-12-12T01:30:00.000Z"',
       'mode: scoreAttack',
       'difficulty: normal',
@@ -532,40 +532,42 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
 })
 
 // ----------------------------------------------------------------------
-// Issue #273: versus → battle 改名と形式 v2 の固定
+// Issue #273 / #283: battle フィールドと形式バージョン 1 の固定
+// (未リリースのため後方互換は考慮しない: エイリアス読み・移行・
+//  特別なエラー経路は入れない)
 // ----------------------------------------------------------------------
 
-describe('棋譜 YAML 形式 v2 / battle フィールド (Issue #273)', () => {
-  it('TC-273-K-01: 対戦レコードは行「version: 2」と「battle: true」を、シングルは「battle: false」を出力し、往復する', () => {
+describe('棋譜 YAML 形式 v1 / battle フィールド (Issue #273 / #283)', () => {
+  it('TC-273-K-01: 対戦レコードは行「version: 1」と「battle: true」を、シングルは「battle: false」を出力し、往復する', () => {
     const battle = minimalRecord({ battle: true })
     const battleYaml = serializeKifuYaml(battle)
-    expect(battleYaml.split('\n')).toContain('version: 2')
+    expect(battleYaml.split('\n')).toContain('version: 1')
     expect(battleYaml.split('\n')).toContain('battle: true')
     expect(parseKifuYaml(battleYaml)).toEqual(battle)
 
     const single = minimalRecord()
     const singleYaml = serializeKifuYaml(single)
-    expect(singleYaml.split('\n')).toContain('version: 2')
+    expect(singleYaml.split('\n')).toContain('version: 1')
     expect(singleYaml.split('\n')).toContain('battle: false')
     expect(parseKifuYaml(singleYaml)).toEqual(single)
   })
 
-  it('TC-273-K-02: 旧 v1 ファイル (version: 1 + versus: true) は「unsupported version: 1」で拒否される (エイリアス読みなし)', () => {
-    const oldV1 = serializeKifuYaml(minimalRecord({ battle: true }))
-      .replace('version: 2', 'version: 1')
-      .replace('battle: true', 'versus: true')
-    expect(oldV1.split('\n')).toContain('version: 1')
-    expect(oldV1.split('\n')).toContain('versus: true')
-    expect(() => parseKifuYaml(oldV1)).toThrow(KifuParseError)
-    expect(() => parseKifuYaml(oldV1)).toThrow('unsupported version: 1')
+  it('TC-273-K-02: version: 2 のファイルは「unsupported version: 2」で拒否される (形式バージョンは 1 のまま)', () => {
+    const v2 = serializeKifuYaml(minimalRecord({ battle: true })).replace(
+      'version: 1',
+      'version: 2'
+    )
+    expect(v2.split('\n')).toContain('version: 2')
+    expect(() => parseKifuYaml(v2)).toThrow(KifuParseError)
+    expect(() => parseKifuYaml(v2)).toThrow('unsupported version: 2')
   })
 
-  it('TC-273-K-03: version: 2 で battle 行が無く versus: true のみのファイルは拒否される (必須フィールド欠落は loud に失敗)', () => {
+  it('TC-273-K-03: version: 1 で battle 行が無く別名フィールドのみのファイルは、通常の必須チェックで拒否される', () => {
     const noBattle = serializeKifuYaml(
       minimalRecord({ battle: true })
-    ).replace('battle: true', 'versus: true')
-    expect(noBattle.split('\n')).toContain('version: 2')
-    expect(noBattle.split('\n')).toContain('versus: true')
+    ).replace('battle: true', 'opponent: true')
+    expect(noBattle.split('\n')).toContain('version: 1')
+    expect(noBattle.split('\n')).toContain('opponent: true')
     expect(noBattle.split('\n')).not.toContain('battle: true')
     expect(noBattle.split('\n')).not.toContain('battle: false')
     expect(() => parseKifuYaml(noBattle)).toThrow(KifuParseError)
@@ -1058,7 +1060,7 @@ describe('棋譜 YAML 不正入力 (#37〜#46)', () => {
 
   it('#41: スカラーの型違い (battle 文字列 / version 文字列 / winner 文字列 / 盤面行が数値 / moves がマップ) を拒否する', () => {
     expectParseError(valid().replace('battle: true', 'battle: "true"'))
-    expectParseError(valid().replace('version: 2', 'version: "2"'))
+    expectParseError(valid().replace('version: 1', 'version: "2"'))
     expectParseError(valid().replace('winner: 0', 'winner: x'))
     expectParseError(valid().replace('- "....."', '- 12345'))
     expectParseError(
@@ -1348,7 +1350,7 @@ describe('棋譜レビュー修正 (PR #171)', () => {
     expect(match).not.toBeNull()
     const parsed = parseKifuYaml(match![1])
     expect(parsed.format).toBe('amanuma-kifu')
-    expect(parsed.version).toBe(2)
+    expect(parsed.version).toBe(1)
   })
 
   it('#8: 未知キー constructor / toString は重複と誤認されず受理・破棄される', () => {

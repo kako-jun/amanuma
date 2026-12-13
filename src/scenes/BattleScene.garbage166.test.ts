@@ -7,12 +7,12 @@
  *   相手の保留キューへ届く。
  * - gameover で手が終わる場合も、終了通知より前にフラッシュされる。
  *
- * 駆動方法は VersusScene.test.ts の実配線テストと同じ (着地 → ロック
+ * 駆動方法は BattleScene.test.ts の実配線テストと同じ (着地 → ロック
  * ディレイ消化 → 状態変化のポーリング)。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Ticker } from 'pixi.js'
-import { VersusScene } from './VersusScene'
+import { BattleScene } from './BattleScene'
 import { createInitialGameState, type GameState } from '../types/GameState'
 
 function freshState(): GameState {
@@ -33,8 +33,8 @@ async function waitForCondition(cond: () => boolean): Promise<void> {
   }
 }
 
-describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene お邪魔送信 (Issue #166 改定)', () => {
+  let scene: BattleScene | null = null
 
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
@@ -58,7 +58,7 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
   }
 
   it('GB166-VS01: 777 (600 点) の 1 手で相手の保留キューへ 1 個届き、送信側は消費済み', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     const p2State = freshState()
     // Issue #148: createInitialGameState の既定モードが timeAttack に
@@ -83,7 +83,7 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
   })
 
   it('GB166-VS02: 2 連鎖の合計 (180 + 240 = 420) で判定する — ステップ別 (1+1=2) ではなく合計で 1 個', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     const p2State = freshState()
     // 1 段目: col2 縦 [1,2,4] = 7 (3 個グループ = 180 点)。
@@ -105,7 +105,7 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
   })
 
   it('GB166-VS03: 80 点の 1 手では 0 個 (しきい値 200 未満)', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     const p2State = freshState()
     // P1: 横 3+4 = 7 (2 個グループ = 80 点) だけが消える。
@@ -121,7 +121,7 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
   })
 
   it('GB166-VS05 (§9 SHARP): ステップ別では 1+1=2 になる合計 (240 + 240 = 480) でも、合計で判定して相手へは 1 個だけ届く', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     const p2State = freshState()
     // 1 段目: 最下段の互いに素な 3+4 ペア ×2 の同時消し = 240 点。
@@ -145,7 +145,7 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
   })
 
   it('GB166-VS06 (§9): 777@L1 (600) + 3 個グループ@L2 (540) = 1140 点の手で相手へ 2 個届く', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     const p2State = freshState()
     // Issue #148: 既定モード変更に合わせスコアアタックを明示 (VS01 と同じ)。
@@ -173,7 +173,7 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
     // お邪魔の値を 4 に固定する (Issue #147): 共有列化で Math.random
     // の stub は盤面へ届かなくなったため、matchSeed: 7086 のピン留めに
     // 替える (共有お邪魔列の先頭は 4)。
-    scene = new VersusScene({}, null, {
+    scene = new BattleScene({}, null, {
       chainStepDelayMs: 0,
       matchSeed: 7086,
     })
@@ -200,7 +200,7 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
 
   it('GB166-VS09 (§10): タイムアタックで 777 達成とはみ出し残存が重なってもフラッシュは 1 回だけで、相手へは 1 個だけ届く', async () => {
     const onP1TimeAttackWin = vi.fn()
-    scene = new VersusScene({ onP1TimeAttackWin }, null, {
+    scene = new BattleScene({ onP1TimeAttackWin }, null, {
       chainStepDelayMs: 0,
     })
     const p1State = freshState()
@@ -228,7 +228,7 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
   })
 
   it('GB166-VS10 (§10): P2 → P1 の対称 — P2 の 777 (600 点) で P1 の保留キューへ 1 個届き、P2 側は消費済み', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     const p2State = freshState()
     // Issue #148: 既定モード変更に合わせスコアアタックを明示 (VS01 と同じ)。
@@ -251,7 +251,7 @@ describe('VersusScene お邪魔送信 (Issue #166 改定)', () => {
   it('GB166-VS04: gameover で終わる手でもお邪魔はフラッシュされ、勝敗確定より前に相手へ届く', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win }, null, {
+    scene = new BattleScene({ onP1Win, onP2Win }, null, {
       chainStepDelayMs: 0,
     })
     const p1State = freshState()

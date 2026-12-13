@@ -26,7 +26,7 @@ export interface SceneTransform {
 export type SceneKey =
   | 'title'
   | 'single'
-  | 'versus'
+  | 'battle'
   | 'result'
   | 'options'
   | 'replay'

@@ -222,7 +222,7 @@ describe('PlayerBoard.consumePendingGarbage', () => {
     pb.initWithState(freshState())
     setPending(pb, 5)
     pb.freezeForResult()
-    // 唯一の呼び出し側 (VersusScene.transferGarbage) は戻り値を
+    // 唯一の呼び出し側 (BattleScene.transferGarbage) は戻り値を
     // 「今すぐ相手へ流す量」として使うため、凍結中は 0 を返して
     // 転送自体を起こさず、保留量も凍結時点のまま保持する。
     expect(pb.consumePendingGarbage()).toBe(0)
@@ -1669,7 +1669,7 @@ describe('PlayerBoard の cleared 撤去 (Issue #83 DT-1)', () => {
  * - 手の完了時に onMoveComplete が 1 回だけ発火し、その時点で初めて
  *   合計スコア → しきい値ラダーの換算量が pending に確定する。
  * ここでは実連鎖経由で onChain 内の consume と、onMoveComplete 内の
- * consume (VersusScene の transferGarbage と同じ読み方) を固定する。
+ * consume (BattleScene の transferGarbage と同じ読み方) を固定する。
  */
 describe('PlayerBoard のお邪魔確定順序 (Issue #166 改定)', () => {
   let pb: PlayerBoard | null = null
@@ -1862,7 +1862,7 @@ describe('PlayerBoard のお邪魔確定順序 (Issue #166 改定)', () => {
  * 対戦お邪魔の保留キュー化 (Issue #83、ぷよぷよ式) のターン境界まわり。
  *
  * 既存の garbageReceived 単体テスト (冒頭の describe) は「キューに積む」
- * までしか見ておらず、VersusScene の QA83-16 は実配線経由の到達を見る。
+ * までしか見ておらず、BattleScene の QA83-16 は実配線経由の到達を見る。
  * ここでは PlayerBoard 単体で、保留が盤面セルでないこと (着地・連鎖・
  * 水面判定への不関与) と、ターン境界での落下・救済・再配置・確定
  * gameover を固定する。連鎖は chainStepDelayMs DI で制御し、完了待ちは
@@ -1881,7 +1881,7 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
     return { deltaMS } as unknown as Ticker
   }
 
-  /** 状態変化ベースの完了待ち (VersusScene.test.ts の waitForCondition と同型)。 */
+  /** 状態変化ベースの完了待ち (BattleScene.test.ts の waitForCondition と同型)。 */
   async function waitForCondition(cond: () => boolean): Promise<void> {
     const deadline = Date.now() + 5000
     while (!cond()) {
@@ -2199,7 +2199,7 @@ describe('PlayerBoard の保留お邪魔ターン境界 (Issue #83 QA83-G)', () 
         onGameOver,
         onChain: () => {
           // settle 中のお邪魔連鎖の最中に、対戦相手から新規お邪魔が到着
-          // する状況を再現する (Versus の 2 盤面は並行連鎖するのが通常)。
+          // する状況を再現する (Battle の 2 盤面は並行連鎖するのが通常)。
           // 自連鎖では消去が起きないため、発火は settle の連鎖が最初。
           if (injected) return
           injected = true
@@ -5565,7 +5565,7 @@ describe('PlayerBoard の着水音の追加観点 (Issue #131)', () => {
 /**
  * リザルト表示用の盤面凍結 (Issue #150)。
  *
- * `freezeForResult()` は対戦の決着時に VersusScene から両盤面へ呼ばれる
+ * `freezeForResult()` は対戦の決着時に BattleScene から両盤面へ呼ばれる
  * ランタイムフラグで、status は書き換えない (勝者は 'playing' のまま)。
  * そのため凍結の検証はフラグの読み出しではなく振る舞いで行う:
  * 凍結時点の `getState()` をディープコピーで控え、tick / 入力 API を

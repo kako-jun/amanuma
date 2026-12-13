@@ -95,7 +95,7 @@ describe('main.ts 静的ガード (Issue #134)', () => {
     )
     expect(body.match(/backButton\.visible =/g)).toHaveLength(1)
     expect(body).toMatch(
-      /activeSceneKey = key\n(?:\s*\/\/[^\n]*\n)?\s*backButton\.visible = key === 'single' \|\| key === 'versus'/
+      /activeSceneKey = key\n(?:\s*\/\/[^\n]*\n)?\s*backButton\.visible = key === 'single' \|\| key === 'battle'/
     )
     // bootstrap の初期化は title へ navigate してから setActiveScene('title')。
     expect(
@@ -138,13 +138,13 @@ describe('main.ts 静的ガード (Issue #134)', () => {
     )
     const singleCase = body.slice(
       body.indexOf("case 'single':"),
-      body.indexOf("case 'versus':")
+      body.indexOf("case 'battle':")
     )
-    const versusCase = body.slice(
-      body.indexOf("case 'versus':"),
+    const battleCase = body.slice(
+      body.indexOf("case 'battle':"),
       body.indexOf("case 'result':")
     )
-    for (const sceneCase of [singleCase, versusCase]) {
+    for (const sceneCase of [singleCase, battleCase]) {
       expect(sceneCase).toContain('exitGameToTitle()')
       // 退出手順のインライン複製 (直接の title 遷移) が残っていない。
       expect(sceneCase).not.toContain("setActiveScene('title')")
@@ -214,14 +214,14 @@ describe('main.ts 静的ガード (Issue #134)', () => {
 })
 
 describe('main.ts の対戦開始配線 (Issue #147)', () => {
-  it('TD147-20: startVersus は beginNewMatch → spawnInitialBlocks → initWithStates の順で呼ぶ', () => {
+  it('TD147-20: startBattle は beginNewMatch → spawnInitialBlocks → initWithStates の順で呼ぶ', () => {
     // 順序が契約: シード引き直しは初期スポーンより前、初期スポーンは
     // 初期化 (空中フェーズ判定) より前。テキストレベルの固定であり、
     // 振る舞いの等価性はシーン側の TD147-03/08/09 が担保する。
-    const body = functionBody(mainSource, 'function startVersus(): void')
-    const iBegin = body.indexOf('versusScene.beginNewMatch()')
-    const iSpawn = body.indexOf('versusScene.spawnInitialBlocks(s1, s2)')
-    const iInit = body.indexOf('versusScene.initWithStates(s1, s2)')
+    const body = functionBody(mainSource, 'function startBattle(): void')
+    const iBegin = body.indexOf('battleScene.beginNewMatch()')
+    const iSpawn = body.indexOf('battleScene.spawnInitialBlocks(s1, s2)')
+    const iInit = body.indexOf('battleScene.initWithStates(s1, s2)')
     expect(iBegin).toBeGreaterThanOrEqual(0)
     expect(iSpawn).toBeGreaterThan(iBegin)
     expect(iInit).toBeGreaterThan(iSpawn)
@@ -303,7 +303,7 @@ function showResultBody(): string {
   expect(sig).toBeGreaterThanOrEqual(0)
   return braceMatch(mainSource, sig + '}): void '.length)
 }
-const SCENE_KEYS = ['title', 'single', 'versus', 'result', 'options'] as const
+const SCENE_KEYS = ['title', 'single', 'battle', 'result', 'options'] as const
 
 /** setActiveScene 本体のうち switch より前の部分 (無条件代入が並ぶ領域)。 */
 function preSwitchBody(): string {
@@ -346,7 +346,7 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     expect(pre).toMatch(
       /^\s*gameScene\.board\.visible = boardVisibility\.single$/m
     )
-    expect(pre).toMatch(/^\s*versusScene\.visible = boardVisibility\.versus$/m)
+    expect(pre).toMatch(/^\s*battleScene\.visible = boardVisibility\.battle$/m)
     // 両代入を含む区間 (boardVisibility の算出から代入まで) に if 文が
     // 無い = どちらの代入も条件付きでない。switch より前の領域全体では
     // Issue #150 の dismissResultOverlay ガード (key !== 'result') が
@@ -356,17 +356,17 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     // トグル形 (!….visible の読み書き) は存在しない。
     expect(mainSource).not.toMatch(/\.visible\s*=\s*!/)
     expect(mainSource).not.toMatch(
-      /!\s*(gameScene\.board|versusScene|backButton)\.visible/
+      /!\s*(gameScene\.board|battleScene|backButton)\.visible/
     )
   })
 
-  it('T146-A3: A1 の式が作る 5 キーの真理値表 (title/single/versus/result/options)', () => {
+  it('T146-A3: A1 の式が作る 5 キーの真理値表 (title/single/battle/result/options)', () => {
     const body = functionBody(
       mainSource,
       'function setActiveScene(key: SceneKey): void'
     )
     const boardRhs = assignmentRhs(body, 'gameScene.board.visible')
-    const versusRhs = assignmentRhs(body, 'versusScene.visible')
+    const battleRhs = assignmentRhs(body, 'battleScene.visible')
     // Issue #150 以降、右辺は boardVisibilityForScene(key, resultBase) の
     // 結果そのものである (純粋関数が唯一の決定源)。ここではその配線を
     // 固定した上で、オーバーレイ土台が無い (null) 場合の真理値表が
@@ -374,18 +374,18 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     // 土台盤面が見えるのは Issue #150 の意図的な拡張であり、
     // resultOverlay.test.ts の TC-150-25 が行列を固定している。
     expect(boardRhs).toBe('boardVisibility.single')
-    expect(versusRhs).toBe('boardVisibility.versus')
+    expect(battleRhs).toBe('boardVisibility.battle')
     expect(body).toContain('boardVisibilityForScene(key, resultBase)')
     const table = Object.fromEntries(
       SCENE_KEYS.map(k => {
         const v = boardVisibilityForScene(k, null)
-        return [k, [v.single, v.versus]]
+        return [k, [v.single, v.battle]]
       })
     )
     expect(table).toEqual({
       title: [false, false],
       single: [true, false],
-      versus: [false, true],
+      battle: [false, true],
       result: [false, false],
       options: [false, false],
     })
@@ -408,13 +408,13 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     )
     const singleCase = body.slice(
       body.indexOf("case 'single':"),
-      body.indexOf("case 'versus':")
+      body.indexOf("case 'battle':")
     )
-    const versusCase = body.slice(
-      body.indexOf("case 'versus':"),
+    const battleCase = body.slice(
+      body.indexOf("case 'battle':"),
       body.indexOf("case 'result':")
     )
-    for (const sceneCase of [singleCase, versusCase]) {
+    for (const sceneCase of [singleCase, battleCase]) {
       // cancel コールバックとして exitGameToTitle が渡される形を固定する
       // (BB134-S06 の包含チェックの拡張)。
       expect(sceneCase).toMatch(
@@ -460,7 +460,7 @@ describe('main.ts 静的ガード (Issue #146)', () => {
       ['options onBack', 'onBack: () =>'],
       ['onTitleAction', 'function onTitleAction(action: TitleAction): void'],
       ['startSingle', 'function startSingle(restoreState?: GameState): void'],
-      ['startVersus', 'function startVersus(): void'],
+      ['startBattle', 'function startBattle(): void'],
       // Issue #168: 棋譜リプレイの遷移と終了も同じ対の規則に従う。
       ['showReplay', 'function showReplay(record: KifuRecord): void'],
       ['replay onExit', 'onExit: () =>'],
@@ -491,14 +491,14 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     ).toHaveLength(1)
     // コード全体の navigateTo 呼び出しは上記 9 箇所ちょうど (定義・コメント除く)。
     // 内訳: main 側 7 箇所 (bootstrap / exit / onBack / options /
-    // startSingle / startVersus / result onTitle — Issue #150 で
+    // startSingle / startBattle / result onTitle — Issue #150 で
     // showResult の navigateTo('result') が無くなった分だけ #146 時点の
     // 8 箇所から減っている) + 棋譜 (Issue #168) の 2 箇所
     // (showReplay / replay onExit)。
     expect(mainCode.match(/navigateTo\(/g)).toHaveLength(9)
     expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(11)
     // 11 = 定義 1 + 呼び出し 10 (bootstrap / exit / onBack / options /
-    // startSingle / startVersus / showResult 本体 / result onTitle /
+    // startSingle / startBattle / showResult 本体 / result onTitle /
     // showReplay / replay onExit)。
   })
 
@@ -569,17 +569,17 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     expect(iNav).toBeGreaterThan(iActive)
   })
 
-  it("T146-E2: startVersus は initWithStates の後に setActiveScene('versus') + navigateTo('versus')", () => {
-    const body = functionBody(mainSource, 'function startVersus(): void')
-    const iInit = body.indexOf('versusScene.initWithStates(s1, s2)')
-    const iActive = body.indexOf("setActiveScene('versus')")
-    const iNav = body.indexOf("sceneManager.navigateTo('versus')")
+  it("T146-E2: startBattle は initWithStates の後に setActiveScene('battle') + navigateTo('battle')", () => {
+    const body = functionBody(mainSource, 'function startBattle(): void')
+    const iInit = body.indexOf('battleScene.initWithStates(s1, s2)')
+    const iActive = body.indexOf("setActiveScene('battle')")
+    const iNav = body.indexOf("sceneManager.navigateTo('battle')")
     expect(iInit).toBeGreaterThanOrEqual(0)
     expect(iActive).toBeGreaterThan(iInit)
     expect(iNav).toBeGreaterThan(iActive)
   })
 
-  it('T146-E3/E4: showResult の onRestart は cleared/gameover/timeAttack を startSingle、それ以外を startVersus へ振り分ける', () => {
+  it('T146-E3/E4: showResult の onRestart は cleared/gameover/timeAttack を startSingle、それ以外を startBattle へ振り分ける', () => {
     const showBody = showResultBody()
     const onRestart = functionBody(showBody, 'onRestart: () =>')
     const iElse = onRestart.indexOf('else')
@@ -589,7 +589,7 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     expect(ifBranch).toContain("opts.kind === 'gameover'")
     expect(ifBranch).toContain("opts.kind === 'timeAttack'")
     expect(ifBranch).toContain('startSingle()')
-    expect(onRestart.slice(iElse)).toContain('startVersus()')
+    expect(onRestart.slice(iElse)).toContain('startBattle()')
   })
 
   it('T146-E5: resumePendingContinue は startSingle(state) に委ね、独自の navigateTo / visible 操作を持たない', () => {
@@ -602,22 +602,22 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     expect(body).not.toMatch(/\.visible/)
   })
 
-  it('T146-E6: startSingle( / startVersus( の呼び出し元は {beginRun, onTitleAction, resumePendingContinue, result onRestart} + 定義のみ', () => {
+  it('T146-E6: startSingle( / startBattle( の呼び出し元は {beginRun, onTitleAction, resumePendingContinue, result onRestart} + 定義のみ', () => {
     // コメントを除いたコード全体での出現回数 (定義を含む)。
     expect(mainCode.match(/startSingle\(/g)).toHaveLength(5)
-    expect(mainCode.match(/startVersus\(/g)).toHaveLength(4)
+    expect(mainCode.match(/startBattle\(/g)).toHaveLength(4)
     const beginRun = functionBody(
       mainSource,
-      "function beginRun(kind: 'single' | 'versus'"
+      "function beginRun(kind: 'single' | 'battle'"
     )
     expect(beginRun).toContain('startSingle()')
-    expect(beginRun).toContain('startVersus()')
+    expect(beginRun).toContain('startBattle()')
     const onTitleAction = functionBody(
       mainSource,
       'function onTitleAction(action: TitleAction): void'
     )
     expect(onTitleAction).toContain('startSingle()')
-    expect(onTitleAction).toContain('startVersus()')
+    expect(onTitleAction).toContain('startBattle()')
     const resume = functionBody(
       mainSource,
       'function resumePendingContinue(): void'
@@ -626,10 +626,10 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     const showBody = showResultBody()
     const onRestart = functionBody(showBody, 'onRestart: () =>')
     expect(onRestart).toContain('startSingle()')
-    expect(onRestart).toContain('startVersus()')
+    expect(onRestart).toContain('startBattle()')
   })
 
-  it('T146-E7: ゲーム内リスタート経路 (setRestartSource の build / createVersusRestartSource) は setActiveScene も visible 代入も持たない', () => {
+  it('T146-E7: ゲーム内リスタート経路 (setRestartSource の build / createBattleRestartSource) は setActiveScene も visible 代入も持たない', () => {
     const startSingleBody = functionBody(
       mainSource,
       'function startSingle(restoreState?: GameState): void'
@@ -637,22 +637,22 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     const build = functionBody(startSingleBody, 'build: () =>')
     expect(build).not.toContain('setActiveScene')
     expect(build).not.toMatch(/\.visible\s*=/)
-    const versusSource = sources['./scenes/versusRestartSource.ts']
-    expect(versusSource).toBeDefined()
-    expect(versusSource).not.toContain('setActiveScene')
-    expect(versusSource).not.toMatch(/\.visible\s*=/)
+    const battleSource = sources['./scenes/battleRestartSource.ts']
+    expect(battleSource).toBeDefined()
+    expect(battleSource).not.toContain('setActiveScene')
+    expect(battleSource).not.toMatch(/\.visible\s*=/)
     // main.ts 側の配線もファクトリ呼び出しのみで visible を触らない。
     expect(mainSource).toContain(
-      'createVersusRestartSource(() => buildStateFromCurrentPuzzle())'
+      'createBattleRestartSource(() => buildStateFromCurrentPuzzle())'
     )
   })
 
-  it('T146-F1/F2: setActiveScene の外で board/versus の visible を読み書き・退避するコードは無い (絶対代入のみが存在する)', () => {
+  it('T146-F1/F2: setActiveScene の外で board/battle の visible を読み書き・退避するコードは無い (絶対代入のみが存在する)', () => {
     // 参照そのものが setActiveScene 内の代入 1 回ずつだけ (読み出し・退避・復元なし)。
     expect(mainCode.match(/gameScene\.board\.visible/g)).toHaveLength(1)
-    expect(mainCode.match(/versusScene\.visible/g)).toHaveLength(1)
+    expect(mainCode.match(/battleScene\.visible/g)).toHaveLength(1)
     expect(mainCode).not.toMatch(
-      /(const|let|var)\s+\w+\s*=\s*(gameScene\.board|versusScene)\.visible/
+      /(const|let|var)\s+\w+\s*=\s*(gameScene\.board|battleScene)\.visible/
     )
   })
 
@@ -673,7 +673,7 @@ describe('main.ts 静的ガード (Issue #146)', () => {
       'function setActiveScene(key: SceneKey): void'
     )
     const iVisible = body.indexOf(
-      'versusScene.visible = boardVisibility.versus'
+      'battleScene.visible = boardVisibility.battle'
     )
     const iSwitch = body.indexOf('switch (key)')
     const iRefresh = body.indexOf('refreshLayout()')
@@ -704,7 +704,7 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     )
   })
 
-  it('T146-H1: 表示器レベルの visible 代入は無く、setActiveScene 内の .visible = の対象は backButton / gameScene.board / versusScene のみ', () => {
+  it('T146-H1: 表示器レベルの visible 代入は無く、setActiveScene 内の .visible = の対象は backButton / gameScene.board / battleScene のみ', () => {
     expect(mainSource).not.toMatch(/(scoreDisplay|Display)\.visible\s*=/)
     const body = functionBody(
       mainSource,
@@ -713,46 +713,46 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     const targets = [...body.matchAll(/([\w.]+)\.visible\s*=/g)].map(m => m[1])
     expect(targets.sort()).toEqual([
       'backButton',
+      'battleScene',
       'gameScene.board',
-      'versusScene',
     ])
   })
 
-  it('T146-I1: setActiveScene の switch 前に backButton / board / versus / フッターの 4 つが無条件に並ぶ', () => {
+  it('T146-I1: setActiveScene の switch 前に backButton / board / battle / フッターの 4 つが無条件に並ぶ', () => {
     const pre = preSwitchBody()
     const iBack = pre.indexOf(
-      "backButton.visible = key === 'single' || key === 'versus'"
+      "backButton.visible = key === 'single' || key === 'battle'"
     )
     const iBoard = pre.indexOf(
       'gameScene.board.visible = boardVisibility.single'
     )
-    const iVersus = pre.indexOf('versusScene.visible = boardVisibility.versus')
+    const iBattle = pre.indexOf('battleScene.visible = boardVisibility.battle')
     const iFooter = pre.indexOf(
       'setFooterMetaVisible(isFooterVisibleForScene(key))'
     )
     expect(iBack).toBeGreaterThanOrEqual(0)
     expect(iBoard).toBeGreaterThan(iBack)
-    expect(iVersus).toBeGreaterThan(iBoard)
-    expect(iFooter).toBeGreaterThan(iVersus)
+    expect(iBattle).toBeGreaterThan(iBoard)
+    expect(iFooter).toBeGreaterThan(iBattle)
     // 4 つの無条件代入が並ぶ区間 (backButton 代入以降) に if は無い。
     // 区間より前には Issue #150 の dismissResultOverlay ガードだけが
     // if として存在する (T146-A2 の注記参照)。
     expect(pre.slice(iBack)).not.toMatch(/\bif\s*\(/)
   })
 
-  it('T146-I2: 統合真理値表 (back, B, V, footer): title→(F,F,F,T) / single→(T,T,F,F) / versus→(T,F,T,F) / result,options→(F,F,F,F)', () => {
+  it('T146-I2: 統合真理値表 (back, B, V, footer): title→(F,F,F,T) / single→(T,T,F,F) / battle→(T,F,T,F) / result,options→(F,F,F,F)', () => {
     const body = functionBody(
       mainSource,
       'function setActiveScene(key: SceneKey): void'
     )
     const backRhs = assignmentRhs(body, 'backButton.visible')
     const boardRhs = assignmentRhs(body, 'gameScene.board.visible')
-    const versusRhs = assignmentRhs(body, 'versusScene.visible')
+    const battleRhs = assignmentRhs(body, 'battleScene.visible')
     // Issue #150 以降、盤面側の右辺は boardVisibilityForScene の結果。
     // オーバーレイ土台が無い (null) 場合の表が Issue #146 の統合表と
     // 一致することを固定する (土台がある 'result' の拡張は TC-150-25)。
     expect(boardRhs).toBe('boardVisibility.single')
-    expect(versusRhs).toBe('boardVisibility.versus')
+    expect(battleRhs).toBe('boardVisibility.battle')
     const table = Object.fromEntries(
       SCENE_KEYS.map(k => {
         const v = boardVisibilityForScene(k, null)
@@ -761,7 +761,7 @@ describe('main.ts 静的ガード (Issue #146)', () => {
           [
             evalRhs(backRhs, k),
             v.single,
-            v.versus,
+            v.battle,
             isFooterVisibleForScene(k),
           ],
         ]
@@ -770,7 +770,7 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     expect(table).toEqual({
       title: [false, false, false, true],
       single: [true, true, false, false],
-      versus: [true, false, true, false],
+      battle: [true, false, true, false],
       result: [false, false, false, false],
       options: [false, false, false, false],
     })
@@ -784,7 +784,7 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     )
     expect(body.match(/setFooterMetaVisible\(/g)).toHaveLength(1)
     expect(body.match(/gameScene\.board\.visible =/g)).toHaveLength(1)
-    expect(body.match(/versusScene\.visible =/g)).toHaveLength(1)
+    expect(body.match(/battleScene\.visible =/g)).toHaveLength(1)
     // main.ts 全体での各 1 回は scenes/titleScoreLeak146.test.ts の既存テストが固定。
   })
 
@@ -796,13 +796,13 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     )
     const singleCase = body.slice(
       body.indexOf("case 'single':"),
-      body.indexOf("case 'versus':")
+      body.indexOf("case 'battle':")
     )
-    const versusCase = body.slice(
-      body.indexOf("case 'versus':"),
+    const battleCase = body.slice(
+      body.indexOf("case 'battle':"),
       body.indexOf("case 'result':")
     )
-    for (const sceneCase of [singleCase, versusCase]) {
+    for (const sceneCase of [singleCase, battleCase]) {
       expect(sceneCase).toMatch(
         /attachInputs\(keyboard, touch, \(\) => \{[^}]*exitGameToTitle\(\)/
       )
@@ -845,8 +845,8 @@ describe('main.ts 静的ガード (Issue #169)', () => {
       mainSource,
       'function startProblem(session: ProblemSession): void'
     )
-    expect(startProblem).toContain('session.versus')
-    expect(startProblem).toContain('startProblemVersus(session)')
+    expect(startProblem).toContain('session.battle')
+    expect(startProblem).toContain('startProblemBattle(session)')
     expect(startProblem).toContain('startProblemSingle(session)')
 
     const single = functionBody(
@@ -856,26 +856,26 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     expect(single).toContain('pendingProblemSingle = { build, session }')
     expect(single).toContain("onTitleAction('single')")
 
-    const versus = functionBody(
+    const battle = functionBody(
       mainSource,
-      'function startProblemVersus(session: ProblemSession): void'
+      'function startProblemBattle(session: ProblemSession): void'
     )
-    expect(versus).toContain(
-      'pendingProblemVersus = { p1: b1.value, p2: b2.value, session }'
+    expect(battle).toContain(
+      'pendingProblemBattle = { p1: b1.value, p2: b2.value, session }'
     )
-    expect(versus).toContain("onTitleAction('versus')")
+    expect(battle).toContain("onTitleAction('battle')")
 
-    // pendingProblem* は startSingle / startVersus の内部で消費される。
+    // pendingProblem* は startSingle / startBattle の内部で消費される。
     const startSingle = functionBody(
       mainSource,
       'function startSingle(restoreState?: GameState): void'
     )
     expect(startSingle).toContain('const problemStart = pendingProblemSingle')
-    const startVersus = functionBody(
+    const startBattle = functionBody(
       mainSource,
-      'function startVersus(): void'
+      'function startBattle(): void'
     )
-    expect(startVersus).toContain('const problemStart = pendingProblemVersus')
+    expect(startBattle).toContain('const problemStart = pendingProblemBattle')
 
     // 遷移呼び出しの総数は Issue #146 の T146-C5 固定と同一 (新規追加なし)。
     // 注: #150 のオーバーレイ化で navigateTo('result') が消えたため、
@@ -904,7 +904,7 @@ describe('main.ts 静的ガード (Issue #169)', () => {
   it('P169-MN-04 [S]: beginRun は clearProblemSession を呼び、その本体が目標・お邪魔・ソースを通常状態へ戻す', () => {
     const beginRun = functionBody(
       mainSource,
-      "function beginRun(kind: 'single' | 'versus', selection: RunSelection): void"
+      "function beginRun(kind: 'single' | 'battle', selection: RunSelection): void"
     )
     expect(beginRun).toContain('clearProblemSession()')
 
@@ -913,22 +913,22 @@ describe('main.ts 静的ガード (Issue #169)', () => {
       'function clearProblemSession(): void'
     )
     expect(clear).toContain('gameScene.setProblemGoal(null)')
-    expect(clear).toContain('versusScene.setProblemGoal(null)')
-    expect(clear).toContain('versusScene.setGarbageEnabled(true)')
+    expect(clear).toContain('battleScene.setProblemGoal(null)')
+    expect(clear).toContain('battleScene.setGarbageEnabled(true)')
     expect(clear).toContain('gameScene.setSeededSources({})')
-    expect(clear).toContain('versusScene.setSeededSources({}, {})')
+    expect(clear).toContain('battleScene.setSeededSources({}, {})')
   })
 
-  it('P169-MN-05 [S]: パネルの getSeed は セッション → single state → versus p1 state の順で解決し、getShareUrl はセッションがあるときだけリンクを作る', () => {
+  it('P169-MN-05 [S]: パネルの getSeed は セッション → single state → battle p1 state の順で解決し、getShareUrl はセッションがあるときだけリンクを作る', () => {
     const getSeedAt = mainSource.indexOf('getSeed: () =>')
     expect(getSeedAt).toBeGreaterThanOrEqual(0)
     const getSeedBody = mainSource.slice(getSeedAt, getSeedAt + 300)
     const iSession = getSeedBody.indexOf('currentProblemSession?.problem.seed')
     const iSingle = getSeedBody.indexOf('gameScene.getState()?.seed')
-    const iVersus = getSeedBody.indexOf('versusScene.p1.getState()?.seed')
+    const iBattle = getSeedBody.indexOf('battleScene.p1.getState()?.seed')
     expect(iSession).toBeGreaterThanOrEqual(0)
     expect(iSingle).toBeGreaterThan(iSession)
-    expect(iVersus).toBeGreaterThan(iSingle)
+    expect(iBattle).toBeGreaterThan(iSingle)
 
     const getShareAt = mainSource.indexOf('getShareUrl: () =>')
     expect(getShareAt).toBeGreaterThanOrEqual(0)
@@ -969,16 +969,16 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     expect(record).toContain('serializeProblemKifu(kifu)')
 
     // 対戦側は勝敗側ではなく「終了した側」の盤面の手リストから記録する。
-    const versusEnd = functionBody(
+    const battleEnd = functionBody(
       mainSource,
       'onProblemEnd: (side, outcome) =>'
     )
-    expect(versusEnd).toContain(
-      "(side === 'p1' ? versusScene.p1 : versusScene.p2).getLockedMoves()"
+    expect(battleEnd).toContain(
+      "(side === 'p1' ? battleScene.p1 : battleScene.p2).getLockedMoves()"
     )
   })
 
-  it('P169-MN-07 [S]: ResultScene の onRestart はセッション中は同じ問題を再開始し、single / versus のリスタート構築は buildGameStateFromProblem を使う', () => {
+  it('P169-MN-07 [S]: ResultScene の onRestart はセッション中は同じ問題を再開始し、single / battle のリスタート構築は buildGameStateFromProblem を使う', () => {
     const show = showResultBody()
     const restartAt = show.indexOf('onRestart: () =>')
     expect(restartAt).toBeGreaterThanOrEqual(0)
@@ -993,11 +993,11 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     expect(startSingle).toContain(
       'buildGameStateFromProblem(problemStart.session.problem)'
     )
-    const startVersus = functionBody(
+    const startBattle = functionBody(
       mainSource,
-      'function startVersus(): void'
+      'function startBattle(): void'
     )
-    expect(startVersus).toContain('buildGameStateFromProblem(problem)')
+    expect(startBattle).toContain('buildGameStateFromProblem(problem)')
   })
 
   it('P169-MN-08 [S]: resumePendingContinue は startSingle の前に clearProblemSession を呼ぶ (レビュー MUST-2)', () => {
@@ -1050,67 +1050,67 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     )
   })
 
-  it('P169-MN-11 [S]: startVersus は問題開始時に使い捨てのお題ビルドを作らない (レビュー NIT-9)', () => {
-    const startVersus = functionBody(
+  it('P169-MN-11 [S]: startBattle は問題開始時に使い捨てのお題ビルドを作らない (レビュー NIT-9)', () => {
+    const startBattle = functionBody(
       mainSource,
-      'function startVersus(): void'
+      'function startBattle(): void'
     )
-    const ifAt = startVersus.indexOf('if (problemStart) {')
+    const ifAt = startBattle.indexOf('if (problemStart) {')
     expect(ifAt).toBeGreaterThanOrEqual(0)
     const problemBranch = braceMatch(
-      startVersus,
-      startVersus.indexOf('{', ifAt)
+      startBattle,
+      startBattle.indexOf('{', ifAt)
     )
     expect(problemBranch).toContain('s1 = problemStart.p1.state')
     expect(problemBranch).toContain('s2 = problemStart.p2.state')
     expect(problemBranch).not.toContain('buildStateFromCurrentPuzzle')
   })
 
-  it('P169-MN-12 [S]: 対戦問題の成功は TimeAttackWin 経由でも情報ブロック (versusResultInfo) + 棋譜で表示される (レビュー SHOULD: #172 由来の表示欠落)', () => {
-    // VersusScene.handleProblemEnd は問題成功を handleTimeAttackWin へ
+  it('P169-MN-12 [S]: 対戦問題の成功は TimeAttackWin 経由でも情報ブロック (battleResultInfo) + 棋譜で表示される (レビュー SHOULD: #172 由来の表示欠落)', () => {
+    // BattleScene.handleProblemEnd は問題成功を handleTimeAttackWin へ
     // 流し、そちらは onP*Win より onP*TimeAttackWin を優先する。よって
     // 問題の情報ブロック配線は TimeAttackWin 側にも無ければ結果に出ない
     // (失敗経路の onP*Win 側だけでは不十分)。
     const p1 = functionBody(mainSource, 'onP1TimeAttackWin: (outcome) =>')
-    expect(p1).toContain("versusScene.finishKifu(0, 'timeAttack')")
+    expect(p1).toContain("battleScene.finishKifu(0, 'timeAttack')")
     expect(p1).toContain('outcome ?? lastProblemOutcome')
-    // Issue #228: detailText ではなく versusResultInfo 経由で両者の
+    // Issue #228: detailText ではなく battleResultInfo 経由で両者の
     // TIME / SCORE / MOVES を渡し、決着側の手数 / スコアは
-    // versusResultInfo 内で outcome が上書きする。
-    expect(p1).toContain('info: versusResultInfo(problemOutcome, 0)')
+    // battleResultInfo 内で outcome が上書きする。
+    expect(p1).toContain('info: battleResultInfo(problemOutcome, 0)')
     expect(p1).toContain("kind: 'win'")
     expect(p1).not.toContain('detailText')
 
     const p2 = functionBody(mainSource, 'onP2TimeAttackWin: (outcome) =>')
-    expect(p2).toContain("versusScene.finishKifu(1, 'timeAttack')")
+    expect(p2).toContain("battleScene.finishKifu(1, 'timeAttack')")
     expect(p2).toContain('outcome ?? lastProblemOutcome')
-    expect(p2).toContain('info: versusResultInfo(problemOutcome, 1)')
+    expect(p2).toContain('info: battleResultInfo(problemOutcome, 1)')
     expect(p2).toContain("kind: 'lose'")
     expect(p2).not.toContain('detailText')
   })
 
-  it('P200-MN-01 [REG]: 対戦問題の M1 捕捉は onP1Win / onP2Win でも決着側 outcome を優先し、versusResultInfo の上書きで反映される', () => {
+  it('P200-MN-01 [REG]: 対戦問題の M1 捕捉は onP1Win / onP2Win でも決着側 outcome を優先し、battleResultInfo の上書きで反映される', () => {
     // P169-MN-12 が TimeAttackWin 側で固定した captured-outcome の形
     // (Issue #200 レビュー M1) が、通常の Win ハンドラ側にも同じく
     // あることを固定する (ラウンド2 レビュー NIT-1)。
     const p1 = functionBody(mainSource, 'onP1Win: (outcome) =>')
     expect(p1).toContain('outcome ?? lastProblemOutcome')
-    expect(p1).toContain('info: versusResultInfo(problemOutcome, 0)')
+    expect(p1).toContain('info: battleResultInfo(problemOutcome, 0)')
 
     const p2 = functionBody(mainSource, 'onP2Win: (outcome) =>')
     expect(p2).toContain('outcome ?? lastProblemOutcome')
-    expect(p2).toContain('info: versusResultInfo(problemOutcome, 1)')
+    expect(p2).toContain('info: battleResultInfo(problemOutcome, 1)')
 
-    // versusResultInfo 本体 (N12): 2 プレイヤー分を同じ形で組み立て、
+    // battleResultInfo 本体 (N12): 2 プレイヤー分を同じ形で組み立て、
     // 問題由来の決着では勝者エントリの score / moves だけを outcome で
     // 上書きし、elapsedMs は盤面側の値を保持する。
-    const infoStart = mainSource.indexOf('function versusResultInfo(')
+    const infoStart = mainSource.indexOf('function battleResultInfo(')
     expect(infoStart).toBeGreaterThanOrEqual(0)
     const infoBody = mainSource.slice(infoStart, infoStart + 1200)
     expect(infoBody).toContain('const players: ResultInfoEntry[]')
     expect(infoBody).toContain('board.getMovesUsed()')
-    expect(infoBody).toContain('versusScene.p1')
-    expect(infoBody).toContain('versusScene.p2')
+    expect(infoBody).toContain('battleScene.p1')
+    expect(infoBody).toContain('battleScene.p2')
     expect(infoBody).toContain('if (problemOutcome !== null)')
     expect(infoBody).toContain('players[winnerIndex] = {')
     expect(infoBody).toContain(
@@ -1263,7 +1263,7 @@ describe('main.ts 静的ガード (Issue #150: リザルトのオーバーレイ
     )
     expect(body).toContain('boardVisibilityForScene(key, resultBase)')
     expect(body).toContain('gameScene.board.visible = boardVisibility.single')
-    expect(body).toContain('versusScene.visible = boardVisibility.versus')
+    expect(body).toContain('battleScene.visible = boardVisibility.battle')
   })
 
   it('BB150-S05: refreshLayout はレイアウト判定に土台シーン基準のキーを渡し、ResultScene へも適用する', () => {
@@ -1331,30 +1331,30 @@ describe('main.ts の手数リザルト配線 (Issue #176)', () => {
     return source.slice(start, end)
   }
 
-  it('M176-S01: 対戦の勝敗 (onP1Win / onP2Win) は両者の手数を情報ブロック (versusResultInfo) で渡す', () => {
+  it('M176-S01: 対戦の勝敗 (onP1Win / onP2Win) は両者の手数を情報ブロック (battleResultInfo) で渡す', () => {
     const p1Win = section(mainSource, 'onP1Win: (outcome) => {', 'onP2Win: (outcome) => {')
     const p2Win = section(mainSource, 'onP2Win: (outcome) => {', 'onKifuRecord')
     // Issue #228: 両者の手数の併記はスラッシュ複合行 (detailText) では
     // なく、プレイヤーごとの情報ブロックとして渡す。
     expect(p1Win).toContain('showResult({')
-    expect(p1Win).toContain('info: versusResultInfo(problemOutcome, 0)')
+    expect(p1Win).toContain('info: battleResultInfo(problemOutcome, 0)')
     expect(p1Win).not.toContain('detailText')
     expect(p2Win).toContain('showResult({')
-    expect(p2Win).toContain('info: versusResultInfo(problemOutcome, 1)')
+    expect(p2Win).toContain('info: battleResultInfo(problemOutcome, 1)')
     expect(p2Win).not.toContain('detailText')
-    // 両者の手数は versusResultInfo が各盤面の getMovesUsed から取る。
-    const infoStart = mainSource.indexOf('function versusResultInfo(')
+    // 両者の手数は battleResultInfo が各盤面の getMovesUsed から取る。
+    const infoStart = mainSource.indexOf('function battleResultInfo(')
     const infoBody = mainSource.slice(infoStart, infoStart + 1200)
     expect(infoBody).toContain('moves: board.getMovesUsed()')
     // detailText の配線は main.ts 全体に残っていない。
     expect(mainCode).not.toContain('detailText:')
-    expect(mainCode).not.toContain('versusScoreAttackDetailText(')
+    expect(mainCode).not.toContain('battleScoreAttackDetailText(')
   })
 
-  it('M176-S01b: 廃止された versusScoreAttackDetailText と複合行の辞書キー (versusMovesDetail / problemDetail / replayStep / replayInitialStep) は src の本番ソース全体に存在しない (Issue #228 レビュー修正: 不在の固定)', () => {
+  it('M176-S01b: 廃止された battleScoreAttackDetailText と複合行の辞書キー (battleMovesDetail / problemDetail / replayStep / replayInitialStep) は src の本番ソース全体に存在しない (Issue #228 レビュー修正: 不在の固定)', () => {
     for (const [path, code] of Object.entries(sources)) {
-      expect(code, path).not.toContain('versusScoreAttackDetailText')
-      expect(code, path).not.toContain('versusMovesDetail')
+      expect(code, path).not.toContain('battleScoreAttackDetailText')
+      expect(code, path).not.toContain('battleMovesDetail')
       expect(code, path).not.toContain('problemDetail')
       expect(code, path).not.toContain('replayInitialStep')
       expect(code, path).not.toContain('replayStep')
@@ -1362,12 +1362,12 @@ describe('main.ts の手数リザルト配線 (Issue #176)', () => {
   })
 
   it('M176-S02: 手数は情報ブロック (info) で渡し、シングルは board の手数、showResult は info を ResultScene へ転送する', () => {
-    // 対戦: 両ハンドラとも versusResultInfo 経由で両者の手数を渡す
+    // 対戦: 両ハンドラとも battleResultInfo 経由で両者の手数を渡す
     // (勝者だけの手数という形は Issue #228 で廃止)。
     const p1Win = section(mainSource, 'onP1Win: (outcome) => {', 'onP2Win: (outcome) => {')
-    expect(p1Win).toContain('info: versusResultInfo(problemOutcome, 0)')
+    expect(p1Win).toContain('info: battleResultInfo(problemOutcome, 0)')
     const p2Win = section(mainSource, 'onP2Win: (outcome) => {', 'onKifuRecord')
-    expect(p2Win).toContain('info: versusResultInfo(problemOutcome, 1)')
+    expect(p2Win).toContain('info: battleResultInfo(problemOutcome, 1)')
 
     // シングル: onGameOver と onTimeAttackComplete が情報ブロックの
     // 1 件エントリとして board の手数を渡す (出現は合計 2 回)。
@@ -1485,7 +1485,7 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
       .split('\n')
       .find(l => l.includes('export type TitleAction'))
     expect(actionLine?.trim()).toBe(
-      "export type TitleAction = 'single' | 'versus' | 'problem' | 'options' | 'continue'"
+      "export type TitleAction = 'single' | 'battle' | 'problem' | 'options' | 'continue'"
     )
     // main の振り分けにも exit 分岐は無い。
     const body = functionBody(
@@ -1498,7 +1498,7 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
       .split('\n')
       .find(l => l.includes('export type TitleMenuKind'))
     expect(kindLine?.trim()).toBe(
-      "export type TitleMenuKind = 'continue' | 'single' | 'versus' | 'problem' | 'options'"
+      "export type TitleMenuKind = 'continue' | 'single' | 'battle' | 'problem' | 'options'"
     )
     const urlsBody = functionBody(platesSource, 'const TITLE_MENU_URLS')
     for (const lang of ['ja', 'en'] as const) {
@@ -1508,7 +1508,7 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
       const keys = [...urlsBody.slice(start, end).matchAll(/(\w+):/g)]
         .map(m => m[1])
         .filter(k => k !== lang)
-      expect(keys).toEqual(['continue', 'single', 'versus', 'problem', 'options'])
+      expect(keys).toEqual(['continue', 'single', 'battle', 'problem', 'options'])
     }
   })
 
@@ -1696,7 +1696,7 @@ describe('main.ts 静的ガード (Issue #187)', () => {
     throw new Error('unbalanced braces')
   }
 
-  it('P187-MN-01: problemPanelModeFor の真理値表 — title+問題段だけ problem、title の他段は非表示、問題セッション中の single/versus だけ game、それ以外は非表示', () => {
+  it('P187-MN-01: problemPanelModeFor の真理値表 — title+問題段だけ problem、title の他段は非表示、問題セッション中の single/battle だけ game、それ以外は非表示', () => {
     // タイトル画面: 問題段のときだけ 'problem'、メイン段・選択段は
     // 非表示。問題セッションの有無はタイトル画面では結果に影響しない。
     for (const hasSession of [false, true]) {
@@ -1706,13 +1706,13 @@ describe('main.ts 静的ガード (Issue #187)', () => {
       expect(problemPanelModeFor('title', 'main', hasSession)).toBeNull()
       expect(problemPanelModeFor('title', 'setup', hasSession)).toBeNull()
     }
-    // プレイ中: 問題セッションがある single / versus のときだけ 'game'
+    // プレイ中: 問題セッションがある single / battle のときだけ 'game'
     // (タイトル画面の段は結果に影響しない)。
     for (const stage of ['main', 'setup', 'problem']) {
       expect(problemPanelModeFor('single', stage, true)).toBe('game')
-      expect(problemPanelModeFor('versus', stage, true)).toBe('game')
+      expect(problemPanelModeFor('battle', stage, true)).toBe('game')
       expect(problemPanelModeFor('single', stage, false)).toBeNull()
-      expect(problemPanelModeFor('versus', stage, false)).toBeNull()
+      expect(problemPanelModeFor('battle', stage, false)).toBeNull()
     }
     // それ以外のシーンは、段・セッションによらず常に非表示。
     for (const scene of ['result', 'options', 'replay']) {
@@ -1823,7 +1823,7 @@ describe('main.ts 静的ガード (Issue #267: 単一エディタ開始)', () =>
     const iVerify = handler.indexOf('verifyStartedProblem(problem)')
     expect(iStart).toBeGreaterThanOrEqual(0)
     expect(iVerify).toBeGreaterThan(iStart)
-    // 人数の正本 (入場時の versus 初期化) は従来通り TitleScene から渡る。
+    // 人数の正本 (入場時の battle 初期化) は従来通り TitleScene から渡る。
     expect(initBlock).toContain(
       'getProblemPlayers: () => titleScene.getProblemPlayers()'
     )

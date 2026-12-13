@@ -23,7 +23,7 @@
  *   Issue #148 で廃止した (判定関数 `is777Clear` と ChainRunner の
  *   打ち切りフックも撤去)。
  * - 難易度の効果は「開始盤面プール」のみ: 開始盤面は選択した難易度に
- *   分類され、かつ用途 (single / versus) が一致するお題から選ぶ
+ *   分類され、かつ用途 (single / battle) が一致するお題から選ぶ
  *   (Issue #53 の分類メタデータ)。落下速度・出現率など他のパラメータ
  *   は難易度で変えない (直交性の維持: 難易度を変えてもモードの
  *   終了条件・勝敗は変わらない)。
@@ -114,7 +114,7 @@ export { formatElapsedMs } from './scoreDisplay'
  * ランの開始盤面を選ぶ (純粋、RNG 注入可能)。
  *
  * 選択プールはフォールバック付き:
- * 1. 難易度と用途 (single / versus) の両方が一致するお題
+ * 1. 難易度と用途 (single / battle) の両方が一致するお題
  * 2. (空なら) 難易度だけが一致するお題
  * 3. (空なら) 全お題
  *
@@ -126,11 +126,11 @@ export { formatElapsedMs } from './scoreDisplay'
 export function chooseStartingPuzzle(
   puzzles: readonly PuzzleDefinition[],
   difficulty: GameDifficulty,
-  versus: boolean,
+  battle: boolean,
   rng: () => number = Math.random
 ): PuzzleDefinition | null {
   if (puzzles.length === 0) return null
-  const usage: PuzzleMode = versus ? 'versus' : 'single'
+  const usage: PuzzleMode = battle ? 'battle' : 'single'
   const exact = puzzles.filter(
     p => p.difficulty === difficulty && p.mode === usage
   )

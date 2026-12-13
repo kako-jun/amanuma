@@ -36,7 +36,7 @@ amanuma の SFX / BGM 配置先 (Issue #22)。
 | ---------------- | ------ | ------------ |
 | `bgm-title.mp3`  | Title  | ✓            |
 | `bgm-game.mp3`   | Single | ✓            |
-| `bgm-versus.mp3` | Versus | ✓            |
+| `bgm-battle.mp3` | Battle | ✓            |
 | `bgm-result.mp3` | Result | ✗ (1 度きり) |
 
 BGM の volume は既定 0.4 (SFX 0.7)。`SoundManagerOptions` で調整可。
@@ -57,7 +57,7 @@ BGM の volume は既定 0.4 (SFX 0.7)。`SoundManagerOptions` で調整可。
 - `chain-up` は単音ではなく「コードが 1 段上がる」イメージで
   (連鎖 2,3,4... と上がっていく時に重ねるだけで盛り上がる)
 - `puzzle-cleared` と `game-over` は明確に対比 (上行 vs 下行)
-- BGM はすべて水中残響系。`bgm-versus` だけはテンポを少し上げる
+- BGM はすべて水中残響系。`bgm-battle` だけはテンポを少し上げる
 
 ## アセット未配置時の挙動
 

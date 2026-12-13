@@ -20,7 +20,7 @@ describe('problemUrl (Issue #169)', () => {
   it('P169-URL-01: 全パラメータ指定のリンクはセッションと問題の全フィールドを決める', () => {
     const result = parseProblemFromSearch(
       '?problem=1&seed=S&goal=scoreWithinMoves&goalScore=500&goalMoves=9' +
-        '&mode=timeAttack&players=versus&difficulty=hard&garbage=on'
+        '&mode=timeAttack&players=battle&difficulty=hard&garbage=on'
     )
     expect(result).not.toBeNull()
     if (result === null || !result.ok) {
@@ -28,7 +28,7 @@ describe('problemUrl (Issue #169)', () => {
     }
     const { session } = result
     expect(session.mode).toBe('timeAttack')
-    expect(session.versus).toBe(true)
+    expect(session.battle).toBe(true)
     expect(session.difficulty).toBe('hard')
     expect(session.garbage).toBe(true)
     expect(session.problem.seed).toBe('S')
@@ -38,7 +38,7 @@ describe('problemUrl (Issue #169)', () => {
       maxMoves: 9,
     })
     expect(session.problem.mode).toBe('timeAttack')
-    expect(session.problem.versus).toBe(true)
+    expect(session.problem.battle).toBe(true)
     expect(session.problem.difficulty).toBe('hard')
     expect(session.problem.garbage).toBe(true)
   })
@@ -53,7 +53,7 @@ describe('problemUrl (Issue #169)', () => {
         seed: 'a',
         goal: { type: 'make777' },
         mode: 'scoreAttack',
-        versus: false,
+        battle: false,
         difficulty: 'easy',
         garbage: false,
       },
@@ -65,7 +65,7 @@ describe('problemUrl (Issue #169)', () => {
         seed: 'b',
         goal: { type: 'clearTargets' },
         mode: 'timeAttack',
-        versus: true,
+        battle: true,
         difficulty: 'normal',
         garbage: true,
       },
@@ -77,7 +77,7 @@ describe('problemUrl (Issue #169)', () => {
         seed: 'c',
         goal: { type: 'scoreWithinMoves', targetScore: 500, maxMoves: 9 },
         mode: 'scoreAttack',
-        versus: false,
+        battle: false,
         difficulty: 'hard',
         garbage: false,
       },
@@ -105,7 +105,7 @@ describe('problemUrl (Issue #169)', () => {
     }
     expect(result.session.problem.goal).toEqual({ type: 'make777' })
     expect(result.session.mode).toBe('scoreAttack')
-    expect(result.session.versus).toBe(false)
+    expect(result.session.battle).toBe(false)
     expect(result.session.difficulty).toBe('easy')
     expect(result.session.garbage).toBe(false)
   })
@@ -215,7 +215,7 @@ describe('problemUrl (Issue #169)', () => {
     expect(parsed && !parsed.ok).toBe(true)
   })
 
-  it('P169-URL-08: sessionFromProblem の既定 — versus 未指定は single、mode 未指定は scoreAttack、difficulty 未指定は easy、対戦+garbage 未指定は false', () => {
+  it('P169-URL-08: sessionFromProblem の既定 — battle 未指定は single、mode 未指定は scoreAttack、difficulty 未指定は easy、対戦+garbage 未指定は false', () => {
     const minimal: ProblemDefinition = {
       version: 1,
       id: 'min',
@@ -225,43 +225,43 @@ describe('problemUrl (Issue #169)', () => {
       goal: { type: 'make777' },
     }
     const single = sessionFromProblem(minimal)
-    expect(single.versus).toBe(false)
+    expect(single.battle).toBe(false)
     expect(single.mode).toBe('scoreAttack')
     expect(single.difficulty).toBe('easy')
     expect(single.garbage).toBe(false)
 
-    const versus = sessionFromProblem({ ...minimal, versus: true })
-    expect(versus.versus).toBe(true)
-    expect(versus.garbage).toBe(false)
+    const battle = sessionFromProblem({ ...minimal, battle: true })
+    expect(battle.battle).toBe(true)
+    expect(battle.garbage).toBe(false)
 
-    const versusGarbage = sessionFromProblem({
+    const battleGarbage = sessionFromProblem({
       ...minimal,
-      versus: true,
+      battle: true,
       garbage: true,
     })
-    expect(versusGarbage.garbage).toBe(true)
+    expect(battleGarbage.garbage).toBe(true)
   })
 
-  it('TC-193-P-02: 対戦セッションの生成クエリはワイヤリテラル「players=versus」を含む (Issue #193)', () => {
+  it('TC-193-P-02: 対戦セッションの生成クエリはワイヤリテラル「players=battle」を含む (Issue #193)', () => {
     const session = sessionFromProblem({
       version: 1,
-      id: 'link-versus',
+      id: 'link-battle',
       cols: 5,
       rows: 10,
       seed: 'b',
       goal: { type: 'clearTargets' },
       mode: 'timeAttack',
-      versus: true,
+      battle: true,
       difficulty: 'normal',
       garbage: true,
     })
     const query = buildProblemQuery(session)
     // パースとの往復ではなく、生成側の文字列そのものを固定する
     // (キー名・値の改名は外部互換を壊すため)。
-    expect(query).toContain('players=versus')
-    expect(query.slice(1).split('&')).toContain('players=versus')
+    expect(query).toContain('players=battle')
+    expect(query.slice(1).split('&')).toContain('players=battle')
     expect(buildProblemUrl('https://example.com/play', session)).toContain(
-      'players=versus'
+      'players=battle'
     )
   })
 

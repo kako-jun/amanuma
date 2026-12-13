@@ -20,7 +20,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Ticker } from 'pixi.js'
-import { VersusScene, type VersusSceneCallbacks } from './VersusScene'
+import { BattleScene, type BattleSceneCallbacks } from './BattleScene'
 import type { PlayerBoard } from './PlayerBoard'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { AIR_PHASE_MS } from '../game/spawn'
@@ -43,7 +43,7 @@ function freshState(): GameState {
   return createInitialGameState()
 }
 
-/** 条件が真になるまでポーリングで待つ (VersusScene.test.ts と同型)。 */
+/** 条件が真になるまでポーリングで待つ (BattleScene.test.ts と同型)。 */
 async function waitForCondition(cond: () => boolean): Promise<void> {
   const deadline = Date.now() + 5000
   while (!cond()) {
@@ -56,7 +56,7 @@ async function waitForCondition(cond: () => boolean): Promise<void> {
 
 /**
  * 旧連鎖の残りの継続が全て実行された後にだけ解決する待ち
- * (VersusScene.test.ts の waitForStaleTail と同型、レビュー S4)。
+ * (BattleScene.test.ts の waitForStaleTail と同型、レビュー S4)。
  */
 async function waitForStaleTail(ms: number): Promise<void> {
   let fired = false
@@ -103,8 +103,8 @@ function snapshotWindow(state: GameState): WindowSnapshot {
   }
 }
 
-/** 初期スポーン + 初期化 (main.ts の startVersus と同じ順序)。 */
-function startMatch(scene: VersusScene, s1: GameState, s2: GameState): void {
+/** 初期スポーン + 初期化 (main.ts の startBattle と同じ順序)。 */
+function startMatch(scene: BattleScene, s1: GameState, s2: GameState): void {
   scene.spawnInitialBlocks(s1, s2)
   scene.initWithStates(s1, s2)
 }
@@ -115,7 +115,7 @@ function startMatch(scene: VersusScene, s1: GameState, s2: GameState): void {
  * になり、カーソルは動かない。
  */
 function lightSpawn(
-  scene: VersusScene,
+  scene: BattleScene,
   s1: GameState,
   s2: GameState,
   side: 'p1' | 'p2'
@@ -128,7 +128,7 @@ function lightSpawn(
 
 /** 現在の窓を先頭に、軽量駆動で count 個分の配布窓列を記録する。 */
 function recordWindows(
-  scene: VersusScene,
+  scene: BattleScene,
   s1: GameState,
   s2: GameState,
   side: 'p1' | 'p2',
@@ -184,7 +184,7 @@ const FIXTURE_PUZZLE: PuzzleDefinition = {
   ],
   nextBlocks: [3, 5],
   difficulty: 'normal',
-  mode: 'versus',
+  mode: 'battle',
 }
 
 /** 同一お題から独立した state を 2 つ構築する。 */
@@ -195,21 +195,21 @@ function buildFixtureStates(run?: RunConfig): [GameState, GameState] {
   return [a.state, b.state]
 }
 
-describe('VersusScene の共有配布列 (Issue #147)', () => {
-  const scenes: VersusScene[] = []
+describe('BattleScene の共有配布列 (Issue #147)', () => {
+  const scenes: BattleScene[] = []
   let keyboard: KeyboardManager | null = null
   let unsub: (() => void) | null = null
 
   function makeScene(
-    callbacks: VersusSceneCallbacks = {},
+    callbacks: BattleSceneCallbacks = {},
     options: { chainStepDelayMs?: number; matchSeed?: number } = {}
-  ): VersusScene {
-    const scene = new VersusScene(callbacks, null, options)
+  ): BattleScene {
+    const scene = new BattleScene(callbacks, null, options)
     scenes.push(scene)
     return scene
   }
 
-  function attach(scene: VersusScene): void {
+  function attach(scene: BattleScene): void {
     keyboard = new KeyboardManager()
     keyboard.attach(window)
     unsub = scene.attachInputs(keyboard, null)

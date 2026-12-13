@@ -92,7 +92,7 @@ function formatClassificationValue(value: unknown): string {
  * 検証内容:
  * - cols / rows が正の整数か
  * - difficulty (もしあれば) が `easy` / `normal` / `hard` のいずれかか
- * - mode (もしあれば) が `single` / `versus` のいずれかか
+ * - mode (もしあれば) が `single` / `battle` のいずれかか
  * - board の行数が rows と一致するか
  * - 各行の長さが cols と一致するか
  * - 各文字が `.` または `1`〜`7` か
@@ -146,7 +146,7 @@ export function buildGameStateFromPuzzle(
   if (
     puzzle.mode !== undefined &&
     puzzle.mode !== 'single' &&
-    puzzle.mode !== 'versus'
+    puzzle.mode !== 'battle'
   ) {
     return {
       ok: false,

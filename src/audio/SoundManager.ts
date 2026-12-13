@@ -50,7 +50,7 @@ export type SfxKey =
   | 'game-over'
   | 'ui-select'
 
-export type BgmKey = 'bgm-title' | 'bgm-game' | 'bgm-versus' | 'bgm-result'
+export type BgmKey = 'bgm-title' | 'bgm-game' | 'bgm-battle' | 'bgm-result'
 
 export interface SoundManagerOptions {
   /** 初期ミュート (loadPersisted で上書きされる)。 */

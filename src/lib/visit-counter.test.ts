@@ -120,8 +120,8 @@ describe('isFooterVisibleForScene', () => {
   it("'single' では表示しない", () => {
     expect(isFooterVisibleForScene('single')).toBe(false)
   })
-  it("'versus' では表示しない", () => {
-    expect(isFooterVisibleForScene('versus')).toBe(false)
+  it("'battle' では表示しない", () => {
+    expect(isFooterVisibleForScene('battle')).toBe(false)
   })
   it("'result' では表示しない", () => {
     expect(isFooterVisibleForScene('result')).toBe(false)
@@ -233,9 +233,9 @@ describe('シーン遷移とフッター表示の合成', () => {
     applyScene('single')
     expect(footer().hidden).toBe(true)
   })
-  it("'title' から 'versus' へ移るとフッターが隠れる", () => {
+  it("'title' から 'battle' へ移るとフッターが隠れる", () => {
     applyScene('title')
-    applyScene('versus')
+    applyScene('battle')
     expect(footer().hidden).toBe(true)
   })
   it("'title' から 'result' へ移るとフッターが隠れる", () => {
@@ -266,10 +266,10 @@ describe('シーン遷移とフッター表示の合成', () => {
     applyScene('title')
     expect(footer().hidden).toBe(false)
   })
-  it("往復 'title'→'versus'→'title' で最後は表示される", () => {
+  it("往復 'title'→'battle'→'title' で最後は表示される", () => {
     applyScene('title')
     expect(footer().hidden).toBe(false)
-    applyScene('versus')
+    applyScene('battle')
     expect(footer().hidden).toBe(true)
     applyScene('title')
     expect(footer().hidden).toBe(false)
@@ -277,7 +277,7 @@ describe('シーン遷移とフッター表示の合成', () => {
   it('長い交互シーケンスでも最終状態は最後のシーンだけで決まる', () => {
     const sequences: { scenes: string[]; expectedHidden: boolean }[] = [
       {
-        scenes: ['title', 'single', 'title', 'versus', 'options', 'title'],
+        scenes: ['title', 'single', 'title', 'battle', 'options', 'title'],
         expectedHidden: false,
       },
       {
@@ -285,11 +285,11 @@ describe('シーン遷移とフッター表示の合成', () => {
         expectedHidden: true,
       },
       {
-        scenes: ['title', 'options', 'versus', 'single', 'result'],
+        scenes: ['title', 'options', 'battle', 'single', 'result'],
         expectedHidden: true,
       },
       {
-        scenes: ['result', 'single', 'options', 'versus', 'title'],
+        scenes: ['result', 'single', 'options', 'battle', 'title'],
         expectedHidden: false,
       },
     ]

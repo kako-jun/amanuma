@@ -262,7 +262,7 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     scene.destroy()
   })
 
-  it('#72: 対戦リプレイでは両プレイヤーのニキシー手数・スコアがステップに追随し、表示器は versusNixieLayout の位置に置かれる (Issue #228)', () => {
+  it('#72: 対戦リプレイでは両プレイヤーのニキシー手数・スコアがステップに追随し、表示器は battleNixieLayout の位置に置かれる (Issue #228)', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
     scene.setReplay(
       [stateWith(0), stateWith(5)],
@@ -281,7 +281,7 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
       p2Display: { x: number; y: number } | null
       timeDisplay: { x: number; y: number } | null
     }
-    const v = versusNixieLayout(5 * CELL_SIZE, 10 * CELL_SIZE)
+    const v = battleNixieLayout(5 * CELL_SIZE, 10 * CELL_SIZE)
     expect(ints.p1Display!.x).toBeCloseTo(v.p1Score.x - VIEW_W / 2, 6)
     expect(ints.p1Display!.y).toBeCloseTo(v.p1Score.y - VIEW_H / 2, 6)
     expect(ints.p2Display!.x).toBeCloseTo(v.p2Score.x - VIEW_W / 2, 6)
@@ -410,8 +410,8 @@ import {
   replayControlsStack,
   scoreDisplayAnchor,
   singleLayout,
-  versusLayout,
-  versusNixieLayout,
+  battleLayout,
+  battleNixieLayout,
   VIEW_H,
   VIEW_W,
 } from './layout'
@@ -544,7 +544,7 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
     scene.destroy()
   })
 
-  it('C16: 盤面位置は layout 関数の結果を中心原点へ変換したものと一致する (single / versus)', () => {
+  it('C16: 盤面位置は layout 関数の結果を中心原点へ変換したものと一致する (single / battle)', () => {
     const boardW = 5 * CELL_SIZE
     const boardH = 10 * CELL_SIZE
     const single = new ReplayScene({ onExit: vi.fn() })
@@ -555,15 +555,15 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
     expect(sb.y).toBe(sl.boardY - VIEW_H / 2)
     single.destroy()
 
-    const versus = new ReplayScene({ onExit: vi.fn() })
-    versus.setReplay([stateWith(0), stateWith(0)], [])
-    const vl = versusLayout(boardW, boardH)
-    const vb = replay199Internals(versus).boards
+    const battle = new ReplayScene({ onExit: vi.fn() })
+    battle.setReplay([stateWith(0), stateWith(0)], [])
+    const vl = battleLayout(boardW, boardH)
+    const vb = replay199Internals(battle).boards
     expect(vb[0].x).toBe(vl.p1BoardX - VIEW_W / 2)
     expect(vb[0].y).toBe(vl.boardY - VIEW_H / 2)
     expect(vb[1].x).toBe(vl.p2BoardX - VIEW_W / 2)
     expect(vb[1].y).toBe(vl.boardY - VIEW_H / 2)
-    versus.destroy()
+    battle.destroy()
   })
 
   it('C17: attachInputs なしでも「タイトルへ」のタップで onExit がちょうど 1 回呼ばれる', () => {

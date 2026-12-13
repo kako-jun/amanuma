@@ -286,7 +286,7 @@ describe('serialize / parse の往復 (Issue #169)', () => {
       ],
       goal,
       mode: 'timeAttack',
-      versus: true,
+      battle: true,
       difficulty: 'hard',
       garbage: true,
     }
@@ -311,14 +311,14 @@ describe('serialize / parse の往復 (Issue #169)', () => {
     }
   })
 
-  it('TC-193-P-01: serializeProblem の出力はワイヤリテラル `"versus": true` キーをそのまま含む (Issue #193)', () => {
+  it('TC-193-P-01: serializeProblem の出力はワイヤリテラル `"battle": true` キーをそのまま含む (Issue #193)', () => {
     const text = serializeProblem(
-      seedProblem({ versus: true, difficulty: 'easy' })
+      seedProblem({ battle: true, difficulty: 'easy' })
     )
     // 往復の深い一致ではなく、直列化文字列そのものを固定する
     // (キー名の改名は外部互換を壊すため)。
-    expect(text).toContain('"versus": true')
-    expect(text.split('\n').map(l => l.trim())).toContain('"versus": true,')
+    expect(text).toContain('"battle": true')
+    expect(text.split('\n').map(l => l.trim())).toContain('"battle": true,')
   })
 
   it('P169-PRB-11: parseProblem は棋譜で包んだテキストからも問題を取り出せる', () => {
@@ -421,7 +421,7 @@ describe('serialize / parse の往復 (Issue #169)', () => {
         '不正な difficulty',
         JSON.stringify({ ...base, difficulty: 'extreme' }),
       ],
-      ['versus が非 boolean', JSON.stringify({ ...base, versus: 'yes' })],
+      ['battle が非 boolean', JSON.stringify({ ...base, battle: 'yes' })],
       ['garbage が非 boolean', JSON.stringify({ ...base, garbage: 1 })],
       [
         '盤面もシードも無い',
@@ -620,11 +620,11 @@ describe('evaluateProblemGoal / isGarbageEnabled (Issue #169)', () => {
 
   it('P169-PRB-19: isGarbageEnabled の既定 — 対戦+未指定は false、対戦+true は true、シングルは false', () => {
     const base = seedProblem()
-    expect(isGarbageEnabled({ ...base, versus: true })).toBe(false)
-    expect(isGarbageEnabled({ ...base, versus: true, garbage: true })).toBe(
+    expect(isGarbageEnabled({ ...base, battle: true })).toBe(false)
+    expect(isGarbageEnabled({ ...base, battle: true, garbage: true })).toBe(
       true
     )
-    expect(isGarbageEnabled({ ...base, versus: false, garbage: true })).toBe(
+    expect(isGarbageEnabled({ ...base, battle: false, garbage: true })).toBe(
       false
     )
     expect(isGarbageEnabled({ ...base })).toBe(false)
@@ -651,7 +651,7 @@ describe('problemFromPuzzle / 棋譜互換レコード (Issue #169)', () => {
     ],
     nextBlocks: [3, 4, 5],
     difficulty: 'normal',
-    mode: 'versus',
+    mode: 'battle',
   }
 
   it('P169-PRB-20: 変換した問題を構築すると盤面がお題とセル単位で一致し、初期キューはお題の nextBlocks の単体ピースで始まる', () => {
@@ -669,19 +669,19 @@ describe('problemFromPuzzle / 棋譜互換レコード (Issue #169)', () => {
     expect(state.nextBlocks[1]).toEqual(singleCellPiece(4))
   })
 
-  it('P169-PRB-21: problemFromPuzzle の写像 (id / mode / versus / 既定ゴール / difficulty / 盤面コピー)', () => {
+  it('P169-PRB-21: problemFromPuzzle の写像 (id / mode / battle / 既定ゴール / difficulty / 盤面コピー)', () => {
     const problem = problemFromPuzzle(puzzle)
     expect(problem.id).toBe('puzzle-pz1')
     expect(problem.mode).toBe('timeAttack')
-    expect(problem.versus).toBe(true)
+    expect(problem.battle).toBe(true)
     expect(problem.goal).toEqual({ type: 'clearTargets' })
     expect(problem.difficulty).toBe('normal')
     // ゴールは上書きできる。
     expect(problemFromPuzzle(puzzle, { type: 'make777' }).goal).toEqual({
       type: 'make777',
     })
-    // シングル用途のお題は versus=false。
-    expect(problemFromPuzzle({ ...puzzle, mode: 'single' }).versus).toBe(false)
+    // シングル用途のお題は battle=false。
+    expect(problemFromPuzzle({ ...puzzle, mode: 'single' }).battle).toBe(false)
     // 盤面はコピー: 変換後にお題を書き換えても問題へ影響しない。
     expect(problem.board).not.toBe(puzzle.board)
     const original = problem.board![9]
