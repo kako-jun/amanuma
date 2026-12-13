@@ -1004,22 +1004,37 @@ export function resultLayout(mode: LayoutMode): ResultLayout {
 // ----------------------------------------------------------------------
 
 /**
- * リザルト情報ブロックの行ピッチ [px]。
+ * リザルト情報ブロックの行ピッチ [px] (Issue #245 で 42 → 62)。
  * 情報ブロックは見出しの下に置く表示要素で、TIME / SCORE / MOVES の
  * 3 行を全リザルト種別で同じ順序・同じ位置に並べる (統一レイアウト)。
+ * ピッチはグリフ高さ {@link RESULT_INFO_GLYPH_HEIGHT_PX} (48) +
+ * 行間 14px で、拡大前の行間 (42 − 30 = 12px) と同程度の間隔を保つ。
  */
-export const RESULT_INFO_ROW_PITCH_PX = 42
+export const RESULT_INFO_ROW_PITCH_PX = 62
 
-/** リザルト情報のニキシー管グリフ高さ [px]。 */
-export const RESULT_INFO_GLYPH_HEIGHT_PX = 30
+/**
+ * リザルト情報のニキシー管グリフ高さ [px] (Issue #245 で 30 → 48)。
+ *
+ * ユーザー指示: 「クリア時やゲームオーバー時にその下に表示されてる
+ * 情報のフォントが小さすぎる」。情報ブロックは HUD のメーターでは
+ * なく結果のヘッドライン読み出しであり、一目で読める大きさが要る。
+ * ライブ表示の小行 (`NIXIE_SMALL_GLYPH_HEIGHT_PX` = 22) の約 2.18 倍
+ * (48 / 22) とし、拡大前の 30 (小行の約 1.36 倍) から大きく引き上げた。
+ * 上限側の拘束は TIME 行の幅: `M:SS.mmm` は通常グリフ換算 7.45 本 +
+ * 間隔 7 個で 48px では約 265px になり、ブロック幅 320px
+ * ({@link RESULT_INFO_BLOCK_WIDTH_PX}) の内側にラベル列との間隔
+ * (約 14px) を残して収まる。ブロック幅は対戦配置の導出にも使うため
+ * 320 のまま変えない。
+ */
+export const RESULT_INFO_GLYPH_HEIGHT_PX = 48
 
 /** リザルト情報ブロック 1 プレイヤー分の幅 [px] (ラベル列 + 数字列)。 */
 export const RESULT_INFO_BLOCK_WIDTH_PX = 320
 
 /**
  * 最上段のリザルト操作行アートワーク (もう一度) のうち、MOVES 行の
- * 数字帯 (scene y 50..80) と y が重なる範囲で最も右の数字に干渉する
- * インク (「度」) の開始 x [px] (landscape)。
+ * 数字帯 (Issue #245 の拡大後は scene y 91..139) と y が重なる範囲で
+ * 最も右の数字に干渉するインク (「度」) の開始 x [px] (landscape)。
  *
  * 測定の出所 (Issue #228 レビュー修正 3 で再実測): 権威ある
  * スクリーンショット `20261213-228-fix3-result-versus.png`
@@ -1031,6 +1046,11 @@ export const RESULT_INFO_BLOCK_WIDTH_PX = 320
  * −392 を使っていたため絶対座標がすべて ≈+8 ずれていた
  * (旧値 +335 は誤り)。従来の中心 ±205 (右端 +365) では MOVES の
  * 2・3 桁目が「度」の画に重なっていた、という定性的な結論は不変。
+ * Issue #245 の拡大後の数字帯 (91..139) でも、スクリーンショット
+ * `20261213-245-after-versus-landscape-ja.png` の画素実測で同じ
+ * 3 塊 (「度」開始 +327) を再確認した: 表示中の末尾数字「1」の
+ * インク端は +317 (導出値 +317.333 と一致) で間隔は 10px、
+ * 数字インクと操作行インクの最小 2 次元距離は約 5.8px だった。
  */
 export const RESULT_ROW_TOP_INK_START_X_PX = 327
 
@@ -1055,7 +1075,7 @@ export const RESULT_INFO_DIGIT_FILAMENT_END_RATIO = 70 / 96
 
 /**
  * リザルト情報の数字グリフ 1 セルの幅 [px]
- * (= グリフ高さ × {@link NIXIE_GLYPH_ASPECT} = 30 × 96/144 = 20)。
+ * (= グリフ高さ × {@link NIXIE_GLYPH_ASPECT} = 48 × 96/144 = 32)。
  * 数字行は右寄せで、末尾グリフのセル右端がブロック右端に一致する
  * (GlyphRow の行幅は末尾セルの右端で終わる)。
  */
@@ -1066,7 +1086,7 @@ export const RESULT_INFO_DIGIT_CELL_WIDTH_PX =
  * 右端が `blockRightXPx` の数字行について、末尾数字のフィラメント
  * インクが到達しうる最大の x [px] (純粋関数)。
  * = セル左端 (blockRight − セル幅) + セル幅 × フィラメント右端比率。
- * ブロック右端 +329 では 329 − 20 + 20×(70/96) ≈ 323.583。
+ * ブロック右端 +332 では 332 − 32 + 32×(70/96) ≈ 323.333。
  */
 export function resultInfoDigitInkMaxEndXPx(blockRightXPx: number): number {
   return (
@@ -1088,32 +1108,31 @@ export const RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX = 3
  * しすぎると今度は中央で P1 の数字と P2 のラベルが重なるため、
  * オフセットには下限もある (中心 ±140 / 右端 +300 では中央の重なり
  * が −20..+20 の 40px 幅で発生することを fix3 試行で確認した)。
- * Issue #244 以前は中心 ±170 で 20px だったが、#244 のグリフ拡大で
- * 数字インク側の上限が右端 +329 (中心 ±169) へ 1px 下がり、中央
- * 間隔は 18px になった。重なりは依然として無く (正の間隔)、
- * 数字インクの最小間隔 (3px) を守る方を優先した結果である
+ * Issue #244 では中心 ±169 で 18px だったが、Issue #245 のグリフ
+ * 拡大 (セル幅 20 → 32) でフィラメントのセル内内側余白が広がり、
+ * 数字インク側の上限が右端 +332 (中心 ±172) へ上がったため、中央
+ * 間隔は 24px になった。重なりは無い (正の間隔)
  * ({@link RESULT_INFO_VERSUS_MAX_RIGHT_X_PX} の導出を参照)。
  */
-export const RESULT_INFO_VERSUS_CENTER_GAP_PX = 18
+export const RESULT_INFO_VERSUS_CENTER_GAP_PX = 24
 
 /**
  * 対戦リザルト情報ブロックの右端 x [px] (landscape)。
  *
  * 導出 (レビュー修正 3 で数字インク基準に reformulate、Issue #244 で
- * グリフ再実測に合わせて更新):
+ * グリフ再実測、Issue #245 でグリフ拡大に合わせて更新):
  * - 上限 (数字インク側): 数字インク端が「度」開始 (+327) から
  *   最小間隔 {@link RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX} (3px)
  *   以上手前に来る条件は、フィラメントのセル内内側余白
- *   (セル幅 × (1 − 比率) = 20 × 26/96 ≈ 5.417px) を使って
- *   右端 ≤ 327 − 3 + 5.417 ≈ 329.417、整数では 329。
- * - 下限 (中央間隔側): 旧グリフでは中央間隔 20px に必要な中心
- *   ≥ (ブロック幅 + 20) / 2 = 170 (右端 ≥ 330) と上限がちょうど
- *   一致していたが、#244 以降は上限 (329) が下限 (330) を 1px
- *   下回る。数字インクの最小間隔 3px は干渉回避の必須条件なので
- *   上限を優先し、右端は 329 (中心 ±169)、中央間隔は 18px に
- *   なる ({@link RESULT_INFO_VERSUS_CENTER_GAP_PX})。中央の重なりは
+ *   (セル幅 × (1 − 比率) = 32 × 26/96 ≈ 8.667px) を使って
+ *   右端 ≤ 327 − 3 + 8.667 ≈ 332.667、整数では 332。
+ * - 下限 (中央間隔側): 中央間隔 20px に必要な中心
+ *   ≥ (ブロック幅 + 20) / 2 = 170 (右端 ≥ 330) は上限 (332) の
+ *   内側に収まるため、上限いっぱいの右端 332 (中心 ±172) を取り、
+ *   中央間隔は 24px になる
+ *   ({@link RESULT_INFO_VERSUS_CENTER_GAP_PX})。中央の重なりは
  *   無い (間隔は正)。
- * ブロック右端 +329 自体は「度」塊のコア x 範囲 (+327..369) の
+ * ブロック右端 +332 自体は「度」塊のコア x 範囲 (+327..369) の
  * 内側にあるが、拘束はブロック端ではなく数字インク端であり、
  * そちらは {@link RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX} の間隔を保つ。
  */
@@ -1127,10 +1146,11 @@ export const RESULT_INFO_VERSUS_MAX_RIGHT_X_PX = Math.floor(
 /**
  * 対戦での実際の数字インク間隔 [px]: 「度」インク開始 −
  * 末尾数字フィラメントインクの最大到達 x
- * = 327 − 323.583 ≈ 3.417 (最悪値、数字 4 が末尾の場合)。
+ * = 327 − 323.333 ≈ 3.667 (最悪値、数字 4 が末尾の場合)。
  * 最小間隔 {@link RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX} (3px)
  * 以上は保たれる。MOVES「001」のように末尾が数字 1 (比率 52/96)
- * の場合はインク端 ≈ +319.833 で、間隔は約 7.2px になる。
+ * の場合はインク端 = 332 − 32 + 32×(52/96) ≈ +317.333 で、間隔は
+ * 約 9.7px になる。
  */
 export const RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX =
   RESULT_ROW_TOP_INK_START_X_PX -
@@ -1171,14 +1191,14 @@ export interface ResultInfoBlockLayout {
  *   干渉で決まる (Issue #228 レビュー修正 2、導出はレビュー修正 3 で
  *   数字インク基準に reformulate): ブロック右端
  *   (= 中心 + ブロック幅/2) が {@link RESULT_INFO_VERSUS_MAX_RIGHT_X_PX}
- *   以下になる最大のオフセットを取る (landscape では中心 ±169、
- *   右端 +329。拘束はブロック端ではなく数字インク端: 末尾数字の
- *   フィラメントインクは最悪でも約 +323.583 までしか届かず、「度」
- *   インク開始 +327 との間隔は約 3.4px
+ *   以下になる最大のオフセットを取る (landscape では中心 ±172、
+ *   右端 +332。拘束はブロック端ではなく数字インク端: 末尾数字の
+ *   フィラメントインクは最悪でも約 +323.333 までしか届かず、「度」
+ *   インク開始 +327 との間隔は約 3.7px
  *   ({@link RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX})。ブロック右端
- *   +329 自体は「度」塊の x 範囲内側にある。中央では P1 の数字と
- *   P2 のラベルは {@link RESULT_INFO_VERSUS_CENTER_GAP_PX} = 18px
- *   の間隔で重ならない (Issue #244 で 20px から 18px に変化;
+ *   +332 自体は「度」塊の x 範囲内側にある。中央では P1 の数字と
+ *   P2 のラベルは {@link RESULT_INFO_VERSUS_CENTER_GAP_PX} = 24px
+ *   の間隔で重ならない (Issue #245 で 18px から 24px に変化;
  *   導出は {@link RESULT_INFO_VERSUS_MAX_RIGHT_X_PX} を参照)。
  *   portrait では対戦リザルト自体が表示されない (対戦の
  *   土台は landscape 固定で、リザルトは土台のモードを使う) ため、
