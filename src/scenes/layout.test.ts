@@ -82,7 +82,10 @@ import {
   REFRACTION_OFFSET_Y_PX,
 } from '../assets/plates'
 import { LABEL_X } from './BackButton'
-import { nixieUnitLayout } from '../game/scoreDisplay'
+import {
+  NIXIE_SMALL_GLYPH_HEIGHT_PX,
+  nixieUnitLayout,
+} from '../game/scoreDisplay'
 import { SceneManager } from './SceneManager'
 import { VersusScene } from './VersusScene'
 import { createInitialGameState } from '../types/GameState'
@@ -1993,24 +1996,36 @@ describe('backNavPosition (Issue #235)', () => {
 })
 
 describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () => {
-  it('N228-L-01: 情報ブロックの寸法定数は layout.ts の公開値そのもの (行ピッチ 42 / グリフ高 30 / ブロック幅 320 / ヘッダ高 26)', () => {
-    expect(RESULT_INFO_ROW_PITCH_PX).toBe(42)
-    expect(RESULT_INFO_GLYPH_HEIGHT_PX).toBe(30)
+  it('N228-L-01: 情報ブロックの寸法定数は layout.ts の公開値そのもの (行ピッチ 62 / グリフ高 48 / ブロック幅 320 / ヘッダ高 26)', () => {
+    expect(RESULT_INFO_ROW_PITCH_PX).toBe(62)
+    expect(RESULT_INFO_GLYPH_HEIGHT_PX).toBe(48)
     expect(RESULT_INFO_BLOCK_WIDTH_PX).toBe(320)
     expect(RESULT_INFO_HEADER_HEIGHT_PX).toBe(26)
   })
 
-  it('N228-L-02: シングルは中央 1 ブロック・ヘッダ無しで、行中心は scoreY 基準にピッチ 42 で並ぶ (両向き)', () => {
+  it('N245-L-01: リザルト情報のグリフ高はライブ小行の 2 倍以上を下回らない (Issue #245 の拡大が縮まないための固定)', () => {
+    // Issue #245: ユーザー指示「クリア時やゲームオーバー時にその下に
+    // 表示されてる情報のフォントが小さすぎる」を受けて 30 → 48 へ
+    // 拡大した。情報ブロックは HUD のメーターではなく結果の
+    // ヘッドライン読み出しなので、ライブ小行
+    // (NIXIE_SMALL_GLYPH_HEIGHT_PX = 22) の 2 倍以上 (48 / 22 ≈ 2.18)
+    // を維持すること — これを下回る縮小は #245 の指示に反する。
+    expect(
+      RESULT_INFO_GLYPH_HEIGHT_PX / NIXIE_SMALL_GLYPH_HEIGHT_PX
+    ).toBeGreaterThanOrEqual(2)
+  })
+
+  it('N228-L-02: シングルは中央 1 ブロック・ヘッダ無しで、行中心は scoreY 基準にピッチ 62 で並ぶ (両向き)', () => {
     const land = resultInfoLayout(resultLayout('landscape'), 1)
     expect(land).toHaveLength(1)
     expect(land[0].centerX).toBe(0)
     expect(land[0].headerCenterY).toBeNull()
-    expect(land[0].rowCenterYs).toEqual([-19, 23, 65])
+    expect(land[0].rowCenterYs).toEqual([-9, 53, 115])
     const port = resultInfoLayout(resultLayout('portrait'), 1)
     expect(port).toHaveLength(1)
     expect(port[0].centerX).toBe(0)
     expect(port[0].headerCenterY).toBeNull()
-    expect(port[0].rowCenterYs).toEqual([-159, -117, -75])
+    expect(port[0].rowCenterYs).toEqual([-149, -87, -25])
     for (const blocks of [land, port]) {
       const ys = blocks[0].rowCenterYs
       expect(ys[1] - ys[0]).toBe(RESULT_INFO_ROW_PITCH_PX)
@@ -2023,13 +2038,13 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     expect(land).toHaveLength(2)
     // 中心は関係式で固定する (レビュー修正 2、導出はレビュー修正 3 で
     // 数字インク基準に reformulate): ブロック右端 (= 中心 + 幅/2) が
-    // 対戦右端の上限に一致する (landscape: 中心 ±169、右端 +329。
-    // Issue #244 のグリフ拡大で上限が 1px 下がった)。
-    expect(land.map(b => b.centerX)).toEqual([-169, 169])
+    // 対戦右端の上限に一致する (landscape: 中心 ±172、右端 +332。
+    // Issue #245 のグリフ拡大でセル幅が広がり上限が上がった)。
+    expect(land.map(b => b.centerX)).toEqual([-172, 172])
     expect(land[1].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2).toBe(
       RESULT_INFO_VERSUS_MAX_RIGHT_X_PX
     )
-    expect(RESULT_INFO_VERSUS_MAX_RIGHT_X_PX).toBe(329)
+    expect(RESULT_INFO_VERSUS_MAX_RIGHT_X_PX).toBe(332)
     // アンカーの実測値そのものを固定する (レビュー修正 3): fix3
     // スクリーンショット (800×650、レイアウト座標 = 画素 x − 400、
     // 白コア閾値 200/240 で一致) の「度」塊開始は +327。旧値 +335 は
@@ -2046,18 +2061,18 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     expect(RESULT_INFO_DIGIT_CELL_WIDTH_PX).toBe(
       RESULT_INFO_GLYPH_HEIGHT_PX * (96 / 144)
     )
-    expect(RESULT_INFO_DIGIT_CELL_WIDTH_PX).toBe(20)
+    expect(RESULT_INFO_DIGIT_CELL_WIDTH_PX).toBe(32)
     expect(RESULT_INFO_DIGIT_FILAMENT_END_RATIO).toBe(70 / 96)
-    // 最悪値の数字インク端: 右端 +329 のセル [309, 329] に対し
-    // 309 + 20×(70/96) ≈ 323.583。「度」開始 +327 との間隔は
-    // 約 3.417px (= 327 − (329 − 20 + 20×(70/96))) で、要求最小
+    // 最悪値の数字インク端: 右端 +332 のセル [300, 332] に対し
+    // 300 + 32×(70/96) ≈ 323.333。「度」開始 +327 との間隔は
+    // 約 3.667px (= 327 − (332 − 32 + 32×(70/96))) で、要求最小
     // 間隔 (3px) 以上・4px 未満であること (右端を 1px 右へずらすと
     // 最小間隔を割る = 上限として効く)。
     expect(
       resultInfoDigitInkMaxEndXPx(RESULT_INFO_VERSUS_MAX_RIGHT_X_PX)
-    ).toBeCloseTo(323.5833333333333, 6)
+    ).toBeCloseTo(323.3333333333333, 6)
     expect(RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX).toBeCloseTo(
-      3.4166666666666856,
+      3.6666666666666856,
       6
     )
     expect(RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX).toBeGreaterThanOrEqual(
@@ -2076,9 +2091,9 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     // 中央の間隔: P2 のラベル左端 (= 中心 − 幅/2) − P1 の数字右端
     // (= −中心 + 幅/2) = 2×中心 − 幅 が CENTER_GAP を確保する
     // (中心をこれ以上小さくすると中央で数字とラベルが重なる)。
-    // Issue #244 で中心が ±170 → ±169 になったため、中央間隔は
-    // 20px → 18px (重なりは無く、正の間隔は保たれる)。
-    expect(RESULT_INFO_VERSUS_CENTER_GAP_PX).toBe(18)
+    // Issue #245 で中心が ±169 → ±172 になったため、中央間隔は
+    // 18px → 24px (重なりは無く、正の間隔は保たれる)。
+    expect(RESULT_INFO_VERSUS_CENTER_GAP_PX).toBe(24)
     expect(
       land[1].centerX -
         RESULT_INFO_BLOCK_WIDTH_PX / 2 -
@@ -2090,8 +2105,8 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     expect(land[0].centerX + land[1].centerX).toBe(0)
     // データ行 (TIME / SCORE / MOVES) はシングルと完全に同じ y。
     const singleLand = resultInfoLayout(resultLayout('landscape'), 1)
-    expect(land[0].rowCenterYs).toEqual([-19, 23, 65])
-    expect(land[1].rowCenterYs).toEqual([-19, 23, 65])
+    expect(land[0].rowCenterYs).toEqual([-9, 53, 115])
+    expect(land[1].rowCenterYs).toEqual([-9, 53, 115])
     expect(land[0].rowCenterYs).toEqual(singleLand[0].rowCenterYs)
     expect(land[1].rowCenterYs).toEqual(singleLand[0].rowCenterYs)
     // ヘッダは対戦専用の追加要素で、TIME 行の上 (ブロック上端
@@ -2115,7 +2130,7 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
       resultLayout('portrait').viewW / 2
     )
     expect(port[0].headerCenterY).toBe(-193)
-    expect(port[0].rowCenterYs).toEqual([-159, -117, -75])
+    expect(port[0].rowCenterYs).toEqual([-149, -87, -25])
     expect(port[0].rowCenterYs).toEqual(singlePort[0].rowCenterYs)
     expect(port[1].rowCenterYs).toEqual(port[0].rowCenterYs)
   })
@@ -2130,7 +2145,7 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     )
     // 中心は mode 由来: landscape は数字インククリアランス上限、portrait は
     // ビュー幅に収まる上限で決まる。
-    expect(a.map(x => x.centerX)).toEqual([-169, 169])
+    expect(a.map(x => x.centerX)).toEqual([-172, 172])
     expect(b.map(x => x.centerX)).toEqual([-50, 50])
     // シングルは mode によらず中央 1 ブロックで、幾何は scoreY のみ。
     const c = resultInfoLayout({ mode: 'landscape', scoreY: 0 }, 1)
