@@ -119,24 +119,6 @@ describe('PWA 静的ガード (Issue #196)', () => {
     expect(hasPair('512x512', 'maskable')).toBe(true)
   })
 
-  it('T196-17: manifest.icons の (src, sizes, purpose) 三つ組集合は 192 any / 512 any / 512 maskable の 3 組ちょうど', () => {
-    // #232 で maskable は 512 any とは別 src の専用ファイルに分離された。
-    // 三つ組の集合をちょうどで固定し、maskable が 512 any の src に
-    // 相乗りへ戻る (同一エントリの purpose 併記) 回帰を防ぐ。
-    const triples = new Set(
-      manifest.icons.map(
-        icon => `${icon.src} ${icon.sizes} ${icon.purpose ?? ''}`
-      )
-    )
-    expect(triples).toEqual(
-      new Set([
-        '/pwa-icon-192.png 192x192 any',
-        '/pwa-icon-512.png 512x512 any',
-        '/pwa-icon-maskable-512.png 512x512 maskable',
-      ])
-    )
-  })
-
   it('T196-05: index.html の manifest リンクは 1 つだけで href="/manifest.webmanifest"', () => {
     const tags = html.match(/<link\b[^>]*\brel="manifest"[^>]*>/g) ?? []
     expect(tags).toHaveLength(1)
@@ -223,10 +205,11 @@ describe('PWA 静的ガード (Issue #196)', () => {
     expect(py).toContain('load_source(SOURCE_SMALL)')
     expect(py).toMatch(/OUT_DIR = REPO_ROOT \/ "public"/)
     expect(py).toContain('SIZES = (192, 512)')
+    expect(py).toContain('SIZE_SMALL, SIZE_LARGE = SIZES')
     // `pwa-icon-{size}.png` は #232 以降 512 any 専用の経路
-    // (size = SIZES[1]) であり、192 は SIZES[0] を埋め込む別経路。
+    // (size = SIZE_LARGE) であり、192 は SIZE_SMALL を埋め込む別経路。
     expect(py).toContain('pwa-icon-{size}.png')
-    expect(py).toContain('pwa-icon-{SIZES[0]}.png')
+    expect(py).toContain('pwa-icon-{SIZE_SMALL}.png')
     // maskable は専用ファイル名リテラルで出す。
     expect(py).toContain('pwa-icon-maskable-512.png')
     // 生成経路の呼び出しピン: 512 any は詳細原画を compose し、
@@ -236,7 +219,7 @@ describe('PWA 静的ガード (Issue #196)', () => {
     // 余分な経路の不在までは証明できない。
     expect(py).toContain('compose(src)')
     expect(py).toContain('compose(src_small)')
-    expect(py).toContain('save_resized(src_small, SIZES[0],')
+    expect(py).toContain('save_resized(src_small, SIZE_SMALL,')
     expect(py).toMatch(
       /save_resized\(\s*src_small, APPLE_TOUCH_ICON_SIZE,/
     )
@@ -279,6 +262,24 @@ describe('PWA 静的ガード (Issue #196)', () => {
       width: 180,
       height: 180,
     })
+  })
+
+  it('T196-17: manifest.icons の (src, sizes, purpose) 三つ組集合は 192 any / 512 any / 512 maskable の 3 組ちょうど', () => {
+    // #232 で maskable は 512 any とは別 src の専用ファイルに分離された。
+    // 三つ組の集合をちょうどで固定し、maskable が 512 any の src に
+    // 相乗りへ戻る (同一エントリの purpose 併記) 回帰を防ぐ。
+    const triples = new Set(
+      manifest.icons.map(
+        icon => `${icon.src} ${icon.sizes} ${icon.purpose ?? ''}`
+      )
+    )
+    expect(triples).toEqual(
+      new Set([
+        '/pwa-icon-192.png 192x192 any',
+        '/pwa-icon-512.png 512x512 any',
+        '/pwa-icon-maskable-512.png 512x512 maskable',
+      ])
+    )
   })
 
   it('T196-18: 出力 4 点は manifest に依存せず明示列挙で存在・非空・寸法を固定する', () => {
@@ -353,7 +354,7 @@ describe('PWA 静的ガード (Issue #196)', () => {
     }
   })
 
-  it('T196-26: pwa-icon-512.png と pwa-icon-maskable-512.png のバイト列は一致しない', () => {
+  it('T196-22: pwa-icon-512.png と pwa-icon-maskable-512.png のバイト列は一致しない', () => {
     // any (詳細原画経由) と maskable (小原画経由) が同じ中身に
     // 潰れる回帰を防ぐ。
     const any = readPublicFile('/pwa-icon-512.png')

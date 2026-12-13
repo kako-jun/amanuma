@@ -7,10 +7,13 @@
   生成した正方形アート: 暗い紺背景に、深い青い水の入った背の高い
   細い円筒ガラス、底部のコースティクス (水の光模様)、水中に沈む
   半透明な補色ガラスキューブ 3 個 — コーラルレッド / オレンジ / 金。
-- 小サイズ表示 (192 の `any`・apple-touch-icon・512 の `maskable`)
-  は小原画 `tools/pwa-icon-source-small.png` を使う。背の高い円筒
-  ガラスのクローズアップに、太く大きい暖色ガラスキューブ 3 個、
-  均一な深青の水、明るいリムを持つ、太く簡略化したアート。
+- 小原画 `tools/pwa-icon-source-small.png` を使うのは、小サイズ表示
+  (192 の `any`・apple-touch-icon) と 512 の `maskable`。
+  maskable は表示サイズの区分ではなく用途 (マスク適用) の区分だが、
+  ホーム画面等でマスク付き・小さく表示されるため、小原画の規則に
+  従う。小原画は、背の高い円筒ガラスのクローズアップに、太く大きい
+  暖色ガラスキューブ 3 個、均一な深青の水、明るいリムを持つ、
+  太く簡略化したアート。
 - 理由: 詳細原画は 512 では正しいが、低解像度ではぼやけて暗い染みに
   潰れる (ユーザーの言葉: 「低解像度でぼやけすぎ」)。そのため
   48px / 32px 等の小サイズで表示される出力は、太く簡略化した
@@ -55,6 +58,7 @@ SOURCE_SMALL = REPO_ROOT / "tools" / "pwa-icon-source-small.png"
 OUT_DIR = REPO_ROOT / "public"
 
 SIZES = (192, 512)
+SIZE_SMALL, SIZE_LARGE = SIZES
 APPLE_TOUCH_ICON_SIZE = 180
 
 # 被写体とみなす色差 (背景色との RGB 各チャンネルの最大差) の閾値。
@@ -140,7 +144,7 @@ def main() -> None:
     # 512 any: 詳細原画を compose() してからリサイズする
     # (従来どおりの処理で、出力は従来と同一になる)。
     composed = compose(src)
-    size = SIZES[1]
+    size = SIZE_LARGE
     save_resized(composed, size, OUT_DIR / f"pwa-icon-{size}.png")
 
     # 512 maskable: 小原画を compose() (Ø80% セーフゾーン処理)
@@ -150,7 +154,7 @@ def main() -> None:
     save_resized(composed_small, size, maskable_path)
 
     # 192 any / apple-touch-icon: 小原画をそのままリサイズする。
-    save_resized(src_small, SIZES[0], OUT_DIR / f"pwa-icon-{SIZES[0]}.png")
+    save_resized(src_small, SIZE_SMALL, OUT_DIR / f"pwa-icon-{SIZE_SMALL}.png")
     save_resized(
         src_small, APPLE_TOUCH_ICON_SIZE, OUT_DIR / "apple-touch-icon.png"
     )
