@@ -35,6 +35,7 @@ import {
   NIXIE_GLYPH_GAP_RATIO,
   deltaAlphaAt,
   nixieDigitStrengthMatrix,
+  nixieFilamentCoreRightCompensationPx,
   nixieFlickerAt,
   nixieRowWidthPx,
   nixieUnitLayout,
@@ -449,9 +450,13 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
       Number(textureLabel(s).replace('digit-', ''))
     )
     expect(labels).toEqual([0, 0, 0, 1, 2, 0])
-    // 右寄せ: 行コンテナ x = ユニット幅 − 右パディング − 行幅 (> 0)。
+    // 右寄せ (Issue #258 でコア右端アンカーへ変更): 行コンテナ x =
+    // ユニット幅 − 右パディング − 行幅 + フィラメントコア補正量。
     expect(scoreRow!.container.x).toBeCloseTo(
-      display.unitWidth - layout.padX - scoreRow!.width,
+      display.unitWidth -
+        layout.padX -
+        scoreRow!.width +
+        nixieFilamentCoreRightCompensationPx('000120', 40),
       10
     )
     expect(scoreRow!.container.x).toBeGreaterThan(0)
@@ -473,7 +478,10 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     // (205.87px) より広く、以前の幅前提では左へあふれていた分が解消した。
     // ユニット自体はスコアの桁では伸びない。
     expect(scoreRow!.container.x).toBeCloseTo(
-      display.unitWidth - layout.padX - scoreRow!.width,
+      display.unitWidth -
+        layout.padX -
+        scoreRow!.width +
+        nixieFilamentCoreRightCompensationPx('1000000', 40),
       10
     )
     expect(scoreRow!.container.x).toBeGreaterThanOrEqual(0)
@@ -511,8 +519,12 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
       nixieRowWidthPx(9, 22) -
       (1 - NIXIE_DOT_GLYPH_WIDTH_RATIO) * 22 * NIXIE_GLYPH_ASPECT
     expect(timeRow!.width).toBeCloseTo(expectedTimeWidth, 10)
+    // Issue #258: スロット右端はアンカー + 補正量の位置に来て、
+    // フィラメントコアの右端がアンカー (幅 − 右パディング) に一致する。
     expect(timeRow!.container.x + timeRow!.width).toBeCloseTo(
-      display.unitWidth - layout.padX,
+      display.unitWidth -
+        layout.padX +
+        nixieFilamentCoreRightCompensationPx('60:00.000', 22),
       10
     )
     // ユニット幅は下行を予算形 (差分 +9999 + 間隔 + 時間 7 グリフ予算)
@@ -618,15 +630,19 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     expect(display.getScoreString()).toBe('1000000')
     const { layout, scoreRow } = artworkInternals(display)
     expect(scoreRow!.width).toBeCloseTo(nixieRowWidthPx(7, 40 * 0.62), 10)
-    // 右寄せ: 行の右端はユニットの右アンカー (幅 − 右パディング) に
-    // 一致したまま、左端だけがユニットの左へ ≈13.6px 伸びる (DESIGN.md で
-    // 公認された成長方向)。ユニット幅自体は桁数では変わらない。
+    // 右寄せ (Issue #258 でコア右端アンカーへ変更): フィラメントコアの
+    // 右端がユニットの右アンカー (幅 − 右パディング) に一致し、スロット
+    // 右端は補正量ぶん右へ出る。左端はユニットの左へ ≈9.1px 伸びる
+    // (旧スロットアンカーでは ≈13.6px、DESIGN.md で公認された成長方向)。
+    // ユニット幅自体は桁数では変わらない。
     expect(scoreRow!.container.x + scoreRow!.width).toBeCloseTo(
-      display.unitWidth - layout.padX,
+      display.unitWidth -
+        layout.padX +
+        nixieFilamentCoreRightCompensationPx('1000000', 40 * 0.62),
       10
     )
     expect(scoreRow!.container.x).toBeLessThan(0)
-    expect(scoreRow!.container.x).toBeCloseTo(-13.56, 2)
+    expect(scoreRow!.container.x).toBeCloseTo(-9.08, 2)
     expect(display.unitWidth).toBe(unitWidthBefore)
   })
 
@@ -834,8 +850,11 @@ describe('NixieScoreDisplay の手数表示 (Issue #176, artwork)', () => {
     const { layout, deltaRow, movesRow } = artworkInternals(d)
 
     d.setMoves(7)
+    // Issue #258: コア右端アンカー — スロット右端はアンカー + 補正量。
     expect(movesRow!.container.x + movesRow!.width).toBeCloseTo(
-      d.unitWidth - layout.padX,
+      d.unitWidth -
+        layout.padX +
+        nixieFilamentCoreRightCompensationPx('007', 22 * 0.62),
       10
     )
     expect(movesRow!.container.y).toBe(layout.smallRow.y)

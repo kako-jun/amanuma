@@ -404,6 +404,50 @@ export function deltaAlphaAt(delta: ScoreDelta | null, nowMs: number): number {
  */
 export const NIXIE_GLYPH_ASPECT = 96 / 144
 
+/**
+ * ニキシー数字グリフのフィラメントコア (発光線の芯) がグリフスロット
+ * (96×144 共通キャンバス) 幅に占める右端の比率 (Issue #258)。
+ *
+ * 測定の出所: グリフ原画 PNG を画素実測すると、数字グリフの
+ * フィラメントコア (alpha ≥ 128) は x = 69–70 で終わる、すなわち
+ * 右端はスロット幅の 70/96。`src/scenes/layout.ts` のリザルト情報
+ * 導出 (`RESULT_INFO_DIGIT_FILAMENT_END_RATIO`) も同じ実測値を
+ * 使っており、本定数を正典としてそちらはここから導出する
+ * (値が 2 か所でずれないようにするため)。
+ */
+export const NIXIE_DIGIT_FILAMENT_END_RATIO = 70 / 96
+
+/**
+ * 右アンカー行の右寄せ補正量 [px] (純粋関数、Issue #258)。
+ *
+ * 行をスロット右端でアンカーすると、末尾グリフのフィラメントコアは
+ * スロット右端から `末尾スロット幅 × (1 − 70/96)` だけ内側 (左) で
+ * 終わる。この内側余白はグリフ高さに比例するため、行ごとに高さが
+ * 違うとコアの右端が揃わない (ユーザーの指摘「スコアが左に寄り
+ * すぎ。右端からの間隔は揃えて」)。右アンカー行はこの補正量だけ
+ * 右へずらし、コアの右端そのものをアンカー位置へ一致させる。
+ *
+ * 末尾グリフのスロット幅は既存の細グリフ規則に従う: `/` は
+ * {@link NIXIE_SLASH_GLYPH_WIDTH_RATIO}、`.` は
+ * {@link NIXIE_DOT_GLYPH_WIDTH_RATIO}、それ以外は通常幅
+ * (`glyphHeightPx × {@link NIXIE_GLYPH_ASPECT}`)。空文字列は 0。
+ */
+export function nixieFilamentCoreRightCompensationPx(
+  text: string,
+  glyphHeightPx: number
+): number {
+  if (text.length <= 0) return 0
+  const last = text[text.length - 1]
+  const full = glyphHeightPx * NIXIE_GLYPH_ASPECT
+  const slotWidth =
+    last === '/'
+      ? full * NIXIE_SLASH_GLYPH_WIDTH_RATIO
+      : last === '.'
+        ? full * NIXIE_DOT_GLYPH_WIDTH_RATIO
+        : full
+  return slotWidth * (1 - NIXIE_DIGIT_FILAMENT_END_RATIO)
+}
+
 /** グリフ間の間隔 = グリフ高さ × この比率。 */
 export const NIXIE_GLYPH_GAP_RATIO = 0.08
 

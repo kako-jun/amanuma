@@ -16,7 +16,11 @@ import {
   REFRACTION_OFFSET_X_PX,
   REFRACTION_OFFSET_Y_PX,
 } from '../assets/plates'
-import { NIXIE_GLYPH_ASPECT, nixieUnitLayout } from '../game/scoreDisplay'
+import {
+  NIXIE_DIGIT_FILAMENT_END_RATIO,
+  NIXIE_GLYPH_ASPECT,
+  nixieUnitLayout,
+} from '../game/scoreDisplay'
 
 /** 横長ビューの論理サイズ (従来の誌面ページサイズ)。 */
 export const VIEW_W = 800
@@ -1117,8 +1121,13 @@ export const RESULT_ROW_TOP_INK_START_X_PX = 327
  * インク塊の x 範囲内側にあっても数字インクは交わらない」ことは
  * 引き続き成り立ち、拘束条件はブロック端ではなく数字インク端で
  * 立てる (レビュー修正 3)。
+ *
+ * 値の正典は `src/game/scoreDisplay.ts` の
+ * `NIXIE_DIGIT_FILAMENT_END_RATIO` (Issue #258 で一本化) であり、
+ * 本定数はその再エクスポートとして導出する (値は同一)。
  */
-export const RESULT_INFO_DIGIT_FILAMENT_END_RATIO = 70 / 96
+export const RESULT_INFO_DIGIT_FILAMENT_END_RATIO =
+  NIXIE_DIGIT_FILAMENT_END_RATIO
 
 /**
  * リザルト情報の数字グリフ 1 セルの幅 [px]
