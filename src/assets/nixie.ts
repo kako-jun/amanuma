@@ -27,7 +27,7 @@
  *   (`refine_glyph` / refine モード) で管ガラス由来の薄い alpha を
  *   落とし、フィラメントの形に沿った黒い影を焼き込んである。
  *   パラメータと実測は DESIGN.md の Issue #250 の項を参照。
- * - 全 13 点で約 126 KB (数字 10 点・記号 3 点 ≈4–13 KB)。
+ * - 全 13 点で合計 101,124 B (約 99 KiB、1 点あたり 1,575–12,339 B)。
  *
  * 読み込みは `main.ts` の bootstrap で {@link loadNixieTextures} を
  * `loadPlates()` / `loadEffectTextures()` と並べて await する。プレート・
