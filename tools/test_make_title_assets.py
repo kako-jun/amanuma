@@ -363,7 +363,7 @@ class HeadingItems(unittest.TestCase):
             gen.HEADING_ITEMS,
             [
                 ("gameover", "ゲームオーバー", "GAME OVER"),
-                ("cleared", "クリア!", "CLEAR!"),
+                ("cleared", "クリア", "CLEAR"),
                 ("win", "あなたの勝ち", "YOU WIN"),
                 ("lose", "あなたの負け", "YOU LOSE"),
             ],
