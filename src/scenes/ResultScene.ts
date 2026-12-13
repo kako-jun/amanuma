@@ -176,9 +176,7 @@ export function resultRowTextAlpha(
  * とするので、portrait (viewW 420) では 420 − 8 − 8 = 404px になる。
  * 404 を直接書かず、レイアウト値 (viewW とマージン定数) から導出する。
  */
-export function resultReplayEnPortraitMaxDisplayWidthPx(
-  viewW: number
-): number {
+export function resultReplayEnPortraitMaxDisplayWidthPx(viewW: number): number {
   return viewW - TITLE_MENU_RIGHT_MARGIN_PX * 2
 }
 
