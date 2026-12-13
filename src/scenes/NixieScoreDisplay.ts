@@ -176,12 +176,18 @@ let sheenTextureCache: Texture | null | undefined
  * ガラス管の艶 (縦グラデーションのハイライト) テクスチャ。
  * Canvas 生成 (プレートのマスク類と同じ手法)。生成できない環境
  * (jsdom 等) では null を返し、艶なしで表示する。
+ *
+ * Issue #250 の監査: グリフから管の矩形が消えた後、この行全体の
+ * 艶が単独で矩形として読めた (上端の硬い直線と左右端の段差)。
+ * そのためグラデーションは上下左右すべての端で alpha 0 へ落ちる
+ * 形にし、行幅いっぱいに伸ばしても輪郭が立たないようにした。
+ * スプライトの配置と alpha (0.35 / 0.3) は変えていない。
  */
 function getSheenTexture(): Texture | null {
   if (sheenTextureCache !== undefined) return sheenTextureCache
   try {
     const canvas = document.createElement('canvas')
-    canvas.width = 4
+    canvas.width = 64
     canvas.height = 64
     const ctx = canvas.getContext('2d')
     if (!ctx) {
@@ -189,11 +195,23 @@ function getSheenTexture(): Texture | null {
       return null
     }
     const grad = ctx.createLinearGradient(0, 0, 0, 64)
-    grad.addColorStop(0, 'rgba(255,255,255,0.5)')
-    grad.addColorStop(0.35, 'rgba(255,255,255,0.12)')
-    grad.addColorStop(0.7, 'rgba(255,255,255,0)')
+    grad.addColorStop(0, 'rgba(255,255,255,0)')
+    grad.addColorStop(0.18, 'rgba(255,255,255,0.5)')
+    grad.addColorStop(0.45, 'rgba(255,255,255,0.12)')
+    grad.addColorStop(0.75, 'rgba(255,255,255,0)')
     ctx.fillStyle = grad
-    ctx.fillRect(0, 0, 4, 64)
+    ctx.fillRect(0, 0, 64, 64)
+    // 横方向の端落とし: destination-in で左右端へ向けて alpha を
+    // 0 へ落とす (色は不問、alpha だけが効く)。
+    const fade = ctx.createLinearGradient(0, 0, 64, 0)
+    fade.addColorStop(0, 'rgba(0,0,0,0)')
+    fade.addColorStop(0.12, 'rgba(0,0,0,1)')
+    fade.addColorStop(0.88, 'rgba(0,0,0,1)')
+    fade.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.globalCompositeOperation = 'destination-in'
+    ctx.fillStyle = fade
+    ctx.fillRect(0, 0, 64, 64)
+    ctx.globalCompositeOperation = 'source-over'
     sheenTextureCache = Texture.from(canvas)
   } catch {
     sheenTextureCache = null
