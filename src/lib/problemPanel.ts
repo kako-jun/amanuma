@@ -373,14 +373,17 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
 
   /**
    * 表示中のテキストで有効性を再判定し、開始ボタンとエラー行を
-   * 同期する。`clearError` のときはエラー行を空にする (フィールド
-   * 変更時はエラーを消す、Issue #267 の遷移表)。
+   * 同期する (Issue #267)。エラー表示はエディタ全体で単一の規則:
+   * 変更経路 (フィールド変更 / テキスト編集) を問わず、現在の
+   * テキストの解釈から有効性とエラー行の両方を導き、エラーは
+   * 触れた後 (touched) かつ解釈できないときだけ表示する。
+   * フィールド変更で再生成したテキスト自体が不正な場合も、
+   * テキスト編集と同じくそのエラーが表示される。
    */
-  const refreshValidity = (clearError = false): void => {
+  const refreshValidity = (): void => {
     const result = interpretProblemText(jsonArea.value)
     startButton.disabled = !result.ok
-    errorLine.textContent =
-      !clearError && touched && !result.ok ? result.error : ''
+    errorLine.textContent = touched && !result.ok ? result.error : ''
   }
 
   /**
@@ -417,7 +420,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     else delete rebuilt.seed
     currentSpec = rebuilt
     jsonArea.value = serializeProblem(rebuilt)
-    refreshValidity(true)
+    refreshValidity()
   }
 
   /**
