@@ -21,10 +21,20 @@
  *   字間は足さない (旧 letterSpacing 分の光学補正 x オフセットも
  *   各利用側で廃止した)。
  *
- * サイズだけは利用側ごとに変えてよい唯一の可変要素であり、
- * それ以外 (書体・ウェイト・色・グロー) は全てここで固定する。
+ * サイズについて (Issue #228 で改定): かつては「サイズだけは利用側
+ * ごとに変えてよい唯一の可変要素」としていたが、ユーザーの指示
+ * (「文字が全然タイトルメニューのサイズと違うままだ」「押したあとの
+ * メニューもタイトルメニューとそっくりでいい」) により、操作要素の
+ * 文字サイズもタイトルメインメニューと同一に固定する。サイズの正本は
+ * {@link OPERABLE_FONT_SIZE_PX} であり、「場所が無いから小さくする」
+ * ことはしない (収まらない面は縮小せず、その旨を報告する)。
+ * それ以外 (書体・ウェイト・色・グロー) も全てここで固定する。
  * 新しいクリック可能テキストを足すときは、ローカルにスタイルを
  * 書かず必ず本モジュールの factory を使うこと (DESIGN.md §3)。
+ *
+ * 唯一の例外は「もどる」(BackButton 系): 全画面共通の例外として
+ * 左上に置く要素であり、サイズも BackButton の 20px のまま据え置く
+ * (ユーザーの「もどる以外すべて」指示の内側)。
  */
 import { TextStyle, type TextStyleOptions } from 'pixi.js'
 import { UI_TEXT_PRIMARY } from '../constants/colors'
@@ -56,6 +66,21 @@ export const CLICKABLE_HOVER_GLOW_BLUR_RATIO = CLICKABLE_GLOW_BLUR_RATIO * 2
 
 /** 字間はアセットと同じ自然な字間 (追加トラッキングなし)。 */
 export const CLICKABLE_LETTER_SPACING = 0
+
+/**
+ * 操作要素の文字サイズ [px] (Issue #228)。
+ *
+ * 導出: 本番ビルドのタイトル画面スクリーンショット (viewport
+ * 820×700、canvas 表示 820 CSS px = 論理 800px の 1.025 倍) で
+ * メインメニュー画像行のグリフ芯 (白 >200 の帯) を実測すると
+ * 48–50 screenshot px = 論理 47–49px。アセット側の実測
+ * (title-menu-ja-single.png: グリフ芯 122px / キャンバス高 220px を
+ * 表示高 88px へ縮小 → 48.8px) とも一致する。Noto Sans CJK Bold の
+ * グリフ芯高はフォントサイズの約 0.95 倍であるため、動的テキストで
+ * 同じ字面になるフォントサイズは 50px とする。以後、操作要素の
+ * 動的テキストはすべてこのサイズで描く (面ごとに変えない)。
+ */
+export const OPERABLE_FONT_SIZE_PX = 50
 
 type ClickableStyleOptions = Pick<TextStyleOptions, 'align'>
 

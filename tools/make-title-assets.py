@@ -20,6 +20,12 @@
   太いゴシック体の白文字 + 柔らかいシアン白のグロー、背景は透明。
   言語ごとに 1 セット (日本語 5 点 / 英語 5 点)。`problem` は
   Issue #187 の問題開始行 (日本語「問題」/ 英語 "PROBLEM")。
+- 選択段「はじめる」`menu-setup-{ja,en}-start.png` (Issue #228):
+  選択段の静的行もメイン段とそっくりにするため、同じ MENU スタイルで
+  生成する (日本語「はじめる」/ 英語 "START")。
+- リザルト操作行 `menu-result-{ja,en}-{retry,title,yaml,replay}.png`
+  (Issue #228): リザルトの操作行もメイン段と同じ MENU スタイルで
+  生成する (見出しのドットマトリクス方式とは別系統)。
 - リザルト見出し `result-heading-{ja,en}-{gameover,cleared,win,lose}.png`
   (Issue #208): 状態見出し (ゲームオーバー / クリア! / あなたの勝ち /
   あなたの負け、英語は GAME OVER / CLEAR! / YOU WIN / YOU LOSE) は
@@ -92,6 +98,26 @@ MENU_ITEMS: list[tuple[str, str, str]] = [
     ("versus", "バトル", "BATTLE"),
     ("problem", "問題", "PROBLEM"),
     ("options", "設定", "SETTINGS"),
+]
+
+# 選択段の「はじめる」項目 (Issue #228)。選択段の行もタイトルメイン
+# メニューとそっくりにするため、静的な「はじめる」は動的テキストでは
+# なくメイン段と同じ MENU スタイルの画像で出す。ファイル名は
+# `menu-setup-{ja,en}-start.png`。
+SETUP_ITEMS: list[tuple[str, str, str]] = [
+    ("start", "はじめる", "START"),
+]
+
+# リザルト操作行の項目 (Issue #228)。リザルトの操作行 (もう一度 /
+# タイトルへ / 棋譜 (YAML) / リプレイ) は状態見出しのドットマトリクス
+# 方式ではなく、タイトルメインメニューと同じ MENU スタイルの画像で
+# 出す (操作要素はメニュー文字の流儀、という Issue #228 の規則)。
+# ファイル名は `menu-result-{ja,en}-{suffix}.png`。
+RESULT_ITEMS: list[tuple[str, str, str]] = [
+    ("retry", "もう一度", "RETRY"),
+    ("title", "タイトルへ", "BACK TO TITLE"),
+    ("yaml", "棋譜 (YAML)", "KIFU (YAML)"),
+    ("replay", "リプレイ", "REPLAY"),
 ]
 
 # リザルト見出し描画パラメータ (Issue #208)。ロゴと同じ LED
@@ -282,6 +308,20 @@ def main(argv: list[str]) -> int:
         for lang, text in (("ja", ja), ("en", en)):
             img = render_heading(text)
             name = f"result-heading-{lang}-{suffix}.png"
+            img.save(out_dir / name)
+            print(f"{name}: {img.size[0]}x{img.size[1]} text={text}")
+
+    for suffix, ja, en in SETUP_ITEMS:
+        for lang, text in (("ja", ja), ("en", en)):
+            img = render_menu_text(text)
+            name = f"menu-setup-{lang}-{suffix}.png"
+            img.save(out_dir / name)
+            print(f"{name}: {img.size[0]}x{img.size[1]} text={text}")
+
+    for suffix, ja, en in RESULT_ITEMS:
+        for lang, text in (("ja", ja), ("en", en)):
+            img = render_menu_text(text)
+            name = f"menu-result-{lang}-{suffix}.png"
             img.save(out_dir / name)
             print(f"{name}: {img.size[0]}x{img.size[1]} text={text}")
     return 0

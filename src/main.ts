@@ -29,6 +29,7 @@ import {
 import { VersusScene } from './scenes/VersusScene'
 import { createVersusRestartSource } from './scenes/versusRestartSource'
 import { ResultScene, type ResultKind } from './scenes/ResultScene'
+import type { ResultInfoEntry } from './scenes/ResultInfoDisplay'
 import { ReplayScene } from './scenes/ReplayScene'
 import {
   RESULT_OVERLAY_DIM_ALPHA,
@@ -51,8 +52,7 @@ import {
   buildGameStateFromPuzzle,
   listPuzzles,
 } from './data/loadPuzzle'
-import { chooseStartingPuzzle, gameModeOf, isTimeAttack } from './game/mode'
-import { versusScoreAttackDetailText } from './game/scoreDisplay'
+import { chooseStartingPuzzle, gameModeOf } from './game/mode'
 import type { PuzzleDefinition } from './types/Puzzle'
 import {
   readGameStateFromUrl,
@@ -506,32 +506,38 @@ async function bootstrap(): Promise<void> {
     const state = gameScene.getState()
     // 棋譜 (Issue #168): 結果確定のこの時点で記録を確定させる。
     const kifu = gameScene.finishKifu()
-    // リザルトの主表示は従来通り (タイムアタックは経過時間、それ以外は
-    // スコア) とし、手数だけを全経路へ足す (Issue #176)。手数は
-    // PlayerBoard の単一の真実 (getMovesUsed) から取る。なおリザルトは
-    // 最終盤面の上に重なり、盤面側のニキシー管表示 (スコア・時間・
-    // 手数) も透けて見えるため、スクリーンショットには 3 つが揃う。
-    if (state && isTimeAttack(state)) {
-      showResult({
-        kind: 'gameover',
-        elapsedMs: state.elapsedMs ?? 0,
-        moves: gameScene.board.getMovesUsed(),
-        kifu,
-      })
-    } else {
-      showResult({
-        kind: 'gameover',
-        score: state?.score,
-        moves: gameScene.board.getMovesUsed(),
-        kifu,
-      })
-    }
+    // 手数は PlayerBoard の単一の真実 (getMovesUsed) から取る。
+    // 情報ブロック (Issue #228): 全種別で TIME / SCORE / MOVES を
+    // 統一レイアウト・ニキシー表示で出すため、3 項目を構造化して渡す
+    // (旧来の「主表示は時間かスコアか」の出し分けとスラッシュ複合行
+    // は廃止)。
+    showResult({
+      kind: 'gameover',
+      info: {
+        players: [
+          {
+            elapsedMs: state?.elapsedMs ?? null,
+            score: state?.score ?? null,
+            moves: gameScene.board.getMovesUsed(),
+          },
+        ],
+      },
+      kifu,
+    })
   }
   gameScene.onTimeAttackComplete = (): void => {
+    const state = gameScene.getState()
     showResult({
       kind: 'timeAttack',
-      elapsedMs: gameScene.getState()?.elapsedMs ?? 0,
-      moves: gameScene.board.getMovesUsed(),
+      info: {
+        players: [
+          {
+            elapsedMs: state?.elapsedMs ?? 0,
+            score: state?.score ?? null,
+            moves: gameScene.board.getMovesUsed(),
+          },
+        ],
+      },
       kifu: gameScene.finishKifu(),
     })
   }
@@ -541,17 +547,52 @@ async function bootstrap(): Promise<void> {
     recordProblemKifu('single', gameScene.board.getLockedMoves(), outcome)
     showResult({
       kind: outcome.success ? 'timeAttack' : 'gameover',
-      detailText: t('problemDetail', {
-        moves: outcome.movesUsed,
-        score: outcome.score,
-      }),
-      elapsedMs: gameScene.getState()?.elapsedMs ?? 0,
+      info: {
+        players: [
+          {
+            elapsedMs: gameScene.getState()?.elapsedMs ?? null,
+            score: outcome.score,
+            moves: outcome.movesUsed,
+          },
+        ],
+      },
       // 問題ゲームも 1 回のゲームとして棋譜 (#168) を確定する: 問題の
       // 成否で status は終端 ('cleared' / 'gameover') に確定済みのため、
       // 通常の終了と同じく finishKifu で記録を閉じる (閉じないと記録が
       // 次の開始まで未確定のまま残る)。
       kifu: gameScene.finishKifu(),
     })
+  }
+
+
+  /**
+   * 対戦リザルトの情報ブロック (Issue #228)。両プレイヤーの
+   * TIME / SCORE / MOVES を同じ構造で渡し、ResultScene が左右対称の
+   * ブロックとして出す。問題由来の決着では、決着側の手数 / スコアは
+   * 確定時点の outcome で上書きする (盤面側の現在値より優先、
+   * Issue #200 レビュー M1 の方針を情報ブロックへ引き継ぐ)。
+   */
+  function versusResultInfo(
+    problemOutcome: import('./types/Problem').ProblemAttemptOutcome | null,
+    winnerIndex: 0 | 1
+  ): { players: ResultInfoEntry[] } {
+    const players: ResultInfoEntry[] = ([0, 1] as const).map(i => {
+      const board = i === 0 ? versusScene.p1 : versusScene.p2
+      const st = board.getState()
+      return {
+        elapsedMs: st?.elapsedMs ?? null,
+        score: st?.score ?? null,
+        moves: board.getMovesUsed(),
+      }
+    })
+    if (problemOutcome !== null) {
+      players[winnerIndex] = {
+        elapsedMs: players[winnerIndex].elapsedMs,
+        score: problemOutcome.score,
+        moves: problemOutcome.movesUsed,
+      }
+    }
+    return { players }
   }
 
   // --- Versus ---
@@ -567,33 +608,12 @@ async function bootstrap(): Promise<void> {
         // lastProblemOutcome より優先する (遅延中に相手側の結果で
         // 上書きされていても、決着側の手数 / スコアを表示する)。
         const problemOutcome = outcome ?? lastProblemOutcome
-        if (problemOutcome !== null) {
-          showResult({
-            kind: 'win',
-            detailText: t('problemDetail', {
-              moves: problemOutcome.movesUsed,
-              score: problemOutcome.score,
-            }),
-            kifu,
-          })
-        } else if (state && isTimeAttack(state)) {
-          showResult({
-            kind: 'win',
-            elapsedMs: state.elapsedMs ?? 0,
-            moves: versusScene.p1.getMovesUsed(),
-            kifu,
-          })
-        } else {
-          // 手数 (Issue #176): 対戦リザルトは両者の手数を併記する。
-          showResult({
-            kind: 'win',
-            detailText: versusScoreAttackDetailText(
-              versusScene.p1.getMovesUsed(),
-              versusScene.p2.getMovesUsed()
-            ),
-            kifu,
-          })
-        }
+        void state
+        showResult({
+          kind: 'win',
+          info: versusResultInfo(problemOutcome, 0),
+          kifu,
+        })
       },
       onP2Win: (outcome) => {
         const state = versusScene.p2.getState()
@@ -601,32 +621,12 @@ async function bootstrap(): Promise<void> {
         // onP1Win と同じく、運ばれてきた決着側 outcome を優先する
         // (Issue #200 レビュー M1)。
         const problemOutcome = outcome ?? lastProblemOutcome
-        if (problemOutcome !== null) {
-          showResult({
-            kind: 'lose',
-            detailText: t('problemDetail', {
-              moves: problemOutcome.movesUsed,
-              score: problemOutcome.score,
-            }),
-            kifu,
-          })
-        } else if (state && isTimeAttack(state)) {
-          showResult({
-            kind: 'lose',
-            elapsedMs: state.elapsedMs ?? 0,
-            moves: versusScene.p2.getMovesUsed(),
-            kifu,
-          })
-        } else {
-          showResult({
-            kind: 'lose',
-            detailText: versusScoreAttackDetailText(
-              versusScene.p1.getMovesUsed(),
-              versusScene.p2.getMovesUsed()
-            ),
-            kifu,
-          })
-        }
+        void state
+        showResult({
+          kind: 'lose',
+          info: versusResultInfo(problemOutcome, 1),
+          kifu,
+        })
       },
       // 棋譜の遅延確定 (Issue #168 レビュー #3): 決着時に連鎖中だった
       // 盤面があると finishKifu は null を返し、静定後にここへ届く。
@@ -636,55 +636,33 @@ async function bootstrap(): Promise<void> {
           resultScene.setKifuActions(kifuActionsFor(record))
         }
       },
-      // タイムアタック対戦 (Issue #148): 勝者の経過時間を表示する。
+      // タイムアタック対戦 (Issue #148): 情報ブロックには両者の
+      // TIME / SCORE / MOVES が統一レイアウトで出る (Issue #228)。
       // 問題対戦の成功も VersusScene.handleProblemEnd 経由でここへ届く
-      // (Issue #169): その場合は onP*Win と同じく手数 detailText を出す
-      // (棋譜はどちらの分岐でも finishKifu で確定する)。
+      // (Issue #169): その場合は決着側 outcome の手数 / スコアを
+      // 情報ブロックへ優先反映する (棋譜はどちらの分岐でも
+      // finishKifu で確定する)。
       onP1TimeAttackWin: (outcome) => {
         const kifu = versusScene.finishKifu(0, 'timeAttack')
         // onP1Win と同じく、運ばれてきた決着側 outcome を優先する
         // (Issue #200 レビュー M1)。
         const problemOutcome = outcome ?? lastProblemOutcome
-        if (problemOutcome !== null) {
-          showResult({
-            kind: 'win',
-            detailText: t('problemDetail', {
-              moves: problemOutcome.movesUsed,
-              score: problemOutcome.score,
-            }),
-            kifu,
-          })
-        } else {
-          showResult({
-            kind: 'win',
-            elapsedMs: versusScene.p1.getState()?.elapsedMs ?? 0,
-            moves: versusScene.p1.getMovesUsed(),
-            kifu,
-          })
-        }
+        showResult({
+          kind: 'win',
+          info: versusResultInfo(problemOutcome, 0),
+          kifu,
+        })
       },
       onP2TimeAttackWin: (outcome) => {
         const kifu = versusScene.finishKifu(1, 'timeAttack')
         // onP1Win と同じく、運ばれてきた決着側 outcome を優先する
         // (Issue #200 レビュー M1)。
         const problemOutcome = outcome ?? lastProblemOutcome
-        if (problemOutcome !== null) {
-          showResult({
-            kind: 'lose',
-            detailText: t('problemDetail', {
-              moves: problemOutcome.movesUsed,
-              score: problemOutcome.score,
-            }),
-            kifu,
-          })
-        } else {
-          showResult({
-            kind: 'lose',
-            elapsedMs: versusScene.p2.getState()?.elapsedMs ?? 0,
-            moves: versusScene.p2.getMovesUsed(),
-            kifu,
-          })
-        }
+        showResult({
+          kind: 'lose',
+          info: versusResultInfo(problemOutcome, 1),
+          kifu,
+        })
       },
       // 問題対戦の終了 (Issue #169): 勝敗は VersusScene 側の先着確定が
       // 担い、ここでは棋譜記録だけを行う (結果表示は勝敗コールバック側)。
@@ -1696,7 +1674,8 @@ async function bootstrap(): Promise<void> {
     elapsedMs?: number
     moves?: number
     kifu?: KifuRecord | null
-    detailText?: string
+    /** 情報ブロックの構造化データ (Issue #228)。 */
+    info?: { players: ResultInfoEntry[] }
   }): void {
     const kifu = opts.kifu ?? null
     // 仕組みの選択 (Issue #150): ResultScene の内容 (見出し / スコア /
@@ -1723,7 +1702,7 @@ async function bootstrap(): Promise<void> {
       score: opts.score,
       elapsedMs: opts.elapsedMs,
       moves: opts.moves,
-      detailText: opts.detailText,
+      info: opts.info,
       soundManager: sound,
       // 棋譜 (Issue #168): 記録がある結果だけダウンロード / リプレイ行を出す。
       ...(kifu !== null ? kifuActionsFor(kifu) : {}),

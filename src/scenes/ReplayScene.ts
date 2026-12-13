@@ -26,37 +26,49 @@
  * `versusLayout` (ビュー左上原点) を中心原点へ変換して使い、
  * ライブのゲーム画面と同じ下端アンカーの構図にする。操作スタックは
  * layout.ts の `replayControlsStack` が決める (右下・右寄せ・縦積み、
- * 最下行 = タイトルへ)。ステップ表示は表示要素のため従来通り
- * 盤面上端より上の帯に置く。
+ * 最下行 = タイトルへ)。操作行の文字サイズは Issue #228 でタイトル
+ * メイン段と同一 (OPERABLE_FONT_SIZE_PX) に統一した。
+ *
+ * 何手目かの表示 (Issue #228 追加指示): プレーンテキストのステップ
+ * 表示は廃止し、ライブプレイで右上に出るのと同じニキシー管表示器
+ * (`NixieScoreDisplay`) を同じ位置 (シングルは盤面右上、対戦は
+ * 各盤面の上 + 中央の経過時間) に置き、手数 (MOVES) がリプレイの
+ * ステップに追随する。問題の手数上限がある棋譜ではライブと同じ
+ * N/M 形式になる。
  */
 import { Container, Rectangle, Text, type Ticker } from 'pixi.js'
 import type { GameState } from '../types/GameState'
-import { CELL_SIZE, UI_TEXT_PRIMARY } from '../constants/colors'
+import { CELL_SIZE, UI_P1, UI_P2 } from '../constants/colors'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { PlayerBoard } from './PlayerBoard'
 import {
+  SCORE_TOP_PX,
+  VERSUS_NIXIE_SCALE,
+  VERSUS_NIXIE_TIME_SCALE,
   replayControlsStack,
+  scoreDisplayAnchor,
   singleLayout,
   versusLayout,
+  versusNixieLayout,
   VIEW_H,
   VIEW_W,
 } from './layout'
 import {
   clickableHoverTextStyle,
   clickableTextStyle,
+  OPERABLE_FONT_SIZE_PX,
 } from './clickableStyle'
+import { NixieScoreDisplay } from './NixieScoreDisplay'
 import { t } from '../lib/i18n'
 import { onLanguageChange } from '../lib/language'
 
 /** 自動送りの間隔 [ms] (Issue #168)。 */
 export const REPLAY_STEP_INTERVAL_MS = 800
 
-/** ステップ表示の中心 y (シーン中心原点)。 */
-const STEP_LABEL_Y = -300
-/** 操作ボタンのタップ判定の高さ [px] (最小タップターゲット 44px 以上)。 */
-const CONTROL_HIT_HEIGHT_PX = 48
-/** 操作ボタンのフォントサイズ [px] (共有スタイルへ渡す唯一の可変要素)。 */
-const CONTROL_FONT_SIZE_PX = 20
+/** 操作ボタンのタップ判定の高さ [px] (= 行ピッチ、メイン段の行間と同値)。 */
+const CONTROL_HIT_HEIGHT_PX = 60
+/** 操作ボタンのフォントサイズ [px] (Issue #228: メイン段と同一)。 */
+const CONTROL_FONT_SIZE_PX = OPERABLE_FONT_SIZE_PX
 
 export interface ReplaySceneOptions {
   /** 終了 (「タイトルへ」ボタン / Esc) の通知先。 */
@@ -65,9 +77,11 @@ export interface ReplaySceneOptions {
 
 /**
  * 操作ボタンのスタイルは共有のクリック可能テキストスタイル
- * (Issue #198、clickableStyle.ts) を使う。サイズだけ 20px を指定し、
- * 書体・ウェイト・色・グローはタイトルメニュー画像の印象に統一する
- * (DESIGN.md §3: ローカルにスタイルを書かない)。
+ * (Issue #198、clickableStyle.ts) を使う。サイズは Issue #228 で
+ * タイトルメイン段と同一 (OPERABLE_FONT_SIZE_PX) に統一し、
+ * 書体・ウェイト・色・グローもタイトルメニュー画像の印象に揃える
+ * (DESIGN.md §3: ローカルにスタイルを書かない)。「一時停止 / 再生」
+ * は状態で文言が切り替わる動的行のため画像ではなくテキストのまま。
  */
 const buttonBaseStyle = clickableTextStyle(CONTROL_FONT_SIZE_PX)
 const buttonHoverStyle = clickableHoverTextStyle(CONTROL_FONT_SIZE_PX)
@@ -88,7 +102,11 @@ export class ReplayScene extends Container {
   private elapsedSinceStepMs = 0
   /** 自動送りの一時停止 (Issue #199)。入場時は false = 自動再生。 */
   private paused = false
-  private readonly stepLabel: Text
+  /** ニキシー表示器 (Issue #228 追加指示、`setReplay` で盤面数に応じて作る)。 */
+  private singleDisplay: NixieScoreDisplay | null = null
+  private p1Display: NixieScoreDisplay | null = null
+  private p2Display: NixieScoreDisplay | null = null
+  private timeDisplay: NixieScoreDisplay | null = null
   private readonly boardLayer = new Container()
   private readonly prevButton: ControlButton
   private readonly playPauseButton: ControlButton
@@ -100,37 +118,24 @@ export class ReplayScene extends Container {
     super()
     this.opts = opts
 
-    const label = new Text({
-      text: '',
-      style: {
-        fontFamily: 'Inter, system-ui, sans-serif',
-        fontSize: 20,
-        fontWeight: '700',
-        fill: UI_TEXT_PRIMARY,
-        align: 'center',
-      },
-    })
-    label.anchor.set(0.5)
-    label.y = STEP_LABEL_Y
-    this.stepLabel = label
     this.addChild(this.boardLayer)
-    this.addChild(label)
 
     // 操作行 (Issue #199): 前へ / 一時停止・再生 / 次へ / タイトルへ。
     // 全て pointertap だけで操作でき、キーボードは不要。
-    const back = this.makeButton(t('replayPrev'), 96, () => this.stepBack())
+    const back = this.makeButton(t('replayPrev'), 140, () => this.stepBack())
     this.prevButton = back
-    const playPause = this.makeButton(t('replayPause'), 128, () =>
+    const playPause = this.makeButton(t('replayPause'), 240, () =>
       this.togglePlayPause()
     )
     this.playPauseButton = playPause
-    const forward = this.makeButton(t('replayNext'), 96, () =>
+    const forward = this.makeButton(t('replayNext'), 140, () =>
       this.stepForward()
     )
     this.nextButton = forward
     // 終了ボタンのスロットは広めに取る: 英語の 'BACK TO TITLE' は
-    // 20px では 128px に収まらず、判定外へ字形がはみ出すため (レビュー nit)。
-    const exit = this.makeButton(t('replayToTitle'), 160, () =>
+    // Issue #228 の 50px では約 340px になり、判定外へ字形が
+    // はみ出すため 400px を取る。
+    const exit = this.makeButton(t('replayToTitle'), 400, () =>
       this.opts.onExit()
     )
     this.exitButton = exit
@@ -162,7 +167,7 @@ export class ReplayScene extends Container {
         : t('replayPause')
       this.nextButton.text.text = t('replayNext')
       this.exitButton.text.text = t('replayToTitle')
-      // ステップが読み込まれていれば表示中のラベルも更新する
+      // ステップが読み込まれていればニキシー表示も更新する
       // (showStep はデータが無いとき内部で何もしない)。
       this.showStep()
     })
@@ -172,7 +177,7 @@ export class ReplayScene extends Container {
    * タップ可能な枠なしテキスト行を作る (Issue #226)。
    * テキストは右端アンカー (1, 0.5) でコンテナ原点 (= スタックの
    * 右端) から左へ伸び、判定はスロット幅ぶん左へ張る矩形
-   * (高さ 48px = 行ピッチ)。
+   * (高さ 60px = 行ピッチ、Issue #228)。
    */
   private makeButton(
     label: string,
@@ -244,7 +249,93 @@ export class ReplayScene extends Container {
       this.boards.push(board)
       this.boardLayer.addChild(board)
     }
+    this.buildNixieDisplays(playerCount, boardW, boardH)
     this.showStep()
+  }
+
+  /**
+   * ニキシー表示器をライブのゲーム画面と同じ位置に置く
+   * (Issue #228 追加指示)。シングルは GameScene の score 表示と
+   * 同じアンカー・帯フィット、対戦は VersusScene と同じ
+   * `versusNixieLayout` の配置 (ビュー左上原点 → 中心原点へ変換)。
+   * 前回の表示器は破棄して作り直す。
+   */
+  private buildNixieDisplays(
+    playerCount: number,
+    boardW: number,
+    boardH: number
+  ): void {
+    for (const d of [
+      this.singleDisplay,
+      this.p1Display,
+      this.p2Display,
+      this.timeDisplay,
+    ]) {
+      if (d) {
+        this.removeChild(d)
+        d.destroy({ children: true })
+      }
+    }
+    this.singleDisplay = null
+    this.p1Display = null
+    this.p2Display = null
+    this.timeDisplay = null
+    if (playerCount === 2) {
+      const v = versusNixieLayout(boardW, boardH)
+      const p1 = new NixieScoreDisplay({
+        mode: 'score',
+        scale: VERSUS_NIXIE_SCALE,
+        accentColor: UI_P1,
+      })
+      p1.x = v.p1Score.x - VIEW_W / 2
+      p1.y = v.p1Score.y - VIEW_H / 2
+      const p2 = new NixieScoreDisplay({
+        mode: 'score',
+        scale: VERSUS_NIXIE_SCALE,
+        accentColor: UI_P2,
+      })
+      p2.x = v.p2Score.x - VIEW_W / 2
+      p2.y = v.p2Score.y - VIEW_H / 2
+      const time = new NixieScoreDisplay({
+        mode: 'time',
+        scale: VERSUS_NIXIE_TIME_SCALE,
+      })
+      time.x = v.time.x - VIEW_W / 2
+      time.y = v.time.y - VIEW_H / 2
+      this.p1Display = p1
+      this.p2Display = p2
+      this.timeDisplay = time
+      this.addChild(p1, p2, time)
+    } else {
+      const layout = singleLayout('landscape', boardW, boardH)
+      const display = new NixieScoreDisplay({ mode: 'full', scale: 1 })
+      const anchor = scoreDisplayAnchor(VIEW_W, layout.boardX, layout.boardY)
+      display.fitToBandHeight(layout.boardY - SCORE_TOP_PX)
+      // アンカーは盤面原点基準の表示器の右上 (GameScene.layoutScoreDisplay
+      // と同じ規約)。盤面のシーン位置へ足し、ユニット幅ぶん左へずらす。
+      display.x = layout.boardX - VIEW_W / 2 + anchor.x - display.unitWidth
+      display.y = layout.boardY - VIEW_H / 2 + anchor.y
+      this.singleDisplay = display
+      this.addChild(display)
+    }
+  }
+
+  /** 現在のニキシー手数文字列 (プレイヤー別、テスト・観測用)。 */
+  getNixieMovesString(playerIndex = 0): string | null {
+    const display =
+      playerIndex === 1
+        ? this.p2Display
+        : (this.singleDisplay ?? this.p1Display)
+    return display ? display.getMovesString() : null
+  }
+
+  /** 現在のニキシースコア文字列 (プレイヤー別、テスト・観測用)。 */
+  getNixieScoreString(playerIndex = 0): string | null {
+    const display =
+      playerIndex === 1
+        ? this.p2Display
+        : (this.singleDisplay ?? this.p1Display)
+    return display ? display.getScoreString() : null
   }
 
   /** 現在のステップ番号 (0 = 初期局面)。 */
@@ -309,6 +400,15 @@ export class ReplayScene extends Container {
     }
     const ticker = { deltaMS } as Ticker
     for (const b of this.boards) b.update(ticker)
+    // ニキシー表示器の明滅 (時刻は凍結局面のまま、running=false)。
+    for (const d of [
+      this.singleDisplay,
+      this.p1Display,
+      this.p2Display,
+      this.timeDisplay,
+    ]) {
+      d?.update(deltaMS, false)
+    }
   }
 
   /** KeyboardManager の購読: ←/→ でステップ、Esc で終了 (画面に注記は出さない)。 */
@@ -340,11 +440,29 @@ export class ReplayScene extends Container {
     for (let p = 0; p < this.boards.length; p++) {
       this.boards[p].showReplayState(states[p])
     }
+    // ニキシー表示器へ現在のステップを反映する (Issue #228 追加指示):
+    // 手数は現在のステップ番号 (0 = 初期局面)、総手数を上限として
+    // 渡すため、問題の手数上限つき棋譜ではライブと同じ N/M 形式に
+    // なる。スコア・経過時間・コンボは凍結局面の値をそのまま出す。
     const total = this.steps.length - 1
-    this.stepLabel.text =
-      this.stepIndex === 0
-        ? t('replayInitialStep', { total })
-        : t('replayStep', { step: this.stepIndex, total })
+    const limit = total > 0 ? total : undefined
+    const feed = (display: NixieScoreDisplay | null, state?: GameState) => {
+      if (!display || !state) return
+      display.setScore(state.score)
+      display.setElapsedMs(state.elapsedMs ?? 0)
+      display.setMoves(this.stepIndex, limit)
+    }
+    if (this.singleDisplay) {
+      feed(this.singleDisplay, states[0])
+    } else {
+      feed(this.p1Display, states[0])
+      feed(this.p2Display, states[1])
+      if (this.timeDisplay) {
+        this.timeDisplay.setElapsedMs(
+          Math.max(states[0]?.elapsedMs ?? 0, states[1]?.elapsedMs ?? 0)
+        )
+      }
+    }
   }
 
   override destroy(options?: Parameters<Container['destroy']>[0]): void {

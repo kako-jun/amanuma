@@ -269,7 +269,55 @@ def process_base(raw_path: Path, out_dir: Path) -> None:
     print(f"nixie-base.png: bbox={bbox} -> {size}")
 
 
+def derive_dot(colon_path: Path, out_dir: Path) -> None:
+    """既存の ':' グリフから '.' グリフを派生させる (Issue #228)。
+
+    リザルト情報の TIME 表示 (M:SS.mmm) には小数点が要るが、記号シートに
+    小数点の管は無い。コロンの 2 点は小数点と同じフィラメントドット
+    そのものであるため、生成済み `nixie-colon.png` (96×144) の下ドット
+    だけを残し、上ドットを消したものを '.' グリフとする (同じアート
+    系統のまま、新しい原画生成はしない)。消去境界は 2 つのドット塊の
+    alpha 行プロファイルの最大ギャップ中央で決定的に決める。
+    """
+    im = Image.open(colon_path).convert("RGBA")
+    w, h = im.size
+    # 管ガラスは alpha が全面に薄く乗るため、ドットの検出は alpha では
+    # なく輝度 (フィラメントの芯は明るい) で行う。v2 の
+    # erase_middle_dot と同じ流儀: 明るい連結成分 = ドットとし、
+    # 上ドットの bbox を余白付きで (上下は隣ドットとの中点でクリップ)
+    # 透明に抜く。管の輪郭はドット bbox の外側に残る。
+    lum = luminance(im.convert("RGB"))
+    dots = bright_components(lum, DOT_LUM_THRESHOLD, 20)
+    dots.sort(key=lambda b: (b[1] + b[3]) / 2)
+    if len(dots) != 2:
+        raise SystemExit(
+            f"コロンのドット数が想定と違う: expected=2, got={len(dots)} {dots}"
+        )
+    top, bottom = dots
+    m = DOT_COVER_MARGIN_PX
+    cover = (
+        max(0, top[0] - m),
+        max(0, top[1] - m),
+        min(w, top[2] + m),
+        min(h, top[3] + m, (top[3] + bottom[1]) // 2),
+    )
+    draw = ImageDraw.Draw(im)
+    draw.rectangle([cover[0], cover[1], cover[2] - 1, cover[3] - 1], fill=(0, 0, 0, 0))
+    im.save(out_dir / "nixie-dot.png")
+    print(f"nixie-dot.png: dots={dots}, covered top={cover}")
+
+
 def main(argv: list[str]) -> int:
+    # dot モード (Issue #228): 既存の nixie-colon.png から nixie-dot.png
+    # を派生させる。使い方: make-nixie-assets.py dot COLON_PNG OUT_DIR
+    if len(argv) >= 2 and argv[1] == "dot":
+        if len(argv) != 4:
+            print(__doc__)
+            return 2
+        out_dir = Path(argv[3])
+        out_dir.mkdir(parents=True, exist_ok=True)
+        derive_dot(Path(argv[2]), out_dir)
+        return 0
     # v2 モード (Issue #188): グリフ 12 点だけを再生成し、台座は触らない。
     if len(argv) >= 2 and argv[1] == "v2":
         if len(argv) != 5:

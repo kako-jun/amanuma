@@ -613,7 +613,7 @@ export const TITLE_MENU_BOTTOM_MARGIN_PX = 28
  *   「つづきから」は先頭行の 1 行上に同じピッチで現れる
  *   (常設行は動かない、Issue #133)。
  * - 選択段 (モード / 難易度 / はじめる) は従来通りの素テキスト行で、
- *   行間 (setupLineHeight) は従来値を据え置く。Issue #224 で選択段は
+ *   行間 (setupLineHeight) は Issue #228 でメイン段の行間と同一にした。Issue #224 で選択段は
  *   右下へ移り下端アンカーになった: 最終の操作行「はじめる」の中心を
  *   下マージン基準に置き、先頭行 (setupStartY) はそこから逆算する
  *   (setupStartY フィールドのドキュメント参照)。Issue #201 の
@@ -662,7 +662,7 @@ export interface TitleLayout {
   /** メイン段メニューのタップ判定幅 [px] (右端から左へ)。 */
   menuHitWidth: number
   /**
-   * 選択段の先頭項目の中心 y (landscape 172 / portrait 207)。
+   * 選択段の先頭項目の中心 y (landscape 127 / portrait 167)。
    *
    * Issue #224 で選択段は右下へ移り、下端アンカーになった:
    * 最終の操作行「はじめる」(行 2) の中心が
@@ -674,7 +674,7 @@ export interface TitleLayout {
    * ({@link titleBackPosition})。
    */
   setupStartY: number
-  /** 選択段の行間 (= タップ判定の行高) [px] (従来値の据え置き)。 */
+  /** 選択段の行間 (= タップ判定の行高) [px]。Issue #228 でメイン段の行間と同一にした。 */
   setupLineHeight: number
   /**
    * 「はじめる」行の直前に挿入する追加の縦間隔 [px] (Issue #201)。
@@ -687,7 +687,8 @@ export interface TitleLayout {
  * 選択段で「難易度」行と「はじめる」行の間に挿入する追加の縦間隔 [px]
  * (Issue #201)。
  *
- * 選択段の行ピッチ (横長 42 / 縦長 46) の約半分にあたる 20px とし、
+ * 選択段の行ピッチ (Issue #228 以降はメイン段と同じ横長 60 / 縦長 62)
+ * の約 1/3 にあたる 20px とし、
  * 「はじめる」を行群 (モード / 難易度) から視覚的に切り離す。行の
  * タップ判定の高さは setupLineHeight のまま変えないため、この間隔は
  * 難易度行と「はじめる」行の判定の間の死域になる (意図通り)。
@@ -735,13 +736,16 @@ export function setupRowCenterY(
  * 選択段は Issue #224 で下端アンカーになった: 最終の操作行
  * 「はじめる」(行 2) の中心を下マージン基準に置き、setupStartY は
  * そこから行ピッチ 2 つ分 + Issue #201 の追加間隔だけ上へ逆算した
- * 先頭行 (行 0) の中心である (landscape 172 / portrait 207)。
+ * 先頭行 (行 0) の中心である (landscape 127 / portrait 167)。
  */
 export function titleLayout(viewW: number, viewH: number): TitleLayout {
   const mode = layoutModeForWindow(viewW, viewH)
   const portrait = mode === 'portrait'
   const menuLineHeight = portrait ? 62 : 60
-  const setupLineHeight = portrait ? 46 : 42
+  // 選択段の行ピッチもメイン段と同一にする (Issue #228: 選択段は
+  // メイン段とそっくり。行の文字サイズが OPERABLE_FONT_SIZE_PX に
+  // なったため、ピッチがメイン段未満だと行同士が重なる)。
+  const setupLineHeight = menuLineHeight
   const logoWidth = portrait
     ? viewW - TITLE_LOGO_MARGIN_PX * 2
     : Math.min(600, viewW - TITLE_LOGO_MARGIN_PX * 2)
@@ -834,15 +838,12 @@ export function titleLogoSpritePlacement(layout: TitleLayout): {
  * 全面表示＋オーバーレイ単一機構へ移行)。
  *
  * 座標は OptionsScene ローカル座標 (中心 = 画面中心) で返す。
- * 受け取った実際のビュー寸法 (viewW / viewH) から構図を決め
- * (縦長 = portrait)、全行を上端アンカーの連鎖で表す: 見出しは
- * 上端から (portrait 154 / landscape 215) px、サウンド行は見出しの
- * (portrait 184 / landscape 110) px 下、言語行はサウンド行の
- * (portrait 80 / landscape 64) px 下、もどる行は言語行の同じ間隔下
- * (Issue #183 で言語行を追加し、設定行同士の間隔を均一に保った)。
- * 標準寸法 (landscape 800×650 / portrait 420×740) では見出しと
- * サウンド行が #85 で定めた固定値と数値的に一致する。
- * 行高 (タップ判定) は寸法によらず 46px を保つ。
+ * 見出しは上端から (portrait 154 / landscape 215) px の表示要素。
+ * 設定行 (サウンド / 言語) は Issue #224 で右下スタックになり、
+ * Issue #228 で行ピッチ・文字サイズともタイトルメインメニューと
+ * 同一になった: 最下行 (言語行) の中心は下マージン基準、サウンド行は
+ * その 1 ピッチ上。「もどる」行だけは全画面共通の例外として左上
+ * (文字サイズも BackButton の 20px のまま)。
  */
 export interface OptionsLayout {
   mode: LayoutMode
@@ -872,16 +873,20 @@ export interface OptionsLayout {
 export function optionsLayout(viewW: number, viewH: number): OptionsLayout {
   const mode = layoutModeForWindow(viewW, viewH)
   const portrait = mode === 'portrait'
-  const rowHeight = 46
+  // 行ピッチ (= タップ判定の高さ) はタイトルメインメニューと同一に
+  // する (Issue #228)。「もどる」行の判定高さも本レイアウトの行高で
+  // 張るが、文字サイズは BackButton の例外 (20px) のままである。
+  const rowHeight = portrait ? 62 : 60
   // 見出しは表示要素のため従来位置のまま (上端アンカー、Issue #224
   // でも動かさない)。
   const headingY = -viewH / 2 + (portrait ? 154 : 215)
   // 設定行は右下スタック (Issue #224): 最下行 (言語行) の中心を
   // タイトルメニューと同じ下マージン基準に置き、サウンド行は
-  // 従来の行間 (portrait 80 / landscape 64) だけ上に置く。
+  // 1 ピッチだけ上に置く (Issue #228 で行間もメインメニューと同一に
+  // した。従来は portrait 80 / landscape 64 の独自間隔だった)。
   const languageRowY =
     viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX - rowHeight / 2
-  const soundRowY = languageRowY - (portrait ? 80 : 64)
+  const soundRowY = languageRowY - rowHeight
   return {
     mode,
     viewW,
@@ -935,11 +940,14 @@ export interface ResultLayout {
 }
 
 /**
- * リザルト操作行の行ピッチ [px] (Issue #226)。
- * 最小タップターゲット 44px を満たす 48px とし、全行 (ボタン由来の
- * 行も棋譜行も) で均一にする。
+ * リザルト操作行の行ピッチ [px] (Issue #226、Issue #228 で改定)。
+ * Issue #228 でタイトルメインメニューの行間と同一にした
+ * (landscape 60)。portrait は {@link RESULT_ROW_PITCH_PORTRAIT_PX}。
  */
-export const RESULT_ROW_PITCH_PX = 48
+export const RESULT_ROW_PITCH_PX = 60
+
+/** リザルト操作行の行ピッチ [px] (portrait、Issue #228)。 */
+export const RESULT_ROW_PITCH_PORTRAIT_PX = 62
 
 /** リザルト画面のレイアウトを計算する (純粋関数)。 */
 export function resultLayout(mode: LayoutMode): ResultLayout {
@@ -951,9 +959,91 @@ export function resultLayout(mode: LayoutMode): ResultLayout {
     headlineY: mode === 'portrait' ? -260 : -120,
     scoreY: mode === 'portrait' ? -180 : -40,
     rowsBottomY: viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX,
-    rowPitchPx: RESULT_ROW_PITCH_PX,
+    rowPitchPx:
+      mode === 'portrait'
+        ? RESULT_ROW_PITCH_PORTRAIT_PX
+        : RESULT_ROW_PITCH_PX,
     rowsRightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
   }
+}
+
+// ----------------------------------------------------------------------
+// リザルト情報ブロック (Issue #228 追加指示)
+// ----------------------------------------------------------------------
+
+/**
+ * リザルト情報ブロックの行ピッチ [px]。
+ * 情報ブロックは見出しの下に置く表示要素で、TIME / SCORE / MOVES の
+ * 3 行を全リザルト種別で同じ順序・同じ位置に並べる (統一レイアウト)。
+ */
+export const RESULT_INFO_ROW_PITCH_PX = 42
+
+/** リザルト情報のニキシー管グリフ高さ [px]。 */
+export const RESULT_INFO_GLYPH_HEIGHT_PX = 30
+
+/** リザルト情報ブロック 1 プレイヤー分の幅 [px] (ラベル列 + 数字列)。 */
+export const RESULT_INFO_BLOCK_WIDTH_PX = 320
+
+/** リザルト情報のラベル列幅 [px] (TIME / SCORE / MOVES の英語ラベル)。 */
+export const RESULT_INFO_LABEL_WIDTH_PX = 92
+
+/**
+ * 対戦リザルトのプレイヤーヘッダ (P1 / P2) 行の高さ [px]。
+ * ヘッダは各プレイヤーブロックの先頭に置き、左右対称にする。
+ */
+export const RESULT_INFO_HEADER_HEIGHT_PX = 26
+
+/** リザルト情報ブロック 1 プレイヤー分の配置 (中心原点座標)。 */
+export interface ResultInfoBlockLayout {
+  /** ブロックの中心 x。シングルは 0、対戦は左右対称の 2 位置。 */
+  centerX: number
+  /** プレイヤーヘッダの中心 y (シングルでは null: ヘッダ無し)。 */
+  headerCenterY: number | null
+  /** TIME / SCORE / MOVES 各行の中心 y (この順で固定)。 */
+  rowCenterYs: [number, number, number]
+}
+
+/**
+ * リザルト情報ブロックの配置を計算する (純粋関数、Issue #228)。
+ *
+ * 統一レイアウトの規則:
+ * - ブロックの上端は全種別で `scoreY` (従来のスコア行位置) に固定。
+ * - 項目は TIME → SCORE → MOVES の順で、行ピッチは全種別共通。
+ * - シングルは 1 ブロックを画面中央に置く。対戦は 2 ブロックを
+ *   画面中央に対して左右対称に置き、各ブロックの先頭にプレイヤー
+ *   ヘッダ (P1 / P2) を置く (ヘッダぶん行は下がるが、両ブロックで
+ *   同じ構造・同じ相対位置を保つ)。
+ */
+/**
+ * 対戦ブロックの持ち上げ量 [px] (Issue #228 実装調整)。
+ * 対戦では情報ブロックが横に広く、最下行 (MOVES) が右下の操作行
+ * スタックの最上行と縦に重なるため、ブロック全体を 1 行ピッチ分
+ * 持ち上げて衝突を避ける。見出し (中心付近) とは横方向に
+ * 重ならないため、持ち上げても見出しには触れない。シングルの
+ * ブロック位置は scoreY 基準で不変。
+ */
+export const RESULT_INFO_VERSUS_LIFT_PX = 42
+
+export function resultInfoLayout(
+  layout: Pick<ResultLayout, 'mode' | 'scoreY'>,
+  playerCount: number
+): ResultInfoBlockLayout[] {
+  const versus = playerCount >= 2
+  const topY = layout.scoreY - (versus ? RESULT_INFO_VERSUS_LIFT_PX : 0)
+  const headerH = versus ? RESULT_INFO_HEADER_HEIGHT_PX : 0
+  const centers =
+    playerCount >= 2
+      ? [-RESULT_INFO_BLOCK_WIDTH_PX / 2 - 45, RESULT_INFO_BLOCK_WIDTH_PX / 2 + 45]
+      : [0]
+  return centers.map(centerX => ({
+    centerX,
+    headerCenterY: versus ? topY + RESULT_INFO_HEADER_HEIGHT_PX / 2 : null,
+    rowCenterYs: [
+      topY + headerH + RESULT_INFO_ROW_PITCH_PX / 2,
+      topY + headerH + RESULT_INFO_ROW_PITCH_PX * 1.5,
+      topY + headerH + RESULT_INFO_ROW_PITCH_PX * 2.5,
+    ] as [number, number, number],
+  }))
 }
 
 /**

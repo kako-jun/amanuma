@@ -368,6 +368,13 @@ export const NIXIE_GLYPH_GAP_RATIO = 0.08
 /** `/` グリフの幅 = 通常グリフ幅 × この比率 (細いグリフ、Issue #176)。 */
 export const NIXIE_SLASH_GLYPH_WIDTH_RATIO = 0.55
 
+/**
+ * `.` グリフの幅 = 通常グリフ幅 × この比率 (細いグリフ、Issue #228)。
+ * 小数点はドット 1 点だけの記号なので、管 1 本分の幅で並べると
+ * 間延びする。`/` と同じ考え方で細く数える (描画側と必ず一致させる)。
+ */
+export const NIXIE_DOT_GLYPH_WIDTH_RATIO = 0.45
+
 /** 台座写真 (`nixie-base.png`, 512×89) のアスペクト比 (高さ / 幅)。 */
 export const NIXIE_BASE_HEIGHT_RATIO = 89 / 512
 
