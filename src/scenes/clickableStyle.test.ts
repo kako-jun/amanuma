@@ -200,7 +200,7 @@ describe('clickableStyle: 操作要素サイズの横断ガード (Issue #228)',
             `${path}: Issue #252 exception ${m[1]} is only allowed in ${exception.file}`
           ).toBe(true)
           const defRe = new RegExp(
-            `const ${m[1]}\\s*=\\s*${exception.value}\\b`
+            `const ${m[1]}\\s*=\\s*${exception.value}\\s*(?:;|\\r?\\n|$)`
           )
           expect(
             defRe.test(source),
