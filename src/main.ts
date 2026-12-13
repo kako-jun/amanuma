@@ -345,7 +345,8 @@ async function bootstrap(): Promise<void> {
       problemPanelModeFor(
         activeSceneKey,
         titleScene.getStage(),
-        currentProblemSession !== null
+        currentProblemSession !== null,
+        titleScene.getProblemPhase()
       )
     )
   }
@@ -933,6 +934,8 @@ async function bootstrap(): Promise<void> {
   // フォームは出さない。開始は全て URL 開始と同じ startProblem +
   // verifyStartedProblem の経路を通る (並行する開始経路は作らない)。
   problemPanel = initProblemPanel({
+    // 人数行の読み取り専用表示用 (Issue #223)。
+    getProblemPlayers: () => titleScene.getProblemPlayers(),
     onStartProblemForm: values => {
       // フォームの指定から URL 形式と等価の問題定義を組み立てる。
       // 既定値は URL 開始の既定と同一 (パネル側 PROBLEM_FORM_DEFAULTS)
@@ -967,7 +970,10 @@ async function bootstrap(): Promise<void> {
         seed: values.seed,
         goal,
         mode: values.mode,
-        versus: values.players === 'versus',
+        // 人数はフォームの値ではなく、問題段 players フェーズの
+        // 一級の選択 (Issue #223) が正本。貼り付け開始はこの値を
+        // 使わず、貼られた指定の versus が優先される。
+        versus: titleScene.getProblemPlayers() === 'versus',
         difficulty: values.difficulty,
         garbage: values.garbage,
       }
@@ -1126,6 +1132,10 @@ async function bootstrap(): Promise<void> {
         // 遷移がここを通るため、設定以外からの復帰でも安全に呼べる
         // (変わっていなければ TitleScene 側で no-op)。
         titleScene.refreshLanguage()
+        // 問題段のまま戻ってきた場合はフェーズを人数選択へ戻す
+        // (Issue #223)。段と選択済み人数は保持され、フェーズが
+        // 変われば onStageChange 経由でパネル表示も同期し直される。
+        titleScene.resetProblemPhaseOnEnter()
         activeUnsub = titleScene.attachInputs(keyboard)
         sound.playBgm('bgm-title', { fadeMs: 500 })
         break

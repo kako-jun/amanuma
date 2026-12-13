@@ -384,12 +384,12 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     }
   })
 
-  it('TC-97-R-01: 生成直後 (landscape) は headline −120 / score −40 / ボタン中心 [40, 120] で text.y が一致する', () => {
+  it('TC-97-R-01: 生成直後 (landscape) は headline −120 / score −40 / ボタン中心 [189, 269] (右下、Issue #224) で text.y が一致する', () => {
     const s = build('cleared', 1200)
     const ints = internals(s)
     expect(ints.headline.y).toBe(-120)
     expect(ints.scoreText?.y).toBe(-40)
-    expect(ints.buttons.map(b => b.centerY)).toEqual([40, 120])
+    expect(ints.buttons.map(b => b.centerY)).toEqual([189, 269])
     for (const b of ints.buttons) {
       expect(b.text.y).toBe(b.centerY)
     }
@@ -397,13 +397,13 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     expect(ints.buttons[1].centerY - ints.buttons[0].centerY).toBe(BUTTON_STEP)
   })
 
-  it('TC-97-R-02: applyLayout(portrait) で headline −260 / score −180 / ボタン中心 [110, 190] になる', () => {
+  it('TC-97-R-02: applyLayout(portrait) で headline −260 / score −180 / ボタン中心 [234, 314] になる', () => {
     const s = build('cleared', 1200)
     s.applyLayout('portrait')
     const ints = internals(s)
     expect(ints.headline.y).toBe(-260)
     expect(ints.scoreText?.y).toBe(-180)
-    expect(ints.buttons.map(b => b.centerY)).toEqual([110, 190])
+    expect(ints.buttons.map(b => b.centerY)).toEqual([234, 314])
     for (const b of ints.buttons) {
       expect(b.text.y).toBe(b.centerY)
     }
@@ -423,8 +423,8 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     // 半高同士の和 (48+24)/2 = 36 より大きい (Text の bounds は使わない)。
     expect(score.y - ints.headline.y).toBe(80)
     expect(score.y - ints.headline.y).toBeGreaterThan((48 + 24) / 2)
-    // score と先頭ボタンの間隔 290 は 24/2 + 56/2 = 40 より大きい。
-    expect(ints.buttons[0].centerY - score.y).toBe(290)
+    // score と先頭ボタンの間隔 414 は 24/2 + 56/2 = 40 より大きい。
+    expect(ints.buttons[0].centerY - score.y).toBe(414)
     expect(ints.buttons[0].centerY - score.y).toBeGreaterThan(
       24 / 2 + BUTTON_HEIGHT / 2
     )
@@ -434,9 +434,9 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
       BUTTON_HEIGHT
     )
     // フレーム収まり (半フレーム 370)。
-    expect(ints.buttons[1].centerY + BUTTON_HEIGHT / 2).toBe(218)
+    expect(ints.buttons[1].centerY + BUTTON_HEIGHT / 2).toBe(342)
     expect(ints.buttons[1].centerY + BUTTON_HEIGHT / 2).toBeLessThanOrEqual(370)
-    expect(ints.buttons[0].centerY - BUTTON_HEIGHT / 2).toBe(82)
+    expect(ints.buttons[0].centerY - BUTTON_HEIGHT / 2).toBe(206)
     expect(ints.buttons[0].centerY - BUTTON_HEIGHT / 2).toBeGreaterThanOrEqual(
       -370
     )
@@ -446,8 +446,8 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     // 各辺 0.5 ずつ広がる (fill 自体は 220×56 で中心 ±110 / ±28)。
     for (const b of ints.buttons) {
       const bounds = b.graphics.getLocalBounds()
-      expect(bounds.minX).toBe(-110.5)
-      expect(bounds.maxX).toBe(110.5)
+      expect(bounds.minX).toBe(-18.5)
+      expect(bounds.maxX).toBe(202.5)
       expect(bounds.minY).toBe(b.centerY - 28.5)
       expect(bounds.maxY).toBe(b.centerY + 28.5)
     }
@@ -457,7 +457,7 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     const s = build('cleared', 1200)
     const ints = internals(s)
     const lastBottom = ints.buttons[1].centerY + BUTTON_HEIGHT / 2
-    expect(lastBottom).toBe(148)
+    expect(lastBottom).toBe(297)
     expect(lastBottom).toBeLessThanOrEqual(325)
   })
 
@@ -468,11 +468,11 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     s.applyLayout('landscape')
     expect(ints.headline.y).toBe(-120)
     expect(ints.scoreText?.y).toBe(-40)
-    expect(ints.buttons.map(b => b.centerY)).toEqual([40, 120])
+    expect(ints.buttons.map(b => b.centerY)).toEqual([189, 269])
     s.applyLayout('portrait')
     expect(ints.headline.y).toBe(-260)
     expect(ints.scoreText?.y).toBe(-180)
-    expect(ints.buttons.map(b => b.centerY)).toEqual([110, 190])
+    expect(ints.buttons.map(b => b.centerY)).toEqual([234, 314])
   })
 
   it('TC-97-R-06: 同モード (portrait) の連続適用は冪等で、要素の二重追加もない', () => {
@@ -503,7 +503,7 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
       s.applyLayout('portrait')
     }).not.toThrow()
     expect(ints.headline.y).toBe(-260)
-    expect(ints.buttons.map(b => b.centerY)).toEqual([110, 190])
+    expect(ints.buttons.map(b => b.centerY)).toEqual([234, 314])
     expect(() => {
       s.applyLayout('landscape')
     }).not.toThrow()
@@ -592,16 +592,16 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     // (中心原点) で centerY を中心に描かれる。
     const s = build('cleared', 1200)
     const [restartBtn, titleBtn] = buttonGraphics(s)
-    // landscape: 先頭ボタンの中心 (0, 40) に当たる。
-    expect(restartBtn.containsPoint({ x: 0, y: 40 })).toBe(true)
+    // landscape: 先頭ボタンの中心 (282, 189) に当たる (Issue #224 で右下)。
+    expect(restartBtn.containsPoint({ x: 282, y: 189 })).toBe(true)
     s.applyLayout('portrait')
-    // portrait: 新しい中心 (0, 110) / (0, 190) に当たる。
-    expect(restartBtn.containsPoint({ x: 0, y: 110 })).toBe(true)
-    expect(titleBtn.containsPoint({ x: 0, y: 190 })).toBe(true)
-    // 旧 landscape の先頭ボタン中心 (0, 40) は、どちらのボタンにも
+    // portrait: 新しい中心 (92, 234) / (92, 314) に当たる。
+    expect(restartBtn.containsPoint({ x: 92, y: 234 })).toBe(true)
+    expect(titleBtn.containsPoint({ x: 92, y: 314 })).toBe(true)
+    // 旧 landscape の先頭ボタン中心 (282, 189) は、どちらのボタンにも
     // 当たらなくなっている (形状が追随して移動した証拠)。
-    expect(restartBtn.containsPoint({ x: 0, y: 40 })).toBe(false)
-    expect(titleBtn.containsPoint({ x: 0, y: 40 })).toBe(false)
+    expect(restartBtn.containsPoint({ x: 282, y: 189 })).toBe(false)
+    expect(titleBtn.containsPoint({ x: 282, y: 189 })).toBe(false)
   })
 
   it('TC-97-R-12: headline の文言は kind ごとに固定される', () => {
@@ -728,10 +728,12 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
   it('両コールバック時、棋譜行は KIFU_ROW_HEIGHT 間隔で並び、リプレイ行は 2 行目 (index 1) に来る (Issue #195)', () => {
     // ResultScene.ts の実値を applyLayout describe と同じ流儀で固定する:
     // KIFU_ROW_HEIGHT = 36、KIFU_ROWS_OFFSET = 64。landscape の
-    // buttonsStartY = 40、ボタンの step = 56 + 24 = 80 (いずれも
-    // TC-97-R-01 で固定済み) なので、先頭行は 40 + 80 + 64 = 184。
+    // buttonsStartY = 189、ボタンの step = 56 + 24 = 80 (いずれも
+    // TC-97-R-01 で固定済み)。棋譜行がある場合はグループ全体が
+    // 90px 上へずれる (Issue #224) ため、先頭行は
+    // (189 − 90) + 80 + 64 = 243。
     const KIFU_ROW_HEIGHT = 36
-    const ROWS_START_Y = 184
+    const ROWS_START_Y = 243
     const s = new ResultScene({
       kind: 'gameover',
       score: 10,
@@ -1811,6 +1813,101 @@ describe('ResultScene のキー注記なし (Issue #199, 観点 E)', () => {
       ])
     } finally {
       s.destroy()
+    }
+  })
+})
+
+describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
+  interface Result224Internals {
+    buttons: {
+      centerX: number
+      centerY: number
+      text: Text
+      graphics: Graphics
+    }[]
+    kifuRows: { action: string; text: Text }[]
+  }
+  const rInts = (s: ResultScene): Result224Internals =>
+    s as unknown as Result224Internals
+
+  const scenes: ResultScene[] = []
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  function buildResult(
+    opts: Partial<{
+      onKifuYaml: () => void
+      onReplay: () => void
+    }> = {}
+  ): ResultScene {
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      now: () => 0,
+      ...opts,
+    })
+    scenes.push(s)
+    return s
+  }
+
+  it('P224-R-21: 棋譜 1 行 (YAMLのみ / リプレイのみ) でも最下行の下端は n=0 と同じ viewH/2−28 で、先頭ボタン中心は L135 / P180', () => {
+    for (const opts of [
+      { onKifuYaml: vi.fn() },
+      { onReplay: vi.fn() },
+    ]) {
+      const s = buildResult(opts)
+      const ints = rInts(s)
+      expect(ints.kifuRows).toHaveLength(1)
+      expect(ints.buttons[0].centerY).toBe(135)
+      // 棋譜行の下端 = 中心 y + 行高 36/2。n=0 の最終ボタン下端 297 と一致。
+      expect(ints.kifuRows[0].text.y + 18).toBe(297)
+      expect(ints.kifuRows[0].text.y + 18).toBe(650 / 2 - 28)
+      s.applyLayout('portrait')
+      expect(ints.buttons[0].centerY).toBe(180)
+      expect(ints.kifuRows[0].text.y + 18).toBe(342)
+      expect(ints.kifuRows[0].text.y + 18).toBe(740 / 2 - 28)
+    }
+  })
+
+  it('P224-R-22: setKifuActions の後付け直後に棋譜行は text.x=buttonsRightX(392)・anchor.x=1 になり、ボタン群が n=2 位置へ再配置される', () => {
+    const s = buildResult()
+    const ints = rInts(s)
+    expect(ints.kifuRows).toHaveLength(0)
+    expect(ints.buttons.map(b => b.centerY)).toEqual([189, 269])
+    s.setKifuActions({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
+    expect(ints.kifuRows).toHaveLength(2)
+    for (const row of ints.kifuRows) {
+      expect(row.text.x).toBe(392)
+      expect(row.text.anchor.x).toBe(1)
+    }
+    expect(ints.buttons.map(b => b.centerY)).toEqual([99, 179])
+    expect(ints.buttons.map(b => b.centerX)).toEqual([282, 282])
+    s.applyLayout('portrait')
+    for (const row of ints.kifuRows) {
+      expect(row.text.x).toBe(202)
+    }
+    expect(ints.buttons.map(b => b.centerY)).toEqual([144, 224])
+  })
+
+  it('P224-R-23: ボタン Graphics の描画矩形の右端は 392 (landscape) / 202 (portrait) (stroke の 0.5px を除いた fill 右端)', () => {
+    const s = buildResult()
+    const ints = rInts(s)
+    for (const b of ints.buttons) {
+      const bounds = b.graphics.getLocalBounds()
+      // getLocalBounds は 1px stroke 分で各辺 0.5 広がる。
+      expect(bounds.maxX - 0.5).toBe(392)
+      expect(bounds.minX + 0.5).toBe(392 - 220)
+    }
+    s.applyLayout('portrait')
+    for (const b of ints.buttons) {
+      const bounds = b.graphics.getLocalBounds()
+      expect(bounds.maxX - 0.5).toBe(202)
+      expect(bounds.minX + 0.5).toBe(202 - 220)
     }
   })
 })

@@ -10,8 +10,9 @@
  * - タイトル画面の問題段 (Issue #187): 問題開始フォーム。問題 URL を
  *   開く外部経路のゲーム内版であり、指定と開始の意味論は URL 開始と
  *   同一。入力方法は 2 つあり、どちらも同じ 1 つの問題指定を表す:
- *   (a) フォームフィールド (シード / 目標 / モード / プレイヤー /
- *   難易度 / お邪魔) で指定を組み立てる、(b) 問題 URL (またはその
+ *   (a) フォームフィールド (シード / 目標 / モード / 難易度 /
+ *   お邪魔。人数はフィールドではなく読み取り専用行、後述) で
+ *   指定を組み立てる、(b) 問題 URL (またはその
  *   クエリ文字列) か問題 JSON をそのまま貼り付ける。開始ボタンは
  *   入力方法ごとに分かれており (「問題を開始」/「貼り付けで開始」)、
  *   どちらの指定で始めるかは押したボタンで一意に決まる。シードだけ入れて他を既定のまま
@@ -21,12 +22,18 @@
  * - プレイ中 (シード付き / 問題): 現在のシード表示とコピー、
  *   共有リンクのコピー。
  *
- * 配置はモードで変わる (Issue #209): ゲーム画面の操作要素は原則
+ * 配置はモードで変わる (Issue #209 / #224): 操作要素は原則
  * 右下に置く (タイトル画面のメニューと同じ流儀) ため、'game' モードは
  * ルートへ `problem-panel--game` クラスを付けて右下に固定する。
- * 一方 'problem' モード (タイトル問題段) はタイトル画面の右下を
- * メニューが占めるため、従来通り左上に置く。誤タップが危険な「戻る」はこの原則の例外で
- * 左上のまま (BackButton 側の話であり、このパネルは触らない)。
+ * 'problem' モード (タイトル問題段) も Issue #224 で右下へ移した
+ * (CSS のベース配置が右下アンカー、フッターと衝突しない bottom)。
+ * 誤タップが危険な「戻る」はこの原則の例外で左上のまま
+ * (BackButton 側の話であり、このパネルは触らない)。
+ *
+ * 人数 (プレイヤー) は Issue #223 でフォームの入力ではなくなった:
+ * タイトル画面の問題段 players フェーズで一級の選択として選び、
+ * フォームでは読み取り専用の行で表示するだけである。開始時の
+ * versus 判定は呼び出し側 (main) がその選択から決める。
  *
  * ゲーム本体 (PixiJS) には依存せず、表示切替とコールバックだけを持つ。
  * DOM が無い環境では全て no-op。
@@ -46,24 +53,24 @@ export interface ProblemFormValues {
   /** goal = scoreWithinMoves の手数上限 (それ以外では不問)。 */
   goalMoves: number
   mode: GameMode
-  players: 'single' | 'versus'
   difficulty: GameDifficulty
   garbage: boolean
 }
 
 /**
  * フォームの既定値 (Issue #187)。URL 開始 (parseProblemFromSearch) の
- * 既定と同一: 目標 make777 / モード scoreAttack / シングル /
+ * 既定と同一: 目標 make777 / モード scoreAttack /
  * 難易度 easy / お邪魔 off。シードだけ入れた場合は旧シード開始と
  * 同じセッション (5×10 / make777) になる。goalScore / goalMoves は
  * URL 形式に既定が無いためフォーム側の初期値として置く。
+ * 人数はフォームの値ではない (Issue #223): players フェーズの選択が
+ * 正本であり、ここには含まない。
  */
 export const PROBLEM_FORM_DEFAULTS: Omit<ProblemFormValues, 'seed'> = {
   goal: 'make777',
   goalScore: 500,
   goalMoves: 10,
   mode: 'scoreAttack',
-  players: 'single',
   difficulty: 'easy',
   garbage: false,
 }
@@ -73,6 +80,14 @@ import { onLanguageChange } from './language'
 export interface ProblemPanelHandlers {
   /** フォームの指定で問題を開始する (セッション構築と開始は呼び出し側)。 */
   onStartProblemForm: (values: ProblemFormValues) => void
+  /**
+   * 問題段で選択済みの人数を返す (Issue #223)。
+   * 人数はタイトル画面の問題段 players フェーズで一級の選択として
+   * 選ぶものであり、フォームの入力ではない。パネルはこれを
+   * 読み取り専用の行として表示し、開始時の versus 判定は
+   * 呼び出し側 (main) が同じ選択から決める。
+   */
+  getProblemPlayers?: () => 'single' | 'versus'
   /**
    * 貼り付けテキストで問題を開始する (URL / クエリ / JSON の解釈と
    * 開始は呼び出し側。不正なテキストでは開始しない)。
@@ -121,10 +136,16 @@ export type ProblemPanelMode = 'problem' | 'game' | null
 export function problemPanelModeFor(
   sceneKey: string,
   titleStage: string,
-  hasProblemSession: boolean
+  hasProblemSession: boolean,
+  problemPhase: string = 'form'
 ): ProblemPanelMode {
   if (sceneKey === 'title') {
-    return titleStage === 'problem' ? 'problem' : null
+    // 問題段でもフォームを出すのは人数が確定した form フェーズ
+    // だけ (Issue #223)。players フェーズでは人数行だけが canvas
+    // 側に出て、パネルは隠れる。
+    return titleStage === 'problem' && problemPhase === 'form'
+      ? 'problem'
+      : null
   }
   if ((sceneKey === 'single' || sceneKey === 'versus') && hasProblemSession) {
     return 'game'
@@ -227,14 +248,9 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     ] as const,
     PROBLEM_FORM_DEFAULTS.mode
   )
-  const playersSelect = selectOf(
-    'problem-panel__select',
-    [
-      ['single', 'シングル'],
-      ['versus', 'バトル'],
-    ] as const,
-    PROBLEM_FORM_DEFAULTS.players
-  )
+  // 人数はフォームの入力ではない (Issue #223): players フェーズで
+  // 選んだ人数を読み取り専用の行で表示するだけ。
+  const playersValue = el('span', 'problem-panel__value', 'シングル')
   const difficultySelect = selectOf(
     'problem-panel__select',
     [
@@ -261,7 +277,6 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
       goalScore: Number(goalScoreInput.value),
       goalMoves: Number(goalMovesInput.value),
       mode: modeSelect.value as GameMode,
-      players: playersSelect.value as ProblemFormValues['players'],
       difficulty: difficultySelect.value as GameDifficulty,
       garbage: garbageInput.checked,
     })
@@ -272,7 +287,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     goalScoreRow,
     goalMovesRow,
     fieldRow('モード', modeSelect),
-    fieldRow('プレイヤー', playersSelect),
+    fieldRow('プレイヤー', playersValue),
     fieldRow('難易度', difficultySelect),
     fieldRow('お邪魔', garbageInput),
     formStartButton
@@ -335,12 +350,19 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   let mode: ProblemPanelMode = null
   const apply = (): void => {
     root.hidden = mode === null
-    // 'game' モードだけ右下配置にする (Issue #209、CSS の
-    // .problem-panel--game が右下アンカーを担う)。
+    // 右下配置は両モード共通 (Issue #224 で 'problem' モードも
+    // 右下へ移り、CSS のベース配置 .problem-panel が右下アンカーを
+    // 担う)。'game' モードは .problem-panel--game クラスで幅
+    // キャップ等の上書きだけを受ける (Issue #209)。
     root.classList.toggle('problem-panel--game', mode === 'game')
     formBox.hidden = mode !== 'problem'
     pasteBox.hidden = mode !== 'problem'
     seedBox.hidden = mode !== 'game'
+    if (mode === 'problem') {
+      // 人数行は選択済みの人数の読み取り専用表示 (Issue #223)。
+      const players = handlers.getProblemPlayers?.() ?? 'single'
+      playersValue.textContent = players === 'versus' ? 'バトル' : 'シングル'
+    }
     if (mode === 'game') {
       const seed = handlers.getSeed()
       seedLabel.textContent = seed !== null ? `SEED: ${seed}` : ''

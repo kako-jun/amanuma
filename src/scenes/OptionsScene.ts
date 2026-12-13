@@ -22,6 +22,10 @@
  * - 設定行・「もどる」行は素のテキスト (20px、枠なし)。スタイルは
  *   clickableStyle.ts の共有スタイル (Issue #198: タイトルメニュー画像と
  *   同じ書体・白・シアングロー)。hover でグロー強化 + 下線、タップ判定は行全体。
+ * - 配置は Issue #224: 設定行 (サウンド / 言語) は右下スタック、
+ *   「もどる」行だけは全画面共通の例外として左上。見出しは表示
+ *   要素のため従来位置のまま。設定行のラベルはバンド左端固定
+ *   アンカーで、値の語が変わっても左端は動かない。
  *
  * 状態は持たない: 表示は SoundManager / 言語設定の現在値だけから描き、
  * 変化は `SoundManager.onMuteChange` / `onLanguageChange` で受けて
@@ -69,6 +73,10 @@ interface RowEntry {
   text: Text
   hitArea: Rectangle
   centerY: number
+  /** タップ判定の幅 [px] (行バンドの幅、Issue #224)。 */
+  hitWidth: number
+  /** 左上の「もどる」行かどうか (Issue #224)。 */
+  isBack: boolean
 }
 
 // 行スタイルは clickableStyle.ts の共有スタイル (Issue #198:
@@ -156,8 +164,14 @@ export class OptionsScene extends Container {
     this.languageText = languageRow.text
     this.refreshLanguageLabel()
 
-    // --- もどる行 ---
-    this.backRow = this.addRow(layout.backRowY, () => this.back(), t('back'))
+    // --- もどる行 (Issue #224: 左上の独立要素) ---
+    this.backRow = this.addRow(
+      layout.backRowY,
+      () => this.back(),
+      t('back'),
+      220,
+      true
+    )
 
     // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
     // main.ts が applyLayout() を呼ぶ。
@@ -324,13 +338,14 @@ export class OptionsScene extends Container {
     if (this.hoveredRow) this.drawUnderline(this.hoveredRow)
   }
 
-  /** hover 下線を指定行の現在位置に描く。 */
+  /** hover 下線を指定行の現在位置に描く (ラベルは左端固定アンカー、Issue #224)。 */
   private drawUnderline(entry: RowEntry): void {
     const w = entry.text.width
+    const left = entry.text.x
     this.underline.clear()
     this.underline
-      .moveTo(-w / 2, entry.centerY + 17)
-      .lineTo(w / 2, entry.centerY + 17)
+      .moveTo(left, entry.centerY + 17)
+      .lineTo(left + w, entry.centerY + 17)
       .stroke({ color: UI_SECONDARY, alpha: 0.9, width: 1 })
     this.underline.alpha = 0.85
   }
@@ -338,6 +353,12 @@ export class OptionsScene extends Container {
   private placeRow(row: RowEntry, cy: number, layout: OptionsLayout): void {
     row.centerY = cy
     row.text.y = cy
+    // Issue #224: 設定行はバンド右端 (rowsRightX) から左へ張るバンドの
+    // 左端固定、もどる行は左上マージン (backX) から左端固定。
+    // どちらの行もラベルの語が変わっても左端は動かない。
+    row.text.x = row.isBack ? layout.backX : layout.rowsRightX - row.hitWidth
+    row.hitArea.x = 0
+    row.hitArea.width = row.hitWidth
     row.hitArea.y = -layout.rowHeight / 2
     row.hitArea.height = layout.rowHeight
   }
@@ -352,18 +373,19 @@ export class OptionsScene extends Container {
     cy: number,
     onTap: () => void,
     label?: string,
-    hitWidth = 220
+    hitWidth = 220,
+    isBack = false
   ): RowEntry {
     const text = new Text({ text: label ?? '', style: rowBaseStyle })
-    text.anchor.set(0.5)
-    // 共有スタイルは letterSpacing 0 (Issue #198) のため、旧 letterSpacing
-    // 分の光学補正は不要。
+    // Issue #224: 全行左端固定アンカー (値の語が変わっても左端が
+    // 動かない)。配置 x は placeRow がレイアウトから決める。
+    text.anchor.set(0, 0.5)
     text.x = 0
     text.y = cy
     text.eventMode = 'static'
     text.cursor = 'pointer'
     const hitArea = new Rectangle(
-      -hitWidth / 2,
+      0,
       -this.layout.rowHeight / 2,
       hitWidth,
       this.layout.rowHeight
@@ -371,7 +393,7 @@ export class OptionsScene extends Container {
     text.hitArea = hitArea
     this.addChild(text)
 
-    const entry: RowEntry = { text, hitArea, centerY: cy }
+    const entry: RowEntry = { text, hitArea, centerY: cy, hitWidth, isBack }
 
     text.on('pointerover', () => {
       text.style = rowHoverStyle

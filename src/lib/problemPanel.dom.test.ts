@@ -115,15 +115,17 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     expect(seedBox.hidden).toBe(false)
   })
 
-  it('P187-PNL-03: フォームの既定値は URL 開始の既定と同じ (make777 / scoreAttack / single / easy / お邪魔 off) で、目標スコア・手数上限の行は隠れている', () => {
+  it('P187-PNL-03: フォームの既定値は URL 開始の既定と同じ (make777 / scoreAttack / easy / お邪魔 off) で、人数は読み取り専用行に既定のシングルが表示され、目標スコア・手数上限の行は隠れている (Issue #223)', () => {
     panel.setMode('problem')
     const { seed, goalScore, goalMoves, garbage, selects } = formControls()
     expect(seed.value).toBe('')
-    const [goal, mode, players, difficulty] = selects
+    const [goal, mode, difficulty] = selects
     expect(goal.value).toBe('make777')
     expect(mode.value).toBe('scoreAttack')
-    expect(players.value).toBe('single')
     expect(difficulty.value).toBe('easy')
+    // 人数は select ではなく読み取り専用の値行 (Issue #223)。
+    const playersValue = root().querySelector('.problem-panel__value')
+    expect(playersValue?.textContent).toBe('シングル')
     expect(garbage.checked).toBe(false)
     // scoreWithinMoves でない間は数値フィールドの行は出ない。
     expect((goalScore.closest('.problem-panel__field') as HTMLElement).hidden).toBe(true)
@@ -135,17 +137,16 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     const { seed, selects } = formControls()
     seed.value = '  my-seed-42  '
     selects[1].value = 'timeAttack'
-    selects[2].value = 'versus'
-    selects[3].value = 'hard'
+    selects[2].value = 'hard'
     button('問題を開始').click()
     expect(handlers.onStartProblemForm).toHaveBeenCalledTimes(1)
+    // 人数はフォーム値に含まれない (Issue #223: players フェーズの選択が正本)。
     expect(handlers.onStartProblemForm).toHaveBeenCalledWith({
       seed: 'my-seed-42',
       goal: 'make777',
       goalScore: 500,
       goalMoves: 10,
       mode: 'timeAttack',
-      players: 'versus',
       difficulty: 'hard',
       garbage: false,
     })
@@ -192,7 +193,7 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     expect(handlers.onStartPaste).toHaveBeenCalledTimes(1)
   })
 
-  it('P187-PNL-09: シードだけ入れて他は既定のまま開始すると、旧シード開始と等価な指定一式 (make777 / scoreAttack / single / easy / お邪魔 off) が渡る', () => {
+  it('P187-PNL-09: シードだけ入れて他は既定のまま開始すると、旧シード開始と等価な指定一式 (make777 / scoreAttack / easy / お邪魔 off、人数はフォーム外) が渡る', () => {
     panel.setMode('problem')
     const { seed } = formControls()
     seed.value = 'bare-seed-1'
@@ -204,7 +205,6 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
       goalScore: 500,
       goalMoves: 10,
       mode: 'scoreAttack',
-      players: 'single',
       difficulty: 'easy',
       garbage: false,
     })
@@ -540,5 +540,45 @@ describe('problemPanel DOM (Issue #203)', () => {
 
     setLanguage('ja')
     expect(label()).toBe('解あり検証済み')
+  })
+})
+
+describe('problemPanel DOM の人数読み取り専用行 (Issue #223)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  function playersValueText(): string | null | undefined {
+    return document.querySelector('.problem-panel__value')?.textContent
+  }
+
+  it('P223-PNL-15: getProblemPlayers が versus を返す状態で setMode(problem) すると人数行は「バトル」表示になる', () => {
+    const panel = initProblemPanel(
+      makeHandlers({ getProblemPlayers: () => 'versus' })
+    )
+    panel.setMode('problem')
+    expect(playersValueText()).toBe('バトル')
+  })
+
+  it('P223-PNL-16: getProblemPlayers 未設定の panel は setMode(problem) で人数行が「シングル」表示になり例外を出さない', () => {
+    const panel = initProblemPanel(makeHandlers())
+    expect(() => panel.setMode('problem')).not.toThrow()
+    expect(playersValueText()).toBe('シングル')
+  })
+
+  it('P223-PNL-15b: 人数行は表示時点の選択を反映する (single で出した後に versus へ変わって refresh すると「バトル」になる)', () => {
+    let players: 'single' | 'versus' = 'single'
+    const panel = initProblemPanel(
+      makeHandlers({ getProblemPlayers: () => players })
+    )
+    panel.setMode('problem')
+    expect(playersValueText()).toBe('シングル')
+    players = 'versus'
+    panel.refresh()
+    expect(playersValueText()).toBe('バトル')
   })
 })

@@ -1619,6 +1619,28 @@ describe('main.ts 静的ガード (Issue #183)', () => {
   })
 })
 
+describe('main.ts 静的ガード (Issue #223)', () => {
+  it("P223-M01: setActiveScene の 'title' 経路が titleScene.resetProblemPhaseOnEnter() を呼び、呼び出しは main.ts 全体でその 1 箇所だけ", () => {
+    const body = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    const titleCase = body.slice(
+      body.indexOf("case 'title':"),
+      body.indexOf("case 'single':")
+    )
+    // タイトルへ (再) 入場する遷移でのみ問題段フェーズを人数選択へ
+    // 戻す (結果画面・プレイ中 BackButton からの復帰もこの経路を通る)。
+    expect(titleCase).toContain('titleScene.resetProblemPhaseOnEnter()')
+    // 他の遷移経路や初期化に複製されていない (コメント除去後のコードで数える)。
+    expect(
+      mainCode.match(/titleScene\.resetProblemPhaseOnEnter\(\)/g)
+    ).toHaveLength(1)
+    const otherCases = body.slice(body.indexOf("case 'single':"))
+    expect(otherCases).not.toContain('resetProblemPhaseOnEnter()')
+  })
+})
+
 /**
  * Issue #187 の main.ts 配線に対するガード。
  *
@@ -1740,7 +1762,8 @@ describe('main.ts 静的ガード (Issue #187)', () => {
       'rows: 10',
       'seed: values.seed',
       'mode: values.mode',
-      "versus: values.players === 'versus'",
+      // Issue #223: versus はフォーム値ではなく問題段の人数選択が正本。
+      "versus: titleScene.getProblemPlayers() === 'versus'",
       'difficulty: values.difficulty',
       'garbage: values.garbage',
     ]) {
@@ -1916,5 +1939,120 @@ describe('main.ts 静的ガード (Issue #195: 棋譜エクスポートは YAML 
     expect(mainSource).not.toContain('onKifuMarkdown')
     expect(mainSource).not.toContain('renderKifuMarkdown')
     expect(body).not.toContain("'md'")
+  })
+})
+
+/**
+ * Issue #223 のフェーズ条件と人数伝播に対する追加ガード。
+ *
+ * DT-1 の第 4 引数 phase は既存 P187-MN-01 (3 引数呼び出し = 既定値の行)
+ * では踏めていない行であり、ここで players / 未知値 / 既定値を固定する。
+ * 人数伝播 (DT-3) と貼り付け異常系は bootstrap() のクロージャ内でしか
+ * 成立しないため、既存 P187-MN-* と同じ流儀の静的ガード [S] で固定する:
+ * フォーム開始は TitleScene の人数選択が正本であり、貼り付け開始は
+ * 貼られた指定だけから決まり人数選択を一切参照しない、という非対称性が
+ * DT-3 の要である。
+ */
+describe('main.ts 静的ガード (Issue #223: フェーズ条件と人数伝播)', () => {
+  function handlerSlice223(from: string, to: string): string {
+    const start = mainSource.indexOf(from)
+    expect(start, `marker not found: ${from}`).toBeGreaterThanOrEqual(0)
+    const end = mainSource.indexOf(to, start)
+    expect(end, `marker not found: ${to}`).toBeGreaterThan(start)
+    return mainSource.slice(start, end)
+  }
+
+  it('P223-MN-01: problemPanelModeFor は title+問題段でも players フェーズでは session 有無によらず null (パネル隠蔽、DT-1 行3)', () => {
+    for (const hasSession of [false, true]) {
+      expect(
+        problemPanelModeFor('title', 'problem', hasSession, 'players')
+      ).toBeNull()
+    }
+  })
+
+  it("P223-MN-02: problemPanelModeFor の phase 未指定は既定 'form' 相当で problem を返し、明示 'form' と一致する (DT-1 行4)", () => {
+    for (const hasSession of [false, true]) {
+      expect(problemPanelModeFor('title', 'problem', hasSession)).toBe(
+        'problem'
+      )
+      expect(
+        problemPanelModeFor('title', 'problem', hasSession, 'form')
+      ).toBe('problem')
+    }
+  })
+
+  it('P223-MN-03: problemPanelModeFor に未知の phase 文字列を渡すと null (=== form 以外は全部隠れる、DT-1 行9)', () => {
+    for (const hasSession of [false, true]) {
+      expect(
+        problemPanelModeFor('title', 'problem', hasSession, 'xyz')
+      ).toBeNull()
+      expect(problemPanelModeFor('title', 'problem', hasSession, '')).toBeNull()
+    }
+  })
+
+  it('P223-MN-04 [S]: syncProblemPanelMode は段だけでなく titleScene.getProblemPhase() も problemPanelModeFor へ渡す (フェーズ配線の欠落防止)', () => {
+    const syncBody = functionBody(
+      mainSource,
+      'function syncProblemPanelMode(): void'
+    )
+    expect(codeOnly(syncBody)).toContain('titleScene.getProblemPhase()')
+    // initProblemPanel へも人数の読み取り専用表示用に同じ正本が渡る。
+    expect(codeOnly(mainSource)).toContain(
+      'getProblemPlayers: () => titleScene.getProblemPlayers()'
+    )
+  })
+
+  it('P223-MN-11 [S]: フォーム開始の versus は TitleScene の人数選択 (getProblemPlayers) が正本で、フォーム値 values.players は参照しない (DT-3 フォーム経路)', () => {
+    const formHandler = handlerSlice223(
+      'onStartProblemForm: values => {',
+      'onStartPaste: (text: string) => {'
+    )
+    expect(formHandler).toContain(
+      "versus: titleScene.getProblemPlayers() === 'versus'"
+    )
+    expect(formHandler).not.toContain('values.players')
+  })
+
+  it('P223-MN-12 [S]: 貼り付け開始 (JSON 経路) は解釈結果 parsed.value だけから開始し、人数選択 getProblemPlayers を参照しない (貼り付け優先、DT-3)', () => {
+    const body = functionBody(
+      mainSource,
+      'function startProblemFromPaste(text: string): void'
+    )
+    expect(body).toContain('startProblem(sessionFromProblem(parsed.value))')
+    expect(body).toContain('verifyStartedProblem(parsed.value)')
+    expect(body).not.toContain('getProblemPlayers')
+  })
+
+  it('P223-MN-13 [S]: 貼り付け開始 (リンク経路) は解釈結果 linked.session だけから開始し、人数選択 getProblemPlayers を参照しない (貼り付け優先、DT-3)', () => {
+    const body = functionBody(
+      mainSource,
+      'function startProblemFromPaste(text: string): void'
+    )
+    expect(body).toContain('parseProblemFromSearch(search)')
+    expect(body).toContain('startProblem(linked.session)')
+    expect(body).not.toContain('getProblemPlayers')
+  })
+
+  it('P223-MN-32 [S]: 不正な貼り付けでは開始へ進まず (両経路とも console.error + return が開始より前)、貼り付け処理はタイトルの段・フェーズ・人数に触れない', () => {
+    const body = functionBody(
+      mainSource,
+      'function startProblemFromPaste(text: string): void'
+    )
+    const iLinkGuard = body.indexOf('if (!linked.ok)')
+    const iLinkStart = body.indexOf('startProblem(linked.session)')
+    expect(iLinkGuard).toBeGreaterThanOrEqual(0)
+    expect(body.slice(iLinkGuard, iLinkStart)).toContain('console.error(')
+    expect(body.slice(iLinkGuard, iLinkStart)).toContain('return')
+    const iJsonGuard = body.indexOf('if (!parsed.ok)')
+    const iJsonStart = body.indexOf(
+      'startProblem(sessionFromProblem(parsed.value))'
+    )
+    expect(iJsonGuard).toBeGreaterThanOrEqual(0)
+    expect(body.slice(iJsonGuard, iJsonStart)).toContain('console.error(')
+    expect(body.slice(iJsonGuard, iJsonStart)).toContain('return')
+    // 開始の成否によらず、貼り付け処理自体はタイトル側の状態
+    // (段 / フェーズ / 人数 / パネルモード) を書き換えない。
+    expect(body).not.toContain('titleScene')
+    expect(body).not.toContain('setMode(')
   })
 })

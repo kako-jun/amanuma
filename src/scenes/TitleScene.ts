@@ -23,8 +23,10 @@
  *   グロー + 下線に相当する見え方として選んだ)。キーボードは
  *   従来通りカーソルを持たず、キーが直接アクションを発火する
  *   ため、このフィードバックはポインタ hover 専用である。
- * - 選択段 (モード / 難易度 / はじめる / もどる) は動的な値を
- *   含むため従来通りの素テキスト行のまま (Issue #108)。ただし
+ * - 選択段 (モード / 難易度 / はじめる) は動的な値を
+ *   含むため従来通りの素テキスト行のまま (Issue #108)。「もどる」は
+ *   Issue #224 で行スタックから外れた左上の独立要素である
+ *   (下記「配置」参照)。ただし
  *   Issue #201 で「はじめる」だけは行群から切り離す: 直前に追加
  *   間隔 (layout.ts の SETUP_START_GAP_PX) が入り、常時淡いシアン +
  *   グローの専用スタイル (menuStartStyle) を持つ。同 Issue で
@@ -38,6 +40,15 @@
  *   決めるため、選択段のモード / 難易度は問題開始には適用されない。
  *   シードだけの指定も、他を既定のままにした問題開始としてこの
  *   入口で賄う (シード開始という特別な機能は無い)。
+ * - 問題の人数 (Issue #223): 問題はシングル専用ではない。問題段は
+ *   サブフェーズを持ち、まず players フェーズで人数 (シングル /
+ *   バトル) を通常プレイと同じ一級の選択として選ぶ (メイン段と
+ *   同じ生成画像を右下に再利用)。人数が決まってから form フェーズ
+ *   でフォーム (DOM パネル) を出す。フォームに人数の入力欄は無く、
+ *   選択した人数は読み取り専用の行で表示されるだけである。
+ * - 配置 (Issue #224): 選択段の行 (モード / 難易度 / はじめる) は
+ *   右下へ移し、「もどる」は選択段・問題段とも行スタックから外して
+ *   左上の独立要素にした (ロゴの下、BackButton と同じ扱い)。
  *
  * メニュー画像の言語: `src/lib/language.ts` の言語設定
  * (`amanuma:lang`、既定 'ja') で ja / en の画像セットを切り替える。
@@ -54,8 +65,9 @@
  * Esc = メイン段へもどる。メイン段の番号は行順そのもの:
  * 1 = シングル、2 = バトル、3 = 問題 (Issue #187 で追加)、
  * 4 = 設定 (Issue #85 の「設定」は 3 から 4 へ移動)。問題段では
- * Esc = メイン段へもどる (フォーム入力中は KeyboardManager 側で
- * ゲームキー化しない)。
+ * players フェーズで 1 = シングル、2 = バトル、Esc = メイン段へ
+ * もどる。form フェーズでは Esc = 人数を選び直す players フェーズへ
+ * もどる (フォーム入力中は KeyboardManager 側でゲームキー化しない)。
  *
  * 「つづきから」(Issue #133): 再開可能なセーブがあるときだけ、
  * メイン段の先頭 (「シングル」の 1 行上) に同じ画像行として
@@ -81,10 +93,12 @@ import { STRINGS, t, type StringKey } from '../lib/i18n'
 import type { SoundManager } from '../audio/SoundManager'
 import type { GameDifficulty, GameMode } from '../types/GameState'
 import {
+  BACK_BUTTON_HIT_WIDTH_PX,
   VIEW_H,
   VIEW_W,
   coverScaleForView,
   setupRowCenterY,
+  titleBackPosition,
   titleLayout,
   titleLogoSpritePlacement,
   type TitleLayout,
@@ -94,6 +108,16 @@ export type TitleAction = 'single' | 'versus' | 'problem' | 'options' | 'continu
 
 /** タイトル画面の段 (Issue #108 / #187)。 */
 export type TitleStage = 'main' | 'setup' | 'problem'
+
+/**
+ * 問題段のサブフェーズ (Issue #223)。
+ * 'players' = 人数 (シングル / バトル) を一級の選択として選ぶ段、
+ * 'form' = 人数が確定した後の問題開始フォーム (DOM パネル) の段。
+ */
+export type ProblemPhase = 'players' | 'form'
+
+/** 問題の人数選択 (Issue #223)。 */
+export type ProblemPlayers = 'single' | 'versus'
 
 /**
  * ラン設定 (Issue #108)。モードと難易度は直交する 2 軸で、
@@ -234,6 +258,16 @@ export class TitleScene extends Container {
   private readonly setupEntries: MenuEntry[] = []
   /** 問題段の行 (Issue #187): 「もどる」だけを持つ (フォーム本体は DOM パネル)。 */
   private readonly problemEntries: MenuEntry[] = []
+  /**
+   * 問題段 players フェーズの人数行 (Issue #223)。
+   * メイン段と同じ生成画像アセット (single / versus) を同じ寸法・
+   * アンカーで再利用する画像行。
+   */
+  private readonly problemPlayerEntries: MenuEntry[] = []
+  /** 問題段のサブフェーズ (Issue #223)。問題段を開くたび 'players' から始める。 */
+  private problemPhase: ProblemPhase = 'players'
+  /** 問題段で選択した人数 (Issue #223)。フォーム開始はこの値で決まる。 */
+  private problemPlayers: ProblemPlayers = 'single'
   private readonly onSelect: (action: TitleAction) => void
   private readonly onStartGame: TitleStartHandler | null
   private readonly onContinue: TitleContinueHandler | null
@@ -326,7 +360,7 @@ export class TitleScene extends Container {
       this.addMenuImageItem(defs[i].action, cy)
     }
 
-    // --- 選択段 (Issue #108): モード / 難易度 / はじめる / もどる ---
+    // --- 選択段 (Issue #108): モード / 難易度 / はじめる + 左上の「もどる」 ---
     // 動的な値を含むため従来通りの素テキスト行 (ボタン枠は付けない)。
     // モード行・難易度行はタップするたびに次の値へ循環する。
     const setupDefs: {
@@ -364,18 +398,36 @@ export class TitleScene extends Container {
     }
     this.refreshSetupLabels()
 
-    // --- 問題段 (Issue #187): 「もどる」行だけを置く ---
-    // フォーム本体は DOM の問題パネルが担い (main.ts が段の変化に
-    // 同期して表示する)、canvas 側はメイン段へ戻る導線だけを持つ。
+    // --- 問題段 (Issue #187 / #223): 人数選択 + 「もどる」行 ---
+    // players フェーズではメイン段と同じ生成画像 (シングル / バトル)
+    // を右下に並べ、人数を一級の選択として選ぶ (Issue #223)。
+    // form フェーズのフォーム本体は DOM の問題パネルが担い (main.ts が
+    // 段・フェーズの変化に同期して表示する)、canvas 側は戻る導線だけを持つ。
+    {
+      const playerDefs: { kind: ProblemPlayers; rowOffset: number }[] = [
+        { kind: 'single', rowOffset: 2 },
+        { kind: 'versus', rowOffset: 3 },
+      ]
+      for (const def of playerDefs) {
+        const cy = layout.menuStartY + def.rowOffset * layout.menuLineHeight
+        const entry = this.addMenuImageItem(
+          def.kind,
+          cy,
+          this.problemPlayerEntries
+        )
+        entry.onTap = () => this.chooseProblemPlayers(def.kind)
+        entry.node.visible = false
+      }
+    }
     {
       const entry = this.addSetupItem(
-        'もどる',
+        t('back', undefined, this.language),
         layout.setupStartY,
         'back',
         this.problemEntries
       )
       entry.setupRole = 'back'
-      entry.onTap = () => this.showMain()
+      entry.onTap = () => this.backFromProblem()
       entry.node.visible = false
     }
 
@@ -451,24 +503,37 @@ export class TitleScene extends Container {
       entry.centerY = layout.menuStartY + i * layout.menuLineHeight
       this.placeMenuImageEntry(entry, layout)
     }
-    // 選択段の行は従来の配置 (中央寄せ・setupStartY 起点) に追随する。
+    // 選択段の行は Issue #224 で右下へ移った: 行バンド (ヒット幅
+    // 360px) の右端を setupRightX に揃え、ノード原点はバンド中心に
+    // 置く (ラベルの左端固定オフセットはバンド基準で不変)。
     // 「はじめる」直前の追加間隔 (Issue #201) を含む行位置は構築時と
-    // 同じ setupRowCenterY で引く。
+    // 同じ setupRowCenterY で引く。「もどる」行だけは行スタックから
+    // 外し、左上の独立要素として titleBackPosition に置く。
     for (let i = 0; i < this.setupEntries.length; i++) {
       const entry = this.setupEntries[i]
+      if (entry.setupRole === 'back') {
+        this.placeBackEntry(entry, layout)
+        continue
+      }
       entry.centerY = setupRowCenterY(layout, i)
-      entry.node.x = 0
+      entry.node.x = layout.setupRightX - 180
       entry.node.y = entry.centerY
+      entry.hitArea.x = -180
+      entry.hitArea.width = 360
       entry.hitArea.y = -layout.setupLineHeight / 2
       entry.hitArea.height = layout.setupLineHeight
     }
-    // 問題段の「もどる」行も選択段と同じ配置規則に追随する (Issue #187)。
+    // 問題段の「もどる」行も左上の独立要素に置く (Issue #224)。
     for (const entry of this.problemEntries) {
-      entry.centerY = layout.setupStartY
-      entry.node.x = 0
-      entry.node.y = entry.centerY
-      entry.hitArea.y = -layout.setupLineHeight / 2
-      entry.hitArea.height = layout.setupLineHeight
+      this.placeBackEntry(entry, layout)
+    }
+    // 問題段 players フェーズの人数行はメイン段の画像行と同じ
+    // 配置規則 (右下・右端アンカー) で、下 2 行の位置に追随する
+    // (Issue #223)。
+    for (let i = 0; i < this.problemPlayerEntries.length; i++) {
+      const entry = this.problemPlayerEntries[i]
+      entry.centerY = layout.menuStartY + (2 + i) * layout.menuLineHeight
+      this.placeMenuImageEntry(entry, layout)
     }
     // 「つづきから」行も同じ行ピッチでメイン段先頭の 1 行上に追随する
     // (Issue #133)。
@@ -477,6 +542,32 @@ export class TitleScene extends Container {
       entry.centerY = layout.menuStartY - layout.menuLineHeight
       this.placeMenuImageEntry(entry, layout)
     }
+  }
+
+  /**
+   * 「もどる」行 1 件を左上の独立位置へ反映する (Issue #224)。
+   * ゲーム画面の BackButton と同じ扱い: 左マージン基準で、
+   * ロゴの下に重ならない位置 (layout.ts の titleBackPosition)。
+   *
+   * タップ判定の幅は BackButton と同じ BACK_BUTTON_HIT_WIDTH_PX
+   * (110) だが、高さは BackButton の BACK_BUTTON_ROW_HEIGHT_PX
+   * (46) ではなく選択段の行間 setupLineHeight (landscape 42 /
+   * portrait 46) である。一方、中心 y は titleBackPosition が
+   * 行高 46 を前提に (TITLE_BACK_GAP_PX 12 + 46/2 で) 計算するため、
+   * landscape では判定帯の上端はロゴのグリフ下端から
+   * 12 + (46 − 42) / 2 = 14px 下に来て、実ギャップは 14px になる
+   * (portrait は行間も 46 のため 12px のまま)。配置数値そのものは
+   * この実態のまま据え置く。
+   */
+  private placeBackEntry(entry: MenuEntry, layout: TitleLayout): void {
+    const pos = titleBackPosition(layout)
+    entry.centerY = pos.y
+    entry.node.x = pos.x
+    entry.node.y = pos.y
+    entry.hitArea.x = 0
+    entry.hitArea.width = BACK_BUTTON_HIT_WIDTH_PX
+    entry.hitArea.y = -layout.setupLineHeight / 2
+    entry.hitArea.height = layout.setupLineHeight
   }
 
   /** 画像行 1 件をレイアウトへ反映する (右寄せ・右端アンカー)。 */
@@ -510,13 +601,14 @@ export class TitleScene extends Container {
    * 新しい言語のもので置き換える。選択段のテキスト行も Issue #203 で
    * ローカライズ対象になったため、静的な「はじめる」「もどる」行の
    * ラベルと、動的なモード / 難易度行 (`refreshSetupLabels`) も
-   * 新しい言語で描き直す。
+   * 新しい言語で描き直す。問題段の「もどる」行も同じ辞書キーで
+   * 差し替える (Issue #223)。
    */
   refreshLanguage(): void {
     const next = getLanguage()
     if (next === this.language) return
     this.language = next
-    const imageEntries = [...this.entries]
+    const imageEntries = [...this.entries, ...this.problemPlayerEntries]
     if (this.continueEntry) imageEntries.push(this.continueEntry)
     for (const entry of imageEntries) {
       // 画像行の action はそのまま画像種別 (TitleMenuKind) である。
@@ -545,6 +637,15 @@ export class TitleScene extends Container {
         entry.label = t('setupStart', undefined, this.language)
         entry.text.text = entry.label
       } else if (entry.setupRole === 'back') {
+        entry.label = t('back', undefined, this.language)
+        entry.text.text = entry.label
+      }
+    }
+    // 問題段の「もどる」も同じ辞書キー (back) で差し替える
+    // (Issue #223: 構築・差し替えとも選択段と経路を揃える)。
+    for (const entry of this.problemEntries) {
+      if (!entry.text) continue
+      if (entry.setupRole === 'back') {
         entry.label = t('back', undefined, this.language)
         entry.text.text = entry.label
       }
@@ -580,8 +681,67 @@ export class TitleScene extends Container {
   private openProblem(): void {
     this.soundManager?.playSfx('ui-select')
     this.stage = 'problem'
+    // 問題段は常に人数選択 (players フェーズ) から始める (Issue #223)。
+    this.problemPhase = 'players'
     this.applyStageVisibility()
     this.onStageChange?.()
+  }
+
+  /** 現在の問題段サブフェーズ (Issue #223)。テスト・観測用。 */
+  getProblemPhase(): ProblemPhase {
+    return this.problemPhase
+  }
+
+  /**
+   * タイトルシーンへの (再) 入場時の正規化 (Issue #223)。
+   *
+   * 段そのものは保持する (問題ラン終了後の結果画面やプレイ中の
+   * BackButton からタイトルへ戻っても、段は Issue #187 以来の既存
+   * 挙動として残る)。ただし段が 'problem' のまま form フェーズに
+   * 直接着地すると、人数の再選択を必ず経るという Issue #223 の
+   * 趣旨が崩れるため、入場時はフェーズだけを 'players' へ戻す。
+   * 選択済みの人数 ({@link getProblemPlayers}) は最後の選択の保持が
+   * 仕様であり、ここでは変更しない。main.ts が
+   * `setActiveScene('title')` のたびに本メソッドを呼び、フェーズが
+   * 変わった場合は onStageChange 経由で問題パネルの表示同期
+   * (syncProblemPanelMode) が追随する。
+   */
+  resetProblemPhaseOnEnter(): void {
+    if (this.stage !== 'problem' || this.problemPhase === 'players') return
+    this.problemPhase = 'players'
+    this.applyStageVisibility()
+    this.onStageChange?.()
+  }
+
+  /** 問題段で選択した人数 (Issue #223)。フォーム開始の正本。 */
+  getProblemPlayers(): ProblemPlayers {
+    return this.problemPlayers
+  }
+
+  /**
+   * 人数行の選択 (Issue #223): 人数を記録して form フェーズへ進む。
+   * DOM フォームは onStageChange 経由で main が出す。
+   */
+  private chooseProblemPlayers(kind: ProblemPlayers): void {
+    this.problemPlayers = kind
+    this.problemPhase = 'form'
+    this.applyStageVisibility()
+    this.onStageChange?.()
+  }
+
+  /**
+   * 問題段の「もどる」(Issue #223): form フェーズでは人数を
+   * 選び直せるよう players フェーズへ戻り、players フェーズでは
+   * メイン段へ戻る。
+   */
+  private backFromProblem(): void {
+    if (this.problemPhase === 'form') {
+      this.problemPhase = 'players'
+      this.applyStageVisibility()
+      this.onStageChange?.()
+      return
+    }
+    this.showMain()
   }
 
   /** 選択段 / 問題段からメイン段へ戻る (Issue #108 / #187)。 */
@@ -598,6 +758,9 @@ export class TitleScene extends Container {
     for (const e of this.setupEntries) e.node.visible = this.stage === 'setup'
     for (const e of this.problemEntries)
       e.node.visible = this.stage === 'problem'
+    // 人数行は問題段の players フェーズでのみ出す (Issue #223)。
+    for (const e of this.problemPlayerEntries)
+      e.node.visible = this.stage === 'problem' && this.problemPhase === 'players'
     // 「つづきから」はメイン段でのみ、かつ再開可能なセーブがあるとき
     // だけ出す (Issue #133)。
     if (this.continueEntry) {
@@ -714,6 +877,7 @@ export class TitleScene extends Container {
       this.entries.find(e => e.hovered) ??
       this.setupEntries.find(e => e.hovered) ??
       this.problemEntries.find(e => e.hovered) ??
+      this.problemPlayerEntries.find(e => e.hovered) ??
       (this.continueEntry?.hovered ? this.continueEntry : undefined)
     const target = hovered ? 0.85 : 0
     this.underline.alpha +=
@@ -773,13 +937,27 @@ export class TitleScene extends Container {
         }
         return
       }
-      // 問題段 (Issue #187): Esc = メイン段へもどる。それ以外は
-      // DOM フォーム側の操作に委ねる (フォーム入力中のキーは
-      // KeyboardManager がゲームキー化しない)。
+      // 問題段 (Issue #187 / #223): players フェーズでは
+      // 1 = シングル、2 = バトル (メイン段の行順と同じ流儀)、
+      // Esc = メイン段へもどる。form フェーズでは Esc = 人数を
+      // 選び直す players フェーズへ戻る。それ以外は DOM フォーム側の
+      // 操作に委ねる (フォーム入力中のキーは KeyboardManager が
+      // ゲームキー化しない)。
       if (this.stage === 'problem') {
-        if (cmd === 'cancel') {
+        if (this.problemPhase === 'players') {
+          if (cmd === 'select1') {
+            this.soundManager?.playSfx('ui-select')
+            this.chooseProblemPlayers('single')
+          } else if (cmd === 'select2') {
+            this.soundManager?.playSfx('ui-select')
+            this.chooseProblemPlayers('versus')
+          } else if (cmd === 'cancel') {
+            this.soundManager?.playSfx('ui-select')
+            this.showMain()
+          }
+        } else if (cmd === 'cancel') {
           this.soundManager?.playSfx('ui-select')
-          this.showMain()
+          this.backFromProblem()
         }
         return
       }
@@ -952,6 +1130,11 @@ export class TitleScene extends Container {
         role === 'mode'
           ? SETUP_MODE_LABEL_LEFT_X
           : SETUP_DIFFICULTY_LABEL_LEFT_X
+    } else if (role === 'back') {
+      // 「もどる」は Issue #224 で行スタックから外れた左上の独立要素:
+      // ノード原点 (= 行の左端) から左端固定アンカーで右へ伸びる。
+      text.anchor.set(0, 0.5)
+      text.x = 0
     } else {
       text.anchor.set(0.5)
       text.x = 0

@@ -89,10 +89,18 @@ body {
 /* 問題パネル (Issue #169)。背景 #0f0f1a 系。ボタンは Issue #198 で
    他のクリック可能テキストと同じ流儀 (タイトルメニュー画像と同じ
    太ゴシック・白・シアングロー、枠なし) に統一した。 */
+/* Issue #224: 'problem' モード (タイトル問題段フォーム) も右下に置く。
+   bottom は 40px: タイトル画面下端のフッターバー (訪問カウンタ /
+   バージョン、実高さ約 20px) と衝突しないよう、その上に逃がす
+   (実測はスクリーンショットで確認)。'game' モードは従来通り
+   .problem-panel--game が bottom 12px を担う (ゲーム画面では
+   フッターは出ない)。 */
 .problem-panel {
   position: fixed;
-  left: 12px;
-  top: 12px;
+  right: 12px;
+  bottom: 40px;
+  left: auto;
+  top: auto;
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -170,10 +178,10 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* ゲームモード (Issue #209): ゲーム画面の操作要素は原則右下に置くため、
-   左上アンカーを外して右下へ固定し、内容も右寄せの細い列にする
-   (タイトル画面メニューの右下配置と同じ流儀)。タイトルモードは
-   右下をタイトルメニューが占めるため、上の左上配置のまま。
+/* ゲームモード (Issue #209): ベースの .problem-panel が両モード共通の
+   右下アンカーを担う ('problem' モードも右下で bottom 40px、Issue #224)。
+   --game はその上書きとして、bottom を 12px に戻し、内容も右寄せの
+   細い列にする (タイトル画面メニューの右下配置と同じ流儀)。
    幅は max-width min(100px, 24vw) に抑える: パネルはウィンドウ右下に固定されるため、
    幅が内容で広がると左端が盤面グリッドへ食い込む。標準ビュー寸法
    (縦持ち 420×740 / 対戦 800×650) では 100px のとき左端は縦持ちで
@@ -187,6 +195,7 @@ body {
   top: auto;
   right: 12px;
   bottom: 12px;
+  /* 'problem' モードの bottom (40px) を 'game' モードでは従来値へ戻す */
   align-items: flex-end;
   text-align: right;
   max-width: min(100px, 24vw);
