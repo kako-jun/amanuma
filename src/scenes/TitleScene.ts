@@ -255,7 +255,7 @@ const SETUP_DIFFICULTY_LABEL_LEFT_X = -90
  * `applyLayout` のノード x はすべてこの幅 (とその半幅) から導く
  * ことで、3 箇所の暗黙の連動を 1 定数に集約する (Issue #226 レビュー)。
  */
-export const SETUP_ROW_BAND_WIDTH_PX = 360
+const SETUP_ROW_BAND_WIDTH_PX = 360
 /** 行バンドの半幅 [px] (ノード原点 = バンド中心からのオフセット)。 */
 const SETUP_ROW_BAND_HALF_WIDTH_PX = SETUP_ROW_BAND_WIDTH_PX / 2
 
