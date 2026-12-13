@@ -112,11 +112,13 @@ class GlyphZoomAndWidening(unittest.TestCase):
         # End-to-end through glyph_canvas: the same synthetic thin
         # vertical stroke (a stand-in for digit 1's filament) comes
         # out wider with thin=True than with thin=False. Measured
-        # alpha bbox widths: 23 px vs 20 px (the ±1 px pre-zoom
+        # alpha bbox widths: 37 px vs 34 px (the ±1 px pre-zoom
         # widening, magnified by the 1.4 zoom). Both values include
-        # the Issue #250 baked shadow, whose blurred alpha extends
-        # the alpha>0 bbox equally on both — the widening difference
-        # (3 px) is what this pin protects.
+        # the baked shadow (Issue #250; blur radius widened 3 → 6
+        # in Issue #253, which grew both widths from 20/23 px to
+        # 34/37 px), whose blurred alpha extends the alpha>0 bbox
+        # equally on both — the widening difference (3 px) is what
+        # this pin protects.
         def bar_canvas(thin: bool) -> Image.Image:
             im = Image.new("RGB", (20, 100), (0, 0, 0))
             ImageDraw.Draw(im).rectangle(
@@ -127,8 +129,8 @@ class GlyphZoomAndWidening(unittest.TestCase):
         plain = bar_canvas(False).getchannel("A").getbbox()
         widened = bar_canvas(True).getchannel("A").getbbox()
         assert plain is not None and widened is not None
-        self.assertEqual(plain[2] - plain[0], 20)
-        self.assertEqual(widened[2] - widened[0], 23)
+        self.assertEqual(plain[2] - plain[0], 34)
+        self.assertEqual(widened[2] - widened[0], 37)
         self.assertGreater(widened[2] - widened[0], plain[2] - plain[0])
 
 
@@ -158,13 +160,16 @@ class RefineGlyph(unittest.TestCase):
         self.assertEqual(refined.getpixel((48, 72)), (255, 180, 90, 255))
 
     def test_shadow_parameters_are_the_pinned_values(self):
-        # 影パラメータの定数ピン (Issue #250 レビュー修正)。実測
-        # 側のピン (芯 bbox に対する下右への偏り) は vitest 側の
-        # NXA-14 にある。ここでは生成器の定数そのものが目視調整
-        # の最終値から silently 変わらないことを固定する。
+        # 影パラメータの定数ピン (Issue #250 レビュー修正、値の
+        # 更新は Issue #253)。実測側のピン (芯 bbox に対する
+        # 下右への偏り) は vitest 側の NXA-14 にある。ここでは
+        # 生成器の定数そのものが目視調整の最終値から silently
+        # 変わらないことを固定する。Issue #253 でぼかし半径を
+        # 3 → 6 に広げ、ピーク alpha 維持のため倍率を
+        # 0.55 → 0.70 に上げた (offset は不変)。
         self.assertEqual(gen.SHADOW_OFFSET_PX, (3, 4))
-        self.assertEqual(gen.SHADOW_BLUR_RADIUS_PX, 3)
-        self.assertEqual(gen.SHADOW_ALPHA_SCALE, 0.55)
+        self.assertEqual(gen.SHADOW_BLUR_RADIUS_PX, 6)
+        self.assertEqual(gen.SHADOW_ALPHA_SCALE, 0.70)
         # alpha 整形とガラス除去の境界も最終段の前提として固定。
         self.assertEqual(gen.FILAMENT_ALPHA_FLOOR, 48)
         self.assertEqual(gen.FILAMENT_ALPHA_FULL, 96)
