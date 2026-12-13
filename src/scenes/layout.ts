@@ -948,7 +948,7 @@ export function optionsLayout(viewW: number, viewH: number): OptionsLayout {
  * ない)。
  *
  * 操作行グループ (Issue #224 で右下化、Issue #226 で見た目統一):
- * もう一度 / 棋譜 / リプレイは枠なし文字行の
+ * もう一度 / 棋譜 / リプレイ再生は枠なし文字行の
  * 1 つの縦スタックであり、ここではグループの右端・最下行の下端・
  * 行ピッチだけを返す。各行の中心 y は行数に応じて
  * {@link resultRowCenterY} が最下行の下端から逆算する (行数が
@@ -1306,7 +1306,7 @@ export function resultInfoLayout(
  * リザルト操作行の中心 y を返す (純粋関数、Issue #226)。
  *
  * 行は上から rowIndex = 0..rowCount-1 の順 (もう一度 →
- * 棋譜 → リプレイ) で、最下行 (rowIndex = rowCount-1) の下端が
+ * 棋譜 → リプレイ再生) で、最下行 (rowIndex = rowCount-1) の下端が
  * {@link ResultLayout.rowsBottomY} に一致するよう、最下行から
  * 行ピッチずつ上へ逆算する。
  */

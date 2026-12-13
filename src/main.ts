@@ -1713,7 +1713,7 @@ async function bootstrap(): Promise<void> {
       moves: opts.moves,
       info: opts.info,
       soundManager: sound,
-      // 棋譜 (Issue #168): 記録がある結果だけダウンロード / リプレイ行を出す。
+      // 棋譜 (Issue #168): 記録がある結果だけダウンロード / リプレイ再生行を出す。
       ...(kifu !== null ? kifuActionsFor(kifu) : {}),
       onRestart: () => {
         // 問題セッション中は同じ問題を再構築してやり直す (Issue #169)。
