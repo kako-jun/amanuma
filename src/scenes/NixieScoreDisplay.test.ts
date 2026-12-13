@@ -23,9 +23,16 @@ import {
   type Text,
   type Texture,
 } from 'pixi.js'
-import { NixieScoreDisplay, type NixieTextureSet } from './NixieScoreDisplay'
+import {
+  NixieGlyphRow,
+  NixieScoreDisplay,
+  type NixieTextureSet,
+} from './NixieScoreDisplay'
 import {
   DELTA_VISIBLE_MS,
+  NIXIE_DOT_GLYPH_WIDTH_RATIO,
+  NIXIE_GLYPH_ASPECT,
+  NIXIE_GLYPH_GAP_RATIO,
   NIXIE_SHADOW_FEATHER_RATIO,
   NIXIE_SHADOW_PEAK_ALPHA,
   deltaAlphaAt,
@@ -1738,5 +1745,47 @@ describe('NixieScoreDisplay 影テクスチャ (Issue #177)', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+})
+
+describe('NixieGlyphRow のドットグリフ (Issue #228)', () => {
+  function dotTextures(): NixieTextureSet {
+    return { ...artworkTextures(), dot: fakeTexture('dot') }
+  }
+
+  it('N228-NX-01: NIXIE_DOT_GLYPH_WIDTH_RATIO は 0.45 で、"." を含む行幅は細幅ぶんだけ狭くなる', () => {
+    expect(NIXIE_DOT_GLYPH_WIDTH_RATIO).toBe(0.45)
+    const h = 30
+    const full = h * NIXIE_GLYPH_ASPECT
+    const gap = h * NIXIE_GLYPH_GAP_RATIO
+    const row = new NixieGlyphRow(dotTextures())
+    row.setText('1:01.001', h)
+    // グリフ幅の手計算: 数字と ':' は全幅、'.' だけ細幅。
+    const expected = full * 7 + full * NIXIE_DOT_GLYPH_WIDTH_RATIO + gap * 7
+    expect(row.width).toBeCloseTo(expected, 6)
+    // '.' を全幅で数えた幅より細幅ぶん (1 − 0.45) × 全幅だけ狭い。
+    const allFull = full * 8 + gap * 7
+    expect(row.width).toBeCloseTo(
+      allFull - full * (1 - NIXIE_DOT_GLYPH_WIDTH_RATIO),
+      6
+    )
+    expect(row.width).toBeLessThan(allFull)
+    // ':' は全幅のまま (細幅なのは '/' と '.' だけ)。
+    const colonRow = new NixieGlyphRow(dotTextures())
+    colonRow.setText('0:00', h)
+    expect(colonRow.width).toBeCloseTo(full * 4 + gap * 3, 6)
+  })
+
+  it('N228-NX-02: ドットテクスチャが注入された行では "." のスプライトが可視になり、子スプライト数は文字列長と一致する', () => {
+    const row = new NixieGlyphRow(dotTextures())
+    row.setText('1:01.001', 30)
+    const sprites = row.container.children as unknown as {
+      visible: boolean
+      texture: { label?: string }
+    }[]
+    expect(sprites).toHaveLength(8)
+    expect(sprites.every(s => s.visible)).toBe(true)
+    expect(sprites[4].texture.label).toBe('dot')
+    expect(NixieGlyphRow.artworkReady(dotTextures())).toBe(true)
   })
 })

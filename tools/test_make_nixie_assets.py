@@ -17,12 +17,14 @@ letterboxed horizontally).
 """
 
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 
 from PIL import Image
 
 TOOLS_DIR = Path(__file__).resolve().parent
+ASSETS_DIR = TOOLS_DIR.parent / "src" / "assets"
 
 _spec = importlib.util.spec_from_file_location(
     "make_nixie_assets", TOOLS_DIR / "make-nixie-assets.py"
@@ -59,6 +61,49 @@ class GlyphCanvasGeometry(unittest.TestCase):
         )
         self.assertEqual(canvas.size, (96, 144))
         self.assertEqual(opaque_bbox(canvas), (12, 0, 84, 144))
+
+
+class DeriveDot(unittest.TestCase):
+    """derive_dot (Issue #228): nixie-dot.png is derived from the
+    committed nixie-colon.png by erasing the top dot only."""
+
+    def _derive(self, out_dir: Path) -> Path:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        gen.derive_dot(ASSETS_DIR / "nixie-colon.png", out_dir)
+        return out_dir / "nixie-dot.png"
+
+    def test_two_runs_are_byte_identical(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a = self._derive(Path(tmp) / "a")
+            b = self._derive(Path(tmp) / "b")
+            self.assertEqual(a.read_bytes(), b.read_bytes())
+
+    def test_derived_output_matches_committed_dot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self._derive(Path(tmp))
+            self.assertEqual(
+                out.read_bytes(), (ASSETS_DIR / "nixie-dot.png").read_bytes()
+            )
+
+    def test_output_geometry_keeps_only_the_bottom_dot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self._derive(Path(tmp))
+            im = Image.open(out).convert("RGBA")
+            self.assertEqual(im.size, (96, 144))
+            lum = gen.luminance(im.convert("RGB"))
+            dots = gen.bright_components(lum, gen.DOT_LUM_THRESHOLD, 20)
+            self.assertEqual(len(dots), 1)
+            # The surviving component is the bottom dot (lower half).
+            _, top, _, bottom = dots[0]
+            self.assertGreaterEqual(top, 72)
+            self.assertLessEqual(bottom, 144)
+
+    def test_input_without_two_dots_raises_system_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "not-a-colon.png"
+            Image.new("RGBA", (96, 144), (0, 0, 0, 255)).save(bad)
+            with self.assertRaises(SystemExit):
+                gen.derive_dot(bad, Path(tmp) / "out")
 
 
 if __name__ == "__main__":

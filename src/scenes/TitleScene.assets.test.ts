@@ -32,6 +32,10 @@ const h = vi.hoisted(() => ({
   menuCalls: [] as string[],
   beakerCalls: 0,
   envCalls: 0,
+  /** 「はじめる」画像のセンチネル (Issue #228)。 */
+  startTex: null as Record<Lang, Texture> | null,
+  start: null as Record<Lang, Texture> | null,
+  startCalls: [] as string[],
 }))
 
 vi.mock('../assets/plates', async importOriginal => {
@@ -61,10 +65,16 @@ vi.mock('../assets/plates', async importOriginal => {
       options: mk(600, 195),
     },
   }
+  const startTex: Record<Lang, Texture> = {
+    ja: mk(440, 200),
+    en: mk(500, 200),
+  }
   h.roomTex = roomTex
   h.wideTex = wideTex
   h.logoTex = logoTex
   h.menuTex = menuTex
+  h.startTex = startTex
+  h.start = startTex
   h.room = roomTex
   h.wide = wideTex
   h.logo = logoTex
@@ -83,6 +93,10 @@ vi.mock('../assets/plates', async importOriginal => {
       h.menuCalls.push(`${lang}:${kind}`)
       return h.menu ? h.menu[lang][kind] : null
     },
+    getSetupStartTexture: (lang: Lang) => {
+      h.startCalls.push(lang)
+      return h.start ? h.start[lang] : null
+    },
     getBeakerTexture: () => {
       h.beakerCalls++
       return null
@@ -95,7 +109,8 @@ vi.mock('../assets/plates', async importOriginal => {
 })
 
 import { TitleScene } from './TitleScene'
-import { coverScaleForView } from './layout'
+import { OptionsScene } from './OptionsScene'
+import { coverScaleForView, titleLayout } from './layout'
 
 interface EntryShape {
   action: string
@@ -108,6 +123,7 @@ interface EntryShape {
 interface Internals {
   entries: EntryShape[]
   setupEntries: EntryShape[]
+  problemPlayerEntries: EntryShape[]
   continueEntry: EntryShape | null
   bgSprite: Sprite | null
   logoSprite: Sprite | null
@@ -128,6 +144,8 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     h.menuCalls = []
     h.beakerCalls = 0
     h.envCalls = 0
+    h.start = h.startTex
+    h.startCalls = []
   })
 
   afterEach(() => {
@@ -172,6 +190,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
       h.logoTex!,
       ...Object.values(h.menuTex!.ja),
       ...Object.values(h.menuTex!.en),
+      ...Object.values(h.startTex!),
       Texture.EMPTY,
     ])
     const sprites: Sprite[] = []
@@ -286,11 +305,14 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
   it('T183-A01: refreshLanguage で ja→en の実テクスチャと表示幅がメイン段 + つづきから全行で差し替わり、順序と centerY は不変 (Issue #183)', () => {
     const scene = makeScene()
     const t = internals(scene)
-    const all = [
-      ...t.entries,
-      ...(t.continueEntry ? [t.continueEntry] : []),
-    ]
-    const kinds = ['single', 'versus', 'problem', 'options', 'continue'] as const
+    const all = [...t.entries, ...(t.continueEntry ? [t.continueEntry] : [])]
+    const kinds = [
+      'single',
+      'versus',
+      'problem',
+      'options',
+      'continue',
+    ] as const
     // 前提: ja セットが載っている。
     for (const [i, kind] of kinds.entries()) {
       expect(all[i].sprite!.texture).toBe(h.menuTex!.ja[kind])
@@ -324,11 +346,14 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const scene = makeScene()
     const t = internals(scene)
-    const all = [
-      ...t.entries,
-      ...(t.continueEntry ? [t.continueEntry] : []),
-    ]
-    const kinds = ['single', 'versus', 'problem', 'options', 'continue'] as const
+    const all = [...t.entries, ...(t.continueEntry ? [t.continueEntry] : [])]
+    const kinds = [
+      'single',
+      'versus',
+      'problem',
+      'options',
+      'continue',
+    ] as const
     const centerYs = all.map(e => e.centerY)
 
     localStorage.setItem('amanuma:lang', 'ja')
@@ -485,6 +510,99 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     expect(t.bgSprite!.texture).toBe(h.wideTex)
     scene.applyLayout(500, 501)
     expect(t.bgSprite!.texture).toBe(h.roomTex)
+  })
+
+  it('N228-T-A01: 「はじめる」行は getSetupStartTexture の画像行になり、表示高さは menuImageHeight (88 L / 84 P)、hover で tint が変わり、言語切替でテクスチャと表示幅が差し替わる (Issue #228)', () => {
+    const scene = makeScene()
+    const t = internals(scene)
+    const start = t.setupEntries[2]
+    expect(start).toBeDefined()
+    expect(start.sprite).not.toBeNull()
+    expect(start.sprite!.texture).toBe(h.startTex!.ja)
+    expect(h.startCalls).toContain('ja')
+    // landscape: 表示高さ 88、表示幅は比 × 88。
+    const jaTex = h.startTex!.ja
+    expect(start.sprite!.scale.y).toBeCloseTo(88 / jaTex.height, 10)
+    expect(jaTex.height * start.sprite!.scale.y).toBeCloseTo(88, 8)
+    expect(start.displayWidth).toBeCloseTo(
+      jaTex.width * (88 / jaTex.height),
+      10
+    )
+    expect(start.sprite!.anchor.x).toBe(1)
+    expect(start.sprite!.anchor.y).toBe(0.5)
+    // hover で tint が淡いシアンへ、out で通常へ戻る。
+    start.node.emit('pointerover', {} as FederatedPointerEvent)
+    expect(start.sprite!.tint).toBe(0x9fe6ff)
+    start.node.emit('pointerout', {} as FederatedPointerEvent)
+    expect(start.sprite!.tint).toBe(0xffffff)
+    // portrait: 観察 (デザイン外の実装事実) — applyLayout は選択段の
+    // 画像行を再スケールしないため、「はじめる」の表示高さは構築時の
+    // 88 のまま変わらない (メイン段・人数行は 84 へ追随する)。
+    scene.applyLayout(420, 740)
+    expect(jaTex.height * start.sprite!.scale.y).toBeCloseTo(88, 8)
+    expect(start.displayWidth).toBeCloseTo(
+      jaTex.width * (88 / jaTex.height),
+      10
+    )
+    // 言語切替で en センチネルへ差し替わり、表示幅も引き直される。
+    scene.applyLayout(800, 650)
+    localStorage.setItem('amanuma:lang', 'en')
+    scene.refreshLanguage()
+    const enTex = h.startTex!.en
+    expect(start.sprite!.texture).toBe(enTex)
+    expect(start.displayWidth).toBeCloseTo(
+      enTex.width * (88 / enTex.height),
+      10
+    )
+  })
+
+  it('N228-T-A02: 人数行 (シングル/バトル) の画像スケールと表示幅はメイン段の同名行と一致する (Issue #228, N9)', () => {
+    const scene = makeScene()
+    const t = internals(scene)
+    const mainByAction = new Map(t.entries.map(e => [e.action, e]))
+    expect(t.problemPlayerEntries).toHaveLength(2)
+    for (const mode of ['landscape', 'portrait'] as const) {
+      if (mode === 'portrait') scene.applyLayout(420, 740)
+      for (const player of t.problemPlayerEntries) {
+        const main = mainByAction.get(player.action)
+        expect(main).toBeDefined()
+        expect(player.sprite).not.toBeNull()
+        expect(player.sprite!.texture).toBe(main!.sprite!.texture)
+        expect(player.sprite!.scale.x).toBeCloseTo(main!.sprite!.scale.x, 12)
+        expect(player.sprite!.scale.y).toBeCloseTo(main!.sprite!.scale.y, 12)
+        expect(player.displayWidth).toBeCloseTo(main!.displayWidth, 10)
+      }
+    }
+  })
+
+  it('N228-T-A03: 設定画面の見出しは options 画像行になり、表示高さはタイトルメインメニューと同じ menuImageHeight で、言語切替でテクスチャが差し替わる (Issue #228)', () => {
+    const options = new OptionsScene({ onBack: () => {} })
+    scenes.push(options as unknown as TitleScene)
+    const heading = (options as unknown as { heading: Sprite }).heading
+    expect(heading).toBeInstanceOf(Sprite)
+    expect(heading.texture).toBe(h.menuTex!.ja.options)
+    // 表示高さはその向きの titleLayout().menuImageHeight と一致する。
+    const landscape = titleLayout(800, 650)
+    expect(heading.texture.height * heading.scale.y).toBeCloseTo(
+      landscape.menuImageHeight,
+      8
+    )
+    expect(landscape.menuImageHeight).toBe(88)
+    options.applyLayout(420, 740)
+    const portrait = titleLayout(420, 740)
+    expect(heading.texture.height * heading.scale.y).toBeCloseTo(
+      portrait.menuImageHeight,
+      8
+    )
+    expect(portrait.menuImageHeight).toBe(84)
+    // 言語切替 (refreshLocalizedLabels) で en の options 画像へ差し替わる。
+    options.applyLayout(800, 650)
+    localStorage.setItem('amanuma:lang', 'en')
+    ;(
+      options as unknown as { refreshLocalizedLabels: () => void }
+    ).refreshLocalizedLabels()
+    expect(heading.texture).toBe(h.menuTex!.en.options)
+    expect(heading.texture.height * heading.scale.y).toBeCloseTo(88, 8)
   })
 
   it('T111-C7: 縦長プレート欠落時は縦長レイアウトでも横長プレートを横長寸法の cover で敷く (対称フォールバック)', () => {

@@ -45,6 +45,16 @@ const OUTPUT_NAMES = [
   'result-heading-en-cleared.png',
   'result-heading-en-win.png',
   'result-heading-en-lose.png',
+  'menu-setup-ja-start.png',
+  'menu-setup-en-start.png',
+  'menu-result-ja-retry.png',
+  'menu-result-ja-title.png',
+  'menu-result-ja-yaml.png',
+  'menu-result-ja-replay.png',
+  'menu-result-en-retry.png',
+  'menu-result-en-title.png',
+  'menu-result-en-yaml.png',
+  'menu-result-en-replay.png',
 ]
 
 function sha256Hex(bytes: Uint8Array): string {
@@ -52,7 +62,7 @@ function sha256Hex(bytes: Uint8Array): string {
 }
 
 describe.skipIf(!regen)('タイトルアセット再生成の決定性 (Issue #208)', () => {
-  it('T208-G01: 再生成した全出力 (ロゴ 1 点 / メニュー 10 点 / 見出し 8 点) がコミット済みアセットとバイト一致する', () => {
+  it('T208-G01: 再生成した全出力 29 点 (ロゴ 1 点 / メニュー 10 点 / 見出し 8 点 / はじめる 2 点 / リザルト行 8 点) がコミット済みアセットとバイト一致する', () => {
     // 設定済みなのに PIL が無い場合は skip ではなく fail。
     expect(() =>
       execFileSync('python3', ['-c', 'import PIL'], { encoding: 'utf8' })

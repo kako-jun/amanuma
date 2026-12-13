@@ -26,6 +26,7 @@ import {
   getNixieBaseTexture,
   getNixieColonTexture,
   getNixieDigitTextures,
+  getNixieDotTexture,
   getNixiePlusTexture,
   loadNixieTextures,
 } from './nixie'
@@ -36,6 +37,7 @@ describe('nixie アートワーク (Issue #109)', () => {
     expect(getNixieDigitTextures().every(t => t === null)).toBe(true)
     expect(getNixiePlusTexture()).toBeNull()
     expect(getNixieColonTexture()).toBeNull()
+    expect(getNixieDotTexture()).toBeNull()
     expect(getNixieBaseTexture()).toBeNull()
   })
 
@@ -44,6 +46,7 @@ describe('nixie アートワーク (Issue #109)', () => {
     expect(getNixieDigitTextures().every(t => t === null)).toBe(true)
     expect(getNixiePlusTexture()).toBeNull()
     expect(getNixieColonTexture()).toBeNull()
+    expect(getNixieDotTexture()).toBeNull()
     expect(getNixieBaseTexture()).toBeNull()
   })
 
@@ -60,6 +63,7 @@ describe('nixie アートワーク (Issue #109)', () => {
     expect(mod.getNixieDigitTextures().every(t => t === fake)).toBe(true)
     expect(mod.getNixiePlusTexture()).toBe(fake)
     expect(mod.getNixieColonTexture()).toBe(fake)
+    expect(mod.getNixieDotTexture()).toBe(fake)
     expect(mod.getNixieBaseTexture()).toBe(fake)
     vi.doUnmock('pixi.js')
   })
@@ -87,11 +91,33 @@ describe('nixie アートワーク (Issue #109)', () => {
     })
     expect(mod.getNixiePlusTexture()).toBe(fake)
     expect(mod.getNixieColonTexture()).toBe(fake)
+    expect(mod.getNixieDotTexture()).toBe(fake)
     expect(mod.getNixieBaseTexture()).toBe(fake)
     vi.doUnmock('pixi.js')
   })
 
-  it('NXA-05: 実ファイル 13 点の PNG 寸法 (グリフ 12 点は 96×144、台座は 512×89)', () => {
+  it('NXA-04b: ドット 1 点だけ読み込みに失敗しても全体は解決し、その点だけ null になる (Issue #228)', async () => {
+    vi.resetModules()
+    const fake = { width: 96, height: 144 } as unknown as Texture
+    vi.doMock('pixi.js', () => ({
+      Assets: {
+        load: vi.fn((url: string) =>
+          String(url).includes('nixie-dot')
+            ? Promise.reject(new Error('dot failed'))
+            : Promise.resolve(fake)
+        ),
+      },
+      Texture: { from: vi.fn(() => ({ source: { wrapMode: '' } })) },
+    }))
+    const mod = await import('./nixie')
+    await expect(mod.loadNixieTextures()).resolves.toBeUndefined()
+    expect(mod.getNixieDotTexture()).toBeNull()
+    expect(mod.getNixieDigitTextures().every(t => t === fake)).toBe(true)
+    expect(mod.getNixieColonTexture()).toBe(fake)
+    vi.doUnmock('pixi.js')
+  })
+
+  it('NXA-05: 実ファイル 14 点の PNG 寸法 (グリフ 13 点は 96×144、台座は 512×89)', () => {
     const pngSize = (name: string): { width: number; height: number } => {
       const bytes = readFileSync(new URL(`./${name}`, import.meta.url))
       // PNG 署名と IHDR チャンク種別を確認してから寸法 (bytes 16..24) を読む。
@@ -108,6 +134,7 @@ describe('nixie アートワーク (Issue #109)', () => {
       ...Array.from({ length: 10 }, (_, i) => `nixie-digit-${i}.png`),
       'nixie-plus.png',
       'nixie-colon.png',
+      'nixie-dot.png',
     ]
     for (const name of glyphs) {
       expect(pngSize(name)).toEqual({ width: 96, height: 144 })
