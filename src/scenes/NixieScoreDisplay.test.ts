@@ -2030,5 +2030,36 @@ describe('NixieScoreDisplay 右アンカー行のコア右端不変条件 (Issue
     expect(scoreCore2).toBeCloseTo(movesCore2, 10)
     expect(movesCore2).toBeCloseTo(d.unitWidth - rows2.layout.padX, 10)
   })
+
+  it('N258-NXD-05: score (scale 0.62) で手数行がフィット縮小 (fit < 1) しても、補正はフィット後の高さで計算されコア右端が一致する', () => {
+    const d = make({
+      mode: 'score',
+      scale: 0.62,
+      textures: artworkTextures(),
+    })
+    d.setScore(120)
+    // フィットを強制するための合成ケース: score モードの手数行の
+    // 利用可能幅はユニット内容幅 (≈109px) しかなく、通常の手数
+    // 文字列は等倍で収まるため、13 桁の手数で自然幅を上回らせる。
+    d.setMoves(9_999_999_999_999)
+    expect(d.getMovesString()).toBe('9999999999999')
+    const { layout, scoreRow, movesRow } = artworkInternals(d)
+
+    // 前提: 手数行の実効グリフ高さは設計値より厳密に小さい
+    // (= フィット縮小が実際に掛かっている)。
+    const movesHeight = effectiveMovesGlyphHeight(movesRow!, d.getMovesString())
+    expect(movesHeight).toBeLessThan(layout.movesRow!.height)
+
+    const margin = d.unitWidth - layout.padX
+    const scoreCore = coreRightEnd(
+      scoreRow!,
+      d.getScoreString(),
+      layout.scoreRow!.height
+    )
+    const movesCore = coreRightEnd(movesRow!, d.getMovesString(), movesHeight)
+    expect(movesCore).toBeCloseTo(scoreCore, 10)
+    expect(movesCore).toBeCloseTo(margin, 10)
+    expect(scoreCore).toBeCloseTo(margin, 10)
+  })
 })
 

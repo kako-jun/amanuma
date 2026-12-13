@@ -22,9 +22,6 @@ import {
   resultLayout,
 } from './layout'
 import {
-  NIXIE_DOT_GLYPH_WIDTH_RATIO,
-  NIXIE_GLYPH_ASPECT,
-  NIXIE_GLYPH_GAP_RATIO,
   formatElapsedMs,
   formatMovesDigits,
   formatScoreDigits,
@@ -292,23 +289,6 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
 })
 
 describe('ResultInfoDisplay フィラメントコア右端の監査ピン (Issue #258)', () => {
-  /**
-   * グリフ行の理論幅 [px] (GlyphRow の幅計算と同じ規則を純粋に再現):
-   * 通常グリフは高さ × NIXIE_GLYPH_ASPECT、'.' だけ細幅、間隔は
-   * 高さ × NIXIE_GLYPH_GAP_RATIO。フォールバック経路では Text の
-   * 実測幅が jsdom で取れないため、行幅はこちらで導出する。
-   */
-  function glyphRowWidthPx(text: string, glyphHeightPx: number): number {
-    if (text.length <= 0) return 0
-    const full = glyphHeightPx * NIXIE_GLYPH_ASPECT
-    const gap = glyphHeightPx * NIXIE_GLYPH_GAP_RATIO
-    let width = 0
-    for (const ch of text) {
-      width += ch === '.' ? full * NIXIE_DOT_GLYPH_WIDTH_RATIO : full
-    }
-    return width + (text.length - 1) * gap
-  }
-
   it('N258-RI-01: 全行 (TIME / SCORE / MOVES、対戦では両プレイヤー) のフィラメントコア右端はプレイヤーブロック内で同一 (グリフ高さ 48 で補正量も同一)', () => {
     // 監査結論のピン (Issue #258): リザルト情報ブロックは全行が同じ
     // グリフ高さ (RESULT_INFO_GLYPH_HEIGHT_PX = 48) で、表示文字列は
@@ -349,15 +329,13 @@ describe('ResultInfoDisplay フィラメントコア右端の監査ピン (Issue
         ),
         10
       )
-      // フォールバック数字は anchor.x = 1 で x がスロット右端そのもの。
-      // アートワーク経路では行コンテナ x はスロット左端になるため、
-      // コア右端は一般形では
-      //   digits.x + rowWidth − compensation
-      // であり、フォールバックでは digits.x = 左端 + rowWidth と
-      // 置き直して同じ式で評価する。
-      const rowWidth = glyphRowWidthPx(text, RESULT_INFO_GLYPH_HEIGHT_PX)
-      const artworkLeftX = p.obj.x - rowWidth
-      const coreRight = artworkLeftX + rowWidth - compensation
+      // このピンが固定する監査結論は 2 点: (i) フォールバック数字は
+      // anchor.x = 1 なので p.obj.x がスロット右端そのものであり、
+      // それがブロック右端に一致すること、(ii) 補正量が全行で同一で
+      // あること。よってコア右端は行幅を介さず直接
+      //   p.obj.x − compensation
+      // で求まる。
+      const coreRight = p.obj.x - compensation
       coreByPlayer[p.player].push(coreRight)
       // 各行のコア右端はそのプレイヤーブロックの右端から補正量だけ
       // 内側の位置に一致する。
@@ -396,8 +374,10 @@ describe('ResultInfoDisplay フィラメントコア右端の監査ピン (Issue
         text,
         RESULT_INFO_GLYPH_HEIGHT_PX
       )
-      const rowWidth = glyphRowWidthPx(text, RESULT_INFO_GLYPH_HEIGHT_PX)
-      return p.obj.x - rowWidth + rowWidth - compensation
+      // フォールバック数字は anchor.x = 1 で p.obj.x がスロット右端
+      // そのものなので、コア右端は p.obj.x − 補正量 (上の監査ピンと
+      // 同じ導出)。
+      return p.obj.x - compensation
     })
     expect(singleCores).toHaveLength(3)
     expect(singleCores[1]).toBeCloseTo(singleCores[0], 10)
