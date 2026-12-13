@@ -2660,4 +2660,15 @@ describe('ResultScene のリプレイ行幅キャップ純粋関数 (Issue #280)
       resultRowImageScale('yaml', 'ja', 'portrait', 2000, 200, 84, 420)
     ).toBeCloseTo(84 / 200, 12)
   })
+
+  it('T280-P15: mode ゲート検出 (replay, en, landscape, 2000×195) は従来式 88/195 のまま (モードゲートが壊れると落ちる)', () => {
+    // 高さ基準の表示幅は 2000 × 88/195 ≈ 902.6 で、landscape の導出上限
+    // 784 を超える。mode ゲート (mode !== 'portrait') が壊れてキャップが
+    // landscape にも効くと 784/2000 ≈ 0.392 になり、この期待値と
+    // 食い違って落ちる (P04 は実寸テクスチャでは上限に対して非拘束で
+    // ゲートを検出できないため、この幅広テクスチャで検出する)。
+    expect(
+      resultRowImageScale('replay', 'en', 'landscape', 2000, 195, 88, 800)
+    ).toBeCloseTo(88 / 195, 12)
+  })
 })
