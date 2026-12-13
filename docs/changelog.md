@@ -14,6 +14,9 @@
   - P1 の Next パネル横の空きは 52px → 84px になり、英語ラベル「ON DECK」(61.9px 幅) を置いた場合でも P2 盤面まで 22.1px のクリアランスが残る寸法になった (なお #73 の最終決定でラベル自体は撤去された)
 ## Unreleased
 
+- **画面見出しを UI 言語によらず英語のみの画像文字にした (#262)**
+  - kako 決定 (2026-12-13) により、画面見出しは UI 言語が日本語でも英語でも英語のみの画像文字で表示するようにした。対象はリザルト見出し (GAME OVER / CLEAR / YOU WIN / YOU LOSE) と設定見出し (SETTINGS) で、#257 で導入した設定見出しの専用アセット化はこの形に置き換わる
+  - 生成器 `tools/make-title-assets.py` の見出し生成を英語のみにし、総出力は 29 点 → 24 点になった。日本語の見出し PNG 5 点 (`result-heading-ja-gameover.png` / `result-heading-ja-cleared.png` / `result-heading-ja-win.png` / `result-heading-ja-lose.png` / `settings-heading-ja.png`) は削除した
 - **設定画面の見出しを専用の見出しアセット化し、全画面のタイトルを棚卸しした (#257)**
   - kako 指示: 「settingsという文字はClearと同様にすべき」「その画面のタイトルとかもだ。抜けは作らないで」。設定見出しは #228 以来メイン段のメニュー画像 (「設定」/ "SETTINGS") の流用だったが、リザルト見出し (「クリア」/ CLEAR、#208) と同じ見出し系統の専用アセット `settings-heading-{ja,en}.png` (生成器 `tools/make-title-assets.py` の `render_heading`、LED ドット文字 + 黒ドロップシャドウ + グロー) に差し替えた。生成器の既存項目・描画パラメータは不変で、既存 27 点はバイト同一、新規 2 点 (ja 628×368 / en 1368×308) を含む全 29 点が再実行でバイト一致 (決定的) であることを確認した
   - `src/assets/plates.ts` にリザルト見出しと同じ流儀で `getSettingsHeadingTexture(lang)` を追加 (読み込み失敗時は null、呼び出し側がテキストへ倒す契約を踏襲)
