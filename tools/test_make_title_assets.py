@@ -435,7 +435,7 @@ class SetupAndResultItems(unittest.TestCase):
             [
                 ("retry", "もう一度", "RETRY"),
                 ("kifu", "棋譜", "KIFU"),
-                ("replay", "リプレイ", "REPLAY"),
+                ("replay", "リプレイ再生", "REPLAY PLAYBACK"),
             ],
         )
 
