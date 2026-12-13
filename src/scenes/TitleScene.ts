@@ -23,8 +23,10 @@
  *   グロー + 下線に相当する見え方として選んだ)。キーボードは
  *   従来通りカーソルを持たず、キーが直接アクションを発火する
  *   ため、このフィードバックはポインタ hover 専用である。
- * - 選択段 (モード / 難易度 / はじめる / もどる) は動的な値を
- *   含むため従来通りの素テキスト行のまま (Issue #108)。ただし
+ * - 選択段 (モード / 難易度 / はじめる) は動的な値を
+ *   含むため従来通りの素テキスト行のまま (Issue #108)。「もどる」は
+ *   Issue #224 で行スタックから外れた左上の独立要素である
+ *   (下記「配置」参照)。ただし
  *   Issue #201 で「はじめる」だけは行群から切り離す: 直前に追加
  *   間隔 (layout.ts の SETUP_START_GAP_PX) が入り、常時淡いシアン +
  *   グローの専用スタイル (menuStartStyle) を持つ。同 Issue で
@@ -358,7 +360,7 @@ export class TitleScene extends Container {
       this.addMenuImageItem(defs[i].action, cy)
     }
 
-    // --- 選択段 (Issue #108): モード / 難易度 / はじめる / もどる ---
+    // --- 選択段 (Issue #108): モード / 難易度 / はじめる + 左上の「もどる」 ---
     // 動的な値を含むため従来通りの素テキスト行 (ボタン枠は付けない)。
     // モード行・難易度行はタップするたびに次の値へ循環する。
     const setupDefs: {
@@ -546,7 +548,16 @@ export class TitleScene extends Container {
    * 「もどる」行 1 件を左上の独立位置へ反映する (Issue #224)。
    * ゲーム画面の BackButton と同じ扱い: 左マージン基準で、
    * ロゴの下に重ならない位置 (layout.ts の titleBackPosition)。
-   * タップ判定は BackButton と同じ幅・行高にする。
+   *
+   * タップ判定の幅は BackButton と同じ BACK_BUTTON_HIT_WIDTH_PX
+   * (110) だが、高さは BackButton の BACK_BUTTON_ROW_HEIGHT_PX
+   * (46) ではなく選択段の行間 setupLineHeight (landscape 42 /
+   * portrait 46) である。一方、中心 y は titleBackPosition が
+   * 行高 46 を前提に (TITLE_BACK_GAP_PX 12 + 46/2 で) 計算するため、
+   * landscape では判定帯の上端はロゴのグリフ下端から
+   * 12 + (46 − 42) / 2 = 14px 下に来て、実ギャップは 14px になる
+   * (portrait は行間も 46 のため 12px のまま)。配置数値そのものは
+   * この実態のまま据え置く。
    */
   private placeBackEntry(entry: MenuEntry, layout: TitleLayout): void {
     const pos = titleBackPosition(layout)

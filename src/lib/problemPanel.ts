@@ -10,8 +10,9 @@
  * - タイトル画面の問題段 (Issue #187): 問題開始フォーム。問題 URL を
  *   開く外部経路のゲーム内版であり、指定と開始の意味論は URL 開始と
  *   同一。入力方法は 2 つあり、どちらも同じ 1 つの問題指定を表す:
- *   (a) フォームフィールド (シード / 目標 / モード / プレイヤー /
- *   難易度 / お邪魔) で指定を組み立てる、(b) 問題 URL (またはその
+ *   (a) フォームフィールド (シード / 目標 / モード / 難易度 /
+ *   お邪魔。人数はフィールドではなく読み取り専用行、後述) で
+ *   指定を組み立てる、(b) 問題 URL (またはその
  *   クエリ文字列) か問題 JSON をそのまま貼り付ける。開始ボタンは
  *   入力方法ごとに分かれており (「問題を開始」/「貼り付けで開始」)、
  *   どちらの指定で始めるかは押したボタンで一意に決まる。シードだけ入れて他を既定のまま
@@ -58,10 +59,12 @@ export interface ProblemFormValues {
 
 /**
  * フォームの既定値 (Issue #187)。URL 開始 (parseProblemFromSearch) の
- * 既定と同一: 目標 make777 / モード scoreAttack / シングル /
+ * 既定と同一: 目標 make777 / モード scoreAttack /
  * 難易度 easy / お邪魔 off。シードだけ入れた場合は旧シード開始と
  * 同じセッション (5×10 / make777) になる。goalScore / goalMoves は
  * URL 形式に既定が無いためフォーム側の初期値として置く。
+ * 人数はフォームの値ではない (Issue #223): players フェーズの選択が
+ * 正本であり、ここには含まない。
  */
 export const PROBLEM_FORM_DEFAULTS: Omit<ProblemFormValues, 'seed'> = {
   goal: 'make777',
@@ -347,8 +350,10 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   let mode: ProblemPanelMode = null
   const apply = (): void => {
     root.hidden = mode === null
-    // 'game' モードだけ右下配置にする (Issue #209、CSS の
-    // .problem-panel--game が右下アンカーを担う)。
+    // 右下配置は両モード共通 (Issue #224 で 'problem' モードも
+    // 右下へ移り、CSS のベース配置 .problem-panel が右下アンカーを
+    // 担う)。'game' モードは .problem-panel--game クラスで幅
+    // キャップ等の上書きだけを受ける (Issue #209)。
     root.classList.toggle('problem-panel--game', mode === 'game')
     formBox.hidden = mode !== 'problem'
     pasteBox.hidden = mode !== 'problem'
