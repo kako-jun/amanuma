@@ -1262,6 +1262,21 @@ export class TitleScene extends Container {
   }
 
   /**
+   * 選択段のモード / 難易度行のスタイルを選ぶ (Issue #252)。
+   * portrait ではスコープ例外の 36px 対、それ以外は共有の 50px 対。
+   * それ以外の行 (はじめる / もどる) は呼び出し側が従来通り扱う。
+   */
+  private setupRowStyle(
+    role: MenuEntry['setupRole'],
+    hovered: boolean
+  ): TextStyle {
+    if (this.setupPortrait && (role === 'mode' || role === 'difficulty')) {
+      return hovered ? menuPortraitHoverStyle : menuPortraitBaseStyle
+    }
+    return hovered ? menuHoverStyle : menuBaseStyle
+  }
+
+  /**
    * 選択段のテキスト行を 1 件作る (Issue #108、従来通りの素テキスト)。
    * 「はじめる」行だけは常時アクセントの専用スタイル
    * (Issue #201、{@link menuStartStyle}) を使い、hover の有無で
@@ -1281,21 +1296,6 @@ export class TitleScene extends Container {
    * に右端が一致する)。「もどる」は
    * 左上の独立要素で左端固定 (下記)。
    */
-  /**
-   * 選択段のモード / 難易度行のスタイルを選ぶ (Issue #252)。
-   * portrait ではスコープ例外の 36px 対、それ以外は共有の 50px 対。
-   * それ以外の行 (はじめる / もどる) は呼び出し側が従来通り扱う。
-   */
-  private setupRowStyle(
-    role: MenuEntry['setupRole'],
-    hovered: boolean
-  ): TextStyle {
-    if (this.setupPortrait && (role === 'mode' || role === 'difficulty')) {
-      return hovered ? menuPortraitHoverStyle : menuPortraitBaseStyle
-    }
-    return hovered ? menuHoverStyle : menuBaseStyle
-  }
-
   private addSetupItem(
     label: string,
     cy: number,

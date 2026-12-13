@@ -372,6 +372,32 @@ describe('problemPanel DOM (Issue #209)', () => {
     expect(node.hidden).toBe(true)
   })
 
+  it('P252-DOM-01: setViewOrientation で向きクラスが切り替わり、モード遷移や refresh() を跨いでも保持される (Issue #252 レビュー S1)', () => {
+    const panel = initProblemPanel(makeHandlers())
+    const node = root()
+    // 既定は landscape (生成直後は apply 前なので、明示同期で確認する)。
+    panel.setViewOrientation('landscape')
+    expect(node.classList.contains('problem-panel--view-landscape')).toBe(true)
+    expect(node.classList.contains('problem-panel--view-portrait')).toBe(false)
+
+    panel.setViewOrientation('portrait')
+    expect(node.classList.contains('problem-panel--view-portrait')).toBe(true)
+    expect(node.classList.contains('problem-panel--view-landscape')).toBe(
+      false
+    )
+
+    // モード遷移・refresh でも向きは保持される (古い向きに戻らない)。
+    panel.setMode('game')
+    panel.refresh()
+    expect(node.classList.contains('problem-panel--view-portrait')).toBe(true)
+    panel.setMode(null)
+    expect(node.classList.contains('problem-panel--view-portrait')).toBe(true)
+
+    panel.setViewOrientation('landscape')
+    expect(node.classList.contains('problem-panel--view-landscape')).toBe(true)
+    expect(node.classList.contains('problem-panel--view-portrait')).toBe(false)
+  })
+
   it('P209-DOM-04: モード遷移でクラスと表示が追従し、refresh() 後も game のクラスが残る', () => {
     const panel = initProblemPanel(makeHandlers())
     const node = root()

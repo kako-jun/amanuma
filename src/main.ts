@@ -752,6 +752,14 @@ async function bootstrap(): Promise<void> {
       window.innerHeight,
       layoutSceneKeyForResult(activeSceneKey, resultBase) as LayoutSceneKey
     )
+    // 問題パネルのゲームモードの向き別サイズ (Issue #252) は CSS の
+    // @media (orientation) ではなくゲームのレイアウトモードで決める
+    // (レビュー S1: 正方形ウィンドウや縦長ウィンドウでの対戦では
+    // ウィンドウの向きとゲームの向きが食い違う)。refreshLayout は
+    // リサイズと全シーン遷移 (setActiveScene 末尾) の両方から呼ばれる
+    // ため、ここで同期すればパネル側のクラスが古くならない。
+    // パネル未生成 (初回 refreshLayout) の間は problemPanel が null。
+    problemPanel?.setViewOrientation(layoutMode)
     const size = viewSizeForMode(layoutMode)
     viewW = size.width
     viewH = size.height

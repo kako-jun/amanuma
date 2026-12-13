@@ -143,6 +143,13 @@ interface ControlButton {
   baseStyle: TextStyle
   /** hover 時のスタイル (baseStyle と対で差し替わる)。 */
   hoverStyle: TextStyle
+  /**
+   * ポインタが乗っているか (Issue #252 レビュー N1)。
+   * setReplay がスタイル対を差し替えるとき、hover 中なら hover 側を
+   * 選び直すために保持する (TitleScene / OptionsScene の
+   * hover 中差し替えと同じ流儀)。
+   */
+  hovered: boolean
 }
 
 export class ReplayScene extends Container {
@@ -259,11 +266,14 @@ export class ReplayScene extends Container {
       slotWidthPx,
       baseStyle: buttonBaseStyle,
       hoverStyle: buttonHoverStyle,
+      hovered: false,
     }
     text.on('pointerover', () => {
+      button.hovered = true
       text.style = button.hoverStyle
     })
     text.on('pointerout', () => {
+      button.hovered = false
       text.style = button.baseStyle
     })
     text.on('pointertap', onTap)
@@ -296,7 +306,12 @@ export class ReplayScene extends Container {
     this.playPauseButton.hoverStyle = versus
       ? versusPauseHoverStyle
       : buttonHoverStyle
-    this.playPauseButton.text.style = this.playPauseButton.baseStyle
+    // Issue #252 レビュー N1: 差し替えの瞬間に hover していたら
+    // hover 側のスタイルを選び直す (無条件に base を付けると
+    // ポインタが再入場するまで hover グローが落ちてしまう)。
+    this.playPauseButton.text.style = this.playPauseButton.hovered
+      ? this.playPauseButton.hoverStyle
+      : this.playPauseButton.baseStyle
     const boardW = (initialStates[0]?.cols ?? 0) * CELL_SIZE
     const boardH = (initialStates[0]?.rows ?? 0) * CELL_SIZE
     // ライブのゲーム画面と同じレイアウト関数で盤面左上 (ビュー座標) を

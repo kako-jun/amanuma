@@ -376,15 +376,28 @@ describe('problemPanel のゲームモード例外 CSS (Issue #252)', () => {
     return scope.slice(open, close + 1).replace(/\s+/g, ' ')
   }
 
-  /** @media (orientation: ...) ブロック全体を取り出す。 */
+  /**
+   * 向き別ルールの範囲を取り出す (Issue #252 レビュー S1)。
+   * 向きは @media ではなくゲームのレイアウトモードから JS が付けた
+   * `.problem-panel--view-*` クラスで決まるため、そのクラスの最初の
+   * 出現から、もう一方の向きのクラスの出現 (無ければ末尾) までを
+   * その向きのスコープとする。
+   */
   function mediaBlock(orientation: 'landscape' | 'portrait'): string {
-    const marker = `@media (orientation: ${orientation})`
+    // コメント内のクラス名言及に引っかからないよう、ルール形の
+    // セレクタ接頭辞で探す。空白は潰して改行またぎのセレクタも
+    // 1 行形で照合できるようにする。
+    const marker = `.problem-panel--game.problem-panel--view-${orientation}`
     const start = css.indexOf(marker)
-    expect(start, `media block not found: ${marker}`).toBeGreaterThanOrEqual(
-      0
+    expect(start, `view scope not found: ${marker}`).toBeGreaterThanOrEqual(0)
+    const other = orientation === 'landscape' ? 'portrait' : 'landscape'
+    const next = css.indexOf(
+      `.problem-panel--game.problem-panel--view-${other}`,
+      start + 1
     )
-    const next = css.indexOf('@media', start + marker.length)
-    return css.slice(start, next === -1 ? css.length : next)
+    return css
+      .slice(start, next === -1 ? css.length : next)
+      .replace(/\s+/g, ' ')
   }
 
   function fontSizeOf(block: string): number {
@@ -397,11 +410,11 @@ describe('problemPanel のゲームモード例外 CSS (Issue #252)', () => {
     return { blur: Number(m?.[1]), alpha: Number(m?.[2]) }
   }
 
-  it('P252-CSS-01 [S]: landscape の @media ではゲームモードのボタンだけが 35px になり、グロー blur は 35 × 14/128 の 2 桁丸め (3.83 / hover 7.66)', () => {
+  it('P252-CSS-01 [S]: landscape の向き別ルールではゲームモードのボタンだけが 35px になり、グロー blur は 35 × 14/128 の 2 桁丸め (3.83 / hover 7.66)', () => {
     const media = mediaBlock('landscape')
     const button = cssBlockIn(
       media,
-      '.problem-panel--game .problem-panel__button {'
+      '.problem-panel--game.problem-panel--view-landscape .problem-panel__button {'
     )
     expect(fontSizeOf(button)).toBe(35)
     expect(fontSizeOf(button)).not.toBe(OPERABLE_FONT_SIZE_PX)
@@ -414,7 +427,7 @@ describe('problemPanel のゲームモード例外 CSS (Issue #252)', () => {
 
     const hover = cssBlockIn(
       media,
-      '.problem-panel--game .problem-panel__button:hover {'
+      '.problem-panel--game.problem-panel--view-landscape .problem-panel__button:hover {'
     )
     expect(hover).not.toContain('font-size')
     const hov = shadowOf(hover)
@@ -428,11 +441,11 @@ describe('problemPanel のゲームモード例外 CSS (Issue #252)', () => {
     expect(media).not.toContain('.problem-panel__goal')
   })
 
-  it('P252-CSS-02 [S]: portrait の @media ではゲームモードのボタンが 12px (blur 1.31 / hover 2.63)、シード / 目標行が 11px になる', () => {
+  it('P252-CSS-02 [S]: portrait の向き別ルールではゲームモードのボタンが 12px (blur 1.31 / hover 2.63)、シード / 目標行が 11px になる', () => {
     const media = mediaBlock('portrait')
     const button = cssBlockIn(
       media,
-      '.problem-panel--game .problem-panel__button {'
+      '.problem-panel--game.problem-panel--view-portrait .problem-panel__button {'
     )
     expect(fontSizeOf(button)).toBe(12)
     const base = shadowOf(button)
@@ -444,7 +457,7 @@ describe('problemPanel のゲームモード例外 CSS (Issue #252)', () => {
 
     const hover = cssBlockIn(
       media,
-      '.problem-panel--game .problem-panel__button:hover {'
+      '.problem-panel--game.problem-panel--view-portrait .problem-panel__button:hover {'
     )
     const hov = shadowOf(hover)
     expect(hov.blur).toBe(
@@ -455,20 +468,61 @@ describe('problemPanel のゲームモード例外 CSS (Issue #252)', () => {
 
     // シード / 目標行は portrait のゲームモードだけ 11px へ縮める
     // (結合セレクタで両クラスに同じルールがかかる)。
-    const seedStart = media.indexOf('.problem-panel--game .problem-panel__seed')
+    const seedStart = media.indexOf(
+      '.problem-panel--game.problem-panel--view-portrait .problem-panel__seed'
+    )
     expect(seedStart).toBeGreaterThanOrEqual(0)
     const seedOpen = media.indexOf('{', seedStart)
-    expect(
-      media.slice(seedStart, seedOpen)
-    ).toContain('.problem-panel--game .problem-panel__goal')
+    expect(media.slice(seedStart, seedOpen)).toContain(
+      '.problem-panel--game.problem-panel--view-portrait .problem-panel__goal'
+    )
     const seedBlock = media
       .slice(seedOpen, media.indexOf('}', seedOpen) + 1)
       .replace(/\s+/g, ' ')
     expect(fontSizeOf(seedBlock)).toBe(11)
     expect(shadowOf(seedBlock).blur).toBe(1.2)
+
+    // レビュー M1: portrait ではパネル全体に 96px の幅キャップが付き、
+    // 目標行は ellipsis ではなく折り返しで全文が読める。
+    const panelBlock = cssBlockIn(
+      media,
+      '.problem-panel--game.problem-panel--view-portrait {'
+    )
+    expect(panelBlock).toContain('max-width: 96px')
+    // 目標行の単独ルール (折り返し) は結合セレクタ側にも同じ文字列が
+    // 現れるため、最後の出現箇所のブロックを取る。
+    const goalSelector =
+      '.problem-panel--game.problem-panel--view-portrait .problem-panel__goal {'
+    const goalStart = media.lastIndexOf(goalSelector)
+    expect(goalStart).toBeGreaterThanOrEqual(0)
+    const goalOpen = media.indexOf('{', goalStart)
+    const goalBlock = media
+      .slice(goalOpen, media.indexOf('}', goalOpen) + 1)
+      .replace(/\s+/g, ' ')
+    expect(goalBlock).toContain('max-width: 100%')
+    expect(goalBlock).toContain('white-space: normal')
+    expect(goalBlock).toContain('overflow-wrap: anywhere')
+    expect(goalBlock).not.toContain('text-overflow')
+    // シード行の ellipsis は従来通り (ベースの --game ルール側)。
+    const seedBase = cssBlockIn(
+      css,
+      '.problem-panel--game .problem-panel__seed {'
+    )
+    expect(seedBase).toContain('text-overflow: ellipsis')
+    // ただし portrait では % 指定が確定幅にならないため、絶対値
+    // 96px のキャップで ellipsis を実際に効かせる (レビュー M1)。
+    const seedCapStart = media.lastIndexOf(
+      '.problem-panel--game.problem-panel--view-portrait .problem-panel__seed {'
+    )
+    expect(seedCapStart).toBeGreaterThanOrEqual(0)
+    const seedCapOpen = media.indexOf('{', seedCapStart)
+    const seedCapBlock = media
+      .slice(seedCapOpen, media.indexOf('}', seedCapOpen) + 1)
+      .replace(/\s+/g, ' ')
+    expect(seedCapBlock).toContain('max-width: 96px')
   })
 
-  it('P252-CSS-03 [S]: ベースの .problem-panel__button は 50px のまま (フォームモードは例外の影響を受けない) で、@media の縮小は --game スコープだけにかかる', () => {
+  it('P252-CSS-03 [S]: ベースの .problem-panel__button は 50px のまま (フォームモードは例外の影響を受けない) で、向き別ルールの縮小は --game + --view-* スコープだけにかかる', () => {
     // フォームモード ('problem') が使うベースルールは不変。
     const baseStart = css.indexOf('.problem-panel__button {')
     expect(baseStart).toBeGreaterThanOrEqual(0)
@@ -479,21 +533,43 @@ describe('problemPanel のゲームモード例外 CSS (Issue #252)', () => {
     expect(fontSizeOf(baseBlock)).toBe(OPERABLE_FONT_SIZE_PX)
     expect(fontSizeOf(baseBlock)).toBe(50)
     expect(shadowOf(baseBlock).blur).toBe(5.47)
-    // @media ブロック内の font-size は全て --game セレクタのルール内
-    // にだけ現れる (ベースセレクタ単体の上書きは無い)。
+    // レビュー S1: 向きは @media (orientation) では決めない
+    // (コメントを除いた CSS 本体に orientation メディアが無い)。
+    const cssBody = css.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(cssBody).not.toContain('@media')
+    // 向き別スコープ内の font-size は全て --game + --view-* セレクタの
+    // ルール内にだけ現れる (ベースセレクタ単体の上書きは無い)。
     for (const orientation of ['landscape', 'portrait'] as const) {
       const media = mediaBlock(orientation)
       expect(media).not.toMatch(/(^|\n)\s*\.problem-panel__button\s*\{/)
       expect(media).not.toMatch(/(^|\n)\s*\.problem-panel__seed/)
       expect(media).not.toMatch(/(^|\n)\s*\.problem-panel__goal/)
     }
-    // 非 @media の --game ボタンルールには font-size 自体が無い
-    // (縮小は @media 側だけが担う)。
+    // 向き別でない --game ボタンルールには font-size 自体が無い
+    // (縮小は向き別ルール側だけが担う)。
     const gameStart = css.indexOf(
       '.problem-panel--game .problem-panel__button {'
     )
     const gameOpen = css.indexOf('{', gameStart)
     const gameBlock = css.slice(gameOpen, css.indexOf('}', gameOpen) + 1)
     expect(gameBlock).not.toContain('font-size')
+  })
+
+  it('P252-CSS-04 [S]: 向きはゲームのレイアウトモードから JS で同期される (レビュー S1: パネルがクラスを付け、main の refreshLayout が layoutMode を渡す)', () => {
+    const panelSource = readFileSync('src/lib/problemPanel.ts', 'utf8')
+    expect(panelSource).toContain('setViewOrientation')
+    expect(panelSource).toContain("'problem-panel--view-portrait'")
+    expect(panelSource).toContain("'problem-panel--view-landscape'")
+    const mainSource = readFileSync('src/main.ts', 'utf8')
+    // refreshLayout 内で layoutMode をそのままパネルへ渡す
+    // (シーン遷移・リサイズの共通経路にフックされていること)。
+    const refreshStart = mainSource.indexOf('function refreshLayout(): void')
+    expect(refreshStart).toBeGreaterThanOrEqual(0)
+    const refreshEnd = mainSource.indexOf(
+      'function layoutResultOverlay',
+      refreshStart
+    )
+    const refreshBody = mainSource.slice(refreshStart, refreshEnd)
+    expect(refreshBody).toContain('problemPanel?.setViewOrientation(layoutMode)')
   })
 })

@@ -1202,4 +1202,36 @@ describe('ReplayScene の対戦リプレイ例外サイズ (Issue #252)', () => 
     expect(ints.playPauseButton.hoverStyle.fontSize).toBe(50)
     expect(ints.playPauseButton.text.style).toBe(ints.playPauseButton.baseStyle)
   })
+
+  it('P252-RP-03: hover 中に setReplay でスタイル対が差し替わっても hover グローが落ちない (Issue #252 レビュー N1)', () => {
+    const scene = makeReplay(1)
+    const ints = r252(scene)
+    // 一時停止行にポインタを乗せる (50px の hover 対になる)。
+    ints.playPauseButton.text.emit(
+      'pointerover',
+      {} as FederatedPointerEvent
+    )
+    expect(ints.playPauseButton.text.style).toBe(
+      ints.playPauseButton.hoverStyle
+    )
+    expect(ints.playPauseButton.text.style.fontSize).toBe(50)
+
+    // hover したまま対戦の棋譜へ差し替え: 29px の hover 対が選ばれる
+    // (base 対に落ちてグローが消えない)。
+    scene.setReplay(
+      [stateWith(0), stateWith(0)],
+      [[stateWith(10), stateWith(20)]]
+    )
+    expect(ints.playPauseButton.baseStyle.fontSize).toBe(29)
+    expect(ints.playPauseButton.hoverStyle.fontSize).toBe(29)
+    expect(ints.playPauseButton.text.style).toBe(
+      ints.playPauseButton.hoverStyle
+    )
+    expect(ints.playPauseButton.text.style.fontSize).toBe(29)
+
+    // ポインタが離れれば新しい base 対 (29px) へ戻る。
+    ints.playPauseButton.text.emit('pointerout', {} as FederatedPointerEvent)
+    expect(ints.playPauseButton.text.style).toBe(ints.playPauseButton.baseStyle)
+    expect(ints.playPauseButton.text.style.fontSize).toBe(29)
+  })
 })

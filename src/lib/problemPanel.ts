@@ -153,9 +153,25 @@ export function problemPanelModeFor(
   return null
 }
 
+/**
+ * ゲームの現在のビューの向き (Issue #252 レビュー S1)。
+ *
+ * CSS の `@media (orientation: …)` はウィンドウだけを見て決まるため、
+ * ゲーム側のレイアウトモード (縦長ウィンドウ かつ portrait 対応
+ * シーンのときだけ portrait、対戦は常時 landscape) と食い違う
+ * 場合がある (正方形ウィンドウ、縦長ウィンドウでの対戦)。
+ * そのため向きは CSS ではなく、ゲームのレイアウト再計算
+ * (main.ts の refreshLayout) が決めたモードを本 API で受け取り、
+ * ルート要素の `problem-panel--view-portrait` /
+ * `problem-panel--view-landscape` クラスとして CSS へ渡す。
+ */
+export type ProblemPanelViewOrientation = 'portrait' | 'landscape'
+
 export interface ProblemPanel {
   /** 表示モードを設定する。 */
   setMode: (mode: ProblemPanelMode) => void
+  /** ゲームの現在のビューの向きを設定する (Issue #252 レビュー S1)。 */
+  setViewOrientation: (orientation: ProblemPanelViewOrientation) => void
   /** シード表示を現在の値へ更新する。 */
   refresh: () => void
 }
@@ -205,7 +221,11 @@ function selectOf(
 /** 問題パネルを生成して body へ取り付ける。 */
 export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   if (typeof document === 'undefined' || !document.body) {
-    return { setMode: () => undefined, refresh: () => undefined }
+    return {
+      setMode: () => undefined,
+      setViewOrientation: () => undefined,
+      refresh: () => undefined,
+    }
   }
   const root = el('div', 'problem-panel')
   root.hidden = true
@@ -348,6 +368,11 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   document.body.appendChild(root)
 
   let mode: ProblemPanelMode = null
+  // 向きの正本はゲームのレイアウトモード (Issue #252 レビュー S1)。
+  // main.ts の refreshLayout がシーン遷移とリサイズのたびに
+  // setViewOrientation で同期するため、クラスが古いまま残らない。
+  // 同期が来る前 (生成直後) は landscape を既定とする。
+  let viewOrientation: ProblemPanelViewOrientation = 'landscape'
   const apply = (): void => {
     root.hidden = mode === null
     // 右下配置は両モード共通 (Issue #224 で 'problem' モードも
@@ -355,6 +380,14 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     // 担う)。'game' モードは .problem-panel--game クラスで幅
     // キャップ等の上書きだけを受ける (Issue #209)。
     root.classList.toggle('problem-panel--game', mode === 'game')
+    root.classList.toggle(
+      'problem-panel--view-portrait',
+      viewOrientation === 'portrait'
+    )
+    root.classList.toggle(
+      'problem-panel--view-landscape',
+      viewOrientation === 'landscape'
+    )
     formBox.hidden = mode !== 'problem'
     pasteBox.hidden = mode !== 'problem'
     seedBox.hidden = mode !== 'game'
@@ -397,6 +430,10 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   return {
     setMode: next => {
       mode = next
+      apply()
+    },
+    setViewOrientation: next => {
+      viewOrientation = next
       apply()
     },
     refresh: apply,
