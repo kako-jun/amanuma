@@ -7,7 +7,7 @@
  *   ラベル固定・スラッシュ複合行の廃止・ニキシー管表示
  *   (`ResultInfoDisplay`)。詳細は同ファイルのヘッダ参照。
  * - 操作要素はタイトルメインメニューとそっくり (Issue #226 / #228):
- *   「もう一度」「タイトルへ」「棋譜 (YAML)」「リプレイ」はメイン段と
+ *   「もう一度」「タイトルへ」「棋譜」「リプレイ」はメイン段と
  *   同じ生成画像 (MENU スタイル) の行として 1 つの縦スタックに統一し、
  *   右下・右寄せ・メイン段と同じ表示高さ・行ピッチで並べる
  *   (枠・センタリング・横並びは持たない)。画像が読めない環境では
@@ -438,7 +438,7 @@ export class ResultScene extends Container {
           : kind === 'title'
             ? t('resultToTitle')
             : kind === 'yaml'
-              ? t('kifuYamlRow')
+              ? t('kifuRow')
               : t('replayRow')
       text = new Text({ text: label, style: resultClickableStyle })
       text.anchor.set(1, 0.5)
