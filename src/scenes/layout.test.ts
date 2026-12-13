@@ -2023,12 +2023,13 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     expect(land).toHaveLength(2)
     // 中心は関係式で固定する (レビュー修正 2、導出はレビュー修正 3 で
     // 数字インク基準に reformulate): ブロック右端 (= 中心 + 幅/2) が
-    // 対戦右端の上限に一致する (landscape: 中心 ±170、右端 +330)。
-    expect(land.map(b => b.centerX)).toEqual([-170, 170])
+    // 対戦右端の上限に一致する (landscape: 中心 ±169、右端 +329。
+    // Issue #244 のグリフ拡大で上限が 1px 下がった)。
+    expect(land.map(b => b.centerX)).toEqual([-169, 169])
     expect(land[1].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2).toBe(
       RESULT_INFO_VERSUS_MAX_RIGHT_X_PX
     )
-    expect(RESULT_INFO_VERSUS_MAX_RIGHT_X_PX).toBe(330)
+    expect(RESULT_INFO_VERSUS_MAX_RIGHT_X_PX).toBe(329)
     // アンカーの実測値そのものを固定する (レビュー修正 3): fix3
     // スクリーンショット (800×650、レイアウト座標 = 画素 x − 400、
     // 白コア閾値 200/240 で一致) の「度」塊開始は +327。旧値 +335 は
@@ -2037,22 +2038,28 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     expect(RESULT_ROW_TOP_INK_START_X_PX).toBe(327)
     // 拘束はブロック端ではなく数字インク端で立てる: 末尾グリフの
     // セル右端 = ブロック右端だが、フィラメントインクはグリフ原画
-    // (nixie-digit-*.png、96×144) の実測でセル幅の 63/96 までしか
-    // 届かない。セル幅はグリフ高さ × アスペクトから幾何で出す
-    // (定数同士の引き算だけでは誤実測を検出できないため)。
+    // (nixie-digit-*.png、96×144) の実測でセル幅の 70/96 までしか
+    // 届かない (Issue #244 で再実測: 最悪値は数字 4 の x = 69、
+    // 右端 = 70/96。旧値は 63/96)。セル幅はグリフ高さ × アスペクト
+    // から幾何で出す (定数同士の引き算だけでは誤実測を検出できない
+    // ため)。
     expect(RESULT_INFO_DIGIT_CELL_WIDTH_PX).toBe(
       RESULT_INFO_GLYPH_HEIGHT_PX * (96 / 144)
     )
     expect(RESULT_INFO_DIGIT_CELL_WIDTH_PX).toBe(20)
-    expect(RESULT_INFO_DIGIT_FILAMENT_END_RATIO).toBe(63 / 96)
-    // 最悪値の数字インク端: 右端 +330 のセル [310, 330] に対し
-    // 310 + 20×(63/96) = 323.125。「度」開始 +327 との間隔は
-    // 3.875px で、要求最小間隔 (3px) 以上・4px 未満であること
-    // (右端を 1px 右へずらすと最小間隔を割る = 上限として効く)。
-    expect(resultInfoDigitInkMaxEndXPx(RESULT_INFO_VERSUS_MAX_RIGHT_X_PX)).toBe(
-      323.125
+    expect(RESULT_INFO_DIGIT_FILAMENT_END_RATIO).toBe(70 / 96)
+    // 最悪値の数字インク端: 右端 +329 のセル [309, 329] に対し
+    // 309 + 20×(70/96) ≈ 323.583。「度」開始 +327 との間隔は
+    // 約 3.417px (= 327 − (329 − 20 + 20×(70/96))) で、要求最小
+    // 間隔 (3px) 以上・4px 未満であること (右端を 1px 右へずらすと
+    // 最小間隔を割る = 上限として効く)。
+    expect(
+      resultInfoDigitInkMaxEndXPx(RESULT_INFO_VERSUS_MAX_RIGHT_X_PX)
+    ).toBeCloseTo(323.5833333333333, 6)
+    expect(RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX).toBeCloseTo(
+      3.4166666666666856,
+      6
     )
-    expect(RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX).toBe(3.875)
     expect(RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX).toBeGreaterThanOrEqual(
       RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX
     )
@@ -2069,6 +2076,9 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     // 中央の間隔: P2 のラベル左端 (= 中心 − 幅/2) − P1 の数字右端
     // (= −中心 + 幅/2) = 2×中心 − 幅 が CENTER_GAP を確保する
     // (中心をこれ以上小さくすると中央で数字とラベルが重なる)。
+    // Issue #244 で中心が ±170 → ±169 になったため、中央間隔は
+    // 20px → 18px (重なりは無く、正の間隔は保たれる)。
+    expect(RESULT_INFO_VERSUS_CENTER_GAP_PX).toBe(18)
     expect(
       land[1].centerX -
         RESULT_INFO_BLOCK_WIDTH_PX / 2 -
@@ -2120,7 +2130,7 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     )
     // 中心は mode 由来: landscape は数字インククリアランス上限、portrait は
     // ビュー幅に収まる上限で決まる。
-    expect(a.map(x => x.centerX)).toEqual([-170, 170])
+    expect(a.map(x => x.centerX)).toEqual([-169, 169])
     expect(b.map(x => x.centerX)).toEqual([-50, 50])
     // シングルは mode によらず中央 1 ブロックで、幾何は scoreY のみ。
     const c = resultInfoLayout({ mode: 'landscape', scoreY: 0 }, 1)
