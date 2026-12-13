@@ -1894,6 +1894,32 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     expect(internals(s).actionRows.map(b => b.node.y)).toEqual([267])
   })
 
+  it('M272-R-01: en でも全操作行 (n=3) の右端は landscape 392 / portrait 202 でフォールバック文字 anchor.x=1 (Issue #272 独立検証で追加: 従来 EN は landscape・n=1 のみ固定だった)', () => {
+    const s = buildEn({
+      kind: 'gameover',
+      onKifuYaml: () => {},
+      onReplay: () => {},
+    })
+    const ints = internals(s)
+    const allRows = [...ints.actionRows, ...ints.kifuRows]
+    expect(allRows.map(r => r.text?.text)).toEqual([
+      'RETRY',
+      'KIFU',
+      'REPLAY',
+    ])
+    for (const r of allRows) {
+      expect(r.node.x).toBe(392)
+      expect(r.text?.anchor.x).toBe(1)
+    }
+    expect(allRows.map(r => r.node.y)).toEqual([147, 207, 267])
+    s.applyLayout('portrait')
+    for (const r of allRows) {
+      expect(r.node.x).toBe(202)
+      expect(r.text?.anchor.x).toBe(1)
+    }
+    expect(allRows.map(r => r.node.y)).toEqual([187, 249, 311])
+  })
+
   it('T203-R-03: en でも情報ブロックは [TIME, SCORE, MOVES] の分離行で、ラベルは英語のまま (Issue #228)', () => {
     const s = buildEn({ kind: 'gameover', score: 1234, moves: 7 })
     expect(s.info.getRowStrings()).toEqual([['', '001234', '007']])

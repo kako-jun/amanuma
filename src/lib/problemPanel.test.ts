@@ -328,7 +328,11 @@ describe('problemPanel のボタン CSS (Issue #198)', () => {
 
   it('M272-CSS-01 [S]: フォームモードのボタンは align-self: flex-end でセクション右端に寄る (Issue #272: 既定 stretch + 中央揃えでインク右端がパネル右端から引っ込んでいた)', () => {
     const block = cssBlock('.problem-panel__button')
-    expect(block).toContain('align-self: flex-end')
+    // 独立検証での強化: セミコロン付きの宣言そのものを要求する。
+    // セミコロン無しではブロック内の説明コメント中の
+    // 「align-self: flex-end で…」という文言にも一致してしまい、
+    // 宣言を削除しても落ちないピンになっていた。
+    expect(block).toContain('align-self: flex-end;')
   })
 })
 
