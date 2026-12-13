@@ -29,8 +29,8 @@
   は Issue #235 で戻りナビゲーション級 (左上・BackButton の実行時
   テキスト) へ移ったため、リザルト行のアートワークには含めない。
 - リザルト見出し `result-heading-{ja,en}-{gameover,cleared,win,lose}.png`
-  (Issue #208): 状態見出し (ゲームオーバー / クリア! / あなたの勝ち /
-  あなたの負け、英語は GAME OVER / CLEAR! / YOU WIN / YOU LOSE) は
+  (Issue #208): 状態見出し (ゲームオーバー / クリア / あなたの勝ち /
+  あなたの負け、英語は GAME OVER / CLEAR / YOU WIN / YOU LOSE) は
   ボタンと誤認されないよう実行時 Text ではなく画像アートで出す。
   ロゴと同じ LED ドットマトリクス方式と #194 の仕上げ (黒い
   ドロップシャドウ + 強いグロー + 四周の余白) をそのまま流用するが、
@@ -136,7 +136,7 @@ HEADING_PADDING_PX = LOGO_PADDING_PX
 # 日本語の文言は ResultScene の見出し文言 (i18n 辞書) と一致させること。
 HEADING_ITEMS: list[tuple[str, str, str]] = [
     ("gameover", "ゲームオーバー", "GAME OVER"),
-    ("cleared", "クリア!", "CLEAR!"),
+    ("cleared", "クリア", "CLEAR"),
     ("win", "あなたの勝ち", "YOU WIN"),
     ("lose", "あなたの負け", "YOU LOSE"),
 ]

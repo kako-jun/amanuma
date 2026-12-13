@@ -164,9 +164,9 @@ describe('ResultScene の経過時間表示 (TD108-TIME-05, Issue #108)', () => 
 
   // Issue #228: 時間/スコア/手数は統合情報ブロック (ResultInfoDisplay) が
   // TIME / SCORE / MOVES の 3 行で持ち、値は getRowStrings() で読む。
-  it('TA-02 (旧 TD108-TIME-05a): timeAttack は見出し「クリア!」と情報ブロックの TIME 行 1:01.001 を出す', () => {
+  it('TA-02 (旧 TD108-TIME-05a): timeAttack は見出し「クリア」と情報ブロックの TIME 行 1:01.001 を出す', () => {
     const s = build({ kind: 'timeAttack', elapsedMs: 61001 })
-    expect(internals(s).headline.text).toBe('クリア!')
+    expect(internals(s).headline.text).toBe('クリア')
     expect(internals(s).headline.text).not.toBe('777達成!')
     expect(s.info.getRowStrings()).toEqual([['1:01.001', '', '']])
   })
@@ -686,7 +686,7 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
 
   it('TC-97-R-12: headline の文言は kind ごとに固定される', () => {
     const cases: [ResultKind, string][] = [
-      ['cleared', 'クリア!'],
+      ['cleared', 'クリア'],
       ['gameover', 'ゲームオーバー'],
       ['win', 'あなたの勝ち'],
       ['lose', 'あなたの負け'],
@@ -1257,11 +1257,11 @@ describe('ResultScene 見出しフォールバック (T208-F01, Issue #208)', ()
 
   it('T208-F01: 全 kind (timeAttack 含む) で見出しは Text で、旧文言・fontSize 48・fontWeight 700・fill UI_TEXT_PRIMARY・anchor (0.5, 0.5)', () => {
     const cases: [ResultKind, string][] = [
-      ['cleared', 'クリア!'],
+      ['cleared', 'クリア'],
       ['gameover', 'ゲームオーバー'],
       ['win', 'あなたの勝ち'],
       ['lose', 'あなたの負け'],
-      ['timeAttack', 'クリア!'],
+      ['timeAttack', 'クリア'],
     ]
     for (const [kind, expected] of cases) {
       const s = new ResultScene({
@@ -1872,8 +1872,8 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
 
   it('T203-R-01: en では見出しが kind ごとに英語になる', () => {
     const cases: [ResultKind, string][] = [
-      ['cleared', 'CLEAR!'],
-      ['timeAttack', 'CLEAR!'],
+      ['cleared', 'CLEAR'],
+      ['timeAttack', 'CLEAR'],
       ['gameover', 'GAME OVER'],
       ['win', 'YOU WIN'],
       ['lose', 'YOU LOSE'],
@@ -1931,11 +1931,11 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
       onTitle: () => {},
     })
     scenes.push(ja)
-    expect(internals(ja).headline.text).toBe('クリア!')
+    expect(internals(ja).headline.text).toBe('クリア')
 
     setLanguage('en')
     // 既存の個体は構築時の言語のまま (ライブ切替はしない設計)。
-    expect(internals(ja).headline.text).toBe('クリア!')
+    expect(internals(ja).headline.text).toBe('クリア')
     expect(internals(ja).actionRows.map(b => b.text?.text)).toEqual([
       'もう一度',
     ])
@@ -1949,7 +1949,7 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
       onTitle: () => {},
     })
     scenes.push(en)
-    expect(internals(en).headline.text).toBe('CLEAR!')
+    expect(internals(en).headline.text).toBe('CLEAR')
   })
 })
 
