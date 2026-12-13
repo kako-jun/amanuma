@@ -155,9 +155,9 @@ describe('PWA 静的ガード (Issue #196)', () => {
     expect(register![0]).toContain("scope: '/'")
   })
 
-  it("T196-09: sw.js の CACHE_NAME プレースホルダ 'amanuma-__BUILD_DATE__' はちょうど 1 回現れる", () => {
+  it("T196-09: sw.js の CACHE_NAME プレースホルダ 'amanuma-__BUILD_STAMP__' はちょうど 1 回現れる", () => {
     expect(
-      sw.match(/CACHE_NAME = 'amanuma-__BUILD_DATE__'/g)
+      sw.match(/CACHE_NAME = 'amanuma-__BUILD_STAMP__'/g)
     ).toHaveLength(1)
   })
 
@@ -172,14 +172,14 @@ describe('PWA 静的ガード (Issue #196)', () => {
     }
   })
 
-  it('T196-11: package.json の build は vite build の後に dist/sw.js の __BUILD_DATE__ を置換する', () => {
+  it('T196-11: package.json の build は vite build の後に dist/sw.js の __BUILD_STAMP__ を置換する', () => {
     const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as {
       scripts: { build: string }
     }
     const build = pkg.scripts.build
     expect(build).toContain('dist/sw.js')
-    expect(build).toContain('__BUILD_DATE__')
-    expect(build).toMatch(/replace\('__BUILD_DATE__'/)
+    expect(build).toContain('__BUILD_STAMP__')
+    expect(build).toMatch(/replace\('__BUILD_STAMP__'/)
     expect(build.indexOf('vite build')).toBeGreaterThanOrEqual(0)
     expect(build.indexOf('vite build')).toBeLessThan(
       build.indexOf('dist/sw.js')
