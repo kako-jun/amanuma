@@ -1004,6 +1004,14 @@ export class NixieScoreDisplay extends Container {
           : this.layout.width - this.layout.padX - this.timeRow.width
     }
     if (this.fallbackTime) {
+      // フォールバック (アートワーク読み込み失敗時のエラーパス) では
+      // Pixi Text への text 代入のたびにキャンバスが再ラスタライズ
+      // され、ミリ秒精度の時間文字列は毎フレーム近く変わるため
+      // 再ラスタライズも毎フレーム近く起きる (Issue #236 以前は
+      // 秒単位でしか変わらなかった)。対象は単一の小さい Text 1 個
+      // だけなので、このコストは許容する。通常のアートワーク経路は
+      // 事前レンダリング済みグリフテクスチャの再配置のみで、
+      // テクスチャの再生成は一切起きない。
       this.fallbackTime.text = this.timeString
     }
     this.refreshSmallSheen()

@@ -131,7 +131,7 @@ describe('NixieScoreDisplay (Issue #109)', () => {
     vi.restoreAllMocks()
   })
 
-  it('NXD-01: テクスチャ未読み込みでは fallback で、初期表示は SCORE: 0 / 00:00 / 差分なし', () => {
+  it('NXD-01: テクスチャ未読み込みでは fallback で、初期表示は SCORE: 0 / 0:00.000 / 差分なし', () => {
     display = new NixieScoreDisplay({ mode: 'full', scale: 1 })
     expect(display.renderMode).toBe('fallback')
     expect(internals(display).fallbackScore?.text).toBe('SCORE: 0')
