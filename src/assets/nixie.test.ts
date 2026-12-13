@@ -146,6 +146,105 @@ describe('nixie アートワーク (Issue #109)', () => {
   })
 })
 
+/**
+ * loadOrNull のリトライ + 警告 (Issue #269、nixie)。
+ *
+ * plates.test.ts の T269-B1/B2 と対になる固定: nixie.ts の loadOrNull も
+ * plates.ts と同じ流儀 (失敗時 1 回リトライ + 最終失敗時は URL 入りの
+ * console.warn をちょうど 1 回) で書かれているため、数字 3 のグリフを
+ * 対象に同じ観点を固定する。他のグリフは常時成功させる。
+ */
+describe('loadOrNull のリトライと警告 (Issue #269, nixie)', () => {
+  /**
+   * nixie を読み直し、数字 3 の Assets.load 挙動だけを差し替える。
+   * 他のグリフは常時成功させる (getter の帰属には影響しない)。
+   * 数字 3 への呼び出し回数と、最初に渡された URL を返す。
+   */
+  async function loadWithDigit3Behaviour(
+    digit3Load: (attempt: number, fake: Texture) => Promise<unknown>
+  ) {
+    vi.resetModules()
+    const fake = { width: 96, height: 144 } as unknown as Texture
+    let attempts = 0
+    let digit3Url: string | null = null
+    vi.doMock('pixi.js', () => ({
+      Assets: {
+        load: vi.fn((url: string) => {
+          const u = String(url)
+          if (u.includes('nixie-digit-3')) {
+            attempts += 1
+            digit3Url ??= u
+            return digit3Load(attempts, fake)
+          }
+          return Promise.resolve(fake)
+        }),
+      },
+      Texture: {
+        from: vi.fn(() => ({ source: { wrapMode: '' } })),
+      },
+    }))
+    try {
+      const mod = await import('./nixie')
+      await expect(mod.loadNixieTextures()).resolves.toBeUndefined()
+      return {
+        mod,
+        fake,
+        attempts: () => attempts,
+        digit3Url: () => digit3Url,
+      }
+    } finally {
+      vi.doUnmock('pixi.js')
+    }
+  }
+
+  it('T269-N1 (plates T269-B1 相当): 1 回失敗 → リトライ成功ではテクスチャが返り、数字 3 について warn は呼ばれない', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const loaded = await loadWithDigit3Behaviour((attempt, fake) =>
+        attempt === 1
+          ? Promise.reject(new Error('transient 404'))
+          : Promise.resolve(fake)
+      )
+      // ちょうど 2 回試行され、2 回目の成功がそのまま生きる。
+      expect(loaded.attempts()).toBe(2)
+      expect(loaded.mod.getNixieDigitTextures()[3]).toBe(loaded.fake)
+      // 成功したアセットについては最終失敗の warn を残さない
+      // (他グリフも全点成功のため、warn は一切呼ばれない)。
+      expect(warnSpy).not.toHaveBeenCalled()
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('T269-N2 (plates T269-B2 相当): 2 回失敗では null が返り、URL を含む console.warn がちょうど 1 回呼ばれる', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const loaded = await loadWithDigit3Behaviour(() =>
+        Promise.reject(new Error('persistent 404'))
+      )
+      // 初回 + リトライ 1 回の計 2 回で打ち切り、それ以上は試行しない。
+      expect(loaded.attempts()).toBe(2)
+      expect(loaded.mod.getNixieDigitTextures()[3]).toBeNull()
+      // 失敗した数字 3 以外は成功したテクスチャが生きる。
+      loaded.mod.getNixieDigitTextures().forEach((t, i) => {
+        if (i !== 3) expect(t).toBe(loaded.fake)
+      })
+      // 最終失敗の warn は数字 3 についてちょうど 1 回で、実際に
+      // Assets.load へ渡された URL をそのまま含む。
+      const digit3Warns = warnSpy.mock.calls.filter(call =>
+        String(call[0]).includes('nixie-digit-3')
+      )
+      expect(digit3Warns).toHaveLength(1)
+      expect(digit3Warns[0][0]).toBe(
+        `[nixie] failed to load texture after retry: ${loaded.digit3Url()}`
+      )
+      expect(String(digit3Warns[0][0])).toContain(loaded.digit3Url())
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+})
+
 // --- 実 PNG のデコード (Issue #188) ----------------------------------
 // 依存を追加せず、IDAT チャンクを連結して zlib で展開し、行フィルタ
 // (0–4) を戻す最小限のデコーダ。対象はこのリポジトリのアセット

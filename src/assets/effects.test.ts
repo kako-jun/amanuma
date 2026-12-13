@@ -168,3 +168,89 @@ describe('effect texture getters / loadEffectTextures (Issue #82)', () => {
     }
   })
 })
+
+/**
+ * loadOrNull のリトライ + 警告 (Issue #269、effects)。
+ *
+ * plates.test.ts の T269-B1/B2 と対になる固定: effects.ts の loadOrNull も
+ * plates.ts と同じ流儀 (失敗時 1 回リトライ + 最終失敗時は URL 入りの
+ * console.warn をちょうど 1 回) で書かれているため、FX-10 と同じ
+ * ハーネス (共有モックの差し替え + モジュール読み直し) で
+ * fx-crack-2 を対象に同じ観点を固定する。他のアセットは常時成功させる。
+ */
+describe('loadOrNull のリトライと警告 (Issue #269, effects)', () => {
+  /**
+   * effects を読み直し、fx-crack-2 の Assets.load 挙動だけを差し替える。
+   * crack-2 への呼び出し回数と、最初に渡された URL を返す。
+   */
+  async function loadWithCrack2Behaviour(
+    crack2Load: (attempt: number) => Promise<unknown>
+  ) {
+    vi.resetModules()
+    const pixi = await import('pixi.js')
+    const loadMock = pixi.Assets.load as unknown as ReturnType<typeof vi.fn>
+    let attempts = 0
+    let crack2Url: string | null = null
+    loadMock.mockImplementation((url: string) => {
+      const u = String(url)
+      if (u.includes('fx-crack-2')) {
+        attempts += 1
+        crack2Url ??= u
+        return crack2Load(attempts)
+      }
+      return Promise.resolve({ source: { url: u } })
+    })
+    const fresh = await import('./effects')
+    await expect(fresh.loadEffectTextures()).resolves.toBeUndefined()
+    return { fresh, attempts: () => attempts, crack2Url: () => crack2Url }
+  }
+
+  it('T269-E1 (plates T269-B1 相当): 1 回失敗 → リトライ成功ではテクスチャが返り、fx-crack-2 について warn は呼ばれない', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const crack2Tex = { source: { url: 'fx-crack-2' } }
+      const loaded = await loadWithCrack2Behaviour(attempt =>
+        attempt === 1
+          ? Promise.reject(new Error('transient 404'))
+          : Promise.resolve(crack2Tex)
+      )
+      // ちょうど 2 回試行され、2 回目の成功がそのまま生きる
+      // (CRACK_URLS の 2 番目 = fx-crack-2 のスロット)。
+      expect(loaded.attempts()).toBe(2)
+      expect(loaded.fresh.getCrackTextures()[1]).toBe(crack2Tex)
+      // 成功したアセットについては最終失敗の warn を残さない
+      // (他アセットも全点成功のため、warn は一切呼ばれない)。
+      expect(warnSpy).not.toHaveBeenCalled()
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('T269-E2 (plates T269-B2 相当): 2 回失敗では null が返り、URL を含む console.warn がちょうど 1 回呼ばれる', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const loaded = await loadWithCrack2Behaviour(() =>
+        Promise.reject(new Error('persistent 404'))
+      )
+      // 初回 + リトライ 1 回の計 2 回で打ち切り、それ以上は試行しない。
+      expect(loaded.attempts()).toBe(2)
+      const cracks = loaded.fresh.getCrackTextures()
+      expect(cracks[1]).toBeNull()
+      expect(cracks[0]).not.toBeNull()
+      expect(cracks[2]).not.toBeNull()
+      expect(cracks[3]).not.toBeNull()
+      // 最終失敗の warn は fx-crack-2 についてちょうど 1 回で、実際に
+      // Assets.load へ渡された URL をそのまま含む。
+      const crack2Warns = warnSpy.mock.calls.filter(call =>
+        String(call[0]).includes('fx-crack-2')
+      )
+      expect(crack2Warns).toHaveLength(1)
+      expect(crack2Warns[0][0]).toBe(
+        `[effects] failed to load texture after retry: ${loaded.crack2Url()}`
+      )
+      expect(String(crack2Warns[0][0])).toContain(loaded.crack2Url())
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+})

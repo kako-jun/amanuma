@@ -33,6 +33,15 @@
  * 間隔を広げた。数字 (digits / fallbackDigits) の位置は不変
  * (対戦の数字インク側クリアランスに右への余地が無いため。導出は
  * layout.ts の同定数のコメント参照)。
+ *
+ * Issue #271: 分が 3 桁になる TIME 行 ("100:00.000"、自然幅
+ * 337.0px) はブロック幅 320px を超えて破綻するため、基準行
+ * "99:59.999" (301.1px) を超える行だけを一様に縮小して収める
+ * (導出は layout.ts の `resultInfoRowFitScale`)。基準以下の行は
+ * スケール 1 で従来と完全に同一の配置になる。縮小時も右セル端は
+ * ブロック右端に固定し、行の垂直中心は行中心 y に保つ。
+ * フォールバック (テキスト) 経路は 22px テキストの右アンカーで、
+ * "100:00.000" でも約 120px とブロック幅に十分収まるため変更しない。
  */
 import { Container, Text } from 'pixi.js'
 import { UI_P1, UI_P2, UI_TEXT_PRIMARY } from '../constants/colors'
@@ -46,6 +55,7 @@ import {
   RESULT_INFO_GLYPH_HEIGHT_PX,
   RESULT_INFO_LABEL_LEFT_OFFSET_PX,
   resultInfoLayout,
+  resultInfoRowFitScale,
   type ResultLayout,
 } from './layout'
 import { NixieGlyphRow } from './NixieScoreDisplay'
@@ -99,6 +109,8 @@ interface PlacedElement {
   /** -1 = プレイヤーヘッダ、0..2 = TIME / SCORE / MOVES。 */
   row: number
   kind: 'header' | 'label' | 'digits' | 'fallbackDigits'
+  /** digits の表示文字列 (Issue #271 の行フィット導出に使う)。 */
+  text?: string
 }
 
 export class ResultInfoDisplay extends Container {
@@ -152,6 +164,7 @@ export class ResultInfoDisplay extends Container {
             player: p,
             row: i,
             kind: 'digits',
+            text: strings[i],
           })
           this.addChild(row.container)
         } else {
@@ -201,8 +214,19 @@ export class ResultInfoDisplay extends Container {
         el.obj.y = block.rowCenterYs[el.row]
       } else if (el.kind === 'digits') {
         const row = this.rows.find(r => r.container === el.obj)
+        // Issue #271: 基準行を超える行だけ一様に縮小する。自然幅は
+        // 描画済みの行幅ではなく純粋関数 `resultInfoRowFitScale`
+        // (文字列と設計高さからの導出) で決める — 配置の数値は
+        // すべて純粋導出側に置く本ブロックの流儀に従い、描画側の
+        // 実測幅に依存させない。スケール 1 のときは setText の
+        // キャッシュにより再配置は起きず、従来と同一になる。
+        const fit = resultInfoRowFitScale(el.text ?? '')
+        const glyphHeight = RESULT_INFO_GLYPH_HEIGHT_PX * fit
+        row?.setText(el.text ?? '', glyphHeight)
+        // 右セル端はブロック右端に固定し、垂直中心は行中心 y に保つ
+        // (縮小した分だけ上端を下げる)。
         el.obj.x = rightX - (row?.width ?? 0)
-        el.obj.y = block.rowCenterYs[el.row] - RESULT_INFO_GLYPH_HEIGHT_PX / 2
+        el.obj.y = block.rowCenterYs[el.row] - glyphHeight / 2
       } else {
         el.obj.x = rightX
         el.obj.y = block.rowCenterYs[el.row]
