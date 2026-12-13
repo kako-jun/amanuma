@@ -20,7 +20,9 @@
  *   専用のロゴ / メニュー画像 (title-logo.png / title-menu-*.png、
  *   生成は tools/make-title-assets.py) もここで読み込む。あわせて
  *   リザルト見出し画像 (result-heading-*.png、Issue #208、同じ
- *   生成スクリプトの出力) もここで読み込む。
+ *   生成スクリプトの出力) と、設定画面見出し画像
+ *   (settings-heading-*.png、Issue #257、同じ生成スクリプトの出力)
+ *   もここで読み込む。
  * - `title-room-wide.jpg`: タイトル画面の横長用背景プレート (Issue #111)。
  *   縦長プレートを横長ビューへ cover で切り出すと構図が大きく欠けるため、
  *   ビューの向き ({@link PlateOrientation}) で `title-room.jpg` (縦長) と
@@ -72,6 +74,8 @@ import resultHeadingEnGameoverUrl from './result-heading-en-gameover.png'
 import resultHeadingEnClearedUrl from './result-heading-en-cleared.png'
 import resultHeadingEnWinUrl from './result-heading-en-win.png'
 import resultHeadingEnLoseUrl from './result-heading-en-lose.png'
+import settingsHeadingJaUrl from './settings-heading-ja.png'
+import settingsHeadingEnUrl from './settings-heading-en.png'
 import type { Language } from '../lib/language'
 
 /**
@@ -302,6 +306,16 @@ const RESULT_HEADING_URLS: Record<
   },
 }
 
+/**
+ * 設定画面見出しの画像 (Issue #257)。リザルト見出しと同じ見出し系統
+ * (`tools/make-title-assets.py` の render_heading 出力) の画面見出し
+ * 専用アセットで、リザルト見出しとは別系統のファイル名にする。
+ */
+const SETTINGS_HEADING_URLS: Record<Language, string> = {
+  ja: settingsHeadingJaUrl,
+  en: settingsHeadingEnUrl,
+}
+
 const TITLE_MENU_URLS: Record<Language, Record<TitleMenuKind, string>> = {
   ja: {
     continue: titleMenuJaContinueUrl,
@@ -317,6 +331,15 @@ const TITLE_MENU_URLS: Record<Language, Record<TitleMenuKind, string>> = {
     problem: titleMenuEnProblemUrl,
     options: titleMenuEnOptionsUrl,
   },
+}
+
+/**
+ * 設定画面見出し画像 (Issue #257)。
+ * 言語で 1 点。未読み込み時は null
+ * (OptionsScene は Text 見出しへフォールバックする)。
+ */
+export function getSettingsHeadingTexture(lang: Language): Texture | null {
+  return settingsHeadingTextures[lang]
 }
 
 /**
@@ -375,6 +398,10 @@ const resultHeadingTextures: Record<
 > = {
   ja: { gameover: null, cleared: null, win: null, lose: null },
   en: { gameover: null, cleared: null, win: null, lose: null },
+}
+const settingsHeadingTextures: Record<Language, Texture | null> = {
+  ja: null,
+  en: null,
 }
 const setupStartTextures: Record<Language, Texture | null> = {
   ja: null,
@@ -615,7 +642,8 @@ function createFeatherTexture(): Texture | null {
  * ゲーム盤面プレート 2 点 (縦長・横長)、タイトル画面プレート 2 点
  * (縦長・横長)、タイトルロゴ、言語別メニュー画像 10 点 (2 言語 ×
  * 5 項目)、言語別リザルト見出し画像 8 点 (2 言語 × 4 種別、
- * Issue #208)。失敗しても例外を投げず、失敗した点だけ null のままにする。
+ * Issue #208)、言語別設定画面見出し画像 2 点 (Issue #257)。
+ * 失敗しても例外を投げず、失敗した点だけ null のままにする。
  * あわせてフェザーマスクと向き別屈折テクスチャも事前生成する。
  *
  * 読み込みはアセット単位で独立させる (Issue #64 should#2): 1 点の
@@ -689,6 +717,16 @@ export async function loadPlates(): Promise<void> {
       resultHeadingTextures[lang][kind] =
         headingTextures[langIndex * headingKinds.length + kindIndex]
     })
+  })
+  // 設定画面見出し画像 (Issue #257): リザルト見出しと同じ生成
+  // スクリプトの出力。こちらもアセット単位で独立に読み、失敗した点
+  // だけ null に落とす (OptionsScene は null の間は Text 見出しへ
+  // フォールバックする)。
+  const settingsHeadingLoaded = await Promise.all(
+    titleLangs.map(lang => loadOrNull(SETTINGS_HEADING_URLS[lang]))
+  )
+  titleLangs.forEach((lang, i) => {
+    settingsHeadingTextures[lang] = settingsHeadingLoaded[i]
   })
   // 選択段「はじめる」/ リザルト操作行の画像 (Issue #228): メイン段と
   // 同じ MENU スタイルの生成画像。こちらもアセット単位で独立に読む。

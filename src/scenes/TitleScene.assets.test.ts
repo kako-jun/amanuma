@@ -36,6 +36,10 @@ const h = vi.hoisted(() => ({
   startTex: null as Record<Lang, Texture> | null,
   start: null as Record<Lang, Texture> | null,
   startCalls: [] as string[],
+  /** 設定画面見出し画像のセンチネル (Issue #257、実寸 628×368 / 1368×308)。 */
+  settingsTex: null as Record<Lang, Texture> | null,
+  settings: null as Record<Lang, Texture> | null,
+  settingsCalls: [] as string[],
 }))
 
 vi.mock('../assets/plates', async importOriginal => {
@@ -69,6 +73,12 @@ vi.mock('../assets/plates', async importOriginal => {
     ja: mk(440, 200),
     en: mk(500, 200),
   }
+  const settingsTex: Record<Lang, Texture> = {
+    ja: mk(628, 368),
+    en: mk(1368, 308),
+  }
+  h.settingsTex = settingsTex
+  h.settings = settingsTex
   h.roomTex = roomTex
   h.wideTex = wideTex
   h.logoTex = logoTex
@@ -97,6 +107,10 @@ vi.mock('../assets/plates', async importOriginal => {
       h.startCalls.push(lang)
       return h.start ? h.start[lang] : null
     },
+    getSettingsHeadingTexture: (lang: Lang) => {
+      h.settingsCalls.push(lang)
+      return h.settings ? h.settings[lang] : null
+    },
     getBeakerTexture: () => {
       h.beakerCalls++
       return null
@@ -110,7 +124,7 @@ vi.mock('../assets/plates', async importOriginal => {
 
 import { TitleScene } from './TitleScene'
 import { OptionsScene } from './OptionsScene'
-import { coverScaleForView, titleLayout } from './layout'
+import { coverScaleForView } from './layout'
 
 interface EntryShape {
   action: string
@@ -146,6 +160,8 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     h.envCalls = 0
     h.start = h.startTex
     h.startCalls = []
+    h.settings = h.settingsTex
+    h.settingsCalls = []
   })
 
   afterEach(() => {
@@ -581,34 +597,34 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     }
   })
 
-  it('N228-T-A03: 設定画面の見出しは options 画像行になり、表示高さはタイトルメインメニューと同じ menuImageHeight で、言語切替でテクスチャが差し替わる (Issue #228)', () => {
+  it('T257-T-A03: 設定画面の見出しは専用の settings-heading 画像になり (Issue #228 の options 画像流用は廃止)、表示高さは ResultScene と同じ 64px で幅キャップ (landscape 720 / portrait 380) 内に収まり、言語切替でテクスチャが差し替わる (Issue #257)', () => {
     const options = new OptionsScene({ onBack: () => {} })
     scenes.push(options as unknown as TitleScene)
     const heading = (options as unknown as { heading: Sprite }).heading
     expect(heading).toBeInstanceOf(Sprite)
-    expect(heading.texture).toBe(h.menuTex!.ja.options)
-    // 表示高さはその向きの titleLayout().menuImageHeight と一致する。
-    const landscape = titleLayout(800, 650)
-    expect(heading.texture.height * heading.scale.y).toBeCloseTo(
-      landscape.menuImageHeight,
-      8
-    )
-    expect(landscape.menuImageHeight).toBe(88)
+    // メニュー画像 (options) ではなく専用見出しセンチネルが載る。
+    expect(heading.texture).toBe(h.settingsTex!.ja)
+    expect(heading.texture).not.toBe(h.menuTex!.ja.options)
+    expect(h.settingsCalls).toEqual(['ja'])
+    // landscape: scale = min(64/368, 720/628) = 64/368 → 表示高さ 64。
+    expect(heading.scale.x).toBeCloseTo(64 / 368, 12)
+    expect(heading.texture.height * heading.scale.y).toBeCloseTo(64, 8)
+    expect(heading.texture.width * heading.scale.x).toBeLessThan(720)
+    // portrait でも高さ基準が効き (幅 ≈109.2 < 380)、表示高さは 64 のまま。
     options.applyLayout(420, 740)
-    const portrait = titleLayout(420, 740)
-    expect(heading.texture.height * heading.scale.y).toBeCloseTo(
-      portrait.menuImageHeight,
-      8
-    )
-    expect(portrait.menuImageHeight).toBe(84)
-    // 言語切替 (refreshLocalizedLabels) で en の options 画像へ差し替わる。
+    expect(heading.scale.x).toBeCloseTo(64 / 368, 12)
+    expect(heading.texture.height * heading.scale.y).toBeCloseTo(64, 8)
+    expect(heading.texture.width * heading.scale.x).toBeLessThan(380)
+    // 言語切替 (refreshLocalizedLabels) で en の専用見出し画像へ差し替わる。
     options.applyLayout(800, 650)
     localStorage.setItem('amanuma:lang', 'en')
     ;(
       options as unknown as { refreshLocalizedLabels: () => void }
     ).refreshLocalizedLabels()
-    expect(heading.texture).toBe(h.menuTex!.en.options)
-    expect(heading.texture.height * heading.scale.y).toBeCloseTo(88, 8)
+    expect(heading.texture).toBe(h.settingsTex!.en)
+    expect(heading.texture).not.toBe(h.menuTex!.en.options)
+    expect(heading.texture.height * heading.scale.y).toBeCloseTo(64, 8)
+    expect(h.settingsCalls).toEqual(['ja', 'en'])
   })
 
   it('T111-C7: 縦長プレート欠落時は縦長レイアウトでも横長プレートを横長寸法の cover で敷く (対称フォールバック)', () => {

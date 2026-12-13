@@ -37,6 +37,12 @@
   見出しはワードマークではないため縦潰しはせず、表示サイズ
   (高さ約 64px) でも判読できるようロゴより細かい格子で描く。
   言語ごとに 1 セット (日本語 4 点 / 英語 4 点)。
+- 画面見出し `settings-heading-{ja,en}.png` (Issue #257):
+  設定画面のタイトル「設定」/ "SETTINGS" も、リザルト見出しと
+  同じ見出し系統の画像アートで出すための専用アセット。
+  リザルト見出し (`result-heading-*`) とは別系統の画面見出しで
+  あることが分かるよう、ファイル名を分ける。描画は
+  `render_heading` をそのまま使う (日本語 1 点 / 英語 1 点)。
 
 フォント: このマシンに存在する
 `/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc`
@@ -139,6 +145,16 @@ HEADING_ITEMS: list[tuple[str, str, str]] = [
     ("cleared", "クリア", "CLEAR"),
     ("win", "あなたの勝ち", "YOU WIN"),
     ("lose", "あなたの負け", "YOU LOSE"),
+]
+
+# 設定画面見出し項目 (Issue #257): (言語, 表示文言)。
+# 画面タイトルもリザルト見出しと同じ見出し系統の画像アートで出す
+# ための専用アセットで、ファイル名は `settings-heading-{ja,en}.png`
+# (リザルト見出しの `result-heading-*` とは別系統)。
+# 日本語の文言は i18n 辞書の optionsTitle と一致させること。
+SETTINGS_HEADING_ITEMS: list[tuple[str, str]] = [
+    ("ja", "設定"),
+    ("en", "SETTINGS"),
 ]
 
 
@@ -249,9 +265,9 @@ def render_logo() -> Image.Image:
 
 
 def render_heading(text: str) -> Image.Image:
-    """リザルト見出し (Issue #208): ロゴと同じ LED ドットマトリクス
-    方式と #194 の仕上げ (シャドウ + 強いグロー) だが、縦潰しなし・
-    細かい格子で判読性を優先する。"""
+    """見出し (Issue #208、設定画面見出しは Issue #257): ロゴと同じ
+    LED ドットマトリクス方式と #194 の仕上げ (シャドウ + 強いグロー)
+    だが、縦潰しなし・細かい格子で判読性を優先する。"""
     dots = render_dot_matrix(
         text, HEADING_FONT_SIZE, 1.0, HEADING_CELL_PX, HEADING_DOT_RADIUS_PX
     )
@@ -312,6 +328,12 @@ def main(argv: list[str]) -> int:
             name = f"result-heading-{lang}-{suffix}.png"
             img.save(out_dir / name)
             print(f"{name}: {img.size[0]}x{img.size[1]} text={text}")
+
+    for lang, text in SETTINGS_HEADING_ITEMS:
+        img = render_heading(text)
+        name = f"settings-heading-{lang}.png"
+        img.save(out_dir / name)
+        print(f"{name}: {img.size[0]}x{img.size[1]} text={text}")
 
     for suffix, ja, en in SETUP_ITEMS:
         for lang, text in (("ja", ja), ("en", en)):

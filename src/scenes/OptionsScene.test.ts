@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   Graphics,
   Rectangle,
+  Sprite,
   Text,
   type FederatedPointerEvent,
 } from 'pixi.js'
@@ -35,6 +36,8 @@ import type { TextStyle } from 'pixi.js'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { SoundManager } from '../audio/SoundManager'
 import { getLanguage, setLanguage } from '../lib/language'
+import { getSettingsHeadingTexture } from '../assets/plates'
+import { UI_TEXT_PRIMARY } from '../constants/colors'
 
 // SoundManager.playSfx が `new Audio(...)` を作るため、jsdom の
 // HTMLAudioElement.play (未実装) を避ける最小モック (SoundManager.test.ts と同じ流儀)。
@@ -617,9 +620,39 @@ describe('OptionsScene', () => {
   // DT-1c: 全行のローカライズ (Issue #203)
   // --------------------------------------------------------------------
 
-  /** 見出し Text (internals 経由で取得する。文言検索には頼らない)。 */
+  /**
+   * 見出し (internals 経由で取得する。文言検索には頼らない)。
+   *
+   * Issue #257 以降、見出しの主経路は専用アセット
+   * (settings-heading-{ja,en}.png) の Sprite で、テクスチャが無い
+   * 場合のみプレーンテキストへフォールバックする (メニュー画像の
+   * 流用は廃止)。本ファイルは plates の実モジュールを使い
+   * loadPlates を呼ばないため、getSettingsHeadingTexture は両言語とも
+   * null を返し、見出しは常に Text フォールバックになる — その前提と
+   * フォールバック側の文言・スタイルをここで固定する。Sprite 主経路
+   * (テクスチャ差し替え・言語切替・64px + 幅キャップのスケール) は
+   * plates をモックする OptionsScene.assets.test.ts が固定する。
+   */
   const headingOf = (scene: OptionsScene): Text =>
     (scene as unknown as { heading: Text }).heading
+
+  it('TC-257-O-01: 本ファイルの環境では設定見出しテクスチャは両言語とも null で、見出しは Sprite でなく Text フォールバック (fontSize 15・fontWeight 600・letterSpacing 14・fill UI_TEXT_PRIMARY・alpha 0.78・anchor (0.5, 0.5)・x=7) になる (Issue #257)', () => {
+    expect(getSettingsHeadingTexture('ja')).toBeNull()
+    expect(getSettingsHeadingTexture('en')).toBeNull()
+    const { scene } = makeScene({ soundManager: new SoundManager() })
+    const heading = headingOf(scene)
+    expect(heading).toBeInstanceOf(Text)
+    expect(heading).not.toBeInstanceOf(Sprite)
+    expect(heading.text).toBe('設定')
+    expect(heading.style.fontSize).toBe(15)
+    expect(heading.style.fontWeight).toBe('600')
+    expect(heading.style.letterSpacing).toBe(14)
+    expect(heading.style.fill).toBe(UI_TEXT_PRIMARY)
+    expect(heading.alpha).toBe(0.78)
+    expect(heading.anchor.x).toBe(0.5)
+    expect(heading.anchor.y).toBe(0.5)
+    expect(heading.x).toBe(7)
+  })
 
   it('TC-203-O-01: 保存済み en で生成すると見出し・サウンド行・もどる行が英語になり、ミュート時は SOUND: OFF (Issue #203)', () => {
     localStorage.setItem('amanuma:lang', 'en')
@@ -635,7 +668,7 @@ describe('OptionsScene', () => {
     expect(soundRow(muted.scene).text).toBe('SOUND: OFF')
   })
 
-  it('TC-203-O-02: ja で生成した後に外部 setLanguage で見出し・サウンド行・もどる行が切り替わり、ja へ戻る (Issue #203)', () => {
+  it('TC-203-O-02: ja で生成した後に外部 setLanguage で見出し (Text フォールバックの文言)・サウンド行・もどる行が切り替わり、ja へ戻る (Issue #203 / #257)', () => {
     const { scene } = makeScene({ soundManager: new SoundManager() })
     expect(headingOf(scene).text).toBe('設定')
     expect(soundRow(scene).text).toBe('サウンド：ON')
@@ -1032,7 +1065,7 @@ describe('OptionsScene', () => {
 
   describe('applyLayout (Issue #85)', () => {
     interface OptInternals {
-      heading: Text
+      heading: Sprite | Text
       soundRow: {
         text: Text
         centerY: number
@@ -1054,6 +1087,9 @@ describe('OptionsScene', () => {
     const internals = (s: OptionsScene): OptInternals =>
       s as unknown as OptInternals
 
+    // 本ファイルでは見出しは Text フォールバック (TC-257-O-01 の前提)
+    // なので、文言「設定」の Text として引ける。Sprite 主経路での
+    // 見出し y は OptionsScene.assets.test.ts が固定する。
     function headingText(scene: OptionsScene): Text {
       const t = scene.children.find(c => c instanceof Text && c.text === '設定')
       if (!t) throw new Error('見出し「設定」が見つからない')
