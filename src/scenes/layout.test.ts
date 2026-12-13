@@ -54,7 +54,12 @@ import {
   RESULT_INFO_BLOCK_WIDTH_PX,
   RESULT_INFO_GLYPH_HEIGHT_PX,
   RESULT_INFO_HEADER_HEIGHT_PX,
+  RESULT_INFO_LABEL_INK_GAP_AT_REFERENCE_PX,
+  RESULT_INFO_LABEL_INK_RIGHT_END_OFFSET_PX,
+  RESULT_INFO_ROW_FIT_REFERENCE_TEXT,
+  RESULT_INFO_ROW_FIT_REFERENCE_WIDTH_PX,
   RESULT_INFO_ROW_PITCH_PX,
+  resultInfoRowFitScale,
   RESULT_INFO_DIGIT_CELL_WIDTH_PX,
   RESULT_INFO_DIGIT_FILAMENT_END_RATIO,
   RESULT_INFO_VERSUS_CENTER_GAP_PX,
@@ -84,6 +89,8 @@ import {
 import { LABEL_X } from './BackButton'
 import {
   NIXIE_SMALL_GLYPH_HEIGHT_PX,
+  nixieRowLeadingInkInsetPx,
+  nixieRowTextWidthPx,
   nixieUnitLayout,
 } from '../game/scoreDisplay'
 import { SceneManager } from './SceneManager'
@@ -2162,5 +2169,131 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     expect(
       resultInfoLayout({ mode: 'portrait', scoreY: 0 }, 1)
     ).toEqual(c)
+  })
+})
+
+describe('layout: resultInfoRowFitScale の行フィット (Issue #271)', () => {
+  const H = RESULT_INFO_GLYPH_HEIGHT_PX
+  // 基準行を等倍で置いたときの先頭インク開始位置 (ブロック左端基準)。
+  const referenceInkStartFromBlockLeft =
+    RESULT_INFO_BLOCK_WIDTH_PX -
+    RESULT_INFO_ROW_FIT_REFERENCE_WIDTH_PX +
+    nixieRowLeadingInkInsetPx(RESULT_INFO_ROW_FIT_REFERENCE_TEXT, H)
+  // 文字列 text をフィットした後の先頭インク開始位置 (ブロック左端基準)。
+  const fittedInkStartFromBlockLeft = (text: string): number => {
+    const scale = resultInfoRowFitScale(text)
+    return (
+      RESULT_INFO_BLOCK_WIDTH_PX -
+      nixieRowTextWidthPx(text, H) * scale +
+      nixieRowLeadingInkInsetPx(text, H) * scale
+    )
+  }
+
+  it('N271-L-01: 基準定数は導出値そのもの (基準行 "99:59.999" / 基準幅 301.12 / ラベルインク右端 +26 / 基準インク間隔 ≈2.21)', () => {
+    expect(RESULT_INFO_ROW_FIT_REFERENCE_TEXT).toBe('99:59.999')
+    expect(RESULT_INFO_ROW_FIT_REFERENCE_WIDTH_PX).toBeCloseTo(301.12, 10)
+    expect(RESULT_INFO_ROW_FIT_REFERENCE_WIDTH_PX).toBe(
+      nixieRowTextWidthPx('99:59.999', H)
+    )
+    expect(RESULT_INFO_LABEL_INK_RIGHT_END_OFFSET_PX).toBe(26)
+    expect(RESULT_INFO_LABEL_INK_GAP_AT_REFERENCE_PX).toBeCloseTo(
+      2.2133333333333334,
+      10
+    )
+    // 基準行の先頭インク開始はブロック左端 +28.2133 で、ラベルインク
+    // 右端 (+26) との間隔がちょうど基準間隔になる。
+    expect(referenceInkStartFromBlockLeft).toBeCloseTo(28.21333333333333, 10)
+    expect(
+      referenceInkStartFromBlockLeft -
+        RESULT_INFO_LABEL_INK_RIGHT_END_OFFSET_PX
+    ).toBeCloseTo(RESULT_INFO_LABEL_INK_GAP_AT_REFERENCE_PX, 10)
+  })
+
+  it('N271-L-02: 境界の恒等性 — 基準行とそれ以下の現実的な TIME / SCORE / MOVES 文字列はすべてスケールちょうど 1 (現行レイアウト不変)', () => {
+    // 基準行そのもの。
+    expect(resultInfoRowFitScale('99:59.999')).toBe(1)
+    // それより短い現実的な TIME (分 1 桁・ゼロ)。
+    for (const t of ['9:59.999', '0:00.000', '1:01.001', '61:01.001']) {
+      expect(resultInfoRowFitScale(t)).toBe(1)
+    }
+    // SCORE (6 桁 0 埋め、超過して 7 桁に伸びても基準幅以下)。
+    for (const t of ['999999', '000000', '1000000', '1234567']) {
+      expect(resultInfoRowFitScale(t)).toBe(1)
+    }
+    // MOVES (3 桁 0 埋め、上限形、超過 4 桁)。
+    for (const t of ['999', '007', '07/10', '1000', '1234']) {
+      expect(resultInfoRowFitScale(t)).toBe(1)
+    }
+    // 空行も 1。
+    expect(resultInfoRowFitScale('')).toBe(1)
+  })
+
+  it('N271-L-03: フィットケース "100:00.000" — スケール ≈0.89792 で幅はブロック幅以内に収まり、先頭インク開始は基準行以上 (ラベルインク間隔は基準を下回らない)', () => {
+    const text = '100:00.000'
+    // "100:00.000" と "999:59.999" はどちらも全幅グリフ 9 本 + ドットで
+    // セル幅は同一 (336.96)。372.8 は "1000:00.000" の幅。
+    expect(nixieRowTextWidthPx(text, H)).toBeCloseTo(336.96, 10)
+    const scale = resultInfoRowFitScale(text)
+    expect(scale).toBeLessThan(1)
+    expect(scale).toBeCloseTo(0.89791564, 6)
+    const fittedWidth = nixieRowTextWidthPx(text, H) * scale
+    expect(fittedWidth).toBeCloseTo(302.5617, 4)
+    expect(fittedWidth).toBeLessThanOrEqual(RESULT_INFO_BLOCK_WIDTH_PX)
+    // グリフ高さは 48 × スケール ≈ 43.1。
+    expect(H * scale).toBeCloseTo(43.09995, 4)
+    // 先頭インク開始 (ブロック右端 − フィット幅 + フィット後内余白) は
+    // 基準行を等倍で置いたとき以上であること。
+    const inkStart = fittedInkStartFromBlockLeft(text)
+    expect(inkStart).toBeGreaterThanOrEqual(referenceInkStartFromBlockLeft)
+    // 言い換え: フィット後のラベル–数字インク間隔は基準間隔を下回らない。
+    const gapAfterFit =
+      inkStart - RESULT_INFO_LABEL_INK_RIGHT_END_OFFSET_PX
+    expect(gapAfterFit).toBeGreaterThanOrEqual(
+      RESULT_INFO_LABEL_INK_GAP_AT_REFERENCE_PX
+    )
+    expect(gapAfterFit).toBeCloseTo(
+      RESULT_INFO_LABEL_INK_GAP_AT_REFERENCE_PX,
+      4
+    )
+  })
+
+  it('N271-L-04: 単調性 — "1000:00.000" (自然幅 372.8) もブロック幅以内で同じインク開始保証を満たし、長い文字列ほどスケールは下がり続け正のまま', () => {
+    const scale100 = resultInfoRowFitScale('100:00.000')
+    const text = '1000:00.000'
+    expect(nixieRowTextWidthPx(text, H)).toBeCloseTo(372.8, 10)
+    const scale = resultInfoRowFitScale(text)
+    expect(scale).toBeCloseTo(0.80872136, 6)
+    expect(scale).toBeLessThan(scale100)
+    expect(nixieRowTextWidthPx(text, H) * scale).toBeLessThanOrEqual(
+      RESULT_INFO_BLOCK_WIDTH_PX
+    )
+    expect(fittedInkStartFromBlockLeft(text)).toBeGreaterThanOrEqual(
+      referenceInkStartFromBlockLeft
+    )
+    // さらに長い文字列でもスケールは scale100 を上回らず、0 以下にも
+    // ならない (切り捨てではなく縮小で収める規則)。
+    for (const t of ['10000:00.000', '99999:59.999', '100000:00.000']) {
+      const s = resultInfoRowFitScale(t)
+      expect(s).toBeGreaterThan(0)
+      expect(s).toBeLessThanOrEqual(scale100)
+      expect(nixieRowTextWidthPx(t, H) * s).toBeLessThanOrEqual(
+        RESULT_INFO_BLOCK_WIDTH_PX
+      )
+      expect(fittedInkStartFromBlockLeft(t)).toBeGreaterThanOrEqual(
+        referenceInkStartFromBlockLeft
+      )
+    }
+    // 先頭が '9' の 3 桁分 ("999:59.999"、セル幅は "100:00.000" と同一
+    // 336.96) は先頭インク内余白が小さい分だけスケールがさらに小さい。
+    const scale999 = resultInfoRowFitScale('999:59.999')
+    expect(nixieRowTextWidthPx('999:59.999', H)).toBeCloseTo(336.96, 10)
+    expect(scale999).toBeCloseTo(0.89060719, 6)
+    expect(scale999).toBeLessThan(scale100)
+    expect(
+      nixieRowTextWidthPx('999:59.999', H) * scale999
+    ).toBeLessThanOrEqual(RESULT_INFO_BLOCK_WIDTH_PX)
+    expect(fittedInkStartFromBlockLeft('999:59.999')).toBeGreaterThanOrEqual(
+      referenceInkStartFromBlockLeft
+    )
   })
 })
