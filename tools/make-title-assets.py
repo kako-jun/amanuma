@@ -20,6 +20,15 @@
   太いゴシック体の白文字 + 柔らかいシアン白のグロー、背景は透明。
   言語ごとに 1 セット (日本語 5 点 / 英語 5 点)。`problem` は
   Issue #187 の問題開始行 (日本語「問題」/ 英語 "PROBLEM")。
+- リザルト見出し `result-heading-{ja,en}-{gameover,cleared,win,lose}.png`
+  (Issue #208): 状態見出し (ゲームオーバー / クリア! / あなたの勝ち /
+  あなたの負け、英語は GAME OVER / CLEAR! / YOU WIN / YOU LOSE) は
+  ボタンと誤認されないよう実行時 Text ではなく画像アートで出す。
+  ロゴと同じ LED ドットマトリクス方式と #194 の仕上げ (黒い
+  ドロップシャドウ + 強いグロー + 四周の余白) をそのまま流用するが、
+  見出しはワードマークではないため縦潰しはせず、表示サイズ
+  (高さ約 64px) でも判読できるようロゴより細かい格子で描く。
+  言語ごとに 1 セット (日本語 4 点 / 英語 4 点)。
 
 フォント: このマシンに存在する
 `/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc`
@@ -85,6 +94,25 @@ MENU_ITEMS: list[tuple[str, str, str]] = [
     ("options", "設定", "SETTINGS"),
 ]
 
+# リザルト見出し描画パラメータ (Issue #208)。ロゴと同じ LED
+# ドットマトリクス方式・同じ色 / グロー / シャドウ (LOGO_* 定数) を
+# 使うが、縦潰しなし・格子はロゴ (24px) より細かい 20px にして、
+# 表示高さ約 64px へ縮小してもドットが判読できる密度にする。
+# 余白はロゴと同じ幅を取り、シャドウ / ハローの逃げ場を揃える。
+HEADING_FONT_SIZE = 256
+HEADING_CELL_PX = 20
+HEADING_DOT_RADIUS_PX = 7
+HEADING_PADDING_PX = LOGO_PADDING_PX
+
+# リザルト見出し項目: (ファイル名サフィックス, 日本語, 英語)。
+# 日本語の文言は ResultScene の見出し文言 (i18n 辞書) と一致させること。
+HEADING_ITEMS: list[tuple[str, str, str]] = [
+    ("gameover", "ゲームオーバー", "GAME OVER"),
+    ("cleared", "クリア!", "CLEAR!"),
+    ("win", "あなたの勝ち", "YOU WIN"),
+    ("lose", "あなたの負け", "YOU LOSE"),
+]
+
 
 def load_font(size: int) -> ImageFont.FreeTypeFont:
     """指定フォントを読み込む。無ければ黙って代替せず失敗する。"""
@@ -93,29 +121,41 @@ def load_font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(FONT_PATH, size)
 
 
-def render_logo() -> Image.Image:
-    """LED ドットマトリクス風ロゴ (透明背景) を描く。"""
-    font = load_font(LOGO_FONT_SIZE)
+def render_dot_matrix(
+    text: str,
+    font_size: int,
+    squash_y: float,
+    cell_px: int,
+    dot_radius_px: int,
+) -> Image.Image:
+    """LED ドットマトリクス風文字のドット層だけを描く共通処理。
+
+    ロゴとリザルト見出しが共有する: グリフマスクを縦スケールし、
+    ドット格子へサンプリングして、セル平均輝度がしきい値を超えた
+    セルをドットとして点灯させる。仕上げ (シャドウ / グロー / 余白
+    付きキャンバスへの合成) は composite_dot_lettering が担う。
+    """
+    font = load_font(font_size)
     # グリフを単色マスクとして描く。
     probe = Image.new("L", (8, 8), 0)
     draw = ImageDraw.Draw(probe)
-    bbox = draw.textbbox((0, 0), LOGO_TEXT, font=font)
+    bbox = draw.textbbox((0, 0), text, font=font)
     text_w = bbox[2] - bbox[0]
     text_h = bbox[3] - bbox[1]
     glyph = Image.new("L", (text_w, text_h), 0)
     ImageDraw.Draw(glyph).text(
-        (-bbox[0], -bbox[1]), LOGO_TEXT, font=font, fill=255
+        (-bbox[0], -bbox[1]), text, font=font, fill=255
     )
-    # 縦に潰して「広く・低い」プロポーションにする。
-    squashed_h = max(1, round(text_h * LOGO_SQUASH_Y))
+    # 縦スケール (ロゴは「広く・低い」プロポーションのため潰す)。
+    squashed_h = max(1, round(text_h * squash_y))
     glyph = glyph.resize((text_w, squashed_h), Image.LANCZOS)
 
-    cols = glyph.size[0] // LOGO_CELL_PX
-    rows = glyph.size[1] // LOGO_CELL_PX
+    cols = glyph.size[0] // cell_px
+    rows = glyph.size[1] // cell_px
     if cols <= 0 or rows <= 0:
-        raise SystemExit("ロゴのドット格子が小さすぎる")
-    out_w = cols * LOGO_CELL_PX
-    out_h = rows * LOGO_CELL_PX
+        raise SystemExit("ドット格子が小さすぎる")
+    out_w = cols * cell_px
+    out_h = rows * cell_px
 
     # 点灯セルを決める: セル内の平均輝度がしきい値を超えたら点灯。
     small = glyph.resize((cols, rows), Image.BOX)
@@ -126,14 +166,23 @@ def render_logo() -> Image.Image:
     for row in range(rows):
         for col in range(cols):
             if px[col, row] > LOGO_LIT_THRESHOLD:
-                cx = col * LOGO_CELL_PX + LOGO_CELL_PX // 2
-                cy = row * LOGO_CELL_PX + LOGO_CELL_PX // 2
-                r = LOGO_DOT_RADIUS_PX
+                cx = col * cell_px + cell_px // 2
+                cy = row * cell_px + cell_px // 2
+                r = dot_radius_px
                 dd.ellipse([cx - r, cy - r, cx + r, cy + r], fill=LOGO_DOT_COLOR)
+    return dots
 
-    # キャンバス: ドットフィールド + 四周の余白 (シャドウ / ハローの
-    # 逃げ場)。ドットフィールドの原点は (pad, pad)。
-    pad = LOGO_PADDING_PX
+
+def composite_dot_lettering(dots: Image.Image, pad: int) -> Image.Image:
+    """ドット層を、黒いドロップシャドウ + 強いグローの上に合成する。
+
+    Issue #194 のロゴの仕上げそのもの: ドットフィールド + 四周の
+    余白 (シャドウ / ハローの逃げ場) のキャンバスに、最下層へ
+    ドット層のシルエットを黒くぼかして少し下へずらしたシャドウを
+    2 回、次にドット層をシアンで染めたぼかしのグローを 2 回重ね、
+    最後にドット層本体をフィールド原点 (pad, pad) へ重ねる。
+    """
+    out_w, out_h = dots.size
     canvas_size = (out_w + pad * 2, out_h + pad * 2)
     out = Image.new("RGBA", canvas_size, (0, 0, 0, 0))
 
@@ -161,6 +210,24 @@ def render_logo() -> Image.Image:
     # 本体: ドット層をフィールド原点へ重ねる。
     out.alpha_composite(dots, (pad, pad))
     return out
+
+
+def render_logo() -> Image.Image:
+    """LED ドットマトリクス風ロゴ (透明背景) を描く。"""
+    dots = render_dot_matrix(
+        LOGO_TEXT, LOGO_FONT_SIZE, LOGO_SQUASH_Y, LOGO_CELL_PX, LOGO_DOT_RADIUS_PX
+    )
+    return composite_dot_lettering(dots, LOGO_PADDING_PX)
+
+
+def render_heading(text: str) -> Image.Image:
+    """リザルト見出し (Issue #208): ロゴと同じ LED ドットマトリクス
+    方式と #194 の仕上げ (シャドウ + 強いグロー) だが、縦潰しなし・
+    細かい格子で判読性を優先する。"""
+    dots = render_dot_matrix(
+        text, HEADING_FONT_SIZE, 1.0, HEADING_CELL_PX, HEADING_DOT_RADIUS_PX
+    )
+    return composite_dot_lettering(dots, HEADING_PADDING_PX)
 
 
 def render_menu_text(text: str) -> Image.Image:
@@ -208,6 +275,13 @@ def main(argv: list[str]) -> int:
         for lang, text in (("ja", ja), ("en", en)):
             img = render_menu_text(text)
             name = f"title-menu-{lang}-{suffix}.png"
+            img.save(out_dir / name)
+            print(f"{name}: {img.size[0]}x{img.size[1]} text={text}")
+
+    for suffix, ja, en in HEADING_ITEMS:
+        for lang, text in (("ja", ja), ("en", en)):
+            img = render_heading(text)
+            name = f"result-heading-{lang}-{suffix}.png"
             img.save(out_dir / name)
             print(f"{name}: {img.size[0]}x{img.size[1]} text={text}")
     return 0

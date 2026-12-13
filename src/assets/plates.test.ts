@@ -1873,6 +1873,71 @@ describe('タイトル専用アセット (T112, Issue #112)', () => {
     expect(fresh.getTitleRoomTexture()).toBe(sentinelForFile('title-room.jpg'))
     expect(fresh.getTitleLogoTexture()).toBe(sentinelFor('title-logo'))
   })
+
+  // リザルト見出し画像 (T208, Issue #208): タイトル系と同じ
+  // loadFreshPlates ハーネスで、言語 × 種別 8 点の帰属と
+  // アセット単位フォールバックを固定する。
+  const HEADING_KINDS = ['gameover', 'cleared', 'win', 'lose'] as const
+
+  it('T208-P01: loadPlates 前は見出し getter が全 8 点 (言語 × 種別) null', async () => {
+    vi.resetModules()
+    const pixi = await import('pixi.js')
+    const loadMock = pixi.Assets.load as unknown as ReturnType<typeof vi.fn>
+    loadMock.mockImplementation((url: string) =>
+      Promise.resolve({ source: { wrapMode: '' }, url: String(url) })
+    )
+    const notLoaded = await import('./plates')
+    for (const lang of LANGS) {
+      for (const kind of HEADING_KINDS) {
+        expect(notLoaded.getResultHeadingTexture(lang, kind)).toBeNull()
+      }
+    }
+  })
+
+  it('T208-P02: 全アセット成功時、見出し getter はファイル名完全一致で担当センチネルを返し、8 点は全て別個体', async () => {
+    const { fresh, sentinelForFile } = await loadFreshPlates(() => false)
+    const sentinels = new Set<unknown>()
+    for (const lang of LANGS) {
+      for (const kind of HEADING_KINDS) {
+        const sentinel = sentinelForFile(`result-heading-${lang}-${kind}.png`)
+        expect(fresh.getResultHeadingTexture(lang, kind)).toBe(sentinel)
+        sentinels.add(sentinel)
+      }
+    }
+    expect(sentinels.size).toBe(8)
+  })
+
+  it('T208-P03: result-heading-en-lose だけ失敗すると (en, lose) だけ null で、他の見出し 7 点とロゴ / メニューは生きる', async () => {
+    const { fresh, sentinelFor, sentinelForFile } = await loadFreshPlates(
+      u => fileNameOf(u) === 'result-heading-en-lose.png'
+    )
+    expect(fresh.getResultHeadingTexture('en', 'lose')).toBeNull()
+    for (const lang of LANGS) {
+      for (const kind of HEADING_KINDS) {
+        if (lang === 'en' && kind === 'lose') continue
+        expect(fresh.getResultHeadingTexture(lang, kind)).toBe(
+          sentinelForFile(`result-heading-${lang}-${kind}.png`)
+        )
+      }
+    }
+    expect(fresh.getTitleLogoTexture()).toBe(sentinelFor('title-logo'))
+    for (const lang of LANGS) {
+      for (const kind of KINDS) {
+        expect(fresh.getTitleMenuTexture(lang, kind)).toBe(
+          sentinelFor(`title-menu-${lang}-${kind}`)
+        )
+      }
+    }
+  })
+
+  it('T208-P04: 全アセット失敗でも loadPlates は resolve し、見出し getter は全て null', async () => {
+    const { fresh } = await loadFreshPlates(() => true)
+    for (const lang of LANGS) {
+      for (const kind of HEADING_KINDS) {
+        expect(fresh.getResultHeadingTexture(lang, kind)).toBeNull()
+      }
+    }
+  })
 })
 
 /**
@@ -1986,6 +2051,28 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
       const { width, height } = pngDimensions(bytes)
       expect(width, file).toBeGreaterThan(0)
       expect(height, file).toBeGreaterThan(0)
+    }
+  })
+
+  it('T208-P05: リザルト見出し PNG 8 点が存在し、空でなく、IHDR 寸法が生成前提どおり (Issue #208)', () => {
+    // 寸法は tools/make-title-assets.py の出力実寸。見出しスプライトの
+    // スケーリング前提 (ResultScene.assets.test.ts のセンチネル寸法)
+    // でもあるため、無言の寸法変更を検出する。PNG シグネチャの検証は
+    // pngDimensions 内のアサーションが担う。
+    const expected: Record<string, { width: number; height: number }> = {
+      'result-heading-ja-gameover.png': { width: 1908, height: 368 },
+      'result-heading-ja-cleared.png': { width: 988, height: 348 },
+      'result-heading-ja-win.png': { width: 1648, height: 368 },
+      'result-heading-ja-lose.png': { width: 1648, height: 368 },
+      'result-heading-en-gameover.png': { width: 1588, height: 308 },
+      'result-heading-en-cleared.png': { width: 1028, height: 308 },
+      'result-heading-en-win.png': { width: 1228, height: 308 },
+      'result-heading-en-lose.png': { width: 1368, height: 308 },
+    }
+    for (const [file, dims] of Object.entries(expected)) {
+      const bytes = readFileSync(new URL(`./${file}`, import.meta.url))
+      expect(bytes.length, file).toBeGreaterThan(0)
+      expect(pngDimensions(bytes), file).toEqual(dims)
     }
   })
 })

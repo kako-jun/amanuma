@@ -21,13 +21,18 @@
  *   タイトルメニューと同じマージン基準、相対順序は不変)。
  *   見出し・スコア等の表示要素は動かさない。
  */
-import { Container, Graphics, Text } from 'pixi.js'
+import { Container, Graphics, Sprite, Text } from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_PRIMARY, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 import { clickableHoverTextStyle, clickableTextStyle } from './clickableStyle'
 import type { SoundManager } from '../audio/SoundManager'
 import { resultLayout, type LayoutMode, type ResultLayout } from './layout'
 import { formatElapsedMs } from '../game/mode'
+import {
+  getResultHeadingTexture,
+  type ResultHeadingKind,
+} from '../assets/plates'
+import { getLanguage } from '../lib/language'
 import { t } from '../lib/i18n'
 
 // 'cleared' は汎用のクリア結果 (GameStatus の 'cleared' と対)。
@@ -188,6 +193,31 @@ function headlineText(kind: ResultKind): string {
   }
 }
 
+/** ResultKind → 見出し画像の種別 (Issue #208)。'timeAttack' は汎用クリアと
+ * 同じ 'cleared' の画像を使う。 */
+function headlineKind(kind: ResultKind): ResultHeadingKind {
+  return kind === 'timeAttack' ? 'cleared' : kind
+}
+
+/**
+ * 見出し画像の表示高さ [px] (Issue #208)。
+ * 従来の Text 見出し (fontSize 48) と同等の存在感になるよう、画像全体
+ * (ドット文字 + グロー) の高さを 64 にする。実際のグリフ高は画像内で
+ * その約 8 割強を占めるため、字面は旧 48px 級に収まる。
+ */
+export const HEADLINE_DISPLAY_HEIGHT_PX = 64
+
+/**
+ * 見出し画像の表示幅の上限 [px] (Issue #208)。長い見出し
+ * (ゲームオーバー等) がフレーム幅を超えないよう、モード別の
+ * ビュー幅から内側マージンを引いた値を上限とし、高さ基準の
+ * スケールと小さい方を採る。
+ */
+const HEADLINE_MAX_WIDTH_PX: Record<LayoutMode, number> = {
+  landscape: 720,
+  portrait: 380,
+}
+
 export class ResultScene extends Container {
   private readonly opts: ResultSceneOptions
   private readonly buttons: ButtonAction[] = []
@@ -206,7 +236,12 @@ export class ResultScene extends Container {
   private layout: ResultLayout = resultLayout('landscape')
   /** 現在適用中のレイアウトモード (棋譜行の後付け再配置で使う)。 */
   private layoutMode: LayoutMode = 'landscape'
-  private readonly headline: Text
+  /**
+   * 見出し (Issue #208): 原則は生成画像の Sprite。テクスチャが
+   * 未読み込み / 読み込み失敗 / テスト環境の場合は従来の Text に
+   * フォールバックし、見出しが消えることはない。
+   */
+  private readonly headline: Sprite | Text
   private readonly scoreText: Text | null = null
   /** 棋譜アクション行 (Issue #168)。コールバックが無い場合は空。 */
   private readonly kifuRows: KifuRow[] = []
@@ -244,22 +279,42 @@ export class ResultScene extends Container {
     // backdrop は main.ts の refreshLayout() がビュー寸法へ cover し直す
     // ため、縦フレーム (420×740) でもフレーム全体を覆う。
 
-    // 見出し。
-    const headline = new Text({
-      text: headlineText(opts.kind),
-      style: {
-        fontFamily: 'Inter, system-ui, sans-serif',
-        fontSize: 48,
-        fontWeight: '700',
-        fill: UI_TEXT_PRIMARY,
-        align: 'center',
-      },
-    })
-    headline.anchor.set(0.5)
-    headline.x = 0
-    headline.y = layout.headlineY
-    this.headline = headline
-    this.addChild(headline)
+    // 見出し (Issue #208): 状態見出しはボタンと誤認されないよう、
+    // タイトル文字と同じ系統の生成画像 (LED ドットマトリクス) で出す。
+    // スプライトは非インタラクティブ: Pixi の既定の振る舞いである
+    // 'passive' (自身はイベントを出さず、自身へのヒットテストも
+    // 行われない) を明示して固定し、リスナーも付けない。子を持たない
+    // leaf なので、結果として一切のポインタ対象にならない。
+    // テクスチャが無い場合だけ従来の Text 見出しに倒す。
+    const headingTexture = getResultHeadingTexture(
+      getLanguage(),
+      headlineKind(opts.kind)
+    )
+    if (headingTexture) {
+      const sprite = new Sprite(headingTexture)
+      sprite.eventMode = 'passive'
+      sprite.anchor.set(0.5)
+      sprite.x = 0
+      sprite.y = layout.headlineY
+      this.headline = sprite
+      this.addChild(sprite)
+    } else {
+      const headline = new Text({
+        text: headlineText(opts.kind),
+        style: {
+          fontFamily: 'Inter, system-ui, sans-serif',
+          fontSize: 48,
+          fontWeight: '700',
+          fill: UI_TEXT_PRIMARY,
+          align: 'center',
+        },
+      })
+      headline.anchor.set(0.5)
+      headline.x = 0
+      headline.y = layout.headlineY
+      this.headline = headline
+      this.addChild(headline)
+    }
 
     // スコア / 経過時間 (任意)。表示文はモードで決まる: タイムアタックは
     // 経過時間、それ以外はスコア (Issue #108、elapsedMs 優先の従来規則を
@@ -426,6 +481,18 @@ export class ResultScene extends Container {
     this.layout = layout
 
     this.headline.y = layout.headlineY
+    if (this.headline instanceof Sprite) {
+      // 見出し画像 (Issue #208): 表示高さを HEADLINE_DISPLAY_HEIGHT_PX に
+      // 揃えつつ、モード別の幅上限を超えないスケールにする。
+      const tex = this.headline.texture
+      if (tex.width > 0 && tex.height > 0) {
+        const scale = Math.min(
+          HEADLINE_DISPLAY_HEIGHT_PX / tex.height,
+          HEADLINE_MAX_WIDTH_PX[mode] / tex.width
+        )
+        this.headline.scale.set(scale)
+      }
+    }
     if (this.scoreText) this.scoreText.y = layout.scoreY
     // ボタン + 棋譜行は 1 グループとして右下に置く (Issue #224):
     // グループ右端 = buttonsRightX、最下行の下端 =
