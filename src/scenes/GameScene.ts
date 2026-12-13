@@ -189,9 +189,10 @@ export class GameScene {
    *
    * 表示器は上端 (SCORE_TOP_PX) から盤面上端までの帯に全体が収まら
    * なければならない (Issue #109)。ユニットの自然高さが帯を超える
-   * landscape では、帯にちょうど収まるスケールへ縮小してから置く
+   * 場合は、帯にちょうど収まるスケールへ縮小してから置く
    * (`scoreDisplayFitScale` / `NixieScoreDisplay.fitToBandHeight`)。
-   * portrait では帯が十分に広く、スケールは 1 のままになる。
+   * Issue #241 の台座撤去で自然高さは 71px になり、現在のビューでは
+   * landscape / portrait とも帯が十分に広く、スケールは 1 のままになる。
    */
   layoutScoreDisplay(
     viewWidthPx: number,

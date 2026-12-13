@@ -10,25 +10,22 @@
   キャンバス寸法を全グリフで統一するのは、配置計算
   (`src/game/scoreDisplay.ts` の `NIXIE_GLYPH_ASPECT`) がテクスチャ寸法に
   依存せず純粋関数で完結するようにするため。
-- 台座 (真鍮天板 + ウォールナット): 不透明な家具なので輝度→alpha は
-  使わず、内容の bounding box で切り取り、矩形フェザーマスク
-  (ビーカー写真と同じ考え方) で縁を溶かして PNG 化する。
+台座は無い (Issue #241 で撤去): アセットはグリフだけであり、台座写真
+は生成しない。
 
 使い方 (従来モード):
-    python3 tools/make-nixie-assets.py DIGITS_RAW SYMBOLS_RAW BASE_RAW OUT_DIR
+    python3 tools/make-nixie-assets.py DIGITS_RAW SYMBOLS_RAW OUT_DIR
 
 - DIGITS_RAW: 管が 10 本横一列に並び、左から 0..9 を表示した生成画像。
 - SYMBOLS_RAW: 管が 2 本並び、左が '+'、右が ':' を表示した生成画像。
-- BASE_RAW: 台座だけを正面から写した生成画像。
-- 出力: nixie-digit-{0..9}.png / nixie-plus.png / nixie-colon.png /
-  nixie-base.png を OUT_DIR へ書く。
+- 出力: nixie-digit-{0..9}.png / nixie-plus.png / nixie-colon.png を
+  OUT_DIR へ書く。
 
 使い方 (v2 モード、Issue #188):
     python3 tools/make-nixie-assets.py v2 DIGITS_RAW SYMBOLS_RAW OUT_DIR
 
 読みやすさ優先で再生成した新原画 (太く明るいフィラメント数字、管内の
-メッシュは極薄) から、グリフ 12 点だけを作り直すモード。台座
-(nixie-base.png) は再生成しない。
+メッシュは極薄) から、グリフ 12 点だけを作り直すモード。
 
 - DIGITS_RAW: 管が 10 本横一列に並び、左から 0..9 を表示した生成画像
   (従来モードと同じレイアウト)。
@@ -47,16 +44,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
 
 # 全グリフ共通のキャンバス寸法 [px]。表示時の実寸 (主表示で高さ 40px) の
 # 約 2 倍で、src/game/scoreDisplay.ts の NIXIE_GLYPH_ASPECT (= 96 / 144)
 # と一致させること。
 GLYPH_CANVAS_W = 96
 GLYPH_CANVAS_H = 144
-
-# 台座の出力幅 [px]。表示時の実寸 (約 212px) の約 2.4 倍。
-BASE_OUT_W = 512
 
 # 管の検出に使う輝度しきい値。ガラス管の縁は暗い (輝度 ~30-80) が
 # 純黒背景 (0-10) とは分離できる。
@@ -242,33 +236,6 @@ def process_symbols_v2(raw_path: Path, out_dir: Path) -> None:
     print(f"nixie-colon.png: bbox={dotted_bbox}")
 
 
-def process_base(raw_path: Path, out_dir: Path) -> None:
-    im = Image.open(raw_path).convert("RGB")
-    lum = luminance(im)
-    bbox = lum.point(lambda v: 255 if v > 15 else 0).getbbox()
-    if bbox is None:
-        raise SystemExit("台座の bbox が検出できない")
-    crop = im.crop(bbox)
-    scale = BASE_OUT_W / crop.size[0]
-    size = (BASE_OUT_W, max(1, round(crop.size[1] * scale)))
-    crop = crop.resize(size, Image.LANCZOS)
-    # 矩形フェザーマスク: 白矩形をぼかして縁だけ alpha を落とす
-    # (ビーカー写真の矩形フェザーと同じ考え方)。
-    mask = Image.new("L", size, 0)
-    inset = max(2, round(min(size) * 0.06))
-    from PIL import ImageDraw
-
-    draw = ImageDraw.Draw(mask)
-    draw.rectangle(
-        [inset, inset, size[0] - inset - 1, size[1] - inset - 1], fill=255
-    )
-    mask = mask.filter(ImageFilter.GaussianBlur(radius=inset))
-    out = crop.convert("RGBA")
-    out.putalpha(mask)
-    out.save(out_dir / "nixie-base.png")
-    print(f"nixie-base.png: bbox={bbox} -> {size}")
-
-
 def derive_dot(colon_path: Path, out_dir: Path) -> None:
     """既存の ':' グリフから '.' グリフを派生させる (Issue #228)。
 
@@ -318,7 +285,7 @@ def main(argv: list[str]) -> int:
         out_dir.mkdir(parents=True, exist_ok=True)
         derive_dot(Path(argv[2]), out_dir)
         return 0
-    # v2 モード (Issue #188): グリフ 12 点だけを再生成し、台座は触らない。
+    # v2 モード (Issue #188): グリフ 12 点だけを再生成する。
     if len(argv) >= 2 and argv[1] == "v2":
         if len(argv) != 5:
             print(__doc__)
@@ -331,17 +298,16 @@ def main(argv: list[str]) -> int:
         )
         process_symbols_v2(symbols_raw, out_dir)
         return 0
-    if len(argv) != 5:
+    if len(argv) != 4:
         print(__doc__)
         return 2
-    digits_raw, symbols_raw, base_raw = (Path(p) for p in argv[1:4])
-    out_dir = Path(argv[4])
+    digits_raw, symbols_raw = (Path(p) for p in argv[1:3])
+    out_dir = Path(argv[3])
     out_dir.mkdir(parents=True, exist_ok=True)
     process_glyphs(
         digits_raw, [f"nixie-digit-{d}.png" for d in range(10)], out_dir
     )
     process_glyphs(symbols_raw, ["nixie-plus.png", "nixie-colon.png"], out_dir)
-    process_base(base_raw, out_dir)
     return 0
 
 

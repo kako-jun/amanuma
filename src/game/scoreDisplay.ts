@@ -238,7 +238,7 @@ export function deltaAfterGain(
 
 // ----------------------------------------------------------------------
 // 質感の調整 (Issue #177、Issue #188 で新原画に合わせて再調整):
-// 数字の濃さ・柔らかい影・微妙な明滅
+// 数字の濃さ・微妙な明滅 (ユニット背後の影は Issue #241 で撤去)
 //
 // いずれも描画だけの処理で、レイアウト寸法・表示文字列・差分の窓には
 // 一切触れない。パラメータはすべてここに名前付き定数として置き、
@@ -300,50 +300,6 @@ export function nixieDigitStrengthMatrix(): NixieColorMatrix {
   const c = NIXIE_DIGIT_COLOR_GAIN
   const a = NIXIE_DIGIT_ALPHA_GAIN
   return [c, 0, 0, 0, 0, 0, c, 0, 0, 0, 0, 0, c, 0, 0, 0, 0, 0, a, 0]
-}
-
-/**
- * ユニット背後の柔らかい黒い影の最大 alpha (Issue #177)。
- * 中心部でもこの値までしか暗くならず、縁では 0 まで落ちる
- * ({@link NIXIE_SHADOW_FEATHER_RATIO})。硬い縁の黒い板にはしない。
- */
-export const NIXIE_SHADOW_PEAK_ALPHA = 0.5
-
-/**
- * 影がユニットの外へ広がる量 = ユニット高さ × この比率 [px 相当]。
- * 影の矩形はユニットより一回り大きく取り、その外周側がフェザーの
- * 落ちきる領域になる。
- */
-export const NIXIE_SHADOW_MARGIN_RATIO = 0.18
-
-/**
- * 影テクスチャのフェザー幅 = 各辺の寸法 × この比率。
- * テクスチャ生成側 (シーン層) が各辺からこの比率ぶんだけ線形に
- * alpha を落とすため、影の alpha は外周の全辺で必ず 0 に達する。
- */
-export const NIXIE_SHADOW_FEATHER_RATIO = 0.38
-
-/** 影の矩形 (ユニット左上原点、レイアウトと同じ座標系)。 */
-export interface NixieShadowRect {
-  x: number
-  y: number
-  width: number
-  height: number
-}
-
-/**
- * 影の矩形をレイアウトから計算する (純粋関数)。ユニットを全方向へ
- * {@link NIXIE_SHADOW_MARGIN_RATIO} ぶん広げた矩形で、この矩形の
- * 外周で影の alpha が 0 になる。
- */
-export function nixieShadowRect(layout: NixieUnitLayout): NixieShadowRect {
-  const margin = layout.height * NIXIE_SHADOW_MARGIN_RATIO
-  return {
-    x: -margin,
-    y: -margin,
-    width: layout.width + margin * 2,
-    height: layout.height + margin * 2,
-  }
 }
 
 /**
@@ -461,9 +417,6 @@ export const NIXIE_SLASH_GLYPH_WIDTH_RATIO = 0.55
  */
 export const NIXIE_DOT_GLYPH_WIDTH_RATIO = 0.45
 
-/** 台座写真 (`nixie-base.png`, 512×89) のアスペクト比 (高さ / 幅)。 */
-export const NIXIE_BASE_HEIGHT_RATIO = 89 / 512
-
 /** 主表示 (合計スコア) のグリフ高さ [px] (scale = 1 のとき)。 */
 export const NIXIE_SCORE_GLYPH_HEIGHT_PX = 40
 /** 小表示 (差分・経過時間) のグリフ高さ [px] (scale = 1 のとき)。 */
@@ -474,11 +427,6 @@ export const NIXIE_PAD_X_PX = 8
 export const NIXIE_PAD_TOP_PX = 4
 /** スコア行と小表示行の間隔 [px] (scale = 1 のとき)。 */
 export const NIXIE_ROW_GAP_PX = 5
-/**
- * 台座の上端が小表示行の下端へ食い込む量 [px] (scale = 1 のとき)。
- * 管の足元が台座の天板に「挿さって」見えるための重なり。
- */
-export const NIXIE_BASE_OVERLAP_PX = 10
 /** 差分と経過時間の間隔 [px] (scale = 1 のとき、full 表示の下行)。 */
 export const NIXIE_SMALL_ROW_GAP_PX = 16
 
@@ -587,15 +535,14 @@ export interface NixieUnitLayout {
    *   手数行がユニットの外へはみ出さないための上限。
    */
   movesAvailableWidth: number | null
-  /** 台座写真の矩形。 */
-  base: { y: number; height: number }
 }
 
 /**
  * 表示ユニットのレイアウトを計算する (純粋関数)。
  *
- * 構図 (上から): スコア行 → 小表示行 (左に差分、右に経過時間) → 台座
- * (小表示行の下端に少し食い込ませ、管が台座に立つ構図にする)。
+ * 構図 (上から): スコア行 → 小表示行 (左に差分、右に経過時間)。
+ * ユニットの高さは小表示行の下端まで (Issue #241 で台座を撤去し、
+ * グリフが背景の上に直接光る構図にした)。
  * - `full`: 幅はスコア行 (6 桁) が決める。下行は差分 (+5 桁) と
  *   経過時間 ({@link NIXIE_TIME_ROW_GLYPH_BUDGET} グリフ分の予算) を
  *   両端に置くため、その合計幅も下限になる (10 分以上で時間行が
@@ -628,8 +575,9 @@ export function nixieUnitLayout(
   // 切り捨てはせず、ユニット寸法も変えない。
   const timeRowMaxWidth = nixieRowWidthPx(NIXIE_TIME_ROW_GLYPH_BUDGET, smallH)
 
-  // 手数 (Issue #176) は既存の空きへ置くため、ユニットの幅・高さは
-  // Issue #109 の寸法から一切変えない:
+  // 手数 (Issue #176) は既存の空きへ置くため、ユニットの幅は
+  // Issue #109 の寸法から変えない (高さは Issue #241 の台座撤去で
+  // 小表示行の下端までになった):
   // - full: スコア行は右寄せで、その左側には「内容幅 − スコア行幅」
   //   ぶんの空きがある。手数はそこへ小さい管
   //   (NIXIE_MOVES_GLYPH_HEIGHT_PX) でスコア行の下端に揃えて置く。
@@ -671,17 +619,14 @@ export function nixieUnitLayout(
         ? contentWidth
         : contentWidth - scoreRowWidth
   const rowsBottom = smallRowY + smallH
-  const baseHeight = width * NIXIE_BASE_HEIGHT_RATIO
-  const baseY = rowsBottom - NIXIE_BASE_OVERLAP_PX * s
   return {
     width,
-    height: baseY + baseHeight,
+    height: rowsBottom,
     padX,
     scoreRow,
     smallRow,
     movesRow,
     movesAvailableWidth,
-    base: { y: baseY, height: baseHeight },
   }
 }
 
