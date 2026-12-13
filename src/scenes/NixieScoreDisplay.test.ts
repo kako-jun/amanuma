@@ -1632,6 +1632,13 @@ describe('NixieScoreDisplay 台座・影の不在 (Issue #241)', () => {
             if (this.globalCompositeOperation === 'destination-out') {
               const src = gradient ? gradient.alphaAt(px + 0.5, py + 0.5) : 1
               this.alpha[i] *= 1 - src
+            } else if (this.globalCompositeOperation === 'destination-in') {
+              // 既存 alpha にソース alpha を乗算する (色は不問)。
+              // 艶の横方向の端落とし (Issue #250) はこの合成で
+              // 初めて効くため、未実装だと旧グラデーションとの
+              // 区別がつかない (S3 の実ピンが依拠する経路)。
+              const src = gradient ? gradient.alphaAt(px + 0.5, py + 0.5) : 1
+              this.alpha[i] *= src
             } else if (gradient) {
               this.alpha[i] = gradient.alphaAt(px + 0.5, py + 0.5)
             } else {
@@ -1698,6 +1705,30 @@ describe('NixieScoreDisplay 台座・影の不在 (Issue #241)', () => {
             ctx.fills.filter(f => f.gco === 'destination-out')
           ).toHaveLength(0)
         }
+
+        // S3 (Issue #250 レビュー修正): 艶グラデーションの端落とし
+        // の実ピン。艶キャンバス (高さ 64 の唯一のキャンバス) は
+        // destination-in の塗りを持ち、SimContext がその合成を
+        // 実装したことで alpha バッファに端落としが現れる:
+        // 縦方向は最上行・最下行、横方向は左右端の列で、ピーク行
+        // (y = 12、縦グラデーションの 0.18 ストップ付近) の
+        // alpha がほぼ 0 へ落ち、中央は艶として残る。旧
+        // グラデーション (4×64、上端 alpha 0.5、端落とし無し) に
+        // 戻すと、destination-in の塗りが無く上端も端列も
+        // alpha が残るため、このピンが落ちる (差し替えて確認済み)。
+        const sheenCtx = contexts.find(c => c.height === 64)
+        expect(sheenCtx).toBeDefined()
+        const sc = sheenCtx!
+        expect(
+          sc.fills.filter(f => f.gco === 'destination-in')
+        ).not.toHaveLength(0)
+        const midX = Math.floor(sc.width / 2)
+        const peakY = 12
+        expect(sc.alphaAt(midX, peakY)).toBeGreaterThan(0.3)
+        expect(sc.alphaAt(midX, 0)).toBeLessThan(0.05)
+        expect(sc.alphaAt(midX, sc.height - 1)).toBeLessThan(0.05)
+        expect(sc.alphaAt(0, peakY)).toBeLessThan(0.05)
+        expect(sc.alphaAt(sc.width - 1, peakY)).toBeLessThan(0.05)
 
         // 対戦構成 (コンパクト score / 共有 time) も、テクスチャが
         // 生成できる環境で台座・影スプライトを受け取らない
