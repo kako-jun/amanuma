@@ -33,13 +33,10 @@ import {
   NIXIE_DOT_GLYPH_WIDTH_RATIO,
   NIXIE_GLYPH_ASPECT,
   NIXIE_GLYPH_GAP_RATIO,
-  NIXIE_SHADOW_FEATHER_RATIO,
-  NIXIE_SHADOW_PEAK_ALPHA,
   deltaAlphaAt,
   nixieDigitStrengthMatrix,
   nixieFlickerAt,
   nixieRowWidthPx,
-  nixieShadowRect,
   nixieUnitLayout,
   type NixieUnitLayout,
 } from '../game/scoreDisplay'
@@ -78,7 +75,6 @@ function artworkTextures(): NixieTextureSet {
     digits: Array.from({ length: 10 }, (_, i) => fakeTexture(`digit-${i}`)),
     plus: fakeTexture('plus'),
     colon: fakeTexture('colon'),
-    base: fakeTexture('base'),
   }
 }
 
@@ -355,7 +351,7 @@ describe('NixieScoreDisplay (Issue #109)', () => {
  * NixieScoreDisplay のアートワーク表示 (Issue #109、テクスチャ注入時)。
  *
  * 偽テクスチャ (ラベル付きスタブ) を注入して artwork モードにし、
- * グリフ配置・欠けた記号のスロット保持・台座欠け・識別色の帯・
+ * グリフ配置・欠けた記号のスロット保持・台座の不在 (Issue #241)・識別色の帯・
  * 行同士の重なりを、スプライトの実配置から固定する。
  */
 describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
@@ -419,25 +415,26 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     )
   })
 
-  it('NXD-12: 台座が欠けても例外なく artwork で構築され、台座スプライトは無く、識別色の帯は描かれる', () => {
-    const noBaseTextures = artworkTextures()
-    noBaseTextures.base = null
-    let noBase: NixieScoreDisplay | null = null
+  it('NXD-12: テクスチャ一式はグリフのみ (台座キー無し) で、台座スプライトも影スプライトも描かれず、識別色の帯は描かれる (Issue #241)', () => {
+    // NixieTextureSet に台座は無い (Issue #241 で撤去)。
+    expect(artworkTextures()).not.toHaveProperty('base')
+    let display: NixieScoreDisplay | null = null
     expect(() => {
-      noBase = make({
+      display = make({
         mode: 'full',
-        textures: noBaseTextures,
+        textures: artworkTextures(),
         accentColor: UI_P1,
       })
     }).not.toThrow()
-    expect(noBase!.renderMode).toBe('artwork')
-    // 直下の Sprite 子 (台座) が無い (艶は jsdom では生成されない)。
-    expect(noBase!.children.filter(c => c instanceof Sprite)).toHaveLength(0)
-    // 対照: 台座ありでは直下の Sprite 子がちょうど 1 点。
-    const withBase = make({ mode: 'full', textures: artworkTextures() })
-    expect(withBase.children.filter(c => c instanceof Sprite)).toHaveLength(1)
-    // 識別色の帯は台座が無くても描かれる。
-    expect(accentBarsOf(noBase!)).toHaveLength(1)
+    expect(display!.renderMode).toBe('artwork')
+    // 直下の Sprite 子は 1 点も無い: 台座スプライトも背後の影・
+    // 背板スプライトも描かれない (艶は jsdom では生成されない)。
+    expect(display!.children.filter(c => c instanceof Sprite)).toHaveLength(0)
+    // ユニットの外 (負座標) へ広がる子も無い (影はユニットより
+    // 大きく敷かれていた)。
+    expect(display!.children.some(c => c.x < 0 || c.y < 0)).toBe(false)
+    // 識別色の帯は台座撤去後も描かれる。
+    expect(accentBarsOf(display!)).toHaveLength(1)
   })
 
   it('NXD-13: artwork ではスコアのグリフが数字どおり並び、行は右寄せされる', () => {
@@ -622,7 +619,7 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     const { layout, scoreRow } = artworkInternals(display)
     expect(scoreRow!.width).toBeCloseTo(nixieRowWidthPx(7, 40 * 0.62), 10)
     // 右寄せ: 行の右端はユニットの右アンカー (幅 − 右パディング) に
-    // 一致したまま、左端だけが台座の左へ ≈13.6px 伸びる (DESIGN.md で
+    // 一致したまま、左端だけがユニットの左へ ≈13.6px 伸びる (DESIGN.md で
     // 公認された成長方向)。ユニット幅自体は桁数では変わらない。
     expect(scoreRow!.container.x + scoreRow!.width).toBeCloseTo(
       display.unitWidth - layout.padX,
@@ -944,8 +941,9 @@ describe('NixieScoreDisplay の手数表示 (Issue #176, artwork)', () => {
 
 /**
  * NixieScoreDisplay の質感処理 (Issue #177): 数字の濃さ (ColorMatrix)、
- * 柔らかい影、桁ごとの明滅。描画だけの処理であり、レイアウト・表示
- * 文字列・差分の窓には触れないことを、スプライトの実状態から固定する。
+ * 桁ごとの明滅 (ユニット背後の柔らかい影は Issue #241 で撤去済みで、
+ * 付かないこともここで固定する)。描画だけの処理であり、レイアウト・
+ * 表示文字列・差分の窓には触れないことを、スプライトの実状態から固定する。
  */
 describe('NixieScoreDisplay 質感 (Issue #177)', () => {
   let displays: NixieScoreDisplay[] = []
@@ -1009,27 +1007,23 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     }
   })
 
-  it('NXD-26: jsdom (影テクスチャ null) では例外なく構築でき、影は付かず、子の数と順序は影なし構成通り (手数行を含む)', () => {
-    // artwork: 台座スプライト + 4 行コンテナのみ (艶も jsdom では無い)。
-    // 行は #109 の 3 行に #176 の手数行を加えた 4 行で、影が付かない
-    // ことは #177 の主張としてそのまま固定する。
+  it('NXD-26: jsdom では例外なく構築でき、台座・影は付かず、子の数と順序は行コンテナのみの構成通り (手数行を含む、Issue #241)', () => {
+    // artwork: 4 行コンテナのみ (台座・影は Issue #241 で撤去済み、
+    // 艶も jsdom では生成されない)。行は #109 の 3 行に #176 の
+    // 手数行を加えた 4 行。
     const d = make({ mode: 'full', textures: artworkTextures() })
-    const { layout, scoreRow, deltaRow, movesRow, timeRow } =
-      artworkInternals(d)
-    expect(d.children).toHaveLength(5)
-    const base = d.children[0] as Sprite
-    expect(base).toBeInstanceOf(Sprite)
-    expect(base.x).toBe(0)
-    expect(base.y).toBe(layout.base.y)
-    expect(d.children[1]).toBe(scoreRow!.container)
-    expect(d.children[2]).toBe(deltaRow!.container)
-    expect(d.children[3]).toBe(movesRow!.container)
-    expect(d.children[4]).toBe(timeRow!.container)
-    // 影スプライト (負座標・alpha 0.5) は存在しない。
+    const { scoreRow, deltaRow, movesRow, timeRow } = artworkInternals(d)
+    expect(d.children).toHaveLength(4)
+    expect(d.children[0]).toBe(scoreRow!.container)
+    expect(d.children[1]).toBe(deltaRow!.container)
+    expect(d.children[2]).toBe(movesRow!.container)
+    expect(d.children[3]).toBe(timeRow!.container)
+    // 台座スプライトも、ユニットの外 (負座標) へ広がる影スプライトも
+    // 存在しない: 直下の Sprite 子は 0 点。
     expect(d.children.some(c => c.x < 0 || c.y < 0)).toBe(false)
-    expect(d.children.filter(c => c instanceof Sprite)).toHaveLength(1)
+    expect(d.children.filter(c => c instanceof Sprite)).toHaveLength(0)
 
-    // fallback (既定テクスチャ): テキスト 4 点のみ、影は付かない。
+    // fallback (既定テクスチャ): テキスト 4 点のみ、台座・影は付かない。
     const f = make({ mode: 'full' })
     expect(f.renderMode).toBe('fallback')
     expect(f.children).toHaveLength(4)
@@ -1167,7 +1161,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     }
   })
 
-  it('NXD-31: 対戦ユニット (score scale 0.62 + accent / 共有 time scale 0.8) も同じ処理を受け、影の矩形はユニットに比例する', () => {
+  it('NXD-31: 対戦ユニット (score scale 0.62 + accent / 共有 time scale 0.8) も同じ処理を受け、台座・影スプライトは付かない (Issue #241)', () => {
     const compact = make({
       mode: 'score',
       scale: 0.62,
@@ -1189,19 +1183,16 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     expect(Math.max(...flat)).toBeLessThanOrEqual(1.0)
     expect(Math.min(...flat)).toBeLessThan(Math.max(...flat))
 
-    // 影の矩形はユニットの scale に比例する (レイアウト経由の確認)。
-    const scoreRect1 = nixieShadowRect(nixieUnitLayout(1, 'score'))
-    const scoreRect062 = nixieShadowRect(nixieUnitLayout(0.62, 'score'))
-    expect(scoreRect062.x).toBeCloseTo(scoreRect1.x * 0.62, 10)
-    expect(scoreRect062.y).toBeCloseTo(scoreRect1.y * 0.62, 10)
-    expect(scoreRect062.width).toBeCloseTo(
-      nixieUnitLayout(0.62, 'score').width + -scoreRect062.x * 2,
-      10
-    )
-    const timeRect1 = nixieShadowRect(nixieUnitLayout(1, 'time'))
-    const timeRect08 = nixieShadowRect(nixieUnitLayout(0.8, 'time'))
-    expect(timeRect08.x).toBeCloseTo(timeRect1.x * 0.8, 10)
-    expect(timeRect08.y).toBeCloseTo(timeRect1.y * 0.8, 10)
+    // 台座・影は対戦ユニットにも付かない (Issue #241): 直下の
+    // Sprite 子は無く (艶は jsdom では生成されない)、ユニットの外
+    // (負座標) へ広がる子も無い。識別色の帯だけが Graphics として
+    // 残る。
+    expect(compact.children.filter(c => c instanceof Sprite)).toHaveLength(0)
+    expect(compact.children.some(c => c.x < 0 || c.y < 0)).toBe(false)
+    expect(accentBarsOf(compact)).toHaveLength(1)
+    // レイアウトにも台座の矩形は無い。
+    expect(nixieUnitLayout(0.62, 'score')).not.toHaveProperty('base')
+    expect(nixieUnitLayout(0.8, 'time')).not.toHaveProperty('base')
 
     // 共有 time ユニット (スコア・差分行なし) も壊れず、その行が明滅する。
     const shared = make({
@@ -1236,7 +1227,8 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
       const filters = (t as unknown as { filters: unknown[] | null }).filters
       expect(filters == null || filters.length === 0).toBe(true)
     }
-    // 影の経路は artwork と同じく試みられるが、jsdom では付かない。
+    // 台座・影のスプライトは付かない (Issue #241 で撤去済み。
+    // 艶も jsdom では生成されない)。
     expect(d.children.filter(c => c instanceof Sprite)).toHaveLength(0)
 
     const scoreAlphas: number[] = []
@@ -1548,15 +1540,15 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
   })
 })
 
-describe('NixieScoreDisplay 影テクスチャ (Issue #177)', () => {
-  it('NXD-27: Canvas 2D が使える環境では影スプライトがちょうど 1 枚、最背面に影の矩形どおり敷かれ、四辺のフェザーで alpha が実際に削られる', async () => {
+describe('NixieScoreDisplay 台座・影の不在 (Issue #241)', () => {
+  it('NXD-27: Canvas 2D が使える環境でも台座スプライトも影スプライトも描かれず、残る Sprite 子は艶だけ', async () => {
     // jsdom には Canvas 2D の実装が無いため、実 canvas 要素の
     // getContext だけをスタブへ差し替える (plates.test.ts と同じ流儀)。
-    // スタブは no-op ではなく alpha バッファを持つ最小限のシミュレーション:
-    // 黒塗りと destination-out のグラデーション削りを実際にバッファへ
-    // 適用するため、getShadowTexture の削りループを消すと辺・隅の alpha が
-    // 1 のまま残り、このテストが落ちる (硬い黒い矩形の回帰検出)。
-    // 影テクスチャはモジュール内でキャッシュされるため、
+    // スタブは no-op ではなく alpha バッファと塗り記録を持つ最小限の
+    // シミュレーション: 影テクスチャ生成が復活すれば、旧影キャンバス
+    // (192×96) の生成と destination-out の削り塗りが記録に現れ、
+    // このテストが落ちる (台座・四角い背板の回帰検出)。
+    // 艶テクスチャはモジュール内でキャッシュされるため、
     // resetModules + 動的 import で新しいモジュール実体に対して構築する。
     interface SimStop {
       offset: number
@@ -1680,67 +1672,36 @@ describe('NixieScoreDisplay 影テクスチャ (Issue #177)', () => {
       const versus: InstanceType<typeof mod.NixieScoreDisplay>[] = []
       try {
         const layout = (d as unknown as ArtworkInternals).layout
-        const rect = nixieShadowRect(layout)
-        const shadow = d.children[0] as InstanceType<typeof pixi.Sprite>
-        expect(shadow).toBeInstanceOf(pixi.Sprite)
-        expect(shadow.alpha).toBe(NIXIE_SHADOW_PEAK_ALPHA)
-        expect(shadow.x).toBeCloseTo(rect.x, 10)
-        expect(shadow.y).toBeCloseTo(rect.y, 10)
-        expect(shadow.width).toBeCloseTo(rect.width, 10)
-        expect(shadow.height).toBeCloseTo(rect.height, 10)
-        // 影はちょうど 1 枚だけ (負座標へ広がる子は影だけ)。
-        expect(d.children.filter(c => c.x < 0 || c.y < 0)).toHaveLength(1)
-
-        // フェザーの実効: 影キャンバス (192×96) の alpha バッファを見る。
-        const W = 192
-        const H = 96
-        const shadowCtx = contexts.find(c => c.width === W && c.height === H)
-        expect(shadowCtx).toBeDefined()
-        // destination-out の塗りは四辺ぶんの 4 回で、各グラデーションは
-        // NIXIE_SHADOW_FEATHER_RATIO ぶんの幅を持つ。
-        const erosion = shadowCtx!.fills.filter(
-          f => f.gco === 'destination-out'
+        // 台座スプライトも影スプライトも最背面に無い: 子の先頭は
+        // スコア行コンテナで、ユニットの外 (負座標) へ広がる子は無い。
+        expect(d.children[0]).not.toBeInstanceOf(pixi.Sprite)
+        expect(d.children.filter(c => c.x < 0 || c.y < 0)).toHaveLength(0)
+        // 直下の Sprite 子は艶 (スコア行 alpha 0.35 / 小表示行
+        // alpha 0.3) の 2 枚だけで、いずれもユニットの内側に収まる。
+        const sprites = d.children.filter(
+          (c): c is InstanceType<typeof pixi.Sprite> => c instanceof pixi.Sprite
         )
-        expect(erosion).toHaveLength(4)
-        const fadeX = W * NIXIE_SHADOW_FEATHER_RATIO
-        const fadeY = H * NIXIE_SHADOW_FEATHER_RATIO
-        const expectedSpans: [number, number, number, number][] = [
-          [0, 0, fadeX, 0],
-          [W, 0, W - fadeX, 0],
-          [0, 0, 0, fadeY],
-          [0, H, 0, H - fadeY],
-        ]
-        for (const span of expectedSpans) {
-          const found = erosion.some(f => {
-            const g = f.gradient!
-            return (
-              Math.abs(g.x0 - span[0]) < 1e-9 &&
-              Math.abs(g.y0 - span[1]) < 1e-9 &&
-              Math.abs(g.x1 - span[2]) < 1e-9 &&
-              Math.abs(g.y1 - span[3]) < 1e-9
-            )
-          })
-          expect(found).toBe(true)
+        expect(sprites.map(s => s.alpha).sort()).toEqual([0.3, 0.35])
+        for (const s of sprites) {
+          expect(s.x).toBeGreaterThanOrEqual(0)
+          expect(s.y).toBeGreaterThanOrEqual(0)
+          expect(s.x + s.width).toBeLessThanOrEqual(layout.width + 1e-9)
+          expect(s.y + s.height).toBeLessThanOrEqual(layout.height + 1e-9)
         }
-        // 隅と各辺は alpha ほぼ 0 まで削られ (画素中心評価のため厳密な
-        // 0 ではなく 0.02 未満)、中央は 1 を保ち、フェザーの中間は
-        // 中間の値になる — 削りループが無ければ辺・隅は 1 のままになる。
-        expect(shadowCtx!.alphaAt(0, 0)).toBeLessThan(0.02)
-        expect(shadowCtx!.alphaAt(W - 1, 0)).toBeLessThan(0.02)
-        expect(shadowCtx!.alphaAt(0, H - 1)).toBeLessThan(0.02)
-        expect(shadowCtx!.alphaAt(W - 1, H - 1)).toBeLessThan(0.02)
-        expect(shadowCtx!.alphaAt(W / 2, 0)).toBeLessThan(0.02)
-        expect(shadowCtx!.alphaAt(W / 2, H - 1)).toBeLessThan(0.02)
-        expect(shadowCtx!.alphaAt(0, H / 2)).toBeLessThan(0.02)
-        expect(shadowCtx!.alphaAt(W - 1, H / 2)).toBeLessThan(0.02)
-        expect(shadowCtx!.alphaAt(W / 2, H / 2)).toBe(1)
-        const midFeather = shadowCtx!.alphaAt(Math.floor(fadeX / 2), H / 2)
-        expect(midFeather).toBeGreaterThan(0.2)
-        expect(midFeather).toBeLessThan(0.8)
+        // 影テクスチャは生成すらされない: 旧影キャンバス (192×96) は
+        // 作られず、destination-out の削り塗りはどのキャンバスにも無い。
+        expect(contexts.some(c => c.width === 192 && c.height === 96)).toBe(
+          false
+        )
+        for (const ctx of contexts) {
+          expect(
+            ctx.fills.filter(f => f.gco === 'destination-out')
+          ).toHaveLength(0)
+        }
 
         // 対戦構成 (コンパクト score / 共有 time) も、テクスチャが
-        // 生成できる環境では実際に影スプライトを受け取る (NXD-31 の
-        // 矩形比例の確認に加え、実物の有無をここで固定する)。
+        // 生成できる環境で台座・影スプライトを受け取らない
+        // (NXD-31 の jsdom 側の確認に加え、実物の有無をここで固定する)。
         for (const [mode, scale] of [
           ['score', 0.62],
           ['time', 0.8],
@@ -1751,16 +1712,16 @@ describe('NixieScoreDisplay 影テクスチャ (Issue #177)', () => {
             textures: artworkTextures(),
           })
           versus.push(v)
-          const vLayout = (v as unknown as ArtworkInternals).layout
-          const vRect = nixieShadowRect(vLayout)
-          const vShadow = v.children[0] as InstanceType<typeof pixi.Sprite>
-          expect(vShadow).toBeInstanceOf(pixi.Sprite)
-          expect(vShadow.alpha).toBe(NIXIE_SHADOW_PEAK_ALPHA)
-          expect(vShadow.x).toBeCloseTo(vRect.x, 10)
-          expect(vShadow.y).toBeCloseTo(vRect.y, 10)
-          expect(vShadow.width).toBeCloseTo(vRect.width, 10)
-          expect(vShadow.height).toBeCloseTo(vRect.height, 10)
-          expect(v.children.filter(c => c.x < 0 || c.y < 0)).toHaveLength(1)
+          expect(v.children[0]).not.toBeInstanceOf(pixi.Sprite)
+          expect(v.children.filter(c => c.x < 0 || c.y < 0)).toHaveLength(0)
+          // 残る Sprite 子は艶 (alpha 0.35 / 0.3) だけ。
+          const vSprites = v.children.filter(
+            (c): c is InstanceType<typeof pixi.Sprite> =>
+              c instanceof pixi.Sprite
+          )
+          for (const s of vSprites) {
+            expect([0.3, 0.35]).toContain(s.alpha)
+          }
         }
       } finally {
         d.destroy({ children: true })

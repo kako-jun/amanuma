@@ -9,7 +9,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { inflateSync } from 'node:zlib'
 import type { Texture } from 'pixi.js'
 
@@ -23,13 +23,13 @@ vi.mock('pixi.js', () => ({
 }))
 
 import {
-  getNixieBaseTexture,
   getNixieColonTexture,
   getNixieDigitTextures,
   getNixieDotTexture,
   getNixiePlusTexture,
   loadNixieTextures,
 } from './nixie'
+import * as nixieModule from './nixie'
 
 describe('nixie アートワーク (Issue #109)', () => {
   it('NXA-01: 未読み込みでは全点 null (数字は 10 点)', () => {
@@ -38,7 +38,6 @@ describe('nixie アートワーク (Issue #109)', () => {
     expect(getNixiePlusTexture()).toBeNull()
     expect(getNixieColonTexture()).toBeNull()
     expect(getNixieDotTexture()).toBeNull()
-    expect(getNixieBaseTexture()).toBeNull()
   })
 
   it('NXA-02: 読み込み失敗でも例外を投げず全点 null のまま', async () => {
@@ -47,7 +46,6 @@ describe('nixie アートワーク (Issue #109)', () => {
     expect(getNixiePlusTexture()).toBeNull()
     expect(getNixieColonTexture()).toBeNull()
     expect(getNixieDotTexture()).toBeNull()
-    expect(getNixieBaseTexture()).toBeNull()
   })
 
   it('NXA-03: 読み込み成功で getter がテクスチャを返す', async () => {
@@ -64,7 +62,6 @@ describe('nixie アートワーク (Issue #109)', () => {
     expect(mod.getNixiePlusTexture()).toBe(fake)
     expect(mod.getNixieColonTexture()).toBe(fake)
     expect(mod.getNixieDotTexture()).toBe(fake)
-    expect(mod.getNixieBaseTexture()).toBe(fake)
     vi.doUnmock('pixi.js')
   })
 
@@ -92,7 +89,6 @@ describe('nixie アートワーク (Issue #109)', () => {
     expect(mod.getNixiePlusTexture()).toBe(fake)
     expect(mod.getNixieColonTexture()).toBe(fake)
     expect(mod.getNixieDotTexture()).toBe(fake)
-    expect(mod.getNixieBaseTexture()).toBe(fake)
     vi.doUnmock('pixi.js')
   })
 
@@ -117,7 +113,7 @@ describe('nixie アートワーク (Issue #109)', () => {
     vi.doUnmock('pixi.js')
   })
 
-  it('NXA-05: 実ファイル 14 点の PNG 寸法 (グリフ 13 点は 96×144、台座は 512×89)', () => {
+  it('NXA-05: 実ファイルはグリフ 13 点のみで全点 96×144、台座ファイルは存在しない (Issue #241)', () => {
     const pngSize = (name: string): { width: number; height: number } => {
       const bytes = readFileSync(new URL(`./${name}`, import.meta.url))
       // PNG 署名と IHDR チャンク種別を確認してから寸法 (bytes 16..24) を読む。
@@ -139,7 +135,14 @@ describe('nixie アートワーク (Issue #109)', () => {
     for (const name of glyphs) {
       expect(pngSize(name)).toEqual({ width: 96, height: 144 })
     }
-    expect(pngSize('nixie-base.png')).toEqual({ width: 512, height: 89 })
+    // 台座 (Issue #241 で撤去): ファイル自体が存在しない。
+    expect(
+      existsSync(new URL('./nixie-base.png', import.meta.url).pathname)
+    ).toBe(false)
+  })
+
+  it('NXA-11: 台座の getter は export されていない (Issue #241 でアセットはグリフのみ)', () => {
+    expect(nixieModule).not.toHaveProperty('getNixieBaseTexture')
   })
 })
 
@@ -262,10 +265,10 @@ const GLYPH_FILES = [
   'nixie-plus.png',
   'nixie-colon.png',
 ]
-const ALL_NIXIE_FILES = [...GLYPH_FILES, 'nixie-base.png']
+const ALL_NIXIE_FILES = [...GLYPH_FILES, 'nixie-dot.png']
 
 describe('nixie アートワークの実ファイル検証 (Issue #188)', () => {
-  it('NXA-06: 実ファイル 13 点は 8bit RGBA で、台座はバイト不変、グリフのサイズは 5–16KB の範囲', () => {
+  it('NXA-06: 実ファイルはグリフ 13 点のみで 8bit RGBA、台座ファイルは無く、グリフのサイズは 5–16KB の範囲 (Issue #241)', () => {
     for (const name of ALL_NIXIE_FILES) {
       const bytes = readFileSync(new URL(`./${name}`, import.meta.url))
       // IHDR データは byte 16 から: 幅 (16–19)・高さ (20–23) に続き、
@@ -273,13 +276,12 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
       expect(bytes[24]).toBe(8)
       expect(bytes[25]).toBe(6)
     }
-    // 台座は Issue #188 の再生成対象外で、バイト単位で不変のはず。
-    const base = readFileSync(new URL('./nixie-base.png', import.meta.url))
-    expect(sha256Hex(base)).toBe(
-      'ef973fa078ca2881a35ed2a16da82113b85ccd8ed8728647e5a4e57f1a0ff7e3'
-    )
-    // グリフ 12 点のファイルサイズの tripwire (実測は約 10–12KB)。
-    for (const name of GLYPH_FILES) {
+    // 台座は Issue #241 で撤去済み: ファイルは存在しない。
+    expect(
+      existsSync(new URL('./nixie-base.png', import.meta.url).pathname)
+    ).toBe(false)
+    // グリフ 13 点のファイルサイズの tripwire (実測は約 6–12KB)。
+    for (const name of ALL_NIXIE_FILES) {
       const size = readFileSync(
         new URL(`./${name}`, import.meta.url)
       ).byteLength

@@ -677,16 +677,11 @@ describe('layout: 対戦ニキシー管表示 (Issue #109)', () => {
       const unitBottomAbs =
         layout.boardY + pos.y + nixieHeightOfSingle() * scale
       expect(unitBottomAbs).toBeLessThanOrEqual(layout.boardY + 1e-9)
-      if (mode === 'landscape') {
-        // 帯が自然高さより狭いため、フィット後は下端がちょうど
-        // 盤面上端に一致する (帯いっぱいに使う)。
-        expect(scale).toBeLessThan(1)
-        expect(unitBottomAbs).toBeCloseTo(layout.boardY, 6)
-      } else {
-        // portrait は帯が十分に広く、等倍のまま盤面上端より上に収まる。
-        expect(scale).toBe(1)
-        expect(unitBottomAbs).toBeLessThan(layout.boardY)
-      }
+      // Issue #241 で台座が無くなり自然高さ (71) が帯 (≈95.8) に
+      // 収まるため、landscape も portrait も等倍のまま盤面上端より
+      // 上に収まる。
+      expect(scale).toBe(1)
+      expect(unitBottomAbs).toBeLessThan(layout.boardY)
     }
   })
 })
@@ -705,14 +700,17 @@ describe('layout: シングル表示器の帯フィットスケール (Issue #10
     expect(scoreDisplayFitScale(100, 50)).toBe(0.5)
   })
 
-  it('NX109-L-08: landscape の実定数では帯 / 自然高さ (≈0.929) になる', () => {
+  it('NX109-L-08: landscape の実定数でも帯が自然高さ (71、Issue #241) を超え、フィットは 1.0 になる', () => {
     const layout = singleLayout('landscape', BOARD_W, BOARD_H)
     const band = layout.boardY - SCORE_TOP_PX
     const h = nixieHeightOfSingle()
-    // 期待値は定数からの式そのもので固定する (小数リテラルで固定しない)。
-    expect(band).toBeLessThan(h)
-    expect(scoreDisplayFitScale(h, band)).toBeCloseTo(band / h, 10)
-    // portrait の実定数では帯が自然高さを超え、ちょうど 1。
+    // Issue #241 で台座が無くなり自然高さは 71 まで下がったため、
+    // landscape の帯 (≈95.8) でも等倍で収まる (旧値 ≈0.929 は台座
+    // 込み高さ 103.07 前提のもの)。
+    expect(h).toBeCloseTo(71, 10)
+    expect(band).toBeGreaterThan(h)
+    expect(scoreDisplayFitScale(h, band)).toBe(1)
+    // portrait の実定数でも帯が自然高さを超え、ちょうど 1。
     const portrait = singleLayout('portrait', BOARD_W, BOARD_H)
     expect(portrait.boardY - SCORE_TOP_PX).toBeGreaterThan(h)
     expect(scoreDisplayFitScale(h, portrait.boardY - SCORE_TOP_PX)).toBe(1)

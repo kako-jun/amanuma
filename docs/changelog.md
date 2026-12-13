@@ -14,6 +14,13 @@
   - P1 の Next パネル横の空きは 52px → 84px になり、英語ラベル「ON DECK」(61.9px 幅) を置いた場合でも P2 盤面まで 22.1px のクリアランスが残る寸法になった (なお #73 の最終決定でラベル自体は撤去された)
 ## Unreleased
 
+- **ニキシー管表示器の台座と背後の影を撤去し、グリフだけが背景の上に直接光る表示にした (#241)**
+  - kako 指示: 「右上のスコアなどにまだ四角い枠が見えてるしニキシー菅の木の台みたいな土台はいらない」
+  - 台座を全廃した: アセット `nixie-base.png` を削除し、`src/assets/nixie.ts` の読み込みと `getNixieBaseTexture`、`NixieScoreDisplay` の台座スプライト、`NixieTextureSet.base` を外した。`nixieUnitLayout` から台座の矩形 (`base`) と `NIXIE_BASE_HEIGHT_RATIO` / `NIXIE_BASE_OVERLAP_PX` を外し、ユニットの高さは小表示行 (下行) の下端までになった (scale 1 で 71px)。これによりシングルの帯フィット (`scoreDisplayFitScale`) は横長でも 1.0 になった (従来は台座込みの高さで ≈0.929)
+  - 四角い枠に見えていたユニット背後の柔らかい影 (#177 の `nixieShadowRect` / `NIXIE_SHADOW_*` と Canvas 生成の影テクスチャ) も撤去した。グリフの明滅 (`nixieFlickerAt`)、管のガラスの艶、#236 の桁・整形ルールは不変
+  - 対戦のプレイヤー色アクセント帯は存続し、アンカーを台座下端からユニットの新しい下端 (= 小表示行の下端) へ移した
+  - 生成器 `tools/make-nixie-assets.py` の従来モードから台座生成 (`BASE_RAW` 引数と `process_base`) を外し、従来モードの引数は `DIGITS_RAW SYMBOLS_RAW OUT_DIR` になった
+  - リザルト情報ブロック (`ResultInfoDisplay`) はもともと台座・影を描いていないため変更なし
 - **クリア見出しから感嘆符を外した (#240)**
   - kako 指示: 「くりあのビックリマークは不要」。リザルトのクリア見出しは「クリア!」→「クリア」、英語は "CLEAR!" → "CLEAR" とした
   - 生成器 `tools/make-title-assets.py` の見出し文言を変更し、`result-heading-ja-cleared.png` / `result-heading-en-cleared.png` の 2 点を再生成した (他の生成アセットは再生成でバイト不変であることを確認した)。実測: 日本語 888×348・約 129 KB、英語 928×308・約 154 KB

@@ -22,7 +22,6 @@ vi.mock('../assets/nixie', async importOriginal => {
     getNixiePlusTexture: () => single,
     getNixieColonTexture: () => single,
     getNixieDotTexture: () => single,
-    getNixieBaseTexture: () => single,
   }
 })
 

@@ -281,8 +281,9 @@ export function scoreDisplayAnchor(
  * `boardTop - SCORE_TOP_PX` しかない。ユニットの自然高さ (scale 1)
  * が帯を超える場合は帯にちょうど収まるよう縮小し、帯が十分に
  * 広い場合は 1 (等倍) のままにする: `min(1, band / unitHeight)`。
- * landscape (帯 ≈ 95.80px、自然高さ ≈ 103.07px) では ≈ 0.929 に
- * なり、portrait (帯 ≈ 185.80px) では 1 のまま変わらない。
+ * Issue #241 で台座を撤去して自然高さは 71px になったため、
+ * landscape (帯 ≈ 95.80px) でも portrait (帯 ≈ 185.80px) でも
+ * 1 のまま変わらない (台座があった頃は landscape で ≈ 0.929)。
  *
  * 退化した帯 (0 以下) では 0 を返す: 表示器は高さ 0 に潰れて
  * 見えなくなるが、帯を超えて盤面側へはみ出すより正しい、という

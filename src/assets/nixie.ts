@@ -19,11 +19,11 @@
  *   記号の原画は管 11 本の横一列 (数字 0-8 + 3 点ドットの管 + '+' の
  *   管) で、'+' は最後の管から取り、':' は 3 点ドットの管の中央ドット
  *   を純粋な黒 (0, 0, 0) で塗り潰して消し 2 点にしたもの。
- * - 台座 (真鍮天板 + ウォールナット) は Issue #109 時点のまま
- *   (v2 モードでは再生成しない): 不透明な家具なので輝度→alpha は
- *   使わず、内容の bounding box で切り取り矩形フェザーマスクで縁を
- *   溶かした 512×89 の PNG。
- * - 全 13 点で約 196 KB (数字 10 点・記号 2 点 ≈10-12 KB、台座 ≈63 KB)。
+ * - 台座は無い (Issue #241): かつて真鍮天板 + ウォールナットの台座
+ *   写真を敷いていたが、ユーザーの指示
+ *   「ニキシー管の木の台みたいな土台はいらない」で撤去し、グリフが
+ *   背景の上に直接光る表示にした。アセットはグリフだけである。
+ * - 全 13 点で約 139 KB (数字 10 点・記号 3 点 ≈6–12 KB)。
  *
  * 読み込みは `main.ts` の bootstrap で {@link loadNixieTextures} を
  * `loadPlates()` / `loadEffectTextures()` と並べて await する。プレート・
@@ -45,7 +45,6 @@ import digit9Url from './nixie-digit-9.png'
 import plusUrl from './nixie-plus.png'
 import colonUrl from './nixie-colon.png'
 import dotUrl from './nixie-dot.png'
-import baseUrl from './nixie-base.png'
 
 const DIGIT_URLS = [
   digit0Url,
@@ -64,7 +63,6 @@ let digitTextures: (Texture | null)[] = DIGIT_URLS.map(() => null)
 let plusTexture: Texture | null = null
 let colonTexture: Texture | null = null
 let dotTexture: Texture | null = null
-let baseTexture: Texture | null = null
 
 /**
  * ニキシー管アートワーク全点を読み込む。失敗しても例外を投げず、
@@ -79,18 +77,16 @@ export async function loadNixieTextures(): Promise<void> {
       return null
     }
   }
-  const [digits, plus, colon, dot, base] = await Promise.all([
+  const [digits, plus, colon, dot] = await Promise.all([
     Promise.all(DIGIT_URLS.map(loadOrNull)),
     loadOrNull(plusUrl),
     loadOrNull(colonUrl),
     loadOrNull(dotUrl),
-    loadOrNull(baseUrl),
   ])
   digitTextures = digits
   plusTexture = plus
   colonTexture = colon
   dotTexture = dot
-  baseTexture = base
 }
 
 /** 数字グリフ 10 点 (添字 = 数字、未読み込み・失敗は null)。 */
@@ -115,9 +111,4 @@ export function getNixieColonTexture(): Texture | null {
  */
 export function getNixieDotTexture(): Texture | null {
   return dotTexture
-}
-
-/** 台座写真 (未読み込み・失敗は null)。 */
-export function getNixieBaseTexture(): Texture | null {
-  return baseTexture
 }

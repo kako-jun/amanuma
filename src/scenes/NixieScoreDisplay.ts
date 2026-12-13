@@ -1,7 +1,7 @@
 /**
  * ニキシー管スコア表示コンポーネント (Issue #109)。
  *
- * 机の上に置かれたニキシー管表示器を模した独立コンポーネント:
+ * ニキシー管表示器を模した独立コンポーネント (台座なし、Issue #241):
  * - 合計スコア: 大きい管 6 桁 (右寄せ)。
  * - 差分: 今回の消し・連鎖の加点 `+N` を小さい管で下行左に出し、
  *   加点から数秒でフェードアウトする (窓の管理は純粋関数
@@ -11,23 +11,26 @@
  *   `src/game/scoreDisplay.ts` の各整形関数が正典)。
  * - 手数 (Issue #176): full ではスコア行左端の空きに小さい管で出し
  *   (右寄せスコアの左側)、対戦コンパクト表示では小表示行の右端
- *   (経過時間の席) に出す。どちらのモードでもユニットの寸法は
- *   Issue #109 から変えない (レイアウト計算は `nixieUnitLayout` 側)。
+ *   (経過時間の席) に出す。手数のためにユニットの寸法は変えない
+ *   (ユニット高さ自体は Issue #241 の台座撤去で小表示行の下端まで。
+ *   レイアウト計算は `nixieUnitLayout` 側)。
  *   手数上限付き問題では `現在/上限` で出す。
- * - 台座: 真鍮天板 + ウォールナットの台座写真を下に敷き、管の足元を
- *   食い込ませて「台座に管が立っている」構図にする。
+ * - 台座・背後の板は無い (Issue #241): かつての台座写真とユニット
+ *   背後の影は撤去し、グリフがゲーム背景の上に直接光る構図にする
+ *   (ユーザーの指示「ニキシー管の木の台みたいな土台はいらない」
+ *   「右上のスコアなどにまだ四角い枠が見えてる」)。
  * - ガラスの艶: 各行の上に Canvas 生成の縦グラデーション (ハイライト)
  *   を薄く重ねる。写真の質感を邪魔しないための単純な光の層であり、
  *   図形の代替ではない。
  * - 質感 (Issue #177、Issue #188 で再調整): 数字グリフの ColorMatrix
  *   利得は #188 の新原画 (読みやすさ優先で作り替え) では中立 (1.0) に
- *   戻したため実質無補正で、ユニットの背後に Canvas 生成のフェザー付き
- *   グラデーションで柔らかい黒い影を敷き (外周で alpha 0、硬い縁の板は
- *   作らない)、全行のグリフは内部時計 `nowMs` から決定的に求まる
- *   微かな明滅 (`nixieFlickerAt`) を桁ごとに位相をずらして受ける。
+ *   戻したため実質無補正で、全行のグリフは内部時計 `nowMs` から
+ *   決定的に求まる微かな明滅 (`nixieFlickerAt`) を桁ごとに位相を
+ *   ずらして受ける。
  *   明滅は差分行のフェード alpha へ乗算で合成し、フェードは置き換えない。
- *   影と明滅は plain text フォールバック時にも同じく適用する
- *   (数字の濃さだけはアートワーク専用の処理)。
+ *   明滅は plain text フォールバック時にも同じく適用する
+ *   (数字の濃さだけはアートワーク専用の処理)。ユニット背後の影は
+ *   Issue #241 で撤去したため、フォールバック時にも敷かない。
  *
  * 数字はフォントではなく生成アートワークのスプライト
  * (`src/assets/nixie.ts`)。アートワークが読めていない場合は plain text
@@ -63,20 +66,16 @@ import {
   nixieMovesAvailableWidth,
   nixieMovesRowWidthPx,
   nixieRowFitScale,
-  nixieShadowRect,
   nixieUnitLayout,
   NIXIE_DOT_GLYPH_WIDTH_RATIO,
   NIXIE_GLYPH_ASPECT,
   NIXIE_GLYPH_GAP_RATIO,
-  NIXIE_SHADOW_FEATHER_RATIO,
-  NIXIE_SHADOW_PEAK_ALPHA,
   NIXIE_SLASH_GLYPH_WIDTH_RATIO,
   type NixieDisplayMode,
   type NixieUnitLayout,
   type ScoreDelta,
 } from '../game/scoreDisplay'
 import {
-  getNixieBaseTexture,
   getNixieColonTexture,
   getNixieDigitTextures,
   getNixieDotTexture,
@@ -90,7 +89,6 @@ export interface NixieTextureSet {
   digits: readonly (Texture | null)[]
   plus: Texture | null
   colon: Texture | null
-  base: Texture | null
   /**
    * `/` グリフ (Issue #176、手数の `現在/上限` 表示用)。生成アートワークの
    * 記号点は + と : のみのため、既定では Canvas 生成のフィラメント風
@@ -110,7 +108,7 @@ export interface NixieScoreDisplayOptions {
   mode?: NixieDisplayMode
   /** 一様スケール (既定 1)。対戦のコンパクト表示で縮小する。 */
   scale?: number
-  /** プレイヤー識別色 (対戦用)。指定時は台座下端に細い帯を引く。 */
+  /** プレイヤー識別色 (対戦用)。指定時はユニット下端に細い帯を引く。 */
   accentColor?: number | null
   /** テクスチャの差し替え (テスト用)。未指定なら `assets/nixie` の getter。 */
   textures?: NixieTextureSet
@@ -121,7 +119,6 @@ function defaultTextures(): NixieTextureSet {
     digits: getNixieDigitTextures(),
     plus: getNixiePlusTexture(),
     colon: getNixieColonTexture(),
-    base: getNixieBaseTexture(),
     slash: getSlashTexture(),
     dot: getNixieDotTexture(),
   }
@@ -202,57 +199,6 @@ function getSheenTexture(): Texture | null {
     sheenTextureCache = null
   }
   return sheenTextureCache
-}
-
-let shadowTextureCache: Texture | null | undefined
-
-/** 影テクスチャのキャンバス寸法 (スプライト側で影の矩形へ引き伸ばす)。 */
-const SHADOW_TEXTURE_WIDTH = 192
-const SHADOW_TEXTURE_HEIGHT = 96
-
-/**
- * ユニット背後の柔らかい黒い影テクスチャ (Issue #177)。
- *
- * Canvas 生成 (プレートのフェザーマスクと同じ手法): 全面を黒で塗り、
- * 四辺から `destination-out` の線形グラデーションで alpha を削る。
- * これにより alpha は外周の全辺で 0 に達し、内側へ向けて滑らかに
- * 立ち上がる — 硬い縁の黒い矩形にはならない。生成できない環境
- * (jsdom 等) では null を返し、影なしで表示する (装飾の契約)。
- */
-function getShadowTexture(): Texture | null {
-  if (shadowTextureCache !== undefined) return shadowTextureCache
-  try {
-    const canvas = document.createElement('canvas')
-    canvas.width = SHADOW_TEXTURE_WIDTH
-    canvas.height = SHADOW_TEXTURE_HEIGHT
-    const ctx = canvas.getContext('2d')
-    if (!ctx) {
-      shadowTextureCache = null
-      return null
-    }
-    ctx.fillStyle = 'rgb(0,0,0)'
-    ctx.fillRect(0, 0, SHADOW_TEXTURE_WIDTH, SHADOW_TEXTURE_HEIGHT)
-    ctx.globalCompositeOperation = 'destination-out'
-    const fadeX = SHADOW_TEXTURE_WIDTH * NIXIE_SHADOW_FEATHER_RATIO
-    const fadeY = SHADOW_TEXTURE_HEIGHT * NIXIE_SHADOW_FEATHER_RATIO
-    const edges: [number, number, number, number][] = [
-      [0, 0, fadeX, 0], // 左
-      [SHADOW_TEXTURE_WIDTH, 0, SHADOW_TEXTURE_WIDTH - fadeX, 0], // 右
-      [0, 0, 0, fadeY], // 上
-      [0, SHADOW_TEXTURE_HEIGHT, 0, SHADOW_TEXTURE_HEIGHT - fadeY], // 下
-    ]
-    for (const [x0, y0, x1, y1] of edges) {
-      const grad = ctx.createLinearGradient(x0, y0, x1, y1)
-      grad.addColorStop(0, 'rgba(0,0,0,1)')
-      grad.addColorStop(1, 'rgba(0,0,0,0)')
-      ctx.fillStyle = grad
-      ctx.fillRect(0, 0, SHADOW_TEXTURE_WIDTH, SHADOW_TEXTURE_HEIGHT)
-    }
-    shadowTextureCache = Texture.from(canvas)
-  } catch {
-    shadowTextureCache = null
-  }
-  return shadowTextureCache
 }
 
 /** グリフ列 1 行分のスプライト管理 (プール再利用)。 */
@@ -474,31 +420,10 @@ export class NixieScoreDisplay extends Container {
     const artworkReady = this.textures.digits.every(t => t !== null)
     this.renderMode = artworkReady ? 'artwork' : 'fallback'
 
-    // 柔らかい黒い影 (Issue #177): 全ユニット共通で最背面に敷く。
-    // 台座より先に addChild して背後に回す。テクスチャの外周で alpha が
-    // 0 に落ちるため、ユニットより大きく広げても硬い縁は見えない。
-    const shadowTex = getShadowTexture()
-    if (shadowTex) {
-      const rect = nixieShadowRect(this.layout)
-      const shadow = new Sprite(shadowTex)
-      shadow.x = rect.x
-      shadow.y = rect.y
-      shadow.width = rect.width
-      shadow.height = rect.height
-      shadow.alpha = NIXIE_SHADOW_PEAK_ALPHA
-      this.addChild(shadow)
-    }
-
-    // 台座写真は両モード共通 (数字が欠けても台座だけは敷ける)。
-    if (this.textures.base) {
-      const baseSprite = new Sprite(this.textures.base)
-      baseSprite.x = 0
-      baseSprite.y = this.layout.base.y
-      baseSprite.width = this.layout.width
-      baseSprite.height = this.layout.base.height
-      this.addChild(baseSprite)
-    }
+    // 台座・背後の影は Issue #241 で撤去済み: グリフは背景の上に
+    // 直接置かれる (最背面に敷くものは無い)。
     // プレイヤー識別色の帯 (対戦用、DESIGN.md §2 の P1/P2 色)。
+    // 帯はユニットの下端 (= 小表示行の下端、layout.height) に引く。
     if (options.accentColor != null) {
       const barH = Math.max(2, 3 * scale)
       const bar = new Graphics()
