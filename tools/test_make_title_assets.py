@@ -464,6 +464,29 @@ class SetupAndResultItems(unittest.TestCase):
         ):
             self.assertNotIn(name, OUTPUT_NAMES)
 
+    def test_generated_output_file_set_is_exactly_the_24_names(self):
+        # Issue #262 audit: the assertNotIn checks above only pin this
+        # module's own OUTPUT_NAMES constant, not what the generator
+        # actually writes. Enumerate a real run's output directory so
+        # that re-adding a JA heading output (or any extra file) to
+        # the generator fails here, even if the shared files' bytes
+        # stay identical.
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            self.assertEqual(
+                gen.main(["make-title-assets.py", str(out_dir)]), 0
+            )
+            produced = sorted(p.name for p in out_dir.iterdir())
+            self.assertEqual(produced, sorted(OUTPUT_NAMES))
+            for name in (
+                "result-heading-ja-gameover.png",
+                "result-heading-ja-cleared.png",
+                "result-heading-ja-win.png",
+                "result-heading-ja-lose.png",
+                "settings-heading-ja.png",
+            ):
+                self.assertNotIn(name, produced)
+
     def test_regenerated_setup_and_result_pngs_match_committed_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp)

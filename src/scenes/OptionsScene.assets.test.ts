@@ -19,8 +19,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Sprite, Text, Texture, TextureSource } from 'pixi.js'
 
-type Lang = 'ja' | 'en'
-
 /** モックとテスト本体で共有する可変状態 (vi.hoisted)。 */
 const h = vi.hoisted(() => ({
   /** センチネル本体 (モック factory が生成して格納する)。 */

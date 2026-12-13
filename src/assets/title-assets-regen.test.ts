@@ -19,7 +19,7 @@
 import { describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -75,6 +75,12 @@ describe.skipIf(!regen)('タイトルアセット再生成の決定性 (Issue #2
       cwd: repoRoot,
       encoding: 'utf8',
     })
+    // 出力ファイルの集合そのものを固定する (Issue #262 監査): 共通ファイルの
+    // バイト一致だけでは、生成器が JA 見出し等の余分なファイルを再び
+    // 出力し始めても検出できないため、実出力ディレクトリの一覧が
+    // OUTPUT_NAMES とちょうど一致することを assert する
+    // (nixie-regen.test.ts と同じ流儀)。
+    expect(readdirSync(outDir).sort()).toEqual([...OUTPUT_NAMES].sort())
     for (const name of OUTPUT_NAMES) {
       const regenerated = readFileSync(join(outDir, name))
       const committed = readFileSync(join(repoRoot, 'src/assets', name))
