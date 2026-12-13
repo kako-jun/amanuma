@@ -72,7 +72,7 @@
         { "row": 8, "col": 2 }
       ],
       "difficulty": "normal",
-      "mode": "versus"
+      "mode": "battle"
     },
     {
       "id": "easy-01",
@@ -116,7 +116,7 @@
       "nextBlocks": [1, 2, 3, 1, 2, 4],
       "targetBlocks": [{ "row": 9, "col": 2 }],
       "difficulty": "easy",
-      "mode": "versus"
+      "mode": "battle"
     },
     {
       "id": "normal-01",
@@ -166,7 +166,7 @@
         { "row": 8, "col": 2 }
       ],
       "difficulty": "normal",
-      "mode": "versus"
+      "mode": "battle"
     },
     {
       "id": "hard-01",
@@ -219,7 +219,7 @@
         { "row": 9, "col": 3 }
       ],
       "difficulty": "hard",
-      "mode": "versus"
+      "mode": "battle"
     }
   ]
 }

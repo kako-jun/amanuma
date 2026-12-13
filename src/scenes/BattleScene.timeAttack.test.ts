@@ -12,7 +12,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Ticker } from 'pixi.js'
-import { VersusScene } from './VersusScene'
+import { BattleScene } from './BattleScene'
 import { createInitialGameState, type GameState } from '../types/GameState'
 import {
   deserializeGameState,
@@ -47,8 +47,8 @@ function sevenSetupWithSurvivor(mode: GameState['mode']): GameState {
   return state
 }
 
-/** VersusScene の private settled を観測する補助。 */
-function isSettled(vs: VersusScene): boolean {
+/** BattleScene の private settled を観測する補助。 */
+function isSettled(vs: BattleScene): boolean {
   return (vs as unknown as { settled: boolean }).settled
 }
 
@@ -107,8 +107,8 @@ function garbageSenderSetupP1(): GameState {
   return state
 }
 
-describe('VersusScene のタイムアタック (Issue #108)', () => {
-  let vs: VersusScene | null = null
+describe('BattleScene のタイムアタック (Issue #108)', () => {
+  let vs: BattleScene | null = null
   afterEach(() => {
     if (vs && !vs.destroyed) vs.destroy()
     vs = null
@@ -125,7 +125,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     const onP1TimeAttackWin = vi.fn(() => {
       elapsedAtWin = p1.elapsedMs ?? null
     })
-    vs = new VersusScene(
+    vs = new BattleScene(
       { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
       null,
       { chainStepDelayMs: 0 }
@@ -153,7 +153,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
 
   it('VS-03: 敗者の盤面は決着で一切変わらない (盤面・スコア・残り 7・status)', async () => {
     const onP1TimeAttackWin = vi.fn()
-    vs = new VersusScene({ onP1TimeAttackWin }, null, {
+    vs = new BattleScene({ onP1TimeAttackWin }, null, {
       chainStepDelayMs: 0,
     })
     const p1 = sevenSetup('timeAttack')
@@ -179,7 +179,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
-    vs = new VersusScene({ onP1Win, onP2Win, onP1TimeAttackWin }, null, {
+    vs = new BattleScene({ onP1Win, onP2Win, onP1TimeAttackWin }, null, {
       chainStepDelayMs: 0,
     })
     const p1 = sevenSetup('scoreAttack')
@@ -202,7 +202,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
     const onP2TimeAttackWin = vi.fn()
-    vs = new VersusScene(
+    vs = new BattleScene(
       { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
       null,
       { chainStepDelayMs: 0 }
@@ -232,7 +232,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
     const onP2TimeAttackWin = vi.fn()
-    vs = new VersusScene(
+    vs = new BattleScene(
       { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
       null,
       { chainStepDelayMs: 0, matchSeed: 7086 }
@@ -276,7 +276,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     const onP2TimeAttackWin = vi.fn(() => {
       pendingAtWinCallback = vs!.p1.getPendingGarbageIn().length
     })
-    vs = new VersusScene({ onP2TimeAttackWin }, null, {
+    vs = new BattleScene({ onP2TimeAttackWin }, null, {
       chainStepDelayMs: 0,
       matchSeed: 7086,
     })
@@ -308,7 +308,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     const onP2TimeAttackWin = vi.fn()
-    vs = new VersusScene({ onP1Win, onP2Win, onP2TimeAttackWin }, null, {
+    vs = new BattleScene({ onP1Win, onP2Win, onP2TimeAttackWin }, null, {
       chainStepDelayMs: 0,
       matchSeed: 7086,
     })
@@ -338,7 +338,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
     const onP2TimeAttackWin = vi.fn()
-    vs = new VersusScene(
+    vs = new BattleScene(
       { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
       null,
       { chainStepDelayMs: 0 }
@@ -370,7 +370,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
-    vs = new VersusScene({ onP1Win, onP2Win, onP1TimeAttackWin }, null, {
+    vs = new BattleScene({ onP1Win, onP2Win, onP1TimeAttackWin }, null, {
       chainStepDelayMs: 0,
     })
     const p1 = idleState('timeAttack')
@@ -397,7 +397,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
   it('VS-07 (旧 TD108-VS-05): 両盤面が同じ tick で最後の 7 を消すと勝者は先に観測された P1 で通知は 1 回だけ', async () => {
     const onP1TimeAttackWin = vi.fn()
     const onP2TimeAttackWin = vi.fn()
-    vs = new VersusScene({ onP1TimeAttackWin, onP2TimeAttackWin }, null, {
+    vs = new BattleScene({ onP1TimeAttackWin, onP2TimeAttackWin }, null, {
       chainStepDelayMs: 0,
     })
     const p1 = sevenSetup('timeAttack')
@@ -419,7 +419,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
     const onP2TimeAttackWin = vi.fn()
-    vs = new VersusScene(
+    vs = new BattleScene(
       { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
       null,
       { chainStepDelayMs: 0 }
@@ -442,7 +442,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
   it('TD108-VS-06 (鏡像): スコアアタック対戦で P2 がトップアウトすると P1 の勝ち', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    vs = new VersusScene({ onP1Win, onP2Win }, null, {
+    vs = new BattleScene({ onP1Win, onP2Win }, null, {
       chainStepDelayMs: 0,
     })
     const p1 = idleState('scoreAttack')
@@ -463,7 +463,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
     const onP2TimeAttackWin = vi.fn()
-    vs = new VersusScene(
+    vs = new BattleScene(
       { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
       null,
       { chainStepDelayMs: 0 }
@@ -487,7 +487,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
     const onP2TimeAttackWin = vi.fn()
-    vs = new VersusScene(
+    vs = new BattleScene(
       { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
       null,
       { chainStepDelayMs: 0 }
@@ -516,7 +516,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
 
   it('TD108-VS-09: onP1TimeAttackWin 未指定時は onP1Win で代替される', async () => {
     const onP1Win = vi.fn()
-    vs = new VersusScene({ onP1Win }, null, { chainStepDelayMs: 0 })
+    vs = new BattleScene({ onP1Win }, null, { chainStepDelayMs: 0 })
     const p1 = sevenSetup('timeAttack')
     const p2 = idleState('timeAttack')
     vs.initWithStates(p1, p2)
@@ -531,7 +531,7 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
 
   it('TD108-VS-09 (鏡像): onP2TimeAttackWin 未指定時は onP2Win で代替される', async () => {
     const onP2Win = vi.fn()
-    vs = new VersusScene({ onP2Win }, null, { chainStepDelayMs: 0 })
+    vs = new BattleScene({ onP2Win }, null, { chainStepDelayMs: 0 })
     const p1 = idleState('timeAttack')
     const p2 = sevenSetup('timeAttack')
     vs.initWithStates(p1, p2)
@@ -545,15 +545,15 @@ describe('VersusScene のタイムアタック (Issue #108)', () => {
   })
 })
 
-describe('VersusScene の共有経過時間表示 (Issue #108 × #109)', () => {
-  let vs: VersusScene | null = null
+describe('BattleScene の共有経過時間表示 (Issue #108 × #109)', () => {
+  let vs: BattleScene | null = null
   afterEach(() => {
     if (vs && !vs.destroyed) vs.destroy()
     vs = null
     vi.restoreAllMocks()
   })
 
-  function timeDisplayOf(s: VersusScene) {
+  function timeDisplayOf(s: BattleScene) {
     return (
       s as unknown as {
         timeDisplay: import('./NixieScoreDisplay').NixieScoreDisplay
@@ -562,7 +562,7 @@ describe('VersusScene の共有経過時間表示 (Issue #108 × #109)', () => {
   }
 
   it('VS108-TIME-01: 復元したタイムアタック対戦は update 前から両盤面 elapsedMs の最大値を表示する', () => {
-    vs = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    vs = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1 = idleState('timeAttack')
     p1.elapsedMs = 30_000
     const p2 = idleState('timeAttack')
@@ -575,7 +575,7 @@ describe('VersusScene の共有経過時間表示 (Issue #108 × #109)', () => {
   })
 
   it('VS108-TIME-02: 片方の盤面が終端して elapsedMs が凍結しても、共有表示はプレイ中の盤面 (最大値) に追随する', () => {
-    vs = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    vs = new BattleScene({}, null, { chainStepDelayMs: 0 })
     // P1 は終端済み: elapsedMs は 90 秒で凍結している。
     const p1 = idleState('timeAttack')
     p1.elapsedMs = 90_000
@@ -603,7 +603,7 @@ describe('VersusScene の共有経過時間表示 (Issue #108 × #109)', () => {
   })
 
   it('VS108-TIME-03: タイムアタック以外 (スコアアタック) の対戦では共有表示は従来通り内部時計で free-run する', () => {
-    vs = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    vs = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1 = idleState('scoreAttack')
     p1.elapsedMs = 60_000
     const p2 = idleState('scoreAttack')
@@ -623,8 +623,8 @@ describe('VersusScene の共有経過時間表示 (Issue #108 × #109)', () => {
   })
 })
 
-describe('VersusScene の再開時の盤面独立性 (TD108, Issue #108)', () => {
-  let vs: VersusScene | null = null
+describe('BattleScene の再開時の盤面独立性 (TD108, Issue #108)', () => {
+  let vs: BattleScene | null = null
   afterEach(() => {
     if (vs && !vs.destroyed) vs.destroy()
     vs = null
@@ -633,7 +633,7 @@ describe('VersusScene の再開時の盤面独立性 (TD108, Issue #108)', () =>
   it('TD108-SER-09: 対戦の再開では盤面ごとに異なるモードの state をそのまま使える', async () => {
     const onP1TimeAttackWin = vi.fn()
     const onP2TimeAttackWin = vi.fn()
-    vs = new VersusScene({ onP1TimeAttackWin, onP2TimeAttackWin }, null, {
+    vs = new BattleScene({ onP1TimeAttackWin, onP2TimeAttackWin }, null, {
       chainStepDelayMs: 0,
     })
     // P1 はタイムアタック、P2 はスコアアタックという不一致な組で再開する。
@@ -674,8 +674,8 @@ describe('VersusScene の再開時の盤面独立性 (TD108, Issue #108)', () =>
  * 777 確定が絡まない) にし、勝者側の 1 段 777 (速い) が連鎖の途中で
  * 凍結を差し込むタイミングを再現する。
  */
-describe('VersusScene のタイムアタック決着と凍結 (Issue #150)', () => {
-  let vs: VersusScene | null = null
+describe('BattleScene のタイムアタック決着と凍結 (Issue #150)', () => {
+  let vs: BattleScene | null = null
   afterEach(() => {
     if (vs && !vs.destroyed) vs.destroy()
     vs = null
@@ -709,7 +709,7 @@ describe('VersusScene のタイムアタック決着と凍結 (Issue #150)', () 
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
     const onP2TimeAttackWin = vi.fn()
-    vs = new VersusScene(
+    vs = new BattleScene(
       { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
       null,
       { chainStepDelayMs: 40 }
@@ -758,7 +758,7 @@ describe('VersusScene のタイムアタック決着と凍結 (Issue #150)', () 
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
     const onP2TimeAttackWin = vi.fn()
-    vs = new VersusScene(
+    vs = new BattleScene(
       { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
       null,
       { chainStepDelayMs: 40 }
@@ -807,7 +807,7 @@ describe('VersusScene のタイムアタック決着と凍結 (Issue #150)', () 
   it('TC-150-23: 同時 777 達成では通知は P1 勝ち 1 回だけ、P2 も cleared に確定し、両盤面とも settle / スポーンしない', async () => {
     const onP1TimeAttackWin = vi.fn()
     const onP2TimeAttackWin = vi.fn()
-    vs = new VersusScene({ onP1TimeAttackWin, onP2TimeAttackWin }, null, {
+    vs = new BattleScene({ onP1TimeAttackWin, onP2TimeAttackWin }, null, {
       chainStepDelayMs: 0,
     })
     const p1 = sevenSetup('timeAttack')
@@ -858,8 +858,8 @@ describe('VersusScene のタイムアタック決着と凍結 (Issue #150)', () 
  * 決着 (P1 トップアウト → P2 勝ち) でも両盤面が決着時点のまま
  * 完全に止まることを固定する (P200-VS-02)。
  */
-describe('VersusScene の gameover 決着と凍結 (Issue #200)', () => {
-  let vs: VersusScene | null = null
+describe('BattleScene の gameover 決着と凍結 (Issue #200)', () => {
+  let vs: BattleScene | null = null
   afterEach(() => {
     if (vs && !vs.destroyed) vs.destroy()
     vs = null
@@ -873,7 +873,7 @@ describe('VersusScene の gameover 決着と凍結 (Issue #200)', () => {
   it('P200-VS-02 [PRES]: P1 のトップアウトで P2 勝ちが確定した後は両盤面とも完全に凍結する', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    vs = new VersusScene({ onP1Win, onP2Win }, null, {
+    vs = new BattleScene({ onP1Win, onP2Win }, null, {
       chainStepDelayMs: 0,
     })
     const p1 = topOutSetup('scoreAttack')

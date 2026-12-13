@@ -22,7 +22,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Container } from 'pixi.js'
 import { GameScene } from './GameScene'
-import { VersusScene } from './VersusScene'
+import { BattleScene } from './BattleScene'
 import { SceneManager } from './SceneManager'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
 import { VIEW_H, VIEW_W } from './layout'
@@ -105,15 +105,15 @@ describe('Issue #146: タイトル画面へのスコア表示漏れ', () => {
     expect(pos.y).toBeLessThan(VIEW_H)
   })
 
-  it('機構 (対戦): 表示器は VersusScene コンテナの子なので、コンテナの visible で一括制御できる', () => {
-    const versusScene = new VersusScene({})
-    const displays = versusScene.children.filter(
+  it('機構 (対戦): 表示器は BattleScene コンテナの子なので、コンテナの visible で一括制御できる', () => {
+    const battleScene = new BattleScene({})
+    const displays = battleScene.children.filter(
       c => c instanceof NixieScoreDisplay
     )
     // 各プレイヤー用 2 つ + 共有の経過時間 1 つ。
     expect(displays).toHaveLength(3)
-    expect(versusScene.p1.parent).toBe(versusScene)
-    expect(versusScene.p2.parent).toBe(versusScene)
+    expect(battleScene.p1.parent).toBe(battleScene)
+    expect(battleScene.p2.parent).toBe(battleScene)
   })
 
   it('修正: setActiveScene が盤面コンテナの visible をシーンで切り替える', () => {
@@ -122,26 +122,26 @@ describe('Issue #146: タイトル画面へのスコア表示漏れ', () => {
       mainSource,
       'function setActiveScene(key: SceneKey): void'
     )
-    // シングル盤面は single のときだけ、対戦シーンは versus のときだけ
+    // シングル盤面は single のときだけ、対戦シーンは battle のときだけ
     // 表示する。切替は setActiveScene 内の各 1 箇所に集約する
     // (Issue #132 のフッターと同じ流儀)。
     // Issue #150 で右辺は純粋関数 boardVisibilityForScene(key, resultBase)
     // の結果へ変わった。土台が無い通常遷移では、single のときだけ
-    // シングル盤面が、versus のときだけ対戦シーンが見えるという
+    // シングル盤面が、battle のときだけ対戦シーンが見えるという
     // Issue #146 の意図は純粋関数側の真理値表 (TC-150-25 / T146-A3) が
     // 固定しており、ここでは集約配線の形を固定する。
     expect(body).toContain('boardVisibilityForScene(key, resultBase)')
     expect(body).toContain('gameScene.board.visible = boardVisibility.single')
-    expect(body).toContain('versusScene.visible = boardVisibility.versus')
+    expect(body).toContain('battleScene.visible = boardVisibility.battle')
     expect(mainSource.match(/gameScene\.board\.visible =/g)).toHaveLength(1)
-    expect(mainSource.match(/versusScene\.visible =/g)).toHaveLength(1)
+    expect(mainSource.match(/battleScene\.visible =/g)).toHaveLength(1)
   })
 })
 
 describe('Issue #146 [C]: コンテナ可視のシーンレベル回帰', () => {
   it('T146-B2: 構築直後は盤面・対戦シーンとも visible=true (隠すのはライフサイクルの役目)', () => {
     expect(new GameScene(null).board.visible).toBe(true)
-    expect(new VersusScene({}).visible).toBe(true)
+    expect(new BattleScene({}).visible).toBe(true)
   })
 
   it('T146-B3: board.visible=false で隠しても盤面は (0,0) のまま・表示器の全体位置もサイズも変わらない', () => {
@@ -187,16 +187,16 @@ describe('Issue #146 [C]: コンテナ可視のシーンレベル回帰', () => 
     expect(gameScene.board.y).toBe(0)
   })
 
-  it('T146-G4: VersusScene.initWithStates はコンテナの visible を変えない (true/false 両方)', () => {
+  it('T146-G4: BattleScene.initWithStates はコンテナの visible を変えない (true/false 両方)', () => {
     // main.ts に対戦盤面専用の配置関数は無く、配置は initWithStates が担う。
     for (const preState of [true, false]) {
-      const versusScene = new VersusScene({})
-      versusScene.visible = preState
-      versusScene.initWithStates(
+      const battleScene = new BattleScene({})
+      battleScene.visible = preState
+      battleScene.initWithStates(
         createInitialGameState(),
         createInitialGameState()
       )
-      expect(versusScene.visible).toBe(preState)
+      expect(battleScene.visible).toBe(preState)
     }
   })
 
@@ -230,19 +230,19 @@ describe('Issue #146 [C]: コンテナ可視のシーンレベル回帰', () => 
     expect(display.visible).toBe(true)
   })
 
-  it('T146-H3: VersusScene の Nixie 表示器は子孫にちょうど 3 つ、versusScene.visible=false でも全員の自身の visible は true のまま', () => {
-    const versusScene = new VersusScene({})
-    const displays = nixieDescendants(versusScene)
+  it('T146-H3: BattleScene の Nixie 表示器は子孫にちょうど 3 つ、battleScene.visible=false でも全員の自身の visible は true のまま', () => {
+    const battleScene = new BattleScene({})
+    const displays = nixieDescendants(battleScene)
     // P1 スコア / P2 スコア / 共有の経過時間。
     expect(displays).toHaveLength(3)
-    for (const d of displays) expect(d.parent).toBe(versusScene)
-    expect(versusScene.p1.parent).toBe(versusScene)
-    expect(versusScene.p2.parent).toBe(versusScene)
+    for (const d of displays) expect(d.parent).toBe(battleScene)
+    expect(battleScene.p1.parent).toBe(battleScene)
+    expect(battleScene.p2.parent).toBe(battleScene)
 
-    versusScene.visible = false
-    expect(versusScene.visible).toBe(false)
+    battleScene.visible = false
+    expect(battleScene.visible).toBe(false)
     for (const d of displays) expect(d.visible).toBe(true)
-    expect(versusScene.p1.visible).toBe(true)
-    expect(versusScene.p2.visible).toBe(true)
+    expect(battleScene.p1.visible).toBe(true)
+    expect(battleScene.p2.visible).toBe(true)
   })
 })

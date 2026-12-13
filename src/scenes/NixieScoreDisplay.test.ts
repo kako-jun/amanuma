@@ -1728,7 +1728,7 @@ describe('NixieScoreDisplay 台座・影の不在 (Issue #241)', () => {
         mode: 'full',
         textures: artworkTextures(),
       })
-      const versus: InstanceType<typeof mod.NixieScoreDisplay>[] = []
+      const battle: InstanceType<typeof mod.NixieScoreDisplay>[] = []
       try {
         const layout = (d as unknown as ArtworkInternals).layout
         // 台座スプライトも影スプライトも最背面に無い: 子の先頭は
@@ -1794,7 +1794,7 @@ describe('NixieScoreDisplay 台座・影の不在 (Issue #241)', () => {
             scale,
             textures: artworkTextures(),
           })
-          versus.push(v)
+          battle.push(v)
           expect(v.children[0]).not.toBeInstanceOf(pixi.Sprite)
           expect(v.children.filter(c => c.x < 0 || c.y < 0)).toHaveLength(0)
           // 残る Sprite 子は艶 (alpha 0.35 / 0.3) だけ。
@@ -1808,7 +1808,7 @@ describe('NixieScoreDisplay 台座・影の不在 (Issue #241)', () => {
         }
       } finally {
         d.destroy({ children: true })
-        for (const v of versus) v.destroy({ children: true })
+        for (const v of battle) v.destroy({ children: true })
       }
     } finally {
       spy.mockRestore()

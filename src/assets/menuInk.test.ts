@@ -137,7 +137,7 @@ const LANGS: Language[] = ['ja', 'en']
 const TITLE_KINDS: TitleMenuKind[] = [
   'continue',
   'single',
-  'versus',
+  'battle',
   'problem',
   'options',
 ]

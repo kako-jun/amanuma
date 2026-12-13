@@ -131,13 +131,13 @@ function puzzle(
 describe('chooseStartingPuzzle (Issue #108)', () => {
   const pool = [
     puzzle('easy-single', 'easy', 'single'),
-    puzzle('easy-versus', 'easy', 'versus'),
+    puzzle('easy-battle', 'easy', 'battle'),
     puzzle('hard-single', 'hard', 'single'),
   ]
 
   it('P1: 難易度と用途の両方が一致するお題を選ぶ', () => {
     expect(chooseStartingPuzzle(pool, 'easy', true, () => 0)?.id).toBe(
-      'easy-versus'
+      'easy-battle'
     )
     expect(chooseStartingPuzzle(pool, 'hard', false, () => 0)?.id).toBe(
       'hard-single'
@@ -208,18 +208,18 @@ describe('runChain は 777 でも打ち切られない (Issue #148、777-02 の�
   })
 
   it('TD108-DIFF-02: RNG インデックスはフォールバックプール内でも適用される', () => {
-    // 難易度一致フォールバック: hard のお題は versus のみ 2 件。
-    const hardVersus = [
-      puzzle('hard-versus-a', 'hard', 'versus'),
-      puzzle('hard-versus-b', 'hard', 'versus'),
+    // 難易度一致フォールバック: hard のお題は battle のみ 2 件。
+    const hardBattle = [
+      puzzle('hard-battle-a', 'hard', 'battle'),
+      puzzle('hard-battle-b', 'hard', 'battle'),
     ]
     expect(
-      chooseStartingPuzzle(hardVersus, 'hard', false, () => 0.99)?.id
-    ).toBe('hard-versus-b')
+      chooseStartingPuzzle(hardBattle, 'hard', false, () => 0.99)?.id
+    ).toBe('hard-battle-b')
     // 全お題フォールバック: 要求した難易度のお題が無い。
     const easyOnly = [
       puzzle('easy-a', 'easy', 'single'),
-      puzzle('easy-b', 'easy', 'versus'),
+      puzzle('easy-b', 'easy', 'battle'),
     ]
     expect(
       chooseStartingPuzzle(easyOnly, 'normal', false, () => 0.99)?.id
@@ -245,7 +245,7 @@ describe('runChain は 777 でも打ち切られない (Issue #148、777-02 の�
     const input = [
       puzzle('a', 'easy', 'single'),
       puzzle('b', 'easy', 'single'),
-      puzzle('c', 'hard', 'versus'),
+      puzzle('c', 'hard', 'battle'),
     ]
     const snapshot = [...input]
     let calls = 0

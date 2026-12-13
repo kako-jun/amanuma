@@ -60,7 +60,7 @@ function baseRecord(overrides: Partial<KifuRecord> = {}): KifuRecord {
   const boards = battle ? [EMPTY_BOARD, EMPTY_BOARD] : [EMPTY_BOARD]
   return {
     format: 'amanuma-kifu',
-    version: 2,
+    version: 1,
     playedAt: '2026-12-12T01:30:00.000Z',
     mode: 'scoreAttack',
     difficulty: 'normal',

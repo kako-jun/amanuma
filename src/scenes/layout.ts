@@ -313,14 +313,14 @@ export function scoreDisplayFitScale(
  * 表示 (スコア + 差分) は 0.62 倍に縮小して各盤面の真上 (盤面上端と
  * P1/P2 ラベルの間ではなく、ビュー上端の帯) に置き、経過時間は
  * 対戦全体で 1 つを共有して上端中央に 0.8 倍で置く
- * ({@link versusNixieLayout})。
+ * ({@link battleNixieLayout})。
  */
-export const VERSUS_NIXIE_SCALE = 0.62
+export const BATTLE_NIXIE_SCALE = 0.62
 /** 対戦の共有経過時間表示のスケール (Issue #109)。 */
-export const VERSUS_NIXIE_TIME_SCALE = 0.8
+export const BATTLE_NIXIE_TIME_SCALE = 0.8
 
 /** 対戦のニキシー管表示のレイアウト一式 (ビュー左上原点、Issue #109)。 */
-export interface VersusNixieLayout {
+export interface BattleNixieLayout {
   /** P1 表示 (スコア + 差分) の左上。 */
   p1Score: { x: number; y: number }
   /** P2 表示 (スコア + 差分) の左上。 */
@@ -349,20 +349,20 @@ export interface VersusNixieLayout {
  * - 左上の戻るボタン (Issue #134) とは、各プレイヤー表示が自盤面の
  *   右端寄せで盤面左端より右に収まるため重ならない。
  */
-export function versusNixieLayout(
+export function battleNixieLayout(
   boardWidthPx: number,
   boardHeightPx: number
-): VersusNixieLayout {
-  const versus = versusLayout(boardWidthPx, boardHeightPx)
-  const scoreUnit = nixieUnitLayout(VERSUS_NIXIE_SCALE, 'score')
-  const timeUnit = nixieUnitLayout(VERSUS_NIXIE_TIME_SCALE, 'time')
+): BattleNixieLayout {
+  const battle = battleLayout(boardWidthPx, boardHeightPx)
+  const scoreUnit = nixieUnitLayout(BATTLE_NIXIE_SCALE, 'score')
+  const timeUnit = nixieUnitLayout(BATTLE_NIXIE_TIME_SCALE, 'time')
   return {
     p1Score: {
-      x: versus.p1BoardX + boardWidthPx - scoreUnit.width,
+      x: battle.p1BoardX + boardWidthPx - scoreUnit.width,
       y: SCORE_TOP_PX,
     },
     p2Score: {
-      x: versus.p2BoardX + boardWidthPx - scoreUnit.width,
+      x: battle.p2BoardX + boardWidthPx - scoreUnit.width,
       y: SCORE_TOP_PX,
     },
     time: { x: VIEW_W / 2 - timeUnit.width / 2, y: SCORE_TOP_PX },
@@ -399,7 +399,7 @@ export function layoutModeForWindow(
 export type LayoutSceneKey =
   | 'title'
   | 'single'
-  | 'versus'
+  | 'battle'
   | 'result'
   | 'options'
   | 'replay'
@@ -461,13 +461,13 @@ export interface BoardPosition {
  * いた。96px に広げるとパネル横の空きは 84px になり、ラベルを置いても
  * P2 盤面まで 22.1px のクリアランスが残る (ラベル自体は #73 の最終決定で
  * 撤去されたが、この寸法が間隔決定の根拠だったため記録として残す)。コンテンツ全体 (下記
- * {@link versusLayout}) は 628px で、800px ビューに 86px ずつの
+ * {@link battleLayout}) は 628px で、800px ビューに 86px ずつの
  * 左右マージンを取って中央に収まる。
  */
-export const VERSUS_BOARD_GAP_PX = 96
+export const BATTLE_BOARD_GAP_PX = 96
 
 /** 対戦のレイアウト一式 (ビュー左上原点)。 */
-export interface VersusLayout {
+export interface BattleLayout {
   viewW: number
   viewH: number
   /** 2 盤面の間隔 [px]。 */
@@ -497,22 +497,22 @@ export interface VersusLayout {
  *
  * 対戦は横長ビュー専用 (縦レイアウトの対象外)。
  */
-export function versusLayout(
+export function battleLayout(
   boardWidthPx: number,
   boardHeightPx: number
-): VersusLayout {
+): BattleLayout {
   const contentWidthPx =
     boardWidthPx * 2 +
-    VERSUS_BOARD_GAP_PX +
+    BATTLE_BOARD_GAP_PX +
     NEXT_PANEL_GAP_PX +
     NEXT_PANEL_WIDTH_PX
   const contentLeftPx = (VIEW_W - contentWidthPx) / 2
   return {
     viewW: VIEW_W,
     viewH: VIEW_H,
-    gapPx: VERSUS_BOARD_GAP_PX,
+    gapPx: BATTLE_BOARD_GAP_PX,
     p1BoardX: contentLeftPx,
-    p2BoardX: contentLeftPx + boardWidthPx + VERSUS_BOARD_GAP_PX,
+    p2BoardX: contentLeftPx + boardWidthPx + BATTLE_BOARD_GAP_PX,
     boardY: boardTopForBottomAnchor(VIEW_H, boardHeightPx),
     contentLeftPx,
     contentWidthPx,
@@ -1059,7 +1059,7 @@ export const RESULT_INFO_BLOCK_WIDTH_PX = 320
  * ユーザー指示: 「timeという文字と近すぎるので破綻しない程度に
  * 離したほうがいい」。数字側は動かせない: 対戦では末尾数字の
  * インク端と操作行「度」インクの間隔が ≈3.667px (最小 3px、
- * {@link RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX} の導出) しかなく
+ * {@link RESULT_INFO_BATTLE_DIGIT_INK_GAP_PX} の導出) しかなく
  * 右への余地がないため、ラベル列だけを左へずらして間隔を広げる。
  * ブロック幅 320・中心 ±172 も変えない。
  *
@@ -1092,7 +1092,7 @@ export const RESULT_INFO_LABEL_LEFT_OFFSET_PX = 12
  * 最も右の数字に干渉するインク (「度」) の開始 x [px] (landscape)。
  *
  * 測定の出所 (Issue #228 レビュー修正 3 で再実測): 権威ある
- * スクリーンショット `20261213-228-fix3-result-versus.png`
+ * スクリーンショット `20261213-228-fix3-result-battle.png`
  * (800×650、スケール 1.0) を画素実測した。レイアウト座標は
  * 画素 x − 400 (800 幅の中心)。白コアの閾値 200 / 240 の両方で
  * 一致: 数字帯内のインクは「も」+173..199 / 「う」+225..255 /
@@ -1102,7 +1102,7 @@ export const RESULT_INFO_LABEL_LEFT_OFFSET_PX = 12
  * (旧値 +335 は誤り)。従来の中心 ±205 (右端 +365) では MOVES の
  * 2・3 桁目が「度」の画に重なっていた、という定性的な結論は不変。
  * Issue #245 の拡大後の数字帯 (91..139) でも、スクリーンショット
- * `20261213-245-after-versus-landscape-ja.png` の画素実測で同じ
+ * `20261213-245-after-battle-landscape-ja.png` の画素実測で同じ
  * 3 塊 (「度」開始 +327) を再確認した: 表示中の末尾数字「1」の
  * インク端は +317 (導出値 +317.333 と一致) で間隔は 10px、
  * 数字インクと操作行インクの最小 2 次元距離は約 5.8px だった。
@@ -1262,7 +1262,7 @@ export function resultInfoRowFitScale(text: string): number {
  * 対戦で要求する数字インク同士の最小間隔 [px]: 末尾数字の
  * フィラメントインク端と「度」インク開始の間に最低この間隔を取る。
  */
-export const RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX = 3
+export const RESULT_INFO_BATTLE_MIN_DIGIT_INK_GAP_PX = 3
 
 /**
  * 対戦 2 ブロックの中央での間隔 [px]: これはブロック端同士の
@@ -1281,9 +1281,9 @@ export const RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX = 3
  * P1 の数字列右端 (ブロック右端 −12) とのセル基準の間隔は 12px、
  * P1 の数字インク端 (最悪で約 −20.7) とのインク基準の間隔は
  * 約 20.7px であり、重ならない
- * ({@link RESULT_INFO_VERSUS_MAX_RIGHT_X_PX} の導出を参照)。
+ * ({@link RESULT_INFO_BATTLE_MAX_RIGHT_X_PX} の導出を参照)。
  */
-export const RESULT_INFO_VERSUS_CENTER_GAP_PX = 24
+export const RESULT_INFO_BATTLE_CENTER_GAP_PX = 24
 
 /**
  * 対戦リザルト情報ブロックの右端 x [px] (landscape)。
@@ -1291,7 +1291,7 @@ export const RESULT_INFO_VERSUS_CENTER_GAP_PX = 24
  * 導出 (レビュー修正 3 で数字インク基準に reformulate、Issue #244 で
  * グリフ再実測、Issue #245 でグリフ拡大に合わせて更新):
  * - 上限 (数字インク側): 数字インク端が「度」開始 (+327) から
- *   最小間隔 {@link RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX} (3px)
+ *   最小間隔 {@link RESULT_INFO_BATTLE_MIN_DIGIT_INK_GAP_PX} (3px)
  *   以上手前に来る条件は、フィラメントのセル内内側余白
  *   (セル幅 × (1 − 比率) = 32 × 26/96 ≈ 8.667px) を使って
  *   右端 ≤ 327 − 3 + 8.667 ≈ 332.667、整数では 332。
@@ -1299,15 +1299,15 @@ export const RESULT_INFO_VERSUS_CENTER_GAP_PX = 24
  *   ≥ (ブロック幅 + 20) / 2 = 170 (右端 ≥ 330) は上限 (332) の
  *   内側に収まるため、上限いっぱいの右端 332 (中心 ±172) を取り、
  *   中央間隔は 24px になる
- *   ({@link RESULT_INFO_VERSUS_CENTER_GAP_PX})。中央の重なりは
+ *   ({@link RESULT_INFO_BATTLE_CENTER_GAP_PX})。中央の重なりは
  *   無い (間隔は正)。
  * ブロック右端 +332 自体は「度」塊のコア x 範囲 (+327..369) の
  * 内側にあるが、拘束はブロック端ではなく数字インク端であり、
- * そちらは {@link RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX} の間隔を保つ。
+ * そちらは {@link RESULT_INFO_BATTLE_DIGIT_INK_GAP_PX} の間隔を保つ。
  */
-export const RESULT_INFO_VERSUS_MAX_RIGHT_X_PX = Math.floor(
+export const RESULT_INFO_BATTLE_MAX_RIGHT_X_PX = Math.floor(
   RESULT_ROW_TOP_INK_START_X_PX -
-    RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX +
+    RESULT_INFO_BATTLE_MIN_DIGIT_INK_GAP_PX +
     RESULT_INFO_DIGIT_CELL_WIDTH_PX *
       (1 - RESULT_INFO_DIGIT_FILAMENT_END_RATIO)
 )
@@ -1316,14 +1316,14 @@ export const RESULT_INFO_VERSUS_MAX_RIGHT_X_PX = Math.floor(
  * 対戦での実際の数字インク間隔 [px]: 「度」インク開始 −
  * 末尾数字フィラメントインクの最大到達 x
  * = 327 − 323.333 ≈ 3.667 (最悪値、数字 4 が末尾の場合)。
- * 最小間隔 {@link RESULT_INFO_VERSUS_MIN_DIGIT_INK_GAP_PX} (3px)
+ * 最小間隔 {@link RESULT_INFO_BATTLE_MIN_DIGIT_INK_GAP_PX} (3px)
  * 以上は保たれる。MOVES「001」のように末尾が数字 1 (比率 53/96)
  * の場合はインク端 = 332 − 32 + 32×(53/96) ≈ +317.667 で、間隔は
  * 約 9.3px になる。
  */
-export const RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX =
+export const RESULT_INFO_BATTLE_DIGIT_INK_GAP_PX =
   RESULT_ROW_TOP_INK_START_X_PX -
-  resultInfoDigitInkMaxEndXPx(RESULT_INFO_VERSUS_MAX_RIGHT_X_PX)
+  resultInfoDigitInkMaxEndXPx(RESULT_INFO_BATTLE_MAX_RIGHT_X_PX)
 
 /**
  * 対戦リザルトのプレイヤーヘッダ (P1 / P2) 行の高さ [px]。
@@ -1359,16 +1359,16 @@ export interface ResultInfoBlockLayout {
  * - 対戦ブロックの中心オフセットは、最上段の操作行アートワークとの
  *   干渉で決まる (Issue #228 レビュー修正 2、導出はレビュー修正 3 で
  *   数字インク基準に reformulate): ブロック右端
- *   (= 中心 + ブロック幅/2) が {@link RESULT_INFO_VERSUS_MAX_RIGHT_X_PX}
+ *   (= 中心 + ブロック幅/2) が {@link RESULT_INFO_BATTLE_MAX_RIGHT_X_PX}
  *   以下になる最大のオフセットを取る (landscape では中心 ±172、
  *   右端 +332。拘束はブロック端ではなく数字インク端: 末尾数字の
  *   フィラメントインクは最悪でも約 +323.333 までしか届かず、「度」
  *   インク開始 +327 との間隔は約 3.7px
- *   ({@link RESULT_INFO_VERSUS_DIGIT_INK_GAP_PX})。ブロック右端
+ *   ({@link RESULT_INFO_BATTLE_DIGIT_INK_GAP_PX})。ブロック右端
  *   +332 自体は「度」塊の x 範囲内側にある。中央については
- *   {@link RESULT_INFO_VERSUS_CENTER_GAP_PX} = 24px はブロック端
+ *   {@link RESULT_INFO_BATTLE_CENTER_GAP_PX} = 24px はブロック端
  *   同士の距離であり (Issue #245 で 18px から 24px に変化; 導出は
- *   {@link RESULT_INFO_VERSUS_MAX_RIGHT_X_PX} を参照)、Issue #248
+ *   {@link RESULT_INFO_BATTLE_MAX_RIGHT_X_PX} を参照)、Issue #248
  *   後の実際のラベル間隔は、P2 のラベル左端が 0 であるためセル
  *   基準で 12px・インク基準で約 20.7px で、重ならない。
  *   portrait では対戦リザルト自体が表示されない (対戦の
@@ -1386,18 +1386,18 @@ export function resultInfoLayout(
   layout: Pick<ResultLayout, 'mode' | 'scoreY'>,
   playerCount: number
 ): ResultInfoBlockLayout[] {
-  const versus = playerCount >= 2
+  const battle = playerCount >= 2
   const topY = layout.scoreY
   const { width: viewW } = viewSizeForMode(layout.mode)
-  const versusCenter = Math.min(
-    RESULT_INFO_VERSUS_MAX_RIGHT_X_PX - RESULT_INFO_BLOCK_WIDTH_PX / 2,
+  const battleCenter = Math.min(
+    RESULT_INFO_BATTLE_MAX_RIGHT_X_PX - RESULT_INFO_BLOCK_WIDTH_PX / 2,
     viewW / 2 - RESULT_INFO_BLOCK_WIDTH_PX / 2
   )
   const centers =
-    playerCount >= 2 ? [-versusCenter, versusCenter] : [0]
+    playerCount >= 2 ? [-battleCenter, battleCenter] : [0]
   return centers.map(centerX => ({
     centerX,
-    headerCenterY: versus
+    headerCenterY: battle
       ? topY - RESULT_INFO_HEADER_HEIGHT_PX / 2
       : null,
     rowCenterYs: [

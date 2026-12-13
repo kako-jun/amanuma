@@ -184,7 +184,7 @@ describe('clickableStyle: 操作要素サイズの横断ガード (Issue #228)',
         'LANGUAGE_ROW_PORTRAIT_FONT_SIZE_PX',
         { file: 'OptionsScene.ts', value: 34 },
       ],
-      ['VERSUS_PAUSE_FONT_SIZE_PX', { file: 'ReplayScene.ts', value: 29 }],
+      ['BATTLE_PAUSE_FONT_SIZE_PX', { file: 'ReplayScene.ts', value: 29 }],
     ])
     const callRe = /clickable(?:Hover)?TextStyle\(\s*([A-Za-z0-9_]+)/g
     const seen: string[] = []

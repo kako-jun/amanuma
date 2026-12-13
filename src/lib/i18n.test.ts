@@ -36,7 +36,7 @@ describe('i18n 辞書 (Issue #203)', () => {
     localStorage.clear()
   })
 
-  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 36 (#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / versusMovesDetail / replayInitialStep / replayStep) を両言語から削除、#267 で panel* キーを単一エディタ構成の 5 件へ差し替え)', () => {
+  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 36 (#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / battleMovesDetail / replayInitialStep / replayStep) を両言語から削除、#267 で panel* キーを単一エディタ構成の 5 件へ差し替え)', () => {
     expect(Object.keys(STRINGS.ja)).toHaveLength(36)
     expect(Object.keys(STRINGS.en).sort()).toEqual(
       Object.keys(STRINGS.ja).sort()
@@ -161,17 +161,17 @@ describe('i18n 辞書 (Issue #203)', () => {
     expect(STRINGS.ja.resultMoves).toBe('{moves} 手')
   })
 
-  it('I18N-11: 廃止されたスラッシュ複合行の辞書キー (problemDetail / versusMovesDetail / replayInitialStep / replayStep) と versusScoreAttackDetailText は存在しない (Issue #228 レビュー修正: 不在の固定)', () => {
+  it('I18N-11: 廃止されたスラッシュ複合行の辞書キー (problemDetail / battleMovesDetail / replayInitialStep / replayStep) と battleScoreAttackDetailText は存在しない (Issue #228 レビュー修正: 不在の固定)', () => {
     for (const key of [
       'problemDetail',
-      'versusMovesDetail',
+      'battleMovesDetail',
       'replayInitialStep',
       'replayStep',
     ] as const) {
       expect(STRINGS.ja).not.toHaveProperty(key)
       expect(STRINGS.en).not.toHaveProperty(key)
     }
-    expect(scoreDisplay).not.toHaveProperty('versusScoreAttackDetailText')
+    expect(scoreDisplay).not.toHaveProperty('battleScoreAttackDetailText')
     // 廃止された複合表記の断片は、どちらの辞書のどの値にも残っていない。
     for (const lang of ['ja', 'en'] as const) {
       for (const value of Object.values(STRINGS[lang])) {

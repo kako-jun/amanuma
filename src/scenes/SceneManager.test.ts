@@ -17,7 +17,7 @@ describe('SceneManager', () => {
     const sm = new SceneManager(VIEW_W, VIEW_H)
     sm.registerScene('title', { x: 400, y: 325, scale: 1 })
     sm.registerScene('single', { x: 1500, y: 325, scale: 1 })
-    sm.registerScene('versus', { x: 2700, y: 325, scale: 1 })
+    sm.registerScene('battle', { x: 2700, y: 325, scale: 1 })
     sm.registerScene('result', { x: 2000, y: 1200, scale: 1 })
     return sm
   }
@@ -43,14 +43,14 @@ describe('SceneManager', () => {
 
   it('navigateTo の Promise は時間経過なしに解決する', async () => {
     const sm = makeSm()
-    await expect(sm.navigateTo('versus')).resolves.toBeUndefined()
+    await expect(sm.navigateTo('battle')).resolves.toBeUndefined()
     expect(sm.getCamera()).toEqual({ x: 2700, y: 325, scale: 1 })
   })
 
   it('連続した navigateTo でも中間位置を経由せず最後の目的地に一致する', async () => {
     const sm = makeSm()
     void sm.navigateTo('single')
-    void sm.navigateTo('versus')
+    void sm.navigateTo('battle')
     await sm.navigateTo('result')
     expect(sm.getCamera()).toEqual({ x: 2000, y: 1200, scale: 1 })
     expect(sm.current).toBe('result')

@@ -44,20 +44,20 @@ import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import type { GameState } from '../types/GameState'
 import { spawnNextBlock } from '../game/spawn'
 import {
-  createVersusSharedStreams,
+  createBattleSharedStreams,
   generateMatchSeed,
-  resetVersusSharedStreams,
-  type VersusSharedStreams,
+  resetBattleSharedStreams,
+  type BattleSharedStreams,
 } from '../game/sharedSequence'
 import { scoreGainForClear } from '../game/scoreDisplay'
 import { UI_P1, UI_P2 } from '../constants/colors'
 import {
-  VERSUS_NIXIE_SCALE,
-  VERSUS_NIXIE_TIME_SCALE,
+  BATTLE_NIXIE_SCALE,
+  BATTLE_NIXIE_TIME_SCALE,
   VIEW_H,
   VIEW_W,
-  versusLayout,
-  versusNixieLayout,
+  battleLayout,
+  battleNixieLayout,
 } from './layout'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
 import { CLICKABLE_FONT_FAMILY } from './clickableStyle'
@@ -67,7 +67,7 @@ import { encodeBoardRows } from '../kifu/boardCodec'
 import type { KifuRecord } from '../kifu/types'
 import type { SoundManager } from '../audio/SoundManager'
 
-export interface VersusSceneCallbacks {
+export interface BattleSceneCallbacks {
   /**
    * P1 が勝った直後に呼ばれる。
    *
@@ -121,10 +121,10 @@ export interface VersusSceneCallbacks {
  *
  * state は 2 つとも **独立した参照** であること (`initWithStates` の注意と
  * 同じ)。構築に失敗したら null を返し、リスタートは行われない。
- * fallingBlock の補充は VersusScene 側の restart が行うため、build は
+ * fallingBlock の補充は BattleScene 側の restart が行うため、build は
  * 未補充の state を返してよい。
  */
-export interface VersusRestartSource {
+export interface BattleRestartSource {
   build(): { p1State: GameState; p2State: GameState } | null
 }
 
@@ -143,7 +143,7 @@ export interface VersusRestartSource {
 // Issue #83: スコア制への是正で cleared 終了自体が無くなったため、勝敗は
 // 相手の gameover のみで決まる。
 
-export class VersusScene extends Container {
+export class BattleScene extends Container {
   readonly p1: PlayerBoard
   readonly p2: PlayerBoard
   /**
@@ -152,7 +152,7 @@ export class VersusScene extends Container {
    * 対戦は盤面 2 つ + Next パネルで横幅いっぱいのため、シングルと同じ
    * 寸法の表示器は置けない。各盤面の真上 (ビュー上端の帯) に縮小版を
    * 置き、経過時間は {@link timeDisplay} を対戦全体で共有する
-   * (配置計算は `versusNixieLayout`)。識別色の帯で P1 緑 / P2 アンバー
+   * (配置計算は `battleNixieLayout`)。識別色の帯で P1 緑 / P2 アンバー
    * を表示器側にも持たせる。
    */
   private readonly p1Display: NixieScoreDisplay
@@ -161,7 +161,7 @@ export class VersusScene extends Container {
   private readonly timeDisplay: NixieScoreDisplay
   private readonly p1Label: Text
   private readonly p2Label: Text
-  private readonly callbacks: VersusSceneCallbacks
+  private readonly callbacks: BattleSceneCallbacks
   /**
    * 棋譜レコーダ (Issue #168)。`initWithStates` のたびに新しい対戦として
    * 記録を開始する。記録は観測のみで、挙動には影響しない。
@@ -199,7 +199,7 @@ export class VersusScene extends Container {
   /** シーン破棄済みか (Issue #200 設計改訂)。遅延中の勝ち通知を破棄する。 */
   private sceneDestroyed: boolean = false
   /** R (restart) 用の state 供給源 (Issue #87)。未注入なら R は無視。 */
-  private restartSource: VersusRestartSource | null = null
+  private restartSource: BattleRestartSource | null = null
   /**
    * お邪魔送信の ON/OFF (Issue #169)。通常対戦は常に ON (従来通り)。
    * 問題リンクの対戦は既定 OFF (同じ問題の並行解決) で、main が
@@ -245,7 +245,7 @@ export class VersusScene extends Container {
    * 巻き戻し・差し替えはストリーム側の reset で行うため、盤面への
    * 配線は対戦中ずっと変わらない。
    */
-  private readonly sharedStreams: VersusSharedStreams
+  private readonly sharedStreams: BattleSharedStreams
   /** P1 用のピース列消費者 (初期スポーンと盤面内スポーンで共有)。 */
   private readonly p1PieceRng: () => number
   /** P2 用のピース列消費者。 */
@@ -260,7 +260,7 @@ export class VersusScene extends Container {
   private readonly matchSeedPinned: boolean
 
   constructor(
-    callbacks: VersusSceneCallbacks = {},
+    callbacks: BattleSceneCallbacks = {},
     soundManager: SoundManager | null = null,
     options: { chainStepDelayMs?: number; matchSeed?: number } = {}
   ) {
@@ -268,7 +268,7 @@ export class VersusScene extends Container {
     this.callbacks = callbacks
     this.matchSeedPinned = options.matchSeed !== undefined
     this.matchSeed = options.matchSeed ?? generateMatchSeed()
-    this.sharedStreams = createVersusSharedStreams(this.matchSeed)
+    this.sharedStreams = createBattleSharedStreams(this.matchSeed)
     this.p1PieceRng = this.sharedStreams.piece.createConsumer()
     this.p2PieceRng = this.sharedStreams.piece.createConsumer()
     const p1GarbageRng = this.sharedStreams.garbage.createConsumer()
@@ -305,20 +305,20 @@ export class VersusScene extends Container {
     this.addChild(this.p2Label)
 
     // ニキシー管表示 (Issue #109)。仮配置で、initWithStates で
-    // versusNixieLayout の位置へ置き直す。
+    // battleNixieLayout の位置へ置き直す。
     this.p1Display = new NixieScoreDisplay({
       mode: 'score',
-      scale: VERSUS_NIXIE_SCALE,
+      scale: BATTLE_NIXIE_SCALE,
       accentColor: UI_P1,
     })
     this.p2Display = new NixieScoreDisplay({
       mode: 'score',
-      scale: VERSUS_NIXIE_SCALE,
+      scale: BATTLE_NIXIE_SCALE,
       accentColor: UI_P2,
     })
     this.timeDisplay = new NixieScoreDisplay({
       mode: 'time',
-      scale: VERSUS_NIXIE_TIME_SCALE,
+      scale: BATTLE_NIXIE_TIME_SCALE,
     })
     this.addChild(this.p1Display)
     this.addChild(this.p2Display)
@@ -462,7 +462,7 @@ export class VersusScene extends Container {
    * シードがオプションで固定されていない限り新しいマッチシードを
    * 1 つ引き、ピース列・お邪魔値列の両方をその列の先頭へ巻き戻す
    * (全消費者のカーソルも 0 に戻る)。タイトル / リザルトからの新規
-   * 開始 (`main.ts` の `startVersus`) が、初期スポーンの前に呼ぶ。
+   * 開始 (`main.ts` の `startBattle`) が、初期スポーンの前に呼ぶ。
    * R リスタートは本メソッドではなく同じシードでの巻き戻しを使う
    * (`restart` 参照) ため、開始時と同じ列がそのまま配り直される。
    */
@@ -470,7 +470,7 @@ export class VersusScene extends Container {
     if (!this.matchSeedPinned) {
       this.matchSeed = generateMatchSeed()
     }
-    resetVersusSharedStreams(this.sharedStreams, this.matchSeed)
+    resetBattleSharedStreams(this.sharedStreams, this.matchSeed)
   }
 
   /**
@@ -522,12 +522,12 @@ export class VersusScene extends Container {
     this.p2.initWithState(p2State)
 
     const { width: boardW, height: boardH } = this.p1.getBoardSize()
-    // 配置は layout.ts の versusLayout (Issue #75 方針4): 2 盤面の間隔を
+    // 配置は layout.ts の battleLayout (Issue #75 方針4): 2 盤面の間隔を
     // 広げ、P2 の Next パネルの張り出し込みのコンテンツ全体を中央寄せ
     // する。本シーンの原点は画面中心なので、ビュー左上原点の座標を
     // 中心原点に変換する。縦はシングルと共有ジオメトリの下端アンカー。
     // ラベルは盤面上端の 28px 上に追従する。
-    const layout = versusLayout(boardW, boardH)
+    const layout = battleLayout(boardW, boardH)
     this.p1.x = layout.p1BoardX - VIEW_W / 2
     this.p2.x = layout.p2BoardX - VIEW_W / 2
     const boardY = layout.boardY - layout.viewH / 2
@@ -554,14 +554,14 @@ export class VersusScene extends Container {
     this.p1Label.y = boardY - 28
     this.p2Label.y = boardY - 28
 
-    // ニキシー管表示 (Issue #109): 配置は versusNixieLayout (ビュー左上
+    // ニキシー管表示 (Issue #109): 配置は battleNixieLayout (ビュー左上
     // 原点) で計算し、本シーンの中心原点へ変換する。経過時間の起点は
     // タイムアタック以外では GameScene と同じく初期化時点
     // (initWithStates) とし、リスタート (restart → initWithStates)
     // でも 0 から始まる。タイムアタック (Issue #108) では各盤面の
     // `state.elapsedMs` が正典のため、reset の直後に両盤面の最大値へ
     // 同期し、復元したランは保存時点の経過時間から表示される。
-    const nixie = versusNixieLayout(boardW, boardH)
+    const nixie = battleNixieLayout(boardW, boardH)
     this.p1Display.x = nixie.p1Score.x - VIEW_W / 2
     this.p1Display.y = nixie.p1Score.y - VIEW_H / 2
     this.p2Display.x = nixie.p2Score.x - VIEW_W / 2
@@ -597,7 +597,7 @@ export class VersusScene extends Container {
    * ため、共有の経過時間表示は「どちらか一方でもタイムアタックなら
    * state 駆動」に倒す。
    */
-  private isTimeAttackVersus(): boolean {
+  private isTimeAttackBattle(): boolean {
     const p1State = this.p1.getState()
     const p2State = this.p2.getState()
     return (
@@ -663,7 +663,7 @@ export class VersusScene extends Container {
     // 遅延確定: 静定している側は今この時点の局面で封緘・捕捉し
     // (この後に新しい手を始めても記録へ混入しない)、連鎖中の側は
     // 静定を待ってから封緘・捕捉する。
-    const pending: NonNullable<VersusScene['pendingKifuFinish']> = {
+    const pending: NonNullable<BattleScene['pendingKifuFinish']> = {
       winner,
       kind,
       generation: this.kifuGameGeneration,
@@ -690,7 +690,7 @@ export class VersusScene extends Container {
    * レコードを確定して `onKifuRecord` へ届ける。
    */
   private captureKifuPlayer(
-    pending: NonNullable<VersusScene['pendingKifuFinish']>,
+    pending: NonNullable<BattleScene['pendingKifuFinish']>,
     player: 0 | 1
   ): void {
     if (
@@ -739,7 +739,7 @@ export class VersusScene extends Container {
   }
 
   /** R (restart) 用の state 供給源を差し替える (Issue #87)。null で無効化。 */
-  setRestartSource(source: VersusRestartSource | null): void {
+  setRestartSource(source: BattleRestartSource | null): void {
     this.restartSource = source
   }
 
@@ -819,7 +819,7 @@ export class VersusScene extends Container {
     // 差分のフェードは各表示器の内部時計で進める (経過時間は持たない)。
     this.p1Display.update(ticker.deltaMS, false)
     this.p2Display.update(ticker.deltaMS, false)
-    if (this.isTimeAttackVersus()) {
+    if (this.isTimeAttackBattle()) {
       // タイムアタック (Issue #108): 共有表示は各盤面の
       // `state.elapsedMs` (PlayerBoard が playing の間だけ加算する正典値)
       // の最大値へ毎フレーム同期する。片方の盤面が終端してその
@@ -1011,7 +1011,7 @@ export class VersusScene extends Container {
     // 壊さない)。問題対戦 (Issue #169) では盤面のソースが上の
     // 再バインドで決定的ソースへ差し替わっており、共有列の消費者は
     // 使われないため、巻き戻しは問題の再現性に影響しない。
-    resetVersusSharedStreams(this.sharedStreams, this.matchSeed)
+    resetBattleSharedStreams(this.sharedStreams, this.matchSeed)
     // スポーン処理は src/game/spawn.ts に一本化 (Issue #68)。スポーンは
     // 空中へ常に行うため、リスタート直後も無条件に補充できる
     // (GameScene.restart と同じ扱い)。決定的ソース (pieceSource) が
@@ -1063,7 +1063,7 @@ export class VersusScene extends Container {
    *
    * - gameover になった側の相手が勝ち。
    *
-   * 既に確定済みなら no-op。引き分けは扱わない (Issue #60。`VersusSceneCallbacks`
+   * 既に確定済みなら no-op。引き分けは扱わない (Issue #60。`BattleSceneCallbacks`
    * 付近のコメント参照: 2 盤面の終了通知はイベントループ上で必ず逐次発火するため
    * 先着で勝者が確定し、同時終了は構造的に観測できない)。
    */

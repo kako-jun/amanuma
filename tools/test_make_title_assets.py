@@ -45,13 +45,13 @@ What is pinned here:
 
 Issue #193 pins (merged in from the #193 branch's version of this
 file):
-  8. MENU_ITEMS content: exactly one ("versus", "バトル", "BATTLE")
-     entry (the Issue #193 rename of the versus menu label) and the
-     suffix set {continue, single, versus, problem, options}
+  8. MENU_ITEMS content: exactly one ("battle", "バトル", "BATTLE")
+     entry (the Issue #193 rename of the battle menu label) and the
+     suffix set {continue, single, battle, problem, options}
      (problem added by Issue #187).
-  9. Regeneration guard for the versus and problem menu PNGs:
+  9. Regeneration guard for the battle and problem menu PNGs:
      running the generator reproduces the committed
-     src/assets/title-menu-{ja,en}-{versus,problem}.png
+     src/assets/title-menu-{ja,en}-{battle,problem}.png
      byte-identically (also covered for all outputs by item 6b above).
 
 Issue #208 pins:
@@ -113,12 +113,12 @@ OUTPUT_NAMES = [
     "title-logo.png",
     "title-menu-ja-continue.png",
     "title-menu-ja-single.png",
-    "title-menu-ja-versus.png",
+    "title-menu-ja-battle.png",
     "title-menu-ja-problem.png",
     "title-menu-ja-options.png",
     "title-menu-en-continue.png",
     "title-menu-en-single.png",
-    "title-menu-en-versus.png",
+    "title-menu-en-battle.png",
     "title-menu-en-problem.png",
     "title-menu-en-options.png",
     "result-heading-en-gameover.png",
@@ -345,20 +345,20 @@ class MenuItems(unittest.TestCase):
             [
                 ("continue", "つづきから", "CONTINUE"),
                 ("single", "シングル", "SINGLE"),
-                ("versus", "バトル", "BATTLE"),
+                ("battle", "バトル", "BATTLE"),
                 ("problem", "問題", "PROBLEM"),
                 ("options", "設定", "SETTINGS"),
             ],
         )
 
-    def test_exactly_one_versus_entry_with_renamed_labels(self):
-        versus = [item for item in gen.MENU_ITEMS if item[0] == "versus"]
-        self.assertEqual(versus, [("versus", "バトル", "BATTLE")])
+    def test_exactly_one_battle_entry_with_renamed_labels(self):
+        battle = [item for item in gen.MENU_ITEMS if item[0] == "battle"]
+        self.assertEqual(battle, [("battle", "バトル", "BATTLE")])
 
     def test_suffix_set_is_unchanged(self):
         self.assertEqual(
             {item[0] for item in gen.MENU_ITEMS},
-            {"continue", "single", "versus", "problem", "options"},
+            {"continue", "single", "battle", "problem", "options"},
         )
 
 
@@ -402,16 +402,16 @@ class SettingsHeadingItems(unittest.TestCase):
                 self.assertEqual(regenerated, committed, msg=name)
 
 
-class VersusRegeneration(unittest.TestCase):
-    def test_regenerated_versus_pngs_match_committed_bytes(self):
+class BattleRegeneration(unittest.TestCase):
+    def test_regenerated_battle_pngs_match_committed_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp)
             self.assertEqual(
                 gen.main(["make-title-assets.py", str(out_dir)]), 0
             )
             for name in (
-                "title-menu-ja-versus.png",
-                "title-menu-en-versus.png",
+                "title-menu-ja-battle.png",
+                "title-menu-en-battle.png",
                 "title-menu-ja-problem.png",
                 "title-menu-en-problem.png",
             ):

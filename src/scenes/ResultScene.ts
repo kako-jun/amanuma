@@ -111,7 +111,7 @@ export interface ResultSceneOptions {
    *
    * 注 (S8): シングル (`gameover`) では PlayerBoard 側で既に
    * `game-over` を鳴らしているため、ResultScene からは
-   * 鳴らさない (二重発火を防ぐ)。対戦 (`win` / `lose`) は VersusScene →
+   * 鳴らさない (二重発火を防ぐ)。対戦 (`win` / `lose`) は BattleScene →
    * ResultScene 遷移で初めて勝敗が確定するため、ResultScene 側でのみ鳴らす。
    * (シングルの `cleared` / `timeAttack` は PlayerBoard 側で発火済み。)
    */

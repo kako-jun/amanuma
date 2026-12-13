@@ -11,7 +11,7 @@ PixiJS v8 + Vite + TypeScript で実装した水中落ち物パズル (Phase 3) 
 
 ## ゲームモード (Issue #108、Issue #148 で 2 モードに整理)
 
-モード / シングル・バトル (旧称「対戦」、内部値 `versus` は不変) / 難易度は **直交する 3 軸** で、タイトル画面で
+モード / シングル・バトル (旧称「対戦」、内部値 `battle` は不変) / 難易度は **直交する 3 軸** で、タイトル画面で
 それぞれ独立に選べる。片方を変えても他方の挙動は変わらない。
 
 ### モード (2 種)
@@ -180,7 +180,7 @@ PixiJS v8 + Vite + TypeScript で実装した水中落ち物パズル (Phase 3) 
 | `dealt` | 任意 | 明示配布列。各要素は `{shape, values}` で、`shape` は `single` / `domino` / `l` / `j` / `straight`、`values` は形のセル数と同数の 1〜7。先頭から順に配り、尽きたらシード RNG (シードが無ければ通常乱数) で補充する |
 | `goal` | 必須 | 目標条件 (下記「目標タイプ」) |
 | `mode` | 任意 | `timeAttack` / `scoreAttack` |
-| `versus` | 任意 | バトル問題かどうか (真偽値) |
+| `battle` | 任意 | バトル問題かどうか (真偽値) |
 | `difficulty` | 任意 | `easy` / `normal` / `hard` |
 | `garbage` | 任意 | お邪魔 ON/OFF (真偽値、下記「お邪魔パラメータ」) |
 | `verification` | 任意 | 解あり検証の記録 (下記「解あり検証」)。`{solvable: 'verified', solution}` の形で、`solution` は模範解答の手列 (棋譜互換の手リスト)。ソルバーが実際に解けた問題にだけ付く |
@@ -297,7 +297,7 @@ PixiJS v8 + Vite + TypeScript で実装した水中落ち物パズル (Phase 3) 
 | `goalScore` | `scoreWithinMoves` の目標スコア | (`scoreWithinMoves` では必須) |
 | `goalMoves` | `scoreWithinMoves` の手数上限 | (`scoreWithinMoves` では必須) |
 | `mode` | `timeAttack` / `scoreAttack` | `scoreAttack` |
-| `players` | `single` / `versus` | `single` |
+| `players` | `single` / `battle` | `single` |
 | `difficulty` | `easy` / `normal` / `hard` | `easy` |
 | `garbage` | `on` / `off` | `off` |
 

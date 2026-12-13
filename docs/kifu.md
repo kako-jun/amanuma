@@ -7,14 +7,14 @@
 別形式である。codec が「再開用の局面スナップショット」なのに対し、
 棋譜は「初期局面 + 全着手の時系列」であり、共有・検証・再生を目的とする。
 
-## 形式 v2 (YAML)
+## 形式 v1 (YAML)
 
 下記は完全な記録の例である (この例そのものがパーサで読めることを
 テストで固定している。フィールドの取りうる値は例の後に補足する)。
 
 ```yaml
 format: amanuma-kifu
-version: 2
+version: 1
 playedAt: "2026-12-12T01:30:00.000Z"
 mode: scoreAttack
 difficulty: normal
@@ -107,15 +107,15 @@ finalBoards:
 - `result.scores`: プレイヤーごとの最終スコア。
 - `result.elapsedMs`: 経過時間 [ms]。
 
-破壊的変更 (形式 v2、Issue #273):
+項目名と形式バージョンの規則 (Issue #283):
 
-- v2 では必須項目 `versus` を `battle` へ改名した (kako の
-  2026-12-13 の決定: 「棋譜の versus 項目も battle に変えて
-  （互換なしで）」)。後方互換性は持たせない: 旧 `versus` 項目の
-  エイリアス読みは入れず、v1 ファイル (`version: 1`) は版チェックで
-  `unsupported version: 1` として明確に拒否される。
-- 対象は棋譜のみである。問題定義 JSON の `versus` は対象外であり、
-  変更しない。
+- 本形式は未リリースのため後方互換は考慮しない。名前はその場で
+  変え、形式バージョンは 1 のままにする (改名を理由にバージョンを
+  上げない)。
+- 対戦かどうかを示す必須項目の名前は `battle` である。旧名の
+  エイリアス読み・移行・特別なエラー経路は入れない: `battle` が
+  無いファイルは、通常の必須フィールド検証 (`battle must be a
+  boolean`) で他の不正なファイルと同様に拒否される。
 
 設計判断:
 
@@ -227,7 +227,7 @@ finalBoards:
 ## 形式は YAML のみ (Markdown は出さない)
 
 棋譜の形式は YAML のみである (正典、形式名 `amanuma-kifu`、
-バージョン 2)。Markdown は出荷するエクスポートとしては提供しない
+バージョン 1)。Markdown は出荷するエクスポートとしては提供しない
 (Issue #195 で廃止)。人間可読版が要る場合は、YAML から下流でいつでも
 レンダリングできる — YAML は Markdown 版が含んでいた情報
 (見出し・初期盤面・着手一覧・最終盤面) をすべて含み、それより厳密に
@@ -255,7 +255,7 @@ finalBoards:
   集計する (上記「ロックが no-op だった手」参照)。
 - `onPieceSpawned(piece)`: 初期ピースと次ピースのスポーンで発火する。
   スポーンは「前の手の連鎖・お邪魔落下が全て終わった」境界なので、
-  観測側 (GameScene / VersusScene) はこの発火で前の手を現在スコアで
+  観測側 (GameScene / BattleScene) はこの発火で前の手を現在スコアで
   確定してから新しいピースを記録する。
 - `onGarbageDropped(placements)`: ターン境界のお邪魔配置で、settle
   試行ごとに 1 回発火する。引数はその試行で盤内に入った配置
@@ -263,14 +263,14 @@ finalBoards:
   `garbageDropped` へ積む。
 
 連鎖の消去は既存の `onChain` をそのまま使う。お邪魔送信量は
-VersusScene の `transferGarbage` が実際に消費・転送した個数を観測する。
-レコーダは `GameScene.initWithState` / `VersusScene.initWithStates` で
+BattleScene の `transferGarbage` が実際に消費・転送した個数を観測する。
+レコーダは `GameScene.initWithState` / `BattleScene.initWithStates` で
 開始し、結果確定時に `finishKifu()` で確定する (main.ts の
 showResult 経路)。
 
 **バトルの確定タイミング**: 決着時点で勝者側の盤面が連鎖シーケンスの
 途中であることがある (両盤面は決着後も更新され続ける)。途中の盤面・
-スコアで確定すると再生と一致しないため、`VersusScene.finishKifu` は
+スコアで確定すると再生と一致しないため、`BattleScene.finishKifu` は
 両盤面が静定している場合だけ同期的に確定し、そうでなければ確定を
 遅延させる: 静定したプレイヤーから順に、その時点の盤面・スコアを
 捕捉してレコーダのそのプレイヤーを封緘 (`sealPlayer`) し、両者揃った

@@ -1754,7 +1754,7 @@ describe('タイトル専用アセット (T112, Issue #112)', () => {
   }
 
   const LANGS = ['ja', 'en'] as const
-  const KINDS = ['continue', 'single', 'versus', 'problem', 'options'] as const
+  const KINDS = ['continue', 'single', 'battle', 'problem', 'options'] as const
 
   it('T112-03: 全アセット成功時、タイトル系 getter は担当センチネルをそのまま返す', async () => {
     const { fresh, sentinelFor, sentinelForFile } = await loadFreshPlates(
@@ -1944,14 +1944,14 @@ describe('タイトル専用アセット (T112, Issue #112)', () => {
     expect(fresh.getBeakerTexture()).toBe(sentinelForFile('beaker.jpg'))
   })
 
-  it('T112-24c: title-menu-en-versus だけ失敗すると、その 1 点だけ null で他は生きる', async () => {
+  it('T112-24c: title-menu-en-battle だけ失敗すると、その 1 点だけ null で他は生きる', async () => {
     const { fresh, sentinelFor, sentinelForFile } = await loadFreshPlates(u =>
-      u.includes('title-menu-en-versus')
+      u.includes('title-menu-en-battle')
     )
-    expect(fresh.getTitleMenuTexture('en', 'versus')).toBeNull()
+    expect(fresh.getTitleMenuTexture('en', 'battle')).toBeNull()
     for (const lang of LANGS) {
       for (const kind of KINDS) {
-        if (lang === 'en' && kind === 'versus') continue
+        if (lang === 'en' && kind === 'battle') continue
         expect(fresh.getTitleMenuTexture(lang, kind)).toBe(
           sentinelFor(`title-menu-${lang}-${kind}`)
         )
@@ -2053,7 +2053,7 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
   })
 
   it('メニュー PNG 8 点の sha256 は現行 origin/main のベースラインと一致する (Issue #194 はロゴのみ変更)', () => {
-    // ベースラインは現行 origin/main 実ファイルから計測。versus 2 点は
+    // ベースラインは現行 origin/main 実ファイルから計測。battle 2 点は
     // Issue #193 (対戦→バトル) で再生成された値で、残り 6 点は
     // Issue #194 変更前の値と同一。
     const baselines: Record<string, string> = {
@@ -2061,7 +2061,7 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
         'd1933f6b8064c44e274d13deca7cee041b52b5c11e756ca37a3014921adfbac5',
       'title-menu-ja-single.png':
         '4b58a70c561fe4345c677fbe375232009bdaf2e5cda9c301798f58810dbd5094',
-      'title-menu-ja-versus.png':
+      'title-menu-ja-battle.png':
         'af801a529f00dc9cf0965ac6350d864aa64596f283c79c212615562fa4534f09',
       'title-menu-ja-options.png':
         '40da2db80522f0fc42541afce3455c79a7a1b9806e29a388536d3db5dcc9bd3a',
@@ -2069,7 +2069,7 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
         '4e53b45b63c119da25a77f5e29648a0515747389f26de5a4e0e5e0ecc8c35dee',
       'title-menu-en-single.png':
         'f244eed47c1f6133851514303869e2de612b8e5f3b30bcdbf234f38f214887e3',
-      'title-menu-en-versus.png':
+      'title-menu-en-battle.png':
         '050f18506c88d291618f9254fcd048c07918f0530d11d20a5c0da074b7cc439c',
       'title-menu-en-options.png':
         'b6c0f5e3ec2a8dedd8467270834dac3c203b7de196b9721f0ebcecd1f11ce4db',
@@ -2090,11 +2090,11 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
 
   it('TC-193-A-01: 対戦→バトル再生成後のメニュー PNG (コミット済み) の IHDR は ja 484×211 / en 568×191 (Issue #193)', () => {
     const ja = readFileSync(
-      new URL('./title-menu-ja-versus.png', import.meta.url)
+      new URL('./title-menu-ja-battle.png', import.meta.url)
     )
     expect(pngDimensions(ja)).toEqual({ width: 484, height: 211 })
     const en = readFileSync(
-      new URL('./title-menu-en-versus.png', import.meta.url)
+      new URL('./title-menu-en-battle.png', import.meta.url)
     )
     expect(pngDimensions(en)).toEqual({ width: 568, height: 191 })
   })
@@ -2110,12 +2110,12 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
     const files = [
       'title-menu-ja-continue.png',
       'title-menu-ja-single.png',
-      'title-menu-ja-versus.png',
+      'title-menu-ja-battle.png',
       'title-menu-ja-problem.png',
       'title-menu-ja-options.png',
       'title-menu-en-continue.png',
       'title-menu-en-single.png',
-      'title-menu-en-versus.png',
+      'title-menu-en-battle.png',
       'title-menu-en-problem.png',
       'title-menu-en-options.png',
       'title-room.jpg',

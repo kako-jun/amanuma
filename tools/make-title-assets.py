@@ -16,7 +16,7 @@
   という方針は本 Issue で置き換えられた)。シャドウ・グローが
   切れないよう、キャンバスには四周に余白 (LOGO_PADDING_PX) を取り、
   ドットフィールドはその内側に置く。背景は透明。
-- メニュー `title-menu-{ja,en}-{continue,single,versus,problem,options}.png`:
+- メニュー `title-menu-{ja,en}-{continue,single,battle,problem,options}.png`:
   太いゴシック体の白文字 + 柔らかいシアン白のグロー、背景は透明。
   言語ごとに 1 セット (日本語 5 点 / 英語 5 点)。`problem` は
   Issue #187 の問題開始行 (日本語「問題」/ 英語 "PROBLEM")。
@@ -103,7 +103,7 @@ MENU_GLOW_BLUR_PX = 14
 MENU_ITEMS: list[tuple[str, str, str]] = [
     ("continue", "つづきから", "CONTINUE"),
     ("single", "シングル", "SINGLE"),
-    ("versus", "バトル", "BATTLE"),
+    ("battle", "バトル", "BATTLE"),
     ("problem", "問題", "PROBLEM"),
     ("options", "設定", "SETTINGS"),
 ]

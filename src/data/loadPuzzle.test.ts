@@ -127,9 +127,9 @@ describe('対戦の公平性の前提 (Issue #147)', () => {
     // 立つ (spawnInitialBlocks は fallingBlock 済みの state には no-op で、
     // 片方だけスポーン済みだと消費 index がずれる)。対戦で使うお題は
     // 全てこの前提を満たすことを固定する。
-    const versusPuzzles = listPuzzlesByMode('versus')
-    expect(versusPuzzles.length).toBeGreaterThan(0)
-    for (const puzzle of versusPuzzles) {
+    const battlePuzzles = listPuzzlesByMode('battle')
+    expect(battlePuzzles.length).toBeGreaterThan(0)
+    for (const puzzle of battlePuzzles) {
       const result = buildGameStateFromPuzzle(puzzle)
       expect(result.ok).toBe(true)
       if (!result.ok) continue
@@ -158,7 +158,7 @@ describe('お題の分類 (Issue #53)', () => {
 
   it('C3: difficulty / mode が妥当な値なら ok: true を返す', () => {
     const result = buildGameStateFromPuzzle(
-      makePuzzle({ difficulty: 'hard', mode: 'versus' })
+      makePuzzle({ difficulty: 'hard', mode: 'battle' })
     )
     expect(result.ok).toBe(true)
   })
@@ -175,7 +175,7 @@ describe('お題の分類 (Issue #53)', () => {
 
   it('C5: 用途で絞り込める', () => {
     expect(listPuzzlesByMode('single')).toHaveLength(5)
-    expect(listPuzzlesByMode('versus')).toHaveLength(4)
+    expect(listPuzzlesByMode('battle')).toHaveLength(4)
   })
 
   it('C6: 収録お題は全て分類を持ち、検証を通る', () => {
@@ -207,13 +207,13 @@ describe('収録お題データの整合性 (Issue #53)', () => {
   > = {
     'tutorial-01': { difficulty: 'easy', mode: 'single' },
     'tutorial-02': { difficulty: 'normal', mode: 'single' },
-    'tutorial-03': { difficulty: 'normal', mode: 'versus' },
+    'tutorial-03': { difficulty: 'normal', mode: 'battle' },
     'easy-01': { difficulty: 'easy', mode: 'single' },
-    'easy-02': { difficulty: 'easy', mode: 'versus' },
+    'easy-02': { difficulty: 'easy', mode: 'battle' },
     'normal-01': { difficulty: 'normal', mode: 'single' },
-    'normal-02': { difficulty: 'normal', mode: 'versus' },
+    'normal-02': { difficulty: 'normal', mode: 'battle' },
     'hard-01': { difficulty: 'hard', mode: 'single' },
-    'hard-02': { difficulty: 'hard', mode: 'versus' },
+    'hard-02': { difficulty: 'hard', mode: 'battle' },
   }
   const EXPECTED_TARGET_COUNTS = [1, 3, 2, 1, 1, 2, 2, 4, 3]
   const EXPECTED_FILLED_ROWS = [4, 6, 5, 3, 4, 6, 6, 8, 7]
@@ -335,7 +335,7 @@ describe('収録お題データの整合性 (Issue #53)', () => {
       'normal-01',
       'hard-01',
     ])
-    expect(listPuzzlesByMode('versus').map(p => p.id)).toEqual([
+    expect(listPuzzlesByMode('battle').map(p => p.id)).toEqual([
       'tutorial-03',
       'easy-02',
       'normal-02',
@@ -357,7 +357,7 @@ describe('収録お題データの整合性 (Issue #53)', () => {
     expect(new Set(byDifficulty.flat())).toEqual(new Set(EXPECTED_IDS))
     expect(byDifficulty.flat()).toHaveLength(9)
 
-    const byMode = (['single', 'versus'] as const).map(m =>
+    const byMode = (['single', 'battle'] as const).map(m =>
       listPuzzlesByMode(m).map(p => p.id)
     )
     expect(byMode[0].filter(id => byMode[1].includes(id))).toEqual([])
@@ -368,14 +368,14 @@ describe('収録お題データの整合性 (Issue #53)', () => {
   it('D9: 難易度 x 用途のクロス集計が期待通りである', () => {
     const cross = (
       difficulty: 'easy' | 'normal' | 'hard',
-      mode: 'single' | 'versus'
+      mode: 'single' | 'battle'
     ) => listPuzzlesByDifficulty(difficulty).filter(p => p.mode === mode).length
     expect(cross('easy', 'single')).toBe(2)
-    expect(cross('easy', 'versus')).toBe(1)
+    expect(cross('easy', 'battle')).toBe(1)
     expect(cross('normal', 'single')).toBe(2)
-    expect(cross('normal', 'versus')).toBe(2)
+    expect(cross('normal', 'battle')).toBe(2)
     expect(cross('hard', 'single')).toBe(1)
-    expect(cross('hard', 'versus')).toBe(1)
+    expect(cross('hard', 'battle')).toBe(1)
   })
 
   it('D10: 難易度勾配 (平均ターゲット数・平均充填行数・範囲・充填行数スナップショット)', () => {
@@ -433,8 +433,8 @@ describe('収録お題データの整合性 (Issue #53)', () => {
     const first = listPuzzlesByDifficulty('normal').map(p => p.id)
     const second = listPuzzlesByDifficulty('normal').map(p => p.id)
     expect(second).toEqual(first)
-    const firstMode = listPuzzlesByMode('versus').map(p => p.id)
-    const secondMode = listPuzzlesByMode('versus').map(p => p.id)
+    const firstMode = listPuzzlesByMode('battle').map(p => p.id)
+    const secondMode = listPuzzlesByMode('battle').map(p => p.id)
     expect(secondMode).toEqual(firstMode)
     expect(listPuzzles().map(p => p.id)).toEqual([...EXPECTED_IDS])
 
@@ -442,8 +442,8 @@ describe('収録お題データの整合性 (Issue #53)', () => {
     const filteredA = listPuzzlesByDifficulty('normal')
     const filteredB = listPuzzlesByDifficulty('normal')
     expect(filteredA).not.toBe(filteredB)
-    const filteredModeA = listPuzzlesByMode('versus')
-    const filteredModeB = listPuzzlesByMode('versus')
+    const filteredModeA = listPuzzlesByMode('battle')
+    const filteredModeB = listPuzzlesByMode('battle')
     expect(filteredModeA).not.toBe(filteredModeB)
 
     const mutated = filteredA as unknown as PuzzleDefinition[]
@@ -451,11 +451,11 @@ describe('収録お題データの整合性 (Issue #53)', () => {
     expect(mutated.map(p => p.id)).toHaveLength(3)
     expect(listPuzzles().map(p => p.id)).toEqual([...EXPECTED_IDS])
     expect(listPuzzlesByDifficulty('normal').map(p => p.id)).toEqual(first)
-    expect(listPuzzlesByMode('versus').map(p => p.id)).toEqual(firstMode)
+    expect(listPuzzlesByMode('battle').map(p => p.id)).toEqual(firstMode)
   })
 
-  it('D12: versus リストのローテーションが順送りで循環する', () => {
-    const rotation = new PuzzleRotation(listPuzzlesByMode('versus'))
+  it('D12: battle リストのローテーションが順送りで循環する', () => {
+    const rotation = new PuzzleRotation(listPuzzlesByMode('battle'))
     expect(rotation.current().id).toBe('tutorial-03')
     expect(rotation.next().id).toBe('easy-02')
     expect(rotation.next().id).toBe('normal-02')
@@ -471,9 +471,9 @@ describe('収録お題データの整合性 (Issue #53)', () => {
   })
 
   it('D14: スタブ rng 0 は先頭、0.999 は末尾を選ぶ', () => {
-    const versus = listPuzzlesByMode('versus')
-    expect(new PuzzleRotation(versus, () => 0).random().id).toBe('tutorial-03')
-    expect(new PuzzleRotation(versus, () => 0.999).random().id).toBe('hard-02')
+    const battle = listPuzzlesByMode('battle')
+    expect(new PuzzleRotation(battle, () => 0).random().id).toBe('tutorial-03')
+    expect(new PuzzleRotation(battle, () => 0.999).random().id).toBe('hard-02')
   })
 
   it('D15: デフォルトのローテーションは tutorial-01 から始まり 9 回で一周する', () => {
@@ -536,7 +536,7 @@ describe('分類の後方互換と検証の厳密さ (Issue #53)', () => {
     expect(
       buildGameStateFromPuzzle(makePuzzle({ difficulty: 'easy' })).ok
     ).toBe(true)
-    expect(buildGameStateFromPuzzle(makePuzzle({ mode: 'versus' })).ok).toBe(
+    expect(buildGameStateFromPuzzle(makePuzzle({ mode: 'battle' })).ok).toBe(
       true
     )
     expect(
@@ -598,7 +598,7 @@ describe('分類の後方互換と検証の厳密さ (Issue #53)', () => {
   })
 
   it('D21: mode は完全一致のみ受理する (大文字・空白・綴り違いは拒否)', () => {
-    const badValues = ['SINGLE', 'Versus', 'vs', 'versus ', 'singl']
+    const badValues = ['SINGLE', 'Battle', 'vs', 'battle ', 'singl']
     for (const value of badValues) {
       const result = buildGameStateFromPuzzle(
         makePuzzle({ mode: value as PuzzleDefinition['mode'] })
@@ -614,7 +614,7 @@ describe('分類の後方互換と検証の厳密さ (Issue #53)', () => {
   })
 
   it('D23: mode の各妥当値を単独で指定すると検証を通る', () => {
-    for (const mode of ['single', 'versus'] as const) {
+    for (const mode of ['single', 'battle'] as const) {
       expect(buildGameStateFromPuzzle(makePuzzle({ mode })).ok).toBe(true)
     }
   })
@@ -734,7 +734,7 @@ describe('分類の後方互換と検証の厳密さ (Issue #53)', () => {
   it('D26: 分類がある場合も state は独立し、行長エラーは従来通り報告される', () => {
     const puzzle = makePuzzle({
       difficulty: 'hard',
-      mode: 'versus',
+      mode: 'battle',
       board: [
         '.....',
         '.....',
@@ -861,8 +861,8 @@ describe('buildGameStateFromPuzzle のラン設定 (Issue #108)', () => {
   it('DIFF-02: chooseStartingPuzzle は両モードで難易度を尊重し、同難易度では構築盤面がモード間で一致する', () => {
     const puzzles = listPuzzles()
     for (const difficulty of ['easy', 'normal', 'hard'] as const) {
-      for (const versus of [false, true]) {
-        const picked = chooseStartingPuzzle(puzzles, difficulty, versus, () => 0)
+      for (const battle of [false, true]) {
+        const picked = chooseStartingPuzzle(puzzles, difficulty, battle, () => 0)
         expect(picked).not.toBeNull()
         if (!picked) continue
         expect(picked.difficulty).toBe(difficulty)
@@ -889,15 +889,15 @@ describe('buildGameStateFromPuzzle のラン設定 (Issue #108)', () => {
     const puzzles = listPuzzles()
     const difficulties = ['easy', 'normal', 'hard'] as const
     for (const difficulty of difficulties) {
-      for (const versus of [false, true]) {
-        const usage = versus ? 'versus' : 'single'
+      for (const battle of [false, true]) {
+        const usage = battle ? 'battle' : 'single'
         const exactExists = puzzles.some(
           p => p.difficulty === difficulty && p.mode === usage
         )
         const picked = chooseStartingPuzzle(
           puzzles,
           difficulty,
-          versus,
+          battle,
           () => 0
         )
         expect(picked).not.toBeNull()

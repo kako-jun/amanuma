@@ -3,7 +3,7 @@
  *
  * 旧 `GameScene` の「物理ステップ → 着水検知 → 連鎖 → スポーン」フローを
  * **1 プレイヤー分** のロジックに切り出したもの。シングル (`GameScene`) と
- * 対戦 (`VersusScene`) の両方で再利用するのが目的。
+ * 対戦 (`BattleScene`) の両方で再利用するのが目的。
  *
  * 責務:
  * - GameState の保持と毎フレームの物理/連鎖進行
@@ -15,7 +15,7 @@
  * - 終端への遷移検知 (タイムアタックは 7 全消しで cleared、Issue #148。
  *   それ以外は水面ルールの gameover のみ、Issue #83)
  *
- * 外部 (`GameScene` / `VersusScene`) は次を行う:
+ * 外部 (`GameScene` / `BattleScene`) は次を行う:
  * - `update(deltaMS)` を毎フレーム呼ぶ
  * - `attachInputs` で 1 プレイヤー分の入力 (left/right/drop) を流す
  * - `onGameOver` / `onChain` でゲーム進行を観測する
@@ -120,7 +120,7 @@ export interface PlayerBoardCallbacks {
   /**
    * 1 手 (1 ロックから始まる連鎖シーケンス全体) が完了し、その手の
    * お邪魔送信量が `pendingGarbageOut` へ確定した直後に呼ばれる
-   * (Issue #166 改定)。対戦側 (VersusScene) はここで
+   * (Issue #166 改定)。対戦側 (BattleScene) はここで
    * `consumePendingGarbage()` して相手へ転送する。シーケンスが
    * gameover / タイムアタック達成で終わる場合も、終了通知
    * (onGameOver / onTimeAttackComplete) より前に 1 回だけ呼ばれる。
@@ -457,7 +457,7 @@ export class PlayerBoard extends Container {
   private settleRemaining: BlockValue[] = []
   /**
    * リザルト表示中の凍結 (Issue #150)。対戦で勝敗が確定したとき、
-   * VersusScene が両盤面へ立てるランタイムフラグ (GameState には
+   * BattleScene が両盤面へ立てるランタイムフラグ (GameState には
    * 持たせない)。勝者側の盤面は status が 'playing' のまま終端しない
    * ため、status だけでは落下が止まらない。凍結中は update が描画のみ
    * (終端 status と同じ経路) になり、入力 API も全て無効になる。
@@ -476,7 +476,7 @@ export class PlayerBoard extends Container {
    *
    * `garbageReceived` で 1..6 のお邪魔色を決めるのに使う。既定は `Math.random` だが、
    * テストや決定論的シミュレーションのために差し替え可能にしている。
-   * 対戦では VersusScene が共有お邪魔列の消費者を差し込む (Issue #147)。
+   * 対戦では BattleScene が共有お邪魔列の消費者を差し込む (Issue #147)。
    */
   private rng: () => number
 
@@ -493,7 +493,7 @@ export class PlayerBoard extends Container {
    * スポーン用乱数生成器 (Issue #147)。
    *
    * 連鎖後の次ピース補充 (`spawnNextBlock`) で使う。既定は `Math.random`
-   * で、シングルプレイの挙動は従来と変わらない。対戦では VersusScene が
+   * で、シングルプレイの挙動は従来と変わらない。対戦では BattleScene が
    * 共有ピース列の消費者を差し込み、両プレイヤーに同じ列が配られる。
    * お邪魔用の `rng` とは別系統にし、一方の消費が他方をずらさない。
    * 既定値は構築時の参照捕捉ではなく呼び出し時の `Math.random` への
@@ -507,7 +507,7 @@ export class PlayerBoard extends Container {
    *
    * 未指定なら `runChain` のデフォルト (`CHAIN_STEP_DELAY_MS`) のまま。
    * テストで実時間待ちに依存せず連鎖を即時完了させるためのフックで、
-   * 本番経路 (GameScene / VersusScene の通常生成) では指定しない。
+   * 本番経路 (GameScene / BattleScene の通常生成) では指定しない。
    */
   private readonly chainStepDelayMs: number | undefined
 
@@ -769,7 +769,7 @@ export class PlayerBoard extends Container {
     }
 
     // Next 表示 (Issue #68): 盤面の右外に次の 2 つをラベルなしで縦に並べる
-    // (Issue #73)。対戦時は P1 のパネルが 2 盤面間の余白 (VERSUS_BOARD_GAP_PX = 96px、
+    // (Issue #73)。対戦時は P1 のパネルが 2 盤面間の余白 (BATTLE_BOARD_GAP_PX = 96px、
     // layout.ts) の中に置かれる。
     if (this.nextPanel) {
       this.nextPanel.destroy({ children: true })
@@ -924,7 +924,7 @@ export class PlayerBoard extends Container {
     this.refractionAttached = true
   }
 
-  /** 盤面サイズ (px)。外部 (VersusScene 等) の配置計算で使う。 */
+  /** 盤面サイズ (px)。外部 (BattleScene 等) の配置計算で使う。 */
   getBoardSize(): { width: number; height: number } {
     const state = this.state
     if (state === null) return { width: 0, height: 0 }
@@ -1386,7 +1386,7 @@ export class PlayerBoard extends Container {
    * 判定は、ロックしたセルについては常に接地した盤面だけを見て、
    * 落下途中のセルは接地するまで判定されない。本メソッドは実運用で
    * `runChain` を呼ぶ唯一の経路 (通常着地・ハードドロップの両ロック
-   * 経路は `startChainSequence` 経由でここへ来る。対戦も VersusScene
+   * 経路は `startChainSequence` 経由でここへ来る。対戦も BattleScene
    * が PlayerBoard 経由。お邪魔 settle からの再呼び出しもここ) なので、
    * ここで settle すれば全経路で不変条件が成立する。記録は最初の
    * 呼び出しで消費する: お邪魔経路の再呼び出しでは対象が無く、settle
@@ -1700,7 +1700,7 @@ export class PlayerBoard extends Container {
    *   `moveScore` にはシーケンス内の全ステップ (初期連鎖 + お邪魔
    *   settle の連鎖) の加点が合計済みのため、最終ステップ分も漏れない。
    * - 確定量は `pendingGarbageOut` へ積み、直後に `onMoveComplete` を
-   *   1 回だけ発火する (VersusScene が consume して相手へ転送する)。
+   *   1 回だけ発火する (BattleScene が consume して相手へ転送する)。
    * - 二重呼び出しは `moveGarbageFlushed` ガードで no-op。終了経路
    *   (通常完了 / gameover / タイムアタック達成 / 問題の成否確定) の
    *   すべてが本メソッドを経由するため、どの経路でもちょうど 1 回
@@ -1783,7 +1783,7 @@ export class PlayerBoard extends Container {
         // 次スポーンへ進まない (最終盤面は決着時点のまま保つ)。ただし
         // 自盤面のクリア確定 (上の finishTimeAttackIfCleared) は
         // 凍結より優先する: 同時達成でも自盤面の status は 'cleared' に
-        // 確定し、勝敗通知だけが VersusScene の先着で抑止される
+        // 確定し、勝敗通知だけが BattleScene の先着で抑止される
         // (TD108-VS-05)。決着を起こした側自身の継続は、コールバック
         // 発火 (= 凍結) より前に終端分岐へ入るため、ここの検査には
         // 掛からない。
@@ -1818,7 +1818,7 @@ export class PlayerBoard extends Container {
         }
 
         // 終端 status (cleared / gameover) の確定はこの連鎖継続内でのみ行う。
-        // VersusScene の settled 先着不変条件 (引き分け不在・Issue #60) がこれに
+        // BattleScene の settled 先着不変条件 (引き分け不在・Issue #60) がこれに
         // 依存しているため、同期的な gameover パス等を足すときは onDraw 撤去判断を
         // 再検討すること。
         // Issue #83 / #148: スコアアタックでは合計 7 の消去は得点にのみ
@@ -2240,7 +2240,7 @@ export class PlayerBoard extends Container {
   /**
    * リザルト表示用に盤面を凍結する (Issue #150)。
    *
-   * 対戦の勝敗確定時に VersusScene が両盤面へ呼ぶ。status は書き換え
+   * 対戦の勝敗確定時に BattleScene が両盤面へ呼ぶ。status は書き換え
    * ない (勝者の 'playing' を終端扱いにすると結果表示や経過時間の
    * 意味が変わるため、凍結はランタイムフラグで表す)。fast-fall 状態は
    * その場で解除し、以後 update は描画のみ、入力 API は全て no-op に
@@ -2271,14 +2271,14 @@ export class PlayerBoard extends Container {
    *
    * 保留量は 1 手 (連鎖シーケンス) の完了時に、その手の合計スコアから
    * しきい値ラダーで 1 回だけ確定する (Issue #166 改定、
-   * flushMoveGarbage 参照)。呼び出し側 (`VersusScene` の
+   * flushMoveGarbage 参照)。呼び出し側 (`BattleScene` の
    * transferGarbage) は `onMoveComplete` の発火の中で本メソッドを呼び、
    * 手の分をまとめて相手の `garbageReceived(n)` へ流し込む。
    */
   consumePendingGarbage(): number {
     // リザルト表示中の凍結 (Issue #150): 凍結した盤面の保留量は
     // 排出 (クリア) しない。戻り値は 0 にする — 唯一の呼び出し側
-    // (`VersusScene.transferGarbage`) は戻り値を「今すぐ相手へ流す量」
+    // (`BattleScene.transferGarbage`) は戻り値を「今すぐ相手へ流す量」
     // として使うため、実量を返すと凍結後も転送が試みられてしまう。
     // 0 なら転送自体が起きず、保留量も凍結時点のまま保持される
     // (解除は initWithState のリセットのみ)。

@@ -21,8 +21,8 @@ import {
 } from './resultOverlay'
 
 describe('resultOverlayBaseFor (Issue #150)', () => {
-  it('TC-150-24: versus → versus、single → single、それ以外は single に倒す', () => {
-    expect(resultOverlayBaseFor('versus')).toBe('versus')
+  it('TC-150-24: battle は battle、single は single、それ以外は single に倒す', () => {
+    expect(resultOverlayBaseFor('battle')).toBe('battle')
     expect(resultOverlayBaseFor('single')).toBe('single')
     // 決着が起きないシーンから呼ばれた場合の防御的な既定。
     expect(resultOverlayBaseFor('title')).toBe('single')
@@ -34,22 +34,22 @@ describe('resultOverlayBaseFor (Issue #150)', () => {
 })
 
 describe('boardVisibilityForScene (Issue #150)', () => {
-  const bases: (ResultOverlayBase | null)[] = ['single', 'versus', null]
+  const bases: (ResultOverlayBase | null)[] = ['single', 'battle', null]
 
   it('TC-150-25: single シーンでは土台によらずシングル盤面だけが見える', () => {
     for (const base of bases) {
       expect(boardVisibilityForScene('single', base)).toEqual({
         single: true,
-        versus: false,
+        battle: false,
       })
     }
   })
 
-  it('TC-150-25: versus シーンでは土台によらず対戦盤面だけが見える', () => {
+  it('TC-150-25: battle シーンでは土台によらず対戦盤面だけが見える', () => {
     for (const base of bases) {
-      expect(boardVisibilityForScene('versus', base)).toEqual({
+      expect(boardVisibilityForScene('battle', base)).toEqual({
         single: false,
-        versus: true,
+        battle: true,
       })
     }
   })
@@ -57,16 +57,16 @@ describe('boardVisibilityForScene (Issue #150)', () => {
   it('TC-150-25: result シーンでは土台の盤面だけがリザルトの下に残る', () => {
     expect(boardVisibilityForScene('result', 'single')).toEqual({
       single: true,
-      versus: false,
+      battle: false,
     })
-    expect(boardVisibilityForScene('result', 'versus')).toEqual({
+    expect(boardVisibilityForScene('result', 'battle')).toEqual({
       single: false,
-      versus: true,
+      battle: true,
     })
     // 土台が無い (オーバーレイ未生成) リザルトではどちらの盤面も見えない。
     expect(boardVisibilityForScene('result', null)).toEqual({
       single: false,
-      versus: false,
+      battle: false,
     })
   })
 
@@ -75,7 +75,7 @@ describe('boardVisibilityForScene (Issue #150)', () => {
       for (const base of bases) {
         expect(boardVisibilityForScene(key, base)).toEqual({
           single: false,
-          versus: false,
+          battle: false,
         })
       }
     }
@@ -84,14 +84,14 @@ describe('boardVisibilityForScene (Issue #150)', () => {
 
 describe('layoutSceneKeyForResult (Issue #150)', () => {
   it('TC-150-26: result では土台シーンを返し、土台が無ければ result のまま', () => {
-    expect(layoutSceneKeyForResult('result', 'versus')).toBe('versus')
+    expect(layoutSceneKeyForResult('result', 'battle')).toBe('battle')
     expect(layoutSceneKeyForResult('result', 'single')).toBe('single')
     expect(layoutSceneKeyForResult('result', null)).toBe('result')
   })
 
   it('TC-150-26: result 以外のキーは土台によらずそのまま通す', () => {
-    const bases: (ResultOverlayBase | null)[] = ['single', 'versus', null]
-    for (const key of ['single', 'versus', 'title', 'options']) {
+    const bases: (ResultOverlayBase | null)[] = ['single', 'battle', null]
+    for (const key of ['single', 'battle', 'title', 'options']) {
       for (const base of bases) {
         expect(layoutSceneKeyForResult(key, base)).toBe(key)
       }

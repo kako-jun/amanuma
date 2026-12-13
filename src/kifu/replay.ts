@@ -224,7 +224,7 @@ export async function simulateKifu(
  * (gameover / クリアはシーケンス継続の終端分岐で確定する)、その手は
  * 記録の捕捉順でも相手の未完の手より前に来る。相手が決着時点で
  * シーケンス中だった場合、その手は静定後に捕捉され決着手の後ろに
- * 記録される (VersusScene.finishKifu の遅延確定)。
+ * 記録される (BattleScene.finishKifu の遅延確定)。
  */
 function findDecidingMoveIndex(record: KifuRecord): number {
   if (!record.battle) return -1

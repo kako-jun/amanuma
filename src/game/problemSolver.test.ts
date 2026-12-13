@@ -160,7 +160,7 @@ function problemMovesToKifuRecord(
   })
   return {
     format: 'amanuma-kifu',
-    version: 2,
+    version: 1,
     playedAt: '2026-12-12T00:00:00.000Z',
     mode: problem.mode ?? 'scoreAttack',
     difficulty: problem.difficulty ?? 'easy',
@@ -268,17 +268,17 @@ describe('solveProblem: 既知解フィクスチャ (Issue #175)', () => {
     expect(result.score).toBe(600)
   })
 
-  it('P175-SLV-30: versus + garbage の問題も同じ 1 手解で検証済みになる', async () => {
-    const versusProblem = baseProblem({
+  it('P175-SLV-30: battle + garbage の問題も同じ 1 手解で検証済みになる', async () => {
+    const battleProblem = baseProblem({
       id: 'fx-1vs',
       board: [...EMPTY_ROWS_9, '77...'],
       seed: 'fx-1',
       dealt: [{ shape: 'single', values: [7] }],
-      versus: true,
+      battle: true,
       garbage: true,
     })
     const single = await solveProblem(fixtureF1())
-    const result = await solveProblem(versusProblem)
+    const result = await solveProblem(battleProblem)
     assertTwoState(result)
     expect(result.status).toBe('verified')
     expect(single.status).toBe('verified')

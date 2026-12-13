@@ -13,7 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Graphics, Sprite, Texture, type FederatedPointerEvent } from 'pixi.js'
 
-type MenuKind = 'continue' | 'single' | 'versus' | 'problem' | 'options'
+type MenuKind = 'continue' | 'single' | 'battle' | 'problem' | 'options'
 type Lang = 'ja' | 'en'
 type MenuTexMap = Record<Lang, Record<MenuKind, Texture>>
 
@@ -57,14 +57,14 @@ vi.mock('../assets/plates', async importOriginal => {
     ja: {
       continue: mk(640, 200),
       single: mk(608, 220),
-      versus: mk(420, 200),
+      battle: mk(420, 200),
       problem: mk(352, 214),
       options: mk(400, 200),
     },
     en: {
       continue: mk(620, 190),
       single: mk(558, 195),
-      versus: mk(560, 195),
+      battle: mk(560, 195),
       problem: mk(716, 195),
       options: mk(600, 195),
     },
@@ -258,15 +258,15 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const enScene = makeScene()
     // 構築時に en の項目が引かれる: 常設 4 + 問題段の人数行 2
-    // (Issue #223、メイン段と同じ single / versus 画像を再利用) +
+    // (Issue #223、メイン段と同じ single / battle 画像を再利用) +
     // つづきから 1。
     expect(h.menuCalls).toEqual([
       'en:single',
-      'en:versus',
+      'en:battle',
       'en:problem',
       'en:options',
       'en:single',
-      'en:versus',
+      'en:battle',
       'en:continue',
     ])
     const t = internals(enScene)
@@ -275,7 +275,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     if (t.continueEntry) byAction.set(t.continueEntry.action, t.continueEntry)
     for (const kind of [
       'single',
-      'versus',
+      'battle',
       'problem',
       'options',
       'continue',
@@ -330,7 +330,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     const all = [...t.entries, ...(t.continueEntry ? [t.continueEntry] : [])]
     const kinds = [
       'single',
-      'versus',
+      'battle',
       'problem',
       'options',
       'continue',
@@ -371,7 +371,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     const all = [...t.entries, ...(t.continueEntry ? [t.continueEntry] : [])]
     const kinds = [
       'single',
-      'versus',
+      'battle',
       'problem',
       'options',
       'continue',
@@ -405,21 +405,21 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     for (const e of t.entries) byAction.set(e.action, e)
     if (t.continueEntry) byAction.set(t.continueEntry.action, t.continueEntry)
 
-    // en の versus だけテクスチャが無いセットへ差し替える。
+    // en の battle だけテクスチャが無いセットへ差し替える。
     h.menu = {
       ja: h.menuTex!.ja,
-      en: { ...h.menuTex!.en, versus: null },
+      en: { ...h.menuTex!.en, battle: null },
     } as unknown as MenuTexMap
     localStorage.setItem('amanuma:lang', 'en')
     expect(() => scene.refreshLanguage()).not.toThrow()
 
-    const versus = byAction.get('versus')!
-    expect(versus.sprite!.texture).toBe(Texture.EMPTY)
-    expect(versus.sprite!.visible).toBe(false)
+    const battle = byAction.get('battle')!
+    expect(battle.sprite!.texture).toBe(Texture.EMPTY)
+    expect(battle.sprite!.visible).toBe(false)
     // テクスチャが無い行の表示幅は構築時 (初期値) と同じ 0 になり、
     // 前の言語 (ja) の幅は残らない。
-    expect(versus.displayWidth).toBe(0)
-    expect(versus.label).toBe('BATTLE')
+    expect(battle.displayWidth).toBe(0)
+    expect(battle.label).toBe('BATTLE')
     // 他の行は通常通り en セットへ差し替わる。
     for (const kind of ['single', 'problem', 'options', 'continue'] as const) {
       const entry = byAction.get(kind)!
@@ -427,19 +427,19 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
       expect(entry.sprite!.visible).toBe(true)
     }
 
-    // ja へ戻すと versus も復帰する。
+    // ja へ戻すと battle も復帰する。
     h.menu = h.menuTex
     localStorage.setItem('amanuma:lang', 'ja')
     scene.refreshLanguage()
-    expect(versus.sprite!.texture).toBe(h.menuTex!.ja.versus)
-    expect(versus.sprite!.visible).toBe(true)
+    expect(battle.sprite!.texture).toBe(h.menuTex!.ja.battle)
+    expect(battle.sprite!.visible).toBe(true)
     // 表示幅も ja セットの比 × menuImageHeight(88) へ復帰する。
-    const jaVersusTex = h.menuTex!.ja.versus
-    expect(versus.displayWidth).toBeCloseTo(
-      jaVersusTex.width * (88 / jaVersusTex.height),
+    const jaBattleTex = h.menuTex!.ja.battle
+    expect(battle.displayWidth).toBeCloseTo(
+      jaBattleTex.width * (88 / jaBattleTex.height),
       10
     )
-    expect(versus.label).toBe('バトル')
+    expect(battle.label).toBe('バトル')
   })
 
   it('T112-25b: ロゴだけある (背景欠落) 場合、ロゴは左上に置かれ bgSprite / grade は null', () => {
@@ -654,7 +654,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
   it('M272-A-05: メイン段・つづきから・問題段人数行・「はじめる」の sprite.x は両言語×両向きでインク補正ずらし通りになり、インク右端が言語間で一致する (許容誤差 1e-8)', () => {
     const kinds: TitleMenuKind[] = [
       'single',
-      'versus',
+      'battle',
       'problem',
       'options',
       'continue',

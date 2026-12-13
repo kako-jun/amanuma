@@ -10,7 +10,7 @@
  * {@link ProblemKifu} のヘッダがそのまま本定義であり、挑戦記録は
  * ヘッダ + 手リスト (`moves`) で表す。#168 着地時はヘッダのフィールドを
  * そのまま棋譜ヘッダへ写せる (version / seed / board / dealt / goal /
- * mode / versus / difficulty / garbage が対応する)。
+ * mode / battle / difficulty / garbage が対応する)。
  */
 import type {
   BlockValue,
@@ -73,7 +73,7 @@ export interface ProblemDefinition {
   /** ランのモード軸 (任意、既定はリンク形式の既定に同じく scoreAttack)。 */
   mode?: GameMode
   /** 対戦問題か (任意、既定 false)。 */
-  versus?: boolean
+  battle?: boolean
   difficulty?: GameDifficulty
   /** お邪魔 ON/OFF (任意)。既定: 対戦問題は false、シングルは不問。 */
   garbage?: boolean

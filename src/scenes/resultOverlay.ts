@@ -10,7 +10,7 @@
  */
 
 /** リザルトを重ねる土台のゲーム画面。 */
-export type ResultOverlayBase = 'single' | 'versus'
+export type ResultOverlayBase = 'single' | 'battle'
 
 /**
  * リザルト表示時の暗転オーバーレイの不透明度。
@@ -34,7 +34,7 @@ export const RESULT_OVERLAY_DIM_ALPHA = 0.55
 export function resultOverlayBaseFor(
   activeSceneKey: string
 ): ResultOverlayBase {
-  return activeSceneKey === 'versus' ? 'versus' : 'single'
+  return activeSceneKey === 'battle' ? 'battle' : 'single'
 }
 
 /**
@@ -51,14 +51,14 @@ export function resultOverlayBaseFor(
 export function boardVisibilityForScene(
   sceneKey: string,
   overlayBase: ResultOverlayBase | null
-): { single: boolean; versus: boolean } {
+): { single: boolean; battle: boolean } {
   return {
     single:
       sceneKey === 'single' ||
       (sceneKey === 'result' && overlayBase === 'single'),
-    versus:
-      sceneKey === 'versus' ||
-      (sceneKey === 'result' && overlayBase === 'versus'),
+    battle:
+      sceneKey === 'battle' ||
+      (sceneKey === 'result' && overlayBase === 'battle'),
   }
 }
 

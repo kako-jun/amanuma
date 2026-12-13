@@ -114,7 +114,7 @@ describe('棋譜記録 (PlayerBoard 観測フック経由)', () => {
 // ----------------------------------------------------------------------
 
 import { GameScene } from './GameScene'
-import { VersusScene } from './VersusScene'
+import { BattleScene } from './BattleScene'
 import { LOCK_DELAY_MS } from '../game/lockDelay'
 import type { Ticker } from 'pixi.js'
 import type { PieceCell } from '../types/GameState'
@@ -539,7 +539,7 @@ describe('棋譜記録 レビュー修正 (PR #171 #3 / #4)', () => {
       delivered = record
       resolveDelivered()
     }
-    const scene = new VersusScene(
+    const scene = new BattleScene(
       {
         onP1Win: () => {
           // main.ts と同じく、勝ち通知の中で finishKifu を呼ぶ。
@@ -745,8 +745,8 @@ describe('棋譜記録 レビュー修正 round 3 (garbageDropped の列保存)'
 })
 
 describe('棋譜記録 シーン配線 (#31 / #33 / #55)', () => {
-  it('#31: VersusScene.finishKifu が winner/kind/scores/elapsedMs 最大値/両盤面/P1 ヘッダで確定する', () => {
-    const scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+  it('#31: BattleScene.finishKifu が winner/kind/scores/elapsedMs 最大値/両盤面/P1 ヘッダで確定する', () => {
+    const scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1 = baseState(s => {
       s.mode = 'scoreAttack'
       s.difficulty = 'hard'
@@ -777,7 +777,7 @@ describe('棋譜記録 シーン配線 (#31 / #33 / #55)', () => {
   })
 
   it('#32/#33: 対戦の実プレイで garbageSent は実転送数、garbageDropped は実際に入った値、score は自分の加点', async () => {
-    const scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    const scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1 = baseState(s => {
       s.board[9][0] = 3
       s.board[9][1] = 1

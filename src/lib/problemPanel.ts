@@ -39,9 +39,9 @@
  * 人数 (プレイヤー) は Issue #223 でフォームの入力ではなくなった:
  * タイトル画面の問題段 players フェーズで一級の選択として選び、
  * フォームでは読み取り専用の行で表示するだけである。フォームへの
- * 入場時にエディタの指定の versus をその選択で初期化し (Issue #267:
- * 入場後はエディタの現在の versus を表示する)、テキストから採用した
- * 指定の versus もこの行へ反映される。
+ * 入場時にエディタの指定の battle をその選択で初期化し (Issue #267:
+ * 入場後はエディタの現在の battle を表示する)、テキストから採用した
+ * 指定の battle もこの行へ反映される。
  *
  * ゲーム本体 (PixiJS) には依存せず、表示切替とコールバックだけを持つ。
  * DOM が無い環境では全て no-op。
@@ -91,10 +91,10 @@ export interface ProblemPanelHandlers {
    * 問題段で選択済みの人数を返す (Issue #223)。
    * 人数はタイトル画面の問題段 players フェーズで一級の選択として
    * 選ぶものであり、フォームの入力ではない。パネルはフォームへの
-   * 入場時にエディタの指定の versus をこれで初期化し (Issue #267)、
+   * 入場時にエディタの指定の battle をこれで初期化し (Issue #267)、
    * 読み取り専用の行として表示する。
    */
-  getProblemPlayers?: () => 'single' | 'versus'
+  getProblemPlayers?: () => 'single' | 'battle'
   /** 現在のセッションの共有リンクを返す (無ければ null)。 */
   getShareUrl: () => string | null
   /** 現在のシードを返す (無ければ null)。 */
@@ -128,7 +128,7 @@ export type ProblemPanelMode = 'problem' | 'game' | null
  *
  * - タイトル画面では、問題段が開いているときだけ 'problem'
  *   (メイン段・選択段では非表示)。
- * - 問題セッション中の single / versus では 'game'。
+ * - 問題セッション中の single / battle では 'game'。
  * - それ以外は非表示 (null)。
  *
  * シーン側に依存しないよう文字列で受け取る (visit-counter の
@@ -149,7 +149,7 @@ export function problemPanelModeFor(
       ? 'problem'
       : null
   }
-  if ((sceneKey === 'single' || sceneKey === 'versus') && hasProblemSession) {
+  if ((sceneKey === 'single' || sceneKey === 'battle') && hasProblemSession) {
     return 'game'
   }
   return null
@@ -348,7 +348,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
             }
           : { type: 'make777' },
     mode: PROBLEM_FORM_DEFAULTS.mode,
-    versus: false,
+    battle: false,
     difficulty: PROBLEM_FORM_DEFAULTS.difficulty,
     garbage: PROBLEM_FORM_DEFAULTS.garbage,
   }
@@ -368,7 +368,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     modeSelect.value = spec.mode ?? 'scoreAttack'
     difficultySelect.value = spec.difficulty ?? 'easy'
     garbageInput.checked = spec.garbage ?? false
-    playersValue.textContent = spec.versus ? 'バトル' : 'シングル'
+    playersValue.textContent = spec.battle ? 'バトル' : 'シングル'
   }
 
   /**
@@ -390,7 +390,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
    * フィールド変更: 現在の指定を土台にフォーム軸だけを上書きして
    * 再構築し (board / dealt / title / cols / rows は引き継ぎ、
    * verification は落とす — 編集した指定は未検証、Issue #175)、
-   * テキストへ正規化 JSON を反映する。versus は現在の指定から保持。
+   * テキストへ正規化 JSON を反映する。battle は現在の指定から保持。
    * id はシードがあれば `problem-${seed}` へ作り直すが、シードが
    * 無いときは現在の指定の id を保持する (盤面だけの指定の id を
    * フィールド編集で潰さない)。
@@ -559,14 +559,14 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
 
   /**
    * フォームへの入場 (Issue #267): 別モードから 'problem' へ移る
-   * ときだけ、指定の versus を players フェーズの選択で初期化し
+   * ときだけ、指定の battle を players フェーズの選択で初期化し
    * (Issue #223: フェーズが入場時の正本)、テキストを再生成する。
    * 他のフィールド値は従来通り保持される。既に 'problem' の間の
    * 再設定は入場ではない。
    */
   const enterProblemForm = (): void => {
     const players = handlers.getProblemPlayers?.() ?? 'single'
-    currentSpec = { ...currentSpec, versus: players === 'versus' }
+    currentSpec = { ...currentSpec, battle: players === 'battle' }
     touched = false
     errorLine.textContent = ''
     jsonArea.value = serializeProblem(currentSpec)

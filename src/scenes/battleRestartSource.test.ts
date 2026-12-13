@@ -1,7 +1,7 @@
 /**
- * createVersusRestartSource のユニットテスト (Issue #87 レビュー S3)。
+ * createBattleRestartSource のユニットテスト (Issue #87 レビュー S3)。
  *
- * main.ts の startVersus に閉じていた対戦リスタート供給源の build を
+ * main.ts の startBattle に閉じていた対戦リスタート供給源の build を
  * ファクトリに切り出したため、その契約をここで固定する:
  * - build は buildOne を 2 回呼ぶ
  * - 返る 2 つの state は buildOne が返した別々の参照である
@@ -9,17 +9,17 @@
  * - 両方失敗したら null を返し、エラーを 2 回ログする
  */
 import { describe, expect, it, vi } from 'vitest'
-import { createVersusRestartSource } from './versusRestartSource'
+import { createBattleRestartSource } from './battleRestartSource'
 import { createInitialGameState, type GameState } from '../types/GameState'
 
 function okState(): { ok: true; state: GameState } {
   return { ok: true, state: createInitialGameState() }
 }
 
-describe('createVersusRestartSource (Issue #87 S3)', () => {
+describe('createBattleRestartSource (Issue #87 S3)', () => {
   it('build は buildOne を 2 回呼び、2 つの独立した state を返す', () => {
     const buildOne = vi.fn(() => okState())
-    const source = createVersusRestartSource(buildOne, vi.fn())
+    const source = createBattleRestartSource(buildOne, vi.fn())
 
     const result = source.build()
 
@@ -38,7 +38,7 @@ describe('createVersusRestartSource (Issue #87 S3)', () => {
       .mockReturnValueOnce(okState())
       .mockReturnValueOnce({ ok: false, error: 'second failed' })
     const logError = vi.fn()
-    const source = createVersusRestartSource(buildOne, logError)
+    const source = createBattleRestartSource(buildOne, logError)
 
     expect(source.build()).toBeNull()
     expect(buildOne).toHaveBeenCalledTimes(2)
@@ -52,7 +52,7 @@ describe('createVersusRestartSource (Issue #87 S3)', () => {
       .mockReturnValueOnce({ ok: false, error: 'first failed' })
       .mockReturnValueOnce(okState())
     const logError = vi.fn()
-    const source = createVersusRestartSource(buildOne, logError)
+    const source = createBattleRestartSource(buildOne, logError)
 
     expect(source.build()).toBeNull()
     expect(buildOne).toHaveBeenCalledTimes(2)
@@ -66,7 +66,7 @@ describe('createVersusRestartSource (Issue #87 S3)', () => {
       .mockReturnValueOnce({ ok: false, error: 'first failed' })
       .mockReturnValueOnce({ ok: false, error: 'second failed' })
     const logError = vi.fn()
-    const source = createVersusRestartSource(buildOne, logError)
+    const source = createBattleRestartSource(buildOne, logError)
 
     expect(source.build()).toBeNull()
     expect(buildOne).toHaveBeenCalledTimes(2)
@@ -76,7 +76,7 @@ describe('createVersusRestartSource (Issue #87 S3)', () => {
   })
 })
 
-describe('createVersusRestartSource のラン設定 (TD108-SER-08, Issue #108)', () => {
+describe('createBattleRestartSource のラン設定 (TD108-SER-08, Issue #108)', () => {
   it('TD108-SER-08 (対戦版): 両盤面ともラン設定を持ち、参照を共有しない', () => {
     const buildOne = (): { ok: true; state: GameState } => {
       const state = createInitialGameState()
@@ -86,7 +86,7 @@ describe('createVersusRestartSource のラン設定 (TD108-SER-08, Issue #108)',
       state.score = 0
       return { ok: true, state }
     }
-    const source = createVersusRestartSource(buildOne, vi.fn())
+    const source = createBattleRestartSource(buildOne, vi.fn())
     const result = source.build()
     expect(result).not.toBeNull()
     if (!result) return

@@ -283,7 +283,7 @@ export interface SettleAfterLockOptions {
  * 連鎖解決 (`runChain`) 自体の契約は変えない。`runChain` は渡された盤面を
  * そのまま判定する単位であり、その順序は Issue #107 のステップ順序
  * テストが固定している。実運用で `runChain` を呼ぶのは
- * `PlayerBoard.runBoardChain` の 1 箇所だけ (対戦も VersusScene が
+ * `PlayerBoard.runBoardChain` の 1 箇所だけ (対戦も BattleScene が
  * PlayerBoard 経由で呼ぶ。お邪魔 settle からの再呼び出しも同じ経路) で、
  * そちらがロック経路 (通常着地 / ハードドロップ) の共通入口になっている。
  * したがって `PlayerBoard.runBoardChain` が本関数を `runChain` の直前に

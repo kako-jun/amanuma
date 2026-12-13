@@ -51,12 +51,12 @@ import titleRoomWideUrl from './title-room-wide.jpg'
 import titleLogoUrl from './title-logo.png'
 import titleMenuJaContinueUrl from './title-menu-ja-continue.png'
 import titleMenuJaSingleUrl from './title-menu-ja-single.png'
-import titleMenuJaVersusUrl from './title-menu-ja-versus.png'
+import titleMenuJaBattleUrl from './title-menu-ja-battle.png'
 import titleMenuJaOptionsUrl from './title-menu-ja-options.png'
 import titleMenuJaProblemUrl from './title-menu-ja-problem.png'
 import titleMenuEnContinueUrl from './title-menu-en-continue.png'
 import titleMenuEnSingleUrl from './title-menu-en-single.png'
-import titleMenuEnVersusUrl from './title-menu-en-versus.png'
+import titleMenuEnBattleUrl from './title-menu-en-battle.png'
 import titleMenuEnProblemUrl from './title-menu-en-problem.png'
 import titleMenuEnOptionsUrl from './title-menu-en-options.png'
 import menuSetupJaStartUrl from './menu-setup-ja-start.png'
@@ -278,7 +278,7 @@ export function baseGlassAlpha(u: number, v: number): number {
 }
 
 /** タイトル画面メイン段のメニュー項目 (Issue #112、problem は Issue #187)。 */
-export type TitleMenuKind = 'continue' | 'single' | 'versus' | 'problem' | 'options'
+export type TitleMenuKind = 'continue' | 'single' | 'battle' | 'problem' | 'options'
 
 /** リザルト見出しの種類 (Issue #208)。ResultScene の ResultKind のうち
  * 'timeAttack' は 'cleared' の画像を使うため、ここには含めない。 */
@@ -304,14 +304,14 @@ const TITLE_MENU_URLS: Record<Language, Record<TitleMenuKind, string>> = {
   ja: {
     continue: titleMenuJaContinueUrl,
     single: titleMenuJaSingleUrl,
-    versus: titleMenuJaVersusUrl,
+    battle: titleMenuJaBattleUrl,
     problem: titleMenuJaProblemUrl,
     options: titleMenuJaOptionsUrl,
   },
   en: {
     continue: titleMenuEnContinueUrl,
     single: titleMenuEnSingleUrl,
-    versus: titleMenuEnVersusUrl,
+    battle: titleMenuEnBattleUrl,
     problem: titleMenuEnProblemUrl,
     options: titleMenuEnOptionsUrl,
   },
@@ -373,8 +373,8 @@ const titleMenuTextures: Record<
   Language,
   Record<TitleMenuKind, Texture | null>
 > = {
-  ja: { continue: null, single: null, versus: null, problem: null, options: null },
-  en: { continue: null, single: null, versus: null, problem: null, options: null },
+  ja: { continue: null, single: null, battle: null, problem: null, options: null },
+  en: { continue: null, single: null, battle: null, problem: null, options: null },
 }
 const resultHeadingTextures: Record<ResultHeadingKind, Texture | null> = {
   gameover: null,
@@ -670,7 +670,7 @@ export async function loadPlates(): Promise<void> {
   const titleKinds = [
     'continue',
     'single',
-    'versus',
+    'battle',
     'problem',
     'options',
   ] as const
@@ -873,14 +873,14 @@ export const TITLE_MENU_INK: Record<
   ja: {
     continue: { canvasHeightPx: 217, coreRightPadPx: 64 },
     single: { canvasHeightPx: 220, coreRightPadPx: 52 },
-    versus: { canvasHeightPx: 211, coreRightPadPx: 52 },
+    battle: { canvasHeightPx: 211, coreRightPadPx: 52 },
     problem: { canvasHeightPx: 214, coreRightPadPx: 51 },
     options: { canvasHeightPx: 219, coreRightPadPx: 53 },
   },
   en: {
     continue: { canvasHeightPx: 195, coreRightPadPx: 56 },
     single: { canvasHeightPx: 195, coreRightPadPx: 55 },
-    versus: { canvasHeightPx: 191, coreRightPadPx: 56 },
+    battle: { canvasHeightPx: 191, coreRightPadPx: 56 },
     problem: { canvasHeightPx: 195, coreRightPadPx: 59 },
     options: { canvasHeightPx: 195, coreRightPadPx: 53 },
   },

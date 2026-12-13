@@ -150,20 +150,20 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     expect(singleHeader?.obj.visible).toBe(false)
     single.destroy()
 
-    const versus = new ResultInfoDisplay(
+    const battle = new ResultInfoDisplay(
       [
         { elapsedMs: 5000, score: 100, moves: 3 },
         { elapsedMs: 7000, score: 200, moves: 5 },
       ],
       layout
     )
-    const headers = placedOf(versus).filter(p => p.kind === 'header')
+    const headers = placedOf(battle).filter(p => p.kind === 'header')
     expect(headers.map(p => (p.obj as Text).text)).toEqual(['P1', 'P2'])
     for (const h of headers) expect(h.obj.visible).toBe(true)
     // 対称性: resultInfoLayout のブロック中心は -172 / +172 で、
     // ラベルの x も中心対称になる。右端 (= 中心 + 幅/2)
     // は数字インク基準のクリアランス上限
-    // (RESULT_INFO_VERSUS_MAX_RIGHT_X_PX = +332) に一致する
+    // (RESULT_INFO_BATTLE_MAX_RIGHT_X_PX = +332) に一致する
     // (ブロック端ではなく末尾数字のフィラメントインク端で
     // 「度」インク開始 +327 と約 3.7px の間隔を保つ上限。
     // Issue #245 のグリフ拡大で中心・右端とも旧値 ±169 / +329 から
@@ -175,7 +175,7 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     const blocks = resultInfoLayout(layout, 2)
     expect(blocks.map(b => b.centerX)).toEqual([-172, 172])
     expect(blocks[1].centerX + 320 / 2).toBe(332)
-    const labels = placedOf(versus).filter(p => p.kind === 'label')
+    const labels = placedOf(battle).filter(p => p.kind === 'label')
     const p1LabelX = labels.filter(p => p.player === 0).map(p => p.obj.x)
     const p2LabelX = labels.filter(p => p.player === 1).map(p => p.obj.x)
     expect(p1LabelX).toEqual([-344, -344, -344])
@@ -195,21 +195,21 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     // データ行の実配置 y はシングルと完全に同一で、ヘッダは TIME 行の
     // 上に置かれる (Issue #228 レビュー修正)。
     const singleLabels = placedOf(single).filter(p => p.kind === 'label')
-    const versusLabels = placedOf(versus).filter(p => p.kind === 'label')
-    expect(versusLabels.filter(p => p.player === 0).map(p => p.obj.y)).toEqual(
+    const battleLabels = placedOf(battle).filter(p => p.kind === 'label')
+    expect(battleLabels.filter(p => p.player === 0).map(p => p.obj.y)).toEqual(
       singleLabels.map(p => p.obj.y)
     )
-    expect(versusLabels.filter(p => p.player === 1).map(p => p.obj.y)).toEqual(
+    expect(battleLabels.filter(p => p.player === 1).map(p => p.obj.y)).toEqual(
       singleLabels.map(p => p.obj.y)
     )
     for (const h of headers) {
       expect(h.obj.y).toBeLessThan(singleLabels[0].obj.y)
     }
-    expect(versus.getRowStrings()).toEqual([
+    expect(battle.getRowStrings()).toEqual([
       ['0:05.000', '000100', '003'],
       ['0:07.000', '000200', '005'],
     ])
-    versus.destroy()
+    battle.destroy()
   })
 
   it('N248-I-01: ラベル列はシングルでもブロック左端 − 12、対戦ヘッダも同じずらしを受け、数字 (fallbackDigits) の x は従来通りブロック右端 (Issue #248)', () => {
@@ -234,7 +234,7 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     expect(singleDigits.map(p => p.obj.x)).toEqual([160, 160, 160])
     single.destroy()
 
-    const versus = new ResultInfoDisplay(
+    const battle = new ResultInfoDisplay(
       [
         { elapsedMs: 5000, score: 100, moves: 3 },
         { elapsedMs: 7000, score: 200, moves: 5 },
@@ -243,25 +243,25 @@ describe('ResultInfoDisplay (フォールバック経路, Issue #228)', () => {
     )
     // ヘッダ (P1 / P2) もラベルと同じ左端の列なので同じずらしを受ける:
     // ヘッダ x は各プレイヤーのラベル x と一致する (P1 −344 / P2 0)。
-    const headers = placedOf(versus).filter(p => p.kind === 'header')
+    const headers = placedOf(battle).filter(p => p.kind === 'header')
     expect(headers.map(p => p.obj.x)).toEqual([-344, 0])
-    const versusLabels = placedOf(versus).filter(p => p.kind === 'label')
+    const battleLabels = placedOf(battle).filter(p => p.kind === 'label')
     for (const player of [0, 1]) {
       expect(headers[player].obj.x).toBe(
-        versusLabels.find(p => p.player === player)?.obj.x
+        battleLabels.find(p => p.player === player)?.obj.x
       )
     }
     // 数字は動かない: P1 の右端 −12 / P2 の右端 +332 のまま。
-    const versusDigits = placedOf(versus).filter(
+    const battleDigits = placedOf(battle).filter(
       p => p.kind === 'fallbackDigits'
     )
-    expect(versusDigits.filter(p => p.player === 0).map(p => p.obj.x)).toEqual([
+    expect(battleDigits.filter(p => p.player === 0).map(p => p.obj.x)).toEqual([
       -12, -12, -12,
     ])
-    expect(versusDigits.filter(p => p.player === 1).map(p => p.obj.x)).toEqual([
+    expect(battleDigits.filter(p => p.player === 1).map(p => p.obj.x)).toEqual([
       332, 332, 332,
     ])
-    versus.destroy()
+    battle.destroy()
   })
 
   it('N228-I-07: update(delta) の明滅で getRowStrings() は変わらない', () => {
@@ -298,7 +298,7 @@ describe('ResultInfoDisplay フィラメントコア右端の監査ピン (Issue
     // Issue #266 の中心揃えも同様に対象外: 全行が同じ高さ 48 のため
     // shift(48, 48) = 0 で規則は空転する (N266 は NixieScoreDisplay 側のみ)。
     expect(RESULT_INFO_GLYPH_HEIGHT_PX).toBe(48)
-    const versus = new ResultInfoDisplay(
+    const battle = new ResultInfoDisplay(
       [
         { elapsedMs: 61001, score: 1200, moves: 7 },
         { elapsedMs: 5000, score: 100, moves: 3 },
@@ -306,12 +306,12 @@ describe('ResultInfoDisplay フィラメントコア右端の監査ピン (Issue
       layout
     )
     const blocks = resultInfoLayout(layout, 2)
-    const strings = versus.getRowStrings()
+    const strings = battle.getRowStrings()
     expect(strings).toEqual([
       ['1:01.001', '001200', '007'],
       ['0:05.000', '000100', '003'],
     ])
-    const digits = placedOf(versus).filter(p => p.kind === 'fallbackDigits')
+    const digits = placedOf(battle).filter(p => p.kind === 'fallbackDigits')
     expect(digits).toHaveLength(6)
 
     const coreByPlayer: number[][] = [[], []]
@@ -358,7 +358,7 @@ describe('ResultInfoDisplay フィラメントコア右端の監査ピン (Issue
       blocks[1].centerX - blocks[0].centerX,
       10
     )
-    versus.destroy()
+    battle.destroy()
 
     // シングルでも同じ: 3 行のコア右端はすべて同一で、ブロック右端
     // (+160) から同一の補正量だけ内側にある。

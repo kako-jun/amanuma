@@ -1,7 +1,7 @@
 /**
- * 問題対戦 (Issue #169) の VersusScene テスト。
+ * 問題対戦 (Issue #169) の BattleScene テスト。
  *
- * VersusScene.test.ts と同じ流儀で、private メソッド (transferGarbage /
+ * BattleScene.test.ts と同じ流儀で、private メソッド (transferGarbage /
  * handleProblemEnd) と private フィールド (pendingGarbageOut) へ
  * ブラケットアクセスで直接触り、入出力契約を決定的に固定する。
  *
@@ -19,8 +19,8 @@
  *   問題の detailText を表示するため、この優先順位が表示の前提になる)。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { VersusScene } from './VersusScene'
-import { createVersusRestartSource } from './versusRestartSource'
+import { BattleScene } from './BattleScene'
+import { createBattleRestartSource } from './battleRestartSource'
 import type { PlayerBoard } from './PlayerBoard'
 import { KeyboardManager } from '../input/KeyboardManager'
 import {
@@ -44,7 +44,7 @@ import type {
 const wait = (ms: number): Promise<void> =>
   new Promise(resolve => setTimeout(resolve, ms))
 
-/** 状態変化ベースの完了待ち (VersusScene.test.ts の waitForCondition と同型)。 */
+/** 状態変化ベースの完了待ち (BattleScene.test.ts の waitForCondition と同型)。 */
 async function waitForCondition(cond: () => boolean): Promise<void> {
   const deadline = Date.now() + 5000
   while (!cond()) {
@@ -55,15 +55,15 @@ async function waitForCondition(cond: () => boolean): Promise<void> {
   }
 }
 
-interface VersusSceneInternals {
+interface BattleSceneInternals {
   transferGarbage(from: PlayerBoard, to: PlayerBoard): void
   handleProblemEnd(
     side: 'p1' | 'p2',
     outcome: ProblemAttemptOutcome
   ): void
 }
-function internals(scene: VersusScene): VersusSceneInternals {
-  return scene as unknown as VersusSceneInternals
+function internals(scene: BattleScene): BattleSceneInternals {
+  return scene as unknown as BattleSceneInternals
 }
 
 /** PlayerBoard の private pendingGarbageOut を直接積む補助 (既存テストと同型)。 */
@@ -71,8 +71,8 @@ function setPending(pb: PlayerBoard, n: number): void {
   ;(pb as unknown as { pendingGarbageOut: number }).pendingGarbageOut = n
 }
 
-describe('VersusScene の問題対戦 (Issue #169)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene の問題対戦 (Issue #169)', () => {
+  let scene: BattleScene | null = null
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
     scene = null
@@ -86,7 +86,7 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
       rows: 10,
       seed: 'vs-seed',
       goal: { type: 'make777' },
-      versus: true,
+      battle: true,
     }
     const b1 = buildGameStateFromProblem(problem)
     const b2 = buildGameStateFromProblem(problem)
@@ -94,7 +94,7 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
     expect(b2.ok).toBe(true)
     if (!b1.ok || !b2.ok) return
 
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(b1.value.state, b2.value.state)
     const s1 = scene.p1.getState()
     const s2 = scene.p2.getState()
@@ -113,7 +113,7 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
   })
 
   it('P169-VS-02: お邪魔 OFF では transferGarbage は消費だけして何も送らず、再 ON 後も残分は漏れない', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(createInitialGameState(), createInitialGameState())
     scene.setGarbageEnabled(false)
 
@@ -130,7 +130,7 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
   })
 
   it('P169-VS-03: お邪魔 ON では溜まった分が相手へ届き、値は 1..6 の範囲', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(createInitialGameState(), createInitialGameState())
     scene.setGarbageEnabled(true)
 
@@ -149,7 +149,7 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
     const onProblemEnd = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win, onProblemEnd })
+    scene = new BattleScene({ onP1Win, onP2Win, onProblemEnd })
     scene.initWithStates(createInitialGameState(), createInitialGameState())
 
     const outcome: ProblemAttemptOutcome = {
@@ -178,7 +178,7 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
     const onP1Win2 = vi.fn()
     const onP2Win2 = vi.fn()
     const onProblemEnd2 = vi.fn()
-    const scene2 = new VersusScene({
+    const scene2 = new BattleScene({
       onP1Win: onP1Win2,
       onP2Win: onP2Win2,
       onProblemEnd: onProblemEnd2,
@@ -215,7 +215,7 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
       (): void => {
         order.push(name)
       }
-    scene = new VersusScene({
+    scene = new BattleScene({
       onP1Win: record('onP1Win'),
       onP2Win: record('onP2Win'),
       onP1TimeAttackWin: record('onP1TimeAttackWin'),
@@ -233,7 +233,7 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
 
     // P2 成功側も対称に TimeAttackWin が優先される。
     order.length = 0
-    const scene2 = new VersusScene({
+    const scene2 = new BattleScene({
       onP1Win: record('onP1Win'),
       onP2Win: record('onP2Win'),
       onP1TimeAttackWin: record('onP1TimeAttackWin'),
@@ -257,7 +257,7 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
   })
 
   it('P169-VS-05: setProblemGoal は両盤面へ伝播し、null で両方解除される', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(createInitialGameState(), createInitialGameState())
     const goal = { type: 'make777' } as const
     scene.setProblemGoal(goal)
@@ -272,7 +272,7 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
     // シングル側 GS-02 と同じ問題 (空盤面 + 5/6 交互配布 + シード)。
     const problem: ProblemDefinition = {
       version: 1,
-      id: 'rst-versus',
+      id: 'rst-battle',
       cols: 5,
       rows: 10,
       board: Array.from({ length: 10 }, () => '.....'),
@@ -282,19 +282,19 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
         values: [v as BlockValue],
       })),
       goal: { type: 'make777' },
-      versus: true,
+      battle: true,
     }
     type Sources = {
       pieceSource: () => GameState['nextBlocks'][number]
       garbageRng: () => number
     }
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     // main.ts の配線と同じ形: 2 回の build のソース一式を順に集め、
     // 揃った時点で latest へ差し替える。プロバイダが restart へ渡す。
     let latest: { p1: Sources; p2: Sources } | null = null
     const pending: Sources[] = []
     scene.setRestartSource(
-      createVersusRestartSource(() => {
+      createBattleRestartSource(() => {
         const r = buildGameStateFromProblem(problem)
         if (!r.ok) return r
         pending.push({
@@ -410,7 +410,7 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
     // の flushMoveGarbage が onProblemEnd より前に走る契約)。
     const onProblemEnd = vi.fn()
     const onP1Win = vi.fn()
-    scene = new VersusScene({ onProblemEnd, onP1Win }, null, {
+    scene = new BattleScene({ onProblemEnd, onP1Win }, null, {
       chainStepDelayMs: 0,
     })
     const p1State = make777EndState()
@@ -443,7 +443,7 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
     // P169-VS-02 は transferGarbage 単体の消費契約であり、問題終了
     // 経路のフラッシュは固定していないため、ここで対照として置く。
     const onProblemEndOff = vi.fn()
-    const sceneOff = new VersusScene(
+    const sceneOff = new BattleScene(
       { onProblemEnd: onProblemEndOff },
       null,
       { chainStepDelayMs: 0 }
@@ -471,8 +471,8 @@ describe('VersusScene の問題対戦 (Issue #169)', () => {
   })
 })
 
-describe('VersusScene の問題対戦 (Issue #200: 決着後凍結と勝ち通知の遅延)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene の問題対戦 (Issue #200: 決着後凍結と勝ち通知の遅延)', () => {
+  let scene: BattleScene | null = null
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
     scene = null
@@ -490,7 +490,7 @@ describe('VersusScene の問題対戦 (Issue #200: 決着後凍結と勝ち通�
     const onProblemEnd = vi.fn()
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onProblemEnd, onP1Win, onP2Win }, null, {
+    scene = new BattleScene({ onProblemEnd, onP1Win, onP2Win }, null, {
       chainStepDelayMs: 0,
     })
     // P1 は P169-VS-07 と同じ 777 成功局面。P2 は空中フェーズの
@@ -541,7 +541,7 @@ describe('VersusScene の問題対戦 (Issue #200: 決着後凍結と勝ち通�
     const onProblemEnd = vi.fn()
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onProblemEnd, onP1Win, onP2Win }, null, {
+    scene = new BattleScene({ onProblemEnd, onP1Win, onP2Win }, null, {
       chainStepDelayMs: 100,
     })
     // P1 は些細なプレイ中盤面。P2 は P169-PB-03 と同じ 2 段連鎖局面
@@ -629,9 +629,9 @@ describe('VersusScene の問題対戦 (Issue #200: 決着後凍結と勝ち通�
       score: 600,
     }
     const buildMatch = (
-      callbacks: ConstructorParameters<typeof VersusScene>[0]
-    ): { match: VersusScene; p2State: GameState } => {
-      const match = new VersusScene(callbacks, null, {
+      callbacks: ConstructorParameters<typeof BattleScene>[0]
+    ): { match: BattleScene; p2State: GameState } => {
+      const match = new BattleScene(callbacks, null, {
         chainStepDelayMs: 100,
       })
       const p1State = createInitialGameState()
@@ -651,7 +651,7 @@ describe('VersusScene の問題対戦 (Issue #200: 決着後凍結と勝ち通�
     }
     /** P2 の 1 段目 (80 点) を観測してから P1 の決着を差し込む。 */
     const decideDuringP2Chain = async (
-      match: VersusScene,
+      match: BattleScene,
       p2State: GameState
     ): Promise<void> => {
       match.p2.tryHardDrop()
@@ -722,7 +722,7 @@ describe('VersusScene の問題対戦 (Issue #200: 決着後凍結と勝ち通�
     const onProblemEnd = vi.fn()
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onProblemEnd, onP1Win, onP2Win }, null, {
+    scene = new BattleScene({ onProblemEnd, onP1Win, onP2Win }, null, {
       chainStepDelayMs: 100,
     })
     // P200-VS-03 と同じ決着差し込み: P2 の 2 段連鎖が進行中に
@@ -785,7 +785,7 @@ describe('VersusScene の問題対戦 (Issue #200: 決着後凍結と勝ち通�
     const onP2Win = vi.fn()
     const onP1TimeAttackWin = vi.fn()
     const onP2TimeAttackWin = vi.fn()
-    scene = new VersusScene(
+    scene = new BattleScene(
       { onP1Win, onP2Win, onP1TimeAttackWin, onP2TimeAttackWin },
       null,
       { chainStepDelayMs: 0 }

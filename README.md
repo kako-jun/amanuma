@@ -10,7 +10,7 @@ Live: <https://amanuma.pages.dev/> (Cloudflare Pages)
 - **ホワッと泡になる消去**: 合計 7 で消えたブロックが半透明の気泡数個になり、水面に向けてゆっくり上昇
 - **着水の演出**: 着水時にセル横揺れ + 水面波紋 + 泡。Next 投入時も水面で「たぷん」
 - **ビーカー形状 + 斜光ライティング**: 口広・底細の台形シルエットに、左上からの光源を反映 (ブロック上面ハイライト、下面影、ガラスの反射ライン、水面の光の筋)
-- **シーン管理**: タイトル → シングル/バトル (旧称「対戦」、内部値 `versus` は不変) → リザルトの画面切り替えは即時 (スライド等の遷移アニメーションなし)
+- **シーン管理**: タイトル → シングル/バトル (旧称「対戦」、内部値 `battle` は不変) → リザルトの画面切り替えは即時 (スライド等の遷移アニメーションなし)
 - **棋譜**: バトル 1 回分を自動記録し、リザルトから YAML でダウンロードしたり、再生画面で 1 手ずつ辿ったりできる (形式仕様は [docs/kifu.md](docs/kifu.md))
 - **タッチ + キーボード**: バーチャルパッドなしの落下ブロック基準 4 方向タップ + 上下スワイプ + 2 本指ジェスチャ (ひねり / ドラッグ) での回転、キーボード ←→↓↑ + テンキー / 数字キーの空間マッピング、バトルは両プレイヤー同一お題
 
@@ -104,7 +104,7 @@ npm test             # Vitest (159 tests)
 `public/sounds/` 配下に以下のファイルを置くと自動で鳴ります (詳細は [public/sounds/README.md](public/sounds/README.md)):
 
 - SFX: block-land / block-spawn / block-clear / chain-up / puzzle-cleared / game-over / ui-select
-- BGM: bgm-title / bgm-game / bgm-versus / bgm-result
+- BGM: bgm-title / bgm-game / bgm-battle / bgm-result
 
 未投入でも 404 警告のみで全機能動作します。
 

@@ -3,7 +3,7 @@
  *
  * - 1 個の `Application` (PixiJS) を初期化
  * - 1 個の `KeyboardManager` を window に attach (全シーンで共有)
- * - `SceneManager` の world を stage に追加し、その中に Title / Single / Versus /
+ * - `SceneManager` の world を stage に追加し、その中に Title / Single / Battle /
  *   Result / Options の 5 シーンを誌面ローカル座標で配置
  * - シーン遷移は `SceneManager.navigateTo()` で即時切り替え (遷移アニメーションなし)
  * - リザルト (Issue #150) は例外: 決着時にカメラはゲーム画面から動かさず、
@@ -26,8 +26,8 @@ import {
   type RunSelection,
   type TitleAction,
 } from './scenes/TitleScene'
-import { VersusScene } from './scenes/VersusScene'
-import { createVersusRestartSource } from './scenes/versusRestartSource'
+import { BattleScene } from './scenes/BattleScene'
+import { createBattleRestartSource } from './scenes/battleRestartSource'
 import { ResultScene, type ResultKind } from './scenes/ResultScene'
 import type { ResultInfoEntry } from './scenes/ResultInfoDisplay'
 import { ReplayScene } from './scenes/ReplayScene'
@@ -103,7 +103,7 @@ import {
   fallingBlockTapRect,
   layoutModeForScene,
   singleLayout,
-  versusLayout,
+  battleLayout,
   viewSizeForMode,
   type LayoutMode,
   type LayoutSceneKey,
@@ -134,7 +134,7 @@ export type SceneKeySyncCheck = ExpectTrue<TypesEqual<SceneKey, LayoutSceneKey>>
 const SCENE_TRANSFORMS = {
   title: { x: 400, y: 325, scale: 1 },
   single: { x: 1500, y: 325, scale: 1 },
-  versus: { x: 2700, y: 325, scale: 1 },
+  battle: { x: 2700, y: 325, scale: 1 },
   result: { x: 2000, y: 1200, scale: 1 },
   options: { x: 400, y: 1200, scale: 1 },
   replay: { x: 3200, y: 1200, scale: 1 },
@@ -185,7 +185,7 @@ async function bootstrap(): Promise<void> {
   }
   // 月明かり (Issue #82 第2期、別プロジェクトから移植): 環境プレートの真上、
   // シーン (world) より下の背景レイヤー。全シーン共通の背景経路に
-  // 1 つだけ置く。single / portrait / versus / result で見える
+  // 1 つだけ置く。single / portrait / battle / result で見える
   // (title と options は各シーン自身の環境スプライトに隠れる。時計は
   // 動き続ける)。ビュー寸法は refreshLayout() が設定する。
   const moonlight = new MoonlightRays()
@@ -295,7 +295,7 @@ async function bootstrap(): Promise<void> {
     | null = null
   /**
    * 開始待ちの問題ビルド (Issue #169)。問題開始は既存の開始経路
-   * (startSingle / startVersus の内部) で消費する。開始経路の呼び出し
+   * (startSingle / startBattle の内部) で消費する。開始経路の呼び出し
    * 元と遷移呼び出しの集合は静的ガード (Issue #146) が固定しているため、
    * 問題開始専用の遷移は足さず、ビルド済み state をここ経由で渡す。
    */
@@ -303,7 +303,7 @@ async function bootstrap(): Promise<void> {
     build: ProblemBuild
     session: ProblemSession
   } | null = null
-  let pendingProblemVersus: {
+  let pendingProblemBattle: {
     p1: ProblemBuild
     p2: ProblemBuild
     session: ProblemSession
@@ -317,7 +317,7 @@ async function bootstrap(): Promise<void> {
     pieceSource: () => GameState['nextBlocks'][number]
     garbageRng: () => number
   } | null = null
-  let latestVersusSources: {
+  let latestBattleSources: {
     p1: {
       pieceSource: () => GameState['nextBlocks'][number]
       garbageRng: () => number
@@ -353,7 +353,7 @@ async function bootstrap(): Promise<void> {
 
   /** 問題挑戦の棋譜互換レコードを組み立てて保持・記録する (Issue #169)。 */
   function recordProblemKifu(
-    _kind: 'single' | 'versus',
+    _kind: 'single' | 'battle',
     moves: import('./types/Problem').ProblemMove[],
     outcome: import('./types/Problem').ProblemAttemptOutcome
   ): void {
@@ -407,14 +407,14 @@ async function bootstrap(): Promise<void> {
     currentProblemSession = null
     lastProblemOutcome = null
     latestProblemSources = null
-    latestVersusSources = null
+    latestBattleSources = null
     gameScene.setProblemGoal(null)
     gameScene.setSeededSources({})
     gameScene.setRestartSourcesProvider(null)
-    versusScene.setProblemGoal(null)
-    versusScene.setGarbageEnabled(true)
-    versusScene.setSeededSources({}, {})
-    versusScene.setRestartSourcesProvider(null)
+    battleScene.setProblemGoal(null)
+    battleScene.setGarbageEnabled(true)
+    battleScene.setSeededSources({}, {})
+    battleScene.setRestartSourcesProvider(null)
   }
 
   /**
@@ -442,17 +442,17 @@ async function bootstrap(): Promise<void> {
   }
 
   /** タイトルで開始が確定したときのラン設定と開始盤面を確定する。 */
-  function beginRun(kind: 'single' | 'versus', selection: RunSelection): void {
+  function beginRun(kind: 'single' | 'battle', selection: RunSelection): void {
     clearProblemSession()
     runSelection = { ...selection }
     runPuzzle = chooseStartingPuzzle(
       listPuzzles(),
       selection.difficulty,
-      kind === 'versus',
+      kind === 'battle',
       Math.random
     )
     if (kind === 'single') startSingle()
-    else startVersus()
+    else startBattle()
   }
   /**
    * fallingBlock 未設定の state に Next ベースで 1 個補充する (破壊的)。
@@ -572,12 +572,12 @@ async function bootstrap(): Promise<void> {
    * 確定時点の outcome で上書きする (盤面側の現在値より優先、
    * Issue #200 レビュー M1 の方針を情報ブロックへ引き継ぐ)。
    */
-  function versusResultInfo(
+  function battleResultInfo(
     problemOutcome: import('./types/Problem').ProblemAttemptOutcome | null,
     winnerIndex: 0 | 1
   ): { players: ResultInfoEntry[] } {
     const players: ResultInfoEntry[] = ([0, 1] as const).map(i => {
-      const board = i === 0 ? versusScene.p1 : versusScene.p2
+      const board = i === 0 ? battleScene.p1 : battleScene.p2
       const st = board.getState()
       return {
         elapsedMs: st?.elapsedMs ?? null,
@@ -595,15 +595,15 @@ async function bootstrap(): Promise<void> {
     return { players }
   }
 
-  // --- Versus ---
-  const versusScene = new VersusScene(
+  // --- Battle ---
+  const battleScene = new BattleScene(
     {
       // トップアウト決着でも、タイムアタック対戦では勝者の経過時間を
       // 表示する (docs/rules.md)。勝者側の state でモードを判定する。
       onP1Win: (outcome) => {
-        const state = versusScene.p1.getState()
-        const kifu = versusScene.finishKifu(0, 'win')
-        // 問題由来の決着では VersusScene が確定時点の outcome を
+        const state = battleScene.p1.getState()
+        const kifu = battleScene.finishKifu(0, 'win')
+        // 問題由来の決着では BattleScene が確定時点の outcome を
         // 運んでくる (Issue #200 レビュー M1)。それがあれば共有の
         // lastProblemOutcome より優先する (遅延中に相手側の結果で
         // 上書きされていても、決着側の手数 / スコアを表示する)。
@@ -611,20 +611,20 @@ async function bootstrap(): Promise<void> {
         void state
         showResult({
           kind: 'win',
-          info: versusResultInfo(problemOutcome, 0),
+          info: battleResultInfo(problemOutcome, 0),
           kifu,
         })
       },
       onP2Win: (outcome) => {
-        const state = versusScene.p2.getState()
-        const kifu = versusScene.finishKifu(1, 'win')
+        const state = battleScene.p2.getState()
+        const kifu = battleScene.finishKifu(1, 'win')
         // onP1Win と同じく、運ばれてきた決着側 outcome を優先する
         // (Issue #200 レビュー M1)。
         const problemOutcome = outcome ?? lastProblemOutcome
         void state
         showResult({
           kind: 'lose',
-          info: versusResultInfo(problemOutcome, 1),
+          info: battleResultInfo(problemOutcome, 1),
           kifu,
         })
       },
@@ -638,38 +638,38 @@ async function bootstrap(): Promise<void> {
       },
       // タイムアタック対戦 (Issue #148): 情報ブロックには両者の
       // TIME / SCORE / MOVES が統一レイアウトで出る (Issue #228)。
-      // 問題対戦の成功も VersusScene.handleProblemEnd 経由でここへ届く
+      // 問題対戦の成功も BattleScene.handleProblemEnd 経由でここへ届く
       // (Issue #169): その場合は決着側 outcome の手数 / スコアを
       // 情報ブロックへ優先反映する (棋譜はどちらの分岐でも
       // finishKifu で確定する)。
       onP1TimeAttackWin: (outcome) => {
-        const kifu = versusScene.finishKifu(0, 'timeAttack')
+        const kifu = battleScene.finishKifu(0, 'timeAttack')
         // onP1Win と同じく、運ばれてきた決着側 outcome を優先する
         // (Issue #200 レビュー M1)。
         const problemOutcome = outcome ?? lastProblemOutcome
         showResult({
           kind: 'win',
-          info: versusResultInfo(problemOutcome, 0),
+          info: battleResultInfo(problemOutcome, 0),
           kifu,
         })
       },
       onP2TimeAttackWin: (outcome) => {
-        const kifu = versusScene.finishKifu(1, 'timeAttack')
+        const kifu = battleScene.finishKifu(1, 'timeAttack')
         // onP1Win と同じく、運ばれてきた決着側 outcome を優先する
         // (Issue #200 レビュー M1)。
         const problemOutcome = outcome ?? lastProblemOutcome
         showResult({
           kind: 'lose',
-          info: versusResultInfo(problemOutcome, 1),
+          info: battleResultInfo(problemOutcome, 1),
           kifu,
         })
       },
-      // 問題対戦の終了 (Issue #169): 勝敗は VersusScene 側の先着確定が
+      // 問題対戦の終了 (Issue #169): 勝敗は BattleScene 側の先着確定が
       // 担い、ここでは棋譜記録だけを行う (結果表示は勝敗コールバック側)。
       onProblemEnd: (side, outcome) => {
         recordProblemKifu(
-          'versus',
-          (side === 'p1' ? versusScene.p1 : versusScene.p2).getLockedMoves(),
+          'battle',
+          (side === 'p1' ? battleScene.p1 : battleScene.p2).getLockedMoves(),
           outcome
         )
         lastProblemOutcome = outcome
@@ -677,9 +677,9 @@ async function bootstrap(): Promise<void> {
     },
     sound
   )
-  versusScene.x = SCENE_TRANSFORMS.versus.x
-  versusScene.y = SCENE_TRANSFORMS.versus.y
-  sceneManager.world.addChild(versusScene)
+  battleScene.x = SCENE_TRANSFORMS.battle.x
+  battleScene.y = SCENE_TRANSFORMS.battle.y
+  sceneManager.world.addChild(battleScene)
 
   // --- Options (Issue #85) ---
   const optionsScene = new OptionsScene({
@@ -865,7 +865,7 @@ async function bootstrap(): Promise<void> {
   // SceneManager に登録。
   sceneManager.registerScene('title', SCENE_TRANSFORMS.title)
   sceneManager.registerScene('single', SCENE_TRANSFORMS.single)
-  sceneManager.registerScene('versus', SCENE_TRANSFORMS.versus)
+  sceneManager.registerScene('battle', SCENE_TRANSFORMS.battle)
   sceneManager.registerScene('result', SCENE_TRANSFORMS.result)
   sceneManager.registerScene('options', SCENE_TRANSFORMS.options)
   sceneManager.registerScene('replay', SCENE_TRANSFORMS.replay)
@@ -881,7 +881,7 @@ async function bootstrap(): Promise<void> {
     // ようにするため。止めないこと。
     titleScene.update(ticker.deltaMS)
     gameScene.update(ticker)
-    versusScene.update(ticker)
+    battleScene.update(ticker)
     // 棋譜リプレイ (Issue #168): アクティブな間だけ自動送りを進める。
     if (activeSceneKey === 'replay') replayScene.update(ticker.deltaMS)
     // リザルト (Issue #197): オーバーレイが存在する間だけ、入力猶予
@@ -920,7 +920,7 @@ async function bootstrap(): Promise<void> {
   // エディタは出さない。開始は全て URL 開始と同じ startProblem +
   // verifyStartedProblem の経路を通る (並行する開始経路は作らない)。
   problemPanel = initProblemPanel({
-    // フォーム入場時の versus 初期化用 (Issue #223 / #267)。
+    // フォーム入場時の battle 初期化用 (Issue #223 / #267)。
     getProblemPlayers: () => titleScene.getProblemPlayers(),
     onStartProblem: problem => {
       startProblem(sessionFromProblem(problem))
@@ -937,7 +937,7 @@ async function bootstrap(): Promise<void> {
     getSeed: () =>
       currentProblemSession?.problem.seed ??
       gameScene.getState()?.seed ??
-      versusScene.p1.getState()?.seed ??
+      battleScene.p1.getState()?.seed ??
       null,
     // 解あり検証済み (Issue #175) の問題だけマーカーを出す。
     // 未検証は null (無表示) で、「解なし」の表示は存在しない。
@@ -1042,12 +1042,12 @@ async function bootstrap(): Promise<void> {
     if (key !== 'result') dismissResultOverlay()
     activeSceneKey = key
     // 戻るボタン (Issue #134) はゲーム画面でのみ表示する。
-    backButton.visible = key === 'single' || key === 'versus'
+    backButton.visible = key === 'single' || key === 'battle'
     // ゲーム盤面の可視はここで一括制御する (Issue #146 の方針を
     // Issue #150 へ拡張)。シングル盤面は world に直接載るため、放置すると
     // タイトル画面のカメラに盤面 (や子のスコア表示器 NixieScoreDisplay)
     // が入り込む。表示器だけを隠す対症はせず、盤面コンテナ自体の可視を
-    // ここで一括制御する (対戦も同じ: 表示器と両盤面は VersusScene
+    // ここで一括制御する (対戦も同じ: 表示器と両盤面は BattleScene
     // コンテナの子なので、コンテナで一括制御できる)。
     // リザルト表示中だけは、土台の盤面がリザルトの下に残って見える
     // (純粋判定は resultOverlay.ts の boardVisibilityForScene が唯一の
@@ -1056,7 +1056,7 @@ async function bootstrap(): Promise<void> {
     // 再配置で隠れた盤面が非ゲーム画面に蘇ることはない。
     const boardVisibility = boardVisibilityForScene(key, resultBase)
     gameScene.board.visible = boardVisibility.single
-    versusScene.visible = boardVisibility.versus
+    battleScene.visible = boardVisibility.battle
     // フッター (カウンタ / バージョン) はタイトル画面だけに表示する
     // (Issue #132)。全てのシーン遷移がここを通るので、表示切替も
     // ここに集約する (起動時の 'title' 呼び出しで初期状態も決まる)。
@@ -1133,7 +1133,7 @@ async function bootstrap(): Promise<void> {
         })
         sound.playBgm('bgm-game', { fadeMs: 500 })
         break
-      case 'versus':
+      case 'battle':
         // 対戦は 1 画面のローカル 2 人プレイ (Issue #144): 画面中心を
         // 境界に、左テリトリー = P1 / 右テリトリー = P2 として両者が
         // 同時にタップできる。provider は両盤面分 (P1 / P2 の順) の
@@ -1148,7 +1148,7 @@ async function bootstrap(): Promise<void> {
         // 対戦は横長ビュー専用なので viewW は VIEW_W 固定。
         touch.setTapSplitProvider((canvasCssWidthPx, canvasCssHeightPx) => {
           const areaFor = (
-            board: typeof versusScene.p1,
+            board: typeof battleScene.p1,
             boardViewXPx: number,
             boardViewYPx: number
           ) => {
@@ -1188,21 +1188,21 @@ async function bootstrap(): Promise<void> {
           // レイアウトは両盤面共通の寸法から求める。片方のサイズが
           // 未確定なら健全な方を使い、両方とも未確定のときだけ
           // provider 全体を null にする (画面半分ルール)。
-          const p1Size = versusScene.p1.getBoardSize()
-          const p2Size = versusScene.p2.getBoardSize()
+          const p1Size = battleScene.p1.getBoardSize()
+          const p2Size = battleScene.p2.getBoardSize()
           const size =
             p1Size.width !== 0 && p1Size.height !== 0 ? p1Size : p2Size
           if (size.width === 0 || size.height === 0) return null
-          const layout = versusLayout(size.width, size.height)
-          const p1 = areaFor(versusScene.p1, layout.p1BoardX, layout.boardY)
-          const p2 = areaFor(versusScene.p2, layout.p2BoardX, layout.boardY)
+          const layout = battleLayout(size.width, size.height)
+          const p1 = areaFor(battleScene.p1, layout.p1BoardX, layout.boardY)
+          const p2 = areaFor(battleScene.p2, layout.p2BoardX, layout.boardY)
           return { areas: [p1, p2] }
         }, 2)
-        activeUnsub = versusScene.attachInputs(keyboard, touch, () => {
+        activeUnsub = battleScene.attachInputs(keyboard, touch, () => {
           // S5/S6: Esc でタイトルへ戻る (戻るボタンと同一経路、Issue #134)。
           exitGameToTitle()
         })
-        sound.playBgm('bgm-versus', { fadeMs: 500 })
+        sound.playBgm('bgm-battle', { fadeMs: 500 })
         break
       case 'result':
         touch.setTapSplitProvider(null)
@@ -1232,8 +1232,8 @@ async function bootstrap(): Promise<void> {
       case 'single':
         startSingle()
         break
-      case 'versus':
-        startVersus()
+      case 'battle':
+        startBattle()
         break
       case 'options':
         setActiveScene('options')
@@ -1410,7 +1410,7 @@ async function bootstrap(): Promise<void> {
     currentProblemSession = session
     lastProblemOutcome = null
     runSelection = { mode: session.mode, difficulty: session.difficulty }
-    if (session.versus) startProblemVersus(session)
+    if (session.battle) startProblemBattle(session)
     else startProblemSingle(session)
     problemPanel?.refresh()
   }
@@ -1439,7 +1439,7 @@ async function bootstrap(): Promise<void> {
     onTitleAction('single')
   }
 
-  function startProblemVersus(session: ProblemSession): void {
+  function startProblemBattle(session: ProblemSession): void {
     const b1 = buildGameStateFromProblem(session.problem)
     const b2 = buildGameStateFromProblem(session.problem)
     if (!b1.ok || !b2.ok) {
@@ -1449,13 +1449,13 @@ async function bootstrap(): Promise<void> {
       )
       return
     }
-    versusScene.setProblemGoal(session.problem.goal)
-    versusScene.setGarbageEnabled(session.garbage)
-    versusScene.setSeededSources(
+    battleScene.setProblemGoal(session.problem.goal)
+    battleScene.setGarbageEnabled(session.garbage)
+    battleScene.setSeededSources(
       { pieceSource: b1.value.pieceSource, garbageRng: b1.value.garbageRng },
       { pieceSource: b2.value.pieceSource, garbageRng: b2.value.garbageRng }
     )
-    latestVersusSources = {
+    latestBattleSources = {
       p1: {
         pieceSource: b1.value.pieceSource,
         garbageRng: b1.value.garbageRng,
@@ -1465,20 +1465,20 @@ async function bootstrap(): Promise<void> {
         garbageRng: b2.value.garbageRng,
       },
     }
-    versusScene.setRestartSourcesProvider(() => latestVersusSources)
-    // 開始は既存経路 (onTitleAction → startVersus) に委ね、ビルド済みの
-    // 2 つの問題 state は pendingProblemVersus 経由で startVersus が
+    battleScene.setRestartSourcesProvider(() => latestBattleSources)
+    // 開始は既存経路 (onTitleAction → startBattle) に委ね、ビルド済みの
+    // 2 つの問題 state は pendingProblemBattle 経由で startBattle が
     // 消費する (シングル側と同じ理由、Issue #146 の静的ガード)。
-    pendingProblemVersus = { p1: b1.value, p2: b2.value, session }
-    onTitleAction('versus')
+    pendingProblemBattle = { p1: b1.value, p2: b2.value, session }
+    onTitleAction('battle')
   }
 
-  function startVersus(): void {
+  function startBattle(): void {
     // 問題開始 (Issue #169) では、ビルド済みの同一問題 state の組を
-    // pendingProblemVersus 経由で受け取る (両者とも独立参照で、初期
+    // pendingProblemBattle 経由で受け取る (両者とも独立参照で、初期
     // 盤面・配布列は同一)。通常開始は従来通り同一お題から 2 つ作る。
-    const problemStart = pendingProblemVersus
-    pendingProblemVersus = null
+    const problemStart = pendingProblemBattle
+    pendingProblemBattle = null
     // 同一お題から 2 つの独立した state を作る。問題開始ではビルド
     // 済みの組を使うため、お題ビルドは作らない (Issue #169 レビュー
     // NIT-9: 作って捨てる無駄を避ける)。
@@ -1503,34 +1503,34 @@ async function bootstrap(): Promise<void> {
     } else {
       // Issue #147: 新規対戦では共有列のシードを引き直してから、両者の
       // 初期スポーンも共有ピース列で引く (両者同一内容になる)。スポーンの
-      // 実体は VersusScene 側が持ち、main は順序 (引き直し → 補充 →
+      // 実体は BattleScene 側が持ち、main は順序 (引き直し → 補充 →
       // 初期化) だけを担う。問題開始 (Issue #169) はビルド済みの決定的
       // ソースで補充するため、この経路は通常開始専用に残す。
-      versusScene.beginNewMatch()
-      versusScene.spawnInitialBlocks(s1, s2)
+      battleScene.beginNewMatch()
+      battleScene.spawnInitialBlocks(s1, s2)
     }
-    versusScene.initWithStates(s1, s2)
-    // VersusScene は (versus.x, versus.y) を「中心」と見做すよう自身の中で
+    battleScene.initWithStates(s1, s2)
+    // BattleScene は (battle.x, battle.y) を「中心」と見做すよう自身の中で
     // 中央寄せしているので、シーン位置のままで OK。
 
     // R (restart) 用の再初期化ソース (Issue #87)。startSingle の
     // setRestartSource と対で、現在のお題から 2 つの独立した state を
     // 作り直す。どちらか失敗したら null を返し、リスタートは行われない
     // (シングル側 build の失敗時と同じ扱い)。fallingBlock の補充は
-    // VersusScene.restart 側で行う。build の実体は単体テスト可能な
-    // ファクトリ (versusRestartSource.ts) に切り出してある (レビュー S3)。
+    // BattleScene.restart 側で行う。build の実体は単体テスト可能な
+    // ファクトリ (battleRestartSource.ts) に切り出してある (レビュー S3)。
     if (problemStart) {
       // 問題のリスタート (Issue #169): 同じ問題を再構築する。2 回の
       // build のソースを順に集め、揃った時点でリスタート補充用に
-      // 差し替える (VersusScene.restart は build 完了後にプロバイダを
+      // 差し替える (BattleScene.restart は build 完了後にプロバイダを
       // 引くため、この順序で正しく伝わる)。
       const problem = problemStart.session.problem
       const pendingSources: {
         pieceSource: () => GameState['nextBlocks'][number]
         garbageRng: () => number
       }[] = []
-      versusScene.setRestartSource(
-        createVersusRestartSource(() => {
+      battleScene.setRestartSource(
+        createBattleRestartSource(() => {
           const r = buildGameStateFromProblem(problem)
           if (!r.ok) return r
           pendingSources.push({
@@ -1538,7 +1538,7 @@ async function bootstrap(): Promise<void> {
             garbageRng: r.value.garbageRng,
           })
           if (pendingSources.length === 2) {
-            latestVersusSources = {
+            latestBattleSources = {
               p1: pendingSources[0],
               p2: pendingSources[1],
             }
@@ -1548,13 +1548,13 @@ async function bootstrap(): Promise<void> {
         })
       )
     } else {
-      versusScene.setRestartSource(
-        createVersusRestartSource(() => buildStateFromCurrentPuzzle())
+      battleScene.setRestartSource(
+        createBattleRestartSource(() => buildStateFromCurrentPuzzle())
       )
     }
 
-    setActiveScene('versus')
-    void sceneManager.navigateTo('versus')
+    setActiveScene('battle')
+    void sceneManager.navigateTo('battle')
   }
 
   /** 棋譜リプレイ画面へ遷移する (Issue #168)。再生は非同期に再計算する。 */
@@ -1641,7 +1641,7 @@ async function bootstrap(): Promise<void> {
         ) {
           startSingle()
         } else {
-          startVersus()
+          startBattle()
         }
       },
       onTitle: () => {
@@ -1662,7 +1662,7 @@ async function bootstrap(): Promise<void> {
     // 適用する (layoutResultOverlay / applyLayout)。
     setActiveScene('result')
     // カメラは動かさない: navigateTo('result') は呼ばず、土台のゲーム
-    // 画面 (single / versus) のページに留まる (Issue #150)。
+    // 画面 (single / battle) のページに留まる (Issue #150)。
   }
 }
 

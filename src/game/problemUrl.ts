@@ -11,9 +11,9 @@
  * | goalScore  | goal=scoreWithinMoves の目標スコア              | (goal 固有)   |
  * | goalMoves  | goal=scoreWithinMoves の手数上限                | (goal 固有)   |
  * | mode       | `timeAttack` / `scoreAttack`                   | `scoreAttack` |
- * | players    | `single` / `versus`                            | `single`      |
+ * | players    | `single` / `battle`                            | `single`      |
  * | difficulty | `easy` / `normal` / `hard`                     | `easy`        |
- * | garbage    | `on` / `off`                                   | versus: `off` / single: 不問 |
+ * | garbage    | `on` / `off`                                   | battle: `off` / single: 不問 |
  *
  * 生成側 (buildProblemQuery) は全パラメータを明示的に書き出すため、
  * リンク単体でセッションが一意に決まる。パース側の既定は、適用対象が
@@ -41,7 +41,7 @@ export const PROBLEM_QUERY_PARAM = 'problem'
 export interface ProblemSession {
   problem: ProblemDefinition
   mode: GameMode
-  versus: boolean
+  battle: boolean
   difficulty: GameDifficulty
   /** お邪魔 ON/OFF (シングルでは不問だが値は保持する)。 */
   garbage: boolean
@@ -59,7 +59,7 @@ export function buildProblemQuery(session: ProblemSession): string {
     params.set('goalMoves', String(problem.goal.maxMoves))
   }
   params.set('mode', session.mode)
-  params.set('players', session.versus ? 'versus' : 'single')
+  params.set('players', session.battle ? 'battle' : 'single')
   params.set('difficulty', session.difficulty)
   params.set('garbage', session.garbage ? 'on' : 'off')
   return `?${params.toString()}`
@@ -83,11 +83,11 @@ export function buildProblemUrl(
 
 /** 現在の問題/セッションから共有リンク用セッションを組み立てる。 */
 export function sessionFromProblem(problem: ProblemDefinition): ProblemSession {
-  const versus = problem.versus ?? false
+  const battle = problem.battle ?? false
   return {
     problem,
     mode: problem.mode ?? 'scoreAttack',
-    versus,
+    battle,
     difficulty: problem.difficulty ?? 'easy',
     // お邪魔 ON/OFF の決定は problem.ts の isGarbageEnabled を正本とする
     // (Issue #169 レビュー NIT-7: ここで再実装しない)。
@@ -169,9 +169,9 @@ export function parseProblemFromSearch(
   const mode: GameMode = modeRaw
 
   const playersRaw = params.get('players') ?? 'single'
-  if (playersRaw !== 'single' && playersRaw !== 'versus')
+  if (playersRaw !== 'single' && playersRaw !== 'battle')
     return { ok: false, error: `problem link: unknown players "${playersRaw}"` }
-  const versus = playersRaw === 'versus'
+  const battle = playersRaw === 'battle'
 
   const difficultyRaw = params.get('difficulty') ?? 'easy'
   if (
@@ -202,9 +202,9 @@ export function parseProblemFromSearch(
     seed,
     goal,
     mode,
-    versus,
+    battle,
     difficulty,
     garbage,
   }
-  return { ok: true, session: { problem, mode, versus, difficulty, garbage } }
+  return { ok: true, session: { problem, mode, battle, difficulty, garbage } }
 }

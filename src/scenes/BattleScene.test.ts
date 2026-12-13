@@ -1,5 +1,5 @@
 /**
- * VersusScene のユニットテスト (Issue #54 / レビュー指摘 S12)。
+ * BattleScene のユニットテスト (Issue #54 / レビュー指摘 S12)。
  *
  * 対象:
  * - `transferGarbage`: from の pendingGarbageOut を consume して to に送る量計算。
@@ -20,13 +20,13 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Graphics, type Ticker } from 'pixi.js'
-import { VersusScene } from './VersusScene'
+import { BattleScene } from './BattleScene'
 import { PlayerBoard } from './PlayerBoard'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
 import {
-  VERSUS_NIXIE_SCALE,
-  VERSUS_NIXIE_TIME_SCALE,
-  versusNixieLayout,
+  BATTLE_NIXIE_SCALE,
+  BATTLE_NIXIE_TIME_SCALE,
+  battleNixieLayout,
 } from './layout'
 import { nixieUnitLayout, scoreGainForClear } from '../game/scoreDisplay'
 import { UI_P1, UI_P2 } from '../constants/colors'
@@ -44,12 +44,12 @@ import {
 import { singleCellPiece } from '../game/piece'
 
 /** private メソッドへ型付きでアクセスするための補助。 */
-interface VersusSceneInternals {
+interface BattleSceneInternals {
   transferGarbage(from: PlayerBoard, to: PlayerBoard): void
   handleEnd(side: 'p1' | 'p2'): void
 }
-function internals(scene: VersusScene): VersusSceneInternals {
-  return scene as unknown as VersusSceneInternals
+function internals(scene: BattleScene): BattleSceneInternals {
+  return scene as unknown as BattleSceneInternals
 }
 
 /** 空盤面 (cols=5, rows=10)、status=playing の独立 state を 1 つ作る。 */
@@ -75,8 +75,8 @@ async function waitForCondition(cond: () => boolean): Promise<void> {
   }
 }
 
-describe('VersusScene.handleEnd 勝敗判定 (S12)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene.handleEnd 勝敗判定 (S12)', () => {
+  let scene: BattleScene | null = null
 
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
@@ -86,7 +86,7 @@ describe('VersusScene.handleEnd 勝敗判定 (S12)', () => {
   it('P2 が gameover → P1 の不戦勝 (onP1Win)', () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win })
+    scene = new BattleScene({ onP1Win, onP2Win })
     internals(scene).handleEnd('p2')
     expect(onP1Win).toHaveBeenCalledTimes(1)
     expect(onP2Win).not.toHaveBeenCalled()
@@ -95,7 +95,7 @@ describe('VersusScene.handleEnd 勝敗判定 (S12)', () => {
   it('P1 が gameover → P2 の勝ち (onP2Win)', () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win })
+    scene = new BattleScene({ onP1Win, onP2Win })
     internals(scene).handleEnd('p1')
     expect(onP2Win).toHaveBeenCalledTimes(1)
     expect(onP1Win).not.toHaveBeenCalled()
@@ -104,7 +104,7 @@ describe('VersusScene.handleEnd 勝敗判定 (S12)', () => {
   it('settled ガード: 2 回目以降の handleEnd は no-op (先着のみ確定)', () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win })
+    scene = new BattleScene({ onP1Win, onP2Win })
     // P2 gameover で確定 (P1 勝ち)。
     internals(scene).handleEnd('p2')
     // 直後に P1 gameover が来ても無視される (両者同時 = 先着勝ち)。
@@ -116,7 +116,7 @@ describe('VersusScene.handleEnd 勝敗判定 (S12)', () => {
   it('initWithStates が settled をリセットし、再度判定できる', () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win })
+    scene = new BattleScene({ onP1Win, onP2Win })
     internals(scene).handleEnd('p2')
     expect(onP1Win).toHaveBeenCalledTimes(1)
 
@@ -139,20 +139,20 @@ describe('VersusScene.handleEnd 勝敗判定 (S12)', () => {
     // (p2 gameover が先着 → p1 勝ち。続く p1 gameover は settled で無視)。
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win })
+    scene = new BattleScene({ onP1Win, onP2Win })
     internals(scene).handleEnd('p2')
     internals(scene).handleEnd('p1')
     expect(onP1Win).toHaveBeenCalledTimes(1)
     expect(onP2Win).not.toHaveBeenCalled()
   })
 
-  it('VersusSceneCallbacks に onDraw が存在しない (撤去の型レベル回帰防止)', () => {
+  it('BattleSceneCallbacks に onDraw が存在しない (撤去の型レベル回帰防止)', () => {
     // 撤去後に onDraw が再導入されたら型として検知できるよう、余剰プロパティ
-    // チェックを効かせて縛る。VersusSceneCallbacks に onDraw が再び宣言されると
+    // チェックを効かせて縛る。BattleSceneCallbacks に onDraw が再び宣言されると
     // 下の @ts-expect-error が「未使用の抑制」になり tsc が失敗する = 回帰検知。
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({
+    scene = new BattleScene({
       onP1Win,
       onP2Win,
       // @ts-expect-error onDraw は Issue #60 で撤去済み。再導入されたらこの行が
@@ -166,8 +166,8 @@ describe('VersusScene.handleEnd 勝敗判定 (S12)', () => {
   })
 })
 
-describe('VersusScene.transferGarbage 送信量計算 (S12)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene.transferGarbage 送信量計算 (S12)', () => {
+  let scene: BattleScene | null = null
   let from: PlayerBoard | null = null
   let to: PlayerBoard | null = null
 
@@ -184,7 +184,7 @@ describe('VersusScene.transferGarbage 送信量計算 (S12)', () => {
   }
 
   it('from に溜まった量を to に転送し、from は 0 にクリアされる', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     // RNG を固定して受け取り側のお邪魔値を決定論化 (rng=0 → 値 1)。
     from = new PlayerBoard({}, null, { rng: () => 0 })
     to = new PlayerBoard({}, null, { rng: () => 0 })
@@ -207,7 +207,7 @@ describe('VersusScene.transferGarbage 送信量計算 (S12)', () => {
   })
 
   it('溜まりが 0 のときは to.garbageReceived を呼ばない (盤面不変)', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     from = new PlayerBoard({}, null, { rng: () => 0 })
     to = new PlayerBoard({}, null, { rng: () => 0 })
     from.initWithState(freshState())
@@ -234,8 +234,8 @@ describe('VersusScene.transferGarbage 送信量計算 (S12)', () => {
  * 重ならないこと、各パネルが自分のプレイヤーのキューだけを表示すること
  * (キュー独立) を固定する。
  */
-describe('VersusScene の配置と Next パネル (Issue #68)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene の配置と Next パネル (Issue #68)', () => {
+  let scene: BattleScene | null = null
 
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
@@ -251,7 +251,7 @@ describe('VersusScene の配置と Next パネル (Issue #68)', () => {
   }
 
   it('H1: P2 盤面は P1 から 240+96=336px 右にあり、P1 パネル全域が P2 盤面より左で重ならない', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
 
     expect(scene.p2.x - scene.p1.x).toBe(240 + 96)
@@ -272,7 +272,7 @@ describe('VersusScene の配置と Next パネル (Issue #68)', () => {
   })
 
   it('H4: P2 パネルは P2 盤面の右外にあり盤面と重ならず、右端が盤面右端から 52px 張り出す', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
 
     const panel = panelOf(scene.p2)
@@ -288,10 +288,10 @@ describe('VersusScene の配置と Next パネル (Issue #68)', () => {
     expect(panelRight).toBe(boardRight + 52)
   })
 
-  it('H5: Versus 全体のコンテンツ範囲は 628px で、パネル込みで中央寄せされ中心のずれがない (Issue #75 方針4)', () => {
+  it('H5: Battle 全体のコンテンツ範囲は 628px で、パネル込みで中央寄せされ中心のずれがない (Issue #75 方針4)', () => {
     // ラベル (P1 / P2 の Text) の幅は jsdom では実測できないため、ここでは
     // 定数から数値計算できる範囲 (盤面・パネルの位置と幅) のみに固定する。
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
 
     // 盤面のみの範囲: 2*240+96=576 で、コンテンツ中央寄せのため
@@ -312,7 +312,7 @@ describe('VersusScene の配置と Next パネル (Issue #68)', () => {
   })
 
   it('H3: P1 パネルは P1 のキュー、P2 パネルは P2 のキューを表示する', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = freshState()
     const p2State = freshState()
     p1State.nextBlocks = [singleCellPiece(1), singleCellPiece(2)]
@@ -330,7 +330,7 @@ describe('VersusScene の配置と Next パネル (Issue #68)', () => {
   })
 
   it('H2: P1 のキューを進めても P2 の state とパネル表示は不変', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = freshState()
     const p2State = freshState()
     p1State.nextBlocks = [singleCellPiece(1), singleCellPiece(2)]
@@ -361,8 +361,8 @@ describe('VersusScene の配置と Next パネル (Issue #68)', () => {
  * gameover 確定 → onGameOver コールバック) を通して勝敗が確定することと、
  * 片側の空中フェーズが他方の連鎖・お邪魔送信に干渉しないことを固定する。
  */
-describe('VersusScene の水面ルール実配線 (Issue #71)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene の水面ルール実配線 (Issue #71)', () => {
+  let scene: BattleScene | null = null
 
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
@@ -380,7 +380,7 @@ describe('VersusScene の水面ルール実配線 (Issue #71)', () => {
   it('VS-01: P2 が水面ルールで gameover になると、実配線で P1 勝ちに確定する', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win })
+    scene = new BattleScene({ onP1Win, onP2Win })
     const p1State = freshState()
     const p2State = freshState()
     // P2: col=1 が満杯で、着地ブロックがはみ出しになり救済されず残る。
@@ -401,7 +401,7 @@ describe('VersusScene の水面ルール実配線 (Issue #71)', () => {
   it('VS-04: P2 が空中フェーズ中でも、P1 の連鎖・お邪魔送信・勝敗判定に影響しない', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win }, null, {
+    scene = new BattleScene({ onP1Win, onP2Win }, null, {
       chainStepDelayMs: 0,
     })
     const p1State = freshState()
@@ -456,7 +456,7 @@ describe('VersusScene の水面ルール実配線 (Issue #71)', () => {
  * お邪魔送信タイミングの実配線 (Issue #83 DT-2 を Issue #166 改定で書き換え)。
  *
  * 旧契約 (ステップごとに floor(N/3) を onChain で即時排出) は廃止。
- * 新契約では VersusScene の実配線 (PlayerBoard の実連鎖 → 手の合計
+ * 新契約では BattleScene の実配線 (PlayerBoard の実連鎖 → 手の合計
  * スコア蓄積 → onMoveComplete で 1 回だけ transferGarbage) を通し、
  * 連鎖中は相手へ何も届かず、手の完了時に合計スコアのラダー分だけが
  * まとめて相手の保留キューへ届くこと、送信側 pending が滞留しない
@@ -465,8 +465,8 @@ describe('VersusScene の水面ルール実配線 (Issue #71)', () => {
  * (QA83-16)、終端状態では破棄されつつ送信側 pending は消費済みに
  * なる (QA83-17)。
  */
-describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene のお邪魔送信タイミング実配線 (Issue #83 DT-2)', () => {
+  let scene: BattleScene | null = null
 
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
@@ -516,7 +516,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
   }
 
   it('QA83-13: 2 ステップ連鎖の合計スコア (2400 点) で相手への付与総量がラダー 3 個に一致し、連鎖終了後に送信側 pending が 0', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = twoStepChainState()
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
@@ -543,7 +543,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
   })
 
   it('QA83-14: 1 ステップのみの連鎖でもその手の分が相手に届く', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = oneStepChainState()
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
@@ -565,7 +565,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
   })
 
   it('QA83-15: 2 ステップ連鎖の 1 ステップ目終了時点では相手へまだ何も届かず、完了時に合計分がまとめて届く', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 100 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 100 })
     const p1State = twoStepChainState()
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
@@ -589,7 +589,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
   })
 
   it('QA83-16: 受信側の手の完了後に届いた送信分は破棄されず保留され、受け側の次のターン境界で盤面へ落ちる (送信側 pending は消費済み)', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = oneStepChainState() // 777 = 600 点 → 1 個送る側。
     const p2State = freshState()
     p2State.mode = 'scoreAttack' // Issue #148: 送信側と同じくエンドレス局面。
@@ -639,7 +639,7 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
   it('QA83-17: 受信側が終端状態の統合ケースでも送信分が破棄され、送信側 pending は消費済み', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win }, null, {
+    scene = new BattleScene({ onP1Win, onP2Win }, null, {
       chainStepDelayMs: 0,
     })
     const p1State = oneStepChainState()
@@ -662,15 +662,15 @@ describe('VersusScene のお邪魔送信タイミング実配線 (Issue #83 DT-2
 })
 
 /**
- * Versus 勝敗の一本化 (Issue #83、デシジョンテーブル DT-3)。
+ * Battle 勝敗の一本化 (Issue #83、デシジョンテーブル DT-3)。
  *
  * cleared 撤去により、7 の全消しは勝敗を決めない。勝敗は相手の
  * gameover のみで確定する。handleEnd 単体と settled ガードは S12 が
  * 既にカバーするため、ここでは実連鎖経由の「全消しのみでは settled
  * しない」ことと、その後の gameover で初めて確定することを固定する。
  */
-describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene の勝敗一本化 (Issue #83 DT-3)', () => {
+  let scene: BattleScene | null = null
 
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
@@ -699,7 +699,7 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
   it('SA-04 (旧 QA83-18): スコアアタック対戦では両盤面とも実連鎖で 7 を全消ししても settled せず勝敗コールバックは 0 回', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win }, null, {
+    scene = new BattleScene({ onP1Win, onP2Win }, null, {
       chainStepDelayMs: 0,
     })
     const p1State = sevenAllClearState()
@@ -729,7 +729,7 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
   it('QA83-19: 片側が 7 全消ししても確定せず、その後 gameover した時点で初めて相手の勝ちが確定する', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win }, null, {
+    scene = new BattleScene({ onP1Win, onP2Win }, null, {
       chainStepDelayMs: 0,
     })
     const p1State = sevenAllClearState()
@@ -776,14 +776,14 @@ describe('VersusScene の勝敗一本化 (Issue #83 DT-3)', () => {
 })
 
 /**
- * VersusScene の hardDrop 配線 (Issue #84)。
+ * BattleScene の hardDrop 配線 (Issue #84)。
  *
  * キーボード / タッチどちらの 'hardDrop' も P1 の盤面にだけ届き、P2 の
  * state が完全不変であることを実 Manager 経由で固定する。
  * (テスト名の VS-HD は既存の VS-01 / VS-04 との混同回避のための接頭辞。)
  */
-describe('VersusScene の hardDrop 配線 (Issue #84)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene の hardDrop 配線 (Issue #84)', () => {
+  let scene: BattleScene | null = null
   let keyboard: KeyboardManager | null = null
   let touch: TouchManager | null = null
   let canvas: HTMLCanvasElement | null = null
@@ -811,7 +811,7 @@ describe('VersusScene の hardDrop 配線 (Issue #84)', () => {
     const p2State = freshState()
     p2State.board[0][0] = 7
     p2State.fallingBlock = { value: 4, col: 1, row: 2.5, velocity: 1 }
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(p1State, p2State)
     return { p1State, p2State }
   }
@@ -908,16 +908,16 @@ describe('VersusScene の hardDrop 配線 (Issue #84)', () => {
 })
 
 /**
- * VersusScene の R (restart) 配線 (Issue #87)。
+ * BattleScene の R (restart) 配線 (Issue #87)。
  *
- * GameScene にはあった restart が Versus には無く、R を押しても何も起き
+ * GameScene にはあった restart が Battle には無く、R を押しても何も起き
  * なかった。実 KeyboardManager 経由で 'r' を送り、setRestartSource で
  * 注入した供給源の新規 state で両盤面・お邪魔保留・settled がすべて
  * 初期状態に戻ること、供給源が無い / build が null のときは no-op で
  * あることを固定する。
  */
-describe('VersusScene の restart 配線 (Issue #87)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene の restart 配線 (Issue #87)', () => {
+  let scene: BattleScene | null = null
   let keyboard: KeyboardManager | null = null
   let unsub: (() => void) | null = null
 
@@ -1000,7 +1000,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   it('VS87-01: R で両盤面・お邪魔保留・settled が初期状態に戻り、供給源の state で再開する', () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win })
+    scene = new BattleScene({ onP1Win, onP2Win })
     const p1State = freshState()
     const p2State = freshState()
     // 進行済みの局面にする: P1 盤面にブロック、P2 に保留お邪魔、
@@ -1055,7 +1055,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-02: restart source 未注入なら R は no-op (両 state 不変)', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = freshState()
     const p2State = freshState()
     p1State.board[9][0] = 3
@@ -1070,7 +1070,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-03: build が null を返したら R は no-op (両 state 不変)', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = freshState()
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
@@ -1094,7 +1094,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     const playSfx = vi.fn()
     const soundManager = { playSfx } as unknown as SoundManager
     const notifyCleared = vi.spyOn(BoardRenderer.prototype, 'notifyCleared')
-    scene = new VersusScene({ onP1Win, onP2Win }, soundManager, {
+    scene = new BattleScene({ onP1Win, onP2Win }, soundManager, {
       chainStepDelayMs: 100,
     })
     const p1State = twoStepChainState()
@@ -1193,7 +1193,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     // toEqual([4]) が兼ねる)。
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win }, null, {
+    scene = new BattleScene({ onP1Win, onP2Win }, null, {
       chainStepDelayMs: 100,
       matchSeed: 7086,
     })
@@ -1260,7 +1260,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
     // ため、P2 → P1 方向も実配線で固定する。
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win }, null, {
+    scene = new BattleScene({ onP1Win, onP2Win }, null, {
       chainStepDelayMs: 100,
     })
     const p1State = freshState()
@@ -1309,7 +1309,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-21: restart 後に新盤面で始まった連鎖の isChaining を、旧連鎖の継続が落とさない (レビュー S2)', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 100 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 100 })
     const p1State = twoStepChainState()
     // Issue #148: 本テストの意図 (restart と連鎖継続の所有権) は
     // モード非依存。twoStepChainState は 7 を全消しするため、既定の
@@ -1371,7 +1371,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-07: R 直後のスポーンは供給源の nextBlocks 先頭・SPAWN_ROW・中央列・速度 0 で、キューは 1 つだけ進む', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
     const nextP1 = freshState()
     const nextP2 = freshState()
@@ -1402,7 +1402,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-08: R 後の P1 / P2 の state は非共有で、P1 への変更が P2 に見えない', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
     const nextP1 = freshState()
     const nextP2 = freshState()
@@ -1429,7 +1429,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
 
   it('VS87-09: R を 2 回押すと build は 2 回呼ばれ、2 組目の state で汚れのない盤面になり settled も再武装する', () => {
     const onP1Win = vi.fn()
-    scene = new VersusScene({ onP1Win })
+    scene = new BattleScene({ onP1Win })
     scene.initWithStates(freshState(), freshState())
     const pairs: { p1State: GameState; p2State: GameState }[] = []
     const build = vi.fn(() => {
@@ -1471,7 +1471,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-10: gameover 状態から R で両盤面とも playing に戻り、P1 の新ブロックが動かせる', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = freshState()
     const p2State = freshState()
     p1State.status = 'gameover'
@@ -1494,7 +1494,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-11: paused 状態から R で両盤面とも playing に戻り、P1 の新ブロックが動かせる', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = freshState()
     const p2State = freshState()
     p1State.status = 'paused'
@@ -1517,7 +1517,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-12: 落下中に fast-fall をラッチして R を押しても、新ブロックの velocity は FAST_FALL_VELOCITY に引き上げられない', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = freshState()
     // 水中落下中 (空中フェーズなし) のブロックに ↓ でラッチを立てる。
     p1State.fallingBlock = { value: 1, col: 2, row: 3.5, velocity: 0 }
@@ -1555,7 +1555,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-13: お邪魔保留は P2 側の out / P1 側の in を seed しても R で全てクリアされる (VS87-01 の対称ケース)', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = freshState()
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
@@ -1583,7 +1583,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-22: settle 中の残分 (settleRemaining) を seed しても R でクリアされる (レビュー round2 NIT-1)', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = freshState()
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
@@ -1616,7 +1616,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-14: attachInputs の unsubscribe 後は R は no-op (build は呼ばれず state 不変)', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = freshState()
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
@@ -1636,7 +1636,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-15: setRestartSource(null) で restart は無効化される (build は呼ばれない)', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = freshState()
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
@@ -1656,7 +1656,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-16: restart source を A → B と差し替えると B だけが使われる', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
     const buildA = vi.fn(() => ({
       p1State: freshState(),
@@ -1678,7 +1678,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it('VS87-17: R の後に ArrowLeft を押すと P1 の新しい fallingBlock が 1 列左へ動く', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
     const nextP1 = freshState()
     const nextP2 = freshState()
@@ -1697,7 +1697,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
   })
 
   it("VS87-19: 大文字 'R' の keydown でも restart する", () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = freshState()
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
@@ -1718,7 +1718,7 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
 })
 
 /**
- * VersusScene の長押しソフトドロップ配線 (Issue #105)。
+ * BattleScene の長押しソフトドロップ配線 (Issue #105)。
  *
  * VS105-01 / 02: 左テリトリー (P1) の長押しの 'dropStart' / 'dropEnd' は
  * P1 の盤面にだけ届き、P2 の state は完全不変であることを実 Manager
@@ -1728,8 +1728,8 @@ describe('VersusScene の restart 配線 (Issue #87)', () => {
  * は既定では設定されないため、main.ts と同様に provider を明示設定する
  * (固定矩形で分類する)。fake timers はこの describe 内に閉じて使う。
  */
-describe('VersusScene の長押し配線 (Issue #105)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene の長押し配線 (Issue #105)', () => {
+  let scene: BattleScene | null = null
   let touch: TouchManager | null = null
   let canvas: HTMLCanvasElement | null = null
   let unsub: (() => void) | null = null
@@ -1784,7 +1784,7 @@ describe('VersusScene の長押し配線 (Issue #105)', () => {
     const p2State = freshState()
     p2State.board[0][0] = 7
     p2State.fallingBlock = { value: 4, col: 1, row: 2.5, velocity: 1 }
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     scene.initWithStates(p1State, p2State)
 
     canvas = document.createElement('canvas')
@@ -1902,7 +1902,7 @@ describe('VersusScene の長押し配線 (Issue #105)', () => {
 })
 
 /**
- * VersusScene のテリトリー別タップ配線 (Issue #144)。
+ * BattleScene のテリトリー別タップ配線 (Issue #144)。
  *
  * 対戦タッチは画面中心 (canvas 半分) を境界とするテリトリーで振り分け、
  * 左右は各プレイヤーのコンテナ中心で判定する。provider は main.ts の
@@ -1914,8 +1914,8 @@ describe('VersusScene の長押し配線 (Issue #105)', () => {
  * (画面半分ルールなら left)、x=250 は画面半分の右で P2 テリトリー、
  * P2 の中心 (≈268.8) より左で P2 の 'left'。
  */
-describe('VersusScene のテリトリー別タップ配線 (Issue #144)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene のテリトリー別タップ配線 (Issue #144)', () => {
+  let scene: BattleScene | null = null
   let touch: TouchManager | null = null
   let canvas: HTMLCanvasElement | null = null
   let unsub: (() => void) | null = null
@@ -1961,7 +1961,7 @@ describe('VersusScene のテリトリー別タップ配線 (Issue #144)', () => 
     const p2State = freshState()
     p2State.board[0][0] = 7
     p2State.fallingBlock = { value: 4, col: 1, row: 2.5, velocity: 1 }
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(p1State, p2State)
 
     canvas = document.createElement('canvas')
@@ -2019,14 +2019,14 @@ describe('VersusScene のテリトリー別タップ配線 (Issue #144)', () => 
 })
 
 /**
- * VersusScene の回転配線 (Issue #110)。
+ * BattleScene の回転配線 (Issue #110)。
  *
  * キーボード 'x' (rotateRight) とタッチの 2 本指ひねり (rotateRight) が
  * P1 の盤面にだけ届き、P2 の state が完全不変であることを実 Manager
  * 経由で固定する (VS-HD01 / 02 と同じ型)。
  */
-describe('VersusScene の回転配線 (Issue #110)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene の回転配線 (Issue #110)', () => {
+  let scene: BattleScene | null = null
   let keyboard: KeyboardManager | null = null
   let touch: TouchManager | null = null
   let canvas: HTMLCanvasElement | null = null
@@ -2064,7 +2064,7 @@ describe('VersusScene の回転配線 (Issue #110)', () => {
     const p2State = freshState()
     p2State.board[0][0] = 7
     p2State.fallingBlock = { value: 4, col: 1, row: 2.5, velocity: 1 }
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(p1State, p2State)
     return { p1State, p2State }
   }
@@ -2134,7 +2134,7 @@ describe('VersusScene の回転配線 (Issue #110)', () => {
         })
       )
     }
-    // VersusScene が購読する TouchManager へ実ジェスチャとしてひねりを
+    // BattleScene が購読する TouchManager へ実ジェスチャとしてひねりを
     // 流す (シーンの配線経路そのものを使う)。
     firePointer('pointerdown', 1, 100, 300)
     firePointer('pointerdown', 2, 200, 300)
@@ -2157,18 +2157,18 @@ describe('VersusScene の回転配線 (Issue #110)', () => {
 })
 
 /**
- * VersusScene のニキシー管スコア表示 (Issue #109)。
+ * BattleScene のニキシー管スコア表示 (Issue #109)。
  *
  * - 両プレイヤーの表示器 (スコア + 差分) と共有の経過時間表示が
- *   シーンの子として載り、initWithStates で versusNixieLayout の
+ *   シーンの子として載り、initWithStates で battleNixieLayout の
  *   位置に置かれる。
  * - スコアは各 state.score に追従し、経過時間は両盤面プレイ中だけ
  *   進んで勝敗確定で止まる。
  * - 消去時の差分は PlayerBoard の onChain 経由で自プレイヤーの
  *   表示器へ届く (実配線は chainStepDelayMs: 0 の連鎖で確認)。
  */
-describe('VersusScene のニキシー管表示 (Issue #109)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene のニキシー管表示 (Issue #109)', () => {
+  let scene: BattleScene | null = null
 
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
@@ -2184,12 +2184,12 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     p2Display: NixieScoreDisplay
     timeDisplay: NixieScoreDisplay
   }
-  function displays(s: VersusScene): NixieInternals {
+  function displays(s: BattleScene): NixieInternals {
     return s as unknown as NixieInternals
   }
 
   it('VS109-01: 表示器 3 点が子として載り、レイアウト位置 (中心原点変換) に置かれる', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = freshState()
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
@@ -2199,7 +2199,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     expect(scene.children).toContain(p2Display)
     expect(scene.children).toContain(timeDisplay)
 
-    const nixie = versusNixieLayout(240, 480)
+    const nixie = battleNixieLayout(240, 480)
     expect(p1Display.x).toBeCloseTo(nixie.p1Score.x - 400, 10)
     expect(p1Display.y).toBeCloseTo(nixie.p1Score.y - 325, 10)
     expect(p2Display.x).toBeCloseTo(nixie.p2Score.x - 400, 10)
@@ -2208,7 +2208,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
   })
 
   it('VS109-02: スコアは各 state.score に追従する', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = freshState()
     const p2State = freshState()
     p1State.score = 1230
@@ -2225,7 +2225,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
   })
 
   it('VS109-03: 共有の経過時間はプレイ中だけ進み、勝敗確定で止まる', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     // Issue #148: 本テストの意図は内部時計経路 (決着で止まる)。
     // 既定が timeAttack になると表示は state 駆動になり、決着後も
     // プレイ中盤面の elapsedMs に追随してしまうため、内部時計経路の
@@ -2255,7 +2255,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
   })
 
   it('VS109-04: 消去すると自プレイヤーの表示器へ差分 (+N) が届く', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     const p2State = freshState()
     // P1: 着地即消去の局面 (7+7+7 の縦 3 つ + 落下ブロック)。
@@ -2294,7 +2294,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
   }
 
   it('VS109-05: P2 の保留お邪魔が着地して合計 7 を作ると、P2 のスコアと差分だけが増える', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     const p2State = freshState()
     // P2: 最下段 col=0 の 3 の上へお邪魔 4 が落ちると 3+4 で消える。
@@ -2302,7 +2302,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
     p2State.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
     scene.initWithStates(p1State, p2State)
     const { p1Display, p2Display } = displays(scene)
-    // 保留キューへ直接 4 を積む (VersusScene 経由では rng を差し替え
+    // 保留キューへ直接 4 を積む (BattleScene 経由では rng を差し替え
     // られないため、PlayerBoard の private キューで値を確定させる)。
     ;(
       scene.p2 as unknown as { pendingGarbageIn: BlockValue[] }
@@ -2337,7 +2337,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
   })
 
   it('VS109-06: P2 の消去では P2 の表示器だけに差分 (+600) が届く (VS109-04 の鏡像)', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     const p2State = freshState()
     // P2: 着地即消去の局面 (7+7+7 の縦 3 つ + 落下ブロック)。
@@ -2362,7 +2362,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
   })
 
   it('VS109-07: 共有時計は片方だけのポーズでは進み続け、両方ポーズで止まる (OR 意味論)', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
     const { timeDisplay } = displays(scene)
 
@@ -2380,7 +2380,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
   })
 
   it('VS109-08: initWithStates で 3 表示すべて (時計・両差分・両スコア) が新しい state へ初期化される', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     const p2State = freshState()
     p1State.board[7][2] = 7
@@ -2411,7 +2411,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
   })
 
   it('VS109-09: 差分は表示窓 (3 秒) を過ぎると自プレイヤーの表示器から消える', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     const p2State = freshState()
     p1State.board[7][2] = 7
@@ -2433,7 +2433,7 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
   })
 
   it('VS109-10: シーンレベルでも P1 表示には緑、P2 表示にはアンバーの識別帯が付く', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
     const { p1Display, p2Display } = displays(scene)
 
@@ -2457,17 +2457,17 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
   })
 
   it('VS109-11: シーンの表示器寸法は nixieUnitLayout (対戦スケール) と一致する', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
     const { p1Display, p2Display, timeDisplay } = displays(scene)
 
-    const scoreLayout = nixieUnitLayout(VERSUS_NIXIE_SCALE, 'score')
+    const scoreLayout = nixieUnitLayout(BATTLE_NIXIE_SCALE, 'score')
     expect(p1Display.unitWidth).toBe(scoreLayout.width)
     expect(p1Display.unitHeight).toBe(scoreLayout.height)
     expect(p2Display.unitWidth).toBe(scoreLayout.width)
     expect(p2Display.unitHeight).toBe(scoreLayout.height)
 
-    const timeLayout = nixieUnitLayout(VERSUS_NIXIE_TIME_SCALE, 'time')
+    const timeLayout = nixieUnitLayout(BATTLE_NIXIE_TIME_SCALE, 'time')
     expect(timeDisplay.unitWidth).toBe(timeLayout.width)
     expect(timeDisplay.unitHeight).toBe(timeLayout.height)
   })
@@ -2482,8 +2482,8 @@ describe('VersusScene のニキシー管表示 (Issue #109)', () => {
  * - VS-GR3: シングル (GameScene) では複数スポーンを経ても
  *   pendingGarbage は現れず、回転は従来通り成功する。
  */
-describe('VersusScene の Issue #145 お邪魔回転干渉 (VS-GR*)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene の Issue #145 お邪魔回転干渉 (VS-GR*)', () => {
+  let scene: BattleScene | null = null
 
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
@@ -2525,7 +2525,7 @@ describe('VersusScene の Issue #145 お邪魔回転干渉 (VS-GR*)', () => {
   }
 
   it('VS-GR1: p2 が garbageReceived(2) を受けた側だけドミノ回転が棄却され、p1 はキック 0 で成功し pendingGarbage も付かない', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = dominoState()
     const p2State = dominoState()
     scene.initWithStates(p1State, p2State)
@@ -2549,7 +2549,7 @@ describe('VersusScene の Issue #145 お邪魔回転干渉 (VS-GR*)', () => {
   })
 
   it('VS-GR2: transferGarbage で p2 の state.pendingGarbage が転送数ぶん増え、p1 自身の state には付かない', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = freshState()
     const p2State = freshState()
     scene.initWithStates(p1State, p2State)
@@ -2620,8 +2620,8 @@ describe('VersusScene の Issue #145 お邪魔回転干渉 (VS-GR*)', () => {
  * 凍結の検証は PlayerBoard テストと同流儀: 決着時点の state を
  * ディープコピーで控え、tick / 入力を駆動しても変わらないことを見る。
  */
-describe('VersusScene のリザルト凍結 (Issue #150)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene のリザルト凍結 (Issue #150)', () => {
+  let scene: BattleScene | null = null
 
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
@@ -2655,7 +2655,7 @@ describe('VersusScene のリザルト凍結 (Issue #150)', () => {
   it('TC-150-20: トップアウト決着で両盤面が凍結され、勝者盤面は tick / 入力でも動かない', async () => {
     const onP1Win = vi.fn()
     const onP2Win = vi.fn()
-    scene = new VersusScene({ onP1Win, onP2Win }, null, {
+    scene = new BattleScene({ onP1Win, onP2Win }, null, {
       chainStepDelayMs: 0,
     })
     const p1 = playingState()
@@ -2691,7 +2691,7 @@ describe('VersusScene のリザルト凍結 (Issue #150)', () => {
 
   it('TC-150-22: 凍結した決着の後に initWithStates で再開すると、元勝者盤面が再び動く', async () => {
     const onP1Win = vi.fn()
-    scene = new VersusScene({ onP1Win }, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({ onP1Win }, null, { chainStepDelayMs: 0 })
     const p1 = playingState()
     const p2 = topOutState()
     scene.initWithStates(p1, p2)
@@ -2720,13 +2720,13 @@ describe('VersusScene のリザルト凍結 (Issue #150)', () => {
  * 対戦でのピース崩壊 (Issue #143)。
  *
  * ロック → settle → 判定の順序は PlayerBoard 経由で両盤面に共通する。
- * ここでは VersusScene の update 経由で、架かりピースの最終盤面が
+ * ここでは BattleScene の update 経由で、架かりピースの最終盤面が
  * 単独プレイと一致すること、消去が無ければお邪魔が送られないこと、
  * settle が作った消去のお邪魔がその消去ステップで相手へ届くことを
  * 固定する。
  */
-describe('VersusScene のピース崩壊 (Issue #143)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene のピース崩壊 (Issue #143)', () => {
+  let scene: BattleScene | null = null
 
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
@@ -2768,8 +2768,8 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
     await waitForCondition(() => refState.fallingBlock !== null)
     ref.destroy()
 
-    // 対戦: 同一局面を P1 に置き、VersusScene.update 経由で進める。
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    // 対戦: 同一局面を P1 に置き、BattleScene.update 経由で進める。
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     for (let r = 6; r < 10; r++) p1State.board[r][2] = 6
     p1State.board[9][4] = 3
@@ -2805,7 +2805,7 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
   })
 
   it('VS143-02 (観点 6a): 消去のない架かりピースでは P2 へお邪魔が送られず、P2 盤面は空のまま', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = freshState()
     for (let r = 5; r < 10; r++) p1State.board[r][2] = 6
     p1State.board[9][3] = 6
@@ -2839,7 +2839,7 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
   })
 
   it('VS143-03 (観点 6b): settle が作った消去のお邪魔は、連鎖中は届かず、手の完了時にまとめて 1 個届く (Issue #166 改定)', async () => {
-    scene = new VersusScene({}, null, { chainStepDelayMs: 100 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 100 })
     const p1State = freshState()
     for (let r = 5; r < 10; r++) p1State.board[r][2] = 6
     p1State.board[8][3] = 7
@@ -2894,14 +2894,14 @@ describe('VersusScene のピース崩壊 (Issue #143)', () => {
 })
 
 /**
- * VersusScene の回転配線追加ケース (Issue #142)。
+ * BattleScene の回転配線追加ケース (Issue #142)。
  *
  * VS-R1b の鏡像 (CCW ひねり) と、2 本指ドラッグ (Issue #142) が実
  * TouchManager 経由で P1 のピースだけを回し、P2 が完全不変であることを
  * 固定する。
  */
-describe('VersusScene の回転配線追加 (Issue #142)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene の回転配線追加 (Issue #142)', () => {
+  let scene: BattleScene | null = null
   let touch: TouchManager | null = null
   let canvas: HTMLCanvasElement | null = null
   let unsub: (() => void) | null = null
@@ -2935,7 +2935,7 @@ describe('VersusScene の回転配線追加 (Issue #142)', () => {
     const p2State = freshState()
     p2State.board[0][0] = 7
     p2State.fallingBlock = { value: 4, col: 1, row: 2.5, velocity: 1 }
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(p1State, p2State)
 
     canvas = document.createElement('canvas')
@@ -3031,7 +3031,7 @@ describe('VersusScene の回転配線追加 (Issue #142)', () => {
 })
 
 /**
- * VersusScene の領域分割配線 (Issue #142、VS-P 系)。
+ * BattleScene の領域分割配線 (Issue #142、VS-P 系)。
  *
  * 実 TouchManager にテリトリー数 2 (左 = P1、右 = P2、Issue #144 の
  * 統合モデル) を設定し、scene.attachInputs 経由で
@@ -3039,8 +3039,8 @@ describe('VersusScene の回転配線追加 (Issue #142)', () => {
  * 両盤面とも VS-R1b と同じ L ピースを持たせ、回転の CW 写像
  * [(0,0), (-1,0), (-1,1)] をどちらの盤面でも観測できるようにする。
  */
-describe('VersusScene の領域分割配線 (Issue #142)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene の領域分割配線 (Issue #142)', () => {
+  let scene: BattleScene | null = null
   let touch: TouchManager | null = null
   let canvas: HTMLCanvasElement | null = null
   let unsub: (() => void) | null = null
@@ -3079,7 +3079,7 @@ describe('VersusScene の領域分割配線 (Issue #142)', () => {
     const p2State = freshState()
     p2State.board[0][0] = 7
     p2State.fallingBlock = lPiece(2)
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(p1State, p2State)
 
     canvas = document.createElement('canvas')
@@ -3272,15 +3272,15 @@ describe('VersusScene の領域分割配線 (Issue #142)', () => {
 })
 
 /**
- * VersusScene の着水ゲート (Issue #174、テスト設計パスの不足分)。
+ * BattleScene の着水ゲート (Issue #174、テスト設計パスの不足分)。
  *
  * 対戦ではキーボードは P1 にだけ届き、P2 はタッチのみが操作経路に
  * なる。その非対称な 2 経路それぞれで、空中フェーズ中の ↓ が破棄
  * され相手盤面へ漏れないこと、着水後の再押下で初めて効くことを
  * 固定する。
  */
-describe('VersusScene の着水ゲート (Issue #174)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene の着水ゲート (Issue #174)', () => {
+  let scene: BattleScene | null = null
   let keyboard: KeyboardManager | null = null
   let touch: TouchManager | null = null
   let unsub: (() => void) | null = null
@@ -3326,7 +3326,7 @@ describe('VersusScene の着水ゲート (Issue #174)', () => {
     const p2State = freshState()
     p2State.board[0][0] = 7
     p2State.fallingBlock = { value: 4, col: 1, row: SPAWN_ROW, velocity: 0 }
-    scene = new VersusScene({}, null, { chainStepDelayMs: 0 })
+    scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     scene.initWithStates(p1State, p2State)
     return { p1State, p2State }
   }
@@ -3404,8 +3404,8 @@ describe('VersusScene の着水ゲート (Issue #174)', () => {
   })
 })
 
-describe('VersusScene の手数表示 (Issue #176)', () => {
-  let scene: VersusScene | null = null
+describe('BattleScene の手数表示 (Issue #176)', () => {
+  let scene: BattleScene | null = null
 
   afterEach(() => {
     if (scene && !scene.destroyed) scene.destroy()
@@ -3421,7 +3421,7 @@ describe('VersusScene の手数表示 (Issue #176)', () => {
     p2Display: NixieScoreDisplay
     timeDisplay: NixieScoreDisplay
   }
-  function displays(s: VersusScene): NixieInternals {
+  function displays(s: BattleScene): NixieInternals {
     return s as unknown as NixieInternals
   }
 
@@ -3444,7 +3444,7 @@ describe('VersusScene の手数表示 (Issue #176)', () => {
   }
 
   it('M176-VS-01: 初期表示は両者 000 で、共有の時間表示は手数を持たない', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
     const { p1Display, p2Display, timeDisplay } = displays(scene)
     expect(p1Display.getMovesString()).toBe('000')
@@ -3458,7 +3458,7 @@ describe('VersusScene の手数表示 (Issue #176)', () => {
   })
 
   it('M176-VS-02: P1 のハードドロップは update なしで P1 表示だけに即時反映され、P2 は不変 (独立性)', async () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = landingState()
     const p2State = landingState()
     scene.initWithStates(p1State, p2State)
@@ -3475,7 +3475,7 @@ describe('VersusScene の手数表示 (Issue #176)', () => {
   })
 
   it('M176-VS-03: 交代にロックしても手数は各プレイヤー独立に数える (P2×2, P1×1)', async () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = landingState()
     const p2State = landingState()
     scene.initWithStates(p1State, p2State)
@@ -3500,7 +3500,7 @@ describe('VersusScene の手数表示 (Issue #176)', () => {
   })
 
   it('M176-VS-04: 対戦問題の上限は両者に 現在/上限 で出て、ロックは自プレイヤーだけ進む', async () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = landingState()
     const p2State = landingState()
     scene.initWithStates(p1State, p2State)
@@ -3528,7 +3528,7 @@ describe('VersusScene の手数表示 (Issue #176)', () => {
   })
 
   it('M176-VS-05: 再初期化で両者の手数表示とカウンタが 0 に戻る', async () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = landingState()
     const p2State = landingState()
     scene.initWithStates(p1State, p2State)
@@ -3546,7 +3546,7 @@ describe('VersusScene の手数表示 (Issue #176)', () => {
   })
 
   it('M176-VS-06: 復元した対戦 state の手数はそのまま表示・カウンタになる (シングルと同じ規則)', () => {
-    scene = new VersusScene({})
+    scene = new BattleScene({})
     const p1State = landingState()
     p1State.moves = 42
     const p2State = landingState()
