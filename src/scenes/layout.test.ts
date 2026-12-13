@@ -1527,7 +1527,7 @@ describe('layout: resultLayout の実値固定 (Issue #97)', () => {
       scoreY: -40,
       rowsBottomY: 297,
       rowPitchPx: 48,
-      buttonsRightX: 392,
+      rowsRightX: 392,
     })
     expect(layout.viewW).toBe(VIEW_W)
     expect(layout.viewH).toBe(VIEW_H)
@@ -1544,7 +1544,7 @@ describe('layout: resultLayout の実値固定 (Issue #97)', () => {
       scoreY: -180,
       rowsBottomY: 342,
       rowPitchPx: 48,
-      buttonsRightX: 202,
+      rowsRightX: 202,
     })
     expect(layout.viewW).toBe(PORTRAIT_VIEW_W)
     expect(layout.viewH).toBe(PORTRAIT_VIEW_H)

@@ -309,7 +309,6 @@ describe('ResultScene 入力猶予期間 (Issue #83)', () => {
       restartRow.emit('pointerout', stubPointerEvent)
     }).not.toThrow()
     expect(restartRow.style).toBe(baseStyle)
-    expect(restartRow.alpha).toBe(resultRowTextAlpha(false, false))
     expect(restartRow.alpha).toBe(0.35)
     expect(restartRow.cursor).toBe('default')
     expect(graceOnRestart).not.toHaveBeenCalled()
@@ -1410,7 +1409,6 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     expect(onTitle).not.toHaveBeenCalled()
     restartRow.emit('pointerout', stubPointerEvent)
     expect(restartRow.style).toBe(baseStyle)
-    expect(restartRow.alpha).toBe(resultRowTextAlpha(false, false))
     expect(restartRow.alpha).toBe(0.35)
 
     // 反転後の fresh な pointerover では hover スタイル + alpha 1。
@@ -1422,7 +1420,6 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     // pointerout で base スタイル + alpha resultRowTextAlpha(true, false) = 1.0。
     restartRow.emit('pointerout', stubPointerEvent)
     expect(restartRow.style).toBe(baseStyle)
-    expect(restartRow.alpha).toBe(resultRowTextAlpha(true, false))
     expect(restartRow.alpha).toBe(1.0)
   })
 
@@ -1909,7 +1906,7 @@ describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
     }
   })
 
-  it('P224-R-22: setKifuActions の後付け直後に全行が n=4 位置へ再配置され、全行 text.x=buttonsRightX・anchor.x=1 になる', () => {
+  it('P224-R-22: setKifuActions の後付け直後に全行が n=4 位置へ再配置され、全行 text.x=rowsRightX・anchor.x=1 になる', () => {
     const s = buildResult()
     const ints = rInts(s)
     expect(ints.kifuRows).toHaveLength(0)
@@ -1934,7 +1931,7 @@ describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
     expect(allRows.map(r => r.text.y)).toEqual([174, 222, 270, 318])
   })
 
-  it('N226-R-23: 全行の text.x は 392 (landscape) / 202 (portrait) で anchor.x=1、判定矩形の右端ローカル 0 が buttonsRightX に一致し左端は x−240', () => {
+  it('N226-R-23: 全行の text.x は 392 (landscape) / 202 (portrait) で anchor.x=1、判定矩形の右端ローカル 0 が rowsRightX に一致し左端は x−240', () => {
     const s = buildResult({
       onKifuYaml: vi.fn(),
       onReplay: vi.fn(),
@@ -1946,7 +1943,7 @@ describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
       expect(r.text.x).toBe(392)
       expect(r.text.anchor.x).toBe(1)
       const hit = r.text.hitArea as Rectangle
-      // 右端ローカル x = 0 → グローバル右端 = text.x = buttonsRightX。
+      // 右端ローカル x = 0 → グローバル右端 = text.x = rowsRightX。
       expect(hit.x + hit.width).toBe(0)
       expect(r.text.x + hit.x + hit.width).toBe(392)
       // 左端 = x − 240 = 152。
@@ -2165,6 +2162,42 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
     expect(yamlRow.style).not.toBe(yamlBase)
     expect(yamlRow.alpha).toBe(1)
     expect(titleRow.style).toBe(titleBase)
+    yamlRow.emit('pointerout', stubPointerEvent)
+    expect(yamlRow.style).toBe(yamlBase)
+    expect(yamlRow.alpha).toBe(0.85)
+  })
+
+  it('N226-R-24: 猶予中に乗せたままのポインタは反転時に hover 表示になり、乗っていない行は通常表示になる (アクション行・棋譜行で均一)', () => {
+    const s = build226({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
+    const [restartRow, titleRow, yamlRow, replayRow] = allRows(s)
+    const restartBase = restartRow.style
+    const titleBase = titleRow.style
+    const yamlBase = yamlRow.style
+    // 猶予中: pointerover しても見た目は無効表示のまま (スタイル同一・
+    // alpha 0.35)。ただし hover 状態は保持される。
+    t = RESULT_INPUT_GRACE_MS - 1
+    restartRow.emit('pointerover', stubPointerEvent)
+    yamlRow.emit('pointerover', stubPointerEvent)
+    expect(restartRow.style).toBe(restartBase)
+    expect(restartRow.alpha).toBe(0.35)
+    expect(yamlRow.style).toBe(yamlBase)
+    expect(yamlRow.alpha).toBe(0.35)
+    // 反転: 乗ったままの行は hover スタイル + alpha 1、他の行は
+    // base スタイル + 静止時 alpha (操作行 1.0 / 棋譜行 0.85)。
+    t = RESULT_INPUT_GRACE_MS
+    s.update()
+    expect(restartRow.style).not.toBe(restartBase)
+    expect(restartRow.alpha).toBe(1)
+    expect(restartRow.cursor).toBe('pointer')
+    expect(yamlRow.style).not.toBe(yamlBase)
+    expect(yamlRow.alpha).toBe(1)
+    expect(titleRow.style).toBe(titleBase)
+    expect(titleRow.alpha).toBe(1.0)
+    expect(replayRow.alpha).toBe(0.85)
+    // 反転後の pointerout は現状態どおり base + 静止時 alpha へ戻る。
+    restartRow.emit('pointerout', stubPointerEvent)
+    expect(restartRow.style).toBe(restartBase)
+    expect(restartRow.alpha).toBe(1.0)
     yamlRow.emit('pointerout', stubPointerEvent)
     expect(yamlRow.style).toBe(yamlBase)
     expect(yamlRow.alpha).toBe(0.85)
