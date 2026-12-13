@@ -24,6 +24,7 @@ import {
   type ResultSceneOptions,
 } from './ResultScene'
 import { KeyboardManager } from '../input/KeyboardManager'
+import { backNavPosition } from './layout'
 import type { SoundManager } from '../audio/SoundManager'
 import { UI_TEXT_PRIMARY } from '../constants/colors'
 import { setLanguage } from '../lib/language'
@@ -221,18 +222,26 @@ describe('ResultScene 入力猶予期間 (Issue #83)', () => {
   // ハンドラは引数を使わないため、イベントオブジェクトはスタブで足りる。
   const stubPointerEvent = {} as FederatedPointerEvent
 
-  /** 操作行のノードを [retry, title] の順で返す (Issue #228)。 */
+  /** 操作行のノードを [retry] の順で返す (Issue #228)。「タイトルへ」は
+   * Issue #235 で右下スタックを離れ、左上の BackButton になった。 */
   function actionRowNodes(s: ResultScene): import('pixi.js').Container[] {
     const rows = (
       s as unknown as {
         rows: { kind: string; node: import('pixi.js').Container }[]
       }
     ).rows
-    return ['retry', 'title'].map(k => {
+    return ['retry'].map(k => {
       const row = rows.find(r => r.kind === k)
       if (!row) throw new Error(`操作行 ${k} が見つからない`)
       return row.node
     })
+  }
+
+  /** 左上「タイトルへ」(BackButton、Issue #235) のラベルへ pointertap を送る。 */
+  function tapTitleBack(s: ResultScene): void {
+    const label = s.titleBackButton.children.find(c => c instanceof Text)
+    if (!label) throw new Error('タイトルへ のラベル Text が見つからない')
+    label.emit('pointertap', stubPointerEvent)
   }
 
   beforeEach(() => {
@@ -259,11 +268,11 @@ describe('ResultScene 入力猶予期間 (Issue #83)', () => {
     if (!graceScene.destroyed) graceScene.destroy()
   })
 
-  it('QA83-R01: 猶予期間内 (表示後 999ms) の操作行ノードの pointertap では onRestart / onTitle も ui-select も発火しない', () => {
+  it('QA83-R01: 猶予期間内 (表示後 999ms) の操作行ノードと左上「タイトルへ」の pointertap では onRestart / onTitle も ui-select も発火しない', () => {
     t = RESULT_INPUT_GRACE_MS - 1
-    const [restartRow, titleRow] = actionRowNodes(graceScene)
+    const [restartRow] = actionRowNodes(graceScene)
     restartRow.emit('pointertap', stubPointerEvent)
-    titleRow.emit('pointertap', stubPointerEvent)
+    tapTitleBack(graceScene)
     expect(graceOnRestart).not.toHaveBeenCalled()
     expect(graceOnTitle).not.toHaveBeenCalled()
     expect(gracePlaySfx).not.toHaveBeenCalledWith('ui-select')
@@ -288,10 +297,13 @@ describe('ResultScene 入力猶予期間 (Issue #83)', () => {
     expect(graceOnRestart).toHaveBeenCalledTimes(1)
   })
 
-  it('QA83-R04: 境界 (表示後ちょうど 1000ms) 以降は操作行ノードの pointertap が発火する', () => {
+  it('QA83-R04: 境界 (表示後ちょうど 1000ms) 以降は操作行ノードと左上「タイトルへ」の pointertap が発火する', () => {
     t = RESULT_INPUT_GRACE_MS
-    const [restartRow, titleRow] = actionRowNodes(graceScene)
-    titleRow.emit('pointertap', stubPointerEvent)
+    // 左上「タイトルへ」(BackButton) は update() の入力反転で有効化
+    // される (Issue #235)。実機では毎フレーム update が回る。
+    graceScene.update()
+    const [restartRow] = actionRowNodes(graceScene)
+    tapTitleBack(graceScene)
     expect(graceOnTitle).toHaveBeenCalledTimes(1)
     expect(gracePlaySfx).toHaveBeenCalledWith('ui-select')
     restartRow.emit('pointertap', stubPointerEvent)
@@ -398,9 +410,18 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
 
   const stubPointerEvent = {} as FederatedPointerEvent
 
-  /** 操作行のエントリを [retry, title] の順で返す (Issue #228)。 */
+  /** 右下スタックの操作行エントリを返す (Issue #228)。Issue #235 で
+   * 「タイトルへ」はスタックを離れたため、ここに残るのは retry のみ
+   * (棋譜行は isKifu 側)。 */
   function actionRows(s: ResultScene): RowShape[] {
     return internals(s).rows.filter(r => !r.isKifu)
+  }
+
+  /** 左上「タイトルへ」(BackButton、Issue #235) のラベルへ pointertap を送る。 */
+  function tapTitleBack(s: ResultScene): void {
+    const label = s.titleBackButton.children.find(c => c instanceof Text)
+    if (!label) throw new Error('タイトルへ のラベル Text が見つからない')
+    label.emit('pointertap', stubPointerEvent)
   }
 
   /** 全子孫 Text の文言 (見出し + 情報ラベル + フォールバック行)。 */
@@ -425,12 +446,13 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     }
   })
 
-  it('TC-97-R-01: 生成直後 (landscape) は headline −120 / 行中心 [207, 267] で、node.x=392・判定は Rectangle(−520, −30, 520, 60)', () => {
+  it('TC-97-R-01: 生成直後 (landscape) は headline −120 / 行中心 [267] (右下スタックは もう一度 のみ、Issue #235) で、node.x=392・判定は Rectangle(−520, −30, 520, 60)', () => {
     const s = build('cleared', 1200)
     const ints = internals(s)
     expect(ints.headline.y).toBe(-120)
     const rows = actionRows(s)
-    expect(rows.map(r => r.node.y)).toEqual([207, 267])
+    expect(rows.map(r => r.kind)).toEqual(['retry'])
+    expect(rows.map(r => r.node.y)).toEqual([267])
     for (const r of rows) {
       expect(r.node.x).toBe(392)
       expect(r.node.hitArea).toEqual(new Rectangle(-520, -30, 520, 60))
@@ -438,29 +460,32 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
       expect(r.text?.anchor.x).toBe(1)
       expect(r.text?.anchor.y).toBe(0.5)
     }
-    // 行ピッチは均一に 60 (= タイトルメインメニューの menuLineHeight)。
-    expect(rows[1].node.y - rows[0].node.y).toBe(ROW_PITCH)
-    // 子の構成は [headline, 情報ブロック, 下線 Graphics, ...行ノード]。
+    // 最下行の下端は行数によらず 297 (Issue #224 の不変条件)。
+    expect(rows[0].node.y + ROW_PITCH / 2).toBe(297)
+    // 子の構成は [headline, 情報ブロック, 下線 Graphics, 左上タイトルへ
+    // (BackButton), ...行ノード]。
     expect(s.children[0]).toBe(ints.headline)
     expect(s.children[1]).toBe(s.info)
     expect(s.children[2]).toBeInstanceOf(Graphics)
-    expect(s.children.slice(3)).toEqual(rows.map(r => r.node))
+    expect(s.children[3]).toBe(s.titleBackButton)
+    expect(s.children.slice(4)).toEqual(rows.map(r => r.node))
   })
 
-  it('TC-97-R-02: applyLayout(portrait) で headline −260 / 行中心 [249, 311]、node.x=202、判定は Rectangle(−520, −31, 520, 62) になる', () => {
+  it('TC-97-R-02: applyLayout(portrait) で headline −260 / 行中心 [311]、node.x=202、判定は Rectangle(−520, −31, 520, 62) になる', () => {
     const s = build('cleared', 1200)
     s.applyLayout('portrait')
     const ints = internals(s)
     expect(ints.headline.y).toBe(-260)
     const rows = actionRows(s)
-    expect(rows.map(r => r.node.y)).toEqual([249, 311])
+    expect(rows.map(r => r.node.y)).toEqual([311])
     for (const r of rows) {
       expect(r.node.x).toBe(202)
       expect(r.node.hitArea).toEqual(new Rectangle(-520, -31, 520, 62))
       expect(r.text?.anchor.x).toBe(1)
       expect(r.text?.anchor.y).toBe(0.5)
     }
-    expect(rows[1].node.y - rows[0].node.y).toBe(ROW_PITCH_PORTRAIT)
+    // 最下行の下端は portrait でも行数によらず 342。
+    expect(rows[0].node.y + ROW_PITCH_PORTRAIT / 2).toBe(342)
   })
 
   it('TC-97-R-03: portrait 配置は行ノード + 判定矩形で 420×740 フレーム (中心原点・半フレーム 370) の上下に収まる', () => {
@@ -470,8 +495,6 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     const rows = actionRows(s)
     // 順序: headline < 先頭行。
     expect(ints.headline.y).toBeLessThan(rows[0].node.y)
-    // 行同士のピッチ 62 は判定高さ 62 と一致 (重ならず隙間もない)。
-    expect(rows[1].node.y - rows[0].node.y).toBe(ROW_PITCH_PORTRAIT)
     // 右端 = node.x = 202 (半フレーム幅 210 以下)。
     // ※ 判定矩形の左端は portrait ではフレーム外へはみ出すのが仕様
     // (デザイン O8: 左端のフレーム内包は固定しない)。
@@ -481,12 +504,12 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
       expect(r.node.hitArea).toEqual(new Rectangle(-520, -31, 520, 62))
     }
     // 最下行の下端 = 中心 + 31 = 342 (半フレーム 370 以下)。
-    const lastBottom = rows[1].node.y + ROW_PITCH_PORTRAIT / 2
+    const lastBottom = rows[rows.length - 1].node.y + ROW_PITCH_PORTRAIT / 2
     expect(lastBottom).toBe(342)
     expect(lastBottom).toBeLessThanOrEqual(370)
-    // n=2 の先頭行の上端 = 249 − 31 = 218 (フレーム上端 −370 以上)。
+    // n=1 の先頭行の上端 = 311 − 31 = 280 (フレーム上端 −370 以上)。
     const firstTop = rows[0].node.y - ROW_PITCH_PORTRAIT / 2
-    expect(firstTop).toBe(218)
+    expect(firstTop).toBe(280)
     expect(firstTop).toBeGreaterThanOrEqual(-370)
     expect(ints.headline.y).toBe(-260)
     expect(ints.headline.y).toBeGreaterThanOrEqual(-370)
@@ -504,26 +527,26 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
       expect(r.node.x).toBeLessThanOrEqual(400)
     }
     // 最下行の下端 = 267 + 30 = 297 (半フレーム 325 以下)。
-    const lastBottom = rows[1].node.y + ROW_PITCH / 2
+    const lastBottom = rows[rows.length - 1].node.y + ROW_PITCH / 2
     expect(lastBottom).toBe(297)
     expect(lastBottom).toBeLessThanOrEqual(325)
   })
 
-  it('TC-97-R-05: portrait→landscape で初期値に、landscape→portrait で portrait 値に完全復帰する (中心 [207,267]↔[249,311]、x 392↔202)', () => {
+  it('TC-97-R-05: portrait→landscape で初期値に、landscape→portrait で portrait 値に完全復帰する (中心 [267]↔[311]、x 392↔202)', () => {
     const s = build('cleared', 1200)
     const ints = internals(s)
     s.applyLayout('portrait')
     s.applyLayout('landscape')
     expect(ints.headline.y).toBe(-120)
-    expect(actionRows(s).map(r => r.node.y)).toEqual([207, 267])
-    expect(actionRows(s).map(r => r.node.x)).toEqual([392, 392])
+    expect(actionRows(s).map(r => r.node.y)).toEqual([267])
+    expect(actionRows(s).map(r => r.node.x)).toEqual([392])
     s.applyLayout('portrait')
     expect(ints.headline.y).toBe(-260)
-    expect(actionRows(s).map(r => r.node.y)).toEqual([249, 311])
-    expect(actionRows(s).map(r => r.node.x)).toEqual([202, 202])
+    expect(actionRows(s).map(r => r.node.y)).toEqual([311])
+    expect(actionRows(s).map(r => r.node.x)).toEqual([202])
   })
 
-  it('TC-97-R-06: 同モード (portrait) の連続適用は冪等で、要素の二重追加もなく、子は [headline, 情報, 下線 Graphics 1, 行ノード 2] の 5 個', () => {
+  it('TC-97-R-06: 同モード (portrait) の連続適用は冪等で、要素の二重追加もなく、子は [headline, 情報, 下線 Graphics 1, 左上タイトルへ, 行ノード 1] の 5 個', () => {
     const s = build('cleared', 1200)
     s.applyLayout('portrait')
     const ints = internals(s)
@@ -539,7 +562,8 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     expect(actionRows(s).map(r => r.node.y)).toEqual(snapshot.centerYs)
     expect(actionRows(s).map(r => r.node.x)).toEqual(snapshot.nodeXs)
     expect(s.children.length).toBe(snapshot.childCount)
-    // 子は headline + 情報ブロック + 下線 Graphics + 操作行 2 = 5 個。
+    // 子は headline + 情報ブロック + 下線 Graphics + 左上タイトルへ
+    // (BackButton) + 操作行 1 = 5 個。
     // Graphics は下線の 1 つだけ (行の枠 Graphics は廃止)。
     expect(s.children.length).toBe(5)
     expect(s.children.filter(c => c instanceof Graphics).length).toBe(1)
@@ -554,14 +578,14 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
       s.applyLayout('portrait')
     }).not.toThrow()
     expect(ints.headline.y).toBe(-260)
-    expect(actionRows(s).map(r => r.node.y)).toEqual([249, 311])
+    expect(actionRows(s).map(r => r.node.y)).toEqual([311])
     expect(() => {
       s.applyLayout('landscape')
     }).not.toThrow()
-    expect(actionRows(s).map(r => r.node.y)).toEqual([207, 267])
+    expect(actionRows(s).map(r => r.node.y)).toEqual([267])
   })
 
-  it('TC-97-R-08: 背景レイヤーは持たず、構築・両モードの applyLayout 後も children は [headline, 情報, 下線, ...行ノード] の構成を保つ (Graphics は下線 1 つだけ、children[0] は headline)', () => {
+  it('TC-97-R-08: 背景レイヤーは持たず、構築・両モードの applyLayout 後も children は [headline, 情報, 下線, 左上タイトルへ, ...行ノード] の構成を保つ (Graphics は下線 1 つだけ、children[0] は headline)', () => {
     const s = build('cleared', 1200)
     const ints = internals(s)
     // ResultScene は背景 (全面写真 + グレード) を自前では持たない。
@@ -573,7 +597,8 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
       expect(s.children[1]).toBe(s.info)
       expect(s.children.length).toBe(5)
       expect(s.children.filter(c => c instanceof Graphics).length).toBe(1)
-      expect(s.children.slice(3)).toEqual(actionRows(s).map(r => r.node))
+      expect(s.children[3]).toBe(s.titleBackButton)
+      expect(s.children.slice(4)).toEqual(actionRows(s).map(r => r.node))
     }
     expectChildSet()
     expect(() => s.applyLayout('portrait')).not.toThrow()
@@ -619,10 +644,12 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     try {
       t = RESULT_INPUT_GRACE_MS
       s.applyLayout('portrait')
-      const [restartRow, titleRow] = actionRows(s)
+      const [restartRow] = actionRows(s)
       restartRow.node.emit('pointertap', stubPointerEvent)
       expect(onRestart).toHaveBeenCalledTimes(1)
-      titleRow.node.emit('pointertap', stubPointerEvent)
+      // 左上「タイトルへ」は update() の入力反転で有効化される (Issue #235)。
+      s.update()
+      tapTitleBack(s)
       expect(onTitle).toHaveBeenCalledTimes(1)
       // portrait→landscape 往復後もキーボード操作が効く。
       s.applyLayout('landscape')
@@ -636,19 +663,19 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     }
   })
 
-  it('TC-97-R-11b: portrait では操作行ノードの hitArea が新しい中心へ移り、旧 landscape 中心はタイトル行ローカルで当たらない', () => {
+  it('TC-97-R-11b: portrait では操作行ノードの hitArea が新しい中心へ移り、旧 landscape 中心はもう一度行ローカルで当たらない', () => {
     // emit による発火確認 (R-11) は Pixi のヒットテストを経由しないため、
     // ここでは判定矩形そのものが新しい座標にあることを固定する。
     const s = build('cleared', 1200)
-    const [, titleRow] = actionRows(s)
+    const [retryRow] = actionRows(s)
     s.applyLayout('portrait')
     // 判定矩形は右端アンカー原点から左へ 520、高さ 62。
-    expect(titleRow.node.hitArea).toEqual(new Rectangle(-520, -31, 520, 62))
-    const hit = titleRow.node.hitArea as Rectangle
-    // 旧 landscape のタイトル行中心 (392, 267) は、portrait の
-    // タイトル行中心 (202, 311) 基準のローカル座標では (190, −44)。
-    expect(392 - titleRow.node.x).toBe(190)
-    expect(267 - titleRow.node.y).toBe(-44)
+    expect(retryRow.node.hitArea).toEqual(new Rectangle(-520, -31, 520, 62))
+    const hit = retryRow.node.hitArea as Rectangle
+    // 旧 landscape のもう一度行中心 (392, 267) は、portrait の
+    // もう一度行中心 (202, 311) 基準のローカル座標では (190, −44)。
+    expect(392 - retryRow.node.x).toBe(190)
+    expect(267 - retryRow.node.y).toBe(-44)
     expect(hit.contains(190, -44)).toBe(false)
     // 右端の内側は当たり、左端・上下の 1px 外は当たらない。
     expect(hit.contains(-1, 0)).toBe(true)
@@ -801,7 +828,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     s.destroy()
   })
 
-  it('TC-226-R-195: 両コールバック時、全行は均一ピッチ 60 の 1 スタックで、棋譜 は index 2・リプレイは index 3 に来る (Issue #195 / #226 / #228)', () => {
+  it('TC-226-R-195: 両コールバック時、右下スタックは均一ピッチ 60 で、棋譜 は index 1・リプレイは index 2 に来る (Issue #195 / #226 / #228 / #235)', () => {
     const s = new ResultScene({
       kind: 'gameover',
       score: 10,
@@ -815,20 +842,15 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     const rows = [...ints.actionRows, ...ints.kifuRows]
     expect(rows.map(r => r.text?.text)).toEqual([
       'もう一度',
-      'タイトルへ',
       '棋譜',
       'リプレイ',
     ])
-    // 全行の kind 順は [retry, title, yaml, replay] で固定。
-    expect(ints.rows.map(r => r.kind)).toEqual([
-      'retry',
-      'title',
-      'yaml',
-      'replay',
-    ])
-    // landscape n=4 のスタック中心は [87, 147, 207, 267] で均一 60。
-    expect(rows.map(r => r.node.y)).toEqual([87, 147, 207, 267])
-    // 棋譜 は index 2 (y=207)、リプレイは index 3 (y=267)。
+    // 全行の kind 順は [retry, yaml, replay] で固定 (「タイトルへ」は
+    // Issue #235 で左上の BackButton へ移り、行には含まれない)。
+    expect(ints.rows.map(r => r.kind)).toEqual(['retry', 'yaml', 'replay'])
+    // landscape n=3 のスタック中心は [147, 207, 267] で均一 60。
+    expect(rows.map(r => r.node.y)).toEqual([147, 207, 267])
+    // 棋譜 は index 1 (y=207)、リプレイは index 2 (y=267)。
     expect(ints.kifuRows[0].node.y).toBe(207)
     expect(ints.kifuRows[1].node.y).toBe(267)
     expect(ints.kifuRows[1].node.y - ints.kifuRows[0].node.y).toBe(60)
@@ -1311,9 +1333,17 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
 
   const stubPointerEvent = {} as FederatedPointerEvent
 
-  /** 操作行のノードを [retry, title] の順で返す (#83 ブロックと同じ)。 */
+  /** 右下スタックの操作行ノードを返す (#83 ブロックと同じ)。Issue #235
+   * で「タイトルへ」はスタックを離れたため、残るのは retry のみ。 */
   function actionRowNodes(s: ResultScene): import('pixi.js').Container[] {
     return internals(s).actionRows.map(r => r.node)
+  }
+
+  /** 左上「タイトルへ」(BackButton、Issue #235) のラベルへ pointertap を送る。 */
+  function tapTitleBack(s: ResultScene): void {
+    const label = s.titleBackButton.children.find(c => c instanceof Text)
+    if (!label) throw new Error('タイトルへ のラベル Text が見つからない')
+    label.emit('pointertap', stubPointerEvent)
   }
 
   function buttonLabelAlphas(s: ResultScene): number[] {
@@ -1397,20 +1427,20 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     vi.restoreAllMocks()
   })
 
-  it('QA197-R01: 表示直後 (t=0、update 前) は isInputActive=false で両操作行が無効 alpha 0.35・cursor default、pointertap は両行とも無発火・ui-select 無し (再現ペア)', () => {
+  it('QA197-R01: 表示直後 (t=0、update 前) は isInputActive=false で操作行が無効 alpha 0.35・cursor default、左上「タイトルへ」も alpha 0.35・無効、pointertap はどちらも無発火・ui-select 無し (再現ペア)', () => {
     const { s, onRestart, onTitle, playSfx } = build()
     // update() を呼ばない構築直後の見た目が「押せそう」ではなく無効表示。
     expect(s.isInputActive).toBe(false)
-    expect(buttonLabelAlphas(s)).toEqual([
-      RESULT_DISABLED_TEXT_ALPHA,
-      RESULT_DISABLED_TEXT_ALPHA,
-    ])
-    const [restartRow, titleRow] = actionRowNodes(s)
+    expect(buttonLabelAlphas(s)).toEqual([RESULT_DISABLED_TEXT_ALPHA])
+    const [restartRow] = actionRowNodes(s)
     // カーソルも無効表示に合わせ、生成時点では 'default' (Issue #197)。
     expect(restartRow.cursor).toBe('default')
-    expect(titleRow.cursor).toBe('default')
+    // 左上「タイトルへ」(Issue #235): BackButton は生成時点で無効
+    // (isEnabled=false) で、減光は操作行と同じ alpha 0.35。
+    expect(s.titleBackButton.alpha).toBe(RESULT_DISABLED_TEXT_ALPHA)
+    expect(s.titleBackButton.isEnabled).toBe(false)
     restartRow.emit('pointertap', stubPointerEvent)
-    titleRow.emit('pointertap', stubPointerEvent)
+    tapTitleBack(s)
     expect(onRestart).not.toHaveBeenCalled()
     expect(onTitle).not.toHaveBeenCalled()
     expect(playSfx).not.toHaveBeenCalledWith('ui-select')
@@ -1423,13 +1453,11 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
       { alpha: 0.35, cursor: 'default' },
       { alpha: 0.35, cursor: 'default' },
       { alpha: 0.35, cursor: 'default' },
-      { alpha: 0.35, cursor: 'default' },
     ])
     t = RESULT_INPUT_GRACE_MS
     s.update()
     expect(s.isInputActive).toBe(true)
     const flipped = [
-      { alpha: 1.0, cursor: 'pointer' },
       { alpha: 1.0, cursor: 'pointer' },
       { alpha: 0.85, cursor: 'pointer' },
       { alpha: 0.85, cursor: 'pointer' },
@@ -1446,12 +1474,12 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     expect(playSfx).not.toHaveBeenCalled()
   })
 
-  it('QA197-R03: 猶予明け + update() 1 回で、タイトル / もう一度の初回タップ (操作行 Text) がそのまま発火する (2 回目タップ不要)', () => {
+  it('QA197-R03: 猶予明け + update() 1 回で、タイトルへ (左上 BackButton) / もう一度の初回タップがそのまま発火する (2 回目タップ不要)', () => {
     const { s, onRestart, onTitle, playSfx } = build()
     t = RESULT_INPUT_GRACE_MS
     s.update()
-    const [restartRow, titleRow] = actionRowNodes(s)
-    titleRow.emit('pointertap', stubPointerEvent)
+    const [restartRow] = actionRowNodes(s)
+    tapTitleBack(s)
     expect(onTitle).toHaveBeenCalledTimes(1)
     expect(playSfx).toHaveBeenCalledWith('ui-select')
     restartRow.emit('pointertap', stubPointerEvent)
@@ -1465,14 +1493,8 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     t = RESULT_INPUT_GRACE_MS - 1
     a.s.update()
     expect(a.s.isInputActive).toBe(false)
-    expect(buttonLabelAlphas(a.s)).toEqual([
-      RESULT_DISABLED_TEXT_ALPHA,
-      RESULT_DISABLED_TEXT_ALPHA,
-    ])
-    expect(actionRowNodes(a.s).map(r => r.cursor)).toEqual([
-      'default',
-      'default',
-    ])
+    expect(buttonLabelAlphas(a.s)).toEqual([RESULT_DISABLED_TEXT_ALPHA])
+    expect(actionRowNodes(a.s).map(r => r.cursor)).toEqual(['default'])
     const [aRestartRow] = actionRowNodes(a.s)
     aRestartRow.emit('pointertap', stubPointerEvent)
     expect(a.onRestart).not.toHaveBeenCalled()
@@ -1602,9 +1624,8 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     t = 500
     s.applyLayout('portrait')
     expect(s.isInputActive).toBe(false)
-    // 猶予中: 全行 alpha 0.35 / cursor 'default'、中心は portrait n=4。
+    // 猶予中: 全行 alpha 0.35 / cursor 'default'、中心は portrait n=3。
     expect(allRowStates(s)).toEqual([
-      { alpha: 0.35, cursor: 'default' },
       { alpha: 0.35, cursor: 'default' },
       { alpha: 0.35, cursor: 'default' },
       { alpha: 0.35, cursor: 'default' },
@@ -1612,7 +1633,7 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     const ints = internals(s)
     expect(
       [...ints.actionRows, ...ints.kifuRows].map(r => r.node.y)
-    ).toEqual([125, 187, 249, 311])
+    ).toEqual([187, 249, 311])
     t = RESULT_INPUT_GRACE_MS
     s.update()
     s.applyLayout('landscape')
@@ -1620,13 +1641,12 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     // 反転後: 操作行 1.0 / 棋譜行 0.85 / 全行 'pointer' のまま。
     expect(allRowStates(s)).toEqual([
       { alpha: 1.0, cursor: 'pointer' },
-      { alpha: 1.0, cursor: 'pointer' },
       { alpha: 0.85, cursor: 'pointer' },
       { alpha: 0.85, cursor: 'pointer' },
     ])
     expect(
       [...ints.actionRows, ...ints.kifuRows].map(r => r.node.y)
-    ).toEqual([87, 147, 207, 267])
+    ).toEqual([147, 207, 267])
   })
 
   it('TC-226-R-10: resultRowTextAlpha は (inputActive × isKifuRow) の 4 組合せで静止時 alpha を固定する', () => {
@@ -1726,10 +1746,10 @@ describe('ResultScene の共有クリック可能スタイル (Issue #198)', () 
     s.update()
   }
 
-  it('TC-198-R-01: 両操作行のテキストは通常時に共有クリック可能スタイル (OPERABLE_FONT_SIZE_PX)', () => {
+  it('TC-198-R-01: 操作行 (もう一度) のテキストは通常時に共有クリック可能スタイル (OPERABLE_FONT_SIZE_PX)', () => {
     const s = build()
     const rows = internals(s).actionRows
-    expect(rows).toHaveLength(2)
+    expect(rows).toHaveLength(1)
     for (const r of rows) {
       expectClickable(r.text?.style as TextStyle, OPERABLE_FONT_SIZE_PX)
     }
@@ -1864,15 +1884,14 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     }
   })
 
-  it('T203-R-02: en では操作行が RETRY / BACK TO TITLE になる (注記サフィックスなし、言語で配置は変わらない)', () => {
+  it('T203-R-02: en では操作行が RETRY になり、左上「タイトルへ」は BACK TO TITLE になる (注記サフィックスなし、言語で配置は変わらない)', () => {
     const s = buildEn({ kind: 'cleared' })
-    expect(internals(s).actionRows.map(b => b.text?.text)).toEqual([
-      'RETRY',
-      'BACK TO TITLE',
-    ])
+    expect(internals(s).actionRows.map(b => b.text?.text)).toEqual(['RETRY'])
+    // 「タイトルへ」は左上の BackButton (Issue #235) が担う。
+    expect(s.titleBackButton.label).toBe('BACK TO TITLE')
     // 言語が変わっても操作行の配置 (右端・中心) は ja と同じ。
-    expect(internals(s).actionRows.map(b => b.node.x)).toEqual([392, 392])
-    expect(internals(s).actionRows.map(b => b.node.y)).toEqual([207, 267])
+    expect(internals(s).actionRows.map(b => b.node.x)).toEqual([392])
+    expect(internals(s).actionRows.map(b => b.node.y)).toEqual([267])
   })
 
   it('T203-R-03: en でも情報ブロックは [TIME, SCORE, MOVES] の分離行で、ラベルは英語のまま (Issue #228)', () => {
@@ -1919,8 +1938,10 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     expect(internals(ja).headline.text).toBe('クリア!')
     expect(internals(ja).actionRows.map(b => b.text?.text)).toEqual([
       'もう一度',
-      'タイトルへ',
     ])
+    // 例外: 左上「タイトルへ」は BackButton 自身が言語変更を購読する
+    // ため、その場で英語へ追随する (Issue #235)。
+    expect(ja.titleBackButton.label).toBe('BACK TO TITLE')
 
     const en = new ResultScene({
       kind: 'cleared',
@@ -1987,10 +2008,9 @@ describe('ResultScene のキー注記なし (Issue #199, 観点 E)', () => {
         '棋譜',
         'リプレイ',
       ])
-      expect(ints.actionRows.map(b => b.text?.text)).toEqual([
-        'もう一度',
-        'タイトルへ',
-      ])
+      expect(ints.actionRows.map(b => b.text?.text)).toEqual(['もう一度'])
+      // 「タイトルへ」は左上の BackButton のラベルとして存在する。
+      expect(s.titleBackButton.label).toBe('タイトルへ')
     } finally {
       s.destroy()
     }
@@ -2056,7 +2076,7 @@ describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
     return s
   }
 
-  it('P224-R-21: 棋譜 1 行 (YAMLのみ / リプレイのみ) でも最下行の下端は n=2 と同じ viewH/2−28 で、先頭操作行中心は L147 / P187', () => {
+  it('P224-R-21: 棋譜 1 行 (YAMLのみ / リプレイのみ) でも最下行の下端は行数によらず viewH/2−28 で、先頭操作行中心は L207 / P249', () => {
     for (const opts of [
       { onKifuYaml: vi.fn() },
       { onReplay: vi.fn() },
@@ -2064,24 +2084,24 @@ describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
       const s = buildResult(opts)
       const ints = rInts(s)
       expect(ints.kifuRows).toHaveLength(1)
-      // n=3: 先頭操作行の中心は L 147 / P 187。
-      expect(ints.actionRows[0].node.y).toBe(147)
-      // 最下行 (棋譜行) の下端 = 中心 + ピッチ/2 (30)。n=2 の最終行下端 297 と一致。
+      // n=2: 先頭操作行の中心は L 207 / P 249。
+      expect(ints.actionRows[0].node.y).toBe(207)
+      // 最下行 (棋譜行) の下端 = 中心 + ピッチ/2 (30) = 297 で不変。
       expect(ints.kifuRows[0].node.y + 30).toBe(297)
       expect(ints.kifuRows[0].node.y + 30).toBe(650 / 2 - 28)
       s.applyLayout('portrait')
-      expect(ints.actionRows[0].node.y).toBe(187)
+      expect(ints.actionRows[0].node.y).toBe(249)
       expect(ints.kifuRows[0].node.y + 31).toBe(342)
       expect(ints.kifuRows[0].node.y + 31).toBe(740 / 2 - 28)
     }
   })
 
-  it('P224-R-22: setKifuActions の後付け直後に全行が n=4 位置へ再配置され、全行 node.x=rowsRightX・フォールバック文字 anchor.x=1 になる', () => {
+  it('P224-R-22: setKifuActions の後付け直後に全行が n=3 位置へ再配置され、全行 node.x=rowsRightX・フォールバック文字 anchor.x=1 になる', () => {
     const s = buildResult()
     const ints = rInts(s)
     expect(ints.kifuRows).toHaveLength(0)
-    expect(ints.actionRows.map(b => b.node.y)).toEqual([207, 267])
-    expect(ints.actionRows.map(b => b.node.x)).toEqual([392, 392])
+    expect(ints.actionRows.map(b => b.node.y)).toEqual([267])
+    expect(ints.actionRows.map(b => b.node.x)).toEqual([392])
     s.setKifuActions({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
     const ints2 = rInts(s)
     expect(ints2.kifuRows).toHaveLength(2)
@@ -2094,12 +2114,12 @@ describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
       expect(row.text?.anchor.x).toBe(1)
     }
     const allRows = [...ints2.actionRows, ...ints2.kifuRows]
-    expect(allRows.map(r => r.node.y)).toEqual([87, 147, 207, 267])
+    expect(allRows.map(r => r.node.y)).toEqual([147, 207, 267])
     s.applyLayout('portrait')
     for (const row of allRows) {
       expect(row.node.x).toBe(202)
     }
-    expect(allRows.map(r => r.node.y)).toEqual([125, 187, 249, 311])
+    expect(allRows.map(r => r.node.y)).toEqual([187, 249, 311])
   })
 
   it('N226-R-23: 全行の node.x は 392 (landscape) / 202 (portrait) でフォールバック文字 anchor.x=1、判定矩形の右端ローカル 0 が rowsRightX に一致し左端は x−520', () => {
@@ -2109,7 +2129,7 @@ describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
     })
     const ints = rInts(s)
     const allRows = [...ints.actionRows, ...ints.kifuRows]
-    expect(allRows).toHaveLength(4)
+    expect(allRows).toHaveLength(3)
     for (const r of allRows) {
       expect(r.node.x).toBe(392)
       expect(r.text?.anchor.x).toBe(1)
@@ -2211,11 +2231,11 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
     }
   })
 
-  it('N226-R-02: n=2/3/4 × 両モードで全行が右寄せ (node.x=392/202、フォールバック文字 anchor (1, 0.5)) で、旧中心 282 は現れない', () => {
+  it('N226-R-02: n=1/2/3 × 両モードで全行が右寄せ (node.x=392/202、フォールバック文字 anchor (1, 0.5)) で、旧中心 282 は現れない', () => {
     const cases: { opts: object; n: number }[] = [
-      { opts: {}, n: 2 },
-      { opts: { onKifuYaml: vi.fn() }, n: 3 },
-      { opts: { onKifuYaml: vi.fn(), onReplay: vi.fn() }, n: 4 },
+      { opts: {}, n: 1 },
+      { opts: { onKifuYaml: vi.fn() }, n: 2 },
+      { opts: { onKifuYaml: vi.fn(), onReplay: vi.fn() }, n: 3 },
     ]
     for (const { opts, n } of cases) {
       const s = build226(opts)
@@ -2237,7 +2257,7 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
     }
   })
 
-  it('N226-R-03: n=4 は両モードとも均一ピッチ (60 L / 62 P) で順序 もう一度→タイトルへ→棋譜→リプレイ、n=3 では棋譜 1 行が index 2 でタイトルへからのピッチ 60', () => {
+  it('N226-R-03: n=3 は両モードとも均一ピッチ (60 L / 62 P) で順序 もう一度→棋譜→リプレイ、n=2 では棋譜 1 行が index 1 でもう一度からのピッチ 60', () => {
     const s = build226({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
     const pitches = { landscape: 60, portrait: 62 } as const
     for (const mode of ['landscape', 'portrait'] as const) {
@@ -2245,33 +2265,27 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
       const rows = allRows(s)
       expect(rows.map(r => r.text?.text)).toEqual([
         'もう一度',
-        'タイトルへ',
         '棋譜',
         'リプレイ',
       ])
-      expect(rows.map(r => r.kind)).toEqual([
-        'retry',
-        'title',
-        'yaml',
-        'replay',
-      ])
+      expect(rows.map(r => r.kind)).toEqual(['retry', 'yaml', 'replay'])
       for (let i = 1; i < rows.length; i++) {
         expect(rows[i].node.y - rows[i - 1].node.y).toBe(pitches[mode])
         expect(rows[i].node.y).toBeGreaterThan(rows[i - 1].node.y)
       }
     }
-    const s3 = build226({ onKifuYaml: vi.fn() })
-    const rows3 = allRows(s3)
-    expect(rows3).toHaveLength(3)
-    expect(rows3[2].text?.text).toBe('棋譜')
-    expect(rows3[2].node.y - rows3[1].node.y).toBe(60)
+    const s2 = build226({ onKifuYaml: vi.fn() })
+    const rows2 = allRows(s2)
+    expect(rows2).toHaveLength(2)
+    expect(rows2[1].text?.text).toBe('棋譜')
+    expect(rows2[1].node.y - rows2[0].node.y).toBe(60)
   })
 
-  it('N226-R-04: 最下行の下端は n=2/3/4 で不変 (中心+ピッチ/2 = 297 L / 342 P)、n=4 の先頭中心は 87 L / 125 P、n=2 は 207 L / 249 P', () => {
+  it('N226-R-04: 最下行の下端は n=1/2/3 で不変 (中心+ピッチ/2 = 297 L / 342 P)、n=3 の先頭中心は 147 L / 187 P、n=1 は 267 L / 311 P', () => {
     const cases: { opts: object; n: number }[] = [
-      { opts: {}, n: 2 },
-      { opts: { onKifuYaml: vi.fn() }, n: 3 },
-      { opts: { onKifuYaml: vi.fn(), onReplay: vi.fn() }, n: 4 },
+      { opts: {}, n: 1 },
+      { opts: { onKifuYaml: vi.fn() }, n: 2 },
+      { opts: { onKifuYaml: vi.fn(), onReplay: vi.fn() }, n: 3 },
     ]
     for (const { opts } of cases) {
       const s = build226(opts)
@@ -2281,14 +2295,14 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
       rows = allRows(s)
       expect(rows[rows.length - 1].node.y + 31).toBe(342)
     }
-    const s4 = build226({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
-    expect(allRows(s4)[0].node.y).toBe(87)
-    s4.applyLayout('portrait')
-    expect(allRows(s4)[0].node.y).toBe(125)
-    const s2 = build226()
-    expect(allRows(s2)[0].node.y).toBe(207)
-    s2.applyLayout('portrait')
-    expect(allRows(s2)[0].node.y).toBe(249)
+    const s3 = build226({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
+    expect(allRows(s3)[0].node.y).toBe(147)
+    s3.applyLayout('portrait')
+    expect(allRows(s3)[0].node.y).toBe(187)
+    const s1 = build226()
+    expect(allRows(s1)[0].node.y).toBe(267)
+    s1.applyLayout('portrait')
+    expect(allRows(s1)[0].node.y).toBe(311)
   })
 
   it('N226-R-06: 全行の hitArea は Rectangle(−520, −30, 520, 60) で、隣接行は重なり・隙間なくタイルし、eventMode は static', () => {
@@ -2325,15 +2339,15 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
     t = RESULT_INPUT_GRACE_MS
     s.update()
     const rows = allRows(s)
-    const [restartRow, titleRow, yamlRow] = rows
-    const titleBase = titleRow.text?.style
+    const [restartRow, yamlRow, replayRow] = rows
+    const replayBase = replayRow.text?.style
     // 操作行 (もう一度)。
     const restartBase = restartRow.text?.style
     restartRow.node.emit('pointerover', stubPointerEvent)
     expect(restartRow.text?.style).not.toBe(restartBase)
     expect(restartRow.node.alpha).toBe(1)
-    expect(titleRow.text?.style).toBe(titleBase)
-    expect(titleRow.node.alpha).toBe(1)
+    expect(replayRow.text?.style).toBe(replayBase)
+    expect(replayRow.node.alpha).toBe(0.85)
     restartRow.node.emit('pointerout', stubPointerEvent)
     expect(restartRow.text?.style).toBe(restartBase)
     expect(restartRow.node.alpha).toBe(1.0)
@@ -2342,7 +2356,7 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
     yamlRow.node.emit('pointerover', stubPointerEvent)
     expect(yamlRow.text?.style).not.toBe(yamlBase)
     expect(yamlRow.node.alpha).toBe(1)
-    expect(titleRow.text?.style).toBe(titleBase)
+    expect(replayRow.text?.style).toBe(replayBase)
     yamlRow.node.emit('pointerout', stubPointerEvent)
     expect(yamlRow.text?.style).toBe(yamlBase)
     expect(yamlRow.node.alpha).toBe(0.85)
@@ -2350,9 +2364,9 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
 
   it('N226-R-24: 猶予中に乗せたままのポインタは反転時に hover 表示になり、乗っていない行は通常表示になる (アクション行・棋譜行で均一)', () => {
     const s = build226({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
-    const [restartRow, titleRow, yamlRow, replayRow] = allRows(s)
+    const [restartRow, yamlRow, replayRow] = allRows(s)
     const restartBase = restartRow.text?.style
-    const titleBase = titleRow.text?.style
+    const replayBase = replayRow.text?.style
     const yamlBase = yamlRow.text?.style
     // 猶予中: pointerover しても見た目は無効表示のまま (スタイル同一・
     // alpha 0.35)。ただし hover 状態は保持される。
@@ -2372,8 +2386,7 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
     expect(restartRow.node.cursor).toBe('pointer')
     expect(yamlRow.text?.style).not.toBe(yamlBase)
     expect(yamlRow.node.alpha).toBe(1)
-    expect(titleRow.text?.style).toBe(titleBase)
-    expect(titleRow.node.alpha).toBe(1.0)
+    expect(replayRow.text?.style).toBe(replayBase)
     expect(replayRow.node.alpha).toBe(0.85)
     // 反転後の pointerout は現状態どおり base + 静止時 alpha へ戻る。
     restartRow.node.emit('pointerout', stubPointerEvent)
@@ -2384,13 +2397,13 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
     expect(yamlRow.node.alpha).toBe(0.85)
   })
 
-  it('N226-R-09: setKifuActions の後付けは追加の applyLayout なしで全行を n=4 中心へ置き、棋譜行は判定・アンカー・猶予状態を共有する', () => {
-    // 猶予中に後付け: n=2 中心 → n=4 中心、棋譜行は 0.35 / 'default'。
+  it('N226-R-09: setKifuActions の後付けは追加の applyLayout なしで全行を n=3 中心へ置き、棋譜行は判定・アンカー・猶予状態を共有する', () => {
+    // 猶予中に後付け: n=1 中心 → n=3 中心、棋譜行は 0.35 / 'default'。
     const s = build226()
-    expect(allRows(s).map(r => r.node.y)).toEqual([207, 267])
+    expect(allRows(s).map(r => r.node.y)).toEqual([267])
     s.setKifuActions({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
     const rows = allRows(s)
-    expect(rows.map(r => r.node.y)).toEqual([87, 147, 207, 267])
+    expect(rows.map(r => r.node.y)).toEqual([147, 207, 267])
     const kifuRows = rows.filter(r => r.isKifu)
     for (const row of kifuRows) {
       expect(row.node.hitArea).toEqual(new Rectangle(-520, -30, 520, 60))
@@ -2406,14 +2419,14 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
       expect(row.node.alpha).toBe(0.85)
       expect(row.node.cursor).toBe('pointer')
     }
-    // 反転後に後付けした行は最初から 0.85 / 'pointer' で n=4 中心。
+    // 反転後に後付けした行は最初から 0.85 / 'pointer' で n=3 中心。
     t = 0
     const late = build226()
     t = RESULT_INPUT_GRACE_MS
     late.update()
     late.setKifuActions({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
     const lateRows = allRows(late)
-    expect(lateRows.map(r => r.node.y)).toEqual([87, 147, 207, 267])
+    expect(lateRows.map(r => r.node.y)).toEqual([147, 207, 267])
     for (const row of lateRows.filter(r => r.isKifu)) {
       expect(row.node.alpha).toBe(0.85)
       expect(row.node.cursor).toBe('pointer')
@@ -2423,5 +2436,112 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
   it('N226-R-10: RESULT_DISABLED_TEXT_ALPHA = 0.35 と KIFU_ROW_ALPHA = 0.85 が export されている', () => {
     expect(RESULT_DISABLED_TEXT_ALPHA).toBe(0.35)
     expect(KIFU_ROW_ALPHA).toBe(0.85)
+  })
+})
+
+// ----------------------------------------------------------------------
+// Issue #235: 「タイトルへ」は戻りナビゲーション級として左上へ
+// ----------------------------------------------------------------------
+
+describe('ResultScene の左上「タイトルへ」(Issue #235)', () => {
+  let t = 0
+  const scenes: ResultScene[] = []
+  const stubPointerEvent = {} as FederatedPointerEvent
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  function build235(
+    opts: {
+      onKifuYaml?: () => void
+      onReplay?: () => void
+      soundManager?: SoundManager
+    } = {}
+  ): {
+    s: ResultScene
+    onRestart: ReturnType<typeof vi.fn>
+    onTitle: ReturnType<typeof vi.fn>
+  } {
+    const onRestart = vi.fn()
+    const onTitle = vi.fn()
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart,
+      onTitle,
+      now: () => t,
+      onKifuYaml: opts.onKifuYaml,
+      onReplay: opts.onReplay,
+      soundManager: opts.soundManager,
+    })
+    scenes.push(s)
+    return { s, onRestart, onTitle }
+  }
+
+  function titleLabel(s: ResultScene): Text {
+    const label = s.titleBackButton.children.find(c => c instanceof Text)
+    if (!label) throw new Error('タイトルへ のラベル Text が見つからない')
+    return label as Text
+  }
+
+  function rowKinds(s: ResultScene): string[] {
+    return (
+      s as unknown as { rows: { kind: string }[] }
+    ).rows.map(r => r.kind)
+  }
+
+  it('R235-RS-01: 右下スタックは [retry, yaml, replay] の順で、「タイトルへ」行はスタックに含まれない', () => {
+    const { s } = build235({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
+    expect(rowKinds(s)).toEqual(['retry', 'yaml', 'replay'])
+    // タイトルへは行ではなく、シーンの titleBackButton として存在する。
+    expect(s.titleBackButton).toBeDefined()
+    expect(s.children).toContain(s.titleBackButton)
+  })
+
+  it('R235-RS-02: titleBackButton は backNavPosition (左上) に置かれ、BackButton 級 (20px・判定 190×46) でラベルは「タイトルへ」', () => {
+    const { s } = build235()
+    // landscape (800×650): 左上隅から 8px。
+    expect(backNavPosition(800, 650)).toEqual({ x: -392, y: -317 })
+    expect(s.titleBackButton.x).toBe(backNavPosition(800, 650).x)
+    expect(s.titleBackButton.y).toBe(backNavPosition(800, 650).y)
+    expect(s.titleBackButton.label).toBe('タイトルへ')
+    const label = titleLabel(s)
+    // BackButton 級 = 20px (右下スタックの OPERABLE 50px ではない)。
+    expect(label.style.fontSize).toBe(20)
+    expect(label.style.fontSize).not.toBe(OPERABLE_FONT_SIZE_PX)
+    // 判定は「タイトルへ」用 (幅 190 = TITLE_HIT_WIDTH_PX、高さ 46)。
+    expect(label.hitArea).toEqual(new Rectangle(0, -23, 190, 46))
+    // portrait (420×740) でも左上へ追随する。
+    s.applyLayout('portrait')
+    expect(backNavPosition(420, 740)).toEqual({ x: -202, y: -362 })
+    expect(s.titleBackButton.x).toBe(backNavPosition(420, 740).x)
+    expect(s.titleBackButton.y).toBe(backNavPosition(420, 740).y)
+  })
+
+  it('R235-RS-03: 猶予中はタップしても発火せず alpha 0.35・無効のまま、update() の反転で alpha 1・有効になりタップで onTitle + ui-select が発火する', () => {
+    t = 0
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    const { s, onTitle } = build235({ soundManager })
+    // 猶予中 (999ms): 無効・減光、タップは落ちる。
+    t = RESULT_INPUT_GRACE_MS - 1
+    expect(s.titleBackButton.isEnabled).toBe(false)
+    expect(s.titleBackButton.alpha).toBe(RESULT_DISABLED_TEXT_ALPHA)
+    expect(titleLabel(s).cursor).toBe('default')
+    titleLabel(s).emit('pointertap', stubPointerEvent)
+    expect(onTitle).not.toHaveBeenCalled()
+    expect(playSfx).not.toHaveBeenCalled()
+    // 反転: alpha は通常表示 (アクション行と同じ 1.0) へ戻り有効化する。
+    t = RESULT_INPUT_GRACE_MS
+    s.update()
+    expect(s.titleBackButton.isEnabled).toBe(true)
+    expect(s.titleBackButton.alpha).toBe(1)
+    expect(titleLabel(s).cursor).toBe('pointer')
+    titleLabel(s).emit('pointertap', stubPointerEvent)
+    expect(onTitle).toHaveBeenCalledTimes(1)
+    expect(playSfx).toHaveBeenCalledWith('ui-select')
   })
 })

@@ -48,11 +48,9 @@ const OUTPUT_NAMES = [
   'menu-setup-ja-start.png',
   'menu-setup-en-start.png',
   'menu-result-ja-retry.png',
-  'menu-result-ja-title.png',
   'menu-result-ja-kifu.png',
   'menu-result-ja-replay.png',
   'menu-result-en-retry.png',
-  'menu-result-en-title.png',
   'menu-result-en-kifu.png',
   'menu-result-en-replay.png',
 ]
@@ -62,7 +60,11 @@ function sha256Hex(bytes: Uint8Array): string {
 }
 
 describe.skipIf(!regen)('タイトルアセット再生成の決定性 (Issue #208)', () => {
-  it('T208-G01: 再生成した全出力 29 点 (ロゴ 1 点 / メニュー 10 点 / 見出し 8 点 / はじめる 2 点 / リザルト行 8 点) がコミット済みアセットとバイト一致する', () => {
+  it('T208-G01: 再生成した全出力 27 点 (ロゴ 1 点 / メニュー 10 点 / 見出し 8 点 / はじめる 2 点 / リザルト行 6 点) がコミット済みアセットとバイト一致する', () => {
+    // Issue #235: 「タイトルへ」のリザルト行画像は廃止 (左上 BackButton 化)。
+    expect(OUTPUT_NAMES).toHaveLength(27)
+    expect(OUTPUT_NAMES).not.toContain('menu-result-ja-title.png')
+    expect(OUTPUT_NAMES).not.toContain('menu-result-en-title.png')
     // 設定済みなのに PIL が無い場合は skip ではなく fail。
     expect(() =>
       execFileSync('python3', ['-c', 'import PIL'], { encoding: 'utf8' })

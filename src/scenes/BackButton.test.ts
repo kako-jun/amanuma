@@ -14,7 +14,11 @@ import {
   LABEL_WIDTH_PX,
   LABEL_WIDTH_PX_BY_LANGUAGE,
   LABEL_X,
+  TITLE_BACK_BUTTON_OPTIONS,
+  TITLE_HIT_WIDTH_PX,
+  TITLE_LABEL_WIDTH_PX_BY_LANGUAGE,
   labelWidthPx,
+  type BackButtonOptions,
 } from './BackButton'
 import { BACK_BUTTON_HIT_WIDTH_PX, BACK_BUTTON_ROW_HEIGHT_PX } from './layout'
 import { UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
@@ -343,5 +347,125 @@ describe('BackButton のローカライズ (Issue #203)', () => {
     expect(() => setLanguage('en')).not.toThrow()
     expect(assignments).toBe(afterDestroy)
     expect(current).toBe('もどる')
+  })
+})
+
+describe('BackButton の汎用化 (Issue #235)', () => {
+  const buttons: BackButton[] = []
+
+  beforeEach(() => {
+    localStorage.clear()
+    setLanguage('ja')
+  })
+
+  afterEach(() => {
+    for (const b of buttons.splice(0)) {
+      if (!b.destroyed) b.destroy()
+    }
+    localStorage.clear()
+    setLanguage('ja')
+  })
+
+  function makeButton(
+    options?: BackButtonOptions
+  ): { button: BackButton; onTap: ReturnType<typeof vi.fn> } {
+    const onTap = vi.fn()
+    const button = new BackButton(onTap, options)
+    buttons.push(button)
+    return { button, onTap }
+  }
+
+  function labelOf(button: BackButton): Text {
+    const label = button.children.find(c => c instanceof Text)
+    if (!label) throw new Error('label Text not found')
+    return label as Text
+  }
+
+  function underlineOf(button: BackButton): Graphics {
+    const g = button.children.find(c => c instanceof Graphics)
+    if (!g) throw new Error('underline Graphics not found')
+    return g as Graphics
+  }
+
+  function underlineWidth(button: BackButton): number {
+    const b = underlineOf(button).getLocalBounds()
+    return b.maxX - b.minX - 1
+  }
+
+  it('BB235-T01: TITLE_BACK_BUTTON_OPTIONS は { ラベル幅 {ja:100, en:166}, 判定幅 190 } で labelKey は持たない (呼び出し側が差す)', () => {
+    expect(TITLE_LABEL_WIDTH_PX_BY_LANGUAGE).toEqual({ ja: 100, en: 166 })
+    expect(TITLE_HIT_WIDTH_PX).toBe(190)
+    expect(TITLE_BACK_BUTTON_OPTIONS).toEqual({
+      labelWidthPxByLanguage: { ja: 100, en: 166 },
+      hitWidthPx: 190,
+    })
+    expect(TITLE_BACK_BUTTON_OPTIONS.labelKey).toBeUndefined()
+  })
+
+  it('BB235-T02: TITLE プリセット + labelKey では「タイトルへ」になり、判定は 190×46、下線幅は ja 100 / en 166 で言語変更に追随する', () => {
+    const { button } = makeButton({
+      ...TITLE_BACK_BUTTON_OPTIONS,
+      labelKey: 'resultToTitle',
+    })
+    const label = labelOf(button)
+    expect(button.label).toBe('タイトルへ')
+    expect(label.text).toBe('タイトルへ')
+    const hit = label.hitArea as Rectangle | null
+    expect(hit?.width).toBe(TITLE_HIT_WIDTH_PX)
+    expect(hit?.height).toBe(BACK_BUTTON_ROW_HEIGHT_PX)
+    expect(underlineWidth(button)).toBeCloseTo(100, 5)
+
+    setLanguage('en')
+    expect(button.label).toBe('BACK TO TITLE')
+    expect(underlineWidth(button)).toBeCloseTo(166, 5)
+  })
+
+  it('BB235-T03: setEnabled(false) は pointertap と hover を止めカーソルを default にし、setEnabled(true) で全て戻る', () => {
+    const { button, onTap } = makeButton()
+    const label = labelOf(button)
+    const underline = underlineOf(button)
+    expect(button.isEnabled).toBe(true)
+
+    button.setEnabled(false)
+    expect(button.isEnabled).toBe(false)
+    expect(label.cursor).toBe('default')
+    label.emit('pointertap', {} as FederatedPointerEvent)
+    expect(onTap).not.toHaveBeenCalled()
+    label.emit('pointerover', {} as FederatedPointerEvent)
+    expect(underline.alpha).toBe(0)
+
+    button.setEnabled(true)
+    expect(button.isEnabled).toBe(true)
+    expect(label.cursor).toBe('pointer')
+    label.emit('pointertap', {} as FederatedPointerEvent)
+    expect(onTap).toHaveBeenCalledTimes(1)
+  })
+
+  it('BB235-T04: 無効化は hover 表示を静止表示へ戻し、乗ったまま有効化すると hover 表示が即座に反映される', () => {
+    const { button } = makeButton()
+    const label = labelOf(button)
+    const underline = underlineOf(button)
+    label.emit('pointerover', {} as FederatedPointerEvent)
+    expect(underline.alpha).toBeCloseTo(0.85)
+    // hover 中に無効化すると下線は消える。
+    button.setEnabled(false)
+    expect(underline.alpha).toBe(0)
+    // ポインタが乗ったまま有効化すると hover 表示が即座に戻る。
+    button.setEnabled(true)
+    expect(underline.alpha).toBeCloseTo(0.85)
+    label.emit('pointerout', {} as FederatedPointerEvent)
+    expect(underline.alpha).toBe(0)
+  })
+
+  it('BB235-T05: オプション無しの既定は従来通り「もどる」・判定幅 110・下線幅 60 で、有効が初期値', () => {
+    const { button, onTap } = makeButton()
+    const label = labelOf(button)
+    expect(button.label).toBe('もどる')
+    expect(button.isEnabled).toBe(true)
+    const hit = label.hitArea as Rectangle | null
+    expect(hit?.width).toBe(BACK_BUTTON_HIT_WIDTH_PX)
+    expect(underlineWidth(button)).toBeCloseTo(LABEL_WIDTH_PX, 5)
+    label.emit('pointertap', {} as FederatedPointerEvent)
+    expect(onTap).toHaveBeenCalledTimes(1)
   })
 })
