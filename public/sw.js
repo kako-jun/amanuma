@@ -1,5 +1,7 @@
-// Build date is stamped into CACHE_NAME at build time (in the output, not this source file)
-const CACHE_NAME = 'amanuma-__BUILD_DATE__'
+// Build stamp (JST, to the second; unique per deploy) is stamped into
+// CACHE_NAME at build time (in the output, not this source file).
+// Issue #269: a date-only name let same-day redeploys share one cache.
+const CACHE_NAME = 'amanuma-__BUILD_STAMP__'
 
 const PRECACHE_URLS = ['/', '/manifest.webmanifest']
 

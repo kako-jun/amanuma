@@ -634,12 +634,20 @@ function createFeatherTexture(): Texture | null {
  */
 export async function loadPlates(): Promise<void> {
   const loadOrNull = async (url: string): Promise<Texture | null> => {
-    try {
-      return await Assets.load<Texture>(url)
-    } catch {
-      // プレートは装飾。この 1 点だけ null に落とす。
-      return null
+    // Issue #269: 一過性のアセット取得失敗 (デプロイ直後のキャッシュ
+    // 混在でハッシュ付きアセットが 404 になる等) でプレートが無言で
+    // 消えないよう、失敗時は 1 回だけリトライし、それでも失敗したら
+    // 対象 URL を console.warn に残す (無言の null 化はしない)。
+    // null 許容の契約自体は維持する: 最終失敗時はこの 1 点だけ null。
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await Assets.load<Texture>(url)
+      } catch {
+        // リトライへ進む (最終試行の失敗はループ後に warn する)。
+      }
     }
+    console.warn(`[plates] failed to load texture after retry: ${url}`)
+    return null
   }
   const [beaker, env, caustics, gameRoom, gameRoomWide] = await Promise.all([
     loadOrNull(beakerUrl),

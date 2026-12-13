@@ -110,6 +110,93 @@ describe('plates', () => {
 })
 
 /**
+ * loadOrNull のリトライ + 警告 (Issue #269)。
+ *
+ * 今回のデグレでは、一過性の取得失敗でプレートが無言で null 化し、
+ * ビーカーが表示から消えても原因がどこにも残らなかった。失敗時
+ * 1 回リトライすることと、最終失敗時に URL 入りの console.warn を
+ * ちょうど 1 回残すことを、loadPlates 経由で固定する。
+ */
+describe('loadOrNull のリトライと警告 (Issue #269)', () => {
+  /**
+   * plates を読み直し、beaker の Assets.load 挙動だけを差し替える。
+   * beaker 以外のアセットは常時失敗させる (getter の帰属には影響しない)。
+   * beaker への呼び出し回数と、最初に渡された URL を返す。
+   */
+  async function loadWithBeakerBehaviour(
+    beakerLoad: (attempt: number) => Promise<unknown>
+  ) {
+    vi.resetModules()
+    const pixi = await import('pixi.js')
+    const loadMock = pixi.Assets.load as unknown as ReturnType<typeof vi.fn>
+    let beakerAttempts = 0
+    let beakerUrl: string | null = null
+    loadMock.mockImplementation((url: string) => {
+      const u = String(url)
+      if (u.includes('beaker')) {
+        beakerAttempts += 1
+        beakerUrl ??= u
+        return beakerLoad(beakerAttempts)
+      }
+      return Promise.reject(new Error('load failed'))
+    })
+    const fresh = await import('./plates')
+    await expect(fresh.loadPlates()).resolves.toBeUndefined()
+    return {
+      fresh,
+      attempts: () => beakerAttempts,
+      beakerUrl: () => beakerUrl,
+    }
+  }
+
+  it('T269-B1: 1 回失敗 → リトライ成功ではテクスチャが返り、beaker について warn は呼ばれない', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const beakerTex = { source: { wrapMode: '' } }
+      const loaded = await loadWithBeakerBehaviour(attempt =>
+        attempt === 1
+          ? Promise.reject(new Error('transient 404'))
+          : Promise.resolve(beakerTex)
+      )
+      // ちょうど 2 回試行され、2 回目の成功がそのまま生きる。
+      expect(loaded.attempts()).toBe(2)
+      expect(loaded.fresh.getBeakerTexture()).toBe(beakerTex)
+      // 成功したアセットについては最終失敗の warn を残さない。
+      const beakerWarns = warnSpy.mock.calls.filter(call =>
+        String(call[0]).includes('beaker')
+      )
+      expect(beakerWarns).toHaveLength(0)
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('T269-B2: 2 回失敗では null が返り、URL を含む console.warn がちょうど 1 回呼ばれる', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const loaded = await loadWithBeakerBehaviour(() =>
+        Promise.reject(new Error('persistent 404'))
+      )
+      // 初回 + リトライ 1 回の計 2 回で打ち切り、それ以上は試行しない。
+      expect(loaded.attempts()).toBe(2)
+      expect(loaded.fresh.getBeakerTexture()).toBeNull()
+      // 最終失敗の warn は beaker についてちょうど 1 回で、実際に
+      // Assets.load へ渡された URL をそのまま含む。
+      const beakerWarns = warnSpy.mock.calls.filter(call =>
+        String(call[0]).includes('beaker')
+      )
+      expect(beakerWarns).toHaveLength(1)
+      expect(beakerWarns[0][0]).toBe(
+        `[plates] failed to load texture after retry: ${loaded.beakerUrl()}`
+      )
+      expect(String(beakerWarns[0][0])).toContain(loaded.beakerUrl())
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+})
+
+/**
  * 水域の透け (Issue #77) のテスト。テスト設計の観点番号 (#1〜#38) と
  * 対応付けてある。
  *
