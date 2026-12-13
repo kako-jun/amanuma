@@ -125,7 +125,7 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     expect(display.renderMode).toBe('fallback')
     expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 0')
     expect(display.getScoreString()).toBe('000000')
-    expect(display.getTimeString()).toBe('00:00')
+    expect(display.getTimeString()).toBe('0:00.000')
     expect(display.getDeltaString()).toBeNull()
     // スコア表示は盤面の子として載る (盤面ローカル座標で右上を保つため)。
     expect(scene.board.children).toContain(display)
@@ -312,23 +312,23 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     expect(display.getElapsedMs()).toBe(0)
 
     scene.update(ticker(61_000))
-    expect(display.getTimeString()).toBe('01:01')
+    expect(display.getTimeString()).toBe('1:01.000')
 
     // ポーズ中は進まない (盤面の物理と同じ規則)。
     scene.board.togglePause()
     scene.update(ticker(10_000))
-    expect(display.getTimeString()).toBe('01:01')
+    expect(display.getTimeString()).toBe('1:01.000')
     scene.board.togglePause()
 
     scene.update(ticker(1000))
-    expect(display.getTimeString()).toBe('01:02')
+    expect(display.getTimeString()).toBe('1:02.000')
 
     // 再初期化 (R リスタート・復元起動と同じ経路) で 0 に戻る。
     const reinited = freshState()
     reinited.mode = 'scoreAttack'
     scene.initWithState(reinited)
     expect(display.getElapsedMs()).toBe(0)
-    expect(display.getTimeString()).toBe('00:00')
+    expect(display.getTimeString()).toBe('0:00.000')
   })
 
   it('QA83-33: 連鎖継続中に initWithState で別 state へ差し替えても、旧連鎖の継続が新 state を gameover にしたりスポーンしたりしない', async () => {
@@ -471,12 +471,12 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     state.mode = 'scoreAttack' // Issue #148 (NIX-04): 内部時計の固定のため明示。
     scene.initWithState(state)
     scene.update(ticker(30_000))
-    expect(display.getTimeString()).toBe('00:30')
+    expect(display.getTimeString()).toBe('0:30.000')
     expect(display.getElapsedMs()).toBe(30_000)
 
     state.status = 'gameover'
     scene.update(ticker(30_000))
-    expect(display.getTimeString()).toBe('00:30')
+    expect(display.getTimeString()).toBe('0:30.000')
     expect(display.getElapsedMs()).toBe(30_000)
 
     // cleared でも同じく凍結する。
@@ -484,11 +484,11 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     clearedState.mode = 'scoreAttack'
     scene.initWithState(clearedState)
     scene.update(ticker(30_000))
-    expect(display.getTimeString()).toBe('00:30')
+    expect(display.getTimeString()).toBe('0:30.000')
 
     clearedState.status = 'cleared'
     scene.update(ticker(30_000))
-    expect(display.getTimeString()).toBe('00:30')
+    expect(display.getTimeString()).toBe('0:30.000')
     expect(display.getElapsedMs()).toBe(30_000)
   })
 
@@ -501,14 +501,14 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     scene.initWithState(first)
     scene.update(ticker(61_000)) // 先に時計を進めておく。
     const display = scoreDisplayOf(scene)
-    expect(display.getTimeString()).toBe('01:01')
+    expect(display.getTimeString()).toBe('1:01.000')
 
     const restored = freshState()
     restored.mode = 'scoreAttack'
     restored.score = 500
     scene.initWithState(restored)
 
-    expect(display.getTimeString()).toBe('00:00')
+    expect(display.getTimeString()).toBe('0:00.000')
     expect(display.getElapsedMs()).toBe(0)
     expect(display.getScoreString()).toBe('000500')
     expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 500')
@@ -937,8 +937,8 @@ describe('GameScene のモード別 HUD とリスタート (TD108, Issue #108)',
    * 移した。Issue #148 で表示器は常時 `full` に統一され、タイム
    * アタックでもスコア行を持つ。時刻はタイムアタックでは
    * `state.elapsedMs` 駆動、スコアアタックでは表示器の内部時計。
-   * ゲーム中 HUD の時刻整形は表示器の `MM:SS` (ミリ秒の精度は
-   * ResultScene の `TIME: M:SS.mmm` 表示が担う)。
+   * ゲーム中 HUD の時刻整形は表示器の `M:SS.mmm` (Issue #236 で
+   * ResultScene の `TIME` 表示と同一形式へ統一)。
    */
   function fallbackRowsOf(s: GameScene): {
     score: Text | null
@@ -966,8 +966,8 @@ describe('GameScene のモード別 HUD とリスタート (TD108, Issue #108)',
     // 両方を持つ (旧仕様の time モード = スコア行なし、は廃止)。
     expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 250')
     expect(display.getScoreString()).toBe('000250')
-    expect(fallbackRowsOf(scene).time?.text).toBe('00:00')
-    expect(display.getTimeString()).toBe('00:00')
+    expect(fallbackRowsOf(scene).time?.text).toBe('0:00.000')
+    expect(display.getTimeString()).toBe('0:00.000')
 
     const sa = freshState()
     sa.mode = 'scoreAttack'
@@ -1000,7 +1000,7 @@ describe('GameScene のモード別 HUD とリスタート (TD108, Issue #108)',
     expect(scene.getState()?.elapsedMs).toBe(1500)
     expect(display.getElapsedMs()).toBe(1500)
     expect(display.getElapsedMs()).toBe(scene.getState()?.elapsedMs)
-    expect(display.getTimeString()).toBe('00:01')
+    expect(display.getTimeString()).toBe('0:01.500')
     // スコア行は現在のスコアを出す。
     expect(display.getScoreString()).toBe('000250')
     expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 250')
@@ -1017,11 +1017,11 @@ describe('GameScene のモード別 HUD とリスタート (TD108, Issue #108)',
     scene.initWithState(restored)
 
     // update() を一切呼ばなくても、initWithState の reset → refresh
-    // 同期で表示器は保存時点の経過時間 (65 秒 = 01:05) とスコアを
+    // 同期で表示器は保存時点の経過時間 (65 秒 = 1:05.000) とスコアを
     // 出している。
     expect(scoreDisplayOf(scene).getElapsedMs()).toBe(65_000)
-    expect(scoreDisplayOf(scene).getTimeString()).toBe('01:05')
-    expect(fallbackRowsOf(scene).time?.text).toBe('01:05')
+    expect(scoreDisplayOf(scene).getTimeString()).toBe('1:05.000')
+    expect(fallbackRowsOf(scene).time?.text).toBe('1:05.000')
     expect(scoreDisplayOf(scene).getScoreString()).toBe('000500')
     expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 500')
   })
@@ -2032,17 +2032,17 @@ describe('GameScene の手数表示 (Issue #176)', () => {
     const display = scoreDisplayOf(scene)
 
     scene.update(ticker(16)) // バックストップの追従 tick。
-    expect(display.getMovesString()).toBe('0/10')
+    expect(display.getMovesString()).toBe('00/10')
 
     const first = state.fallingBlock
     scene.board.tryHardDrop()
     // 追加の tick なしで即時に進む。
-    expect(display.getMovesString()).toBe('1/10')
+    expect(display.getMovesString()).toBe('01/10')
 
     await waitSpawn(state, first)
     state.fallingBlock!.row = 8.99
     scene.board.tryHardDrop()
-    expect(display.getMovesString()).toBe('2/10')
+    expect(display.getMovesString()).toBe('02/10')
   })
 
   it('M176-GS-05: 上限の無い問題目標 (make777 / clearTargets) では plain 表示のまま', async () => {

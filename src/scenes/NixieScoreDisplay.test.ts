@@ -4,7 +4,7 @@
  * jsdom 環境ではアートワーク (テクスチャ) が読み込まれないため、
  * コンポーネントは plain text フォールバックで構築される。ここでは
  * その前提で:
- * - フォールバック判定と初期表示 (SCORE: 0 / 00:00 / 差分なし)。
+ * - フォールバック判定と初期表示 (SCORE: 0 / 0:00.000 / 差分なし)。
  * - setScore の追従と再描画 (同値では fallback text を書き換えない)。
  * - notifyGain → 差分の出現、窓内の合算、窓切れでの消滅。
  * - 経過時間は running の間だけ進み、reset で 0 に戻る。
@@ -131,13 +131,13 @@ describe('NixieScoreDisplay (Issue #109)', () => {
     vi.restoreAllMocks()
   })
 
-  it('NXD-01: テクスチャ未読み込みでは fallback で、初期表示は SCORE: 0 / 00:00 / 差分なし', () => {
+  it('NXD-01: テクスチャ未読み込みでは fallback で、初期表示は SCORE: 0 / 0:00.000 / 差分なし', () => {
     display = new NixieScoreDisplay({ mode: 'full', scale: 1 })
     expect(display.renderMode).toBe('fallback')
     expect(internals(display).fallbackScore?.text).toBe('SCORE: 0')
-    expect(internals(display).fallbackTime?.text).toBe('00:00')
+    expect(internals(display).fallbackTime?.text).toBe('0:00.000')
     expect(display.getScoreString()).toBe('000000')
-    expect(display.getTimeString()).toBe('00:00')
+    expect(display.getTimeString()).toBe('0:00.000')
     expect(display.getDeltaString()).toBeNull()
     // ユニット寸法は純粋関数の結果と一致する。
     expect(display.unitWidth).toBeGreaterThan(0)
@@ -197,13 +197,13 @@ describe('NixieScoreDisplay (Issue #109)', () => {
     display = new NixieScoreDisplay({ mode: 'full' })
     display.update(30_000, false)
     expect(display.getElapsedMs()).toBe(0)
-    expect(display.getTimeString()).toBe('00:00')
+    expect(display.getTimeString()).toBe('0:00.000')
 
     display.update(30_000, true)
     display.update(31_000, true)
     expect(display.getElapsedMs()).toBe(61_000)
-    expect(display.getTimeString()).toBe('01:01')
-    expect(internals(display).fallbackTime?.text).toBe('01:01')
+    expect(display.getTimeString()).toBe('1:01.000')
+    expect(internals(display).fallbackTime?.text).toBe('1:01.000')
   })
 
   it('NXD-06: reset で経過時間と差分が初期化され、スコアも出し直せる', () => {
@@ -220,7 +220,7 @@ describe('NixieScoreDisplay (Issue #109)', () => {
     expect(setSpy.mock.calls[0][0]).toBe('SCORE: 500')
 
     expect(display.getElapsedMs()).toBe(0)
-    expect(display.getTimeString()).toBe('00:00')
+    expect(display.getTimeString()).toBe('0:00.000')
     expect(display.getDeltaString()).toBeNull()
 
     // reset で出し直し済みなので、同値の setScore では再代入しない。
@@ -239,7 +239,7 @@ describe('NixieScoreDisplay (Issue #109)', () => {
     expect(internals(timeOnly).fallbackDelta).toBeNull()
     expect(internals(timeOnly).fallbackTime).not.toBeNull()
     timeOnly.update(65_000, true)
-    expect(timeOnly.getTimeString()).toBe('01:05')
+    expect(timeOnly.getTimeString()).toBe('1:05.000')
     timeOnly.destroy({ children: true })
   })
 
@@ -249,7 +249,7 @@ describe('NixieScoreDisplay (Issue #109)', () => {
     expect(() => display!.update(Number.NaN, true)).not.toThrow()
     expect(() => display!.update(-100, true)).not.toThrow()
     expect(display.getElapsedMs()).toBe(0)
-    expect(display.getTimeString()).toBe('00:00')
+    expect(display.getTimeString()).toBe('0:00.000')
     // 差分の内部時計も進んでいないため、差分はまだ窓の内側にある。
     expect(display.getDeltaString()).toBe('+80')
     // その後の正常な update では正味の分だけ進む。
@@ -265,21 +265,23 @@ describe('NixieScoreDisplay (Issue #109)', () => {
 
     display.setElapsedMs(65_000)
     expect(display.getElapsedMs()).toBe(65_000)
-    expect(display.getTimeString()).toBe('01:05')
+    expect(display.getTimeString()).toBe('1:05.000')
     expect(setSpy).toHaveBeenCalledTimes(1)
-    expect(setSpy.mock.calls[0][0]).toBe('01:05')
+    expect(setSpy.mock.calls[0][0]).toBe('1:05.000')
 
-    // 同じ秒の範囲内 (01:05 のまま) では値は更新されるが再描画しない。
-    display.setElapsedMs(65_500)
-    expect(display.getElapsedMs()).toBe(65_500)
-    expect(display.getTimeString()).toBe('01:05')
+    // 小数 ms は整形で切り捨てられ表示文字列が不変 (1:05.000 のまま)
+    // なら、値は更新されるが再描画しない (Issue #236 で再描画の
+    // 単位は秒からミリ秒精度の文字列へ細かくなった)。
+    display.setElapsedMs(65_000.5)
+    expect(display.getElapsedMs()).toBe(65_000.5)
+    expect(display.getTimeString()).toBe('1:05.000')
     expect(setSpy).toHaveBeenCalledTimes(1)
 
     display.setElapsedMs(66_000)
     expect(display.getElapsedMs()).toBe(66_000)
-    expect(display.getTimeString()).toBe('01:06')
+    expect(display.getTimeString()).toBe('1:06.000')
     expect(setSpy).toHaveBeenCalledTimes(2)
-    expect(setSpy.mock.calls[1][0]).toBe('01:06')
+    expect(setSpy.mock.calls[1][0]).toBe('1:06.000')
   })
 
   it('NXD-23: setElapsedMs は非有限・負の値を 0 にクランプする', () => {
@@ -289,18 +291,18 @@ describe('NixieScoreDisplay (Issue #109)', () => {
 
     display.setElapsedMs(-100)
     expect(display.getElapsedMs()).toBe(0)
-    expect(display.getTimeString()).toBe('00:00')
-    expect(internals(display).fallbackTime?.text).toBe('00:00')
+    expect(display.getTimeString()).toBe('0:00.000')
+    expect(internals(display).fallbackTime?.text).toBe('0:00.000')
 
     display.setElapsedMs(65_000)
     display.setElapsedMs(Number.NaN)
     expect(display.getElapsedMs()).toBe(0)
-    expect(display.getTimeString()).toBe('00:00')
+    expect(display.getTimeString()).toBe('0:00.000')
 
     display.setElapsedMs(65_000)
     display.setElapsedMs(Number.POSITIVE_INFINITY)
     expect(display.getElapsedMs()).toBe(0)
-    expect(display.getTimeString()).toBe('00:00')
+    expect(display.getTimeString()).toBe('0:00.000')
   })
 
   it('NXD-24: setElapsedMs は同値 (表示文字列が不変) では再描画しない', () => {
@@ -308,7 +310,7 @@ describe('NixieScoreDisplay (Issue #109)', () => {
     const text = internals(display).fallbackTime!
     const setSpy = vi.spyOn(text, 'text', 'set')
 
-    // 初期表示 (00:00) と同値では書き換えない。
+    // 初期表示 (0:00.000) と同値では書き換えない。
     display.setElapsedMs(0)
     expect(setSpy).not.toHaveBeenCalled()
 
@@ -317,6 +319,16 @@ describe('NixieScoreDisplay (Issue #109)', () => {
     display.setElapsedMs(65_000)
     expect(setSpy).toHaveBeenCalledTimes(1)
     expect(display.getElapsedMs()).toBe(65_000)
+  })
+
+  it('NXD-37: 差分は 0 埋めせず、上限 100 の手数は 007/100 になる (Issue #236)', () => {
+    display = new NixieScoreDisplay({ mode: 'full' })
+    display.notifyGain(180)
+    expect(display.getDeltaString()).toBe('+180')
+    expect(internals(display).fallbackDelta?.text).toBe('+180')
+    display.setMoves(7, 100)
+    expect(display.getMovesString()).toBe('007/100')
+    expect(internals(display).fallbackMoves?.text).toBe('007/100')
   })
 
   it('NXD-10: 数字テクスチャが 1 点 (添字 5) だけ欠けると fallback になり、文言が追従する', () => {
@@ -393,14 +405,15 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     expect(noColon.renderMode).toBe('artwork')
     withColon.update(61_000, true)
     noColon.update(61_000, true)
-    expect(noColon.getTimeString()).toBe('01:01')
+    expect(noColon.getTimeString()).toBe('1:01.000')
     const tWith = artworkInternals(withColon).timeRow!.container
       .children as Sprite[]
     const tWithout = artworkInternals(noColon).timeRow!.container
       .children as Sprite[]
-    expect(tWith[2].visible).toBe(true)
-    expect(tWithout[2].visible).toBe(false)
-    expect(tWithout[3].x).toBe(tWith[3].x)
+    // '1:01.000' の colon は添字 1 (Issue #236 で分が 0 埋めされなくなった)。
+    expect(tWith[1].visible).toBe(true)
+    expect(tWithout[1].visible).toBe(false)
+    expect(tWithout[2].x).toBe(tWith[2].x)
     expect(artworkInternals(noColon).timeRow!.width).toBe(
       artworkInternals(withColon).timeRow!.width
     )
@@ -459,7 +472,7 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     const { layout, scoreRow } = artworkInternals(display)
     expect(scoreRow!.width).toBeCloseTo(nixieRowWidthPx(7, 40), 10)
     // 右寄せのままユニット内に収まる (コンテナ x >= 0)。ユニット幅は
-    // 下行の最長形 (差分 + H:MM:SS) で決まるため、7 桁のスコア行
+    // 下行の予算形 (差分 + 時間 7 グリフ予算) で決まるため、7 桁のスコア行
     // (205.87px) より広く、以前の幅前提では左へあふれていた分が解消した。
     // ユニット自体はスコアの桁では伸びない。
     expect(scoreRow!.container.x).toBeCloseTo(
@@ -470,15 +483,15 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     expect(display.unitWidth).toBe(unitWidthBefore)
   })
 
-  it('NXD-15: full (scale 1) で差分 (+9999) と 59:59 が下行で重ならない', () => {
+  it('NXD-15: full (scale 1) で差分 (+9999) と 59:59.000 が下行で重ならない', () => {
     const display = make({
       mode: 'full',
       scale: 1,
       textures: artworkTextures(),
     })
-    display.update(3_599_000, true) // 経過時間を 59:59 まで進める。
+    display.update(3_599_000, true) // 経過時間を 59:59.000 まで進める。
     display.notifyGain(9999)
-    expect(display.getTimeString()).toBe('59:59')
+    expect(display.getTimeString()).toBe('59:59.000')
     expect(display.getDeltaString()).toBe('+9999')
     const { deltaRow, timeRow } = artworkInternals(display)
     const deltaRight = deltaRow!.container.x + deltaRow!.width
@@ -486,23 +499,28 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     expect(deltaRight).toBeLessThanOrEqual(timeLeft)
   })
 
-  it('NXD-16: 経過 1 時間以上は H:MM:SS で左へ伸びても、差分 (+9999) と下行で重ならない', () => {
+  it('NXD-16: 経過 60 分は 60:00.000 で左へ伸びても、差分 (+9999) と下行で重ならない', () => {
     const display = make({
       mode: 'full',
       scale: 1,
       textures: artworkTextures(),
     })
     display.update(3_600_000, true)
-    expect(display.getTimeString()).toBe('1:00:00')
+    expect(display.getTimeString()).toBe('60:00.000')
     const { layout, deltaRow, timeRow } = artworkInternals(display)
-    // 時間行は右寄せのまま、7 グリフ分へ左方向に伸びる。
-    expect(timeRow!.width).toBeCloseTo(nixieRowWidthPx(7, 22), 10)
+    // 時間行は右寄せのまま左方向へ伸びる。幅は 9 文字ぶんで、`.` は
+    // 細いグリフ (NIXIE_DOT_GLYPH_WIDTH_RATIO) として数える。
+    const expectedTimeWidth =
+      nixieRowWidthPx(9, 22) -
+      (1 - NIXIE_DOT_GLYPH_WIDTH_RATIO) * 22 * NIXIE_GLYPH_ASPECT
+    expect(timeRow!.width).toBeCloseTo(expectedTimeWidth, 10)
     expect(timeRow!.container.x + timeRow!.width).toBeCloseTo(
       display.unitWidth - layout.padX,
       10
     )
-    // ユニット幅は下行を最長形 (差分 +9999 + 間隔 + H:MM:SS 7 グリフ) で
-    // 見積もるため、1 時間以上でも NXD-15 と同じく重ならない。
+    // ユニット幅は下行を予算形 (差分 +9999 + 間隔 + 時間 7 グリフ予算)
+    // で見積もる。60 分形は予算を超えて伸びるが、+9999 程度の差分とは
+    // NXD-15 と同じく重ならない。
     display.notifyGain(9999)
     expect(display.getDeltaString()).toBe('+9999')
     const deltaRight = deltaRow!.container.x + deltaRow!.width
@@ -547,35 +565,41 @@ describe('NixieScoreDisplay アートワーク表示 (Issue #109)', () => {
     expect(fillColorOf(p1Bars[0])).not.toBe(fillColorOf(p2Bars[0]))
   })
 
-  it('NXD-19: 対戦の time ユニット (scale 0.8) は 1:00:00 の行をユニット幅内に収める', () => {
+  it('NXD-19: 対戦の time ユニット (scale 0.8) は予算上限形 9:59.999 を左アンカーで出す', () => {
     const display = make({
       mode: 'time',
       scale: 0.8,
       textures: artworkTextures(),
     })
-    display.update(3_600_000, true)
-    expect(display.getTimeString()).toBe('1:00:00')
+    display.update(599_999, true)
+    expect(display.getTimeString()).toBe('9:59.999')
     const { layout, timeRow } = artworkInternals(display)
-    // 7 グリフの行幅がそのままユニットの内容幅 (= 幅 − 両パディング)。
-    expect(timeRow!.width).toBeCloseTo(nixieRowWidthPx(7, 22 * 0.8), 10)
+    // time モードの時間行は左アンカー (x = padX)。幅は 8 文字ぶんで、
+    // `.` は細いグリフとして数える。ユニット幅は 7 グリフ予算
+    // (NIXIE_TIME_ROW_GLYPH_BUDGET) で決まるため、予算上限形でも
+    // 行幅は予算幅を 1 間隔分ほど超える (`.` の細幅と相殺され、
+    // ユニット右端からの超過は 1px 未満に収まる — 切り捨てはしない)。
+    const expectedTimeWidth =
+      nixieRowWidthPx(8, 22 * 0.8) -
+      (1 - NIXIE_DOT_GLYPH_WIDTH_RATIO) * (22 * 0.8) * NIXIE_GLYPH_ASPECT
+    expect(timeRow!.width).toBeCloseTo(expectedTimeWidth, 10)
     expect(timeRow!.container.x).toBeCloseTo(layout.padX, 10)
-    expect(timeRow!.container.x + timeRow!.width).toBeCloseTo(
-      display.unitWidth - layout.padX,
-      10
-    )
     expect(timeRow!.container.x + timeRow!.width).toBeLessThanOrEqual(
-      display.unitWidth
+      display.unitWidth + 1
     )
   })
 
-  it('NXD-20: 最大級の差分 (+16760) と H:MM:SS が下行で重ならない', () => {
+  it('NXD-20: 最大級の差分 (+16760) と予算上限形の時間 (9:59.999) が下行で重ならない', () => {
     const display = make({
       mode: 'full',
       scale: 1,
       textures: artworkTextures(),
     })
-    display.update(3_600_000, true)
-    expect(display.getTimeString()).toBe('1:00:00')
+    // 10:00.000 以上では時間行が予算を超えて左へ伸び、最大級の差分と
+    // 重なりうる (scoreDisplay.ts の予算コメントが明記する割り切り)。
+    // ここでは予算上限形 (9:59.999) での非重なりを固定する。
+    display.update(599_999, true)
+    expect(display.getTimeString()).toBe('9:59.999')
     display.notifyGain(16760)
     expect(display.getDeltaString()).toBe('+16760')
     const { deltaRow, timeRow } = artworkInternals(display)
@@ -671,11 +695,11 @@ describe('NixieScoreDisplay の手数表示 (Issue #176, fallback)', () => {
     expect(internals(d).fallbackMoves?.text).toBe('1000')
   })
 
-  it('M176-NXD-03: 上限付きは 7/10、上限を外すと 007 に戻る', () => {
+  it('M176-NXD-03: 上限付きは 07/10、上限を外すと 007 に戻る', () => {
     const d = make({ mode: 'full' })
     d.setMoves(7, 10)
-    expect(d.getMovesString()).toBe('7/10')
-    expect(internals(d).fallbackMoves?.text).toBe('7/10')
+    expect(d.getMovesString()).toBe('07/10')
+    expect(internals(d).fallbackMoves?.text).toBe('07/10')
     d.setMoves(7, null)
     expect(d.getMovesString()).toBe('007')
     expect(internals(d).fallbackMoves?.text).toBe('007')
@@ -712,11 +736,11 @@ describe('NixieScoreDisplay の手数表示 (Issue #176, fallback)', () => {
 
     d.setMoves(7, 10)
     expect(setSpy).toHaveBeenCalledTimes(2)
-    expect(setSpy.mock.calls[1][0]).toBe('7/10')
+    expect(setSpy.mock.calls[1][0]).toBe('07/10')
 
     d.setMoves(7, 20)
     expect(setSpy).toHaveBeenCalledTimes(3)
-    expect(setSpy.mock.calls[2][0]).toBe('7/20')
+    expect(setSpy.mock.calls[2][0]).toBe('07/20')
 
     d.setMoves(7, undefined)
     expect(setSpy).toHaveBeenCalledTimes(4)
@@ -828,7 +852,7 @@ describe('NixieScoreDisplay の手数表示 (Issue #176, artwork)', () => {
     )
 
     d.setMoves(7, 10)
-    expect(d.getMovesString()).toBe('7/10')
+    expect(d.getMovesString()).toBe('07/10')
     expect(deltaRow!.container.x + deltaRow!.width).toBeLessThanOrEqual(
       movesRow!.container.x
     )
@@ -848,20 +872,20 @@ describe('NixieScoreDisplay の手数表示 (Issue #176, artwork)', () => {
 
     noSlash.setMoves(7, 10)
     withSlash.setMoves(7, 10)
-    expect(noSlash.getMovesString()).toBe('7/10')
+    expect(noSlash.getMovesString()).toBe('07/10')
 
     const rowNo = artworkInternals(noSlash).movesRow!
     const rowWith = artworkInternals(withSlash).movesRow!
     const spritesNo = rowNo.container.children as Sprite[]
     const spritesWith = rowWith.container.children as Sprite[]
-    // '7/10' は 4 グリフ。'/' (添字 1) だけが不可視になり、
-    // 後続グリフ (添字 2, 3) の x は slash 有りの表示と一致する
+    // '07/10' は 5 グリフ。'/' (添字 2) だけが不可視になり、
+    // 後続グリフ (添字 3, 4) の x は slash 有りの表示と一致する
     // (= スロット幅が保持され桁位置がずれない)。
-    expect(spritesNo).toHaveLength(4)
-    expect(spritesNo[1].visible).toBe(false)
-    expect(spritesWith[1].visible).toBe(true)
-    expect(spritesNo[2].x).toBe(spritesWith[2].x)
+    expect(spritesNo).toHaveLength(5)
+    expect(spritesNo[2].visible).toBe(false)
+    expect(spritesWith[2].visible).toBe(true)
     expect(spritesNo[3].x).toBe(spritesWith[3].x)
+    expect(spritesNo[4].x).toBe(spritesWith[4].x)
     expect(rowNo.width).toBe(rowWith.width)
   })
 
@@ -880,7 +904,7 @@ describe('NixieScoreDisplay の手数表示 (Issue #176, artwork)', () => {
 
     // 上限形でも同じ不変条件を満たす。
     d.setMoves(7, 10)
-    expect(d.getMovesString()).toBe('7/10')
+    expect(d.getMovesString()).toBe('07/10')
     expect(movesRow!.container.x + movesRow!.width).toBeLessThanOrEqual(
       scoreLeft
     )
@@ -1288,7 +1312,7 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     for (let i = 0; i < 100; i++) f.update(16, false)
     f.setScore(120)
     expect(scoreSpy).toHaveBeenCalledTimes(1)
-    f.setElapsedMs(65_500) // 表示文字列は 01:05 のまま。
+    f.setElapsedMs(65_000.5) // 小数 ms は切り捨てられ、表示文字列は 1:05.000 のまま。
     expect(timeSpy).toHaveBeenCalledTimes(1)
   })
 

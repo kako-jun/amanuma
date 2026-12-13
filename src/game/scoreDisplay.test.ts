@@ -2,7 +2,9 @@
  * ニキシー管スコア表示の純粋ロジック (Issue #109)。
  *
  * - `formatScoreDigits`: 0 埋め 6 桁、桁あふれは伸ばす、異常値の防御。
- * - `formatElapsedMs`: MM:SS と 1 時間以上の H:MM:SS、境界の固定。
+ * - `formatElapsedMs`: 正典形式 `M:SS.mmm` (Issue #236 でライブ /
+ *   リザルト統一)、分の境界と時に繰り上げないことの固定。
+ * - `formatDeltaDigits`: 0 埋めしない `+N`、非正値は null (Issue #236)。
  * - 差分 (`deltaAfterGain` / `isDeltaVisible` / `deltaAlphaAt`): 窓の
  *   内側では合算して張り直し、外側では新規開始、フェード曲線。
  * - `scoreGainForClear` の一本化: `runChain` の実加点と必ず一致する
@@ -21,6 +23,7 @@ import {
   DELTA_VISIBLE_MS,
   MOVES_DIGIT_COUNT,
   NIXIE_MOVES_GLYPH_HEIGHT_PX,
+  NIXIE_TIME_ROW_GLYPH_BUDGET,
   NIXIE_DIGIT_ALPHA_GAIN,
   NIXIE_DIGIT_COLOR_GAIN,
   NIXIE_FLICKER_AMPLITUDE,
@@ -35,6 +38,7 @@ import {
   NIXIE_SHADOW_PEAK_ALPHA,
   deltaAfterGain,
   deltaAlphaAt,
+  formatDeltaDigits,
   formatElapsedMs,
   formatMovesDigits,
   formatScoreDigits,
@@ -44,13 +48,17 @@ import {
   nixieRowWidthPx,
   nixieShadowRect,
   nixieUnitLayout,
+  SCORE_DIGIT_COUNT,
   scoreGainForClear,
+  TIME_MILLISECONDS_DIGIT_COUNT,
+  TIME_SECONDS_DIGIT_COUNT,
   type NixieUnitLayout,
   type ScoreDelta,
 } from './scoreDisplay'
 
 describe('formatScoreDigits (Issue #109)', () => {
   it('NX-01: 0 埋めで 6 桁に揃える', () => {
+    expect(SCORE_DIGIT_COUNT).toBe(6)
     expect(formatScoreDigits(0)).toBe('000000')
     expect(formatScoreDigits(80)).toBe('000080')
     expect(formatScoreDigits(123456)).toBe('123456')
@@ -78,25 +86,63 @@ describe('formatScoreDigits (Issue #109)', () => {
   })
 })
 
-describe('formatElapsedMs (Issue #109)', () => {
-  it('NX-05: 1 時間未満は MM:SS (秒未満は切り捨て)', () => {
-    expect(formatElapsedMs(0)).toBe('00:00')
-    expect(formatElapsedMs(999)).toBe('00:00')
-    expect(formatElapsedMs(1000)).toBe('00:01')
-    expect(formatElapsedMs(61_000)).toBe('01:01')
-    expect(formatElapsedMs(599_000)).toBe('09:59')
-    expect(formatElapsedMs(3_599_000)).toBe('59:59')
+describe('formatElapsedMs (Issue #109, #236 で M:SS.mmm へ統一)', () => {
+  it('NX-05: 正典形式 M:SS.mmm の分境界 (分は 0 埋めしない)', () => {
+    expect(formatElapsedMs(0)).toBe('0:00.000')
+    expect(formatElapsedMs(999)).toBe('0:00.999')
+    expect(formatElapsedMs(1000)).toBe('0:01.000')
+    expect(formatElapsedMs(59_999)).toBe('0:59.999')
+    expect(formatElapsedMs(60_000)).toBe('1:00.000')
+    expect(formatElapsedMs(61_000)).toBe('1:01.000')
+    expect(formatElapsedMs(599_999)).toBe('9:59.999')
+    expect(formatElapsedMs(600_000)).toBe('10:00.000')
+    expect(formatElapsedMs(3_599_999)).toBe('59:59.999')
   })
 
-  it('NX-06: 1 時間以上は H:MM:SS (時は 0 埋めしない)', () => {
-    expect(formatElapsedMs(3_600_000)).toBe('1:00:00')
-    expect(formatElapsedMs(3_661_000)).toBe('1:01:01')
-    expect(formatElapsedMs(36_000_000)).toBe('10:00:00')
+  it('NX-06: 60 分を超えても時へ繰り上げない (分は無制限に伸びる)', () => {
+    expect(formatElapsedMs(3_600_000)).toBe('60:00.000')
+    expect(formatElapsedMs(3_661_001)).toBe('61:01.001')
+    expect(formatElapsedMs(36_000_000)).toBe('600:00.000')
   })
 
-  it('NX-07: 負値・非有限値は 00:00', () => {
-    expect(formatElapsedMs(-1000)).toBe('00:00')
-    expect(formatElapsedMs(Number.NaN)).toBe('00:00')
+  it('NX-07: 負値・非有限値は 0:00.000、小数 ms は切り捨てる', () => {
+    expect(formatElapsedMs(-1000)).toBe('0:00.000')
+    expect(formatElapsedMs(Number.NaN)).toBe('0:00.000')
+    expect(formatElapsedMs(1500.9)).toBe('0:01.500')
+  })
+
+  it('NX-35: 秒フィールドは常に 2 桁、ミリ秒フィールドは常に 3 桁 (定数とも一致)', () => {
+    expect(TIME_SECONDS_DIGIT_COUNT).toBe(2)
+    expect(TIME_MILLISECONDS_DIGIT_COUNT).toBe(3)
+    const samples = [0, 999, 1000, 59_999, 60_000, 599_999, 600_000, 3_661_001]
+    for (const ms of samples) {
+      const text = formatElapsedMs(ms)
+      const [, rest] = text.split(':')
+      const [ss, mmm] = rest.split('.')
+      expect(ss).toHaveLength(TIME_SECONDS_DIGIT_COUNT)
+      expect(mmm).toHaveLength(TIME_MILLISECONDS_DIGIT_COUNT)
+      expect(text).toMatch(/^\d+:\d{2}\.\d{3}$/)
+    }
+  })
+})
+
+describe('formatDeltaDigits (Issue #236)', () => {
+  it('NX-36: 正の加点は 0 埋めしない +N (桁が伸びても切り捨てない)', () => {
+    expect(formatDeltaDigits(1)).toBe('+1')
+    expect(formatDeltaDigits(80)).toBe('+80')
+    expect(formatDeltaDigits(180)).toBe('+180')
+    expect(formatDeltaDigits(16760)).toBe('+16760')
+    expect(formatDeltaDigits(60000)).toBe('+60000')
+    expect(formatDeltaDigits(123456)).toBe('+123456')
+    // 小数は切り捨てる (実加点は整数だが防御は formatScoreDigits と同じ)。
+    expect(formatDeltaDigits(80.9)).toBe('+80')
+  })
+
+  it('NX-37: 加点でない値 (0・負値・非有限) は null (表示しない)', () => {
+    expect(formatDeltaDigits(0)).toBeNull()
+    expect(formatDeltaDigits(-80)).toBeNull()
+    expect(formatDeltaDigits(Number.NaN)).toBeNull()
+    expect(formatDeltaDigits(Number.POSITIVE_INFINITY)).toBeNull()
   })
 })
 
@@ -249,13 +295,16 @@ describe('nixieUnitLayout (Issue #109)', () => {
     expect(nixieRowWidthPx(0, 30)).toBe(0)
   })
 
-  it('NX-17: full はスコア行幅以上で、下行は最長形 (差分+間隔+H:MM:SS 7 グリフ) で見積もる', () => {
+  it('NX-17: full はスコア行幅以上で、下行は予算形 (差分+間隔+時間 7 グリフ予算) で見積もる', () => {
     const layout = nixieUnitLayout(1, 'full')
     const scoreRowWidth = nixieRowWidthPx(6, 40)
     expect(layout.width).toBeGreaterThanOrEqual(scoreRowWidth)
-    // 下行の下限 = 差分 (+5 桁 = 6 グリフ) + 間隔 16 + 時間 7 グリフ。
-    // 1 時間以上で時間行が左へ伸びても差分行と重ならないための見積もりで、
-    // 現行寸法ではスコア行より広く、ユニット幅はこの下限で決まる。
+    // 下行の下限 = 差分 (+5 桁 = 6 グリフ) + 間隔 16 + 時間 7 グリフ予算
+    // (M:SS.mmm の予算は見積もりであり、9:59.999 の実幅は `.` が細い
+    // グリフでも約 7.45 本分 + 間隔 7 個で約 121.6px と、7 グリフ予算
+    // 約 113.2px を超える、NIXIE_TIME_ROW_GLYPH_BUDGET)。10 分以上で
+    // 時間行は予算を超えて左へ伸びる (切り捨てない) が、ユニット幅は
+    // この下限で決まる。
     const bottomRowWidth = nixieRowWidthPx(6, 22) + 16 + nixieRowWidthPx(7, 22)
     expect(bottomRowWidth).toBeGreaterThan(scoreRowWidth)
     expect(layout.width).toBeCloseTo(bottomRowWidth + 16, 10)
@@ -276,7 +325,8 @@ describe('nixieUnitLayout (Issue #109)', () => {
     expect(full.width).toBeGreaterThanOrEqual(score.width)
   })
 
-  it('NX-19: time モードはスコア行が無く、最長形 H:MM:SS 7 グリフ分の幅', () => {
+  it('NX-19: time モードはスコア行が無く、時間 7 グリフ予算 (NIXIE_TIME_ROW_GLYPH_BUDGET) 分の幅', () => {
+    expect(NIXIE_TIME_ROW_GLYPH_BUDGET).toBe(7)
     const layout = nixieUnitLayout(1, 'time')
     expect(layout.scoreRow).toBeNull()
     expect(layout.width).toBeCloseTo(nixieRowWidthPx(7, 22) + 16, 10)
@@ -290,7 +340,7 @@ describe('nixieUnitLayout (Issue #109)', () => {
     // deltaAfterGain の蓄積でも表示文字列でも丸め・切り捨てされない。
     const delta = deltaAfterGain(null, 18000, 1000)
     expect(delta).toEqual({ value: 18000, shownAtMs: 1000 })
-    expect(`+${delta!.value}`).toBe('+18000')
+    expect(formatDeltaDigits(delta!.value)).toBe('+18000')
     // 予算自体は従来通り 5 桁 (レイアウト見積もりの固定)。
     expect(DELTA_DIGIT_COUNT).toBe(5)
     const layout = nixieUnitLayout(1, 'full')
@@ -303,7 +353,7 @@ describe('nixieUnitLayout (Issue #109)', () => {
     expect(formatScoreDigits(19200)).toBe('019200')
     const delta = deltaAfterGain(null, 60000, 1000)
     expect(delta).toEqual({ value: 60000, shownAtMs: 1000 })
-    expect(`+${delta!.value}`).toBe('+60000')
+    expect(formatDeltaDigits(delta!.value)).toBe('+60000')
   })
 
   it('NX-20: 寸法は scale に線形', () => {
@@ -330,11 +380,16 @@ describe('formatMovesDigits (Issue #176)', () => {
     expect(formatMovesDigits(12345)).toBe('12345')
   })
 
-  it('M176-NX-03: 上限付きは 現在/上限 (0 埋めしない)', () => {
-    expect(formatMovesDigits(7, 10)).toBe('7/10')
-    expect(formatMovesDigits(0, 10)).toBe('0/10')
+  it('M176-NX-03: 上限付きは 現在を上限の桁数へ 0 埋めした 現在/上限 (Issue #236)', () => {
+    expect(formatMovesDigits(7, 10)).toBe('07/10')
+    expect(formatMovesDigits(0, 10)).toBe('00/10')
     expect(formatMovesDigits(10, 10)).toBe('10/10')
+    // 現在手数が上限を超えたら切り捨てずに伸ばす。
     expect(formatMovesDigits(1000, 10)).toBe('1000/10')
+    // 3 桁の上限では現在も 3 桁へ揃える。
+    expect(formatMovesDigits(7, 100)).toBe('007/100')
+    expect(formatMovesDigits(0, 100)).toBe('000/100')
+    expect(formatMovesDigits(100, 100)).toBe('100/100')
   })
 
   it('M176-NX-04: 不正・欠落した上限は「上限なし」として plain 形になる', () => {
@@ -357,9 +412,9 @@ describe('formatMovesDigits (Issue #176)', () => {
     expect(formatMovesDigits(Number.NaN)).toBe('000')
     expect(formatMovesDigits(Number.POSITIVE_INFINITY)).toBe('000')
     expect(formatMovesDigits(7.9)).toBe('007')
-    expect(formatMovesDigits(-5, 10)).toBe('0/10')
-    expect(formatMovesDigits(7.9, 10)).toBe('7/10')
-    expect(formatMovesDigits(Number.NaN, 10)).toBe('0/10')
+    expect(formatMovesDigits(-5, 10)).toBe('00/10')
+    expect(formatMovesDigits(7.9, 10)).toBe('07/10')
+    expect(formatMovesDigits(Number.NaN, 10)).toBe('00/10')
   })
 })
 

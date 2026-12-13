@@ -103,19 +103,12 @@ export function advanceElapsedMs(elapsedMs: number, deltaMs: number): number {
 }
 
 /**
- * 経過時間 [ms] を `M:SS.mmm` 形式に整形する (純粋)。
- * 負・非有限は 0 として扱う。時間 (時) 単位は使わず分を繰り上げる
- * (例: 3,661,001ms → "61:01.001")。
+ * 経過時間 [ms] の整形は Issue #236 で `src/game/scoreDisplay.ts` の
+ * `formatElapsedMs` を唯一の定義とし、本モジュールからは再エクスポート
+ * するだけ (形式の正典・桁ルールの根拠は scoreDisplay.ts 側にある。
+ * 形式は `M:SS.mmm`: 分は 0 埋めなし・上限なし、秒 2 桁、ミリ秒 3 桁)。
  */
-export function formatElapsedMs(ms: number): string {
-  const total = Number.isFinite(ms) && ms > 0 ? Math.floor(ms) : 0
-  const minutes = Math.floor(total / 60000)
-  const seconds = Math.floor((total % 60000) / 1000)
-  const millis = total % 1000
-  const ss = String(seconds).padStart(2, '0')
-  const mmm = String(millis).padStart(3, '0')
-  return `${minutes}:${ss}.${mmm}`
-}
+export { formatElapsedMs } from './scoreDisplay'
 
 /**
  * ランの開始盤面を選ぶ (純粋、RNG 注入可能)。
