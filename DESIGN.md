@@ -109,8 +109,8 @@ The title screen's logo and main-stage menu are generated image assets, not runt
 | `title-menu-en-options.png` | "SETTINGS", same treatment | 724×195, ~77 KB |
 | `result-heading-ja-gameover.png` | 「ゲームオーバー」 in the logo's LED dot-matrix lettering with the Issue #194 finish (near-white dots over a blurred black drop shadow and the stronger two-pass glow, on a 64 px-padded transparent canvas; no vertical squash, finer 20 px grid), Issue #208 | 1908×368, ~250 KB |
 | `result-heading-en-gameover.png` | "GAME OVER", same treatment | 1588×308, ~273 KB |
-| `result-heading-ja-cleared.png` | 「クリア!」, same treatment | 988×348, ~153 KB |
-| `result-heading-en-cleared.png` | "CLEAR!", same treatment | 1028×308, ~170 KB |
+| `result-heading-ja-cleared.png` | 「クリア」, same treatment | 888×348, ~129 KB |
+| `result-heading-en-cleared.png` | "CLEAR", same treatment | 928×308, ~154 KB |
 | `result-heading-ja-win.png` | 「あなたの勝ち」, same treatment | 1648×368, ~355 KB |
 | `result-heading-en-win.png` | "YOU WIN", same treatment | 1228×308, ~187 KB |
 | `result-heading-ja-lose.png` | 「あなたの負け」, same treatment | 1648×368, ~359 KB |

@@ -82,7 +82,7 @@ describe('i18n 辞書 (Issue #203)', () => {
       optionsTitle: '設定',
       soundOn: 'サウンド ON',
       soundOff: 'サウンド OFF',
-      resultClear: 'クリア!',
+      resultClear: 'クリア',
       resultGameOver: 'ゲームオーバー',
       resultWin: 'あなたの勝ち',
       resultLose: 'あなたの負け',

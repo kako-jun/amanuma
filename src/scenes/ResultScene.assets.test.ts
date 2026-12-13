@@ -12,8 +12,8 @@
  * (TitleScene.assets.test.ts と同じ流儀)。
  *
  * センチネルの寸法はコミット済み PNG の実寸 (T208-P05 で固定) に
- * 揃えてある: ja gameover 1908×368 / ja cleared 988×348 /
- * ja win・lose 1648×368 / en gameover 1588×308 / en cleared 1028×308 /
+ * 揃えてある: ja gameover 1908×368 / ja cleared 888×348 /
+ * ja win・lose 1648×368 / en gameover 1588×308 / en cleared 928×308 /
  * en win 1228×308 / en lose 1368×308。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -53,13 +53,13 @@ vi.mock('../assets/plates', async importOriginal => {
   const tex: HeadingTexMap = {
     ja: {
       gameover: mk(1908, 368),
-      cleared: mk(988, 348),
+      cleared: mk(888, 348),
       win: mk(1648, 368),
       lose: mk(1648, 368),
     },
     en: {
       gameover: mk(1588, 308),
-      cleared: mk(1028, 308),
+      cleared: mk(928, 308),
       win: mk(1228, 308),
       lose: mk(1368, 308),
     },
@@ -129,7 +129,7 @@ function collectTextStrings(root: unknown): string[] {
 
 const HEADING_KINDS = ['gameover', 'cleared', 'win', 'lose'] as const
 const OLD_HEADING_STRINGS = [
-  'クリア!',
+  'クリア',
   'ゲームオーバー',
   'あなたの勝ち',
   'あなたの負け',
@@ -309,17 +309,17 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     expect(HEADLINE_DISPLAY_HEIGHT_PX).toBe(64)
   })
 
-  it('T208-L03: 988×348 センチネル (ja cleared) では両モードとも scale = 64/348 で表示高さ 64、scale.x === scale.y', () => {
+  it('T208-L03: 888×348 センチネル (ja cleared) では両モードとも scale = 64/348 で表示高さ 64、scale.x === scale.y', () => {
     const { scene } = makeScene('cleared')
     const headline = headlineSprite(scene)
     const tex = h.tex!.ja.cleared
-    expect(tex.width).toBe(988)
+    expect(tex.width).toBe(888)
     expect(tex.height).toBe(348)
-    // landscape (構築時): min(64/348, 720/988) = 64/348。
+    // landscape (構築時): min(64/348, 720/888) = 64/348。
     expect(headline.scale.x).toBeCloseTo(64 / 348, 12)
     expect(headline.scale.y).toBe(headline.scale.x)
     expect(tex.height * headline.scale.y).toBeCloseTo(64, 10)
-    // portrait: min(64/348, 380/988) でも 64/348 が小さいため不変。
+    // portrait: min(64/348, 380/888) でも 64/348 が小さいため不変。
     scene.applyLayout('portrait')
     expect(headline.scale.x).toBeCloseTo(64 / 348, 12)
     expect(headline.scale.y).toBe(headline.scale.x)

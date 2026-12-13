@@ -2061,11 +2061,11 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
     // pngDimensions 内のアサーションが担う。
     const expected: Record<string, { width: number; height: number }> = {
       'result-heading-ja-gameover.png': { width: 1908, height: 368 },
-      'result-heading-ja-cleared.png': { width: 988, height: 348 },
+      'result-heading-ja-cleared.png': { width: 888, height: 348 },
       'result-heading-ja-win.png': { width: 1648, height: 368 },
       'result-heading-ja-lose.png': { width: 1648, height: 368 },
       'result-heading-en-gameover.png': { width: 1588, height: 308 },
-      'result-heading-en-cleared.png': { width: 1028, height: 308 },
+      'result-heading-en-cleared.png': { width: 928, height: 308 },
       'result-heading-en-win.png': { width: 1228, height: 308 },
       'result-heading-en-lose.png': { width: 1368, height: 308 },
     }
