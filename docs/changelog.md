@@ -15,7 +15,7 @@
 ## Unreleased
 
 - **PWA アイコンを 2 原画体制にした (#232)**
-  - #229 の詳細原画は 512 では正しいが低解像度でぼやけて暗い染みに潰れたため (kako 指示: 「低解像度でぼやけすぎ」)、小サイズ表示専用の太く簡略化した小原画 `tools/pwa-icon-source-small.png` (背の高い円筒ガラスのクローズアップ、太く大きい暖色ガラスキューブ 3 個、均一な深青の水、明るいリム) を追加し、`tools/make-pwa-icons.py` を 2 原画対応にした
+  - #229 の詳細原画は 512 では正しいが低解像度でぼやけて暗い染みに潰れたため (kako 指示: 「低解像度でぼやけすぎ」)、小サイズ表示向けの太く簡略化した小原画 `tools/pwa-icon-source-small.png` (背の高い円筒ガラスのクローズアップ、太く大きい暖色ガラスキューブ 3 個、均一な深青の水、明るいリム) を追加し、`tools/make-pwa-icons.py` を 2 原画対応にした
   - 出力の対応: `public/pwa-icon-512.png` (any) は詳細原画を従来どおり compose して生成し、出力は改修前と byte-identical (sha256 `c5eca969f9be8848eb20a2227b4ea11a38ddbdf563b46ae62ccae18c8c8a6ebc`)。`public/pwa-icon-192.png` (any) と `public/apple-touch-icon.png` は小原画をそのままリサイズ。maskable は小原画を compose した新規ファイル `public/pwa-icon-maskable-512.png` に分離し、manifest の maskable エントリの src をそちらへ変更した (sizes 512x512・purpose maskable は不変)
   - 小原画の compose 実測は背景色 (2, 12, 35)、被写体の最大半径は半幅比 1.199、縮小率 ≈0.650 倍 (詳細原画は背景色 (10, 12, 27)、最大半径 1.009、縮小率 ≈0.773 倍で従来どおり)。2 回連続実行で 4 出力とも sha256 が一致する (決定的) ことを確認した
   - 小サイズ判読性の目視確認を行った: 出荷した 192 アイコンを 48px / 32px に縮小し、容器のシルエット・青い水柱・暖色ブロック 3 個が判別できることを確認した
