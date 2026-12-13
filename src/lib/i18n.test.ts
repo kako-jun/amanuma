@@ -184,6 +184,9 @@ describe('i18n 辞書 (Issue #203)', () => {
 
   it('I18N-13: ラベル:値 形のキーは区切り規約に従う — ja は全角「：」のみ、en は半角 ": " (Issue #256)', () => {
     // テンプレートキーは {value} 等を実値に置換した完成形で検証する。
+    // なお言語行リテラル (OptionsScene の「言語 / Language：…」等、辞書キーでは
+    // ない完成形) は、ここではなく OptionsScene.test.ts の完全一致ピンで
+    // 固定されている。
     const completed: Record<string, Record<'ja' | 'en', string>> = {
       setupMode: {
         ja: t('setupMode', { value: t('modeTimeAttack', undefined, 'ja') }, 'ja'),
@@ -217,8 +220,14 @@ describe('i18n 辞書 (Issue #203)', () => {
       expect(forms.ja, `${key} ja`).toContain('：')
       expect(forms.ja, `${key} ja`).not.toContain(': ')
       expect(forms.ja, `${key} ja`).not.toContain(':')
+      // ja は区切りの直後に空白を置かない («サウンド： ON» のような
+      // 全角コロン+空白形も弾く)。
+      expect(forms.ja, `${key} ja`).not.toMatch(/[:：]\s/)
+      // 区切りはコロン1種のみ: スラッシュ区切りは ja / en とも混入させない。
+      expect(forms.ja, `${key} ja`).not.toContain(' / ')
       expect(forms.en, `${key} en`).toContain(': ')
       expect(forms.en, `${key} en`).not.toContain('：')
+      expect(forms.en, `${key} en`).not.toContain(' / ')
     }
     // en 辞書ピンは I18N-05 欠番のためシーン別テストが担うが、#256 で
     // 変わった en のサウンド行だけはここでも新値を固定する。

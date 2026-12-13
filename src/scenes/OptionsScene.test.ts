@@ -357,8 +357,8 @@ describe('OptionsScene', () => {
     // Issue #224: hitArea はバンド左端 (ローカル x=0) 起点。
     expect(area.contains(0, 0)).toBe(true)
     expect(area.contains(640, 0)).toBe(false)
-    // サウンド行は 340px、もどる行は 220px。
-    expect((soundRow(scene).hitArea as Rectangle | undefined)?.width).toBe(340)
+    // サウンド行は 350px、もどる行は 220px。
+    expect((soundRow(scene).hitArea as Rectangle | undefined)?.width).toBe(350)
     expect((backRow(scene).hitArea as Rectangle | undefined)?.width).toBe(220)
   })
 
@@ -456,10 +456,10 @@ describe('OptionsScene', () => {
       expect(row.anchor.x).toBe(0)
       expect(row.anchor.y).toBe(0.5)
     }
-    // Issue #224: サウンド行 x = 右端 392 − 幅 340、言語行 x = 392 − 640、
+    // Issue #224: サウンド行 x = 右端 392 − 幅 350、言語行 x = 392 − 640、
     // もどる行 x = 左上マージン −392 (いずれもバンド左端)。
-    expect(sound.x).toBe(LAYOUT.rowsRightX - 340)
-    expect(sound.x).toBe(52)
+    expect(sound.x).toBe(LAYOUT.rowsRightX - 350)
+    expect(sound.x).toBe(42)
     expect(language.x).toBe(LAYOUT.rowsRightX - 640)
     expect(language.x).toBe(-248)
     expect(back.x).toBe(LAYOUT.backX)
@@ -806,9 +806,9 @@ describe('OptionsScene', () => {
     expect(backArea.contains(0, -backHalf)).toBe(true) // 上端 (全体 y=−317) は含む
     expect(backArea.contains(0, backHalf)).toBe(false) // 下端 (全体 y=−271) は含まない
 
-    // 横方向も同じ規則: バンド左端 (ローカル x=0) を含み右端 (340) を含まない。
+    // 横方向も同じ規則: バンド左端 (ローカル x=0) を含み右端 (350) を含まない。
     expect(soundArea.contains(0, 0)).toBe(true)
-    expect(soundArea.contains(340, 0)).toBe(false)
+    expect(soundArea.contains(350, 0)).toBe(false)
   })
 
   it('TC-O-17: hover で下線が表示され pointerout で消え、行を跨いでも残留しない', () => {
@@ -869,12 +869,12 @@ describe('OptionsScene', () => {
     const underline = underlineOf(scene)
 
     sound.emit('pointerover', {} as FederatedPointerEvent)
-    // 前提: 下線はバンド左端 (x=52) から ON ラベル幅 120 (stroke 込み)、
+    // 前提: 下線はバンド左端 (x=42) から ON ラベル幅 120 (stroke 込み)、
     // 行位置 y=207+34 (Issue #224 / #228)。
     let b = underline.getLocalBounds()
     expect(underline.alpha).toBeCloseTo(0.85)
-    expect(b.minX).toBeCloseTo(51.5, 5)
-    expect(b.maxX).toBeCloseTo(172.5, 5)
+    expect(b.minX).toBeCloseTo(41.5, 5)
+    expect(b.maxX).toBeCloseTo(162.5, 5)
     expect((b.minY + b.maxY) / 2).toBeCloseTo(241, 5)
 
     sound.emit('pointertap', {} as FederatedPointerEvent)
@@ -884,8 +884,8 @@ describe('OptionsScene', () => {
     expect(sound.text).toBe('サウンド：OFF')
     b = underline.getLocalBounds()
     expect(underline.alpha).toBeCloseTo(0.85)
-    expect(b.minX).toBeCloseTo(51.5, 5)
-    expect(b.maxX).toBeCloseTo(202.5, 5)
+    expect(b.minX).toBeCloseTo(41.5, 5)
+    expect(b.maxX).toBeCloseTo(192.5, 5)
     expect((b.minY + b.maxY) / 2).toBeCloseTo(241, 5)
   })
 
@@ -898,8 +898,8 @@ describe('OptionsScene', () => {
 
     sound.emit('pointerover', {} as FederatedPointerEvent)
     let b = underline.getLocalBounds()
-    expect(b.minX).toBeCloseTo(51.5, 5)
-    expect(b.maxX).toBeCloseTo(172.5, 5)
+    expect(b.minX).toBeCloseTo(41.5, 5)
+    expect(b.maxX).toBeCloseTo(162.5, 5)
 
     // M キー等、シーン外からの切替 (onMuteChange 経由の再描画)。
     sm.toggleMute()
@@ -907,8 +907,8 @@ describe('OptionsScene', () => {
     expect(sound.text).toBe('サウンド：OFF')
     b = underline.getLocalBounds()
     expect(underline.alpha).toBeCloseTo(0.85)
-    expect(b.minX).toBeCloseTo(51.5, 5)
-    expect(b.maxX).toBeCloseTo(202.5, 5)
+    expect(b.minX).toBeCloseTo(41.5, 5)
+    expect(b.maxX).toBeCloseTo(192.5, 5)
     expect((b.minY + b.maxY) / 2).toBeCloseTo(241, 5)
   })
 
@@ -1390,21 +1390,21 @@ describe('OptionsScene 右下配置の追加観点 (Issue #224)', () => {
     expect(back.text.x).toBe(-202)
   })
 
-  it('P224-O-27: サウンド行バンド左端 L52/P−138・言語行 L−248/P−202 は、値の語を全パターン切り替えても動かない (言語行 portrait は Issue #252 で改定)', () => {
+  it('P224-O-27: サウンド行バンド左端 L42/P−148・言語行 L−248/P−202 は、値の語を全パターン切り替えても動かない (言語行 portrait は Issue #252 で改定)', () => {
     const scene = makeOptScene()
     const ints = oInts(scene)
     const sound = ints.soundRow
     const language = ints.languageRow
     if (!sound || !language) throw new Error('設定行が無い')
     // landscape: サウンド：ON→OFF、言語 ja→en→ja と全パターンを回す。
-    expect(sound.text.x).toBe(52)
+    expect(sound.text.x).toBe(42)
     expect(language.text.x).toBe(-248)
     const soundLabels = new Set<string>()
     const langLabels = new Set<string>()
     for (let i = 0; i < 2; i++) {
       soundLabels.add(sound.text.text)
       sound.text.emit('pointertap', {} as FederatedPointerEvent)
-      expect(sound.text.x).toBe(52)
+      expect(sound.text.x).toBe(42)
     }
     for (let i = 0; i < 2; i++) {
       langLabels.add(language.text.text)
@@ -1416,10 +1416,10 @@ describe('OptionsScene 右下配置の追加観点 (Issue #224)', () => {
     // portrait: バンド左端は rowsRightX(202) − 行幅 で決まり直す。
     // 言語行は Issue #252 の例外で判定幅 404 になるため −202。
     scene.applyLayout(420, 740)
-    expect(sound.text.x).toBe(-138)
+    expect(sound.text.x).toBe(-148)
     expect(language.text.x).toBe(-202)
     sound.text.emit('pointertap', {} as FederatedPointerEvent)
-    expect(sound.text.x).toBe(-138)
+    expect(sound.text.x).toBe(-148)
     language.text.emit('pointertap', {} as FederatedPointerEvent)
     expect(language.text.x).toBe(-202)
   })
