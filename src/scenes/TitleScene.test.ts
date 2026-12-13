@@ -3364,4 +3364,66 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
       result.destroy()
     }
   })
+
+  it('P223-T-35: form 到達後にタイトル再入場を模す (resetProblemPhaseOnEnter) と段は problem のまま phase が players に戻り、人数行が可視・パネル前提が null に戻る', () => {
+    const onStageChange = vi.fn()
+    const scene = makeScene(onStageChange)
+    openProblem(scene)
+    tapEntry(playerEntry(scene, 'versus'))
+    expect(scene.getProblemPhase()).toBe('form')
+    expect(
+      problemPanelModeFor(
+        'title',
+        scene.getStage(),
+        false,
+        scene.getProblemPhase()
+      )
+    ).toBe('problem')
+    scene.resetProblemPhaseOnEnter()
+    // 段保持 (Issue #187 の既存挙動) のまま、フェーズだけが戻る。
+    expect(scene.getStage()).toBe('problem')
+    expect(scene.getProblemPhase()).toBe('players')
+    const ints = internals(scene)
+    for (const e of ints.problemPlayerEntries) {
+      expect(e.node.visible).toBe(true)
+    }
+    for (const e of ints.problemEntries) expect(e.node.visible).toBe(true)
+    // パネルは出ない前提が成立する (players フェーズは人数行だけ)。
+    expect(
+      problemPanelModeFor(
+        'title',
+        scene.getStage(),
+        false,
+        scene.getProblemPhase()
+      )
+    ).toBeNull()
+    // パネル表示同期 (main の syncProblemPanelMode) が追随できるよう
+    // onStageChange が通知される (開く 1 回 + form 遷移 1 回 + 本リセット 1 回)。
+    expect(onStageChange).toHaveBeenCalledTimes(3)
+  })
+
+  it('P223-T-36: タイトル再入場で phase が players に戻っても getProblemPlayers() は最後の選択を保持する', () => {
+    const scene = makeScene()
+    openProblem(scene)
+    tapEntry(playerEntry(scene, 'versus'))
+    expect(scene.getProblemPlayers()).toBe('versus')
+    scene.resetProblemPhaseOnEnter()
+    expect(scene.getProblemPhase()).toBe('players')
+    expect(scene.getProblemPlayers()).toBe('versus')
+  })
+
+  it('P223-T-37: 問題段の「もどる」ラベルは辞書 (back) 経由で、言語切替で EN では BACK に差し替わり JA へ戻る', () => {
+    const scene = makeScene()
+    const back = internals(scene).problemEntries[0]
+    expect(back.label).toBe('もどる')
+    expect(back.text?.text).toBe('もどる')
+    setLanguage('en')
+    scene.refreshLanguage()
+    expect(back.label).toBe('BACK')
+    expect(back.text?.text).toBe('BACK')
+    setLanguage('ja')
+    scene.refreshLanguage()
+    expect(back.label).toBe('もどる')
+    expect(back.text?.text).toBe('もどる')
+  })
 })

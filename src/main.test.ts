@@ -1619,6 +1619,28 @@ describe('main.ts 静的ガード (Issue #183)', () => {
   })
 })
 
+describe('main.ts 静的ガード (Issue #223)', () => {
+  it("P223-M01: setActiveScene の 'title' 経路が titleScene.resetProblemPhaseOnEnter() を呼び、呼び出しは main.ts 全体でその 1 箇所だけ", () => {
+    const body = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    const titleCase = body.slice(
+      body.indexOf("case 'title':"),
+      body.indexOf("case 'single':")
+    )
+    // タイトルへ (再) 入場する遷移でのみ問題段フェーズを人数選択へ
+    // 戻す (結果画面・プレイ中 BackButton からの復帰もこの経路を通る)。
+    expect(titleCase).toContain('titleScene.resetProblemPhaseOnEnter()')
+    // 他の遷移経路や初期化に複製されていない (コメント除去後のコードで数える)。
+    expect(
+      mainCode.match(/titleScene\.resetProblemPhaseOnEnter\(\)/g)
+    ).toHaveLength(1)
+    const otherCases = body.slice(body.indexOf("case 'single':"))
+    expect(otherCases).not.toContain('resetProblemPhaseOnEnter()')
+  })
+})
+
 /**
  * Issue #187 の main.ts 配線に対するガード。
  *

@@ -421,7 +421,7 @@ export class TitleScene extends Container {
     }
     {
       const entry = this.addSetupItem(
-        'もどる',
+        t('back', undefined, this.language),
         layout.setupStartY,
         'back',
         this.problemEntries
@@ -601,7 +601,8 @@ export class TitleScene extends Container {
    * 新しい言語のもので置き換える。選択段のテキスト行も Issue #203 で
    * ローカライズ対象になったため、静的な「はじめる」「もどる」行の
    * ラベルと、動的なモード / 難易度行 (`refreshSetupLabels`) も
-   * 新しい言語で描き直す。
+   * 新しい言語で描き直す。問題段の「もどる」行も同じ辞書キーで
+   * 差し替える (Issue #223)。
    */
   refreshLanguage(): void {
     const next = getLanguage()
@@ -636,6 +637,15 @@ export class TitleScene extends Container {
         entry.label = t('setupStart', undefined, this.language)
         entry.text.text = entry.label
       } else if (entry.setupRole === 'back') {
+        entry.label = t('back', undefined, this.language)
+        entry.text.text = entry.label
+      }
+    }
+    // 問題段の「もどる」も同じ辞書キー (back) で差し替える
+    // (Issue #223: 構築・差し替えとも選択段と経路を揃える)。
+    for (const entry of this.problemEntries) {
+      if (!entry.text) continue
+      if (entry.setupRole === 'back') {
         entry.label = t('back', undefined, this.language)
         entry.text.text = entry.label
       }
@@ -680,6 +690,27 @@ export class TitleScene extends Container {
   /** 現在の問題段サブフェーズ (Issue #223)。テスト・観測用。 */
   getProblemPhase(): ProblemPhase {
     return this.problemPhase
+  }
+
+  /**
+   * タイトルシーンへの (再) 入場時の正規化 (Issue #223)。
+   *
+   * 段そのものは保持する (問題ラン終了後の結果画面やプレイ中の
+   * BackButton からタイトルへ戻っても、段は Issue #187 以来の既存
+   * 挙動として残る)。ただし段が 'problem' のまま form フェーズに
+   * 直接着地すると、人数の再選択を必ず経るという Issue #223 の
+   * 趣旨が崩れるため、入場時はフェーズだけを 'players' へ戻す。
+   * 選択済みの人数 ({@link getProblemPlayers}) は最後の選択の保持が
+   * 仕様であり、ここでは変更しない。main.ts が
+   * `setActiveScene('title')` のたびに本メソッドを呼び、フェーズが
+   * 変わった場合は onStageChange 経由で問題パネルの表示同期
+   * (syncProblemPanelMode) が追随する。
+   */
+  resetProblemPhaseOnEnter(): void {
+    if (this.stage !== 'problem' || this.problemPhase === 'players') return
+    this.problemPhase = 'players'
+    this.applyStageVisibility()
+    this.onStageChange?.()
   }
 
   /** 問題段で選択した人数 (Issue #223)。フォーム開始の正本。 */

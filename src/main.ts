@@ -1132,6 +1132,10 @@ async function bootstrap(): Promise<void> {
         // 遷移がここを通るため、設定以外からの復帰でも安全に呼べる
         // (変わっていなければ TitleScene 側で no-op)。
         titleScene.refreshLanguage()
+        // 問題段のまま戻ってきた場合はフェーズを人数選択へ戻す
+        // (Issue #223)。段と選択済み人数は保持され、フェーズが
+        // 変われば onStageChange 経由でパネル表示も同期し直される。
+        titleScene.resetProblemPhaseOnEnter()
         activeUnsub = titleScene.attachInputs(keyboard)
         sound.playBgm('bgm-title', { fadeMs: 500 })
         break
