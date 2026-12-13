@@ -2750,7 +2750,7 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     expect(start.style.dropShadow).toMatchObject(BASE_SHADOW)
   })
 
-  it('TC-201-T-06: 難易度・モードの全ての語でラベル左端 (anchor.x = 0, x 固定) は動かず、「はじめる」はバンド中央寄せのまま', () => {
+  it('TC-201-T-06: 難易度・モードの全ての語でラベル左端 (anchor.x = 0, x 固定) は動かず、「はじめる」は右寄せ (anchor (1, 0.5), x=+180, 右端 = setupRightX 392)', () => {
     const { scene } = makeScene()
     tap(scene, 'シングル')
     expect(scene.getStage()).toBe('setup')
@@ -2802,9 +2802,21 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     expect(modeEntry.node.x).toBe(212)
     expect(modeLefts).toEqual([102, 102, 102])
 
-    // 「はじめる」はバンド中央寄せのまま。「もどる」は Issue #224 で
-    // 左上の独立要素となり左端固定アンカー。
-    expect(textOf(setupEntry(scene, 2)).anchor.x).toBe(0.5)
+    // 「はじめる」は Issue #226 で右寄せ: anchor (1, 0.5)、text.x = +180、
+    // 字形の右端 = ノード x + 180 = setupRightX (392) で、モード/難易度の
+    // 語を循環させた後でも不変。「もどる」は Issue #224 で左上の独立
+    // 要素となり左端固定アンカー。
+    const startEntry = setupEntry(scene, 2)
+    const start = textOf(startEntry)
+    expect(start.anchor.x).toBe(1)
+    expect(start.anchor.y).toBe(0.5)
+    expect(start.x).toBe(180)
+    expect(startEntry.node.x).toBe(212)
+    expect(startEntry.node.x).toBe(392 - 180)
+    // 字形右端 = node.x + text.x − anchor.x × width + width = node.x + 180。
+    expect(
+      startEntry.node.x + start.x - start.anchor.x * start.width + start.width
+    ).toBe(392)
     expect(textOf(setupEntry(scene, 3)).anchor.x).toBe(0)
   })
 
@@ -2845,7 +2857,7 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     ])
   })
 
-  it('TC-201-T-09: 選択段で hover した行の下線はテキストの実左端から実幅で引かれる (難易度 = 左端固定 122、「はじめる」= 212 − w/2)', () => {
+  it('TC-201-T-09: 選択段で hover した行の下線はテキストの実左端から実幅で引かれる (難易度 = 左端固定 122、「はじめる」= setupRightX 392 − w)', () => {
     const { scene } = makeScene()
     tap(scene, 'シングル')
     expect(scene.getStage()).toBe('setup')
@@ -2869,14 +2881,14 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     expect((b.minY + b.maxY) / 2).toBeCloseTo(difficultyEntry.centerY + 17, 5)
     difficultyEntry.node.emit('pointerout', {} as FederatedPointerEvent)
 
-    // 「はじめる」(中央寄せ、anchor.x = 0.5): 下線はバンド中心
-    // (ノード x 212 + text.x = 0) − w/2 から引かれる。
+    // 「はじめる」(右寄せ、anchor.x = 1, text.x = +180): 下線は
+    // setupRightX (392) − 実幅 w から引かれる。
     const startEntry = setupEntry(scene, 2)
     const start = textOf(startEntry)
     startEntry.node.emit('pointerover', {} as FederatedPointerEvent)
     scene.update(16)
     const startWidth = start.width
-    const startLeft = 212 - startWidth / 2
+    const startLeft = 392 - startWidth
     b = underlineBounds()
     expect(b.minX).toBeCloseTo(startLeft - 0.5, 5)
     expect(b.maxX).toBeCloseTo(startLeft + startWidth + 0.5, 5)
@@ -2935,20 +2947,23 @@ describe('TitleScene の選択段スタイル (Issue #198)', () => {
     return (s as unknown as { setupEntries: SetupEntryShape[] }).setupEntries
   }
 
-  it('TC-198-T-01: 選択段の全行は共有クリック可能スタイル (20px) で align center、中央寄せ行の text.x は 0 (Issue #201 の左端固定行と「はじめる」の塗りを除く)', () => {
+  it('TC-198-T-01: 選択段の全行は共有クリック可能スタイル (20px) で align center、text.x は [−110, −90, +180, 0] (Issue #201 の左端固定行と「はじめる」の塗り・右寄せを除く)', () => {
     const scene = new TitleScene(() => {})
     scenes.push(scene)
     const entries = setupEntriesOf(scene)
     expect(entries.length).toBe(4)
     // 行順: 0=モード (左端 -110), 1=難易度 (左端 -90),
-    // 2=はじめる (中央寄せ x=0、塗りのみ CLICKABLE_GLOW_COLOR),
-    // 3=もどる (中央寄せ x=0)。
-    const expectedX = [-110, -90, 0, 0]
+    // 2=はじめる (右寄せ x=+180、anchor (1, 0.5)、塗りのみ CLICKABLE_GLOW_COLOR),
+    // 3=もどる (x=0)。
+    const expectedX = [-110, -90, 180, 0]
     entries.forEach((entry, i) => {
       if (!entry.text) throw new Error('選択段の text が見つからない')
       if (i === 2) {
-        // 「はじめる」は塗りだけが違うので、塗り以外を共有として守る。
+        // 「はじめる」は塗りと右寄せアンカーだけが違うので、それ以外を
+        // 共有として守る。
         expect(entry.text.style.fill).toBe(CLICKABLE_GLOW_COLOR)
+        expect(entry.text.anchor.x).toBe(1)
+        expect(entry.text.anchor.y).toBe(0.5)
         const fill = entry.text.style.fill
         entry.text.style.fill = CLICKABLE_FILL
         try {
@@ -3336,7 +3351,7 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
         backRow: { text: Text } | null
       }
       const rInts = result as unknown as {
-        buttons: { centerX: number; centerY: number; text: Text }[]
+        actionRows: { key: string; text: Text }[]
       }
       const snapshot = () => ({
         setupX: tInts.setupEntries[0].node.x,
@@ -3346,10 +3361,14 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
         soundX: oInts.soundRow?.text.x,
         langX: oInts.languageRow?.text.x,
         optBackX: oInts.backRow?.text.x,
-        resultCenters: rInts.buttons.map(b => [b.centerX, b.centerY]),
-        resultTextX: rInts.buttons.map(b => b.text.x),
+        resultTextX: rInts.actionRows.map(r => r.text.x),
+        resultTextY: rInts.actionRows.map(r => r.text.y),
       })
       const initial = snapshot()
+      // Result は Issue #226 の操作行: text.x = [392, 392]、
+      // text.y = [225, 273] (landscape)。
+      expect(initial.resultTextX).toEqual([392, 392])
+      expect(initial.resultTextY).toEqual([225, 273])
       for (let i = 0; i < 2; i++) {
         title.applyLayout(420, 740)
         options.applyLayout(420, 740)
@@ -3425,5 +3444,159 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
     scene.refreshLanguage()
     expect(back.label).toBe('もどる')
     expect(back.text?.text).toBe('もどる')
+  })
+})
+
+// ----------------------------------------------------------------------
+// Issue #226 の新規ピン: 「はじめる」の右端フラッシュ
+// ----------------------------------------------------------------------
+
+describe('TitleScene 「はじめる」右寄せ (Issue #226 新規ピン)', () => {
+  interface EntryShape226 {
+    label: string
+    node: import('pixi.js').Container
+    text: Text | null
+  }
+  interface Internals226 {
+    entries: EntryShape226[]
+    setupEntries: EntryShape226[]
+    continueEntry: EntryShape226 | null
+  }
+  const internals226 = (s: TitleScene): Internals226 =>
+    s as unknown as Internals226
+
+  // text.width の計測には TC-201 と同じ決定的スタブが要る。
+  let savedCanvasRenderingContext2D: unknown
+  function stubCanvasTextMetrics(): void {
+    savedCanvasRenderingContext2D = (
+      globalThis as Record<string, unknown>
+    ).CanvasRenderingContext2D
+    ;(globalThis as Record<string, unknown>).CanvasRenderingContext2D =
+      class {}
+    const ctx = {
+      font: '',
+      letterSpacing: '0px',
+      textLetterSpacing: '0px',
+      measureText: (text: string) => {
+        const width = [...text].length * 20
+        return {
+          width,
+          actualBoundingBoxLeft: 0,
+          actualBoundingBoxRight: width,
+          actualBoundingBoxAscent: 20,
+          actualBoundingBoxDescent: 0,
+        }
+      },
+    }
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      (() => ctx) as never
+    )
+  }
+
+  beforeEach(() => {
+    stubCanvasTextMetrics()
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    if (savedCanvasRenderingContext2D === undefined) {
+      delete (globalThis as Record<string, unknown>)
+        .CanvasRenderingContext2D
+    } else {
+      ;(globalThis as Record<string, unknown>).CanvasRenderingContext2D =
+        savedCanvasRenderingContext2D
+    }
+  })
+
+  const scenes: TitleScene[] = []
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  function makeScene226(): {
+    scene: TitleScene
+    started: { kind: string; mode: string; difficulty: string }[]
+  } {
+    const started: { kind: string; mode: string; difficulty: string }[] = []
+    const scene = new TitleScene(
+      () => undefined,
+      null,
+      (kind, selection) =>
+        started.push({
+          kind,
+          mode: selection.mode,
+          difficulty: selection.difficulty,
+        })
+    )
+    scenes.push(scene)
+    return { scene, started }
+  }
+
+  function tapEntry(entry: EntryShape226): void {
+    entry.node.emit('pointertap', {} as FederatedPointerEvent)
+  }
+
+  function entryByLabel(scene: TitleScene, label: string): EntryShape226 {
+    const t = internals226(scene)
+    const all = [
+      ...t.entries,
+      ...t.setupEntries,
+      ...(t.continueEntry ? [t.continueEntry] : []),
+    ]
+    const e = all.find(x => x.label === label)
+    if (!e) throw new Error(`メニュー行「${label}」が見つからない`)
+    return e
+  }
+
+  function startEntry(scene: TitleScene): EntryShape226 {
+    const e = internals226(scene).setupEntries[2]
+    if (!e?.text) throw new Error('「はじめる」行が見つからない')
+    return e
+  }
+
+  function glyphRightEdge(entry: EntryShape226): number {
+    const text = entry.text
+    if (!text) throw new Error('text が無い')
+    return entry.node.x + text.x - text.anchor.x * text.width + text.width
+  }
+
+  it('N226-T-01: 「はじめる」の右端は両サイズで setupRightX にフラッシュし、語の循環でも動かない', () => {
+    const { scene } = makeScene226()
+    tapEntry(entryByLabel(scene, 'シングル'))
+    expect(scene.getStage()).toBe('setup')
+    const start = startEntry(scene)
+    const text = start.text as Text
+    // landscape: node.x = 392 − 180 = 212、右端 = 392。
+    expect(text.anchor.x).toBe(1)
+    expect(text.anchor.y).toBe(0.5)
+    expect(text.x).toBe(180)
+    expect(start.node.x).toBe(212)
+    expect(start.node.x).toBe(titleLayout(800, 650).setupRightX - 180)
+    expect(glyphRightEdge(start)).toBe(392)
+    expect(glyphRightEdge(start)).toBe(titleLayout(800, 650).setupRightX)
+    // モード / 難易度の語を循環させても右端は動かない。
+    tapEntry(internals226(scene).setupEntries[0])
+    tapEntry(internals226(scene).setupEntries[1])
+    expect(glyphRightEdge(start)).toBe(392)
+    expect(start.node.x).toBe(212)
+    expect(text.x).toBe(180)
+    // portrait: node.x = 202 − 180 = 22、右端 = 202。
+    scene.applyLayout(420, 740)
+    expect(start.node.x).toBe(22)
+    expect(start.node.x).toBe(titleLayout(420, 740).setupRightX - 180)
+    expect(text.x).toBe(180)
+    expect(glyphRightEdge(start)).toBe(202)
+    expect(glyphRightEdge(start)).toBe(titleLayout(420, 740).setupRightX)
+  })
+
+  it('N226-T-02: 右寄せした「はじめる」Text のタップで開始がちょうど 1 回発火する', () => {
+    const { scene, started } = makeScene226()
+    tapEntry(entryByLabel(scene, 'シングル'))
+    expect(scene.getStage()).toBe('setup')
+    tapEntry(startEntry(scene))
+    expect(started).toEqual([
+      { kind: 'single', mode: 'timeAttack', difficulty: 'easy' },
+    ])
   })
 })

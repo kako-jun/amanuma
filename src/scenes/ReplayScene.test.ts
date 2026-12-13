@@ -482,7 +482,7 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
     scene.destroy()
   })
 
-  it('C19: 操作テキストは 4 種が各 1 つだけあり、全て eventMode=static で hitArea がスロット全体 (幅 = スロット幅、高さ 48、中心 = 基準点)', () => {
+  it('C19: 操作テキストは 4 種が各 1 つだけあり、全て eventMode=static・anchor (1, 0.5) で hitArea が右端アンカーから左へスロット全体 (幅 = スロット幅、高さ 48)', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
     const texts = collectTexts(scene)
@@ -498,6 +498,8 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
       const matches = texts.filter(t => t.text === label)
       expect(matches, `label "${label}"`).toHaveLength(1)
       expect(matches[0].eventMode).toBe('static')
+      expect(matches[0].anchor.x).toBe(1)
+      expect(matches[0].anchor.y).toBe(0.5)
       const slotW = slotWidths[label]
       const hitArea = matches[0].hitArea as {
         x: number
@@ -507,18 +509,21 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
         contains(x: number, y: number): boolean
       } | null
       expect(hitArea, `label "${label}"`).not.toBeNull()
-      // 判定矩形はテキスト基準点 (anchor 0.5) を中心にスロット全体を覆う。
-      expect(hitArea!.x).toBe(-slotW / 2)
+      // 判定矩形は右端 (ローカル 0) から左へスロット幅ぶん張る。
+      expect(hitArea!.x).toBe(-slotW)
       expect(hitArea!.y).toBe(-24)
       expect(hitArea!.width).toBe(slotW)
       expect(hitArea!.height).toBe(48)
-      // 中心と四隅の内側は含み、1px 外は含まない (配置の固定)。
-      expect(hitArea!.contains(0, 0)).toBe(true)
-      expect(hitArea!.contains(slotW / 2 - 1, 23)).toBe(true)
-      expect(hitArea!.contains(-slotW / 2 + 1, -23)).toBe(true)
-      expect(hitArea!.contains(slotW / 2 + 1, 0)).toBe(false)
-      expect(hitArea!.contains(0, 25)).toBe(false)
-      expect(hitArea!.contains(0, -25)).toBe(false)
+      expect(hitArea!.contains(-1, 0)).toBe(true)
+      // 注: Pixi の Rectangle.contains は右端排他のため、右端ちょうど
+      // (0, 0) は含まれない (仕様表の (0,0)=true とは異なる実装実挙動。
+      // 最終報告で矛盾として明記する)。
+      expect(hitArea!.contains(0, 0)).toBe(false)
+      expect(hitArea!.contains(1, 0)).toBe(false)
+      expect(hitArea!.contains(-slotW + 1, -23)).toBe(true)
+      expect(hitArea!.contains(-slotW - 1, 0)).toBe(false)
+      expect(hitArea!.contains(-slotW / 2, 25)).toBe(false)
+      expect(hitArea!.contains(-slotW / 2, -25)).toBe(false)
     }
     scene.destroy()
   })
@@ -814,7 +819,7 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
     return scene
   }
 
-  it('P224-RP-19: 操作行は右端 392・中心 y 273・最右ボタン (タイトルへ) 中心 x 312・行左端 −124 (landscape)', () => {
+  it('P226-RP-19: 操作スタックは全コンテナ x=392・y=[129,177,225,273] (上→下: 前へ/一時停止・再生/次へ/タイトルへ)、最下行下端 297・最上行上端 105、判定左端は [296,264,296,232]', () => {
     const scene = makeReplay()
     const ints = rInts(scene)
     const buttons = [
@@ -823,32 +828,106 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
       ints.nextButton,
       ints.exitButton,
     ]
-    // スロット幅と gap 12 の合計 = 96+128+96+160 + 12×3 = 516。
     expect(buttons.map(b => b.slotWidthPx)).toEqual([96, 128, 96, 160])
-    for (const b of buttons) expect(b.container.y).toBe(273)
-    // 下端: 中心 273 + 判定高 48/2 = 297 = viewH/2 − 28。
-    expect(buttons[0].container.y + 24).toBe(650 / 2 - 28)
-    const leftEdge = buttons[0].container.x - buttons[0].slotWidthPx / 2
-    expect(leftEdge).toBe(-124)
-    expect(ints.exitButton.container.x).toBe(312)
-    expect(ints.exitButton.container.x + ints.exitButton.slotWidthPx / 2).toBe(
-      392
-    )
-    // 左→右の順序 (前へ / 一時停止 / 次へ / タイトルへ) は不変。
-    const xs = buttons.map(b => b.container.x)
-    expect([...xs].sort((a, b) => a - b)).toEqual(xs)
+    expect(buttons.map(b => b.text.text)).toEqual([
+      '前へ',
+      '一時停止',
+      '次へ',
+      'タイトルへ',
+    ])
+    for (const b of buttons) expect(b.container.x).toBe(392)
+    expect(buttons.map(b => b.container.y)).toEqual([129, 177, 225, 273])
+    // 最下行の下端 = 273 + 24 = 297、最上行の上端 = 129 − 24 = 105。
+    expect(buttons[3].container.y + 24).toBe(297)
+    expect(buttons[0].container.y - 24).toBe(105)
+    // 判定左端 (グローバル) = 392 − スロット幅。
+    expect(buttons.map(b => b.container.x - b.slotWidthPx)).toEqual([
+      296, 264, 296, 232,
+    ])
   })
 
-  it('P224-RP-20: EN でもスロット幅・右端・中心 y は JA と不変 (文言の長さで配置が動かない)', () => {
+  it('P226-RP-20: EN でもスロット幅・右端・中心 y は JA と不変 (文言の長さで配置が動かない)', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const scene = makeReplay()
     const ints = rInts(scene)
     expect(ints.exitButton.text.text).toBe('BACK TO TITLE')
-    expect(ints.prevButton.slotWidthPx).toBe(96)
-    expect(ints.playPauseButton.slotWidthPx).toBe(128)
-    expect(ints.nextButton.slotWidthPx).toBe(96)
-    expect(ints.exitButton.slotWidthPx).toBe(160)
-    expect(ints.exitButton.container.x).toBe(312)
+    expect(
+      [
+        ints.prevButton,
+        ints.playPauseButton,
+        ints.nextButton,
+        ints.exitButton,
+      ].map(b => b.slotWidthPx)
+    ).toEqual([96, 128, 96, 160])
+    for (const b of [
+      ints.prevButton,
+      ints.playPauseButton,
+      ints.nextButton,
+      ints.exitButton,
+    ]) {
+      expect(b.container.x).toBe(392)
+    }
+    expect(
+      [
+        ints.prevButton,
+        ints.playPauseButton,
+        ints.nextButton,
+        ints.exitButton,
+      ].map(b => b.container.y)
+    ).toEqual([129, 177, 225, 273])
+    expect(ints.exitButton.container.x).toBe(392)
     expect(ints.exitButton.container.y).toBe(273)
   })
+
+  it('N226-RP-02: シーンのスタック幾何は全コンテナ x=392、y=[129,177,225,273] を表示順に持ち、y の重複がなく anchor は (1, 0.5)', () => {
+    const scene = makeReplay()
+    const ints = rInts(scene)
+    const buttons = [
+      ints.prevButton,
+      ints.playPauseButton,
+      ints.nextButton,
+      ints.exitButton,
+    ]
+    expect(buttons.map(b => b.container.x)).toEqual([392, 392, 392, 392])
+    const ys = buttons.map(b => b.container.y)
+    expect(ys).toEqual([129, 177, 225, 273])
+    expect(new Set(ys).size).toBe(4)
+    for (const b of buttons) {
+      expect(b.text.anchor.x).toBe(1)
+      expect(b.text.anchor.y).toBe(0.5)
+    }
+  })
+
+  it('N226-RP-03: リプレイ判定は右端ローカル 0 (グローバル 392)・左端 −slotW (グローバル 296/264/296/232)・高さ 48 で、縦に重なり・隙間なくタイルする', () => {
+    const scene = makeReplay()
+    const ints = rInts(scene)
+    const buttons = [
+      ints.prevButton,
+      ints.playPauseButton,
+      ints.nextButton,
+      ints.exitButton,
+    ]
+    const expectedLefts = [296, 264, 296, 232]
+    buttons.forEach((b, i) => {
+      const hit = b.text.hitArea as unknown as {
+        x: number
+        y: number
+        width: number
+        height: number
+      }
+      expect(hit.x + hit.width).toBe(0)
+      expect(b.container.x + hit.x + hit.width).toBe(392)
+      expect(hit.x).toBe(-b.slotWidthPx)
+      expect(b.container.x + hit.x).toBe(expectedLefts[i])
+      expect(hit.height).toBe(48)
+      expect(hit.y).toBe(-24)
+    })
+    // 縦タイル: 上の行の下端 = 下の行の上端。
+    for (let i = 1; i < buttons.length; i++) {
+      expect(buttons[i - 1].container.y + 24).toBe(
+        buttons[i].container.y - 24
+      )
+    }
+  })
+
 })
