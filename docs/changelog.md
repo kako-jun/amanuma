@@ -21,6 +21,9 @@
   - 配置不変条件: 右セル端はブロック右端に固定、行の垂直中心は行中心 y のまま。ブロック幅 320・対戦中心 ±172・ラベルずらし 12px・行ピッチ 62 は不変で、対戦側の既存クリアランス導出 (#246/#249) も有効なまま (縮小するのは左端と高さだけで、拘束を決める MOVES 行は基準幅に届かず決して縮小しない)
   - 汎用行幅の純粋関数 `nixieRowTextWidthPx` ('.' と '/' の細幅を含む、描画側 GlyphRow の規則と一致) を `scoreDisplay.ts` に追加。フォールバック表示 (22px テキスト) は "100:00.000" でも約 120px で収まるため変更なし
   - 他面の 100 分判定 (セル基準、コード変更なし): ライブ HUD (`full`) は時間行約 154.4px・左端約 79.6 で上限近い差分との重なり最悪約 25.2px (半透明同士、破綻なし)、対戦の共有時計 (`time`) は不可視のユニット端を約 26.5px 超えるが最近接要素まで約 75px、リプレイはライブと同じ表示のため同一判定。`NIXIE_TIME_ROW_GLYPH_BUDGET` のコメントにも追記した
+- **棋譜形式を v2 に上げ、必須項目 `versus` を `battle` へ改名した (#273)**
+  - kako 決定 (2026-12-13: 「棋譜の versus 項目も battle に変えて（互換なしで）」) により、`KIFU_VERSION` を 1 → 2 に上げ、棋譜レコード / YAML / レコーダのヘッダ / 再生の項目名を `versus` から `battle` へ改名した。旧 `versus` 項目のエイリアス読みは入れないため、v1 ファイルは `unsupported version: 1` で明確に拒否される
+  - 対象は棋譜のみで、問題定義 JSON の `versus` は対象外・変更なし
 - **画面見出しを UI 言語によらず英語のみの画像文字にした (#262)**
   - kako 決定 (2026-12-13) により、画面見出しは UI 言語が日本語でも英語でも英語のみの画像文字で表示するようにした。対象はリザルト見出し (GAME OVER / CLEAR / YOU WIN / YOU LOSE) と設定見出し (SETTINGS) で、#257 で導入した設定見出しの専用アセット化はこの形に置き換わる
   - 生成器 `tools/make-title-assets.py` の見出し生成を英語のみにし、総出力は 29 点 → 24 点になった。日本語の見出し PNG 5 点 (`result-heading-ja-gameover.png` / `result-heading-ja-cleared.png` / `result-heading-ja-win.png` / `result-heading-ja-lose.png` / `settings-heading-ja.png`) は削除した
