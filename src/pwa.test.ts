@@ -48,6 +48,11 @@ function pngDimensions(bytes: Uint8Array): { width: number; height: number } {
   }
 }
 
+/** バイト列の sha256 hex (nixie.test.ts の sha256Hex と同じ流儀)。 */
+function sha256Hex(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
 /** public/ 配下のファイルをバイナリで読む (src/ から見た相対 URL)。 */
 function readPublicFile(src: string): Uint8Array {
   return readFileSync(
@@ -320,7 +325,8 @@ describe('PWA 静的ガード (Issue #196)', () => {
     const small = readFileSync(
       new URL('../tools/pwa-icon-source-small.png', import.meta.url)
     )
-    expect(small.equals(detailed)).toBe(false)
+    // @types/node を入れないため Buffer.equals ではなく sha256 で比べる。
+    expect(sha256Hex(small)).not.toBe(sha256Hex(detailed))
   })
 
   it('T196-21: コミット済み出力 4 点の sha256 を固定する', () => {
@@ -359,6 +365,7 @@ describe('PWA 静的ガード (Issue #196)', () => {
     // 潰れる回帰を防ぐ。
     const any = readPublicFile('/pwa-icon-512.png')
     const maskable = readPublicFile('/pwa-icon-maskable-512.png')
-    expect(Buffer.from(maskable).equals(Buffer.from(any))).toBe(false)
+    // @types/node を入れないため Buffer.equals ではなく sha256 で比べる。
+    expect(sha256Hex(maskable)).not.toBe(sha256Hex(any))
   })
 })

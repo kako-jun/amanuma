@@ -529,7 +529,6 @@ describe('棋譜記録 レビュー修正 (PR #171 #3 / #4)', () => {
     // レコードは静定後に onKifuRecord で届く)。
     let kifuAtDecision: KifuRecord | null | undefined
     let winnerChainingAtDecision = false
-    let winNotifiedAtDecision: boolean | undefined
     let delivered: KifuRecord | null = null
     let resolveDelivered: () => void = () => {}
     const deliveredPromise = new Promise<void>(r => {
@@ -598,7 +597,7 @@ describe('棋譜記録 レビュー修正 (PR #171 #3 / #4)', () => {
     }
     expect(isSettled()).toBe(true)
     winnerChainingAtDecision = scene.p1.isChainSequenceActive
-    winNotifiedAtDecision = kifuAtDecision !== undefined
+    const winNotifiedAtDecision = kifuAtDecision !== undefined
     expect(winnerChainingAtDecision).toBe(true)
     expect(winNotifiedAtDecision).toBe(false)
     expect(kifuAtDecision).toBeUndefined()
