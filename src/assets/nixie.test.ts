@@ -268,7 +268,7 @@ const GLYPH_FILES = [
 const ALL_NIXIE_FILES = [...GLYPH_FILES, 'nixie-dot.png']
 
 describe('nixie アートワークの実ファイル検証 (Issue #188)', () => {
-  it('NXA-06: 実ファイルはグリフ 13 点のみで 8bit RGBA、台座ファイルは無く、グリフのサイズは 4–16KB の範囲 (Issue #241 / #244 / #250)', () => {
+  it('NXA-06: 実ファイルはグリフ 13 点のみで 8bit RGBA、台座ファイルは無く、グリフのサイズは 1–13KB の範囲で合計も固定する (Issue #241 / #244 / #250)', () => {
     for (const name of ALL_NIXIE_FILES) {
       const bytes = readFileSync(new URL(`./${name}`, import.meta.url))
       // IHDR データは byte 16 から: 幅 (16–19)・高さ (20–23) に続き、
@@ -280,49 +280,65 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
     expect(
       existsSync(new URL('./nixie-base.png', import.meta.url).pathname)
     ).toBe(false)
-    // グリフ 13 点のファイルサイズの tripwire。Issue #250 で
-    // 管ガラスを除去しフィラメント + 影だけにしたため、実測は
-    // 約 4.3–13.3KB (最小はドット 4,340B、最大は数字 8 の
-    // 13,267B、13 点合計 125,766B) まで下がり、旧下限 5KB を
-    // ドットが割った。帯域は実測に余裕を持たせて 4–16KB とする
-    // (上限は肥大化の検出、下限は欠落・空ファイルの検出が目的)。
+    // グリフ 13 点のファイルサイズの tripwire。Issue #250 の
+    // レビュー修正で色ベースのガラス除去が入ったため、再実測は
+    // 最小がドット 1,575B、最大が数字 8 の 12,339B、13 点合計
+    // 101,124B (プラス 3,665B / コロン 2,916B も旧下限 4KB を
+    // 割る)。帯域は 1–13KB とする: 下限は欠落・空ファイルの
+    // 検出、上限はガラス残存ありの旧グリフ (fixture 実測
+    // 7,909–17,129B、数字・プラス・コロンは全点 13KB 超) を
+    // 落とす。合計も 90–110KB に固定し、ドット単点のように
+    // 個別帯域をすり抜ける旧グリフ (fixture 合計 195,812B) も
+    // 落とす。
+    let total = 0
     for (const name of ALL_NIXIE_FILES) {
       const size = readFileSync(
         new URL(`./${name}`, import.meta.url)
       ).byteLength
-      expect(size).toBeGreaterThan(4 * 1024)
-      expect(size).toBeLessThan(16 * 1024)
+      total += size
+      expect(size).toBeGreaterThan(1 * 1024)
+      expect(size).toBeLessThan(13 * 1024)
     }
+    expect(total).toBeGreaterThan(90 * 1024)
+    expect(total).toBeLessThan(110 * 1024)
   })
 
   it('NXA-07: 数字グリフの alpha 被覆率はフィラメント + 影だけの新原画の帯域にあり、12 点はすべて相異なる (Issue #250)', () => {
-    // Issue #250 再実測: 管ガラスを除去したため被覆率
-    // (alpha > 16) は数字 0.159–0.321 (最小は数字 1 の 0.159、
-    // 最大は数字 8 の 0.321) まで下がり、旧原画の数字
-    // 0.410–0.524 とは重ならない。明るい芯 (alpha ≥ 180) は
+    // Issue #250 レビュー修正後の再実測: 色ベースのガラス除去で
+    // 被覆率 (alpha > 16) は数字 0.146–0.313 (最小は数字 1、
+    // 最大は数字 8) まで下がり、ガラス残存ありの旧グリフ
+    // (fixture 実測 0.410–0.524) とは重ならない。帯域は実測を
+    // 十分に含む 0.13–0.33 とする。明るい芯 (alpha ≥ 180) は
     // 0.072–0.137 で、全数字が従来の下限条項 (≥ 0.04) を
     // 満たすことは変わらないので、その条項は維持する。
     for (let d = 0; d <= 9; d++) {
       const { png } = loadPng(`nixie-digit-${d}.png`)
       const coverage = alphaFraction(png, a => a > 16)
-      expect(coverage).toBeGreaterThanOrEqual(0.14)
-      expect(coverage).toBeLessThanOrEqual(0.34)
+      expect(coverage).toBeGreaterThanOrEqual(0.13)
+      expect(coverage).toBeLessThanOrEqual(0.33)
       expect(alphaFraction(png, a => a >= 180)).toBeGreaterThanOrEqual(0.04)
     }
-    // 記号は芯の明るさの条項なしで、被覆率だけを見る。
-    // 実測: コロン 0.122、プラス 0.112。
-    for (const name of ['nixie-colon.png', 'nixie-plus.png']) {
-      const { png } = loadPng(name)
-      const coverage = alphaFraction(png, a => a > 16)
-      expect(coverage).toBeGreaterThanOrEqual(0.09)
-      expect(coverage).toBeLessThanOrEqual(0.15)
-    }
-    // ドットも被覆率だけを見る。実測 0.058 (旧原画は 0.235 で
-    // この帯域から外れる)。
+    // 記号は芯の明るさの条項なしで、被覆率だけを見る。ガラス
+    // 除去で大きく下がったため、記号ごとに帯域を分ける:
+    // コロン実測 0.042 に対し 0.03–0.06 (上限は色ベース除去前の
+    // 実測 0.122 と fixture の 0.443 のどちらも下回り、ガラス
+    // 除去の回帰を検出できる)。プラス実測 0.091 に対し
+    // 0.075–0.105 (上限は除去前の実測 0.112 を下回る)。
+    const colon = loadPng('nixie-colon.png').png
+    const colonCoverage = alphaFraction(colon, a => a > 16)
+    expect(colonCoverage).toBeGreaterThanOrEqual(0.03)
+    expect(colonCoverage).toBeLessThanOrEqual(0.06)
+    const plus = loadPng('nixie-plus.png').png
+    const plusCoverage = alphaFraction(plus, a => a > 16)
+    expect(plusCoverage).toBeGreaterThanOrEqual(0.075)
+    expect(plusCoverage).toBeLessThanOrEqual(0.105)
+    // ドットも被覆率だけを見る。実測 0.021 に対し 0.015–0.035
+    // (上限は色ベース除去前の実測 0.058 と fixture の 0.235 の
+    // どちらも下回る)。
     const dot = loadPng('nixie-dot.png').png
     const dotCoverage = alphaFraction(dot, a => a > 16)
-    expect(dotCoverage).toBeGreaterThanOrEqual(0.04)
-    expect(dotCoverage).toBeLessThanOrEqual(0.08)
+    expect(dotCoverage).toBeGreaterThanOrEqual(0.015)
+    expect(dotCoverage).toBeLessThanOrEqual(0.035)
     // 12 点はすべて相異なるファイル (取り違え・複写の検出)。
     const hashes = GLYPH_FILES.map(name =>
       sha256Hex(readFileSync(new URL(`./${name}`, import.meta.url)))
@@ -534,6 +550,25 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
       }
       expect(n / (png.width * png.height)).toBeLessThanOrEqual(0.14)
     }
+    // ガラス残存ゼロの直接ピン (Issue #250 レビュー修正): 管
+    // ガラスの灰色成分は低彩度 (chroma = max(R,G,B) − min(R,G,B)
+    // ≤ 8) かつ R ≥ 30 の画素として残っていた (fixture 実測:
+    // 全点に 624–2,981 px)。色ベース除去後のコミット済み
+    // グリフでは全 13 点でちょうど 0 px であることを固定する
+    // (白熱した芯は chroma がこの条件に入らないことは除去側の
+    // 実測で確認済み)。
+    for (const name of ALL_NIXIE_FILES) {
+      const { png } = loadPng(name)
+      let gray = 0
+      for (let i = 0; i < png.rgba.length; i += 4) {
+        const r = png.rgba[i]
+        const chroma =
+          Math.max(r, png.rgba[i + 1], png.rgba[i + 2]) -
+          Math.min(r, png.rgba[i + 1], png.rgba[i + 2])
+        if (chroma <= 8 && r >= 30) gray++
+      }
+      expect(gray).toBe(0)
+    }
   })
 
   it('NXA-13: フィラメント芯の右下に形に沿った黒い影が焼き込まれている (Issue #250)', () => {
@@ -578,6 +613,81 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
         }
       }
       expect(shadow).toBeGreaterThanOrEqual(100)
+    }
+  })
+
+  it('NXA-14: 影の広がりは芯 bbox に対して下右へ偏り、上左へはほぼ広がらない (影パラメータの実測ピン、Issue #250)', () => {
+    // 影パラメータ (offset (+3, +4)・ぼかし半径 3・alpha ×0.55)
+    // のうち、方向と広がりをコミット済みアセットの実測で固定
+    // する (定数そのもののピンは生成器側の Python テストにある)。
+    // 黒い影画素 (max(R, G, B) ≤ 16 かつ alpha > 16) が芯
+    // (alpha ≥ 180) の bbox の外側へどう広がるかを見る。
+    // 実測 (全 13 点): 右側の画素数 21–502 に対し左側 0–3、
+    // 下側 27–255 に対し上側 0–1。広がりの最大値 (bbox からの
+    // 距離) は右 4–8px・下 5–8px (offset + ぼかしの届く範囲)
+    // に対し、左・上は最大でも 1px (ぼかしの回り込みのみ)。
+    // 影が無い・中央対称・左上方向のいずれでもこのピンは落ちる。
+    for (const name of ALL_NIXIE_FILES) {
+      const { png } = loadPng(name)
+      let minX = png.width
+      let maxX = -1
+      let minY = png.height
+      let maxY = -1
+      for (let y = 0; y < png.height; y++) {
+        for (let x = 0; x < png.width; x++) {
+          if (alphaAt(png, x, y) >= 180) {
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
+            if (y < minY) minY = y
+            if (y > maxY) maxY = y
+          }
+        }
+      }
+      let right = 0
+      let left = 0
+      let below = 0
+      let above = 0
+      let rightExtent = 0
+      let leftExtent = 0
+      let belowExtent = 0
+      let aboveExtent = 0
+      for (let y = 0; y < png.height; y++) {
+        for (let x = 0; x < png.width; x++) {
+          const i = (y * png.width + x) * 4
+          const isShadow =
+            png.rgba[i + 3] > 16 &&
+            png.rgba[i] <= 16 &&
+            png.rgba[i + 1] <= 16 &&
+            png.rgba[i + 2] <= 16
+          if (!isShadow) continue
+          if (x > maxX) {
+            right++
+            rightExtent = Math.max(rightExtent, x - maxX)
+          }
+          if (x < minX) {
+            left++
+            leftExtent = Math.max(leftExtent, minX - x)
+          }
+          if (y > maxY) {
+            below++
+            belowExtent = Math.max(belowExtent, y - maxY)
+          }
+          if (y < minY) {
+            above++
+            aboveExtent = Math.max(aboveExtent, minY - y)
+          }
+        }
+      }
+      expect(right).toBeGreaterThanOrEqual(15)
+      expect(left).toBeLessThanOrEqual(5)
+      expect(below).toBeGreaterThanOrEqual(20)
+      expect(above).toBeLessThanOrEqual(5)
+      expect(rightExtent).toBeGreaterThanOrEqual(3)
+      expect(rightExtent).toBeLessThanOrEqual(9)
+      expect(belowExtent).toBeGreaterThanOrEqual(4)
+      expect(belowExtent).toBeLessThanOrEqual(9)
+      expect(leftExtent).toBeLessThanOrEqual(2)
+      expect(aboveExtent).toBeLessThanOrEqual(2)
     }
   })
 })

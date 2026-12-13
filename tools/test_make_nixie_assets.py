@@ -28,6 +28,7 @@ from PIL import Image, ImageDraw
 
 TOOLS_DIR = Path(__file__).resolve().parent
 ASSETS_DIR = TOOLS_DIR.parent / "src" / "assets"
+FIXTURE_DIR = TOOLS_DIR / "nixie-fixture"
 
 _spec = importlib.util.spec_from_file_location(
     "make_nixie_assets", TOOLS_DIR / "make-nixie-assets.py"
@@ -156,6 +157,20 @@ class RefineGlyph(unittest.TestCase):
         # the opaque core, so the composite is the core itself).
         self.assertEqual(refined.getpixel((48, 72)), (255, 180, 90, 255))
 
+    def test_shadow_parameters_are_the_pinned_values(self):
+        # 影パラメータの定数ピン (Issue #250 レビュー修正)。実測
+        # 側のピン (芯 bbox に対する下右への偏り) は vitest 側の
+        # NXA-14 にある。ここでは生成器の定数そのものが目視調整
+        # の最終値から silently 変わらないことを固定する。
+        self.assertEqual(gen.SHADOW_OFFSET_PX, (3, 4))
+        self.assertEqual(gen.SHADOW_BLUR_RADIUS_PX, 3)
+        self.assertEqual(gen.SHADOW_ALPHA_SCALE, 0.55)
+        # alpha 整形とガラス除去の境界も最終段の前提として固定。
+        self.assertEqual(gen.FILAMENT_ALPHA_FLOOR, 48)
+        self.assertEqual(gen.FILAMENT_ALPHA_FULL, 96)
+        self.assertEqual(gen.GLASS_CHROMA_MAX, 32)
+        self.assertEqual(gen.GLASS_ALPHA_MAX, 128)
+
     def test_shadow_is_black_offset_and_shaped_like_the_filament(self):
         refined = gen.refine_glyph(self._glyph())
         dx, dy = gen.SHADOW_OFFSET_PX
@@ -185,6 +200,56 @@ class RefineGlyph(unittest.TestCase):
                     (outs[0] / name).read_bytes(), (outs[1] / name).read_bytes()
                 )
 
+    def test_refine_of_fixture_reproduces_committed_glyphs_byte_for_byte(self):
+        # S2 (Issue #250 レビュー修正): 正規の再生成手順
+        # `make-nixie-assets.py refine tools/nixie-fixture src/assets`
+        # の出力が、コミット済みグリフ 13 点と全点バイト一致する
+        # ことを固定する。置き場所は Python テスト側: 生成器も
+        # fixture も Python / tools 側の資産であり、vitest 側の
+        # 再生成テスト (nixie-regen.test.ts) は原画シート前提の
+        # v2 モード専用で環境変数ゲート付きのため、refine の
+        # バイト一致はここで常時実行できる形が正直である。
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            rc = gen.main(
+                [
+                    "make-nixie-assets.py",
+                    "refine",
+                    str(FIXTURE_DIR),
+                    str(out_dir),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            names = sorted(p.name for p in out_dir.iterdir())
+            committed = sorted(p.name for p in ASSETS_DIR.glob("nixie-*.png"))
+            self.assertEqual(len(committed), 13)
+            self.assertEqual(names, committed)
+            for name in committed:
+                self.assertEqual(
+                    (out_dir / name).read_bytes(),
+                    (ASSETS_DIR / name).read_bytes(),
+                    name,
+                )
+
+    def test_refine_of_committed_glyphs_differs_from_committed(self):
+        # 二重適用のピン: refine 済みグリフ (コミット済みアセット)
+        # を入力にすると影が二重に焼き込まれ抽出も二度かかるため、
+        # 出力は全点でコミット済みと異なるはず。fixture を使わず
+        # 誤って src/assets を入力に再生成する事故は、バイト一致
+        # しないことで検出できる (上の S2 と対になる)。
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            rc = gen.main(
+                ["make-nixie-assets.py", "refine", str(ASSETS_DIR), str(out_dir)]
+            )
+            self.assertEqual(rc, 0)
+            for name in sorted(p.name for p in ASSETS_DIR.glob("nixie-*.png")):
+                self.assertNotEqual(
+                    (out_dir / name).read_bytes(),
+                    (ASSETS_DIR / name).read_bytes(),
+                    name,
+                )
+
     def test_committed_glyphs_keep_the_shared_canvas_size(self):
         # refine はキャンバス寸法を変えない (配置計算がテクスチャ
         # 寸法に依存しない前提、冒頭のモジュール docstring 参照)。
@@ -197,9 +262,9 @@ class DeriveDot(unittest.TestCase):
     """derive_dot (Issue #228): nixie-dot.png is derived from the
     committed nixie-colon.png by erasing the top dot only."""
 
-    def _derive(self, out_dir: Path) -> Path:
+    def _derive(self, out_dir: Path, colon: Path | None = None) -> Path:
         out_dir.mkdir(parents=True, exist_ok=True)
-        gen.derive_dot(ASSETS_DIR / "nixie-colon.png", out_dir)
+        gen.derive_dot(colon or ASSETS_DIR / "nixie-colon.png", out_dir)
         return out_dir / "nixie-dot.png"
 
     def test_two_runs_are_byte_identical(self):
@@ -209,19 +274,30 @@ class DeriveDot(unittest.TestCase):
             self.assertEqual(a.read_bytes(), b.read_bytes())
 
     def test_derived_output_matches_committed_dot(self):
-        # Issue #250 以前は derive_dot(committed colon) が committed
-        # dot とバイト一致した。#250 で影がグリフごとに焼き込まれる
-        # ようになると、派生と最終段は可換でなくなる (refined colon
-        # から派生すると上ドットの影の尾が消去矩形の下に残り、
-        # refined dot にはそれが無い)。committed dot は「コロンから
-        # 派生したファイルに最終段を通したもの」が正であり、ここでは
-        # バイト一致の代わりに、派生結果が下ドットだけを残す幾何
-        # (test_output_geometry_keeps_only_the_bottom_dot) と最終段の
-        # 決定性 (RefineGlyph) で固定する。
+        # 派生関係そのものの強いピン (Issue #250 レビュー修正で
+        # assertNotEqual への格下げから復元)。派生と最終段は
+        # 可換でない (refined colon から派生すると上ドットの影の
+        # 尾が残る) ため、正しい鎖は refine 前のコロンから始まる:
+        #   derive_dot(fixture colon) == fixture dot (バイト一致)
+        #   refine(derive_dot(fixture colon)) == committed dot
+        # 後段は「コロンから派生したファイルに最終段を通したもの
+        # が committed dot である」という派生関係そのものである。
         with tempfile.TemporaryDirectory() as tmp:
-            out = self._derive(Path(tmp))
-            committed = (ASSETS_DIR / "nixie-dot.png").read_bytes()
-            self.assertNotEqual(out.read_bytes(), committed)
+            derived = self._derive(
+                Path(tmp) / "derived", FIXTURE_DIR / "nixie-colon.png"
+            )
+            self.assertEqual(
+                derived.read_bytes(),
+                (FIXTURE_DIR / "nixie-dot.png").read_bytes(),
+            )
+            refined_path = Path(tmp) / "refined-dot.png"
+            gen.refine_glyph(
+                Image.open(derived).convert("RGBA")
+            ).save(refined_path)
+            self.assertEqual(
+                refined_path.read_bytes(),
+                (ASSETS_DIR / "nixie-dot.png").read_bytes(),
+            )
 
     def test_output_geometry_keeps_only_the_bottom_dot(self):
         with tempfile.TemporaryDirectory() as tmp:
