@@ -59,11 +59,9 @@ import titleMenuEnOptionsUrl from './title-menu-en-options.png'
 import menuSetupJaStartUrl from './menu-setup-ja-start.png'
 import menuSetupEnStartUrl from './menu-setup-en-start.png'
 import menuResultJaRetryUrl from './menu-result-ja-retry.png'
-import menuResultJaTitleUrl from './menu-result-ja-title.png'
 import menuResultJaKifuUrl from './menu-result-ja-kifu.png'
 import menuResultJaReplayUrl from './menu-result-ja-replay.png'
 import menuResultEnRetryUrl from './menu-result-en-retry.png'
-import menuResultEnTitleUrl from './menu-result-en-title.png'
 import menuResultEnKifuUrl from './menu-result-en-kifu.png'
 import menuResultEnReplayUrl from './menu-result-en-replay.png'
 import resultHeadingJaGameoverUrl from './result-heading-ja-gameover.png'
@@ -331,7 +329,7 @@ const SETUP_START_URLS: Record<Language, string> = {
 }
 
 /** リザルト操作行の種別 (Issue #228)。 */
-export type ResultRowKind = 'retry' | 'title' | 'yaml' | 'replay'
+export type ResultRowKind = 'retry' | 'yaml' | 'replay'
 
 /**
  * リザルト操作行の画像 (Issue #228)。メイン段と同じ MENU スタイル
@@ -340,13 +338,11 @@ export type ResultRowKind = 'retry' | 'title' | 'yaml' | 'replay'
 const RESULT_ROW_URLS: Record<Language, Record<ResultRowKind, string>> = {
   ja: {
     retry: menuResultJaRetryUrl,
-    title: menuResultJaTitleUrl,
     yaml: menuResultJaKifuUrl,
     replay: menuResultJaReplayUrl,
   },
   en: {
     retry: menuResultEnRetryUrl,
-    title: menuResultEnTitleUrl,
     yaml: menuResultEnKifuUrl,
     replay: menuResultEnReplayUrl,
   },
@@ -388,8 +384,8 @@ const resultRowTextures: Record<
   Language,
   Record<ResultRowKind, Texture | null>
 > = {
-  ja: { retry: null, title: null, yaml: null, replay: null },
-  en: { retry: null, title: null, yaml: null, replay: null },
+  ja: { retry: null, yaml: null, replay: null },
+  en: { retry: null, yaml: null, replay: null },
 }
 let causticsTexture: Texture | null = null
 let featherTexture: Texture | null = null
@@ -702,7 +698,7 @@ export async function loadPlates(): Promise<void> {
   titleLangs.forEach((lang, i) => {
     setupStartTextures[lang] = setupStartLoaded[i]
   })
-  const resultRowKinds = ['retry', 'title', 'yaml', 'replay'] as const
+  const resultRowKinds = ['retry', 'yaml', 'replay'] as const
   const resultRowLoaded = await Promise.all(
     titleLangs.flatMap(lang =>
       resultRowKinds.map(kind => loadOrNull(RESULT_ROW_URLS[lang][kind]))

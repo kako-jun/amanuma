@@ -247,7 +247,8 @@ async function bootstrap(): Promise<void> {
   // world の外 (stage 直下) なのでシーンの誌面座標に影響されず、表示位置は
   // ビュー左上で固定する。表示するのはゲーム画面 (シングル / 対戦) のみで、
   // 可視切り替えは setActiveScene が行う (タイトル画面自身には出さない。
-  // リザルトには「タイトルへ」、設定には「もどる」が既にあるため出さない)。
+  // リザルトとリプレイには各シーン自身の「タイトルへ」(左上、BackButton
+  // 扱い、Issue #235)、設定には「もどる」が既にあるため出さない)。
   // 右上の MuteButton オーバーレイは Issue #134 で撤去した (音の ON/OFF は
   // 設定画面のサウンド行と M キーが担う)。
   const backButton = new BackButton(() => exitGameToTitle())

@@ -16,9 +16,12 @@
  * 作り直され、盤面全体が跳ねて見えた)。
  *
  * 操作はタッチ (スマートフォン) を標準とする: 右下の縦スタックに
- * 「前へ / 一時停止・再生 / 次へ / タイトルへ」のタップ可能な枠なし
+ * 「前へ / 一時停止・再生 / 次へ」のタップ可能な枠なし
  * テキスト行を上からこの順で並べる (Issue #226: タイトルメインメニュー
- * と同じ見た目・配置の流儀。横並び行は持たない)。キーボード
+ * と同じ見た目・配置の流儀。横並び行は持たない)。「タイトルへ」は
+ * 戻りナビゲーション級 (Issue #235、ユーザーの指示「タイトルへ は
+ * もどると同じ扱いで左上でいいのでは」) として左上に BackButton
+ * 扱い (20px) で置く。キーボード
  * (←/→/Esc) も従来通り裏で効くが、キー名の注記は画面に出さない
  * (Issue #199)。
  *
@@ -26,7 +29,7 @@
  * `versusLayout` (ビュー左上原点) を中心原点へ変換して使い、
  * ライブのゲーム画面と同じ下端アンカーの構図にする。操作スタックは
  * layout.ts の `replayControlsStack` が決める (右下・右寄せ・縦積み、
- * 最下行 = タイトルへ)。操作行の文字サイズは Issue #228 でタイトル
+ * 最下行 = 次へ)。操作行の文字サイズは Issue #228 でタイトル
  * メイン段と同一 (OPERABLE_FONT_SIZE_PX) に統一した。
  *
  * 何手目かの表示 (Issue #228 追加指示): プレーンテキストのステップ
@@ -45,6 +48,7 @@ import {
   SCORE_TOP_PX,
   VERSUS_NIXIE_SCALE,
   VERSUS_NIXIE_TIME_SCALE,
+  backNavPosition,
   replayControlsStack,
   scoreDisplayAnchor,
   singleLayout,
@@ -59,6 +63,7 @@ import {
   OPERABLE_FONT_SIZE_PX,
 } from './clickableStyle'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
+import { BackButton, TITLE_BACK_BUTTON_OPTIONS } from './BackButton'
 import { t } from '../lib/i18n'
 import { onLanguageChange } from '../lib/language'
 
@@ -111,7 +116,8 @@ export class ReplayScene extends Container {
   private readonly prevButton: ControlButton
   private readonly playPauseButton: ControlButton
   private readonly nextButton: ControlButton
-  private readonly exitButton: ControlButton
+  /** 左上の「タイトルへ」(Issue #235、BackButton 扱い)。 */
+  private readonly exitButton: BackButton
   private readonly unsubLanguage: () => void
 
   constructor(opts: ReplaySceneOptions) {
@@ -120,7 +126,7 @@ export class ReplayScene extends Container {
 
     this.addChild(this.boardLayer)
 
-    // 操作行 (Issue #199): 前へ / 一時停止・再生 / 次へ / タイトルへ。
+    // 操作行 (Issue #199): 前へ / 一時停止・再生 / 次へ。
     // 全て pointertap だけで操作でき、キーボードは不要。
     const back = this.makeButton(t('replayPrev'), 140, () => this.stepBack())
     this.prevButton = back
@@ -132,18 +138,23 @@ export class ReplayScene extends Container {
       this.stepForward()
     )
     this.nextButton = forward
-    // 終了ボタンのスロットは広めに取る: 英語の 'BACK TO TITLE' は
-    // Issue #228 の 50px では約 340px になり、判定外へ字形が
-    // はみ出すため 400px を取る。
-    const exit = this.makeButton(t('replayToTitle'), 400, () =>
-      this.opts.onExit()
-    )
+    // 左上の「タイトルへ」(Issue #235): 戻りナビゲーション級として
+    // BackButton をそのまま置く (「もどる」と同じ 20px・左上・下線)。
+    // 言語変更時のラベル差し替えは BackButton 自身の購読が担う。
+    const exit = new BackButton(() => this.opts.onExit(), {
+      ...TITLE_BACK_BUTTON_OPTIONS,
+      labelKey: 'replayToTitle',
+    })
     this.exitButton = exit
-    const buttons = [back, playPause, forward, exit]
+    const navPos = backNavPosition(VIEW_W, VIEW_H)
+    exit.x = navPos.x
+    exit.y = navPos.y
+    this.addChild(exit)
+    const buttons = [back, playPause, forward]
     // 操作要素は右下の縦スタック (Issue #226): スタックの右端・
     // 各行の中心 y は layout.ts の純粋ヘルパーが決め、ボタンは
-    // 上→下の順序 (前へ / 一時停止・再生 / 次へ / タイトルへ、
-    // 最下行がタイトルへ) で右端に揃えて並べる。各コンテナは
+    // 上→下の順序 (前へ / 一時停止・再生 / 次へ、
+    // 最下行が次へ) で右端に揃えて並べる。各コンテナは
     // (右端, 行中心) に置き、テキストは右端アンカーで左へ伸びる。
     const stack = replayControlsStack(
       VIEW_W,
@@ -166,7 +177,7 @@ export class ReplayScene extends Container {
         ? t('replayResume')
         : t('replayPause')
       this.nextButton.text.text = t('replayNext')
-      this.exitButton.text.text = t('replayToTitle')
+      // 「タイトルへ」のラベルは BackButton 自身の言語購読が差し替える。
       // ステップが読み込まれていればニキシー表示も更新する
       // (showStep はデータが無いとき内部で何もしない)。
       this.showStep()
@@ -336,6 +347,11 @@ export class ReplayScene extends Container {
         ? this.p2Display
         : (this.singleDisplay ?? this.p1Display)
     return display ? display.getScoreString() : null
+  }
+
+  /** 左上の「タイトルへ」(テスト・観測用、Issue #235)。 */
+  get titleBackButton(): BackButton {
+    return this.exitButton
   }
 
   /** 現在のステップ番号 (0 = 初期局面)。 */
