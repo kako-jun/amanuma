@@ -105,8 +105,7 @@ describe('ResultInfoDisplay 行フィットの配置 (Issue #271)', () => {
     expect(d.renderMode).toBe('artwork')
     expect(d.getRowStrings()[0][0]).toBe('100:00.000')
     const blocks = resultInfoLayout(layout, 1)
-    const blockRight =
-      blocks[0].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2
+    const blockRight = blocks[0].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2
     const rows = placedOf(d).filter(p => p.kind === 'digits')
     const timeRow = rows.find(p => p.row === 0)!
     const g = rowGeometry(timeRow)
@@ -141,8 +140,7 @@ describe('ResultInfoDisplay 行フィットの配置 (Issue #271)', () => {
     const d = new ResultInfoDisplay([{ elapsedMs: 5999999 }], layout)
     expect(d.getRowStrings()[0][0]).toBe('99:59.999')
     const blocks = resultInfoLayout(layout, 1)
-    const blockRight =
-      blocks[0].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2
+    const blockRight = blocks[0].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2
     const timeRow = placedOf(d).find(p => p.kind === 'digits' && p.row === 0)!
     const g = rowGeometry(timeRow)
     expect(g.glyphHeight).toBeCloseTo(RESULT_INFO_GLYPH_HEIGHT_PX, 10)
@@ -174,8 +172,7 @@ describe('ResultInfoDisplay 行フィットの配置 (Issue #271)', () => {
     // P2 行の先頭インク開始 = 行左端 + フィット後高さでの先頭内余白。
     const p2 = timeRows[1]
     const p2InkStart =
-      p2.obj.x +
-      nixieRowLeadingInkInsetPx('100:00.000', geoms[1].glyphHeight)
+      p2.obj.x + nixieRowLeadingInkInsetPx('100:00.000', geoms[1].glyphHeight)
     expect(p2InkStart).toBeCloseTo(40.2133, 4)
     expect(p2InkStart).toBeGreaterThan(0)
     // P2 のブロック左端基準では基準行と同じ +28.2133 (ブロック左端は
@@ -187,10 +184,7 @@ describe('ResultInfoDisplay 行フィットの配置 (Issue #271)', () => {
     const p1InkEnd =
       p1.obj.x +
       geoms[0].width -
-      nixieFilamentCoreRightCompensationPx(
-        '100:00.000',
-        geoms[0].glyphHeight
-      )
+      nixieFilamentCoreRightCompensationPx('100:00.000', geoms[0].glyphHeight)
     expect(p1InkEnd).toBeCloseTo(-19.7819, 4)
     expect(p2InkStart - p1InkEnd).toBeCloseTo(59.9953, 4)
     expect(p2InkStart - p1InkEnd).toBeGreaterThan(0)

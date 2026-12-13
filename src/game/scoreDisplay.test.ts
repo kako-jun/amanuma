@@ -35,6 +35,7 @@ import {
   NIXIE_GLYPH_ASPECT,
   NIXIE_DIGIT_FILAMENT_END_RATIO,
   NIXIE_COLON_INK_START_RATIO,
+  NIXIE_DIGIT_478_INK_START_RATIO,
   NIXIE_DIGIT_INK_START_RATIO,
   NIXIE_DIGIT_ONE_INK_START_RATIO,
   NIXIE_DOT_INK_START_RATIO,
@@ -717,12 +718,19 @@ describe('nixieRowTextWidthPx とインク開始インクセット (Issue #271)'
     }
   })
 
-  it('NX-38: インク左端比率は原画実測 (数字 28/96、"1" 36/96、":" 42/96、"." 42/96) で、先頭インク内余白は先頭グリフだけで決まる', () => {
+  it('NX-38: インク左端比率は原画実測 (数字 0・2・3・5・6・9 は 28/96、4・7・8 は 27/96、"1" 36/96、":" 42/96、"." 42/96) で、先頭インク内余白は先頭グリフだけで決まる', () => {
     expect(NIXIE_DIGIT_INK_START_RATIO).toBe(28 / 96)
+    expect(NIXIE_DIGIT_478_INK_START_RATIO).toBe(27 / 96)
     expect(NIXIE_DIGIT_ONE_INK_START_RATIO).toBe(36 / 96)
     expect(NIXIE_COLON_INK_START_RATIO).toBe(42 / 96)
     expect(NIXIE_DOT_INK_START_RATIO).toBe(42 / 96)
-    // グリフ高さ 48 (セル幅 32) での内余白 [px]。
+    // グリフ高さ 48 (セル幅 32) での内余白 [px] を全数字で固定する。
+    for (const d of ['0', '2', '3', '5', '6', '9']) {
+      expect(nixieGlyphInkStartInsetPx(d, 48)).toBeCloseTo(28 / 3, 10)
+    }
+    for (const d of ['4', '7', '8']) {
+      expect(nixieGlyphInkStartInsetPx(d, 48)).toBeCloseTo(9, 10)
+    }
     expect(nixieGlyphInkStartInsetPx('9', 48)).toBeCloseTo(28 / 3, 10)
     expect(nixieGlyphInkStartInsetPx('0', 48)).toBeCloseTo(28 / 3, 10)
     expect(nixieGlyphInkStartInsetPx('1', 48)).toBeCloseTo(12, 10)
@@ -733,6 +741,7 @@ describe('nixieRowTextWidthPx とインク開始インクセット (Issue #271)'
     expect(nixieGlyphInkStartInsetPx('/', 48)).toBe(0)
     expect(nixieGlyphInkStartInsetPx('+', 48)).toBe(0)
     // 行の先頭インク内余白は先頭グリフのみで決まる。
+    expect(nixieRowLeadingInkInsetPx('400:00.000', 48)).toBeCloseTo(9, 10)
     expect(nixieRowLeadingInkInsetPx('100:00.000', 48)).toBeCloseTo(12, 10)
     expect(nixieRowLeadingInkInsetPx('99:59.999', 48)).toBeCloseTo(28 / 3, 10)
     expect(nixieRowLeadingInkInsetPx('999999', 48)).toBeCloseTo(28 / 3, 10)

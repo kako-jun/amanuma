@@ -438,8 +438,9 @@ export const NIXIE_DIGIT_FILAMENT_END_RATIO = 70 / 96
  *
  * 測定の出所: グリフ原画 `src/assets/nixie-*.png` (96×144 共通
  * キャンバス) を画素実測した (フィラメントコアの判定は右端比率と
- * 同じ alpha > 200 かつ R > 100)。インクの左端は、数字 '0' と
- * '2'–'9' は x = 28、数字 '1' は x = 36、':' は x = 42 であった。
+ * 同じ alpha > 200 かつ R > 100)。インクの左端は、数字 '0'・
+ * '2'・'3'・'5'・'6'・'9' は x = 28、数字 '4'・'7'・'8' は
+ * x = 27、数字 '1' は x = 36、':' は x = 42 であった。
  * '.' は自身の細セル ({@link NIXIE_DOT_GLYPH_WIDTH_RATIO} 倍幅) の
  * 内側で x = 42 相当 (細セル幅に対する比率も 42/96)。
  * 右端比率 ({@link NIXIE_DIGIT_FILAMENT_END_RATIO}) が全数字共通の
@@ -447,8 +448,10 @@ export const NIXIE_DIGIT_FILAMENT_END_RATIO = 70 / 96
  * 先頭グリフのインク開始位置を要する導出 (リザルト情報ブロックの
  * 行フィット、Issue #271) はグリフ別の本定数群を使う。
  */
-/** 数字グリフ ('0' と '2'–'9') のインク左端比率 = 28/96。 */
+/** 数字グリフ ('0'・'2'・'3'・'5'・'6'・'9') のインク左端比率 = 28/96。 */
 export const NIXIE_DIGIT_INK_START_RATIO = 28 / 96
+/** 数字グリフ ('4'・'7'・'8') のインク左端比率 = 27/96。 */
+export const NIXIE_DIGIT_478_INK_START_RATIO = 27 / 96
 /** 数字 '1' のインク左端比率 = 36/96 ('1' は細い字形で内側から始まる)。 */
 export const NIXIE_DIGIT_ONE_INK_START_RATIO = 36 / 96
 /** ':' グリフのインク左端比率 = 42/96。 */
@@ -477,7 +480,9 @@ export function nixieGlyphInkStartInsetPx(
       full *
       (ch === '1'
         ? NIXIE_DIGIT_ONE_INK_START_RATIO
-        : NIXIE_DIGIT_INK_START_RATIO)
+        : ch === '4' || ch === '7' || ch === '8'
+          ? NIXIE_DIGIT_478_INK_START_RATIO
+          : NIXIE_DIGIT_INK_START_RATIO)
     )
   }
   if (ch === ':') return full * NIXIE_COLON_INK_START_RATIO

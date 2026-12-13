@@ -2257,6 +2257,23 @@ describe('layout: resultInfoRowFitScale の行フィット (Issue #271)', () => 
     )
   })
 
+  it('N271-L-03b: フィットケース "400:00.000" — 先頭 \'4\' のインク左端は 27/96 (内余白 9px) で、スケール ≈0.88970 でも先頭インク開始は基準行以上', () => {
+    const text = '400:00.000'
+    expect(nixieRowTextWidthPx(text, H)).toBeCloseTo(336.96, 10)
+    expect(nixieRowLeadingInkInsetPx(text, H)).toBeCloseTo(9, 10)
+    const scale = resultInfoRowFitScale(text)
+    expect(scale).toBeCloseTo(0.88970199, 6)
+    expect(nixieRowTextWidthPx(text, H) * scale).toBeCloseTo(299.794, 3)
+    expect(H * scale).toBeCloseTo(42.7057, 4)
+    expect(fittedInkStartFromBlockLeft(text)).toBeGreaterThanOrEqual(
+      referenceInkStartFromBlockLeft
+    )
+    expect(
+      fittedInkStartFromBlockLeft(text) -
+        RESULT_INFO_LABEL_INK_RIGHT_END_OFFSET_PX
+    ).toBeGreaterThanOrEqual(RESULT_INFO_LABEL_INK_GAP_AT_REFERENCE_PX)
+  })
+
   it('N271-L-04: 単調性 — "1000:00.000" (自然幅 372.8) もブロック幅以内で同じインク開始保証を満たし、長い文字列ほどスケールは下がり続け正のまま', () => {
     const scale100 = resultInfoRowFitScale('100:00.000')
     const text = '1000:00.000'
