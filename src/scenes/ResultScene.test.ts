@@ -19,6 +19,8 @@ import {
   RESULT_DISABLED_TEXT_ALPHA,
   RESULT_INPUT_GRACE_MS,
   ResultScene,
+  resultReplayEnPortraitMaxDisplayWidthPx,
+  resultRowImageScale,
   resultRowTextAlpha,
   type ResultKind,
   type ResultSceneOptions,
@@ -2543,5 +2545,119 @@ describe('ResultScene の左上「タイトルへ」(Issue #235)', () => {
     titleLabel(s).emit('pointertap', stubPointerEvent)
     expect(onTitle).toHaveBeenCalledTimes(1)
     expect(playSfx).toHaveBeenCalledWith('ui-select')
+  })
+})
+
+// ----------------------------------------------------------------------
+// Issue #280: リプレイ行 (EN × portrait) の表示幅キャップの純粋関数ピン。
+// 発動セルは (kind=replay, language=en, mode=portrait, 高さ基準の
+// 表示幅が上限 404 超) の 1 セルだけ。他は全て従来式
+// menuImageHeight / texHeight。
+// ----------------------------------------------------------------------
+
+describe('ResultScene のリプレイ行幅キャップ純粋関数 (Issue #280)', () => {
+  it('T280-P01: resultReplayEnPortraitMaxDisplayWidthPx(420) は 404 (420 − マージン 8×2)', () => {
+    expect(resultReplayEnPortraitMaxDisplayWidthPx(420)).toBe(404)
+  })
+
+  it('T280-P02: resultReplayEnPortraitMaxDisplayWidthPx(800) は 784 (landscape では mode ゲートで未使用の「導出だけのピン」)', () => {
+    // landscape では resultRowImageScale の mode ゲートにより本関数の
+    // 値は使われない。ここは導出式そのもの (800 − 8×2) のピンに留める。
+    expect(resultReplayEnPortraitMaxDisplayWidthPx(800)).toBe(784)
+  })
+
+  it('T280-P03: 発動セル (replay, en, portrait, 実寸 1257×195, 高さ 84, 幅 420) は 404/1257 にキャップされる', () => {
+    expect(
+      resultRowImageScale('replay', 'en', 'portrait', 1257, 195, 84, 420)
+    ).toBeCloseTo(404 / 1257, 12)
+  })
+
+  it('T280-P04: mode 違い (replay, en, landscape) は従来式 88/195 のまま', () => {
+    expect(
+      resultRowImageScale('replay', 'en', 'landscape', 1257, 195, 88, 800)
+    ).toBeCloseTo(88 / 195, 12)
+  })
+
+  it('T280-P05: language 違い (replay, ja, portrait, 実寸 864×218) は従来式 84/218 のまま', () => {
+    expect(
+      resultRowImageScale('replay', 'ja', 'portrait', 864, 218, 84, 420)
+    ).toBeCloseTo(84 / 218, 12)
+  })
+
+  it('T280-P06: kind 違い (retry, en, portrait) は幅広テクスチャ (2000×200) でも従来式 84/200 のまま縮めない', () => {
+    expect(
+      resultRowImageScale('retry', 'en', 'portrait', 2000, 200, 84, 420)
+    ).toBeCloseTo(84 / 200, 12)
+  })
+
+  it("T280-P07: kind 違い (yaml, en, portrait) は幅広テクスチャ (2000×200) でも従来式 84/200 のまま (kind 名は 'yaml' であり 'kifu' は isKifu フラグ側の概念)", () => {
+    expect(
+      resultRowImageScale('yaml', 'en', 'portrait', 2000, 200, 84, 420)
+    ).toBeCloseTo(84 / 200, 12)
+  })
+
+  it('T280-P08: 発動条件内 (replay, en, portrait, 540×200) でも表示幅 226.8 が上限以下なら従来式 84/200 のまま縮めない', () => {
+    const scale = resultRowImageScale(
+      'replay',
+      'en',
+      'portrait',
+      540,
+      200,
+      84,
+      420
+    )
+    expect(scale).toBeCloseTo(84 / 200, 12)
+    expect(540 * scale).toBeCloseTo(226.8, 8)
+    expect(540 * scale).toBeLessThanOrEqual(404)
+  })
+
+  it('T280-P09: 境界−1 (replay, en, portrait, 403×84, 高さ 84) は等倍 1 のまま', () => {
+    expect(
+      resultRowImageScale('replay', 'en', 'portrait', 403, 84, 84, 420)
+    ).toBe(1)
+  })
+
+  it('T280-P10: 境界ちょうど (replay, en, portrait, 404×84, 高さ 84) は等号では縮めず等倍 1 で、表示幅換算は 404', () => {
+    const scale = resultRowImageScale(
+      'replay',
+      'en',
+      'portrait',
+      404,
+      84,
+      84,
+      420
+    )
+    expect(scale).toBe(1)
+    expect(404 * scale).toBe(404)
+  })
+
+  it('T280-P11: 境界+1 (replay, en, portrait, 405×84, 高さ 84) は 404/405 にキャップされる', () => {
+    expect(
+      resultRowImageScale('replay', 'en', 'portrait', 405, 84, 84, 420)
+    ).toBeCloseTo(404 / 405, 12)
+  })
+
+  it('T280-P12: 実寸系の境界−1側 (replay, en, portrait, 937×195) は従来式 84/195 のまま (texH=195 では等号点 937.857… が整数にならない)', () => {
+    // 高さ基準の表示幅が 404 に一致する texW は 404 × 195/84 =
+    // 937.857… で整数ではないため、整数 texW の境界は 937 (従来式側) と
+    // 938 (キャップ側) の間に落ちる。
+    expect(
+      resultRowImageScale('replay', 'en', 'portrait', 937, 195, 84, 420)
+    ).toBeCloseTo(84 / 195, 12)
+  })
+
+  it('T280-P13: 実寸系の境界+側 (replay, en, portrait, 938×195) は 404/938 にキャップされる', () => {
+    expect(
+      resultRowImageScale('replay', 'en', 'portrait', 938, 195, 84, 420)
+    ).toBeCloseTo(404 / 938, 12)
+  })
+
+  it('T280-P14: 代表セル (retry, ja, landscape, 2000×200) と (yaml, ja, portrait, 2000×200) はいずれも従来式のまま', () => {
+    expect(
+      resultRowImageScale('retry', 'ja', 'landscape', 2000, 200, 88, 800)
+    ).toBeCloseTo(88 / 200, 12)
+    expect(
+      resultRowImageScale('yaml', 'ja', 'portrait', 2000, 200, 84, 420)
+    ).toBeCloseTo(84 / 200, 12)
   })
 })
