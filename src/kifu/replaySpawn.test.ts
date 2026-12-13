@@ -56,24 +56,24 @@ function fallingOf(piece: KifuPiece, cols: number): FallingBlock {
 }
 
 function baseRecord(overrides: Partial<KifuRecord> = {}): KifuRecord {
-  const versus = overrides.versus ?? false
-  const boards = versus ? [EMPTY_BOARD, EMPTY_BOARD] : [EMPTY_BOARD]
+  const battle = overrides.battle ?? false
+  const boards = battle ? [EMPTY_BOARD, EMPTY_BOARD] : [EMPTY_BOARD]
   return {
     format: 'amanuma-kifu',
-    version: 1,
+    version: 2,
     playedAt: '2026-12-12T01:30:00.000Z',
     mode: 'scoreAttack',
     difficulty: 'normal',
-    versus,
+    battle,
     cols: 5,
     rows: 10,
     initialBoards: boards,
-    pieces: versus ? [[], []] : [[]],
+    pieces: battle ? [[], []] : [[]],
     moves: [],
     result: {
-      kind: versus ? 'win' : 'gameover',
-      winner: versus ? 0 : null,
-      scores: versus ? [0, 0] : [0],
+      kind: battle ? 'win' : 'gameover',
+      winner: battle ? 0 : null,
+      scores: battle ? [0, 0] : [0],
       elapsedMs: 0,
     },
     finalBoards: boards,
@@ -129,7 +129,7 @@ describe('simulateKifu のスポーン復元 (Issue #199)', () => {
     const q1: KifuPiece = { shape: 'single', cells: [[1, 0, 0]] }
     const q2: KifuPiece = { shape: 'single', cells: [[2, 0, 0]] }
     const record = baseRecord({
-      versus: true,
+      battle: true,
       pieces: [
         [P0, P1],
         [q0, q1, q2],

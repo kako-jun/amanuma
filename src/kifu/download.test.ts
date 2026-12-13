@@ -8,11 +8,11 @@ import type { KifuRecord } from './types'
 function recordWith(playedAt: string): KifuRecord {
   return {
     format: 'amanuma-kifu',
-    version: 1,
+    version: 2,
     playedAt,
     mode: 'scoreAttack',
     difficulty: 'normal',
-    versus: false,
+    battle: false,
     cols: 5,
     rows: 10,
     initialBoards: [Array.from({ length: 10 }, () => '.....')],

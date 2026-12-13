@@ -513,7 +513,7 @@ export class VersusScene extends Container {
     this.kifuRecorder.startGame({
       mode: gameModeOf(p1State),
       difficulty: gameDifficultyOf(p1State),
-      versus: true,
+      battle: true,
       cols: p1State.cols,
       rows: p1State.rows,
       initialBoards: [encodeBoardRows(p1State), encodeBoardRows(p2State)],

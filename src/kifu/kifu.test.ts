@@ -29,11 +29,11 @@ import type { KifuRecord } from './types'
 function sampleRecord(): KifuRecord {
   return {
     format: 'amanuma-kifu',
-    version: 1,
+    version: 2,
     playedAt: '2026-12-12T01:30:00.000Z',
     mode: 'scoreAttack',
     difficulty: 'normal',
-    versus: true,
+    battle: true,
     cols: 5,
     rows: 10,
     initialBoards: [
@@ -148,8 +148,8 @@ describe('棋譜 YAML', () => {
 
   it('バージョン違いを拒否する', () => {
     const yaml = serializeKifuYaml(sampleRecord()).replace(
-      'version: 1',
-      'version: 2'
+      'version: 2',
+      'version: 3'
     )
     expect(() => parseKifuYaml(yaml)).toThrow(KifuParseError)
   })
@@ -192,7 +192,7 @@ describe('棋譜リプレイ', () => {
     recorder.startGame({
       mode: 'scoreAttack',
       difficulty: 'easy',
-      versus: false,
+      battle: false,
       cols: 5,
       rows: 10,
       initialBoards: [encodeBoardRows(state)],
@@ -292,24 +292,24 @@ describe('棋譜リプレイ', () => {
 const EMPTY_BOARD = Array.from({ length: 10 }, () => '.....')
 
 function minimalRecord(overrides: Partial<KifuRecord> = {}): KifuRecord {
-  const versus = overrides.versus ?? false
-  const boards = versus ? [EMPTY_BOARD, EMPTY_BOARD] : [EMPTY_BOARD]
+  const battle = overrides.battle ?? false
+  const boards = battle ? [EMPTY_BOARD, EMPTY_BOARD] : [EMPTY_BOARD]
   return {
     format: 'amanuma-kifu',
-    version: 1,
+    version: 2,
     playedAt: '2026-12-12T01:30:00.000Z',
     mode: 'scoreAttack',
     difficulty: 'normal',
-    versus,
+    battle,
     cols: 5,
     rows: 10,
     initialBoards: boards,
-    pieces: versus ? [[], []] : [[]],
+    pieces: battle ? [[], []] : [[]],
     moves: [],
     result: {
-      kind: versus ? 'win' : 'gameover',
-      winner: versus ? 0 : null,
-      scores: versus ? [0, 0] : [0],
+      kind: battle ? 'win' : 'gameover',
+      winner: battle ? 0 : null,
+      scores: battle ? [0, 0] : [0],
       elapsedMs: 0,
     },
     finalBoards: boards,
@@ -384,7 +384,7 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
 
   it('#6: 端の値 (値 7 / 負オフセット / お邪魔 1 と 6 / winner null / 0 値) が往復する', () => {
     const record = minimalRecord({
-      versus: true,
+      battle: true,
       pieces: [
         [{ shape: 'single', cells: [[7, 0, 0]] }],
         [{ shape: 'single', cells: [[1, 0, 0]] }],
@@ -431,19 +431,19 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
       {
         mode: 'scoreAttack',
         difficulty: 'hard',
-        versus: true,
+        battle: true,
         result: { kind: 'win', winner: 1, scores: [3, 4], elapsedMs: 5 },
       },
       {
         mode: 'scoreAttack',
         difficulty: 'normal',
-        versus: true,
+        battle: true,
         result: { kind: 'lose', winner: 0, scores: [3, 4], elapsedMs: 5 },
       },
       {
         mode: 'timeAttack',
         difficulty: 'easy',
-        versus: true,
+        battle: true,
         result: { kind: 'timeAttack', winner: 0, scores: [3, 4], elapsedMs: 5 },
       },
     ]
@@ -465,32 +465,32 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
   })
 
   it('#8: 再シリアライズがバイト安定 (serialize(parse(serialize(r))) === serialize(r))', () => {
-    for (const record of [sampleRecord(), minimalRecord({ versus: true })]) {
+    for (const record of [sampleRecord(), minimalRecord({ battle: true })]) {
       const once = serializeKifuYaml(record)
       const twice = serializeKifuYaml(parseKifuYaml(once))
       expect(twice).toBe(once)
     }
   })
 
-  it('TC-193-K-02: 対戦レコードの YAML はリテラル行「versus: true」を含み、手書き YAML リテラルの「versus: true」も読み戻せる (Issue #193)', () => {
-    const record = minimalRecord({ versus: true })
+  it('TC-193-K-02: 対戦レコードの YAML はリテラル行「battle: true」を含み、手書き YAML リテラルの「battle: true」も読み戻せる (Issue #193)', () => {
+    const record = minimalRecord({ battle: true })
     const yaml = serializeKifuYaml(record)
-    // ワイヤ形式の固定: 行単位でちょうど `versus: true` が現れる。
-    expect(yaml.split('\n')).toContain('versus: true')
+    // ワイヤ形式の固定: 行単位でちょうど `battle: true` が現れる。
+    expect(yaml.split('\n')).toContain('battle: true')
 
     // シリアライザ由来でない手書きリテラル (盤面行は空盤面 10 行を
-    // 両プレイヤー・初期/最終で共用する) でも `versus: true` が
+    // 両プレイヤー・初期/最終で共用する) でも `battle: true` が
     // boolean として読み戻せ、レコード全体が一致する。
     const boardRows = '      - "....."\n'.repeat(10)
     const boards = (label: string): string =>
       `${label}:\n  - player: 0\n    board:\n${boardRows}  - player: 1\n    board:\n${boardRows}`
     const literal = [
       'format: amanuma-kifu',
-      'version: 1',
+      'version: 2',
       'playedAt: "2026-12-12T01:30:00.000Z"',
       'mode: scoreAttack',
       'difficulty: normal',
-      'versus: true',
+      'battle: true',
       'cols: 5',
       'rows: 10',
       boards('initialBoards').trimEnd(),
@@ -508,15 +508,15 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
       boards('finalBoards').trimEnd(),
       '',
     ].join('\n')
-    expect(literal.split('\n')).toContain('versus: true')
+    expect(literal.split('\n')).toContain('battle: true')
     const parsed = parseKifuYaml(literal)
-    expect(parsed.versus).toBe(true)
+    expect(parsed.battle).toBe(true)
     expect(parsed).toEqual(record)
   })
 
   it('#9: 着手なし + ピースあり、および非対称なプレイヤー別ピースリストが往復する', () => {
     const record = minimalRecord({
-      versus: true,
+      battle: true,
       pieces: [
         [
           { shape: 'single', cells: [[3, 0, 0]] },
@@ -528,6 +528,48 @@ describe('棋譜 YAML 往復の拡張 (#4〜#9)', () => {
       moves: [],
     })
     expect(parseKifuYaml(serializeKifuYaml(record))).toEqual(record)
+  })
+})
+
+// ----------------------------------------------------------------------
+// Issue #273: versus → battle 改名と形式 v2 の固定
+// ----------------------------------------------------------------------
+
+describe('棋譜 YAML 形式 v2 / battle フィールド (Issue #273)', () => {
+  it('TC-273-K-01: 対戦レコードは行「version: 2」と「battle: true」を、シングルは「battle: false」を出力し、往復する', () => {
+    const battle = minimalRecord({ battle: true })
+    const battleYaml = serializeKifuYaml(battle)
+    expect(battleYaml.split('\n')).toContain('version: 2')
+    expect(battleYaml.split('\n')).toContain('battle: true')
+    expect(parseKifuYaml(battleYaml)).toEqual(battle)
+
+    const single = minimalRecord()
+    const singleYaml = serializeKifuYaml(single)
+    expect(singleYaml.split('\n')).toContain('version: 2')
+    expect(singleYaml.split('\n')).toContain('battle: false')
+    expect(parseKifuYaml(singleYaml)).toEqual(single)
+  })
+
+  it('TC-273-K-02: 旧 v1 ファイル (version: 1 + versus: true) は「unsupported version: 1」で拒否される (エイリアス読みなし)', () => {
+    const oldV1 = serializeKifuYaml(minimalRecord({ battle: true }))
+      .replace('version: 2', 'version: 1')
+      .replace('battle: true', 'versus: true')
+    expect(oldV1.split('\n')).toContain('version: 1')
+    expect(oldV1.split('\n')).toContain('versus: true')
+    expect(() => parseKifuYaml(oldV1)).toThrow(KifuParseError)
+    expect(() => parseKifuYaml(oldV1)).toThrow('unsupported version: 1')
+  })
+
+  it('TC-273-K-03: version: 2 で battle 行が無く versus: true のみのファイルは拒否される (必須フィールド欠落は loud に失敗)', () => {
+    const noBattle = serializeKifuYaml(
+      minimalRecord({ battle: true })
+    ).replace('battle: true', 'versus: true')
+    expect(noBattle.split('\n')).toContain('version: 2')
+    expect(noBattle.split('\n')).toContain('versus: true')
+    expect(noBattle.split('\n')).not.toContain('battle: true')
+    expect(noBattle.split('\n')).not.toContain('battle: false')
+    expect(() => parseKifuYaml(noBattle)).toThrow(KifuParseError)
+    expect(() => parseKifuYaml(noBattle)).toThrow('battle must be a boolean')
   })
 })
 
@@ -547,7 +589,7 @@ interface ScriptMove {
  * お邪魔落下 → 連鎖) で局面を進めながら KifuRecorder で記録する。
  */
 async function buildPlayedRecord(opts: {
-  versus: boolean
+  battle: boolean
   mode?: KifuRecord['mode']
   difficulty?: KifuRecord['difficulty']
   fill: (state: GameState, player: number) => void
@@ -555,7 +597,7 @@ async function buildPlayedRecord(opts: {
   kind: KifuRecord['result']['kind']
   winner: number | null
 }): Promise<{ record: KifuRecord; states: GameState[] }> {
-  const playerCount = opts.versus ? 2 : 1
+  const playerCount = opts.battle ? 2 : 1
   const states: GameState[] = []
   for (let p = 0; p < playerCount; p++) {
     const s: GameState = {
@@ -578,7 +620,7 @@ async function buildPlayedRecord(opts: {
   recorder.startGame({
     mode: opts.mode ?? 'scoreAttack',
     difficulty: opts.difficulty ?? 'normal',
-    versus: opts.versus,
+    battle: opts.battle,
     cols: 5,
     rows: 10,
     initialBoards: states.map(s => encodeBoardRows(s)),
@@ -645,7 +687,7 @@ async function buildPlayedRecord(opts: {
     // お邪魔送信 (Issue #166): ステップごとではなく、手全体の合計
     // スコア (初期連鎖 + お邪魔 settle の連鎖) をしきい値ラダーで
     // 1 回だけ換算して記録する (実プレイの flushMoveGarbage と同じ)。
-    if (opts.versus) {
+    if (opts.battle) {
       recorder.recordGarbageSent(
         move.player,
         garbageCountForMoveScore(state.score - scoreBefore)
@@ -666,9 +708,9 @@ async function buildPlayedRecord(opts: {
 
 const SINGLE_3: KifuPiece = { shape: 'single', cells: [[3, 0, 0]] }
 
-async function versusRecord(): Promise<KifuRecord> {
+async function battleRecord(): Promise<KifuRecord> {
   const { record } = await buildPlayedRecord({
-    versus: true,
+    battle: true,
     fill: (s, p) => {
       if (p === 0) {
         s.board[9][0] = 3
@@ -693,7 +735,7 @@ async function versusRecord(): Promise<KifuRecord> {
 
 describe('棋譜リプレイ 対戦 (#20〜#22)', () => {
   it('#20: 対戦棋譜が検証を通り、両者の最終盤面が finalBoards と一致する', async () => {
-    const record = await versusRecord()
+    const record = await battleRecord()
     const verification = await verifyKifu(record)
     expect(verification.mismatches).toEqual([])
     expect(verification.ok).toBe(true)
@@ -705,7 +747,7 @@ describe('棋譜リプレイ 対戦 (#20〜#22)', () => {
   })
 
   it('#21: garbageSent は 1 手合計スコアのしきい値ラダー (Issue #166) で再現される', async () => {
-    const record = await versusRecord()
+    const record = await battleRecord()
     // P1 の手: 3+1+1+2 = 7 を 4 個で消去 → 基本点 4²×20 = 320 点。
     // ラダー (200 で 1 個目、1000 で 2 個目) により garbageSent = 1。
     // 旧ルール (ステップごと floor(消去数/3)) でも 1 になる数値だが、
@@ -722,7 +764,7 @@ describe('棋譜リプレイ 対戦 (#20〜#22)', () => {
     // 3 個消去 (基本点 3²×20 = 180) は最初のしきい値 200 に届かない。
     // 旧ルール floor(3/3) = 1 と結果が分かれるケースでラダーを固定する。
     const small = await buildPlayedRecord({
-      versus: true,
+      battle: true,
       fill: (s, p) => {
         if (p === 0) {
           s.board[9][0] = 3
@@ -742,7 +784,7 @@ describe('棋譜リプレイ 対戦 (#20〜#22)', () => {
 
     // 777 (基本点 600) は 200 を超え 1000 未満 → 1 個。
     const sevenRun = await buildPlayedRecord({
-      versus: true,
+      battle: true,
       fill: (s, p) => {
         if (p === 0) {
           s.board[9][0] = 7
@@ -763,7 +805,7 @@ describe('棋譜リプレイ 対戦 (#20〜#22)', () => {
 
   it('#22: garbageDropped [4,2] が列巡回で落ち、発生した連鎖がその手に集計され最終盤面に残る', async () => {
     const { record } = await buildPlayedRecord({
-      versus: true,
+      battle: true,
       fill: (s, p) => {
         if (p === 1) s.board[9][2] = 1
       },
@@ -796,7 +838,7 @@ describe('棋譜リプレイ 対戦 (#20〜#22)', () => {
 
 describe('棋譜リプレイ 検証・決定性 (#23〜#28)', () => {
   it('#23: フィールドごとの改竄がそれぞれ対応する不一致になる', async () => {
-    const base = await versusRecord()
+    const base = await battleRecord()
     const cases: {
       mutate: (r: KifuRecord) => void
       field: string
@@ -853,7 +895,7 @@ describe('棋譜リプレイ 検証・決定性 (#23〜#28)', () => {
 
   it('#24: 2 連鎖の手が検証を通る', async () => {
     const { record } = await buildPlayedRecord({
-      versus: false,
+      battle: false,
       fill: s => {
         // 1 段目: col 3 の縦 3+4。2 段目: 重力で col 0 の 2 が落ち、
         // col 1 の 5 と横に並んで 7 になる。
@@ -876,7 +918,7 @@ describe('棋譜リプレイ 検証・決定性 (#23〜#28)', () => {
 
   it('#24: #143 settle (接地していないセルが個別に落ちる) を含む手が検証を通る', async () => {
     const { record } = await buildPlayedRecord({
-      versus: false,
+      battle: false,
       fill: s => {
         s.board[9][0] = 2
       },
@@ -904,7 +946,7 @@ describe('棋譜リプレイ 検証・決定性 (#23〜#28)', () => {
 
   it('#25: はみ出しで終わる手は最終盤面にはみ出し行を持ち検証を通る', async () => {
     const { record } = await buildPlayedRecord({
-      versus: false,
+      battle: false,
       fill: s => {
         // 2 の列は部分列合計が 7 にならず、7 の単独配置も消えない。
         for (let r = 0; r < 10; r++) s.board[r][0] = 2
@@ -924,7 +966,7 @@ describe('棋譜リプレイ 検証・決定性 (#23〜#28)', () => {
   })
 
   it('#26: スナップショットは着手ごとに全プレイヤー分あり、ディープコピーで隔離される', async () => {
-    const record = await versusRecord()
+    const record = await battleRecord()
     const sim = await simulateKifu(record)
     expect(sim.snapshots).toHaveLength(record.moves.length)
     for (const snap of sim.snapshots) expect(snap).toHaveLength(2)
@@ -936,7 +978,7 @@ describe('棋譜リプレイ 検証・決定性 (#23〜#28)', () => {
   })
 
   it('#27: 同じ棋譜の 2 回のシミュレーションは完全に一致する (決定性)', async () => {
-    const record = await versusRecord()
+    const record = await battleRecord()
     const a = await simulateKifu(record)
     const b = await simulateKifu(record)
     expect(b.computedOutcomes).toEqual(a.computedOutcomes)
@@ -946,7 +988,7 @@ describe('棋譜リプレイ 検証・決定性 (#23〜#28)', () => {
 
   it('#28: 盤面外の列への着手は再生で loud に失敗する', async () => {
     const { record } = await buildPlayedRecord({
-      versus: false,
+      battle: false,
       fill: () => {},
       moves: [{ player: 0, piece: SINGLE_3, col: 2 }],
       kind: 'gameover',
@@ -1014,9 +1056,9 @@ describe('棋譜 YAML 不正入力 (#37〜#46)', () => {
     expect(parsed2.moves[0].col).toBe(99)
   })
 
-  it('#41: スカラーの型違い (versus 文字列 / version 文字列 / winner 文字列 / 盤面行が数値 / moves がマップ) を拒否する', () => {
-    expectParseError(valid().replace('versus: true', 'versus: "true"'))
-    expectParseError(valid().replace('version: 1', 'version: "1"'))
+  it('#41: スカラーの型違い (battle 文字列 / version 文字列 / winner 文字列 / 盤面行が数値 / moves がマップ) を拒否する', () => {
+    expectParseError(valid().replace('battle: true', 'battle: "true"'))
+    expectParseError(valid().replace('version: 2', 'version: "2"'))
     expectParseError(valid().replace('winner: 0', 'winner: x'))
     expectParseError(valid().replace('- "....."', '- 12345'))
     expectParseError(
@@ -1125,7 +1167,7 @@ describe('棋譜 YAML 不正入力 (#37〜#46)', () => {
 describe('棋譜レビュー修正 (PR #171)', () => {
   it('#1: シングルの 3 個消去ステップでも garbageSent は 0 のまま検証を通る', async () => {
     const { record } = await buildPlayedRecord({
-      versus: false,
+      battle: false,
       fill: s => {
         s.board[9][0] = 3
         s.board[9][1] = 2
@@ -1148,7 +1190,7 @@ describe('棋譜レビュー修正 (PR #171)', () => {
 
   it('#2: タイムアタックでは 777 は通常消去として連鎖が続き、全ての 7 が消えた時点でクリアになる (Issue #148)', async () => {
     const { record } = await buildPlayedRecord({
-      versus: false,
+      battle: false,
       mode: 'timeAttack',
       fill: s => {
         // 最下段に 7, 7。3 は列 0 の上空に浮き、4 は列 1 の 7 の上に
@@ -1183,7 +1225,7 @@ describe('棋譜レビュー修正 (PR #171)', () => {
 
   it('#2: 対戦タイムアタックでも連鎖完走後のクリア判定が再現され、クリアした手のお邪魔も送られる', async () => {
     const { record } = await buildPlayedRecord({
-      versus: true,
+      battle: true,
       mode: 'timeAttack',
       fill: (s, p) => {
         if (p !== 0) return
@@ -1254,7 +1296,7 @@ describe('棋譜レビュー修正 (PR #171)', () => {
     recorder.startGame({
       mode: 'scoreAttack',
       difficulty: 'easy',
-      versus: false,
+      battle: false,
       cols: 5,
       rows: 10,
       initialBoards: [encodeBoardRows(state)],
@@ -1306,7 +1348,7 @@ describe('棋譜レビュー修正 (PR #171)', () => {
     expect(match).not.toBeNull()
     const parsed = parseKifuYaml(match![1])
     expect(parsed.format).toBe('amanuma-kifu')
-    expect(parsed.version).toBe(1)
+    expect(parsed.version).toBe(2)
   })
 
   it('#8: 未知キー constructor / toString は重複と誤認されず受理・破棄される', () => {
@@ -1344,7 +1386,7 @@ describe('棋譜レビュー修正 (PR #171)', () => {
 describe('棋譜レビュー修正 round 3 (garbageDropped の配置記録)', () => {
   it('(c) 複数試行の garbageDropped が YAML 往復する', () => {
     const record = minimalRecord({
-      versus: true,
+      battle: true,
       pieces: [
         [{ shape: 'single', cells: [[3, 0, 0]] }],
         [{ shape: 'single', cells: [[2, 0, 0]] }],
