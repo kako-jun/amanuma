@@ -455,7 +455,7 @@ export class ResultScene extends Container {
     const tex = getResultRowTexture(this.language, kind)
     let sprite: Sprite | null = null
     let text: Text | null = null
-    let displayWidth = 0
+    const displayWidth = 0
     if (tex) {
       sprite = new Sprite(tex)
       sprite.anchor.set(1, 0.5)

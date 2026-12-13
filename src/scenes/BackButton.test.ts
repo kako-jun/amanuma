@@ -21,7 +21,7 @@ import {
   type BackButtonOptions,
 } from './BackButton'
 import { BACK_BUTTON_HIT_WIDTH_PX, BACK_BUTTON_ROW_HEIGHT_PX } from './layout'
-import { UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
+import { UI_TEXT_PRIMARY } from '../constants/colors'
 import {
   CLICKABLE_FILL,
   CLICKABLE_FONT_FAMILY,
