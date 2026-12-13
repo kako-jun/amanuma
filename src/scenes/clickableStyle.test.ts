@@ -165,15 +165,49 @@ describe('clickableStyle: 操作要素サイズの横断ガード (Issue #228)',
     )
   )
 
-  it('N228-CS-02 [S]: 全シーンの factory 呼び出しの引数は OPERABLE_FONT_SIZE_PX (または OPERABLE_FONT_SIZE_PX を指す別名定数) か、もどる例外の 20 だけである', () => {
+  it('N228-CS-02 [S]: 全シーンの factory 呼び出しの引数は OPERABLE_FONT_SIZE_PX (または OPERABLE_FONT_SIZE_PX を指す別名定数) か、もどる例外の 20 か、Issue #252 のスコープ例外定数だけである', () => {
     // スキャンが空転していないこと。
     expect(Object.keys(sources).length).toBeGreaterThan(10)
+    // Issue #252 のスコープ例外 (実測で邪魔になる面だけを必要最小限に
+    // 縮小する、ユーザーの新ルール)。例外はこの 3 定数だけであり、
+    // 新しい例外を足すときは Issue と DESIGN.md §3 の表と合わせて
+    // ここへも追加すること (無言の縮小を増やさないための番人)。
+    // レビュー S2: 許可は名前だけでは不十分 — 定数を定義するファイルと
+    // 定義値まで縛る (同名の定数が別ファイルに違う値で現れても
+    // すり抜けられないようにする)。
+    const issue252ExceptionArgs = new Map([
+      [
+        'SETUP_LABEL_PORTRAIT_FONT_SIZE_PX',
+        { file: 'TitleScene.ts', value: 36 },
+      ],
+      [
+        'LANGUAGE_ROW_PORTRAIT_FONT_SIZE_PX',
+        { file: 'OptionsScene.ts', value: 34 },
+      ],
+      ['VERSUS_PAUSE_FONT_SIZE_PX', { file: 'ReplayScene.ts', value: 29 }],
+    ])
     const callRe = /clickable(?:Hover)?TextStyle\(\s*([A-Za-z0-9_]+)/g
     const seen: string[] = []
     for (const [path, source] of Object.entries(sources)) {
       for (const m of source.matchAll(callRe)) {
         seen.push(`${path}: ${m[1]}`)
         if (m[1] === 'OPERABLE_FONT_SIZE_PX' || m[1] === '20') continue
+        const exception = issue252ExceptionArgs.get(m[1])
+        if (exception !== undefined) {
+          // 例外定数は、その定義ファイルの中でのみ・定義値つきでのみ許す。
+          expect(
+            path.endsWith(`/${exception.file}`),
+            `${path}: Issue #252 exception ${m[1]} is only allowed in ${exception.file}`
+          ).toBe(true)
+          const defRe = new RegExp(
+            `const ${m[1]}\\s*=\\s*${exception.value}\\s*(?:;|\\r?\\n|$)`
+          )
+          expect(
+            defRe.test(source),
+            `${path}: ${m[1]} must be defined as ${exception.value} in ${exception.file}`
+          ).toBe(true)
+          continue
+        }
         // 別名定数は、その定義自体が OPERABLE_FONT_SIZE_PX を指す
         // ことを同じファイル内で確認できた場合だけ許す。
         const aliasDef = new RegExp(
@@ -189,5 +223,13 @@ describe('clickableStyle: 操作要素サイズの横断ガード (Issue #228)',
     expect(seen.length).toBeGreaterThanOrEqual(10)
     expect(seen.some(s => s.endsWith(': 20'))).toBe(true)
     expect(seen.some(s => s.endsWith(': OPERABLE_FONT_SIZE_PX'))).toBe(true)
+    // 例外 3 定数がそれぞれ定義ファイルから実際に走査できていること
+    // (レビュー S2 のファイル縛りが空振りしていないこと)。
+    for (const [name, exception] of issue252ExceptionArgs) {
+      expect(
+        seen.some(s => s.endsWith(`${exception.file}: ${name}`)),
+        `exception ${name} not seen in ${exception.file}`
+      ).toBe(true)
+    }
   })
 })

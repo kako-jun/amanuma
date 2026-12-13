@@ -41,7 +41,14 @@
  * で `select1` (1) → サウンド切替、`select2` (2) → 言語切替も割り当てる
  * (Issue #183)。ポインタ (マウス / タッチ) が主経路であることは従来通り。
  */
-import { Container, Graphics, Rectangle, Sprite, Text } from 'pixi.js'
+import {
+  Container,
+  Graphics,
+  Rectangle,
+  Sprite,
+  Text,
+  type TextStyle,
+} from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_BG, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 import {
@@ -86,6 +93,8 @@ interface RowEntry {
   hitWidth: number
   /** 左上の「もどる」行かどうか (Issue #224)。 */
   isBack: boolean
+  /** 言語行かどうか (Issue #252 の portrait 例外の判定に使う)。 */
+  isLanguage: boolean
 }
 
 // 行スタイルは clickableStyle.ts の共有スタイル (Issue #198:
@@ -97,6 +106,46 @@ const rowBaseStyle = clickableTextStyle(OPERABLE_FONT_SIZE_PX)
 const rowHoverStyle = clickableHoverTextStyle(OPERABLE_FONT_SIZE_PX)
 const backRowBaseStyle = clickableTextStyle(20)
 const backRowHoverStyle = clickableHoverTextStyle(20)
+
+/** 言語行のタップ判定幅 [px] (landscape、Issue #183 / #228)。 */
+const LANGUAGE_ROW_HIT_WIDTH_PX = 640
+
+/**
+ * portrait 言語行の文字サイズ [px] (Issue #252)。
+ *
+ * Issue #228 の報告事項だった portrait (幅 420px) での左端はみ出しは、
+ * 実測でラベル左端が画面外へ切れることが確認されたため、ユーザーの
+ * 新ルール (「邪魔なくらいはみ出さなかったらそのままでもいいし、
+ * その時だけ文字ちっちゃくして重ならんくすればそれでいい」) に
+ * 基づき、portrait の言語行だけをスコープ例外として縮小する
+ * (DESIGN.md §3)。landscape の言語行と、両向きのサウンド行は
+ * 50px のまま変えない。
+ *
+ * 導出 (Noto Sans CJK Bold の実測幅): 最長ラベル
+ * 「言語 / Language: English」は 50px 時 589.6px (ja の
+ * 「言語 / Language: 日本語」は 559.3px)。portrait で使える幅は
+ * 右端 rowsRightX = 202 (中心原点) から左マージン 8px (左端 −202)
+ * までの 404px であり、589.6 × (34/50) = 401.0px ≤ 404px、
+ * 35px では 412.8px > 404px となるため、収まる最大の整数サイズは
+ * 34px (ja でも 380.4px で収まる)。
+ */
+const LANGUAGE_ROW_PORTRAIT_FONT_SIZE_PX = 34
+
+/**
+ * portrait 言語行のタップ判定幅 [px] (Issue #252)。
+ * ラベルの左端が画面左端 (−210) + 8px マージン = −202 に来るよう、
+ * rowsRightX (202) − 左端 (−202) = 404 とする (ラベルはバンド左端
+ * 固定アンカーのため、判定幅がそのままラベル左端を決める)。
+ */
+const LANGUAGE_ROW_PORTRAIT_HIT_WIDTH_PX = 404
+
+/** portrait 言語行専用のスタイル対 (Issue #252)。 */
+const languagePortraitBaseStyle = clickableTextStyle(
+  LANGUAGE_ROW_PORTRAIT_FONT_SIZE_PX
+)
+const languagePortraitHoverStyle = clickableHoverTextStyle(
+  LANGUAGE_ROW_PORTRAIT_FONT_SIZE_PX
+)
 
 export class OptionsScene extends Container {
   private readonly opts: OptionsSceneOptions
@@ -187,14 +236,16 @@ export class OptionsScene extends Container {
     // --- 言語行 (Issue #183) ---
     // ラベルは日英併記のため他の行より長いので、タップ判定幅だけ
     // 広げる。Issue #228 で 50px 化したため最長ラベル
-    // 「言語 / Language: English」(≈600px) を覆う 640px とする
-    // (portrait では画面幅を超えるため右下アンカーのまま左へ
-    // はみ出す。縮小はしない)。
+    // 「言語 / Language: English」(≈600px) を覆う 640px とする。
+    // portrait では Issue #252 のスコープ例外 (34px + 判定幅 404px)
+    // を applyLayout / placeRow が適用する (構築時は landscape 既定)。
     const languageRow = this.addRow(
       layout.languageRowY,
       () => this.toggleLanguage(),
       undefined,
-      640
+      LANGUAGE_ROW_HIT_WIDTH_PX,
+      false,
+      true
     )
     this.languageRow = languageRow
     this.languageText = languageRow.text
@@ -397,8 +448,14 @@ export class OptionsScene extends Container {
     const w = entry.text.width
     const left = entry.text.x
     // 下線の縦位置は文字サイズに比例: 50px 行は +34、「もどる」
-    // (20px 例外) は従来の +17 (Issue #228)。
-    const dy = entry.isBack ? 17 : 34
+    // (20px 例外) は従来の +17 (Issue #228)。portrait の言語行
+    // (Issue #252 の 34px 例外) は同じ比率 (34/50) で +23 になる。
+    const dy = entry.isBack
+      ? 17
+      : Math.round(
+          34 *
+            ((entry.text.style.fontSize as number) / OPERABLE_FONT_SIZE_PX)
+        )
     this.underline.clear()
     this.underline
       .moveTo(left, entry.centerY + dy)
@@ -417,11 +474,38 @@ export class OptionsScene extends Container {
     // もどる行は BackButton 例外の BACK_BUTTON_ROW_HEIGHT_PX
     // (layout.backRowHeight、Issue #228 レビュー修正)。
     const hitHeight = row.isBack ? layout.backRowHeight : layout.rowHeight
-    row.text.x = row.isBack ? layout.backX : layout.rowsRightX - row.hitWidth
+    // Issue #252: portrait の言語行だけはスコープ例外の判定幅
+    // (404px) を使い、ラベル左端を画面内 (−202) へ収める。
+    // landscape では従来の 640px に戻る。
+    const hitWidth =
+      row.isLanguage && layout.mode === 'portrait'
+        ? LANGUAGE_ROW_PORTRAIT_HIT_WIDTH_PX
+        : row.hitWidth
+    row.text.x = row.isBack ? layout.backX : layout.rowsRightX - hitWidth
     row.hitArea.x = 0
-    row.hitArea.width = row.hitWidth
+    row.hitArea.width = hitWidth
     row.hitArea.y = -hitHeight / 2
     row.hitArea.height = hitHeight
+    // Issue #252: 言語行のスタイルも向きに合わせて選び直す
+    // (hover 中なら hover 対)。他の行は向きで変わらない。
+    if (row.isLanguage) {
+      row.text.style = this.rowStyle(row, this.hoveredRow === row)
+    }
+  }
+
+  /**
+   * 行のスタイルを選ぶ (Issue #252)。
+   * portrait の言語行だけスコープ例外の 34px 対、それ以外は従来通り
+   * (設定行 50px 対 / もどる行 20px 対)。
+   */
+  private rowStyle(row: RowEntry, hovered: boolean): TextStyle {
+    if (row.isBack) {
+      return hovered ? backRowHoverStyle : backRowBaseStyle
+    }
+    if (row.isLanguage && this.layout.mode === 'portrait') {
+      return hovered ? languagePortraitHoverStyle : languagePortraitBaseStyle
+    }
+    return hovered ? rowHoverStyle : rowBaseStyle
   }
 
   /**
@@ -435,7 +519,8 @@ export class OptionsScene extends Container {
     onTap: () => void,
     label?: string,
     hitWidth = 220,
-    isBack = false
+    isBack = false,
+    isLanguage = false
   ): RowEntry {
     const text = new Text({
       text: label ?? '',
@@ -455,15 +540,22 @@ export class OptionsScene extends Container {
     text.hitArea = hitArea
     this.addChild(text)
 
-    const entry: RowEntry = { text, hitArea, centerY: cy, hitWidth, isBack }
+    const entry: RowEntry = {
+      text,
+      hitArea,
+      centerY: cy,
+      hitWidth,
+      isBack,
+      isLanguage,
+    }
 
     text.on('pointerover', () => {
-      text.style = isBack ? backRowHoverStyle : rowHoverStyle
+      text.style = this.rowStyle(entry, true)
       this.hoveredRow = entry
       this.drawUnderline(entry)
     })
     text.on('pointerout', () => {
-      text.style = isBack ? backRowBaseStyle : rowBaseStyle
+      text.style = this.rowStyle(entry, false)
       if (this.hoveredRow === entry) this.hoveredRow = null
       this.underline.alpha = 0
     })

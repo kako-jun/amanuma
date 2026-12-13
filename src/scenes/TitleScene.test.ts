@@ -2997,6 +2997,146 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
     expect(b.maxX - b.minX - 1).toBeCloseTo(startWidth, 5)
     expect((b.minY + b.maxY) / 2).toBeCloseTo(startEntry.centerY + 34, 5)
   })
+
+  // ------------------------------------------------------------------
+  // Issue #252: portrait 選択段のモード / 難易度行だけのスコープ例外
+  // (36px + 左端 −94)。landscape は従来通り 50px + 左端 −270。
+  // ------------------------------------------------------------------
+
+  // portrait 例外の通常時グロー (blur は 36 × 14/128 = 3.9375)。
+  const PORTRAIT_SHADOW = {
+    color: CLICKABLE_GLOW_COLOR,
+    alpha: CLICKABLE_GLOW_ALPHA,
+    blur: 36 * CLICKABLE_GLOW_BLUR_RATIO,
+    angle: 0,
+    distance: 0,
+  }
+  // portrait 例外の hover 時グロー (blur は 36 × 28/128 = 7.875)。
+  const PORTRAIT_HOVER_SHADOW = {
+    color: CLICKABLE_GLOW_COLOR,
+    alpha: CLICKABLE_HOVER_GLOW_ALPHA,
+    blur: 36 * CLICKABLE_HOVER_GLOW_BLUR_RATIO,
+    angle: 0,
+    distance: 0,
+  }
+
+  it('P252-T-01: portrait (420×740) ではモード / 難易度行だけが例外の 36px + 左端 −94 になり、実左端は −202 (画面左端 + 8px) で、もどる行は 20px のまま', () => {
+    const { scene } = makeScene()
+    scene.applyLayout(420, 740)
+    const mode = textOf(setupEntry(scene, 0))
+    const difficulty = textOf(setupEntry(scene, 1))
+    for (const text of [mode, difficulty]) {
+      expect(text.style.fontSize).toBe(36)
+      expect(text.style.fontSize).not.toBe(OPERABLE_FONT_SIZE_PX)
+      expect(text.style.dropShadow).toMatchObject(PORTRAIT_SHADOW)
+      expect(text.style.dropShadow).toEqual(clickableTextStyle(36).dropShadow)
+      expect(text.x).toBe(-94)
+      expect(text.anchor.x).toBe(0)
+    }
+    // 実左端 = ノード x (−108 = setupRightX 202 − バンド半幅 310) + −94。
+    for (const index of [0, 1]) {
+      const entry = setupEntry(scene, index)
+      expect(entry.node.x).toBe(-108)
+      expect(entry.node.x + textOf(entry).x).toBe(-202)
+    }
+    // 例外はモード / 難易度行だけ: もどる行は従来通り 20px。
+    expect(textOf(setupEntry(scene, 3)).style.fontSize).toBe(20)
+  })
+
+  it('P252-T-02: landscape (800×650) ではモード / 難易度行は従来通り 50px + 左端 −270 で、例外は一切かからない', () => {
+    const { scene } = makeScene()
+    scene.applyLayout(800, 650)
+    for (const index of [0, 1]) {
+      const entry = setupEntry(scene, index)
+      const text = textOf(entry)
+      expect(text.style.fontSize).toBe(OPERABLE_FONT_SIZE_PX)
+      expect(text.style.fontSize).toBe(50)
+      expect(text.style.dropShadow).toMatchObject(BASE_SHADOW)
+      expect(text.x).toBe(-270)
+      expect(entry.node.x).toBe(82)
+      expect(entry.node.x + text.x).toBe(-188)
+    }
+  })
+
+  it('P252-T-03: portrait → landscape → portrait の往復で例外 (36px / −94) と通常 (50px / −270) が完全に戻り、hover 中の向き切替でも hover 対のままサイズだけが追随する', () => {
+    const { scene } = makeScene()
+    const modeEntry = setupEntry(scene, 0)
+    const mode = textOf(modeEntry)
+    const difficulty = textOf(setupEntry(scene, 1))
+
+    scene.applyLayout(420, 740)
+    expect(mode.style.fontSize).toBe(36)
+    expect(difficulty.style.fontSize).toBe(36)
+    expect(mode.x).toBe(-94)
+    expect(difficulty.x).toBe(-94)
+
+    // portrait で hover したまま landscape へ: hover 対のまま 50px へ。
+    modeEntry.node.emit('pointerover', {} as FederatedPointerEvent)
+    expect(modeEntry.hovered).toBe(true)
+    expect(mode.style.fontSize).toBe(36)
+    expect(mode.style.dropShadow).toMatchObject(PORTRAIT_HOVER_SHADOW)
+    expect(mode.style.dropShadow).toEqual(
+      clickableHoverTextStyle(36).dropShadow
+    )
+    scene.applyLayout(800, 650)
+    expect(mode.style.fontSize).toBe(OPERABLE_FONT_SIZE_PX)
+    expect(mode.style.dropShadow).toMatchObject(HOVER_SHADOW)
+    expect(mode.x).toBe(-270)
+    expect(difficulty.style.fontSize).toBe(OPERABLE_FONT_SIZE_PX)
+    expect(difficulty.x).toBe(-270)
+    modeEntry.node.emit('pointerout', {} as FederatedPointerEvent)
+    expect(mode.style.fontSize).toBe(OPERABLE_FONT_SIZE_PX)
+    expect(mode.style.dropShadow).toMatchObject(BASE_SHADOW)
+
+    // portrait へ戻すと例外が再適用される (残留しない往復)。
+    scene.applyLayout(420, 740)
+    expect(mode.style.fontSize).toBe(36)
+    expect(mode.style.dropShadow).toMatchObject(PORTRAIT_SHADOW)
+    expect(mode.x).toBe(-94)
+    expect(difficulty.style.fontSize).toBe(36)
+    expect(difficulty.x).toBe(-94)
+  })
+
+  it('P252-T-04: portrait でもモード / 難易度の全ての語でラベル左端 (anchor.x = 0, x = −94 固定、実左端 −202) は動かない (Issue #201 の不変条件の portrait 形)', () => {
+    const { scene } = makeScene()
+    tap(scene, 'シングル')
+    expect(scene.getStage()).toBe('setup')
+    scene.applyLayout(420, 740)
+
+    const modeEntry = setupEntry(scene, 0)
+    const mode = textOf(modeEntry)
+    const modeWords: string[] = []
+    const modeLefts: number[] = []
+    for (let i = 0; i < 3; i++) {
+      modeWords.push(scene.getSelection().mode)
+      expect(mode.x).toBe(-94)
+      expect(mode.anchor.x).toBe(0)
+      expect(mode.style.fontSize).toBe(36)
+      modeLefts.push(modeEntry.node.x + mode.x - mode.anchor.x * mode.width)
+      if (i < 2) tapSetup(scene, 0)
+    }
+    expect(modeWords).toEqual(['timeAttack', 'scoreAttack', 'timeAttack'])
+    expect(modeLefts).toEqual([-202, -202, -202])
+
+    const difficultyEntry = setupEntry(scene, 1)
+    const difficulty = textOf(difficultyEntry)
+    const difficultyWords: string[] = []
+    const difficultyLefts: number[] = []
+    for (let i = 0; i < 4; i++) {
+      difficultyWords.push(scene.getSelection().difficulty)
+      expect(difficulty.x).toBe(-94)
+      expect(difficulty.anchor.x).toBe(0)
+      expect(difficulty.style.fontSize).toBe(36)
+      difficultyLefts.push(
+        difficultyEntry.node.x +
+          difficulty.x -
+          difficulty.anchor.x * difficulty.width
+      )
+      if (i < 3) tapSetup(scene, 1)
+    }
+    expect(difficultyWords).toEqual(['easy', 'normal', 'hard', 'easy'])
+    expect(difficultyLefts).toEqual([-202, -202, -202, -202])
+  })
 })
 
 /**

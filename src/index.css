@@ -216,9 +216,14 @@ body {
    細い列にする (タイトル画面メニューの右下配置と同じ流儀)。
    Issue #228: ボタンはゲームモードでも 50px のまま (小さくしない)。
    従来の max-width min(100px, 24vw) と ellipsis は 50px のボタンを
-   切り捨ててしまうため撤去した。その結果、ゲームモードのパネルは
-   ボタン幅ぶん左へ広がり、標準ビューでは盤面右下へ重なり得る
-   (縮小・切り捨てで回避しない、Issue #228 の報告事項)。 */
+   切り捨ててしまうため撤去した。
+   Issue #252: その結果パネルが標準ビューで盤面右下のセルへ実際に
+   重なることが実測で確認されたため、ユーザーの新ルール
+   (「邪魔なくらいはみ出さなかったらそのままでもいいし、その時だけ
+   文字ちっちゃくして重ならんくすればそれでいい」) に基づき、
+   ゲームモードのボタンだけをスコープ例外として向き別に縮小する
+   (下記の向き別ルール、DESIGN.md §3)。フォームモード
+   ('problem') のボタンは 50px のまま変えない。 */
 .problem-panel--game {
   left: auto;
   top: auto;
@@ -233,7 +238,9 @@ body {
   align-items: flex-end;
 }
 .problem-panel--game .problem-panel__button {
-  /* Issue #228: ゲームモードでも 50px を維持し、切り捨てない。 */
+  /* Issue #228: 切り捨てはしない (幅キャップ・ellipsis は撤去済み)。
+     サイズだけは Issue #252 の例外で向き別に下記の向き別ルールが
+     上書きする。 */
   padding: 4px 6px;
   white-space: nowrap;
 }
@@ -242,4 +249,85 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Issue #252: ゲームモードのパネルボタン (と portrait のシード /
+   目標行) のスコープ例外。標準ビュー (キャンバス表示スケール 1、
+   DOM px = 論理 px) で盤面セル矩形と重ならない最大サイズを、
+   実ブラウザの DOM 実測で決めた値。グローの blur はベースと同じ
+   式 (フォントサイズ × 14/128、hover は 2 倍) で比例させる。
+   向きの判定は CSS の @media (orientation) ではない (レビュー S1:
+   @media はウィンドウだけを見て決まるため、正方形ウィンドウや
+   縦長ウィンドウでの対戦 (ゲームは常時 landscape) ではゲームの
+   レイアウトモードと食い違う)。ゲームのレイアウトモードは
+   main.ts の refreshLayout が problemPanel.setViewOrientation で
+   同期し、ルートの .problem-panel--view-portrait /
+   .problem-panel--view-landscape クラスとして届く。下記の向き別
+   ルールは全てこのクラスでスコープする。
+   - landscape (800×650): 盤面は x 280..520 / y 104..584。ボタンは
+     全角 7 字 (「シードをコピー」「リンクをコピー」) で幅 =
+     7 × fontSize + padding 12px。右端 788 (800 − 12) から左端が
+     盤面右端 520 + 隙間 8 = 528 以上になる最大は 35px
+     (幅 257px、左端 531、隙間 11px)。シード / 目標行 (14px) は
+     この向きでは盤面に届かないため変えない。
+   - portrait (420×740): 盤面は x 64..304 / y 194..674。右端 408
+     (420 − 12) から左端が 304 + 8 = 312 以上になる最大は 12px
+     (幅 96px、左端 312、隙間 8px)。パネルは下端アンカーのため
+     ボタンを縮めるとシード / 目標行が盤面の下段へ近づく: 14px の
+     ままではシード行 (「SEED: …」) が横方向に盤面へ届くため、
+     portrait のゲームモードだけシード / 目標行も 11px へ縮める。
+     目標行は幅キャップが無く (レビュー M1)、スコア目標
+     (「目標: {maxMoves}手以内に{targetScore}点」/ EN
+     "Goal: score {targetScore} within {maxMoves} moves") のような
+     長い目標文では行自体が横に広がり、パネル全体を押し広げて
+     全行の左端が盤面へ入っていた。そのため portrait ではパネル
+     自体に max-width 96px (= 使える幅いっぱい) を付け、目標行は
+     ellipsis で切らず折り返して全文を読めるようにする (目標は
+     プレイヤーが必要な情報のため)。シード行は従来通り
+     max-width: 100% + ellipsis のまま。
+     実測 (本番ビルド、420×740、JA / EN 両方): 全ての目標種別
+     (make777 / clearTargets / スコア目標) の問題で、シード /
+     目標 / 検証済み / 両ボタンの全行の矩形が盤面矩形
+     (x 64..304 / y 194..674) と交わらないことを
+     getBoundingClientRect で確認済み (パネル左端は 312 =
+     盤面右端 304 + 隙間 8 に一致)。 */
+.problem-panel--game.problem-panel--view-landscape .problem-panel__button {
+  font-size: 35px;
+  text-shadow: 0 0 3.83px rgba(165, 232, 250, 0.6);
+}
+.problem-panel--game.problem-panel--view-landscape
+  .problem-panel__button:hover {
+  text-shadow: 0 0 7.66px rgba(165, 232, 250, 0.95);
+}
+.problem-panel--game.problem-panel--view-portrait {
+  /* レビュー M1: portrait で盤面の右に使える幅は 96px
+     (右端 408 − 盤面右端 304 − 隙間 8)。パネル全体をこの幅に
+     キャップし、どの行も単独でパネルを押し広げられないようにする。 */
+  max-width: 96px;
+}
+.problem-panel--game.problem-panel--view-portrait .problem-panel__button {
+  font-size: 12px;
+  text-shadow: 0 0 1.31px rgba(165, 232, 250, 0.6);
+}
+.problem-panel--game.problem-panel--view-portrait .problem-panel__button:hover {
+  text-shadow: 0 0 2.63px rgba(165, 232, 250, 0.95);
+}
+.problem-panel--game.problem-panel--view-portrait .problem-panel__seed,
+.problem-panel--game.problem-panel--view-portrait .problem-panel__goal {
+  font-size: 11px;
+  text-shadow: 0 0 1.2px rgba(165, 232, 250, 0.6);
+}
+.problem-panel--game.problem-panel--view-portrait .problem-panel__goal {
+  /* レビュー M1: 目標行は切らずに折り返す (シード行の ellipsis
+     とは扱いを分ける)。日本語は文字単位、英単語も含め、
+     96px の行幅に収まらない部分は次行へ送る。 */
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.problem-panel--game.problem-panel--view-portrait .problem-panel__seed {
+  /* レビュー M1: シード行の max-width: 100% は、幅が内容依存の
+     セクション内では確定幅にならず長いシードがはみ出し得るため、
+     portrait では絶対値 96px でキャップし ellipsis を効かせる。 */
+  max-width: 96px;
 }

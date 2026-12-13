@@ -74,7 +74,15 @@
  * 現れる。起動時の自動復元は廃止され、再開はこの行の明示的な選択
  * (タップ / C キー) でのみ行う。セーブが無ければ行自体を出さない。
  */
-import { Container, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js'
+import {
+  Container,
+  Graphics,
+  Rectangle,
+  Sprite,
+  Text,
+  Texture,
+  type TextStyle,
+} from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { UI_BG, UI_SECONDARY } from '../constants/colors'
 import {
@@ -261,9 +269,8 @@ const menuBackHoverStyle = clickableHoverTextStyle(20)
  * ため、最長ラベル「モード：タイムアタック」(全角 11 字 ≈ 550px) が
  * 行バンド (620px) の内側に収まるよう、左端はバンド左端 + 40px の
  * 位置 (-310 + 40 = -270) に置く。難易度行も同じ左端で揃える。
- * なお portrait ビュー (幅 420px) では 550px のラベルは画面幅を
- * 超えるため、右下アンカーのまま左端が画面外へはみ出す (縮小は
- * しない、Issue #228 の報告事項)。
+ * これは landscape の値であり、portrait では Issue #252 のスコープ
+ * 例外 (下記) が優先する。
  */
 const SETUP_MODE_LABEL_LEFT_X = -270
 /**
@@ -271,6 +278,54 @@ const SETUP_MODE_LABEL_LEFT_X = -270
  * モード行と同じ左端で揃える ({@link SETUP_MODE_LABEL_LEFT_X} 参照)。
  */
 const SETUP_DIFFICULTY_LABEL_LEFT_X = -270
+
+/**
+ * portrait 選択段のモード / 難易度行の文字サイズ [px] (Issue #252)。
+ *
+ * Issue #228 の報告事項だった portrait (幅 420px) での左端はみ出しは、
+ * 実測で画面外へ切れる (接頭辞が読めない) ことが確認されたため、
+ * ユーザーの新ルール (「邪魔なくらいはみ出さなかったらそのままでも
+ * いいし、その時だけ文字ちっちゃくして重ならんくすればそれでいい」)
+ * に基づき、portrait のこの 2 行だけをスコープ例外として縮小する
+ * (DESIGN.md §3)。landscape は 50px のまま変えない。
+ *
+ * 導出 (Noto Sans CJK Bold の実測幅、フォントメトリクス基準):
+ * 最長ラベルは ja「モード：スコアアタック」= 11 字で 50px 時
+ * 550.0px (1 字 = 1em)、en「MODE: SCORE ATTACK」は 50px 時
+ * 538.9px。portrait で使える幅は、右端 setupRightX = 202 (中心原点)
+ * から左マージン 8px (左端 −202) までの 404px であり、550.0 ×
+ * (36/50) = 396.0px ≤ 404px、37px では 407.0px > 404px となるため、
+ * 収まる最大の整数サイズは 36px (en でも 388.0px で収まる)。
+ * 難易度行の最長は ja「難易度：むずかしい」(450.0px @50px → 324.0px)
+ * / en「DIFFICULTY: NORMAL」(517.3px → 372.4px) で、同じ 36px で
+ * 収まるため 2 行とも同サイズに揃える。
+ */
+const SETUP_LABEL_PORTRAIT_FONT_SIZE_PX = 36
+
+/**
+ * portrait 時のモード行ラベルの左端 x [px] (行中心基準、Issue #252)。
+ *
+ * portrait のノード x は setupRightX (202) − バンド半幅 (310) =
+ * −108。ラベルの実左端が画面左端 (−210) + 8px マージン = −202 に
+ * 来るよう、text.x = −202 − (−108) = −94 とする。左端固定である
+ * ことは landscape と同じで、値の語が変わっても動かない
+ * (Issue #201 の不変条件は portrait でも維持する)。
+ */
+const SETUP_MODE_LABEL_LEFT_X_PORTRAIT = -94
+/**
+ * portrait 時の難易度行ラベルの左端 x [px] (行中心基準、Issue #252)。
+ * モード行と同じ左端で揃える
+ * ({@link SETUP_MODE_LABEL_LEFT_X_PORTRAIT} 参照)。
+ */
+const SETUP_DIFFICULTY_LABEL_LEFT_X_PORTRAIT = -94
+
+/** portrait 選択段のモード / 難易度行専用のスタイル対 (Issue #252)。 */
+const menuPortraitBaseStyle = clickableTextStyle(
+  SETUP_LABEL_PORTRAIT_FONT_SIZE_PX
+)
+const menuPortraitHoverStyle = clickableHoverTextStyle(
+  SETUP_LABEL_PORTRAIT_FONT_SIZE_PX
+)
 
 /**
  * 選択段の行バンド幅 [px] (タップ判定の幅)。
@@ -338,6 +393,12 @@ export class TitleScene extends Container {
   private readonly underline: Graphics
   /** 現在適用中のレイアウト (配置は layout.ts の純粋関数で決まる)。 */
   private layout: TitleLayout = titleLayout(VIEW_W, VIEW_H)
+  /**
+   * 現在のレイアウトが portrait か (Issue #252)。
+   * 選択段のモード / 難易度行のスコープ例外 (縮小スタイルと左端) の
+   * 適用判定に使う。`applyLayout` がレイアウトのたびに更新する。
+   */
+  private setupPortrait = false
   private bgSprite: Sprite | null = null
   private grade: Graphics | null = null
   private logoSprite: Sprite | null = null
@@ -503,6 +564,7 @@ export class TitleScene extends Container {
   applyLayout(viewW: number, viewH: number): void {
     const layout = titleLayout(viewW, viewH)
     this.layout = layout
+    this.setupPortrait = layout.mode === 'portrait'
 
     if (this.bgSprite) {
       // 背景プレートはビューの向きで切り替える (Issue #111): 横長では
@@ -558,6 +620,23 @@ export class TitleScene extends Container {
       entry.centerY = setupRowCenterY(layout, i)
       entry.node.x = layout.setupRightX - SETUP_ROW_BAND_HALF_WIDTH_PX
       entry.node.y = entry.centerY
+      // Issue #252: portrait ではモード / 難易度行だけスコープ例外
+      // (36px + 左端 −94) を適用し、landscape では従来の 50px +
+      // 左端 −270 へ戻す。左端はどちらの向きでも値の語に依らず固定
+      // (Issue #201)。スタイルは hover 状態に合わせて選び直す。
+      if (
+        entry.text &&
+        (entry.setupRole === 'mode' || entry.setupRole === 'difficulty')
+      ) {
+        entry.text.x = this.setupPortrait
+          ? entry.setupRole === 'mode'
+            ? SETUP_MODE_LABEL_LEFT_X_PORTRAIT
+            : SETUP_DIFFICULTY_LABEL_LEFT_X_PORTRAIT
+          : entry.setupRole === 'mode'
+            ? SETUP_MODE_LABEL_LEFT_X
+            : SETUP_DIFFICULTY_LABEL_LEFT_X
+        entry.text.style = this.setupRowStyle(entry.setupRole, entry.hovered)
+      }
       // 「はじめる」画像行 (Issue #228) はメイン段の画像行と同寸に
       // 揃えるため、placeMenuImageEntry と同じ計算で現在の向きの
       // menuImageHeight へ再スケールする (スプライトの右端オフセット
@@ -970,7 +1049,16 @@ export class TitleScene extends Container {
         const left = hovered.node.x + hovered.text.x - hovered.text.anchor.x * w
         // 下線の縦位置は文字サイズに比例させる: 50px 行 (Issue #228)
         // は +34、「もどる」(20px、例外サイズ) は従来の +17。
-        const underlineDy = hovered.setupRole === 'back' ? 17 : 34
+        // portrait のモード / 難易度行 (Issue #252 の 36px 例外) は
+        // 同じ比率 (34/50) で +24 になる。
+        const underlineDy =
+          hovered.setupRole === 'back'
+            ? 17
+            : Math.round(
+                34 *
+                  ((hovered.text.style.fontSize as number) /
+                    OPERABLE_FONT_SIZE_PX)
+              )
         this.underline
           .moveTo(left, hovered.centerY + underlineDy)
           .lineTo(left + w, hovered.centerY + underlineDy)
@@ -1174,6 +1262,21 @@ export class TitleScene extends Container {
   }
 
   /**
+   * 選択段のモード / 難易度行のスタイルを選ぶ (Issue #252)。
+   * portrait ではスコープ例外の 36px 対、それ以外は共有の 50px 対。
+   * それ以外の行 (はじめる / もどる) は呼び出し側が従来通り扱う。
+   */
+  private setupRowStyle(
+    role: MenuEntry['setupRole'],
+    hovered: boolean
+  ): TextStyle {
+    if (this.setupPortrait && (role === 'mode' || role === 'difficulty')) {
+      return hovered ? menuPortraitHoverStyle : menuPortraitBaseStyle
+    }
+    return hovered ? menuHoverStyle : menuBaseStyle
+  }
+
+  /**
    * 選択段のテキスト行を 1 件作る (Issue #108、従来通りの素テキスト)。
    * 「はじめる」行だけは常時アクセントの専用スタイル
    * (Issue #201、{@link menuStartStyle}) を使い、hover の有無で
@@ -1184,6 +1287,9 @@ export class TitleScene extends Container {
    * (anchor.x = 0、x = SETUP_MODE_LABEL_LEFT_X /
    * SETUP_DIFFICULTY_LABEL_LEFT_X) にする。接頭辞 (「モード：」/
    * 「難易度：」) の幅は不変なので、値の左端も固定される。
+   * portrait では Issue #252 の例外 (36px、左端は
+   * SETUP_MODE_LABEL_LEFT_X_PORTRAIT 等) を `applyLayout` が適用する
+   * (構築時は landscape 既定で作り、向きの確定後に差し替える)。
    * 「はじめる」は値を持たない固定語のため、Issue #226 でタイトル
    * メインメニューと同じ右寄せにした (anchor (1, 0.5)、
    * x = +SETUP_ROW_BAND_HALF_WIDTH_PX で行バンドの右端 = setupRightX
@@ -1295,7 +1401,7 @@ export class TitleScene extends Container {
           ? menuStartStyle
           : isBack
             ? menuBackHoverStyle
-            : menuHoverStyle
+            : this.setupRowStyle(role, true)
     })
     node.on('pointerout', () => {
       entry.hovered = false
@@ -1306,7 +1412,7 @@ export class TitleScene extends Container {
           ? menuStartStyle
           : isBack
             ? menuBackBaseStyle
-            : menuBaseStyle
+            : this.setupRowStyle(role, false)
     })
     node.on('pointertap', () => {
       this.handleTap(entry, target)
