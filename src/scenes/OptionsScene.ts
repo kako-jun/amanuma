@@ -18,8 +18,9 @@
  *
  * デザインは TitleScene と同じ言語 (DESIGN.md「凝っているがシンプル」):
  * - 全面に環境写真プレート + 紺グレード (α0.28) で可読性確保。
- * - 見出し「設定」はメイン段の生成画像をそのまま使う (Issue #228
- *   最終掃討: 状態見出しは画像アートの系統)。説明文は足さない。
+ * - 見出し「設定」は専用の画面見出し画像 (Issue #257:
+ *   settings-heading-{ja,en}.png、リザルト見出しと同じ見出し系統の
+ *   画像アート) で出す。説明文は足さない。
  * - 設定行は素のテキスト (枠なし) だが、サイズは Issue #228 で
  *   タイトルメイン段と同一 (OPERABLE_FONT_SIZE_PX) に統一した。
  *   スタイルは clickableStyle.ts の共有スタイル (Issue #198:
@@ -56,7 +57,7 @@ import {
   clickableTextStyle,
   OPERABLE_FONT_SIZE_PX,
 } from './clickableStyle'
-import { getEnvTexture, getTitleMenuTexture } from '../assets/plates'
+import { getEnvTexture, getSettingsHeadingTexture } from '../assets/plates'
 import type { SoundManager } from '../audio/SoundManager'
 import {
   getLanguage,
@@ -71,6 +72,7 @@ import {
   VIEW_W,
   coverScaleForView,
   optionsLayout,
+  type LayoutMode,
   type OptionsLayout,
 } from './layout'
 
@@ -154,6 +156,30 @@ const LANGUAGE_ROW_PORTRAIT_FONT_SIZE_PX = 34
  */
 const LANGUAGE_ROW_PORTRAIT_HIT_WIDTH_PX = 404
 
+/**
+ * 見出し画像の表示高さ [px] (Issue #257)。
+ * ResultScene の見出し (Issue #208) と同じ流儀・同じ値: 画像全体
+ * (ドット文字 + グロー) の高さを 64 に揃える。ResultScene 側の
+ * `HEADLINE_DISPLAY_HEIGHT_PX` は export されているが、幅キャップ
+ * (下記) は ResultScene の private 定数のため、見出し表示の計算を
+ * 完結させるには両方をここへ揃える必要がある。シーン間の import で
+ * 片方だけを共有すると値の出所が割れるため、ResultScene と同じ
+ * 値・同じ計算を本シーン側に持つ (共通化のために ResultScene は
+ * 書き換えない)。
+ */
+const HEADLINE_DISPLAY_HEIGHT_PX = 64
+
+/**
+ * 見出し画像の表示幅の上限 [px] (Issue #257)。
+ * ResultScene の `HEADLINE_MAX_WIDTH_PX` (Issue #208) と同じ値:
+ * モード別のビュー幅から内側マージンを引いた上限で、高さ基準の
+ * スケールと小さい方を採る。
+ */
+const HEADLINE_MAX_WIDTH_PX: Record<LayoutMode, number> = {
+  landscape: 720,
+  portrait: 380,
+}
+
 /** portrait 言語行専用のスタイル対 (Issue #252)。 */
 const languagePortraitBaseStyle = clickableTextStyle(
   LANGUAGE_ROW_PORTRAIT_FONT_SIZE_PX
@@ -174,8 +200,9 @@ export class OptionsScene extends Container {
   private layout: OptionsLayout = optionsLayout(VIEW_W, VIEW_H)
   private envSprite: Sprite | null = null
   private grade: Graphics | null = null
-  /** 見出し (Issue #228 最終掃討): メイン段の「設定」画像をそのまま
-   * 使う Sprite。テクスチャが無い環境では従来の Text に倒す。 */
+  /** 見出し (Issue #257): 専用の画面見出し画像
+   * (settings-heading-{ja,en}.png) を使う Sprite。テクスチャが
+   * 無い環境では従来の Text に倒す。 */
   private readonly heading: Sprite | Text
   private soundRow: RowEntry | null = null
   private languageRow: RowEntry | null = null
@@ -203,10 +230,12 @@ export class OptionsScene extends Container {
     }
 
     // --- 見出し (最小限) ---
-    // Issue #228 最終掃討: 見出し「設定」は状態見出しとして、メイン段の
-    // 生成画像 (options) をメイン段と同じ表示高さで出す。テクスチャが
-    // 無い環境では従来の小さな Text 見出しにフォールバックする。
-    const headingTexture = getTitleMenuTexture(getLanguage(), 'options')
+    // Issue #257: 見出し「設定」は画面タイトルとして、リザルト見出しと
+    // 同じ見出し系統の専用画像 (settings-heading-{ja,en}.png) で出す
+    // (Issue #228 で流用していたメイン段のメニュー画像は廃止)。
+    // テクスチャが無い環境では従来の小さな Text 見出しに
+    // フォールバックする。
+    const headingTexture = getSettingsHeadingTexture(getLanguage())
     if (headingTexture) {
       const sprite = new Sprite(headingTexture)
       sprite.anchor.set(0.5)
@@ -347,7 +376,7 @@ export class OptionsScene extends Container {
    */
   private refreshLocalizedLabels(): void {
     if (this.heading instanceof Sprite) {
-      const tex = getTitleMenuTexture(getLanguage(), 'options')
+      const tex = getSettingsHeadingTexture(getLanguage())
       this.heading.texture = tex ?? this.heading.texture
       this.placeHeading()
     } else {
@@ -450,10 +479,16 @@ export class OptionsScene extends Container {
   private placeHeading(): void {
     this.heading.y = this.layout.headingY
     if (this.heading instanceof Sprite) {
+      // 見出し画像 (Issue #257): ResultScene の見出し (Issue #208) と
+      // 同じ流儀で、表示高さを HEADLINE_DISPLAY_HEIGHT_PX に揃えつつ、
+      // モード別の幅上限を超えないスケールにする。
       const tex = this.heading.texture
       if (tex.width > 0 && tex.height > 0) {
-        const menuImageHeight = this.layout.mode === 'portrait' ? 84 : 88
-        this.heading.scale.set(menuImageHeight / tex.height)
+        const scale = Math.min(
+          HEADLINE_DISPLAY_HEIGHT_PX / tex.height,
+          HEADLINE_MAX_WIDTH_PX[this.layout.mode] / tex.width
+        )
+        this.heading.scale.set(scale)
       }
     }
   }
