@@ -15,6 +15,7 @@ import { verifyKifu } from '../kifu/replay'
 import { parseKifuYaml, serializeKifuYaml } from '../kifu/yaml'
 import type { KifuRecord } from '../kifu/types'
 import { gameDifficultyOf, gameModeOf } from '../game/mode'
+import { KeyboardManager } from '../input/KeyboardManager'
 
 function wait(ms: number): Promise<void> {
   return new Promise(r => setTimeout(r, ms))
@@ -854,5 +855,91 @@ describe('棋譜記録 シーン配線 (#31 / #33 / #55)', () => {
     expect(record!.result.winner).toBeNull()
     expect(record!.result.scores).toEqual([777])
     scene.destroy()
+  })
+
+  /** Issue #49 用: P2 は値 6 の単体ピース (列 4)、P1 は未落下で駐車。 */
+  function kb49States(): { p1: GameState; p2: GameState } {
+    const p1 = baseState()
+    const p2 = baseState(s => {
+      s.fallingBlock = {
+        value: 6,
+        col: 4,
+        row: -2,
+        velocity: 0,
+        cells: [{ value: 6, dCol: 0, dRow: 0 }],
+      }
+    })
+    return { p1, p2 }
+  }
+
+  function fireKey(key: string): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    )
+  }
+
+  it('KB49-KF-01: キーボードで動かした P2 の手は player=1・移動後の列で記録され、検証を通る (Issue #49)', async () => {
+    const scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
+    const { p1, p2 } = kb49States()
+    scene.initWithStates(p1, p2)
+    const keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    const unsub = scene.attachInputs(keyboard, null)
+
+    fireKey('ArrowLeft') // P2: 列 4 → 3
+    expect(p2.fallingBlock!.col).toBe(3)
+    fireKey('ArrowUp') // P2: ハードドロップで固定
+    await wait(200)
+
+    const record = scene.finishKifu(0, 'win')!
+    unsub()
+    keyboard.detach()
+    // P2 のピースは player=1 の手として、スポーン列 (4) ではなく
+    // キーボードで移動した後の列 (3) でちょうど 1 手だけ記録される。
+    const p2Moves = record.moves.filter(m => m.player === 1)
+    expect(p2Moves).toHaveLength(1)
+    expect(p2Moves[0].col).toBe(3)
+    // P1 は何も落としていないので player=0 の手は無い (P2 のピースが
+    // player=0 側に誤記録されてもいない)。
+    expect(record.moves.filter(m => m.player === 0)).toEqual([])
+    const verification = await verifyKifu(record)
+    expect(verification.ok).toBe(true)
+    scene.destroy()
+  })
+
+  it('KB49-KF-02: キーボード P2 と盤面直接呼び出し (タッチ経路の終端) の棋譜は player=1 の手が一致する (Issue #49)', async () => {
+    async function play(
+      drive: (scene: BattleScene) => void
+    ): Promise<KifuRecord> {
+      const scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
+      const { p1, p2 } = kb49States()
+      scene.initWithStates(p1, p2)
+      drive(scene)
+      await wait(200)
+      const record = scene.finishKifu(0, 'win')!
+      scene.destroy()
+      return record
+    }
+
+    const viaKeyboard = await play(scene => {
+      const keyboard = new KeyboardManager()
+      keyboard.attach(window)
+      const unsub = scene.attachInputs(keyboard, null)
+      fireKey('ArrowLeft')
+      fireKey('ArrowUp')
+      unsub()
+      keyboard.detach()
+    })
+    const viaDirect = await play(scene => {
+      // タッチハンドラが最終的に呼ぶのと同じ盤面 API。
+      scene.p2.tryMove(-1)
+      scene.p2.tryHardDrop()
+    })
+
+    const p2MovesOf = (r: KifuRecord) => r.moves.filter(m => m.player === 1)
+    expect(p2MovesOf(viaKeyboard)).toHaveLength(1)
+    // レコーダは入力元ではなく盤面イベントを見るため、両経路の手は
+    // (piece / col / cells / score / お邪魔フィールドまで) 区別できない。
+    expect(p2MovesOf(viaKeyboard)).toEqual(p2MovesOf(viaDirect))
   })
 })

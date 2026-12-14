@@ -26,20 +26,27 @@
  *   共有の経過時間表示を追加した。
  *
  * 入力割り当て:
- * - キーボード: KeyboardCommand (← → ↓) → P1 の盤面のみ (P2 の
- *   キーバインドは無い)。
+ * - キーボード: Issue #49 で 1 つのキーボードでの 2 人プレイ対応。
+ *   P1 は WASD + QE、P2 は矢印キー + ',' / '.' を、KeyboardManager の
+ *   バトル専用チャンネル経由で各盤面へ振り分ける (詳細は
+ *   `attachInputs`)。共有ストリームからはポーズ / リスタート /
+ *   キャンセルだけを受ける。
  * - タッチ: Issue #144 でローカル 2 人プレイ対応。画面中心を境界と
  *   するテリトリー (左 = P1 / 右 = P2) ごとに独立に分類され、
  *   各プレイヤーが自分の盤面を操作する (詳細は `attachInputs`)。
  *
  * 将来 (Phase 3 後):
- * - P2 キーバインド (WASD) もしくは CPU AI / ネット対戦
+ * - CPU AI / ネット対戦
  * - お邪魔バランス調整 (連鎖段数に応じた送信量)
  */
 import type { Ticker } from 'pixi.js'
 import { Container, Text } from 'pixi.js'
 import { PlayerBoard } from './PlayerBoard'
-import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
+import type {
+  BattleKeyboardCommand,
+  KeyboardCommand,
+  KeyboardManager,
+} from '../input/KeyboardManager'
 import type { TouchCommand, TouchManager } from '../input/TouchManager'
 import type { GameState } from '../types/GameState'
 import { spawnNextBlock } from '../game/spawn'
@@ -912,8 +919,13 @@ export class BattleScene extends Container {
   /**
    * KeyboardManager / TouchManager の購読。
    *
-   * キーボードは P1 のみ操作可能 (← → ↓ 等)。P2 はキーボードでは
-   * 操作できない。
+   * キーボードは Issue #49 で 1 つのキーボードでの 2 人プレイ対応に
+   * なった: 盤面操作は KeyboardManager のバトル専用チャンネルからだけ
+   * 受け、P1 は WASD (移動 / 落下) + QE (回転)、P2 は矢印キー
+   * (移動 / 落下) + ',' / '.' (回転) で、プレイヤーごとに自分の盤面を
+   * 操作する。共有ストリームからは togglePause (両盤面) / restart /
+   * cancel だけを扱い、共有側の盤面操作コマンド (矢印キーの left 等) は
+   * 対戦では使わない (矢印キーはバトルチャンネルで P2 のもの)。
    * タッチは Issue #144 でローカル 2 人プレイ対応になった: TouchManager
    * が画面中心を境界とするテリトリー (エリア 0 = P1 / エリア 1 = P2)
    * 付きでコマンドを通知し、ここでエリアに対応するプレイヤーの盤面へ
@@ -932,28 +944,13 @@ export class BattleScene extends Container {
     onExitToTitle?: () => void
   ): () => void {
     const unsubs: (() => void)[] = []
+    // 共有ストリームからは対戦全体に関わる操作だけを受ける
+    // (Issue #49)。盤面操作は下のバトル専用チャンネルが担うため、
+    // 共有側の left / right / drop / hardDrop / rotateLeft /
+    // rotateRight / select4 等はここでは扱わない (矢印キーを共有側と
+    // バトル側で二重に割り当てないため)。
     const keyHandler = (cmd: KeyboardCommand): void => {
       switch (cmd) {
-        // select4 は数字キー 4 (Issue #187)。対戦中は従来通り左 (Issue #84)。
-        case 'left':
-        case 'select4':
-          this.p1.tryMove(-1)
-          break
-        case 'right':
-          this.p1.tryMove(+1)
-          break
-        case 'drop':
-          this.p1.tryDrop()
-          break
-        case 'hardDrop':
-          this.p1.tryHardDrop()
-          break
-        case 'rotateLeft':
-          this.p1.tryRotate('left')
-          break
-        case 'rotateRight':
-          this.p1.tryRotate('right')
-          break
         case 'togglePause':
           this.p1.togglePause()
           this.p2.togglePause()
@@ -969,6 +966,33 @@ export class BattleScene extends Container {
       }
     }
     unsubs.push(keyboard.onCommand(keyHandler))
+    // バトル専用チャンネル (Issue #49): プレイヤーごとに自分の盤面へ
+    // 振り分ける。タッチと同じ tryMove / tryDrop / tryHardDrop /
+    // tryRotate を使う。
+    const battleKeyHandler = (cmd: BattleKeyboardCommand): void => {
+      const board = cmd.player === 2 ? this.p2 : this.p1
+      switch (cmd.command) {
+        case 'left':
+          board.tryMove(-1)
+          break
+        case 'right':
+          board.tryMove(+1)
+          break
+        case 'drop':
+          board.tryDrop()
+          break
+        case 'hardDrop':
+          board.tryHardDrop()
+          break
+        case 'rotateLeft':
+          board.tryRotate('left')
+          break
+        case 'rotateRight':
+          board.tryRotate('right')
+          break
+      }
+    }
+    unsubs.push(keyboard.onBattleCommand(battleKeyHandler))
     if (touch) {
       // タッチはエリア (テリトリー) に対応するプレイヤーへ振り分ける
       // (Issue #144)。エリア 0 = P1、エリア 1 = P2。

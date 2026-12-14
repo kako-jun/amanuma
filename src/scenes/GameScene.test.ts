@@ -2130,3 +2130,97 @@ describe('GameScene の手数表示 (Issue #176)', () => {
     expect(scene.board.getMovesUsed()).toBe(42)
   })
 })
+
+/**
+ * GameScene のバトルキー遮断 (Issue #49)。
+ *
+ * GameScene はバトルチャンネルを登録しないため、バトル専用キー
+ * (WASD / QE / ',' / '.') はシングルでは完全無反応でなければならない
+ * (KB49-KM-06 のシーン側)。対照ケースとして共有キーが従来通り届く
+ * ことも固定し、無反応が「キーボード全体の死」ではないことを示す。
+ */
+describe('GameScene のバトルキー遮断 (Issue #49)', () => {
+  let scene: GameScene | null = null
+  let keyboard: KeyboardManager | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (keyboard) keyboard.detach()
+    keyboard = null
+    if (scene) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function fireKey(key: string): KeyboardEvent {
+    const ev = new KeyboardEvent('keydown', {
+      key,
+      bubbles: true,
+      cancelable: true,
+    })
+    window.dispatchEvent(ev)
+    return ev
+  }
+
+  /** 水中落下中のピースを持つ局面を作り、入力を attach する。 */
+  function setupScene(): GameState {
+    const state = freshState()
+    state.board[0][0] = 7
+    state.fallingBlock = { value: 1, col: 2, row: 3.5, velocity: 0 }
+    scene = new GameScene(null)
+    scene.initWithState(state)
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene.attachInputs(keyboard, null)
+    return state
+  }
+
+  it('KB49-SG-01: バトル専用キーはシングルでは完全無反応 (state 不変・preventDefault なし)', () => {
+    const state = setupScene()
+    const before = JSON.stringify(state)
+    const keys = [
+      'a',
+      'd',
+      's',
+      'w',
+      'q',
+      'e',
+      ',',
+      '.',
+      'A',
+      'D',
+      'S',
+      'W',
+      'Q',
+      'E',
+      '<',
+      '>',
+    ]
+    const events = keys.map(key => fireKey(key))
+    expect(JSON.stringify(state)).toBe(before)
+    for (const ev of events) expect(ev.defaultPrevented).toBe(false)
+  })
+
+  it('KB49-SG-02: 共有キー (矢印 / z / x) は従来通り届く (KB49-SG-01 の対照)', () => {
+    const tryMove = vi.spyOn(PlayerBoard.prototype, 'tryMove')
+    const tryHardDrop = vi.spyOn(PlayerBoard.prototype, 'tryHardDrop')
+    const tryRotate = vi.spyOn(PlayerBoard.prototype, 'tryRotate')
+    const state = setupScene()
+
+    fireKey('ArrowLeft')
+    expect(state.fallingBlock!.col).toBe(1)
+    fireKey('ArrowUp')
+    expect(state.board[9][1]).toBe(1)
+    fireKey('z')
+    fireKey('x')
+
+    expect(tryMove).toHaveBeenCalledTimes(1)
+    expect(tryMove).toHaveBeenCalledWith(-1)
+    expect(tryHardDrop).toHaveBeenCalledTimes(1)
+    expect(tryRotate).toHaveBeenCalledTimes(2)
+    expect(tryRotate).toHaveBeenNthCalledWith(1, 'left')
+    expect(tryRotate).toHaveBeenNthCalledWith(2, 'right')
+  })
+})

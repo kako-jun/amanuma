@@ -778,8 +778,9 @@ describe('BattleScene の勝敗一本化 (Issue #83 DT-3)', () => {
 /**
  * BattleScene の hardDrop 配線 (Issue #84)。
  *
- * キーボード / タッチどちらの 'hardDrop' も P1 の盤面にだけ届き、P2 の
- * state が完全不変であることを実 Manager 経由で固定する。
+ * タッチの 'hardDrop' は P1 の盤面にだけ届く (VS-HD02)。キーボードは
+ * Issue #49 で ArrowUp が P2 の hardDrop になったため、VS-HD01 は
+ * P2 へ届き P1 の state が完全不変である形に書き換えた。
  * (テスト名の VS-HD は既存の VS-01 / VS-04 との混同回避のための接頭辞。)
  */
 describe('BattleScene の hardDrop 配線 (Issue #84)', () => {
@@ -816,9 +817,9 @@ describe('BattleScene の hardDrop 配線 (Issue #84)', () => {
     return { p1State, p2State }
   }
 
-  it('VS-HD01: キーボード hardDrop (ArrowUp) は P1 にだけ届き、P2 の state は完全不変', () => {
+  it('VS-HD01: キーボード hardDrop (ArrowUp) は P2 にだけ届き、P1 の state は完全不変 (Issue #49)', () => {
     const { p1State, p2State } = setupStates()
-    const p2Before = JSON.stringify(p2State)
+    const p1Before = JSON.stringify(p1State)
     keyboard = new KeyboardManager()
     keyboard.attach(window)
     unsub = scene!.attachInputs(keyboard, null)
@@ -831,15 +832,16 @@ describe('BattleScene の hardDrop 配線 (Issue #84)', () => {
       })
     )
 
-    // P1 は即着地・固定された。
-    expect(p1State.board[9][2]).toBe(1)
-    expect(p1State.fallingBlock).toBeNull()
-    // P2 は一切変化していない。
-    expect(JSON.stringify(p2State)).toBe(p2Before)
+    // P2 は即着地・固定された (Issue #49 で ArrowUp は P2 の hardDrop)。
+    expect(p2State.board[9][1]).toBe(4)
+    expect(p2State.fallingBlock).toBeNull()
+    // P1 は一切変化していない。
+    expect(JSON.stringify(p1State)).toBe(p1Before)
   })
 
-  it("VS-HD03: 数字キー '4' (select4) は対戦中は従来通り P1 の左移動として届き、P2 の state は完全不変 (Issue #187)", () => {
-    const { p2State } = setupStates()
+  it("VS-HD03: 数字キー '4' (select4) は対戦中はどちらの盤面にも届かない (Issue #49 が #187 の対戦解釈を置換)", () => {
+    const { p1State, p2State } = setupStates()
+    const p1Before = JSON.stringify(p1State)
     const p2Before = JSON.stringify(p2State)
     const tryMove = vi.spyOn(PlayerBoard.prototype, 'tryMove')
     keyboard = new KeyboardManager()
@@ -854,8 +856,9 @@ describe('BattleScene の hardDrop 配線 (Issue #84)', () => {
       })
     )
 
-    expect(tryMove).toHaveBeenCalledTimes(1)
-    expect(tryMove).toHaveBeenCalledWith(-1)
+    // 共有ストリームの盤面操作は対戦では使わない (Issue #49)。
+    expect(tryMove).not.toHaveBeenCalled()
+    expect(JSON.stringify(p1State)).toBe(p1Before)
     expect(JSON.stringify(p2State)).toBe(p2Before)
   })
 
@@ -1519,9 +1522,10 @@ describe('BattleScene の restart 配線 (Issue #87)', () => {
   it('VS87-12: 落下中に fast-fall をラッチして R を押しても、新ブロックの velocity は FAST_FALL_VELOCITY に引き上げられない', () => {
     scene = new BattleScene({})
     const p1State = freshState()
-    // 水中落下中 (空中フェーズなし) のブロックに ↓ でラッチを立てる。
-    p1State.fallingBlock = { value: 1, col: 2, row: 3.5, velocity: 0 }
     const p2State = freshState()
+    // 水中落下中 (空中フェーズなし) のブロックに ↓ でラッチを立てる。
+    // Issue #49 で ArrowDown は P2 の drop になったため、対象は P2。
+    p2State.fallingBlock = { value: 1, col: 2, row: 3.5, velocity: 0 }
     scene.initWithStates(p1State, p2State)
 
     const nextP1 = freshState()
@@ -1530,28 +1534,28 @@ describe('BattleScene の restart 配線 (Issue #87)', () => {
     scene.setRestartSource({ build })
     attach()
 
-    pressKey('ArrowDown') // 実キーパスで P1 に tryDrop (ラッチ) を届ける。
+    pressKey('ArrowDown') // 実キーパスで P2 に tryDrop (ラッチ) を届ける。
     expect(
-      (scene.p1 as unknown as { fastFallLatched: boolean }).fastFallLatched
+      (scene.p2 as unknown as { fastFallLatched: boolean }).fastFallLatched
     ).toBe(true)
-    scene.p1.update(ticker(16))
+    scene.p2.update(ticker(16))
     // ラッチで下限まで引き上げられた速度が物理ステップの抗力で僅かに
     // 減衰した値 (FAST_FALL_VELOCITY 付近) になっている。
-    expect(p1State.fallingBlock!.velocity).toBeGreaterThan(
+    expect(p2State.fallingBlock!.velocity).toBeGreaterThan(
       FAST_FALL_VELOCITY - 1
     )
 
     pressR()
-    expect(scene.p1.getState()).toBe(nextP1)
-    expect(nextP1.fallingBlock!.velocity).toBe(0)
+    expect(scene.p2.getState()).toBe(nextP2)
+    expect(nextP2.fallingBlock!.velocity).toBe(0)
 
     // 空中フェーズを抜けて数 tick 進めても、旧ラッチは新ブロックに
     // 漏れず velocity は fast-fall 下限まで引き上げられない。
-    scene.p1.update(ticker(AIR_PHASE_MS))
-    for (let i = 0; i < 5; i++) scene.p1.update(ticker(16))
-    expect(nextP1.fallingBlock).not.toBeNull()
-    expect(nextP1.fallingBlock!.velocity).toBeGreaterThan(0)
-    expect(nextP1.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+    scene.p2.update(ticker(AIR_PHASE_MS))
+    for (let i = 0; i < 5; i++) scene.p2.update(ticker(16))
+    expect(nextP2.fallingBlock).not.toBeNull()
+    expect(nextP2.fallingBlock!.velocity).toBeGreaterThan(0)
+    expect(nextP2.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
   })
 
   it('VS87-13: お邪魔保留は P2 側の out / P1 側の in を seed しても R で全てクリアされる (VS87-01 の対称ケース)', () => {
@@ -1677,7 +1681,7 @@ describe('BattleScene の restart 配線 (Issue #87)', () => {
     expect(scene.p2.getState()).toBe(bP2)
   })
 
-  it('VS87-17: R の後に ArrowLeft を押すと P1 の新しい fallingBlock が 1 列左へ動く', () => {
+  it('VS87-17: R の後に ArrowLeft を押すと P2 の新しい fallingBlock が 1 列左へ動き、P1 は不変 (Issue #49)', () => {
     scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
     const nextP1 = freshState()
@@ -1687,13 +1691,15 @@ describe('BattleScene の restart 配線 (Issue #87)', () => {
     attach()
 
     pressR()
-    const colBefore = nextP1.fallingBlock!.col
-    const p2ColBefore = nextP2.fallingBlock!.col
+    const colBefore = nextP2.fallingBlock!.col
+    const p1ColBefore = nextP1.fallingBlock!.col
 
     pressKey('ArrowLeft')
 
-    expect(nextP1.fallingBlock!.col).toBe(colBefore - 1)
-    expect(nextP2.fallingBlock!.col).toBe(p2ColBefore)
+    // Issue #49 で ArrowLeft は P2 の左移動。リスタート後も入力が生きて
+    // いることの検証意図はそのまま、対象プレイヤーだけを読み替える。
+    expect(nextP2.fallingBlock!.col).toBe(colBefore - 1)
+    expect(nextP1.fallingBlock!.col).toBe(p1ColBefore)
   })
 
   it("VS87-19: 大文字 'R' の keydown でも restart する", () => {
@@ -2021,9 +2027,10 @@ describe('BattleScene のテリトリー別タップ配線 (Issue #144)', () => 
 /**
  * BattleScene の回転配線 (Issue #110)。
  *
- * キーボード 'x' (rotateRight) とタッチの 2 本指ひねり (rotateRight) が
- * P1 の盤面にだけ届き、P2 の state が完全不変であることを実 Manager
- * 経由で固定する (VS-HD01 / 02 と同じ型)。
+ * キーボード 'e' (Issue #49 のバトルチャンネル rotateRight。旧 'x' は
+ * 共有ストリームのため対戦では盤面へ流れない) とタッチの 2 本指ひねり
+ * (rotateRight) が P1 の盤面にだけ届き、P2 の state が完全不変である
+ * ことを実 Manager 経由で固定する (VS-HD01 / 02 と同じ型)。
  */
 describe('BattleScene の回転配線 (Issue #110)', () => {
   let scene: BattleScene | null = null
@@ -2073,7 +2080,7 @@ describe('BattleScene の回転配線 (Issue #110)', () => {
     return (state.fallingBlock?.cells ?? []).map(c => `${c.dCol},${c.dRow}`)
   }
 
-  it('VS-R1a: キーボード x (rotateRight) は P1 のピースだけを回し、P2 の state は完全不変', () => {
+  it('VS-R1a: キーボード e (バトルチャンネル rotateRight) は P1 のピースだけを回し、P2 の state は完全不変 (Issue #49)', () => {
     const { p1State, p2State } = setupStates()
     const p2Before = JSON.stringify(p2State)
     keyboard = new KeyboardManager()
@@ -2082,7 +2089,7 @@ describe('BattleScene の回転配線 (Issue #110)', () => {
 
     window.dispatchEvent(
       new KeyboardEvent('keydown', {
-        key: 'x',
+        key: 'e',
         bubbles: true,
         cancelable: true,
       })
@@ -3379,7 +3386,7 @@ describe('BattleScene の着水ゲート (Issue #174)', () => {
     expect(JSON.stringify(p1State)).toBe(p1Before)
   })
 
-  it('N174-02: P1 の空中キーボード drop は破棄され、P2 は完全不変', () => {
+  it('N174-02: 空中キーボード drop は P1 (s) / P2 (ArrowDown) とも破棄され、相手は完全不変', () => {
     const { p1State, p2State } = setupHovering()
     const p1Before = JSON.stringify(p1State)
     const p2Before = JSON.stringify(p2State)
@@ -3387,9 +3394,11 @@ describe('BattleScene の着水ゲート (Issue #174)', () => {
     keyboard.attach(window)
     unsub = scene!.attachInputs(keyboard, null)
 
+    // P1 のバトル drop キー s: 空中フェーズのゲートで破棄される
+    // (Issue #174 の性質を Issue #49 のバトルチャンネル経由で確認する)。
     window.dispatchEvent(
       new KeyboardEvent('keydown', {
-        key: 'ArrowDown',
+        key: 's',
         bubbles: true,
         cancelable: true,
       })
@@ -3401,6 +3410,22 @@ describe('BattleScene の着水ゲート (Issue #174)', () => {
     expect(gate(scene!.p1).fastFallLatched).toBe(false)
     expect(JSON.stringify(p1State)).toBe(p1Before)
     expect(JSON.stringify(p2State)).toBe(p2Before)
+
+    // P2 のバトル drop キー ArrowDown: こちらも空中フェーズの
+    // ゲートで破棄され、P1 は完全不変のまま。
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'ArrowDown',
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+
+    expect(p2State.fallingBlock!.velocity).toBe(0)
+    expect(p2State.fallingBlock!.row).toBe(SPAWN_ROW)
+    expect(gate(scene!.p2).fastFallLatched).toBe(false)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
   })
 })
 
@@ -3557,5 +3582,418 @@ describe('BattleScene の手数表示 (Issue #176)', () => {
     expect(p2Display.getMovesString()).toBe('007')
     expect(scene.p1.getMovesUsed()).toBe(42)
     expect(scene.p2.getMovesUsed()).toBe(7)
+  })
+})
+
+/**
+ * BattleScene の 2 人キーボード配線 (Issue #49)。
+ *
+ * 実 KeyboardManager + window keydown 経由で、バトル専用チャンネルの
+ * P1 (WASD + QE) / P2 (矢印 + ',' / '.') が各盤面へだけ届くこと、共有
+ * ストリームの盤面操作 (矢印 / z / x / 数字 / テンキー) が対戦では両盤面
+ * とも駆動しないこと、共有の togglePause / restart / cancel はバトル
+ * チャンネル登録後も生きること、unsubscribe で両チャンネルとも止まる
+ * ことを固定する。
+ */
+describe('BattleScene の 2 人キーボード配線 (Issue #49)', () => {
+  let scene: BattleScene | null = null
+  let keyboard: KeyboardManager | null = null
+  let unsub: (() => void) | null = null
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (keyboard) keyboard.detach()
+    keyboard = null
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+  })
+
+  function fire(key: string, code = ''): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key,
+        code,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  }
+
+  function attach(onExitToTitle?: () => void): void {
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene!.attachInputs(keyboard, null, onExitToTitle)
+  }
+
+  /** 両ピースとも水中落下中の定型局面 (VS-HD の setupStates と同じ)。 */
+  function setupStates(): { p1State: GameState; p2State: GameState } {
+    const p1State = freshState()
+    p1State.board[0][0] = 7
+    p1State.fallingBlock = { value: 1, col: 2, row: 3.5, velocity: 0 }
+    const p2State = freshState()
+    p2State.board[0][0] = 7
+    p2State.fallingBlock = { value: 4, col: 1, row: 2.5, velocity: 1 }
+    scene = new BattleScene({})
+    scene.initWithStates(p1State, p2State)
+    return { p1State, p2State }
+  }
+
+  /** 回転が観測できるよう両盤面とも横ドミノを持たせた局面。 */
+  function setupRotationStates(): {
+    p1State: GameState
+    p2State: GameState
+  } {
+    const p1State = freshState()
+    p1State.board[0][0] = 7
+    p1State.fallingBlock = {
+      value: 2,
+      col: 2,
+      row: 3.5,
+      velocity: 0,
+      cells: [
+        { value: 2, dCol: 0, dRow: 0 },
+        { value: 2, dCol: 1, dRow: 0 },
+      ],
+    }
+    const p2State = freshState()
+    p2State.board[0][0] = 7
+    p2State.fallingBlock = {
+      value: 4,
+      col: 1,
+      row: 3.5,
+      velocity: 0,
+      cells: [
+        { value: 4, dCol: 0, dRow: 0 },
+        { value: 4, dCol: 1, dRow: 0 },
+      ],
+    }
+    scene = new BattleScene({})
+    scene.initWithStates(p1State, p2State)
+    return { p1State, p2State }
+  }
+
+  function offsetSet(state: GameState): string[] {
+    return (state.fallingBlock?.cells ?? [])
+      .map(c => `${c.dCol},${c.dRow}`)
+      .sort()
+  }
+
+  it('KB49-BS-01: a は P1 だけを左へ動かす', () => {
+    const { p1State, p2State } = setupStates()
+    const p2Before = JSON.stringify(p2State)
+    attach()
+    fire('a')
+    expect(p1State.fallingBlock!.col).toBe(1)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('KB49-BS-02: d は P1 だけを右へ動かす', () => {
+    const { p1State, p2State } = setupStates()
+    const p2Before = JSON.stringify(p2State)
+    attach()
+    fire('d')
+    expect(p1State.fallingBlock!.col).toBe(3)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('KB49-BS-03: s は P1 だけに drop ブーストをかける', () => {
+    const { p1State, p2State } = setupStates()
+    const p2Before = JSON.stringify(p2State)
+    attach()
+    fire('s')
+    expect(p1State.fallingBlock!.velocity).toBe(DROP_BOOST_VELOCITY)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('KB49-BS-04: w は P1 だけをハードドロップする', () => {
+    const { p1State, p2State } = setupStates()
+    const p2Before = JSON.stringify(p2State)
+    attach()
+    fire('w')
+    expect(p1State.board[9][2]).toBe(1)
+    expect(p1State.fallingBlock).toBeNull()
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('KB49-BS-05: q / e は P1 だけを回転させ、逆回転で元に戻る', () => {
+    const { p1State, p2State } = setupRotationStates()
+    const p2Before = JSON.stringify(p2State)
+    const initial = offsetSet(p1State)
+    attach()
+    fire('q')
+    expect(offsetSet(p1State)).not.toEqual(initial)
+    fire('e')
+    expect(offsetSet(p1State)).toEqual(initial)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('KB49-BS-06: 大文字 A D S W は小文字と同じく P1 を動かす', () => {
+    const { p1State, p2State } = setupStates()
+    const p2Before = JSON.stringify(p2State)
+    attach()
+    fire('A')
+    expect(p1State.fallingBlock!.col).toBe(1)
+    fire('D')
+    expect(p1State.fallingBlock!.col).toBe(2)
+    fire('S')
+    expect(p1State.fallingBlock!.velocity).toBe(DROP_BOOST_VELOCITY)
+    fire('W')
+    expect(p1State.board[9][2]).toBe(1)
+    expect(p1State.fallingBlock).toBeNull()
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('KB49-BS-06b: 大文字 Q は小文字と同じく P1 を回転させる', () => {
+    const { p1State, p2State } = setupRotationStates()
+    const p2Before = JSON.stringify(p2State)
+    const initial = offsetSet(p1State)
+    attach()
+    fire('Q')
+    expect(offsetSet(p1State)).not.toEqual(initial)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('KB49-BS-07: ArrowLeft は P2 だけを左へ動かす', () => {
+    const { p1State, p2State } = setupStates()
+    const p1Before = JSON.stringify(p1State)
+    attach()
+    fire('ArrowLeft')
+    expect(p2State.fallingBlock!.col).toBe(0)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+  })
+
+  it('KB49-BS-08: ArrowRight は P2 だけを右へ動かす', () => {
+    const { p1State, p2State } = setupStates()
+    const p1Before = JSON.stringify(p1State)
+    attach()
+    fire('ArrowRight')
+    expect(p2State.fallingBlock!.col).toBe(2)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+  })
+
+  it('KB49-BS-09: ArrowDown は P2 だけに drop ブーストをかける', () => {
+    const { p1State, p2State } = setupStates()
+    const p1Before = JSON.stringify(p1State)
+    attach()
+    fire('ArrowDown')
+    expect(p2State.fallingBlock!.velocity).toBe(1 + DROP_BOOST_VELOCITY)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+  })
+
+  it('KB49-BS-10: ArrowUp は P2 だけをハードドロップする', () => {
+    const { p1State, p2State } = setupStates()
+    const p1Before = JSON.stringify(p1State)
+    attach()
+    fire('ArrowUp')
+    expect(p2State.board[9][1]).toBe(4)
+    expect(p2State.fallingBlock).toBeNull()
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+  })
+
+  it("KB49-BS-11: ',' / '.' は P2 だけを回転させ、逆回転で元に戻る", () => {
+    const { p1State, p2State } = setupRotationStates()
+    const p1Before = JSON.stringify(p1State)
+    const initial = offsetSet(p2State)
+    attach()
+    fire(',')
+    expect(offsetSet(p2State)).not.toEqual(initial)
+    fire('.')
+    expect(offsetSet(p2State)).toEqual(initial)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+  })
+
+  it("KB49-BS-12: '<' (Shift+',') も P2 を回転させる", () => {
+    const { p1State, p2State } = setupRotationStates()
+    const p1Before = JSON.stringify(p1State)
+    const initial = offsetSet(p2State)
+    attach()
+    fire('<')
+    expect(offsetSet(p2State)).not.toEqual(initial)
+    // 逆回転で戻ることで、実際に rotateLeft が届いたことを裏付ける。
+    fire('.')
+    expect(offsetSet(p2State)).toEqual(initial)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+  })
+
+  it('KB49-BS-13: 両プレイヤーのキーを間隔なく押しても効果は混線しない', () => {
+    const { p1State, p2State } = setupRotationStates()
+    const initialP1 = offsetSet(p1State)
+    const initialP2 = offsetSet(p2State)
+    attach()
+    fire('a')
+    fire('ArrowRight')
+    fire('q')
+    fire('.')
+    // P1 は自分の -1 列移動と自分の回転だけ、P2 は +1 列移動と自分の
+    // 回転だけを受けている。
+    expect(p1State.fallingBlock!.col).toBe(1)
+    expect(p2State.fallingBlock!.col).toBe(2)
+    expect(offsetSet(p1State)).not.toEqual(initialP1)
+    expect(offsetSet(p2State)).not.toEqual(initialP2)
+    // 各盤面とも逆回転で自分の初期形へ戻る (回転はちょうど 1 回分)。
+    fire('e')
+    fire(',')
+    expect(offsetSet(p1State)).toEqual(initialP1)
+    expect(offsetSet(p2State)).toEqual(initialP2)
+    expect(p1State.fallingBlock!.col).toBe(1)
+    expect(p2State.fallingBlock!.col).toBe(2)
+  })
+
+  it('KB49-BS-14: w と ArrowUp を続けて押すと両盤面が自分のピースを固定する', () => {
+    const { p1State, p2State } = setupStates()
+    attach()
+    fire('w')
+    fire('ArrowUp')
+    expect(p1State.board[9][2]).toBe(1)
+    expect(p1State.fallingBlock).toBeNull()
+    expect(p2State.board[9][1]).toBe(4)
+    expect(p2State.fallingBlock).toBeNull()
+  })
+
+  it('KB49-BS-15: 共有の回転キー z / x は対戦では両盤面とも駆動しない', () => {
+    const { p1State, p2State } = setupStates()
+    const p1Before = JSON.stringify(p1State)
+    const p2Before = JSON.stringify(p2State)
+    attach()
+    for (const key of ['z', 'x', 'Z', 'X']) fire(key)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('KB49-BS-16: 数字キーの空間マッピング / select4 は対戦では両盤面とも駆動しない', () => {
+    const { p1State, p2State } = setupStates()
+    const p1Before = JSON.stringify(p1State)
+    const p2Before = JSON.stringify(p2State)
+    attach()
+    for (const key of ['7', '6', '9', '8', '4']) fire(key)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('KB49-BS-17: テンキーは対戦ではどちらの盤面も駆動しない', () => {
+    const { p1State, p2State } = setupStates()
+    const p1Before = JSON.stringify(p1State)
+    const p2Before = JSON.stringify(p2State)
+    attach()
+    for (let n = 1; n <= 9; n++) fire(String(n), `Numpad${n}`)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('KB49-BS-18: select1 / 2 / 3 は対戦中も無意味なまま (両盤面不変)', () => {
+    const { p1State, p2State } = setupStates()
+    const p1Before = JSON.stringify(p1State)
+    const p2Before = JSON.stringify(p2State)
+    attach()
+    for (const key of ['1', '2', '3']) fire(key)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('KB49-BS-19: p はバトルチャンネル登録後も両盤面をポーズ / 再開する', () => {
+    const { p1State, p2State } = setupStates()
+    attach()
+    fire('p')
+    expect(p1State.status).toBe('paused')
+    expect(p2State.status).toBe('paused')
+    fire('p')
+    expect(p1State.status).toBe('playing')
+    expect(p2State.status).toBe('playing')
+  })
+
+  it('KB49-BS-20: r はバトルチャンネル登録後も両盤面を供給源の state でリスタートする', () => {
+    const { p1State, p2State } = setupStates()
+    // 進行済みの局面に汚す (VS87-01 と同じ流儀)。
+    p1State.board[9][0] = 3
+    p1State.score = 1230
+    p2State.score = 450
+    const nextP1 = freshState()
+    const nextP2 = freshState()
+    const build = vi.fn(() => ({ p1State: nextP1, p2State: nextP2 }))
+    scene!.setRestartSource({ build })
+    attach()
+
+    fire('r')
+
+    expect(build).toHaveBeenCalledTimes(1)
+    expect(scene!.p1.getState()).toBe(nextP1)
+    expect(scene!.p2.getState()).toBe(nextP2)
+    expect(nextP1.score).toBe(0)
+    expect(nextP2.score).toBe(0)
+    expect(nextP1.board.flat().every(c => c === null)).toBe(true)
+    expect(nextP2.board.flat().every(c => c === null)).toBe(true)
+    expect(nextP1.fallingBlock).not.toBeNull()
+    expect(nextP2.fallingBlock).not.toBeNull()
+  })
+
+  it('KB49-BS-21: Escape は onExitToTitle を 1 回だけ呼び、両盤面は不変', () => {
+    const { p1State, p2State } = setupStates()
+    const p1Before = JSON.stringify(p1State)
+    const p2Before = JSON.stringify(p2State)
+    const onExitToTitle = vi.fn()
+    attach(onExitToTitle)
+    fire('Escape')
+    expect(onExitToTitle).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('KB49-UN-01: unsubscribe 後はバトルキーが両盤面とも死ぬ', () => {
+    const { p1State, p2State } = setupStates()
+    attach()
+    expect(keyboard!.battleHandlerCount).toBe(1)
+    // 購読が生きているうちは P1 が動く (チャンネル生存の確認)。
+    fire('a')
+    expect(p1State.fallingBlock!.col).toBe(1)
+    unsub!()
+    unsub = null
+    expect(keyboard!.battleHandlerCount).toBe(0)
+    const p1Before = JSON.stringify(p1State)
+    const p2Before = JSON.stringify(p2State)
+    for (const key of [
+      'a',
+      'd',
+      'w',
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowUp',
+      ',',
+      '.',
+    ])
+      fire(key)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+  })
+
+  it('KB49-UN-02: unsubscribe 後は共有の p / r も止まる (単一の解除関数で両チャンネルとも teardown)', () => {
+    const { p1State, p2State } = setupStates()
+    const build = vi.fn(() => ({
+      p1State: freshState(),
+      p2State: freshState(),
+    }))
+    scene!.setRestartSource({ build })
+    attach()
+    unsub!()
+    unsub = null
+    fire('p')
+    fire('r')
+    expect(p1State.status).toBe('playing')
+    expect(p2State.status).toBe('playing')
+    expect(build).not.toHaveBeenCalled()
+    expect(scene!.p1.getState()).toBe(p1State)
+    expect(scene!.p2.getState()).toBe(p2State)
+  })
+
+  it('KB49-UN-03: unsubscribe を 2 回呼んでも例外にならない', () => {
+    setupStates()
+    attach()
+    const u = unsub!
+    unsub = null
+    expect(() => {
+      u()
+      u()
+    }).not.toThrow()
   })
 })

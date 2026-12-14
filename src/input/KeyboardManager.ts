@@ -35,6 +35,19 @@
  *   Enter / 空白 → 'confirm'       (Issue #21: リザルト等での「もう一度」)
  *   m / M      → 'mute'           (Issue #22: ミュート切替)
  *
+ * バトル専用マッピング (Issue #49: 1 つのキーボードで 2 人プレイ。
+ * 共有ストリームとは別のバトルチャンネル `onBattleCommand` へ通知する。
+ * バトルハンドラが登録されているときだけ発火し、未登録時は対象キーも
+ * 無反応 (preventDefault もしない) ため、シングル等の挙動は変わらない):
+ *   P1: a / A → 'left'、d / D → 'right'、s / S → 'drop'、
+ *       w / W → 'hardDrop'、q / Q → 'rotateLeft'、e / E → 'rotateRight'
+ *   P2: ArrowLeft → 'left'、ArrowRight → 'right'、ArrowDown → 'drop'、
+ *       ArrowUp → 'hardDrop'、',' / '<' → 'rotateLeft'、'.' / '>' → 'rotateRight'
+ *       ('<' / '>' は Shift+',' / Shift+'.' で、Shift 併用も同一扱い)
+ *   (大文字 (Shift) は小文字と同じ扱い。テンキーはバトル対象外 —
+ *   テンキーが無いキーボードもあるため使わず、両者のキー配置も左右に
+ *   離して 2 人の手がぶつからないようにしている (Issue #49 確定理由))
+ *
  * 長押し対応: keydown のイベントは OS のオートリピートで連発される。
  * 左右移動などは「押している間に連続発火」が従来仕様だが、'drop' /
  * 'hardDrop' のリピートは通知しない (Issue #129: 1 回の押下 = 対象
@@ -62,11 +75,31 @@ export type KeyboardCommand =
   | 'confirm'
   | 'mute'
 
+/** バトルで盤面へ送る操作コマンド (Issue #49)。 */
+export type BattleBoardCommand =
+  | 'left'
+  | 'right'
+  | 'drop'
+  | 'hardDrop'
+  | 'rotateLeft'
+  | 'rotateRight'
+
+/**
+ * バトル専用チャンネルのイベント (Issue #49)。
+ * `player` が操作対象のプレイヤー、`command` がその盤面への操作。
+ */
+export type BattleKeyboardCommand = {
+  player: 1 | 2
+  command: BattleBoardCommand
+}
+
 /** Window / HTMLElement のどちらでも attach できるよう緩く受ける。 */
 type KeyboardTarget = Window | HTMLElement
 
 export class KeyboardManager {
   private readonly handlers: Set<(cmd: KeyboardCommand) => void> = new Set()
+  private readonly battleHandlers: Set<(cmd: BattleKeyboardCommand) => void> =
+    new Set()
   private attachedTarget: KeyboardTarget | null = null
 
   /**
@@ -107,6 +140,16 @@ export class KeyboardManager {
       this.dispatchKeyCommand(e, numpadCmd)
       return
     }
+    // バトル専用マッピング (Issue #49): バトルハンドラが登録されて
+    // いるときだけ解決・通知し、共有ストリームへは流さない (矢印キーが
+    // P2 と共有側の両方へ二重に届くのを防ぐ)。未登録時は対象キーでも
+    // 何もせず preventDefault もしないため、バトル以外では従来通り
+    // WASD / QE / ',' / '.' は無反応で、矢印キーは共有側へ進む。
+    const battleCmd = this.mapKeyToBattleCommand(e.key)
+    if (battleCmd !== null && this.battleHandlers.size > 0) {
+      this.dispatchBattleKeyCommand(e, battleCmd)
+      return
+    }
     const cmd = this.mapKeyToCommand(e.key)
     if (cmd === null) return
     this.dispatchKeyCommand(e, cmd)
@@ -130,6 +173,25 @@ export class KeyboardManager {
     e.preventDefault()
     if (e.repeat && (cmd === 'drop' || cmd === 'hardDrop')) return
     this.dispatch(cmd)
+  }
+
+  /**
+   * バトルコマンドの通知 (preventDefault 込み、Issue #49)。
+   * リピート抑制は共有側と同じ Issue #129 の規則を適用する:
+   * 'drop' / 'hardDrop' のオートリピートは通知せず、左右移動の
+   * リピートは素通しする。
+   */
+  private dispatchBattleKeyCommand(
+    e: KeyboardEvent,
+    cmd: BattleKeyboardCommand
+  ): void {
+    e.preventDefault()
+    if (e.repeat && (cmd.command === 'drop' || cmd.command === 'hardDrop')) {
+      return
+    }
+    for (const h of [...this.battleHandlers]) {
+      h(cmd)
+    }
   }
 
   /** 登録ハンドラ全員へコマンドを通知する (スナップショットで反復し、呼び出し中の subscribe/unsubscribe に安全)。 */
@@ -169,6 +231,24 @@ export class KeyboardManager {
   /** テスト用フック: 現在登録されているハンドラ数。 */
   get handlerCount(): number {
     return this.handlers.size
+  }
+
+  /**
+   * バトル専用ハンドラを登録し、登録解除用の関数を返す (Issue #49)。
+   * `onCommand` と同じく Set で管理するため、同じハンドラ参照の
+   * 重複登録はしない。バトルハンドラが 1 つも登録されていない間、
+   * バトル対象キーは発火しない。
+   */
+  onBattleCommand(handler: (cmd: BattleKeyboardCommand) => void): () => void {
+    this.battleHandlers.add(handler)
+    return () => {
+      this.battleHandlers.delete(handler)
+    }
+  }
+
+  /** テスト用フック: 現在登録されているバトルハンドラ数 (Issue #49)。 */
+  get battleHandlerCount(): number {
+    return this.battleHandlers.size
   }
 
   private mapKeyToCommand(key: string): KeyboardCommand | null {
@@ -221,6 +301,53 @@ export class KeyboardManager {
       case 'm':
       case 'M':
         return 'mute'
+      default:
+        return null
+    }
+  }
+
+  /**
+   * バトル専用マッピング (Issue #49): 物理キーからプレイヤー付きの
+   * バトルコマンドへ変換する。P1 は WASD + QE、P2 は矢印キー + ',' / '.'。
+   * 大文字 (Shift) は小文字と同じ扱い。P2 の回転キーも Shift 併用も同一扱い
+   * (Shift+',' の '<' → 'rotateLeft'、Shift+'.' の '>' → 'rotateRight')。
+   * 対応しないキーは null。
+   * テンキーは e.code 側の従来マッピングが優先され、ここには含めない。
+   */
+  private mapKeyToBattleCommand(key: string): BattleKeyboardCommand | null {
+    switch (key) {
+      case 'a':
+      case 'A':
+        return { player: 1, command: 'left' }
+      case 'd':
+      case 'D':
+        return { player: 1, command: 'right' }
+      case 's':
+      case 'S':
+        return { player: 1, command: 'drop' }
+      case 'w':
+      case 'W':
+        return { player: 1, command: 'hardDrop' }
+      case 'q':
+      case 'Q':
+        return { player: 1, command: 'rotateLeft' }
+      case 'e':
+      case 'E':
+        return { player: 1, command: 'rotateRight' }
+      case 'ArrowLeft':
+        return { player: 2, command: 'left' }
+      case 'ArrowRight':
+        return { player: 2, command: 'right' }
+      case 'ArrowDown':
+        return { player: 2, command: 'drop' }
+      case 'ArrowUp':
+        return { player: 2, command: 'hardDrop' }
+      case ',':
+      case '<':
+        return { player: 2, command: 'rotateLeft' }
+      case '.':
+      case '>':
+        return { player: 2, command: 'rotateRight' }
       default:
         return null
     }
