@@ -2141,8 +2141,9 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(t.continueEntry?.node.visible).toBe(true)
 
     // child の内訳: 下線 1 + メイン段 4 + 選択段 4 + 問題段 1 +
-    // 問題段の人数行 2 (Issue #223) + つづきから 1 = 13。
-    expect(scene.children.length).toBe(13)
+    // 問題段の人数行 2 (Issue #223) + つづきから 1 +
+    // BEST 読み出し 1 (Issue #45) = 14。
+    expect(scene.children.length).toBe(14)
   })
 
   it('T112-23: テクスチャ全 null でもタップ / hover / update が全経路で成立する', () => {

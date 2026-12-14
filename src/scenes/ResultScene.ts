@@ -51,10 +51,13 @@ import {
   backNavPosition,
   resultLayout,
   resultRowCenterY,
+  RESULT_INFO_GLYPH_HEIGHT_PX,
+  RESULT_INFO_ROW_PITCH_PX,
   TITLE_MENU_RIGHT_MARGIN_PX,
   type LayoutMode,
   type ResultLayout,
 } from './layout'
+import { CLICKABLE_FONT_FAMILY } from './clickableStyle'
 import { BackButton, TITLE_BACK_BUTTON_OPTIONS } from './BackButton'
 import {
   getResultHeadingTexture,
@@ -92,6 +95,12 @@ export interface ResultSceneOptions {
    * から 1 プレイヤー分を組み立てる (互換経路)。
    */
   info?: { players: ResultInfoEntry[] }
+  /**
+   * ハイスコアを更新した結果か (Issue #45)。シングルのスコア
+   * アタックで記録を更新したときにだけ main.ts が true を渡し、
+   * その場合だけ小さな `BEST UPDATED!` マーカーを出す。
+   */
+  bestUpdated?: boolean
   onRestart: () => void
   onTitle: () => void
   /**
@@ -142,6 +151,20 @@ export const RESULT_DISABLED_TEXT_ALPHA = 0.35
 
 /** 棋譜行の通常時 alpha (Issue #168)。猶予中は `RESULT_DISABLED_TEXT_ALPHA`。 */
 export const KIFU_ROW_ALPHA = 0.85
+
+/**
+ * `BEST UPDATED!` マーカー (Issue #45) と情報ブロック最下行
+ * (MOVES 行) の下端の間の間隔 [px]。
+ *
+ * マーカーの置き場所の根拠: 情報ブロックの統一レイアウト
+ * (layout.ts の `resultInfoLayout`) は一切動かさないため、マーカーは
+ * ブロックの外側の空きに置く。最下行の下端より下・画面中央は、
+ * 右下の操作行スタック (最上段の行でもインクは x ≈ +173 から、
+ * layout.ts の `RESULT_ROW_TOP_INK_START_X_PX` 導出) にも左上の
+ * 「タイトルへ」にも届かない空きであり、中央アンカーの小さな
+ * ラベル (幅 ≈170px、半幅 ≈85px) はそのどちらにも重ならない。
+ */
+export const BEST_UPDATED_GAP_PX = 10
 
 /**
  * 操作行 alpha の選択 (Issue #226、Issue #197 の `resultButtonVisual`
@@ -322,6 +345,12 @@ export class ResultScene extends Container {
   private readonly headline: Sprite | Text
   /** 情報ブロック (Issue #228): TIME / SCORE / MOVES のニキシー表示。 */
   private readonly infoDisplay: ResultInfoDisplay
+  /**
+   * `BEST UPDATED!` マーカー (Issue #45)。`bestUpdated` の結果での
+   * み生成し、それ以外は null。情報ブロックのラベルと同じ流儀の
+   * 小さな英語固定の識別ラベルであり、見出しでも操作要素でもない。
+   */
+  private readonly bestMarker: Text | null = null
   /** hover 下線 (TitleScene の画像行と同じ応答、Issue #228)。 */
   private readonly underline: Graphics
   /**
@@ -410,6 +439,28 @@ export class ResultScene extends Container {
     ]
     this.infoDisplay = new ResultInfoDisplay(players, layout)
     this.addChild(this.infoDisplay)
+
+    // BEST UPDATED! マーカー (Issue #45): ハイスコアを更新した
+    // 結果でのみ出す。スタイルは情報ブロックのラベル
+    // (ResultInfoDisplay の LABEL_STYLE) と同じ流儀 (共有ゴシック
+    // 13px・alpha 0.72 の静かな英語固定ラベル)。配置は applyLayout
+    // が情報ブロックの外側 (最下行の下) へ決める。
+    if (opts.bestUpdated) {
+      const marker = new Text({
+        text: 'BEST UPDATED!',
+        style: {
+          fontFamily: CLICKABLE_FONT_FAMILY,
+          fontSize: 13,
+          fontWeight: '600',
+          fill: UI_TEXT_PRIMARY,
+          letterSpacing: 3,
+        },
+      })
+      marker.anchor.set(0.5)
+      marker.alpha = 0.72
+      this.bestMarker = marker
+      this.addChild(marker)
+    }
 
     // --- hover 下線 (画像行) ---
     this.underline = new Graphics()
@@ -594,6 +645,21 @@ export class ResultScene extends Container {
     // 情報ブロックは自身の applyLayout で再配置する (内部配置は
     // resultInfoLayout がモードごとに決める)。
     this.infoDisplay.applyLayout(layout)
+    // BEST UPDATED! マーカー (Issue #45): 情報ブロックの統一
+    // レイアウトは動かさず、最下行 (MOVES 行、中心 =
+    // scoreY + 行ピッチ × 2.5) の下端のさらに下の空きへ置く
+    // (根拠は BEST_UPDATED_GAP_PX のコメント参照)。横位置は
+    // 見出し・情報ブロック (シングル) と同じ中央軸 (x = 0) に
+    // 揃え、ブロック全体へのキャプションとして読ませる。
+    if (this.bestMarker) {
+      this.bestMarker.x = 0
+      this.bestMarker.y =
+        layout.scoreY +
+        RESULT_INFO_ROW_PITCH_PX * 2.5 +
+        RESULT_INFO_GLYPH_HEIGHT_PX / 2 +
+        BEST_UPDATED_GAP_PX +
+        this.bestMarker.height / 2
+    }
     // 左上の「タイトルへ」(Issue #235): ビュー左上から BackButton と
     // 同じマージンに置く (中心原点への変換は backNavPosition)。
     const navPos = backNavPosition(layout.viewW, layout.viewH)
@@ -658,6 +724,11 @@ export class ResultScene extends Container {
   /** 情報ブロック (テスト・観測用、Issue #228)。 */
   get info(): ResultInfoDisplay {
     return this.infoDisplay
+  }
+
+  /** `BEST UPDATED!` マーカー (テスト・観測用、Issue #45)。無い結果では null。 */
+  get bestUpdatedMarker(): Text | null {
+    return this.bestMarker
   }
 
   /** 左上の「タイトルへ」(テスト・観測用、Issue #235)。 */
