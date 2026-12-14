@@ -1458,6 +1458,19 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       // 注入元の書き換えが既定テーブル自体を汚染していない。
       expect(SFX_VARIANT_COUNTS).toEqual({ 'block-splash': 3 })
     })
+
+    it('T-35: { ui-select: Infinity } の非有限エントリは落ちて未登録扱い = 単一ファイル・無加工で鳴る', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': Infinity },
+        random: () => 0,
+      })
+      sm.playSfx('ui-select')
+      expect(created).toHaveLength(1)
+      expect(created[0].src).toBe('/sounds/ui-select.mp3')
+      expect(created[0].playbackRate).toBeUndefined()
+      expect(created[0].preservesPitch).toBeUndefined()
+      expect(created[0].play).toHaveBeenCalledTimes(1)
+    })
   })
 
   describe('本数の同値分割・境界', () => {
@@ -1750,6 +1763,38 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
         warnSpy.mockRestore()
       }
     })
+
+    it('T-34: 非 splash のファイルキーで play() が同期 throw しても例外なし・無音で終わる (フォールバックなし)', () => {
+      playBehavior = () => {
+        throw new Error('sync throw')
+      }
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 2 },
+        random: () => 0,
+      })
+      expect(() => sm.playSfx('ui-select')).not.toThrow()
+      // Audio は 1 個作られるが、合成フォールバックも追加生成もない。
+      expect(created).toHaveLength(1)
+      expect(created[0].src).toBe('/sounds/ui-select-1.mp3')
+      expect(ctxInstances).toHaveLength(0)
+    })
+
+    it('T-40: バリアント登録キーで異常 rand (NaN / 1 以上) でも src は正規の番号付きで rate は帯域内', () => {
+      for (const bad of [() => NaN, () => 1, () => 2]) {
+        const sm = new SoundManager({
+          variantCounts: { 'ui-select': 3 },
+          random: bad,
+        })
+        expect(() => sm.playSfx('ui-select')).not.toThrow()
+      }
+      expect(created).toHaveLength(3)
+      for (const a of created) {
+        expect(a.src).toMatch(/^\/sounds\/ui-select-[123]\.mp3$/)
+        expect(a.preservesPitch).toBe(false)
+        expect(a.playbackRate).toBeGreaterThanOrEqual(1 - PITCH_JITTER)
+        expect(a.playbackRate).toBeLessThan(1 + PITCH_JITTER)
+      }
+    })
   })
 
   describe('合成キー経路', () => {
@@ -1775,6 +1820,20 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       sm.playSfx('block-land')
       expect(created).toHaveLength(1)
       expect(created[0].src).toBe('/sounds/block-land-3.mp3')
+      expect(created[0].preservesPitch).toBe(false)
+      expect(created[0].playbackRate).toBe(1 - PITCH_JITTER)
+    })
+
+    it('T-39: { block-clear: 3 } 注入 + AudioContext 無しではファイル落下時に番号付き + ピッチ付き (T-28 と対称)', () => {
+      setContexts(undefined, undefined)
+      const r = scriptedRandom([0.999, 0])
+      const sm = new SoundManager({
+        variantCounts: { 'block-clear': 3 },
+        random: r.fn,
+      })
+      sm.playSfx('block-clear')
+      expect(created).toHaveLength(1)
+      expect(created[0].src).toBe('/sounds/block-clear-3.mp3')
       expect(created[0].preservesPitch).toBe(false)
       expect(created[0].playbackRate).toBe(1 - PITCH_JITTER)
     })
@@ -1812,7 +1871,10 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       expect(created[0].src).toBe('/sounds/block-splash-5.mp3')
     })
 
-    it('T-31: { block-splash: 1 } でも block-splash-1.mp3 + ピッチ付き (block-splash.mp3 には落ちない現行契約)', () => {
+    it('T-31: { block-splash: 1 } でも block-splash-1.mp3 + ピッチ付き (注入で本数を変えた場合の定義済み挙動: splash は常時番号付きファイルを使う)', () => {
+      // 本数=1 の splash は #302 以前は到達不能だったため、これは従来の
+      // 「現行契約」ではなく、#302 で今回定義した意味論である:
+      // splash は本数によらず常時番号付きファイル + ピッチ付きで鳴る。
       const sm = new SoundManager({
         variantCounts: { 'block-splash': 1 },
         random: () => 0,
@@ -1822,6 +1884,38 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       expect(created[0].src).toBe('/sounds/block-splash-1.mp3')
       expect(created[0].preservesPitch).toBe(false)
       expect(created[0].playbackRate).toBe(1 - PITCH_JITTER)
+    })
+
+    it('T-36: { block-splash: Infinity } の非有限注入は既定 3 本に戻り、-1..-3 から選ばれる', () => {
+      const smMin = new SoundManager({
+        variantCounts: { 'block-splash': Infinity },
+        random: () => 0,
+      })
+      smMin.playSfx('block-splash')
+      expect(created[0].src).toBe('/sounds/block-splash-1.mp3')
+      const smMax = new SoundManager({
+        variantCounts: { 'block-splash': Infinity },
+        random: () => 0.999,
+      })
+      smMax.playSfx('block-splash')
+      expect(created[1].src).toBe('/sounds/block-splash-3.mp3')
+      expect(created[1].preservesPitch).toBe(false)
+    })
+
+    it('T-37: { block-splash: NaN } の非有限注入は既定 3 本に戻る (T-05 の undefined と対)', () => {
+      const smMin = new SoundManager({
+        variantCounts: { 'block-splash': NaN },
+        random: () => 0,
+      })
+      smMin.playSfx('block-splash')
+      expect(created[0].src).toBe('/sounds/block-splash-1.mp3')
+      const smMax = new SoundManager({
+        variantCounts: { 'block-splash': NaN },
+        random: () => 0.999,
+      })
+      smMax.playSfx('block-splash')
+      expect(created[1].src).toBe('/sounds/block-splash-3.mp3')
+      expect(created[1].preservesPitch).toBe(false)
     })
   })
 
