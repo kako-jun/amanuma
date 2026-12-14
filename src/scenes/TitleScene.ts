@@ -823,12 +823,17 @@ export class TitleScene extends Container {
     const anchor = titleBestReadoutPosition(layout, this.continueAvailable)
     // 数字列幅の計測は Canvas 計測に依存する経路 (フォールバックの
     // Text.width) を含むため、コンストラクタのラベル幅計測と同じく
-    // try/catch で守る: 計測できない環境 (jsdom 等) では下記の
-    // 概算幅へ倒す (装飾レイヤーは表示計測の失敗で壊れない)。
+    // try/catch で守る: 計測できない・正の値が得られない環境では
+    // 下記の概算幅へ倒す (装飾レイヤーは表示計測の失敗で壊れない)。
+    // ラベル幅の計測が `width > 0` のときだけ実測を採用するのと
+    // 対称に、例外で 0 になった場合だけでなく、例外なく 0 等の
+    // 正でない値が返る場合も概算へ倒す (0 を保持すると読み出しが
+    // 恒常的にずれ続けるため)。数字列の源が無いときは描くものが
+    // 無いため、概算も立てず幅 0 のままにする。
     // 概算幅の導出:
     // - ニキシー行 (bestRow): スプライト幾何であり Canvas 計測では
     //   ないため本来は例外にならないが、読み取り全体を同じガードに
-    //   入れて一様にする。失敗時は行幾何から導く: 6 桁
+    //   入れて一様にする。概算は行幾何から導く: 6 桁
     //   (SCORE_DIGIT_COUNT、書式は formatScoreDigits) を
     //   TITLE_BEST_GLYPH_HEIGHT_PX (22px) で並べた幅は
     //   6 × 22 × (96/144) + 5 × 22 × 0.08 ≈ 96.8px であり、
@@ -838,30 +843,32 @@ export class TitleScene extends Container {
     //   weight 700 で作り、文字列は常に formatScoreDigits の 6 桁。
     //   ラベル幅の概算と同じく 1 字の送り幅を fontSize の約 0.65 倍
     //   と見積もると 6 × 22 × 0.65 ≈ 85.8px になる。
-    // 計測できる環境では従来通り実測幅をそのまま使う。
+    // 正の実測幅が得られる環境では従来通り実測幅をそのまま使う。
     // 幅は 6 桁固定で不変のため、最初の配置で 1 度だけ求めて
     // 保持し (bestDigitsWidth)、以後は計測し直さない: ラベル幅と
     // 同じく、Canvas 計測の副作用を applyLayout へ漏らさないため。
     if (this.bestDigitsWidth === null) {
-      let digitsWidth = 0
+      let measured = 0
       try {
-        digitsWidth = this.bestRow
+        measured = this.bestRow
           ? this.bestRow.width
           : this.bestFallback
             ? this.bestFallback.width
             : 0
       } catch {
+        measured = 0
+      }
+      let estimate = 0
+      if (this.bestRow || this.bestFallback) {
         const digitCount =
           this.bestDigits.length > 0
             ? this.bestDigits.length
             : SCORE_DIGIT_COUNT
-        digitsWidth = this.bestRow
+        estimate = this.bestRow
           ? nixieRowWidthPx(digitCount, TITLE_BEST_GLYPH_HEIGHT_PX)
-          : this.bestFallback
-            ? digitCount * 22 * 0.65
-            : 0
+          : digitCount * 22 * 0.65
       }
-      this.bestDigitsWidth = digitsWidth
+      this.bestDigitsWidth = measured > 0 ? measured : estimate
     }
     const digitsWidth = this.bestDigitsWidth
     const totalWidth =
