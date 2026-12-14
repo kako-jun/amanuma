@@ -50,6 +50,9 @@ import {
   type Ticker,
 } from 'pixi.js'
 import type { GameState } from '../types/GameState'
+import { countSevens } from '../game/board'
+import { isTimeAttack } from '../game/mode'
+import { hasRemainingTargets } from '../game/scoreDisplay'
 import { CELL_SIZE, UI_P1, UI_P2 } from '../constants/colors'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { PlayerBoard } from './PlayerBoard'
@@ -538,6 +541,28 @@ export class ReplayScene extends Container {
     // 手数は現在のステップ番号 (0 = 初期局面)、総手数を上限として
     // 渡すため、問題の手数上限つき棋譜ではライブと同じ N/M 形式に
     // なる。スコア・経過時間・コンボは凍結局面の値をそのまま出す。
+    // 補助行 (Issue #298、#42 のフォローアップ): ライブ
+    // (GameScene.refreshScoreDisplay / BattleScene.remainingTargetsFor)
+    // と同一の配線で、連鎖段数と残ターゲット数も凍結局面から渡す。
+    // 連鎖段数は state.chainCount (simulateKifu の再計算でも
+    // ChainRunner が書き込む単一の真実)、残ターゲット数はその
+    // ステップの盤面を数えた countSevens で、どちらもスナップ
+    // ショットが保持する実値である。対戦はプレイヤー別ユニット
+    // (mode 'score') へ個別に渡り、中央の経過時間ユニット
+    // (mode 'time') は補助行を持たないため対象外 (ライブと同じ)。
+    // 既知のギャップ: 棋譜レコードは問題目標 (goal type) を保持
+    // していないため、ゲートには null を渡す。つまりリプレイの
+    // 出し分けはスナップショットの mode だけで決まり、TARGET が
+    // 出るのは isTimeAttack(state) のときだけである。問題の mode
+    // と goal は独立なため、goal を渡すライブとは食い違いが両方向
+    // にある: (a) timeAttack モードの make777 / scoreWithinMoves
+    // 問題ではライブが出さない TARGET がリプレイでは出る
+    // (scoreAttack モードではライブ・リプレイとも出ない)。
+    // (b) scoreAttack モードの clearTargets 問題ではライブが出す
+    // TARGET がリプレイでは出ない。いずれも残数そのものは盤面
+    // から数えた実数で、捏造ではない。根本対応は棋譜形式への
+    // 目標記録の追加で、本配線のスコープ外として Issue #298 に
+    // 記録した。
     const total = this.steps.length - 1
     const limit = total > 0 ? total : undefined
     const feed = (display: NixieScoreDisplay | null, state?: GameState) => {
@@ -545,6 +570,12 @@ export class ReplayScene extends Container {
       display.setScore(state.score)
       display.setElapsedMs(state.elapsedMs ?? 0)
       display.setMoves(this.stepIndex, limit)
+      display.setChainCount(state.chainCount)
+      display.setRemainingTargets(
+        hasRemainingTargets(isTimeAttack(state), null)
+          ? countSevens(state)
+          : null
+      )
     }
     if (this.singleDisplay) {
       feed(this.singleDisplay, states[0])

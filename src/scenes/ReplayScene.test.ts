@@ -4,6 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createInitialGameState, type GameState } from '../types/GameState'
 import { REPLAY_STEP_INTERVAL_MS, ReplayScene } from './ReplayScene'
+import { NixieScoreDisplay } from './NixieScoreDisplay'
+import { countSevens } from '../game/board'
 import { setLanguage } from '../lib/language'
 
 function stateWith(score: number): GameState {
@@ -1218,5 +1220,198 @@ describe('ReplayScene の対戦リプレイ例外サイズ (Issue #252)', () => 
     ints.playPauseButton.text.emit('pointerout', {} as FederatedPointerEvent)
     expect(ints.playPauseButton.text.style).toBe(ints.playPauseButton.baseStyle)
     expect(ints.playPauseButton.text.style.fontSize).toBe(29)
+  })
+})
+
+// ----------------------------------------------------------------------
+// Issue #298: リプレイのニキシー補助行 (CHAIN / TARGET) 配線。
+// ReplayScene.showStep() の feed がライブ (GameScene / BattleScene、
+// Issue #42) と同一に setChainCount(state.chainCount) と、ゲート
+// hasRemainingTargets(isTimeAttack(state), null) を通ったときだけ
+// countSevens(state) を setRemainingTargets へ渡すことを固定する。
+// 観測 seam は #42 テストと同じ表示器の getChainString() /
+// getTargetsString() と、既存 ReplayScene テストと同じ private
+// 表示器への internals アクセス。
+// ----------------------------------------------------------------------
+
+interface Replay298Internals {
+  singleDisplay: NixieScoreDisplay | null
+  p1Display: NixieScoreDisplay | null
+  p2Display: NixieScoreDisplay | null
+  timeDisplay: NixieScoreDisplay | null
+}
+
+const internals298Of = (s: ReplayScene): Replay298Internals =>
+  s as unknown as Replay298Internals
+
+/** 7 の個数・連鎖段数・モードを指定したスナップショットを作る。 */
+function auxState(opts: {
+  sevens?: number
+  chain?: number
+  mode?: GameState['mode']
+  score?: number
+}): GameState {
+  const s = createInitialGameState()
+  s.score = opts.score ?? 0
+  s.chainCount = opts.chain ?? 0
+  if (opts.mode) s.mode = opts.mode
+  const positions: [number, number][] = [
+    [9, 0],
+    [9, 1],
+    [9, 2],
+    [9, 3],
+    [9, 4],
+    [8, 0],
+    [8, 1],
+    [8, 2],
+  ]
+  const sevens = opts.sevens ?? 0
+  // ヘルパー自体の前提 (置いた 7 が countSevens と一致する) を担保する。
+  for (let i = 0; i < sevens; i++) {
+    const [r, c] = positions[i]
+    s.board[r][c] = 7
+  }
+  expect(countSevens(s)).toBe(sevens)
+  return s
+}
+
+describe('ReplayScene の補助行配線 (Issue #298)', () => {
+  it('R298-01: ステップ 0 (初期局面) は初期盤面を反映する: chain 0 で CHAIN は隠れ、TARGET は初期盤面の countSevens', () => {
+    const initial = auxState({ sevens: 3, chain: 0 })
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([initial], [[auxState({ sevens: 1, chain: 1 })]])
+    expect(scene.currentStep).toBe(0)
+    const display = internals298Of(scene).singleDisplay
+    expect(display).not.toBeNull()
+    // chainCount = 0 はライブと同じ shouldShowChain ゲートで隠れる。
+    expect(display!.getChainString()).toBeNull()
+    // タイムアタック (createInitialGameState の既定) では初期盤面の
+    // 7 の個数がそのまま TARGET になる。
+    expect(display!.getTargetsString()).toBe('03')
+    scene.destroy()
+  })
+
+  it('R298-02: シングル・タイムアタックで CHAIN はステップの chainCount に、TARGET はそのステップ盤面の countSevens に追随する (前進・後退とも)', () => {
+    const s0 = auxState({ sevens: 1, chain: 0 })
+    const s1 = auxState({ sevens: 2, chain: 2 })
+    const s2 = auxState({ sevens: 0, chain: 1 })
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([s0], [[s1], [s2]])
+    const display = internals298Of(scene).singleDisplay!
+
+    expect(display.getChainString()).toBeNull()
+    expect(display.getTargetsString()).toBe('01')
+
+    scene.stepForward()
+    expect(display.getChainString()).toBe('02')
+    expect(display.getTargetsString()).toBe('02')
+
+    scene.stepForward()
+    expect(display.getChainString()).toBe('01')
+    // 7 が 0 個でも TARGET 行は消えず 00 になる (null とは別)。
+    expect(display.getTargetsString()).toBe('00')
+
+    scene.stepBack()
+    expect(display.getChainString()).toBe('02')
+    expect(display.getTargetsString()).toBe('02')
+
+    scene.stepBack()
+    expect(display.getChainString()).toBeNull()
+    expect(display.getTargetsString()).toBe('01')
+    scene.destroy()
+  })
+
+  it('R298-03: スコアアタックでは 7 があっても TARGET は出ず (null のまま)、CHAIN は chainCount に追随する', () => {
+    const s0 = auxState({ sevens: 2, chain: 0, mode: 'scoreAttack' })
+    const s1 = auxState({ sevens: 4, chain: 3, mode: 'scoreAttack' })
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([s0], [[s1]])
+    const display = internals298Of(scene).singleDisplay!
+
+    expect(display.getTargetsString()).toBeNull()
+    expect(display.getChainString()).toBeNull()
+
+    scene.stepForward()
+    expect(display.getTargetsString()).toBeNull()
+    expect(display.getChainString()).toBe('03')
+
+    scene.stepBack()
+    expect(display.getTargetsString()).toBeNull()
+    expect(display.getChainString()).toBeNull()
+    scene.destroy()
+  })
+
+  it('R298-04: chainCount が 0 のステップへ進むと CHAIN は隠れる (前ステップの値が残らない)', () => {
+    const s0 = auxState({ sevens: 1, chain: 1 })
+    const s1 = auxState({ sevens: 1, chain: 0 })
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([s0], [[s1]])
+    const display = internals298Of(scene).singleDisplay!
+
+    expect(display.getChainString()).toBe('01')
+    scene.stepForward()
+    expect(display.getChainString()).toBeNull()
+    // TARGET は chain と独立に残る。
+    expect(display.getTargetsString()).toBe('01')
+    scene.destroy()
+  })
+
+  it('R298-05: 対戦では P1 / P2 の各ユニットへ各プレイヤー自身の chain / targets が渡り (非対称ケース)、共有の時間表示器へは chain / targets の呼び出しが一切行かない', () => {
+    // セッター呼び出しを実インスタンス単位で記録し、時間表示器が
+    // 対象外であることを呼び出しレベルでも固定する。
+    const chainSpy = vi.spyOn(NixieScoreDisplay.prototype, 'setChainCount')
+    const targetsSpy = vi.spyOn(
+      NixieScoreDisplay.prototype,
+      'setRemainingTargets'
+    )
+    try {
+      const p1s0 = auxState({ sevens: 2, chain: 2 })
+      const p2s0 = auxState({ sevens: 1, chain: 0 })
+      const p1s1 = auxState({ sevens: 0, chain: 0 })
+      const p2s1 = auxState({ sevens: 3, chain: 3 })
+      const scene = new ReplayScene({ onExit: vi.fn() })
+      scene.setReplay([p1s0, p2s0], [[p1s1, p2s1]])
+      const ints = internals298Of(scene)
+      const p1 = ints.p1Display!
+      const p2 = ints.p2Display!
+      const time = ints.timeDisplay!
+      expect(p1).not.toBeNull()
+      expect(p2).not.toBeNull()
+      expect(time).not.toBeNull()
+
+      // ステップ 0: P1 は連鎖あり、P2 は連鎖なし (非対称)。
+      expect(p1.getChainString()).toBe('02')
+      expect(p1.getTargetsString()).toBe('02')
+      expect(p2.getChainString()).toBeNull()
+      expect(p2.getTargetsString()).toBe('01')
+      expect(time.getChainString()).toBeNull()
+      expect(time.getTargetsString()).toBeNull()
+
+      scene.stepForward()
+      // ステップ 1: 非対称が入れ替わる。
+      expect(p1.getChainString()).toBeNull()
+      expect(p1.getTargetsString()).toBe('00')
+      expect(p2.getChainString()).toBe('03')
+      expect(p2.getTargetsString()).toBe('03')
+      expect(time.getChainString()).toBeNull()
+      expect(time.getTargetsString()).toBeNull()
+
+      scene.stepBack()
+      expect(p1.getChainString()).toBe('02')
+      expect(p2.getChainString()).toBeNull()
+
+      // 呼び出しレベル: P1 / P2 へは渡っているが、時間表示器へは
+      // 一度も渡っていない (時間表示器は補助行を持たない)。
+      expect(chainSpy.mock.instances).toContain(p1)
+      expect(chainSpy.mock.instances).toContain(p2)
+      expect(targetsSpy.mock.instances).toContain(p1)
+      expect(targetsSpy.mock.instances).toContain(p2)
+      expect(chainSpy.mock.instances).not.toContain(time)
+      expect(targetsSpy.mock.instances).not.toContain(time)
+      scene.destroy()
+    } finally {
+      chainSpy.mockRestore()
+      targetsSpy.mockRestore()
+    }
   })
 })
