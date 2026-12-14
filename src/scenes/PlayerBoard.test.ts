@@ -7259,3 +7259,112 @@ describe('PlayerBoard のお邪魔由来マーク実経路 (Issue #159)', () => 
     expect(fresh.garbageCells).toBeUndefined()
   })
 })
+
+/**
+ * ゲームオーバー判定の精度 (Issue #46)。
+ *
+ * 判定は「連鎖が全て解決し、保留お邪魔が settle した後の確定盤面」で行い、
+ * 水面より上にはみ出したブロックが残っている (overflowCells が空でない)
+ * か、未配置のお邪魔が残った場合にのみ gameover になる。列は問わない。
+ * 逆に、最上段 (row=0) が混んでいても、はみ出しが無ければ gameover には
+ * ならない。旧来のスポーン位置占有による判定では取りこぼす / 誤判定する
+ * 2 局面を固定する。
+ */
+describe('PlayerBoard のゲームオーバー判定の精度 (Issue #46)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  /** Issue #141: 着地後のロックディレイ (500ms) を消化し、固定・連鎖開始まで進める。 */
+  function driveLockDelay(): void {
+    for (let i = 0; i < 40; i++) pb!.update(ticker(16))
+  }
+
+  it('T46-01: スポーン列 (col=2) が空でも、端列 (col=4) のはみ出しが連鎖確定後に残れば gameover になる', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // 端列 col=4 と col=0 / col=1 を満杯にする。値は 6 で統一し、
+    // はみ出し (2) とも合計 7 の連鎖を作らない (2+6=8、6 単独・6+6 は
+    // 7 にならない)。
+    for (let r = 0; r < state.rows; r++) {
+      state.board[r][4] = 6
+      state.board[r][0] = 6
+      state.board[r][1] = 6
+    }
+    // スポーン列 col=2 は最下段の番人 7 だけで空けておく (F5 の手口:
+    // 孤立した 7 は消えず、タイムアタックのクリアにもならない)。
+    state.board[9][2] = 7
+    // 前提の固定: 最上段は 5 列中 3 列が埋まり、スポーン列には番人しかない。
+    expect(state.board[0].filter(c => c !== null)).toHaveLength(3)
+    expect(state.board.map(row => row[2])).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      7,
+    ])
+    // 満杯の端列 col=4 の上へ着地寸前のブロック → はみ出し (row=-1)。
+    state.fallingBlock = { value: 2, col: 4, row: 8.99, velocity: 5 }
+    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16)) // col=4 の上に着地 (はみ出し)。
+    driveLockDelay()
+    // runChain (消去なし) の継続で gameover が確定するまで待つ。
+    await new Promise(resolve => setTimeout(resolve, 10))
+
+    // はみ出しはスポーン列ではなく端列にあるが、水面ルールは列を問わない。
+    expect(state.status).toBe('gameover')
+    expect(state.overflowCells).toEqual([{ value: 2, col: 4, row: -1 }])
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+  })
+
+  it('T46-02: 最上段が半分以上埋まっていても、はみ出しが無ければ gameover にならず次スポーンして playing が続く', async () => {
+    const onGameOver = vi.fn()
+    const state = freshState()
+    // col=0 / col=1 / col=3 を満杯、col=2 は row=0 だけ空けて rows 1..9、
+    // col=4 は rows 5..9 の 5 段積み。全て 6 で統一する (単独でも
+    // 連続・部分和でも 7 にならないため消去は起きない)。
+    for (let r = 0; r < state.rows; r++) {
+      state.board[r][0] = 6
+      state.board[r][1] = 6
+      state.board[r][3] = 6
+    }
+    for (let r = 1; r < state.rows; r++) state.board[r][2] = 6
+    for (let r = 5; r < state.rows; r++) state.board[r][4] = 6
+    // 前提の固定: 最上段は 5 列中 3 列 (半分以上) が埋まり、
+    // はみ出しはどこにも無い。
+    expect(state.board[0].filter(c => c !== null)).toHaveLength(3)
+    expect(state.overflowCells ?? []).toEqual([])
+    // col=4 の積みの上 (row=4、盤面内) へ着地寸前のブロック。
+    state.fallingBlock = { value: 6, col: 4, row: 4.99, velocity: 5 }
+    pb = new PlayerBoard({ onGameOver }, null, { rng: () => 0 })
+    pb.initWithState(state)
+
+    pb.update(ticker(16)) // col=4 の積みの上 (row=4) に着地。
+    driveLockDelay()
+    // runChain (消去なし) の継続で次ブロックがスポーンされるまで待つ。
+    await new Promise(resolve => setTimeout(resolve, 10))
+
+    expect(state.status).toBe('playing')
+    expect(onGameOver).not.toHaveBeenCalled()
+    expect(state.overflowCells ?? []).toEqual([])
+    expect(state.board[4][4]).toBe(6)
+    // 次ブロックがビーカー上空にスポーンされている (F4 と同じ見方)。
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+  })
+})

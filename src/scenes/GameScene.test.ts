@@ -172,10 +172,11 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
       landscape.boardY
     )
     const band = landscape.boardY - SCORE_TOP_PX
-    // Issue #241 で台座が無くなり自然高さ (71) が帯 (≈95.8) に
+    // Issue #241 で台座が無くなり自然高さが帯 (≈95.8) に収まる
+    // ようになり、Issue #42 の補助行で自然高さ 94 になってもなお
     // 収まるため、landscape でもスケールは 1 (旧値は帯 / 自然高さ
     // ≈0.929 で、実効高さは帯と一致していた)。
-    expect(naturalHeight).toBeCloseTo(71, 10)
+    expect(naturalHeight).toBeCloseTo(94, 10)
     expect(band).toBeGreaterThan(naturalHeight)
     expect(display.scale.x).toBe(1)
     expect(display.scale.y).toBe(1)
