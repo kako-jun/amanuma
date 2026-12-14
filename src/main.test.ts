@@ -1484,6 +1484,11 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
       const start = source.indexOf(marker)
       expect(start, marker).toBeGreaterThanOrEqual(0)
       const end = source.indexOf('\n\n', start)
+      // 終端 (宣言の次の空行) が無ければ slice(start, -1) で末尾が
+      // 静かに落ちてしまうため、切り出し前に明示的に失敗させる。
+      expect(end, `${marker} の宣言終端 (空行) が見つからない`).toBeGreaterThan(
+        start
+      )
       return source
         .slice(start, end)
         .replace(/\s+/g, ' ')
