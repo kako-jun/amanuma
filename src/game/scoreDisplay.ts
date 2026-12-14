@@ -127,7 +127,8 @@ export const TIME_MILLISECONDS_DIGIT_COUNT = 3
  * - 負値・非有限値は 0 として扱う。小数 ms は切り捨てる。
  */
 export function formatElapsedMs(elapsedMs: number): string {
-  const total = Number.isFinite(elapsedMs) && elapsedMs > 0 ? Math.floor(elapsedMs) : 0
+  const total =
+    Number.isFinite(elapsedMs) && elapsedMs > 0 ? Math.floor(elapsedMs) : 0
   const minutes = Math.floor(total / 60000)
   const seconds = Math.floor((total % 60000) / 1000)
   const millis = total % 1000
@@ -173,7 +174,12 @@ export function formatMovesDigits(
   limit?: number | null
 ): string {
   const n = Number.isFinite(moves) ? Math.max(0, Math.floor(moves)) : 0
-  if (limit !== null && limit !== undefined && Number.isInteger(limit) && limit > 0) {
+  if (
+    limit !== null &&
+    limit !== undefined &&
+    Number.isInteger(limit) &&
+    limit > 0
+  ) {
     const width = String(limit).length
     return `${String(n).padStart(width, '0')}/${limit}`
   }
@@ -851,7 +857,10 @@ export function nixieMovesAvailableWidth(
     return layout.movesAvailableWidth
   }
   const digitCount = Math.max(SCORE_DIGIT_COUNT, scoreString.length)
-  const actualScoreRowWidth = nixieRowWidthPx(digitCount, layout.scoreRow.height)
+  const actualScoreRowWidth = nixieRowWidthPx(
+    digitCount,
+    layout.scoreRow.height
+  )
   const contentWidth = layout.width - layout.padX * 2
   return contentWidth - actualScoreRowWidth
 }

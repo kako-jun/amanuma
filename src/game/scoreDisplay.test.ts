@@ -680,10 +680,7 @@ describe('質感パラメータと純粋関数 (Issue #177)', () => {
     )
     // 末尾が細グリフならそのスロット幅で数える。
     expect(nixieFilamentCoreRightCompensationPx('07/', 22)).toBeCloseTo(
-      22 *
-        NIXIE_GLYPH_ASPECT *
-        NIXIE_SLASH_GLYPH_WIDTH_RATIO *
-        (1 - 70 / 96),
+      22 * NIXIE_GLYPH_ASPECT * NIXIE_SLASH_GLYPH_WIDTH_RATIO * (1 - 70 / 96),
       10
     )
     expect(nixieFilamentCoreRightCompensationPx('0.', 22)).toBeCloseTo(
@@ -728,17 +725,13 @@ describe('質感パラメータと純粋関数 (Issue #177)', () => {
 
   it('NX-40: 中心揃えのずらし量の導出ピン — (基準高さ − 対象高さ) × アスペクト × コア幅比率 / 2 (Issue #266)', () => {
     expect(nixieFilamentCoreCentreAlignmentShiftPx(40, 22)).toBeCloseTo(
-      ((40 - 22) *
-        NIXIE_GLYPH_ASPECT *
-        NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO) /
+      ((40 - 22) * NIXIE_GLYPH_ASPECT * NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO) /
         2,
       10
     )
     // 31 → 17: (31 − 17) 分で 2.13888…。
     expect(nixieFilamentCoreCentreAlignmentShiftPx(31, 17)).toBeCloseTo(
-      ((31 - 17) *
-        NIXIE_GLYPH_ASPECT *
-        NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO) /
+      ((31 - 17) * NIXIE_GLYPH_ASPECT * NIXIE_DIGIT_FILAMENT_CORE_WIDTH_RATIO) /
         2,
       10
     )

@@ -117,9 +117,7 @@ describe('PWA 静的ガード (Issue #196)', () => {
       purposes: (icon.purpose ?? '').split(/\s+/).filter(Boolean),
     }))
     const hasPair = (sizes: string, token: string) =>
-      pairs.some(
-        pair => pair.sizes === sizes && pair.purposes.includes(token)
-      )
+      pairs.some(pair => pair.sizes === sizes && pair.purposes.includes(token))
     expect(hasPair('192x192', 'any')).toBe(true)
     expect(hasPair('512x512', 'any')).toBe(true)
     expect(hasPair('512x512', 'maskable')).toBe(true)
@@ -132,8 +130,7 @@ describe('PWA 静的ガード (Issue #196)', () => {
   })
 
   it('T196-06: index.html の apple-touch-icon リンクは 1 つだけで href="/apple-touch-icon.png"', () => {
-    const tags =
-      html.match(/<link\b[^>]*\brel="apple-touch-icon"[^>]*>/g) ?? []
+    const tags = html.match(/<link\b[^>]*\brel="apple-touch-icon"[^>]*>/g) ?? []
     expect(tags).toHaveLength(1)
     expect(tags[0]).toContain('href="/apple-touch-icon.png"')
   })
@@ -157,9 +154,7 @@ describe('PWA 静的ガード (Issue #196)', () => {
   })
 
   it("T196-09: sw.js の CACHE_NAME プレースホルダ 'amanuma-__BUILD_STAMP__' はちょうど 1 回現れる", () => {
-    expect(
-      sw.match(/CACHE_NAME = 'amanuma-__BUILD_STAMP__'/g)
-    ).toHaveLength(1)
+    expect(sw.match(/CACHE_NAME = 'amanuma-__BUILD_STAMP__'/g)).toHaveLength(1)
   })
 
   it("T196-10: PRECACHE_URLS は ['/', '/manifest.webmanifest'] の順で、ルート以外は public/ に実在する", () => {
@@ -201,9 +196,7 @@ describe('PWA 静的ガード (Issue #196)', () => {
     expect(py.length).toBeGreaterThan(0)
     // #232 の 2 原画体制: 詳細原画と小原画が名前付き定数で定義され、
     // どちらも load_source で読み込まれる。
-    expect(py).toContain(
-      'SOURCE = REPO_ROOT / "tools" / "pwa-icon-source.png"'
-    )
+    expect(py).toContain('SOURCE = REPO_ROOT / "tools" / "pwa-icon-source.png"')
     expect(py).toContain(
       'SOURCE_SMALL = REPO_ROOT / "tools" / "pwa-icon-source-small.png"'
     )
@@ -226,9 +219,7 @@ describe('PWA 静的ガード (Issue #196)', () => {
     expect(py).toContain('compose(src)')
     expect(py).toContain('compose(src_small)')
     expect(py).toContain('save_resized(src_small, SIZE_SMALL,')
-    expect(py).toMatch(
-      /save_resized\(\s*src_small, APPLE_TOUCH_ICON_SIZE,/
-    )
+    expect(py).toMatch(/save_resized\(\s*src_small, APPLE_TOUCH_ICON_SIZE,/)
     // maskable の Ø80% セーフゾーン内側に置く最大半径 (半幅比) の不変値。
     expect(py).toContain('TARGET_MAX_RADIAL = 0.78')
     // apple-touch-icon は manifest 用 SIZES とは別の名前付き定数で出す。
@@ -415,7 +406,7 @@ describe('SW キャッシュ名の一意スタンプ (Issue #269)', () => {
     )
   })
 
-  it("T269-04: sw.js の CACHE_NAME は __BUILD_STAMP__ 由来で、__BUILD_DATE__ を含まない", () => {
+  it('T269-04: sw.js の CACHE_NAME は __BUILD_STAMP__ 由来で、__BUILD_DATE__ を含まない', () => {
     const line = sw.match(/const CACHE_NAME = '[^']*'/)
     expect(line).not.toBeNull()
     expect(line![0]).toBe("const CACHE_NAME = 'amanuma-__BUILD_STAMP__'")

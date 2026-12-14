@@ -76,13 +76,9 @@ export interface BattleSceneCallbacks {
    * 連鎖静定まで遅延しても、確定時点の outcome がそのまま届く。
    * 問題由来でない決着では undefined。
    */
-  onP1Win?: (
-    outcome?: import('../types/Problem').ProblemAttemptOutcome
-  ) => void
+  onP1Win?: (outcome?: import('../types/Problem').ProblemAttemptOutcome) => void
   /** P2 が勝った直後に呼ばれる。引数の意味は `onP1Win` と同じ。 */
-  onP2Win?: (
-    outcome?: import('../types/Problem').ProblemAttemptOutcome
-  ) => void
+  onP2Win?: (outcome?: import('../types/Problem').ProblemAttemptOutcome) => void
   /**
    * タイムアタックで P1 が先にクリア (7 全消し) して勝った直後に
    * 呼ばれる (Issue #148)。未指定なら `onP1Win` で代替する。
@@ -748,15 +744,11 @@ export class BattleScene extends Container {
     provider:
       | (() => {
           p1: {
-            pieceSource:
-              | (() => import('../types/GameState').QueuedPiece)
-              | null
+            pieceSource: (() => import('../types/GameState').QueuedPiece) | null
             garbageRng: (() => number) | null
           } | null
           p2: {
-            pieceSource:
-              | (() => import('../types/GameState').QueuedPiece)
-              | null
+            pieceSource: (() => import('../types/GameState').QueuedPiece) | null
             garbageRng: (() => number) | null
           } | null
         } | null)
@@ -1018,8 +1010,16 @@ export class BattleScene extends Container {
     // 設定されている問題対戦ではそちらが優先され (spawn.ts の契約)、
     // 通常対戦では各盤面のスポーン用 rng と同じ消費者で引くため、
     // カーソルは盤面側へそのまま引き継がれる。
-    spawnNextBlock(next.p1State, this.p1PieceRng, p1Sources.pieceSource ?? undefined)
-    spawnNextBlock(next.p2State, this.p2PieceRng, p2Sources.pieceSource ?? undefined)
+    spawnNextBlock(
+      next.p1State,
+      this.p1PieceRng,
+      p1Sources.pieceSource ?? undefined
+    )
+    spawnNextBlock(
+      next.p2State,
+      this.p2PieceRng,
+      p2Sources.pieceSource ?? undefined
+    )
     this.initWithStates(next.p1State, next.p2State)
   }
 

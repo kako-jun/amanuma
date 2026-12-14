@@ -697,7 +697,9 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     const { setupEntries } = internals(s) as unknown as {
       setupEntries: EntryShape[]
     }
-    expect(setupEntries.map(e => e.centerY)).toEqual([167, 229, 311, -293.5483870967742])
+    expect(setupEntries.map(e => e.centerY)).toEqual([
+      167, 229, 311, -293.5483870967742,
+    ])
   })
 
   it('TC-85-T-14: applyLayout(420, 740) の連続適用は冪等で、要素の二重追加もない', () => {
@@ -731,7 +733,9 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     expect(internals(s).bgSprite).toBeNull()
     expect(internals(s).logoSprite).toBeNull()
     expect(() => s.applyLayout(420, 740)).not.toThrow()
-    expect(internals(s).entries.map(e => e.centerY)).toEqual([125, 187, 249, 311])
+    expect(internals(s).entries.map(e => e.centerY)).toEqual([
+      125, 187, 249, 311,
+    ])
   })
 
   it('TC-85-T-17: applyLayout 前後で console.error / warn が増えない', () => {
@@ -1672,7 +1676,9 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
       'SETTINGS',
     ])
     expect(internals(en).continueEntry?.label).toBe('CONTINUE')
-    expect(internals(en).entries.map(e => e.centerY)).toEqual([87, 147, 207, 267])
+    expect(internals(en).entries.map(e => e.centerY)).toEqual([
+      87, 147, 207, 267,
+    ])
 
     localStorage.setItem('amanuma:lang', 'ja')
     const ja = makeScene().scene
@@ -1683,7 +1689,9 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
       '設定',
     ])
     expect(internals(ja).continueEntry?.label).toBe('つづきから')
-    expect(internals(ja).entries.map(e => e.centerY)).toEqual([87, 147, 207, 267])
+    expect(internals(ja).entries.map(e => e.centerY)).toEqual([
+      87, 147, 207, 267,
+    ])
 
     localStorage.removeItem('amanuma:lang')
     const unset = makeScene().scene
@@ -2267,8 +2275,7 @@ describe('TitleScene の問題段 (P187, Issue #187)', () => {
     expect(selected).toEqual([])
     // 問題段で見えるのは「もどる」行だけ (フォーム本体は DOM パネル)。
     expect(internals.problemEntries.map(e => e.label)).toEqual(['もどる'])
-    for (const e of internals.problemEntries)
-      expect(e.node.visible).toBe(true)
+    for (const e of internals.problemEntries) expect(e.node.visible).toBe(true)
     for (const e of internals.entries) expect(e.node.visible).toBe(false)
     // 問題段を開いてもラン設定は変わらない。
     expect(scene.getSelection()).toEqual({
@@ -2335,7 +2342,11 @@ describe('TitleScene の問題段 (P187, Issue #187)', () => {
   it('P187-T-05: 段ごとの表示行は排他 — 問題段では問題段の行だけ、Esc で戻るとメイン段の行だけが見える', () => {
     const { scene } = makeScene()
     attach(scene)
-    const vis = (): { main: boolean[]; setup: boolean[]; problem: boolean[] } => {
+    const vis = (): {
+      main: boolean[]
+      setup: boolean[]
+      problem: boolean[]
+    } => {
       const t = scene as unknown as {
         entries: EntryShape[]
         setupEntries: EntryShape[]
@@ -2462,13 +2473,17 @@ describe('TitleScene の問題段 (P187, Issue #187)', () => {
     // landscape (800×650): 半高 325。
     for (const e of rowsOf()) {
       expect(e.centerY + e.hitArea.y).toBeGreaterThanOrEqual(-325)
-      expect(e.centerY + e.hitArea.y + e.hitArea.height).toBeLessThanOrEqual(325)
+      expect(e.centerY + e.hitArea.y + e.hitArea.height).toBeLessThanOrEqual(
+        325
+      )
     }
     // portrait (420×740): 半高 370。
     scene.applyLayout(420, 740)
     for (const e of rowsOf()) {
       expect(e.centerY + e.hitArea.y).toBeGreaterThanOrEqual(-370)
-      expect(e.centerY + e.hitArea.y + e.hitArea.height).toBeLessThanOrEqual(370)
+      expect(e.centerY + e.hitArea.y + e.hitArea.height).toBeLessThanOrEqual(
+        370
+      )
     }
   })
 })
@@ -2512,11 +2527,9 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
    */
   let savedCanvasRenderingContext2D: unknown
   function stubCanvasTextMetrics(): void {
-    savedCanvasRenderingContext2D = (
-      globalThis as Record<string, unknown>
-    ).CanvasRenderingContext2D
-    ;(globalThis as Record<string, unknown>).CanvasRenderingContext2D =
-      class {}
+    savedCanvasRenderingContext2D = (globalThis as Record<string, unknown>)
+      .CanvasRenderingContext2D
+    ;(globalThis as Record<string, unknown>).CanvasRenderingContext2D = class {}
     const ctx = {
       font: '',
       letterSpacing: '0px',
@@ -2543,8 +2556,7 @@ describe('TitleScene の選択段の「はじめる」強調 (TC-201, Issue #201
   afterEach(() => {
     vi.restoreAllMocks()
     if (savedCanvasRenderingContext2D === undefined) {
-      delete (globalThis as Record<string, unknown>)
-        .CanvasRenderingContext2D
+      delete (globalThis as Record<string, unknown>).CanvasRenderingContext2D
     } else {
       ;(globalThis as Record<string, unknown>).CanvasRenderingContext2D =
         savedCanvasRenderingContext2D
@@ -3344,9 +3356,7 @@ describe('TitleScene 問題段フェーズと右下配置 (Issue #223 / #224)', 
   }
 
   function playerEntry(scene: TitleScene, kind: 'single' | 'battle'): EntryT {
-    const e = internals(scene).problemPlayerEntries.find(
-      x => x.action === kind
-    )
+    const e = internals(scene).problemPlayerEntries.find(x => x.action === kind)
     if (!e) throw new Error(`人数行 ${kind} が見つからない`)
     return e
   }
@@ -3733,11 +3743,9 @@ describe('TitleScene 「はじめる」右寄せ (Issue #226 新規ピン)', () 
   // text.width の計測には TC-201 と同じ決定的スタブが要る。
   let savedCanvasRenderingContext2D: unknown
   function stubCanvasTextMetrics(): void {
-    savedCanvasRenderingContext2D = (
-      globalThis as Record<string, unknown>
-    ).CanvasRenderingContext2D
-    ;(globalThis as Record<string, unknown>).CanvasRenderingContext2D =
-      class {}
+    savedCanvasRenderingContext2D = (globalThis as Record<string, unknown>)
+      .CanvasRenderingContext2D
+    ;(globalThis as Record<string, unknown>).CanvasRenderingContext2D = class {}
     const ctx = {
       font: '',
       letterSpacing: '0px',
@@ -3764,8 +3772,7 @@ describe('TitleScene 「はじめる」右寄せ (Issue #226 新規ピン)', () 
   afterEach(() => {
     vi.restoreAllMocks()
     if (savedCanvasRenderingContext2D === undefined) {
-      delete (globalThis as Record<string, unknown>)
-        .CanvasRenderingContext2D
+      delete (globalThis as Record<string, unknown>).CanvasRenderingContext2D
     } else {
       ;(globalThis as Record<string, unknown>).CanvasRenderingContext2D =
         savedCanvasRenderingContext2D

@@ -813,10 +813,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     })
     const rows = internalsOf(s).kifuRows
     expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
-    expect(rows.map(r => r.text?.text)).toEqual([
-      '棋譜',
-      'リプレイ再生',
-    ])
+    expect(rows.map(r => r.text?.text)).toEqual(['棋譜', 'リプレイ再生'])
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
     fire('1')
@@ -1123,8 +1120,9 @@ describe('ResultScene の detailText (Issue #169)', () => {
   it('P169-RS-01: detailText フィールドは Issue #228 レビュー修正で ResultSceneOptions から削除済み (型レベルで不在を固定) — 表示は情報ブロック (TIME/SCORE/MOVES) のみで、複合行の文言はどこにも現れず、行文字列に "/" は無い', () => {
     // 型ピンの固定: detailText が ResultSceneOptions に戻ると
     // この代入が型検査 (tsc) で落ちる。
-    type DetailTextAbsent =
-      'detailText' extends keyof ResultSceneOptions ? never : true
+    type DetailTextAbsent = 'detailText' extends keyof ResultSceneOptions
+      ? never
+      : true
     const detailTextAbsent: DetailTextAbsent = true
     expect(detailTextAbsent).toBe(true)
     const s = new ResultScene({
@@ -1218,11 +1216,18 @@ describe('ResultScene の手数表示 (Issue #176)', () => {
       build({ kind: 'gameover', score: 100, moves: -3 }).info.getRowStrings()[0]
     ).toEqual(['', '000100', '000'])
     expect(
-      build({ kind: 'gameover', score: 100, moves: 7.9 }).info.getRowStrings()[0]
+      build({
+        kind: 'gameover',
+        score: 100,
+        moves: 7.9,
+      }).info.getRowStrings()[0]
     ).toEqual(['', '000100', '007'])
     expect(
-      build({ kind: 'gameover', score: 100, moves: Number.NaN }).info
-        .getRowStrings()[0]
+      build({
+        kind: 'gameover',
+        score: 100,
+        moves: Number.NaN,
+      }).info.getRowStrings()[0]
     ).toEqual(['', '000100', '000'])
   })
 
@@ -1633,9 +1638,9 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
       { alpha: 0.35, cursor: 'default' },
     ])
     const ints = internals(s)
-    expect(
-      [...ints.actionRows, ...ints.kifuRows].map(r => r.node.y)
-    ).toEqual([187, 249, 311])
+    expect([...ints.actionRows, ...ints.kifuRows].map(r => r.node.y)).toEqual([
+      187, 249, 311,
+    ])
     t = RESULT_INPUT_GRACE_MS
     s.update()
     s.applyLayout('landscape')
@@ -1646,9 +1651,9 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
       { alpha: 0.85, cursor: 'pointer' },
       { alpha: 0.85, cursor: 'pointer' },
     ])
-    expect(
-      [...ints.actionRows, ...ints.kifuRows].map(r => r.node.y)
-    ).toEqual([147, 207, 267])
+    expect([...ints.actionRows, ...ints.kifuRows].map(r => r.node.y)).toEqual([
+      147, 207, 267,
+    ])
   })
 
   it('TC-226-R-10: resultRowTextAlpha は (inputActive × isKifuRow) の 4 組合せで静止時 alpha を固定する', () => {
@@ -1762,7 +1767,11 @@ describe('ResultScene の共有クリック可能スタイル (Issue #198)', () 
     activate(s)
     for (const entry of internals(s).actionRows) {
       entry.node.emit('pointerover', {} as FederatedPointerEvent)
-      expectClickable(entry.text?.style as TextStyle, OPERABLE_FONT_SIZE_PX, true)
+      expectClickable(
+        entry.text?.style as TextStyle,
+        OPERABLE_FONT_SIZE_PX,
+        true
+      )
       expect(entry.node.alpha).toBe(1)
       entry.node.emit('pointerout', {} as FederatedPointerEvent)
       expectClickable(entry.text?.style as TextStyle, OPERABLE_FONT_SIZE_PX)
@@ -1808,7 +1817,6 @@ describe('ResultScene の共有クリック可能スタイル (Issue #198)', () 
   })
 })
 
-
 describe('ResultScene のローカライズ (Issue #203)', () => {
   interface RawRow {
     kind: string
@@ -1853,15 +1861,13 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     localStorage.clear()
   })
 
-  function buildEn(
-    opts: {
-      kind: ResultKind
-      score?: number
-      moves?: number
-      onKifuYaml?: () => void
-      onReplay?: () => void
-    }
-  ): ResultScene {
+  function buildEn(opts: {
+    kind: ResultKind
+    score?: number
+    moves?: number
+    onKifuYaml?: () => void
+    onReplay?: () => void
+  }): ResultScene {
     localStorage.setItem('amanuma:lang', 'en')
     const s = new ResultScene({
       ...opts,
@@ -1999,9 +2005,7 @@ describe('ResultScene のキー注記なし (Issue #199, 観点 E)', () => {
       kifuRows: raw
         .filter(r => r.isKifu)
         .map(r => ({ action: r.kind, text: r.text })),
-      actionRows: raw
-        .filter(r => !r.isKifu)
-        .map(r => ({ text: r.text })),
+      actionRows: raw.filter(r => !r.isKifu).map(r => ({ text: r.text })),
     }
   }
 
@@ -2105,10 +2109,7 @@ describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
   }
 
   it('P224-R-21: 棋譜 1 行 (YAMLのみ / リプレイのみ) でも最下行の下端は行数によらず viewH/2−28 で、先頭操作行中心は L207 / P249', () => {
-    for (const opts of [
-      { onKifuYaml: vi.fn() },
-      { onReplay: vi.fn() },
-    ]) {
+    for (const opts of [{ onKifuYaml: vi.fn() }, { onReplay: vi.fn() }]) {
       const s = buildResult(opts)
       const ints = rInts(s)
       expect(ints.kifuRows).toHaveLength(1)
@@ -2241,18 +2242,13 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
   })
 
   it('N226-R-01: 行ノードの子孫に Graphics は一切無く、シーン直下の Graphics は下線 1 つだけ (棋譜あり/なし × 両モード)', () => {
-    for (const opts of [
-      {},
-      { onKifuYaml: vi.fn(), onReplay: vi.fn() },
-    ]) {
+    for (const opts of [{}, { onKifuYaml: vi.fn(), onReplay: vi.fn() }]) {
       const s = build226(opts)
       for (const mode of ['landscape', 'portrait'] as const) {
         s.applyLayout(mode)
         for (const row of allRows(s)) {
           const descendants = collectDescendants(row.node)
-          expect(
-            descendants.filter(c => c instanceof Graphics).length
-          ).toBe(0)
+          expect(descendants.filter(c => c instanceof Graphics).length).toBe(0)
         }
         expect(s.children.filter(c => c instanceof Graphics).length).toBe(1)
       }
@@ -2516,9 +2512,7 @@ describe('ResultScene の左上「タイトルへ」(Issue #235)', () => {
   }
 
   function rowKinds(s: ResultScene): string[] {
-    return (
-      s as unknown as { rows: { kind: string }[] }
-    ).rows.map(r => r.kind)
+    return (s as unknown as { rows: { kind: string }[] }).rows.map(r => r.kind)
   }
 
   it('R235-RS-01: 右下スタックは [retry, yaml, replay] の順で、「タイトルへ」行はスタックに含まれない', () => {

@@ -694,10 +694,14 @@ describe('rotateFallingBlock (Issue #145: 沈水ルールと保留お邪魔干�
   // ---- C. お邪魔の折り返し (count > cols) ----
 
   it('C1: pendingGarbagePositions は列数を超えると 1 段ずつ上へ折り返す (6→最後 {0,−2}、7→{1,−2} を含む、11→最後 {0,−3})', () => {
-    const p6 = pendingGarbagePositions(makeState({ pendingGarbage: garbage(6) }))
+    const p6 = pendingGarbagePositions(
+      makeState({ pendingGarbage: garbage(6) })
+    )
     expect(p6).toHaveLength(6)
     expect(p6[p6.length - 1]).toEqual({ col: 0, row: -2 })
-    const p7 = pendingGarbagePositions(makeState({ pendingGarbage: garbage(7) }))
+    const p7 = pendingGarbagePositions(
+      makeState({ pendingGarbage: garbage(7) })
+    )
     expect(p7).toContainEqual({ col: 1, row: -2 })
     const p11 = pendingGarbagePositions(
       makeState({ pendingGarbage: garbage(11) })

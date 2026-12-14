@@ -32,10 +32,7 @@ import {
 } from './layout'
 import { nixieUnitLayout, scoreGainForClear } from '../game/scoreDisplay'
 import { AIR_PHASE_MS, SPAWN_ROW, spawnNextBlock } from '../game/spawn'
-import {
-  buildGameStateFromProblem,
-  createGarbageRng,
-} from '../game/problem'
+import { buildGameStateFromProblem, createGarbageRng } from '../game/problem'
 import { generateGarbageValue } from '../game/seededRng'
 import type { ProblemDefinition } from '../types/Problem'
 import {
@@ -1437,7 +1434,12 @@ describe('GameScene のシングル不変 (Issue #147)', () => {
 
     // 初期スポーン → 着地 → 次スポーン。
     const firstFalling = state.fallingBlock
-    scene.board.update(ticker(16))
+    scene.board.update(ticker(16)) // 着地 (Issue #141 のロックディレイ始動)。
+    // Issue #141 以降、着地だけでは固定しない: ロックディレイ (500ms) を
+    // update の積み重ねで消化して初めて固定 → 連鎖 → 次スポーンへ進む
+    // (本ファイルの他の実経路テストと同型の駆動。update 1 回で待つ旧
+    // 駆動ではタイマーが進まず、次スポーンが永遠に来なかった)。
+    for (let i = 0; i < 40; i++) scene.board.update(ticker(16))
     await waitForCondition(
       () =>
         state.fallingBlock !== null &&

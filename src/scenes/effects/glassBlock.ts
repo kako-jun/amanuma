@@ -372,9 +372,7 @@ export function getGlassBlockTexture(value: BlockValue): Texture | null {
  * 値ごとに変わる。通常ブロックと同じ生成パイプラインを通す。
  * Canvas が使えない環境では null を返し続ける。
  */
-export function getGarbageGlassBlockTexture(
-  value: BlockValue
-): Texture | null {
+export function getGarbageGlassBlockTexture(value: BlockValue): Texture | null {
   const cached = garbageCache.get(value)
   if (cached !== undefined) return cached
   const texture = createGlassBlockTexture(value, GARBAGE_BLOCK_COLOR)

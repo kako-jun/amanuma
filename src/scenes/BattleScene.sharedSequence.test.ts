@@ -526,7 +526,11 @@ describe('BattleScene の共有配布列 (Issue #147)', () => {
   })
 
   it('TD147-11: 連鎖の最中のリスタートが新マッチの列を汚さない', async () => {
-    const scene = makeScene({}, { chainStepDelayMs: 100, matchSeed: 147 })
+    const stepDelayMs = 100
+    const scene = makeScene(
+      {},
+      { chainStepDelayMs: stepDelayMs, matchSeed: 147 }
+    )
     const s1 = freshState()
     const s2 = freshState()
     startMatch(scene, s1, s2)
@@ -542,13 +546,20 @@ describe('BattleScene の共有配布列 (Issue #147)', () => {
     chainState.board[8][2] = 7
     chainState.board[9][2] = 7
     chainState.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    // Issue #148: 全 7 消去でクリア終了しないようスコアアタックを明示
+    // (本テストの対象は連鎖そのもので、クリア判定ではない)。
+    chainState.mode = 'scoreAttack'
     scene.initWithStates(chainState, freshState())
 
     scene.p1.update(ticker(16)) // 着地 (Issue #141 のロックディレイ始動)。
     scene.p1.update(ticker(LOCK_DELAY_MS)) // 猶予満了 → 固定 → 2 ステップ連鎖開始。
-    // 1 段目が発火し、お邪魔 1 個が P2 へ届いた時点でステップ間にいる。
-    await waitForCondition(() => scene.p2.getPendingGarbageIn().length === 1)
+    // Issue #166 以降、お邪魔はステップごとには届かない (1 手の合計
+    // スコアで手の完了時にまとめて決まる) ため、「連鎖の最中」の合図は
+    // 1 段目の発火 (777 = 600 点の加点) + 連鎖継続中に替える。
+    // 2 段目 (777 @L2 = 1800 点) が終わるまでステップ間にいる。
+    await waitForCondition(() => chainState.score === 600)
     expect(isChaining(scene.p1)).toBe(true)
+    expect(scene.p2.getPendingGarbageIn()).toEqual([]) // 手の途中ではまだ何も届かない。
 
     const build = vi.fn(() => ({
       p1State: freshState(),
@@ -560,8 +571,19 @@ describe('BattleScene の共有配布列 (Issue #147)', () => {
     pressR()
     expect(build).toHaveBeenCalledTimes(1)
 
-    // 旧連鎖の残り (重力 delay + 2 段目の各 delay) を流し切る。
-    await waitForStaleTail(600)
+    // 旧連鎖の残りを流し切り、手の完了時のお邪魔フラッシュ地点を
+    // 過ぎるまで待つ。旧継続が生きていれば、合計 2400 点 → ラダー
+    // 3 個のお邪魔が新マッチの P2 へ届くはずの時点である。
+    // 待ち時間は chain のタイミングから導く: リスタート時点
+    // (1 段目消去直後) から手の完了までに残る delay は、1 段目の
+    // 消去後 delay 1 回 + 重力 7 ステップ (col2 の 7 が row 0 → row 7)
+    // + 2 段目の消去前後 delay 2 回 = 10 回分で、PlayerBoard は
+    // step / gravity 両 delay に chainStepDelayMs を使う。
+    // 理論値 10 × stepDelayMs に余裕 200ms を加える。
+    // chainStepDelayMs や局面の落下段数を変えたら、この待ちも
+    // 見直すこと (短くするとフラッシュ地点に届かず、汚染を見逃す)。
+    const staleTailMs = 10 * stepDelayMs + 200
+    await waitForStaleTail(staleTailMs)
 
     // 旧継続は巻き戻し済みの列から 1 draw も消費していない:
     // 新盤面の先頭 3 ピースは開始時の記録と一致する。

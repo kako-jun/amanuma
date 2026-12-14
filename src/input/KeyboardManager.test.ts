@@ -310,12 +310,20 @@ describe('KeyboardManager の Issue #84 追加マッピング', () => {
     const input = document.createElement('input')
     document.body.appendChild(input)
     input.dispatchEvent(
-      new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true })
+      new KeyboardEvent('keydown', {
+        key: '1',
+        bubbles: true,
+        cancelable: true,
+      })
     )
     const textarea = document.createElement('textarea')
     document.body.appendChild(textarea)
     textarea.dispatchEvent(
-      new KeyboardEvent('keydown', { key: '3', bubbles: true, cancelable: true })
+      new KeyboardEvent('keydown', {
+        key: '3',
+        bubbles: true,
+        cancelable: true,
+      })
     )
     expect(received).toEqual([])
     input.remove()

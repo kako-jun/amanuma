@@ -286,7 +286,11 @@ async function simulatePlacement(
     movesUsed,
   })
   if (verdict === 'success')
-    return { kind: 'success', landingRow, nextPendingSevenRunKeys: pendingAfter }
+    return {
+      kind: 'success',
+      landingRow,
+      nextPendingSevenRunKeys: pendingAfter,
+    }
   if (verdict === 'failure') return null
   // 水面ルール: はみ出しが残る局面は gameover のため分岐を打ち切る
   // (目標達成の判定は上記で先に済ませている — 実プレイと同じ順序)。

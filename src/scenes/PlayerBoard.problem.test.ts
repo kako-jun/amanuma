@@ -349,7 +349,11 @@ describe('PlayerBoard の問題目標 (Issue #169)', () => {
     board()
     pb!.initWithState(state)
 
-    const stubPieces = [singleCellPiece(5), singleCellPiece(6), singleCellPiece(3)]
+    const stubPieces = [
+      singleCellPiece(5),
+      singleCellPiece(6),
+      singleCellPiece(3),
+    ]
     let index = 0
     pb!.setSeededSources({
       pieceSource: () => stubPieces[index++],

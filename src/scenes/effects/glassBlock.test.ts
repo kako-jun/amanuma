@@ -238,11 +238,7 @@ describe('glassBlock のお邪魔テクスチャ (Issue #159)', () => {
       bodyStopsPerValue.push(body.stops.map(([, color]) => color))
       // 数字は光 rim / 影 rim / 彫り本体の 3 度描きで、全て String(v)。
       const texts = rec.fillTexts.slice(textBefore)
-      expect(texts.map(f => f.text)).toEqual([
-        String(v),
-        String(v),
-        String(v),
-      ])
+      expect(texts.map(f => f.text)).toEqual([String(v), String(v), String(v)])
       expect(texts[2].fillStyle).toBe(EXPECTED_EMBOSS)
     }
     // 本体グラデーションは値によらず全て同一で、通常色ではなくグレー由来。

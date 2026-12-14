@@ -534,15 +534,19 @@ describe('main.ts 静的ガード (Issue #146)', () => {
   })
 
   it('T146-D3: 対戦の終了コールバック 4 つ全てが showResult( を呼ぶ', () => {
+    // Issue #287: marker の引数括弧は prettier 整形後の形
+    // (`(outcome) =>` → `outcome =>`) に追随させた。本ファイル内の
+    // 他の `(outcome) =>` marker (P169-MN-12 / P200-MN-01 / M176-S01 /
+    // M176-S02) も同じ理由で一括して替えてある。
     // 本体切り出しではなく marker 直後の区間に showResult( が
     // 現れることを固定する (本体の形に依存しない切り出し)。
     // 区間は 500 文字: Issue #200 の captured-outcome 前置き
     // (problemOutcome の捕捉行 + 説明コメント) 分を織り込む。
     for (const cb of [
-      'onP1Win: (outcome) =>',
-      'onP2Win: (outcome) =>',
-      'onP1TimeAttackWin: (outcome) =>',
-      'onP2TimeAttackWin: (outcome) =>',
+      'onP1Win: outcome =>',
+      'onP2Win: outcome =>',
+      'onP1TimeAttackWin: outcome =>',
+      'onP2TimeAttackWin: outcome =>',
     ]) {
       const i = mainSource.indexOf(cb)
       expect(i, cb).toBeGreaterThanOrEqual(0)
@@ -758,12 +762,7 @@ describe('main.ts 静的ガード (Issue #146)', () => {
         const v = boardVisibilityForScene(k, null)
         return [
           k,
-          [
-            evalRhs(backRhs, k),
-            v.single,
-            v.battle,
-            isFooterVisibleForScene(k),
-          ],
+          [evalRhs(backRhs, k), v.single, v.battle, isFooterVisibleForScene(k)],
         ]
       })
     )
@@ -871,10 +870,7 @@ describe('main.ts 静的ガード (Issue #169)', () => {
       'function startSingle(restoreState?: GameState): void'
     )
     expect(startSingle).toContain('const problemStart = pendingProblemSingle')
-    const startBattle = functionBody(
-      mainSource,
-      'function startBattle(): void'
-    )
+    const startBattle = functionBody(mainSource, 'function startBattle(): void')
     expect(startBattle).toContain('const problemStart = pendingProblemBattle')
 
     // 遷移呼び出しの総数は Issue #146 の T146-C5 固定と同一 (新規追加なし)。
@@ -893,9 +889,9 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     const block = problemLinkGuardBlock()
     expect(block).toContain('startProblem(problemLink.session)')
     // `startProblem(problemLink.session)` の出現はガード内 1 箇所だけ。
-    expect(mainCode.match(/startProblem\(problemLink\.session\)/g)).toHaveLength(
-      1
-    )
+    expect(
+      mainCode.match(/startProblem\(problemLink\.session\)/g)
+    ).toHaveLength(1)
     const guardStart = mainCode.indexOf('if (problemLink !== null)')
     const callAt = mainCode.indexOf('startProblem(problemLink.session)')
     expect(callAt).toBeGreaterThan(guardStart)
@@ -959,10 +955,7 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     // detailText の配線は main.ts のどこにも残っていない。
     expect(mainCode).not.toContain('detailText:')
 
-    const record = functionBody(
-      mainSource,
-      "function recordProblemKifu("
-    )
+    const record = functionBody(mainSource, 'function recordProblemKifu(')
     expect(record).toContain(
       'makeProblemKifu(currentProblemSession.problem, moves, outcome)'
     )
@@ -993,10 +986,7 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     expect(startSingle).toContain(
       'buildGameStateFromProblem(problemStart.session.problem)'
     )
-    const startBattle = functionBody(
-      mainSource,
-      'function startBattle(): void'
-    )
+    const startBattle = functionBody(mainSource, 'function startBattle(): void')
     expect(startBattle).toContain('buildGameStateFromProblem(problem)')
   })
 
@@ -1021,17 +1011,14 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     // 問題セッション中は通常セーブスロットへ書かない。ガードは
     // saveGameState より前にあり、早期 return する。
     expect(persist).toContain('if (currentProblemSession !== null) return')
-    expect(persist.indexOf('if (currentProblemSession !== null) return')).toBeLessThan(
-      persist.indexOf('saveGameState(state)')
-    )
+    expect(
+      persist.indexOf('if (currentProblemSession !== null) return')
+    ).toBeLessThan(persist.indexOf('saveGameState(state)'))
     // 保存の呼び出しは共通経路への 2 箇所 (visibilitychange の自動
     // セーブと exitGameToTitle) + 定義自身の 1 箇所だけであり、
     // 呼び出しはどちらも上のガードを通る。
     expect(mainCode.match(/persistSingleRunIfResumable\(\)/g)).toHaveLength(3)
-    const exit = functionBody(
-      mainSource,
-      'function exitGameToTitle(): void'
-    )
+    const exit = functionBody(mainSource, 'function exitGameToTitle(): void')
     expect(exit).toContain('persistSingleRunIfResumable()')
     // saveGameState の直接呼び出しは persistSingleRunIfResumable 内の
     // 1 箇所だけ (問題セッションを素通りする保存経路は無い)。
@@ -1051,10 +1038,7 @@ describe('main.ts 静的ガード (Issue #169)', () => {
   })
 
   it('P169-MN-11 [S]: startBattle は問題開始時に使い捨てのお題ビルドを作らない (レビュー NIT-9)', () => {
-    const startBattle = functionBody(
-      mainSource,
-      'function startBattle(): void'
-    )
+    const startBattle = functionBody(mainSource, 'function startBattle(): void')
     const ifAt = startBattle.indexOf('if (problemStart) {')
     expect(ifAt).toBeGreaterThanOrEqual(0)
     const problemBranch = braceMatch(
@@ -1071,7 +1055,7 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     // 流し、そちらは onP*Win より onP*TimeAttackWin を優先する。よって
     // 問題の情報ブロック配線は TimeAttackWin 側にも無ければ結果に出ない
     // (失敗経路の onP*Win 側だけでは不十分)。
-    const p1 = functionBody(mainSource, 'onP1TimeAttackWin: (outcome) =>')
+    const p1 = functionBody(mainSource, 'onP1TimeAttackWin: outcome =>')
     expect(p1).toContain("battleScene.finishKifu(0, 'timeAttack')")
     expect(p1).toContain('outcome ?? lastProblemOutcome')
     // Issue #228: detailText ではなく battleResultInfo 経由で両者の
@@ -1081,7 +1065,7 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     expect(p1).toContain("kind: 'win'")
     expect(p1).not.toContain('detailText')
 
-    const p2 = functionBody(mainSource, 'onP2TimeAttackWin: (outcome) =>')
+    const p2 = functionBody(mainSource, 'onP2TimeAttackWin: outcome =>')
     expect(p2).toContain("battleScene.finishKifu(1, 'timeAttack')")
     expect(p2).toContain('outcome ?? lastProblemOutcome')
     expect(p2).toContain('info: battleResultInfo(problemOutcome, 1)')
@@ -1093,11 +1077,11 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     // P169-MN-12 が TimeAttackWin 側で固定した captured-outcome の形
     // (Issue #200 レビュー M1) が、通常の Win ハンドラ側にも同じく
     // あることを固定する (ラウンド2 レビュー NIT-1)。
-    const p1 = functionBody(mainSource, 'onP1Win: (outcome) =>')
+    const p1 = functionBody(mainSource, 'onP1Win: outcome =>')
     expect(p1).toContain('outcome ?? lastProblemOutcome')
     expect(p1).toContain('info: battleResultInfo(problemOutcome, 0)')
 
-    const p2 = functionBody(mainSource, 'onP2Win: (outcome) =>')
+    const p2 = functionBody(mainSource, 'onP2Win: outcome =>')
     expect(p2).toContain('outcome ?? lastProblemOutcome')
     expect(p2).toContain('info: battleResultInfo(problemOutcome, 1)')
 
@@ -1113,9 +1097,7 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     expect(infoBody).toContain('battleScene.p2')
     expect(infoBody).toContain('if (problemOutcome !== null)')
     expect(infoBody).toContain('players[winnerIndex] = {')
-    expect(infoBody).toContain(
-      'elapsedMs: players[winnerIndex].elapsedMs'
-    )
+    expect(infoBody).toContain('elapsedMs: players[winnerIndex].elapsedMs')
     expect(infoBody).toContain('score: problemOutcome.score')
     expect(infoBody).toContain('moves: problemOutcome.movesUsed')
     expect(infoBody).toContain('return { players }')
@@ -1146,7 +1128,10 @@ describe('main.ts 静的ガード (Issue #150: リザルトのオーバーレイ
     const start = source.indexOf(startMarker)
     expect(start, `marker not found: ${startMarker}`).toBeGreaterThanOrEqual(0)
     const openAt = source.indexOf(openMarker, start)
-    expect(openAt, `open marker not found: ${openMarker}`).toBeGreaterThanOrEqual(0)
+    expect(
+      openAt,
+      `open marker not found: ${openMarker}`
+    ).toBeGreaterThanOrEqual(0)
     const open = openAt + openMarker.length - 1
     let depth = 0
     for (let i = open; i < source.length; i++) {
@@ -1244,7 +1229,9 @@ describe('main.ts 静的ガード (Issue #150: リザルトのオーバーレイ
       mainSource,
       'function setActiveScene(key: SceneKey): void'
     )
-    expect(setActiveBody).toContain("if (key !== 'result') dismissResultOverlay()")
+    expect(setActiveBody).toContain(
+      "if (key !== 'result') dismissResultOverlay()"
+    )
     // 破棄はオーバーレイ / 暗転 / シーン / 土台を一緒に null へ戻す。
     const dismissBody = functionBody(
       mainSource,
@@ -1269,11 +1256,13 @@ describe('main.ts 静的ガード (Issue #150: リザルトのオーバーレイ
   it('BB150-S05: refreshLayout はレイアウト判定に土台シーン基準のキーを渡し、ResultScene へも適用する', () => {
     const body = functionBody(mainSource, 'function refreshLayout(): void')
     expect(body).toContain('layoutModeForScene(')
-    expect(body).toContain('layoutSceneKeyForResult(activeSceneKey, resultBase)')
-    // 土台基準のキーは layoutModeForScene の引数として渡される。
-    expect(body.indexOf('layoutSceneKeyForResult(activeSceneKey, resultBase)')).toBeLessThan(
-      body.indexOf('resultScene?.applyLayout(')
+    expect(body).toContain(
+      'layoutSceneKeyForResult(activeSceneKey, resultBase)'
     )
+    // 土台基準のキーは layoutModeForScene の引数として渡される。
+    expect(
+      body.indexOf('layoutSceneKeyForResult(activeSceneKey, resultBase)')
+    ).toBeLessThan(body.indexOf('resultScene?.applyLayout('))
     expect(body).toContain('resultScene?.applyLayout(')
   })
 
@@ -1332,8 +1321,12 @@ describe('main.ts の手数リザルト配線 (Issue #176)', () => {
   }
 
   it('M176-S01: 対戦の勝敗 (onP1Win / onP2Win) は両者の手数を情報ブロック (battleResultInfo) で渡す', () => {
-    const p1Win = section(mainSource, 'onP1Win: (outcome) => {', 'onP2Win: (outcome) => {')
-    const p2Win = section(mainSource, 'onP2Win: (outcome) => {', 'onKifuRecord')
+    const p1Win = section(
+      mainSource,
+      'onP1Win: outcome => {',
+      'onP2Win: outcome => {'
+    )
+    const p2Win = section(mainSource, 'onP2Win: outcome => {', 'onKifuRecord')
     // Issue #228: 両者の手数の併記はスラッシュ複合行 (detailText) では
     // なく、プレイヤーごとの情報ブロックとして渡す。
     expect(p1Win).toContain('showResult({')
@@ -1364,9 +1357,13 @@ describe('main.ts の手数リザルト配線 (Issue #176)', () => {
   it('M176-S02: 手数は情報ブロック (info) で渡し、シングルは board の手数、showResult は info を ResultScene へ転送する', () => {
     // 対戦: 両ハンドラとも battleResultInfo 経由で両者の手数を渡す
     // (勝者だけの手数という形は Issue #228 で廃止)。
-    const p1Win = section(mainSource, 'onP1Win: (outcome) => {', 'onP2Win: (outcome) => {')
+    const p1Win = section(
+      mainSource,
+      'onP1Win: outcome => {',
+      'onP2Win: outcome => {'
+    )
     expect(p1Win).toContain('info: battleResultInfo(problemOutcome, 0)')
-    const p2Win = section(mainSource, 'onP2Win: (outcome) => {', 'onKifuRecord')
+    const p2Win = section(mainSource, 'onP2Win: outcome => {', 'onKifuRecord')
     expect(p2Win).toContain('info: battleResultInfo(problemOutcome, 1)')
 
     // シングル: onGameOver と onTimeAttackComplete が情報ブロックの
@@ -1480,11 +1477,25 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
     // 本ファイル冒頭の流儀どおり禁止するのは文字列リテラルとしての使用。
     expect(titleSceneSource).not.toContain("'exit'")
     expect(titleSceneSource).not.toContain("'終了'")
-    // TitleAction の型行は 5 値ちょうど (problem は Issue #187)。
-    const actionLine = titleSceneSource
-      .split('\n')
-      .find(l => l.includes('export type TitleAction'))
-    expect(actionLine?.trim()).toBe(
+    // TitleAction の型宣言は 5 値ちょうど (problem は Issue #187)。
+    // Issue #287: prettier が宣言を複数行へ折り返すため、宣言全体
+    // (次の空行まで) を切り出し空白を 1 行形へ正規化してから比べる。
+    const typeDecl = (source: string, marker: string): string => {
+      const start = source.indexOf(marker)
+      expect(start, marker).toBeGreaterThanOrEqual(0)
+      const end = source.indexOf('\n\n', start)
+      // 終端 (宣言の次の空行) が無ければ slice(start, -1) で末尾が
+      // 静かに落ちてしまうため、切り出し前に明示的に失敗させる。
+      expect(end, `${marker} の宣言終端 (空行) が見つからない`).toBeGreaterThan(
+        start
+      )
+      return source
+        .slice(start, end)
+        .replace(/\s+/g, ' ')
+        .replace('= | ', '= ')
+        .trim()
+    }
+    expect(typeDecl(titleSceneSource, 'export type TitleAction')).toBe(
       "export type TitleAction = 'single' | 'battle' | 'problem' | 'options' | 'continue'"
     )
     // main の振り分けにも exit 分岐は無い。
@@ -1494,10 +1505,7 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
     )
     expect(body).not.toContain("case 'exit'")
     // plates の TitleMenuKind にも exit は無く、URL 表は言語ごとに 5 種ちょうど。
-    const kindLine = platesSource
-      .split('\n')
-      .find(l => l.includes('export type TitleMenuKind'))
-    expect(kindLine?.trim()).toBe(
+    expect(typeDecl(platesSource, 'export type TitleMenuKind')).toBe(
       "export type TitleMenuKind = 'continue' | 'single' | 'battle' | 'problem' | 'options'"
     )
     const urlsBody = functionBody(platesSource, 'const TITLE_MENU_URLS')
@@ -1508,7 +1516,13 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
       const keys = [...urlsBody.slice(start, end).matchAll(/(\w+):/g)]
         .map(m => m[1])
         .filter(k => k !== lang)
-      expect(keys).toEqual(['continue', 'single', 'battle', 'problem', 'options'])
+      expect(keys).toEqual([
+        'continue',
+        'single',
+        'battle',
+        'problem',
+        'options',
+      ])
     }
   })
 
@@ -1770,8 +1784,10 @@ describe('main.ts 静的ガード (Issue #187)', () => {
   it('P187-MN-08 [S]: 廃止した旧設計の識別子は src 全体 (非テスト) のどこにも残っていない — TitleStartKind / TITLE_START_KIND / setup-seed / setup-text', () => {
     const offenders: string[] = []
     for (const [path, source] of Object.entries(sources)) {
-      if (source.includes('TitleStartKind')) offenders.push(`${path}:TitleStartKind`)
-      if (source.includes('TITLE_START_KIND')) offenders.push(`${path}:TITLE_START_KIND`)
+      if (source.includes('TitleStartKind'))
+        offenders.push(`${path}:TitleStartKind`)
+      if (source.includes('TITLE_START_KIND'))
+        offenders.push(`${path}:TITLE_START_KIND`)
       if (source.includes("'setup-seed'")) offenders.push(`${path}:setup-seed`)
       if (source.includes("'setup-text'")) offenders.push(`${path}:setup-text`)
     }
@@ -1902,9 +1918,9 @@ describe('main.ts 静的ガード (Issue #223: フェーズ条件と人数伝播
       expect(problemPanelModeFor('title', 'problem', hasSession)).toBe(
         'problem'
       )
-      expect(
-        problemPanelModeFor('title', 'problem', hasSession, 'form')
-      ).toBe('problem')
+      expect(problemPanelModeFor('title', 'problem', hasSession, 'form')).toBe(
+        'problem'
+      )
     }
   })
 

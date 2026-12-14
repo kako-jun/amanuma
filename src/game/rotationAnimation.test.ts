@@ -76,9 +76,9 @@ describe('detectRotationDirection', () => {
     expect(
       detectRotationQuarterTurns(domino, rotateCells(domino, 'right'))
     ).toBe(1)
-    expect(detectRotationQuarterTurns(domino, rotateCells(domino, 'left'))).toBe(
-      -1
-    )
+    expect(
+      detectRotationQuarterTurns(domino, rotateCells(domino, 'left'))
+    ).toBe(-1)
     expect(detectRotationQuarterTurns(domino, domino)).toBeNull()
     const changed: PieceCell[] = [
       { value: 2, dCol: 0, dRow: 0 },

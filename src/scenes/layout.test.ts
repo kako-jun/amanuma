@@ -928,9 +928,7 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     expect([backTop, backBottom]).toEqual([-362, -316])
     // ピッチ = 判定高さのため、2 行の帯は辺を共有してタイル状に並ぶ。
     expect(languageTop - soundBottom).toBe(0)
-    expect(portrait.languageRowY - portrait.soundRowY).toBe(
-      portrait.rowHeight
-    )
+    expect(portrait.languageRowY - portrait.soundRowY).toBe(portrait.rowHeight)
     // もどる行は Issue #224 で左上の独立要素となり、設定行とは隣接しない。
     expect(backBottom).toBeLessThan(soundTop)
     expect(portrait.rowHeight).toBe(62)
@@ -1242,14 +1240,62 @@ describe('layout: titleLayout の左右端マージン (Issue #186 / #193)', () 
       logoX: number
       menuRightX: number
     }[] = [
-      { viewW: 1000, viewH: 650, mode: 'landscape', logoX: -480, menuRightX: 492 },
-      { viewW: 800, viewH: 700, mode: 'landscape', logoX: -380, menuRightX: 392 },
-      { viewW: 800, viewH: 651, mode: 'landscape', logoX: -380, menuRightX: 392 },
-      { viewW: 800, viewH: 600, mode: 'landscape', logoX: -380, menuRightX: 392 },
-      { viewW: 300, viewH: 740, mode: 'portrait', logoX: -130, menuRightX: 142 },
-      { viewW: 420, viewH: 800, mode: 'portrait', logoX: -190, menuRightX: 202 },
-      { viewW: 500, viewH: 501, mode: 'portrait', logoX: -230, menuRightX: 242 },
-      { viewW: 700, viewH: 800, mode: 'portrait', logoX: -330, menuRightX: 342 },
+      {
+        viewW: 1000,
+        viewH: 650,
+        mode: 'landscape',
+        logoX: -480,
+        menuRightX: 492,
+      },
+      {
+        viewW: 800,
+        viewH: 700,
+        mode: 'landscape',
+        logoX: -380,
+        menuRightX: 392,
+      },
+      {
+        viewW: 800,
+        viewH: 651,
+        mode: 'landscape',
+        logoX: -380,
+        menuRightX: 392,
+      },
+      {
+        viewW: 800,
+        viewH: 600,
+        mode: 'landscape',
+        logoX: -380,
+        menuRightX: 392,
+      },
+      {
+        viewW: 300,
+        viewH: 740,
+        mode: 'portrait',
+        logoX: -130,
+        menuRightX: 142,
+      },
+      {
+        viewW: 420,
+        viewH: 800,
+        mode: 'portrait',
+        logoX: -190,
+        menuRightX: 202,
+      },
+      {
+        viewW: 500,
+        viewH: 501,
+        mode: 'portrait',
+        logoX: -230,
+        menuRightX: 242,
+      },
+      {
+        viewW: 700,
+        viewH: 800,
+        mode: 'portrait',
+        logoX: -330,
+        menuRightX: 342,
+      },
     ]
     for (const c of cases) {
       const layout = titleLayout(c.viewW, c.viewH)
@@ -1886,9 +1932,7 @@ describe('layout: optionsLayout の言語行 (Issue #183)', () => {
     expect(landscape.rowHeight).toBe(60)
 
     const portrait = optionsLayout(420, 740)
-    expect(portrait.languageRowY).toBe(
-      portrait.soundRowY + portrait.rowHeight
-    )
+    expect(portrait.languageRowY).toBe(portrait.soundRowY + portrait.rowHeight)
     expect(portrait.languageRowY - portrait.soundRowY).toBe(62)
     expect(portrait.backRowY).toBe(-339)
     expect(portrait.rowHeight).toBe(62)
@@ -2152,9 +2196,7 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     const b = resultInfoLayout({ mode: 'portrait', scoreY: -100 }, 2)
     // 行 y とヘッダ y は両モード同一 (データ行位置の統一は不変)。
     expect(a.map(x => x.rowCenterYs)).toEqual(b.map(x => x.rowCenterYs))
-    expect(a.map(x => x.headerCenterY)).toEqual(
-      b.map(x => x.headerCenterY)
-    )
+    expect(a.map(x => x.headerCenterY)).toEqual(b.map(x => x.headerCenterY))
     // 中心は mode 由来: landscape は数字インククリアランス上限、portrait は
     // ビュー幅に収まる上限で決まる。
     expect(a.map(x => x.centerX)).toEqual([-172, 172])
@@ -2166,9 +2208,7 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
       RESULT_INFO_ROW_PITCH_PX * 1.5,
       RESULT_INFO_ROW_PITCH_PX * 2.5,
     ])
-    expect(
-      resultInfoLayout({ mode: 'portrait', scoreY: 0 }, 1)
-    ).toEqual(c)
+    expect(resultInfoLayout({ mode: 'portrait', scoreY: 0 }, 1)).toEqual(c)
   })
 })
 
@@ -2204,8 +2244,7 @@ describe('layout: resultInfoRowFitScale の行フィット (Issue #271)', () => 
     // 右端 (+26) との間隔がちょうど基準間隔になる。
     expect(referenceInkStartFromBlockLeft).toBeCloseTo(28.21333333333333, 10)
     expect(
-      referenceInkStartFromBlockLeft -
-        RESULT_INFO_LABEL_INK_RIGHT_END_OFFSET_PX
+      referenceInkStartFromBlockLeft - RESULT_INFO_LABEL_INK_RIGHT_END_OFFSET_PX
     ).toBeCloseTo(RESULT_INFO_LABEL_INK_GAP_AT_REFERENCE_PX, 10)
   })
 
@@ -2246,8 +2285,7 @@ describe('layout: resultInfoRowFitScale の行フィット (Issue #271)', () => 
     const inkStart = fittedInkStartFromBlockLeft(text)
     expect(inkStart).toBeGreaterThanOrEqual(referenceInkStartFromBlockLeft)
     // 言い換え: フィット後のラベル–数字インク間隔は基準間隔を下回らない。
-    const gapAfterFit =
-      inkStart - RESULT_INFO_LABEL_INK_RIGHT_END_OFFSET_PX
+    const gapAfterFit = inkStart - RESULT_INFO_LABEL_INK_RIGHT_END_OFFSET_PX
     expect(gapAfterFit).toBeGreaterThanOrEqual(
       RESULT_INFO_LABEL_INK_GAP_AT_REFERENCE_PX
     )
@@ -2306,9 +2344,9 @@ describe('layout: resultInfoRowFitScale の行フィット (Issue #271)', () => 
     expect(nixieRowTextWidthPx('999:59.999', H)).toBeCloseTo(336.96, 10)
     expect(scale999).toBeCloseTo(0.89060719, 6)
     expect(scale999).toBeLessThan(scale100)
-    expect(
-      nixieRowTextWidthPx('999:59.999', H) * scale999
-    ).toBeLessThanOrEqual(RESULT_INFO_BLOCK_WIDTH_PX)
+    expect(nixieRowTextWidthPx('999:59.999', H) * scale999).toBeLessThanOrEqual(
+      RESULT_INFO_BLOCK_WIDTH_PX
+    )
     expect(fittedInkStartFromBlockLeft('999:59.999')).toBeGreaterThanOrEqual(
       referenceInkStartFromBlockLeft
     )

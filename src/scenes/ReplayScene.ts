@@ -114,9 +114,7 @@ const BATTLE_PAUSE_FONT_SIZE_PX = 29
 
 /** 対戦リプレイの一時停止 / 再生行専用のスタイル対 (Issue #252)。 */
 const battlePauseBaseStyle = clickableTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
-const battlePauseHoverStyle = clickableHoverTextStyle(
-  BATTLE_PAUSE_FONT_SIZE_PX
-)
+const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
 
 export interface ReplaySceneOptions {
   /** 終了 (「タイトルへ」ボタン / Esc) の通知先。 */

@@ -111,7 +111,13 @@ describe('problemUrl (Issue #169)', () => {
   })
 
   it('P169-URL-04: 問題パラメータが無ければ null (通常起動) で、throw しない', () => {
-    for (const search of ['', '?', '?foo=bar', '?problem=0&seed=S', '?seed=S']) {
+    for (const search of [
+      '',
+      '?',
+      '?foo=bar',
+      '?problem=0&seed=S',
+      '?seed=S',
+    ]) {
       let result: ReturnType<typeof parseProblemFromSearch> | undefined
       expect(() => {
         result = parseProblemFromSearch(search)
@@ -286,9 +292,7 @@ describe('problemUrl (Issue #169)', () => {
       board: Array.from({ length: 10 }, () => '.....'),
       goal: { type: 'clearTargets' },
     }
-    expect(isShareableProblemSession(sessionFromProblem(boardOnly))).toBe(
-      false
-    )
+    expect(isShareableProblemSession(sessionFromProblem(boardOnly))).toBe(false)
 
     // seed + 盤面: リンクは盤面を黙って落として別の問題になるため不可。
     expect(

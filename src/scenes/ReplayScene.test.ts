@@ -394,7 +394,6 @@ describe('ReplayScene の終了ボタンスタイル (Issue #198、#199 で終�
   })
 })
 
-
 // ----------------------------------------------------------------------
 // 観点 C〜F: ReplayScene の構造・安定性・一時停止・キー注記なし (Issue #199)
 // ----------------------------------------------------------------------
@@ -777,10 +776,13 @@ describe('ReplayScene の対戦リプレイ (Issue #199, 観点 F)', () => {
     const p1c = stateWith(30)
     const p2c = stateWith(40)
     const scene = new ReplayScene({ onExit: vi.fn() })
-    scene.setReplay([p1a, p2a], [
-      [p1b, p2b],
-      [p1c, p2c],
-    ])
+    scene.setReplay(
+      [p1a, p2a],
+      [
+        [p1b, p2b],
+        [p1c, p2c],
+      ]
+    )
     const boards = replay199Internals(scene).boards
     expect(boards[0].getState()).toBe(p1a)
     expect(boards[1].getState()).toBe(p2a)
@@ -965,11 +967,7 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
     const ints = rInts(scene)
     const buttons = [ints.prevButton, ints.playPauseButton, ints.nextButton]
     expect(buttons.map(b => b.slotWidthPx)).toEqual([140, 240, 140])
-    expect(buttons.map(b => b.text.text)).toEqual([
-      '前へ',
-      '一時停止',
-      '次へ',
-    ])
+    expect(buttons.map(b => b.text.text)).toEqual(['前へ', '一時停止', '次へ'])
     const stack = replayControlsStack(VIEW_W, VIEW_H, 60, 3)
     for (const b of buttons) expect(b.container.x).toBe(stack.rightX)
     expect(stack.rightX).toBe(392)
@@ -998,11 +996,7 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
         b => b.slotWidthPx
       )
     ).toEqual([140, 240, 140])
-    for (const b of [
-      ints.prevButton,
-      ints.playPauseButton,
-      ints.nextButton,
-    ]) {
+    for (const b of [ints.prevButton, ints.playPauseButton, ints.nextButton]) {
       expect(b.container.x).toBe(392)
     }
     expect(
@@ -1050,12 +1044,9 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
     })
     // 縦タイル: 上の行の下端 = 下の行の上端。
     for (let i = 1; i < buttons.length; i++) {
-      expect(buttons[i - 1].container.y + 30).toBe(
-        buttons[i].container.y - 30
-      )
+      expect(buttons[i - 1].container.y + 30).toBe(buttons[i].container.y - 30)
     }
   })
-
 })
 
 // ----------------------------------------------------------------------
@@ -1155,10 +1146,7 @@ describe('ReplayScene の対戦リプレイ例外サイズ (Issue #252)', () => 
       } | null
     expect(shadow()?.blur).toBeCloseTo(29 * (14 / 128), 5)
     expect(shadow()?.alpha).toBe(0.6)
-    ints.playPauseButton.text.emit(
-      'pointerover',
-      {} as FederatedPointerEvent
-    )
+    ints.playPauseButton.text.emit('pointerover', {} as FederatedPointerEvent)
     expect(ints.playPauseButton.text.style.fontSize).toBe(29)
     expect(ints.playPauseButton.text.style).toBe(
       ints.playPauseButton.hoverStyle
@@ -1207,10 +1195,7 @@ describe('ReplayScene の対戦リプレイ例外サイズ (Issue #252)', () => 
     const scene = makeReplay(1)
     const ints = r252(scene)
     // 一時停止行にポインタを乗せる (50px の hover 対になる)。
-    ints.playPauseButton.text.emit(
-      'pointerover',
-      {} as FederatedPointerEvent
-    )
+    ints.playPauseButton.text.emit('pointerover', {} as FederatedPointerEvent)
     expect(ints.playPauseButton.text.style).toBe(
       ints.playPauseButton.hoverStyle
     )

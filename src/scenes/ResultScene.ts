@@ -65,10 +65,7 @@ import {
 } from '../assets/plates'
 import { getLanguage, type Language } from '../lib/language'
 import { t } from '../lib/i18n'
-import {
-  ResultInfoDisplay,
-  type ResultInfoEntry,
-} from './ResultInfoDisplay'
+import { ResultInfoDisplay, type ResultInfoEntry } from './ResultInfoDisplay'
 
 // 'cleared' は汎用のクリア結果 (GameStatus の 'cleared' と対)。
 // Issue #108 / #148: 'timeAttack' はタイムアタック (= お題ゲーム) の
@@ -246,9 +243,7 @@ const RESULT_ROW_HIT_WIDTH_PX = 520
 
 /** テキストフォールバック行の共有スタイル (Issue #228: メイン段と同サイズ)。 */
 const resultClickableStyle = clickableTextStyle(OPERABLE_FONT_SIZE_PX)
-const resultClickableHoverStyle = clickableHoverTextStyle(
-  OPERABLE_FONT_SIZE_PX
-)
+const resultClickableHoverStyle = clickableHoverTextStyle(OPERABLE_FONT_SIZE_PX)
 
 /** 画像行の通常時 tint (等倍 = 画像そのまま)。TitleScene と同じ。 */
 const ROW_TINT_NORMAL = 0xffffff

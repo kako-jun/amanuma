@@ -171,9 +171,10 @@ describe('お邪魔由来マークの codec (Issue #159)', () => {
 
   it('寸法の合わない garbageCells は棄却される', () => {
     const state = makeState(['...', '...', '34.'])
-    const raw = JSON.parse(
-      decodeURIComponent(serializeGameState(state))
-    ) as { v: number; state: Record<string, unknown> }
+    const raw = JSON.parse(decodeURIComponent(serializeGameState(state))) as {
+      v: number
+      state: Record<string, unknown>
+    }
     raw.state.garbageCells = [[true]]
     expect(
       deserializeGameState(encodeURIComponent(JSON.stringify(raw)))
@@ -182,9 +183,10 @@ describe('お邪魔由来マークの codec (Issue #159)', () => {
 
   it('非 boolean の garbageCells は棄却される', () => {
     const state = makeState(['...', '...', '34.'])
-    const raw = JSON.parse(
-      decodeURIComponent(serializeGameState(state))
-    ) as { v: number; state: Record<string, unknown> }
+    const raw = JSON.parse(decodeURIComponent(serializeGameState(state))) as {
+      v: number
+      state: Record<string, unknown>
+    }
     raw.state.garbageCells = [
       [false, false, false],
       [false, false, false],
@@ -214,10 +216,7 @@ describe('お邪魔由来マーク: 消去での除去と漏れ防止 (Issue #15
     // はみ出しお邪魔 3 + 盤面 (0,0) の 4 が自列の縦セグメントで 3 + 4 = 7。
     const state = makeState(['4..', '...', '...'])
     state.overflowCells = [{ value: 3, col: 0, row: -1, garbage: true }]
-    const positions = new Set([
-      overflowPositionKey(0, -1),
-      0 * state.cols + 0,
-    ])
+    const positions = new Set([overflowPositionKey(0, -1), 0 * state.cols + 0])
     expect(clearCells(state, positions)).toBe(2)
     expect(state.overflowCells ?? []).toEqual([])
     expect(state.board[0][0]).toBeNull()

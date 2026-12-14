@@ -325,10 +325,7 @@ describe('ResultInfoDisplay フィラメントコア右端の監査ピン (Issue
       // 全行で補正量が同一であること自体が監査の前提 (同じ高さ 48、
       // 末尾は通常幅の数字グリフ)。
       expect(compensation).toBeCloseTo(
-        nixieFilamentCoreRightCompensationPx(
-          '0',
-          RESULT_INFO_GLYPH_HEIGHT_PX
-        ),
+        nixieFilamentCoreRightCompensationPx('0', RESULT_INFO_GLYPH_HEIGHT_PX),
         10
       )
       // このピンが固定する監査結論は 2 点: (i) フォールバック数字は
@@ -386,13 +383,9 @@ describe('ResultInfoDisplay フィラメントコア右端の監査ピン (Issue
     expect(singleCores[2]).toBeCloseTo(singleCores[0], 10)
     expect(singleCores[0]).toBeCloseTo(
       RESULT_INFO_BLOCK_WIDTH_PX / 2 -
-        nixieFilamentCoreRightCompensationPx(
-          '0',
-          RESULT_INFO_GLYPH_HEIGHT_PX
-        ),
+        nixieFilamentCoreRightCompensationPx('0', RESULT_INFO_GLYPH_HEIGHT_PX),
       10
     )
     single.destroy()
   })
 })
-

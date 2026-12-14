@@ -24,7 +24,9 @@ import * as scoreDisplay from '../game/scoreDisplay'
 
 /** テンプレート中の `{name}` プレースホルダ名の集合 (ソート済み)。 */
 function placeholderNames(template: string): string[] {
-  return [...new Set([...template.matchAll(/\{(\w+)\}/g)].map(m => m[1]))].sort()
+  return [
+    ...new Set([...template.matchAll(/\{(\w+)\}/g)].map(m => m[1])),
+  ].sort()
 }
 
 describe('i18n 辞書 (Issue #203)', () => {
@@ -115,7 +117,11 @@ describe('i18n 辞書 (Issue #203)', () => {
 
   it('I18N-06b: パラメータ値に {…} や $& を含んでも、そのまま文字として差し込まれる (再帰置換しない)', () => {
     expect(
-      t('goalScoreWithinMoves', { maxMoves: 1, targetScore: '{maxMoves}' }, 'en')
+      t(
+        'goalScoreWithinMoves',
+        { maxMoves: 1, targetScore: '{maxMoves}' },
+        'en'
+      )
     ).toBe('GOAL: SCORE {maxMoves} WITHIN 1 MOVES')
     expect(t('resultMoves', { moves: '$&' }, 'ja')).toBe('$& 手')
   })
@@ -188,8 +194,16 @@ describe('i18n 辞書 (Issue #203)', () => {
     // 固定されている。
     const completed: Record<string, Record<'ja' | 'en', string>> = {
       setupMode: {
-        ja: t('setupMode', { value: t('modeTimeAttack', undefined, 'ja') }, 'ja'),
-        en: t('setupMode', { value: t('modeTimeAttack', undefined, 'en') }, 'en'),
+        ja: t(
+          'setupMode',
+          { value: t('modeTimeAttack', undefined, 'ja') },
+          'ja'
+        ),
+        en: t(
+          'setupMode',
+          { value: t('modeTimeAttack', undefined, 'en') },
+          'en'
+        ),
       },
       setupDifficulty: {
         ja: t(

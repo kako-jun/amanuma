@@ -513,8 +513,7 @@ export class OptionsScene extends Container {
     const dy = entry.isBack
       ? 17
       : Math.round(
-          34 *
-            ((entry.text.style.fontSize as number) / OPERABLE_FONT_SIZE_PX)
+          34 * ((entry.text.style.fontSize as number) / OPERABLE_FONT_SIZE_PX)
         )
     this.underline.clear()
     this.underline

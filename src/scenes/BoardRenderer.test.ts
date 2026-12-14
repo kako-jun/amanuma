@@ -29,7 +29,11 @@ import {
   type FallingBlock,
   type GameState,
 } from '../types/GameState'
-import { BLOCK_COLORS, CELL_SIZE, GARBAGE_BLOCK_COLOR } from '../constants/colors'
+import {
+  BLOCK_COLORS,
+  CELL_SIZE,
+  GARBAGE_BLOCK_COLOR,
+} from '../constants/colors'
 
 /**
  * エフェクトアートワークの差し込み (Issue #82 の BR / NG 系テスト用)。
@@ -96,8 +100,7 @@ vi.mock('./effects/glassBlock', async importOriginal => {
   const actual = await importOriginal<typeof import('./effects/glassBlock')>()
   return {
     ...actual,
-    getGlassBlockTexture: () =>
-      glassMock.enabled ? glassMock.texture : null,
+    getGlassBlockTexture: () => (glassMock.enabled ? glassMock.texture : null),
     getGarbageGlassBlockTexture: () =>
       glassMock.enabled ? glassMock.garbageTexture : null,
   }
@@ -3255,7 +3258,9 @@ function garbageInternals(r: BoardRenderer): GarbageRendererInternals {
 }
 
 /** 今フレームに使われ、かつ表示中の本体スプライト (描画順)。 */
-function visibleBlockSprites(r: BoardRenderer): { texture: unknown; y: number }[] {
+function visibleBlockSprites(
+  r: BoardRenderer
+): { texture: unknown; y: number }[] {
   const internals = garbageInternals(r)
   return internals.spritePool
     .slice(0, internals.spriteCursor)
@@ -3562,9 +3567,9 @@ describe('BoardRenderer の snap 表示 (Issue #199)', () => {
     stateA.board[9][0] = 3
     const renderer = new BoardRenderer(stateA, { snap: true }, clock.now)
     renderer.update()
-    expect(
-      snapInternals(renderer).visuals.get(9 * stateA.cols + 0)?.y
-    ).toBe(9 * CELL_SIZE)
+    expect(snapInternals(renderer).visuals.get(9 * stateA.cols + 0)?.y).toBe(
+      9 * CELL_SIZE
+    )
 
     const stateB = emptyState()
     stateB.board[5][3] = 4
@@ -3575,9 +3580,7 @@ describe('BoardRenderer の snap 表示 (Issue #199)', () => {
     expect(visualB!.x).toBe(3 * CELL_SIZE)
     expect(visualB!.y).toBe(5 * CELL_SIZE)
     // A のセルの visual は持ち越されない。
-    expect(
-      snapInternals(renderer).visuals.has(9 * stateB.cols + 0)
-    ).toBe(false)
+    expect(snapInternals(renderer).visuals.has(9 * stateB.cols + 0)).toBe(false)
     clock.advance(16)
     renderer.update()
     const after = snapInternals(renderer).visuals.get(5 * stateB.cols + 3)
