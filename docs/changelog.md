@@ -14,6 +14,8 @@
   - P1 の Next パネル横の空きは 52px → 84px になり、英語ラベル「ON DECK」(61.9px 幅) を置いた場合でも P2 盤面まで 22.1px のクリアランスが残る寸法になった (なお #73 の最終決定でラベル自体は撤去された)
 ## Unreleased
 
+- **Phaser 版を `reference/phaser/` にアーカイブした (#12)**
+  - PR #25 (Issue #11) が 2026-05-13 に Phaser を除去する直前の git の状態 (コミット `c3b980b^`) から、当時の `src/` 15 ファイルをバイト同一のまま元の内部構造で `reference/phaser/` へ復元した。参考用の保存であり、ビルド・型チェック・lint・テストの対象からは除外した (eslint の ignores に `reference` を追加)。現在のゲームは `src/` の PixiJS 版である
 - **着水音を合成音から実音サンプルへ差し替えた (#165、聴感は kako 確認待ち)**
   - 合成の「ぽちゃん」が水に聞こえない問題への対応。`block-splash` は `public/sounds/block-splash-{1,2,3}.mp3` から再生ごとにランダムに 1 本選び、`playbackRate` (`preservesPitch = false`) で ±4% のピッチ揺らぎを付けて鳴らす。読み込み・再生の失敗 (404・デコード失敗・autoplay 拒否) は従来の合成音にフォールバックして落ちない。`block-land` / `block-clear` の合成は変更なし
   - 素材は AudioGen 生成音 (モデルは CC-BY-NC 4.0 のため公開・収益化の扱いは、公開・収益化の前に kako が判断する)。ロスレスのマスターと出所・加工は `sounds-src/`
