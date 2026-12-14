@@ -1945,3 +1945,65 @@ describe('main.ts 静的ガード (Issue #223: フェーズ条件と人数伝播
     )
   })
 })
+
+describe('main.ts 静的ガード (Issue #45: ハイスコア記録ガード)', () => {
+  // 注記: main.ts の bootstrap() は import して実行できないため、
+  // 本ファイルの既存ガードと同じく記録条件の「配線の形」を静的に
+  // 固定するに留まる。実行時挙動としての担保は、記録モジュール
+  // 自体の単体テスト (src/persistence/highScore.test.ts) と、
+  // bestUpdated を受け取る ResultScene / 記録を読む TitleScene の
+  // シーンテストが担う (駆動できない経路の網羅は偽らない)。
+
+  it('HS45-MN-01 [S]: onGameOver の記録は state 非 null + 問題セッション無し + 盤面の問題目標無し + scoreAttack の 4 条件が全て揃ったときだけ recordHighScore(state.score) を呼ぶ', () => {
+    const body = codeOnly(
+      functionBody(mainCode, 'gameScene.onGameOver = (): void =>')
+    )
+    expect(body).toContain('const bestUpdated =')
+    expect(body).toContain('state !== null')
+    expect(body).toContain('currentProblemSession === null')
+    expect(body).toContain('gameScene.board.getProblemGoal() === null')
+    expect(body).toContain("gameModeOf(state) === 'scoreAttack'")
+    // ガードが偽なら記録せず false (マーカーも出ない)。
+    expect(body).toMatch(/\? recordHighScore\(state\.score\)\s*: false/)
+    // 判定結果は showResult へ bestUpdated として渡される。
+    expect(body).toContain('bestUpdated,')
+  })
+
+  it('HS45-MN-02 [S]: recordHighScore の呼び出しは main.ts の onGameOver の 1 箇所だけ (対戦・タイムアタック等の他経路からは呼ばれない)', () => {
+    expect(mainCode.match(/recordHighScore\(/g)).toHaveLength(1)
+    // 定義側 (highScore.ts) を除き、呼び出しを含むのは main.ts だけ。
+    const callers = Object.entries(sources)
+      .filter(([, source]) => codeOnly(source).includes('recordHighScore('))
+      .map(([path]) => path)
+      .sort()
+    expect(callers).toEqual(['./main.ts', './persistence/highScore.ts'])
+    // 読み取り側も TitleScene だけ (定義側を除く)。
+    const readers = Object.entries(sources)
+      .filter(([, source]) => codeOnly(source).includes('getHighScore('))
+      .map(([path]) => path)
+      .sort()
+    expect(readers).toEqual([
+      './persistence/highScore.ts',
+      './scenes/TitleScene.ts',
+    ])
+  })
+
+  it('HS45-MN-03 [S]: onTimeAttackComplete は記録も bestUpdated も扱わない (タイムアタック完了は記録対象外)', () => {
+    const body = codeOnly(
+      functionBody(mainCode, 'gameScene.onTimeAttackComplete = (): void =>')
+    )
+    expect(body).not.toContain('recordHighScore')
+    expect(body).not.toContain('bestUpdated')
+  })
+
+  it('HS45-MN-04 [S]: showResult は bestUpdated を任意引数で受けて ResultScene へそのまま転送し、出現は記録経路の 5 回だけ', () => {
+    expect(mainCode).toContain('bestUpdated?: boolean')
+    expect(mainCode).toContain('bestUpdated: opts.bestUpdated')
+    // 出現は (1) onGameOver の判定 (2) showResult 呼び出しの引数
+    // (3) showResult の引数型 (4) ResultScene への転送
+    // (`bestUpdated: opts.bestUpdated` で 2 回) の計 5 回のみ。
+    // 対戦結果など他の showResult 呼び出しが bestUpdated を
+    // 捏造していないことの固定を兼ねる。
+    expect(mainCode.match(/bestUpdated/g)).toHaveLength(5)
+  })
+})

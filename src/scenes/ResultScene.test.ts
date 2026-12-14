@@ -15,6 +15,7 @@ import {
   OPERABLE_FONT_SIZE_PX,
 } from './clickableStyle'
 import {
+  BEST_UPDATED_GAP_PX,
   KIFU_ROW_ALPHA,
   RESULT_DISABLED_TEXT_ALPHA,
   RESULT_INPUT_GRACE_MS,
@@ -26,7 +27,12 @@ import {
   type ResultSceneOptions,
 } from './ResultScene'
 import { KeyboardManager } from '../input/KeyboardManager'
-import { backNavPosition } from './layout'
+import {
+  backNavPosition,
+  resultLayout,
+  RESULT_INFO_GLYPH_HEIGHT_PX,
+  RESULT_INFO_ROW_PITCH_PX,
+} from './layout'
 import type { SoundManager } from '../audio/SoundManager'
 import { UI_TEXT_PRIMARY } from '../constants/colors'
 import { setLanguage } from '../lib/language'
@@ -2690,5 +2696,96 @@ describe('ResultScene のリプレイ行幅キャップ純粋関数 (Issue #280)
     expect(
       resultRowImageScale('replay', 'en', 'landscape', 2000, 195, 88, 800)
     ).toBeCloseTo(88 / 195, 12)
+  })
+})
+
+describe('ResultScene の BEST UPDATED! マーカー (Issue #45)', () => {
+  const scenes: ResultScene[] = []
+
+  // マーカー有りの構築には Canvas 2D の最小スタブが要る:
+  // ResultScene.applyLayout はマーカー Text の height を読んで配置する
+  // ため、Canvas 計測ができない環境 (jsdom は getContext が null を
+  // 返し、CanvasRenderingContext2D 自体も無い) では構築が例外で落ちる。
+  // TitleScene の BEST ラベル幅計測が try/catch で守られているのと
+  // 対照的に、こちらは無防備である (実装側の観点として報告済み)。
+  // ここでは計測だけが成立する最小限の 2D コンテキストを差し、
+  // 配置の検証そのものに集中する。
+  beforeEach(() => {
+    ;(globalThis as Record<string, unknown>).CanvasRenderingContext2D = class {}
+    const ctx = {
+      font: '',
+      measureText: (t: string) => ({
+        width: t.length * 8,
+        actualBoundingBoxAscent: 10,
+        actualBoundingBoxDescent: 2,
+        actualBoundingBoxLeft: 0,
+        actualBoundingBoxRight: t.length * 8,
+        fontBoundingBoxAscent: 11,
+        fontBoundingBoxDescent: 3,
+      }),
+    }
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      (() => ctx) as unknown as typeof HTMLCanvasElement.prototype.getContext
+    )
+  })
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    vi.restoreAllMocks()
+    delete (globalThis as Record<string, unknown>).CanvasRenderingContext2D
+  })
+
+  function build(bestUpdated?: boolean): ResultScene {
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 5000,
+      onRestart: () => undefined,
+      onTitle: () => undefined,
+      ...(bestUpdated === undefined ? {} : { bestUpdated }),
+    })
+    scenes.push(s)
+    return s
+  }
+
+  it('R45-01: bestUpdated: true のときだけマーカーが生成され、文言は BEST UPDATED!', () => {
+    const s = build(true)
+    const marker = s.bestUpdatedMarker
+    expect(marker).not.toBeNull()
+    expect(marker!.text).toBe('BEST UPDATED!')
+    expect(s.children).toContain(marker)
+  })
+
+  it('R45-02: 既定 (bestUpdated 省略) と明示 false ではマーカーは無い', () => {
+    expect(build().bestUpdatedMarker).toBeNull()
+    expect(build(false).bestUpdatedMarker).toBeNull()
+  })
+
+  it('R45-03: マーカーは中央軸 (x = 0) で、情報ブロック最下行の下端の BEST_UPDATED_GAP_PX 下に置かれる', () => {
+    const s = build(true)
+    const marker = s.bestUpdatedMarker!
+    const layout = resultLayout('landscape')
+    expect(marker.x).toBe(0)
+    expect(marker.y).toBe(
+      layout.scoreY +
+        RESULT_INFO_ROW_PITCH_PX * 2.5 +
+        RESULT_INFO_GLYPH_HEIGHT_PX / 2 +
+        BEST_UPDATED_GAP_PX +
+        marker.height / 2
+    )
+  })
+
+  it('R45-04: マーカー有無で情報ブロックの行位置は一切変わらない (統一レイアウト不変のピン)', () => {
+    const withMarker = build(true)
+    const withoutMarker = build(false)
+    const positions = (s: ResultScene): [number, number][] =>
+      s.info.children.map(c => [c.x, c.y])
+    expect(positions(withMarker)).toEqual(positions(withoutMarker))
+    expect(withMarker.info.children.length).toBe(
+      withoutMarker.info.children.length
+    )
+    // シーン直下の差分はマーカー 1 件だけ。
+    expect(withMarker.children.length).toBe(withoutMarker.children.length + 1)
   })
 })
