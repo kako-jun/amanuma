@@ -4,10 +4,16 @@
   box-sizing: border-box;
 }
 
+/* Issue #51: シェルの高さは 100% をフォールバックに残しつつ 100dvh を
+   本命にする。iOS Safari では % 高さがツールバー非表示時 (大きい側) の
+   ビューポートに対して解決されるため、flex 中央寄せのキャンバスが
+   読み込み時に下部バーの下へ潜り込み得た。dvh は動的に見えている
+   高さへ追従する。dvh 非対応エンジンでは 100% が効く。 */
 html,
 body {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   margin: 0;
   overflow: hidden;
   background: #0f0f1a;
@@ -24,9 +30,11 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Issue #51: 高さは html, body と同じ 100% + 100dvh (上記コメント参照)。 */
 #root {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
