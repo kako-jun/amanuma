@@ -165,7 +165,7 @@ describe('clickableStyle: 操作要素サイズの横断ガード (Issue #228)',
     )
   )
 
-  it('N228-CS-02 [S]: 全シーンの factory 呼び出しの引数は OPERABLE_FONT_SIZE_PX (または OPERABLE_FONT_SIZE_PX を指す別名定数) か、もどる例外の 20 か、Issue #252 のスコープ例外定数だけである', () => {
+  it('N228-CS-02 [S]: 全シーンの factory 呼び出しの引数は OPERABLE_FONT_SIZE_PX (または OPERABLE_FONT_SIZE_PX を指す別名定数) か、もどる例外の 20 か、Issue #252 のスコープ例外定数か、Issue #44 の ChainPopup 例外定数だけである', () => {
     // スキャンが空転していないこと。
     expect(Object.keys(sources).length).toBeGreaterThan(10)
     // Issue #252 のスコープ例外 (実測で邪魔になる面だけを必要最小限に
