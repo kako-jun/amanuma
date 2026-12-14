@@ -35,6 +35,8 @@ import type {
 } from '../types/GameState'
 import { CELL_SIZE } from '../constants/colors'
 import { BoardRenderer } from './BoardRenderer'
+import { ChainPopup, CHAIN_POPUP_CENTER_Y_RATIO } from './ChainPopup'
+import { CHAIN_POPUP_MIN_LEVEL } from '../game/chainPopup'
 import { NextPanel } from './NextPanel'
 import { BeakerFrame } from './effects/BeakerFrame'
 import { BeakerPlate } from './effects/BeakerPlate'
@@ -222,6 +224,13 @@ export class PlayerBoard extends Container {
   private condensation: CondensationSystem | null = null
   /** Next 表示 (Issue #68)。盤面右側に次の 2 つをラベルなしで出す (Issue #73)。 */
   private nextPanel: NextPanel | null = null
+  /**
+   * 連鎖ポップアップ (Issue #44)。2 連鎖以上で自盤面中央に出る
+   * 一過性のニキシー提示。最前面に置くため initWithState で
+   * 最後に addChild する。リプレイ (snapRenderer) では生成しない
+   * (リプレイは読み取り専用表示で、進行は手数インジケータが担う)。
+   */
+  private chainPopup: ChainPopup | null = null
   /**
    * Next キュー進行シグナルを既に伝えた落下ブロック (Issue #103 レビュー
    * must-1)。
@@ -668,6 +677,10 @@ export class PlayerBoard extends Container {
       this.condensation.destroy({ children: true })
       this.condensation = null
     }
+    if (this.chainPopup) {
+      this.chainPopup.destroy({ children: true })
+      this.chainPopup = null
+    }
 
     const boardWidthPx = state.cols * CELL_SIZE
     const boardHeightPx = state.rows * CELL_SIZE
@@ -789,6 +802,21 @@ export class PlayerBoard extends Container {
     this.addChild(nextPanel)
     this.nextPanel = nextPanel
 
+    // 連鎖ポップアップ (Issue #44): 最前面に出すため最後に
+    // addChild する。位置は盤面幅の中央 × 高さ 0.40
+    // (CHAIN_POPUP_CENTER_Y_RATIO、盤面幾何は renderer と同じ
+    // state.cols / rows × CELL_SIZE から導出)。再初期化のたびに
+    // 作り直すため、リスタート直後に旧ポップアップの尾
+    // (≈900ms) が残ることはない。リプレイ (snapRenderer) では
+    // 生成しない。
+    if (!this.snapRenderer) {
+      const chainPopup = new ChainPopup(undefined, boardWidthPx)
+      chainPopup.x = boardWidthPx / 2
+      chainPopup.y = boardHeightPx * CHAIN_POPUP_CENTER_Y_RATIO
+      this.addChild(chainPopup)
+      this.chainPopup = chainPopup
+    }
+
     // 着水検知 (Issue #68) の前回行を初期化する。復元された落下中ブロックが
     // 既に水中にある場合、ここを起点にすることで着水スプラッシュは出ない。
     // 着水ラッチ (enteredWaterBlock) も前盤面のピースを持ち越さないよう
@@ -835,6 +863,8 @@ export class PlayerBoard extends Container {
     this.isChaining = false
     this.pendingSettleCells = null
     this.enteredWaterBlock = null
+    // 局面差し替えで旧局面のポップアップを持ち越さない (Issue #44)。
+    this.chainPopup?.clear()
     // Next の飛行シグナルは新しい fallingBlock の出現で判定されるため、
     // 差し替え先のブロックをシグナル済みとして記録し、次フレームの
     // update で進行と誤認されないようにする。
@@ -1063,6 +1093,9 @@ export class PlayerBoard extends Container {
     // settle 中も残分が表示から消えないよう合算で同期する。
     this.syncPendingGarbage()
     this.plate?.update(ticker.deltaMS)
+    // 連鎖ポップアップ (Issue #44) は盤面の進行状態によらず
+    // 毎フレーム進める (フェードの尾を終端・ポーズでも完走させる)。
+    this.chainPopup?.update(ticker.deltaMS)
     this.condensation?.update(ticker.deltaMS)
     if (this.state) {
       // Next 表示の同期 (Issue #103)。キュー進行は値から推測せず、
@@ -1478,6 +1511,12 @@ export class PlayerBoard extends Container {
         //   - 2 連鎖目以降は chain-up を重ねる (盛り上げ用)。
         this.soundManager?.playSfx('block-clear')
         if (chainLevel >= 2) this.soundManager?.playSfx('chain-up')
+        // 連鎖ポップアップ (Issue #44): chain-up 音と同じ条件
+        // (2 連鎖以上) で自盤面中央へ出す。再トリガーは段の
+        // 差し替え + 時間軸リスタート (再パルス) になる。
+        if (chainLevel >= CHAIN_POPUP_MIN_LEVEL) {
+          this.chainPopup?.show(chainLevel)
+        }
       },
     }).then(() => undefined)
   }
@@ -2352,5 +2391,6 @@ export class PlayerBoard extends Container {
     this.plate = null
     this.condensation = null
     this.nextPanel = null
+    this.chainPopup = null
   }
 }
