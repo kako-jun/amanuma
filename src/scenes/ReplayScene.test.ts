@@ -4,6 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createInitialGameState, type GameState } from '../types/GameState'
 import { REPLAY_STEP_INTERVAL_MS, ReplayScene } from './ReplayScene'
+import { NixieScoreDisplay } from './NixieScoreDisplay'
+import { countSevens } from '../game/board'
 import { setLanguage } from '../lib/language'
 
 function stateWith(score: number): GameState {
@@ -1231,9 +1233,6 @@ describe('ReplayScene の対戦リプレイ例外サイズ (Issue #252)', () => 
 // getTargetsString() と、既存 ReplayScene テストと同じ private
 // 表示器への internals アクセス。
 // ----------------------------------------------------------------------
-
-import { NixieScoreDisplay } from './NixieScoreDisplay'
-import { countSevens } from '../game/board'
 
 interface Replay298Internals {
   singleDisplay: NixieScoreDisplay | null
