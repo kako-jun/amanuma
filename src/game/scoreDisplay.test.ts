@@ -42,13 +42,19 @@ import {
   NIXIE_DOT_INK_START_RATIO,
   NIXIE_DOT_GLYPH_WIDTH_RATIO,
   NIXIE_SLASH_GLYPH_WIDTH_RATIO,
+  CHAIN_DIGIT_COUNT,
+  REMAINING_TARGETS_DIGIT_COUNT,
   deltaAfterGain,
   deltaAlphaAt,
+  formatChainDigits,
   formatDeltaDigits,
   formatElapsedMs,
   formatMovesDigits,
+  formatRemainingTargetsDigits,
   formatScoreDigits,
+  hasRemainingTargets,
   isDeltaVisible,
+  shouldShowChain,
   nixieDigitStrengthMatrix,
   nixieFilamentCoreCentreAlignmentShiftPx,
   nixieFilamentCoreRightCompensationPx,
@@ -320,13 +326,13 @@ describe('nixieUnitLayout (Issue #109)', () => {
     expect(layout.width).toBeCloseTo(bottomRowWidth + 16, 10)
     expect(layout.scoreRow).not.toBeNull()
     // 台座は無い (Issue #241): レイアウトに台座の矩形は無く、
-    // ユニット下端 = 小表示行の下端。
+    // ユニット下端 = 最下行の下端 (Issue #42 で補助行が最下行)。
     expect(layout).not.toHaveProperty('base')
     expect(layout.height).toBeCloseTo(
-      layout.smallRow.y + layout.smallRow.height,
+      layout.auxRow!.y + layout.auxRow!.height,
       10
     )
-    expect(layout.height).toBeCloseTo(71, 10)
+    expect(layout.height).toBeCloseTo(94, 10)
   })
 
   it('NX-18: score モードは full より幅が狭くならない (スコア行が同じ)', () => {
@@ -432,18 +438,18 @@ describe('formatMovesDigits (Issue #176)', () => {
 })
 
 describe('nixieUnitLayout の手数行と絶対寸法 (Issue #176)', () => {
-  it('M176-NX-06: ユニットの外形寸法のゴールデン (幅は従来通り、高さは Issue #241 で小表示行の下端まで)', () => {
+  it('M176-NX-06: ユニットの外形寸法のゴールデン (幅は従来通り、高さは Issue #241 で最下行の下端まで、Issue #42 で補助行が最下行)', () => {
     // 幅は 2026-12-12 に実測した絶対値のまま (手数は既存の空きへ
-    // 置くため変わらない)。高さは Issue #241 の台座撤去で
-    // 小表示行の下端までになった: full / score は 71·scale、
-    // time は 26·scale。
+    // 置くため変わらない)。高さは Issue #241 の台座撤去で最下行の
+    // 下端までになり、Issue #42 の補助行で full / score は
+    // 94·scale、time は 26·scale (補助行なし)。
     const golden: [number, 'full' | 'score' | 'time', number, number][] = [
-      [1, 'full', 242.02666666666664, 71],
-      [1, 'score', 192, 71],
+      [1, 'full', 242.02666666666664, 94],
+      [1, 'score', 192, 94],
       [1, 'time', 129.22666666666666, 26],
-      [0.62, 'score', 119.03999999999999, 44.02],
+      [0.62, 'score', 119.03999999999999, 58.28],
       [0.8, 'time', 103.38133333333333, 20.8],
-      [0.5, 'full', 121.01333333333332, 35.5],
+      [0.5, 'full', 121.01333333333332, 47],
     ]
     for (const [scale, mode, width, height] of golden) {
       const layout = nixieUnitLayout(scale, mode)
@@ -548,16 +554,17 @@ describe('質感パラメータと純粋関数 (Issue #177)', () => {
     }
   })
 
-  it('NX-29: ユニット高さは全モード・全 scale で小表示行の下端ちょうど (full / score は 71·scale、time は 26·scale、Issue #241)', () => {
+  it('NX-29: ユニット高さは全モード・全 scale で最下行の下端ちょうど (full / score は 94·scale、time は 26·scale、Issue #241 / #42)', () => {
     for (const scale of [0.5, 0.62, 0.8, 1]) {
       for (const mode of ['full', 'score', 'time'] as const) {
         const layout = nixieUnitLayout(scale, mode)
+        const bottom =
+          layout.auxRow !== null
+            ? layout.auxRow.y + layout.auxRow.height
+            : layout.smallRow.y + layout.smallRow.height
+        expect(layout.height).toBeCloseTo(bottom, 10)
         expect(layout.height).toBeCloseTo(
-          layout.smallRow.y + layout.smallRow.height,
-          10
-        )
-        expect(layout.height).toBeCloseTo(
-          (mode === 'time' ? 26 : 71) * scale,
+          (mode === 'time' ? 26 : 94) * scale,
           10
         )
       }
@@ -795,5 +802,64 @@ describe('nixieRowTextWidthPx とインク開始インクセット (Issue #271)'
     expect(nixieRowLeadingInkInsetPx('99:59.999', 48)).toBeCloseTo(28 / 3, 10)
     expect(nixieRowLeadingInkInsetPx('999999', 48)).toBeCloseTo(28 / 3, 10)
     expect(nixieRowLeadingInkInsetPx('', 48)).toBe(0)
+  })
+})
+
+describe('補助行の純粋ロジック (Issue #42)', () => {
+  it('N42-01: 連鎖は段数 1 以上でのみ表示し、2 桁 0 埋め、超過は伸ばす', () => {
+    expect(CHAIN_DIGIT_COUNT).toBe(2)
+    expect(shouldShowChain(0)).toBe(false)
+    expect(shouldShowChain(-1)).toBe(false)
+    expect(shouldShowChain(Number.NaN)).toBe(false)
+    expect(shouldShowChain(1)).toBe(true)
+    expect(formatChainDigits(0)).toBeNull()
+    expect(formatChainDigits(1)).toBe('01')
+    expect(formatChainDigits(9)).toBe('09')
+    expect(formatChainDigits(12)).toBe('12')
+    expect(formatChainDigits(123)).toBe('123')
+    expect(formatChainDigits(2.9)).toBe('02')
+  })
+
+  it('N42-02: 残ターゲットは 2 桁 0 埋め (0 も出す)、超過は伸ばす、異常値は 0', () => {
+    expect(REMAINING_TARGETS_DIGIT_COUNT).toBe(2)
+    expect(formatRemainingTargetsDigits(0)).toBe('00')
+    expect(formatRemainingTargetsDigits(3)).toBe('03')
+    expect(formatRemainingTargetsDigits(50)).toBe('50')
+    expect(formatRemainingTargetsDigits(100)).toBe('100')
+    expect(formatRemainingTargetsDigits(-2)).toBe('00')
+    expect(formatRemainingTargetsDigits(Number.NaN)).toBe('00')
+  })
+
+  it('N42-03: ターゲット有無は問題目標が優先し、無ければタイムアタックのみ', () => {
+    // 問題目標なし: タイムアタックのみ。
+    expect(hasRemainingTargets(true, null)).toBe(true)
+    expect(hasRemainingTargets(false, null)).toBe(false)
+    // clearTargets 問題: モードによらずターゲットあり。
+    expect(hasRemainingTargets(true, 'clearTargets')).toBe(true)
+    expect(hasRemainingTargets(false, 'clearTargets')).toBe(true)
+    // それ以外の問題: タイムアタックでもターゲットなし (PlayerBoard
+    // の決着分岐と一致)。
+    expect(hasRemainingTargets(true, 'make777')).toBe(false)
+    expect(hasRemainingTargets(true, 'scoreWithinMoves')).toBe(false)
+    expect(hasRemainingTargets(false, 'make777')).toBe(false)
+  })
+
+  it('N42-04: 補助行レイアウト (time は無し、full/score は小表示行の下、幅は不変)', () => {
+    expect(nixieUnitLayout(1, 'time').auxRow).toBeNull()
+    expect(nixieUnitLayout(1, 'time').auxChainDigitsX).toBeNull()
+    for (const mode of ['full', 'score'] as const) {
+      const layout = nixieUnitLayout(1, mode)
+      expect(layout.auxRow).not.toBeNull()
+      expect(layout.auxRow!.height).toBe(18)
+      expect(layout.auxRow!.y).toBe(
+        layout.smallRow.y + layout.smallRow.height + 5
+      )
+      expect(layout.height).toBe(layout.auxRow!.y + layout.auxRow!.height)
+      // 連鎖数字の左端はパディング + ラベルスロット (38) + 間隔 (5)。
+      expect(layout.auxChainDigitsX).toBe(layout.padX + 38 + 5)
+    }
+    // 幅は Issue #42 以前と同一 (補助行は内容幅の内側に収まる)。
+    expect(nixieUnitLayout(1, 'full').width).toBeCloseTo(242.02666666666664, 10)
+    expect(nixieUnitLayout(0.62, 'score').height).toBeCloseTo(58.28, 10)
   })
 })
