@@ -12,6 +12,14 @@
  *   P1 は粘り続けることができ、届いたお邪魔は P1 の保留に留まる。
  * - VS-V03: 対戦でもハードドロップはディレイを経由せず即固定し、
  *   従来と同じ連鎖シーケンスで送信まで進む。
+ *
+ * Issue #287 での現行仕様への追随: 局面は 777 の消去を使うが、
+ * `createInitialGameState` の既定モードは Issue #148 で timeAttack に
+ * 変わり、そちらでは全 7 消去でランが 'cleared' 終了して次スポーンも
+ * 送信後の進行も起きない (送信量も Issue #166 で「1 手の合計スコアの
+ * ラダー」になった)。本ファイルの対象はロックディレイの窓の規則なので、
+ * 各テストはスコアアタック (エンドレス) を明示して従来の観測を維持する
+ * (BattleScene.garbage166.test.ts の GB166-VS01 等と同型)。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Ticker } from 'pixi.js'
@@ -64,6 +72,9 @@ describe('BattleScene のロックディレイ (Issue #141)', () => {
     scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = oneStepChainState()
     const p2State = freshState()
+    // Issue #148: 777 全消去でクリア終了しないようスコアアタックを明示。
+    p1State.mode = 'scoreAttack'
+    p2State.mode = 'scoreAttack'
     scene.initWithStates(p1State, p2State)
     scene.p1.garbageReceived(1) // P1 宛のお邪魔を先に保留させておく (1 個なら値によらず単独では消えない)。
     expect(scene.p1.getPendingGarbageIn()).toHaveLength(1)
@@ -91,7 +102,7 @@ describe('BattleScene のロックディレイ (Issue #141)', () => {
         scene!.p2.getPendingGarbageIn().length === 1 &&
         p1State.fallingBlock !== null
     )
-    expect(scene.p2.getPendingGarbageIn()).toHaveLength(1) // floor(3/3) = 1。
+    expect(scene.p2.getPendingGarbageIn()).toHaveLength(1) // Issue #166 ラダー: 777 の 1 手 600 点 → 1 個。
     expect(scene.p1.getPendingGarbageIn()).toHaveLength(0) // settle 済み。
     // P1 盤面: 固定した 1 個 + settle したお邪魔 1 個 (7 の列は消去済み)。
     expect(p1State.board[9][4]).toBe(1)
@@ -104,6 +115,9 @@ describe('BattleScene のロックディレイ (Issue #141)', () => {
     const p1State = freshState()
     p1State.fallingBlock = { value: 1, col: 2, row: 8.99, velocity: 5 }
     const p2State = oneStepChainState()
+    // Issue #148: 777 全消去でクリア終了しないようスコアアタックを明示。
+    p1State.mode = 'scoreAttack'
+    p2State.mode = 'scoreAttack'
     scene.initWithStates(p1State, p2State)
     const p1Piece = p1State.fallingBlock
 
@@ -146,6 +160,9 @@ describe('BattleScene のロックディレイ (Issue #141)', () => {
     scene = new BattleScene({}, null, { chainStepDelayMs: 0 })
     const p1State = oneStepChainState()
     const p2State = freshState()
+    // Issue #148: 777 全消去でクリア終了しないようスコアアタックを明示。
+    p1State.mode = 'scoreAttack'
+    p2State.mode = 'scoreAttack'
     scene.initWithStates(p1State, p2State)
 
     scene.p1.tryHardDrop() // update を挟まず即固定される。

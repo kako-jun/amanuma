@@ -534,15 +534,19 @@ describe('main.ts 静的ガード (Issue #146)', () => {
   })
 
   it('T146-D3: 対戦の終了コールバック 4 つ全てが showResult( を呼ぶ', () => {
+    // Issue #287: marker の引数括弧は prettier 整形後の形
+    // (`(outcome) =>` → `outcome =>`) に追随させた。本ファイル内の
+    // 他の `(outcome) =>` marker (P169-MN-12 / P200-MN-01 / M176-S01 /
+    // M176-S02) も同じ理由で一括して替えてある。
     // 本体切り出しではなく marker 直後の区間に showResult( が
     // 現れることを固定する (本体の形に依存しない切り出し)。
     // 区間は 500 文字: Issue #200 の captured-outcome 前置き
     // (problemOutcome の捕捉行 + 説明コメント) 分を織り込む。
     for (const cb of [
-      'onP1Win: (outcome) =>',
-      'onP2Win: (outcome) =>',
-      'onP1TimeAttackWin: (outcome) =>',
-      'onP2TimeAttackWin: (outcome) =>',
+      'onP1Win: outcome =>',
+      'onP2Win: outcome =>',
+      'onP1TimeAttackWin: outcome =>',
+      'onP2TimeAttackWin: outcome =>',
     ]) {
       const i = mainSource.indexOf(cb)
       expect(i, cb).toBeGreaterThanOrEqual(0)
@@ -1051,7 +1055,7 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     // 流し、そちらは onP*Win より onP*TimeAttackWin を優先する。よって
     // 問題の情報ブロック配線は TimeAttackWin 側にも無ければ結果に出ない
     // (失敗経路の onP*Win 側だけでは不十分)。
-    const p1 = functionBody(mainSource, 'onP1TimeAttackWin: (outcome) =>')
+    const p1 = functionBody(mainSource, 'onP1TimeAttackWin: outcome =>')
     expect(p1).toContain("battleScene.finishKifu(0, 'timeAttack')")
     expect(p1).toContain('outcome ?? lastProblemOutcome')
     // Issue #228: detailText ではなく battleResultInfo 経由で両者の
@@ -1061,7 +1065,7 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     expect(p1).toContain("kind: 'win'")
     expect(p1).not.toContain('detailText')
 
-    const p2 = functionBody(mainSource, 'onP2TimeAttackWin: (outcome) =>')
+    const p2 = functionBody(mainSource, 'onP2TimeAttackWin: outcome =>')
     expect(p2).toContain("battleScene.finishKifu(1, 'timeAttack')")
     expect(p2).toContain('outcome ?? lastProblemOutcome')
     expect(p2).toContain('info: battleResultInfo(problemOutcome, 1)')
@@ -1073,11 +1077,11 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     // P169-MN-12 が TimeAttackWin 側で固定した captured-outcome の形
     // (Issue #200 レビュー M1) が、通常の Win ハンドラ側にも同じく
     // あることを固定する (ラウンド2 レビュー NIT-1)。
-    const p1 = functionBody(mainSource, 'onP1Win: (outcome) =>')
+    const p1 = functionBody(mainSource, 'onP1Win: outcome =>')
     expect(p1).toContain('outcome ?? lastProblemOutcome')
     expect(p1).toContain('info: battleResultInfo(problemOutcome, 0)')
 
-    const p2 = functionBody(mainSource, 'onP2Win: (outcome) =>')
+    const p2 = functionBody(mainSource, 'onP2Win: outcome =>')
     expect(p2).toContain('outcome ?? lastProblemOutcome')
     expect(p2).toContain('info: battleResultInfo(problemOutcome, 1)')
 
@@ -1319,10 +1323,10 @@ describe('main.ts の手数リザルト配線 (Issue #176)', () => {
   it('M176-S01: 対戦の勝敗 (onP1Win / onP2Win) は両者の手数を情報ブロック (battleResultInfo) で渡す', () => {
     const p1Win = section(
       mainSource,
-      'onP1Win: (outcome) => {',
-      'onP2Win: (outcome) => {'
+      'onP1Win: outcome => {',
+      'onP2Win: outcome => {'
     )
-    const p2Win = section(mainSource, 'onP2Win: (outcome) => {', 'onKifuRecord')
+    const p2Win = section(mainSource, 'onP2Win: outcome => {', 'onKifuRecord')
     // Issue #228: 両者の手数の併記はスラッシュ複合行 (detailText) では
     // なく、プレイヤーごとの情報ブロックとして渡す。
     expect(p1Win).toContain('showResult({')
@@ -1355,11 +1359,11 @@ describe('main.ts の手数リザルト配線 (Issue #176)', () => {
     // (勝者だけの手数という形は Issue #228 で廃止)。
     const p1Win = section(
       mainSource,
-      'onP1Win: (outcome) => {',
-      'onP2Win: (outcome) => {'
+      'onP1Win: outcome => {',
+      'onP2Win: outcome => {'
     )
     expect(p1Win).toContain('info: battleResultInfo(problemOutcome, 0)')
-    const p2Win = section(mainSource, 'onP2Win: (outcome) => {', 'onKifuRecord')
+    const p2Win = section(mainSource, 'onP2Win: outcome => {', 'onKifuRecord')
     expect(p2Win).toContain('info: battleResultInfo(problemOutcome, 1)')
 
     // シングル: onGameOver と onTimeAttackComplete が情報ブロックの
@@ -1473,11 +1477,20 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
     // 本ファイル冒頭の流儀どおり禁止するのは文字列リテラルとしての使用。
     expect(titleSceneSource).not.toContain("'exit'")
     expect(titleSceneSource).not.toContain("'終了'")
-    // TitleAction の型行は 5 値ちょうど (problem は Issue #187)。
-    const actionLine = titleSceneSource
-      .split('\n')
-      .find(l => l.includes('export type TitleAction'))
-    expect(actionLine?.trim()).toBe(
+    // TitleAction の型宣言は 5 値ちょうど (problem は Issue #187)。
+    // Issue #287: prettier が宣言を複数行へ折り返すため、宣言全体
+    // (次の空行まで) を切り出し空白を 1 行形へ正規化してから比べる。
+    const typeDecl = (source: string, marker: string): string => {
+      const start = source.indexOf(marker)
+      expect(start, marker).toBeGreaterThanOrEqual(0)
+      const end = source.indexOf('\n\n', start)
+      return source
+        .slice(start, end)
+        .replace(/\s+/g, ' ')
+        .replace('= | ', '= ')
+        .trim()
+    }
+    expect(typeDecl(titleSceneSource, 'export type TitleAction')).toBe(
       "export type TitleAction = 'single' | 'battle' | 'problem' | 'options' | 'continue'"
     )
     // main の振り分けにも exit 分岐は無い。
@@ -1487,10 +1500,7 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
     )
     expect(body).not.toContain("case 'exit'")
     // plates の TitleMenuKind にも exit は無く、URL 表は言語ごとに 5 種ちょうど。
-    const kindLine = platesSource
-      .split('\n')
-      .find(l => l.includes('export type TitleMenuKind'))
-    expect(kindLine?.trim()).toBe(
+    expect(typeDecl(platesSource, 'export type TitleMenuKind')).toBe(
       "export type TitleMenuKind = 'continue' | 'single' | 'battle' | 'problem' | 'options'"
     )
     const urlsBody = functionBody(platesSource, 'const TITLE_MENU_URLS')
