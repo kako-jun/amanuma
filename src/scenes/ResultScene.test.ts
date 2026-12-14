@@ -2703,13 +2703,13 @@ describe('ResultScene の BEST UPDATED! マーカー (Issue #45)', () => {
   const scenes: ResultScene[] = []
 
   // マーカー有りの構築には Canvas 2D の最小スタブが要る:
-  // ResultScene.applyLayout はマーカー Text の height を読んで配置する
-  // ため、Canvas 計測ができない環境 (jsdom は getContext が null を
-  // 返し、CanvasRenderingContext2D 自体も無い) では構築が例外で落ちる。
-  // TitleScene の BEST ラベル幅計測が try/catch で守られているのと
-  // 対照的に、こちらは無防備である (実装側の観点として報告済み)。
-  // ここでは計測だけが成立する最小限の 2D コンテキストを差し、
-  // 配置の検証そのものに集中する。
+  // ResultScene.applyLayout はマーカー Text の height を読んで配置する。
+  // その計測は f150cb0 以降 try/catch で守られており、計測できない
+  // 環境では例外で構築が落ちることはなく、名目高さ
+  // (BEST_UPDATED_FONT_SIZE_PX) へ倒れる (TitleScene の BEST ラベル
+  // 幅計測と同じ防御)。ここでは実測経路の方を決定的に検証するため、
+  // 計測だけが成立する最小限の 2D コンテキストを差し、配置の検証
+  // そのものに集中する。
   beforeEach(() => {
     ;(globalThis as Record<string, unknown>).CanvasRenderingContext2D = class {}
     const ctx = {
@@ -2774,6 +2774,25 @@ describe('ResultScene の BEST UPDATED! マーカー (Issue #45)', () => {
         BEST_UPDATED_GAP_PX +
         marker.height / 2
     )
+  })
+
+  it('R45-05: マーカーの y は landscape で絶対値 155 に固定される (導出ピン)', () => {
+    const s = build(true)
+    const marker = s.bestUpdatedMarker!
+    // 手計算による導出 (実装と同じ式をなぞる循環ピンではなく絶対値)。
+    // 高さは実測経路で決める: 本ブロックの Canvas スタブは
+    // measureText が actualBoundingBoxAscent 10 / Descent 2 を返す
+    // 決定的なスタブであり、マーカー高さは 10 + 2 = 12px に固定される
+    // (名目高さ 13px のフォールバック経路は計測が成立する限り使われず、
+    // スタブを差し替えない限りこの値は揺れないため、実測経路の方が
+    // ここでは決定的である)。
+    expect(marker.height).toBe(12)
+    //   scoreY (landscape) = -40
+    //   最下行の中心 = -40 + 62 (RESULT_INFO_ROW_PITCH_PX) × 2.5 = 115
+    //   その下端 = 115 + 48 (RESULT_INFO_GLYPH_HEIGHT_PX) / 2 = 139
+    //   マーカー中心 = 139 + 10 (BEST_UPDATED_GAP_PX) + 12 / 2 = 155
+    expect(marker.x).toBe(0)
+    expect(marker.y).toBe(155)
   })
 
   it('R45-04: マーカー有無で情報ブロックの行位置は一切変わらない (統一レイアウト不変のピン)', () => {

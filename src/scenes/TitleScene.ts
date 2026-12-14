@@ -122,7 +122,7 @@ import {
   type TitleLayout,
 } from './layout'
 import { NixieGlyphRow, type NixieTextureSet } from './NixieScoreDisplay'
-import { formatScoreDigits } from '../game/scoreDisplay'
+import { formatScoreDigits, nixieFlickerAt } from '../game/scoreDisplay'
 import { getHighScore } from '../persistence/highScore'
 import {
   getNixieColonTexture,
@@ -428,7 +428,8 @@ export class TitleScene extends Container {
    * BEST ラベルの実幅 [px]。ラベルは英語固定で不変のため生成時に
    * 1 度だけ計測して保持する (applyLayout のたびに Text を計測
    * し直すと Canvas 計測の副作用がレイアウト適用へ漏れるため)。
-   * 計測できない環境では概算幅 34 を使う。
+   * 計測できない環境では、ラベルのスタイル定数から導いた概算幅
+   * (約 45.8px、導出はコンストラクタ側のコメント参照) を使う。
    */
   private readonly bestLabelWidth: number
 
@@ -478,14 +479,18 @@ export class TitleScene extends Container {
     // ニキシー管グリフ (NixieGlyphRow) で、書式は正典の
     // formatScoreDigits (6 桁 0 埋め)。配置は applyLayout が
     // titleBestReadoutPosition で決める。
+    // ラベルのスタイル定数はフォールバック幅の導出 (下記) と共有する。
+    const bestLabelFontSizePx = 13
+    const bestLabelLetterSpacingPx = 3
+    const bestLabelText = 'BEST'
     this.bestLabel = new Text({
-      text: 'BEST',
+      text: bestLabelText,
       style: {
         fontFamily: CLICKABLE_FONT_FAMILY,
-        fontSize: 13,
+        fontSize: bestLabelFontSizePx,
         fontWeight: '600',
         fill: UI_TEXT_PRIMARY,
-        letterSpacing: 3,
+        letterSpacing: bestLabelLetterSpacingPx,
       },
     })
     this.bestLabel.anchor.set(0, 0.5)
@@ -493,7 +498,16 @@ export class TitleScene extends Container {
     this.bestLabel.y = TITLE_BEST_GLYPH_HEIGHT_PX / 2
     this.bestContainer.addChild(this.bestLabel)
     // ラベル幅はここで 1 度だけ計測する (placeBestReadout 参照)。
-    let measuredLabelWidth = 34
+    // 計測できない環境での概算幅は、ラベル自身のスタイル定数から
+    // 導く: 大文字ゴシック 1 字の送り幅を fontSize の約 0.65 倍
+    // (13 × 0.65 ≈ 8.45px) と見積もり、letterSpacing は Pixi が
+    // 1 字ごとに送りへ加えるため字数分をそのまま足す。
+    //   4 字 × (8.45 + 3) ≈ 45.8px
+    // これは実測 (約 45px) とほぼ一致する正直な概算であり、字間を
+    // 無視した裸の固定値 (旧 34px) では数字列が約 11px 左へずれる。
+    let measuredLabelWidth =
+      bestLabelText.length *
+      (bestLabelFontSizePx * 0.65 + bestLabelLetterSpacingPx)
     try {
       if (this.bestLabel.width > 0) measuredLabelWidth = this.bestLabel.width
     } catch {
@@ -806,7 +820,12 @@ export class TitleScene extends Container {
     this.bestScore = getHighScore()
     this.bestDigits = formatScoreDigits(this.bestScore)
     this.bestRow?.setText(this.bestDigits, TITLE_BEST_GLYPH_HEIGHT_PX)
-    if (this.bestFallback) this.bestFallback.text = this.bestDigits
+    if (this.bestFallback) {
+      this.bestFallback.text = this.bestDigits
+      // 再描画の時点でもフレーム経路 (update) と同じ明滅を合成する
+      // (最初の update 前の 1 フレーム目から揃える)。
+      this.bestFallback.alpha = Math.min(1, nixieFlickerAt(this.bestNowMs, 0))
+    }
     this.bestContainer.visible = this.stage === 'main' && this.bestScore > 0
   }
 
@@ -1198,10 +1217,20 @@ export class TitleScene extends Container {
     // BEST 読み出し (Issue #45) の明滅: 本シーンには毎フレームの
     // update 経路 (main の Ticker) があるため、リザルト情報ブロック
     // (ResultInfoDisplay.update) と同じく蓄積時計でグリフ行の明滅を
-    // 駆動する。表示中のみ評価する (不可視時の位相は意味を持たない)。
-    this.bestNowMs += deltaMS
+    // 駆動する。時計の進行も評価も表示中だけに限る (不可視の間に
+    // 位相が進むと、再表示した瞬間の明滅が隠れていた時間に依存して
+    // しまうため、進めること自体を表示でゲートする)。
     if (this.bestContainer.visible) {
+      this.bestNowMs += deltaMS
       this.bestRow?.applyFlicker(this.bestNowMs)
+      // アートワーク欠落時のフォールバックテキストも、表示器
+      // (NixieScoreDisplay) のフォールバックと同じく同じ明滅を
+      // 受ける (行 = 1 グリフ扱い、添字 0)。DESIGN.md §4 の
+      // 「読み出しは他のニキシー読み出しと同じく明滅する」は
+      // フォールバック経路でも変わらない。
+      if (this.bestFallback) {
+        this.bestFallback.alpha = Math.min(1, nixieFlickerAt(this.bestNowMs, 0))
+      }
     }
 
     // hover 中の項目に下線を追随させる (フェード)。

@@ -66,6 +66,42 @@ describe('highScore (Issue #45)', () => {
     }
   })
 
+  it('モジュールが書く形式 (非負整数の 10 進文字列) 以外は全て 0 に倒れる', () => {
+    // Number(v) なら通ってしまう形式も、読み取りは書式で弾く:
+    // 指数表記・16 進・小数・空白詰めは非整数や別表記が比較へ漏れる。
+    for (const bad of [
+      '1e5',
+      '1E5',
+      '0x10',
+      '12.5',
+      '12.0',
+      ' 123',
+      '123 ',
+      ' 123 ',
+      '\t42\n',
+      '+123',
+    ]) {
+      localStorage.setItem(HIGH_SCORE_STORAGE_KEY, bad)
+      expect(getHighScore()).toBe(0)
+    }
+  })
+
+  it('Number.MAX_SAFE_INTEGER を超える保存値は 0 に倒れる', () => {
+    localStorage.setItem(
+      HIGH_SCORE_STORAGE_KEY,
+      String(Number.MAX_SAFE_INTEGER + 1)
+    )
+    expect(getHighScore()).toBe(0)
+    localStorage.setItem(HIGH_SCORE_STORAGE_KEY, '99999999999999999999')
+    expect(getHighScore()).toBe(0)
+    // 境界値そのものは有効な記録として読める。
+    localStorage.setItem(
+      HIGH_SCORE_STORAGE_KEY,
+      String(Number.MAX_SAFE_INTEGER)
+    )
+    expect(getHighScore()).toBe(Number.MAX_SAFE_INTEGER)
+  })
+
   it('無関係なキーは判定に影響しない', () => {
     localStorage.setItem('amanuma:lang', 'en')
     localStorage.setItem('amanuma:save:v1', '12345')
@@ -119,6 +155,15 @@ describe('highScore (Issue #45)', () => {
       expect(getHighScore()).toBe(0)
     })
 
+    it('非整数・安全な整数の範囲を超えるスコアは決して記録しない', () => {
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem')
+      expect(recordHighScore(12.5)).toBe(false)
+      expect(recordHighScore(Number.MAX_SAFE_INTEGER + 1)).toBe(false)
+      expect(setSpy).not.toHaveBeenCalled()
+      expect(localStorage.getItem(HIGH_SCORE_STORAGE_KEY)).toBeNull()
+      expect(getHighScore()).toBe(0)
+    })
+
     it('連続記録では高い方だけが残る (低い後続スコアは上書きしない)', () => {
       expect(recordHighScore(800)).toBe(true)
       expect(recordHighScore(300)).toBe(false)
@@ -136,6 +181,24 @@ describe('highScore (Issue #45)', () => {
       })
       expect(() => getHighScore()).not.toThrow()
       expect(getHighScore()).toBe(0)
+    })
+
+    it('getItem が throw しても setItem が生きていれば recordHighScore は記録する', () => {
+      // モジュールの探査契約: 読み取りの失敗は既定値 0 へ倒れるだけで、
+      // 書き込み経路まで巻き込まない。getItem が throw する環境でも
+      // setItem が成立すれば記録は成立し true を返す。
+      const getSpy = vi
+        .spyOn(Storage.prototype, 'getItem')
+        .mockImplementation(() => {
+          throw new Error('SecurityError')
+        })
+      const setSpy = vi.spyOn(Storage.prototype, 'setItem')
+      expect(() => recordHighScore(500)).not.toThrow()
+      expect(recordHighScore(500)).toBe(true)
+      expect(setSpy).toHaveBeenCalledWith(HIGH_SCORE_STORAGE_KEY, '500')
+      // 読み取りを復旧させると、記録した値がそのまま読める。
+      getSpy.mockRestore()
+      expect(getHighScore()).toBe(500)
     })
 
     it('setItem が throw すると recordHighScore は false で例外を伝播しない', () => {
