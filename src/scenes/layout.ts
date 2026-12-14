@@ -203,10 +203,12 @@ export const BACK_BUTTON_MARGIN_PX = 8
 
 /**
  * 戻るボタンのタップ判定の高さ [px] (Issue #134)。
- * 設定画面の行高 (46px、{@link optionsLayout}) やタイトル画面の
- * portrait 行間 (46px) と揃えた、既存の素テキスト行の高さの流儀に
- * 合わせた値 (DESIGN.md の最小タップターゲットは 48px であり、
- * 本値はその原則からではなく既存行高との一貫性から決めている)。
+ * 導入当時は設定画面の行高 ({@link optionsLayout}) やタイトル画面の
+ * 行間と揃えた 46px であったが、Issue #228 でそれらの行高は
+ * 横長 60px / 縦長 62px に統一された。「もどる」は 20px の
+ * 素テキスト行の例外として本値を 46px のまま据え置く
+ * (DESIGN.md の最小タップターゲットは 48px であり、本値はその
+ * 原則からではなく、この例外としての据え置きから決めている)。
  */
 export const BACK_BUTTON_ROW_HEIGHT_PX = 46
 
@@ -679,7 +681,7 @@ export interface TitleLayout {
   /**
    * 選択段の行バンドの右端 x (Issue #224)。
    * メイン段メニューと同じ右マージン ({@link TITLE_MENU_RIGHT_MARGIN_PX})
-   * で、行バンド (ヒット幅 360px) はこの右端から左へ張る。
+   * で、行バンド (ヒット幅 620px) はこの右端から左へ張る。
    */
   setupRightX: number
   /** メイン段メニュー行間 (= タップ判定の行高) [px]。 */
@@ -694,7 +696,7 @@ export interface TitleLayout {
    * Issue #224 で選択段は右下へ移り、下端アンカーになった:
    * 最終の操作行「はじめる」(行 2) の中心が
    * `viewH/2 − TITLE_MENU_BOTTOM_MARGIN_PX − setupLineHeight/2`
-   * (landscape 276 / portrait 319) に来るよう、先頭行を逆算した値。
+   * (landscape 267 / portrait 311) に来るよう、先頭行を逆算した値。
    * 「はじめる」直前の追加間隔 ({@link SETUP_START_GAP_PX}) は
    * 従来通り行 1→2 の間に保つ。「もどる」は Issue #224 で段の
    * 行スタックから外れ、左上の独立要素になった
