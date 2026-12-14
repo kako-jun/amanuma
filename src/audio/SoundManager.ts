@@ -9,10 +9,14 @@
  *   足りる範囲を意図的に選ぶ。
  * - **アセットが無くても落ちない**。`Audio` の `error` イベントは黙って無視する。
  *   将来 `public/sounds/` に音ファイルを置けばそのまま鳴り出す。
- * - 例外 1: `block-splash` (着水のぽちゃん) は実音サンプル
- *   `block-splash-{1,2,3}.mp3` から再生ごとにランダムに 1 本選び、
- *   `playbackRate` で ±4% のピッチ揺らぎを付けて鳴らす (Issue #165)。
- *   読み込み・再生に失敗したら WebAudio 合成 (`playSplash`) にフォールバック。
+ * - 例外 1: ファイル SFX は、キーごとに登録されたバリアント本数
+ *   (`SFX_VARIANT_COUNTS`) が 2 以上の場合、番号付きファイル
+ *   (`{key}-{1..N}.mp3`) から再生ごとにランダムに 1 本選び、
+ *   `playbackRate` で ±4% のピッチ揺らぎを付けて鳴らす
+ *   (Issue #52 / #165 / #302)。現在登録があるのは `block-splash`
+ *   (着水のぽちゃん, 3 本) のみで、`block-splash` は加えて
+ *   読み込み・再生に失敗したら WebAudio 合成 (`playSplash`) に
+ *   フォールバックする。
  * - 例外 2: `block-land` (硬いガラスのカラカラ) と `block-clear` (ヒビの
  *   パリッ) は mp3 実音が無いため、
  *   WebAudio 合成 (`sfxSynth.ts`) で鳴らす (Issue #106 / #131)。合成には
@@ -71,6 +75,12 @@ export interface SoundManagerOptions {
    * テストで決定的な値を注入するために使う。
    */
   random?: RandFn
+  /**
+   * ファイル SFX のバリアント本数の上書き (Issue #302)。
+   * 既定テーブル `SFX_VARIANT_COUNTS` にマージされ、テストで
+   * バリアント出し分けを決定的に検証するために使う。
+   */
+  variantCounts?: Partial<Record<SfxKey, number>>
 }
 
 /**
@@ -78,6 +88,19 @@ export interface SoundManagerOptions {
  * `public/sounds/block-splash-{1..N}.mp3` を再生ごとにランダムに 1 本選ぶ。
  */
 export const SPLASH_SAMPLE_COUNT = 3
+
+/**
+ * ファイル SFX のバリアント本数テーブル (Issue #302)。
+ *
+ * 本数が 2 以上のキーは、ファイル再生時に `{key}-{1..N}.mp3` から
+ * 再生ごとにランダムに 1 本選び、±`PITCH_JITTER` のピッチ揺らぎを
+ * 付けて鳴らす。本数が 1 以下または未登録のキーは従来通り
+ * `{key}.mp3` の単一ファイルを揺らぎなしで再生する。
+ * 初期値は現行と同一で、`block-splash` のみ登録する。
+ */
+export const SFX_VARIANT_COUNTS: Partial<Record<SfxKey, number>> = {
+  'block-splash': SPLASH_SAMPLE_COUNT,
+}
 
 /** localStorage キー。 */
 const STORAGE_KEY = 'amanuma:muted'
@@ -94,6 +117,8 @@ export class SoundManager {
   private bgmVolume: number
   private basePath: string
   private readonly random: RandFn
+  /** ファイル SFX の実効バリアント本数 (`SFX_VARIANT_COUNTS` に注入分をマージしたもの)。 */
+  private readonly variantCounts: Partial<Record<SfxKey, number>>
   /**
    * Safari/iOS のオートプレイ解除と合成 SFX (block-land / block-clear、
    * および block-splash のフォールバック) の再生に使う。ファイル再生の SFX/BGM は HTMLAudio で
@@ -114,6 +139,7 @@ export class SoundManager {
     this.bgmVolume = clamp01(opts.bgmVolume ?? 0.4)
     this.basePath = opts.basePath ?? '/sounds/'
     this.random = opts.random ?? Math.random
+    this.variantCounts = { ...SFX_VARIANT_COUNTS, ...opts.variantCounts }
   }
 
   /**
@@ -163,14 +189,47 @@ export class SoundManager {
     // 合成キー (block-land / block-clear) は WebAudio 合成を
     // 優先する。AudioContext が作れない環境ではファイル再生にフォールバックする。
     if (this.playSynth(key)) return
+    this.playFileSfx(key)
+  }
+
+  /**
+   * ファイル SFX の共通再生経路 (Issue #302)。
+   *
+   * - 実効バリアント本数が 2 以上のキー: `pickVariation` で
+   *   `{key}-{1..N}.mp3` から 1 本を選び、`preservesPitch = false` +
+   *   `playbackRate = pitchFactor` でピッチ揺らぎを付ける。
+   * - 本数が 1 以下または未登録のキー: 従来通り `{key}.mp3` の単一
+   *   ファイルを再生し、`playbackRate` / `preservesPitch` には触らない。
+   *
+   * いずれも 404 や再生失敗は黙って無視する (フォールバックしない)。
+   * `Audio` が無い環境では何もしない。
+   */
+  private playFileSfx(key: SfxKey): void {
     if (typeof Audio === 'undefined') return
+    const count = this.variantCounts[key] ?? 0
+    let src: string
+    let pitchFactor: number | null = null
+    if (count >= 2) {
+      const variation = pickVariation(this.random, count)
+      src = `${this.basePath}${key}-${variation.variantIndex + 1}.mp3`
+      pitchFactor = variation.pitchFactor
+    } else {
+      src = `${this.basePath}${key}.mp3`
+    }
     let audio: HTMLAudioElement
     try {
-      audio = new Audio(`${this.basePath}${key}.mp3`)
+      audio = new Audio(src)
     } catch {
       return
     }
     audio.volume = this.sfxVolume
+    if (pitchFactor !== null) {
+      // pitchFactor 倍の再生速度 = pitchFactor 倍のピッチ。preservesPitch が
+      // 既定 true だとピッチが変わらないので false にする (未対応環境は
+      // 速度だけ変わる)。
+      audio.preservesPitch = false
+      audio.playbackRate = pitchFactor
+    }
     // 404 や decode 失敗で error が飛んでくる。listener を貼って黙殺。
     audio.addEventListener('error', () => {
       /* asset missing: 無視 */
@@ -207,7 +266,7 @@ export class SoundManager {
     }
     const { variantIndex, pitchFactor } = pickVariation(
       this.random,
-      SPLASH_SAMPLE_COUNT
+      this.variantCounts['block-splash'] ?? SPLASH_SAMPLE_COUNT
     )
     let audio: HTMLAudioElement
     try {
