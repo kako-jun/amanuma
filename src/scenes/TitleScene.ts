@@ -122,7 +122,12 @@ import {
   type TitleLayout,
 } from './layout'
 import { NixieGlyphRow, type NixieTextureSet } from './NixieScoreDisplay'
-import { formatScoreDigits, nixieFlickerAt } from '../game/scoreDisplay'
+import {
+  SCORE_DIGIT_COUNT,
+  formatScoreDigits,
+  nixieFlickerAt,
+  nixieRowWidthPx,
+} from '../game/scoreDisplay'
 import { getHighScore } from '../persistence/highScore'
 import {
   getNixieColonTexture,
@@ -406,11 +411,14 @@ export class TitleScene extends Container {
   private grade: Graphics | null = null
   private logoSprite: Sprite | null = null
   /**
-   * BEST 読み出し (Issue #45): メイン段でのみ、ロゴの下に出す
-   * ハイスコアの読み出し (ラベル `BEST` + ニキシー管 6 桁)。
-   * 記録が無い (0) ときとメイン段以外では出さない (選択段・問題段の
-   * 同じ領域は「もどる」が使う)。値の再読込は
-   * {@link refreshBestReadout} が担う。
+   * BEST 読み出し (Issue #45、Issue #307 で移設): メイン段でのみ、
+   * 右下メニュースタックの先頭行のすぐ上に出すハイスコアの
+   * 読み出し (ラベル `BEST` + ニキシー管 6 桁)。記録はシングルの
+   * スコアアタックだけのものであるため、ユーザーの指示
+   * 「ならスコアはシングルのすぐ上に出すべき」により「シングル」
+   * 行に付けて置く (セーブがあるときは先頭行の「つづきから」の
+   * すぐ上)。記録が無い (0) ときとメイン段以外では出さない。
+   * 値の再読込は {@link refreshBestReadout} が担う。
    */
   private readonly bestContainer = new Container()
   private readonly bestLabel: Text
@@ -432,6 +440,15 @@ export class TitleScene extends Container {
    * (約 45.8px、導出はコンストラクタ側のコメント参照) を使う。
    */
   private readonly bestLabelWidth: number
+  /**
+   * BEST 数字列の幅 [px] の保持値。数字列は formatScoreDigits の
+   * 6 桁固定で幅が不変のため、ラベル幅と同じく最初の配置で
+   * 1 度だけ計測 (または概算) して保持し、applyLayout のたびに
+   * Text を計測し直さない (Canvas 計測の副作用 — jsdom での
+   * console.error 等 — がレイアウト適用へ漏れるのを防ぐ)。
+   * 未計測の間は null。
+   */
+  private bestDigitsWidth: number | null = null
 
   constructor(
     onSelect: (action: TitleAction) => void,
@@ -473,7 +490,7 @@ export class TitleScene extends Container {
       this.addChild(logo)
     }
 
-    // --- BEST 読み出し (Issue #45): ロゴの下、メイン段のみ ---
+    // --- BEST 読み出し (Issue #45、Issue #307): メイン段のみ、メニュースタック先頭行のすぐ上 ---
     // ラベルはリザルト情報ブロックのラベルと同じ流儀 (共有ゴシック
     // 13px・alpha 0.72 の静かな英語固定の識別ラベル)。数字は
     // ニキシー管グリフ (NixieGlyphRow) で、書式は正典の
@@ -789,18 +806,75 @@ export class TitleScene extends Container {
   }
 
   /**
-   * BEST 読み出し (Issue #45) をレイアウトへ反映する。
-   * コンテナの左上は `titleBestReadoutPosition` (ロゴの左マージン
-   * 揃え・ロゴグリフ下端の直下) が決め、数字列はラベルの実幅の
+   * BEST 読み出し (Issue #45、Issue #307) をレイアウトへ反映する。
+   * アンカーは `titleBestReadoutPosition` が決める: 右下メニュー
+   * スタックの先頭行 (「シングル」、セーブがあるときは
+   * 「つづきから」) のすぐ上で、右端はメニューの右端
+   * (menuRightX) に揃う。コンテナはその右端から読み出し全体の幅
+   * (ラベル + 間隔 + 現在の数字列幅) だけ左へ置き、縦は中心 y から
+   * グリフ高さの半分だけ上に置く (コンテナ内ではラベル・数字列が
+   * グリフ高さの中心にアンカーされるため)。数字列はラベルの実幅の
    * 右へ {@link TITLE_BEST_LABEL_GAP_PX} だけ空けて置く。ラベル幅は
    * 生成時に 1 度だけ計測した保持値 ({@link bestLabelWidth}) を使い、
    * 計測できない環境では概算幅へ倒す (装飾レイヤーは表示計測の
    * 失敗で壊れない、という契約)。
    */
   private placeBestReadout(layout: TitleLayout): void {
-    const pos = titleBestReadoutPosition(layout)
-    this.bestContainer.x = pos.x
-    this.bestContainer.y = pos.y
+    const anchor = titleBestReadoutPosition(layout, this.continueAvailable)
+    // 数字列幅の計測は Canvas 計測に依存する経路 (フォールバックの
+    // Text.width) を含むため、コンストラクタのラベル幅計測と同じく
+    // try/catch で守る: 計測できない・正の値が得られない環境では
+    // 下記の概算幅へ倒す (装飾レイヤーは表示計測の失敗で壊れない)。
+    // ラベル幅の計測が `width > 0` のときだけ実測を採用するのと
+    // 対称に、例外で 0 になった場合だけでなく、例外なく 0 等の
+    // 正でない値が返る場合も概算へ倒す (0 を保持すると読み出しが
+    // 恒常的にずれ続けるため)。数字列の源が無いときは描くものが
+    // 無いため、概算も立てず幅 0 のままにする。
+    // 概算幅の導出:
+    // - ニキシー行 (bestRow): スプライト幾何であり Canvas 計測では
+    //   ないため本来は例外にならないが、読み取り全体を同じガードに
+    //   入れて一様にする。概算は行幾何から導く: 6 桁
+    //   (SCORE_DIGIT_COUNT、書式は formatScoreDigits) を
+    //   TITLE_BEST_GLYPH_HEIGHT_PX (22px) で並べた幅は
+    //   6 × 22 × (96/144) + 5 × 22 × 0.08 ≈ 96.8px であり、
+    //   これは layout.ts の TITLE_BEST_GLYPH_HEIGHT_PX に記録した
+    //   導出そのもので、純粋関数 nixieRowWidthPx が同じ式で返す。
+    // - フォールバック Text (bestFallback): 構築時に fontSize 22 /
+    //   weight 700 で作り、文字列は常に formatScoreDigits の 6 桁。
+    //   ラベル幅の概算と同じく 1 字の送り幅を fontSize の約 0.65 倍
+    //   と見積もると 6 × 22 × 0.65 ≈ 85.8px になる。
+    // 正の実測幅が得られる環境では従来通り実測幅をそのまま使う。
+    // 幅は 6 桁固定で不変のため、最初の配置で 1 度だけ求めて
+    // 保持し (bestDigitsWidth)、以後は計測し直さない: ラベル幅と
+    // 同じく、Canvas 計測の副作用を applyLayout へ漏らさないため。
+    if (this.bestDigitsWidth === null) {
+      let measured = 0
+      try {
+        measured = this.bestRow
+          ? this.bestRow.width
+          : this.bestFallback
+            ? this.bestFallback.width
+            : 0
+      } catch {
+        measured = 0
+      }
+      let estimate = 0
+      if (this.bestRow || this.bestFallback) {
+        const digitCount =
+          this.bestDigits.length > 0
+            ? this.bestDigits.length
+            : SCORE_DIGIT_COUNT
+        estimate = this.bestRow
+          ? nixieRowWidthPx(digitCount, TITLE_BEST_GLYPH_HEIGHT_PX)
+          : digitCount * 22 * 0.65
+      }
+      this.bestDigitsWidth = measured > 0 ? measured : estimate
+    }
+    const digitsWidth = this.bestDigitsWidth
+    const totalWidth =
+      this.bestLabelWidth + TITLE_BEST_LABEL_GAP_PX + digitsWidth
+    this.bestContainer.x = anchor.rightX - totalWidth
+    this.bestContainer.y = anchor.centerY - TITLE_BEST_GLYPH_HEIGHT_PX / 2
     const digitsX = this.bestLabelWidth + TITLE_BEST_LABEL_GAP_PX
     if (this.bestRow) this.bestRow.container.x = digitsX
     if (this.bestFallback) this.bestFallback.x = digitsX
@@ -813,12 +887,22 @@ export class TitleScene extends Container {
    * (applyStageVisibility) と、タイトルへの復帰で main.ts が呼ぶ
    * refreshLanguage の両方から呼ばれるため、直前のランで更新した
    * 記録がタイトルへ戻った時点でそのまま出る。表示は
-   * 「メイン段かつ記録あり (0 超)」のときだけ (選択段・問題段の
-   * 同じ領域は「もどる」が使うため出さない)。
+   * 「メイン段かつ記録あり (0 超)」のときだけ (読み出しはメイン段の
+   * メニュースタックに属するため、他の段では出さない)。
+   *
+   * `setText` は数字列の幅を変えうるため、値の更新の最後に現在の
+   * レイアウトで置き直す (書式は 6 桁固定で幅は安定しているが、
+   * 幅の正本は常に現在の数字列である、という順序を保つ)。
+   * コンストラクタではこの呼び出しの後に applyLayout が再度置く。
    */
   refreshBestReadout(): void {
     this.bestScore = getHighScore()
-    this.bestDigits = formatScoreDigits(this.bestScore)
+    const nextDigits = formatScoreDigits(this.bestScore)
+    // 桁数が変わったときだけ数字列幅を計測し直す (通常は 6 桁固定)。
+    if (nextDigits.length !== this.bestDigits.length) {
+      this.bestDigitsWidth = null
+    }
+    this.bestDigits = nextDigits
     this.bestRow?.setText(this.bestDigits, TITLE_BEST_GLYPH_HEIGHT_PX)
     if (this.bestFallback) {
       this.bestFallback.text = this.bestDigits
@@ -826,6 +910,7 @@ export class TitleScene extends Container {
       // (最初の update 前の 1 フレーム目から揃える)。
       this.bestFallback.alpha = Math.min(1, nixieFlickerAt(this.bestNowMs, 0))
     }
+    this.placeBestReadout(this.layout)
     this.bestContainer.visible = this.stage === 'main' && this.bestScore > 0
   }
 
@@ -1106,7 +1191,7 @@ export class TitleScene extends Container {
       this.continueEntry.node.visible = main && this.continueAvailable
     }
     // BEST 読み出し (Issue #45) は段が変わるたびに読み直し、
-    // メイン段でのみ出す (他の段の同じ領域は「もどる」が使う)。
+    // メイン段でのみ出す (読み出しはメイン段のメニュースタックに属する)。
     this.refreshBestReadout()
   }
 
@@ -1118,6 +1203,11 @@ export class TitleScene extends Container {
    */
   setContinueAvailable(available: boolean): void {
     this.continueAvailable = available
+    // BEST 読み出し (Issue #307) はスタック先頭行のすぐ上に付くため、
+    // 「つづきから」の有無が変わったら直ちに現在のレイアウトで
+    // 置き直す (続く applyStageVisibility の refreshBestReadout も
+    // 同じフラグで置き直すため、最終位置は新しい有無を反映する)。
+    this.placeBestReadout(this.layout)
     this.applyStageVisibility()
   }
 

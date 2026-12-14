@@ -865,28 +865,20 @@ export function titleLogoSpritePlacement(layout: TitleLayout): {
 }
 
 /**
- * タイトル画面メイン段の BEST 読み出し (Issue #45) とロゴグリフ
- * 下端の間の間隔 [px]。
- *
- * ロゴの下に置く要素の間隔は、選択段・問題段の「もどる」行が
- * 既に使っている {@link TITLE_BACK_GAP_PX} (12px) がこの画面の
- * リズムであるため、それに揃える (読み出しも「ロゴに従属する
- * 1 要素」として同じ呼吸でぶら下がる)。
- */
-export const TITLE_BEST_GAP_PX = 12
-
-/**
  * BEST 読み出しのニキシー管グリフ高さ [px] (Issue #45)。
  *
  * 導出: BEST はタイトルの常設の静かな読み出しであり、結果の
  * ヘッドライン読み出し (リザルト情報ブロックの 48px) ではない。
  * ニキシー家系で「静かな読み出し」の寸法はライブ表示器の小行
  * ({@link NIXIE_SMALL_GLYPH_HEIGHT_PX} = 22px、経過時間・差分の
- * 行) であり、それをそのまま使う。ロゴグリフ高さ (landscape
- * ≈33.9px) に対しても従属した大きさに収まり、タイトル構図の
- * 主役 (ロゴと右下メニュー) を圧迫しない。6 桁 (書式は
- * `formatScoreDigits`) の行幅は 6 × 22 × (96/144) + 5 × 22 ×
- * 0.08 ≈ 96.8px で、ラベルと合わせても左側の空きに十分収まる。
+ * 行) であり、それをそのまま使う。タイトル構図の主役 (ロゴと
+ * 右下メニュー) を圧迫しない大きさに収まる。読み出し全体の幅は
+ * ラベル ≈45.8px + ラベル間隔 {@link TITLE_BEST_LABEL_GAP_PX}
+ * (12px) + 6 桁 (書式は `formatScoreDigits`) の行幅
+ * 6 × 22 × (96/144) + 5 × 22 × 0.08 ≈ 96.8px で合計 ≈154.6px
+ * になり、Issue #307 以降は右下メニュースタックの右端
+ * (menuRightX) から左へこの幅だけ伸びる。横長・縦長のどちらでも
+ * ロゴにもメニュー行にも触れずに収まる。
  */
 export const TITLE_BEST_GLYPH_HEIGHT_PX = NIXIE_SMALL_GLYPH_HEIGHT_PX
 
@@ -902,22 +894,30 @@ export const TITLE_BEST_LABEL_GAP_PX = 12
 
 /**
  * タイトル画面メイン段の BEST 読み出しの配置 (中心原点座標、
- * 純粋関数、Issue #45)。
+ * 純粋関数、Issue #45、Issue #307 で移設)。
  *
- * 左端はロゴのグリフ左端 (layout.logoX = 左マージン
- * {@link TITLE_LOGO_MARGIN_PX}) に揃え、上端はロゴグリフ下端の
- * {@link TITLE_BEST_GAP_PX} 下に置く。返り値は読み出しコンテナ
- * (ラベル + 数字列) の左上である。この領域は選択段・問題段では
- * 「もどる」行 ({@link titleBackPosition}) が使うため、読み出しは
- * メイン段でのみ表示する (TitleScene 側の規則)。
+ * 記録はシングルのスコアアタックだけのものであるため、ユーザーの
+ * 指示「ならスコアはシングルのすぐ上に出すべき」(2026-12-14、
+ * Issue #307) により、読み出しは右下メニュースタックの先頭行の
+ * すぐ上に置く。右端はメニューの右端 (layout.menuRightX) に揃え、
+ * 中心 y はスタック先頭行の中心から行ピッチ 1 つ分上である。
+ * 先頭行は通常は「シングル」(menuStartY) だが、再開可能なセーブが
+ * あるときは「つづきから」がその 1 行上に現れる (Issue #133) ため、
+ * その場合は先頭行がさらにもう 1 ピッチ上になり、読み出しも
+ * それに追随して行と重ならない。返り値は読み出しの右端 x と
+ * 中心 y であり、コンテナの左上は TitleScene が読み出し全体の幅と
+ * グリフ高さから導く。読み出しはメイン段でのみ表示する
+ * (TitleScene 側の規則)。
  */
-export function titleBestReadoutPosition(layout: TitleLayout): {
-  x: number
-  y: number
-} {
+export function titleBestReadoutPosition(
+  layout: TitleLayout,
+  continueAvailable: boolean
+): { rightX: number; centerY: number } {
+  const topRowCenterY =
+    layout.menuStartY - (continueAvailable ? layout.menuLineHeight : 0)
   return {
-    x: layout.logoX,
-    y: layout.logoY + layout.logoHeight + TITLE_BEST_GAP_PX,
+    rightX: layout.menuRightX,
+    centerY: topRowCenterY - layout.menuLineHeight,
   }
 }
 

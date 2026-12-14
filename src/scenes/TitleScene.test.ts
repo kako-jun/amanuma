@@ -39,6 +39,8 @@ import { KeyboardManager } from '../input/KeyboardManager'
 import { setLanguage } from '../lib/language'
 import {
   BACK_BUTTON_ROW_HEIGHT_PX,
+  TITLE_BEST_GLYPH_HEIGHT_PX,
+  TITLE_BEST_LABEL_GAP_PX,
   titleBestReadoutPosition,
   titleLayout,
   VIEW_H,
@@ -3915,6 +3917,50 @@ describe('TitleScene の BEST 読み出し (Issue #45)', () => {
     )
   }
 
+  /**
+   * 配置ピン (T45-T02 / T45-T08) 専用の決定的なテキスト計測スタブ。
+   *
+   * jsdom には Canvas 2D が無いため、PIXI のテキスト計測
+   * (CanvasTextMetrics) が text.width を読むと例外になる。右端揃えの
+   * 検証にはラベル幅・数字幅の計測が要るため、その 2 テストだけが
+   * TC-201 / TC-226 と同じ流儀 (1 字 = 20px) のスタブを被せ、
+   * 終わったら必ず外す。他の T45 テストは被せない (計測できない
+   * 環境での構築・表示が壊れないことも従来通りそちらで守る)。
+   */
+  let savedCanvasRenderingContext2D: unknown
+  function stubCanvasTextMetrics(): void {
+    savedCanvasRenderingContext2D = (globalThis as Record<string, unknown>)
+      .CanvasRenderingContext2D
+    ;(globalThis as Record<string, unknown>).CanvasRenderingContext2D = class {}
+    const ctx = {
+      font: '',
+      letterSpacing: '0px',
+      textLetterSpacing: '0px',
+      measureText: (text: string) => {
+        const width = [...text].length * 20
+        return {
+          width,
+          actualBoundingBoxLeft: 0,
+          actualBoundingBoxRight: width,
+          actualBoundingBoxAscent: 20,
+          actualBoundingBoxDescent: 0,
+        }
+      },
+    }
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      (() => ctx) as never
+    )
+  }
+  function restoreCanvasTextMetrics(): void {
+    vi.restoreAllMocks()
+    if (savedCanvasRenderingContext2D === undefined) {
+      delete (globalThis as Record<string, unknown>).CanvasRenderingContext2D
+    } else {
+      ;(globalThis as Record<string, unknown>).CanvasRenderingContext2D =
+        savedCanvasRenderingContext2D
+    }
+  }
+
   it('T45-T01: 記録ありではメイン段で BEST 読み出しが見え、数字列は formatScoreDigits(記録) と一致する', () => {
     localStorage.setItem(HIGH_SCORE_STORAGE_KEY, '12345')
     const scene = makeScene()
@@ -3925,13 +3971,72 @@ describe('TitleScene の BEST 読み出し (Issue #45)', () => {
     expect(scene.getBestScoreDigits()).toBe('012345')
   })
 
-  it('T45-T02: BEST 読み出しの配置は titleBestReadoutPosition (ロゴ左端揃え・ロゴ下端の直下)', () => {
+  it('T45-T02: BEST 読み出しの配置は titleBestReadoutPosition (メニュー右端揃え・スタック先頭行のすぐ上) (Issue #307)', () => {
     localStorage.setItem(HIGH_SCORE_STORAGE_KEY, '100')
-    const scene = makeScene()
-    scene.applyLayout(800, 650)
-    const expected = titleBestReadoutPosition(titleLayout(800, 650))
-    expect(scene.bestReadout.x).toBe(expected.x)
-    expect(scene.bestReadout.y).toBe(expected.y)
+    stubCanvasTextMetrics()
+    try {
+      const scene = makeScene()
+      scene.applyLayout(800, 650)
+      const layout = titleLayout(800, 650)
+      const anchor = titleBestReadoutPosition(layout, false)
+      // アンカー自体の手計算ピン (layout.test.ts TC-45-L-01 と同じ絶対値):
+      // セーブなし landscape では rightX = 392、centerY = 87 − 60 = 27。
+      expect(anchor).toEqual({ rightX: 392, centerY: 27 })
+
+      // シーン側の合成: コンテナの右端 = ラベル + 間隔 + 数字列 の
+      // 全幅ぶん右端から左へ置かれ、その右端が anchor.rightX に一致する。
+      const readout = scene.bestReadout
+      const parts = readout.children as unknown as {
+        x: number
+        width: number
+      }[]
+      expect(parts.length).toBe(2)
+      const [label, digits] = parts
+      const totalWidth =
+        label.width + TITLE_BEST_LABEL_GAP_PX + digits.width
+      expect(digits.x).toBeCloseTo(
+        label.width + TITLE_BEST_LABEL_GAP_PX,
+        10
+      )
+      expect(readout.x).toBeCloseTo(anchor.rightX - totalWidth, 10)
+      expect(readout.x + totalWidth).toBeCloseTo(anchor.rightX, 10)
+      // 縦: コンテナ上端 = 中心 y − グリフ高さの半分。
+      expect(readout.y).toBe(
+        anchor.centerY - TITLE_BEST_GLYPH_HEIGHT_PX / 2
+      )
+      expect(readout.y).toBe(27 - TITLE_BEST_GLYPH_HEIGHT_PX / 2)
+    } finally {
+      restoreCanvasTextMetrics()
+    }
+  })
+
+  it('T45-T08: setContinueAvailable(true) で BEST 読み出しはちょうど 1 ピッチ (menuLineHeight) 上へ移り、false で元の位置に戻る (Issue #307)', () => {
+    localStorage.setItem(HIGH_SCORE_STORAGE_KEY, '100')
+    stubCanvasTextMetrics()
+    try {
+      const scene = makeScene()
+      scene.applyLayout(800, 650)
+      const layout = titleLayout(800, 650)
+      // 記録あり・セーブなしの初期位置 (先頭行「シングル」のすぐ上)。
+      const yBefore = scene.bestReadout.y
+      expect(yBefore).toBe(
+        titleBestReadoutPosition(layout, false).centerY -
+          TITLE_BEST_GLYPH_HEIGHT_PX / 2
+      )
+      // 「つづきから」が先頭行になると、読み出しはちょうど
+      // 1 ピッチ分だけ上へ移る。
+      scene.setContinueAvailable(true)
+      expect(scene.bestReadout.y).toBe(yBefore - layout.menuLineHeight)
+      expect(scene.bestReadout.y).toBe(
+        titleBestReadoutPosition(layout, true).centerY -
+          TITLE_BEST_GLYPH_HEIGHT_PX / 2
+      )
+      // 戻すと元の位置へ完全復帰する。
+      scene.setContinueAvailable(false)
+      expect(scene.bestReadout.y).toBe(yBefore)
+    } finally {
+      restoreCanvasTextMetrics()
+    }
   })
 
   it('T45-T03: 記録なし (未設定 / 0) ではメイン段でも読み出しは隠れる', () => {

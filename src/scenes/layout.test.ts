@@ -797,31 +797,65 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     expect(layout.setupLineHeight).toBe(layout.menuLineHeight)
   })
 
-  it('TC-45-L-01: titleBestReadoutPosition は landscape (800×650) で絶対値に固定される (導出ピン)', () => {
+  it('TC-45-L-01: titleBestReadoutPosition は landscape (800×650)、セーブなしで絶対値に固定される (導出ピン、Issue #307)', () => {
     // 手計算による導出 (実装と同じ式をなぞる循環ピンではなく、
-    // ロゴ幾何の定数からの絶対値):
-    //   logoX = -800/2 + 20 (TITLE_LOGO_MARGIN_PX) = -380
-    //   logoY = -650/2 + 20 = -305
-    //   logoWidth = min(600, 800 - 20×2) = 600
-    //   logoHeight = 600 × (168 / 2976) (グリフ高 / グリフ幅)
-    //              = 33.87096774193548…
-    //   y = logoY + logoHeight + 12 (TITLE_BEST_GAP_PX)
-    //     = -305 + 33.87096774193548… + 12 = -259.1290322580645…
-    const pos = titleBestReadoutPosition(titleLayout(800, 650))
-    expect(pos.x).toBe(-380)
-    expect(pos.y).toBeCloseTo(-259.1290322580645, 10)
+    // レイアウト定数からの絶対値)。Issue #307 で BEST 読み出しは
+    // ロゴ下から右下メニュースタック先頭行のすぐ上へ移った:
+    //   menuRightX = 800/2 − 8 (TITLE_MENU_RIGHT_MARGIN_PX) = 392
+    //   最終行 (設定) の中心 = 650/2 − 28 (下マージン)
+    //     − 60/2 (行ピッチ半分) = 267
+    //   menuStartY (先頭行「シングル」の中心) = 267 − 3 × 60 = 87
+    //   セーブなしでは先頭行は「シングル」なので、読み出しの中心は
+    //   その 1 ピッチ上: centerY = 87 − 60 = 27
+    //   rightX はメニューの右端そのもの = 392
+    const layout = titleLayout(800, 650)
+    expect(layout.menuStartY).toBe(87)
+    expect(layout.menuLineHeight).toBe(60)
+    expect(layout.menuRightX).toBe(392)
+    expect(titleBestReadoutPosition(layout, false)).toEqual({
+      rightX: 392,
+      centerY: 27,
+    })
   })
 
-  it('TC-45-L-02: titleBestReadoutPosition は portrait (420×740) で絶対値に固定される (導出ピン)', () => {
+  it('TC-45-L-03: titleBestReadoutPosition は landscape (800×650)、セーブありでは先頭行が「つづきから」になる分だけさらに 1 ピッチ上になる (導出ピン、Issue #307)', () => {
+    // 手計算による導出 (TC-45-L-01 と同じ定数から):
+    //   セーブがあるとき先頭行は「つづきから」で、その中心は
+    //   「シングル」の 1 ピッチ上 = 87 − 60 = 27
+    //   読み出しの中心はそのさらに 1 ピッチ上: centerY = 27 − 60 = −33
+    //   rightX は不変 = 392
+    const layout = titleLayout(800, 650)
+    expect(titleBestReadoutPosition(layout, true)).toEqual({
+      rightX: 392,
+      centerY: -33,
+    })
+  })
+
+  it('TC-45-L-02: titleBestReadoutPosition は portrait (420×740)、セーブなしで絶対値に固定される (導出ピン、Issue #307)', () => {
     // 手計算による導出:
-    //   logoX = -420/2 + 20 = -190
-    //   logoY = -740/2 + 20 = -350
-    //   logoWidth = 420 - 20×2 = 380 (portrait はマージン分を引いた全幅)
-    //   logoHeight = 380 × (168 / 2976) = 21.45161290322580…
-    //   y = -350 + 21.45161290322580… + 12 = -316.5483870967742…
-    const pos = titleBestReadoutPosition(titleLayout(420, 740))
-    expect(pos.x).toBe(-190)
-    expect(pos.y).toBeCloseTo(-316.5483870967742, 10)
+    //   menuRightX = 420/2 − 8 = 202
+    //   最終行 (設定) の中心 = 740/2 − 28 − 62/2 = 311
+    //   menuStartY = 311 − 3 × 62 = 125
+    //   セーブなし: centerY = 125 − 62 = 63、rightX = 202
+    const layout = titleLayout(420, 740)
+    expect(layout.menuStartY).toBe(125)
+    expect(layout.menuLineHeight).toBe(62)
+    expect(layout.menuRightX).toBe(202)
+    expect(titleBestReadoutPosition(layout, false)).toEqual({
+      rightX: 202,
+      centerY: 63,
+    })
+  })
+
+  it('TC-45-L-04: titleBestReadoutPosition は portrait (420×740)、セーブありではさらに 1 ピッチ上になる (導出ピン、Issue #307)', () => {
+    // 手計算による導出 (TC-45-L-02 と同じ定数から):
+    //   先頭行「つづきから」の中心 = 125 − 62 = 63
+    //   読み出しの中心 = 63 − 62 = 1、rightX は不変 = 202
+    const layout = titleLayout(420, 740)
+    expect(titleBestReadoutPosition(layout, true)).toEqual({
+      rightX: 202,
+      centerY: 1,
+    })
   })
 
   it('TC-85-L-12: portrait では全要素がフレーム (半高 370) 内に収まる', () => {
