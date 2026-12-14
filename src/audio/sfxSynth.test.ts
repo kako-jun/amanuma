@@ -1062,6 +1062,29 @@ describe('pickVariation 追加観点 (#131)', () => {
     }
   })
 
+  it('観点9b: variantCount = Infinity でも variantIndex は 0 に収まり、ピッチは帯域内', () => {
+    // 非有限の本数は 1 個扱いに縮退する (有限ガード)。どの抽選でも
+    // variantIndex は有限な範囲 (0) に収まる。
+    for (const draws of [
+      [0, 0],
+      [0.99, 0.99],
+      [0.5, 0.5],
+    ]) {
+      const v = pickVariation(scriptedRand(draws), Infinity)
+      expect(Number.isFinite(v.variantIndex)).toBe(true)
+      expect(v.variantIndex).toBe(0)
+      expect(v.pitchFactor).toBeGreaterThanOrEqual(1 - PITCH_JITTER)
+      expect(v.pitchFactor).toBeLessThan(1 + PITCH_JITTER)
+    }
+    // 悪性 rand と組み合わせても帯域を出ない。
+    for (const { rand } of BAD_RANDS) {
+      const v = pickVariation(rand, Infinity)
+      expect(v.variantIndex).toBe(0)
+      expect(v.pitchFactor).toBeGreaterThanOrEqual(1 - PITCH_JITTER)
+      expect(v.pitchFactor).toBeLessThan(1 + PITCH_JITTER)
+    }
+  })
+
   it('観点11 (残り): splashParams は 1 本のストリームの連続呼出で毎回変わる', () => {
     const stream = lcg(2024)
     const seq = [

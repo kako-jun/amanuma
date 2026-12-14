@@ -12,7 +12,12 @@
  * 起こったか / `play()` が呼ばれたか / volume が設定されたか、を見る。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SoundManager, SPLASH_SAMPLE_COUNT } from './SoundManager'
+import {
+  SoundManager,
+  SPLASH_SAMPLE_COUNT,
+  SFX_VARIANT_COUNTS,
+  type SfxKey,
+} from './SoundManager'
 import { PITCH_JITTER } from './sfxSynth'
 
 // vitest の jsdom 環境では HTMLAudioElement は存在するが、play() は
@@ -1240,5 +1245,706 @@ describe('SoundManager 着水音の追加観点 (#131)', () => {
     expect(instances).toHaveLength(1)
     // splash 2 回 + 先の 1 回。
     expect(created).toHaveLength(3)
+  })
+})
+
+/**
+ * ファイル SFX バリアント一般化の観点テスト (Issue #302)。
+ *
+ * `variantCounts` 注入による実効テーブルのマージ／スナップショット、
+ * 本数の同値分割・境界、バリアント再生の正常系／異常系、合成キー経路、
+ * splash の本数源、BGM／ミュート回帰を固定する。pickVariation 本体の
+ * 帯域や splash 既定 3 本の選択・フォールバック最大 1 回など、既存
+ * テストで充足済みの観点は重複させない。
+ */
+describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', () => {
+  interface CtxRec302 {
+    oscillators: Array<{ frequency: { value: number } }>
+    bufferSources: unknown[]
+  }
+  let ctxInstances: CtxRec302[] = []
+  let savedAudioContext: unknown
+  let savedWebkitAudioContext: unknown
+
+  class MockCtx302 {
+    currentTime = 0
+    sampleRate = 48000
+    state = 'running'
+    destination = {}
+    oscillators: CtxRec302['oscillators'] = []
+    bufferSources: unknown[] = []
+    constructor() {
+      ctxInstances.push(this as unknown as CtxRec302)
+    }
+    resume(): Promise<void> {
+      return Promise.resolve()
+    }
+    close(): Promise<void> {
+      return Promise.resolve()
+    }
+    createOscillator(): unknown {
+      const osc = {
+        type: 'sine',
+        frequency: {
+          value: 0,
+          setValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+      }
+      this.oscillators.push(osc)
+      return osc
+    }
+    createGain(): unknown {
+      return {
+        gain: {
+          value: 0,
+          setValueAtTime: vi.fn(),
+          setTargetAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+      }
+    }
+    createBufferSource(): unknown {
+      const src = { buffer: null, connect: vi.fn(), start: vi.fn() }
+      this.bufferSources.push(src)
+      return src
+    }
+    createBuffer(
+      _channels: number,
+      len: number
+    ): { getChannelData: () => Float32Array } {
+      return { getChannelData: () => new Float32Array(len) }
+    }
+    createBiquadFilter(): unknown {
+      return {
+        type: 'lowpass',
+        frequency: { value: 0 },
+        Q: { value: 0 },
+        connect: vi.fn(),
+      }
+    }
+  }
+
+  function setContexts(ac: unknown, webkit: unknown): void {
+    const w = window as unknown as Record<string, unknown>
+    if (ac === undefined) delete w.AudioContext
+    else w.AudioContext = ac
+    if (webkit === undefined) delete w.webkitAudioContext
+    else w.webkitAudioContext = webkit
+  }
+
+  /** キュー式の決定的乱数。消費回数も数える (枯渇後は 0 を返す)。 */
+  function scriptedRandom(values: number[]): {
+    fn: () => number
+    calls: () => number
+  } {
+    const q = [...values]
+    let n = 0
+    return {
+      fn: () => {
+        n++
+        return q.shift() ?? 0
+      },
+      calls: () => n,
+    }
+  }
+
+  function lcg(seed: number): () => number {
+    let s = seed >>> 0
+    return () => {
+      s = (s * 1664525 + 1013904223) >>> 0
+      return s / 0x100000000
+    }
+  }
+
+  /** Audio 要素の 'error' リスナを取り出して呼ぶ。 */
+  function fireError(a: AudioRec): void {
+    const call = a.addEventListener.mock.calls.find(c => c[0] === 'error')
+    expect(call).toBeDefined()
+    ;(call![1] as () => void)()
+  }
+
+  beforeEach(() => {
+    setupAudioMock()
+    ctxInstances = []
+    const w = window as unknown as Record<string, unknown>
+    savedAudioContext = w.AudioContext
+    savedWebkitAudioContext = w.webkitAudioContext
+    setContexts(MockCtx302, undefined)
+  })
+
+  afterEach(() => {
+    restoreAudioMock()
+    setContexts(savedAudioContext, savedWebkitAudioContext)
+  })
+
+  describe('テーブル／マージ／未設定', () => {
+    it('T-01: SFX_VARIANT_COUNTS は { block-splash: 3 } ちょうどで SPLASH_SAMPLE_COUNT と一致する', () => {
+      expect(SFX_VARIANT_COUNTS).toEqual({ 'block-splash': 3 })
+      expect(Object.keys(SFX_VARIANT_COUNTS)).toEqual(['block-splash'])
+      expect(SFX_VARIANT_COUNTS['block-splash']).toBe(SPLASH_SAMPLE_COUNT)
+    })
+
+    it('T-02: variantCounts 未指定では通常キーは単一ファイル、splash は既定 3 本', () => {
+      const sm = new SoundManager({ random: () => 0 })
+      sm.playSfx('ui-select')
+      expect(created[0].src).toBe('/sounds/ui-select.mp3')
+      sm.playSfx('block-splash')
+      expect(created[1].src).toBe('/sounds/block-splash-1.mp3')
+      const smMax = new SoundManager({ random: () => 0.999 })
+      smMax.playSfx('block-splash')
+      expect(created[2].src).toBe('/sounds/block-splash-3.mp3')
+    })
+
+    it('T-03: variantCounts: {} でも既定は消えない (T-02 と同一)', () => {
+      const sm = new SoundManager({ variantCounts: {}, random: () => 0 })
+      sm.playSfx('ui-select')
+      expect(created[0].src).toBe('/sounds/ui-select.mp3')
+      sm.playSfx('block-splash')
+      expect(created[1].src).toBe('/sounds/block-splash-1.mp3')
+      const smMax = new SoundManager({
+        variantCounts: {},
+        random: () => 0.999,
+      })
+      smMax.playSfx('block-splash')
+      expect(created[2].src).toBe('/sounds/block-splash-3.mp3')
+    })
+
+    it('T-04: 部分注入 { ui-select: 2 } はマージされ、splash の既定 3 本が消えない', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 2 },
+        random: () => 0.999,
+      })
+      sm.playSfx('ui-select')
+      expect(created[0].src).toBe('/sounds/ui-select-2.mp3')
+      sm.playSfx('block-splash')
+      expect(created[1].src).toBe('/sounds/block-splash-3.mp3')
+    })
+
+    it('T-05: { block-splash: undefined } の明示注入は既定 3 に落ちる', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'block-splash': undefined },
+        random: () => 0.999,
+      })
+      sm.playSfx('block-splash')
+      expect(created[0].src).toBe('/sounds/block-splash-3.mp3')
+      const smMin = new SoundManager({
+        variantCounts: { 'block-splash': undefined },
+        random: () => 0,
+      })
+      smMin.playSfx('block-splash')
+      expect(created[1].src).toBe('/sounds/block-splash-1.mp3')
+    })
+
+    it('T-06: 生成後に注入元オブジェクトを書き換えても既存インスタンスは不変で、新規インスタンスには効く (スナップショット)', () => {
+      const counts: Partial<Record<SfxKey, number>> = { 'ui-select': 2 }
+      const sm1 = new SoundManager({
+        variantCounts: counts,
+        random: () => 0.999,
+      })
+      counts['ui-select'] = 5
+      const sm2 = new SoundManager({
+        variantCounts: counts,
+        random: () => 0.999,
+      })
+      sm1.playSfx('ui-select')
+      // スナップショット時点の本数 2 のまま (書き換えた 5 なら -5 になる)。
+      expect(created[0].src).toBe('/sounds/ui-select-2.mp3')
+      sm2.playSfx('ui-select')
+      expect(created[1].src).toBe('/sounds/ui-select-5.mp3')
+      // 注入元の書き換えが既定テーブル自体を汚染していない。
+      expect(SFX_VARIANT_COUNTS).toEqual({ 'block-splash': 3 })
+    })
+
+    it('T-35: { ui-select: Infinity } の非有限エントリは落ちて未登録扱い = 単一ファイル・無加工で鳴る', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': Infinity },
+        random: () => 0,
+      })
+      sm.playSfx('ui-select')
+      expect(created).toHaveLength(1)
+      expect(created[0].src).toBe('/sounds/ui-select.mp3')
+      expect(created[0].playbackRate).toBeUndefined()
+      expect(created[0].preservesPitch).toBeUndefined()
+      expect(created[0].play).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('本数の同値分割・境界', () => {
+    it('T-07: count=1 は {key}.mp3 で playbackRate / preservesPitch とも未代入', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 1 },
+        random: () => 0,
+      })
+      sm.playSfx('ui-select')
+      expect(created[0].src).toBe('/sounds/ui-select.mp3')
+      expect(created[0].playbackRate).toBeUndefined()
+      expect(created[0].preservesPitch).toBeUndefined()
+    })
+
+    it('T-08: count=2 は -1 / -2 のみで、ピッチ付きで再生される', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 2 },
+        random: lcg(42),
+      })
+      for (let i = 0; i < 40; i++) sm.playSfx('ui-select')
+      expect(created).toHaveLength(40)
+      const srcs = new Set(created.map(a => a.src))
+      expect(srcs).toEqual(
+        new Set(['/sounds/ui-select-1.mp3', '/sounds/ui-select-2.mp3'])
+      )
+      for (const a of created) {
+        expect(a.preservesPitch).toBe(false)
+        expect(a.playbackRate).toBeGreaterThanOrEqual(1 - PITCH_JITTER)
+        expect(a.playbackRate).toBeLessThan(1 + PITCH_JITTER)
+      }
+    })
+
+    it('T-09: count=3 と count=4 は上限番号まで到達可能 (N 一般性)', () => {
+      const r3 = scriptedRandom([0, 0, 0.999, 0])
+      const sm3 = new SoundManager({
+        variantCounts: { 'ui-select': 3 },
+        random: r3.fn,
+      })
+      sm3.playSfx('ui-select')
+      expect(created[0].src).toBe('/sounds/ui-select-1.mp3')
+      sm3.playSfx('ui-select')
+      expect(created[1].src).toBe('/sounds/ui-select-3.mp3')
+
+      const r4 = scriptedRandom([0.999, 0])
+      const sm4 = new SoundManager({
+        variantCounts: { 'block-spawn': 4 },
+        random: r4.fn,
+      })
+      sm4.playSfx('block-spawn')
+      expect(created[2].src).toBe('/sounds/block-spawn-4.mp3')
+    })
+
+    it('T-10: count=0 は単一ファイル', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'block-spawn': 0 },
+        random: () => 0,
+      })
+      sm.playSfx('block-spawn')
+      expect(created[0].src).toBe('/sounds/block-spawn.mp3')
+      expect(created[0].playbackRate).toBeUndefined()
+      expect(created[0].preservesPitch).toBeUndefined()
+    })
+
+    it('T-11: count=-5 は単一ファイル', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'block-spawn': -5 },
+        random: () => 0,
+      })
+      sm.playSfx('block-spawn')
+      expect(created[0].src).toBe('/sounds/block-spawn.mp3')
+      expect(created[0].playbackRate).toBeUndefined()
+      expect(created[0].preservesPitch).toBeUndefined()
+    })
+
+    it('T-12: count=NaN は単一ファイル', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'block-spawn': NaN },
+        random: () => 0,
+      })
+      sm.playSfx('block-spawn')
+      expect(created[0].src).toBe('/sounds/block-spawn.mp3')
+      expect(created[0].playbackRate).toBeUndefined()
+      expect(created[0].preservesPitch).toBeUndefined()
+    })
+
+    it('T-13: count=2.9 は -1 / -2 のみ (-3 は出ない、現行挙動の固定)', () => {
+      const r = scriptedRandom([0, 0, 0.5, 0, 0.999, 0, 0.999, 0])
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 2.9 },
+        random: r.fn,
+      })
+      for (let i = 0; i < 4; i++) sm.playSfx('ui-select')
+      expect(created.map(a => a.src)).toEqual([
+        '/sounds/ui-select-1.mp3',
+        '/sounds/ui-select-2.mp3',
+        '/sounds/ui-select-2.mp3',
+        '/sounds/ui-select-2.mp3',
+      ])
+    })
+
+    it('T-14: 番号境界 (count=2): draw 0.5−ε → -1、0.5 → -2、0 → -1 (-0 ではない)', () => {
+      const eps = Number.EPSILON
+      const cases: Array<[number, string]> = [
+        [0.5 - eps, '/sounds/ui-select-1.mp3'],
+        [0.5, '/sounds/ui-select-2.mp3'],
+        [0, '/sounds/ui-select-1.mp3'],
+      ]
+      cases.forEach(([draw, expected], i) => {
+        const r = scriptedRandom([draw, 0])
+        const sm = new SoundManager({
+          variantCounts: { 'ui-select': 2 },
+          random: r.fn,
+        })
+        sm.playSfx('ui-select')
+        expect(created[i].src).toBe(expected)
+      })
+    })
+  })
+
+  describe('バリアント再生の正常系', () => {
+    it('T-15: pitch draw 0 → playbackRate は下限ちょうど、0.5 → 1.0、0.999 → 上限未満', () => {
+      const r = scriptedRandom([0, 0, 0, 0.5, 0, 0.999])
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 2 },
+        random: r.fn,
+      })
+      sm.playSfx('ui-select')
+      expect(created[0].playbackRate).toBe(1 - PITCH_JITTER)
+      sm.playSfx('ui-select')
+      expect(created[1].playbackRate).toBe(1)
+      sm.playSfx('ui-select')
+      expect(created[2].playbackRate).toBeGreaterThan(1.03)
+      expect(created[2].playbackRate).toBeLessThan(1 + PITCH_JITTER)
+    })
+
+    it('T-16: バリアント経路では preservesPitch === false', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 2 },
+        random: () => 0,
+      })
+      sm.playSfx('ui-select')
+      expect(created[0].preservesPitch).toBe(false)
+      expect(created[0].playbackRate).toBe(1 - PITCH_JITTER)
+    })
+
+    it('T-17: バリアント経路でも volume = sfxVolume で、カスタム basePath が番号付き src に反映される', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 2 },
+        sfxVolume: 0.5,
+        basePath: '/assets/',
+        random: () => 0,
+      })
+      sm.playSfx('ui-select')
+      expect(created[0].src).toBe('/assets/ui-select-1.mp3')
+      expect(created[0].volume).toBeCloseTo(0.5, 12)
+    })
+
+    it('T-18: バリアント経路でも error listener が登録される', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 3 },
+        random: () => 0,
+      })
+      sm.playSfx('ui-select')
+      const calls = created[0].addEventListener.mock.calls
+      expect(calls.some(c => c[0] === 'error')).toBe(true)
+    })
+
+    it('T-19: 乱数消費回数はバリアント経路で 1 再生ちょうど 2 回、単一経路で 0 回', () => {
+      const rv = scriptedRandom([])
+      const smVariant = new SoundManager({
+        variantCounts: { 'ui-select': 2 },
+        random: rv.fn,
+      })
+      smVariant.playSfx('ui-select')
+      expect(rv.calls()).toBe(2)
+
+      const rs = scriptedRandom([])
+      const smSingle = new SoundManager({ random: rs.fn })
+      smSingle.playSfx('ui-select')
+      expect(rs.calls()).toBe(0)
+    })
+
+    it('T-20: 連続 2 再生で毎回選び直す (src と rate が変わる)', () => {
+      const r = scriptedRandom([0, 0, 0.999, 0.999])
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 3 },
+        random: r.fn,
+      })
+      sm.playSfx('ui-select')
+      sm.playSfx('ui-select')
+      expect(created[0].src).toBe('/sounds/ui-select-1.mp3')
+      expect(created[0].playbackRate).toBe(1 - PITCH_JITTER)
+      expect(created[1].src).toBe('/sounds/ui-select-3.mp3')
+      expect(created[1].playbackRate).toBeGreaterThan(1.03)
+      expect(created[1].playbackRate).toBeLessThan(1 + PITCH_JITTER)
+      expect(r.calls()).toBe(4)
+    })
+
+    it('T-21: バリアントキー 5 連打で独立した Audio が 5 個でき、各々帯域内の rate を持つ', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 2 },
+        random: lcg(7),
+      })
+      for (let i = 0; i < 5; i++) sm.playSfx('ui-select')
+      expect(created).toHaveLength(5)
+      expect(new Set(created).size).toBe(5)
+      for (const a of created) {
+        expect(a.play).toHaveBeenCalledTimes(1)
+        expect(a.src).toMatch(/^\/sounds\/ui-select-[12]\.mp3$/)
+        expect(a.preservesPitch).toBe(false)
+        expect(a.playbackRate).toBeGreaterThanOrEqual(1 - PITCH_JITTER)
+        expect(a.playbackRate).toBeLessThan(1 + PITCH_JITTER)
+      }
+    })
+  })
+
+  describe('異常系 (通常キー)', () => {
+    it('T-22: Audio 不在では例外なし・合成フォールバックなし', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 2 },
+        random: () => 0,
+      })
+      const saved = globalThis.Audio
+      // @ts-expect-error Audio 不在環境を再現
+      delete globalThis.Audio
+      try {
+        expect(() => sm.playSfx('ui-select')).not.toThrow()
+      } finally {
+        globalThis.Audio = saved
+      }
+      expect(created).toHaveLength(0)
+      expect(ctxInstances).toHaveLength(0)
+    })
+
+    it('T-23: new Audio が throw しても例外なし・無音・再試行なし', () => {
+      audioCtorThrows = true
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 2 },
+        random: () => 0,
+      })
+      expect(() => sm.playSfx('ui-select')).not.toThrow()
+      expect(created).toHaveLength(0)
+      expect(ctxInstances).toHaveLength(0)
+    })
+
+    it('T-24: play() reject は黙殺され、合成フォールバックも Audio 追加生成もない', async () => {
+      playBehavior = () => Promise.reject(new Error('NotAllowedError'))
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 2 },
+        random: () => 0,
+      })
+      expect(() => sm.playSfx('ui-select')).not.toThrow()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(created).toHaveLength(1)
+      expect(ctxInstances).toHaveLength(0)
+    })
+
+    it('T-25: error イベント発火でも何も起きない (合成も 2 個目の Audio もなし)', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 2 },
+        random: () => 0,
+      })
+      sm.playSfx('ui-select')
+      expect(() => fireError(created[0])).not.toThrow()
+      expect(created).toHaveLength(1)
+      expect(ctxInstances).toHaveLength(0)
+    })
+
+    it('T-26: 失敗経路で console.error / console.warn が呼ばれない', async () => {
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        playBehavior = () => Promise.reject(new Error('NotAllowedError'))
+        const sm = new SoundManager({
+          variantCounts: { 'ui-select': 2 },
+          random: () => 0,
+        })
+        sm.playSfx('ui-select')
+        fireError(created[0])
+        audioCtorThrows = true
+        expect(() => sm.playSfx('ui-select')).not.toThrow()
+        audioCtorThrows = false
+        await Promise.resolve()
+        await Promise.resolve()
+        expect(errSpy).not.toHaveBeenCalled()
+        expect(warnSpy).not.toHaveBeenCalled()
+      } finally {
+        errSpy.mockRestore()
+        warnSpy.mockRestore()
+      }
+    })
+
+    it('T-34: 非 splash のファイルキーで play() が同期 throw しても例外なし・無音で終わる (フォールバックなし)', () => {
+      playBehavior = () => {
+        throw new Error('sync throw')
+      }
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 2 },
+        random: () => 0,
+      })
+      expect(() => sm.playSfx('ui-select')).not.toThrow()
+      // Audio は 1 個作られるが、合成フォールバックも追加生成もない。
+      expect(created).toHaveLength(1)
+      expect(created[0].src).toBe('/sounds/ui-select-1.mp3')
+      expect(ctxInstances).toHaveLength(0)
+    })
+
+    it('T-40: バリアント登録キーで異常 rand (NaN / 1 以上) でも src は正規の番号付きで rate は帯域内', () => {
+      for (const bad of [() => NaN, () => 1, () => 2]) {
+        const sm = new SoundManager({
+          variantCounts: { 'ui-select': 3 },
+          random: bad,
+        })
+        expect(() => sm.playSfx('ui-select')).not.toThrow()
+      }
+      expect(created).toHaveLength(3)
+      for (const a of created) {
+        expect(a.src).toMatch(/^\/sounds\/ui-select-[123]\.mp3$/)
+        expect(a.preservesPitch).toBe(false)
+        expect(a.playbackRate).toBeGreaterThanOrEqual(1 - PITCH_JITTER)
+        expect(a.playbackRate).toBeLessThan(1 + PITCH_JITTER)
+      }
+    })
+  })
+
+  describe('合成キー経路', () => {
+    it('T-27: { block-land: 3 } 注入 + AudioContext 利用可では合成優先で Audio 生成ゼロ', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'block-land': 3 },
+        random: () => 0,
+      })
+      sm.playSfx('block-land')
+      expect(created).toHaveLength(0)
+      expect(ctxInstances).toHaveLength(1)
+      // 主打撃 3 パーシャル + 副打撃 3 パーシャル (合成が実際に鳴った)。
+      expect(ctxInstances[0].oscillators).toHaveLength(6)
+    })
+
+    it('T-28: { block-land: 3 } 注入 + AudioContext 無しではファイル落下時に番号付き + ピッチ付き', () => {
+      setContexts(undefined, undefined)
+      const r = scriptedRandom([0.999, 0])
+      const sm = new SoundManager({
+        variantCounts: { 'block-land': 3 },
+        random: r.fn,
+      })
+      sm.playSfx('block-land')
+      expect(created).toHaveLength(1)
+      expect(created[0].src).toBe('/sounds/block-land-3.mp3')
+      expect(created[0].preservesPitch).toBe(false)
+      expect(created[0].playbackRate).toBe(1 - PITCH_JITTER)
+    })
+
+    it('T-39: { block-clear: 3 } 注入 + AudioContext 無しではファイル落下時に番号付き + ピッチ付き (T-28 と対称)', () => {
+      setContexts(undefined, undefined)
+      const r = scriptedRandom([0.999, 0])
+      const sm = new SoundManager({
+        variantCounts: { 'block-clear': 3 },
+        random: r.fn,
+      })
+      sm.playSfx('block-clear')
+      expect(created).toHaveLength(1)
+      expect(created[0].src).toBe('/sounds/block-clear-3.mp3')
+      expect(created[0].preservesPitch).toBe(false)
+      expect(created[0].playbackRate).toBe(1 - PITCH_JITTER)
+    })
+  })
+
+  describe('splash 本数源 (回帰 + 新規)', () => {
+    it('T-29: { block-splash: 2 } では -1 / -2 のみで、フォールバック機構 (error → 合成・最大 1 回) は不変', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'block-splash': 2 },
+        random: lcg(12345),
+      })
+      for (let i = 0; i < 40; i++) sm.playSfx('block-splash')
+      expect(created).toHaveLength(40)
+      const srcs = new Set(created.map(a => a.src))
+      expect(srcs).toEqual(
+        new Set(['/sounds/block-splash-1.mp3', '/sounds/block-splash-2.mp3'])
+      )
+      expect(ctxInstances).toHaveLength(0)
+      // error で合成へフォールバックし、2 回目の error でも二重に鳴らない。
+      const last = created[created.length - 1]
+      fireError(last)
+      expect(ctxInstances).toHaveLength(1)
+      expect(ctxInstances[0].oscillators).toHaveLength(1)
+      fireError(last)
+      expect(ctxInstances[0].oscillators).toHaveLength(1)
+    })
+
+    it('T-30: { block-splash: 5 } では -5 まで到達可能', () => {
+      const r = scriptedRandom([0.999, 0])
+      const sm = new SoundManager({
+        variantCounts: { 'block-splash': 5 },
+        random: r.fn,
+      })
+      sm.playSfx('block-splash')
+      expect(created[0].src).toBe('/sounds/block-splash-5.mp3')
+    })
+
+    it('T-31: { block-splash: 1 } でも block-splash-1.mp3 + ピッチ付き (注入で本数を変えた場合の定義済み挙動: splash は常時番号付きファイルを使う)', () => {
+      // 本数=1 の splash は #302 以前は到達不能だったため、これは従来の
+      // 「現行契約」ではなく、#302 で今回定義した意味論である:
+      // splash は本数によらず常時番号付きファイル + ピッチ付きで鳴る。
+      const sm = new SoundManager({
+        variantCounts: { 'block-splash': 1 },
+        random: () => 0,
+      })
+      sm.playSfx('block-splash')
+      expect(created).toHaveLength(1)
+      expect(created[0].src).toBe('/sounds/block-splash-1.mp3')
+      expect(created[0].preservesPitch).toBe(false)
+      expect(created[0].playbackRate).toBe(1 - PITCH_JITTER)
+    })
+
+    it('T-36: { block-splash: Infinity } の非有限注入は既定 3 本に戻り、-1..-3 から選ばれる', () => {
+      const smMin = new SoundManager({
+        variantCounts: { 'block-splash': Infinity },
+        random: () => 0,
+      })
+      smMin.playSfx('block-splash')
+      expect(created[0].src).toBe('/sounds/block-splash-1.mp3')
+      const smMax = new SoundManager({
+        variantCounts: { 'block-splash': Infinity },
+        random: () => 0.999,
+      })
+      smMax.playSfx('block-splash')
+      expect(created[1].src).toBe('/sounds/block-splash-3.mp3')
+      expect(created[1].preservesPitch).toBe(false)
+    })
+
+    it('T-37: { block-splash: NaN } の非有限注入は既定 3 本に戻る (T-05 の undefined と対)', () => {
+      const smMin = new SoundManager({
+        variantCounts: { 'block-splash': NaN },
+        random: () => 0,
+      })
+      smMin.playSfx('block-splash')
+      expect(created[0].src).toBe('/sounds/block-splash-1.mp3')
+      const smMax = new SoundManager({
+        variantCounts: { 'block-splash': NaN },
+        random: () => 0.999,
+      })
+      smMax.playSfx('block-splash')
+      expect(created[1].src).toBe('/sounds/block-splash-3.mp3')
+      expect(created[1].preservesPitch).toBe(false)
+    })
+  })
+
+  describe('BGM / ミュート回帰', () => {
+    it('T-32: variantCounts 注入済みでも playBgm は {bgm}.mp3・loop・volume 従来通りで rate / preservesPitch 無代入', () => {
+      const sm = new SoundManager({
+        variantCounts: { 'ui-select': 2 },
+        random: () => 0,
+      })
+      sm.playBgm('bgm-title')
+      expect(created).toHaveLength(1)
+      expect(created[0].src).toBe('/sounds/bgm-title.mp3')
+      expect(created[0].loop).toBe(true)
+      expect(created[0].volume).toBeCloseTo(0.4, 12)
+      expect(created[0].play).toHaveBeenCalledTimes(1)
+      expect(created[0].playbackRate).toBeUndefined()
+      expect(created[0].preservesPitch).toBeUndefined()
+    })
+
+    it('T-33: ミュート時にバリアントキーを再生しても Audio 生成ゼロかつ乱数消費ゼロ', () => {
+      const r = scriptedRandom([])
+      const sm = new SoundManager({
+        muted: true,
+        variantCounts: { 'ui-select': 2 },
+        random: r.fn,
+      })
+      sm.playSfx('ui-select')
+      expect(created).toHaveLength(0)
+      expect(r.calls()).toBe(0)
+    })
   })
 })

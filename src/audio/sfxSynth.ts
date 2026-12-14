@@ -62,9 +62,13 @@ export interface Variation {
  * rand を 2 回消費する: 1 回目でバリアントを一様に選び、2 回目で
  * ピッチ係数を [1 - PITCH_JITTER, 1 + PITCH_JITTER) から一様に選ぶ。
  * variantCount が 1 未満や非整数でも安全側 (1 個) に丸める。
+ * 非有限 (NaN / ±Infinity) の場合も 1 個扱いとし、`variantIndex` が
+ * 非有限にならないようにする。
  */
 export function pickVariation(rand: RandFn, variantCount: number): Variation {
-  const count = Math.max(1, Math.floor(variantCount) || 1)
+  const count = Number.isFinite(variantCount)
+    ? Math.max(1, Math.floor(variantCount) || 1)
+    : 1
   const variantIndex = Math.min(count - 1, Math.floor(unit(rand) * count))
   const pitchFactor = 1 + (unit(rand) * 2 - 1) * PITCH_JITTER
   return { variantIndex, pitchFactor }
