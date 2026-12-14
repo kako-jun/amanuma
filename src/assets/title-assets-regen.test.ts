@@ -11,7 +11,8 @@
  * 再生成は一時ディレクトリへ出力し、コミット済みアセットには
  * 一切触れない。比較対象は生成スクリプトの全出力 (タイトルロゴ 1 点 /
  * メニュー PNG 10 点 / リザルト見出し PNG 4 点 (英語のみ、Issue #262) / 設定画面見出し PNG
- * 1 点 (英語のみ、Issue #257 / #262) / はじめる 2 点 / リザルト行 6 点) で、各点の sha256 が
+ * 1 点 (英語のみ、Issue #257 / #262) / ポーズ見出し PNG 1 点 (英語のみ、Issue #43) /
+ * はじめる 2 点 / リザルト行 6 点) で、各点の sha256 が
  * `src/assets/` のコミット済みファイルと一致することを固定する。
  * 見出しの共通化 (render_dot_matrix 化) がロゴ / メニューの出力を
  * 1 バイトも変えていないことの固定も兼ねる。
@@ -43,6 +44,7 @@ const OUTPUT_NAMES = [
   'result-heading-en-win.png',
   'result-heading-en-lose.png',
   'settings-heading-en.png',
+  'pause-heading-en.png',
   'menu-setup-ja-start.png',
   'menu-setup-en-start.png',
   'menu-result-ja-retry.png',
@@ -58,10 +60,11 @@ function sha256Hex(bytes: Uint8Array): string {
 }
 
 describe.skipIf(!regen)('タイトルアセット再生成の決定性 (Issue #208)', () => {
-  it('T208-G01: 再生成した全出力 24 点 (ロゴ 1 点 / メニュー 10 点 / 見出し 4 点 / 設定見出し 1 点 / はじめる 2 点 / リザルト行 6 点) がコミット済みアセットとバイト一致する', () => {
+  it('T208-G01: 再生成した全出力 25 点 (ロゴ 1 点 / メニュー 10 点 / 見出し 4 点 / 設定見出し 1 点 / ポーズ見出し 1 点 / はじめる 2 点 / リザルト行 6 点) がコミット済みアセットとバイト一致する', () => {
     // Issue #235: 「タイトルへ」のリザルト行画像は廃止 (左上 BackButton 化)。
     // Issue #257: 設定画面見出しが増えた。Issue #262: 見出しは英語のみとなり 24 点。
-    expect(OUTPUT_NAMES).toHaveLength(24)
+    // Issue #43: ポーズ見出し (pause-heading-en.png) が増えて 25 点。
+    expect(OUTPUT_NAMES).toHaveLength(25)
     expect(OUTPUT_NAMES).not.toContain('menu-result-ja-title.png')
     expect(OUTPUT_NAMES).not.toContain('menu-result-en-title.png')
     // 設定済みなのに PIL が無い場合は skip ではなく fail。
