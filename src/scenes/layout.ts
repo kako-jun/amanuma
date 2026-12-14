@@ -204,7 +204,7 @@ export const BACK_BUTTON_MARGIN_PX = 8
 /**
  * 戻るボタンのタップ判定の高さ [px] (Issue #134)。
  * 導入当時は設定画面の行高 ({@link optionsLayout}) やタイトル画面の
- * 行間と揃えた 46px であったが、Issue #228 でそれらの行高は
+ * portrait 行間と揃えた 46px であったが、Issue #228 でそれらの行高は
  * 横長 60px / 縦長 62px に統一された。「もどる」は 20px の
  * 素テキスト行の例外として本値を 46px のまま据え置く
  * (DESIGN.md の最小タップターゲットは 48px であり、本値はその
