@@ -43,6 +43,12 @@
   リザルト見出し (`result-heading-*`) とは別系統の画面見出しで
   あることが分かるよう、ファイル名を分ける。描画は
   `render_heading` をそのまま使う (英語 1 点)。
+- ポーズ見出し `pause-heading-en.png` (Issue #43、英語のみ):
+  一時停止オーバーレイの "PAUSE" も、リザルト見出しと同じ見出し
+  系統の画像アートで出すための専用アセット。状態見出しである
+  ことが分かるよう、リザルト見出し (`result-heading-*`) や
+  設定画面見出し (`settings-heading-*`) とはファイル名を分ける。
+  描画は `render_heading` をそのまま使う (英語 1 点)。
 
 フォント: このマシンに存在する
 `/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc`
@@ -154,6 +160,15 @@ HEADING_ITEMS: list[tuple[str, str]] = [
 # (リザルト見出しの `result-heading-*` とは別系統)。
 SETTINGS_HEADING_ITEMS: list[tuple[str, str]] = [
     ("en", "SETTINGS"),
+]
+
+# ポーズ見出し項目 (Issue #43、英語のみ): (言語サフィックス, 表示文言)。
+# 一時停止オーバーレイの状態見出しもリザルト見出しと同じ見出し系統の
+# 画像アートで出すための専用アセットで、ファイル名は
+# `pause-heading-en.png` (リザルト見出しの `result-heading-*` や
+# 設定画面見出しの `settings-heading-*` とは別系統)。
+PAUSE_HEADING_ITEMS: list[tuple[str, str]] = [
+    ("en", "PAUSE"),
 ]
 
 
@@ -330,6 +345,12 @@ def main(argv: list[str]) -> int:
     for lang, text in SETTINGS_HEADING_ITEMS:
         img = render_heading(text)
         name = f"settings-heading-{lang}.png"
+        img.save(out_dir / name)
+        print(f"{name}: {img.size[0]}x{img.size[1]} text={text}")
+
+    for lang, text in PAUSE_HEADING_ITEMS:
+        img = render_heading(text)
+        name = f"pause-heading-{lang}.png"
         img.save(out_dir / name)
         print(f"{name}: {img.size[0]}x{img.size[1]} text={text}")
 

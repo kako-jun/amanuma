@@ -37,7 +37,14 @@ import {
 } from './clickableStyle'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { setLanguage } from '../lib/language'
-import { BACK_BUTTON_ROW_HEIGHT_PX, titleLayout, VIEW_H } from './layout'
+import {
+  BACK_BUTTON_ROW_HEIGHT_PX,
+  titleBestReadoutPosition,
+  titleLayout,
+  VIEW_H,
+} from './layout'
+import { formatScoreDigits } from '../game/scoreDisplay'
+import { HIGH_SCORE_STORAGE_KEY } from '../persistence/highScore'
 
 describe('TitleScene', () => {
   let keyboard: KeyboardManager
@@ -2141,8 +2148,9 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(t.continueEntry?.node.visible).toBe(true)
 
     // child の内訳: 下線 1 + メイン段 4 + 選択段 4 + 問題段 1 +
-    // 問題段の人数行 2 (Issue #223) + つづきから 1 = 13。
-    expect(scene.children.length).toBe(13)
+    // 問題段の人数行 2 (Issue #223) + つづきから 1 +
+    // BEST 読み出し 1 (Issue #45) = 14。
+    expect(scene.children.length).toBe(14)
   })
 
   it('T112-23: テクスチャ全 null でもタップ / hover / update が全経路で成立する', () => {
@@ -3870,5 +3878,127 @@ describe('TitleScene 「はじめる」右寄せ (Issue #226 新規ピン)', () 
     expect(started).toEqual([
       { kind: 'single', mode: 'timeAttack', difficulty: 'easy' },
     ])
+  })
+})
+
+describe('TitleScene の BEST 読み出し (Issue #45)', () => {
+  let keyboard: KeyboardManager
+  let unsub: (() => void) | null = null
+  const scenes: TitleScene[] = []
+
+  beforeEach(() => {
+    localStorage.clear()
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+  })
+
+  afterEach(() => {
+    unsub?.()
+    unsub = null
+    keyboard.detach()
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    localStorage.clear()
+  })
+
+  function makeScene(): TitleScene {
+    const scene = new TitleScene(() => undefined)
+    scenes.push(scene)
+    unsub = scene.attachInputs(keyboard)
+    return scene
+  }
+
+  function fire(key: string): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    )
+  }
+
+  it('T45-T01: 記録ありではメイン段で BEST 読み出しが見え、数字列は formatScoreDigits(記録) と一致する', () => {
+    localStorage.setItem(HIGH_SCORE_STORAGE_KEY, '12345')
+    const scene = makeScene()
+    expect(scene.getStage()).toBe('main')
+    expect(scene.isBestReadoutVisible).toBe(true)
+    expect(scene.bestReadout.visible).toBe(true)
+    expect(scene.getBestScoreDigits()).toBe(formatScoreDigits(12345))
+    expect(scene.getBestScoreDigits()).toBe('012345')
+  })
+
+  it('T45-T02: BEST 読み出しの配置は titleBestReadoutPosition (ロゴ左端揃え・ロゴ下端の直下)', () => {
+    localStorage.setItem(HIGH_SCORE_STORAGE_KEY, '100')
+    const scene = makeScene()
+    scene.applyLayout(800, 650)
+    const expected = titleBestReadoutPosition(titleLayout(800, 650))
+    expect(scene.bestReadout.x).toBe(expected.x)
+    expect(scene.bestReadout.y).toBe(expected.y)
+  })
+
+  it('T45-T03: 記録なし (未設定 / 0) ではメイン段でも読み出しは隠れる', () => {
+    const unset = makeScene()
+    expect(unset.isBestReadoutVisible).toBe(false)
+    expect(unset.bestReadout.visible).toBe(false)
+    expect(unset.getBestScoreDigits()).toBe(formatScoreDigits(0))
+
+    localStorage.setItem(HIGH_SCORE_STORAGE_KEY, '0')
+    const zero = makeScene()
+    expect(zero.isBestReadoutVisible).toBe(false)
+    expect(zero.bestReadout.visible).toBe(false)
+  })
+
+  it('T45-T04: 選択段・問題段では記録があっても読み出しは隠れる', () => {
+    localStorage.setItem(HIGH_SCORE_STORAGE_KEY, '9999')
+    const scene = makeScene()
+    expect(scene.isBestReadoutVisible).toBe(true)
+
+    fire('1')
+    expect(scene.getStage()).toBe('setup')
+    expect(scene.isBestReadoutVisible).toBe(false)
+    expect(scene.bestReadout.visible).toBe(false)
+
+    fire('Escape')
+    expect(scene.getStage()).toBe('main')
+    expect(scene.isBestReadoutVisible).toBe(true)
+
+    fire('3')
+    expect(scene.getStage()).toBe('problem')
+    expect(scene.isBestReadoutVisible).toBe(false)
+    expect(scene.bestReadout.visible).toBe(false)
+  })
+
+  it('T45-T05: 保存値が変わってメイン段へ戻ると読み直され、新しい値が出る', () => {
+    localStorage.setItem(HIGH_SCORE_STORAGE_KEY, '100')
+    const scene = makeScene()
+    expect(scene.getBestScoreDigits()).toBe('000100')
+
+    // ラン中に記録が更新された想定で保存値を差し替え、段を往復する。
+    localStorage.setItem(HIGH_SCORE_STORAGE_KEY, '777')
+    fire('1')
+    expect(scene.getStage()).toBe('setup')
+    fire('Escape')
+    expect(scene.getStage()).toBe('main')
+    expect(scene.isBestReadoutVisible).toBe(true)
+    expect(scene.getBestScoreDigits()).toBe(formatScoreDigits(777))
+    expect(scene.getBestScoreDigits()).toBe('000777')
+  })
+
+  it('T45-T06: refreshLanguage でも読み直される (言語不変の早期 return より前に再読込される)', () => {
+    localStorage.setItem(HIGH_SCORE_STORAGE_KEY, '100')
+    const scene = makeScene()
+    expect(scene.getBestScoreDigits()).toBe('000100')
+
+    localStorage.setItem(HIGH_SCORE_STORAGE_KEY, '4242')
+    scene.refreshLanguage()
+    expect(scene.getBestScoreDigits()).toBe('004242')
+    expect(scene.isBestReadoutVisible).toBe(true)
+  })
+
+  it('T45-T07: child 内訳に BEST 読み出し 1 件が含まれる (T112-22 の 13→14 更新の独立検証)', () => {
+    const scene = makeScene()
+    // 内訳: 下線 1 + メイン段 4 + 選択段 4 + 問題段 1 +
+    // 問題段の人数行 2 (Issue #223) + つづきから 1 +
+    // BEST 読み出し 1 (Issue #45) = 14。
+    expect(scene.children.length).toBe(14)
+    expect(scene.children).toContain(scene.bestReadout)
   })
 })

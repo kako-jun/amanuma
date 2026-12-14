@@ -73,6 +73,12 @@ Issue #257 pins:
   13. Issue #262: headings are English-only (JA result headings 4
       and the JA settings heading 1 are removed), so the generator
       outputs 24 files (29 − 5) and no JA heading files.
+
+Issue #43 pins:
+  14. PAUSE_HEADING_ITEMS content: the single pause-heading entry
+      (en "PAUSE"), rendered with render_heading like the result
+      headings, so the generator outputs 25 files (24 + 1) and
+      OUTPUT_NAMES matches.
 """
 
 import hashlib
@@ -126,6 +132,7 @@ OUTPUT_NAMES = [
     "result-heading-en-win.png",
     "result-heading-en-lose.png",
     "settings-heading-en.png",
+    "pause-heading-en.png",
     "menu-setup-ja-start.png",
     "menu-setup-en-start.png",
     "menu-result-ja-retry.png",
@@ -402,6 +409,30 @@ class SettingsHeadingItems(unittest.TestCase):
                 self.assertEqual(regenerated, committed, msg=name)
 
 
+class PauseHeadingItems(unittest.TestCase):
+    """Issue #43: the pause overlay heading is its own English-only
+    heading-system asset (pause-heading-en.png), rendered with
+    render_heading, distinct from result-heading-*."""
+
+    def test_pause_heading_items_content_is_pinned(self):
+        self.assertEqual(
+            gen.PAUSE_HEADING_ITEMS,
+            [
+                ("en", "PAUSE"),
+            ],
+        )
+
+    def test_regenerated_pause_heading_png_matches_committed_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            self.assertEqual(
+                gen.main(["make-title-assets.py", str(out_dir)]), 0
+            )
+            regenerated = (out_dir / "pause-heading-en.png").read_bytes()
+            committed = (ASSETS_DIR / "pause-heading-en.png").read_bytes()
+            self.assertEqual(regenerated, committed)
+
+
 class BattleRegeneration(unittest.TestCase):
     def test_regenerated_battle_pngs_match_committed_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -439,10 +470,11 @@ class SetupAndResultItems(unittest.TestCase):
             ],
         )
 
-    def test_output_names_cover_all_24_generator_outputs(self):
-        self.assertEqual(len(OUTPUT_NAMES), 24)
+    def test_output_names_cover_all_25_generator_outputs(self):
+        self.assertEqual(len(OUTPUT_NAMES), 25)
         for name in (
             "settings-heading-en.png",
+            "pause-heading-en.png",
             "menu-setup-ja-start.png",
             "menu-setup-en-start.png",
             "menu-result-ja-retry.png",
@@ -464,7 +496,7 @@ class SetupAndResultItems(unittest.TestCase):
         ):
             self.assertNotIn(name, OUTPUT_NAMES)
 
-    def test_generated_output_file_set_is_exactly_the_24_names(self):
+    def test_generated_output_file_set_is_exactly_the_25_names(self):
         # Issue #262 audit: the assertNotIn checks above only pin this
         # module's own OUTPUT_NAMES constant, not what the generator
         # actually writes. Enumerate a real run's output directory so

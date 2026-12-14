@@ -74,6 +74,7 @@ import {
   scoreDisplayFitScale,
   setupRowCenterY,
   titleBackPosition,
+  titleBestReadoutPosition,
   titleLayout,
   titleLogoSpritePlacement,
   singleLayout,
@@ -687,7 +688,8 @@ describe('layout: 対戦ニキシー管表示 (Issue #109)', () => {
       const unitBottomAbs =
         layout.boardY + pos.y + nixieHeightOfSingle() * scale
       expect(unitBottomAbs).toBeLessThanOrEqual(layout.boardY + 1e-9)
-      // Issue #241 で台座が無くなり自然高さ (71) が帯 (≈95.8) に
+      // Issue #241 で台座が無くなり自然高さが帯 (≈95.8) に
+      // 収まるようになり、Issue #42 の補助行で 94 になってもなお
       // 収まるため、landscape も portrait も等倍のまま盤面上端より
       // 上に収まる。
       expect(scale).toBe(1)
@@ -710,14 +712,14 @@ describe('layout: シングル表示器の帯フィットスケール (Issue #10
     expect(scoreDisplayFitScale(100, 50)).toBe(0.5)
   })
 
-  it('NX109-L-08: landscape の実定数でも帯が自然高さ (71、Issue #241) を超え、フィットは 1.0 になる', () => {
+  it('NX109-L-08: landscape の実定数でも帯が自然高さ (94、Issue #241 / #42) を超え、フィットは 1.0 になる', () => {
     const layout = singleLayout('landscape', BOARD_W, BOARD_H)
     const band = layout.boardY - SCORE_TOP_PX
     const h = nixieHeightOfSingle()
-    // Issue #241 で台座が無くなり自然高さは 71 まで下がったため、
-    // landscape の帯 (≈95.8) でも等倍で収まる (旧値 ≈0.929 は台座
-    // 込み高さ 103.07 前提のもの)。
-    expect(h).toBeCloseTo(71, 10)
+    // Issue #241 で台座が無くなり自然高さは 71 まで下がり、
+    // Issue #42 の補助行で 94 になったが、landscape の帯 (≈95.8)
+    // でも等倍で収まる (旧値 ≈0.929 は台座込み高さ 103.07 前提のもの)。
+    expect(h).toBeCloseTo(94, 10)
     expect(band).toBeGreaterThan(h)
     expect(scoreDisplayFitScale(h, band)).toBe(1)
     // portrait の実定数でも帯が自然高さを超え、ちょうど 1。
@@ -793,6 +795,33 @@ describe('layout: titleLayout / optionsLayout の実値固定 (Issue #85)', () =
     })
     const layout = titleLayout(420, 740)
     expect(layout.setupLineHeight).toBe(layout.menuLineHeight)
+  })
+
+  it('TC-45-L-01: titleBestReadoutPosition は landscape (800×650) で絶対値に固定される (導出ピン)', () => {
+    // 手計算による導出 (実装と同じ式をなぞる循環ピンではなく、
+    // ロゴ幾何の定数からの絶対値):
+    //   logoX = -800/2 + 20 (TITLE_LOGO_MARGIN_PX) = -380
+    //   logoY = -650/2 + 20 = -305
+    //   logoWidth = min(600, 800 - 20×2) = 600
+    //   logoHeight = 600 × (168 / 2976) (グリフ高 / グリフ幅)
+    //              = 33.87096774193548…
+    //   y = logoY + logoHeight + 12 (TITLE_BEST_GAP_PX)
+    //     = -305 + 33.87096774193548… + 12 = -259.1290322580645…
+    const pos = titleBestReadoutPosition(titleLayout(800, 650))
+    expect(pos.x).toBe(-380)
+    expect(pos.y).toBeCloseTo(-259.1290322580645, 10)
+  })
+
+  it('TC-45-L-02: titleBestReadoutPosition は portrait (420×740) で絶対値に固定される (導出ピン)', () => {
+    // 手計算による導出:
+    //   logoX = -420/2 + 20 = -190
+    //   logoY = -740/2 + 20 = -350
+    //   logoWidth = 420 - 20×2 = 380 (portrait はマージン分を引いた全幅)
+    //   logoHeight = 380 × (168 / 2976) = 21.45161290322580…
+    //   y = -350 + 21.45161290322580… + 12 = -316.5483870967742…
+    const pos = titleBestReadoutPosition(titleLayout(420, 740))
+    expect(pos.x).toBe(-190)
+    expect(pos.y).toBeCloseTo(-316.5483870967742, 10)
   })
 
   it('TC-85-L-12: portrait では全要素がフレーム (半高 370) 内に収まる', () => {

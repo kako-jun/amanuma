@@ -19,6 +19,7 @@ import {
 import {
   NIXIE_DIGIT_FILAMENT_END_RATIO,
   NIXIE_GLYPH_ASPECT,
+  NIXIE_SMALL_GLYPH_HEIGHT_PX,
   nixieRowFitScale,
   nixieRowLeadingInkInsetPx,
   nixieRowTextWidthPx,
@@ -290,7 +291,8 @@ export function scoreDisplayAnchor(
  * `boardTop - SCORE_TOP_PX` しかない。ユニットの自然高さ (scale 1)
  * が帯を超える場合は帯にちょうど収まるよう縮小し、帯が十分に
  * 広い場合は 1 (等倍) のままにする: `min(1, band / unitHeight)`。
- * Issue #241 で台座を撤去して自然高さは 71px になったため、
+ * Issue #241 で台座を撤去して自然高さは 71px になり、Issue #42 の
+ * 補助行で 94px になったが、
  * landscape (帯 ≈ 95.80px) でも portrait (帯 ≈ 185.80px) でも
  * 1 のまま変わらない (台座があった頃は landscape で ≈ 0.929)。
  *
@@ -859,6 +861,63 @@ export function titleLogoSpritePlacement(layout: TitleLayout): {
     x: layout.logoX - TITLE_LOGO_PADDING_PX * scale,
     y: layout.logoY - TITLE_LOGO_PADDING_PX * scale,
     scale,
+  }
+}
+
+/**
+ * タイトル画面メイン段の BEST 読み出し (Issue #45) とロゴグリフ
+ * 下端の間の間隔 [px]。
+ *
+ * ロゴの下に置く要素の間隔は、選択段・問題段の「もどる」行が
+ * 既に使っている {@link TITLE_BACK_GAP_PX} (12px) がこの画面の
+ * リズムであるため、それに揃える (読み出しも「ロゴに従属する
+ * 1 要素」として同じ呼吸でぶら下がる)。
+ */
+export const TITLE_BEST_GAP_PX = 12
+
+/**
+ * BEST 読み出しのニキシー管グリフ高さ [px] (Issue #45)。
+ *
+ * 導出: BEST はタイトルの常設の静かな読み出しであり、結果の
+ * ヘッドライン読み出し (リザルト情報ブロックの 48px) ではない。
+ * ニキシー家系で「静かな読み出し」の寸法はライブ表示器の小行
+ * ({@link NIXIE_SMALL_GLYPH_HEIGHT_PX} = 22px、経過時間・差分の
+ * 行) であり、それをそのまま使う。ロゴグリフ高さ (landscape
+ * ≈33.9px) に対しても従属した大きさに収まり、タイトル構図の
+ * 主役 (ロゴと右下メニュー) を圧迫しない。6 桁 (書式は
+ * `formatScoreDigits`) の行幅は 6 × 22 × (96/144) + 5 × 22 ×
+ * 0.08 ≈ 96.8px で、ラベルと合わせても左側の空きに十分収まる。
+ */
+export const TITLE_BEST_GLYPH_HEIGHT_PX = NIXIE_SMALL_GLYPH_HEIGHT_PX
+
+/**
+ * BEST 読み出しのラベルと数字列の間隔 [px] (Issue #45)。
+ * リザルト情報ブロックではラベル–数字間隔はセル基準で ≈26px
+ * あるが、あちらは右アンカーの数字列との間隔であり、こちらは
+ * 左から inline に並ぶ 1 行なので、ラベルの字面の直後に数字が
+ * 続いて読める 12px とする (タイトル画面フッターの要素間隔
+ * gap 12px とも一致する)。
+ */
+export const TITLE_BEST_LABEL_GAP_PX = 12
+
+/**
+ * タイトル画面メイン段の BEST 読み出しの配置 (中心原点座標、
+ * 純粋関数、Issue #45)。
+ *
+ * 左端はロゴのグリフ左端 (layout.logoX = 左マージン
+ * {@link TITLE_LOGO_MARGIN_PX}) に揃え、上端はロゴグリフ下端の
+ * {@link TITLE_BEST_GAP_PX} 下に置く。返り値は読み出しコンテナ
+ * (ラベル + 数字列) の左上である。この領域は選択段・問題段では
+ * 「もどる」行 ({@link titleBackPosition}) が使うため、読み出しは
+ * メイン段でのみ表示する (TitleScene 側の規則)。
+ */
+export function titleBestReadoutPosition(layout: TitleLayout): {
+  x: number
+  y: number
+} {
+  return {
+    x: layout.logoX,
+    y: layout.logoY + layout.logoHeight + TITLE_BEST_GAP_PX,
   }
 }
 

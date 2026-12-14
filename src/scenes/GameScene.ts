@@ -20,14 +20,18 @@ import { gameDifficultyOf, gameModeOf, isTimeAttack } from '../game/mode'
 import { KifuRecorder, queuedPieceToKifu } from '../kifu/recorder'
 import { encodeBoardRows } from '../kifu/boardCodec'
 import type { KifuRecord } from '../kifu/types'
-import { scoreGainForClear } from '../game/scoreDisplay'
+import { hasRemainingTargets, scoreGainForClear } from '../game/scoreDisplay'
+import { countSevens } from '../game/board'
 import {
   SCORE_TOP_PX,
   scoreDisplayAnchor,
   singleBoardPosition,
   singleLayout,
+  viewSizeForMode,
+  type LayoutMode,
 } from './layout'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
+import { PauseOverlay } from './PauseOverlay'
 import type { SoundManager } from '../audio/SoundManager'
 
 export interface RestartSource {
@@ -44,6 +48,14 @@ export interface RestartSource {
  */
 export class GameScene {
   readonly board: PlayerBoard
+  /**
+   * 一時停止オーバーレイ (Issue #43)。盤面 (PlayerBoard) の子として
+   * 載せ、表示中は盤面の最前面でビュー全体を覆う。可視は盤面の
+   * 現在 status から駆動する (`syncPauseOverlay`)。配置は盤面
+   * ローカル座標でビュー中心へ合わせるため、`layoutPauseOverlay`
+   * がレイアウト再計算のたびに引き直す。
+   */
+  readonly pauseOverlay: PauseOverlay
   private readonly app: Application | null
   private tickerFn: ((ticker: Ticker) => void) | null = null
   private restartSource: RestartSource | null = null
@@ -127,6 +139,11 @@ export class GameScene {
         // 参照は呼び出し時点の `this.scoreDisplay` で解決する。
         onChain: (clearedCount, chainLevel, groups) => {
           this.scoreDisplay.notifyGain(scoreGainForClear(groups, chainLevel))
+          // 連鎖表示 (Issue #42): 消去ステップの段数を即座に渡す
+          // (state.chainCount への書き込みはこの通知の直後であり、
+          // 毎フレームの refreshScoreDisplay の追従と二重化するが、
+          // setChainCount は変化時のみ再描画するため無駄はない)。
+          this.scoreDisplay.setChainCount(chainLevel)
           // 棋譜記録 (Issue #168): 消去ステップを観測中の手へ集計する。
           this.kifuRecorder.recordChainStep(0, clearedCount, chainLevel)
         },
@@ -172,9 +189,65 @@ export class GameScene {
       soundManager
     )
     this.board.addChild(this.scoreDisplay)
+    // 一時停止オーバーレイ (Issue #43): 盤面の子として載せる。
+    // 非表示の間は重なり順を主張せず、表示する瞬間に
+    // `syncPauseOverlay` が最前面へ載せ直す (スコア表示が通常時の
+    // 最前面である QA109-35 の不変条件と両立させるため)。
+    this.pauseOverlay = new PauseOverlay()
+    this.board.addChild(this.pauseOverlay)
     if (app !== null) {
       app.stage.addChild(this.board)
     }
+  }
+
+  /**
+   * 一時停止オーバーレイを現在のビューで配置し直す (Issue #43)。
+   *
+   * オーバーレイの原点はビュー中心 (PauseOverlay の座標系) で、
+   * 盤面ローカル座標では (ビュー中心 − 盤面のビュー原点) になる。
+   * main.ts 統合モードでは `placeSingleBoard` が盤面を動かすたびに
+   * `layoutScoreDisplay` と並んで呼ばれ、横長 / 縦長どちらのビュー
+   * でもビュー全体を覆う。ビュー寸法はモードから導く
+   * (`viewSizeForMode`)。
+   */
+  layoutPauseOverlay(
+    mode: LayoutMode,
+    boardViewX: number,
+    boardViewY: number
+  ): void {
+    const { width: viewW, height: viewH } = viewSizeForMode(mode)
+    this.pauseOverlay.x = viewW / 2 - boardViewX
+    this.pauseOverlay.y = viewH / 2 - boardViewY
+    this.pauseOverlay.layout(viewW, viewH, mode)
+  }
+
+  /**
+   * 一時停止オーバーレイの可視を盤面の現在 status へ同期する
+   * (Issue #43)。キーハンドラではなく status 駆動にすることで、
+   * 'paused' で復元された局面でも初期化直後から表示される。
+   */
+  private syncPauseOverlay(): void {
+    const paused = this.board.getState()?.status === 'paused'
+    if (paused) {
+      // 本メソッドは毎フレーム呼ばれるため、ポーズ中は毎フレーム
+      // addChild し直す (Issue #43): addChild し直すと末尾
+      // (= 最前面) へ移動するので、既に最前面のときは実質 no-op で、
+      // 最前面であることを保ち続ける。
+      this.board.addChild(this.pauseOverlay)
+    } else {
+      // 再開 / 非ポーズ時はスコア表示を最前面へ戻す (Issue #43):
+      // ポーズ中にオーバーレイが末尾へ移動したままでは、隠れた
+      // オーバーレイが最後の子として残り QA109-35 の不変条件
+      // (非表示時はスコア表示が盤面の最後の子) を破る。
+      // initWithState と同じ作法でスコア表示を addChild し直して
+      // 末尾へ戻す。オーバーレイは盤面の子のまま残る (親子関係は
+      // 変えない)。既にスコア表示が最後の子のときは触らない。
+      const children = this.board.children
+      if (children[children.length - 1] !== this.scoreDisplay) {
+        this.board.addChild(this.scoreDisplay)
+      }
+    }
+    this.pauseOverlay.setPaused(paused)
   }
 
   /**
@@ -191,8 +264,9 @@ export class GameScene {
    * なければならない (Issue #109)。ユニットの自然高さが帯を超える
    * 場合は、帯にちょうど収まるスケールへ縮小してから置く
    * (`scoreDisplayFitScale` / `NixieScoreDisplay.fitToBandHeight`)。
-   * Issue #241 の台座撤去で自然高さは 71px になり、現在のビューでは
-   * landscape / portrait とも帯が十分に広く、スケールは 1 のままになる。
+   * Issue #241 の台座撤去で自然高さは 71px になり、Issue #42 の
+   * 補助行で 94px になったが、現在のビューでは landscape (帯
+   * ≈95.8px) / portrait とも帯が十分に広く、スケールは 1 のままになる。
    */
   layoutScoreDisplay(
     viewWidthPx: number,
@@ -237,6 +311,20 @@ export class GameScene {
     // ロック観測を通らない経路でも表示が単一の真実 (PlayerBoard の
     // 手数) に一致する。変化時のみ再描画されるため毎フレーム呼んでよい。
     this.scoreDisplay.setMoves(this.board.getMovesUsed(), this.movesLimit())
+    // 補助行 (Issue #42): 連鎖段数は state.chainCount (ChainRunner が
+    // 書き込む単一の真実) へ毎フレーム追従させる。残ターゲット数は
+    // ターゲットが存在するラン (タイムアタック、および clearTargets
+    // 問題 — 判定は hasRemainingTargets が PlayerBoard の決着分岐と
+    // 一致させる) でのみ countSevens を渡し、それ以外は null で消す。
+    this.scoreDisplay.setChainCount(state.chainCount)
+    this.scoreDisplay.setRemainingTargets(
+      hasRemainingTargets(
+        isTimeAttack(state),
+        this.board.getProblemGoal()?.type ?? null
+      )
+        ? countSevens(state)
+        : null
+    )
     const score = state.score
     if (score === this.lastShownScore) return
     this.lastShownScore = score
@@ -310,6 +398,9 @@ export class GameScene {
     // 埋もれる。addChild し直すと末尾 (= 最前面) へ移動するので、盤面の
     // セットアップが終わったここで意図を固定する。
     this.board.addChild(this.scoreDisplay)
+    // 復元した 'paused' 局面でも初期化直後からオーバーレイが出る
+    // よう、現在 status へ即座に同期する (Issue #43)。
+    this.syncPauseOverlay()
     // スコア表示は新しい state の値から出し直す (Issue #83)。
     this.lastShownScore = null
     // 経過時間の起点 (Issue #109): スコアアタックでは「開始」は
@@ -327,6 +418,7 @@ export class GameScene {
       const { width, height } = this.board.getBoardSize()
       const layout = singleLayout('landscape', width, height)
       this.layoutScoreDisplay(layout.viewW, layout.boardX, layout.boardY)
+      this.layoutPauseOverlay('landscape', layout.boardX, layout.boardY)
     }
 
     if (this.app !== null) {
@@ -342,6 +434,9 @@ export class GameScene {
       this.board.y = pos.y
       // スコア表示 (Issue #83): 旧互換モードでもビュー右上に置く。
       this.layoutScoreDisplay(this.app.screen.width, pos.x, pos.y)
+      // 一時停止オーバーレイ (Issue #43): 旧互換モードは横長前提
+      // (singleBoardPosition と同じ) でビュー中心へ置く。
+      this.layoutPauseOverlay('landscape', pos.x, pos.y)
       // 屈折 (Issue #79): 旧互換モードでも盤面のビュー原点から配線する。
       this.board.setBackdropContext({
         boardViewX: pos.x,
@@ -397,6 +492,10 @@ export class GameScene {
   update(ticker: Ticker): void {
     this.board.update(ticker)
     this.refreshScoreDisplay()
+    // 一時停止オーバーレイ (Issue #43): 毎フレーム status へ同期し、
+    // P トグルの直後から表示が追従する (setPaused は visible の
+    // 代入のみで、変化が無いフレームでは実質 no-op)。
+    this.syncPauseOverlay()
     // 経過時間はプレイ中 (status === 'playing') だけ進む。ポーズ中は
     // 盤面の物理と同じく止まる (Issue #109)。
     // タイムアタック (Issue #108 / #148) では表示器の時刻は

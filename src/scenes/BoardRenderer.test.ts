@@ -2617,15 +2617,41 @@ describe('BoardRenderer の硬いガラス幾何 (Issue #106)', () => {
 
     const internals = squareInternals(renderer)
     const tuples = roundRectTuplesFor(spy, internals.graphics)
-    // 描画順: 保留 2 個 → はみ出し 1 個。各 drawBlock は roundRect 4 回
-    // (本体 + ハイライト 3 層) なので本体は 0 / 4 / 8 番目。
-    expect(tuples.length).toBeGreaterThanOrEqual(12)
-    const mains = [tuples[0], tuples[4], tuples[8]]
+    // 描画順: 保留お邪魔 2 個 → はみ出し (通常) 1 個。層数は質感で違う:
+    // お邪魔は曇りガラス (Issue #48) のためベクター経路でも白ツヤ 2 層を
+    // 省き roundRect 2 回 (本体 + 下半分の影)、通常ブロックは従来どおり
+    // 4 回 (本体 + ハイライト 2 層 + 下半分の影)。よって本体は
+    // 0 / 2 / 4 番目で、総数は 2 + 2 + 4 = 8。
+    expect(tuples.length).toBe(8)
+    const garbageTuples = tuples.slice(0, 4)
+    const overflowTuples = tuples.slice(4)
+    expect(garbageTuples).toHaveLength(4)
+    expect(overflowTuples).toHaveLength(4)
+    const mains = [tuples[0], tuples[2], tuples[4]]
     for (const [, , w, h] of mains) {
       expect(w).toBeCloseTo(CELL_SIZE - 1.5, 10)
       expect(h).toBeCloseTo(CELL_SIZE - 1.5, 10)
       expect(w).toBe(h)
     }
+    // お邪魔の 2 層目は下半分の影のみ (全面の白ツヤ層は無い):
+    // 幅は本体と同一、高さは本体の半分で、本体の下半分に重なる。
+    for (const i of [0, 1]) {
+      const main = garbageTuples[i * 2]
+      const shade = garbageTuples[i * 2 + 1]
+      expect(shade[0]).toBeCloseTo(main[0], 10)
+      expect(shade[1]).toBeCloseTo(main[1] + (CELL_SIZE - 1.5) / 2, 10)
+      expect(shade[2]).toBeCloseTo(CELL_SIZE - 1.5, 10)
+      expect(shade[3]).toBeCloseTo((CELL_SIZE - 1.5) / 2, 10)
+    }
+    // はみ出し (通常) は従来どおり: 全面ツヤ → 上半分ツヤ → 下半分影。
+    expect(overflowTuples[1][2]).toBeCloseTo(CELL_SIZE - 1.5, 10)
+    expect(overflowTuples[1][3]).toBeCloseTo(CELL_SIZE - 1.5, 10)
+    expect(overflowTuples[2][3]).toBeCloseTo((CELL_SIZE - 1.5) / 2, 10)
+    expect(overflowTuples[3][1]).toBeCloseTo(
+      overflowTuples[0][1] + (CELL_SIZE - 1.5) / 2,
+      10
+    )
+    expect(overflowTuples[3][3]).toBeCloseTo((CELL_SIZE - 1.5) / 2, 10)
     // 保留はバネ無しの固定位置: (col×cellSize + 0.75, −cellSize + 0.75)。
     expect(mains[0][0]).toBeCloseTo(0.75, 10)
     expect(mains[0][1]).toBeCloseTo(-CELL_SIZE + 0.75, 10)

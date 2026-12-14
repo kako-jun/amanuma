@@ -15,6 +15,7 @@ import {
   OPERABLE_FONT_SIZE_PX,
 } from './clickableStyle'
 import {
+  BEST_UPDATED_GAP_PX,
   KIFU_ROW_ALPHA,
   RESULT_DISABLED_TEXT_ALPHA,
   RESULT_INPUT_GRACE_MS,
@@ -26,7 +27,12 @@ import {
   type ResultSceneOptions,
 } from './ResultScene'
 import { KeyboardManager } from '../input/KeyboardManager'
-import { backNavPosition } from './layout'
+import {
+  backNavPosition,
+  resultLayout,
+  RESULT_INFO_GLYPH_HEIGHT_PX,
+  RESULT_INFO_ROW_PITCH_PX,
+} from './layout'
 import type { SoundManager } from '../audio/SoundManager'
 import { UI_TEXT_PRIMARY } from '../constants/colors'
 import { setLanguage } from '../lib/language'
@@ -2690,5 +2696,115 @@ describe('ResultScene のリプレイ行幅キャップ純粋関数 (Issue #280)
     expect(
       resultRowImageScale('replay', 'en', 'landscape', 2000, 195, 88, 800)
     ).toBeCloseTo(88 / 195, 12)
+  })
+})
+
+describe('ResultScene の BEST UPDATED! マーカー (Issue #45)', () => {
+  const scenes: ResultScene[] = []
+
+  // マーカー有りの構築には Canvas 2D の最小スタブが要る:
+  // ResultScene.applyLayout はマーカー Text の height を読んで配置する。
+  // その計測は f150cb0 以降 try/catch で守られており、計測できない
+  // 環境では例外で構築が落ちることはなく、名目高さ
+  // (BEST_UPDATED_FONT_SIZE_PX) へ倒れる (TitleScene の BEST ラベル
+  // 幅計測と同じ防御)。ここでは実測経路の方を決定的に検証するため、
+  // 計測だけが成立する最小限の 2D コンテキストを差し、配置の検証
+  // そのものに集中する。
+  beforeEach(() => {
+    ;(globalThis as Record<string, unknown>).CanvasRenderingContext2D = class {}
+    const ctx = {
+      font: '',
+      measureText: (t: string) => ({
+        width: t.length * 8,
+        actualBoundingBoxAscent: 10,
+        actualBoundingBoxDescent: 2,
+        actualBoundingBoxLeft: 0,
+        actualBoundingBoxRight: t.length * 8,
+        fontBoundingBoxAscent: 11,
+        fontBoundingBoxDescent: 3,
+      }),
+    }
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      (() => ctx) as unknown as typeof HTMLCanvasElement.prototype.getContext
+    )
+  })
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    vi.restoreAllMocks()
+    delete (globalThis as Record<string, unknown>).CanvasRenderingContext2D
+  })
+
+  function build(bestUpdated?: boolean): ResultScene {
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 5000,
+      onRestart: () => undefined,
+      onTitle: () => undefined,
+      ...(bestUpdated === undefined ? {} : { bestUpdated }),
+    })
+    scenes.push(s)
+    return s
+  }
+
+  it('R45-01: bestUpdated: true のときだけマーカーが生成され、文言は BEST UPDATED!', () => {
+    const s = build(true)
+    const marker = s.bestUpdatedMarker
+    expect(marker).not.toBeNull()
+    expect(marker!.text).toBe('BEST UPDATED!')
+    expect(s.children).toContain(marker)
+  })
+
+  it('R45-02: 既定 (bestUpdated 省略) と明示 false ではマーカーは無い', () => {
+    expect(build().bestUpdatedMarker).toBeNull()
+    expect(build(false).bestUpdatedMarker).toBeNull()
+  })
+
+  it('R45-03: マーカーは中央軸 (x = 0) で、情報ブロック最下行の下端の BEST_UPDATED_GAP_PX 下に置かれる', () => {
+    const s = build(true)
+    const marker = s.bestUpdatedMarker!
+    const layout = resultLayout('landscape')
+    expect(marker.x).toBe(0)
+    expect(marker.y).toBe(
+      layout.scoreY +
+        RESULT_INFO_ROW_PITCH_PX * 2.5 +
+        RESULT_INFO_GLYPH_HEIGHT_PX / 2 +
+        BEST_UPDATED_GAP_PX +
+        marker.height / 2
+    )
+  })
+
+  it('R45-05: マーカーの y は landscape で絶対値 155 に固定される (導出ピン)', () => {
+    const s = build(true)
+    const marker = s.bestUpdatedMarker!
+    // 手計算による導出 (実装と同じ式をなぞる循環ピンではなく絶対値)。
+    // 高さは実測経路で決める: 本ブロックの Canvas スタブは
+    // measureText が actualBoundingBoxAscent 10 / Descent 2 を返す
+    // 決定的なスタブであり、マーカー高さは 10 + 2 = 12px に固定される
+    // (名目高さ 13px のフォールバック経路は計測が成立する限り使われず、
+    // スタブを差し替えない限りこの値は揺れないため、実測経路の方が
+    // ここでは決定的である)。
+    expect(marker.height).toBe(12)
+    //   scoreY (landscape) = -40
+    //   最下行の中心 = -40 + 62 (RESULT_INFO_ROW_PITCH_PX) × 2.5 = 115
+    //   その下端 = 115 + 48 (RESULT_INFO_GLYPH_HEIGHT_PX) / 2 = 139
+    //   マーカー中心 = 139 + 10 (BEST_UPDATED_GAP_PX) + 12 / 2 = 155
+    expect(marker.x).toBe(0)
+    expect(marker.y).toBe(155)
+  })
+
+  it('R45-04: マーカー有無で情報ブロックの行位置は一切変わらない (統一レイアウト不変のピン)', () => {
+    const withMarker = build(true)
+    const withoutMarker = build(false)
+    const positions = (s: ResultScene): [number, number][] =>
+      s.info.children.map(c => [c.x, c.y])
+    expect(positions(withMarker)).toEqual(positions(withoutMarker))
+    expect(withMarker.info.children.length).toBe(
+      withoutMarker.info.children.length
+    )
+    // シーン直下の差分はマーカー 1 件だけ。
+    expect(withMarker.children.length).toBe(withoutMarker.children.length + 1)
   })
 })

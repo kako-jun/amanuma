@@ -49,7 +49,8 @@ import {
   resetBattleSharedStreams,
   type BattleSharedStreams,
 } from '../game/sharedSequence'
-import { scoreGainForClear } from '../game/scoreDisplay'
+import { hasRemainingTargets, scoreGainForClear } from '../game/scoreDisplay'
+import { countSevens } from '../game/board'
 import { UI_P1, UI_P2 } from '../constants/colors'
 import {
   BATTLE_NIXIE_SCALE,
@@ -60,6 +61,7 @@ import {
   battleNixieLayout,
 } from './layout'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
+import { PauseOverlay } from './PauseOverlay'
 import { CLICKABLE_FONT_FAMILY } from './clickableStyle'
 import { gameDifficultyOf, gameModeOf, isTimeAttack } from '../game/mode'
 import { KifuRecorder, queuedPieceToKifu } from '../kifu/recorder'
@@ -142,6 +144,15 @@ export interface BattleRestartSource {
 export class BattleScene extends Container {
   readonly p1: PlayerBoard
   readonly p2: PlayerBoard
+  /**
+   * 一時停止オーバーレイ (Issue #43)。対戦のポーズは全体で 1 つ
+   * (両盤面が同時に切り替わる) ため、オーバーレイも盤面ごとでは
+   * なくシーン全体を覆う 1 枚だけを最前面に持つ。可視は両盤面の
+   * 現在 status から駆動する (`syncPauseOverlay`: どちらか一方でも
+   * paused なら表示)。対戦ビューは常時横長 (800×650) のため、
+   * 配置は生成時にその寸法で固定する。
+   */
+  readonly pauseOverlay: PauseOverlay
   /**
    * 各プレイヤーのニキシー管スコア表示 (Issue #109、スコア + 差分)。
    *
@@ -331,6 +342,8 @@ export class BattleScene extends Container {
       {
         onChain: (clearedCount, chainLevel, groups) => {
           this.p1Display.notifyGain(scoreGainForClear(groups, chainLevel))
+          // 連鎖表示 (Issue #42): GameScene と同じく段数を即座に渡す。
+          this.p1Display.setChainCount(chainLevel)
           // 棋譜記録 (Issue #168): 消去ステップを観測中の手へ集計する。
           this.kifuRecorder.recordChainStep(0, clearedCount, chainLevel)
         },
@@ -391,6 +404,7 @@ export class BattleScene extends Container {
       {
         onChain: (clearedCount, chainLevel, groups) => {
           this.p2Display.notifyGain(scoreGainForClear(groups, chainLevel))
+          this.p2Display.setChainCount(chainLevel)
           this.kifuRecorder.recordChainStep(1, clearedCount, chainLevel)
         },
         onMoveComplete: () => {
@@ -445,6 +459,14 @@ export class BattleScene extends Container {
     this.p2.y = 0
     this.addChild(this.p1)
     this.addChild(this.p2)
+
+    // 一時停止オーバーレイ (Issue #43): 両盤面・表示器の後ろに
+    // addChild してシーン最前面に固定する。本シーンの原点はビュー
+    // 中心で、対戦ビューは常時横長のため、配置は生成時に
+    // 横長ビュー寸法で決まる (PauseOverlay の原点もビュー中心)。
+    this.pauseOverlay = new PauseOverlay()
+    this.pauseOverlay.layout(VIEW_W, VIEW_H, 'landscape')
+    this.addChild(this.pauseOverlay)
   }
 
   /** 現在のマッチシード (Issue #147)。テスト・観測用。 */
@@ -576,6 +598,32 @@ export class BattleScene extends Container {
     this.p2Display.setScore(p2State.score)
     this.p1Display.setMoves(this.p1.getMovesUsed(), this.movesLimitFor(this.p1))
     this.p2Display.setMoves(this.p2.getMovesUsed(), this.movesLimitFor(this.p2))
+    // 補助行 (Issue #42): 初期表示も各プレイヤー自身の値で出す。
+    this.p1Display.setChainCount(p1State.chainCount)
+    this.p2Display.setChainCount(p2State.chainCount)
+    this.p1Display.setRemainingTargets(this.remainingTargetsFor(this.p1))
+    this.p2Display.setRemainingTargets(this.remainingTargetsFor(this.p2))
+    // 一時停止オーバーレイ (Issue #43): 初期化した両盤面の現在
+    // status へ即座に同期する (どちらかが 'paused' で始まる局面
+    // でも最初から表示される)。
+    this.syncPauseOverlay()
+  }
+
+  /**
+   * その盤面の残ターゲット数 (Issue #42)。ターゲットが存在しない
+   * ランでは null (表示器は行を消す)。判定は GameScene と同じ
+   * `hasRemainingTargets` (タイムアタック、および clearTargets 問題
+   * のみ) で、個数はその盤面自身の `countSevens`。
+   */
+  private remainingTargetsFor(board: PlayerBoard): number | null {
+    const state = board.getState()
+    if (state === null) return null
+    return hasRemainingTargets(
+      isTimeAttack(state),
+      board.getProblemGoal()?.type ?? null
+    )
+      ? countSevens(state)
+      : null
   }
 
   /** 手数上限 (Issue #169 の scoreWithinMoves 問題のときだけ、他は null)。 */
@@ -795,10 +843,26 @@ export class BattleScene extends Container {
     }
   }
 
+  /**
+   * 一時停止オーバーレイの可視を両盤面の現在 status へ同期する
+   * (Issue #43)。対戦のポーズは両盤面同時トグルが通常経路だが、
+   * 復元や片側だけの切替でも表示が漏れないよう「どちらか一方でも
+   * paused なら表示」に倒す。キーハンドラではなく status 駆動。
+   */
+  private syncPauseOverlay(): void {
+    this.pauseOverlay.setPaused(
+      this.p1.getState()?.status === 'paused' ||
+        this.p2.getState()?.status === 'paused'
+    )
+  }
+
   /** 1 フレームぶんの更新。両プレイヤーを進める。 */
   update(ticker: Ticker): void {
     this.p1.update(ticker)
     this.p2.update(ticker)
+    // 一時停止オーバーレイ (Issue #43): 毎フレーム status へ同期し、
+    // P トグルの直後から表示が追従する。
+    this.syncPauseOverlay()
     // スコア表示の追従 (Issue #109)。setScore は変化時のみ再描画する。
     const p1Score = this.p1.getState()?.score
     if (p1Score !== undefined) this.p1Display.setScore(p1Score)
@@ -808,6 +872,15 @@ export class BattleScene extends Container {
     // (共有の経過時間表示は従来通り 1 つだけ、手数は持たない)。
     this.p1Display.setMoves(this.p1.getMovesUsed(), this.movesLimitFor(this.p1))
     this.p2Display.setMoves(this.p2.getMovesUsed(), this.movesLimitFor(this.p2))
+    // 補助行 (Issue #42): 連鎖・残ターゲットも各プレイヤー自身の
+    // 盤面へ毎フレーム追従させる (共有の経過時間表示は従来通り
+    // 補助行を持たない)。
+    const p1State = this.p1.getState()
+    if (p1State) this.p1Display.setChainCount(p1State.chainCount)
+    const p2State = this.p2.getState()
+    if (p2State) this.p2Display.setChainCount(p2State.chainCount)
+    this.p1Display.setRemainingTargets(this.remainingTargetsFor(this.p1))
+    this.p2Display.setRemainingTargets(this.remainingTargetsFor(this.p2))
     // 差分のフェードは各表示器の内部時計で進める (経過時間は持たない)。
     this.p1Display.update(ticker.deltaMS, false)
     this.p2Display.update(ticker.deltaMS, false)

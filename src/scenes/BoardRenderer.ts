@@ -1482,10 +1482,14 @@ export class BoardRenderer extends Container {
     const radius = 8 * ratio
     const g = this.graphics
     g.roundRect(x + pad, y + pad, inner, inner, radius).fill({ color, alpha })
-    g.roundRect(x + pad, y + pad, inner, inner, radius).fill({
-      color: 0xffffff,
-      alpha: 0.08 * alpha,
-    })
+    // お邪魔は曇りガラス (Issue #48): 白いツヤの重ねは引かず、
+    // マットな灰色の面のままにする (ガラス版の質感と揃える)。
+    if (!garbage) {
+      g.roundRect(x + pad, y + pad, inner, inner, radius).fill({
+        color: 0xffffff,
+        alpha: 0.08 * alpha,
+      })
+    }
   }
 
   /**
@@ -1501,8 +1505,9 @@ export class BoardRenderer extends Container {
     garbage: boolean = false
   ): void {
     const { cellSize } = this.options
-    // お邪魔由来 (garbage) は値によらずグレー (Issue #159)。ガラス
-    // テクスチャ・ベクター描画のどちらでもティントだけが変わり、
+    // お邪魔由来 (garbage) は値によらずグレー (Issue #159)。さらに
+    // Issue #48 で質感も通常ブロックと変える: ガラス版は曇りガラス
+    // テクスチャ、ベクター版は白いツヤの重ねを引かないマットな面。
     // 数字 (エンボス / テキスト) の描き方は通常ブロックと同一。
     const color = garbage ? GARBAGE_BLOCK_COLOR : BLOCK_COLORS[value]
 
@@ -1547,14 +1552,18 @@ export class BoardRenderer extends Container {
     //   - 上半分に追加の白ハイライト (上面が明るい)
     //   - 下半分に薄い黒の影 (下面が暗い)
     // DESIGN.md の Block Colors を変えずに、alpha を控えめにして識別性を保つ。
-    g.roundRect(drawX, drawY, innerSize, innerSize, radius).fill({
-      color: 0xffffff,
-      alpha: 0.08,
-    })
-    g.roundRect(drawX, drawY, innerSize, innerSize / 2, radius).fill({
-      color: 0xffffff,
-      alpha: 0.1,
-    })
+    // お邪魔は曇りガラス (Issue #48) なので白いツヤの 2 層は引かず、
+    // 不透明な灰色の面 + 下半分の影だけでマットに読ませる。
+    if (!garbage) {
+      g.roundRect(drawX, drawY, innerSize, innerSize, radius).fill({
+        color: 0xffffff,
+        alpha: 0.08,
+      })
+      g.roundRect(drawX, drawY, innerSize, innerSize / 2, radius).fill({
+        color: 0xffffff,
+        alpha: 0.1,
+      })
+    }
     g.roundRect(
       drawX,
       drawY + innerSize / 2,

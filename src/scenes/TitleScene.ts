@@ -85,8 +85,9 @@ import {
   type TextStyle,
 } from 'pixi.js'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
-import { UI_BG, UI_SECONDARY } from '../constants/colors'
+import { UI_BG, UI_SECONDARY, UI_TEXT_PRIMARY } from '../constants/colors'
 import {
+  CLICKABLE_FONT_FAMILY,
   CLICKABLE_GLOW_COLOR,
   clickableHoverTextStyle,
   clickableTextStyle,
@@ -108,15 +109,27 @@ import type { GameDifficulty, GameMode } from '../types/GameState'
 import {
   BACK_BUTTON_HIT_WIDTH_PX,
   BACK_BUTTON_ROW_HEIGHT_PX,
+  TITLE_BEST_GLYPH_HEIGHT_PX,
+  TITLE_BEST_LABEL_GAP_PX,
   VIEW_H,
   VIEW_W,
   coverScaleForView,
   setupRowCenterY,
   titleBackPosition,
+  titleBestReadoutPosition,
   titleLayout,
   titleLogoSpritePlacement,
   type TitleLayout,
 } from './layout'
+import { NixieGlyphRow, type NixieTextureSet } from './NixieScoreDisplay'
+import { formatScoreDigits, nixieFlickerAt } from '../game/scoreDisplay'
+import { getHighScore } from '../persistence/highScore'
+import {
+  getNixieColonTexture,
+  getNixieDigitTextures,
+  getNixieDotTexture,
+  getNixiePlusTexture,
+} from '../assets/nixie'
 
 export type TitleAction =
   | 'single'
@@ -392,6 +405,33 @@ export class TitleScene extends Container {
   private bgSprite: Sprite | null = null
   private grade: Graphics | null = null
   private logoSprite: Sprite | null = null
+  /**
+   * BEST 読み出し (Issue #45): メイン段でのみ、ロゴの下に出す
+   * ハイスコアの読み出し (ラベル `BEST` + ニキシー管 6 桁)。
+   * 記録が無い (0) ときとメイン段以外では出さない (選択段・問題段の
+   * 同じ領域は「もどる」が使う)。値の再読込は
+   * {@link refreshBestReadout} が担う。
+   */
+  private readonly bestContainer = new Container()
+  private readonly bestLabel: Text
+  /** ニキシー管の数字列。アートワークが揃わない環境では null (フォールバック側を使う)。 */
+  private readonly bestRow: NixieGlyphRow | null
+  /** アートワーク欠落時の数字フォールバック (装飾レイヤーの契約)。 */
+  private readonly bestFallback: Text | null
+  /** 最後に読み直したハイスコア (観測用)。 */
+  private bestScore = 0
+  /** 現在表示している数字文字列 (観測用)。 */
+  private bestDigits = ''
+  /** BEST 数字列の明滅の評価に使う蓄積時計 [ms] (`update` で進める)。 */
+  private bestNowMs = 0
+  /**
+   * BEST ラベルの実幅 [px]。ラベルは英語固定で不変のため生成時に
+   * 1 度だけ計測して保持する (applyLayout のたびに Text を計測
+   * し直すと Canvas 計測の副作用がレイアウト適用へ漏れるため)。
+   * 計測できない環境では、ラベルのスタイル定数から導いた概算幅
+   * (約 45.8px、導出はコンストラクタ側のコメント参照) を使う。
+   */
+  private readonly bestLabelWidth: number
 
   constructor(
     onSelect: (action: TitleAction) => void,
@@ -432,6 +472,83 @@ export class TitleScene extends Container {
       this.logoSprite = logo
       this.addChild(logo)
     }
+
+    // --- BEST 読み出し (Issue #45): ロゴの下、メイン段のみ ---
+    // ラベルはリザルト情報ブロックのラベルと同じ流儀 (共有ゴシック
+    // 13px・alpha 0.72 の静かな英語固定の識別ラベル)。数字は
+    // ニキシー管グリフ (NixieGlyphRow) で、書式は正典の
+    // formatScoreDigits (6 桁 0 埋め)。配置は applyLayout が
+    // titleBestReadoutPosition で決める。
+    // ラベルのスタイル定数はフォールバック幅の導出 (下記) と共有する。
+    const bestLabelFontSizePx = 13
+    const bestLabelLetterSpacingPx = 3
+    const bestLabelText = 'BEST'
+    this.bestLabel = new Text({
+      text: bestLabelText,
+      style: {
+        fontFamily: CLICKABLE_FONT_FAMILY,
+        fontSize: bestLabelFontSizePx,
+        fontWeight: '600',
+        fill: UI_TEXT_PRIMARY,
+        letterSpacing: bestLabelLetterSpacingPx,
+      },
+    })
+    this.bestLabel.anchor.set(0, 0.5)
+    this.bestLabel.alpha = 0.72
+    this.bestLabel.y = TITLE_BEST_GLYPH_HEIGHT_PX / 2
+    this.bestContainer.addChild(this.bestLabel)
+    // ラベル幅はここで 1 度だけ計測する (placeBestReadout 参照)。
+    // 計測できない環境での概算幅は、ラベル自身のスタイル定数から
+    // 導く: 大文字ゴシック 1 字の送り幅を fontSize の約 0.65 倍
+    // (13 × 0.65 ≈ 8.45px) と見積もり、letterSpacing は Pixi が
+    // 1 字ごとに送りへ加えるため字数分をそのまま足す。
+    //   4 字 × (8.45 + 3) ≈ 45.8px
+    // これは実測 (約 45px) とほぼ一致する正直な概算であり、字間を
+    // 無視した裸の固定値 (旧 34px) では数字列が約 11px 左へずれる。
+    let measuredLabelWidth =
+      bestLabelText.length *
+      (bestLabelFontSizePx * 0.65 + bestLabelLetterSpacingPx)
+    try {
+      if (this.bestLabel.width > 0) measuredLabelWidth = this.bestLabel.width
+    } catch {
+      // 計測できない環境 (jsdom 等) では概算幅のままにする。
+    }
+    this.bestLabelWidth = measuredLabelWidth
+    // BEST の数字列は数字グリフだけを使うため、テクスチャは数字
+    // 一式を明示的に注入する (NixieGlyphRow の既定テクスチャ取得は
+    // `/` グリフの Canvas 生成を含むが、BEST 行に記号は出ない —
+    // 生成経路自体を踏まないことで、Canvas が無い環境でも余分な
+    // 副作用 (jsdom の未実装警告等) を出さない)。
+    const bestTextures: NixieTextureSet = {
+      digits: getNixieDigitTextures(),
+      plus: getNixiePlusTexture(),
+      colon: getNixieColonTexture(),
+      dot: getNixieDotTexture(),
+      slash: null,
+    }
+    if (bestTextures.digits.every(t => t !== null)) {
+      this.bestRow = new NixieGlyphRow(bestTextures)
+      this.bestRow.setText(formatScoreDigits(0), TITLE_BEST_GLYPH_HEIGHT_PX)
+      this.bestContainer.addChild(this.bestRow.container)
+      this.bestFallback = null
+    } else {
+      this.bestRow = null
+      this.bestFallback = new Text({
+        text: formatScoreDigits(0),
+        style: {
+          fontFamily: 'Inter, system-ui, sans-serif',
+          fontSize: 22,
+          fontWeight: '700',
+          fill: UI_TEXT_PRIMARY,
+        },
+      })
+      this.bestFallback.anchor.set(0, 0.5)
+      this.bestFallback.y = TITLE_BEST_GLYPH_HEIGHT_PX / 2
+      this.bestContainer.addChild(this.bestFallback)
+    }
+    this.bestContainer.visible = false
+    this.addChild(this.bestContainer)
+    this.refreshBestReadout()
 
     // --- メニュー行の hover 下線 ---
     this.underline = new Graphics()
@@ -588,6 +705,7 @@ export class TitleScene extends Container {
       this.logoSprite.x = placement.x
       this.logoSprite.y = placement.y
     }
+    this.placeBestReadout(layout)
 
     for (let i = 0; i < this.entries.length; i++) {
       const entry = this.entries[i]
@@ -671,6 +789,62 @@ export class TitleScene extends Container {
   }
 
   /**
+   * BEST 読み出し (Issue #45) をレイアウトへ反映する。
+   * コンテナの左上は `titleBestReadoutPosition` (ロゴの左マージン
+   * 揃え・ロゴグリフ下端の直下) が決め、数字列はラベルの実幅の
+   * 右へ {@link TITLE_BEST_LABEL_GAP_PX} だけ空けて置く。ラベル幅は
+   * 生成時に 1 度だけ計測した保持値 ({@link bestLabelWidth}) を使い、
+   * 計測できない環境では概算幅へ倒す (装飾レイヤーは表示計測の
+   * 失敗で壊れない、という契約)。
+   */
+  private placeBestReadout(layout: TitleLayout): void {
+    const pos = titleBestReadoutPosition(layout)
+    this.bestContainer.x = pos.x
+    this.bestContainer.y = pos.y
+    const digitsX = this.bestLabelWidth + TITLE_BEST_LABEL_GAP_PX
+    if (this.bestRow) this.bestRow.container.x = digitsX
+    if (this.bestFallback) this.bestFallback.x = digitsX
+  }
+
+  /**
+   * BEST 読み出しの値を読み直し、表示可否を適用する (Issue #45)。
+   *
+   * 保存値はメイン段がアクティブになるたびに読み直す: 段遷移
+   * (applyStageVisibility) と、タイトルへの復帰で main.ts が呼ぶ
+   * refreshLanguage の両方から呼ばれるため、直前のランで更新した
+   * 記録がタイトルへ戻った時点でそのまま出る。表示は
+   * 「メイン段かつ記録あり (0 超)」のときだけ (選択段・問題段の
+   * 同じ領域は「もどる」が使うため出さない)。
+   */
+  refreshBestReadout(): void {
+    this.bestScore = getHighScore()
+    this.bestDigits = formatScoreDigits(this.bestScore)
+    this.bestRow?.setText(this.bestDigits, TITLE_BEST_GLYPH_HEIGHT_PX)
+    if (this.bestFallback) {
+      this.bestFallback.text = this.bestDigits
+      // 再描画の時点でもフレーム経路 (update) と同じ明滅を合成する
+      // (最初の update 前の 1 フレーム目から揃える)。
+      this.bestFallback.alpha = Math.min(1, nixieFlickerAt(this.bestNowMs, 0))
+    }
+    this.bestContainer.visible = this.stage === 'main' && this.bestScore > 0
+  }
+
+  /** BEST 読み出しが現在表示中か (テスト・観測用、Issue #45)。 */
+  get isBestReadoutVisible(): boolean {
+    return this.bestContainer.visible
+  }
+
+  /** BEST 読み出しの数字文字列 (テスト・観測用、Issue #45)。 */
+  getBestScoreDigits(): string {
+    return this.bestDigits
+  }
+
+  /** BEST 読み出しのコンテナ (テスト・観測用、Issue #45)。 */
+  get bestReadout(): Container {
+    return this.bestContainer
+  }
+
+  /**
    * 「もどる」行 1 件を左上の独立位置へ反映する (Issue #224)。
    * ゲーム画面の BackButton と同じ扱い: 左マージン基準で、
    * ロゴの下に重ならない位置 (layout.ts の titleBackPosition)。
@@ -741,6 +915,10 @@ export class TitleScene extends Container {
    * 差し替える (Issue #223)。
    */
   refreshLanguage(): void {
+    // BEST 読み出し (Issue #45) は言語と無関係に、タイトルへの
+    // 復帰のたびに読み直す (直前のランで更新した記録を出すため)。
+    // 言語が変わっていない場合の早期 return より前に行う。
+    this.refreshBestReadout()
     const next = getLanguage()
     if (next === this.language) return
     this.language = next
@@ -927,6 +1105,9 @@ export class TitleScene extends Container {
     if (this.continueEntry) {
       this.continueEntry.node.visible = main && this.continueAvailable
     }
+    // BEST 読み出し (Issue #45) は段が変わるたびに読み直し、
+    // メイン段でのみ出す (他の段の同じ領域は「もどる」が使う)。
+    this.refreshBestReadout()
   }
 
   /**
@@ -1032,6 +1213,25 @@ export class TitleScene extends Container {
   update(deltaMS: number): void {
     if (!Number.isFinite(deltaMS) || deltaMS <= 0) return
     const dt = Math.min(deltaMS, 50) / 1000
+
+    // BEST 読み出し (Issue #45) の明滅: 本シーンには毎フレームの
+    // update 経路 (main の Ticker) があるため、リザルト情報ブロック
+    // (ResultInfoDisplay.update) と同じく蓄積時計でグリフ行の明滅を
+    // 駆動する。時計の進行も評価も表示中だけに限る (不可視の間に
+    // 位相が進むと、再表示した瞬間の明滅が隠れていた時間に依存して
+    // しまうため、進めること自体を表示でゲートする)。
+    if (this.bestContainer.visible) {
+      this.bestNowMs += deltaMS
+      this.bestRow?.applyFlicker(this.bestNowMs)
+      // アートワーク欠落時のフォールバックテキストも、表示器
+      // (NixieScoreDisplay) のフォールバックと同じく同じ明滅を
+      // 受ける (行 = 1 グリフ扱い、添字 0)。DESIGN.md §4 の
+      // 「読み出しは他のニキシー読み出しと同じく明滅する」は
+      // フォールバック経路でも変わらない。
+      if (this.bestFallback) {
+        this.bestFallback.alpha = Math.min(1, nixieFlickerAt(this.bestNowMs, 0))
+      }
+    }
 
     // hover 中の項目に下線を追随させる (フェード)。
     const hovered =
