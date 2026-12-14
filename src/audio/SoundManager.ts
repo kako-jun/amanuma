@@ -9,8 +9,12 @@
  *   足りる範囲を意図的に選ぶ。
  * - **アセットが無くても落ちない**。`Audio` の `error` イベントは黙って無視する。
  *   将来 `public/sounds/` に音ファイルを置けばそのまま鳴り出す。
- * - 例外: `block-land` (硬いガラスのカラカラ) と `block-clear` (ヒビの
- *   パリッ) と `block-splash` (着水のぽちゃん) は mp3 実音が無いため、
+ * - 例外 1: `block-splash` (着水のぽちゃん) は実音サンプル
+ *   `block-splash-{1,2,3}.mp3` から再生ごとにランダムに 1 本選び、
+ *   `playbackRate` で ±4% のピッチ揺らぎを付けて鳴らす (Issue #165)。
+ *   読み込み・再生に失敗したら WebAudio 合成 (`playSplash`) にフォールバック。
+ * - 例外 2: `block-land` (硬いガラスのカラカラ) と `block-clear` (ヒビの
+ *   パリッ) は mp3 実音が無いため、
  *   WebAudio 合成 (`sfxSynth.ts`) で鳴らす (Issue #106 / #131)。合成には
  *   AudioContext が必要で、作れない環境では従来のファイル再生に
  *   フォールバックする。合成パラメータは注入可能な乱数で毎回変わる:
@@ -34,6 +38,7 @@ import {
   glassLandParams,
   playGlassCrack,
   playGlassLand,
+  pickVariation,
   playSplash,
   splashParams,
   SynthPartialPlaybackError,
@@ -68,6 +73,12 @@ export interface SoundManagerOptions {
   random?: RandFn
 }
 
+/**
+ * 着水音 (`block-splash`) のサンプル数 (Issue #165)。
+ * `public/sounds/block-splash-{1..N}.mp3` を再生ごとにランダムに 1 本選ぶ。
+ */
+export const SPLASH_SAMPLE_COUNT = 3
+
 /** localStorage キー。 */
 const STORAGE_KEY = 'amanuma:muted'
 
@@ -84,8 +95,8 @@ export class SoundManager {
   private basePath: string
   private readonly random: RandFn
   /**
-   * Safari/iOS のオートプレイ解除と合成 SFX (block-land / block-clear /
-   * block-splash) の再生に使う。ファイル再生の SFX/BGM は HTMLAudio で
+   * Safari/iOS のオートプレイ解除と合成 SFX (block-land / block-clear、
+   * および block-splash のフォールバック) の再生に使う。ファイル再生の SFX/BGM は HTMLAudio で
    * 鳴るが、合成キーにはこの context が必須で、作れない環境では
    * ファイル再生にフォールバックする。
    */
@@ -144,7 +155,12 @@ export class SoundManager {
    */
   playSfx(key: SfxKey): void {
     if (this.muted) return
-    // 合成キー (block-land / block-clear / block-splash) は WebAudio 合成を
+    // 着水音は実音サンプルの出し分け (失敗時は合成へフォールバック, Issue #165)。
+    if (key === 'block-splash') {
+      this.playSplashSample()
+      return
+    }
+    // 合成キー (block-land / block-clear) は WebAudio 合成を
     // 優先する。AudioContext が作れない環境ではファイル再生にフォールバックする。
     if (this.playSynth(key)) return
     if (typeof Audio === 'undefined') return
@@ -164,6 +180,54 @@ export class SoundManager {
       p.catch(() => {
         /* オートプレイ拒否や 404: 無視 */
       })
+    }
+  }
+
+  /**
+   * 着水音 (Issue #165)。`block-splash-{1..N}.mp3` から 1 本を注入乱数で選び、
+   * `playbackRate` (+ `preservesPitch = false`) で ±`PITCH_JITTER` のピッチ
+   * 揺らぎを付けて再生する。既存の SFX と同じクローン方式 (`new Audio`) の
+   * まま、WebAudio のデコード・バッファ管理を持ち込まない。
+   *
+   * 次のいずれでも合成音 (`playSplash`) にフォールバックし、例外は投げない:
+   * Audio 不在 / コンストラクタ例外 / `error` イベント (404・デコード失敗) /
+   * `play()` の reject (autoplay 拒否など)。フォールバックは 1 再生につき
+   * 最大 1 回 (error と reject の両方が来ても二重に鳴らさない)。
+   */
+  private playSplashSample(): void {
+    let fellBack = false
+    const fallback = (): void => {
+      if (fellBack) return
+      fellBack = true
+      this.playSynth('block-splash')
+    }
+    if (typeof Audio === 'undefined') {
+      fallback()
+      return
+    }
+    const { variantIndex, pitchFactor } = pickVariation(
+      this.random,
+      SPLASH_SAMPLE_COUNT
+    )
+    let audio: HTMLAudioElement
+    try {
+      audio = new Audio(`${this.basePath}block-splash-${variantIndex + 1}.mp3`)
+    } catch {
+      fallback()
+      return
+    }
+    audio.volume = this.sfxVolume
+    // pitchFactor 倍の再生速度 = pitchFactor 倍のピッチ。preservesPitch が
+    // 既定 true だとピッチが変わらないので false にする (未対応環境は
+    // 速度だけ変わる)。
+    audio.preservesPitch = false
+    audio.playbackRate = pitchFactor
+    audio.addEventListener('error', fallback)
+    try {
+      const p = audio.play()
+      if (p && typeof p.then === 'function') p.catch(fallback)
+    } catch {
+      fallback()
     }
   }
 
@@ -401,9 +465,11 @@ export class SoundManager {
   }
 
   /**
-   * 合成対象キー (`block-land` / `block-clear` / `block-splash`) を
-   * WebAudio で鳴らす。鳴らせたら true。対象外キー・AudioContext 不在・
-   * 合成失敗時は false で、呼び出し側が従来のファイル再生にフォールバックする。
+   * 合成対象キー (`block-land` / `block-clear`) を WebAudio で鳴らす。
+   * 鳴らせたら true。対象外キー・AudioContext 不在・合成失敗時は false で、
+   * 呼び出し側が従来のファイル再生にフォールバックする。
+   * `block-splash` はサンプル再生の失敗時フォールバックとして
+   * `playSplashSample` からだけ呼ばれる (Issue #165)。
    */
   private playSynth(key: SfxKey): boolean {
     if (key !== 'block-land' && key !== 'block-clear' && key !== 'block-splash')

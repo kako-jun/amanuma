@@ -93,7 +93,7 @@ src/
 │   └── constants.ts        # DROP_BOOST_VELOCITY / FAST_FALL_VELOCITY 等の入力解釈用定数
 ├── audio/                  # Issue #22
 │   ├── SoundManager.ts     # WebAudio + HTMLAudioElement で SFX/BGM、ミュート永続化
-│   ├── sfxSynth.ts         # block-land / block-clear / block-splash の WebAudio 合成 (パラメータ純粋関数 + 再生, Issue #106 / #131)
+│   ├── sfxSynth.ts         # block-land / block-clear の WebAudio 合成 + block-splash のサンプル再生失敗時フォールバック合成 (パラメータ純粋関数 + 再生, Issue #106 / #131 / #165)
 │   └── (MuteButton は Issue #134 で撤去。音の切替は設定画面と M キーのみ)
 ├── persistence/            # Issue #56
 │   ├── gameStateCodec.ts   # GameState ⇄ 文字列 の純粋 codec (バージョンエンベロープ + 検証つき deserialize、DOM 非依存)
@@ -741,7 +741,7 @@ Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`s
 - `src/scenes/SceneManager.test.ts` — `navigateTo` の即時スナップ (await 前にカメラが目的地に一致し、時間経過なしに Promise が解決すること)、連続 navigateTo、`applyCamera` の world 座標を検証。
 - `src/scenes/TitleScene.test.ts` — `attachInputs(KeyboardManager)` 経由で 1 / 2 / Escape / Enter が `onSelect('single' / 'battle' / 'exit' / 'single')` を発火することを検証 (jsdom)。
 - `src/scenes/ResultScene.test.ts` — R / Enter で `onRestart`、Escape で `onTitle` が呼ばれること、全 kind (cleared/gameover/win/lose) でコンストラクタが通ること、unsubscribe 後はキーが無効になることを検証 (jsdom)。入力猶予期間 (Issue #83、QA83-R 系) は DI した `now` を進める方式で、表示後 999ms の pointertap / Esc / R / Enter / Space が無発火、ちょうど 1000ms 以降は発火、入力なしでは時刻を進めても何も起きない (自動遷移なし) ことを固定。
-- `src/audio/SoundManager.test.ts` — ミュート状態の persist/load、404 graceful、`playSfx` のクローン再生、`playBgm` の loop / cross-fade、`unlock` の AudioContext.resume と再 play を検証 (jsdom + HTMLAudioElement モック)。Issue #106 で合成 SFX (AudioContext モックで block-land / block-clear が合成で鳴り、対象外キーはファイル再生のまま) の検証を追加。Issue #131 で block-splash の合成再生とピッチ係数の伝播を追加。
+- `src/audio/SoundManager.test.ts` — ミュート状態の persist/load、404 graceful、`playSfx` のクローン再生、`playBgm` の loop / cross-fade、`unlock` の AudioContext.resume と再 play を検証 (jsdom + HTMLAudioElement モック)。Issue #106 で合成 SFX (AudioContext モックで block-land / block-clear が合成で鳴り、対象外キーはファイル再生のまま) の検証を追加。Issue #131 で block-splash の合成再生とピッチ係数の伝播を追加。Issue #165 で block-splash を実音サンプル再生に変え、サンプル選択・ピッチ倍率 (±4%)・失敗時の合成フォールバック (error / play reject / Audio 例外・不在) の検証へ置き換えた。
 - `src/audio/sfxSynth.test.ts` — 合成 SFX パラメータ純粋関数 (`glassLandParams` / `glassCrackParams` / `splashParams`) の決定性・帯域・バリエーション・異常 rand への防御を検証 (jsdom)。Issue #131 でバリエーション機構 (`pickVariation` のバリアント選択・ピッチ帯域) と着水音の検証を追加。
 - `src/persistence/gameStateCodec.test.ts` — serialize→deserialize の往復同一性 (空盤 / 全セル / float row / 負速度 / 各 status / 最小盤、参照非共有)、URL セーフ性 (生 `{}"`空白なし)、`deserializeGameState` の検証分岐をデシジョンテーブルで網羅 (壊れ JSON / バージョン不一致 / 寸法不整合 / セル値 0・8 / fallingBlock の col・row 境界 -1/境界/+1 / velocity 負値は受理 / status 妥当性) し不正は null 返却。再開可能性の純粋述語も検証 (`isResumableStatus`: playing/paused→true・cleared/gameover→false、`pickResumableState`: URL 優先→localStorage フォールバック→終端棄却の順序)。冪等・無副作用も検証 (Node、92 ケース)。
 - `src/persistence/saveStorage.test.ts` — localStorage 単一スロットの save/load 往復・キー非衝突・空/壊れ/検証 NG スロット → null、`setItem`/`getItem`/`removeItem` の throw 握りつぶし、`readGameStateFromUrl` の抽出・欠落・先頭 `?` 有無、`toStateQueryParam` の二重 encode なし結合 round-trip を検証 (jsdom、20 ケース)。
@@ -902,17 +902,27 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 
 - **アセットが無くても落ちない**。`Audio` の `error` イベントは黙って無視し、
   ブラウザコンソールの 404 警告だけが出る。実音は `public/sounds/` に随時投入する。
-- 例外として `block-land` と `block-clear` と `block-splash` は WebAudio 合成で
+- **着水音 `block-splash` は実音サンプル (Issue #165)**: `block-splash-{1,2,3}.mp3`
+  から再生ごとに `pickVariation` (注入乱数 `random`) で 1 本選び、
+  `HTMLAudioElement` の `playbackRate` (`preservesPitch = false`) に
+  ±`PITCH_JITTER` のピッチ係数を入れて鳴らす。既存の SFX と同じ `new Audio(src)`
+  クローン方式で、WebAudio のデコード・バッファ管理を持ち込まず、PixiJS とも
+  独立のまま。読み込み・再生の失敗 (`error` イベント = 404 / デコード失敗、
+  `play()` の reject = autoplay 拒否、`new Audio` の例外、Audio 不在) は
+  従来の合成音 `playSplash` にフォールバックする (1 再生につき最大 1 回)。
+  フォールバック先の合成も AudioContext が無い・suspended なら無音になるだけで
+  例外は出さない。素材の出所・ライセンスは `sounds-src/README.md`。
+- `block-land` と `block-clear` は WebAudio 合成で
   鳴らす (Issue #106 / #131、`src/audio/sfxSynth.ts`)。mp3 実音が無いこの
-  3 キーはファイル再生だと無音になるためで、AudioContext が作れない環境では
+  2 キーはファイル再生だと無音になるためで、AudioContext が作れない環境では
   従来のファイル再生にフォールバックする。パラメータ計算は rand 注入可能な
   純粋関数 (`glassLandParams` / `glassCrackParams` / `splashParams`) に分離する。
   着地音は硬いガラスの「カラカラ」(2.4〜3.3 kHz の非調和パーシャル + 短い
   ノイズクリック + 30〜70 ms 遅れの副打撃)、消去音はヒビの「パリッ」
   (2.5〜4.5 kHz バンドパスの極短ノイズバースト + 追随バースト + 薄い共鳴
-  スナップ)、着水音は水の「ぽちゃん」(下降スイープする正弦ブリップ +
+  スナップ)、着水音 (フォールバック時の合成) は水の「ぽちゃん」(下降スイープする正弦ブリップ +
   ローパスした柔らかい水しぶきノイズ、0.15〜0.35 s)。
-- **バリエーション機構 (Issue #131)**: 合成音は全て、再生ごとに (1) 各サウンドが
+- **バリエーション機構 (Issue #131)**: 合成音 (着水音のサンプル選択も同じ `pickVariation` を使う) は全て、再生ごとに (1) 各サウンドが
   持つ 3 つのバリアント (キャラクタープリセット) から 1 つをランダムに選び、
   (2) 微妙なピッチ係数を全周波数へ乗算する。選択は共通ヘルパー `pickVariation`
   が担い、ピッチ帯域は `PITCH_JITTER = 0.04` (±4%) が唯一の定義。バリアント内
@@ -939,7 +949,7 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 | ---------------- | ---------------------------------------------------------------- |
 | `block-land`     | `PlayerBoard` の着地処理 (= 積層への着水時)。WebAudio 合成 (Issue #106) |
 | `block-spawn`    | `PlayerBoard` のスポーン処理 (= 新ブロック投入時。視覚スプラッシュは水面通過時の `onEnterWater`, Issue #68) |
-| `block-splash`   | `PlayerBoard` の着水処理 (水面通過時、`onEnterWater` と同じラッチでピースごとに 1 回。ハードドロップ経路も同じ、復元直後の水中ブロックでは鳴らない)。WebAudio 合成 (Issue #131) |
+| `block-splash`   | `PlayerBoard` の着水処理 (水面通過時、`onEnterWater` と同じラッチでピースごとに 1 回。ハードドロップ経路も同じ、復元直後の水中ブロックでは鳴らない)。実音サンプル 3 本から出し分け + ピッチ揺らぎ、失敗時は合成 (Issue #165) |
 | `block-clear`    | `runChain` の `onClear` (連鎖各段の消去音)。WebAudio 合成 (Issue #106) |
 | `chain-up`       | 2 連鎖目以降に `block-clear` と重ねて発火                        |
 | `puzzle-cleared` | バトル win 時 / タイムアタックのクリア確定時 (`PlayerBoard`、Issue #148 で cleared 遷移が復活) |
@@ -1006,9 +1016,10 @@ mute コマンドはシーン非依存で `main.ts` が直接購読する (画�
    [`public/sounds/README.md`](../public/sounds/README.md) を参照。
 3. ビルド不要 (Vite の static asset 経由)。リロードで反映される。
 
-ただし合成対象の `block-land` / `block-clear` / `block-splash` は mp3 を
-置いても合成が優先される (Issue #106 / #131)。ファイル再生に戻す場合は
-`sfxSynth.ts` 側の対象キーから外すこと。
+ただし合成対象の `block-land` / `block-clear` は mp3 を置いても合成が優先
+される (Issue #106 / #131)。ファイル再生に戻す場合は `sfxSynth.ts` 側の
+対象キーから外すこと。`block-splash` は `block-splash-{1,2,3}.mp3` の
+サンプル再生で、合成はそのフォールバック (Issue #165)。
 
 ### 注入ポリシー (テスト容易性)
 
