@@ -30,8 +30,7 @@ interface Internals {
   dim: Graphics
   heading: Text
 }
-const internals = (o: PauseOverlay): Internals =>
-  o as unknown as Internals
+const internals = (o: PauseOverlay): Internals => o as unknown as Internals
 
 describe('PauseOverlay (Issue #43、フォールバック経路)', () => {
   let overlay: PauseOverlay | null = null

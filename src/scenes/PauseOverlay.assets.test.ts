@@ -48,16 +48,12 @@ vi.mock('../assets/plates', async importOriginal => {
   }
 })
 
-import {
-  PAUSE_HEADING_DISPLAY_HEIGHT_PX,
-  PauseOverlay,
-} from './PauseOverlay'
+import { PAUSE_HEADING_DISPLAY_HEIGHT_PX, PauseOverlay } from './PauseOverlay'
 
 interface Internals {
   heading: Sprite | Text
 }
-const internals = (o: PauseOverlay): Internals =>
-  o as unknown as Internals
+const internals = (o: PauseOverlay): Internals => o as unknown as Internals
 
 /** 全子孫 Text の文言を集める。 */
 function collectTextStrings(root: unknown): string[] {

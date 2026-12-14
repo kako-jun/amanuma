@@ -51,9 +51,7 @@ describe('GameScene の一時停止オーバーレイ (Issue #43)', () => {
 
     expect(scene.pauseOverlay).toBeInstanceOf(PauseOverlay)
     expect(scene.pauseOverlay.parent).toBe(scene.board)
-    const overlays = scene.board.children.filter(
-      c => c instanceof PauseOverlay
-    )
+    const overlays = scene.board.children.filter(c => c instanceof PauseOverlay)
     expect(overlays).toEqual([scene.pauseOverlay])
 
     expect(scene.board.getState()?.status).toBe('playing')
