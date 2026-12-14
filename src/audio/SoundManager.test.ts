@@ -12,7 +12,7 @@
  * 起こったか / `play()` が呼ばれたか / volume が設定されたか、を見る。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SoundManager } from './SoundManager'
+import { SoundManager, SPLASH_SAMPLE_COUNT } from './SoundManager'
 import { PITCH_JITTER } from './sfxSynth'
 
 // vitest の jsdom 環境では HTMLAudioElement は存在するが、play() は
@@ -25,10 +25,16 @@ type AudioRec = {
   play: ReturnType<typeof vi.fn>
   pause: ReturnType<typeof vi.fn>
   addEventListener: ReturnType<typeof vi.fn>
+  playbackRate?: number
+  preservesPitch?: boolean
 }
 
 let created: AudioRec[] = []
 let originalAudio: typeof Audio
+/** MockAudio.play() の挙動 (既定は resolve)。 */
+let playBehavior: () => Promise<void> = () => Promise.resolve()
+/** true なら `new Audio()` が投げる。 */
+let audioCtorThrows = false
 
 function setupAudioMock(): void {
   originalAudio = globalThis.Audio
@@ -41,10 +47,11 @@ function setupAudioMock(): void {
     pause: ReturnType<typeof vi.fn>
     addEventListener: ReturnType<typeof vi.fn>
     constructor(src?: string) {
+      if (audioCtorThrows) throw new Error('Audio unavailable')
       this.src = src ?? ''
       this.play = vi.fn(() => {
         this.paused = false
-        return Promise.resolve()
+        return playBehavior()
       })
       this.pause = vi.fn(() => {
         this.paused = true
@@ -59,6 +66,8 @@ function setupAudioMock(): void {
 function restoreAudioMock(): void {
   globalThis.Audio = originalAudio
   created = []
+  playBehavior = () => Promise.resolve()
+  audioCtorThrows = false
 }
 
 describe('SoundManager', () => {
@@ -411,20 +420,14 @@ describe('SoundManager 合成 SFX (Issue #106)', () => {
     )
   })
 
-  it('block-splash は Audio 要素を作らず WebAudio 合成で鳴る (Issue #131)', () => {
+  it('block-splash は合成ではなく実音サンプルを Audio 要素で鳴らす (Issue #165)', () => {
     const sm = new SoundManager({ random: () => 0 })
     sm.playSfx('block-splash')
-    expect(created.length).toBe(0)
-    expect(ctxInstances.length).toBe(1)
-    const ctx = ctxInstances[0]
-    // ブリップの正弦 1 本 + 水しぶきノイズ 1 本。
-    expect(ctx.oscillators.length).toBe(1)
-    expect(ctx.bufferSources.length).toBe(1)
-    // rand = 0 → バリアント 0 の開始周波数 560Hz にピッチ下限が掛かる。
-    expect(ctx.oscillators[0].frequency.setValueAtTime).toHaveBeenCalledWith(
-      expect.closeTo(560 * (1 - PITCH_JITTER), 6),
-      0
-    )
+    expect(created.length).toBe(1)
+    expect(created[0].src).toBe('/sounds/block-splash-1.mp3')
+    expect(created[0].play).toHaveBeenCalledTimes(1)
+    // 正常に鳴るなら合成は使わない (AudioContext も作らない)。
+    expect(ctxInstances.length).toBe(0)
   })
 
   it('ミュート時は合成も鳴らない (AudioContext 自体を作らない)', () => {
@@ -875,13 +878,13 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
 })
 
 /**
- * 着水音の SoundManager 統合追加観点 (Issue #131 テスト設計)。
+ * 着水音の SoundManager 統合追加観点 (Issue #131 テスト設計、#165 で
+ * 実音サンプル再生に追随)。
  *
- * ゲイン値・周波数パラメータ呼び出し・開始失敗まで記録できるモックで、
- * 連続再生のバリエーション (観点37)、共有ストリーム (観点38)、
- * 音量 0 / 0.5 のマスターゲイン (観点43 残り)、二重再生防止 (観点47)、
- * ファイルフォールバック (観点48)、既定 RNG と context 再利用 (観点49 残り)
- * を固定する。
+ * 合成ノードの記録ができるモックで、サンプルの選択とピッチ倍率 (観点37)、
+ * 共有ストリーム (観点38)、音量 0 / 0.5 (観点43 残り)、失敗時の合成
+ * フォールバックと二重再生防止 (観点47・48)、既定 RNG と context 再利用
+ * (観点49 残り) を固定する。
  */
 describe('SoundManager 着水音の追加観点 (#131)', () => {
   interface GainRec {
@@ -1030,23 +1033,46 @@ describe('SoundManager 着水音の追加観点 (#131)', () => {
     setContexts(savedAudioContext, savedWebkitAudioContext)
   })
 
-  it('観点37 (i): 連続する block-splash はブリップ開始周波数が変わり、全バリアント×ピッチ帯域内に収まる', () => {
+  it('観点37 (i): 着水サンプルは注入乱数で 3 本から選ばれ、ピッチ倍率は ±PITCH_JITTER 内で再生ごとに変わる (#165)', () => {
+    setContexts(makeCtxClass(), undefined)
+    // 乱数 2 回消費 = [バリアント選択, ピッチ]。0 → 1 本目・下限。
+    // 0.5 → 2 本目 (index 1)・ちょうど 1.0。0.999 → 3 本目・上限直下。
+    const seqs: Array<[number, number]> = [
+      [0, 0],
+      [0.5, 0.5],
+      [0.999, 0.999],
+    ]
+    const expectSrc = [1, 2, 3]
+    seqs.forEach(([a, b], i) => {
+      const q = [a, b]
+      const sm = new SoundManager({ random: () => q.shift() ?? 0 })
+      sm.playSfx('block-splash')
+      expect(created[i].src).toBe(`/sounds/block-splash-${expectSrc[i]}.mp3`)
+    })
+    expect(SPLASH_SAMPLE_COUNT).toBe(3)
+    expect(created[0].playbackRate).toBeCloseTo(1 - PITCH_JITTER, 12)
+    expect(created[1].playbackRate).toBeCloseTo(1, 12)
+    expect(created[2].playbackRate).toBeGreaterThan(1 + PITCH_JITTER - 0.001)
+    expect(created[2].playbackRate).toBeLessThan(1 + PITCH_JITTER)
+    // ピッチが変わる形 (速度だけでなく preservesPitch を切る)。
+    for (const a of created) expect(a.preservesPitch).toBe(false)
+    expect(instances).toHaveLength(0)
+  })
+
+  it('観点37 (i-b): 連続再生で全ピッチ倍率が帯域内に収まり、3 本とも選ばれうる', () => {
     setContexts(makeCtxClass(), undefined)
     const sm = new SoundManager({ random: lcg(12345) })
-    sm.playSfx('block-splash')
-    sm.playSfx('block-splash')
-    expect(instances).toHaveLength(1)
-    expect(created).toHaveLength(0)
-    const oscs = instances[0].oscillators
-    expect(oscs).toHaveLength(2)
-    const freqs = oscs.map(
-      o => o.frequency.setValueAtTime.mock.calls[0][0] as number
+    for (let i = 0; i < 60; i++) sm.playSfx('block-splash')
+    expect(created).toHaveLength(60)
+    const srcs = new Set(created.map(a => a.src))
+    expect(srcs).toEqual(
+      new Set([1, 2, 3].map(n => `/sounds/block-splash-${n}.mp3`))
     )
-    expect(freqs[1]).not.toBe(freqs[0])
-    for (const f of freqs) {
-      expect(f).toBeGreaterThanOrEqual(430 * (1 - PITCH_JITTER))
-      expect(f).toBeLessThan(840 * (1 + PITCH_JITTER))
+    for (const a of created) {
+      expect(a.playbackRate).toBeGreaterThanOrEqual(1 - PITCH_JITTER)
+      expect(a.playbackRate).toBeLessThan(1 + PITCH_JITTER)
     }
+    expect(new Set(created.map(a => a.playbackRate)).size).toBeGreaterThan(1)
   })
 
   it('観点37 (ii): 連続する block-clear はスナップ周波数が変わり、帯域内に収まる', () => {
@@ -1067,7 +1093,7 @@ describe('SoundManager 着水音の追加観点 (#131)', () => {
     }
   })
 
-  it('観点38: 1 本の共有ストリームで land → crack → splash → land が単一 context に全ノードを作り、2 回の land は周波数が違う', () => {
+  it('観点38: 1 本の共有ストリームで land → crack → splash → land が単一 context に合成ノードを作り (splash はサンプル再生)、2 回の land は周波数が違う', () => {
     setContexts(makeCtxClass(), undefined)
     const sm = new SoundManager({ random: lcg(999) })
     expect(() => {
@@ -1077,93 +1103,142 @@ describe('SoundManager 着水音の追加観点 (#131)', () => {
       sm.playSfx('block-land')
     }).not.toThrow()
     expect(instances).toHaveLength(1)
-    expect(created).toHaveLength(0)
     const ctx = instances[0]
-    // osc: land 6 + crack スナップ 1 + splash ブリップ 1 + land 6。
-    expect(ctx.oscillators).toHaveLength(14)
-    // ノイズ: land クリック 1 + crack バースト 2 + splash 1 + land 1。
-    expect(ctx.bufferSources).toHaveLength(5)
-    // 2 回目の land の主打撃 (index 8) は 1 回目 (index 0) と周波数が違う。
-    expect(ctx.oscillators[8].frequency.value).not.toBe(
+    // splash は合成を使わず Audio 要素で鳴る (Issue #165)。
+    expect(created).toHaveLength(1)
+    // osc: land 6 + crack スナップ 1 + land 6。
+    expect(ctx.oscillators).toHaveLength(13)
+    // ノイズ: land クリック 1 + crack バースト 2 + land 1。
+    expect(ctx.bufferSources).toHaveLength(4)
+    // 2 回目の land の主打撃 (index 7) は 1 回目 (index 0) と周波数が違う。
+    expect(ctx.oscillators[7].frequency.value).not.toBe(
       ctx.oscillators[0].frequency.value
     )
   })
 
-  it('観点43 (残り): splash は sfxVolume = 0 でマスターゲイン 0 のままノードが作られ、0.5 では 0.5 × gain になる', () => {
-    setContexts(makeCtxClass(), undefined)
+  it('観点43 (残り): splash は sfxVolume を Audio の volume にそのまま渡す (0 でも 0.5 でも要素は作られる)', () => {
     const sm0 = new SoundManager({ sfxVolume: 0, random: () => 0 })
     sm0.playSfx('block-splash')
-    expect(instances).toHaveLength(1)
-    expect(instances[0].gains[0].gain.value).toBe(0)
-    // 無音でもノード集合は通常通り作られる。
-    expect(instances[0].oscillators).toHaveLength(1)
-    expect(instances[0].bufferSources).toHaveLength(1)
-    expect(created).toHaveLength(0)
+    expect(created).toHaveLength(1)
+    expect(created[0].volume).toBe(0)
+    expect(created[0].play).toHaveBeenCalledTimes(1)
 
-    // rand = 0 → splashParams の gain は 0.85。マスターは 0.5 × 0.85。
     const smHalf = new SoundManager({ sfxVolume: 0.5, random: () => 0 })
     smHalf.playSfx('block-splash')
-    expect(instances).toHaveLength(2)
-    expect(instances[1].gains[0].gain.value).toBeCloseTo(0.5 * 0.85, 12)
+    expect(created).toHaveLength(2)
+    expect(created[1].volume).toBeCloseTo(0.5, 12)
   })
 
-  it('観点47 (i): splash 生成中に createBufferSource が投げると mp3 フォールバックがちょうど 1 回だけ走り、例外は漏れない', () => {
-    setContexts(makeCtxClass({ throwOnBufferSource: true }), undefined)
-    const sm = new SoundManager({ random: () => 0 })
-    expect(() => sm.playSfx('block-splash')).not.toThrow()
-    expect(created).toHaveLength(1)
-    expect(created[0].src).toBe('/sounds/block-splash.mp3')
-    expect(created[0].play).toHaveBeenCalledTimes(1)
-  })
+  /** Audio 要素の 'error' リスナを取り出して呼ぶ。 */
+  function fireError(a: AudioRec): void {
+    const call = a.addEventListener.mock.calls.find(c => c[0] === 'error')
+    expect(call).toBeDefined()
+    ;(call![1] as () => void)()
+  }
 
-  it('観点47 (ii): splash のノイズ start() がブリップ開始後に投げても Audio 要素は作られない (二重再生防止)', () => {
-    setContexts(makeCtxClass({ throwOnSrcStart: true }), undefined)
+  it('観点47 (i): 404・デコード失敗 (error イベント) で合成にフォールバックし、2 回目の error や play reject でも二重に鳴らない (#165)', async () => {
+    setContexts(makeCtxClass(), undefined)
     const sm = new SoundManager({ random: () => 0 })
-    expect(() => sm.playSfx('block-splash')).not.toThrow()
-    // ブリップは鳴り始めているので合成は再生済み扱いになり、ファイルへ落ちない。
+    sm.playSfx('block-splash')
+    expect(instances).toHaveLength(0)
+    expect(() => fireError(created[0])).not.toThrow()
+    expect(instances).toHaveLength(1)
     expect(instances[0].oscillators).toHaveLength(1)
-    expect(instances[0].oscillators[0].start).toHaveBeenCalledTimes(1)
-    expect(created).toHaveLength(0)
+    expect(instances[0].bufferSources).toHaveLength(1)
+    // 再度 error が来ても合成は 1 回のまま。
+    fireError(created[0])
+    expect(instances[0].oscillators).toHaveLength(1)
+
+    // error → play reject の両方が来る場合も合成は 1 回。
+    playBehavior = () => Promise.reject(new Error('NotSupportedError'))
+    const sm2 = new SoundManager({ random: () => 0 })
+    sm2.playSfx('block-splash')
+    fireError(created[1])
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(instances).toHaveLength(2)
+    expect(instances[1].oscillators).toHaveLength(1)
   })
 
-  it('観点48: block-splash のファイルフォールバック — AudioContext 不在と suspended の両方で mp3 が 1 回再生される', () => {
+  it('観点47 (ii): autoplay 拒否など play() の reject で合成にフォールバックし、未処理 rejection を出さない (#165)', async () => {
+    setContexts(makeCtxClass(), undefined)
+    playBehavior = () => Promise.reject(new Error('NotAllowedError'))
+    const sm = new SoundManager({ random: () => 0 })
+    expect(() => sm.playSfx('block-splash')).not.toThrow()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(created).toHaveLength(1)
+    expect(instances).toHaveLength(1)
+    expect(instances[0].oscillators).toHaveLength(1)
+    expect(instances[0].bufferSources).toHaveLength(1)
+  })
+
+  it('観点47 (iii): play() が同期 throw / new Audio が throw / Audio 不在でも落ちず合成にフォールバックする (#165)', () => {
+    setContexts(makeCtxClass(), undefined)
+    playBehavior = () => {
+      throw new Error('sync throw')
+    }
+    const sm = new SoundManager({ random: () => 0 })
+    expect(() => sm.playSfx('block-splash')).not.toThrow()
+    expect(instances).toHaveLength(1)
+    expect(instances[0].oscillators).toHaveLength(1)
+
+    playBehavior = () => Promise.resolve()
+    audioCtorThrows = true
+    expect(() => sm.playSfx('block-splash')).not.toThrow()
+    expect(instances[0].oscillators).toHaveLength(2)
+    audioCtorThrows = false
+
+    const saved = globalThis.Audio
+    // @ts-expect-error Audio 不在環境を再現
+    delete globalThis.Audio
+    try {
+      expect(() => sm.playSfx('block-splash')).not.toThrow()
+    } finally {
+      globalThis.Audio = saved
+    }
+    expect(instances[0].oscillators).toHaveLength(3)
+  })
+
+  it('観点48: AudioContext 不在・suspended でフォールバック先が鳴らせなくても例外は出ない (無音) — 旧 block-splash.mp3 へは落ちない (#165)', () => {
     // AudioContext が作れない環境。
     setContexts(undefined, undefined)
+    playBehavior = () => Promise.reject(new Error('NotAllowedError'))
     const smNoCtx = new SoundManager({ random: () => 0 })
-    smNoCtx.playSfx('block-splash')
+    expect(() => {
+      smNoCtx.playSfx('block-splash')
+      fireError(created[0])
+    }).not.toThrow()
     expect(created).toHaveLength(1)
-    expect(created[0].src).toBe('/sounds/block-splash.mp3')
-    expect(created[0].play).toHaveBeenCalledTimes(1)
+    expect(created[0].src).toBe('/sounds/block-splash-1.mp3')
 
     // suspended のまま resume しても running にならない context。
     setContexts(makeCtxClass({ state: 'suspended' }), undefined)
     const smSuspended = new SoundManager({ random: () => 0 })
-    expect(() => smSuspended.playSfx('block-splash')).not.toThrow()
+    smSuspended.playSfx('block-splash')
+    expect(() => fireError(created[1])).not.toThrow()
     expect(instances).toHaveLength(1)
-    expect(instances[0].resume).toHaveBeenCalled()
     // 凍った currentTime へはノードをスケジュールしない。
     expect(instances[0].oscillators).toHaveLength(0)
     expect(created).toHaveLength(2)
-    expect(created[1].src).toBe('/sounds/block-splash.mp3')
-    expect(created[1].play).toHaveBeenCalledTimes(1)
   })
 
-  it('観点49 (残り): 既定 RNG (Math.random) でも block-splash がエラーなく合成され、splash を含む連続再生でも context は 1 個', () => {
+  it('観点49 (残り): 既定 RNG (Math.random) でも block-splash がエラーなくサンプル再生され、splash を含む連続再生でも context は land / clear 用に 1 個', () => {
     setContexts(makeCtxClass(), undefined)
     const sm = new SoundManager()
     expect(() => sm.playSfx('block-splash')).not.toThrow()
-    expect(created).toHaveLength(0)
-    expect(instances).toHaveLength(1)
-    expect(instances[0].oscillators).toHaveLength(1)
-    expect(instances[0].bufferSources).toHaveLength(1)
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toMatch(/^\/sounds\/block-splash-[123]\.mp3$/)
+    expect(instances).toHaveLength(0)
 
     const sm2 = new SoundManager({ random: () => 0 })
     sm2.playSfx('block-land')
     sm2.playSfx('block-splash')
     sm2.playSfx('block-clear')
     sm2.playSfx('block-splash')
-    // sm2 用の context が 1 個だけ増える (合計 2 個)。
-    expect(instances).toHaveLength(2)
-    expect(created).toHaveLength(0)
+    // sm2 の context は land / clear 用に 1 個だけ (splash は context 不要)。
+    expect(instances).toHaveLength(1)
+    // splash 2 回 + 先の 1 回。
+    expect(created).toHaveLength(3)
   })
 })
