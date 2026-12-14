@@ -23,6 +23,9 @@ amanuma の SFX / BGM 配置先 (Issue #22)。
 WebAudio 合成 (`playSplash`) にフォールバックする。素材は AudioGen 生成音で、
 出所・プロンプト・加工・ライセンスの注意 (モデルは CC-BY-NC 4.0) と
 ロスレスのマスター (FLAC) は `sounds-src/README.md` と `sounds-src/` を参照。
+オフライン時: `public/sw.js` は network-first のランタイムキャッシュなので、
+オンラインで一度鳴らしたバリアントだけオフラインでも鳴り、未再生のバリアントは
+合成音にフォールバックする (既存の BGM・SFX と同じ挙動)。
 
 ## 期待されるファイル名
 
