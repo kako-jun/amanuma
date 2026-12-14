@@ -4,7 +4,11 @@
  * jsdom 環境で KeyboardEvent を発火させ、コマンド変換とハンドラ通知を検証する。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { KeyboardManager, type KeyboardCommand } from './KeyboardManager'
+import {
+  KeyboardManager,
+  type BattleKeyboardCommand,
+  type KeyboardCommand,
+} from './KeyboardManager'
 
 describe('KeyboardManager', () => {
   let manager: KeyboardManager
@@ -481,5 +485,234 @@ describe('KeyboardManager のオートリピート (Issue #129)', () => {
     )
     fireKey('ArrowDown')
     expect(received).toEqual(['drop', 'drop'])
+  })
+})
+
+/**
+ * Issue #49: 1 つのキーボードで 2 人プレイするためのバトル専用チャンネル。
+ *
+ * P1 は WASD + QE、P2 は矢印キー + ',' / '.' を、共有ストリームとは別の
+ * `onBattleCommand` へ `{player, command}` で通知する。契約:
+ * - バトルハンドラ登録中はバトル対象キーはバトルチャンネルだけへ流れ、
+ *   共有ストリームへは流れない (矢印キーの二重処理防止)。
+ * - バトルハンドラ未登録時はバトル専用キー (WASD / QE / ',' / '.') は
+ *   完全無反応 (通知なし・preventDefault なし) で、矢印キーは従来通り
+ *   共有ストリームへ落ちる (シングル等の挙動はバイト同一)。
+ * - Issue #129 のリピート抑制 (drop / hardDrop) はバトル側にも適用され、
+ *   抑制されたリピートでも preventDefault は維持される。
+ * - Issue #187 のフォーム入力ガードもバトルチャンネルに適用される。
+ */
+describe('KeyboardManager のバトルチャンネル (Issue #49)', () => {
+  let manager: KeyboardManager
+  let shared: KeyboardCommand[]
+  let battle: BattleKeyboardCommand[]
+
+  beforeEach(() => {
+    manager = new KeyboardManager()
+    shared = []
+    battle = []
+    manager.onCommand(cmd => shared.push(cmd))
+    manager.attach(window)
+  })
+
+  afterEach(() => {
+    manager.detach()
+  })
+
+  function registerBattle(): () => void {
+    return manager.onBattleCommand(cmd => battle.push(cmd))
+  }
+
+  function fire(
+    key: string,
+    opts: { code?: string; repeat?: boolean } = {}
+  ): KeyboardEvent {
+    const ev = new KeyboardEvent('keydown', {
+      key,
+      code: opts.code ?? '',
+      repeat: opts.repeat ?? false,
+      bubbles: true,
+      cancelable: true,
+    })
+    window.dispatchEvent(ev)
+    return ev
+  }
+
+  it('KB49-KM-01: P1 キー (a d s w q e) はバトルチャンネルへ player=1 で流れ、共有へは流れない', () => {
+    registerBattle()
+    for (const key of ['a', 'd', 's', 'w', 'q', 'e']) fire(key)
+    expect(battle).toEqual([
+      { player: 1, command: 'left' },
+      { player: 1, command: 'right' },
+      { player: 1, command: 'drop' },
+      { player: 1, command: 'hardDrop' },
+      { player: 1, command: 'rotateLeft' },
+      { player: 1, command: 'rotateRight' },
+    ])
+    expect(shared).toEqual([])
+  })
+
+  it("KB49-KM-02: P2 キー (矢印 / ',' / '.') はバトルチャンネルへ player=2 で流れ、共有へは流れない", () => {
+    registerBattle()
+    for (const key of [
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowDown',
+      'ArrowUp',
+      ',',
+      '.',
+    ])
+      fire(key)
+    expect(battle).toEqual([
+      { player: 2, command: 'left' },
+      { player: 2, command: 'right' },
+      { player: 2, command: 'drop' },
+      { player: 2, command: 'hardDrop' },
+      { player: 2, command: 'rotateLeft' },
+      { player: 2, command: 'rotateRight' },
+    ])
+    expect(shared).toEqual([])
+  })
+
+  it('KB49-KM-03: 大文字 (A D S W Q E) は小文字と同じバトルコマンドになる', () => {
+    registerBattle()
+    for (const key of ['A', 'D', 'S', 'W', 'Q', 'E']) fire(key)
+    expect(battle).toEqual([
+      { player: 1, command: 'left' },
+      { player: 1, command: 'right' },
+      { player: 1, command: 'drop' },
+      { player: 1, command: 'hardDrop' },
+      { player: 1, command: 'rotateLeft' },
+      { player: 1, command: 'rotateRight' },
+    ])
+    expect(shared).toEqual([])
+  })
+
+  it("KB49-KM-04: Shift+',' / Shift+'.' の '<' / '>' も P2 の回転になる", () => {
+    registerBattle()
+    fire('<')
+    fire('>')
+    expect(battle).toEqual([
+      { player: 2, command: 'rotateLeft' },
+      { player: 2, command: 'rotateRight' },
+    ])
+    expect(shared).toEqual([])
+  })
+
+  it('KB49-KM-05: どちらのマップにも無いキーは通知も preventDefault もされない', () => {
+    registerBattle()
+    const events = ['b', 'f', '/', '5', 'g', 'h'].map(key => fire(key))
+    expect(battle).toEqual([])
+    expect(shared).toEqual([])
+    for (const ev of events) expect(ev.defaultPrevented).toBe(false)
+  })
+
+  it('KB49-KM-06: バトルハンドラ未登録ではバトル専用キーは完全無反応 (通知なし・preventDefault なし)', () => {
+    const events = [
+      'a',
+      'd',
+      's',
+      'w',
+      'q',
+      'e',
+      ',',
+      '.',
+      'A',
+      'D',
+      'S',
+      'W',
+      'Q',
+      'E',
+      '<',
+      '>',
+    ].map(key => fire(key))
+    expect(battle).toEqual([])
+    expect(shared).toEqual([])
+    for (const ev of events) expect(ev.defaultPrevented).toBe(false)
+  })
+
+  it('KB49-KM-07: バトルハンドラ未登録では矢印キーは従来通り共有ストリームへ落ちる', () => {
+    const events = ['ArrowLeft', 'ArrowDown', 'ArrowUp'].map(key => fire(key))
+    expect(shared).toEqual(['left', 'drop', 'hardDrop'])
+    expect(battle).toEqual([])
+    for (const ev of events) expect(ev.defaultPrevented).toBe(true)
+  })
+
+  it('KB49-KM-08: バトル対象キーは preventDefault される', () => {
+    registerBattle()
+    for (const key of ['a', 'ArrowRight', ',']) {
+      expect(fire(key).defaultPrevented).toBe(true)
+    }
+  })
+
+  it('KB49-KM-09: unsubscribe 後はバトルチャンネルが完全に消える', () => {
+    const unsub = registerBattle()
+    fire('a')
+    expect(battle).toEqual([{ player: 1, command: 'left' }])
+    unsub()
+    const evA = fire('a')
+    fire('ArrowLeft')
+    expect(battle).toEqual([{ player: 1, command: 'left' }]) // 増えない
+    expect(evA.defaultPrevented).toBe(false)
+  })
+
+  it('KB49-KM-10: drop / hardDrop のリピートは両プレイヤーとも抑制され、preventDefault は維持される (Issue #129)', () => {
+    registerBattle()
+    fire('s')
+    const suppressedP1Drop = fire('s', { repeat: true })
+    fire('s', { repeat: true })
+    fire('w')
+    fire('w', { repeat: true })
+    fire('ArrowDown')
+    const suppressedP2Drop = fire('ArrowDown', { repeat: true })
+    fire('ArrowUp')
+    fire('ArrowUp', { repeat: true })
+    expect(battle).toEqual([
+      { player: 1, command: 'drop' },
+      { player: 1, command: 'hardDrop' },
+      { player: 2, command: 'drop' },
+      { player: 2, command: 'hardDrop' },
+    ])
+    expect(suppressedP1Drop.defaultPrevented).toBe(true)
+    expect(suppressedP2Drop.defaultPrevented).toBe(true)
+  })
+
+  it('KB49-KM-11: left / right のリピートは両プレイヤーとも素通しする', () => {
+    registerBattle()
+    fire('a')
+    fire('a', { repeat: true })
+    fire('a', { repeat: true })
+    fire('ArrowLeft')
+    fire('ArrowLeft', { repeat: true })
+    expect(battle).toEqual([
+      { player: 1, command: 'left' },
+      { player: 1, command: 'left' },
+      { player: 1, command: 'left' },
+      { player: 2, command: 'left' },
+      { player: 2, command: 'left' },
+    ])
+  })
+
+  it('KB49-KM-12: フォーム入力へのバトルキーはゲームコマンド化せず preventDefault もしない (Issue #187)', () => {
+    registerBattle()
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    const evA = new KeyboardEvent('keydown', {
+      key: 'a',
+      bubbles: true,
+      cancelable: true,
+    })
+    input.dispatchEvent(evA)
+    const evArrow = new KeyboardEvent('keydown', {
+      key: 'ArrowLeft',
+      bubbles: true,
+      cancelable: true,
+    })
+    input.dispatchEvent(evArrow)
+    expect(battle).toEqual([])
+    expect(shared).toEqual([])
+    expect(evA.defaultPrevented).toBe(false)
+    expect(evArrow.defaultPrevented).toBe(false)
+    input.remove()
   })
 })
