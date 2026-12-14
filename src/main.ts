@@ -752,6 +752,9 @@ async function bootstrap(): Promise<void> {
     // スコア表示 (Issue #83): 盤面の子なので、再配置のたびにビュー右上に
     // 来るよう盤面ローカル座標を引き直す。
     gameScene.layoutScoreDisplay(viewW, layout.boardX, layout.boardY)
+    // 一時停止オーバーレイ (Issue #43): 盤面の子としてビュー全体を
+    // 覆うため、再配置のたびにビュー中心へ引き直す。
+    gameScene.layoutPauseOverlay(layoutMode, layout.boardX, layout.boardY)
     // 屈折 (Issue #79): リサイズ毎に盤面のビュー原点を配線し直す。
     gameScene.board.setBackdropContext({
       boardViewX: layout.boardX,

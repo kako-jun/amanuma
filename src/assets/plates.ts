@@ -22,7 +22,9 @@
  *   リザルト見出し画像 (result-heading-en-*.png、Issue #208、
  *   英語のみは Issue #262、同じ生成スクリプトの出力) と、
  *   設定画面見出し画像 (settings-heading-en.png、Issue #257、
- *   英語のみは Issue #262、同じ生成スクリプトの出力)
+ *   英語のみは Issue #262、同じ生成スクリプトの出力) と、
+ *   ポーズ見出し画像 (pause-heading-en.png、Issue #43、
+ *   英語のみ、同じ生成スクリプトの出力)
  *   もここで読み込む。
  * - `title-room-wide.jpg`: タイトル画面の横長用背景プレート (Issue #111)。
  *   縦長プレートを横長ビューへ cover で切り出すと構図が大きく欠けるため、
@@ -72,6 +74,7 @@ import resultHeadingEnClearedUrl from './result-heading-en-cleared.png'
 import resultHeadingEnWinUrl from './result-heading-en-win.png'
 import resultHeadingEnLoseUrl from './result-heading-en-lose.png'
 import settingsHeadingEnUrl from './settings-heading-en.png'
+import pauseHeadingEnUrl from './pause-heading-en.png'
 import type { Language } from '../lib/language'
 
 /**
@@ -305,6 +308,16 @@ const RESULT_HEADING_URLS: Record<ResultHeadingKind, string> = {
  */
 const SETTINGS_HEADING_URL = settingsHeadingEnUrl
 
+/**
+ * ポーズ見出しの画像 (Issue #43、英語のみ)。
+ * リザルト見出しと同じ見出し系統
+ * (`tools/make-title-assets.py` の render_heading 出力) の一時停止
+ * オーバーレイ専用アセットで、リザルト見出し・設定画面見出しとは
+ * 別系統のファイル名にする。見出しは両 UI 言語とも英語のみ
+ * (Issue #262 の見出し方針)。
+ */
+const PAUSE_HEADING_URL = pauseHeadingEnUrl
+
 const TITLE_MENU_URLS: Record<Language, Record<TitleMenuKind, string>> = {
   ja: {
     continue: titleMenuJaContinueUrl,
@@ -329,6 +342,15 @@ const TITLE_MENU_URLS: Record<Language, Record<TitleMenuKind, string>> = {
  */
 export function getSettingsHeadingTexture(): Texture | null {
   return settingsHeadingTexture
+}
+
+/**
+ * ポーズ見出し画像 (Issue #43、英語のみ)。
+ * 両 UI 言語とも英語アセット 1 点。未読み込み時は null
+ * (PauseOverlay は Text 見出しへフォールバックする)。
+ */
+export function getPauseHeadingTexture(): Texture | null {
+  return pauseHeadingTexture
 }
 
 /**
@@ -400,6 +422,7 @@ const resultHeadingTextures: Record<ResultHeadingKind, Texture | null> = {
   lose: null,
 }
 let settingsHeadingTexture: Texture | null = null
+let pauseHeadingTexture: Texture | null = null
 const setupStartTextures: Record<Language, Texture | null> = {
   ja: null,
   en: null,
@@ -640,7 +663,7 @@ function createFeatherTexture(): Texture | null {
  * (縦長・横長)、タイトルロゴ、言語別メニュー画像 10 点 (2 言語 ×
  * 5 項目)、英語リザルト見出し画像 4 点 (Issue #208、英語のみは
  * Issue #262)、英語設定画面見出し画像 1 点 (Issue #257、
- * 英語のみは Issue #262)。
+ * 英語のみは Issue #262)、英語ポーズ見出し画像 1 点 (Issue #43)。
  * 失敗しても例外を投げず、失敗した点だけ null のままにする。
  * あわせてフェザーマスクと向き別屈折テクスチャも事前生成する。
  *
@@ -724,6 +747,11 @@ export async function loadPlates(): Promise<void> {
   // だけ null に落とす (OptionsScene は null の間は Text 見出しへ
   // フォールバックする)。
   settingsHeadingTexture = await loadOrNull(SETTINGS_HEADING_URL)
+  // ポーズ見出し画像 (Issue #43): リザルト見出しと同じ生成
+  // スクリプトの出力。こちらもアセット単位で独立に読み、失敗した点
+  // だけ null に落とす (PauseOverlay は null の間は Text 見出しへ
+  // フォールバックする)。
+  pauseHeadingTexture = await loadOrNull(PAUSE_HEADING_URL)
   // 選択段「はじめる」/ リザルト操作行の画像 (Issue #228): メイン段と
   // 同じ MENU スタイルの生成画像。こちらもアセット単位で独立に読む。
   const setupStartLoaded = await Promise.all(
