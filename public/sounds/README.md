@@ -15,12 +15,23 @@ amanuma の SFX / BGM 配置先 (Issue #22)。
 微妙なピッチ変化が付く (Issue #131)。ファイル再生に戻す場合は合成対象から
 外すこと。
 
-例外 2: `block-splash` (着水の「ぽちゃん」) は **実音サンプル 3 本**
-(`block-splash-1.mp3` / `-2.mp3` / `-3.mp3`) から再生ごとにランダムに 1 本
-選び、`playbackRate` で ±4% (`PITCH_JITTER`) のピッチ揺らぎを付けて鳴らす
-(Issue #165)。`block-splash.mp3` という名前のファイルは使わない。
-読み込み (404・デコード失敗) や再生 (autoplay 拒否など) に失敗したら、従来の
-WebAudio 合成 (`playSplash`) にフォールバックする。素材は AudioGen 生成音で、
+例外 2: ファイル SFX のバリアント出し分け + ピッチ揺らぎは **全ファイル
+SFX キー共通の仕組み** (Issue #302、元は `block-splash` 専用だったものを
+一般化)。本数テーブル `SFX_VARIANT_COUNTS`
+(`src/audio/SoundManager.ts` の export 定数) に N ≥ 2 が登録されたキーは、
+再生ごとに `{key}-{1..N}.mp3` からランダムに 1 本選び、`playbackRate` で
+±4% (`PITCH_JITTER`) のピッチ揺らぎを付けて鳴らす。現在登録があるのは
+`block-splash` (着水の「ぽちゃん」、**実音サンプル 3 本**:
+`block-splash-1.mp3` / `-2.mp3` / `-3.mp3`、Issue #165) のみ。他キーで
+バリアントを使うには、番号付きファイルを置くことに加えて、このテーブルへの
+本数登録 (コード変更) が要る。未登録のキーは従来通り `{key}.mp3` の単一
+ファイルをそのまま再生する (単一ファイル契約は不変) ため、登録済みの
+`block-splash` では `block-splash.mp3` という名前のファイルは使わない。
+失敗時の扱いはキーで異なる: ファイルが無い場合は原則無音 (404 黙殺) で、
+読み込み (404・デコード失敗) や再生 (autoplay 拒否など) に失敗したら
+WebAudio 合成 (`playSplash`) にフォールバックするのは `block-splash` のみ
+(他キーはフォールバックなし)。BGM は対象外 (バリアント・揺らぎなし)。
+`block-splash` の素材は AudioGen 生成音で、
 出所・プロンプト・加工・ライセンスの注意 (モデルは CC-BY-NC 4.0) と
 ロスレスのマスター (FLAC) は `sounds-src/README.md` と `sounds-src/` を参照。
 オフライン時: `public/sw.js` は network-first のランタイムキャッシュなので、
@@ -41,6 +52,13 @@ WebAudio 合成 (`playSplash`) にフォールバックする。素材は AudioG
 | `puzzle-cleared.mp3` | クリア (残 7 が 0) / 対戦勝利時                   |
 | `game-over.mp3`      | ゲームオーバー / 対戦敗北時                       |
 | `ui-select.mp3`      | タイトル・リザルトでのボタン選択音                |
+
+バリアント命名: 上表のどの SFX キーでも、`{key}-{番号}.mp3` 形式
+(例: `chain-up-1.mp3` / `chain-up-2.mp3`) のバリアントが使える。ただし
+鳴らすには番号付きファイルを置くだけでは足りず、`src/audio/SoundManager.ts`
+の `SFX_VARIANT_COUNTS` にそのキーの本数 (N ≥ 2) を登録する必要がある
+(例外 2 参照)。現在登録済みは `block-splash` の 3 本のみで、未登録のキーは
+`{key}.mp3` の単一ファイルとして鳴る。
 
 ### BGM (ループ再生)
 
