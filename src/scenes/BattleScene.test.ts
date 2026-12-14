@@ -3386,7 +3386,7 @@ describe('BattleScene の着水ゲート (Issue #174)', () => {
     expect(JSON.stringify(p1State)).toBe(p1Before)
   })
 
-  it('N174-02: P1 の空中キーボード drop は破棄され、P2 は完全不変', () => {
+  it('N174-02: 空中キーボード drop は P1 (s) / P2 (ArrowDown) とも破棄され、相手は完全不変', () => {
     const { p1State, p2State } = setupHovering()
     const p1Before = JSON.stringify(p1State)
     const p2Before = JSON.stringify(p2State)
@@ -3394,9 +3394,11 @@ describe('BattleScene の着水ゲート (Issue #174)', () => {
     keyboard.attach(window)
     unsub = scene!.attachInputs(keyboard, null)
 
+    // P1 のバトル drop キー s: 空中フェーズのゲートで破棄される
+    // (Issue #174 の性質を Issue #49 のバトルチャンネル経由で確認する)。
     window.dispatchEvent(
       new KeyboardEvent('keydown', {
-        key: 'ArrowDown',
+        key: 's',
         bubbles: true,
         cancelable: true,
       })
@@ -3408,6 +3410,22 @@ describe('BattleScene の着水ゲート (Issue #174)', () => {
     expect(gate(scene!.p1).fastFallLatched).toBe(false)
     expect(JSON.stringify(p1State)).toBe(p1Before)
     expect(JSON.stringify(p2State)).toBe(p2Before)
+
+    // P2 のバトル drop キー ArrowDown: こちらも空中フェーズの
+    // ゲートで破棄され、P1 は完全不変のまま。
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'ArrowDown',
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+
+    expect(p2State.fallingBlock!.velocity).toBe(0)
+    expect(p2State.fallingBlock!.row).toBe(SPAWN_ROW)
+    expect(gate(scene!.p2).fastFallLatched).toBe(false)
+    expect(JSON.stringify(p2State)).toBe(p2Before)
+    expect(JSON.stringify(p1State)).toBe(p1Before)
   })
 })
 
@@ -3925,11 +3943,13 @@ describe('BattleScene の 2 人キーボード配線 (Issue #49)', () => {
   it('KB49-UN-01: unsubscribe 後はバトルキーが両盤面とも死ぬ', () => {
     const { p1State, p2State } = setupStates()
     attach()
+    expect(keyboard!.battleHandlerCount).toBe(1)
     // 購読が生きているうちは P1 が動く (チャンネル生存の確認)。
     fire('a')
     expect(p1State.fallingBlock!.col).toBe(1)
     unsub!()
     unsub = null
+    expect(keyboard!.battleHandlerCount).toBe(0)
     const p1Before = JSON.stringify(p1State)
     const p2Before = JSON.stringify(p2State)
     for (const key of [
