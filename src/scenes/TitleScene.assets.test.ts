@@ -673,10 +673,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
       localStorage.setItem('amanuma:lang', lang)
       const scene = makeScene()
       const t = internals(scene)
-      const all = [
-        ...t.entries,
-        ...(t.continueEntry ? [t.continueEntry] : []),
-      ]
+      const all = [...t.entries, ...(t.continueEntry ? [t.continueEntry] : [])]
       expect(all.map(e => e.action)).toEqual(kinds)
       // landscape (表示高 88, 右端 392)
       scene.applyLayout(800, 650)
@@ -701,12 +698,11 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
         for (const e of all) expect(e.sprite!.x).toBe(0)
       } else {
         // 英語では少なくとも problem 行は 0 でないずらしが実際に付く。
-        expect(
-          all.find(e => e.action === 'problem')!.sprite!.x
-        ).toBeCloseTo(titleMenuInkShiftPx('en', 'problem', 88), 10)
-        expect(
-          all.find(e => e.action === 'problem')!.sprite!.x
-        ).not.toBe(0)
+        expect(all.find(e => e.action === 'problem')!.sprite!.x).toBeCloseTo(
+          titleMenuInkShiftPx('en', 'problem', 88),
+          10
+        )
+        expect(all.find(e => e.action === 'problem')!.sprite!.x).not.toBe(0)
       }
       // 問題段 players フェーズの人数行も同じずらしを受ける。
       for (const p of t.problemPlayerEntries) {

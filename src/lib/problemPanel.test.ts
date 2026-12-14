@@ -69,7 +69,6 @@ describe('problemPanel (Issue #169)', () => {
     expect(panelSource).not.toContain('setup-text')
   })
 
-
   it('P209-LIB-01 [S]: apply() は game モードのときだけ problem-panel--game クラスを付ける行をちょうど 1 つ持つ', () => {
     const panelSource = modules['./problemPanel.ts']
     expect(panelSource).toBeDefined()
@@ -113,8 +112,12 @@ describe('problemPanel (Issue #169)', () => {
       langStart,
       panelSource.indexOf('})', langStart)
     )
-    expect(langBlock).toContain("startButton.textContent = t('panelStartButton')")
-    expect(langBlock).toContain("jsonArea.placeholder = t('panelJsonPlaceholder')")
+    expect(langBlock).toContain(
+      "startButton.textContent = t('panelStartButton')"
+    )
+    expect(langBlock).toContain(
+      "jsonArea.placeholder = t('panelJsonPlaceholder')"
+    )
   })
 
   it('P169-LIB-01: DOM の無い環境では setMode / refresh が throw しない no-op パネルを返す', () => {
@@ -247,9 +250,9 @@ describe('problemPanel 配置の静的ガード (Issue #209)', () => {
       css.indexOf('.problem-panel {')
     )
     // (c) セクション内の要素も右端に揃う。
-    expect(
-      cssBlock('.problem-panel--game .problem-panel__section')
-    ).toContain('align-items: flex-end')
+    expect(cssBlock('.problem-panel--game .problem-panel__section')).toContain(
+      'align-items: flex-end'
+    )
     // (d) 表示/非表示は hidden 属性側の仕組みに任せ、ここでは触らない。
     expect(block).not.toContain('display:')
   })
@@ -595,7 +598,9 @@ describe('problemPanel のゲームモード例外 CSS (Issue #252)', () => {
       refreshStart
     )
     const refreshBody = mainSource.slice(refreshStart, refreshEnd)
-    expect(refreshBody).toContain('problemPanel?.setViewOrientation(layoutMode)')
+    expect(refreshBody).toContain(
+      'problemPanel?.setViewOrientation(layoutMode)'
+    )
   })
 })
 

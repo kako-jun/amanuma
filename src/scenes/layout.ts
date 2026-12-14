@@ -920,8 +920,7 @@ export function optionsLayout(viewW: number, viewH: number): OptionsLayout {
   // タイトルメニューと同じ下マージン基準に置き、サウンド行は
   // 1 ピッチだけ上に置く (Issue #228 で行間もメインメニューと同一に
   // した。従来は portrait 80 / landscape 64 の独自間隔だった)。
-  const languageRowY =
-    viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX - rowHeight / 2
+  const languageRowY = viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX - rowHeight / 2
   const soundRowY = languageRowY - rowHeight
   return {
     mode,
@@ -933,7 +932,8 @@ export function optionsLayout(viewW: number, viewH: number): OptionsLayout {
     // もどる行は全画面共通の例外として左上 (Issue #224):
     // BackButton と同じマージン・行高 (BACK_BUTTON_ROW_HEIGHT_PX)
     // で上端から吊るす。
-    backRowY: -viewH / 2 + BACK_BUTTON_MARGIN_PX + BACK_BUTTON_ROW_HEIGHT_PX / 2,
+    backRowY:
+      -viewH / 2 + BACK_BUTTON_MARGIN_PX + BACK_BUTTON_ROW_HEIGHT_PX / 2,
     rowHeight,
     backRowHeight: BACK_BUTTON_ROW_HEIGHT_PX,
     rowsRightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
@@ -1000,9 +1000,7 @@ export function resultLayout(mode: LayoutMode): ResultLayout {
     scoreY: mode === 'portrait' ? -180 : -40,
     rowsBottomY: viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX,
     rowPitchPx:
-      mode === 'portrait'
-        ? RESULT_ROW_PITCH_PORTRAIT_PX
-        : RESULT_ROW_PITCH_PX,
+      mode === 'portrait' ? RESULT_ROW_PITCH_PORTRAIT_PX : RESULT_ROW_PITCH_PX,
     rowsRightX: viewW / 2 - TITLE_MENU_RIGHT_MARGIN_PX,
   }
 }
@@ -1308,8 +1306,7 @@ export const RESULT_INFO_BATTLE_CENTER_GAP_PX = 24
 export const RESULT_INFO_BATTLE_MAX_RIGHT_X_PX = Math.floor(
   RESULT_ROW_TOP_INK_START_X_PX -
     RESULT_INFO_BATTLE_MIN_DIGIT_INK_GAP_PX +
-    RESULT_INFO_DIGIT_CELL_WIDTH_PX *
-      (1 - RESULT_INFO_DIGIT_FILAMENT_END_RATIO)
+    RESULT_INFO_DIGIT_CELL_WIDTH_PX * (1 - RESULT_INFO_DIGIT_FILAMENT_END_RATIO)
 )
 
 /**
@@ -1393,13 +1390,10 @@ export function resultInfoLayout(
     RESULT_INFO_BATTLE_MAX_RIGHT_X_PX - RESULT_INFO_BLOCK_WIDTH_PX / 2,
     viewW / 2 - RESULT_INFO_BLOCK_WIDTH_PX / 2
   )
-  const centers =
-    playerCount >= 2 ? [-battleCenter, battleCenter] : [0]
+  const centers = playerCount >= 2 ? [-battleCenter, battleCenter] : [0]
   return centers.map(centerX => ({
     centerX,
-    headerCenterY: battle
-      ? topY - RESULT_INFO_HEADER_HEIGHT_PX / 2
-      : null,
+    headerCenterY: battle ? topY - RESULT_INFO_HEADER_HEIGHT_PX / 2 : null,
     rowCenterYs: [
       topY + RESULT_INFO_ROW_PITCH_PX / 2,
       topY + RESULT_INFO_ROW_PITCH_PX * 1.5,

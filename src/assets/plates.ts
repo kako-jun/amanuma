@@ -278,7 +278,12 @@ export function baseGlassAlpha(u: number, v: number): number {
 }
 
 /** タイトル画面メイン段のメニュー項目 (Issue #112、problem は Issue #187)。 */
-export type TitleMenuKind = 'continue' | 'single' | 'battle' | 'problem' | 'options'
+export type TitleMenuKind =
+  | 'continue'
+  | 'single'
+  | 'battle'
+  | 'problem'
+  | 'options'
 
 /** リザルト見出しの種類 (Issue #208)。ResultScene の ResultKind のうち
  * 'timeAttack' は 'cleared' の画像を使うため、ここには含めない。 */
@@ -373,8 +378,20 @@ const titleMenuTextures: Record<
   Language,
   Record<TitleMenuKind, Texture | null>
 > = {
-  ja: { continue: null, single: null, battle: null, problem: null, options: null },
-  en: { continue: null, single: null, battle: null, problem: null, options: null },
+  ja: {
+    continue: null,
+    single: null,
+    battle: null,
+    problem: null,
+    options: null,
+  },
+  en: {
+    continue: null,
+    single: null,
+    battle: null,
+    problem: null,
+    options: null,
+  },
 }
 const resultHeadingTextures: Record<ResultHeadingKind, Texture | null> = {
   gameover: null,

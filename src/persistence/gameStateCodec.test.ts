@@ -1859,8 +1859,7 @@ describe('gameStateCodec のお邪魔由来マーク検証 (Issue #159)', () => 
       overflowCells: [{ value: 5, col: 1, row: -1 }],
     })
     const raw = rawEnvelope(state)
-    ;(raw.state.overflowCells as Record<string, unknown>[])[0].garbage =
-      'true'
+    ;(raw.state.overflowCells as Record<string, unknown>[])[0].garbage = 'true'
     expect(deserializeGameState(encodeRaw(raw))).toBeNull()
   })
 
@@ -1872,8 +1871,7 @@ describe('gameStateCodec のお邪魔由来マーク検証 (Issue #159)', () => 
     expect(restored).not.toBeNull()
     expect(restored!.overflowCells).toEqual([{ value: 5, col: 1, row: -1 }])
     expect(
-      restored!.overflowCells![0] &&
-        'garbage' in restored!.overflowCells![0]
+      restored!.overflowCells![0] && 'garbage' in restored!.overflowCells![0]
     ).toBe(false)
   })
 
@@ -1895,8 +1893,7 @@ describe('gameStateCodec のお邪魔由来マーク検証 (Issue #159)', () => 
     expect(restored).not.toBeNull()
     expect(restored!.overflowCells).toEqual([{ value: 3, col: 2, row: -1 }])
     expect(
-      restored!.overflowCells![0] &&
-        'garbage' in restored!.overflowCells![0]
+      restored!.overflowCells![0] && 'garbage' in restored!.overflowCells![0]
     ).toBe(false)
     expect(restored!.garbageCells).toBeUndefined()
   })

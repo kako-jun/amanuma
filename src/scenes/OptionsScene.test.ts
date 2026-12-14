@@ -1317,7 +1317,9 @@ describe('OptionsScene', () => {
       const { scene } = makeScene({ soundManager: new SoundManager() })
       const o = internals(scene)
       stubWidth(o.languageRow.text)
-      expect((o.languageRow.text.hitArea as Rectangle | undefined)?.width).toBe(640)
+      expect((o.languageRow.text.hitArea as Rectangle | undefined)?.width).toBe(
+        640
+      )
 
       o.languageRow.text.emit('pointerover', {} as FederatedPointerEvent)
       // 前提: 下線は landscape の言語行位置 (267+34) に出ている。
@@ -1331,10 +1333,14 @@ describe('OptionsScene', () => {
       // Issue #252: portrait の言語行は 34px 例外のため、下線 dy も
       // 比例して +23 (34 × 34/50 の丸め) になる。
       expect(underlineLineY(scene)).toBeCloseTo(311 + 23, 5)
-      expect((o.languageRow.text.hitArea as Rectangle | undefined)?.width).toBe(404)
+      expect((o.languageRow.text.hitArea as Rectangle | undefined)?.width).toBe(
+        404
+      )
 
       scene.applyLayout(800, 650)
-      expect((o.languageRow.text.hitArea as Rectangle | undefined)?.width).toBe(640)
+      expect((o.languageRow.text.hitArea as Rectangle | undefined)?.width).toBe(
+        640
+      )
     })
 
     it('TC-99-O-03: 800×650 → 800×700 → 800×650 の往復で見出し・全行・hitArea が完全復帰し、800×700 の二重適用は冪等 (Issue #99)', () => {

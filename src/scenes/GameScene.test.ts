@@ -32,10 +32,7 @@ import {
 } from './layout'
 import { nixieUnitLayout, scoreGainForClear } from '../game/scoreDisplay'
 import { AIR_PHASE_MS, SPAWN_ROW, spawnNextBlock } from '../game/spawn'
-import {
-  buildGameStateFromProblem,
-  createGarbageRng,
-} from '../game/problem'
+import { buildGameStateFromProblem, createGarbageRng } from '../game/problem'
 import { generateGarbageValue } from '../game/seededRng'
 import type { ProblemDefinition } from '../types/Problem'
 import {

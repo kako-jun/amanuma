@@ -118,7 +118,12 @@ import {
   type TitleLayout,
 } from './layout'
 
-export type TitleAction = 'single' | 'battle' | 'problem' | 'options' | 'continue'
+export type TitleAction =
+  | 'single'
+  | 'battle'
+  | 'problem'
+  | 'options'
+  | 'continue'
 
 /** タイトル画面の段 (Issue #108 / #187)。 */
 export type TitleStage = 'main' | 'setup' | 'problem'
@@ -915,7 +920,8 @@ export class TitleScene extends Container {
       e.node.visible = this.stage === 'problem'
     // 人数行は問題段の players フェーズでのみ出す (Issue #223)。
     for (const e of this.problemPlayerEntries)
-      e.node.visible = this.stage === 'problem' && this.problemPhase === 'players'
+      e.node.visible =
+        this.stage === 'problem' && this.problemPhase === 'players'
     // 「つづきから」はメイン段でのみ、かつ再開可能なセーブがあるとき
     // だけ出す (Issue #133)。
     if (this.continueEntry) {
@@ -1316,9 +1322,7 @@ export class TitleScene extends Container {
     // (MENU スタイル) で出す (Issue #228)。テクスチャが無い環境
     // (テスト等) ではテキスト (メイン段と同サイズ + アクセント色)
     // にフォールバックする。
-    const startTexture = isStart
-      ? getSetupStartTexture(getLanguage())
-      : null
+    const startTexture = isStart ? getSetupStartTexture(getLanguage()) : null
     const text = startTexture
       ? null
       : new Text({

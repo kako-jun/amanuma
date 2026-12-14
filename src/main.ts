@@ -564,7 +564,6 @@ async function bootstrap(): Promise<void> {
     })
   }
 
-
   /**
    * 対戦リザルトの情報ブロック (Issue #228)。両プレイヤーの
    * TIME / SCORE / MOVES を同じ構造で渡し、ResultScene が左右対称の
@@ -600,7 +599,7 @@ async function bootstrap(): Promise<void> {
     {
       // トップアウト決着でも、タイムアタック対戦では勝者の経過時間を
       // 表示する (docs/rules.md)。勝者側の state でモードを判定する。
-      onP1Win: (outcome) => {
+      onP1Win: outcome => {
         const state = battleScene.p1.getState()
         const kifu = battleScene.finishKifu(0, 'win')
         // 問題由来の決着では BattleScene が確定時点の outcome を
@@ -615,7 +614,7 @@ async function bootstrap(): Promise<void> {
           kifu,
         })
       },
-      onP2Win: (outcome) => {
+      onP2Win: outcome => {
         const state = battleScene.p2.getState()
         const kifu = battleScene.finishKifu(1, 'win')
         // onP1Win と同じく、運ばれてきた決着側 outcome を優先する
@@ -642,7 +641,7 @@ async function bootstrap(): Promise<void> {
       // (Issue #169): その場合は決着側 outcome の手数 / スコアを
       // 情報ブロックへ優先反映する (棋譜はどちらの分岐でも
       // finishKifu で確定する)。
-      onP1TimeAttackWin: (outcome) => {
+      onP1TimeAttackWin: outcome => {
         const kifu = battleScene.finishKifu(0, 'timeAttack')
         // onP1Win と同じく、運ばれてきた決着側 outcome を優先する
         // (Issue #200 レビュー M1)。
@@ -653,7 +652,7 @@ async function bootstrap(): Promise<void> {
           kifu,
         })
       },
-      onP2TimeAttackWin: (outcome) => {
+      onP2TimeAttackWin: outcome => {
         const kifu = battleScene.finishKifu(1, 'timeAttack')
         // onP1Win と同じく、運ばれてきた決着側 outcome を優先する
         // (Issue #200 レビュー M1)。

@@ -31,15 +31,9 @@ import {
 import { spawnNextBlock } from '../game/spawn'
 import { singleCellPiece } from '../game/piece'
 import { countSevens } from '../game/board'
-import {
-  buildGameStateFromProblem,
-  createGarbageRng,
-} from '../game/problem'
+import { buildGameStateFromProblem, createGarbageRng } from '../game/problem'
 import { generateGarbageValue } from '../game/seededRng'
-import type {
-  ProblemAttemptOutcome,
-  ProblemDefinition,
-} from '../types/Problem'
+import type { ProblemAttemptOutcome, ProblemDefinition } from '../types/Problem'
 
 const wait = (ms: number): Promise<void> =>
   new Promise(resolve => setTimeout(resolve, ms))
@@ -57,10 +51,7 @@ async function waitForCondition(cond: () => boolean): Promise<void> {
 
 interface BattleSceneInternals {
   transferGarbage(from: PlayerBoard, to: PlayerBoard): void
-  handleProblemEnd(
-    side: 'p1' | 'p2',
-    outcome: ProblemAttemptOutcome
-  ): void
+  handleProblemEnd(side: 'p1' | 'p2', outcome: ProblemAttemptOutcome): void
 }
 function internals(scene: BattleScene): BattleSceneInternals {
   return scene as unknown as BattleSceneInternals
@@ -184,10 +175,7 @@ describe('BattleScene の問題対戦 (Issue #169)', () => {
       onProblemEnd: onProblemEnd2,
     })
     try {
-      scene2.initWithStates(
-        createInitialGameState(),
-        createInitialGameState()
-      )
+      scene2.initWithStates(createInitialGameState(), createInitialGameState())
       const failure: ProblemAttemptOutcome = {
         success: false,
         movesUsed: 9,
@@ -210,11 +198,9 @@ describe('BattleScene の問題対戦 (Issue #169)', () => {
     // (1) 成功は TimeAttackWin を優先し、(2) onProblemEnd が
     // TimeAttackWin より先に発火することが表示の前提条件になる。
     const order: string[] = []
-    const record =
-      (name: string) =>
-      (): void => {
-        order.push(name)
-      }
+    const record = (name: string) => (): void => {
+      order.push(name)
+    }
     scene = new BattleScene({
       onP1Win: record('onP1Win'),
       onP2Win: record('onP2Win'),
@@ -241,10 +227,7 @@ describe('BattleScene の問題対戦 (Issue #169)', () => {
       onProblemEnd: record('onProblemEnd'),
     })
     try {
-      scene2.initWithStates(
-        createInitialGameState(),
-        createInitialGameState()
-      )
+      scene2.initWithStates(createInitialGameState(), createInitialGameState())
       internals(scene2).handleProblemEnd('p2', {
         success: true,
         movesUsed: 5,
@@ -378,8 +361,7 @@ describe('BattleScene の問題対戦 (Issue #169)', () => {
       // (配布 4 個目 = 6) で、前ランの消費済みソースではない。
       scene.p1.tryHardDrop()
       await waitForCondition(
-        () =>
-          scene!.p1.getMovesUsed() === 1 && p1State.fallingBlock !== null
+        () => scene!.p1.getMovesUsed() === 1 && p1State.fallingBlock !== null
       )
       expect(p1State.nextBlocks).toEqual([
         singleCellPiece(5),
@@ -443,11 +425,9 @@ describe('BattleScene の問題対戦 (Issue #169)', () => {
     // P169-VS-02 は transferGarbage 単体の消費契約であり、問題終了
     // 経路のフラッシュは固定していないため、ここで対照として置く。
     const onProblemEndOff = vi.fn()
-    const sceneOff = new BattleScene(
-      { onProblemEnd: onProblemEndOff },
-      null,
-      { chainStepDelayMs: 0 }
-    )
+    const sceneOff = new BattleScene({ onProblemEnd: onProblemEndOff }, null, {
+      chainStepDelayMs: 0,
+    })
     try {
       const p1OffState = make777EndState()
       sceneOff.initWithStates(p1OffState, createInitialGameState())
@@ -455,9 +435,7 @@ describe('BattleScene の問題対戦 (Issue #169)', () => {
       sceneOff.setGarbageEnabled(false)
 
       sceneOff.p1.tryHardDrop()
-      await waitForCondition(
-        () => onProblemEndOff.mock.calls.length === 1
-      )
+      await waitForCondition(() => onProblemEndOff.mock.calls.length === 1)
       expect(p1OffState.status).toBe('cleared')
       expect(onProblemEndOff.mock.calls[0][1]).toEqual({
         success: true,
@@ -705,9 +683,7 @@ describe('BattleScene の問題対戦 (Issue #200: 決着後凍結と勝ち通�
     try {
       await decideDuringP2Chain(builtB.match, builtB.p2State)
       expect(onP1TimeAttackWin).not.toHaveBeenCalled()
-      await waitForCondition(
-        () => onP1TimeAttackWin.mock.calls.length === 1
-      )
+      await waitForCondition(() => onP1TimeAttackWin.mock.calls.length === 1)
       expect(onP1TimeAttackWin).toHaveBeenCalledTimes(1)
       expect(onP1TimeAttackWin).toHaveBeenCalledWith(p1Outcome)
       expect(onP1TimeAttackWin.mock.calls[0][0]).toBe(p1Outcome)

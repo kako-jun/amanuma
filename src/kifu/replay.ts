@@ -22,11 +22,7 @@ import {
 import { placeGarbageValueAtColumn } from '../game/garbage'
 import { isTimeAttackCleared } from '../game/mode'
 import { SPAWN_ROW, spawnColumn } from '../game/spawn'
-import {
-  anchorCellValue,
-  pieceMaxDRow,
-  pieceSpawnColumn,
-} from '../game/piece'
+import { anchorCellValue, pieceMaxDRow, pieceSpawnColumn } from '../game/piece'
 import { createStateFromBoardRows, encodeBoardRows } from './boardCodec'
 import type {
   KifuGarbagePlacement,
@@ -91,11 +87,7 @@ function applySpawnedPieces(
     const queued = queuedPieceOf(falling)
     state.fallingBlock = {
       value: anchorCellValue(queued.cells),
-      col: pieceSpawnColumn(
-        state.cols,
-        queued.cells,
-        spawnColumn(state.cols)
-      ),
+      col: pieceSpawnColumn(state.cols, queued.cells, spawnColumn(state.cols)),
       row: SPAWN_ROW - pieceMaxDRow(queued.cells),
       velocity: 0,
       cells: queued.cells,
@@ -345,10 +337,7 @@ async function applyRecordedMove(
   // なお実プレイのもう 1 つの gameover 条件「盤内に入り切らなかった
   // 未配置のお邪魔」は、記録に残らない (配置できた分だけが
   // garbageDropped に記録される) ため再生では再現できない。
-  if (
-    state.status !== 'cleared' &&
-    (state.overflowCells?.length ?? 0) > 0
-  ) {
+  if (state.status !== 'cleared' && (state.overflowCells?.length ?? 0) > 0) {
     state.status = 'gameover'
   }
 

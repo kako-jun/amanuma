@@ -366,9 +366,10 @@ describe('BackButton の汎用化 (Issue #235)', () => {
     setLanguage('ja')
   })
 
-  function makeButton(
-    options?: BackButtonOptions
-  ): { button: BackButton; onTap: ReturnType<typeof vi.fn> } {
+  function makeButton(options?: BackButtonOptions): {
+    button: BackButton
+    onTap: ReturnType<typeof vi.fn>
+  } {
     const onTap = vi.fn()
     const button = new BackButton(onTap, options)
     buttons.push(button)

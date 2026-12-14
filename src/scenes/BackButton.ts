@@ -27,11 +27,7 @@
 import { Container, Graphics, Rectangle, Text } from 'pixi.js'
 import { UI_SECONDARY } from '../constants/colors'
 import { clickableHoverTextStyle, clickableTextStyle } from './clickableStyle'
-import {
-  getLanguage,
-  onLanguageChange,
-  type Language,
-} from '../lib/language'
+import { getLanguage, onLanguageChange, type Language } from '../lib/language'
 import { t, type StringKey } from '../lib/i18n'
 import { BACK_BUTTON_HIT_WIDTH_PX, BACK_BUTTON_ROW_HEIGHT_PX } from './layout'
 

@@ -2175,10 +2175,7 @@ describe('NixieScoreDisplay 右アンカー行のコア中心不変条件 (Issue
       rows2.layout.scoreRow!.height
     )
     expect(scoreCore2).toBeCloseTo(d.unitWidth - rows2.layout.padX, 10)
-    expect(movesCore2).toBeCloseTo(
-      d.unitWidth - rows2.layout.padX - shift,
-      10
-    )
+    expect(movesCore2).toBeCloseTo(d.unitWidth - rows2.layout.padX - shift, 10)
     expect(scoreCore2).not.toBeCloseTo(movesCore2, 5)
     const scoreCentre2 = coreCentre(
       rows2.scoreRow!,
@@ -2343,4 +2340,3 @@ describe('NixieScoreDisplay 右アンカー行のコア中心不変条件 (Issue
     expect(movesCore).toBeCloseTo(scoreCore - 1.705, 10)
   })
 })
-

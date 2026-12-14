@@ -862,7 +862,12 @@ describe('buildGameStateFromPuzzle のラン設定 (Issue #108)', () => {
     const puzzles = listPuzzles()
     for (const difficulty of ['easy', 'normal', 'hard'] as const) {
       for (const battle of [false, true]) {
-        const picked = chooseStartingPuzzle(puzzles, difficulty, battle, () => 0)
+        const picked = chooseStartingPuzzle(
+          puzzles,
+          difficulty,
+          battle,
+          () => 0
+        )
         expect(picked).not.toBeNull()
         if (!picked) continue
         expect(picked.difficulty).toBe(difficulty)

@@ -2559,9 +2559,9 @@ describe('BattleScene の Issue #145 お邪魔回転干渉 (VS-GR*)', () => {
     internals(scene).transferGarbage(scene.p1, scene.p2)
 
     expect(p2State.pendingGarbage).toHaveLength(3)
-    expect(
-      (p2State.pendingGarbage ?? []).every(v => v >= 1 && v <= 6)
-    ).toBe(true)
+    expect((p2State.pendingGarbage ?? []).every(v => v >= 1 && v <= 6)).toBe(
+      true
+    )
     expect(scene.p2.getPendingGarbageIn()).toHaveLength(3)
     // 送信側の outgoing キューは自分の incoming にはならない。
     expect('pendingGarbage' in p1State).toBe(false)

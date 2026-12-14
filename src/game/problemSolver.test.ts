@@ -24,19 +24,13 @@ import {
   verifyProblem,
   type SolveResult,
 } from './problemSolver'
-import {
-  buildGameStateFromProblem,
-  createPieceSource,
-} from './problem'
+import { buildGameStateFromProblem, createPieceSource } from './problem'
 import { scoreGainForClear } from './ChainRunner'
 import { countSevens } from './board'
 import { encodeBoardRows } from '../kifu/boardCodec'
 import { simulateKifu } from '../kifu/replay'
 import type { KifuRecord } from '../kifu/types'
-import type {
-  ProblemDefinition,
-  ProblemMove,
-} from '../types/Problem'
+import type { ProblemDefinition, ProblemMove } from '../types/Problem'
 
 // ---------------------------------------------------------------------------
 // 正典フィクスチャ
@@ -45,9 +39,7 @@ import type {
 const EMPTY_ROWS_9 = Array.from({ length: 9 }, () => '.....')
 const EMPTY_BOARD = Array.from({ length: 10 }, () => '.....')
 
-function baseProblem(
-  overrides: Partial<ProblemDefinition>
-): ProblemDefinition {
+function baseProblem(overrides: Partial<ProblemDefinition>): ProblemDefinition {
   return {
     version: 1,
     id: 'fx',
@@ -153,9 +145,7 @@ function problemMovesToKifuRecord(
     const piece = source()
     return {
       shape: piece.shape,
-      cells: piece.cells.map(
-        c => [c.value, c.dCol, c.dRow] as const
-      ),
+      cells: piece.cells.map(c => [c.value, c.dCol, c.dRow] as const),
     }
   })
   return {
@@ -616,7 +606,14 @@ describe('目標タイプごとの検証 (Issue #175)', () => {
     // 1 手目: 単体 3 を col 2 へ → 最下段が 7,7,3,4 になり 3+4=7 の
     // 合計消去 (2 ブロック)。scoreGainForClear の式で 80 点を確認。
     const firstClear = scoreGainForClear(
-      [{ positions: new Set([0, 1]), blockCount: 2, isSevenRun: false, sevenRunLength: null }],
+      [
+        {
+          positions: new Set([0, 1]),
+          blockCount: 2,
+          isSevenRun: false,
+          sevenRunLength: null,
+        },
+      ],
       1
     )
     expect(firstClear).toBe(80)

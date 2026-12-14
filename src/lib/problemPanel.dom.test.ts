@@ -127,8 +127,12 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     expect(playersValue?.textContent).toBe('シングル')
     expect(garbage.checked).toBe(false)
     // scoreWithinMoves でない間は数値フィールドの行は出ない。
-    expect((goalScore.closest('.problem-panel__field') as HTMLElement).hidden).toBe(true)
-    expect((goalMoves.closest('.problem-panel__field') as HTMLElement).hidden).toBe(true)
+    expect(
+      (goalScore.closest('.problem-panel__field') as HTMLElement).hidden
+    ).toBe(true)
+    expect(
+      (goalMoves.closest('.problem-panel__field') as HTMLElement).hidden
+    ).toBe(true)
   })
 
   it('P187-PNL-04: フォーム + 「はじめる」で onStartProblem が ProblemDefinition 一式で 1 回呼ばれ、シードを空にすると開始できなくなる', () => {
@@ -176,8 +180,12 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     const { seed, goalScore, goalMoves, selects } = formControls()
     selects[0].value = 'scoreWithinMoves'
     selects[0].dispatchEvent(new Event('change'))
-    expect((goalScore.closest('.problem-panel__field') as HTMLElement).hidden).toBe(false)
-    expect((goalMoves.closest('.problem-panel__field') as HTMLElement).hidden).toBe(false)
+    expect(
+      (goalScore.closest('.problem-panel__field') as HTMLElement).hidden
+    ).toBe(false)
+    expect(
+      (goalMoves.closest('.problem-panel__field') as HTMLElement).hidden
+    ).toBe(false)
     seed.value = 's1'
     seed.dispatchEvent(new Event('input'))
     goalScore.value = '1200'
@@ -186,7 +194,8 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     goalMoves.dispatchEvent(new Event('input'))
     button('はじめる').click()
     expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
-    const started = handlers.onStartProblem.mock.calls[0][0] as ProblemDefinition
+    const started = handlers.onStartProblem.mock
+      .calls[0][0] as ProblemDefinition
     expect(started.goal).toEqual({
       type: 'scoreWithinMoves',
       targetScore: 1200,
@@ -266,7 +275,8 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
     seed.dispatchEvent(new Event('input'))
     button('はじめる').click()
     expect(handlers.onStartProblem).toHaveBeenCalledTimes(1)
-    const started = handlers.onStartProblem.mock.calls[0][0] as ProblemDefinition
+    const started = handlers.onStartProblem.mock
+      .calls[0][0] as ProblemDefinition
     expect(started.goal).toEqual({ type: 'clearTargets' })
     expect(started.garbage).toBe(true)
     expect(started.seed).toBe('g1')
@@ -347,9 +357,7 @@ function root(): HTMLElement {
 }
 
 function sections(): HTMLElement[] {
-  return [
-    ...document.querySelectorAll<HTMLElement>('.problem-panel__section'),
-  ]
+  return [...document.querySelectorAll<HTMLElement>('.problem-panel__section')]
 }
 
 function seedLabel(): HTMLElement {
@@ -359,9 +367,9 @@ function seedLabel(): HTMLElement {
 }
 
 function buttonByText(text: string): HTMLButtonElement {
-  const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-    candidate => candidate.textContent === text
-  )
+  const button = [
+    ...document.querySelectorAll<HTMLButtonElement>('button'),
+  ].find(candidate => candidate.textContent === text)
   expect(button, `button not found: ${text}`).toBeDefined()
   return button as HTMLButtonElement
 }
@@ -414,9 +422,7 @@ describe('problemPanel DOM (Issue #209)', () => {
 
     panel.setViewOrientation('portrait')
     expect(node.classList.contains('problem-panel--view-portrait')).toBe(true)
-    expect(node.classList.contains('problem-panel--view-landscape')).toBe(
-      false
-    )
+    expect(node.classList.contains('problem-panel--view-landscape')).toBe(false)
 
     // モード遷移・refresh でも向きは保持される (古い向きに戻らない)。
     panel.setMode('game')
@@ -684,9 +690,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
   }
 
   function formBoxEl(): HTMLElement {
-    return rootEl().querySelectorAll<HTMLElement>(
-      '.problem-panel__section'
-    )[0]
+    return rootEl().querySelectorAll<HTMLElement>('.problem-panel__section')[0]
   }
 
   function inputs(): HTMLInputElement[] {
@@ -743,10 +747,8 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
 
   function numericRowsHidden(): [boolean, boolean] {
     return [
-      (goalScoreInput().closest('.problem-panel__field') as HTMLElement)
-        .hidden,
-      (goalMovesInput().closest('.problem-panel__field') as HTMLElement)
-        .hidden,
+      (goalScoreInput().closest('.problem-panel__field') as HTMLElement).hidden,
+      (goalMovesInput().closest('.problem-panel__field') as HTMLElement).hidden,
     ]
   }
 
@@ -1012,9 +1014,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
 
     // JSON としては正しいが検証に落ちるテキストも検証エラーが出る。
     typeText('{"version":1}')
-    expect(errorEl().textContent).toBe(
-      'problem.id must be a non-empty string'
-    )
+    expect(errorEl().textContent).toBe('problem.id must be a non-empty string')
     expect(textareaEl().value).toBe('{"version":1}')
     expect(startButtonEl().disabled).toBe(true)
     startButtonEl().click()
@@ -1120,15 +1120,13 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
     const formButtons = Array.from(formBoxEl().querySelectorAll('button'))
     expect(formButtons).toHaveLength(1)
     expect(formButtons[0].textContent).toBe('はじめる')
-    const allButtonTexts = Array.from(
-      rootEl().querySelectorAll('button')
-    ).map(b => b.textContent)
+    const allButtonTexts = Array.from(rootEl().querySelectorAll('button')).map(
+      b => b.textContent
+    )
     expect(allButtonTexts).not.toContain('貼り付けで開始')
     expect(allButtonTexts).not.toContain('問題を開始')
     expect(rootEl().querySelectorAll('textarea')).toHaveLength(1)
-    expect(rootEl().querySelectorAll('.problem-panel__section')).toHaveLength(
-      2
-    )
+    expect(rootEl().querySelectorAll('.problem-panel__section')).toHaveLength(2)
   })
 
   it('P267-PNL-14: 入場時の人数で battle が初期化される (battle スタブ / single スタブ / ハンドラ省略)', () => {
@@ -1170,8 +1168,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
     startButtonEl().click()
     expect(singleEntry.onStartProblem).toHaveBeenCalledTimes(1)
     expect(
-      (singleEntry.onStartProblem.mock.calls[0][0] as ProblemDefinition)
-        .battle
+      (singleEntry.onStartProblem.mock.calls[0][0] as ProblemDefinition).battle
     ).toBe(true)
 
     const battleEntry = makePanel267(() => 'battle')
@@ -1180,8 +1177,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
     startButtonEl().click()
     expect(battleEntry.onStartProblem).toHaveBeenCalledTimes(1)
     expect(
-      (battleEntry.onStartProblem.mock.calls[0][0] as ProblemDefinition)
-        .battle
+      (battleEntry.onStartProblem.mock.calls[0][0] as ProblemDefinition).battle
     ).toBe(false)
   })
 
@@ -1241,9 +1237,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
       garbage: false,
       verification: {
         solvable: 'verified',
-        solution: [
-          { cells: [{ value: 7, dCol: 0, dRow: 0 }], col: 2, row: 9 },
-        ],
+        solution: [{ cells: [{ value: 7, dCol: 0, dRow: 0 }], col: 2, row: 9 }],
       },
     }
     typeText(serializeProblem(spec))
@@ -1298,9 +1292,7 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
       garbage: false,
       verification: {
         solvable: 'verified',
-        solution: [
-          { cells: [{ value: 7, dCol: 0, dRow: 0 }], col: 2, row: 9 },
-        ],
+        solution: [{ cells: [{ value: 7, dCol: 0, dRow: 0 }], col: 2, row: 9 }],
       },
     }
     typeText(serializeProblem(spec))

@@ -953,8 +953,7 @@ export class NixieScoreDisplay extends Container {
       if (this.mode === 'full' && this.layout.movesRow !== null) {
         // スロット下端揃え (レビュー N2): フィット後も text 自身の
         // 自然な下端ではなく、スロット (movesRow) の下端に合わせる。
-        const slotBottom =
-          this.layout.movesRow.y + this.layout.movesRow.height
+        const slotBottom = this.layout.movesRow.y + this.layout.movesRow.height
         this.fallbackMoves.y = slotBottom - naturalHeight * fit
       } else {
         const baseY =

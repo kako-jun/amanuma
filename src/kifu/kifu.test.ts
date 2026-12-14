@@ -563,9 +563,10 @@ describe('棋譜 YAML 形式 v1 / battle フィールド (Issue #273 / #283)', (
   })
 
   it('TC-273-K-03: version: 1 で battle 行が無く別名フィールドのみのファイルは、通常の必須チェックで拒否される', () => {
-    const noBattle = serializeKifuYaml(
-      minimalRecord({ battle: true })
-    ).replace('battle: true', 'opponent: true')
+    const noBattle = serializeKifuYaml(minimalRecord({ battle: true })).replace(
+      'battle: true',
+      'opponent: true'
+    )
     expect(noBattle.split('\n')).toContain('version: 1')
     expect(noBattle.split('\n')).toContain('opponent: true')
     expect(noBattle.split('\n')).not.toContain('battle: true')

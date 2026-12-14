@@ -327,7 +327,11 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   jsonArea.placeholder = t('panelJsonPlaceholder')
   jsonArea.rows = 16
   const errorLine = el('div', 'problem-panel__error')
-  const startButton = el('button', 'problem-panel__button', t('panelStartButton'))
+  const startButton = el(
+    'button',
+    'problem-panel__button',
+    t('panelStartButton')
+  )
 
   // エディタが保持する単一の正本の指定 (Issue #267)。初期値は
   // フィールドの既定値から組み立てた、シードも盤面も無い (ゆえに

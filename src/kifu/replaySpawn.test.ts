@@ -7,11 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { SPAWN_ROW, spawnColumn } from '../game/spawn'
-import {
-  anchorCellValue,
-  pieceMaxDRow,
-  pieceSpawnColumn,
-} from '../game/piece'
+import { anchorCellValue, pieceMaxDRow, pieceSpawnColumn } from '../game/piece'
 import type { FallingBlock, QueuedPiece } from '../types/GameState'
 import { simulateKifu } from './replay'
 import type { KifuMove, KifuPiece, KifuRecord } from './types'
@@ -81,7 +77,9 @@ function baseRecord(overrides: Partial<KifuRecord> = {}): KifuRecord {
   }
 }
 
-function moveOf(partial: Partial<KifuMove> & { cells: KifuPiece['cells'] }): KifuMove {
+function moveOf(
+  partial: Partial<KifuMove> & { cells: KifuPiece['cells'] }
+): KifuMove {
   return {
     player: 0,
     piece: 0,
@@ -108,7 +106,9 @@ describe('simulateKifu のスポーン復元 (Issue #199)', () => {
     expect(P0.cells.length).toBeGreaterThan(1)
     expect(initial.fallingBlock).toEqual(fallingOf(P0, record.cols))
     expect(initial.fallingBlock?.cells).toEqual(queuedOf(P0).cells)
-    expect(initial.fallingBlock?.value).toBe(anchorCellValue(queuedOf(P0).cells))
+    expect(initial.fallingBlock?.value).toBe(
+      anchorCellValue(queuedOf(P0).cells)
+    )
     expect(initial.nextBlocks).toEqual([queuedOf(P1), queuedOf(P2)])
   })
 

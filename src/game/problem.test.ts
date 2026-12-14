@@ -155,9 +155,9 @@ describe('buildGameStateFromProblem の決定性 (Issue #169)', () => {
     expect(generateSeededBoard(problem.seed!)).toEqual(expectedBoard)
     expect(drawN(createPieceSource(problem), 5)).toEqual(expectedPieces)
     const rng = createGarbageRng(problem.seed)
-    expect(
-      Array.from({ length: 5 }, () => generateGarbageValue(rng))
-    ).toEqual(expectedGarbage)
+    expect(Array.from({ length: 5 }, () => generateGarbageValue(rng))).toEqual(
+      expectedGarbage
+    )
   })
 
   it('P169-PRB-07: 明示配布列は順に消費され、尽きたらシード列へ切れ目なく続く', () => {
@@ -349,10 +349,7 @@ describe('serialize / parse の往復 (Issue #169)', () => {
       ['JSON null', 'null'],
       ['配列', '[]'],
       ['空の id', JSON.stringify({ ...base, id: '' })],
-      [
-        '盤面の行数不一致',
-        JSON.stringify(boardOf(emptyRows.slice(0, 9))),
-      ],
+      ['盤面の行数不一致', JSON.stringify(boardOf(emptyRows.slice(0, 9)))],
       [
         '盤面の行長不一致',
         JSON.stringify(boardOf([...emptyRows.slice(0, 9), '....'])),
@@ -417,10 +414,7 @@ describe('serialize / parse の往復 (Issue #169)', () => {
       ],
       ['version ≠ 1', JSON.stringify({ ...base, version: 2 })],
       ['不正な mode', JSON.stringify({ ...base, mode: 'puzzle' })],
-      [
-        '不正な difficulty',
-        JSON.stringify({ ...base, difficulty: 'extreme' }),
-      ],
+      ['不正な difficulty', JSON.stringify({ ...base, difficulty: 'extreme' })],
       ['battle が非 boolean', JSON.stringify({ ...base, battle: 'yes' })],
       ['garbage が非 boolean', JSON.stringify({ ...base, garbage: 1 })],
       [
@@ -524,9 +518,9 @@ describe('hasSevenRunClear (Issue #169)', () => {
       [9, 0, 3],
       [9, 1, 4],
     ])
-    expect(
-      hasSevenRunClear(sumClear, new Set([key(9, 0), key(9, 1)]))
-    ).toBe(false)
+    expect(hasSevenRunClear(sumClear, new Set([key(9, 0), key(9, 1)]))).toBe(
+      false
+    )
   })
 
   it('P169-PRB-15: はみ出しセル (row −1) も縦連続に参加し、state を mutate しない', () => {
@@ -535,7 +529,11 @@ describe('hasSevenRunClear (Issue #169)', () => {
       [1, 2, 7],
     ])
     state.overflowCells = [{ value: 7, col: 2, row: -1 }]
-    const positions = new Set([overflowPositionKey(2, -1), key(0, 2), key(1, 2)])
+    const positions = new Set([
+      overflowPositionKey(2, -1),
+      key(0, 2),
+      key(1, 2),
+    ])
     const snapshot = JSON.stringify(state)
     expect(hasSevenRunClear(state, positions)).toBe(true)
     expect(JSON.stringify(state)).toBe(snapshot)
@@ -756,9 +754,7 @@ describe('verification フィールドの検証・直列化 (Issue #175)', () =>
       ...seedProblem({ garbage: true }),
       verification: {
         solvable: 'verified',
-        solution: [
-          { cells: [{ value: 7, dCol: 0, dRow: 0 }], col: 2, row: 9 },
-        ],
+        solution: [{ cells: [{ value: 7, dCol: 0, dRow: 0 }], col: 2, row: 9 }],
       },
     }
   }
@@ -1037,7 +1033,9 @@ describe('Issue #200: 帰属ゲート / シード盤面の清浄化 / 目標ラ�
       for (let c = 0; c < rows[r].length; c++) {
         const ch = rows[r][c]
         state.board[r][c] =
-          ch === '.' ? null : (parseInt(ch, 10) as GameState['board'][number][number])
+          ch === '.'
+            ? null
+            : (parseInt(ch, 10) as GameState['board'][number][number])
       }
     }
     return state
@@ -1046,7 +1044,10 @@ describe('Issue #200: 帰属ゲート / シード盤面の清浄化 / 目標ラ�
 
   it('P200-PRB-01 [REG]: 帰属ゲート — 開始時点で揃っていた 7 連続の消去は成功に数えず、開始後に形成された連続は数える', () => {
     // 最下段に横 777 が立っている盤面。
-    const standing = stateOf([...Array.from({ length: 9 }, () => '.....'), '777..'])
+    const standing = stateOf([
+      ...Array.from({ length: 9 }, () => '.....'),
+      '777..',
+    ])
     const initial = findSevenRunKeys(standing)
     const standingKey = sevenRunKey([key(9, 0), key(9, 1), key(9, 2)])
     expect(initial).toEqual(new Set([standingKey]))
@@ -1065,7 +1066,10 @@ describe('Issue #200: 帰属ゲート / シード盤面の清浄化 / 目標ラ�
 
     // 開始後に形成された連続 (最下段 cols 2-4) はスナップショットに
     // 無いため、同じゲートを通る。
-    const shifted = stateOf([...Array.from({ length: 9 }, () => '.....'), '..777'])
+    const shifted = stateOf([
+      ...Array.from({ length: 9 }, () => '.....'),
+      '..777',
+    ])
     expect(
       consumeSevenRunClears(
         shifted,
@@ -1152,8 +1156,7 @@ describe('Issue #200: 帰属ゲート / シード盤面の清浄化 / 目標ラ�
           if (ch === '7') sevens++
         }
       }
-      if (sevens < 1 || sevens > 3)
-        violations.push(`${seed}: sevens=${sevens}`)
+      if (sevens < 1 || sevens > 3) violations.push(`${seed}: sevens=${sevens}`)
       for (let c = 0; c < 5; c++) {
         let height = 0
         let seenEmpty = false
@@ -1260,9 +1263,9 @@ describe('Issue #200: 帰属ゲート / シード盤面の清浄化 / 目標ラ�
     const all = new Set([overflowPositionKey(2, -1), key(0, 2), key(1, 2)])
     expect(clearedSevenRunKeys(state, all)).toEqual([expectedKey])
     // 一部だけでは「消えた」ことにならない (両検出器で同じ意味論)。
-    expect(
-      clearedSevenRunKeys(state, new Set([key(0, 2), key(1, 2)]))
-    ).toEqual([])
+    expect(clearedSevenRunKeys(state, new Set([key(0, 2), key(1, 2)]))).toEqual(
+      []
+    )
   })
 
   it('P200-PRB-10 [REG]: buildFallbackSeededBoard は不変条件を構成で満たし決定的である (レビュー S2)', () => {
@@ -1320,9 +1323,7 @@ describe('Issue #200: 帰属ゲート / シード盤面の清浄化 / 目標ラ�
 
   it('P200-PRB-07: problemGoalLabel — 目標種別ごとの表示ラベルと null', () => {
     expect(problemGoalLabel({ type: 'make777' })).toBe('目標：777を作る')
-    expect(problemGoalLabel({ type: 'clearTargets' })).toBe(
-      '目標：7を全部消す'
-    )
+    expect(problemGoalLabel({ type: 'clearTargets' })).toBe('目標：7を全部消す')
     expect(
       problemGoalLabel({
         type: 'scoreWithinMoves',
