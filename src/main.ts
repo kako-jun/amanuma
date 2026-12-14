@@ -62,6 +62,7 @@ import {
 } from './persistence/saveStorage'
 import { isResumableStatus } from './persistence/gameStateCodec'
 import { planBootRestore, type BootPlan } from './persistence/bootPlan'
+import { recordHighScore } from './persistence/highScore'
 import { spawnNextBlock } from './game/spawn'
 import {
   buildGameStateFromProblem,
@@ -504,6 +505,26 @@ async function bootstrap(): Promise<void> {
 
   gameScene.onGameOver = (): void => {
     const state = gameScene.getState()
+    // ハイスコア (Issue #45): 記録対象はシングルのスコアアタックの
+    // ゲームオーバーのみ。ガードが 2 重なのは、問題ランがこの経路へ
+    // 流れうるためである: 問題のトップアウトは PlayerBoard の
+    // finishRunIfDecided が問題評価で成否を確定できない場合
+    // (make777 / clearTargets で未達成のまま水面ルールに触れた場合)
+    // は onProblemEnd ではなく水面ルールの onGameOver で終わる
+    // (startChainSequence の水面判定)。そのためモード判定
+    // (state.mode は問題ランでも session.mode を引き継ぐ) だけでは
+    // 問題ランを排除できず、問題セッションの有無
+    // (currentProblemSession) と盤面の問題目標
+    // (board.getProblemGoal) の両方で塞ぐ。タイムアタックの完了は
+    // onTimeAttackComplete、対戦は BattleScene 側の経路であり、
+    // どちらもここへは来ない。
+    const bestUpdated =
+      state !== null &&
+      currentProblemSession === null &&
+      gameScene.board.getProblemGoal() === null &&
+      gameModeOf(state) === 'scoreAttack'
+        ? recordHighScore(state.score)
+        : false
     // 棋譜 (Issue #168): 結果確定のこの時点で記録を確定させる。
     const kifu = gameScene.finishKifu()
     // 手数は PlayerBoard の単一の真実 (getMovesUsed) から取る。
@@ -523,6 +544,7 @@ async function bootstrap(): Promise<void> {
         ],
       },
       kifu,
+      bestUpdated,
     })
   }
   gameScene.onTimeAttackComplete = (): void => {
@@ -1596,6 +1618,8 @@ async function bootstrap(): Promise<void> {
     kifu?: KifuRecord | null
     /** 情報ブロックの構造化データ (Issue #228)。 */
     info?: { players: ResultInfoEntry[] }
+    /** ハイスコアを更新した結果か (Issue #45)。 */
+    bestUpdated?: boolean
   }): void {
     const kifu = opts.kifu ?? null
     // 仕組みの選択 (Issue #150): ResultScene の内容 (見出し / スコア /
@@ -1623,6 +1647,7 @@ async function bootstrap(): Promise<void> {
       elapsedMs: opts.elapsedMs,
       moves: opts.moves,
       info: opts.info,
+      bestUpdated: opts.bestUpdated,
       soundManager: sound,
       // 棋譜 (Issue #168): 記録がある結果だけダウンロード / リプレイ再生行を出す。
       ...(kifu !== null ? kifuActionsFor(kifu) : {}),
