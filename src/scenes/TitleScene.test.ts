@@ -3992,18 +3992,12 @@ describe('TitleScene の BEST 読み出し (Issue #45)', () => {
       }[]
       expect(parts.length).toBe(2)
       const [label, digits] = parts
-      const totalWidth =
-        label.width + TITLE_BEST_LABEL_GAP_PX + digits.width
-      expect(digits.x).toBeCloseTo(
-        label.width + TITLE_BEST_LABEL_GAP_PX,
-        10
-      )
+      const totalWidth = label.width + TITLE_BEST_LABEL_GAP_PX + digits.width
+      expect(digits.x).toBeCloseTo(label.width + TITLE_BEST_LABEL_GAP_PX, 10)
       expect(readout.x).toBeCloseTo(anchor.rightX - totalWidth, 10)
       expect(readout.x + totalWidth).toBeCloseTo(anchor.rightX, 10)
       // 縦: コンテナ上端 = 中心 y − グリフ高さの半分。
-      expect(readout.y).toBe(
-        anchor.centerY - TITLE_BEST_GLYPH_HEIGHT_PX / 2
-      )
+      expect(readout.y).toBe(anchor.centerY - TITLE_BEST_GLYPH_HEIGHT_PX / 2)
       expect(readout.y).toBe(27 - TITLE_BEST_GLYPH_HEIGHT_PX / 2)
     } finally {
       restoreCanvasTextMetrics()
