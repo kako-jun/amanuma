@@ -60,6 +60,7 @@ import {
   battleNixieLayout,
 } from './layout'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
+import { PauseOverlay } from './PauseOverlay'
 import { CLICKABLE_FONT_FAMILY } from './clickableStyle'
 import { gameDifficultyOf, gameModeOf, isTimeAttack } from '../game/mode'
 import { KifuRecorder, queuedPieceToKifu } from '../kifu/recorder'
@@ -142,6 +143,15 @@ export interface BattleRestartSource {
 export class BattleScene extends Container {
   readonly p1: PlayerBoard
   readonly p2: PlayerBoard
+  /**
+   * 一時停止オーバーレイ (Issue #43)。対戦のポーズは全体で 1 つ
+   * (両盤面が同時に切り替わる) ため、オーバーレイも盤面ごとでは
+   * なくシーン全体を覆う 1 枚だけを最前面に持つ。可視は両盤面の
+   * 現在 status から駆動する (`syncPauseOverlay`: どちらか一方でも
+   * paused なら表示)。対戦ビューは常時横長 (800×650) のため、
+   * 配置は生成時にその寸法で固定する。
+   */
+  readonly pauseOverlay: PauseOverlay
   /**
    * 各プレイヤーのニキシー管スコア表示 (Issue #109、スコア + 差分)。
    *
@@ -445,6 +455,14 @@ export class BattleScene extends Container {
     this.p2.y = 0
     this.addChild(this.p1)
     this.addChild(this.p2)
+
+    // 一時停止オーバーレイ (Issue #43): 両盤面・表示器の後ろに
+    // addChild してシーン最前面に固定する。本シーンの原点はビュー
+    // 中心で、対戦ビューは常時横長のため、配置は生成時に
+    // 横長ビュー寸法で決まる (PauseOverlay の原点もビュー中心)。
+    this.pauseOverlay = new PauseOverlay()
+    this.pauseOverlay.layout(VIEW_W, VIEW_H, 'landscape')
+    this.addChild(this.pauseOverlay)
   }
 
   /** 現在のマッチシード (Issue #147)。テスト・観測用。 */
@@ -576,6 +594,10 @@ export class BattleScene extends Container {
     this.p2Display.setScore(p2State.score)
     this.p1Display.setMoves(this.p1.getMovesUsed(), this.movesLimitFor(this.p1))
     this.p2Display.setMoves(this.p2.getMovesUsed(), this.movesLimitFor(this.p2))
+    // 一時停止オーバーレイ (Issue #43): 初期化した両盤面の現在
+    // status へ即座に同期する (どちらかが 'paused' で始まる局面
+    // でも最初から表示される)。
+    this.syncPauseOverlay()
   }
 
   /** 手数上限 (Issue #169 の scoreWithinMoves 問題のときだけ、他は null)。 */
@@ -795,10 +817,26 @@ export class BattleScene extends Container {
     }
   }
 
+  /**
+   * 一時停止オーバーレイの可視を両盤面の現在 status へ同期する
+   * (Issue #43)。対戦のポーズは両盤面同時トグルが通常経路だが、
+   * 復元や片側だけの切替でも表示が漏れないよう「どちらか一方でも
+   * paused なら表示」に倒す。キーハンドラではなく status 駆動。
+   */
+  private syncPauseOverlay(): void {
+    this.pauseOverlay.setPaused(
+      this.p1.getState()?.status === 'paused' ||
+        this.p2.getState()?.status === 'paused'
+    )
+  }
+
   /** 1 フレームぶんの更新。両プレイヤーを進める。 */
   update(ticker: Ticker): void {
     this.p1.update(ticker)
     this.p2.update(ticker)
+    // 一時停止オーバーレイ (Issue #43): 毎フレーム status へ同期し、
+    // P トグルの直後から表示が追従する。
+    this.syncPauseOverlay()
     // スコア表示の追従 (Issue #109)。setScore は変化時のみ再描画する。
     const p1Score = this.p1.getState()?.score
     if (p1Score !== undefined) this.p1Display.setScore(p1Score)

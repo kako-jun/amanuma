@@ -26,8 +26,11 @@ import {
   scoreDisplayAnchor,
   singleBoardPosition,
   singleLayout,
+  viewSizeForMode,
+  type LayoutMode,
 } from './layout'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
+import { PauseOverlay } from './PauseOverlay'
 import type { SoundManager } from '../audio/SoundManager'
 
 export interface RestartSource {
@@ -44,6 +47,14 @@ export interface RestartSource {
  */
 export class GameScene {
   readonly board: PlayerBoard
+  /**
+   * 一時停止オーバーレイ (Issue #43)。盤面 (PlayerBoard) の子として
+   * 載せ、表示中は盤面の最前面でビュー全体を覆う。可視は盤面の
+   * 現在 status から駆動する (`syncPauseOverlay`)。配置は盤面
+   * ローカル座標でビュー中心へ合わせるため、`layoutPauseOverlay`
+   * がレイアウト再計算のたびに引き直す。
+   */
+  readonly pauseOverlay: PauseOverlay
   private readonly app: Application | null
   private tickerFn: ((ticker: Ticker) => void) | null = null
   private restartSource: RestartSource | null = null
@@ -172,9 +183,53 @@ export class GameScene {
       soundManager
     )
     this.board.addChild(this.scoreDisplay)
+    // 一時停止オーバーレイ (Issue #43): 盤面の子として載せる。
+    // 非表示の間は重なり順を主張せず、表示する瞬間に
+    // `syncPauseOverlay` が最前面へ載せ直す (スコア表示が通常時の
+    // 最前面である QA109-35 の不変条件と両立させるため)。
+    this.pauseOverlay = new PauseOverlay()
+    this.board.addChild(this.pauseOverlay)
     if (app !== null) {
       app.stage.addChild(this.board)
     }
+  }
+
+  /**
+   * 一時停止オーバーレイを現在のビューで配置し直す (Issue #43)。
+   *
+   * オーバーレイの原点はビュー中心 (PauseOverlay の座標系) で、
+   * 盤面ローカル座標では (ビュー中心 − 盤面のビュー原点) になる。
+   * main.ts 統合モードでは `placeSingleBoard` が盤面を動かすたびに
+   * `layoutScoreDisplay` と並んで呼ばれ、横長 / 縦長どちらのビュー
+   * でもビュー全体を覆う。ビュー寸法はモードから導く
+   * (`viewSizeForMode`)。
+   */
+  layoutPauseOverlay(
+    mode: LayoutMode,
+    boardViewX: number,
+    boardViewY: number
+  ): void {
+    const { width: viewW, height: viewH } = viewSizeForMode(mode)
+    this.pauseOverlay.x = viewW / 2 - boardViewX
+    this.pauseOverlay.y = viewH / 2 - boardViewY
+    this.pauseOverlay.layout(viewW, viewH, mode)
+  }
+
+  /**
+   * 一時停止オーバーレイの可視を盤面の現在 status へ同期する
+   * (Issue #43)。キーハンドラではなく status 駆動にすることで、
+   * 'paused' で復元された局面でも初期化直後から表示される。
+   */
+  private syncPauseOverlay(): void {
+    const paused = this.board.getState()?.status === 'paused'
+    if (paused) {
+      // 表示する瞬間にだけ盤面の最前面へ載せ直す (Issue #43):
+      // addChild し直すと末尾 (= 最前面) へ移動する。非表示の間は
+      // 載せ直さないため、通常時の最前面はスコア表示のまま
+      // (QA109-35 の不変条件を保つ)。
+      this.board.addChild(this.pauseOverlay)
+    }
+    this.pauseOverlay.setPaused(paused)
   }
 
   /**
@@ -310,6 +365,9 @@ export class GameScene {
     // 埋もれる。addChild し直すと末尾 (= 最前面) へ移動するので、盤面の
     // セットアップが終わったここで意図を固定する。
     this.board.addChild(this.scoreDisplay)
+    // 復元した 'paused' 局面でも初期化直後からオーバーレイが出る
+    // よう、現在 status へ即座に同期する (Issue #43)。
+    this.syncPauseOverlay()
     // スコア表示は新しい state の値から出し直す (Issue #83)。
     this.lastShownScore = null
     // 経過時間の起点 (Issue #109): スコアアタックでは「開始」は
@@ -327,6 +385,7 @@ export class GameScene {
       const { width, height } = this.board.getBoardSize()
       const layout = singleLayout('landscape', width, height)
       this.layoutScoreDisplay(layout.viewW, layout.boardX, layout.boardY)
+      this.layoutPauseOverlay('landscape', layout.boardX, layout.boardY)
     }
 
     if (this.app !== null) {
@@ -342,6 +401,9 @@ export class GameScene {
       this.board.y = pos.y
       // スコア表示 (Issue #83): 旧互換モードでもビュー右上に置く。
       this.layoutScoreDisplay(this.app.screen.width, pos.x, pos.y)
+      // 一時停止オーバーレイ (Issue #43): 旧互換モードは横長前提
+      // (singleBoardPosition と同じ) でビュー中心へ置く。
+      this.layoutPauseOverlay('landscape', pos.x, pos.y)
       // 屈折 (Issue #79): 旧互換モードでも盤面のビュー原点から配線する。
       this.board.setBackdropContext({
         boardViewX: pos.x,
@@ -397,6 +459,10 @@ export class GameScene {
   update(ticker: Ticker): void {
     this.board.update(ticker)
     this.refreshScoreDisplay()
+    // 一時停止オーバーレイ (Issue #43): 毎フレーム status へ同期し、
+    // P トグルの直後から表示が追従する (setPaused は visible の
+    // 代入のみで、変化が無いフレームでは実質 no-op)。
+    this.syncPauseOverlay()
     // 経過時間はプレイ中 (status === 'playing') だけ進む。ポーズ中は
     // 盤面の物理と同じく止まる (Issue #109)。
     // タイムアタック (Issue #108 / #148) では表示器の時刻は
