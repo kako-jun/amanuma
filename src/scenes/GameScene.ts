@@ -223,11 +223,23 @@ export class GameScene {
   private syncPauseOverlay(): void {
     const paused = this.board.getState()?.status === 'paused'
     if (paused) {
-      // 表示する瞬間にだけ盤面の最前面へ載せ直す (Issue #43):
-      // addChild し直すと末尾 (= 最前面) へ移動する。非表示の間は
-      // 載せ直さないため、通常時の最前面はスコア表示のまま
-      // (QA109-35 の不変条件を保つ)。
+      // 本メソッドは毎フレーム呼ばれるため、ポーズ中は毎フレーム
+      // addChild し直す (Issue #43): addChild し直すと末尾
+      // (= 最前面) へ移動するので、既に最前面のときは実質 no-op で、
+      // 最前面であることを保ち続ける。
       this.board.addChild(this.pauseOverlay)
+    } else {
+      // 再開 / 非ポーズ時はスコア表示を最前面へ戻す (Issue #43):
+      // ポーズ中にオーバーレイが末尾へ移動したままでは、隠れた
+      // オーバーレイが最後の子として残り QA109-35 の不変条件
+      // (非表示時はスコア表示が盤面の最後の子) を破る。
+      // initWithState と同じ作法でスコア表示を addChild し直して
+      // 末尾へ戻す。オーバーレイは盤面の子のまま残る (親子関係は
+      // 変えない)。既にスコア表示が最後の子のときは触らない。
+      const children = this.board.children
+      if (children[children.length - 1] !== this.scoreDisplay) {
+        this.board.addChild(this.scoreDisplay)
+      }
     }
     this.pauseOverlay.setPaused(paused)
   }

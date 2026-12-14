@@ -79,6 +79,7 @@ export class PauseOverlay extends Container {
     this.eventMode = 'none'
 
     this.dim = new Graphics()
+    this.dim.eventMode = 'none'
     this.addChild(this.dim)
 
     const headingTexture = getPauseHeadingTexture()

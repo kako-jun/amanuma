@@ -56,6 +56,9 @@ describe('PauseOverlay (Issue #43、フォールバック経路)', () => {
     expect(heading.anchor.x).toBe(0.5)
     expect(heading.anchor.y).toBe(0.5)
     expect(heading.eventMode).toBe('none')
+    // 暗転 Graphics も入力を奪わない (コンテナ・見出しと揃えて none)。
+    expect(internals(overlay).dim).toBe(overlay.children[0])
+    expect(internals(overlay).dim.eventMode).toBe('none')
     // 見出しはビュー中央 (原点) に置かれる。
     expect(heading.x).toBe(0)
     expect(heading.y).toBe(0)

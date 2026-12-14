@@ -10,8 +10,8 @@
  * - 'paused' で保存された局面を initWithState で復元すると、
  *   update を待たず初期化直後から表示される。
  * - 重なり順の契約: 表示中はオーバーレイが盤面の最前面 (最後の子)。
- *   非表示の初期状態ではニキシー管スコア表示が最後の子のまま
- *   (QA109-35 の不変条件と両立すること)。
+ *   非表示の初期状態だけでなくポーズ→再開の後も、ニキシー管スコア
+ *   表示が最後の子に戻る (QA109-35 の不変条件と両立すること)。
  *
  * PauseOverlay 自体の単体挙動は PauseOverlay.test.ts /
  * PauseOverlay.assets.test.ts が固定する。
@@ -78,19 +78,31 @@ describe('GameScene の一時停止オーバーレイ (Issue #43)', () => {
     expect(children[children.length - 1]).toBe(scene.pauseOverlay)
   })
 
-  it('P43-G03: 再開すると update 経由で再び非表示になる', () => {
+  it('P43-G03: 再開すると update 経由で再び非表示になり、盤面の最後の子はスコア表示に戻る (QA109-35)', () => {
     scene = new GameScene(null)
     scene.initWithState(freshState())
 
     scene.board.togglePause()
     scene.update(ticker(16))
     expect(scene.pauseOverlay.isPausedShown).toBe(true)
+    // 前提: ポーズ中はオーバーレイが最後の子 (最前面) に来ている。
+    // ここから togglePause + update のみで再開する (initWithState を
+    // 挟むとそちらがスコア表示を末尾へ戻してしまい、再開経路の
+    // 復帰漏れを覆い隠すため、再初期化は経由しない)。
+    let children = scene.board.children
+    expect(children[children.length - 1]).toBe(scene.pauseOverlay)
 
     scene.board.togglePause()
     expect(scene.board.getState()?.status).toBe('playing')
     scene.update(ticker(16))
     expect(scene.pauseOverlay.visible).toBe(false)
     expect(scene.pauseOverlay.isPausedShown).toBe(false)
+    // 非表示に戻ったら重なり順も元通り: 最後の子はスコア表示で、
+    // オーバーレイは最後の子ではない (盤面の子のまま残る)。
+    children = scene.board.children
+    expect(children[children.length - 1]).toBe(scoreDisplayOf(scene))
+    expect(children[children.length - 1]).not.toBe(scene.pauseOverlay)
+    expect(scene.pauseOverlay.parent).toBe(scene.board)
   })
 
   it('P43-G04: paused で保存された局面を initWithState で復元すると、update 前から表示され最前面に来る', () => {
