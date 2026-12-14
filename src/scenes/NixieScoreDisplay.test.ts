@@ -1060,12 +1060,13 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
   })
 
   it('NXD-26: jsdom では例外なく構築でき、台座・影は付かず、子の数と順序は行コンテナのみの構成通り (手数行を含む、Issue #241)', () => {
-    // artwork: 4 行コンテナのみ (台座・影は Issue #241 で撤去済み、
-    // 艶も jsdom では生成されない)。行は #109 の 3 行に #176 の
-    // 手数行を加えた 4 行。
+    // artwork: 行コンテナ 6 点 + 識別ラベル 2 点 (台座・影は
+    // Issue #241 で撤去済み、艶も jsdom では生成されない)。行は
+    // #109 の 3 行に #176 の手数行と #42 の補助行 2 行を加えた 6 行で、
+    // 既存 4 行の子順序は従来通り先頭に保たれる。
     const d = make({ mode: 'full', textures: artworkTextures() })
     const { scoreRow, deltaRow, movesRow, timeRow } = artworkInternals(d)
-    expect(d.children).toHaveLength(4)
+    expect(d.children).toHaveLength(8)
     expect(d.children[0]).toBe(scoreRow!.container)
     expect(d.children[1]).toBe(deltaRow!.container)
     expect(d.children[2]).toBe(movesRow!.container)
@@ -1075,10 +1076,11 @@ describe('NixieScoreDisplay 質感 (Issue #177)', () => {
     expect(d.children.some(c => c.x < 0 || c.y < 0)).toBe(false)
     expect(d.children.filter(c => c instanceof Sprite)).toHaveLength(0)
 
-    // fallback (既定テクスチャ): テキスト 4 点のみ、台座・影は付かない。
+    // fallback (既定テクスチャ): テキスト 6 点のみ (従来 4 点 + #42 の
+    // 補助行 2 点)、台座・影は付かない。
     const f = make({ mode: 'full' })
     expect(f.renderMode).toBe('fallback')
-    expect(f.children).toHaveLength(4)
+    expect(f.children).toHaveLength(6)
     expect(f.children.filter(c => c instanceof Sprite)).toHaveLength(0)
     expect(f.children[0]).toBe(internals(f).fallbackScore)
     expect(f.children[1]).toBe(internals(f).fallbackDelta)
@@ -1736,11 +1738,12 @@ describe('NixieScoreDisplay 台座・影の不在 (Issue #241)', () => {
         expect(d.children[0]).not.toBeInstanceOf(pixi.Sprite)
         expect(d.children.filter(c => c.x < 0 || c.y < 0)).toHaveLength(0)
         // 直下の Sprite 子は艶 (スコア行 alpha 0.35 / 小表示行
-        // alpha 0.3) の 2 枚だけで、いずれもユニットの内側に収まる。
+        // alpha 0.3 / 補助行 alpha 0.3、Issue #42) の 3 枚だけで、
+        // いずれもユニットの内側に収まる。
         const sprites = d.children.filter(
           (c): c is InstanceType<typeof pixi.Sprite> => c instanceof pixi.Sprite
         )
-        expect(sprites.map(s => s.alpha).sort()).toEqual([0.3, 0.35])
+        expect(sprites.map(s => s.alpha).sort()).toEqual([0.3, 0.3, 0.35])
         for (const s of sprites) {
           expect(s.x).toBeGreaterThanOrEqual(0)
           expect(s.y).toBeGreaterThanOrEqual(0)

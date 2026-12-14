@@ -288,7 +288,8 @@ export function scoreDisplayAnchor(
  * `boardTop - SCORE_TOP_PX` しかない。ユニットの自然高さ (scale 1)
  * が帯を超える場合は帯にちょうど収まるよう縮小し、帯が十分に
  * 広い場合は 1 (等倍) のままにする: `min(1, band / unitHeight)`。
- * Issue #241 で台座を撤去して自然高さは 71px になったため、
+ * Issue #241 で台座を撤去して自然高さは 71px になり、Issue #42 の
+ * 補助行で 94px になったが、
  * landscape (帯 ≈ 95.80px) でも portrait (帯 ≈ 185.80px) でも
  * 1 のまま変わらない (台座があった頃は landscape で ≈ 0.929)。
  *

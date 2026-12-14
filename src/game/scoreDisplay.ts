@@ -187,6 +187,102 @@ export function formatMovesDigits(
 }
 
 /**
+ * 連鎖段数管の桁数 (Issue #42 で根拠を明文化、#236 の流儀)。
+ *
+ * 根拠 (実値域と上限): 1 手の連鎖解決では、各段が盤面のブロックを
+ * 少なくとも 1 個消すため、段数は解決開始時点のブロック総数以下に
+ * なる。盤面は 5×10 = 50 セルであり、はみ出しセルを足しても現実の
+ * 連鎖は 1 桁台 (実プレイ・テストとも数段まで) に収まる。よって
+ * 2 桁 (1..99) が現実的な上限を覆う最小の幅である。利点と 0 埋めの
+ * 意味はスコア・手数と同じ (管の本数を固定し、表示が揺れない)。
+ * 実段数が 2 桁を超えたら切り捨てずに伸ばす。
+ */
+export const CHAIN_DIGIT_COUNT = 2
+
+/**
+ * 連鎖段数が表示対象か (純粋関数、Issue #42)。
+ *
+ * Issue #42 の指定どおり、表示は段数 1 以上 (連鎖が少なくとも 1 段
+ * 成立した) の間だけ出す。`state.chainCount` は ChainRunner が解決
+ * 開始時に 0 へ戻し、各段の着地ごとにその段数へ書き込むため、
+ * 「0 = その手ではまだ何も消えていない」であり出さない。最終値は
+ * 次の手の解決が始まるまで残るため、表示もそれに追従して残る。
+ * 負値・非有限値は 0 と同じく表示しない (防御)。
+ */
+export function shouldShowChain(chainCount: number): boolean {
+  return Number.isFinite(chainCount) && Math.floor(chainCount) >= 1
+}
+
+/**
+ * 連鎖段数を管に並べる文字列へ整形する (純粋関数、Issue #42)。
+ *
+ * 表示対象でない段数 ({@link shouldShowChain} が false) は null
+ * (差分の {@link formatDeltaDigits} と同じ「出さない」契約)。
+ * 表示対象では {@link CHAIN_DIGIT_COUNT} 桁 0 埋めにし、桁を
+ * 超えたら切り捨てずに伸ばす (スコア・手数と同じ規則)。
+ */
+export function formatChainDigits(chainCount: number): string | null {
+  if (!shouldShowChain(chainCount)) return null
+  return String(Math.floor(chainCount)).padStart(CHAIN_DIGIT_COUNT, '0')
+}
+
+/**
+ * 残ターゲット数管の桁数 (Issue #42 で根拠を明文化、#236 の流儀)。
+ *
+ * 根拠 (実値域と上限): 残ターゲットは盤面 + はみ出しに残る 7 の
+ * 個数 (`countSevens`) である。盤面がすべて 7 でも 50 個であり、
+ * はみ出しを足しても 2 桁に収まるのが現実の上限である。よって
+ * 2 桁 (0..99) がその上限を覆う最小の幅である。0 も表示する
+ * (ターゲットが残り 0 になるのはクリア確定の瞬間であり、その手の
+ * 解決が終わるまで「00」として読めることが進捗表示の意味である。
+ * 終端遷移はシーン側が行う)。実個数が 2 桁を超えたら切り捨てずに
+ * 伸ばす。
+ */
+export const REMAINING_TARGETS_DIGIT_COUNT = 2
+
+/**
+ * 残ターゲット数を管に並べる文字列へ整形する (純粋関数、Issue #42)。
+ *
+ * {@link REMAINING_TARGETS_DIGIT_COUNT} 桁 0 埋め、桁を超えたら
+ * 切り捨てずに伸ばす。負値・非有限値は 0 として扱う (個数は負に
+ * ならない前提の防御、スコアと同じ)。出す / 出さないの文脈判定は
+ * 本関数ではなく {@link hasRemainingTargets} が担う。
+ */
+export function formatRemainingTargetsDigits(count: number): string {
+  const n = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
+  return String(n).padStart(REMAINING_TARGETS_DIGIT_COUNT, '0')
+}
+
+/**
+ * そのランにターゲット (消すべき 7) が存在するか (純粋関数、
+ * Issue #42)。
+ *
+ * 判定は PlayerBoard の終了判定の分岐と一致させる
+ * (`finishRunIfDecided`: 問題目標が設定されていればタイムアタック
+ * 判定ではなく問題目標で決着する):
+ * - 問題目標が設定されているランでは、目標が `clearTargets` の
+ *   ときだけターゲットが存在する (`make777` / `scoreWithinMoves`
+ *   の問題では 7 の残数は目標ではないため出さない)。
+ * - 問題目標が無いランでは、タイムアタック (= お題ゲーム、
+ *   Issue #148) のときだけターゲットが存在する。スコアアタック
+ *   では 7 は通常ブロック (得点源) でしかないため出さない。
+ *
+ * @param isTimeAttackMode その state がタイムアタックか
+ *   (`src/game/mode.ts` の `isTimeAttack` の結果を渡す。本モジュールは
+ *   mode.ts から再エクスポートされる側のため、循環を避けて真偽値で受ける)。
+ * @param problemGoalType 問題目標の種別 (未設定なら null)。
+ */
+export function hasRemainingTargets(
+  isTimeAttackMode: boolean,
+  problemGoalType: string | null | undefined
+): boolean {
+  if (problemGoalType !== null && problemGoalType !== undefined) {
+    return problemGoalType === 'clearTargets'
+  }
+  return isTimeAttackMode
+}
+
+/**
  * 差分 (`+N`) を管に並べる文字列へ整形する (純粋関数、Issue #236 で
  * 呼び出し側の直書きからここへ一本化)。
  *
@@ -590,6 +686,60 @@ export const NIXIE_SLASH_GLYPH_WIDTH_RATIO = 0.55
  */
 export const NIXIE_DOT_GLYPH_WIDTH_RATIO = 0.45
 
+/**
+ * 補助行 (連鎖・残ターゲット、Issue #42) のグリフ高さ [px]
+ * (scale = 1 のとき)。
+ *
+ * 補助行は副次的な読み出しであり、主表示 (40px) ・小表示行 (22px)
+ * より一段小さい、手数管 ({@link NIXIE_MOVES_GLYPH_HEIGHT_PX} =
+ * 18px) と同じ段に置く。手数と同じ高さにすることで、副次読み出しの
+ * 段位がユニット内で 1 種類に揃う。
+ */
+export const NIXIE_AUX_GLYPH_HEIGHT_PX = 18
+/** 補助行と小表示行の間隔 [px] (scale = 1 のとき)。スコア行と小表示行の間隔 ({@link NIXIE_ROW_GAP_PX}) と同じピッチ。 */
+export const NIXIE_AUX_ROW_GAP_PX = 5
+/**
+ * 補助行の識別ラベルのフォントサイズ [px] (scale = 1 のとき、
+ * Issue #42)。
+ *
+ * リザルト情報ブロックの識別ラベル (13px / グリフ 48px、比率
+ * ≈0.27) より比率は大きい (≈0.56): ライブ表示のラベルは補助行の
+ * グリフ (18px) と並ぶ小さな添え字であり、13px 比率のままでは
+ * 6px 台になって読めない。10px は scale 1 で読める最小級として
+ * 置き、対戦コンパクト (scale 0.62) では 6.2px になるが、ラベルは
+ * 数字の識別補助であり数字自体は管グリフで読む設計のため許容する
+ * (リザルトのラベルが「静かな添え字」であるのと同じ役割分担)。
+ */
+export const NIXIE_AUX_LABEL_FONT_SIZE_PX = 10
+/** 連鎖ラベルの表示文言 (英語固定、Issue #42。DESIGN.md §3 の識別ラベル例外)。 */
+export const NIXIE_CHAIN_LABEL = 'CHAIN'
+/** 残ターゲットラベルの表示文言 (英語固定、Issue #42。同上)。 */
+export const NIXIE_TARGETS_LABEL = 'TARGET'
+/**
+ * 連鎖ラベルのスロット幅 [px] (scale = 1 のとき、Issue #42)。
+ *
+ * ラベル実幅の計測に依存せず固定スロットで数字の開始位置を決める
+ * (BackButton のラベル幅と同じ流儀)。見積り: 共有ゴシック 10px・
+ * 字間 1px で `CHAIN` は約 35px (英大文字の平均字幅 ≈0.64em、
+ * `I` は細い) であり、スロットはそれに約 1 割の余裕を見た値。
+ * 数字の開始位置はこのスロットで固定されるため、フォント計測の
+ * 揺れで数字が動くことはない。
+ */
+export const NIXIE_CHAIN_LABEL_SLOT_WIDTH_PX = 38
+/**
+ * 残ターゲットラベルのスロット幅 [px] (scale = 1 のとき、Issue #42)。
+ *
+ * 導出は連鎖側と同じ: `TARGET` は約 43px と見積り、約 1 割の余裕を
+ * 見た値。残ターゲット側は数字が右アンカーで、ラベルは数字の左端
+ * から {@link NIXIE_AUX_LABEL_GAP_PX} だけ離して右寄せで置かれる
+ * ため、本スロットは配置ではなく「右クラスタの占有幅」として
+ * 補助行が内容幅に収まることの検証 (レイアウト計算のコメントと
+ * テスト) に使う予算である。
+ */
+export const NIXIE_TARGETS_LABEL_SLOT_WIDTH_PX = 46
+/** 識別ラベルと数字の間隔 [px] (scale = 1 のとき、Issue #42)。 */
+export const NIXIE_AUX_LABEL_GAP_PX = 5
+
 /** 主表示 (合計スコア) のグリフ高さ [px] (scale = 1 のとき)。 */
 export const NIXIE_SCORE_GLYPH_HEIGHT_PX = 40
 /** 小表示 (差分・経過時間) のグリフ高さ [px] (scale = 1 のとき)。 */
@@ -740,14 +890,32 @@ export interface NixieUnitLayout {
    *   手数行がユニットの外へはみ出さないための上限。
    */
   movesAvailableWidth: number | null
+  /**
+   * 補助行 (連鎖・残ターゲット、Issue #42、mode が 'time' のときは
+   * null)。小表示行の下に {@link NIXIE_AUX_ROW_GAP_PX} を空けて置く
+   * 第 3 行であり、ユニットの高さはこの行の下端までになる (台座撤去
+   * 後の「ユニットの高さは最下行の下端」という Issue #241 の規則を
+   * 最下行の差し替えとして維持する)。'time' (対戦共有時計) は連鎖・
+   * 残ターゲットを持たない (各プレイヤーのコンパクト側が持つ、手数と
+   * 同じ分担) ため null で高さも従来通り。
+   */
+  auxRow: { y: number; height: number } | null
+  /**
+   * 連鎖数字の左端 x [px] (Issue #42、mode が 'time' のときは null)。
+   * 左パディング + 連鎖ラベルのスロット + ラベル間隔。ラベル自体は
+   * スロット内に左寄せで描かれる。
+   */
+  auxChainDigitsX: number | null
 }
 
 /**
  * 表示ユニットのレイアウトを計算する (純粋関数)。
  *
- * 構図 (上から): スコア行 → 小表示行 (左に差分、右に経過時間)。
- * ユニットの高さは小表示行の下端まで (Issue #241 で台座を撤去し、
- * グリフが背景の上に直接光る構図にした)。
+ * 構図 (上から): スコア行 → 小表示行 (左に差分、右に経過時間) →
+ * 補助行 (左に連鎖、右に残ターゲット、Issue #42、'time' 以外)。
+ * ユニットの高さは最下行の下端まで (Issue #241 で台座を撤去し、
+ * グリフが背景の上に直接光る構図にした。Issue #42 で最下行は
+ * 補助行になったが、規則自体は同じ)。
  * - `full`: 幅はスコア行 (6 桁) が決める。下行は差分 (+5 桁) と
  *   経過時間 ({@link NIXIE_TIME_ROW_GLYPH_BUDGET} グリフ分の予算) を
  *   両端に置くため、その合計幅も下限になる (10 分以上で時間行が
@@ -823,7 +991,33 @@ export function nixieUnitLayout(
       : mode === 'score'
         ? contentWidth
         : contentWidth - scoreRowWidth
-  const rowsBottom = smallRowY + smallH
+  // 補助行 (Issue #42): 連鎖 (左) と残ターゲット (右) の副次読み出しを
+  // 小表示行の下に 1 行足す。幅は変えない: 補助行の内容は左右の
+  // クラスタ (ラベル + 2 桁) で、scale 1 の full では
+  // 左 = 38 + 5 + 約 25.4 = 約 68.4px、右 = 46 + 5 + 約 25.4 =
+  // 約 76.4px、合計約 144.8px が内容幅 (約 226px) の内側に収まり、
+  // 中央の間隔は約 81px 空く。対戦コンパクト (score、scale 0.62) でも
+  // 同じ比率で収まる (内容幅約 109px に対し合計約 89.7px、間隔
+  // 約 19.5px)。高さは補助行の分だけ伸びる (scale 1 で 71 → 94px):
+  // シングルの帯 (landscape ≈95.8px) には scale 1 のまま収まり
+  // (下端と盤面上端の間隔は約 1.8px)、対戦では表示下端 (約 66.3px) と
+  // P1/P2 ラベル上端 (約 75.8px) の間隔が約 9.5px 残る。右アンカーの
+  // 基準 (Issue #258 / #266) はスコア行・小表示行の幾何だけに依存し、
+  // 行の追加では動かない。リザルト情報ブロックは本レイアウトを使わ
+  // ないため、その導出 (Issue #271 等) にも影響しない。
+  const auxRow =
+    mode === 'time'
+      ? null
+      : {
+          y: smallRowY + smallH + NIXIE_AUX_ROW_GAP_PX * s,
+          height: NIXIE_AUX_GLYPH_HEIGHT_PX * s,
+        }
+  const auxChainDigitsX =
+    mode === 'time'
+      ? null
+      : padX + (NIXIE_CHAIN_LABEL_SLOT_WIDTH_PX + NIXIE_AUX_LABEL_GAP_PX) * s
+  const rowsBottom =
+    auxRow !== null ? auxRow.y + auxRow.height : smallRowY + smallH
   return {
     width,
     height: rowsBottom,
@@ -832,6 +1026,8 @@ export function nixieUnitLayout(
     smallRow,
     movesRow,
     movesAvailableWidth,
+    auxRow,
+    auxChainDigitsX,
   }
 }
 

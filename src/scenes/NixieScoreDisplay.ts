@@ -24,6 +24,16 @@
  *   (ユニット高さ自体は Issue #241 の台座撤去で小表示行の下端まで。
  *   レイアウト計算は `nixieUnitLayout` 側)。
  *   手数上限付き問題では `現在/上限` で出す。
+ * - 補助行 (Issue #42): 小表示行の下に足した第 3 行。左に連鎖段数
+ *   (段数 1 以上の間だけ)、右に残ターゲット数 (ターゲットが存在する
+ *   ランだけ) を、手数と同じ段位の小さい管 (18px) で出す。数字は
+ *   管グリフ (共有の明滅つき) であり、識別ラベル `CHAIN` / `TARGET`
+ *   だけがリザルト情報ブロックの TIME / SCORE / MOVES と同じ
+ *   §3 識別ラベル例外の流儀 (共有ゴシック・英語固定・alpha 0.72 の
+ *   静かな添え字) で添える。'time' モード (対戦共有時計) は補助行を
+ *   持たない (手数と同じ分担)。ユニットの幅は変えず、高さだけが
+ *   補助行の分 (scale 1 で 71 → 94px) 伸びる (根拠と測定は
+ *   `nixieUnitLayout` 側のコメントと DESIGN.md §4)。
  * - 台座・背後の板は無い (Issue #241): かつての台座写真とユニット
  *   背後の影は撤去し、グリフがゲーム背景の上に直接光る構図にする
  *   (ユーザーの指示「ニキシー管の木の台みたいな土台はいらない」
@@ -65,9 +75,11 @@ import {
 import {
   deltaAfterGain,
   deltaAlphaAt,
+  formatChainDigits,
   formatDeltaDigits,
   formatElapsedMs,
   formatMovesDigits,
+  formatRemainingTargetsDigits,
   formatScoreDigits,
   isDeltaVisible,
   nixieDigitStrengthMatrix,
@@ -78,14 +90,19 @@ import {
   nixieMovesRowWidthPx,
   nixieRowFitScale,
   nixieUnitLayout,
+  NIXIE_AUX_LABEL_FONT_SIZE_PX,
+  NIXIE_AUX_LABEL_GAP_PX,
+  NIXIE_CHAIN_LABEL,
   NIXIE_DOT_GLYPH_WIDTH_RATIO,
   NIXIE_GLYPH_ASPECT,
   NIXIE_GLYPH_GAP_RATIO,
   NIXIE_SLASH_GLYPH_WIDTH_RATIO,
+  NIXIE_TARGETS_LABEL,
   type NixieDisplayMode,
   type NixieUnitLayout,
   type ScoreDelta,
 } from '../game/scoreDisplay'
+import { CLICKABLE_FONT_FAMILY } from './clickableStyle'
 import {
   getNixieColonTexture,
   getNixieDigitTextures,
@@ -414,13 +431,21 @@ export class NixieScoreDisplay extends Container {
   private readonly deltaRow: GlyphRow | null
   private readonly movesRow: GlyphRow | null
   private readonly timeRow: GlyphRow | null
+  private readonly chainRow: GlyphRow | null
+  private readonly targetsRow: GlyphRow | null
+  /** 補助行の識別ラベル (artwork 時のみ、Issue #42)。 */
+  private readonly chainLabel: Text | null
+  private readonly targetsLabel: Text | null
   private readonly scoreSheen: Sprite | null
   private readonly smallSheen: Sprite | null
+  private readonly auxSheen: Sprite | null
 
   private readonly fallbackScore: Text | null
   private readonly fallbackDelta: Text | null
   private readonly fallbackMoves: Text | null
   private readonly fallbackTime: Text | null
+  private readonly fallbackChain: Text | null
+  private readonly fallbackTargets: Text | null
 
   /** 内部時計 [ms] (差分のフェード判定用、常時進む)。 */
   private nowMs = 0
@@ -431,12 +456,18 @@ export class NixieScoreDisplay extends Container {
   private movesString = formatMovesDigits(0)
   private delta: ScoreDelta | null = null
   private deltaString: string | null = null
+  /** 連鎖段数の表示文字列 (Issue #42)。null = 出さない (段数 0 以下)。 */
+  private chainString: string | null = null
+  /** 残ターゲット数の表示文字列 (Issue #42)。null = 出さない (ターゲット無し)。 */
+  private targetsString: string | null = null
   /** 描画済み文字列のキャッシュ (再描画の要否判定用、reset で落とす)。 */
   private renderedScore: string | null = null
   private renderedTime: string | null = null
   private renderedMoves: string | null = null
   private renderedMovesAvailable: number | null | undefined = undefined
   private renderedDelta: string | null = null
+  private renderedChain: string | null | undefined = undefined
+  private renderedTargets: string | null | undefined = undefined
 
   constructor(options: NixieScoreDisplayOptions = {}) {
     super()
@@ -452,7 +483,8 @@ export class NixieScoreDisplay extends Container {
     // 台座・背後の影は Issue #241 で撤去済み: グリフは背景の上に
     // 直接置かれる (最背面に敷くものは無い)。
     // プレイヤー識別色の帯 (対戦用、DESIGN.md §2 の P1/P2 色)。
-    // 帯はユニットの下端 (= 小表示行の下端、layout.height) に引く。
+    // 帯はユニットの下端 (= 最下行の下端、layout.height。Issue #42
+    // 以降は補助行の下端) に引く。
     if (options.accentColor != null) {
       const barH = Math.max(2, 3 * scale)
       const bar = new Graphics()
@@ -496,17 +528,77 @@ export class NixieScoreDisplay extends Container {
         this.smallSheen.alpha = 0.3
         this.addChild(this.smallSheen)
       }
+      // 補助行 (Issue #42): 既存の行コンテナの子順序を変えないよう、
+      // 艶より後ろに足す。識別ラベルはリザルト情報ブロックと同じ
+      // 静かな添え字 (共有ゴシック、alpha 0.72、英語固定)。ラベルは
+      // 対応する数字が出ている間だけ見せる (refresh 側で visible を
+      // 切り替える)。
+      this.chainRow = this.mode !== 'time' ? new GlyphRow(this.textures) : null
+      this.targetsRow =
+        this.mode !== 'time' ? new GlyphRow(this.textures) : null
+      if (this.chainRow && this.layout.auxRow) {
+        this.chainRow.container.y = this.layout.auxRow.y
+        this.addChild(this.chainRow.container)
+      }
+      if (this.targetsRow && this.layout.auxRow) {
+        this.targetsRow.container.y = this.layout.auxRow.y
+        this.addChild(this.targetsRow.container)
+      }
+      const auxLabelStyle = {
+        fontFamily: CLICKABLE_FONT_FAMILY,
+        fontSize: NIXIE_AUX_LABEL_FONT_SIZE_PX * scale,
+        fontWeight: '600' as const,
+        fill: UI_TEXT_PRIMARY,
+        letterSpacing: 1,
+      }
+      this.chainLabel =
+        this.mode !== 'time'
+          ? new Text({ text: NIXIE_CHAIN_LABEL, style: auxLabelStyle })
+          : null
+      if (this.chainLabel && this.layout.auxRow) {
+        this.chainLabel.anchor.set(0, 0.5)
+        this.chainLabel.alpha = 0.72
+        this.chainLabel.x = this.layout.padX
+        this.chainLabel.y = this.layout.auxRow.y + this.layout.auxRow.height / 2
+        this.chainLabel.visible = false
+        this.addChild(this.chainLabel)
+      }
+      this.targetsLabel =
+        this.mode !== 'time'
+          ? new Text({ text: NIXIE_TARGETS_LABEL, style: auxLabelStyle })
+          : null
+      if (this.targetsLabel && this.layout.auxRow) {
+        this.targetsLabel.anchor.set(1, 0.5)
+        this.targetsLabel.alpha = 0.72
+        this.targetsLabel.y =
+          this.layout.auxRow.y + this.layout.auxRow.height / 2
+        this.targetsLabel.visible = false
+        this.addChild(this.targetsLabel)
+      }
+      // 補助行の艶は小表示行と同じ alpha で行全体に重ねる。
+      this.auxSheen = sheenTex ? new Sprite(sheenTex) : null
+      if (this.auxSheen) {
+        this.auxSheen.alpha = 0.3
+        this.addChild(this.auxSheen)
+      }
       this.fallbackScore = null
       this.fallbackDelta = null
       this.fallbackMoves = null
       this.fallbackTime = null
+      this.fallbackChain = null
+      this.fallbackTargets = null
     } else {
       this.scoreRow = null
       this.deltaRow = null
       this.movesRow = null
       this.timeRow = null
+      this.chainRow = null
+      this.targetsRow = null
+      this.chainLabel = null
+      this.targetsLabel = null
       this.scoreSheen = null
       this.smallSheen = null
+      this.auxSheen = null
       // plain text フォールバック (Issue #83 までの流儀: Inter)。
       const scoreSize = 24 * scale
       const smallSize = 14 * scale
@@ -601,12 +693,56 @@ export class NixieScoreDisplay extends Container {
         this.fallbackTime.y = this.layout.smallRow.y
         this.addChild(this.fallbackTime)
       }
+      // 補助行のフォールバック (Issue #42): artwork 側のラベル + 管と
+      // 同じ読み (`CHAIN 01` / `TARGET 03`) を 1 つの Text で出す。
+      // 配置は artwork と同じ規則 (連鎖は左寄せ、残ターゲットは
+      // 右寄せ) で、出す間だけ visible にする。
+      const auxSize = 12 * scale
+      this.fallbackChain =
+        this.mode !== 'time'
+          ? new Text({
+              text: '',
+              style: {
+                fontFamily: 'Inter, system-ui, sans-serif',
+                fontSize: auxSize,
+                fontWeight: '600',
+                fill: UI_TEXT_PRIMARY,
+              },
+            })
+          : null
+      if (this.fallbackChain && this.layout.auxRow) {
+        this.fallbackChain.x = this.layout.padX
+        this.fallbackChain.y = this.layout.auxRow.y
+        this.fallbackChain.visible = false
+        this.addChild(this.fallbackChain)
+      }
+      this.fallbackTargets =
+        this.mode !== 'time'
+          ? new Text({
+              text: '',
+              style: {
+                fontFamily: 'Inter, system-ui, sans-serif',
+                fontSize: auxSize,
+                fontWeight: '600',
+                fill: UI_TEXT_PRIMARY,
+              },
+            })
+          : null
+      if (this.fallbackTargets && this.layout.auxRow) {
+        this.fallbackTargets.anchor.set(1, 0)
+        this.fallbackTargets.x = this.layout.width - this.layout.padX
+        this.fallbackTargets.y = this.layout.auxRow.y
+        this.fallbackTargets.visible = false
+        this.addChild(this.fallbackTargets)
+      }
     }
 
     this.refreshScoreRow()
     this.refreshTimeRow()
     this.refreshMovesRow()
     this.refreshDeltaRow()
+    this.refreshChainRow()
+    this.refreshTargetsRow()
   }
 
   /**
@@ -666,6 +802,48 @@ export class NixieScoreDisplay extends Container {
     this.refreshMovesRow()
   }
 
+  /**
+   * 連鎖段数を設定する (Issue #42、変化時のみ再描画)。
+   *
+   * 値の出所は `state.chainCount` (ChainRunner が解決中に書き込む
+   * 単一の真実) であり、本表示器は数え直さない。シーン側は消去
+   * ステップの観測 (onChain の chainLevel) で即座に、加えて毎
+   * フレームの追従でも本メソッドを呼ぶ。段数 0 以下では行ごと
+   * 消える (整形と表示可否は `formatChainDigits` が決める)。
+   */
+  setChainCount(chainCount: number): void {
+    const next = formatChainDigits(chainCount)
+    if (next === this.chainString) return
+    this.chainString = next
+    this.refreshChainRow()
+  }
+
+  /** 現在表示している連鎖段数の文字列 (テスト・観測用、Issue #42)。 */
+  getChainString(): string | null {
+    return this.chainString
+  }
+
+  /**
+   * 残ターゲット数を設定する (Issue #42、変化時のみ再描画)。
+   *
+   * 値の出所は `countSevens(state)` (盤面 + はみ出しの 7 の個数)
+   * であり、本表示器は数え直さない。ターゲットが存在しないラン
+   * (スコアアタック、および clearTargets 以外の問題) ではシーン側が
+   * null を渡し、行ごと消える。出す / 出さないの文脈判定はシーン側が
+   * `hasRemainingTargets` で行う。
+   */
+  setRemainingTargets(count: number | null): void {
+    const next = count === null ? null : formatRemainingTargetsDigits(count)
+    if (next === this.targetsString) return
+    this.targetsString = next
+    this.refreshTargetsRow()
+  }
+
+  /** 現在表示している残ターゲット数の文字列 (テスト・観測用、Issue #42)。 */
+  getTargetsString(): string | null {
+    return this.targetsString
+  }
+
   /** 現在表示している差分 (`+N`)。表示窓の外では null。 */
   getDeltaString(): string | null {
     return isDeltaVisible(this.delta, this.nowMs) ? this.deltaString : null
@@ -687,16 +865,25 @@ export class NixieScoreDisplay extends Container {
     this.deltaString = null
     this.timeString = formatElapsedMs(0)
     this.movesString = formatMovesDigits(0)
+    // 補助行 (Issue #42): 連鎖は段数 0 (非表示)、残ターゲットは
+    // ターゲット無し (非表示) へ戻す。シーン側が reset の直後の
+    // 追従で現在のランに合った値を入れ直す。
+    this.chainString = null
+    this.targetsString = null
     // 描画キャッシュだけを落とし、現在の論理値を出し直す。
     this.renderedScore = null
     this.renderedTime = null
     this.renderedMoves = null
     this.renderedMovesAvailable = undefined
     this.renderedDelta = null
+    this.renderedChain = undefined
+    this.renderedTargets = undefined
     this.refreshScoreRow()
     this.refreshTimeRow()
     this.refreshMovesRow()
     this.refreshDeltaRow()
+    this.refreshChainRow()
+    this.refreshTargetsRow()
   }
 
   /** 合計スコアを設定する (変化時のみ再描画)。 */
@@ -781,6 +968,8 @@ export class NixieScoreDisplay extends Container {
     this.deltaRow?.applyFlicker(this.nowMs)
     this.movesRow?.applyFlicker(this.nowMs)
     this.timeRow?.applyFlicker(this.nowMs)
+    this.chainRow?.applyFlicker(this.nowMs)
+    this.targetsRow?.applyFlicker(this.nowMs)
     // plain text フォールバックも同じ明滅を受ける (行 = 1 グリフ扱いで
     // 桁位置に相当する添字を渡し、ユニット内での位相の並びを揃える)。
     if (this.fallbackScore) {
@@ -798,6 +987,12 @@ export class NixieScoreDisplay extends Container {
         1,
         fade * nixieFlickerAt(this.nowMs, 1)
       )
+    }
+    if (this.fallbackChain) {
+      this.fallbackChain.alpha = Math.min(1, nixieFlickerAt(this.nowMs, 4))
+    }
+    if (this.fallbackTargets) {
+      this.fallbackTargets.alpha = Math.min(1, nixieFlickerAt(this.nowMs, 5))
     }
   }
 
@@ -860,6 +1055,107 @@ export class NixieScoreDisplay extends Container {
       )
     }
     this.refreshSmallSheen()
+  }
+
+  /**
+   * 連鎖行の配置 (Issue #42): 補助行の左クラスタ。識別ラベルは
+   * レイアウトのラベルスロット内に左寄せで置き (構築時に配置済み)、
+   * 数字はスロットの右 (`layout.auxChainDigitsX`) から左寄せに並べる
+   * (差分行と同じ左アンカー)。文字列が無い (段数 0 以下) 間は行と
+   * ラベルをともに出さない。
+   */
+  private refreshChainRow(): void {
+    if (this.fallbackChain) {
+      this.fallbackChain.alpha = Math.min(1, nixieFlickerAt(this.nowMs, 4))
+    }
+    if (this.renderedChain === this.chainString) return
+    this.renderedChain = this.chainString
+    const text = this.chainString ?? ''
+    if (
+      this.chainRow &&
+      this.layout.auxRow &&
+      this.layout.auxChainDigitsX !== null
+    ) {
+      this.chainRow.setText(text, this.layout.auxRow.height)
+      this.chainRow.container.x = this.layout.auxChainDigitsX
+      this.chainRow.container.visible = this.chainString !== null
+    }
+    if (this.chainLabel) {
+      this.chainLabel.visible = this.chainString !== null
+    }
+    if (this.fallbackChain) {
+      this.fallbackChain.text =
+        this.chainString !== null
+          ? `${NIXIE_CHAIN_LABEL} ${this.chainString}`
+          : ''
+      this.fallbackChain.visible = this.chainString !== null
+    }
+    this.refreshAuxSheen()
+  }
+
+  /**
+   * 残ターゲット行の配置 (Issue #42): 補助行の右クラスタ。数字は
+   * 経過時間行 (full) と同じ右アンカー規則 — まずフィラメントコアの
+   * 右端をユニットの右マージン線へ一致させ (Issue #258)、さらに右端
+   * 桁の中心がスコア行と一致するよう左へずらす (Issue #266)。
+   * 識別ラベルは数字の左に右寄せで置き、その右端は数字の左端から
+   * ラベル間隔だけ離れた位置に固定する (ラベルスロットはラベルの
+   * 占有幅の上限として、数字が 2 桁予算を超えて左へ伸びた場合は
+   * ラベルも一緒に左へ追従するため重ならない)。
+   * 文字列が無い (ターゲット無し) 間は行とラベルをともに出さない。
+   */
+  private refreshTargetsRow(): void {
+    if (this.fallbackTargets) {
+      this.fallbackTargets.alpha = Math.min(1, nixieFlickerAt(this.nowMs, 5))
+    }
+    if (this.renderedTargets === this.targetsString) return
+    this.renderedTargets = this.targetsString
+    const text = this.targetsString ?? ''
+    if (this.targetsRow && this.layout.auxRow) {
+      this.targetsRow.setText(text, this.layout.auxRow.height)
+      this.targetsRow.container.x =
+        this.layout.width -
+        this.layout.padX -
+        this.targetsRow.width +
+        nixieFilamentCoreRightCompensationPx(text, this.layout.auxRow.height) -
+        nixieFilamentCoreCentreAlignmentShiftPx(
+          this.layout.scoreRow?.height ?? this.layout.auxRow.height,
+          this.layout.auxRow.height
+        )
+      this.targetsRow.container.visible = this.targetsString !== null
+      if (this.targetsLabel) {
+        this.targetsLabel.visible = this.targetsString !== null
+        if (this.targetsString !== null) {
+          // ラベルの右端 = 数字の左端 − ラベル間隔 (間隔はレイアウトの
+          // scale 換算: 補助行の高さが scale 1 の 18px に対する比率)。
+          this.targetsLabel.x =
+            this.targetsRow.container.x -
+            NIXIE_AUX_LABEL_GAP_PX * (this.layout.auxRow.height / 18)
+        }
+      }
+    }
+    if (this.fallbackTargets) {
+      this.fallbackTargets.text =
+        this.targetsString !== null
+          ? `${NIXIE_TARGETS_LABEL} ${this.targetsString}`
+          : ''
+      this.fallbackTargets.visible = this.targetsString !== null
+    }
+    this.refreshAuxSheen()
+  }
+
+  /** 補助行の艶は小表示行と同じくユニットの内容幅いっぱいに置く。 */
+  private refreshAuxSheen(): void {
+    if (!this.auxSheen || !this.layout.auxRow) return
+    const left = this.layout.padX
+    const right = this.layout.width - this.layout.padX
+    this.auxSheen.x = left
+    this.auxSheen.y = this.layout.auxRow.y
+    this.auxSheen.width = Math.max(0, right - left)
+    this.auxSheen.height = this.layout.auxRow.height
+    // どちらの読み出しも出ていない間は艶だけが残らないようにする。
+    this.auxSheen.visible =
+      this.chainString !== null || this.targetsString !== null
   }
 
   /**
