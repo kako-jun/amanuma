@@ -49,7 +49,8 @@ import {
   resetBattleSharedStreams,
   type BattleSharedStreams,
 } from '../game/sharedSequence'
-import { scoreGainForClear } from '../game/scoreDisplay'
+import { hasRemainingTargets, scoreGainForClear } from '../game/scoreDisplay'
+import { countSevens } from '../game/board'
 import { UI_P1, UI_P2 } from '../constants/colors'
 import {
   BATTLE_NIXIE_SCALE,
@@ -341,6 +342,8 @@ export class BattleScene extends Container {
       {
         onChain: (clearedCount, chainLevel, groups) => {
           this.p1Display.notifyGain(scoreGainForClear(groups, chainLevel))
+          // 連鎖表示 (Issue #42): GameScene と同じく段数を即座に渡す。
+          this.p1Display.setChainCount(chainLevel)
           // 棋譜記録 (Issue #168): 消去ステップを観測中の手へ集計する。
           this.kifuRecorder.recordChainStep(0, clearedCount, chainLevel)
         },
@@ -401,6 +404,7 @@ export class BattleScene extends Container {
       {
         onChain: (clearedCount, chainLevel, groups) => {
           this.p2Display.notifyGain(scoreGainForClear(groups, chainLevel))
+          this.p2Display.setChainCount(chainLevel)
           this.kifuRecorder.recordChainStep(1, clearedCount, chainLevel)
         },
         onMoveComplete: () => {
@@ -594,10 +598,32 @@ export class BattleScene extends Container {
     this.p2Display.setScore(p2State.score)
     this.p1Display.setMoves(this.p1.getMovesUsed(), this.movesLimitFor(this.p1))
     this.p2Display.setMoves(this.p2.getMovesUsed(), this.movesLimitFor(this.p2))
+    // 補助行 (Issue #42): 初期表示も各プレイヤー自身の値で出す。
+    this.p1Display.setChainCount(p1State.chainCount)
+    this.p2Display.setChainCount(p2State.chainCount)
+    this.p1Display.setRemainingTargets(this.remainingTargetsFor(this.p1))
+    this.p2Display.setRemainingTargets(this.remainingTargetsFor(this.p2))
     // 一時停止オーバーレイ (Issue #43): 初期化した両盤面の現在
     // status へ即座に同期する (どちらかが 'paused' で始まる局面
     // でも最初から表示される)。
     this.syncPauseOverlay()
+  }
+
+  /**
+   * その盤面の残ターゲット数 (Issue #42)。ターゲットが存在しない
+   * ランでは null (表示器は行を消す)。判定は GameScene と同じ
+   * `hasRemainingTargets` (タイムアタック、および clearTargets 問題
+   * のみ) で、個数はその盤面自身の `countSevens`。
+   */
+  private remainingTargetsFor(board: PlayerBoard): number | null {
+    const state = board.getState()
+    if (state === null) return null
+    return hasRemainingTargets(
+      isTimeAttack(state),
+      board.getProblemGoal()?.type ?? null
+    )
+      ? countSevens(state)
+      : null
   }
 
   /** 手数上限 (Issue #169 の scoreWithinMoves 問題のときだけ、他は null)。 */
@@ -846,6 +872,15 @@ export class BattleScene extends Container {
     // (共有の経過時間表示は従来通り 1 つだけ、手数は持たない)。
     this.p1Display.setMoves(this.p1.getMovesUsed(), this.movesLimitFor(this.p1))
     this.p2Display.setMoves(this.p2.getMovesUsed(), this.movesLimitFor(this.p2))
+    // 補助行 (Issue #42): 連鎖・残ターゲットも各プレイヤー自身の
+    // 盤面へ毎フレーム追従させる (共有の経過時間表示は従来通り
+    // 補助行を持たない)。
+    const p1State = this.p1.getState()
+    if (p1State) this.p1Display.setChainCount(p1State.chainCount)
+    const p2State = this.p2.getState()
+    if (p2State) this.p2Display.setChainCount(p2State.chainCount)
+    this.p1Display.setRemainingTargets(this.remainingTargetsFor(this.p1))
+    this.p2Display.setRemainingTargets(this.remainingTargetsFor(this.p2))
     // 差分のフェードは各表示器の内部時計で進める (経過時間は持たない)。
     this.p1Display.update(ticker.deltaMS, false)
     this.p2Display.update(ticker.deltaMS, false)

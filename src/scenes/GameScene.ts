@@ -20,7 +20,8 @@ import { gameDifficultyOf, gameModeOf, isTimeAttack } from '../game/mode'
 import { KifuRecorder, queuedPieceToKifu } from '../kifu/recorder'
 import { encodeBoardRows } from '../kifu/boardCodec'
 import type { KifuRecord } from '../kifu/types'
-import { scoreGainForClear } from '../game/scoreDisplay'
+import { hasRemainingTargets, scoreGainForClear } from '../game/scoreDisplay'
+import { countSevens } from '../game/board'
 import {
   SCORE_TOP_PX,
   scoreDisplayAnchor,
@@ -138,6 +139,11 @@ export class GameScene {
         // 参照は呼び出し時点の `this.scoreDisplay` で解決する。
         onChain: (clearedCount, chainLevel, groups) => {
           this.scoreDisplay.notifyGain(scoreGainForClear(groups, chainLevel))
+          // 連鎖表示 (Issue #42): 消去ステップの段数を即座に渡す
+          // (state.chainCount への書き込みはこの通知の直後であり、
+          // 毎フレームの refreshScoreDisplay の追従と二重化するが、
+          // setChainCount は変化時のみ再描画するため無駄はない)。
+          this.scoreDisplay.setChainCount(chainLevel)
           // 棋譜記録 (Issue #168): 消去ステップを観測中の手へ集計する。
           this.kifuRecorder.recordChainStep(0, clearedCount, chainLevel)
         },
@@ -258,8 +264,9 @@ export class GameScene {
    * なければならない (Issue #109)。ユニットの自然高さが帯を超える
    * 場合は、帯にちょうど収まるスケールへ縮小してから置く
    * (`scoreDisplayFitScale` / `NixieScoreDisplay.fitToBandHeight`)。
-   * Issue #241 の台座撤去で自然高さは 71px になり、現在のビューでは
-   * landscape / portrait とも帯が十分に広く、スケールは 1 のままになる。
+   * Issue #241 の台座撤去で自然高さは 71px になり、Issue #42 の
+   * 補助行で 94px になったが、現在のビューでは landscape (帯
+   * ≈95.8px) / portrait とも帯が十分に広く、スケールは 1 のままになる。
    */
   layoutScoreDisplay(
     viewWidthPx: number,
@@ -304,6 +311,20 @@ export class GameScene {
     // ロック観測を通らない経路でも表示が単一の真実 (PlayerBoard の
     // 手数) に一致する。変化時のみ再描画されるため毎フレーム呼んでよい。
     this.scoreDisplay.setMoves(this.board.getMovesUsed(), this.movesLimit())
+    // 補助行 (Issue #42): 連鎖段数は state.chainCount (ChainRunner が
+    // 書き込む単一の真実) へ毎フレーム追従させる。残ターゲット数は
+    // ターゲットが存在するラン (タイムアタック、および clearTargets
+    // 問題 — 判定は hasRemainingTargets が PlayerBoard の決着分岐と
+    // 一致させる) でのみ countSevens を渡し、それ以外は null で消す。
+    this.scoreDisplay.setChainCount(state.chainCount)
+    this.scoreDisplay.setRemainingTargets(
+      hasRemainingTargets(
+        isTimeAttack(state),
+        this.board.getProblemGoal()?.type ?? null
+      )
+        ? countSevens(state)
+        : null
+    )
     const score = state.score
     if (score === this.lastShownScore) return
     this.lastShownScore = score
