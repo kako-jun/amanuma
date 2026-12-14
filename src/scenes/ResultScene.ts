@@ -167,6 +167,15 @@ export const KIFU_ROW_ALPHA = 0.85
 export const BEST_UPDATED_GAP_PX = 10
 
 /**
+ * `BEST UPDATED!` マーカーのフォントサイズ [px] (Issue #45)。
+ * 情報ブロックのラベル (ResultInfoDisplay の LABEL_STYLE) と同じ
+ * 13px。applyLayout の配置計算はマーカーの実測高さを使うが、
+ * Canvas 計測ができない環境ではこのフォントサイズを名目高さとして
+ * 使う (applyLayout のマーカー配置のコメント参照)。
+ */
+export const BEST_UPDATED_FONT_SIZE_PX = 13
+
+/**
  * 操作行 alpha の選択 (Issue #226、Issue #197 の `resultButtonVisual`
  * の後継、Issue #228 で画像行にも同じ規則を適用)。
  *
@@ -450,7 +459,7 @@ export class ResultScene extends Container {
         text: 'BEST UPDATED!',
         style: {
           fontFamily: CLICKABLE_FONT_FAMILY,
-          fontSize: 13,
+          fontSize: BEST_UPDATED_FONT_SIZE_PX,
           fontWeight: '600',
           fill: UI_TEXT_PRIMARY,
           letterSpacing: 3,
@@ -653,12 +662,23 @@ export class ResultScene extends Container {
     // 揃え、ブロック全体へのキャプションとして読ませる。
     if (this.bestMarker) {
       this.bestMarker.x = 0
+      // マーカーの高さはここで 1 度だけ計測する。Canvas 計測が
+      // できない環境 (jsdom 等) では例外でシーン構築自体が壊れない
+      // よう、フォントサイズを名目高さとして使う (TitleScene の
+      // BEST ラベル幅計測と同じ防御: 装飾要素の表示計測の失敗で
+      // シーンは壊れない)。
+      let markerHeight = BEST_UPDATED_FONT_SIZE_PX
+      try {
+        if (this.bestMarker.height > 0) markerHeight = this.bestMarker.height
+      } catch {
+        // 計測できない環境では名目高さのままにする。
+      }
       this.bestMarker.y =
         layout.scoreY +
         RESULT_INFO_ROW_PITCH_PX * 2.5 +
         RESULT_INFO_GLYPH_HEIGHT_PX / 2 +
         BEST_UPDATED_GAP_PX +
-        this.bestMarker.height / 2
+        markerHeight / 2
     }
     // 左上の「タイトルへ」(Issue #235): ビュー左上から BackButton と
     // 同じマージンに置く (中心原点への変換は backNavPosition)。
