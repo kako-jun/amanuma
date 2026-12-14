@@ -35,8 +35,9 @@ WebAudio 合成 (`playSplash`) にフォールバックするのは `block-splas
 出所・プロンプト・加工・ライセンスの注意 (モデルは CC-BY-NC 4.0) と
 ロスレスのマスター (FLAC) は `sounds-src/README.md` と `sounds-src/` を参照。
 オフライン時: `public/sw.js` は network-first のランタイムキャッシュなので、
-オンラインで一度鳴らしたバリアントだけオフラインでも鳴り、未再生のバリアントは
-合成音にフォールバックする (既存の BGM・SFX と同じ挙動)。
+`block-splash` については、オンラインで一度鳴らしたバリアントだけ
+オフラインでも鳴り、未再生のバリアントは `block-splash` の合成音に
+フォールバックする (既存の BGM・SFX と同じ挙動)。
 
 ## 期待されるファイル名
 
@@ -58,7 +59,9 @@ WebAudio 合成 (`playSplash`) にフォールバックするのは `block-splas
 鳴らすには番号付きファイルを置くだけでは足りず、`src/audio/SoundManager.ts`
 の `SFX_VARIANT_COUNTS` にそのキーの本数 (N ≥ 2) を登録する必要がある
 (例外 2 参照)。現在登録済みは `block-splash` の 3 本のみで、未登録のキーは
-`{key}.mp3` の単一ファイルとして鳴る。
+`{key}.mp3` の単一ファイルとして鳴る。なお `block-land` / `block-clear` は
+合成優先 (例外 1) で、ファイルバリアントが鳴るのは AudioContext が
+使えない場合だけである。
 
 ### BGM (ループ再生)
 

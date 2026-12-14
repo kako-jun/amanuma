@@ -77,8 +77,15 @@ export interface SoundManagerOptions {
   random?: RandFn
   /**
    * ファイル SFX のバリアント本数の上書き (Issue #302)。
-   * 既定テーブル `SFX_VARIANT_COUNTS` にマージされ、テストで
-   * バリアント出し分けを決定的に検証するために使う。
+   * `random` と同じテスト注入用オプションであり、既定テーブル
+   * `SFX_VARIANT_COUNTS` にマージされ、テストでバリアント出し分けを
+   * 決定的に検証するために使う。本番挙動は `SFX_VARIANT_COUNTS`
+   * のみで決まる。
+   * 非有限 (undefined / NaN / ±Infinity) の値はコンストラクタで
+   * 落とされ、既定テーブル側の値が残る (未登録キーは未登録扱い)。
+   * 特に `block-splash` は、注入で undefined / 欠落にしても既定の
+   * `SPLASH_SAMPLE_COUNT` (3) に戻るため、splash のバリアントを
+   * 注入で無効化はできない。
    */
   variantCounts?: Partial<Record<SfxKey, number>>
 }
@@ -92,15 +99,20 @@ export const SPLASH_SAMPLE_COUNT = 3
 /**
  * ファイル SFX のバリアント本数テーブル (Issue #302)。
  *
+ * 定義テーブルは不変 (`Object.freeze` 済み、型も `Readonly`)。
  * 本数が 2 以上のキーは、ファイル再生時に `{key}-{1..N}.mp3` から
  * 再生ごとにランダムに 1 本選び、±`PITCH_JITTER` のピッチ揺らぎを
  * 付けて鳴らす。本数が 1 以下または未登録のキーは従来通り
  * `{key}.mp3` の単一ファイルを揺らぎなしで再生する。
+ * ただし `block-splash` は専用経路 (`playSplashSample`) で対象外:
+ * 本数が 1 以下でも `pickVariation` のクランプで
+ * `block-splash-1.mp3` + ピッチ付きになる。
  * 初期値は現行と同一で、`block-splash` のみ登録する。
  */
-export const SFX_VARIANT_COUNTS: Partial<Record<SfxKey, number>> = {
-  'block-splash': SPLASH_SAMPLE_COUNT,
-}
+export const SFX_VARIANT_COUNTS: Readonly<Partial<Record<SfxKey, number>>> =
+  Object.freeze({
+    'block-splash': SPLASH_SAMPLE_COUNT,
+  })
 
 /** localStorage キー。 */
 const STORAGE_KEY = 'amanuma:muted'
@@ -139,7 +151,7 @@ export class SoundManager {
     this.bgmVolume = clamp01(opts.bgmVolume ?? 0.4)
     this.basePath = opts.basePath ?? '/sounds/'
     this.random = opts.random ?? Math.random
-    this.variantCounts = { ...SFX_VARIANT_COUNTS, ...opts.variantCounts }
+    this.variantCounts = buildVariantCounts(opts.variantCounts)
   }
 
   /**
@@ -234,11 +246,15 @@ export class SoundManager {
     audio.addEventListener('error', () => {
       /* asset missing: 無視 */
     })
-    const p = audio.play()
-    if (p && typeof p.then === 'function') {
-      p.catch(() => {
-        /* オートプレイ拒否や 404: 無視 */
-      })
+    try {
+      const p = audio.play()
+      if (p && typeof p.then === 'function') {
+        p.catch(() => {
+          /* オートプレイ拒否や 404: 無視 */
+        })
+      }
+    } catch {
+      /* play() の同期 throw も黙って無視する (フォールバックしない) */
     }
   }
 
@@ -252,6 +268,12 @@ export class SoundManager {
    * Audio 不在 / コンストラクタ例外 / `error` イベント (404・デコード失敗) /
    * `play()` の reject (autoplay 拒否など)。フォールバックは 1 再生につき
    * 最大 1 回 (error と reject の両方が来ても二重に鳴らさない)。
+   *
+   * 本数源: 実効本数は `variantCounts['block-splash'] ??
+   * SPLASH_SAMPLE_COUNT`。注入で undefined / 欠落にした場合は既定の
+   * `SPLASH_SAMPLE_COUNT` (3) に戻るため、splash のバリアントを
+   * 注入で無効化はできない (コンストラクタで非有限値が落ちて
+   * 既定テーブル側の値が残ることも同じ帰結になる)。
    */
   private playSplashSample(): void {
     let fellBack = false
@@ -608,6 +630,31 @@ export class SoundManager {
       this.ctx = null
     }
   }
+}
+
+/**
+ * 実効バリアント本数テーブルを構築する。
+ * 既定テーブルに注入分を重ねるが、値が有限数でないエントリ
+ * (undefined / NaN / ±Infinity) は落とす: 注入側の非有限値では
+ * 既定テーブル側の値が残り、既定に無いキーは未登録扱いになる。
+ * 有限な負数・小数はそのまま残し、`pickVariation` のクランプ /
+ * floor に委ねる。
+ */
+function buildVariantCounts(
+  injected?: Partial<Record<SfxKey, number>>
+): Partial<Record<SfxKey, number>> {
+  const result: Partial<Record<SfxKey, number>> = {}
+  for (const source of [SFX_VARIANT_COUNTS, injected] as const) {
+    if (!source) continue
+    for (const [key, value] of Object.entries(source) as Array<
+      [SfxKey, number | undefined]
+    >) {
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        result[key] = value
+      }
+    }
+  }
+  return result
 }
 
 function clamp01(v: number): number {
