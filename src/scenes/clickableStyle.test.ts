@@ -186,6 +186,34 @@ describe('clickableStyle: 操作要素サイズの横断ガード (Issue #228)',
       ],
       ['BATTLE_PAUSE_FONT_SIZE_PX', { file: 'ReplayScene.ts', value: 29 }],
     ])
+    // Issue #44 レビュー修正 (SHOULD-5): 連鎖ポップアップは操作要素
+    // ではない見出し級のニキシー提示 (DESIGN.md §3 の Chain popup 行)
+    // であり、そのラベル / フォールバックも共有 factory を使うよう
+    // 統一されたため、その 2 サイズを ChainPopup.ts 限定の例外として
+    // 登録する (#252 例外と同じく、定義ファイルと定義形まで縛る)。
+    // フォールバックはグリフ高さと同値であることが寸法の根拠なので、
+    // 別名定義とグリフ高さ 64 の両方を確認する。
+    const chainPopupExceptionArgs = new Map([
+      [
+        'CHAIN_POPUP_LABEL_FONT_SIZE_PX',
+        {
+          file: 'ChainPopup.ts',
+          defRes: [
+            /const CHAIN_POPUP_LABEL_FONT_SIZE_PX\s*=\s*40\s*(?:;|\r?\n|$)/,
+          ],
+        },
+      ],
+      [
+        'CHAIN_POPUP_FALLBACK_FONT_SIZE_PX',
+        {
+          file: 'ChainPopup.ts',
+          defRes: [
+            /const CHAIN_POPUP_FALLBACK_FONT_SIZE_PX\s*=\s*CHAIN_POPUP_GLYPH_HEIGHT_PX\b/,
+            /const CHAIN_POPUP_GLYPH_HEIGHT_PX\s*=\s*64\s*(?:;|\r?\n|$)/,
+          ],
+        },
+      ],
+    ])
     const callRe = /clickable(?:Hover)?TextStyle\(\s*([A-Za-z0-9_]+)/g
     const seen: string[] = []
     for (const [path, source] of Object.entries(sources)) {
@@ -208,6 +236,20 @@ describe('clickableStyle: 操作要素サイズの横断ガード (Issue #228)',
           ).toBe(true)
           continue
         }
+        const chainPopupException = chainPopupExceptionArgs.get(m[1])
+        if (chainPopupException !== undefined) {
+          expect(
+            path.endsWith(`/${chainPopupException.file}`),
+            `${path}: Issue #44 exception ${m[1]} is only allowed in ${chainPopupException.file}`
+          ).toBe(true)
+          for (const defRe of chainPopupException.defRes) {
+            expect(
+              defRe.test(source),
+              `${path}: ${m[1]} definition does not match the registered Issue #44 exception form`
+            ).toBe(true)
+          }
+          continue
+        }
         // 別名定数は、その定義自体が OPERABLE_FONT_SIZE_PX を指す
         // ことを同じファイル内で確認できた場合だけ許す。
         const aliasDef = new RegExp(
@@ -226,6 +268,13 @@ describe('clickableStyle: 操作要素サイズの横断ガード (Issue #228)',
     // 例外 3 定数がそれぞれ定義ファイルから実際に走査できていること
     // (レビュー S2 のファイル縛りが空振りしていないこと)。
     for (const [name, exception] of issue252ExceptionArgs) {
+      expect(
+        seen.some(s => s.endsWith(`${exception.file}: ${name}`)),
+        `exception ${name} not seen in ${exception.file}`
+      ).toBe(true)
+    }
+    // Issue #44 例外 2 定数も定義ファイルから実際に走査できていること。
+    for (const [name, exception] of chainPopupExceptionArgs) {
       expect(
         seen.some(s => s.endsWith(`${exception.file}: ${name}`)),
         `exception ${name} not seen in ${exception.file}`

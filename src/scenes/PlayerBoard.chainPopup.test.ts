@@ -17,10 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Ticker } from 'pixi.js'
 import { PlayerBoard } from './PlayerBoard'
 import { ChainPopup } from './ChainPopup'
-import {
-  createInitialGameState,
-  type GameState,
-} from '../types/GameState'
+import { createInitialGameState, type GameState } from '../types/GameState'
 
 function ticker(deltaMS: number): Ticker {
   return { deltaMS } as unknown as Ticker
@@ -146,6 +143,49 @@ describe('PlayerBoard の連鎖ポップアップ配線 (Issue #44)', () => {
     // 時間を進めても出てこない。
     pb.update(ticker(100))
     expect(popup!.visible).toBe(false)
+  })
+
+  it('CPW-04: ポップアップは PlayerBoard の最後の子 (最前面) である', () => {
+    const state = twoChainState()
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb.initWithState(state)
+    const popup = popupOf(pb)
+    expect(popup).not.toBeNull()
+    expect(pb.children[pb.children.length - 1]).toBe(popup)
+  })
+
+  it('CPW-05: 表示中に initWithState で再初期化すると、旧ポップアップの尾も段も残らない', async () => {
+    const state = twoChainState()
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb.initWithState(state)
+    await driveChain(pb)
+    const before = popupOf(pb)
+    expect(before!.visible).toBe(true)
+    expect(before!.currentChainLevel).toBe(2)
+
+    pb.initWithState(createInitialGameState())
+    const after = popupOf(pb)
+    expect(after).not.toBeNull()
+    expect(after!.visible).toBe(false)
+    expect(after!.currentChainLevel).toBe(0)
+    // 時間を進めても旧表示が蘇ることはない。
+    pb.update(ticker(100))
+    expect(after!.visible).toBe(false)
+    expect(after!.currentChainLevel).toBe(0)
+  })
+
+  it('CPW-06: 表示中に showReplayState へ差し替えるとポップアップは隠れる', async () => {
+    const state = twoChainState()
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb.initWithState(state)
+    await driveChain(pb)
+    const popup = popupOf(pb)
+    expect(popup!.visible).toBe(true)
+    expect(popup!.currentChainLevel).toBe(2)
+
+    pb.showReplayState(createInitialGameState())
+    expect(popup!.visible).toBe(false)
+    expect(popup!.currentChainLevel).toBe(0)
   })
 
   it('CPW-03: snapRenderer (リプレイ) 盤面では同じ 2 連鎖でもポップアップを生成しない', async () => {

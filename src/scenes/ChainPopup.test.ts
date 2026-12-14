@@ -77,11 +77,15 @@ describe('ChainPopup fallback (Issue #44)', () => {
     expect(popup.visible).toBe(true)
     expect(popup.currentChainLevel).toBe(2)
     expect(internals(popup).fallbackText?.text).toBe('2連鎖')
-    // 出現開始のポーズ: alpha 1、スケールは開始値 ≈0.6。
+    // 出現開始のポーズ: スケールは開始値 ≈0.6、alpha はフェードイン
+    // の始点 0 (レビュー修正 SHOULD-2 で alpha 1 → 0 に変更)。
     const { content } = internals(popup)
-    expect(content.alpha).toBe(1)
+    expect(content.alpha).toBe(0)
     expect(content.scale.x).toBeCloseTo(0.6, 10)
     expect(content.scale.y).toBeCloseTo(0.6, 10)
+    // フェードイン 90ms で alpha 1 に達する。
+    popup.update(90)
+    expect(content.alpha).toBe(1)
   })
 
   it('CPP-03: show(1) では出ない (最小段未満)', () => {
@@ -244,9 +248,9 @@ describe('ChainPopup artwork (Issue #44)', () => {
       s => s.visible
     )
     expect(sprites).toHaveLength(1)
-    expect(
-      (sprites[0].texture as unknown as { label: string }).label
-    ).toBe('digit-3')
+    expect((sprites[0].texture as unknown as { label: string }).label).toBe(
+      'digit-3'
+    )
   })
 
   it('CPP-21: 英語ではラベルが CHAIN になる', () => {
@@ -262,8 +266,9 @@ describe('ChainPopup artwork (Issue #44)', () => {
     const sprites = (
       internals(popup).glyphRow!.container.children as Sprite[]
     ).filter(s => s.visible)
-    expect(sprites.map(s => (s.texture as unknown as { label: string }).label))
-      .toEqual(['digit-1', 'digit-2'])
+    expect(
+      sprites.map(s => (s.texture as unknown as { label: string }).label)
+    ).toEqual(['digit-1', 'digit-2'])
   })
 
   it('CPP-23: 数字テクスチャが 1 点でも欠けると fallback に倒れる', () => {
@@ -273,6 +278,42 @@ describe('ChainPopup artwork (Issue #44)', () => {
     expect(popup.renderMode).toBe('fallback')
     popup.show(2)
     expect(internals(popup).fallbackText?.text).toBe('2連鎖')
+  })
+
+  it('CPP-25: ラベル幅をスタブすると chainPopupRowLayout 通りの fitScale と x 配置が適用される', () => {
+    popup = new ChainPopup(artworkTextures(), 240)
+    const { glyphRow, labelText } = internals(popup)
+    // ラベル幅を実測不能な環境でも固定できるよう、インスタンスへ
+    // width を直接定義する (素の JS の defineProperty パターン)。
+    Object.defineProperty(labelText!, 'width', {
+      value: 100,
+      configurable: true,
+    })
+    popup.show(3)
+    const glyphWidth = (glyphRow as unknown as { width: number }).width
+    const contentWidth = glyphWidth + 10 + 100
+    expect(internals(popup).fitScale).toBe(1) // 152.7px 級は縮小しない。
+    expect(glyphRow!.container.x).toBeCloseTo(-contentWidth / 2, 10)
+    expect(labelText!.x).toBeCloseTo(-contentWidth / 2 + glyphWidth + 10, 10)
+  })
+
+  it('CPP-26: 幅広ラベルをスタブすると fitScale が縮小し、配置は内容幅基準のまま', () => {
+    popup = new ChainPopup(artworkTextures(), 240)
+    const { glyphRow, labelText } = internals(popup)
+    Object.defineProperty(labelText!, 'width', {
+      value: 300,
+      configurable: true,
+    })
+    popup.show(3)
+    const glyphWidth = (glyphRow as unknown as { width: number }).width
+    const contentWidth = glyphWidth + 10 + 300
+    expect(contentWidth).toBeGreaterThan(224)
+    expect(internals(popup).fitScale).toBeCloseTo(224 / contentWidth, 10)
+    expect(glyphRow!.container.x).toBeCloseTo(-contentWidth / 2, 10)
+    expect(labelText!.x).toBeCloseTo(-contentWidth / 2 + glyphWidth + 10, 10)
+    // 内容コンテナの実効スケール = fitScale × ポーズスケール (出現始点 0.6)。
+    const { content } = internals(popup)
+    expect(content.scale.x).toBeCloseTo(internals(popup).fitScale * 0.6, 10)
   })
 
   it('CPP-24: artwork でも時間軸は同じ (900ms で消える) かつ clear で即消える', () => {

@@ -6,7 +6,7 @@
  * 数字はゲーム唯一の数字体系であるニキシー管グリフ
  * (`NixieGlyphRow`)、ラベルは文字グリフが存在しないため
  * ResultInfoDisplay の TIME / SCORE / MOVES と同じく共有
- * ゴシックスタック (`clickableStyle.ts` の生定数) で添える。
+ * ゴシックスタック (`clickableStyle.ts` の factory) で添える。
  * ライブメーターの差分行 (+N が数秒でフェードする) が
  * 一過性の数字提示の先例であり、本表示もその系譜に置く。
  *
@@ -24,27 +24,22 @@
  * 全体を 1 つのゴシック Text へ倒す (`NixieScoreDisplay` の
  * フォールバックと同じ流儀)。表示できなくてもゲームは壊れない。
  */
-import { Container, Text, TextStyle } from 'pixi.js'
+import { Container, Text } from 'pixi.js'
 import {
   chainPopupFitScale,
   chainPopupPose,
+  chainPopupRowLayout,
   createChainPopupState,
   triggerChainPopup,
   type ChainPopupState,
 } from '../game/chainPopup'
 import { nixieFlickerAt } from '../game/scoreDisplay'
 import { t } from '../lib/i18n'
-import { getLanguage } from '../lib/language'
 import { NixieGlyphRow, type NixieTextureSet } from './NixieScoreDisplay'
-import {
-  CLICKABLE_FONT_FAMILY,
-  CLICKABLE_FONT_WEIGHT,
-  CLICKABLE_FILL,
-  CLICKABLE_GLOW_ALPHA,
-  CLICKABLE_GLOW_BLUR_RATIO,
-  CLICKABLE_GLOW_COLOR,
-  CLICKABLE_LETTER_SPACING,
-} from './clickableStyle'
+import { clickableTextStyle } from './clickableStyle'
+
+/** 数字行とラベルの間隔 [px] (正典は純粋モジュール側)。 */
+export { CHAIN_POPUP_GAP_PX } from '../game/chainPopup'
 
 /**
  * 数字グリフの高さ [px]。
@@ -52,8 +47,11 @@ import {
  * 導出: リザルト情報ブロックの見出し級読み出しが 48px
  * (RESULT_INFO_GLYPH_HEIGHT_PX) であり、本表示はそれより上の
  * 「瞬間の祝祭」として一段大きくする。盤面幅 240px に対して
- * 2 桁 + ラベル (下記) の自然幅は約 190px に収まり、フィット
- * 縮小が通常連鎖では発動しない高さとして 64px を採る。
+ * 2 桁 + ラベルの自然幅は JA ≈180px (グリフ 2 桁 ≈90.5px +
+ * gap 10px + 「連鎖」40px×2 ≈80px) / EN ≈210px (グリフ
+ * ≈90.5px + gap 10px + "CHAIN" 40px 級 ≈110px) で、いずれも
+ * フィット閾値 224px (盤面幅 − 左右マージン 16px) を下回り、
+ * フィット縮小が通常連鎖では発動しない高さとして 64px を採る。
  */
 export const CHAIN_POPUP_GLYPH_HEIGHT_PX = 64
 
@@ -65,9 +63,6 @@ export const CHAIN_POPUP_GLYPH_HEIGHT_PX = 64
  * 視覚的な重心 (管の芯) に対してラベルが勝たない大きさ。
  */
 export const CHAIN_POPUP_LABEL_FONT_SIZE_PX = 40
-
-/** 数字行とラベルの間隔 [px]。 */
-export const CHAIN_POPUP_GAP_PX = 10
 
 /**
  * フォールバック Text のフォントサイズ [px]。
@@ -87,30 +82,11 @@ export const CHAIN_POPUP_FALLBACK_FONT_SIZE_PX = CHAIN_POPUP_GLYPH_HEIGHT_PX
 export const CHAIN_POPUP_CENTER_Y_RATIO = 0.4
 
 /**
- * ラベル / フォールバック共用の Text スタイル。
- *
- * `clickableStyle.ts` の生定数から組み立てる (操作要素ではない
- * ため hover を持つ対話 factory は使わず、グロー機構だけを
- * `clickableTextStyle` と同じ式で再現する: 常駐グロー =
- * GLOW_COLOR / GLOW_ALPHA / blur = fontSize × GLOW_BLUR_RATIO)。
+ * ラベル先頭が CJK 文字かどうか (フォールバックの空白判定用)。
+ * 漢字・ひらがな・カタカナで始まるラベルは数詞へ直接続ける。
  */
-function chainPopupTextStyle(fontSize: number): TextStyle {
-  return new TextStyle({
-    fontFamily: CLICKABLE_FONT_FAMILY,
-    fontSize,
-    fontWeight: CLICKABLE_FONT_WEIGHT,
-    fill: CLICKABLE_FILL,
-    align: 'center',
-    letterSpacing: CLICKABLE_LETTER_SPACING,
-    dropShadow: {
-      color: CLICKABLE_GLOW_COLOR,
-      alpha: CLICKABLE_GLOW_ALPHA,
-      blur: fontSize * CLICKABLE_GLOW_BLUR_RATIO,
-      angle: 0,
-      distance: 0,
-    },
-  })
-}
+const CJK_LEADING_CHAR =
+  /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
 
 export class ChainPopup extends Container {
   /** ニキシー表示かテキストフォールバックか (表示器と同じ契約)。 */
@@ -144,7 +120,15 @@ export class ChainPopup extends Container {
       this.content.addChild(this.glyphRow.container)
       this.labelText = new Text({
         text: '',
-        style: chainPopupTextStyle(CHAIN_POPUP_LABEL_FONT_SIZE_PX),
+        // 非対話の提示だが、スタイルは clickableStyle の委任先に
+        // 従い共有 factory をそのまま使う (factory 自体は hover
+        // 状態を持たない — hover は clickableHoverTextStyle 側)。
+        // 全フィールド (書体・ウェイト・塗り・字間 0・常駐グロー)
+        // が従来の手組みと一致することを確認済みで、見た目は
+        // 変わらない。サイズは操作要素ではない見出し級提示の
+        // 寸法であり、clickableStyle.test.ts の横断ガードへ
+        // ChainPopup 例外として登録してある (DESIGN.md §3)。
+        style: clickableTextStyle(CHAIN_POPUP_LABEL_FONT_SIZE_PX),
       })
       this.labelText.anchor.set(0, 0.5)
       this.content.addChild(this.labelText)
@@ -154,7 +138,7 @@ export class ChainPopup extends Container {
       this.labelText = null
       this.fallbackText = new Text({
         text: '',
-        style: chainPopupTextStyle(CHAIN_POPUP_FALLBACK_FONT_SIZE_PX),
+        style: clickableTextStyle(CHAIN_POPUP_FALLBACK_FONT_SIZE_PX),
       })
       this.fallbackText.anchor.set(0.5, 0.5)
       this.content.addChild(this.fallbackText)
@@ -200,21 +184,28 @@ export class ChainPopup extends Container {
       } catch {
         labelWidth = 0
       }
-      const contentWidth = glyphWidth + CHAIN_POPUP_GAP_PX + labelWidth
-      this.fitScale = chainPopupFitScale(contentWidth, this.boardWidthPx)
-      // 行全体を自原点へ中央寄せする: 数字行は左端から、ラベルは
-      // その右へ gap を空けて置き、垂直は両者とも原点に揃える。
-      this.glyphRow.container.x = -contentWidth / 2
+      // 行レイアウト (中央寄せ・フィット) は純粋関数が正典:
+      // 数字行は内容幅の左端から、ラベルはその右へ gap を空けて
+      // 置き、垂直は両者とも原点に揃える。
+      const layout = chainPopupRowLayout(
+        glyphWidth,
+        labelWidth,
+        this.boardWidthPx
+      )
+      this.fitScale = layout.fitScale
+      this.glyphRow.container.x = layout.glyphXPx
       this.glyphRow.container.y = -CHAIN_POPUP_GLYPH_HEIGHT_PX / 2
-      this.labelText.x = -contentWidth / 2 + glyphWidth + CHAIN_POPUP_GAP_PX
+      this.labelText.x = layout.labelXPx
       this.labelText.y = 0
     } else if (this.fallbackText) {
-      // 日本語は数詞へ直接続け、英語は語間に空白を置く
-      // (「3連鎖」 / "3 CHAIN")。
-      this.fallbackText.text =
-        getLanguage() === 'ja'
-          ? `${this.shownLevel}${labelText}`
-          : `${this.shownLevel} ${labelText}`
+      // 数詞とラベルの間の空白は、言語ではなく解決済みラベル
+      // 文字列そのものから決める: CJK で始まるラベル (「連鎖」)
+      // は数詞へ直接続け、それ以外 ("CHAIN") は語間に空白を置く
+      // (「3連鎖」 / "3 CHAIN")。ラベル文言が将来変わっても、
+      // 文字種に追従して判定がずれない。
+      this.fallbackText.text = CJK_LEADING_CHAR.test(labelText)
+        ? `${this.shownLevel}${labelText}`
+        : `${this.shownLevel} ${labelText}`
       let contentWidth = 0
       try {
         contentWidth = this.fallbackText.width

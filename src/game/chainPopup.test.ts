@@ -22,6 +22,7 @@ import {
   chainPopupFitScale,
   chainPopupPeakScale,
   chainPopupPose,
+  chainPopupRowLayout,
   createChainPopupState,
   triggerChainPopup,
   type ChainPopupState,
@@ -92,12 +93,31 @@ describe('トリガー条件 (Issue #44: 2 連鎖以上でのみ出す)', () => 
 })
 
 describe('時間軸 (Issue #44: 出現 180ms / 保持 600ms / フェード 300ms)', () => {
-  it('CP-10: トリガー直後はスケール ≈0.6 で現れる', () => {
+  it('CP-10: トリガー直後はスケール ≈0.6・alpha 0 で現れる (フェードインの始点)', () => {
+    // レビュー修正 (SHOULD-2): 出現は alpha 0→1 のフェードインを伴う
+    // ため、経過 0 の alpha は 1 ではなく 0 が正しい仕様になった。
     const pose = chainPopupPose(triggered(2, 1000), 1000)
     expect(pose.visible).toBe(true)
-    expect(pose.alpha).toBe(1)
+    expect(pose.alpha).toBe(0)
     expect(pose.scale).toBeCloseTo(0.6, 10)
     expect(pose.risePx).toBe(0)
+  })
+
+  it('CP-17: フェードインは頭 90ms で alpha 0→1 (easeOutSine) に達し、以後は 1 のまま', () => {
+    const state = triggered(2, 0)
+    // 45ms = フェードインの半分: easeOutSine(0.5) = sin(π/4) ≈ 0.7071。
+    expect(chainPopupPose(state, 45).alpha).toBeCloseTo(Math.SQRT1_2, 10)
+    // 単調増加。
+    const alphas = [0, 15, 30, 45, 60, 75, 90].map(
+      t => chainPopupPose(state, t).alpha
+    )
+    for (let i = 1; i < alphas.length; i++) {
+      expect(alphas[i]).toBeGreaterThan(alphas[i - 1])
+    }
+    // 90ms で 1 に達し、出現区間の残りと保持区間では 1 のまま。
+    expect(chainPopupPose(state, 90).alpha).toBe(1)
+    expect(chainPopupPose(state, 120).alpha).toBe(1)
+    expect(chainPopupPose(state, 179).alpha).toBe(1)
   })
 
   it('CP-11: 出現区間でスケールは 1.0 を overshoot してから 1.0 へ落ち着く', () => {
@@ -122,9 +142,7 @@ describe('時間軸 (Issue #44: 出現 180ms / 保持 600ms / フェード 300ms
 
   it('CP-13: フェード区間 (600〜900ms) は alpha が単調に減り、上へ漂い、末尾で消える', () => {
     const state = triggered(2, 0)
-    const samples = [600, 675, 750, 825, 899].map(t =>
-      chainPopupPose(state, t)
-    )
+    const samples = [600, 675, 750, 825, 899].map(t => chainPopupPose(state, t))
     for (const pose of samples) expect(pose.visible).toBe(true)
     // alpha は 1 から 0 へ単調減少 (区間内は両端の内側)。
     for (let i = 1; i < samples.length; i++) {
@@ -179,6 +197,16 @@ describe('再トリガーとピークスケール (Issue #44)', () => {
     expect(sampledPeakScale(3)).toBeGreaterThan(sampledPeakScale(2))
     expect(sampledPeakScale(4)).toBeGreaterThan(sampledPeakScale(3))
     expect(chainPopupPeakScale(3)).toBeGreaterThan(chainPopupPeakScale(2))
+  })
+
+  it('CP-24: ピークスケールのリテラル値 (基礎 0.12 + 段ごと 0.05、上限 +0.20)', () => {
+    // 導出: 1 + 0.12 + min(0.05 × (段 − 2), 0.20)。
+    expect(chainPopupPeakScale(2)).toBeCloseTo(1.12, 10)
+    expect(chainPopupPeakScale(3)).toBeCloseTo(1.17, 10)
+    expect(chainPopupPeakScale(4)).toBeCloseTo(1.22, 10)
+    expect(chainPopupPeakScale(6)).toBeCloseTo(1.32, 10)
+    expect(chainPopupPeakScale(7)).toBeCloseTo(1.32, 10)
+    expect(chainPopupPeakScale(100)).toBeCloseTo(1.32, 10)
   })
 
   it('CP-21: ピークスケールの伸びは頭打ちになる (非常な高段でも爆発しない)', () => {
@@ -257,6 +285,15 @@ describe('純粋性 (Issue #44: ポーズは蓄積時間だけの関数)', () =>
       expect(chainPopupPose(state, t).alpha).toBe(0)
     }
   })
+
+  it('CP-34: トリガーより前の時刻 (負の経過) では不可視を返す', () => {
+    const state = triggered(2, 1000)
+    for (const t of [0, 500, 999]) {
+      const pose = chainPopupPose(state, t)
+      expect(pose.visible).toBe(false)
+      expect(pose.alpha).toBe(0)
+    }
+  })
 })
 
 describe('盤面フィット (Issue #44: 盤面幅 − 16px へ収める)', () => {
@@ -281,6 +318,33 @@ describe('盤面フィット (Issue #44: 盤面幅 − 16px へ収める)', () =
     expect(chainPopupFitScale(500, 480)).toBeCloseTo(464 / 500, 10)
     expect(chainPopupFitScale(464, 480)).toBe(1)
     expect(chainPopupFitScale(120, 120)).toBeCloseTo(104 / 120, 10)
+  })
+
+  it('CP-44: 行レイアウト: 内容は行中心へ中央寄せされ、ラベルはグリフの右 + gap', () => {
+    // 2 桁グリフ ≈90.5px + gap 10px + JA ラベル ≈80px = 180.5px。
+    const layout = chainPopupRowLayout(90.5, 80, 240)
+    expect(layout.contentWidthPx).toBeCloseTo(180.5, 10)
+    expect(layout.fitScale).toBe(1)
+    expect(layout.glyphXPx).toBeCloseTo(-90.25, 10)
+    expect(layout.labelXPx).toBeCloseTo(-90.25 + 90.5 + 10, 10)
+  })
+
+  it('CP-45: 行レイアウト: 盤面幅を超える内容は fitScale で縮小し、左端は内容幅から導かれる', () => {
+    const layout = chainPopupRowLayout(300, 100, 240)
+    expect(layout.contentWidthPx).toBe(410)
+    expect(layout.fitScale).toBeCloseTo(224 / 410, 10)
+    expect(layout.glyphXPx).toBe(-205)
+    expect(layout.labelXPx).toBe(-205 + 300 + 10)
+    // 縮小後の実効幅はちょうど許容幅 224 に一致する。
+    expect(layout.contentWidthPx * layout.fitScale).toBeCloseTo(224, 10)
+  })
+
+  it('CP-46: 行レイアウト: 計測不能な幅は 0 として扱い、例外を投げない', () => {
+    const layout = chainPopupRowLayout(Number.NaN, -5, 240)
+    expect(layout.contentWidthPx).toBe(10) // gap のみ。
+    expect(layout.fitScale).toBe(1)
+    expect(layout.glyphXPx).toBe(-5)
+    expect(layout.labelXPx).toBe(5)
   })
 
   it('CP-43: 計測不能な幅 (0・負・非有限) は等倍に倒し、例外を投げない', () => {

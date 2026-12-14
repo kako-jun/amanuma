@@ -854,6 +854,9 @@ export class PlayerBoard extends Container {
     if (this.renderer === null || this.nextPanel === null) {
       this.initWithState(state)
       this.freezeForResult()
+      // 本経路と同じく旧局面のポップアップを持ち越さない (Issue #44)。
+      // initWithState が作り直すため通常は未表示だが、対称性のため明示する。
+      this.chainPopup?.clear()
       // 初期局面のキューが短い (0 / 1 個) 場合、initWithState 内の
       // setQueue では表示されないため、ここで記録通りに直す。
       this.nextPanel?.setQueueExact(state.nextBlocks)

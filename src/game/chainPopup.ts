@@ -12,7 +12,9 @@
  * - 出現区間 [0, {@link CHAIN_POPUP_APPEAR_MS}): スケールが
  *   {@link CHAIN_POPUP_START_SCALE} からピークへ膨らみ、1.0 へ
  *   落ち着く (easeOutBack 相当のオーバーシュート。直線補間は
- *   DESIGN.md §1 のモーション言語で禁止)。
+ *   DESIGN.md §1 のモーション言語で禁止)。alpha は区間頭の
+ *   {@link CHAIN_POPUP_FADE_IN_MS} で 0 → 1 へランプインする
+ *   (Issue #44 の「フェードイン」)。
  * - 保持区間 [{@link CHAIN_POPUP_APPEAR_MS}, {@link CHAIN_POPUP_HOLD_UNTIL_MS}):
  *   スケール 1.0 / alpha 1 で静止。
  * - フェード区間 [{@link CHAIN_POPUP_HOLD_UNTIL_MS}, {@link CHAIN_POPUP_TOTAL_MS}):
@@ -28,6 +30,19 @@ export const CHAIN_POPUP_MIN_LEVEL = 2
 
 /** 出現区間の長さ [ms] (膨らんで落ち着くまで)。 */
 export const CHAIN_POPUP_APPEAR_MS = 180
+
+/**
+ * 出現区間頭のフェードインの長さ [ms] (Issue #44 の「フェードイン」)。
+ *
+ * 導出: 出現区間 (180ms) の前半分。alpha は easeOutSine で
+ * 0 → 1 へ立ち上がり、ピーク到達 (出現の 55% = 99ms) の前に
+ * 完全不透明へ達し、落ち着き (180ms) より十分前に終わる。
+ * スプリングの膨らみと競合しない短さに置く。
+ */
+export const CHAIN_POPUP_FADE_IN_MS = 90
+
+/** 数字行とラベルの間隔 [px] (行レイアウト {@link chainPopupRowLayout} が使う)。 */
+export const CHAIN_POPUP_GAP_PX = 10
 
 /** トリガーからフェード開始までの長さ [ms] (出現 + 保持)。 */
 export const CHAIN_POPUP_HOLD_UNTIL_MS = 600
@@ -179,9 +194,12 @@ export function chainPopupPose(
     return { ...HIDDEN_POSE }
   }
   const elapsed = nowMs - state.triggeredAtMs
-  if (elapsed >= CHAIN_POPUP_TOTAL_MS) return { ...HIDDEN_POSE }
+  // トリガーより前の時刻 (負の経過) は非有限時刻と同じく隠す。
+  if (elapsed < 0 || elapsed >= CHAIN_POPUP_TOTAL_MS) {
+    return { ...HIDDEN_POSE }
+  }
   if (elapsed < CHAIN_POPUP_APPEAR_MS) {
-    const p = Math.max(0, elapsed) / CHAIN_POPUP_APPEAR_MS
+    const p = elapsed / CHAIN_POPUP_APPEAR_MS
     const peak = chainPopupPeakScale(state.chainLevel)
     const scale =
       p < CHAIN_POPUP_PEAK_AT_RATIO
@@ -197,7 +215,9 @@ export function chainPopupPose(
               (p - CHAIN_POPUP_PEAK_AT_RATIO) / (1 - CHAIN_POPUP_PEAK_AT_RATIO)
             )
           )
-    return { visible: true, alpha: 1, scale, risePx: 0 }
+    // フェードイン: 区間頭 FADE_IN_MS で alpha 0 → 1 (easeOutSine)。
+    const alpha = easeOutSine(Math.min(1, elapsed / CHAIN_POPUP_FADE_IN_MS))
+    return { visible: true, alpha, scale, risePx: 0 }
   }
   if (elapsed < CHAIN_POPUP_HOLD_UNTIL_MS) {
     return { visible: true, alpha: 1, scale: 1, risePx: 0 }
@@ -230,4 +250,43 @@ export function chainPopupFitScale(
   const available = boardWidthPx - 2 * CHAIN_POPUP_SIDE_MARGIN_PX
   if (available <= 0) return 1
   return Math.min(1, available / contentWidthPx)
+}
+
+/** ポップアップ行 (数字グリフ + ラベル) のレイアウト (純粋関数)。 */
+export interface ChainPopupRowLayout {
+  /** 行全体の自然幅 [px] (グリフ幅 + gap + ラベル幅)。 */
+  contentWidthPx: number
+  /** 盤面幅へのフィット縮小 ({@link chainPopupFitScale})。 */
+  fitScale: number
+  /** 数字行の左端 x [px] (行中心を原点とする)。 */
+  glyphXPx: number
+  /** ラベルの左端 x [px] (行中心を原点とする)。 */
+  labelXPx: number
+}
+
+/**
+ * 行レイアウトを計算する (純粋関数)。
+ *
+ * 行全体をその中心が原点に来るよう中央寄せする: 数字行は
+ * 内容幅の左端から、ラベルは数字行の右へ
+ * {@link CHAIN_POPUP_GAP_PX} を空けて置く。計測不能な幅
+ * (0 以下・非有限) は 0 として扱う (装飾レイヤーは計測失敗で
+ * 壊れない、という契約は {@link chainPopupFitScale} と同じ)。
+ */
+export function chainPopupRowLayout(
+  glyphWidthPx: number,
+  labelWidthPx: number,
+  boardWidthPx: number
+): ChainPopupRowLayout {
+  const glyph =
+    Number.isFinite(glyphWidthPx) && glyphWidthPx > 0 ? glyphWidthPx : 0
+  const label =
+    Number.isFinite(labelWidthPx) && labelWidthPx > 0 ? labelWidthPx : 0
+  const contentWidthPx = glyph + CHAIN_POPUP_GAP_PX + label
+  return {
+    contentWidthPx,
+    fitScale: chainPopupFitScale(contentWidthPx, boardWidthPx),
+    glyphXPx: -contentWidthPx / 2,
+    labelXPx: -contentWidthPx / 2 + glyph + CHAIN_POPUP_GAP_PX,
+  }
 }
