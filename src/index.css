@@ -83,6 +83,40 @@ body {
   display: none;
 }
 
+/* 作者サイトへのホームリンク (Issue #321)。フッター本体は
+   pointer-events: none のため、リンクだけ操作を受け付ける。
+   アイコン (16px) の見た目位置はフッター左端の 20px ライン
+   (.footer-meta の左 padding) に乗り、カウンタとの間隔は
+   フッターの flex gap (12px) に任せる。タップ領域 44×44 は
+   padding で広げ負マージンで打ち消すため、レイアウト上の
+   占有は 16px のままになり、細いバーの高さもアイコンの
+   見た目位置も変わらない。 */
+.footer-meta #site-home-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  margin: -14px;
+  color: inherit;
+  text-decoration: none;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.footer-meta #site-home-link svg {
+  display: block;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+}
+
+.footer-meta #site-home-link:hover {
+  color: #fff;
+}
+
+.footer-meta #site-home-link:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.9);
+  outline-offset: 2px;
+}
+
 .footer-meta #visit-counter {
   min-width: 0;
 }

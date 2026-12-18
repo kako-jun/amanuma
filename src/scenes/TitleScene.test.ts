@@ -646,6 +646,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     centerY: number
     hitArea: { x: number; y: number; width: number; height: number }
     displayWidth: number
+    displayHeight: number
   }
   interface TitleInternals {
     entries: EntryShape[]
@@ -731,9 +732,29 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     entry.displayWidth = 120
     entry.node.emit('pointerover', {} as FederatedPointerEvent)
     s.applyLayout(420, 740)
+    // テクスチャ null 環境では実表示高さが引けないため、portrait の
+    // menuImageHeight (84) を displayHeight として固定する (cap 非発動
+    // の実環境では placeMenuImageEntry がこの値を入れる)。
+    entry.displayHeight = 84
     s.update(16)
-    // 画像行の下線 y = centerY + menuImageHeight(84) × 0.34。
+    // 画像行の下線 y = centerY + displayHeight(84) × 0.34
+    // (= cap 非発動時は従来の menuImageHeight 基準と等価)。
     expect(underlineLineY(s)).toBeCloseTo(311 + 84 * 0.34, 5)
+  })
+
+  it('TC-85-T-18: fit cap で縮小した行の hover 下線 y は menuImageHeight ではなく実表示高さ (displayHeight) × 0.34 に追随する (Issue #319 レビュー追随)', () => {
+    const s = makeScene()
+    const { entries } = internals(s)
+    const entry = entries[3] // 「設定」: landscape 中心 267
+    // cap 発動時の表示寸法を固定する (en CHALLENGE 行・ビュー幅 360:
+    // 表示幅 344 / 表示高さ 195 × 344/852 ≈ 78.73)。
+    entry.displayWidth = 344
+    entry.displayHeight = 195 * (344 / 852)
+    entry.node.emit('pointerover', {} as FederatedPointerEvent)
+    s.update(16)
+    expect(underlineLineY(s)).toBeCloseTo(267 + entry.displayHeight * 0.34, 5)
+    // 従来式 (menuImageHeight 88 基準) とは一致しないことも固定する。
+    expect(underlineLineY(s)).not.toBeCloseTo(267 + 88 * 0.34, 5)
   })
 
   it('TC-85-T-16: テクスチャ null 環境で applyLayout(420, 740) が例外なく完了する', () => {
@@ -1669,7 +1690,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
       continue: 'CONTINUE',
       single: 'SINGLE',
       battle: 'BATTLE',
-      problem: 'PROBLEM',
+      problem: 'CHALLENGE',
       options: 'SETTINGS',
     })
   })
@@ -1681,7 +1702,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(en).entries.map(e => e.label)).toEqual([
       'SINGLE',
       'BATTLE',
-      'PROBLEM',
+      'CHALLENGE',
       'SETTINGS',
     ])
     expect(internals(en).continueEntry?.label).toBe('CONTINUE')
@@ -1730,7 +1751,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(fresh).entries.map(e => e.label)).toEqual([
       'SINGLE',
       'BATTLE',
-      'PROBLEM',
+      'CHALLENGE',
       'SETTINGS',
     ])
   })
@@ -1747,7 +1768,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).entries.map(e => e.label)).toEqual([
       'SINGLE',
       'BATTLE',
-      'PROBLEM',
+      'CHALLENGE',
       'SETTINGS',
     ])
     expect(internals(scene).continueEntry?.label).toBe('CONTINUE')
@@ -1879,7 +1900,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).entries.map(e => e.label)).toEqual([
       'SINGLE',
       'BATTLE',
-      'PROBLEM',
+      'CHALLENGE',
       'SETTINGS',
     ])
 
@@ -2066,6 +2087,18 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
 
     fire('C')
     expect(rec.continued).toBe(1)
+  })
+
+  it('QA319-03 (en): CHALLENGE 行のタップで問題段へ進み、開始も選択コールバックも発火しない (Issue #319: 表示ラベルは CHALLENGE に変わっても内部 action は "problem" のまま。キー経路の T112-15 と対になるタップ経路の固定)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const { scene, rec } = makeScene()
+    const entry = internals(scene).entries.find(e => e.label === 'CHALLENGE')
+    expect(entry).toBeDefined()
+    expect(entry!.action).toBe('problem')
+    tap(scene, 'CHALLENGE')
+    expect(scene.getStage()).toBe('problem')
+    expect(rec.selected).toEqual([])
+    expect(rec.started).toEqual([])
   })
 
   it('T112-16 (en): 選択段のラベルはローカライズされ、循環も表示中の言語で更新される (Issue #203)', () => {

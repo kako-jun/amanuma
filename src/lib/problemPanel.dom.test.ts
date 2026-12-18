@@ -24,7 +24,11 @@ import {
   type ProblemPanel,
   type ProblemPanelHandlers,
 } from './problemPanel'
-import { parseProblem, serializeProblem } from '../game/problem'
+import {
+  buildGameStateFromProblem,
+  parseProblem,
+  serializeProblem,
+} from '../game/problem'
 import type { ProblemDefinition } from '../types/Problem'
 
 describe('problemPanel 実 DOM (Issue #187)', () => {
@@ -117,7 +121,8 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
   it('P187-PNL-03: フォームの既定値は URL 開始の既定と同じ (make777 / scoreAttack / easy / お邪魔 off) で、人数は読み取り専用行に既定のシングルが表示され、目標スコア・手数上限の行は隠れている (Issue #223)', () => {
     panel.setMode('problem')
     const { seed, goalScore, goalMoves, garbage, selects } = formControls()
-    expect(seed.value).toBe('')
+    // シードの既定は '1' (Issue #320)。
+    expect(seed.value).toBe('1')
     const [goal, mode, difficulty] = selects
     expect(goal.value).toBe('make777')
     expect(mode.value).toBe('scoreAttack')
@@ -557,7 +562,7 @@ describe('problemPanel DOM (Issue #203)', () => {
     'リンクをコピー',
   ]
   const EN_TEXTS = [
-    'Enter problem JSON or a problem URL',
+    'Enter challenge JSON or a challenge URL',
     'Seed',
     'START',
     'COPY SEED',
@@ -1035,13 +1040,14 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
     expect(onStartProblem).not.toHaveBeenCalled()
   })
 
-  it('P267-PNL-09: 未接触の初期状態ではテキストはシード無し初期指定の正規化 JSON で、エラーは空、開始は無効', () => {
+  it('P267-PNL-09: 未接触の初期状態ではテキストはシード既定 1 (Issue #320) の初期指定の正規化 JSON で、エラーは空、開始は有効', () => {
     const { onStartProblem } = makePanel267()
     const initial: ProblemDefinition = {
       version: 1,
-      id: 'problem-',
+      id: 'problem-1',
       cols: 5,
       rows: 10,
+      seed: '1',
       goal: { type: 'make777' },
       mode: 'scoreAttack',
       battle: false,
@@ -1050,9 +1056,10 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
     }
     expect(textareaEl().value).toBe(serializeProblem(initial))
     expect(errorEl().textContent).toBe('')
-    expect(startButtonEl().disabled).toBe(true)
+    expect(startButtonEl().disabled).toBe(false)
     startButtonEl().click()
-    expect(onStartProblem).not.toHaveBeenCalled()
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    expect(onStartProblem).toHaveBeenCalledWith(initial)
   })
 
   it('P267-PNL-10: 不正テキストの状態からシードを編集するとテキストが有効な指定へ再生成され、エラーが消えて開始できる', () => {
@@ -1357,5 +1364,511 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
     expect(errorEl().textContent).toBe('')
     // 開始状態は再生成された指定の有効性に一致する (この指定は有効)。
     expect(startButtonEl().disabled).toBe(false)
+  })
+})
+
+/**
+ * タップスルーガードとシード既定値 (Issue #320)。
+ *
+ * CHALLENGE (問題段) を選んだ直後、人数選択のタップがパネル表示後に
+ * 互換マウスイベントとして入力欄へ配送され、自動フォーカスして
+ * キーボードが勝手に出る問題への対策を固定する。jsdom では mousedown の
+ * 既定フォーカスは再現できないため、観測点は activeElement ではなく
+ * 合成イベントの defaultPrevented (bubbles / cancelable 必須) に置く。
+ * あわせてシード既定 '1' (開いた直後から開始可能) と、既定が
+ * ユーザーの編集を上書きしないことを固定する。
+ */
+describe('problemPanel DOM タップスルーガードとシード既定 (Issue #320)', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    document.body.innerHTML = ''
+    setLanguage('ja')
+  })
+
+  afterEach(() => {
+    localStorage.clear()
+    document.body.innerHTML = ''
+  })
+
+  const INITIAL_SPEC: ProblemDefinition = {
+    version: 1,
+    id: 'problem-1',
+    cols: 5,
+    rows: 10,
+    seed: '1',
+    goal: { type: 'make777' },
+    mode: 'scoreAttack',
+    battle: false,
+    difficulty: 'easy',
+    garbage: false,
+  }
+
+  function createPanel320(players?: () => 'single' | 'battle') {
+    document.body.innerHTML = ''
+    const onStartProblem = vi.fn()
+    const handlers: ProblemPanelHandlers = {
+      onStartProblem,
+      getShareUrl: () => null,
+      getSeed: () => null,
+      ...(players ? { getProblemPlayers: players } : {}),
+    }
+    const panel = initProblemPanel(handlers)
+    return { panel, onStartProblem }
+  }
+
+  function rootEl(): HTMLElement {
+    const node = document.querySelector<HTMLElement>('.problem-panel')
+    if (!node) throw new Error('問題パネルが生成されていない')
+    return node
+  }
+
+  function sectionEl(index: 0 | 1): HTMLElement {
+    return rootEl().querySelectorAll<HTMLElement>('.problem-panel__section')[
+      index
+    ]
+  }
+
+  function seedInputEl(): HTMLInputElement {
+    return sectionEl(0).querySelectorAll<HTMLInputElement>(
+      '.problem-panel__input'
+    )[0]
+  }
+
+  function garbageInputEl(): HTMLInputElement {
+    return sectionEl(0).querySelectorAll<HTMLInputElement>(
+      '.problem-panel__input'
+    )[3]
+  }
+
+  function textareaEl(): HTMLTextAreaElement {
+    return rootEl().querySelector<HTMLTextAreaElement>(
+      '.problem-panel__textarea'
+    ) as HTMLTextAreaElement
+  }
+
+  function errorEl(): HTMLElement {
+    return rootEl().querySelector<HTMLElement>(
+      '.problem-panel__error'
+    ) as HTMLElement
+  }
+
+  function startButtonEl(): HTMLButtonElement {
+    const b = Array.from(rootEl().querySelectorAll('button')).find(x =>
+      ['はじめる', 'START'].includes(x.textContent ?? '')
+    )
+    if (!b) throw new Error('開始ボタンが見つからない')
+    return b as HTMLButtonElement
+  }
+
+  function selectsEl(): HTMLSelectElement[] {
+    return Array.from(
+      sectionEl(0).querySelectorAll<HTMLSelectElement>('.problem-panel__select')
+    )
+  }
+
+  /**
+   * 合成イベントは bubbles / cancelable が無いとガードを観測できない。
+   * click は MouseEvent で配送する: チェックボックスのトグルのような
+   * 活性化動作は MouseEvent の click でしか起きず、汎用の Event では
+   * 「呑まれなくても変わらない」空虚な観測になるため。
+   */
+  function fire(target: EventTarget, type: string): Event {
+    const event =
+      type === 'mousedown' || type === 'click'
+        ? new MouseEvent(type, { bubbles: true, cancelable: true })
+        : new Event(type, { bubbles: true, cancelable: true })
+    target.dispatchEvent(event)
+    return event
+  }
+
+  function typeSeed(value: string): void {
+    seedInputEl().value = value
+    seedInputEl().dispatchEvent(new Event('input'))
+  }
+
+  function typeText(text: string): void {
+    textareaEl().value = text
+    textareaEl().dispatchEvent(new Event('input'))
+  }
+
+  function parsedShown(): ProblemDefinition {
+    const result = parseProblem(textareaEl().value)
+    if (!result.ok) throw new Error(`表示テキストが不正: ${result.error}`)
+    return result.value
+  }
+
+  function shownJson(): Record<string, unknown> {
+    return JSON.parse(textareaEl().value) as Record<string, unknown>
+  }
+
+  // --- タップスルーガード ---
+
+  it('P320-PNL-01: 入場直後に pointerdown 無しでシード欄へ来た mousedown は preventDefault される (タップスルーの遮断)', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    const event = fire(seedInputEl(), 'mousedown')
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  it('P320-PNL-02: 入場直後に pointerdown 無しで JSON テキストエリアへ来た mousedown も preventDefault される', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    const event = fire(textareaEl(), 'mousedown')
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  it('P320-PNL-03: ガードは 1 回限りで、2 回目の素の mousedown は preventDefault されない', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(false)
+  })
+
+  it('P320-PNL-04: パネル内 pointerdown が先行した mousedown は preventDefault されない (本物のタップは通常通りフォーカスできる)', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    fire(seedInputEl(), 'pointerdown')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(false)
+  })
+
+  it('P320-PNL-05: パネル外の pointerdown だけでは解除されず、パネル内 mousedown は依然 preventDefault される', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    fire(document.body, 'pointerdown')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+  })
+
+  it('P320-PNL-06: パネル外の mousedown では消費されず、その後のパネル内 mousedown が preventDefault される (armed は保持される)', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    expect(fire(document.body, 'mousedown').defaultPrevented).toBe(false)
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+  })
+
+  it('P320-PNL-07: click だけでは妨げられず消費もしない (開始ボタンの click で従来通り開始し、ガードは残って次の mousedown が preventDefault される)', () => {
+    const { panel, onStartProblem } = createPanel320()
+    panel.setMode('problem')
+    startButtonEl().click()
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    expect(onStartProblem).toHaveBeenCalledWith(INITIAL_SPEC)
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+  })
+
+  it('P320-PNL-08: setMode(game) のみ / setMode(null) のみではガードは張られない', () => {
+    const gameOnly = createPanel320()
+    gameOnly.panel.setMode('game')
+    expect(fire(sectionEl(1), 'mousedown').defaultPrevented).toBe(false)
+
+    const nullOnly = createPanel320()
+    nullOnly.panel.setMode(null)
+    expect(fire(rootEl(), 'mousedown').defaultPrevented).toBe(false)
+  })
+
+  it('P320-PNL-09: problem 表示中の setMode(problem) 再設定では再 arm されない (消費済みのガードは復活しない)', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(false)
+  })
+
+  it('P320-PNL-10: problem → null → problem の再入場ではガードが再び張られる', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    panel.setMode(null)
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+  })
+
+  it('P320-PNL-11: problem → game → problem の再入場でもガードが再び張られる', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    panel.setMode('game')
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+  })
+
+  it('P320-PNL-12: pointerup / pointermove の先行では解除されない', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    fire(seedInputEl(), 'pointerup')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+
+    panel.setMode(null)
+    panel.setMode('problem')
+    fire(seedInputEl(), 'pointermove')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+  })
+
+  it('P320-PNL-13: 入力欄でない要素 (ラベル等) へのパネル内 pointerdown でも解除される', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    const label = rootEl().querySelector('.problem-panel__label')
+    if (!label) throw new Error('ラベルが見つからない')
+    fire(label, 'pointerdown')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(false)
+  })
+
+  it('P320-PNL-14: arm 未消費のまま problem から離れると解除され、game / null 側のパネル内 mousedown は preventDefault されない (disarm-on-exit)', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    panel.setMode('game')
+    // シード表示側・フォーム側どちらの mousedown も遮られない。
+    expect(fire(sectionEl(1), 'mousedown').defaultPrevented).toBe(false)
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(false)
+
+    panel.setMode('problem')
+    panel.setMode(null)
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(false)
+  })
+
+  // --- シード既定 '1' ---
+
+  it('P320-PNL-15: 生成直後 (setMode 前) からシード欄は 1、テキストは seed 1 / id problem-1 の正規化 JSON で、開始が有効', () => {
+    createPanel320()
+    expect(seedInputEl().value).toBe('1')
+    expect(textareaEl().value).toBe(serializeProblem(INITIAL_SPEC))
+    expect(startButtonEl().disabled).toBe(false)
+  })
+
+  it('P320-PNL-16: battle 入場でも初期 JSON に seed 1 が残り battle:true と両立する', () => {
+    const { panel } = createPanel320(() => 'battle')
+    panel.setMode('problem')
+    const spec = parsedShown()
+    expect(spec.seed).toBe('1')
+    expect(spec.id).toBe('problem-1')
+    expect(spec.battle).toBe(true)
+    expect(startButtonEl().disabled).toBe(false)
+  })
+
+  it('P320-PNL-17: 初期指定からセッションを 2 回構築すると盤面・配布・お邪魔が完全一致する (既定 spec = seed 1 の接続)', () => {
+    const { panel, onStartProblem } = createPanel320()
+    panel.setMode('problem')
+    startButtonEl().click()
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    const spec = onStartProblem.mock.calls[0][0] as ProblemDefinition
+    expect(spec.seed).toBe('1')
+
+    const first = buildGameStateFromProblem(spec)
+    const second = buildGameStateFromProblem(spec)
+    if (!first.ok || !second.ok) {
+      throw new Error('初期指定からセッションを構築できない')
+    }
+    expect(second.value.state.board).toEqual(first.value.state.board)
+    expect(second.value.state.nextBlocks).toEqual(first.value.state.nextBlocks)
+    const drawPieces = (source: typeof first.value.pieceSource): unknown[] =>
+      Array.from({ length: 10 }, () => source())
+    expect(drawPieces(second.value.pieceSource)).toEqual(
+      drawPieces(first.value.pieceSource)
+    )
+    const drawGarbage = (rng: typeof first.value.garbageRng): number[] =>
+      Array.from({ length: 10 }, () => rng())
+    expect(drawGarbage(second.value.garbageRng)).toEqual(
+      drawGarbage(first.value.garbageRng)
+    )
+  })
+
+  it('P320-PNL-18: シードを 42 に書き換えて退場 → 再入場しても 42 のままで、既定 1 へ戻らない', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    typeSeed('42')
+    panel.setMode(null)
+    panel.setMode('problem')
+    expect(seedInputEl().value).toBe('42')
+    const spec = parsedShown()
+    expect(spec.seed).toBe('42')
+    expect(spec.id).toBe('problem-42')
+  })
+
+  it('P320-PNL-19: シード無し spec を貼り付けて採用 → 退場 → 再入場してもシード欄は空のままで、既定 1 で上書きされない', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    const seedless: ProblemDefinition = {
+      version: 1,
+      id: 'board-only-1',
+      cols: 5,
+      rows: 10,
+      board: [
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '.....',
+        '..7..',
+        '11211',
+      ],
+      goal: { type: 'make777' },
+      mode: 'scoreAttack',
+      battle: false,
+      difficulty: 'easy',
+      garbage: false,
+    }
+    typeText(serializeProblem(seedless))
+    expect(seedInputEl().value).toBe('')
+    panel.setMode(null)
+    panel.setMode('problem')
+    expect(seedInputEl().value).toBe('')
+    expect('seed' in shownJson()).toBe(false)
+  })
+
+  it('P320-PNL-20: 初期状態からシード欄を空にすると JSON に seed キーが無く開始は無効化されエラーが出て、id は problem-1 のまま保持される', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    typeSeed('')
+    const json = shownJson()
+    expect('seed' in json).toBe(false)
+    expect(json.id).toBe('problem-1')
+    expect(startButtonEl().disabled).toBe(true)
+    expect(errorEl().textContent).toBe('problem needs a board or a seed')
+  })
+
+  it('P320-PNL-21: シード欄に空白のみ入れた場合は空と同一扱いになる (欄は空へ書き戻され、seed キー無し・開始無効・エラー表示)', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    typeSeed('   ')
+    expect(seedInputEl().value).toBe('')
+    expect('seed' in shownJson()).toBe(false)
+    expect(startButtonEl().disabled).toBe(true)
+    expect(errorEl().textContent).toBe('problem needs a board or a seed')
+  })
+
+  it('P320-PNL-22: シード 01 は 1 とは別シードとしてそのまま JSON と id (problem-01) に反映される', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    typeSeed('01')
+    const spec = parsedShown()
+    expect(spec.seed).toBe('01')
+    expect(spec.id).toBe('problem-01')
+    expect(seedInputEl().value).toBe('01')
+    expect(startButtonEl().disabled).toBe(false)
+  })
+
+  // --- 双方向同期 (#278 / #267) の回帰 ---
+
+  it('P320-PNL-23: 初期 1 から他のフィールドだけ変更しても、seed 1 と id problem-1 が JSON に残る', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    selectsEl()[2].value = 'hard'
+    selectsEl()[2].dispatchEvent(new Event('change'))
+    const spec = parsedShown()
+    expect(spec.difficulty).toBe('hard')
+    expect(spec.seed).toBe('1')
+    expect(spec.id).toBe('problem-1')
+  })
+
+  it('P320-PNL-24: 初期状態で言語を切り替えてもシード欄 1・JSON・開始有効が保持される', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    const before = textareaEl().value
+    setLanguage('en')
+    expect(seedInputEl().value).toBe('1')
+    expect(textareaEl().value).toBe(before)
+    expect(parsedShown().seed).toBe('1')
+    expect(startButtonEl().disabled).toBe(false)
+    setLanguage('ja')
+    expect(seedInputEl().value).toBe('1')
+    expect(textareaEl().value).toBe(before)
+    expect(startButtonEl().disabled).toBe(false)
+  })
+
+  // --- タップスルーガードの互換 click 拡張 (Issue #320 レビュー S1) ---
+  //
+  // mousedown の preventDefault は後続の click の配送を止めないため、
+  // ガードが mousedown を実際に遮断したときに限り、続く click を
+  // 1 回だけ root のキャプチャ相で呑む。stopPropagation の観測は、
+  // 対象要素自身の click ハンドラが呼ばれないことで見る。
+
+  it('P320-PNL-25: mousedown を遮断した直後の「はじめる」への click は呑まれて開始しない (互換 click の swallow)', () => {
+    const { panel, onStartProblem } = createPanel320()
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    const click = fire(startButtonEl(), 'click')
+    expect(click.defaultPrevented).toBe(true)
+    // ボタン自身の click ハンドラへ届いていない = stopPropagation 済み。
+    expect(onStartProblem).not.toHaveBeenCalled()
+  })
+
+  it('P320-PNL-26: click の swallow は 1 回限りで、呑まれた後の 2 回目の click は通常通り配送されて開始する', () => {
+    const { panel, onStartProblem } = createPanel320()
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    expect(fire(startButtonEl(), 'click').defaultPrevented).toBe(true)
+    expect(onStartProblem).not.toHaveBeenCalled()
+    const second = fire(startButtonEl(), 'click')
+    expect(second.defaultPrevented).toBe(false)
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    expect(onStartProblem).toHaveBeenCalledWith(INITIAL_SPEC)
+  })
+
+  it('P320-PNL-27: mousedown 遮断の後にパネル内 pointerdown が来ると click は呑まれず通常通り開始する (pointerdown でフラグ解除)', () => {
+    const { panel, onStartProblem } = createPanel320()
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    fire(seedInputEl(), 'pointerdown')
+    const click = fire(startButtonEl(), 'click')
+    expect(click.defaultPrevented).toBe(false)
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    expect(onStartProblem).toHaveBeenCalledWith(INITIAL_SPEC)
+  })
+
+  it('P320-PNL-28: mousedown 遮断の後にパネル内 keydown が来ると click は呑まれず、keydown はガード本体を解除しない (swallow フラグのみ解除)', () => {
+    const { panel, onStartProblem } = createPanel320()
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    fire(seedInputEl(), 'keydown')
+    const click = fire(startButtonEl(), 'click')
+    expect(click.defaultPrevented).toBe(false)
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    // ガード本体は最初の mousedown で消費済みのため、張り直した
+    // (再入場した) 状態で keydown 単独を与えて本体が解けないことを
+    // 見る: keydown の後でも pointerdown 無しの mousedown は依然
+    // preventDefault される。
+    panel.setMode(null)
+    panel.setMode('problem')
+    fire(seedInputEl(), 'keydown')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+  })
+
+  it('P320-PNL-29: mousedown 遮断の後に game へ退場すると、パネル内要素への click は呑まれない (退場でフラグ解除)', () => {
+    const { panel, onStartProblem } = createPanel320()
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    panel.setMode('game')
+    const click = fire(startButtonEl(), 'click')
+    expect(click.defaultPrevented).toBe(false)
+    // 呑まれていなければボタン自身のハンドラへ届いて開始する。
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+  })
+
+  it('P320-PNL-30: pointerdown 先行の通常の mousedown は遮断されず、続く click も呑まれない (消費が無ければフラグは立たない)', () => {
+    const { panel, onStartProblem } = createPanel320()
+    panel.setMode('problem')
+    fire(seedInputEl(), 'pointerdown')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(false)
+    const click = fire(startButtonEl(), 'click')
+    expect(click.defaultPrevented).toBe(false)
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    expect(onStartProblem).toHaveBeenCalledWith(INITIAL_SPEC)
+  })
+
+  it('P320-PNL-31: mousedown 遮断後の click の swallow はボタンに限らず、お邪魔チェックボックスへ配送された click もトグルしない', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    const garbage = garbageInputEl()
+    expect(garbage.checked).toBe(false)
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    const click = fire(garbage, 'click')
+    expect(click.defaultPrevented).toBe(true)
+    expect(garbage.checked).toBe(false)
+    // 対照: 呑むのは 1 回限りで、次の click は通常通りトグルする
+    // (合成 click がトグルを起こしうることの確認を兼ねる)。
+    const second = fire(garbage, 'click')
+    expect(second.defaultPrevented).toBe(false)
+    expect(garbage.checked).toBe(true)
   })
 })

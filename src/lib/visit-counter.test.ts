@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  SITE_HOME_LINK,
   VISIT_COUNTER_CONFIG,
   fetchVisitCountText,
   initFooterMeta,
   isFooterVisibleForScene,
   setFooterMetaVisible,
   shouldCountVisit,
+  siteHomeLinkLabel,
   visitCounterUrl,
 } from './visit-counter'
+import { setLanguage } from './language'
 import { jstBuildDate } from '../../build-date'
 
 const okText = (body: string, ok = true) =>
@@ -19,8 +22,14 @@ const okText = (body: string, ok = true) =>
   }) as unknown as typeof fetch
 
 beforeEach(() => {
+  // Issue #321 (テスト設計書 §3.0): 実 index.html と同じく、左クラスタの
+  // 先頭に作者サイトへのホームリンクのアンカーを置く。ここは振る舞い
+  // テスト用の実 DOM であり、本物のピンの複製ではない (実物のピンは
+  // 静的ガード T321-14〜18 が担う)。アンカーが常在することで、既存
+  // ケース全てが「アンカーが居てもカウンタ/バージョンは従来通り」の
+  // 常時回帰になる (T321-23)。
   document.body.innerHTML =
-    '<footer class="footer-meta"><span id="visit-counter" hidden></span><span id="build-version"></span></footer>'
+    '<footer class="footer-meta"><a id="site-home-link" href="https://llll-ll.com/" target="_blank" rel="noopener noreferrer" aria-label="作者のサイト" title="作者のサイト"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 3l9 8h-3v9a1 1 0 0 1-1 1h-4v-6h-2v6H7a1 1 0 0 1-1-1v-9H3l9-8z"/></svg></a><span id="visit-counter" hidden></span><span id="build-version"></span></footer>'
 })
 
 describe('shouldCountVisit', () => {
@@ -445,5 +454,284 @@ describe('フッター配置の静的ガード (T202, Issue #202)', () => {
     expect(version).not.toContain('flex-direction: row-reverse')
     expect(block).not.toContain('order:')
     expect(version).not.toContain('order:')
+  })
+})
+
+describe('SITE_HOME_LINK / siteHomeLinkLabel (Issue #321)', () => {
+  it('T321-01: SITE_HOME_LINK は href とラベルが仕様のリテラルと完全一致する', () => {
+    // 期待値は定数自身から組み立てない (自己参照ピンはミューテーションで死なない)。
+    expect(SITE_HOME_LINK.href).toBe('https://llll-ll.com/')
+    expect(SITE_HOME_LINK.labels).toEqual({
+      ja: '作者のサイト',
+      en: 'Creator’s website',
+    })
+  })
+
+  it("T321-02: siteHomeLinkLabel('ja') は ja ラベルを返す", () => {
+    expect(siteHomeLinkLabel('ja')).toBe('作者のサイト')
+  })
+
+  it("T321-03: siteHomeLinkLabel('en') は en ラベルを返す", () => {
+    expect(siteHomeLinkLabel('en')).toBe('Creator’s website')
+  })
+})
+
+describe('initFooterMeta のホームリンク (Issue #321)', () => {
+  // 言語が絡むケースの localStorage 掃除はこの describe 内に閉じる
+  // (トップレベルの既存ケースの前提を変えない)。
+  beforeEach(() => {
+    localStorage.clear()
+  })
+  afterEach(() => {
+    localStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  const homeLink = () => document.getElementById('site-home-link')
+
+  it('T321-04: 既定言語 ja で aria-label と title の両方が初期設定される', async () => {
+    // fixture のアンカーは ja ラベルを予め持つため、そのままでは init が
+    // 付けたのか既設か区別できない。init 前に両属性を除去し、init が
+    // 付け直すことを単独で証明する。
+    homeLink()?.removeAttribute('aria-label')
+    homeLink()?.removeAttribute('title')
+    await initFooterMeta({ hostname: 'localhost', buildDate: '2026-12-05' })
+    expect(homeLink()?.getAttribute('aria-label')).toBe('作者のサイト')
+    expect(homeLink()?.getAttribute('title')).toBe('作者のサイト')
+  })
+
+  it('T321-05: 保存済み en で初期設定される (getLanguage 経由)', async () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    await initFooterMeta({ hostname: 'localhost', buildDate: '2026-12-05' })
+    expect(homeLink()?.getAttribute('aria-label')).toBe('Creator’s website')
+    expect(homeLink()?.getAttribute('title')).toBe('Creator’s website')
+  })
+
+  it('T321-06: カウンタ取得失敗でもラベルは付く', async () => {
+    // en を保存し、fixture が予め持つ ja ラベルを除去してから init する:
+    // 取得失敗でもラベルが付くことと、その en ラベルを init が付けた
+    // ことを同時に固定する。
+    localStorage.setItem('amanuma:lang', 'en')
+    homeLink()?.removeAttribute('aria-label')
+    homeLink()?.removeAttribute('title')
+    await initFooterMeta({
+      hostname: 'amanuma.llll-ll.com',
+      fetchImpl: okText('x'),
+      buildDate: '2026-12-05',
+    })
+    expect(
+      (document.getElementById('visit-counter') as HTMLElement).hidden
+    ).toBe(true)
+    expect(homeLink()?.getAttribute('aria-label')).toBe('Creator’s website')
+    expect(homeLink()?.getAttribute('title')).toBe('Creator’s website')
+  })
+
+  it('T321-07: 言語変更へ追随する (en 化、同じノードのまま)', async () => {
+    await initFooterMeta({ hostname: 'localhost', buildDate: '2026-12-05' })
+    const before = homeLink()
+    setLanguage('en')
+    expect(homeLink()).toBe(before)
+    expect(before?.getAttribute('aria-label')).toBe('Creator’s website')
+    expect(before?.getAttribute('title')).toBe('Creator’s website')
+  })
+
+  it('T321-08: 言語変更へ追随する (ja へ往復)', async () => {
+    await initFooterMeta({ hostname: 'localhost', buildDate: '2026-12-05' })
+    setLanguage('en')
+    expect(homeLink()?.getAttribute('aria-label')).toBe('Creator’s website')
+    setLanguage('ja')
+    expect(homeLink()?.getAttribute('aria-label')).toBe('作者のサイト')
+    expect(homeLink()?.getAttribute('title')).toBe('作者のサイト')
+  })
+
+  it('T321-09: init の二重呼び出し後も追随し、例外なし', async () => {
+    await initFooterMeta({ hostname: 'localhost', buildDate: '2026-12-05' })
+    await expect(
+      initFooterMeta({ hostname: 'localhost', buildDate: '2026-12-05' })
+    ).resolves.not.toThrow()
+    setLanguage('en')
+    expect(homeLink()?.getAttribute('aria-label')).toBe('Creator’s website')
+    expect(homeLink()?.getAttribute('title')).toBe('Creator’s website')
+  })
+
+  it('T321-10: 要素が全く無い環境で no-op (init 後の言語変更でも例外なし)', async () => {
+    document.body.innerHTML = ''
+    await expect(
+      initFooterMeta({ hostname: 'localhost' })
+    ).resolves.not.toThrow()
+    expect(() => setLanguage('en')).not.toThrow()
+  })
+
+  it('T321-11: アンカーだけ無い環境で no-op、かつ他は従来通り', async () => {
+    document.body.innerHTML =
+      '<footer class="footer-meta"><span id="visit-counter" hidden></span><span id="build-version"></span></footer>'
+    await initFooterMeta({
+      hostname: 'amanuma.llll-ll.com',
+      fetchImpl: okText('42'),
+      buildDate: '2026-12-05',
+    })
+    const counter = document.getElementById('visit-counter') as HTMLElement
+    expect(counter.hidden).toBe(false)
+    expect(counter.textContent).toBe('42 views')
+    expect(document.getElementById('build-version')?.textContent).toBe(
+      'v2026-12-05'
+    )
+    expect(() => setLanguage('en')).not.toThrow()
+  })
+
+  it('T321-12: アンカーだけある環境でもラベル設定は動く', async () => {
+    document.body.innerHTML =
+      '<footer class="footer-meta"><a id="site-home-link" href="https://llll-ll.com/" target="_blank" rel="noopener noreferrer"></a></footer>'
+    await initFooterMeta({ hostname: 'localhost', buildDate: '2026-12-05' })
+    expect(homeLink()?.getAttribute('aria-label')).toBe('作者のサイト')
+    expect(homeLink()?.getAttribute('title')).toBe('作者のサイト')
+  })
+
+  it('T321-13: 既存要素への独立性 (フッター hidden / カウンタ / バージョン / アンカー自身)', async () => {
+    const footer = document.querySelector<HTMLElement>(
+      '.footer-meta'
+    ) as HTMLElement
+    footer.hidden = true
+    const hrefBefore = homeLink()?.getAttribute('href')
+    await initFooterMeta({
+      hostname: 'amanuma.llll-ll.com',
+      fetchImpl: okText('42'),
+      buildDate: '2026-12-05',
+    })
+    // (a) フッターの hidden は変わらない
+    expect(footer.hidden).toBe(true)
+    // (b) カウンタ / バージョンはアンカー無し時と同一
+    const counter = document.getElementById('visit-counter') as HTMLElement
+    expect(counter.hidden).toBe(false)
+    expect(counter.textContent).toBe('42 views')
+    expect(document.getElementById('build-version')?.textContent).toBe(
+      'v2026-12-05'
+    )
+    // (c) アンカー自身に hidden は付かない
+    expect(homeLink()?.hasAttribute('hidden')).toBe(false)
+    // (d) アンカーの href は init 前後で不変 (TS 側は href を書き換えない)
+    expect(homeLink()?.getAttribute('href')).toBe(hrefBefore)
+    expect(homeLink()?.getAttribute('href')).toBe('https://llll-ll.com/')
+  })
+
+  it('T321-24: 表示切替の往復後もアンカーの href / aria-label / title は不変', async () => {
+    await initFooterMeta({ hostname: 'localhost', buildDate: '2026-12-05' })
+    const footer = document.querySelector<HTMLElement>(
+      '.footer-meta'
+    ) as HTMLElement
+    setFooterMetaVisible(isFooterVisibleForScene('title'))
+    expect(footer.hidden).toBe(false)
+    setFooterMetaVisible(isFooterVisibleForScene('single'))
+    expect(footer.hidden).toBe(true)
+    expect(homeLink()?.getAttribute('href')).toBe('https://llll-ll.com/')
+    expect(homeLink()?.getAttribute('aria-label')).toBe('作者のサイト')
+    expect(homeLink()?.getAttribute('title')).toBe('作者のサイト')
+  })
+})
+
+describe('フッター配置の静的ガード (T321, Issue #321)', () => {
+  const footerSlice = () => {
+    const start = html.indexOf('class="footer-meta"')
+    expect(start, 'footer-meta not found').toBeGreaterThanOrEqual(0)
+    return html.slice(start, html.indexOf('</footer>', start))
+  }
+  const anchorOpenTag = () => {
+    const footer = footerSlice()
+    const aStart = footer.indexOf('<a')
+    expect(aStart, 'site-home-link anchor not found').toBeGreaterThanOrEqual(0)
+    return footer.slice(aStart, footer.indexOf('>', aStart) + 1)
+  }
+  const anchorSlice = () => {
+    const footer = footerSlice()
+    const aStart = footer.indexOf('<a')
+    return footer.slice(aStart, footer.indexOf('</a>', aStart) + '</a>'.length)
+  }
+
+  it('T321-14: アンカーはちょうど 1 つ、フッター内にある', () => {
+    expect(html.match(/id="site-home-link"/g)).toHaveLength(1)
+    expect(footerSlice()).toContain('id="site-home-link"')
+  })
+
+  it('T321-15: アンカー属性の完全ピン (href / target / rel)', () => {
+    const tag = anchorOpenTag()
+    expect(tag).toContain('id="site-home-link"')
+    expect(tag).toContain('href="https://llll-ll.com/"')
+    expect(tag).toContain('target="_blank"')
+    expect(tag).toContain('rel="noopener noreferrer"')
+  })
+
+  it('T321-16: フッター内での位置は左クラスタ先頭 (カウンタ→バージョンより前)', () => {
+    const footer = footerSlice()
+    expect(footer.indexOf('id="site-home-link"')).toBeGreaterThanOrEqual(0)
+    expect(footer.indexOf('id="site-home-link"')).toBeLessThan(
+      footer.indexOf('id="visit-counter"')
+    )
+    expect(footer.indexOf('id="visit-counter"')).toBeLessThan(
+      footer.indexOf('id="build-version"')
+    )
+    // アンカー開始タグが slice 内の最初の要素であること
+    // (フッター開始タグの直後〜アンカーまでの間に他のタグが無い)。
+    const start = html.indexOf('class="footer-meta"')
+    const openEnd = html.indexOf('>', start) + 1
+    const aStart = html.indexOf('<a', openEnd)
+    expect(html.slice(openEnd, aStart)).not.toContain('<')
+  })
+
+  it('T321-17: インライン SVG は 1 つ、16x16 / viewBox / currentColor / aria-hidden で、path の d は空でない', () => {
+    const anchor = anchorSlice()
+    expect(anchor.match(/<svg/g)).toHaveLength(1)
+    expect(anchor).toContain('width="16"')
+    expect(anchor).toContain('height="16"')
+    expect(anchor).toContain('viewBox="0 0 24 24"')
+    expect(anchor).toContain('fill="currentColor"')
+    expect(anchor).toContain('aria-hidden="true"')
+    expect(anchor).toContain('<path')
+    // path の d 属性そのものはピンしない (図形の同一性は目視の領分)。
+    // 空でないことだけを見る。
+    const d = anchor.match(/<path[^>]*\bd="([^"]*)"/)
+    expect(d, 'path d not found').not.toBeNull()
+    expect(d![1].length).toBeGreaterThan(0)
+  })
+
+  it('T321-18: HTML 側の初期ラベルは ja', () => {
+    const tag = anchorOpenTag()
+    expect(tag).toContain('aria-label="作者のサイト"')
+    expect(tag).toContain('title="作者のサイト"')
+  })
+
+  it('T321-19: pointer-events はフッター全体 none / アンカーだけ auto の対', () => {
+    expect(cssBlock('.footer-meta')).toContain('pointer-events: none')
+    expect(cssBlock('.footer-meta #site-home-link')).toContain(
+      'pointer-events: auto'
+    )
+  })
+
+  it('T321-20: 44x44 タップ領域は padding: 14px と margin: -14px の相殺で作る', () => {
+    // アイコン 16px + padding 14px x 2 = 44px。負マージンが各辺で
+    // padding と同値の負になり、レイアウト上の占有は 16px のまま。
+    const block = cssBlock('.footer-meta #site-home-link')
+    expect(block).toContain('padding: 14px')
+    expect(block).toContain('margin: -14px')
+  })
+
+  it('T321-21: アイコンの見た目 (色の継承 / drop-shadow / SVG のブロック表示)', () => {
+    const block = cssBlock('.footer-meta #site-home-link')
+    // (a) UA 既定のリンク色にしないための色継承宣言 (fill: currentColor の前提)
+    expect(block).toContain('color: inherit')
+    const svg = cssBlock('.footer-meta #site-home-link svg')
+    // (b) 影は drop-shadow の有無までを固定する (数値は目視の領分)
+    expect(svg).toContain('filter: drop-shadow(')
+    // (c) SVG がブロック表示になり基線の余りでフッターが高くならない
+    expect(svg).toContain('display: block')
+  })
+
+  it('T321-22: フッターのレイアウト不変 (アンカーは font-size を持たず、コンテナは従来通り)', () => {
+    expect(cssBlock('.footer-meta #site-home-link')).not.toContain('font-size:')
+    const block = cssBlock('.footer-meta')
+    expect(block).toContain('gap: 12px')
+    expect(block).toContain(
+      'padding: 0 20px calc(4px + env(safe-area-inset-bottom))'
+    )
+    expect(block).toContain('font-size: 12px')
   })
 })

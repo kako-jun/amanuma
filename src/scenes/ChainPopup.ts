@@ -2,13 +2,20 @@
  * 連鎖ポップアップ (Issue #44)。
  *
  * 連鎖が 2 段以上に伸びた瞬間に自盤面の中央へ出す一過性の
- * 「N連鎖」表示。DESIGN.md §3 の family (3) ニキシー提示:
+ * 「N CHAIN」表示。DESIGN.md §3 の family (3) ニキシー提示:
  * 数字はゲーム唯一の数字体系であるニキシー管グリフ
- * (`NixieGlyphRow`)、ラベルは文字グリフが存在しないため
- * ResultInfoDisplay の TIME / SCORE / MOVES と同じく共有
- * ゴシックスタック (`clickableStyle.ts` の factory) で添える。
- * ライブメーターの差分行 (+N が数秒でフェードする) が
- * 一過性の数字提示の先例であり、本表示もその系譜に置く。
+ * (`NixieGlyphRow`)、ラベル「CHAIN」も Issue #330 で数字と
+ * 同じ原画様式の文字グリフ (`nixie-letter-*.png`) が加わり、
+ * 揃っているときは文字行も `NixieGlyphRow` で描く (kako の
+ * 指示「Chainのときの英語フォントも数字フォントも、まったく
+ * 無関係なものよりはこのゲームに出ているほかのフォントに
+ * 馴染むものにして。同じフォントの変形とかね」)。描画は
+ * 3 段階: 数字+文字グリフ揃い → 全部ニキシー / 数字のみ →
+ * 従来の混成 (数字グリフ + 共有ゴシックラベル) / 数字なし →
+ * 従来の単一 Text フォールバック。公開 `renderMode` は従来
+ * 通りで、artwork は数字グリフがある状態を指す。ライブ
+ * メーターの差分行 (+N が数秒でフェードする) が一過性の
+ * 数字提示の先例であり、本表示もその系譜に置く。
  *
  * タイミング・ポーズ・盤面フィットの計算はすべて純粋モジュール
  * `src/game/chainPopup.ts` が正典で、本クラスは描画と配線だけを
@@ -26,6 +33,7 @@
  */
 import { Container, Text } from 'pixi.js'
 import {
+  CHAIN_POPUP_LABEL,
   chainPopupFitScale,
   chainPopupPose,
   chainPopupRowLayout,
@@ -34,12 +42,14 @@ import {
   type ChainPopupState,
 } from '../game/chainPopup'
 import { nixieFlickerAt } from '../game/scoreDisplay'
-import { t } from '../lib/i18n'
 import { NixieGlyphRow, type NixieTextureSet } from './NixieScoreDisplay'
 import { clickableTextStyle } from './clickableStyle'
 
 /** 数字行とラベルの間隔 [px] (正典は純粋モジュール側)。 */
 export { CHAIN_POPUP_GAP_PX } from '../game/chainPopup'
+
+/** ポップアップのラベル (英語固定、正典は純粋モジュール側)。 */
+export { CHAIN_POPUP_LABEL } from '../game/chainPopup'
 
 /**
  * 数字グリフの高さ [px]。
@@ -47,22 +57,52 @@ export { CHAIN_POPUP_GAP_PX } from '../game/chainPopup'
  * 導出: リザルト情報ブロックの見出し級読み出しが 48px
  * (RESULT_INFO_GLYPH_HEIGHT_PX) であり、本表示はそれより上の
  * 「瞬間の祝祭」として一段大きくする。盤面幅 240px に対して
- * 2 桁 + ラベルの自然幅は JA ≈180px (グリフ 2 桁 ≈90.5px +
- * gap 10px + 「連鎖」40px×2 ≈80px) / EN ≈210px (グリフ
- * ≈90.5px + gap 10px + "CHAIN" 40px 級 ≈110px) で、いずれも
- * フィット閾値 224px (盤面幅 − 左右マージン 16px) を下回り、
- * フィット縮小が通常連鎖では発動しない高さとして 64px を採る。
+ * 1 桁 + ラベルの自然幅は ≈213px (グリフ 1 桁 ≈42.7px +
+ * gap 10px + 文字グリフ行 160.7px、Issue #330。ラベルは
+ * 英語固定 (Issue #315) のため言語別の幅はない) で、フィット
+ * 閾値 224px (盤面幅 − 左右マージン 16px) を下回り、フィット
+ * 縮小が通常連鎖 (1 桁) では発動しない高さとして 64px を採る。
+ * 2 桁では自然幅 ≈261px でフィット縮小が発動する
+ * ({@link CHAIN_POPUP_LABEL_GLYPH_HEIGHT_PX} の導出を参照)。
  */
 export const CHAIN_POPUP_GLYPH_HEIGHT_PX = 64
 
 /**
- * ラベル (連鎖 / CHAIN) のフォントサイズ [px]。
+ * ラベル (CHAIN、英語固定) のフォントサイズ [px]。
+ *
+ * Issue #330 以降、このサイズを使うのは混成段階 (数字グリフは
+ * 揃ったが文字グリフが欠けた場合) のゴシックラベルだけである。
+ * 全部ニキシー段階の文字行の高さは
+ * {@link CHAIN_POPUP_LABEL_GLYPH_HEIGHT_PX} が正典。
  *
  * 導出: 数字グリフ 64px のインク高 (キャンバス比で約 0.7 倍 ≒
  * 45px) と字面が揃うよう、その近傍の 40px とする。グリフの
  * 視覚的な重心 (管の芯) に対してラベルが勝たない大きさ。
  */
 export const CHAIN_POPUP_LABEL_FONT_SIZE_PX = 40
+
+/**
+ * 文字グリフ行 (CHAIN) のグリフ高さ [px] (Issue #330)。
+ *
+ * 実測導出 (グリフ寸法は `src/game/scoreDisplay.ts` の
+ * `NIXIE_GLYPH_ASPECT` = 96/144 と `NIXIE_GLYPH_GAP_RATIO` =
+ * 0.08 から決まる純粋な幾何):
+ * - 文字行の自然幅は高さ h に対して 5 × (2h/3) + 4 × 0.08h =
+ *   3.6533h。h = 44 では 160.7px で、1 桁連鎖の行自然幅は
+ *   数字 42.67 + gap 10 + 160.7 = 213.4px となり、フィット
+ *   閾値 224px (盤面幅 240 − マージン 16) を超えない — 通常
+ *   連鎖 (1 桁) でフィット縮小は発動しない。h = 46 では
+ *   220.7px と閾値まで 3.3px しか残らない。
+ * - 文字グリフのフィラメントインク高は実測でキャンバスの
+ *   132–141/144 (約 0.92–0.98)。h = 44 では約 40–43px となり、
+ *   数字のインク (64px グリフで 98–102/144 ≒ 44–45px) に
+ *   従属しつつ、旧ゴシックラベル (40px) の存在感を下回らない。
+ *   h = 46 では約 42–45px と数字のインクに並んでしまう。
+ * - 2 桁連鎖では行自然幅が 数字 90.5 + gap 10 + 160.7 =
+ *   261.2px で閾値を超え、フィット縮小 ≈0.858 が発動する
+ *   (実測、DESIGN.md §3 に記録)。
+ */
+export const CHAIN_POPUP_LABEL_GLYPH_HEIGHT_PX = 44
 
 /**
  * フォールバック Text のフォントサイズ [px]。
@@ -81,19 +121,14 @@ export const CHAIN_POPUP_FALLBACK_FONT_SIZE_PX = CHAIN_POPUP_GLYPH_HEIGHT_PX
  */
 export const CHAIN_POPUP_CENTER_Y_RATIO = 0.4
 
-/**
- * ラベル先頭が CJK 文字かどうか (フォールバックの空白判定用)。
- * 漢字・ひらがな・カタカナで始まるラベルは数詞へ直接続ける。
- */
-const CJK_LEADING_CHAR =
-  /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
-
 export class ChainPopup extends Container {
   /** ニキシー表示かテキストフォールバックか (表示器と同じ契約)。 */
   readonly renderMode: 'artwork' | 'fallback'
   /** ポーズ (scale / alpha / rise) を適用する内容コンテナ。 */
   private readonly content = new Container()
   private readonly glyphRow: NixieGlyphRow | null
+  /** 文字グリフ行 (全部ニキシー段階のみ、Issue #330)。 */
+  private readonly labelRow: NixieGlyphRow | null
   private readonly labelText: Text | null
   private readonly fallbackText: Text | null
   private readonly boardWidthPx: number
@@ -115,9 +150,22 @@ export class ChainPopup extends Container {
     this.renderMode = NixieGlyphRow.artworkReady(textures, digits)
       ? 'artwork'
       : 'fallback'
-    if (this.renderMode === 'artwork') {
+    // 文字グリフも揃っていれば全部ニキシー段階 (Issue #330)。
+    // 数字だけなら従来の混成 (数字グリフ + ゴシックラベル)。
+    const lettersReady =
+      this.renderMode === 'artwork' &&
+      NixieGlyphRow.artworkReady(textures, CHAIN_POPUP_LABEL)
+    if (this.renderMode === 'artwork' && lettersReady) {
       this.glyphRow = new NixieGlyphRow(textures)
       this.content.addChild(this.glyphRow.container)
+      this.labelRow = new NixieGlyphRow(textures)
+      this.content.addChild(this.labelRow.container)
+      this.labelText = null
+      this.fallbackText = null
+    } else if (this.renderMode === 'artwork') {
+      this.glyphRow = new NixieGlyphRow(textures)
+      this.content.addChild(this.glyphRow.container)
+      this.labelRow = null
       this.labelText = new Text({
         text: '',
         // 非対話の提示だが、スタイルは clickableStyle の委任先に
@@ -135,6 +183,7 @@ export class ChainPopup extends Container {
       this.fallbackText = null
     } else {
       this.glyphRow = null
+      this.labelRow = null
       this.labelText = null
       this.fallbackText = new Text({
         text: '',
@@ -170,8 +219,29 @@ export class ChainPopup extends Container {
       return
     }
     this.shownLevel = this.popupState.chainLevel
-    const labelText = t('chainPopup')
-    if (this.glyphRow && this.labelText) {
+    // ラベルは英語固定 (Issue #315): 辞書は経由しない。
+    const labelText = CHAIN_POPUP_LABEL
+    if (this.glyphRow && this.labelRow) {
+      // 全部ニキシー段階 (Issue #330): ラベルも文字グリフ行で
+      // 描く。行レイアウトは混成段階と同じ純粋関数が正典で、
+      // ラベル幅には文字行の実幅を使う。垂直は数字行・文字行
+      // とも中心を原点に揃える。
+      this.glyphRow.setText(
+        String(this.shownLevel),
+        CHAIN_POPUP_GLYPH_HEIGHT_PX
+      )
+      this.labelRow.setText(labelText, CHAIN_POPUP_LABEL_GLYPH_HEIGHT_PX)
+      const layout = chainPopupRowLayout(
+        this.glyphRow.width,
+        this.labelRow.width,
+        this.boardWidthPx
+      )
+      this.fitScale = layout.fitScale
+      this.glyphRow.container.x = layout.glyphXPx
+      this.glyphRow.container.y = -CHAIN_POPUP_GLYPH_HEIGHT_PX / 2
+      this.labelRow.container.x = layout.labelXPx
+      this.labelRow.container.y = -CHAIN_POPUP_LABEL_GLYPH_HEIGHT_PX / 2
+    } else if (this.glyphRow && this.labelText) {
       this.glyphRow.setText(
         String(this.shownLevel),
         CHAIN_POPUP_GLYPH_HEIGHT_PX
@@ -198,14 +268,9 @@ export class ChainPopup extends Container {
       this.labelText.x = layout.labelXPx
       this.labelText.y = 0
     } else if (this.fallbackText) {
-      // 数詞とラベルの間の空白は、言語ではなく解決済みラベル
-      // 文字列そのものから決める: CJK で始まるラベル (「連鎖」)
-      // は数詞へ直接続け、それ以外 ("CHAIN") は語間に空白を置く
-      // (「3連鎖」 / "3 CHAIN")。ラベル文言が将来変わっても、
-      // 文字種に追従して判定がずれない。
-      this.fallbackText.text = CJK_LEADING_CHAR.test(labelText)
-        ? `${this.shownLevel}${labelText}`
-        : `${this.shownLevel} ${labelText}`
+      // ラベルは英語固定の "CHAIN" (Issue #315) なので、数詞と
+      // ラベルの間には常に語間の空白を 1 つ置く ("3 CHAIN")。
+      this.fallbackText.text = `${this.shownLevel} ${labelText}`
       let contentWidth = 0
       try {
         contentWidth = this.fallbackText.width
@@ -230,6 +295,7 @@ export class ChainPopup extends Container {
     this.nowMs += deltaMs
     // ニキシー管らしい微かな明滅 (他の全ニキシー表示と同じ)。
     this.glyphRow?.applyFlicker(this.nowMs)
+    this.labelRow?.applyFlicker(this.nowMs)
     if (this.fallbackText) {
       this.fallbackText.alpha = Math.min(1, nixieFlickerAt(this.nowMs, 0))
     }

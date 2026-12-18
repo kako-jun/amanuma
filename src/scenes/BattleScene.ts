@@ -66,6 +66,8 @@ import {
   VIEW_W,
   battleLayout,
   battleNixieLayout,
+  battleNixieScalesForStageScale,
+  type BattleNixieScales,
 } from './layout'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
 import { PauseOverlay } from './PauseOverlay'
@@ -173,6 +175,22 @@ export class BattleScene extends Container {
   private readonly p2Display: NixieScoreDisplay
   /** 対戦共有の経過時間表示 (Issue #109)。 */
   private readonly timeDisplay: NixieScoreDisplay
+  /**
+   * 現在適用中の対戦メーターのスケール一式 (Issue #314)。
+   * 既定は従来の固定スケールで、`applyMeterScales` がウィンドウ形状と
+   * ステージスケールに応じて引き直す。`initWithStates` はこの値で
+   * `battleNixieLayout` を引くため、初期化のたびに現在値が保たれる。
+   */
+  private meterScales: BattleNixieScales = {
+    score: BATTLE_NIXIE_SCALE,
+    time: BATTLE_NIXIE_TIME_SCALE,
+  }
+  /**
+   * 直近の `initWithStates` で使った盤面寸法 (Issue #314)。
+   * `applyMeterScales` が表示器を再配置するときに必要で、初期化前は
+   * null (その間はスケールの保存と描画倍率の適用だけを行う)。
+   */
+  private meterBoardSize: { width: number; height: number } | null = null
   private readonly p1Label: Text
   private readonly p2Label: Text
   private readonly callbacks: BattleSceneCallbacks
@@ -586,7 +604,10 @@ export class BattleScene extends Container {
     // でも 0 から始まる。タイムアタック (Issue #108) では各盤面の
     // `state.elapsedMs` が正典のため、reset の直後に両盤面の最大値へ
     // 同期し、復元したランは保存時点の経過時間から表示される。
-    const nixie = battleNixieLayout(boardW, boardH)
+    // Issue #314: 盤面寸法を控え、現在適用中のメータースケールで
+    // 配置する (applyMeterScales の再配置が同じ寸法・スケールを使う)。
+    this.meterBoardSize = { width: boardW, height: boardH }
+    const nixie = battleNixieLayout(boardW, boardH, this.meterScales)
     this.p1Display.x = nixie.p1Score.x - VIEW_W / 2
     this.p1Display.y = nixie.p1Score.y - VIEW_H / 2
     this.p2Display.x = nixie.p2Score.x - VIEW_W / 2
@@ -614,6 +635,42 @@ export class BattleScene extends Container {
     // status へ即座に同期する (どちらかが 'paused' で始まる局面
     // でも最初から表示される)。
     this.syncPauseOverlay()
+  }
+
+  /**
+   * 対戦メーターのスケールをウィンドウ形状へ適用する (Issue #314)。
+   *
+   * 対戦は縦長ウィンドウでも横長ビューのままのため、縦長スマートフォン
+   * ではステージスケールが下がり、固定スケールで構築した表示器の
+   * グリフが二重縮小でかすれる。純粋関数
+   * `battleNixieScalesForStageScale` が決めたスケールを保存し、各表示器へ
+   * 構築時スケールに対する描画倍率として適用し、盤面寸法が既知なら
+   * `battleNixieLayout` で配置も引き直す (ビュー左上原点 → 本シーンの
+   * 中心原点への変換は `initWithStates` と同じ)。
+   *
+   * `initWithStates` の前に呼んでも安全で (その間はスケールの保存と
+   * 描画倍率の適用だけを行い、再配置は初期化時に現在値で引かれる)、
+   * 繰り返し呼んでも同じ結果になる (冪等)。
+   */
+  applyMeterScales(stageScale: number, portraitWindow: boolean): void {
+    const next = battleNixieScalesForStageScale(stageScale, portraitWindow)
+    this.meterScales = next
+    this.p1Display.setRenderScale(next.score / BATTLE_NIXIE_SCALE)
+    this.p2Display.setRenderScale(next.score / BATTLE_NIXIE_SCALE)
+    this.timeDisplay.setRenderScale(next.time / BATTLE_NIXIE_TIME_SCALE)
+    if (this.meterBoardSize !== null) {
+      const nixie = battleNixieLayout(
+        this.meterBoardSize.width,
+        this.meterBoardSize.height,
+        next
+      )
+      this.p1Display.x = nixie.p1Score.x - VIEW_W / 2
+      this.p1Display.y = nixie.p1Score.y - VIEW_H / 2
+      this.p2Display.x = nixie.p2Score.x - VIEW_W / 2
+      this.p2Display.y = nixie.p2Score.y - VIEW_H / 2
+      this.timeDisplay.x = nixie.time.x - VIEW_W / 2
+      this.timeDisplay.y = nixie.time.y - VIEW_H / 2
+    }
   }
 
   /**

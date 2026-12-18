@@ -103,6 +103,7 @@ import {
   containerCenterPx,
   fallingBlockTapRect,
   layoutModeForScene,
+  layoutModeForWindow,
   singleLayout,
   battleLayout,
   viewSizeForMode,
@@ -821,6 +822,15 @@ async function bootstrap(): Promise<void> {
       }
     }
     placeSingleBoard()
+    // 対戦メーターの縦長補正 (Issue #314): 対戦ビューは常時 800×650 の
+    // 横長なので、そのステージスケールはアクティブシーンのビュー寸法
+    // ではなく min(winW / VIEW_W, winH / VIEW_H) で決まる。縦長
+    // ウィンドウかどうかもウィンドウ寸法そのもので判定する
+    // (layoutMode はシングル等の portrait 判定と混ざるため使わない)。
+    battleScene.applyMeterScales(
+      Math.min(window.innerWidth / VIEW_W, window.innerHeight / VIEW_H),
+      layoutModeForWindow(window.innerWidth, window.innerHeight) === 'portrait'
+    )
     // タイトル / 設定はシーンごとに独立にレイアウトが決まる (Issue #85):
     // アクティブでない間も自シーンのゲーティングで決まるビュー寸法で
     // 配置し直しておくことで、遷移した瞬間に正しい構図で表示される。
@@ -1585,7 +1595,13 @@ async function bootstrap(): Promise<void> {
   function showReplay(record: KifuRecord): void {
     void simulateKifu(record)
       .then(sim => {
-        replayScene.setReplay(sim.initialStates, sim.snapshots)
+        // Issue #318: リプレイ画面からもこの対局の棋譜をダウンロード
+        // できるよう、結果画面の棋譜行と同じハンドラを渡す。
+        replayScene.setReplay(
+          sim.initialStates,
+          sim.snapshots,
+          kifuActionsFor(record).onKifuYaml
+        )
         setActiveScene('replay')
         void sceneManager.navigateTo('replay')
       })

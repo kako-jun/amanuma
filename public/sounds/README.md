@@ -35,9 +35,22 @@ WebAudio 合成 (`playSplash`) にフォールバックするのは `block-splas
 出所・プロンプト・加工・ライセンスの注意 (モデルは CC-BY-NC 4.0) と
 ロスレスのマスター (FLAC) は `sounds-src/README.md` と `sounds-src/` を参照。
 オフライン時: `public/sw.js` は network-first のランタイムキャッシュなので、
-`block-splash` については、オンラインで一度鳴らしたバリアントだけ
-オフラインでも鳴り、未再生のバリアントは `block-splash` の合成音に
-フォールバックする (既存の BGM・SFX と同じ挙動)。
+`block-splash` については、Issue #313 以降は `unlock()` 時のプリロード
+(fetch) で全バリアントがキャッシュに入るため、オンラインで一度 unlock
+した後は全バリアントがオフラインでも鳴る。プリロードできていない
+バリアントは `block-splash` の合成音にフォールバックする
+(既存の BGM・SFX と同じ挙動)。
+
+再生経路 (Issue #313): `unlock()` でプリロード (事前デコード) されるのは
+`block-splash` の全バリアントのみ。他のファイル SFX はプリロードされず、
+初回再生時にロードを開始する (その回の再生は HTMLAudio 経路で、次回から
+WebAudio 経路に乗る)。`SampleBank` (`src/audio/sampleBank.ts`) が
+fetch + `decodeAudioData` で事前デコードし、再生は WebAudio の
+`AudioBufferSourceNode` で即時発音する (HTMLAudio の取得・デコード待ちに
+よる発音ラグの解消)。バッファ未準備の回の再生と、WebAudio
+デコードが使えない環境では従来通り `new Audio(src)` の HTMLAudio 経路で
+鳴らす。ピッチ揺らぎはどちらの経路でも `playbackRate` = ピッチ係数
+(ピッチと速度が連動)。BGM は対象外で従来通り HTMLAudio。
 
 ## 期待されるファイル名
 

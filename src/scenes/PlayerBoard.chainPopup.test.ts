@@ -18,6 +18,15 @@ import type { Ticker } from 'pixi.js'
 import { PlayerBoard } from './PlayerBoard'
 import { ChainPopup } from './ChainPopup'
 import { createInitialGameState, type GameState } from '../types/GameState'
+import { setLanguage } from '../lib/language'
+
+interface PopupInternals {
+  fallbackText: { text: string } | null
+}
+
+function popupTextOf(p: ChainPopup): string | null {
+  return (p as unknown as PopupInternals).fallbackText?.text ?? null
+}
 
 function ticker(deltaMS: number): Ticker {
   return { deltaMS } as unknown as Ticker
@@ -68,6 +77,7 @@ describe('PlayerBoard の連鎖ポップアップ配線 (Issue #44)', () => {
   afterEach(() => {
     if (pb && !pb.destroyed) pb.destroy()
     pb = null
+    setLanguage('ja')
     vi.restoreAllMocks()
   })
 
@@ -213,5 +223,35 @@ describe('PlayerBoard の連鎖ポップアップ配線 (Issue #44)', () => {
 
     expect(popupOf(pb)).toBeNull()
     expect(popupChildOf(pb)).toBeUndefined()
+  })
+})
+
+describe('PlayerBoard 経由のラベル (Issue #315)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    setLanguage('ja')
+    vi.restoreAllMocks()
+  })
+
+  it('QA315-25: 盤面経由の実 2 連鎖でも ja で fallback テキストは "2 CHAIN" (本番配線は常に fallback 経路)', async () => {
+    setLanguage('ja')
+    const state = twoChainState()
+    pb = new PlayerBoard({}, null, { rng: () => 0, chainStepDelayMs: 0 })
+    pb.initWithState(state)
+    const popup = popupOf(pb)
+    expect(popup).not.toBeNull()
+    // PlayerBoard は textures を渡さないため本番は常に fallback。
+    expect(popup!.renderMode).toBe('fallback')
+
+    pb.update(ticker(16)) // 着地。
+    for (let i = 0; i < 40; i++) pb.update(ticker(16))
+    await wait(20)
+
+    expect(state.chainCount).toBe(2)
+    expect(popup!.visible).toBe(true)
+    expect(popupTextOf(popup!)).toBe('2 CHAIN')
   })
 })

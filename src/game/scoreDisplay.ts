@@ -713,8 +713,12 @@ export const NIXIE_AUX_ROW_GAP_PX = 5
 export const NIXIE_AUX_LABEL_FONT_SIZE_PX = 10
 /** 連鎖ラベルの表示文言 (英語固定、Issue #42。DESIGN.md §3 の識別ラベル例外)。 */
 export const NIXIE_CHAIN_LABEL = 'CHAIN'
-/** 残ターゲットラベルの表示文言 (英語固定、Issue #42。同上)。 */
-export const NIXIE_TARGETS_LABEL = 'TARGET'
+/**
+ * 残ターゲットラベルの表示文言 (英語固定、Issue #42。同上。
+ * Issue #328 で `TARGET` から `QUOTA` へ変更 — 的ではなくノルマ
+ * という kako の指摘による)。
+ */
+export const NIXIE_TARGETS_LABEL = 'QUOTA'
 /**
  * 連鎖ラベルのスロット幅 [px] (scale = 1 のとき、Issue #42)。
  *
@@ -727,16 +731,24 @@ export const NIXIE_TARGETS_LABEL = 'TARGET'
  */
 export const NIXIE_CHAIN_LABEL_SLOT_WIDTH_PX = 38
 /**
- * 残ターゲットラベルのスロット幅 [px] (scale = 1 のとき、Issue #42)。
+ * 残ターゲットラベルのスロット幅 [px] (scale = 1 のとき、Issue #42、
+ * Issue #328 でラベル変更に合わせて付け直し)。
  *
- * 導出は連鎖側と同じ: `TARGET` は約 43px と見積り、約 1 割の余裕を
- * 見た値。残ターゲット側は数字が右アンカーで、ラベルは数字の左端
+ * 導出は連鎖側と同じ: 共有ゴシック 10px・字間 1px で、英大文字の
+ * 平均字幅 ≈0.64em (6.4px) を基準に `QUOTA` (5 文字) を見積もる。
+ * 基準だけなら 5 × 6.4 = 32.0px だが、`Q` と `O` は広い字で
+ * それぞれ ≈0.78em と見て平均より約 1.4px ずつ上乗せし (+2.8px)、
+ * 字間 1px × 4 か所 = 4px を加えると実幅は約 38.8px ≈ 39px になる
+ * (連鎖側 `CHAIN` が細い `I` を含んで約 35px なのに対し、こちらは
+ * 広い字 2 つを含み細い字が無い分だけ大きい)。スロットはそれに
+ * 約 1 割の余裕を見た値 (39 × 1.1 ≈ 42.9 → 43)。
+ * 残ターゲット側は数字が右アンカーで、ラベルは数字の左端
  * から {@link NIXIE_AUX_LABEL_GAP_PX} だけ離して右寄せで置かれる
  * ため、本スロットは配置ではなく「右クラスタの占有幅」として
  * 補助行が内容幅に収まることの検証 (レイアウト計算のコメントと
  * テスト) に使う予算である。
  */
-export const NIXIE_TARGETS_LABEL_SLOT_WIDTH_PX = 46
+export const NIXIE_TARGETS_LABEL_SLOT_WIDTH_PX = 43
 /** 識別ラベルと数字の間隔 [px] (scale = 1 のとき、Issue #42)。 */
 export const NIXIE_AUX_LABEL_GAP_PX = 5
 
@@ -994,11 +1006,11 @@ export function nixieUnitLayout(
   // 補助行 (Issue #42): 連鎖 (左) と残ターゲット (右) の副次読み出しを
   // 小表示行の下に 1 行足す。幅は変えない: 補助行の内容は左右の
   // クラスタ (ラベル + 2 桁) で、scale 1 の full では
-  // 左 = 38 + 5 + 約 25.4 = 約 68.4px、右 = 46 + 5 + 約 25.4 =
-  // 約 76.4px、合計約 144.8px が内容幅 (約 226px) の内側に収まり、
-  // 中央の間隔は約 81px 空く。対戦コンパクト (score、scale 0.62) でも
-  // 同じ比率で収まる (内容幅約 109px に対し合計約 89.8px、間隔
-  // 約 19.29px)。高さは補助行の分だけ伸びる (scale 1 で 71 → 94px):
+  // 左 = 38 + 5 + 約 25.4 = 約 68.4px、右 = 43 + 5 + 約 25.4 =
+  // 約 73.4px、合計約 141.9px が内容幅 (約 226px) の内側に収まり、
+  // 中央の間隔は約 84px 空く。対戦コンパクト (score、scale 0.62) でも
+  // 同じ比率で収まる (内容幅約 109px に対し合計約 88.0px、間隔
+  // 約 21.2px)。高さは補助行の分だけ伸びる (scale 1 で 71 → 94px):
   // シングルの帯 (landscape ≈95.8px) には scale 1 のまま収まり
   // (下端と盤面上端の間隔は約 1.8px)、対戦では表示下端 (約 66.3px) と
   // P1/P2 ラベル上端 (約 75.8px) の間隔が約 9.5px 残る。右アンカーの

@@ -19,7 +19,8 @@
 - メニュー `title-menu-{ja,en}-{continue,single,battle,problem,options}.png`:
   太いゴシック体の白文字 + 柔らかいシアン白のグロー、背景は透明。
   言語ごとに 1 セット (日本語 5 点 / 英語 5 点)。`problem` は
-  Issue #187 の問題開始行 (日本語「問題」/ 英語 "PROBLEM")。
+  Issue #187 の問題開始行 (日本語「問題」/ 英語 "CHALLENGE"、#319 で
+  PROBLEM から変更)。
 - 選択段「はじめる」`menu-setup-{ja,en}-start.png` (Issue #228):
   選択段の静的行もメイン段とそっくりにするため、同じ MENU スタイルで
   生成する (日本語「はじめる」/ 英語 "START")。
@@ -110,7 +111,7 @@ MENU_ITEMS: list[tuple[str, str, str]] = [
     ("continue", "つづきから", "CONTINUE"),
     ("single", "シングル", "SINGLE"),
     ("battle", "バトル", "BATTLE"),
-    ("problem", "問題", "PROBLEM"),
+    ("problem", "問題", "CHALLENGE"),
     ("options", "設定", "SETTINGS"),
 ]
 

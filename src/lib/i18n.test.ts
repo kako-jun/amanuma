@@ -19,6 +19,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { STRINGS, t, type StringKey } from './i18n'
+import { TITLE_MENU_LABELS } from '../scenes/TitleScene'
 import { getLanguage, setLanguage } from './language'
 import * as scoreDisplay from '../game/scoreDisplay'
 
@@ -38,8 +39,8 @@ describe('i18n 辞書 (Issue #203)', () => {
     localStorage.clear()
   })
 
-  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 37 (#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / battleMovesDetail / replayInitialStep / replayStep) を両言語から削除、#267 で panel* キーを単一エディタ構成の 5 件へ差し替え、#44 で chainPopup を追加)', () => {
-    expect(Object.keys(STRINGS.ja)).toHaveLength(37)
+  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 36 (#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / battleMovesDetail / replayInitialStep / replayStep) を両言語から削除、#267 で panel* キーを単一エディタ構成の 5 件へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し両言語から削除)', () => {
+    expect(Object.keys(STRINGS.ja)).toHaveLength(36)
     expect(Object.keys(STRINGS.en).sort()).toEqual(
       Object.keys(STRINGS.ja).sort()
     )
@@ -64,12 +65,12 @@ describe('i18n 辞書 (Issue #203)', () => {
       const jaNames = placeholderNames(STRINGS.ja[key])
       const enNames = placeholderNames(STRINGS.en[key])
       expect(enNames, key).toEqual(jaNames)
-      // テンプレートを持つのは上の 4 キーだけで、残り 33 キーは無い。
+      // テンプレートを持つのは上の 4 キーだけで、残り 32 キーは無い。
       expect(jaNames, key).toEqual(expected[key] ?? [])
     }
   })
 
-  it('I18N-04: STRINGS.ja は現在の ja 文言 37 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除、#256 の区切り統一込み、#267 で panel* キーを単一エディタ構成へ差し替え、#44 で chainPopup を追加)', () => {
+  it('I18N-04: STRINGS.ja は現在の ja 文言 36 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除、#256 の区切り統一込み、#267 で panel* キーを単一エディタ構成へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し削除)', () => {
     expect(STRINGS.ja).toEqual({
       modeTimeAttack: 'タイムアタック',
       modeScoreAttack: 'スコアアタック',
@@ -102,7 +103,6 @@ describe('i18n 辞書 (Issue #203)', () => {
       replayNext: '次へ',
       replayPause: '一時停止',
       replayResume: '再生',
-      chainPopup: '連鎖',
       panelStartButton: 'はじめる',
       panelSeedPlaceholder: 'シード',
       panelJsonPlaceholder: '問題JSON または 問題URL を入力',
@@ -258,6 +258,21 @@ describe('i18n 辞書 (Issue #203)', () => {
     }
   })
 
+  it('QA315-03: chainPopup キーは ja / en どちらの辞書にも存在しない (連鎖ポップアップのラベルは英語固定で辞書に載せない、Issue #315)', () => {
+    expect(STRINGS.ja).not.toHaveProperty('chainPopup')
+    expect(STRINGS.en).not.toHaveProperty('chainPopup')
+  })
+
+  it('QA315-04: どちらの辞書のどの値も「連鎖」と完全一致せず、en のどの値も単独の「CHAIN」と完全一致しない (旧ラベル文言の残存なし、Issue #315)', () => {
+    for (const value of Object.values(STRINGS.ja)) {
+      expect(value).not.toBe('連鎖')
+    }
+    for (const value of Object.values(STRINGS.en)) {
+      expect(value).not.toBe('連鎖')
+      expect(value).not.toBe('CHAIN')
+    }
+  })
+
   it('I18N-12: 保存値が不正値 (fr) のときは ja に倒れる', () => {
     localStorage.setItem('amanuma:lang', 'fr')
     expect(t('optionsTitle')).toBe('設定')
@@ -292,5 +307,33 @@ describe('i18n 辞書 (Issue #203)', () => {
       key => /[a-z]/.test(stripPlaceholders(STRINGS.en[key]))
     )
     expect(keysWithLowercase.sort()).toEqual([...proseExceptions].sort())
+  })
+
+  it('QA319-04: en の表示値としての "PROBLEM" は、タイトルメニューラベル (TITLE_MENU_LABELS.en) と辞書 (STRINGS.en) の全値のどこにも完全一致で残っていない (Issue #319: 表示は CHALLENGE へ統一。内部識別子 kind "problem" やファイル名は対象外のため、repo 全体 grep ではなく表示値の列挙走査で固定する。I18N-14 と同じ流儀)', () => {
+    for (const value of Object.values(TITLE_MENU_LABELS.en)) {
+      expect(value).not.toBe('PROBLEM')
+    }
+    for (const value of Object.values(STRINGS.en)) {
+      expect(value).not.toBe('PROBLEM')
+    }
+    // 置き換え先そのものもここで固定する (ゼロ件だけでは空振りを検出できない)。
+    expect(TITLE_MENU_LABELS.en.problem).toBe('CHALLENGE')
+    expect(STRINGS.en.panelJsonPlaceholder).toBe(
+      'Enter challenge JSON or a challenge URL'
+    )
+    // ja の表示は完全不変 (DT-1: ja×表示は切り分け対象外で従来通り)。
+    expect(TITLE_MENU_LABELS.ja.problem).toBe('問題')
+    expect(STRINGS.ja.panelJsonPlaceholder).toBe(
+      '問題JSON または 問題URL を入力'
+    )
+  })
+
+  it('QA319-05: en の表示文 (タイトルメニューラベル全値・辞書全値) には "problem" が大小無視の部分一致でも残っていない (Issue #319: プレースホルダ文中の "problem JSON / problem URL" のような文内残存を拾うため部分一致で固定する。走査対象は表示値だけなので、内部識別子は自然に対象外)', () => {
+    for (const [kind, value] of Object.entries(TITLE_MENU_LABELS.en)) {
+      expect(value, `TITLE_MENU_LABELS.en.${kind}`).not.toMatch(/problem/i)
+    }
+    for (const [key, value] of Object.entries(STRINGS.en)) {
+      expect(value, `STRINGS.en.${key}`).not.toMatch(/problem/i)
+    }
   })
 })
