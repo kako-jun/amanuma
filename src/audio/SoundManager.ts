@@ -24,8 +24,10 @@
  *   バッファ未準備ならロードを開始しつつ、今回の再生は従来の
  *   HTMLAudio クローン方式 (`new Audio(src)`) で行う。`unlock()` で
  *   `block-splash` の全バリアントのプリロードを開始する。
- *   `fetch` / `decodeAudioData` が無い環境ではバンクは黙って無効化され、
- *   常に従来経路になる。BGM は対象外 (従来通り HTMLAudio)。
+ *   `fetch` / `decodeAudioData` / `createBufferSource` のいずれかが
+ *   無い環境ではバンクのロードは黙って無効化され、加えて
+ *   `createGain` が無い環境ではバンクの再生が常に失敗扱いになるため、
+ *   いずれの場合も再生は従来経路になる。BGM は対象外 (従来通り HTMLAudio)。
  * - 例外 2: `block-land` (硬いガラスのカラカラ) と `block-clear` (ヒビの
  *   パリッ) は ogg 実音が無いため、
  *   WebAudio 合成 (`sfxSynth.ts`) で鳴らす (Issue #106 / #131)。合成には
@@ -245,15 +247,15 @@ export class SoundManager {
    * - 本数が 1 以下または未登録のキー: 従来通り `{key}.ogg` の単一
    *   ファイルを再生し、`playbackRate` / `preservesPitch` には触らない。
    *
-   * 再生はまず SampleBank の WebAudio 経路を試す (Issue #313):
-   * バッファ準備済みなら即時発音して終わり、未準備ならロードを開始
-   * して今回の再生は HTMLAudio 経路で行う。
+   * 再生はまず SampleBank の WebAudio 経路を試す (Issue #313、
+   * `playSplashSample` と同じ順序): バッファ準備済みなら即時発音して
+   * 終わり、未準備ならロードを開始して今回の再生は HTMLAudio 経路で
+   * 行う。WebAudio 経路は `Audio` に依存しないため、`Audio` が無い
+   * 環境でもバッファ準備済みなら鳴る (未準備なら何もしない)。
    *
    * いずれも 404 や再生失敗は黙って無視する (フォールバックしない)。
-   * `Audio` が無い環境では何もしない。
    */
   private playFileSfx(key: SfxKey): void {
-    if (typeof Audio === 'undefined') return
     const count = this.variantCounts[key] ?? 0
     let src: string
     let pitchFactor: number | null = null
@@ -268,6 +270,7 @@ export class SoundManager {
     // playbackRate = ピッチ係数で、HTMLAudio の preservesPitch = false
     // + playbackRate と等価 (ピッチなしのキーは等倍 1)。
     if (this.sampleBank.play(src, this.sfxVolume, pitchFactor ?? 1)) return
+    if (typeof Audio === 'undefined') return
     let audio: HTMLAudioElement
     try {
       audio = new Audio(src)

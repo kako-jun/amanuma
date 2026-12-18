@@ -2448,4 +2448,58 @@ describe('SoundManager WebAudio バッファ再生 (Issue #313)', () => {
     resolveDeferredFetches()
     await flushAsync()
   })
+
+  it('SM-15: destroy でバッファが破棄されたことは、新しい ctx を作らせても block-splash が Audio 経路に戻ることで分かる (sampleBank.clear の配線固定)', async () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.unlock()
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    sm.playSfx('block-splash')
+    expect(created).toHaveLength(0)
+    expect(instances[0].sources).toHaveLength(1)
+    sm.destroy()
+    // 合成キーで新しい ctx を生成させる。ctx が null のままでは
+    // clear の有無によらず Audio 経路に戻ってしまう (SM-09 の弱点) ため、
+    // 新 ctx 経由でもバッファが使われないことをここで固定する。
+    sm.playSfx('block-land')
+    expect(instances).toHaveLength(2)
+    const newCtx = instances[1]
+    // land 合成のクリック用に BufferSource が 1 本だけ作られている。
+    expect(newCtx.sources).toHaveLength(1)
+    sm.playSfx('block-splash')
+    // バッファが clear で破棄されていれば WebAudio では鳴らず、
+    // ロードを再開しつつ今回の再生は Audio 経路になる。
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toBe('/sounds/block-splash-1.ogg')
+    expect(newCtx.sources).toHaveLength(1)
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(4)
+    expect(fetchedUrls()).toContain('/sounds/block-splash-1.ogg')
+  })
+
+  it('SM-16: Audio 不在でも、バッファ準備済みの一般キーは WebAudio で鳴る (playFileSfx の経路順序)', async () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.unlock()
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    sm.playSfx('ui-select')
+    expect(created).toHaveLength(1)
+    await flushAsync()
+    // 1 回目の再生で ui-select.ogg のロードが開始され完了している。
+    expect(fetchedUrls()).toContain('/sounds/ui-select.ogg')
+    const saved = globalThis.Audio
+    // @ts-expect-error Audio 不在環境を再現
+    delete globalThis.Audio
+    try {
+      expect(() => sm.playSfx('ui-select')).not.toThrow()
+    } finally {
+      globalThis.Audio = saved
+    }
+    // Audio 要素は増えず、WebAudio の BufferSource で鳴っている。
+    expect(created).toHaveLength(1)
+    const ctx = instances[0]
+    expect(ctx.sources).toHaveLength(1)
+    expect(ctx.sources[0].playbackRate.value).toBe(1)
+    expect(ctx.sources[0].start.mock.calls[0][0]).toBe(CTX_TIME)
+  })
 })
