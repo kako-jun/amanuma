@@ -17,6 +17,17 @@
  *   (着水のぽちゃん, 3 本) のみで、`block-splash` は加えて
  *   読み込み・再生に失敗したら WebAudio 合成 (`playSplash`) に
  *   フォールバックする。
+ * - ファイル SFX の再生経路 (Issue #313): `SampleBank`
+ *   (`src/audio/sampleBank.ts`) にデコード済みバッファがあれば
+ *   WebAudio (`AudioBufferSourceNode`) で `ctx.currentTime` に即時
+ *   スケジュールして鳴らす (HTMLAudio の取得・デコード待ちラグを消す)。
+ *   バッファ未準備ならロードを開始しつつ、今回の再生は従来の
+ *   HTMLAudio クローン方式 (`new Audio(src)`) で行う。`unlock()` で
+ *   `block-splash` の全バリアントのプリロードを開始する。
+ *   `fetch` / `decodeAudioData` / `createBufferSource` のいずれかが
+ *   無い環境ではバンクのロードは黙って無効化され、加えて
+ *   `createGain` が無い環境ではバンクの再生が常に失敗扱いになるため、
+ *   いずれの場合も再生は従来経路になる。BGM は対象外 (従来通り HTMLAudio)。
  * - 例外 2: `block-land` (硬いガラスのカラカラ) と `block-clear` (ヒビの
  *   パリッ) は ogg 実音が無いため、
  *   WebAudio 合成 (`sfxSynth.ts`) で鳴らす (Issue #106 / #131)。合成には
@@ -24,8 +35,10 @@
  *   フォールバックする。合成パラメータは注入可能な乱数で毎回変わる:
  *   複数バリアントからのランダム選択 + 微妙なピッチ変化 (Issue #131) に
  *   バリアント内の連続ジッタが重なり、置くたびに同じ音にならない。
- * - 各 SFX 再生はクローン (`new Audio(src)`) を毎回作って同時再生に耐える。
- *   再生終了後の片付けはブラウザ側の GC に任せる。
+ * - ファイル SFX は同時再生に耐える: WebAudio 経路は再生ごとに
+ *   `AudioBufferSourceNode` を作り、HTMLAudio 経路はクローン
+ *   (`new Audio(src)`) を毎回作る。再生終了後の片付けはどちらも
+ *   ブラウザ側の GC に任せる。
  * - BGM は 1 個の `HTMLAudioElement` を使い回し、`fadeMs` を指定された場合は
  *   `volume` 補間でクロスフェードする。
  * - ミュート状態は `localStorage` (key: `amanuma:muted`) に永続化する。
@@ -37,7 +50,9 @@
  * 巻き込まれないので、シーン遷移時に勝手に停止されない。
  */
 
+import { SampleBank } from './sampleBank'
 import {
+  clampVariationCount,
   glassCrackParams,
   glassLandParams,
   playGlassCrack,
@@ -133,11 +148,18 @@ export class SoundManager {
   private readonly variantCounts: Partial<Record<SfxKey, number>>
   /**
    * Safari/iOS のオートプレイ解除と合成 SFX (block-land / block-clear、
-   * および block-splash のフォールバック) の再生に使う。ファイル再生の SFX/BGM は HTMLAudio で
-   * 鳴るが、合成キーにはこの context が必須で、作れない環境では
-   * ファイル再生にフォールバックする。
+   * および block-splash のフォールバック) の再生に使う。加えてファイル
+   * SFX の WebAudio バッファ再生 (Issue #313) のデコード・再生にも使う。
+   * 合成キーにはこの context が必須で、作れない環境ではファイル再生に
+   * フォールバックする。
    */
   private ctx: AudioContext | null = null
+  /**
+   * ファイル SFX のデコード済みバッファキャッシュ (Issue #313)。
+   * context は生成せず `this.ctx` を覗くだけで借りる (生成・resume は
+   * `ensureContext` / `unlock` の責務)。
+   */
+  private readonly sampleBank: SampleBank
   private currentBgm: HTMLAudioElement | null = null
   private currentBgmKey: BgmKey | null = null
   /** 進行中のフェードを止めるためのインターバル ID。 */
@@ -152,6 +174,7 @@ export class SoundManager {
     this.basePath = opts.basePath ?? '/sounds/'
     this.random = opts.random ?? Math.random
     this.variantCounts = buildVariantCounts(opts.variantCounts)
+    this.sampleBank = new SampleBank({ getContext: () => this.ctx })
   }
 
   /**
@@ -162,10 +185,11 @@ export class SoundManager {
    *   context を作っている場合でも、ここで resume / BGM 再試行が
    *   スキップされないようにするため。
    *
-   * ファイル再生の SFX/BGM 自体は HTMLAudioElement 経由なので
-   * AudioContext は厳密には必要ない。ただし「ユーザー操作直後」という
-   * フラグを作っておくと、続く HTMLAudio.play() も許可される
-   * (主にモバイル Safari 対策)。
+   * ファイル再生の SFX/BGM 自体は HTMLAudioElement 経由でも鳴るが、
+   * 「ユーザー操作直後」というフラグを作っておくと、続く HTMLAudio.play()
+   * も許可される (主にモバイル Safari 対策)。加えてここで AudioContext が
+   * 用意できるため、着水音の全バリアントのプリロード (事前デコード) を
+   * 開始し、着水の瞬間に遅延ゼロで鳴らせるようにする (Issue #313)。
    */
   unlock(): void {
     this.ensureContext()
@@ -179,6 +203,14 @@ export class SoundManager {
         })
       }
     }
+    // 着水音の全バリアントを事前デコードする (Issue #313)。
+    // fire-and-forget で、失敗は SampleBank 側で黙殺される。
+    const splashCount = clampVariationCount(
+      this.variantCounts['block-splash'] ?? SPLASH_SAMPLE_COUNT
+    )
+    for (let i = 1; i <= splashCount; i++) {
+      this.sampleBank.load(`${this.basePath}block-splash-${i}.ogg`)
+    }
   }
 
   // ----------------------------------------------------------------------
@@ -189,7 +221,9 @@ export class SoundManager {
    * 単発の効果音を再生する。
    * - ミュート時は何もしない。
    * - ファイル未配置 (404) や再生失敗は黙って無視する。
-   * - 毎回 `new Audio()` するので複数同時再生も可。
+   * - ファイル SFX はバッファ準備済みなら WebAudio で即時発音し、
+   *   未準備なら毎回 `new Audio()` する従来経路で鳴らす (Issue #313)。
+   *   どちらも複数同時再生も可。
    */
   playSfx(key: SfxKey): void {
     if (this.muted) return
@@ -213,11 +247,16 @@ export class SoundManager {
    * - 本数が 1 以下または未登録のキー: 従来通り `{key}.ogg` の単一
    *   ファイルを再生し、`playbackRate` / `preservesPitch` には触らない。
    *
+   * 再生はまず SampleBank の WebAudio 経路を試す (Issue #313、
+   * `playSplashSample` と同じ順序): バッファ準備済みなら即時発音して
+   * 終わり、未準備ならロードを開始して今回の再生は HTMLAudio 経路で
+   * 行う。WebAudio 経路は `Audio` に依存しないため、`Audio` が無い
+   * 環境でもバッファ準備済みなら鳴る (未準備ならロードを開始するが、
+   * 今回の再生自体は行われない)。
+   *
    * いずれも 404 や再生失敗は黙って無視する (フォールバックしない)。
-   * `Audio` が無い環境では何もしない。
    */
   private playFileSfx(key: SfxKey): void {
-    if (typeof Audio === 'undefined') return
     const count = this.variantCounts[key] ?? 0
     let src: string
     let pitchFactor: number | null = null
@@ -228,6 +267,11 @@ export class SoundManager {
     } else {
       src = `${this.basePath}${key}.ogg`
     }
+    // バッファ準備済みなら WebAudio で遅延ゼロ発音 (Issue #313)。
+    // playbackRate = ピッチ係数で、HTMLAudio の preservesPitch = false
+    // + playbackRate と等価 (ピッチなしのキーは等倍 1)。
+    if (this.sampleBank.play(src, this.sfxVolume, pitchFactor ?? 1)) return
+    if (typeof Audio === 'undefined') return
     let audio: HTMLAudioElement
     try {
       audio = new Audio(src)
@@ -260,11 +304,16 @@ export class SoundManager {
 
   /**
    * 着水音 (Issue #165)。`block-splash-{1..N}.ogg` から 1 本を注入乱数で選び、
-   * `playbackRate` (+ `preservesPitch = false`) で ±`PITCH_JITTER` のピッチ
-   * 揺らぎを付けて再生する。既存の SFX と同じクローン方式 (`new Audio`) の
-   * まま、WebAudio のデコード・バッファ管理を持ち込まない。
+   * ±`PITCH_JITTER` のピッチ揺らぎを付けて再生する。
    *
-   * 次のいずれでも合成音 (`playSplash`) にフォールバックし、例外は投げない:
+   * 再生経路 (Issue #313): SampleBank にデコード済みバッファがあれば
+   * WebAudio で着水の瞬間に即時発音する (`unlock()` で全バリアントを
+   * プリロード済み)。バッファ未準備ならロードを開始しつつ、今回の再生は
+   * HTMLAudio 経路 (`new Audio` + `playbackRate` +
+   * `preservesPitch = false`) で行う。
+   *
+   * HTMLAudio 経路では、次のいずれでも合成音 (`playSplash`) に
+   * フォールバックし、例外は投げない:
    * Audio 不在 / コンストラクタ例外 / `error` イベント (404・デコード失敗) /
    * `play()` の reject (autoplay 拒否など)。フォールバックは 1 再生につき
    * 最大 1 回 (error と reject の両方が来ても二重に鳴らさない)。
@@ -276,6 +325,15 @@ export class SoundManager {
    * 既定テーブル側の値が残ることも同じ帰結になる)。
    */
   private playSplashSample(): void {
+    const { variantIndex, pitchFactor } = pickVariation(
+      this.random,
+      this.variantCounts['block-splash'] ?? SPLASH_SAMPLE_COUNT
+    )
+    const src = `${this.basePath}block-splash-${variantIndex + 1}.ogg`
+    // バッファ準備済みなら WebAudio で遅延ゼロ発音 (Issue #313)。
+    // 未準備なら SampleBank.play がロードを開始し、今回の再生は
+    // 下の HTMLAudio 経路 (失敗時 synth フォールバック含む) に委ねる。
+    if (this.sampleBank.play(src, this.sfxVolume, pitchFactor)) return
     let fellBack = false
     const fallback = (): void => {
       if (fellBack) return
@@ -286,13 +344,9 @@ export class SoundManager {
       fallback()
       return
     }
-    const { variantIndex, pitchFactor } = pickVariation(
-      this.random,
-      this.variantCounts['block-splash'] ?? SPLASH_SAMPLE_COUNT
-    )
     let audio: HTMLAudioElement
     try {
-      audio = new Audio(`${this.basePath}block-splash-${variantIndex + 1}.ogg`)
+      audio = new Audio(src)
     } catch {
       fallback()
       return
@@ -602,6 +656,7 @@ export class SoundManager {
    * - 進行中の cross-fade interval を停止
    * - 現在の BGM を pause し、`src` を空にして参照を解除
    * - mute listener を全クリア
+   * - SampleBank のバッファキャッシュを破棄 (Issue #313)
    * - AudioContext を close する (失敗は無視)
    *
    * 本 SPA では `bootstrap` の `sound` インスタンスを使い回すため、main.ts 側で
@@ -621,6 +676,7 @@ export class SoundManager {
       this.currentBgmKey = null
     }
     this.muteListeners.clear()
+    this.sampleBank.clear()
     if (this.ctx !== null) {
       try {
         void this.ctx.close()

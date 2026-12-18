@@ -14,6 +14,10 @@
   - P1 の Next パネル横の空きは 52px → 84px になり、英語ラベル「ON DECK」(61.9px 幅) を置いた場合でも P2 盤面まで 22.1px のクリアランスが残る寸法になった (なお #73 の最終決定でラベル自体は撤去された)
 ## Unreleased
 
+- **着水音の再生ラグを解消した (#313)**
+  - kako の実プレイ報告 (2026-12-18): 水音 (`block-splash`) がブロックの着水から少し遅れて聞こえる。トリガ側は着水ラッチで視覚スプラッシュと同一フレーム・同一条件で発火しており遅れは無く、主因は再生経路だった: 従来は再生のたびに `new Audio(src)` → `play()` の HTMLAudio 方式で、ファイル取得とデコードが完了するまで発音しなかった
+  - 修正は新規サブシステム `src/audio/sampleBank.ts` (`SampleBank`): URL をキーに `fetch` → `AudioContext.decodeAudioData` で事前デコードした `AudioBuffer` をキャッシュし、再生は `AudioBufferSourceNode` + `GainNode` を `ctx.currentTime` に即時スケジュール (`start(ctx.currentTime)`) するため、バッファ準備済みの再生はスケジュール遅延ゼロで着水の瞬間に鳴る。ピッチ揺らぎは `playbackRate` = ピッチ係数 (ピッチと速度が連動し、従来の `preservesPitch = false` + `playbackRate` と等価)
+  - `SoundManager` は `unlock()` で `block-splash` の全バリアント (実効本数、既定 3 本) のプリロードを開始する。`playSplashSample` / `playFileSfx` (一般ファイル SFX) はバッファ準備済みなら WebAudio 経路、未準備ならロードを開始しつつ今回の再生は従来の HTMLAudio 経路 (着水音の失敗時 synth フォールバック含む現行セマンティクスは不変)。WebAudio 経路は `ctx.state === 'running'` のときだけ使い、ロード失敗 (404 等) はバンクに失敗時刻付きで記録して再試行を抑止するが、抑止は恒久ではなく `FAILED_RETRY_INTERVAL_MS` (30 秒) 経過後は 1 回だけ再試行を許可し、再失敗したらまた間隔を空ける (恒常 404 でも fetch は最大で間隔に 1 回まで) (無音化は従来通り HTMLAudio 側の error 黙殺)。`fetch` / `decodeAudioData` / `createBufferSource` のいずれかが無い環境ではバンクのロードは黙って無効化され、加えて `createGain` が無い環境ではバンクの再生が常に失敗扱いになるため、いずれの場合も再生は従来経路になる。BGM (HTMLAudio のループ / クロスフェード) と合成音 (`block-land` / `block-clear`) は不変。`destroy()` でバンクのキャッシュも破棄する
 - **連鎖ポップアップのラベルを日本語でも CHAIN に統一した (#315)**
   - kako の指示 (2026-12-18)「演出系は英語つづりだけでいい」を受け、連鎖ポップアップ (#44) のラベル「連鎖」を日本語モードでも "CHAIN" に統一した (見出し英語統一 #262 と同じ考え方の演出系への拡張)。ラベルは英語固定の定数 `CHAIN_POPUP_LABEL` (`src/game/chainPopup.ts`) とし、補助行の CHAIN / TARGET・BEST・BEST UPDATED! の先例に倣い i18n 辞書には載せない — 辞書キー `chainPopup` は ja / en 両方から削除し、キー数は 37 → 36 になった。通常表示 (ニキシー数字 + ラベル) とフォールバック表示 (単一テキスト) の両方で同じ CHAIN を使い、フォールバックは常に「N CHAIN」(空白区切り) になる
   - 演出系ラベルの全画面棚卸し (全文字列リテラルと辞書値の分類) の結果、残る日本語の演出ラベルは連鎖ポップアップのみだった。他は既に英語化済み (見出しアートは #262 で英語のみ、識別ラベル類は英語固定) か、対象外の例外・区分 (見出しフォールバック値、操作要素、family (4) のフォーム内容、もどる等の back-navigation クラス、言語行) で現状維持。棚卸し表は DESIGN.md §3 に残した
