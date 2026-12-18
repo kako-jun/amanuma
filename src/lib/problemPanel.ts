@@ -23,7 +23,8 @@
  *   シードの既定値は '1' で (Issue #320)、エディタは開いた直後から
  *   シード 1 の問題を開始できる。また開いた操作のタップが入力欄へ
  *   着地するタップスルーで自動フォーカスしないよう、入場時に
- *   1 回限りの mousedown ガードを張る (Issue #320)。
+ *   1 回限りの mousedown ガードを張り、その mousedown を遮断した
+ *   ときに限り続く互換 click も 1 回だけ呑む (Issue #320)。
  *   解釈できないテキストは保持したままエラーをテキストエリア下に
  *   その場表示し、開始を無効化する。シードだけ入れて他を既定のまま
  *   にするのも、このエディタによる問題開始である (シード開始という
@@ -586,19 +587,53 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   // preventDefault する (mousedown の既定動作がフォーカスなので、
   // これでキーボードは出ない)。ユーザーが欄をタップする場合は
   // 必ず pointerdown がパネル内に先行するため、その時点でガードは
-  // 解け、通常通りフォーカスする。クリック自体は妨げない。
+  // 解け、通常通りフォーカスする。
+  // ガードは互換 click まで拡張する (Issue #320 レビュー S1):
+  // mousedown の preventDefault は後続の click の配送を止めない
+  // (UI Events 仕様通り) ことが実ブラウザ再検証で分かり、タップ位置が
+  // フォーム表示後に現れる「はじめる」ボタンに重なると、意図しない
+  // 問題開始が起きた (バトル経路の人数行中心タップで 2/2 回再現、
+  // シングル経路でも行の下部帯域のタップで再現)。そこで、ガードが
+  // mousedown を実際に遮断したときに限り、そのタップに続く click を
+  // 1 回だけ root のキャプチャ相で呑む (preventDefault +
+  // stopPropagation でボタンの click ハンドラ等へ届かせない)。
+  // フラグは遮断の瞬間にだけ立つため、正規の操作は影響を受けない:
+  // ユーザーの実タップ/クリックはパネル内 pointerdown が先行して
+  // ガード自体が解けるためその click は呑まれず、mousedown を経ない
+  // click (キーボードの Enter/Space でのボタン起動、支援技術の合成
+  // click) も遮断が起きていなければ呑まれない。呑む click のフラグは
+  // (a) click を 1 回呑んだら、(b) パネル内 pointerdown で (ガードの
+  // 解除と同時に)、(c) 'problem' から他モードへの退場で (退場時の
+  // 解除と同時に)、(d) パネル内 keydown で (キーボード操作への移行で
+  // 残留フラグを消す) 解除される。
   // ガードの有効範囲はフォーム表示中に閉じる: フォームを離れたら
   // ('problem' から他モードへ遷移したら) 解除され、残留したガードが
   // ゲーム表示側の mousedown を遮ることは無い。
   let tapThroughGuardArmed = false
+  let tapThroughClickSwallowArmed = false
   root.addEventListener('pointerdown', () => {
     tapThroughGuardArmed = false
+    tapThroughClickSwallowArmed = false
+  })
+  root.addEventListener('keydown', () => {
+    tapThroughClickSwallowArmed = false
   })
   root.addEventListener('mousedown', event => {
     if (!tapThroughGuardArmed) return
     tapThroughGuardArmed = false
+    tapThroughClickSwallowArmed = true
     event.preventDefault()
   })
+  root.addEventListener(
+    'click',
+    event => {
+      if (!tapThroughClickSwallowArmed) return
+      tapThroughClickSwallowArmed = false
+      event.preventDefault()
+      event.stopPropagation()
+    },
+    true
+  )
 
   /**
    * フォームへの入場 (Issue #267): 別モードから 'problem' へ移る
@@ -639,8 +674,13 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
       if (entering) enterProblemForm()
       // 退場時にガードを解除し、有効範囲をフォーム表示中に閉じる
       // (Issue #320)。消費されずに残ったガードが 'game' 表示中の
-      // パネル内 mousedown を遮らないようにするため。
-      if (leaving) tapThroughGuardArmed = false
+      // パネル内 mousedown を遮らないようにするため。click を呑む
+      // フラグも同時に解除し、残留フラグが退場後の click を
+      // 呑まないようにする。
+      if (leaving) {
+        tapThroughGuardArmed = false
+        tapThroughClickSwallowArmed = false
+      }
       apply()
     },
     setViewOrientation: next => {
