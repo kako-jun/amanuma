@@ -18,7 +18,16 @@
  * 操作はタッチ (スマートフォン) を標準とする: 右下の縦スタックに
  * 「前へ / 一時停止・再生 / 次へ」のタップ可能な枠なし
  * テキスト行を上からこの順で並べる (Issue #226: タイトルメインメニュー
- * と同じ見た目・配置の流儀。横並び行は持たない)。「タイトルへ」は
+ * と同じ見た目・配置の流儀。横並び行は持たない)。棋譜が渡された
+ * リプレイでは、スタックの最上段に「棋譜」ダウンロード行が加わる
+ * (Issue #318: 結果画面で棋譜を選ばずリプレイへ進んでも、再生中の
+ * 対局の棋譜をここから落とせるようにする。最下行 = 次への不変条件と
+ * 既存 3 行の y は変えず、スタックは上へだけ伸びる)。ダウンロードは
+ * 再生状態に触らない (再生中・ポーズ中とも再生を止めない)。
+ * 手動のステップ移動 (「前へ」「次へ」行とキーボード ←/→) は
+ * 自動ポーズを伴う (Issue #318 追加指示: 前 / 後を選んだら自動的に
+ * ポーズもかかり、その手に留まる。再開は一時停止 / 再生行から)。
+ * 「タイトルへ」は
  * 戻りナビゲーション級 (Issue #235、ユーザーの指示「タイトルへ は
  * もどると同じ扱いで左上でいいのでは」) として左上に BackButton
  * 扱い (20px) で置く。キーボード
@@ -122,6 +131,21 @@ const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
 export interface ReplaySceneOptions {
   /** 終了 (「タイトルへ」ボタン / Esc) の通知先。 */
   onExit: () => void
+  /**
+   * 棋譜ダウンロード (Issue #318、任意)。結果画面の棋譜行
+   * (ResultScene の `onKifuYaml`) と同じコールバック形で、渡された
+   * リプレイでは右下スタック最上段に「棋譜」行が出る。実際の
+   * ハンドラは対局ごとに変わるため、通常は `setReplay` の第 3 引数で
+   * 対局のレコードに紐づくものを渡す (main.ts の showReplay)。
+   *
+   * 意味論に注意: コンストラクタで渡したハンドラが有効なのは
+   * 最初の `setReplay` 呼び出しまでである。正は `setReplay` の
+   * 第 3 引数で、`setReplay` を第 3 引数なしで呼ぶとコンストラクタ分も
+   * 含めてハンドラは解除され、棋譜行は消える (N318-RP-03 が固定)。
+   * つまりコンストラクタ渡しは「最初のリプレイ専用」の初期値であり、
+   * 対局ごとのハンドラをここで恒常的に差し替える口ではない。
+   */
+  onKifuYaml?: () => void
 }
 
 /**
@@ -135,7 +159,14 @@ export interface ReplaySceneOptions {
 const buttonBaseStyle = clickableTextStyle(CONTROL_FONT_SIZE_PX)
 const buttonHoverStyle = clickableHoverTextStyle(CONTROL_FONT_SIZE_PX)
 
-interface ControlButton {
+/**
+ * 操作行 1 つ分の部品一式。export はテスト・観測用の公開である
+ * (既存の「テスト・観測用 getter」— `kifuDownloadButton` 等 — と
+ * 同じ流儀で、テストが操作行のスタイル対・hover 状態・スロット幅を
+ * 観測するために型を外へ出す)。本番コードは `makeButton` の戻り値と
+ * して内部で保持するだけで、この型名を直接参照しない。
+ */
+export interface ControlButton {
   container: Container
   text: Text
   /** スタックのタップ判定の幅 [px] (右端から左へ張る)。 */
@@ -171,6 +202,13 @@ export class ReplayScene extends Container {
   private readonly prevButton: ControlButton
   private readonly playPauseButton: ControlButton
   private readonly nextButton: ControlButton
+  /**
+   * 棋譜ダウンロード行 (Issue #318)。棋譜ハンドラがセットされて
+   * いるときだけ表示し、スタックの最上段に入る。
+   */
+  private readonly kifuButton: ControlButton
+  /** 現在のリプレイの棋譜ダウンロードハンドラ (未セットなら null)。 */
+  private kifuYamlHandler: (() => void) | null = null
   /** 左上の「タイトルへ」(Issue #235、BackButton 扱い)。 */
   private readonly exitButton: BackButton
   private readonly unsubLanguage: () => void
@@ -193,6 +231,39 @@ export class ReplayScene extends Container {
       this.stepForward()
     )
     this.nextButton = forward
+    // 棋譜ダウンロード行 (Issue #318): ラベルは結果画面の棋譜行と
+    // 同じ i18n キー (kifuRow、「棋譜」/ KIFU) を再利用し、サイズも
+    // 他の操作行と同じ OPERABLE_FONT_SIZE_PX (50px)。タップしても
+    // 再生状態には触らない (ダウンロードは再生を止めない)。
+    // ハンドラが無いリプレイでは行自体を出さない。
+    //
+    // 50px で被らないことの実測 (Issue #318、本番ビルド +
+    // ヘッドレス Chrome の Canvas 計測、書体は clickableStyle の
+    // スタック・700): ja「棋譜」= 100.0px、en「KIFU」= 117.4px
+    // (同じ計測で en「RESUME」= 206.8px となり Issue #252 の
+    // 206.9px と一致するため計測系は信頼できる)。スタック最上段
+    // (中心 y = +87) でも、シングルでは盤面右端 (中心 +120) と
+    // Next パネル右端にも届かない。対戦では P2 盤面の右端が
+    // 中心 +262 で、最長ラベル (en) の左端は 392 − 117.4 =
+    // 274.6 → 隙間 12.6px を確保でき、Issue #252 の基準
+    // (ラベル幅 ≤ 122px) も満たす。よって棋譜行は 50px のまま
+    // スコープ例外は不要 (DESIGN.md §3 例外表への追加なし)。
+    //
+    // 補足 (レビュー question への回答): 上の「被らない」は
+    // 可視ラベル (文字のインク幅) の話である。タップ判定の
+    // hitArea はスロット幅 140px ぶん左へ張るため、左端は
+    // 392 − 140 = 252 となり、対戦時は P2 盤面の右端 (+262) へ
+    // 10px 食い込む。ただしこれは棋譜行固有ではなく、前へ / 次へ
+    // 行 (同じ 140px スロット) からの既定パターンであり、リプレイの
+    // 盤面は凍結されていて入力を受け付けないため、食い込んだ領域の
+    // タップが盤面側へ誤って届く実害は無い。
+    const kifu = this.makeButton(t('kifuRow'), 140, () => {
+      this.kifuYamlHandler?.()
+    })
+    this.kifuButton = kifu
+    this.kifuYamlHandler = opts.onKifuYaml ?? null
+    kifu.container.visible = this.kifuYamlHandler !== null
+    this.addChild(kifu.container)
     // 左上の「タイトルへ」(Issue #235): 戻りナビゲーション級として
     // BackButton をそのまま置く (「もどる」と同じ 20px・左上・下線)。
     // 言語変更時のラベル差し替えは BackButton 自身の購読が担う。
@@ -205,23 +276,8 @@ export class ReplayScene extends Container {
     exit.x = navPos.x
     exit.y = navPos.y
     this.addChild(exit)
-    const buttons = [back, playPause, forward]
-    // 操作要素は右下の縦スタック (Issue #226): スタックの右端・
-    // 各行の中心 y は layout.ts の純粋ヘルパーが決め、ボタンは
-    // 上→下の順序 (前へ / 一時停止・再生 / 次へ、
-    // 最下行が次へ) で右端に揃えて並べる。各コンテナは
-    // (右端, 行中心) に置き、テキストは右端アンカーで左へ伸びる。
-    const stack = replayControlsStack(
-      VIEW_W,
-      VIEW_H,
-      CONTROL_HIT_HEIGHT_PX,
-      buttons.length
-    )
-    for (let i = 0; i < buttons.length; i++) {
-      buttons[i].container.x = stack.rightX
-      buttons[i].container.y = stack.rowCenterYs[i]
-      this.addChild(buttons[i].container)
-    }
+    for (const b of [back, playPause, forward]) this.addChild(b.container)
+    this.layoutControlStack()
 
     // 本シーンは main.ts が 1 度だけ生成して使い回すため、言語変更を
     // 購読して操作ボタンと表示中のステップ表示をその場で差し替える
@@ -232,6 +288,7 @@ export class ReplayScene extends Container {
         ? t('replayResume')
         : t('replayPause')
       this.nextButton.text.text = t('replayNext')
+      this.kifuButton.text.text = t('kifuRow')
       // 「タイトルへ」のラベルは BackButton 自身の言語購読が差し替える。
       // ステップが読み込まれていればニキシー表示も更新する
       // (showStep はデータが無いとき内部で何もしない)。
@@ -283,11 +340,56 @@ export class ReplayScene extends Container {
   }
 
   /**
+   * 操作要素を右下の縦スタックへ配置する (Issue #226、Issue #318)。
+   * スタックの右端・各行の中心 y は layout.ts の純粋ヘルパーが決め、
+   * ボタンは上→下の順序で右端に揃えて並べる。各コンテナは
+   * (右端, 行中心) に置き、テキストは右端アンカーで左へ伸びる。
+   * 棋譜行がある場合は最上段に入り、既存 3 行 (前へ /
+   * 一時停止・再生 / 次へ、最下行が次へ) の中心 y は 3 行時と
+   * 同じまま、スタックが上へ 1 行ぶん伸びるだけである
+   * (`replayControlsStack` は最下行の下端基準で逆算するため)。
+   */
+  private layoutControlStack(): void {
+    const buttons =
+      this.kifuYamlHandler !== null
+        ? [
+            this.kifuButton,
+            this.prevButton,
+            this.playPauseButton,
+            this.nextButton,
+          ]
+        : [this.prevButton, this.playPauseButton, this.nextButton]
+    const stack = replayControlsStack(
+      VIEW_W,
+      VIEW_H,
+      CONTROL_HIT_HEIGHT_PX,
+      buttons.length
+    )
+    for (let i = 0; i < buttons.length; i++) {
+      buttons[i].container.x = stack.rightX
+      buttons[i].container.y = stack.rowCenterYs[i]
+    }
+  }
+
+  /**
    * 再生データをセットする。`initialStates` がステップ 0、
    * `snapshots` (着手ごとの全プレイヤー局面) がそれに続く。
    * 入場時は自動再生 (一時停止しない) 状態に戻る。
+   *
+   * `onKifuYaml` (Issue #318) はこのリプレイの棋譜レコードに紐づく
+   * ダウンロードハンドラ (結果画面の棋譜行と同じ仕組みを main.ts が
+   * 組み立てる)。渡された場合だけ棋譜行を表示する。省略した場合は
+   * 前回分も含めてハンドラを解除し、棋譜行を消す (シーンは使い回す
+   * ため、前の対局の棋譜が残ってはいけない)。
    */
-  setReplay(initialStates: GameState[], snapshots: GameState[][]): void {
+  setReplay(
+    initialStates: GameState[],
+    snapshots: GameState[][],
+    onKifuYaml?: () => void
+  ): void {
+    this.kifuYamlHandler = onKifuYaml ?? null
+    this.kifuButton.container.visible = this.kifuYamlHandler !== null
+    this.layoutControlStack()
     this.steps = [initialStates, ...snapshots]
     this.stepIndex = 0
     this.elapsedSinceStepMs = 0
@@ -435,6 +537,16 @@ export class ReplayScene extends Container {
     return this.exitButton
   }
 
+  /** 棋譜ダウンロード行 (テスト・観測用、Issue #318)。 */
+  get kifuDownloadButton(): ControlButton {
+    return this.kifuButton
+  }
+
+  /** 現在のリプレイに棋譜ダウンロード行が出ているか (Issue #318)。 */
+  get hasKifuDownload(): boolean {
+    return this.kifuYamlHandler !== null
+  }
+
   /** 現在のステップ番号 (0 = 初期局面)。 */
   get currentStep(): number {
     return this.stepIndex
@@ -463,8 +575,42 @@ export class ReplayScene extends Container {
       : t('replayPause')
   }
 
-  /** 1 手進める (末尾では止まる)。 */
+  /**
+   * 手動で 1 手進める (末尾では止まる)。
+   *
+   * Issue #318 追加指示: 手動のステップ移動は自動ポーズを伴う
+   * (「前、後を選んだら自動的にポーズもかかるべき」)。画面の行からも
+   * キーボード (←/→) からも本メソッドを通るため、どちらでも同じく
+   * ポーズし、その手に留まる。再開は一時停止 / 再生行
+   * (`togglePlayPause`) からで、ラベルは `setPaused` が追随させる。
+   * 末尾で進めない場合も操作自体でポーズする (自動送りは末尾では
+   * 元々進まないため見た目の差は無いが、意味は一貫させる)。
+   * 自動送り (`update`) は本メソッドではなく `advanceStep` を使う。
+   *
+   * `setPaused(true)` は無条件である (レビュー question への回答):
+   * `setReplay` 前 (steps が空) の手動ステップでもポーズするが、
+   * これは先頭 / 末尾で動けない場合もポーズする一貫性
+   * (N318-RP-05 / 06 で固定) と同列の意図的な仕様である。
+   * 「動けたときだけポーズする」条件分岐にすると、操作したのに
+   * ポーズ状態が場合によって違う、という非一貫な挙動になるため、
+   * 動けるかどうかを見てポーズを省くことはしない。
+   */
   stepForward(): void {
+    this.setPaused(true)
+    this.advanceStep()
+  }
+
+  /**
+   * 手動で 1 手戻す (先頭では止まる)。自動ポーズは `stepForward`
+   * と同じ (無条件の `setPaused(true)` を含む)。
+   */
+  stepBack(): void {
+    this.setPaused(true)
+    this.retreatStep()
+  }
+
+  /** 自動送り専用の 1 手前進 (ポーズ状態には触らない、末尾では止まる)。 */
+  private advanceStep(): void {
     if (this.stepIndex < this.steps.length - 1) {
       this.stepIndex++
       this.elapsedSinceStepMs = 0
@@ -472,8 +618,8 @@ export class ReplayScene extends Container {
     }
   }
 
-  /** 1 手戻す (先頭では止まる)。 */
-  stepBack(): void {
+  /** 手動後退の 1 手後退 (`advanceStep` の対、先頭では止まる)。 */
+  private retreatStep(): void {
     if (this.stepIndex > 0) {
       this.stepIndex--
       this.elapsedSinceStepMs = 0
@@ -491,7 +637,7 @@ export class ReplayScene extends Container {
       if (this.stepIndex < this.steps.length - 1) {
         this.elapsedSinceStepMs += deltaMS
         if (this.elapsedSinceStepMs >= REPLAY_STEP_INTERVAL_MS) {
-          this.stepForward()
+          this.advanceStep()
         }
       }
     }

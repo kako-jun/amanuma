@@ -2007,3 +2007,39 @@ describe('main.ts 静的ガード (Issue #45: ハイスコア記録ガード)', 
     expect(mainCode.match(/bestUpdated/g)).toHaveLength(5)
   })
 })
+
+/**
+ * Issue #318 の main.ts 配線に対する静的ガード [S]。
+ *
+ * リプレイ画面の棋譜ダウンロード行 (ReplayScene 側) は、ハンドラが
+ * `showReplay` から `setReplay` の第 3 引数で渡って初めて出る。
+ * bootstrap のクロージャ内配線は import して単体テストできないため、
+ * 上の各ガードと同じ流儀で配線の形そのものを固定する (挙動そのもの
+ * — ハンドラがセットされたリプレイで行が出て DL が再生状態に触ら
+ * ないこと — は ReplayScene.test.ts の P318/N318 系が固定する)。
+ */
+describe('main.ts 静的ガード (Issue #318: リプレイ画面の棋譜DL配線)', () => {
+  it('N318-MN-01 [S]: showReplay は setReplay の第 3 引数に kifuActionsFor(record).onKifuYaml を渡す', () => {
+    const body = functionBody(
+      mainSource,
+      'function showReplay(record: KifuRecord): void'
+    )
+    // setReplay は初期局面・スナップショット列・棋譜ハンドラの
+    // 3 引数で呼ばれ、第 3 引数は結果画面の棋譜行と同じ
+    // kifuActionsFor(record) の onKifuYaml である (対局のレコードに
+    // 紐づくハンドラをリプレイへ渡す配線そのものを固定する)。
+    const callAt = body.indexOf('replayScene.setReplay(')
+    expect(callAt).toBeGreaterThanOrEqual(0)
+    const call = body.slice(callAt)
+    const iInit = call.indexOf('sim.initialStates')
+    const iSnap = call.indexOf('sim.snapshots')
+    const iKifu = call.indexOf('kifuActionsFor(record).onKifuYaml')
+    expect(iInit).toBeGreaterThanOrEqual(0)
+    expect(iSnap).toBeGreaterThan(iInit)
+    expect(iKifu).toBeGreaterThan(iSnap)
+    // ハンドラの供給は showReplay 内のこの 1 箇所だけ (別の対局の
+    // ハンドラを取り違える経路が増えていないことの固定)。
+    expect(body.match(/kifuActionsFor\(record\)/g)).toHaveLength(1)
+    expect(mainCode.match(/\.setReplay\(/g)).toHaveLength(1)
+  })
+})
