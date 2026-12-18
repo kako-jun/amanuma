@@ -415,12 +415,15 @@ describe('ChainPopup ラベルの英語固定 (Issue #315)', () => {
         artworkPopup.update(900)
       }).not.toThrow()
       // jsdom は Pixi の Text 計測で canvas 未実装の環境ノイズを
-      // console.error へ出す (アプリ由来ではない)。それ以外の
-      // error は 1 件も出ないことを固定する。
+      // console.error へ出す (アプリ由来ではない)。許容するのは
+      // そのノイズだけで、文言の完全一致・引数はその 1 個のみ・
+      // 件数は実測の 4 件以下までを固定する (部分一致や件数無制限
+      // だとアプリ由来の error を紛れ込ませてしまう)。
+      const JSDOM_CANVAS_NOISE =
+        "Not implemented: HTMLCanvasElement's getContext() method: without installing the canvas npm package"
+      expect(errorSpy.mock.calls.length).toBeLessThanOrEqual(4)
       for (const call of errorSpy.mock.calls) {
-        expect(String(call[0])).toContain(
-          "Not implemented: HTMLCanvasElement's getContext()"
-        )
+        expect(call).toEqual([JSDOM_CANVAS_NOISE])
       }
       expect(warnSpy).not.toHaveBeenCalled()
     } finally {
