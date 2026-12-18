@@ -2723,15 +2723,20 @@ describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
     expect(p2InkLeft - timeInkRight).toBeCloseTo(1.484, 10)
   })
 
-  it('NX314-L-23: 三重の隅 (縦長・両キャップ・10:00.000 以上・P2 7 桁) ではインクが約 7.4px 重なる (許容済み)', () => {
+  it('NX314-L-23: 三重の隅 (縦長・両キャップ・10:00.000 以上・P2 7 桁) ではインクが最悪約 9.9px 重なる (許容済み)', () => {
     // 許容の根拠: この重なりが起きるのは三重の隅の条件がすべて
     // 揃ったときだけである — (1) 縦長ウィンドウでステージ
     // スケール ≤ 0.496 のためスコア・経過時間の両キャップが効く、
     // (2) 経過時間が 10:00.000 以上で時間行が最も広い文字列になる、
     // (3) P2 スコアが 7 桁 (≥ 1,000,000) で、右アンカーのスコア行が
-    // 左へ伸びる。半透明グリフ同士の重なりは Issue #236 の full
-    // 表示 (時間 × 差分 約 8.8px) で既に許容した先例があり、本隅も
-    // 同じく許容する。NX314-L-22 の無重なり保証は P2 スコア
+    // 左へ伸びる。重なりの大きさは先頭グリフのインク内余白で決まる:
+    // '1' は内余白が最も大きい (36/96) ため重なりは最小の約 7.4px
+    // になり、先頭が '4' / '7' / '8' (内余白 27/96) のとき最悪の
+    // 約 9.9px になる (一般の数字 28/96 では約 9.6px)。本テストは
+    // 最悪ケース '4000000' で固定する。最悪ケースは Issue #236 の
+    // full 表示 (時間 × 差分 約 8.8px) の先例をわずかに超えるが、
+    // 上記三重の隅の条件がすべて揃ったときだけの半透明グリフ同士の
+    // 重なりとして許容する。NX314-L-22 の無重なり保証は P2 スコア
     // 6 桁以下にスコープされる。
     const scales = battleNixieScalesForStageScale(375 / 800, true)
     expect(scales).toEqual({ score: 1, time: 0.94 })
@@ -2746,18 +2751,20 @@ describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
     const scoreCellLeftLocal =
       buildUnit.width -
       buildUnit.padX -
-      nixieRowTextWidthPx('1000000', buildScoreGlyphH) +
-      nixieFilamentCoreRightCompensationPx('1000000', buildScoreGlyphH)
+      nixieRowTextWidthPx('4000000', buildScoreGlyphH) +
+      nixieFilamentCoreRightCompensationPx('4000000', buildScoreGlyphH)
     expect(scoreCellLeftLocal).toBeCloseTo(-9.0796, 4)
-    // 先頭 '1' のインク内余白を足すとインク左端 (ユニット相対)。
+    // 先頭 '4' のインク内余白 (27/96、最悪ケース) を足すとインク
+    // 左端 (ユニット相対)。先頭 '1' (36/96) の場合は -2.8796 で、
+    // そちらが重なり最小 (約 7.4px) の端になる。
     const scoreInkLeftLocal =
       scoreCellLeftLocal +
-      nixieRowLeadingInkInsetPx('1000000', buildScoreGlyphH)
-    expect(scoreInkLeftLocal).toBeCloseTo(-2.8796, 4)
+      nixieRowLeadingInkInsetPx('4000000', buildScoreGlyphH)
+    expect(scoreInkLeftLocal).toBeCloseTo(-4.4296, 4)
     // 描画倍率 (補正スケール / 構築スケール) を掛けてビュー座標へ。
     const p2InkLeft7 =
       layout.p2Score.x + scoreInkLeftLocal * (scales.score / BATTLE_NIXIE_SCALE)
-    expect(p2InkLeft7).toBeCloseTo(465.355556, 6)
+    expect(p2InkLeft7).toBeCloseTo(462.855556, 6)
 
     // 時間行の真のインク右端: L-22 のセル基準右端から、末尾グリフ
     // '0' のインク内余白 (スロット幅 × (1 − フィラメント右端比率)、
@@ -2774,8 +2781,8 @@ describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
     expect(timeInkRightTrue).toBeCloseTo(472.782111, 6)
 
     const overlap = timeInkRightTrue - p2InkLeft7
-    expect(overlap).toBeCloseTo(7.426556, 6)
+    expect(overlap).toBeCloseTo(9.926556, 6)
     expect(overlap).toBeGreaterThan(0)
-    expect(overlap).toBeLessThanOrEqual(8)
+    expect(overlap).toBeLessThanOrEqual(10)
   })
 })
