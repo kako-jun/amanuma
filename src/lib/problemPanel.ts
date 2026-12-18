@@ -20,6 +20,10 @@
  *   表示されている文字列」を解釈できるかで判定し、ボタンは有効な
  *   ときだけ押せ、押した場合は表示テキストをパースした指定をその
  *   まま開始するため、表示と開始が食い違うことは構造的に無い。
+ *   シードの既定値は '1' で (Issue #320)、エディタは開いた直後から
+ *   シード 1 の問題を開始できる。また開いた操作のタップが入力欄へ
+ *   着地するタップスルーで自動フォーカスしないよう、入場時に
+ *   1 回限りの mousedown ガードを張る (Issue #320)。
  *   解釈できないテキストは保持したままエラーをテキストエリア下に
  *   その場表示し、開始を無効化する。シードだけ入れて他を既定のまま
  *   にするのも、このエディタによる問題開始である (シード開始という
@@ -569,6 +573,30 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     }
   }
 
+  // タップスルーによる自動フォーカスの遮断 (Issue #320)。経路は
+  // モバイル幅の実ブラウザで実測して特定した: 人数選択のタップは
+  // canvas 上の pointerdown → pointerup で処理され、pointerup の
+  // 処理中にこのパネルが表示される。するとブラウザがそのタップの
+  // 互換マウスイベント (mousedown) を、タップ位置に今あるパネルの
+  // 入力欄 (シード欄 / JSON テキストエリア) へ配送し、その既定動作で
+  // フォーカスしてソフトウェアキーボードが勝手に出る。コード内に
+  // focus() 呼び出しは無く、出所はこの配送である。
+  // 対策は最小にする: フォーム入場時にガードを張り、パネル内への
+  // 本物の pointerdown が先に来ていない mousedown を 1 回だけ
+  // preventDefault する (mousedown の既定動作がフォーカスなので、
+  // これでキーボードは出ない)。ユーザーが欄をタップする場合は
+  // 必ず pointerdown がパネル内に先行するため、その時点でガードは
+  // 解け、通常通りフォーカスする。クリック自体は妨げない。
+  let tapThroughGuardArmed = false
+  root.addEventListener('pointerdown', () => {
+    tapThroughGuardArmed = false
+  })
+  root.addEventListener('mousedown', event => {
+    if (!tapThroughGuardArmed) return
+    tapThroughGuardArmed = false
+    event.preventDefault()
+  })
+
   /**
    * フォームへの入場 (Issue #267): 別モードから 'problem' へ移る
    * ときだけ、指定の battle を players フェーズの選択で初期化し
@@ -577,6 +605,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
    * 再設定は入場ではない。
    */
   const enterProblemForm = (): void => {
+    tapThroughGuardArmed = true
     const players = handlers.getProblemPlayers?.() ?? 'single'
     currentSpec = { ...currentSpec, battle: players === 'battle' }
     touched = false
