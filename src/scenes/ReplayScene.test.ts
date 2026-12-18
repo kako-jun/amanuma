@@ -1238,7 +1238,7 @@ describe('ReplayScene の対戦リプレイ例外サイズ (Issue #252)', () => 
 })
 
 // ----------------------------------------------------------------------
-// Issue #298: リプレイのニキシー補助行 (CHAIN / TARGET) 配線。
+// Issue #298: リプレイのニキシー補助行 (CHAIN / QUOTA) 配線。
 // ReplayScene.showStep() の feed がライブ (GameScene / BattleScene、
 // Issue #42) と同一に setChainCount(state.chainCount) と、ゲート
 // hasRemainingTargets(isTimeAttack(state), null) を通ったときだけ
@@ -1290,7 +1290,7 @@ function auxState(opts: {
 }
 
 describe('ReplayScene の補助行配線 (Issue #298)', () => {
-  it('R298-01: ステップ 0 (初期局面) は初期盤面を反映する: chain 0 で CHAIN は隠れ、TARGET は初期盤面の countSevens', () => {
+  it('R298-01: ステップ 0 (初期局面) は初期盤面を反映する: chain 0 で CHAIN は隠れ、QUOTA は初期盤面の countSevens', () => {
     const initial = auxState({ sevens: 3, chain: 0 })
     const scene = new ReplayScene({ onExit: vi.fn() })
     scene.setReplay([initial], [[auxState({ sevens: 1, chain: 1 })]])
@@ -1300,12 +1300,12 @@ describe('ReplayScene の補助行配線 (Issue #298)', () => {
     // chainCount = 0 はライブと同じ shouldShowChain ゲートで隠れる。
     expect(display!.getChainString()).toBeNull()
     // タイムアタック (createInitialGameState の既定) では初期盤面の
-    // 7 の個数がそのまま TARGET になる。
+    // 7 の個数がそのまま QUOTA になる。
     expect(display!.getTargetsString()).toBe('03')
     scene.destroy()
   })
 
-  it('R298-02: シングル・タイムアタックで CHAIN はステップの chainCount に、TARGET はそのステップ盤面の countSevens に追随する (前進・後退とも)', () => {
+  it('R298-02: シングル・タイムアタックで CHAIN はステップの chainCount に、QUOTA はそのステップ盤面の countSevens に追随する (前進・後退とも)', () => {
     const s0 = auxState({ sevens: 1, chain: 0 })
     const s1 = auxState({ sevens: 2, chain: 2 })
     const s2 = auxState({ sevens: 0, chain: 1 })
@@ -1322,7 +1322,7 @@ describe('ReplayScene の補助行配線 (Issue #298)', () => {
 
     scene.stepForward()
     expect(display.getChainString()).toBe('01')
-    // 7 が 0 個でも TARGET 行は消えず 00 になる (null とは別)。
+    // 7 が 0 個でも QUOTA 行は消えず 00 になる (null とは別)。
     expect(display.getTargetsString()).toBe('00')
 
     scene.stepBack()
@@ -1335,7 +1335,7 @@ describe('ReplayScene の補助行配線 (Issue #298)', () => {
     scene.destroy()
   })
 
-  it('R298-03: スコアアタックでは 7 があっても TARGET は出ず (null のまま)、CHAIN は chainCount に追随する', () => {
+  it('R298-03: スコアアタックでは 7 があっても QUOTA は出ず (null のまま)、CHAIN は chainCount に追随する', () => {
     const s0 = auxState({ sevens: 2, chain: 0, mode: 'scoreAttack' })
     const s1 = auxState({ sevens: 4, chain: 3, mode: 'scoreAttack' })
     const scene = new ReplayScene({ onExit: vi.fn() })
@@ -1365,7 +1365,7 @@ describe('ReplayScene の補助行配線 (Issue #298)', () => {
     expect(display.getChainString()).toBe('01')
     scene.stepForward()
     expect(display.getChainString()).toBeNull()
-    // TARGET は chain と独立に残る。
+    // QUOTA は chain と独立に残る。
     expect(display.getTargetsString()).toBe('01')
     scene.destroy()
   })

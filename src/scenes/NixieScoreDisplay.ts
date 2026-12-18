@@ -27,7 +27,7 @@
  * - 補助行 (Issue #42): 小表示行の下に足した第 3 行。左に連鎖段数
  *   (段数 1 以上の間だけ)、右に残ターゲット数 (ターゲットが存在する
  *   ランだけ) を、手数と同じ段位の小さい管 (18px) で出す。数字は
- *   管グリフ (共有の明滅つき) であり、識別ラベル `CHAIN` / `TARGET`
+ *   管グリフ (共有の明滅つき) であり、識別ラベル `CHAIN` / `QUOTA`
  *   だけがリザルト情報ブロックの TIME / SCORE / MOVES と同じ
  *   §3 識別ラベル例外の流儀 (共有ゴシック・英語固定・alpha 0.72 の
  *   静かな添え字) で添える。'time' モード (対戦共有時計) は補助行を
@@ -694,7 +694,7 @@ export class NixieScoreDisplay extends Container {
         this.addChild(this.fallbackTime)
       }
       // 補助行のフォールバック (Issue #42): artwork 側のラベル + 管と
-      // 同じ読み (`CHAIN 01` / `TARGET 03`) を 1 つの Text で出す。
+      // 同じ読み (`CHAIN 01` / `QUOTA 03`) を 1 つの Text で出す。
       // 配置は artwork と同じ規則 (連鎖は左寄せ、残ターゲットは
       // 右寄せ) で、出す間だけ visible にする。
       const auxSize = 12 * scale

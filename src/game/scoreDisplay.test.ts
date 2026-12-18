@@ -23,6 +23,10 @@ import {
   DELTA_VISIBLE_MS,
   MOVES_DIGIT_COUNT,
   NIXIE_MOVES_GLYPH_HEIGHT_PX,
+  NIXIE_CHAIN_LABEL,
+  NIXIE_CHAIN_LABEL_SLOT_WIDTH_PX,
+  NIXIE_TARGETS_LABEL,
+  NIXIE_TARGETS_LABEL_SLOT_WIDTH_PX,
   NIXIE_TIME_ROW_GLYPH_BUDGET,
   NIXIE_DIGIT_ALPHA_GAIN,
   NIXIE_DIGIT_COLOR_GAIN,
@@ -861,5 +865,17 @@ describe('補助行の純粋ロジック (Issue #42)', () => {
     // 幅は Issue #42 以前と同一 (補助行は内容幅の内側に収まる)。
     expect(nixieUnitLayout(1, 'full').width).toBeCloseTo(242.02666666666664, 10)
     expect(nixieUnitLayout(0.62, 'score').height).toBeCloseTo(58.28, 10)
+  })
+})
+
+describe('補助行ラベル定数 (Issue #328)', () => {
+  it('QA328-01: NIXIE_TARGETS_LABEL は "QUOTA" そのもの、対の NIXIE_CHAIN_LABEL は "CHAIN" のまま (言語に依らない定数として固定)', () => {
+    expect(NIXIE_TARGETS_LABEL).toBe('QUOTA')
+    expect(NIXIE_CHAIN_LABEL).toBe('CHAIN')
+  })
+
+  it('QA328-02: ラベルスロット幅は CHAIN 側 38px / TARGETS 側 43px の対で固定する (Issue #328 で 46 → 43)', () => {
+    expect(NIXIE_CHAIN_LABEL_SLOT_WIDTH_PX).toBe(38)
+    expect(NIXIE_TARGETS_LABEL_SLOT_WIDTH_PX).toBe(43)
   })
 })
