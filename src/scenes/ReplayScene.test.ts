@@ -1425,3 +1425,412 @@ describe('ReplayScene の補助行配線 (Issue #298)', () => {
     }
   })
 })
+
+// ----------------------------------------------------------------------
+// Issue #318: 棋譜ダウンロード行と手動ステップ移動の自動ポーズ。
+// setReplay の第 3 引数 / コンストラクタの onKifuYaml でハンドラを
+// 渡したリプレイだけ右下スタック最上段に「棋譜」行が出て、DL 操作は
+// 再生状態に触らない。手動ステップ (画面行・キーボード共通) は
+// 自動ポーズを伴い、その手に留まる。
+// ----------------------------------------------------------------------
+
+import type { ControlButton } from './ReplayScene'
+
+interface Replay318Internals {
+  prevButton: ControlButton
+  playPauseButton: ControlButton
+  nextButton: ControlButton
+}
+
+const internals318Of = (s: ReplayScene): Replay318Internals =>
+  s as unknown as Replay318Internals
+
+describe('ReplayScene の棋譜DLと手動ステップ自動ポーズ (Issue #318)', () => {
+  const scenes: ReplayScene[] = []
+
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    localStorage.clear()
+  })
+
+  function makeScene(opts: { onKifuYaml?: () => void } = {}): ReplayScene {
+    const scene = new ReplayScene({ onExit: vi.fn(), ...opts })
+    scenes.push(scene)
+    return scene
+  }
+
+  /** 3 ステップのリプレイをセットする (ハンドラは任意)。 */
+  function threeStepScene(onKifuYaml?: () => void): ReplayScene {
+    const scene = makeScene()
+    scene.setReplay(
+      [stateWith(0)],
+      [[stateWith(70)], [stateWith(140)]],
+      onKifuYaml
+    )
+    return scene
+  }
+
+  function tapKifu(scene: ReplayScene): void {
+    scene.kifuDownloadButton.text.emit('pointertap', stubPointerEvent)
+  }
+
+  it('P318-RP-01: ハンドラを渡すと棋譜行が表示され hasKifuDownload=true、ラベル ja「棋譜」が 1 つだけある', () => {
+    const scene = threeStepScene(vi.fn())
+    expect(scene.hasKifuDownload).toBe(true)
+    expect(scene.kifuDownloadButton.container.visible).toBe(true)
+    expect(scene.kifuDownloadButton.text.text).toBe('棋譜')
+    const matches = collectTexts(scene).filter(t => t.text === '棋譜')
+    expect(matches).toHaveLength(1)
+    expect(matches[0]).toBe(scene.kifuDownloadButton.text)
+  })
+
+  it('P318-RP-02: 棋譜行のタップで onKifuYaml がちょうど 1 回呼ばれる', () => {
+    const onKifuYaml = vi.fn()
+    const scene = threeStepScene(onKifuYaml)
+    tapKifu(scene)
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+  })
+
+  it('P318-RP-03: コンストラクタの onKifuYaml でも棋譜行が出て、タップで呼ばれる', () => {
+    const onKifuYaml = vi.fn()
+    const scene = makeScene({ onKifuYaml })
+    expect(scene.hasKifuDownload).toBe(true)
+    expect(scene.kifuDownloadButton.container.visible).toBe(true)
+    expect(scene.kifuDownloadButton.text.text).toBe('棋譜')
+    tapKifu(scene)
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+  })
+
+  it('P318-RP-04: 言語切替で棋譜行のラベルが 棋譜 ⇄ KIFU にその場で追随する', () => {
+    const scene = threeStepScene(vi.fn())
+    expect(scene.kifuDownloadButton.text.text).toBe('棋譜')
+    setLanguage('en')
+    expect(scene.kifuDownloadButton.text.text).toBe('KIFU')
+    setLanguage('ja')
+    expect(scene.kifuDownloadButton.text.text).toBe('棋譜')
+  })
+
+  it('P318-RP-05: 棋譜行つきスタックは 4 行 y=[87,147,207,267] で、既存 3 行の y は 3 行時と不変', () => {
+    const scene = threeStepScene(vi.fn())
+    const ints = internals318Of(scene)
+    const buttons = [
+      scene.kifuDownloadButton,
+      ints.prevButton,
+      ints.playPauseButton,
+      ints.nextButton,
+    ]
+    expect(buttons.map(b => b.text.text)).toEqual([
+      '棋譜',
+      '前へ',
+      '一時停止',
+      '次へ',
+    ])
+    expect(buttons.map(b => b.container.y)).toEqual([87, 147, 207, 267])
+    for (const b of buttons) expect(b.container.x).toBe(392)
+    const stack = replayControlsStack(VIEW_W, VIEW_H, 60, 4)
+    expect(buttons.map(b => b.container.y)).toEqual(stack.rowCenterYs)
+  })
+
+  it('P318-RP-06: 棋譜行は 50px・共有クリック可能スタイルで、eventMode static / cursor pointer / anchor (1, 0.5) / hitArea はスロット全体 (140×60)', () => {
+    const scene = threeStepScene(vi.fn())
+    const ints = internals318Of(scene)
+    const kifu = scene.kifuDownloadButton
+    expect(kifu.slotWidthPx).toBe(140)
+    expect(kifu.text.style.fontSize).toBe(OPERABLE_FONT_SIZE_PX)
+    expect(kifu.text.style.fontSize).toBe(50)
+    // 他の操作行とスタイル実体を共有する (factory の共有)。
+    expect(kifu.text.style).toBe(ints.prevButton.text.style)
+    expect(kifu.text.style).toBe(kifu.baseStyle)
+    expect(kifu.baseStyle.fontSize).toBe(50)
+    expect(kifu.hoverStyle.fontSize).toBe(50)
+    expect(kifu.text.eventMode).toBe('static')
+    expect(kifu.text.cursor).toBe('pointer')
+    expect(kifu.text.anchor.x).toBe(1)
+    expect(kifu.text.anchor.y).toBe(0.5)
+    expect(kifu.text.hitArea).toEqual(new Rectangle(-140, -30, 140, 60))
+    // hover 往復で hover / base の対が切り替わり、サイズは 50px のまま。
+    kifu.text.emit('pointerover', {} as FederatedPointerEvent)
+    expect(kifu.text.style).toBe(kifu.hoverStyle)
+    expect(kifu.text.style.fontSize).toBe(50)
+    kifu.text.emit('pointerout', {} as FederatedPointerEvent)
+    expect(kifu.text.style).toBe(kifu.baseStyle)
+  })
+
+  it('P318-RP-07: 対戦リプレイでも一時停止行だけが 29px 例外で、棋譜行は 50px のまま', () => {
+    const scene = makeScene()
+    scene.setReplay(
+      [stateWith(0), stateWith(0)],
+      [[stateWith(10), stateWith(20)]],
+      vi.fn()
+    )
+    const ints = internals318Of(scene)
+    expect(ints.playPauseButton.text.style.fontSize).toBe(29)
+    expect(scene.kifuDownloadButton.text.style.fontSize).toBe(50)
+    expect(scene.kifuDownloadButton.baseStyle.fontSize).toBe(50)
+    expect(scene.kifuDownloadButton.hoverStyle.fontSize).toBe(50)
+  })
+
+  it('P318-RP-08: ハンドラ A → B で setReplay し直すと、タップで B のみが呼ばれる', () => {
+    const handlerA = vi.fn()
+    const handlerB = vi.fn()
+    const scene = threeStepScene(handlerA)
+    scene.setReplay(
+      [stateWith(0)],
+      [[stateWith(70)], [stateWith(140)]],
+      handlerB
+    )
+    expect(scene.hasKifuDownload).toBe(true)
+    tapKifu(scene)
+    expect(handlerB).toHaveBeenCalledTimes(1)
+    expect(handlerA).not.toHaveBeenCalled()
+  })
+
+  it('P318-RP-09: ハンドラ無し → 有りで setReplay し直すと棋譜行が現れる', () => {
+    const onKifuYaml = vi.fn()
+    const scene = threeStepScene()
+    expect(scene.hasKifuDownload).toBe(false)
+    expect(scene.kifuDownloadButton.container.visible).toBe(false)
+    scene.setReplay(
+      [stateWith(0)],
+      [[stateWith(70)], [stateWith(140)]],
+      onKifuYaml
+    )
+    expect(scene.hasKifuDownload).toBe(true)
+    expect(scene.kifuDownloadButton.container.visible).toBe(true)
+    expect(scene.kifuDownloadButton.container.y).toBe(87)
+    tapKifu(scene)
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+  })
+
+  it('P318-RP-10: 再生中の棋譜DLはポーズせずステップも不変で、その後の update(INTERVAL) で 1 手進む', () => {
+    const onKifuYaml = vi.fn()
+    const scene = threeStepScene(onKifuYaml)
+    expect(scene.isPaused).toBe(false)
+    expect(scene.currentStep).toBe(0)
+    tapKifu(scene)
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    expect(scene.isPaused).toBe(false)
+    expect(scene.currentStep).toBe(0)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(1)
+    expect(scene.isPaused).toBe(false)
+  })
+
+  it('P318-RP-11: ポーズ中の棋譜DLはポーズを解除しない', () => {
+    const onKifuYaml = vi.fn()
+    const scene = threeStepScene(onKifuYaml)
+    scene.togglePlayPause()
+    expect(scene.isPaused).toBe(true)
+    tapKifu(scene)
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    expect(scene.isPaused).toBe(true)
+    expect(scene.currentStep).toBe(0)
+    scene.update(100_000)
+    expect(scene.currentStep).toBe(0)
+  })
+
+  it('P318-RP-12: 再生中の stepForward は自動ポーズし、大きな update でもその手に留まる', () => {
+    const scene = threeStepScene()
+    expect(scene.isPaused).toBe(false)
+    scene.stepForward()
+    expect(scene.currentStep).toBe(1)
+    expect(scene.isPaused).toBe(true)
+    scene.update(100_000)
+    expect(scene.currentStep).toBe(1)
+  })
+
+  it('P318-RP-13: 再生中の stepBack も自動ポーズし、大きな update でもその手に留まる', () => {
+    const scene = threeStepScene()
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(1)
+    expect(scene.isPaused).toBe(false)
+    scene.stepBack()
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(true)
+    scene.update(100_000)
+    expect(scene.currentStep).toBe(0)
+  })
+
+  it('P318-RP-14: 手動ステップの自動ポーズで一時停止行のラベルが「再生」になる', () => {
+    const scene = threeStepScene()
+    const ints = internals318Of(scene)
+    expect(ints.playPauseButton.text.text).toBe('一時停止')
+    scene.stepForward()
+    expect(scene.isPaused).toBe(true)
+    expect(ints.playPauseButton.text.text).toBe('再生')
+    expect(findControl(scene, '再生')).toBe(ints.playPauseButton.text)
+    expect(collectTexts(scene).some(t => t.text === '一時停止')).toBe(false)
+  })
+
+  it('P318-RP-15: ポーズ中の手動ステップでも手が動き、ポーズは維持される', () => {
+    const scene = threeStepScene()
+    scene.togglePlayPause()
+    expect(scene.isPaused).toBe(true)
+    scene.stepForward()
+    expect(scene.currentStep).toBe(1)
+    expect(scene.isPaused).toBe(true)
+    scene.stepBack()
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(true)
+    scene.update(100_000)
+    expect(scene.currentStep).toBe(0)
+  })
+
+  it('P318-RP-16: stepForward の自動ポーズでも自動送りの蓄積がリセットされる (再開後の 400ms では進まない)', () => {
+    const scene = threeStepScene()
+    scene.update(400)
+    expect(scene.currentStep).toBe(0)
+    scene.stepForward()
+    expect(scene.currentStep).toBe(1)
+    expect(scene.isPaused).toBe(true)
+    scene.togglePlayPause()
+    scene.update(400)
+    expect(scene.currentStep).toBe(1)
+    scene.update(400)
+    expect(scene.currentStep).toBe(2)
+  })
+
+  it('P318-RP-17: 自動送りではポーズがかからず末尾まで進み、末尾でもポーズしない', () => {
+    const scene = threeStepScene()
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(1)
+    expect(scene.isPaused).toBe(false)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(2)
+    expect(scene.isPaused).toBe(false)
+    scene.update(REPLAY_STEP_INTERVAL_MS * 3)
+    expect(scene.currentStep).toBe(2)
+    expect(scene.isPaused).toBe(false)
+  })
+
+  it('P318-RP-18: キーボード right / confirm でも自動ポーズし、その手に留まる', () => {
+    const scene = threeStepScene()
+    const fake = fakeKeyboard()
+    const unsub = scene.attachInputs(fake.keyboard)
+    fake.dispatch('right')
+    expect(scene.currentStep).toBe(1)
+    expect(scene.isPaused).toBe(true)
+    scene.update(100_000)
+    expect(scene.currentStep).toBe(1)
+    scene.togglePlayPause()
+    expect(scene.isPaused).toBe(false)
+    fake.dispatch('confirm')
+    expect(scene.currentStep).toBe(2)
+    expect(scene.isPaused).toBe(true)
+    scene.update(100_000)
+    expect(scene.currentStep).toBe(2)
+    unsub()
+  })
+
+  it('P318-RP-19: キーボード left / select4 でも自動ポーズし、その手に留まる', () => {
+    const scene = threeStepScene()
+    const fake = fakeKeyboard()
+    const unsub = scene.attachInputs(fake.keyboard)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(2)
+    expect(scene.isPaused).toBe(false)
+    fake.dispatch('left')
+    expect(scene.currentStep).toBe(1)
+    expect(scene.isPaused).toBe(true)
+    scene.update(100_000)
+    expect(scene.currentStep).toBe(1)
+    scene.togglePlayPause()
+    expect(scene.isPaused).toBe(false)
+    fake.dispatch('select4')
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(true)
+    scene.update(100_000)
+    expect(scene.currentStep).toBe(0)
+    unsub()
+  })
+
+  it('P318-RP-20: 画面行 (次へ / 前へ) のタップでも自動ポーズし、その手に留まる', () => {
+    const scene = threeStepScene()
+    findControl(scene, '次へ').emit('pointertap', stubPointerEvent)
+    expect(scene.currentStep).toBe(1)
+    expect(scene.isPaused).toBe(true)
+    scene.update(100_000)
+    expect(scene.currentStep).toBe(1)
+    scene.togglePlayPause()
+    expect(scene.isPaused).toBe(false)
+    findControl(scene, '前へ').emit('pointertap', stubPointerEvent)
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(true)
+    scene.update(100_000)
+    expect(scene.currentStep).toBe(0)
+  })
+
+  it('N318-RP-01: ハンドラ未指定では hasKifuDownload=false・棋譜行は不可視・スタックは 3 行 y=[147,207,267]', () => {
+    const scene = threeStepScene()
+    expect(scene.hasKifuDownload).toBe(false)
+    expect(scene.kifuDownloadButton.container.visible).toBe(false)
+    // 棋譜行の Text 自体は常駐するが、その親コンテナが不可視である
+    // ため画面には出ない (行の不可視は container.visible が担う)。
+    const kifuTexts = collectTexts(scene).filter(t => t.text === '棋譜')
+    expect(kifuTexts).toHaveLength(1)
+    expect(kifuTexts[0].parent?.visible).toBe(false)
+    const ints = internals318Of(scene)
+    const buttons = [ints.prevButton, ints.playPauseButton, ints.nextButton]
+    expect(buttons.map(b => b.container.y)).toEqual([147, 207, 267])
+    for (const b of buttons) expect(b.container.x).toBe(392)
+  })
+
+  it('N318-RP-02: ハンドラ付き → 無しで setReplay し直すと棋譜行が消え、前対局の棋譜ハンドラは残らない', () => {
+    const handlerA = vi.fn()
+    const scene = threeStepScene(handlerA)
+    expect(scene.hasKifuDownload).toBe(true)
+    scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
+    expect(scene.hasKifuDownload).toBe(false)
+    expect(scene.kifuDownloadButton.container.visible).toBe(false)
+    const ints = internals318Of(scene)
+    expect(
+      [ints.prevButton, ints.playPauseButton, ints.nextButton].map(
+        b => b.container.y
+      )
+    ).toEqual([147, 207, 267])
+    tapKifu(scene)
+    expect(handlerA).not.toHaveBeenCalled()
+  })
+
+  it('N318-RP-03: コンストラクタのハンドラも setReplay の省略で解除される', () => {
+    const onKifuYaml = vi.fn()
+    const scene = makeScene({ onKifuYaml })
+    expect(scene.hasKifuDownload).toBe(true)
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    expect(scene.hasKifuDownload).toBe(false)
+    expect(scene.kifuDownloadButton.container.visible).toBe(false)
+    tapKifu(scene)
+    expect(onKifuYaml).not.toHaveBeenCalled()
+  })
+
+  it('N318-RP-05: 先頭で stepBack しても手は 0 のまま自動ポーズする', () => {
+    const scene = threeStepScene()
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    scene.stepBack()
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(true)
+    scene.update(100_000)
+    expect(scene.currentStep).toBe(0)
+  })
+
+  it('N318-RP-06: 末尾で stepForward しても手は末尾のまま自動ポーズする', () => {
+    const scene = threeStepScene()
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(2)
+    expect(scene.isPaused).toBe(false)
+    scene.stepForward()
+    expect(scene.currentStep).toBe(2)
+    expect(scene.isPaused).toBe(true)
+    scene.update(100_000)
+    expect(scene.currentStep).toBe(2)
+  })
+})
