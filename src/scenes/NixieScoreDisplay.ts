@@ -759,6 +759,22 @@ export class NixieScoreDisplay extends Container {
     this.scale.set(this.fitScale)
   }
 
+  /**
+   * 描画倍率を直接設定する (Issue #314)。
+   *
+   * 対戦の表示器は固定のレイアウトスケールで構築されるが、縦長
+   * ウィンドウではステージの二重縮小でグリフがかすれるため、構築時の
+   * スケールに対する倍率として本メソッドで描画側だけを拡大する。
+   * `unitWidth` / `unitHeight` は `fitScale` を掛けた実効寸法を返すため、
+   * 本メソッドで設定した倍率もそのまま反映される。非有限・0 以下の
+   * 倍率は 1 (等倍) として扱う。{@link fitToBandHeight} の帯フィット
+   * 挙動は変えない (対戦の表示器ではそちらは呼ばれない)。
+   */
+  setRenderScale(factor: number): void {
+    this.fitScale = Number.isFinite(factor) && factor > 0 ? factor : 1
+    this.scale.set(this.fitScale)
+  }
+
   /** ユニット幅 [px] (帯フィット適用後の実効寸法)。 */
   get unitWidth(): number {
     return this.layout.width * this.fitScale
