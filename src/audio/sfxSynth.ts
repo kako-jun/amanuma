@@ -1,7 +1,7 @@
 /**
  * WebAudio 合成 SFX のパラメータ計算と再生 (Issue #106 / #131)。
  *
- * `public/sounds/` に mp3 実音が無いキー (`block-land` / `block-clear` /
+ * `public/sounds/` に ogg 実音が無いキー (`block-land` / `block-clear` /
  * `block-splash`) はファイル再生だと永遠に無音になるため、WebAudio で
  * 合成して鳴らす。
  *
