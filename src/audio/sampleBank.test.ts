@@ -6,7 +6,8 @@
  * - ロード成功でバッファが登録され、play が `ctx.currentTime` に
  *   厳密に一致する when で即時スケジュールされること
  * - 失敗 (404 / fetch reject / decode reject) は黙殺され再試行が
- *   抑止されること
+ *   抑止されること、ただし FAILED_RETRY_INTERVAL_MS 経過後は
+ *   nowFn 注入で 1 回だけ再試行が許可されること
  * - 機能検出に失敗する環境では黙って無効化されること
  * - clear() の世代ガードが破棄後の書き戻しと世代 race を防ぐこと
  *
@@ -14,7 +15,7 @@
  * (fake timers は使わない)。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SampleBank } from './sampleBank'
+import { FAILED_RETRY_INTERVAL_MS, SampleBank } from './sampleBank'
 
 const URL_A = '/sounds/block-splash-1.ogg'
 /** currentTime は 0 でない識別可能な値にし、start の when と厳密一致を見る。 */
@@ -510,6 +511,102 @@ describe('SampleBank (Issue #313)', () => {
     expect(bank.has(URL_A)).toBe(true)
     expect(bank.play(URL_A, 0.7, 1)).toBe(true)
     expect(ctx.sources[0].buffer).toBe(bufNew)
+  })
+
+  it('SB-17: 失敗直後から間隔内は再試行しない (nowFn 注入、間隔 - 1ms でも fetch は増えない)', async () => {
+    const ctx = makeCtx()
+    let now = 1_000
+    const fetchFn = vi.fn(() =>
+      Promise.resolve({
+        ok: false,
+        status: 404,
+        arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
+      })
+    )
+    const bank = new SampleBank({
+      getContext: () => asAudioContext(ctx),
+      fetchFn: fetchFn as unknown as typeof fetch,
+      nowFn: () => now,
+    })
+    bank.load(URL_A)
+    await flushAsync()
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    expect(bank.has(URL_A)).toBe(false)
+    now += FAILED_RETRY_INTERVAL_MS - 1
+    bank.load(URL_A)
+    expect(bank.play(URL_A, 0.7, 1)).toBe(false)
+    await flushAsync()
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    expect(bank.has(URL_A)).toBe(false)
+  })
+
+  it('SB-18: 間隔経過後は再試行し、成功すれば has() が true になり play が WebAudio で鳴る', async () => {
+    const ctx = makeCtx()
+    let now = 1_000
+    let mode: '404' | 'ok' = '404'
+    const fetchFn = vi.fn(() =>
+      mode === 'ok'
+        ? Promise.resolve(okResponse(new ArrayBuffer(8)))
+        : Promise.resolve({
+            ok: false,
+            status: 404,
+            arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
+          })
+    )
+    const bank = new SampleBank({
+      getContext: () => asAudioContext(ctx),
+      fetchFn: fetchFn as unknown as typeof fetch,
+      nowFn: () => now,
+    })
+    bank.load(URL_A)
+    await flushAsync()
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    expect(bank.has(URL_A)).toBe(false)
+    mode = 'ok'
+    now += FAILED_RETRY_INTERVAL_MS
+    bank.load(URL_A)
+    await flushAsync()
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    expect(bank.has(URL_A)).toBe(true)
+    expect(bank.play(URL_A, 0.7, 1)).toBe(true)
+    expect(ctx.sources).toHaveLength(1)
+  })
+
+  it('SB-19: 再試行が再び失敗したら再度抑止され、次の間隔経過まで fetch は増えない', async () => {
+    const ctx = makeCtx()
+    let now = 1_000
+    const fetchFn = vi.fn(() =>
+      Promise.resolve({
+        ok: false,
+        status: 404,
+        arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
+      })
+    )
+    const bank = new SampleBank({
+      getContext: () => asAudioContext(ctx),
+      fetchFn: fetchFn as unknown as typeof fetch,
+      nowFn: () => now,
+    })
+    bank.load(URL_A)
+    await flushAsync()
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    // 間隔経過で 1 回だけ再試行し、再失敗する。
+    now += FAILED_RETRY_INTERVAL_MS
+    bank.load(URL_A)
+    await flushAsync()
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    expect(bank.has(URL_A)).toBe(false)
+    // 再失敗直後〜次の間隔内は再び抑止される。
+    bank.load(URL_A)
+    now += FAILED_RETRY_INTERVAL_MS - 1
+    bank.load(URL_A)
+    await flushAsync()
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    // さらに間隔が過ぎればまた 1 回だけ再試行できる。
+    now += 1
+    bank.load(URL_A)
+    await flushAsync()
+    expect(fetchFn).toHaveBeenCalledTimes(3)
   })
 
   it('SB-16: 空文字 URL は現行挙動の記録のみ — fetchFn が空文字で呼ばれる (呼び出し側が生成しないため防御は仕様化しない)', async () => {

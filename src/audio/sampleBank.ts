@@ -19,15 +19,27 @@
  *   では `load` は何もせず `play` は常に false を返し、呼び出し側は従来の
  *   HTMLAudio 経路にそのまま落ちる。
  * - ロードは fire-and-forget。失敗 (404 / ネットワーク / デコード失敗) は
- *   黙殺し、URL を失敗集合に記録して再試行を抑止する (404 のたびに
- *   fetch が走り続けないため)。呼び出し側の HTMLAudio 経路が従来通り
- *   `error` 黙殺で無音になるので、利用者には何も見えない。
+ *   黙殺し、URL と失敗時刻を記録して再試行を抑止する (404 のたびに
+ *   fetch が走り続けないため)。ただし抑止は恒久ではなく、
+ *   `FAILED_RETRY_INTERVAL_MS` を過ぎたら 1 回だけ再試行を許可する
+ *   (unlock 時のプリロードが一時的なネットワーク失敗で落ちても、
+ *   セッション中に WebAudio 経路へ復帰できるように)。再び失敗したら
+ *   また間隔を空けるため、恒常 404 でも fetch は最大で間隔に 1 回まで。
+ *   呼び出し側の HTMLAudio 経路が従来通り `error` 黙殺で無音になる
+ *   ので、利用者には何も見えない。
  * - WebAudio 経路で鳴らすのは `ctx.state === 'running'` のときだけ
  *   (`SoundManager.playSynth` の既存規則と同じ)。suspended のまま
  *   スケジュールして後から一斉に鳴る事故を防ぐ。
  * - ピッチ揺らぎは `playbackRate` で付ける。ピッチと速度が連動する点は
  *   HTMLAudio 経路の `preservesPitch = false` + `playbackRate` と等価。
  */
+
+/**
+ * ロード失敗の再試行を抑止する間隔 [ms]。失敗からこの間隔が過ぎたら
+ * 次の `load` で 1 回だけ再試行を許可し、再失敗したらまたこの間隔を
+ * 空ける (恒常 404 でも fetch は最大で間隔に 1 回まで)。
+ */
+export const FAILED_RETRY_INTERVAL_MS = 30_000
 
 /** サンプルバンクの注入依存。 */
 export interface SampleBankDeps {
@@ -38,17 +50,24 @@ export interface SampleBankDeps {
   getContext: () => AudioContext | null
   /** fetch 実装 (テスト注入用)。既定はグローバルの `fetch`。 */
   fetchFn?: typeof fetch
+  /** 現在時刻 [ms] (失敗抑止の間隔判定用、テスト注入可)。既定 `Date.now`。 */
+  nowFn?: () => number
 }
 
 export class SampleBank {
   private readonly getContext: () => AudioContext | null
   private readonly fetchFn: typeof fetch | null
+  private readonly nowFn: () => number
   /** URL → デコード済みバッファ。 */
   private readonly buffers = new Map<string, AudioBuffer>()
   /** URL → ロード中タスク (多重ロード抑止)。 */
   private readonly pending = new Map<string, Promise<void>>()
-  /** ロードに失敗した URL (再試行抑止。404 で fetch が走り続けないため)。 */
-  private readonly failed = new Set<string>()
+  /**
+   * ロードに失敗した URL → 失敗時刻 [ms] (再試行抑止。404 で fetch が
+   * 走り続けないため)。`FAILED_RETRY_INTERVAL_MS` 経過後は 1 回だけ
+   * 再試行を許可する。
+   */
+  private readonly failed = new Map<string, number>()
   /**
    * clear() の世代カウンタ。破棄後に解決したロードが、破棄済みの
    * キャッシュへバッファを書き戻さないようにするためのガード。
@@ -58,6 +77,7 @@ export class SampleBank {
   constructor(deps: SampleBankDeps) {
     this.getContext = deps.getContext
     this.fetchFn = deps.fetchFn ?? (typeof fetch === 'function' ? fetch : null)
+    this.nowFn = deps.nowFn ?? Date.now
   }
 
   /**
@@ -80,15 +100,26 @@ export class SampleBank {
 
   /**
    * URL の事前デコードを開始する (fire-and-forget、失敗は黙殺)。
-   * 準備済み・ロード中・失敗記録済みの URL では何もしない。
+   * 準備済み・ロード中の URL では何もしない。失敗記録済みの URL は
+   * `FAILED_RETRY_INTERVAL_MS` の間は何もせず、間隔を過ぎていれば
+   * 失敗記録を消して 1 回だけ再試行する。
    * 機能検出に失敗する環境でも何もしない。
    */
   load(url: string): void {
     if (this.buffers.has(url)) return
     if (this.pending.has(url)) return
-    if (this.failed.has(url)) return
+    const failedAt = this.failed.get(url)
+    if (
+      failedAt !== undefined &&
+      this.nowFn() - failedAt < FAILED_RETRY_INTERVAL_MS
+    ) {
+      return
+    }
     const ctx = this.decodableContext()
     if (ctx === null || this.fetchFn === null) return
+    // 再試行に入ることが確定してから失敗記録を消す (機能検出で弾かれた
+    // 場合は記録を残し、無効環境で抑止が解けないようにする)。
+    if (failedAt !== undefined) this.failed.delete(url)
     const fetchFn = this.fetchFn
     const gen = this.generation
     const task = Promise.resolve()
@@ -102,9 +133,10 @@ export class SampleBank {
         if (gen === this.generation) this.buffers.set(url, buffer)
       })
       .catch(() => {
-        // 404・ネットワーク・デコード失敗は全て黙殺し、再試行を抑止する。
+        // 404・ネットワーク・デコード失敗は全て黙殺し、失敗時刻を
+        // 記録して再試行を抑止する (間隔経過後は load が 1 回だけ許可)。
         // 実際の無音化は呼び出し側の HTMLAudio 経路 (error 黙殺) が担う。
-        if (gen === this.generation) this.failed.add(url)
+        if (gen === this.generation) this.failed.set(url, this.nowFn())
       })
       .finally(() => {
         if (gen === this.generation) this.pending.delete(url)
