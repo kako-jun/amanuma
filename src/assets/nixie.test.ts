@@ -26,18 +26,22 @@ import {
   getNixieColonTexture,
   getNixieDigitTextures,
   getNixieDotTexture,
+  getNixieLetterTextures,
   getNixiePlusTexture,
   loadNixieTextures,
 } from './nixie'
 import * as nixieModule from './nixie'
 
 describe('nixie アートワーク (Issue #109)', () => {
-  it('NXA-01: 未読み込みでは全点 null (数字は 10 点)', () => {
+  it('NXA-01: 未読み込みでは全点 null (数字は 10 点、文字は 5 点)', () => {
     expect(getNixieDigitTextures()).toHaveLength(10)
     expect(getNixieDigitTextures().every(t => t === null)).toBe(true)
     expect(getNixiePlusTexture()).toBeNull()
     expect(getNixieColonTexture()).toBeNull()
     expect(getNixieDotTexture()).toBeNull()
+    // 文字 5 点 (Issue #330) も同じ契約: 長さ 5 で全点 null。
+    expect(getNixieLetterTextures()).toHaveLength(5)
+    expect(getNixieLetterTextures().every(t => t === null)).toBe(true)
   })
 
   it('NXA-02: 読み込み失敗でも例外を投げず全点 null のまま', async () => {
@@ -46,6 +50,7 @@ describe('nixie アートワーク (Issue #109)', () => {
     expect(getNixiePlusTexture()).toBeNull()
     expect(getNixieColonTexture()).toBeNull()
     expect(getNixieDotTexture()).toBeNull()
+    expect(getNixieLetterTextures().every(t => t === null)).toBe(true)
   })
 
   it('NXA-03: 読み込み成功で getter がテクスチャを返す', async () => {
@@ -62,6 +67,9 @@ describe('nixie アートワーク (Issue #109)', () => {
     expect(mod.getNixiePlusTexture()).toBe(fake)
     expect(mod.getNixieColonTexture()).toBe(fake)
     expect(mod.getNixieDotTexture()).toBe(fake)
+    // 文字 5 点 (Issue #330) も成功時は全点 fake を返す。
+    expect(mod.getNixieLetterTextures()).toHaveLength(5)
+    expect(mod.getNixieLetterTextures().every(t => t === fake)).toBe(true)
     vi.doUnmock('pixi.js')
   })
 
@@ -113,7 +121,7 @@ describe('nixie アートワーク (Issue #109)', () => {
     vi.doUnmock('pixi.js')
   })
 
-  it('NXA-05: 実ファイルはグリフ 13 点のみで全点 96×144、台座ファイルは存在しない (Issue #241)', () => {
+  it('NXA-05: 実ファイルはグリフ 18 点のみで全点 96×144、台座ファイルは存在しない (Issue #241 / #330)', () => {
     const pngSize = (name: string): { width: number; height: number } => {
       const bytes = readFileSync(new URL(`./${name}`, import.meta.url))
       // PNG 署名と IHDR チャンク種別を確認してから寸法 (bytes 16..24) を読む。
@@ -131,6 +139,9 @@ describe('nixie アートワーク (Issue #109)', () => {
       'nixie-plus.png',
       'nixie-colon.png',
       'nixie-dot.png',
+      // 文字 5 点 (Issue #330、N330-NXA-01): 寸法・署名の期待は
+      // 既存 13 点と同一 (96×144)。
+      ...['c', 'h', 'a', 'i', 'n'].map(c => `nixie-letter-${c}.png`),
     ]
     for (const name of glyphs) {
       expect(pngSize(name)).toEqual({ width: 96, height: 144 })
@@ -143,6 +154,176 @@ describe('nixie アートワーク (Issue #109)', () => {
 
   it('NXA-11: 台座の getter は export されていない (Issue #241 でアセットはグリフのみ)', () => {
     expect(nixieModule).not.toHaveProperty('getNixieBaseTexture')
+  })
+})
+
+/**
+ * 文字グリフ 5 点のローダ (Issue #330)。
+ *
+ * 数字の NXA-01〜04 / T269 と同じ観点を文字でも固定する。添字順
+ * C=0, H=1, A=2, I=3, N=4 は、Assets.load が全点同じ fake を返す
+ * ため「失敗 URL ↔ 添字」の対応でしか固定できない (NXA-04 の
+ * 数字 3 と同じ手法)。
+ */
+describe('nixie 文字グリフ (Issue #330)', () => {
+  /** nixie を読み直し、Assets.load の挙動を差し替えて読み込む。 */
+  async function loadWithBehaviour(
+    load: (url: string, fake: Texture) => Promise<unknown>
+  ) {
+    vi.resetModules()
+    const fake = { width: 96, height: 144 } as unknown as Texture
+    vi.doMock('pixi.js', () => ({
+      Assets: {
+        load: vi.fn((url: string) => load(String(url), fake)),
+      },
+      Texture: {
+        from: vi.fn(() => ({ source: { wrapMode: '' } })),
+      },
+    }))
+    try {
+      const mod = await import('./nixie')
+      await expect(mod.loadNixieTextures()).resolves.toBeUndefined()
+      return { mod, fake }
+    } finally {
+      vi.doUnmock('pixi.js')
+    }
+  }
+
+  it('N330-NXA-10: 未読み込みでは文字 getter は長さ 5 で全点 null (NXA-01 の文字版)', () => {
+    expect(getNixieLetterTextures()).toHaveLength(5)
+    expect(getNixieLetterTextures().every(t => t === null)).toBe(true)
+  })
+
+  it('N330-NXA-11: Assets.load 全失敗でも例外を投げず、文字 5 点は全点 null のまま、数字・記号も従来どおり null (NXA-02 の文字版)', async () => {
+    const { mod } = await loadWithBehaviour(() =>
+      Promise.reject(new Error('load failed'))
+    )
+    expect(mod.getNixieLetterTextures()).toHaveLength(5)
+    expect(mod.getNixieLetterTextures().every(t => t === null)).toBe(true)
+    expect(mod.getNixieDigitTextures().every(t => t === null)).toBe(true)
+    expect(mod.getNixiePlusTexture()).toBeNull()
+    expect(mod.getNixieColonTexture()).toBeNull()
+    expect(mod.getNixieDotTexture()).toBeNull()
+  })
+
+  it('N330-NXA-12: 読み込み成功で文字 5 点とも fake を返し、数字 10 点・plus・colon・dot も従来どおり fake (NXA-03 の文字版、総点数 18 の配線漏れ検出)', async () => {
+    const { mod, fake } = await loadWithBehaviour((_url, f) =>
+      Promise.resolve(f)
+    )
+    expect(mod.getNixieLetterTextures()).toHaveLength(5)
+    expect(mod.getNixieLetterTextures().every(t => t === fake)).toBe(true)
+    expect(mod.getNixieDigitTextures()).toHaveLength(10)
+    expect(mod.getNixieDigitTextures().every(t => t === fake)).toBe(true)
+    expect(mod.getNixiePlusTexture()).toBe(fake)
+    expect(mod.getNixieColonTexture()).toBe(fake)
+    expect(mod.getNixieDotTexture()).toBe(fake)
+  })
+
+  it('N330-NXA-13: letter-a だけ失敗すると全体は解決し、添字 2 (A) だけ null で他 4 点は fake (添字順 C,H,A,I,N の pin)', async () => {
+    const { mod, fake } = await loadWithBehaviour((url, f) =>
+      url.includes('nixie-letter-a')
+        ? Promise.reject(new Error('letter a failed'))
+        : Promise.resolve(f)
+    )
+    const letters = mod.getNixieLetterTextures()
+    expect(letters).toHaveLength(5)
+    expect(letters[2]).toBeNull()
+    letters.forEach((t, i) => {
+      if (i !== 2) expect(t).toBe(fake)
+    })
+  })
+
+  it('N330-NXA-13b: letter-c だけ失敗すると添字 0 (C) だけ null になる', async () => {
+    const { mod, fake } = await loadWithBehaviour((url, f) =>
+      url.includes('nixie-letter-c')
+        ? Promise.reject(new Error('letter c failed'))
+        : Promise.resolve(f)
+    )
+    const letters = mod.getNixieLetterTextures()
+    expect(letters[0]).toBeNull()
+    letters.forEach((t, i) => {
+      if (i !== 0) expect(t).toBe(fake)
+    })
+  })
+
+  it('N330-NXA-14: letter-h のリトライ + warn は T269 と同じ流儀 (1 回失敗→成功は試行 2 回・warn 0 回、2 回失敗は試行 2 回で打ち切り、その点だけ null、URL 入り warn ちょうど 1 回)', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      // 1 回失敗 → リトライ成功。
+      vi.resetModules()
+      const fake = { width: 96, height: 144 } as unknown as Texture
+      let attempts = 0
+      let letterHUrl: string | null = null
+      vi.doMock('pixi.js', () => ({
+        Assets: {
+          load: vi.fn((url: string) => {
+            const u = String(url)
+            if (u.includes('nixie-letter-h')) {
+              attempts += 1
+              letterHUrl ??= u
+              return attempts === 1
+                ? Promise.reject(new Error('transient 404'))
+                : Promise.resolve(fake)
+            }
+            return Promise.resolve(fake)
+          }),
+        },
+        Texture: {
+          from: vi.fn(() => ({ source: { wrapMode: '' } })),
+        },
+      }))
+      try {
+        const mod = await import('./nixie')
+        await mod.loadNixieTextures()
+        expect(attempts).toBe(2)
+        expect(mod.getNixieLetterTextures()[1]).toBe(fake)
+        expect(warnSpy).not.toHaveBeenCalled()
+      } finally {
+        vi.doUnmock('pixi.js')
+      }
+
+      // 2 回失敗 → 打ち切り、その点だけ null、warn ちょうど 1 回。
+      vi.resetModules()
+      attempts = 0
+      letterHUrl = null
+      vi.doMock('pixi.js', () => ({
+        Assets: {
+          load: vi.fn((url: string) => {
+            const u = String(url)
+            if (u.includes('nixie-letter-h')) {
+              attempts += 1
+              letterHUrl ??= u
+              return Promise.reject(new Error('persistent 404'))
+            }
+            return Promise.resolve(fake)
+          }),
+        },
+        Texture: {
+          from: vi.fn(() => ({ source: { wrapMode: '' } })),
+        },
+      }))
+      try {
+        const mod = await import('./nixie')
+        await expect(mod.loadNixieTextures()).resolves.toBeUndefined()
+        expect(attempts).toBe(2)
+        const letters = mod.getNixieLetterTextures()
+        expect(letters[1]).toBeNull()
+        letters.forEach((t, i) => {
+          if (i !== 1) expect(t).toBe(fake)
+        })
+        const letterHWarns = warnSpy.mock.calls.filter(call =>
+          String(call[0]).includes('nixie-letter-h')
+        )
+        expect(letterHWarns).toHaveLength(1)
+        expect(letterHWarns[0][0]).toBe(
+          `[nixie] failed to load texture after retry: ${letterHUrl}`
+        )
+      } finally {
+        vi.doUnmock('pixi.js')
+      }
+    } finally {
+      warnSpy.mockRestore()
+    }
   })
 })
 
@@ -365,6 +546,9 @@ const GLYPH_FILES = [
   'nixie-colon.png',
 ]
 const ALL_NIXIE_FILES = [...GLYPH_FILES, 'nixie-dot.png']
+/** 文字 5 点 (Issue #330)。帯域は数字と分離して N330-NXA-02〜04 で固定する。 */
+const LETTER_FILES = ['c', 'h', 'a', 'i', 'n'].map(c => `nixie-letter-${c}.png`)
+const ALL_18_FILES = [...ALL_NIXIE_FILES, ...LETTER_FILES]
 
 describe('nixie アートワークの実ファイル検証 (Issue #188)', () => {
   it('NXA-06: 実ファイルはグリフ 13 点のみで 8bit RGBA、台座ファイルは無く、グリフのサイズは 1–14KB の範囲で合計も固定する (Issue #241 / #244 / #250 / #253)', () => {
@@ -379,7 +563,11 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
     expect(
       existsSync(new URL('./nixie-base.png', import.meta.url).pathname)
     ).toBe(false)
-    // グリフ 13 点のファイルサイズの tripwire。Issue #253 で
+    // グリフ 13 点のファイルサイズの tripwire。文字 5 点
+    // (Issue #330) は全点がこの個別上限 14KB を超えるため本帯域
+    // へは含めず、N330-NXA-02 の別帯域で固定する (機械的に
+    // 18 点へ広げると個別上限・合計上限の両方で落ちる)。
+    // Issue #253 で
     // 影のぼかしを広げた (半径 3 → 6) ため、再実測は最小が
     // ドット 1,885B、最大が数字 8 の 13,206B、13 点合計
     // 111,235B (Issue #250 時点では最小 1,575B / 最大 12,339B /
@@ -649,7 +837,10 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
     // コロン 0.118、プラス 0.071、ドット 0.063 で最大 0.119。
     // 旧原画は数字 1 で 0.306、数字 8 で 0.197、ドットで
     // 0.179 と、この上限を大きく超える。
-    for (const name of ALL_NIXIE_FILES) {
+    // 文字 5 点 (Issue #330) の実測は 0.031–0.084 で上限内に
+    // 収まるため、前半の条項は文字へも拡張する (後半の灰色 = 0
+    // は文字では成り立たないので拡張しない。N330-NXA-04 参照)。
+    for (const name of ALL_18_FILES) {
       const { png } = loadPng(name)
       let n = 0
       for (let i = 0; i < png.rgba.length; i += 4) {
@@ -670,7 +861,11 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
     // 全点に 624–2,981 px)。色ベース除去後のコミット済み
     // グリフでは全 13 点でちょうど 0 px であることを固定する
     // (白熱した芯は chroma がこの条件に入らないことは除去側の
-    // 実測で確認済み)。
+    // 実測で確認済み)。文字 5 点では白熱フィラメント芯の低彩度
+    // 画素が C 1px・H 4px だけ述語に触れる (RGB ≈ (252,250,244)、
+    // alpha 254 の芯そのものでガラス残渣ではない、Issue #330
+    // 実装報告で切り分け済み) ため、0 の pin は 13 点に閉じ、
+    // 文字は N330-NXA-04 の上限 pin で固定する。
     for (const name of ALL_NIXIE_FILES) {
       const { png } = loadPng(name)
       let gray = 0
@@ -695,7 +890,9 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
     // なるものの数 (ぼかしで影が芯の輪郭より広がる分を含む)。
     // 実測: 数字 508–895、コロン 284、プラス 522、ドット 150。
     // 影の無い旧原画では数字 1 が 0、数字 8 が 1、ドットが 0。
-    for (const name of ALL_NIXIE_FILES) {
+    // 文字 5 点 (Issue #330) の実測は 473–724 で下限 100 を
+    // 大きく上回るため、本条項は文字へも拡張する (全 18 点)。
+    for (const name of ALL_18_FILES) {
       const { png } = loadPng(name)
       const core = new Set<number>()
       for (let y = 0; y < png.height; y++) {
@@ -752,6 +949,9 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
     // 落ちることも実測済み: 大半は 下 ≤ 上 (ガラスの反射が
     // 上側に多い) で偏り条項に反し、残りも上 extent 20px
     // 以上が上限 5px を大きく超える。
+    // 文字 5 点 (Issue #330) は左 extent が h=7 / n=9 と共通帯
+    // (≤6) を超えるため本ケースには含めず、13 点に閉じる。
+    // 文字の偏りと extent は専用帯域で N330-NXA-03 が固定する。
     for (const name of ALL_NIXIE_FILES) {
       const { png } = loadPng(name)
       let minX = png.width
@@ -830,5 +1030,149 @@ describe('nixie アートワークの実ファイル検証 (Issue #188)', () => 
         expect(aboveExtent).toBeGreaterThanOrEqual(2)
       }
     }
+  })
+
+  it('N330-NXA-02: 文字 5 点のバイト数は数字と分離した専用帯域で固定する (Issue #330)', () => {
+    // 文字は字形が太く情報量が多いため、全点が NXA-06 の個別
+    // 上限 14KB を超える。帯域は NXA-06 と分離し、最終実測
+    // (c 22,600 / h 19,575 / a 26,131 / i 15,075 / n 22,608、
+    // 合計 105,989 B) に最小限の余裕だけを足す: 個別 14–28KB、
+    // 合計 100–112KB。下限は欠落・空ファイル検出、上限は
+    // ガラス残存ありの太い別字形への回帰検出が目的 (NXA-06 の
+    // 帯域根拠の文章化に倣う)。全 18 点の合計は 217,224 B。
+    let total = 0
+    for (const name of LETTER_FILES) {
+      const bytes = readFileSync(new URL(`./${name}`, import.meta.url))
+      // 8bit RGBA のヘッダ条項は文字でも同じ (NXA-06 と同型)。
+      expect(bytes[24]).toBe(8)
+      expect(bytes[25]).toBe(6)
+      total += bytes.byteLength
+      expect(bytes.byteLength).toBeGreaterThan(14 * 1024)
+      expect(bytes.byteLength).toBeLessThan(28 * 1024)
+    }
+    expect(total).toBeGreaterThan(100 * 1024)
+    expect(total).toBeLessThan(112 * 1024)
+  })
+
+  it('N330-NXA-03: 文字 5 点の画素性質は、数字から転用可能な観点と文字専用帯域で固定する (Issue #330)', () => {
+    // 最終実測 (測定定義は NXA-07/12/13/14 と同じ):
+    //   被覆率 (alpha > 16): c .620 / h .700 / a .785 / i .568 /
+    //     n .759 — 数字の帯域 0.19–0.43 には入らないため文字
+    //     専用帯域 0.56–0.80 で固定する。
+    //   明るい芯 (alpha ≥ 180) の割合: .142–.314 — 数字の下限
+    //     条項 (≥ 0.04) をそのまま流用できる。
+    //   影の近傍画素数 (NXA-13 の定義): 473–724 — 下限 ≥100 を
+    //     流用できる (NXA-13 本体も文字へ拡張済み)。
+    //   影 extent: 右 2–12 / 下 1–4 / 上 0–4 は NXA-14 の共通帯
+    //     に入るが、左は h=7 / n=9 と共通帯 (≤6) を超えるため
+    //     文字専用に ≤10 とする。偏り (右 > 左・下 > 上) は
+    //     全点で成り立つ。芯 bbox の均一性 (NXA-09) は字ごとに
+    //     形が違うため求めない。
+    for (const name of LETTER_FILES) {
+      const { png } = loadPng(name)
+      const coverage = alphaFraction(png, a => a > 16)
+      expect(coverage).toBeGreaterThanOrEqual(0.56)
+      expect(coverage).toBeLessThanOrEqual(0.8)
+      expect(alphaFraction(png, a => a >= 180)).toBeGreaterThanOrEqual(0.04)
+
+      let minX = png.width
+      let maxX = -1
+      let minY = png.height
+      let maxY = -1
+      const core = new Set<number>()
+      for (let y = 0; y < png.height; y++) {
+        for (let x = 0; x < png.width; x++) {
+          if (alphaAt(png, x, y) >= 180) {
+            core.add(y * png.width + x)
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
+            if (y < minY) minY = y
+            if (y > maxY) maxY = y
+          }
+        }
+      }
+      let shadow = 0
+      let right = 0
+      let left = 0
+      let below = 0
+      let above = 0
+      let rightExtent = 0
+      let leftExtent = 0
+      let belowExtent = 0
+      let aboveExtent = 0
+      for (let y = 0; y < png.height; y++) {
+        for (let x = 0; x < png.width; x++) {
+          const i = (y * png.width + x) * 4
+          const isBlack =
+            png.rgba[i] <= 16 && png.rgba[i + 1] <= 16 && png.rgba[i + 2] <= 16
+          if (png.rgba[i + 3] > 16 && isBlack) {
+            let nearCore = false
+            for (let dy = 0; dy <= 7 && !nearCore; dy++) {
+              for (let dx = 0; dx <= 6 && !nearCore; dx++) {
+                if (core.has((y - dy) * png.width + (x - dx))) {
+                  nearCore = true
+                }
+              }
+            }
+            if (nearCore) shadow++
+            if (x > maxX) {
+              right++
+              rightExtent = Math.max(rightExtent, x - maxX)
+            }
+            if (x < minX) {
+              left++
+              leftExtent = Math.max(leftExtent, minX - x)
+            }
+            if (y > maxY) {
+              below++
+              belowExtent = Math.max(belowExtent, y - maxY)
+            }
+            if (y < minY) {
+              above++
+              aboveExtent = Math.max(aboveExtent, minY - y)
+            }
+          }
+        }
+      }
+      expect(shadow).toBeGreaterThanOrEqual(100)
+      expect(right).toBeGreaterThan(left)
+      expect(below).toBeGreaterThan(above)
+      expect(rightExtent).toBeGreaterThanOrEqual(2)
+      expect(rightExtent).toBeLessThanOrEqual(12)
+      expect(belowExtent).toBeGreaterThanOrEqual(1)
+      expect(belowExtent).toBeLessThanOrEqual(12)
+      expect(aboveExtent).toBeLessThanOrEqual(5)
+      expect(leftExtent).toBeLessThanOrEqual(10)
+    }
+  })
+
+  it('N330-NXA-04: 文字の灰色残存は 0 ではなく上限 pin (≤8 px) で固定する (Issue #330)', () => {
+    // 測定定義は NXA-12 後半と同じ (chroma ≤ 8 かつ R ≥ 30)。
+    // 最終実測: c=1 / h=4 / a=0 / i=0 / n=0 px。0 でない画素は
+    // いずれも RGB ≈ (252,250,244)・alpha 254 の白熱フィラ
+    // メント芯そのもので、ガラス由来の残渣はゼロであることを
+    // 実装報告で切り分け済み (数字は芯の低彩度画素が述語に
+    // 触れない字形だったため 0 にできていた)。上限 8 は実測
+    // 最大 4 の 2 倍で、ガラス残存 (fixture 実測は全点
+    // 624–2,981 px) への回帰はこの上限でも十分に検出できる。
+    for (const name of LETTER_FILES) {
+      const { png } = loadPng(name)
+      let gray = 0
+      for (let i = 0; i < png.rgba.length; i += 4) {
+        const r = png.rgba[i]
+        const chroma =
+          Math.max(r, png.rgba[i + 1], png.rgba[i + 2]) -
+          Math.min(r, png.rgba[i + 1], png.rgba[i + 2])
+        if (chroma <= 8 && r >= 30) gray++
+      }
+      expect(gray).toBeLessThanOrEqual(8)
+    }
+  })
+
+  it('N330-NXA-05: 全 18 点の sha256 は相異なる (Issue #330、NXA-07 の相異性 pin の拡張)', () => {
+    const hashes = ALL_18_FILES.map(name =>
+      sha256Hex(readFileSync(new URL(`./${name}`, import.meta.url)))
+    )
+    expect(new Set(hashes).size).toBe(ALL_18_FILES.length)
   })
 })

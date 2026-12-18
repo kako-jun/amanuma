@@ -1882,6 +1882,128 @@ describe('NixieGlyphRow のドットグリフ (Issue #228)', () => {
   })
 })
 
+describe('NixieGlyphRow の文字グリフ (Issue #330)', () => {
+  /** 数字 + 記号 + 文字が全点そろったテクスチャ一式。 */
+  function letterTextures(): NixieTextureSet {
+    return {
+      ...artworkTextures(),
+      dot: fakeTexture('dot'),
+      letters: ['c', 'h', 'a', 'i', 'n'].map(c => fakeTexture(`letter-${c}`)),
+    }
+  }
+
+  it('N330-NXD-01: letters を注入した行で "CHAIN" は letter-c/h/a/i/n の 5 点が順に並び、行幅は全幅グリフの手計算と一致する', () => {
+    const row = new NixieGlyphRow(letterTextures())
+    row.setText('CHAIN', 30)
+    const sprites = visibleSprites(row as unknown as GlyphRowInternals)
+    expect(sprites).toHaveLength(5)
+    expect(sprites.map(textureLabel)).toEqual([
+      'letter-c',
+      'letter-h',
+      'letter-a',
+      'letter-i',
+      'letter-n',
+    ])
+    // 文字は '/'・'.' の細幅対象ではない: グリフ幅 30 × (96/144)
+    // = 20、gap 30 × 0.08 = 2.4、合計 5×20 + 4×2.4 = 109.6
+    // (N228-NX-01 の手計算流儀)。
+    const full = 30 * NIXIE_GLYPH_ASPECT
+    const gap = 30 * NIXIE_GLYPH_GAP_RATIO
+    expect(full).toBeCloseTo(20, 10)
+    expect(row.width).toBeCloseTo(5 * full + 4 * gap, 6)
+    expect(row.width).toBeCloseTo(109.6, 6)
+  })
+
+  it('N330-NXD-02: letters の H だけ null では H のスプライトだけ不可視になり、行幅は不変 (桁位置がずれない)', () => {
+    const textures = letterTextures()
+    textures.letters = textures.letters!.map((t, i) => (i === 1 ? null : t))
+    const row = new NixieGlyphRow(textures)
+    row.setText('CHAIN', 30)
+    const all = row.container.children as Sprite[]
+    expect(all).toHaveLength(5)
+    expect(all.map(s => s.visible)).toEqual([true, false, true, true, true])
+    expect(visibleSprites(row as unknown as GlyphRowInternals)).toHaveLength(4)
+    // 行幅は N330-NXD-01 と不変 (M176-NXD-08 / NXD-11 と同じ契約)。
+    const fullRow = new NixieGlyphRow(letterTextures())
+    fullRow.setText('CHAIN', 30)
+    expect(row.width).toBeCloseTo(fullRow.width, 10)
+  })
+
+  it('N330-NXD-03: letters フィールドを持たない集合では解決が getNixieLetterTextures() へ委ねられ、テスト環境 (全点 null) では全スプライト不可視・行幅不変・例外なし', () => {
+    // dot の `set.dot ?? getNixieDotTexture()` と同型の委ね。
+    // jsdom では getter が全点 null のため全点不可視になる。
+    const row = new NixieGlyphRow(artworkTextures())
+    expect(() => row.setText('CHAIN', 30)).not.toThrow()
+    const all = row.container.children as Sprite[]
+    expect(all).toHaveLength(5)
+    expect(all.every(s => !s.visible)).toBe(true)
+    const fullRow = new NixieGlyphRow(letterTextures())
+    fullRow.setText('CHAIN', 30)
+    expect(row.width).toBeCloseTo(fullRow.width, 10)
+  })
+
+  it('N330-NXD-04: artworkReady は text に含まれる文字も要求するが、数字だけの text と既定 text では文字を要求しない (N228-NX-03 の行列拡張)', () => {
+    const full = letterTextures()
+    expect(NixieGlyphRow.artworkReady(full, 'CHAIN')).toBe(true)
+    // letters の 1 点 (N) だけ null → 'CHAIN' は false。
+    const noN: NixieTextureSet = {
+      ...full,
+      letters: full.letters!.map((t, i) => (i === 4 ? null : t)),
+    }
+    expect(NixieGlyphRow.artworkReady(noN, 'CHAIN')).toBe(false)
+    // letters フィールド自体が無く getter も null (テスト環境の
+    // 既定) → 'CHAIN' は false。
+    const noLettersField: NixieTextureSet = {
+      digits: full.digits,
+      plus: full.plus,
+      colon: full.colon,
+      dot: full.dot,
+    }
+    expect(NixieGlyphRow.artworkReady(noLettersField, 'CHAIN')).toBe(false)
+    // 数字だけの text では文字を要求しない (スコア表示側の
+    // 不変条件): letters が全点 null でも true。
+    const allLettersNull: NixieTextureSet = {
+      ...full,
+      letters: [null, null, null, null, null],
+    }
+    expect(NixieGlyphRow.artworkReady(allLettersNull, '12')).toBe(true)
+    // 混在 text 'C2' は数字と文字の両方を要求する。
+    expect(NixieGlyphRow.artworkReady(full, 'C2')).toBe(true)
+    expect(NixieGlyphRow.artworkReady(noN, 'C2')).toBe(true) // N は含まない
+    const noC: NixieTextureSet = {
+      ...full,
+      letters: full.letters!.map((t, i) => (i === 0 ? null : t)),
+    }
+    expect(NixieGlyphRow.artworkReady(noC, 'C2')).toBe(false)
+    const noDigit2: NixieTextureSet = {
+      ...full,
+      digits: full.digits.map((d, i) => (i === 2 ? null : d)),
+    }
+    expect(NixieGlyphRow.artworkReady(noDigit2, 'C2')).toBe(false)
+    // 既定 text (省略時) は文字を要求しない: letters が全点 null
+    // でも数字 + colon + dot が揃えば true (ResultInfoDisplay /
+    // NixieScoreDisplay の既定判定の意味論を変えない)。
+    expect(NixieGlyphRow.artworkReady(allLettersNull)).toBe(true)
+    expect(NixieGlyphRow.artworkReady(noLettersField)).toBe(true)
+    // colon / dot の既存条項 (N228-NX-03) は不変。
+    const noColon: NixieTextureSet = { ...full, colon: null }
+    expect(NixieGlyphRow.artworkReady(noColon)).toBe(false)
+    const noDot: NixieTextureSet = { ...full, dot: null }
+    expect(NixieGlyphRow.artworkReady(noDot)).toBe(false)
+  })
+
+  it('N330-NXD-05: 小文字 "chain" は字形が無く、スプライトは不可視でスロット幅だけ残る', () => {
+    const row = new NixieGlyphRow(letterTextures())
+    row.setText('chain', 30)
+    const all = row.container.children as Sprite[]
+    expect(all).toHaveLength(5)
+    expect(all.every(s => !s.visible)).toBe(true)
+    const upperRow = new NixieGlyphRow(letterTextures())
+    upperRow.setText('CHAIN', 30)
+    expect(row.width).toBeCloseTo(upperRow.width, 10)
+  })
+})
+
 /**
  * 右アンカー行同士のフィラメントコアの不変条件 (Issue #258、Issue #266)。
  *

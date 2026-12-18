@@ -107,7 +107,9 @@ import {
   getNixieColonTexture,
   getNixieDigitTextures,
   getNixieDotTexture,
+  getNixieLetterTextures,
   getNixiePlusTexture,
+  NIXIE_LETTER_CHARS,
 } from '../assets/nixie'
 import { scoreDisplayFitScale } from './layout'
 import { UI_TEXT_PRIMARY } from '../constants/colors'
@@ -129,6 +131,12 @@ export interface NixieTextureSet {
    * (`nixie-dot.png`、コロンの下ドット)。未指定なら getter から取る。
    */
   dot?: Texture | null
+  /**
+   * 文字グリフ 5 点 (Issue #330、連鎖ポップアップのラベル用)。
+   * 添字は `assets/nixie` の `NIXIE_LETTER_CHARS` ('CHAIN') の並びと
+   * 対応する。`.` と同じ流儀で、未指定なら getter から取る。
+   */
+  letters?: readonly (Texture | null)[]
 }
 
 export interface NixieScoreDisplayOptions {
@@ -149,6 +157,7 @@ function defaultTextures(): NixieTextureSet {
     colon: getNixieColonTexture(),
     slash: getSlashTexture(),
     dot: getNixieDotTexture(),
+    letters: getNixieLetterTextures(),
   }
 }
 
@@ -278,6 +287,12 @@ class GlyphRow {
     if (ch === ':') return this.textures.colon
     if (ch === '/') return this.textures.slash ?? null
     if (ch === '.') return this.textures.dot ?? getNixieDotTexture()
+    const letterIndex = NIXIE_LETTER_CHARS.indexOf(ch)
+    if (letterIndex >= 0) {
+      // `.` と同じ流儀: 注入テクスチャが未指定なら getter へ委ねる。
+      const letters = this.textures.letters ?? getNixieLetterTextures()
+      return letters[letterIndex] ?? null
+    }
     return null
   }
 
@@ -397,6 +412,12 @@ export class NixieGlyphRow {
    * ブロックが使うグリフ一式 (数字 + `:` + `.`) を要求する。
    * `.` の解決は GlyphRow と同じく、注入テクスチャが未指定なら
    * 既定 getter へ委ねる。
+   *
+   * 文字グリフ (Issue #330): `text` に文字 (C / H / A / I / N) が
+   * 含まれる場合は、その文字のテクスチャも揃っていなければ
+   * false を返す (連鎖ポップアップのラベル用)。`text` 省略時の
+   * 既定要求は従来どおり数字 + `:` + `.` で、文字は要求しない
+   * (スコア表示側の挙動は変えない)。
    */
   static artworkReady(textures?: NixieTextureSet, text?: string): boolean {
     const set = textures ?? defaultTextures()
@@ -405,6 +426,15 @@ export class NixieGlyphRow {
     const needsDot = text === undefined || text.includes('.')
     if (needsColon && set.colon === null) return false
     if (needsDot && (set.dot ?? getNixieDotTexture()) === null) return false
+    if (text !== undefined) {
+      const letters = set.letters ?? getNixieLetterTextures()
+      for (const ch of text) {
+        const letterIndex = NIXIE_LETTER_CHARS.indexOf(ch)
+        if (letterIndex >= 0 && (letters[letterIndex] ?? null) === null) {
+          return false
+        }
+      }
+    }
     return true
   }
 }
