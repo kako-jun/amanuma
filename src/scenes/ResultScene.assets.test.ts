@@ -285,7 +285,7 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     expect(h.calls).toEqual(['win'])
   })
 
-  it('T208-L01: 見出しスプライトは anchor (0.5, 0.5) / x=0 / y=headlineY (landscape −120 / portrait −260)', () => {
+  it('T208-L01: 見出しスプライトは anchor (0.5, 0.5) / x=0 / y=headlineY (landscape −120 / portrait −220)', () => {
     const { scene } = makeScene('cleared')
     const headline = headlineSprite(scene)
     // 構築直後は landscape が適用済み。
@@ -297,7 +297,7 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     expect(headline.anchor.x).toBe(0.5)
     expect(headline.anchor.y).toBe(0.5)
     expect(headline.x).toBe(0)
-    expect(headline.y).toBe(-260)
+    expect(headline.y).toBe(-220)
     scene.applyLayout('landscape')
     expect(headline.y).toBe(-120)
   })

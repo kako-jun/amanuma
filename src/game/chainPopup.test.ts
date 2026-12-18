@@ -19,6 +19,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
+  CHAIN_POPUP_LABEL,
   chainPopupFitScale,
   chainPopupPeakScale,
   chainPopupPose,
@@ -359,5 +360,11 @@ describe('盤面フィット (Issue #44: 盤面幅 − 16px へ収める)', () =
       expect(() => chainPopupFitScale(content, board)).not.toThrow()
       expect(chainPopupFitScale(content, board)).toBe(1)
     }
+  })
+})
+
+describe('ラベル定数 (Issue #315: 英語固定)', () => {
+  it('QA315-01: CHAIN_POPUP_LABEL は "CHAIN" そのもの (言語に依らない定数として固定)', () => {
+    expect(CHAIN_POPUP_LABEL).toBe('CHAIN')
   })
 })
