@@ -2522,4 +2522,13 @@ describe('layout: titleMenuImageScale の fit cap (Issue #319)', () => {
     // viewW 217: 上限 201 > 200 → 高さ基準 0.5 のまま (cap 非発動)。
     expect(titleMenuImageScale(400, 100, 50, 217)).toBe(0.5)
   })
+
+  it('QA319-19e: 退化ガード — 上限幅が 0 以下になるビュー幅 (viewW ≤ 16) では cap を無効化し、高さ基準の scale が返る (ガードが無いと scale は 0 以下になる)', () => {
+    // viewW 16: 上限 0 ちょうど → 高さ基準 0.5。
+    expect(titleMenuImageMaxDisplayWidthPx(16)).toBe(0)
+    expect(titleMenuImageScale(400, 100, 50, 16)).toBe(0.5)
+    // viewW 8 / 0: 上限は負になるが、返るのは高さ基準 0.5 のまま。
+    expect(titleMenuImageScale(400, 100, 50, 8)).toBe(0.5)
+    expect(titleMenuImageScale(400, 100, 50, 0)).toBe(0.5)
+  })
 })

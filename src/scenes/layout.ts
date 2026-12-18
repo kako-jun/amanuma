@@ -666,6 +666,9 @@ export function titleMenuImageMaxDisplayWidthPx(viewW: number): number {
  * (計算結果も従来と等価) で、行の位置・ピッチ・タップ判定
  * (menuHitWidth) は変えない。
  *
+ * 退化ガード: 上限幅が 0 以下になるビュー幅 (viewW ≤ 16) では
+ * cap を無効化し、高さ基準の scale をそのまま返す。
+ *
  * 発動例: 英語 CHALLENGE (852×195) は縦長では高さ基準で
  * 852 × 84/195 ≈ 367.0px 幅になり、ビュー幅 375px では左端が
  * 画面端にちょうど接し、360px では約 15px 画面外へ出る
@@ -681,10 +684,13 @@ export function titleMenuImageScale(
   viewW: number
 ): number {
   const heightScale = menuImageHeight / texHeight
-  return Math.min(
-    heightScale,
-    titleMenuImageMaxDisplayWidthPx(viewW) / texWidth
-  )
+  const maxDisplayWidth = titleMenuImageMaxDisplayWidthPx(viewW)
+  // 退化ガード: 上限幅が 0 以下になるビュー幅 (viewW ≤ 16) では
+  // cap 側の scale が 0 以下になり行が潰れてしまうため、cap を
+  // 無効化して高さ基準の scale を返す (実在ビューでは到達しないが、
+  // 純粋関数の防御として置く)。
+  if (maxDisplayWidth <= 0) return heightScale
+  return Math.min(heightScale, maxDisplayWidth / texWidth)
 }
 
 /**

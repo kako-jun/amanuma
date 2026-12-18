@@ -139,6 +139,7 @@ interface EntryShape {
   node: import('pixi.js').Container
   sprite: Sprite | null
   displayWidth: number
+  displayHeight: number
   centerY: number
   spriteRightOffsetPx: number
   hitArea: import('pixi.js').Rectangle
@@ -148,6 +149,7 @@ interface Internals {
   setupEntries: EntryShape[]
   problemPlayerEntries: EntryShape[]
   continueEntry: EntryShape | null
+  underline: Graphics
   bgSprite: Sprite | null
   logoSprite: Sprite | null
   grade: Graphics | null
@@ -518,6 +520,36 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     expect(problem.displayWidth).toBeCloseTo(367.02, 2)
     expect(problem.displayWidth - 320).toBeCloseTo(47.02, 2)
     expect(problem.hitArea.width).toBe(320)
+  })
+
+  it('QA319-14: ビュー幅 360 で fit cap が発動した en problem 行は displayHeight が実表示高さ ≈78.73px になり、hover 下線の y も centerY + displayHeight × 0.34 に追随する (Issue #319 レビュー追随: 幅だけでなく縦位置も実表示へ追随)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeScene()
+    const t = internals(scene)
+    const problem = t.entries.find(e => e.action === 'problem')!
+
+    scene.applyLayout(360, 740)
+    // cap 発動: scale = 344/852、表示幅 344 / 表示高さ ≈78.73
+    // (portrait の menuImageHeight 84 より小さい)。
+    expect(problem.sprite!.scale.x).toBeCloseTo(344 / 852, 10)
+    expect(problem.displayWidth).toBeCloseTo(344, 10)
+    expect(problem.displayHeight).toBeCloseTo(195 * (344 / 852), 10)
+    expect(problem.displayHeight).toBeCloseTo(78.73, 2)
+    expect(problem.displayHeight).toBeLessThan(84)
+
+    // hover 下線の y は実表示高さ基準 (線幅 1 のため bounds 中心で読む)。
+    problem.node.emit('pointerover', {} as FederatedPointerEvent)
+    scene.update(16)
+    const b = t.underline.getLocalBounds()
+    expect((b.minY + b.maxY) / 2).toBeCloseTo(
+      problem.centerY + problem.displayHeight * 0.34,
+      5
+    )
+    // 従来式 (menuImageHeight 84 基準) より約 1.8px 上に来る。
+    expect((b.minY + b.maxY) / 2).not.toBeCloseTo(
+      problem.centerY + 84 * 0.34,
+      5
+    )
   })
 
   it('T112-25b: ロゴだけある (背景欠落) 場合、ロゴは左上に置かれ bgSprite / grade は null', () => {

@@ -646,6 +646,7 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     centerY: number
     hitArea: { x: number; y: number; width: number; height: number }
     displayWidth: number
+    displayHeight: number
   }
   interface TitleInternals {
     entries: EntryShape[]
@@ -731,9 +732,29 @@ describe('TitleScene.applyLayout (Issue #85)', () => {
     entry.displayWidth = 120
     entry.node.emit('pointerover', {} as FederatedPointerEvent)
     s.applyLayout(420, 740)
+    // テクスチャ null 環境では実表示高さが引けないため、portrait の
+    // menuImageHeight (84) を displayHeight として固定する (cap 非発動
+    // の実環境では placeMenuImageEntry がこの値を入れる)。
+    entry.displayHeight = 84
     s.update(16)
-    // 画像行の下線 y = centerY + menuImageHeight(84) × 0.34。
+    // 画像行の下線 y = centerY + displayHeight(84) × 0.34
+    // (= cap 非発動時は従来の menuImageHeight 基準と等価)。
     expect(underlineLineY(s)).toBeCloseTo(311 + 84 * 0.34, 5)
+  })
+
+  it('TC-85-T-18: fit cap で縮小した行の hover 下線 y は menuImageHeight ではなく実表示高さ (displayHeight) × 0.34 に追随する (Issue #319 レビュー追随)', () => {
+    const s = makeScene()
+    const { entries } = internals(s)
+    const entry = entries[3] // 「設定」: landscape 中心 267
+    // cap 発動時の表示寸法を固定する (en CHALLENGE 行・ビュー幅 360:
+    // 表示幅 344 / 表示高さ 195 × 344/852 ≈ 78.73)。
+    entry.displayWidth = 344
+    entry.displayHeight = 195 * (344 / 852)
+    entry.node.emit('pointerover', {} as FederatedPointerEvent)
+    s.update(16)
+    expect(underlineLineY(s)).toBeCloseTo(267 + entry.displayHeight * 0.34, 5)
+    // 従来式 (menuImageHeight 88 基準) とは一致しないことも固定する。
+    expect(underlineLineY(s)).not.toBeCloseTo(267 + 88 * 0.34, 5)
   })
 
   it('TC-85-T-16: テクスチャ null 環境で applyLayout(420, 740) が例外なく完了する', () => {

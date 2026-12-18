@@ -246,6 +246,13 @@ interface MenuEntry {
   hovered: boolean
   /** 下線の幅計算に使う表示幅 [px] (画像行は表示幅、テキスト行は未使用)。 */
   displayWidth: number
+  /**
+   * 下線の縦位置計算に使う表示高さ [px] (画像行は scale 適用後の
+   * 実表示高さ、テキスト行は未使用)。fit cap 非発動の行では
+   * layout.menuImageHeight と等しく、cap で縮小した行ではそれより
+   * 小さい (Issue #319 レビュー追随: 下線の y も幅と対で実表示へ追随)。
+   */
+  displayHeight: number
   /** 選択段の行の役割 (Issue #108)。メイン段の行では undefined。 */
   setupRole?: 'mode' | 'difficulty' | 'start' | 'back'
   /**
@@ -762,7 +769,7 @@ export class TitleScene extends Container {
       // menuImageHeight へ再スケールする (スプライトの右端オフセット
       // spriteRightOffsetPx はバンド半幅 + インク補正ずらしで、
       // 再スケールに合わせて下で引き直す。
-      // hover 下線は displayWidth と layout.menuImageHeight から
+      // hover 下線は displayWidth と displayHeight から
       // 引かれるので、この追随で位置も揃う)。
       if (entry.sprite) {
         const tex = entry.sprite.texture
@@ -770,6 +777,7 @@ export class TitleScene extends Container {
           const scale = layout.menuImageHeight / tex.height
           entry.sprite.scale.set(scale)
           entry.displayWidth = tex.width * scale
+          entry.displayHeight = tex.height * scale
           // Issue #272: インク補正ずらしは表示高さで変わるため、
           // 再スケールに合わせて引き直す (下線の右端も追随)。
           const shift = setupStartInkShiftPx(
@@ -977,6 +985,7 @@ export class TitleScene extends Container {
         )
         entry.sprite.scale.set(scale)
         entry.displayWidth = tex.width * scale
+        entry.displayHeight = tex.height * scale
         // Issue #272: キャンバス右端ではなくインク (文字の芯) の右端が
         // 両言語で同じ線に来るよう、言語別アセットのインク余白の
         // 差分だけスプライトをずらす (和文は基準で 0、従来通り)。
@@ -1039,6 +1048,7 @@ export class TitleScene extends Container {
         // ため、前の言語の幅が残ると見えない行に hover 下線幅だけが
         // 残ってしまう。Issue #183)。
         entry.displayWidth = 0
+        entry.displayHeight = 0
       }
     }
     // 選択段の静的な行 (はじめる / もどる) も新しい言語へ差し替える
@@ -1057,6 +1067,7 @@ export class TitleScene extends Container {
             const scale = this.layout.menuImageHeight / tex.height
             entry.sprite.scale.set(scale)
             entry.displayWidth = tex.width * scale
+            entry.displayHeight = tex.height * scale
             // Issue #272: 言語差し替え時はインク補正も新しい言語で
             // 引き直す (下線の右端も追随)。
             const shift = setupStartInkShiftPx(
@@ -1067,6 +1078,7 @@ export class TitleScene extends Container {
             entry.spriteRightOffsetPx = SETUP_ROW_BAND_HALF_WIDTH_PX + shift
           } else {
             entry.displayWidth = 0
+            entry.displayHeight = 0
           }
         } else if (entry.text) {
           entry.text.text = entry.label
@@ -1353,7 +1365,11 @@ export class TitleScene extends Container {
         // 「はじめる」行はノード原点が行バンド中心のため、右端は
         // spriteRightOffsetPx ぶん右 (Issue #228)。
         const right = hovered.node.x + (hovered.spriteRightOffsetPx ?? 0)
-        const y = hovered.centerY + this.layout.menuImageHeight * 0.34
+        // 下線の y も幅と対で実表示高さから引く: fit cap で縮小した
+        // 行では menuImageHeight ではなく displayHeight (scale 適用後)
+        // を使う。cap 非発動の行では displayHeight = menuImageHeight
+        // で従来と等価 (Issue #319 レビュー追随)。
+        const y = hovered.centerY + hovered.displayHeight * 0.34
         this.underline
           .moveTo(right - hovered.displayWidth, y)
           .lineTo(right, y)
@@ -1559,6 +1575,7 @@ export class TitleScene extends Container {
       centerY: cy,
       hovered: false,
       displayWidth: 0,
+      displayHeight: 0,
     }
     target.push(entry)
     this.addChild(node)
@@ -1703,6 +1720,9 @@ export class TitleScene extends Container {
         ? startTexture!.width *
           (this.layout.menuImageHeight / startTexture!.height)
         : 0,
+      // 「はじめる」画像行は高さ基準スケールのみ (fit cap 対象外)
+      // のため、表示高さは menuImageHeight そのもの。
+      displayHeight: sprite ? this.layout.menuImageHeight : 0,
       setupRole: role,
       spriteRightOffsetPx: sprite
         ? SETUP_ROW_BAND_HALF_WIDTH_PX +
