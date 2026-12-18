@@ -2538,7 +2538,7 @@ describe('BattleScene の対戦メーター縦長補正 (Issue #314)', () => {
     expect(p1Display.unitWidth).toBeCloseTo(192, 10)
     expect(p1Display.unitHeight).toBeCloseTo(94, 10)
     expect(p2Display.unitWidth).toBeCloseTo(192, 10)
-    expect(timeDisplay.unitWidth).toBeCloseTo(121.47306666666666, 10)
+    expect(timeDisplay.unitWidth).toBeCloseTo(121.47306666666665, 10)
     expect(timeDisplay.unitHeight).toBeCloseTo(24.44, 10)
     expect(p1Display.x).toBeCloseTo(-266, 10)
     expect(p1Display.y).toBeCloseTo(-317, 10)
@@ -2609,7 +2609,7 @@ describe('BattleScene の対戦メーター縦長補正 (Issue #314)', () => {
     const { p1Display, p2Display, timeDisplay } = displays314(scene)
     expect(p1Display.unitWidth).toBeCloseTo(192, 10)
     expect(p1Display.unitHeight).toBeCloseTo(94, 10)
-    expect(timeDisplay.unitWidth).toBeCloseTo(121.47306666666666, 10)
+    expect(timeDisplay.unitWidth).toBeCloseTo(121.47306666666665, 10)
     expect(timeDisplay.unitHeight).toBeCloseTo(24.44, 10)
     // init 前は再配置されない: 3 表示とも構築時の仮配置 (x = 0, y = 0、
     // initWithStates で初めて battleNixieLayout の位置へ置き直される)

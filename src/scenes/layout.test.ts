@@ -2703,7 +2703,7 @@ describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
     expect(nixie.scoreUnitHeight).toBeCloseTo(77.7067, 4)
     expect(nixie.p1Score.x).toBeCloseTo(167.28, 10)
     expect(nixie.p2Score.x).toBeCloseTo(503.28, 10)
-    expect(nixie.timeUnitWidth).toBeCloseTo(121.47306666666666, 10)
+    expect(nixie.timeUnitWidth).toBeCloseTo(121.47306666666665, 10)
     expect(nixie.timeUnitHeight).toBeCloseTo(24.44, 10)
     expect(nixie.time.x).toBeCloseTo(339.26346666666666, 10)
     expect(nixie.p1Score.y + nixie.scoreUnitHeight).toBeCloseTo(85.7067, 4)
