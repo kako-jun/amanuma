@@ -65,10 +65,20 @@ export interface Variation {
  * 非有限 (NaN / ±Infinity) の場合も 1 個扱いとし、`variantIndex` が
  * 非有限にならないようにする。
  */
-export function pickVariation(rand: RandFn, variantCount: number): Variation {
-  const count = Number.isFinite(variantCount)
+/**
+ * バリアント本数を安全な整数へ丸める共有ヘルパー (純粋関数)。
+ * 1 未満・非整数・非有限 (NaN / ±Infinity) は全て安全側 (1 個) に倒す。
+ * `pickVariation` の本数クランプと、SoundManager のプリロード本数決定
+ * (Issue #313) で同じ規則を使うため、ここを唯一の定義場所とする。
+ */
+export function clampVariationCount(variantCount: number): number {
+  return Number.isFinite(variantCount)
     ? Math.max(1, Math.floor(variantCount) || 1)
     : 1
+}
+
+export function pickVariation(rand: RandFn, variantCount: number): Variation {
+  const count = clampVariationCount(variantCount)
   const variantIndex = Math.min(count - 1, Math.floor(unit(rand) * count))
   const pitchFactor = 1 + (unit(rand) * 2 - 1) * PITCH_JITTER
   return { variantIndex, pitchFactor }

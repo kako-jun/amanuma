@@ -50,6 +50,7 @@
 
 import { SampleBank } from './sampleBank'
 import {
+  clampVariationCount,
   glassCrackParams,
   glassLandParams,
   playGlassCrack,
@@ -202,7 +203,7 @@ export class SoundManager {
     }
     // 着水音の全バリアントを事前デコードする (Issue #313)。
     // fire-and-forget で、失敗は SampleBank 側で黙殺される。
-    const splashCount = clampVariantCount(
+    const splashCount = clampVariationCount(
       this.variantCounts['block-splash'] ?? SPLASH_SAMPLE_COUNT
     )
     for (let i = 1; i <= splashCount; i++) {
@@ -706,14 +707,6 @@ function buildVariantCounts(
     }
   }
   return result
-}
-
-/**
- * バリアント本数を安全な整数へ丸める (`pickVariation` の本数クランプと
- * 同じ規則)。プリロード本数の決定に使う (Issue #313)。
- */
-function clampVariantCount(value: number): number {
-  return Number.isFinite(value) ? Math.max(1, Math.floor(value) || 1) : 1
 }
 
 function clamp01(v: number): number {
