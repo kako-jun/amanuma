@@ -557,7 +557,7 @@ describe('problemPanel DOM (Issue #203)', () => {
     'リンクをコピー',
   ]
   const EN_TEXTS = [
-    'Enter problem JSON or a problem URL',
+    'Enter challenge JSON or a challenge URL',
     'Seed',
     'START',
     'COPY SEED',

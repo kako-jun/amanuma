@@ -8,12 +8,33 @@
  *   取得・表示 (本モジュール) とは独立に、シーン側が切り替える。
  */
 
+import { getLanguage, onLanguageChange, type Language } from './language'
+
 /** カウンタの設定はここだけ。Nostalgic の ID は https://amanuma.llll-ll.com に紐づく。 */
 export const VISIT_COUNTER_CONFIG = {
   id: 'amanuma-f717b47e',
   hostname: 'amanuma.llll-ll.com',
   apiBase: 'https://api.nostalgic.llll-ll.com',
 } as const
+
+/**
+ * 作者サイトへのホームリンクの設定 (Issue #321)。
+ * コロナロードのタイトル画面にある作者サイトへの誘導と同じ置き場で、
+ * フッター左クラスタの先頭に家アイコンとして出す。ラベルは言語で
+ * 切り替わる (コロナロードの ja「作者のサイト」/ en "Creator’s website")。
+ */
+export const SITE_HOME_LINK = {
+  href: 'https://llll-ll.com/',
+  labels: {
+    ja: '作者のサイト',
+    en: 'Creator’s website',
+  },
+} as const
+
+/** ホームリンクのラベルを言語で引く純粋関数 (Issue #321)。 */
+export function siteHomeLinkLabel(lang: Language): string {
+  return SITE_HOME_LINK.labels[lang]
+}
 
 export function shouldCountVisit(hostname: string): boolean {
   return hostname === VISIT_COUNTER_CONFIG.hostname
@@ -68,10 +89,39 @@ export interface FooterOptions {
   buildDate?: string
 }
 
-/** `#visit-counter` / `#build-version` を埋める。要素が無ければ何もしない。 */
+/** ホームリンクのラベル購読はモジュール全体で最初の 1 回だけ登録する (Issue #321)。 */
+let homeLinkLabelSubscribed = false
+
+/**
+ * `#visit-counter` / `#build-version` を埋め、ホームリンク
+ * (`#site-home-link`) のラベルも現在言語で設定する。
+ * 要素が無ければ何もしない。
+ */
 export async function initFooterMeta(
   options: FooterOptions = {}
 ): Promise<void> {
+  // 作者サイトへのホームリンク (Issue #321): 要素があれば現在言語で
+  // aria-label / title を設定し、言語変更にも追随させる。要素が
+  // 無ければ何もしない。href は index.html 側の静的な値が正本で、
+  // ここでは触らない。
+  const homeLink = document.getElementById('site-home-link')
+  if (homeLink) {
+    const applyHomeLinkLabel = (lang: Language): void => {
+      const el = document.getElementById('site-home-link')
+      if (!el) return
+      const label = siteHomeLinkLabel(lang)
+      el.setAttribute('aria-label', label)
+      el.setAttribute('title', label)
+    }
+    applyHomeLinkLabel(getLanguage())
+    // 購読は最初の 1 回だけ (init を呼ぶたびにリスナが累積しないように)。
+    // リスナは呼び出しのたびに要素を引き直すので、登録は 1 回で足りる。
+    if (!homeLinkLabelSubscribed) {
+      homeLinkLabelSubscribed = true
+      onLanguageChange(applyHomeLinkLabel)
+    }
+  }
+
   const hostname = options.hostname ?? window.location.hostname
   const buildDate =
     options.buildDate ??

@@ -926,7 +926,7 @@ export const TITLE_MENU_INK: Record<
     continue: { canvasHeightPx: 195, coreRightPadPx: 56 },
     single: { canvasHeightPx: 195, coreRightPadPx: 55 },
     battle: { canvasHeightPx: 191, coreRightPadPx: 56 },
-    problem: { canvasHeightPx: 195, coreRightPadPx: 59 },
+    problem: { canvasHeightPx: 195, coreRightPadPx: 56 },
     options: { canvasHeightPx: 195, coreRightPadPx: 53 },
   },
 }

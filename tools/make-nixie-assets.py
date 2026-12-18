@@ -41,6 +41,27 @@ refine 前グリフ 13 点の fixture は `tools/nixie-fixture/` に置く
 ドットもコロンから派生した fixture のファイルに同じ最終段を通す
 だけでよい。
 
+使い方 (letters モード、Issue #330):
+    python3 tools/make-nixie-assets.py letters LETTERS_RAW OUT_DIR
+
+連鎖ポップアップのラベル「CHAIN」用の文字グリフ 5 点を作るモード。
+数字と同じニキシー管フィラメント様式の字形を、数字と同じ後処理
+(`process_glyphs` → `glyph_canvas`: 輝度→alpha、96×144 統一
+キャンバス、一様ズーム、Issue #250 最終段) で切り分ける。
+
+- LETTERS_RAW: 管が 5 本横一列に並び、左から C / H / A / I / N を
+  表示した生成画像 (純黒背景)。
+- 出力: nixie-letter-{c,h,a,i,n}.png の 5 点を OUT_DIR へ書く。
+
+文字 I の芯は細グリフ拡幅 (Issue #244) の対象に含める。根拠は
+実測: 原画で I の明るい芯は幅 31px (管幅 267px に対して)、
+キャンバスへフィットした時点では約 8.5px しかなく、数字「1」が
+拡幅対象になった時点の芯幅 (約 11px) より細い。拡幅なしの最終
+グリフでは芯 (主成分、alpha > 100 かつ R > 120) が 13px 幅に
+留まり、ラベル表示高さ (44px) では約 4.0px 幅にしかならない
+ため、`THIN_GLYPH_NAMES` に `nixie-letter-i.png` を加えた
+(拡幅後の芯は 16px、表示約 4.9px)。
+
 使い方 (v2 モード、Issue #188):
     python3 tools/make-nixie-assets.py v2 DIGITS_RAW SYMBOLS_RAW OUT_DIR
 
@@ -91,8 +112,11 @@ GLYPH_ZOOM_FACTOR = 1.4
 # コロンから派生させるドット (dot モード) はコロンの拡幅をそのまま
 # 引き継ぐ。
 THIN_GLYPH_WIDEN_SHIFT_PX = 1
-# 拡幅の対象になるグリフのファイル名。数字の「1」とコロンのみ。
-THIN_GLYPH_NAMES = frozenset({"nixie-digit-1.png", "nixie-colon.png"})
+# 拡幅の対象になるグリフのファイル名。数字の「1」とコロン、それに
+# 文字 I (Issue #330、根拠はモジュール docstring の letters モードの節)。
+THIN_GLYPH_NAMES = frozenset(
+    {"nixie-digit-1.png", "nixie-colon.png", "nixie-letter-i.png"}
+)
 
 # --- 最終段 (Issue #250): フィラメント抽出 + 影の焼き込み ------------
 # ユーザーの指摘: 「数字部分の四角い枠がみえている。本当は数字が背景
@@ -505,6 +529,20 @@ def main(argv: list[str]) -> int:
         out_dir = Path(argv[3])
         out_dir.mkdir(parents=True, exist_ok=True)
         derive_dot(Path(argv[2]), out_dir)
+        return 0
+    # letters モード (Issue #330): 文字グリフ 5 点 (C/H/A/I/N) を作る。
+    # 使い方: make-nixie-assets.py letters LETTERS_RAW OUT_DIR
+    if len(argv) >= 2 and argv[1] == "letters":
+        if len(argv) != 4:
+            print(__doc__)
+            return 2
+        out_dir = Path(argv[3])
+        out_dir.mkdir(parents=True, exist_ok=True)
+        process_glyphs(
+            Path(argv[2]),
+            [f"nixie-letter-{c}.png" for c in "chain"],
+            out_dir,
+        )
         return 0
     # v2 モード (Issue #188): グリフ 12 点だけを再生成する。
     if len(argv) >= 2 and argv[1] == "v2":

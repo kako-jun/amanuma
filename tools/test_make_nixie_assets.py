@@ -20,6 +20,7 @@ it takes 3 positional args and never writes nixie-base.png.
 """
 
 import importlib.util
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -189,6 +190,13 @@ class RefineGlyph(unittest.TestCase):
         self.assertEqual(refined.getpixel((4, 140))[3], 0)
 
     def test_refine_mode_is_byte_deterministic(self):
+        # Issue #330: refine は入力ディレクトリの nixie-*.png を全点
+        # 通すため、文字 5 点が加わった現在は出力が 18 点になる。
+        # 決定性の期待は fixture の 13 点に閉じる (文字には refine 前
+        # fixture が存在せず、文字の決定性は LettersMode の
+        # N330-PY-05 が letters モード側で担う)。
+        fixture_names = sorted(p.name for p in FIXTURE_DIR.glob("nixie-*.png"))
+        self.assertEqual(len(fixture_names), 13)
         with tempfile.TemporaryDirectory() as tmp:
             outs = []
             for tag in ("a", "b"):
@@ -198,9 +206,7 @@ class RefineGlyph(unittest.TestCase):
                 )
                 self.assertEqual(rc, 0)
                 outs.append(out_dir)
-            names_a = sorted(p.name for p in outs[0].iterdir())
-            self.assertEqual(len(names_a), 13)
-            for name in names_a:
+            for name in fixture_names:
                 self.assertEqual(
                     (outs[0] / name).read_bytes(), (outs[1] / name).read_bytes()
                 )
@@ -208,8 +214,8 @@ class RefineGlyph(unittest.TestCase):
     def test_refine_of_fixture_reproduces_committed_glyphs_byte_for_byte(self):
         # S2 (Issue #250 レビュー修正): 正規の再生成手順
         # `make-nixie-assets.py refine tools/nixie-fixture src/assets`
-        # の出力が、コミット済みグリフ 13 点と全点バイト一致する
-        # ことを固定する。置き場所は Python テスト側: 生成器も
+        # の出力が、fixture の 13 点についてコミット済みグリフと
+        # バイト一致することを固定する。置き場所は Python テスト側: 生成器も
         # fixture も Python / tools 側の資産であり、vitest 側の
         # 再生成テスト (nixie-regen.test.ts) は原画シート前提の
         # v2 モード専用で環境変数ゲート付きのため、refine の
@@ -226,10 +232,16 @@ class RefineGlyph(unittest.TestCase):
             )
             self.assertEqual(rc, 0)
             names = sorted(p.name for p in out_dir.iterdir())
-            committed = sorted(p.name for p in ASSETS_DIR.glob("nixie-*.png"))
-            self.assertEqual(len(committed), 13)
-            self.assertEqual(names, committed)
-            for name in committed:
+            # Issue #330: コミット済みは文字 5 点を含む 18 点だが、
+            # fixture は従来の 13 点のみ。期待は fixture の 13 名に
+            # 閉じ、その 13 点についてコミット済みとバイト一致を
+            # 見る (文字のバイト一致は N330-PY-05 が担う)。
+            fixture_names = sorted(
+                p.name for p in FIXTURE_DIR.glob("nixie-*.png")
+            )
+            self.assertEqual(len(fixture_names), 13)
+            self.assertEqual(names, fixture_names)
+            for name in fixture_names:
                 self.assertEqual(
                     (out_dir / name).read_bytes(),
                     (ASSETS_DIR / name).read_bytes(),
@@ -242,6 +254,9 @@ class RefineGlyph(unittest.TestCase):
         # 出力は全点でコミット済みと異なるはず。fixture を使わず
         # 誤って src/assets を入力に再生成する事故は、バイト一致
         # しないことで検出できる (上の S2 と対になる)。
+        # Issue #330: glob 走査のため文字 5 点も自動で対象になる。
+        # 二重適用で文字も変わることは実測済み (本テストが文字を
+        # 含む 18 点で緑であることがその記録)。
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "out"
             rc = gen.main(
@@ -387,6 +402,176 @@ class LegacyMode(unittest.TestCase):
             )
             self.assertEqual(rc, 2)
             self.assertFalse(out_dir.exists())
+
+
+LETTER_NAMES = [f"nixie-letter-{c}.png" for c in "chain"]
+LETTERS_RAW = TOOLS_DIR / "nixie-letters-raw.png"
+
+
+def _letters_sheet(i_thin: bool = False) -> Image.Image:
+    """5 tubes in a row for letters mode. With `i_thin`, the I tube
+    (4th) holds only a thin vertical line instead of a solid block,
+    standing in for the real I filament's thin core."""
+    tube_w, gap, height = 100, 40, 200
+    width = 5 * tube_w + 4 * gap
+    im = Image.new("RGB", (width, height), (0, 0, 0))
+    draw = ImageDraw.Draw(im)
+    for i in range(5):
+        x0 = i * (tube_w + gap)
+        if i_thin and i == 3:
+            cx = x0 + tube_w // 2
+            draw.rectangle([cx - 2, 20, cx + 1, 179], fill=(255, 255, 255))
+        else:
+            draw.rectangle([x0, 20, x0 + tube_w - 1, 179], fill=(255, 255, 255))
+    return im
+
+
+def _png_bytes(im: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+class LettersMode(unittest.TestCase):
+    """letters mode (Issue #330): cuts the 5 letter glyphs
+    (C / H / A / I / N) for the chain popup's CHAIN label out of a
+    committed raw sheet, through the same pipeline as the digits."""
+
+    def test_letters_mode_writes_exactly_the_five_letter_glyphs(self):
+        # N330-PY-01: a 5-tube sheet yields exactly the 5 letter
+        # files (sorted list equality — no extra files, no base).
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "letters-raw.png"
+            _sheet(5).save(raw)
+            out_dir = Path(tmp) / "out"
+            rc = gen.main(
+                ["make-nixie-assets.py", "letters", str(raw), str(out_dir)]
+            )
+            self.assertEqual(rc, 0)
+            names = sorted(p.name for p in out_dir.iterdir())
+            self.assertEqual(names, sorted(LETTER_NAMES))
+
+    def test_wrong_tube_count_raises_system_exit(self):
+        # N330-PY-02: 4 or 6 tubes mismatch the expected cluster
+        # count, so column_clusters raises SystemExit (same shape as
+        # DeriveDot's bad-input pin).
+        for count in (4, 6):
+            with tempfile.TemporaryDirectory() as tmp:
+                raw = Path(tmp) / "letters-raw.png"
+                _sheet(count).save(raw)
+                with self.assertRaises(SystemExit):
+                    gen.main(
+                        [
+                            "make-nixie-assets.py",
+                            "letters",
+                            str(raw),
+                            str(Path(tmp) / "out"),
+                        ]
+                    )
+
+    def test_letters_mode_rejects_wrong_argument_counts(self):
+        # N330-PY-03: too few / too many args after "letters" return
+        # rc=2 and write nothing (same shape as the legacy mode's
+        # old-form rejection).
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "letters-raw.png"
+            _sheet(5).save(raw)
+            out_dir = Path(tmp) / "out"
+            rc = gen.main(["make-nixie-assets.py", "letters", str(raw)])
+            self.assertEqual(rc, 2)
+            self.assertFalse(out_dir.exists())
+            rc = gen.main(
+                [
+                    "make-nixie-assets.py",
+                    "letters",
+                    str(raw),
+                    str(out_dir),
+                    "extra",
+                ]
+            )
+            self.assertEqual(rc, 2)
+            self.assertFalse(out_dir.exists())
+
+    def test_thin_glyph_names_pin(self):
+        # N330-PY-04 (constant pin): the widening set is exactly
+        # digit 1, colon, and — since Issue #330 — letter I.
+        self.assertEqual(
+            gen.THIN_GLYPH_NAMES,
+            frozenset(
+                {"nixie-digit-1.png", "nixie-colon.png", "nixie-letter-i.png"}
+            ),
+        )
+
+    def test_letter_i_is_widened_and_letter_c_is_not(self):
+        # N330-PY-04 (behaviour pin): on a sheet whose I tube holds
+        # only a thin line, the letters-mode output for I equals a
+        # direct glyph_canvas(..., thin=True) application on the I
+        # tube's bbox and differs from thin=False; C equals the
+        # direct thin=False application. This pins the name → thin
+        # mapping itself, not just the constant.
+        sheet = _letters_sheet(i_thin=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "letters-raw.png"
+            sheet.save(raw)
+            out_dir = Path(tmp) / "out"
+            rc = gen.main(
+                ["make-nixie-assets.py", "letters", str(raw), str(out_dir)]
+            )
+            self.assertEqual(rc, 0)
+            lum = gen.luminance(sheet)
+            clusters = gen.column_clusters(lum, 5)
+
+            i_bbox = gen.tube_bbox(lum, *clusters[3])
+            widened = _png_bytes(gen.glyph_canvas(sheet, i_bbox, thin=True))
+            plain = _png_bytes(gen.glyph_canvas(sheet, i_bbox, thin=False))
+            actual_i = (out_dir / "nixie-letter-i.png").read_bytes()
+            self.assertEqual(actual_i, widened)
+            self.assertNotEqual(actual_i, plain)
+
+            c_bbox = gen.tube_bbox(lum, *clusters[0])
+            plain_c = _png_bytes(gen.glyph_canvas(sheet, c_bbox, thin=False))
+            self.assertEqual(
+                (out_dir / "nixie-letter-c.png").read_bytes(), plain_c
+            )
+
+    def test_committed_raw_reproduces_committed_letters_byte_for_byte(self):
+        # N330-PY-05 (determinism, design §1.4): the raw sheet is
+        # committed in the repo, so — unlike the env-gated vitest
+        # regen test — this runs unconditionally: two runs agree
+        # with each other and with the committed letter glyphs.
+        with tempfile.TemporaryDirectory() as tmp:
+            outs = []
+            for tag in ("a", "b"):
+                out_dir = Path(tmp) / tag
+                rc = gen.main(
+                    [
+                        "make-nixie-assets.py",
+                        "letters",
+                        str(LETTERS_RAW),
+                        str(out_dir),
+                    ]
+                )
+                self.assertEqual(rc, 0)
+                outs.append(out_dir)
+            for name in LETTER_NAMES:
+                self.assertEqual(
+                    (outs[0] / name).read_bytes(),
+                    (outs[1] / name).read_bytes(),
+                    name,
+                )
+                self.assertEqual(
+                    (outs[0] / name).read_bytes(),
+                    (ASSETS_DIR / name).read_bytes(),
+                    name,
+                )
+
+    def test_committed_raw_detects_as_five_tubes(self):
+        # N330-PY-06: the committed raw sheet's premise, isolated so
+        # a failure here points at the raw sheet rather than at the
+        # byte comparison in N330-PY-05.
+        raw = Image.open(LETTERS_RAW).convert("RGB")
+        clusters = gen.column_clusters(gen.luminance(raw), 5)
+        self.assertEqual(len(clusters), 5)
 
 
 if __name__ == "__main__":
