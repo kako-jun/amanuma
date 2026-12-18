@@ -353,7 +353,7 @@ class MenuItems(unittest.TestCase):
                 ("continue", "つづきから", "CONTINUE"),
                 ("single", "シングル", "SINGLE"),
                 ("battle", "バトル", "BATTLE"),
-                ("problem", "問題", "PROBLEM"),
+                ("problem", "問題", "CHALLENGE"),
                 ("options", "設定", "SETTINGS"),
             ],
         )

@@ -19,6 +19,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { STRINGS, t, type StringKey } from './i18n'
+import { TITLE_MENU_LABELS } from '../scenes/TitleScene'
 import { getLanguage, setLanguage } from './language'
 import * as scoreDisplay from '../game/scoreDisplay'
 
@@ -306,5 +307,33 @@ describe('i18n 辞書 (Issue #203)', () => {
       key => /[a-z]/.test(stripPlaceholders(STRINGS.en[key]))
     )
     expect(keysWithLowercase.sort()).toEqual([...proseExceptions].sort())
+  })
+
+  it('QA319-04: en の表示値としての "PROBLEM" は、タイトルメニューラベル (TITLE_MENU_LABELS.en) と辞書 (STRINGS.en) の全値のどこにも完全一致で残っていない (Issue #319: 表示は CHALLENGE へ統一。内部識別子 kind "problem" やファイル名は対象外のため、repo 全体 grep ではなく表示値の列挙走査で固定する。I18N-14 と同じ流儀)', () => {
+    for (const value of Object.values(TITLE_MENU_LABELS.en)) {
+      expect(value).not.toBe('PROBLEM')
+    }
+    for (const value of Object.values(STRINGS.en)) {
+      expect(value).not.toBe('PROBLEM')
+    }
+    // 置き換え先そのものもここで固定する (ゼロ件だけでは空振りを検出できない)。
+    expect(TITLE_MENU_LABELS.en.problem).toBe('CHALLENGE')
+    expect(STRINGS.en.panelJsonPlaceholder).toBe(
+      'Enter challenge JSON or a challenge URL'
+    )
+    // ja の表示は完全不変 (DT-1: ja×表示は切り分け対象外で従来通り)。
+    expect(TITLE_MENU_LABELS.ja.problem).toBe('問題')
+    expect(STRINGS.ja.panelJsonPlaceholder).toBe(
+      '問題JSON または 問題URL を入力'
+    )
+  })
+
+  it('QA319-05: en の表示文 (タイトルメニューラベル全値・辞書全値) には "problem" が大小無視の部分一致でも残っていない (Issue #319: プレースホルダ文中の "problem JSON / problem URL" のような文内残存を拾うため部分一致で固定する。走査対象は表示値だけなので、内部識別子は自然に対象外)', () => {
+    for (const [kind, value] of Object.entries(TITLE_MENU_LABELS.en)) {
+      expect(value, `TITLE_MENU_LABELS.en.${kind}`).not.toMatch(/problem/i)
+    }
+    for (const [key, value] of Object.entries(STRINGS.en)) {
+      expect(value, `STRINGS.en.${key}`).not.toMatch(/problem/i)
+    }
   })
 })

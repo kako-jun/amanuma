@@ -625,6 +625,75 @@ export const TITLE_MENU_RIGHT_MARGIN_PX = 8
 export const TITLE_MENU_BOTTOM_MARGIN_PX = 28
 
 /**
+ * タイトルメニュー画像行の左側の最小余白 [px] (Issue #319)。
+ *
+ * 画像行は右端アンカー (右マージン
+ * {@link TITLE_MENU_RIGHT_MARGIN_PX} = 8px) のため、幅の広い行は
+ * 左端が画面外へ出うる。左側にも最低この余白を残すことを
+ * {@link titleMenuImageScale} の fit cap の条件にする。値の根拠:
+ * ロゴの左マージン 20px ({@link TITLE_LOGO_MARGIN_PX}) はロゴ専用の
+ * 構図値でありメニュー行には転用しない。メニュー行自身の端の規則は
+ * 右マージン 8px (Issue #193) であり、リザルト操作行の fit cap
+ * (Issue #280、`resultReplayEnPortraitMaxDisplayWidthPx`) も
+ * 「左クリアランス = 右マージン」と対称に取った先例があるため、
+ * 本値も右マージンと同値の 8px とする (DESIGN.md §3 の例外表 (vi))。
+ */
+export const TITLE_MENU_LEFT_MIN_MARGIN_PX = 8
+
+/**
+ * タイトルメニュー画像行の表示幅上限 [px] (Issue #319)。
+ *
+ * 右端アンカーの行が左側の最小余白
+ * ({@link TITLE_MENU_LEFT_MIN_MARGIN_PX}) を割り込まないための上限で、
+ * `viewW − 右マージン − 左最小余白`。標準ビュー (横長 800 /
+ * 縦長 420) では最長の英語 CHALLENGE 行 (縦長表示幅 ≈367.0px) でも
+ * 上限 (縦長 404px) に届かないため、cap は発動しない。
+ */
+export function titleMenuImageMaxDisplayWidthPx(viewW: number): number {
+  return viewW - TITLE_MENU_RIGHT_MARGIN_PX - TITLE_MENU_LEFT_MIN_MARGIN_PX
+}
+
+/**
+ * タイトルメニュー画像行の表示スケール (純粋関数、Issue #319)。
+ *
+ * 原則は全行一律に表示高さ基準: `menuImageHeight / texHeight`
+ * (landscape 88 / portrait 84)。例外は fit cap のみ: 高さ基準の
+ * 表示幅が {@link titleMenuImageMaxDisplayWidthPx} を超える行だけ、
+ * 表示幅が上限にちょうど収まるよう均一に縮小する (リザルト情報行の
+ * Issue #275 `resultInfoRowFitScale`、リザルト操作行の Issue #280
+ * `resultRowImageScale` と同種の「はみ出す場合だけ縮める」scoped
+ * shrink、DESIGN.md §3 の例外表 (vi))。上限以下の行は従来式のまま
+ * (計算結果も従来と等価) で、行の位置・ピッチ・タップ判定
+ * (menuHitWidth) は変えない。
+ *
+ * 退化ガード: 上限幅が 0 以下になるビュー幅 (viewW ≤ 16) では
+ * cap を無効化し、高さ基準の scale をそのまま返す。
+ *
+ * 発動例: 英語 CHALLENGE (852×195) は縦長では高さ基準で
+ * 852 × 84/195 ≈ 367.0px 幅になり、ビュー幅 375px では左端が
+ * 画面端にちょうど接し、360px では約 15px 画面外へ出る
+ * (Issue #319 で PROBLEM 716px 幅から広がった退行)。ビュー幅
+ * 360px では上限 344px が効き、スケールは 344/852 ≈ 0.4038
+ * (高さ基準 84/195 ≈ 0.4308 に対する縮小率 ≈0.9373、表示高さ
+ * ≈78.7px) になって左端が左最小余白 8px の位置に収まる。
+ */
+export function titleMenuImageScale(
+  texWidth: number,
+  texHeight: number,
+  menuImageHeight: number,
+  viewW: number
+): number {
+  const heightScale = menuImageHeight / texHeight
+  const maxDisplayWidth = titleMenuImageMaxDisplayWidthPx(viewW)
+  // 退化ガード: 上限幅が 0 以下になるビュー幅 (viewW ≤ 16) では
+  // cap 側の scale が 0 以下になり行が潰れてしまうため、cap を
+  // 無効化して高さ基準の scale を返す (実在ビューでは到達しないが、
+  // 純粋関数の防御として置く)。
+  if (maxDisplayWidth <= 0) return heightScale
+  return Math.min(heightScale, maxDisplayWidth / texWidth)
+}
+
+/**
  * タイトル画面のレイアウト一式 (Issue #85 追加スコープ、Issue #99 で
  * 全面表示＋オーバーレイ単一機構へ移行、Issue #112 で再構成)。
  *
