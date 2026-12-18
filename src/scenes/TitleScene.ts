@@ -119,6 +119,7 @@ import {
   titleBestReadoutPosition,
   titleLayout,
   titleLogoSpritePlacement,
+  titleMenuImageScale,
   type TitleLayout,
 } from './layout'
 import { NixieGlyphRow, type NixieTextureSet } from './NixieScoreDisplay'
@@ -964,7 +965,16 @@ export class TitleScene extends Container {
     if (entry.sprite) {
       const tex = entry.sprite.texture
       if (tex && tex.width > 0 && tex.height > 0) {
-        const scale = layout.menuImageHeight / tex.height
+        // Issue #319: 表示スケールは layout.ts の純粋関数が決める。
+        // 原則は表示高さ基準で、表示幅がビュー幅由来の上限を超える
+        // 行だけ fit cap で均一に縮小する (標準ビューでは全行とも
+        // 従来と等価)。行の位置・ピッチ・タップ判定は変えない。
+        const scale = titleMenuImageScale(
+          tex.width,
+          tex.height,
+          layout.menuImageHeight,
+          layout.viewW
+        )
         entry.sprite.scale.set(scale)
         entry.displayWidth = tex.width * scale
         // Issue #272: キャンバス右端ではなくインク (文字の芯) の右端が
@@ -972,10 +982,13 @@ export class TitleScene extends Container {
         // 差分だけスプライトをずらす (和文は基準で 0、従来通り)。
         // hover 下線の右端 (spriteRightOffsetPx) もキャンバス右端に
         // 合わせて同じ量だけ追随させる。
+        // Issue #319: インク補正は実際の表示高さ (fit cap で縮小した
+        // 場合はその高さ) で引く。cap が効かない行では
+        // tex.height × scale = menuImageHeight で従来と等価。
         const shift = titleMenuInkShiftPx(
           this.language,
           entry.action as TitleMenuKind,
-          layout.menuImageHeight
+          tex.height * scale
         )
         entry.sprite.x = shift
         entry.spriteRightOffsetPx = shift
