@@ -11,14 +11,14 @@
  *   将来 `public/sounds/` に音ファイルを置けばそのまま鳴り出す。
  * - 例外 1: ファイル SFX は、キーごとに登録されたバリアント本数
  *   (`SFX_VARIANT_COUNTS`) が 2 以上の場合、番号付きファイル
- *   (`{key}-{1..N}.mp3`) から再生ごとにランダムに 1 本選び、
+ *   (`{key}-{1..N}.ogg`) から再生ごとにランダムに 1 本選び、
  *   `playbackRate` で ±4% のピッチ揺らぎを付けて鳴らす
  *   (Issue #52 / #165 / #302)。現在登録があるのは `block-splash`
  *   (着水のぽちゃん, 3 本) のみで、`block-splash` は加えて
  *   読み込み・再生に失敗したら WebAudio 合成 (`playSplash`) に
  *   フォールバックする。
  * - 例外 2: `block-land` (硬いガラスのカラカラ) と `block-clear` (ヒビの
- *   パリッ) は mp3 実音が無いため、
+ *   パリッ) は ogg 実音が無いため、
  *   WebAudio 合成 (`sfxSynth.ts`) で鳴らす (Issue #106 / #131)。合成には
  *   AudioContext が必要で、作れない環境では従来のファイル再生に
  *   フォールバックする。合成パラメータは注入可能な乱数で毎回変わる:
@@ -92,7 +92,7 @@ export interface SoundManagerOptions {
 
 /**
  * 着水音 (`block-splash`) のサンプル数 (Issue #165)。
- * `public/sounds/block-splash-{1..N}.mp3` を再生ごとにランダムに 1 本選ぶ。
+ * `public/sounds/block-splash-{1..N}.ogg` を再生ごとにランダムに 1 本選ぶ。
  */
 export const SPLASH_SAMPLE_COUNT = 3
 
@@ -100,13 +100,13 @@ export const SPLASH_SAMPLE_COUNT = 3
  * ファイル SFX のバリアント本数テーブル (Issue #302)。
  *
  * 定義テーブルは不変 (`Object.freeze` 済み、型も `Readonly`)。
- * 本数が 2 以上のキーは、ファイル再生時に `{key}-{1..N}.mp3` から
+ * 本数が 2 以上のキーは、ファイル再生時に `{key}-{1..N}.ogg` から
  * 再生ごとにランダムに 1 本選び、±`PITCH_JITTER` のピッチ揺らぎを
  * 付けて鳴らす。本数が 1 以下または未登録のキーは従来通り
- * `{key}.mp3` の単一ファイルを揺らぎなしで再生する。
+ * `{key}.ogg` の単一ファイルを揺らぎなしで再生する。
  * ただし `block-splash` は専用経路 (`playSplashSample`) で対象外:
  * 本数が 1 以下でも `pickVariation` のクランプで
- * `block-splash-1.mp3` + ピッチ付きになる。
+ * `block-splash-1.ogg` + ピッチ付きになる。
  * 初期値は現行と同一で、`block-splash` のみ登録する。
  */
 export const SFX_VARIANT_COUNTS: Readonly<Partial<Record<SfxKey, number>>> =
@@ -208,9 +208,9 @@ export class SoundManager {
    * ファイル SFX の共通再生経路 (Issue #302)。
    *
    * - 実効バリアント本数が 2 以上のキー: `pickVariation` で
-   *   `{key}-{1..N}.mp3` から 1 本を選び、`preservesPitch = false` +
+   *   `{key}-{1..N}.ogg` から 1 本を選び、`preservesPitch = false` +
    *   `playbackRate = pitchFactor` でピッチ揺らぎを付ける。
-   * - 本数が 1 以下または未登録のキー: 従来通り `{key}.mp3` の単一
+   * - 本数が 1 以下または未登録のキー: 従来通り `{key}.ogg` の単一
    *   ファイルを再生し、`playbackRate` / `preservesPitch` には触らない。
    *
    * いずれも 404 や再生失敗は黙って無視する (フォールバックしない)。
@@ -223,10 +223,10 @@ export class SoundManager {
     let pitchFactor: number | null = null
     if (count >= 2) {
       const variation = pickVariation(this.random, count)
-      src = `${this.basePath}${key}-${variation.variantIndex + 1}.mp3`
+      src = `${this.basePath}${key}-${variation.variantIndex + 1}.ogg`
       pitchFactor = variation.pitchFactor
     } else {
-      src = `${this.basePath}${key}.mp3`
+      src = `${this.basePath}${key}.ogg`
     }
     let audio: HTMLAudioElement
     try {
@@ -259,7 +259,7 @@ export class SoundManager {
   }
 
   /**
-   * 着水音 (Issue #165)。`block-splash-{1..N}.mp3` から 1 本を注入乱数で選び、
+   * 着水音 (Issue #165)。`block-splash-{1..N}.ogg` から 1 本を注入乱数で選び、
    * `playbackRate` (+ `preservesPitch = false`) で ±`PITCH_JITTER` のピッチ
    * 揺らぎを付けて再生する。既存の SFX と同じクローン方式 (`new Audio`) の
    * まま、WebAudio のデコード・バッファ管理を持ち込まない。
@@ -292,7 +292,7 @@ export class SoundManager {
     )
     let audio: HTMLAudioElement
     try {
-      audio = new Audio(`${this.basePath}block-splash-${variantIndex + 1}.mp3`)
+      audio = new Audio(`${this.basePath}block-splash-${variantIndex + 1}.ogg`)
     } catch {
       fallback()
       return
@@ -338,7 +338,7 @@ export class SoundManager {
     const prev = this.currentBgm
     let next: HTMLAudioElement
     try {
-      next = new Audio(`${this.basePath}${key}.mp3`)
+      next = new Audio(`${this.basePath}${key}.ogg`)
     } catch {
       return
     }
