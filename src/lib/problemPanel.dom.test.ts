@@ -1434,6 +1434,12 @@ describe('problemPanel DOM タップスルーガードとシード既定 (Issue 
     )[0]
   }
 
+  function garbageInputEl(): HTMLInputElement {
+    return sectionEl(0).querySelectorAll<HTMLInputElement>(
+      '.problem-panel__input'
+    )[3]
+  }
+
   function textareaEl(): HTMLTextAreaElement {
     return rootEl().querySelector<HTMLTextAreaElement>(
       '.problem-panel__textarea'
@@ -1460,10 +1466,15 @@ describe('problemPanel DOM タップスルーガードとシード既定 (Issue 
     )
   }
 
-  /** 合成イベントは bubbles / cancelable が無いとガードを観測できない。 */
+  /**
+   * 合成イベントは bubbles / cancelable が無いとガードを観測できない。
+   * click は MouseEvent で配送する: チェックボックスのトグルのような
+   * 活性化動作は MouseEvent の click でしか起きず、汎用の Event では
+   * 「呑まれなくても変わらない」空虚な観測になるため。
+   */
   function fire(target: EventTarget, type: string): Event {
     const event =
-      type === 'mousedown'
+      type === 'mousedown' || type === 'click'
         ? new MouseEvent(type, { bubbles: true, cancelable: true })
         : new Event(type, { bubbles: true, cancelable: true })
     target.dispatchEvent(event)
@@ -1763,5 +1774,101 @@ describe('problemPanel DOM タップスルーガードとシード既定 (Issue 
     expect(seedInputEl().value).toBe('1')
     expect(textareaEl().value).toBe(before)
     expect(startButtonEl().disabled).toBe(false)
+  })
+
+  // --- タップスルーガードの互換 click 拡張 (Issue #320 レビュー S1) ---
+  //
+  // mousedown の preventDefault は後続の click の配送を止めないため、
+  // ガードが mousedown を実際に遮断したときに限り、続く click を
+  // 1 回だけ root のキャプチャ相で呑む。stopPropagation の観測は、
+  // 対象要素自身の click ハンドラが呼ばれないことで見る。
+
+  it('P320-PNL-25: mousedown を遮断した直後の「はじめる」への click は呑まれて開始しない (互換 click の swallow)', () => {
+    const { panel, onStartProblem } = createPanel320()
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    const click = fire(startButtonEl(), 'click')
+    expect(click.defaultPrevented).toBe(true)
+    // ボタン自身の click ハンドラへ届いていない = stopPropagation 済み。
+    expect(onStartProblem).not.toHaveBeenCalled()
+  })
+
+  it('P320-PNL-26: click の swallow は 1 回限りで、呑まれた後の 2 回目の click は通常通り配送されて開始する', () => {
+    const { panel, onStartProblem } = createPanel320()
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    expect(fire(startButtonEl(), 'click').defaultPrevented).toBe(true)
+    expect(onStartProblem).not.toHaveBeenCalled()
+    const second = fire(startButtonEl(), 'click')
+    expect(second.defaultPrevented).toBe(false)
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    expect(onStartProblem).toHaveBeenCalledWith(INITIAL_SPEC)
+  })
+
+  it('P320-PNL-27: mousedown 遮断の後にパネル内 pointerdown が来ると click は呑まれず通常通り開始する (pointerdown でフラグ解除)', () => {
+    const { panel, onStartProblem } = createPanel320()
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    fire(seedInputEl(), 'pointerdown')
+    const click = fire(startButtonEl(), 'click')
+    expect(click.defaultPrevented).toBe(false)
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    expect(onStartProblem).toHaveBeenCalledWith(INITIAL_SPEC)
+  })
+
+  it('P320-PNL-28: mousedown 遮断の後にパネル内 keydown が来ると click は呑まれず、keydown はガード本体を解除しない (swallow フラグのみ解除)', () => {
+    const { panel, onStartProblem } = createPanel320()
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    fire(seedInputEl(), 'keydown')
+    const click = fire(startButtonEl(), 'click')
+    expect(click.defaultPrevented).toBe(false)
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    // ガード本体は最初の mousedown で消費済みのため、張り直した
+    // (再入場した) 状態で keydown 単独を与えて本体が解けないことを
+    // 見る: keydown の後でも pointerdown 無しの mousedown は依然
+    // preventDefault される。
+    panel.setMode(null)
+    panel.setMode('problem')
+    fire(seedInputEl(), 'keydown')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+  })
+
+  it('P320-PNL-29: mousedown 遮断の後に game へ退場すると、パネル内要素への click は呑まれない (退場でフラグ解除)', () => {
+    const { panel, onStartProblem } = createPanel320()
+    panel.setMode('problem')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    panel.setMode('game')
+    const click = fire(startButtonEl(), 'click')
+    expect(click.defaultPrevented).toBe(false)
+    // 呑まれていなければボタン自身のハンドラへ届いて開始する。
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+  })
+
+  it('P320-PNL-30: pointerdown 先行の通常の mousedown は遮断されず、続く click も呑まれない (消費が無ければフラグは立たない)', () => {
+    const { panel, onStartProblem } = createPanel320()
+    panel.setMode('problem')
+    fire(seedInputEl(), 'pointerdown')
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(false)
+    const click = fire(startButtonEl(), 'click')
+    expect(click.defaultPrevented).toBe(false)
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    expect(onStartProblem).toHaveBeenCalledWith(INITIAL_SPEC)
+  })
+
+  it('P320-PNL-31: mousedown 遮断後の click の swallow はボタンに限らず、お邪魔チェックボックスへ配送された click もトグルしない', () => {
+    const { panel } = createPanel320()
+    panel.setMode('problem')
+    const garbage = garbageInputEl()
+    expect(garbage.checked).toBe(false)
+    expect(fire(seedInputEl(), 'mousedown').defaultPrevented).toBe(true)
+    const click = fire(garbage, 'click')
+    expect(click.defaultPrevented).toBe(true)
+    expect(garbage.checked).toBe(false)
+    // 対照: 呑むのは 1 回限りで、次の click は通常通りトグルする
+    // (合成 click がトグルを起こしうることの確認を兼ねる)。
+    const second = fire(garbage, 'click')
+    expect(second.defaultPrevented).toBe(false)
+    expect(garbage.checked).toBe(true)
   })
 })
