@@ -966,8 +966,8 @@ export class TitleScene extends Container {
   private placeMenuImageEntry(entry: MenuEntry, layout: TitleLayout): void {
     entry.node.x = layout.menuRightX
     entry.node.y = entry.centerY
-    // Issue #335 レビュー S1: この呼び出しで有効テクスチャから算出した
-    // 実効表示幅 (テクスチャ無効時は 0)。タップ判定幅は下で
+    // この呼び出しで有効テクスチャから算出した実効表示幅
+    // (テクスチャ無効時は 0)。タップ判定幅は下で
     // entry.displayWidth ではなくこちらから決め、stale な
     // displayWidth (前回レイアウト等の残り) に依存しないようにする。
     let effectiveDisplayWidth = 0
@@ -978,7 +978,7 @@ export class TitleScene extends Container {
         // 原則は表示高さ基準で、表示幅がビュー幅由来の上限を超える
         // 行だけ fit cap で均一に縮小する (標準ビューでは全行とも
         // 従来と等価)。行の位置・ピッチは変えない (タップ判定は
-        // Issue #335 で「問題」行だけ表示幅へ追随させる。下記参照)。
+        // 全行で表示幅へ追随させる。下記参照)。
         const scale = titleMenuImageScale(
           tex.width,
           tex.height,
@@ -1006,22 +1006,20 @@ export class TitleScene extends Container {
         entry.spriteRightOffsetPx = shift
       }
     }
-    // Issue #335: タップ判定は原則として従来幅 (menuHitWidth = 320) の
-    // ままであるが、メイン段の「問題」行だけは例外として表示幅まで
-    // 広げる。EN の CHALLENGE は表示幅が横長 ≈384.49px / 縦長
-    // ≈367.02px と 320 を超え、判定の左端より左へはみ出した部分が
-    // タップできなかったためである。他行 (CONTINUE 等) は本 Issue の
-    // 対象外で従来どおり 320 のままにする。幅は max で取る: JA の
-    // 「問題」は表示幅が 320 未満なので現行幅へ据え置かれ (縮小しない)、
-    // テクスチャ欠落時も従来幅 320 になる。また実効表示幅は
-    // Issue #319 の fit cap 適用後の実表示幅なので、
-    // ビュー幅 360 で cap が効くときは表示幅 344 に自動で追随する。
+    // Issue #337: タップ判定幅は全行共通で
+    // max(menuHitWidth = 320, 実効表示幅) とする (Issue #335 で
+    // 「問題」行だけに入れた例外を全行の一般ルールへ格上げした)。
+    // EN では CONTINUE (表示幅 ≈344px) / SETTINGS (≈327px) /
+    // CHALLENGE (横長 ≈384.49px / 縦長 ≈367.02px) が 320 を超え、
+    // 判定の左端より左へはみ出した部分がタップできなかったためで
+    // ある。幅は max で取る: 表示幅が 320 未満の JA 行は現行幅へ
+    // 据え置かれ (縮小しない)、テクスチャ欠落時 (実効表示幅 0) も
+    // 従来幅 320 になる。また実効表示幅は Issue #319 の fit cap
+    // 適用後の実表示幅なので、ビュー幅 360 で cap が効くときは
+    // 表示幅 344 に自動で追随する (狭幅ビューにも追随する)。
     // 判定は表示幅の算出 (上のスプライト拡縮) の後に決める必要がある
     // ため、hitArea の反映はここで行う。
-    const hitWidth =
-      entry.action === 'problem'
-        ? Math.max(layout.menuHitWidth, effectiveDisplayWidth)
-        : layout.menuHitWidth
+    const hitWidth = Math.max(layout.menuHitWidth, effectiveDisplayWidth)
     entry.hitArea.x = -hitWidth
     entry.hitArea.y = -layout.menuLineHeight / 2
     entry.hitArea.width = hitWidth
@@ -1578,10 +1576,9 @@ export class TitleScene extends Container {
     node.cursor = 'pointer'
     // タップ判定の初期値は右端アンカーの既定幅 menuHitWidth (320px、
     // 高さは行ピッチ全体) で、レイアウト時に placeMenuImageEntry が
-    // 引き直す (「問題」行だけ Issue #335 の例外で表示幅まで広がる)。
-    // 大半のグリフ範囲はこの幅に収まるが、
-    // en の CONTINUE (表示幅 ≈344px) / SETTINGS (≈327px) など
-    // 最も広い項目は、判定の左端を数 px はみ出して透明な余白側に広がる。
+    // 全行で max(320, 実効表示幅) へ引き直す (Issue #337)。
+    // en の CONTINUE (表示幅 ≈344px) / SETTINGS (≈327px) /
+    // CHALLENGE (≈384px) など 320 を超える行は表示幅まで広がる。
     const hitArea = new Rectangle(
       -this.layout.menuHitWidth,
       -this.layout.menuLineHeight / 2,
