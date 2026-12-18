@@ -2465,3 +2465,155 @@ describe('NixieScoreDisplay 右アンカー行のコア中心不変条件 (Issue
     expect(movesCore).toBeCloseTo(scoreCore - 1.705, 10)
   })
 })
+
+describe('NixieScoreDisplay setRenderScale (Issue #314)', () => {
+  let displays: NixieScoreDisplay[] = []
+
+  afterEach(() => {
+    for (const d of displays) d.destroy({ children: true })
+    displays = []
+    vi.restoreAllMocks()
+  })
+
+  function makeScore(): NixieScoreDisplay {
+    const d = new NixieScoreDisplay({ mode: 'score', scale: 0.62 })
+    displays.push(d)
+    return d
+  }
+
+  function makeTime(): NixieScoreDisplay {
+    const d = new NixieScoreDisplay({ mode: 'time', scale: 0.8 })
+    displays.push(d)
+    return d
+  }
+
+  it('NX314-N-01: 生成直後は等倍で、実効寸法は構築時スケールの寸法そのもの', () => {
+    const score = makeScore()
+    expect(score.scale.x).toBe(1)
+    expect(score.scale.y).toBe(1)
+    expect(score.unitWidth).toBeCloseTo(119.04, 10)
+    expect(score.unitHeight).toBeCloseTo(58.28, 10)
+    const time = makeTime()
+    expect(time.scale.x).toBe(1)
+    expect(time.scale.y).toBe(1)
+    expect(time.unitWidth).toBeCloseTo(103.38133333333333, 10)
+    expect(time.unitHeight).toBeCloseTo(20.8, 10)
+  })
+
+  it('NX314-N-02: setRenderScale(1) は等倍のまま (繰り返しても同じ)', () => {
+    const score = makeScore()
+    score.setRenderScale(1)
+    expect(score.scale.x).toBe(1)
+    expect(score.scale.y).toBe(1)
+    expect(score.unitWidth).toBeCloseTo(119.04, 10)
+    expect(score.unitHeight).toBeCloseTo(58.28, 10)
+    score.setRenderScale(1)
+    expect(score.scale.x).toBe(1)
+    expect(score.scale.y).toBe(1)
+    expect(score.unitWidth).toBeCloseTo(119.04, 10)
+    expect(score.unitHeight).toBeCloseTo(58.28, 10)
+  })
+
+  it('NX314-N-03: スコア表示へ 1/0.62 を掛けると scale 1 相当の寸法になる', () => {
+    const score = makeScore()
+    score.setRenderScale(1 / 0.62)
+    expect(score.scale.x).toBeCloseTo(1.612903, 6)
+    expect(score.scale.y).toBeCloseTo(1.612903, 6)
+    expect(score.unitWidth).toBeCloseTo(192.0, 10)
+    expect(score.unitHeight).toBeCloseTo(94.0, 10)
+  })
+
+  it('NX314-N-04: 経過時間表示へ 1.25 を掛けると scale 1 相当の寸法になる', () => {
+    const time = makeTime()
+    time.setRenderScale(1.25)
+    expect(time.unitWidth).toBeCloseTo(129.22666666666666, 10)
+    expect(time.unitHeight).toBeCloseTo(26.0, 10)
+  })
+
+  it('NX314-N-05: 中間倍率 ((0.496/0.6)/0.62) では寸法も比例する', () => {
+    const score = makeScore()
+    score.setRenderScale(0.496 / 0.6 / 0.62)
+    expect(score.scale.x).toBeCloseTo(1.333333, 6)
+    expect(score.unitWidth).toBeCloseTo(158.72, 10)
+    expect(score.unitHeight).toBeCloseTo(77.7067, 4)
+  })
+
+  it('NX314-N-06: 拡大後に setRenderScale(1) で基準寸法と scale ちょうど 1 へ戻る', () => {
+    const score = makeScore()
+    score.setRenderScale(1 / 0.62)
+    score.setRenderScale(1)
+    expect(score.scale.x).toBe(1)
+    expect(score.scale.y).toBe(1)
+    expect(score.unitWidth).toBeCloseTo(119.04, 10)
+    expect(score.unitHeight).toBeCloseTo(58.28, 10)
+  })
+
+  it('NX314-N-07: 繰り返し呼んでも累積せず、最後の倍率がそのまま効く (絶対設定)', () => {
+    const score = makeScore()
+    score.setRenderScale(1.25)
+    score.setRenderScale(1.25)
+    expect(score.scale.x).toBeCloseTo(1.25, 10)
+    expect(score.scale.x).not.toBeCloseTo(1.5625, 10)
+    score.setRenderScale(1.612903)
+    expect(score.unitWidth).toBeCloseTo(192.0, 4)
+    expect(score.unitHeight).toBeCloseTo(94.0, 4)
+  })
+
+  it('NX314-N-08: 退化した倍率 (0 / 負 / 非有限) は等倍として扱われる', () => {
+    const score = makeScore()
+    for (const factor of [0, -1.5, NaN, Infinity, -Infinity]) {
+      score.setRenderScale(1.612903)
+      score.setRenderScale(factor)
+      expect(score.scale.x).toBe(1)
+      expect(score.scale.y).toBe(1)
+      expect(score.unitWidth).toBeCloseTo(119.04, 10)
+      expect(score.unitHeight).toBeCloseTo(58.28, 10)
+    }
+  })
+
+  it('NX314-N-09: 1 未満の倍率もそのまま効く (この層ではクランプしない)', () => {
+    const score = makeScore()
+    score.setRenderScale(0.5)
+    expect(score.unitWidth).toBeCloseTo(59.52, 10)
+    expect(score.unitHeight).toBeCloseTo(29.14, 10)
+  })
+
+  it('NX314-N-10: 倍率変更はスコア文字列・表示位置・内部レイアウト寸法を変えない', () => {
+    const score = makeScore()
+    score.setScore(1230)
+    score.x = 12
+    score.y = 34
+    score.setRenderScale(1.612903)
+    expect(score.getScoreString()).toBe('001230')
+    expect(score.x).toBe(12)
+    expect(score.y).toBe(34)
+    expect(artworkInternals(score).layout.width).toBeCloseTo(119.04, 10)
+
+    // アートワーク表示でも同じ (内部レイアウトは構築時のまま、実効寸法だけが倍率に従う)。
+    const art = new NixieScoreDisplay({
+      mode: 'score',
+      scale: 0.62,
+      textures: artworkTextures(),
+    })
+    displays.push(art)
+    art.setScore(1230)
+    art.setRenderScale(1.612903)
+    expect(art.getScoreString()).toBe('001230')
+    expect(artworkInternals(art).layout.width).toBeCloseTo(119.04, 10)
+    expect(art.unitWidth).toBeCloseTo(192.0, 4)
+    expect(art.unitHeight).toBeCloseTo(94.0, 4)
+  })
+
+  it('NX314-N-11: setRenderScale と fitToBandHeight は同じ倍率フィールドを共有し、後の呼び出しが勝つ', () => {
+    // 本番経路は分離している (対戦: setRenderScale のみ / シングル:
+    // fitToBandHeight のみ)。ここでは共有フィールドであること自体を固定する。
+    const full = new NixieScoreDisplay({ mode: 'full', scale: 1 })
+    displays.push(full)
+    full.setRenderScale(2)
+    expect(full.unitHeight).toBeCloseTo(188, 10)
+    full.fitToBandHeight(10000)
+    expect(full.unitHeight).toBeCloseTo(94, 10)
+    expect(full.scale.x).toBe(1)
+    expect(full.scale.y).toBe(1)
+  })
+})

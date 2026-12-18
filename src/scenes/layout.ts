@@ -323,6 +323,106 @@ export const BATTLE_NIXIE_SCALE = 0.62
 /** 対戦の共有経過時間表示のスケール (Issue #109)。 */
 export const BATTLE_NIXIE_TIME_SCALE = 0.8
 
+/** 対戦のニキシー管表示のスケール一式 (Issue #314)。 */
+export interface BattleNixieScales {
+  /** 各プレイヤー表示 (スコア + 差分) のスケール。 */
+  score: number
+  /** 共有の経過時間表示のスケール。 */
+  time: number
+}
+
+/**
+ * 対戦メーターの基準ステージスケール (Issue #314)。
+ *
+ * 対戦のメータースケール (スコア 0.62 / 経過時間 0.8) は、ステージ
+ * スケールが概ね 0.8 以上の画面を想定して決めたもので、そのとき画面上の
+ * スコアグリフは 40 × 0.62 × 0.8 ≈ 19.8 CSS px になる。ステージスケールが
+ * それを下回るとグリフが可読性を割る大きさまで縮むため、縦長ウィンドウ
+ * では {@link battleNixieScalesForStageScale} で補正する。
+ */
+export const BATTLE_NIXIE_REFERENCE_STAGE_SCALE = 0.8
+
+/**
+ * 対戦メーター補正のスコアスケール上限 (Issue #314)。
+ *
+ * 上限の根拠は帯の幾何: 盤面 240×480 ではスコアユニットは scale 1.0 で
+ * 192.0×94.0 になり下端は 102 で盤面上端 (約 103.80) の約 1.8px 上に
+ * 収まる (シングル横長が既に認めているクリアランスと同じ)。
+ */
+export const BATTLE_NIXIE_SCORE_SCALE_MAX = 1
+/**
+ * 対戦メーター補正の経過時間スケール上限 (Issue #314)。
+ *
+ * スコアとは別に、時間行のインク幾何から決まる上限。時間行は
+ * 左アンカーで、最も広い文字列 '10:00.000' のインク幅は scale 1 で
+ * `nixieRowTextWidthPx('10:00.000', 22)` ≈ 138.01px になりユニット幅
+ * (約 129.23px) を超える。スコア scale 1 のとき P2 スコアのインク
+ * 左端は 470 + 8 = 478 で、経過時間 scale t のとき時間インク右端は
+ * 400 + t × (138.01 + 8 − 129.2267/2) ≈ 400 + 81.40t になるため、
+ * 1px 以上のインク間隔を要求すると t ≤ 0.9459… となり、上限は
+ * 0.94 とする (上限同士の隅ではインク間隔は約 1.48px — ただし
+ * この 1.48px の間隔が成り立つのは P2 スコアが 6 桁以下の場合
+ * だけである。7 桁の隅 (先頭グリフで決まる最悪約 9.9px の重なり)
+ * は DESIGN.md の #314 項とテスト NX314-L-23 に記録した通り
+ * 別途許容している)。
+ */
+export const BATTLE_NIXIE_TIME_SCALE_MAX = 0.94
+
+/**
+ * ステージスケールに応じた対戦メーターのスケールを返す (純粋関数、
+ * Issue #314)。
+ *
+ * 対戦は縦長ウィンドウでも 800×650 の横長ビューのまま表示するため、
+ * 375×667 の縦長スマートフォンではステージスケールが 375/800 = 0.469
+ * まで下がり、スコアグリフは 40 × 0.62 × 0.469 ≈ 11.6 CSS px
+ * (フィラメント芯は約 8px) まで縮んで文字がかすれて読めなくなる。
+ * レンダラーの解像度は devicePixelRatio 裏付けであり原因ではない:
+ * 原因はユニットスケール × レターボックススケールの二重縮小である。
+ *
+ * 補正は縦長ウィンドウでステージスケールが基準
+ * ({@link BATTLE_NIXIE_REFERENCE_STAGE_SCALE}) を下回るときだけ行い、
+ * 画面上のグリフ寸法が基準時の寸法へ戻るよう基準 / 実スケールの比で
+ * 拡大する。上限はチャンネルごとに別で、スコアは
+ * {@link BATTLE_NIXIE_SCORE_SCALE_MAX} = 1 (シングルのユニット
+ * スケール、帯の幾何が根拠: 盤面 240×480 では帯 (SCORE_TOP_PX 8 〜
+ * 盤面上端約 103.80) の幾何上、スコアユニットは scale 1.0 で
+ * 192.0×94.0 になり下端は 102 で盤面上端の約 1.8px 上に収まる)、
+ * 経過時間は {@link BATTLE_NIXIE_TIME_SCALE_MAX} = 0.94 (時間行の
+ * インク幾何が根拠、定数のドキュメント参照)。スコアユニットの左端
+ * (326 − 192 = 134) は P1 ラベルのグリフ帯 (x ≈ 86〜112) の右に
+ * 収まる: 箱同士の間隔は 22px だが、7 桁スコアではスコアのインクが
+ * ユニットの箱の左へ約 14.7px 伸びるため、インク同士の間隔は
+ * 約 7.3px になる (衝突はしない)。経過時間ユニットは上限 0.94 で
+ * 幅 約 121.47 になり中央配置で x 約 339.26〜460.74 を占める
+ * ({@link battleNixieLayout} の実測はテスト側で固定する)。
+ *
+ * 縦長ウィンドウでない場合、ステージスケールが非有限・0 以下・基準以上
+ * の場合は従来のスケール ({@link BATTLE_NIXIE_SCALE} /
+ * {@link BATTLE_NIXIE_TIME_SCALE}) をそのまま返すため、横長ウィンドウと
+ * シングルプレイは不変である。
+ */
+export function battleNixieScalesForStageScale(
+  stageScale: number,
+  portraitWindow: boolean
+): BattleNixieScales {
+  if (
+    !portraitWindow ||
+    !Number.isFinite(stageScale) ||
+    stageScale <= 0 ||
+    stageScale >= BATTLE_NIXIE_REFERENCE_STAGE_SCALE
+  ) {
+    return { score: BATTLE_NIXIE_SCALE, time: BATTLE_NIXIE_TIME_SCALE }
+  }
+  const ratio = BATTLE_NIXIE_REFERENCE_STAGE_SCALE / stageScale
+  return {
+    score: Math.min(BATTLE_NIXIE_SCORE_SCALE_MAX, BATTLE_NIXIE_SCALE * ratio),
+    time: Math.min(
+      BATTLE_NIXIE_TIME_SCALE_MAX,
+      BATTLE_NIXIE_TIME_SCALE * ratio
+    ),
+  }
+}
+
 /** 対戦のニキシー管表示のレイアウト一式 (ビュー左上原点、Issue #109)。 */
 export interface BattleNixieLayout {
   /** P1 表示 (スコア + 差分) の左上。 */
@@ -352,14 +452,22 @@ export interface BattleNixieLayout {
  *   間にも収まる。
  * - 左上の戻るボタン (Issue #134) とは、各プレイヤー表示が自盤面の
  *   右端寄せで盤面左端より右に収まるため重ならない。
+ *
+ * `scales` は Issue #314 の縦長ウィンドウ補正用で、省略時は従来の
+ * スケール ({@link BATTLE_NIXIE_SCALE} / {@link BATTLE_NIXIE_TIME_SCALE})
+ * で従来と同一の結果を返す。
  */
 export function battleNixieLayout(
   boardWidthPx: number,
-  boardHeightPx: number
+  boardHeightPx: number,
+  scales: BattleNixieScales = {
+    score: BATTLE_NIXIE_SCALE,
+    time: BATTLE_NIXIE_TIME_SCALE,
+  }
 ): BattleNixieLayout {
   const battle = battleLayout(boardWidthPx, boardHeightPx)
-  const scoreUnit = nixieUnitLayout(BATTLE_NIXIE_SCALE, 'score')
-  const timeUnit = nixieUnitLayout(BATTLE_NIXIE_TIME_SCALE, 'time')
+  const scoreUnit = nixieUnitLayout(scales.score, 'score')
+  const timeUnit = nixieUnitLayout(scales.time, 'time')
   return {
     p1Score: {
       x: battle.p1BoardX + boardWidthPx - scoreUnit.width,
