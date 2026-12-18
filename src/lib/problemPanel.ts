@@ -20,6 +20,11 @@
  *   表示されている文字列」を解釈できるかで判定し、ボタンは有効な
  *   ときだけ押せ、押した場合は表示テキストをパースした指定をその
  *   まま開始するため、表示と開始が食い違うことは構造的に無い。
+ *   シードの既定値は '1' で (Issue #320)、エディタは開いた直後から
+ *   シード 1 の問題を開始できる。また開いた操作のタップが入力欄へ
+ *   着地するタップスルーで自動フォーカスしないよう、入場時に
+ *   1 回限りの mousedown ガードを張り、その mousedown を遮断した
+ *   ときに限り続く互換 click も 1 回だけ呑む (Issue #320)。
  *   解釈できないテキストは保持したままエラーをテキストエリア下に
  *   その場表示し、開始を無効化する。シードだけ入れて他を既定のまま
  *   にするのも、このエディタによる問題開始である (シード開始という
@@ -55,15 +60,22 @@ import { parseProblem, serializeProblem } from '../game/problem'
 import { parseProblemFromSearch } from '../game/problemUrl'
 
 /**
- * フォームの既定値 (Issue #187)。URL 開始 (parseProblemFromSearch) の
- * 既定と同一: 目標 make777 / モード scoreAttack /
- * 難易度 easy / お邪魔 off。シードだけ入れた場合は旧シード開始と
- * 同じセッション (5×10 / make777) になる。goalScore / goalMoves は
- * URL 形式に既定が無いためフォーム側の初期値として置く。
+ * フォームの既定値 (Issue #187)。このうち目標 make777 / モード
+ * scoreAttack / 難易度 easy / お邪魔 off は URL 開始
+ * (parseProblemFromSearch) の既定と同一である。シードだけ入れた
+ * 場合は旧シード開始と同じセッション (5×10 / make777) になる。
+ * goalScore / goalMoves は URL 形式に既定が無いためフォーム側の
+ * 初期値として置く。
+ * シードは上記の列挙には含まれない: URL 側にシードの既定は無く、
+ * URL 開始はシードを必須とする。シードの既定 '1' はフォーム側
+ * だけの既定である (Issue #320): エディタの初期指定はシード 1 の
+ * 決定的な問題であり、開いてそのまま開始できる。ユーザーが
+ * シード欄を空にする従来のセマンティクス (シード無し) は変えない。
  * 人数はフォームの値ではない (Issue #223): players フェーズの選択が
  * 正本であり、ここには含まない。
  */
 export const PROBLEM_FORM_DEFAULTS: {
+  seed: string
   goal: ProblemGoal['type']
   goalScore: number
   goalMoves: number
@@ -71,6 +83,7 @@ export const PROBLEM_FORM_DEFAULTS: {
   difficulty: GameDifficulty
   garbage: boolean
 } = {
+  seed: '1',
   goal: 'make777',
   goalScore: 500,
   goalMoves: 10,
@@ -274,6 +287,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   const formBox = el('div', 'problem-panel__section')
   const seedInput = el('input', 'problem-panel__input')
   seedInput.placeholder = t('panelSeedPlaceholder')
+  seedInput.value = PROBLEM_FORM_DEFAULTS.seed
   const goalSelect = selectOf(
     'problem-panel__select',
     [
@@ -334,11 +348,12 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   )
 
   // エディタが保持する単一の正本の指定 (Issue #267)。初期値は
-  // フィールドの既定値から組み立てた、シードも盤面も無い (ゆえに
-  // まだ開始できない) 指定。
+  // フィールドの既定値から組み立てた、シード既定 '1' (Issue #320)
+  // を持つ (盤面は無い) 指定であり、開いた直後から開始できる。
   let currentSpec: ProblemDefinition = {
     version: 1,
-    id: 'problem-',
+    id: `problem-${PROBLEM_FORM_DEFAULTS.seed}`,
+    seed: PROBLEM_FORM_DEFAULTS.seed,
     cols: 5,
     rows: 10,
     goal:
@@ -357,7 +372,8 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     garbage: PROBLEM_FORM_DEFAULTS.garbage,
   }
   // フォームへ入ってからユーザーが触れたか。エラー行は触れるまで
-  // 空のままにする (開始ボタンの無効化は最初から効く)。
+  // 空のままにする (開始ボタンの有効性は最初から現在のテキストで
+  // 判定される)。
   let touched = false
 
   /** 指定を全フィールドへ反映する (人数行を含む)。 */
@@ -561,6 +577,67 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     }
   }
 
+  // タップスルーによる自動フォーカスの遮断 (Issue #320)。経路は
+  // モバイル幅の実ブラウザで実測して特定した: 人数選択のタップは
+  // canvas 上の pointerdown → pointerup で処理され、pointerup の
+  // 処理中にこのパネルが表示される。するとブラウザがそのタップの
+  // 互換マウスイベント (mousedown) を、タップ位置に今あるパネルの
+  // 入力欄 (シード欄 / JSON テキストエリア) へ配送し、その既定動作で
+  // フォーカスしてソフトウェアキーボードが勝手に出る。コード内に
+  // focus() 呼び出しは無く、出所はこの配送である。
+  // 対策は最小にする: フォーム入場時にガードを張り、パネル内への
+  // 本物の pointerdown が先に来ていない mousedown を 1 回だけ
+  // preventDefault する (mousedown の既定動作がフォーカスなので、
+  // これでキーボードは出ない)。ユーザーが欄をタップする場合は
+  // 必ず pointerdown がパネル内に先行するため、その時点でガードは
+  // 解け、通常通りフォーカスする。
+  // ガードは互換 click まで拡張する (Issue #320 レビュー S1):
+  // mousedown の preventDefault は後続の click の配送を止めない
+  // (UI Events 仕様通り) ことが実ブラウザ再検証で分かり、タップ位置が
+  // フォーム表示後に現れる「はじめる」ボタンに重なると、意図しない
+  // 問題開始が起きた (バトル経路の人数行中心タップで 2/2 回再現、
+  // シングル経路でも行の下部帯域のタップで再現)。そこで、ガードが
+  // mousedown を実際に遮断したときに限り、そのタップに続く click を
+  // 1 回だけ root のキャプチャ相で呑む (preventDefault +
+  // stopPropagation でボタンの click ハンドラ等へ届かせない)。
+  // フラグは遮断の瞬間にだけ立つため、正規の操作は影響を受けない:
+  // ユーザーの実タップ/クリックはパネル内 pointerdown が先行して
+  // ガード自体が解けるためその click は呑まれず、mousedown を経ない
+  // click (キーボードの Enter/Space でのボタン起動、支援技術の合成
+  // click) も遮断が起きていなければ呑まれない。呑む click のフラグは
+  // (a) click を 1 回呑んだら、(b) パネル内 pointerdown で (ガードの
+  // 解除と同時に)、(c) 'problem' から他モードへの退場で (退場時の
+  // 解除と同時に)、(d) パネル内 keydown で (キーボード操作への移行で
+  // 残留フラグを消す) 解除される。
+  // ガードの有効範囲はフォーム表示中に閉じる: フォームを離れたら
+  // ('problem' から他モードへ遷移したら) 解除され、残留したガードが
+  // ゲーム表示側の mousedown を遮ることは無い。
+  let tapThroughGuardArmed = false
+  let tapThroughClickSwallowArmed = false
+  root.addEventListener('pointerdown', () => {
+    tapThroughGuardArmed = false
+    tapThroughClickSwallowArmed = false
+  })
+  root.addEventListener('keydown', () => {
+    tapThroughClickSwallowArmed = false
+  })
+  root.addEventListener('mousedown', event => {
+    if (!tapThroughGuardArmed) return
+    tapThroughGuardArmed = false
+    tapThroughClickSwallowArmed = true
+    event.preventDefault()
+  })
+  root.addEventListener(
+    'click',
+    event => {
+      if (!tapThroughClickSwallowArmed) return
+      tapThroughClickSwallowArmed = false
+      event.preventDefault()
+      event.stopPropagation()
+    },
+    true
+  )
+
   /**
    * フォームへの入場 (Issue #267): 別モードから 'problem' へ移る
    * ときだけ、指定の battle を players フェーズの選択で初期化し
@@ -569,6 +646,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
    * 再設定は入場ではない。
    */
   const enterProblemForm = (): void => {
+    tapThroughGuardArmed = true
     const players = handlers.getProblemPlayers?.() ?? 'single'
     currentSpec = { ...currentSpec, battle: players === 'battle' }
     touched = false
@@ -594,8 +672,18 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   return {
     setMode: next => {
       const entering = next === 'problem' && mode !== 'problem'
+      const leaving = next !== 'problem' && mode === 'problem'
       mode = next
       if (entering) enterProblemForm()
+      // 退場時にガードを解除し、有効範囲をフォーム表示中に閉じる
+      // (Issue #320)。消費されずに残ったガードが 'game' 表示中の
+      // パネル内 mousedown を遮らないようにするため。click を呑む
+      // フラグも同時に解除し、残留フラグが退場後の click を
+      // 呑まないようにする。
+      if (leaving) {
+        tapThroughGuardArmed = false
+        tapThroughClickSwallowArmed = false
+      }
       apply()
     },
     setViewOrientation: next => {
