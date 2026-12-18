@@ -38,8 +38,8 @@ describe('i18n 辞書 (Issue #203)', () => {
     localStorage.clear()
   })
 
-  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 37 (#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / battleMovesDetail / replayInitialStep / replayStep) を両言語から削除、#267 で panel* キーを単一エディタ構成の 5 件へ差し替え、#44 で chainPopup を追加)', () => {
-    expect(Object.keys(STRINGS.ja)).toHaveLength(37)
+  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 36 (#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / battleMovesDetail / replayInitialStep / replayStep) を両言語から削除、#267 で panel* キーを単一エディタ構成の 5 件へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し両言語から削除)', () => {
+    expect(Object.keys(STRINGS.ja)).toHaveLength(36)
     expect(Object.keys(STRINGS.en).sort()).toEqual(
       Object.keys(STRINGS.ja).sort()
     )
@@ -64,12 +64,12 @@ describe('i18n 辞書 (Issue #203)', () => {
       const jaNames = placeholderNames(STRINGS.ja[key])
       const enNames = placeholderNames(STRINGS.en[key])
       expect(enNames, key).toEqual(jaNames)
-      // テンプレートを持つのは上の 4 キーだけで、残り 33 キーは無い。
+      // テンプレートを持つのは上の 4 キーだけで、残り 32 キーは無い。
       expect(jaNames, key).toEqual(expected[key] ?? [])
     }
   })
 
-  it('I18N-04: STRINGS.ja は現在の ja 文言 37 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除、#256 の区切り統一込み、#267 で panel* キーを単一エディタ構成へ差し替え、#44 で chainPopup を追加)', () => {
+  it('I18N-04: STRINGS.ja は現在の ja 文言 36 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除、#256 の区切り統一込み、#267 で panel* キーを単一エディタ構成へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し削除)', () => {
     expect(STRINGS.ja).toEqual({
       modeTimeAttack: 'タイムアタック',
       modeScoreAttack: 'スコアアタック',
@@ -102,7 +102,6 @@ describe('i18n 辞書 (Issue #203)', () => {
       replayNext: '次へ',
       replayPause: '一時停止',
       replayResume: '再生',
-      chainPopup: '連鎖',
       panelStartButton: 'はじめる',
       panelSeedPlaceholder: 'シード',
       panelJsonPlaceholder: '問題JSON または 問題URL を入力',
@@ -255,6 +254,21 @@ describe('i18n 辞書 (Issue #203)', () => {
     }
     for (const value of Object.values(STRINGS.en)) {
       expect(value).not.toBe('REPLAY')
+    }
+  })
+
+  it('QA315-03: chainPopup キーは ja / en どちらの辞書にも存在しない (連鎖ポップアップのラベルは英語固定で辞書に載せない、Issue #315)', () => {
+    expect(STRINGS.ja).not.toHaveProperty('chainPopup')
+    expect(STRINGS.en).not.toHaveProperty('chainPopup')
+  })
+
+  it('QA315-04: どちらの辞書のどの値も「連鎖」と完全一致せず、en のどの値も単独の「CHAIN」と完全一致しない (旧ラベル文言の残存なし、Issue #315)', () => {
+    for (const value of Object.values(STRINGS.ja)) {
+      expect(value).not.toBe('連鎖')
+    }
+    for (const value of Object.values(STRINGS.en)) {
+      expect(value).not.toBe('連鎖')
+      expect(value).not.toBe('CHAIN')
     }
   })
 
