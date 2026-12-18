@@ -32,6 +32,10 @@ describe('ReplayScene', () => {
     scene.stepBack()
     expect(scene.currentStep).toBe(0)
 
+    // Issue #318: 手動ステップは自動ポーズを伴うため、自動送りの
+    // 確認の前に再開しておく。
+    expect(scene.isPaused).toBe(true)
+    scene.togglePlayPause()
     // 自動送り: 間隔ぶん進めると 1 手進み、末尾で止まる。
     scene.update(REPLAY_STEP_INTERVAL_MS)
     expect(scene.currentStep).toBe(1)
@@ -126,8 +130,12 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     scene.update(400)
     expect(scene.currentStep).toBe(1)
     // 手動で戻すと蓄積もリセットされる: 400ms では進まない。
+    // Issue #318: 手動ステップは自動ポーズを伴うため、再開してから
+    // 蓄積の確認をする (ポーズ中はそもそも進まない)。
     scene.stepBack()
     expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(true)
+    scene.togglePlayPause()
     scene.update(400)
     expect(scene.currentStep).toBe(0)
     scene.update(400)
@@ -211,6 +219,8 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     expect(internals.boards[0].getState()).toBe(after2)
     scene.stepBack()
     expect(scene.getNixieMovesString()).toBe('1/2')
+    // Issue #318: 手動ステップで自動ポーズしているため再開する。
+    scene.togglePlayPause()
     // 自動送りでも手数表示が追随し、末尾で止まる。
     scene.update(REPLAY_STEP_INTERVAL_MS)
     expect(scene.getNixieMovesString()).toBe('2/2')
@@ -710,8 +720,8 @@ describe('ReplayScene の一時停止セマンティクス (Issue #199, 観点 D
 
   it('D24: 前進 + 一時停止の後に setReplay し直すと isPaused=false / ステップ 0 / ラベル初期化され、自動送りが効く', () => {
     const scene = threeStep()
+    // Issue #318: 手動の前進自体が自動ポーズを伴う。
     scene.stepForward()
-    scene.togglePlayPause()
     expect(scene.isPaused).toBe(true)
     scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
     expect(scene.isPaused).toBe(false)
