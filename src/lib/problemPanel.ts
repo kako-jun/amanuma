@@ -587,6 +587,9 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   // これでキーボードは出ない)。ユーザーが欄をタップする場合は
   // 必ず pointerdown がパネル内に先行するため、その時点でガードは
   // 解け、通常通りフォーカスする。クリック自体は妨げない。
+  // ガードの有効範囲はフォーム表示中に閉じる: フォームを離れたら
+  // ('problem' から他モードへ遷移したら) 解除され、残留したガードが
+  // ゲーム表示側の mousedown を遮ることは無い。
   let tapThroughGuardArmed = false
   root.addEventListener('pointerdown', () => {
     tapThroughGuardArmed = false
@@ -631,8 +634,13 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   return {
     setMode: next => {
       const entering = next === 'problem' && mode !== 'problem'
+      const leaving = next !== 'problem' && mode === 'problem'
       mode = next
       if (entering) enterProblemForm()
+      // 退場時にガードを解除し、有効範囲をフォーム表示中に閉じる
+      // (Issue #320)。消費されずに残ったガードが 'game' 表示中の
+      // パネル内 mousedown を遮らないようにするため。
+      if (leaving) tapThroughGuardArmed = false
       apply()
     },
     setViewOrientation: next => {
