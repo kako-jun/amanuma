@@ -2532,7 +2532,7 @@ describe('NixieScoreDisplay setRenderScale (Issue #314)', () => {
 
   it('NX314-N-05: 中間倍率 ((0.496/0.6)/0.62) では寸法も比例する', () => {
     const score = makeScore()
-    score.setRenderScale((0.496 / 0.6) / 0.62)
+    score.setRenderScale(0.496 / 0.6 / 0.62)
     expect(score.scale.x).toBeCloseTo(1.333333, 6)
     expect(score.unitWidth).toBeCloseTo(158.72, 10)
     expect(score.unitHeight).toBeCloseTo(77.7067, 4)
