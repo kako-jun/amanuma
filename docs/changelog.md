@@ -14,6 +14,10 @@
   - P1 の Next パネル横の空きは 52px → 84px になり、英語ラベル「ON DECK」(61.9px 幅) を置いた場合でも P2 盤面まで 22.1px のクリアランスが残る寸法になった (なお #73 の最終決定でラベル自体は撤去された)
 ## Unreleased
 
+- **タイトル画面フッターに作者サイトへのホームリンクを追加した (#321)**
+  - kako の指示 (2026-12-18)「コロナロードのタイトル画面にサイトへの誘導があるようにアマヌマにも誘導のアイコンを入れたい」を受け、フッター左クラスタの先頭 (カウンタの前) に家アイコン (インライン SVG 16×16) のリンクを追加した。リンク先は https://llll-ll.com/ で、新しいタブで開く (`target="_blank" rel="noopener noreferrer"`)
+  - ラベルはコロナロードと同じ ja「作者のサイト」/ en "Creator's website" で、言語設定に追随する: 設定は `src/lib/visit-counter.ts` の `SITE_HOME_LINK` と純粋関数 `siteHomeLinkLabel(lang)` が持ち、`initFooterMeta` が現在言語で `aria-label` / `title` を設定し `onLanguageChange` で切り替えに追随させる (要素が無ければ何もしない)
+  - 見た目と当たり判定: フッター本体は `pointer-events: none` のままリンクだけ `auto` にし、タップ領域は padding + 負マージンで 44×44 を確保する (レイアウト上の占有は 16px のままなので細いバーの高さとアイコンの見た目位置は不変、左端は現行の 20px ライン、カウンタとの間隔は既存 flex gap 12px)。アイコンには控えめな drop-shadow を付け、色はフッターの色を継ぎ hover で少し明るく、`:focus-visible` のアウトラインも用意した
 - **着水音の再生ラグを解消した (#313)**
   - kako の実プレイ報告 (2026-12-18): 水音 (`block-splash`) がブロックの着水から少し遅れて聞こえる。トリガ側は着水ラッチで視覚スプラッシュと同一フレーム・同一条件で発火しており遅れは無く、主因は再生経路だった: 従来は再生のたびに `new Audio(src)` → `play()` の HTMLAudio 方式で、ファイル取得とデコードが完了するまで発音しなかった
   - 修正は新規サブシステム `src/audio/sampleBank.ts` (`SampleBank`): URL をキーに `fetch` → `AudioContext.decodeAudioData` で事前デコードした `AudioBuffer` をキャッシュし、再生は `AudioBufferSourceNode` + `GainNode` を `ctx.currentTime` に即時スケジュール (`start(ctx.currentTime)`) するため、バッファ準備済みの再生はスケジュール遅延ゼロで着水の瞬間に鳴る。ピッチ揺らぎは `playbackRate` = ピッチ係数 (ピッチと速度が連動し、従来の `preservesPitch = false` + `playbackRate` と等価)
