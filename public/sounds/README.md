@@ -2,14 +2,14 @@
 
 amanuma の SFX / BGM 配置先 (Issue #22)。
 
-`SoundManager` は `/sounds/{key}.mp3` を参照する。
-ここに以下のファイル名で **mp3** を置けば、リビルド不要で自動的に再生される。
+`SoundManager` は `/sounds/{key}.ogg` を参照する。
+ここに以下のファイル名で **ogg** (Vorbis) を置けば、リビルド不要で自動的に再生される。
 
 ファイルが無くても `SoundManager` は黙って silent (404 警告のみ) になる設計なので、
 **実音は揃え次第ここにコミットする**。
 
 例外 1: `block-land` と `block-clear` は **WebAudio 合成**
-(`src/audio/sfxSynth.ts`) で鳴らすため、mp3 は不要で、置いても合成が
+(`src/audio/sfxSynth.ts`) で鳴らすため、ogg は不要で、置いても合成が
 優先される (Issue #106 / #131)。着地音は硬いガラスの「カラカラ」、消去音は
 ヒビの「パリッ」。合成音は再生ごとに複数バリアントからのランダム選択 +
 微妙なピッチ変化が付く (Issue #131)。ファイル再生に戻す場合は合成対象から
@@ -19,14 +19,14 @@ amanuma の SFX / BGM 配置先 (Issue #22)。
 SFX キー共通の仕組み** (Issue #302、元は `block-splash` 専用だったものを
 一般化)。本数テーブル `SFX_VARIANT_COUNTS`
 (`src/audio/SoundManager.ts` の export 定数) に N ≥ 2 が登録されたキーは、
-再生ごとに `{key}-{1..N}.mp3` からランダムに 1 本選び、`playbackRate` で
+再生ごとに `{key}-{1..N}.ogg` からランダムに 1 本選び、`playbackRate` で
 ±4% (`PITCH_JITTER`) のピッチ揺らぎを付けて鳴らす。現在登録があるのは
 `block-splash` (着水の「ぽちゃん」、**実音サンプル 3 本**:
-`block-splash-1.mp3` / `-2.mp3` / `-3.mp3`、Issue #165) のみ。他キーで
+`block-splash-1.ogg` / `-2.ogg` / `-3.ogg`、Issue #165) のみ。他キーで
 バリアントを使うには、番号付きファイルを置くことに加えて、このテーブルへの
-本数登録 (コード変更) が要る。未登録のキーは従来通り `{key}.mp3` の単一
+本数登録 (コード変更) が要る。未登録のキーは従来通り `{key}.ogg` の単一
 ファイルをそのまま再生する (単一ファイル契約は不変) ため、登録済みの
-`block-splash` では `block-splash.mp3` という名前のファイルは使わない。
+`block-splash` では `block-splash.ogg` という名前のファイルは使わない。
 失敗時の扱いはキーで異なる: ファイルが無い場合は原則無音 (404 黙殺) で、
 読み込み (404・デコード失敗) や再生 (autoplay 拒否など) に失敗したら
 WebAudio 合成 (`playSplash`) にフォールバックするのは `block-splash` のみ
@@ -45,21 +45,21 @@ WebAudio 合成 (`playSplash`) にフォールバックするのは `block-splas
 
 | ファイル名           | 用途                                              |
 | -------------------- | ------------------------------------------------- |
-| `block-land.mp3`     | ブロック着水。`PlayerBoard.emitLandEffect` で発火 (**合成音に移行済み、不要**) |
-| `block-spawn.mp3`    | 新ブロックがスポーン (= 水面に投入される) 瞬間    |
-| `block-splash-{1,2,3}.mp3` | ブロックの着水 (水面通過) 瞬間。3 本からランダム選択 + ピッチ揺らぎ (Issue #165)。失敗時は合成にフォールバック |
-| `block-clear.mp3`    | 連鎖 1 段ぶんの消去音 (**合成音に移行済み、不要**) |
-| `chain-up.mp3`       | 2 連鎖目以降に重ねる「盛り上げ」音                |
-| `puzzle-cleared.mp3` | クリア (残 7 が 0) / 対戦勝利時                   |
-| `game-over.mp3`      | ゲームオーバー / 対戦敗北時                       |
-| `ui-select.mp3`      | タイトル・リザルトでのボタン選択音                |
+| `block-land.ogg`     | ブロック着水。`PlayerBoard.emitLandEffect` で発火 (**合成音に移行済み、不要**) |
+| `block-spawn.ogg`    | 新ブロックがスポーン (= 水面に投入される) 瞬間    |
+| `block-splash-{1,2,3}.ogg` | ブロックの着水 (水面通過) 瞬間。3 本からランダム選択 + ピッチ揺らぎ (Issue #165)。失敗時は合成にフォールバック |
+| `block-clear.ogg`    | 連鎖 1 段ぶんの消去音 (**合成音に移行済み、不要**) |
+| `chain-up.ogg`       | 2 連鎖目以降に重ねる「盛り上げ」音                |
+| `puzzle-cleared.ogg` | クリア (残 7 が 0) / 対戦勝利時                   |
+| `game-over.ogg`      | ゲームオーバー / 対戦敗北時                       |
+| `ui-select.ogg`      | タイトル・リザルトでのボタン選択音                |
 
-バリアント命名: 上表のどの SFX キーでも、`{key}-{番号}.mp3` 形式
-(例: `chain-up-1.mp3` / `chain-up-2.mp3`) のバリアントが使える。ただし
+バリアント命名: 上表のどの SFX キーでも、`{key}-{番号}.ogg` 形式
+(例: `chain-up-1.ogg` / `chain-up-2.ogg`) のバリアントが使える。ただし
 鳴らすには番号付きファイルを置くだけでは足りず、`src/audio/SoundManager.ts`
 の `SFX_VARIANT_COUNTS` にそのキーの本数 (N ≥ 2) を登録する必要がある
 (例外 2 参照)。現在登録済みは `block-splash` の 3 本のみで、未登録のキーは
-`{key}.mp3` の単一ファイルとして鳴る。なお `block-land` / `block-clear` は
+`{key}.ogg` の単一ファイルとして鳴る。なお `block-land` / `block-clear` は
 合成優先 (例外 1) で、ファイルバリアントが鳴るのは AudioContext が
 使えない場合だけである。
 
@@ -67,21 +67,21 @@ WebAudio 合成 (`playSplash`) にフォールバックするのは `block-splas
 
 | ファイル名       | シーン | loop         |
 | ---------------- | ------ | ------------ |
-| `bgm-title.mp3`  | Title  | ✓            |
-| `bgm-game.mp3`   | Single | ✓            |
-| `bgm-battle.mp3` | Battle | ✓            |
-| `bgm-result.mp3` | Result | ✗ (1 度きり) |
+| `bgm-title.ogg`  | Title  | ✓            |
+| `bgm-game.ogg`   | Single | ✓            |
+| `bgm-battle.ogg` | Battle | ✓            |
+| `bgm-result.ogg` | Result | ✗ (1 度きり) |
 
 BGM の volume は既定 0.4 (SFX 0.7)。`SoundManagerOptions` で調整可。
 
 ## 推奨スペック
 
-- フォーマット: **mp3 320kbps** (互換性最優先)
+- フォーマット: **ogg / Vorbis -q:a 6** (≈192 kbps)
 - サンプリング: 44.1 kHz
 - 長さ:
   - SFX は 0.5 〜 2 秒以内、フェードイン/アウト不要
   - BGM は 30 秒 〜 2 分でループ点を綺麗に
-- ピーク: -3 dBFS 程度 (mp3 化で歪まないマージン)
+- ピーク: -2 dBFS 程度 (ogg 化で歪まないマージン)
 
 ## 制作メモ (将来の自分へ)
 

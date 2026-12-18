@@ -902,7 +902,7 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 
 - **アセットが無くても落ちない**。`Audio` の `error` イベントは黙って無視し、
   ブラウザコンソールの 404 警告だけが出る。実音は `public/sounds/` に随時投入する。
-- **着水音 `block-splash` は実音サンプル (Issue #165)**: `block-splash-{1,2,3}.mp3`
+- **着水音 `block-splash` は実音サンプル (Issue #165)**: `block-splash-{1,2,3}.ogg`
   から再生ごとに `pickVariation` (注入乱数 `random`) で 1 本選び、
   `HTMLAudioElement` の `playbackRate` (`preservesPitch = false`) に
   ±`PITCH_JITTER` のピッチ係数を入れて鳴らす。既存の SFX と同じ `new Audio(src)`
@@ -914,11 +914,11 @@ PlayerBoard.startChainSequence (受け側のターン境界)
   例外は出さない。素材の出所・ライセンスは `sounds-src/README.md`。
   なおバリアント出し分け + ピッチ揺らぎ自体は Issue #302 で全ファイル SFX
   キーへ一般化した: 本数テーブル `SFX_VARIANT_COUNTS` に N ≥ 2 が登録された
-  キーは `{key}-{1..N}.mp3` から選び揺らぎを付けて鳴らすが、現在登録があるのは
-  `block-splash` (3 本) のみで、未登録のキーは `{key}.mp3` の単一ファイル再生、
+  キーは `{key}-{1..N}.ogg` から選び揺らぎを付けて鳴らすが、現在登録があるのは
+  `block-splash` (3 本) のみで、未登録のキーは `{key}.ogg` の単一ファイル再生、
   合成フォールバックも `block-splash` のみ (他キーは失敗時無音)。BGM は対象外。
 - `block-land` と `block-clear` は WebAudio 合成で
-  鳴らす (Issue #106 / #131、`src/audio/sfxSynth.ts`)。mp3 実音が無いこの
+  鳴らす (Issue #106 / #131、`src/audio/sfxSynth.ts`)。ogg 実音が無いこの
   2 キーはファイル再生だと無音になるためで、AudioContext が作れない環境では
   従来のファイル再生にフォールバックする。パラメータ計算は rand 注入可能な
   純粋関数 (`glassLandParams` / `glassCrackParams` / `splashParams`) に分離する。
@@ -946,7 +946,7 @@ PlayerBoard.startChainSequence (受け側のターン境界)
 
 ### SFX / BGM キー一覧
 
-`SoundManager` のキー (= `public/sounds/{key}.mp3` のファイル名)。
+`SoundManager` のキー (= `public/sounds/{key}.ogg` のファイル名)。
 
 #### SFX (短い効果音)
 
@@ -1016,16 +1016,16 @@ mute コマンドはシーン非依存で `main.ts` が直接購読する (画�
 
 ### アセット投入手順
 
-1. 音ファイル (mp3, 44.1kHz, 320kbps 程度) を準備する。
-2. `public/sounds/{key}.mp3` のファイル名で配置する。詳細は
+1. 音ファイル (ogg / Vorbis, 44.1kHz, -q:a 6 ≈192kbps 程度) を準備する。
+2. `public/sounds/{key}.ogg` のファイル名で配置する。詳細は
    [`public/sounds/README.md`](../public/sounds/README.md) を参照。
 3. ビルド不要 (Vite の static asset 経由)。リロードで反映される。
 
-ただし合成対象の `block-land` / `block-clear` は mp3 を置いても合成が優先
+ただし合成対象の `block-land` / `block-clear` は ogg を置いても合成が優先
 される (Issue #106 / #131)。ファイル再生に戻す場合は `sfxSynth.ts` 側の
-対象キーから外すこと。`block-splash` は `block-splash-{1,2,3}.mp3` の
+対象キーから外すこと。`block-splash` は `block-splash-{1,2,3}.ogg` の
 サンプル再生で、合成はそのフォールバック (Issue #165)。他の SFX キーでも
-`{key}-{番号}.mp3` のバリアントが使えるが、ファイルを置くだけでなく
+`{key}-{番号}.ogg` のバリアントが使えるが、ファイルを置くだけでなく
 `SFX_VARIANT_COUNTS` への本数登録が要る (Issue #302、現在は `block-splash`
 のみ登録済み)。
 
