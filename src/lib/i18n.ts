@@ -104,7 +104,7 @@ const en: Record<StringKey, string> = {
   chainPopup: 'CHAIN',
   panelStartButton: 'START',
   panelSeedPlaceholder: 'Seed',
-  panelJsonPlaceholder: 'Enter problem JSON or a problem URL',
+  panelJsonPlaceholder: 'Enter challenge JSON or a challenge URL',
   panelCopySeed: 'COPY SEED',
   panelCopyLink: 'COPY LINK',
 }
