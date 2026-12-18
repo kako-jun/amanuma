@@ -741,9 +741,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
         384.49,
         2
       )
-      expect(e.displayWidth, `${name}/single displayWidth`).toBeGreaterThan(
-        320
-      )
+      expect(e.displayWidth, `${name}/single displayWidth`).toBeGreaterThan(320)
       expect(e.hitArea.width, `${name}/single width`).toBeCloseTo(
         e.displayWidth,
         10
