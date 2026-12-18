@@ -14,6 +14,9 @@
   - P1 の Next パネル横の空きは 52px → 84px になり、英語ラベル「ON DECK」(61.9px 幅) を置いた場合でも P2 盤面まで 22.1px のクリアランスが残る寸法になった (なお #73 の最終決定でラベル自体は撤去された)
 ## Unreleased
 
+- **タイトル画面の「問題」の英語表示を PROBLEM から CHALLENGE に変えた (#319)**
+  - kako の判断 (2026-12-18): ここの「問題」は解くために用意された課題 (詰将棋の課題のようなもの) であり、PROBLEM では「問題・質問」に読まれるため、課題の感じが伝わる CHALLENGE を採る。タイトルメニューの英語画像 (`title-menu-en-problem.png`、ファイル名は内部命名のため不変) を `tools/make-title-assets.py` で再生成し (852×195)、`TitleScene` の英語ラベルも CHALLENGE に統一した。問題パネルの JSON 入力欄の英語プレースホルダも `Enter challenge JSON or a challenge URL` に揃えた
+  - 日本語の「問題」、問題定義 JSON のフィールド名・形式、コード識別子、共有 URL のパラメータ名などプレイヤーの目に触れない内部形式は不変
 - **ゲーム音源のフォーマットを mp3 から ogg (Vorbis) へ切り替えた (#306)**
   - kako の判断 (2026-12-14) により単一フォーマットへ統一: `SoundManager` が組み立てるファイルパス (バリアント `{key}-{1..N}.ogg` / 単一 `{key}.ogg` / 着水専用 `block-splash-{1..N}.ogg` / BGM `{key}.ogg`) をすべて ogg 化し、ドロップイン契約 (`public/sounds/README.md`・`docs/architecture.md`) も ogg に揃えた。二重フォーマットのフォールバックは持たない
   - 着水音 3 本 (`block-splash-{1,2,3}`) は FLAC マスター (`sounds-src/`) から再エンコード: ピーク ≈ -2 dBFS 正規化・44.1 kHz・モノラル・先頭 3 ms フェードイン (1 本目のみ終端 10 ms フェードアウト追加) は mp3 版の加工をそのまま再現し、Vorbis -q:a 6 (モノラル公称 ≈110 kbps) で変換。実測ピークは -2.0 / -1.5 / -1.7 dBFS (mp3 版と ±0.1 dB 以内で一致)、長さは mp3 版と同一の 0.600 秒
