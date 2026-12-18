@@ -1016,7 +1016,7 @@ mute コマンドはシーン非依存で `main.ts` が直接購読する (画�
 
 ### アセット投入手順
 
-1. 音ファイル (ogg / Vorbis, 44.1kHz, -q:a 6 ≈192kbps 程度) を準備する。
+1. 音ファイル (ogg / Vorbis, 44.1kHz, -q:a 6、モノラル公称 ≈110kbps 程度) を準備する。
 2. `public/sounds/{key}.ogg` のファイル名で配置する。詳細は
    [`public/sounds/README.md`](../public/sounds/README.md) を参照。
 3. ビルド不要 (Vite の static asset 経由)。リロードで反映される。

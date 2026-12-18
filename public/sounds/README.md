@@ -76,7 +76,7 @@ BGM の volume は既定 0.4 (SFX 0.7)。`SoundManagerOptions` で調整可。
 
 ## 推奨スペック
 
-- フォーマット: **ogg / Vorbis -q:a 6** (≈192 kbps)
+- フォーマット: **ogg / Vorbis -q:a 6** (モノラル公称 ≈110 kbps)
 - サンプリング: 44.1 kHz
 - 長さ:
   - SFX は 0.5 〜 2 秒以内、フェードイン/アウト不要
