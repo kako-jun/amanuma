@@ -12,6 +12,7 @@ import {
   BACK_BUTTON_HIT_WIDTH_PX,
   BACK_BUTTON_MARGIN_PX,
   BACK_BUTTON_ROW_HEIGHT_PX,
+  BATTLE_NIXIE_SCALE,
   BEAKER_BOTTOM_MARGIN_PX,
   CONTACT_SHADOW_HEIGHT_PX,
   CONTACT_SHADOW_WIDTH_RATIO,
@@ -82,7 +83,6 @@ import {
   battleNixieLayout,
   battleNixieScalesForStageScale,
   BATTLE_NIXIE_REFERENCE_STAGE_SCALE,
-  BATTLE_NIXIE_SCALE,
   BATTLE_NIXIE_SCORE_SCALE_MAX,
   BATTLE_NIXIE_TIME_SCALE,
   BATTLE_NIXIE_TIME_SCALE_MAX,
@@ -105,6 +105,7 @@ import {
 } from '../game/scoreDisplay'
 import { SceneManager } from './SceneManager'
 import { BattleScene } from './BattleScene'
+import { HEADLINE_DISPLAY_HEIGHT_PX } from './ResultScene'
 import { createInitialGameState } from '../types/GameState'
 
 const BOARD_W = 240 // 5 列 × 48px
@@ -1720,8 +1721,8 @@ describe('layout: resultLayout の実値固定 (Issue #97)', () => {
       mode: 'portrait',
       viewW: 420,
       viewH: 740,
-      headlineY: -260,
-      scoreY: -180,
+      headlineY: -220,
+      scoreY: -140,
       rowsBottomY: 342,
       rowPitchPx: 62,
       rowsRightX: 202,
@@ -1743,7 +1744,7 @@ describe('layout: resultLayout の実値固定 (Issue #97)', () => {
     }
   })
 
-  it('TC-97-L-04: 両モードとも score − headline = 80、rowsBottomY − scoreY = 337 L / 522 P、先頭行中心 (n=2) − scoreY = 247 L / 429 P で先頭行中心 > scoreY', () => {
+  it('TC-97-L-04: 両モードとも score − headline = 80、rowsBottomY − scoreY = 337 L / 482 P、先頭行中心 (n=2) − scoreY = 247 L / 389 P で先頭行中心 > scoreY', () => {
     const portrait = resultLayout('portrait')
     const landscape = resultLayout('landscape')
     for (const layout of [landscape, portrait]) {
@@ -1752,9 +1753,58 @@ describe('layout: resultLayout の実値固定 (Issue #97)', () => {
       expect(firstRowCenter).toBeGreaterThan(layout.scoreY)
     }
     expect(landscape.rowsBottomY - landscape.scoreY).toBe(337)
-    expect(portrait.rowsBottomY - portrait.scoreY).toBe(522)
+    expect(portrait.rowsBottomY - portrait.scoreY).toBe(482)
     expect(resultRowCenterY(landscape, 0, 2) - landscape.scoreY).toBe(247)
-    expect(resultRowCenterY(portrait, 0, 2) - portrait.scoreY).toBe(429)
+    expect(resultRowCenterY(portrait, 0, 2) - portrait.scoreY).toBe(389)
+  })
+
+  it('TC-316-L-01: 見出し矩形は両モードとも土台のライブ表示器 (右上メーター) の下端に被らない (Issue #316)', () => {
+    // 見出し表示高さは ResultScene の正典定数 HEADLINE_DISPLAY_HEIGHT_PX。
+    // シングル表示器 (full・等倍): 上端 SCORE_TOP_PX、ユニット高さは
+    // nixieUnitLayout(1, 'full')。中心原点での下端は
+    // SCORE_TOP_PX + height − viewH/2。
+    const unit = nixieUnitLayout(1, 'full')
+    for (const mode of ['landscape', 'portrait'] as const) {
+      const layout = resultLayout(mode)
+      const meterBottom = SCORE_TOP_PX + unit.height - layout.viewH / 2
+      const headlineTop = layout.headlineY - HEADLINE_DISPLAY_HEIGHT_PX / 2
+      expect(headlineTop).toBeGreaterThan(meterBottom)
+    }
+    // portrait は間隔 16px (旧配置は矩形で 24px の重なりだった)。
+    const portrait = resultLayout('portrait')
+    const portraitMeterBottom = SCORE_TOP_PX + unit.height - portrait.viewH / 2
+    expect(
+      portrait.headlineY - HEADLINE_DISPLAY_HEIGHT_PX / 2 - portraitMeterBottom
+    ).toBe(16)
+    // landscape は間隔 71px (元から被らない側も等値で固定する)。
+    const landscapeLayout = resultLayout('landscape')
+    const landscapeMeterBottom =
+      SCORE_TOP_PX + unit.height - landscapeLayout.viewH / 2
+    expect(
+      landscapeLayout.headlineY -
+        HEADLINE_DISPLAY_HEIGHT_PX / 2 -
+        landscapeMeterBottom
+    ).toBe(71)
+    // 対戦表示器 (score・BATTLE_NIXIE_SCALE 倍) は landscape 土台でのみ
+    // 現れ、その下端 (SCORE_TOP_PX + 58.28 − 325 ≈ −258.7) に対しても
+    // 見出し上端 (−152) は十分に下にある。
+    const battleUnit = nixieUnitLayout(BATTLE_NIXIE_SCALE, 'score')
+    const landscape = resultLayout('landscape')
+    const battleMeterBottom =
+      SCORE_TOP_PX + battleUnit.height - landscape.viewH / 2
+    expect(
+      landscape.headlineY - HEADLINE_DISPLAY_HEIGHT_PX / 2
+    ).toBeGreaterThan(battleMeterBottom)
+    // 下げた見出し・情報ブロックが操作行スタックと新たにぶつから
+    // ないこと: 情報ブロック最下行 (MOVES) の下端は scoreY +
+    // ピッチ 2.5 + グリフ半分。3 行スタックの最上行の上端より上に
+    // 収まる (portrait で間隔 117px)。
+    const infoBottom =
+      portrait.scoreY +
+      RESULT_INFO_ROW_PITCH_PX * 2.5 +
+      RESULT_INFO_GLYPH_HEIGHT_PX / 2
+    const stackTop = portrait.rowsBottomY - portrait.rowPitchPx * 3
+    expect(infoBottom).toBeLessThan(stackTop)
   })
 
   it('N226-R-05: resultRowCenterY の表 (L {297,48} / P {342,48} / 合成 {100,10})', () => {
@@ -1800,7 +1850,7 @@ describe('layout: resultLayout の実値固定 (Issue #97)', () => {
     expect(resultLayout('portrait')).toEqual(p1)
     // 戻り値を破壊しても次の呼び出しは元の実値を返す (共有オブジェクトでない)。
     p1.headlineY = 9999
-    expect(resultLayout('portrait').headlineY).toBe(-260)
+    expect(resultLayout('portrait').headlineY).toBe(-220)
     expect(resultLayout('landscape').headlineY).toBe(-120)
   })
 
@@ -2148,7 +2198,7 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     expect(port).toHaveLength(1)
     expect(port[0].centerX).toBe(0)
     expect(port[0].headerCenterY).toBeNull()
-    expect(port[0].rowCenterYs).toEqual([-149, -87, -25])
+    expect(port[0].rowCenterYs).toEqual([-109, -47, 15])
     for (const blocks of [land, port]) {
       const ys = blocks[0].rowCenterYs
       expect(ys[1] - ys[0]).toBe(RESULT_INFO_ROW_PITCH_PX)
@@ -2257,8 +2307,8 @@ describe('layout: resultInfoLayout の統一レイアウト (Issue #228)', () =>
     expect(port[1].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2).toBe(
       resultLayout('portrait').viewW / 2
     )
-    expect(port[0].headerCenterY).toBe(-193)
-    expect(port[0].rowCenterYs).toEqual([-149, -87, -25])
+    expect(port[0].headerCenterY).toBe(-153)
+    expect(port[0].rowCenterYs).toEqual([-109, -47, 15])
     expect(port[0].rowCenterYs).toEqual(singlePort[0].rowCenterYs)
     expect(port[1].rowCenterYs).toEqual(port[0].rowCenterYs)
   })

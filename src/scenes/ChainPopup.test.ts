@@ -2,8 +2,8 @@
  * ChainPopup (Pixi ラッパ) のテスト (Issue #44)。
  *
  * 仕様から:
- * - show(level) で可視になり、数字は level、ラベルは現在言語の辞書
- *   (`chainPopup`: ja 「連鎖」 / en "CHAIN") になる。
+ * - show(level) で可視になり、数字は level、ラベルは言語に依らない
+ *   英語固定の "CHAIN" (Issue #315、辞書には載らない) になる。
  * - show(1) (最小段未満) では出ない。
  * - update(deltaMs) で時間軸が進み、≈900ms で不可視に戻る。
  * - 表示中の再 show は段を差し替えて時間軸をやり直し、ピークは
@@ -18,9 +18,10 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Sprite, type Container, type Text, type Texture } from 'pixi.js'
-import { ChainPopup } from './ChainPopup'
+import { CHAIN_POPUP_LABEL, ChainPopup } from './ChainPopup'
 import type { NixieTextureSet } from './NixieScoreDisplay'
-import { setLanguage } from '../lib/language'
+import { CHAIN_POPUP_LABEL as GAME_CHAIN_POPUP_LABEL } from '../game/chainPopup'
+import { getLanguage, LANGUAGE_STORAGE_KEY, setLanguage } from '../lib/language'
 
 interface Internals {
   content: Container
@@ -71,12 +72,12 @@ describe('ChainPopup fallback (Issue #44)', () => {
     expect(popup.currentChainLevel).toBe(0)
   })
 
-  it('CPP-02: show(2) で可視になり、テキストは「2連鎖」(ja)', () => {
+  it('CPP-02: show(2) で可視になり、テキストは「2 CHAIN」(ja でも英語固定、Issue #315)', () => {
     popup = new ChainPopup(undefined, 240)
     popup.show(2)
     expect(popup.visible).toBe(true)
     expect(popup.currentChainLevel).toBe(2)
-    expect(internals(popup).fallbackText?.text).toBe('2連鎖')
+    expect(internals(popup).fallbackText?.text).toBe('2 CHAIN')
     // 出現開始のポーズ: スケールは開始値 ≈0.6、alpha はフェードイン
     // の始点 0 (レビュー修正 SHOULD-2 で alpha 1 → 0 に変更)。
     const { content } = internals(popup)
@@ -97,7 +98,7 @@ describe('ChainPopup fallback (Issue #44)', () => {
     expect(popup.visible).toBe(false)
   })
 
-  it('CPP-04: 英語では「2 CHAIN」になる (辞書ラベル + 語間スペース)', () => {
+  it('CPP-04: 英語でも「2 CHAIN」になる (英語固定ラベル + 語間スペース)', () => {
     setLanguage('en')
     popup = new ChainPopup(undefined, 240)
     popup.show(2)
@@ -108,7 +109,7 @@ describe('ChainPopup fallback (Issue #44)', () => {
   it('CPP-05: 2 桁の段もそのまま数字になる', () => {
     popup = new ChainPopup(undefined, 240)
     popup.show(12)
-    expect(internals(popup).fallbackText?.text).toBe('12連鎖')
+    expect(internals(popup).fallbackText?.text).toBe('12 CHAIN')
     expect(popup.currentChainLevel).toBe(12)
   })
 
@@ -149,7 +150,7 @@ describe('ChainPopup fallback (Issue #44)', () => {
 
     popup.show(3)
     expect(popup.currentChainLevel).toBe(3)
-    expect(internals(popup).fallbackText?.text).toBe('3連鎖')
+    expect(internals(popup).fallbackText?.text).toBe('3 CHAIN')
     // 時間軸リスタート: 出現開始スケールへ戻る。
     expect(content.scale.x).toBeCloseTo(0.6, 10)
     // リスタートから 900ms で消える (旧時間軸の残り 400ms ではない)。
@@ -192,7 +193,7 @@ describe('ChainPopup fallback (Issue #44)', () => {
     popup.show(1)
     expect(popup.visible).toBe(true)
     expect(popup.currentChainLevel).toBe(2)
-    expect(internals(popup).fallbackText?.text).toBe('2連鎖')
+    expect(internals(popup).fallbackText?.text).toBe('2 CHAIN')
   })
 
   it('CPP-11: update(NaN) / update(負値) は例外なく、時間軸も進めない', () => {
@@ -218,7 +219,7 @@ describe('ChainPopup fallback (Issue #44)', () => {
     popup.show(2)
     expect(popup.visible).toBe(true)
     expect(popup.currentChainLevel).toBe(2)
-    expect(internals(popup).fallbackText?.text).toBe('2連鎖')
+    expect(internals(popup).fallbackText?.text).toBe('2 CHAIN')
   })
 })
 
@@ -232,7 +233,7 @@ describe('ChainPopup artwork (Issue #44)', () => {
     vi.restoreAllMocks()
   })
 
-  it('CPP-20: 数字テクスチャが揃うと artwork で、数字グリフとラベルが分かれる', () => {
+  it('CPP-20: 数字テクスチャが揃うと artwork で、数字グリフとラベルが分かれる (ラベルは ja でも CHAIN、Issue #315)', () => {
     popup = new ChainPopup(artworkTextures(), 240)
     expect(popup.renderMode).toBe('artwork')
     const { glyphRow, labelText, fallbackText } = internals(popup)
@@ -242,7 +243,7 @@ describe('ChainPopup artwork (Issue #44)', () => {
     popup.show(3)
     expect(popup.visible).toBe(true)
     expect(popup.currentChainLevel).toBe(3)
-    expect(labelText?.text).toBe('連鎖')
+    expect(labelText?.text).toBe('CHAIN')
     // 数字グリフは '3' のテクスチャを持つスプライト 1 点。
     const sprites = (glyphRow!.container.children as Sprite[]).filter(
       s => s.visible
@@ -253,7 +254,7 @@ describe('ChainPopup artwork (Issue #44)', () => {
     )
   })
 
-  it('CPP-21: 英語ではラベルが CHAIN になる', () => {
+  it('CPP-21: 英語でもラベルが CHAIN になる (ja と同一)', () => {
     setLanguage('en')
     popup = new ChainPopup(artworkTextures(), 240)
     popup.show(2)
@@ -277,7 +278,7 @@ describe('ChainPopup artwork (Issue #44)', () => {
     popup = new ChainPopup(textures, 240)
     expect(popup.renderMode).toBe('fallback')
     popup.show(2)
-    expect(internals(popup).fallbackText?.text).toBe('2連鎖')
+    expect(internals(popup).fallbackText?.text).toBe('2 CHAIN')
   })
 
   it('CPP-25: ラベル幅をスタブすると chainPopupRowLayout 通りの fitScale と x 配置が適用される', () => {
@@ -328,5 +329,304 @@ describe('ChainPopup artwork (Issue #44)', () => {
     expect(popup.visible).toBe(true)
     popup.clear()
     expect(popup.visible).toBe(false)
+  })
+})
+
+describe('ChainPopup ラベルの英語固定 (Issue #315)', () => {
+  let popup: ChainPopup | null = null
+
+  afterEach(() => {
+    popup?.destroy({ children: true })
+    popup = null
+    setLanguage('ja')
+    vi.restoreAllMocks()
+  })
+
+  it('QA315-02: scenes 側の再輸出 CHAIN_POPUP_LABEL は game 側定数と同値で "CHAIN"', () => {
+    expect(CHAIN_POPUP_LABEL).toBe(GAME_CHAIN_POPUP_LABEL)
+    expect(CHAIN_POPUP_LABEL).toBe('CHAIN')
+  })
+
+  it('QA315-05: 言語未設定 (既定 ja) で fallback show(2) → "2 CHAIN"', () => {
+    localStorage.removeItem(LANGUAGE_STORAGE_KEY)
+    expect(getLanguage()).toBe('ja')
+    popup = new ChainPopup(undefined, 240)
+    popup.show(2)
+    expect(internals(popup).fallbackText?.text).toBe('2 CHAIN')
+  })
+
+  it('QA315-06: 保存値が不正値 (fr) で ja に倒れる状態でも fallback show(2) は例外なく "2 CHAIN"', () => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, 'fr')
+    expect(getLanguage()).toBe('ja')
+    popup = new ChainPopup(undefined, 240)
+    expect(() => popup!.show(2)).not.toThrow()
+    expect(internals(popup).fallbackText?.text).toBe('2 CHAIN')
+  })
+
+  it('QA315-18: fallback show(9) → "9 CHAIN" (1 桁の最大)', () => {
+    popup = new ChainPopup(undefined, 240)
+    popup.show(9)
+    expect(internals(popup).fallbackText?.text).toBe('9 CHAIN')
+  })
+
+  it('QA315-19: fallback show(10) → "10 CHAIN" (2 桁への境界)', () => {
+    popup = new ChainPopup(undefined, 240)
+    popup.show(10)
+    expect(internals(popup).fallbackText?.text).toBe('10 CHAIN')
+  })
+
+  it('QA315-20: fallback show(100) → "100 CHAIN" (3 桁)', () => {
+    popup = new ChainPopup(undefined, 240)
+    popup.show(100)
+    expect(internals(popup).fallbackText?.text).toBe('100 CHAIN')
+  })
+
+  it('QA315-21: fallback で show(NaN) / show(0) / show(-1) は不可視のままで、テキストは初期の空文字のまま', () => {
+    popup = new ChainPopup(undefined, 240)
+    for (const level of [Number.NaN, 0, -1]) {
+      popup.show(level)
+      expect(popup.visible).toBe(false)
+      expect(popup.currentChainLevel).toBe(0)
+      expect(internals(popup).fallbackText?.text).toBe('')
+    }
+  })
+
+  it('QA315-22: ja・fallback show(12) のテキストは CJK 文字を一切含まない', () => {
+    popup = new ChainPopup(undefined, 240)
+    popup.show(12)
+    const text = internals(popup).fallbackText?.text ?? ''
+    expect(text).toBe('12 CHAIN')
+    expect(text).not.toMatch(
+      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
+    )
+    expect(text).not.toContain('連鎖')
+  })
+
+  it('QA315-23: 両経路とも構築 + show + update 完了までアプリ由来の console.error / console.warn が呼ばれず例外も出ない', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const fallbackPopup = new ChainPopup(undefined, 240)
+    const artworkPopup = new ChainPopup(artworkTextures(), 240)
+    try {
+      expect(() => {
+        fallbackPopup.show(2)
+        fallbackPopup.update(900)
+        artworkPopup.show(2)
+        artworkPopup.update(900)
+      }).not.toThrow()
+      // jsdom は Pixi の Text 計測で canvas 未実装の環境ノイズを
+      // console.error へ出す (アプリ由来ではない)。許容するのは
+      // そのノイズだけで、文言の完全一致・引数はその 1 個のみ・
+      // 件数は実測の 4 件以下までを固定する (部分一致や件数無制限
+      // だとアプリ由来の error を紛れ込ませてしまう)。
+      const JSDOM_CANVAS_NOISE =
+        "Not implemented: HTMLCanvasElement's getContext() method: without installing the canvas npm package"
+      expect(errorSpy.mock.calls.length).toBeLessThanOrEqual(4)
+      for (const call of errorSpy.mock.calls) {
+        expect(call).toEqual([JSDOM_CANVAS_NOISE])
+      }
+      expect(warnSpy).not.toHaveBeenCalled()
+    } finally {
+      fallbackPopup.destroy({ children: true })
+      artworkPopup.destroy({ children: true })
+    }
+  })
+})
+
+describe('ChainPopup 言語切替タイミング (Issue #315: ラベルは show 時の言語に依らない)', () => {
+  let popup: ChainPopup | null = null
+
+  afterEach(() => {
+    popup?.destroy({ children: true })
+    popup = null
+    setLanguage('ja')
+    vi.restoreAllMocks()
+  })
+
+  it('QA315-07: 構築後〜show前に ja→en へ切り替えても fallback は "2 CHAIN"', () => {
+    popup = new ChainPopup(undefined, 240)
+    setLanguage('en')
+    popup.show(2)
+    expect(internals(popup).fallbackText?.text).toBe('2 CHAIN')
+  })
+
+  it('QA315-08: 構築後〜show前に ja→en へ切り替えても artwork のラベルは "CHAIN"', () => {
+    popup = new ChainPopup(artworkTextures(), 240)
+    setLanguage('en')
+    popup.show(2)
+    expect(internals(popup).labelText?.text).toBe('CHAIN')
+  })
+
+  it('QA315-07R: 構築後〜show前に en→ja へ切り替えても fallback は "2 CHAIN" (QA315-07 の逆方向)', () => {
+    setLanguage('en')
+    popup = new ChainPopup(undefined, 240)
+    setLanguage('ja')
+    popup.show(2)
+    expect(internals(popup).fallbackText?.text).toBe('2 CHAIN')
+  })
+
+  it('QA315-08R: 構築後〜show前に en→ja へ切り替えても artwork のラベルは "CHAIN" (QA315-08 の逆方向)', () => {
+    setLanguage('en')
+    popup = new ChainPopup(artworkTextures(), 240)
+    setLanguage('ja')
+    popup.show(2)
+    expect(internals(popup).labelText?.text).toBe('CHAIN')
+  })
+
+  it('QA315-09: 表示中に ja→en へ切り替えても fallback は "2 CHAIN" のままで、時間軸はリセットされない', () => {
+    popup = new ChainPopup(undefined, 240)
+    const { content } = internals(popup)
+    popup.show(2)
+    popup.update(500) // 保持区間 (スケール 1)。
+    expect(content.scale.x).toBeCloseTo(1, 10)
+
+    setLanguage('en')
+    expect(internals(popup).fallbackText?.text).toBe('2 CHAIN')
+    // 切替だけではポーズは変わらない。
+    expect(content.scale.x).toBeCloseTo(1, 10)
+    // 時間軸は show からの累積で数える: 残り 400ms で消える
+    // (切替でリスタートしていれば 900ms 残るはず)。
+    popup.update(399)
+    expect(popup.visible).toBe(true)
+    popup.update(1)
+    expect(popup.visible).toBe(false)
+  })
+
+  it('QA315-10: 表示中に ja→en へ切り替えても artwork のラベルは "CHAIN" のままで、時間軸はリセットされない', () => {
+    popup = new ChainPopup(artworkTextures(), 240)
+    popup.show(2)
+    popup.update(500)
+
+    setLanguage('en')
+    expect(internals(popup).labelText?.text).toBe('CHAIN')
+    popup.update(399)
+    expect(popup.visible).toBe(true)
+    popup.update(1)
+    expect(popup.visible).toBe(false)
+  })
+
+  it('QA315-13: 表示中に en→ja へ切り替えても fallback は "2 CHAIN" のままで、時間軸はリセットされない', () => {
+    setLanguage('en')
+    popup = new ChainPopup(undefined, 240)
+    const { content } = internals(popup)
+    popup.show(2)
+    popup.update(500)
+    expect(content.scale.x).toBeCloseTo(1, 10)
+
+    setLanguage('ja')
+    expect(internals(popup).fallbackText?.text).toBe('2 CHAIN')
+    expect(content.scale.x).toBeCloseTo(1, 10)
+    popup.update(399)
+    expect(popup.visible).toBe(true)
+    popup.update(1)
+    expect(popup.visible).toBe(false)
+  })
+
+  it('QA315-14: 表示中に en→ja へ切り替えても artwork のラベルは "CHAIN" のままで、時間軸はリセットされない', () => {
+    setLanguage('en')
+    popup = new ChainPopup(artworkTextures(), 240)
+    popup.show(2)
+    popup.update(500)
+
+    setLanguage('ja')
+    expect(internals(popup).labelText?.text).toBe('CHAIN')
+    popup.update(399)
+    expect(popup.visible).toBe(true)
+    popup.update(1)
+    expect(popup.visible).toBe(false)
+  })
+
+  it('QA315-11: 消滅後の show 間に ja→en へ切り替えて再 show しても fallback は "3 CHAIN"', () => {
+    popup = new ChainPopup(undefined, 240)
+    popup.show(2)
+    popup.update(900)
+    expect(popup.visible).toBe(false)
+
+    setLanguage('en')
+    popup.show(3)
+    expect(popup.visible).toBe(true)
+    expect(internals(popup).fallbackText?.text).toBe('3 CHAIN')
+  })
+
+  it('QA315-12: 消滅後の show 間に ja→en へ切り替えて再 show しても artwork のラベルは "CHAIN"', () => {
+    popup = new ChainPopup(artworkTextures(), 240)
+    popup.show(2)
+    popup.update(900)
+    expect(popup.visible).toBe(false)
+
+    setLanguage('en')
+    popup.show(3)
+    expect(popup.visible).toBe(true)
+    expect(internals(popup).labelText?.text).toBe('CHAIN')
+  })
+
+  it('QA315-11R: 消滅後の show 間に en→ja へ切り替えて再 show しても fallback は "3 CHAIN" (QA315-11 の逆方向)', () => {
+    setLanguage('en')
+    popup = new ChainPopup(undefined, 240)
+    popup.show(2)
+    popup.update(900)
+    expect(popup.visible).toBe(false)
+
+    setLanguage('ja')
+    popup.show(3)
+    expect(popup.visible).toBe(true)
+    expect(internals(popup).fallbackText?.text).toBe('3 CHAIN')
+  })
+
+  it('QA315-12R: 消滅後の show 間に en→ja へ切り替えて再 show しても artwork のラベルは "CHAIN" (QA315-12 の逆方向)', () => {
+    setLanguage('en')
+    popup = new ChainPopup(artworkTextures(), 240)
+    popup.show(2)
+    popup.update(900)
+    expect(popup.visible).toBe(false)
+
+    setLanguage('ja')
+    popup.show(3)
+    expect(popup.visible).toBe(true)
+    expect(internals(popup).labelText?.text).toBe('CHAIN')
+  })
+})
+
+describe('ChainPopup シーン側フィット境界 (Issue #315: ラベル幅スタブ経由)', () => {
+  let popup: ChainPopup | null = null
+
+  afterEach(() => {
+    popup?.destroy({ children: true })
+    popup = null
+    setLanguage('ja')
+    vi.restoreAllMocks()
+  })
+
+  /** 内容幅がちょうど target になるようラベル幅をスタブして show する。 */
+  function showWithContentWidth(target: number): ChainPopup {
+    const p = new ChainPopup(artworkTextures(), 240)
+    const { glyphRow, labelText } = internals(p)
+    // グリフ幅を実測するため一度 show し、消してから幅を差し替える
+    // (同一トリガーの再通知は組み立て直されないため clear を挟む)。
+    p.show(3)
+    const glyphWidth = (glyphRow as unknown as { width: number }).width
+    p.clear()
+    Object.defineProperty(labelText!, 'width', {
+      // 内容幅 = グリフ幅 + gap 10 + ラベル幅。
+      value: target - glyphWidth - 10,
+      configurable: true,
+    })
+    p.show(3)
+    return p
+  }
+
+  it('QA315-15: 内容幅 223 (許容 224 の内側) では fitScale は 1', () => {
+    popup = showWithContentWidth(223)
+    expect(internals(popup).fitScale).toBe(1)
+  })
+
+  it('QA315-16: 内容幅 224 (許容ちょうど) でも fitScale は 1', () => {
+    popup = showWithContentWidth(224)
+    expect(internals(popup).fitScale).toBe(1)
+  })
+
+  it('QA315-17: 内容幅 225 (許容を 1px 超過) では fitScale は 224/225', () => {
+    popup = showWithContentWidth(225)
+    expect(internals(popup).fitScale).toBeCloseTo(224 / 225, 10)
   })
 })
