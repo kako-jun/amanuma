@@ -447,7 +447,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     expect(battle.label).toBe('バトル')
   })
 
-  it('QA319-11: en で problem 行のテクスチャだけ null の場合、その行だけ Texture.EMPTY + 非表示 + 表示幅 0 になり、他行は通常通り差し替わり、例外は出ない (Issue #319: T183-A03 の battle 行版に対応する problem 行の固定)', () => {
+  it('QA319-11: en で problem 行のテクスチャだけ null の場合、その行だけ Texture.EMPTY + 非表示 + 表示幅・表示高さ 0 になり、他行は通常通り差し替わり、例外は出ない (Issue #319: T183-A03 の battle 行版に対応する problem 行の固定)。あわせて en の「はじめる」行テクスチャも null の場合、その行も Texture.EMPTY + 非表示 + 表示幅・表示高さ 0 にリセットされる', () => {
     const scene = makeScene()
     const t = internals(scene)
     const byAction = new Map<string, EntryShape>()
@@ -459,6 +459,12 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
       ja: h.menuTex!.ja,
       en: { ...h.menuTex!.en, problem: null },
     } as unknown as MenuTexMap
+    // 選択段「はじめる」行も、en のテクスチャだけ無い状態にする
+    // (同じ refreshLanguage 呼び出しでゼロ化される経路を併せて固定する)。
+    h.start = {
+      ja: h.startTex!.ja,
+      en: null,
+    } as unknown as Record<Lang, Texture>
     localStorage.setItem('amanuma:lang', 'en')
     expect(() => scene.refreshLanguage()).not.toThrow()
 
@@ -466,6 +472,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     expect(problem.sprite!.texture).toBe(Texture.EMPTY)
     expect(problem.sprite!.visible).toBe(false)
     expect(problem.displayWidth).toBe(0)
+    expect(problem.displayHeight).toBe(0)
     // ラベル (表示文言) はテクスチャ欠落でも CHALLENGE へ差し替わる。
     expect(problem.label).toBe('CHALLENGE')
     // 他の行は通常通り en セットへ差し替わる。
@@ -474,7 +481,14 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
       expect(entry.sprite!.texture).toBe(h.menuTex!.en[kind])
       expect(entry.sprite!.visible).toBe(true)
       expect(entry.displayWidth).toBeGreaterThan(0)
+      expect(entry.displayHeight).toBeGreaterThan(0)
     }
+    // 「はじめる」行 (setupEntries[2]) もテクスチャ欠落でゼロ化される。
+    const start = t.setupEntries[2]
+    expect(start.sprite!.texture).toBe(Texture.EMPTY)
+    expect(start.sprite!.visible).toBe(false)
+    expect(start.displayWidth).toBe(0)
+    expect(start.displayHeight).toBe(0)
   })
 
   it('QA319-12: en の problem 行 (実寸センチネル 852×195) の表示幅は、fit cap が発動しない標準ビューで 横長 852×88/195 ≈ 384.49px / 縦長 852×84/195 ≈ 367.02px (Issue #319)', () => {
