@@ -160,7 +160,7 @@ describe('SoundManager', () => {
       const sm = new SoundManager()
       sm.playSfx('block-land')
       expect(created.length).toBe(1)
-      expect(created[0].src).toContain('block-land.mp3')
+      expect(created[0].src).toContain('block-land.ogg')
       expect(created[0].play).toHaveBeenCalledTimes(1)
     })
 
@@ -190,7 +190,7 @@ describe('SoundManager', () => {
       const sm = new SoundManager()
       sm.playBgm('bgm-title')
       expect(created.length).toBe(1)
-      expect(created[0].src).toContain('bgm-title.mp3')
+      expect(created[0].src).toContain('bgm-title.ogg')
       expect(created[0].loop).toBe(true)
       expect(created[0].play).toHaveBeenCalledTimes(1)
     })
@@ -284,7 +284,7 @@ describe('SoundManager', () => {
 /**
  * 合成 SFX の統合テスト (Issue #106)。
  *
- * AudioContext を最小限モックし、block-land / block-clear が mp3 ファイル
+ * AudioContext を最小限モックし、block-land / block-clear が ogg ファイル
  * ではなく WebAudio 合成で鳴ること、注入した乱数で音程が変わること、
  * 他キーは従来通りファイル再生であることを検証する。
  */
@@ -429,7 +429,7 @@ describe('SoundManager 合成 SFX (Issue #106)', () => {
     const sm = new SoundManager({ random: () => 0 })
     sm.playSfx('block-splash')
     expect(created.length).toBe(1)
-    expect(created[0].src).toBe('/sounds/block-splash-1.mp3')
+    expect(created[0].src).toBe('/sounds/block-splash-1.ogg')
     expect(created[0].play).toHaveBeenCalledTimes(1)
     // 正常に鳴るなら合成は使わない (AudioContext も作らない)。
     expect(ctxInstances.length).toBe(0)
@@ -448,7 +448,7 @@ describe('SoundManager 合成 SFX (Issue #106)', () => {
     const sm = new SoundManager({ random: () => 0 })
     sm.playSfx('ui-select')
     expect(created.length).toBe(1)
-    expect(created[0].src).toContain('ui-select.mp3')
+    expect(created[0].src).toContain('ui-select.ogg')
     expect(ctxInstances.length).toBe(0)
   })
 
@@ -611,14 +611,14 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
     expect(richInstances[3].gains[0].gain.value).toBe(0)
   })
 
-  it('観点14: AudioContext が無い環境では mp3 ファイル再生へフォールバックする', () => {
+  it('観点14: AudioContext が無い環境では ogg ファイル再生へフォールバックする', () => {
     setContexts(undefined, undefined)
     const sm = new SoundManager({ sfxVolume: 0.5, random: () => 0 })
     sm.playSfx('block-land')
     sm.playSfx('block-clear')
     expect(created).toHaveLength(2)
-    expect(created[0].src).toBe('/sounds/block-land.mp3')
-    expect(created[1].src).toBe('/sounds/block-clear.mp3')
+    expect(created[0].src).toBe('/sounds/block-land.ogg')
+    expect(created[1].src).toBe('/sounds/block-clear.ogg')
     expect(created[0].volume).toBeCloseTo(0.5)
     expect(created[1].volume).toBeCloseTo(0.5)
     expect(created[0].play).toHaveBeenCalledTimes(1)
@@ -648,12 +648,12 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
     sm.playSfx('block-land')
     expect(attempts).toBe(1)
     expect(created).toHaveLength(1)
-    expect(created[0].src).toContain('block-land.mp3')
+    expect(created[0].src).toContain('block-land.ogg')
     // 失敗はキャッシュされない: 次の再生でもう一度生成を試みる。
     sm.playSfx('block-clear')
     expect(attempts).toBe(2)
     expect(created).toHaveLength(2)
-    expect(created[1].src).toContain('block-clear.mp3')
+    expect(created[1].src).toContain('block-clear.ogg')
     // 後から生成できるようになれば合成へ復帰する。
     setContexts(makeRichContextClass(), undefined)
     sm.playSfx('block-land')
@@ -667,7 +667,7 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
     const sm = new SoundManager({ random: () => 0 })
     expect(() => sm.playSfx('block-land')).not.toThrow()
     expect(created).toHaveLength(1)
-    expect(created[0].src).toContain('block-land.mp3')
+    expect(created[0].src).toContain('block-land.ogg')
     expect(created[0].play).toHaveBeenCalledTimes(1)
   })
 
@@ -676,7 +676,7 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
     const sm = new SoundManager({ random: () => 0 })
     expect(() => sm.playSfx('block-clear')).not.toThrow()
     expect(created).toHaveLength(1)
-    expect(created[0].src).toContain('block-clear.mp3')
+    expect(created[0].src).toContain('block-clear.ogg')
   })
 
   it('観点17: suspended な context では resume() を呼ぶが、拒否されればノードをスケジュールせずファイルへ落ちる', async () => {
@@ -700,7 +700,7 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
     expect(ctx.bufferSources.length).toBe(0)
     // 代わりにファイル再生へフォールバックする。
     expect(created).toHaveLength(1)
-    expect(created[0].src).toContain('block-land.mp3')
+    expect(created[0].src).toContain('block-land.ogg')
     expect(created[0].play).toHaveBeenCalledTimes(1)
     // suspended のまま 2 回目を再生すると resume は再度呼ばれ、再度ファイルへ落ちる。
     sm.playSfx('block-land')
@@ -729,7 +729,7 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
     expect(ctx.oscillators.length).toBe(0)
     expect(ctx.bufferSources.length).toBe(0)
     expect(created).toHaveLength(1)
-    expect(created[0].src).toContain('block-land.mp3')
+    expect(created[0].src).toContain('block-land.ogg')
     expect(created[0].play).toHaveBeenCalledTimes(1)
     await Promise.resolve()
     await Promise.resolve()
@@ -757,7 +757,7 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
     // 合成キーでも同期 throw は漏れず、ファイル再生へフォールバックする。
     expect(() => sm.playSfx('block-land')).not.toThrow()
     expect(created).toHaveLength(2)
-    expect(created[1].src).toContain('block-land.mp3')
+    expect(created[1].src).toContain('block-land.ogg')
     expect(created[1].play).toHaveBeenCalledTimes(1)
   })
 
@@ -877,7 +877,7 @@ describe('SoundManager 合成 SFX フォールバック等 (#106 追加観点)',
     // context があっても合成対象外キー (chain-up) は従来通りファイル再生。
     sm.playSfx('chain-up')
     expect(created).toHaveLength(1)
-    expect(created[0].src).toContain('chain-up.mp3')
+    expect(created[0].src).toContain('chain-up.ogg')
     expect(ctx.bufferSources).toHaveLength(10)
   })
 })
@@ -1052,7 +1052,7 @@ describe('SoundManager 着水音の追加観点 (#131)', () => {
       const q = [a, b]
       const sm = new SoundManager({ random: () => q.shift() ?? 0 })
       sm.playSfx('block-splash')
-      expect(created[i].src).toBe(`/sounds/block-splash-${expectSrc[i]}.mp3`)
+      expect(created[i].src).toBe(`/sounds/block-splash-${expectSrc[i]}.ogg`)
     })
     expect(SPLASH_SAMPLE_COUNT).toBe(3)
     expect(created[0].playbackRate).toBeCloseTo(1 - PITCH_JITTER, 12)
@@ -1071,7 +1071,7 @@ describe('SoundManager 着水音の追加観点 (#131)', () => {
     expect(created).toHaveLength(60)
     const srcs = new Set(created.map(a => a.src))
     expect(srcs).toEqual(
-      new Set([1, 2, 3].map(n => `/sounds/block-splash-${n}.mp3`))
+      new Set([1, 2, 3].map(n => `/sounds/block-splash-${n}.ogg`))
     )
     for (const a of created) {
       expect(a.playbackRate).toBeGreaterThanOrEqual(1 - PITCH_JITTER)
@@ -1205,7 +1205,7 @@ describe('SoundManager 着水音の追加観点 (#131)', () => {
     expect(instances[0].oscillators).toHaveLength(3)
   })
 
-  it('観点48: AudioContext 不在・suspended でフォールバック先が鳴らせなくても例外は出ない (無音) — 旧 block-splash.mp3 へは落ちない (#165)', () => {
+  it('観点48: AudioContext 不在・suspended でフォールバック先が鳴らせなくても例外は出ない (無音) — 旧 block-splash.ogg へは落ちない (#165)', () => {
     // AudioContext が作れない環境。
     setContexts(undefined, undefined)
     playBehavior = () => Promise.reject(new Error('NotAllowedError'))
@@ -1215,7 +1215,7 @@ describe('SoundManager 着水音の追加観点 (#131)', () => {
       fireError(created[0])
     }).not.toThrow()
     expect(created).toHaveLength(1)
-    expect(created[0].src).toBe('/sounds/block-splash-1.mp3')
+    expect(created[0].src).toBe('/sounds/block-splash-1.ogg')
 
     // suspended のまま resume しても running にならない context。
     setContexts(makeCtxClass({ state: 'suspended' }), undefined)
@@ -1233,7 +1233,7 @@ describe('SoundManager 着水音の追加観点 (#131)', () => {
     const sm = new SoundManager()
     expect(() => sm.playSfx('block-splash')).not.toThrow()
     expect(created).toHaveLength(1)
-    expect(created[0].src).toMatch(/^\/sounds\/block-splash-[123]\.mp3$/)
+    expect(created[0].src).toMatch(/^\/sounds\/block-splash-[123]\.ogg$/)
     expect(instances).toHaveLength(0)
 
     const sm2 = new SoundManager({ random: () => 0 })
@@ -1391,26 +1391,26 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
     it('T-02: variantCounts 未指定では通常キーは単一ファイル、splash は既定 3 本', () => {
       const sm = new SoundManager({ random: () => 0 })
       sm.playSfx('ui-select')
-      expect(created[0].src).toBe('/sounds/ui-select.mp3')
+      expect(created[0].src).toBe('/sounds/ui-select.ogg')
       sm.playSfx('block-splash')
-      expect(created[1].src).toBe('/sounds/block-splash-1.mp3')
+      expect(created[1].src).toBe('/sounds/block-splash-1.ogg')
       const smMax = new SoundManager({ random: () => 0.999 })
       smMax.playSfx('block-splash')
-      expect(created[2].src).toBe('/sounds/block-splash-3.mp3')
+      expect(created[2].src).toBe('/sounds/block-splash-3.ogg')
     })
 
     it('T-03: variantCounts: {} でも既定は消えない (T-02 と同一)', () => {
       const sm = new SoundManager({ variantCounts: {}, random: () => 0 })
       sm.playSfx('ui-select')
-      expect(created[0].src).toBe('/sounds/ui-select.mp3')
+      expect(created[0].src).toBe('/sounds/ui-select.ogg')
       sm.playSfx('block-splash')
-      expect(created[1].src).toBe('/sounds/block-splash-1.mp3')
+      expect(created[1].src).toBe('/sounds/block-splash-1.ogg')
       const smMax = new SoundManager({
         variantCounts: {},
         random: () => 0.999,
       })
       smMax.playSfx('block-splash')
-      expect(created[2].src).toBe('/sounds/block-splash-3.mp3')
+      expect(created[2].src).toBe('/sounds/block-splash-3.ogg')
     })
 
     it('T-04: 部分注入 { ui-select: 2 } はマージされ、splash の既定 3 本が消えない', () => {
@@ -1419,9 +1419,9 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
         random: () => 0.999,
       })
       sm.playSfx('ui-select')
-      expect(created[0].src).toBe('/sounds/ui-select-2.mp3')
+      expect(created[0].src).toBe('/sounds/ui-select-2.ogg')
       sm.playSfx('block-splash')
-      expect(created[1].src).toBe('/sounds/block-splash-3.mp3')
+      expect(created[1].src).toBe('/sounds/block-splash-3.ogg')
     })
 
     it('T-05: { block-splash: undefined } の明示注入は既定 3 に落ちる', () => {
@@ -1430,13 +1430,13 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
         random: () => 0.999,
       })
       sm.playSfx('block-splash')
-      expect(created[0].src).toBe('/sounds/block-splash-3.mp3')
+      expect(created[0].src).toBe('/sounds/block-splash-3.ogg')
       const smMin = new SoundManager({
         variantCounts: { 'block-splash': undefined },
         random: () => 0,
       })
       smMin.playSfx('block-splash')
-      expect(created[1].src).toBe('/sounds/block-splash-1.mp3')
+      expect(created[1].src).toBe('/sounds/block-splash-1.ogg')
     })
 
     it('T-06: 生成後に注入元オブジェクトを書き換えても既存インスタンスは不変で、新規インスタンスには効く (スナップショット)', () => {
@@ -1452,9 +1452,9 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       })
       sm1.playSfx('ui-select')
       // スナップショット時点の本数 2 のまま (書き換えた 5 なら -5 になる)。
-      expect(created[0].src).toBe('/sounds/ui-select-2.mp3')
+      expect(created[0].src).toBe('/sounds/ui-select-2.ogg')
       sm2.playSfx('ui-select')
-      expect(created[1].src).toBe('/sounds/ui-select-5.mp3')
+      expect(created[1].src).toBe('/sounds/ui-select-5.ogg')
       // 注入元の書き換えが既定テーブル自体を汚染していない。
       expect(SFX_VARIANT_COUNTS).toEqual({ 'block-splash': 3 })
     })
@@ -1466,7 +1466,7 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       })
       sm.playSfx('ui-select')
       expect(created).toHaveLength(1)
-      expect(created[0].src).toBe('/sounds/ui-select.mp3')
+      expect(created[0].src).toBe('/sounds/ui-select.ogg')
       expect(created[0].playbackRate).toBeUndefined()
       expect(created[0].preservesPitch).toBeUndefined()
       expect(created[0].play).toHaveBeenCalledTimes(1)
@@ -1474,13 +1474,13 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
   })
 
   describe('本数の同値分割・境界', () => {
-    it('T-07: count=1 は {key}.mp3 で playbackRate / preservesPitch とも未代入', () => {
+    it('T-07: count=1 は {key}.ogg で playbackRate / preservesPitch とも未代入', () => {
       const sm = new SoundManager({
         variantCounts: { 'ui-select': 1 },
         random: () => 0,
       })
       sm.playSfx('ui-select')
-      expect(created[0].src).toBe('/sounds/ui-select.mp3')
+      expect(created[0].src).toBe('/sounds/ui-select.ogg')
       expect(created[0].playbackRate).toBeUndefined()
       expect(created[0].preservesPitch).toBeUndefined()
     })
@@ -1494,7 +1494,7 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       expect(created).toHaveLength(40)
       const srcs = new Set(created.map(a => a.src))
       expect(srcs).toEqual(
-        new Set(['/sounds/ui-select-1.mp3', '/sounds/ui-select-2.mp3'])
+        new Set(['/sounds/ui-select-1.ogg', '/sounds/ui-select-2.ogg'])
       )
       for (const a of created) {
         expect(a.preservesPitch).toBe(false)
@@ -1510,9 +1510,9 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
         random: r3.fn,
       })
       sm3.playSfx('ui-select')
-      expect(created[0].src).toBe('/sounds/ui-select-1.mp3')
+      expect(created[0].src).toBe('/sounds/ui-select-1.ogg')
       sm3.playSfx('ui-select')
-      expect(created[1].src).toBe('/sounds/ui-select-3.mp3')
+      expect(created[1].src).toBe('/sounds/ui-select-3.ogg')
 
       const r4 = scriptedRandom([0.999, 0])
       const sm4 = new SoundManager({
@@ -1520,7 +1520,7 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
         random: r4.fn,
       })
       sm4.playSfx('block-spawn')
-      expect(created[2].src).toBe('/sounds/block-spawn-4.mp3')
+      expect(created[2].src).toBe('/sounds/block-spawn-4.ogg')
     })
 
     it('T-10: count=0 は単一ファイル', () => {
@@ -1529,7 +1529,7 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
         random: () => 0,
       })
       sm.playSfx('block-spawn')
-      expect(created[0].src).toBe('/sounds/block-spawn.mp3')
+      expect(created[0].src).toBe('/sounds/block-spawn.ogg')
       expect(created[0].playbackRate).toBeUndefined()
       expect(created[0].preservesPitch).toBeUndefined()
     })
@@ -1540,7 +1540,7 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
         random: () => 0,
       })
       sm.playSfx('block-spawn')
-      expect(created[0].src).toBe('/sounds/block-spawn.mp3')
+      expect(created[0].src).toBe('/sounds/block-spawn.ogg')
       expect(created[0].playbackRate).toBeUndefined()
       expect(created[0].preservesPitch).toBeUndefined()
     })
@@ -1551,7 +1551,7 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
         random: () => 0,
       })
       sm.playSfx('block-spawn')
-      expect(created[0].src).toBe('/sounds/block-spawn.mp3')
+      expect(created[0].src).toBe('/sounds/block-spawn.ogg')
       expect(created[0].playbackRate).toBeUndefined()
       expect(created[0].preservesPitch).toBeUndefined()
     })
@@ -1564,19 +1564,19 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       })
       for (let i = 0; i < 4; i++) sm.playSfx('ui-select')
       expect(created.map(a => a.src)).toEqual([
-        '/sounds/ui-select-1.mp3',
-        '/sounds/ui-select-2.mp3',
-        '/sounds/ui-select-2.mp3',
-        '/sounds/ui-select-2.mp3',
+        '/sounds/ui-select-1.ogg',
+        '/sounds/ui-select-2.ogg',
+        '/sounds/ui-select-2.ogg',
+        '/sounds/ui-select-2.ogg',
       ])
     })
 
     it('T-14: 番号境界 (count=2): draw 0.5−ε → -1、0.5 → -2、0 → -1 (-0 ではない)', () => {
       const eps = Number.EPSILON
       const cases: Array<[number, string]> = [
-        [0.5 - eps, '/sounds/ui-select-1.mp3'],
-        [0.5, '/sounds/ui-select-2.mp3'],
-        [0, '/sounds/ui-select-1.mp3'],
+        [0.5 - eps, '/sounds/ui-select-1.ogg'],
+        [0.5, '/sounds/ui-select-2.ogg'],
+        [0, '/sounds/ui-select-1.ogg'],
       ]
       cases.forEach(([draw, expected], i) => {
         const r = scriptedRandom([draw, 0])
@@ -1624,7 +1624,7 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
         random: () => 0,
       })
       sm.playSfx('ui-select')
-      expect(created[0].src).toBe('/assets/ui-select-1.mp3')
+      expect(created[0].src).toBe('/assets/ui-select-1.ogg')
       expect(created[0].volume).toBeCloseTo(0.5, 12)
     })
 
@@ -1661,9 +1661,9 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       })
       sm.playSfx('ui-select')
       sm.playSfx('ui-select')
-      expect(created[0].src).toBe('/sounds/ui-select-1.mp3')
+      expect(created[0].src).toBe('/sounds/ui-select-1.ogg')
       expect(created[0].playbackRate).toBe(1 - PITCH_JITTER)
-      expect(created[1].src).toBe('/sounds/ui-select-3.mp3')
+      expect(created[1].src).toBe('/sounds/ui-select-3.ogg')
       expect(created[1].playbackRate).toBeGreaterThan(1.03)
       expect(created[1].playbackRate).toBeLessThan(1 + PITCH_JITTER)
       expect(r.calls()).toBe(4)
@@ -1679,7 +1679,7 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       expect(new Set(created).size).toBe(5)
       for (const a of created) {
         expect(a.play).toHaveBeenCalledTimes(1)
-        expect(a.src).toMatch(/^\/sounds\/ui-select-[12]\.mp3$/)
+        expect(a.src).toMatch(/^\/sounds\/ui-select-[12]\.ogg$/)
         expect(a.preservesPitch).toBe(false)
         expect(a.playbackRate).toBeGreaterThanOrEqual(1 - PITCH_JITTER)
         expect(a.playbackRate).toBeLessThan(1 + PITCH_JITTER)
@@ -1775,7 +1775,7 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       expect(() => sm.playSfx('ui-select')).not.toThrow()
       // Audio は 1 個作られるが、合成フォールバックも追加生成もない。
       expect(created).toHaveLength(1)
-      expect(created[0].src).toBe('/sounds/ui-select-1.mp3')
+      expect(created[0].src).toBe('/sounds/ui-select-1.ogg')
       expect(ctxInstances).toHaveLength(0)
     })
 
@@ -1789,7 +1789,7 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       }
       expect(created).toHaveLength(3)
       for (const a of created) {
-        expect(a.src).toMatch(/^\/sounds\/ui-select-[123]\.mp3$/)
+        expect(a.src).toMatch(/^\/sounds\/ui-select-[123]\.ogg$/)
         expect(a.preservesPitch).toBe(false)
         expect(a.playbackRate).toBeGreaterThanOrEqual(1 - PITCH_JITTER)
         expect(a.playbackRate).toBeLessThan(1 + PITCH_JITTER)
@@ -1819,7 +1819,7 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       })
       sm.playSfx('block-land')
       expect(created).toHaveLength(1)
-      expect(created[0].src).toBe('/sounds/block-land-3.mp3')
+      expect(created[0].src).toBe('/sounds/block-land-3.ogg')
       expect(created[0].preservesPitch).toBe(false)
       expect(created[0].playbackRate).toBe(1 - PITCH_JITTER)
     })
@@ -1833,7 +1833,7 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       })
       sm.playSfx('block-clear')
       expect(created).toHaveLength(1)
-      expect(created[0].src).toBe('/sounds/block-clear-3.mp3')
+      expect(created[0].src).toBe('/sounds/block-clear-3.ogg')
       expect(created[0].preservesPitch).toBe(false)
       expect(created[0].playbackRate).toBe(1 - PITCH_JITTER)
     })
@@ -1849,7 +1849,7 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       expect(created).toHaveLength(40)
       const srcs = new Set(created.map(a => a.src))
       expect(srcs).toEqual(
-        new Set(['/sounds/block-splash-1.mp3', '/sounds/block-splash-2.mp3'])
+        new Set(['/sounds/block-splash-1.ogg', '/sounds/block-splash-2.ogg'])
       )
       expect(ctxInstances).toHaveLength(0)
       // error で合成へフォールバックし、2 回目の error でも二重に鳴らない。
@@ -1868,10 +1868,10 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
         random: r.fn,
       })
       sm.playSfx('block-splash')
-      expect(created[0].src).toBe('/sounds/block-splash-5.mp3')
+      expect(created[0].src).toBe('/sounds/block-splash-5.ogg')
     })
 
-    it('T-31: { block-splash: 1 } でも block-splash-1.mp3 + ピッチ付き (注入で本数を変えた場合の定義済み挙動: splash は常時番号付きファイルを使う)', () => {
+    it('T-31: { block-splash: 1 } でも block-splash-1.ogg + ピッチ付き (注入で本数を変えた場合の定義済み挙動: splash は常時番号付きファイルを使う)', () => {
       // 本数=1 の splash は #302 以前は到達不能だったため、これは従来の
       // 「現行契約」ではなく、#302 で今回定義した意味論である:
       // splash は本数によらず常時番号付きファイル + ピッチ付きで鳴る。
@@ -1881,7 +1881,7 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
       })
       sm.playSfx('block-splash')
       expect(created).toHaveLength(1)
-      expect(created[0].src).toBe('/sounds/block-splash-1.mp3')
+      expect(created[0].src).toBe('/sounds/block-splash-1.ogg')
       expect(created[0].preservesPitch).toBe(false)
       expect(created[0].playbackRate).toBe(1 - PITCH_JITTER)
     })
@@ -1892,13 +1892,13 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
         random: () => 0,
       })
       smMin.playSfx('block-splash')
-      expect(created[0].src).toBe('/sounds/block-splash-1.mp3')
+      expect(created[0].src).toBe('/sounds/block-splash-1.ogg')
       const smMax = new SoundManager({
         variantCounts: { 'block-splash': Infinity },
         random: () => 0.999,
       })
       smMax.playSfx('block-splash')
-      expect(created[1].src).toBe('/sounds/block-splash-3.mp3')
+      expect(created[1].src).toBe('/sounds/block-splash-3.ogg')
       expect(created[1].preservesPitch).toBe(false)
     })
 
@@ -1908,26 +1908,26 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
         random: () => 0,
       })
       smMin.playSfx('block-splash')
-      expect(created[0].src).toBe('/sounds/block-splash-1.mp3')
+      expect(created[0].src).toBe('/sounds/block-splash-1.ogg')
       const smMax = new SoundManager({
         variantCounts: { 'block-splash': NaN },
         random: () => 0.999,
       })
       smMax.playSfx('block-splash')
-      expect(created[1].src).toBe('/sounds/block-splash-3.mp3')
+      expect(created[1].src).toBe('/sounds/block-splash-3.ogg')
       expect(created[1].preservesPitch).toBe(false)
     })
   })
 
   describe('BGM / ミュート回帰', () => {
-    it('T-32: variantCounts 注入済みでも playBgm は {bgm}.mp3・loop・volume 従来通りで rate / preservesPitch 無代入', () => {
+    it('T-32: variantCounts 注入済みでも playBgm は {bgm}.ogg・loop・volume 従来通りで rate / preservesPitch 無代入', () => {
       const sm = new SoundManager({
         variantCounts: { 'ui-select': 2 },
         random: () => 0,
       })
       sm.playBgm('bgm-title')
       expect(created).toHaveLength(1)
-      expect(created[0].src).toBe('/sounds/bgm-title.mp3')
+      expect(created[0].src).toBe('/sounds/bgm-title.ogg')
       expect(created[0].loop).toBe(true)
       expect(created[0].volume).toBeCloseTo(0.4, 12)
       expect(created[0].play).toHaveBeenCalledTimes(1)
