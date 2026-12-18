@@ -1585,7 +1585,13 @@ async function bootstrap(): Promise<void> {
   function showReplay(record: KifuRecord): void {
     void simulateKifu(record)
       .then(sim => {
-        replayScene.setReplay(sim.initialStates, sim.snapshots)
+        // Issue #318: リプレイ画面からもこの対局の棋譜をダウンロード
+        // できるよう、結果画面の棋譜行と同じハンドラを渡す。
+        replayScene.setReplay(
+          sim.initialStates,
+          sim.snapshots,
+          kifuActionsFor(record).onKifuYaml
+        )
         setActiveScene('replay')
         void sceneManager.navigateTo('replay')
       })
