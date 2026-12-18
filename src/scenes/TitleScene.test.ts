@@ -1669,7 +1669,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
       continue: 'CONTINUE',
       single: 'SINGLE',
       battle: 'BATTLE',
-      problem: 'PROBLEM',
+      problem: 'CHALLENGE',
       options: 'SETTINGS',
     })
   })
@@ -1681,7 +1681,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(en).entries.map(e => e.label)).toEqual([
       'SINGLE',
       'BATTLE',
-      'PROBLEM',
+      'CHALLENGE',
       'SETTINGS',
     ])
     expect(internals(en).continueEntry?.label).toBe('CONTINUE')
@@ -1730,7 +1730,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(fresh).entries.map(e => e.label)).toEqual([
       'SINGLE',
       'BATTLE',
-      'PROBLEM',
+      'CHALLENGE',
       'SETTINGS',
     ])
   })
@@ -1747,7 +1747,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).entries.map(e => e.label)).toEqual([
       'SINGLE',
       'BATTLE',
-      'PROBLEM',
+      'CHALLENGE',
       'SETTINGS',
     ])
     expect(internals(scene).continueEntry?.label).toBe('CONTINUE')
@@ -1879,7 +1879,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(internals(scene).entries.map(e => e.label)).toEqual([
       'SINGLE',
       'BATTLE',
-      'PROBLEM',
+      'CHALLENGE',
       'SETTINGS',
     ])
 

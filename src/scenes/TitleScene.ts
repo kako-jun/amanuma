@@ -219,7 +219,7 @@ export const TITLE_MENU_LABELS: Record<
     continue: 'CONTINUE',
     single: 'SINGLE',
     battle: 'BATTLE',
-    problem: 'PROBLEM',
+    problem: 'CHALLENGE',
     options: 'SETTINGS',
   },
 }

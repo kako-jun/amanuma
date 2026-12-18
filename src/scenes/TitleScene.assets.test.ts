@@ -356,7 +356,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     expect(all.map(e => e.label)).toEqual([
       'SINGLE',
       'BATTLE',
-      'PROBLEM',
+      'CHALLENGE',
       'SETTINGS',
       'CONTINUE',
     ])
