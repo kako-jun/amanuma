@@ -62,8 +62,12 @@ import { parseProblemFromSearch } from '../game/problemUrl'
  * URL 形式に既定が無いためフォーム側の初期値として置く。
  * 人数はフォームの値ではない (Issue #223): players フェーズの選択が
  * 正本であり、ここには含まない。
+ * シードの既定は '1' (Issue #320): エディタの初期指定はシード 1 の
+ * 決定的な問題であり、開いてそのまま開始できる。ユーザーがシード欄を
+ * 空にする従来のセマンティクス (シード無し) は変えない。
  */
 export const PROBLEM_FORM_DEFAULTS: {
+  seed: string
   goal: ProblemGoal['type']
   goalScore: number
   goalMoves: number
@@ -71,6 +75,7 @@ export const PROBLEM_FORM_DEFAULTS: {
   difficulty: GameDifficulty
   garbage: boolean
 } = {
+  seed: '1',
   goal: 'make777',
   goalScore: 500,
   goalMoves: 10,
@@ -274,6 +279,7 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   const formBox = el('div', 'problem-panel__section')
   const seedInput = el('input', 'problem-panel__input')
   seedInput.placeholder = t('panelSeedPlaceholder')
+  seedInput.value = PROBLEM_FORM_DEFAULTS.seed
   const goalSelect = selectOf(
     'problem-panel__select',
     [
@@ -334,11 +340,12 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
   )
 
   // エディタが保持する単一の正本の指定 (Issue #267)。初期値は
-  // フィールドの既定値から組み立てた、シードも盤面も無い (ゆえに
-  // まだ開始できない) 指定。
+  // フィールドの既定値から組み立てた、シード既定 '1' (Issue #320)
+  // を持つ (盤面は無い) 指定であり、開いた直後から開始できる。
   let currentSpec: ProblemDefinition = {
     version: 1,
-    id: 'problem-',
+    id: `problem-${PROBLEM_FORM_DEFAULTS.seed}`,
+    seed: PROBLEM_FORM_DEFAULTS.seed,
     cols: 5,
     rows: 10,
     goal:
@@ -357,7 +364,8 @@ export function initProblemPanel(handlers: ProblemPanelHandlers): ProblemPanel {
     garbage: PROBLEM_FORM_DEFAULTS.garbage,
   }
   // フォームへ入ってからユーザーが触れたか。エラー行は触れるまで
-  // 空のままにする (開始ボタンの無効化は最初から効く)。
+  // 空のままにする (開始ボタンの有効性は最初から現在のテキストで
+  // 判定される)。
   let touched = false
 
   /** 指定を全フィールドへ反映する (人数行を含む)。 */

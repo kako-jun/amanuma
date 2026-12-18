@@ -117,7 +117,8 @@ describe('problemPanel 実 DOM (Issue #187)', () => {
   it('P187-PNL-03: フォームの既定値は URL 開始の既定と同じ (make777 / scoreAttack / easy / お邪魔 off) で、人数は読み取り専用行に既定のシングルが表示され、目標スコア・手数上限の行は隠れている (Issue #223)', () => {
     panel.setMode('problem')
     const { seed, goalScore, goalMoves, garbage, selects } = formControls()
-    expect(seed.value).toBe('')
+    // シードの既定は '1' (Issue #320)。
+    expect(seed.value).toBe('1')
     const [goal, mode, difficulty] = selects
     expect(goal.value).toBe('make777')
     expect(mode.value).toBe('scoreAttack')
@@ -1035,13 +1036,14 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
     expect(onStartProblem).not.toHaveBeenCalled()
   })
 
-  it('P267-PNL-09: 未接触の初期状態ではテキストはシード無し初期指定の正規化 JSON で、エラーは空、開始は無効', () => {
+  it('P267-PNL-09: 未接触の初期状態ではテキストはシード既定 1 (Issue #320) の初期指定の正規化 JSON で、エラーは空、開始は有効', () => {
     const { onStartProblem } = makePanel267()
     const initial: ProblemDefinition = {
       version: 1,
-      id: 'problem-',
+      id: 'problem-1',
       cols: 5,
       rows: 10,
+      seed: '1',
       goal: { type: 'make777' },
       mode: 'scoreAttack',
       battle: false,
@@ -1050,9 +1052,10 @@ describe('problemPanel DOM 単一エディタ (Issue #267)', () => {
     }
     expect(textareaEl().value).toBe(serializeProblem(initial))
     expect(errorEl().textContent).toBe('')
-    expect(startButtonEl().disabled).toBe(true)
+    expect(startButtonEl().disabled).toBe(false)
     startButtonEl().click()
-    expect(onStartProblem).not.toHaveBeenCalled()
+    expect(onStartProblem).toHaveBeenCalledTimes(1)
+    expect(onStartProblem).toHaveBeenCalledWith(initial)
   })
 
   it('P267-PNL-10: 不正テキストの状態からシードを編集するとテキストが有効な指定へ再生成され、エラーが消えて開始できる', () => {
