@@ -16,7 +16,8 @@
  *   `fetchFn` はテスト注入用で、既定はグローバルの `fetch`。
  * - **機能検出で黙って無効化**される: `fetch` / `decodeAudioData` /
  *   `createBufferSource` のいずれかが無い環境 (既存テストの最小モック含む)
- *   では `load` は何もせず `play` は常に false を返し、呼び出し側は従来の
+ *   では `load` は何もせず `play` は常に false を返し、加えて `createGain`
+ *   が無い環境でも `play` は常に false を返すため、呼び出し側は従来の
  *   HTMLAudio 経路にそのまま落ちる。
  * - ロードは fire-and-forget。失敗 (404 / ネットワーク / デコード失敗) は
  *   黙殺し、URL と失敗時刻を記録して再試行を抑止する (404 のたびに
