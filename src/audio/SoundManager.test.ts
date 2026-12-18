@@ -1948,3 +1948,558 @@ describe('SoundManager ファイルSFXバリアント一般化 (Issue #302)', ()
     })
   })
 })
+
+/**
+ * ファイル SFX の WebAudio バッファ再生の統合観点 (Issue #313)。
+ *
+ * SampleBank を実物で組み込んだ SoundManager に対し、fetch を
+ * グローバルスタブし (SampleBank は SoundManager のコンストラクタ時点で
+ * グローバル fetch を捕捉するため、`new SoundManager()` の前にスタブする)、
+ * decodeAudioData を持つ #313 用モック AudioContext を新規に用意して、
+ * unlock() のプリロードと経路選択 (WebAudio / HTMLAudio / synth
+ * フォールバック) を固定する。既存モッククラスには触らない。
+ *
+ * 各テストは冒頭で「unlock 後に fetch が呼ばれたこと」を確認し、
+ * バンク有効化の前提を固定する (バンク無効化状態での偽陽性防止)。
+ * 非同期 flush は microtask + macrotask の await で統一する。
+ */
+describe('SoundManager WebAudio バッファ再生 (Issue #313)', () => {
+  interface BankSrcRec {
+    buffer: { byte: number } | null
+    playbackRate: { value: number }
+    connect: ReturnType<typeof vi.fn>
+    start: ReturnType<typeof vi.fn>
+  }
+  interface BankGainRec {
+    gain: {
+      value: number
+      setValueAtTime: ReturnType<typeof vi.fn>
+      setTargetAtTime: ReturnType<typeof vi.fn>
+    }
+    connect: ReturnType<typeof vi.fn>
+  }
+  interface BankOscRec {
+    type: string
+    frequency: {
+      value: number
+      setValueAtTime: ReturnType<typeof vi.fn>
+      exponentialRampToValueAtTime: ReturnType<typeof vi.fn>
+    }
+    connect: ReturnType<typeof vi.fn>
+    start: ReturnType<typeof vi.fn>
+    stop: ReturnType<typeof vi.fn>
+  }
+  interface BankCtx {
+    currentTime: number
+    state: string
+    destination: { kind: string }
+    sources: BankSrcRec[]
+    gains: BankGainRec[]
+    oscillators: BankOscRec[]
+    resume: ReturnType<typeof vi.fn>
+    close: ReturnType<typeof vi.fn>
+    decodeAudioData: ReturnType<typeof vi.fn>
+  }
+
+  const CTX_TIME = 3.75
+  let instances: BankCtx[] = []
+  let savedAudioContext: unknown
+  let savedWebkitAudioContext: unknown
+  let savedFetch: typeof fetch
+  /** fetch スタブの挙動。テストごとに切り替える。 */
+  let fetchMode: 'ok' | '404' | 'deferred' = 'ok'
+  let deferredResolvers: Array<
+    (v: {
+      ok: boolean
+      status: number
+      arrayBuffer: () => Promise<ArrayBuffer>
+    }) => void
+  > = []
+
+  /** URL のバリアント番号を 1 バイト目に埋めた ArrayBuffer を作る。 */
+  function encodeUrl(url: string): ArrayBuffer {
+    const m = /-(\d+)\.ogg$/.exec(url)
+    const ab = new ArrayBuffer(1)
+    new Uint8Array(ab)[0] = m ? Number(m[1]) : 0
+    return ab
+  }
+
+  function okFetchResponse(url: string): {
+    ok: boolean
+    status: number
+    arrayBuffer: () => Promise<ArrayBuffer>
+  } {
+    return {
+      ok: true,
+      status: 200,
+      arrayBuffer: () => Promise.resolve(encodeUrl(url)),
+    }
+  }
+
+  const fetchStub = vi.fn((url: string) => {
+    if (fetchMode === '404') {
+      return Promise.resolve({
+        ok: false,
+        status: 404,
+        arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
+      })
+    }
+    if (fetchMode === 'deferred') {
+      return new Promise<{
+        ok: boolean
+        status: number
+        arrayBuffer: () => Promise<ArrayBuffer>
+      }>(resolve => {
+        deferredResolvers.push(() => resolve(okFetchResponse(url)))
+      })
+    }
+    return Promise.resolve(okFetchResponse(url))
+  })
+
+  /** deferred モードの保留中 fetch を全て成功で解決する。 */
+  function resolveDeferredFetches(): void {
+    const rs = deferredResolvers
+    deferredResolvers = []
+    for (const r of rs) r(okFetchResponse(''))
+  }
+
+  async function flushAsync(): Promise<void> {
+    await Promise.resolve()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await Promise.resolve()
+  }
+
+  function makeBankCtxClass(
+    opts: { state?: string; withDecode?: boolean } = {}
+  ): new () => BankCtx {
+    return class MockBankContext {
+      currentTime = CTX_TIME
+      sampleRate = 48000
+      state = opts.state ?? 'running'
+      destination = { kind: 'destination' }
+      sources: BankSrcRec[] = []
+      gains: BankGainRec[] = []
+      oscillators: BankOscRec[] = []
+      resume: ReturnType<typeof vi.fn> = vi.fn(() => Promise.resolve())
+      close: ReturnType<typeof vi.fn> = vi.fn(() => Promise.resolve())
+      decodeAudioData =
+        opts.withDecode === false
+          ? (undefined as unknown as ReturnType<typeof vi.fn>)
+          : vi.fn((data: ArrayBuffer) =>
+              Promise.resolve({ byte: new Uint8Array(data)[0] })
+            )
+      constructor() {
+        instances.push(this as unknown as BankCtx)
+      }
+      createBufferSource(): BankSrcRec {
+        const src: BankSrcRec = {
+          buffer: null,
+          playbackRate: { value: 1 },
+          connect: vi.fn(),
+          start: vi.fn(),
+        }
+        this.sources.push(src)
+        return src
+      }
+      createGain(): BankGainRec {
+        const node: BankGainRec = {
+          gain: {
+            value: 0,
+            setValueAtTime: vi.fn(),
+            setTargetAtTime: vi.fn(),
+          },
+          connect: vi.fn(),
+        }
+        this.gains.push(node)
+        return node
+      }
+      createOscillator(): BankOscRec {
+        const node: BankOscRec = {
+          type: 'sine',
+          frequency: {
+            value: 0,
+            setValueAtTime: vi.fn(),
+            exponentialRampToValueAtTime: vi.fn(),
+          },
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        }
+        this.oscillators.push(node)
+        return node
+      }
+      createBuffer(
+        _channels: number,
+        len: number
+      ): { getChannelData: () => Float32Array } {
+        return { getChannelData: () => new Float32Array(len) }
+      }
+      createBiquadFilter(): unknown {
+        return {
+          type: 'lowpass',
+          frequency: { value: 0 },
+          Q: { value: 0 },
+          connect: vi.fn(),
+        }
+      }
+    } as unknown as new () => BankCtx
+  }
+
+  function setContexts(ac: unknown, webkit: unknown): void {
+    const w = window as unknown as Record<string, unknown>
+    if (ac === undefined) delete w.AudioContext
+    else w.AudioContext = ac
+    if (webkit === undefined) delete w.webkitAudioContext
+    else w.webkitAudioContext = webkit
+  }
+
+  /** fetch スタブに渡った URL 一覧。 */
+  function fetchedUrls(): string[] {
+    return fetchStub.mock.calls.map(c => c[0])
+  }
+
+  beforeEach(() => {
+    setupAudioMock()
+    instances = []
+    fetchMode = 'ok'
+    deferredResolvers = []
+    fetchStub.mockClear()
+    savedFetch = globalThis.fetch
+    globalThis.fetch = fetchStub as unknown as typeof fetch
+    const w = window as unknown as Record<string, unknown>
+    savedAudioContext = w.AudioContext
+    savedWebkitAudioContext = w.webkitAudioContext
+    setContexts(makeBankCtxClass(), undefined)
+  })
+
+  afterEach(() => {
+    restoreAudioMock()
+    globalThis.fetch = savedFetch
+    setContexts(savedAudioContext, savedWebkitAudioContext)
+  })
+
+  it('SM-01: unlock で block-splash-1/2/3.ogg の fetch がちょうど 3 回走る', async () => {
+    const sm = new SoundManager()
+    sm.unlock()
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    expect(fetchedUrls()).toEqual([
+      '/sounds/block-splash-1.ogg',
+      '/sounds/block-splash-2.ogg',
+      '/sounds/block-splash-3.ogg',
+    ])
+  })
+
+  it('SM-02: プリロード本数は注入で変わり (1→1 本 / 5→5 本 / 0→1 本 / 2→2 本 / 2.9→2 本)、unlock を 2 回連続で呼んでも既定 3 本のまま増えない', async () => {
+    const cases: Array<{
+      injected: number
+      expected: number
+    }> = [
+      { injected: 1, expected: 1 },
+      { injected: 5, expected: 5 },
+      { injected: 0, expected: 1 },
+      { injected: 2, expected: 2 },
+      { injected: 2.9, expected: 2 },
+    ]
+    for (const { injected, expected } of cases) {
+      fetchStub.mockClear()
+      const sm = new SoundManager({
+        variantCounts: { 'block-splash': injected },
+      })
+      sm.unlock()
+      await flushAsync()
+      expect(fetchStub).toHaveBeenCalledTimes(expected)
+    }
+    // unlock の二重呼び出しではプリロードは増えない。
+    fetchStub.mockClear()
+    const sm = new SoundManager()
+    sm.unlock()
+    sm.unlock()
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+  })
+
+  it('SM-02b: プリロード本数への NaN / Infinity 注入は #302 の文書化済み挙動として既定 3 本に戻る (非有限値はコンストラクタで落とされる)', async () => {
+    // 観点表の境界値 (NaN・Infinity→1 本) は clampVariationCount 単体の
+    // 規則だが、SoundManager 経由では buildVariantCounts が非有限の
+    // 注入を落として既定テーブル (3 本) が残るのが #302 で文書化された
+    // 契約 (T-36 / T-37 と同じ) のため、ここでは現行契約を記録する。
+    for (const injected of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      fetchStub.mockClear()
+      const sm = new SoundManager({
+        variantCounts: { 'block-splash': injected },
+      })
+      sm.unlock()
+      await flushAsync()
+      expect(fetchStub).toHaveBeenCalledTimes(3)
+    }
+  })
+
+  it('SM-03: プリロード完了後の playSfx(block-splash) は new Audio ゼロで WebAudio のみが鳴り、start の when が ctx.currentTime と厳密一致し playbackRate が注入乱数由来のピッチ係数と一致する (二重発音なし)', async () => {
+    // 乱数キュー: [バリアント選択 0.5 → 2 本目, ピッチ 0 → 下限]。
+    const q = [0.5, 0]
+    const sm = new SoundManager({ random: () => q.shift() ?? 0 })
+    sm.unlock()
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    sm.playSfx('block-splash')
+    expect(created).toHaveLength(0)
+    const ctx = instances[0]
+    expect(ctx.sources).toHaveLength(1)
+    const src = ctx.sources[0]
+    expect(src.start).toHaveBeenCalledTimes(1)
+    expect(src.start.mock.calls[0][0]).toBe(CTX_TIME)
+    expect(src.start.mock.calls[0][0]).toBe(ctx.currentTime)
+    expect(src.playbackRate.value).toBe(1 - PITCH_JITTER)
+    // 選ばれた 2 本目のバッファが使われている。
+    expect(src.buffer?.byte).toBe(2)
+    // 音量は sfxVolume (既定 0.7) が gain へそのまま伝播する。
+    expect(ctx.gains[0].gain.value).toBe(0.7)
+  })
+
+  it('SM-04: unlock 直後 (プリロード flush 前) の playSfx(block-splash) は従来通り Audio 要素を作る', async () => {
+    fetchMode = 'deferred'
+    const sm = new SoundManager({ random: () => 0 })
+    sm.unlock()
+    await flushAsync()
+    // バンク有効化の前提: unlock でプリロード fetch が走っている。
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    sm.playSfx('block-splash')
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toBe('/sounds/block-splash-1.ogg')
+    expect(created[0].play).toHaveBeenCalledTimes(1)
+    expect(instances[0].sources).toHaveLength(0)
+    resolveDeferredFetches()
+    await flushAsync()
+  })
+
+  it('SM-05: suspended のままプリロードが完了しても playSfx(block-splash) は Audio 経路に落ちる', async () => {
+    setContexts(makeBankCtxClass({ state: 'suspended' }), undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    sm.unlock()
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    sm.playSfx('block-splash')
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toBe('/sounds/block-splash-1.ogg')
+    expect(instances[0].sources).toHaveLength(0)
+  })
+
+  it('SM-06: プリロードが 404 の場合は Audio 経路で鳴り、error 時の synth フォールバックは最大 1 回 (従来仕様不変)', async () => {
+    fetchMode = '404'
+    const sm = new SoundManager({ random: () => 0 })
+    sm.unlock()
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    sm.playSfx('block-splash')
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toBe('/sounds/block-splash-1.ogg')
+    const ctx = instances[0]
+    expect(ctx.sources).toHaveLength(0)
+    const call = created[0].addEventListener.mock.calls.find(
+      c => c[0] === 'error'
+    )
+    expect(call).toBeDefined()
+    const onError = call![1] as () => void
+    onError()
+    // synth フォールバック (playSplash) が 1 回だけ発火する。
+    expect(ctx.oscillators).toHaveLength(1)
+    onError()
+    expect(ctx.oscillators).toHaveLength(1)
+  })
+
+  it('SM-07: 一般キーは 1 回目が Audio 経路 + ロード開始、2 回目は Audio を作らず BufferSource で playbackRate が厳密に 1', async () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.unlock()
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    sm.playSfx('ui-select')
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toBe('/sounds/ui-select.ogg')
+    await flushAsync()
+    // 1 回目の再生で ui-select.ogg のロードが開始され完了している。
+    expect(fetchedUrls()).toContain('/sounds/ui-select.ogg')
+    sm.playSfx('ui-select')
+    expect(created).toHaveLength(1)
+    const ctx = instances[0]
+    expect(ctx.sources).toHaveLength(1)
+    expect(ctx.sources[0].playbackRate.value).toBe(1)
+    expect(ctx.sources[0].start.mock.calls[0][0]).toBe(CTX_TIME)
+  })
+
+  it('SM-08: 一般バリアントキーは 2 回目で番号付き URL のバッファを使い、ピッチ係数が同帯域で伝播する', async () => {
+    // 乱数キュー: 1 回目・2 回目とも [バリアント選択 0.5 → 2 本目, ピッチ 0 → 下限]。
+    const q = [0.5, 0, 0.5, 0]
+    const sm = new SoundManager({
+      variantCounts: { 'ui-select': 3 },
+      random: () => q.shift() ?? 0,
+    })
+    sm.unlock()
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    sm.playSfx('ui-select')
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toBe('/sounds/ui-select-2.ogg')
+    await flushAsync()
+    expect(fetchedUrls()).toContain('/sounds/ui-select-2.ogg')
+    sm.playSfx('ui-select')
+    expect(created).toHaveLength(1)
+    const ctx = instances[0]
+    expect(ctx.sources).toHaveLength(1)
+    expect(ctx.sources[0].buffer?.byte).toBe(2)
+    expect(ctx.sources[0].playbackRate.value).toBe(1 - PITCH_JITTER)
+    expect(ctx.sources[0].playbackRate.value).toBeGreaterThanOrEqual(
+      1 - PITCH_JITTER
+    )
+    expect(ctx.sources[0].playbackRate.value).toBeLessThan(1 + PITCH_JITTER)
+  })
+
+  it('SM-09: destroy 後は playSfx(block-splash) が Audio 経路に戻る', async () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.unlock()
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    sm.playSfx('block-splash')
+    expect(created).toHaveLength(0)
+    expect(instances[0].sources).toHaveLength(1)
+    sm.destroy()
+    expect(instances[0].close).toHaveBeenCalledTimes(1)
+    sm.playSfx('block-splash')
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toBe('/sounds/block-splash-1.ogg')
+    expect(instances[0].sources).toHaveLength(1)
+  })
+
+  it('SM-10: プリロード未完了で destroy すると、解決後もバッファは使われない (世代ガード統合)', async () => {
+    fetchMode = 'deferred'
+    const sm = new SoundManager({ random: () => 0 })
+    sm.unlock()
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    sm.destroy()
+    resolveDeferredFetches()
+    await flushAsync()
+    // 新しい context を作らせて (合成キー) から splash を鳴らす:
+    // 世代ガードが効いていればバッファは登録されておらず Audio 経路。
+    sm.playSfx('block-land')
+    expect(instances).toHaveLength(2)
+    const newCtx = instances[1]
+    // land の合成クリック用に BufferSource が 1 本だけ作られている。
+    expect(newCtx.sources).toHaveLength(1)
+    sm.playSfx('block-splash')
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toBe('/sounds/block-splash-1.ogg')
+    expect(newCtx.sources).toHaveLength(1)
+  })
+
+  it('SM-11: ミュート時は fetch・Audio・BufferSource のいずれも発生しない', () => {
+    const sm = new SoundManager({ muted: true, random: () => 0 })
+    sm.playSfx('block-splash')
+    sm.playSfx('ui-select')
+    sm.playSfx('block-land')
+    expect(fetchStub).not.toHaveBeenCalled()
+    expect(created).toHaveLength(0)
+    expect(instances).toHaveLength(0)
+  })
+
+  it('SM-12: playSfx(block-land) は合成優先のままで fetch は増えない (バンク不関与)', async () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.unlock()
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    sm.playSfx('block-land')
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    expect(created).toHaveLength(0)
+    expect(instances[0].oscillators.length).toBeGreaterThan(0)
+  })
+
+  it('SM-13: decodeAudioData の無い ctx では unlock しても fetch が走らず従来経路のみになる (機能検出無効環境)', async () => {
+    setContexts(makeBankCtxClass({ withDecode: false }), undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    sm.unlock()
+    await flushAsync()
+    expect(fetchStub).not.toHaveBeenCalled()
+    sm.playSfx('block-splash')
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toBe('/sounds/block-splash-1.ogg')
+    expect(instances[0].sources).toHaveLength(0)
+  })
+
+  it('SM-14: Audio 不在環境では synth フォールバックが発火し例外は出ない (乱数消費回数は固定しない)', async () => {
+    fetchMode = 'deferred'
+    const sm = new SoundManager({ random: () => 0 })
+    sm.unlock()
+    await flushAsync()
+    // バンク有効化の前提: unlock でプリロード fetch が走っている
+    // (ただし deferred のためバッファは未準備)。
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    const saved = globalThis.Audio
+    // @ts-expect-error Audio 不在環境を再現
+    delete globalThis.Audio
+    try {
+      expect(() => sm.playSfx('block-splash')).not.toThrow()
+    } finally {
+      globalThis.Audio = saved
+    }
+    // フォールバック先の合成 splash が鳴っている (osc 1 本 + ノイズ 1 本)。
+    const ctx = instances[0]
+    expect(ctx.oscillators).toHaveLength(1)
+    expect(ctx.sources).toHaveLength(1)
+    resolveDeferredFetches()
+    await flushAsync()
+  })
+
+  it('SM-15: destroy でバッファが破棄されたことは、新しい ctx を作らせても block-splash が Audio 経路に戻ることで分かる (sampleBank.clear の配線固定)', async () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.unlock()
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    sm.playSfx('block-splash')
+    expect(created).toHaveLength(0)
+    expect(instances[0].sources).toHaveLength(1)
+    sm.destroy()
+    // 合成キーで新しい ctx を生成させる。ctx が null のままでは
+    // clear の有無によらず Audio 経路に戻ってしまう (SM-09 の弱点) ため、
+    // 新 ctx 経由でもバッファが使われないことをここで固定する。
+    sm.playSfx('block-land')
+    expect(instances).toHaveLength(2)
+    const newCtx = instances[1]
+    // land 合成のクリック用に BufferSource が 1 本だけ作られている。
+    expect(newCtx.sources).toHaveLength(1)
+    sm.playSfx('block-splash')
+    // バッファが clear で破棄されていれば WebAudio では鳴らず、
+    // ロードを再開しつつ今回の再生は Audio 経路になる。
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toBe('/sounds/block-splash-1.ogg')
+    expect(newCtx.sources).toHaveLength(1)
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(4)
+    expect(fetchedUrls()).toContain('/sounds/block-splash-1.ogg')
+  })
+
+  it('SM-16: Audio 不在でも、バッファ準備済みの一般キーは WebAudio で鳴る (playFileSfx の経路順序)', async () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.unlock()
+    await flushAsync()
+    expect(fetchStub).toHaveBeenCalledTimes(3)
+    sm.playSfx('ui-select')
+    expect(created).toHaveLength(1)
+    await flushAsync()
+    // 1 回目の再生で ui-select.ogg のロードが開始され完了している。
+    expect(fetchedUrls()).toContain('/sounds/ui-select.ogg')
+    const saved = globalThis.Audio
+    // @ts-expect-error Audio 不在環境を再現
+    delete globalThis.Audio
+    try {
+      expect(() => sm.playSfx('ui-select')).not.toThrow()
+    } finally {
+      globalThis.Audio = saved
+    }
+    // Audio 要素は増えず、WebAudio の BufferSource で鳴っている。
+    expect(created).toHaveLength(1)
+    const ctx = instances[0]
+    expect(ctx.sources).toHaveLength(1)
+    expect(ctx.sources[0].playbackRate.value).toBe(1)
+    expect(ctx.sources[0].start.mock.calls[0][0]).toBe(CTX_TIME)
+  })
+})

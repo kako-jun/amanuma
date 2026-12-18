@@ -2,7 +2,7 @@
  * 連鎖ポップアップ (Issue #44)。
  *
  * 連鎖が 2 段以上に伸びた瞬間に自盤面の中央へ出す一過性の
- * 「N連鎖」表示。DESIGN.md §3 の family (3) ニキシー提示:
+ * 「N CHAIN」表示。DESIGN.md §3 の family (3) ニキシー提示:
  * 数字はゲーム唯一の数字体系であるニキシー管グリフ
  * (`NixieGlyphRow`)、ラベルは文字グリフが存在しないため
  * ResultInfoDisplay の TIME / SCORE / MOVES と同じく共有
@@ -26,6 +26,7 @@
  */
 import { Container, Text } from 'pixi.js'
 import {
+  CHAIN_POPUP_LABEL,
   chainPopupFitScale,
   chainPopupPose,
   chainPopupRowLayout,
@@ -34,12 +35,14 @@ import {
   type ChainPopupState,
 } from '../game/chainPopup'
 import { nixieFlickerAt } from '../game/scoreDisplay'
-import { t } from '../lib/i18n'
 import { NixieGlyphRow, type NixieTextureSet } from './NixieScoreDisplay'
 import { clickableTextStyle } from './clickableStyle'
 
 /** 数字行とラベルの間隔 [px] (正典は純粋モジュール側)。 */
 export { CHAIN_POPUP_GAP_PX } from '../game/chainPopup'
+
+/** ポップアップのラベル (英語固定、正典は純粋モジュール側)。 */
+export { CHAIN_POPUP_LABEL } from '../game/chainPopup'
 
 /**
  * 数字グリフの高さ [px]。
@@ -47,16 +50,16 @@ export { CHAIN_POPUP_GAP_PX } from '../game/chainPopup'
  * 導出: リザルト情報ブロックの見出し級読み出しが 48px
  * (RESULT_INFO_GLYPH_HEIGHT_PX) であり、本表示はそれより上の
  * 「瞬間の祝祭」として一段大きくする。盤面幅 240px に対して
- * 2 桁 + ラベルの自然幅は JA ≈180px (グリフ 2 桁 ≈90.5px +
- * gap 10px + 「連鎖」40px×2 ≈80px) / EN ≈210px (グリフ
- * ≈90.5px + gap 10px + "CHAIN" 40px 級 ≈110px) で、いずれも
- * フィット閾値 224px (盤面幅 − 左右マージン 16px) を下回り、
- * フィット縮小が通常連鎖では発動しない高さとして 64px を採る。
+ * 2 桁 + ラベルの自然幅は ≈210px (グリフ 2 桁 ≈90.5px +
+ * gap 10px + "CHAIN" 40px 級 ≈110px。ラベルは英語固定
+ * (Issue #315) のため言語別の幅はない) で、フィット閾値
+ * 224px (盤面幅 − 左右マージン 16px) を下回り、フィット
+ * 縮小が通常連鎖では発動しない高さとして 64px を採る。
  */
 export const CHAIN_POPUP_GLYPH_HEIGHT_PX = 64
 
 /**
- * ラベル (連鎖 / CHAIN) のフォントサイズ [px]。
+ * ラベル (CHAIN、英語固定) のフォントサイズ [px]。
  *
  * 導出: 数字グリフ 64px のインク高 (キャンバス比で約 0.7 倍 ≒
  * 45px) と字面が揃うよう、その近傍の 40px とする。グリフの
@@ -80,13 +83,6 @@ export const CHAIN_POPUP_FALLBACK_FONT_SIZE_PX = CHAIN_POPUP_GLYPH_HEIGHT_PX
  * 外にあり、本表示が重なることはない (DESIGN.md §3)。
  */
 export const CHAIN_POPUP_CENTER_Y_RATIO = 0.4
-
-/**
- * ラベル先頭が CJK 文字かどうか (フォールバックの空白判定用)。
- * 漢字・ひらがな・カタカナで始まるラベルは数詞へ直接続ける。
- */
-const CJK_LEADING_CHAR =
-  /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
 
 export class ChainPopup extends Container {
   /** ニキシー表示かテキストフォールバックか (表示器と同じ契約)。 */
@@ -170,7 +166,8 @@ export class ChainPopup extends Container {
       return
     }
     this.shownLevel = this.popupState.chainLevel
-    const labelText = t('chainPopup')
+    // ラベルは英語固定 (Issue #315): 辞書は経由しない。
+    const labelText = CHAIN_POPUP_LABEL
     if (this.glyphRow && this.labelText) {
       this.glyphRow.setText(
         String(this.shownLevel),
@@ -198,14 +195,9 @@ export class ChainPopup extends Container {
       this.labelText.x = layout.labelXPx
       this.labelText.y = 0
     } else if (this.fallbackText) {
-      // 数詞とラベルの間の空白は、言語ではなく解決済みラベル
-      // 文字列そのものから決める: CJK で始まるラベル (「連鎖」)
-      // は数詞へ直接続け、それ以外 ("CHAIN") は語間に空白を置く
-      // (「3連鎖」 / "3 CHAIN")。ラベル文言が将来変わっても、
-      // 文字種に追従して判定がずれない。
-      this.fallbackText.text = CJK_LEADING_CHAR.test(labelText)
-        ? `${this.shownLevel}${labelText}`
-        : `${this.shownLevel} ${labelText}`
+      // ラベルは英語固定の "CHAIN" (Issue #315) なので、数詞と
+      // ラベルの間には常に語間の空白を 1 つ置く ("3 CHAIN")。
+      this.fallbackText.text = `${this.shownLevel} ${labelText}`
       let contentWidth = 0
       try {
         contentWidth = this.fallbackText.width

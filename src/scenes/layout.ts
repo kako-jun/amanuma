@@ -1113,15 +1113,43 @@ export const RESULT_ROW_PITCH_PX = 60
 /** リザルト操作行の行ピッチ [px] (portrait、Issue #228)。 */
 export const RESULT_ROW_PITCH_PORTRAIT_PX = 62
 
-/** リザルト画面のレイアウトを計算する (純粋関数)。 */
+/**
+ * リザルト画面のレイアウトを計算する (純粋関数)。
+ *
+ * portrait の見出し位置 (Issue #316): 縦フレームではライブ表示器
+ * (シングル `full`、等倍) がビュー上端の帯を占める: 上端は
+ * {@link SCORE_TOP_PX} (8)、ユニット高さは 94px
+ * (`nixieUnitLayout(1, 'full')`) なので、中心原点では下端が
+ * 8 + 94 − 740/2 = −268 になる。旧見出し (中心 −260、高さ 64px、
+ * `HEADLINE_DISPLAY_HEIGHT_PX`) は矩形上端が −292 で表示器の下端へ
+ * 24px 食い込み、インク同士でも見出しインク上端 (−286.2、画像内の
+ * インク帯は表示高さの 5.8..58.4px) が補助行 (CHAIN / TARGET) の
+ * 下端 −268 より約 18px 上にあったため、補助行が出ているラン
+ * (お題の TARGET 等) では見出しが右上の数字に被っていた。なお
+ * インク帯 5.8..58.4px は見出しアセット 4 点
+ * (`result-heading-en-{cleared,gameover,lose,win}.png`、いずれも
+ * 高さ 308px) の alpha チャンネル解析 (PIL で alpha > 0 の画素の
+ * bounding box を取得) による実測で、全点ともインクの y 範囲は
+ * 28..281px (下端は排他) で一致し、表示高さ 64px へ換算した値が
+ * 5.8..58.4px になる (最悪ケース = 全点共通値)。そこで
+ * 見出しと情報ブロックを一体で 40px 下げ (headlineY −220 /
+ * scoreY −140)、見出し矩形の上端 (−252) と表示器下端 (−268) の
+ * 間に 16px の間隔を確保した。両者を同じ量だけ動かすため、
+ * 見出し下端〜情報ブロック上端の間隔 (48px) と scoreY −
+ * headlineY = 80 の関係は従来通りであり、情報ブロック内部の
+ * 幾何 (#228 / #245 / #271 の導出) は一切変わらない。landscape は
+ * 表示器下端 (−223) と見出し上端 (−152) の間に 71px あり元から
+ * 被らないため不変。対戦は土台が landscape 固定で本 portrait 値を
+ * 使わない。
+ */
 export function resultLayout(mode: LayoutMode): ResultLayout {
   const { width: viewW, height: viewH } = viewSizeForMode(mode)
   return {
     mode,
     viewW,
     viewH,
-    headlineY: mode === 'portrait' ? -260 : -120,
-    scoreY: mode === 'portrait' ? -180 : -40,
+    headlineY: mode === 'portrait' ? -220 : -120,
+    scoreY: mode === 'portrait' ? -140 : -40,
     rowsBottomY: viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX,
     rowPitchPx:
       mode === 'portrait' ? RESULT_ROW_PITCH_PORTRAIT_PX : RESULT_ROW_PITCH_PX,

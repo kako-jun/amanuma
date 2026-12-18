@@ -23,6 +23,10 @@
  * 英語のラベル / 操作要素 / 見出しは全て大文字で統一する
  * (Issue #284)。散文 (入力欄のプレースホルダ、エラー文、説明文)
  * は文頭大文字の通常表記のままにする。
+ *
+ * 演出系で英語固定のラベル (連鎖ポップアップの CHAIN、補助行の
+ * CHAIN / TARGET、BEST、BEST UPDATED! 等) は言語に依らないため
+ * 本辞書には載せない (Issue #315、DESIGN.md §3)。
  */
 import { getLanguage, type Language } from './language'
 
@@ -58,7 +62,6 @@ const ja = {
   replayNext: '次へ',
   replayPause: '一時停止',
   replayResume: '再生',
-  chainPopup: '連鎖',
   panelStartButton: 'はじめる',
   panelSeedPlaceholder: 'シード',
   panelJsonPlaceholder: '問題JSON または 問題URL を入力',
@@ -101,7 +104,6 @@ const en: Record<StringKey, string> = {
   replayNext: 'NEXT',
   replayPause: 'PAUSE',
   replayResume: 'RESUME',
-  chainPopup: 'CHAIN',
   panelStartButton: 'START',
   panelSeedPlaceholder: 'Seed',
   panelJsonPlaceholder: 'Enter challenge JSON or a challenge URL',

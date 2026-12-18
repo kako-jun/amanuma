@@ -93,6 +93,7 @@ src/
 │   └── constants.ts        # DROP_BOOST_VELOCITY / FAST_FALL_VELOCITY 等の入力解釈用定数
 ├── audio/                  # Issue #22
 │   ├── SoundManager.ts     # WebAudio + HTMLAudioElement で SFX/BGM、ミュート永続化
+│   ├── sampleBank.ts       # ファイル SFX の AudioBuffer キャッシュ + WebAudio 即時再生 (事前デコードで発音ラグを消す, Issue #313)
 │   ├── sfxSynth.ts         # block-land / block-clear の WebAudio 合成 + block-splash のサンプル再生失敗時フォールバック合成 (パラメータ純粋関数 + 再生, Issue #106 / #131 / #165)
 │   └── (MuteButton は Issue #134 で撤去。音の切替は設定画面と M キーのみ)
 ├── persistence/            # Issue #56
@@ -421,7 +422,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
   | result | landscape (800×650) | portrait (420×740) |
   | options | landscape (800×650) | portrait (420×740) |
 
-  タイトル / 設定の配置は `layout.ts` の純粋関数 (`titleLayout(viewW, viewH)` / `optionsLayout(viewW, viewH)`、シーン中心原点の座標を返す) が決める (Issue #99)。両関数は受け取ったビュー寸法のアスペクトから構図 (縦長 = portrait) を導出し、各配置をビュー寸法へのアンカー式で返す: タイトルはロゴ組が上端アンカー (jpLabel は上端から portrait 52 / landscape 73px、logo はその 60px 下、水面ラインはさらに 46px 下)、ヒーローが中心アンカー (中心オフセット・表示高さは構図ごとの定数)、メニュー先頭がヒーロー下端アンカー (portrait 50 / landscape 10px 下)。設定は見出しが見出し位置のアンカー、サウンド行・言語行は下端アンカーの右下スタック (言語行は下端から 28px、サウンド行はその portrait 80 / landscape 64px 上)、もどる行は左上アンカーである (Issue #183 の言語行追加、Issue #224 の全面化)。リザルトの配置は従来通り `resultLayout(mode)` が決める。`TitleScene.applyLayout(viewW, viewH)` / `OptionsScene.applyLayout(viewW, viewH)` / `ResultScene.applyLayout(mode)` が表示オブジェクトへ反映するだけにする。`refreshLayout()` はアクティブシーンのモードでビュー寸法を決めるのに加え、タイトル / 設定には各シーン自身のゲーティング (`layoutModeForScene`) で求めたモードのビュー寸法 (`viewSizeForMode`) を、リザルトにはモードを毎回適用する (シーンごとに独立、状態は持たず配置だけ再計算)。Issue #150 以降、リザルト表示中のビュー寸法とリザルトへ適用するモードは土台シーン基準 (`layoutSceneKeyForResult`) で決める。全面写真はタイトル / 設定が自ビューの寸法で cover 計算し直すため、縦フレームでもフレーム全体を覆う (cover スケール計算は純粋関数 `coverScaleForView` に共通化)。リザルトは全面写真をシーン自身では持たず、シングルプレイと同じくステージの backdrop (環境プレート + 月明かり) を背景に使う。backdrop は `refreshLayout()` がビュー寸法へ cover し直すため、縦フレームでもフレーム全体を覆う。リザルトの portrait 構図は横長構図の縮小・中央寄せではなく、420×740 フレーム全体に見出し (y=-260)・スコア (y=-180) を縦に広げて配置し、操作行は右下に置く (Issue #224 で右下化、Issue #226 で全行が枠なし文字行の均一スタックになった: `resultLayout` は最下行の下端 `rowsBottomY` と行ピッチ 48px を返し、各行の中心は `resultRowCenterY` が行数から逆算する。棋譜行なしの場合の先頭行中心は portrait 270 / landscape 225、右端は `rowsRightX`)。シングル / バトルとも同じ `ResultScene` を使う。Issue #150 以降、リザルト表示中のレイアウトモードは `'result'` 基準ではなく土台のゲーム画面基準で決める (`layoutSceneKeyForResult`、下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照): 土台がシングルなら従来通り portrait 対象で上記の構図になり、土台がバトルなら縦長ウィンドウでも横長ビューの構図で両盤面の上に重なる (バトル盤面は横長ビューでしか収まらないため)。入力猶予期間 (`RESULT_INPUT_GRACE_MS`、Issue #83) や Enter / クリック / タップの再試行経路は再配置では変更しない。
+  タイトル / 設定の配置は `layout.ts` の純粋関数 (`titleLayout(viewW, viewH)` / `optionsLayout(viewW, viewH)`、シーン中心原点の座標を返す) が決める (Issue #99)。両関数は受け取ったビュー寸法のアスペクトから構図 (縦長 = portrait) を導出し、各配置をビュー寸法へのアンカー式で返す: タイトルはロゴ組が上端アンカー (jpLabel は上端から portrait 52 / landscape 73px、logo はその 60px 下、水面ラインはさらに 46px 下)、ヒーローが中心アンカー (中心オフセット・表示高さは構図ごとの定数)、メニュー先頭がヒーロー下端アンカー (portrait 50 / landscape 10px 下)。設定は見出しが見出し位置のアンカー、サウンド行・言語行は下端アンカーの右下スタック (言語行は下端から 28px、サウンド行はその portrait 80 / landscape 64px 上)、もどる行は左上アンカーである (Issue #183 の言語行追加、Issue #224 の全面化)。リザルトの配置は従来通り `resultLayout(mode)` が決める。`TitleScene.applyLayout(viewW, viewH)` / `OptionsScene.applyLayout(viewW, viewH)` / `ResultScene.applyLayout(mode)` が表示オブジェクトへ反映するだけにする。`refreshLayout()` はアクティブシーンのモードでビュー寸法を決めるのに加え、タイトル / 設定には各シーン自身のゲーティング (`layoutModeForScene`) で求めたモードのビュー寸法 (`viewSizeForMode`) を、リザルトにはモードを毎回適用する (シーンごとに独立、状態は持たず配置だけ再計算)。Issue #150 以降、リザルト表示中のビュー寸法とリザルトへ適用するモードは土台シーン基準 (`layoutSceneKeyForResult`) で決める。全面写真はタイトル / 設定が自ビューの寸法で cover 計算し直すため、縦フレームでもフレーム全体を覆う (cover スケール計算は純粋関数 `coverScaleForView` に共通化)。リザルトは全面写真をシーン自身では持たず、シングルプレイと同じくステージの backdrop (環境プレート + 月明かり) を背景に使う。backdrop は `refreshLayout()` がビュー寸法へ cover し直すため、縦フレームでもフレーム全体を覆う。リザルトの portrait 構図は横長構図の縮小・中央寄せではなく、420×740 フレーム全体に見出し (y=-220)・スコア (y=-140) を縦に広げて配置し、操作行は右下に置く (Issue #224 で右下化、Issue #226 で全行が枠なし文字行の均一スタックになった: `resultLayout` は最下行の下端 `rowsBottomY` と行ピッチ 48px を返し、各行の中心は `resultRowCenterY` が行数から逆算する。棋譜行なしの場合の先頭行中心は portrait 270 / landscape 225、右端は `rowsRightX`)。シングル / バトルとも同じ `ResultScene` を使う。Issue #150 以降、リザルト表示中のレイアウトモードは `'result'` 基準ではなく土台のゲーム画面基準で決める (`layoutSceneKeyForResult`、下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照): 土台がシングルなら従来通り portrait 対象で上記の構図になり、土台がバトルなら縦長ウィンドウでも横長ビューの構図で両盤面の上に重なる (バトル盤面は横長ビューでしか収まらないため)。入力猶予期間 (`RESULT_INPUT_GRACE_MS`、Issue #83) や Enter / クリック / タップの再試行経路は再配置では変更しない。
 
 ### スコア表示 (Issue #109)
 
@@ -741,7 +742,8 @@ Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`s
 - `src/scenes/SceneManager.test.ts` — `navigateTo` の即時スナップ (await 前にカメラが目的地に一致し、時間経過なしに Promise が解決すること)、連続 navigateTo、`applyCamera` の world 座標を検証。
 - `src/scenes/TitleScene.test.ts` — `attachInputs(KeyboardManager)` 経由で 1 / 2 / Escape / Enter が `onSelect('single' / 'battle' / 'exit' / 'single')` を発火することを検証 (jsdom)。
 - `src/scenes/ResultScene.test.ts` — R / Enter で `onRestart`、Escape で `onTitle` が呼ばれること、全 kind (cleared/gameover/win/lose) でコンストラクタが通ること、unsubscribe 後はキーが無効になることを検証 (jsdom)。入力猶予期間 (Issue #83、QA83-R 系) は DI した `now` を進める方式で、表示後 999ms の pointertap / Esc / R / Enter / Space が無発火、ちょうど 1000ms 以降は発火、入力なしでは時刻を進めても何も起きない (自動遷移なし) ことを固定。
-- `src/audio/SoundManager.test.ts` — ミュート状態の persist/load、404 graceful、`playSfx` のクローン再生、`playBgm` の loop / cross-fade、`unlock` の AudioContext.resume と再 play を検証 (jsdom + HTMLAudioElement モック)。Issue #106 で合成 SFX (AudioContext モックで block-land / block-clear が合成で鳴り、対象外キーはファイル再生のまま) の検証を追加。Issue #131 で block-splash の合成再生とピッチ係数の伝播を追加。Issue #165 で block-splash を実音サンプル再生に変え、サンプル選択・ピッチ倍率 (±4%)・失敗時の合成フォールバック (error / play reject / Audio 例外・不在) の検証へ置き換えた。Issue #302 でファイル SFX バリアント一般化 (`SFX_VARIANT_COUNTS` 登録キーの番号付きファイル選択・ピッチ揺らぎ、未登録キーの単一ファイル再生) の検証を追加。
+- `src/audio/SoundManager.test.ts` — ミュート状態の persist/load、404 graceful、`playSfx` のクローン再生、`playBgm` の loop / cross-fade、`unlock` の AudioContext.resume と再 play を検証 (jsdom + HTMLAudioElement モック)。Issue #106 で合成 SFX (AudioContext モックで block-land / block-clear が合成で鳴り、対象外キーはファイル再生のまま) の検証を追加。Issue #131 で block-splash の合成再生とピッチ係数の伝播を追加。Issue #165 で block-splash を実音サンプル再生に変え、サンプル選択・ピッチ倍率 (±4%)・失敗時の合成フォールバック (error / play reject / Audio 例外・不在) の検証へ置き換えた。Issue #302 でファイル SFX バリアント一般化 (`SFX_VARIANT_COUNTS` 登録キーの番号付きファイル選択・ピッチ揺らぎ、未登録キーの単一ファイル再生) の検証を追加。Issue #313 でファイル SFX の WebAudio バッファ再生 (準備済みバッファは `AudioBufferSourceNode` で即時発音し Audio 要素を作らない、未準備時はロード開始 + HTMLAudio 経路、`unlock` での block-splash 全バリアントのプリロード、ctx suspended 時は WebAudio 経路を使わない、`destroy` 後の新しい ctx 経由でもバッファが使われないこと = `sampleBank.clear()` の配線、Audio 不在でも準備済みバッファの一般キーが WebAudio で鳴ること) の検証を追加。
+- `src/audio/sampleBank.test.ts` — サンプルバンク単体 (Issue #313): fetch → decodeAudioData の事前デコードとキャッシュ、`play` の即時スケジュール (`start` の when = `ctx.currentTime`) と playbackRate = ピッチ係数、未準備時のロード開始 + false 返却、失敗記録による再試行抑止 (間隔内は再試行せず、`FAILED_RETRY_INTERVAL_MS` 経過後は nowFn 注入で 1 回だけ再試行を許可し再失敗で再度抑止)、機能検出 (fetch / decodeAudioData / createBufferSource 不在で無効化)、`clear` 後の世代ガードを検証 (jsdom + AudioContext / fetch モック)。
 - `src/audio/sfxSynth.test.ts` — 合成 SFX パラメータ純粋関数 (`glassLandParams` / `glassCrackParams` / `splashParams`) の決定性・帯域・バリエーション・異常 rand への防御を検証 (jsdom)。Issue #131 でバリエーション機構 (`pickVariation` のバリアント選択・ピッチ帯域) と着水音の検証を追加。
 - `src/persistence/gameStateCodec.test.ts` — serialize→deserialize の往復同一性 (空盤 / 全セル / float row / 負速度 / 各 status / 最小盤、参照非共有)、URL セーフ性 (生 `{}"`空白なし)、`deserializeGameState` の検証分岐をデシジョンテーブルで網羅 (壊れ JSON / バージョン不一致 / 寸法不整合 / セル値 0・8 / fallingBlock の col・row 境界 -1/境界/+1 / velocity 負値は受理 / status 妥当性) し不正は null 返却。再開可能性の純粋述語も検証 (`isResumableStatus`: playing/paused→true・cleared/gameover→false、`pickResumableState`: URL 優先→localStorage フォールバック→終端棄却の順序)。冪等・無副作用も検証 (Node、92 ケース)。
 - `src/persistence/saveStorage.test.ts` — localStorage 単一スロットの save/load 往復・キー非衝突・空/壊れ/検証 NG スロット → null、`setItem`/`getItem`/`removeItem` の throw 握りつぶし、`readGameStateFromUrl` の抽出・欠落・先頭 `?` 有無、`toStateQueryParam` の二重 encode なし結合 round-trip を検証 (jsdom、20 ケース)。
@@ -904,12 +906,12 @@ PlayerBoard.startChainSequence (受け側のターン境界)
   ブラウザコンソールの 404 警告だけが出る。実音は `public/sounds/` に随時投入する。
 - **着水音 `block-splash` は実音サンプル (Issue #165)**: `block-splash-{1,2,3}.ogg`
   から再生ごとに `pickVariation` (注入乱数 `random`) で 1 本選び、
-  `HTMLAudioElement` の `playbackRate` (`preservesPitch = false`) に
-  ±`PITCH_JITTER` のピッチ係数を入れて鳴らす。既存の SFX と同じ `new Audio(src)`
-  クローン方式で、WebAudio のデコード・バッファ管理を持ち込まず、PixiJS とも
-  独立のまま。読み込み・再生の失敗 (`error` イベント = 404 / デコード失敗、
-  `play()` の reject = autoplay 拒否、`new Audio` の例外、Audio 不在) は
-  従来の合成音 `playSplash` にフォールバックする (1 再生につき最大 1 回)。
+  ±`PITCH_JITTER` のピッチ係数を付けて鳴らす。読み込み・再生の失敗
+  (`error` イベント = 404 / デコード失敗、`play()` の reject = autoplay 拒否、
+  `new Audio` の例外、Audio 不在) は、HTMLAudio 経路では従来の合成音
+  `playSplash` にフォールバックする (1 再生につき最大 1 回)。Issue #313
+  以後は、バッファ準備済みなら Audio 不在でも WebAudio サンプルが鳴り、
+  その場合はフォールバックしない。
   フォールバック先の合成も AudioContext が無い・suspended なら無音になるだけで
   例外は出さない。素材の出所・ライセンスは `sounds-src/README.md`。
   なおバリアント出し分け + ピッチ揺らぎ自体は Issue #302 で全ファイル SFX
@@ -935,7 +937,32 @@ PlayerBoard.startChainSequence (受け側のターン境界)
   再調整は `sfxSynth.ts` の純粋関数 (`glassLandParams` / `glassCrackParams` /
   `splashParams`) とバリアント表 (`GLASS_LAND_VARIANTS` /
   `GLASS_CRACK_VARIANTS` / `SPLASH_VARIANTS`)、`PITCH_JITTER` だけで完結する。
-- SFX は `new Audio(src)` を毎回作って同時再生に耐える (短いので片付けは GC 任せ)。
+- **ファイル SFX の再生経路 (Issue #313)**: HTMLAudio (`new Audio(src)` →
+  `play()`) は再生のたびに取得・デコードが走り発音が遅れるため、ファイル
+  SFX は `SampleBank` (`src/audio/sampleBank.ts`) の WebAudio バッファ再生を
+  優先する。バンクは URL をキーに `fetch` → `AudioContext.decodeAudioData`
+  で事前デコードした `AudioBuffer` をキャッシュし、再生は
+  `AudioBufferSourceNode` + `GainNode` を `ctx.currentTime` に即時
+  スケジュール (`start(ctx.currentTime)`) するため、スケジュール遅延は
+  ゼロ (発音は次のレンダークォンタムから)。ピッチ揺らぎは
+  `playbackRate` = ピッチ係数で付け、ピッチと速度が連動する点は HTMLAudio
+  経路の `preservesPitch = false` + `playbackRate` と等価。`unlock()` で
+  `block-splash` の全バリアント (実効本数、既定 3 本) のプリロードを開始し、
+  他のファイル SFX は初回再生時にロードを開始して次回から WebAudio 経路に
+  乗る (初回は従来の HTMLAudio 経路)。WebAudio 経路を使うのは
+  `ctx.state === 'running'` のときだけ (合成音と同じ規則)。ロード失敗
+  (404 等) はバンクに失敗時刻付きで記録して再試行を抑止するが、抑止は
+  恒久ではなく `FAILED_RETRY_INTERVAL_MS` (30 秒) 経過後は 1 回だけ
+  再試行を許可し、再失敗したらまた間隔を空ける (恒常 404 でも fetch は
+  最大で間隔に 1 回まで)。無音化は従来通り HTMLAudio 側の `error` 黙殺に
+  委ねる。`fetch` / `decodeAudioData` / `createBufferSource` のいずれかが
+  無い環境ではバンクのロードは黙って無効化され、加えて `createGain` が
+  無い環境ではバンクの再生が常に失敗扱いになるため、いずれの場合も
+  再生は従来経路になる。BGM (HTMLAudio の
+  ループ / クロスフェード) と合成音は対象外で不変。PixiJS とも独立のまま。
+- SFX は同時再生に耐える (WebAudio 経路は再生ごとに
+  `AudioBufferSourceNode`、HTMLAudio 経路は `new Audio(src)` を毎回作る。
+  短いので片付けは GC 任せ)。
 - BGM は 1 個の `HTMLAudioElement` を使い回し、`fadeMs` を渡せば `volume`
   補間でクロスフェード。
 - `unlock()` を初回ユーザー操作 (pointerdown / keydown / touchstart) で呼ぶと
