@@ -2489,6 +2489,182 @@ describe('BattleScene のニキシー管表示 (Issue #109)', () => {
  * - VS-GR3: シングル (GameScene) では複数スポーンを経ても
  *   pendingGarbage は現れず、回転は従来通り成功する。
  */
+describe('BattleScene の対戦メーター縦長補正 (Issue #314)', () => {
+  let scene: BattleScene | null = null
+
+  afterEach(() => {
+    if (scene && !scene.destroyed) scene.destroy()
+    scene = null
+  })
+
+  interface NixieInternals314 {
+    p1Display: NixieScoreDisplay
+    p2Display: NixieScoreDisplay
+    timeDisplay: NixieScoreDisplay
+    p1Label: { x: number; y: number }
+    p2Label: { x: number; y: number }
+  }
+  function displays314(s: BattleScene): NixieInternals314 {
+    return s as unknown as NixieInternals314
+  }
+
+  function expectBaseMeters(s: BattleScene): void {
+    const { p1Display, p2Display, timeDisplay } = displays314(s)
+    // 中心原点: ビュー左上原点の (206.96, 8) / (348.3093333333333, 8) から (-400, -325)。
+    expect(p1Display.x).toBeCloseTo(-193.04, 10)
+    expect(p1Display.y).toBeCloseTo(-317, 10)
+    expect(timeDisplay.x).toBeCloseTo(-51.69066666666669, 10)
+    expect(timeDisplay.y).toBeCloseTo(-317, 10)
+    expect(p1Display.unitWidth).toBeCloseTo(119.04, 10)
+    expect(p1Display.unitHeight).toBeCloseTo(58.28, 10)
+    expect(p2Display.unitWidth).toBeCloseTo(119.04, 10)
+    expect(p2Display.unitHeight).toBeCloseTo(58.28, 10)
+    expect(timeDisplay.unitWidth).toBeCloseTo(103.38133333333333, 10)
+    expect(timeDisplay.unitHeight).toBeCloseTo(20.8, 10)
+    for (const d of [p1Display, p2Display, timeDisplay]) {
+      expect(d.scale.x).toBe(1)
+      expect(d.scale.y).toBe(1)
+    }
+  }
+
+  function expectEnlargedMeters(s: BattleScene): void {
+    const { p1Display, p2Display, timeDisplay } = displays314(s)
+    expect(p1Display.scale.x).toBeCloseTo(1.612903, 6)
+    expect(p1Display.scale.y).toBeCloseTo(1.612903, 6)
+    expect(p2Display.scale.x).toBeCloseTo(1.612903, 6)
+    // 経過時間の上限は 0.94 のため描画倍率は 0.94 / 0.8 = 1.175。
+    expect(timeDisplay.scale.x).toBeCloseTo(1.175, 10)
+    expect(timeDisplay.scale.y).toBeCloseTo(1.175, 10)
+    expect(p1Display.unitWidth).toBeCloseTo(192, 10)
+    expect(p1Display.unitHeight).toBeCloseTo(94, 10)
+    expect(p2Display.unitWidth).toBeCloseTo(192, 10)
+    expect(timeDisplay.unitWidth).toBeCloseTo(121.47306666666665, 10)
+    expect(timeDisplay.unitHeight).toBeCloseTo(24.44, 10)
+    expect(p1Display.x).toBeCloseTo(-266, 10)
+    expect(p1Display.y).toBeCloseTo(-317, 10)
+    expect(p2Display.x).toBeCloseTo(70, 10)
+    expect(p2Display.y).toBeCloseTo(-317, 10)
+    expect(timeDisplay.x).toBeCloseTo(-60.73653333333334, 10)
+    expect(timeDisplay.y).toBeCloseTo(-317, 10)
+  }
+
+  it('NX314-B-01: applyMeterScales 未適用では従来の位置・寸法・等倍のまま', () => {
+    scene = new BattleScene({})
+    scene.initWithStates(freshState(), freshState())
+    expectBaseMeters(scene)
+  })
+
+  it('NX314-B-02: applyMeterScales(375/800, true) で上限スケール (スコア 1 / 経過時間 0.94) へ拡大し再配置される', () => {
+    scene = new BattleScene({})
+    scene.initWithStates(freshState(), freshState())
+    scene.applyMeterScales(375 / 800, true)
+    expectEnlargedMeters(scene)
+  })
+
+  it('NX314-B-03: applyMeterScales(0.6, true) ではスコアだけ中間倍率、経過時間は上限倍率', () => {
+    scene = new BattleScene({})
+    scene.initWithStates(freshState(), freshState())
+    scene.applyMeterScales(0.6, true)
+    const { p1Display, p2Display, timeDisplay } = displays314(scene)
+    expect(p1Display.scale.x).toBeCloseTo(1.333333, 6)
+    expect(timeDisplay.scale.x).toBeCloseTo(1.175, 10)
+    expect(p1Display.unitWidth).toBeCloseTo(158.72, 10)
+    expect(p1Display.unitHeight).toBeCloseTo(77.7067, 4)
+    expect(p1Display.x).toBeCloseTo(-232.72, 10)
+    expect(p2Display.x).toBeCloseTo(103.28, 10)
+    expect(timeDisplay.x).toBeCloseTo(-60.73653333333334, 10)
+  })
+
+  it('NX314-B-04: 横長ウィンドウ / 基準以上のステージでは何も変わらない', () => {
+    scene = new BattleScene({})
+    scene.initWithStates(freshState(), freshState())
+    scene.applyMeterScales(0.46875, false)
+    expectBaseMeters(scene)
+    scene.applyMeterScales(0.9, true)
+    expectBaseMeters(scene)
+  })
+
+  it('NX314-B-05: 縦長→横長で基準値へ完全に戻り、再度の縦長で再び拡大する', () => {
+    scene = new BattleScene({})
+    scene.initWithStates(freshState(), freshState())
+    scene.applyMeterScales(0.46875, true)
+    scene.applyMeterScales(0.46875, false)
+    expectBaseMeters(scene)
+    scene.applyMeterScales(0.46875, true)
+    expectEnlargedMeters(scene)
+  })
+
+  it('NX314-B-06: 同じ引数で繰り返し呼んでも結果は変わらない (冪等)', () => {
+    scene = new BattleScene({})
+    scene.initWithStates(freshState(), freshState())
+    scene.applyMeterScales(0.46875, true)
+    scene.applyMeterScales(0.46875, true)
+    scene.applyMeterScales(0.46875, true)
+    expectEnlargedMeters(scene)
+  })
+
+  it('NX314-B-07: init 前に呼んでも例外にならず、倍率と実効寸法だけが先に効き、再配置はされない', () => {
+    scene = new BattleScene({})
+    expect(() => scene!.applyMeterScales(0.46875, true)).not.toThrow()
+    const { p1Display, p2Display, timeDisplay } = displays314(scene)
+    expect(p1Display.unitWidth).toBeCloseTo(192, 10)
+    expect(p1Display.unitHeight).toBeCloseTo(94, 10)
+    expect(timeDisplay.unitWidth).toBeCloseTo(121.47306666666665, 10)
+    expect(timeDisplay.unitHeight).toBeCloseTo(24.44, 10)
+    // init 前は再配置されない: 3 表示とも構築時の仮配置 (x = 0, y = 0、
+    // initWithStates で初めて battleNixieLayout の位置へ置き直される)
+    // のままであることを固定する。
+    for (const d of [p1Display, p2Display, timeDisplay]) {
+      expect(d.x).toBe(0)
+      expect(d.y).toBe(0)
+    }
+  })
+
+  it('NX314-B-08: init 前に適用したスケールは initWithStates 後も保たれる', () => {
+    scene = new BattleScene({})
+    scene.applyMeterScales(0.46875, true)
+    scene.initWithStates(freshState(), freshState())
+    expectEnlargedMeters(scene)
+  })
+
+  it('NX314-B-09: 拡大してもスコア文字列と盤面・ラベルの位置は変わらない', () => {
+    scene = new BattleScene({})
+    const p1State = freshState()
+    p1State.score = 1230
+    scene.initWithStates(p1State, freshState())
+    const { p1Display, p1Label, p2Label } = displays314(scene)
+    const before = {
+      p1x: scene.p1.x,
+      p1y: scene.p1.y,
+      p2x: scene.p2.x,
+      p2y: scene.p2.y,
+      l1x: p1Label.x,
+      l1y: p1Label.y,
+      l2x: p2Label.x,
+      l2y: p2Label.y,
+    }
+    scene.applyMeterScales(0.46875, true)
+    expect(p1Display.getScoreString()).toBe('001230')
+    expect(scene.p1.x).toBe(before.p1x)
+    expect(scene.p1.y).toBe(before.p1y)
+    expect(scene.p2.x).toBe(before.p2x)
+    expect(scene.p2.y).toBe(before.p2y)
+    expect(p1Label.x).toBe(before.l1x)
+    expect(p1Label.y).toBe(before.l1y)
+    expect(p2Label.x).toBe(before.l2x)
+    expect(p2Label.y).toBe(before.l2y)
+  })
+
+  it('NX314-B-10: 拡大後に NaN を渡すと基準値へ戻る', () => {
+    scene = new BattleScene({})
+    scene.initWithStates(freshState(), freshState())
+    scene.applyMeterScales(0.46875, true)
+    expectEnlargedMeters(scene)
+    scene.applyMeterScales(NaN, true)
+    expectBaseMeters(scene)
+  })
+})
+
 describe('BattleScene の Issue #145 お邪魔回転干渉 (VS-GR*)', () => {
   let scene: BattleScene | null = null
 

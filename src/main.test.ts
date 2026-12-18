@@ -2008,6 +2008,89 @@ describe('main.ts 静的ガード (Issue #45: ハイスコア記録ガード)', 
   })
 })
 
+describe('main.ts 静的ガード (Issue #314)', () => {
+  /**
+   * refreshLayout 本体から applyMeterScales 呼び出し文全体を切り出す。
+   * 終端は固定文字列ではなく括弧のバランス走査で決めるため、
+   * prettier の整形 (改行位置の変化) では壊れない。
+   */
+  function meterCallText(refreshBody: string): string {
+    const start = refreshBody.indexOf('battleScene.applyMeterScales(')
+    expect(start).toBeGreaterThanOrEqual(0)
+    let depth = 0
+    let end = -1
+    for (let i = start; i < refreshBody.length; i++) {
+      const ch = refreshBody[i]
+      if (ch === '(') depth++
+      else if (ch === ')') {
+        depth--
+        if (depth === 0) {
+          end = i
+          break
+        }
+      }
+    }
+    expect(end).toBeGreaterThan(start)
+    return refreshBody.slice(start, end + 1)
+  }
+
+  it('NX314-M-01: applyMeterScales の呼び出しは refreshLayout 内の 1 箇所だけで、startBattle には無い', () => {
+    expect(mainSource.match(/battleScene\.applyMeterScales\(/g)).toHaveLength(1)
+    const refreshBody = functionBody(
+      mainSource,
+      'function refreshLayout(): void'
+    )
+    expect(refreshBody).toContain('battleScene.applyMeterScales(')
+    const startBattleBody = functionBody(
+      mainSource,
+      'function startBattle(): void'
+    )
+    expect(startBattleBody).not.toContain('applyMeterScales')
+  })
+
+  it('NX314-M-02: ステージスケールはウィンドウ寸法と VIEW_W / VIEW_H から直接導出し、表示寸法経由ではない', () => {
+    const refreshBody = functionBody(
+      mainSource,
+      'function refreshLayout(): void'
+    )
+    expect(refreshBody).toContain(
+      'Math.min(window.innerWidth / VIEW_W, window.innerHeight / VIEW_H)'
+    )
+    const call = meterCallText(refreshBody)
+    expect(call).not.toContain('displayW / viewW')
+    expect(call).not.toContain('app.stage.scale')
+  })
+
+  it('NX314-M-03: 縦長判定は layoutModeForWindow で行い、layoutModeForScene は呼び出しへ渡さない', () => {
+    const refreshBody = functionBody(
+      mainSource,
+      'function refreshLayout(): void'
+    )
+    const call = meterCallText(refreshBody)
+    expect(call).toContain(
+      "layoutModeForWindow(window.innerWidth, window.innerHeight) === 'portrait'"
+    )
+    expect(call).not.toContain('layoutModeForScene')
+  })
+
+  it('NX314-M-04: 呼び出しはステージスケール設定と placeSingleBoard の後にある', () => {
+    const refreshBody = functionBody(
+      mainSource,
+      'function refreshLayout(): void'
+    )
+    const callAt = refreshBody.indexOf('battleScene.applyMeterScales(')
+    expect(callAt).toBeGreaterThan(
+      refreshBody.indexOf('app.stage.scale.set(displayW / viewW)')
+    )
+    expect(callAt).toBeGreaterThan(refreshBody.indexOf('placeSingleBoard()'))
+  })
+
+  it('NX314-M-05: main.ts は表示器の倍率やスケール純粋関数を直接触らない (BattleScene 経由のみ)', () => {
+    expect(mainSource).not.toContain('setRenderScale(')
+    expect(mainSource).not.toContain('battleNixieScalesForStageScale')
+  })
+})
+
 /**
  * Issue #318 の main.ts 配線に対する静的ガード [S]。
  *

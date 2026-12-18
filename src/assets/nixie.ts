@@ -27,7 +27,14 @@
  *   (`refine_glyph` / refine モード) で管ガラス由来の薄い alpha を
  *   落とし、フィラメントの形に沿った黒い影を焼き込んである。
  *   パラメータと実測は DESIGN.md の Issue #250 の項を参照。
- * - 全 13 点で合計 101,124 B (約 99 KiB、1 点あたり 1,575–12,339 B)。
+ * - 文字 5 点 (C / H / A / I / N、Issue #330) は連鎖ポップアップの
+ *   ラベル「CHAIN」用。数字と同じ原画様式 (管 5 本の横一列、純黒
+ *   背景に太く明るいフィラメント) を生成し、生成器の letters
+ *   モード (`tools/make-nixie-assets.py letters LETTERS_RAW OUT_DIR`)
+ *   で数字と同一の後処理 (輝度→alpha、96×144 統一キャンバス、
+ *   一様ズーム、Issue #250 最終段) を通したもの。文字 I の細い芯は
+ *   数字「1」と同じく細グリフ拡幅の対象 (根拠は生成器 docstring)。
+ * - 全 18 点で合計 217,224 B (約 212 KiB、1 点あたり 1,885–26,131 B)。
  *
  * 読み込みは `main.ts` の bootstrap で {@link loadNixieTextures} を
  * `loadPlates()` / `loadEffectTextures()` と並べて await する。プレート・
@@ -49,6 +56,11 @@ import digit9Url from './nixie-digit-9.png'
 import plusUrl from './nixie-plus.png'
 import colonUrl from './nixie-colon.png'
 import dotUrl from './nixie-dot.png'
+import letterCUrl from './nixie-letter-c.png'
+import letterHUrl from './nixie-letter-h.png'
+import letterAUrl from './nixie-letter-a.png'
+import letterIUrl from './nixie-letter-i.png'
+import letterNUrl from './nixie-letter-n.png'
 
 const DIGIT_URLS = [
   digit0Url,
@@ -63,10 +75,17 @@ const DIGIT_URLS = [
   digit9Url,
 ]
 
+/** 文字グリフの URL (添字は {@link NIXIE_LETTER_CHARS} の並びと対応)。 */
+const LETTER_URLS = [letterCUrl, letterHUrl, letterAUrl, letterIUrl, letterNUrl]
+
+/** 文字グリフが担う文字 (連鎖ポップアップのラベル「CHAIN」、Issue #330)。 */
+export const NIXIE_LETTER_CHARS = 'CHAIN'
+
 let digitTextures: (Texture | null)[] = DIGIT_URLS.map(() => null)
 let plusTexture: Texture | null = null
 let colonTexture: Texture | null = null
 let dotTexture: Texture | null = null
+let letterTextures: (Texture | null)[] = LETTER_URLS.map(() => null)
 
 /**
  * ニキシー管アートワーク全点を読み込む。失敗しても例外を投げず、
@@ -87,16 +106,18 @@ export async function loadNixieTextures(): Promise<void> {
     console.warn(`[nixie] failed to load texture after retry: ${url}`)
     return null
   }
-  const [digits, plus, colon, dot] = await Promise.all([
+  const [digits, plus, colon, dot, letters] = await Promise.all([
     Promise.all(DIGIT_URLS.map(loadOrNull)),
     loadOrNull(plusUrl),
     loadOrNull(colonUrl),
     loadOrNull(dotUrl),
+    Promise.all(LETTER_URLS.map(loadOrNull)),
   ])
   digitTextures = digits
   plusTexture = plus
   colonTexture = colon
   dotTexture = dot
+  letterTextures = letters
 }
 
 /** 数字グリフ 10 点 (添字 = 数字、未読み込み・失敗は null)。 */
@@ -121,4 +142,13 @@ export function getNixieColonTexture(): Texture | null {
  */
 export function getNixieDotTexture(): Texture | null {
   return dotTexture
+}
+
+/**
+ * 文字グリフ 5 点 (Issue #330、連鎖ポップアップのラベル用)。
+ * 添字は {@link NIXIE_LETTER_CHARS} ('CHAIN') の並びと対応し、
+ * 未読み込み・失敗した点だけ null (他のグリフと同じ契約)。
+ */
+export function getNixieLetterTextures(): readonly (Texture | null)[] {
+  return letterTextures
 }

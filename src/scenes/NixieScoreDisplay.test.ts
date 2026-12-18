@@ -1882,6 +1882,128 @@ describe('NixieGlyphRow のドットグリフ (Issue #228)', () => {
   })
 })
 
+describe('NixieGlyphRow の文字グリフ (Issue #330)', () => {
+  /** 数字 + 記号 + 文字が全点そろったテクスチャ一式。 */
+  function letterTextures(): NixieTextureSet {
+    return {
+      ...artworkTextures(),
+      dot: fakeTexture('dot'),
+      letters: ['c', 'h', 'a', 'i', 'n'].map(c => fakeTexture(`letter-${c}`)),
+    }
+  }
+
+  it('N330-NXD-01: letters を注入した行で "CHAIN" は letter-c/h/a/i/n の 5 点が順に並び、行幅は全幅グリフの手計算と一致する', () => {
+    const row = new NixieGlyphRow(letterTextures())
+    row.setText('CHAIN', 30)
+    const sprites = visibleSprites(row as unknown as GlyphRowInternals)
+    expect(sprites).toHaveLength(5)
+    expect(sprites.map(textureLabel)).toEqual([
+      'letter-c',
+      'letter-h',
+      'letter-a',
+      'letter-i',
+      'letter-n',
+    ])
+    // 文字は '/'・'.' の細幅対象ではない: グリフ幅 30 × (96/144)
+    // = 20、gap 30 × 0.08 = 2.4、合計 5×20 + 4×2.4 = 109.6
+    // (N228-NX-01 の手計算流儀)。
+    const full = 30 * NIXIE_GLYPH_ASPECT
+    const gap = 30 * NIXIE_GLYPH_GAP_RATIO
+    expect(full).toBeCloseTo(20, 10)
+    expect(row.width).toBeCloseTo(5 * full + 4 * gap, 6)
+    expect(row.width).toBeCloseTo(109.6, 6)
+  })
+
+  it('N330-NXD-02: letters の H だけ null では H のスプライトだけ不可視になり、行幅は不変 (桁位置がずれない)', () => {
+    const textures = letterTextures()
+    textures.letters = textures.letters!.map((t, i) => (i === 1 ? null : t))
+    const row = new NixieGlyphRow(textures)
+    row.setText('CHAIN', 30)
+    const all = row.container.children as Sprite[]
+    expect(all).toHaveLength(5)
+    expect(all.map(s => s.visible)).toEqual([true, false, true, true, true])
+    expect(visibleSprites(row as unknown as GlyphRowInternals)).toHaveLength(4)
+    // 行幅は N330-NXD-01 と不変 (M176-NXD-08 / NXD-11 と同じ契約)。
+    const fullRow = new NixieGlyphRow(letterTextures())
+    fullRow.setText('CHAIN', 30)
+    expect(row.width).toBeCloseTo(fullRow.width, 10)
+  })
+
+  it('N330-NXD-03: letters フィールドを持たない集合では解決が getNixieLetterTextures() へ委ねられ、テスト環境 (全点 null) では全スプライト不可視・行幅不変・例外なし', () => {
+    // dot の `set.dot ?? getNixieDotTexture()` と同型の委ね。
+    // jsdom では getter が全点 null のため全点不可視になる。
+    const row = new NixieGlyphRow(artworkTextures())
+    expect(() => row.setText('CHAIN', 30)).not.toThrow()
+    const all = row.container.children as Sprite[]
+    expect(all).toHaveLength(5)
+    expect(all.every(s => !s.visible)).toBe(true)
+    const fullRow = new NixieGlyphRow(letterTextures())
+    fullRow.setText('CHAIN', 30)
+    expect(row.width).toBeCloseTo(fullRow.width, 10)
+  })
+
+  it('N330-NXD-04: artworkReady は text に含まれる文字も要求するが、数字だけの text と既定 text では文字を要求しない (N228-NX-03 の行列拡張)', () => {
+    const full = letterTextures()
+    expect(NixieGlyphRow.artworkReady(full, 'CHAIN')).toBe(true)
+    // letters の 1 点 (N) だけ null → 'CHAIN' は false。
+    const noN: NixieTextureSet = {
+      ...full,
+      letters: full.letters!.map((t, i) => (i === 4 ? null : t)),
+    }
+    expect(NixieGlyphRow.artworkReady(noN, 'CHAIN')).toBe(false)
+    // letters フィールド自体が無く getter も null (テスト環境の
+    // 既定) → 'CHAIN' は false。
+    const noLettersField: NixieTextureSet = {
+      digits: full.digits,
+      plus: full.plus,
+      colon: full.colon,
+      dot: full.dot,
+    }
+    expect(NixieGlyphRow.artworkReady(noLettersField, 'CHAIN')).toBe(false)
+    // 数字だけの text では文字を要求しない (スコア表示側の
+    // 不変条件): letters が全点 null でも true。
+    const allLettersNull: NixieTextureSet = {
+      ...full,
+      letters: [null, null, null, null, null],
+    }
+    expect(NixieGlyphRow.artworkReady(allLettersNull, '12')).toBe(true)
+    // 混在 text 'C2' は数字と文字の両方を要求する。
+    expect(NixieGlyphRow.artworkReady(full, 'C2')).toBe(true)
+    expect(NixieGlyphRow.artworkReady(noN, 'C2')).toBe(true) // N は含まない
+    const noC: NixieTextureSet = {
+      ...full,
+      letters: full.letters!.map((t, i) => (i === 0 ? null : t)),
+    }
+    expect(NixieGlyphRow.artworkReady(noC, 'C2')).toBe(false)
+    const noDigit2: NixieTextureSet = {
+      ...full,
+      digits: full.digits.map((d, i) => (i === 2 ? null : d)),
+    }
+    expect(NixieGlyphRow.artworkReady(noDigit2, 'C2')).toBe(false)
+    // 既定 text (省略時) は文字を要求しない: letters が全点 null
+    // でも数字 + colon + dot が揃えば true (ResultInfoDisplay /
+    // NixieScoreDisplay の既定判定の意味論を変えない)。
+    expect(NixieGlyphRow.artworkReady(allLettersNull)).toBe(true)
+    expect(NixieGlyphRow.artworkReady(noLettersField)).toBe(true)
+    // colon / dot の既存条項 (N228-NX-03) は不変。
+    const noColon: NixieTextureSet = { ...full, colon: null }
+    expect(NixieGlyphRow.artworkReady(noColon)).toBe(false)
+    const noDot: NixieTextureSet = { ...full, dot: null }
+    expect(NixieGlyphRow.artworkReady(noDot)).toBe(false)
+  })
+
+  it('N330-NXD-05: 小文字 "chain" は字形が無く、スプライトは不可視でスロット幅だけ残る', () => {
+    const row = new NixieGlyphRow(letterTextures())
+    row.setText('chain', 30)
+    const all = row.container.children as Sprite[]
+    expect(all).toHaveLength(5)
+    expect(all.every(s => !s.visible)).toBe(true)
+    const upperRow = new NixieGlyphRow(letterTextures())
+    upperRow.setText('CHAIN', 30)
+    expect(row.width).toBeCloseTo(upperRow.width, 10)
+  })
+})
+
 /**
  * 右アンカー行同士のフィラメントコアの不変条件 (Issue #258、Issue #266)。
  *
@@ -2341,5 +2463,157 @@ describe('NixieScoreDisplay 右アンカー行のコア中心不変条件 (Issue
     )
     const movesCore = coreRightEnd(movesRow!, d.getMovesString(), movesHeight)
     expect(movesCore).toBeCloseTo(scoreCore - 1.705, 10)
+  })
+})
+
+describe('NixieScoreDisplay setRenderScale (Issue #314)', () => {
+  let displays: NixieScoreDisplay[] = []
+
+  afterEach(() => {
+    for (const d of displays) d.destroy({ children: true })
+    displays = []
+    vi.restoreAllMocks()
+  })
+
+  function makeScore(): NixieScoreDisplay {
+    const d = new NixieScoreDisplay({ mode: 'score', scale: 0.62 })
+    displays.push(d)
+    return d
+  }
+
+  function makeTime(): NixieScoreDisplay {
+    const d = new NixieScoreDisplay({ mode: 'time', scale: 0.8 })
+    displays.push(d)
+    return d
+  }
+
+  it('NX314-N-01: 生成直後は等倍で、実効寸法は構築時スケールの寸法そのもの', () => {
+    const score = makeScore()
+    expect(score.scale.x).toBe(1)
+    expect(score.scale.y).toBe(1)
+    expect(score.unitWidth).toBeCloseTo(119.04, 10)
+    expect(score.unitHeight).toBeCloseTo(58.28, 10)
+    const time = makeTime()
+    expect(time.scale.x).toBe(1)
+    expect(time.scale.y).toBe(1)
+    expect(time.unitWidth).toBeCloseTo(103.38133333333333, 10)
+    expect(time.unitHeight).toBeCloseTo(20.8, 10)
+  })
+
+  it('NX314-N-02: setRenderScale(1) は等倍のまま (繰り返しても同じ)', () => {
+    const score = makeScore()
+    score.setRenderScale(1)
+    expect(score.scale.x).toBe(1)
+    expect(score.scale.y).toBe(1)
+    expect(score.unitWidth).toBeCloseTo(119.04, 10)
+    expect(score.unitHeight).toBeCloseTo(58.28, 10)
+    score.setRenderScale(1)
+    expect(score.scale.x).toBe(1)
+    expect(score.scale.y).toBe(1)
+    expect(score.unitWidth).toBeCloseTo(119.04, 10)
+    expect(score.unitHeight).toBeCloseTo(58.28, 10)
+  })
+
+  it('NX314-N-03: スコア表示へ 1/0.62 を掛けると scale 1 相当の寸法になる', () => {
+    const score = makeScore()
+    score.setRenderScale(1 / 0.62)
+    expect(score.scale.x).toBeCloseTo(1.612903, 6)
+    expect(score.scale.y).toBeCloseTo(1.612903, 6)
+    expect(score.unitWidth).toBeCloseTo(192.0, 10)
+    expect(score.unitHeight).toBeCloseTo(94.0, 10)
+  })
+
+  it('NX314-N-04: 経過時間表示へ 1.25 を掛けると scale 1 相当の寸法になる', () => {
+    const time = makeTime()
+    time.setRenderScale(1.25)
+    expect(time.unitWidth).toBeCloseTo(129.22666666666666, 10)
+    expect(time.unitHeight).toBeCloseTo(26.0, 10)
+  })
+
+  it('NX314-N-05: 中間倍率 ((0.496/0.6)/0.62) では寸法も比例する', () => {
+    const score = makeScore()
+    score.setRenderScale(0.496 / 0.6 / 0.62)
+    expect(score.scale.x).toBeCloseTo(1.333333, 6)
+    expect(score.unitWidth).toBeCloseTo(158.72, 10)
+    expect(score.unitHeight).toBeCloseTo(77.7067, 4)
+  })
+
+  it('NX314-N-06: 拡大後に setRenderScale(1) で基準寸法と scale ちょうど 1 へ戻る', () => {
+    const score = makeScore()
+    score.setRenderScale(1 / 0.62)
+    score.setRenderScale(1)
+    expect(score.scale.x).toBe(1)
+    expect(score.scale.y).toBe(1)
+    expect(score.unitWidth).toBeCloseTo(119.04, 10)
+    expect(score.unitHeight).toBeCloseTo(58.28, 10)
+  })
+
+  it('NX314-N-07: 繰り返し呼んでも累積せず、最後の倍率がそのまま効く (絶対設定)', () => {
+    const score = makeScore()
+    score.setRenderScale(1.25)
+    score.setRenderScale(1.25)
+    expect(score.scale.x).toBeCloseTo(1.25, 10)
+    expect(score.scale.x).not.toBeCloseTo(1.5625, 10)
+    score.setRenderScale(1.612903)
+    expect(score.unitWidth).toBeCloseTo(192.0, 4)
+    expect(score.unitHeight).toBeCloseTo(94.0, 4)
+  })
+
+  it('NX314-N-08: 退化した倍率 (0 / 負 / 非有限) は等倍として扱われる', () => {
+    const score = makeScore()
+    for (const factor of [0, -1.5, NaN, Infinity, -Infinity]) {
+      score.setRenderScale(1.612903)
+      score.setRenderScale(factor)
+      expect(score.scale.x).toBe(1)
+      expect(score.scale.y).toBe(1)
+      expect(score.unitWidth).toBeCloseTo(119.04, 10)
+      expect(score.unitHeight).toBeCloseTo(58.28, 10)
+    }
+  })
+
+  it('NX314-N-09: 1 未満の倍率もそのまま効く (この層ではクランプしない)', () => {
+    const score = makeScore()
+    score.setRenderScale(0.5)
+    expect(score.unitWidth).toBeCloseTo(59.52, 10)
+    expect(score.unitHeight).toBeCloseTo(29.14, 10)
+  })
+
+  it('NX314-N-10: 倍率変更はスコア文字列・表示位置・内部レイアウト寸法を変えない', () => {
+    const score = makeScore()
+    score.setScore(1230)
+    score.x = 12
+    score.y = 34
+    score.setRenderScale(1.612903)
+    expect(score.getScoreString()).toBe('001230')
+    expect(score.x).toBe(12)
+    expect(score.y).toBe(34)
+    expect(artworkInternals(score).layout.width).toBeCloseTo(119.04, 10)
+
+    // アートワーク表示でも同じ (内部レイアウトは構築時のまま、実効寸法だけが倍率に従う)。
+    const art = new NixieScoreDisplay({
+      mode: 'score',
+      scale: 0.62,
+      textures: artworkTextures(),
+    })
+    displays.push(art)
+    art.setScore(1230)
+    art.setRenderScale(1.612903)
+    expect(art.getScoreString()).toBe('001230')
+    expect(artworkInternals(art).layout.width).toBeCloseTo(119.04, 10)
+    expect(art.unitWidth).toBeCloseTo(192.0, 4)
+    expect(art.unitHeight).toBeCloseTo(94.0, 4)
+  })
+
+  it('NX314-N-11: setRenderScale と fitToBandHeight は同じ倍率フィールドを共有し、後の呼び出しが勝つ', () => {
+    // 本番経路は分離している (対戦: setRenderScale のみ / シングル:
+    // fitToBandHeight のみ)。ここでは共有フィールドであること自体を固定する。
+    const full = new NixieScoreDisplay({ mode: 'full', scale: 1 })
+    displays.push(full)
+    full.setRenderScale(2)
+    expect(full.unitHeight).toBeCloseTo(188, 10)
+    full.fitToBandHeight(10000)
+    expect(full.unitHeight).toBeCloseTo(94, 10)
+    expect(full.scale.x).toBe(1)
+    expect(full.scale.y).toBe(1)
   })
 })

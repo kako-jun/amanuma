@@ -23,7 +23,9 @@
   <body>
     <div id="root"></div>
     <!-- 訪問カウンタは左下 (左端は共有端マージン 20px)、ビルド日は右端から 20px に右寄せ (Issue #202)。Issue #112 では両方とも左下に寄せていた。canvas に重ねるため pointer-events:none (src/index.css) -->
+    <!-- 作者サイトへのホームリンクは左クラスタの先頭 (Issue #321、コロナロードのタイトル画面の誘導と同じ)。ラベルは言語で切り替わるため src/lib/visit-counter.ts が aria-label / title を設定する -->
     <footer class="footer-meta" hidden>
+      <a id="site-home-link" href="https://llll-ll.com/" target="_blank" rel="noopener noreferrer" aria-label="作者のサイト" title="作者のサイト"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 3l9 8h-3v9a1 1 0 0 1-1 1h-4v-6h-2v6H7a1 1 0 0 1-1-1v-9H3l9-8z" /></svg></a>
       <span id="visit-counter" hidden></span>
       <span id="build-version"></span>
     </footer>

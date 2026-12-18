@@ -18,14 +18,23 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Sprite, type Container, type Text, type Texture } from 'pixi.js'
-import { CHAIN_POPUP_LABEL, ChainPopup } from './ChainPopup'
+import {
+  CHAIN_POPUP_LABEL,
+  CHAIN_POPUP_LABEL_GLYPH_HEIGHT_PX,
+  ChainPopup,
+} from './ChainPopup'
 import type { NixieTextureSet } from './NixieScoreDisplay'
-import { CHAIN_POPUP_LABEL as GAME_CHAIN_POPUP_LABEL } from '../game/chainPopup'
+import {
+  CHAIN_POPUP_LABEL as GAME_CHAIN_POPUP_LABEL,
+  chainPopupRowLayout,
+} from '../game/chainPopup'
+import { nixieFlickerAt } from '../game/scoreDisplay'
 import { getLanguage, LANGUAGE_STORAGE_KEY, setLanguage } from '../lib/language'
 
 interface Internals {
   content: Container
-  glyphRow: { container: Container } | null
+  glyphRow: { container: Container; width: number } | null
+  labelRow: { container: Container; width: number } | null
   labelText: Text | null
   fallbackText: Text | null
   fitScale: number
@@ -47,12 +56,32 @@ function fakeTexture(label: string): Texture {
   } as unknown as Texture
 }
 
+/**
+ * 段階 2 (混成) 用: 数字は揃うが文字グリフが無い一式
+ * (Issue #330)。letters フィールド自体を持たないため、文字の
+ * 解決は getter へ委ねられ、テスト環境では全点 null になる。
+ */
 function artworkTextures(): NixieTextureSet {
   return {
     digits: Array.from({ length: 10 }, (_, i) => fakeTexture(`digit-${i}`)),
     plus: fakeTexture('plus'),
     colon: fakeTexture('colon'),
   }
+}
+
+/** 段階 1 (全部ニキシー) 用: 数字 + 文字が全点そろう一式 (Issue #330)。 */
+function artworkTexturesWithLetters(): NixieTextureSet {
+  return {
+    ...artworkTextures(),
+    letters: ['c', 'h', 'a', 'i', 'n'].map(c => fakeTexture(`letter-${c}`)),
+  }
+}
+
+/** 行の可視スプライトのテクスチャラベルを左から順に返す。 */
+function visibleLabels(row: { container: Container }): string[] {
+  return (row.container.children as Sprite[])
+    .filter(s => s.visible)
+    .map(s => (s.texture as unknown as { label: string }).label)
 }
 
 describe('ChainPopup fallback (Issue #44)', () => {
@@ -233,43 +262,51 @@ describe('ChainPopup artwork (Issue #44)', () => {
     vi.restoreAllMocks()
   })
 
-  it('CPP-20: 数字テクスチャが揃うと artwork で、数字グリフとラベルが分かれる (ラベルは ja でも CHAIN、Issue #315)', () => {
-    popup = new ChainPopup(artworkTextures(), 240)
+  it('CPP-20: 数字+文字テクスチャが揃うと artwork (全部ニキシー段階) で、数字グリフと文字グリフ行に分かれ、ゴシックラベルは無い (Issue #330。ラベル観測は labelText から文字スプライトへ移行)', () => {
+    popup = new ChainPopup(artworkTexturesWithLetters(), 240)
     expect(popup.renderMode).toBe('artwork')
-    const { glyphRow, labelText, fallbackText } = internals(popup)
+    const { glyphRow, labelRow, labelText, fallbackText } = internals(popup)
     expect(glyphRow).not.toBeNull()
+    expect(labelRow).not.toBeNull()
+    expect(labelText).toBeNull()
     expect(fallbackText).toBeNull()
 
     popup.show(3)
     expect(popup.visible).toBe(true)
     expect(popup.currentChainLevel).toBe(3)
-    expect(labelText?.text).toBe('CHAIN')
     // 数字グリフは '3' のテクスチャを持つスプライト 1 点。
-    const sprites = (glyphRow!.container.children as Sprite[]).filter(
-      s => s.visible
-    )
-    expect(sprites).toHaveLength(1)
-    expect((sprites[0].texture as unknown as { label: string }).label).toBe(
-      'digit-3'
-    )
+    expect(visibleLabels(glyphRow!)).toEqual(['digit-3'])
+    // ラベルは文字グリフ 5 点 (詳細は N330-CPP-05)。
+    expect(visibleLabels(labelRow!)).toEqual([
+      'letter-c',
+      'letter-h',
+      'letter-a',
+      'letter-i',
+      'letter-n',
+    ])
   })
 
-  it('CPP-21: 英語でもラベルが CHAIN になる (ja と同一)', () => {
+  it('CPP-21: 英語でもラベルが CHAIN になる (ja と同一、段階 2 の混成)', () => {
     setLanguage('en')
     popup = new ChainPopup(artworkTextures(), 240)
     popup.show(2)
     expect(internals(popup).labelText?.text).toBe('CHAIN')
   })
 
-  it('CPP-22: 2 桁の段ではグリフが 2 点並ぶ', () => {
-    popup = new ChainPopup(artworkTextures(), 240)
+  it('CPP-22: 2 桁の段では数字グリフが 2 点並び、文字グリフは 5 点のまま (段階 1)', () => {
+    popup = new ChainPopup(artworkTexturesWithLetters(), 240)
     popup.show(12)
-    const sprites = (
-      internals(popup).glyphRow!.container.children as Sprite[]
-    ).filter(s => s.visible)
-    expect(
-      sprites.map(s => (s.texture as unknown as { label: string }).label)
-    ).toEqual(['digit-1', 'digit-2'])
+    expect(visibleLabels(internals(popup).glyphRow!)).toEqual([
+      'digit-1',
+      'digit-2',
+    ])
+    expect(visibleLabels(internals(popup).labelRow!)).toEqual([
+      'letter-c',
+      'letter-h',
+      'letter-a',
+      'letter-i',
+      'letter-n',
+    ])
   })
 
   it('CPP-23: 数字テクスチャが 1 点でも欠けると fallback に倒れる', () => {
@@ -282,6 +319,9 @@ describe('ChainPopup artwork (Issue #44)', () => {
   })
 
   it('CPP-25: ラベル幅をスタブすると chainPopupRowLayout 通りの fitScale と x 配置が適用される', () => {
+    // Issue #330: labelText.width スタブ前提のため段階 2 (混成)
+    // の pin として維持する。段階 1 のレイアウト pin は実幅
+    // 再計算の N330-CPP-07 が担う。
     popup = new ChainPopup(artworkTextures(), 240)
     const { glyphRow, labelText } = internals(popup)
     // ラベル幅を実測不能な環境でも固定できるよう、インスタンスへ
@@ -299,6 +339,7 @@ describe('ChainPopup artwork (Issue #44)', () => {
   })
 
   it('CPP-26: 幅広ラベルをスタブすると fitScale が縮小し、配置は内容幅基準のまま', () => {
+    // CPP-25 と同じく段階 2 の pin (Issue #330)。
     popup = new ChainPopup(artworkTextures(), 240)
     const { glyphRow, labelText } = internals(popup)
     Object.defineProperty(labelText!, 'width', {
@@ -318,6 +359,8 @@ describe('ChainPopup artwork (Issue #44)', () => {
   })
 
   it('CPP-24: artwork でも時間軸は同じ (900ms で消える) かつ clear で即消える', () => {
+    // 時間軸の一巡は段階 2 側で担い、段階 1 では N330-CPP-13 が
+    // 要点のみを確認する (Issue #330)。
     popup = new ChainPopup(artworkTextures(), 240)
     popup.show(2)
     popup.update(899)
@@ -450,6 +493,9 @@ describe('ChainPopup 言語切替タイミング (Issue #315: ラベルは show 
     expect(internals(popup).fallbackText?.text).toBe('2 CHAIN')
   })
 
+  // Issue #330: artwork 側の labelText 観測 (QA315-08/10/12/14 と
+  // 各 R 変種) は段階 2 (混成) の pin として維持する。段階 1 の
+  // 言語非依存は文字スプライト観測の N330-CPP-14 が担う。
   it('QA315-08: 構築後〜show前に ja→en へ切り替えても artwork のラベルは "CHAIN"', () => {
     popup = new ChainPopup(artworkTextures(), 240)
     setLanguage('en')
@@ -588,6 +634,10 @@ describe('ChainPopup 言語切替タイミング (Issue #315: ラベルは show 
 })
 
 describe('ChainPopup シーン側フィット境界 (Issue #315: ラベル幅スタブ経由)', () => {
+  // Issue #330: ラベル幅スタブ前提のため、本 describe は段階 2
+  // (混成) の pin という位置づけ (DESIGN.md §3 の「シーン側
+  // フィット境界は artwork 経路のみ」の記録に対応)。段階 1 の
+  // フィット境界は実幅再計算の N330-CPP-08 が担う。
   let popup: ChainPopup | null = null
 
   afterEach(() => {
@@ -628,5 +678,256 @@ describe('ChainPopup シーン側フィット境界 (Issue #315: ラベル幅ス
   it('QA315-17: 内容幅 225 (許容を 1px 超過) では fitScale は 224/225', () => {
     popup = showWithContentWidth(225)
     expect(internals(popup).fitScale).toBeCloseTo(224 / 225, 10)
+  })
+})
+
+describe('ChainPopup 3 段階描画 (Issue #330)', () => {
+  let popup: ChainPopup | null = null
+
+  afterEach(() => {
+    popup?.destroy({ children: true })
+    popup = null
+    setLanguage('ja')
+    vi.restoreAllMocks()
+  })
+
+  it('N330-CPP-01: 数字+文字が揃うと段階 1 (全部ニキシー) で、初期は不可視・段 0', () => {
+    popup = new ChainPopup(artworkTexturesWithLetters(), 240)
+    expect(popup.renderMode).toBe('artwork')
+    const { glyphRow, labelRow, labelText, fallbackText } = internals(popup)
+    expect(glyphRow).not.toBeNull()
+    expect(labelRow).not.toBeNull()
+    expect(labelText).toBeNull()
+    expect(fallbackText).toBeNull()
+    expect(popup.visible).toBe(false)
+    expect(popup.currentChainLevel).toBe(0)
+  })
+
+  it('N330-CPP-02: 数字のみ揃い文字が欠けると段階 2 (混成) へ縮退し、全体 fallback にはならない (a: letters フィールドなし / b: letters の 1 点だけ null)', () => {
+    // a) letters フィールドなし。
+    const a = new ChainPopup(artworkTextures(), 240)
+    try {
+      expect(a.renderMode).toBe('artwork')
+      const ia = internals(a)
+      expect(ia.glyphRow).not.toBeNull()
+      expect(ia.labelRow).toBeNull()
+      expect(ia.labelText).not.toBeNull()
+      expect(ia.fallbackText).toBeNull()
+      a.show(2)
+      expect(ia.labelText?.text).toBe('CHAIN')
+    } finally {
+      a.destroy({ children: true })
+    }
+    // b) letters の 1 点 (A) だけ null。
+    const textures = artworkTexturesWithLetters()
+    textures.letters = textures.letters!.map((t, i) => (i === 2 ? null : t))
+    popup = new ChainPopup(textures, 240)
+    expect(popup.renderMode).toBe('artwork')
+    const ib = internals(popup)
+    expect(ib.labelRow).toBeNull()
+    expect(ib.labelText).not.toBeNull()
+    expect(ib.fallbackText).toBeNull()
+    popup.show(2)
+    expect(ib.labelText?.text).toBe('CHAIN')
+  })
+
+  it('N330-CPP-03: 数字が 1 点でも欠ければ、文字が揃っていても段階 3 (fallback) で show(2) は "2 CHAIN"', () => {
+    const textures = artworkTexturesWithLetters()
+    textures.digits = textures.digits.map((t, i) => (i === 5 ? null : t))
+    popup = new ChainPopup(textures, 240)
+    expect(popup.renderMode).toBe('fallback')
+    const { glyphRow, labelRow, labelText, fallbackText } = internals(popup)
+    expect(glyphRow).toBeNull()
+    expect(labelRow).toBeNull()
+    expect(labelText).toBeNull()
+    expect(fallbackText).not.toBeNull()
+    popup.show(2)
+    expect(fallbackText?.text).toBe('2 CHAIN')
+  })
+
+  it('N330-CPP-04: colon / dot が null でも段階は落ちない (ポップアップの必要字形は数字と CHAIN のみ)', () => {
+    const textures: NixieTextureSet = {
+      ...artworkTexturesWithLetters(),
+      colon: null,
+      dot: null,
+    }
+    popup = new ChainPopup(textures, 240)
+    expect(popup.renderMode).toBe('artwork')
+    expect(internals(popup).labelRow).not.toBeNull()
+    expect(internals(popup).labelText).toBeNull()
+  })
+
+  it('N330-CPP-05: 段階 1 の show(3) は数字スプライト digit-3 1 点と文字スプライト 5 点が順序どおり可視になる', () => {
+    popup = new ChainPopup(artworkTexturesWithLetters(), 240)
+    popup.show(3)
+    expect(popup.visible).toBe(true)
+    expect(popup.currentChainLevel).toBe(3)
+    expect(visibleLabels(internals(popup).glyphRow!)).toEqual(['digit-3'])
+    expect(visibleLabels(internals(popup).labelRow!)).toEqual([
+      'letter-c',
+      'letter-h',
+      'letter-a',
+      'letter-i',
+      'letter-n',
+    ])
+  })
+
+  it('N330-CPP-06: 段階 1 の show(12) は数字スプライト 2 点、文字スプライトは 5 点のまま', () => {
+    popup = new ChainPopup(artworkTexturesWithLetters(), 240)
+    popup.show(12)
+    expect(visibleLabels(internals(popup).glyphRow!)).toEqual([
+      'digit-1',
+      'digit-2',
+    ])
+    expect(visibleLabels(internals(popup).labelRow!)).toHaveLength(5)
+  })
+
+  it('N330-CPP-07: 段階 1 のレイアウトは chainPopupRowLayout の再計算と一致し、垂直は両行とも中心揃え、文字高さ定数は 44', () => {
+    // 定数の絶対値 pin (Issue #330 実装報告の実測導出: 1 桁連鎖
+    // 213.4px ≤ 閾値 224px、2 桁ではフィット ≈0.858)。
+    expect(CHAIN_POPUP_LABEL_GLYPH_HEIGHT_PX).toBe(44)
+    popup = new ChainPopup(artworkTexturesWithLetters(), 240)
+    popup.show(3)
+    const { glyphRow, labelRow } = internals(popup)
+    const layout = chainPopupRowLayout(glyphRow!.width, labelRow!.width, 240)
+    expect(internals(popup).fitScale).toBeCloseTo(layout.fitScale, 10)
+    expect(glyphRow!.container.x).toBeCloseTo(layout.glyphXPx, 10)
+    expect(labelRow!.container.x).toBeCloseTo(layout.labelXPx, 10)
+    expect(glyphRow!.container.y).toBe(-32)
+    expect(labelRow!.container.y).toBe(-CHAIN_POPUP_LABEL_GLYPH_HEIGHT_PX / 2)
+  })
+
+  it('N330-CPP-08a: 段階 1 の show(2) (1 桁) は内容幅が 224 未満で fitScale は 1 (縮小なし)', () => {
+    popup = new ChainPopup(artworkTexturesWithLetters(), 240)
+    popup.show(2)
+    const { glyphRow, labelRow } = internals(popup)
+    // 実測: 数字 42.67 + gap 10 + 文字行 160.73 ≈ 213.4px。
+    // 期待値は実幅からの再計算で組み、リテラル固定はしない。
+    const contentWidth = glyphRow!.width + 10 + labelRow!.width
+    expect(contentWidth).toBeLessThan(224)
+    expect(internals(popup).fitScale).toBe(1)
+  })
+
+  it('N330-CPP-08b: 段階 1 の show(10) (2 桁) は内容幅が 224 を超え fitScale が縮小し、実効スケールは fitScale × ポーズスケールになる', () => {
+    popup = new ChainPopup(artworkTexturesWithLetters(), 240)
+    popup.show(10)
+    const { glyphRow, labelRow, content } = internals(popup)
+    // 実測: 数字 90.51 + gap 10 + 文字行 160.73 ≈ 261.2px、
+    // fitScale ≈ 0.858。
+    const contentWidth = glyphRow!.width + 10 + labelRow!.width
+    expect(contentWidth).toBeGreaterThan(224)
+    expect(internals(popup).fitScale).toBeCloseTo(224 / contentWidth, 10)
+    expect(internals(popup).fitScale).toBeLessThan(1)
+    // 出現始点のポーズスケールは 0.6 (CPP-26 と同じ観測)。
+    expect(content.scale.x).toBeCloseTo(internals(popup).fitScale * 0.6, 10)
+  })
+
+  it('N330-CPP-09: 段階 1 では文字行も数字行も同じ明滅式に従う (添字ごとの位相ずれ)', () => {
+    popup = new ChainPopup(artworkTexturesWithLetters(), 240)
+    popup.show(2)
+    popup.update(1000) // 保持区間を過ぎた蓄積時計でも明滅は適用される。
+    const flicker = (i: number) =>
+      Math.min(1, Math.max(0, nixieFlickerAt(1000, i)))
+    const letterSprites = internals(popup).labelRow!.container
+      .children as Sprite[]
+    expect(letterSprites).toHaveLength(5)
+    letterSprites.forEach((s, i) => {
+      expect(s.alpha).toBeCloseTo(flicker(i), 10)
+    })
+    const digitSprites = internals(popup).glyphRow!.container
+      .children as Sprite[]
+    expect(digitSprites[0].alpha).toBeCloseTo(flicker(0), 10)
+    // 位相ずれの空転防止: 5 点の alpha は全点同一ではない。
+    expect(new Set(letterSprites.map(s => s.alpha)).size).toBeGreaterThan(1)
+  })
+
+  it('N330-CPP-10: 段階 2 では数字行だけが明滅し、ゴシックラベルの alpha は不変 = 1', () => {
+    popup = new ChainPopup(artworkTextures(), 240)
+    popup.show(2)
+    popup.update(1000)
+    const { glyphRow, labelText } = internals(popup)
+    const digitSprites = glyphRow!.container.children as Sprite[]
+    expect(digitSprites[0].alpha).toBeCloseTo(
+      Math.min(1, Math.max(0, nixieFlickerAt(1000, 0))),
+      10
+    )
+    expect(labelText!.alpha).toBe(1)
+  })
+
+  it('N330-CPP-11: 段階 1 の再パルス (show(2) → update(500) → show(3)) で数字は digit-3 へ差し替わり、文字 5 点は不変、スケールが 0.6 へ戻りリスタートから 900ms で消える', () => {
+    popup = new ChainPopup(artworkTexturesWithLetters(), 240)
+    const { content } = internals(popup)
+    popup.show(2)
+    popup.update(500)
+    popup.show(3)
+    expect(popup.currentChainLevel).toBe(3)
+    expect(visibleLabels(internals(popup).glyphRow!)).toEqual(['digit-3'])
+    expect(visibleLabels(internals(popup).labelRow!)).toEqual([
+      'letter-c',
+      'letter-h',
+      'letter-a',
+      'letter-i',
+      'letter-n',
+    ])
+    expect(content.scale.x).toBeCloseTo(internals(popup).fitScale * 0.6, 10)
+    popup.update(899)
+    expect(popup.visible).toBe(true)
+    popup.update(1)
+    expect(popup.visible).toBe(false)
+  })
+
+  it('N330-CPP-12: 段階 1 で同一トリガーの再 show は文字行を組み立て直さない (スプライト参照が同一)', () => {
+    popup = new ChainPopup(artworkTexturesWithLetters(), 240)
+    popup.show(2)
+    const before = [
+      ...(internals(popup).labelRow!.container.children as Sprite[]),
+    ]
+    popup.show(2)
+    const after = internals(popup).labelRow!.container.children as Sprite[]
+    expect(after).toHaveLength(before.length)
+    after.forEach((s, i) => expect(s).toBe(before[i]))
+  })
+
+  it('N330-CPP-13: 段階 1 でも show(1) では出ない / 表示中の show(1) は消さない / clear() で即消え段 0 / 時間軸は 900ms で一巡する', () => {
+    popup = new ChainPopup(artworkTexturesWithLetters(), 240)
+    popup.show(1)
+    expect(popup.visible).toBe(false)
+    expect(popup.currentChainLevel).toBe(0)
+
+    popup.show(2)
+    popup.update(100)
+    popup.show(1)
+    expect(popup.visible).toBe(true)
+    expect(popup.currentChainLevel).toBe(2)
+
+    popup.clear()
+    expect(popup.visible).toBe(false)
+    expect(popup.currentChainLevel).toBe(0)
+
+    popup.show(2)
+    popup.update(899)
+    expect(popup.visible).toBe(true)
+    popup.update(1)
+    expect(popup.visible).toBe(false)
+  })
+
+  it('N330-CPP-14: 段階 1 の文字スプライト列は ja / en どちらの設定でも letter-c/h/a/i/n で不変 (QA315 の段階 1 移行)', () => {
+    const expected = [
+      'letter-c',
+      'letter-h',
+      'letter-a',
+      'letter-i',
+      'letter-n',
+    ]
+    popup = new ChainPopup(artworkTexturesWithLetters(), 240)
+    popup.show(2)
+    expect(visibleLabels(internals(popup).labelRow!)).toEqual(expected)
+    popup.destroy({ children: true })
+    popup = null
+
+    setLanguage('en')
+    popup = new ChainPopup(artworkTexturesWithLetters(), 240)
+    popup.show(2)
+    expect(visibleLabels(internals(popup).labelRow!)).toEqual(expected)
   })
 })
