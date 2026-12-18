@@ -3,7 +3,11 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createInitialGameState, type GameState } from '../types/GameState'
-import { REPLAY_STEP_INTERVAL_MS, ReplayScene } from './ReplayScene'
+import {
+  REPLAY_STEP_INTERVAL_MS,
+  ReplayScene,
+  type ControlButton,
+} from './ReplayScene'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
 import { countSevens } from '../game/board'
 import { setLanguage } from '../lib/language'
@@ -1434,8 +1438,6 @@ describe('ReplayScene の補助行配線 (Issue #298)', () => {
 // 自動ポーズを伴い、その手に留まる。
 // ----------------------------------------------------------------------
 
-import type { ControlButton } from './ReplayScene'
-
 interface Replay318Internals {
   prevButton: ControlButton
   playPauseButton: ControlButton
@@ -1808,6 +1810,34 @@ describe('ReplayScene の棋譜DLと手動ステップ自動ポーズ (Issue #31
     expect(scene.kifuDownloadButton.container.visible).toBe(false)
     tapKifu(scene)
     expect(onKifuYaml).not.toHaveBeenCalled()
+  })
+
+  it('N318-RP-04: 先頭および末尾ステップで棋譜行をタップしてもステップ・ポーズ状態は変わらず、ハンドラは呼ばれる', () => {
+    const onKifuYaml = vi.fn()
+    const scene = threeStepScene(onKifuYaml)
+    // 先頭 (ステップ 0、再生中): タップしても手もポーズ状態も不変。
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    tapKifu(scene)
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    // 末尾 (ステップ 2、再生中) へ自動送りで進めてからも同じ。
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(2)
+    expect(scene.isPaused).toBe(false)
+    tapKifu(scene)
+    expect(onKifuYaml).toHaveBeenCalledTimes(2)
+    expect(scene.currentStep).toBe(2)
+    expect(scene.isPaused).toBe(false)
+    // 末尾でポーズ中でも、タップはポーズを解除しない。
+    scene.togglePlayPause()
+    expect(scene.isPaused).toBe(true)
+    tapKifu(scene)
+    expect(onKifuYaml).toHaveBeenCalledTimes(3)
+    expect(scene.currentStep).toBe(2)
+    expect(scene.isPaused).toBe(true)
   })
 
   it('N318-RP-05: 先頭で stepBack しても手は 0 のまま自動ポーズする', () => {
