@@ -14,6 +14,10 @@
   - P1 の Next パネル横の空きは 52px → 84px になり、英語ラベル「ON DECK」(61.9px 幅) を置いた場合でも P2 盤面まで 22.1px のクリアランスが残る寸法になった (なお #73 の最終決定でラベル自体は撤去された)
 ## Unreleased
 
+- **タイトル画面フッターに作者サイトへのホームリンクを追加した (#321)**
+  - kako の指示 (2026-12-18)「コロナロードのタイトル画面にサイトへの誘導があるようにアマヌマにも誘導のアイコンを入れたい」を受け、フッター左クラスタの先頭 (カウンタの前) に家アイコン (インライン SVG 16×16) のリンクを追加した。リンク先は https://llll-ll.com/ で、新しいタブで開く (`target="_blank" rel="noopener noreferrer"`)
+  - ラベルはコロナロードと同じ ja「作者のサイト」/ en "Creator’s website" で、言語設定に追随する: 設定は `src/lib/visit-counter.ts` の `SITE_HOME_LINK` と純粋関数 `siteHomeLinkLabel(lang)` が持ち、`initFooterMeta` が現在言語で `aria-label` / `title` を設定し `onLanguageChange` で切り替えに追随させる (要素が無ければ何もしない)
+  - 見た目と当たり判定: フッター本体は `pointer-events: none` のままリンクだけ `auto` にし、タップ領域はアイコンを中心とする 44×44 のヒットボックスで、padding + 負マージンで作る (アイコン中心に上下へ広がるため、画面最下端では下側の一部がビューポート外に出る。レイアウト上の占有は 16px のままなので細いバーの高さとアイコンの見た目位置は不変、左端は現行の 20px ライン、カウンタとの間隔は既存 flex gap 12px)。アイコンには控えめな drop-shadow を付け、色はフッターの色を継ぎ hover で少し明るく、`:focus-visible` のアウトラインも用意した
 - **タイトル画面の「問題」の英語表示を PROBLEM から CHALLENGE に変えた (#319)**
   - kako の判断 (2026-12-18): ここの「問題」は解くために用意された課題 (詰将棋の課題のようなもの) であり、PROBLEM では「問題・質問」に読まれるため、課題の感じが伝わる CHALLENGE を採る。タイトルメニューの英語画像 (`title-menu-en-problem.png`、ファイル名は内部命名のため不変) を `tools/make-title-assets.py` で再生成し (852×195)、`TitleScene` の英語ラベルも CHALLENGE に統一した。問題パネルの JSON 入力欄の英語プレースホルダも `Enter challenge JSON or a challenge URL` に揃えた
   - 日本語の「問題」、問題定義 JSON のフィールド名・形式、コード識別子、共有 URL のパラメータ名などプレイヤーの目に触れない内部形式は不変
