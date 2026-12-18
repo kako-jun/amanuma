@@ -2532,18 +2532,19 @@ describe('BattleScene の対戦メーター縦長補正 (Issue #314)', () => {
     expect(p1Display.scale.x).toBeCloseTo(1.612903, 6)
     expect(p1Display.scale.y).toBeCloseTo(1.612903, 6)
     expect(p2Display.scale.x).toBeCloseTo(1.612903, 6)
-    expect(timeDisplay.scale.x).toBeCloseTo(1.25, 10)
-    expect(timeDisplay.scale.y).toBeCloseTo(1.25, 10)
+    // 経過時間の上限は 0.94 のため描画倍率は 0.94 / 0.8 = 1.175。
+    expect(timeDisplay.scale.x).toBeCloseTo(1.175, 10)
+    expect(timeDisplay.scale.y).toBeCloseTo(1.175, 10)
     expect(p1Display.unitWidth).toBeCloseTo(192, 10)
     expect(p1Display.unitHeight).toBeCloseTo(94, 10)
     expect(p2Display.unitWidth).toBeCloseTo(192, 10)
-    expect(timeDisplay.unitWidth).toBeCloseTo(129.22666666666666, 10)
-    expect(timeDisplay.unitHeight).toBeCloseTo(26, 10)
+    expect(timeDisplay.unitWidth).toBeCloseTo(121.47306666666666, 10)
+    expect(timeDisplay.unitHeight).toBeCloseTo(24.44, 10)
     expect(p1Display.x).toBeCloseTo(-266, 10)
     expect(p1Display.y).toBeCloseTo(-317, 10)
     expect(p2Display.x).toBeCloseTo(70, 10)
     expect(p2Display.y).toBeCloseTo(-317, 10)
-    expect(timeDisplay.x).toBeCloseTo(-64.61333333333334, 10)
+    expect(timeDisplay.x).toBeCloseTo(-60.73653333333334, 10)
     expect(timeDisplay.y).toBeCloseTo(-317, 10)
   }
 
@@ -2553,7 +2554,7 @@ describe('BattleScene の対戦メーター縦長補正 (Issue #314)', () => {
     expectBaseMeters(scene)
   })
 
-  it('NX314-B-02: applyMeterScales(375/800, true) で scale 1 相当へ拡大し再配置される', () => {
+  it('NX314-B-02: applyMeterScales(375/800, true) で上限スケール (スコア 1 / 経過時間 0.94) へ拡大し再配置される', () => {
     scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
     scene.applyMeterScales(375 / 800, true)
@@ -2566,12 +2567,12 @@ describe('BattleScene の対戦メーター縦長補正 (Issue #314)', () => {
     scene.applyMeterScales(0.6, true)
     const { p1Display, p2Display, timeDisplay } = displays314(scene)
     expect(p1Display.scale.x).toBeCloseTo(1.333333, 6)
-    expect(timeDisplay.scale.x).toBeCloseTo(1.25, 10)
+    expect(timeDisplay.scale.x).toBeCloseTo(1.175, 10)
     expect(p1Display.unitWidth).toBeCloseTo(158.72, 10)
     expect(p1Display.unitHeight).toBeCloseTo(77.7067, 4)
     expect(p1Display.x).toBeCloseTo(-232.72, 10)
     expect(p2Display.x).toBeCloseTo(103.28, 10)
-    expect(timeDisplay.x).toBeCloseTo(-64.61333333333334, 10)
+    expect(timeDisplay.x).toBeCloseTo(-60.73653333333334, 10)
   })
 
   it('NX314-B-04: 横長ウィンドウ / 基準以上のステージでは何も変わらない', () => {
@@ -2602,17 +2603,21 @@ describe('BattleScene の対戦メーター縦長補正 (Issue #314)', () => {
     expectEnlargedMeters(scene)
   })
 
-  it('NX314-B-07: init 前に呼んでも例外にならず、倍率と実効寸法だけが先に効く', () => {
+  it('NX314-B-07: init 前に呼んでも例外にならず、倍率と実効寸法だけが先に効き、再配置はされない', () => {
     scene = new BattleScene({})
     expect(() => scene!.applyMeterScales(0.46875, true)).not.toThrow()
     const { p1Display, p2Display, timeDisplay } = displays314(scene)
     expect(p1Display.unitWidth).toBeCloseTo(192, 10)
     expect(p1Display.unitHeight).toBeCloseTo(94, 10)
-    expect(timeDisplay.unitWidth).toBeCloseTo(129.22666666666666, 10)
-    expect(timeDisplay.unitHeight).toBeCloseTo(26, 10)
-    expect(scene.children).toContain(p1Display)
-    expect(scene.children).toContain(p2Display)
-    expect(scene.children).toContain(timeDisplay)
+    expect(timeDisplay.unitWidth).toBeCloseTo(121.47306666666666, 10)
+    expect(timeDisplay.unitHeight).toBeCloseTo(24.44, 10)
+    // init 前は再配置されない: 3 表示とも構築時の仮配置 (x = 0, y = 0、
+    // initWithStates で初めて battleNixieLayout の位置へ置き直される)
+    // のままであることを固定する。
+    for (const d of [p1Display, p2Display, timeDisplay]) {
+      expect(d.x).toBe(0)
+      expect(d.y).toBe(0)
+    }
   })
 
   it('NX314-B-08: init 前に適用したスケールは initWithStates 後も保たれる', () => {

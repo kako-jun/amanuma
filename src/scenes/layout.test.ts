@@ -83,7 +83,9 @@ import {
   battleNixieScalesForStageScale,
   BATTLE_NIXIE_REFERENCE_STAGE_SCALE,
   BATTLE_NIXIE_SCALE,
+  BATTLE_NIXIE_SCORE_SCALE_MAX,
   BATTLE_NIXIE_TIME_SCALE,
+  BATTLE_NIXIE_TIME_SCALE_MAX,
   viewSizeForMode,
 } from './layout'
 import {
@@ -93,6 +95,7 @@ import {
 } from '../assets/plates'
 import { LABEL_X } from './BackButton'
 import {
+  NIXIE_PAD_X_PX,
   NIXIE_SCORE_GLYPH_HEIGHT_PX,
   NIXIE_SMALL_GLYPH_HEIGHT_PX,
   nixieRowLeadingInkInsetPx,
@@ -2428,6 +2431,8 @@ describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
     expect(BATTLE_NIXIE_REFERENCE_STAGE_SCALE).toBe(0.8)
     expect(BATTLE_NIXIE_SCALE).toBe(0.62)
     expect(BATTLE_NIXIE_TIME_SCALE).toBe(0.8)
+    expect(BATTLE_NIXIE_SCORE_SCALE_MAX).toBe(1)
+    expect(BATTLE_NIXIE_TIME_SCALE_MAX).toBe(0.94)
   })
 
   it('NX314-L-02: 横長ウィンドウではステージスケールによらず従来スケール', () => {
@@ -2469,51 +2474,50 @@ describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
     expect(scales.time).toBeLessThan(1)
   })
 
-  it('NX314-L-06: 375/800 では両スケールとも上限の 1.0 にちょうど達する', () => {
+  it('NX314-L-06: 375/800 ではスコアは上限 1.0、経過時間は上限 0.94 にちょうど達する', () => {
     expect(battleNixieScalesForStageScale(375 / 800, true)).toEqual({
       score: 1.0,
-      time: 1.0,
+      time: 0.94,
     })
     expect(battleNixieScalesForStageScale(0.469, true)).toEqual({
       score: 1.0,
-      time: 1.0,
+      time: 0.94,
     })
   })
 
-  it('NX314-L-07: ステージ 0.6 ではスコアは未キャップ、経過時間は上限 1.0', () => {
+  it('NX314-L-07: ステージ 0.6 ではスコアは未キャップ、経過時間は上限 0.94', () => {
     const scales = battleNixieScalesForStageScale(0.6, true)
     expect(scales.score).toBeCloseTo(0.8266666666666667, 6)
-    expect(scales.time).toBe(1.0)
+    expect(scales.time).toBe(0.94)
   })
 
   it('NX314-L-08: ステージ 0.5 / 0.7 の補正値', () => {
     const at05 = battleNixieScalesForStageScale(0.5, true)
     expect(at05.score).toBeCloseTo(0.992, 10)
-    expect(at05.time).toBe(1.0)
+    expect(at05.time).toBe(0.94)
     const at07 = battleNixieScalesForStageScale(0.7, true)
     expect(at07.score).toBeCloseTo(0.708571, 6)
     expect(at07.time).toBeCloseTo(0.914286, 6)
   })
 
-  it('NX314-L-09: キャップ境界 (0.496 でスコアが 1.0、0.64 で経過時間が 1.0)', () => {
+  it('NX314-L-09: キャップ境界 (0.496 でスコアが 1.0、0.64 で経過時間が上限 0.94)', () => {
     const at0496 = battleNixieScalesForStageScale(0.496, true)
     expect(at0496.score).toBe(1.0)
-    // 0.64 / 0.496 > 1 のため経過時間もキャップされる。
-    expect(at0496.time).toBe(1.0)
+    // 経過時間も上限 0.94 にキャップされる。
+    expect(at0496.time).toBe(0.94)
     const at064 = battleNixieScalesForStageScale(0.64, true)
-    expect(at064.time).toBe(1.0)
+    expect(at064.time).toBe(0.94)
     expect(at064.score).toBeCloseTo(0.775, 10)
   })
 
-  it('NX314-L-10: ステージが大きくなるほどスケールは単調非増加で、常に [従来, 1.0] かつ score <= time', () => {
+  it('NX314-L-10: ステージが大きくなるほどスケールは単調非増加で、常に各チャンネルの [従来, 上限] 内', () => {
     const stages = [0.4, 0.5, 0.6, 0.7, 0.79]
     const all = stages.map(s => battleNixieScalesForStageScale(s, true))
     for (let i = 0; i < all.length; i++) {
       expect(all[i].score).toBeGreaterThanOrEqual(BATTLE_NIXIE_SCALE)
-      expect(all[i].score).toBeLessThanOrEqual(1.0)
+      expect(all[i].score).toBeLessThanOrEqual(BATTLE_NIXIE_SCORE_SCALE_MAX)
       expect(all[i].time).toBeGreaterThanOrEqual(BATTLE_NIXIE_TIME_SCALE)
-      expect(all[i].time).toBeLessThanOrEqual(1.0)
-      expect(all[i].score).toBeLessThanOrEqual(all[i].time)
+      expect(all[i].time).toBeLessThanOrEqual(BATTLE_NIXIE_TIME_SCALE_MAX)
       if (i > 0) {
         expect(all[i].score).toBeLessThanOrEqual(all[i - 1].score)
         expect(all[i].time).toBeLessThanOrEqual(all[i - 1].time)
@@ -2521,7 +2525,7 @@ describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
     }
   })
 
-  it('NX314-L-11: グリフ寸法の導出 (補正前 11.625px → 補正後 18.75px、時間グリフ 8.25px → 10.3125px)', () => {
+  it('NX314-L-11: グリフ寸法の導出 (補正前 11.625px → 補正後 18.75px、時間グリフ 8.25px → 9.69375px)', () => {
     const stage = 375 / 800
     // 補正前: 固定スケール 0.62 のままステージスケールが掛かる。
     expect(
@@ -2532,8 +2536,11 @@ describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
     const after = NIXIE_SCORE_GLYPH_HEIGHT_PX * scales.score * stage
     expect(after).toBeCloseTo(18.75, 10)
     expect(after).toBeGreaterThanOrEqual(18)
-    // 経過時間の小グリフも同様に持ち上がる。
-    expect(NIXIE_SMALL_GLYPH_HEIGHT_PX * 1.0 * stage).toBeCloseTo(10.3125, 10)
+    // 経過時間の小グリフも同様に持ち上がる (上限 0.94 まで)。
+    expect(NIXIE_SMALL_GLYPH_HEIGHT_PX * scales.time * stage).toBeCloseTo(
+      9.69375,
+      10
+    )
     expect(NIXIE_SMALL_GLYPH_HEIGHT_PX * 0.8 * stage).toBeCloseTo(8.25, 10)
   })
 
@@ -2645,15 +2652,15 @@ describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
     expect(nixie.scoreUnitHeight).toBeCloseTo(77.7067, 4)
     expect(nixie.p1Score.x).toBeCloseTo(167.28, 10)
     expect(nixie.p2Score.x).toBeCloseTo(503.28, 10)
-    expect(nixie.timeUnitWidth).toBeCloseTo(129.22666666666666, 10)
-    expect(nixie.timeUnitHeight).toBeCloseTo(26, 10)
-    expect(nixie.time.x).toBeCloseTo(335.38666666666666, 10)
+    expect(nixie.timeUnitWidth).toBeCloseTo(121.47306666666666, 10)
+    expect(nixie.timeUnitHeight).toBeCloseTo(24.44, 10)
+    expect(nixie.time.x).toBeCloseTo(339.26346666666666, 10)
     expect(nixie.p1Score.y + nixie.scoreUnitHeight).toBeCloseTo(85.7067, 4)
     expect(nixie.p1Score.y + nixie.scoreUnitHeight).toBeLessThanOrEqual(
       battle.boardY
     )
     expect(nixie.p2Score.x - (nixie.time.x + nixie.timeUnitWidth)).toBeCloseTo(
-      38.666666666666664,
+      42.54346666666663,
       10
     )
   })
@@ -2683,13 +2690,32 @@ describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
     expect(timeOnly.timeUnitWidth).not.toBeCloseTo(base.timeUnitWidth, 10)
   })
 
-  it('NX314-L-21: 375/800 の補正経由レイアウトは {1,1} 明示と同一', () => {
+  it('NX314-L-21: 375/800 の補正経由レイアウトは {score: 1, time: 0.94} 明示と同一', () => {
     expect(
       battleNixieLayout(
         BOARD_W,
         BOARD_H,
         battleNixieScalesForStageScale(375 / 800, true)
       )
-    ).toEqual(battleNixieLayout(BOARD_W, BOARD_H, { score: 1, time: 1 }))
+    ).toEqual(battleNixieLayout(BOARD_W, BOARD_H, { score: 1, time: 0.94 }))
+  })
+
+  it('NX314-L-22: 上限同士の隅では時間インク右端が P2 スコアインク左端に触れない (間隔 約 1.484px)', () => {
+    const scales = battleNixieScalesForStageScale(375 / 800, true)
+    expect(scales).toEqual({ score: 1, time: 0.94 })
+    const layout = battleNixieLayout(BOARD_W, BOARD_H, scales)
+    // 時間行は左アンカー: インク右端 = ユニット左端 + 左パディング +
+    // 最も広い時間文字列 '10:00.000' のインク幅。
+    const timeInkRight =
+      layout.time.x +
+      NIXIE_PAD_X_PX * scales.time +
+      nixieRowTextWidthPx(
+        '10:00.000',
+        NIXIE_SMALL_GLYPH_HEIGHT_PX * scales.time
+      )
+    // P2 スコア側のインク左端の基準はユニット左端 + 左パディング。
+    const p2InkLeft = layout.p2Score.x + NIXIE_PAD_X_PX * scales.score
+    expect(timeInkRight).toBeLessThanOrEqual(p2InkLeft)
+    expect(p2InkLeft - timeInkRight).toBeCloseTo(1.484, 10)
   })
 })

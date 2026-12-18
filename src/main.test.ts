@@ -2009,14 +2009,29 @@ describe('main.ts 静的ガード (Issue #45: ハイスコア記録ガード)', 
 })
 
 describe('main.ts 静的ガード (Issue #314)', () => {
-  /** refreshLayout 本体から applyMeterScales 呼び出し文全体を切り出す。 */
+  /**
+   * refreshLayout 本体から applyMeterScales 呼び出し文全体を切り出す。
+   * 終端は固定文字列ではなく括弧のバランス走査で決めるため、
+   * prettier の整形 (改行位置の変化) では壊れない。
+   */
   function meterCallText(refreshBody: string): string {
     const start = refreshBody.indexOf('battleScene.applyMeterScales(')
     expect(start).toBeGreaterThanOrEqual(0)
-    const endMarker = "=== 'portrait'\n    )"
-    const end = refreshBody.indexOf(endMarker, start)
+    let depth = 0
+    let end = -1
+    for (let i = start; i < refreshBody.length; i++) {
+      const ch = refreshBody[i]
+      if (ch === '(') depth++
+      else if (ch === ')') {
+        depth--
+        if (depth === 0) {
+          end = i
+          break
+        }
+      }
+    }
     expect(end).toBeGreaterThan(start)
-    return refreshBody.slice(start, end + endMarker.length)
+    return refreshBody.slice(start, end + 1)
   }
 
   it('NX314-M-01: applyMeterScales の呼び出しは refreshLayout 内の 1 箇所だけで、startBattle には無い', () => {

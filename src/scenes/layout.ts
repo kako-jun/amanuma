@@ -343,6 +343,28 @@ export interface BattleNixieScales {
 export const BATTLE_NIXIE_REFERENCE_STAGE_SCALE = 0.8
 
 /**
+ * 対戦メーター補正のスコアスケール上限 (Issue #314)。
+ *
+ * 上限の根拠は帯の幾何: 盤面 240×480 ではスコアユニットは scale 1.0 で
+ * 192.0×94.0 になり下端は 102 で盤面上端 (約 103.80) の約 1.8px 上に
+ * 収まる (シングル横長が既に認めているクリアランスと同じ)。
+ */
+export const BATTLE_NIXIE_SCORE_SCALE_MAX = 1
+/**
+ * 対戦メーター補正の経過時間スケール上限 (Issue #314)。
+ *
+ * スコアとは別に、時間行のインク幾何から決まる上限。時間行は
+ * 左アンカーで、最も広い文字列 '10:00.000' のインク幅は scale 1 で
+ * `nixieRowTextWidthPx('10:00.000', 22)` ≈ 138.01px になりユニット幅
+ * (約 129.23px) を超える。スコア scale 1 のとき P2 スコアのインク
+ * 左端は 470 + 8 = 478 で、経過時間 scale t のとき時間インク右端は
+ * 400 + t × (138.01 + 8 − 129.2267/2) ≈ 400 + 81.40t になるため、
+ * 1px 以上のインク間隔を要求すると t ≤ 0.9458… となり、上限は
+ * 0.94 とする (上限同士の隅ではインク間隔は約 1.48px)。
+ */
+export const BATTLE_NIXIE_TIME_SCALE_MAX = 0.94
+
+/**
  * ステージスケールに応じた対戦メーターのスケールを返す (純粋関数、
  * Issue #314)。
  *
@@ -356,13 +378,18 @@ export const BATTLE_NIXIE_REFERENCE_STAGE_SCALE = 0.8
  * 補正は縦長ウィンドウでステージスケールが基準
  * ({@link BATTLE_NIXIE_REFERENCE_STAGE_SCALE}) を下回るときだけ行い、
  * 画面上のグリフ寸法が基準時の寸法へ戻るよう基準 / 実スケールの比で
- * 拡大する。上限は 1 (シングルのユニットスケール) とする: 盤面
- * 240×480 では帯 (SCORE_TOP_PX 8 〜 盤面上端約 103.80) の幾何上、
- * スコアユニットは scale 1.0 で 192.0×94.0 になり下端は 102 で盤面上端の
- * 約 1.8px 上に収まり (シングル横長が既に認めているクリアランスと
- * 同じ)、左端 (326 − 192 = 134) も P1 ラベルのグリフ帯 (x ≈ 86〜112) の
- * 右に収まる。経過時間ユニットは scale 1.0 で幅 約 129.23 になり中央配置で
- * x 約 335.39〜464.61、両プレイヤー表示との間隔も正に保たれる
+ * 拡大する。上限はチャンネルごとに別で、スコアは
+ * {@link BATTLE_NIXIE_SCORE_SCALE_MAX} = 1 (シングルのユニット
+ * スケール、帯の幾何が根拠: 盤面 240×480 では帯 (SCORE_TOP_PX 8 〜
+ * 盤面上端約 103.80) の幾何上、スコアユニットは scale 1.0 で
+ * 192.0×94.0 になり下端は 102 で盤面上端の約 1.8px 上に収まる)、
+ * 経過時間は {@link BATTLE_NIXIE_TIME_SCALE_MAX} = 0.94 (時間行の
+ * インク幾何が根拠、定数のドキュメント参照)。スコアユニットの左端
+ * (326 − 192 = 134) は P1 ラベルのグリフ帯 (x ≈ 86〜112) の右に
+ * 収まる: 箱同士の間隔は 22px だが、7 桁スコアではスコアのインクが
+ * ユニットの箱の左へ約 14.7px 伸びるため、インク同士の間隔は
+ * 約 7.3px になる (衝突はしない)。経過時間ユニットは上限 0.94 で
+ * 幅 約 121.47 になり中央配置で x 約 339.26〜460.74 を占める
  * ({@link battleNixieLayout} の実測はテスト側で固定する)。
  *
  * 縦長ウィンドウでない場合、ステージスケールが非有限・0 以下・基準以上
@@ -384,8 +411,11 @@ export function battleNixieScalesForStageScale(
   }
   const ratio = BATTLE_NIXIE_REFERENCE_STAGE_SCALE / stageScale
   return {
-    score: Math.min(1, BATTLE_NIXIE_SCALE * ratio),
-    time: Math.min(1, BATTLE_NIXIE_TIME_SCALE * ratio),
+    score: Math.min(BATTLE_NIXIE_SCORE_SCALE_MAX, BATTLE_NIXIE_SCALE * ratio),
+    time: Math.min(
+      BATTLE_NIXIE_TIME_SCALE_MAX,
+      BATTLE_NIXIE_TIME_SCALE * ratio
+    ),
   }
 }
 
