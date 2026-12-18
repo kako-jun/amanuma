@@ -30,6 +30,7 @@ import { KeyboardManager } from '../input/KeyboardManager'
 import {
   backNavPosition,
   resultLayout,
+  resultRowCenterY,
   RESULT_INFO_GLYPH_HEIGHT_PX,
   RESULT_INFO_ROW_PITCH_PX,
 } from './layout'
@@ -2793,6 +2794,36 @@ describe('ResultScene の BEST UPDATED! マーカー (Issue #45)', () => {
     //   マーカー中心 = 139 + 10 (BEST_UPDATED_GAP_PX) + 12 / 2 = 155
     expect(marker.x).toBe(0)
     expect(marker.y).toBe(155)
+  })
+
+  it('R45-06: マーカーの y は portrait で絶対値 55 に固定される (導出ピン、Issue #316 の scoreY 追従)', () => {
+    const s = build(true)
+    s.applyLayout('portrait')
+    const marker = s.bestUpdatedMarker!
+    // 高さは R45-05 と同じ実測経路 (本ブロックの Canvas スタブ) で 12px。
+    expect(marker.height).toBe(12)
+    //   scoreY (portrait) = -140 (Issue #316 で -180 から 40px 下げた)
+    //   最下行の中心 = -140 + 62 (RESULT_INFO_ROW_PITCH_PX) × 2.5 = 15
+    //   その下端 = 15 + 48 (RESULT_INFO_GLYPH_HEIGHT_PX) / 2 = 39
+    //   マーカー中心 = 39 + 10 (BEST_UPDATED_GAP_PX) + 12 / 2 = 55
+    // landscape の導出 (R45-05: 155) とは scoreY の差 (100) だけずれ、
+    // 同じ式から出ることに矛盾しない。
+    expect(marker.x).toBe(0)
+    expect(marker.y).toBe(55)
+  })
+
+  it('R45-07: portrait ではマーカー下端が操作行スタック最上段 (n=3) の上端より上にある (非衝突、Issue #316)', () => {
+    const s = build(true)
+    s.applyLayout('portrait')
+    const marker = s.bestUpdatedMarker!
+    const layout = resultLayout('portrait')
+    // 3 行スタックの最上行の上端 = 最上行中心 − 行ピッチ / 2。
+    const stackTop = resultRowCenterY(layout, 0, 3) - layout.rowPitchPx / 2
+    // 実値ピン: マーカー下端 = 55 + 12 / 2 = 61、
+    // スタック最上段の上端 = (342 − 31 − 2×62) − 31 = 156。
+    expect(marker.y + marker.height / 2).toBe(61)
+    expect(stackTop).toBe(156)
+    expect(marker.y + marker.height / 2).toBeLessThan(stackTop)
   })
 
   it('R45-04: マーカー有無で情報ブロックの行位置は一切変わらない (統一レイアウト不変のピン)', () => {

@@ -12,6 +12,7 @@ import {
   BACK_BUTTON_HIT_WIDTH_PX,
   BACK_BUTTON_MARGIN_PX,
   BACK_BUTTON_ROW_HEIGHT_PX,
+  BATTLE_NIXIE_SCALE,
   BEAKER_BOTTOM_MARGIN_PX,
   CONTACT_SHADOW_HEIGHT_PX,
   CONTACT_SHADOW_WIDTH_RATIO,
@@ -96,6 +97,7 @@ import {
 } from '../game/scoreDisplay'
 import { SceneManager } from './SceneManager'
 import { BattleScene } from './BattleScene'
+import { HEADLINE_DISPLAY_HEIGHT_PX } from './ResultScene'
 import { createInitialGameState } from '../types/GameState'
 
 const BOARD_W = 240 // 5 列 × 48px
@@ -1749,8 +1751,7 @@ describe('layout: resultLayout の実値固定 (Issue #97)', () => {
   })
 
   it('TC-316-L-01: 見出し矩形は両モードとも土台のライブ表示器 (右上メーター) の下端に被らない (Issue #316)', () => {
-    // 見出し表示高さは ResultScene の HEADLINE_DISPLAY_HEIGHT_PX = 64。
-    const HEADLINE_H = 64
+    // 見出し表示高さは ResultScene の正典定数 HEADLINE_DISPLAY_HEIGHT_PX。
     // シングル表示器 (full・等倍): 上端 SCORE_TOP_PX、ユニット高さは
     // nixieUnitLayout(1, 'full')。中心原点での下端は
     // SCORE_TOP_PX + height − viewH/2。
@@ -1758,23 +1759,25 @@ describe('layout: resultLayout の実値固定 (Issue #97)', () => {
     for (const mode of ['landscape', 'portrait'] as const) {
       const layout = resultLayout(mode)
       const meterBottom = SCORE_TOP_PX + unit.height - layout.viewH / 2
-      const headlineTop = layout.headlineY - HEADLINE_H / 2
+      const headlineTop = layout.headlineY - HEADLINE_DISPLAY_HEIGHT_PX / 2
       expect(headlineTop).toBeGreaterThan(meterBottom)
     }
     // portrait は間隔 16px (旧配置は矩形で 24px の重なりだった)。
     const portrait = resultLayout('portrait')
     const portraitMeterBottom = SCORE_TOP_PX + unit.height - portrait.viewH / 2
-    expect(portrait.headlineY - HEADLINE_H / 2 - portraitMeterBottom).toBe(16)
-    // 対戦表示器 (score・0.62 倍) は landscape 土台でのみ現れ、その
-    // 下端 (SCORE_TOP_PX + 58.28 − 325 ≈ −258.7) に対しても見出し
-    // 上端 (−152) は十分に下にある。
-    const battleUnit = nixieUnitLayout(0.62, 'score')
+    expect(
+      portrait.headlineY - HEADLINE_DISPLAY_HEIGHT_PX / 2 - portraitMeterBottom
+    ).toBe(16)
+    // 対戦表示器 (score・BATTLE_NIXIE_SCALE 倍) は landscape 土台でのみ
+    // 現れ、その下端 (SCORE_TOP_PX + 58.28 − 325 ≈ −258.7) に対しても
+    // 見出し上端 (−152) は十分に下にある。
+    const battleUnit = nixieUnitLayout(BATTLE_NIXIE_SCALE, 'score')
     const landscape = resultLayout('landscape')
     const battleMeterBottom =
       SCORE_TOP_PX + battleUnit.height - landscape.viewH / 2
-    expect(landscape.headlineY - HEADLINE_H / 2).toBeGreaterThan(
-      battleMeterBottom
-    )
+    expect(
+      landscape.headlineY - HEADLINE_DISPLAY_HEIGHT_PX / 2
+    ).toBeGreaterThan(battleMeterBottom)
     // 下げた見出し・情報ブロックが操作行スタックと新たにぶつから
     // ないこと: 情報ブロック最下行 (MOVES) の下端は scoreY +
     // ピッチ 2.5 + グリフ半分。3 行スタックの最上行の上端より上に
