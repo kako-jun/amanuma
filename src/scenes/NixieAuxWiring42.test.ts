@@ -88,7 +88,7 @@ describe('NixieScoreDisplay 補助行の表示切替 (Issue #42、テスト役�
     expect(fb.visible).toBe(false)
   })
 
-  it('N42-D02: fallback では残ターゲット 0 も TARGET 00 として出し、null で消える', () => {
+  it('N42-D02: fallback では残ターゲット 0 も QUOTA 00 として出し、null で消える', () => {
     display = new NixieScoreDisplay({ mode: 'full', scale: 1 })
     const fb = internals(display).fallbackTargets!
     expect(display.getTargetsString()).toBeNull()
@@ -97,13 +97,13 @@ describe('NixieScoreDisplay 補助行の表示切替 (Issue #42、テスト役�
     display.setRemainingTargets(3)
     expect(display.getTargetsString()).toBe('03')
     expect(fb.visible).toBe(true)
-    expect(fb.text).toBe('TARGET 03')
+    expect(fb.text).toBe('QUOTA 03')
 
     // 0 は「クリア確定の瞬間」として表示する (N42-02 の表示器側)。
     display.setRemainingTargets(0)
     expect(display.getTargetsString()).toBe('00')
     expect(fb.visible).toBe(true)
-    expect(fb.text).toBe('TARGET 00')
+    expect(fb.text).toBe('QUOTA 00')
 
     display.setRemainingTargets(null)
     expect(display.getTargetsString()).toBeNull()
@@ -132,7 +132,7 @@ describe('NixieScoreDisplay 補助行の表示切替 (Issue #42、テスト役�
     expect(itn.chainLabel!.visible).toBe(true)
     expect(itn.targetsLabel!.visible).toBe(true)
     expect(itn.chainLabel!.text).toBe('CHAIN')
-    expect(itn.targetsLabel!.text).toBe('TARGET')
+    expect(itn.targetsLabel!.text).toBe('QUOTA')
     // 幾何: 両行とも補助行の y、連鎖数字はラベルスロットの右、
     // ターゲットは連鎖より右でユニット幅の内側に収まる。
     expect(itn.chainRow!.container.y).toBe(layout.auxRow!.y)
@@ -167,7 +167,7 @@ describe('NixieScoreDisplay 補助行の表示切替 (Issue #42、テスト役�
 
   it('N42-D05: 補助行クラスタは scale 1 / 0.62 の score でも互いに重ならない (幾何)', () => {
     // 純粋レイアウトから導出: 左クラスタ = ラベルスロット 38 + 間隔 5
-    // + 2 桁幅、右クラスタ = ラベルスロット 46 + 間隔 5 + 2 桁幅。
+    // + 2 桁幅、右クラスタ = ラベルスロット 43 + 間隔 5 + 2 桁幅。
     // 2 桁幅は nixieUnitLayout と同じ式 (高さ 18、桁幅 = 高さ*96/144、
     // 間隔 = 高さ*0.08) で計算する。
     for (const scale of [1, 0.62]) {
@@ -176,7 +176,7 @@ describe('NixieScoreDisplay 補助行の表示切替 (Issue #42、テスト役�
       const twoDigits = 2 * glyphH * (96 / 144) + glyphH * 0.08
       const leftEnd = layout.padX + (38 + 5) * scale + twoDigits
       const rightStart =
-        layout.width - layout.padX - ((46 + 5) * scale + twoDigits)
+        layout.width - layout.padX - ((43 + 5) * scale + twoDigits)
       expect(leftEnd).toBeLessThan(rightStart)
       // 補助行は小表示行と重ならず、その下に間隔 5*scale を空ける。
       expect(layout.auxRow!.y).toBeCloseTo(

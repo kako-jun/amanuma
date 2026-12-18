@@ -25,7 +25,7 @@
  * は文頭大文字の通常表記のままにする。
  *
  * 演出系で英語固定のラベル (連鎖ポップアップの CHAIN、補助行の
- * CHAIN / TARGET、BEST、BEST UPDATED! 等) は言語に依らないため
+ * CHAIN / QUOTA、BEST、BEST UPDATED! 等) は言語に依らないため
  * 本辞書には載せない (Issue #315、DESIGN.md §3)。
  */
 import { getLanguage, type Language } from './language'
