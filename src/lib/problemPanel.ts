@@ -60,16 +60,19 @@ import { parseProblem, serializeProblem } from '../game/problem'
 import { parseProblemFromSearch } from '../game/problemUrl'
 
 /**
- * フォームの既定値 (Issue #187)。URL 開始 (parseProblemFromSearch) の
- * 既定と同一: 目標 make777 / モード scoreAttack /
- * 難易度 easy / お邪魔 off。シードだけ入れた場合は旧シード開始と
- * 同じセッション (5×10 / make777) になる。goalScore / goalMoves は
- * URL 形式に既定が無いためフォーム側の初期値として置く。
+ * フォームの既定値 (Issue #187)。このうち目標 make777 / モード
+ * scoreAttack / 難易度 easy / お邪魔 off は URL 開始
+ * (parseProblemFromSearch) の既定と同一である。シードだけ入れた
+ * 場合は旧シード開始と同じセッション (5×10 / make777) になる。
+ * goalScore / goalMoves は URL 形式に既定が無いためフォーム側の
+ * 初期値として置く。
+ * シードは上記の列挙には含まれない: URL 側にシードの既定は無く、
+ * URL 開始はシードを必須とする。シードの既定 '1' はフォーム側
+ * だけの既定である (Issue #320): エディタの初期指定はシード 1 の
+ * 決定的な問題であり、開いてそのまま開始できる。ユーザーが
+ * シード欄を空にする従来のセマンティクス (シード無し) は変えない。
  * 人数はフォームの値ではない (Issue #223): players フェーズの選択が
  * 正本であり、ここには含まない。
- * シードの既定は '1' (Issue #320): エディタの初期指定はシード 1 の
- * 決定的な問題であり、開いてそのまま開始できる。ユーザーがシード欄を
- * 空にする従来のセマンティクス (シード無し) は変えない。
  */
 export const PROBLEM_FORM_DEFAULTS: {
   seed: string
