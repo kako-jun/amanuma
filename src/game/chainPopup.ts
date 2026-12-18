@@ -1,7 +1,7 @@
 /**
  * 連鎖ポップアップの純粋ロジック (Issue #44)。
  *
- * 連鎖が 2 段以上に伸びた瞬間、盤面中央に「N連鎖」を大きく出す
+ * 連鎖が 2 段以上に伸びた瞬間、盤面中央に「N CHAIN」を大きく出す
  * 一過性の表示 (ニキシー提示、DESIGN.md §3 の family (3)) の
  * タイミングとポーズ計算だけをここに置く。PixiJS / DOM / Date /
  * 乱数には一切依存しない (時刻はすべて引数 `nowMs` で注入する)
@@ -27,6 +27,16 @@
 
 /** ポップアップを出す最小連鎖段 (1 連鎖では出さない)。 */
 export const CHAIN_POPUP_MIN_LEVEL = 2
+
+/**
+ * ポップアップのラベル (英語固定、Issue #315)。
+ *
+ * 演出系のラベルは日本語モードでも英語つづりだけにする、という
+ * kako の指示 (2026-12-18) により、言語に依らず常に "CHAIN"。
+ * 補助行の CHAIN / TARGET、BEST、BEST UPDATED! と同じ先例で、
+ * 英語固定ゆえ i18n 辞書には載せない (DESIGN.md §3)。
+ */
+export const CHAIN_POPUP_LABEL = 'CHAIN'
 
 /** 出現区間の長さ [ms] (膨らんで落ち着くまで)。 */
 export const CHAIN_POPUP_APPEAR_MS = 180
