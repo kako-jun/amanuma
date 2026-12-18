@@ -2,8 +2,8 @@
  * ChainPopup (Pixi ラッパ) のテスト (Issue #44)。
  *
  * 仕様から:
- * - show(level) で可視になり、数字は level、ラベルは現在言語の辞書
- *   (`chainPopup`: ja 「連鎖」 / en "CHAIN") になる。
+ * - show(level) で可視になり、数字は level、ラベルは言語に依らない
+ *   英語固定の "CHAIN" (Issue #315、辞書には載らない) になる。
  * - show(1) (最小段未満) では出ない。
  * - update(deltaMs) で時間軸が進み、≈900ms で不可視に戻る。
  * - 表示中の再 show は段を差し替えて時間軸をやり直し、ピークは
@@ -71,12 +71,12 @@ describe('ChainPopup fallback (Issue #44)', () => {
     expect(popup.currentChainLevel).toBe(0)
   })
 
-  it('CPP-02: show(2) で可視になり、テキストは「2連鎖」(ja)', () => {
+  it('CPP-02: show(2) で可視になり、テキストは「2 CHAIN」(ja でも英語固定、Issue #315)', () => {
     popup = new ChainPopup(undefined, 240)
     popup.show(2)
     expect(popup.visible).toBe(true)
     expect(popup.currentChainLevel).toBe(2)
-    expect(internals(popup).fallbackText?.text).toBe('2連鎖')
+    expect(internals(popup).fallbackText?.text).toBe('2 CHAIN')
     // 出現開始のポーズ: スケールは開始値 ≈0.6、alpha はフェードイン
     // の始点 0 (レビュー修正 SHOULD-2 で alpha 1 → 0 に変更)。
     const { content } = internals(popup)
@@ -97,7 +97,7 @@ describe('ChainPopup fallback (Issue #44)', () => {
     expect(popup.visible).toBe(false)
   })
 
-  it('CPP-04: 英語では「2 CHAIN」になる (辞書ラベル + 語間スペース)', () => {
+  it('CPP-04: 英語でも「2 CHAIN」になる (英語固定ラベル + 語間スペース)', () => {
     setLanguage('en')
     popup = new ChainPopup(undefined, 240)
     popup.show(2)
@@ -108,7 +108,7 @@ describe('ChainPopup fallback (Issue #44)', () => {
   it('CPP-05: 2 桁の段もそのまま数字になる', () => {
     popup = new ChainPopup(undefined, 240)
     popup.show(12)
-    expect(internals(popup).fallbackText?.text).toBe('12連鎖')
+    expect(internals(popup).fallbackText?.text).toBe('12 CHAIN')
     expect(popup.currentChainLevel).toBe(12)
   })
 
@@ -149,7 +149,7 @@ describe('ChainPopup fallback (Issue #44)', () => {
 
     popup.show(3)
     expect(popup.currentChainLevel).toBe(3)
-    expect(internals(popup).fallbackText?.text).toBe('3連鎖')
+    expect(internals(popup).fallbackText?.text).toBe('3 CHAIN')
     // 時間軸リスタート: 出現開始スケールへ戻る。
     expect(content.scale.x).toBeCloseTo(0.6, 10)
     // リスタートから 900ms で消える (旧時間軸の残り 400ms ではない)。
@@ -192,7 +192,7 @@ describe('ChainPopup fallback (Issue #44)', () => {
     popup.show(1)
     expect(popup.visible).toBe(true)
     expect(popup.currentChainLevel).toBe(2)
-    expect(internals(popup).fallbackText?.text).toBe('2連鎖')
+    expect(internals(popup).fallbackText?.text).toBe('2 CHAIN')
   })
 
   it('CPP-11: update(NaN) / update(負値) は例外なく、時間軸も進めない', () => {
@@ -218,7 +218,7 @@ describe('ChainPopup fallback (Issue #44)', () => {
     popup.show(2)
     expect(popup.visible).toBe(true)
     expect(popup.currentChainLevel).toBe(2)
-    expect(internals(popup).fallbackText?.text).toBe('2連鎖')
+    expect(internals(popup).fallbackText?.text).toBe('2 CHAIN')
   })
 })
 
@@ -232,7 +232,7 @@ describe('ChainPopup artwork (Issue #44)', () => {
     vi.restoreAllMocks()
   })
 
-  it('CPP-20: 数字テクスチャが揃うと artwork で、数字グリフとラベルが分かれる', () => {
+  it('CPP-20: 数字テクスチャが揃うと artwork で、数字グリフとラベルが分かれる (ラベルは ja でも CHAIN、Issue #315)', () => {
     popup = new ChainPopup(artworkTextures(), 240)
     expect(popup.renderMode).toBe('artwork')
     const { glyphRow, labelText, fallbackText } = internals(popup)
@@ -242,7 +242,7 @@ describe('ChainPopup artwork (Issue #44)', () => {
     popup.show(3)
     expect(popup.visible).toBe(true)
     expect(popup.currentChainLevel).toBe(3)
-    expect(labelText?.text).toBe('連鎖')
+    expect(labelText?.text).toBe('CHAIN')
     // 数字グリフは '3' のテクスチャを持つスプライト 1 点。
     const sprites = (glyphRow!.container.children as Sprite[]).filter(
       s => s.visible
@@ -253,7 +253,7 @@ describe('ChainPopup artwork (Issue #44)', () => {
     )
   })
 
-  it('CPP-21: 英語ではラベルが CHAIN になる', () => {
+  it('CPP-21: 英語でもラベルが CHAIN になる (ja と同一)', () => {
     setLanguage('en')
     popup = new ChainPopup(artworkTextures(), 240)
     popup.show(2)
@@ -277,7 +277,7 @@ describe('ChainPopup artwork (Issue #44)', () => {
     popup = new ChainPopup(textures, 240)
     expect(popup.renderMode).toBe('fallback')
     popup.show(2)
-    expect(internals(popup).fallbackText?.text).toBe('2連鎖')
+    expect(internals(popup).fallbackText?.text).toBe('2 CHAIN')
   })
 
   it('CPP-25: ラベル幅をスタブすると chainPopupRowLayout 通りの fitScale と x 配置が適用される', () => {
