@@ -742,8 +742,8 @@ Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`s
 - `src/scenes/SceneManager.test.ts` — `navigateTo` の即時スナップ (await 前にカメラが目的地に一致し、時間経過なしに Promise が解決すること)、連続 navigateTo、`applyCamera` の world 座標を検証。
 - `src/scenes/TitleScene.test.ts` — `attachInputs(KeyboardManager)` 経由で 1 / 2 / Escape / Enter が `onSelect('single' / 'battle' / 'exit' / 'single')` を発火することを検証 (jsdom)。
 - `src/scenes/ResultScene.test.ts` — R / Enter で `onRestart`、Escape で `onTitle` が呼ばれること、全 kind (cleared/gameover/win/lose) でコンストラクタが通ること、unsubscribe 後はキーが無効になることを検証 (jsdom)。入力猶予期間 (Issue #83、QA83-R 系) は DI した `now` を進める方式で、表示後 999ms の pointertap / Esc / R / Enter / Space が無発火、ちょうど 1000ms 以降は発火、入力なしでは時刻を進めても何も起きない (自動遷移なし) ことを固定。
-- `src/audio/SoundManager.test.ts` — ミュート状態の persist/load、404 graceful、`playSfx` のクローン再生、`playBgm` の loop / cross-fade、`unlock` の AudioContext.resume と再 play を検証 (jsdom + HTMLAudioElement モック)。Issue #106 で合成 SFX (AudioContext モックで block-land / block-clear が合成で鳴り、対象外キーはファイル再生のまま) の検証を追加。Issue #131 で block-splash の合成再生とピッチ係数の伝播を追加。Issue #165 で block-splash を実音サンプル再生に変え、サンプル選択・ピッチ倍率 (±4%)・失敗時の合成フォールバック (error / play reject / Audio 例外・不在) の検証へ置き換えた。Issue #302 でファイル SFX バリアント一般化 (`SFX_VARIANT_COUNTS` 登録キーの番号付きファイル選択・ピッチ揺らぎ、未登録キーの単一ファイル再生) の検証を追加。Issue #313 でファイル SFX の WebAudio バッファ再生 (準備済みバッファは `AudioBufferSourceNode` で即時発音し Audio 要素を作らない、未準備時はロード開始 + HTMLAudio 経路、`unlock` での block-splash 全バリアントのプリロード、ctx suspended 時は WebAudio 経路を使わない) の検証を追加。
-- `src/audio/sampleBank.test.ts` — サンプルバンク単体 (Issue #313): fetch → decodeAudioData の事前デコードとキャッシュ、`play` の即時スケジュール (`start` の when = `ctx.currentTime`) と playbackRate = ピッチ係数、未準備時のロード開始 + false 返却、失敗記録による再試行抑止、機能検出 (fetch / decodeAudioData / createBufferSource 不在で無効化)、`clear` 後の世代ガードを検証 (jsdom + AudioContext / fetch モック)。
+- `src/audio/SoundManager.test.ts` — ミュート状態の persist/load、404 graceful、`playSfx` のクローン再生、`playBgm` の loop / cross-fade、`unlock` の AudioContext.resume と再 play を検証 (jsdom + HTMLAudioElement モック)。Issue #106 で合成 SFX (AudioContext モックで block-land / block-clear が合成で鳴り、対象外キーはファイル再生のまま) の検証を追加。Issue #131 で block-splash の合成再生とピッチ係数の伝播を追加。Issue #165 で block-splash を実音サンプル再生に変え、サンプル選択・ピッチ倍率 (±4%)・失敗時の合成フォールバック (error / play reject / Audio 例外・不在) の検証へ置き換えた。Issue #302 でファイル SFX バリアント一般化 (`SFX_VARIANT_COUNTS` 登録キーの番号付きファイル選択・ピッチ揺らぎ、未登録キーの単一ファイル再生) の検証を追加。Issue #313 でファイル SFX の WebAudio バッファ再生 (準備済みバッファは `AudioBufferSourceNode` で即時発音し Audio 要素を作らない、未準備時はロード開始 + HTMLAudio 経路、`unlock` での block-splash 全バリアントのプリロード、ctx suspended 時は WebAudio 経路を使わない、`destroy` 後の新しい ctx 経由でもバッファが使われないこと = `sampleBank.clear()` の配線、Audio 不在でも準備済みバッファの一般キーが WebAudio で鳴ること) の検証を追加。
+- `src/audio/sampleBank.test.ts` — サンプルバンク単体 (Issue #313): fetch → decodeAudioData の事前デコードとキャッシュ、`play` の即時スケジュール (`start` の when = `ctx.currentTime`) と playbackRate = ピッチ係数、未準備時のロード開始 + false 返却、失敗記録による再試行抑止 (間隔内は再試行せず、`FAILED_RETRY_INTERVAL_MS` 経過後は nowFn 注入で 1 回だけ再試行を許可し再失敗で再度抑止)、機能検出 (fetch / decodeAudioData / createBufferSource 不在で無効化)、`clear` 後の世代ガードを検証 (jsdom + AudioContext / fetch モック)。
 - `src/audio/sfxSynth.test.ts` — 合成 SFX パラメータ純粋関数 (`glassLandParams` / `glassCrackParams` / `splashParams`) の決定性・帯域・バリエーション・異常 rand への防御を検証 (jsdom)。Issue #131 でバリエーション機構 (`pickVariation` のバリアント選択・ピッチ帯域) と着水音の検証を追加。
 - `src/persistence/gameStateCodec.test.ts` — serialize→deserialize の往復同一性 (空盤 / 全セル / float row / 負速度 / 各 status / 最小盤、参照非共有)、URL セーフ性 (生 `{}"`空白なし)、`deserializeGameState` の検証分岐をデシジョンテーブルで網羅 (壊れ JSON / バージョン不一致 / 寸法不整合 / セル値 0・8 / fallingBlock の col・row 境界 -1/境界/+1 / velocity 負値は受理 / status 妥当性) し不正は null 返却。再開可能性の純粋述語も検証 (`isResumableStatus`: playing/paused→true・cleared/gameover→false、`pickResumableState`: URL 優先→localStorage フォールバック→終端棄却の順序)。冪等・無副作用も検証 (Node、92 ケース)。
 - `src/persistence/saveStorage.test.ts` — localStorage 単一スロットの save/load 往復・キー非衝突・空/壊れ/検証 NG スロット → null、`setItem`/`getItem`/`removeItem` の throw 握りつぶし、`readGameStateFromUrl` の抽出・欠落・先頭 `?` 有無、`toStateQueryParam` の二重 encode なし結合 round-trip を検証 (jsdom、20 ケース)。
@@ -908,8 +908,10 @@ PlayerBoard.startChainSequence (受け側のターン境界)
   から再生ごとに `pickVariation` (注入乱数 `random`) で 1 本選び、
   ±`PITCH_JITTER` のピッチ係数を付けて鳴らす。読み込み・再生の失敗
   (`error` イベント = 404 / デコード失敗、`play()` の reject = autoplay 拒否、
-  `new Audio` の例外、Audio 不在) は従来の合成音 `playSplash` に
-  フォールバックする (1 再生につき最大 1 回)。
+  `new Audio` の例外、Audio 不在) は、HTMLAudio 経路では従来の合成音
+  `playSplash` にフォールバックする (1 再生につき最大 1 回)。Issue #313
+  以後は、バッファ準備済みなら Audio 不在でも WebAudio サンプルが鳴り、
+  その場合はフォールバックしない。
   フォールバック先の合成も AudioContext が無い・suspended なら無音になるだけで
   例外は出さない。素材の出所・ライセンスは `sounds-src/README.md`。
   なおバリアント出し分け + ピッチ揺らぎ自体は Issue #302 で全ファイル SFX
@@ -949,9 +951,14 @@ PlayerBoard.startChainSequence (受け側のターン境界)
   他のファイル SFX は初回再生時にロードを開始して次回から WebAudio 経路に
   乗る (初回は従来の HTMLAudio 経路)。WebAudio 経路を使うのは
   `ctx.state === 'running'` のときだけ (合成音と同じ規則)。ロード失敗
-  (404 等) はバンクに記録して再試行を抑止し、無音化は従来通り HTMLAudio
-  側の `error` 黙殺に委ねる。`fetch` / `decodeAudioData` が無い環境では
-  バンクは黙って無効化され、常に従来経路になる。BGM (HTMLAudio の
+  (404 等) はバンクに失敗時刻付きで記録して再試行を抑止するが、抑止は
+  恒久ではなく `FAILED_RETRY_INTERVAL_MS` (30 秒) 経過後は 1 回だけ
+  再試行を許可し、再失敗したらまた間隔を空ける (恒常 404 でも fetch は
+  最大で間隔に 1 回まで)。無音化は従来通り HTMLAudio 側の `error` 黙殺に
+  委ねる。`fetch` / `decodeAudioData` / `createBufferSource` のいずれかが
+  無い環境ではバンクのロードは黙って無効化され、加えて `createGain` が
+  無い環境ではバンクの再生が常に失敗扱いになるため、いずれの場合も
+  再生は従来経路になる。BGM (HTMLAudio の
   ループ / クロスフェード) と合成音は対象外で不変。PixiJS とも独立のまま。
 - SFX は同時再生に耐える (WebAudio 経路は再生ごとに
   `AudioBufferSourceNode`、HTMLAudio 経路は `new Audio(src)` を毎回作る。
