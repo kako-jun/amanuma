@@ -98,6 +98,7 @@ import {
   NIXIE_PAD_X_PX,
   NIXIE_SCORE_GLYPH_HEIGHT_PX,
   NIXIE_SMALL_GLYPH_HEIGHT_PX,
+  nixieFilamentCoreRightCompensationPx,
   nixieRowLeadingInkInsetPx,
   nixieRowTextWidthPx,
   nixieUnitLayout,
@@ -2714,8 +2715,67 @@ describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
         NIXIE_SMALL_GLYPH_HEIGHT_PX * scales.time
       )
     // P2 スコア側のインク左端の基準はユニット左端 + 左パディング。
+    // 本テストの「触れない」保証のスコープは P2 スコアが 6 桁以下
+    // の場合に限る: 7 桁 (≥ 1,000,000) の隅は NX314-L-23 で
+    // 許容済みの重なりとして別に固定する。
     const p2InkLeft = layout.p2Score.x + NIXIE_PAD_X_PX * scales.score
     expect(timeInkRight).toBeLessThanOrEqual(p2InkLeft)
     expect(p2InkLeft - timeInkRight).toBeCloseTo(1.484, 10)
+  })
+
+  it('NX314-L-23: 三重の隅 (縦長・両キャップ・10:00.000 以上・P2 7 桁) ではインクが約 7.4px 重なる (許容済み)', () => {
+    // 許容の根拠: この重なりが起きるのは三重の隅の条件がすべて
+    // 揃ったときだけである — (1) 縦長ウィンドウでステージ
+    // スケール ≤ 0.496 のためスコア・経過時間の両キャップが効く、
+    // (2) 経過時間が 10:00.000 以上で時間行が最も広い文字列になる、
+    // (3) P2 スコアが 7 桁 (≥ 1,000,000) で、右アンカーのスコア行が
+    // 左へ伸びる。半透明グリフ同士の重なりは Issue #236 の full
+    // 表示 (時間 × 差分 約 8.8px) で既に許容した先例があり、本隅も
+    // 同じく許容する。NX314-L-22 の無重なり保証は P2 スコア
+    // 6 桁以下にスコープされる。
+    const scales = battleNixieScalesForStageScale(375 / 800, true)
+    expect(scales).toEqual({ score: 1, time: 0.94 })
+    const layout = battleNixieLayout(BOARD_W, BOARD_H, scales)
+    expect(layout.p2Score.x).toBeCloseTo(470, 10)
+
+    // P2 スコア行は構築スケール 0.62 で右アンカーされる: セル左端
+    // (ユニット相対) はユニット幅 − 右パディング − 行幅 + 末尾
+    // フィラメントコア右端補正 (Issue #258) で決まる。
+    const buildUnit = nixieUnitLayout(BATTLE_NIXIE_SCALE, 'score')
+    const buildScoreGlyphH = NIXIE_SCORE_GLYPH_HEIGHT_PX * BATTLE_NIXIE_SCALE
+    const scoreCellLeftLocal =
+      buildUnit.width -
+      buildUnit.padX -
+      nixieRowTextWidthPx('1000000', buildScoreGlyphH) +
+      nixieFilamentCoreRightCompensationPx('1000000', buildScoreGlyphH)
+    expect(scoreCellLeftLocal).toBeCloseTo(-9.0796, 4)
+    // 先頭 '1' のインク内余白を足すとインク左端 (ユニット相対)。
+    const scoreInkLeftLocal =
+      scoreCellLeftLocal +
+      nixieRowLeadingInkInsetPx('1000000', buildScoreGlyphH)
+    expect(scoreInkLeftLocal).toBeCloseTo(-2.8796, 4)
+    // 描画倍率 (補正スケール / 構築スケール) を掛けてビュー座標へ。
+    const p2InkLeft7 =
+      layout.p2Score.x + scoreInkLeftLocal * (scales.score / BATTLE_NIXIE_SCALE)
+    expect(p2InkLeft7).toBeCloseTo(465.355556, 6)
+
+    // 時間行の真のインク右端: L-22 のセル基準右端から、末尾グリフ
+    // '0' のインク内余白 (スロット幅 × (1 − フィラメント右端比率)、
+    // 右アンカー補正と同じプリミティブ) を引いたもの。
+    const timeGlyphH = NIXIE_SMALL_GLYPH_HEIGHT_PX * scales.time
+    const timeInkRightCell =
+      layout.time.x +
+      NIXIE_PAD_X_PX * scales.time +
+      nixieRowTextWidthPx('10:00.000', timeGlyphH)
+    expect(timeInkRightCell).toBeCloseTo(476.516, 10)
+    const timeInkRightTrue =
+      timeInkRightCell -
+      nixieFilamentCoreRightCompensationPx('10:00.000', timeGlyphH)
+    expect(timeInkRightTrue).toBeCloseTo(472.782111, 6)
+
+    const overlap = timeInkRightTrue - p2InkLeft7
+    expect(overlap).toBeCloseTo(7.426556, 6)
+    expect(overlap).toBeGreaterThan(0)
+    expect(overlap).toBeLessThanOrEqual(8)
   })
 })
