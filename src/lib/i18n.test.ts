@@ -257,6 +257,21 @@ describe('i18n 辞書 (Issue #203)', () => {
     }
   })
 
+  it('QA315-03: chainPopup キーは ja / en どちらの辞書にも存在しない (連鎖ポップアップのラベルは英語固定で辞書に載せない、Issue #315)', () => {
+    expect(STRINGS.ja).not.toHaveProperty('chainPopup')
+    expect(STRINGS.en).not.toHaveProperty('chainPopup')
+  })
+
+  it('QA315-04: どちらの辞書のどの値も「連鎖」と完全一致せず、en のどの値も単独の「CHAIN」と完全一致しない (旧ラベル文言の残存なし、Issue #315)', () => {
+    for (const value of Object.values(STRINGS.ja)) {
+      expect(value).not.toBe('連鎖')
+    }
+    for (const value of Object.values(STRINGS.en)) {
+      expect(value).not.toBe('連鎖')
+      expect(value).not.toBe('CHAIN')
+    }
+  })
+
   it('I18N-12: 保存値が不正値 (fr) のときは ja に倒れる', () => {
     localStorage.setItem('amanuma:lang', 'fr')
     expect(t('optionsTitle')).toBe('設定')
