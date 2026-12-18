@@ -21,13 +21,13 @@ export const VISIT_COUNTER_CONFIG = {
  * 作者サイトへのホームリンクの設定 (Issue #321)。
  * コロナロードのタイトル画面にある作者サイトへの誘導と同じ置き場で、
  * フッター左クラスタの先頭に家アイコンとして出す。ラベルは言語で
- * 切り替わる (コロナロードの ja「作者のサイト」/ en "Creator's website")。
+ * 切り替わる (コロナロードの ja「作者のサイト」/ en "Creator’s website")。
  */
 export const SITE_HOME_LINK = {
   href: 'https://llll-ll.com/',
   labels: {
     ja: '作者のサイト',
-    en: "Creator's website",
+    en: 'Creator’s website',
   },
 } as const
 
@@ -89,7 +89,14 @@ export interface FooterOptions {
   buildDate?: string
 }
 
-/** `#visit-counter` / `#build-version` を埋める。要素が無ければ何もしない。 */
+/** ホームリンクのラベル購読はモジュール全体で最初の 1 回だけ登録する (Issue #321)。 */
+let homeLinkLabelSubscribed = false
+
+/**
+ * `#visit-counter` / `#build-version` を埋め、ホームリンク
+ * (`#site-home-link`) のラベルも現在言語で設定する。
+ * 要素が無ければ何もしない。
+ */
 export async function initFooterMeta(
   options: FooterOptions = {}
 ): Promise<void> {
@@ -107,7 +114,12 @@ export async function initFooterMeta(
       el.setAttribute('title', label)
     }
     applyHomeLinkLabel(getLanguage())
-    onLanguageChange(applyHomeLinkLabel)
+    // 購読は最初の 1 回だけ (init を呼ぶたびにリスナが累積しないように)。
+    // リスナは呼び出しのたびに要素を引き直すので、登録は 1 回で足りる。
+    if (!homeLinkLabelSubscribed) {
+      homeLinkLabelSubscribed = true
+      onLanguageChange(applyHomeLinkLabel)
+    }
   }
 
   const hostname = options.hostname ?? window.location.hostname

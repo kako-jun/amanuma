@@ -463,7 +463,7 @@ describe('SITE_HOME_LINK / siteHomeLinkLabel (Issue #321)', () => {
     expect(SITE_HOME_LINK.href).toBe('https://llll-ll.com/')
     expect(SITE_HOME_LINK.labels).toEqual({
       ja: '作者のサイト',
-      en: "Creator's website",
+      en: 'Creator’s website',
     })
   })
 
@@ -472,7 +472,7 @@ describe('SITE_HOME_LINK / siteHomeLinkLabel (Issue #321)', () => {
   })
 
   it("T321-03: siteHomeLinkLabel('en') は en ラベルを返す", () => {
-    expect(siteHomeLinkLabel('en')).toBe("Creator's website")
+    expect(siteHomeLinkLabel('en')).toBe('Creator’s website')
   })
 })
 
@@ -490,6 +490,11 @@ describe('initFooterMeta のホームリンク (Issue #321)', () => {
   const homeLink = () => document.getElementById('site-home-link')
 
   it('T321-04: 既定言語 ja で aria-label と title の両方が初期設定される', async () => {
+    // fixture のアンカーは ja ラベルを予め持つため、そのままでは init が
+    // 付けたのか既設か区別できない。init 前に両属性を除去し、init が
+    // 付け直すことを単独で証明する。
+    homeLink()?.removeAttribute('aria-label')
+    homeLink()?.removeAttribute('title')
     await initFooterMeta({ hostname: 'localhost', buildDate: '2026-12-05' })
     expect(homeLink()?.getAttribute('aria-label')).toBe('作者のサイト')
     expect(homeLink()?.getAttribute('title')).toBe('作者のサイト')
@@ -498,11 +503,17 @@ describe('initFooterMeta のホームリンク (Issue #321)', () => {
   it('T321-05: 保存済み en で初期設定される (getLanguage 経由)', async () => {
     localStorage.setItem('amanuma:lang', 'en')
     await initFooterMeta({ hostname: 'localhost', buildDate: '2026-12-05' })
-    expect(homeLink()?.getAttribute('aria-label')).toBe("Creator's website")
-    expect(homeLink()?.getAttribute('title')).toBe("Creator's website")
+    expect(homeLink()?.getAttribute('aria-label')).toBe('Creator’s website')
+    expect(homeLink()?.getAttribute('title')).toBe('Creator’s website')
   })
 
   it('T321-06: カウンタ取得失敗でもラベルは付く', async () => {
+    // en を保存し、fixture が予め持つ ja ラベルを除去してから init する:
+    // 取得失敗でもラベルが付くことと、その en ラベルを init が付けた
+    // ことを同時に固定する。
+    localStorage.setItem('amanuma:lang', 'en')
+    homeLink()?.removeAttribute('aria-label')
+    homeLink()?.removeAttribute('title')
     await initFooterMeta({
       hostname: 'amanuma.llll-ll.com',
       fetchImpl: okText('x'),
@@ -511,8 +522,8 @@ describe('initFooterMeta のホームリンク (Issue #321)', () => {
     expect(
       (document.getElementById('visit-counter') as HTMLElement).hidden
     ).toBe(true)
-    expect(homeLink()?.getAttribute('aria-label')).toBe('作者のサイト')
-    expect(homeLink()?.getAttribute('title')).toBe('作者のサイト')
+    expect(homeLink()?.getAttribute('aria-label')).toBe('Creator’s website')
+    expect(homeLink()?.getAttribute('title')).toBe('Creator’s website')
   })
 
   it('T321-07: 言語変更へ追随する (en 化、同じノードのまま)', async () => {
@@ -520,14 +531,14 @@ describe('initFooterMeta のホームリンク (Issue #321)', () => {
     const before = homeLink()
     setLanguage('en')
     expect(homeLink()).toBe(before)
-    expect(before?.getAttribute('aria-label')).toBe("Creator's website")
-    expect(before?.getAttribute('title')).toBe("Creator's website")
+    expect(before?.getAttribute('aria-label')).toBe('Creator’s website')
+    expect(before?.getAttribute('title')).toBe('Creator’s website')
   })
 
   it('T321-08: 言語変更へ追随する (ja へ往復)', async () => {
     await initFooterMeta({ hostname: 'localhost', buildDate: '2026-12-05' })
     setLanguage('en')
-    expect(homeLink()?.getAttribute('aria-label')).toBe("Creator's website")
+    expect(homeLink()?.getAttribute('aria-label')).toBe('Creator’s website')
     setLanguage('ja')
     expect(homeLink()?.getAttribute('aria-label')).toBe('作者のサイト')
     expect(homeLink()?.getAttribute('title')).toBe('作者のサイト')
@@ -539,8 +550,8 @@ describe('initFooterMeta のホームリンク (Issue #321)', () => {
       initFooterMeta({ hostname: 'localhost', buildDate: '2026-12-05' })
     ).resolves.not.toThrow()
     setLanguage('en')
-    expect(homeLink()?.getAttribute('aria-label')).toBe("Creator's website")
-    expect(homeLink()?.getAttribute('title')).toBe("Creator's website")
+    expect(homeLink()?.getAttribute('aria-label')).toBe('Creator’s website')
+    expect(homeLink()?.getAttribute('title')).toBe('Creator’s website')
   })
 
   it('T321-10: 要素が全く無い環境で no-op (init 後の言語変更でも例外なし)', async () => {
