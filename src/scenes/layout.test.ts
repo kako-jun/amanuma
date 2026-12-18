@@ -1768,6 +1768,15 @@ describe('layout: resultLayout の実値固定 (Issue #97)', () => {
     expect(
       portrait.headlineY - HEADLINE_DISPLAY_HEIGHT_PX / 2 - portraitMeterBottom
     ).toBe(16)
+    // landscape は間隔 71px (元から被らない側も等値で固定する)。
+    const landscapeLayout = resultLayout('landscape')
+    const landscapeMeterBottom =
+      SCORE_TOP_PX + unit.height - landscapeLayout.viewH / 2
+    expect(
+      landscapeLayout.headlineY -
+        HEADLINE_DISPLAY_HEIGHT_PX / 2 -
+        landscapeMeterBottom
+    ).toBe(71)
     // 対戦表示器 (score・BATTLE_NIXIE_SCALE 倍) は landscape 土台でのみ
     // 現れ、その下端 (SCORE_TOP_PX + 58.28 − 325 ≈ −258.7) に対しても
     // 見出し上端 (−152) は十分に下にある。
