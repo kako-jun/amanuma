@@ -698,14 +698,14 @@ export class ReplayScene extends Container {
     // (mode 'time') は補助行を持たないため対象外 (ライブと同じ)。
     // 既知のギャップ: 棋譜レコードは問題目標 (goal type) を保持
     // していないため、ゲートには null を渡す。つまりリプレイの
-    // 出し分けはスナップショットの mode だけで決まり、TARGET が
+    // 出し分けはスナップショットの mode だけで決まり、QUOTA が
     // 出るのは isTimeAttack(state) のときだけである。問題の mode
     // と goal は独立なため、goal を渡すライブとは食い違いが両方向
     // にある: (a) timeAttack モードの make777 / scoreWithinMoves
-    // 問題ではライブが出さない TARGET がリプレイでは出る
+    // 問題ではライブが出さない QUOTA がリプレイでは出る
     // (scoreAttack モードではライブ・リプレイとも出ない)。
     // (b) scoreAttack モードの clearTargets 問題ではライブが出す
-    // TARGET がリプレイでは出ない。いずれも残数そのものは盤面
+    // QUOTA がリプレイでは出ない。いずれも残数そのものは盤面
     // から数えた実数で、捏造ではない。根本対応は棋譜形式への
     // 目標記録の追加で、本配線のスコープ外として Issue #298 に
     // 記録した。

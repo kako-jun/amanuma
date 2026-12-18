@@ -1060,9 +1060,9 @@ export const RESULT_ROW_PITCH_PORTRAIT_PX = 62
  * 8 + 94 − 740/2 = −268 になる。旧見出し (中心 −260、高さ 64px、
  * `HEADLINE_DISPLAY_HEIGHT_PX`) は矩形上端が −292 で表示器の下端へ
  * 24px 食い込み、インク同士でも見出しインク上端 (−286.2、画像内の
- * インク帯は表示高さの 5.8..58.4px) が補助行 (CHAIN / TARGET) の
+ * インク帯は表示高さの 5.8..58.4px) が補助行 (CHAIN / QUOTA) の
  * 下端 −268 より約 18px 上にあったため、補助行が出ているラン
- * (お題の TARGET 等) では見出しが右上の数字に被っていた。なお
+ * (お題の QUOTA 等) では見出しが右上の数字に被っていた。なお
  * インク帯 5.8..58.4px は見出しアセット 4 点
  * (`result-heading-en-{cleared,gameover,lose,win}.png`、いずれも
  * 高さ 308px) の alpha チャンネル解析 (PIL で alpha > 0 の画素の
