@@ -2220,7 +2220,7 @@ describe('SoundManager WebAudio バッファ再生 (Issue #313)', () => {
   })
 
   it('SM-02b: プリロード本数への NaN / Infinity 注入は #302 の文書化済み挙動として既定 3 本に戻る (非有限値はコンストラクタで落とされる)', async () => {
-    // 観点表の境界値 (NaN・Infinity→1 本) は clampVariantCount 単体の
+    // 観点表の境界値 (NaN・Infinity→1 本) は clampVariationCount 単体の
     // 規則だが、SoundManager 経由では buildVariantCounts が非有限の
     // 注入を落として既定テーブル (3 本) が残るのが #302 で文書化された
     // 契約 (T-36 / T-37 と同じ) のため、ここでは現行契約を記録する。
