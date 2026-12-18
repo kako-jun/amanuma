@@ -89,7 +89,9 @@ import {
 } from '../assets/plates'
 import { LABEL_X } from './BackButton'
 import {
+  NIXIE_PAD_X_PX,
   NIXIE_SMALL_GLYPH_HEIGHT_PX,
+  nixieFilamentCoreCentreAlignmentShiftPx,
   nixieRowLeadingInkInsetPx,
   nixieRowTextWidthPx,
   nixieUnitLayout,
@@ -561,47 +563,51 @@ describe('layout: refractionSpritePlacement (Issue #79)', () => {
  * スコア表示の幾何 (Issue #83、DESIGN.md §3 の Scores 規約に基づく配置)。
  *
  * スコア表示は盤面 (PlayerBoard) の子としてビュー右上に置かれるため、
- * `scoreDisplayAnchor` はビュー絶対位置 (右端 = viewW - 48、上端 = 8) を
- * 盤面ローカル座標へ変換する。盤面 240×480 前提の実値を両モードで固定する。
+ * `scoreDisplayAnchor` はビュー絶対位置 (右端 = viewW - 0 = viewW、
+ * Issue #317、上端 = 8) を盤面ローカル座標へ変換する。
+ * 盤面 240×480 前提の実値を両モードで固定する。
  */
 describe('layout: スコア表示アンカー (Issue #83)', () => {
-  it('QA83-20: landscape 実値 → ローカル (472, -95.796)、絶対右端 752・上端 8', () => {
+  it('QA83-20: landscape 実値 → ローカル (520, -95.796)、絶対右端 800・上端 8', () => {
     const layout = singleLayout('landscape', BOARD_W, BOARD_H)
     expect(layout.viewW).toBe(800)
     expect(layout.boardX).toBe(280)
     expect(layout.boardY).toBeCloseTo(103.796, 3)
 
     const pos = scoreDisplayAnchor(layout.viewW, layout.boardX, layout.boardY)
-    expect(pos.x).toBe(472)
+    expect(pos.x).toBe(520)
     expect(pos.y).toBeCloseTo(-95.796, 3)
-    // 盤面ローカル → ビュー絶対に戻すと右端 752 (= 800 - 48)、上端 8。
-    expect(layout.boardX + pos.x).toBe(752)
+    // 盤面ローカル → ビュー絶対に戻すと右端 800 (= 800 - 0)、上端 8。
+    expect(layout.boardX + pos.x).toBe(800)
     expect(layout.boardX + pos.x).toBe(layout.viewW - SCORE_RIGHT_CLEARANCE_PX)
     expect(layout.boardY + pos.y).toBeCloseTo(SCORE_TOP_PX, 10)
   })
 
-  it('QA83-21: portrait 実値 → ローカル (308, -185.796)、絶対右端 372・上端 8', () => {
+  it('QA83-21: portrait 実値 → ローカル (356, -185.796)、絶対右端 420・上端 8', () => {
     const layout = singleLayout('portrait', BOARD_W, BOARD_H)
     expect(layout.viewW).toBe(420)
     expect(layout.boardX).toBe(64)
     expect(layout.boardY).toBeCloseTo(193.796, 3)
 
     const pos = scoreDisplayAnchor(layout.viewW, layout.boardX, layout.boardY)
-    expect(pos.x).toBe(308)
+    expect(pos.x).toBe(356)
     expect(pos.y).toBeCloseTo(-185.796, 3)
-    expect(layout.boardX + pos.x).toBe(372)
+    expect(layout.boardX + pos.x).toBe(420)
     expect(layout.boardX + pos.x).toBe(layout.viewW - SCORE_RIGHT_CLEARANCE_PX)
     expect(layout.boardY + pos.y).toBeCloseTo(SCORE_TOP_PX, 10)
   })
 
-  it('QA83-22: 定数 SCORE_TOP_PX=8 / SCORE_RIGHT_CLEARANCE_PX=48 (Issue #134 で据え置き)', () => {
+  it('QA83-22: 定数 SCORE_TOP_PX=8 / SCORE_RIGHT_CLEARANCE_PX=0 (Issue #317 で 48 → 0)', () => {
     expect(SCORE_TOP_PX).toBe(8)
-    expect(SCORE_RIGHT_CLEARANCE_PX).toBe(48)
-    // 元は右上のミュートボタンの占有帯 (本体 32px + 右端マージン 8px =
-    // 40px) からさらに 8px 空けた位置として決めた。Issue #134 で
-    // ミュートボタンは撤去されたが、表示位置を変えないため据え置く。
-    const formerMuteBandPx = 32 + 8
-    expect(SCORE_RIGHT_CLEARANCE_PX - formerMuteBandPx).toBe(8)
+    expect(SCORE_RIGHT_CLEARANCE_PX).toBe(0)
+    // 旧値 48 の経緯: 元は右上のミュートボタンの占有帯 (本体 32px +
+    // 右端マージン 8px = 40px) からさらに 8px 空けた位置として決め、
+    // Issue #134 でミュートボタン撤去後も据え置かれていた。Issue #317 で
+    // クリアランスを 0 にし、スロット右端をビュー右端へ一致させる。
+    // 新しい導出: スコア行のフィラメント芯右端のビュー右端からの距離は
+    // クリアランス + ユニット内パッド (NIXIE_PAD_X_PX) = 0 + 8 = 8px で、
+    // アプリ標準の端マージン 8px に一致する。
+    expect(SCORE_RIGHT_CLEARANCE_PX + NIXIE_PAD_X_PX).toBe(8)
   })
 
   it('QA83-23: boardViewX +10 で x が -10、boardViewY +10 で y が -10 ずれる', () => {
@@ -614,17 +620,76 @@ describe('layout: スコア表示アンカー (Issue #83)', () => {
   })
 
   it('QA83-24: viewW=48 / 0 の退化入力でも例外なく現行の線形挙動を返す', () => {
-    // viewW=48: 右端クリアランスとちょうど相殺し x = -boardViewX。
-    expect(scoreDisplayAnchor(48, 0, 0)).toEqual({ x: 0, y: 8 })
-    expect(scoreDisplayAnchor(48, 30, 10)).toEqual({ x: -30, y: -2 })
-    // viewW=0: クランプ等は無く、式どおり負値になる (現行挙動の固定)。
-    expect(scoreDisplayAnchor(0, 0, 0)).toEqual({ x: -48, y: 8 })
+    // viewW=48 でもクランプ無く式どおり (x = viewW - boardViewX、
+    // クリアランス 0 のため viewW そのまま)。
+    expect(scoreDisplayAnchor(48, 0, 0)).toEqual({ x: 48, y: 8 })
+    expect(scoreDisplayAnchor(48, 30, 10)).toEqual({ x: 18, y: -2 })
+    // viewW=0: クランプ等は無く、式どおりの値になる (現行挙動の固定)。
+    expect(scoreDisplayAnchor(0, 0, 0)).toEqual({ x: 0, y: 8 })
   })
 
   it('QA83-25: layoutScoreDisplay 相当の再計算は冪等 (同一引数で同位置)', () => {
     const a = scoreDisplayAnchor(800, 280, 103.796)
     const b = scoreDisplayAnchor(800, 280, 103.796)
     expect(b).toEqual(a)
+  })
+
+  it('N317-L-01: スコア行のフィラメント芯右端は両向きともビュー右端 − 8px (Issue #317 受入条件)', () => {
+    // 純粋幾何の合成: ユニット左端 (ビュー座標) = boardX + anchor.x −
+    // unit.width × fit、スコア行の芯右端 (ユニット内) = (unit.width −
+    // unit.padX) × fit (N266-NXD-01 がユニット内で実測 pin 済み)。
+    // 合成すると芯右端 = viewW − SCORE_RIGHT_CLEARANCE_PX − padX × fit。
+    for (const mode of ['landscape', 'portrait'] as const) {
+      const layout = singleLayout(mode, BOARD_W, BOARD_H)
+      const unit = nixieUnitLayout(1, 'full')
+      const fit = scoreDisplayFitScale(
+        unit.height,
+        layout.boardY - SCORE_TOP_PX
+      )
+      // 前提: 現行ビュー両向きでは帯フィットは等倍。
+      expect(fit).toBe(1)
+      const anchor = scoreDisplayAnchor(
+        layout.viewW,
+        layout.boardX,
+        layout.boardY
+      )
+      const unitLeftView = layout.boardX + anchor.x - unit.width * fit
+      const scoreCoreRightView = unitLeftView + (unit.width - unit.padX) * fit
+      expect(scoreCoreRightView).toBeCloseTo(layout.viewW - 8, 10)
+      expect(layout.viewW - scoreCoreRightView).toBeCloseTo(8, 10)
+      // 副次 pin: 他行は従来の相対オフセットのまま (Issue #266)。
+      // 「全行 8px」ではない: 時間行は中心揃え shift(40, 22) = 2.75px
+      // ぶん内側で芯右端距離 10.75px、残ターゲット行は shift(40, 18)
+      // ぶん内側で約 11.36px。
+      const timeShift = nixieFilamentCoreCentreAlignmentShiftPx(40, 22)
+      expect(timeShift).toBeCloseTo(2.75, 10)
+      expect(layout.viewW - (scoreCoreRightView - timeShift)).toBeCloseTo(
+        10.75,
+        10
+      )
+      const auxShift = nixieFilamentCoreCentreAlignmentShiftPx(40, 18)
+      expect(layout.viewW - (scoreCoreRightView - auxShift)).toBeCloseTo(
+        8 + auxShift,
+        10
+      )
+      expect(8 + auxShift).toBeCloseTo(11.36, 2)
+    }
+  })
+
+  it('N317-L-02: 対象外 (対戦・リザルト) の絶対値スナップショットは Issue #317 で不変', () => {
+    // 値はクリアランス変更の影響を受けない現行コードで採取した絶対値
+    // (battleNixieLayout / resultInfoLayout は SCORE_RIGHT_CLEARANCE_PX を
+    // 参照しない)。関数導出ではなく絶対値で pin し、対象外レイアウトの
+    // 意図しない書き換えを検出する。
+    const nixie = battleNixieLayout(BOARD_W, BOARD_H)
+    // P2 スコアユニットの右端 (ビュー座標) = 662 (ビュー右端 800 には
+    // 寄っていない)。
+    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeCloseTo(662, 10)
+    // リザルト情報ブロック (シングル) の右端 = ビュー中心相対 +160
+    // (ブロック幅 320 の中央寄せ)。
+    const blocks = resultInfoLayout(resultLayout('landscape'), 1)
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2).toBe(160)
   })
 })
 
@@ -1950,7 +2015,7 @@ describe('layout: 戻るボタン (Issue #134)', () => {
     }
     expect(rectsIntersect(button, p1Unit)).toBe(false)
     expect(rectsIntersect(button, timeUnit)).toBe(false)
-    // シングル: スコア表示は右上アンカー (右端 = viewW - 48、上端 = 8) で、
+    // シングル: スコア表示は右上アンカー (右端 = viewW、Issue #317、上端 = 8) で、
     // 寸法は full ユニットの自然寸法に帯フィットスケールを掛けたもの
     // (GameScene.layoutScoreDisplay と同じ導出。full は最も幅広の
     // モードで左端が最もボタンへ近づくため、この形で重ななければ

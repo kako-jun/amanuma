@@ -247,6 +247,12 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
       6
     )
     expect(display!.y).toBeCloseTo(layout.boardY - VIEW_H / 2 + anchor.y, 6)
+    // QA317-02 (Issue #317): アンカー関数からの導出は同義反復になるため、
+    // スロット右端がビュー右端に一致することを絶対値でも pin する
+    // (display.x は中心原点座標なので VIEW_W/2 を足してビュー座標へ戻す)。
+    // 芯右端はライブと同じユニット・同じアンカーのため N317 系
+    // (layout.test.ts の N317-L-01 等) で代表させる。
+    expect(display!.x + VIEW_W / 2 + display!.unitWidth).toBeCloseTo(VIEW_W, 6)
     scene.destroy()
   })
 

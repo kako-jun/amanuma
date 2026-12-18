@@ -45,6 +45,7 @@ import {
   type NixieUnitLayout,
 } from '../game/scoreDisplay'
 import { UI_P1, UI_P2 } from '../constants/colors'
+import { SCORE_TOP_PX, scoreDisplayAnchor, singleLayout } from './layout'
 
 interface Internals {
   fallbackScore: Text | null
@@ -2341,5 +2342,35 @@ describe('NixieScoreDisplay 右アンカー行のコア中心不変条件 (Issue
     )
     const movesCore = coreRightEnd(movesRow!, d.getMovesString(), movesHeight)
     expect(movesCore).toBeCloseTo(scoreCore - 1.705, 10)
+  })
+
+  it('N317-NXD-01: ライブ配置式で置いた表示器のスコア行の芯右端 (ビュー座標) は両向きともビュー右端 − 8px (Issue #317 受入条件の直接測定)', () => {
+    // GameScene.layoutScoreDisplay と同じ式で artwork 表示器を配置し、
+    // GlyphRow の実配置から測った芯右端をビュー座標へ合成する。
+    // スコア行だけが 8px で、時間行は #266 の中心揃えぶん内側 (10.75px)。
+    const d = make({ mode: 'full', scale: 1, textures: artworkTextures() })
+    d.setScore(120)
+    d.setElapsedMs(6_683)
+    const { layout, scoreRow, timeRow } = artworkInternals(d)
+    for (const mode of ['landscape', 'portrait'] as const) {
+      const view = singleLayout(mode, 240, 480)
+      const pos = scoreDisplayAnchor(view.viewW, view.boardX, view.boardY)
+      d.fitToBandHeight(view.boardY - SCORE_TOP_PX)
+      // 前提: 現行ビュー両向きでは帯フィットは等倍。
+      expect(d.unitWidth).toBeCloseTo(layout.width, 10)
+      d.x = pos.x - d.unitWidth
+      d.y = pos.y
+      const scoreCoreView =
+        view.boardX +
+        d.x +
+        coreRightEnd(scoreRow!, d.getScoreString(), layout.scoreRow!.height)
+      expect(scoreCoreView).toBeCloseTo(view.viewW - 8, 10)
+      expect(view.viewW - scoreCoreView).toBeCloseTo(8, 10)
+      const timeCoreView =
+        view.boardX +
+        d.x +
+        coreRightEnd(timeRow!, d.getTimeString(), layout.smallRow.height)
+      expect(view.viewW - timeCoreView).toBeCloseTo(10.75, 10)
+    }
   })
 })

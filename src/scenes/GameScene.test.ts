@@ -185,9 +185,15 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     expect(landscape.boardY + display.y + display.unitHeight).toBeLessThan(
       landscape.boardY
     )
-    // 右端は等倍でもビュー右端 − SCORE_RIGHT_CLEARANCE_PX のまま。
+    // 右端は等倍でもビュー右端 − SCORE_RIGHT_CLEARANCE_PX のまま
+    // (Issue #317 でクリアランス 0 のため、実値はビュー右端 800 ちょうど:
+    // スロット右端がビュー右端に一致する。絶対値でも二重に pin する)。
     expect(display.x + display.unitWidth + landscape.boardX).toBeCloseTo(
       landscape.viewW - SCORE_RIGHT_CLEARANCE_PX,
+      10
+    )
+    expect(display.x + display.unitWidth + landscape.boardX).toBeCloseTo(
+      800,
       10
     )
 
@@ -260,9 +266,10 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     const state = freshState()
     scene.initWithState(state)
     const display = scoreDisplayOf(scene)
-    // 外部統合モードの既定 (landscape) 配置: 右端は盤面ローカル 472。
+    // 外部統合モードの既定 (landscape) 配置: 右端は盤面ローカル 520
+    // (Issue #317 でクリアランス 0、盤面 x 280 + 520 = ビュー右端 800)。
     const rightEdge = display.x + display.unitWidth
-    expect(rightEdge).toBe(472)
+    expect(rightEdge).toBe(520)
     const displayX = display.x
 
     state.score = 100000
@@ -515,16 +522,38 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 500')
   })
 
-  it('QA109-41: portrait では表示器の右端がビュー右端 − SCORE_RIGHT_CLEARANCE_PX に収まり、左端もビュー内にある', () => {
+  it('QA109-41: portrait では表示器の右端がビュー右端に一致し (Issue #317 でクリアランス 0)、左端もビュー内にある', () => {
     scene = new GameScene(null)
     const layout = singleLayout('portrait', 240, 480)
     scene.layoutScoreDisplay(420, layout.boardX, layout.boardY)
     const display = scoreDisplayOf(scene)
     // ビュー座標での右端 = 盤面ローカル x + 盤面のビュー x + ユニット幅。
+    // クリアランス 0 のため右端はビュー右端 (420) に一致する。
     const rightEdgeView = display.x + layout.boardX + display.unitWidth
     expect(rightEdgeView).toBeCloseTo(420 - SCORE_RIGHT_CLEARANCE_PX, 10)
+    expect(rightEdgeView).toBeCloseTo(420, 10)
     // 左端もビュー内 (ビュー座標で 0 以上 = 盤面ローカルで −boardX 以上)。
+    // 実値は 420 − ユニット幅 ≈ 177.97 で、寄せ前より余裕が増えている。
     expect(display.x).toBeGreaterThanOrEqual(-layout.boardX)
+    expect(display.x + layout.boardX).toBeCloseTo(420 - display.unitWidth, 10)
+    expect(display.x + layout.boardX).toBeCloseTo(177.97, 2)
+  })
+
+  it('QA317-01: layoutScoreDisplay 後のスロット右端 (ビュー座標) は両向きともビュー右端ちょうど (Issue #317)', () => {
+    // 実シーン経路の補助 pin: jsdom では表示器が fallback で GlyphRow が
+    // 無く芯は測れないため、ここではスロット右端だけを絶対値で固定する。
+    // スコア行の芯右端 = viewW − 8 の実測は N317-NXD-01
+    // (NixieScoreDisplay.test.ts) と N317-L-01 (layout.test.ts) が担う。
+    scene = new GameScene(null)
+    const display = scoreDisplayOf(scene)
+    for (const mode of ['landscape', 'portrait'] as const) {
+      const layout = singleLayout(mode, 240, 480)
+      scene.layoutScoreDisplay(layout.viewW, layout.boardX, layout.boardY)
+      expect(display.x + layout.boardX + display.unitWidth).toBeCloseTo(
+        layout.viewW,
+        10
+      )
+    }
   })
 
   it('QA109-42: 旧 plain text スコアは撤去され、盤面の表示器は NixieScoreDisplay 1 点だけ', () => {
