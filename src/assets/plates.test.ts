@@ -1771,6 +1771,17 @@ describe('タイトル専用アセット (T112, Issue #112)', () => {
     }
   })
 
+  it('QA319-06: 英語 problem 行のテクスチャはファイル名 title-menu-en-problem.png のアセットそのものである (Issue #319: 変えたのは画像の中身 (PROBLEM → CHALLENGE) と寸法だけで、内部識別子であるファイル名は不変。ファイル名完全一致で帰属を固定する)', async () => {
+    const { fresh, sentinelForFile } = await loadFreshPlates(() => false)
+    expect(fresh.getTitleMenuTexture('en', 'problem')).toBe(
+      sentinelForFile('title-menu-en-problem.png')
+    )
+    // 対照: ja 側も従来ファイル名のまま。
+    expect(fresh.getTitleMenuTexture('ja', 'problem')).toBe(
+      sentinelForFile('title-menu-ja-problem.png')
+    )
+  })
+
   it('T112-05: getTitleLogoTexture は引数を取らない (言語によらず 1 点)', async () => {
     const { fresh } = await loadFreshPlates(() => false)
     expect(fresh.getTitleLogoTexture.length).toBe(0)
@@ -2097,6 +2108,14 @@ describe('タイトルアセット実ファイル (T112, Issue #112)', () => {
       new URL('./title-menu-en-battle.png', import.meta.url)
     )
     expect(pngDimensions(en)).toEqual({ width: 568, height: 191 })
+  })
+
+  it('QA319-16: title-menu-en-problem.png の実キャンバスは 852×195 (Issue #319: CHALLENGE 再生成後の実寸。通常 CI で固定し、表示幅 852×88/195 ≈ 384.49px (横長) / 852×84/195 ≈ 367.02px (縦長) と fit cap の前提になる)', () => {
+    const bytes = readFileSync(
+      new URL('./title-menu-en-problem.png', import.meta.url)
+    )
+    expect(bytes.length).toBeGreaterThan(0)
+    expect(pngDimensions(bytes)).toEqual({ width: 852, height: 195 })
   })
 
   it('T111-A2: title-room-wide.jpg は 1920×1200 (横長プレートの前提寸法)', () => {

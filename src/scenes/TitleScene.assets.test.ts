@@ -65,7 +65,9 @@ vi.mock('../assets/plates', async importOriginal => {
       continue: mk(620, 190),
       single: mk(558, 195),
       battle: mk(560, 195),
-      problem: mk(716, 195),
+      // Issue #319: 実 PNG (title-menu-en-problem.png) の実寸に合わせる
+      // (PROBLEM 716×195 → CHALLENGE 852×195)。
+      problem: mk(852, 195),
       options: mk(600, 195),
     },
   }
@@ -121,7 +123,7 @@ vi.mock('../assets/plates', async importOriginal => {
 
 import { TitleScene } from './TitleScene'
 import { OptionsScene } from './OptionsScene'
-import { coverScaleForView } from './layout'
+import { coverScaleForView, titleLayout } from './layout'
 import {
   SETUP_START_INK,
   TITLE_MENU_INK,
@@ -139,6 +141,7 @@ interface EntryShape {
   displayWidth: number
   centerY: number
   spriteRightOffsetPx: number
+  hitArea: import('pixi.js').Rectangle
 }
 interface Internals {
   entries: EntryShape[]
@@ -440,6 +443,81 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
       10
     )
     expect(battle.label).toBe('バトル')
+  })
+
+  it('QA319-11: en で problem 行のテクスチャだけ null の場合、その行だけ Texture.EMPTY + 非表示 + 表示幅 0 になり、他行は通常通り差し替わり、例外は出ない (Issue #319: T183-A03 の battle 行版に対応する problem 行の固定)', () => {
+    const scene = makeScene()
+    const t = internals(scene)
+    const byAction = new Map<string, EntryShape>()
+    for (const e of t.entries) byAction.set(e.action, e)
+    if (t.continueEntry) byAction.set(t.continueEntry.action, t.continueEntry)
+
+    // en の problem だけテクスチャが無いセットへ差し替える。
+    h.menu = {
+      ja: h.menuTex!.ja,
+      en: { ...h.menuTex!.en, problem: null },
+    } as unknown as MenuTexMap
+    localStorage.setItem('amanuma:lang', 'en')
+    expect(() => scene.refreshLanguage()).not.toThrow()
+
+    const problem = byAction.get('problem')!
+    expect(problem.sprite!.texture).toBe(Texture.EMPTY)
+    expect(problem.sprite!.visible).toBe(false)
+    expect(problem.displayWidth).toBe(0)
+    // ラベル (表示文言) はテクスチャ欠落でも CHALLENGE へ差し替わる。
+    expect(problem.label).toBe('CHALLENGE')
+    // 他の行は通常通り en セットへ差し替わる。
+    for (const kind of ['single', 'battle', 'options', 'continue'] as const) {
+      const entry = byAction.get(kind)!
+      expect(entry.sprite!.texture).toBe(h.menuTex!.en[kind])
+      expect(entry.sprite!.visible).toBe(true)
+      expect(entry.displayWidth).toBeGreaterThan(0)
+    }
+  })
+
+  it('QA319-12: en の problem 行 (実寸センチネル 852×195) の表示幅は、fit cap が発動しない標準ビューで 横長 852×88/195 ≈ 384.49px / 縦長 852×84/195 ≈ 367.02px (Issue #319)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeScene()
+    const t = internals(scene)
+    const problem = t.entries.find(e => e.action === 'problem')!
+    // 前提: センチネルは実 PNG の実寸 (852×195) と一致している。
+    expect(problem.sprite!.texture).toBe(h.menuTex!.en.problem)
+    expect(h.menuTex!.en.problem.width).toBe(852)
+    expect(h.menuTex!.en.problem.height).toBe(195)
+
+    scene.applyLayout(800, 650)
+    // 横長: 高さ基準スケール 88/195 のまま (表示幅上限 800−16=784px に
+    // 届かないため fit cap は発動しない)。
+    expect(problem.sprite!.scale.x).toBeCloseTo(88 / 195, 10)
+    expect(problem.displayWidth).toBeCloseTo(852 * (88 / 195), 10)
+    expect(problem.displayWidth).toBeCloseTo(384.49, 2)
+
+    scene.applyLayout(420, 740)
+    // 縦長: 高さ基準スケール 84/195 のまま (上限 420−16=404px 未満)。
+    expect(problem.sprite!.scale.x).toBeCloseTo(84 / 195, 10)
+    expect(problem.displayWidth).toBeCloseTo(852 * (84 / 195), 10)
+    expect(problem.displayWidth).toBeCloseTo(367.02, 2)
+  })
+
+  it('QA319-13: 【既知仕様として意図的に固定】en problem 行の表示幅は menuHitWidth (320px) を標準ビューで上回る (横長 +64.49px / 縦長 +47.02px) が、タップ判定幅は従来通り 320px のまま (Issue #319: 表示幅 > 判定幅は CONTINUE 等の既存行でも許容されてきたパターンであり、#319 では判定幅を変えない)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeScene()
+    const t = internals(scene)
+    const problem = t.entries.find(e => e.action === 'problem')!
+
+    scene.applyLayout(800, 650)
+    expect(titleLayout(800, 650).menuHitWidth).toBe(320)
+    // 表示幅 852×88/195 ≈ 384.49 − 判定幅 320 = +64.49px の超過。
+    expect(problem.displayWidth).toBeCloseTo(384.49, 2)
+    expect(problem.displayWidth - 320).toBeCloseTo(64.49, 2)
+    expect(problem.hitArea.width).toBe(320)
+
+    scene.applyLayout(420, 740)
+    expect(titleLayout(420, 740).menuHitWidth).toBe(320)
+    // 表示幅 852×84/195 ≈ 367.02 − 判定幅 320 = +47.02px の超過。
+    expect(problem.displayWidth).toBeCloseTo(367.02, 2)
+    expect(problem.displayWidth - 320).toBeCloseTo(47.02, 2)
+    expect(problem.hitArea.width).toBe(320)
   })
 
   it('T112-25b: ロゴだけある (背景欠落) 場合、ロゴは左上に置かれ bgSprite / grade は null', () => {

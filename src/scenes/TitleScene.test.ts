@@ -2068,6 +2068,18 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
     expect(rec.continued).toBe(1)
   })
 
+  it('QA319-03 (en): CHALLENGE 行のタップで問題段へ進み、開始も選択コールバックも発火しない (Issue #319: 表示ラベルは CHALLENGE に変わっても内部 action は "problem" のまま。キー経路の T112-15 と対になるタップ経路の固定)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const { scene, rec } = makeScene()
+    const entry = internals(scene).entries.find(e => e.label === 'CHALLENGE')
+    expect(entry).toBeDefined()
+    expect(entry!.action).toBe('problem')
+    tap(scene, 'CHALLENGE')
+    expect(scene.getStage()).toBe('problem')
+    expect(rec.selected).toEqual([])
+    expect(rec.started).toEqual([])
+  })
+
   it('T112-16 (en): 選択段のラベルはローカライズされ、循環も表示中の言語で更新される (Issue #203)', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const { scene } = makeScene()

@@ -29,7 +29,10 @@ import {
   TITLE_LOGO_MARGIN_PX,
   TITLE_BACK_GAP_PX,
   TITLE_LOGO_PADDING_PX,
+  TITLE_MENU_LEFT_MIN_MARGIN_PX,
   TITLE_MENU_RIGHT_MARGIN_PX,
+  titleMenuImageMaxDisplayWidthPx,
+  titleMenuImageScale,
   VIEW_H,
   VIEW_W,
   backButtonPosition,
@@ -2413,5 +2416,59 @@ describe('layout: resultInfoRowFitScale の行フィット (Issue #271)', () => 
     expect(fittedInkStartFromBlockLeft('999:59.999')).toBeGreaterThanOrEqual(
       referenceInkStartFromBlockLeft
     )
+  })
+})
+
+describe('layout: titleMenuImageScale の fit cap (Issue #319)', () => {
+  // 英語 CHALLENGE 行の実寸 (title-menu-en-problem.png、852×195)。
+  const TEX_W = 852
+  const TEX_H = 195
+
+  it('QA319-19a: 左最小余白は 8px で、表示幅上限は viewW − 右マージン 8 − 左最小余白 8 = viewW − 16 (標準ビューでは 縦長 404 / 横長 784)', () => {
+    expect(TITLE_MENU_LEFT_MIN_MARGIN_PX).toBe(8)
+    expect(TITLE_MENU_RIGHT_MARGIN_PX).toBe(8)
+    expect(titleMenuImageMaxDisplayWidthPx(420)).toBe(404)
+    expect(titleMenuImageMaxDisplayWidthPx(800)).toBe(784)
+    expect(titleMenuImageMaxDisplayWidthPx(360)).toBe(344)
+  })
+
+  it('QA319-19b: 標準ビュー (縦長 420 / 横長 800) では CHALLENGE 行の scale は高さ基準のまま 1.0 倍 (縦長 84/195 / 横長 88/195) で、表示幅は上限未満 (fit cap 非発動 = 従来と同一表示)', () => {
+    // 縦長: 高さ基準の表示幅 852×84/195 ≈ 367.02 < 上限 404。
+    expect(titleMenuImageScale(TEX_W, TEX_H, 84, 420)).toBe(84 / 195)
+    expect(TEX_W * titleMenuImageScale(TEX_W, TEX_H, 84, 420)).toBeCloseTo(
+      367.02,
+      2
+    )
+    // 横長: 高さ基準の表示幅 852×88/195 ≈ 384.49 < 上限 784。
+    expect(titleMenuImageScale(TEX_W, TEX_H, 88, 800)).toBe(88 / 195)
+    expect(TEX_W * titleMenuImageScale(TEX_W, TEX_H, 88, 800)).toBeCloseTo(
+      384.49,
+      2
+    )
+  })
+
+  it('QA319-19c: ビュー幅 360 (縦長) では fit cap が発動し、scale = 上限 344/852 ≈ 0.4038 (高さ基準 84/195 に対する縮小率 ≈0.9373)、表示幅は上限ちょうど 344px で、右マージン 8px を引いた左端が左最小余白 8px に収まる', () => {
+    const scale = titleMenuImageScale(TEX_W, TEX_H, 84, 360)
+    expect(scale).toBeCloseTo(344 / 852, 10)
+    expect(scale).toBeCloseTo(0.4038, 4)
+    // 高さ基準スケールに対する縮小率: (344/852) / (84/195) ≈ 0.9373。
+    expect(scale / (84 / 195)).toBeCloseTo(0.9373, 4)
+    // 表示幅は上限ちょうど、表示高さは 195×344/852 ≈ 78.73px。
+    expect(TEX_W * scale).toBeCloseTo(344, 10)
+    expect(TEX_H * scale).toBeCloseTo(78.73, 2)
+    // 左端 (ビュー左上原点) = viewW − 右マージン − 表示幅 = 360−8−344 = 8。
+    const leftEdge = 360 - TITLE_MENU_RIGHT_MARGIN_PX - TEX_W * scale
+    expect(leftEdge).toBeCloseTo(TITLE_MENU_LEFT_MIN_MARGIN_PX, 10)
+  })
+
+  it('QA319-19d: 境界 — 高さ基準の表示幅が上限とちょうどのとき scale は高さ基準と一致し、上限が 1px 狭いと cap 側が効き、1px 広いと高さ基準に戻る (合成寸法: テクスチャ 400×100 / 表示高 50 → 高さ基準幅 200、上限 = viewW − 16)', () => {
+    // viewW 216: 上限 200 = 高さ基準幅 200 ちょうど → scale 0.5 (両式一致)。
+    expect(titleMenuImageMaxDisplayWidthPx(216)).toBe(200)
+    expect(titleMenuImageScale(400, 100, 50, 216)).toBe(0.5)
+    // viewW 215: 上限 199 < 200 → cap が効いて scale = 199/400 = 0.4975。
+    expect(titleMenuImageScale(400, 100, 50, 215)).toBeCloseTo(199 / 400, 10)
+    expect(400 * titleMenuImageScale(400, 100, 50, 215)).toBeCloseTo(199, 10)
+    // viewW 217: 上限 201 > 200 → 高さ基準 0.5 のまま (cap 非発動)。
+    expect(titleMenuImageScale(400, 100, 50, 217)).toBe(0.5)
   })
 })
