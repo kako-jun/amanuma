@@ -33,7 +33,7 @@ export const CHAIN_POPUP_MIN_LEVEL = 2
  *
  * 演出系のラベルは日本語モードでも英語つづりだけにする、という
  * kako の指示 (2026-12-18) により、言語に依らず常に "CHAIN"。
- * 補助行の CHAIN / TARGET、BEST、BEST UPDATED! と同じ先例で、
+ * 補助行の CHAIN / QUOTA、BEST、BEST UPDATED! と同じ先例で、
  * 英語固定ゆえ i18n 辞書には載せない (DESIGN.md §3)。
  */
 export const CHAIN_POPUP_LABEL = 'CHAIN'

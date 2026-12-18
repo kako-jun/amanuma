@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
+  PROBLEM_QUERY_PARAM,
   buildProblemQuery,
   buildProblemUrl,
   isShareableProblemSession,
@@ -315,5 +316,28 @@ describe('problemUrl (Issue #169)', () => {
     expect(
       isShareableProblemSession(sessionFromProblem({ ...pureSeed, seed: '' }))
     ).toBe(false)
+  })
+
+  it('QA319-06: 内部識別子は不変 — PROBLEM_QUERY_PARAM は "problem" のままで、共有 URL は従来通り "?problem=1" で始まり、そのまま解析できる (Issue #319: 変えたのは英語の表示文言だけで、kind / パラメータ名 / URL 形式は外部互換として残す)', () => {
+    expect(PROBLEM_QUERY_PARAM).toBe('problem')
+    const session = sessionFromProblem({
+      version: 1,
+      id: 'link-qa319',
+      cols: 5,
+      rows: 10,
+      seed: 'qa319',
+      goal: { type: 'make777' },
+    })
+    const query = buildProblemQuery(session)
+    // 生成側の文字列そのものを固定する (先頭パラメータが problem=1)。
+    expect(query.startsWith('?problem=1&')).toBe(true)
+    expect(query.slice(1).split('&')[0]).toBe('problem=1')
+    // 解析側も従来通り: 生成したクエリが ok セッションに戻る。
+    const parsed = parseProblemFromSearch(query)
+    expect(parsed).not.toBeNull()
+    if (parsed === null || !parsed.ok) {
+      throw new Error('expected an ok session')
+    }
+    expect(parsed.session.problem.seed).toBe('qa319')
   })
 })

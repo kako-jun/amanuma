@@ -188,8 +188,9 @@ describe('メニュー画像のインク幾何 (Issue #272)', () => {
     }
     // 英語の代表値 (小数第 2 位まで): 引っ込みが和文より大きい行は
     // 正 (右へ)、小さい行は負 (左へ) ずれる。
-    // タイトル problem: 59×88/195 − 51×88/214 ≈ +5.65
-    expect(titleMenuInkShiftPx('en', 'problem', 88)).toBeCloseTo(5.65, 2)
+    // タイトル problem: 56×88/195 − 51×88/214 ≈ +4.30
+    // (#319 で英語ラベルが PROBLEM → CHALLENGE になり再生成された)
+    expect(titleMenuInkShiftPx('en', 'problem', 88)).toBeCloseTo(4.3, 2)
     // タイトル single: 55×88/195 − 52×88/220 ≈ +4.02
     expect(titleMenuInkShiftPx('en', 'single', 88)).toBeCloseTo(4.02, 2)
     // はじめる: 52×88/195 − 64×88/208 ≈ −3.61
