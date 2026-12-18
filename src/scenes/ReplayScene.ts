@@ -137,6 +137,13 @@ export interface ReplaySceneOptions {
    * リプレイでは右下スタック最上段に「棋譜」行が出る。実際の
    * ハンドラは対局ごとに変わるため、通常は `setReplay` の第 3 引数で
    * 対局のレコードに紐づくものを渡す (main.ts の showReplay)。
+   *
+   * 意味論に注意: コンストラクタで渡したハンドラが有効なのは
+   * 最初の `setReplay` 呼び出しまでである。正は `setReplay` の
+   * 第 3 引数で、`setReplay` を第 3 引数なしで呼ぶとコンストラクタ分も
+   * 含めてハンドラは解除され、棋譜行は消える (N318-RP-03 が固定)。
+   * つまりコンストラクタ渡しは「最初のリプレイ専用」の初期値であり、
+   * 対局ごとのハンドラをここで恒常的に差し替える口ではない。
    */
   onKifuYaml?: () => void
 }
@@ -152,6 +159,13 @@ export interface ReplaySceneOptions {
 const buttonBaseStyle = clickableTextStyle(CONTROL_FONT_SIZE_PX)
 const buttonHoverStyle = clickableHoverTextStyle(CONTROL_FONT_SIZE_PX)
 
+/**
+ * 操作行 1 つ分の部品一式。export はテスト・観測用の公開である
+ * (既存の「テスト・観測用 getter」— `kifuDownloadButton` 等 — と
+ * 同じ流儀で、テストが操作行のスタイル対・hover 状態・スロット幅を
+ * 観測するために型を外へ出す)。本番コードは `makeButton` の戻り値と
+ * して内部で保持するだけで、この型名を直接参照しない。
+ */
 export interface ControlButton {
   container: Container
   text: Text
@@ -234,6 +248,15 @@ export class ReplayScene extends Container {
     // 274.6 → 隙間 12.6px を確保でき、Issue #252 の基準
     // (ラベル幅 ≤ 122px) も満たす。よって棋譜行は 50px のまま
     // スコープ例外は不要 (DESIGN.md §3 例外表への追加なし)。
+    //
+    // 補足 (レビュー question への回答): 上の「被らない」は
+    // 可視ラベル (文字のインク幅) の話である。タップ判定の
+    // hitArea はスロット幅 140px ぶん左へ張るため、左端は
+    // 392 − 140 = 252 となり、対戦時は P2 盤面の右端 (+262) へ
+    // 10px 食い込む。ただしこれは棋譜行固有ではなく、前へ / 次へ
+    // 行 (同じ 140px スロット) からの既定パターンであり、リプレイの
+    // 盤面は凍結されていて入力を受け付けないため、食い込んだ領域の
+    // タップが盤面側へ誤って届く実害は無い。
     const kifu = this.makeButton(t('kifuRow'), 140, () => {
       this.kifuYamlHandler?.()
     })
@@ -563,26 +586,42 @@ export class ReplayScene extends Container {
    * 末尾で進めない場合も操作自体でポーズする (自動送りは末尾では
    * 元々進まないため見た目の差は無いが、意味は一貫させる)。
    * 自動送り (`update`) は本メソッドではなく `advanceStep` を使う。
+   *
+   * `setPaused(true)` は無条件である (レビュー question への回答):
+   * `setReplay` 前 (steps が空) の手動ステップでもポーズするが、
+   * これは先頭 / 末尾で動けない場合もポーズする一貫性
+   * (N318-RP-05 / 06 で固定) と同列の意図的な仕様である。
+   * 「動けたときだけポーズする」条件分岐にすると、操作したのに
+   * ポーズ状態が場合によって違う、という非一貫な挙動になるため、
+   * 動けるかどうかを見てポーズを省くことはしない。
    */
   stepForward(): void {
     this.setPaused(true)
     this.advanceStep()
   }
 
-  /** 手動で 1 手戻す (先頭では止まる)。自動ポーズは `stepForward` と同じ。 */
+  /**
+   * 手動で 1 手戻す (先頭では止まる)。自動ポーズは `stepForward`
+   * と同じ (無条件の `setPaused(true)` を含む)。
+   */
   stepBack(): void {
     this.setPaused(true)
-    if (this.stepIndex > 0) {
-      this.stepIndex--
-      this.elapsedSinceStepMs = 0
-      this.showStep()
-    }
+    this.retreatStep()
   }
 
   /** 自動送り専用の 1 手前進 (ポーズ状態には触らない、末尾では止まる)。 */
   private advanceStep(): void {
     if (this.stepIndex < this.steps.length - 1) {
       this.stepIndex++
+      this.elapsedSinceStepMs = 0
+      this.showStep()
+    }
+  }
+
+  /** 手動後退の 1 手後退 (`advanceStep` の対、先頭では止まる)。 */
+  private retreatStep(): void {
+    if (this.stepIndex > 0) {
+      this.stepIndex--
       this.elapsedSinceStepMs = 0
       this.showStep()
     }
