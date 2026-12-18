@@ -479,11 +479,11 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     expect(s.children.slice(4)).toEqual(rows.map(r => r.node))
   })
 
-  it('TC-97-R-02: applyLayout(portrait) で headline −260 / 行中心 [311]、node.x=202、判定は Rectangle(−520, −31, 520, 62) になる', () => {
+  it('TC-97-R-02: applyLayout(portrait) で headline −220 / 行中心 [311]、node.x=202、判定は Rectangle(−520, −31, 520, 62) になる', () => {
     const s = build('cleared', 1200)
     s.applyLayout('portrait')
     const ints = internals(s)
-    expect(ints.headline.y).toBe(-260)
+    expect(ints.headline.y).toBe(-220)
     const rows = actionRows(s)
     expect(rows.map(r => r.node.y)).toEqual([311])
     for (const r of rows) {
@@ -519,7 +519,7 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     const firstTop = rows[0].node.y - ROW_PITCH_PORTRAIT / 2
     expect(firstTop).toBe(280)
     expect(firstTop).toBeGreaterThanOrEqual(-370)
-    expect(ints.headline.y).toBe(-260)
+    expect(ints.headline.y).toBe(-220)
     expect(ints.headline.y).toBeGreaterThanOrEqual(-370)
   })
 
@@ -549,7 +549,7 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     expect(actionRows(s).map(r => r.node.y)).toEqual([267])
     expect(actionRows(s).map(r => r.node.x)).toEqual([392])
     s.applyLayout('portrait')
-    expect(ints.headline.y).toBe(-260)
+    expect(ints.headline.y).toBe(-220)
     expect(actionRows(s).map(r => r.node.y)).toEqual([311])
     expect(actionRows(s).map(r => r.node.x)).toEqual([202])
   })
@@ -585,7 +585,7 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     expect(() => {
       s.applyLayout('portrait')
     }).not.toThrow()
-    expect(ints.headline.y).toBe(-260)
+    expect(ints.headline.y).toBe(-220)
     expect(actionRows(s).map(r => r.node.y)).toEqual([311])
     expect(() => {
       s.applyLayout('landscape')
