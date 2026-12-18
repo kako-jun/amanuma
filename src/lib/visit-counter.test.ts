@@ -22,14 +22,15 @@ const okText = (body: string, ok = true) =>
   }) as unknown as typeof fetch
 
 beforeEach(() => {
-  // Issue #321 (テスト設計書 §3.0): 実 index.html と同じく、左クラスタの
-  // 先頭に作者サイトへのホームリンクのアンカーを置く。ここは振る舞い
-  // テスト用の実 DOM であり、本物のピンの複製ではない (実物のピンは
-  // 静的ガード T321-14〜18 が担う)。アンカーが常在することで、既存
-  // ケース全てが「アンカーが居てもカウンタ/バージョンは従来通り」の
-  // 常時回帰になる (T321-23)。
+  // Issue #321 (テスト設計書 §3.0) / Issue #339: 実 index.html と同じく、
+  // 作者サイトへのホームリンクのアンカーをカウンタとバージョンの間
+  // (フッター帯の中央の位置) に置く。ここは振る舞いテスト用の実 DOM
+  // であり、本物のピンの複製ではない (実物のピンは静的ガード
+  // T321-14〜18 が担う)。アンカーが常在することで、既存ケース全てが
+  // 「アンカーが居てもカウンタ/バージョンは従来通り」の常時回帰に
+  // なる (T321-23)。
   document.body.innerHTML =
-    '<footer class="footer-meta"><a id="site-home-link" href="https://llll-ll.com/" target="_blank" rel="noopener noreferrer" aria-label="作者のサイト" title="作者のサイト"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 3l9 8h-3v9a1 1 0 0 1-1 1h-4v-6h-2v6H7a1 1 0 0 1-1-1v-9H3l9-8z"/></svg></a><span id="visit-counter" hidden></span><span id="build-version"></span></footer>'
+    '<footer class="footer-meta"><span id="visit-counter" hidden></span><a id="site-home-link" href="https://llll-ll.com/" target="_blank" rel="noopener noreferrer" aria-label="作者のサイト" title="作者のサイト"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 3l9 8h-3v9a1 1 0 0 1-1 1h-4v-6h-2v6H7a1 1 0 0 1-1-1v-9H3l9-8z"/></svg></a><span id="build-version"></span></footer>'
 })
 
 describe('shouldCountVisit', () => {
@@ -383,16 +384,17 @@ function cssBlock(selector: string): string {
 }
 
 describe('フッター配置の静的ガード (T112, Issue #112)', () => {
-  it('T112-17: .footer-meta は左寄せ開始で、バージョンは右端へ押し出される', () => {
+  it('T112-17: .footer-meta は 3 列グリッドで、flex 系宣言を持たない', () => {
     const block = cssBlock('.footer-meta')
-    expect(block).toContain('justify-content: flex-start')
+    // Issue #339: フッターは flex から 3 列グリッド (1fr auto 1fr) へ変更。
+    expect(block).toContain('display: grid')
+    expect(block).toContain('grid-template-columns: 1fr auto 1fr')
+    expect(block).not.toContain('display: flex')
+    expect(block).not.toContain('justify-content: flex-start')
     expect(block).not.toContain('space-between')
     expect(block).toContain('pointer-events: none')
     expect(block).toContain('bottom: 0')
-    // バージョンはコンテナの配置ではなく auto マージンで右端へ押し出す (Issue #202)。
-    const version = cssBlock('.footer-meta #build-version')
-    expect(version).toContain('margin-left: auto')
-    expect(version).not.toContain('margin-left: 0')
+    // バージョン押し出しの肯定ピンは T202-02 側で扱う。
   })
 
   it('T112-18: footer-meta は 1 つだけ、カウンタ→バージョンの順で、初期状態は hidden', () => {
@@ -423,15 +425,15 @@ describe('フッター配置の静的ガード (T202, Issue #202)', () => {
     )
   })
 
-  it('T202-02: バージョンの右寄せは #build-version の auto マージンだけで行う', () => {
+  it('T202-02: バージョンの右寄せは #build-version の grid-column: 3 + justify-self: end のみで行い、margin-left は無い', () => {
     const version = cssBlock('.footer-meta #build-version')
-    expect(version).toContain('margin-left: auto')
-    expect(version).not.toContain('margin-left: 0')
-    // コンテナ側は左寄せ開始のままで、自身に auto マージンは持たない。
+    expect(version).toContain('grid-column: 3')
+    expect(version).toContain('justify-self: end')
+    // Issue #339: margin-left: auto による右寄せはグリッド配置へ置き換え。
+    // margin-left はバージョンにもコンテナにも無い。
+    expect(version).not.toContain('margin-left')
     const block = cssBlock('.footer-meta')
-    expect(block).not.toContain('margin-left: auto')
-    expect(block).toContain('justify-content: flex-start')
-    expect(block).not.toContain('space-between')
+    expect(block).not.toContain('margin-left')
   })
 
   it('T202-03: .footer-meta の文字組みとバー内部は変わらない', () => {
@@ -660,21 +662,18 @@ describe('フッター配置の静的ガード (T321, Issue #321)', () => {
     expect(tag).toContain('rel="noopener noreferrer"')
   })
 
-  it('T321-16: フッター内での位置は左クラスタ先頭 (カウンタ→バージョンより前)', () => {
+  it('T321-16: フッター内の DOM 順は カウンタ → ホームリンク → バージョン で、リンクは先頭要素ではない', () => {
     const footer = footerSlice()
+    expect(footer.indexOf('id="visit-counter"')).toBeGreaterThanOrEqual(0)
     expect(footer.indexOf('id="site-home-link"')).toBeGreaterThanOrEqual(0)
-    expect(footer.indexOf('id="site-home-link"')).toBeLessThan(
-      footer.indexOf('id="visit-counter"')
-    )
+    expect(footer.indexOf('id="build-version"')).toBeGreaterThanOrEqual(0)
+    // Issue #339: リンクは先頭要素ではなく、前にカウンタがある。
     expect(footer.indexOf('id="visit-counter"')).toBeLessThan(
+      footer.indexOf('id="site-home-link"')
+    )
+    expect(footer.indexOf('id="site-home-link"')).toBeLessThan(
       footer.indexOf('id="build-version"')
     )
-    // アンカー開始タグが slice 内の最初の要素であること
-    // (フッター開始タグの直後〜アンカーまでの間に他のタグが無い)。
-    const start = html.indexOf('class="footer-meta"')
-    const openEnd = html.indexOf('>', start) + 1
-    const aStart = html.indexOf('<a', openEnd)
-    expect(html.slice(openEnd, aStart)).not.toContain('<')
   })
 
   it('T321-17: インライン SVG は 1 つ、16x16 / viewBox / currentColor / aria-hidden で、path の d は空でない', () => {
@@ -733,5 +732,35 @@ describe('フッター配置の静的ガード (T321, Issue #321)', () => {
       'padding: 0 20px calc(4px + env(safe-area-inset-bottom))'
     )
     expect(block).toContain('font-size: 12px')
+  })
+})
+
+describe('フッター配置の静的ガード (T339, Issue #339)', () => {
+  it('T339-01: カウンタの列配置は grid-column: 1 + justify-self: start', () => {
+    const counter = cssBlock('.footer-meta #visit-counter')
+    expect(counter).toContain('grid-column: 1')
+    expect(counter).toContain('justify-self: start')
+  })
+
+  it('T339-02: ホームリンクの列配置は grid-column: 2 + justify-self: center', () => {
+    const link = cssBlock('.footer-meta #site-home-link')
+    expect(link).toContain('grid-column: 2')
+    expect(link).toContain('justify-self: center')
+  })
+
+  it('T339-03: .footer-meta[hidden] の display: none 規則が存在する (display: grid に勝つ形)', () => {
+    // コンテナが display: grid でも hidden 属性が勝つよう、明示規則を固定する。
+    expect(cssBlock('.footer-meta')).toContain('display: grid')
+    expect(cssBlock('.footer-meta[hidden]')).toContain('display: none')
+  })
+
+  it('T339-04: カウンタ hidden 時も中央・右が崩れない (子要素 hidden の display: none とリンク/バージョンの明示 grid-column)', () => {
+    // カウンタ (#visit-counter) が hidden のときも、それを消す規則と、
+    // リンク/バージョンが列を明示していることで中央・右の配置が保たれる。
+    expect(cssBlock('.footer-meta [hidden]')).toContain('display: none')
+    const link = cssBlock('.footer-meta #site-home-link')
+    expect(link).toContain('grid-column: 2')
+    const version = cssBlock('.footer-meta #build-version')
+    expect(version).toContain('grid-column: 3')
   })
 })
