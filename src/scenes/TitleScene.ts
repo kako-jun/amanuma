@@ -966,6 +966,11 @@ export class TitleScene extends Container {
   private placeMenuImageEntry(entry: MenuEntry, layout: TitleLayout): void {
     entry.node.x = layout.menuRightX
     entry.node.y = entry.centerY
+    // Issue #335 レビュー S1: この呼び出しで有効テクスチャから算出した
+    // 実効表示幅 (テクスチャ無効時は 0)。タップ判定幅は下で
+    // entry.displayWidth ではなくこちらから決め、stale な
+    // displayWidth (前回レイアウト等の残り) に依存しないようにする。
+    let effectiveDisplayWidth = 0
     if (entry.sprite) {
       const tex = entry.sprite.texture
       if (tex && tex.width > 0 && tex.height > 0) {
@@ -982,6 +987,7 @@ export class TitleScene extends Container {
         )
         entry.sprite.scale.set(scale)
         entry.displayWidth = tex.width * scale
+        effectiveDisplayWidth = entry.displayWidth
         entry.displayHeight = tex.height * scale
         // Issue #272: キャンバス右端ではなくインク (文字の芯) の右端が
         // 両言語で同じ線に来るよう、言語別アセットのインク余白の
@@ -1007,14 +1013,14 @@ export class TitleScene extends Container {
     // タップできなかったためである。他行 (CONTINUE 等) は本 Issue の
     // 対象外で従来どおり 320 のままにする。幅は max で取る: JA の
     // 「問題」は表示幅が 320 未満なので現行幅へ据え置かれ (縮小しない)、
-    // テクスチャ欠落時 (displayWidth = 0) も 320 になる。また
-    // displayWidth は Issue #319 の fit cap 適用後の実表示幅なので、
+    // テクスチャ欠落時も従来幅 320 になる。また実効表示幅は
+    // Issue #319 の fit cap 適用後の実表示幅なので、
     // ビュー幅 360 で cap が効くときは表示幅 344 に自動で追随する。
     // 判定は表示幅の算出 (上のスプライト拡縮) の後に決める必要がある
     // ため、hitArea の反映はここで行う。
     const hitWidth =
       entry.action === 'problem'
-        ? Math.max(layout.menuHitWidth, entry.displayWidth)
+        ? Math.max(layout.menuHitWidth, effectiveDisplayWidth)
         : layout.menuHitWidth
     entry.hitArea.x = -hitWidth
     entry.hitArea.y = -layout.menuLineHeight / 2

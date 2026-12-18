@@ -607,9 +607,13 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
       localStorage.setItem('amanuma:lang', lang)
       const scene = makeScene()
       const t = internals(scene)
+      // 「つづきから」行は条件付き投入のため、無いと無言で対象から
+      // 落ちてしまう (Issue #335 レビュー N3)。両言語とも存在を
+      // assert してから集合に入れる。
+      expect(t.continueEntry, `${lang}/continueEntry`).not.toBeNull()
       const targets: EntryShape[] = [
         ...t.entries.filter(e => e.action !== 'problem'),
-        ...(t.continueEntry ? [t.continueEntry] : []),
+        t.continueEntry!,
         ...t.problemPlayerEntries,
       ]
       // 前提: 人数行はメイン段 problem とは別集合で、action は single/battle。

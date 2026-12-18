@@ -15,8 +15,8 @@
 ## Unreleased
 
 - **タイトル画面メイン段の「問題」行のタップ判定幅を表示幅まで広げた (#335)**
-  - メイン段の画像行のタップ判定は全行一律で右端アンカーから 320px (`menuHitWidth`) だったが、EN の CHALLENGE 行は表示幅が横長 ≈384.49px / 縦長 ≈367.02px と 320 を超えており、判定の左端より左へはみ出した部分がタップできなかった。そこで `TitleScene.placeMenuImageEntry` で「問題」行 (`action === 'problem'`) だけ判定幅を `max(menuHitWidth, displayWidth)` とし、表示幅まで広げた
-  - `max` で取るため、表示幅が 320 未満の JA「問題」行は現行の 320 のまま (縮小しない)、テクスチャ欠落時 (`displayWidth` = 0) も 320 になる。ビュー幅 360 で Issue #319 の fit cap が効く場合は表示幅 344px に判定も自動で追随する。他行 (CONTINUE / SINGLE / BATTLE / SETTINGS、「つづきから」、問題段の人数行) は従来どおり 320 で不変。`addMenuImageItem` の初期 hitArea (320) はレイアウト前の既定として変更していない
+  - メイン段の画像行のタップ判定は全行一律で右端アンカーから 320px (`menuHitWidth`) だったが、EN の CHALLENGE 行は表示幅が横長 ≈384.49px / 縦長 ≈367.02px と 320 を超えており、判定の左端より左へはみ出した部分がタップできなかった。そこで `TitleScene.placeMenuImageEntry` で「問題」行 (`action === 'problem'`) だけ判定幅を `max(menuHitWidth, 実効表示幅)` とし、表示幅まで広げた
+  - `max` で取るため、表示幅が 320 未満の JA「問題」行は現行の 320 のまま (縮小しない)、テクスチャ欠落時も従来幅 320 になる。ビュー幅 360 で Issue #319 の fit cap が効く場合は表示幅 344px に判定も自動で追随する。他行 (CONTINUE / SINGLE / BATTLE / SETTINGS、「つづきから」、問題段の人数行) は従来どおり 320 で不変。`addMenuImageItem` の初期 hitArea (320) はレイアウト前の既定として変更していない
 - **問題エディタが自動でキーボードを出さないようにし、シードの既定を 1 にした (#320)**
   - kako の指示 (2026-12-18): CHALLENGE (問題) を選んだあとに自動的にキーボードが出てこないようにし、シードは 1 をデフォルトにする
   - 自動フォーカスの経路はモバイル幅 (375px) の実ブラウザで実測して特定した: 人数選択のタップは canvas の pointerdown → pointerup で処理され、pointerup の処理中にパネルが表示されるため、ブラウザがそのタップの互換 mousedown をタップ位置に現れた JSON テキストエリアへ配送し、その既定動作でフォーカスしていた (コード内に focus() 呼び出しは無い)。対策は `src/lib/problemPanel.ts` の入場時 1 回限りガード: パネル内への pointerdown が先行していない mousedown を 1 回だけ preventDefault する。ユーザーが欄をタップする場合は pointerdown が先行してガードが解けるため、通常通りフォーカスする。ガードはフォームを離れる (他モードへ遷移する) ときにも解除され、有効範囲はフォーム表示中に閉じる (消費されずに残ったガードがゲーム表示側の mousedown を遮らないため)。実測で、エディタ表示直後の `document.activeElement` が TEXTAREA から BODY になり、シード欄・テキストエリアへの直接タップでは通常通りフォーカスすることを確認した
