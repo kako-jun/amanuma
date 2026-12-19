@@ -601,8 +601,12 @@ export class GameScene {
       case 'right':
         this.board.tryMove(+1)
         break
-      case 'drop':
-        this.board.tryDrop()
+      case 'dropStart':
+        // ↓ 系キー押下中だけ加速 (Issue #363 で一本化)。
+        this.board.startFastFall()
+        break
+      case 'dropEnd':
+        this.board.endFastFall()
         break
       case 'hardDrop':
         this.board.tryHardDrop()
@@ -637,11 +641,8 @@ export class GameScene {
       case 'right':
         this.board.tryMove(+1)
         break
-      case 'drop':
-        this.board.tryDrop()
-        break
       case 'dropStart':
-        // ブロック下の長押し: 押している間だけ加速 (Issue #105)。
+        // ブロック下の長押し: 押している間だけ加速 (Issue #105 / #363)。
         this.board.startFastFall()
         break
       case 'dropEnd':

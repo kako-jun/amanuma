@@ -45,9 +45,13 @@ describe('KeyboardManager', () => {
     expect(received).toEqual(['right'])
   })
 
-  it('ArrowDown → drop', () => {
+  it('ArrowDown → keydown で dropStart、keyup で dropEnd (Issue #363)', () => {
     fire('ArrowDown')
-    expect(received).toEqual(['drop'])
+    expect(received).toEqual(['dropStart'])
+    window.dispatchEvent(
+      new KeyboardEvent('keyup', { key: 'ArrowDown', bubbles: true })
+    )
+    expect(received).toEqual(['dropStart', 'dropEnd'])
   })
 
   it('p / P → togglePause', () => {
@@ -202,11 +206,19 @@ describe('KeyboardManager', () => {
     const m = new KeyboardManager()
     m.onCommand(spy)
     m.attach(window)
+    // keydown → keyup → keydown の系列で dropStart / dropEnd / dropStart
+    // の 3 回が通知される (Issue #363: keyup 無しの 2 連 keydown は
+    // 押下集合で重複排除され dropStart は 1 回だけ)。
     fire('ArrowDown')
+    window.dispatchEvent(
+      new KeyboardEvent('keyup', { key: 'ArrowDown', bubbles: true })
+    )
     fire('ArrowDown')
     m.detach()
-    expect(spy).toHaveBeenCalledTimes(2)
-    expect(spy).toHaveBeenNthCalledWith(1, 'drop')
+    expect(spy).toHaveBeenCalledTimes(3)
+    expect(spy).toHaveBeenNthCalledWith(1, 'dropStart')
+    expect(spy).toHaveBeenNthCalledWith(2, 'dropEnd')
+    expect(spy).toHaveBeenNthCalledWith(3, 'dropStart')
   })
 })
 
@@ -259,9 +271,17 @@ describe('KeyboardManager の Issue #84 追加マッピング', () => {
     expect(received).toEqual(['left'])
   })
 
-  it('KB-N02: Numpad2 (key="2") → drop (code 優先で select2 にならない)', () => {
+  it('KB-N02: Numpad2 (key="2") → dropStart、keyup で dropEnd (code 優先で select2 にならない, Issue #363)', () => {
     fireKey('2', 'Numpad2')
-    expect(received).toEqual(['drop'])
+    expect(received).toEqual(['dropStart'])
+    window.dispatchEvent(
+      new KeyboardEvent('keyup', {
+        key: '2',
+        code: 'Numpad2',
+        bubbles: true,
+      })
+    )
+    expect(received).toEqual(['dropStart', 'dropEnd'])
   })
 
   it('KB-N03: Numpad3 (key="3") → right (code 優先で select3 にならない)', () => {
@@ -392,13 +412,12 @@ describe('KeyboardManager の Issue #84 追加マッピング', () => {
 /**
  * Issue #129: ↓ / ↑ の OS オートリピート対策。
  *
- * 'drop' / 'hardDrop' は「1 回の押下 = 対象ブロックへの 1 回の操作」
- * (drop は着地まで持続するラッチ + ブースト、hardDrop は即時着地) であり、
- * キーを押し続けたときに OS が連発するリピート keydown (repeat: true) は
- * 新しい押下ではない。リピートをそのまま通知すると、前ブロック宛ての
- * 長押しの残りが、スポーン直後の次ブロックへ DROP_BOOST + ラッチ
- * (または即時ハードドロップ) として効いてしまい、「スポーン直後の
- * 初速が速い」バグになる。リピートは drop / hardDrop に限り通知しない。
+ * 'dropStart' / 'hardDrop' は「1 回の押下 = 対象ブロックへの 1 回の操作」
+ * であり、キーを押し続けたときに OS が連発するリピート keydown
+ * (repeat: true) は新しい押下ではない。リピートを開始として通知すると、
+ * 前ブロック宛ての長押しの残りがスポーン直後の次ブロックへ効いてしまう。
+ * リピートは dropStart / hardDrop に限り通知しない (Issue #363 で drop は
+ * dropStart/dropEnd の対コマンド化し、開始は初回押下のみ、終了は keyup)。
  * 左右移動は長押し = リピートでの連続移動が従来仕様のため対象外。
  */
 describe('KeyboardManager のオートリピート (Issue #129)', () => {
@@ -428,11 +447,11 @@ describe('KeyboardManager のオートリピート (Issue #129)', () => {
     return ev
   }
 
-  it('KM129-01: ArrowDown のリピートは drop を再通知しない (初回のみ、preventDefault は維持)', () => {
+  it('KM129-01: ArrowDown のリピートは dropStart を再通知しない (初回のみ、preventDefault は維持)', () => {
     fireKey('ArrowDown')
     const ev = fireKey('ArrowDown', '', true)
     fireKey('ArrowDown', '', true)
-    expect(received).toEqual(['drop'])
+    expect(received).toEqual(['dropStart'])
     // 通知しなくてもスクロール抑制は維持する (押し続けで画面が動かない)。
     expect(ev.defaultPrevented).toBe(true)
   })
@@ -444,12 +463,12 @@ describe('KeyboardManager のオートリピート (Issue #129)', () => {
     expect(received).toEqual(['hardDrop'])
   })
 
-  it('KM129-03: テンキー Numpad2 / Numpad8 のリピートも drop / hardDrop を再通知しない', () => {
+  it('KM129-03: テンキー Numpad2 / Numpad8 のリピートも dropStart / hardDrop を再通知しない', () => {
     fireKey('2', 'Numpad2')
     fireKey('2', 'Numpad2', true)
     fireKey('8', 'Numpad8')
     fireKey('8', 'Numpad8', true)
-    expect(received).toEqual(['drop', 'hardDrop'])
+    expect(received).toEqual(['dropStart', 'hardDrop'])
   })
 
   it('KM129-04: 数字キー 8 (hardDrop) のリピートも再通知しない', () => {
@@ -465,26 +484,31 @@ describe('KeyboardManager のオートリピート (Issue #129)', () => {
     expect(received).toEqual(['left', 'left', 'right'])
   })
 
-  it('KM129-06: リピートでない ArrowDown はその都度 drop を通知する (離して再押下)', () => {
+  it('KM129-06: リピートでない ArrowDown は keyup を挟むごとに dropStart を通知する (離して再押下, Issue #363)', () => {
+    // keyup を挟まない 2 連 keydown は押下集合で重複排除され 1 回だけ。
+    // keyup で dropEnd が出て初めて、次の keydown が新しい開始になる。
     fireKey('ArrowDown')
-    fireKey('ArrowDown')
-    expect(received).toEqual(['drop', 'drop'])
-  })
-
-  it('KM129-07: タップ相当の押下は drop をちょうど 1 回通知し、間のリピートは挟まず、keyup 後の再押下で再び通知する', () => {
-    // 1 回の押下 (keydown 本体 + OS リピート連発) では drop は 1 回だけ。
-    fireKey('ArrowDown')
-    fireKey('ArrowDown', '', true)
-    fireKey('ArrowDown', '', true)
-    expect(received).toEqual(['drop'])
-    // キーを離し (KeyboardManager は keyup を購読しないため、離した事実は
-    // 次の repeat: false の keydown としてだけ現れる)、改めて押すと
-    // 新しい押下として再度通知される。
     window.dispatchEvent(
       new KeyboardEvent('keyup', { key: 'ArrowDown', bubbles: true })
     )
     fireKey('ArrowDown')
-    expect(received).toEqual(['drop', 'drop'])
+    expect(received).toEqual(['dropStart', 'dropEnd', 'dropStart'])
+  })
+
+  it('KM129-07: タップ相当の押下は dropStart をちょうど 1 回通知し、間のリピートは挟まず、keyup で dropEnd、再押下で再び dropStart (Issue #363)', () => {
+    // 1 回の押下 (keydown 本体 + OS リピート連発) では dropStart は 1 回だけ。
+    fireKey('ArrowDown')
+    fireKey('ArrowDown', '', true)
+    fireKey('ArrowDown', '', true)
+    expect(received).toEqual(['dropStart'])
+    // KeyboardManager は keyup も購読する (Issue #363): 離すと dropEnd が
+    // 通知され、改めて押すと新しい押下として dropStart が再度通知される。
+    window.dispatchEvent(
+      new KeyboardEvent('keyup', { key: 'ArrowDown', bubbles: true })
+    )
+    expect(received).toEqual(['dropStart', 'dropEnd'])
+    fireKey('ArrowDown')
+    expect(received).toEqual(['dropStart', 'dropEnd', 'dropStart'])
   })
 })
 
@@ -541,10 +565,12 @@ describe('KeyboardManager のバトルチャンネル (Issue #49)', () => {
   it('KB49-KM-01: P1 キー (a d s w q e) はバトルチャンネルへ player=1 で流れ、共有へは流れない', () => {
     registerBattle()
     for (const key of ['a', 'd', 's', 'w', 'q', 'e']) fire(key)
+    // 's' は dropStart のみ: keyup を発行していないため dropEnd は
+    // 含まれない (Issue #363)。
     expect(battle).toEqual([
       { player: 1, command: 'left' },
       { player: 1, command: 'right' },
-      { player: 1, command: 'drop' },
+      { player: 1, command: 'dropStart' },
       { player: 1, command: 'hardDrop' },
       { player: 1, command: 'rotateLeft' },
       { player: 1, command: 'rotateRight' },
@@ -563,10 +589,11 @@ describe('KeyboardManager のバトルチャンネル (Issue #49)', () => {
       '.',
     ])
       fire(key)
+    // ArrowDown は dropStart のみ (keyup 未発行のため dropEnd なし)。
     expect(battle).toEqual([
       { player: 2, command: 'left' },
       { player: 2, command: 'right' },
-      { player: 2, command: 'drop' },
+      { player: 2, command: 'dropStart' },
       { player: 2, command: 'hardDrop' },
       { player: 2, command: 'rotateLeft' },
       { player: 2, command: 'rotateRight' },
@@ -580,7 +607,7 @@ describe('KeyboardManager のバトルチャンネル (Issue #49)', () => {
     expect(battle).toEqual([
       { player: 1, command: 'left' },
       { player: 1, command: 'right' },
-      { player: 1, command: 'drop' },
+      { player: 1, command: 'dropStart' },
       { player: 1, command: 'hardDrop' },
       { player: 1, command: 'rotateLeft' },
       { player: 1, command: 'rotateRight' },
@@ -633,7 +660,7 @@ describe('KeyboardManager のバトルチャンネル (Issue #49)', () => {
 
   it('KB49-KM-07: バトルハンドラ未登録では矢印キーは従来通り共有ストリームへ落ちる', () => {
     const events = ['ArrowLeft', 'ArrowDown', 'ArrowUp'].map(key => fire(key))
-    expect(shared).toEqual(['left', 'drop', 'hardDrop'])
+    expect(shared).toEqual(['left', 'dropStart', 'hardDrop'])
     expect(battle).toEqual([])
     for (const ev of events) expect(ev.defaultPrevented).toBe(true)
   })
@@ -656,7 +683,7 @@ describe('KeyboardManager のバトルチャンネル (Issue #49)', () => {
     expect(evA.defaultPrevented).toBe(false)
   })
 
-  it('KB49-KM-10: drop / hardDrop のリピートは両プレイヤーとも抑制され、preventDefault は維持される (Issue #129)', () => {
+  it('KB49-KM-10: dropStart / hardDrop のリピートは両プレイヤーとも抑制され、preventDefault は維持される (Issue #129 / #363)', () => {
     registerBattle()
     fire('s')
     const suppressedP1Drop = fire('s', { repeat: true })
@@ -668,9 +695,9 @@ describe('KeyboardManager のバトルチャンネル (Issue #49)', () => {
     fire('ArrowUp')
     fire('ArrowUp', { repeat: true })
     expect(battle).toEqual([
-      { player: 1, command: 'drop' },
+      { player: 1, command: 'dropStart' },
       { player: 1, command: 'hardDrop' },
-      { player: 2, command: 'drop' },
+      { player: 2, command: 'dropStart' },
       { player: 2, command: 'hardDrop' },
     ])
     expect(suppressedP1Drop.defaultPrevented).toBe(true)
@@ -714,5 +741,171 @@ describe('KeyboardManager のバトルチャンネル (Issue #49)', () => {
     expect(evA.defaultPrevented).toBe(false)
     expect(evArrow.defaultPrevented).toBe(false)
     input.remove()
+  })
+})
+
+/**
+ * Issue #363 の新規観点: 複数 ↓ 系キーの同時押しと、押下記録なしの keyup。
+ *
+ * ↓ 系キーはスコープ (shared / battle:1 / battle:2) ごとに押下集合で
+ * 管理され、スコープ内で最初の keydown だけが dropStart、最後の keyup
+ * だけが dropEnd になる。押下記録の無い keyup は何も通知しない。
+ */
+describe('KeyboardManager の長押し対コマンドの合成 (Issue #363)', () => {
+  let manager: KeyboardManager
+  let received: KeyboardCommand[]
+  let battle: BattleKeyboardCommand[]
+
+  beforeEach(() => {
+    manager = new KeyboardManager()
+    received = []
+    battle = []
+    manager.onCommand(cmd => received.push(cmd))
+    manager.attach(window)
+  })
+
+  afterEach(() => {
+    manager.detach()
+  })
+
+  function down(key: string, code = ''): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key,
+        code,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  }
+  function up(key: string, code = ''): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keyup', { key, code, bubbles: true, cancelable: true })
+    )
+  }
+
+  it('KM363-01: ArrowDown と Numpad2 の同時押しでは、先に離した方で dropEnd は出ず、最後の keyup で初めて dropEnd が出る', () => {
+    down('ArrowDown')
+    expect(received).toEqual(['dropStart'])
+    // 2 本目の ↓ 系キーは新たな開始ではない (dropStart は増えない)。
+    down('2', 'Numpad2')
+    expect(received).toEqual(['dropStart'])
+    // 先に ArrowDown を離しても Numpad2 が押下中のため dropEnd は出ない。
+    up('ArrowDown')
+    expect(received).toEqual(['dropStart'])
+    // 最後の 1 つを離した時点で初めて dropEnd。
+    up('2', 'Numpad2')
+    expect(received).toEqual(['dropStart', 'dropEnd'])
+  })
+
+  it('KM363-02: 押下記録なしの単独 keyup では dropEnd は出ない', () => {
+    up('ArrowDown')
+    up('2', 'Numpad2')
+    expect(received).toEqual([])
+  })
+
+  it('KM363-03: detach 後の keyup では dropEnd は出ず、detach で押下集合が破棄されるため再 attach 後の keyup も誤発火しない', () => {
+    down('ArrowDown')
+    expect(received).toEqual(['dropStart'])
+    manager.detach()
+    // detach 中は購読自体が無い。
+    up('ArrowDown')
+    expect(received).toEqual(['dropStart'])
+    // 再 attach 後も、破棄された押下記録に対応する keyup は無発火。
+    manager.attach(window)
+    up('ArrowDown')
+    expect(received).toEqual(['dropStart'])
+    // 新しい押下は通常通り対コマンドになる。
+    down('ArrowDown')
+    up('ArrowDown')
+    expect(received).toEqual(['dropStart', 'dropStart', 'dropEnd'])
+  })
+
+  it('KM363-05: バトルキーを押したままハンドラを解除して離しても、再登録後の同じキーの押下で dropStart が発火する (s)', () => {
+    const unsubBattle = manager.onBattleCommand(cmd => battle.push(cmd))
+    down('s')
+    expect(battle).toEqual([{ player: 1, command: 'dropStart' }])
+    // シーン遷移相当: バトルハンドラを解除してからキーを離す。
+    // keyup 時点ではバトル分岐の通知先が無いが、押下記録は解放される。
+    unsubBattle()
+    up('s')
+    expect(battle).toEqual([{ player: 1, command: 'dropStart' }])
+    // 次のバトルでハンドラを再登録し、同じキーを押すと通常通り発火する。
+    manager.onBattleCommand(cmd => battle.push(cmd))
+    down('s')
+    expect(battle).toEqual([
+      { player: 1, command: 'dropStart' },
+      { player: 1, command: 'dropStart' },
+    ])
+    up('s')
+    expect(battle).toEqual([
+      { player: 1, command: 'dropStart' },
+      { player: 1, command: 'dropStart' },
+      { player: 1, command: 'dropEnd' },
+    ])
+  })
+
+  it('KM363-06: バトルキーを押したままハンドラを解除して離しても、再登録後の同じキーの押下で dropStart が発火する (ArrowDown)', () => {
+    const unsubBattle = manager.onBattleCommand(cmd => battle.push(cmd))
+    down('ArrowDown')
+    expect(battle).toEqual([{ player: 2, command: 'dropStart' }])
+    unsubBattle()
+    up('ArrowDown')
+    expect(battle).toEqual([{ player: 2, command: 'dropStart' }])
+    // 共有側へも dropEnd / dropStart が漏れていないこと。
+    expect(received).toEqual([])
+    manager.onBattleCommand(cmd => battle.push(cmd))
+    down('ArrowDown')
+    expect(battle).toEqual([
+      { player: 2, command: 'dropStart' },
+      { player: 2, command: 'dropStart' },
+    ])
+    up('ArrowDown')
+    expect(battle).toEqual([
+      { player: 2, command: 'dropStart' },
+      { player: 2, command: 'dropStart' },
+      { player: 2, command: 'dropEnd' },
+    ])
+  })
+
+  it('KM363-07: 共有で押した ArrowDown をバトルハンドラ登録中に離しても、押下記録が残らず次の共有押下で dropStart が発火する', () => {
+    down('ArrowDown')
+    expect(received).toEqual(['dropStart'])
+    // シーン遷移相当: 押したままバトルハンドラが登録され、その状態で
+    // 離す。keyup がバトル分岐に遮られても共有の押下記録は解放される。
+    const unsubBattle = manager.onBattleCommand(cmd => battle.push(cmd))
+    up('ArrowDown')
+    expect(received).toEqual(['dropStart', 'dropEnd'])
+    expect(battle).toEqual([])
+    unsubBattle()
+    down('ArrowDown')
+    expect(received).toEqual(['dropStart', 'dropEnd', 'dropStart'])
+    up('ArrowDown')
+    expect(received).toEqual(['dropStart', 'dropEnd', 'dropStart', 'dropEnd'])
+  })
+
+  it('KM363-04: バトルでもプレイヤーごとに独立 — P1 の s と P2 の ArrowDown は互いの dropEnd を早めない', () => {
+    manager.onBattleCommand(cmd => battle.push(cmd))
+    down('s')
+    down('ArrowDown')
+    expect(battle).toEqual([
+      { player: 1, command: 'dropStart' },
+      { player: 2, command: 'dropStart' },
+    ])
+    // P2 を離しても P1 の保持は続く (P1 の dropEnd は出ない)。
+    up('ArrowDown')
+    expect(battle).toEqual([
+      { player: 1, command: 'dropStart' },
+      { player: 2, command: 'dropStart' },
+      { player: 2, command: 'dropEnd' },
+    ])
+    up('s')
+    expect(battle).toEqual([
+      { player: 1, command: 'dropStart' },
+      { player: 2, command: 'dropStart' },
+      { player: 2, command: 'dropEnd' },
+      { player: 1, command: 'dropEnd' },
+    ])
+    expect(received).toEqual([])
   })
 })

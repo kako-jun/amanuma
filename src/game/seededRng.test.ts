@@ -67,3 +67,11 @@ describe('seededRng (Issue #169)', () => {
     expect(draw()).toEqual(first)
   })
 })
+
+describe('お邪魔値と干ばつ防止の分離 (Issue #360 REG)', () => {
+  it('REG-04(a): generateGarbageValue は r=0 / 0.5 / 0.999 で 1 / 4 / 6 (干ばつ確率の対象外で 7 にならない)', () => {
+    expect(generateGarbageValue(() => 0)).toBe(1)
+    expect(generateGarbageValue(() => 0.5)).toBe(4)
+    expect(generateGarbageValue(() => 0.999)).toBe(6)
+  })
+})

@@ -35,7 +35,7 @@ import type { SoundManager } from '../audio/SoundManager'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { TouchManager, type TouchCommand } from '../input/TouchManager'
 import { AIR_PHASE_MS, SPAWN_ROW, spawnNextBlock } from '../game/spawn'
-import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
+import { FAST_FALL_VELOCITY } from '../input/constants'
 import {
   createInitialGameState,
   type BlockValue,
@@ -862,7 +862,7 @@ describe('BattleScene の hardDrop 配線 (Issue #84)', () => {
     expect(JSON.stringify(p2State)).toBe(p2Before)
   })
 
-  it('VS-HD02: タッチ hardDrop (上スワイプ) は P1 にだけ届き、P2 の state は完全不変', () => {
+  it('VS-HD02: タッチ hardDrop (P1 ストリップ内・矩形より上のタップ) は P1 にだけ届き、P2 の state は完全不変 (Issue #363)', () => {
     const { p1State, p2State } = setupStates()
     const p2Before = JSON.stringify(p2State)
     canvas = document.createElement('canvas')
@@ -883,6 +883,23 @@ describe('BattleScene の hardDrop 配線 (Issue #84)', () => {
     document.body.appendChild(canvas)
     touch = new TouchManager()
     touch.attach(canvas)
+    // provider 設定下 (テリトリー数 2): P1 ストリップ 80..120 /
+    // P2 ストリップ 280..320、矩形 top=200 / bottom=248。
+    touch.setTapSplitProvider(
+      () => ({
+        areas: [
+          {
+            rect: { startPx: 80, endPx: 120, topPx: 200, bottomPx: 248 },
+            centerPx: 100,
+          },
+          {
+            rect: { startPx: 280, endPx: 320, topPx: 200, bottomPx: 248 },
+            centerPx: 300,
+          },
+        ],
+      }),
+      2
+    )
     unsub = scene!.attachInputs(new KeyboardManager(), touch)
 
     const firePointer = (
@@ -900,9 +917,9 @@ describe('BattleScene の hardDrop 配線 (Issue #84)', () => {
         })
       )
     }
-    firePointer('pointerdown', 100, 300)
-    firePointer('pointermove', 100, 200)
-    firePointer('pointerup', 100, 200)
+    // P1 ストリップ内・矩形より上のタップ → P1 の hardDrop。
+    firePointer('pointerdown', 100, 100)
+    firePointer('pointerup', 100, 100)
 
     expect(p1State.board[9][2]).toBe(1)
     expect(p1State.fallingBlock).toBeNull()
@@ -1519,12 +1536,12 @@ describe('BattleScene の restart 配線 (Issue #87)', () => {
     expect(nextP1.fallingBlock!.col).toBe(colBefore + 1)
   })
 
-  it('VS87-12: 落下中に fast-fall をラッチして R を押しても、新ブロックの velocity は FAST_FALL_VELOCITY に引き上げられない', () => {
+  it('VS87-12: 落下中に fast-fall を保持して R を押しても、新ブロックの velocity は FAST_FALL_VELOCITY に引き上げられない', () => {
     scene = new BattleScene({})
     const p1State = freshState()
     const p2State = freshState()
-    // 水中落下中 (空中フェーズなし) のブロックに ↓ でラッチを立てる。
-    // Issue #49 で ArrowDown は P2 の drop になったため、対象は P2。
+    // 水中落下中 (空中フェーズなし) のブロックに ↓ で保持を立てる。
+    // Issue #49 で ArrowDown は P2 の dropStart になったため、対象は P2。
     p2State.fallingBlock = { value: 1, col: 2, row: 3.5, velocity: 0 }
     scene.initWithStates(p1State, p2State)
 
@@ -1534,12 +1551,12 @@ describe('BattleScene の restart 配線 (Issue #87)', () => {
     scene.setRestartSource({ build })
     attach()
 
-    pressKey('ArrowDown') // 実キーパスで P2 に tryDrop (ラッチ) を届ける。
+    pressKey('ArrowDown') // 実キーパスで P2 に dropStart を届ける (即時ブースト無し)。
     expect(
-      (scene.p2 as unknown as { fastFallLatched: boolean }).fastFallLatched
+      (scene.p2 as unknown as { fastFallHeld: boolean }).fastFallHeld
     ).toBe(true)
     scene.p2.update(ticker(16))
-    // ラッチで下限まで引き上げられた速度が物理ステップの抗力で僅かに
+    // 保持の下限まで引き上げられた速度が物理ステップの抗力で僅かに
     // 減衰した値 (FAST_FALL_VELOCITY 付近) になっている。
     expect(p2State.fallingBlock!.velocity).toBeGreaterThan(
       FAST_FALL_VELOCITY - 1
@@ -1549,7 +1566,7 @@ describe('BattleScene の restart 配線 (Issue #87)', () => {
     expect(scene.p2.getState()).toBe(nextP2)
     expect(nextP2.fallingBlock!.velocity).toBe(0)
 
-    // 空中フェーズを抜けて数 tick 進めても、旧ラッチは新ブロックに
+    // 空中フェーズを抜けて数 tick 進めても、旧保持は新ブロックに
     // 漏れず velocity は fast-fall 下限まで引き上げられない。
     scene.p2.update(ticker(AIR_PHASE_MS))
     for (let i = 0; i < 5; i++) scene.p2.update(ticker(16))
@@ -1844,12 +1861,11 @@ describe('BattleScene の長押し配線 (Issue #105)', () => {
     expect(JSON.stringify(p2State)).toBe(p2Before)
   })
 
-  it('VS105-02: 長押しを保持したまま着地・スポーンを跨いでも新ブロックは加速せず、離した時に tryDrop も出ない (P2 不変)', async () => {
+  it('VS105-02: 長押しを保持したまま着地・スポーンを跨いでも新ブロックは加速せず、離しても追加発火せず end が 1 回だけ出る (P2 不変)', async () => {
     const { p1State, p2State } = setup(8.5)
     const p2Before = JSON.stringify(p2State)
     const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
     const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
-    const tryDrop = vi.spyOn(PlayerBoard.prototype, 'tryDrop')
 
     firePointer('pointerdown', BELOW.x, BELOW.y)
     vi.advanceTimersByTime(100)
@@ -1870,10 +1886,10 @@ describe('BattleScene の長押し配線 (Issue #105)', () => {
     expect(p1State.fallingBlock!.velocity).toBeGreaterThan(0)
     expect(p1State.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
 
-    // ここで離す: dropEnd は届くが、ラッチ式 tryDrop は重ねない。
+    // ここで離す: dropEnd が 1 回だけ届き、追加の発火は重ならない。
     firePointer('pointerup', BELOW.x, BELOW.y)
     expect(end).toHaveBeenCalledTimes(1)
-    expect(tryDrop).not.toHaveBeenCalled()
+    expect(start).toHaveBeenCalledTimes(1)
     expect(JSON.stringify(p2State)).toBe(p2Before)
   })
 
@@ -2887,9 +2903,9 @@ describe('BattleScene のリザルト凍結 (Issue #150)', () => {
     for (let i = 0; i < 10; i++) scene.update(ticker(100))
     scene.p1.tryMove(1)
     scene.p1.tryRotate('left')
-    scene.p1.tryDrop()
     scene.p1.tryHardDrop()
     scene.p1.startFastFall()
+    scene.p1.endFastFall()
     scene.p1.togglePause()
     for (let i = 0; i < 10; i++) scene.update(ticker(100))
 
@@ -3521,9 +3537,8 @@ describe('BattleScene の着水ゲート (Issue #174)', () => {
   }
 
   interface BoardGate {
-    fastFallLatched: boolean
-    fastFallLatchBlock: unknown
     fastFallHeld: boolean
+    fastFallHeldBlock: unknown
   }
   function gate(board: PlayerBoard): BoardGate {
     return board as unknown as BoardGate
@@ -3542,7 +3557,7 @@ describe('BattleScene の着水ゲート (Issue #174)', () => {
     return { p1State, p2State }
   }
 
-  it('N174-01: P2 の空中タッチ drop / dropStart は破棄され P1 は不変、着水後の drop で初めて効く', () => {
+  it('N174-01: P2 の空中タッチ dropStart は破棄され P1 は不変、着水後の dropStart 保持で初めて効く (Issue #363)', () => {
     const { p1State, p2State } = setupHovering()
     const p1Before = JSON.stringify(p1State)
     keyboard = new KeyboardManager()
@@ -3550,47 +3565,46 @@ describe('BattleScene の着水ゲート (Issue #174)', () => {
     unsub = scene!.attachInputs(keyboard, touch)
     const p2Block = p2State.fallingBlock!
 
-    // P2 テリトリー (areaIndex 1) の下タップ相当: ゲートで破棄される。
-    dispatchTouch('drop', 1)
-    expect(p2Block.velocity).toBe(0)
-    expect(p2Block.row).toBe(SPAWN_ROW)
-    expect(gate(scene!.p2).fastFallLatched).toBe(false)
-
-    // P2 テリトリーの下ゾーン長押し開始相当: 保持状態も立たない。
+    // P2 テリトリーの下ゾーン長押し開始相当: ゲートで破棄され、
+    // 保持状態も立たない (Issue #363 でタッチ単発 'drop' は撤去された
+    // ため、前半は dropStart の破棄のみで固定する)。
     dispatchTouch('dropStart', 1)
     expect(p2Block.velocity).toBe(0)
     expect(p2Block.row).toBe(SPAWN_ROW)
     expect(gate(scene!.p2).fastFallHeld).toBe(false)
-    expect(gate(scene!.p2).fastFallLatched).toBe(false)
 
-    // P1 はどちらの入力でも完全不変。
+    // P1 は完全不変。
     expect(JSON.stringify(p1State)).toBe(p1Before)
 
     // P2 を着水まで進める (空中満了 → 自由落下 → 着水)。破棄された
-    // 押下が持ち越されていないため、着水してもラッチは立たない。
+    // 押下が持ち越されていないため、着水しても held は立たない。
     scene!.p2.update(ticker(AIR_PHASE_MS))
     for (let i = 0; i < 100 && p2Block.row < -0.5; i++) {
       scene!.p2.update(ticker(16))
     }
     expect(p2Block.row).toBeGreaterThanOrEqual(-0.5)
-    expect(gate(scene!.p2).fastFallLatched).toBe(false)
+    expect(gate(scene!.p2).fastFallHeld).toBe(false)
     expect(p2Block.velocity).toBeLessThan(FAST_FALL_VELOCITY)
 
-    // 着水後の改めての drop で初めてブースト + ラッチが P2 にかかる。
+    // 着水後の改めての dropStart で初めて P2 に held が立つ。即時
+    // ブーストは無いため velocity は不変で、次の update で速度下限が
+    // 効き、dropEnd で解除される (保持中のみ加速)。
     const velocityBefore = p2Block.velocity
-    dispatchTouch('drop', 1)
-    expect(p2Block.velocity).toBeCloseTo(
-      velocityBefore + DROP_BOOST_VELOCITY,
-      6
-    )
-    expect(gate(scene!.p2).fastFallLatched).toBe(true)
-    expect(gate(scene!.p2).fastFallLatchBlock).toBe(p2Block)
+    dispatchTouch('dropStart', 1)
+    expect(gate(scene!.p2).fastFallHeld).toBe(true)
+    expect(gate(scene!.p2).fastFallHeldBlock).toBe(p2Block)
+    expect(p2Block.velocity).toBe(velocityBefore)
+    scene!.p2.update(ticker(16))
+    expect(p2Block.velocity).toBeGreaterThan(10)
+    expect(p2Block.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+    dispatchTouch('dropEnd', 1)
+    expect(gate(scene!.p2).fastFallHeld).toBe(false)
 
     // それでも P1 は完全不変のまま。
     expect(JSON.stringify(p1State)).toBe(p1Before)
   })
 
-  it('N174-02: 空中キーボード drop は P1 (s) / P2 (ArrowDown) とも破棄され、相手は完全不変', () => {
+  it('N174-02: 空中キーボード dropStart は P1 (s) / P2 (ArrowDown) とも gate で破棄され、相手は完全不変 (Issue #363)', () => {
     const { p1State, p2State } = setupHovering()
     const p1Before = JSON.stringify(p1State)
     const p2Before = JSON.stringify(p2State)
@@ -3598,8 +3612,9 @@ describe('BattleScene の着水ゲート (Issue #174)', () => {
     keyboard.attach(window)
     unsub = scene!.attachInputs(keyboard, null)
 
-    // P1 のバトル drop キー s: 空中フェーズのゲートで破棄される
-    // (Issue #174 の性質を Issue #49 のバトルチャンネル経由で確認する)。
+    // P1 のバトル drop キー s: dropStart として届くが空中フェーズの
+    // ゲートで破棄される (Issue #174 の性質を Issue #49 のバトル
+    // チャンネル経由で確認する)。
     window.dispatchEvent(
       new KeyboardEvent('keydown', {
         key: 's',
@@ -3608,15 +3623,15 @@ describe('BattleScene の着水ゲート (Issue #174)', () => {
       })
     )
 
-    // P1 はホバーのまま (ブースト・ラッチなし)、P2 は完全不変。
+    // P1 はホバーのまま (held は立たない)、P2 は完全不変。
     expect(p1State.fallingBlock!.velocity).toBe(0)
     expect(p1State.fallingBlock!.row).toBe(SPAWN_ROW)
-    expect(gate(scene!.p1).fastFallLatched).toBe(false)
+    expect(gate(scene!.p1).fastFallHeld).toBe(false)
     expect(JSON.stringify(p1State)).toBe(p1Before)
     expect(JSON.stringify(p2State)).toBe(p2Before)
 
-    // P2 のバトル drop キー ArrowDown: こちらも空中フェーズの
-    // ゲートで破棄され、P1 は完全不変のまま。
+    // P2 のバトル drop キー ArrowDown: こちらも dropStart として
+    // 届くが空中フェーズのゲートで破棄され、P1 は完全不変のまま。
     window.dispatchEvent(
       new KeyboardEvent('keydown', {
         key: 'ArrowDown',
@@ -3627,7 +3642,7 @@ describe('BattleScene の着水ゲート (Issue #174)', () => {
 
     expect(p2State.fallingBlock!.velocity).toBe(0)
     expect(p2State.fallingBlock!.row).toBe(SPAWN_ROW)
-    expect(gate(scene!.p2).fastFallLatched).toBe(false)
+    expect(gate(scene!.p2).fastFallHeld).toBe(false)
     expect(JSON.stringify(p2State)).toBe(p2Before)
     expect(JSON.stringify(p1State)).toBe(p1Before)
   })
@@ -3902,12 +3917,29 @@ describe('BattleScene の 2 人キーボード配線 (Issue #49)', () => {
     expect(JSON.stringify(p2State)).toBe(p2Before)
   })
 
-  it('KB49-BS-03: s は P1 だけに drop ブーストをかける', () => {
+  it('KB49-BS-03: s は P1 だけに長押し加速をかける (keydown 直後は不変、update で FAST_FALL 付近、keyup で通常減衰へ, Issue #363)', () => {
     const { p1State, p2State } = setupStates()
     const p2Before = JSON.stringify(p2State)
     attach()
     fire('s')
-    expect(p1State.fallingBlock!.velocity).toBe(DROP_BOOST_VELOCITY)
+    // keydown 直後は即時ブーストが無く velocity は不変 (held のみ立つ)。
+    expect(p1State.fallingBlock!.velocity).toBe(0)
+    expect(
+      (scene!.p1 as unknown as { fastFallHeld: boolean }).fastFallHeld
+    ).toBe(true)
+    // update 1 回で深水の下限パターン (11.8848) になる。
+    scene!.p1.update({ deltaMS: 16 } as unknown as Ticker)
+    expect(p1State.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
+    // keyup で dropEnd が届き、以後は通常減衰に戻る。
+    window.dispatchEvent(
+      new KeyboardEvent('keyup', { key: 's', bubbles: true, cancelable: true })
+    )
+    expect(
+      (scene!.p1 as unknown as { fastFallHeld: boolean }).fastFallHeld
+    ).toBe(false)
+    scene!.p1.update({ deltaMS: 16 } as unknown as Ticker)
+    expect(p1State.fallingBlock!.velocity).toBeCloseTo(11.7725, 3)
+    expect(p1State.fallingBlock!.velocity).toBeLessThan(11.8848)
     expect(JSON.stringify(p2State)).toBe(p2Before)
   })
 
@@ -3942,7 +3974,11 @@ describe('BattleScene の 2 人キーボード配線 (Issue #49)', () => {
     fire('D')
     expect(p1State.fallingBlock!.col).toBe(2)
     fire('S')
-    expect(p1State.fallingBlock!.velocity).toBe(DROP_BOOST_VELOCITY)
+    // S も dropStart: keydown 直後は velocity 不変で held のみ立ち、
+    // update 1 回で FAST_FALL 付近 (11.8848) になる (KB49-BS-03 と同内容)。
+    expect(p1State.fallingBlock!.velocity).toBe(0)
+    scene!.p1.update({ deltaMS: 16 } as unknown as Ticker)
+    expect(p1State.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
     fire('W')
     expect(p1State.board[9][2]).toBe(1)
     expect(p1State.fallingBlock).toBeNull()
@@ -3977,13 +4013,64 @@ describe('BattleScene の 2 人キーボード配線 (Issue #49)', () => {
     expect(JSON.stringify(p1State)).toBe(p1Before)
   })
 
-  it('KB49-BS-09: ArrowDown は P2 だけに drop ブーストをかける', () => {
+  it('KB49-BS-09: ArrowDown は P2 だけに長押し加速をかける (KB49-BS-03 の P2 版, Issue #363)', () => {
     const { p1State, p2State } = setupStates()
     const p1Before = JSON.stringify(p1State)
     attach()
     fire('ArrowDown')
-    expect(p2State.fallingBlock!.velocity).toBe(1 + DROP_BOOST_VELOCITY)
+    // keydown 直後は即時ブーストが無く velocity は不変 (held のみ立つ)。
+    expect(p2State.fallingBlock!.velocity).toBe(1)
+    expect(
+      (scene!.p2 as unknown as { fastFallHeld: boolean }).fastFallHeld
+    ).toBe(true)
+    // update 1 回で深水の下限パターン (11.8848) になる。
+    scene!.p2.update({ deltaMS: 16 } as unknown as Ticker)
+    expect(p2State.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
+    // keyup で解除され、以後は通常減衰に戻る。
+    window.dispatchEvent(
+      new KeyboardEvent('keyup', {
+        key: 'ArrowDown',
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+    expect(
+      (scene!.p2 as unknown as { fastFallHeld: boolean }).fastFallHeld
+    ).toBe(false)
+    scene!.p2.update({ deltaMS: 16 } as unknown as Ticker)
+    expect(p2State.fallingBlock!.velocity).toBeLessThan(11.8848)
     expect(JSON.stringify(p1State)).toBe(p1Before)
+  })
+
+  it('KB49-BS-13: P1 が s を保持中に P2 が ArrowDown を押して離しても、P1 の held は続く (Issue #363)', () => {
+    const { p1State, p2State } = setupStates()
+    attach()
+    const heldOf = (board: PlayerBoard): boolean =>
+      (board as unknown as { fastFallHeld: boolean }).fastFallHeld
+    const keyUp = (key: string): void => {
+      window.dispatchEvent(
+        new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true })
+      )
+    }
+
+    fire('s')
+    expect(heldOf(scene!.p1)).toBe(true)
+    expect(heldOf(scene!.p2)).toBe(false)
+
+    // P2 が押して離しても、P1 の保持は影響を受けない。
+    fire('ArrowDown')
+    expect(heldOf(scene!.p2)).toBe(true)
+    keyUp('ArrowDown')
+    expect(heldOf(scene!.p2)).toBe(false)
+    expect(heldOf(scene!.p1)).toBe(true)
+
+    // P1 は保持中のまま加速が続く。
+    scene!.p1.update({ deltaMS: 16 } as unknown as Ticker)
+    expect(p1State.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
+    expect(p2State.fallingBlock!.velocity).toBe(1)
+
+    keyUp('s')
+    expect(heldOf(scene!.p1)).toBe(false)
   })
 
   it('KB49-BS-10: ArrowUp は P2 だけをハードドロップする', () => {

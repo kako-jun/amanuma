@@ -266,7 +266,12 @@ describe('PlayerBoard.pauseIfPlaying (Issue #342)', () => {
       playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'chain-up')
     ).toEqual([])
     // (b) 中断時点から state は進まない (2 段目は消えず、次スポーンも無い)。
-    expect(board.getState()).toEqual(atPause)
+    // Issue #360 の例外が 1 つだけある: ポーズ前に実際に消えた 1 段目
+    // (3+4 = 2 件) は、中断された連鎖でも runChain が返した totalClears
+    // として clearsSinceSeven へ加算される (消えた事実は変わらないため)。
+    // atPause はポーズ直後のスナップショットで加算前のため、期待値は
+    // そこへ clearsSinceSeven: 2 を織り込んだものになる。
+    expect(board.getState()).toEqual({ ...atPause, clearsSinceSeven: 2 })
     expect(state.fallingBlock).toBeNull()
     // 連鎖シーケンス自体は打ち切られて終了している (継続側がぶら下がらない)。
     expect(isChaining(board)).toBe(false)
