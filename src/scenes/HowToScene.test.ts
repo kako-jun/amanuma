@@ -408,4 +408,44 @@ describe('HowToScene (Issue #365)', () => {
     scene.applyLayout(800, 650)
     expect(fromSpy.mock.calls.length).toBe(afterCreate)
   })
+
+  it('TC365-H38: destroy は生成テクスチャ (焼き込みパネル・図フェザーマスク) だけを破棄し、共有テクスチャ (背景プレート・図シート) は破棄しない', () => {
+    installCanvasStub()
+    const { scene } = makeScene()
+    const t = internals(scene)
+    expect(t.panelSprite).not.toBeNull()
+    expect(t.diagramMask).not.toBeNull()
+    const panelTex = t.panelSprite!.texture
+    const maskTex = t.diagramMask!.texture
+    // 生成テクスチャは共有テクスチャとは別物であることを先に固定する。
+    expect(panelTex).not.toBe(h.wideTex)
+    expect(panelTex).not.toBe(h.diagramTex)
+    expect(maskTex).not.toBe(h.diagramTex)
+    expect(panelTex.destroyed).toBe(false)
+    expect(maskTex.destroyed).toBe(false)
+    scene.destroy()
+    expect(panelTex.destroyed).toBe(true)
+    expect(maskTex.destroyed).toBe(true)
+    // 共有アセット (背景プレート両向き・図シート) は破棄されない。
+    expect(h.wideTex!.destroyed).toBe(false)
+    expect(h.roomTex!.destroyed).toBe(false)
+    expect(h.diagramTex!.destroyed).toBe(false)
+  })
+
+  it('TC365-H39: Canvas 利用可能かつ図テクスチャ欠落時は、焼き込みパネルが BackButton の直前 (子リストで 1 つ奥) に挿入される', () => {
+    h.diagram = null
+    installCanvasStub()
+    const { scene } = makeScene()
+    const t = internals(scene)
+    expect(t.diagramSprite).toBeNull()
+    expect(t.diagramMask).toBeNull()
+    // 図が無くても焼き込みパネルは生成され、素パネルと差し替わる。
+    expect(t.panelSprite).not.toBeNull()
+    expect(t.panelSprite!.visible).toBe(true)
+    expect(t.panelFallback!.visible).toBe(false)
+    const backIndex = scene.getChildIndex(t.backButton)
+    expect(scene.getChildIndex(t.panelSprite!)).toBe(backIndex - 1)
+    expect(scene.children[backIndex - 1]).toBe(t.panelSprite)
+    expect(scene.children[scene.children.length - 1]).toBe(t.backButton)
+  })
 })
