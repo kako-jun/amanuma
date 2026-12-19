@@ -49,8 +49,9 @@ export interface ReplayHighlight {
  *
  * スコアの `sevenRunScoreForLength` の区分と同じ: 長さ 3 → `777`、
  * 4 → `7777`、5 以上 → `77777`。3 未満はセブンランではないため
- * 最小区分 (3 個) へ倒す防御はせず、そのまま長さぶんの `7` を返す
- * (呼び出し側は sevenRunLengths 由来の 3 以上の値だけを渡す)。
+ * 最小区分 (3 個) へ倒す防御はせず、長さぶんの `7` をそのまま返す
+ * (0 は空文字、負値も `Math.max(0, …)` で空文字。呼び出し側は
+ * sevenRunLengths 由来の 3 以上の値だけを渡す)。
  */
 export function sevenRunLabel(runLength: number): string {
   const len =

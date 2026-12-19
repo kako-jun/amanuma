@@ -71,6 +71,15 @@ export class GifClipRecorder implements ReplayGifRecorderLike {
   private height = 0
   private frames: Uint8Array[] = []
   private timer: ReturnType<typeof setInterval> | null = null
+  /**
+   * 停止処理 (符号化) の進行中フラグ (レビュー S1)。`stop()` の
+   * 符号化は非同期で時間がかかるため、その間に `start()` されると
+   * 旧 stop が新しい録画の状態を奪う再入競合が起きうる。符号化中は
+   * `start()` を false にして競合自体を無くし、加えて `stop()` は
+   * 開始時点でフレーム列・パレット・寸法をローカルへ退避してから
+   * 状態を空にするため、符号化が参照するデータは退避分だけになる。
+   */
+  private encoding = false
 
   constructor(opts: GifClipRecorderOptions) {
     this.captureFrame = opts.captureFrame
@@ -87,7 +96,7 @@ export class GifClipRecorder implements ReplayGifRecorderLike {
    * する。最初のフレームが取れなければ false (開始失敗)。
    */
   start(): boolean {
-    if (this.timer !== null) return false
+    if (this.timer !== null || this.encoding) return false
     this.frames = []
     this.palette = null
     const first = this.captureFrame()
@@ -163,14 +172,19 @@ export class GifClipRecorder implements ReplayGifRecorderLike {
     this.workCtx = null
     if (frames.length === 0 || palette === null) return null
     const delayCs = Math.max(1, Math.round(this.frameIntervalMs / 10))
-    const bytes = await encodeGifAsync(
-      frames,
-      width,
-      height,
-      palette,
-      delayCs,
-      this.yieldFn
-    )
-    return new Blob([bytes.buffer as ArrayBuffer], { type: 'image/gif' })
+    this.encoding = true
+    try {
+      const bytes = await encodeGifAsync(
+        frames,
+        width,
+        height,
+        palette,
+        delayCs,
+        this.yieldFn
+      )
+      return new Blob([bytes.buffer as ArrayBuffer], { type: 'image/gif' })
+    } finally {
+      this.encoding = false
+    }
   }
 }

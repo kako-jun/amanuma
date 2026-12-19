@@ -751,6 +751,11 @@ export class ReplayScene extends Container {
       dim
         .rect(-VIEW_W / 2, -VIEW_H / 2, VIEW_W, VIEW_H)
         .fill({ color: UI_BG, alpha: 0.55 })
+      // 暗転がタップを遮断する (レビュー S2): 既定の 'passive' では
+      // 下層のハイライト行へタップが透過し、パネル表示中に
+      // openHighlightPanel が再入してページが 0 へ戻ってしまう。
+      dim.eventMode = 'static'
+      dim.hitArea = new Rectangle(-VIEW_W / 2, -VIEW_H / 2, VIEW_W, VIEW_H)
       this.highlightPanel.addChild(dim)
       const close = new BackButton(() => this.closeHighlightPanel(), {
         labelKey: 'back',
@@ -1511,6 +1516,9 @@ export class ReplayScene extends Container {
 
   /** ハイライト一覧パネルを開く。 */
   openHighlightPanel(): void {
+    // 表示中の再入はページをリセットしない (レビュー S2、暗転の
+    // タップ遮断と併せた二重の防御)。
+    if (this.highlightPanelOpen) return
     if (this.highlights === null || this.recordingClip !== null) return
     this.highlightPanelPage = 0
     this.highlightPanelOpen = true
@@ -1731,17 +1739,22 @@ export class ReplayScene extends Container {
   private async deliverClip(
     highlight: ReplayHighlight,
     blob: Blob,
-    extension: string
+    extension: string,
+    allowShare: boolean
   ): Promise<void> {
     const filename = clipFilename(highlight, extension)
-    const file = new File([blob], filename, { type: 'image/gif' })
-    const outcome = await shareFiles([file])
-    if (outcome === 'unsupported' || outcome === 'failed') {
-      try {
-        downloadBlobFile(filename, blob)
-      } catch {
-        // ダウンロードの失敗で再生状態の復帰を妨げない。
-      }
+    // 世代が進んでいる (作成中に setReplay された) 場合はシェア
+    // シートを出さず、ダウンロードに落とす (レビュー N3: 古い
+    // リプレイのシェアシートを不意に出さない。作成自体は完遂する)。
+    if (allowShare) {
+      const file = new File([blob], filename, { type: 'image/gif' })
+      const outcome = await shareFiles([file])
+      if (outcome !== 'unsupported' && outcome !== 'failed') return
+    }
+    try {
+      downloadBlobFile(filename, blob)
+    } catch {
+      // ダウンロードの失敗で再生状態の復帰を妨げない。
     }
   }
 
@@ -1753,17 +1766,22 @@ export class ReplayScene extends Container {
    */
   private async deliverClipBatch(
     files: { highlight: ReplayHighlight; blob: Blob }[],
-    extension: string
+    extension: string,
+    allowShare: boolean
   ): Promise<void> {
     if (files.length === 0) return
-    const fileObjs = files.map(
-      ({ highlight, blob }) =>
-        new File([blob], clipFilename(highlight, extension), {
-          type: 'image/gif',
-        })
-    )
-    const outcome = await shareFiles(fileObjs)
-    if (outcome !== 'unsupported' && outcome !== 'failed') return
+    // 世代が進んでいる場合は単発と同じくシェアシートを出さず、
+    // ZIP ダウンロードに落とす (レビュー N3)。
+    if (allowShare) {
+      const fileObjs = files.map(
+        ({ highlight, blob }) =>
+          new File([blob], clipFilename(highlight, extension), {
+            type: 'image/gif',
+          })
+      )
+      const outcome = await shareFiles(fileObjs)
+      if (outcome !== 'unsupported' && outcome !== 'failed') return
+    }
     try {
       const entries: { name: string; data: Uint8Array }[] = []
       for (const { highlight, blob } of files) {
@@ -1799,21 +1817,24 @@ export class ReplayScene extends Container {
     }
     const batch = this.clipBatch
     if (batch !== null) {
-      // 停止待ちの間に setReplay で世代が進んでいたら、一括作成は
-      // 破棄済みセッションのものである: 書き出さず、状態にも触れない。
-      if (generation !== this.recordingGeneration) {
-        this.clipBatch = null
-        return
-      }
       batch.done++
       if (blob !== null) batch.files.push({ highlight: clip.highlight, blob })
+      // 停止待ちの間に setReplay で世代が進んでいたら、一括作成は
+      // 破棄済みセッションのものである: 続きは作らず、状態にも
+      // 触れない。作成済み分はシェアシートを出さず ZIP
+      // ダウンロードに落として完遂する (レビュー N3)。
+      if (generation !== this.recordingGeneration) {
+        this.clipBatch = null
+        await this.deliverClipBatch(batch.files, recorder.extension, false)
+        return
+      }
       const next = batch.queue.shift()
       if (next !== undefined) {
         this.beginClip(next, batch)
         return
       }
       this.clipBatch = null
-      await this.deliverClipBatch(batch.files, recorder.extension)
+      await this.deliverClipBatch(batch.files, recorder.extension, true)
       if (generation !== this.recordingGeneration) return
       if (this.steps.length > 0) {
         this.stepIndex = Math.min(
@@ -1826,7 +1847,12 @@ export class ReplayScene extends Container {
       return
     }
     if (blob !== null) {
-      await this.deliverClip(clip.highlight, blob, recorder.extension)
+      await this.deliverClip(
+        clip.highlight,
+        blob,
+        recorder.extension,
+        generation === this.recordingGeneration
+      )
     }
     // 停止待ちの間に setReplay (または新しい録画の開始) で世代が
     // 進んでいたら、この終了処理は破棄済みセッションのものである:
