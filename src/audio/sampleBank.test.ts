@@ -623,3 +623,100 @@ describe('SampleBank (Issue #313)', () => {
     expect(bank.has('')).toBe(true)
   })
 })
+
+// ----------------------------------------------------------------------
+// Issue #345: 出力先 (SE バス) の注入 (テスト設計書 N345-SB 系)。
+// 既存 SB-03 は「getOutput 注入なしでは gain.connect(ctx.destination)」
+// の pin としてそのまま残し (N345-SB-02 の条件)、ここでは注入ありの
+// 接続先と、注入が null を返す場合のフォールバックを固定する。
+// ----------------------------------------------------------------------
+
+describe('SampleBank 出力先 (Issue #345)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('N345-SB-01: getOutput がバスを返すと gain はバスへ接続され destination へは接続されない (値 pin は SB-02 / SB-03 と同一)', async () => {
+    const decoded = { kind: 'buffer-bus' }
+    const ctx = makeCtx({ decoded })
+    const bus = { kind: 'se-bus' }
+    const bank = new SampleBank({
+      getContext: () => asAudioContext(ctx),
+      getOutput: () => bus as unknown as AudioNode,
+      fetchFn: makeOkFetch(new ArrayBuffer(8)) as unknown as typeof fetch,
+    })
+    bank.load(URL_A)
+    await flushAsync()
+    expect(bank.play(URL_A, 0.7, 1.02)).toBe(true)
+    const src = ctx.sources[0]
+    const gain = ctx.gains[0]
+    expect(src.buffer).toBe(decoded)
+    expect(src.playbackRate.value).toBe(1.02)
+    expect(gain.gain.value).toBe(0.7)
+    expect(src.connect).toHaveBeenCalledTimes(1)
+    expect(src.connect).toHaveBeenCalledWith(gain)
+    expect(gain.connect).toHaveBeenCalledTimes(1)
+    expect(gain.connect).toHaveBeenCalledWith(bus)
+    expect(gain.connect).not.toHaveBeenCalledWith(ctx.destination)
+    expect(src.start).toHaveBeenCalledTimes(1)
+    expect(src.start.mock.calls[0][0]).toBe(ctx.currentTime)
+  })
+
+  it('N345-SB-02: getOutput 未指定では従来どおり gain.connect(ctx.destination) になる (SB-03 の条件の回帰)', async () => {
+    const ctx = makeCtx()
+    const bank = new SampleBank({
+      getContext: () => asAudioContext(ctx),
+      fetchFn: makeOkFetch(new ArrayBuffer(8)) as unknown as typeof fetch,
+    })
+    bank.load(URL_A)
+    await flushAsync()
+    expect(bank.play(URL_A, 0.7, 1)).toBe(true)
+    expect(ctx.gains[0].connect).toHaveBeenCalledTimes(1)
+    expect(ctx.gains[0].connect).toHaveBeenCalledWith(ctx.destination)
+  })
+
+  it('N345-SB-03: getOutput が null を返す場合は destination へフォールバックして再生される (中途半端な接続で止まらない)', async () => {
+    const ctx = makeCtx()
+    const bank = new SampleBank({
+      getContext: () => asAudioContext(ctx),
+      getOutput: () => null,
+      fetchFn: makeOkFetch(new ArrayBuffer(8)) as unknown as typeof fetch,
+    })
+    bank.load(URL_A)
+    await flushAsync()
+    expect(bank.play(URL_A, 0.7, 1)).toBe(true)
+    const gain = ctx.gains[0]
+    expect(gain.connect).toHaveBeenCalledTimes(1)
+    expect(gain.connect).toHaveBeenCalledWith(ctx.destination)
+    expect(ctx.sources[0].start).toHaveBeenCalledTimes(1)
+  })
+
+  it('N345-SB-04: 出力先注入があっても状態機械は不変 (suspended では false で start なし、二重ロード抑止も従来どおり)', async () => {
+    const bus = { kind: 'se-bus' }
+    const fetchFn = makeOkFetch(new ArrayBuffer(8))
+    const suspended = makeCtx({ state: 'suspended' })
+    const bankA = new SampleBank({
+      getContext: () => asAudioContext(suspended),
+      getOutput: () => bus as unknown as AudioNode,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    })
+    bankA.load(URL_A)
+    await flushAsync()
+    expect(bankA.play(URL_A, 0.7, 1)).toBe(false)
+    expect(suspended.sources).toHaveLength(0)
+
+    const ctx = makeCtx()
+    const bankB = new SampleBank({
+      getContext: () => asAudioContext(ctx),
+      getOutput: () => bus as unknown as AudioNode,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    })
+    bankB.load(URL_A)
+    bankB.load(URL_A)
+    await flushAsync()
+    // ロード抑止は出力先注入の有無に影響されない (この bank 分は 1 回)。
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    expect(bankB.play(URL_A, 0.7, 1)).toBe(true)
+    expect(ctx.gains[0].connect).toHaveBeenCalledWith(bus)
+  })
+})

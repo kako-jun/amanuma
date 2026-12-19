@@ -39,8 +39,8 @@ describe('i18n 辞書 (Issue #203)', () => {
     localStorage.clear()
   })
 
-  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 35 (#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / battleMovesDetail / replayInitialStep / replayStep) を両言語から削除、#267 で panel* キーを単一エディタ構成の 5 件へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し両言語から削除、#343 で replayToTitle を削除しリプレイ左上は backButton 既定へ)', () => {
-    expect(Object.keys(STRINGS.ja)).toHaveLength(35)
+  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 37 (#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / battleMovesDetail / replayInitialStep / replayStep) を両言語から削除、#267 で panel* キーを単一エディタ構成の 5 件へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し両言語から削除、#343 で replayToTitle を削除しリプレイ左上は backButton 既定へ、#345 でリプレイ動画行の 2 キー (replayVideo / replayVideoStop) を追加)', () => {
+    expect(Object.keys(STRINGS.ja)).toHaveLength(37)
     expect(Object.keys(STRINGS.en).sort()).toEqual(
       Object.keys(STRINGS.ja).sort()
     )
@@ -70,7 +70,7 @@ describe('i18n 辞書 (Issue #203)', () => {
     }
   })
 
-  it('I18N-04: STRINGS.ja は現在の ja 文言 35 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除、#256 の区切り統一込み、#267 で panel* キーを単一エディタ構成へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し削除、#343 で replayToTitle を削除)', () => {
+  it('I18N-04: STRINGS.ja は現在の ja 文言 37 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除、#256 の区切り統一込み、#267 で panel* キーを単一エディタ構成へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し削除、#343 で replayToTitle を削除、#345 で replayVideo / replayVideoStop を追加)', () => {
     expect(STRINGS.ja).toEqual({
       modeTimeAttack: 'タイムアタック',
       modeScoreAttack: 'スコアアタック',
@@ -102,6 +102,8 @@ describe('i18n 辞書 (Issue #203)', () => {
       replayNext: '次へ',
       replayPause: '一時停止',
       replayResume: '再生',
+      replayVideo: '動画',
+      replayVideoStop: '停止',
       panelStartButton: 'はじめる',
       panelSeedPlaceholder: 'シード',
       panelJsonPlaceholder: '問題JSON または 問題URL を入力',
