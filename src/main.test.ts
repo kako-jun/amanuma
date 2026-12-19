@@ -165,8 +165,13 @@ describe('main.ts 静的ガード (Issue #134)', () => {
       'function exitGameToTitle(): void'
     )
     // D3: 保存は single のときだけ。D1: 遷移 (setActiveScene) より前に行う。
-    expect(exitBody).toContain(
-      "if (activeSceneKey === 'single') persistSingleRunIfResumable()"
+    // Issue #342: 退出 = 中断となり、single では一時停止 → 保存の順、
+    // battle では両盤面の一時停止のみ (保存しない) に変わった。
+    expect(exitBody).toContain("if (activeSceneKey === 'single') {")
+    expect(exitBody).toContain('gameScene.pauseIfPlaying()')
+    expect(exitBody).toContain('battleScene.pauseIfPlaying()')
+    expect(exitBody.indexOf('gameScene.pauseIfPlaying()')).toBeLessThan(
+      exitBody.indexOf('persistSingleRunIfResumable()')
     )
     expect(exitBody.indexOf('persistSingleRunIfResumable()')).toBeLessThan(
       exitBody.indexOf("setActiveScene('title')")
@@ -174,7 +179,7 @@ describe('main.ts 静的ガード (Issue #134)', () => {
     // D5: 保存条件は state 非 null → 再開可能ステータス → saveGameState の順。
     const persistBody = functionBody(
       mainSource,
-      'function persistSingleRunIfResumable(): void'
+      'function persistSingleRunIfResumable(): GameState | null'
     )
     const iState = persistBody.indexOf('gameScene.getState()')
     const iNull = persistBody.indexOf('state !== null')
@@ -428,9 +433,9 @@ describe('main.ts 静的ガード (Issue #146)', () => {
       mainSource,
       'function exitGameToTitle(): void'
     )
-    expect(exitBody).toContain(
-      "if (activeSceneKey === 'single') persistSingleRunIfResumable()"
-    )
+    // Issue #342: single のときだけ一時停止 → 保存の順で、遷移より前に行う。
+    expect(exitBody).toContain("if (activeSceneKey === 'single') {")
+    expect(exitBody).toContain('gameScene.pauseIfPlaying()')
     expect(exitBody.indexOf('persistSingleRunIfResumable()')).toBeLessThan(
       exitBody.indexOf("setActiveScene('title')")
     )
@@ -438,7 +443,9 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     // 対戦専用の退出経路 (保存付きの別関数) は存在しない。
     expect(mainCode.match(/persistSingleRunIfResumable\(\)/g)).toHaveLength(3)
     // 3 = 定義 + exitGameToTitle + visibilitychange ハンドラ。
-    expect(mainCode).toContain('function persistSingleRunIfResumable(): void')
+    expect(mainCode).toContain(
+      'function persistSingleRunIfResumable(): GameState | null'
+    )
   })
 
   it("T146-C3: ResultScene の onTitle コールバックが setActiveScene('title') + navigateTo('title') を持つ", () => {
@@ -1006,7 +1013,7 @@ describe('main.ts 静的ガード (Issue #169)', () => {
   it('P169-MN-09 [S]: シングルの全保存サイトは currentProblemSession ガード付きの persistSingleRunIfResumable を通る (レビュー SHOULD-6)', () => {
     const persist = functionBody(
       mainSource,
-      'function persistSingleRunIfResumable(): void'
+      'function persistSingleRunIfResumable(): GameState | null'
     )
     // 問題セッション中は通常セーブスロットへ書かない。ガードは
     // saveGameState より前にあり、早期 return する。
