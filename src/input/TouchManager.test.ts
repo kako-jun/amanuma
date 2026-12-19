@@ -244,9 +244,10 @@ describe('TouchManager', () => {
  * 座標) で行われる。
  * - ストリップ外 → 上下位置によらず、エリアの中心 (fixture では
  *   centerPx = 200) を基準に left / right (Issue #144)
- * - ストリップ内 → 矩形より上 hardDrop / 下 drop / 矩形内は無発火
+ * - ストリップ内 → 矩形より上 hardDrop / 矩形内は無発火。下ゾーンは
+ *   長押し判定にのみ使う内部分類で、単発タップでは発火しない
+ *   (Issue #363: 下ゾーン単発の `drop` と上下スワイプは撤去済み)
  * - provider 未設定 / null / 例外 → 画面半分ルールへフォールバック
- * - スワイプ判定は provider 評価より優先する
  */
 describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => {
   let canvas: HTMLCanvasElement
