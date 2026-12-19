@@ -159,36 +159,43 @@ describe('main.ts 静的ガード (Issue #134)', () => {
     expect(exitBody).toContain("sceneManager.navigateTo('title')")
   })
 
-  it('BB134-S07: 退出時の保存は single 限定で遷移より前、自動セーブと同一経路 (D1/D3/D5/D7/D8)', () => {
+  it('BB134-S07: 退出時の保存は全モード共通 persist で遷移より前、自動セーブと同一経路 (D1/D3/D5/D7/D8)', () => {
     const exitBody = functionBody(
       mainSource,
       'function exitGameToTitle(): void'
     )
-    // D3: 保存は single のときだけ。D1: 遷移 (setActiveScene) より前に行う。
-    // Issue #342: 退出 = 中断となり、single では一時停止 → 保存の順、
-    // battle では両盤面の一時停止のみ (保存しない) に変わった。
+    // Issue #372: 退出 = 中断の保存は single / battle 双方で行い、
+    // 一時停止 → 保存の順で、遷移 (setActiveScene) より前に行う。
     expect(exitBody).toContain("if (activeSceneKey === 'single') {")
+    expect(exitBody).toContain("else if (activeSceneKey === 'battle') {")
     expect(exitBody).toContain('gameScene.pauseIfPlaying()')
     expect(exitBody).toContain('battleScene.pauseIfPlaying()')
     expect(exitBody.indexOf('gameScene.pauseIfPlaying()')).toBeLessThan(
-      exitBody.indexOf('persistSingleRunIfResumable()')
+      exitBody.indexOf('persistCurrentRun()')
     )
-    expect(exitBody.indexOf('persistSingleRunIfResumable()')).toBeLessThan(
+    expect(exitBody.lastIndexOf('persistCurrentRun()')).toBeLessThan(
       exitBody.indexOf("setActiveScene('title')")
     )
-    // D5: 保存条件は state 非 null → 再開可能ステータス → saveGameState の順。
+    // D5: 保存条件は state 取得 → 再開可能ステータス判定の順で、
+    // 終端は clear に倒す (buildCurrentResumeSave 側)。
+    const buildBody = functionBody(
+      mainSource,
+      'function buildCurrentResumeSave(): ResumeSave | null'
+    )
+    const iState = buildBody.indexOf('gameScene.getState()')
+    const iResumable = buildBody.indexOf('isResumableStatus(state.status)')
+    expect(iState).toBeGreaterThanOrEqual(0)
+    expect(iResumable).toBeGreaterThan(iState)
+    expect(buildBody).toContain('clearResumeSlot()')
+    // persist 本体は保存 → 読み戻しの順 (候補は読み戻しで作る)。
     const persistBody = functionBody(
       mainSource,
-      'function persistSingleRunIfResumable(): GameState | null'
+      'function persistCurrentRun(): ResumeSave | null'
     )
-    const iState = persistBody.indexOf('gameScene.getState()')
-    const iNull = persistBody.indexOf('state !== null')
-    const iResumable = persistBody.indexOf('isResumableStatus(state.status)')
-    const iSave = persistBody.indexOf('saveGameState(state)')
-    expect(iState).toBeGreaterThanOrEqual(0)
-    expect(iNull).toBeGreaterThan(iState)
-    expect(iResumable).toBeGreaterThan(iNull)
-    expect(iSave).toBeGreaterThan(iResumable)
+    expect(persistBody.indexOf('saveResume(')).toBeGreaterThanOrEqual(0)
+    expect(persistBody.indexOf('loadResume()')).toBeGreaterThan(
+      persistBody.indexOf('saveResume(')
+    )
     // D7/D8: visibilitychange は hidden のときだけ同じ保存経路を呼ぶ。
     const handler = functionBody(
       mainSource,
@@ -197,10 +204,16 @@ describe('main.ts 静的ガード (Issue #134)', () => {
     expect(handler).toContain(
       "if (document.visibilityState !== 'hidden') return"
     )
-    expect(handler).toContain('persistSingleRunIfResumable()')
+    expect(handler).toContain('persistCurrentRun()')
     expect(handler.indexOf("!== 'hidden') return")).toBeLessThan(
-      handler.indexOf('persistSingleRunIfResumable()')
+      handler.indexOf('persistCurrentRun()')
     )
+    // Issue #372: pagehide でも同じ入口を呼ぶ (N-01)。
+    const pagehide = functionBody(
+      mainSource,
+      "window.addEventListener('pagehide', () =>"
+    )
+    expect(pagehide).toContain('persistCurrentRun()')
   })
 
   it('TD148-S01: 復元時のラン選択は gameModeOf(restoreState) で導出される (SAVE-06 の静的ガード)', () => {
@@ -218,94 +231,112 @@ describe('main.ts 静的ガード (Issue #134)', () => {
   })
 })
 
-describe('main.ts 静的ガード (Issue #342: 退出 = 中断)', () => {
+describe('main.ts 静的ガード (Issue #342: 退出 = 中断 / Issue #372: 全モード共通レジューム)', () => {
   /** exitGameToTitle 本体。 */
   function exitBody(): string {
     return functionBody(mainSource, 'function exitGameToTitle(): void')
   }
 
-  /** `if (saved !== null)` ブロック (波括弧含む) を exit 本体から切り出す。 */
-  function savedIfBlock(exit: string): string {
-    const ifAt = exit.indexOf('if (saved !== null)')
-    expect(ifAt).toBeGreaterThanOrEqual(0)
-    return braceMatch(exit, exit.indexOf('{', ifAt))
-  }
-
-  it('T342-21 [S]: single 退出は保存結果を saved で受け、成功時だけ候補化する。persist 本体は保存→読み戻しの順で、失敗時は候補を作らない (最重要)', () => {
-    const exit = exitBody()
-    // 保存結果は saved に受ける (呼びっぱなしにしない)。
-    expect(exit).toContain('const saved = persistSingleRunIfResumable()')
-    // 候補化は saved !== null の条件内でのみ行う。
-    expect(
-      exit.indexOf('const saved = persistSingleRunIfResumable()')
-    ).toBeLessThan(exit.indexOf('if (saved !== null)'))
-    const block = savedIfBlock(exit)
-    expect(block).toContain('pendingContinue = saved')
-    // persist 本体: 保存できた場合だけスロットを読み戻して返し、
-    // 失敗したら候補を作らない。完全な文面ではなく意図を固定する
-    // (レビュー N2): 本体内で saveGameState が loadGameState より
-    // 前に現れる (候補はライブ参照でなく保存スロットの読み戻し) ことと、
-    // 読み戻しの後ろに失敗側の分岐として null を返す三項があること。
+  it('T342-21 [S]: persist 本体は保存→読み戻しの順で候補を作り、失敗時は候補を作らない (最重要)', () => {
+    // persist 本体: 保存できた場合だけスロットを読み戻して候補にし、
+    // 失敗したら候補を作らない。候補はライブ参照でなく保存スロットの
+    // 読み戻しであること (saveResume が loadResume より前) を固定する。
     const persist = functionBody(
       mainSource,
-      'function persistSingleRunIfResumable(): GameState | null'
+      'function persistCurrentRun(): ResumeSave | null'
     )
-    const iSave = persist.indexOf('saveGameState(')
-    const iLoad = persist.indexOf('loadGameState(')
+    const iSave = persist.indexOf('saveResume(')
+    const iLoad = persist.indexOf('loadResume()')
     expect(iSave).toBeGreaterThanOrEqual(0)
     expect(iLoad).toBeGreaterThan(iSave)
-    expect(persist).toMatch(
-      /saveGameState\([\s\S]*?loadGameState\(\)[\s\S]*?:\s*null\b/
+    expect(persist).toContain('pendingContinue = restored')
+    expect(persist).toContain(
+      'titleScene.setContinueAvailable(restored !== null)'
     )
+    expect(persist).toContain('if (!saveResume(save)) return null')
   })
 
-  it('T342-22 [S]: titleScene.setContinueAvailable(true) は saved !== null 条件内でのみ呼ばれる', () => {
+  it('T342-22 [S]: 退出経路は候補を直接触らず、候補差し替えは persist 本体に閉じている', () => {
     const exit = exitBody()
-    const block = savedIfBlock(exit)
-    expect(block).toContain('titleScene.setContinueAvailable(true)')
-    // 条件ブロックの外 (single 分岐の残り + battle 分岐 + 遷移) には
-    // 現れない: 呼び出しは exit 本体全体でちょうど 1 回だけ。
-    expect(exit.match(/setContinueAvailable\(true\)/g)).toHaveLength(1)
-    const outside = exit.replace(block, '')
-    expect(outside).not.toContain('setContinueAvailable')
-    expect(outside).not.toContain('pendingContinue')
+    expect(exit).not.toContain('pendingContinue')
+    expect(exit).not.toContain('setContinueAvailable')
+    // 遷移は保存の後ろにあり、保存成否に依存しない (無条件)。
+    expect(exit.lastIndexOf('persistCurrentRun()')).toBeLessThan(
+      exit.indexOf("setActiveScene('title')")
+    )
+    expect(exit).toContain("sceneManager.navigateTo('title')")
   })
 
-  it('T342-24 [S]: battle 分岐は一時停止のみで、保存・候補化を一切含まない', () => {
+  it('T342-24 [S]: battle 分岐も一時停止に加えて保存を含む (Issue #372 で対戦へ拡大、旧「保存しない」から反転)', () => {
     const exit = exitBody()
     const battleAt = exit.indexOf("else if (activeSceneKey === 'battle')")
     expect(battleAt).toBeGreaterThanOrEqual(0)
     const battleBlock = braceMatch(exit, exit.indexOf('{', battleAt))
     expect(battleBlock).toContain('battleScene.pauseIfPlaying()')
-    expect(battleBlock).not.toContain('persistSingleRunIfResumable')
-    expect(battleBlock).not.toContain('saveGameState')
-    expect(battleBlock).not.toContain('pendingContinue')
-    expect(battleBlock).not.toContain('setContinueAvailable')
+    expect(battleBlock).toContain('persistCurrentRun()')
+    expect(battleBlock.indexOf('battleScene.pauseIfPlaying()')).toBeLessThan(
+      battleBlock.indexOf('persistCurrentRun()')
+    )
+    // single 分岐も同じく一時停止 → 保存の順。
+    const singleAt = exit.indexOf("if (activeSceneKey === 'single')")
+    const singleBlock = braceMatch(exit, exit.indexOf('{', singleAt))
+    expect(singleBlock).toContain('gameScene.pauseIfPlaying()')
+    expect(singleBlock).toContain('persistCurrentRun()')
   })
 
-  it('T342-27 [S]: saved === null では候補差し替え・行表示が起きず、タイトル遷移は無条件に行われる', () => {
-    const exit = exitBody()
-    const block = savedIfBlock(exit)
-    // 候補差し替えと行表示は条件ブロックの中に閉じている (T342-22 と対)。
-    expect(block).toContain('pendingContinue = saved')
-    expect(block).toContain('titleScene.setContinueAvailable(true)')
-    // 遷移は条件ブロックの外・後ろにあり、保存成否に依存しない。
-    const ifAt = exit.indexOf('if (saved !== null)')
-    const blockEnd = exit.indexOf('{', ifAt) + block.length
-    expect(exit.indexOf("setActiveScene('title')")).toBeGreaterThan(blockEnd)
-    expect(exit).toContain("sceneManager.navigateTo('title')")
-  })
-
-  it('T342-31 [S]: visibilitychange ハンドラは保存のみで、候補差し替え・行表示を含まない (negative 固定)', () => {
+  it('T342-31 [S]: visibilitychange / pagehide ハンドラは保存入口を呼ぶだけで、候補を直接触らない', () => {
     const handler = functionBody(
       mainSource,
       "document.addEventListener('visibilitychange', () =>"
     )
-    // 自動セーブは従来通り保存経路を呼ぶだけであり、同セッションの
-    // 候補化 (Issue #342) は退出経路だけの仕事であることを固定する。
-    expect(handler).toContain('persistSingleRunIfResumable()')
+    // 候補化は persist 本体の仕事であり、ハンドラ側は入口呼び出しだけ。
+    expect(handler).toContain('persistCurrentRun()')
     expect(handler).not.toContain('pendingContinue')
     expect(handler).not.toContain('setContinueAvailable')
+    const pagehide = functionBody(
+      mainSource,
+      "window.addEventListener('pagehide', () =>"
+    )
+    expect(pagehide).toContain('persistCurrentRun()')
+    expect(pagehide).not.toContain('pendingContinue')
+  })
+
+  it('N-04 [S]: showResult 本体はスロット clear を含み、オーバーレイ生成より前に実行される (Issue #372)', () => {
+    const show = showResultBody()
+    expect(show).toContain('clearResumeSlot()')
+    expect(show.indexOf('clearResumeSlot()')).toBeLessThan(
+      show.indexOf('new ResultScene(')
+    )
+  })
+
+  it('N-02 [S]: 保存サイトは {single 境界, battle 境界, visibilitychange, pagehide, exitGameToTitle} に限る (Issue #372)', () => {
+    // persistCurrentRun() の出現は定義 1 + 上記 5 サイト (exit は
+    // single / battle の 2 分岐で呼ぶため呼び出しは 6) ちょうど。
+    expect(mainCode.match(/persistCurrentRun\(\)/g)).toHaveLength(7)
+    // 境界フックは両シーンへ配線される。
+    expect(mainSource).toContain('gameScene.onMoveBoundary = () =>')
+    const battleCallbacks = functionBody(
+      mainSource,
+      'const battleScene = new BattleScene('
+    )
+    expect(battleCallbacks).toContain('onMoveBoundary: () =>')
+    // saveResume の直接呼び出しは persist 本体内の 1 箇所だけ。
+    expect(mainCode.match(/saveResume\(/g)).toHaveLength(1)
+  })
+
+  it('N-07/N-08 [S]: スロットキーは amanuma:save:v1 のまま単一で、resume のバージョン定数は gameStateCodec と分離している (Issue #372)', () => {
+    for (const source of Object.values(sources)) {
+      expect(source).not.toContain('amanuma:save:v2')
+    }
+    expect(sources['./persistence/saveStorage.ts']).toContain(
+      "SAVE_STORAGE_KEY = 'amanuma:save:v1'"
+    )
+    expect(sources['./persistence/resumeCodec.ts']).toContain(
+      'RESUME_FORMAT_VERSION = 1'
+    )
+    expect(sources['./persistence/gameStateCodec.ts']).toContain(
+      'GAME_STATE_FORMAT_VERSION = 3'
+    )
   })
 })
 
@@ -519,23 +550,22 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     }
   })
 
-  it("T146-C2: 対戦退出も同じ exitGameToTitle を使い、保存は activeSceneKey === 'single' のときだけ遷移前に行われる", () => {
+  it('T146-C2: 対戦退出も同じ exitGameToTitle を使い、保存は single / battle 双方で遷移前に行われる (Issue #372 で拡大)', () => {
     const exitBody = functionBody(
       mainSource,
       'function exitGameToTitle(): void'
     )
-    // Issue #342: single のときだけ一時停止 → 保存の順で、遷移より前に行う。
+    // Issue #372: single / battle 双方とも一時停止 → 保存の順で、
+    // 遷移より前に行う。対戦専用の退出経路は存在しない。
     expect(exitBody).toContain("if (activeSceneKey === 'single') {")
+    expect(exitBody).toContain("else if (activeSceneKey === 'battle') {")
     expect(exitBody).toContain('gameScene.pauseIfPlaying()')
-    expect(exitBody.indexOf('persistSingleRunIfResumable()')).toBeLessThan(
+    expect(exitBody).toContain('battleScene.pauseIfPlaying()')
+    expect(exitBody.lastIndexOf('persistCurrentRun()')).toBeLessThan(
       exitBody.indexOf("setActiveScene('title')")
     )
-    // 保存経路の呼び出しは exitGameToTitle と visibilitychange の 2 箇所のみで、
-    // 対戦専用の退出経路 (保存付きの別関数) は存在しない。
-    expect(mainCode.match(/persistSingleRunIfResumable\(\)/g)).toHaveLength(3)
-    // 3 = 定義 + exitGameToTitle + visibilitychange ハンドラ。
     expect(mainCode).toContain(
-      'function persistSingleRunIfResumable(): GameState | null'
+      'function persistCurrentRun(): ResumeSave | null'
     )
   })
 
@@ -567,6 +597,15 @@ describe('main.ts 静的ガード (Issue #146)', () => {
       expect(nav.length, `${label}: navigateTo site`).toBeGreaterThan(0)
       expect(active, `${label}: paired keys`).toEqual(nav)
     }
+    // Issue #372: 対戦レジュームの開始 (startBattleResume) も同じ対の
+    // 規則に従う。引数型に波括弧を含むため、関数区間の切り出しで固定する。
+    const resumeBattleBody = mainSource.slice(
+      mainSource.indexOf('function startBattleResume('),
+      mainSource.indexOf('function resumePendingContinue')
+    )
+    const resumePair = pairedKeys(resumeBattleBody)
+    expect(resumePair.nav).toEqual(['battle'])
+    expect(resumePair.active).toEqual(['battle'])
     // Issue #343: リプレイ離脱は exitReplayToResult が担い、ReplayScene
     // の onExit はそこへの委譲だけを持つ。結果保持時の復帰は土台ページ
     // (resultBase 変数) へ navigateTo するためキー文字リテラルの対に
@@ -601,7 +640,7 @@ describe('main.ts 静的ガード (Issue #146)', () => {
         /void sceneManager\.navigateTo\('title'\)\n\s*setActiveScene\('title'\)/g
       )
     ).toHaveLength(1)
-    // コード全体の navigateTo 呼び出しは上記 12 箇所ちょうど (定義・コメント除く)。
+    // コード全体の navigateTo 呼び出しは上記 13 箇所ちょうど (定義・コメント除く)。
     // 内訳: main 側 7 箇所 (bootstrap / exit / onBack / options /
     // startSingle / startBattle / result onTitle — Issue #150 で
     // showResult の navigateTo('result') が無くなった分だけ #146 時点の
@@ -609,13 +648,15 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     // Issue #343 の exitReplayToResult 2 箇所 (結果復帰の
     // navigateTo(resultBase) と異常系フォールバックの
     // navigateTo('title')) + Issue #365 のあそびかた 2 箇所
-    // (onTitleAction の 'howto' 遷移と HowToScene の onBack)。
-    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(12)
-    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(14)
-    // 14 = 定義 1 + 呼び出し 13 (bootstrap / exit / onBack / options /
+    // (onTitleAction の 'howto' 遷移と HowToScene の onBack)
+    // + Issue #372 の startBattleResume 1 箇所。
+    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(13)
+    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(15)
+    // 15 = 定義 1 + 呼び出し 14 (bootstrap / exit / onBack / options /
     // startSingle / startBattle / showResult 本体 / result onTitle /
     // showReplay / exitReplayToResult の 2 呼び出し + Issue #365 の
-    // あそびかた 2 呼び出し (onTitleAction 'howto' / HowToScene onBack))。
+    // あそびかた 2 呼び出し (onTitleAction 'howto' / HowToScene onBack)
+    // + Issue #372 の startBattleResume 1 呼び出し)。
   })
 
   it("T146-D1: onTitleAction の case 'options' が setActiveScene('options') + navigateTo('options') を持つ", () => {
@@ -712,19 +753,27 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     expect(onRestart.slice(iElse)).toContain('startBattle()')
   })
 
-  it('T146-E5: resumePendingContinue は startSingle(state) に委ね、独自の navigateTo / visible 操作を持たない', () => {
+  it('T146-E5: resumePendingContinue は kind で分岐し、開始は startSingle / startBattleResume への委譲で、独自の navigateTo / visible 操作を持たない (Issue #372 で一般化)', () => {
     const body = functionBody(
       mainSource,
       'function resumePendingContinue(): void'
     )
-    expect(body).toContain('startSingle(state)')
+    expect(body).toContain("case 'single':")
+    expect(body).toContain("case 'problemSingle':")
+    expect(body).toContain("case 'battle':")
+    expect(body).toContain("case 'problemBattle':")
+    expect(body).toContain('startSingle(save.state)')
+    expect(body).toContain('startBattleResume(save)')
     expect(body).not.toContain('navigateTo')
     expect(body).not.toMatch(/\.visible/)
   })
 
   it('T146-E6: startSingle( / startBattle( の呼び出し元は {beginRun, onTitleAction, resumePendingContinue, result onRestart} + 定義のみ', () => {
     // コメントを除いたコード全体での出現回数 (定義を含む)。
-    expect(mainCode.match(/startSingle\(/g)).toHaveLength(5)
+    // Issue #372: resumePendingContinue は single / problemSingle の
+    // 2 分岐から startSingle を呼ぶため 6 (対戦側は startBattleResume
+    // への委譲で、startBattle( の出現は従来通り 4)。
+    expect(mainCode.match(/startSingle\(/g)).toHaveLength(6)
     expect(mainCode.match(/startBattle\(/g)).toHaveLength(4)
     const beginRun = functionBody(
       mainSource,
@@ -742,7 +791,7 @@ describe('main.ts 静的ガード (Issue #146)', () => {
       mainSource,
       'function resumePendingContinue(): void'
     )
-    expect(resume).toContain('startSingle(state)')
+    expect(resume).toContain('startSingle(save.state)')
     const showBody = showResultBody()
     const onRestart = functionBody(showBody, 'onRestart: () =>')
     expect(onRestart).toContain('startSingle()')
@@ -1004,8 +1053,11 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     // 注: #365 で 12 / 14 へ再導出: 増分 +2 / +2 はあそびかた画面の
     // 遷移 (onTitleAction の 'howto' と HowToScene の onBack) であり、
     // #169 の問題開始経路の新規遷移ではない。
-    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(12)
-    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(14)
+    // 注: #372 で 13 / 15 へ再導出: 増分 +1 / +1 は対戦レジュームの
+    // 開始 (startBattleResume) であり、#169 の問題開始経路の新規遷移
+    // ではない (問題対戦の復元も開始は既存の対戦開始経路への委譲)。
+    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(13)
+    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(15)
   })
 
   it('P169-MN-03 [S]: リンクからの問題開始は problemLink !== null ガードの中でのみ起きる', () => {
@@ -1106,54 +1158,62 @@ describe('main.ts 静的ガード (Issue #169)', () => {
       mainSource,
       'function startSingle(restoreState?: GameState): void'
     )
-    expect(startSingle).toContain(
-      'buildGameStateFromProblem(problemStart.session.problem)'
+    // Issue #372: リスタート再構築は開始経路の problemStart か復元が
+    // 保持した singleProblemDef から問題定義を取り、同じ純粋関数で作る。
+    expect(startSingle).toContain('problemStart?.session.problem')
+    expect(startSingle).toContain('buildGameStateFromProblem(problemDef)')
+    // 対戦側の再構築は installBattleRestartSource に集約された。
+    const install = functionBody(
+      mainSource,
+      'function installBattleRestartSource('
     )
-    const startBattle = functionBody(mainSource, 'function startBattle(): void')
-    expect(startBattle).toContain('buildGameStateFromProblem(problem)')
+    expect(install).toContain('buildGameStateFromProblem(problem)')
   })
 
-  it('P169-MN-08 [S]: resumePendingContinue は startSingle の前に clearProblemSession を呼ぶ (レビュー MUST-2)', () => {
+  it('P169-MN-08 [S]: resumePendingContinue は kind で分岐し、非 problem 系では clearProblemSession、problem 系では sessionFromProblem で再構築する (Issue #372 で一般化)', () => {
     const resume = functionBody(
       mainSource,
       'function resumePendingContinue(): void'
     )
-    // beginRun を経由しない再開経路でも、通常開始と同じく問題
-    // セッション (目標 + シード付きソース) をクリアしてから再開する。
+    // 非 problem 系: beginRun を経由しない再開経路でも、通常開始と
+    // 同じく問題セッション (目標 + シード付きソース) をクリアしてから
+    // 再開する (レビュー MUST-2)。
     expect(resume).toContain('clearProblemSession()')
     expect(resume.indexOf('clearProblemSession()')).toBeLessThan(
-      resume.indexOf('startSingle(state)')
+      resume.indexOf('startSingle(save.state)')
     )
+    // problem 系: セッションを再構築してから開始経路へ入る。
+    expect(resume).toContain('sessionFromProblem(save.problem)')
+    expect(resume).toContain('buildRestoredProblemSources(')
   })
 
-  it('P169-MN-09 [S]: シングルの全保存サイトは currentProblemSession ガード付きの persistSingleRunIfResumable を通る (レビュー SHOULD-6)', () => {
-    const persist = functionBody(
+  it('P169-MN-09 [S]: 全保存サイトは共通 persist を通り、問題セッション中も problem variant として保存する (Issue #372 で全停止ガードを撤廃)', () => {
+    const build = functionBody(
       mainSource,
-      'function persistSingleRunIfResumable(): GameState | null'
+      'function buildCurrentResumeSave(): ResumeSave | null'
     )
-    // 問題セッション中は通常セーブスロットへ書かない。ガードは
-    // saveGameState より前にあり、早期 return する。
-    expect(persist).toContain('if (currentProblemSession !== null) return')
-    expect(
-      persist.indexOf('if (currentProblemSession !== null) return')
-    ).toBeLessThan(persist.indexOf('saveGameState(state)'))
-    // 保存の呼び出しは共通経路への 2 箇所 (visibilitychange の自動
-    // セーブと exitGameToTitle) + 定義自身の 1 箇所だけであり、
-    // 呼び出しはどちらも上のガードを通る。
-    expect(mainCode.match(/persistSingleRunIfResumable\(\)/g)).toHaveLength(3)
+    // 旧 SHOULD-6 の「問題セッション中は書かない」ガードは存在しない。
+    expect(build).not.toContain('if (currentProblemSession !== null) return')
+    // 問題セッション中は problem 付き variant を構築する。
+    expect(build).toContain("kind: 'problemSingle'")
+    expect(build).toContain("kind: 'problemBattle'")
+    expect(build).toContain("kind: 'single'")
+    expect(build).toContain("kind: 'battle'")
+    // 終端は保存せず clear に倒す。
+    expect(build).toContain('clearResumeSlot()')
+    // saveResume の直接呼び出しは persistCurrentRun 内の 1 箇所だけ
+    // (共通入口を素通りする保存経路は無い)。サイト総覧は N-02 が固定。
+    expect(mainCode.match(/saveResume\(/g)).toHaveLength(1)
+    // 一時停止は保存に阻まれない: pauseIfPlaying は persist の外
+    // (exitGameToTitle の各分岐) で保存より前に呼ばれる。
     const exit = functionBody(mainSource, 'function exitGameToTitle(): void')
-    expect(exit).toContain('persistSingleRunIfResumable()')
-    // saveGameState の直接呼び出しは persistSingleRunIfResumable 内の
-    // 1 箇所だけ (問題セッションを素通りする保存経路は無い)。
-    expect(mainCode.match(/saveGameState\(/g)).toHaveLength(1)
-    // T342-25 (Issue #342): 問題ガードが阻むのは保存だけであり、
-    // 一時停止はガードに阻まれない。pauseIfPlaying は persist の外
-    // (exitGameToTitle の single 分岐) で保存より前に無条件に呼ばれ、
-    // persist 本体にも含まれない (停止は問題セッションでも通常ランと
-    // 同様に行われる)。
     expect(exit).toContain('gameScene.pauseIfPlaying()')
     expect(exit.indexOf('gameScene.pauseIfPlaying()')).toBeLessThan(
-      exit.indexOf('persistSingleRunIfResumable()')
+      exit.indexOf('persistCurrentRun()')
+    )
+    const persist = functionBody(
+      mainSource,
+      'function persistCurrentRun(): ResumeSave | null'
     )
     expect(persist).not.toContain('pauseIfPlaying')
   })

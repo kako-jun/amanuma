@@ -22,10 +22,12 @@
  *   常に成り立つ。
  *
  * 本モジュールは純粋ロジックのみ (PixiJS / DOM 非依存)。GameState には
- * 関数を持ち込まない (規律: GameState は直列化可能に保つ)。なお対戦の
- * state は永続化されない (保存・復元はシングルプレイ専用で、
- * `src/persistence/*` に対戦の扱いは無い) ため、列の途中位置を
- * セーブデータへ載せる仕組みは持たない。
+ * 関数を持ち込まない (規律: GameState は直列化可能に保つ)。
+ *
+ * Issue #372: 対戦も全モード共通のレジューム対象になった。列の途中位置は
+ * 消費者ごとのカーソル (描画回数) として {@link TrackedConsumer} で
+ * 観測・復元でき、セーブデータ (`src/persistence/resumeCodec.ts`) には
+ * その回数だけが載る (列の値そのものは従来通りシードから再生成される)。
  */
 
 /** 32bit 整数の乗算ミックスで使う黄金比由来の定数。 */
@@ -73,13 +75,32 @@ export function deriveStreamSeed(
  * `reset()` は生成器とキャッシュを作り直し、全消費者のカーソルを
  * 0 へ戻す (既存の消費者関数そのものはそのまま使い続けられる)。
  */
+/**
+ * カーソル (描画回数) を観測・前進できる消費者 (Issue #372)。
+ *
+ * レジューム保存は各消費者の描画回数を保持し、復元時は reset した
+ * ストリームで各消費者を保存回数だけ {@link TrackedConsumer.advance}
+ * して位置を再現する。インデックス方式のため、進めた結果は未中断の
+ * 消費者が同じ回数引いた列と完全一致する。
+ */
+export interface TrackedConsumer {
+  /** 次の値を引く (カーソルが 1 進む)。 */
+  draw(): number
+  /** これまでに引いた回数。 */
+  cursor(): number
+  /** 結果を破棄して `count` 回だけカーソルを進める (復元時の早送り)。 */
+  advance(count: number): void
+}
+
 export interface SharedStream {
   /** 消費者専用カーソルを持つ rng 関数を作る。 */
   createConsumer(): () => number
+  /** カーソル観測・前進が可能な消費者を作る (Issue #372)。 */
+  createTrackedConsumer(): TrackedConsumer
   /**
    * 列を最初から引き直せる状態に戻す。
    * `seed` を渡すとそのシードの列に差し替わり、省略時は現在のシードで
-   * 最初から再生する。
+   * 最初から再生する。全消費者のカーソルも 0 へ戻る。
    */
   reset(seed?: number): void
 }
@@ -93,18 +114,32 @@ export function createSharedStream(seed: number): SharedStream {
   let cache: number[] = []
   const cursors: { index: number }[] = []
 
+  function makeTrackedConsumer(): TrackedConsumer {
+    const cursor = { index: 0 }
+    cursors.push(cursor)
+    const draw = (): number => {
+      const i = cursor.index
+      cursor.index += 1
+      if (i < cache.length) return cache[i]
+      const value = generator()
+      cache.push(value)
+      return value
+    }
+    return {
+      draw,
+      cursor: () => cursor.index,
+      advance(count: number): void {
+        for (let n = 0; n < count; n++) draw()
+      },
+    }
+  }
+
   return {
     createConsumer(): () => number {
-      const cursor = { index: 0 }
-      cursors.push(cursor)
-      return (): number => {
-        const i = cursor.index
-        cursor.index += 1
-        if (i < cache.length) return cache[i]
-        const value = generator()
-        cache.push(value)
-        return value
-      }
+      return makeTrackedConsumer().draw
+    },
+    createTrackedConsumer(): TrackedConsumer {
+      return makeTrackedConsumer()
     },
     reset(nextSeed?: number): void {
       if (nextSeed !== undefined) currentSeed = nextSeed >>> 0

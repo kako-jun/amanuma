@@ -66,21 +66,26 @@ import { chooseStartingPuzzle, gameModeOf } from './game/mode'
 import type { PuzzleDefinition } from './types/Puzzle'
 import {
   readGameStateFromUrl,
-  loadGameState,
-  saveGameState,
+  loadResume,
+  saveResume,
+  clearResume,
   STATE_QUERY_PARAM,
 } from './persistence/saveStorage'
 import { isResumableStatus } from './persistence/gameStateCodec'
+import type { ResumeSave } from './persistence/resumeCodec'
 import { planBootRestore, type BootPlan } from './persistence/bootPlan'
 import { recordHighScore } from './persistence/highScore'
 import { spawnNextBlock } from './game/spawn'
 import {
   buildGameStateFromProblem,
+  createGarbageRng,
+  createPieceSource,
   makeProblemKifu,
   problemGoalLabelKey,
   serializeProblemKifu,
   type ProblemBuild,
 } from './game/problem'
+import { sevenProbabilityForClears } from './game/randomBlocks'
 import {
   buildProblemUrl,
   isShareableProblemSession,
@@ -328,24 +333,96 @@ async function bootstrap(): Promise<void> {
     session: ProblemSession
   } | null = null
   /**
+   * 消費回数を計数する問題ソース一式 (Issue #372)。
+   *
+   * pieceSource / garbageRng は不透明なクロージャのため、レジューム保存
+   * に必要な消費回数は差し込み側で計数ラッパを被せて保持する。計数は
+   * 初期キュー生成の 2 回・回復スポーン・ensureFalling 経由の消費も含む
+   * 全呼び出しが対象で、ラッパ経由でしかソースを渡さないことで漏れを
+   * 防ぐ。リスタート再バインド (Issue #169 レビュー MUST-1) の保持も
+   * 兼ねる。
+   */
+  interface TrackedProblemSources {
+    pieceSource: () => GameState['nextBlocks'][number]
+    garbageRng: () => number
+    counts: { pieceCalls: number; garbageDraws: number }
+  }
+
+  /** 生ソースへ計数ラッパを被せる (初期消費回数は呼び出し側が合わせる)。 */
+  function trackProblemSources(
+    raw: {
+      pieceSource: () => GameState['nextBlocks'][number]
+      garbageRng: () => number
+    },
+    initial: { pieceCalls: number; garbageDraws: number }
+  ): TrackedProblemSources {
+    const counts = {
+      pieceCalls: initial.pieceCalls,
+      garbageDraws: initial.garbageDraws,
+    }
+    return {
+      counts,
+      pieceSource: () => {
+        counts.pieceCalls += 1
+        return raw.pieceSource()
+      },
+      garbageRng: () => {
+        counts.garbageDraws += 1
+        return raw.garbageRng()
+      },
+    }
+  }
+
+  /**
+   * 復元した問題ラン用のソースを再構築する (Issue #372)。
+   *
+   * `createPieceSource` を復元 state の `clearsSinceSeven` に束ねて新規
+   * 生成し、保存した消費回数だけ早送り (結果は破棄) してから計数
+   * ラッパを被せる。`generatePiece` の RNG 消費回数は確率非依存
+   * (形 1 回 + セルごとに 1 回) のため、早送りで列の位置は未中断ランと
+   * 完全一致する。お邪魔 RNG も同じ方式。
+   *
+   * 制限: シードなし問題 (board + dealt のみ) の生成区間は Math.random
+   * のため、早送り一致は原理的に不可能である。保存・復元自体は行い、
+   * 盤面・手数・スコア・目標は正しく戻るが、生成区間の列は再現されない
+   * (docs/rules.md / docs/architecture.md にも明記)。
+   */
+  function buildRestoredProblemSources(
+    problem: ProblemDefinition,
+    state: GameState,
+    counts: { pieceCalls: number; garbageDraws: number }
+  ): TrackedProblemSources {
+    const raw = {
+      pieceSource: createPieceSource(problem, {
+        sevenProbabilityOf: () =>
+          sevenProbabilityForClears(state.clearsSinceSeven ?? 0),
+      }),
+      garbageRng: createGarbageRng(problem.seed),
+    }
+    for (let i = 0; i < counts.pieceCalls; i++) raw.pieceSource()
+    for (let i = 0; i < counts.garbageDraws; i++) raw.garbageRng()
+    return trackProblemSources(raw, counts)
+  }
+
+  /**
    * 直近に構築した問題ビルドの決定的ソース一式 (リスタート再バインド用)。
    * 配布列だけでなくお邪魔 RNG も含む (Issue #169 レビュー MUST-1:
    * リスタートで盤面のライブソースを再構築した問題へ張り替えるため)。
+   * Issue #372 以降は計数ラッパ付きで保持し、消費回数がレジューム保存の
+   * 正本になる。
    */
-  let latestProblemSources: {
-    pieceSource: () => GameState['nextBlocks'][number]
-    garbageRng: () => number
-  } | null = null
+  let latestProblemSources: TrackedProblemSources | null = null
   let latestBattleSources: {
-    p1: {
-      pieceSource: () => GameState['nextBlocks'][number]
-      garbageRng: () => number
-    }
-    p2: {
-      pieceSource: () => GameState['nextBlocks'][number]
-      garbageRng: () => number
-    }
+    p1: TrackedProblemSources
+    p2: TrackedProblemSources
   } | null = null
+  /**
+   * 現在のシングル / 対戦問題ランの問題定義 (Issue #372)。
+   * リスタート再構築とレジューム復元で、開始経路 (pendingProblem*) を
+   * 経由しない場合にも同じ問題を指せるように保持する。
+   */
+  let singleProblemDef: ProblemDefinition | null = null
+  let battleProblemDef: ProblemDefinition | null = null
   /** 問題パネル (Issue #169 の DOM オーバーレイ)。 */
   let problemPanel: ProblemPanel | null = null
 
@@ -427,6 +504,8 @@ async function bootstrap(): Promise<void> {
     lastProblemOutcome = null
     latestProblemSources = null
     latestBattleSources = null
+    singleProblemDef = null
+    battleProblemDef = null
     gameScene.setProblemGoal(null)
     gameScene.setSeededSources({})
     gameScene.setRestartSourcesProvider(null)
@@ -437,14 +516,24 @@ async function bootstrap(): Promise<void> {
   }
 
   /**
-   * このセッションの「つづきから」候補 (Issue #133)。起動時に復元候補
-   * (URL `?state=` / localStorage セーブ) があれば捕捉して保持するが、
-   * 自動では開始しない。タイトル画面で「つづきから」が明示的に選ばれた
-   * ときだけ `startSingle(pendingContinue)` で再開し、消費したら
-   * null に戻す (再開後の state はゲーム側で生き続けるため、同じ
-   * オブジェクトを二重に差し出さない)。
+   * このセッションの「つづきから」候補 (Issue #133 / #372)。起動時に
+   * 復元候補 (URL `?state=` / localStorage レジュームスロット) があれば
+   * 捕捉して保持するが、自動では開始しない。タイトル画面で
+   * 「つづきから」が明示的に選ばれたときだけ候補の kind ごとに再開し、
+   * 消費したら null に戻す (再開後の state はゲーム側で生き続けるため、
+   * 同じオブジェクトを二重に差し出さない)。候補はモード表示を持たず、
+   * 行は従来通り「つづきから」のみ (Issue #372)。
    */
-  let pendingContinue: GameState | null = null
+  let pendingContinue: ResumeSave | null = null
+
+  /** レジュームスロットを消去し、候補も落とす (Issue #372)。 */
+  function clearResumeSlot(): void {
+    clearResume()
+    if (pendingContinue !== null) {
+      pendingContinue = null
+      titleScene.setContinueAvailable(false)
+    }
+  }
 
   /**
    * 現在のラン (お題 + ラン設定) から GameState を作る。
@@ -462,6 +551,9 @@ async function bootstrap(): Promise<void> {
 
   /** タイトルで開始が確定したときのラン設定と開始盤面を確定する。 */
   function beginRun(kind: 'single' | 'battle', selection: RunSelection): void {
+    // 新規ラン開始では旧レジュームスロットを消去する (Issue #372)。
+    // 再開経由の startSingle / startBattle 自体では消去しない。
+    clearResumeSlot()
     clearProblemSession()
     runSelection = { ...selection }
     runPuzzle = chooseStartingPuzzle(
@@ -516,6 +608,11 @@ async function bootstrap(): Promise<void> {
 
   // --- Single (GameScene, 統合モード: app=null) ---
   const gameScene = new GameScene(null, sound)
+  // 1 手境界ごとのレジューム保存 (Issue #372)。全モード共通の persist
+  // 入口へ配線する (対戦は BattleScene の callbacks.onMoveBoundary)。
+  gameScene.onMoveBoundary = () => {
+    persistCurrentRun()
+  }
   // SceneManager の world に直接 PlayerBoard を入れる。
   // PlayerBoard 内部は盤面左上が (0,0)。center に置きたいので、シーン位置から
   // 盤面幅/高さの半分だけ左上にオフセットする (initWithState 後に再計算する)。
@@ -674,6 +771,11 @@ async function bootstrap(): Promise<void> {
         if (resultScene && !resultScene.destroyed) {
           resultScene.setKifuActions(resultKifuActionsFor(record))
         }
+      },
+      // 1 手境界ごとのレジューム保存 (Issue #372)。両盤面どちらの
+      // スポーンでも、全モード共通の persist 入口が両盤面分を保存する。
+      onMoveBoundary: () => {
+        persistCurrentRun()
       },
       // タイムアタック対戦 (Issue #148): 情報ブロックには両者の
       // TIME / SCORE / MOVES が統一レイアウトで出る (Issue #228)。
@@ -1119,14 +1221,21 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  // 最小限の保存トリガ: ページが非表示になる直前に、シングルプレイ中の
-  // 現局面を localStorage に自動セーブする。入力体系・UI は変更しない。
-  // must#1: 終端状態 (cleared / gameover) は保存しない。保存すると次回起動で
-  // 復元され fallingBlock が落ちず操作不能に固まる。playing / paused のみ保存対象。
+  // 保存トリガ (Issue #372): ページが非表示になる直前と、ページが
+  // 破棄される直前 (pagehide) に、全モード共通の persist 入口で現局面を
+  // レジュームスロットへ保存する。1 手境界ごとの保存 (onMoveBoundary)
+  // と合わせて「どのモードでも絶対にレジューム」を担保する。
+  // must#1: 終端状態 (cleared / gameover / 対戦決着) は保存せず、
+  // persist 側のガードがスロットを clear に倒す。
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'hidden') return
-      persistSingleRunIfResumable()
+      persistCurrentRun()
+    })
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', () => {
+      persistCurrentRun()
     })
   }
 
@@ -1135,36 +1244,108 @@ async function bootstrap(): Promise<void> {
   // --------------------------------------------------------------------
 
   /**
-   * シングルプレイ中の現局面を自動セーブと同じ条件で保存する (Issue #56)。
+   * アクティブなモードの現ランを ResumeSave として構築する (Issue #372)。
    *
-   * 保存対象は再開可能な状態 (playing / paused) のみで、終端状態
-   * (cleared / gameover) は保存しない (must#1: 保存すると次回起動で
-   * 復元され操作不能に固まる)。ページが隠れる際の自動セーブと、
-   * 戻るボタン / Esc でタイトルへ出る際の保存で共有する。
-   *
-   * @returns 保存した局面 (スロットを読み戻した独立したオブジェクト)。
-   *   保存しなかった / できなかった場合は null。退出経路が同セッションの
-   *   「つづきから」候補へ差し替えるために使う (Issue #342)。
+   * 保存対象は再開可能な状態 (playing / paused) のみ。終端 (cleared /
+   * gameover / 問題成否確定 / 対戦決着) を検出したら保存せず、スロット
+   * を clear に倒して null を返す (must#1 の全モード拡張)。ゲーム画面
+   * 以外 (タイトル / リザルト等) では何もしない (候補は保持される)。
+   * 問題セッション中も保存する (Issue #169 の全停止ガードは #372 で
+   * 撤廃: 問題は problem 付きの variant として保存され、通常ランとして
+   * 黙って再開されることはない)。
    */
-  function persistSingleRunIfResumable(): GameState | null {
-    // 問題セッション中は通常セーブスロットへ書かない (Issue #169
-    // レビュー SHOULD-6)。問題ランは通常ランとして再開可能ではなく、
-    // 書いてしまうと通常セーブを上書きしたうえ、codec が seed / goal を
-    // 落とすため「つづきから」が問題局面を通常ランとして黙って再開
-    // してしまう。本関数は visibilitychange の自動セーブと
-    // 退出時の保存の共通経路なので、ここで止めれば全保存
-    // サイトが止まる。
-    if (currentProblemSession !== null) return null
-    const state = gameScene.getState()
-    if (state !== null && isResumableStatus(state.status)) {
-      // 保存した内容そのものを「つづきから」候補として返せるよう、
-      // スロットを読み戻して返す (Issue #342)。ライブな state の参照を
-      // 候補にすると、盤面側の後続の変更と候補が連動してしまうため、
-      // 起動プランと同じく codec を往復した独立したオブジェクトにする。
-      // 保存自体が失敗した場合は候補も作らない。
-      return saveGameState(state) ? loadGameState() : null
+  function buildCurrentResumeSave(): ResumeSave | null {
+    if (activeSceneKey === 'single') {
+      const state = gameScene.getState()
+      if (state === null) return null
+      if (!isResumableStatus(state.status)) {
+        clearResumeSlot()
+        return null
+      }
+      if (currentProblemSession !== null && latestProblemSources !== null) {
+        return {
+          kind: 'problemSingle',
+          state,
+          problem: currentProblemSession.problem,
+          sources: { ...latestProblemSources.counts },
+          kifu: gameScene.kifuRecorder.snapshot(),
+          lockedMoves: gameScene.board.getLockedMoves(),
+          pendingSevenRunKeys: gameScene.board.getPendingSevenRunKeys(),
+        }
+      }
+      return {
+        kind: 'single',
+        state,
+        kifu: gameScene.kifuRecorder.snapshot(),
+      }
+    }
+    if (activeSceneKey === 'battle') {
+      const p1 = battleScene.p1.getState()
+      const p2 = battleScene.p2.getState()
+      if (p1 === null || p2 === null) return null
+      // 対戦決着は勝者側の status が playing のまま終端しないため、
+      // status 判定に加えて settled でも判定する (Issue #372)。
+      if (
+        battleScene.isSettled() ||
+        !isResumableStatus(p1.status) ||
+        !isResumableStatus(p2.status)
+      ) {
+        clearResumeSlot()
+        return null
+      }
+      if (currentProblemSession !== null && latestBattleSources !== null) {
+        return {
+          kind: 'problemBattle',
+          p1,
+          p2,
+          problem: currentProblemSession.problem,
+          sources: {
+            p1: { ...latestBattleSources.p1.counts },
+            p2: { ...latestBattleSources.p2.counts },
+          },
+          garbageEnabled: battleScene.getGarbageEnabled(),
+          kifu: battleScene.kifuRecorder.snapshot(),
+          lockedMoves: {
+            p1: battleScene.p1.getLockedMoves(),
+            p2: battleScene.p2.getLockedMoves(),
+          },
+          pendingSevenRunKeys: {
+            p1: battleScene.p1.getPendingSevenRunKeys(),
+            p2: battleScene.p2.getPendingSevenRunKeys(),
+          },
+        }
+      }
+      return {
+        kind: 'battle',
+        p1,
+        p2,
+        matchSeed: battleScene.getMatchSeed(),
+        cursors: battleScene.getSharedCursors(),
+        kifu: battleScene.kifuRecorder.snapshot(),
+      }
     }
     return null
+  }
+
+  /**
+   * 全モード共通のレジューム保存入口 (Issue #372)。
+   *
+   * 保存サイトは {single 境界, battle 境界, visibilitychange, pagehide,
+   * exitGameToTitle} の 5 つに限られ、全て本関数を通る。保存できたら
+   * スロットを読み戻した独立したオブジェクトで「つづきから」候補を
+   * 差し替える (Issue #342 の作法を全モードへ拡張)。終端検出時は
+   * buildCurrentResumeSave 側がスロットと候補を clear する。
+   *
+   * @returns 保存した内容 (読み戻し)。保存しなかった場合は null。
+   */
+  function persistCurrentRun(): ResumeSave | null {
+    const save = buildCurrentResumeSave()
+    if (save === null) return null
+    if (!saveResume(save)) return null
+    const restored = loadResume()
+    pendingContinue = restored
+    titleScene.setContinueAvailable(restored !== null)
+    return restored
   }
 
   /**
@@ -1181,27 +1362,21 @@ async function bootstrap(): Promise<void> {
    * fallingBlock=null のまま保存されうるが、再開時はポーズ解除
    * (togglePause) の回復スポーンで次ブロックが補充される。
    * 既に paused のランは再開側へ倒さない (pauseIfPlaying)。
-   * シングルプレイでは中断した局面を自動セーブと同じ条件で保存し、
-   * 保存できた場合はその内容で「つづきから」候補を差し替えて
-   * 同セッションのタイトルにも行を出す (Issue #133 では候補化は
-   * 起動時に限られていた)。再開は候補消費の既存経路に従い、paused
+   * 中断したランは全モード共通の persist (Issue #372) でレジューム
+   * スロットへ保存され、保存内容で「つづきから」候補が差し替わって
+   * 同セッションのタイトルにも行が出る (Issue #133 では候補化は
+   * 起動時に限られていた)。再開は候補消費の経路に従い、paused
    * 局面として復元される (ポーズ表示から P で再開する既存作法)。
-   * 問題セッション中は従来どおり保存しない (Issue #169) が、停止は
-   * 通常ランと同様に行う。候補の差し替えも行わない。
-   * 対戦にはセーブ機構が無い (セーブスロットはシングルの GameState 専用)
-   * ため、両盤面を一時停止するだけで保存はしない (シングル側の既存
-   * セーブ・候補にも触らない)。再入場は従来どおり新規対戦になる。
+   * Issue #372 で保存は対戦・問題セッションにも拡大された: 退出した
+   * モードそのものが候補になり、再入場はそのモードへの復帰になる。
    */
   function exitGameToTitle(): void {
     if (activeSceneKey === 'single') {
       gameScene.pauseIfPlaying()
-      const saved = persistSingleRunIfResumable()
-      if (saved !== null) {
-        pendingContinue = saved
-        titleScene.setContinueAvailable(true)
-      }
+      persistCurrentRun()
     } else if (activeSceneKey === 'battle') {
       battleScene.pauseIfPlaying()
+      persistCurrentRun()
     }
     setActiveScene('title')
     void sceneManager.navigateTo('title')
@@ -1475,27 +1650,140 @@ async function bootstrap(): Promise<void> {
    * 「つづきから」候補になる (Issue #133)。
    */
   function resolveBootPlan(): BootPlan {
-    return planBootRestore(readGameStateFromUrl(), loadGameState())
+    return planBootRestore(readGameStateFromUrl(), loadResume())
   }
 
   /**
-   * タイトル画面で「つづきから」が選ばれたときの再開 (Issue #133)。
-   * 捕捉済みの候補をそのまま `startSingle(state)` の既存経路で再開する。
-   * 消費した候補は破棄し、「つづきから」行も消す (再開後の state は
-   * ゲーム側のライブな状態になるため、同じ参照を再び差し出さない)。
+   * 対戦レジュームの開始 (Issue #372)。
+   *
+   * 通常対戦は `restoreMatchPosition` で共有ストリームの位置を先に
+   * 再現してから局面を初期化する (初期化中のスポーン観測がカーソルを
+   * 進めないよう、順序は「位置復元 → initWithStates → 棋譜 restore」)。
+   * 問題対戦は共有ストリームではなくプレイヤーごとの問題ソースで列を
+   * 再現するため位置復元は行わない (呼び出し側が initWithStates より
+   * 前に setSeededSources 等を済ませる)。リスタートソースは通常対戦 /
+   * 問題対戦それぞれ開始時と同じものを設定する。
+   */
+  function startBattleResume(
+    save: Extract<ResumeSave, { kind: 'battle' | 'problemBattle' }>
+  ): void {
+    if (save.kind === 'battle') {
+      battleScene.restoreMatchPosition(save.matchSeed, save.cursors)
+    }
+    battleScene.initWithStates(save.p1, save.p2)
+    if (save.kifu.header !== null) {
+      battleScene.kifuRecorder.restore(save.kifu)
+    }
+    installBattleRestartSource(
+      save.kind === 'problemBattle' ? save.problem : null
+    )
+    setActiveScene('battle')
+    void sceneManager.navigateTo('battle')
+  }
+
+  /**
+   * タイトル画面で「つづきから」が選ばれたときの再開 (Issue #133 / #372)。
+   *
+   * 候補の kind ごとに開始経路へ分岐する。消費した候補は破棄し、
+   * 「つづきから」行も消す。非 problem 系では問題セッションを
+   * clear する (Issue #169 レビュー MUST-2: beginRun を経由しないため、
+   * ここで明示しないと先に遊んだ問題の目標・ソースが武装したまま
+   * 通常ランが再開されてしまう)。problem 系ではセッションを
+   * `sessionFromProblem` で再構築してから開始経路へ入る。いずれも
+   * 開始は既存の startSingle / 対戦開始経路への委譲であり、復元した
+   * ランはポーズ状態で入り P で再開する (既存作法)。
    */
   function resumePendingContinue(): void {
     if (pendingContinue === null) return
-    const state = pendingContinue
+    const save = pendingContinue
     pendingContinue = null
     titleScene.setContinueAvailable(false)
-    // 通常セーブの再開は通常開始と同じく問題セッションを持ち越さない
-    // (Issue #169 レビュー MUST-2)。startSingle を直接呼ぶ本経路は
-    // beginRun を経由しないため、ここで明示的にクリアしないと、同じ
-    // ブラウザセッションで先に遊んだ問題の目標・シード付きソースが
-    // 武装したまま通常ランが再開されてしまう。
-    clearProblemSession()
-    startSingle(state)
+    switch (save.kind) {
+      case 'single': {
+        clearProblemSession()
+        startSingle(save.state)
+        // 棋譜 (Issue #372): initWithState が開始した記録へ保存時点の
+        // スナップショットを復元し、対局開始からの全手を引き継ぐ。
+        // URL 候補 (未開始スナップショット) では開始した記録を保つ。
+        if (save.kifu.header !== null) {
+          gameScene.kifuRecorder.restore(save.kifu)
+        }
+        break
+      }
+      case 'problemSingle': {
+        const session = sessionFromProblem(save.problem)
+        currentProblemSession = session
+        lastProblemOutcome = null
+        runSelection = { mode: session.mode, difficulty: session.difficulty }
+        singleProblemDef = save.problem
+        battleProblemDef = null
+        const tracked = buildRestoredProblemSources(
+          save.problem,
+          save.state,
+          save.sources
+        )
+        latestProblemSources = tracked
+        gameScene.setProblemGoal(save.problem.goal)
+        gameScene.setSeededSources(tracked)
+        gameScene.setRestartSourcesProvider(() => latestProblemSources)
+        // fallingBlock=null の中断局面は、startSingle の ensureFalling が
+        // Math.random で補充しないよう、復元ソースで先にスポーンして
+        // から開始する (Issue #372、順序が契約)。
+        if (save.state.fallingBlock === null) {
+          spawnNextBlock(save.state, Math.random, tracked.pieceSource)
+        }
+        startSingle(save.state)
+        // initWithState が初期化した問題進行へ保存分を当てる (順序必須)。
+        gameScene.board.restoreProblemProgress({
+          lockedMoves: save.lockedMoves,
+          pendingSevenRunKeys: save.pendingSevenRunKeys,
+        })
+        if (save.kifu.header !== null) {
+          gameScene.kifuRecorder.restore(save.kifu)
+        }
+        problemPanel?.refresh()
+        break
+      }
+      case 'battle': {
+        clearProblemSession()
+        startBattleResume(save)
+        break
+      }
+      case 'problemBattle': {
+        const session = sessionFromProblem(save.problem)
+        currentProblemSession = session
+        lastProblemOutcome = null
+        runSelection = { mode: session.mode, difficulty: session.difficulty }
+        battleProblemDef = save.problem
+        singleProblemDef = null
+        const t1 = buildRestoredProblemSources(
+          save.problem,
+          save.p1,
+          save.sources.p1
+        )
+        const t2 = buildRestoredProblemSources(
+          save.problem,
+          save.p2,
+          save.sources.p2
+        )
+        latestBattleSources = { p1: t1, p2: t2 }
+        battleScene.setProblemGoal(save.problem.goal)
+        battleScene.setGarbageEnabled(save.garbageEnabled)
+        battleScene.setSeededSources(t1, t2)
+        battleScene.setRestartSourcesProvider(() => latestBattleSources)
+        startBattleResume(save)
+        battleScene.p1.restoreProblemProgress({
+          lockedMoves: save.lockedMoves.p1,
+          pendingSevenRunKeys: save.pendingSevenRunKeys.p1,
+        })
+        battleScene.p2.restoreProblemProgress({
+          lockedMoves: save.lockedMoves.p2,
+          pendingSevenRunKeys: save.pendingSevenRunKeys.p2,
+        })
+        problemPanel?.refresh()
+        break
+      }
+    }
   }
 
   /**
@@ -1567,7 +1855,12 @@ async function bootstrap(): Promise<void> {
       }
     }
     const state = problemStart
-      ? ensureFalling(problemStart.build.state, problemStart.build.pieceSource)
+      ? ensureFalling(
+          problemStart.build.state,
+          // 補充の消費も計数対象 (Issue #372): 生の build ソースではなく
+          // startProblemSingle が保持した計数ラッパ経由で引く。
+          latestProblemSources?.pieceSource ?? problemStart.build.pieceSource
+        )
       : restoreState
         ? ensureFalling(restoreState)
         : ensureFallingState()
@@ -1586,17 +1879,20 @@ async function bootstrap(): Promise<void> {
         // 再構築したビルドのソース一式 (配布列 + お邪魔 RNG) を
         // latestProblemSources へ差し替え、GameScene.restart が
         // プロバイダ経由で盤面のライブソースを再バインドする
-        // (レビュー MUST-1)。
-        if (problemStart !== null) {
-          const reb = buildGameStateFromProblem(problemStart.session.problem)
+        // (レビュー MUST-1)。問題定義は開始経路の problemStart か、
+        // レジューム復元が保持した singleProblemDef (Issue #372) から取る。
+        const problemDef = problemStart?.session.problem ?? singleProblemDef
+        if (problemDef !== null) {
+          const reb = buildGameStateFromProblem(problemDef)
           if (!reb.ok) {
             console.error('[amanuma] problem restart failed:', reb.error)
             return null
           }
-          latestProblemSources = {
-            pieceSource: reb.value.pieceSource,
-            garbageRng: reb.value.garbageRng,
-          }
+          // 初期キュー生成で 2 回消費済みの状態から計数を合わせる。
+          latestProblemSources = trackProblemSources(reb.value, {
+            pieceCalls: 2,
+            garbageDraws: 0,
+          })
           return reb.value.state
         }
         const r = buildStateFromCurrentPuzzle()
@@ -1622,6 +1918,8 @@ async function bootstrap(): Promise<void> {
    * 配布列) を渡す (Issue #147 の一般化)。
    */
   function startProblem(session: ProblemSession): void {
+    // 新規ラン開始では旧レジュームスロットを消去する (Issue #372)。
+    clearResumeSlot()
     currentProblemSession = session
     lastProblemOutcome = null
     runSelection = { mode: session.mode, difficulty: session.difficulty }
@@ -1637,15 +1935,15 @@ async function bootstrap(): Promise<void> {
       return
     }
     const build: ProblemBuild = built.value
-    latestProblemSources = {
-      pieceSource: build.pieceSource,
-      garbageRng: build.garbageRng,
-    }
-    gameScene.setProblemGoal(session.problem.goal)
-    gameScene.setSeededSources({
-      pieceSource: build.pieceSource,
-      garbageRng: build.garbageRng,
+    singleProblemDef = session.problem
+    // 初期キュー生成で 2 回消費済みの状態から計数を合わせる (Issue #372)。
+    const tracked = trackProblemSources(build, {
+      pieceCalls: 2,
+      garbageDraws: 0,
     })
+    latestProblemSources = tracked
+    gameScene.setProblemGoal(session.problem.goal)
+    gameScene.setSeededSources(tracked)
     gameScene.setRestartSourcesProvider(() => latestProblemSources)
     // 開始は既存経路 (onTitleAction → startSingle) に委ね、ビルド済みの
     // 問題 state は pendingProblemSingle 経由で startSingle が消費する
@@ -1664,22 +1962,20 @@ async function bootstrap(): Promise<void> {
       )
       return
     }
+    battleProblemDef = session.problem
     battleScene.setProblemGoal(session.problem.goal)
     battleScene.setGarbageEnabled(session.garbage)
-    battleScene.setSeededSources(
-      { pieceSource: b1.value.pieceSource, garbageRng: b1.value.garbageRng },
-      { pieceSource: b2.value.pieceSource, garbageRng: b2.value.garbageRng }
-    )
-    latestBattleSources = {
-      p1: {
-        pieceSource: b1.value.pieceSource,
-        garbageRng: b1.value.garbageRng,
-      },
-      p2: {
-        pieceSource: b2.value.pieceSource,
-        garbageRng: b2.value.garbageRng,
-      },
-    }
+    // 初期キュー生成で各 2 回消費済みの状態から計数を合わせる (Issue #372)。
+    const t1 = trackProblemSources(b1.value, {
+      pieceCalls: 2,
+      garbageDraws: 0,
+    })
+    const t2 = trackProblemSources(b2.value, {
+      pieceCalls: 2,
+      garbageDraws: 0,
+    })
+    battleScene.setSeededSources(t1, t2)
+    latestBattleSources = { p1: t1, p2: t2 }
     battleScene.setRestartSourcesProvider(() => latestBattleSources)
     // 開始は既存経路 (onTitleAction → startBattle) に委ね、ビルド済みの
     // 2 つの問題 state は pendingProblemBattle 経由で startBattle が
@@ -1713,8 +2009,17 @@ async function bootstrap(): Promise<void> {
     // createInitialGameState がここで新規生成した別オブジェクトなので、破壊的 mutate
     // しても外部の共有 state を書き換えない (GameState.ts の immutable 規約に抵触しない)。
     if (problemStart) {
-      spawnNextBlock(s1, Math.random, problemStart.p1.pieceSource)
-      spawnNextBlock(s2, Math.random, problemStart.p2.pieceSource)
+      // 補充の消費も計数対象 (Issue #372): 計数ラッパ経由で引く。
+      spawnNextBlock(
+        s1,
+        Math.random,
+        latestBattleSources?.p1.pieceSource ?? problemStart.p1.pieceSource
+      )
+      spawnNextBlock(
+        s2,
+        Math.random,
+        latestBattleSources?.p2.pieceSource ?? problemStart.p2.pieceSource
+      )
     } else {
       // Issue #147: 新規対戦では共有列のシードを引き直してから、両者の
       // 初期スポーンも共有ピース列で引く (両者同一内容になる)。スポーンの
@@ -1728,30 +2033,43 @@ async function bootstrap(): Promise<void> {
     // BattleScene は (battle.x, battle.y) を「中心」と見做すよう自身の中で
     // 中央寄せしているので、シーン位置のままで OK。
 
-    // R (restart) 用の再初期化ソース (Issue #87)。startSingle の
-    // setRestartSource と対で、現在のお題から 2 つの独立した state を
-    // 作り直す。どちらか失敗したら null を返し、リスタートは行われない
-    // (シングル側 build の失敗時と同じ扱い)。fallingBlock の補充は
-    // BattleScene.restart 側で行う。build の実体は単体テスト可能な
-    // ファクトリ (battleRestartSource.ts) に切り出してある (レビュー S3)。
-    if (problemStart) {
-      // 問題のリスタート (Issue #169): 同じ問題を再構築する。2 回の
-      // build のソースを順に集め、揃った時点でリスタート補充用に
-      // 差し替える (BattleScene.restart は build 完了後にプロバイダを
-      // 引くため、この順序で正しく伝わる)。
-      const problem = problemStart.session.problem
-      const pendingSources: {
-        pieceSource: () => GameState['nextBlocks'][number]
-        garbageRng: () => number
-      }[] = []
+    // R (restart) 用の再初期化ソース (Issue #87)。実体は
+    // installBattleRestartSource に集約し、レジューム復元
+    // (startBattleResume) と共有する。
+    installBattleRestartSource(
+      problemStart?.session.problem ?? battleProblemDef
+    )
+
+    setActiveScene('battle')
+    void sceneManager.navigateTo('battle')
+  }
+
+  /**
+   * 対戦のリスタート用再初期化ソースを設定する (Issue #87 / #372)。
+   *
+   * startSingle の setRestartSource と対で、現在のお題から 2 つの
+   * 独立した state を作り直す。どちらか失敗したら null を返し、
+   * リスタートは行われない (シングル側 build の失敗時と同じ扱い)。
+   * fallingBlock の補充は BattleScene.restart 側で行う。build の実体は
+   * 単体テスト可能なファクトリ (battleRestartSource.ts) に切り出して
+   * ある (レビュー S3)。
+   *
+   * 問題対戦 (Issue #169) では同じ問題を再構築する: 2 回の build の
+   * ソースを順に集め、揃った時点でリスタート補充用に差し替える
+   * (BattleScene.restart は build 完了後にプロバイダを引くため、この
+   * 順序で正しく伝わる)。再構築したソースは計数ラッパ付きで保持し、
+   * リスタート後の消費回数も新しいランとして数え直す (Issue #372)。
+   */
+  function installBattleRestartSource(problem: ProblemDefinition | null): void {
+    if (problem !== null) {
+      const pendingSources: TrackedProblemSources[] = []
       battleScene.setRestartSource(
         createBattleRestartSource(() => {
           const r = buildGameStateFromProblem(problem)
           if (!r.ok) return r
-          pendingSources.push({
-            pieceSource: r.value.pieceSource,
-            garbageRng: r.value.garbageRng,
-          })
+          pendingSources.push(
+            trackProblemSources(r.value, { pieceCalls: 2, garbageDraws: 0 })
+          )
           if (pendingSources.length === 2) {
             latestBattleSources = {
               p1: pendingSources[0],
@@ -1767,9 +2085,6 @@ async function bootstrap(): Promise<void> {
         createBattleRestartSource(() => buildStateFromCurrentPuzzle())
       )
     }
-
-    setActiveScene('battle')
-    void sceneManager.navigateTo('battle')
   }
 
   /** 棋譜リプレイ画面へ遷移する (Issue #168)。再生は非同期に再計算する。 */
@@ -1836,6 +2151,10 @@ async function bootstrap(): Promise<void> {
     bestUpdated?: boolean
   }): void {
     const kifu = opts.kifu ?? null
+    // 終端の確定 (Issue #372): 結果表示の時点でレジュームスロットを
+    // clear し、「つづきから」候補を落とす (オーバーレイ生成より前に
+    // 実行し、再入時も再度走る)。
+    clearResumeSlot()
     // 仕組みの選択 (Issue #150): ResultScene の内容 (見出し / スコア /
     // 経過時間 / 「もう一度」「タイトルへ」、Issue #97 のレイアウト) は
     // そのまま再利用し、提示だけを変える。SceneManager の別ページへ

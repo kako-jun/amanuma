@@ -55,7 +55,7 @@ export interface KifuGameHeader {
 }
 
 /** 確定前の着手 (ロック済み・連鎖観測中)。 */
-interface PendingMove {
+export interface PendingMove {
   pieceIndex: number
   col: number
   row: number
@@ -65,6 +65,42 @@ interface PendingMove {
   scoreBefore: number
   garbageSent: number
   garbageDropped: KifuGarbagePlacement[][]
+}
+
+/**
+ * レコーダの内部状態のスナップショット (Issue #372)。
+ *
+ * レジューム保存 (`src/persistence/resumeCodec.ts`) に載せるための
+ * プレーンなデータ (関数・Set・循環を含まない)。棋譜ファイル形式
+ * (version 1) とは無関係で、書き出される棋譜には一切現れない。
+ * 検証 (構造・範囲) は resumeCodec 側が担う。
+ */
+export interface KifuRecorderSnapshot {
+  header: KifuGameHeader | null
+  pieces: KifuPiece[][]
+  moves: KifuMove[]
+  currentPieceIndex: number[]
+  pending: (PendingMove | null)[]
+  sealed: boolean[]
+  finished: KifuRecord | null
+}
+
+/** 未開始レコーダのスナップショット (Issue #372)。 */
+export function emptyKifuRecorderSnapshot(): KifuRecorderSnapshot {
+  return {
+    header: null,
+    pieces: [],
+    moves: [],
+    currentPieceIndex: [],
+    pending: [],
+    sealed: [],
+    finished: null,
+  }
+}
+
+/** プレーンなデータの深いコピー (スナップショットの独立性のため)。 */
+function deepClonePlain<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
 }
 
 export class KifuRecorder {
@@ -267,5 +303,41 @@ export class KifuRecorder {
   /** 終了済みレコード (未終了なら null)。 */
   get finishedRecord(): KifuRecord | null {
     return this.finished
+  }
+
+  /**
+   * 内部状態のスナップショットを取る (Issue #372)。
+   *
+   * 戻り値は深いコピーであり、取得後にレコーダを進めても、また
+   * スナップショット側を書き換えても、互いに影響しない。
+   */
+  snapshot(): KifuRecorderSnapshot {
+    return deepClonePlain({
+      header: this.header,
+      pieces: this.pieces,
+      moves: this.moves,
+      currentPieceIndex: this.currentPieceIndex,
+      pending: this.pending,
+      sealed: this.sealed,
+      finished: this.finished,
+    })
+  }
+
+  /**
+   * スナップショットから内部状態を復元する (Issue #372)。
+   *
+   * 引数は深いコピーして取り込むため、復元後に引数側を書き換えても
+   * レコーダには影響しない。検証済みのスナップショットを渡すこと
+   * (resumeCodec が構造・範囲を検証する)。
+   */
+  restore(snapshot: KifuRecorderSnapshot): void {
+    const copy = deepClonePlain(snapshot)
+    this.header = copy.header
+    this.pieces = copy.pieces
+    this.moves = copy.moves
+    this.currentPieceIndex = copy.currentPieceIndex
+    this.pending = copy.pending
+    this.sealed = copy.sealed
+    this.finished = copy.finished
   }
 }

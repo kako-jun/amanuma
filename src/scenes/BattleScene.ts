@@ -19,8 +19,10 @@
  *   干渉しない。リスタートは同じマッチシードで列を巻き戻し、開始時と
  *   同じ列を配り直す。タイトルから新規に対戦を始める場合は
  *   `beginNewMatch()` が新しいシードを引き直す。
- * - 対戦の state は永続化されない (保存・復元はシングル専用) ため、
- *   列の途中位置をセーブへ載せる仕組みは持たない。
+ * - Issue #372 で対戦も全モード共通レジュームの対象になった: 列の
+ *   途中位置は消費者ごとのカーソル (描画回数) として保存され、復元時は
+ *   `restoreMatchPosition` がストリームを reset して各消費者を保存回数
+ *   だけ進める (列の値そのものはシードから再生成され、変わらない)。
  * - スコアは `runChain` が両盤面とも集計しており (GameState.score)、
  *   Issue #109 で各プレイヤーのニキシー管表示 (スコア + 差分) と
  *   共有の経過時間表示を追加した。
@@ -55,7 +57,9 @@ import {
   generateMatchSeed,
   resetBattleSharedStreams,
   type BattleSharedStreams,
+  type TrackedConsumer,
 } from '../game/sharedSequence'
+import type { BattleCursors } from '../persistence/resumeCodec'
 import { hasRemainingTargets, scoreGainForClear } from '../game/scoreDisplay'
 import { countSevens } from '../game/board'
 import { UI_P1, UI_P2 } from '../constants/colors'
@@ -120,6 +124,15 @@ export interface BattleSceneCallbacks {
     side: 'p1' | 'p2',
     outcome: import('../types/Problem').ProblemAttemptOutcome
   ) => void
+  /**
+   * 1 手境界の通知 (Issue #372、レジューム保存用)。
+   *
+   * 両盤面いずれかの `onPieceSpawned` (棋譜の closePending →
+   * recordSpawn の後段) で発火する公開フック。GameScene の
+   * `onMoveBoundary` と同じ規則 (onPieceSpawned = 保存トリガ) で、
+   * 保存側は両盤面のその時点の局面をまとめて保存する。
+   */
+  onMoveBoundary?: () => void
 }
 
 /**
@@ -280,6 +293,19 @@ export class BattleScene extends Container {
    * 配線は対戦中ずっと変わらない。
    */
   private readonly sharedStreams: BattleSharedStreams
+  /**
+   * 共有ストリームの消費者一式 (Issue #372)。
+   *
+   * カーソル (描画回数) を観測・前進できる TrackedConsumer として保持し、
+   * レジューム保存・復元 (`getSharedCursors` / `restoreMatchPosition`)
+   * の観測点にする。盤面へ渡す rng 関数は各消費者の draw の束縛で、
+   * 配線は対戦中ずっと変わらない (巻き戻し・差し替えはストリーム側の
+   * reset で行う)。
+   */
+  private readonly p1PieceConsumer: TrackedConsumer
+  private readonly p2PieceConsumer: TrackedConsumer
+  private readonly p1GarbageConsumer: TrackedConsumer
+  private readonly p2GarbageConsumer: TrackedConsumer
   /** P1 用のピース列消費者 (初期スポーンと盤面内スポーンで共有)。 */
   private readonly p1PieceRng: () => number
   /** P2 用のピース列消費者。 */
@@ -303,10 +329,14 @@ export class BattleScene extends Container {
     this.matchSeedPinned = options.matchSeed !== undefined
     this.matchSeed = options.matchSeed ?? generateMatchSeed()
     this.sharedStreams = createBattleSharedStreams(this.matchSeed)
-    this.p1PieceRng = this.sharedStreams.piece.createConsumer()
-    this.p2PieceRng = this.sharedStreams.piece.createConsumer()
-    const p1GarbageRng = this.sharedStreams.garbage.createConsumer()
-    const p2GarbageRng = this.sharedStreams.garbage.createConsumer()
+    this.p1PieceConsumer = this.sharedStreams.piece.createTrackedConsumer()
+    this.p2PieceConsumer = this.sharedStreams.piece.createTrackedConsumer()
+    this.p1GarbageConsumer = this.sharedStreams.garbage.createTrackedConsumer()
+    this.p2GarbageConsumer = this.sharedStreams.garbage.createTrackedConsumer()
+    this.p1PieceRng = () => this.p1PieceConsumer.draw()
+    this.p2PieceRng = () => this.p2PieceConsumer.draw()
+    const p1GarbageRng = () => this.p1GarbageConsumer.draw()
+    const p2GarbageRng = () => this.p2GarbageConsumer.draw()
 
     // P1 (緑) / P2 (アンバー) のラベル。DESIGN.md 4.5 Player Indicators。
     // Issue #228 最終掃討: プレイヤー識別ラベルは操作要素ではないが、
@@ -413,6 +443,8 @@ export class BattleScene extends Container {
         onPieceSpawned: piece => {
           this.kifuRecorder.closePending(0, this.p1.getState()?.score ?? 0)
           this.kifuRecorder.recordSpawn(0, queuedPieceToKifu(piece))
+          // 1 手境界フック (Issue #372): 棋譜配線の後に発火させる。
+          this.callbacks.onMoveBoundary?.()
         },
         onGarbageDropped: placements => {
           this.kifuRecorder.recordGarbageDropped(0, placements)
@@ -465,6 +497,8 @@ export class BattleScene extends Container {
         onPieceSpawned: piece => {
           this.kifuRecorder.closePending(1, this.p2.getState()?.score ?? 0)
           this.kifuRecorder.recordSpawn(1, queuedPieceToKifu(piece))
+          // 1 手境界フック (Issue #372): 棋譜配線の後に発火させる。
+          this.callbacks.onMoveBoundary?.()
         },
         onGarbageDropped: placements => {
           this.kifuRecorder.recordGarbageDropped(1, placements)
@@ -499,6 +533,45 @@ export class BattleScene extends Container {
   /** 現在のマッチシード (Issue #147)。テスト・観測用。 */
   getMatchSeed(): number {
     return this.matchSeed
+  }
+
+  /** 勝敗が確定済みか (Issue #372: 終端判定の観測点)。 */
+  isSettled(): boolean {
+    return this.settled
+  }
+
+  /**
+   * 共有ストリーム 4 消費者の現在カーソル (描画回数、Issue #372)。
+   *
+   * レジューム保存の観測点。初期スポーン (spawnInitialBlocks) の消費も
+   * 含む実描画回数そのものである。
+   */
+  getSharedCursors(): BattleCursors {
+    return {
+      p1Piece: this.p1PieceConsumer.cursor(),
+      p2Piece: this.p2PieceConsumer.cursor(),
+      p1Garbage: this.p1GarbageConsumer.cursor(),
+      p2Garbage: this.p2GarbageConsumer.cursor(),
+    }
+  }
+
+  /**
+   * レジューム復元専用の入口 (Issue #372): マッチシードを指定して
+   * 共有ストリームを reset し、各消費者を保存カーソルだけ進める。
+   *
+   * reset は全消費者のカーソルを 0 へ戻すため、本メソッドを複数回
+   * 呼んでも最終カーソルは保存値ちょうどになる (二重適用で進め過ぎ
+   * ない)。局面の初期化 (`initWithStates`) は呼び出し側が本メソッドの
+   * 後に行うこと。復元した対戦は settled=false で入り直す
+   * (`initWithStates` が解除する)。
+   */
+  restoreMatchPosition(matchSeed: number, cursors: BattleCursors): void {
+    this.matchSeed = matchSeed >>> 0
+    resetBattleSharedStreams(this.sharedStreams, this.matchSeed)
+    this.p1PieceConsumer.advance(cursors.p1Piece)
+    this.p2PieceConsumer.advance(cursors.p2Piece)
+    this.p1GarbageConsumer.advance(cursors.p1Garbage)
+    this.p2GarbageConsumer.advance(cursors.p2Garbage)
   }
 
   /**
@@ -874,6 +947,11 @@ export class BattleScene extends Container {
   /** お邪魔送信の ON/OFF を切り替える (Issue #169、問題対戦用)。 */
   setGarbageEnabled(enabled: boolean): void {
     this.garbageEnabled = enabled
+  }
+
+  /** 現在のお邪魔送信 ON/OFF (Issue #372: レジューム保存の観測点)。 */
+  getGarbageEnabled(): boolean {
+    return this.garbageEnabled
   }
 
   /** 問題目標を両盤面へ設定する (Issue #169)。null で通常対戦に戻る。 */

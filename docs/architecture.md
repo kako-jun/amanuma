@@ -99,8 +99,9 @@ src/
 │   └── (MuteButton は Issue #134 で撤去。音の切替は設定画面と M キーのみ)
 ├── persistence/            # Issue #56
 │   ├── gameStateCodec.ts   # GameState ⇄ 文字列 の純粋 codec (バージョンエンベロープ + 検証つき deserialize、DOM 非依存)
-│   ├── bootPlan.ts         # 起動プランの純粋決定 (常時タイトル着地 + 「つづきから」候補, Issue #133)
-│   └── saveStorage.ts      # localStorage 単一スロット save/load + URL ?state= 読取 (codec を包む不純アダプタ)
+│   ├── resumeCodec.ts      # 全モード共通レジューム保存 (ResumeSave) の純粋 codec (形式 v1、Issue #372)
+│   ├── bootPlan.ts         # 起動プランの純粋決定 (常時タイトル着地 + 「つづきから」候補, Issue #133 / #372)
+│   └── saveStorage.ts      # localStorage 単一スロット (レジューム保存) + URL ?state= 読取 (codec を包む不純アダプタ)
 ├── kifu/                   # Issue #168 (棋譜。セーブ用 codec とは別形式、形式仕様は docs/kifu.md)
 │   ├── types.ts            # KifuRecord 等の形式 v1 型 (format: amanuma-kifu, version: 1)
 │   ├── boardCodec.ts       # 盤面 ⇄ 文字列行のエンコード/デコード + 局面再構築
@@ -137,12 +138,21 @@ public/
 Issue #56 では起動時に復元候補があれば即座にシングルプレイを復元起動していたが、Issue #133 で仕様を変更した。現行の起動フローは次の通り:
 
 - **起動は必ずタイトル画面に着地する**: 起動・リロードのいずれでも、復元候補の有無にかかわらず自動ではゲームを開始しない (上の起動シーケンスの title スナップがそのまま初期画面になる)。
-- **起動プランの決定は純粋関数 `planBootRestore(urlState, localState)`** (`src/persistence/bootPlan.ts`、I/O なし) が担う。候補の読み取り (URL クエリ `?state=` / localStorage) は `main.ts` 側の薄いラッパ `resolveBootPlan()` が `saveStorage` 経由で行い、優先順位・終端棄却の判定そのものは既存の純粋コア `pickResumableState` に委ねる (URL 候補が localStorage 候補に優先。再開可能な status は `playing` / `paused` のみで、不正な候補と終端状態 (`cleared` / `gameover`) は採用しない)。
+- **起動プランの決定は純粋関数 `planBootRestore(urlState, localSave)`** (`src/persistence/bootPlan.ts`、I/O なし) が担う。候補の読み取り (URL クエリ `?state=` / localStorage) は `main.ts` 側の薄いラッパ `resolveBootPlan()` が `saveStorage` 経由で行う。Issue #372 以降、ローカル候補は ResumeSave (終端棄却は resumeCodec 側で済んでいる) であり、URL 候補 (単一 GameState) が再開可能な場合に single 相当として包まれて優先される (再開可能な status は `playing` / `paused` のみ)。
 - **候補は「つづきから」として保持するだけ**: 採用された候補は `main.ts` がセッション中の保留候補 (`pendingContinue`) として保持し、`TitleScene.setContinueAvailable(true)` でタイトル画面メイン段の「シングル」の 1 行上に素テキスト行「つづきから」を出す。候補が無い場合は行自体を表示しない。
 - **再開は明示的な選択でのみ**: 「つづきから」のタップ、またはタイトル画面専用の新コマンド `selectContinue` (キー `C`、`KeyboardManager` が発行しタイトル以外では無視される) で初めて、保持していた state を既存の `startSingle(state)` 経路で再開する。再開した候補は消費され、行も消える。
 - **URL param の除去は従来通り**: 採用された候補が URL `?state=` 由来のときだけ、起動時に param を除去する (Issue #56 の rationale — 共有 URL が毎リロード localStorage の進捗を握り潰し続けないようにする — は #133 でも維持。変わるのは「捕捉 = 自動開始」ではなく「捕捉 = つづきから候補」という点だけ)。URL 候補が不正 / 終端で localStorage 候補が採用された場合は、従来通り param は除去しない。
 - **プレイ中の自動セーブは不変**: タブ非表示時などに現局面を localStorage へ保存する Issue #56 の自動セーブは変更しない。変わるのは保存された局面の使われ方 (自動復元 → タイトル経由の再開) のみ。
 - **ゲーム中退出でも候補を差し替える (Issue #342)**: 候補化は起動時に限らない。ゲーム画面から「もどる」/ Esc でタイトルへ退出する際は、中断 (一時停止) した局面が保存され、保存内容で保留候補が差し替わって同セッションのタイトルにも「つづきから」が出る。詳細は下記「戻るボタン (Issue #134)」参照。
+
+### 全モード共通レジューム (Issue #372)
+
+Issue #372 で保存・復元は全モード共通の仕組みに一般化された:
+
+- **保存形式**: 新 codec `src/persistence/resumeCodec.ts` の `ResumeSave` (エンベロープ `{ v: 1, save }`、形式バージョンは gameStateCodec の v3 とは別定数)。モード判別共用体 (`single` / `problemSingle` / `battle` / `problemBattle`) で、GameState 本体の検証は `gameStateCodec` の `validateGameState`、ProblemDefinition の検証は `validateProblem` に委ねる (二重実装なし)。棋譜スナップショット・カーソル・消費回数には有界な構造チェック (件数上限・値域、カーソル上限 `RESUME_MAX_CURSOR`) を課し、終端 state を含む保存は受理しない。スロットキーは `amanuma:save:v1` のまま単一スロット (最後に遊んだモード 1 件のみ)。後方互換は作らず、旧形式 (GameState エンベロープ) は `loadResume` が読み捨ててスロットを空にする。URL `?state=` は従来通り GameState codec の単一局面共有で不変であり、起動プランでは single 相当として包まれてローカル候補より優先される。
+- **保存トリガ**: 全モード共通の `persistCurrentRun()` (main.ts) が唯一の保存入口で、サイトは {1 手境界 (両シーンの `onMoveBoundary` = PlayerBoard の `onPieceSpawned`、棋譜配線の後段), `visibilitychange` (hidden), `pagehide` (新規), `exitGameToTitle` (対戦にも拡大)} に限る。終端 (cleared / gameover / 問題成否 / 対戦決着 — 決着は勝者側 status が playing のままのため BattleScene の settled でも判定) を検出したら保存せずスロットを clear に倒し、`showResult` でも clear する。新規ラン開始 (`beginRun` / `startProblem`) では旧スロットを clear する (再開経由の開始では clear しない)。
+- **復元**: 起動は必ずタイトル着地し、「つづきから」は kind で分岐する。問題は `sessionFromProblem` でセッションを再構築し、`createPieceSource` を復元 state の `clearsSinceSeven` に束ねて生成したソースを保存消費回数だけ早送りして差し込む (消費回数は main が計数ラッパで保持し、初期キュー生成の 2 回を含む)。対戦 (通常) はマッチシード + 共有ストリーム 4 消費者のカーソル (描画回数、`TrackedConsumer`) を保存し、`BattleScene.restoreMatchPosition` が reset + 各消費者の前進で位置を再現する。問題対戦は共有カーソルではなくプレイヤーごとの問題ソースで列を再現する。棋譜は `KifuRecorder.snapshot()` / `restore()` で保存に含め、復元したランでも対局開始からの全手が記録される (棋譜ファイル形式 version 1 は不変)。問題の `lockedMoves` / `problemPendingSevenRunKeys` は PlayerBoard の getter / `restoreProblemProgress` (initWithState の後に当てる契約) で復元する。fallingBlock=null の中断局面は、問題では復元ソースで先にスポーンしてから開始し (startSingle の ensureFalling が Math.random で補充しないため)、通常モードではポーズ解除時の回復スポーンが復元済みソース / 共有消費者から引く。
+- **制限**: シードなし問題 (board + dealt のみ) の生成区間は Math.random のため早送り一致は原理的に不可能。保存・復元自体は行い、盤面・手数・スコア・目標は正しく戻る (docs/rules.md にも明記)。
 
 ## お題データ
 

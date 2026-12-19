@@ -67,6 +67,16 @@ export class GameScene {
    * 記録は観測のみで、ゲームの挙動・タイミング・乱数消費には影響しない。
    */
   readonly kifuRecorder = new KifuRecorder()
+  /**
+   * 1 手境界の通知 (Issue #372、レジューム保存用)。
+   *
+   * PlayerBoard の `onPieceSpawned` (棋譜の closePending → recordSpawn の
+   * 後段) で発火する公開フック。初期スポーンでも発火しうるが、保存側
+   * (main.ts の persist) がアクティブシーンで判定するため、開始直後の
+   * 未プレイ局面が候補になることはない。規則は一律
+   * 「onPieceSpawned = 保存トリガ」で統一する。
+   */
+  onMoveBoundary: (() => void) | null = null
   /** ゲームオーバー通知 (Issue #21、ResultScene 遷移用)。 */
   onGameOver: (() => void) | null = null
   /** タイムアタックのクリア通知 (Issue #148、ResultScene 遷移用)。 */
@@ -181,6 +191,9 @@ export class GameScene {
           // 確定してから、新しいピースを記録する。
           this.kifuRecorder.closePending(0, this.board.getState()?.score ?? 0)
           this.kifuRecorder.recordSpawn(0, queuedPieceToKifu(piece))
+          // 1 手境界フック (Issue #372): 棋譜配線の後に発火させる
+          // (保存される棋譜スナップショットが確定した手を含むため)。
+          this.onMoveBoundary?.()
         },
         onGarbageDropped: placements => {
           this.kifuRecorder.recordGarbageDropped(0, placements)
