@@ -206,7 +206,9 @@ const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
  * (140 / 240) 未満のため、現行フォントでは判定は下限のまま
  * 変わらない (それで正しい)。動画行の対戦側 (20px、Issue #352 の
  * スコープ例外) の実測最大は 105.2 (en 'ENCODING'、263.0 × 20/50)
- * で下限未満のため、棋譜行らと同じく引き直しは不要である。
+ * で下限未満のため、対戦時の判定幅は下限 140 のままになる
+ * (一時停止 / 再生行と同じく `setReplay` で状態ごとの定数へ
+ * 引き直す)。
  */
 export const PREV_BUTTON_MAX_DISPLAY_WIDTH_PX = 129.1
 /** 次へ行の実測最大表示幅 [px] (Issue #340)。 */
@@ -228,6 +230,14 @@ export const KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX = 117.4
  * 判定幅は本値になる。
  */
 export const VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX = 263.0
+/**
+ * 動画行 (対戦側) の実測最大表示幅 [px] (Issue #352)。
+ * 対戦例外 20px での全状態最大は en 'ENCODING' = 263.0 × 20/50
+ * = 105.2 で、下限 140 未満のため対戦時の判定幅は下限のままに
+ * なる。一時停止 / 再生行と同じく、`setReplay` がスタイル対の
+ * 差し替えに合わせて状態ごとの定数で判定幅を引き直す。
+ */
+export const VIDEO_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX = 105.2
 
 /**
  * 対戦リプレイの棋譜行だけのフォントサイズ [px] (Issue #252 の
@@ -680,12 +690,13 @@ export class ReplayScene extends Container {
    * それらの 50px 時点の定数 (棋譜 117.4 / 前へ 129.1 / 次へ 129.6)
    * は対戦時の実測最大 (105.7 / 105.9 / 106.3) の上側の上限に
    * なっており、全て下限未満のため引き直しは不要である。
-   * 一時停止 / 再生行だけが、`setReplay` がスタイル対の差し替えに
-   * 合わせて状態ごとの定数で引き直す。
+   * 一時停止 / 再生行と動画行が、`setReplay` がスタイル対の
+   * 差し替えに合わせて状態ごとの定数で引き直す。
    * 実測値と導出根拠は PREV_BUTTON_MAX_DISPLAY_WIDTH_PX 等の
-   * 定数コメント参照。現行フォントでは動画行 (263.0 > 下限 140)
-   * を除き実測最大が全て下限未満のため、判定は下限 (140 / 240)
-   * のまま変わらない。動画行の判定幅は 263.0 になる。
+   * 定数コメント参照。現行フォントでは動画行 (263.0 > 下限 140、
+   * シングル時) を除き実測最大が全て下限未満のため、判定は下限
+   * (140 / 240) のまま変わらない。動画行の判定幅はシングルでは
+   * 263.0、対戦では下限 140 になる。
    */
   private applyButtonHitWidth(
     button: ControlButton,
@@ -820,6 +831,15 @@ export class ReplayScene extends Container {
       battle
         ? PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX
         : PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX
+    )
+    // Issue #352: 動画行も一時停止 / 再生行と同じく、対戦側の
+    // 定数 (105.2、下限未満) で判定幅を引き直す。シングルでは
+    // 263.0、対戦では下限 140 のままになる。
+    this.applyButtonHitWidth(
+      this.videoButton,
+      battle
+        ? VIDEO_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX
+        : VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX
     )
     const boardW = (initialStates[0]?.cols ?? 0) * CELL_SIZE
     const boardH = (initialStates[0]?.rows ?? 0) * CELL_SIZE
