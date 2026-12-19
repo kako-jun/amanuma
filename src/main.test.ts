@@ -218,6 +218,90 @@ describe('main.ts 静的ガード (Issue #134)', () => {
   })
 })
 
+describe('main.ts 静的ガード (Issue #342: 退出 = 中断)', () => {
+  /** exitGameToTitle 本体。 */
+  function exitBody(): string {
+    return functionBody(mainSource, 'function exitGameToTitle(): void')
+  }
+
+  /** `if (saved !== null)` ブロック (波括弧含む) を exit 本体から切り出す。 */
+  function savedIfBlock(exit: string): string {
+    const ifAt = exit.indexOf('if (saved !== null)')
+    expect(ifAt).toBeGreaterThanOrEqual(0)
+    return braceMatch(exit, exit.indexOf('{', ifAt))
+  }
+
+  it('T342-21 [S]: single 退出は保存結果を saved で受け、成功時だけ候補化する。persist 本体は保存→読み戻しの三項で返す (最重要)', () => {
+    const exit = exitBody()
+    // 保存結果は saved に受ける (呼びっぱなしにしない)。
+    expect(exit).toContain('const saved = persistSingleRunIfResumable()')
+    // 候補化は saved !== null の条件内でのみ行う。
+    expect(exit.indexOf('const saved = persistSingleRunIfResumable()')).toBeLessThan(
+      exit.indexOf('if (saved !== null)')
+    )
+    const block = savedIfBlock(exit)
+    expect(block).toContain('pendingContinue = saved')
+    // persist 本体: 保存できた場合だけスロットを読み戻して返し、
+    // 失敗したら候補を作らない (三項そのものを固定する)。
+    const persist = functionBody(
+      mainSource,
+      'function persistSingleRunIfResumable(): GameState | null'
+    )
+    expect(persist).toContain(
+      'return saveGameState(state) ? loadGameState() : null'
+    )
+  })
+
+  it('T342-22 [S]: titleScene.setContinueAvailable(true) は saved !== null 条件内でのみ呼ばれる', () => {
+    const exit = exitBody()
+    const block = savedIfBlock(exit)
+    expect(block).toContain('titleScene.setContinueAvailable(true)')
+    // 条件ブロックの外 (single 分岐の残り + battle 分岐 + 遷移) には
+    // 現れない: 呼び出しは exit 本体全体でちょうど 1 回だけ。
+    expect(exit.match(/setContinueAvailable\(true\)/g)).toHaveLength(1)
+    const outside = exit.replace(block, '')
+    expect(outside).not.toContain('setContinueAvailable')
+    expect(outside).not.toContain('pendingContinue')
+  })
+
+  it('T342-24 [S]: battle 分岐は一時停止のみで、保存・候補化を一切含まない', () => {
+    const exit = exitBody()
+    const battleAt = exit.indexOf("else if (activeSceneKey === 'battle')")
+    expect(battleAt).toBeGreaterThanOrEqual(0)
+    const battleBlock = braceMatch(exit, exit.indexOf('{', battleAt))
+    expect(battleBlock).toContain('battleScene.pauseIfPlaying()')
+    expect(battleBlock).not.toContain('persistSingleRunIfResumable')
+    expect(battleBlock).not.toContain('saveGameState')
+    expect(battleBlock).not.toContain('pendingContinue')
+    expect(battleBlock).not.toContain('setContinueAvailable')
+  })
+
+  it('T342-27 [S]: saved === null では候補差し替え・行表示が起きず、タイトル遷移は無条件に行われる', () => {
+    const exit = exitBody()
+    const block = savedIfBlock(exit)
+    // 候補差し替えと行表示は条件ブロックの中に閉じている (T342-22 と対)。
+    expect(block).toContain('pendingContinue = saved')
+    expect(block).toContain('titleScene.setContinueAvailable(true)')
+    // 遷移は条件ブロックの外・後ろにあり、保存成否に依存しない。
+    const ifAt = exit.indexOf('if (saved !== null)')
+    const blockEnd = exit.indexOf('{', ifAt) + block.length
+    expect(exit.indexOf("setActiveScene('title')")).toBeGreaterThan(blockEnd)
+    expect(exit).toContain("sceneManager.navigateTo('title')")
+  })
+
+  it('T342-31 [S]: visibilitychange ハンドラは保存のみで、候補差し替え・行表示を含まない (negative 固定)', () => {
+    const handler = functionBody(
+      mainSource,
+      "document.addEventListener('visibilitychange', () =>"
+    )
+    // 自動セーブは従来通り保存経路を呼ぶだけであり、同セッションの
+    // 候補化 (Issue #342) は退出経路だけの仕事であることを固定する。
+    expect(handler).toContain('persistSingleRunIfResumable()')
+    expect(handler).not.toContain('pendingContinue')
+    expect(handler).not.toContain('setContinueAvailable')
+  })
+})
+
 describe('main.ts の対戦開始配線 (Issue #147)', () => {
   it('TD147-20: startBattle は beginNewMatch → spawnInitialBlocks → initWithStates の順で呼ぶ', () => {
     // 順序が契約: シード引き直しは初期スポーンより前、初期スポーンは
@@ -1030,6 +1114,16 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     // saveGameState の直接呼び出しは persistSingleRunIfResumable 内の
     // 1 箇所だけ (問題セッションを素通りする保存経路は無い)。
     expect(mainCode.match(/saveGameState\(/g)).toHaveLength(1)
+    // T342-25 (Issue #342): 問題ガードが阻むのは保存だけであり、
+    // 一時停止はガードに阻まれない。pauseIfPlaying は persist の外
+    // (exitGameToTitle の single 分岐) で保存より前に無条件に呼ばれ、
+    // persist 本体にも含まれない (停止は問題セッションでも通常ランと
+    // 同様に行われる)。
+    expect(exit).toContain('gameScene.pauseIfPlaying()')
+    expect(exit.indexOf('gameScene.pauseIfPlaying()')).toBeLessThan(
+      exit.indexOf('persistSingleRunIfResumable()')
+    )
+    expect(persist).not.toContain('pauseIfPlaying')
   })
 
   it('P169-MN-10 [S]: パネルの getShareUrl は isShareableProblemSession を通ったセッションだけリンク化する (レビュー SHOULD-5)', () => {
