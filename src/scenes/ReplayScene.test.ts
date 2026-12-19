@@ -458,6 +458,7 @@ import { NextPanel } from './NextPanel'
 import { PlayerBoard } from './PlayerBoard'
 import {
   backNavPosition,
+  KIFU_PREV_EXTRA_GAP_PX,
   replayControlsStack,
   scoreDisplayAnchor,
   singleLayout,
@@ -1727,7 +1728,7 @@ describe('ReplayScene の棋譜DLと手動ステップ自動ポーズ (Issue #31
     expect(scene.kifuDownloadButton.text.text).toBe('棋譜')
   })
 
-  it('P318-RP-05: 棋譜行つきスタックは 4 行 y=[87,147,207,267] で、既存 3 行の y は 3 行時と不変', () => {
+  it('P318-RP-05: 棋譜行つきスタックは 4 行 y=[75,147,207,267] で、下 3 行の y は 3 行時と不変 (Issue #354 で棋譜→前への境界だけ +12px、棋譜行だけが上へずれる)', () => {
     const scene = threeStepScene(vi.fn())
     const ints = internals318Of(scene)
     const buttons = [
@@ -1742,9 +1743,12 @@ describe('ReplayScene の棋譜DLと手動ステップ自動ポーズ (Issue #31
       '一時停止',
       '次へ',
     ])
-    expect(buttons.map(b => b.container.y)).toEqual([87, 147, 207, 267])
+    expect(buttons.map(b => b.container.y)).toEqual([75, 147, 207, 267])
     for (const b of buttons) expect(b.container.x).toBe(392)
-    const stack = replayControlsStack(VIEW_W, VIEW_H, 60, 4)
+    const stack = replayControlsStack(VIEW_W, VIEW_H, 60, 4, {
+      extraGapPx: KIFU_PREV_EXTRA_GAP_PX,
+      extraGapBeforeIndex: 1,
+    })
     expect(buttons.map(b => b.container.y)).toEqual(stack.rowCenterYs)
   })
 
@@ -1832,7 +1836,8 @@ describe('ReplayScene の棋譜DLと手動ステップ自動ポーズ (Issue #31
     )
     expect(scene.hasKifuDownload).toBe(true)
     expect(scene.kifuDownloadButton.container.visible).toBe(true)
-    expect(scene.kifuDownloadButton.container.y).toBe(87)
+    // Issue #354: 棋譜行は棋譜→前への追加間隔ぶん (12px) 上の 75。
+    expect(scene.kifuDownloadButton.container.y).toBe(75)
     tapKifu(scene)
     expect(onKifuYaml).toHaveBeenCalledTimes(1)
   })
@@ -4323,7 +4328,7 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     expect(matches[0]).toBe(scene.videoRecordButton.text)
   })
 
-  it('N345-RP-02: 未対応 / 注入なしでは動画行を出さず、スタックは従来の行数・y のまま', () => {
+  it('N345-RP-02: 未対応 / 注入なしでは動画行を出さず、スタックは従来の行数のまま (棋譜ありでは Issue #354 の追加間隔込みの y、棋譜なしでは従来の y)', () => {
     // 注入なし。
     const plain = makeScene({ noRecorder: true })
     threeStep(plain)
@@ -4335,17 +4340,18 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     expect(videoTexts).toHaveLength(1)
     expect(videoTexts[0].parent?.visible).toBe(false)
 
-    // 未対応フェイク + 棋譜あり: 4 行のまま。
+    // 未対応フェイク + 棋譜あり: 4 行のまま。棋譜行の y は
+    // Issue #354 の追加間隔ぶん (12px) 上がった 75、下 3 行は不変。
     const unsupported = makeScene({
       fake: makeFakeRecorder({ supported: false }),
     })
     threeStep(unsupported, vi.fn())
     expect(unsupported.hasVideoRecording).toBe(false)
     expect(unsupported.videoRecordButton.container.visible).toBe(false)
-    expect(stackYs(unsupported, true)).toEqual([87, 147, 207, 267])
+    expect(stackYs(unsupported, true)).toEqual([75, 147, 207, 267])
   })
 
-  it('N345-RP-03: スタック位置は最上段で、棋譜ありでは 5 行 y=[27,87,147,207,267]、既存行の y は不変', () => {
+  it('N345-RP-03: スタック位置は最上段で、棋譜ありでは 5 行 y=[15,75,147,207,267]、下 3 行の y は不変 (Issue #354 で棋譜→前への境界だけ +12px、上 2 行が上へずれる)', () => {
     const scene = makeScene()
     threeStep(scene, vi.fn())
     const ints = internals345Of(scene)
@@ -4363,9 +4369,12 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
       '一時停止',
       '次へ',
     ])
-    expect(buttons.map(b => b.container.y)).toEqual([27, 87, 147, 207, 267])
+    expect(buttons.map(b => b.container.y)).toEqual([15, 75, 147, 207, 267])
     for (const b of buttons) expect(b.container.x).toBe(392)
-    const stack = replayControlsStack(VIEW_W, VIEW_H, 60, 5)
+    const stack = replayControlsStack(VIEW_W, VIEW_H, 60, 5, {
+      extraGapPx: KIFU_PREV_EXTRA_GAP_PX,
+      extraGapBeforeIndex: 2,
+    })
     expect(buttons.map(b => b.container.y)).toEqual(stack.rowCenterYs)
   })
 
@@ -4379,6 +4388,98 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
         b => b.container.y
       )
     ).toEqual([147, 207, 267])
+  })
+
+  it('P354-RP-01: 棋譜行がある場合、隣接間隔は棋譜→前へだけ 60+12=72px で、それ以外は全て 60px のまま (Issue #354)', () => {
+    const scene = makeScene()
+    threeStep(scene, vi.fn())
+    const ys = stackYs(scene, true)
+    expect(ys).toEqual([15, 75, 147, 207, 267])
+    const gaps = ys.slice(1).map((y, i) => y - ys[i])
+    // 上→下: 動画→棋譜 60 / 棋譜→前へ 72 / 前へ→一時停止 60 /
+    // 一時停止→次へ 60。広がるのは棋譜→前への境界だけ。
+    expect(gaps).toEqual([60, 72, 60, 60])
+    expect(KIFU_PREV_EXTRA_GAP_PX).toBe(12)
+    expect(gaps[1]).toBe(60 + KIFU_PREV_EXTRA_GAP_PX)
+  })
+
+  it('P354-RP-02: 棋譜行が無い場合 (動画のみ / ハイライトのみ / 下 3 行のみ) のレイアウトは従来と完全同一 (Issue #354)', () => {
+    // 動画のみ: 4 行とも従来の一律 60px ピッチ。
+    const videoOnly = makeScene()
+    threeStep(videoOnly)
+    const videoYs = stackYs(videoOnly, false)
+    expect(videoYs).toEqual([87, 147, 207, 267])
+    expect(videoYs).toEqual(
+      replayControlsStack(VIEW_W, VIEW_H, 60, 4).rowCenterYs
+    )
+    // ハイライトのみ (動画なし・棋譜なし): ハイライト→前への
+    // 間隔も広がらず、4 行とも従来通り。
+    const highlightOnly = makeScene({ noRecorder: true })
+    highlightOnly.setReplay(
+      [stateWith(0)],
+      [[stateWith(70)], [stateWith(140)]],
+      undefined,
+      undefined,
+      { highlights: [hlOf()] }
+    )
+    const intsHl = internals345Of(highlightOnly)
+    const hlYs = [
+      highlightOnly.highlightsButton,
+      intsHl.prevButton,
+      intsHl.playPauseButton,
+      intsHl.nextButton,
+    ].map(b => b.container.y)
+    expect(hlYs).toEqual([87, 147, 207, 267])
+    // 下 3 行のみ: 従来通り。
+    const plain = makeScene({ noRecorder: true })
+    threeStep(plain)
+    expect(stackYs(plain, false)).toEqual([147, 207, 267])
+    expect(stackYs(plain, false)).toEqual(
+      replayControlsStack(VIEW_W, VIEW_H, 60, 3).rowCenterYs
+    )
+  })
+
+  it('P354-RP-03: 6 行フル構成 (動画+ハイライト+棋譜+下 3 行) では上 3 行だけが 12px 上へずれ、下 3 行は不変 (Issue #354)', () => {
+    const scene = makeScene()
+    scene.setReplay(
+      [stateWith(0)],
+      [[stateWith(70)], [stateWith(140)]],
+      vi.fn(),
+      undefined,
+      { highlights: [hlOf()] }
+    )
+    const ints = internals345Of(scene)
+    const buttons = [
+      scene.videoRecordButton,
+      scene.highlightsButton,
+      scene.kifuDownloadButton,
+      ints.prevButton,
+      ints.playPauseButton,
+      ints.nextButton,
+    ]
+    expect(buttons.map(b => b.text.text)).toEqual([
+      '動画',
+      'ハイライト',
+      '棋譜',
+      '前へ',
+      '一時停止',
+      '次へ',
+    ])
+    const ys = buttons.map(b => b.container.y)
+    expect(ys).toEqual([-45, 15, 75, 147, 207, 267])
+    // 追加間隔なしの純粋関数結果と比べると、上 3 行だけが
+    // ちょうど KIFU_PREV_EXTRA_GAP_PX ぶん上で、下 3 行は一致する。
+    const base = replayControlsStack(VIEW_W, VIEW_H, 60, 6).rowCenterYs
+    expect(base).toEqual([-33, 27, 87, 147, 207, 267])
+    expect(ys.slice(0, 3)).toEqual(
+      base.slice(0, 3).map(y => y - KIFU_PREV_EXTRA_GAP_PX)
+    )
+    expect(ys.slice(3)).toEqual(base.slice(3))
+    const stack = replayControlsStack(VIEW_W, VIEW_H, 60, 6, {
+      extraGapPx: KIFU_PREV_EXTRA_GAP_PX,
+      extraGapBeforeIndex: 3,
+    })
+    expect(ys).toEqual(stack.rowCenterYs)
   })
 
   it('N345-RP-05: シングルの動画行は 50px・共有スタイルで、判定幅は #340 方式の max(下限 140, 実測最大 152.4)、hover で対が切り替わる', () => {
