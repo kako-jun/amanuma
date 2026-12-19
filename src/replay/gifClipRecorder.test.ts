@@ -224,7 +224,7 @@ function manualYield() {
 }
 
 describe('GifClipRecorder (GR-01〜GR-16)', () => {
-  it('GR-01: start() 成功で即時キャプチャ 1 回とタイマ登録 (既定 100ms / カスタム値) が起き true', () => {
+  it('GR-01: start() 成功で即時キャプチャ 1 回とタイマ登録 (既定 125ms / カスタム値) が起き true', () => {
     const timers = fakeTimers()
     const captureFrame = vi.fn(() => makeSource(8, 6, solid(10, 20, 30)))
     const recorder = new GifClipRecorder({
@@ -235,7 +235,7 @@ describe('GifClipRecorder (GR-01〜GR-16)', () => {
     expect(recorder.start()).toBe(true)
     expect(captureFrame).toHaveBeenCalledTimes(1)
     expect(timers.setIntervalFn).toHaveBeenCalledTimes(1)
-    expect(timers.ms).toBe(100)
+    expect(timers.ms).toBe(125)
     expect(timers.hasTimer).toBe(true)
 
     const timers2 = fakeTimers()
@@ -365,7 +365,7 @@ describe('GifClipRecorder (GR-01〜GR-16)', () => {
     expect(summary.delays).toHaveLength(3) // 即時1 + tick1 + 最終1
   })
 
-  it('GR-08: フレーム遅延は既定 100ms → 10cs、カスタム 50ms → 5cs', async () => {
+  it('GR-08: フレーム遅延は既定 125ms → 12cs (10ms 単位へ切り捨て)、カスタム 50ms → 5cs', async () => {
     const source = makeSource(8, 6, solid(1, 1, 1))
     const timersA = fakeTimers()
     const a = new GifClipRecorder({
@@ -375,7 +375,7 @@ describe('GifClipRecorder (GR-01〜GR-16)', () => {
     })
     a.start()
     const blobA = await a.stop()
-    expect(summarizeGif(await blobBytes(blobA!)).delays).toEqual([10, 10])
+    expect(summarizeGif(await blobBytes(blobA!)).delays).toEqual([12, 12])
 
     const timersB = fakeTimers()
     const b = new GifClipRecorder({
@@ -389,14 +389,14 @@ describe('GifClipRecorder (GR-01〜GR-16)', () => {
     expect(summarizeGif(await blobBytes(blobB!)).delays).toEqual([5, 5])
   })
 
-  it('GR-09: 縮小は幅 480 上限・アスペクト比維持・拡大なし・高さ最小 1', async () => {
+  it('GR-09: 縮小は幅 400 上限・アスペクト比維持・拡大なし・高さ最小 1', async () => {
     const cases: {
       src: [number, number]
       expected: [number, number]
     }[] = [
-      { src: [960, 600], expected: [480, 300] },
+      { src: [960, 600], expected: [400, 250] },
       { src: [100, 50], expected: [100, 50] },
-      { src: [1000, 1], expected: [480, 1] },
+      { src: [1000, 1], expected: [400, 1] },
     ]
     for (const { src, expected } of cases) {
       const timers = fakeTimers()
@@ -536,10 +536,10 @@ describe('GifClipRecorder (GR-01〜GR-16)', () => {
     expect(summary.gct).toEqual(buildPalette(firstFramePixels, 4, 4))
   })
 
-  it("GR-16: extension === 'gif' で、定数は GIF_FRAME_INTERVAL_MS = 100 / GIF_TARGET_WIDTH_PX = 480", () => {
+  it("GR-16: extension === 'gif' で、定数は GIF_FRAME_INTERVAL_MS = 125 / GIF_TARGET_WIDTH_PX = 400", () => {
     const recorder = new GifClipRecorder({ captureFrame: () => null })
     expect(recorder.extension).toBe('gif')
-    expect(GIF_FRAME_INTERVAL_MS).toBe(100)
-    expect(GIF_TARGET_WIDTH_PX).toBe(480)
+    expect(GIF_FRAME_INTERVAL_MS).toBe(125)
+    expect(GIF_TARGET_WIDTH_PX).toBe(400)
   })
 })
