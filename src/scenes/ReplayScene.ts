@@ -27,7 +27,7 @@
  * 動画レコーダが使える環境では、さらにその上に「動画」行が加わる
  * (Issue #345: タップで step 0 から自動再生 + 録画を開始し、録画中は
  * 「停止」表示に切り替わる。再タップ / 最終ステップ表示後
- * 1 インターバル経過 / 「タイトルへ」離脱 / setReplay 差し替えで
+ * 1 インターバル経過 / 「もどる」離脱 / setReplay 差し替えで
  * 停止して保存する)。再生 SE も Issue #345 で入り、前進ステップで
  * その手の再計算結果に応じた効果音を鳴らす (後退・初期表示は無音)。
  * 手動のステップ移動 (「前へ」「次へ」行とキーボード ←/→) は
@@ -959,7 +959,7 @@ export class ReplayScene extends Container {
   /**
    * 録画を停止して保存する (Issue #345)。録画中でなければ何も
    * しない。保存自体はレコーダの停止完了時に callback 経由で行う。
-   * 「タイトルへ」離脱と `setReplay` 差し替えからも呼ばれる。
+   * 「もどる」離脱と `setReplay` 差し替えからも呼ばれる。
    *
    * ラベル: 直後の refreshVideoLabel は停止が同期で完了する注入
    * (テストフェイク等) のためのもので、実レコーダでは停止完了
@@ -1191,7 +1191,7 @@ export class ReplayScene extends Container {
 
   override destroy(options?: Parameters<Container['destroy']>[0]): void {
     // destroy はシーンの最終離脱 (Issue #345)。他の離脱経路
-    // (「タイトルへ」の handleExit / setReplay 差し替え) がどちらも
+    // (「もどる」の handleExit / setReplay 差し替え) がどちらも
     // 「録画中なら停止して保存する」流儀なので、destroy でも単に
     // 停止 (破棄) するのではなく同じく停止・保存してから畳む —
     // 利用者が明示的に始めた録画を、保存先のないまま宙に浮かせて

@@ -2544,7 +2544,7 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
   }
 
   function tapTitle(scene: ReplayScene): void {
-    const label = scene.titleBackButton.children.find(
+    const label = scene.backButton.children.find(
       c => c instanceof Text
     ) as Text
     label.emit('pointertap', stubPointerEvent)
@@ -2846,7 +2846,7 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     expect(scene.isVideoRecording).toBe(false)
   })
 
-  it('N345-RP-15: 録画中の離脱 (タイトルへ / Esc) では保存が onExit より先に完了する', () => {
+  it('N345-RP-15: 録画中の離脱 (もどる / Esc) では保存が onExit より先に完了する', () => {
     const order: string[] = []
     const fake = makeFakeRecorder({ order })
     const onExit = vi.fn(() => {
