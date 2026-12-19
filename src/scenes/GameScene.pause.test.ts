@@ -144,16 +144,17 @@ describe('GameScene の一時停止オーバーレイ (Issue #43)', () => {
     expect(scene.pauseOverlay.isPausedShown).toBe(true)
   })
 
-  it('T342-13: pauseIfPlaying は終端局面・state なしでは無変化でオーバーレイ非表示 (Issue #342)', () => {
-    // state なし (未初期化): 例外なく、表示も出ない。
+  it('T342-13: pauseIfPlaying は state なし (未初期化) では例外なく無変化でオーバーレイ非表示 (Issue #342)', () => {
     scene = new GameScene(null)
     expect(scene.getState()).toBeNull()
     expect(() => scene!.pauseIfPlaying()).not.toThrow()
     expect(scene.getState()).toBeNull()
     expect(scene.pauseOverlay.visible).toBe(false)
     expect(scene.pauseOverlay.isPausedShown).toBe(false)
+  })
 
-    // 終端 (gameover): status は変わらず、表示も出ない。
+  it('T342-34: pauseIfPlaying は終端局面 (gameover) では無変化でオーバーレイ非表示 (Issue #342)', () => {
+    scene = new GameScene(null)
     const over = freshState()
     over.status = 'gameover'
     scene.initWithState(over)
@@ -161,13 +162,16 @@ describe('GameScene の一時停止オーバーレイ (Issue #43)', () => {
     expect(scene.board.getState()?.status).toBe('gameover')
     expect(scene.pauseOverlay.visible).toBe(false)
     expect(scene.pauseOverlay.isPausedShown).toBe(false)
+  })
 
-    // 終端 (cleared) も同様。
+  it('T342-35: pauseIfPlaying は終端局面 (cleared) では無変化でオーバーレイ非表示 (Issue #342)', () => {
+    scene = new GameScene(null)
     const cleared = freshState()
     cleared.status = 'cleared'
     scene.initWithState(cleared)
     scene.pauseIfPlaying()
     expect(scene.board.getState()?.status).toBe('cleared')
+    expect(scene.pauseOverlay.visible).toBe(false)
     expect(scene.pauseOverlay.isPausedShown).toBe(false)
   })
 
