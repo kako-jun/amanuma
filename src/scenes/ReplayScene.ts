@@ -161,23 +161,31 @@ const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
  *   100.0px 級。ja「一時停止」は全角 4 字 = 4em で 50px 時 200px
  *   ({@link BATTLE_PAUSE_FONT_SIZE_PX} の導出に記録あり)、
  *   ja「再生」は全角 2 字 = 100.0px 級。
- * - 対戦例外の 29px: en 'PAUSE' = 93.2px / 'RESUME' = 120.0px、
- *   ja「一時停止」= 116.0px (4em × 29px、BATTLE_PAUSE の導出に記録)。
+ * - 対戦側の一時停止 / 再生行の定数 120.0 は、旧 29px 時点の実測値
+ *   (en 'PAUSE' = 93.2px / 'RESUME' = 120.0px、ja「一時停止」=
+ *   116.0px (4em × 29px)、BATTLE_PAUSE の導出に記録) を安全側の
+ *   上限として意図的に保持したもので、現行の対戦例外 26px の
+ *   実測値ではない。現行 26px の実最大は 107.6px (en 'RESUME'、
+ *   206.9 × 26/50) で、下限 240 未満のため判定は不変である。
  *
  * よって各行の最大は 前へ = 129.1 (en)、次へ = 129.6 (en)、
- * 一時停止 / 再生 = 206.9 (en 'RESUME'、50px) / 120.0 (同、29px)、
+ * 一時停止 / 再生 = 206.9 (en 'RESUME'、50px) / 120.0 (対戦側、
+ * 上記の通り旧 29px 時点の実測値を保持した安全側の上限)、
  * 棋譜 = 117.4 (en)。全て下限 (140 / 240) 未満のため、現行フォント
  * では全行とも判定は下限のまま変わらない (それで正しい)。
  */
-const PREV_BUTTON_MAX_DISPLAY_WIDTH_PX = 129.1
+export const PREV_BUTTON_MAX_DISPLAY_WIDTH_PX = 129.1
 /** 次へ行の実測最大表示幅 [px] (Issue #340)。 */
-const NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX = 129.6
+export const NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX = 129.6
 /** 一時停止 / 再生行 (50px) の実測最大表示幅 [px] (Issue #340)。 */
-const PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX = 206.9
-/** 一時停止 / 再生行 (対戦例外 29px) の実測最大表示幅 [px] (Issue #340)。 */
-const PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX = 120.0
+export const PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX = 206.9
+/** 一時停止 / 再生行 (対戦側) の最大表示幅の上限 [px] (Issue #340)。
+ * 値は保持する: 旧 29px 時点の実測値 (en 'RESUME' = 120.0) を安全側の
+ * 上限として意図的に保持したもので、現行 26px の実最大は 107.6 で、
+ * 下限 240 未満のため判定は不変である。 */
+export const PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX = 120.0
 /** 棋譜行の実測最大表示幅 [px] (Issue #340)。 */
-const KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX = 117.4
+export const KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX = 117.4
 
 /**
  * 対戦リプレイの棋譜行だけのフォントサイズ [px] (Issue #252 の
@@ -482,9 +490,13 @@ export class ReplayScene extends Container {
    * (Issue #340)。判定幅 = max(下限 = スロット幅, 実測最大表示幅)。
    *
    * 定数は全言語・全状態の最大値であるため、ラベル変更・言語切替
-   * では再計算は不要。一時停止 / 再生行だけはスタイル
-   * (50px / 対戦例外) で最大値が変わるため、`setReplay` が
-   * スタイル対の差し替えに合わせて状態ごとの定数で引き直す。
+   * では再計算は不要。棋譜行 (50px → 45px) と前へ / 次へ行
+   * (50px → 41px) も `setReplay` でスタイル対が差し替わるが、
+   * それらの 50px 時点の定数 (棋譜 117.4 / 前へ 129.1 / 次へ 129.6)
+   * は対戦時の実測最大 (105.7 / 105.9 / 106.3) の上側の上限に
+   * なっており、全て下限未満のため引き直しは不要である。
+   * 一時停止 / 再生行だけが、`setReplay` がスタイル対の差し替えに
+   * 合わせて状態ごとの定数で引き直す。
    * 実測値と導出根拠は PREV_BUTTON_MAX_DISPLAY_WIDTH_PX 等の
    * 定数コメント参照。現行フォントでは実測最大が全て下限未満の
    * ため、全行とも判定は下限 (140 / 240) のまま変わらない。
@@ -595,8 +607,11 @@ export class ReplayScene extends Container {
         battle ? battleStepHoverStyle : buttonHoverStyle
       )
     }
-    // Issue #340: スタイル対 (50px / 対戦例外) で実測最大表示幅が
-    // 変わる唯一の行のため、状態ごとの定数で判定幅を引き直す。
+    // Issue #340: 一時停止 / 再生行は状態ごとの定数で判定幅を
+    // 引き直す。棋譜行・前へ / 次へ行もスタイル対は差し替わるが、
+    // それらの 50px 時点の定数 (117.4 / 129.1 / 129.6) が対戦時の
+    // 実測最大 (105.7 / 105.9 / 106.3) の上側の上限になっており、
+    // 全て下限未満のため引き直しは不要である。
     this.applyButtonHitWidth(
       this.playPauseButton,
       battle

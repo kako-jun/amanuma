@@ -164,11 +164,11 @@ const LANGUAGE_ROW_HIT_WIDTH_PX = 640
  * 実測値を定数として max() へ渡す方式に切り替えた (現行フォント
  * では全行とも下限が勝ち、判定幅は従来と一致する)。
  */
-const SOUND_ROW_MAX_DISPLAY_WIDTH_PX = 347.0
+export const SOUND_ROW_MAX_DISPLAY_WIDTH_PX = 347.0
 /** 言語行 (landscape) の実測最大表示幅 [px] (Issue #340)。 */
-const LANGUAGE_ROW_MAX_DISPLAY_WIDTH_PX = 589.7
+export const LANGUAGE_ROW_MAX_DISPLAY_WIDTH_PX = 589.7
 /** 言語行 (portrait、34px) の実測最大表示幅 [px] (Issue #340)。 */
-const LANGUAGE_ROW_PORTRAIT_MAX_DISPLAY_WIDTH_PX = 401.0
+export const LANGUAGE_ROW_PORTRAIT_MAX_DISPLAY_WIDTH_PX = 401.0
 
 /**
  * portrait 言語行の文字サイズ [px] (Issue #252)。

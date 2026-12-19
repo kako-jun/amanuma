@@ -573,7 +573,6 @@ export class ResultScene extends Container {
     const tex = getResultRowTexture(this.language, kind)
     let sprite: Sprite | null = null
     let text: Text | null = null
-    const displayWidth = 0
     if (tex) {
       sprite = new Sprite(tex)
       sprite.anchor.set(1, 0.5)
@@ -589,13 +588,13 @@ export class ResultScene extends Container {
       text.anchor.set(1, 0.5)
       node.addChild(text)
     }
-    // Issue #340: 構築時点では実効表示幅が未確定 (displayWidth = 0)
-    // のため下限幅で置き、実幅は applyLayout が確定させる。
-    const initialHitWidth = rowHitWidthPx(RESULT_ROW_HIT_WIDTH_PX, displayWidth)
+    // Issue #340: 構築時点では実効表示幅が未確定のため、判定幅は
+    // 下限 (RESULT_ROW_HIT_WIDTH_PX) で置き、実幅は applyLayout が
+    // 確定させる (表示幅の保持値 displayWidth も初期値は 0)。
     node.hitArea = new Rectangle(
-      -initialHitWidth,
+      -RESULT_ROW_HIT_WIDTH_PX,
       -this.layout.rowPitchPx / 2,
-      initialHitWidth,
+      RESULT_ROW_HIT_WIDTH_PX,
       this.layout.rowPitchPx
     )
     const entry: RowEntry = {
@@ -603,7 +602,7 @@ export class ResultScene extends Container {
       node,
       sprite,
       text,
-      displayWidth,
+      displayWidth: 0,
       isKifu,
       hovered: false,
     }
