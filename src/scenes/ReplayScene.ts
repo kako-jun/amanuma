@@ -998,6 +998,12 @@ export class ReplayScene extends Container {
       void this.opts.clipRecorder?.stop().catch(() => undefined)
       this.highlightButton.text.text = t('replayHighlights')
     }
+    // 新しいリプレイは一括状態を持たないのでフィールドは落とす。
+    // ただし stop() 待ち中の一括終了処理は、await の前に退避した
+    // batch を正として完遂する (finishClipRecording 参照) ため、
+    // この null 化で作成済み分が失われることはない。終了処理側も
+    // 自分の退避分と同一のときだけフィールドを落とし、こちらで
+    // 始まった新しい状態には触れない。
     this.clipBatch = null
     this.closeHighlightPanel()
     this.highlights = extras?.highlights ?? null
@@ -1841,6 +1847,15 @@ export class ReplayScene extends Container {
     const recorder = this.opts.clipRecorder
     if (clip === null || !recorder) return
     const generation = this.recordingGeneration
+    // 一括文脈は stop() を await する前に退避し、以降の分岐・完遂は
+    // 退避した batch を正として進める。待ち中に setReplay されると
+    // this.clipBatch は null になる (新しいリプレイは一括状態を
+    // 持たない、setReplay 参照) が、この終了処理が完遂すべき
+    // 旧 batch は退避分に残っているため、世代チェックと合わせて
+    // stale 一括分岐 (ZIP で完遂) へ到達できる。フィールド側の
+    // 後片付けは、まだ自分の退避分を指しているときだけ行う
+    // (待ち中に始まった新しい一括の状態を消さないため)。
+    const batch = this.clipBatch
     // 再入防止: 先に録画状態を落としてから非同期の停止を待つ。
     this.recordingClip = null
     this.highlightButton.text.text = t('replayHighlights')
@@ -1850,7 +1865,6 @@ export class ReplayScene extends Container {
     } catch {
       blob = null
     }
-    const batch = this.clipBatch
     if (batch !== null) {
       batch.done++
       if (blob !== null) batch.files.push({ highlight: clip.highlight, blob })
@@ -1859,7 +1873,7 @@ export class ReplayScene extends Container {
       // 触れない。作成済み分はシェアシートを出さず ZIP
       // ダウンロードに落として完遂する (レビュー N3)。
       if (generation !== this.recordingGeneration) {
-        this.clipBatch = null
+        if (this.clipBatch === batch) this.clipBatch = null
         await this.deliverClipBatch(batch.files, recorder.extension, false)
         return
       }
@@ -1868,7 +1882,7 @@ export class ReplayScene extends Container {
         this.beginClip(next, batch)
         return
       }
-      this.clipBatch = null
+      if (this.clipBatch === batch) this.clipBatch = null
       await this.deliverClipBatch(batch.files, recorder.extension, true)
       if (generation !== this.recordingGeneration) return
       if (this.steps.length > 0) {
