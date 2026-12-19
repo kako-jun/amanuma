@@ -90,6 +90,7 @@ import {
   BATTLE_NIXIE_SCALE,
   BATTLE_NIXIE_TIME_SCALE,
   backNavPosition,
+  KIFU_PREV_EXTRA_GAP_PX,
   replayControlsStack,
   rowHitWidthPx,
   scoreDisplayAnchor,
@@ -1029,6 +1030,9 @@ export class ReplayScene extends Container {
    * 一時停止・再生 / 次へ、最下行が次へ) の中心 y は 3 行時と
    * 同じまま、スタックが上へ 1 行ぶん伸びるだけである
    * (`replayControlsStack` は最下行の下端基準で逆算するため)。
+   * Issue #354 以降、棋譜行がある場合だけ棋譜→前への境界に
+   * 追加間隔 (`KIFU_PREV_EXTRA_GAP_PX`) が入り、棋譜行と
+   * それより上の行がその分だけ上へずれる (下 3 行は不変)。
    */
   private layoutControlStack(): void {
     // 動画行 (対応可能なときだけ) → ハイライト行 (ハイライトが
@@ -1040,11 +1044,26 @@ export class ReplayScene extends Container {
     if (this.highlights !== null) buttons.push(this.highlightButton)
     if (this.kifuYamlHandler !== null) buttons.push(this.kifuButton)
     buttons.push(this.prevButton, this.playPauseButton, this.nextButton)
+    // Issue #354: 棋譜行がある場合だけ、棋譜→前への境界に
+    // KIFU_PREV_EXTRA_GAP_PX の追加間隔を入れる。境界より上
+    // (動画 / ハイライト / 棋譜) だけが上へずれ、下 3 行
+    // (前へ / 一時停止・再生 / 次へ) の中心 y は従来と完全に
+    // 同じ。棋譜行が無い場合は境界自体が無いため options を
+    // 渡さず、レイアウトは従来と完全に同一になる (動画 /
+    // ハイライトと前への間隔は変えない)。対戦リプレイも本
+    // メソッドを通るため同じ変更が効く。
+    const hasKifuRow = this.kifuYamlHandler !== null
     const stack = replayControlsStack(
       VIEW_W,
       VIEW_H,
       CONTROL_HIT_HEIGHT_PX,
-      buttons.length
+      buttons.length,
+      hasKifuRow
+        ? {
+            extraGapPx: KIFU_PREV_EXTRA_GAP_PX,
+            extraGapBeforeIndex: buttons.indexOf(this.prevButton),
+          }
+        : undefined
     )
     for (let i = 0; i < buttons.length; i++) {
       buttons[i].container.x = stack.rightX

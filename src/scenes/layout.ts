@@ -1863,6 +1863,20 @@ export function resultRowCenterY(
 }
 
 /**
+ * リプレイ操作スタックで「棋譜」行と「前へ」行の境界にだけ入れる
+ * 追加間隔 [px] (Issue #354)。
+ *
+ * kako の実読フィードバック (2026-12-19): リプレイ画面で棋譜行と
+ * 前へ行が他の行間と同じ 1 ピッチで詰まって見えるため、この境界
+ * だけを少し離す。現行ピッチ 60px・文字 50px に対して 12px は
+ * ピッチの 20% (文字の 24%) で、視覚的に「少し離れた」と分かる
+ * 下限寄りの控えめな量として選んだ。これより大きいと (例: 半ピッチ
+ * 30px) スタックが分断されて見え、これより小さいと (例: 5px 程度)
+ * 60px ピッチの中では差が読み取りにくい。他の境界には入れない。
+ */
+export const KIFU_PREV_EXTRA_GAP_PX = 12
+
+/**
  * リプレイ操作スタックの配置 (中心原点座標、純粋関数、Issue #226)。
  *
  * 操作要素 (前へ / 一時停止・再生 / 次へ) はタイトル
@@ -1872,19 +1886,50 @@ export function resultRowCenterY(
  * そこから行高 (= 行ピッチ) ずつ上へ並ぶ。返り値の rowCenterYs は
  * 呼び出し側の表示順 (上→下) と同じ順序である。「タイトルへ」は
  * Issue #235 で戻りナビゲーション級として左上 (BackButton 扱い) へ
- * 移り、本スタックには含まれない。
+ * 移り、本スタックには含まれない。Issue #354 で、呼び出し側が
+ * options を渡した場合だけ特定の境界に追加間隔を入れられる
+ * (リプレイ操作スタックの棋譜→前への境界のみ。詳細は
+ * {@link KIFU_PREV_EXTRA_GAP_PX} と options のコメント参照)。
  */
 export function replayControlsStack(
   viewW: number,
   viewH: number,
   rowHeightPx: number,
-  rowCount: number
+  rowCount: number,
+  options?: {
+    /**
+     * 追加間隔 [px] と、その間隔を入れる境界の下側の行の index
+     * (Issue #354)。`extraGapBeforeIndex` より上 (index が小さい)
+     * の行群だけを `extraGapPx` だけ上へずらし、境界より下の行の
+     * 中心 y は従来と完全に同じに保つ (スタックは上へだけ伸びる)。
+     * 境界が範囲外 (0 以下 / rowCount 以上) の場合と、options 自体を
+     * 省略した場合は追加間隔なし = 従来と完全に同一の配置になる。
+     * ハイライトパネルの行配置は本オプションを渡さないため不変。
+     */
+    extraGapPx?: number
+    extraGapBeforeIndex?: number
+  }
 ): { rightX: number; rowCenterYs: number[] } {
   const bottomY = viewH / 2 - TITLE_MENU_BOTTOM_MARGIN_PX
+  const gapBefore = options?.extraGapBeforeIndex
+  const extraGapPx =
+    gapBefore !== undefined &&
+    gapBefore > 0 &&
+    gapBefore < rowCount &&
+    options?.extraGapPx !== undefined &&
+    Number.isFinite(options.extraGapPx) &&
+    options.extraGapPx > 0
+      ? options.extraGapPx
+      : 0
   const rowCenterYs: number[] = []
   for (let i = 0; i < rowCount; i++) {
     rowCenterYs.push(
-      bottomY - rowHeightPx / 2 - (rowCount - 1 - i) * rowHeightPx
+      bottomY -
+        rowHeightPx / 2 -
+        (rowCount - 1 - i) * rowHeightPx -
+        (extraGapPx > 0 && gapBefore !== undefined && i < gapBefore
+          ? extraGapPx
+          : 0)
     )
   }
   return {
