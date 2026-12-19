@@ -95,7 +95,6 @@ describe('shareFiles / canShareFiles (SH-01〜SH-11)', () => {
     const files = [fileOf()]
     const plainObject: NavigatorShareLike = {
       share: async () => {
-        // eslint-disable-next-line @typescript-eslint/only-throw-error
         throw { name: 'AbortError' }
       },
       canShare: () => true,
@@ -130,7 +129,6 @@ describe('shareFiles / canShareFiles (SH-01〜SH-11)', () => {
     await expect(shareFiles(files, general)).resolves.toBe('failed')
     const stringReject: NavigatorShareLike = {
       share: async () => {
-        // eslint-disable-next-line @typescript-eslint/only-throw-error
         throw 'nope'
       },
       canShare: () => true,
