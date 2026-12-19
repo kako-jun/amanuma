@@ -23,14 +23,14 @@ const okText = (body: string, ok = true) =>
 
 beforeEach(() => {
   // Issue #321 (テスト設計書 §3.0) / Issue #339: 実 index.html と同じく、
-  // 作者サイトへのホームリンクのアンカーをカウンタとバージョンの間
-  // (フッター帯の中央の位置) に置く。ここは振る舞いテスト用の実 DOM
-  // であり、本物のピンの複製ではない (実物のピンは静的ガード
-  // T321-14〜18 が担う)。アンカーが常在することで、既存ケース全てが
-  // 「アンカーが居てもカウンタ/バージョンは従来通り」の常時回帰に
-  // なる (T321-23)。
+  // フッターは初期状態 hidden で、作者サイトへのホームリンクのアンカーを
+  // カウンタとバージョンの間 (フッター帯の中央の位置) に置く。ここは
+  // 振る舞いテスト用の実 DOM であり、本物のピンの複製ではない (実物の
+  // ピンは静的ガード T321-14〜18 が担う)。アンカーが常在することで、
+  // 既存ケース全てが「アンカーが居てもカウンタ/バージョンは従来通り」の
+  // 常時回帰になる (T321-23)。
   document.body.innerHTML =
-    '<footer class="footer-meta"><span id="visit-counter" hidden></span><a id="site-home-link" href="https://llll-ll.com/" target="_blank" rel="noopener noreferrer" aria-label="作者のサイト" title="作者のサイト"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 3l9 8h-3v9a1 1 0 0 1-1 1h-4v-6h-2v6H7a1 1 0 0 1-1-1v-9H3l9-8z"/></svg></a><span id="build-version"></span></footer>'
+    '<footer class="footer-meta" hidden><span id="visit-counter" hidden></span><a id="site-home-link" href="https://llll-ll.com/" target="_blank" rel="noopener noreferrer" aria-label="作者のサイト" title="作者のサイト"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 3l9 8h-3v9a1 1 0 0 1-1 1h-4v-6h-2v6H7a1 1 0 0 1-1-1v-9H3l9-8z"/></svg></a><span id="build-version"></span></footer>'
 })
 
 describe('shouldCountVisit', () => {
@@ -170,6 +170,8 @@ describe('setFooterMetaVisible', () => {
     expect(footer().hidden).toBe(false)
   })
   it('表示中のフッターを隠せる', () => {
+    // fixture は実物どおり初期状態 hidden のため、表示中を前提として明示する。
+    footer().hidden = false
     expect(footer().hidden).toBe(false)
     setFooterMetaVisible(false)
     expect(footer().hidden).toBe(true)
@@ -427,7 +429,7 @@ describe('フッター配置の静的ガード (T202, Issue #202)', () => {
 
   it('T202-02: バージョンの右寄せは #build-version の grid-column: 3 + justify-self: end のみで行い、margin-left は無い', () => {
     const version = cssBlock('.footer-meta #build-version')
-    expect(version).toContain('grid-column: 3')
+    expect(version).toContain('grid-column: 3;')
     expect(version).toContain('justify-self: end')
     // Issue #339: margin-left: auto による右寄せはグリッド配置へ置き換え。
     // margin-left はバージョンにもコンテナにも無い。
@@ -738,29 +740,29 @@ describe('フッター配置の静的ガード (T321, Issue #321)', () => {
 describe('フッター配置の静的ガード (T339, Issue #339)', () => {
   it('T339-01: カウンタの列配置は grid-column: 1 + justify-self: start', () => {
     const counter = cssBlock('.footer-meta #visit-counter')
-    expect(counter).toContain('grid-column: 1')
+    expect(counter).toContain('grid-column: 1;')
     expect(counter).toContain('justify-self: start')
   })
 
   it('T339-02: ホームリンクの列配置は grid-column: 2 + justify-self: center', () => {
     const link = cssBlock('.footer-meta #site-home-link')
-    expect(link).toContain('grid-column: 2')
+    expect(link).toContain('grid-column: 2;')
     expect(link).toContain('justify-self: center')
   })
 
-  it('T339-03: .footer-meta[hidden] の display: none 規則が存在する (display: grid に勝つ形)', () => {
+  it('T339-03: .footer-meta[hidden] の display: none 規則の存在と宣言内容を固定する', () => {
     // コンテナが display: grid でも hidden 属性が勝つよう、明示規則を固定する。
     expect(cssBlock('.footer-meta')).toContain('display: grid')
     expect(cssBlock('.footer-meta[hidden]')).toContain('display: none')
   })
 
-  it('T339-04: カウンタ hidden 時も中央・右が崩れない (子要素 hidden の display: none とリンク/バージョンの明示 grid-column)', () => {
-    // カウンタ (#visit-counter) が hidden のときも、それを消す規則と、
-    // リンク/バージョンが列を明示していることで中央・右の配置が保たれる。
+  it('T339-04: 子要素 hidden の display: none 規則とリンク/バージョンの grid-column 宣言を固定する', () => {
+    // カウンタ (#visit-counter) を hidden で消す規則と、リンク/バージョンの
+    // 列宣言の存在と内容を固定する (実際の配置崩れはここでは検証しない)。
     expect(cssBlock('.footer-meta [hidden]')).toContain('display: none')
     const link = cssBlock('.footer-meta #site-home-link')
-    expect(link).toContain('grid-column: 2')
+    expect(link).toContain('grid-column: 2;')
     const version = cssBlock('.footer-meta #build-version')
-    expect(version).toContain('grid-column: 3')
+    expect(version).toContain('grid-column: 3;')
   })
 })
