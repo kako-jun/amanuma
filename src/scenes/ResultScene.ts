@@ -275,7 +275,10 @@ interface RowEntry {
  * のリプレイ再生行は表示幅が 1257 × 88/195 ≈ 567.26px と 520 を
  * 超えており (Issue #280 の幅キャップは EN × portrait のみ)、
  * はみ出した左端部分がタップできなかった。画像行の実効表示幅は
- * `resultRowImageScale` 適用後の `entry.displayWidth` を使う。
+ * `resultRowImageScale` 適用後の `entry.displayWidth` を使うが、
+ * テクスチャ欠落・退化時 (寸法 0) は実効表示幅 0 として下限へ
+ * 戻す (判定計算に渡す値だけの話で、`entry.displayWidth` の
+ * 表示側の保持値は変えない)。
  * テキストフォールバック行は実効表示幅を持たない (0) ため下限の
  * ままになる (EN 'REPLAY PLAYBACK' の実測幅は 453.0px で下限を
  * 下回ることを Issue #340 で確認済み)。
@@ -712,6 +715,14 @@ export class ResultScene extends Container {
       const entry = this.rows[i]
       entry.node.x = layout.rowsRightX
       entry.node.y = resultRowCenterY(layout, i, this.rows.length)
+      // Issue #340: 判定計算に使う実効表示幅。tex が有効
+      // (width > 0 && height > 0) なときだけ entry.displayWidth を
+      // 採用し、テクスチャ欠落・退化時は 0 とする (判定は下限へ
+      // 戻る、DESIGN §3 の #337 以来の記述どおり)。entry.displayWidth
+      // 自体は表示側 (スプライトのスケール・hover 下線) の保持値で、
+      // tex 退化時も前回値を保持する仕様 (T280-S10) のため、ここでは
+      // 書き換えず、判定へ渡す値だけを切り替える。
+      let effectiveDisplayWidth = 0
       if (entry.sprite) {
         const tex = entry.sprite.texture
         if (tex.width > 0 && tex.height > 0) {
@@ -726,6 +737,7 @@ export class ResultScene extends Container {
           )
           entry.sprite.scale.set(scale)
           entry.displayWidth = tex.width * scale
+          effectiveDisplayWidth = entry.displayWidth
           // Issue #272: タイトルメイン段と同じインク補正 (キャンバス
           // 右端ではなくインク右端を両言語で揃える、和文は 0)。
           entry.sprite.x = resultRowInkShiftPx(
@@ -739,10 +751,10 @@ export class ResultScene extends Container {
       // #337 と同じ順序)。max(下限 520, 実効表示幅) とし、EN ×
       // landscape のリプレイ再生行 (表示幅 ≈567.26px) では判定も
       // ≈567.26px へ広がる。テキストフォールバック行は
-      // displayWidth = 0 のため下限のまま。
+      // 実効表示幅 = 0 のため下限のまま。
       const hitWidth = rowHitWidthPx(
         RESULT_ROW_HIT_WIDTH_PX,
-        entry.displayWidth
+        effectiveDisplayWidth
       )
       entry.node.hitArea = new Rectangle(
         -hitWidth,

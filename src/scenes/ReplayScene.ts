@@ -129,6 +129,46 @@ const BATTLE_PAUSE_FONT_SIZE_PX = 29
 const battlePauseBaseStyle = clickableTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
 const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
 
+/**
+ * 操作行の実測最大表示幅 [px] (Issue #340)。
+ *
+ * #337 の原則 (判定幅 = max(下限, 実効表示幅)) の実効表示幅として
+ * `rowHitWidthPx` へ渡す値。方式は OptionsScene と同じ実測記録の
+ * 定数方式: 当初は実物の `Text.width` を実行時に読んでいたが、
+ * jsdom テスト環境では計測のたびに HTMLCanvasElement.getContext の
+ * "Not implemented" が console.error へ出る。これは例外ではなく
+ * console 出力のため try/catch では捕捉できず、console 汚染ゼロの
+ * 契約 (OptionsScene の TC-C-01 と同種) を満たせない。本シーンは
+ * ラベル集合が閉じていて全ラベルの実測が揃っているため、実測値を
+ * 定数として max() へ渡す方式に切り替えた。
+ *
+ * 実測 (Issue #340、本番ビルド + ヘッドレス Chrome の Canvas 計測、
+ * #318 と同じ手法・同じ書体スタック 700):
+ * - 50px: en 'PREV' = 129.1px / 'NEXT' = 129.6px / 'PAUSE' = 160.6px /
+ *   'RESUME' = 206.9px / 'KIFU' = 117.4px、ja「棋譜」= 100.0px。
+ * - ja「前へ」「次へ」は未実測だが、同書体・同サイズで実測済みの
+ *   ja「棋譜」(全角 2 字) = 100.0px と同じ全角 2 字 = 2em のため
+ *   100.0px 級。ja「一時停止」は全角 4 字 = 4em で 50px 時 200px
+ *   ({@link BATTLE_PAUSE_FONT_SIZE_PX} の導出に記録あり)、
+ *   ja「再生」は全角 2 字 = 100.0px 級。
+ * - 対戦例外の 29px: en 'PAUSE' = 93.2px / 'RESUME' = 120.0px、
+ *   ja「一時停止」= 116.0px (4em × 29px、BATTLE_PAUSE の導出に記録)。
+ *
+ * よって各行の最大は 前へ = 129.1 (en)、次へ = 129.6 (en)、
+ * 一時停止 / 再生 = 206.9 (en 'RESUME'、50px) / 120.0 (同、29px)、
+ * 棋譜 = 117.4 (en)。全て下限 (140 / 240) 未満のため、現行フォント
+ * では全行とも判定は下限のまま変わらない (それで正しい)。
+ */
+const PREV_BUTTON_MAX_DISPLAY_WIDTH_PX = 129.1
+/** 次へ行の実測最大表示幅 [px] (Issue #340)。 */
+const NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX = 129.6
+/** 一時停止 / 再生行 (50px) の実測最大表示幅 [px] (Issue #340)。 */
+const PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX = 206.9
+/** 一時停止 / 再生行 (対戦例外 29px) の実測最大表示幅 [px] (Issue #340)。 */
+const PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX = 120.0
+/** 棋譜行の実測最大表示幅 [px] (Issue #340)。 */
+const KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX = 117.4
+
 export interface ReplaySceneOptions {
   /** 終了 (「タイトルへ」ボタン / Esc) の通知先。 */
   onExit: () => void
@@ -172,8 +212,10 @@ export interface ControlButton {
   text: Text
   /**
    * スタックのタップ判定幅の下限 [px] (右端から左へ張る)。
-   * 実際の判定幅は Issue #340 で `rowHitWidthPx(本値, Text.width)`
-   * により max(下限, 実効表示幅) で決まる。
+   * 実際の判定幅は Issue #340 で
+   * `rowHitWidthPx(本値, 実測最大表示幅の定数)` により
+   * max(下限, 実効表示幅) で決まる (定数の導出は
+   * PREV_BUTTON_MAX_DISPLAY_WIDTH_PX 等のコメント参照)。
    */
   slotWidthPx: number
   /** 通常時のスタイル (Issue #252: 対戦の一時停止行だけ差し替わる)。 */
@@ -226,14 +268,25 @@ export class ReplayScene extends Container {
 
     // 操作行 (Issue #199): 前へ / 一時停止・再生 / 次へ。
     // 全て pointertap だけで操作でき、キーボードは不要。
-    const back = this.makeButton(t('replayPrev'), 140, () => this.stepBack())
+    const back = this.makeButton(
+      t('replayPrev'),
+      140,
+      PREV_BUTTON_MAX_DISPLAY_WIDTH_PX,
+      () => this.stepBack()
+    )
     this.prevButton = back
-    const playPause = this.makeButton(t('replayPause'), 240, () =>
-      this.togglePlayPause()
+    const playPause = this.makeButton(
+      t('replayPause'),
+      240,
+      PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX,
+      () => this.togglePlayPause()
     )
     this.playPauseButton = playPause
-    const forward = this.makeButton(t('replayNext'), 140, () =>
-      this.stepForward()
+    const forward = this.makeButton(
+      t('replayNext'),
+      140,
+      NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX,
+      () => this.stepForward()
     )
     this.nextButton = forward
     // 棋譜ダウンロード行 (Issue #318): ラベルは結果画面の棋譜行と
@@ -262,9 +315,14 @@ export class ReplayScene extends Container {
     // 行 (同じ 140px スロット) からの既定パターンであり、リプレイの
     // 盤面は凍結されていて入力を受け付けないため、食い込んだ領域の
     // タップが盤面側へ誤って届く実害は無い。
-    const kifu = this.makeButton(t('kifuRow'), 140, () => {
-      this.kifuYamlHandler?.()
-    })
+    const kifu = this.makeButton(
+      t('kifuRow'),
+      140,
+      KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX,
+      () => {
+        this.kifuYamlHandler?.()
+      }
+    )
     this.kifuButton = kifu
     this.kifuYamlHandler = opts.onKifuYaml ?? null
     kifu.container.visible = this.kifuYamlHandler !== null
@@ -294,16 +352,8 @@ export class ReplayScene extends Container {
         : t('replayPause')
       this.nextButton.text.text = t('replayNext')
       this.kifuButton.text.text = t('kifuRow')
-      // Issue #340: 言語が変わると全行の表示幅が変わるため、
-      // 判定幅も引き直す。
-      for (const b of [
-        this.prevButton,
-        this.playPauseButton,
-        this.nextButton,
-        this.kifuButton,
-      ]) {
-        this.refreshButtonHitWidth(b)
-      }
+      // Issue #340: 判定幅は実測最大表示幅の定数 (全言語・全状態の
+      // 最大) から決まるため、言語切替では引き直し不要。
       // 「タイトルへ」のラベルは BackButton 自身の言語購読が差し替える。
       // ステップが読み込まれていればニキシー表示も更新する
       // (showStep はデータが無いとき内部で何もしない)。
@@ -320,6 +370,7 @@ export class ReplayScene extends Container {
   private makeButton(
     label: string,
     slotWidthPx: number,
+    maxDisplayWidthPx: number,
     onTap: () => void
   ): ControlButton {
     const container = new Container()
@@ -342,10 +393,10 @@ export class ReplayScene extends Container {
       hovered: false,
     }
     // Issue #340: 判定幅は max(下限 = スロット幅, 実効表示幅) で
-    // 決める (#337 の原則)。実効表示幅は実物の Text.width から
-    // 実行時に導出し、ラベル・スタイルが変わるたびに
-    // refreshButtonHitWidth で引き直す。
-    this.refreshButtonHitWidth(button)
+    // 決める (#337 の原則)。実効表示幅は実行時計測ではなく実測
+    // 記録の定数 (maxDisplayWidthPx) を使う (方式の選択理由は
+    // 定数側のコメント参照)。
+    this.applyButtonHitWidth(button, maxDisplayWidthPx)
     text.on('pointerover', () => {
       button.hovered = true
       text.style = button.hoverStyle
@@ -360,27 +411,22 @@ export class ReplayScene extends Container {
   }
 
   /**
-   * 操作行のタップ判定幅を現在のラベル・スタイルで引き直す
-   * (Issue #340)。判定幅 = max(下限 = スロット幅, Text の実効表示幅)。
+   * 操作行のタップ判定幅を実測最大表示幅の定数から決める
+   * (Issue #340)。判定幅 = max(下限 = スロット幅, 実測最大表示幅)。
    *
-   * 実測 (Issue #340、本番ビルド + ヘッドレス Chrome の Canvas
-   * 計測、#318 と同じ手法・同じ書体スタック 700): 50px では
-   * en 'PREV' = 129.1px / 'NEXT' = 129.6px (下限 140 未満)、
-   * en 'PAUSE' = 160.6px (下限 240 未満)、対戦例外の 29px では
-   * 'PAUSE' = 93.2px。現行フォントでは全行とも下限が勝つが、
-   * フォント差で表示幅が下限を超えた場合は判定が追随して広がる。
-   * Canvas 計測ができない環境 (jsdom 等) では計測が例外になり
-   * うるため、その場合は 0 を返して下限に倒す (ResultScene の
-   * BEST マーカー計測と同じ防御)。
+   * 定数は全言語・全状態の最大値であるため、ラベル変更・言語切替
+   * では再計算は不要。一時停止 / 再生行だけはスタイル
+   * (50px / 対戦例外 29px) で最大値が変わるため、`setReplay` が
+   * スタイル対の差し替えに合わせて状態ごとの定数で引き直す。
+   * 実測値と導出根拠は PREV_BUTTON_MAX_DISPLAY_WIDTH_PX 等の
+   * 定数コメント参照。現行フォントでは実測最大が全て下限未満の
+   * ため、全行とも判定は下限 (140 / 240) のまま変わらない。
    */
-  private refreshButtonHitWidth(button: ControlButton): void {
-    let displayWidth = 0
-    try {
-      displayWidth = button.text.width
-    } catch {
-      displayWidth = 0
-    }
-    const hitWidth = rowHitWidthPx(button.slotWidthPx, displayWidth)
+  private applyButtonHitWidth(
+    button: ControlButton,
+    maxDisplayWidthPx: number
+  ): void {
+    const hitWidth = rowHitWidthPx(button.slotWidthPx, maxDisplayWidthPx)
     button.text.hitArea = new Rectangle(
       -hitWidth,
       -CONTROL_HIT_HEIGHT_PX / 2,
@@ -465,9 +511,14 @@ export class ReplayScene extends Container {
     this.playPauseButton.text.style = this.playPauseButton.hovered
       ? this.playPauseButton.hoverStyle
       : this.playPauseButton.baseStyle
-    // Issue #340: スタイル対 (50px / 対戦 29px) が差し替わると
-    // 表示幅も変わるため、判定幅を引き直す。
-    this.refreshButtonHitWidth(this.playPauseButton)
+    // Issue #340: スタイル対 (50px / 対戦 29px) で実測最大表示幅が
+    // 変わる唯一の行のため、状態ごとの定数で判定幅を引き直す。
+    this.applyButtonHitWidth(
+      this.playPauseButton,
+      battle
+        ? PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX
+        : PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX
+    )
     const boardW = (initialStates[0]?.cols ?? 0) * CELL_SIZE
     const boardH = (initialStates[0]?.rows ?? 0) * CELL_SIZE
     // ライブのゲーム画面と同じレイアウト関数で盤面左上 (ビュー座標) を
@@ -626,9 +677,8 @@ export class ReplayScene extends Container {
     this.playPauseButton.text.text = paused
       ? t('replayResume')
       : t('replayPause')
-    // Issue #340: ラベル (PAUSE / RESUME) が変わると表示幅も
-    // 変わるため、判定幅を引き直す。
-    this.refreshButtonHitWidth(this.playPauseButton)
+    // Issue #340: 判定幅の定数は PAUSE / RESUME 両状態の最大
+    // (en 'RESUME') で決めてあるため、ラベル切替では引き直し不要。
   }
 
   /**
