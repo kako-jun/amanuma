@@ -48,7 +48,7 @@ import {
 import { ReplayVideoRecorder } from './replay/videoRecorder'
 import { simulateKifu } from './kifu/replay'
 import { detectHighlights } from './kifu/highlights'
-import { createCanvasClipRecorder } from './lib/videoRecorder'
+import { GifClipRecorder } from './replay/gifClipRecorder'
 import type { KifuRecord } from './kifu/types'
 import { KeyboardManager } from './input/KeyboardManager'
 import { TouchManager } from './input/TouchManager'
@@ -727,15 +727,21 @@ async function bootstrap(): Promise<void> {
   sceneManager.world.addChild(optionsScene)
 
   // --- Replay (Issue #168, 棋譜再生) ---
-  // ハイライトクリップ録画器 (Issue #346): Pixi の extract で
-  // フレームをキャプチャし GIF 化する (配線は手順 GIF 化で差し替え)。
-  const clipRecorder = createCanvasClipRecorder(
-    app.canvas as HTMLCanvasElement,
-    {
-      getAudioStream: () => sound.startRecordingTap(),
-      releaseAudioStream: () => sound.stopRecordingTap(),
-    }
-  )
+  // ハイライトクリップの GIF レコーダ (Issue #346): フレームは
+  // Pixi の extract で取り出す (WebGL canvas の drawImage は
+  // preserveDrawingBuffer なしでは空になるため、app の canvas を
+  // 直接読まない)。extract の戻り (ICanvas) が HTMLCanvasElement
+  // でない環境ではキャプチャ失敗として null を返す。
+  const clipRecorder = new GifClipRecorder({
+    captureFrame: () => {
+      try {
+        const canvas = app.renderer.extract.canvas(app.stage)
+        return canvas instanceof HTMLCanvasElement ? canvas : null
+      } catch {
+        return null
+      }
+    },
+  })
   // 動画録画 (Issue #345): canvas の映像 + SoundManager の SE タップ
   // (効果音のみ、BGM は接続しない) を MediaRecorder で録る。保存は
   // 棋譜ダウンロードと同じアンカー方式の Blob 版。未対応環境では
@@ -755,7 +761,7 @@ async function bootstrap(): Promise<void> {
     // リプレイ再生 SE (Issue #345): 共有 SoundManager を渡す。
     soundManager: sound,
     videoRecorder: replayVideoRecorder,
-    ...(clipRecorder !== null ? { clipRecorder } : {}),
+    clipRecorder,
   })
   replayScene.x = SCENE_TRANSFORMS.replay.x
   replayScene.y = SCENE_TRANSFORMS.replay.y

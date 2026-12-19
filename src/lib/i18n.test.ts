@@ -39,8 +39,8 @@ describe('i18n 辞書 (Issue #203)', () => {
     localStorage.clear()
   })
 
-  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 44 (#346 でハイライト用 7 キーを追加、#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / battleMovesDetail / replayInitialStep / replayStep) を両言語から削除、#267 で panel* キーを単一エディタ構成の 5 件へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し両言語から削除、#343 で replayToTitle を削除しリプレイ左上は backButton 既定へ、#345 でリプレイ動画行の 2 キー (replayVideo / replayVideoStop) を追加)', () => {
-    expect(Object.keys(STRINGS.ja)).toHaveLength(44)
+  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 45 (#346 でハイライト用 7 キーを追加し計画追加で replayShareAll を追加 (replayRecording は GIF 化で replayCreating へ置換)、#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / battleMovesDetail / replayInitialStep / replayStep) を両言語から削除、#267 で panel* キーを単一エディタ構成の 5 件へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し両言語から削除、#343 で replayToTitle を削除しリプレイ左上は backButton 既定へ、#345 でリプレイ動画行の 2 キー (replayVideo / replayVideoStop) を追加)', () => {
+    expect(Object.keys(STRINGS.ja)).toHaveLength(45)
     expect(Object.keys(STRINGS.en).sort()).toEqual(
       Object.keys(STRINGS.ja).sort()
     )
@@ -66,12 +66,12 @@ describe('i18n 辞書 (Issue #203)', () => {
       const jaNames = placeholderNames(STRINGS.ja[key])
       const enNames = placeholderNames(STRINGS.en[key])
       expect(enNames, key).toEqual(jaNames)
-      // テンプレートを持つのは上の 5 キーだけで、残り 39 キーは無い。
+      // テンプレートを持つのは上の 5 キーだけで、残り 40 キーは無い。
       expect(jaNames, key).toEqual(expected[key] ?? [])
     }
   })
 
-  it('I18N-04: STRINGS.ja は現在の ja 文言 44 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除、#256 の区切り統一込み、#267 で panel* キーを単一エディタ構成へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し削除、#343 で replayToTitle を削除、#345 で replayVideo / replayVideoStop を追加、#346 でハイライト用 7 キーを追加)', () => {
+  it('I18N-04: STRINGS.ja は現在の ja 文言 45 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除、#256 の区切り統一込み、#267 で panel* キーを単一エディタ構成へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し削除、#343 で replayToTitle を削除、#345 で replayVideo / replayVideoStop を追加、#346 でハイライト用 7 キーを追加)', () => {
     expect(STRINGS.ja).toEqual({
       modeTimeAttack: 'タイムアタック',
       modeScoreAttack: 'スコアアタック',
@@ -109,7 +109,8 @@ describe('i18n 辞書 (Issue #203)', () => {
       replayHighlightNone: 'ハイライトなし',
       replayHighlightPrevPage: '前のページ',
       replayHighlightNextPage: '次のページ',
-      replayRecording: '録画中',
+      replayCreating: '作成中',
+      replayShareAll: '全部シェア',
       replayVideo: '動画',
       replayVideoStop: '停止',
       panelStartButton: 'はじめる',

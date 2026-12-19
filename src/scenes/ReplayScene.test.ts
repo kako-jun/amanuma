@@ -2045,7 +2045,7 @@ import {
   clipFilename,
   formatHighlightTime,
   highlightRowLabel,
-  type ClipRecorder,
+  type ReplayGifRecorderLike,
   type ReplayHighlight,
 } from './ReplayScene'
 import type { BackButton } from './BackButton'
@@ -2084,15 +2084,15 @@ interface FakeClipRecorder346 {
   start: ReturnType<typeof vi.fn>
   stop: ReturnType<typeof vi.fn>
   extension: string
-  mimeType: string
 }
 
-function fakeRecorder346(overrides: Partial<FakeClipRecorder346> = {}): FakeClipRecorder346 {
+function fakeRecorder346(
+  overrides: Partial<FakeClipRecorder346> = {}
+): FakeClipRecorder346 {
   return {
     start: vi.fn(() => true),
-    stop: vi.fn(async () => new Blob(['video'], { type: 'video/webm' })),
-    extension: 'webm',
-    mimeType: 'video/webm',
+    stop: vi.fn(async () => new Blob(['gif'], { type: 'image/gif' })),
+    extension: 'gif',
     ...overrides,
   }
 }
@@ -2136,7 +2136,9 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
 
   it('RP346-02: highlights=[] では行が出て、開くとハイライトなし行だけ・ページ送り行なし', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
-    scene.setReplay([stateWith(0)], steps346(3), undefined, undefined, { highlights: [] })
+    scene.setReplay([stateWith(0)], steps346(3), undefined, undefined, {
+      highlights: [],
+    })
     expect(scene.hasHighlights).toBe(true)
     expect(scene.highlightsButton.container.visible).toBe(true)
     scene.openHighlightPanel()
@@ -2410,7 +2412,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
   ) {
     const scene = new ReplayScene({
       onExit: vi.fn(),
-      clipRecorder: recorder as unknown as ClipRecorder,
+      clipRecorder: recorder as unknown as ReplayGifRecorderLike,
     })
     scene.setReplay([stateWith(0)], steps346(12), onKifuYaml, undefined, {
       highlights: [hl],
@@ -2485,7 +2487,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
     const recorder = fakeRecorder346()
     const scene = new ReplayScene({
       onExit,
-      clipRecorder: recorder as unknown as ClipRecorder,
+      clipRecorder: recorder as unknown as ReplayGifRecorderLike,
     })
     scene.setReplay([stateWith(0)], steps346(12), onKifuYaml, undefined, {
       highlights: [hlOf({ stepIndex: 5 })],
@@ -2494,7 +2496,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
     const unsub = scene.attachInputs(fake.keyboard)
     scene.selectHighlight(hlOf({ stepIndex: 5 }))
     expect(scene.isRecordingClip).toBe(true)
-    expect(scene.highlightsButton.text.text).toBe('録画中')
+    expect(scene.highlightsButton.text.text).toBe('作成中')
     expect(scene.currentStep).toBe(2)
     scene.stepForward()
     scene.stepBack()
@@ -2543,7 +2545,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
     await flushAsync346()
     expect(downloadBlobFileSpy).toHaveBeenCalledTimes(1)
     expect(downloadBlobFileSpy).toHaveBeenCalledWith(
-      'amanuma-clip-chain-1m05s.webm',
+      'amanuma-clip-chain-1m05s.gif',
       blob
     )
     expect(scene.currentStep).toBe(5)
@@ -2618,7 +2620,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
     const recorder = fakeRecorder346()
     const scene = new ReplayScene({
       onExit: vi.fn(),
-      clipRecorder: recorder as unknown as ClipRecorder,
+      clipRecorder: recorder as unknown as ReplayGifRecorderLike,
     })
     expect(() => scene.selectHighlight(hlOf({ stepIndex: 3 }))).not.toThrow()
     expect(scene.currentStep).toBe(0)
@@ -2705,17 +2707,17 @@ describe('ハイライトのラベルとファイル名 (Issue #346)', () => {
     const recorder = fakeRecorder346()
     const scene = new ReplayScene({
       onExit: vi.fn(),
-      clipRecorder: recorder as unknown as ClipRecorder,
+      clipRecorder: recorder as unknown as ReplayGifRecorderLike,
     })
     scene.setReplay([stateWith(0)], steps346(12), undefined, undefined, {
       highlights: [hlOf({ stepIndex: 5 })],
     })
     scene.selectHighlight(hlOf({ stepIndex: 5 }))
-    expect(scene.highlightsButton.text.text).toBe('録画中')
+    expect(scene.highlightsButton.text.text).toBe('作成中')
     setLanguage('en')
-    expect(scene.highlightsButton.text.text).toBe('RECORDING')
+    expect(scene.highlightsButton.text.text).toBe('CREATING')
     setLanguage('ja')
-    expect(scene.highlightsButton.text.text).toBe('録画中')
+    expect(scene.highlightsButton.text.text).toBe('作成中')
     scene.destroy()
   })
 
