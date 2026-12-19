@@ -2598,7 +2598,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
     await flushAsync346()
     expect(downloadBlobFileSpy).toHaveBeenCalledTimes(1)
     expect(downloadBlobFileSpy).toHaveBeenCalledWith(
-      'amanuma-clip-chain-1m05s.gif',
+      'amanuma-clip-chain-1m05s0.gif',
       blob
     )
     expect(scene.currentStep).toBe(5)
@@ -2781,21 +2781,25 @@ describe('ハイライトのラベルとファイル名 (Issue #346)', () => {
     expect(formatHighlightTime(61999)).toBe('1:01')
   })
 
-  it('RP346-32: clipFilename は amanuma-clip-chain-1m05s.webm 形式、負値・未設定は 0m00s', () => {
+  it('RP346-32: clipFilename は amanuma-clip-chain-1m05s0.webm 形式 (1/10 秒桁つき)、負値・未設定は 0m00s0', () => {
+    // 形式は <分>m<秒2桁>s<1/10秒1桁> (B-1 修正済み)。
     expect(clipFilename(hlOf({ elapsedMs: 65000 }), 'webm')).toBe(
-      'amanuma-clip-chain-1m05s.webm'
+      'amanuma-clip-chain-1m05s0.webm'
     )
     expect(clipFilename(hlOf({ elapsedMs: 59900 }), 'webm')).toBe(
-      'amanuma-clip-chain-0m59s.webm'
+      'amanuma-clip-chain-0m59s9.webm'
     )
     expect(clipFilename(hlOf({ elapsedMs: 60000 }), 'webm')).toBe(
-      'amanuma-clip-chain-1m00s.webm'
+      'amanuma-clip-chain-1m00s0.webm'
+    )
+    expect(clipFilename(hlOf({ elapsedMs: 0 }), 'webm')).toBe(
+      'amanuma-clip-chain-0m00s0.webm'
     )
     expect(clipFilename(hlOf({ elapsedMs: -1000 }), 'webm')).toBe(
-      'amanuma-clip-chain-0m00s.webm'
+      'amanuma-clip-chain-0m00s0.webm'
     )
     expect(clipFilename(hlOf({ elapsedMs: Number.NaN }), 'webm')).toBe(
-      'amanuma-clip-chain-0m00s.webm'
+      'amanuma-clip-chain-0m00s0.webm'
     )
   })
 })
