@@ -59,15 +59,15 @@ vi.mock('../assets/plates', async importOriginal => {
   h.tex = tex
   // Issue #235: リザルト行のアートワークから title は削除された
   // (「タイトルへ」は左上の BackButton = 実行時テキスト)。
+  // Issue #343: 結果画面の棋譜行は撤去されたため、センチネルも
+  // retry / replay の 2 種だけ (plates の ResultRowKind と同じ集合)。
   h.rowTex = {
     ja: {
       retry: mk(500, 200),
-      yaml: mk(640, 200),
       replay: mk(560, 200),
     },
     en: {
       retry: mk(520, 200),
-      yaml: mk(660, 200),
       replay: mk(540, 200),
     },
   }
@@ -155,7 +155,6 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
       score?: number
       now?: () => number
       soundManager?: SoundManager | null
-      onKifuYaml?: () => void
       onReplay?: () => void
     } = {}
   ): {
@@ -172,7 +171,6 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
       onTitle,
       now: opts.now,
       soundManager: opts.soundManager,
-      onKifuYaml: opts.onKifuYaml,
       onReplay: opts.onReplay,
     })
     scenes.push(scene)
@@ -470,11 +468,10 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     const { scene } = makeScene('gameover', {
       score: 10,
       now: () => t,
-      onKifuYaml: () => {},
       onReplay: () => {},
     })
     const rows = internals(scene).rows
-    expect(rows.map(r => r.kind)).toEqual(['retry', 'yaml', 'replay'])
+    expect(rows.map(r => r.kind)).toEqual(['retry', 'replay'])
     for (const row of rows) {
       expect(row.sprite).not.toBeNull()
       expect(row.text).toBeNull()
@@ -496,9 +493,9 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
     expect(retry.sprite!.tint).toBe(0x9fe6ff)
     retry.node.emit('pointerout', {} as FederatedPointerEvent)
     expect(retry.sprite!.tint).toBe(0xffffff)
-    // 棋譜行の静止時 alpha は 0.85。
-    expect(rows[1].node.alpha).toBe(0.85)
-    expect(rows[2].node.alpha).toBe(0.85)
+    // リプレイ行の静止時 alpha はアクション行と同じ 1.0
+    // (Issue #343 で棋譜行の 0.85 は消えた)。
+    expect(rows[1].node.alpha).toBe(1.0)
   })
 
   it('N228-S08: portrait では操作行画像の表示高さが 84 になり、下線は hover 行の表示幅で node.y + 88×0.34 (landscape) に引かれる (Issue #228)', () => {
@@ -594,11 +591,10 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
       const { scene } = makeScene('gameover', {
         score: 10,
         now: () => 0,
-        onKifuYaml: () => {},
         onReplay: () => {},
       })
       const rows = internals(scene).rows
-      expect(rows.map(r => r.kind)).toEqual(['retry', 'yaml', 'replay'])
+      expect(rows.map(r => r.kind)).toEqual(['retry', 'replay'])
       // landscape (表示高 88, 右端 392)
       scene.applyLayout('landscape')
       for (const row of rows) {
@@ -622,12 +618,12 @@ describe('ResultScene (モック済み見出し画像, Issue #208)', () => {
       if (lang === 'ja') {
         for (const row of rows) expect(row.sprite!.x).toBe(0)
       } else {
-        const yaml = rows.find(r => r.kind === 'yaml')!
-        expect(yaml.sprite!.x).toBeCloseTo(
-          resultRowInkShiftPx('en', 'yaml', 88),
+        const replay = rows.find(r => r.kind === 'replay')!
+        expect(replay.sprite!.x).toBeCloseTo(
+          resultRowInkShiftPx('en', 'replay', 88),
           10
         )
-        expect(yaml.sprite!.x).not.toBe(0)
+        expect(replay.sprite!.x).not.toBe(0)
       }
       // portrait (表示高 84, 右端 202)
       scene.applyLayout('portrait')
@@ -674,7 +670,6 @@ describe('ResultScene リプレイ行の幅キャップ (Issue #280)', () => {
 
   function build(opts: {
     lang?: Lang
-    withYaml?: boolean
     withReplay?: boolean
     now?: () => number
   }): ResultScene {
@@ -685,7 +680,6 @@ describe('ResultScene リプレイ行の幅キャップ (Issue #280)', () => {
       onRestart: () => {},
       onTitle: () => {},
       now: opts.now,
-      onKifuYaml: opts.withYaml ? () => {} : undefined,
       onReplay: opts.withReplay ? () => {} : undefined,
     })
     scenes.push(scene)
@@ -783,20 +777,6 @@ describe('ResultScene リプレイ行の幅キャップ (Issue #280)', () => {
     s.applyLayout('portrait')
     expect(replay.sprite!.scale.x).toBeCloseTo(84 / 195, 12)
     expect(replay.displayWidth).toBeCloseTo((1257 * 84) / 195, 8)
-  })
-
-  it('T280-S07: EN portrait で retry / yaml に 2000×200 を載せても両行は 84/200 のままで、replay だけが縮む', () => {
-    const s = build({ lang: 'en', withYaml: true, withReplay: true })
-    const retry = rowOf(s, 'retry')
-    const yaml = rowOf(s, 'yaml')
-    const replay = rowOf(s, 'replay')
-    swapTexture(retry, 2000, 200)
-    swapTexture(yaml, 2000, 200)
-    swapTexture(replay, 1257, 195)
-    s.applyLayout('portrait')
-    expect(retry.sprite!.scale.x).toBeCloseTo(84 / 200, 12)
-    expect(yaml.sprite!.scale.x).toBeCloseTo(84 / 200, 12)
-    expect(replay.sprite!.scale.x).toBeCloseTo(404 / 1257, 12)
   })
 
   it('T280-S08: portrait 適用済みシーンへ setKifuActions({onReplay}) で replay 行を後付けすると、追加直後にキャップ済みになる', () => {
