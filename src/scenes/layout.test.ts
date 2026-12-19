@@ -1999,17 +1999,17 @@ describe('layout: resultLayout の実値固定 (Issue #97)', () => {
 })
 
 describe('layout: replayControlsStack の追加間隔 (Issue #354)', () => {
-  it('P354-L-01: 棋譜→前への境界にだけ追加間隔が入り、その境界の間隔は 60+12=72px、他の隣接間隔は全て 60px のまま', () => {
-    expect(KIFU_PREV_EXTRA_GAP_PX).toBe(12)
+  it('P354-L-01: 棋譜→前への境界にだけ追加間隔が入り、その境界の間隔は 60+30=90px (1.5 ピッチ、Issue #370)、他の隣接間隔は全て 60px のまま', () => {
+    expect(KIFU_PREV_EXTRA_GAP_PX).toBe(30)
     // 実寸 (800×650・ピッチ 60) の 4 行 (棋譜 + 下 3 行)、
     // 境界は前へ行 (index 1) の上。
     const { rowCenterYs } = replayControlsStack(800, 650, 60, 4, {
       extraGapPx: KIFU_PREV_EXTRA_GAP_PX,
       extraGapBeforeIndex: 1,
     })
-    expect(rowCenterYs).toEqual([75, 147, 207, 267])
+    expect(rowCenterYs).toEqual([57, 147, 207, 267])
     const gaps = rowCenterYs.slice(1).map((y, i) => y - rowCenterYs[i])
-    expect(gaps).toEqual([72, 60, 60])
+    expect(gaps).toEqual([90, 60, 60])
     expect(gaps[0]).toBe(60 + KIFU_PREV_EXTRA_GAP_PX)
     // 境界より下の 3 行は追加間隔なしの結果と完全一致する。
     expect(rowCenterYs.slice(1)).toEqual(
@@ -2045,14 +2045,14 @@ describe('layout: replayControlsStack の追加間隔 (Issue #354)', () => {
     ).toEqual(base4)
   })
 
-  it('P354-L-03: 6 行フル構成 (動画+ハイライト+棋譜+下 3 行) では境界 (前へ = index 3) より上の 3 行だけが 12px 上へずれ、下 3 行は不変', () => {
+  it('P354-L-03: 6 行フル構成 (動画+ハイライト+棋譜+下 3 行) では境界 (前へ = index 3) より上の 3 行だけが 30px 上へずれ、下 3 行は不変', () => {
     const base = replayControlsStack(800, 650, 60, 6).rowCenterYs
     expect(base).toEqual([-33, 27, 87, 147, 207, 267])
     const { rowCenterYs } = replayControlsStack(800, 650, 60, 6, {
       extraGapPx: KIFU_PREV_EXTRA_GAP_PX,
       extraGapBeforeIndex: 3,
     })
-    expect(rowCenterYs).toEqual([-45, 15, 75, 147, 207, 267])
+    expect(rowCenterYs).toEqual([-63, -3, 57, 147, 207, 267])
     expect(rowCenterYs.slice(0, 3)).toEqual(
       base.slice(0, 3).map(y => y - KIFU_PREV_EXTRA_GAP_PX)
     )
