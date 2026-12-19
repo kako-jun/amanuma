@@ -8,7 +8,8 @@
  * - 難易度 × 用途の各プールが 4 件以上で、数字 3〜6 を含む
  *   (easy プールは仕様上 6 を除く)
  * - ソルバー検証: 全ての 7 が消去可能であること (下記の楽観探索)
- * - 一手目の初回消去セル数が過大でないこと
+ * - 一手目の初回消去セル数が過大でないこと (最大 ≤ 3、平均上限あり)
+ * - 列ごとの高さが難易度範囲内、hard の合計 6 部分列が上限以下
  *
  * [ソルバー検証の方式]
  * 既存の `solveProblem` (src/game/problemSolver.ts) は流用しない。
@@ -32,6 +33,10 @@
 import { describe, expect, it } from 'vitest'
 import { buildGameStateFromPuzzle, listPuzzles } from './loadPuzzle'
 import { findClearGroups } from '../game/board'
+import {
+  countSumSixSubarrays,
+  START_BOARD_PARAMS_BY_DIFFICULTY,
+} from '../game/startBoard'
 import {
   createEmptyBoard,
   type BlockValue,
@@ -269,17 +274,21 @@ describe('収録お題の Issue #361 規則 (puzzles.json 全 24 件)', () => {
 
   it('P361-PZ-06: 一手目の初回消去セル数が過大でない (難易度ごとの平均上限と絶対上限)', () => {
     // 一手目 = 盤面へ 1 セルを落とす試行を全列 × 全値 (1〜7) で列挙し、
-    // 初回消去 = その連鎖の 1 段目で消えるセル数とする。収録お題での
-    // 実測 (本定義): 平均 easy 0.96 / normal 0.70 / hard 0.58、最大 5。
-    // 上限は実測へ余裕を持たせた値で固定する: お題の差し替えで多少
-    // 振れても壊れず、「どの列に何を落としても大きく消える」退化
-    // (置き場所の意味が無い盤面) は検出できる水準に置く。
+    // 初回消去 = その連鎖の 1 段目で消えるセル数とする。お題生成の
+    // gate に「一手目最大消去 ≤ 3 セル」があるため (レビュー should-1)、
+    // 絶対上限は Issue 目標 (2〜3 セル) 通りの 3 で固定する。
+    // 平均上限は再生成後の収録お題での実測 (本定義): easy 0.60 /
+    // normal 0.52 / hard 0.40 へ +0.25 程度の余裕を持たせ、Issue 目標
+    // (0.9 / 0.7 / 0.6) に近い水準に置く: easy 0.85 / normal 0.75 /
+    // hard 0.65。お題の差し替えで多少振れても壊れず、「どの列に
+    // 何を落としても大きく消える」退化 (置き場所の意味が無い盤面)
+    // は検出できる水準である。
     const MEAN_CAPS: Record<PuzzleDifficulty, number> = {
-      easy: 1.5,
-      normal: 1.2,
-      hard: 1.0,
+      easy: 0.85,
+      normal: 0.75,
+      hard: 0.65,
     }
-    const ABSOLUTE_CAP = 6
+    const ABSOLUTE_CAP = 3
     let absoluteMax = 0
     for (const difficulty of DIFFICULTIES) {
       const samples: number[] = []
@@ -308,5 +317,41 @@ describe('収録お題の Issue #361 規則 (puzzles.json 全 24 件)', () => {
       )
     }
     expect(absoluteMax).toBeLessThanOrEqual(ABSOLUTE_CAP)
+  })
+
+  it('P361-PZ-07: 列ごとの高さが難易度範囲内 (easy 2〜3 / normal 2〜4 / hard 3〜5)', () => {
+    // 生成器パラメータ (START_BOARD_PARAMS_BY_DIFFICULTY) の高さ範囲を
+    // 収録データ側でも固定する (レビュー nit-1)。範囲は生成器の
+    // パラメータ表から引くため、仕様変更時は両方が同時に動く。
+    for (const puzzle of puzzles) {
+      const params = START_BOARD_PARAMS_BY_DIFFICULTY[puzzle.difficulty]
+      for (let c = 0; c < puzzle.cols; c++) {
+        let height = 0
+        for (let r = 0; r < puzzle.rows; r++) {
+          if (puzzle.board[r][c] !== '.') height++
+        }
+        expect(height, `${puzzle.id} col ${c}`).toBeGreaterThanOrEqual(
+          params.minHeight
+        )
+        expect(height, `${puzzle.id} col ${c}`).toBeLessThanOrEqual(
+          params.maxHeight
+        )
+      }
+    }
+  })
+
+  it('P361-PZ-08: hard お題の合計 6 の部分列 (長さ 2 以上) が上限 7 以下', () => {
+    // hard の生成パラメータ maxSumSixSubarrays = 7 を収録データ側でも
+    // 固定する (レビュー nit-1)。数え方は生成器の
+    // countSumSixSubarrays と同一。
+    const cap =
+      START_BOARD_PARAMS_BY_DIFFICULTY.hard.maxSumSixSubarrays ?? Infinity
+    expect(cap).toBe(7)
+    for (const puzzle of puzzles.filter(p => p.difficulty === 'hard')) {
+      expect(
+        countSumSixSubarrays(gridOf(puzzle)),
+        puzzle.id
+      ).toBeLessThanOrEqual(cap)
+    }
   })
 })
