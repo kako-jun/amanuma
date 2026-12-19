@@ -1040,8 +1040,8 @@ export class BattleScene extends Container {
     }
     unsubs.push(keyboard.onCommand(keyHandler))
     // バトル専用チャンネル (Issue #49): プレイヤーごとに自分の盤面へ
-    // 振り分ける。タッチと同じ tryMove / tryDrop / tryHardDrop /
-    // tryRotate を使う。
+    // 振り分ける。タッチと同じ tryMove / startFastFall / endFastFall /
+    // tryHardDrop / tryRotate を使う。
     const battleKeyHandler = (cmd: BattleKeyboardCommand): void => {
       const board = cmd.player === 2 ? this.p2 : this.p1
       switch (cmd.command) {
@@ -1051,8 +1051,12 @@ export class BattleScene extends Container {
         case 'right':
           board.tryMove(+1)
           break
-        case 'drop':
-          board.tryDrop()
+        case 'dropStart':
+          // ↓ 系キー押下中だけ加速 (Issue #363 で一本化)。
+          board.startFastFall()
+          break
+        case 'dropEnd':
+          board.endFastFall()
           break
         case 'hardDrop':
           board.tryHardDrop()
@@ -1078,11 +1082,8 @@ export class BattleScene extends Container {
           case 'right':
             board.tryMove(+1)
             break
-          case 'drop':
-            board.tryDrop()
-            break
           case 'dropStart':
-            // ブロック下の長押し: 押している間だけ加速 (Issue #105)。
+            // ブロック下の長押し: 押している間だけ加速 (Issue #105 / #363)。
             board.startFastFall()
             break
           case 'dropEnd':
