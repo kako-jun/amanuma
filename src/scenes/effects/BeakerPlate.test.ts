@@ -484,7 +484,7 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(texState.baseGlass!.destroyed).toBe(false)
   })
 
-  it('B79-21 / T111-F3: BattleScene.initWithStates 後、両盤面に屈折が装着され (テクスチャは両盤面とも横長センチネル)、sprite の x が P1/P2 で 336 異なる', () => {
+  it('B79-21 / T111-F3: BattleScene.initWithStates 後、両盤面に屈折が装着され (テクスチャは両盤面とも横長センチネル)、sprite の x が P1/P2 で 364 異なる', () => {
     const scene = new BattleScene({})
     disposables.push({
       destroy: () => {
@@ -501,7 +501,7 @@ describe('BeakerPlate / PlayerBoard (Issue #79)', () => {
     expect(s2!.texture).toBe(texState.refractedLandscape)
     expect(scene.p1.children).toContain(s1)
     expect(scene.p2.children).toContain(s2)
-    expect(Math.abs(s2!.x - s1!.x)).toBeCloseTo(336, 6)
+    expect(Math.abs(s2!.x - s1!.x)).toBeCloseTo(364, 6)
     expect(s2!.y).toBeCloseTo(s1!.y, 10)
   })
 

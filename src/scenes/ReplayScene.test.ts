@@ -312,6 +312,27 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     scene.destroy()
   })
 
+  it('N317R-R-01: バトルリプレイの表示器は新幾何の絶対値に置かれる (中心原点: p1 (-88, -290.2) / time (-87.6053, -317))', () => {
+    // 既存 #72 は battleNixieLayout の戻り値との相対 pin のため、関数
+    // ごと旧値へ戻る退行を検出できない。ここで絶対値を追加 pin する
+    // (リプレイは基準スケール固定で上限補正は掛からない):
+    // ビュー左上原点の (312, 34.8) / (312.3947, 8) から (-400, -325)。
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay(
+      [stateWith(0), stateWith(5)],
+      [[stateWith(10), stateWith(20)]]
+    )
+    const ints = scene as unknown as {
+      p1Display: { x: number; y: number } | null
+      timeDisplay: { x: number; y: number } | null
+    }
+    expect(ints.p1Display!.x).toBeCloseTo(-88, 10)
+    expect(ints.p1Display!.y).toBeCloseTo(-290.2, 10)
+    expect(ints.timeDisplay!.x).toBeCloseTo(-87.6053, 4)
+    expect(ints.timeDisplay!.y).toBeCloseTo(-317, 10)
+    scene.destroy()
+  })
+
   it('#199: 一時停止中は自動送りが止まり、再開で再び進む', () => {
     const { scene } = threeStepScene()
     expect(scene.isPaused).toBe(false)
@@ -1110,8 +1131,9 @@ describe('ReplayScene の左上「タイトルへ」(Issue #235)', () => {
 })
 
 // ----------------------------------------------------------------------
-// Issue #252: 対戦リプレイの一時停止 / 再生行だけのスコープ例外 (29px)。
-// 前へ / 次へ行とシングルのリプレイは 50px のまま。
+// Issue #252: 対戦リプレイの一時停止 / 再生行のスコープ例外 (26px)。
+// Issue #317 の波及修正で棋譜行 (45px) と前へ / 次へ行 (41px) も
+// 同じ 108px 予算の例外に加わった。シングルのリプレイは全行 50px。
 // ----------------------------------------------------------------------
 
 describe('ReplayScene の対戦リプレイ例外サイズ (Issue #252)', () => {
@@ -1149,45 +1171,142 @@ describe('ReplayScene の対戦リプレイ例外サイズ (Issue #252)', () => 
     return scene
   }
 
-  it('P252-RP-01: 対戦リプレイでは一時停止行だけが例外の 29px (base / hover 対とも) になり、前へ / 次へは 50px のまま', () => {
+  it('P252-RP-01: 対戦リプレイでは一時停止行が例外の 26px (base / hover 対とも) になり、前へ / 次へは例外の 41px になる', () => {
+    // 26px の幾何導出 (Issue #317 レビューで付け直し): 間隔 124 化で
+    // P2 盤面右端 (中心原点) は +276、スタック右端は 392。8px の隙間
+    // 要件ではラベル幅 ≤ 392 − 276 − 8 = 108px。最長ラベル en
+    // 「RESUME」(50px 時 206.9px、ReplayScene.ts の実測) は 26px で
+    // 206.9 × 26/50 = 107.6px (左端 392 − 107.6 = 284.4、隙間 8.4px)、
+    // ja「一時停止」は 4em = 104px (隙間 12px)。29px では RESUME が
+    // 120.0px で要件 (≤108px) を破るため 26px が確定値。
+    expect(206.9 * (26 / 50)).toBeCloseTo(107.6, 1)
+    expect(206.9 * (26 / 50)).toBeLessThanOrEqual(392 - 276 - 8)
+    expect(392 - 206.9 * (26 / 50) - 276).toBeCloseTo(8.4, 1)
+    expect(4 * 26).toBe(104)
+    expect(392 - 4 * 26 - 276).toBe(12)
+    expect(206.9 * (29 / 50)).toBeGreaterThan(392 - 276 - 8)
     const scene = makeReplay(2)
     const ints = r252(scene)
-    // 一時停止行: 現在のスタイル・base・hover の全てが 29px 例外対。
-    expect(ints.playPauseButton.text.style.fontSize).toBe(29)
+    // 一時停止行: 現在のスタイル・base・hover の全てが 26px 例外対。
+    expect(ints.playPauseButton.text.style.fontSize).toBe(26)
     expect(ints.playPauseButton.text.style.fontSize).not.toBe(
       OPERABLE_FONT_SIZE_PX
     )
-    expect(ints.playPauseButton.baseStyle.fontSize).toBe(29)
-    expect(ints.playPauseButton.hoverStyle.fontSize).toBe(29)
+    expect(ints.playPauseButton.baseStyle.fontSize).toBe(26)
+    expect(ints.playPauseButton.hoverStyle.fontSize).toBe(26)
     expect(ints.playPauseButton.text.style).toBe(ints.playPauseButton.baseStyle)
-    // hover 往復でも 29px のまま (blur は 29 × 14/128 の通常 / 2 倍)。
+    // hover 往復でも 26px のまま (blur は 26 × 14/128 の通常 / 2 倍)。
     const shadow = () =>
       ints.playPauseButton.text.style.dropShadow as {
         blur: number
         alpha: number
       } | null
-    expect(shadow()?.blur).toBeCloseTo(29 * (14 / 128), 5)
+    expect(shadow()?.blur).toBeCloseTo(26 * (14 / 128), 5)
     expect(shadow()?.alpha).toBe(0.6)
     ints.playPauseButton.text.emit('pointerover', {} as FederatedPointerEvent)
-    expect(ints.playPauseButton.text.style.fontSize).toBe(29)
+    expect(ints.playPauseButton.text.style.fontSize).toBe(26)
     expect(ints.playPauseButton.text.style).toBe(
       ints.playPauseButton.hoverStyle
     )
-    expect(shadow()?.blur).toBeCloseTo(29 * 2 * (14 / 128), 5)
+    expect(shadow()?.blur).toBeCloseTo(26 * 2 * (14 / 128), 5)
     expect(shadow()?.alpha).toBe(0.95)
     ints.playPauseButton.text.emit('pointerout', {} as FederatedPointerEvent)
-    expect(ints.playPauseButton.text.style.fontSize).toBe(29)
+    expect(ints.playPauseButton.text.style.fontSize).toBe(26)
     expect(ints.playPauseButton.text.style).toBe(ints.playPauseButton.baseStyle)
-    // 前へ / 次へは例外対象外: 50px の共有対のまま。
+    // 前へ / 次へも #317 波及で例外対象: 41px の共有例外対になる
+    // (導出と予算の検証は P317-RP-01 が担う)。
     for (const b of [ints.prevButton, ints.nextButton]) {
-      expect(b.text.style.fontSize).toBe(OPERABLE_FONT_SIZE_PX)
-      expect(b.text.style.fontSize).toBe(50)
-      expect(b.baseStyle.fontSize).toBe(50)
-      expect(b.hoverStyle.fontSize).toBe(50)
+      expect(b.text.style.fontSize).not.toBe(OPERABLE_FONT_SIZE_PX)
+      expect(b.text.style.fontSize).toBe(41)
+      expect(b.baseStyle.fontSize).toBe(41)
+      expect(b.hoverStyle.fontSize).toBe(41)
+      expect(b.text.style).toBe(b.baseStyle)
     }
   })
 
-  it('P252-RP-02: シングルリプレイの一時停止行は 50px のままで、同じシーンへ対戦 → シングルと setReplay し直すと 29px → 50px へ戻る', () => {
+  it('P317-RP-01: バトルリプレイの全行で最長ラベル幅 (50px 実測値 × サイズ比) が予算 108px 以下に収まり、各例外サイズはその最大の整数 px である', () => {
+    // 予算: スタック右端 392 − P2 盤面右端 276 − 隙間 8 = 108px。
+    const BUDGET_PX = 392 - 276 - 8
+    expect(BUDGET_PX).toBe(108)
+    // 50px 時点の実測ラベル幅 (#318 の計測系: 本番ビルド +
+    // ヘッドレス Chrome の Canvas 計測、clickableStyle の書体
+    // スタック・700。同計測で RESUME = 206.8px となり #252 の
+    // 206.9px と一致)。行ごとに全言語・全状態のラベルを列挙する。
+    const rows: {
+      name: string
+      widthsAt50: number[]
+      expectedSize: number
+      button: (s: ReplayScene) => ControlButton
+    }[] = [
+      {
+        name: '棋譜',
+        widthsAt50: [100.0, 117.4], // ja「棋譜」/ en「KIFU」
+        expectedSize: 45,
+        button: s => s.kifuDownloadButton,
+      },
+      {
+        name: '前へ',
+        widthsAt50: [100.0, 129.1], // ja「前へ」/ en「PREV」
+        expectedSize: 41,
+        button: s => r252(s).prevButton as unknown as ControlButton,
+      },
+      {
+        name: '一時停止/再生',
+        widthsAt50: [200.0, 100.0, 160.6, 206.9], // 一時停止/再生/PAUSE/RESUME
+        expectedSize: 26,
+        button: s => r252(s).playPauseButton as unknown as ControlButton,
+      },
+      {
+        name: '次へ',
+        widthsAt50: [100.0, 129.6], // ja「次へ」/ en「NEXT」
+        expectedSize: 41,
+        button: s => r252(s).nextButton as unknown as ControlButton,
+      },
+    ]
+    const scene = makeReplay(2)
+    for (const row of rows) {
+      const b = row.button(scene)
+      const size = b.baseStyle.fontSize
+      expect(size, row.name).toBe(row.expectedSize)
+      expect(b.hoverStyle.fontSize, row.name).toBe(row.expectedSize)
+      expect(b.text.style.fontSize, row.name).toBe(row.expectedSize)
+      const widest = Math.max(...row.widthsAt50)
+      // 適用サイズでは最長ラベルが予算内に収まる。
+      expect(widest * (size / 50), row.name).toBeLessThanOrEqual(BUDGET_PX)
+      // 1px 大きくすると予算を超える = 最大の整数 px である。
+      expect(widest * ((size + 1) / 50), row.name).toBeGreaterThan(BUDGET_PX)
+      // 左端と隙間も pin する (右端 392、盤面右端 276)。
+      const left = 392 - widest * (size / 50)
+      expect(left - 276, row.name).toBeGreaterThanOrEqual(8)
+    }
+    // 個別の確定値 (導出コメントと一致させる)。
+    expect(117.4 * (45 / 50)).toBeCloseTo(105.7, 1)
+    expect(392 - 117.4 * (45 / 50) - 276).toBeCloseTo(10.3, 1)
+    expect(129.1 * (41 / 50)).toBeCloseTo(105.9, 1)
+    expect(129.6 * (41 / 50)).toBeCloseTo(106.3, 1)
+    expect(117.4 * (46 / 50)).toBeGreaterThan(BUDGET_PX)
+    expect(129.1 * (42 / 50)).toBeGreaterThan(BUDGET_PX)
+    expect(129.6 * (42 / 50)).toBeGreaterThan(BUDGET_PX)
+  })
+
+  it('P317-RP-02: シングルリプレイでは全行が 50px のままで、対戦 → シングルと setReplay し直すと全行が 50px へ戻る', () => {
+    const scene = makeReplay(2)
+    const ints = r252(scene)
+    expect(ints.prevButton.text.style.fontSize).toBe(41)
+    expect(ints.nextButton.text.style.fontSize).toBe(41)
+    expect(scene.kifuDownloadButton.text.style.fontSize).toBe(45)
+    scene.setReplay([stateWith(0)], [[stateWith(70)]], vi.fn())
+    expect(ints.prevButton.text.style.fontSize).toBe(50)
+    expect(ints.prevButton.baseStyle.fontSize).toBe(50)
+    expect(ints.nextButton.text.style.fontSize).toBe(50)
+    expect(ints.nextButton.baseStyle.fontSize).toBe(50)
+    expect(ints.playPauseButton.text.style.fontSize).toBe(50)
+    expect(scene.kifuDownloadButton.text.style.fontSize).toBe(50)
+    expect(scene.kifuDownloadButton.baseStyle.fontSize).toBe(50)
+    expect(scene.kifuDownloadButton.hoverStyle.fontSize).toBe(50)
+  })
+
+  it('P252-RP-02: シングルリプレイの一時停止行は 50px のままで、同じシーンへ対戦 → シングルと setReplay し直すと 26px → 50px へ戻る', () => {
     const scene = makeReplay(1)
     const ints = r252(scene)
     expect(ints.playPauseButton.text.style.fontSize).toBe(50)
@@ -1199,11 +1318,11 @@ describe('ReplayScene の対戦リプレイ例外サイズ (Issue #252)', () => 
       [stateWith(0), stateWith(0)],
       [[stateWith(10), stateWith(20)]]
     )
-    expect(ints.playPauseButton.text.style.fontSize).toBe(29)
-    expect(ints.playPauseButton.baseStyle.fontSize).toBe(29)
-    expect(ints.playPauseButton.hoverStyle.fontSize).toBe(29)
-    expect(ints.prevButton.text.style.fontSize).toBe(50)
-    expect(ints.nextButton.text.style.fontSize).toBe(50)
+    expect(ints.playPauseButton.text.style.fontSize).toBe(26)
+    expect(ints.playPauseButton.baseStyle.fontSize).toBe(26)
+    expect(ints.playPauseButton.hoverStyle.fontSize).toBe(26)
+    expect(ints.prevButton.text.style.fontSize).toBe(41)
+    expect(ints.nextButton.text.style.fontSize).toBe(41)
 
     // シングルへ戻すと 50px 対へリセットされる (例外が残留しない)。
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
@@ -1211,6 +1330,8 @@ describe('ReplayScene の対戦リプレイ例外サイズ (Issue #252)', () => 
     expect(ints.playPauseButton.baseStyle.fontSize).toBe(50)
     expect(ints.playPauseButton.hoverStyle.fontSize).toBe(50)
     expect(ints.playPauseButton.text.style).toBe(ints.playPauseButton.baseStyle)
+    expect(ints.prevButton.text.style.fontSize).toBe(50)
+    expect(ints.nextButton.text.style.fontSize).toBe(50)
   })
 
   it('P252-RP-03: hover 中に setReplay でスタイル対が差し替わっても hover グローが落ちない (Issue #252 レビュー N1)', () => {
@@ -1223,23 +1344,23 @@ describe('ReplayScene の対戦リプレイ例外サイズ (Issue #252)', () => 
     )
     expect(ints.playPauseButton.text.style.fontSize).toBe(50)
 
-    // hover したまま対戦の棋譜へ差し替え: 29px の hover 対が選ばれる
+    // hover したまま対戦の棋譜へ差し替え: 26px の hover 対が選ばれる
     // (base 対に落ちてグローが消えない)。
     scene.setReplay(
       [stateWith(0), stateWith(0)],
       [[stateWith(10), stateWith(20)]]
     )
-    expect(ints.playPauseButton.baseStyle.fontSize).toBe(29)
-    expect(ints.playPauseButton.hoverStyle.fontSize).toBe(29)
+    expect(ints.playPauseButton.baseStyle.fontSize).toBe(26)
+    expect(ints.playPauseButton.hoverStyle.fontSize).toBe(26)
     expect(ints.playPauseButton.text.style).toBe(
       ints.playPauseButton.hoverStyle
     )
-    expect(ints.playPauseButton.text.style.fontSize).toBe(29)
+    expect(ints.playPauseButton.text.style.fontSize).toBe(26)
 
-    // ポインタが離れれば新しい base 対 (29px) へ戻る。
+    // ポインタが離れれば新しい base 対 (26px) へ戻る。
     ints.playPauseButton.text.emit('pointerout', {} as FederatedPointerEvent)
     expect(ints.playPauseButton.text.style).toBe(ints.playPauseButton.baseStyle)
-    expect(ints.playPauseButton.text.style.fontSize).toBe(29)
+    expect(ints.playPauseButton.text.style.fontSize).toBe(26)
   })
 })
 
@@ -1570,7 +1691,7 @@ describe('ReplayScene の棋譜DLと手動ステップ自動ポーズ (Issue #31
     expect(kifu.text.style).toBe(kifu.baseStyle)
   })
 
-  it('P318-RP-07: 対戦リプレイでも一時停止行だけが 29px 例外で、棋譜行は 50px のまま', () => {
+  it('P318-RP-07: 対戦リプレイでは一時停止行が 26px 例外、棋譜行は #317 波及で 45px 例外、前へ / 次へは 41px 例外になる', () => {
     const scene = makeScene()
     scene.setReplay(
       [stateWith(0), stateWith(0)],
@@ -1578,10 +1699,28 @@ describe('ReplayScene の棋譜DLと手動ステップ自動ポーズ (Issue #31
       vi.fn()
     )
     const ints = internals318Of(scene)
-    expect(ints.playPauseButton.text.style.fontSize).toBe(29)
-    expect(scene.kifuDownloadButton.text.style.fontSize).toBe(50)
-    expect(scene.kifuDownloadButton.baseStyle.fontSize).toBe(50)
-    expect(scene.kifuDownloadButton.hoverStyle.fontSize).toBe(50)
+    expect(ints.playPauseButton.text.style.fontSize).toBe(26)
+    expect(scene.kifuDownloadButton.text.style.fontSize).toBe(45)
+    expect(scene.kifuDownloadButton.baseStyle.fontSize).toBe(45)
+    expect(scene.kifuDownloadButton.hoverStyle.fontSize).toBe(45)
+    expect(ints.prevButton.text.style.fontSize).toBe(41)
+    expect(ints.nextButton.text.style.fontSize).toBe(41)
+    // hover 往復でも棋譜行は 45px の例外対のまま。
+    scene.kifuDownloadButton.text.emit(
+      'pointerover',
+      {} as FederatedPointerEvent
+    )
+    expect(scene.kifuDownloadButton.text.style).toBe(
+      scene.kifuDownloadButton.hoverStyle
+    )
+    expect(scene.kifuDownloadButton.text.style.fontSize).toBe(45)
+    scene.kifuDownloadButton.text.emit(
+      'pointerout',
+      {} as FederatedPointerEvent
+    )
+    expect(scene.kifuDownloadButton.text.style).toBe(
+      scene.kifuDownloadButton.baseStyle
+    )
   })
 
   it('P318-RP-08: ハンドラ A → B で setReplay し直すと、タップで B のみが呼ばれる', () => {

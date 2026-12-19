@@ -29,6 +29,7 @@ import {
   SCORE_TOP_PX,
   scoreDisplayAnchor,
   singleLayout,
+  singleNixieScaleMaxForMode,
 } from './layout'
 import { nixieUnitLayout, scoreGainForClear } from '../game/scoreDisplay'
 import { AIR_PHASE_MS, SPAWN_ROW, spawnNextBlock } from '../game/spawn'
@@ -160,7 +161,7 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     }
   })
 
-  it('QA109-43: landscape でも portrait でも帯フィットは等倍 (Issue #241 で自然高さが帯に収まる) で、寸法は自然寸法のまま', () => {
+  it('QA109-43: landscape は帯フィット等倍で自然寸法のまま、portrait は帯フィット等倍でも上限 0.85 が効いて実効高さ 79.9 (Issue #317 追加指示)', () => {
     scene = new GameScene(null)
     const display = scoreDisplayOf(scene)
     const naturalHeight = nixieUnitLayout(1, 'full').height
@@ -198,10 +199,18 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     )
 
     const portrait = singleLayout('portrait', 240, 480)
-    scene.layoutScoreDisplay(portrait.viewW, portrait.boardX, portrait.boardY)
-    // portrait も帯が十分に広いため等倍で、寸法は自然寸法のまま。
-    expect(display.scale.x).toBe(1)
-    expect(display.unitHeight).toBeCloseTo(naturalHeight, 10)
+    scene.layoutScoreDisplay(
+      portrait.viewW,
+      portrait.boardX,
+      portrait.boardY,
+      singleNixieScaleMaxForMode('portrait')
+    )
+    // portrait は帯フィット自体は等倍だが、Issue #317 追加指示の
+    // 上限 0.85 が効く (スポーン空域との非重なり): 実効スケール
+    // 0.85、実効高さ 79.9 で、下端は盤面上端より上に収まる。
+    expect(display.scale.x).toBe(0.85)
+    expect(display.scale.y).toBe(0.85)
+    expect(display.unitHeight).toBeCloseTo(79.9, 10)
     expect(portrait.boardY + display.y + display.unitHeight).toBeLessThan(
       portrait.boardY
     )
@@ -522,10 +531,15 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     expect(fallbackScoreTextOf(scene).text).toBe('SCORE: 500')
   })
 
-  it('QA109-41: portrait では表示器の右端がビュー右端に一致し (Issue #317 でクリアランス 0)、左端もビュー内にある', () => {
+  it('QA109-41: portrait では表示器の右端がビュー右端に一致し (Issue #317 でクリアランス 0)、上限 0.85 適用後の左端は 214.28', () => {
     scene = new GameScene(null)
     const layout = singleLayout('portrait', 240, 480)
-    scene.layoutScoreDisplay(420, layout.boardX, layout.boardY)
+    scene.layoutScoreDisplay(
+      420,
+      layout.boardX,
+      layout.boardY,
+      singleNixieScaleMaxForMode('portrait')
+    )
     const display = scoreDisplayOf(scene)
     // ビュー座標での右端 = 盤面ローカル x + 盤面のビュー x + ユニット幅。
     // クリアランス 0 のため右端はビュー右端 (420) に一致する。
@@ -533,10 +547,27 @@ describe('GameScene のスコア表示 (Issue #83 / #109)', () => {
     expect(rightEdgeView).toBeCloseTo(420 - SCORE_RIGHT_CLEARANCE_PX, 10)
     expect(rightEdgeView).toBeCloseTo(420, 10)
     // 左端もビュー内 (ビュー座標で 0 以上 = 盤面ローカルで −boardX 以上)。
-    // 実値は 420 − ユニット幅 ≈ 177.97 で、寄せ前より余裕が増えている。
+    // 実値は上限 0.85 適用後のユニット幅 205.7227 から 420 − 205.7227
+    // ≈ 214.28 (L/J スポーンのアンカー列右端 208 の右に離れる)。
     expect(display.x).toBeGreaterThanOrEqual(-layout.boardX)
     expect(display.x + layout.boardX).toBeCloseTo(420 - display.unitWidth, 10)
-    expect(display.x + layout.boardX).toBeCloseTo(177.97, 2)
+    expect(display.x + layout.boardX).toBeCloseTo(214.28, 2)
+  })
+
+  it('N317R-S-08: シーン経路 — layoutScoreDisplay を portrait 実値 + 上限で通すと実効 scale = 0.85、左端 = 214.2773、右端 = 420', () => {
+    scene = new GameScene(null)
+    const layout = singleLayout('portrait', 240, 480)
+    scene.layoutScoreDisplay(
+      layout.viewW,
+      layout.boardX,
+      layout.boardY,
+      singleNixieScaleMaxForMode('portrait')
+    )
+    const display = scoreDisplayOf(scene)
+    expect(display.scale.x).toBe(0.85)
+    expect(display.scale.y).toBe(0.85)
+    expect(display.x + layout.boardX).toBeCloseTo(214.2773, 4)
+    expect(display.x + layout.boardX + display.unitWidth).toBeCloseTo(420, 10)
   })
 
   it('QA317-01: layoutScoreDisplay 後のスロット右端 (ビュー座標) は両向きともビュー右端ちょうど (Issue #317)', () => {
