@@ -166,9 +166,11 @@ export class BattleScene extends Container {
    * 各プレイヤーのニキシー管スコア表示 (Issue #109、スコア + 差分)。
    *
    * 対戦は盤面 2 つ + Next パネルで横幅いっぱいのため、シングルと同じ
-   * 寸法の表示器は置けない。各盤面の真上 (ビュー上端の帯) に縮小版を
-   * 置き、経過時間は {@link timeDisplay} を対戦全体で共有する
-   * (配置計算は `battleNixieLayout`)。識別色の帯で P1 緑 / P2 アンバー
+   * 寸法の表示器は置けない。縮小版を置き、経過時間は
+   * {@link timeDisplay} を対戦全体で共有する (配置計算は
+   * `battleNixieLayout`: Issue #317 の追加指示以降、時間と P1 スコアは
+   * 2 盤面の間隔帯、P2 スコアは右帯に置き、盤面のスポーン空域の上に
+   * は何も懸けない)。識別色の帯で P1 緑 / P2 アンバー
    * を表示器側にも持たせる。
    */
   private readonly p1Display: NixieScoreDisplay
