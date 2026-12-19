@@ -236,9 +236,9 @@ describe('main.ts 静的ガード (Issue #342: 退出 = 中断)', () => {
     // 保存結果は saved に受ける (呼びっぱなしにしない)。
     expect(exit).toContain('const saved = persistSingleRunIfResumable()')
     // 候補化は saved !== null の条件内でのみ行う。
-    expect(exit.indexOf('const saved = persistSingleRunIfResumable()')).toBeLessThan(
-      exit.indexOf('if (saved !== null)')
-    )
+    expect(
+      exit.indexOf('const saved = persistSingleRunIfResumable()')
+    ).toBeLessThan(exit.indexOf('if (saved !== null)'))
     const block = savedIfBlock(exit)
     expect(block).toContain('pendingContinue = saved')
     // persist 本体: 保存できた場合だけスロットを読み戻して返し、
