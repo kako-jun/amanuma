@@ -184,7 +184,15 @@ const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
  *   「作成中」= 150.0px / 「シェア」= 150.0px / 「保存」= 100.0px。
  *   (Issue #352 の再実測は Noto Sans CJK Bold の advance 幅による
  *   計測で、既記録の Canvas 実測値 (VIDEO 152.4 / RESUME 206.9 /
- *   STOP 131.6 等) と ±0.1px 以内で一致することを照合済み。)
+ *   STOP 131.6 等) と ±0.1px 以内で一致することを照合済み。
+ *   さらに Issue #352 レビュー N2 で Canvas 実測でも裏付け済み:
+ *   ヘッドレス Chrome の Canvas (clickable スタック・700・50px)
+ *   で動画行の全状態ラベルを実測し、ja「動画」= 100.0 /
+ *   「作成中」= 150.0 / 「保存」= 100.0 / 「シェア」= 150.0、
+ *   en 'VIDEO' = 152.4 / 'ENCODING' = 263.0 / 'SAVE' = 124.0 /
+ *   'SHARE' = 165.9 と全て記録値に一致し、照合値も 'VIDEO' =
+ *   152.4 / 'STOP' = 131.6 を正確に再現、'RESUME' = 206.8
+ *   (記録 206.9、±0.1px 以内) だった。)
  * - ja「前へ」「次へ」は未実測だが、同書体・同サイズで実測済みの
  *   ja「棋譜」(全角 2 字) = 100.0px と同じ全角 2 字 = 2em のため
  *   100.0px 級。ja「一時停止」は全角 4 字 = 4em で 50px 時 200px
