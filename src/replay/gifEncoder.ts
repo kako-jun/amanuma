@@ -67,7 +67,12 @@ export function buildPalette(
   width: number,
   height: number
 ): Uint8Array {
-  const count = Math.max(0, width * height)
+  // 対象ピクセル数は pixels の実長と width×height の小さい方:
+  // 実長が不足する分は黒で埋めず、ある分だけでパレットを作る。
+  const count = Math.min(
+    Math.floor(pixels.length / 4),
+    Math.max(0, width * height)
+  )
   const packed = new Array<number>(count)
   for (let i = 0; i < count; i++) {
     const o = i * 4
@@ -252,6 +257,34 @@ function lzwEncode(indices: Uint8Array, minCodeSize: number): Uint8Array {
   return writer.toUint8Array()
 }
 
+/**
+ * パレットをヘッダ宣言 (256 色 GCT = 768 バイト) に合わせて
+ * 正規化する (Issue #346 レビュー S2)。短い分は 0 埋め、長い分は
+ * 切り詰める。例外は投げない (GE-14 の退化ケースの流儀)。
+ */
+function normalizePalette(palette: Uint8Array): Uint8Array {
+  const normalized = new Uint8Array(GIF_PALETTE_COLORS * 3)
+  normalized.set(palette.subarray(0, normalized.length))
+  return normalized
+}
+
+/**
+ * フレームのインデックス列を width×height に合わせて正規化する
+ * (Issue #346 レビュー S2)。短い分は 0 埋め、長い分は切り詰める。
+ * 長さが一致する場合は入力をそのまま返す。
+ */
+function normalizeFrameIndices(
+  indices: Uint8Array,
+  width: number,
+  height: number
+): Uint8Array {
+  const expected = Math.max(0, width * height)
+  if (indices.length === expected) return indices
+  const normalized = new Uint8Array(expected)
+  normalized.set(indices.subarray(0, expected))
+  return normalized
+}
+
 function writeGifHeader(
   writer: ByteWriter,
   width: number,
@@ -263,7 +296,7 @@ function writeGifHeader(
   writer.pushUint16Le(height)
   // グローバルカラーテーブルあり / カラー解像度 8bit / テーブル 256 色。
   writer.push(0xf7, 0, 0)
-  writer.pushBytes(palette)
+  writer.pushBytes(normalizePalette(palette))
   // NETSCAPE2.0 拡張: ループ回数 0 = 無限ループ。
   writer.push(0x21, 0xff, 0x0b)
   writer.pushAscii('NETSCAPE2.0')
@@ -290,7 +323,10 @@ function writeGifFrame(
   writer.push(0x00)
   const minCodeSize = 8
   writer.push(minCodeSize)
-  const compressed = lzwEncode(indices, minCodeSize)
+  const compressed = lzwEncode(
+    normalizeFrameIndices(indices, width, height),
+    minCodeSize
+  )
   for (let offset = 0; offset < compressed.length; offset += 255) {
     const chunk = compressed.subarray(offset, offset + 255)
     writer.push(chunk.length)
@@ -303,6 +339,11 @@ function writeGifFrame(
  * インデックス化済みフレーム列を GIF89a バイト列へ符号化する
  * (Issue #346)。グローバルパレット 1 つを全フレームで共有し、
  * NETSCAPE2.0 拡張で無限ループする。決定的な出力になる。
+ *
+ * 入力の正規化契約 (Issue #346 レビュー S2、例外は投げない):
+ * ヘッダは常に 256 色 GCT (768 バイト) を宣言するため、パレット
+ * は 768 バイトへ 0 埋め / 切り詰めして書く。各フレームの
+ * インデックス列も width×height へ 0 埋め / 切り詰めして書く。
  */
 export function encodeGif(
   frames: Uint8Array[],
@@ -322,7 +363,8 @@ export function encodeGif(
 /**
  * {@link encodeGif} の非同期版 (Issue #346)。フレームごとに
  * `yieldFn` の小休止を挟み、長い符号化で UI スレッドを塞がない。
- * 出力は `encodeGif` とバイト単位で一致する。
+ * 出力は `encodeGif` とバイト単位で一致する。入力の正規化契約も
+ * {@link encodeGif} と同じ。
  */
 export async function encodeGifAsync(
   frames: Uint8Array[],
