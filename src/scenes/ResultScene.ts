@@ -51,6 +51,7 @@ import {
   backNavPosition,
   resultLayout,
   resultRowCenterY,
+  rowHitWidthPx,
   RESULT_INFO_GLYPH_HEIGHT_PX,
   RESULT_INFO_ROW_PITCH_PX,
   TITLE_MENU_RIGHT_MARGIN_PX,
@@ -265,11 +266,19 @@ interface RowEntry {
 }
 
 /**
- * 操作行のタップ判定の幅 [px] (Issue #226、Issue #228 で拡大)。
- * 判定矩形は行の右端 (原点) から左へこの幅だけ張る。高さは
- * layout.ts の行ピッチ (= タップ判定の高さ)。幅は最も広い行の
- * 表示幅を十分に覆う値にする (Issue #235 で「タイトルへ」が
- * スタックを離れた後も値は据え置く)。
+ * 操作行のタップ判定幅の下限 [px] (Issue #226、Issue #228 で拡大、
+ * Issue #340 で下限化)。
+ * 判定矩形は行の右端 (原点) から左へ張る。高さは layout.ts の
+ * 行ピッチ (= タップ判定の高さ)。実際の判定幅は本値を下限として
+ * `rowHitWidthPx(下限, 実効表示幅)` で決める (Issue #340: #337 の
+ * 原則の全画面適用)。従来は本値 520 の固定だったが、EN × landscape
+ * のリプレイ再生行は表示幅が 1257 × 88/195 ≈ 567.26px と 520 を
+ * 超えており (Issue #280 の幅キャップは EN × portrait のみ)、
+ * はみ出した左端部分がタップできなかった。画像行の実効表示幅は
+ * `resultRowImageScale` 適用後の `entry.displayWidth` を使う。
+ * テキストフォールバック行は実効表示幅を持たない (0) ため下限の
+ * ままになる (EN 'REPLAY PLAYBACK' の実測幅は 453.0px で下限を
+ * 下回ることを Issue #340 で確認済み)。
  */
 const RESULT_ROW_HIT_WIDTH_PX = 520
 
@@ -577,10 +586,13 @@ export class ResultScene extends Container {
       text.anchor.set(1, 0.5)
       node.addChild(text)
     }
+    // Issue #340: 構築時点では実効表示幅が未確定 (displayWidth = 0)
+    // のため下限幅で置き、実幅は applyLayout が確定させる。
+    const initialHitWidth = rowHitWidthPx(RESULT_ROW_HIT_WIDTH_PX, displayWidth)
     node.hitArea = new Rectangle(
-      -RESULT_ROW_HIT_WIDTH_PX,
+      -initialHitWidth,
       -this.layout.rowPitchPx / 2,
-      RESULT_ROW_HIT_WIDTH_PX,
+      initialHitWidth,
       this.layout.rowPitchPx
     )
     const entry: RowEntry = {
@@ -692,19 +704,14 @@ export class ResultScene extends Container {
     // 画像はメイン段と同じ表示高さ (menuImageHeight 相当: landscape
     // 88 / portrait 84) へスケールする。例外はリプレイ行の EN ×
     // portrait のみ (Issue #280): 表示幅上限でキャップする
-    // (`resultRowImageScale` 参照)。行の x / y / ピッチ / hitArea は
-    // 例外でも変えない。
+    // (`resultRowImageScale` 参照)。行の x / y / ピッチは例外でも
+    // 変えない (hitArea は Issue #340 で表示幅へ追随させるが、
+    // キャップ後の表示幅 404px は下限 520 未満のため結果は不変)。
     const menuImageHeight = mode === 'portrait' ? 84 : 88
     for (let i = 0; i < this.rows.length; i++) {
       const entry = this.rows[i]
       entry.node.x = layout.rowsRightX
       entry.node.y = resultRowCenterY(layout, i, this.rows.length)
-      entry.node.hitArea = new Rectangle(
-        -RESULT_ROW_HIT_WIDTH_PX,
-        -layout.rowPitchPx / 2,
-        RESULT_ROW_HIT_WIDTH_PX,
-        layout.rowPitchPx
-      )
       if (entry.sprite) {
         const tex = entry.sprite.texture
         if (tex.width > 0 && tex.height > 0) {
@@ -728,6 +735,21 @@ export class ResultScene extends Container {
           )
         }
       }
+      // Issue #340: 判定幅は表示幅の確定後に決める (TitleScene の
+      // #337 と同じ順序)。max(下限 520, 実効表示幅) とし、EN ×
+      // landscape のリプレイ再生行 (表示幅 ≈567.26px) では判定も
+      // ≈567.26px へ広がる。テキストフォールバック行は
+      // displayWidth = 0 のため下限のまま。
+      const hitWidth = rowHitWidthPx(
+        RESULT_ROW_HIT_WIDTH_PX,
+        entry.displayWidth
+      )
+      entry.node.hitArea = new Rectangle(
+        -hitWidth,
+        -layout.rowPitchPx / 2,
+        hitWidth,
+        layout.rowPitchPx
+      )
     }
   }
 

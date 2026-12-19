@@ -802,6 +802,28 @@ export function titleMenuImageScale(
 }
 
 /**
+ * 操作行のタップ判定幅 [px] (Issue #337 の原則、Issue #340 で全画面化)。
+ *
+ * 原則: 判定幅 = `max(その行クラスの下限, 実効表示幅)`。判定が表示より
+ * 狭くならないことを保証する薄い純粋関数で、下限と実効表示幅の
+ * 導出は呼び出し側が担う (画像行はテクスチャ寸法 × スケール、
+ * テキスト行は実物の `Text.width`)。Issue #337 でタイトルメイン段の
+ * 画像行 (`TitleScene.placeMenuImageEntry`) に入った式と同型であり、
+ * Issue #340 で結果画面の画像行・設定画面とリプレイ画面のテキスト行
+ * へ広げた際に、式の正本をここへ 1 つに切り出した (TitleScene は
+ * #337 適用済みの式のままで、本関数へは寄せていない)。
+ *
+ * 退化ガード: 実効表示幅が有限でない / 0 以下の場合 (テクスチャ
+ * 欠落、Canvas 計測ができない環境で `Text.width` が 0 になる場合)
+ * は下限をそのまま返す。`max` は縮小方向には働かないため、表示幅が
+ * 下限未満の行は従来幅のまま据え置かれる。
+ */
+export function rowHitWidthPx(floorPx: number, displayWidthPx: number): number {
+  if (!Number.isFinite(displayWidthPx) || displayWidthPx <= 0) return floorPx
+  return Math.max(floorPx, displayWidthPx)
+}
+
+/**
  * タイトル画面のレイアウト一式 (Issue #85 追加スコープ、Issue #99 で
  * 全面表示＋オーバーレイ単一機構へ移行、Issue #112 で再構成)。
  *
