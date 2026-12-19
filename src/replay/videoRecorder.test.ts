@@ -745,6 +745,34 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     expect(recorder2.isRecording()).toBe(true)
   })
 
+  it('N352-QA-23: onRecordingError 購読へは終了通知より先にエラーが届き、購読解除後は届かない (レビュー S1)', () => {
+    const { deps } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    const order: string[] = []
+    const onErr = vi.fn(() => {
+      order.push('error')
+    })
+    const unsubscribe = recorder.onRecordingError(onErr)
+    recorder.onRecordingEnded(() => {
+      order.push('ended')
+    })
+    expect(recorder.start()).toBe(true)
+    const failure = new Error('subscribed error')
+    FakeMediaRecorder.instances[0].emitError(failure)
+    expect(onErr).toHaveBeenCalledTimes(1)
+    expect(onErr.mock.calls[0][0]).toBe(failure)
+    // 発火順序: エラー通知 → 終了通知 (S1 の世代無効化が保留再試行の
+    // 新世代を巻き添えにしないための順序)。
+    expect(order).toEqual(['error', 'ended'])
+    // 購読解除後は届かない。
+    unsubscribe()
+    expect(recorder.start()).toBe(true)
+    FakeMediaRecorder.instances[
+      FakeMediaRecorder.instances.length - 1
+    ].emitError(new Error('after unsubscribe'))
+    expect(onErr).toHaveBeenCalledTimes(1)
+  })
+
   it('N352-QA-07: abort 要求後・onstop 前に届いたチャンクも破棄され、次の録画へ混入しない', async () => {
     FakeMediaRecorder.deferOnstop = true
     const { deps, onComplete } = makeDeps()

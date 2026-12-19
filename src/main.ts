@@ -746,6 +746,10 @@ async function bootstrap(): Promise<void> {
     // 実際に呼ばれる時点 (録画停止の完了時) には代入済みである。
     onComplete: (blob, filename, sessionId) =>
       replayScene.acceptEncodedVideo(blob, filename, sessionId),
+    // エラーのログはここ (生成側の配線) が担う。シーン側の後始末
+    // (受け入れ世代の無効化と idle 復帰、Issue #352 レビュー S1)
+    // は、レコーダのエラー購読 (onRecordingError) 経由で
+    // ReplayScene 自身が購読して行う。
     onError: error =>
       console.error('[amanuma] replay video recording failed:', error),
   })

@@ -2423,8 +2423,8 @@ interface FakeRecorder {
   completeStop: () => void
   /**
    * 録画中エラーの再現 (N352-QA-16 用 seam): 実レコーダの
-   * onerror 後始末相当に、受け渡しなしで終了通知だけを発火させて
-   * 録画を畳む。
+   * onerror 後始末相当に、受け渡しなしでエラー通知 → 終了通知の
+   * 順 (実レコーダの発火順序) に発火させて録画を畳む。
    */
   failWithError: () => void
   /**
@@ -2454,6 +2454,10 @@ function makeFakeRecorder(
   const endedListeners = new Set<() => void>()
   const notifyEnded = (): void => {
     for (const listener of [...endedListeners]) listener()
+  }
+  const errorListeners = new Set<(error: unknown) => void>()
+  const notifyError = (error: unknown): void => {
+    for (const listener of [...errorListeners]) listener(error)
   }
   const saves = vi.fn(() => {
     opts.order?.push('save')
@@ -2514,10 +2518,12 @@ function makeFakeRecorder(
   const failWithError = (): void => {
     if (!recording) return
     // 実レコーダのエラー後始末相当: 状態を畳み、受け渡しなしで
-    // 終了通知だけを発火させる (保留中の停止も打ち切る)。
+    // エラー通知 → 終了通知の順に発火させる (保留中の停止も
+    // 打ち切る)。
     recording = false
     stopPending = false
     pendingDiscard = false
+    notifyError(new Error('fake recorder error'))
     notifyEnded()
   }
   return {
@@ -2532,6 +2538,12 @@ function makeFakeRecorder(
         endedListeners.add(listener)
         return () => {
           endedListeners.delete(listener)
+        }
+      },
+      onRecordingError: (listener: (error: unknown) => void) => {
+        errorListeners.add(listener)
+        return () => {
+          errorListeners.delete(listener)
         }
       },
     },
@@ -3650,17 +3662,25 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     expect(sceneB.hasEncodedVideo).toBe(true)
   })
 
-  it('N352-QA-16: シーンレベルで録画中エラーが起きると待機「動画」に戻って保持はなく、その後タップで再エンコード開始できる', () => {
+  it('N352-QA-16: シーンレベルで録画中エラーが起きると待機「動画」に戻って保持はなく、エラー後に旧世代の完了が遅れて届いても保持せず ready 化せず、その後タップで再エンコード開始できる (レビュー S1)', () => {
     const fake = makeFakeRecorder()
     const scene = makeScene({ fake })
     threeStep(scene)
     expect(scene.videoState).toBe('encoding')
-    // 録画中エラー: 終了通知のみで受け渡しは起きず、待機へ戻る。
+    const erroredSession = fake.recorder.sessionId()
+    // 録画中エラー: 受け渡しは起きず、待機へ戻る。
     fake.failWithError()
     expect(fake.saves).not.toHaveBeenCalled()
     expect(scene.isVideoRecording).toBe(false)
     expect(scene.videoState).toBe('idle')
     expect(scene.hasEncodedVideo).toBe(false)
+    expect(scene.videoRecordButton.text.text).toBe('動画')
+    // レビュー S1: エラー通知で受け入れ世代が無効化されているため、
+    // エラー後にそのセッションの完了が遅れて届いても保持せず、
+    // ready 化もラベルへの影響もしない。
+    fake.deliverSession(erroredSession)
+    expect(scene.hasEncodedVideo).toBe(false)
+    expect(scene.videoState).toBe('idle')
     expect(scene.videoRecordButton.text.text).toBe('動画')
     // エラーは恒常無効化にならない: タップで再エンコードできる。
     tapVideo(scene)

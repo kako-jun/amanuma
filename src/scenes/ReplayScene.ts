@@ -510,6 +510,14 @@ export class ReplayScene extends Container {
    * レコーダ未注入なら null。
    */
   private readonly unsubVideoEnded: (() => void) | null
+  /**
+   * レコーダの録画中エラー通知の購読解除関数 (Issue #352 レビュー
+   * S1)。エラー時は受け入れ世代を無効化して idle へ戻す。正常停止
+   * では終了通知が完了受け渡しより先に来るため、世代の無効化は
+   * 終了通知ではなくこのエラー通知でのみ行う (終了通知で一律に
+   * 消すと正常完了まで捨ててしまう)。レコーダ未注入なら null。
+   */
+  private readonly unsubVideoError: (() => void) | null
 
   constructor(opts: ReplaySceneOptions) {
     super()
@@ -631,6 +639,27 @@ export class ReplayScene extends Container {
       unsubVideoEnded = null
     }
     this.unsubVideoEnded = unsubVideoEnded
+    // 録画中エラーの通知を購読する (Issue #352 レビュー S1):
+    // エラー時は終了通知でラベルが idle へ戻るだけでは足りず、
+    // 受け入れ世代 (`expectedVideoSession`) が残ると、エラー後に
+    // そのセッションの完了が遅れて届いた場合に ready 化しうる
+    // (従来はレコーダ側がエラー時に onstop ハンドラを外す実装
+    // 都合に依存していた)。エラー通知で世代を無効化し、シーン
+    // 自身の契約として「エラー後の完了は受け入れない」を持つ。
+    // 発火順序はレコーダ側が保証する (エラー通知 → 終了通知):
+    // 終了通知側の保留再試行が立てる新しい世代は巻き添えに
+    // ならない。購読が throw する壊れた注入でも構築は止めない。
+    let unsubVideoError: (() => void) | null = null
+    try {
+      unsubVideoError =
+        opts.videoRecorder?.onRecordingError(() => {
+          this.expectedVideoSession = null
+          this.refreshVideoLabel()
+        }) ?? null
+    } catch {
+      unsubVideoError = null
+    }
+    this.unsubVideoError = unsubVideoError
     // 左上の「もどる」(Issue #235、Issue #343 でラベル変更):
     // 戻りナビゲーション級として BackButton をそのまま置く
     // (既定ラベル「もどる」、20px・左上・下線)。行き先が結果画面に
@@ -1532,6 +1561,7 @@ export class ReplayScene extends Container {
     // から利用者が明示的に行う)。
     this.discardVideo()
     this.unsubVideoEnded?.()
+    this.unsubVideoError?.()
     this.unsubLanguage()
     super.destroy(options ?? { children: true })
   }

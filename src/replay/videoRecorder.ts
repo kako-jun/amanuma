@@ -182,6 +182,16 @@ export interface ReplayVideoRecorderLike {
    * 1 回につきちょうど 1 回発火する。戻り値は購読解除関数。
    */
   onRecordingEnded(listener: () => void): () => void
+  /**
+   * 録画中エラーの通知を購読する (Issue #352 レビュー S1)。
+   * `deps.onError` (生成側 = main.ts のログ配線) とは別口で、利用側
+   * (ReplayScene) が受け入れ世代の無効化など自身の状態後始末を
+   * 行うための口。発火順序は終了通知 (`onRecordingEnded`) より
+   * **先**: 終了通知側で保留中の自動開始が再試行され新しい世代が
+   * 立つ場合に、その新しい世代をエラー側の無効化が巻き添えに
+   * しないため。戻り値は購読解除関数。
+   */
+  onRecordingError(listener: (error: unknown) => void): () => void
 }
 
 export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
@@ -216,6 +226,8 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
   private sessionCounter = 0
   /** 録画終了 (idle 復帰) の購読者。 */
   private readonly endedListeners = new Set<() => void>()
+  /** 録画中エラーの購読者 (Issue #352 レビュー S1)。 */
+  private readonly errorListeners = new Set<(error: unknown) => void>()
 
   constructor(deps: ReplayVideoRecorderDeps) {
     this.deps = deps
@@ -229,6 +241,32 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
     this.endedListeners.add(listener)
     return () => {
       this.endedListeners.delete(listener)
+    }
+  }
+
+  /**
+   * 録画中エラーの通知を購読する (ReplayVideoRecorderLike 参照)。
+   * 購読解除は戻り値の関数で行う。
+   */
+  onRecordingError(listener: (error: unknown) => void): () => void {
+    this.errorListeners.add(listener)
+    return () => {
+      this.errorListeners.delete(listener)
+    }
+  }
+
+  /**
+   * 録画中エラーを購読者へ知らせる。終了通知より先に呼ぶ
+   * (ReplayVideoRecorderLike の発火順序の注記参照)。購読者側の
+   * 例外は録画側へ漏らさない。
+   */
+  private notifyRecordingError(error: unknown): void {
+    for (const listener of [...this.errorListeners]) {
+      try {
+        listener(error)
+      } catch {
+        /* 購読先の例外は録画側へ漏らさない (状態は既に畳んである) */
+      }
     }
   }
 
@@ -488,11 +526,16 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
     this.stopRequested = false
     this.discardOnStop = false
     this.releaseAudio()
+    const error = (event as { error?: unknown }).error ?? event
+    // Issue #352 レビュー S1: 利用側 (ReplayScene) のエラー購読へは
+    // 終了通知より先に知らせる。終了通知側で保留中の自動開始が
+    // 再試行され新しい受け入れ世代が立った後に、エラー側の
+    // 無効化がそれを巻き添えにしないため。
+    this.notifyRecordingError(error)
     // エラー復帰でも録画は終わっている: 購読者 (ReplayScene の
     // ラベル等) が「録画中」のまま残らないよう、エラー通知とは
     // 別に終了を通知する。
     this.notifyRecordingEnded()
-    const error = (event as { error?: unknown }).error ?? event
     try {
       this.deps.onError?.(error)
     } catch {
