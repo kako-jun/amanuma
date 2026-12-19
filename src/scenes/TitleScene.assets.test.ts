@@ -1202,6 +1202,30 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     expect(selected).toEqual(['howto'])
   })
 
+  it('TC365-A24: 言語切替 ja→en→ja で あそびかた行のテクスチャ・表示幅・タップ幅が往復する (Issue #365 / #183 の流儀)', () => {
+    const scene = makeScene()
+    const entry = internals(scene).howtoEntry!
+    // 前提: ja セット (736×216)。
+    expect(entry.sprite!.texture).toBe(h.menuTex!.ja.howto)
+    expect(entry.label).toBe('あそびかた')
+    expect(entry.displayWidth).toBeCloseTo((736 * 88) / 216, 10)
+    expect(entry.hitArea.width).toBe(320)
+
+    localStorage.setItem('amanuma:lang', 'en')
+    scene.refreshLanguage()
+    expect(entry.sprite!.texture).toBe(h.menuTex!.en.howto)
+    expect(entry.label).toBe('HOW TO PLAY')
+    expect(entry.displayWidth).toBeCloseTo((955 * 88) / 195, 10)
+    expect(entry.hitArea.width).toBeCloseTo((955 * 88) / 195, 10)
+
+    localStorage.setItem('amanuma:lang', 'ja')
+    scene.refreshLanguage()
+    expect(entry.sprite!.texture).toBe(h.menuTex!.ja.howto)
+    expect(entry.label).toBe('あそびかた')
+    expect(entry.displayWidth).toBeCloseTo((736 * 88) / 216, 10)
+    expect(entry.hitArea.width).toBe(320)
+  })
+
   // ------------------------------------------------------------------
   // Issue #272 検証ピン (独立検証で追加): 画像行のインク補正ずらしが
   // シーン側 (placeMenuImageEntry / 選択段「はじめる」配置) に実際に
