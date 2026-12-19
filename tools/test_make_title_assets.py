@@ -79,6 +79,12 @@ Issue #43 pins:
       (en "PAUSE"), rendered with render_heading like the result
       headings, so the generator outputs 25 files (24 + 1) and
       OUTPUT_NAMES matches.
+
+Issue #343 pins:
+  15. RESULT_ITEMS no longer contains the "kifu" entry (the result
+      screen's kifu row was removed; kifu download lives only on the
+      replay screen), so the generator outputs 23 files (25 − 2) and
+      OUTPUT_NAMES matches, with no menu-result-{ja,en}-kifu.png.
 """
 
 import hashlib
@@ -136,10 +142,8 @@ OUTPUT_NAMES = [
     "menu-setup-ja-start.png",
     "menu-setup-en-start.png",
     "menu-result-ja-retry.png",
-    "menu-result-ja-kifu.png",
     "menu-result-ja-replay.png",
     "menu-result-en-retry.png",
-    "menu-result-en-kifu.png",
     "menu-result-en-replay.png",
 ]
 
@@ -461,33 +465,34 @@ class SetupAndResultItems(unittest.TestCase):
     def test_result_items_content_is_pinned(self):
         # Issue #235: "title" （タイトルへ) は左上の BackButton
         # (実行時テキスト) へ移ったため RESULT_ITEMS には含めない。
+        # Issue #343: "kifu" （棋譜） 行は結果画面から撤去された
+        # (棋譜ダウンロードはリプレイ画面に一本化) ため含めない。
         self.assertEqual(
             gen.RESULT_ITEMS,
             [
                 ("retry", "もう一度", "RETRY"),
-                ("kifu", "棋譜", "KIFU"),
                 ("replay", "リプレイ再生", "REPLAY PLAYBACK"),
             ],
         )
 
-    def test_output_names_cover_all_25_generator_outputs(self):
-        self.assertEqual(len(OUTPUT_NAMES), 25)
+    def test_output_names_cover_all_23_generator_outputs(self):
+        self.assertEqual(len(OUTPUT_NAMES), 23)
         for name in (
             "settings-heading-en.png",
             "pause-heading-en.png",
             "menu-setup-ja-start.png",
             "menu-setup-en-start.png",
             "menu-result-ja-retry.png",
-            "menu-result-ja-kifu.png",
             "menu-result-ja-replay.png",
             "menu-result-en-retry.png",
-            "menu-result-en-kifu.png",
             "menu-result-en-replay.png",
         ):
             self.assertIn(name, OUTPUT_NAMES)
         for name in (
             "menu-result-ja-title.png",
             "menu-result-en-title.png",
+            "menu-result-ja-kifu.png",
+            "menu-result-en-kifu.png",
             "result-heading-ja-gameover.png",
             "result-heading-ja-cleared.png",
             "result-heading-ja-win.png",
@@ -496,7 +501,7 @@ class SetupAndResultItems(unittest.TestCase):
         ):
             self.assertNotIn(name, OUTPUT_NAMES)
 
-    def test_generated_output_file_set_is_exactly_the_25_names(self):
+    def test_generated_output_file_set_is_exactly_the_23_names(self):
         # Issue #262 audit: the assertNotIn checks above only pin this
         # module's own OUTPUT_NAMES constant, not what the generator
         # actually writes. Enumerate a real run's output directory so
@@ -516,6 +521,8 @@ class SetupAndResultItems(unittest.TestCase):
                 "result-heading-ja-win.png",
                 "result-heading-ja-lose.png",
                 "settings-heading-ja.png",
+                "menu-result-ja-kifu.png",
+                "menu-result-en-kifu.png",
             ):
                 self.assertNotIn(name, produced)
 
@@ -527,7 +534,7 @@ class SetupAndResultItems(unittest.TestCase):
             )
             for name in (
                 "menu-setup-ja-start.png",
-                "menu-result-en-kifu.png",
+                "menu-result-en-replay.png",
             ):
                 regenerated = (out_dir / name).read_bytes()
                 committed = (ASSETS_DIR / name).read_bytes()

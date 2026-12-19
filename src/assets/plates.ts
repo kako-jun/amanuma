@@ -64,10 +64,8 @@ import titleMenuEnOptionsUrl from './title-menu-en-options.png'
 import menuSetupJaStartUrl from './menu-setup-ja-start.png'
 import menuSetupEnStartUrl from './menu-setup-en-start.png'
 import menuResultJaRetryUrl from './menu-result-ja-retry.png'
-import menuResultJaKifuUrl from './menu-result-ja-kifu.png'
 import menuResultJaReplayUrl from './menu-result-ja-replay.png'
 import menuResultEnRetryUrl from './menu-result-en-retry.png'
-import menuResultEnKifuUrl from './menu-result-en-kifu.png'
 import menuResultEnReplayUrl from './menu-result-en-replay.png'
 import resultHeadingEnGameoverUrl from './result-heading-en-gameover.png'
 import resultHeadingEnClearedUrl from './result-heading-en-cleared.png'
@@ -362,8 +360,12 @@ const SETUP_START_URLS: Record<Language, string> = {
   en: menuSetupEnStartUrl,
 }
 
-/** リザルト操作行の種別 (Issue #228)。 */
-export type ResultRowKind = 'retry' | 'yaml' | 'replay'
+/**
+ * リザルト操作行の種別 (Issue #228)。
+ * 棋譜行 ('yaml') は Issue #343 で結果画面から撤去した
+ * (棋譜ダウンロードはリプレイ画面に一本化)。
+ */
+export type ResultRowKind = 'retry' | 'replay'
 
 /**
  * リザルト操作行の画像 (Issue #228)。メイン段と同じ MENU スタイル
@@ -372,12 +374,10 @@ export type ResultRowKind = 'retry' | 'yaml' | 'replay'
 const RESULT_ROW_URLS: Record<Language, Record<ResultRowKind, string>> = {
   ja: {
     retry: menuResultJaRetryUrl,
-    yaml: menuResultJaKifuUrl,
     replay: menuResultJaReplayUrl,
   },
   en: {
     retry: menuResultEnRetryUrl,
-    yaml: menuResultEnKifuUrl,
     replay: menuResultEnReplayUrl,
   },
 }
@@ -431,8 +431,8 @@ const resultRowTextures: Record<
   Language,
   Record<ResultRowKind, Texture | null>
 > = {
-  ja: { retry: null, yaml: null, replay: null },
-  en: { retry: null, yaml: null, replay: null },
+  ja: { retry: null, replay: null },
+  en: { retry: null, replay: null },
 }
 let causticsTexture: Texture | null = null
 let featherTexture: Texture | null = null
@@ -760,7 +760,7 @@ export async function loadPlates(): Promise<void> {
   titleLangs.forEach((lang, i) => {
     setupStartTextures[lang] = setupStartLoaded[i]
   })
-  const resultRowKinds = ['retry', 'yaml', 'replay'] as const
+  const resultRowKinds = ['retry', 'replay'] as const
   const resultRowLoaded = await Promise.all(
     titleLangs.flatMap(lang =>
       resultRowKinds.map(kind => loadOrNull(RESULT_ROW_URLS[lang][kind]))
@@ -944,12 +944,10 @@ export const RESULT_ROW_INK: Record<
 > = {
   ja: {
     retry: { canvasHeightPx: 218, coreRightPadPx: 53 },
-    yaml: { canvasHeightPx: 219, coreRightPadPx: 52 },
     replay: { canvasHeightPx: 218, coreRightPadPx: 54 },
   },
   en: {
     retry: { canvasHeightPx: 191, coreRightPadPx: 49 },
-    yaml: { canvasHeightPx: 193, coreRightPadPx: 59 },
     replay: { canvasHeightPx: 195, coreRightPadPx: 49 },
   },
 }
