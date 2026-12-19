@@ -377,20 +377,27 @@ export function highlightRowLabel(
 /**
  * クリップのファイル名 (Issue #346):
  * `amanuma-clip-<種類>-<時刻>.<ext>`。時刻は経過時間を
- * `<分>m<秒2桁>s` としたファイル名に使える形で、棋譜ファイル名
- * (`amanuma-kifu-…`) と同じ接頭辞の流儀に合わせる。
+ * `<分>m<秒2桁>s<1/10秒1桁>` としたファイル名に使える形で、棋譜
+ * ファイル名 (`amanuma-kifu-…`) と同じ接頭辞の流儀に合わせる。
+ *
+ * 1/10 秒の桁は常時付ける: ハイライト時刻は 800ms 刻み
+ * (stepIndex × 800) のため、1 秒粒度では 5 の倍数の step と
+ * その次の step (例: 4000ms と 4800ms がどちらも `0m04s`) で
+ * 同種ハイライトのファイル名が完全一致し、一括 ZIP に同名
+ * エントリが 2 件入る (share の File 配列も同名重複になる)。
+ * 800ms 刻みの時刻は 1/10 秒桁まで見れば必ず一意になる。
+ * パネル行ラベルの時刻表示 (M:SS) は表示上の粒度として
+ * 1 秒粒度のまま変えない。
  */
 export function clipFilename(
   highlight: ReplayHighlight,
   extension: string
 ): string {
-  const totalSeconds = Math.max(
-    0,
-    Math.floor((highlight.elapsedMs || 0) / 1000)
-  )
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = String(totalSeconds % 60).padStart(2, '0')
-  return `amanuma-clip-${highlight.kind}-${minutes}m${seconds}s.${extension}`
+  const totalTenths = Math.max(0, Math.floor((highlight.elapsedMs || 0) / 100))
+  const minutes = Math.floor(totalTenths / 600)
+  const seconds = String(Math.floor(totalTenths / 10) % 60).padStart(2, '0')
+  const tenths = totalTenths % 10
+  return `amanuma-clip-${highlight.kind}-${minutes}m${seconds}s${tenths}.${extension}`
 }
 
 /**
