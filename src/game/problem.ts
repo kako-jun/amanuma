@@ -57,6 +57,7 @@ import {
 } from '../types/GameState'
 import { t, type StringKey } from '../lib/i18n'
 import { generatePiece, SHAPE_CELL_OFFSETS } from './piece'
+import { generateStartBoard, SEEDED_START_BOARD_PARAMS } from './startBoard'
 import { createSeededRng } from './seededRng'
 import { countSevens, findClearGroups } from './board'
 import type { PuzzleDefinition } from '../types/Puzzle'
@@ -81,9 +82,13 @@ export type ProblemResult<T> =
 /**
  * シードから初期盤面 (文字列表記) を決定的に生成する。
  *
- * 既存お題 (puzzles.json) の形に倣う: 各列に 2〜4 個の 1/2 主体ブロックを
- * 積み、その中の 1〜3 個をターゲット 7 に置き換える。盤面生成専用
- * ストリーム (`${seed}:board`) を使うため、配布列の消費とは独立。
+ * Issue #361 以降は開始盤面の構成的生成器 (`src/game/startBoard.ts`)
+ * を使い、シード盤面用パラメータ (高さ 2〜4、数字プールは 1〜6 の
+ * 混合 (1・2 やや厚め、5・6 軽め)、7 は 1〜3 個) で生成する。
+ * 生成器は既成グループ (合計 7 / 777 連続) が無いことを構成で
+ * 保証するため、通常は 1 回の生成で清浄な盤面が得られる。
+ * 盤面生成専用ストリーム (`${seed}:board`) を使うため、配布列の
+ * 消費とは独立。
  */
 /** シード盤面の再抽選の上限回数 (Issue #200)。 */
 export const SEEDED_BOARD_MAX_ATTEMPTS = 100
@@ -94,26 +99,9 @@ function drawSeededBoard(
   cols: number,
   rows: number
 ): string[][] {
-  const grid: string[][] = Array.from({ length: rows }, () =>
-    Array.from({ length: cols }, () => '.')
+  return generateStartBoard(rng, SEEDED_START_BOARD_PARAMS, { cols, rows }).map(
+    row => row.split('')
   )
-  const filled: { row: number; col: number }[] = []
-  for (let c = 0; c < cols; c++) {
-    const height = 2 + Math.floor(rng() * 3) // 2..4
-    for (let i = 0; i < height; i++) {
-      const row = rows - 1 - i
-      grid[row][c] = rng() < 0.5 ? '1' : '2'
-      filled.push({ row, col: c })
-    }
-  }
-  const sevenCount = Math.min(filled.length, 1 + Math.floor(rng() * 3)) // 1..3
-  const pool = [...filled]
-  for (let i = 0; i < sevenCount; i++) {
-    const idx = Math.floor(rng() * pool.length)
-    const cell = pool.splice(idx, 1)[0]
-    grid[cell.row][cell.col] = '7'
-  }
-  return grid
 }
 
 /** グリッドに消去可能なグループ (合計 7 / 777 系) が 1 つでもあるか。 */
@@ -148,8 +136,8 @@ function gridHasClearableGroup(
  * 旧実装は抽選盤面のセルをその場で空白化する「修復」だったため、
  * 列の高さが 2 未満になったり 7 が 0 個になったり浮きブロックが
  * 残ったりと、docs/rules.md が述べるシード盤面の不変条件 (各列
- * 2〜4 個の 1/2 ブロック、7 は 1〜3 個、消去グループ無し) を
- * 壊しうる。本関数は不変条件を **構成によって** 満たす盤面を
+ * 2〜4 個・下詰め、7 は 1〜3 個、消去グループ無し) を壊しうる。
+ * 本関数は不変条件を **構成によって** 満たす盤面を
  * (cols, rows) から決定的に組み立てる (乱数は使わない):
  *
  * 1. 各列に高さ 2〜4 (列番号から決定的に決まる) の 2 を積む。
@@ -163,6 +151,14 @@ function gridHasClearableGroup(
  * 3. 返す前に `findClearGroups` で再検証する。万一グループが
  *    残っていた場合は 7 を先頭の 1 個だけ残して他を 2 へ戻す
  *    (2 だけ + 7 が 1 個の盤面は上記の理由で常に清浄)。
+ *
+ * [新プール規則との関係 (Issue #361)]
+ * 本フォールバックは生成器の数字プール (1〜6 の混合) には従わない。
+ * 全 2 の土台は「合計が常に偶数になるため合計 7 グループが構成的に
+ * 存在しない」という証明可能な清浄さのために選んであり、ここでの
+ * 役割は分布の再現ではなく、不変条件 (既成グループ無し・7 は
+ * 1〜3 個・各列 2〜4 個・下詰め) を構成で満たす最終手段である。
+ * 通常経路 (生成器) が成功する限り到達しない。
  *
  * テストから直接呼べるよう export する。
  */
@@ -213,9 +209,10 @@ export function generateSeededBoard(
   // Issue #200: 初期盤面に最初から消去可能なグループ (合計 7 /
   // 777 系) があると、最初のロックの連鎖がそれを巻き込んで消し、
   // make777 ではプレイヤーが作っていない 777 が成功に化けてしまう。
-  // そのため、同じシード RNG ストリームから引き直して (決定的:
-  // 同じシードは常に同じ盤面)、消去グループの無い盤面だけを採用
-  // する。1 回目で綺麗な盤面は従来と完全に同じ結果になる。
+  // Issue #361 以降、抽選は構成的生成器が担い、既成グループの無い
+  // 盤面だけを返すことが構成で保証される。以下の再抽選ループと
+  // フォールバックは、生成器の保証が万一崩れた場合の安全網として
+  // 残す (決定的: 同じシードは常に同じ盤面)。
   let grid = drawSeededBoard(rng, cols, rows)
   for (
     let attempt = 1;
