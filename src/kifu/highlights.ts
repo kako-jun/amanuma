@@ -36,7 +36,11 @@ export interface ReplayHighlight {
   chainLevel?: number
   /** セブンランハイライトの長さ (kind === 'sevenRun' のときのみ)。 */
   sevenRunLength?: number
-  /** その手の直後のスナップショット時点の経過時間 [ms]。 */
+  /**
+   * ハイライト時刻 [ms]。リプレイ再生タイムライン上の位置として
+   * `stepIndex × HIGHLIGHT_STEP_INTERVAL_MS` で定義する (導出の
+   * 理由は {@link HIGHLIGHT_STEP_INTERVAL_MS} 参照)。
+   */
   elapsedMs: number
 }
 
@@ -71,6 +75,23 @@ export function sevenRunLabel(runLength: number): string {
  * - 並びは moveIndex 昇順、同手内は chain → sevenRun → pinch の順
  *   (決定的)。
  */
+/**
+ * ハイライト時刻のステップ間隔 [ms] (Issue #346 計画変更)。
+ *
+ * 棋譜形式には手ごとの実時間が記録されておらず、再演スナップ
+ * ショットの `elapsedMs` は常に 0 だった (現行 PR の一覧が全件
+ * 0:00 表示になる実測で判明)。そこでハイライト時刻は実時間では
+ * なく **リプレイ再生タイムライン上の位置** として定義し直す:
+ * `stepIndex × 800ms`。自動再生でその場面が現れる位置そのもので
+ * あり、#345 の全編動画 (同じステップ駆動) のタイムラインとも
+ * 一致する。
+ *
+ * 本値は ReplayScene の `REPLAY_STEP_INTERVAL_MS` と一致させる
+ * べき値である (リプレイの自動送り間隔が変わったらこちらも
+ * 合わせる)。
+ */
+export const HIGHLIGHT_STEP_INTERVAL_MS = 800
+
 export function detectHighlights(
   record: KifuRecord,
   sim: KifuSimulation
@@ -81,13 +102,12 @@ export function detectHighlights(
     const outcome = sim.computedOutcomes[i]
     const detail = sim.moveDetails[i]
     if (!outcome || !detail) continue
-    const snapshot = sim.snapshots[i]?.[move.player]
-    const elapsedMs = snapshot?.elapsedMs ?? 0
+    const stepIndex = i + 1
     const base = {
       moveIndex: i,
-      stepIndex: i + 1,
+      stepIndex,
       player: move.player,
-      elapsedMs,
+      elapsedMs: stepIndex * HIGHLIGHT_STEP_INTERVAL_MS,
     }
     if (outcome.chains >= HIGHLIGHT_CHAIN_MIN_LEVEL) {
       highlights.push({ ...base, kind: 'chain', chainLevel: outcome.chains })
