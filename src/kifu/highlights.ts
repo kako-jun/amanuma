@@ -60,23 +60,6 @@ export function sevenRunLabel(runLength: number): string {
 }
 
 /**
- * 棋譜と再演結果からハイライト一覧を導出する (純粋関数、Issue #346)。
- *
- * - 大きな連鎖: その手の最大連鎖段数 (`computedOutcomes[i].chains`)
- *   が {@link HIGHLIGHT_CHAIN_MIN_LEVEL} 以上。
- * - セブンラン: その手の `moveDetails[i].sevenRunLengths` が非空なら、
- *   その最大値で 1 件。
- * - ピンチ脱出: その手で消去が発生し (`dangerBeforeClear !== null`)、
- *   かつ最初の消去直前の盤面が危険: はみ出しセルが 1 個以上
- *   (水面 y=0 より上 = 敗北条件そのものの一歩手前)、または盤面の
- *   最上段 (row 0 = 水面の直下) まで積み上がっている。
- * - 対戦ではその手を打ったプレイヤーの盤面・詳細だけで判定する
- *   (moveDetails / computedOutcomes は手単位であり、その手の
- *   プレイヤーの局面に対する値しか入っていないため自然にそうなる)。
- * - 並びは moveIndex 昇順、同手内は chain → sevenRun → pinch の順
- *   (決定的)。
- */
-/**
  * ハイライト時刻のステップ間隔 [ms] (Issue #346 計画変更)。
  *
  * 棋譜形式には手ごとの実時間が記録されておらず、再演スナップ
@@ -93,6 +76,23 @@ export function sevenRunLabel(runLength: number): string {
  */
 export const HIGHLIGHT_STEP_INTERVAL_MS = 800
 
+/**
+ * 棋譜と再演結果からハイライト一覧を導出する (純粋関数、Issue #346)。
+ *
+ * - 大きな連鎖: その手の最大連鎖段数 (`computedOutcomes[i].chains`)
+ *   が {@link HIGHLIGHT_CHAIN_MIN_LEVEL} 以上。
+ * - セブンラン: その手の `moveDetails[i].sevenRunLengths` が非空なら、
+ *   その最大値で 1 件。
+ * - ピンチ脱出: その手で消去が発生し (`dangerBeforeClear !== null`)、
+ *   かつ最初の消去直前の盤面が危険: はみ出しセルが 1 個以上
+ *   (水面 y=0 より上 = 敗北条件そのものの一歩手前)、または盤面の
+ *   最上段 (row 0 = 水面の直下) まで積み上がっている。
+ * - 対戦ではその手を打ったプレイヤーの盤面・詳細だけで判定する
+ *   (moveDetails / computedOutcomes は手単位であり、その手の
+ *   プレイヤーの局面に対する値しか入っていないため自然にそうなる)。
+ * - 並びは moveIndex 昇順、同手内は chain → sevenRun → pinch の順
+ *   (決定的)。
+ */
 export function detectHighlights(
   record: KifuRecord,
   sim: KifuSimulation
