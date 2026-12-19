@@ -3,8 +3,8 @@
  *
  * canvas を一定間隔でキャプチャし、先頭フレームから作った単一の
  * グローバルパレットへ写像したインデックス列だけを保持する
- * (生 RGBA を全フレーム保持しない: 480×390×約74 フレームでも
- * インデックス列は約 14MB に収まる)。停止時に {@link encodeGifAsync}
+ * (生 RGBA を全フレーム保持しない: 400×325×約58 フレームでも
+ * インデックス列は約 7.5MB に収まる)。停止時に {@link encodeGifAsync}
  * で GIF89a (無限ループ) へ符号化して Blob を返す。音は持たない。
  *
  * キャプチャ元は注入する (`captureFrame`): 実体は main.ts が Pixi の
@@ -35,9 +35,9 @@ export interface GifClipRecorderOptions {
    * そのフレームは飛ばされる (開始時点で取れなければ開始失敗)。
    */
   captureFrame: () => HTMLCanvasElement | null
-  /** キャプチャ間隔 [ms] (既定 100 = 10 fps)。 */
+  /** キャプチャ間隔 [ms] (既定 125 = 8 fps 相当)。 */
   frameIntervalMs?: number
-  /** 目標幅 [px] (既定 480)。高さはアスペクト比なり。 */
+  /** 目標幅 [px] (既定 400)。高さはアスペクト比なり。 */
   targetWidth?: number
   /** タイマ関数の注入 (テスト用、任意)。 */
   setIntervalFn?: (fn: () => void, ms: number) => ReturnType<typeof setInterval>
@@ -46,10 +46,20 @@ export interface GifClipRecorderOptions {
   yieldFn?: () => Promise<void>
 }
 
-/** 既定のキャプチャ間隔 [ms] (10 fps、Issue #346)。 */
-export const GIF_FRAME_INTERVAL_MS = 100
-/** 既定の目標幅 [px] (Issue #346)。 */
-export const GIF_TARGET_WIDTH_PX = 480
+/**
+ * 既定のキャプチャ間隔 [ms] (8 fps 相当、Issue #346)。
+ *
+ * 軽量化の実測根拠 (ブラウザ受入): 当初の 480px / 10 fps では
+ * 1.6 秒 (17 フレーム) のクリップが 480×390 で 1,495,360 バイト
+ * (≈88KB/フレーム) となり、最長クリップ (8 ステップ + テール =
+ * 7.2 秒 = 72 フレーム) では約 6.3MB に達して重すぎたため、
+ * 125ms / 400px へ調整した。GIF のフレーム遅延は 10ms 単位しか
+ * 持てないため {@link GifClipRecorder.stop} で切り捨てて 12cs
+ * (再生 8.33 fps、実時間との誤差 4%) になる。
+ */
+export const GIF_FRAME_INTERVAL_MS = 125
+/** 既定の目標幅 [px] (Issue #346、軽量化の実測根拠は {@link GIF_FRAME_INTERVAL_MS})。 */
+export const GIF_TARGET_WIDTH_PX = 400
 
 export class GifClipRecorder implements ReplayGifRecorderLike {
   readonly extension = 'gif'
@@ -171,7 +181,10 @@ export class GifClipRecorder implements ReplayGifRecorderLike {
     this.workCanvas = null
     this.workCtx = null
     if (frames.length === 0 || palette === null) return null
-    const delayCs = Math.max(1, Math.round(this.frameIntervalMs / 10))
+    // 遅延は 10ms 単位 (cs) へ切り捨てる: 既定 125ms → 12cs となり、
+    // 再生 8.33 fps で実時間との誤差は 4% に収まる (実測根拠は
+    // GIF_FRAME_INTERVAL_MS のコメント)。
+    const delayCs = Math.max(1, Math.floor(this.frameIntervalMs / 10))
     this.encoding = true
     try {
       const bytes = await encodeGifAsync(
