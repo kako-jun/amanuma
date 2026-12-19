@@ -133,6 +133,8 @@ OUTPUT_NAMES = [
     "title-menu-en-battle.png",
     "title-menu-en-problem.png",
     "title-menu-en-options.png",
+    "title-menu-ja-howto.png",
+    "title-menu-en-howto.png",
     "result-heading-en-gameover.png",
     "result-heading-en-cleared.png",
     "result-heading-en-win.png",
@@ -359,6 +361,7 @@ class MenuItems(unittest.TestCase):
                 ("battle", "バトル", "BATTLE"),
                 ("problem", "問題", "CHALLENGE"),
                 ("options", "設定", "SETTINGS"),
+                ("howto", "あそびかた", "HOW TO PLAY"),
             ],
         )
 
@@ -369,7 +372,7 @@ class MenuItems(unittest.TestCase):
     def test_suffix_set_is_unchanged(self):
         self.assertEqual(
             {item[0] for item in gen.MENU_ITEMS},
-            {"continue", "single", "battle", "problem", "options"},
+            {"continue", "single", "battle", "problem", "options", "howto"},
         )
 
 
