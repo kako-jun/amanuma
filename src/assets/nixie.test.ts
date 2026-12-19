@@ -135,19 +135,33 @@ describe('nixie アートワーク (Issue #109)', () => {
 
   it('NXA-06: 読み込んだ全点でミップマップ生成が有効になる (Issue #358、小さい行の縮小サンプリング適正化)', async () => {
     vi.resetModules()
-    const fake = {
-      width: 96,
-      height: 144,
-      source: { autoGenerateMipmaps: false },
-    } as unknown as Texture
+    // URL ごとに別の fake を返し、点ごとにフラグが立つことを固定する
+    // (共有 fake では、特定の点だけ設定が外れる退行を見逃すため)。
+    const loaded = new Map<
+      string,
+      { source: { autoGenerateMipmaps: boolean } }
+    >()
     vi.doMock('pixi.js', () => ({
-      Assets: { load: vi.fn(() => Promise.resolve(fake)) },
+      Assets: {
+        load: vi.fn((url: string) => {
+          const fake = {
+            width: 96,
+            height: 144,
+            source: { autoGenerateMipmaps: false },
+          }
+          loaded.set(String(url), fake)
+          return Promise.resolve(fake as unknown as Texture)
+        }),
+      },
       Texture: { from: vi.fn(() => ({ source: { wrapMode: '' } })) },
     }))
     const mod = await import('./nixie')
     await mod.loadNixieTextures()
-    // 数字・記号・文字の全点が同じ fake を共有するため、フラグが
-    // 立っていることを全 getter の返り値で確認する。
+    expect(loaded.size).toBe(18)
+    for (const fake of loaded.values()) {
+      expect(fake.source.autoGenerateMipmaps).toBe(true)
+    }
+    // getter が返す全点も、読み込まれた 18 点のいずれかであること。
     const all = [
       ...mod.getNixieDigitTextures(),
       mod.getNixiePlusTexture(),
@@ -156,12 +170,9 @@ describe('nixie アートワーク (Issue #109)', () => {
       ...mod.getNixieLetterTextures(),
     ]
     expect(all).toHaveLength(18)
+    const loadedSet = new Set(loaded.values())
     for (const t of all) {
-      expect(t).toBe(fake)
-      expect(
-        (t as unknown as { source: { autoGenerateMipmaps: boolean } }).source
-          .autoGenerateMipmaps
-      ).toBe(true)
+      expect(loadedSet.has(t as never)).toBe(true)
     }
     vi.doUnmock('pixi.js')
   })
