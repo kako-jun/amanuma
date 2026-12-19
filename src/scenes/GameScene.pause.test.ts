@@ -116,6 +116,65 @@ describe('GameScene の一時停止オーバーレイ (Issue #43)', () => {
     expect(children[children.length - 1]).toBe(scene.pauseOverlay)
   })
 
+  it('T342-11: pauseIfPlaying で playing→paused になり、update を回さなくても即座に表示される (Issue #342)', () => {
+    scene = new GameScene(null)
+    scene.initWithState(freshState())
+    expect(scene.pauseOverlay.isPausedShown).toBe(false)
+
+    scene.pauseIfPlaying()
+
+    expect(scene.board.getState()?.status).toBe('paused')
+    // 委譲先がその場で syncPauseOverlay するため、次フレームを待たない。
+    expect(scene.pauseOverlay.visible).toBe(true)
+    expect(scene.pauseOverlay.isPausedShown).toBe(true)
+  })
+
+  it('T342-12: pauseIfPlaying は既に paused の局面を維持し、表示もそのまま (Issue #342)', () => {
+    scene = new GameScene(null)
+    const paused = freshState()
+    paused.status = 'paused'
+    scene.initWithState(paused)
+    expect(scene.pauseOverlay.isPausedShown).toBe(true)
+
+    scene.pauseIfPlaying()
+
+    // 再開側へ倒れず、表示も維持される。
+    expect(scene.board.getState()?.status).toBe('paused')
+    expect(scene.pauseOverlay.visible).toBe(true)
+    expect(scene.pauseOverlay.isPausedShown).toBe(true)
+  })
+
+  it('T342-13: pauseIfPlaying は state なし (未初期化) では例外なく無変化でオーバーレイ非表示 (Issue #342)', () => {
+    scene = new GameScene(null)
+    expect(scene.getState()).toBeNull()
+    expect(() => scene!.pauseIfPlaying()).not.toThrow()
+    expect(scene.getState()).toBeNull()
+    expect(scene.pauseOverlay.visible).toBe(false)
+    expect(scene.pauseOverlay.isPausedShown).toBe(false)
+  })
+
+  it('T342-34: pauseIfPlaying は終端局面 (gameover) では無変化でオーバーレイ非表示 (Issue #342)', () => {
+    scene = new GameScene(null)
+    const over = freshState()
+    over.status = 'gameover'
+    scene.initWithState(over)
+    scene.pauseIfPlaying()
+    expect(scene.board.getState()?.status).toBe('gameover')
+    expect(scene.pauseOverlay.visible).toBe(false)
+    expect(scene.pauseOverlay.isPausedShown).toBe(false)
+  })
+
+  it('T342-35: pauseIfPlaying は終端局面 (cleared) では無変化でオーバーレイ非表示 (Issue #342)', () => {
+    scene = new GameScene(null)
+    const cleared = freshState()
+    cleared.status = 'cleared'
+    scene.initWithState(cleared)
+    scene.pauseIfPlaying()
+    expect(scene.board.getState()?.status).toBe('cleared')
+    expect(scene.pauseOverlay.visible).toBe(false)
+    expect(scene.pauseOverlay.isPausedShown).toBe(false)
+  })
+
   it('P43-G05: プレイ中局面の復元・再初期化では表示されない (前局面のポーズ表示を持ち越さない)', () => {
     scene = new GameScene(null)
     const paused = freshState()

@@ -72,6 +72,21 @@ export interface RunChainOptions {
     chainLevel: number,
     groups: readonly ClearGroup[]
   ) => void
+  /**
+   * 中断判定 (任意、Issue #342 再レビュー M-1)。各ステップの境界
+   * (ループ先頭 / 消去前 wait の後 / 重力前 wait の後 / 重力ステップ間)
+   * で評価し、true ならそれ以上進めずに打ち切る。打ち切り時点までに
+   * 完了したステップの消去・加点は state に残り、結果として返す。
+   * 打ち切られたステップの重力は途中までしか適用されないため、盤面
+   * セルが宙に残りうる (次に連鎖が走ったときの重力で接地する。
+   * `settleAfterLock` の凍結打ち切りと同じ扱い)。
+   * `PlayerBoard.runBoardChain` が「対象 state が paused」を渡す:
+   * ポーズされても連鎖が実時間で完走し SE が鳴り続けるのを防ぐ。
+   * リザルト凍結は渡さない (凍結中の連鎖完走は Issue #150 / PR #171
+   * の既存契約。PlayerBoard 側のコメント参照)。
+   * 未指定なら最後まで完走する (従来通り)。
+   */
+  shouldStop?: () => boolean
   // Issue #148: タイムアタックの 777 達成で連鎖を打ち切る
   // shouldStopAfterStep は廃止された (777 は通常の消去として扱い、
   // クリア判定は連鎖完了後に PlayerBoard が行う)。
@@ -338,7 +353,12 @@ export async function runChain(
   // 連鎖外: chainCount は 0 から開始。最終的に消去なしなら 0 のまま。
   state.chainCount = 0
 
+  // 中断判定 (Issue #342 M-1)。wait を挟む全ての境界で評価し、true に
+  // なったら以降のステップ・重力・onClear を一切行わずに打ち切る。
+  const stopped = (): boolean => opts.shouldStop?.() ?? false
+
   while (true) {
+    if (stopped()) break
     // Issue #166: 検出はグループ単位が正本。平坦な位置集合はその和集合で、
     // 従来の消費者 (onClear / clearCells) へは
     // 従来通り位置集合を渡す。
@@ -349,10 +369,13 @@ export async function runChain(
       for (const key of group.positions) positions.add(key)
     }
 
-    chainLevel++
-
     // 消去の直前に 1 ステップ wait (= 着水エフェクト → 爆発の溜め)。
     await delay(stepDelayMs)
+
+    // wait の間に中断されたら、このステップは消去しない (onClear も
+    // 発火しない)。chainLevel は消去が確定してから進める。
+    if (stopped()) break
+    chainLevel++
 
     // 消去直前に通知フック (#19): GameScene 側で位置情報を元に泡を発火する。
     // clearCells 後だと位置情報が失われるので必ずここで呼ぶ。
@@ -369,11 +392,17 @@ export async function runChain(
     // 重力の直前に 1 ステップ wait (= 爆発演出の見せ場)。
     await delay(stepDelayMs)
 
+    // 中断されていたら重力も始めない (消去済みステップのセルは宙に
+    // 残りうる。shouldStop の JSDoc 参照)。
+    if (stopped()) break
+
     // 重力は 1 セルずつ段階的に適用する (Issue #107)。ステップ間に
     // gravityStepDelayMs 待機し、動かなくなったステップの後には
-    // 待機しない (次ループの再判定へすぐ進む)。
+    // 待機しない (次ループの再判定へすぐ進む)。重力の途中でも
+    // 中断判定を見て、それ以上セルを落とさない。
     while (applyGravityStep(state)) {
       await delay(gravityStepDelayMs)
+      if (stopped()) return { totalClears, chainLevel }
     }
   }
 

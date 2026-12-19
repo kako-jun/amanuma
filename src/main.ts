@@ -1064,36 +1064,68 @@ async function bootstrap(): Promise<void> {
    * (cleared / gameover) は保存しない (must#1: 保存すると次回起動で
    * 復元され操作不能に固まる)。ページが隠れる際の自動セーブと、
    * 戻るボタン / Esc でタイトルへ出る際の保存で共有する。
+   *
+   * @returns 保存した局面 (スロットを読み戻した独立したオブジェクト)。
+   *   保存しなかった / できなかった場合は null。退出経路が同セッションの
+   *   「つづきから」候補へ差し替えるために使う (Issue #342)。
    */
-  function persistSingleRunIfResumable(): void {
+  function persistSingleRunIfResumable(): GameState | null {
     // 問題セッション中は通常セーブスロットへ書かない (Issue #169
     // レビュー SHOULD-6)。問題ランは通常ランとして再開可能ではなく、
     // 書いてしまうと通常セーブを上書きしたうえ、codec が seed / goal を
     // 落とすため「つづきから」が問題局面を通常ランとして黙って再開
     // してしまう。本関数は visibilitychange の自動セーブと
-    // exitGameToTitle の保存の共通経路なので、ここで止めれば全保存
+    // 退出時の保存の共通経路なので、ここで止めれば全保存
     // サイトが止まる。
-    if (currentProblemSession !== null) return
+    if (currentProblemSession !== null) return null
     const state = gameScene.getState()
     if (state !== null && isResumableStatus(state.status)) {
-      saveGameState(state)
+      // 保存した内容そのものを「つづきから」候補として返せるよう、
+      // スロットを読み戻して返す (Issue #342)。ライブな state の参照を
+      // 候補にすると、盤面側の後続の変更と候補が連動してしまうため、
+      // 起動プランと同じく codec を往復した独立したオブジェクトにする。
+      // 保存自体が失敗した場合は候補も作らない。
+      return saveGameState(state) ? loadGameState() : null
     }
+    return null
   }
 
   /**
-   * ゲーム画面からタイトルへ戻る (Issue #134)。
+   * ゲーム画面からタイトルへ戻る (Issue #134 / #342)。
    *
    * 左上の戻るボタンと Esc (`cancel`) で共有する唯一の退出経路。
-   * シングルプレイでは退出前に現局面を自動セーブと同じ条件で保存し、
-   * プレイ中のランを黙って捨てない (保存先は Issue #133 の起動プランが
-   * 読む単一スロット・同じ再開可能条件なので、次回起動時にタイトル画面の
-   * 「つづきから」候補になる)。
+   * 退出は「破棄」ではなく「中断」である (Issue #342): タイトルへ
+   * 移る前に進行中のランを一時停止し、進行と音 (SE) を止める。
+   * 単一 ticker は非アクティブなシーンの update も呼び続けるため、
+   * paused の間 PlayerBoard.update は描画のみになり物理・着水は
+   * 進まない。非同期で進行中の連鎖・settle は、status を見る中断
+   * 判定でステップ境界で打ち切られ、それ以降の消去・SE 発火・次
+   * スポーンは起きない (Issue #342 再レビュー M-1)。中断した局面は
+   * fallingBlock=null のまま保存されうるが、再開時はポーズ解除
+   * (togglePause) の回復スポーンで次ブロックが補充される。
+   * 既に paused のランは再開側へ倒さない (pauseIfPlaying)。
+   * シングルプレイでは中断した局面を自動セーブと同じ条件で保存し、
+   * 保存できた場合はその内容で「つづきから」候補を差し替えて
+   * 同セッションのタイトルにも行を出す (Issue #133 では候補化は
+   * 起動時に限られていた)。再開は候補消費の既存経路に従い、paused
+   * 局面として復元される (ポーズ表示から P で再開する既存作法)。
+   * 問題セッション中は従来どおり保存しない (Issue #169) が、停止は
+   * 通常ランと同様に行う。候補の差し替えも行わない。
    * 対戦にはセーブ機構が無い (セーブスロットはシングルの GameState 専用)
-   * ため、従来の Esc と同じく保存せずに戻る (シングル側の既存セーブにも
-   * 触らないので、状態が壊れたり混ざったりはしない)。
+   * ため、両盤面を一時停止するだけで保存はしない (シングル側の既存
+   * セーブ・候補にも触らない)。再入場は従来どおり新規対戦になる。
    */
   function exitGameToTitle(): void {
-    if (activeSceneKey === 'single') persistSingleRunIfResumable()
+    if (activeSceneKey === 'single') {
+      gameScene.pauseIfPlaying()
+      const saved = persistSingleRunIfResumable()
+      if (saved !== null) {
+        pendingContinue = saved
+        titleScene.setContinueAvailable(true)
+      }
+    } else if (activeSceneKey === 'battle') {
+      battleScene.pauseIfPlaying()
+    }
     setActiveScene('title')
     void sceneManager.navigateTo('title')
   }
