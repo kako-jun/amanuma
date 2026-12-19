@@ -2997,6 +2997,38 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     expect(scene.videoState).toBe('encoding')
   })
 
+  it('N345-RP-16 (asyncStop バリアント): 非同期停止フェイクでも差し替えで旧エンコードが破棄され、旧 onstop 後に新リプレイが自動開始し、ready の保持も差し替えで破棄される (Issue #352、レビュー M1)', () => {
+    const fake = makeFakeRecorder({ asyncStop: true })
+    const scene = makeScene({ fake })
+    threeStep(scene)
+    expect(scene.isVideoRecording).toBe(true)
+    // 差し替え直後は旧レコーダの停止処理中のため新 start は失敗し、
+    // 自動開始は保留される (start は試行として数える)。
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    expect(fake.abort).toHaveBeenCalledTimes(1)
+    expect(fake.saves).not.toHaveBeenCalled()
+    expect(fake.start).toHaveBeenCalledTimes(2)
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    // 旧 onstop 到着で保留が再試行され、新リプレイのエンコードが
+    // 自動で始まる。
+    fake.completeStop()
+    expect(fake.start).toHaveBeenCalledTimes(3)
+    expect(scene.isVideoRecording).toBe(true)
+    expect(scene.videoRecordButton.text.text).toBe('作成中')
+    // ready まで進めてから差し替えると、保持中の動画も破棄され、
+    // 新リプレイのエンコードが (レコーダは idle のため即座に)
+    // 始まる。
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    fake.completeStop()
+    expect(scene.videoState).toBe('ready')
+    expect(scene.hasEncodedVideo).toBe(true)
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    expect(scene.hasEncodedVideo).toBe(false)
+    expect(scene.videoState).toBe('encoding')
+  })
+
   it('N345-RP-17: 自動開始が失敗すると待機状態のままで、復旧後の動画行タップで開始できる (Issue #352)', () => {
     const fake = makeFakeRecorder()
     fake.setStartResult(false)
@@ -3240,7 +3272,7 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
   // QA-19 (世代ガード) は実装と同時に N345-RP-24 / RP-25 が固定済み。
   // ------------------------------------------------------------------
 
-  it('N352-QA-01: 非同期の完了停止中 (onstop 未着) の setReplay 差し替えは旧停止を破棄へ格上げし、新 start は失敗して待機し、旧 onstop 後も新リプレイへ Blob は渡らない', () => {
+  it('N352-QA-01: 非同期の完了停止中 (onstop 未着) の setReplay 差し替えは旧停止を破棄へ格上げし、新 start はいったん失敗して保留され、旧 onstop 到着後に新リプレイのエンコードが自動で始まる (レビュー M1)', () => {
     const fake = makeFakeRecorder({ asyncStop: true })
     const scene = makeScene({ fake })
     threeStep(scene)
@@ -3251,27 +3283,35 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     expect(fake.stop).toHaveBeenCalledTimes(1)
     expect(scene.isVideoRecording).toBe(true)
     // 停止処理中の差し替え: 旧停止は破棄へ格上げされ、新リプレイの
-    // start は録画中のため失敗し、自動開始は待機に留まる。
+    // start は録画中のため失敗するが、自動開始は保留される
+    // (この時点ではまだ新エンコードは始まっていない)。
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
     expect(fake.abort).toHaveBeenCalledTimes(1)
     expect(fake.start).toHaveBeenCalledTimes(2)
     expect(scene.stepCount).toBe(2)
     expect(scene.currentStep).toBe(0)
     expect(scene.hasEncodedVideo).toBe(false)
-    // 旧 onstop が到着しても破棄のため受け渡しは起きず、終了通知で
-    // 待機 (「動画」) に確定する。
+    // 旧 onstop が到着すると、破棄のため旧 Blob の受け渡しは起きず、
+    // 終了通知で保留中の自動開始が再試行され、新リプレイの
+    // エンコードが自動で始まる。
     fake.completeStop()
     expect(fake.saves).not.toHaveBeenCalled()
-    expect(scene.hasEncodedVideo).toBe(false)
-    expect(scene.videoState).toBe('idle')
-    expect(scene.videoRecordButton.text.text).toBe('動画')
-    // 待機からは動画行タップで新リプレイのエンコードを開始できる。
-    tapVideo(scene)
     expect(fake.start).toHaveBeenCalledTimes(3)
+    expect(scene.hasEncodedVideo).toBe(false)
     expect(scene.videoState).toBe('encoding')
+    expect(scene.isVideoRecording).toBe(true)
+    expect(scene.videoRecordButton.text.text).toBe('作成中')
+    // 新エンコードは通常どおり自動完了して ready になる。
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(fake.stop).toHaveBeenCalledTimes(2)
+    fake.completeStop()
+    expect(fake.saves).toHaveBeenCalledTimes(1)
+    expect(scene.videoState).toBe('ready')
+    expect(scene.videoRecordButton.text.text).toBe('保存')
   })
 
-  it('N352-QA-02: 非同期の破棄停止中の setReplay では新 start が失敗して待機し、旧 onstop 後も受け渡しはなく、終了通知でラベルが「動画」に確定する', () => {
+  it('N352-QA-02: 非同期の破棄停止中の setReplay では新 start がいったん失敗して保留され、旧 onstop 後も旧受け渡しはなく、新リプレイのエンコードが自動で始まる (レビュー M1)', () => {
     const fake = makeFakeRecorder({ asyncStop: true })
     const scene = makeScene({ fake })
     threeStep(scene)
@@ -3279,13 +3319,39 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     tapVideo(scene)
     expect(fake.abort).toHaveBeenCalledTimes(1)
     expect(scene.isVideoRecording).toBe(true)
-    // 破棄停止中の差し替え: start は録画中のため失敗し待機に留まる。
+    // 破棄停止中の差し替え: start は録画中のため失敗し、自動開始は
+    // 保留される。
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
     expect(fake.start).toHaveBeenCalledTimes(2)
     expect(scene.stepCount).toBe(2)
     expect(scene.hasEncodedVideo).toBe(false)
-    // 旧 onstop 到着: 破棄のため受け渡しはなく、ラベルは「動画」。
+    // 旧 onstop 到着: 破棄のため受け渡しはなく、保留中の自動開始が
+    // 再試行されて新リプレイのエンコードが始まる。
     fake.completeStop()
+    expect(fake.saves).not.toHaveBeenCalled()
+    expect(fake.start).toHaveBeenCalledTimes(3)
+    expect(scene.hasEncodedVideo).toBe(false)
+    expect(scene.videoState).toBe('encoding')
+    expect(scene.isVideoRecording).toBe(true)
+    expect(scene.videoRecordButton.text.text).toBe('作成中')
+  })
+
+  it('N352-QA-22: 保留中に手動操作 (動画行タップ = 取消) をすると自動開始の保留も落ち、旧 onstop 後も新エンコードは始まらない (レビュー M1 の判断記録)', () => {
+    const fake = makeFakeRecorder({ asyncStop: true })
+    const scene = makeScene({ fake })
+    threeStep(scene)
+    // 破棄停止中の差し替えで自動開始を保留状態にする。
+    tapVideo(scene)
+    expect(fake.abort).toHaveBeenCalledTimes(1)
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    expect(fake.start).toHaveBeenCalledTimes(2)
+    // 保留中は旧レコーダがまだ録画中でラベルも「作成中」のため、
+    // 動画行タップは既存の取消として効き、保留も落ちる。
+    tapVideo(scene)
+    expect(fake.abort).toHaveBeenCalledTimes(3)
+    // 旧 onstop が到着しても自動開始は再試行されない。
+    fake.completeStop()
+    expect(fake.start).toHaveBeenCalledTimes(2)
     expect(fake.saves).not.toHaveBeenCalled()
     expect(scene.hasEncodedVideo).toBe(false)
     expect(scene.videoState).toBe('idle')

@@ -475,6 +475,29 @@ export class ReplayScene extends Container {
    * 無効化する。
    */
   private expectedVideoSession: number | null = null
+  /**
+   * 自動開始の保留 (Issue #352 レビュー M1)。`setReplay` 末尾の
+   * 自動開始が、前リプレイの破棄停止が実レコーダで非同期に進行中
+   * (onstop 未着で `recorder` が残っている) のために失敗した場合
+   * だけ true になる。レコーダの終了通知を受けた時点で保留が
+   * あれば `startVideoEncoding()` を 1 回だけ再試行し、成功すれば
+   * 保留は解ける。再試行も停止処理中で失敗した場合は保留を維持し、
+   * 次の終了通知で再び試す。開始失敗の理由が停止処理中でなければ
+   * 保留は立てない (従来どおり idle のまま、動画行タップが再試行口)。
+   *
+   * 保留の消し方: 新しい `setReplay` (冒頭の `discardVideo`)・
+   * 離脱・destroy はいずれも `discardVideo` / `cancelVideoEncoding`
+   * 経由で保留を落とすため、古い保留が次のリプレイへ残ることは
+   * ない (差し替え時は末尾の自動開始が自分の保留を立て直す)。
+   * 手動操作の扱い (判断の記録): 保留中は旧レコーダがまだ録画中
+   * (`isRecording()` が true) で行ラベルも「作成中」のため、動画行
+   * タップ・一時停止 / 再生・前へ・次へはいずれも既存の
+   * 「エンコード中の手動操作 = 取消」として効き、保留も一緒に
+   * 落ちる (自動開始をユーザーが取り消した、という自然な帰結。
+   * 保留を「未開始の idle」とみなしてタップを手動開始に読み替える
+   * ことはしない — 表示状態 (作成中) と操作の意味を一致させる)。
+   */
+  private videoAutoStartPending = false
   /** 現在のリプレイの棋譜ダウンロードハンドラ (未セットなら null)。 */
   private kifuYamlHandler: (() => void) | null = null
   /** 左上の「もどる」(Issue #235、BackButton 扱い)。 */
@@ -598,6 +621,10 @@ export class ReplayScene extends Container {
       unsubVideoEnded =
         opts.videoRecorder?.onRecordingEnded(() => {
           this.videoStopRequested = false
+          // Issue #352 レビュー M1: 自動開始が前リプレイの停止
+          // 処理中につき保留されていたら、レコーダが idle に戻った
+          // この時点で 1 回だけ再試行する。
+          this.retryPendingVideoAutoStart()
           this.refreshVideoLabel()
         }) ?? null
     } catch {
@@ -889,8 +916,30 @@ export class ReplayScene extends Container {
     // 再生に追随する)。開始に失敗しても待機状態のままで、
     // 動画行タップで手動開始できる。
     if (this.videoSupported && this.steps.length > 0) {
-      this.startVideoEncoding()
+      if (!this.startVideoEncoding()) {
+        // Issue #352 レビュー M1: 失敗の理由が「前リプレイの停止
+        // 処理中 (レコーダがまだ録画中)」の場合だけ自動開始を
+        // 保留し、終了通知で再試行する。それ以外の失敗 (非対応・
+        // 開始自体の失敗) は従来どおり待機のままにする。
+        this.videoAutoStartPending =
+          this.opts.videoRecorder?.isRecording() ?? false
+      }
     }
+  }
+
+  /**
+   * 保留中の自動開始の再試行 (Issue #352 レビュー M1)。レコーダの
+   * 終了通知ごとに最大 1 回だけ試す。成功すれば保留は解ける
+   * (`startVideoEncoding` が落とす)。再試行も停止処理中で失敗した
+   * 場合は保留を維持して次の終了通知を待つ。停止処理中以外の理由
+   * で失敗した場合は保留を落とし、待機 (動画行タップが再試行口)
+   * に確定させる。
+   */
+  private retryPendingVideoAutoStart(): void {
+    if (!this.videoAutoStartPending) return
+    if (this.startVideoEncoding()) return
+    this.videoAutoStartPending =
+      this.opts.videoRecorder?.isRecording() ?? false
   }
 
   /**
@@ -1123,6 +1172,8 @@ export class ReplayScene extends Container {
     if (!recorder) return false
     if (!recorder.start()) return false
     this.videoStopRequested = false
+    // 開始が成功したら保留は解ける (手動開始・再試行共通)。
+    this.videoAutoStartPending = false
     // 世代ガード: このセッションの完了だけを受け入れる。
     this.expectedVideoSession = recorder.sessionId()
     this.refreshVideoLabel()
@@ -1137,6 +1188,10 @@ export class ReplayScene extends Container {
    * 完了通知でも引き直される。
    */
   private cancelVideoEncoding(): void {
+    // Issue #352 レビュー M1: 保留中の自動開始も取消の対象
+    // (手動操作 = 取消の判断記録は videoAutoStartPending 参照)。
+    // 録画中でなくても保留だけは落とす。
+    this.videoAutoStartPending = false
     if (!this.isVideoRecording) return
     this.videoStopRequested = true
     // 世代ガード: 取消したセッションの遅延完了は受け入れない。
