@@ -1,0 +1,411 @@
+/**
+ * ReplayVideoRecorder のユニットテスト (Issue #345、テスト設計書
+ * N345-VR 系)。
+ *
+ * `src/replay/**` は vitest の environmentMatchGlobs で node 環境に
+ * なるため、MediaRecorder / MediaStream / canvas はすべて注入
+ * フェイクで賄い、グローバル実装には依存しない。
+ *
+ * 設計書からの読み替え (実 API に合わせたもの):
+ * - VR-13: 保存 Blob の type は、実装が選択した MIME 文字列
+ *   (コーデック指定込み) そのままになる。設計書の「基本 type」
+ *   ではなく実装の実挙動を pin する。
+ * - VR-17 (録画中 onerror): 実装は recorder.onerror を一切配線して
+ *   いないため、本ファイルではケース化しない (実装側の課題として
+ *   報告する)。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  AUDIO_BITRATE_BPS,
+  ReplayVideoRecorder,
+  VIDEO_BITRATE_BPS,
+  VIDEO_FRAME_RATE,
+  VIDEO_MIME_CANDIDATES,
+  pickVideoMimeType,
+  replayVideoFilename,
+  videoFileExtension,
+  type ReplayVideoRecorderDeps,
+} from './videoRecorder'
+
+interface FakeTrack {
+  kind: string
+  id: string
+}
+
+class FakeMediaStream {
+  static instances: FakeMediaStream[] = []
+  readonly tracks: FakeTrack[]
+  constructor(tracks: FakeTrack[] = []) {
+    this.tracks = tracks
+    FakeMediaStream.instances.push(this)
+  }
+  getVideoTracks(): FakeTrack[] {
+    return this.tracks.filter(t => t.kind === 'video')
+  }
+  getAudioTracks(): FakeTrack[] {
+    return this.tracks.filter(t => t.kind === 'audio')
+  }
+}
+
+interface FakeRecorderOptions {
+  mimeType?: string
+  videoBitsPerSecond?: number
+  audioBitsPerSecond?: number
+}
+
+class FakeMediaRecorder {
+  static instances: FakeMediaRecorder[] = []
+  static supported: (mimeType: string) => boolean = () => true
+  static ctorThrows = false
+  static startThrows = false
+  readonly stream: unknown
+  readonly options: FakeRecorderOptions
+  ondataavailable: ((event: { data: Blob }) => void) | null = null
+  onstop: (() => void) | null = null
+  startCalls = 0
+  stopCalls = 0
+  constructor(stream: unknown, options: FakeRecorderOptions = {}) {
+    if (FakeMediaRecorder.ctorThrows) {
+      throw new Error('MediaRecorder unavailable')
+    }
+    this.stream = stream
+    this.options = options
+    FakeMediaRecorder.instances.push(this)
+  }
+  static isTypeSupported(mimeType: string): boolean {
+    return FakeMediaRecorder.supported(mimeType)
+  }
+  start(): void {
+    this.startCalls++
+    if (FakeMediaRecorder.startThrows) throw new Error('start failed')
+  }
+  stop(): void {
+    this.stopCalls++
+    this.onstop?.()
+  }
+  emitData(data: Blob): void {
+    this.ondataavailable?.({ data })
+  }
+}
+
+/** isTypeSupported の照会列を記録する述語を作る。 */
+function supportedOnly(...mimes: string[]): {
+  fn: (m: string) => boolean
+  queries: string[]
+} {
+  const queries: string[] = []
+  return {
+    queries,
+    fn: (m: string) => {
+      queries.push(m)
+      return mimes.includes(m)
+    },
+  }
+}
+
+function makeDeps(overrides: Partial<ReplayVideoRecorderDeps> = {}): {
+  deps: ReplayVideoRecorderDeps
+  onSave: ReturnType<typeof vi.fn>
+  captureStream: ReturnType<typeof vi.fn>
+  canvasStream: FakeMediaStream
+  videoTrack: FakeTrack
+} {
+  const videoTrack: FakeTrack = { kind: 'video', id: 'video-1' }
+  const canvasStream = new FakeMediaStream([videoTrack])
+  const captureStream = vi.fn((_fps?: number) => canvasStream)
+  const canvas = { captureStream }
+  const onSave = vi.fn()
+  const deps: ReplayVideoRecorderDeps = {
+    getCanvas: () => canvas as unknown as HTMLCanvasElement,
+    onSave,
+    mediaRecorderCtor: FakeMediaRecorder as unknown as typeof MediaRecorder,
+    mediaStreamCtor: FakeMediaStream as unknown as typeof MediaStream,
+    nowFn: () => new Date(2026, 11, 19, 3, 4, 5),
+    ...overrides,
+  }
+  return { deps, onSave, captureStream, canvasStream, videoTrack }
+}
+
+describe('ReplayVideoRecorder (Issue #345)', () => {
+  beforeEach(() => {
+    FakeMediaRecorder.instances = []
+    FakeMediaRecorder.supported = () => true
+    FakeMediaRecorder.ctorThrows = false
+    FakeMediaRecorder.startThrows = false
+    FakeMediaStream.instances = []
+  })
+
+  it('N345-VR-01: 全候補対応では最初の候補 video/webm;codecs=vp9,opus が選ばれる', () => {
+    const queries: string[] = []
+    const picked = pickVideoMimeType(m => {
+      queries.push(m)
+      return true
+    })
+    expect(picked).toBe('video/webm;codecs=vp9,opus')
+    expect(picked).toBe(VIDEO_MIME_CANDIDATES[0])
+    // 最初の候補で確定し、後続は照会しない。
+    expect(queries).toEqual(['video/webm;codecs=vp9,opus'])
+  })
+
+  it('N345-VR-02: vp9 のみ未対応では vp8 に落ち、照会は候補順で通過時点で止まる', () => {
+    const { fn, queries } = supportedOnly('video/webm;codecs=vp8,opus')
+    expect(pickVideoMimeType(fn)).toBe('video/webm;codecs=vp8,opus')
+    expect(queries).toEqual([
+      'video/webm;codecs=vp9,opus',
+      'video/webm;codecs=vp8,opus',
+    ])
+  })
+
+  it('N345-VR-03: vp9 / vp8 とも未対応では素の video/webm が選ばれる', () => {
+    const { fn, queries } = supportedOnly('video/webm')
+    expect(pickVideoMimeType(fn)).toBe('video/webm')
+    expect(queries).toEqual([
+      'video/webm;codecs=vp9,opus',
+      'video/webm;codecs=vp8,opus',
+      'video/webm',
+    ])
+  })
+
+  it('N345-VR-04: webm 系全滅で mp4 のみ対応 (Safari 相当) では video/mp4 が選ばれる', () => {
+    const { fn, queries } = supportedOnly('video/mp4')
+    expect(pickVideoMimeType(fn)).toBe('video/mp4')
+    expect(queries).toEqual([...VIDEO_MIME_CANDIDATES])
+  })
+
+  it('N345-VR-05: 全候補未対応では isSupported() が false で、captureStream も MediaRecorder 生成も起きない', () => {
+    FakeMediaRecorder.supported = () => false
+    const { deps, captureStream } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    expect(recorder.isSupported()).toBe(false)
+    expect(captureStream).not.toHaveBeenCalled()
+    expect(FakeMediaRecorder.instances).toHaveLength(0)
+    expect(recorder.start()).toBe(false)
+    expect(FakeMediaRecorder.instances).toHaveLength(0)
+  })
+
+  it('N345-VR-06: MediaRecorder が無い (ctor null) / isTypeSupported が関数でない環境では例外なく対応不可になる', () => {
+    const noCtor = makeDeps({ mediaRecorderCtor: null })
+    const recorderA = new ReplayVideoRecorder(noCtor.deps)
+    expect(recorderA.isSupported()).toBe(false)
+    expect(recorderA.start()).toBe(false)
+
+    class NoIsTypeSupported {
+      static instances = 0
+      constructor() {
+        NoIsTypeSupported.instances++
+      }
+    }
+    const noFn = makeDeps({
+      mediaRecorderCtor: NoIsTypeSupported as unknown as typeof MediaRecorder,
+    })
+    const recorderB = new ReplayVideoRecorder(noFn.deps)
+    expect(recorderB.isSupported()).toBe(false)
+    expect(recorderB.start()).toBe(false)
+    expect(NoIsTypeSupported.instances).toBe(0)
+  })
+
+  it('N345-VR-07: captureStream が無い canvas では対応不可、throw する canvas では start が失敗して MediaRecorder は作られない', () => {
+    const noCapture = makeDeps({
+      getCanvas: () => ({}) as unknown as HTMLCanvasElement,
+    })
+    const recorderA = new ReplayVideoRecorder(noCapture.deps)
+    expect(recorderA.isSupported()).toBe(false)
+    expect(recorderA.start()).toBe(false)
+
+    const throwing = makeDeps({
+      getCanvas: () =>
+        ({
+          captureStream: () => {
+            throw new Error('captureStream failed')
+          },
+        }) as unknown as HTMLCanvasElement,
+    })
+    const recorderB = new ReplayVideoRecorder(throwing.deps)
+    expect(() => recorderB.start()).not.toThrow()
+    expect(recorderB.start()).toBe(false)
+    expect(recorderB.isRecording()).toBe(false)
+    expect(FakeMediaRecorder.instances).toHaveLength(0)
+  })
+
+  it('N345-VR-08: 拡張子は webm 系 3 候補すべて webm、mp4 は mp4 で、コーデック指定は混入しない', () => {
+    expect(videoFileExtension('video/webm;codecs=vp9,opus')).toBe('webm')
+    expect(videoFileExtension('video/webm;codecs=vp8,opus')).toBe('webm')
+    expect(videoFileExtension('video/webm')).toBe('webm')
+    expect(videoFileExtension('video/mp4')).toBe('mp4')
+    expect(videoFileExtension('video/mp4;codecs=avc1')).toBe('mp4')
+  })
+
+  it('N345-VR-09: 保存ファイル名は amanuma-replay-<ローカル日時>.<ext> で、注入日時に一致する', () => {
+    const date = new Date(2026, 11, 19, 3, 4, 5)
+    expect(replayVideoFilename(date, 'webm')).toBe(
+      'amanuma-replay-20261219-030405.webm'
+    )
+    expect(replayVideoFilename(date, 'mp4')).toMatch(
+      /^amanuma-replay-.+\.(webm|mp4)$/
+    )
+    // レコーダ経由の保存でも onSave へ同じ形式の名前が渡る。
+    const { deps, onSave } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    expect(recorder.start()).toBe(true)
+    recorder.stop()
+    expect(onSave).toHaveBeenCalledTimes(1)
+    expect(onSave.mock.calls[0][1]).toBe('amanuma-replay-20261219-030405.webm')
+  })
+
+  it('N345-VR-10: start は captureStream(30) を 1 回呼び、映像+音声トラックを合成し、形式と 1.5Mbps / 96kbps で録画を開始する', () => {
+    const audioTrack: FakeTrack = { kind: 'audio', id: 'audio-1' }
+    const audioStream = new FakeMediaStream([audioTrack])
+    const getAudioStream = vi.fn(() => audioStream as unknown as MediaStream)
+    const releaseAudioStream = vi.fn()
+    const { deps, captureStream, videoTrack } = makeDeps({
+      getAudioStream,
+      releaseAudioStream,
+    })
+    const recorder = new ReplayVideoRecorder(deps)
+    expect(recorder.start()).toBe(true)
+    expect(recorder.isRecording()).toBe(true)
+    expect(captureStream).toHaveBeenCalledTimes(1)
+    expect(captureStream).toHaveBeenCalledWith(30)
+    expect(captureStream.mock.calls[0]).toHaveLength(1)
+    expect(VIDEO_FRAME_RATE).toBe(30)
+    expect(getAudioStream).toHaveBeenCalledTimes(1)
+    expect(FakeMediaRecorder.instances).toHaveLength(1)
+    const instance = FakeMediaRecorder.instances[0]
+    // 合成ストリームは映像トラック + 音声トラック (同一参照)。
+    const composed = instance.stream as FakeMediaStream
+    expect(composed).not.toBeUndefined()
+    expect(composed.getVideoTracks()).toEqual([videoTrack])
+    expect(composed.getAudioTracks()).toEqual([audioTrack])
+    expect(instance.options).toEqual({
+      mimeType: 'video/webm;codecs=vp9,opus',
+      videoBitsPerSecond: 1_500_000,
+      audioBitsPerSecond: 96_000,
+    })
+    expect(VIDEO_BITRATE_BPS).toBe(1_500_000)
+    expect(AUDIO_BITRATE_BPS).toBe(96_000)
+    expect(instance.startCalls).toBe(1)
+    // 停止で借りた音声は返却される。
+    recorder.stop()
+    expect(releaseAudioStream).toHaveBeenCalledTimes(1)
+  })
+
+  it('N345-VR-11: 音声ストリームが null でも映像のみで録画でき、stop で映像だけの Blob が保存される', async () => {
+    const { deps, onSave, canvasStream } = makeDeps({
+      getAudioStream: () => null,
+    })
+    const recorder = new ReplayVideoRecorder(deps)
+    expect(recorder.start()).toBe(true)
+    const instance = FakeMediaRecorder.instances[0]
+    // 合成は行われず、canvas のストリームがそのまま使われる。
+    expect(instance.stream).toBe(canvasStream)
+    instance.emitData(new Blob(['video-only']))
+    recorder.stop()
+    expect(onSave).toHaveBeenCalledTimes(1)
+    const blob = onSave.mock.calls[0][0] as Blob
+    expect(await blob.text()).toBe('video-only')
+  })
+
+  it('N345-VR-12: 録画中の二重 start は 2 個目の MediaRecorder を作らず、例外も投げない', () => {
+    const { deps, captureStream } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    expect(recorder.start()).toBe(true)
+    expect(recorder.start()).toBe(false)
+    expect(FakeMediaRecorder.instances).toHaveLength(1)
+    expect(captureStream).toHaveBeenCalledTimes(1)
+    expect(recorder.isRecording()).toBe(true)
+  })
+
+  it('N345-VR-13: stop はチャンクを流れた順序で結合して 1 回だけ保存する', async () => {
+    const { deps, onSave } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    expect(recorder.start()).toBe(true)
+    const instance = FakeMediaRecorder.instances[0]
+    instance.emitData(new Blob(['aa']))
+    instance.emitData(new Blob(['b']))
+    instance.emitData(new Blob(['ccc']))
+    recorder.stop()
+    expect(instance.stopCalls).toBe(1)
+    expect(onSave).toHaveBeenCalledTimes(1)
+    const blob = onSave.mock.calls[0][0] as Blob
+    expect(blob.size).toBe(6)
+    expect(await blob.text()).toBe('aabccc')
+    // 実装は選択 MIME (コーデック指定込み) をそのまま Blob type に使う。
+    expect(blob.type).toBe('video/webm;codecs=vp9,opus')
+    expect(onSave.mock.calls[0][1]).toBe('amanuma-replay-20261219-030405.webm')
+    expect(recorder.isRecording()).toBe(false)
+  })
+
+  it('N345-VR-14: チャンク 0 件で stop しても例外なく空 Blob が 1 回だけ保存される', async () => {
+    const { deps, onSave } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    expect(recorder.start()).toBe(true)
+    recorder.stop()
+    expect(onSave).toHaveBeenCalledTimes(1)
+    const blob = onSave.mock.calls[0][0] as Blob
+    expect(blob.size).toBe(0)
+    expect(await blob.text()).toBe('')
+  })
+
+  it('N345-VR-15: stop 後の遅延チャンクと二重 stop で保存は増えない', () => {
+    const { deps, onSave } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    expect(recorder.start()).toBe(true)
+    const instance = FakeMediaRecorder.instances[0]
+    instance.emitData(new Blob(['x']))
+    recorder.stop()
+    expect(onSave).toHaveBeenCalledTimes(1)
+    // 停止完了後に遅れて届いたチャンクと、録画中でない stop は no-op。
+    instance.emitData(new Blob(['late']))
+    expect(() => recorder.stop()).not.toThrow()
+    expect(instance.stopCalls).toBe(1)
+    expect(onSave).toHaveBeenCalledTimes(1)
+    expect(recorder.isRecording()).toBe(false)
+  })
+
+  it('N345-VR-16: MediaRecorder 生成が throw する start は状態を変えず、復旧後の再 start が成功する', () => {
+    const { deps, onSave } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    FakeMediaRecorder.ctorThrows = true
+    expect(() => recorder.start()).not.toThrow()
+    expect(recorder.start()).toBe(false)
+    expect(recorder.isRecording()).toBe(false)
+    expect(onSave).not.toHaveBeenCalled()
+    // 失敗はキャッシュされない。
+    FakeMediaRecorder.ctorThrows = false
+    expect(recorder.start()).toBe(true)
+    expect(recorder.isRecording()).toBe(true)
+
+    // recorder.start() 自体が throw する経路でも同じく状態不変。
+    const second = makeDeps()
+    const recorder2 = new ReplayVideoRecorder(second.deps)
+    FakeMediaRecorder.startThrows = true
+    expect(recorder2.start()).toBe(false)
+    expect(recorder2.isRecording()).toBe(false)
+    expect(second.onSave).not.toHaveBeenCalled()
+    FakeMediaRecorder.startThrows = false
+    expect(recorder2.start()).toBe(true)
+  })
+
+  it('N345-VR-18: isTypeSupported が throw する候補は未対応として読み替え、次候補へ進む', () => {
+    const picked = pickVideoMimeType(m => {
+      if (m === 'video/webm;codecs=vp9,opus') {
+        throw new Error('isTypeSupported exploded')
+      }
+      return true
+    })
+    expect(picked).toBe('video/webm;codecs=vp8,opus')
+    // 全候補 throw なら対応不可 (null)。
+    expect(
+      pickVideoMimeType(() => {
+        throw new Error('always throws')
+      })
+    ).toBeNull()
+    FakeMediaRecorder.supported = () => {
+      throw new Error('always throws')
+    }
+    const { deps } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    expect(recorder.isSupported()).toBe(false)
+    expect(recorder.start()).toBe(false)
+  })
+})
