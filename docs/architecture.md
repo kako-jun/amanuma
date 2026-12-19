@@ -56,6 +56,7 @@ src/
 │   ├── ReplayScene.ts      # 棋譜の再生画面 (読み取り専用、スナップショット列のステップ表示, Issue #168)
 │   ├── resultOverlay.ts    # リザルトオーバーレイの純粋判定 (土台シーン / 盤面可視 / レイアウト基準シーン、暗転 alpha, Issue #150)
 │   ├── OptionsScene.ts     # 設定画面 (サウンド：ON/OFF 切替 + 言語切替、タイトルから開く, Issue #85 / #183)
+│   ├── HowToScene.ts       # あそびかた画面 (白線画 11 コマの図 + 背面ぼかしパネル + もどる、タイトルから開く, Issue #365)
 │   ├── BackButton.ts       # 左上の「もどる」(素テキスト、ゲーム画面のみ表示, Issue #134)
 │   ├── BoardRenderer.ts    # PIXI.Graphics でボード・ブロック描画 + 斜光ライティング + shake API
 │   ├── NextPanel.ts        # Next 表示パネル (盤面右外に次の 2 つをラベルなしで縦 2 段表示, Issue #68 / #73)
@@ -777,7 +778,7 @@ DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピン
 
 ## シーン構成 (Issue #21)
 
-タイトル / シングル / バトル / リザルト / 設定の 5 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する (Issue #168 で棋譜再生画面が 6 つ目として加わった)。画面切り替えは即時で、カメラは対象シーンの座標へアニメーションなしにスナップする (旧実装の `cubicInOut` tween によるパン&ズーム遷移は kako の指示で撤去)。例外はリザルトで、Issue #150 以降は誌面上の独立ページへカメラを動かさず、決着したゲーム画面のページ上にオーバーレイとして表示する (下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照)。
+タイトル / シングル / バトル / リザルト / 設定の 5 シーンを、**1 枚の巨大「宇宙誌面」コンテナ (= `SceneManager.world`)** の中に絶対座標で配置する (Issue #168 で棋譜再生画面が 6 つ目として加わり、Issue #365 であそびかた画面が 7 つ目として加わった)。画面切り替えは即時で、カメラは対象シーンの座標へアニメーションなしにスナップする (旧実装の `cubicInOut` tween によるパン&ズーム遷移は kako の指示で撤去)。例外はリザルトで、Issue #150 以降は誌面上の独立ページへカメラを動かさず、決着したゲーム画面のページ上にオーバーレイとして表示する (下記「リザルトオーバーレイと盤面凍結 (Issue #150)」参照)。
 
 ### 誌面上のシーン配置 (`main.ts`)
 
@@ -789,6 +790,7 @@ DESIGN.md セクション 2 (Block Colors) を `BlockValue` 1..7 にマッピン
 | result | (2000, 1200)        | 1.0   | `ResultScene` (cleared/gameover/win/lose に応じた見出し + score)。Issue #150 以降この変換は登録のみでカメラはここへ動かさず、`ResultScene` は土台ページ (single / battle) 上のオーバーレイとして配置する |
 | options | (400, 1200)        | 1.0   | `OptionsScene` (サウンド：ON/OFF 切替 + 言語切替 + もどる, Issue #85 / #183) |
 | replay  | (3200, 1200)       | 1.0   | `ReplayScene` (棋譜の再生画面、読み取り専用, Issue #168)          |
+| howto   | (1500, 1200)       | 1.0   | `HowToScene` (あそびかた画面: 白線画 11 コマの図 + 背面ぼかしパネル + もどる, Issue #365) |
 
 座標は誌面ローカル (= world Container の子としての位置)。`SceneManager(VIEW_W, VIEW_H)` がカメラ中心 → ビューポート中心への変換 (`world.x/y/scale`) を担う。
 
@@ -836,6 +838,14 @@ class SceneManager {
 Issue #133 で `selectContinue` (キー `C`) を追加し、タイトル画面で再開可能なセーブがあるときだけ「つづきから」を発火するのに使う (セーブが無いときは何もしない)。
 
 **ResultScene の入力猶予期間 (Issue #83)**: リザルトはゲームオーバーと同瞬間に表示され、プレイ中の連続タップがそのままボタンに当たると意図せず遷移してしまう。そのため `ResultScene` は表示開始から `RESULT_INPUT_GRACE_MS = 1000` ms の間、操作行の `pointertap` と `attachInputs` の全コマンドを無視する (自動遷移は無い。猶予中は全行 alpha 0.35 の無効表示とし hover ハイライトを出さない (Issue #197) が、ポインタが乗っている状態自体は保持され、猶予が明けた時点で乗っていれば hover 表示が即座に反映される (Issue #226))。表示開始時刻はコンストラクタで記録し、時刻ソースは `ResultSceneOptions.now` で DI できる (既定 `performance.now()`、`BoardRenderer` / `WaterSurface` と同じ流儀)。シングル / バトルとも同じ `ResultScene` を使うため追加配線は無く、`main.ts` の `showResult` は `now` を渡さない (既定で動作)。
+
+## あそびかた画面 (Issue #365)
+
+タイトル画面に「あそびかた」の入口を新設し、タップで開く操作説明ページ (あそびかた画面) を追加した。説明は言葉に依存しない白線画の図 (11 コマ) で示す (承認済みモックに基づく実装)。
+
+- **タイトル入口**: 生成メニュー素材に howto を追加した (`tools/make-title-assets.py` の `MENU_ITEMS` に `("howto", "あそびかた", "HOW TO PLAY")`、`title-menu-{ja,en}-howto.png`。再生成で既存素材がバイト単位で不変であることを確認済み)。`plates.ts` の `TitleMenuKind` / URL 表 / テクスチャ表 / `TITLE_MENU_INK` (実測: ja 216/59、en 195/49) に他行と同じ流儀で登録する。TitleScene では常設スタックとは独立した画像行 (`howtoEntry`) として構築し、配置は純粋関数 `titleHowtoRowCenterY` (スタック先頭行 — セーブがあるときは「つづきから」、無いときは「シングル」— の 1.5 ピッチ上) が決める。右端揃え・タップ幅 `max(320, 実効表示幅)`・hover tint / 下線は `placeMenuImageEntry` の流儀そのまま。メイン段でのみ表示し、言語切替 (`refreshLanguage`)・リサイズ (`applyLayout`)・「つづきから」有無 (`setContinueAvailable`) に追随する。BEST 読み出しのアンカー (`titleBestReadoutPosition`) は変更していない。タップは `TitleAction` の `'howto'` として `main.ts` の `onTitleAction` が受け、`'howto'` シーンへ遷移する。
+- **あそびかた画面 (`HowToScene`)**: OptionsScene の構成に倣う独立シーン (誌面座標 (1500, 1200)、portrait 対象)。背景はタイトルルームのプレート (向きで切替)。パネルは実行時生成の Canvas テクスチャ 1 枚: 背景プレートをビュー全体への cover 配置のままパネル範囲だけ切り出して blur (14px) を掛け (背面ぼかしはパネル範囲にだけ効く)、半透明の黒 (alpha 0.52) を重ね、四辺 12% のフェザーを destination-in で焼く。ビュー寸法と背景テクスチャが変わったときだけ再生成する。図は確定版シート `src/assets/howto-diagram.png` (2304×3072、透明背景、白線画 11 コマ) をパディング 28px 付きで中央に置き、四辺 7% のフェザーアルファマスク (実行時生成) をスプライトマスクとして掛け、グリッド線の端がシート縁に届く前に溶けるようにする。配置は純粋関数 `howtoLayout` が決める。左上に `BackButton` (既定オプション、辞書キー `backButton`) を置き、タップ / Esc でタイトルへ戻る。図は言語共通で、戻りラベルは BackButton が自前で言語変更を購読する。Canvas 生成が使えない環境ではパネルは素の半透明黒矩形へ、図はマスクなしへ倒れる (装飾レイヤーの契約)。
+- **配線 (`main.ts`)**: `SCENE_TRANSFORMS` に howto を追加し、生成・配置・`registerScene`・`setActiveScene('howto')` での `attachInputs` 付け替え・リサイズ時の `applyLayout` (自シーンのゲーティングで決まるビュー寸法) を options と同じ流儀で配線する。BGM は切り替えない (タイトルの bgm-title が鳴り続ける)。フッターはタイトル画面だけの表示のため、あそびかた画面では出ない。
 
 ## バトルモード (Issue #21)
 
