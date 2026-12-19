@@ -1019,7 +1019,7 @@ export class BattleScene extends Container {
     const unsubs: (() => void)[] = []
     // 共有ストリームからは対戦全体に関わる操作だけを受ける
     // (Issue #49)。盤面操作は下のバトル専用チャンネルが担うため、
-    // 共有側の left / right / drop / hardDrop / rotateLeft /
+    // 共有側の left / right / dropStart / dropEnd / hardDrop / rotateLeft /
     // rotateRight / select4 等はここでは扱わない (矢印キーを共有側と
     // バトル側で二重に割り当てないため)。
     const keyHandler = (cmd: KeyboardCommand): void => {
