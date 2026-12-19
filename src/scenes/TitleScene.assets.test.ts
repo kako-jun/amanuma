@@ -60,6 +60,8 @@ vi.mock('../assets/plates', async importOriginal => {
       battle: mk(420, 200),
       problem: mk(352, 214),
       options: mk(400, 200),
+      // Issue #365: 実 PNG (title-menu-ja-howto.png) の実寸に合わせる。
+      howto: mk(736, 216),
     },
     en: {
       continue: mk(620, 190),
@@ -69,6 +71,8 @@ vi.mock('../assets/plates', async importOriginal => {
       // (PROBLEM 716×195 → CHALLENGE 852×195)。
       problem: mk(852, 195),
       options: mk(600, 195),
+      // Issue #365: 実 PNG (title-menu-en-howto.png) の実寸に合わせる。
+      howto: mk(955, 195),
     },
   }
   const startTex: Record<Lang, Texture> = {
@@ -264,7 +268,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     const enScene = makeScene()
     // 構築時に en の項目が引かれる: 常設 4 + 問題段の人数行 2
     // (Issue #223、メイン段と同じ single / battle 画像を再利用) +
-    // つづきから 1。
+    // つづきから 1 + あそびかた 1 (Issue #365)。
     expect(h.menuCalls).toEqual([
       'en:single',
       'en:battle',
@@ -273,17 +277,20 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
       'en:single',
       'en:battle',
       'en:continue',
+      'en:howto',
     ])
     const t = internals(enScene)
     const byAction = new Map<string, EntryShape>()
     for (const e of t.entries) byAction.set(e.action, e)
     if (t.continueEntry) byAction.set(t.continueEntry.action, t.continueEntry)
+    if (t.howtoEntry) byAction.set(t.howtoEntry.action, t.howtoEntry)
     for (const kind of [
       'single',
       'battle',
       'problem',
       'options',
       'continue',
+      'howto',
     ] as const) {
       const entry = byAction.get(kind)
       expect(entry).toBeDefined()

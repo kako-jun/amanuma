@@ -140,6 +140,7 @@ const TITLE_KINDS: TitleMenuKind[] = [
   'battle',
   'problem',
   'options',
+  'howto',
 ]
 const RESULT_KINDS: { kind: ResultRowKind; file: string }[] = [
   { kind: 'retry', file: 'retry' },
@@ -147,7 +148,7 @@ const RESULT_KINDS: { kind: ResultRowKind; file: string }[] = [
 ]
 
 describe('メニュー画像のインク幾何 (Issue #272)', () => {
-  it('M272-A-01: タイトルメイン段 10 点の実測が TITLE_MENU_INK と一致する', () => {
+  it('M272-A-01: タイトルメイン段 12 点の実測が TITLE_MENU_INK と一致する', () => {
     for (const lang of LANGS) {
       for (const kind of TITLE_KINDS) {
         expect(

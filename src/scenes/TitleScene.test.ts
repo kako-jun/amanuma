@@ -1685,6 +1685,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
       battle: 'バトル',
       problem: '問題',
       options: '設定',
+      howto: 'あそびかた',
     })
     expect(TITLE_MENU_LABELS.en).toEqual({
       continue: 'CONTINUE',
@@ -1692,6 +1693,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
       battle: 'BATTLE',
       problem: 'CHALLENGE',
       options: 'SETTINGS',
+      howto: 'HOW TO PLAY',
     })
   })
 
@@ -2184,8 +2186,8 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
 
     // child の内訳: 下線 1 + メイン段 4 + 選択段 4 + 問題段 1 +
     // 問題段の人数行 2 (Issue #223) + つづきから 1 +
-    // BEST 読み出し 1 (Issue #45) = 14。
-    expect(scene.children.length).toBe(14)
+    // BEST 読み出し 1 (Issue #45) + あそびかた行 1 (Issue #365) = 15。
+    expect(scene.children.length).toBe(15)
   })
 
   it('T112-23: テクスチャ全 null でもタップ / hover / update が全経路で成立する', () => {
@@ -4129,8 +4131,8 @@ describe('TitleScene の BEST 読み出し (Issue #45)', () => {
     const scene = makeScene()
     // 内訳: 下線 1 + メイン段 4 + 選択段 4 + 問題段 1 +
     // 問題段の人数行 2 (Issue #223) + つづきから 1 +
-    // BEST 読み出し 1 (Issue #45) = 14。
-    expect(scene.children.length).toBe(14)
+    // BEST 読み出し 1 (Issue #45) + あそびかた行 1 (Issue #365) = 15。
+    expect(scene.children.length).toBe(15)
     expect(scene.children).toContain(scene.bestReadout)
   })
 })

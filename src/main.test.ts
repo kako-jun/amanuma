@@ -601,19 +601,21 @@ describe('main.ts 静的ガード (Issue #146)', () => {
         /void sceneManager\.navigateTo\('title'\)\n\s*setActiveScene\('title'\)/g
       )
     ).toHaveLength(1)
-    // コード全体の navigateTo 呼び出しは上記 10 箇所ちょうど (定義・コメント除く)。
+    // コード全体の navigateTo 呼び出しは上記 12 箇所ちょうど (定義・コメント除く)。
     // 内訳: main 側 7 箇所 (bootstrap / exit / onBack / options /
     // startSingle / startBattle / result onTitle — Issue #150 で
     // showResult の navigateTo('result') が無くなった分だけ #146 時点の
     // 8 箇所から減っている) + 棋譜 (Issue #168) の showReplay 1 箇所 +
     // Issue #343 の exitReplayToResult 2 箇所 (結果復帰の
     // navigateTo(resultBase) と異常系フォールバックの
-    // navigateTo('title'))。
-    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(10)
-    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(12)
-    // 12 = 定義 1 + 呼び出し 11 (bootstrap / exit / onBack / options /
+    // navigateTo('title')) + Issue #365 のあそびかた 2 箇所
+    // (onTitleAction の 'howto' 遷移と HowToScene の onBack)。
+    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(12)
+    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(14)
+    // 14 = 定義 1 + 呼び出し 13 (bootstrap / exit / onBack / options /
     // startSingle / startBattle / showResult 本体 / result onTitle /
-    // showReplay / exitReplayToResult の 2 呼び出し)。
+    // showReplay / exitReplayToResult の 2 呼び出し + Issue #365 の
+    // あそびかた 2 呼び出し (onTitleAction 'howto' / HowToScene onBack))。
   })
 
   it("T146-D1: onTitleAction の case 'options' が setActiveScene('options') + navigateTo('options') を持つ", () => {
@@ -999,8 +1001,11 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     // exitReplayToResult 化 (結果復帰 + フォールバックの 2 遷移が、
     // 旧 onExit の title 遷移 1 件と置き換わった差分) であり、#169 の
     // 問題開始経路の新規遷移ではない。
-    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(10)
-    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(12)
+    // 注: #365 で 12 / 14 へ再導出: 増分 +2 / +2 はあそびかた画面の
+    // 遷移 (onTitleAction の 'howto' と HowToScene の onBack) であり、
+    // #169 の問題開始経路の新規遷移ではない。
+    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(12)
+    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(14)
   })
 
   it('P169-MN-03 [S]: リンクからの問題開始は problemLink !== null ガードの中でのみ起きる', () => {
@@ -1606,7 +1611,8 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
     // 本ファイル冒頭の流儀どおり禁止するのは文字列リテラルとしての使用。
     expect(titleSceneSource).not.toContain("'exit'")
     expect(titleSceneSource).not.toContain("'終了'")
-    // TitleAction の型宣言は 5 値ちょうど (problem は Issue #187)。
+    // TitleAction の型宣言は 6 値ちょうど (problem は Issue #187、
+    // howto は Issue #365)。
     // Issue #287: prettier が宣言を複数行へ折り返すため、宣言全体
     // (次の空行まで) を切り出し空白を 1 行形へ正規化してから比べる。
     const typeDecl = (source: string, marker: string): string => {
@@ -1625,7 +1631,7 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
         .trim()
     }
     expect(typeDecl(titleSceneSource, 'export type TitleAction')).toBe(
-      "export type TitleAction = 'single' | 'battle' | 'problem' | 'options' | 'continue'"
+      "export type TitleAction = 'single' | 'battle' | 'problem' | 'options' | 'continue' | 'howto'"
     )
     // main の振り分けにも exit 分岐は無い。
     const body = functionBody(
@@ -1633,9 +1639,10 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
       'function onTitleAction(action: TitleAction): void'
     )
     expect(body).not.toContain("case 'exit'")
-    // plates の TitleMenuKind にも exit は無く、URL 表は言語ごとに 5 種ちょうど。
+    // plates の TitleMenuKind にも exit は無く、URL 表は言語ごとに 6 種ちょうど
+    // (howto は Issue #365)。
     expect(typeDecl(platesSource, 'export type TitleMenuKind')).toBe(
-      "export type TitleMenuKind = 'continue' | 'single' | 'battle' | 'problem' | 'options'"
+      "export type TitleMenuKind = 'continue' | 'single' | 'battle' | 'problem' | 'options' | 'howto'"
     )
     const urlsBody = functionBody(platesSource, 'const TITLE_MENU_URLS')
     for (const lang of ['ja', 'en'] as const) {
@@ -1651,6 +1658,7 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
         'battle',
         'problem',
         'options',
+        'howto',
       ])
     }
   })
