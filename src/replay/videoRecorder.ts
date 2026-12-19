@@ -1,12 +1,20 @@
 /**
- * リプレイ全編動画の録画 (Issue #345)。
+ * リプレイ全編動画の録画 (Issue #345、Issue #352 で完了受け渡しと
+ * 破棄停止を追加)。
  *
  * リプレイ画面の再生を、ブラウザ標準の `MediaRecorder` で軽い動画
- * ファイルとして保存する。映像はゲーム canvas の
+ * ファイルとして録画する。映像はゲーム canvas の
  * `captureStream(30)`、音声は効果音だけを `SoundManager` の SE タップ
  * (Issue #345、`beginSeRecording`) から借り、1 本の `MediaStream` に
  * 合成して録画する。BGM (HTMLAudio) は一切接続しない (録音されるのは
  * SE バスを通る効果音のみ)。
+ *
+ * 録画の完了した Blob は即ダウンロードせず、完了 callback
+ * (`onComplete`) で呼び出し側 (ReplayScene) へ渡して保持させる
+ * (Issue #352)。保存 / 共有は ready 状態で動画行をタップしたときに
+ * シーン側が行う。また、停止には Blob を渡す通常停止 (`stop`) と
+ * 渡さずに破棄する破棄停止 (`abort`) の 2 種があり、エンコード中の
+ * 手動操作・離脱・差し替えでは `abort` で破棄する (Issue #352)。
  *
  * 形式はブラウザ任せ: 候補を上から `MediaRecorder.isTypeSupported`
  * で試し、最初に通ったものを使う (WebM 優先、Safari は MP4 に落ちる)。
@@ -15,7 +23,7 @@
  *
  * 設計 (sampleBank.ts の流儀):
  * - 依存は注入可能: canvas 取得、音声ストリームの貸出 / 返却、
- *   `MediaRecorder` / `MediaStream` のコンストラクタ、保存 callback、
+ *   `MediaRecorder` / `MediaStream` のコンストラクタ、完了 callback、
  *   現在時刻。テストではモックを差し替えられる。
  * - **機能検出で黙って無効化**される: `MediaRecorder` が無い /
  *   `captureStream` が無い / 形式候補が全滅のいずれかでは
@@ -111,10 +119,18 @@ export interface ReplayVideoRecorderDeps {
    * canvas のストリームをそのまま使うため不要)。
    */
   mediaStreamCtor?: typeof MediaStream | null
-  /** 録画完了した Blob の保存先 (ダウンロード実行は呼び出し側)。 */
-  onSave: (blob: Blob, filename: string) => void
   /**
-   * 録画中エラーの通知先 (任意、保存 callback とは別口)。録画中に
+   * 録画が正常停止で完了した Blob の受け渡し先 (Issue #352)。
+   * ダウンロードはここでは行わない: 受け取った側 (ReplayScene) が
+   * Blob を保持し、ready 状態で動画行がタップされたときに保存 /
+   * 共有する。破棄停止 (`abort`)・録画中エラーでは呼ばれない。
+   * 第 3 引数は録画セッションの世代番号 (`sessionId()` と同じ値):
+   * 受け取り側が、差し替え・破棄を跨いだ旧セッション由来の遅延
+   * 完了を捨てるための世代ガードに使う。
+   */
+  onComplete: (blob: Blob, filename: string, sessionId: number) => void
+  /**
+   * 録画中エラーの通知先 (任意、完了 callback とは別口)。録画中に
    * `MediaRecorder.onerror` が発火したら、録画状態を畳み音声貸出を
    * 返却したうえで、ここへエラー ( `MediaRecorderErrorEvent.error`、
    * 取れなければイベント自体) を渡す。部分チャンクは保存しない
@@ -134,15 +150,30 @@ export interface ReplayVideoRecorderLike {
   isSupported(): boolean
   /** 録画中か。 */
   isRecording(): boolean
+  /**
+   * 最後に開始した録画セッションの世代番号 (Issue #352)。開始が
+   * 成功するたびに 1 ずつ増える (未開始は 0)。完了 callback には
+   * そのセッションの世代番号が同伴し、受け取り側 (ReplayScene)
+   * は現在の世代と一致する完了だけを受け入れる (世代ガード)。
+   */
+  sessionId(): number
   /** 録画を開始する。開始できたら true (失敗時は状態を変えない)。 */
   start(): boolean
   /**
-   * 録画を停止する (保存 callback へ Blob が渡るのは停止完了時)。
+   * 録画を停止する (完了 callback へ Blob が渡るのは停止完了時)。
    * 停止は非同期に完了するため、停止処理中 (onstop 未着) の
    * 2 回目以降の呼び出しは no-op (実 MediaRecorder は inactive 状態
    * での再 stop が throw するため、二重に委譲しない)。
    */
   stop(): void
+  /**
+   * 録画を破棄停止する (Issue #352)。停止完了しても完了 callback へ
+   * Blob は渡らず、チャンクは破棄される。後始末 (音声貸出の返却・
+   * 終了通知) は通常停止と同じ。録画中でなければ何もしない。
+   * 通常停止の処理中 (onstop 未着) に呼ばれた場合は、その停止を
+   * 破棄へ格上げする (完了しても Blob は渡らない)。
+   */
+  abort(): void
   /**
    * 録画が実際に終わった (状態が idle に戻った) ことの通知を購読
    * する。停止は非同期に完了するため、`stop()` を呼んだ直後はまだ
@@ -151,6 +182,16 @@ export interface ReplayVideoRecorderLike {
    * 1 回につきちょうど 1 回発火する。戻り値は購読解除関数。
    */
   onRecordingEnded(listener: () => void): () => void
+  /**
+   * 録画中エラーの通知を購読する (Issue #352 レビュー S1)。
+   * `deps.onError` (生成側 = main.ts のログ配線) とは別口で、利用側
+   * (ReplayScene) が受け入れ世代の無効化など自身の状態後始末を
+   * 行うための口。発火順序は終了通知 (`onRecordingEnded`) より
+   * **先**: 終了通知側で保留中の自動開始が再試行され新しい世代が
+   * 立つ場合に、その新しい世代をエラー側の無効化が巻き添えに
+   * しないため。戻り値は購読解除関数。
+   */
+  onRecordingError(listener: (error: unknown) => void): () => void
 }
 
 export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
@@ -170,8 +211,23 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
    * onstop が発火せず保存が丸ごと失われる。
    */
   private stopRequested = false
+  /**
+   * 破棄停止フラグ (Issue #352)。`abort()` が呼ばれたら true になり、
+   * onstop 到着時に Blob を作らずチャンクを破棄する (完了 callback
+   * は呼ばない)。通常停止の処理中に `abort()` が来た場合もこの
+   * フラグで破棄へ格上げする。状態リセット時に false へ戻す。
+   */
+  private discardOnStop = false
+  /**
+   * 録画セッションの世代番号 (Issue #352)。開始が成功するたびに
+   * 1 ずつ増える。完了受け渡しに同伴させ、受け取り側の世代
+   * ガード (現在のセッションからの完了だけを受け入れる) に使う。
+   */
+  private sessionCounter = 0
   /** 録画終了 (idle 復帰) の購読者。 */
   private readonly endedListeners = new Set<() => void>()
+  /** 録画中エラーの購読者 (Issue #352 レビュー S1)。 */
+  private readonly errorListeners = new Set<(error: unknown) => void>()
 
   constructor(deps: ReplayVideoRecorderDeps) {
     this.deps = deps
@@ -185,6 +241,32 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
     this.endedListeners.add(listener)
     return () => {
       this.endedListeners.delete(listener)
+    }
+  }
+
+  /**
+   * 録画中エラーの通知を購読する (ReplayVideoRecorderLike 参照)。
+   * 購読解除は戻り値の関数で行う。
+   */
+  onRecordingError(listener: (error: unknown) => void): () => void {
+    this.errorListeners.add(listener)
+    return () => {
+      this.errorListeners.delete(listener)
+    }
+  }
+
+  /**
+   * 録画中エラーを購読者へ知らせる。終了通知より先に呼ぶ
+   * (ReplayVideoRecorderLike の発火順序の注記参照)。購読者側の
+   * 例外は録画側へ漏らさない。
+   */
+  private notifyRecordingError(error: unknown): void {
+    for (const listener of [...this.errorListeners]) {
+      try {
+        listener(error)
+      } catch {
+        /* 購読先の例外は録画側へ漏らさない (状態は既に畳んである) */
+      }
     }
   }
 
@@ -241,6 +323,16 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
 
   isRecording(): boolean {
     return this.recorder !== null
+  }
+
+  /**
+   * 最後に開始した録画セッションの世代番号 (開始成功ごとに +1、
+   * 未開始は 0)。onstop の完了受け渡しには、その録画を開始した
+   * 時点の世代番号を同伴させる (クロージャで捕捉するため、後続
+   * セッションの開始に影響されない)。
+   */
+  sessionId(): number {
+    return this.sessionCounter
   }
 
   /**
@@ -305,30 +397,38 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
     }
     this.chunks = []
     this.mimeType = mimeType
+    // 世代番号は開始成功時に確定する (onstop はその後にしか来ない
+    // ため、クロージャは確定後の値を読む)。
+    let sessionId = 0
     recorder.ondataavailable = (event: BlobEvent): void => {
       if (event.data && event.data.size > 0) this.chunks.push(event.data)
     }
     recorder.onstop = (): void => {
       recorder.onerror = null
+      const discard = this.discardOnStop
       const type = this.mimeType ?? mimeType
       // Blob の type は選択した mimeType 全体 (codecs 指定込み) で、
       // 実 MediaRecorder が生成する Blob の type と同じになる。
-      const blob = new Blob(this.chunks, { type })
+      // 破棄停止 (Issue #352) では Blob 自体を作らない。
+      const blob = discard ? null : new Blob(this.chunks, { type })
       this.chunks = []
       this.recorder = null
       this.mimeType = null
       this.stopRequested = false
+      this.discardOnStop = false
       this.releaseAudio()
       // 停止が実際に完了した (idle に戻った) ことを購読者へ知らせる。
-      // 保存 callback より先に通知し、保存側で例外が起きても購読者の
-      // 状態追随 (ReplayScene のラベル復帰) が巻き添えにならない
-      // ようにする。
+      // 完了 callback より先に通知し、受け渡し側で例外が起きても
+      // 購読者の状態追随 (ReplayScene のラベル復帰) が巻き添えに
+      // ならないようにする。
       this.notifyRecordingEnded()
-      const filename = replayVideoFilename(
-        this.deps.nowFn?.() ?? new Date(),
-        videoFileExtension(type)
-      )
-      this.deps.onSave(blob, filename)
+      if (blob !== null) {
+        const filename = replayVideoFilename(
+          this.deps.nowFn?.() ?? new Date(),
+          videoFileExtension(type)
+        )
+        this.deps.onComplete(blob, filename, sessionId)
+      }
     }
     recorder.onerror = (event: Event): void => {
       this.handleRecorderError(recorder, event)
@@ -346,18 +446,40 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
     }
     this.recorder = recorder
     this.stopRequested = false
+    this.discardOnStop = false
+    // 開始が成功した時点で新しい世代になる。
+    sessionId = ++this.sessionCounter
     return true
   }
 
   /**
-   * 録画を停止する。チャンクの Blob 化と保存 callback への受け渡しは
-   * MediaRecorder の onstop で行う (停止は非同期に完了する)。
-   * 録画中でなければ何もしない。停止処理中の 2 回目以降の呼び出しも
-   * 何もしない (停止要求済みフラグ、フィールドの注記参照)。
+   * 録画を停止する。チャンクの Blob 化と完了 callback への受け渡し
+   * は MediaRecorder の onstop で行う (停止は非同期に完了する)。
+   * 録画中でなければ何もしない。停止処理中の 2 回目以降の呼び出し
+   * も何もしない (停止要求済みフラグ、フィールドの注記参照)。
    */
   stop(): void {
+    this.requestStop(false)
+  }
+
+  /**
+   * 録画を破棄停止する (Issue #352)。停止完了しても Blob は渡らず、
+   * チャンクは破棄される。通常停止の処理中に呼ばれた場合は、その
+   * 停止を破棄へ格上げする (フラグだけ立て、実レコーダへの二重の
+   * stop 委譲はしない)。録画中でなければ何もしない。
+   */
+  abort(): void {
+    this.requestStop(true)
+  }
+
+  /**
+   * 停止要求の実体。`discard` が true なら破棄フラグを立ててから
+   * 実レコーダの stop を 1 回だけ委譲する。
+   */
+  private requestStop(discard: boolean): void {
     const recorder = this.recorder
     if (recorder === null) return
+    if (discard) this.discardOnStop = true
     // 停止処理中 (1 回目の stop は受理済みで onstop 未着) の再 stop は
     // no-op。実 MediaRecorder へ二重に委譲すると inactive 状態での
     // stop が throw し、後始末でキュー済み onstop を潰して保存が
@@ -367,11 +489,14 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
     this.stopRequested = true
     try {
       recorder.stop()
-    } catch {
+    } catch (error) {
       // ここに来るのは stop が一度も受理されていない場合だけ
       // (2 回目以降は上のフラグで弾かれる)。stop 自体が投げる壊れた
       // 実装では onstop が来ない前提で、状態だけを畳んで音声貸出を
-      // 返す。
+      // 返す。完了受け渡しはハンドラを外した時点で構造的に起きない
+      // が、エラー経路の契約 (エラー通知 → 終了通知の順、Issue #352
+      // レビュー S1 / 第2ラウンド N-R2-1) はここでも統一し、利用側の
+      // 受け入れ世代が残留しないようにする。
       recorder.ondataavailable = null
       recorder.onstop = null
       recorder.onerror = null
@@ -379,7 +504,9 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
       this.chunks = []
       this.mimeType = null
       this.stopRequested = false
+      this.discardOnStop = false
       this.releaseAudio()
+      this.notifyRecordingError(error)
       this.notifyRecordingEnded()
     }
   }
@@ -388,7 +515,7 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
    * 録画中エラー (MediaRecorder の onerror) の後始末。録画中フラグと
    * 音声貸出を残留させず、次回 start が可能な状態へ戻す。部分
    * チャンクは保存しない (ハンドラを外すので、エラー後に onstop が
-   * 遅れて来ても保存は起きない)。エラーは保存 callback とは別口の
+   * 遅れて来ても保存は起きない)。エラーは完了 callback とは別口の
    * `deps.onError` で呼び出し側へ知らせる。
    */
   private handleRecorderError(recorder: MediaRecorder, event: Event): void {
@@ -401,12 +528,18 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
     this.chunks = []
     this.mimeType = null
     this.stopRequested = false
+    this.discardOnStop = false
     this.releaseAudio()
+    const error = (event as { error?: unknown }).error ?? event
+    // Issue #352 レビュー S1: 利用側 (ReplayScene) のエラー購読へは
+    // 終了通知より先に知らせる。終了通知側で保留中の自動開始が
+    // 再試行され新しい受け入れ世代が立った後に、エラー側の
+    // 無効化がそれを巻き添えにしないため。
+    this.notifyRecordingError(error)
     // エラー復帰でも録画は終わっている: 購読者 (ReplayScene の
     // ラベル等) が「録画中」のまま残らないよう、エラー通知とは
     // 別に終了を通知する。
     this.notifyRecordingEnded()
-    const error = (event as { error?: unknown }).error ?? event
     try {
       this.deps.onError?.(error)
     } catch {

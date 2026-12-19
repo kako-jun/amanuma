@@ -39,8 +39,8 @@ describe('i18n 辞書 (Issue #203)', () => {
     localStorage.clear()
   })
 
-  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 45 (#346 でハイライト用 7 キーを追加し計画追加で replayShareAll を追加 (replayRecording は GIF 化で replayCreating へ置換)、#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / battleMovesDetail / replayInitialStep / replayStep) を両言語から削除、#267 で panel* キーを単一エディタ構成の 5 件へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し両言語から削除、#343 で replayToTitle を削除しリプレイ左上は backButton 既定へ、#345 でリプレイ動画行の 2 キー (replayVideo / replayVideoStop) を追加)', () => {
-    expect(Object.keys(STRINGS.ja)).toHaveLength(45)
+  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 47 (#346 でハイライト用 7 キーを追加し計画追加で replayShareAll を追加 (replayRecording は GIF 化で replayCreating へ置換)、#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / battleMovesDetail / replayInitialStep / replayStep) を両言語から削除、#267 で panel* キーを単一エディタ構成の 5 件へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し両言語から削除、#343 で replayToTitle を削除しリプレイ左上は backButton 既定へ、#345 でリプレイ動画行の 2 キー (replayVideo / replayVideoStop) を追加、#352 で replayVideoStop を削除し動画行の状態ラベル 3 キー (replayVideoEncoding / replayVideoSave / replayVideoShare) を追加)', () => {
+    expect(Object.keys(STRINGS.ja)).toHaveLength(47)
     expect(Object.keys(STRINGS.en).sort()).toEqual(
       Object.keys(STRINGS.ja).sort()
     )
@@ -71,7 +71,7 @@ describe('i18n 辞書 (Issue #203)', () => {
     }
   })
 
-  it('I18N-04: STRINGS.ja は現在の ja 文言 45 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除、#256 の区切り統一込み、#267 で panel* キーを単一エディタ構成へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し削除、#343 で replayToTitle を削除、#345 で replayVideo / replayVideoStop を追加、#346 でハイライト用 7 キーを追加)', () => {
+  it('I18N-04: STRINGS.ja は現在の ja 文言 47 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除、#256 の区切り統一込み、#267 で panel* キーを単一エディタ構成へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し削除、#343 で replayToTitle を削除、#345 で replayVideo / replayVideoStop を追加、#346 でハイライト用 7 キーを追加、#352 で replayVideoStop を削除し replayVideoEncoding / replayVideoSave / replayVideoShare を追加)', () => {
     expect(STRINGS.ja).toEqual({
       modeTimeAttack: 'タイムアタック',
       modeScoreAttack: 'スコアアタック',
@@ -112,7 +112,9 @@ describe('i18n 辞書 (Issue #203)', () => {
       replayCreating: 'ハイライト作成中',
       replayShareAll: '全部シェア',
       replayVideo: '動画',
-      replayVideoStop: '停止',
+      replayVideoEncoding: '作成中',
+      replayVideoSave: '保存',
+      replayVideoShare: 'シェア',
       panelStartButton: 'はじめる',
       panelSeedPlaceholder: 'シード',
       panelJsonPlaceholder: '問題JSON または 問題URL を入力',
@@ -349,5 +351,12 @@ describe('i18n 辞書 (Issue #203)', () => {
     for (const [key, value] of Object.entries(STRINGS.en)) {
       expect(value, `STRINGS.en.${key}`).not.toMatch(/problem/i)
     }
+  })
+
+  it('N352-QA-31: #345 で追加され #352 で廃止された replayVideoStop キーは ja / en 両辞書に存在しない (不在の固定)', () => {
+    expect('replayVideoStop' in STRINGS.ja).toBe(false)
+    expect('replayVideoStop' in STRINGS.en).toBe(false)
+    expect(Object.keys(STRINGS.ja)).not.toContain('replayVideoStop')
+    expect(Object.keys(STRINGS.en)).not.toContain('replayVideoStop')
   })
 })

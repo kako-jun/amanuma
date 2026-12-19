@@ -46,6 +46,7 @@ import {
   kifuFilename,
 } from './kifu/download'
 import { ReplayVideoRecorder } from './replay/videoRecorder'
+import { NavigatorVideoShare } from './replay/videoShare'
 import { simulateKifu } from './kifu/replay'
 import { detectHighlights } from './kifu/highlights'
 import { GifClipRecorder } from './replay/gifClipRecorder'
@@ -759,16 +760,30 @@ async function bootstrap(): Promise<void> {
       }
     },
   })
-  // 動画録画 (Issue #345): canvas の映像 + SoundManager の SE タップ
-  // (効果音のみ、BGM は接続しない) を MediaRecorder で録る。保存は
-  // 棋譜ダウンロードと同じアンカー方式の Blob 版。未対応環境では
-  // ReplayScene 側が動画行自体を出さない。
+  // 動画録画 (Issue #345、Issue #352 で自動エンコード化): canvas の
+  // 映像 + SoundManager の SE タップ (効果音のみ、BGM は接続しない)
+  // を MediaRecorder で録る。リプレイを開くとエンコードが自動で
+  // 始まり、完了した Blob は即ダウンロードせず ReplayScene が
+  // 保持する (ready 状態)。ready の動画行は、共有できる環境では
+  // Web Share API のファイル共有 (NavigatorVideoShare)、できない
+  // 環境ではダウンロードが導線になる。未対応環境では ReplayScene
+  // 側が動画行自体を出さない。
   const replayVideoRecorder = new ReplayVideoRecorder({
     getCanvas: () =>
       app.canvas instanceof HTMLCanvasElement ? app.canvas : null,
     getAudioStream: () => sound.beginSeRecording(),
     releaseAudioStream: () => sound.endSeRecording(),
-    onSave: (blob, filename) => downloadBlobFile(filename, blob),
+    // 完了した Blob はシーンへ渡して保持させる (Issue #352)。
+    // 世代番号も同伴させ、シーン側の世代ガード (現在の録画
+    // セッションからの完了だけを受け入れる) に使う。
+    // replayScene はこの直後に生成されるため、完了 callback が
+    // 実際に呼ばれる時点 (録画停止の完了時) には代入済みである。
+    onComplete: (blob, filename, sessionId) =>
+      replayScene.acceptEncodedVideo(blob, filename, sessionId),
+    // エラーのログはここ (生成側の配線) が担う。シーン側の後始末
+    // (受け入れ世代の無効化と idle 復帰、Issue #352 レビュー S1)
+    // は、レコーダのエラー購読 (onRecordingError) 経由で
+    // ReplayScene 自身が購読して行う。
     onError: error =>
       console.error('[amanuma] replay video recording failed:', error),
   })
@@ -778,6 +793,10 @@ async function bootstrap(): Promise<void> {
     // リプレイ再生 SE (Issue #345): 共有 SoundManager を渡す。
     soundManager: sound,
     videoRecorder: replayVideoRecorder,
+    // 完成動画の共有 (主導線) とダウンロード (フォールバック、
+    // Issue #352)。ダウンロードは棋譜と同じアンカー方式の Blob 版。
+    videoShare: new NavigatorVideoShare(),
+    onDownloadVideo: (blob, filename) => downloadBlobFile(filename, blob),
     clipRecorder,
   })
   replayScene.x = SCENE_TRANSFORMS.replay.x
