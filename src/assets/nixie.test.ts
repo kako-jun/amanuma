@@ -55,7 +55,11 @@ describe('nixie アートワーク (Issue #109)', () => {
 
   it('NXA-03: 読み込み成功で getter がテクスチャを返す', async () => {
     vi.resetModules()
-    const fake = { width: 96, height: 144 } as unknown as Texture
+    const fake = {
+      width: 96,
+      height: 144,
+      source: { autoGenerateMipmaps: false },
+    } as unknown as Texture
     vi.doMock('pixi.js', () => ({
       Assets: { load: vi.fn(() => Promise.resolve(fake)) },
       Texture: { from: vi.fn(() => ({ source: { wrapMode: '' } })) },
@@ -75,7 +79,11 @@ describe('nixie アートワーク (Issue #109)', () => {
 
   it('NXA-04: 1 点 (数字 3) だけ読み込みに失敗しても全体は解決し、その点だけ null になる', async () => {
     vi.resetModules()
-    const fake = { width: 96, height: 144 } as unknown as Texture
+    const fake = {
+      width: 96,
+      height: 144,
+      source: { autoGenerateMipmaps: false },
+    } as unknown as Texture
     vi.doMock('pixi.js', () => ({
       Assets: {
         load: vi.fn((url: string) =>
@@ -102,7 +110,11 @@ describe('nixie アートワーク (Issue #109)', () => {
 
   it('NXA-04b: ドット 1 点だけ読み込みに失敗しても全体は解決し、その点だけ null になる (Issue #228)', async () => {
     vi.resetModules()
-    const fake = { width: 96, height: 144 } as unknown as Texture
+    const fake = {
+      width: 96,
+      height: 144,
+      source: { autoGenerateMipmaps: false },
+    } as unknown as Texture
     vi.doMock('pixi.js', () => ({
       Assets: {
         load: vi.fn((url: string) =>
@@ -118,6 +130,39 @@ describe('nixie アートワーク (Issue #109)', () => {
     expect(mod.getNixieDotTexture()).toBeNull()
     expect(mod.getNixieDigitTextures().every(t => t === fake)).toBe(true)
     expect(mod.getNixieColonTexture()).toBe(fake)
+    vi.doUnmock('pixi.js')
+  })
+
+  it('NXA-06: 読み込んだ全点でミップマップ生成が有効になる (Issue #358、小さい行の縮小サンプリング適正化)', async () => {
+    vi.resetModules()
+    const fake = {
+      width: 96,
+      height: 144,
+      source: { autoGenerateMipmaps: false },
+    } as unknown as Texture
+    vi.doMock('pixi.js', () => ({
+      Assets: { load: vi.fn(() => Promise.resolve(fake)) },
+      Texture: { from: vi.fn(() => ({ source: { wrapMode: '' } })) },
+    }))
+    const mod = await import('./nixie')
+    await mod.loadNixieTextures()
+    // 数字・記号・文字の全点が同じ fake を共有するため、フラグが
+    // 立っていることを全 getter の返り値で確認する。
+    const all = [
+      ...mod.getNixieDigitTextures(),
+      mod.getNixiePlusTexture(),
+      mod.getNixieColonTexture(),
+      mod.getNixieDotTexture(),
+      ...mod.getNixieLetterTextures(),
+    ]
+    expect(all).toHaveLength(18)
+    for (const t of all) {
+      expect(t).toBe(fake)
+      expect(
+        (t as unknown as { source: { autoGenerateMipmaps: boolean } }).source
+          .autoGenerateMipmaps
+      ).toBe(true)
+    }
     vi.doUnmock('pixi.js')
   })
 
@@ -171,7 +216,11 @@ describe('nixie 文字グリフ (Issue #330)', () => {
     load: (url: string, fake: Texture) => Promise<unknown>
   ) {
     vi.resetModules()
-    const fake = { width: 96, height: 144 } as unknown as Texture
+    const fake = {
+      width: 96,
+      height: 144,
+      source: { autoGenerateMipmaps: false },
+    } as unknown as Texture
     vi.doMock('pixi.js', () => ({
       Assets: {
         load: vi.fn((url: string) => load(String(url), fake)),
@@ -251,7 +300,11 @@ describe('nixie 文字グリフ (Issue #330)', () => {
     try {
       // 1 回失敗 → リトライ成功。
       vi.resetModules()
-      const fake = { width: 96, height: 144 } as unknown as Texture
+      const fake = {
+        width: 96,
+        height: 144,
+        source: { autoGenerateMipmaps: false },
+      } as unknown as Texture
       let attempts = 0
       let letterHUrl: string | null = null
       vi.doMock('pixi.js', () => ({
@@ -345,7 +398,11 @@ describe('loadOrNull のリトライと警告 (Issue #269, nixie)', () => {
     digit3Load: (attempt: number, fake: Texture) => Promise<unknown>
   ) {
     vi.resetModules()
-    const fake = { width: 96, height: 144 } as unknown as Texture
+    const fake = {
+      width: 96,
+      height: 144,
+      source: { autoGenerateMipmaps: false },
+    } as unknown as Texture
     let attempts = 0
     let digit3Url: string | null = null
     vi.doMock('pixi.js', () => ({

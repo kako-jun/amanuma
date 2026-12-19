@@ -193,6 +193,10 @@ function getSlashTexture(): Texture | null {
     ctx.lineTo(42, 14)
     ctx.stroke()
     slashTextureCache = Texture.from(canvas)
+    // Issue #358: 手数行 (18px) では 8 倍縮小になるため、グリフ原画
+    // (src/assets/nixie.ts) と同じくミップマップ生成を有効にし、
+    // 縮小サンプリングで斜線が欠落しないようにする。
+    slashTextureCache.source.autoGenerateMipmaps = true
   } catch {
     slashTextureCache = null
   }
