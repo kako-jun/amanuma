@@ -4,6 +4,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createInitialGameState, type GameState } from '../types/GameState'
 import {
+  KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX,
+  NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX,
+  PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX,
+  PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX,
+  PREV_BUTTON_MAX_DISPLAY_WIDTH_PX,
   REPLAY_STEP_INTERVAL_MS,
   ReplayScene,
   type ControlButton,
@@ -2334,5 +2339,25 @@ describe('ReplayScene 操作行の判定幅 = 実測記録の定数方式 (Issue
       expect(count, `ボタン "${label}" の width 読み取り回数`).toBe(0)
     }
     expectAllFloors(scene)
+  })
+
+  it('QA340-P11: 実測最大表示幅の定数値そのものをピンする (値の誤り・rowHitWidthPx 呼び出し削除の変異を落とす)', () => {
+    // 定数が未 export だった間は、定数を誤値にする変異も
+    // rowHitWidthPx 呼び出しを消す変異も、判定が下限のまま変わらない
+    // ため全テストを通過しうる状態だった (レビュー指摘 S4)。
+    // export された定数の値を直接固定し、あわせて「現行では
+    // 判定 = 下限」という仕様の前提条件 (全定数が下限未満) も固定する。
+    // 将来フォント変更で実測が下限を超えたら本ピンが落ち、
+    // max() 側 (下限の見直し) を促す。
+    expect(PREV_BUTTON_MAX_DISPLAY_WIDTH_PX).toBe(129.1)
+    expect(NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX).toBe(129.6)
+    expect(PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX).toBe(206.9)
+    expect(PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX).toBe(120.0)
+    expect(KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX).toBe(117.4)
+    expect(PREV_BUTTON_MAX_DISPLAY_WIDTH_PX).toBeLessThan(140)
+    expect(NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX).toBeLessThan(140)
+    expect(PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX).toBeLessThan(240)
+    expect(PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX).toBeLessThan(240)
+    expect(KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX).toBeLessThan(140)
   })
 })
