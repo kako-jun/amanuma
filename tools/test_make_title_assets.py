@@ -365,6 +365,17 @@ class MenuItems(unittest.TestCase):
             ],
         )
 
+    def test_howto_is_last_and_existing_five_order_unchanged(self):
+        # Issue #365 regression: the howto entry is appended at the
+        # end only; the pre-existing five items keep their order.
+        suffixes = [item[0] for item in gen.MENU_ITEMS]
+        self.assertEqual(
+            suffixes[:5],
+            ["continue", "single", "battle", "problem", "options"],
+        )
+        self.assertEqual(suffixes[-1], "howto")
+        self.assertEqual(len(suffixes), 6)
+
     def test_exactly_one_battle_entry_with_renamed_labels(self):
         battle = [item for item in gen.MENU_ITEMS if item[0] == "battle"]
         self.assertEqual(battle, [("battle", "バトル", "BATTLE")])
