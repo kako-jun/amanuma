@@ -231,7 +231,7 @@ describe('main.ts 静的ガード (Issue #342: 退出 = 中断)', () => {
     return braceMatch(exit, exit.indexOf('{', ifAt))
   }
 
-  it('T342-21 [S]: single 退出は保存結果を saved で受け、成功時だけ候補化する。persist 本体は保存→読み戻しの三項で返す (最重要)', () => {
+  it('T342-21 [S]: single 退出は保存結果を saved で受け、成功時だけ候補化する。persist 本体は保存→読み戻しの順で、失敗時は候補を作らない (最重要)', () => {
     const exit = exitBody()
     // 保存結果は saved に受ける (呼びっぱなしにしない)。
     expect(exit).toContain('const saved = persistSingleRunIfResumable()')
@@ -242,13 +242,20 @@ describe('main.ts 静的ガード (Issue #342: 退出 = 中断)', () => {
     const block = savedIfBlock(exit)
     expect(block).toContain('pendingContinue = saved')
     // persist 本体: 保存できた場合だけスロットを読み戻して返し、
-    // 失敗したら候補を作らない (三項そのものを固定する)。
+    // 失敗したら候補を作らない。完全な文面ではなく意図を固定する
+    // (レビュー N2): 本体内で saveGameState が loadGameState より
+    // 前に現れる (候補はライブ参照でなく保存スロットの読み戻し) ことと、
+    // 読み戻しの後ろに失敗側の分岐として null を返す三項があること。
     const persist = functionBody(
       mainSource,
       'function persistSingleRunIfResumable(): GameState | null'
     )
-    expect(persist).toContain(
-      'return saveGameState(state) ? loadGameState() : null'
+    const iSave = persist.indexOf('saveGameState(')
+    const iLoad = persist.indexOf('loadGameState(')
+    expect(iSave).toBeGreaterThanOrEqual(0)
+    expect(iLoad).toBeGreaterThan(iSave)
+    expect(persist).toMatch(
+      /saveGameState\([\s\S]*?loadGameState\(\)[\s\S]*?:\s*null\b/
     )
   })
 
