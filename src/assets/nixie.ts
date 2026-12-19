@@ -41,6 +41,11 @@
  * エフェクトと同じく装飾レイヤー: テスト (jsdom) や読み込み失敗時は
  * テクスチャが null のままで、表示コンポーネント側が plain text
  * (Inter) 表示へフォールバックするため、ゲームは壊れない。
+ *
+ * 縮小サンプリング (Issue #358): 読み込んだ全点で
+ * `source.autoGenerateMipmaps` を有効にする。小さい行では原画が
+ * 6.5〜8 倍に縮小され、ミップマップ無しでは細いフィラメントが
+ * 点状に欠落して潰れて見えたための適正化であり、原画は変えない。
  */
 import { Assets, Texture } from 'pixi.js'
 import digit0Url from './nixie-digit-0.png'
@@ -98,7 +103,18 @@ export async function loadNixieTextures(): Promise<void> {
     // 契約は維持し、最終失敗時はこの 1 点だけ null に落とす。
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        return await Assets.load<Texture>(url)
+        const texture = await Assets.load<Texture>(url)
+        // Issue #358: グリフは 96×144 の原画を小表示行 22px (約 6.5 倍
+        // 縮小)・手数/補助行 18px (8 倍縮小) で表示するため、ミップ
+        // マップ無し (Pixi 既定は autoGenerateMipmaps = false) では
+        // 細いフィラメントがサンプリングの位相で欠落し、点状に
+        // ジャギジャギして潰れて見えた。ミップマップ生成を有効にし、
+        // 縮小時は面積平均された段を読むことでストロークを連続させる
+        // (原画・質感は不変、サンプリングだけの適正化)。読み込みは
+        // bootstrap で描画前に await されるため、初回アップロード時
+        // に生成が効く。
+        texture.source.autoGenerateMipmaps = true
+        return texture
       } catch {
         // リトライへ進む (最終試行の失敗はループ後に warn する)。
       }
