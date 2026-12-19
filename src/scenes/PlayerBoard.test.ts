@@ -7557,3 +7557,126 @@ describe('PlayerBoard の干ばつカウンタ加算 (Issue #360 PB)', () => {
     expect(state.clearsSinceSeven).toBe(60)
   })
 })
+
+/**
+ * Issue #362: PlayerBoard の空中フェーズ配線 (難易度別の落下速度)。
+ *
+ * スポーン時 (spawnNextBlockWithEffects) と復元時 (initWithState で
+ * row <= SPAWN_ROW の fallingBlock を空中フェーズとして再開する経路) の
+ * どちらでも、空中フェーズ全量が `airPhaseMsForDifficulty(state.difficulty)`
+ * で再導出されることを固定する: easy 2600 / normal 2000 (= AIR_PHASE_MS) /
+ * hard 1400、未指定は normal。スポーン経路はポーズ解除時の回復スポーン
+ * (togglePause、Issue #342 M-1) を通して駆動する。
+ */
+describe('PlayerBoard の Issue #362 難易度別空中フェーズ配線', () => {
+  const boards: PlayerBoard[] = []
+
+  afterEach(() => {
+    while (boards.length > 0) {
+      const b = boards.pop()!
+      if (!b.destroyed) b.destroy()
+    }
+    vi.restoreAllMocks()
+  })
+
+  function makeBoard(state: GameState): PlayerBoard {
+    const board = new PlayerBoard({}, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    boards.push(board)
+    board.initWithState(state)
+    return board
+  }
+
+  function airMs(board: PlayerBoard): number {
+    return (board as unknown as { airPhaseRemainingMs: number })
+      .airPhaseRemainingMs
+  }
+
+  /** 空中フェーズ位置 (row = SPAWN_ROW) の fallingBlock を持つ復元用 state。 */
+  function airRestoreState(
+    difficulty: GameState['difficulty']
+  ): GameState {
+    const state = createInitialGameState()
+    state.difficulty = difficulty
+    state.fallingBlock = { value: 1, col: 2, row: SPAWN_ROW, velocity: 0 }
+    return state
+  }
+
+  /** fallingBlock 無し・ポーズ中の state (回復スポーンの入力)。 */
+  function pausedEmptyState(
+    difficulty: GameState['difficulty']
+  ): GameState {
+    const state = createInitialGameState()
+    state.difficulty = difficulty
+    state.fallingBlock = null
+    state.status = 'paused'
+    return state
+  }
+
+  it('DF362-PB1: 復元時 (row=SPAWN_ROW) の空中フェーズ全量は やさしい で 2600ms', () => {
+    const board = makeBoard(airRestoreState('easy'))
+    expect(airMs(board)).toBe(2600)
+  })
+
+  it('DF362-PB2: 復元時の空中フェーズ全量は ふつう で AIR_PHASE_MS (2000ms)', () => {
+    const board = makeBoard(airRestoreState('normal'))
+    expect(airMs(board)).toBe(AIR_PHASE_MS)
+    expect(airMs(board)).toBe(2000)
+  })
+
+  it('DF362-PB3: 復元時の空中フェーズ全量は むずかしい で 1400ms', () => {
+    const board = makeBoard(airRestoreState('hard'))
+    expect(airMs(board)).toBe(1400)
+  })
+
+  it('DF362-PB4: 復元時、難易度未指定 (旧 state) は ふつう の 2000ms で再導出される', () => {
+    const state = airRestoreState(undefined)
+    delete state.difficulty
+    const board = makeBoard(state)
+    expect(airMs(board)).toBe(AIR_PHASE_MS)
+  })
+
+  it('DF362-PB5: 復元時、水中 (row > SPAWN_ROW) の fallingBlock は難易度によらず空中フェーズ無し (0ms)', () => {
+    const state = airRestoreState('easy')
+    state.fallingBlock = { value: 1, col: 2, row: 0, velocity: 0 }
+    const board = makeBoard(state)
+    expect(airMs(board)).toBe(0)
+  })
+
+  it('DF362-PB6: スポーン時 (回復スポーン) の空中フェーズ全量は やさしい で 2600ms', () => {
+    const state = pausedEmptyState('easy')
+    const board = makeBoard(state)
+    board.togglePause() // ポーズ解除 → 回復スポーン。
+    expect(state.status).toBe('playing')
+    expect(state.fallingBlock).not.toBeNull()
+    expect(airMs(board)).toBe(2600)
+  })
+
+  it('DF362-PB7: スポーン時の空中フェーズ全量は ふつう で AIR_PHASE_MS (2000ms)', () => {
+    const state = pausedEmptyState('normal')
+    const board = makeBoard(state)
+    board.togglePause()
+    expect(state.fallingBlock).not.toBeNull()
+    expect(airMs(board)).toBe(AIR_PHASE_MS)
+    expect(airMs(board)).toBe(2000)
+  })
+
+  it('DF362-PB8: スポーン時の空中フェーズ全量は むずかしい で 1400ms', () => {
+    const state = pausedEmptyState('hard')
+    const board = makeBoard(state)
+    board.togglePause()
+    expect(state.fallingBlock).not.toBeNull()
+    expect(airMs(board)).toBe(1400)
+  })
+
+  it('DF362-PB9: スポーン時、難易度未指定 (旧 state) は ふつう の 2000ms になる', () => {
+    const state = pausedEmptyState(undefined)
+    delete state.difficulty
+    const board = makeBoard(state)
+    board.togglePause()
+    expect(state.fallingBlock).not.toBeNull()
+    expect(airMs(board)).toBe(AIR_PHASE_MS)
+  })
+})
