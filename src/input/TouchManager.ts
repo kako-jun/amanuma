@@ -5,10 +5,10 @@
  *   - バーチャルパッドは採用しない (kako-jun 明示拒否)
  *   - 画面エリアに意味を持たせる
  *
- * ジェスチャとコマンドの対応 (Issue #84 で 4 方向化):
- *   - 下スワイプ (>= 50px、縦支配) → 'drop' (ソフトドロップ)
- *   - 上スワイプ (>= 50px、縦支配) → 'hardDrop' (ハードドロップ)
- *   - タップは下記の基準で分類する。
+ * ジェスチャとコマンドの対応 (Issue #84 で 4 方向化、上下スワイプは
+ * Issue #363 で撤去):
+ *   - タップは下記の基準で分類する。ドラッグ (縦・横を問わず) は
+ *     スワイプとして扱わず、タップ扱いに倒れて開始位置で分類する。
  *   - 2 本指のひねり (Issue #110): 2 点間ベクトルの累積角度変化が
  *     +45° を超えたら 'rotateRight'、-45° を下回ったら 'rotateLeft' を
  *     1 回発火し、基準を取り直す。ひねりの組は下記の通りテリトリー
@@ -18,8 +18,7 @@
  *     を 1 回発火する。ひねりとドラッグのどちらが発火しても両方の
  *     累積をリセットし、基準 (角度・重心) を取り直す。判定は角度を
  *     先に評価し、1 回の更新で発火は最大 1 回。縦方向だけのドラッグは
- *     水平成分がほぼ 0 のため発火しない (横成分のみを数え、縦支配の
- *     打ち消しは単独スワイプと違って行わない)。
+ *     水平成分がほぼ 0 のため発火しない (横成分のみを数える)。
  *
  * タップ分類の基準 (Issue #84、左右は Issue #144 で変更):
  *   - 呼び出し側が `setTapSplitProvider` で、エリアごとの「落下
@@ -29,7 +28,9 @@
  *     1. 列ストリップ内 (rect.startPx <= x <= rect.endPx): 上下
  *        ゾーンはブロック基準 (Issue #84)。
  *       - y < rect.topPx → 'hardDrop'
- *       - y > rect.bottomPx → 'drop'
+ *       - y > rect.bottomPx → 下ゾーン (コマンドなし。長押しでのみ
+ *         'dropStart' が発火する。Issue #363 でタップ単発の 'drop'
+ *         発火は撤去)
  *       - 矩形内 (ブロック自身の上) → 移動しない (コマンドなし)
  *     2. ストリップ外: 左右はそのエリアのコンテナ中心
  *        (area.centerPx) を基準に判定する (Issue #144)。
@@ -47,7 +48,6 @@
  *     ポインタについてだけ残る (他エリアの基準は借りない)。
  *     - x < (canvas.clientWidth / 2) → 'left'
  *     - else → 'right'
- *   - スワイプ判定は provider 評価より優先する (フォールバック時も同じ)。
  *   - タップは画面のどこでも有効な入力であり、コンテナの外側だから
  *     といって無効化はしない。
  *
@@ -85,23 +85,21 @@
  * touchstart / mousedown を統一して扱う。
  *
  * 判定アルゴリズム (pointerup 時、ポインタごと):
- *   - 縦移動 dy >= swipeThresholdPx かつ |dy| > |dx| → 'drop'
- *   - 縦移動 dy <= -swipeThresholdPx かつ |dy| > |dx| → 'hardDrop'
- *   - それ以外 (移動量が小さい or 横優勢) → 開始位置でタップ分類
- *     (そのポインタのテリトリーのエリア基準。上記参照)
+ *   - 移動量によらず開始位置でタップ分類する (縦ドラッグもタップ
+ *     扱い。そのポインタのテリトリーのエリア基準。上記参照)
  *
  * 注: 通常コマンドは pointerup を見て判定するため、指を離した時点で
  * 発火する。ドラッグ中の予測発火はしない (誤動作回避)。
  *
- * 長押しソフトドロップ (Issue #105):
- *   - ブロックより下のゾーンを押したままにすると「押している間だけ
- *     加速」しなければならないが、pointerup 判定だけでは押下中は何も
- *     起きず、離した瞬間に 1 回だけ 'drop' が発火して着地まで加速が
- *     持続してしまう (ラッチ式 tryDrop のため)。これが Issue #105 の
- *     「長押し加速が効かない」現象。
- *   - 対策として、pointerdown から `dropHoldDelayMs` の間、開始位置から
- *     スワイプ閾値以上動かずに押され続けた場合に限り、開始位置を
- *     タップ分類 (dx = dy = 0) して 'drop' ゾーンなら 'dropStart' を
+ * 長押しソフトドロップ (Issue #105、Issue #363 で唯一の速落とし経路):
+ *   - ブロックより下のゾーンは「押している間だけ加速」が意味論であり、
+ *     pointerup 判定だけでは押下中は何も起きないため、保持タイマーで
+ *     開始する対コマンドとして実装した (Issue #105)。Issue #363 で
+ *     ラッチ式の速落としとタップ単発の 'drop' 発火を撤去し、速落としは
+ *     この長押し加速に一本化した: 下ゾーンの単発タップでは何も起きない。
+ *   - pointerdown から `dropHoldDelayMs` の間、開始位置から
+ *     長押し取り消し閾値以上動かずに押され続けた場合に限り、開始位置を
+ *     タップ分類して 'drop' ゾーンなら 'dropStart' を
  *     発火し、ポインタ終了 (up / cancel / blur / detach) で 'dropEnd'
  *     を発火する対コマンドにする。受け手 (PlayerBoard) は dropStart /
  *     dropEnd の間だけ、その落下ブロックに対して高速落下を適用する。
@@ -110,12 +108,10 @@
  *   - provider の評価回数・タイミングに関する既存仕様 (分類ごとに
  *     1 回、up 時点の矩形で分類) を壊さないため、provider は
  *     pointerdown では呼ばない。長押し判定はタイマー経由でのみ
- *     provider を評価する (通常のタップ/スワイプはタイマー満了前に
- *     終わるため評価回数は従来通り pointerup の 1 回だけ)。
- *   - dropStart が発火したジェスチャでは、pointerup 時のタップ分類が
- *     'drop' になっても再発火しない (長押しで既に加速済みの区間に
- *     着地まで持続するラッチを重ねないため)。下スワイプとして分類
- *     された場合は従来通り 'drop' を発火する (スワイプは離散操作)。
+ *     provider を評価する (通常のタップはタイマー満了前に終わるため
+ *     評価回数は従来通り pointerup の 1 回だけ)。
+ *   - 下ゾーンは内部分類でのみ識別し、pointerup ではコマンドを
+ *     発火しない (タップ経路の 'drop' は Issue #363 で撤去済み)。
  *   - 上ゾーンの長押しでは dropStart は発火しない。ハードドロップは
  *     従来通り pointerup で 1 回だけ発火し、長押しで連発しない。
  */
@@ -123,12 +119,21 @@
 export type TouchCommand =
   | 'left'
   | 'right'
-  | 'drop'
   | 'hardDrop'
   | 'dropStart'
   | 'dropEnd'
   | 'rotateLeft'
   | 'rotateRight'
+
+/**
+ * 開始位置の内部分類 (Issue #363)。
+ *
+ * 'drop' はコマンドではなく「列ストリップ内の下ゾーン」を表す内部
+ * マーカーで、ハンドラへは決して通知しない。下ゾーンで発火するのは
+ * 長押しの 'dropStart' / 'dropEnd' 対コマンドだけであり、単発タップの
+ * pointerup では何も発火しない。
+ */
+type TapClassification = TouchCommand | 'drop'
 
 /**
  * コマンドハンドラ (Issue #144)。
@@ -154,8 +159,12 @@ export const TWIST_ROTATE_THRESHOLD_RAD = Math.PI / 4
 export const TWIST_DRAG_THRESHOLD_PX = 50
 
 export interface TouchManagerOptions {
-  /** 下スワイプ判定の最小縦距離 (px)。既定 50。 */
-  swipeThresholdPx?: number
+  /**
+   * 長押し取り消しの移動量閾値 (px, Issue #105 / #363)。既定 50。
+   * 保持中に開始位置からこの値以上動くと長押し判定を取り消す。
+   * (旧名 swipeThresholdPx。上下スワイプ撤去に伴い改名した)
+   */
+  holdCancelThresholdPx?: number
   /**
    * 長押しソフトドロップの開始までの押下時間 (ms, Issue #105)。
    * 既定 100。この時間だけ開始位置付近で押され続けると 'dropStart'。
@@ -270,13 +279,13 @@ export class TouchManager {
   private tapSplitProvider: TapSplitProvider | null = null
   /** テリトリー数 (1 = シングル、2 = 対戦)。provider 登録時に決まる。 */
   private territoryCount: 1 | 2 = 1
-  private readonly swipeThresholdPx: number
+  private readonly holdCancelThresholdPx: number
   private readonly dropHoldDelayMs: number
   /** blur 監視先の window (attach 中のみ, Issue #105)。 */
   private blurWindow: Window | null = null
 
   constructor(options: TouchManagerOptions = {}) {
-    this.swipeThresholdPx = options.swipeThresholdPx ?? 50
+    this.holdCancelThresholdPx = options.holdCancelThresholdPx ?? 50
     this.dropHoldDelayMs = options.dropHoldDelayMs ?? 100
   }
 
@@ -356,13 +365,15 @@ export class TouchManager {
       return
     }
     if (pointer.mode !== 'single') return
-    // 開始位置からスワイプ閾値以上動いたら「長押し」ではなく
-    // スワイプ/ドラッグとして扱い、長押し判定を取り消す (Issue #105)。
+    // 開始位置から長押し取り消し閾値以上動いたらドラッグとして扱い、
+    // 長押し判定を取り消す (Issue #105)。
     // dropStart 発火後の移動は取り消さない (離すまで加速が続く)。
     if (
       pointer.holdTimer !== null &&
-      (Math.abs(pointer.currentX - pointer.startX) >= this.swipeThresholdPx ||
-        Math.abs(pointer.currentY - pointer.startY) >= this.swipeThresholdPx)
+      (Math.abs(pointer.currentX - pointer.startX) >=
+        this.holdCancelThresholdPx ||
+        Math.abs(pointer.currentY - pointer.startY) >=
+          this.holdCancelThresholdPx)
     ) {
       this.clearHoldTimer(pointer)
     }
@@ -394,21 +405,13 @@ export class TouchManager {
     this.clearHoldTimer(pointer)
     this.pointers.delete(e.pointerId)
 
-    const dx = pointer.currentX - pointer.startX
-    const dy = pointer.currentY - pointer.startY
-    const wasDropHold = pointer.dropHold
-
     // 長押し中だった場合は先に加速を止める (Issue #105)。
-    if (wasDropHold) this.dispatch('dropEnd', pointer.areaIndex)
+    if (pointer.dropHold) this.dispatch('dropEnd', pointer.areaIndex)
 
-    const cmd = this.classifyGesture(pointer, dx, dy)
-    if (cmd === null) return
-    // 長押しで加速済みのタップを、離した瞬間の 'drop' (着地まで持続する
-    // ラッチ) として再発火しない。下スワイプの 'drop' は離散操作として
-    // 従来通り発火する (Issue #105)。
-    const isDownSwipe =
-      dy >= this.swipeThresholdPx && Math.abs(dy) > Math.abs(dx)
-    if (wasDropHold && cmd === 'drop' && !isDownSwipe) return
+    const cmd = this.classifyGesture(pointer)
+    // 下ゾーン ('drop' マーカー) はタップでは何も発火しない
+    // (Issue #363: 速落としは長押しの dropStart/dropEnd に一本化)。
+    if (cmd === null || cmd === 'drop') return
     this.dispatch(cmd, pointer.areaIndex)
   }
 
@@ -583,7 +586,7 @@ export class TouchManager {
    * 長押しソフトドロップの判定タイマーを開始する (Issue #105)。
    *
    * 満了時点で同じポインタが開始位置付近に留まっていれば、開始位置を
-   * タップ分類 (dx = dy = 0) し、'drop' ゾーンのときだけ 'dropStart'
+   * 分類し、下ゾーン ('drop' マーカー) のときだけ 'dropStart'
    * を発火する。provider の評価はこのタイミングでのみ追加される
    * (pointerdown では呼ばない。既存仕様の評価回数を保つため)。
    * タイマーはポインタごとに独立する (Issue #144)。
@@ -594,14 +597,16 @@ export class TouchManager {
       pointer.holdTimer = null
       if (this.pointers.get(pointer.id) !== pointer) return
       if (pointer.mode !== 'single' || pointer.dropHold) return
-      // 開始位置から大きく動いていたら長押しではない (スワイプ途中)。
+      // 開始位置から大きく動いていたら長押しではない (ドラッグ途中)。
       if (
-        Math.abs(pointer.currentX - pointer.startX) >= this.swipeThresholdPx ||
-        Math.abs(pointer.currentY - pointer.startY) >= this.swipeThresholdPx
+        Math.abs(pointer.currentX - pointer.startX) >=
+          this.holdCancelThresholdPx ||
+        Math.abs(pointer.currentY - pointer.startY) >=
+          this.holdCancelThresholdPx
       ) {
         return
       }
-      const cmd = this.classifyGesture(pointer, 0, 0)
+      const cmd = this.classifyGesture(pointer)
       if (cmd !== 'drop') return
       pointer.dropHold = true
       this.dispatch('dropStart', pointer.areaIndex)
@@ -715,12 +720,11 @@ export class TouchManager {
   /**
    * ジェスチャ分類 (ポインタ単位)。
    *
-   * - 下スワイプ: dy >= threshold かつ |dy| > |dx| → 'drop'
-   * - 上スワイプ: dy <= -threshold かつ |dy| > |dx| → 'hardDrop'
-   *   (Issue #84 で追加。従来はコマンドなしだった方向)
-   * - それ以外はタップとして開始位置で分類する (Issue #84 / #144):
+   * 移動量によらずタップとして開始位置で分類する (Issue #84 / #144、
+   * 上下スワイプは Issue #363 で撤去し、縦ドラッグもタップ扱い):
    *   - そのポインタのテリトリーのエリア基準が provider から得られたら:
-   *     列ストリップ内で矩形より上 → 'hardDrop'、下 → 'drop'、
+   *     列ストリップ内で矩形より上 → 'hardDrop'、下 → 'drop'
+   *     (内部マーカー。長押し判定専用で、タップでは発火しない)、
    *     矩形内 → null (移動しない)。ストリップ外 (または落下ブロック
    *     無し) はそのエリアのコンテナ中心 (centerPx) より左 → 'left'、
    *     中心以上 → 'right'。
@@ -735,17 +739,7 @@ export class TouchManager {
    * canvas 幅が取れない場合 (rect 未取得) は null を返す。
    * provider の評価は本メソッド 1 回につき最大 1 回。
    */
-  private classifyGesture(
-    pointer: TrackedPointer,
-    dx: number,
-    dy: number
-  ): TouchCommand | null {
-    if (dy >= this.swipeThresholdPx && Math.abs(dy) > Math.abs(dx)) {
-      return 'drop'
-    }
-    if (dy <= -this.swipeThresholdPx && Math.abs(dy) > Math.abs(dx)) {
-      return 'hardDrop'
-    }
+  private classifyGesture(pointer: TrackedPointer): TapClassification | null {
     const rect = this.getRect()
     if (rect === null) return null
     const info = this.evaluateTapSplit(rect.width, rect.height)

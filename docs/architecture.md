@@ -89,8 +89,8 @@ src/
 │   └── spawn.ts            # スポーン処理の一本化 + Next キュー進行 + 着水判定 enteredWater (Issue #68)
 ├── input/                  # Issue #20
 │   ├── KeyboardManager.ts  # キーマップ → KeyboardCommand へ変換、handler に通知
-│   ├── TouchManager.ts     # PointerEvent → TouchCommand (コンテナ中心左右・列ストリップ上下の 4 方向タップ・上下スワイプ・2 本指回転、バトルはテリトリー分割) 分類
-│   └── constants.ts        # DROP_BOOST_VELOCITY / FAST_FALL_VELOCITY 等の入力解釈用定数
+│   ├── TouchManager.ts     # PointerEvent → TouchCommand (コンテナ中心左右・列ストリップ上下のタップ分類・下ゾーン長押し・2 本指回転、バトルはテリトリー分割) 分類
+│   └── constants.ts        # FAST_FALL_VELOCITY 等の入力解釈用定数
 ├── audio/                  # Issue #22
 │   ├── SoundManager.ts     # WebAudio + HTMLAudioElement で SFX/BGM、ミュート永続化
 │   ├── sampleBank.ts       # ファイル SFX の AudioBuffer キャッシュ + WebAudio 即時再生 (事前デコードで発音ラグを消す, Issue #313)
@@ -441,7 +441,7 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 スポーンしたブロックは即座には落ちず、空中フェーズから始まる。
 
 - **長さ**: 単一定数 `AIR_PHASE_MS = 2000` (ms、`src/game/spawn.ts` に export)。空中フェーズ中は水中物理を適用せず、`fallingBlock.row` は `SPAWN_ROW` に留まる (描画側の sine 揺れは従来通り)。左右移動 (`tryMove`) は有効で、列を選び直し続けることができる。
-- **終了**: タイマー満了で落下フェーズへ遷移し、以後は現行通り `stepUnderwaterPhysics` → `enteredWater` で着水スプラッシュ → `findLandingRow` で着地。Issue #84 で追加したハードドロップ (`tryHardDrop`) は空中フェーズを終了し、そのまま直接着地する。↓ (`tryDrop`) は Issue #174 以降、着水前は無効なため空中フェーズを終了しない (かつては即時終了していたが、誤爆防止のため廃止)。
+- **終了**: タイマー満了で落下フェーズへ遷移し、以後は現行通り `stepUnderwaterPhysics` → `enteredWater` で着水スプラッシュ → `findLandingRow` で着地。Issue #84 で追加したハードドロップ (`tryHardDrop`) は空中フェーズを終了し、そのまま直接着地する。↓ (ソフトドロップ開始 `startFastFall`) は Issue #174 以降、着水前は無効なため空中フェーズを終了しない (かつては即時終了していたが、誤爆防止のため廃止)。
 - **フレーム単位の消費**: 満了したフレームは丸ごと空中フェーズとして消費される (そのフレームでは落下は始まらない) ため、実効ホバー時間は `AIR_PHASE_MS` + 最大 1 フレームになる (AIR-03 テストで固定済みの意味論)。
 - **タイマーの保持場所**: `PlayerBoard.airPhaseRemainingMs` (GameState には持たせない)。`update` は `status='playing'` かつ非連鎖時のみ物理・タイマーを進めるため、ポーズ中・連鎖中は自然に止まる。
 - **復元**: gameStateCodec の形式は変えない。復元・初期化 (`initWithState`) 時、fallingBlock が `row <= SPAWN_ROW` なら空中フェーズ (タイマーは全量 `AIR_PHASE_MS` にリセット = 安全側)、水中 (`row > SPAWN_ROW`) なら落下フェーズ (タイマー 0) として導出する。なお Issue #75 で `SPAWN_ROW` が -1 → -2 に変わったため、導出式は不変でも境界値の変化で分類が変わる: #75 以前のセーブで空中ホバー中だった `fallingBlock.row = -1` は、従来は空中フェーズとして復元されたが、新コードでは落下フェーズとして再開される (形式バージョンは据え置きで受理される)。
@@ -479,8 +479,8 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 着地の即時固定を廃止し、テトリス式のロックディレイと、それに伴う回転の判定・アニメーションの整理を行った。計算は純粋モジュール 2 本 (`src/game/lockDelay.ts` / `src/game/rotationAnimation.ts`) に寄せ、ランタイム状態は `PlayerBoard` が保持する (GameState には持たせない)。
 
 - **純粋モジュール `lockDelay.ts`**: 定数 `LOCK_DELAY_MS = 500` と、GameState と「残り時間 (プリミティブ)」だけに依存する純粋関数群。`isPieceGrounded(state)` は従来の即時固定パスと同一の判定 (`findLandingRow` が求まり、アンカー行が着地行以上) で接地を判定する (水中物理で row が振動して一時的に着地行を下回れば「浮いた」扱い)。`stepLockDelay(state, remainingMs, deltaMs)` がタイマーの始動 (`justGrounded`、猶予は着地ステップから数えるため始動ステップの `deltaMs` も残りから引く)・進行・満了 (`expired`)・浮上時のキャンセルを返し、`refreshLockDelayOnAction(state, remainingMs)` が接地中の成功した移動・回転後の値 (接地したままなら全量リセット = 上限なし、支えを失えば null = キャンセル) を返す。負・非有限の `deltaMs` は 0 として扱う防御を含む。
-- **タイマーの保持場所**: `PlayerBoard` のランタイム状態 `lockDelayRemainingMs` / `lockDelayBlock` (対象ブロック参照) / `lockDelayClickPending` (復元時の着地フィードバック未発火フラグ)。空中フェーズタイマー `airPhaseRemainingMs` と同じ扱いで、**GameState には持たせない**ため gameStateCodec の形式は不変。対象ブロック参照への束縛は fast-fall ラッチ (Issue #105) と同じ考え方で、ブロックが差し替わったら update 側の照合で持ち越しを解除し、スポーン継続・初期化・破棄でも `clearLockDelay()` する。タイマーの進行は `update` 内 (`status='playing'` かつ非連鎖時のみ進む経路) でのみ行うため、**ポーズ中はタイマーも自然に止まる**。
-- **着地 (touchdown) と固定 (lock) の分離**: 着地したフレームではピースを着地行に静止させ (row = 着地行、velocity = 0。猶予中にめり込んだり速度を溜め込んだりしない)、**着地音 (`block-land`) と着地演出 (`BoardEffects.onLand`) は固定時から着地時へ移した**。これは Issue #71 レビュー N3 の旧規則 (実際に固定できた場合にだけ出す) からの意図的な変更で、クリック音は接地のフィードバックであり、固定の成否 (はみ出し重複での lock no-op 等) を待つと猶予ぶん遅れて不自然になるため。はみ出し着地で `onLand` (着水スプラッシュ) を出さない規則は従来通り。あわせて **fast-fall ラッチの解除点も固定時から着地時へ移した** (猶予中に速度下限を持ち越さないため)。
+- **タイマーの保持場所**: `PlayerBoard` のランタイム状態 `lockDelayRemainingMs` / `lockDelayBlock` (対象ブロック参照) / `lockDelayClickPending` (復元時の着地フィードバック未発火フラグ)。空中フェーズタイマー `airPhaseRemainingMs` と同じ扱いで、**GameState には持たせない**ため gameStateCodec の形式は不変。対象ブロック参照への束縛は fast-fall (Issue #105) と同じ考え方で、ブロックが差し替わったら update 側の照合で持ち越しを解除し、スポーン継続・初期化・破棄でも `clearLockDelay()` する。タイマーの進行は `update` 内 (`status='playing'` かつ非連鎖時のみ進む経路) でのみ行うため、**ポーズ中はタイマーも自然に止まる**。
+- **着地 (touchdown) と固定 (lock) の分離**: 着地したフレームではピースを着地行に静止させ (row = 着地行、velocity = 0。猶予中にめり込んだり速度を溜め込んだりしない)、**着地音 (`block-land`) と着地演出 (`BoardEffects.onLand`) は固定時から着地時へ移した**。これは Issue #71 レビュー N3 の旧規則 (実際に固定できた場合にだけ出す) からの意図的な変更で、クリック音は接地のフィードバックであり、固定の成否 (はみ出し重複での lock no-op 等) を待つと猶予ぶん遅れて不自然になるため。はみ出し着地で `onLand` (着水スプラッシュ) を出さない規則は従来通り。あわせて **fast-fall の解除点も固定時から着地時へ移した** (猶予中に速度下限を持ち越さないため)。
 - **満了と固定**: タイマーが尽き、かつ着地したままなら、従来の固定パスそのまま (`lockFallingBlock(state)` → `startChainSequence()`) へ進む。連鎖・着水/水面判定の at-lock 意味論は変えない。**ハードドロップはディレイを経由しない**: `tryHardDrop` はタイマーが回っていても破棄 (`clearLockDelay()`) して即固定する。lock が no-op だった場合 (はみ出し位置の重複) はタイマーを捨てず、尽きた状態 (残り 0) のまま対象ブロックへの束縛ごと保持する: 連鎖で既存はみ出しが沈んで救済されても、ピースは支えを失っていないため着地音は二度鳴らず、全量の再ディレイも無く、次の update で固定が即再試行される。
 - **復元 (`lockDelayOnRestore`)**: `initWithState` は純粋関数 `lockDelayOnRestore(state)` でタイマーを導出し直す。着地済みのピースは残り時間が分からないため全量 (`LOCK_DELAY_MS`) で再開する (即固定しない安全側、空中フェーズ復元の Issue #71 方針と同じ)。浮いている / ピースが無ければ null。この場合タイマーは始動済みの状態で復元されるため `stepLockDelay` の `justGrounded` が立たず、そのままだと着地音・着地演出が永久に発火しない。そこで `lockDelayClickPending` フラグを対で立て、最初の接地 update で着地フィードバックを 1 回だけ発火させる (浮いてタイマーがキャンセルされた場合はフラグも捨てる)。
 - **結果のみで判定する回転**: `rotateFallingBlock` (`src/game/piece.ts`) の可否判定は回転後の最終セル配置 (`canPlaceCells`) に対してだけ行い、回転途中の掃引経路 (中間姿勢) は一切衝突判定しない (監査で確認し、`piece.ts` の JSDoc に明記)。キックは従来通りアンカー列 `[0, -1, +1]`。論理回転は入力の瞬間に即時確定する。
@@ -520,11 +520,11 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 | ----------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `←`                           | `left`        | `fallingBlock.col` を -1 (境界 + 衝突チェック後)                                                                                        |
 | `→`                           | `right`       | `fallingBlock.col` を +1 (同上)                                                                                                         |
-| `↓`                           | `drop`        | `PlayerBoard.tryDrop()`: ソフトドロップ (下記「ソフトドロップ (fast-fall ラッチ)」参照)                                                 |
+| `↓`                           | `dropStart` / `dropEnd` | keydown で `PlayerBoard.startFastFall()`、keyup で `endFastFall()`: ソフトドロップ (押している間だけ加速。下記「ソフトドロップ」参照、Issue #363) |
 | `↑`                           | `hardDrop`    | `PlayerBoard.tryHardDrop()`: ハードドロップ (Issue #84 で新設。下記参照)                                                                |
 | テンキー `4` / `1` / `7`      | `left`        | `e.code` の `Numpad4` / `Numpad1` / `Numpad7` (Issue #84 の空間マッピング。斜めは横成分が勝つ)                                          |
 | テンキー `6` / `3` / `9`      | `right`       | `e.code` の `Numpad6` / `Numpad3` / `Numpad9`                                                                                           |
-| テンキー `2`                  | `drop`        | `e.code` の `Numpad2`                                                                                                                   |
+| テンキー `2`                  | `dropStart` / `dropEnd` | `e.code` の `Numpad2` (keydown / keyup の対、Issue #363)                                                                                  |
 | テンキー `8`                  | `hardDrop`    | `e.code` の `Numpad8`                                                                                                                   |
 | テンキー `5`                  | (無アクション) | `e.code` の `Numpad5` は中央 = 無アクション (`preventDefault` もしない)                                                                 |
 | 数字キー `4` / `7`            | `left`        | 数字キー側の空間マッピング (Issue #84)                                                                                                  |
@@ -536,29 +536,27 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 
 テンキーは `e.key` では数字キーと区別できないため、`e.code` (`Numpad1`..`Numpad9`) を先に判定し、テンキーでなければ通常の `e.key` 判定へフォールスルーする。
 
-未対応キーは `preventDefault` せずスルー。長押し連発は原則 OS のオートリピートに任せるが、`drop` / `hardDrop` のリピート (`e.repeat`) は通知しない (Issue #129: 1 回の押下 = 現在のブロックへの 1 回の操作とし、ソフトドロップの高速落下は fast-fall ラッチが着地まで持続させるため現在のブロックにもリピートは不要。リピートをそのまま通知すると、ブロック交代を跨いだリピートが次のブロックに届き、意図せず高速落下 / 即着地してしまう)。リピート時も `preventDefault` は従来通り行うため、キーを押し続けてもページはスクロールしない。左右移動など他のコマンドのリピートは従来通り通知する。
+未対応キーは `preventDefault` せずスルー。長押し連発は原則 OS のオートリピートに任せるが、`hardDrop` のリピート (`e.repeat`) は通知しない (Issue #129: 1 回の押下 = 現在のブロックへの 1 回の操作とし、リピートをそのまま通知すると、ブロック交代を跨いだリピートが次のブロックに届き、意図せず即着地してしまう)。ソフトドロップ (Issue #363) は keydown の初回だけ `dropStart`、keyup で `dropEnd` を通知する対コマンドであり、リピート keydown は新たな開始として扱わない。複数の ↓ 系キーを同時押しした場合は最後の 1 つを離した時点で `dropEnd` になる (押下中キーの集合で管理)。リピート時も `preventDefault` は従来通り行うため、キーを押し続けてもページはスクロールしない。左右移動など他のコマンドのリピートは従来通り通知する。
 
 ### タッチ (`TouchManager`)
 
-`PointerEvent` を購読し、touchstart / mousedown を統一して扱う。通常コマンドの判定は `pointerup` 時 (開始位置 + 移動量)。スワイプ判定が最優先で、タップは 4 方向へ分類する: 上下は落下ブロックの矩形を基準にし (Issue #84)、左右はコンテナ (ビーカー) の中心を基準にする (Issue #144)。バトルでは画面中心を境界とするテリトリーごとに分類し、そのプレイヤーへ振り分ける (詳細は下記)。例外は長押しソフトドロップ (Issue #105) で、pointerdown 後の保持タイマー満了時に `dropStart`、ポインタ終了時に `dropEnd` を発火する (詳細は下記「長押しソフトドロップ」参照)。
+`PointerEvent` を購読し、touchstart / mousedown を統一して扱う。通常コマンドの判定は `pointerup` 時 (開始位置で分類し、移動量は見ない。上下スワイプは Issue #363 で撤去し、ドラッグはタップ扱いに倒れる)。タップは 4 方向へ分類する: 上下は落下ブロックの矩形を基準にし (Issue #84)、左右はコンテナ (ビーカー) の中心を基準にする (Issue #144)。バトルでは画面中心を境界とするテリトリーごとに分類し、そのプレイヤーへ振り分ける (詳細は下記)。例外は長押しソフトドロップ (Issue #105、Issue #363 で唯一の速落とし経路) で、pointerdown 後の保持タイマー満了時に `dropStart`、ポインタ終了時に `dropEnd` を発火する (詳細は下記「ソフトドロップ」参照)。
 
 | ジェスチャ                                       | コマンド   |
 | ------------------------------------------------ | ---------- |
-| 下スワイプ (dy >= 50px かつ \|dy\| > \|dx\|)     | `drop`     |
-| 上スワイプ (dy <= -50px かつ \|dy\| > \|dx\|)    | `hardDrop` |
 | タップ: 列ストリップ外かつコンテナ中心より左 (x < `area.centerPx`) | `left`     |
 | タップ: 列ストリップ外かつコンテナ中心以上 (x >= `area.centerPx`) | `right`    |
 | タップ: 列ストリップ内かつ矩形より上 (y < `rect.topPx`)    | `hardDrop` |
-| タップ: 列ストリップ内かつ矩形より下 (y > `rect.bottomPx`) | `drop`     |
+| タップ: 列ストリップ内かつ矩形より下 (y > `rect.bottomPx`) | (コマンドなし = 下ゾーン。長押しでのみ `dropStart`、Issue #363) |
 | 長押し: 列ストリップ内かつ矩形より下を開始位置からほぼ動かず `dropHoldDelayMs` (既定 100ms) 以上押し続ける | `dropStart` (ポインタ終了で `dropEnd`) |
 | タップ: 矩形内 (4 辺ちょうどを含む)              | (コマンドなし = 無移動) |
 | 2 本指ひねり: 2 点間ベクトルの角度変化の累積が +45° 超 / -45° 未満 | `rotateRight` / `rotateLeft` (Issue #110) |
 | 2 本指ドラッグ: 2 点の重心の水平移動の累積が +50px 超 / -50px 未満 | `rotateRight` / `rotateLeft` (Issue #142) |
 
 - 左右判定は上下位置によらず、そのエリアのコンテナ中心 (`centerPx`) を基準にする (Issue #144)。上下ゾーンは列ストリップ内 (`startPx <= x <= endPx`) のみに存在し、ストリップ外のタップはブロックより上 / 下でも左右移動になる (斜めタップでの上下誤爆防止)。
-- 横スワイプ・スワイプ未満の微動はタップ扱いに倒れ、開始位置で上表の分類を行う。
+- ドラッグ (縦・横を問わず) はタップ扱いに倒れ、開始位置で上表の分類を行う。
 - ポインタは pointerId ごとに全て独立に追跡する。同じテリトリーの 2 本目が押されると、その 2 本は単独分類をやめて 2 本指ジェスチャ (ひねり / ドラッグ) の判定へ移り、3 本目以降は同じテリトリー内では分類が抑止される。別のテリトリーのポインタは互いに影響せず、それぞれ独立に分類される (バトルの同時タップは両方とも発火する)。`pointercancel` でそのポインタの追跡を解除する。Issue #105 以降は window の `blur` と `detach()` でも全ポインタの追跡を打ち切り、長押し中なら先に `dropEnd` を発火する (加速が付いたまま残らないようにするため)。
-- スワイプ閾値は `TouchManagerOptions.swipeThresholdPx` で差し替え可能 (既定 50px)。長押し開始までの時間は `TouchManagerOptions.dropHoldDelayMs` で差し替え可能 (既定 100ms、Issue #105)。
+- 長押し取り消しの移動量閾値は `TouchManagerOptions.holdCancelThresholdPx` で差し替え可能 (既定 50px。保持中に開始位置からこの値以上動くと長押し判定を取り消す)。長押し開始までの時間は `TouchManagerOptions.dropHoldDelayMs` で差し替え可能 (既定 100ms、Issue #105)。
 
 #### タップ基準 provider (`TapSplitProvider`)
 
@@ -575,45 +573,41 @@ fade = 1 - smoothstep(深さ / ENTRY_DRAG_DEPTH_ROWS)   (水面で 1、ゾーン
 スマホでの回転は **2 本指ジェスチャのみ** で発火する。タップでは回転しない (斜めタップ回転は Issue #142 で提案されたが、左右移動だけしたいときに誤爆するため kako-jun が不採用にした。タップ分類は上下が #84 の列ストリップ基準、左右が #144 のコンテナ中心基準)。
 
 - **ひねり (Issue #110)**: 2 点間ベクトルの角度変化を累積し、`TWIST_ROTATE_THRESHOLD_RAD` (±45°) を超えたら `rotateRight` (時計回り) / `rotateLeft` を 1 回発火して再び溜め直す (re-arm)。
-- **2 本指ドラッグ (Issue #142)**: 2 点の重心 (centroid) の符号付き水平移動量を累積し、`TWIST_DRAG_THRESHOLD_PX` (±50px) を超えたら `rotateRight` (右へのなぞり) / `rotateLeft` (左へのなぞり) を 1 回発火して再び溜め直す。斜めドラッグは水平成分だけで判定し、純粋に縦方向のドラッグや、ほぼ静止した 2 本指では何も発火しない。どちらの測り方が発火しても **両方の累積をリセット** する (1 回の越境 = 回転 1 回)。単独タッチのタップ / スワイプ分類には一切手を入れない。
+- **2 本指ドラッグ (Issue #142)**: 2 点の重心 (centroid) の符号付き水平移動量を累積し、`TWIST_DRAG_THRESHOLD_PX` (±50px) を超えたら `rotateRight` (右へのなぞり) / `rotateLeft` (左へのなぞり) を 1 回発火して再び溜め直す。斜めドラッグは水平成分だけで判定し、純粋に縦方向のドラッグや、ほぼ静止した 2 本指では何も発火しない。どちらの測り方が発火しても **両方の累積をリセット** する (1 回の越境 = 回転 1 回)。単独タッチのタップ分類には一切手を入れない。
 - **テリトリー分割 (Issue #142 の領域分割を Issue #144 の統合モデルで実装)**: バトルは 1 画面ローカル 2 人プレイで、provider 登録時にテリトリー数 2 を渡すと画面中心 (canvas CSS 幅 / 2) が境界になる: 左半分 = エリア 0 (P1)、右半分 = エリア 1 (P2)、中央ちょうど (`x < width / 2` でない側) は P2。各ポインタは pointerdown の時点でテリトリーへ固定され、以後そのテリトリーで追跡される。同じテリトリーの 2 本指だけが組になって 2 本指ジェスチャ (ひねり / ドラッグ) になり、別テリトリーに 1 本ずつのポインタは回転にならず、それぞれ独立した単独ジェスチャとして自エリアの provider 基準 (自盤面のコンテナ中心 + 落下ブロックの列ストリップ) で分類される。コマンドは `handler(cmd, areaIndex)` で通知され、`BattleScene` がエリア 1 を P2 盤面、それ以外 (0) を P1 盤面へ振り分ける。シングルではテリトリー数 1 のため全ポインタがエリア 0 になり、従来通りの挙動になる。`setTapSplitProvider(null)` は provider の解除と併せて全ポインタの状態を破棄する (Issue #142 の領域リセットと同じ漏れ防止)。
 
-### ソフトドロップ (fast-fall ラッチ、`PlayerBoard.tryDrop`)
+### ソフトドロップ (押している間だけの fast-fall、`PlayerBoard.startFastFall` / `endFastFall`)
 
-Issue #84 で一発ブースト方式からラッチ式に作り替えた。
+Issue #363 でラッチ式 (`tryDrop`、Issue #84 で一発ブースト方式から作り替え) を撤去し、Issue #105 の長押し加速に対コマンド (`dropStart` / `dropEnd`) へ一本化した。全入力経路が `startFastFall` / `endFastFall` を通る:
 
-- `tryDrop()` は即時応答として従来通り `falling.velocity` に `DROP_BOOST_VELOCITY` を加算し、あわせて fast-fall ラッチ (`fastFallLatched`) を立てる。
-- **着水前は無効 (Issue #174)**: ピースが着水するまで `tryDrop()` は完全な no-op で、ブーストもラッチも残らない (空中での押下は破棄され、着水後に持ち越されない)。判定は `PlayerBoard.hasFallingEnteredWater` (着水スプラッシュのラッチ `enteredWaterBlock` が対象ピースを指すか、純粋関数 `hasEnteredWater` (`src/game/spawn.ts`、最下セルが `WATER_ENTRY_ROW` 以上) のどちらか)。位置述語を併用するため、復元された水中ブロック (スプラッシュのエッジを踏んでいない) でも即座に fast-fall できる。長押し側 (`startFastFall`) も同じゲートを通るため、全入力経路 (キーボード ↓ / タッチの下スワイプ・下タップ・下ゾーン長押し、バトルの両プレイヤー) で規則が揃う。
-- ラッチ中は毎 `update` の物理ステップ前に `velocity` が `FAST_FALL_VELOCITY = 12.0` rows/s (`src/input/constants.ts`、水中物理の `MAX_VELOCITY` と同値) を下回らないよう引き上げる。物理ステップ自体 (着水クッションの `ENTRY_DRAG` を含む) には手を入れないため、着水クッション (PR #86) はそのまま効く。
-- ラッチの解除は着地パス (`update` の着地 / `tryHardDrop`)、スポーン継続、`initWithState` に限定して管理する (解除漏れがあると次のブロックが勝手に高速落下するため)。Issue #105 以降は対象ブロック参照の照合 (次節) と `destroy` でも解除される。
-- 実測 (空盤面 5×10、スポーン→着地、16ms ステップ模擬): 旧方式の `tryDrop` 1 回で落下時間 1424ms だったものが、ラッチ併用で 944ms (約 34% 短縮)。
-- キーボード `↓`、タッチの下スワイプ / 列ストリップ内の下タップはすべて同じ `tryDrop` を通るため、入力経路によらず体感は同じ。
+| 入力 | 開始 | 終了 |
+| --- | --- | --- |
+| キーボード ↓ / テンキー 2 (バトルは P1 = S / P2 = ↓) | keydown (初回のみ) → `dropStart` | keyup → `dropEnd` |
+| タッチ: 列ストリップ内・矩形より下 (下ゾーン) の長押し | 保持タイマー満了 (`dropHoldDelayMs`、既定 100ms) → `dropStart` | ポインタ終了 (pointerup / pointercancel / window blur / detach) → `dropEnd` |
 
-### 長押しソフトドロップ (Issue #105、`TouchManager` の `dropStart` / `dropEnd`、`PlayerBoard.startFastFall` / `endFastFall`)
+下ゾーンの単発タップでは何も起きない (タップ分類の下ゾーンは内部マーカーとして長押し判定にだけ使い、コマンドは発火しない)。
 
-タッチの「ブロックより下を押している間だけ加速」はラッチでは実現できない (発火が pointerup のみで、加速が着地まで持続してしまう) ため、対コマンドで実装した。
-
-- `TouchManager` は pointerdown から `dropHoldDelayMs` (既定 100ms) の間、開始位置からスワイプ閾値以上動かずに押され続けた場合に、開始位置をタップ分類して 'drop' ゾーンなら `dropStart` を発火する。ポインタ終了 (pointerup / pointercancel / window blur / detach) で `dropEnd` を発火する。provider は pointerdown では呼ばず (既存の評価回数仕様を維持)、長押し判定のタイマー満了時にだけ追加で評価する。
-- `dropStart` が発火したジェスチャでは、pointerup のタップ分類が 'drop' でも再発火しない (長押し区間にラッチを重ねない)。下スワイプの 'drop' は従来通り発火する。上ゾーンの長押しでは何も発火せず、ハードドロップは pointerup の 1 回だけ。
-- `PlayerBoard.startFastFall` は開始時点の落下ブロックに束縛された長押し状態 (`fastFallHeld` / `fastFallHeldBlock`) を立て、`endFastFall` で解除する。着地・スポーン・初期化でも解除される。Issue #174 以降は `tryDrop` と同じ着水ゲートを通るため、空中で押し始めた長押しは保持状態自体が立たず、着水を跨いで押し続けても加速しない (着水後に押し直す必要がある)。
+- **着水前は無効 (Issue #174)**: ピースが着水するまで `startFastFall()` は完全な no-op で、保持状態も立たない (空中での押下は破棄され、着水後に持ち越されない)。判定は `PlayerBoard.hasFallingEnteredWater` (着水スプラッシュのラッチ `enteredWaterBlock` が対象ピースを指すか、純粋関数 `hasEnteredWater` (`src/game/spawn.ts`、最下セルが `WATER_ENTRY_ROW` 以上) のどちらか)。位置述語を併用するため、復元された水中ブロック (スプラッシュのエッジを踏んでいない) でも即座に fast-fall できる。全入力経路 (キーボード ↓ / タッチの下ゾーン長押し、バトルの両プレイヤー) が同じゲートを通るため規則が揃う。
+- 保持中は毎 `update` の物理ステップ前に `velocity` が `FAST_FALL_VELOCITY = 12.0` rows/s (`src/input/constants.ts`、水中物理の `MAX_VELOCITY` と同値) を下回らないよう引き上げる。物理ステップ自体 (着水クッションの `ENTRY_DRAG` を含む) には手を入れないため、着水クッション (PR #86) はそのまま効く。即時ブーストは行わない (次の update で速度下限が即座に効くため、体感の遅延は 1 フレーム以内)。
+- `startFastFall` は開始時点の落下ブロックに束縛された保持状態 (`fastFallHeld` / `fastFallHeldBlock`) を立て、`endFastFall` で解除する。着地・スポーン・初期化・破棄でも解除される。`update` は参照が一致するブロックにだけ速度下限を適用し、対象参照が現在のブロックと食い違っていたら保持状態自体を解除するため、解除経路の取りこぼしがあっても次のブロックへは漏れない。
 - `endFastFall` の速度の戻し方は区間で異なる: 水中では速度に触らず、水中物理の粘性抵抗が終端速度へ自然に減衰させる。空中 (対象ブロックがまだ落下中で `row < WATER_ENTRY_ROW`) には抵抗が無く自然減衰しないため、スポーン位置から静止で自由落下した場合のその row での速度 (`src/physics/UnderwaterPhysics.ts` の純粋関数 `freeFallVelocityAtRow`) へ明示的にクランプして通常速度へ戻す。
-- シーン切替時の teardown は `TouchManager.detach` を経由しない (本番の `main.ts` は共有 Manager を付けたまま、`attachInputs` の戻り値の unsubscribe だけを呼ぶ) ため、`GameScene` / `BattleScene` の unsubscribe 自身が `endFastFall` を 1 回だけ呼んで長押しを終わらせる (繰り返し呼び出しは安全。バトルは P1 を無条件に、P2 は長押し中だったときだけ終わらせる)。
-- ラッチ (`fastFallLatched`) も Issue #105 で対象ブロックの参照 (`fastFallLatchBlock`) と対で記録するようになり、`update` は参照が一致するブロックにだけ速度下限を適用する。別ブロックの参照が残っていたら持ち越しとして解除するため、解除経路の取りこぼしがあっても次のブロックへは漏れない。長押し側も同様で、対象参照が現在のブロックと食い違っていたら `update` の判定時点で長押し状態自体を解除する。
+- タッチ側の長押し判定: `TouchManager` は pointerdown から `dropHoldDelayMs` (既定 100ms) の間、開始位置から長押し取り消し閾値 (`holdCancelThresholdPx`、既定 50px) 以上動かずに押され続けた場合に、開始位置を分類して下ゾーンなら `dropStart` を発火する。provider は pointerdown では呼ばず (既存の評価回数仕様を維持)、長押し判定のタイマー満了時にだけ追加で評価する。上ゾーンの長押しでは何も発火せず、ハードドロップは pointerup の 1 回だけ。
+- シーン切替時の teardown は `TouchManager.detach` を経由しない (本番の `main.ts` は共有 Manager を付けたまま、`attachInputs` の戻り値の unsubscribe だけを呼ぶ) ため、`GameScene` / `BattleScene` の unsubscribe 自身が `endFastFall` を 1 回だけ呼んで加速を終わらせる (繰り返し呼び出しは安全。バトルは P1 を無条件に、P2 は長押し中だったときだけ終わらせる)。キーボード側も購読解除で同じ経路に合流する。
 
 ### ハードドロップ (`PlayerBoard.tryHardDrop`)
 
-Issue #84 で新設。キーボード `↑` / テンキー・数字キー `8`、タッチの上スワイプ / 列ストリップ内の上タップから発火する。
+Issue #84 で新設。キーボード `↑` / テンキー・数字キー `8`、タッチの列ストリップ内の上タップから発火する。
 
-- 落下ブロックを `findLandingRow` の着地行まで瞬間移動させる。着地行が求まらない (`null`) 場合は完全に no-op (空中フェーズも消費せず、ラッチ・着水検知の前回行も触らない)。
-- 移動だけが瞬間で、着地・固定・連鎖判定・水面ルールは通常着地と同一の規則で処理する (実装は `update` 内の着地パスを再利用するのではなく、`tryHardDrop` が規則を揃えて再実装した並行パスであり、等価性は対照テスト HD-17 (自然着地との比較) で固定している): 現在 row → 着地行で水面を跨ぎ着地行が盤面内なら着水スプラッシュ (`onEnterWater`) を 1 回発火し、`lockFallingBlock` が実際に固定した場合のみ着地演出・音を出し、`startChainSequence` は lock が no-op でも起動する。空中フェーズ中ならフェーズを終了して直接着地する。fast-fall 状態 (ラッチ・長押しとも) は着地で解除する。
+- 落下ブロックを `findLandingRow` の着地行まで瞬間移動させる。着地行が求まらない (`null`) 場合は完全に no-op (空中フェーズも消費せず、fast-fall 状態・着水検知の前回行も触らない)。
+- 移動だけが瞬間で、着地・固定・連鎖判定・水面ルールは通常着地と同一の規則で処理する (実装は `update` 内の着地パスを再利用するのではなく、`tryHardDrop` が規則を揃えて再実装した並行パスであり、等価性は対照テスト HD-17 (自然着地との比較) で固定している): 現在 row → 着地行で水面を跨ぎ着地行が盤面内なら着水スプラッシュ (`onEnterWater`) を 1 回発火し、`lockFallingBlock` が実際に固定した場合のみ着地演出・音を出し、`startChainSequence` は lock が no-op でも起動する。空中フェーズ中ならフェーズを終了して直接着地する。fast-fall 状態は着地で解除する。
 - ロックディレイ (Issue #141、上記「ロックディレイと回転アニメーション」参照) は経由しない: 接地中でタイマーが回っているピースへのハードドロップも同様で、タイマーはその場で破棄して即固定する (固定後のピースにタイマーを残さない)。
 
 ### 入力封じ (`GameScene` で集中管理)
 
-各 Manager は「コマンド発火」までを担当し、ゲーム状態は参照しない。封じロジックは `GameScene.handleKeyboard` / `handleTouch` に集約され、転送先の `PlayerBoard.tryMove` / `tryDrop` / `tryHardDrop` 側でも同じ条件をガードする:
+各 Manager は「コマンド発火」までを担当し、ゲーム状態は参照しない。封じロジックは `GameScene.handleKeyboard` / `handleTouch` に集約され、転送先の `PlayerBoard.tryMove` / `startFastFall` / `tryHardDrop` 側でも同じ条件をガードする:
 
-- `state.status !== 'playing'` (= `paused` / `cleared` / `gameover`) のとき: `left` / `right` / `drop` / `hardDrop` を無視
-- `isChaining = true` のとき: `left` / `right` / `drop` / `hardDrop` を無視
+- `state.status !== 'playing'` (= `paused` / `cleared` / `gameover`) のとき: `left` / `right` / `dropStart` / `hardDrop` を無視
+- `isChaining = true` のとき: `left` / `right` / `dropStart` / `hardDrop` を無視
 - `togglePause`: `playing` ↔ `paused` のみ。`cleared` / `gameover` (終端状態) では無視
 - `restart`: 常時有効 (`cleared` / `gameover` からの復帰に必要)。`setRestartSource()` 未設定なら no-op (バトルでも同じ扱い。下記「リスタートソース」参照)
 
@@ -736,7 +730,7 @@ Vitest を導入した。`vitest.config.ts` の `environmentMatchGlobs` で **`s
 - `src/game/randomBlocks.test.ts` — 境界値検証 + 100,000 試行で 7 の出現率が 2% に収束することを確認。
 - `src/game/ChainRunner.test.ts` — 単発消去、重力経由の 2 連鎖、7+7+7 + 重力後の連続消去、消去 0 件で即終了。`stepDelayMs: 0` で実時間 wait を除去。`onClear` フック (#19) の呼び出し回数 / 引数 / 呼び出しタイミング (clearCells 前) も検証。
 - `src/input/KeyboardManager.test.ts` — `KeyboardEvent` 発火でキー → コマンド変換、`preventDefault`、unsubscribe、attach 重複防御を検証 (jsdom)。Issue #84 で `ArrowUp` → `hardDrop`、テンキー (`e.code`) と数字キーの空間マッピング (5 = 無アクション、数字キー 2 は無割当) の検証を追加。
-- `src/input/TouchManager.test.ts` — `PointerEvent` 発火でタップ位置・上下スワイプの分類、閾値カスタム、ポインタごとの独立追跡 (同じテリトリーの 2 本目はひねりへ移行し、別テリトリーのポインタは独立に分類)、`pointercancel` を検証 (jsdom)。Issue #84 で provider によるブロック基準 4 方向分類 (矩形内 = 無移動、ストリップ外の上下 = 左右)、provider 未設定 / null / 例外時の画面半分フォールバックの検証を追加。Issue #144 で左右判定はコンテナ中心基準へ変更され、バトルはテリトリー分割 (画面中心境界・ポインタ独立分類・エリア付き通知) とエリア別 provider 形式になった (ストリップ内の上下ゾーンはブロック基準のまま)。Issue #105 で長押しソフトドロップ (`dropStart` / `dropEnd` の対発火、保持タイマー満了前の移動での取り消し、長押し後の pointerup で `drop` を再発火しないこと、上ゾーン長押しの無発火、pointercancel / window blur / detach での `dropEnd`、provider の評価タイミング) の検証を追加。 Issue #142 で 2 本指ドラッグ回転 (重心の水平移動 ±50px で発火、斜めは水平成分のみ、縦のみ・静止は無発火、発火時に角度・ドラッグ両方の累積をリセット) と、テリトリー単位の回転 (同じテリトリーの 2 本指のみ組になる) の検証を追加。
+- `src/input/TouchManager.test.ts` — `PointerEvent` 発火でタップ位置の分類、長押し取り消し閾値カスタム、ポインタごとの独立追跡 (同じテリトリーの 2 本目はひねりへ移行し、別テリトリーのポインタは独立に分類)、`pointercancel` を検証 (jsdom)。Issue #84 で provider によるブロック基準 4 方向分類 (矩形内 = 無移動、ストリップ外の上下 = 左右)、provider 未設定 / null / 例外時の画面半分フォールバックの検証を追加。Issue #144 で左右判定はコンテナ中心基準へ変更され、バトルはテリトリー分割 (画面中心境界・ポインタ独立分類・エリア付き通知) とエリア別 provider 形式になった (ストリップ内の上下ゾーンはブロック基準のまま)。Issue #105 で長押しソフトドロップ (`dropStart` / `dropEnd` の対発火、保持タイマー満了前の移動での取り消し、下ゾーンの単発タップ (長押しに至らない pointerup) では何も発火しないこと、上ゾーン長押しの無発火、pointercancel / window blur / detach での `dropEnd`、provider の評価タイミング) の検証を追加。 Issue #142 で 2 本指ドラッグ回転 (重心の水平移動 ±50px で発火、斜めは水平成分のみ、縦のみ・静止は無発火、発火時に角度・ドラッグ両方の累積をリセット) と、テリトリー単位の回転 (同じテリトリーの 2 本指のみ組になる) の検証を追加。
 - `src/scenes/effects/BubbleParticleSystem.test.ts` — `emitBubbles` での生成数、`update` の上昇移動、寿命到達での自動削除、`destroy()` のクリア (jsdom + 決定論的 RNG)。`kind: 'clear'` (#19) は `'land'` より上昇速度が遅いこと、速度レンジが -25..-45 px/s、寿命レンジが 1500..2500ms に収まることを検証。
 - `src/scenes/effects/WaterSurface.test.ts` — `splash` での登録、500ms 経過後の自動削除、複数 splash の独立寿命 (jsdom + 手動クロック)。
 - `src/scenes/effects/BeakerFrame.test.ts` — `getBackLayer` / `getFrontLayer` の取得、`destroy` 後の二重破棄耐性、デフォルト/カスタムオプションでの生成 (jsdom)。
@@ -830,7 +824,7 @@ class SceneManager {
 | Result | `Escape`           | onTitle (タイトルへ navigate)                              |
 
 `KeyboardCommand` に Issue #21 で `select1` / `select2` / `cancel` / `confirm` を追加。
-タイトル/リザルトの選択や戻る操作に使う。Issue #84 で `hardDrop` コマンド (キーボード `↑` / テンキー・数字キー `8`、タッチの上スワイプ / 上タップ) とテンキー・数字キーの空間マッピングを追加した (マッピング自体は `KeyboardManager` 内で完結し、`left` / `right` / `drop` / `hardDrop` に変換されてからシーンへ届く)。タッチの基準矩形 provider も `setActiveScene` がシーンごとに差し替える (詳細は「タップ基準矩形 provider」参照)。Issue #85 で `select3` (キー `3`) を追加し、
+タイトル/リザルトの選択や戻る操作に使う。Issue #84 で `hardDrop` コマンド (キーボード `↑` / テンキー・数字キー `8`、タッチの上スワイプ / 上タップ) とテンキー・数字キーの空間マッピングを追加した (これは当時の履歴で、当時はマッピングが `KeyboardManager` 内で完結し、`left` / `right` / `drop` / `hardDrop` に変換されてからシーンへ届いていた。現行では Issue #363 でタッチの上下スワイプは撤去され、ソフトドロップは `dropStart` / `dropEnd` の対コマンドになっている)。タッチの基準矩形 provider も `setActiveScene` がシーンごとに差し替える (詳細は「タップ基準矩形 provider」参照)。Issue #85 で `select3` (キー `3`) を追加し、
 タイトルで「設定」を開くのに使う。設定画面 (`OptionsScene`) は BGM を切り替えず、
 `setActiveScene('options')` は `playBgm` を呼ばない (タイトルの `bgm-title` が鳴り続ける)。
 Issue #133 で `selectContinue` (キー `C`) を追加し、タイトル画面で再開可能なセーブがあるときだけ「つづきから」を発火するのに使う (セーブが無いときは何もしない)。

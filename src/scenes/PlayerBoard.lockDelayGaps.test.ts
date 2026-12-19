@@ -38,7 +38,7 @@ function freshState(): GameState {
 
 interface PlayerBoardInternals {
   lockDelayRemainingMs: number | null
-  fastFallLatched: boolean
+  fastFallHeld: boolean
 }
 
 describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => {
@@ -88,10 +88,11 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
    * スポーン済みの次ピースを fast-fall で落とし、着地音が targetCount 回に
    * なるまで update を回す。着地したフレームで止まる。
    *
-   * Issue #174: 着水前の tryDrop は no-op のため、スポーン直後に押しても
-   * 落ちない。まず通常の update で空中フェーズと落下を進め、最下セルが
-   * 着水した (hasEnteredWater) 時点で初めて tryDrop を 1 回だけ押し、
-   * 以後は fast-fall で高速に配送する。
+   * Issue #174: 着水前の startFastFall は no-op のため、スポーン直後に
+   * 押しても落ちない。まず通常の update で空中フェーズと落下を進め、
+   * 最下セルが着水した (hasEnteredWater) 時点で初めて startFastFall を
+   * 1 回だけ押し、以後は保持したまま fast-fall で高速に配送する
+   * (held は着地で自動解除されるため保持しっぱなしでよい, Issue #363)。
    */
   function dropUntilLandClick(
     playSfx: ReturnType<typeof vi.fn>,
@@ -101,7 +102,7 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     for (let i = 0; i < 1000 && landSfxCount(playSfx) < targetCount; i++) {
       const falling = pb!.getState()?.fallingBlock ?? null
       if (!dropped && falling !== null && hasEnteredWater(falling)) {
-        pb!.tryDrop()
+        pb!.startFastFall()
         dropped = true
       }
       pb!.update(ticker(16))
@@ -480,7 +481,7 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     expect(state.board[8][2]).toBe(1)
   })
 
-  it('LD-V19: 猶予中の fast-fall (tryDrop) は早期固定も接地ピースの加速もせず、満了でのみ固定され、次ピースへ持ち越されない', async () => {
+  it('LD-V19: 猶予中の fast-fall (startFastFall) は早期固定も接地ピースの加速もせず、満了でのみ固定され、次ピースへ持ち越されない (Issue #363)', async () => {
     const state = aboutToLandState()
     makeBoard(state)
 
@@ -488,7 +489,8 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     pb!.update(ticker(384))
     expect(internals().lockDelayRemainingMs).toBe(100)
 
-    pb!.tryDrop() // 猶予中の fast-fall 入力。
+    pb!.startFastFall() // 猶予中の fast-fall 入力 (held は立つ)。
+    expect(internals().fastFallHeld).toBe(true)
     expect(state.fallingBlock).not.toBeNull()
     expect(state.board[9][2]).toBeNull()
 
@@ -500,9 +502,9 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     pb!.update(ticker(1)) // 満了で初めて固定される。
     expect(state.board[9][2]).toBe(1)
 
-    await flushChain() // 次ピースへ fast-fall ラッチは持ち越されない。
+    await flushChain() // 次ピースへ fast-fall の held は持ち越されない。
     expect(state.fallingBlock).not.toBeNull()
-    expect(internals().fastFallLatched).toBe(false)
+    expect(internals().fastFallHeld).toBe(false)
   })
 
   it('ROT-V02: 接地中の掃引衝突回転 (結果のみ判定) は猶予中に成功し、タイマーをリセットする', () => {
@@ -621,14 +623,14 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     pb!.update(ticker(500)) // 満了 → 固定 → 連鎖開始 (isChaining は同期的)。
     expect(state.board[9][4]).toBe(1)
 
-    // 連鎖中の入力はすべて封じられ、ラッチもタイマーも作らない。
+    // 連鎖中の入力はすべて封じられ、held もタイマーも作らない。
     pb!.tryMove(1)
     pb!.tryRotate('right')
-    pb!.tryDrop()
+    pb!.startFastFall()
     pb!.tryHardDrop()
     expect(state.fallingBlock).toBeNull()
     expect(state.board[9][4]).toBe(1)
-    expect(internals().fastFallLatched).toBe(false)
+    expect(internals().fastFallHeld).toBe(false)
     expect(internals().lockDelayRemainingMs).toBeNull()
 
     await flushChain() // 連鎖完了 → 次ピースのスポーン。
@@ -642,7 +644,7 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     expect(state.fallingBlock).toBeNull() // 満了で固定された。
   })
 
-  it('PS-V03b: 終端状態 (gameover) での入力はタイマーもラッチも作らず、落下ピースを変えない', () => {
+  it('PS-V03b: 終端状態 (gameover) での入力はタイマーも held も作らず、落下ピースを変えない', () => {
     const state = freshState()
     state.status = 'gameover'
     state.fallingBlock = { value: 1, col: 2, row: 3, velocity: 1 }
@@ -651,10 +653,10 @@ describe('PlayerBoard のロックディレイ追加観点 (Issue #141)', () => 
     const before = JSON.stringify(state.fallingBlock)
     pb!.tryMove(1)
     pb!.tryRotate('right')
-    pb!.tryDrop()
+    pb!.startFastFall()
     pb!.tryHardDrop()
     expect(JSON.stringify(state.fallingBlock)).toBe(before)
-    expect(internals().fastFallLatched).toBe(false)
+    expect(internals().fastFallHeld).toBe(false)
     expect(internals().lockDelayRemainingMs).toBeNull()
   })
 

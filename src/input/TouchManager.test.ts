@@ -92,11 +92,11 @@ describe('TouchManager', () => {
     expect(received).toEqual(['right'])
   })
 
-  it('下スワイプ (>= 50px、縦支配) → drop', () => {
+  it('下方向へ大きくドラッグしてもスワイプにならず、開始位置 (100,100) のタップ分類 → left (Issue #363)', () => {
     fire('pointerdown', { clientX: 100, clientY: 100 })
     fire('pointermove', { clientX: 100, clientY: 200 })
     fire('pointerup', { clientX: 100, clientY: 200 })
-    expect(received).toEqual(['drop'])
+    expect(received).toEqual(['left'])
   })
 
   it('縦移動 < 50px はタップ扱い', () => {
@@ -106,12 +106,14 @@ describe('TouchManager', () => {
     expect(received).toEqual(['left'])
   })
 
-  it('上スワイプ (>= 50px、縦支配) → hardDrop (Issue #84 で追加)', () => {
+  it('上方向へ大きくドラッグしてもスワイプにならず、開始位置 (50,400) のタップ分類 → left で hardDrop は出ない (Issue #363)', () => {
     fire('pointerdown', { clientX: 50, clientY: 400 })
     fire('pointermove', { clientX: 50, clientY: 100 })
     fire('pointerup', { clientX: 50, clientY: 100 })
-    // Issue #84 以前はコマンドなしでタップに倒れていた方向。
-    expect(received).toEqual(['hardDrop'])
+    // provider 未設定のため開始位置は画面半分ルールで left。
+    // 上スワイプの hardDrop は Issue #363 で撤去済み。
+    expect(received).toEqual(['left'])
+    expect(received).not.toContain('hardDrop')
   })
 
   it('横優勢のスワイプは drop にならない (タップ扱いで開始位置の左右で判定)', () => {
@@ -123,32 +125,57 @@ describe('TouchManager', () => {
     expect(received).toEqual(['left'])
   })
 
-  it('右側で下スワイプ → drop (開始 x によらず drop)', () => {
+  it('右側で下方向へ大きくドラッグしても、開始位置 (350,100) のタップ分類 → right (Issue #363)', () => {
     fire('pointerdown', { clientX: 350, clientY: 100 })
     fire('pointermove', { clientX: 350, clientY: 250 })
     fire('pointerup', { clientX: 350, clientY: 250 })
-    expect(received).toEqual(['drop'])
+    expect(received).toEqual(['right'])
   })
 
-  it('閾値ちょうど (50px) は drop', () => {
-    fire('pointerdown', { clientX: 100, clientY: 100 })
-    fire('pointermove', { clientX: 100, clientY: 150 })
-    fire('pointerup', { clientX: 100, clientY: 150 })
-    expect(received).toEqual(['drop'])
-  })
-
-  it('swipeThresholdPx をカスタマイズできる', () => {
+  it('holdCancelThresholdPx をカスタマイズできる (長押し取り消し境界として, Issue #363)', async () => {
+    // 下ゾーン (ストリップ内・矩形より下) を押して dy=100 動かしても、
+    // カスタム閾値 200 では長押しは取り消されず dropStart が出る。
+    // 既定閾値 50 では同じ動きで取り消され dropStart は出ない。
+    const info: TapSplitInfo = {
+      areas: [
+        {
+          rect: { startPx: 160, endPx: 208, topPx: 200, bottomPx: 248 },
+          centerPx: 200,
+        },
+      ],
+    }
+    const wait = (ms: number): Promise<void> =>
+      new Promise(resolve => setTimeout(resolve, ms))
     manager.detach()
-    const custom = new TouchManager({ swipeThresholdPx: 200 })
-    const got: TouchCommand[] = []
-    custom.onCommand(cmd => got.push(cmd))
+
+    const custom = new TouchManager({
+      holdCancelThresholdPx: 200,
+      dropHoldDelayMs: 10,
+    })
+    const gotCustom: TouchCommand[] = []
+    custom.onCommand(cmd => gotCustom.push(cmd))
     custom.attach(canvas)
-    // 100px 移動では drop にならない (閾値 200)。
-    fire('pointerdown', { clientX: 50, clientY: 100 })
-    fire('pointermove', { clientX: 50, clientY: 200 })
-    fire('pointerup', { clientX: 50, clientY: 200 })
-    expect(got).toEqual(['left'])
+    custom.setTapSplitProvider(() => info)
+    fire('pointerdown', { clientX: 184, clientY: 300 })
+    fire('pointermove', { clientX: 184, clientY: 400 })
+    await wait(40)
+    expect(gotCustom).toEqual(['dropStart'])
+    fire('pointerup', { clientX: 184, clientY: 400 })
+    expect(gotCustom).toEqual(['dropStart', 'dropEnd'])
     custom.detach()
+
+    const standard = new TouchManager({ dropHoldDelayMs: 10 })
+    const gotDefault: TouchCommand[] = []
+    standard.onCommand(cmd => gotDefault.push(cmd))
+    standard.attach(canvas)
+    standard.setTapSplitProvider(() => info)
+    fire('pointerdown', { clientX: 184, clientY: 300 })
+    fire('pointermove', { clientX: 184, clientY: 400 })
+    await wait(40)
+    expect(gotDefault).toEqual([])
+    fire('pointerup', { clientX: 184, clientY: 400 })
+    expect(gotDefault).toEqual([])
+    standard.detach()
   })
 
   it('2 本目のポインタが押されたら単独タッチの分類は抑止される (Issue #110)', () => {
@@ -217,9 +244,10 @@ describe('TouchManager', () => {
  * 座標) で行われる。
  * - ストリップ外 → 上下位置によらず、エリアの中心 (fixture では
  *   centerPx = 200) を基準に left / right (Issue #144)
- * - ストリップ内 → 矩形より上 hardDrop / 下 drop / 矩形内は無発火
+ * - ストリップ内 → 矩形より上 hardDrop / 矩形内は無発火。下ゾーンは
+ *   長押し判定にのみ使う内部分類で、単発タップでは発火しない
+ *   (Issue #363: 下ゾーン単発の `drop` と上下スワイプは撤去済み)
  * - provider 未設定 / null / 例外 → 画面半分ルールへフォールバック
- * - スワイプ判定は provider 評価より優先する
  */
 describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => {
   let canvas: HTMLCanvasElement
@@ -311,14 +339,14 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
     expect(received).toEqual(['left'])
   })
 
-  it('TM-03: dy=-50 (上スワイプ閾値ちょうど) → hardDrop', () => {
+  it('TM-03: dy=-50 (-50 ちょうどでもスワイプにならない境界) はタップ扱いで開始位置の分類 (left) になる (Issue #363)', () => {
     gesture(100, 300, 100, 250)
-    expect(received).toEqual(['hardDrop'])
+    expect(received).toEqual(['left'])
   })
 
-  it('TM-04: dy=-51 → hardDrop', () => {
+  it('TM-04: dy=-51 でもスワイプにならず開始位置の分類 (left) になる (Issue #363)', () => {
     gesture(100, 300, 100, 249)
-    expect(received).toEqual(['hardDrop'])
+    expect(received).toEqual(['left'])
   })
 
   it('TM-05: dy=-60, dx=-60 (|dy|=|dx| で縦支配でない) はタップ扱いで開始位置の分類 (left) になる', () => {
@@ -326,9 +354,9 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
     expect(received).toEqual(['left'])
   })
 
-  it('TM-06: dy=-60, dx=-59 (|dy|>|dx| で縦支配) → hardDrop', () => {
+  it('TM-06: dy=-60, dx=-59 (縦支配でも) スワイプにならず開始位置の分類 (left) になる (Issue #363)', () => {
     gesture(100, 300, 41, 240)
-    expect(received).toEqual(['hardDrop'])
+    expect(received).toEqual(['left'])
   })
 
   it('TM-07: ストリップ外左の遥か下タップ → left (drop に誤爆しない)', () => {
@@ -351,9 +379,9 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
     expect(received).toEqual(['right'])
   })
 
-  it('TM-11: ストリップ内で矩形の真下タップ → drop', () => {
+  it('TM-11: ストリップ内で矩形の真下タップ → 無発火 (下ゾーン単発タップでは何も起きない, Issue #363)', () => {
     tap(184, 300)
-    expect(received).toEqual(['drop'])
+    expect(received).toEqual([])
   })
 
   it('TM-12: ストリップ内で矩形の真上タップ → hardDrop', () => {
@@ -401,9 +429,9 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
     expect(received).toEqual([])
   })
 
-  it('TM-21: y = bottomPx+1 (249) はストリップ内で drop', () => {
+  it('TM-21: y = bottomPx+1 (249) はストリップ内の下ゾーン → 無発火 (Issue #363)', () => {
     tap(184, 249)
-    expect(received).toEqual(['drop'])
+    expect(received).toEqual([])
   })
 
   it('TM-22: 角 (startPx, topPx) ちょうどは矩形内 → 無発火', () => {
@@ -431,36 +459,36 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
     expect(received).toEqual(['left'])
   })
 
-  it('TM-25: provider が例外を投げても下スワイプ → drop', () => {
+  it('TM-25: provider が例外を投げても下方向ドラッグは開始位置のフォールバック分類 → left (Issue #363)', () => {
     manager.setTapSplitProvider(() => {
       throw new Error('provider failure')
     })
     gesture(100, 100, 100, 200)
-    expect(received).toEqual(['drop'])
+    expect(received).toEqual(['left'])
   })
 
-  it('TM-26: provider が例外を投げても上スワイプ → hardDrop', () => {
+  it('TM-26: provider が例外を投げても上方向ドラッグは開始位置のフォールバック分類 → left (Issue #363)', () => {
     manager.setTapSplitProvider(() => {
       throw new Error('provider failure')
     })
     gesture(100, 300, 100, 200)
-    expect(received).toEqual(['hardDrop'])
+    expect(received).toEqual(['left'])
   })
 
-  it('TM-27: 下スワイプ時は provider が呼ばれない (スワイプ優先)', () => {
+  it('TM-27: 縦ドラッグでも provider は pointerup 時に 1 回呼ばれ開始位置で分類される (Issue #363)', () => {
     const provider = vi.fn(() => INFO)
     manager.setTapSplitProvider(provider)
     gesture(100, 100, 100, 200)
-    expect(received).toEqual(['drop'])
-    expect(provider).not.toHaveBeenCalled()
+    expect(received).toEqual(['left'])
+    expect(provider).toHaveBeenCalledTimes(1)
   })
 
-  it('TM-28: 上スワイプ時は provider が呼ばれない (スワイプ優先)', () => {
+  it('TM-28: 上方向の縦ドラッグでも provider は pointerup 時に 1 回呼ばれ開始位置で分類される (Issue #363)', () => {
     const provider = vi.fn(() => INFO)
     manager.setTapSplitProvider(provider)
     gesture(100, 300, 100, 200)
-    expect(received).toEqual(['hardDrop'])
-    expect(provider).not.toHaveBeenCalled()
+    expect(received).toEqual(['left'])
+    expect(provider).toHaveBeenCalledTimes(1)
   })
 
   it('TM-29: provider の引数は (canvas 幅 400, 高さ 600)', () => {
@@ -519,12 +547,12 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
     expect(received).toEqual(['hardDrop', 'right'])
   })
 
-  it('TM-34: topPx/bottomPx が負の矩形 (landscape 空中) ではストリップ内 y=0 → drop', () => {
+  it('TM-34: topPx/bottomPx が負の矩形 (landscape 空中) ではストリップ内 y=0 は下ゾーン単発 → 無発火 (Issue #363)', () => {
     manager.setTapSplitProvider(() =>
       infoFor({ startPx: 160, endPx: 208, topPx: -96, bottomPx: -48 })
     )
     tap(184, 0)
-    expect(received).toEqual(['drop'])
+    expect(received).toEqual([])
   })
 
   it('TM-35a: topPx=7 の矩形で y=6 → hardDrop', () => {
@@ -548,6 +576,17 @@ describe('TouchManager のブロック基準タップ分類 (Issue #84)', () => 
     expect(received).toEqual([])
     tap(100, 100)
     expect(received).toEqual(['left'])
+  })
+
+  it('TM363-01: 開始位置優先のゾーン跨ぎドラッグ — 上ゾーン開始→下ゾーン終了の大移動でも hardDrop、下ゾーン開始→上への大移動でも無発火 (Issue #363)', () => {
+    // 開始位置が上ゾーン (ストリップ内・矩形より上) なら、終了位置が
+    // 下ゾーンでも開始位置で分類され hardDrop。
+    gesture(184, 100, 184, 400)
+    expect(received).toEqual(['hardDrop'])
+    // 開始位置が下ゾーンなら、上へ大きく動いても単発タップ扱いで無発火
+    // (長押しタイマー満了前に離している)。
+    gesture(184, 300, 184, 50)
+    expect(received).toEqual(['hardDrop'])
   })
 
   it('TM-37: 同一ジェスチャの pointerup 再送で二重発火しない', () => {
@@ -655,11 +694,11 @@ describe('TouchManager の長押しソフトドロップ (Issue #105)', () => {
     vi.useRealTimers()
   })
 
-  it('TM105-01: 下ゾーンを 99ms で離すと通常タップの drop のみ (start/end なし)', () => {
+  it('TM105-01: 下ゾーンを 99ms で離すと何も出ない (drop も start/end もなし, Issue #363)', () => {
     down(BELOW)
     vi.advanceTimersByTime(99)
     up(BELOW)
-    expect(received).toEqual(['drop'])
+    expect(received).toEqual([])
   })
 
   it('TM105-02: 下ゾーンで ちょうど 100ms 押し続けると dropStart が 1 回だけ発火し、追加で待っても増えない', () => {
@@ -729,44 +768,43 @@ describe('TouchManager の長押しソフトドロップ (Issue #105)', () => {
     expect(received).toEqual(['dropStart', 'dropEnd'])
   })
 
-  it('TM105-09: 100ms 前に dy=50 動くと長押しは取り消され、離した時点で下スワイプの drop が 1 回だけ出る', () => {
+  it('TM105-09: 100ms 前に dy=50 動くと長押しは取り消され、離した時点でも何も出ない (取消し境界は存続, Issue #363)', () => {
     down(BELOW)
     fire('pointermove', { clientX: BELOW.x, clientY: BELOW.y + 50 })
     vi.advanceTimersByTime(500)
     expect(received).toEqual([])
     fire('pointerup', { clientX: BELOW.x, clientY: BELOW.y + 50 })
-    expect(received).toEqual(['drop'])
+    expect(received).toEqual([])
   })
 
-  it('TM105-10: 100ms 前に dx=50 動くと dropStart / dropEnd は出ない (離した時点は開始位置のタップ分類 = 下ゾーンで drop)', () => {
-    // 横移動は #84 仕様でタップ扱いとなり開始位置で分類されるため、
-    // 下ゾーン開始のこのケースでは pointerup で 'drop' が 1 回出る。
-    // ここで固定するのは「長押し対コマンド (dropStart/dropEnd) が
-    // 一切出ない」ことと、分類結果が従来通りであること。
+  it('TM105-10: 100ms 前に dx=50 動くと dropStart / dropEnd は出ず、離した時点も下ゾーン単発で無発火 (Issue #363)', () => {
+    // 横移動もタップ扱いで開始位置で分類されるが、下ゾーン開始の
+    // 単発タップは Issue #363 で無発火になった。ここで固定するのは
+    // 「長押し対コマンドが一切出ない」ことと「取消し後も無発火」なこと。
     down(BELOW)
     fire('pointermove', { clientX: BELOW.x + 50, clientY: BELOW.y })
     vi.advanceTimersByTime(500)
     expect(received).toEqual([])
     fire('pointerup', { clientX: BELOW.x + 50, clientY: BELOW.y })
-    expect(received).toEqual(['drop'])
+    expect(received).toEqual([])
   })
 
-  it('TM105-11: dropStart 発火後の移動は長押しを取り消さず、離した時点の下スワイプは離散操作として drop が出る', () => {
+  it('TM105-11: dropStart 発火後の移動は長押しを取り消さず、離した時点は dropStart/dropEnd のみ (追加の単発発火なし, Issue #363)', () => {
     down(BELOW)
     vi.advanceTimersByTime(150)
     expect(received).toEqual(['dropStart'])
     fire('pointermove', { clientX: BELOW.x, clientY: BELOW.y + 100 })
     fire('pointerup', { clientX: BELOW.x, clientY: BELOW.y + 100 })
-    expect(received).toEqual(['dropStart', 'dropEnd', 'drop'])
+    expect(received).toEqual(['dropStart', 'dropEnd'])
   })
 
-  it('TM105-12: タイマー満了前の純粋な下スワイプは drop のみで、その後待っても start/end は出ない', () => {
+  it('TM105-12: タイマー満了前の純粋な下方向ドラッグは無発火で、その後待っても start/end は出ない (Issue #363)', () => {
     down(BELOW)
     fire('pointermove', { clientX: BELOW.x, clientY: BELOW.y + 100 })
     fire('pointerup', { clientX: BELOW.x, clientY: BELOW.y + 100 })
-    expect(received).toEqual(['drop'])
+    expect(received).toEqual([])
     vi.advanceTimersByTime(500)
-    expect(received).toEqual(['drop'])
+    expect(received).toEqual([])
   })
 
   it('TM105-13: 上ゾーンを 1000ms 長押ししても保持中は何も出ず、離した時点で hardDrop が 1 回だけ出る', () => {
@@ -1236,20 +1274,20 @@ describe('TouchManager のコンテナ中心タップ分類 (Issue #144)', () =>
     expect(received).toEqual(['left', 'right'])
   })
 
-  it('TM144-06: 変位したストリップ {312..360} の上下ゾーン — (336,100) hardDrop / (336,300) drop / (336,224) 無発火', () => {
+  it('TM144-06: 変位したストリップ {312..360} の上下ゾーン — (336,100) hardDrop / (336,300) 下ゾーン単発で無発火 / (336,224) 無発火 (Issue #363)', () => {
     info = split(STRIP_RIGHT)
     tap(336, 100)
     tap(336, 300)
     tap(336, 224)
-    expect(received).toEqual(['hardDrop', 'drop'])
+    expect(received).toEqual(['hardDrop'])
   })
 
-  it('TM144-07: 変位したストリップ {40..88} の上下ゾーン — (64,100) hardDrop / (64,300) drop / (64,224) 無発火', () => {
+  it('TM144-07: 変位したストリップ {40..88} の上下ゾーン — (64,100) hardDrop / (64,300) 下ゾーン単発で無発火 / (64,224) 無発火 (Issue #363)', () => {
     info = split(STRIP_LEFT)
     tap(64, 100)
     tap(64, 300)
     tap(64, 224)
-    expect(received).toEqual(['hardDrop', 'drop'])
+    expect(received).toEqual(['hardDrop'])
   })
 
   it('TM144-08: 中心境界 — x=199 → left、x=200 (=中心) → right、x=201 → right (ストリップは 200 を覆わない)', () => {
@@ -1274,7 +1312,8 @@ describe('TouchManager のコンテナ中心タップ分類 (Issue #144)', () =>
     tap(205, 224)
     tap(195, 100)
     tap(195, 300)
-    expect(received).toEqual(['hardDrop', 'drop', 'hardDrop', 'drop'])
+    // 下ゾーン (y=300) の単発タップは Issue #363 で無発火。
+    expect(received).toEqual(['hardDrop', 'hardDrop'])
   })
 
   it('TM144-11: 中心を覆う広いストリップ {176..272} では (250,224) は right ではなく無発火 (ストリップ内・矩形内)', () => {
@@ -2370,11 +2409,12 @@ describe('TouchManager の 2 本指ドラッグ (Issue #142)', () => {
     down(4, 50, 100)
     up(4)
     expect(received).toEqual(['left'])
-    // 単独の下スワイプは drop になる。
+    // 単独の下方向ドラッグは開始位置 (100,100) のタップ分類で left になる
+    // (Issue #363: 下スワイプの drop は撤去)。
     down(5, 100, 100)
     move(5, 100, 200)
     up(5)
-    expect(received).toEqual(['left', 'drop'])
+    expect(received).toEqual(['left', 'left'])
   })
 
   it('TD-14: pointer2 だけを組軸方向へ動かすと重心移動はその半分で測られる (移動 T+10 では不発、総移動 2T 超で 1 回)', () => {
@@ -2549,10 +2589,11 @@ describe('TouchManager の領域分割 (Issue #142)', () => {
     expect(received).toEqual([])
     up(2)
     up(1)
-    // 離した時点の分類 (p2 は下スワイプの drop、p1 は left) は出るが、
-    // 回転だけは最後まで出ない。
+    // 離した時点の分類は開始位置で決まる (p2 は開始 x=250 の画面半分
+    // ルールで right、p1 は left)。回転だけは最後まで出ない
+    // (Issue #363: 下スワイプの drop は撤去)。
     expect(received).toEqual([
-      ['drop', 1],
+      ['right', 1],
       ['left', 0],
     ])
     expect(
@@ -2717,17 +2758,15 @@ describe('TouchManager の領域分割 (Issue #142)', () => {
       }),
       2
     )
-    // (100,300): 自領域 p1 の矩形ではストリップ内・矩形より下 = drop。
-    // p2 の矩形で分類すれば startPx より左で left になる位置。
+    // (100,300): 自領域 p1 の矩形ではストリップ内・矩形より下 = 下ゾーン。
+    // 単発タップでは無発火 (Issue #363)。p2 の矩形で分類すれば
+    // startPx より左で left になる位置だが、自領域の分類が優先される。
     tap(1, 100, 300)
-    expect(received).toEqual([['drop', 0]])
+    expect(received).toEqual([])
     // (300,100): 自領域 p2 の矩形ではストリップ内・矩形より上 = hardDrop。
     // p1 の矩形で分類すれば endPx より右で right になる位置。
     tap(2, 300, 100)
-    expect(received).toEqual([
-      ['drop', 0],
-      ['hardDrop', 1],
-    ])
+    expect(received).toEqual([['hardDrop', 1]])
   })
 
   it('RG-11: window blur で全領域がリセットされ、長押し領域には dropEnd が届き、以後どちらの領域も発火しない', () => {

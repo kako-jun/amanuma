@@ -943,3 +943,116 @@ describe('棋譜記録 シーン配線 (#31 / #33 / #55)', () => {
     expect(p2MovesOf(viaKeyboard)).toEqual(p2MovesOf(viaDirect))
   })
 })
+
+/**
+ * Issue #363 の新規観点: 棋譜/リプレイ互換。
+ *
+ * 速落としの経路が長押し加速 (startFastFall/endFastFall) に一本化されても、
+ * 棋譜の記録形式は従来通りであること: 長押し加速で落とした手は、自然
+ * 落下で落とした同じ手と同一フィールド・同一値で記録され、リプレイ
+ * 検証 (verifyKifu) を通る。既存棋譜の再生は ReplayScene 系の既存
+ * テストが無変更で固定している。
+ */
+describe('棋譜記録の長押し加速互換 (Issue #363)', () => {
+  async function playOneMove(useFastFall: boolean): Promise<KifuRecord> {
+    const recorder = new KifuRecorder()
+    const board = new PlayerBoard(
+      {
+        onChain: (cleared, level) =>
+          recorder.recordChainStep(0, cleared, level),
+        onPieceLocked: (cells, col, row) =>
+          recorder.recordLock(0, col, row, cells, board.getState()?.score ?? 0),
+        onNoOpLockSequence: (cells, col, row) =>
+          recorder.recordLock(0, col, row, cells, board.getState()?.score ?? 0),
+        onPieceSpawned: piece => {
+          recorder.closePending(0, board.getState()?.score ?? 0)
+          recorder.recordSpawn(0, queuedPieceToKifu(piece))
+        },
+        onGarbageDropped: placements =>
+          recorder.recordGarbageDropped(0, placements),
+      },
+      null,
+      { rng: () => 0, chainStepDelayMs: 0 }
+    )
+    const state: GameState = {
+      cols: 5,
+      rows: 10,
+      board: createEmptyBoard(),
+      fallingBlock: {
+        value: 4,
+        col: 1,
+        row: 3.5,
+        velocity: 0,
+        cells: [{ value: 4, dCol: 0, dRow: 0 }],
+      },
+      nextBlocks: [
+        { shape: 'single', cells: [{ value: 1, dCol: 0, dRow: 0 }] },
+        { shape: 'single', cells: [{ value: 2, dCol: 0, dRow: 0 }] },
+      ],
+      score: 0,
+      chainCount: 0,
+      status: 'playing',
+      mode: 'scoreAttack',
+      difficulty: 'easy',
+      elapsedMs: 0,
+    }
+    state.board[9][0] = 3
+    recorder.startGame({
+      mode: gameModeOf(state),
+      difficulty: gameDifficultyOf(state),
+      battle: false,
+      cols: state.cols,
+      rows: state.rows,
+      initialBoards: [encodeBoardRows(state)],
+      playedAt: '2026-12-19T00:00:00.000Z',
+    })
+    board.initWithState(state)
+
+    // 長押し加速の場合は着水済みの落下開始直後に押し始め、着地まで
+    // 保持し続ける (endFastFall は呼ばない。着地で held は解除される)。
+    if (useFastFall) board.startFastFall()
+    const ticker = { deltaMS: 16 } as unknown as Parameters<
+      PlayerBoard['update']
+    >[0]
+    for (let i = 0; i < 1000 && state.fallingBlock !== null; i++) {
+      board.update(ticker)
+    }
+    await wait(150)
+    for (let i = 0; i < 10; i++) board.update(ticker)
+
+    const finalState = board.getState()!
+    const record = recorder.finish(
+      {
+        kind: 'gameover',
+        winner: null,
+        scores: [finalState.score],
+        elapsedMs: 100,
+      },
+      [encodeBoardRows(finalState)]
+    )
+    board.destroy()
+    return record
+  }
+
+  it('KF363-01: 長押し加速で落とした手は自然落下と同じフィールド・同じ値で記録され、リプレイ検証を通る', async () => {
+    const natural = await playOneMove(false)
+    const fastFall = await playOneMove(true)
+
+    expect(natural.moves).toHaveLength(1)
+    expect(fastFall.moves).toHaveLength(1)
+    // フィールド集合が従来と同一で、値も一致する (落下経路は記録に
+    // 残らない)。
+    expect(Object.keys(fastFall.moves[0]).sort()).toEqual(
+      Object.keys(natural.moves[0]).sort()
+    )
+    expect(fastFall.moves[0]).toEqual(natural.moves[0])
+    expect(fastFall.format).toBe(natural.format)
+    expect(fastFall.version).toBe(natural.version)
+
+    // YAML 往復とリプレイ検証の両方を通る。
+    expect(parseKifuYaml(serializeKifuYaml(fastFall))).toEqual(fastFall)
+    const verification = await verifyKifu(fastFall)
+    expect(verification.mismatches).toEqual([])
+    expect(verification.ok).toBe(true)
+  })
+})
