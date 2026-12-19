@@ -1560,3 +1560,89 @@ describe('OptionsScene 右下配置の追加観点 (Issue #224)', () => {
     expect(language.hitArea.width).toBe(404)
   })
 })
+
+describe('OptionsScene 設定行の判定幅 = max(下限, 実測最大表示幅) (Issue #340)', () => {
+  const scenes: OptionsScene[] = []
+
+  beforeEach(() => {
+    setupAudioMock()
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    localStorage.clear()
+    setLanguage('ja')
+    restoreAudioMock()
+  })
+
+  function makeOptScene(): OptionsScene {
+    const scene = new OptionsScene({
+      onBack: () => undefined,
+      soundManager: new SoundManager(),
+    })
+    scenes.push(scene)
+    return scene
+  }
+
+  interface RowT {
+    text: Text
+    hitArea: Rectangle
+  }
+  interface OptInternals {
+    soundRow: RowT | null
+    languageRow: RowT | null
+    backRow: RowT | null
+  }
+  const oInts = (s: OptionsScene): OptInternals =>
+    s as unknown as OptInternals
+
+  it('QA340-O01: サウンド行の判定は両向き・ON/OFF・JA/EN の全状態で 350 (全状態走査)', () => {
+    const scene = makeOptScene()
+    const sound = oInts(scene).soundRow
+    if (!sound) throw new Error('サウンド行が無い')
+    const expect350 = (label: string): void => {
+      expect(sound.hitArea.width, label).toBe(350)
+      expect(sound.hitArea.x, label).toBe(-350)
+    }
+    for (const [mode, w, h] of [
+      ['landscape', 800, 650],
+      ['portrait', 420, 740],
+    ] as const) {
+      scene.applyLayout(w, h)
+      expect350(`${mode}/初期`)
+      for (const lang of ['ja', 'en'] as const) {
+        setLanguage(lang)
+        expect350(`${mode}/${lang}/ON`)
+        // ON → OFF → ON と切り替えても判定は不変。
+        sound.text.emit('pointertap', {} as FederatedPointerEvent)
+        expect350(`${mode}/${lang}/OFF`)
+        sound.text.emit('pointertap', {} as FederatedPointerEvent)
+        expect350(`${mode}/${lang}/ON(復帰)`)
+      }
+    }
+  })
+
+  it('QA340-O03: 生成→言語切替→サウンド切替→向き切替→destroy で console.error / warn が増えない (TC-C-01 拡張)', () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const scene = makeOptScene()
+      const sound = oInts(scene).soundRow
+      if (!sound) throw new Error('サウンド行が無い')
+      setLanguage('en')
+      sound.text.emit('pointertap', {} as FederatedPointerEvent)
+      scene.applyLayout(420, 740)
+      scene.applyLayout(800, 650)
+      setLanguage('ja')
+      scene.destroy()
+      expect(errSpy).not.toHaveBeenCalled()
+      expect(warnSpy).not.toHaveBeenCalled()
+    } finally {
+      errSpy.mockRestore()
+      warnSpy.mockRestore()
+    }
+  })
+})
