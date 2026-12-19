@@ -1124,9 +1124,7 @@ describe('ReplayScene の左上「もどる」(Issue #235, Issue #343)', () => {
     expect(scene.backButton.x).toBe(nav.x)
     expect(scene.backButton.y).toBe(nav.y)
     expect(scene.backButton.label).toBe('もどる')
-    const label = scene.backButton.children.find(
-      c => c instanceof Text
-    ) as Text
+    const label = scene.backButton.children.find(c => c instanceof Text) as Text
     expect(label.style.fontSize).toBe(20)
     expect(label.style.fontSize).not.toBe(OPERABLE_FONT_SIZE_PX)
     // Issue #343: TITLE_BACK_BUTTON_OPTIONS は渡さず BackButton 既定

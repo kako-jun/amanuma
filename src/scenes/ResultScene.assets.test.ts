@@ -866,10 +866,7 @@ describe('ResultScene 操作行の判定幅 = max(下限 520, 表示幅) (Issue 
     }
   })
 
-  function build(opts: {
-    lang?: Lang
-    withReplay?: boolean
-  }): ResultScene {
+  function build(opts: { lang?: Lang; withReplay?: boolean }): ResultScene {
     if (opts.lang) localStorage.setItem('amanuma:lang', opts.lang)
     const scene = new ResultScene({
       kind: 'gameover',
