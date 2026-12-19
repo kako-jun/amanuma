@@ -87,6 +87,9 @@ export type ProblemResult<T> =
  * 混合 (1・2 やや厚め、5・6 軽め)、7 は 1〜3 個) で生成する。
  * 生成器は既成グループ (合計 7 / 777 連続) が無いことを構成で
  * 保証するため、通常は 1 回の生成で清浄な盤面が得られる。
+ * 生成器が例外を投げた場合と、再抽選でも清浄にならなかった場合は
+ * `buildFallbackSeededBoard` の決定的フォールバック盤面を返す
+ * (本関数は throw しない)。
  * 盤面生成専用ストリーム (`${seed}:board`) を使うため、配布列の
  * 消費とは独立。
  */
@@ -102,6 +105,25 @@ function drawSeededBoard(
   return generateStartBoard(rng, SEEDED_START_BOARD_PARAMS, { cols, rows }).map(
     row => row.split('')
   )
+}
+
+/**
+ * 抽選を試み、生成器が例外を投げたら null を返す (Issue #361
+ * レビュー should-2)。生成器 (`generateStartBoard`) は試行上限後に
+ * throw しうるため、その例外をここで捕捉して呼び出し側の安全網
+ * (フォールバック盤面) へつなぐ。例外の発生自体も RNG 列に依存する
+ * ため決定的であり、同じシードは常に同じ結果になる。
+ */
+function tryDrawSeededBoard(
+  rng: () => number,
+  cols: number,
+  rows: number
+): string[][] | null {
+  try {
+    return drawSeededBoard(rng, cols, rows)
+  } catch {
+    return null
+  }
 }
 
 /** グリッドに消去可能なグループ (合計 7 / 777 系) が 1 つでもあるか。 */
@@ -211,16 +233,27 @@ export function generateSeededBoard(
   // make777 ではプレイヤーが作っていない 777 が成功に化けてしまう。
   // Issue #361 以降、抽選は構成的生成器が担い、既成グループの無い
   // 盤面だけを返すことが構成で保証される。以下の再抽選ループと
-  // フォールバックは、生成器の保証が万一崩れた場合の安全網として
-  // 残す (決定的: 同じシードは常に同じ盤面)。
-  let grid = drawSeededBoard(rng, cols, rows)
+  // フォールバックは、生成器の保証が万一崩れた場合の安全網である。
+  // 生成器が例外を投げた場合も同様にフォールバックへ切り替える
+  // (レビュー should-2: 例外が安全網を迂回して `buildGameStateFromProblem`
+  // の「throw しない」を破らないようにする)。いずれの経路でも
+  // 決定的: 同じシードは常に同じ盤面。
+  let grid = tryDrawSeededBoard(rng, cols, rows)
+  if (grid === null) {
+    return buildFallbackSeededBoard(cols, rows).map(r => r.join(''))
+  }
   for (
     let attempt = 1;
     attempt < SEEDED_BOARD_MAX_ATTEMPTS &&
     gridHasClearableGroup(grid, cols, rows);
     attempt++
   ) {
-    grid = drawSeededBoard(rng, cols, rows)
+    const next = tryDrawSeededBoard(rng, cols, rows)
+    if (next === null) {
+      grid = buildFallbackSeededBoard(cols, rows)
+      break
+    }
+    grid = next
   }
   if (gridHasClearableGroup(grid, cols, rows)) {
     // 再抽選でも綺麗にならなかった場合の最終手段: 不変条件を
