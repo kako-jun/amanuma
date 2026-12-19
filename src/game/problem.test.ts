@@ -240,6 +240,188 @@ describe('buildGameStateFromProblem の決定性 (Issue #169)', () => {
     if (result && !result.ok) expect(result.error.length).toBeGreaterThan(0)
   })
 
+  it('SRC-01: dealt 消費中はプロバイダが呼ばれず、dealt の値はプロバイダで変わらない', () => {
+    let providerCalls = 0
+    const source = createPieceSource(
+      seedProblem({
+        dealt: [
+          { shape: 'single', values: [1] },
+          { shape: 'domino', values: [3, 4] },
+        ],
+      }),
+      {
+        sevenProbabilityOf: () => {
+          providerCalls++
+          return 0.08
+        },
+      }
+    )
+    expect(source()).toEqual(
+      dealtPieceToQueued({ shape: 'single', values: [1] })
+    )
+    expect(source()).toEqual(
+      dealtPieceToQueued({ shape: 'domino', values: [3, 4] })
+    )
+    expect(providerCalls).toBe(0)
+  })
+
+  it('SRC-02: dealt 尽き後の生成列にはプロバイダの確率が生成のたびに効く', () => {
+    // Math.random は [0.1, 0.05] の循環 (形状 single + 値 r=0.05)。
+    // r=0.05 は p=0.08 では 7、p=0.02 では 1 になる判別値。
+    const cycle = [0.1, 0.05]
+    let i = 0
+    vi.spyOn(Math, 'random').mockImplementation(() => cycle[i++ % cycle.length])
+    let current = 0.02
+    const source = createPieceSource(
+      { dealt: [{ shape: 'single', values: [5] }] },
+      { sevenProbabilityOf: () => current }
+    )
+    expect(source()).toEqual(singleCellPiece(5)) // dealt (プロバイダ無関係)
+    current = 0.08
+    expect(source()).toEqual(singleCellPiece(7))
+    current = 0.02
+    expect(source()).toEqual(singleCellPiece(1))
+  })
+
+  it('SRC-03: プロバイダ評価は生成ピース単位 (dealt 中 0 回、生成 1 個につき 1 回)', () => {
+    const cycle = [0.1, 0.05]
+    let i = 0
+    vi.spyOn(Math, 'random').mockImplementation(() => cycle[i++ % cycle.length])
+    let providerCalls = 0
+    const source = createPieceSource(
+      { dealt: [{ shape: 'single', values: [5] }] },
+      {
+        sevenProbabilityOf: () => {
+          providerCalls++
+          return 0.02
+        },
+      }
+    )
+    source()
+    expect(providerCalls).toBe(0)
+    source()
+    expect(providerCalls).toBe(1)
+    source()
+    expect(providerCalls).toBe(2)
+  })
+
+  it('SRC-04: buildGameStateFromProblem の初期キューはカウンタ 0 = 基本確率で配られ、続きも新規ソースと一致する', () => {
+    const problem = seedProblem()
+    const built = buildGameStateFromProblem(problem)
+    expect(built.ok).toBe(true)
+    if (!built.ok) return
+    expect(built.value.state.clearsSinceSeven ?? 0).toBe(0)
+    const viaBuild = [
+      ...built.value.state.nextBlocks,
+      ...drawN(built.value.pieceSource, 3),
+    ]
+    expect(viaBuild).toEqual(drawN(createPieceSource(problem), 5))
+  })
+
+  it('SRC-05: 配線されたプロバイダは構築時点の値でなく自 state の現在値を読む', () => {
+    const cycle = [0.1, 0.05]
+    let i = 0
+    vi.spyOn(Math, 'random').mockImplementation(() => cycle[i++ % cycle.length])
+    const board = Array.from({ length: 10 }, () => '.....')
+    const built = buildGameStateFromProblem({
+      version: 1,
+      id: 'src-05',
+      cols: 5,
+      rows: 10,
+      board,
+      goal: { type: 'make777' },
+    })
+    expect(built.ok).toBe(true)
+    if (!built.ok) return
+    // 初期キューは基本確率 (r=0.05 → 1) で配られる。
+    expect(built.value.state.nextBlocks).toEqual([
+      singleCellPiece(1),
+      singleCellPiece(1),
+    ])
+    built.value.state.clearsSinceSeven = 60
+    expect(built.value.pieceSource()).toEqual(singleCellPiece(7))
+    built.value.state.clearsSinceSeven = 0
+    expect(built.value.pieceSource()).toEqual(singleCellPiece(1))
+  })
+
+  it('SRC-06: 初期キューに 7 が含まれても構築直後のカウンタは 0 相当のまま', () => {
+    const cycle = [0.1, 0]
+    let i = 0
+    vi.spyOn(Math, 'random').mockImplementation(() => cycle[i++ % cycle.length])
+    const board = Array.from({ length: 10 }, () => '.....')
+    const built = buildGameStateFromProblem({
+      version: 1,
+      id: 'src-06',
+      cols: 5,
+      rows: 10,
+      board,
+      goal: { type: 'make777' },
+    })
+    expect(built.ok).toBe(true)
+    if (!built.ok) return
+    expect(built.value.state.nextBlocks).toEqual([
+      singleCellPiece(7),
+      singleCellPiece(7),
+    ])
+    expect(built.value.state.clearsSinceSeven ?? 0).toBe(0)
+  })
+
+  it('SRC-07: 同じシード + 同じカウンタ遷移列では 2 回の構築の配布列が一致する', () => {
+    const problem = seedProblem()
+    const a = buildGameStateFromProblem(problem)
+    const b = buildGameStateFromProblem(problem)
+    expect(a.ok).toBe(true)
+    expect(b.ok).toBe(true)
+    if (!a.ok || !b.ok) return
+    const transitions = [0, 20, 45, 60, 15]
+    const drawnA: QueuedPiece[] = []
+    const drawnB: QueuedPiece[] = []
+    for (const clears of transitions) {
+      a.value.state.clearsSinceSeven = clears
+      b.value.state.clearsSinceSeven = clears
+      drawnA.push(a.value.pieceSource())
+      drawnB.push(b.value.pieceSource())
+    }
+    expect(drawnB).toEqual(drawnA)
+  })
+
+  it('SRC-08: カウンタの差は差が出た引きだけに局所化し、前後は一致に戻る', () => {
+    // 判別列: Math.random は [0.1, 0.05] 循環 (single + r=0.05)。
+    // r=0.05 は p=0.065 (カウンタ 45) では 7、p=0.02 では 1。
+    const cycle = [0.1, 0.05]
+    let i = 0
+    vi.spyOn(Math, 'random').mockImplementation(() => cycle[i++ % cycle.length])
+    const board = Array.from({ length: 10 }, () => '.....')
+    const problem: ProblemDefinition = {
+      version: 1,
+      id: 'src-08',
+      cols: 5,
+      rows: 10,
+      board,
+      goal: { type: 'make777' },
+    }
+    const a = buildGameStateFromProblem(problem)
+    const b = buildGameStateFromProblem(problem)
+    expect(a.ok).toBe(true)
+    expect(b.ok).toBe(true)
+    if (!a.ok || !b.ok) return
+    const transitions = [0, 20, 45, 60, 15]
+    const drawnA: QueuedPiece[] = []
+    const drawnB: QueuedPiece[] = []
+    transitions.forEach((clears, idx) => {
+      a.value.state.clearsSinceSeven = clears
+      // 3 個目 (カウンタ 45 の引き) だけ B のカウンタを 0 に変える。
+      b.value.state.clearsSinceSeven = idx === 2 ? 0 : clears
+      drawnA.push(a.value.pieceSource())
+      drawnB.push(b.value.pieceSource())
+    })
+    expect(drawnA[2]).toEqual(singleCellPiece(7))
+    expect(drawnB[2]).toEqual(singleCellPiece(1))
+    for (const idx of [0, 1, 3, 4]) {
+      expect(drawnB[idx]).toEqual(drawnA[idx])
+    }
+  })
+
   it('P169-PRB-24: シードも明示配布も無いソースは従来通り Math.random で生成する', () => {
     const values = [0.1, 0.5, 0.9, 0.3, 0.7, 0.2, 0.6, 0.4, 0.8, 0.05]
     const makeStub = (): (() => number) => {

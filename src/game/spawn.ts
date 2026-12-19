@@ -24,6 +24,7 @@ import {
   pieceMaxDRow,
   pieceSpawnColumn,
 } from './piece'
+import { sevenProbabilityForClears } from './randomBlocks'
 
 /** Next キューに保持するブロック数 (次に落ちるブロックとその次のブロック)。 */
 export const NEXT_QUEUE_LENGTH = 2
@@ -72,6 +73,11 @@ export function spawnColumn(cols: number): number {
  * 旧仕様の `isSpawnBlocked` / `ignoreSpawnBlocked` (スポーン位置の占有で
  * スポーンを止める経路) は水面ルールへの一本化に伴い廃止した。
  *
+ * 干ばつ防止 (Issue #360): この呼び出しで新たに生成されたピースが
+ * 7 のセルを含めば、スポーン成立後に `state.clearsSinceSeven` を
+ * 0 にリセットする。スポーン不成立 (既に fallingBlock がある) の
+ * 場合は従来通り何もせず、RNG も引かない。
+ *
  * @returns スポーンできたら true。既に fallingBlock がある場合のみ
  *   何もせず false。
  */
@@ -81,7 +87,27 @@ export function spawnNextBlock(
   pieceSource?: () => GameState['nextBlocks'][number]
 ): boolean {
   if (state.fallingBlock !== null) return false
-  const generate = pieceSource ?? (() => generatePiece(rng))
+  // 干ばつ防止 (Issue #360): ソース無し経路の生成確率は state の
+  // カウンタだけから決める。ソース経路ではソース側 (問題ビルド時に
+  // 配線されたプロバイダ等) が確率を担うため、ここでは関与しない。
+  // 変わるのは閾値の写像だけで、RNG の消費回数・順序は不変。
+  const generateRaw =
+    pieceSource ??
+    (() =>
+      generatePiece(
+        rng,
+        sevenProbabilityForClears(state.clearsSinceSeven ?? 0)
+      ))
+  // 生成の追跡 (Issue #360): この呼び出しで新たに生成されたピースが
+  // 7 のセルを含んだかを記録する。既にキューにあるピースは generate を
+  // 通らないため再リセットの対象にならない。スポーンが成立した時点で
+  // 記録があればカウンタを 0 に戻す (下記参照)。
+  let generatedSeven = false
+  const generate = (): GameState['nextBlocks'][number] => {
+    const piece = generateRaw()
+    if (piece.cells.some(cell => cell.value === 7)) generatedSeven = true
+    return piece
+  }
   // 防御: nextBlocks は常に NEXT_QUEUE_LENGTH 個が不変条件で、生成元
   // (loadPuzzle / gameStateCodec) が保証する。ここの ?? フォールバックは
   // initWithState 等で任意局面 (キュー長不足) が渡された場合に落とさない
@@ -103,6 +129,10 @@ export function spawnNextBlock(
     cells: first.cells.map(cell => ({ ...cell })),
   }
   state.nextBlocks = [second, generate()]
+  // 干ばつ防止のリセット (Issue #360): スポーンが成立し、この呼び出しで
+  // 生成されたピース (補充・防御フォールバックの生成を含む) のいずれかが
+  // 7 のセルを含んでいれば、カウンタを 0 に戻す。
+  if (generatedSeven) state.clearsSinceSeven = 0
   return true
 }
 

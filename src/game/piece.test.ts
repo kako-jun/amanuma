@@ -15,13 +15,14 @@ import {
   PIECE_SHAPE_WEIGHTS,
   SHAPE_CELL_OFFSETS,
   generatePiece,
+  singleCellPiece,
   pendingGarbageOf,
   pendingGarbagePositions,
   pieceSpawnColumn,
   rotateCells,
   rotateFallingBlock,
 } from './piece'
-import { generateBlockValue } from './randomBlocks'
+import { SEVEN_PROBABILITY, generateBlockValue } from './randomBlocks'
 import {
   createEmptyBoard,
   type BlockValue,
@@ -477,6 +478,77 @@ describe('generatePiece / PIECE_SHAPE_WEIGHTS / SHAPE_CELL_OFFSETS', () => {
       const ratio = (valueCounts[v] ?? 0) / totalCells
       expect(Math.abs(ratio - 0.98 / 6)).toBeLessThan(0.005)
     }
+  })
+
+  it('GPC-01: 形状抽選の境界値は確率引数 (0.02 / 0.08) に影響されない', () => {
+    const cases: [number, PieceShape][] = [
+      [0.4999, 'single'],
+      [0.5, 'domino'],
+      [0.6999, 'domino'],
+      [0.7, 'l'],
+      [0.8, 'j'],
+      [0.9, 'straight'],
+      [0.9999, 'straight'],
+    ]
+    for (const p of [0.02, 0.08]) {
+      for (const [r, shape] of cases) {
+        const { rng } = sequenceRng([r, 0.5, 0.5, 0.5])
+        expect(generatePiece(rng, p).shape).toBe(shape)
+      }
+    }
+  })
+
+  it('GPC-02: p=0.08 でも RNG 消費は 1 + セル数 (single 2 / domino 3 / j 4)', () => {
+    const cases: [number[], number][] = [
+      [[0.1, 0.5], 2],
+      [[0.6, 0.5, 0.5], 3],
+      [[0.85, 0.5, 0.5, 0.5], 4],
+    ]
+    for (const [seq, expected] of cases) {
+      const { rng, calls } = sequenceRng(seq)
+      generatePiece(rng, 0.08)
+      expect(calls()).toBe(expected)
+    }
+  })
+
+  it('GPC-03: 同じ RNG 列 [0.1, 0.05] でも p=0.08 → 7、p=0.02 → 1 (透過が効いている)', () => {
+    const a = sequenceRng([0.1, 0.05])
+    expect(generatePiece(a.rng, 0.08)).toEqual(singleCellPiece(7))
+    const b = sequenceRng([0.1, 0.05])
+    expect(generatePiece(b.rng, 0.02)).toEqual(singleCellPiece(1))
+  })
+
+  it('GPC-04: 多セル (j) ではセルごとに確率が透過し、帯外のセルの値は不変', () => {
+    // GEN-3 と同じ列・同じオフセット。r=0.05 のセルだけが確率で変わる。
+    const hi = sequenceRng([0.85, 0.05, 0.5, 0.99])
+    const hiPiece = generatePiece(hi.rng, 0.08)
+    expect(hiPiece.shape).toBe('j')
+    expect(hiPiece.cells.map(c => c.value)).toEqual([7, 3, 6])
+    expect(hiPiece.cells.map(c => [c.dCol, c.dRow])).toEqual([
+      [0, 0],
+      [0, 1],
+      [-1, 1],
+    ])
+    const lo = sequenceRng([0.85, 0.05, 0.5, 0.99])
+    const loPiece = generatePiece(lo.rng, 0.02)
+    expect(loPiece.shape).toBe('j')
+    expect(loPiece.cells.map(c => c.value)).toEqual([1, 3, 6])
+  })
+
+  it('GPC-05: p 省略は p = SEVEN_PROBABILITY 明示と深く一致する', () => {
+    const seq = [0.85, 0.05, 0.5, 0.99]
+    const a = sequenceRng(seq)
+    const b = sequenceRng(seq)
+    expect(generatePiece(a.rng)).toEqual(
+      generatePiece(b.rng, SEVEN_PROBABILITY)
+    )
+  })
+
+  it('GPC-06: p=0.08 でも 7 帯外の r (全セル 0.99) は 7 に化けない', () => {
+    const { rng } = sequenceRng([0.95, 0.99, 0.99, 0.99])
+    const piece = generatePiece(rng, 0.08)
+    expect(piece.shape).toBe('straight')
+    expect(piece.cells.map(c => c.value)).toEqual([6, 6, 6])
   })
 
   it('GEN-5: 全形状のオフセットは (0,0) をちょうど 1 つ含み、重複が無く、長さが形状通り', () => {

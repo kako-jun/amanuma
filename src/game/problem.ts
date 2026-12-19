@@ -57,6 +57,7 @@ import {
 } from '../types/GameState'
 import { t, type StringKey } from '../lib/i18n'
 import { generatePiece, SHAPE_CELL_OFFSETS } from './piece'
+import { SEVEN_PROBABILITY, sevenProbabilityForClears } from './randomBlocks'
 import { createSeededRng } from './seededRng'
 import { countSevens, findClearGroups } from './board'
 import type { PuzzleDefinition } from '../types/Puzzle'
@@ -258,9 +259,16 @@ export function dealtPieceToQueued(dealt: DealtPieceDefinition): QueuedPiece {
  * (`${seed}:dealt`) の生成列、シードも無ければ通常乱数 (Math.random)
  * の生成列で補充する。同じ問題から 2 つのソースを作れば同一列が
  * 得られる (対戦の共有配布列、Issue #147 / #169)。
+ *
+ * 干ばつ防止 (Issue #360): `options.sevenProbabilityOf` は明示配布が
+ * 尽きた後の生成列でのみ使われ、生成のたびに呼ばれてその時点の
+ * 7 の確率を返す。明示配布 (dealt) ピースの値は一切変えない。
+ * 未指定の場合は基本確率 (`SEVEN_PROBABILITY`) で生成する。
+ * RNG の消費回数・順序は確率によらず従来と不変。
  */
 export function createPieceSource(
-  problem: Pick<ProblemDefinition, 'seed' | 'dealt'>
+  problem: Pick<ProblemDefinition, 'seed' | 'dealt'>,
+  options?: { sevenProbabilityOf?: () => number }
 ): () => QueuedPiece {
   const explicit = (problem.dealt ?? []).map(dealtPieceToQueued)
   const rng =
@@ -271,7 +279,10 @@ export function createPieceSource(
   return () => {
     if (index < explicit.length) return explicit[index++]
     index++
-    return generatePiece(rng)
+    return generatePiece(
+      rng,
+      options?.sevenProbabilityOf?.() ?? SEVEN_PROBABILITY
+    )
   }
 }
 
@@ -855,13 +866,17 @@ export function buildGameStateFromProblem(
       board[r][c] = ch === '.' ? null : (parseInt(ch, 10) as BlockValue)
     }
   }
-  const pieceSource = createPieceSource(def)
+  // 干ばつ防止 (Issue #360): state を先に作り (nextBlocks は仮)、
+  // 自 state のカウンタを読む確率プロバイダを配線してからソースを
+  // 生成し、初期キュー 2 個を配って state.nextBlocks にセットする。
+  // state の初期カウンタは未設定 (= 0 = 基本確率) のため、初期キューは
+  // 従来通り基本確率で生成される。
   const state: GameState = {
     cols: def.cols,
     rows: def.rows,
     board,
     fallingBlock: null,
-    nextBlocks: [pieceSource(), pieceSource()],
+    nextBlocks: [],
     score: 0,
     chainCount: 0,
     status: 'playing',
@@ -870,6 +885,11 @@ export function buildGameStateFromProblem(
     elapsedMs: 0,
     seed: def.seed,
   }
+  const pieceSource = createPieceSource(def, {
+    sevenProbabilityOf: () =>
+      sevenProbabilityForClears(state.clearsSinceSeven ?? 0),
+  })
+  state.nextBlocks = [pieceSource(), pieceSource()]
   return {
     ok: true,
     value: { state, pieceSource, garbageRng: createGarbageRng(def.seed) },

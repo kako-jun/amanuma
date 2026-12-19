@@ -17,7 +17,7 @@ import type {
   PieceShape,
   QueuedPiece,
 } from '../types/GameState'
-import { generateBlockValue } from './randomBlocks'
+import { generateBlockValue, SEVEN_PROBABILITY } from './randomBlocks'
 
 /**
  * セル中心が水面下になるアンカー行相当の閾値 (Issue #145)。
@@ -146,8 +146,14 @@ export function singleCellPiece(value: BlockValue): QueuedPiece {
  * 形状は {@link PIECE_SHAPE_WEIGHTS} で抽選し、各セルの値は
  * `generateBlockValue` (従来のブロック値と同一分布) で個別に決める。
  * RNG は引数で差し替え可能 (テストで決定論化できる)。
+ *
+ * 干ばつ防止 (Issue #360): `sevenProbability` は各セルの値抽選へ
+ * そのまま透過する。形状抽選と RNG の消費回数・順序は従来と不変。
  */
-export function generatePiece(rng: () => number = Math.random): QueuedPiece {
+export function generatePiece(
+  rng: () => number = Math.random,
+  sevenProbability: number = SEVEN_PROBABILITY
+): QueuedPiece {
   const r = rng()
   let acc = 0
   let shape: PieceShape = 'single'
@@ -159,7 +165,7 @@ export function generatePiece(rng: () => number = Math.random): QueuedPiece {
     }
   }
   const cells: PieceCell[] = SHAPE_CELL_OFFSETS[shape].map(offset => ({
-    value: generateBlockValue(rng),
+    value: generateBlockValue(rng, sevenProbability),
     dCol: offset.dCol,
     dRow: offset.dRow,
   }))
