@@ -623,3 +623,40 @@ describe('SampleBank (Issue #313)', () => {
     expect(bank.has('')).toBe(true)
   })
 })
+
+describe('SampleBank 録画用タップ (Issue #346)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('SM346-13: play は extraDestination 未指定/null では追加 connect せず、指定時のみ追加で connect する', async () => {
+    const ctx = makeCtx()
+    const bank = new SampleBank({
+      getContext: () => asAudioContext(ctx),
+      fetchFn: makeOkFetch(new ArrayBuffer(8)) as unknown as typeof fetch,
+    })
+    bank.load(URL_A)
+    await flushAsync()
+    expect(bank.has(URL_A)).toBe(true)
+
+    // 未指定: destination への 1 回だけ。
+    expect(bank.play(URL_A, 0.7, 1)).toBe(true)
+    const gainA = ctx.gains[ctx.gains.length - 1]
+    expect(gainA.connect).toHaveBeenCalledTimes(1)
+    expect(gainA.connect).toHaveBeenCalledWith(ctx.destination)
+
+    // null 指定: 同じく追加 connect なし。
+    expect(bank.play(URL_A, 0.7, 1, null)).toBe(true)
+    const gainB = ctx.gains[ctx.gains.length - 1]
+    expect(gainB.connect).toHaveBeenCalledTimes(1)
+    expect(gainB.connect).toHaveBeenCalledWith(ctx.destination)
+
+    // 指定時: destination + extraDestination の 2 回。
+    const extra = { kind: 'recording-tap' }
+    expect(bank.play(URL_A, 0.7, 1, extra as unknown as AudioNode)).toBe(true)
+    const gainC = ctx.gains[ctx.gains.length - 1]
+    expect(gainC.connect).toHaveBeenCalledTimes(2)
+    expect(gainC.connect).toHaveBeenCalledWith(ctx.destination)
+    expect(gainC.connect).toHaveBeenCalledWith(extra)
+  })
+})

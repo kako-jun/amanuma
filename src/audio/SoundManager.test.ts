@@ -2503,3 +2503,305 @@ describe('SoundManager WebAudio バッファ再生 (Issue #313)', () => {
     expect(ctx.sources[0].start.mock.calls[0][0]).toBe(CTX_TIME)
   })
 })
+
+// ----------------------------------------------------------------------
+// 録画用タップ (Issue #346、観点 SM346-01〜SM346-12)
+// ----------------------------------------------------------------------
+
+describe('SoundManager 録画用タップ (Issue #346)', () => {
+  interface TapGainRec {
+    gain: {
+      value: number
+      setValueAtTime: ReturnType<typeof vi.fn>
+      setTargetAtTime: ReturnType<typeof vi.fn>
+    }
+    connect: ReturnType<typeof vi.fn>
+  }
+  interface TapDestRec {
+    stream: { kind: string }
+    disconnect: ReturnType<typeof vi.fn>
+  }
+  interface TapCtxRec {
+    destination: { kind: string }
+    gains: TapGainRec[]
+    bufferSources: { connect: ReturnType<typeof vi.fn> }[]
+    destinations: TapDestRec[]
+  }
+
+  let tapInstances: TapCtxRec[] = []
+  let tapDestThrows = false
+  let tapDisconnectThrows = false
+  let savedAudioContext: unknown
+  let savedWebkitAudioContext: unknown
+
+  class TapAudioContext {
+    currentTime = 0
+    sampleRate = 48000
+    state = 'running'
+    destination = { kind: 'destination' }
+    gains: TapGainRec[] = []
+    bufferSources: { connect: ReturnType<typeof vi.fn> }[] = []
+    destinations: TapDestRec[] = []
+    resume = vi.fn(() => Promise.resolve())
+    close = vi.fn(() => Promise.resolve())
+    decodeAudioData = vi.fn(() => Promise.resolve({ kind: 'decoded-buffer' }))
+    constructor() {
+      tapInstances.push(this as unknown as TapCtxRec)
+    }
+    createMediaStreamDestination(): TapDestRec {
+      if (tapDestThrows) throw new Error('destination unavailable')
+      const dest: TapDestRec = {
+        stream: { kind: 'tap-stream' },
+        disconnect: vi.fn(() => {
+          if (tapDisconnectThrows) throw new Error('disconnect failed')
+        }),
+      }
+      this.destinations.push(dest)
+      return dest
+    }
+    createGain(): TapGainRec {
+      const node: TapGainRec = {
+        gain: {
+          value: 0,
+          setValueAtTime: vi.fn(),
+          setTargetAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+      }
+      this.gains.push(node)
+      return node
+    }
+    createOscillator(): unknown {
+      return {
+        type: 'sine',
+        frequency: {
+          value: 0,
+          setValueAtTime: vi.fn(),
+          setTargetAtTime: vi.fn(),
+          linearRampToValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+      }
+    }
+    createBufferSource(): unknown {
+      const src = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        connect: vi.fn(),
+        start: vi.fn(),
+      }
+      this.bufferSources.push(src)
+      return src
+    }
+    createBuffer(
+      _channels: number,
+      len: number
+    ): { getChannelData: () => Float32Array } {
+      return { getChannelData: () => new Float32Array(len) }
+    }
+    createBiquadFilter(): unknown {
+      return {
+        type: 'lowpass',
+        frequency: { value: 0 },
+        Q: { value: 0 },
+        connect: vi.fn(),
+      }
+    }
+  }
+
+  /** createMediaStreamDestination を持たない AudioContext。 */
+  class NoTapAudioContext extends TapAudioContext {
+    override createMediaStreamDestination = undefined as never
+  }
+
+  function setTapContexts(ac: unknown, webkit: unknown): void {
+    const w = window as unknown as Record<string, unknown>
+    if (ac === undefined) delete w.AudioContext
+    else w.AudioContext = ac
+    if (webkit === undefined) delete w.webkitAudioContext
+    else w.webkitAudioContext = webkit
+  }
+
+  async function flushAsync(): Promise<void> {
+    await Promise.resolve()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await Promise.resolve()
+  }
+
+  beforeEach(() => {
+    setupAudioMock()
+    tapInstances = []
+    tapDestThrows = false
+    tapDisconnectThrows = false
+    const w = window as unknown as Record<string, unknown>
+    savedAudioContext = w.AudioContext
+    savedWebkitAudioContext = w.webkitAudioContext
+    setTapContexts(TapAudioContext, undefined)
+  })
+
+  afterEach(() => {
+    restoreAudioMock()
+    setTapContexts(savedAudioContext, savedWebkitAudioContext)
+    vi.unstubAllGlobals()
+  })
+
+  it('SM346-01: startRecordingTap は MediaStream を返し hasRecordingTap=true', () => {
+    const sm = new SoundManager()
+    const stream = sm.startRecordingTap()
+    expect(stream).not.toBeNull()
+    expect(stream).toBe(tapInstances[0].destinations[0].stream)
+    expect(sm.hasRecordingTap).toBe(true)
+  })
+
+  it('SM346-02: 2 回目は同じ stream を返し destination は 1 個だけ', () => {
+    const sm = new SoundManager()
+    const first = sm.startRecordingTap()
+    const second = sm.startRecordingTap()
+    expect(second).toBe(first)
+    expect(tapInstances[0].destinations).toHaveLength(1)
+  })
+
+  it('SM346-03: AudioContext が作れない環境では null で例外は漏れない', () => {
+    setTapContexts(undefined, undefined)
+    const sm = new SoundManager()
+    let stream: unknown = 'unset'
+    expect(() => {
+      stream = sm.startRecordingTap()
+    }).not.toThrow()
+    expect(stream).toBeNull()
+    expect(sm.hasRecordingTap).toBe(false)
+  })
+
+  it('SM346-04a: createMediaStreamDestination が無い環境では null でタップは残らない', () => {
+    setTapContexts(NoTapAudioContext, undefined)
+    const sm = new SoundManager()
+    expect(sm.startRecordingTap()).toBeNull()
+    expect(sm.hasRecordingTap).toBe(false)
+  })
+
+  it('SM346-04b: createMediaStreamDestination が throw する環境では null でタップは残らない', () => {
+    tapDestThrows = true
+    const sm = new SoundManager()
+    expect(sm.startRecordingTap()).toBeNull()
+    expect(sm.hasRecordingTap).toBe(false)
+  })
+
+  it('SM346-05: stopRecordingTap で disconnect され hasRecordingTap=false、未開始での stop は no-op', () => {
+    const sm = new SoundManager()
+    expect(() => sm.stopRecordingTap()).not.toThrow()
+    sm.startRecordingTap()
+    const dest = tapInstances[0].destinations[0]
+    sm.stopRecordingTap()
+    expect(dest.disconnect).toHaveBeenCalledTimes(1)
+    expect(sm.hasRecordingTap).toBe(false)
+    sm.stopRecordingTap()
+    expect(dest.disconnect).toHaveBeenCalledTimes(1)
+  })
+
+  it('SM346-06: disconnect が throw しても stopRecordingTap は投げずタップはクリアされる', () => {
+    tapDisconnectThrows = true
+    const sm = new SoundManager()
+    sm.startRecordingTap()
+    expect(() => sm.stopRecordingTap()).not.toThrow()
+    expect(sm.hasRecordingTap).toBe(false)
+  })
+
+  it('SM346-07: タップ有効中のサンプル SE は destination とタップの両方へ connect される', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
+        })
+      )
+    )
+    const sm = new SoundManager({ random: () => 0 })
+    sm.startRecordingTap()
+    const ctx = tapInstances[0]
+    const tapNode = ctx.destinations[0]
+    // unlock で着水サンプルを事前デコードし、バッファを準備する。
+    sm.unlock()
+    await flushAsync()
+    const gainsBefore = ctx.gains.length
+    sm.playSfx('block-splash')
+    // サンプル再生が WebAudio 経路で起きたこと (HTMLAudio は作られない)。
+    expect(created).toHaveLength(0)
+    expect(ctx.gains.length).toBeGreaterThan(gainsBefore)
+    const gain = ctx.gains[ctx.gains.length - 1]
+    expect(gain.connect).toHaveBeenCalledWith(ctx.destination)
+    expect(gain.connect).toHaveBeenCalledWith(tapNode)
+  })
+
+  it('SM346-08: タップ有効中の合成 SE (land/clear/splash) も両方へ connect される', () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.startRecordingTap()
+    const ctx = tapInstances[0]
+    const tapNode = ctx.destinations[0]
+    for (const key of ['block-land', 'block-clear'] as const) {
+      const gainsBefore = ctx.gains.length
+      sm.playSfx(key)
+      expect(ctx.gains.length).toBeGreaterThan(gainsBefore)
+      const out = ctx.gains[gainsBefore]
+      expect(out.connect).toHaveBeenCalledWith(ctx.destination)
+      expect(out.connect).toHaveBeenCalledWith(tapNode)
+    }
+    // splash の合成フォールバック: サンプル未準備 + Audio 生成失敗で
+    // 合成経路へ落ちる。
+    audioCtorThrows = true
+    const gainsBefore = ctx.gains.length
+    sm.playSfx('block-splash')
+    expect(ctx.gains.length).toBeGreaterThan(gainsBefore)
+    const out = ctx.gains[gainsBefore]
+    expect(out.connect).toHaveBeenCalledWith(ctx.destination)
+    expect(out.connect).toHaveBeenCalledWith(tapNode)
+  })
+
+  it('SM346-09: タップ有効中でも BGM (HTMLAudio 経路) はタップへ接続されない', () => {
+    const sm = new SoundManager()
+    sm.startRecordingTap()
+    const ctx = tapInstances[0]
+    sm.playBgm('bgm-title')
+    expect(created).toHaveLength(1)
+    expect(created[0].play).toHaveBeenCalledTimes(1)
+    // BGM は WebAudio ノードを一切作らない (タップへの接続も無い)。
+    expect(ctx.gains).toHaveLength(0)
+    expect(ctx.bufferSources).toHaveLength(0)
+  })
+
+  it('SM346-10: タップ停止後の SE は destination だけへ connect される', () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.startRecordingTap()
+    const ctx = tapInstances[0]
+    const tapNode = ctx.destinations[0]
+    sm.stopRecordingTap()
+    const gainsBefore = ctx.gains.length
+    sm.playSfx('block-land')
+    const out = ctx.gains[gainsBefore]
+    expect(out.connect).toHaveBeenCalledWith(ctx.destination)
+    expect(out.connect).not.toHaveBeenCalledWith(tapNode)
+  })
+
+  it('SM346-11: タップ未開始の SE は従来通り destination だけ', () => {
+    const sm = new SoundManager({ random: () => 0 })
+    sm.playSfx('block-land')
+    const ctx = tapInstances[0]
+    expect(ctx.destinations).toHaveLength(0)
+    const out = ctx.gains[0]
+    expect(out.connect).toHaveBeenCalledTimes(1)
+    expect(out.connect).toHaveBeenCalledWith(ctx.destination)
+  })
+
+  it('SM346-12: destroy でタップが停止される', () => {
+    const sm = new SoundManager()
+    sm.startRecordingTap()
+    const dest = tapInstances[0].destinations[0]
+    sm.destroy()
+    expect(dest.disconnect).toHaveBeenCalledTimes(1)
+    expect(sm.hasRecordingTap).toBe(false)
+  })
+})
