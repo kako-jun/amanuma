@@ -1704,7 +1704,15 @@ export class ReplayScene extends Container {
    * 後) `finishClipRecording` が止めて書き出す。`batch` が渡された
    * 場合は一括作成の 1 件として扱い、ラベルに進捗を出す。
    * レコーダの開始に失敗した場合はその場面へシークして一時停止
-   * するだけに倒し、一括作成は中断する。
+   * するだけに倒し、一括作成は中断する。ただし一括作成の途中で
+   * 失敗した場合は、作成済みの `batch.files` を黙って捨てない:
+   * 世代 stale 時の一括 (レビュー N3、`finishClipRecording` 参照)
+   * と同じ扱いで、蓄積済みファイルがある場合は
+   * `deliverClipBatch` の経路で完遂させる (世代が現行なら
+   * share を試み、ダメなら ZIP ダウンロード。世代が stale なら
+   * ZIP ダウンロード)。ファイルが 0 件なら何も渡さない。
+   * その後に従来どおりの状態復帰 (シーク + 一時停止、ラベル
+   * 復帰) を行う。
    */
   private beginClip(
     highlight: ReplayHighlight,
@@ -1719,6 +1727,26 @@ export class ReplayScene extends Container {
     )
     if (!recorder.start()) {
       if (batch !== null) this.clipBatch = null
+      if (batch !== null && batch.files.length > 0) {
+        // 一括作成の途中失敗: 作成済み分を完遂させてから状態復帰
+        // する (上の doc コメント参照)。書き出しの完了待ちの間に
+        // 世代が進んでいたら、新しいリプレイの状態には触れない
+        // (書き出し自体は ZIP に落として完遂する)。
+        const generation = this.recordingGeneration
+        void (async () => {
+          await this.deliverClipBatch(
+            batch.files,
+            recorder.extension,
+            generation === this.recordingGeneration
+          )
+          if (generation !== this.recordingGeneration) return
+          this.highlightButton.text.text = t('replayHighlights')
+          this.stepIndex = Math.min(highlight.stepIndex, this.steps.length - 1)
+          this.setPaused(true)
+          this.showStep()
+        })()
+        return
+      }
       this.stepIndex = Math.min(highlight.stepIndex, this.steps.length - 1)
       this.setPaused(true)
       this.showStep()
