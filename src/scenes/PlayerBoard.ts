@@ -93,7 +93,7 @@ import {
   type RotateDirection,
 } from '../game/piece'
 import {
-  AIR_PHASE_MS,
+  airPhaseMsForDifficulty,
   SPAWN_ROW,
   WATER_ENTRY_ROW,
   enteredWater,
@@ -625,9 +625,11 @@ export class PlayerBoard extends Container {
     this.settleRemaining = []
     // 空中フェーズの復元 (Issue #71): row <= SPAWN_ROW の fallingBlock は
     // 空中フェーズとしてタイマー全量で再開し、水中なら落下フェーズ。
+    // 全量は state の難易度から再導出する (Issue #362。保存形式は変えず、
+    // 従来通り導出のみ)。
     this.airPhaseRemainingMs =
       state.fallingBlock !== null && state.fallingBlock.row <= SPAWN_ROW
-        ? AIR_PHASE_MS
+        ? airPhaseMsForDifficulty(state.difficulty)
         : 0
     // ロックディレイの復元 (Issue #141): 着地済みのピースは残り時間が
     // 分からないため全量で再開し (即固定しない安全側)、浮いていれば
@@ -1833,8 +1835,9 @@ export class PlayerBoard extends Container {
     this.clearFastFall()
     // 新ブロックへロックディレイを持ち越さない (Issue #141)。
     this.clearLockDelay()
-    // 新ブロックは空中フェーズから始まる (Issue #71)。
-    this.airPhaseRemainingMs = AIR_PHASE_MS
+    // 新ブロックは空中フェーズから始まる (Issue #71)。長さは難易度で
+    // 導出する (Issue #362)。
+    this.airPhaseRemainingMs = airPhaseMsForDifficulty(state.difficulty)
     this.soundManager?.playSfx('block-spawn')
     // 棋譜記録 (Issue #168): 次ピースのスポーンを観測する。連鎖継続から
     // 呼ばれた時点で、前の手の連鎖・お邪魔落下は全て終わっている。
