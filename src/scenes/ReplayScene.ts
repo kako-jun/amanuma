@@ -27,10 +27,12 @@
  * 手動のステップ移動 (「前へ」「次へ」行とキーボード ←/→) は
  * 自動ポーズを伴う (Issue #318 追加指示: 前 / 後を選んだら自動的に
  * ポーズもかかり、その手に留まる。再開は一時停止 / 再生行から)。
- * 「タイトルへ」は
- * 戻りナビゲーション級 (Issue #235、ユーザーの指示「タイトルへ は
- * もどると同じ扱いで左上でいいのでは」) として左上に BackButton
- * 扱い (20px) で置く。キーボード
+ * 「もどる」は
+ * 戻りナビゲーション級 (Issue #235) として左上に BackButton
+ * 扱い (20px) で置く。行き先は Issue #343 でタイトルではなく
+ * この対局の結果画面 (結果オーバーレイ) になり、遷移の実体は
+ * main.ts の `onExit` が担う (結果が保持されていない異常系では
+ * タイトルへフォールバック)。キーボード
  * (←/→/Esc) も従来通り裏で効くが、キー名の注記は画面に出さない
  * (Issue #199)。
  *
@@ -90,7 +92,7 @@ import {
   OPERABLE_FONT_SIZE_PX,
 } from './clickableStyle'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
-import { BackButton, TITLE_BACK_BUTTON_OPTIONS } from './BackButton'
+import { BackButton } from './BackButton'
 import { t } from '../lib/i18n'
 import { onLanguageChange } from '../lib/language'
 
@@ -203,7 +205,7 @@ export const KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX = 117.4
  * 実重なり)。en が支配的で、45px では 117.4 × (45/50) =
  * 105.7px ≤ 108px (左端 286.3、隙間 10.3px)、46px では
  * 108.0px > 108px で不可のため 45px とする (ja「棋譜」は
- * 45px で 90.0px)。シングルリプレイと結果画面の棋譜行は
+ * 45px で 90.0px)。シングルリプレイの棋譜行は
  * 50px のまま変えない。
  */
 const BATTLE_KIFU_FONT_SIZE_PX = 45
@@ -234,12 +236,12 @@ const battleStepBaseStyle = clickableTextStyle(BATTLE_STEP_FONT_SIZE_PX)
 const battleStepHoverStyle = clickableHoverTextStyle(BATTLE_STEP_FONT_SIZE_PX)
 
 export interface ReplaySceneOptions {
-  /** 終了 (「タイトルへ」ボタン / Esc) の通知先。 */
+  /** 終了 (「もどる」ボタン / Esc) の通知先。 */
   onExit: () => void
   /**
-   * 棋譜ダウンロード (Issue #318、任意)。結果画面の棋譜行
-   * (ResultScene の `onKifuYaml`) と同じコールバック形で、渡された
-   * リプレイでは右下スタック最上段に「棋譜」行が出る。実際の
+   * 棋譜ダウンロード (Issue #318、任意)。棋譜ダウンロードは
+   * Issue #343 で本画面に一本化された (結果画面に棋譜行は無い)。
+   * 渡されたリプレイでは右下スタック最上段に「棋譜」行が出る。実際の
    * ハンドラは対局ごとに変わるため、通常は `setReplay` の第 3 引数で
    * 対局のレコードに紐づくものを渡す (main.ts の showReplay)。
    *
@@ -320,7 +322,7 @@ export class ReplayScene extends Container {
   private readonly kifuButton: ControlButton
   /** 現在のリプレイの棋譜ダウンロードハンドラ (未セットなら null)。 */
   private kifuYamlHandler: (() => void) | null = null
-  /** 左上の「タイトルへ」(Issue #235、BackButton 扱い)。 */
+  /** 左上の「もどる」(Issue #235、BackButton 扱い)。 */
   private readonly exitButton: BackButton
   private readonly unsubLanguage: () => void
 
@@ -353,8 +355,8 @@ export class ReplayScene extends Container {
       () => this.stepForward()
     )
     this.nextButton = forward
-    // 棋譜ダウンロード行 (Issue #318): ラベルは結果画面の棋譜行と
-    // 同じ i18n キー (kifuRow、「棋譜」/ KIFU) を再利用し、サイズは
+    // 棋譜ダウンロード行 (Issue #318): ラベルは i18n キー
+    // (kifuRow、「棋譜」/ KIFU) を使い、サイズは
     // 原則として他の操作行と同じ OPERABLE_FONT_SIZE_PX (50px)。
     // ただし対戦リプレイだけは Issue #317 の波及修正でスコープ
     // 例外 45px になる (setReplay がスタイル対を差し替える、導出は
@@ -377,8 +379,7 @@ export class ReplayScene extends Container {
     // よって対戦リプレイの棋譜行は 45px のスコープ例外とする
     // (45px で 105.7px、隙間 10.3px。DESIGN.md §3 例外表 (iii)
     // へ統合)。シングルでは盤面右端 (中心 +120) と Next パネル
-    // 右端にも届かないため 50px のまま、結果画面の棋譜行も
-    // 50px のままである。前へ / 次へ行も同じ計測で en が予算
+    // 右端にも届かないため 50px のままである。前へ / 次へ行も同じ計測で en が予算
     // 超過だったため対戦だけ 41px になる (BATTLE_STEP_FONT_SIZE_PX
     // 参照)。
     //
@@ -402,13 +403,13 @@ export class ReplayScene extends Container {
     this.kifuYamlHandler = opts.onKifuYaml ?? null
     kifu.container.visible = this.kifuYamlHandler !== null
     this.addChild(kifu.container)
-    // 左上の「タイトルへ」(Issue #235): 戻りナビゲーション級として
-    // BackButton をそのまま置く (「もどる」と同じ 20px・左上・下線)。
+    // 左上の「もどる」(Issue #235、Issue #343 でラベル変更):
+    // 戻りナビゲーション級として BackButton をそのまま置く
+    // (既定ラベル「もどる」、20px・左上・下線)。行き先が結果画面に
+    // なったため、ラベル・想定幅・タップ判定は通常の「もどる」と
+    // 同じ既定値でよい (TITLE_BACK_BUTTON_OPTIONS は使わない)。
     // 言語変更時のラベル差し替えは BackButton 自身の購読が担う。
-    const exit = new BackButton(() => this.opts.onExit(), {
-      ...TITLE_BACK_BUTTON_OPTIONS,
-      labelKey: 'replayToTitle',
-    })
+    const exit = new BackButton(() => this.opts.onExit())
     this.exitButton = exit
     const navPos = backNavPosition(VIEW_W, VIEW_H)
     exit.x = navPos.x
@@ -429,7 +430,7 @@ export class ReplayScene extends Container {
       this.kifuButton.text.text = t('kifuRow')
       // Issue #340: 判定幅は実測最大表示幅の定数 (全言語・全状態の
       // 最大) から決まるため、言語切替では引き直し不要。
-      // 「タイトルへ」のラベルは BackButton 自身の言語購読が差し替える。
+      // 「もどる」のラベルは BackButton 自身の言語購読が差し替える。
       // ステップが読み込まれていればニキシー表示も更新する
       // (showStep はデータが無いとき内部で何もしない)。
       this.showStep()
@@ -552,8 +553,8 @@ export class ReplayScene extends Container {
    * 入場時は自動再生 (一時停止しない) 状態に戻る。
    *
    * `onKifuYaml` (Issue #318) はこのリプレイの棋譜レコードに紐づく
-   * ダウンロードハンドラ (結果画面の棋譜行と同じ仕組みを main.ts が
-   * 組み立てる)。渡された場合だけ棋譜行を表示する。省略した場合は
+   * ダウンロードハンドラ (main.ts が組み立てる)。渡された場合だけ
+   * 棋譜行を表示する。省略した場合は
    * 前回分も含めてハンドラを解除し、棋譜行を消す (シーンは使い回す
    * ため、前の対局の棋譜が残ってはいけない)。
    */
@@ -735,7 +736,7 @@ export class ReplayScene extends Container {
     return display ? display.getScoreString() : null
   }
 
-  /** 左上の「タイトルへ」(テスト・観測用、Issue #235)。 */
+  /** 左上の「もどる」(テスト・観測用、Issue #235)。 */
   get titleBackButton(): BackButton {
     return this.exitButton
   }

@@ -270,6 +270,9 @@ async function bootstrap(): Promise<void> {
    * 持つ。土台 (`resultBase`) は決着時点のアクティブシーンで決まる。
    * リザルト以外のシーンへ移るときに `dismissResultOverlay` で破棄する
    * ため、タイトル画面に盤面とリザルトが同時に漏れることはない。
+   * 例外はリプレイ (Issue #343): リプレイへ移る間もオーバーレイは
+   * 土台ページに保持し、リプレイから離脱すると同じ ResultScene へ
+   * 戻る (結果の往復保持)。
    */
   let resultOverlay: Container | null = null
   let resultDim: Graphics | null = null
@@ -653,10 +656,10 @@ async function bootstrap(): Promise<void> {
       },
       // 棋譜の遅延確定 (Issue #168 レビュー #3): 決着時に連鎖中だった
       // 盤面があると finishKifu は null を返し、静定後にここへ届く。
-      // 表示中のリザルトへ棋譜行を後付けする。
+      // 表示中のリザルトへリプレイ再生行を後付けする。
       onKifuRecord: record => {
         if (resultScene && !resultScene.destroyed) {
-          resultScene.setKifuActions(kifuActionsFor(record))
+          resultScene.setKifuActions(resultKifuActionsFor(record))
         }
       },
       // タイムアタック対戦 (Issue #148): 情報ブロックには両者の
@@ -718,10 +721,8 @@ async function bootstrap(): Promise<void> {
 
   // --- Replay (Issue #168, 棋譜再生) ---
   const replayScene = new ReplayScene({
-    onExit: () => {
-      setActiveScene('title')
-      void sceneManager.navigateTo('title')
-    },
+    // 離脱先はタイトルではなく、この対局の結果画面 (Issue #343)。
+    onExit: () => exitReplayToResult(),
   })
   replayScene.x = SCENE_TRANSFORMS.replay.x
   replayScene.y = SCENE_TRANSFORMS.replay.y
@@ -889,7 +890,8 @@ async function bootstrap(): Promise<void> {
    *
    * ResultScene はオーバーレイコンテナの子なので、コンテナごと
    * 破棄すれば暗転と一緒に片付く。リザルト以外のシーンへの遷移
-   * (setActiveScene) と、次の showResult の冒頭で呼ぶ。オーバーレイが
+   * (setActiveScene、ただしリプレイへの遷移は Issue #343 の往復
+   * 保持のため除く) と、次の showResult の冒頭で呼ぶ。オーバーレイが
    * 無いときは何もしない。
    */
   function dismissResultOverlay(): void {
@@ -1075,13 +1077,45 @@ async function bootstrap(): Promise<void> {
     void sceneManager.navigateTo('title')
   }
 
+  /**
+   * リプレイ画面からこの対局の結果画面へ戻る (Issue #343)。
+   *
+   * リプレイ突入時に結果オーバーレイは破棄されず土台ページに残って
+   * いるため (setActiveScene の破棄対象から 'replay' を外した)、
+   * カメラを土台ページへ戻し、アクティブシーンを 'result' へ戻せば
+   * 同じ ResultScene インスタンスに復帰する。スコア・内訳・レコードは
+   * 同一インスタンスが保持したままで、入力猶予も表示開始時点のものが
+   * 既に明けているため再発しない (行の有効状態は ResultScene.update が
+   * inputActive を維持する)。結果が保持されていない異常系 (オーバー
+   * レイが既に破棄されている) ではタイトルへフォールバックする。
+   */
+  function exitReplayToResult(): void {
+    if (
+      resultScene !== null &&
+      !resultScene.destroyed &&
+      resultOverlay !== null &&
+      resultBase !== null
+    ) {
+      const base = resultBase
+      setActiveScene('result')
+      void sceneManager.navigateTo(base)
+    } else {
+      setActiveScene('title')
+      void sceneManager.navigateTo('title')
+    }
+  }
+
   function setActiveScene(key: SceneKey): void {
     activeUnsub?.()
     activeUnsub = null
     // リザルトオーバーレイはリザルト表示中だけ存在する (Issue #150)。
     // 別のシーンへ移る際に残すと、ゲーム画面へ戻ったときに決着済みの
     // リザルトが盤面の上に蘇ってしまうため、ここで一括して破棄する。
-    if (key !== 'result') dismissResultOverlay()
+    // 例外はリプレイへの遷移 (Issue #343): オーバーレイは土台ページに
+    // 残したままカメラだけリプレイページへ移り、リプレイ離脱時に
+    // 同じ ResultScene へ戻る。リプレイ滞在中に他のシーンへ移る場合は
+    // その遷移 (key が 'result' でも 'replay' でもない) で破棄される。
+    if (key !== 'result' && key !== 'replay') dismissResultOverlay()
     activeSceneKey = key
     // 戻るボタン (Issue #134) はゲーム画面でのみ表示する。
     backButton.visible = key === 'single' || key === 'battle'
@@ -1603,12 +1637,12 @@ async function bootstrap(): Promise<void> {
   function showReplay(record: KifuRecord): void {
     void simulateKifu(record)
       .then(sim => {
-        // Issue #318: リプレイ画面からもこの対局の棋譜をダウンロード
-        // できるよう、結果画面の棋譜行と同じハンドラを渡す。
+        // Issue #318 / #343: 棋譜ダウンロードはリプレイ画面に一本化
+        // されているため、この対局のダウンロードハンドラを渡す。
         replayScene.setReplay(
           sim.initialStates,
           sim.snapshots,
-          kifuActionsFor(record).onKifuYaml
+          replayKifuActionsFor(record).onKifuYaml
         )
         setActiveScene('replay')
         void sceneManager.navigateTo('replay')
@@ -1618,10 +1652,24 @@ async function bootstrap(): Promise<void> {
       })
   }
 
-  /** 棋譜レコードから ResultScene 用のアクション群を作る (Issue #168)。 */
-  function kifuActionsFor(kifu: KifuRecord): {
-    onKifuYaml: () => void
+  /**
+   * 棋譜レコードから結果画面用 (リプレイ再生のみ) のアクションを
+   * 作る (Issue #168、Issue #343 で棋譜ダウンロードと分離)。
+   */
+  function resultKifuActionsFor(kifu: KifuRecord): {
     onReplay: () => void
+  } {
+    return {
+      onReplay: () => showReplay(kifu),
+    }
+  }
+
+  /**
+   * 棋譜レコードからリプレイ画面用 (棋譜ダウンロードのみ) の
+   * アクションを作る (Issue #168 / #318、Issue #343 で結果画面用と分離)。
+   */
+  function replayKifuActionsFor(kifu: KifuRecord): {
+    onKifuYaml: () => void
   } {
     return {
       onKifuYaml: () =>
@@ -1630,7 +1678,6 @@ async function bootstrap(): Promise<void> {
           serializeKifuYaml(kifu),
           'text/yaml;charset=utf-8'
         ),
-      onReplay: () => showReplay(kifu),
     }
   }
 
@@ -1673,8 +1720,9 @@ async function bootstrap(): Promise<void> {
       info: opts.info,
       bestUpdated: opts.bestUpdated,
       soundManager: sound,
-      // 棋譜 (Issue #168): 記録がある結果だけダウンロード / リプレイ再生行を出す。
-      ...(kifu !== null ? kifuActionsFor(kifu) : {}),
+      // 棋譜 (Issue #168): 記録がある結果だけリプレイ再生行を出す
+      // (棋譜ダウンロードは Issue #343 でリプレイ画面に一本化)。
+      ...(kifu !== null ? resultKifuActionsFor(kifu) : {}),
       onRestart: () => {
         // 問題セッション中は同じ問題を再構築してやり直す (Issue #169)。
         if (currentProblemSession !== null) {
