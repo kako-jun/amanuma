@@ -324,6 +324,22 @@ describe('main.ts 静的ガード (Issue #342: 退出 = 中断 / Issue #372: 全
     expect(mainCode.match(/saveResume\(/g)).toHaveLength(1)
   })
 
+  it('L-06 [S]: 復帰は候補を消費し (pendingContinue = null + 行を消す)、退出時の persist が新しい候補を立てる (Issue #372)', () => {
+    const resume = functionBody(
+      mainSource,
+      'function resumePendingContinue(): void'
+    )
+    // 消費: 同じ候補で二重に入らないよう、開始前に候補を落とす。
+    expect(resume).toContain('pendingContinue = null')
+    expect(resume).toContain('titleScene.setContinueAvailable(false)')
+    expect(resume.indexOf('pendingContinue = null')).toBeLessThan(
+      resume.indexOf('switch (save.kind)')
+    )
+    // 再生成: 退出は persist 経由で新しい候補を立てる (T342-21/22 と対)。
+    const exit = exitBody()
+    expect(exit).toContain('persistCurrentRun()')
+  })
+
   it('N-07/N-08 [S]: スロットキーは amanuma:save:v1 のまま単一で、resume のバージョン定数は gameStateCodec と分離している (Issue #372)', () => {
     for (const source of Object.values(sources)) {
       expect(source).not.toContain('amanuma:save:v2')

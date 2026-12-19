@@ -16,7 +16,17 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BoardCell, GameState } from '../types/GameState'
-import { GAME_STATE_FORMAT_VERSION, serializeGameState } from './gameStateCodec'
+import {
+  GAME_STATE_FORMAT_VERSION,
+  deserializeGameState,
+  serializeGameState,
+} from './gameStateCodec'
+import { planBootRestore } from './bootPlan'
+import {
+  makeBattleSave,
+  makeProblemBattleSave,
+  makeProblemSingleSave,
+} from './resumeFixtures'
 import {
   SAVE_STORAGE_KEY,
   STATE_QUERY_PARAM,
@@ -215,5 +225,79 @@ describe('saveStorage', () => {
       const valuePart = out.slice(`${STATE_QUERY_PARAM}=`.length)
       expect(valuePart).not.toMatch(/[{}"\s]/)
     })
+  })
+})
+
+describe('saveStorage (Issue #372 網羅分: C-02 / D-02 / D-05 / K / M-06)', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    localStorage.clear()
+  })
+
+  it('C-02: v2 GameState エンベロープは GameState codec では受理されるが resume スロットとしては読み捨てられる', () => {
+    // v2 形式 (数値キュー) のエンベロープを直書きする。
+    const legacy = { ...makeState(), nextBlocks: [3, 5] }
+    const v2 = encodeURIComponent(JSON.stringify({ v: 2, state: legacy }))
+    // GameState codec 自体は v2 を移行受理する (対比)。
+    expect(deserializeGameState(v2)).not.toBeNull()
+    localStorage.setItem(SAVE_STORAGE_KEY, v2)
+    expect(loadResume()).toBeNull()
+    expect(localStorage.getItem(SAVE_STORAGE_KEY)).toBeNull()
+  })
+
+  it('D-02: battle save が adapter save → load で deep-equal に往復する', () => {
+    const save = makeBattleSave()
+    expect(saveResume(save)).toBe(true)
+    expect(loadResume()).toEqual(save)
+  })
+
+  it('D-05: 再 save が失敗 (setItem throw) しても旧 save がスロットに残り load できる', () => {
+    const first = makeSingleSave({ score: 10 })
+    expect(saveResume(first)).toBe(true)
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('quota', 'QuotaExceededError')
+    })
+    expect(saveResume(makeSingleSave({ score: 20 }))).toBe(false)
+    vi.restoreAllMocks()
+    expect(loadResume()).toEqual(first)
+  })
+
+  it('K-01〜K-03: スロットは常に最後のモードの 1 件だけになり、候補はそれに追随する', () => {
+    saveResume(makeSingleSave())
+    expect(loadResume()?.kind).toBe('single')
+
+    saveResume(makeBattleSave())
+    expect(loadResume()?.kind).toBe('battle')
+    // K-04: 候補は陳腐化した single ではなく battle になる。
+    expect(planBootRestore(null, loadResume()).pendingContinue?.kind).toBe(
+      'battle'
+    )
+
+    saveResume(makeProblemSingleSave())
+    expect(loadResume()?.kind).toBe('problemSingle')
+
+    saveResume(makeProblemBattleSave())
+    expect(loadResume()?.kind).toBe('problemBattle')
+    expect(planBootRestore(null, loadResume()).pendingContinue?.kind).toBe(
+      'problemBattle'
+    )
+    // スロットに残るキーは resume スロット 1 つだけ。
+    expect(localStorage.length).toBe(1)
+    expect(localStorage.key(0)).toBe(SAVE_STORAGE_KEY)
+  })
+
+  it('M-06: save / clear / 読み捨て空化を経ても他キー (muted / ハイスコア) は不変', () => {
+    localStorage.setItem('amanuma:muted', '1')
+    localStorage.setItem('amanuma_highscore', '12345')
+    saveResume(makeSingleSave())
+    clearResume()
+    localStorage.setItem(SAVE_STORAGE_KEY, 'not-a-valid-payload')
+    expect(loadResume()).toBeNull() // 読み捨て空化が走る。
+    expect(localStorage.getItem('amanuma:muted')).toBe('1')
+    expect(localStorage.getItem('amanuma_highscore')).toBe('12345')
   })
 })

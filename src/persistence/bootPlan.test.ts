@@ -16,7 +16,14 @@ import { createInitialGameState, type GameState } from '../types/GameState'
 import {
   GAME_STATE_FORMAT_VERSION,
   deserializeGameState,
+  serializeGameState,
 } from './gameStateCodec'
+import { deserializeResumeSave, serializeResumeSave } from './resumeCodec'
+import {
+  makeBattleSave,
+  makeProblemBattleSave,
+  makeProblemSingleSave,
+} from './resumeFixtures'
 import type { ResumeSave } from './resumeCodec'
 import { emptyKifuRecorderSnapshot } from '../kifu/recorder'
 import { gameModeOf, isTimeAttack } from '../game/mode'
@@ -122,5 +129,51 @@ describe('planBootRestore (Issue #133 / #372)', () => {
     const plan = planBootRestore(stateWithStatus('cleared'), null)
     expect(plan.pendingContinue).toBeNull()
     expect(plan.continueFromUrl).toBe(false)
+  })
+
+  it('L-01: 妥当な save は 4 variant のどれでも候補として返るだけ (タイトル着地・自動開始なし)', () => {
+    const locals: ResumeSave[] = [
+      singleSave('playing'),
+      makeProblemSingleSave(),
+      makeBattleSave(),
+      makeProblemBattleSave(),
+    ]
+    for (const local of locals) {
+      const plan = planBootRestore(null, local)
+      // プランは候補と由来フラグのみで構成され、開始指示を持たない。
+      expect(Object.keys(plan).sort()).toEqual([
+        'continueFromUrl',
+        'pendingContinue',
+      ])
+      expect(plan.pendingContinue).toBe(local)
+      expect(plan.pendingContinue?.kind).toBe(local.kind)
+      expect(plan.continueFromUrl).toBe(false)
+    }
+  })
+
+  it('L-04 / C-04: 終端を含む手作り save と旧形式は load 相当で null になり候補化されない', () => {
+    // 終端 state を含む save は codec が棄却する (B-06) ため候補にならない。
+    const terminal = deserializeResumeSave(
+      serializeResumeSave(singleSave('gameover'))
+    )
+    expect(terminal).toBeNull()
+    expect(planBootRestore(null, terminal).pendingContinue).toBeNull()
+    // 旧形式 (GameState エンベロープ) も resume としては棄却され候補なし。
+    const legacy = deserializeResumeSave(
+      serializeGameState(stateWithStatus('playing'))
+    )
+    expect(legacy).toBeNull()
+    expect(planBootRestore(null, legacy).pendingContinue).toBeNull()
+  })
+
+  it('L-03 (純粋性): プラン決定は I/O を持たず、URL 優先でもローカル候補オブジェクトを書き換えない', () => {
+    const local = singleSave('playing')
+    const before = JSON.stringify(local)
+    const plan = planBootRestore(stateWithStatus('playing'), local)
+    expect(plan.continueFromUrl).toBe(true)
+    expect(JSON.stringify(local)).toBe(before)
+    // 本テストファイルは node 環境 (localStorage 不在) で動くため、
+    // プラン関数がストレージへ触れれば例外になること自体が純粋性の証拠。
+    expect(typeof localStorage).toBe('undefined')
   })
 })
