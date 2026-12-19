@@ -735,6 +735,8 @@ async function bootstrap(): Promise<void> {
     getAudioStream: () => sound.beginSeRecording(),
     releaseAudioStream: () => sound.endSeRecording(),
     onSave: (blob, filename) => downloadBlobFile(filename, blob),
+    onError: error =>
+      console.error('[amanuma] replay video recording failed:', error),
   })
   const replayScene = new ReplayScene({
     // 離脱先はタイトルではなく、この対局の結果画面 (Issue #343)。

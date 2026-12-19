@@ -113,6 +113,14 @@ export interface ReplayVideoRecorderDeps {
   mediaStreamCtor?: typeof MediaStream | null
   /** 録画完了した Blob の保存先 (ダウンロード実行は呼び出し側)。 */
   onSave: (blob: Blob, filename: string) => void
+  /**
+   * 録画中エラーの通知先 (任意、保存 callback とは別口)。録画中に
+   * `MediaRecorder.onerror` が発火したら、録画状態を畳み音声貸出を
+   * 返却したうえで、ここへエラー ( `MediaRecorderErrorEvent.error`、
+   * 取れなければイベント自体) を渡す。部分チャンクは保存しない
+   * (壊れた動画を「保存できたもの」として渡さない)。
+   */
+  onError?: (error: unknown) => void
   /** 現在時刻 (ファイル名用、テスト注入可)。既定は `new Date()`。 */
   nowFn?: () => Date
 }
@@ -250,6 +258,7 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
       if (event.data && event.data.size > 0) this.chunks.push(event.data)
     }
     recorder.onstop = (): void => {
+      recorder.onerror = null
       const type = this.mimeType ?? mimeType
       const blob = new Blob(this.chunks, { type })
       this.chunks = []
@@ -262,11 +271,15 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
       )
       this.deps.onSave(blob, filename)
     }
+    recorder.onerror = (event: Event): void => {
+      this.handleRecorderError(recorder, event)
+    }
     try {
       recorder.start()
     } catch {
       recorder.ondataavailable = null
       recorder.onstop = null
+      recorder.onerror = null
       this.chunks = []
       this.mimeType = null
       this.releaseAudio()
@@ -291,10 +304,36 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
       // 状態だけを畳んで音声貸出を返す。
       recorder.ondataavailable = null
       recorder.onstop = null
+      recorder.onerror = null
       this.recorder = null
       this.chunks = []
       this.mimeType = null
       this.releaseAudio()
+    }
+  }
+
+  /**
+   * 録画中エラー (MediaRecorder の onerror) の後始末。録画中フラグと
+   * 音声貸出を残留させず、次回 start が可能な状態へ戻す。部分
+   * チャンクは保存しない (ハンドラを外すので、エラー後に onstop が
+   * 遅れて来ても保存は起きない)。エラーは保存 callback とは別口の
+   * `deps.onError` で呼び出し側へ知らせる。
+   */
+  private handleRecorderError(recorder: MediaRecorder, event: Event): void {
+    // 既に畳んだ旧レコーダからの遅延エラーは現行セッションに触らない。
+    if (this.recorder !== recorder) return
+    recorder.ondataavailable = null
+    recorder.onstop = null
+    recorder.onerror = null
+    this.recorder = null
+    this.chunks = []
+    this.mimeType = null
+    this.releaseAudio()
+    const error = (event as { error?: unknown }).error ?? event
+    try {
+      this.deps.onError?.(error)
+    } catch {
+      /* 通知先の例外は録画側へ漏らさない (状態は既に畳んである) */
     }
   }
 

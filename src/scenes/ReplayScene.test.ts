@@ -2395,9 +2395,10 @@ describe('ReplayScene 操作行の判定幅 = 実測記録の定数方式 (Issue
 // - RP-13: 自動停止の tail 積算は再生中のみ (実装仕様)。手動で最終
 //   ステップへ進めた場合はポーズが伴うため、再開後 1 インターバルで
 //   停止する形に読み替えて固定する。
-// - RP-21: 実装の destroy() はレコーダを停止しない (録画が残留する)。
-//   本ケースは「例外なし」のみを固定し、残留は実装側の課題として
-//   報告する。
+// - RP-21: destroy() は他の離脱経路 (タイトルへ / setReplay 差し替え)
+//   と同じく「録画中なら停止して保存」する。本ケースは設計書の最小
+//   pin (例外なし + 録画残留なし) に加え、停止・保存がちょうど 1 回
+//   起きることまで固定する。
 // ----------------------------------------------------------------------
 
 import type { ReplayVideoRecorderLike } from '../replay/videoRecorder'
@@ -2931,13 +2932,18 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     expect(scene.kifuDownloadButton.text.text).toBe('棋譜')
   })
 
-  it('N345-RP-21: 録画中の destroy で例外は投げられない (レコーダ停止は実装未対応のため固定しない)', () => {
+  it('N345-RP-21: 録画中の destroy は例外なく、録画を停止して保存し、録画は残留しない', () => {
     const fake = makeFakeRecorder()
     const scene = makeScene({ fake })
     threeStep(scene)
     tapVideo(scene)
     expect(scene.isVideoRecording).toBe(true)
     expect(() => scene.destroy()).not.toThrow()
+    // destroy も他の離脱経路と同じ「停止して保存」: stop と保存が
+    // ちょうど 1 回ずつ起き、レコーダは録画中のまま残らない。
+    expect(fake.stop).toHaveBeenCalledTimes(1)
+    expect(fake.saves).toHaveBeenCalledTimes(1)
+    expect(scene.isVideoRecording).toBe(false)
   })
 })
 

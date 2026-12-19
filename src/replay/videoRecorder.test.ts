@@ -10,9 +10,9 @@
  * - VR-13: 保存 Blob の type は、実装が選択した MIME 文字列
  *   (コーデック指定込み) そのままになる。設計書の「基本 type」
  *   ではなく実装の実挙動を pin する。
- * - VR-17 (録画中 onerror): 実装は recorder.onerror を一切配線して
- *   いないため、本ファイルではケース化しない (実装側の課題として
- *   報告する)。
+ * - VR-17 (録画中 onerror): エラーは保存 callback とは別口の
+ *   deps.onError で通知し、部分チャンクは保存しない (どちらか一方に
+ *   決める、の確定としてこの形を pin する)。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -62,6 +62,7 @@ class FakeMediaRecorder {
   readonly options: FakeRecorderOptions
   ondataavailable: ((event: { data: Blob }) => void) | null = null
   onstop: (() => void) | null = null
+  onerror: ((event: { error?: unknown }) => void) | null = null
   startCalls = 0
   stopCalls = 0
   constructor(stream: unknown, options: FakeRecorderOptions = {}) {
@@ -85,6 +86,9 @@ class FakeMediaRecorder {
   }
   emitData(data: Blob): void {
     this.ondataavailable?.({ data })
+  }
+  emitError(error: unknown): void {
+    this.onerror?.({ error })
   }
 }
 
@@ -384,6 +388,47 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     expect(second.onSave).not.toHaveBeenCalled()
     FakeMediaRecorder.startThrows = false
     expect(recorder2.start()).toBe(true)
+  })
+
+  it('N345-VR-17: 録画中エラーは onError へ通知され、録画状態と音声貸出が畳まれ、部分チャンクは保存されない', () => {
+    const audioTrack: FakeTrack = { kind: 'audio', id: 'audio-1' }
+    const audioStream = new FakeMediaStream([audioTrack])
+    const releaseAudioStream = vi.fn()
+    const onError = vi.fn()
+    const { deps, onSave } = makeDeps({
+      getAudioStream: () => audioStream as unknown as MediaStream,
+      releaseAudioStream,
+      onError,
+    })
+    const recorder = new ReplayVideoRecorder(deps)
+    expect(recorder.start()).toBe(true)
+    const instance = FakeMediaRecorder.instances[0]
+    // onerror が配線されていること自体を pin する。
+    expect(instance.onerror).not.toBeNull()
+    instance.emitData(new Blob(['partial']))
+    const failure = new Error('recorder exploded')
+    expect(() => instance.emitError(failure)).not.toThrow()
+    // エラーは保存とは別口で、同じエラー参照のまま通知される。
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0][0]).toBe(failure)
+    // 録画中フラグは残留せず、借りた音声は返却される。
+    expect(recorder.isRecording()).toBe(false)
+    expect(releaseAudioStream).toHaveBeenCalledTimes(1)
+    // 部分チャンクでの保存はしない。エラー後の遅延 onstop / stop
+    // でも保存は起きない (ハンドラは外れている)。
+    expect(onSave).not.toHaveBeenCalled()
+    expect(instance.onstop).toBeNull()
+    expect(() => recorder.stop()).not.toThrow()
+    instance.stop()
+    expect(onSave).not.toHaveBeenCalled()
+    // エラーは恒常無効化にならない: 次回 start が成功し、通常どおり
+    // 保存まで進む (onError は増えない)。
+    expect(recorder.start()).toBe(true)
+    expect(recorder.isRecording()).toBe(true)
+    recorder.stop()
+    expect(onSave).toHaveBeenCalledTimes(1)
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(releaseAudioStream).toHaveBeenCalledTimes(2)
   })
 
   it('N345-VR-18: isTypeSupported が throw する候補は未対応として読み替え、次候補へ進む', () => {

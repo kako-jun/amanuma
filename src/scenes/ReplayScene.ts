@@ -1163,6 +1163,15 @@ export class ReplayScene extends Container {
   }
 
   override destroy(options?: Parameters<Container['destroy']>[0]): void {
+    // destroy はシーンの最終離脱 (Issue #345)。他の離脱経路
+    // (「タイトルへ」の handleExit / setReplay 差し替え) がどちらも
+    // 「録画中なら停止して保存する」流儀なので、destroy でも単に
+    // 停止 (破棄) するのではなく同じく停止・保存してから畳む —
+    // 利用者が明示的に始めた録画を、保存先のないまま宙に浮かせて
+    // 消す理由はない。保存はレコーダの onstop → onSave で非同期に
+    // 完了するため、super.destroy() の前に stop を呼べば足りる
+    // (ラベル追随も破棄前のここでなら安全)。
+    this.stopVideoRecording()
     this.unsubLanguage()
     super.destroy(options ?? { children: true })
   }
