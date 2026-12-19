@@ -729,7 +729,7 @@ describe('ResultScene リプレイ行の幅キャップ (Issue #280)', () => {
     expect(replay.node.x - replay.displayWidth).toBeCloseTo(-202, 8)
   })
 
-  it('T280-S03: キャップ発動前後で node.x / node.y / hitArea Rectangle(−520, −31, 520, 62) は完全不変 (hitArea は表示幅 404 でも固定 520 幅)', () => {
+  it('T280-S03: キャップ発動前後で node.x / node.y / hitArea Rectangle(−520, −31, 520, 62) は完全不変 (hitArea は Issue #340 で max(520, 表示幅) 化されたが、キャップ後の表示幅 404 では max(520, 404) = 520 のため結果として不変)', () => {
     const s = build({ lang: 'en', withReplay: true })
     const replay = rowOf(s, 'replay')
     // 発動前: 共有センチネル (540×200) のまま portrait を適用する。
@@ -862,5 +862,174 @@ describe('ResultScene リプレイ行の幅キャップ (Issue #280)', () => {
     // 線幅 1px ぶんを引いた実幅が表示幅に一致する (N228-S08 の流儀)。
     expect(b.maxX - b.minX - 1).toBeCloseTo(replay.displayWidth, 5)
     expect(b.maxX - b.minX - 1).toBeCloseTo(404, 5)
+  })
+})
+
+describe('ResultScene 操作行の判定幅 = max(下限 520, 表示幅) (Issue #340)', () => {
+  const scenes: ResultScene[] = []
+  let savedEnReplay: Texture | null = null
+
+  beforeEach(() => {
+    localStorage.clear()
+    h.nullFor = null
+    h.custom.clear()
+    h.calls = []
+    savedEnReplay = h.rowTex ? h.rowTex.en.replay : null
+  })
+
+  afterEach(() => {
+    // QA340-R07 が差し替えた共有センチネルを必ず元へ戻す。
+    if (h.rowTex && savedEnReplay) h.rowTex.en.replay = savedEnReplay
+    localStorage.clear()
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+  })
+
+  function build(opts: {
+    lang?: Lang
+    withYaml?: boolean
+    withReplay?: boolean
+  }): ResultScene {
+    if (opts.lang) localStorage.setItem('amanuma:lang', opts.lang)
+    const scene = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: () => {},
+      onTitle: () => {},
+      onKifuYaml: opts.withYaml ? () => {} : undefined,
+      onReplay: opts.withReplay ? () => {} : undefined,
+    })
+    scenes.push(scene)
+    return scene
+  }
+
+  type Row = Internals['rows'][number]
+
+  function rowOf(s: ResultScene, kind: string): Row {
+    const row = internals(s).rows.find(r => r.kind === kind)
+    if (!row) throw new Error(`操作行 ${kind} が見つからない`)
+    return row
+  }
+
+  /** 構築後に sprite.texture を実寸へ差し替える (T208-L07 の流儀)。 */
+  function swapTexture(row: Row, width: number, height: number): void {
+    if (!row.sprite) throw new Error('画像行ではない (sprite が無い)')
+    row.sprite.texture = new Texture({
+      source: new TextureSource({ width, height }),
+    })
+  }
+
+  /** hitArea の幅・x は近似 (小数 8 桁)、y・height は厳密に固定する。 */
+  function expectHit(row: Row, width: number, y: number, height: number): void {
+    const hit = row.node.hitArea as Rectangle
+    expect(hit.width).toBeCloseTo(width, 8)
+    expect(hit.x).toBeCloseTo(-width, 8)
+    expect(hit.y).toBe(y)
+    expect(hit.height).toBe(height)
+  }
+
+  it('QA340-R01: EN landscape で replay に 1257×195 を差し替えると判定幅は表示幅 ≈567.26 へ広がる (旧固定 520 実装を落とす本丸)', () => {
+    const s = build({ lang: 'en', withReplay: true })
+    const replay = rowOf(s, 'replay')
+    swapTexture(replay, 1257, 195)
+    s.applyLayout('landscape')
+    expect(replay.displayWidth).toBeCloseTo((1257 * 88) / 195, 8)
+    expectHit(replay, (1257 * 88) / 195, -30, 60)
+    expect((replay.node.hitArea as Rectangle).width).toBeCloseTo(567.26, 2)
+  })
+
+  it('QA340-R02: EN portrait では同テクスチャでもキャップ後の表示幅 404 < 520 のため判定は下限 520 のまま', () => {
+    const s = build({ lang: 'en', withReplay: true })
+    const replay = rowOf(s, 'replay')
+    swapTexture(replay, 1257, 195)
+    s.applyLayout('portrait')
+    expect(replay.displayWidth).toBeCloseTo(404, 8)
+    expectHit(replay, 520, -31, 62)
+  })
+
+  it('QA340-R03: JA landscape でも replay に同寸を差し替えると判定は表示幅へ広がる (判定追随に言語ゲートは無い)', () => {
+    const s = build({ lang: 'ja', withReplay: true })
+    const replay = rowOf(s, 'replay')
+    swapTexture(replay, 1257, 195)
+    s.applyLayout('landscape')
+    expect(replay.displayWidth).toBeCloseTo((1257 * 88) / 195, 8)
+    expectHit(replay, (1257 * 88) / 195, -30, 60)
+  })
+
+  it('QA340-R04: retry に 2000×200 を差し替えると判定幅は 880 になる (追随は replay 行専用でない)', () => {
+    const s = build({ lang: 'en', withReplay: true })
+    const retry = rowOf(s, 'retry')
+    swapTexture(retry, 2000, 200)
+    s.applyLayout('landscape')
+    expect(retry.displayWidth).toBeCloseTo(880, 8)
+    expectHit(retry, 880, -30, 60)
+  })
+
+  it('QA340-R05: 素のセンチネル全行 (JA/EN × 両向き) の判定は max(520, displayWidth) に一致する (全行走査)', () => {
+    for (const lang of ['ja', 'en'] as const) {
+      const s = build({ lang, withYaml: true, withReplay: true })
+      for (const mode of ['landscape', 'portrait'] as const) {
+        s.applyLayout(mode)
+        const rows = internals(s).rows
+        expect(rows.map(r => r.kind)).toEqual(['retry', 'yaml', 'replay'])
+        for (const row of rows) {
+          const expected = Math.max(520, row.displayWidth)
+          const hit = row.node.hitArea as Rectangle
+          expect(hit.width, `${lang}/${mode}/${row.kind} width`).toBeCloseTo(
+            expected,
+            8
+          )
+          expect(hit.x, `${lang}/${mode}/${row.kind} x`).toBeCloseTo(
+            -expected,
+            8
+          )
+        }
+      }
+    }
+  })
+
+  it('QA340-R06: landscape→portrait→landscape の往復で判定は 567.26→520→567.26 と追随し、同一向きの連続適用は冪等', () => {
+    const s = build({ lang: 'en', withReplay: true })
+    const replay = rowOf(s, 'replay')
+    swapTexture(replay, 1257, 195)
+    s.applyLayout('landscape')
+    expectHit(replay, (1257 * 88) / 195, -30, 60)
+    s.applyLayout('landscape')
+    expectHit(replay, (1257 * 88) / 195, -30, 60)
+    s.applyLayout('portrait')
+    expectHit(replay, 520, -31, 62)
+    s.applyLayout('portrait')
+    expectHit(replay, 520, -31, 62)
+    s.applyLayout('landscape')
+    expectHit(replay, (1257 * 88) / 195, -30, 60)
+  })
+
+  it('QA340-R07: setKifuActions で後付けした replay 行 (実寸センチネル差し替え済み) は追加直後の landscape で判定 ≈567.26 になる', () => {
+    const s = build({ lang: 'en' })
+    expect(internals(s).rows.map(r => r.kind)).toEqual(['retry'])
+    // 後付け行が実寸テクスチャで作られるよう、このテストの間だけ
+    // 共有センチネル (en replay) を実寸へ差し替える (afterEach で復元)。
+    if (!h.rowTex) throw new Error('rowTex センチネルが無い')
+    h.rowTex.en.replay = new Texture({
+      source: new TextureSource({ width: 1257, height: 195 }),
+    })
+    s.setKifuActions({ onReplay: () => {} })
+    // setKifuActions 内部の applyLayout(現在モード = landscape) で
+    // 即座に反映される。テスト側から追加の applyLayout は呼ばない。
+    const replay = rowOf(s, 'replay')
+    expect(replay.displayWidth).toBeCloseTo((1257 * 88) / 195, 8)
+    expectHit(replay, (1257 * 88) / 195, -30, 60)
+  })
+
+  it('QA340-R08: 幅広テクスチャ表示後に texture を {0,0} へ差し替えると、判定は下限 520 へ戻る', () => {
+    const s = build({ lang: 'en', withReplay: true })
+    const replay = rowOf(s, 'replay')
+    swapTexture(replay, 1257, 195)
+    s.applyLayout('landscape')
+    expectHit(replay, (1257 * 88) / 195, -30, 60)
+    replay.sprite!.texture = { width: 0, height: 0 } as unknown as Texture
+    s.applyLayout('landscape')
+    expectHit(replay, 520, -30, 60)
   })
 })

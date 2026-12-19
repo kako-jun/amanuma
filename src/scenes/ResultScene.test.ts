@@ -2839,3 +2839,53 @@ describe('ResultScene の BEST UPDATED! マーカー (Issue #45)', () => {
     expect(withMarker.children.length).toBe(withoutMarker.children.length + 1)
   })
 })
+
+describe('ResultScene テクスチャ全欠落フォールバック行の判定幅 (Issue #340)', () => {
+  const scenes: ResultScene[] = []
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    localStorage.clear()
+  })
+
+  interface FallbackRow {
+    kind: string
+    node: import('pixi.js').Container
+    sprite: unknown
+    text: Text | null
+    displayWidth: number
+  }
+
+  it('QA340-R09: テクスチャ全欠落のフォールバック行は applyLayout 両向きでも判定 520 のまま (代表 1 件)', () => {
+    localStorage.clear()
+    const scene = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: () => {},
+      onTitle: () => {},
+      onKifuYaml: () => {},
+      onReplay: () => {},
+    })
+    scenes.push(scene)
+    const rows = (scene as unknown as { rows: FallbackRow[] }).rows
+    expect(rows.map(r => r.kind)).toEqual(['retry', 'yaml', 'replay'])
+    // 前提: 全行がテキストフォールバック (sprite 無し、displayWidth 0)。
+    for (const r of rows) {
+      expect(r.sprite).toBeNull()
+      expect(r.text).not.toBeNull()
+      expect(r.displayWidth).toBe(0)
+    }
+    // landscape (構築時適用済み) → portrait → landscape の全段で下限固定。
+    expect(rows[0].node.hitArea).toEqual(new Rectangle(-520, -30, 520, 60))
+    scene.applyLayout('portrait')
+    for (const r of rows) {
+      expect(r.node.hitArea).toEqual(new Rectangle(-520, -31, 520, 62))
+    }
+    scene.applyLayout('landscape')
+    for (const r of rows) {
+      expect(r.node.hitArea).toEqual(new Rectangle(-520, -30, 520, 60))
+    }
+  })
+})
