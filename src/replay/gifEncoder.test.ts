@@ -555,3 +555,121 @@ describe('パレットと写像 (GE-10〜GE-14)', () => {
     expect(parsed.trailerOffset).toBe(gif.length - 1)
   })
 })
+
+describe('GIF エンコーダの入力正規化 (GE-18〜GE-22, Issue #346 レビュー S2 / N3)', () => {
+  it('GE-18: パレットが 768 バイト未満 (3 色分) では GCT は 768 バイトに 0 埋めされ、先頭は渡した色と一致し、通常の GIF としてパース・復号できる', () => {
+    const width = 2
+    const height = 2
+    // 3 色分 = 9 バイトだけのパレット。
+    const shortPalette = new Uint8Array([
+      255, 0, 0, 0, 255, 0, 0, 0, 255,
+    ])
+    const indices = new Uint8Array([0, 1, 2, 0])
+    const gif = encodeGif([indices], width, height, shortPalette, 10)
+    const parsed = parseGif(gif)
+    // ヘッダは 256 色 GCT (768 バイト) を宣言し、実バイトも 768 ある。
+    expect(parsed.packed).toBe(0xf7)
+    expect(parsed.gct).toHaveLength(768)
+    // 先頭 9 バイトは渡した色と一致し、残りは全て 0 埋め。
+    expect(parsed.gct.subarray(0, shortPalette.length)).toEqual(shortPalette)
+    expect(
+      [...parsed.gct.subarray(shortPalette.length)].every(v => v === 0)
+    ).toBe(true)
+    // 通常の GIF として最後まで読め、フレームも復号できる。
+    expect(parsed.frames).toHaveLength(1)
+    expect(parsed.trailerOffset).toBe(gif.length - 1)
+    expect(decodeFrame(parsed.frames[0])).toEqual([...indices])
+  })
+
+  it('GE-19: パレットが 768 バイト超では先頭 768 バイトに切り詰められて書かれる', () => {
+    const width = 2
+    const height = 2
+    const longPalette = new Uint8Array(1000)
+    for (let i = 0; i < longPalette.length; i++) {
+      longPalette[i] = (i * 7 + 3) & 0xff
+    }
+    const indices = new Uint8Array([3, 2, 1, 0])
+    const gif = encodeGif([indices], width, height, longPalette, 10)
+    const parsed = parseGif(gif)
+    expect(parsed.gct).toHaveLength(768)
+    expect(parsed.gct).toEqual(longPalette.subarray(0, 768))
+    // 切り詰めた分が後ろへ漏れていない (パースが正常に完走する)。
+    expect(parsed.frames).toHaveLength(1)
+    expect(parsed.trailerOffset).toBe(gif.length - 1)
+    expect(decodeFrame(parsed.frames[0])).toEqual([...indices])
+  })
+
+  it('GE-20: フレームのインデックス列が width×height より短いと 0 埋めされ、長いと切り詰められる', () => {
+    const width = 4
+    const height = 3 // 12 ピクセル
+    const palette = new Uint8Array(768)
+    // 短い (3 要素): 復号すると末尾が 0 で埋まる。
+    const shortGif = encodeGif(
+      [new Uint8Array([5, 5, 5])],
+      width,
+      height,
+      palette,
+      10
+    )
+    const shortDecoded = decodeFrame(parseGif(shortGif).frames[0])
+    expect(shortDecoded).toHaveLength(width * height)
+    expect(shortDecoded).toEqual([5, 5, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    // 長い (20 要素): 先頭 width×height ぶんに切り詰められる。
+    const longFrame = new Uint8Array(20)
+    for (let i = 0; i < longFrame.length; i++) longFrame[i] = (i * 3 + 1) & 0xff
+    const longGif = encodeGif([longFrame], width, height, palette, 10)
+    const longDecoded = decodeFrame(parseGif(longGif).frames[0])
+    expect(longDecoded).toHaveLength(width * height)
+    expect(longDecoded).toEqual([...longFrame.subarray(0, width * height)])
+  })
+
+  it('GE-21: encodeGifAsync でも同じ正規化が効く (短いパレット + 短いフレームで同期版とバイト一致)', async () => {
+    const width = 4
+    const height = 3
+    const shortPalette = new Uint8Array([10, 20, 30, 40, 50, 60])
+    const shortFrame = new Uint8Array([1, 1])
+    const sync = encodeGif([shortFrame], width, height, shortPalette, 10)
+    const asyncGif = await encodeGifAsync(
+      [shortFrame],
+      width,
+      height,
+      shortPalette,
+      10,
+      async () => {}
+    )
+    expect(asyncGif).toEqual(sync)
+    const parsed = parseGif(asyncGif)
+    expect(parsed.gct).toHaveLength(768)
+    expect(parsed.gct.subarray(0, shortPalette.length)).toEqual(shortPalette)
+    expect(decodeFrame(parsed.frames[0])).toEqual([
+      1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ])
+  })
+
+  it('GE-22: N3: buildPalette は width×height より短い pixels を実長ぶんだけで処理し、不足分を黒で埋めた場合と結果が変わる', () => {
+    // 2×2 = 4 ピクセルぶんの寸法に対し、赤 1 ピクセル分だけ渡す。
+    // 実長だけで作れば唯一の箱の平均は赤そのものになり、パレットは
+    // [赤, 0, 0, ...] になる。不足分を黒で埋めると median-cut が
+    // 黒の箱を先に並べ、赤は 3 番目へ回るため、両者は変わる。
+    const shortPixels = new Uint8Array([255, 0, 0, 255])
+    const palette = buildPalette(shortPixels, 2, 2)
+    expect(palette).toHaveLength(768)
+    expect([...palette.subarray(0, 3)]).toEqual([255, 0, 0])
+    expect([...palette.subarray(3)].every(v => v === 0)).toBe(true)
+    // 実長ちょうどの入力 (1×1 の赤) と完全に一致することも固定する。
+    expect(palette).toEqual(buildPalette(shortPixels, 1, 1))
+    // 参考: 黒で埋めた 4 ピクセル入力では先頭が黒になり赤は 3 番目
+    // (上の固定が「埋める実装」でも通ってしまう固定になっていない
+    // ことの担保)。
+    const padded = buildPalette(
+      new Uint8Array([
+        255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
+      ]),
+      2,
+      2
+    )
+    expect([...padded.subarray(0, 3)]).toEqual([0, 0, 0])
+    expect([...padded.subarray(6, 9)]).toEqual([255, 0, 0])
+    expect(padded).not.toEqual(palette)
+  })
+})
