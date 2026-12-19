@@ -16,7 +16,11 @@
  * (Issue #75)。ブロックはここから落ち、中心が水面 (board y=0) を跨いだ
  * 瞬間に着水スプラッシュが出る ({@link enteredWater})。
  */
-import type { FallingBlock, GameState } from '../types/GameState'
+import type {
+  FallingBlock,
+  GameDifficulty,
+  GameState,
+} from '../types/GameState'
 import {
   anchorCellValue,
   fallingLowestRow,
@@ -42,7 +46,9 @@ export const NEXT_QUEUE_LENGTH = 2
 export const SPAWN_ROW = -2
 
 /**
- * 空中フェーズの長さ (ms, Issue #71)。
+ * 空中フェーズの長さ (ms, Issue #71)。ふつう (normal) の値であり、
+ * 難易度別の実際の長さは {@link airPhaseMsForDifficulty} で導出する
+ * (Issue #362)。
  *
  * スポーンしたブロックはこの時間だけ空中に留まり、その間プレイヤーは
  * 左右移動で列を選べる。満了すると落下フェーズへ移る。↓ (高速落下) は
@@ -51,6 +57,28 @@ export const SPAWN_ROW = -2
  * 単一定数としてここに置き、docs/rules.md にも値を明記する。
  */
 export const AIR_PHASE_MS = 2000
+
+/**
+ * 難易度別の空中フェーズの長さ [ms] (Issue #362)。
+ *
+ * やさしいは長く (考える時間が増える)、むずかしいは短い。ふつうは
+ * 従来値 {@link AIR_PHASE_MS} のまま。難易度未指定 (旧 state) は
+ * ふつうとして扱う: `gameDifficultyOf` の既定 (やさしい) は初回体験と
+ * 開始盤面プール選択のためのもので、落下速度の導出には使わない
+ * (Issue #362 の計画: 未指定・旧 state は normal)。
+ */
+export function airPhaseMsForDifficulty(
+  difficulty: GameDifficulty | undefined
+): number {
+  switch (difficulty ?? 'normal') {
+    case 'easy':
+      return 2600
+    case 'hard':
+      return 1400
+    case 'normal':
+      return AIR_PHASE_MS
+  }
+}
 
 /**
  * 着水と判定する行の閾値。ブロック中心 (row + 0.5) が水面 (board y=0) を

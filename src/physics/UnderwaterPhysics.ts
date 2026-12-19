@@ -1,4 +1,4 @@
-import type { GameState } from '../types/GameState'
+import type { GameDifficulty, GameState } from '../types/GameState'
 import { SPAWN_ROW, WATER_ENTRY_ROW } from '../game/spawn'
 import { fallingCells, pieceRotationCycleMaxDRow } from '../game/piece'
 
@@ -18,6 +18,9 @@ import { fallingCells, pieceRotationCycleMaxDRow } from '../game/piece'
  * - WATER_GRAVITY: 下向き重力加速度 [row/s^2]。通常重力より弱め。
  * - WATER_BUOYANCY: 上向き浮力 [row/s^2]。重力の約 1/3 で、ブロックは沈む方向。
  * - WATER_DRAG: 粘性抵抗係数 [1/s]。速度に比例した減衰、大きいほどブレーキ強。
+ *   ふつう (normal) の値であり、難易度別の実際の抵抗は
+ *   {@link waterDragForDifficulty} で導出する (Issue #362)。モデル式の
+ *   `WATER_DRAG` はその導出値と読み替えること。
  * - ENTRY_DRAG: 入水ゾーンで追加される粘性抵抗係数 [1/s] (Issue #81)。
  * - ENTRY_DRAG_DEPTH_ROWS: 入水ゾーンの深さ [row] (Issue #81)。
  * - MAX_VELOCITY: 終端速度の安全上限 [row/s]。
@@ -33,7 +36,7 @@ import { fallingCells, pieceRotationCycleMaxDRow } from '../game/piece'
  * `ENTRY_DRAG_DEPTH_ROWS` (1.5 row) の区間では、通常の粘性抵抗に加えて
  * `ENTRY_DRAG` の追加抵抗が働き、ブロックは着水速度 約 7.5 row/s (理論値 約 7.3) から
  * 約 5.2 row/s まで「ほわっと」減速してから、ゾーンを抜けた後に水中
- * 終端速度 (約 7.5 row/s) へ再加速して沈む。追加抵抗の係数 (fade) は
+ * 終端速度 (約 7.5 row/s) へ再加速して沈む (数値はふつうの場合)。追加抵抗の係数 (fade) は
  * 水面で最大 (1) になり、深さに対する smoothstep
  * (`fade = 1 - (3t^2 - 2t^3)`, `t = 深さ / ENTRY_DRAG_DEPTH_ROWS`) で
  * ゾーン下端で 0 に滑らかに消えるため、ゾーン退出時に加速度は跳ねない。
@@ -44,6 +47,31 @@ import { fallingCells, pieceRotationCycleMaxDRow } from '../game/piece'
 export const WATER_GRAVITY = 18.0
 export const WATER_BUOYANCY = 6.0
 export const WATER_DRAG = 1.6
+
+/**
+ * 難易度別の水中粘性抵抗係数 [1/s] (Issue #362)。
+ *
+ * 終端速度 = (WATER_GRAVITY − WATER_BUOYANCY) / 抵抗 なので、抵抗が
+ * 小さいほど速く沈む: やさしい 1.85 (≈ 6.5 row/s) / ふつう
+ * {@link WATER_DRAG} 1.6 (≈ 7.5 row/s) / むずかしい 1.40 (≈ 8.6 row/s)。
+ * 難易度未指定 (旧 state) はふつうとして扱う: `gameDifficultyOf` の
+ * 既定 (やさしい) は初回体験と開始盤面プール選択のためのもので、
+ * 落下速度の導出には使わない (Issue #362 の計画: 未指定・旧 state は
+ * normal)。
+ */
+export function waterDragForDifficulty(
+  difficulty: GameDifficulty | undefined
+): number {
+  switch (difficulty ?? 'normal') {
+    case 'easy':
+      return 1.85
+    case 'hard':
+      return 1.4
+    case 'normal':
+      return WATER_DRAG
+  }
+}
+
 export const ENTRY_DRAG = 4.0
 export const ENTRY_DRAG_DEPTH_ROWS = 1.5
 export const MAX_VELOCITY = 12.0
@@ -121,13 +149,15 @@ export function stepUnderwaterPhysics(state: GameState, deltaMS: number): void {
   // 跨ぐ 1 ステップが丸ごと自由落下加速度で計算されうる。着水速度への
   // 影響は E2 テストの実測許容 (±0.6 row/s) の範囲内であり、着水判定
   // enteredWater の意味論 (跨いだかどうか) 自体は変わらない。
+  // 水中抵抗は難易度で導出する (Issue #362)。入水ゾーンの追加抵抗も
+  // 同じ難易度抵抗に上乗せし、ゾーン内外で抵抗の基準を一貫させる。
+  const waterDrag = waterDragForDifficulty(state.difficulty)
   const aNet =
     falling.row < WATER_ENTRY_ROW
       ? WATER_GRAVITY
       : WATER_GRAVITY -
         WATER_BUOYANCY -
-        (WATER_DRAG + ENTRY_DRAG * entryDragFade(falling.row)) *
-          falling.velocity
+        (waterDrag + ENTRY_DRAG * entryDragFade(falling.row)) * falling.velocity
   let nextVelocity = falling.velocity + aNet * dt
 
   // 終端速度の安全上限。物理パラメータ的にも MAX_VELOCITY を超えないはずだが、

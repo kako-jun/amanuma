@@ -23,6 +23,7 @@ import {
   WATER_GRAVITY,
   freeFallVelocityAtRow,
   stepUnderwaterPhysics,
+  waterDragForDifficulty,
 } from './UnderwaterPhysics'
 import {
   SPAWN_ROW,
@@ -38,6 +39,7 @@ import { CELL_SIZE } from '../constants/colors'
 import {
   createEmptyBoard,
   type FallingBlock,
+  type GameDifficulty,
   type GameState,
   type QueuedPiece,
 } from '../types/GameState'
@@ -770,5 +772,207 @@ describe('stepUnderwaterPhysics の入水ゾーン減速 (Issue #81)', () => {
       if (state.fallingBlock!.row >= state.rows - 1) break
     }
     expect(zoneStartSteps).toBeGreaterThanOrEqual(1)
+  })
+})
+
+describe('waterDragForDifficulty (Issue #362 難易度別の水中抵抗)', () => {
+  it('DF362-D1: やさしい (easy) は 1.85 で、ふつうより抵抗が大きい', () => {
+    expect(waterDragForDifficulty('easy')).toBe(1.85)
+    expect(waterDragForDifficulty('easy')).toBeGreaterThan(WATER_DRAG)
+  })
+
+  it('DF362-D2: ふつう (normal) は従来値 WATER_DRAG (1.6) そのもの', () => {
+    expect(waterDragForDifficulty('normal')).toBe(WATER_DRAG)
+    expect(WATER_DRAG).toBe(1.6)
+  })
+
+  it('DF362-D3: むずかしい (hard) は 1.40 で、ふつうより抵抗が小さい', () => {
+    expect(waterDragForDifficulty('hard')).toBe(1.4)
+    expect(waterDragForDifficulty('hard')).toBeLessThan(WATER_DRAG)
+  })
+
+  it('DF362-D4: 未指定 (undefined) は ふつう として扱われ WATER_DRAG になる', () => {
+    // Issue #362 の計画: 未指定・旧 state は normal (airPhaseMsForDifficulty
+    // と同じ規則。gameDifficultyOf の既定 やさしい とは異なる)。
+    expect(waterDragForDifficulty(undefined)).toBe(WATER_DRAG)
+    expect(waterDragForDifficulty(undefined)).toBe(
+      waterDragForDifficulty('normal')
+    )
+  })
+})
+
+describe('stepUnderwaterPhysics の難易度別終端速度 (Issue #362)', () => {
+  /** 終端速度の理論値: (重力 − 浮力) / 抵抗。 */
+  function terminalFor(difficulty: GameDifficulty | undefined): number {
+    return (WATER_GRAVITY - WATER_BUOYANCY) / waterDragForDifficulty(difficulty)
+  }
+
+  /**
+   * 深い盤面 (rows=400) の入水ゾーンより下 (row=2、ゾーン下端は row=1.0)
+   * に静止ブロックを置き、16ms × 1000 ステップ (16 秒) 進めた最終速度。
+   * 離散イテレーションの固定点はちょうど理論終端速度であり、16 秒では
+   * 収束誤差は無視できる水準まで減衰する。底 (row=399) には届かない。
+   */
+  function convergedVelocity(difficulty: GameDifficulty | undefined): number {
+    const state: GameState = {
+      cols: 5,
+      rows: 400,
+      board: createEmptyBoard(400, 5),
+      fallingBlock: { value: 1, col: 2, row: 2, velocity: 0 },
+      nextBlocks: [singleCellPiece(1), singleCellPiece(2)],
+      score: 0,
+      chainCount: 0,
+      status: 'playing',
+      difficulty,
+    }
+    for (let i = 0; i < 1000; i++) {
+      stepUnderwaterPhysics(state, 16)
+    }
+    const f = state.fallingBlock!
+    expect(f.row).toBeLessThan(state.rows - 1) // 底クランプに届いていない。
+    return f.velocity
+  }
+
+  it('DF362-T1: やさしいは終端速度 (18−6)/1.85 ≈ 6.486 row/s に収束する', () => {
+    const v = convergedVelocity('easy')
+    expect(v).toBeCloseTo(terminalFor('easy'), 4)
+    expect(v).toBeCloseTo(6.486, 3)
+    expect(v).toBeLessThan(terminalFor('easy') + 0.001) // 下から近づく。
+  })
+
+  it('DF362-T2: ふつうは終端速度 (18−6)/1.6 = 7.5 row/s に収束する', () => {
+    const v = convergedVelocity('normal')
+    expect(v).toBeCloseTo(terminalFor('normal'), 4)
+    expect(v).toBeCloseTo(7.5, 4)
+    expect(v).toBeLessThan(terminalFor('normal') + 0.001)
+  })
+
+  it('DF362-T3: むずかしいは終端速度 (18−6)/1.40 ≈ 8.571 row/s に収束する', () => {
+    const v = convergedVelocity('hard')
+    expect(v).toBeCloseTo(terminalFor('hard'), 4)
+    expect(v).toBeCloseTo(8.571, 3)
+    expect(v).toBeLessThan(terminalFor('hard') + 0.001)
+  })
+
+  it('DF362-T4: 未指定は ふつう と同じ終端速度 7.5 row/s に収束する', () => {
+    expect(convergedVelocity(undefined)).toBeCloseTo(
+      convergedVelocity('normal'),
+      10
+    )
+    expect(convergedVelocity(undefined)).toBeCloseTo(7.5, 4)
+  })
+
+  it('DF362-T5: 終端速度の順序は easy < normal < hard', () => {
+    expect(convergedVelocity('easy')).toBeLessThan(convergedVelocity('normal'))
+    expect(convergedVelocity('normal')).toBeLessThan(convergedVelocity('hard'))
+  })
+})
+
+describe('stepUnderwaterPhysics の入水ゾーンと難易度抵抗 (Issue #362)', () => {
+  function makeZonedState(
+    difficulty: GameDifficulty | undefined,
+    row: number,
+    velocity: number
+  ): GameState {
+    return {
+      ...makeState({ value: 1, col: 2, row, velocity }),
+      difficulty,
+    }
+  }
+
+  it('DF362-Z1: 水面 (fade=1) では難易度抵抗 + ENTRY_DRAG の式で減速し、速度は easy < normal < hard の順になる', () => {
+    const velocities = (['easy', 'normal', 'hard'] as const).map(difficulty => {
+      const state = makeZonedState(difficulty, WATER_ENTRY_ROW, 5)
+      stepUnderwaterPhysics(state, 16)
+      const v = state.fallingBlock!.velocity
+      // 期待値: a = G − B − (難易度抵抗 + ENTRY_DRAG * 1) * v。
+      const a =
+        WATER_GRAVITY -
+        WATER_BUOYANCY -
+        (waterDragForDifficulty(difficulty) + ENTRY_DRAG) * 5
+      expect(v).toBeCloseTo(5 + a * 0.016)
+      return v
+    })
+    // 抵抗が大きい難易度ほどゾーン内で強く減速する。
+    expect(velocities[0]).toBeLessThan(velocities[1])
+    expect(velocities[1]).toBeLessThan(velocities[2])
+  })
+
+  it('DF362-Z2: ゾーン中点 (深さ 0.75, fade=0.5) でも加速度が難易度で変わる', () => {
+    const midRow = WATER_ENTRY_ROW + ENTRY_DRAG_DEPTH_ROWS / 2
+    const velocityAfterFor = (difficulty: GameDifficulty): number => {
+      const state = makeZonedState(difficulty, midRow, 5)
+      stepUnderwaterPhysics(state, 16)
+      return state.fallingBlock!.velocity
+    }
+    for (const difficulty of ['easy', 'hard'] as const) {
+      const a =
+        WATER_GRAVITY -
+        WATER_BUOYANCY -
+        (waterDragForDifficulty(difficulty) + ENTRY_DRAG * 0.5) * 5
+      expect(velocityAfterFor(difficulty)).toBeCloseTo(5 + a * 0.016)
+    }
+    expect(velocityAfterFor('easy')).toBeLessThan(velocityAfterFor('hard'))
+  })
+})
+
+describe('難易度で変わらない不変条件 (Issue #362)', () => {
+  it('DF362-I1: 重力・浮力・ENTRY_DRAG・ゾーン深さ・MAX_VELOCITY の定数値は従来通り', () => {
+    expect(WATER_GRAVITY).toBe(18.0)
+    expect(WATER_BUOYANCY).toBe(6.0)
+    expect(ENTRY_DRAG).toBe(4.0)
+    expect(ENTRY_DRAG_DEPTH_ROWS).toBe(1.5)
+    expect(MAX_VELOCITY).toBe(12.0)
+  })
+
+  it('DF362-I2: 静止 (v=0) では抵抗項が消え、全難易度で加速度は G − B = 12 のまま', () => {
+    for (const difficulty of ['easy', 'normal', 'hard', undefined] as const) {
+      const state: GameState = {
+        ...makeState({ value: 1, col: 2, row: 3, velocity: 0 }),
+        difficulty,
+      }
+      stepUnderwaterPhysics(state, 16)
+      expect(state.fallingBlock!.velocity).toBeCloseTo(
+        (WATER_GRAVITY - WATER_BUOYANCY) * 0.016
+      )
+    }
+  })
+
+  it('DF362-I3: むずかしいでも高速落下の速度上限は MAX_VELOCITY (12 row/s) を超えない', () => {
+    // 手構築の過大な初速 (30 row/s) は 1 ステップで上限へクランプされる。
+    const state: GameState = {
+      ...makeState({ value: 1, col: 2, row: 3, velocity: 30 }),
+      difficulty: 'hard',
+    }
+    stepUnderwaterPhysics(state, 16)
+    expect(state.fallingBlock!.velocity).toBe(MAX_VELOCITY)
+
+    // 上限ちょうどの初速から続けても、上限を超えることは一度もない
+    // (深い盤面で底に届かせず、抵抗で終端速度 8.571 へ減衰していく)。
+    const sustained: GameState = {
+      cols: 5,
+      rows: 400,
+      board: createEmptyBoard(400, 5),
+      fallingBlock: { value: 1, col: 2, row: 3, velocity: MAX_VELOCITY },
+      nextBlocks: [singleCellPiece(1), singleCellPiece(2)],
+      score: 0,
+      chainCount: 0,
+      status: 'playing',
+      difficulty: 'hard',
+    }
+    for (let i = 0; i < 100; i++) {
+      stepUnderwaterPhysics(sustained, 16)
+      expect(sustained.fallingBlock!.velocity).toBeLessThanOrEqual(MAX_VELOCITY)
+    }
+    expect(sustained.fallingBlock!.velocity).toBeLessThan(MAX_VELOCITY)
+  })
+
+  it('DF362-I4: やさしいでも速度上限は同じ MAX_VELOCITY でクランプされる', () => {
+    const state: GameState = {
+      ...makeState({ value: 1, col: 2, row: 3, velocity: 30 }),
+      difficulty: 'easy',
+    }
+    stepUnderwaterPhysics(state, 16)
+    expect(state.fallingBlock!.velocity).toBe(MAX_VELOCITY)
   })
 })

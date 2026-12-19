@@ -306,13 +306,15 @@ npm run format    # Prettier
 a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 ```
 
+ここで `WATER_DRAG` は難易度から導出される抵抗値と読み替える (Issue #362)。
+
 ただし入水ゾーン内 (水面から `ENTRY_DRAG_DEPTH_ROWS` の深さ) では、抵抗係数に `ENTRY_DRAG * fade` が加わる (詳細は下記「入水ゾーンの減速 (Issue #81)」参照)。
 
 | 定数                    | 値     | 単位   | 役割                                                 |
 | ----------------------- | ------ | ------ | ---------------------------------------------------- |
 | `WATER_GRAVITY`         | `18.0` | row/s² | 下向き重力加速度。通常重力より弱め                   |
 | `WATER_BUOYANCY`        | `6.0`  | row/s² | 上向き浮力。重力の約 1/3 なのでブロックは沈む        |
-| `WATER_DRAG`            | `1.6`  | 1/s    | 粘性抵抗係数 (速度比例)。終端速度を決める            |
+| `WATER_DRAG`            | `1.6`  | 1/s    | 粘性抵抗係数 (速度比例)。終端速度を決める (ふつうの値。難易度別の実際の抵抗は `waterDragForDifficulty` で導出: やさしい `1.85` / むずかしい `1.40`、Issue #362) |
 | `ENTRY_DRAG`            | `4.0`  | 1/s    | 入水ゾーンで上乗せされる追加の粘性抵抗係数 (#81)     |
 | `ENTRY_DRAG_DEPTH_ROWS` | `1.5`  | row    | 入水ゾーンの深さ (水面からこの深さまで追加抵抗)      |
 | `MAX_VELOCITY`          | `12.0` | row/s  | 終端速度の安全上限 (パラメータ調整・dt スパイク防御) |

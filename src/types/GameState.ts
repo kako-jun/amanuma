@@ -215,7 +215,9 @@ export interface GameState {
   /**
    * 難易度 (Issue #108)。任意項目: 無い場合は `'easy'` として扱う
    * (`gameDifficultyOf` が正規化)。モードとは直交し、開始盤面プールの
-   * 選択にだけ効く。
+   * 選択と落下速度 (空中フェーズ / 水中抵抗、Issue #362) に効く。
+   * 落下速度の導出では未指定は `'normal'` として扱う (各導出関数の
+   * コメント参照)。
    */
   difficulty?: GameDifficulty
   /**
