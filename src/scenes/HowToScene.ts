@@ -65,7 +65,9 @@ export const HOWTO_PANEL_BLUR_PX = 14
 export const HOWTO_PANEL_FILL_ALPHA = 0.52
 
 /**
- * パネル縁のフェザー幅の、パネル短辺に対する比 (Issue #365)。
+ * パネル縁のフェザー幅の、各辺の長さに対する比 (Issue #365)。
+ * 横方向のフェードはパネル幅の 12%、縦方向はパネル高さの 12%
+ * (createEdgeFeatherCanvas が辺ごとにその辺の長さへ掛ける)。
  * plates.ts のプレート外周フェザー (各辺 12%) と同程度の広い
  * フェザーで、パネルの四角い輪郭を背景へ溶かす。
  */
