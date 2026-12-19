@@ -2009,3 +2009,718 @@ describe('ReplayScene の棋譜DLと手動ステップ自動ポーズ (Issue #31
     expect(scene.currentStep).toBe(2)
   })
 })
+
+// ----------------------------------------------------------------------
+// Issue #346: ハイライト一覧とクリップ書き出し (RP346-*)
+// ----------------------------------------------------------------------
+
+import {
+  clipFilename,
+  formatHighlightTime,
+  highlightRowLabel,
+  type ClipRecorder,
+  type ReplayHighlight,
+} from './ReplayScene'
+import type { BackButton } from './BackButton'
+
+const downloadBlobFileSpy = vi.hoisted(() => vi.fn())
+vi.mock('../kifu/download', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('../kifu/download')>()
+  return { ...actual, downloadBlobFile: downloadBlobFileSpy }
+})
+
+interface Scene346Internals {
+  prevButton: ControlButton
+  playPauseButton: ControlButton
+  nextButton: ControlButton
+  kifuButton: ControlButton
+  panelPrevButton: ControlButton
+  panelNextButton: ControlButton
+  panelNoneText: Text
+}
+const internals346Of = (s: ReplayScene): Scene346Internals =>
+  s as unknown as Scene346Internals
+
+function hlOf(partial: Partial<ReplayHighlight> = {}): ReplayHighlight {
+  return {
+    kind: 'chain',
+    moveIndex: 0,
+    stepIndex: 1,
+    player: 0,
+    chainLevel: 3,
+    elapsedMs: 0,
+    ...partial,
+  }
+}
+
+interface FakeRecorder {
+  start: ReturnType<typeof vi.fn>
+  stop: ReturnType<typeof vi.fn>
+  extension: string
+  mimeType: string
+}
+
+function fakeRecorder346(
+  overrides: Partial<FakeRecorder> = {}
+): FakeRecorder {
+  return {
+    start: vi.fn(() => true),
+    stop: vi.fn(async () => new Blob(['video'], { type: 'video/webm' })),
+    extension: 'webm',
+    mimeType: 'video/webm',
+    ...overrides,
+  }
+}
+
+/** 初期局面 + (count-1) 手のスナップショットを持つステップ列。 */
+function steps346(count: number): GameState[][] {
+  return Array.from({ length: count - 1 }, (_, i) => [stateWith((i + 1) * 10)])
+}
+
+function tapBackButton346(btn: BackButton): void {
+  const text = btn.children.find(c => c instanceof Text) as Text
+  text.emit('pointertap', stubPointerEvent)
+}
+
+async function flushAsync346(): Promise<void> {
+  await Promise.resolve()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await Promise.resolve()
+}
+
+describe('ReplayScene ハイライト導線 (Issue #346)', () => {
+  beforeEach(() => {
+    setLanguage('ja')
+    downloadBlobFileSpy.mockClear()
+  })
+  afterEach(() => {
+    setLanguage('ja')
+  })
+
+  it('RP346-01: extras 未指定ではハイライト行が出ず hasHighlights=false、スタックは従来通り', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], steps346(3), vi.fn())
+    expect(scene.hasHighlights).toBe(false)
+    expect(scene.highlightsButton.container.visible).toBe(false)
+    const ints = internals346Of(scene)
+    expect(ints.prevButton.container.visible).toBe(true)
+    expect(ints.playPauseButton.container.visible).toBe(true)
+    expect(ints.nextButton.container.visible).toBe(true)
+    scene.destroy()
+  })
+
+  it('RP346-02: highlights=[] では行が出て、開くとハイライトなし行だけ・ページ送り行なし', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], steps346(3), undefined, { highlights: [] })
+    expect(scene.hasHighlights).toBe(true)
+    expect(scene.highlightsButton.container.visible).toBe(true)
+    scene.openHighlightPanel()
+    expect(scene.isHighlightPanelOpen).toBe(true)
+    const ints = internals346Of(scene)
+    expect(ints.panelNoneText.visible).toBe(true)
+    expect(ints.panelNoneText.text).toBe('ハイライトなし')
+    for (const row of scene.highlightPanelButtons) {
+      expect(row.container.visible).toBe(false)
+    }
+    expect(ints.panelPrevButton.container.visible).toBe(false)
+    expect(ints.panelNextButton.container.visible).toBe(false)
+    scene.destroy()
+  })
+
+  it('RP346-03: setReplay し直すと前対局のハイライトは残らない', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], steps346(3), undefined, {
+      highlights: [hlOf()],
+    })
+    expect(scene.hasHighlights).toBe(true)
+    scene.setReplay([stateWith(0)], steps346(3))
+    expect(scene.hasHighlights).toBe(false)
+    expect(scene.currentHighlights).toBeNull()
+    expect(scene.highlightsButton.container.visible).toBe(false)
+    scene.destroy()
+  })
+
+  it('RP346-04: ハイライト行は最上段に 1 行増え、既存行の y は不変', () => {
+    const plain = new ReplayScene({ onExit: vi.fn() })
+    plain.setReplay([stateWith(0)], steps346(3), vi.fn())
+    const withHl = new ReplayScene({ onExit: vi.fn() })
+    withHl.setReplay([stateWith(0)], steps346(3), vi.fn(), {
+      highlights: [hlOf()],
+    })
+    const a = internals346Of(plain)
+    const b = internals346Of(withHl)
+    expect(b.prevButton.container.y).toBe(a.prevButton.container.y)
+    expect(b.playPauseButton.container.y).toBe(a.playPauseButton.container.y)
+    expect(b.nextButton.container.y).toBe(a.nextButton.container.y)
+    expect(b.kifuButton.container.y).toBe(a.kifuButton.container.y)
+    // ハイライト行は棋譜行の 1 行 (60px) 上。
+    expect(withHl.highlightsButton.container.y).toBe(
+      a.kifuButton.container.y - 60
+    )
+    expect(withHl.highlightsButton.container.x).toBe(
+      a.kifuButton.container.x
+    )
+    plain.destroy()
+    withHl.destroy()
+  })
+
+  it('RP346-05: シングルではハイライト行 50px、対戦では 17px 例外、対戦→シングルで 50px へ戻る', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], steps346(3), undefined, {
+      highlights: [hlOf()],
+    })
+    expect(scene.highlightsButton.baseStyle.fontSize).toBe(
+      OPERABLE_FONT_SIZE_PX
+    )
+    expect(scene.highlightsButton.baseStyle.fontSize).toBe(50)
+    scene.setReplay(
+      [stateWith(0), stateWith(0)],
+      [[stateWith(10), stateWith(20)]],
+      undefined,
+      { highlights: [hlOf()] }
+    )
+    expect(scene.highlightsButton.baseStyle.fontSize).toBe(17)
+    scene.setReplay([stateWith(0)], steps346(3), undefined, {
+      highlights: [hlOf()],
+    })
+    expect(scene.highlightsButton.baseStyle.fontSize).toBe(50)
+    scene.destroy()
+  })
+
+  function panelScene(count: number) {
+    const highlights = Array.from({ length: count }, (_, i) =>
+      hlOf({ moveIndex: i, stepIndex: i + 1, elapsedMs: i * 1000 })
+    )
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], steps346(count + 2), undefined, {
+      highlights,
+    })
+    return { scene, highlights }
+  }
+
+  it('RP346-06: パネルを開くと page=0 で先頭 5 件、6 件目以降の行は隠れる', () => {
+    const { scene, highlights } = panelScene(7)
+    scene.openHighlightPanel()
+    expect(scene.highlightPanelPageIndex).toBe(0)
+    const labels = highlights.map(h => highlightRowLabel(h, false))
+    scene.highlightPanelButtons.forEach((row, i) => {
+      expect(row.container.visible).toBe(true)
+      expect(row.text.text).toBe(labels[i])
+    })
+    const shown = scene.highlightPanelButtons.map(r => r.text.text)
+    expect(shown).not.toContain(labels[5])
+    expect(shown).not.toContain(labels[6])
+    scene.destroy()
+  })
+
+  it('RP346-07: 6 件では次ページ行が出て次ページは残り 1 件、前ページで戻れる', () => {
+    const { scene, highlights } = panelScene(6)
+    const ints = internals346Of(scene)
+    scene.openHighlightPanel()
+    expect(ints.panelNextButton.container.visible).toBe(true)
+    expect(ints.panelPrevButton.container.visible).toBe(false)
+    ints.panelNextButton.text.emit('pointertap', stubPointerEvent)
+    expect(scene.highlightPanelPageIndex).toBe(1)
+    expect(scene.highlightPanelButtons[0].container.visible).toBe(true)
+    expect(scene.highlightPanelButtons[0].text.text).toBe(
+      highlightRowLabel(highlights[5], false)
+    )
+    for (let i = 1; i < 5; i++) {
+      expect(scene.highlightPanelButtons[i].container.visible).toBe(false)
+    }
+    expect(ints.panelPrevButton.container.visible).toBe(true)
+    expect(ints.panelNextButton.container.visible).toBe(false)
+    ints.panelPrevButton.text.emit('pointertap', stubPointerEvent)
+    expect(scene.highlightPanelPageIndex).toBe(0)
+    scene.destroy()
+  })
+
+  it('RP346-08: ページ送りは先頭・末尾でクランプ (5→1ページ / 6→2 / 10→2 / 11→3)', () => {
+    // ページ数の内訳は行の出し分けで観測する: 5 件=送り行なし、
+    // 11 件=次々ページまで進める。
+    const five = panelScene(5)
+    five.scene.openHighlightPanel()
+    const fiveInts = internals346Of(five.scene)
+    expect(fiveInts.panelNextButton.container.visible).toBe(false)
+    fiveInts.panelPrevButton.text.emit('pointertap', stubPointerEvent)
+    expect(five.scene.highlightPanelPageIndex).toBe(0)
+    five.scene.destroy()
+
+    const { scene } = panelScene(11)
+    const ints = internals346Of(scene)
+    scene.openHighlightPanel()
+    ints.panelNextButton.text.emit('pointertap', stubPointerEvent)
+    expect(scene.highlightPanelPageIndex).toBe(1)
+    ints.panelNextButton.text.emit('pointertap', stubPointerEvent)
+    expect(scene.highlightPanelPageIndex).toBe(2)
+    // 末尾でさらに次へを押しても進まない。
+    ints.panelNextButton.text.emit('pointertap', stubPointerEvent)
+    expect(scene.highlightPanelPageIndex).toBe(2)
+    ints.panelPrevButton.text.emit('pointertap', stubPointerEvent)
+    ints.panelPrevButton.text.emit('pointertap', stubPointerEvent)
+    expect(scene.highlightPanelPageIndex).toBe(0)
+    ints.panelPrevButton.text.emit('pointertap', stubPointerEvent)
+    expect(scene.highlightPanelPageIndex).toBe(0)
+    scene.destroy()
+
+    const ten = panelScene(10)
+    ten.scene.openHighlightPanel()
+    const tenInts = internals346Of(ten.scene)
+    tenInts.panelNextButton.text.emit('pointertap', stubPointerEvent)
+    expect(ten.scene.highlightPanelPageIndex).toBe(1)
+    tenInts.panelNextButton.text.emit('pointertap', stubPointerEvent)
+    expect(ten.scene.highlightPanelPageIndex).toBe(1)
+    ten.scene.destroy()
+  })
+
+  it('RP346-09: パネルを閉じて開き直すとページは 0 に戻る', () => {
+    const { scene } = panelScene(6)
+    const ints = internals346Of(scene)
+    scene.openHighlightPanel()
+    ints.panelNextButton.text.emit('pointertap', stubPointerEvent)
+    expect(scene.highlightPanelPageIndex).toBe(1)
+    scene.closeHighlightPanel()
+    scene.openHighlightPanel()
+    expect(scene.highlightPanelPageIndex).toBe(0)
+    scene.destroy()
+  })
+
+  it('RP346-10: パネル表示中は stepForward/stepBack/togglePlayPause/棋譜行/終了が効かず、update でも自動送りしない', () => {
+    const onExit = vi.fn()
+    const onKifuYaml = vi.fn()
+    const scene = new ReplayScene({ onExit })
+    scene.setReplay([stateWith(0)], steps346(4), onKifuYaml, {
+      highlights: [hlOf()],
+    })
+    scene.openHighlightPanel()
+    scene.stepForward()
+    scene.stepBack()
+    scene.togglePlayPause()
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    internals346Of(scene).kifuButton.text.emit(
+      'pointertap',
+      stubPointerEvent
+    )
+    expect(onKifuYaml).not.toHaveBeenCalled()
+    tapBackButton346(scene.titleBackButton)
+    expect(onExit).not.toHaveBeenCalled()
+    scene.update(5000)
+    expect(scene.currentStep).toBe(0)
+    scene.destroy()
+  })
+
+  it('RP346-11: パネル表示中は Esc だけがパネルを閉じ、他のキーは効かない', () => {
+    const onExit = vi.fn()
+    const scene = new ReplayScene({ onExit })
+    scene.setReplay([stateWith(0)], steps346(4), undefined, {
+      highlights: [hlOf()],
+    })
+    const fake = fakeKeyboard()
+    const unsub = scene.attachInputs(fake.keyboard)
+    scene.openHighlightPanel()
+    fake.dispatch('right')
+    fake.dispatch('left')
+    fake.dispatch('confirm')
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isHighlightPanelOpen).toBe(true)
+    expect(onExit).not.toHaveBeenCalled()
+    fake.dispatch('cancel')
+    expect(scene.isHighlightPanelOpen).toBe(false)
+    expect(onExit).not.toHaveBeenCalled()
+    unsub()
+    scene.destroy()
+  })
+
+  it('RP346-12: 左上もどるでパネルが閉じ、再生状態は開く前と変わらない', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], steps346(4), undefined, {
+      highlights: [hlOf()],
+    })
+    scene.stepForward()
+    expect(scene.currentStep).toBe(1)
+    expect(scene.isPaused).toBe(true)
+    scene.openHighlightPanel()
+    tapBackButton346(scene.highlightPanelCloseButton)
+    expect(scene.isHighlightPanelOpen).toBe(false)
+    expect(scene.currentStep).toBe(1)
+    expect(scene.isPaused).toBe(true)
+    scene.destroy()
+  })
+
+  it('RP346-13: 空きスロット (行データ null) のタップは no-op', () => {
+    const { scene } = panelScene(2)
+    scene.openHighlightPanel()
+    scene.highlightPanelButtons[3].text.emit('pointertap', stubPointerEvent)
+    expect(scene.isHighlightPanelOpen).toBe(true)
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    scene.destroy()
+  })
+
+  it('RP346-14: 録画器なしで選ぶとその stepIndex へシークして一時停止し、パネルが閉じる', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], steps346(6), undefined, {
+      highlights: [hlOf({ stepIndex: 3 })],
+    })
+    scene.openHighlightPanel()
+    scene.selectHighlight(hlOf({ stepIndex: 3 }))
+    expect(scene.currentStep).toBe(3)
+    expect(scene.isPaused).toBe(true)
+    expect(scene.isHighlightPanelOpen).toBe(false)
+    scene.destroy()
+  })
+
+  it('RP346-15: 録画器なしで stepIndex が末尾を超える場合は末尾へクランプ', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], steps346(6), undefined, {
+      highlights: [hlOf({ stepIndex: 99 })],
+    })
+    scene.selectHighlight(hlOf({ stepIndex: 99 }))
+    expect(scene.currentStep).toBe(scene.stepCount - 1)
+    expect(scene.isPaused).toBe(true)
+    scene.destroy()
+  })
+
+  function recordingScene(
+    recorder: FakeRecorder,
+    hl: ReplayHighlight,
+    onKifuYaml?: () => void
+  ) {
+    const scene = new ReplayScene({
+      onExit: vi.fn(),
+      clipRecorder: recorder as unknown as ClipRecorder,
+    })
+    scene.setReplay([stateWith(0)], steps346(12), onKifuYaml, {
+      highlights: [hl],
+    })
+    return scene
+  }
+
+  it('RP346-16a: 録画開始ステップは stepIndex 2 → 0', () => {
+    const recorder = fakeRecorder346()
+    const scene = recordingScene(recorder, hlOf({ stepIndex: 2 }))
+    scene.selectHighlight(hlOf({ stepIndex: 2 }))
+    expect(scene.isRecordingClip).toBe(true)
+    expect(scene.currentStep).toBe(0)
+    scene.destroy()
+  })
+
+  it('RP346-16b: 録画開始ステップは stepIndex 3 → 0', () => {
+    const recorder = fakeRecorder346()
+    const scene = recordingScene(recorder, hlOf({ stepIndex: 3 }))
+    scene.selectHighlight(hlOf({ stepIndex: 3 }))
+    expect(scene.currentStep).toBe(0)
+    scene.destroy()
+  })
+
+  it('RP346-16c: 録画開始ステップは stepIndex 4 → 1', () => {
+    const recorder = fakeRecorder346()
+    const scene = recordingScene(recorder, hlOf({ stepIndex: 4 }))
+    scene.selectHighlight(hlOf({ stepIndex: 4 }))
+    expect(scene.currentStep).toBe(1)
+    scene.destroy()
+  })
+
+  it('RP346-17a: 録画終了ステップは stepIndex+5 が last-1 のとき その値 (10)', () => {
+    const recorder = fakeRecorder346()
+    const scene = recordingScene(recorder, hlOf({ stepIndex: 5 }))
+    scene.selectHighlight(hlOf({ stepIndex: 5 }))
+    expect(scene.currentStep).toBe(2)
+    for (let i = 0; i < 8; i++) scene.update(800)
+    expect(scene.currentStep).toBe(10)
+    expect(scene.isRecordingClip).toBe(true)
+    expect(recorder.stop).not.toHaveBeenCalled()
+    scene.destroy()
+  })
+
+  it('RP346-17b: 録画終了ステップは stepIndex+5 = last のとき last (11)', () => {
+    const recorder = fakeRecorder346()
+    const scene = recordingScene(recorder, hlOf({ stepIndex: 6 }))
+    scene.selectHighlight(hlOf({ stepIndex: 6 }))
+    expect(scene.currentStep).toBe(3)
+    for (let i = 0; i < 8; i++) scene.update(800)
+    expect(scene.currentStep).toBe(11)
+    expect(scene.isRecordingClip).toBe(true)
+    expect(recorder.stop).not.toHaveBeenCalled()
+    scene.destroy()
+  })
+
+  it('RP346-17c: 録画終了ステップは stepIndex+5 が last+1 なら last へクランプ (11)', () => {
+    const recorder = fakeRecorder346()
+    const scene = recordingScene(recorder, hlOf({ stepIndex: 7 }))
+    scene.selectHighlight(hlOf({ stepIndex: 7 }))
+    expect(scene.currentStep).toBe(4)
+    for (let i = 0; i < 7; i++) scene.update(800)
+    expect(scene.currentStep).toBe(11)
+    expect(scene.isRecordingClip).toBe(true)
+    expect(recorder.stop).not.toHaveBeenCalled()
+    scene.destroy()
+  })
+
+  it('RP346-18: 録画中は isRecordingClip=true・行が「録画中」ラベルになり、ステップ/一時停止/ハイライト行/棋譜行/終了/キーボードが効かない', () => {
+    const onExit = vi.fn()
+    const onKifuYaml = vi.fn()
+    const recorder = fakeRecorder346()
+    const scene = new ReplayScene({
+      onExit,
+      clipRecorder: recorder as unknown as ClipRecorder,
+    })
+    scene.setReplay([stateWith(0)], steps346(12), onKifuYaml, {
+      highlights: [hlOf({ stepIndex: 5 })],
+    })
+    const fake = fakeKeyboard()
+    const unsub = scene.attachInputs(fake.keyboard)
+    scene.selectHighlight(hlOf({ stepIndex: 5 }))
+    expect(scene.isRecordingClip).toBe(true)
+    expect(scene.highlightsButton.text.text).toBe('録画中')
+    expect(scene.currentStep).toBe(2)
+    scene.stepForward()
+    scene.stepBack()
+    scene.togglePlayPause()
+    expect(scene.currentStep).toBe(2)
+    expect(scene.isPaused).toBe(false)
+    scene.highlightsButton.text.emit('pointertap', stubPointerEvent)
+    expect(scene.isHighlightPanelOpen).toBe(false)
+    internals346Of(scene).kifuButton.text.emit(
+      'pointertap',
+      stubPointerEvent
+    )
+    expect(onKifuYaml).not.toHaveBeenCalled()
+    tapBackButton346(scene.titleBackButton)
+    expect(onExit).not.toHaveBeenCalled()
+    fake.dispatch('right')
+    fake.dispatch('cancel')
+    expect(scene.currentStep).toBe(2)
+    expect(onExit).not.toHaveBeenCalled()
+    unsub()
+    scene.destroy()
+  })
+
+  it('RP346-19: 終了ステップ到達後 799ms では終わらず 800ms で stop が 1 回だけ呼ばれる', async () => {
+    const recorder = fakeRecorder346()
+    const scene = recordingScene(recorder, hlOf({ stepIndex: 5 }))
+    scene.selectHighlight(hlOf({ stepIndex: 5 }))
+    for (let i = 0; i < 8; i++) scene.update(800)
+    expect(scene.currentStep).toBe(10)
+    scene.update(799)
+    expect(recorder.stop).not.toHaveBeenCalled()
+    expect(scene.isRecordingClip).toBe(true)
+    scene.update(1)
+    expect(recorder.stop).toHaveBeenCalledTimes(1)
+    await flushAsync346()
+    scene.destroy()
+  })
+
+  it('RP346-20: 録画終了で downloadBlobFile が clipFilename の名前で 1 回呼ばれ、場面ステップ＋一時停止＋ラベル復帰', async () => {
+    const blob = new Blob(['video'], { type: 'video/webm' })
+    const recorder = fakeRecorder346({
+      stop: vi.fn(async () => blob),
+    })
+    const hl = hlOf({ stepIndex: 5, elapsedMs: 65000 })
+    const scene = recordingScene(recorder, hl)
+    scene.selectHighlight(hl)
+    for (let i = 0; i < 8; i++) scene.update(800)
+    scene.update(800)
+    await flushAsync346()
+    expect(downloadBlobFileSpy).toHaveBeenCalledTimes(1)
+    expect(downloadBlobFileSpy).toHaveBeenCalledWith(
+      'amanuma-clip-chain-1m05s.webm',
+      blob
+    )
+    expect(scene.currentStep).toBe(5)
+    expect(scene.isPaused).toBe(true)
+    expect(scene.isRecordingClip).toBe(false)
+    expect(scene.highlightsButton.text.text).toBe('ハイライト')
+    scene.destroy()
+  })
+
+  it('RP346-21: stop が null → DL せず復帰する', async () => {
+    const recorder = fakeRecorder346({
+      stop: vi.fn(async () => null),
+    })
+    const hl = hlOf({ stepIndex: 5 })
+    const scene = recordingScene(recorder, hl)
+    scene.selectHighlight(hl)
+    for (let i = 0; i < 8; i++) scene.update(800)
+    scene.update(800)
+    await flushAsync346()
+    expect(downloadBlobFileSpy).not.toHaveBeenCalled()
+    expect(scene.currentStep).toBe(5)
+    expect(scene.isPaused).toBe(true)
+    expect(scene.highlightsButton.text.text).toBe('ハイライト')
+    scene.destroy()
+  })
+
+  it('RP346-22: stop が reject → 例外が漏れず復帰する', async () => {
+    const recorder = fakeRecorder346({
+      stop: vi.fn(async () => {
+        throw new Error('stop failed')
+      }),
+    })
+    const hl = hlOf({ stepIndex: 5 })
+    const scene = recordingScene(recorder, hl)
+    scene.selectHighlight(hl)
+    for (let i = 0; i < 8; i++) scene.update(800)
+    scene.update(800)
+    await flushAsync346()
+    expect(downloadBlobFileSpy).not.toHaveBeenCalled()
+    expect(scene.currentStep).toBe(5)
+    expect(scene.isPaused).toBe(true)
+    expect(scene.highlightsButton.text.text).toBe('ハイライト')
+    scene.destroy()
+  })
+
+  it('RP346-23: start が false → 録画状態に入らずシークのみフォールバック', () => {
+    const recorder = fakeRecorder346({ start: vi.fn(() => false) })
+    const hl = hlOf({ stepIndex: 5 })
+    const scene = recordingScene(recorder, hl)
+    scene.selectHighlight(hl)
+    expect(scene.isRecordingClip).toBe(false)
+    expect(scene.currentStep).toBe(5)
+    expect(scene.isPaused).toBe(true)
+    scene.destroy()
+  })
+
+  it('RP346-24: 録画中に selectHighlight / openHighlightPanel を呼んでも二重録画にならない', () => {
+    const recorder = fakeRecorder346()
+    const scene = recordingScene(recorder, hlOf({ stepIndex: 5 }))
+    scene.selectHighlight(hlOf({ stepIndex: 5 }))
+    expect(recorder.start).toHaveBeenCalledTimes(1)
+    scene.selectHighlight(hlOf({ stepIndex: 8 }))
+    scene.openHighlightPanel()
+    expect(recorder.start).toHaveBeenCalledTimes(1)
+    expect(scene.isHighlightPanelOpen).toBe(false)
+    expect(scene.isRecordingClip).toBe(true)
+    expect(scene.currentStep).toBe(2)
+    scene.destroy()
+  })
+
+  it('RP346-25: steps が空のとき selectHighlight は no-op', () => {
+    const recorder = fakeRecorder346()
+    const scene = new ReplayScene({
+      onExit: vi.fn(),
+      clipRecorder: recorder as unknown as ClipRecorder,
+    })
+    expect(() => scene.selectHighlight(hlOf({ stepIndex: 3 }))).not.toThrow()
+    expect(scene.currentStep).toBe(0)
+    expect(recorder.start).not.toHaveBeenCalled()
+    scene.destroy()
+  })
+
+  it('RP346-30: 録画中に setReplay すると録画は破棄され、非同期の終了処理が新しいリプレイの状態を書き換えない (バグ疑い2)', async () => {
+    let resolveStop!: (blob: Blob | null) => void
+    const stopPromise = new Promise<Blob | null>(resolve => {
+      resolveStop = resolve
+    })
+    const recorder = fakeRecorder346({ stop: vi.fn(() => stopPromise) })
+    const hl = hlOf({ stepIndex: 5 })
+    const scene = recordingScene(recorder, hl)
+    scene.selectHighlight(hl)
+    for (let i = 0; i < 8; i++) scene.update(800)
+    // 終了ステップ到達 + 余韻経過で終了処理が開始され、stop の
+    // 解決待ちになる。
+    scene.update(800)
+    expect(recorder.stop).toHaveBeenCalledTimes(1)
+    // 終了処理の完了前に新しいリプレイへ切り替える。
+    scene.setReplay([stateWith(0)], steps346(3))
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    resolveStop(new Blob(['video'], { type: 'video/webm' }))
+    await flushAsync346()
+    // 旧クリップの終了処理は新しいリプレイを書き換えない。
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    scene.destroy()
+  })
+})
+
+describe('ハイライトのラベルとファイル名 (Issue #346)', () => {
+  beforeEach(() => {
+    setLanguage('ja')
+  })
+  afterEach(() => {
+    setLanguage('ja')
+  })
+
+  it('RP346-26: highlightRowLabel は ja で「3連鎖 1:05」形式、対戦では P1/P2 前缀', () => {
+    const hl = hlOf({ chainLevel: 3, elapsedMs: 65000 })
+    expect(highlightRowLabel(hl, false)).toBe('3連鎖 1:05')
+    expect(highlightRowLabel(hl, true)).toBe('P1 3連鎖 1:05')
+    expect(highlightRowLabel(hlOf({ player: 1, chainLevel: 3, elapsedMs: 65000 }), true)).toBe(
+      'P2 3連鎖 1:05'
+    )
+  })
+
+  it('RP346-27: セブンランは数字列 777/7777/77777、ピンチは辞書ラベル', () => {
+    const run = (len: number) =>
+      hlOf({ kind: 'sevenRun', chainLevel: undefined, sevenRunLength: len })
+    expect(highlightRowLabel(run(3), false)).toBe('777 0:00')
+    expect(highlightRowLabel(run(4), false)).toBe('7777 0:00')
+    expect(highlightRowLabel(run(5), false)).toBe('77777 0:00')
+    expect(
+      highlightRowLabel(hlOf({ kind: 'pinch', chainLevel: undefined }), false)
+    ).toBe('ピンチ脱出 0:00')
+  })
+
+  it('RP346-28: en では英語ラベルになり、言語切替でパネル表示中もその場で差し替わる', () => {
+    const hl = hlOf({ chainLevel: 3, elapsedMs: 65000, stepIndex: 5 })
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], steps346(8), undefined, {
+      highlights: [hl],
+    })
+    scene.openHighlightPanel()
+    expect(scene.highlightPanelButtons[0].text.text).toBe('3連鎖 1:05')
+    setLanguage('en')
+    expect(highlightRowLabel(hl, false)).toBe('3 CHAIN 1:05')
+    expect(
+      highlightRowLabel(hlOf({ kind: 'pinch', chainLevel: undefined }), false)
+    ).toBe('PINCH ESCAPE 0:00')
+    expect(scene.highlightPanelButtons[0].text.text).toBe('3 CHAIN 1:05')
+    scene.destroy()
+  })
+
+  it('RP346-29: 録画中に言語切替しても行は RECORDING 側ラベルを保つ', () => {
+    const recorder = fakeRecorder346()
+    const scene = new ReplayScene({
+      onExit: vi.fn(),
+      clipRecorder: recorder as unknown as ClipRecorder,
+    })
+    scene.setReplay([stateWith(0)], steps346(12), undefined, {
+      highlights: [hlOf({ stepIndex: 5 })],
+    })
+    scene.selectHighlight(hlOf({ stepIndex: 5 }))
+    expect(scene.highlightsButton.text.text).toBe('録画中')
+    setLanguage('en')
+    expect(scene.highlightsButton.text.text).toBe('RECORDING')
+    setLanguage('ja')
+    expect(scene.highlightsButton.text.text).toBe('録画中')
+    scene.destroy()
+  })
+
+  it('RP346-31: formatHighlightTime の境界 (0 / 59,999 / 60,000 / 61,999)', () => {
+    expect(formatHighlightTime(0)).toBe('0:00')
+    expect(formatHighlightTime(59999)).toBe('0:59')
+    expect(formatHighlightTime(60000)).toBe('1:00')
+    expect(formatHighlightTime(61999)).toBe('1:01')
+  })
+
+  it('RP346-32: clipFilename は amanuma-clip-chain-1m05s.webm 形式、負値・未設定は 0m00s', () => {
+    expect(clipFilename(hlOf({ elapsedMs: 65000 }), 'webm')).toBe(
+      'amanuma-clip-chain-1m05s.webm'
+    )
+    expect(clipFilename(hlOf({ elapsedMs: 59900 }), 'webm')).toBe(
+      'amanuma-clip-chain-0m59s.webm'
+    )
+    expect(clipFilename(hlOf({ elapsedMs: 60000 }), 'webm')).toBe(
+      'amanuma-clip-chain-1m00s.webm'
+    )
+    expect(clipFilename(hlOf({ elapsedMs: -1000 }), 'webm')).toBe(
+      'amanuma-clip-chain-0m00s.webm'
+    )
+    expect(clipFilename(hlOf({ elapsedMs: Number.NaN }), 'webm')).toBe(
+      'amanuma-clip-chain-0m00s.webm'
+    )
+  })
+})
