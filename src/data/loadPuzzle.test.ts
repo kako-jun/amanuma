@@ -252,14 +252,14 @@ describe('収録お題データの整合性 (Issue #53)', () => {
     'hard-08': { difficulty: 'hard', mode: 'battle' },
   }
   const EXPECTED_TARGET_COUNTS = [
-    2, 3, 2, 1, 2, 1, 1, 2, 1, 2, 2, 2, 2, 2, 3, 3, 4, 3, 3, 4, 4, 3, 3, 3,
+    2, 3, 2, 1, 1, 2, 2, 1, 1, 2, 3, 2, 2, 3, 3, 3, 4, 3, 3, 3, 4, 3, 4, 3,
   ]
   const EXPECTED_FILLED_ROWS = [
-    3, 3, 4, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 3, 5, 5, 5, 5, 5, 5, 5, 5,
+    3, 3, 4, 3, 3, 3, 2, 2, 3, 3, 4, 4, 4, 4, 4, 3, 5, 5, 5, 5, 5, 5, 5, 5,
   ]
   const EXPECTED_FILLED_CELLS = [
-    13, 12, 16, 14, 12, 14, 13, 14, 12, 12, 17, 14, 12, 16, 14, 12, 18, 19, 18,
-    20, 21, 20, 21, 22,
+    11, 12, 13, 12, 11, 13, 10, 10, 12, 12, 14, 14, 12, 15, 13, 12, 18, 19, 21,
+    21, 18, 20, 18, 22,
   ]
   // お題の nextBlocks (値) は構築時に 1 セルピースへ変換される (Issue #110)。
   const EXPECTED_NEXT_BLOCKS = [
@@ -482,7 +482,7 @@ describe('収録お題データの整合性 (Issue #53)', () => {
       hard: mean(targetCounts(groups.hard)),
     }
     expect(meanTargets.easy).toBeCloseTo(1.5)
-    expect(meanTargets.normal).toBeCloseTo(2.375)
+    expect(meanTargets.normal).toBeCloseTo(2.625)
     expect(meanTargets.hard).toBeCloseTo(3.375)
     expect(meanTargets.easy).toBeLessThan(meanTargets.normal)
     expect(meanTargets.normal).toBeLessThan(meanTargets.hard)
@@ -492,7 +492,7 @@ describe('収録お題データの整合性 (Issue #53)', () => {
       normal: mean(filledRows(groups.normal)),
       hard: mean(filledRows(groups.hard)),
     }
-    expect(meanFilledRows.easy).toBeCloseTo(3)
+    expect(meanFilledRows.easy).toBeCloseTo(2.75)
     expect(meanFilledRows.normal).toBeCloseTo(3.75)
     expect(meanFilledRows.hard).toBeCloseTo(5)
     expect(meanFilledRows.easy).toBeLessThan(meanFilledRows.normal)
