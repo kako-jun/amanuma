@@ -349,7 +349,12 @@ export class SoundManager {
     // 未準備なら SampleBank.play がロードを開始し、今回の再生は
     // 下の HTMLAudio 経路 (失敗時 synth フォールバック含む) に委ねる。
     if (
-      this.sampleBank.play(src, this.sfxVolume, pitchFactor, this.recordingTapNode())
+      this.sampleBank.play(
+        src,
+        this.sfxVolume,
+        pitchFactor,
+        this.recordingTapNode()
+      )
     )
       return
     let fellBack = false

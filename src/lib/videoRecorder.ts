@@ -38,7 +38,9 @@ function defaultIsTypeSupported(): ((mimeType: string) => boolean) | null {
  * 判定関数が無い) なら null。
  */
 export function pickRecordingMimeType(
-  isTypeSupported: ((mimeType: string) => boolean) | null = defaultIsTypeSupported()
+  isTypeSupported:
+    | ((mimeType: string) => boolean)
+    | null = defaultIsTypeSupported()
 ): string | null {
   if (isTypeSupported === null) return null
   for (const candidate of RECORDING_MIME_CANDIDATES) {

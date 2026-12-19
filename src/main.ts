@@ -42,6 +42,8 @@ import { OptionsScene } from './scenes/OptionsScene'
 import { serializeKifuYaml } from './kifu/yaml'
 import { downloadTextFile, kifuFilename } from './kifu/download'
 import { simulateKifu } from './kifu/replay'
+import { detectHighlights } from './kifu/highlights'
+import { createCanvasClipRecorder } from './lib/videoRecorder'
 import type { KifuRecord } from './kifu/types'
 import { KeyboardManager } from './input/KeyboardManager'
 import { TouchManager } from './input/TouchManager'
@@ -717,11 +719,22 @@ async function bootstrap(): Promise<void> {
   sceneManager.world.addChild(optionsScene)
 
   // --- Replay (Issue #168, 棋譜再生) ---
+  // クリップ録画器 (Issue #346): 録画基盤 (#345 と共用) を app の
+  // canvas と SoundManager の SE 録画用タップで組み立てる。未対応
+  // 環境では null になり、リプレイはクリップ書き出しなしで動く。
+  const clipRecorder = createCanvasClipRecorder(
+    app.canvas as HTMLCanvasElement,
+    {
+      getAudioStream: () => sound.startRecordingTap(),
+      releaseAudioStream: () => sound.stopRecordingTap(),
+    }
+  )
   const replayScene = new ReplayScene({
     onExit: () => {
       setActiveScene('title')
       void sceneManager.navigateTo('title')
     },
+    ...(clipRecorder !== null ? { clipRecorder } : {}),
   })
   replayScene.x = SCENE_TRANSFORMS.replay.x
   replayScene.y = SCENE_TRANSFORMS.replay.y
@@ -1608,7 +1621,8 @@ async function bootstrap(): Promise<void> {
         replayScene.setReplay(
           sim.initialStates,
           sim.snapshots,
-          kifuActionsFor(record).onKifuYaml
+          kifuActionsFor(record).onKifuYaml,
+          { highlights: detectHighlights(record, sim) }
         )
         setActiveScene('replay')
         void sceneManager.navigateTo('replay')
