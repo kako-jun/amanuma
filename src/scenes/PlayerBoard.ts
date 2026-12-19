@@ -1560,7 +1560,21 @@ export class PlayerBoard extends Container {
           this.chainPopup?.show(chainLevel)
         }
       },
-    }).then(() => undefined)
+    }).then(result => {
+      // 干ばつ防止 (Issue #360): 連鎖シーケンスが完了するたび、その手で
+      // 実際に消えたブロック総数をカウンタへ加算する。ここは
+      // startChainSequence の継続 (次スポーン spawnNextBlockWithEffects
+      // を含む後段処理) より前に必ず通るため、次スポーンの生成確率は
+      // 加算後のカウンタで決まる。お邪魔 settle 内の連鎖も本メソッドを
+      // 通るため、その消去分も同じく加算される。ポーズ等で shouldStop に
+      // より打ち切られた連鎖でも、runChain が返した実際に消えた分
+      // (totalClears) は加算する (消えた事実は変わらないため)。
+      // リプレイ再生は showReplayState のスナップショット表示専用で
+      // 本メソッドを通らない (棋譜の再シミュレーションは src/kifu/ の
+      // 純粋関数側) ため、ここでの加算がリプレイ表示の状態を作ることはない。
+      state.clearsSinceSeven =
+        (state.clearsSinceSeven ?? 0) + result.totalClears
+    })
   }
 
   /**

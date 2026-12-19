@@ -673,6 +673,68 @@ describe('BattleScene の共有配布列 (Issue #147)', () => {
     expect(scene.p1.getPendingGarbageIn()).toHaveLength(3)
   })
 
+  it('BTL-05 (Issue #360): 片側だけカウンタが帯を跨いでも、実配線で形状・スポーン位置は一致し、値の差は 7↔1 のセルだけに限られる', () => {
+    const scene = makeScene({}, { matchSeed: 147 })
+    const s1 = freshState()
+    const s2 = freshState()
+    startMatch(scene, s1, s2)
+
+    // P1 だけ大きな消去が起きた想定でカウンタを上限帯 (60) へ、P2 は 0。
+    // P1 側は生成 7 でリセットされうるため、スポーンごとに立て直す。
+    for (let turn = 0; turn < 4; turn++) {
+      s1.clearsSinceSeven = 60
+      s2.clearsSinceSeven = 0
+      s1.fallingBlock = null
+      s2.fallingBlock = null
+      scene.spawnInitialBlocks(s1, s2)
+      const w1 = snapshotWindow(s1)
+      const w2 = snapshotWindow(s2)
+      // 形状・セル数・スポーン列/行は両側で一致する (RNG 消費位置も同数)。
+      expect(w1.falling?.col).toBe(w2.falling?.col)
+      expect(w1.falling?.row).toBe(w2.falling?.row)
+      const pieces1 = [
+        { shape: undefined, cells: w1.falling?.cells ?? [] },
+        ...w1.nextBlocks,
+      ]
+      const pieces2 = [
+        { shape: undefined, cells: w2.falling?.cells ?? [] },
+        ...w2.nextBlocks,
+      ]
+      expect(pieces1).toHaveLength(pieces2.length)
+      for (let pi = 0; pi < pieces1.length; pi++) {
+        const cells1 = pieces1[pi].cells
+        const cells2 = pieces2[pi].cells
+        expect(cells1).toHaveLength(cells2.length)
+        for (let ci = 0; ci < cells1.length; ci++) {
+          expect([cells1[ci].dCol, cells1[ci].dRow]).toEqual([
+            cells2[ci].dCol,
+            cells2[ci].dRow,
+          ])
+          // 値が食い違う場合、その組は次のどちらかに限られる:
+          // (a) r が判別帯 [0.02, 0.08) に入り P1=7 / P2=1 になった組
+          //     (r in [0.02,0.08) は p=0.02 では必ず 1 帯のため)。
+          // (b) 1〜6 の帯境界が確率でずれるために生じる ±1 の組
+          //     (帯境界のずれは最大で帯幅未満のため、1 帯分までしかずれない)。
+          // 観点表 BTL-05 の「判別帯に入ったセルだけが異なりうる」は
+          // BTL-02/03 の固定 r ではそのまま成り立つが、任意の r では
+          // (b) も起こりうるため、ここでは (a) ∪ (b) を不変条件として固定する。
+          if (cells1[ci].value !== cells2[ci].value) {
+            const isSevenPair = cells1[ci].value === 7 && cells2[ci].value === 1
+            const isAdjacentPair =
+              Math.abs(cells1[ci].value - cells2[ci].value) === 1 &&
+              cells1[ci].value !== 7 &&
+              cells2[ci].value !== 7
+            expect(isSevenPair || isAdjacentPair).toBe(true)
+          }
+        }
+      }
+      // キューの形状列も一致する。
+      expect(w1.nextBlocks.map(p => p.shape)).toEqual(
+        w2.nextBlocks.map(p => p.shape)
+      )
+    }
+  })
+
   it('TD147-19: モードが違っても公平性は同じように成り立つ (mode / difficulty は保持される)', () => {
     for (const mode of ['scoreAttack', 'timeAttack'] as const) {
       const scene = makeScene({}, { matchSeed: 147 })

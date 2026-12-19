@@ -423,3 +423,247 @@ describe('spawnNextBlock (Issue #110 多セルピースのスポーン形状)', 
     assertValidQueue()
   })
 })
+
+describe('spawnNextBlock (Issue #360 干ばつ防止 SPN)', () => {
+  /** 回数計数付き sequenceRng (末尾でクランプ)。 */
+  function countingSequenceRng(values: number[]): {
+    rng: () => number
+    calls: () => number
+  } {
+    let i = 0
+    return {
+      rng: () => values[Math.min(i++, values.length - 1)],
+      calls: () => i,
+    }
+  }
+
+  it('SPN-01: カウンタ 45 (p=6.5%) では r=0.06 の補充が 7 になり、カウンタ 44 (p=5%) では 1 になる', () => {
+    const hi = makeState({ clearsSinceSeven: 45 })
+    expect(spawnNextBlock(hi, sequenceRng([0.1, 0.06]))).toBe(true)
+    expect(hi.nextBlocks[1]).toEqual(singleCellPiece(7))
+    // 補充に 7 が出たためリセットされる (SPN-03 と同じ規則)。
+    expect(hi.clearsSinceSeven).toBe(0)
+
+    const lo = makeState({ clearsSinceSeven: 44 })
+    expect(spawnNextBlock(lo, sequenceRng([0.1, 0.06]))).toBe(true)
+    expect(lo.nextBlocks[1]).toEqual(singleCellPiece(1))
+    expect(lo.clearsSinceSeven).toBe(44)
+  })
+
+  it('SPN-02: カウンタ 60 (p=8%) では r=0.05 の補充が 7 になり、カウンタ 0 では 1 になる', () => {
+    const hi = makeState({ clearsSinceSeven: 60 })
+    expect(spawnNextBlock(hi, sequenceRng([0.1, 0.05]))).toBe(true)
+    expect(hi.nextBlocks[1]).toEqual(singleCellPiece(7))
+
+    const lo = makeState({ clearsSinceSeven: 0 })
+    expect(spawnNextBlock(lo, sequenceRng([0.1, 0.05]))).toBe(true)
+    expect(lo.nextBlocks[1]).toEqual(singleCellPiece(1))
+    expect(lo.clearsSinceSeven).toBe(0)
+  })
+
+  it('SPN-03: 補充ピースに 7 があればカウンタは 0 にリセットされる', () => {
+    const state = makeState({ clearsSinceSeven: 10 })
+    expect(spawnNextBlock(state, sequenceRng([0.1, 0]))).toBe(true)
+    expect(state.nextBlocks[1]).toEqual(singleCellPiece(7))
+    expect(state.clearsSinceSeven).toBe(0)
+  })
+
+  it('SPN-04: 補充に 7 が無ければカウンタは不変', () => {
+    const state = makeState({ clearsSinceSeven: 10 })
+    expect(spawnNextBlock(state, sequenceRng([0.1, 0.5]))).toBe(true)
+    expect(state.nextBlocks[1]).toEqual(singleCellPiece(3))
+    expect(state.clearsSinceSeven).toBe(10)
+  })
+
+  it('SPN-05: キュー既存ピース (先頭) の 7 では再リセットしない', () => {
+    const state = makeState({
+      clearsSinceSeven: 30,
+      nextBlocks: [singleCellPiece(7), singleCellPiece(5)],
+    })
+    expect(spawnNextBlock(state, sequenceRng([0.1, 0.5]))).toBe(true)
+    expect(state.fallingBlock?.value).toBe(7)
+    expect(state.clearsSinceSeven).toBe(30)
+  })
+
+  it('SPN-06: キュー 2 番目の 7 がスポーン後に先頭へ繰り上がっても再リセットしない', () => {
+    const state = makeState({
+      clearsSinceSeven: 30,
+      nextBlocks: [singleCellPiece(3), singleCellPiece(7)],
+    })
+    expect(spawnNextBlock(state, sequenceRng([0.1, 0.5]))).toBe(true)
+    expect(state.nextBlocks[0]).toEqual(singleCellPiece(7))
+    expect(state.clearsSinceSeven).toBe(30)
+  })
+
+  it('SPN-07: ソース経由の生成ピースに 7 があればリセットされる (ソース呼び出しは 1 回)', () => {
+    let sourceCalls = 0
+    const source = (): QueuedPiece => {
+      sourceCalls++
+      return singleCellPiece(7)
+    }
+    const state = makeState({ clearsSinceSeven: 30 })
+    expect(spawnNextBlock(state, () => 0.5, source)).toBe(true)
+    expect(sourceCalls).toBe(1)
+    expect(state.nextBlocks[1]).toEqual(singleCellPiece(7))
+    expect(state.clearsSinceSeven).toBe(0)
+  })
+
+  it('SPN-08: ソース経由で 7 が無ければカウンタは不変', () => {
+    const state = makeState({ clearsSinceSeven: 30 })
+    expect(
+      spawnNextBlock(
+        state,
+        () => 0.5,
+        () => singleCellPiece(4)
+      )
+    ).toBe(true)
+    expect(state.nextBlocks[1]).toEqual(singleCellPiece(4))
+    expect(state.clearsSinceSeven).toBe(30)
+  })
+
+  it('SPN-09: フォールバック (キュー長 1) でも生成したピース全部がリセット判定対象', () => {
+    // 2 番目の生成 (single(7)) がリセットを起こす。末尾生成は single(3)。
+    const state = makeState({
+      clearsSinceSeven: 20,
+      nextBlocks: [singleCellPiece(4)] as unknown as QueuedPiece[],
+    })
+    const { rng, calls } = countingSequenceRng([0.1, 0, 0.1, 0.5])
+    expect(spawnNextBlock(state, rng)).toBe(true)
+    expect(calls()).toBe(4)
+    expect(state.nextBlocks).toEqual([singleCellPiece(7), singleCellPiece(3)])
+    expect(state.clearsSinceSeven).toBe(0)
+  })
+
+  it('SPN-10: フォールバック (キュー長 0) で末尾生成だけに 7 があってもリセットされる', () => {
+    const state = makeState({
+      clearsSinceSeven: 20,
+      nextBlocks: [] as unknown as QueuedPiece[],
+    })
+    const { rng, calls } = countingSequenceRng([0.1, 0.5, 0.1, 0.5, 0.1, 0])
+    expect(spawnNextBlock(state, rng)).toBe(true)
+    expect(calls()).toBe(6)
+    expect(state.nextBlocks[1]).toEqual(singleCellPiece(7))
+    expect(state.clearsSinceSeven).toBe(0)
+  })
+
+  it('SPN-11: スポーン不成立 (fallingBlock 既存) では確率決定もリセットも走らず無変更', () => {
+    const falling: FallingBlock = { value: 2, col: 1, row: 3.5, velocity: 1.25 }
+    const state = makeState({ fallingBlock: falling, clearsSinceSeven: 30 })
+    const snapshot = JSON.parse(JSON.stringify(state))
+    const { rng, calls } = countingRng(0.1)
+    expect(spawnNextBlock(state, rng)).toBe(false)
+    expect(calls()).toBe(0)
+    expect(state.clearsSinceSeven).toBe(30)
+    expect(state).toEqual(snapshot)
+  })
+
+  it('SPN-12: カウンタ未設定は基本確率 (2%) として処理される', () => {
+    const state = makeState()
+    expect('clearsSinceSeven' in state).toBe(false)
+    expect(spawnNextBlock(state, sequenceRng([0.1, 0.05]))).toBe(true)
+    // r=0.05 は p=2% では 1 (p=8% なら 7 になる判別値)。
+    expect(state.nextBlocks[1]).toEqual(singleCellPiece(1))
+    expect(state.clearsSinceSeven ?? 0).toBe(0)
+  })
+})
+
+describe('spawnNextBlock (Issue #360 対戦 BTL)', () => {
+  /** 回数計数付き sequenceRng (末尾でクランプ)。 */
+  function countingSequenceRng(values: number[]): {
+    rng: () => number
+    calls: () => number
+  } {
+    let i = 0
+    return {
+      rng: () => values[Math.min(i++, values.length - 1)],
+      calls: () => i,
+    }
+  }
+
+  function windowOf(state: GameState): unknown {
+    return JSON.parse(
+      JSON.stringify({
+        falling: state.fallingBlock,
+        nextBlocks: state.nextBlocks,
+      })
+    )
+  }
+
+  it('BTL-01: 同一履歴 (同じ加算列) の 2 盤面は 5 スポーン分の配布窓が完全一致する', () => {
+    const seq = [0.1, 0.5]
+    const a = makeState({ clearsSinceSeven: 0 })
+    const b = makeState({ clearsSinceSeven: 0 })
+    const windowsA: unknown[] = []
+    const windowsB: unknown[] = []
+    for (let turn = 0; turn < 5; turn++) {
+      expect(spawnNextBlock(a, sequenceRng(seq))).toBe(true)
+      expect(spawnNextBlock(b, sequenceRng(seq))).toBe(true)
+      windowsA.push(windowOf(a))
+      windowsB.push(windowOf(b))
+      // 次スポーンへ: 着地模擬 + 両盤面へ同じ消去数を加算する。
+      a.fallingBlock = null
+      b.fallingBlock = null
+      a.clearsSinceSeven = (a.clearsSinceSeven ?? 0) + 6
+      b.clearsSinceSeven = (b.clearsSinceSeven ?? 0) + 6
+    }
+    expect(windowsB).toEqual(windowsA)
+  })
+
+  it('BTL-02: 履歴分岐では形状は一致し、値だけが判別帯のセルで変わる (引き数も一致)', () => {
+    const a = makeState({ clearsSinceSeven: 0 })
+    const b = makeState({ clearsSinceSeven: 60 })
+    const rngA = countingSequenceRng([0.1, 0.05])
+    const rngB = countingSequenceRng([0.1, 0.05])
+    expect(spawnNextBlock(a, rngA.rng)).toBe(true)
+    expect(spawnNextBlock(b, rngB.rng)).toBe(true)
+    expect(a.nextBlocks[1].shape).toBe('single')
+    expect(b.nextBlocks[1].shape).toBe(a.nextBlocks[1].shape)
+    expect(a.nextBlocks[1]).toEqual(singleCellPiece(1))
+    expect(b.nextBlocks[1]).toEqual(singleCellPiece(7))
+    expect(rngA.calls()).toBe(2)
+    expect(rngB.calls()).toBe(rngA.calls())
+  })
+
+  it('BTL-03: 多セル (straight) の分岐でも差は判別帯に入ったセルだけに限られる', () => {
+    const seq = [0.95, 0.05, 0.5, 0.99]
+    const a = makeState({ clearsSinceSeven: 0 })
+    const b = makeState({ clearsSinceSeven: 60 })
+    expect(spawnNextBlock(a, sequenceRng(seq))).toBe(true)
+    expect(spawnNextBlock(b, sequenceRng(seq))).toBe(true)
+    const tailA = a.nextBlocks[1]
+    const tailB = b.nextBlocks[1]
+    expect(tailA.shape).toBe('straight')
+    expect(tailB.shape).toBe('straight')
+    expect(tailB.cells.map(c => [c.dCol, c.dRow])).toEqual(
+      tailA.cells.map(c => [c.dCol, c.dRow])
+    )
+    expect(tailA.cells.map(c => c.value)).toEqual([1, 3, 6])
+    expect(tailB.cells.map(c => c.value)).toEqual([7, 3, 6])
+  })
+
+  it('BTL-04: B 側だけリセットが起きる列でも、各スポーン時点の累計引き数は両盤面で一致する', () => {
+    const a = makeState({ clearsSinceSeven: 0 })
+    const b = makeState({ clearsSinceSeven: 60 })
+    let callsA = 0
+    let callsB = 0
+    for (let turn = 0; turn < 5; turn++) {
+      // 各スポーンで新しいスタブを使うが、列は両盤面で同一にする。
+      // r=0.05 は B (p=8%) でのみ 7 になり、B のカウンタだけリセットされる。
+      const stubA = countingSequenceRng([0.1, 0.05])
+      const stubB = countingSequenceRng([0.1, 0.05])
+      expect(spawnNextBlock(a, stubA.rng)).toBe(true)
+      expect(spawnNextBlock(b, stubB.rng)).toBe(true)
+      callsA += stubA.calls()
+      callsB += stubB.calls()
+      expect(callsB).toBe(callsA)
+      if (turn === 0) {
+        // 前提の固定: B は生成 7 でリセットされ、A の補充は 1 だった。
+        expect(b.clearsSinceSeven).toBe(0)
+        expect(a.nextBlocks[1]).toEqual(singleCellPiece(1))
+      }
+      a.fallingBlock = null
+      b.fallingBlock = null
+    }
+    expect(callsA).toBe(10)
+  })
+})

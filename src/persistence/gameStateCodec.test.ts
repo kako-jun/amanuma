@@ -2032,3 +2032,93 @@ describe('gameStateCodec の moves (Issue #176)', () => {
     }
   })
 })
+
+describe('gameStateCodec の clearsSinceSeven (Issue #360 CDC)', () => {
+  it('CDC-01: clearsSinceSeven:42 が往復で保存され、0 も「在る」値として往復する', () => {
+    const state = makeState({ clearsSinceSeven: 42 })
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored?.clearsSinceSeven).toBe(42)
+    expect(restored).toEqual(state)
+
+    const zero = makeState({ clearsSinceSeven: 0 })
+    const restoredZero = deserializeGameState(serializeGameState(zero))
+    expect(restoredZero?.clearsSinceSeven).toBe(0)
+    expect(restoredZero && 'clearsSinceSeven' in restoredZero).toBe(true)
+    expect(restoredZero).toEqual(zero)
+  })
+
+  it('CDC-02: フィールドを持たない state は復元結果もフィールドを持たない', () => {
+    const state = makeState()
+    expect('clearsSinceSeven' in state).toBe(false)
+    const restored = deserializeGameState(serializeGameState(state))
+    expect(restored).toEqual(state)
+    expect(restored && 'clearsSinceSeven' in restored).toBe(false)
+  })
+
+  it('CDC-03: 旧セーブ互換 — フィールド無しの v3 / v2 ペイロードは復元でき、フィールドを持たない', () => {
+    // v3 (現行セーブそのもの、フィールド追加前) はそのまま読める。
+    const current = makeState()
+    const restoredCurrent = deserializeGameState(serializeGameState(current))
+    expect(restoredCurrent).not.toBeNull()
+    expect(restoredCurrent && 'clearsSinceSeven' in restoredCurrent).toBe(false)
+    // v2 移行ペイロード (MIG 系の流儀: 数値キュー) も同様。
+    const legacy = { ...makeState(), nextBlocks: [3, 5] }
+    const restoredLegacy = deserializeGameState(
+      encodeRaw({ v: 2, state: legacy })
+    )
+    expect(restoredLegacy).not.toBeNull()
+    expect(restoredLegacy && 'clearsSinceSeven' in restoredLegacy).toBe(false)
+  })
+
+  it('CDC-04: clearsSinceSeven: null は明示的に不正で全体が null になる', () => {
+    const env = encodeRaw({
+      v: GAME_STATE_FORMAT_VERSION,
+      state: { ...makeState(), clearsSinceSeven: null },
+    })
+    expect(deserializeGameState(env)).toBeNull()
+  })
+
+  it('CDC-05: 不正な clearsSinceSeven (負値・小数・文字列・真偽値・オブジェクト・配列) は全体が null になる', () => {
+    const invalid: unknown[] = [-1, 1.5, '15', true, {}, []]
+    for (const clearsSinceSeven of invalid) {
+      const env = encodeRaw({
+        v: GAME_STATE_FORMAT_VERSION,
+        state: { ...makeState(), clearsSinceSeven },
+      })
+      expect(deserializeGameState(env)).toBeNull()
+    }
+  })
+
+  it('CDC-06: 非有限な clearsSinceSeven は 1e999 リテラル経由で検証へ届き、全体が null になる', () => {
+    // M176-CDC-04b と同じ流儀: JSON テキストへ指数リテラルを手書きする。
+    const base = JSON.stringify({
+      v: GAME_STATE_FORMAT_VERSION,
+      state: { ...makeState(), clearsSinceSeven: 0 },
+    })
+    const replaced = base.replace(
+      '"clearsSinceSeven":0',
+      '"clearsSinceSeven":1e999'
+    )
+    expect(replaced).not.toBe(base)
+    const env = encodeURIComponent(replaced)
+    const parsed = JSON.parse(decodeURIComponent(env)) as {
+      state: { clearsSinceSeven: number }
+    }
+    expect(Number.isFinite(parsed.state.clearsSinceSeven)).toBe(false)
+    expect(deserializeGameState(env)).toBeNull()
+  })
+
+  it('CDC-07: 帯境界値・大値がそのまま復元され、moves と独立に往復する', () => {
+    for (const clearsSinceSeven of [14, 15, 60, 1_000_000]) {
+      const state = makeState({ clearsSinceSeven })
+      const restored = deserializeGameState(serializeGameState(state))
+      expect(restored?.clearsSinceSeven).toBe(clearsSinceSeven)
+      expect(restored).toEqual(state)
+    }
+    const both = makeState({ moves: 3, clearsSinceSeven: 60 })
+    const restoredBoth = deserializeGameState(serializeGameState(both))
+    expect(restoredBoth?.moves).toBe(3)
+    expect(restoredBoth?.clearsSinceSeven).toBe(60)
+    expect(restoredBoth).toEqual(both)
+  })
+})

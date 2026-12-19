@@ -5874,8 +5874,13 @@ describe('PlayerBoard のリザルト凍結 (Issue #150)', () => {
     // 凍結後に新たなお邪魔セルは 1 個も置かれず、盤面は凍結時点と
     // 一致する (進行中だった連鎖ステップの完走分は凍結時点までに
     // 反映済み)。未配置分は保留キューへ戻ったまま保持される。
+    // Issue #360 の例外が 1 つだけある: 凍結時点で進行中だった settle
+    // 連鎖は完走し、その消去 2 件 (最下段の 6+1) は連鎖完了時の継続で
+    // clearsSinceSeven へ加算される (消えた事実は凍結後でも変わらない
+    // ため、加算は仕様どおり正しい)。よって期待値は凍結スナップショット
+    // に clearsSinceSeven: 2 を織り込んだものになる。
     expect(state.board[0][0]).toBeNull()
-    expect(pb.getState()).toEqual(frozen)
+    expect(pb.getState()).toEqual({ ...frozen, clearsSinceSeven: 2 })
     expect(pb.getPendingGarbageIn()).toEqual([1])
     // 継続側の水面判定・次スポーンにも進まない。
     expect(state.status).toBe('playing')
@@ -7366,5 +7371,203 @@ describe('PlayerBoard のゲームオーバー判定の精度 (Issue #46)', () =
     // 次ブロックがビーカー上空にスポーンされている (F4 と同じ見方)。
     expect(state.fallingBlock).not.toBeNull()
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
+  })
+})
+
+describe('PlayerBoard の干ばつカウンタ加算 (Issue #360 PB)', () => {
+  let pb: PlayerBoard | null = null
+
+  afterEach(() => {
+    if (pb && !pb.destroyed) pb.destroy()
+    pb = null
+    vi.restoreAllMocks()
+  })
+
+  function ticker(deltaMS: number): Ticker {
+    return { deltaMS } as unknown as Ticker
+  }
+
+  const wait = (ms: number): Promise<void> =>
+    new Promise(resolve => setTimeout(resolve, ms))
+
+  /** Issue #141: 着地後のロックディレイ (500ms) を消化し、固定・連鎖開始まで進める。 */
+  function driveLockDelay(): void {
+    for (let i = 0; i < 40; i++) pb!.update(ticker(16))
+  }
+
+  /** rng を順に返すスタブ。尽きたら最後の値を繰り返す。 */
+  function rngSeq(seq: number[]): () => number {
+    let i = 0
+    return () => seq[Math.min(i++, seq.length - 1)]
+  }
+
+  /**
+   * 着地寸前の単セルブロック (値 1、col=4) で連鎖を起動し、連鎖完了と
+   * 次スポーンまで進める共通駆動。spawnRng は補充生成専用に分離する。
+   */
+  async function runOneMove(
+    state: GameState,
+    options: {
+      spawnRng: () => number
+      chainStepDelayMs?: number
+    }
+  ): Promise<PlayerBoard> {
+    pb = new PlayerBoard({}, null, {
+      rng: () => 0,
+      spawnRng: options.spawnRng,
+      chainStepDelayMs: options.chainStepDelayMs ?? 0,
+    })
+    pb.initWithState(state)
+    pb.update(ticker(16))
+    driveLockDelay()
+    await wait(30)
+    return pb
+  }
+
+  it('PB-01: 消去 2 個 (3+4 の横ペア) でカウンタが初期値 5 から 7 へ加算される', async () => {
+    const state = freshState()
+    state.mode = 'scoreAttack'
+    state.clearsSinceSeven = 5
+    state.board[9][0] = 3
+    state.board[9][1] = 4
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    // 補充は single(3) (7 なし) なのでリセットは掛からない。
+    await runOneMove(state, { spawnRng: rngSeq([0.1, 0.5]) })
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.clearsSinceSeven).toBe(7)
+  })
+
+  it('PB-02: 4 列 × 縦ペア 2 段の総消去 16 個が合計で加算される', async () => {
+    const state = freshState()
+    state.mode = 'scoreAttack'
+    state.clearsSinceSeven = 0
+    for (let c = 0; c < 4; c++) {
+      state.board[6][c] = 3
+      state.board[7][c] = 4
+      state.board[8][c] = 3
+      state.board[9][c] = 4
+    }
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    await runOneMove(state, { spawnRng: rngSeq([0.1, 0.5]) })
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.clearsSinceSeven).toBe(16)
+  })
+
+  it('PB-03: お邪魔由来セルの消去も加算対象になる', async () => {
+    const state = freshState()
+    state.mode = 'scoreAttack'
+    state.clearsSinceSeven = 0
+    state.board[9][0] = 3
+    markGarbageBoardCell(state, 9, 0)
+    state.board[9][1] = 4
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    await runOneMove(state, { spawnRng: rngSeq([0.1, 0.5]) })
+    expect(state.clearsSinceSeven).toBe(2)
+  })
+
+  it('PB-04: 統合 — 加算 (16) が次スポーンの確率決定より前に効き、補充の 7 でリセットされる', async () => {
+    const state = freshState()
+    state.mode = 'scoreAttack'
+    state.clearsSinceSeven = 0
+    for (let c = 0; c < 4; c++) {
+      state.board[6][c] = 3
+      state.board[7][c] = 4
+      state.board[8][c] = 3
+      state.board[9][c] = 4
+    }
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    // 補充の値 r=0.03 は、加算後のカウンタ 16 (p=3.5%) で初めて 7 になる。
+    // 加算がスポーン後になる実装では補充は single(1) になり検出できる。
+    await runOneMove(state, { spawnRng: rngSeq([0.1, 0.03]) })
+    expect(state.nextBlocks[1]).toEqual(singleCellPiece(7))
+    expect(state.clearsSinceSeven).toBe(0)
+  })
+
+  it('PB-05: 統合 (7 が出ない版) — 補充は single(3) でカウンタ 16 のまま', async () => {
+    const state = freshState()
+    state.mode = 'scoreAttack'
+    state.clearsSinceSeven = 0
+    for (let c = 0; c < 4; c++) {
+      state.board[6][c] = 3
+      state.board[7][c] = 4
+      state.board[8][c] = 3
+      state.board[9][c] = 4
+    }
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    await runOneMove(state, { spawnRng: rngSeq([0.1, 0.5]) })
+    expect(state.nextBlocks[1]).toEqual(singleCellPiece(3))
+    expect(state.clearsSinceSeven).toBe(16)
+  })
+
+  it('PB-06: ポーズで中断された連鎖でも、実際に消えた分 (1 段目 8 個) だけが加算される', async () => {
+    // 2 段構成の盤面: 各列とも下段ペア (row8=3, row9=4) が 1 段目で
+    // 消え (4 列 × 2 = 8 個)、重力で落ちて初めてペアになる上段
+    // (row4=3, row6=4、間は空セルで分断) が 2 段目で消える (8 個)。
+    // 観点表の PB-02 盤面は隣接した縦ペアが 1 ステップに union され
+    // 全 16 個が 1 段で消えてしまうため (ChainRunner 実測で確認)、
+    // 「1 段目だけ消えた時点で中断」の前提を作れる本盤面を使う。
+    const state = freshState()
+    state.mode = 'scoreAttack'
+    state.clearsSinceSeven = 0
+    for (let c = 0; c < 4; c++) {
+      state.board[4][c] = 3
+      state.board[6][c] = 4
+      state.board[8][c] = 3
+      state.board[9][c] = 4
+    }
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    pb = new PlayerBoard({}, soundManager, {
+      rng: () => 0,
+      spawnRng: rngSeq([0.1, 0.5]),
+      chainStepDelayMs: 100,
+    })
+    pb.initWithState(state)
+    pb.update(ticker(16))
+    driveLockDelay()
+    // 1 段目の消去 SE が鳴るまで待つ (= 1 段目が実際に消えた証拠)。
+    const deadline = Date.now() + 5000
+    while (!playSfx.mock.calls.some((c: unknown[]) => c[0] === 'block-clear')) {
+      if (Date.now() > deadline) throw new Error('1 段目の消去に到達しなかった')
+      await wait(5)
+    }
+    pb.pauseIfPlaying()
+    expect(state.status).toBe('paused')
+    // 連鎖シーケンスが打ち切られて静定するまで待つ。
+    await wait(700)
+    expect((pb as unknown as { isChaining: boolean }).isChaining).toBe(false)
+    // 消えたのは 1 段目の 8 個だけ (盤面には上段 8 個 + トリガー 1 個が残る)。
+    expect(state.board.flat().filter(c => c !== null)).toHaveLength(9)
+    expect(state.clearsSinceSeven).toBe(8)
+  })
+
+  it('PB-07: 消去ゼロの手ではカウンタは動かない', async () => {
+    const state = freshState()
+    state.mode = 'scoreAttack'
+    state.clearsSinceSeven = 12
+    state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 5 }
+    await runOneMove(state, { spawnRng: rngSeq([0.1, 0.5]) })
+    expect(state.fallingBlock).not.toBeNull()
+    expect(state.clearsSinceSeven).toBe(12)
+  })
+
+  it('REG-04(b): garbageReceived はカウンタもスポーン RNG も動かさず、お邪魔値は 1〜6 のまま', () => {
+    const state = freshState()
+    state.clearsSinceSeven = 60
+    let spawnCalls = 0
+    pb = new PlayerBoard({}, null, {
+      rng: () => 0,
+      spawnRng: () => {
+        spawnCalls++
+        return 0.5
+      },
+      chainStepDelayMs: 0,
+    })
+    pb.initWithState(state)
+    pb.garbageReceived(3)
+    expect(pb.getPendingGarbageIn()).toEqual([1, 1, 1])
+    expect(spawnCalls).toBe(0)
+    expect(state.clearsSinceSeven).toBe(60)
   })
 })

@@ -237,6 +237,18 @@ export interface GameState {
    */
   moves?: number
   /**
+   * 最後に 7 が出てから消したブロック数 (Issue #360)。7 の干ばつ防止の
+   * カウンタで、連鎖シーケンスが完了するたびにその手の消去総数
+   * (`ChainResult.totalClears`) が加算され、配布列へ新たに生成された
+   * ピースが 7 のセルを含めば 0 にリセットされる。次のピース生成時の
+   * 7 の確率は本カウンタだけから純粋関数 `sevenProbabilityForClears`
+   * (`src/game/randomBlocks.ts`) で決まる。任意項目: 無い場合は 0
+   * として扱う (Issue #360 以前の state / セーブとの後方互換)。
+   * プリミティブのみで保持するため直列化可能性は保たれ、codec は
+   * 任意項目として検証・復元する。
+   */
+  clearsSinceSeven?: number
+  /**
    * シード付き開始のシード (Issue #169)。シード付きゲーム / 問題でのみ
    * セットされるプリミティブで、プレイ中のシード表示・コピーに使う。
    * 通常開始では undefined (従来通り Math.random)。セーブ codec は

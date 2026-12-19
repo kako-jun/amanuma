@@ -294,6 +294,7 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
     difficulty,
     elapsedMs,
     moves,
+    clearsSinceSeven,
   } = obj
 
   // cols / rows: 正の整数。
@@ -594,6 +595,19 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
   ) {
     return null
   }
+  // 干ばつカウンタ (Issue #360): 任意項目。moves と同じ扱いで、無い
+  // 場合はフィールド自体を持たせない (往復同一性)。ある場合は非負の
+  // 整数でなければ棄却する (カウンタは消去数の累積であり、小数・
+  // 負値は局面としてありえない)。明示的な null も moves と同じく
+  // 不正値として棄却する。
+  if (
+    clearsSinceSeven !== undefined &&
+    (typeof clearsSinceSeven !== 'number' ||
+      !Number.isInteger(clearsSinceSeven) ||
+      clearsSinceSeven < 0)
+  ) {
+    return null
+  }
 
   const restored: GameState = {
     cols: colsN,
@@ -619,5 +633,8 @@ function validateGameState(obj: Record<string, unknown>): GameState | null {
   }
   if (elapsedMs !== undefined) restored.elapsedMs = elapsedMs as number
   if (moves !== undefined) restored.moves = moves as number
+  if (clearsSinceSeven !== undefined) {
+    restored.clearsSinceSeven = clearsSinceSeven as number
+  }
   return restored
 }
