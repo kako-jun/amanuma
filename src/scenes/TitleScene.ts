@@ -74,6 +74,12 @@
  * メイン段の先頭 (「シングル」の 1 行上) に同じ画像行として
  * 現れる。起動時の自動復元は廃止され、再開はこの行の明示的な選択
  * (タップ / C キー) でのみ行う。セーブが無ければ行自体を出さない。
+ *
+ * 「あそびかた」(Issue #365): あそびかた画面への入口行。常設
+ * スタックには積まず、スタック先頭行 (セーブがあるときは
+ * 「つづきから」、無いときは「シングル」) の 1.5 ピッチ上に
+ * 分離配置する独立した画像行で、メイン段でのみ出す。BEST 読み出し
+ * のアンカー (先頭行のすぐ上) は従来通り変えない。
  */
 import {
   Container,
@@ -117,6 +123,7 @@ import {
   setupRowCenterY,
   titleBackPosition,
   titleBestReadoutPosition,
+  titleHowtoRowCenterY,
   titleLayout,
   titleLogoSpritePlacement,
   titleMenuImageScale,
@@ -143,6 +150,7 @@ export type TitleAction =
   | 'problem'
   | 'options'
   | 'continue'
+  | 'howto'
 
 /** タイトル画面の段 (Issue #108 / #187)。 */
 export type TitleStage = 'main' | 'setup' | 'problem'
@@ -215,6 +223,7 @@ export const TITLE_MENU_LABELS: Record<
     battle: 'バトル',
     problem: '問題',
     options: '設定',
+    howto: 'あそびかた',
   },
   en: {
     continue: 'CONTINUE',
@@ -222,6 +231,7 @@ export const TITLE_MENU_LABELS: Record<
     battle: 'BATTLE',
     problem: 'CHALLENGE',
     options: 'SETTINGS',
+    howto: 'HOW TO PLAY',
   },
 }
 
@@ -395,6 +405,14 @@ export class TitleScene extends Container {
    */
   private continueEntry: MenuEntry | null = null
   private continueAvailable = false
+  /**
+   * 「あそびかた」入口行 (Issue #365)。メイン段の常設スタックとは
+   * 独立した画像行で、スタック先頭行 (セーブがあるときは
+   * 「つづきから」、無いときは「シングル」) の 1.5 ピッチ上に
+   * 分離配置する (配置は layout.ts の `titleHowtoRowCenterY`)。
+   * メイン段でのみ表示する。
+   */
+  private howtoEntry: MenuEntry | null = null
   /**
    * 現在の段 (Issue #108 / #187): 'main' = シングル/バトル/問題/設定、
    * 'setup' = モード/難易度選択、'problem' = 問題開始 (フォームは
@@ -678,6 +696,19 @@ export class TitleScene extends Container {
       this.continueEntry = entry
     }
 
+    // --- 「あそびかた」入口行 (Issue #365) ---
+    // メイン段と同じ画像行の寸法・mechanics をそのまま使うが、
+    // 常設スタックには積まず独立に持つ。配置はスタック先頭行
+    // (セーブがあるときは「つづきから」、無いときは「シングル」) の
+    // 1.5 ピッチ上 (layout.ts の titleHowtoRowCenterY) で、
+    // applyLayout が追随させる。タップは action 'howto' として
+    // fireSelect へ流れる (handleTap の分岐参照)。
+    {
+      const cy = titleHowtoRowCenterY(layout, this.continueAvailable)
+      const entry = this.addMenuImageItem('howto', cy, [])
+      this.howtoEntry = entry
+    }
+
     // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
     // main.ts が applyLayout() を呼ぶ。
     this.applyLayout(layout.viewW, layout.viewH)
@@ -810,6 +841,14 @@ export class TitleScene extends Container {
     if (this.continueEntry) {
       const entry = this.continueEntry
       entry.centerY = layout.menuStartY - layout.menuLineHeight
+      this.placeMenuImageEntry(entry, layout)
+    }
+    // 「あそびかた」入口行はスタック先頭行の 1.5 ピッチ上に追随する
+    // (Issue #365)。先頭行は「つづきから」の有無で変わるため、
+    // ここでも同じ continueAvailable で引き直す。
+    if (this.howtoEntry) {
+      const entry = this.howtoEntry
+      entry.centerY = titleHowtoRowCenterY(layout, this.continueAvailable)
       this.placeMenuImageEntry(entry, layout)
     }
   }
@@ -1052,6 +1091,7 @@ export class TitleScene extends Container {
     this.language = next
     const imageEntries = [...this.entries, ...this.problemPlayerEntries]
     if (this.continueEntry) imageEntries.push(this.continueEntry)
+    if (this.howtoEntry) imageEntries.push(this.howtoEntry)
     for (const entry of imageEntries) {
       // 画像行の action はそのまま画像種別 (TitleMenuKind) である。
       const kind = entry.action as TitleMenuKind
@@ -1236,6 +1276,10 @@ export class TitleScene extends Container {
     if (this.continueEntry) {
       this.continueEntry.node.visible = main && this.continueAvailable
     }
+    // 「あそびかた」入口行はメイン段でのみ出す (Issue #365)。
+    if (this.howtoEntry) {
+      this.howtoEntry.node.visible = main
+    }
     // BEST 読み出し (Issue #45) は段が変わるたびに読み直し、
     // メイン段でのみ出す (読み出しはメイン段のメニュースタックに属する)。
     this.refreshBestReadout()
@@ -1254,6 +1298,15 @@ export class TitleScene extends Container {
     // 置き直す (続く applyStageVisibility の refreshBestReadout も
     // 同じフラグで置き直すため、最終位置は新しい有無を反映する)。
     this.placeBestReadout(this.layout)
+    // 「あそびかた」入口行 (Issue #365) もスタック先頭行基準のため、
+    // 同じく直ちに置き直す。
+    if (this.howtoEntry) {
+      this.howtoEntry.centerY = titleHowtoRowCenterY(
+        this.layout,
+        this.continueAvailable
+      )
+      this.placeMenuImageEntry(this.howtoEntry, this.layout)
+    }
     this.applyStageVisibility()
   }
 
@@ -1375,7 +1428,8 @@ export class TitleScene extends Container {
       this.setupEntries.find(e => e.hovered) ??
       this.problemEntries.find(e => e.hovered) ??
       this.problemPlayerEntries.find(e => e.hovered) ??
-      (this.continueEntry?.hovered ? this.continueEntry : undefined)
+      (this.continueEntry?.hovered ? this.continueEntry : undefined) ??
+      (this.howtoEntry?.hovered ? this.howtoEntry : undefined)
     const target = hovered ? 0.85 : 0
     this.underline.alpha +=
       (target - this.underline.alpha) * Math.min(1, dt * 10)

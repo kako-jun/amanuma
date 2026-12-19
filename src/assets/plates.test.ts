@@ -2028,6 +2028,104 @@ describe('タイトル専用アセット (T112, Issue #112)', () => {
       expect(fresh.getResultHeadingTexture(kind)).toBeNull()
     }
   })
+
+  // あそびかた系アセット (Issue #365): 入口行 2 点と図シート 1 点。
+  // ファイル名の部分文字列 'howto' は howto-diagram.png と
+  // title-menu-*-howto.png の両方に一致するため、帰属判定は
+  // 必ず sentinelForFile (ファイル名完全一致) で行う。
+
+  it('TC365-P38: getTitleMenuTexture の howto は言語ごとに title-menu-{ja,en}-howto.png のセンチネルを返す', async () => {
+    const { fresh, sentinelForFile } = await loadFreshPlates(() => false)
+    expect(fresh.getTitleMenuTexture('ja', 'howto')).toBe(
+      sentinelForFile('title-menu-ja-howto.png')
+    )
+    expect(fresh.getTitleMenuTexture('en', 'howto')).toBe(
+      sentinelForFile('title-menu-en-howto.png')
+    )
+    // 対照: 図シートとは別個体 (部分文字列 'howto' での取り違え検出)。
+    expect(fresh.getTitleMenuTexture('ja', 'howto')).not.toBe(
+      sentinelForFile('howto-diagram.png')
+    )
+  })
+
+  it('TC365-P39: getHowtoDiagramTexture は howto-diagram.png のセンチネルを返す', async () => {
+    const { fresh, sentinelForFile } = await loadFreshPlates(() => false)
+    expect(fresh.getHowtoDiagramTexture()).toBe(
+      sentinelForFile('howto-diagram.png')
+    )
+  })
+
+  it('TC365-P40: getHowtoDiagramTexture は引数を取らない (言語によらず 1 点)', async () => {
+    const { fresh } = await loadFreshPlates(() => false)
+    expect(fresh.getHowtoDiagramTexture.length).toBe(0)
+  })
+
+  it('TC365-P41: howto-diagram だけ失敗すると図 getter のみ null で、入口行と背景は生きる', async () => {
+    const { fresh, sentinelForFile } = await loadFreshPlates(
+      u => fileNameOf(u) === 'howto-diagram.png'
+    )
+    expect(fresh.getHowtoDiagramTexture()).toBeNull()
+    expect(fresh.getTitleMenuTexture('ja', 'howto')).toBe(
+      sentinelForFile('title-menu-ja-howto.png')
+    )
+    expect(fresh.getTitleMenuTexture('en', 'howto')).toBe(
+      sentinelForFile('title-menu-en-howto.png')
+    )
+    expect(fresh.getTitleRoomTexture()).toBe(sentinelForFile('title-room.jpg'))
+  })
+
+  it('TC365-P42: title-menu-*-howto だけ失敗すると、その 2 点のみ null で図と他のメニューは生きる', async () => {
+    const { fresh, sentinelFor, sentinelForFile } = await loadFreshPlates(u =>
+      ['title-menu-ja-howto.png', 'title-menu-en-howto.png'].includes(
+        fileNameOf(u)
+      )
+    )
+    expect(fresh.getTitleMenuTexture('ja', 'howto')).toBeNull()
+    expect(fresh.getTitleMenuTexture('en', 'howto')).toBeNull()
+    expect(fresh.getHowtoDiagramTexture()).toBe(
+      sentinelForFile('howto-diagram.png')
+    )
+    for (const lang of LANGS) {
+      for (const kind of KINDS) {
+        expect(fresh.getTitleMenuTexture(lang, kind)).toBe(
+          sentinelFor(`title-menu-${lang}-${kind}`)
+        )
+      }
+    }
+  })
+
+  it('TC365-P43: 全アセット失敗でも loadPlates は resolve し、図 getter も null', async () => {
+    const { fresh } = await loadFreshPlates(() => true)
+    expect(fresh.getHowtoDiagramTexture()).toBeNull()
+    expect(fresh.getTitleMenuTexture('ja', 'howto')).toBeNull()
+    expect(fresh.getTitleMenuTexture('en', 'howto')).toBeNull()
+  })
+
+  it('TC365-P44: 読み込み前は図 getter は null', async () => {
+    vi.resetModules()
+    const pixi = await import('pixi.js')
+    const loadMock = pixi.Assets.load as unknown as ReturnType<typeof vi.fn>
+    loadMock.mockImplementation((url: string) =>
+      Promise.resolve({ source: { wrapMode: '' }, url: String(url) })
+    )
+    const notLoaded = await import('./plates')
+    expect(notLoaded.getHowtoDiagramTexture()).toBeNull()
+  })
+
+  it('TC365-P45: howto-diagram の失敗時は対象 URL を含む console.warn がちょうど 1 回だけ出る (リトライ後の最終失敗時のみ)', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await loadFreshPlates(u => fileNameOf(u) === 'howto-diagram.png')
+      const diagramWarns = warnSpy.mock.calls.filter(args =>
+        args.some(a => typeof a === 'string' && a.includes('howto-diagram'))
+      )
+      expect(diagramWarns).toHaveLength(1)
+      // 成功したアセットについては warn は出ない。
+      expect(warnSpy.mock.calls).toHaveLength(1)
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
 })
 
 /**

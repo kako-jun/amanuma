@@ -16,11 +16,12 @@
   という方針は本 Issue で置き換えられた)。シャドウ・グローが
   切れないよう、キャンバスには四周に余白 (LOGO_PADDING_PX) を取り、
   ドットフィールドはその内側に置く。背景は透明。
-- メニュー `title-menu-{ja,en}-{continue,single,battle,problem,options}.png`:
+- メニュー `title-menu-{ja,en}-{continue,single,battle,problem,options,howto}.png`:
   太いゴシック体の白文字 + 柔らかいシアン白のグロー、背景は透明。
-  言語ごとに 1 セット (日本語 5 点 / 英語 5 点)。`problem` は
+  言語ごとに 1 セット (日本語 6 点 / 英語 6 点)。`problem` は
   Issue #187 の問題開始行 (日本語「問題」/ 英語 "CHALLENGE"、#319 で
-  PROBLEM から変更)。
+  PROBLEM から変更)。`howto` は Issue #365 のあそびかた入口行
+  (日本語「あそびかた」/ 英語 "HOW TO PLAY")。
 - 選択段「はじめる」`menu-setup-{ja,en}-start.png` (Issue #228):
   選択段の静的行もメイン段とそっくりにするため、同じ MENU スタイルで
   生成する (日本語「はじめる」/ 英語 "START")。
@@ -107,12 +108,16 @@ MENU_GLOW_COLOR = (165, 232, 250, 255)
 MENU_GLOW_BLUR_PX = 14
 
 # メニュー項目: (ファイル名サフィックス, 日本語, 英語)。
+# `howto` は Issue #365 のあそびかた入口行 (日本語「あそびかた」/
+# 英語 "HOW TO PLAY")。メイン段の常設スタックには積まず、タイトル
+# 画面でスタック先頭行の上に分離配置する独立行である。
 MENU_ITEMS: list[tuple[str, str, str]] = [
     ("continue", "つづきから", "CONTINUE"),
     ("single", "シングル", "SINGLE"),
     ("battle", "バトル", "BATTLE"),
     ("problem", "問題", "CHALLENGE"),
     ("options", "設定", "SETTINGS"),
+    ("howto", "あそびかた", "HOW TO PLAY"),
 ]
 
 # 選択段の「はじめる」項目 (Issue #228)。選択段の行もタイトルメイン

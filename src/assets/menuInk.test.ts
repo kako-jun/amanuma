@@ -140,6 +140,7 @@ const TITLE_KINDS: TitleMenuKind[] = [
   'battle',
   'problem',
   'options',
+  'howto',
 ]
 const RESULT_KINDS: { kind: ResultRowKind; file: string }[] = [
   { kind: 'retry', file: 'retry' },
@@ -147,7 +148,7 @@ const RESULT_KINDS: { kind: ResultRowKind; file: string }[] = [
 ]
 
 describe('メニュー画像のインク幾何 (Issue #272)', () => {
-  it('M272-A-01: タイトルメイン段 10 点の実測が TITLE_MENU_INK と一致する', () => {
+  it('M272-A-01: タイトルメイン段 12 点の実測が TITLE_MENU_INK と一致する', () => {
     for (const lang of LANGS) {
       for (const kind of TITLE_KINDS) {
         expect(
@@ -156,6 +157,17 @@ describe('メニュー画像のインク幾何 (Issue #272)', () => {
         ).toEqual(TITLE_MENU_INK[lang][kind])
       }
     }
+  })
+
+  it('TC365-F46: TITLE_MENU_INK の howto は ja { canvasHeightPx: 216, coreRightPadPx: 59 } / en { 195, 49 } に固定される (値ピン、Issue #365)', () => {
+    expect(TITLE_MENU_INK.ja.howto).toEqual({
+      canvasHeightPx: 216,
+      coreRightPadPx: 59,
+    })
+    expect(TITLE_MENU_INK.en.howto).toEqual({
+      canvasHeightPx: 195,
+      coreRightPadPx: 49,
+    })
   })
 
   it('M272-A-02: 「はじめる」2 点の実測が SETUP_START_INK と一致する', () => {
