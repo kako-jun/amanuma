@@ -3375,6 +3375,257 @@ describe('ReplayScene ハイライトのシェア導線 (Issue #346, RP346-33〜
   })
 })
 
+describe('ReplayScene 動画録画とクリップ作成の相互排他 (Issue #346 レビュー M1, RP346-49〜RP346-54)', () => {
+  beforeEach(() => {
+    setLanguage('ja')
+    downloadBlobFileSpy.mockClear()
+    clearNavigatorShareM1()
+  })
+  afterEach(() => {
+    setLanguage('ja')
+    clearNavigatorShareM1()
+  })
+
+  function clearNavigatorShareM1(): void {
+    const nav = window.navigator as unknown as {
+      share?: unknown
+      canShare?: unknown
+    }
+    delete nav.share
+    delete nav.canShare
+  }
+
+  interface FakeVideoRecorderM1 {
+    recorder: ReplayVideoRecorderLike
+    start: ReturnType<typeof vi.fn>
+    stop: ReturnType<typeof vi.fn>
+  }
+
+  /** 同期で停止が完了する動画レコーダフェイク (#345 のフェイクと同じ流儀)。 */
+  function fakeVideoRecorderM1(): FakeVideoRecorderM1 {
+    let recording = false
+    const endedListeners = new Set<() => void>()
+    const start = vi.fn(() => {
+      recording = true
+      return true
+    })
+    const stop = vi.fn(() => {
+      if (!recording) return
+      recording = false
+      for (const listener of [...endedListeners]) listener()
+    })
+    return {
+      recorder: {
+        isSupported: () => true,
+        isRecording: () => recording,
+        start,
+        stop,
+        onRecordingEnded: (listener: () => void) => {
+          endedListeners.add(listener)
+          return () => {
+            endedListeners.delete(listener)
+          }
+        },
+      },
+      start,
+      stop,
+    }
+  }
+
+  /** 動画レコーダと GIF レコーダの両方を注入したシーン。 */
+  function bothSceneM1(
+    video: FakeVideoRecorderM1,
+    clip: FakeClipRecorder346,
+    highlights: ReplayHighlight[],
+    stepTotal = 12
+  ): ReplayScene {
+    const scene = new ReplayScene({
+      onExit: vi.fn(),
+      videoRecorder: video.recorder,
+      clipRecorder: clip as unknown as ReplayGifRecorderLike,
+    })
+    scene.setReplay([stateWith(0)], steps346(stepTotal), undefined, undefined, {
+      highlights,
+    })
+    return scene
+  }
+
+  /** 個別クリップ: stop が呼ばれるまで update し、終了処理を流す。 */
+  async function finishSingleClipM1(
+    scene: ReplayScene,
+    clip: FakeClipRecorder346
+  ): Promise<void> {
+    for (let i = 0; i < 40 && clip.stop.mock.calls.length === 0; i++) {
+      scene.update(800)
+    }
+    await flushAsync346()
+    await flushAsync346()
+  }
+
+  /** 一括作成: 録画が終わり一時停止へ復帰するまで update + flush を回す。 */
+  async function driveBatchM1(scene: ReplayScene): Promise<void> {
+    for (let i = 0; i < 600; i++) {
+      if (!scene.isRecordingClip && scene.isPaused) return
+      scene.update(800)
+      await flushAsync346()
+    }
+    throw new Error('driveBatchM1: 一括作成が終了しなかった')
+  }
+
+  it('RP346-49: M1: 単発クリップ作成中に toggleVideoRecording を呼んでも動画録画は始まらずステップも変わらず、クリップ作成がそのまま完走する', async () => {
+    const video = fakeVideoRecorderM1()
+    const blob = new Blob(['gif'], { type: 'image/gif' })
+    const clip = fakeRecorder346({ stop: vi.fn(async () => blob) })
+    const hl = hlOf({ stepIndex: 5, elapsedMs: 65000 })
+    const scene = bothSceneM1(video, clip, [hl])
+    scene.selectHighlight(hl)
+    expect(scene.isRecordingClip).toBe(true)
+    expect(scene.currentStep).toBe(2)
+    expect(scene.isPaused).toBe(false)
+    // 作成中に動画行を直接叩く: 入口ガードで弾かれる。
+    scene.toggleVideoRecording()
+    expect(video.start).not.toHaveBeenCalled()
+    expect(scene.isVideoRecording).toBe(false)
+    expect(scene.currentStep).toBe(2)
+    expect(scene.isPaused).toBe(false)
+    expect(scene.isRecordingClip).toBe(true)
+    // クリップ作成はそのまま完走し、通常の完遂処理 (DL + 場面
+    // ステップ + 一時停止 + ラベル復帰) が行われる。
+    await finishSingleClipM1(scene, clip)
+    expect(clip.stop).toHaveBeenCalledTimes(1)
+    expect(downloadBlobFileSpy).toHaveBeenCalledTimes(1)
+    expect(downloadBlobFileSpy).toHaveBeenCalledWith(
+      'amanuma-clip-chain-1m05s0.gif',
+      blob
+    )
+    expect(scene.currentStep).toBe(5)
+    expect(scene.isPaused).toBe(true)
+    expect(scene.isRecordingClip).toBe(false)
+    expect(scene.highlightsButton.text.text).toBe('ハイライト')
+    expect(video.start).not.toHaveBeenCalled()
+    scene.destroy()
+  })
+
+  it('RP346-50: M1: 一括作成中も toggleVideoRecording は効かず、一括作成がそのまま完走する', async () => {
+    const video = fakeVideoRecorderM1()
+    const clip = fakeRecorder346()
+    const highlights = [
+      hlOf({ stepIndex: 3, elapsedMs: 2400 }),
+      hlOf({ moveIndex: 1, stepIndex: 5, elapsedMs: 4000 }),
+    ]
+    const scene = bothSceneM1(video, clip, highlights, 14)
+    scene.startShareAllClips()
+    expect(scene.isRecordingClip).toBe(true)
+    expect(scene.currentStep).toBe(0)
+    scene.toggleVideoRecording()
+    expect(video.start).not.toHaveBeenCalled()
+    expect(scene.isVideoRecording).toBe(false)
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isRecordingClip).toBe(true)
+    // 一括作成は完走する (share 未対応のため ZIP ダウンロード 1 回)。
+    await driveBatchM1(scene)
+    expect(clip.start).toHaveBeenCalledTimes(2)
+    expect(clip.stop).toHaveBeenCalledTimes(2)
+    expect(downloadBlobFileSpy).toHaveBeenCalledTimes(1)
+    expect(downloadBlobFileSpy.mock.calls[0][0]).toBe('amanuma-highlights.zip')
+    expect(scene.currentStep).toBe(5)
+    expect(scene.isPaused).toBe(true)
+    expect(scene.isRecordingClip).toBe(false)
+    expect(scene.highlightsButton.text.text).toBe('ハイライト')
+    expect(video.start).not.toHaveBeenCalled()
+    scene.destroy()
+  })
+
+  it('RP346-51: M1: パネル表示中は動画行が効かない (dim の遮断・行タップ・直接メソッド呼びのいずれでも)', () => {
+    const video = fakeVideoRecorderM1()
+    const clip = fakeRecorder346()
+    const scene = bothSceneM1(video, clip, [hlOf()])
+    scene.openHighlightPanel()
+    expect(scene.isHighlightPanelOpen).toBe(true)
+    // 入口ガード: 直接メソッド呼び。
+    scene.toggleVideoRecording()
+    expect(video.start).not.toHaveBeenCalled()
+    // 動画行タップ (ハンドラ経由でも同じ入口ガードに届く)。
+    scene.videoRecordButton.text.emit('pointertap', stubPointerEvent)
+    expect(video.start).not.toHaveBeenCalled()
+    // 既存の遮断: dim のタップは下層へ透過せず、パネルも開いたまま。
+    const panel = internals346Of(scene).highlightPanel
+    const dim = panel.children[0] as unknown as {
+      emit: (event: string, arg: unknown) => void
+    }
+    dim.emit('pointertap', stubPointerEvent)
+    expect(scene.isHighlightPanelOpen).toBe(true)
+    expect(video.start).not.toHaveBeenCalled()
+    expect(scene.isVideoRecording).toBe(false)
+    expect(scene.currentStep).toBe(0)
+    scene.destroy()
+  })
+
+  it('RP346-52: M1: 動画録画中に openHighlightPanel を呼んでもパネルは開かない (ハイライト行タップでも同じ)', () => {
+    const video = fakeVideoRecorderM1()
+    const clip = fakeRecorder346()
+    const scene = bothSceneM1(video, clip, [hlOf()])
+    scene.toggleVideoRecording()
+    expect(video.start).toHaveBeenCalledTimes(1)
+    expect(scene.isVideoRecording).toBe(true)
+    scene.openHighlightPanel()
+    expect(scene.isHighlightPanelOpen).toBe(false)
+    scene.highlightsButton.text.emit('pointertap', stubPointerEvent)
+    expect(scene.isHighlightPanelOpen).toBe(false)
+    expect(scene.isRecordingClip).toBe(false)
+    scene.destroy()
+  })
+
+  it('RP346-53: M1: 動画録画中に selectHighlight / startShareAllClips を直接呼んでも no-op (クリップは始まらずステップも動かない)', () => {
+    const video = fakeVideoRecorderM1()
+    const clip = fakeRecorder346()
+    const highlights = [
+      hlOf({ stepIndex: 5 }),
+      hlOf({ moveIndex: 1, stepIndex: 7, elapsedMs: 1600 }),
+    ]
+    const scene = bothSceneM1(video, clip, highlights, 14)
+    scene.toggleVideoRecording()
+    expect(scene.isVideoRecording).toBe(true)
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    scene.selectHighlight(highlights[0])
+    expect(clip.start).not.toHaveBeenCalled()
+    expect(scene.isRecordingClip).toBe(false)
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    scene.startShareAllClips()
+    expect(clip.start).not.toHaveBeenCalled()
+    expect(scene.isRecordingClip).toBe(false)
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    expect(scene.isHighlightPanelOpen).toBe(false)
+    scene.destroy()
+  })
+
+  it('RP346-54: M1: 動画録画を停止した後はハイライト導線が再び効く (ガードが状態追随であること)', () => {
+    const video = fakeVideoRecorderM1()
+    const clip = fakeRecorder346()
+    const hl = hlOf({ stepIndex: 5 })
+    const scene = bothSceneM1(video, clip, [hl])
+    scene.toggleVideoRecording()
+    expect(scene.isVideoRecording).toBe(true)
+    // 停止する (同期フェイクでは即座に録画状態が落ちる)。
+    scene.toggleVideoRecording()
+    expect(video.stop).toHaveBeenCalledTimes(1)
+    expect(scene.isVideoRecording).toBe(false)
+    expect(scene.videoRecordButton.text.text).toBe('動画')
+    // パネルが開き、個別作成も始まる。
+    scene.openHighlightPanel()
+    expect(scene.isHighlightPanelOpen).toBe(true)
+    scene.closeHighlightPanel()
+    expect(scene.isHighlightPanelOpen).toBe(false)
+    scene.selectHighlight(hl)
+    expect(clip.start).toHaveBeenCalledTimes(1)
+    expect(scene.isRecordingClip).toBe(true)
+    scene.destroy()
+  })
+})
+
 describe('ハイライトのラベルとファイル名 (Issue #346)', () => {
   beforeEach(() => {
     setLanguage('ja')
