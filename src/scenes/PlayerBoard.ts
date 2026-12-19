@@ -586,6 +586,35 @@ export class PlayerBoard extends Container {
     }))
   }
 
+  /**
+   * make777 帰属ゲートの未消費キー集合 (コピー、Issue #372)。
+   * レジューム保存に載せるため、内部 Set のコピーを配列で返す。
+   */
+  getPendingSevenRunKeys(): string[] {
+    return [...this.problemPendingSevenRunKeys]
+  }
+
+  /**
+   * 問題の進行状態 (手リスト + make777 未消費キー) を復元する
+   * (Issue #372)。
+   *
+   * 契約: 必ず `initWithState` の **後** に呼ぶこと。`initWithState` は
+   * lockedMoves を空にし、pendingSevenRunKeys を開始盤面から取り直す
+   * ため、先に当てても初期化で消えてしまう。復元後のロックは手リスト
+   * の末尾へ追加され、手数は `state.moves` 由来の `movesUsed` と合わせて
+   * 保存時点から続く。
+   */
+  restoreProblemProgress(progress: {
+    lockedMoves: ProblemMove[]
+    pendingSevenRunKeys: readonly string[]
+  }): void {
+    this.lockedMoves = progress.lockedMoves.map(m => ({
+      ...m,
+      cells: m.cells.map(c => ({ ...c })),
+    }))
+    this.problemPendingSevenRunKeys = new Set(progress.pendingSevenRunKeys)
+  }
+
   /** 任意の GameState で (再) 初期化する。 */
   initWithState(state: GameState): void {
     this.state = state

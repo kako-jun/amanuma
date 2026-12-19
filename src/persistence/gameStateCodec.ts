@@ -275,8 +275,13 @@ export function deserializeGameState(input: string): GameState | null {
 /**
  * プレーンオブジェクトが妥当な GameState か検証し、妥当なら正規化した GameState を返す。
  * 不正なら null。`buildGameStateFromPuzzle` の検証パターンに倣う。
+ *
+ * Issue #372: レジューム用 codec (`resumeCodec.ts`) が GameState 本体の
+ * 検証を本関数へ委ねるため export する (検証ロジックの二重実装禁止)。
  */
-function validateGameState(obj: Record<string, unknown>): GameState | null {
+export function validateGameState(
+  obj: Record<string, unknown>
+): GameState | null {
   const {
     cols,
     rows,
