@@ -85,6 +85,11 @@ Issue #343 pins:
       screen's kifu row was removed; kifu download lives only on the
       replay screen), so the generator outputs 23 files (25 − 2) and
       OUTPUT_NAMES matches, with no menu-result-{ja,en}-kifu.png.
+
+Issue #365 pins:
+  16. MENU_ITEMS gains the "howto" entry (あそびかた / HOW TO PLAY),
+      appended last, so the generator outputs 25 files (23 + 2) and
+      OUTPUT_NAMES matches, including title-menu-{ja,en}-howto.png.
 """
 
 import hashlib
@@ -133,6 +138,8 @@ OUTPUT_NAMES = [
     "title-menu-en-battle.png",
     "title-menu-en-problem.png",
     "title-menu-en-options.png",
+    "title-menu-ja-howto.png",
+    "title-menu-en-howto.png",
     "result-heading-en-gameover.png",
     "result-heading-en-cleared.png",
     "result-heading-en-win.png",
@@ -359,8 +366,20 @@ class MenuItems(unittest.TestCase):
                 ("battle", "バトル", "BATTLE"),
                 ("problem", "問題", "CHALLENGE"),
                 ("options", "設定", "SETTINGS"),
+                ("howto", "あそびかた", "HOW TO PLAY"),
             ],
         )
+
+    def test_howto_is_last_and_existing_five_order_unchanged(self):
+        # Issue #365 regression: the howto entry is appended at the
+        # end only; the pre-existing five items keep their order.
+        suffixes = [item[0] for item in gen.MENU_ITEMS]
+        self.assertEqual(
+            suffixes[:5],
+            ["continue", "single", "battle", "problem", "options"],
+        )
+        self.assertEqual(suffixes[-1], "howto")
+        self.assertEqual(len(suffixes), 6)
 
     def test_exactly_one_battle_entry_with_renamed_labels(self):
         battle = [item for item in gen.MENU_ITEMS if item[0] == "battle"]
@@ -369,7 +388,7 @@ class MenuItems(unittest.TestCase):
     def test_suffix_set_is_unchanged(self):
         self.assertEqual(
             {item[0] for item in gen.MENU_ITEMS},
-            {"continue", "single", "battle", "problem", "options"},
+            {"continue", "single", "battle", "problem", "options", "howto"},
         )
 
 
@@ -475,9 +494,11 @@ class SetupAndResultItems(unittest.TestCase):
             ],
         )
 
-    def test_output_names_cover_all_23_generator_outputs(self):
-        self.assertEqual(len(OUTPUT_NAMES), 23)
+    def test_output_names_cover_all_25_generator_outputs(self):
+        self.assertEqual(len(OUTPUT_NAMES), 25)
         for name in (
+            "title-menu-ja-howto.png",
+            "title-menu-en-howto.png",
             "settings-heading-en.png",
             "pause-heading-en.png",
             "menu-setup-ja-start.png",
@@ -501,7 +522,7 @@ class SetupAndResultItems(unittest.TestCase):
         ):
             self.assertNotIn(name, OUTPUT_NAMES)
 
-    def test_generated_output_file_set_is_exactly_the_23_names(self):
+    def test_generated_output_file_set_is_exactly_the_25_names(self):
         # Issue #262 audit: the assertNotIn checks above only pin this
         # module's own OUTPUT_NAMES constant, not what the generator
         # actually writes. Enumerate a real run's output directory so

@@ -11,9 +11,21 @@
  * 定数 (BEAKER_INNER 等) を import するため、丸ごと差し替えると壊れる。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Graphics, Sprite, Texture, type FederatedPointerEvent } from 'pixi.js'
+import {
+  Graphics,
+  Sprite,
+  Texture,
+  TextureSource,
+  type FederatedPointerEvent,
+} from 'pixi.js'
 
-type MenuKind = 'continue' | 'single' | 'battle' | 'problem' | 'options'
+type MenuKind =
+  | 'continue'
+  | 'single'
+  | 'battle'
+  | 'problem'
+  | 'options'
+  | 'howto'
 type Lang = 'ja' | 'en'
 type MenuTexMap = Record<Lang, Record<MenuKind, Texture>>
 
@@ -60,6 +72,8 @@ vi.mock('../assets/plates', async importOriginal => {
       battle: mk(420, 200),
       problem: mk(352, 214),
       options: mk(400, 200),
+      // Issue #365: 実 PNG (title-menu-ja-howto.png) の実寸に合わせる。
+      howto: mk(736, 216),
     },
     en: {
       continue: mk(620, 190),
@@ -69,6 +83,8 @@ vi.mock('../assets/plates', async importOriginal => {
       // (PROBLEM 716×195 → CHALLENGE 852×195)。
       problem: mk(852, 195),
       options: mk(600, 195),
+      // Issue #365: 実 PNG (title-menu-en-howto.png) の実寸に合わせる。
+      howto: mk(955, 195),
     },
   }
   const startTex: Record<Lang, Texture> = {
@@ -149,6 +165,7 @@ interface Internals {
   setupEntries: EntryShape[]
   problemPlayerEntries: EntryShape[]
   continueEntry: EntryShape | null
+  howtoEntry: EntryShape | null
   underline: Graphics
   bgSprite: Sprite | null
   logoSprite: Sprite | null
@@ -264,7 +281,7 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     const enScene = makeScene()
     // 構築時に en の項目が引かれる: 常設 4 + 問題段の人数行 2
     // (Issue #223、メイン段と同じ single / battle 画像を再利用) +
-    // つづきから 1。
+    // つづきから 1 + あそびかた 1 (Issue #365)。
     expect(h.menuCalls).toEqual([
       'en:single',
       'en:battle',
@@ -273,17 +290,20 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
       'en:single',
       'en:battle',
       'en:continue',
+      'en:howto',
     ])
     const t = internals(enScene)
     const byAction = new Map<string, EntryShape>()
     for (const e of t.entries) byAction.set(e.action, e)
     if (t.continueEntry) byAction.set(t.continueEntry.action, t.continueEntry)
+    if (t.howtoEntry) byAction.set(t.howtoEntry.action, t.howtoEntry)
     for (const kind of [
       'single',
       'battle',
       'problem',
       'options',
       'continue',
+      'howto',
     ] as const) {
       const entry = byAction.get(kind)
       expect(entry).toBeDefined()
@@ -1072,6 +1092,138 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     const expected = coverScaleForView(420, 740, 1920, 1200)
     expect(t.bgSprite!.scale.x).toBeCloseTo(expected, 10)
     expect(t.bgSprite!.scale.y).toBeCloseTo(expected, 10)
+  })
+
+  // ------------------------------------------------------------------
+  // Issue #365 検証ピン: あそびかた入口行のタップ幅は
+  // max(menuHitWidth = 320, 実効表示幅) (Issue #337 の全行ルール)。
+  // 実効表示幅の導出 (モック寸法は実 PNG 実寸):
+  //   ja 736×216: landscape 736×88/216 ≈ 299.85 / portrait 736×84/216 ≈ 286.22
+  //   en 955×195: landscape 955×88/195 ≈ 430.97 / portrait は fit cap
+  //   (titleMenuImageMaxDisplayWidthPx(420) = 404) が効いて 404。
+  // ------------------------------------------------------------------
+
+  it('TC365-A13: あそびかた行のタップ幅は ja/landscape で下限 320 が勝つ (表示幅 ≈299.85 < 320)', () => {
+    const scene = makeScene()
+    const entry = internals(scene).howtoEntry!
+    expect(entry).not.toBeNull()
+    expect(entry.displayWidth).toBeCloseTo((736 * 88) / 216, 10)
+    expect(entry.displayWidth).toBeLessThan(320)
+    expect(entry.hitArea.width).toBe(320)
+    expect(entry.hitArea.x).toBe(-320)
+  })
+
+  it('TC365-A14: あそびかた行のタップ幅は en/landscape で表示幅 ≈430.97 が勝つ (955×88/195 > 320)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeScene()
+    const entry = internals(scene).howtoEntry!
+    expect(entry.displayWidth).toBeCloseTo((955 * 88) / 195, 10)
+    expect(entry.hitArea.width).toBeCloseTo((955 * 88) / 195, 10)
+    expect(entry.hitArea.x).toBeCloseTo(-((955 * 88) / 195), 10)
+  })
+
+  it('TC365-A15: あそびかた行のタップ幅は en/portrait で fit cap 404 になり、判定左端 −202 はビュー左端 −210 の内側に収まる', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeScene()
+    scene.applyLayout(420, 740)
+    const entry = internals(scene).howtoEntry!
+    // 高さ基準では 955×84/195 ≈ 411.38 だが、fit cap 404 が律速する。
+    expect(entry.displayWidth).toBeCloseTo(404, 10)
+    expect(entry.hitArea.width).toBeCloseTo(404, 10)
+    expect(entry.node.x).toBe(202)
+    expect(entry.node.x + entry.hitArea.x).toBeCloseTo(-202, 10)
+    expect(entry.node.x + entry.hitArea.x).toBeGreaterThanOrEqual(-210)
+  })
+
+  it('TC365-A16: あそびかた行のタップ幅は ja/portrait でも下限 320 が勝つ (表示幅 ≈286.22 < 320)', () => {
+    const scene = makeScene()
+    scene.applyLayout(420, 740)
+    const entry = internals(scene).howtoEntry!
+    expect(entry.displayWidth).toBeCloseTo((736 * 84) / 216, 10)
+    expect(entry.displayWidth).toBeLessThan(320)
+    expect(entry.hitArea.width).toBe(320)
+  })
+
+  it('TC365-A17: 表示幅の境界 319 / 320 / 321 に対してタップ幅は 320 / 320 / 321 (下限との max の境界ピン)', () => {
+    for (const [texW, expected] of [
+      [319, 320],
+      [320, 320],
+      [321, 321],
+    ] as const) {
+      const custom = new Texture({
+        source: new TextureSource({ width: texW, height: 88 }),
+      })
+      h.menu = {
+        ...h.menuTex!,
+        ja: { ...h.menuTex!.ja, howto: custom },
+      }
+      const scene = makeScene()
+      const entry = internals(scene).howtoEntry!
+      // landscape の表示高 88 = テクスチャ高 88 のため scale 1 で表示幅 = texW。
+      expect(entry.displayWidth, `texW=${texW}`).toBeCloseTo(texW, 10)
+      expect(entry.hitArea.width, `texW=${texW}`).toBe(expected)
+    }
+  })
+
+  it('TC365-A18: あそびかた行のインク右端 (インク補正込み) は両言語とも menuRightX 線 (392 − 和文引っ込み) に一致する', () => {
+    for (const lang of ['ja', 'en'] as const) {
+      localStorage.setItem('amanuma:lang', lang)
+      const scene = makeScene()
+      const entry = internals(scene).howtoEntry!
+      expect(entry.node.x, lang).toBe(392)
+      expect(entry.sprite!.x, lang).toBeCloseTo(
+        titleMenuInkShiftPx(lang, 'howto', entry.displayHeight),
+        10
+      )
+      const inkRight =
+        entry.node.x +
+        entry.sprite!.x -
+        menuInkInsetPx(TITLE_MENU_INK[lang].howto, entry.displayHeight)
+      expect(inkRight, lang).toBeCloseTo(
+        392 - menuInkInsetPx(TITLE_MENU_INK.ja.howto, entry.displayHeight),
+        8
+      )
+    }
+  })
+
+  it('TC365-A19: あそびかたテクスチャが null でも行ノードと幅 320 のタップ判定は成立し、スプライトは不可視で、タップで onSelect("howto") が発火する', () => {
+    h.menu = {
+      ja: { ...h.menuTex!.ja, howto: null as unknown as Texture },
+      en: { ...h.menuTex!.en, howto: null as unknown as Texture },
+    }
+    const selected: string[] = []
+    const scene = makeScene(a => selected.push(a))
+    const entry = internals(scene).howtoEntry!
+    expect(entry).not.toBeNull()
+    expect(entry.sprite).not.toBeNull()
+    expect(entry.sprite!.visible).toBe(false)
+    expect(entry.hitArea.width).toBe(320)
+    entry.node.emit('pointertap', {} as FederatedPointerEvent)
+    expect(selected).toEqual(['howto'])
+  })
+
+  it('TC365-A24: 言語切替 ja→en→ja で あそびかた行のテクスチャ・表示幅・タップ幅が往復する (Issue #365 / #183 の流儀)', () => {
+    const scene = makeScene()
+    const entry = internals(scene).howtoEntry!
+    // 前提: ja セット (736×216)。
+    expect(entry.sprite!.texture).toBe(h.menuTex!.ja.howto)
+    expect(entry.label).toBe('あそびかた')
+    expect(entry.displayWidth).toBeCloseTo((736 * 88) / 216, 10)
+    expect(entry.hitArea.width).toBe(320)
+
+    localStorage.setItem('amanuma:lang', 'en')
+    scene.refreshLanguage()
+    expect(entry.sprite!.texture).toBe(h.menuTex!.en.howto)
+    expect(entry.label).toBe('HOW TO PLAY')
+    expect(entry.displayWidth).toBeCloseTo((955 * 88) / 195, 10)
+    expect(entry.hitArea.width).toBeCloseTo((955 * 88) / 195, 10)
+
+    localStorage.setItem('amanuma:lang', 'ja')
+    scene.refreshLanguage()
+    expect(entry.sprite!.texture).toBe(h.menuTex!.ja.howto)
+    expect(entry.label).toBe('あそびかた')
+    expect(entry.displayWidth).toBeCloseTo((736 * 88) / 216, 10)
+    expect(entry.hitArea.width).toBe(320)
   })
 
   // ------------------------------------------------------------------

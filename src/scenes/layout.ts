@@ -659,6 +659,7 @@ export type LayoutSceneKey =
   | 'result'
   | 'options'
   | 'replay'
+  | 'howto'
 
 /**
  * portrait レイアウトを持つシーン (Issue #75 / #85 / #97)。
@@ -675,6 +676,7 @@ const PORTRAIT_SCENES: readonly LayoutSceneKey[] = [
   'title',
   'options',
   'result',
+  'howto',
 ]
 
 /**
@@ -1269,6 +1271,127 @@ export function titleBestReadoutPosition(
   return {
     rightX: layout.menuRightX,
     centerY: topRowCenterY - layout.menuLineHeight,
+  }
+}
+
+/**
+ * あそびかた入口行とスタック先頭行の間隔 (行ピッチ比、Issue #365)。
+ *
+ * あそびかた行はメイン段の常設スタックには積まず、先頭行から
+ * 通常の行ピッチより少し広い間隔 (約 1.5 倍) を空けて分離配置する
+ * (承認済みモック)。間隔はピッチ比で持ち、向き (ピッチ 60 / 62) に
+ * 追随させる。
+ */
+export const TITLE_HOWTO_ROW_GAP_PITCH_RATIO = 1.5
+
+/**
+ * タイトル画面メイン段のあそびかた入口行の中心 y (中心原点座標、
+ * 純粋関数、Issue #365)。
+ *
+ * 基準はスタック先頭行: 再開可能なセーブがあるときは「つづきから」
+ * 行 ({@link titleBestReadoutPosition} と同じ先頭行の定義)、無いときは
+ * 「シングル」行 (menuStartY)。その中心から行ピッチ ×
+ * {@link TITLE_HOWTO_ROW_GAP_PITCH_RATIO} (1.5) だけ上が入口行の
+ * 中心である。BEST 読み出しのアンカー
+ * ({@link titleBestReadoutPosition}) は本関数とは独立で、従来通り
+ * 変えない (配置計算は互いに影響しない)。
+ */
+export function titleHowtoRowCenterY(
+  layout: TitleLayout,
+  continueAvailable: boolean
+): number {
+  const topRowCenterY =
+    layout.menuStartY - (continueAvailable ? layout.menuLineHeight : 0)
+  return topRowCenterY - layout.menuLineHeight * TITLE_HOWTO_ROW_GAP_PITCH_RATIO
+}
+
+/**
+ * あそびかた図シート (howto-diagram.png) の幅 / 高さ [px] (Issue #365)。
+ * 確定版アセットの実寸 (2304×3072) であり、配置計算はこの比だけを使う。
+ */
+export const HOWTO_DIAGRAM_WIDTH_PX = 2304
+export const HOWTO_DIAGRAM_HEIGHT_PX = 3072
+
+/**
+ * あそびかた画面のパネルとビューの間の余白 [px] (Issue #365)。
+ * パネルはビューの四辺からこの分だけ内側に取る。パネルの縁は広い
+ * フェザーで背景へ溶けるため、この余白はパネルの輪郭ではなく
+ * 図の置き場の外限として効く。
+ */
+export const HOWTO_PANEL_MARGIN_PX = 24
+
+/**
+ * あそびかた画面で図の周りに取るパディング [px] (Issue #365)。
+ * パネル内側の四辺にこの幅を取り、残りの領域へ図を収める。
+ * 図の四辺フェザー (HowToScene が実行時に掛ける) はこのパディングの
+ * 内側で完結する。
+ */
+export const HOWTO_DIAGRAM_PADDING_PX = 28
+
+/**
+ * あそびかた画面のレイアウト一式 (Issue #365)。
+ *
+ * 座標は HowToScene ローカル座標 (中心 = 画面中心) で返す。
+ * パネルはビュー中央に置き、四辺に {@link HOWTO_PANEL_MARGIN_PX} の
+ * 余白を残す。図はパネル内側に {@link HOWTO_DIAGRAM_PADDING_PX} の
+ * パディングを取り、シートの縦横比 (3:4) を保ったまま収まる最大の
+ * 大きさでパネル中央に置く。「もどる」(BackButton) は全画面共通の
+ * 左上マージン基準に置く。
+ */
+export interface HowtoLayout {
+  mode: LayoutMode
+  viewW: number
+  viewH: number
+  /** パネルの左上 x (中心原点)。 */
+  panelX: number
+  /** パネルの左上 y (中心原点)。 */
+  panelY: number
+  /** パネルの幅 [px]。 */
+  panelWidth: number
+  /** パネルの高さ [px]。 */
+  panelHeight: number
+  /** 図の左上 x (中心原点)。 */
+  diagramX: number
+  /** 図の左上 y (中心原点)。 */
+  diagramY: number
+  /** 図の表示幅 [px]。 */
+  diagramWidth: number
+  /** 図の表示高さ [px]。 */
+  diagramHeight: number
+  /** 「もどる」(BackButton) の左端 x (左上マージン基準)。 */
+  backX: number
+  /** 「もどる」(BackButton) の上端 y (左上マージン基準)。 */
+  backY: number
+}
+
+/** あそびかた画面のレイアウトを計算する (純粋関数、Issue #365)。 */
+export function howtoLayout(viewW: number, viewH: number): HowtoLayout {
+  const mode = layoutModeForWindow(viewW, viewH)
+  const panelWidth = viewW - HOWTO_PANEL_MARGIN_PX * 2
+  const panelHeight = viewH - HOWTO_PANEL_MARGIN_PX * 2
+  const availW = panelWidth - HOWTO_DIAGRAM_PADDING_PX * 2
+  const availH = panelHeight - HOWTO_DIAGRAM_PADDING_PX * 2
+  // シートの比 (幅:高さ = 3:4) を保ち、パディング内側へ収まる最大。
+  const diagramScale = Math.min(
+    availW / HOWTO_DIAGRAM_WIDTH_PX,
+    availH / HOWTO_DIAGRAM_HEIGHT_PX
+  )
+  const diagramWidth = HOWTO_DIAGRAM_WIDTH_PX * diagramScale
+  const diagramHeight = HOWTO_DIAGRAM_HEIGHT_PX * diagramScale
+  return {
+    mode,
+    viewW,
+    viewH,
+    panelX: -panelWidth / 2,
+    panelY: -panelHeight / 2,
+    panelWidth,
+    panelHeight,
+    diagramX: -diagramWidth / 2,
+    diagramY: -diagramHeight / 2,
+    diagramWidth,
+    diagramHeight,
+    backX: -viewW / 2 + BACK_BUTTON_MARGIN_PX,
+    backY: -viewH / 2 + BACK_BUTTON_MARGIN_PX,
   }
 }
 

@@ -601,19 +601,21 @@ describe('main.ts 静的ガード (Issue #146)', () => {
         /void sceneManager\.navigateTo\('title'\)\n\s*setActiveScene\('title'\)/g
       )
     ).toHaveLength(1)
-    // コード全体の navigateTo 呼び出しは上記 10 箇所ちょうど (定義・コメント除く)。
+    // コード全体の navigateTo 呼び出しは上記 12 箇所ちょうど (定義・コメント除く)。
     // 内訳: main 側 7 箇所 (bootstrap / exit / onBack / options /
     // startSingle / startBattle / result onTitle — Issue #150 で
     // showResult の navigateTo('result') が無くなった分だけ #146 時点の
     // 8 箇所から減っている) + 棋譜 (Issue #168) の showReplay 1 箇所 +
     // Issue #343 の exitReplayToResult 2 箇所 (結果復帰の
     // navigateTo(resultBase) と異常系フォールバックの
-    // navigateTo('title'))。
-    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(10)
-    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(12)
-    // 12 = 定義 1 + 呼び出し 11 (bootstrap / exit / onBack / options /
+    // navigateTo('title')) + Issue #365 のあそびかた 2 箇所
+    // (onTitleAction の 'howto' 遷移と HowToScene の onBack)。
+    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(12)
+    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(14)
+    // 14 = 定義 1 + 呼び出し 13 (bootstrap / exit / onBack / options /
     // startSingle / startBattle / showResult 本体 / result onTitle /
-    // showReplay / exitReplayToResult の 2 呼び出し)。
+    // showReplay / exitReplayToResult の 2 呼び出し + Issue #365 の
+    // あそびかた 2 呼び出し (onTitleAction 'howto' / HowToScene onBack))。
   })
 
   it("T146-D1: onTitleAction の case 'options' が setActiveScene('options') + navigateTo('options') を持つ", () => {
@@ -999,8 +1001,11 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     // exitReplayToResult 化 (結果復帰 + フォールバックの 2 遷移が、
     // 旧 onExit の title 遷移 1 件と置き換わった差分) であり、#169 の
     // 問題開始経路の新規遷移ではない。
-    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(10)
-    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(12)
+    // 注: #365 で 12 / 14 へ再導出: 増分 +2 / +2 はあそびかた画面の
+    // 遷移 (onTitleAction の 'howto' と HowToScene の onBack) であり、
+    // #169 の問題開始経路の新規遷移ではない。
+    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(12)
+    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(14)
   })
 
   it('P169-MN-03 [S]: リンクからの問題開始は problemLink !== null ガードの中でのみ起きる', () => {
@@ -1606,7 +1611,8 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
     // 本ファイル冒頭の流儀どおり禁止するのは文字列リテラルとしての使用。
     expect(titleSceneSource).not.toContain("'exit'")
     expect(titleSceneSource).not.toContain("'終了'")
-    // TitleAction の型宣言は 5 値ちょうど (problem は Issue #187)。
+    // TitleAction の型宣言は 6 値ちょうど (problem は Issue #187、
+    // howto は Issue #365)。
     // Issue #287: prettier が宣言を複数行へ折り返すため、宣言全体
     // (次の空行まで) を切り出し空白を 1 行形へ正規化してから比べる。
     const typeDecl = (source: string, marker: string): string => {
@@ -1625,7 +1631,7 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
         .trim()
     }
     expect(typeDecl(titleSceneSource, 'export type TitleAction')).toBe(
-      "export type TitleAction = 'single' | 'battle' | 'problem' | 'options' | 'continue'"
+      "export type TitleAction = 'single' | 'battle' | 'problem' | 'options' | 'continue' | 'howto'"
     )
     // main の振り分けにも exit 分岐は無い。
     const body = functionBody(
@@ -1633,9 +1639,10 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
       'function onTitleAction(action: TitleAction): void'
     )
     expect(body).not.toContain("case 'exit'")
-    // plates の TitleMenuKind にも exit は無く、URL 表は言語ごとに 5 種ちょうど。
+    // plates の TitleMenuKind にも exit は無く、URL 表は言語ごとに 6 種ちょうど
+    // (howto は Issue #365)。
     expect(typeDecl(platesSource, 'export type TitleMenuKind')).toBe(
-      "export type TitleMenuKind = 'continue' | 'single' | 'battle' | 'problem' | 'options'"
+      "export type TitleMenuKind = 'continue' | 'single' | 'battle' | 'problem' | 'options' | 'howto'"
     )
     const urlsBody = functionBody(platesSource, 'const TITLE_MENU_URLS')
     for (const lang of ['ja', 'en'] as const) {
@@ -1651,6 +1658,7 @@ describe('タイトル再構成の静的ガード (T112, Issue #112/#113)', () =
         'battle',
         'problem',
         'options',
+        'howto',
       ])
     }
   })
@@ -2346,5 +2354,83 @@ describe('main.ts 静的ガード (Issue #343: リプレイ離脱は結果画面
     expect(onKifuRecord).not.toContain('replayKifuActionsFor')
     // setKifuActions の呼び出しは main.ts 全体でこの 1 箇所だけ。
     expect(mainCode.match(/\.setKifuActions\(/g)).toHaveLength(1)
+  })
+})
+
+describe('main.ts 静的ガード (Issue #365: あそびかた遷移)', () => {
+  it("TC365-G47 [S]: onTitleAction の case 'howto' が setActiveScene('howto') + navigateTo('howto') を持つ", () => {
+    const body = functionBody(
+      mainSource,
+      'function onTitleAction(action: TitleAction): void'
+    )
+    const howtoCase = body.slice(
+      body.indexOf("case 'howto':"),
+      body.indexOf("case 'continue':")
+    )
+    expect(howtoCase).toContain("setActiveScene('howto')")
+    expect(howtoCase).toContain("sceneManager.navigateTo('howto')")
+  })
+
+  it("TC365-G48 [S]: HowToScene の onBack が setActiveScene('title') + navigateTo('title') を持つ", () => {
+    const constructed = mainSource.indexOf('new HowToScene(')
+    expect(constructed).toBeGreaterThanOrEqual(0)
+    const onBack = functionBody(
+      mainSource.slice(constructed, constructed + 500),
+      'onBack: () =>'
+    )
+    expect(onBack).toContain("setActiveScene('title')")
+    expect(onBack).toContain("sceneManager.navigateTo('title')")
+  })
+
+  it("TC365-G49 [S]: setActiveScene の case 'howto' は howtoScene.attachInputs(keyboard) を呼び、BGM 切替 (playBgm) を含まない", () => {
+    const body = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    const howtoCase = body.slice(
+      body.indexOf("case 'howto':"),
+      body.indexOf("case 'replay':")
+    )
+    expect(codeOnly(howtoCase)).toContain('howtoScene.attachInputs(keyboard)')
+    // BGM はタイトルの bgm-title を鳴らし続ける (options と同じ流儀)。
+    expect(codeOnly(howtoCase)).not.toContain('playBgm')
+  })
+
+  it("TC365-G50 [S]: リサイズハンドラ (refreshLayout) は layoutModeForScene(..., 'howto') 経由で howtoScene.applyLayout を呼ぶ", () => {
+    const body = functionBody(mainSource, 'function refreshLayout(): void')
+    expect(codeOnly(body)).toContain(
+      "layoutModeForScene(window.innerWidth, window.innerHeight, 'howto')"
+    )
+    expect(codeOnly(body)).toContain(
+      'howtoScene.applyLayout(howtoViewSize.width, howtoViewSize.height)'
+    )
+  })
+
+  it('TC365-G51 [S]: SCENE_TRANSFORMS.howto は { x: 1500, y: 1200, scale: 1 } で、独立ページ (title/single/battle/options/replay) とビュー 800×740 で重ならない', () => {
+    const block = mainSource.slice(
+      mainSource.indexOf('const SCENE_TRANSFORMS = {'),
+      mainSource.indexOf('} as const')
+    )
+    const entries = new Map<string, { x: number; y: number; scale: number }>()
+    for (const m of block.matchAll(
+      /(\w+): \{ x: ([\d.]+), y: ([\d.]+), scale: ([\d.]+) \}/g
+    )) {
+      entries.set(m[1], {
+        x: Number(m[2]),
+        y: Number(m[3]),
+        scale: Number(m[4]),
+      })
+    }
+    expect(entries.get('howto')).toEqual({ x: 1500, y: 1200, scale: 1 })
+    const howto = entries.get('howto')!
+    // result は土台ページへ重ねるオーバーレイ (Issue #150) で独立
+    // ページではないため除き、残りの独立ページとは中心間距離が
+    // ビュー最大寸法 (幅 800 / 高さ 740) 以上に離れていること。
+    for (const key of ['title', 'single', 'battle', 'options', 'replay']) {
+      const other = entries.get(key)!
+      const separated =
+        Math.abs(howto.x - other.x) >= 800 || Math.abs(howto.y - other.y) >= 740
+      expect(separated, `${key} と howto の分離`).toBe(true)
+    }
   })
 })

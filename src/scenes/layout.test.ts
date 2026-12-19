@@ -81,6 +81,13 @@ import {
   setupRowCenterY,
   titleBackPosition,
   titleBestReadoutPosition,
+  TITLE_HOWTO_ROW_GAP_PITCH_RATIO,
+  titleHowtoRowCenterY,
+  HOWTO_DIAGRAM_HEIGHT_PX,
+  HOWTO_DIAGRAM_PADDING_PX,
+  HOWTO_DIAGRAM_WIDTH_PX,
+  HOWTO_PANEL_MARGIN_PX,
+  howtoLayout,
   titleLayout,
   titleLogoSpritePlacement,
   singleLayout,
@@ -3479,5 +3486,145 @@ describe('layout: rowHitWidthPx の判定幅原則 (Issue #340)', () => {
       (1257 * 88) / 195,
       10
     )
+  })
+})
+
+describe('layout: あそびかた入口行とあそびかた画面 (Issue #365)', () => {
+  // 土台の実測値 (titleLayout の既存ピン TC-85-L-10 / L-11 と同じ定数):
+  //   landscape (800×650): menuStartY 87 / ピッチ 60 / menuHitWidth 320
+  //   portrait  (420×740): menuStartY 125 / ピッチ 62 / menuHitWidth 320
+  // あそびかた行はスタック先頭行の 1.5 ピッチ上 (GAP 比 1.5)。
+
+  it('TC365-L01: titleHowtoRowCenterY は landscape・セーブなしで −3 (87 − 60×1.5、先頭行は「シングル」)', () => {
+    expect(titleHowtoRowCenterY(titleLayout(800, 650), false)).toBe(-3)
+  })
+
+  it('TC365-L02: titleHowtoRowCenterY は landscape・セーブありで −63 ((87−60) − 60×1.5、先頭行は「つづきから」)', () => {
+    expect(titleHowtoRowCenterY(titleLayout(800, 650), true)).toBe(-63)
+  })
+
+  it('TC365-L03: titleHowtoRowCenterY は portrait・セーブなしで 32 (125 − 62×1.5)', () => {
+    expect(titleHowtoRowCenterY(titleLayout(420, 740), false)).toBe(32)
+  })
+
+  it('TC365-L04: titleHowtoRowCenterY は portrait・セーブありで −30 ((125−62) − 62×1.5)', () => {
+    expect(titleHowtoRowCenterY(titleLayout(420, 740), true)).toBe(-30)
+  })
+
+  it('TC365-L05: TITLE_HOWTO_ROW_GAP_PITCH_RATIO は 1.5 に固定される (値ピン)', () => {
+    expect(TITLE_HOWTO_ROW_GAP_PITCH_RATIO).toBe(1.5)
+  })
+
+  it('TC365-L06: あそびかた行の中心は BEST 読み出し中心の 0.5 ピッチ上 (関係ピン、continue 両方・両向き)', () => {
+    for (const [w, h] of [
+      [800, 650],
+      [420, 740],
+    ] as const) {
+      const layout = titleLayout(w, h)
+      for (const cont of [false, true]) {
+        expect(titleHowtoRowCenterY(layout, cont)).toBeCloseTo(
+          titleBestReadoutPosition(layout, cont).centerY -
+            layout.menuLineHeight * 0.5,
+          10
+        )
+      }
+    }
+  })
+
+  it('TC365-L07: howtoLayout(800, 650) の全フィールドが実値で固定される (パネル 752×602 / 図は高さ拘束 409.5×546)', () => {
+    // 手計算: パネル = ビュー − 余白 24×2 → 752×602 (左上 −376, −301)。
+    // 図の可用域 = パネル − パディング 28×2 → 696×546。
+    // 3:4 収納は高さ律速: 546 × (2304/3072) = 409.5、図 左上 (−204.75, −273)。
+    // Back = 左上マージン基準: (−400+8, −325+8) = (−392, −317)。
+    expect(howtoLayout(800, 650)).toEqual({
+      mode: 'landscape',
+      viewW: 800,
+      viewH: 650,
+      panelX: -376,
+      panelY: -301,
+      panelWidth: 752,
+      panelHeight: 602,
+      diagramX: -204.75,
+      diagramY: -273,
+      diagramWidth: 409.5,
+      diagramHeight: 546,
+      backX: -392,
+      backY: -317,
+    })
+  })
+
+  it('TC365-L08: howtoLayout(420, 740) の全フィールドが実値で固定される (パネル 372×692 / 図は幅拘束 316×421.33…)', () => {
+    // 手計算: パネル = 420−48 × 740−48 = 372×692 (左上 −186, −346)。
+    // 可用域 = 316×636。3:4 収納は幅律速: 316 × (3072/2304) = 421.333…、
+    // 図 左上 (−158, −210.666…)。Back = (−210+8, −370+8) = (−202, −362)。
+    const l = howtoLayout(420, 740)
+    expect(l.mode).toBe('portrait')
+    expect(l.viewW).toBe(420)
+    expect(l.viewH).toBe(740)
+    expect(l.panelX).toBe(-186)
+    expect(l.panelY).toBe(-346)
+    expect(l.panelWidth).toBe(372)
+    expect(l.panelHeight).toBe(692)
+    expect(l.diagramX).toBe(-158)
+    expect(l.diagramWidth).toBe(316)
+    expect(l.diagramHeight).toBeCloseTo(421.3333333333, 10)
+    expect(l.diagramY).toBeCloseTo(-210.6666666667, 10)
+    expect(l.backX).toBe(-202)
+    expect(l.backY).toBe(-362)
+  })
+
+  it('TC365-L09: 図の拘束は viewH=650 固定で viewW 513 / 513.5 / 514 の境界で幅拘束→一致→高さ拘束へ切り替わる', () => {
+    // 可用高は常に 650−48−56 = 546。幅拘束と高さ拘束が一致するのは
+    // 可用幅 = 546×3/4 = 409.5 のとき、すなわち viewW = 409.5+48+56 = 513.5。
+    const w513 = howtoLayout(513, 650)
+    expect(w513.diagramWidth).toBe(409)
+    expect(w513.diagramHeight).toBeCloseTo((409 * 4) / 3, 10)
+    expect(w513.diagramHeight).toBeLessThan(546)
+    const w5135 = howtoLayout(513.5, 650)
+    expect(w5135.diagramWidth).toBeCloseTo(409.5, 10)
+    expect(w5135.diagramHeight).toBeCloseTo(546, 10)
+    const w514 = howtoLayout(514, 650)
+    expect(w514.diagramHeight).toBeCloseTo(546, 10)
+    expect(w514.diagramWidth).toBeCloseTo(409.5, 10)
+    expect(w514.diagramWidth).toBeLessThan(410)
+  })
+
+  it('TC365-L10: 図は両向きとも対パネル可用域 (パディング内側) に収まり、3:4 比を保つ', () => {
+    for (const [w, h] of [
+      [800, 650],
+      [420, 740],
+    ] as const) {
+      const l = howtoLayout(w, h)
+      const availW = l.panelWidth - HOWTO_DIAGRAM_PADDING_PX * 2
+      const availH = l.panelHeight - HOWTO_DIAGRAM_PADDING_PX * 2
+      expect(l.diagramWidth).toBeLessThanOrEqual(availW + 1e-9)
+      expect(l.diagramHeight).toBeLessThanOrEqual(availH + 1e-9)
+      // どちらか一辺は可用域いっぱい (最大収納)。
+      expect(
+        Math.min(availW - l.diagramWidth, availH - l.diagramHeight)
+      ).toBeCloseTo(0, 9)
+      expect(l.diagramWidth / l.diagramHeight).toBeCloseTo(3 / 4, 12)
+      // 図はパネル中央: 左上 = パネル左上 + パディング + 余り半分。
+      expect(l.diagramX).toBeCloseTo(
+        l.panelX + HOWTO_DIAGRAM_PADDING_PX + (availW - l.diagramWidth) / 2,
+        9
+      )
+      expect(l.diagramY).toBeCloseTo(
+        l.panelY + HOWTO_DIAGRAM_PADDING_PX + (availH - l.diagramHeight) / 2,
+        9
+      )
+    }
+  })
+
+  it('TC365-L11: あそびかたレイアウト定数は実値で固定される (余白 24 / パディング 28 / 図シート 2304×3072)', () => {
+    expect(HOWTO_PANEL_MARGIN_PX).toBe(24)
+    expect(HOWTO_DIAGRAM_PADDING_PX).toBe(28)
+    expect(HOWTO_DIAGRAM_WIDTH_PX).toBe(2304)
+    expect(HOWTO_DIAGRAM_HEIGHT_PX).toBe(3072)
+  })
+
+  it("TC365-L12: layoutModeForScene は 'howto' を portrait 対象シーンとして扱う (縦長窓 → portrait / 横長窓 → landscape)", () => {
+    expect(layoutModeForScene(420, 740, 'howto')).toBe('portrait')
+    expect(layoutModeForScene(800, 650, 'howto')).toBe('landscape')
   })
 })

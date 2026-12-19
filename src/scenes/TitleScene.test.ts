@@ -1685,6 +1685,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
       battle: 'バトル',
       problem: '問題',
       options: '設定',
+      howto: 'あそびかた',
     })
     expect(TITLE_MENU_LABELS.en).toEqual({
       continue: 'CONTINUE',
@@ -1692,6 +1693,7 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
       battle: 'BATTLE',
       problem: 'CHALLENGE',
       options: 'SETTINGS',
+      howto: 'HOW TO PLAY',
     })
   })
 
@@ -2184,8 +2186,8 @@ describe('TitleScene の再構成追加観点 (T112, Issue #112/#113)', () => {
 
     // child の内訳: 下線 1 + メイン段 4 + 選択段 4 + 問題段 1 +
     // 問題段の人数行 2 (Issue #223) + つづきから 1 +
-    // BEST 読み出し 1 (Issue #45) = 14。
-    expect(scene.children.length).toBe(14)
+    // BEST 読み出し 1 (Issue #45) + あそびかた行 1 (Issue #365) = 15。
+    expect(scene.children.length).toBe(15)
   })
 
   it('T112-23: テクスチャ全 null でもタップ / hover / update が全経路で成立する', () => {
@@ -4129,8 +4131,191 @@ describe('TitleScene の BEST 読み出し (Issue #45)', () => {
     const scene = makeScene()
     // 内訳: 下線 1 + メイン段 4 + 選択段 4 + 問題段 1 +
     // 問題段の人数行 2 (Issue #223) + つづきから 1 +
-    // BEST 読み出し 1 (Issue #45) = 14。
-    expect(scene.children.length).toBe(14)
+    // BEST 読み出し 1 (Issue #45) + あそびかた行 1 (Issue #365) = 15。
+    expect(scene.children.length).toBe(15)
     expect(scene.children).toContain(scene.bestReadout)
+  })
+})
+
+/**
+ * あそびかた入口行 (Issue #365) の段表示・遷移・追随の固定。
+ *
+ * テクスチャ未読み込み (全て null) の jsdom 環境で、行ノードの
+ * 成立・表示可否・タップ発火・レイアウト追随だけを守る
+ * (実テクスチャ経路の幅は TitleScene.assets.test.ts 側)。
+ */
+describe('TitleScene のあそびかた入口行 (Issue #365)', () => {
+  let keyboard: KeyboardManager
+  let scene: TitleScene
+  let selected: TitleAction[]
+  let unsub: () => void
+
+  interface HowtoInternals {
+    howtoEntry: {
+      action: string
+      label: string
+      node: import('pixi.js').Container
+      sprite: import('pixi.js').Sprite | null
+      hitArea: Rectangle
+      centerY: number
+      hovered: boolean
+    } | null
+    problemPlayerEntries: {
+      action: string
+      node: import('pixi.js').Container
+    }[]
+    underline: Graphics
+  }
+  const internals = (s: TitleScene): HowtoInternals =>
+    s as unknown as HowtoInternals
+  const howto = (s: TitleScene): NonNullable<HowtoInternals['howtoEntry']> => {
+    const e = internals(s).howtoEntry
+    if (!e) throw new Error('あそびかた入口行が見つからない')
+    return e
+  }
+
+  beforeEach(() => {
+    selected = []
+    scene = new TitleScene(action => selected.push(action))
+    keyboard = new KeyboardManager()
+    keyboard.attach(window)
+    unsub = scene.attachInputs(keyboard)
+  })
+
+  afterEach(() => {
+    unsub()
+    keyboard.detach()
+    if (!scene.destroyed) scene.destroy()
+  })
+
+  function fire(key: string): void {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    )
+  }
+
+  it('TC365-T20: あそびかた行はメイン段でのみ表示され、選択段・問題段 (players / form 両フェーズ) では隠れる', () => {
+    expect(scene.getStage()).toBe('main')
+    expect(howto(scene).node.visible).toBe(true)
+
+    fire('1') // シングルの選択段へ
+    expect(scene.getStage()).toBe('setup')
+    expect(howto(scene).node.visible).toBe(false)
+    fire('Escape')
+    expect(scene.getStage()).toBe('main')
+    expect(howto(scene).node.visible).toBe(true)
+
+    fire('3') // 問題段 (players フェーズ) へ
+    expect(scene.getStage()).toBe('problem')
+    expect(scene.getProblemPhase()).toBe('players')
+    expect(howto(scene).node.visible).toBe(false)
+
+    // 人数行タップで form フェーズへ進んでも隠れたまま。
+    internals(scene).problemPlayerEntries[0].node.emit(
+      'pointertap',
+      {} as FederatedPointerEvent
+    )
+    expect(scene.getProblemPhase()).toBe('form')
+    expect(howto(scene).node.visible).toBe(false)
+  })
+
+  it('TC365-T21: メイン段であそびかた行をタップすると onSelect("howto") がちょうど 1 回だけ発火し、段はメインのまま、他の開始系は発火しない', () => {
+    howto(scene).node.emit('pointertap', {} as FederatedPointerEvent)
+    expect(selected).toEqual(['howto'])
+    expect(scene.getStage()).toBe('main')
+  })
+
+  it('TC365-T22: setContinueAvailable の動的切替 (両方向) で あそびかた行の centerY が先頭行基準で即時追随する', () => {
+    // 既定 landscape: セーブなし −3 / あり −63 (layout.test.ts の導出ピン)。
+    expect(howto(scene).centerY).toBe(-3)
+    expect(howto(scene).node.y).toBe(-3)
+    scene.setContinueAvailable(true)
+    expect(howto(scene).centerY).toBe(-63)
+    expect(howto(scene).node.y).toBe(-63)
+    scene.setContinueAvailable(false)
+    expect(howto(scene).centerY).toBe(-3)
+    expect(howto(scene).node.y).toBe(-3)
+  })
+
+  it('TC365-T23: リサイズ往復 (800×650 → 420×740 → 800×650) で centerY とタップ幅が往復する', () => {
+    expect(howto(scene).centerY).toBe(-3)
+    scene.applyLayout(420, 740)
+    expect(howto(scene).centerY).toBe(32)
+    expect(howto(scene).node.y).toBe(32)
+    // テクスチャ null 環境では実効表示幅 0 のため、タップ幅は下限 320。
+    expect(howto(scene).hitArea.width).toBe(320)
+    scene.applyLayout(800, 650)
+    expect(howto(scene).centerY).toBe(-3)
+    expect(howto(scene).node.y).toBe(-3)
+    expect(howto(scene).hitArea.width).toBe(320)
+  })
+
+  it('TC365-T24: 言語切替 ja→en→ja で あそびかた行のラベルが往復し、タップ幅 320 は不変 (テクスチャ往復は assets テスト側 TC365-A24)', () => {
+    expect(howto(scene).label).toBe('あそびかた')
+    setLanguage('en')
+    scene.refreshLanguage()
+    expect(howto(scene).label).toBe('HOW TO PLAY')
+    expect(howto(scene).hitArea.width).toBe(320)
+    setLanguage('ja')
+    scene.refreshLanguage()
+    expect(howto(scene).label).toBe('あそびかた')
+    expect(howto(scene).hitArea.width).toBe(320)
+  })
+
+  it('TC365-T25: hover で あそびかた行の tint が変わり下線対象になり、pointerout で tint・下線とも復帰する', () => {
+    const entry = howto(scene)
+    if (!entry.sprite) throw new Error('画像行でない')
+    expect(entry.sprite.tint).toBe(0xffffff)
+    entry.node.emit('pointerover', {} as FederatedPointerEvent)
+    expect(entry.hovered).toBe(true)
+    expect(entry.sprite.tint).toBe(0x9fe6ff)
+    // 下線は update() が hovered を見て追随させる (alpha → 0.85 へ漸近)。
+    for (let i = 0; i < 20; i++) scene.update(100)
+    expect(internals(scene).underline.alpha).toBeCloseTo(0.85, 3)
+    entry.node.emit('pointerout', {} as FederatedPointerEvent)
+    expect(entry.hovered).toBe(false)
+    expect(entry.sprite.tint).toBe(0xffffff)
+    for (let i = 0; i < 20; i++) scene.update(100)
+    expect(internals(scene).underline.alpha).toBeCloseTo(0, 3)
+  })
+
+  it('TC365-T26: キーボード全コマンドをメイン段起点で一巡しても onSelect("howto") は発火しない (負特性: あそびかた行にキー割当ては無い現状仕様)', () => {
+    // メイン段で無反応なコマンド群。
+    for (const key of [
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowDown',
+      'ArrowUp',
+      'z',
+      'x',
+      'p',
+      'r',
+      'm',
+      '7',
+      '6',
+      '9',
+      '8',
+      'Escape',
+      'c', // つづきから無しでは無反応
+    ]) {
+      fire(key)
+    }
+    expect(scene.getStage()).toBe('main')
+    fire('4') // options は従来通り発火する (対照)
+    expect(selected).toEqual(['options'])
+    fire('3') // 問題段へ
+    fire('1') // 人数選択 → form フェーズ
+    fire('Escape') // players へ戻る
+    fire('Escape') // メイン段へ戻る
+    fire('1') // 選択段へ
+    fire('2') // 難易度循環
+    fire('Enter') // シングル開始
+    fire(' ') // 選択段へ (confirm)
+    fire('Escape') // メイン段へ戻る
+    fire('2') // バトル選択段へ
+    fire('Enter') // バトル開始
+    expect(selected).toEqual(['options', 'single', 'battle'])
+    expect(selected).not.toContain('howto')
+    expect(scene.getStage()).toBe('main')
   })
 })

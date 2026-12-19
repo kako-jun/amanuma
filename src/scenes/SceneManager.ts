@@ -30,6 +30,7 @@ export type SceneKey =
   | 'result'
   | 'options'
   | 'replay'
+  | 'howto'
 
 export class SceneManager {
   /** 巨大誌面コンテナ。各シーンの親。 */
