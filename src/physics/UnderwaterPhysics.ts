@@ -36,7 +36,7 @@ import { fallingCells, pieceRotationCycleMaxDRow } from '../game/piece'
  * `ENTRY_DRAG_DEPTH_ROWS` (1.5 row) の区間では、通常の粘性抵抗に加えて
  * `ENTRY_DRAG` の追加抵抗が働き、ブロックは着水速度 約 7.5 row/s (理論値 約 7.3) から
  * 約 5.2 row/s まで「ほわっと」減速してから、ゾーンを抜けた後に水中
- * 終端速度 (約 7.5 row/s) へ再加速して沈む。追加抵抗の係数 (fade) は
+ * 終端速度 (約 7.5 row/s) へ再加速して沈む (数値はふつうの場合)。追加抵抗の係数 (fade) は
  * 水面で最大 (1) になり、深さに対する smoothstep
  * (`fade = 1 - (3t^2 - 2t^3)`, `t = 深さ / ENTRY_DRAG_DEPTH_ROWS`) で
  * ゾーン下端で 0 に滑らかに消えるため、ゾーン退出時に加速度は跳ねない。

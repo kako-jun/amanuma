@@ -305,6 +305,8 @@ npm run format    # Prettier
 a = WATER_GRAVITY - WATER_BUOYANCY - WATER_DRAG * velocity
 ```
 
+ここで `WATER_DRAG` は難易度から導出される抵抗値と読み替える (Issue #362)。
+
 ただし入水ゾーン内 (水面から `ENTRY_DRAG_DEPTH_ROWS` の深さ) では、抵抗係数に `ENTRY_DRAG * fade` が加わる (詳細は下記「入水ゾーンの減速 (Issue #81)」参照)。
 
 | 定数                    | 値     | 単位   | 役割                                                 |
