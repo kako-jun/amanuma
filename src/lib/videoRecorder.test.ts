@@ -302,8 +302,6 @@ describe('CanvasClipRecorder (VR-10〜VR-20)', () => {
       ),
     ])
     expect(result).not.toBe('__timeout__')
-    expect(
-      result === null || (result as Blob).size === 1
-    ).toBe(true)
+    expect(result === null || (result as Blob).size === 1).toBe(true)
   })
 })

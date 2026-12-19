@@ -18,9 +18,7 @@ function boardOf(rows: Record<number, string>): string[] {
 
 function baseRecord(overrides: Partial<KifuRecord> = {}): KifuRecord {
   const battle = overrides.battle ?? false
-  const boards = battle
-    ? [boardOf({}), boardOf({})]
-    : [boardOf({})]
+  const boards = battle ? [boardOf({}), boardOf({})] : [boardOf({})]
   return {
     format: 'amanuma-kifu',
     version: 1,
@@ -48,7 +46,9 @@ function single(value: number): KifuPiece {
   return { shape: 'single', cells: [[value as never, 0, 0]] }
 }
 
-function moveOf(partial: Partial<KifuMove> & { cells: KifuPiece['cells'] }): KifuMove {
+function moveOf(
+  partial: Partial<KifuMove> & { cells: KifuPiece['cells'] }
+): KifuMove {
   return {
     player: 0,
     piece: 0,

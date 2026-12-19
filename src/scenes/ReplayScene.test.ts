@@ -2025,8 +2025,7 @@ import type { BackButton } from './BackButton'
 
 const downloadBlobFileSpy = vi.hoisted(() => vi.fn())
 vi.mock('../kifu/download', async importOriginal => {
-  const actual =
-    await importOriginal<typeof import('../kifu/download')>()
+  const actual = await importOriginal<typeof import('../kifu/download')>()
   return { ...actual, downloadBlobFile: downloadBlobFileSpy }
 })
 
@@ -2061,9 +2060,7 @@ interface FakeRecorder {
   mimeType: string
 }
 
-function fakeRecorder346(
-  overrides: Partial<FakeRecorder> = {}
-): FakeRecorder {
+function fakeRecorder346(overrides: Partial<FakeRecorder> = {}): FakeRecorder {
   return {
     start: vi.fn(() => true),
     stop: vi.fn(async () => new Blob(['video'], { type: 'video/webm' })),
@@ -2158,9 +2155,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
     expect(withHl.highlightsButton.container.y).toBe(
       a.kifuButton.container.y - 60
     )
-    expect(withHl.highlightsButton.container.x).toBe(
-      a.kifuButton.container.x
-    )
+    expect(withHl.highlightsButton.container.x).toBe(a.kifuButton.container.x)
     plain.destroy()
     withHl.destroy()
   })
@@ -2299,10 +2294,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
     scene.togglePlayPause()
     expect(scene.currentStep).toBe(0)
     expect(scene.isPaused).toBe(false)
-    internals346Of(scene).kifuButton.text.emit(
-      'pointertap',
-      stubPointerEvent
-    )
+    internals346Of(scene).kifuButton.text.emit('pointertap', stubPointerEvent)
     expect(onKifuYaml).not.toHaveBeenCalled()
     tapBackButton346(scene.titleBackButton)
     expect(onExit).not.toHaveBeenCalled()
@@ -2483,10 +2475,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
     expect(scene.isPaused).toBe(false)
     scene.highlightsButton.text.emit('pointertap', stubPointerEvent)
     expect(scene.isHighlightPanelOpen).toBe(false)
-    internals346Of(scene).kifuButton.text.emit(
-      'pointertap',
-      stubPointerEvent
-    )
+    internals346Of(scene).kifuButton.text.emit('pointertap', stubPointerEvent)
     expect(onKifuYaml).not.toHaveBeenCalled()
     tapBackButton346(scene.titleBackButton)
     expect(onExit).not.toHaveBeenCalled()
@@ -2648,9 +2637,12 @@ describe('ハイライトのラベルとファイル名 (Issue #346)', () => {
     const hl = hlOf({ chainLevel: 3, elapsedMs: 65000 })
     expect(highlightRowLabel(hl, false)).toBe('3連鎖 1:05')
     expect(highlightRowLabel(hl, true)).toBe('P1 3連鎖 1:05')
-    expect(highlightRowLabel(hlOf({ player: 1, chainLevel: 3, elapsedMs: 65000 }), true)).toBe(
-      'P2 3連鎖 1:05'
-    )
+    expect(
+      highlightRowLabel(
+        hlOf({ player: 1, chainLevel: 3, elapsedMs: 65000 }),
+        true
+      )
+    ).toBe('P2 3連鎖 1:05')
   })
 
   it('RP346-27: セブンランは数字列 777/7777/77777、ピンチは辞書ラベル', () => {

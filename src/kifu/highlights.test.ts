@@ -36,7 +36,10 @@ function moveOf(partial: Partial<KifuMove> = {}): KifuMove {
 
 function recordOf(moves: KifuMove[], battle = false): KifuRecord {
   const boards = battle
-    ? [Array.from({ length: 10 }, () => '.....'), Array.from({ length: 10 }, () => '.....')]
+    ? [
+        Array.from({ length: 10 }, () => '.....'),
+        Array.from({ length: 10 }, () => '.....'),
+      ]
     : [Array.from({ length: 10 }, () => '.....')]
   return {
     format: 'amanuma-kifu',
@@ -175,49 +178,37 @@ describe('detectHighlights: ピンチ脱出 DT-1 (HL-07〜HL-13)', () => {
 
   it('HL-08: 消去あり + overflowCount=1 + topmostRow=3 で出る (B のみ)', () => {
     const record = recordOf([moveOf()])
-    const sim = simOf([
-      { danger: { overflowCount: 1, topmostRow: 3 } },
-    ])
+    const sim = simOf([{ danger: { overflowCount: 1, topmostRow: 3 } }])
     expect(kinds(detectHighlights(record, sim))).toEqual(['pinch'])
   })
 
   it('HL-09: 消去あり + overflowCount=0 + topmostRow=0 で出る (C のみ)', () => {
     const record = recordOf([moveOf()])
-    const sim = simOf([
-      { danger: { overflowCount: 0, topmostRow: 0 } },
-    ])
+    const sim = simOf([{ danger: { overflowCount: 0, topmostRow: 0 } }])
     expect(kinds(detectHighlights(record, sim))).toEqual(['pinch'])
   })
 
   it('HL-10: 消去あり + overflowCount=1 + topmostRow=0 で出る (B・C 両方)', () => {
     const record = recordOf([moveOf()])
-    const sim = simOf([
-      { danger: { overflowCount: 1, topmostRow: 0 } },
-    ])
+    const sim = simOf([{ danger: { overflowCount: 1, topmostRow: 0 } }])
     expect(kinds(detectHighlights(record, sim))).toEqual(['pinch'])
   })
 
   it('HL-11: 消去あり + overflowCount=0 + topmostRow=1 では出ない', () => {
     const record = recordOf([moveOf()])
-    const sim = simOf([
-      { danger: { overflowCount: 0, topmostRow: 1 } },
-    ])
+    const sim = simOf([{ danger: { overflowCount: 0, topmostRow: 1 } }])
     expect(detectHighlights(record, sim)).toEqual([])
   })
 
   it('HL-12: 消去あり + overflowCount=0 + topmostRow=null では出ない (C は × 扱い)', () => {
     const record = recordOf([moveOf()])
-    const sim = simOf([
-      { danger: { overflowCount: 0, topmostRow: null } },
-    ])
+    const sim = simOf([{ danger: { overflowCount: 0, topmostRow: null } }])
     expect(detectHighlights(record, sim)).toEqual([])
   })
 
   it('HL-13: overflowCount=2 でも pinch は 1 件だけ', () => {
     const record = recordOf([moveOf()])
-    const sim = simOf([
-      { danger: { overflowCount: 2, topmostRow: 0 } },
-    ])
+    const sim = simOf([{ danger: { overflowCount: 2, topmostRow: 0 } }])
     const hs = detectHighlights(record, sim)
     expect(hs).toHaveLength(1)
     expect(hs[0].kind).toBe('pinch')
@@ -316,7 +307,10 @@ describe('detectHighlights: 欠落と純粋性 (HL-19〜HL-23)', () => {
         },
         { chains: 0 },
       ],
-      [[100, 200], [300, 400]]
+      [
+        [100, 200],
+        [300, 400],
+      ]
     )
     const before = JSON.stringify({ record, sim })
     const first = detectHighlights(record, sim)
