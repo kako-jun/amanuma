@@ -530,8 +530,9 @@ export class ReplayScene extends Container {
     // なったため、ラベル・想定幅・タップ判定は通常の「もどる」と
     // 同じ既定値でよい (TITLE_BACK_BUTTON_OPTIONS は使わない)。
     // 言語変更時のラベル差し替えは BackButton 自身の購読が担う。
-    // 録画中なら停止・保存してから離脱するため (Issue #345)、
-    // コールバックは handleExit を経由させる。
+    // 録画中なら停止を開始してから離脱するため (Issue #345、保存は
+    // 停止完了時に非同期で完了する)、コールバックは handleExit を
+    // 経由させる。
     const exit = new BackButton(() => this.handleExit())
     this.exitButton = exit
     const navPos = backNavPosition(VIEW_W, VIEW_H)
@@ -693,8 +694,9 @@ export class ReplayScene extends Container {
     onKifuYaml?: () => void,
     outcomes?: readonly ComputedMoveOutcome[]
   ): void {
-    // 差し替え時は、録画中なら先に停止して保存する (Issue #345:
-    // 録画した対局の動画を、別のリプレイ表示で失わない)。
+    // 差し替え時は、録画中なら先に停止を開始する (Issue #345:
+    // 録画した対局の動画を、別のリプレイ表示で失わない。保存は
+    // 停止完了時に非同期で完了する)。
     this.stopVideoRecording()
     this.outcomes = outcomes ?? []
     this.kifuYamlHandler = onKifuYaml ?? null
@@ -972,7 +974,10 @@ export class ReplayScene extends Container {
     this.refreshVideoLabel()
   }
 
-  /** 終了経路 (Issue #345): 録画中なら停止・保存してから終了する。 */
+  /**
+   * 終了経路 (Issue #345): 録画中なら停止を開始してから終了する
+   * (保存は停止完了時に非同期で完了する)。
+   */
   private handleExit(): void {
     this.stopVideoRecording()
     this.opts.onExit()
@@ -1193,7 +1198,7 @@ export class ReplayScene extends Container {
     // destroy はシーンの最終離脱 (Issue #345)。他の離脱経路
     // (「もどる」の handleExit / setReplay 差し替え) がどちらも
     // 「録画中なら停止して保存する」流儀なので、destroy でも単に
-    // 停止 (破棄) するのではなく同じく停止・保存してから畳む —
+    // 停止 (破棄) するのではなく同じく停止を開始してから畳む —
     // 利用者が明示的に始めた録画を、保存先のないまま宙に浮かせて
     // 消す理由はない。保存はレコーダの onstop → onSave で非同期に
     // 完了するため、super.destroy() の前に stop を呼べば足りる

@@ -2544,9 +2544,7 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
   }
 
   function tapTitle(scene: ReplayScene): void {
-    const label = scene.backButton.children.find(
-      c => c instanceof Text
-    ) as Text
+    const label = scene.backButton.children.find(c => c instanceof Text) as Text
     label.emit('pointertap', stubPointerEvent)
   }
 
@@ -2846,9 +2844,13 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     expect(scene.isVideoRecording).toBe(false)
   })
 
-  it('N345-RP-15: 録画中の離脱 (もどる / Esc) では保存が onExit より先に完了する', () => {
+  it('N345-RP-15: 録画中の離脱 (もどる / Esc) では停止を開始してから onExit が発火し、保存は停止完了 (onstop) 時に完了する', () => {
+    // 実 MediaRecorder の停止は非同期 (asyncStop フェイク): 離脱時は
+    // 「停止を開始してから onExit」が実態で、保存は停止完了時に
+    // 遅れて完了する (旧 pin の「保存が onExit より先」は同期フェイク
+    // でのみ成り立つ順序だったため、レビュー S1 で実態へ直した)。
     const order: string[] = []
-    const fake = makeFakeRecorder({ order })
+    const fake = makeFakeRecorder({ order, asyncStop: true })
     const onExit = vi.fn(() => {
       order.push('exit')
     })
@@ -2856,13 +2858,20 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     threeStep(scene)
     tapVideo(scene)
     tapTitle(scene)
-    expect(order).toEqual(['save', 'exit'])
+    // 停止は開始されたが未完了: onExit が先に発火し、保存はまだ。
+    expect(fake.stop).toHaveBeenCalledTimes(1)
     expect(onExit).toHaveBeenCalledTimes(1)
+    expect(order).toEqual(['exit'])
+    expect(fake.saves).not.toHaveBeenCalled()
+    // 停止完了 (onstop) の時点で保存が完了する (離脱後でも保存は
+    // レコーダ側で完結する)。
+    fake.completeStop()
+    expect(order).toEqual(['exit', 'save'])
     expect(fake.saves).toHaveBeenCalledTimes(1)
 
     // Esc (cancel) 経由でも同じ順序。
     const order2: string[] = []
-    const fake2 = makeFakeRecorder({ order: order2 })
+    const fake2 = makeFakeRecorder({ order: order2, asyncStop: true })
     const onExit2 = vi.fn(() => {
       order2.push('exit')
     })
@@ -2873,8 +2882,13 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     const unsub = scene2.attachInputs(kb.keyboard)
     kb.dispatch('cancel')
     unsub()
-    expect(order2).toEqual(['save', 'exit'])
+    expect(fake2.stop).toHaveBeenCalledTimes(1)
     expect(onExit2).toHaveBeenCalledTimes(1)
+    expect(order2).toEqual(['exit'])
+    expect(fake2.saves).not.toHaveBeenCalled()
+    fake2.completeStop()
+    expect(order2).toEqual(['exit', 'save'])
+    expect(fake2.saves).toHaveBeenCalledTimes(1)
   })
 
   it('N345-RP-16: 録画中の setReplay 差し替えでは旧録画が先に停止・保存され、新リプレイは非録画で始まる', () => {

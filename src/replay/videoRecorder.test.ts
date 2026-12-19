@@ -60,6 +60,12 @@ class FakeMediaRecorder {
   static startThrows = false
   /** true の間 stop() は onstop を発火させない (非同期停止の再現)。 */
   static deferOnstop = false
+  /**
+   * true の間、実 MediaRecorder の state 遷移を再現する: start() で
+   * 'recording'、stop() で 'inactive' へ遷移し、'inactive' での
+   * stop() は InvalidStateError を throw する (VR-21 が使う)。
+   */
+  static statefulStop = false
   readonly stream: unknown
   readonly options: FakeRecorderOptions
   ondataavailable: ((event: { data: Blob }) => void) | null = null
@@ -67,6 +73,7 @@ class FakeMediaRecorder {
   onerror: ((event: { error?: unknown }) => void) | null = null
   startCalls = 0
   stopCalls = 0
+  state: 'inactive' | 'recording' = 'inactive'
   constructor(stream: unknown, options: FakeRecorderOptions = {}) {
     if (FakeMediaRecorder.ctorThrows) {
       throw new Error('MediaRecorder unavailable')
@@ -81,9 +88,18 @@ class FakeMediaRecorder {
   start(): void {
     this.startCalls++
     if (FakeMediaRecorder.startThrows) throw new Error('start failed')
+    this.state = 'recording'
   }
   stop(): void {
     this.stopCalls++
+    if (FakeMediaRecorder.statefulStop) {
+      if (this.state !== 'recording') {
+        const error = new Error('stop() called while inactive')
+        error.name = 'InvalidStateError'
+        throw error
+      }
+      this.state = 'inactive'
+    }
     if (!FakeMediaRecorder.deferOnstop) this.onstop?.()
   }
   emitData(data: Blob): void {
@@ -139,6 +155,7 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     FakeMediaRecorder.ctorThrows = false
     FakeMediaRecorder.startThrows = false
     FakeMediaRecorder.deferOnstop = false
+    FakeMediaRecorder.statefulStop = false
     FakeMediaStream.instances = []
   })
 
@@ -503,5 +520,57 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     instance.onstop?.()
     expect(ended).toHaveBeenCalledTimes(1)
     expect(onSave).not.toHaveBeenCalled()
+  })
+  it('N345-VR-21: 停止処理中 (onstop 未着) の二重 stop は no-op で、保存はちょうど 1 回起きる (レビュー M1)', async () => {
+    // 実 MediaRecorder の state 遷移 + 非同期 onstop を再現する:
+    // 1 回目の stop で inactive 化し、2 回目の stop は本来
+    // InvalidStateError を throw する。
+    FakeMediaRecorder.statefulStop = true
+    FakeMediaRecorder.deferOnstop = true
+    const audioTrack: FakeTrack = { kind: 'audio', id: 'audio-1' }
+    const audioStream = new FakeMediaStream([audioTrack])
+    const releaseAudioStream = vi.fn()
+    const { deps, onSave } = makeDeps({
+      getAudioStream: () => audioStream as unknown as MediaStream,
+      releaseAudioStream,
+    })
+    const recorder = new ReplayVideoRecorder(deps)
+    const ended = vi.fn()
+    recorder.onRecordingEnded(ended)
+    expect(recorder.start()).toBe(true)
+    const instance = FakeMediaRecorder.instances[0]
+    instance.emitData(new Blob(['kept']))
+    // 停止を開始する。実レコーダは inactive 化するが onstop は未着。
+    expect(() => recorder.stop()).not.toThrow()
+    expect(instance.stopCalls).toBe(1)
+    expect(instance.state).toBe('inactive')
+    // 停止処理中の 2 回目・3 回目の stop はラッパ側で no-op になる:
+    // 実レコーダへは委譲されず (throw しない)、チャンク破棄・
+    // ハンドラ解除・貸出返却・終了通知のいずれも起きない。
+    expect(() => recorder.stop()).not.toThrow()
+    expect(() => recorder.stop()).not.toThrow()
+    expect(instance.stopCalls).toBe(1)
+    expect(recorder.isRecording()).toBe(true)
+    expect(instance.onstop).not.toBeNull()
+    expect(releaseAudioStream).not.toHaveBeenCalled()
+    expect(ended).not.toHaveBeenCalled()
+    expect(onSave).not.toHaveBeenCalled()
+    // キュー済みの onstop が到着すれば、保存はちょうど 1 回起き、
+    // チャンクは保たれ、貸出返却と終了通知も 1 回ずつになる。
+    instance.onstop?.()
+    expect(onSave).toHaveBeenCalledTimes(1)
+    const blob = onSave.mock.calls[0][0] as Blob
+    expect(await blob.text()).toBe('kept')
+    expect(releaseAudioStream).toHaveBeenCalledTimes(1)
+    expect(ended).toHaveBeenCalledTimes(1)
+    expect(recorder.isRecording()).toBe(false)
+    // フラグはリセットされている: 次の録画も通常どおり停止できる。
+    expect(recorder.start()).toBe(true)
+    const second = FakeMediaRecorder.instances[1]
+    recorder.stop()
+    expect(second.stopCalls).toBe(1)
+    second.onstop?.()
+    expect(onSave).toHaveBeenCalledTimes(2)
+    expect(ended).toHaveBeenCalledTimes(2)
   })
 })

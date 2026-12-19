@@ -136,7 +136,12 @@ export interface ReplayVideoRecorderLike {
   isRecording(): boolean
   /** 録画を開始する。開始できたら true (失敗時は状態を変えない)。 */
   start(): boolean
-  /** 録画を停止し、保存 callback へ Blob を渡す。 */
+  /**
+   * 録画を停止する (保存 callback へ Blob が渡るのは停止完了時)。
+   * 停止は非同期に完了するため、停止処理中 (onstop 未着) の
+   * 2 回目以降の呼び出しは no-op (実 MediaRecorder は inactive 状態
+   * での再 stop が throw するため、二重に委譲しない)。
+   */
   stop(): void
   /**
    * 録画が実際に終わった (状態が idle に戻った) ことの通知を購読
@@ -155,6 +160,16 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
   private mimeType: string | null = null
   /** 音声ストリームを借りている間 true (stop 完了時に返却する)。 */
   private audioBorrowed = false
+  /**
+   * 停止要求済みフラグ。stop() が実 MediaRecorder の stop を 1 回
+   * 委譲したら true になり、onstop 到着 (状態リセット) まで
+   * 2 回目以降の stop() を no-op にする。実 MediaRecorder は
+   * 1 回目の stop で inactive へ遷移するため、停止処理中の再 stop は
+   * InvalidStateError を throw する — それを catch 側の後始末
+   * (ハンドラ解除・チャンク破棄・貸出返却) へ流すと、キュー済みの
+   * onstop が発火せず保存が丸ごと失われる。
+   */
+  private stopRequested = false
   /** 録画終了 (idle 復帰) の購読者。 */
   private readonly endedListeners = new Set<() => void>()
 
@@ -296,10 +311,13 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
     recorder.onstop = (): void => {
       recorder.onerror = null
       const type = this.mimeType ?? mimeType
+      // Blob の type は選択した mimeType 全体 (codecs 指定込み) で、
+      // 実 MediaRecorder が生成する Blob の type と同じになる。
       const blob = new Blob(this.chunks, { type })
       this.chunks = []
       this.recorder = null
       this.mimeType = null
+      this.stopRequested = false
       this.releaseAudio()
       // 停止が実際に完了した (idle に戻った) ことを購読者へ知らせる。
       // 保存 callback より先に通知し、保存側で例外が起きても購読者の
@@ -327,28 +345,40 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
       return false
     }
     this.recorder = recorder
+    this.stopRequested = false
     return true
   }
 
   /**
    * 録画を停止する。チャンクの Blob 化と保存 callback への受け渡しは
    * MediaRecorder の onstop で行う (停止は非同期に完了する)。
-   * 録画中でなければ何もしない。
+   * 録画中でなければ何もしない。停止処理中の 2 回目以降の呼び出しも
+   * 何もしない (停止要求済みフラグ、フィールドの注記参照)。
    */
   stop(): void {
     const recorder = this.recorder
     if (recorder === null) return
+    // 停止処理中 (1 回目の stop は受理済みで onstop 未着) の再 stop は
+    // no-op。実 MediaRecorder へ二重に委譲すると inactive 状態での
+    // stop が throw し、後始末でキュー済み onstop を潰して保存が
+    // 失われる (レビュー M1)。onstop 到着までは isRecording() が
+    // true のままでよい。
+    if (this.stopRequested) return
+    this.stopRequested = true
     try {
       recorder.stop()
     } catch {
-      // stop 自体が投げる壊れた実装では onstop が来ない前提で、
-      // 状態だけを畳んで音声貸出を返す。
+      // ここに来るのは stop が一度も受理されていない場合だけ
+      // (2 回目以降は上のフラグで弾かれる)。stop 自体が投げる壊れた
+      // 実装では onstop が来ない前提で、状態だけを畳んで音声貸出を
+      // 返す。
       recorder.ondataavailable = null
       recorder.onstop = null
       recorder.onerror = null
       this.recorder = null
       this.chunks = []
       this.mimeType = null
+      this.stopRequested = false
       this.releaseAudio()
       this.notifyRecordingEnded()
     }
@@ -370,6 +400,7 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
     this.recorder = null
     this.chunks = []
     this.mimeType = null
+    this.stopRequested = false
     this.releaseAudio()
     // エラー復帰でも録画は終わっている: 購読者 (ReplayScene の
     // ラベル等) が「録画中」のまま残らないよう、エラー通知とは
