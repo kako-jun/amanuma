@@ -300,10 +300,12 @@ export class HowToScene extends Container {
           this.panelSprite = new Sprite()
           this.panelSprite.anchor.set(0)
           this.panelSprite.eventMode = 'none'
-          // フォールバック矩形より手前、図より奥に置く。
+          // フォールバック矩形より手前、図より奥に置く。図が無い
+          // 場合も通常経路と同じく、パネルは BackButton より後ろ
+          // (下) に来るよう BackButton の位置へ差し込む。
           const diagramIndex = this.diagramSprite
             ? this.getChildIndex(this.diagramSprite)
-            : this.children.length
+            : this.getChildIndex(this.backButton)
           this.addChildAt(this.panelSprite, diagramIndex)
         }
         const old = this.panelSprite.texture
