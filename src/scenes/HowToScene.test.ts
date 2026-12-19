@@ -96,7 +96,11 @@ describe('HowToScene (Issue #365)', () => {
       soundManager?: SoundManager | null
       attach?: boolean
     } = {}
-  ): { scene: HowToScene; backCalls: () => number; playSfx: ReturnType<typeof vi.fn> } {
+  ): {
+    scene: HowToScene
+    backCalls: () => number
+    playSfx: ReturnType<typeof vi.fn>
+  } {
     let count = 0
     const playSfx = vi.fn()
     const scene = new HowToScene({
@@ -354,7 +358,7 @@ describe('HowToScene (Issue #365)', () => {
         // Pixi の Texture.from は resource の型 (HTMLCanvasElement か)
         // で判定するため、実 canvas 要素の getContext だけを差し替える。
         const el = original('canvas') as HTMLCanvasElement
-        el.getContext = (() => ctx) as typeof el.getContext
+        el.getContext = (() => ctx) as unknown as typeof el.getContext
         created.push(el)
         return el
       }
