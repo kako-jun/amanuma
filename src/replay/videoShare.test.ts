@@ -57,14 +57,9 @@ describe('canShareVideoFile (Issue #352)', () => {
     const file = makeFile()
     expect(canShareVideoFile(null, file)).toBe(false)
     expect(canShareVideoFile({}, file)).toBe(false)
+    expect(canShareVideoFile({ share: async () => {} }, file)).toBe(false)
     expect(
-      canShareVideoFile({ share: async () => {} }, file)
-    ).toBe(false)
-    expect(
-      canShareVideoFile(
-        { share: async () => {}, canShare: () => false },
-        file
-      )
+      canShareVideoFile({ share: async () => {}, canShare: () => false }, file)
     ).toBe(false)
     expect(
       canShareVideoFile(
@@ -78,10 +73,7 @@ describe('canShareVideoFile (Issue #352)', () => {
       )
     ).toBe(false)
     expect(
-      canShareVideoFile(
-        { share: async () => {}, canShare: () => true },
-        null
-      )
+      canShareVideoFile({ share: async () => {}, canShare: () => true }, null)
     ).toBe(false)
   })
 })
@@ -113,9 +105,7 @@ describe('NavigatorVideoShare (Issue #352)', () => {
         canShare: () => true,
       },
     })
-    await expect(videoShare.shareFile(makeBlob(), FILENAME)).rejects.toBe(
-      abort
-    )
+    await expect(videoShare.shareFile(makeBlob(), FILENAME)).rejects.toBe(abort)
   })
 
   it('navigator が無い環境では canShareFile が false で shareFile は throw する', async () => {

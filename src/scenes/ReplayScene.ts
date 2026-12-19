@@ -25,11 +25,17 @@
  * 既存 3 行の y は変えず、スタックは上へだけ伸びる)。ダウンロードは
  * 再生状態に触らない (再生中・ポーズ中とも再生を止めない)。
  * 動画レコーダが使える環境では、さらにその上に「動画」行が加わる
- * (Issue #345: タップで step 0 から自動再生 + 録画を開始し、録画中は
- * 「停止」表示に切り替わる。再タップ / 最終ステップ表示後
- * 1 インターバル経過 (再生中のときだけ数える) / 「もどる」離脱 /
- * setReplay 差し替え / destroy で停止を開始し、保存は停止完了時に
- * 非同期で完了する)。再生 SE も Issue #345 で入り、前進ステップで
+ * (Issue #345 で録画行を追加、Issue #352 で自動エンコード化:
+ * リプレイを開いた (setReplay) 時点で step 0 の自動再生に追随して
+ * エンコードが自動で始まり、行は状態表示と導線を兼ねる —
+ * エンコード中は「作成中」、完了後は保持中の動画への導線として
+ * 共有できる環境では「シェア」・できない環境では「保存」。
+ * エンコード中の手動操作 (一時停止 / 再生・前へ・次へ) と動画行の
+ * 再タップはエンコード取消 (破棄) で、「もどる」離脱 / setReplay
+ * 差し替え / destroy でも保持分ごと破棄する。エンコードは
+ * 最終ステップ表示後 1 インターバル経過 (再生中のときだけ数える)
+ * で完了し、完成した Blob はシーンが最大 1 個だけ保持する)。
+ * 再生 SE も Issue #345 で入り、前進ステップで
  * その手の再計算結果に応じた効果音を鳴らす (後退・初期表示は無音)。
  * 手動のステップ移動 (「前へ」「次へ」行とキーボード ←/→) は
  * 自動ポーズを伴う (Issue #318 追加指示: 前 / 後を選んだら自動的に
@@ -51,7 +57,9 @@
  * メイン段と同一 (OPERABLE_FONT_SIZE_PX) に統一した。ただし対戦
  * リプレイの操作行は Issue #252 のスコープ例外として行ごとに
  * 縮小する (P2 盤面の右端へ被らないため: 一時停止 / 再生行 26px、
- * 棋譜行 45px、前へ / 次へ行 41px、動画行 35px (Issue #345)。導出は
+ * 棋譜行 45px、前へ / 次へ行 41px、動画行 20px (Issue #345 で 35px
+ * として追加、Issue #352 で状態ラベル「作成中」/ "ENCODING" の
+ * 実測により再導出)。導出は
  * {@link BATTLE_PAUSE_FONT_SIZE_PX} /
  * {@link BATTLE_KIFU_FONT_SIZE_PX} /
  * {@link BATTLE_STEP_FONT_SIZE_PX} /
@@ -106,6 +114,7 @@ import { onLanguageChange } from '../lib/language'
 import type { ComputedMoveOutcome } from '../kifu/replay'
 import type { SoundManager } from '../audio/SoundManager'
 import type { ReplayVideoRecorderLike } from '../replay/videoRecorder'
+import type { ReplayVideoShareLike } from '../replay/videoShare'
 
 /** 自動送りの間隔 [ms] (Issue #168)。 */
 export const REPLAY_STEP_INTERVAL_MS = 800
@@ -169,8 +178,13 @@ const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
  * #318 と同じ手法・同じ書体スタック 700):
  * - 50px: en 'PREV' = 129.1px / 'NEXT' = 129.6px / 'PAUSE' = 160.6px /
  *   'RESUME' = 206.9px / 'KIFU' = 117.4px、ja「棋譜」= 100.0px。
- *   動画行 (Issue #345、同計測系で追加実測): en 'VIDEO' = 152.4px /
- *   'STOP' = 131.6px、ja「動画」「停止」= 100.0px。
+ *   動画行 (Issue #345 で追加実測、Issue #352 で状態ラベルの追加に
+ *   伴い再実測): en 'VIDEO' = 152.4px / 'ENCODING' = 263.0px /
+ *   'SHARE' = 165.9px / 'SAVE' = 124.0px、ja「動画」= 100.0px /
+ *   「作成中」= 150.0px / 「シェア」= 150.0px / 「保存」= 100.0px。
+ *   (Issue #352 の再実測は Noto Sans CJK Bold の advance 幅による
+ *   計測で、既記録の Canvas 実測値 (VIDEO 152.4 / RESUME 206.9 /
+ *   STOP 131.6 等) と ±0.1px 以内で一致することを照合済み。)
  * - ja「前へ」「次へ」は未実測だが、同書体・同サイズで実測済みの
  *   ja「棋譜」(全角 2 字) = 100.0px と同じ全角 2 字 = 2em のため
  *   100.0px 級。ja「一時停止」は全角 4 字 = 4em で 50px 時 200px
@@ -186,12 +200,12 @@ const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
  * よって各行の最大は 前へ = 129.1 (en)、次へ = 129.6 (en)、
  * 一時停止 / 再生 = 206.9 (en 'RESUME'、50px) / 120.0 (対戦側、
  * 上記の通り旧 29px 時点の実測値を保持した安全側の上限)、
- * 棋譜 = 117.4 (en)、動画 = 152.4 (en 'VIDEO'、Issue #345)。
- * 動画行だけは実測最大が下限 140 を超えるため、判定幅は 152.4 に
+ * 棋譜 = 117.4 (en)、動画 = 263.0 (en 'ENCODING'、Issue #352)。
+ * 動画行だけは実測最大が下限 140 を超えるため、判定幅は 263.0 に
  * なる (#337 / #340 の原則がそのまま効く)。他の行は全て下限
  * (140 / 240) 未満のため、現行フォントでは判定は下限のまま
- * 変わらない (それで正しい)。動画行の対戦側 (35px、Issue #345 の
- * スコープ例外) の実測最大は 106.7 (en 'VIDEO'、152.4 × 35/50)
+ * 変わらない (それで正しい)。動画行の対戦側 (20px、Issue #352 の
+ * スコープ例外) の実測最大は 105.2 (en 'ENCODING'、263.0 × 20/50)
  * で下限未満のため、棋譜行らと同じく引き直しは不要である。
  */
 export const PREV_BUTTON_MAX_DISPLAY_WIDTH_PX = 129.1
@@ -207,11 +221,13 @@ export const PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX = 120.0
 /** 棋譜行の実測最大表示幅 [px] (Issue #340)。 */
 export const KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX = 117.4
 /**
- * 動画行の実測最大表示幅 [px] (Issue #345、定数方式は Issue #340)。
- * 全言語・全状態 (動画 / 停止) の最大は en 'VIDEO' = 152.4 で、
- * 下限 140 を超える唯一の行のため、判定幅は本値になる。
+ * 動画行の実測最大表示幅 [px] (Issue #345、定数方式は Issue #340、
+ * Issue #352 で状態ラベルの追加に伴い再実測)。
+ * 全言語・全状態 (動画 / 作成中 / 保存 / シェア) の最大は
+ * en 'ENCODING' = 263.0 で、下限 140 を超える唯一の行のため、
+ * 判定幅は本値になる。
  */
-export const VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX = 152.4
+export const VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX = 263.0
 
 /**
  * 対戦リプレイの棋譜行だけのフォントサイズ [px] (Issue #252 の
@@ -261,21 +277,21 @@ const battleStepHoverStyle = clickableHoverTextStyle(BATTLE_STEP_FONT_SIZE_PX)
 
 /**
  * 対戦リプレイの動画行だけのフォントサイズ [px] (Issue #252 の
- * スコープ例外、Issue #345 で追加)。
+ * スコープ例外、Issue #345 で追加、Issue #352 で再導出)。
  *
  * 一時停止行と同じ 108px 予算 (スタック右端 392 − P2 盤面右端
- * 276 − 隙間 8) に対する実測 (本番ビルド + ヘッドレス Chrome の
- * Canvas 計測、書体は clickableStyle のスタック・700、50px 時点):
- * ja「動画」= 100.0px / ja「停止」= 100.0px は予算内だが、
- * en「VIDEO」= 152.4px / en「STOP」= 131.6px はどちらも予算超過
- * (同じ計測系で en「RESUME」= 206.8px となり Issue #252 の
- * 206.9px と一致するため計測系は信頼できる)。支配的なのは
- * en「VIDEO」で、35px では 152.4 × (35/50) = 106.7px ≤ 108px
- * (左端 285.3、隙間 9.3px)、36px では 109.7px > 108px で不可の
- * ため 35px とする (en「STOP」は 35px で 92.1px、ja は両ラベル
- * とも 70.0px)。シングルリプレイの動画行は 50px のまま変えない。
+ * 276 − 隙間 8) に対する実測 (50px 時点): Issue #345 時点では
+ * ja「動画」= 100.0px / en「VIDEO」= 152.4px が支配的で 35px
+ * だったが、Issue #352 で状態ラベル (作成中 / 保存 / シェア) が
+ * 増え、en「ENCODING」= 263.0px が新たな支配値になった
+ * (ja「作成中」「シェア」= 150.0px、en「SHARE」= 165.9px、
+ * en「SAVE」= 124.0px、ja「保存」= 100.0px)。20px では
+ * 263.0 × (20/50) = 105.2px ≤ 108px (左端 286.8、隙間 10.8px)、
+ * 21px では 110.5px > 108px で不可のため 20px とする
+ * (en「SHARE」は 20px で 66.4px、ja は最長でも 60.0px)。
+ * シングルリプレイの動画行は 50px のまま変えない。
  */
-const BATTLE_VIDEO_FONT_SIZE_PX = 35
+const BATTLE_VIDEO_FONT_SIZE_PX = 20
 
 /** 対戦リプレイの動画行専用のスタイル対 (Issue #252 / #345)。 */
 const battleVideoBaseStyle = clickableTextStyle(BATTLE_VIDEO_FONT_SIZE_PX)
@@ -309,11 +325,29 @@ export interface ReplaySceneOptions {
   /**
    * リプレイ動画レコーダ (Issue #345、任意)。渡され、かつ
    * `isSupported()` が true の場合だけ、スタック最上段に「動画」行
-   * が出る。実体は main.ts が canvas / SE タップ / ダウンロードを
-   * 配線した `ReplayVideoRecorder` で、テストでは
+   * が出る。実体は main.ts が canvas / SE タップを配線した
+   * `ReplayVideoRecorder` で、テストでは
    * `ReplayVideoRecorderLike` のフェイクを注入できる。
+   * Issue #352: エンコードは `setReplay` で自動開始し、完了した
+   * Blob はレコーダの完了 callback から `acceptEncodedVideo` で
+   * 受け取ってシーンが保持する。
    */
   videoRecorder?: ReplayVideoRecorderLike | null
+  /**
+   * 完成動画のファイル共有 (Issue #352、任意)。渡され、かつ保持中
+   * の動画を共有できる環境では、ready 状態の動画行が「シェア」に
+   * なり、タップで共有シートを開く。実体は main.ts が配線する
+   * `NavigatorVideoShare` で、テストではフェイクを注入できる。
+   * 未注入なら共有不可として扱う (ラベルは「保存」になる)。
+   */
+  videoShare?: ReplayVideoShareLike | null
+  /**
+   * 完成動画のダウンロード (Issue #352、任意)。共有できない環境で
+   * ready 状態の動画行 (ラベル「保存」) がタップされたときに、
+   * 保持中の Blob とファイル名で呼ばれる。実ダウンロードは
+   * main.ts が `downloadBlobFile` で行う。
+   */
+  onDownloadVideo?: (blob: Blob, filename: string) => void
 }
 
 /**
@@ -396,10 +430,29 @@ export class ReplayScene extends Container {
   private outcomes: readonly ComputedMoveOutcome[] = []
   /**
    * 最終ステップ表示後の経過 [ms] (Issue #345)。録画中・再生中・
-   * 末尾到達のときだけ積算し、1 インターバル経過で録画を自動停止
-   * する判定に使う。
+   * 末尾到達のときだけ積算し、1 インターバル経過でエンコードを
+   * 自動完了する判定に使う。
    */
   private recordingTailMs = 0
+  /**
+   * 完成した動画の保持 (Issue #352)。エンコード完了時に
+   * `acceptEncodedVideo` で受け取り、最大 1 個だけ保持する
+   * (ready 状態の根拠)。setReplay 差し替え・離脱・destroy で
+   * 破棄する。サイズは #345 実測で ≈1.09 MB/分 のため、保持が
+   * 常に 1 個なら追加の上限は設けない。
+   */
+  private encodedVideo: { blob: Blob; filename: string } | null = null
+  /** 共有シート表示中の再入防止 (Issue #352)。 */
+  private videoShareInFlight = false
+  /**
+   * 完了停止 / 破棄停止を要求済みか (Issue #352)。停止は非同期に
+   * 完了するため、完了までは `isRecording()` が true のままになり、
+   * `update` の tail 判定が停止を再要求し続ける。要求済みフラグで
+   * 間引き、録画終了通知と開始時に戻す (実レコーダ側の二重委譲
+   * ガードと二重化するが、シーンの状態としても「停止要求中」を
+   * 1 回だけにする)。
+   */
+  private videoStopRequested = false
   /** 現在のリプレイの棋譜ダウンロードハンドラ (未セットなら null)。 */
   private kifuYamlHandler: (() => void) | null = null
   /** 左上の「もどる」(Issue #235、BackButton 扱い)。 */
@@ -408,7 +461,8 @@ export class ReplayScene extends Container {
   /**
    * レコーダの録画終了通知の購読解除関数 (Issue #345)。停止は
    * 非同期に完了するため、`stop()` 直後のラベル引き直しでは足りず、
-   * 実際に終わった通知で「動画」へ戻す。レコーダ未注入なら null。
+   * 実際に終わった通知で状態に合わせたラベルへ引き直す。
+   * レコーダ未注入なら null。
    */
   private readonly unsubVideoEnded: (() => void) | null
 
@@ -489,15 +543,17 @@ export class ReplayScene extends Container {
     this.kifuYamlHandler = opts.onKifuYaml ?? null
     kifu.container.visible = this.kifuYamlHandler !== null
     this.addChild(kifu.container)
-    // 動画録画行 (Issue #345): レコーダが注入され、この環境で
-    // 録画できるときだけ出す。タップで step 0 から自動再生しつつ
-    // 録画し、録画中はラベルが「停止」に切り替わる (録画中表示を
-    // 兼ねる)。スタックでは棋譜行より上の最上段に入る。
+    // 動画行 (Issue #345、Issue #352 で自動エンコード化): レコーダ
+    // が注入され、この環境で録画できるときだけ出す。エンコードは
+    // setReplay で自動開始し、行は状態表示と導線を兼ねる
+    // (待機「動画」/ エンコード中「作成中」/ ready「シェア」または
+    // 「保存」)。タップの意味は状態で変わる (handleVideoRowTap)。
+    // スタックでは棋譜行より上の最上段に入る。
     const video = this.makeButton(
       t('replayVideo'),
       140,
       VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX,
-      () => this.toggleVideoRecording()
+      () => this.handleVideoRowTap()
     )
     this.videoButton = video
     let videoSupported = false
@@ -512,13 +568,14 @@ export class ReplayScene extends Container {
     // 録画終了の通知を購読する (Issue #345): MediaRecorder の停止は
     // 非同期 (onstop まで isRecording() が true のまま) で、エラー
     // 復帰もシーン側からは見えないため、stop() 直後の
-    // refreshVideoLabel だけではラベルが「停止」に残る。実際に
+    // refreshVideoLabel だけではラベルが「作成中」に残る。実際に
     // 終わった通知で引き直す。購読自体が throw する壊れた注入でも
     // 構築は止めない (isSupported の防御と同じ流儀)。
     let unsubVideoEnded: (() => void) | null = null
     try {
       unsubVideoEnded =
         opts.videoRecorder?.onRecordingEnded(() => {
+          this.videoStopRequested = false
           this.refreshVideoLabel()
         }) ?? null
     } catch {
@@ -531,9 +588,8 @@ export class ReplayScene extends Container {
     // なったため、ラベル・想定幅・タップ判定は通常の「もどる」と
     // 同じ既定値でよい (TITLE_BACK_BUTTON_OPTIONS は使わない)。
     // 言語変更時のラベル差し替えは BackButton 自身の購読が担う。
-    // 録画中なら停止を開始してから離脱するため (Issue #345、保存は
-    // 停止完了時に非同期で完了する)、コールバックは handleExit を
-    // 経由させる。
+    // 離脱時はエンコード・保持中の動画を破棄するため (Issue #352)、
+    // コールバックは handleExit を経由させる。
     const exit = new BackButton(() => this.handleExit())
     this.exitButton = exit
     const navPos = backNavPosition(VIEW_W, VIEW_H)
@@ -555,8 +611,8 @@ export class ReplayScene extends Container {
       this.kifuButton.text.text = t('kifuRow')
       // Issue #340: 判定幅は実測最大表示幅の定数 (全言語・全状態の
       // 最大) から決まるため、言語切替では引き直し不要。
-      // 動画行のラベルは録画状態でも文言が変わるため、言語切替時は
-      // 現在の状態に合わせて引き直す (Issue #345)。
+      // 動画行のラベルは状態でも文言が変わるため、言語切替時は
+      // 現在の状態に合わせて引き直す (Issue #345 / #352)。
       this.refreshVideoLabel()
       // 「もどる」のラベルは BackButton 自身の言語購読が差し替える。
       // ステップが読み込まれていればニキシー表示も更新する
@@ -627,9 +683,9 @@ export class ReplayScene extends Container {
    * 一時停止 / 再生行だけが、`setReplay` がスタイル対の差し替えに
    * 合わせて状態ごとの定数で引き直す。
    * 実測値と導出根拠は PREV_BUTTON_MAX_DISPLAY_WIDTH_PX 等の
-   * 定数コメント参照。現行フォントでは動画行 (152.4 > 下限 140)
+   * 定数コメント参照。現行フォントでは動画行 (263.0 > 下限 140)
    * を除き実測最大が全て下限未満のため、判定は下限 (140 / 240)
-   * のまま変わらない。動画行の判定幅は 152.4 になる。
+   * のまま変わらない。動画行の判定幅は 263.0 になる。
    */
   private applyButtonHitWidth(
     button: ControlButton,
@@ -688,6 +744,10 @@ export class ReplayScene extends Container {
    * `outcomes` (Issue #345) は着手ごとの再計算結果で、前進ステップ
    * の再生 SE の発音マッピングに使う。省略時は空 (= SE の根拠なし)
    * として扱う。
+   *
+   * Issue #352: 前リプレイのエンコード・保持動画は破棄し、新しい
+   * リプレイではステップ確定後に全編エンコードを自動で開始する
+   * (自動再生に追随する。開始失敗時は待機状態のまま)。
    */
   setReplay(
     initialStates: GameState[],
@@ -695,10 +755,10 @@ export class ReplayScene extends Container {
     onKifuYaml?: () => void,
     outcomes?: readonly ComputedMoveOutcome[]
   ): void {
-    // 差し替え時は、録画中なら先に停止を開始する (Issue #345:
-    // 録画した対局の動画を、別のリプレイ表示で失わない。保存は
-    // 停止完了時に非同期で完了する)。
-    this.stopVideoRecording()
+    // 差し替え時は、前リプレイのエンコード・保持動画を破棄する
+    // (Issue #352: 動画はそのリプレイを開いている間だけの保持で、
+    // 別の対局へ持ち越さない)。
+    this.discardVideo()
     this.outcomes = outcomes ?? []
     this.kifuYamlHandler = onKifuYaml ?? null
     this.kifuButton.container.visible = this.kifuYamlHandler !== null
@@ -791,6 +851,14 @@ export class ReplayScene extends Container {
     }
     this.buildNixieDisplays(playerCount, boardW, boardH)
     this.showStep()
+    // Issue #352: リプレイを開いた時点で全編エンコードを自動で
+    // 開始する (裏で自動再生して録画する形: 再生は上の
+    // setPaused(false) で既に始まっており、エンコードは画面の
+    // 再生に追随する)。開始に失敗しても待機状態のままで、
+    // 動画行タップで手動開始できる。
+    if (this.videoSupported && this.steps.length > 0) {
+      this.startVideoEncoding()
+    }
   }
 
   /**
@@ -888,7 +956,7 @@ export class ReplayScene extends Container {
     return this.kifuButton
   }
 
-  /** 動画録画行 (テスト・観測用、Issue #345)。 */
+  /** 動画行 (テスト・観測用、Issue #345 / #352)。 */
   get videoRecordButton(): ControlButton {
     return this.videoButton
   }
@@ -901,6 +969,22 @@ export class ReplayScene extends Container {
   /** 録画中か (Issue #345)。 */
   get isVideoRecording(): boolean {
     return this.opts.videoRecorder?.isRecording() ?? false
+  }
+
+  /**
+   * 動画の状態 (Issue #352、テスト・観測用): エンコード中
+   * (encoding) / 完成した動画を保持中 (ready) / 待機 (idle)。
+   * 停止処理中 (onstop 未着) はエンコード中のままになる。
+   */
+  get videoState(): 'idle' | 'encoding' | 'ready' {
+    if (this.isVideoRecording) return 'encoding'
+    if (this.encodedVideo !== null) return 'ready'
+    return 'idle'
+  }
+
+  /** 完成した動画を保持しているか (Issue #352、テスト・観測用)。 */
+  get hasEncodedVideo(): boolean {
+    return this.encodedVideo !== null
   }
 
   /** 現在のリプレイに棋譜ダウンロード行が出ているか (Issue #318)。 */
@@ -923,34 +1007,71 @@ export class ReplayScene extends Container {
     return this.paused
   }
 
-  /** 自動送りの一時停止 / 再開を切り替える。 */
+  /**
+   * 自動送りの一時停止 / 再開を切り替える。
+   *
+   * Issue #352: エンコード中の手動操作はエンコード取消 (破棄) に
+   * なるため、入口で録画を破棄する。取消フックはユーザー操作の
+   * 入口 (本メソッド / `stepForward` / `stepBack`) にだけ置き、
+   * 内部的な状態変更 (`setReplay` 自身の一時停止解除や自動送り)
+   * が使う `setPaused` には置かない。
+   */
   togglePlayPause(): void {
+    this.cancelVideoEncoding()
     this.setPaused(!this.paused)
   }
 
-  /** 動画行のラベルを録画状態へ追随させる (録画中表示を兼ねる)。 */
+  /**
+   * 動画行のラベルを状態へ追随させる (Issue #352)。行は状態表示と
+   * 導線を兼ねる: エンコード中は「作成中」、ready では共有できる
+   * 環境で「シェア」・できない環境で「保存」、それ以外は「動画」。
+   */
   private refreshVideoLabel(): void {
-    this.videoButton.text.text = this.isVideoRecording
-      ? t('replayVideoStop')
-      : t('replayVideo')
+    if (this.isVideoRecording) {
+      this.videoButton.text.text = t('replayVideoEncoding')
+    } else if (this.encodedVideo !== null) {
+      this.videoButton.text.text = this.canShareEncodedVideo()
+        ? t('replayVideoShare')
+        : t('replayVideoSave')
+    } else {
+      this.videoButton.text.text = t('replayVideo')
+    }
+  }
+
+  /** 保持中の動画をこの環境でファイル共有できるか (Issue #352)。 */
+  private canShareEncodedVideo(): boolean {
+    const share = this.opts.videoShare
+    const video = this.encodedVideo
+    if (!share || video === null) return false
+    try {
+      return share.canShareFile(video.blob, video.filename)
+    } catch {
+      return false
+    }
   }
 
   /**
-   * 動画行のタップ (Issue #345)。録画中なら停止して保存する。
-   * 録画中でなければ、step 0 へ戻して自動再生しながら録画を開始
-   * する。開始に失敗した場合は状態を一切変えない (先に開始を試し、
-   * 成功してからステップと再生状態を動かす)。
+   * 動画行のタップ (Issue #352)。意味は状態で変わる:
+   * - エンコード中: エンコード取消 (破棄)
+   * - ready: 共有 (主導線) またはダウンロード (フォールバック)
+   * - 待機: step 0 へ戻して自動再生しながらエンコードを開始する
+   *   (#345 の手動開始。自動開始が失敗したときの再試行口でもある)
+   *
+   * 待機からの開始に失敗した場合は状態を一切変えない (先に開始を
+   * 試し、成功してからステップと再生状態を動かす)。
    */
-  toggleVideoRecording(): void {
+  handleVideoRowTap(): void {
     if (!this.videoSupported) return
     if (this.isVideoRecording) {
-      this.stopVideoRecording()
+      this.cancelVideoEncoding()
+      return
+    }
+    if (this.encodedVideo !== null) {
+      this.shareOrDownloadEncodedVideo()
       return
     }
     if (this.steps.length === 0) return
-    const recorder = this.opts.videoRecorder
-    if (!recorder) return
-    if (!recorder.start()) return
+    if (!this.startVideoEncoding()) return
     this.stepIndex = 0
     this.elapsedSinceStepMs = 0
     this.recordingTailMs = 0
@@ -960,27 +1081,117 @@ export class ReplayScene extends Container {
   }
 
   /**
-   * 録画を停止して保存する (Issue #345)。録画中でなければ何も
-   * しない。保存自体はレコーダの停止完了時に callback 経由で行う。
-   * 「もどる」離脱と `setReplay` 差し替えからも呼ばれる。
-   *
-   * ラベル: 直後の refreshVideoLabel は停止が同期で完了する注入
-   * (テストフェイク等) のためのもので、実レコーダでは停止完了
-   * (onstop) までは「停止」のままになり、コンストラクタで購読した
-   * 録画終了通知が来た時点で「動画」へ戻る。
+   * エンコードを開始する (Issue #352)。成功したら true。
+   * `setReplay` の自動開始と動画行タップの手動開始の共通部
+   * (ステップの頭出しは手動開始側だけが開始成功後に行う)。
    */
-  stopVideoRecording(): void {
+  private startVideoEncoding(): boolean {
+    if (!this.videoSupported) return false
+    const recorder = this.opts.videoRecorder
+    if (!recorder) return false
+    if (!recorder.start()) return false
+    this.videoStopRequested = false
+    this.refreshVideoLabel()
+    return true
+  }
+
+  /**
+   * エンコード取消 (Issue #352)。エンコード中の手動操作
+   * (一時停止 / 再生・前へ・次へ・動画行) の入口から呼ぶ。録画は
+   * 破棄停止し、動画は保持しない。エンコード中でなければ何も
+   * しない (ready の保持には影響しない)。ラベルは破棄停止の
+   * 完了通知でも引き直される。
+   */
+  private cancelVideoEncoding(): void {
     if (!this.isVideoRecording) return
+    this.videoStopRequested = true
+    this.opts.videoRecorder?.abort()
+    this.refreshVideoLabel()
+  }
+
+  /**
+   * 完成した動画の受け取り (Issue #352)。レコーダの完了 callback
+   * から main.ts 経由で呼ばれる。Blob は最大 1 個だけ保持し、
+   * ready 状態の根拠になる。保存 / 共有はここでは行わない
+   * (ready 状態で動画行がタップされたときに行う)。
+   */
+  acceptEncodedVideo(blob: Blob, filename: string): void {
+    this.encodedVideo = { blob, filename }
+    this.refreshVideoLabel()
+  }
+
+  /**
+   * ready 状態の動画行タップ (Issue #352): 共有できる環境では
+   * Web Share API のファイル共有 (主導線)、できない環境では
+   * ダウンロード (フォールバック)。どちらも保持は続け、繰り返し
+   * 使える。共有はタップのジェスチャから直接呼び、シート表示中
+   * の再タップ (再入) は無視する。シートのキャンセル
+   * (AbortError) を含め、共有の成否で状態は変わらない。
+   */
+  private shareOrDownloadEncodedVideo(): void {
+    const video = this.encodedVideo
+    if (video === null) return
+    if (this.videoShareInFlight) return
+    const share = this.opts.videoShare
+    if (share && this.canShareEncodedVideo()) {
+      this.videoShareInFlight = true
+      let result: Promise<void>
+      try {
+        result = share.shareFile(video.blob, video.filename)
+      } catch {
+        this.videoShareInFlight = false
+        return
+      }
+      result.then(
+        () => {
+          this.videoShareInFlight = false
+        },
+        () => {
+          // AbortError (シートのキャンセル) はエラー扱いしない。
+          // その他の失敗でも ready のまま (状態遷移しない)。
+          this.videoShareInFlight = false
+        }
+      )
+      return
+    }
+    this.opts.onDownloadVideo?.(video.blob, video.filename)
+  }
+
+  /**
+   * エンコードの完了停止 (Issue #352)。最終ステップ表示後の
+   * tail 経過で `update` から呼ぶ。停止が完了するとレコーダの
+   * 完了 callback 経由で Blob を受け取り、ready になる。
+   * 停止処理中はエンコード中表示のままで、ラベルは完了受け取り
+   * と終了通知で引き直される。
+   */
+  private completeVideoEncoding(): void {
+    if (!this.isVideoRecording) return
+    if (this.videoStopRequested) return
+    this.videoStopRequested = true
     this.opts.videoRecorder?.stop()
     this.refreshVideoLabel()
   }
 
   /**
-   * 終了経路 (Issue #345): 録画中なら停止を開始してから終了する
-   * (保存は停止完了時に非同期で完了する)。
+   * 動画の破棄 (Issue #352)。エンコード中なら破棄停止し、ready
+   * なら保持中の Blob を捨てる。「もどる」離脱・`setReplay`
+   * 差し替え・destroy の共通後始末 (#345 の「離脱時に停止して
+   * 保存」は廃止した)。
+   */
+  private discardVideo(): void {
+    this.cancelVideoEncoding()
+    if (this.encodedVideo !== null) {
+      this.encodedVideo = null
+      this.refreshVideoLabel()
+    }
+  }
+
+  /**
+   * 終了経路 (Issue #352): エンコード・保持中の動画を破棄して
+   * から終了する。
    */
   private handleExit(): void {
-    this.stopVideoRecording()
+    this.discardVideo()
     this.opts.onExit()
   }
 
@@ -1014,17 +1225,24 @@ export class ReplayScene extends Container {
    * 「動けたときだけポーズする」条件分岐にすると、操作したのに
    * ポーズ状態が場合によって違う、という非一貫な挙動になるため、
    * 動けるかどうかを見てポーズを省くことはしない。
+   *
+   * Issue #352: エンコード中の手動ステップはエンコード取消
+   * (破棄) を伴う (入口で `cancelVideoEncoding` を呼ぶ。自動送り
+   * の `advanceStep` は通らないため取消にならない)。
    */
   stepForward(): void {
+    this.cancelVideoEncoding()
     this.setPaused(true)
     this.advanceStep()
   }
 
   /**
    * 手動で 1 手戻す (先頭では止まる)。自動ポーズは `stepForward`
-   * と同じ (無条件の `setPaused(true)` を含む)。
+   * と同じ (無条件の `setPaused(true)` を含む)。エンコード取消も
+   * `stepForward` と同じ (Issue #352)。
    */
   stepBack(): void {
+    this.cancelVideoEncoding()
     this.setPaused(true)
     this.retreatStep()
   }
@@ -1085,10 +1303,12 @@ export class ReplayScene extends Container {
         }
       }
     }
-    // 録画の自動停止 (Issue #345): 最終ステップを表示してから
-    // 1 インターバル経過したら停止して保存する。ポーズ中は積算
-    // しない (手動ステップ / ポーズの間も録画は継続する仕様で、
-    // 再開後に末尾で留まればそこから数え直す)。
+    // エンコードの自動完了 (Issue #345 / #352): 最終ステップを
+    // 表示してから 1 インターバル経過したら停止して完了させ、
+    // Blob を保持して ready にする。ポーズ中は積算しない
+    // (Issue #352 以降、ポーズ操作自体がエンコード取消になるため
+    // エンコード中にポーズ状態へ入る経路は無いが、判定は従来
+    // 通り残す)。
     if (
       this.isVideoRecording &&
       !this.paused &&
@@ -1097,7 +1317,7 @@ export class ReplayScene extends Container {
     ) {
       this.recordingTailMs += deltaMS
       if (this.recordingTailMs >= REPLAY_STEP_INTERVAL_MS) {
-        this.stopVideoRecording()
+        this.completeVideoEncoding()
       }
     }
     const ticker = { deltaMS } as Ticker
@@ -1196,15 +1416,13 @@ export class ReplayScene extends Container {
   }
 
   override destroy(options?: Parameters<Container['destroy']>[0]): void {
-    // destroy はシーンの最終離脱 (Issue #345)。他の離脱経路
-    // (「もどる」の handleExit / setReplay 差し替え) がどちらも
-    // 「録画中なら停止を開始する」流儀なので、destroy でも単に
-    // 停止 (破棄) するのではなく同じく停止を開始してから畳む —
-    // 利用者が明示的に始めた録画を、保存先のないまま宙に浮かせて
-    // 消す理由はない。保存はレコーダの onstop → onSave で非同期に
-    // 完了するため、super.destroy() の前に stop を呼べば足りる
-    // (ラベル追随も破棄前のここでなら安全)。
-    this.stopVideoRecording()
+    // destroy はシーンの最終離脱 (Issue #352)。他の離脱経路
+    // (「もどる」の handleExit / setReplay 差し替え) と同じく、
+    // エンコード中なら破棄停止し、保持中の動画も捨ててから畳む
+    // (#345 の「離脱時に停止して保存」は廃止した: 動画はリプレイを
+    // 開いている間だけの保持で、保存 / 共有は ready 状態の動画行
+    // から利用者が明示的に行う)。
+    this.discardVideo()
     this.unsubVideoEnded?.()
     this.unsubLanguage()
     super.destroy(options ?? { children: true })

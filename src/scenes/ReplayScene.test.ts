@@ -2388,35 +2388,44 @@ describe('ReplayScene 操作行の判定幅 = 実測記録の定数方式 (Issue
 
 // ----------------------------------------------------------------------
 // Issue #345: 動画行・録画フロー (テスト設計書 N345-RP 系)。
+// Issue #352 で自動エンコード化に伴い全面読み替え: エンコードは
+// setReplay で自動開始し、完了した Blob はシーンが保持する
+// (ready)。動画行は状態表示 (動画 / 作成中 / 保存 / シェア) と
+// 導線を兼ね、手動操作 (一時停止 / 再生・前へ・次へ) はエンコード
+// 取消 (破棄) になる。
 // レコーダは ReplayVideoRecorderLike のフェイクを注入する。フェイクの
-// stop() は保存 callback (saves) と録画終了通知を同期で発火させる
-// (実レコーダの onstop → onSave に相当する観測 seam)。
+// stop() は録画終了通知と完了受け渡し (saves + wireTo 経由で
+// シーンの acceptEncodedVideo へ) を同期で発火させる (実レコーダの
+// onstop → onComplete に相当する観測 seam)。abort() は受け渡し
+// なしで終了通知だけを発火させる。
 // `asyncStop: true` のフェイクは実 MediaRecorder の非同期停止を
-// 再現する: stop() 直後は録画中のままで、completeStop() で初めて
-// 保存と終了通知が来る (RP-22 が使う)。
-//
-// 設計書からの読み替え:
-// - RP-13: 自動停止の tail 積算は再生中のみ (実装仕様)。手動で最終
-//   ステップへ進めた場合はポーズが伴うため、再開後 1 インターバルで
-//   停止する形に読み替えて固定する。
-// - RP-21: destroy() は他の離脱経路 (タイトルへ / setReplay 差し替え)
-//   と同じく「録画中なら停止して保存」する。本ケースは設計書の最小
-//   pin (例外なし + 録画残留なし) に加え、停止・保存がちょうど 1 回
-//   起きることまで固定する。
+// 再現する: stop() / abort() 直後は録画中のままで、completeStop()
+// で初めて完了 (破棄の場合は受け渡しなし) と終了通知が来る
+// (RP-15 / RP-22 が使う)。
 // ----------------------------------------------------------------------
 
 import type { ReplayVideoRecorderLike } from '../replay/videoRecorder'
+import type { ReplayVideoShareLike } from '../replay/videoShare'
 import type { SoundManager } from '../audio/SoundManager'
 import type { ComputedMoveOutcome } from '../kifu/replay'
+
+/** フェイクが完了受け渡しでシーンへ渡す動画のファイル名。 */
+const FAKE_VIDEO_FILENAME = 'amanuma-replay-20261219-030405.webm'
 
 interface FakeRecorder {
   recorder: ReplayVideoRecorderLike
   start: ReturnType<typeof vi.fn>
   stop: ReturnType<typeof vi.fn>
+  abort: ReturnType<typeof vi.fn>
   saves: ReturnType<typeof vi.fn>
   setStartResult: (v: boolean) => void
   /** 非同期停止フェイク (asyncStop) で保留中の停止を完了させる。 */
   completeStop: () => void
+  /**
+   * main.ts の onComplete 配線相当: 完了 Blob の受け渡し先を
+   * シーンの acceptEncodedVideo へつなぐ。
+   */
+  wireTo: (scene: ReplayScene) => void
 }
 
 function makeFakeRecorder(
@@ -2425,6 +2434,8 @@ function makeFakeRecorder(
   let recording = false
   let startResult = true
   let stopPending = false
+  let pendingDiscard = false
+  let deliver: ((blob: Blob, filename: string) => void) | null = null
   const endedListeners = new Set<() => void>()
   const notifyEnded = (): void => {
     for (const listener of [...endedListeners]) listener()
@@ -2432,6 +2443,21 @@ function makeFakeRecorder(
   const saves = vi.fn(() => {
     opts.order?.push('save')
   })
+  const finishStop = (): void => {
+    recording = false
+    stopPending = false
+    const discard = pendingDiscard
+    pendingDiscard = false
+    // 実レコーダと同じ順序: 終了通知 → 完了受け渡し。
+    notifyEnded()
+    if (!discard) {
+      saves()
+      deliver?.(
+        new Blob(['fake-video'], { type: 'video/webm' }),
+        FAKE_VIDEO_FILENAME
+      )
+    }
+  }
   const start = vi.fn(() => {
     if (!startResult) return false
     recording = true
@@ -2441,20 +2467,29 @@ function makeFakeRecorder(
     if (!recording) return
     if (opts.asyncStop) {
       // 実 MediaRecorder 相当: stop() 直後は録画中のままで、停止の
-      // 完了 (保存 + 終了通知) は completeStop() で後から来る。
+      // 完了 (受け渡し + 終了通知) は completeStop() で後から来る。
+      // 停止処理中の再 stop は実ラッパの二重委譲ガード相当に no-op。
+      if (stopPending) return
       stopPending = true
+      pendingDiscard = false
+      return
+    }
+    finishStop()
+  })
+  const abort = vi.fn(() => {
+    if (!recording) return
+    if (opts.asyncStop) {
+      // 破棄停止も onstop 経由で完了する (受け渡しは起きない)。
+      stopPending = true
+      pendingDiscard = true
       return
     }
     recording = false
-    saves()
     notifyEnded()
   })
   const completeStop = (): void => {
     if (!stopPending) return
-    stopPending = false
-    recording = false
-    saves()
-    notifyEnded()
+    finishStop()
   }
   return {
     recorder: {
@@ -2462,6 +2497,7 @@ function makeFakeRecorder(
       isRecording: () => recording,
       start,
       stop,
+      abort,
       onRecordingEnded: (listener: () => void) => {
         endedListeners.add(listener)
         return () => {
@@ -2471,11 +2507,15 @@ function makeFakeRecorder(
     },
     start,
     stop,
+    abort,
     saves,
     setStartResult: (v: boolean) => {
       startResult = v
     },
     completeStop,
+    wireTo: (scene: ReplayScene) => {
+      deliver = (blob, filename) => scene.acceptEncodedVideo(blob, filename)
+    },
   }
 }
 
@@ -2513,14 +2553,19 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
       fake?: FakeRecorder
       onExit?: () => void
       noRecorder?: boolean
+      videoShare?: ReplayVideoShareLike
+      onDownloadVideo?: (blob: Blob, filename: string) => void
     } = {}
   ): ReplayScene {
+    const fake = opts.noRecorder ? undefined : (opts.fake ?? makeFakeRecorder())
     const scene = new ReplayScene({
       onExit: opts.onExit ?? vi.fn(),
-      videoRecorder: opts.noRecorder
-        ? undefined
-        : (opts.fake ?? makeFakeRecorder()).recorder,
+      videoRecorder: fake?.recorder,
+      videoShare: opts.videoShare,
+      onDownloadVideo: opts.onDownloadVideo,
     })
+    // main.ts の onComplete 配線相当 (完了 Blob はシーンが保持する)。
+    fake?.wireTo(scene)
     scenes.push(scene)
     return scene
   }
@@ -2557,18 +2602,23 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     return buttons.map(b => b.container.y)
   }
 
-  it('N345-RP-01: 対応時は動画行が出て (ja)、ラベル「動画」がちょうど 1 つで getter と一致する', () => {
-    const scene = makeScene()
+  it('N345-RP-01: 対応時は動画行が出て、setReplay で自動開始されラベル「作成中」がちょうど 1 つで getter と一致する (Issue #352)', () => {
+    const fake = makeFakeRecorder()
+    const scene = makeScene({ fake })
     threeStep(scene)
     expect(scene.hasVideoRecording).toBe(true)
     expect(scene.videoRecordButton.container.visible).toBe(true)
-    expect(scene.videoRecordButton.text.text).toBe('動画')
-    const matches = collectTexts(scene).filter(t => t.text === '動画')
+    // リプレイを開いた時点でエンコードが自動開始している。
+    expect(fake.start).toHaveBeenCalledTimes(1)
+    expect(scene.isVideoRecording).toBe(true)
+    expect(scene.videoState).toBe('encoding')
+    expect(scene.videoRecordButton.text.text).toBe('作成中')
+    const matches = collectTexts(scene).filter(t => t.text === '作成中')
     expect(matches).toHaveLength(1)
     expect(matches[0]).toBe(scene.videoRecordButton.text)
   })
 
-  it('N345-RP-02: 未対応 / 注入なしでは動画行を出さず、スタックは従来の行数・y のまま', () => {
+  it('N345-RP-02: 未対応 / 注入なしでは動画行を出さず、エンコードも始まらず、スタックは従来の行数・y のまま', () => {
     // 注入なし。
     const plain = makeScene({ noRecorder: true })
     threeStep(plain)
@@ -2580,13 +2630,13 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     expect(videoTexts).toHaveLength(1)
     expect(videoTexts[0].parent?.visible).toBe(false)
 
-    // 未対応フェイク + 棋譜あり: 4 行のまま。
-    const unsupported = makeScene({
-      fake: makeFakeRecorder({ supported: false }),
-    })
+    // 未対応フェイク + 棋譜あり: 4 行のまま、start も呼ばれない。
+    const unsupportedFake = makeFakeRecorder({ supported: false })
+    const unsupported = makeScene({ fake: unsupportedFake })
     threeStep(unsupported, vi.fn())
     expect(unsupported.hasVideoRecording).toBe(false)
     expect(unsupported.videoRecordButton.container.visible).toBe(false)
+    expect(unsupportedFake.start).not.toHaveBeenCalled()
     expect(stackYs(unsupported, true)).toEqual([87, 147, 207, 267])
   })
 
@@ -2601,8 +2651,10 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
       ints.playPauseButton,
       ints.nextButton,
     ]
+    // Issue #352: setReplay でエンコードが自動開始しているため、
+    // 動画行のラベルは「作成中」。
     expect(buttons.map(b => b.text.text)).toEqual([
-      '動画',
+      '作成中',
       '棋譜',
       '前へ',
       '一時停止',
@@ -2626,7 +2678,7 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     ).toEqual([147, 207, 267])
   })
 
-  it('N345-RP-05: シングルの動画行は 50px・共有スタイルで、判定幅は #340 方式の max(下限 140, 実測最大 152.4)、hover で対が切り替わる', () => {
+  it('N345-RP-05: シングルの動画行は 50px・共有スタイルで、判定幅は #340 方式の max(下限 140, 実測最大 263.0)、hover で対が切り替わる', () => {
     const scene = makeScene()
     threeStep(scene)
     const ints = internals345Of(scene)
@@ -2642,9 +2694,10 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     expect(video.text.cursor).toBe('pointer')
     expect(video.text.anchor.x).toBe(1)
     expect(video.text.anchor.y).toBe(0.5)
-    // Issue #340 合流: 動画行の実測最大 152.4 (en 'VIDEO') は下限
-    // 140 を超える唯一の行のため、判定幅はスロット幅ではなく
-    // VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX になる。
+    // Issue #340 合流: 動画行の実測最大 263.0 (en 'ENCODING'、
+    // Issue #352 で再実測) は下限 140 を超える唯一の行のため、
+    // 判定幅はスロット幅ではなく VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX
+    // になる。
     expect(video.text.hitArea).toEqual(
       new Rectangle(
         -VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX,
@@ -2660,17 +2713,19 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     expect(video.text.style).toBe(video.baseStyle)
   })
 
-  it('N345-RP-06: 対戦の動画行は例外 35px で、4 状態の最長ラベル (en VIDEO) が予算 108px 内の最大の整数 px である', () => {
+  it('N345-RP-06: 対戦の動画行は例外 20px で、全状態の最長ラベル (en ENCODING) が予算 108px 内の最大の整数 px である (Issue #352)', () => {
     // 予算: スタック右端 392 − P2 盤面右端 276 − 隙間 8 = 108px。
     const BUDGET_PX = 392 - 276 - 8
     expect(BUDGET_PX).toBe(108)
     // 50px 時点の実測 (ReplayScene.ts の導出): ja「動画」100.0 /
-    // en「VIDEO」152.4 / ja「停止」100.0 / en「STOP」131.6。
-    const widthsAt50 = [100.0, 152.4, 100.0, 131.6]
+    // 「作成中」150.0 / 「保存」100.0 / 「シェア」150.0、
+    // en「VIDEO」152.4 / 「ENCODING」263.0 / 「SAVE」124.0 /
+    // 「SHARE」165.9。
+    const widthsAt50 = [100.0, 150.0, 100.0, 150.0, 152.4, 263.0, 124.0, 165.9]
     const widest = Math.max(...widthsAt50)
-    expect(widest * (35 / 50)).toBeLessThanOrEqual(BUDGET_PX)
-    expect(widest * (36 / 50)).toBeGreaterThan(BUDGET_PX)
-    expect(392 - widest * (35 / 50) - 276).toBeGreaterThanOrEqual(8)
+    expect(widest * (20 / 50)).toBeLessThanOrEqual(BUDGET_PX)
+    expect(widest * (21 / 50)).toBeGreaterThan(BUDGET_PX)
+    expect(392 - widest * (20 / 50) - 276).toBeGreaterThanOrEqual(8)
 
     const scene = makeScene()
     scene.setReplay(
@@ -2678,22 +2733,22 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
       [[stateWith(10), stateWith(20)]]
     )
     const video = scene.videoRecordButton
-    expect(video.text.style.fontSize).toBe(35)
-    expect(video.baseStyle.fontSize).toBe(35)
-    expect(video.hoverStyle.fontSize).toBe(35)
+    expect(video.text.style.fontSize).toBe(20)
+    expect(video.baseStyle.fontSize).toBe(20)
+    expect(video.hoverStyle.fontSize).toBe(20)
     expect(video.text.style).toBe(video.baseStyle)
   })
 
-  it('N345-RP-07: 対戦 → シングル → 対戦の差し替え往復で動画行の例外 (35px) が適用・解除され残留しない', () => {
+  it('N345-RP-07: 対戦 → シングル → 対戦の差し替え往復で動画行の例外 (20px) が適用・解除され残留しない', () => {
     const scene = makeScene()
     scene.setReplay(
       [stateWith(0), stateWith(0)],
       [[stateWith(10), stateWith(20)]]
     )
     const video = scene.videoRecordButton
-    expect(video.text.style.fontSize).toBe(35)
-    expect(video.baseStyle.fontSize).toBe(35)
-    expect(video.hoverStyle.fontSize).toBe(35)
+    expect(video.text.style.fontSize).toBe(20)
+    expect(video.baseStyle.fontSize).toBe(20)
+    expect(video.hoverStyle.fontSize).toBe(20)
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
     expect(video.text.style.fontSize).toBe(50)
     expect(video.baseStyle.fontSize).toBe(50)
@@ -2702,9 +2757,9 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
       [stateWith(0), stateWith(0)],
       [[stateWith(10), stateWith(20)]]
     )
-    expect(video.text.style.fontSize).toBe(35)
-    expect(video.baseStyle.fontSize).toBe(35)
-    expect(video.hoverStyle.fontSize).toBe(35)
+    expect(video.text.style.fontSize).toBe(20)
+    expect(video.baseStyle.fontSize).toBe(20)
+    expect(video.hoverStyle.fontSize).toBe(20)
   })
 
   it('N345-RP-08: hover 中の setReplay 差し替えでも動画行の hover グローが落ちない', () => {
@@ -2717,310 +2772,373 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
       [stateWith(0), stateWith(0)],
       [[stateWith(10), stateWith(20)]]
     )
-    expect(video.baseStyle.fontSize).toBe(35)
+    expect(video.baseStyle.fontSize).toBe(20)
     expect(video.text.style).toBe(video.hoverStyle)
-    expect(video.text.style.fontSize).toBe(35)
+    expect(video.text.style.fontSize).toBe(20)
     video.text.emit('pointerout', {} as FederatedPointerEvent)
     expect(video.text.style).toBe(video.baseStyle)
-    expect(video.text.style.fontSize).toBe(35)
+    expect(video.text.style.fontSize).toBe(20)
   })
 
-  it('N345-RP-09: 録画開始は step 0 + 自動再生 + ラベル「停止」で、Recorder.start がちょうど 1 回呼ばれる', () => {
+  it('N345-RP-09: エンコードは setReplay で自動開始し、step 0 + 自動再生 + ラベル「作成中」で start がちょうど 1 回呼ばれる (Issue #352)', () => {
     const fake = makeFakeRecorder()
     const scene = makeScene({ fake })
     threeStep(scene)
-    // ステップ 1 まで進めてポーズした状態から開始する。
-    scene.stepForward()
-    expect(scene.currentStep).toBe(1)
-    expect(scene.isPaused).toBe(true)
-    tapVideo(scene)
     expect(fake.start).toHaveBeenCalledTimes(1)
     expect(scene.currentStep).toBe(0)
     expect(scene.isPaused).toBe(false)
     expect(internals345Of(scene).playPauseButton.text.text).toBe('一時停止')
-    expect(scene.videoRecordButton.text.text).toBe('停止')
+    expect(scene.videoRecordButton.text.text).toBe('作成中')
     expect(scene.isVideoRecording).toBe(true)
+    expect(scene.videoState).toBe('encoding')
   })
 
-  it('N345-RP-10: 最終ステップ表示中からでも録画開始は頭 (step 0) から始まる', () => {
+  it('N345-RP-10: 待機状態からの動画行タップは最終ステップ表示中からでも頭 (step 0) からエンコードを開始する (Issue #352)', () => {
     const fake = makeFakeRecorder()
     const scene = makeScene({ fake })
     threeStep(scene)
+    // エンコード中のタップで取消して待機に戻す。
+    tapVideo(scene)
+    expect(fake.abort).toHaveBeenCalledTimes(1)
+    expect(scene.videoState).toBe('idle')
+    expect(scene.videoRecordButton.text.text).toBe('動画')
+    // 最終ステップまで自動再生で進める。
     scene.update(REPLAY_STEP_INTERVAL_MS)
     scene.update(REPLAY_STEP_INTERVAL_MS)
     expect(scene.currentStep).toBe(2)
+    // タップで step 0 から再びエンコードが始まる。
     tapVideo(scene)
-    expect(fake.start).toHaveBeenCalledTimes(1)
+    expect(fake.start).toHaveBeenCalledTimes(2)
     expect(scene.currentStep).toBe(0)
     expect(scene.isPaused).toBe(false)
     expect(scene.isVideoRecording).toBe(true)
-    expect(scene.videoRecordButton.text.text).toBe('停止')
+    expect(scene.videoRecordButton.text.text).toBe('作成中')
   })
 
-  it('N345-RP-11: 再タップで停止して保存し、ラベルが「動画」に戻り、再生状態は変わらない', () => {
+  it('N345-RP-11: ready では動画行タップで保持 Blob をダウンロードし、保持は続いて繰り返し保存できる (Issue #352)', () => {
     const fake = makeFakeRecorder()
-    const scene = makeScene({ fake })
+    const onDownloadVideo = vi.fn()
+    const scene = makeScene({ fake, onDownloadVideo })
     threeStep(scene)
-    tapVideo(scene)
-    expect(scene.isVideoRecording).toBe(true)
-    tapVideo(scene)
+    // 放置して全編エンコードを完了させる (末尾 + 1 インターバル)。
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
     expect(fake.stop).toHaveBeenCalledTimes(1)
     expect(fake.saves).toHaveBeenCalledTimes(1)
-    expect(scene.videoRecordButton.text.text).toBe('動画')
-    expect(scene.isVideoRecording).toBe(false)
-    // 停止操作は再生に干渉しない (ステップ・ポーズとも不変)。
-    expect(scene.currentStep).toBe(0)
-    expect(scene.isPaused).toBe(false)
+    expect(scene.videoState).toBe('ready')
+    expect(scene.hasEncodedVideo).toBe(true)
+    // 共有未注入の環境ではラベルは「保存」(ダウンロード導線)。
+    expect(scene.videoRecordButton.text.text).toBe('保存')
+    tapVideo(scene)
+    expect(onDownloadVideo).toHaveBeenCalledTimes(1)
+    const [blob, filename] = onDownloadVideo.mock.calls[0] as [Blob, string]
+    expect(blob).toBeInstanceOf(Blob)
+    expect(filename).toBe(FAKE_VIDEO_FILENAME)
+    // ダウンロードしても保持は続き、もう一度保存できる。
+    expect(scene.videoState).toBe('ready')
+    tapVideo(scene)
+    expect(onDownloadVideo).toHaveBeenCalledTimes(2)
+    expect(onDownloadVideo.mock.calls[1][0]).toBe(blob)
   })
 
-  it('N345-RP-12: 自動停止は最終ステップ到達直後ではなく、そこから 1 インターバル経過した時点で 1 回だけ起きる', () => {
+  it('N345-RP-12: 自動完了は最終ステップ到達直後ではなく、そこから 1 インターバル経過した時点で 1 回だけ起き、ready になる (Issue #352)', () => {
     const fake = makeFakeRecorder()
     const scene = makeScene({ fake })
     threeStep(scene)
-    tapVideo(scene)
-    // 400ms 刻みで最終ステップへ到達させる。
+    // 400ms 刻みで最終ステップへ到達させる (自動開始済み)。
     scene.update(400)
     scene.update(400)
     expect(scene.currentStep).toBe(1)
     scene.update(400)
     scene.update(400)
     expect(scene.currentStep).toBe(2)
-    // 到達直後 (tail 400ms) ではまだ停止しない。
+    // 到達直後 (tail 400ms) ではまだ完了しない。
     expect(fake.saves).not.toHaveBeenCalled()
     expect(scene.isVideoRecording).toBe(true)
     scene.update(399)
     expect(fake.saves).not.toHaveBeenCalled()
-    // 到達から 1 インターバル (800ms) で停止 + 保存が 1 回。
+    // 到達から 1 インターバル (800ms) で完了し ready になる。
     scene.update(1)
     expect(fake.stop).toHaveBeenCalledTimes(1)
     expect(fake.saves).toHaveBeenCalledTimes(1)
-    expect(scene.videoRecordButton.text.text).toBe('動画')
+    expect(scene.videoState).toBe('ready')
+    expect(scene.videoRecordButton.text.text).toBe('保存')
     expect(scene.isVideoRecording).toBe(false)
     scene.update(10_000)
     expect(fake.saves).toHaveBeenCalledTimes(1)
   })
 
-  it('N345-RP-13: 最終到達前はどれだけ経っても自動停止せず、手動到達後は再開から 1 インターバルで停止する', () => {
+  it('N345-RP-13: 最終到達前はどれだけ経っても自動完了しない (Issue #352)', () => {
     const fake = makeFakeRecorder()
     const scene = makeScene({ fake })
     threeStep(scene)
-    tapVideo(scene)
-    // 最終ステップ到達前: 大きな update でも (1 回で 1 手しか進まず)
-    // 自動停止しない。
+    // 1 回の update では 1 手しか進まないため、大きな update でも
+    // 末尾到達前は完了しない。
     scene.update(100_000)
     expect(scene.currentStep).toBe(1)
     expect(fake.saves).not.toHaveBeenCalled()
     expect(scene.isVideoRecording).toBe(true)
-    // 手動で最終ステップへ (自動ポーズが伴う)。ポーズ中は tail が
-    // 積算されないため、大きな update でも停止しない。
-    scene.stepForward()
-    expect(scene.currentStep).toBe(2)
-    expect(scene.isPaused).toBe(true)
-    scene.update(100_000)
-    expect(fake.saves).not.toHaveBeenCalled()
-    // 再開後、最終ステップ表示のまま 1 インターバルで自動停止する。
-    scene.togglePlayPause()
-    scene.update(400)
-    expect(fake.saves).not.toHaveBeenCalled()
-    scene.update(400)
-    expect(fake.saves).toHaveBeenCalledTimes(1)
-    expect(scene.isVideoRecording).toBe(false)
+    expect(scene.videoState).toBe('encoding')
   })
 
-  it('N345-RP-14: 初期局面だけのリプレイでも録画開始から 1 インターバルで自動停止 + 保存する', () => {
+  it('N345-RP-14: 初期局面だけのリプレイでも自動開始から 1 インターバルで自動完了し ready になる (Issue #352)', () => {
     const fake = makeFakeRecorder()
     const scene = makeScene({ fake })
     scene.setReplay([stateWith(0)], [])
     expect(scene.stepCount).toBe(1)
-    tapVideo(scene)
+    // 開いた時点で自動開始している。
+    expect(fake.start).toHaveBeenCalledTimes(1)
     expect(scene.isVideoRecording).toBe(true)
-    // 開始直後は停止しない。
     expect(fake.saves).not.toHaveBeenCalled()
     scene.update(400)
     expect(fake.saves).not.toHaveBeenCalled()
     scene.update(400)
     expect(fake.stop).toHaveBeenCalledTimes(1)
     expect(fake.saves).toHaveBeenCalledTimes(1)
+    expect(scene.videoState).toBe('ready')
     expect(scene.isVideoRecording).toBe(false)
   })
 
-  it('N345-RP-15: 録画中の離脱 (もどる / Esc) では停止を開始してから onExit が発火し、保存は停止完了 (onstop) 時に完了する', () => {
-    // 実 MediaRecorder の停止は非同期 (asyncStop フェイク): 離脱時は
-    // 「停止を開始してから onExit」が実態で、保存は停止完了時に
-    // 遅れて完了する (旧 pin の「保存が onExit より先」は同期フェイク
-    // でのみ成り立つ順序だったため、レビュー S1 で実態へ直した)。
-    const order: string[] = []
-    const fake = makeFakeRecorder({ order, asyncStop: true })
-    const onExit = vi.fn(() => {
-      order.push('exit')
-    })
+  it('N345-RP-15: エンコード中の離脱 (もどる / Esc) では破棄停止してから onExit が発火し、停止完了後も受け渡しは起きない (Issue #352)', () => {
+    const fake = makeFakeRecorder({ asyncStop: true })
+    const onExit = vi.fn()
     const scene = makeScene({ fake, onExit })
     threeStep(scene)
-    tapVideo(scene)
+    expect(scene.isVideoRecording).toBe(true)
     tapTitle(scene)
-    // 停止は開始されたが未完了: onExit が先に発火し、保存はまだ。
-    expect(fake.stop).toHaveBeenCalledTimes(1)
+    // 破棄停止を開始してから onExit が発火する。
+    expect(fake.abort).toHaveBeenCalledTimes(1)
+    expect(fake.stop).not.toHaveBeenCalled()
     expect(onExit).toHaveBeenCalledTimes(1)
-    expect(order).toEqual(['exit'])
     expect(fake.saves).not.toHaveBeenCalled()
-    // 停止完了 (onstop) の時点で保存が完了する (離脱後でも保存は
-    // レコーダ側で完結する)。
+    // 停止完了 (onstop) 後も破棄のため受け渡しは起きない。
     fake.completeStop()
-    expect(order).toEqual(['exit', 'save'])
-    expect(fake.saves).toHaveBeenCalledTimes(1)
+    expect(fake.saves).not.toHaveBeenCalled()
+    expect(scene.hasEncodedVideo).toBe(false)
 
-    // Esc (cancel) 経由でも同じ順序。
-    const order2: string[] = []
-    const fake2 = makeFakeRecorder({ order: order2, asyncStop: true })
-    const onExit2 = vi.fn(() => {
-      order2.push('exit')
-    })
+    // Esc (cancel) 経由でも同じ。
+    const fake2 = makeFakeRecorder({ asyncStop: true })
+    const onExit2 = vi.fn()
     const scene2 = makeScene({ fake: fake2, onExit: onExit2 })
     threeStep(scene2)
-    tapVideo(scene2)
     const kb = fakeKeyboard()
     const unsub = scene2.attachInputs(kb.keyboard)
     kb.dispatch('cancel')
     unsub()
-    expect(fake2.stop).toHaveBeenCalledTimes(1)
+    expect(fake2.abort).toHaveBeenCalledTimes(1)
     expect(onExit2).toHaveBeenCalledTimes(1)
-    expect(order2).toEqual(['exit'])
-    expect(fake2.saves).not.toHaveBeenCalled()
     fake2.completeStop()
-    expect(order2).toEqual(['exit', 'save'])
-    expect(fake2.saves).toHaveBeenCalledTimes(1)
+    expect(fake2.saves).not.toHaveBeenCalled()
+    expect(scene2.hasEncodedVideo).toBe(false)
   })
 
-  it('N345-RP-16: 録画中の setReplay 差し替えでは旧録画が先に停止・保存され、新リプレイは非録画で始まる', () => {
+  it('N345-RP-16: setReplay 差し替えでは旧エンコードが破棄され、新リプレイは自動開始で始まり、ready の保持も差し替えで破棄される (Issue #352)', () => {
     const fake = makeFakeRecorder()
     const scene = makeScene({ fake })
     threeStep(scene)
-    tapVideo(scene)
     expect(scene.isVideoRecording).toBe(true)
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
-    expect(fake.stop).toHaveBeenCalledTimes(1)
-    expect(fake.saves).toHaveBeenCalledTimes(1)
+    expect(fake.abort).toHaveBeenCalledTimes(1)
+    expect(fake.saves).not.toHaveBeenCalled()
+    // 新リプレイ側で自動開始が改めて呼ばれる。
+    expect(fake.start).toHaveBeenCalledTimes(2)
     expect(scene.currentStep).toBe(0)
     expect(scene.isPaused).toBe(false)
-    expect(scene.videoRecordButton.text.text).toBe('動画')
-    expect(scene.isVideoRecording).toBe(false)
-    // 新リプレイ側で旧 Recorder への余分な呼び出しは起きない。
-    expect(fake.start).toHaveBeenCalledTimes(1)
-    expect(fake.stop).toHaveBeenCalledTimes(1)
+    expect(scene.isVideoRecording).toBe(true)
+    expect(scene.videoRecordButton.text.text).toBe('作成中')
+    // ready まで進めてから差し替えると、保持中の動画も破棄され、
+    // 新リプレイのエンコードが始まる。
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.videoState).toBe('ready')
+    expect(scene.hasEncodedVideo).toBe(true)
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    expect(scene.hasEncodedVideo).toBe(false)
+    expect(scene.videoState).toBe('encoding')
   })
 
-  it('N345-RP-17: 録画開始が失敗するとステップ・ポーズ・両ラベルはタップ前と同一で、復旧後の再タップで開始できる', () => {
+  it('N345-RP-17: 自動開始が失敗すると待機状態のままで、復旧後の動画行タップで開始できる (Issue #352)', () => {
     const fake = makeFakeRecorder()
     fake.setStartResult(false)
     const scene = makeScene({ fake })
     threeStep(scene)
-    scene.stepForward()
-    expect(scene.currentStep).toBe(1)
-    expect(scene.isPaused).toBe(true)
-    tapVideo(scene)
     expect(fake.start).toHaveBeenCalledTimes(1)
-    expect(scene.currentStep).toBe(1)
-    expect(scene.isPaused).toBe(true)
-    expect(internals345Of(scene).playPauseButton.text.text).toBe('再生')
-    expect(scene.videoRecordButton.text.text).toBe('動画')
     expect(scene.isVideoRecording).toBe(false)
-    expect(fake.saves).not.toHaveBeenCalled()
-    // 復旧後の再タップでは通常どおり開始できる。
-    fake.setStartResult(true)
-    tapVideo(scene)
-    expect(scene.isVideoRecording).toBe(true)
+    expect(scene.videoState).toBe('idle')
+    expect(scene.videoRecordButton.text.text).toBe('動画')
+    // setReplay 自体の再生状態は通常通り (step 0・自動再生)。
     expect(scene.currentStep).toBe(0)
     expect(scene.isPaused).toBe(false)
+    expect(fake.saves).not.toHaveBeenCalled()
+    // 復旧後のタップでは通常どおり開始できる。
+    fake.setStartResult(true)
+    tapVideo(scene)
+    expect(fake.start).toHaveBeenCalledTimes(2)
+    expect(scene.isVideoRecording).toBe(true)
+    expect(scene.videoRecordButton.text.text).toBe('作成中')
   })
 
-  it('N345-RP-18: 録画中の手動ステップ / ポーズ操作は録画を止めない', () => {
+  it('N345-RP-18: エンコード中の手動ステップ / ポーズ操作はエンコード取消 (破棄) になり、操作自体は通常通り効く (Issue #352)', () => {
     const fake = makeFakeRecorder()
     const scene = makeScene({ fake })
     threeStep(scene)
-    tapVideo(scene)
+    expect(scene.isVideoRecording).toBe(true)
+    // 次へ: 取消 + 自動ポーズでその手に留まる。
     scene.stepForward()
+    expect(fake.abort).toHaveBeenCalledTimes(1)
+    expect(scene.isVideoRecording).toBe(false)
+    expect(scene.videoState).toBe('idle')
+    expect(scene.videoRecordButton.text.text).toBe('動画')
     expect(scene.currentStep).toBe(1)
     expect(scene.isPaused).toBe(true)
-    expect(fake.stop).not.toHaveBeenCalled()
+    expect(fake.saves).not.toHaveBeenCalled()
+    // 手動で再開 → 一時停止トグルでも取消になる。
+    tapVideo(scene)
     expect(scene.isVideoRecording).toBe(true)
-    expect(scene.videoRecordButton.text.text).toBe('停止')
     scene.togglePlayPause()
-    expect(scene.isPaused).toBe(false)
-    scene.stepBack()
-    expect(scene.currentStep).toBe(0)
-    expect(fake.stop).not.toHaveBeenCalled()
+    expect(fake.abort).toHaveBeenCalledTimes(2)
+    expect(scene.isVideoRecording).toBe(false)
+    expect(scene.isPaused).toBe(true)
+    // 手動で再開 → 前へでも取消になる。
+    tapVideo(scene)
     expect(scene.isVideoRecording).toBe(true)
-    expect(scene.videoRecordButton.text.text).toBe('停止')
+    scene.stepBack()
+    expect(fake.abort).toHaveBeenCalledTimes(3)
+    expect(scene.isVideoRecording).toBe(false)
+    expect(fake.saves).not.toHaveBeenCalled()
   })
 
-  it('N345-RP-19: 言語切替は非録画時 (動画 ⇄ VIDEO)・録画時 (停止 ⇄ STOP) とも追随し、録画は止まらない', () => {
+  it('N345-RP-19: 言語切替は待機 (動画 ⇄ VIDEO)・エンコード中 (作成中 ⇄ ENCODING)・ready (保存 ⇄ SAVE) とも追随し、エンコードは止まらない (Issue #352)', () => {
     const fake = makeFakeRecorder()
+    fake.setStartResult(false)
     const scene = makeScene({ fake })
     threeStep(scene)
     expect(scene.videoRecordButton.text.text).toBe('動画')
     setLanguage('en')
     expect(scene.videoRecordButton.text.text).toBe('VIDEO')
-    tapVideo(scene)
-    expect(scene.videoRecordButton.text.text).toBe('STOP')
     setLanguage('ja')
-    expect(scene.videoRecordButton.text.text).toBe('停止')
-    expect(fake.stop).not.toHaveBeenCalled()
+    // エンコード中。
+    fake.setStartResult(true)
+    tapVideo(scene)
+    expect(scene.videoRecordButton.text.text).toBe('作成中')
+    setLanguage('en')
+    expect(scene.videoRecordButton.text.text).toBe('ENCODING')
+    expect(fake.abort).not.toHaveBeenCalled()
     expect(scene.isVideoRecording).toBe(true)
+    // ready (共有未注入のため保存ラベル)。
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.videoState).toBe('ready')
+    expect(scene.videoRecordButton.text.text).toBe('SAVE')
+    setLanguage('ja')
+    expect(scene.videoRecordButton.text.text).toBe('保存')
     // destroy 後の言語切替は例外がない (破棄済み Text は text が
     // null になるため、文言の不変はここでは観測しない)。
     scene.destroy()
     expect(() => setLanguage('en')).not.toThrow()
   })
 
-  it('N345-RP-20: 録画中に棋譜行をタップしても録画は継続し、動画行の状態は棋譜行へ影響しない', () => {
+  it('N345-RP-20: エンコード中に棋譜行をタップしてもエンコードは継続し、動画行の状態は棋譜行へ影響しない (Issue #352)', () => {
     const fake = makeFakeRecorder()
     const onKifuYaml = vi.fn()
     const scene = makeScene({ fake })
     threeStep(scene, onKifuYaml)
     const kifuY = scene.kifuDownloadButton.container.y
-    tapVideo(scene)
     expect(scene.isVideoRecording).toBe(true)
     scene.kifuDownloadButton.text.emit('pointertap', stubPointerEvent)
     expect(onKifuYaml).toHaveBeenCalledTimes(1)
-    expect(fake.stop).not.toHaveBeenCalled()
+    expect(fake.abort).not.toHaveBeenCalled()
     expect(scene.isVideoRecording).toBe(true)
     expect(scene.kifuDownloadButton.container.y).toBe(kifuY)
     expect(scene.kifuDownloadButton.text.text).toBe('棋譜')
   })
 
-  it('N345-RP-21: 録画中の destroy は例外なく、録画を停止して保存し、録画は残留しない', () => {
+  it('N345-RP-21: エンコード中の destroy は例外なく、録画を破棄して残留しない (Issue #352)', () => {
     const fake = makeFakeRecorder()
     const scene = makeScene({ fake })
     threeStep(scene)
-    tapVideo(scene)
     expect(scene.isVideoRecording).toBe(true)
     expect(() => scene.destroy()).not.toThrow()
-    // destroy も他の離脱経路と同じ「停止して保存」: stop と保存が
-    // ちょうど 1 回ずつ起き、レコーダは録画中のまま残らない。
-    expect(fake.stop).toHaveBeenCalledTimes(1)
-    expect(fake.saves).toHaveBeenCalledTimes(1)
+    expect(fake.abort).toHaveBeenCalledTimes(1)
+    expect(fake.saves).not.toHaveBeenCalled()
     expect(scene.isVideoRecording).toBe(false)
   })
 
-  it('N345-RP-22: 非同期停止では stop 直後はラベル「停止」のままで、完了通知後に「動画」へ戻る', () => {
+  it('N345-RP-22: 非同期停止では完了停止直後はラベル「作成中」のままで、完了通知後に ready (「保存」) へ変わる (Issue #352)', () => {
     const fake = makeFakeRecorder({ asyncStop: true })
     const scene = makeScene({ fake })
     threeStep(scene)
-    tapVideo(scene)
     expect(scene.isVideoRecording).toBe(true)
-    expect(scene.videoRecordButton.text.text).toBe('停止')
-    // 停止タップ: 実 MediaRecorder では onstop まで録画中のまま。
-    tapVideo(scene)
+    expect(scene.videoRecordButton.text.text).toBe('作成中')
+    // 末尾 + 1 インターバルで完了停止が始まるが、実 MediaRecorder
+    // では onstop まで録画中のまま。
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
     expect(fake.stop).toHaveBeenCalledTimes(1)
     expect(scene.isVideoRecording).toBe(true)
     expect(fake.saves).not.toHaveBeenCalled()
-    expect(scene.videoRecordButton.text.text).toBe('停止')
-    // 停止が実際に完了した (終了通知が来た) 時点で保存され、
-    // ラベルが「動画」へ戻る。
+    expect(scene.videoRecordButton.text.text).toBe('作成中')
+    // 停止が実際に完了した (終了通知 + 受け渡し) 時点で ready に
+    // なり、ラベルが「保存」へ変わる。
     fake.completeStop()
     expect(fake.saves).toHaveBeenCalledTimes(1)
     expect(scene.isVideoRecording).toBe(false)
-    expect(scene.videoRecordButton.text.text).toBe('動画')
+    expect(scene.videoState).toBe('ready')
+    expect(scene.videoRecordButton.text.text).toBe('保存')
+  })
+
+  it('N345-RP-23: 共有できる環境では ready のラベルが「シェア」になり、タップで共有が呼ばれ、シート表示中の再タップは無視され、キャンセルでも ready のまま (Issue #352)', async () => {
+    const fake = makeFakeRecorder()
+    const shareGate: {
+      resolve: (() => void) | null
+      reject: ((error: unknown) => void) | null
+    } = { resolve: null, reject: null }
+    const shareFile = vi.fn(
+      (_blob: Blob, _filename: string): Promise<void> =>
+        new Promise<void>((resolve, reject) => {
+          shareGate.resolve = resolve
+          shareGate.reject = reject
+        })
+    )
+    const videoShare: ReplayVideoShareLike = {
+      canShareFile: () => true,
+      shareFile,
+    }
+    const onDownloadVideo = vi.fn()
+    const scene = makeScene({ fake, videoShare, onDownloadVideo })
+    threeStep(scene)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.videoState).toBe('ready')
+    expect(scene.videoRecordButton.text.text).toBe('シェア')
+    // タップで共有が保持 Blob とファイル名で呼ばれる
+    // (ダウンロードには倒れない)。
+    tapVideo(scene)
+    expect(shareFile).toHaveBeenCalledTimes(1)
+    expect(shareFile.mock.calls[0][0]).toBeInstanceOf(Blob)
+    expect(shareFile.mock.calls[0][1]).toBe(FAKE_VIDEO_FILENAME)
+    expect(onDownloadVideo).not.toHaveBeenCalled()
+    // シート表示中 (共有 promise 未解決) の再タップは再入しない。
+    tapVideo(scene)
+    expect(shareFile).toHaveBeenCalledTimes(1)
+    // キャンセル (AbortError) でも ready のまま保持が続く。
+    const abortError = new Error('cancelled')
+    abortError.name = 'AbortError'
+    shareGate.reject?.(abortError)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(scene.videoState).toBe('ready')
+    expect(scene.videoRecordButton.text.text).toBe('シェア')
+    // 決着後は再び共有できる。
+    tapVideo(scene)
+    expect(shareFile).toHaveBeenCalledTimes(2)
+    shareGate.resolve?.()
+    await Promise.resolve()
+    expect(scene.videoState).toBe('ready')
   })
 })
 
@@ -3058,16 +3176,16 @@ describe('ReplayScene の再生 SE マッピング (Issue #345)', () => {
     } = {}
   ): { scene: ReplayScene; playSfx: ReturnType<typeof vi.fn> } {
     const playSfx = vi.fn()
+    const fake = opts.withRecorder ? makeFakeRecorder() : undefined
     const scene = new ReplayScene({
       onExit: vi.fn(),
       soundManager:
         opts.withSound === false
           ? undefined
           : ({ playSfx } as unknown as SoundManager),
-      videoRecorder: opts.withRecorder
-        ? makeFakeRecorder().recorder
-        : undefined,
+      videoRecorder: fake?.recorder,
     })
+    fake?.wireTo(scene)
     scenes.push(scene)
     const snapCount = opts.snapshots ?? 2
     const snaps: GameState[][] = []
@@ -3278,15 +3396,21 @@ describe('ReplayScene の再生 SE マッピング (Issue #345)', () => {
     )
   })
 
-  it('N345-SE-16: 録画開始の step 0 巻き戻しでは鳴らず、その後の自動再生の前進で通常どおり鳴る', () => {
+  it('N345-SE-16: エンコード開始 (自動開始・手動再開) の step 0 巻き戻しでは鳴らず、その後の自動再生の前進で通常どおり鳴る (Issue #352)', () => {
     const { scene, playSfx } = makeSeScene({
       outcomes: [outcome(3, 1), outcome(0, 0)],
       withRecorder: true,
     })
+    // setReplay の自動開始は step 0 の初期表示で、無音。
+    expect(scene.isVideoRecording).toBe(true)
+    expect(playSfx).not.toHaveBeenCalled()
     scene.update(REPLAY_STEP_INTERVAL_MS)
     expect(keysOf(playSfx)).toEqual(['block-clear'])
     playSfx.mockClear()
-    // 動画行タップで録画開始 (step 0 へ巻き戻し): 巻き戻し自体は無音。
+    // 動画行タップで取消 → 再タップで手動再開 (step 0 へ巻き戻し):
+    // 巻き戻し自体は無音。
+    scene.videoRecordButton.text.emit('pointertap', stubPointerEvent)
+    expect(scene.isVideoRecording).toBe(false)
     scene.videoRecordButton.text.emit('pointertap', stubPointerEvent)
     expect(scene.currentStep).toBe(0)
     expect(scene.isVideoRecording).toBe(true)

@@ -277,7 +277,9 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     expect(recorder.start()).toBe(true)
     recorder.stop()
     expect(onComplete).toHaveBeenCalledTimes(1)
-    expect(onComplete.mock.calls[0][1]).toBe('amanuma-replay-20261219-030405.webm')
+    expect(onComplete.mock.calls[0][1]).toBe(
+      'amanuma-replay-20261219-030405.webm'
+    )
   })
 
   it('N345-VR-10: start は captureStream(30) を 1 回呼び、映像+音声トラックを合成し、形式と 1.5Mbps / 96kbps で録画を開始する', () => {
@@ -359,7 +361,9 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     expect(await blob.text()).toBe('aabccc')
     // 実装は選択 MIME (コーデック指定込み) をそのまま Blob type に使う。
     expect(blob.type).toBe('video/webm;codecs=vp9,opus')
-    expect(onComplete.mock.calls[0][1]).toBe('amanuma-replay-20261219-030405.webm')
+    expect(onComplete.mock.calls[0][1]).toBe(
+      'amanuma-replay-20261219-030405.webm'
+    )
     expect(recorder.isRecording()).toBe(false)
   })
 
