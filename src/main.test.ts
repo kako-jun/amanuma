@@ -2356,3 +2356,82 @@ describe('main.ts 静的ガード (Issue #343: リプレイ離脱は結果画面
     expect(mainCode.match(/\.setKifuActions\(/g)).toHaveLength(1)
   })
 })
+
+describe('main.ts 静的ガード (Issue #365: あそびかた遷移)', () => {
+  it("TC365-G47 [S]: onTitleAction の case 'howto' が setActiveScene('howto') + navigateTo('howto') を持つ", () => {
+    const body = functionBody(
+      mainSource,
+      'function onTitleAction(action: TitleAction): void'
+    )
+    const howtoCase = body.slice(
+      body.indexOf("case 'howto':"),
+      body.indexOf("case 'continue':")
+    )
+    expect(howtoCase).toContain("setActiveScene('howto')")
+    expect(howtoCase).toContain("sceneManager.navigateTo('howto')")
+  })
+
+  it("TC365-G48 [S]: HowToScene の onBack が setActiveScene('title') + navigateTo('title') を持つ", () => {
+    const constructed = mainSource.indexOf('new HowToScene(')
+    expect(constructed).toBeGreaterThanOrEqual(0)
+    const onBack = functionBody(
+      mainSource.slice(constructed, constructed + 500),
+      'onBack: () =>'
+    )
+    expect(onBack).toContain("setActiveScene('title')")
+    expect(onBack).toContain("sceneManager.navigateTo('title')")
+  })
+
+  it("TC365-G49 [S]: setActiveScene の case 'howto' は howtoScene.attachInputs(keyboard) を呼び、BGM 切替 (playBgm) を含まない", () => {
+    const body = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    const howtoCase = body.slice(
+      body.indexOf("case 'howto':"),
+      body.indexOf("case 'replay':")
+    )
+    expect(codeOnly(howtoCase)).toContain('howtoScene.attachInputs(keyboard)')
+    // BGM はタイトルの bgm-title を鳴らし続ける (options と同じ流儀)。
+    expect(codeOnly(howtoCase)).not.toContain('playBgm')
+  })
+
+  it("TC365-G50 [S]: リサイズハンドラ (refreshLayout) は layoutModeForScene(..., 'howto') 経由で howtoScene.applyLayout を呼ぶ", () => {
+    const body = functionBody(mainSource, 'function refreshLayout(): void')
+    expect(codeOnly(body)).toContain(
+      "layoutModeForScene(window.innerWidth, window.innerHeight, 'howto')"
+    )
+    expect(codeOnly(body)).toContain(
+      'howtoScene.applyLayout(howtoViewSize.width, howtoViewSize.height)'
+    )
+  })
+
+  it('TC365-G51 [S]: SCENE_TRANSFORMS.howto は { x: 1500, y: 1200, scale: 1 } で、独立ページ (title/single/battle/options/replay) とビュー 800×740 で重ならない', () => {
+    const block = mainSource.slice(
+      mainSource.indexOf('const SCENE_TRANSFORMS = {'),
+      mainSource.indexOf('} as const')
+    )
+    const entries = new Map<string, { x: number; y: number; scale: number }>()
+    for (const m of block.matchAll(
+      /(\w+): \{ x: ([\d.]+), y: ([\d.]+), scale: ([\d.]+) \}/g
+    )) {
+      entries.set(m[1], {
+        x: Number(m[2]),
+        y: Number(m[3]),
+        scale: Number(m[4]),
+      })
+    }
+    expect(entries.get('howto')).toEqual({ x: 1500, y: 1200, scale: 1 })
+    const howto = entries.get('howto')!
+    // result は土台ページへ重ねるオーバーレイ (Issue #150) で独立
+    // ページではないため除き、残りの独立ページとは中心間距離が
+    // ビュー最大寸法 (幅 800 / 高さ 740) 以上に離れていること。
+    for (const key of ['title', 'single', 'battle', 'options', 'replay']) {
+      const other = entries.get(key)!
+      const separated =
+        Math.abs(howto.x - other.x) >= 800 ||
+        Math.abs(howto.y - other.y) >= 740
+      expect(separated, `${key} と howto の分離`).toBe(true)
+    }
+  })
+})
