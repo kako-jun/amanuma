@@ -37,6 +37,14 @@ function ticker(deltaMS: number): Ticker {
   return { deltaMS } as unknown as Ticker
 }
 
+/** private isChaining を読み書きする補助 (PlayerBoard.test.ts の流儀)。 */
+function isChaining(pb: PlayerBoard): boolean {
+  return (pb as unknown as { isChaining: boolean }).isChaining
+}
+function setChaining(pb: PlayerBoard, v: boolean): void {
+  ;(pb as unknown as { isChaining: boolean }).isChaining = v
+}
+
 describe('PlayerBoard.pauseIfPlaying (Issue #342)', () => {
   let pb: PlayerBoard | null = null
 
@@ -157,6 +165,37 @@ describe('PlayerBoard.pauseIfPlaying (Issue #342)', () => {
     for (let i = 0; i < 100; i++) board.update(ticker(16))
 
     expect(state.fallingBlock?.row).toBe(3)
+    expect(board.getState()).toEqual(paused)
+  })
+
+  it('T342-32: fallingBlock が null (次ブロックのスポーン待ち) でも paused 化し、update を回してもスポーンせず局面は不変', () => {
+    const state = freshState()
+    expect(state.fallingBlock).toBeNull()
+    const board = makeBoard(state)
+
+    board.pauseIfPlaying()
+    expect(state.status).toBe('paused')
+    const paused = snapshot(state)
+
+    for (let i = 0; i < 100; i++) board.update(ticker(16))
+
+    expect(state.fallingBlock).toBeNull()
+    expect(board.getState()).toEqual(paused)
+  })
+
+  it('T342-33: 連鎖中 (isChaining) の局面を paused 化すると、update を回しても連鎖・局面が進まない', () => {
+    const state = fallingState()
+    const board = makeBoard(state)
+    setChaining(board, true)
+    expect(isChaining(board)).toBe(true)
+
+    board.pauseIfPlaying()
+    expect(state.status).toBe('paused')
+    const paused = snapshot(state)
+
+    for (let i = 0; i < 100; i++) board.update(ticker(16))
+
+    expect(isChaining(board)).toBe(true)
     expect(board.getState()).toEqual(paused)
   })
 
