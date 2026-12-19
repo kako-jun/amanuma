@@ -2117,6 +2117,7 @@ interface Scene346Internals {
   panelPrevButton: ControlButton
   panelNextButton: ControlButton
   panelNoneText: Text
+  highlightPanel: Container
 }
 const internals346Of = (s: ReplayScene): Scene346Internals =>
   s as unknown as Scene346Internals
@@ -2705,6 +2706,672 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
     expect(scene.currentStep).toBe(0)
     expect(scene.isPaused).toBe(false)
     scene.destroy()
+  })
+})
+
+describe('ReplayScene ハイライトのシェア導線 (Issue #346, RP346-33〜RP346-48)', () => {
+  beforeEach(() => {
+    setLanguage('ja')
+    downloadBlobFileSpy.mockClear()
+    clearNavigatorShare346()
+  })
+  afterEach(() => {
+    setLanguage('ja')
+    clearNavigatorShare346()
+  })
+
+  function clearNavigatorShare346(): void {
+    const nav = window.navigator as unknown as {
+      share?: unknown
+      canShare?: unknown
+    }
+    delete nav.share
+    delete nav.canShare
+  }
+
+  /** navigator.share / canShare を差し替え、スパイを返す。 */
+  function installShareNav346(opts: {
+    canShare: boolean
+    shareImpl?: (data: { files?: File[] }) => Promise<void>
+  }): {
+    share: ReturnType<typeof vi.fn>
+    canShare: ReturnType<typeof vi.fn>
+  } {
+    const share = vi.fn(opts.shareImpl ?? (async () => {}))
+    const canShare = vi.fn(() => opts.canShare)
+    const nav = window.navigator as unknown as {
+      share?: unknown
+      canShare?: unknown
+    }
+    nav.share = share
+    nav.canShare = canShare
+    return { share, canShare }
+  }
+
+  function clipScene346(
+    recorder: FakeClipRecorder346,
+    highlights: ReplayHighlight[],
+    stepTotal = 12
+  ): ReplayScene {
+    const scene = new ReplayScene({
+      onExit: vi.fn(),
+      clipRecorder: recorder as unknown as ReplayGifRecorderLike,
+    })
+    scene.setReplay([stateWith(0)], steps346(stepTotal), undefined, undefined, {
+      highlights,
+    })
+    return scene
+  }
+
+  /** 個別クリップ: stop が呼ばれるまで update し、終了処理を流す。 */
+  async function finishSingleClip346(
+    scene: ReplayScene,
+    recorder: FakeClipRecorder346
+  ): Promise<void> {
+    for (let i = 0; i < 40 && recorder.stop.mock.calls.length === 0; i++) {
+      scene.update(800)
+    }
+    await flushAsync346()
+    await flushAsync346()
+  }
+
+  /** 一括作成: 録画が終わり一時停止へ復帰するまで update + flush を回す。 */
+  async function driveBatch346(
+    scene: ReplayScene,
+    sampleLabel?: (label: string) => void
+  ): Promise<void> {
+    for (let i = 0; i < 600; i++) {
+      if (!scene.isRecordingClip && scene.isPaused) return
+      scene.update(800)
+      await flushAsync346()
+      if (scene.isRecordingClip) {
+        sampleLabel?.(scene.highlightsButton.text.text)
+      }
+    }
+    throw new Error('driveBatch346: 一括作成が終了しなかった')
+  }
+
+  async function bytesOf346(blob: Blob): Promise<Uint8Array> {
+    if (typeof blob.arrayBuffer === 'function') {
+      return new Uint8Array(await blob.arrayBuffer())
+    }
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () =>
+        resolve(new Uint8Array(reader.result as ArrayBuffer))
+      reader.onerror = () => reject(reader.error)
+      reader.readAsArrayBuffer(blob)
+    })
+  }
+
+  /** ZIP をローカルヘッダ列のオフセット辿りでパースする (署名走査はしない)。 */
+  function parseZipEntries346(
+    bytes: Uint8Array
+  ): { name: string; data: Uint8Array }[] {
+    const u16 = (off: number): number => bytes[off] | (bytes[off + 1] << 8)
+    const u32 = (off: number): number =>
+      (bytes[off] |
+        (bytes[off + 1] << 8) |
+        (bytes[off + 2] << 16) |
+        (bytes[off + 3] << 24)) >>>
+      0
+    const entries: { name: string; data: Uint8Array }[] = []
+    let pos = 0
+    while (pos + 4 <= bytes.length && u32(pos) === 0x04034b50) {
+      const nameLen = u16(pos + 26)
+      const extraLen = u16(pos + 28)
+      const size = u32(pos + 18)
+      const name = new TextDecoder().decode(
+        bytes.subarray(pos + 30, pos + 30 + nameLen)
+      )
+      const start = pos + 30 + nameLen + extraLen
+      entries.push({ name, data: bytes.subarray(start, start + size) })
+      pos = start + size
+    }
+    return entries
+  }
+
+  function batchHighlights346(): ReplayHighlight[] {
+    return [3, 5, 7].map(s =>
+      hlOf({ moveIndex: s - 1, stepIndex: s, elapsedMs: s * 800 })
+    )
+  }
+
+  function sequentialRecorder346(): FakeClipRecorder346 {
+    let n = 0
+    return fakeRecorder346({
+      stop: vi.fn(async () => new Blob([`gif-${++n}`], { type: 'image/gif' })),
+    })
+  }
+
+  it('RP346-33: 個別 shared: share 1 回に clipFilename の File が渡り、download は呼ばれず、場面ステップ＋一時停止へ復帰する', async () => {
+    const blob = new Blob(['GIFDATA-33'], { type: 'image/gif' })
+    const recorder = fakeRecorder346({ stop: vi.fn(async () => blob) })
+    const { share } = installShareNav346({ canShare: true })
+    const hl = hlOf({ stepIndex: 5, elapsedMs: 65000 })
+    const scene = clipScene346(recorder, [hl])
+    scene.selectHighlight(hl)
+    await finishSingleClip346(scene, recorder)
+    expect(share).toHaveBeenCalledTimes(1)
+    const files = share.mock.calls[0][0].files as File[]
+    expect(files).toHaveLength(1)
+    expect(files[0].name).toBe('amanuma-clip-chain-1m05s0.gif')
+    expect(files[0].name).toBe(clipFilename(hl, 'gif'))
+    expect(files[0].type).toBe('image/gif')
+    expect(await bytesOf346(files[0])).toEqual(await bytesOf346(blob))
+    expect(downloadBlobFileSpy).not.toHaveBeenCalled()
+    expect(scene.currentStep).toBe(5)
+    expect(scene.isPaused).toBe(true)
+    expect(scene.isRecordingClip).toBe(false)
+    scene.destroy()
+  })
+
+  it('RP346-34: 個別 cancelled: share が AbortError では download されず、例外も漏れず、復帰処理は通常どおり', async () => {
+    const recorder = fakeRecorder346()
+    const { share } = installShareNav346({
+      canShare: true,
+      shareImpl: async () => {
+        throw new DOMException('aborted', 'AbortError')
+      },
+    })
+    const hl = hlOf({ stepIndex: 5, elapsedMs: 65000 })
+    const scene = clipScene346(recorder, [hl])
+    scene.selectHighlight(hl)
+    await finishSingleClip346(scene, recorder)
+    expect(share).toHaveBeenCalledTimes(1)
+    expect(downloadBlobFileSpy).not.toHaveBeenCalled()
+    expect(scene.currentStep).toBe(5)
+    expect(scene.isPaused).toBe(true)
+    expect(scene.highlightsButton.text.text).toBe('ハイライト')
+    scene.destroy()
+  })
+
+  it('RP346-35: 個別 unsupported 変種: canShare が false (share 自体はある) では download 1 回', async () => {
+    const blob = new Blob(['GIFDATA-35'], { type: 'image/gif' })
+    const recorder = fakeRecorder346({ stop: vi.fn(async () => blob) })
+    const { share } = installShareNav346({ canShare: false })
+    const hl = hlOf({ stepIndex: 5, elapsedMs: 65000 })
+    const scene = clipScene346(recorder, [hl])
+    scene.selectHighlight(hl)
+    await finishSingleClip346(scene, recorder)
+    expect(share).not.toHaveBeenCalled()
+    expect(downloadBlobFileSpy).toHaveBeenCalledTimes(1)
+    expect(downloadBlobFileSpy).toHaveBeenCalledWith(
+      'amanuma-clip-chain-1m05s0.gif',
+      blob
+    )
+    expect(scene.currentStep).toBe(5)
+    expect(scene.isPaused).toBe(true)
+    scene.destroy()
+  })
+
+  it('RP346-36: 個別 failed: share が NotAllowedError で reject すると download フォールバック 1 回', async () => {
+    const blob = new Blob(['GIFDATA-36'], { type: 'image/gif' })
+    const recorder = fakeRecorder346({ stop: vi.fn(async () => blob) })
+    const { share } = installShareNav346({
+      canShare: true,
+      shareImpl: async () => {
+        throw new DOMException('not allowed', 'NotAllowedError')
+      },
+    })
+    const hl = hlOf({ stepIndex: 5, elapsedMs: 65000 })
+    const scene = clipScene346(recorder, [hl])
+    scene.selectHighlight(hl)
+    await finishSingleClip346(scene, recorder)
+    expect(share).toHaveBeenCalledTimes(1)
+    expect(downloadBlobFileSpy).toHaveBeenCalledTimes(1)
+    expect(downloadBlobFileSpy).toHaveBeenCalledWith(
+      'amanuma-clip-chain-1m05s0.gif',
+      blob
+    )
+    expect(scene.currentStep).toBe(5)
+    expect(scene.isPaused).toBe(true)
+    scene.destroy()
+  })
+
+  it('RP346-37: 個別 stale (N3): stop 保留中に setReplay すると share は呼ばれず download 1 回、新リプレイに触れない', async () => {
+    let resolveStop!: (blob: Blob | null) => void
+    const stopPromise = new Promise<Blob | null>(resolve => {
+      resolveStop = resolve
+    })
+    const recorder = fakeRecorder346({ stop: vi.fn(() => stopPromise) })
+    const { share } = installShareNav346({ canShare: true })
+    const hl = hlOf({ stepIndex: 5, elapsedMs: 65000 })
+    const scene = clipScene346(recorder, [hl])
+    scene.selectHighlight(hl)
+    for (let i = 0; i < 40 && recorder.stop.mock.calls.length === 0; i++) {
+      scene.update(800)
+    }
+    expect(recorder.stop).toHaveBeenCalledTimes(1)
+    // stop の解決前に世代を進める。
+    scene.setReplay([stateWith(0)], steps346(3))
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    const blob = new Blob(['stale-gif'], { type: 'image/gif' })
+    resolveStop(blob)
+    await flushAsync346()
+    await flushAsync346()
+    // 世代が stale なため canShare=true でも share は出さず DL に落とす。
+    expect(share).not.toHaveBeenCalled()
+    expect(downloadBlobFileSpy).toHaveBeenCalledTimes(1)
+    expect(downloadBlobFileSpy).toHaveBeenCalledWith(
+      'amanuma-clip-chain-1m05s0.gif',
+      blob
+    )
+    // 新リプレイの stepIndex・ポーズ・ラベルには触れない。
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    expect(scene.highlightsButton.text.text).toBe('ハイライト')
+    scene.destroy()
+  })
+
+  it('RP346-38: 「全部シェア」行は 0 件・1 件で非表示、2 件以上 + レコーダ有りで表示。直接呼びも条件不足では no-op', () => {
+    const recorder = fakeRecorder346()
+    const zero = clipScene346(recorder, [])
+    zero.openHighlightPanel()
+    expect(zero.highlightPanelShareAllButton.container.visible).toBe(false)
+    zero.destroy()
+
+    const one = clipScene346(recorder, [hlOf()])
+    one.openHighlightPanel()
+    expect(one.highlightPanelShareAllButton.container.visible).toBe(false)
+    one.startShareAllClips()
+    expect(recorder.start).not.toHaveBeenCalled()
+    expect(one.isRecordingClip).toBe(false)
+    one.destroy()
+
+    const two = clipScene346(recorder, [
+      hlOf(),
+      hlOf({ moveIndex: 1, stepIndex: 2, elapsedMs: 1600 }),
+    ])
+    two.openHighlightPanel()
+    expect(two.highlightPanelShareAllButton.container.visible).toBe(true)
+    two.destroy()
+
+    // 2 件以上でも clipRecorder 無しでは非表示で、直接呼びも no-op。
+    const noRecorder = new ReplayScene({ onExit: vi.fn() })
+    noRecorder.setReplay([stateWith(0)], steps346(6), undefined, undefined, {
+      highlights: [
+        hlOf(),
+        hlOf({ moveIndex: 1, stepIndex: 2, elapsedMs: 1600 }),
+      ],
+    })
+    noRecorder.openHighlightPanel()
+    expect(noRecorder.highlightPanelShareAllButton.container.visible).toBe(
+      false
+    )
+    noRecorder.startShareAllClips()
+    expect(noRecorder.isRecordingClip).toBe(false)
+    noRecorder.destroy()
+  })
+
+  it('RP346-39: 一括 happy path: N 件を順に作成し進捗ラベルが進み、最後に share 1 回へ配列順に渡る (en は CREATING 1/N)', async () => {
+    const highlights = batchHighlights346()
+    const recorder = sequentialRecorder346()
+    const { share } = installShareNav346({ canShare: true })
+    const scene = clipScene346(recorder, highlights, 14)
+    scene.startShareAllClips()
+    const labels: string[] = []
+    await driveBatch346(scene, label => {
+      if (labels[labels.length - 1] !== label) labels.push(label)
+    })
+    expect(recorder.start).toHaveBeenCalledTimes(3)
+    expect(recorder.stop).toHaveBeenCalledTimes(3)
+    const i1 = labels.indexOf('作成中 1/3')
+    const i2 = labels.indexOf('作成中 2/3')
+    const i3 = labels.indexOf('作成中 3/3')
+    expect(i1).toBeGreaterThanOrEqual(0)
+    expect(i2).toBeGreaterThan(i1)
+    expect(i3).toBeGreaterThan(i2)
+    expect(share).toHaveBeenCalledTimes(1)
+    const files = share.mock.calls[0][0].files as File[]
+    expect(files.map(f => f.name)).toEqual(
+      highlights.map(h => clipFilename(h, 'gif'))
+    )
+    expect(files.map(f => f.name)).toEqual([
+      'amanuma-clip-chain-0m02s4.gif',
+      'amanuma-clip-chain-0m04s0.gif',
+      'amanuma-clip-chain-0m05s6.gif',
+    ])
+    for (let i = 0; i < 3; i++) {
+      expect(new TextDecoder().decode(await bytesOf346(files[i]))).toBe(
+        `gif-${i + 1}`
+      )
+    }
+    expect(downloadBlobFileSpy).not.toHaveBeenCalled()
+    // 末尾でハイライト行ラベルが通常の「ハイライト」に戻る。
+    expect(scene.highlightsButton.text.text).toBe('ハイライト')
+    expect(scene.currentStep).toBe(7)
+    expect(scene.isPaused).toBe(true)
+    scene.destroy()
+
+    // en: 進捗ラベルは CREATING 1/N 形式。
+    setLanguage('en')
+    const recorderEn = sequentialRecorder346()
+    installShareNav346({ canShare: true })
+    const sceneEn = clipScene346(recorderEn, highlights.slice(0, 2), 14)
+    sceneEn.startShareAllClips()
+    expect(sceneEn.highlightsButton.text.text).toBe('CREATING 1/2')
+    await driveBatch346(sceneEn)
+    expect(sceneEn.highlightsButton.text.text).toBe('HIGHLIGHTS')
+    sceneEn.destroy()
+    setLanguage('ja')
+  })
+
+  it('RP346-40: 一括 unsupported では ZIP ダウンロード 1 回 (中身は個別ファイル名順・各 GIF バイトと一致)', async () => {
+    const highlights = batchHighlights346().slice(0, 2)
+    const recorder = sequentialRecorder346()
+    const { share } = installShareNav346({ canShare: false })
+    const scene = clipScene346(recorder, highlights, 14)
+    scene.startShareAllClips()
+    await driveBatch346(scene)
+    expect(share).not.toHaveBeenCalled()
+    expect(downloadBlobFileSpy).toHaveBeenCalledTimes(1)
+    const [name, zipBlob] = downloadBlobFileSpy.mock.calls[0] as [string, Blob]
+    expect(name).toBe('amanuma-highlights.zip')
+    expect(zipBlob.type).toBe('application/zip')
+    const entries = parseZipEntries346(await bytesOf346(zipBlob))
+    expect(entries.map(e => e.name)).toEqual(
+      highlights.map(h => clipFilename(h, 'gif'))
+    )
+    expect(new TextDecoder().decode(entries[0].data)).toBe('gif-1')
+    expect(new TextDecoder().decode(entries[1].data)).toBe('gif-2')
+    expect(scene.currentStep).toBe(highlights[1].stepIndex)
+    expect(scene.isPaused).toBe(true)
+    scene.destroy()
+  })
+
+  it('RP346-41: 一括 cancelled では download なし (ZIP も作らない)、最後のハイライトのステップで一時停止復帰', async () => {
+    const highlights = batchHighlights346().slice(0, 2)
+    const recorder = sequentialRecorder346()
+    const { share } = installShareNav346({
+      canShare: true,
+      shareImpl: async () => {
+        throw new DOMException('aborted', 'AbortError')
+      },
+    })
+    const scene = clipScene346(recorder, highlights, 14)
+    scene.startShareAllClips()
+    await driveBatch346(scene)
+    expect(share).toHaveBeenCalledTimes(1)
+    expect(downloadBlobFileSpy).not.toHaveBeenCalled()
+    expect(scene.currentStep).toBe(highlights[1].stepIndex)
+    expect(scene.isPaused).toBe(true)
+    expect(scene.highlightsButton.text.text).toBe('ハイライト')
+    scene.destroy()
+  })
+
+  it('RP346-42: 一括 failed (share が一般エラー) では ZIP ダウンロードへフォールバックする', async () => {
+    const highlights = batchHighlights346().slice(0, 2)
+    const recorder = sequentialRecorder346()
+    installShareNav346({
+      canShare: true,
+      shareImpl: async () => {
+        throw new Error('share failed')
+      },
+    })
+    const scene = clipScene346(recorder, highlights, 14)
+    scene.startShareAllClips()
+    await driveBatch346(scene)
+    expect(downloadBlobFileSpy).toHaveBeenCalledTimes(1)
+    const [name, zipBlob] = downloadBlobFileSpy.mock.calls[0] as [string, Blob]
+    expect(name).toBe('amanuma-highlights.zip')
+    const entries = parseZipEntries346(await bytesOf346(zipBlob))
+    expect(entries.map(e => e.name)).toEqual(
+      highlights.map(h => clipFilename(h, 'gif'))
+    )
+    scene.destroy()
+  })
+
+  it('RP346-43: 一括 stale (N3): 途中の stop 保留中に setReplay すると残りは作られず、作成済み分だけが ZIP ダウンロードで完遂する', async () => {
+    const highlights = batchHighlights346()
+    let stopCalls = 0
+    let resolveSecond!: (blob: Blob | null) => void
+    const secondPromise = new Promise<Blob | null>(resolve => {
+      resolveSecond = resolve
+    })
+    const recorder = fakeRecorder346({
+      stop: vi.fn(() => {
+        stopCalls++
+        if (stopCalls === 2) return secondPromise
+        return Promise.resolve(
+          new Blob([`gif-${stopCalls}`], { type: 'image/gif' })
+        )
+      }),
+    })
+    const { share } = installShareNav346({ canShare: true })
+    const scene = clipScene346(recorder, highlights, 14)
+    scene.startShareAllClips()
+    for (let i = 0; i < 300 && stopCalls < 2; i++) {
+      scene.update(800)
+      await flushAsync346()
+    }
+    expect(stopCalls).toBe(2)
+    expect(recorder.start).toHaveBeenCalledTimes(2)
+    // 2 件目の stop 保留中に世代を進める。
+    scene.setReplay([stateWith(0)], steps346(3))
+    resolveSecond(new Blob(['gif-2'], { type: 'image/gif' }))
+    await flushAsync346()
+    await flushAsync346()
+    await flushAsync346()
+    // 残りキュー (3 件目) は作成されない。
+    expect(recorder.start).toHaveBeenCalledTimes(2)
+    // 作成済み分は share されず ZIP ダウンロードで完遂する。
+    expect(share).not.toHaveBeenCalled()
+    expect(downloadBlobFileSpy).toHaveBeenCalledTimes(1)
+    const [name, zipBlob] = downloadBlobFileSpy.mock.calls[0] as [string, Blob]
+    expect(name).toBe('amanuma-highlights.zip')
+    const entries = parseZipEntries346(await bytesOf346(zipBlob))
+    expect(entries.map(e => e.name)).toEqual(
+      highlights.slice(0, 2).map(h => clipFilename(h, 'gif'))
+    )
+    expect(new TextDecoder().decode(entries[0].data)).toBe('gif-1')
+    expect(new TextDecoder().decode(entries[1].data)).toBe('gif-2')
+    // 新リプレイの状態は不変。
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    expect(scene.currentHighlights).toBeNull()
+    scene.destroy()
+  })
+
+  it('RP346-44: 一括の部分失敗: 途中の 1 件だけ stop が null / reject でも残りは継続し、最終 share には成功分だけ。全件失敗なら何も渡されない', async () => {
+    const highlights = batchHighlights346()
+    const { share } = installShareNav346({ canShare: true })
+
+    // 途中が null のケース。
+    let callsA = 0
+    const recorderA = fakeRecorder346({
+      stop: vi.fn(async () => {
+        callsA++
+        return callsA === 2
+          ? null
+          : new Blob([`gif-${callsA}`], { type: 'image/gif' })
+      }),
+    })
+    const sceneA = clipScene346(recorderA, highlights, 14)
+    sceneA.startShareAllClips()
+    await driveBatch346(sceneA)
+    expect(recorderA.stop).toHaveBeenCalledTimes(3)
+    expect(share).toHaveBeenCalledTimes(1)
+    const filesA = share.mock.calls[0][0].files as File[]
+    expect(filesA.map(f => f.name)).toEqual(
+      [highlights[0], highlights[2]].map(h => clipFilename(h, 'gif'))
+    )
+    expect(downloadBlobFileSpy).not.toHaveBeenCalled()
+    expect(sceneA.currentStep).toBe(highlights[2].stepIndex)
+    expect(sceneA.isPaused).toBe(true)
+    sceneA.destroy()
+    share.mockClear()
+    downloadBlobFileSpy.mockClear()
+
+    // 途中が reject のケース。
+    let callsB = 0
+    const recorderB = fakeRecorder346({
+      stop: vi.fn(async () => {
+        callsB++
+        if (callsB === 2) throw new Error('stop failed')
+        return new Blob([`gif-${callsB}`], { type: 'image/gif' })
+      }),
+    })
+    const sceneB = clipScene346(recorderB, highlights, 14)
+    sceneB.startShareAllClips()
+    await driveBatch346(sceneB)
+    expect(share).toHaveBeenCalledTimes(1)
+    const filesB = share.mock.calls[0][0].files as File[]
+    expect(filesB.map(f => f.name)).toEqual(
+      [highlights[0], highlights[2]].map(h => clipFilename(h, 'gif'))
+    )
+    expect(downloadBlobFileSpy).not.toHaveBeenCalled()
+    sceneB.destroy()
+    share.mockClear()
+
+    // 全件失敗: share も download も呼ばれない (files 0 件ガード)。
+    const recorderC = fakeRecorder346({
+      stop: vi.fn(async () => null),
+    })
+    const sceneC = clipScene346(recorderC, highlights.slice(0, 2), 14)
+    sceneC.startShareAllClips()
+    await driveBatch346(sceneC)
+    expect(share).not.toHaveBeenCalled()
+    expect(downloadBlobFileSpy).not.toHaveBeenCalled()
+    expect(sceneC.isPaused).toBe(true)
+    expect(sceneC.highlightsButton.text.text).toBe('ハイライト')
+    sceneC.destroy()
+  })
+
+  it('RP346-45: S2: パネル 2 ページ目で dim に pointertap してもページは戻らずパネルも開いたまま。直接 openHighlightPanel 再呼びも no-op', () => {
+    const highlights = Array.from({ length: 7 }, (_, i) =>
+      hlOf({ moveIndex: i, stepIndex: i + 1, elapsedMs: (i + 1) * 800 })
+    )
+    const recorder = fakeRecorder346()
+    const scene = clipScene346(recorder, highlights, 10)
+    scene.openHighlightPanel()
+    internals346Of(scene).panelNextButton.text.emit(
+      'pointertap',
+      stubPointerEvent
+    )
+    expect(scene.highlightPanelPageIndex).toBe(1)
+    const panel = internals346Of(scene).highlightPanel
+    const dim = panel.children[0] as unknown as {
+      eventMode: string
+      hitArea: unknown
+      emit: (event: string, arg: unknown) => void
+    }
+    // dim は全面を覆ってタップを遮断する (S2)。
+    expect(dim.eventMode).toBe('static')
+    expect(dim.hitArea).toEqual(
+      new Rectangle(-VIEW_W / 2, -VIEW_H / 2, VIEW_W, VIEW_H)
+    )
+    dim.emit('pointertap', stubPointerEvent)
+    expect(scene.highlightPanelPageIndex).toBe(1)
+    expect(scene.isHighlightPanelOpen).toBe(true)
+    scene.openHighlightPanel()
+    expect(scene.highlightPanelPageIndex).toBe(1)
+    expect(scene.isHighlightPanelOpen).toBe(true)
+    scene.destroy()
+  })
+
+  it('RP346-46: S2 の裏面: パネル表示中でもパネル自身の行タップは効く', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    const first = hlOf({ stepIndex: 3 })
+    scene.setReplay([stateWith(0)], steps346(6), undefined, undefined, {
+      highlights: [
+        first,
+        hlOf({ moveIndex: 1, stepIndex: 2, elapsedMs: 1600 }),
+      ],
+    })
+    scene.openHighlightPanel()
+    scene.highlightPanelButtons[0].text.emit('pointertap', stubPointerEvent)
+    // レコーダ無しのためシーク + 一時停止 + パネルが閉じる。
+    expect(scene.currentStep).toBe(3)
+    expect(scene.isPaused).toBe(true)
+    expect(scene.isHighlightPanelOpen).toBe(false)
+    scene.destroy()
+  })
+
+  it('RP346-47: download が例外を投げても (個別・一括とも) 終了処理が完走し、ステップ復帰・一時停止・ラベル復帰が行われる', async () => {
+    // 個別 (navigator に share が無く download 経路)。
+    const recorder = fakeRecorder346()
+    const hl = hlOf({ stepIndex: 5, elapsedMs: 65000 })
+    const scene = clipScene346(recorder, [hl])
+    downloadBlobFileSpy.mockImplementationOnce(() => {
+      throw new Error('download boom')
+    })
+    scene.selectHighlight(hl)
+    await finishSingleClip346(scene, recorder)
+    expect(downloadBlobFileSpy).toHaveBeenCalledTimes(1)
+    expect(scene.currentStep).toBe(5)
+    expect(scene.isPaused).toBe(true)
+    expect(scene.isRecordingClip).toBe(false)
+    expect(scene.highlightsButton.text.text).toBe('ハイライト')
+    scene.destroy()
+
+    // 一括 (canShare=false で ZIP ダウンロード経路)。
+    downloadBlobFileSpy.mockClear()
+    downloadBlobFileSpy.mockImplementationOnce(() => {
+      throw new Error('zip download boom')
+    })
+    installShareNav346({ canShare: false })
+    const highlights = batchHighlights346().slice(0, 2)
+    const recorderB = sequentialRecorder346()
+    const sceneB = clipScene346(recorderB, highlights, 14)
+    sceneB.startShareAllClips()
+    await driveBatch346(sceneB)
+    expect(downloadBlobFileSpy).toHaveBeenCalledTimes(1)
+    expect(sceneB.currentStep).toBe(highlights[1].stepIndex)
+    expect(sceneB.isPaused).toBe(true)
+    expect(sceneB.highlightsButton.text.text).toBe('ハイライト')
+    sceneB.destroy()
+  })
+
+  it('RP346-48: B-2: 一括作成の途中で recorder.start() が false になると作成済み分だけが完遂され、全件未作成なら何も渡されない', async () => {
+    installShareNav346({ canShare: false })
+    const highlights = batchHighlights346()
+    let startCalls = 0
+    let stopCalls = 0
+    const recorder = fakeRecorder346({
+      start: vi.fn(() => {
+        startCalls++
+        return startCalls === 1
+      }),
+      stop: vi.fn(
+        async () => new Blob([`gif-${++stopCalls}`], { type: 'image/gif' })
+      ),
+    })
+    const scene = clipScene346(recorder, highlights, 14)
+    scene.startShareAllClips()
+    await driveBatch346(scene)
+    expect(recorder.start).toHaveBeenCalledTimes(2)
+    // 作成済み 1 件だけが ZIP ダウンロードで完遂する。
+    expect(downloadBlobFileSpy).toHaveBeenCalledTimes(1)
+    const [name, zipBlob] = downloadBlobFileSpy.mock.calls[0] as [string, Blob]
+    expect(name).toBe('amanuma-highlights.zip')
+    const entries = parseZipEntries346(await bytesOf346(zipBlob))
+    expect(entries.map(e => e.name)).toEqual([
+      clipFilename(highlights[0], 'gif'),
+    ])
+    expect(new TextDecoder().decode(entries[0].data)).toBe('gif-1')
+    // 状態復帰は失敗したハイライトのステップ + 一時停止。
+    expect(scene.currentStep).toBe(highlights[1].stepIndex)
+    expect(scene.isPaused).toBe(true)
+    expect(scene.highlightsButton.text.text).toBe('ハイライト')
+    scene.destroy()
+
+    // 全件未作成 (先頭から start が false) なら何も渡されない。
+    const recorderAllFail = fakeRecorder346({
+      start: vi.fn(() => false),
+    })
+    const sceneAllFail = clipScene346(
+      recorderAllFail,
+      highlights.slice(0, 2),
+      14
+    )
+    sceneAllFail.startShareAllClips()
+    await flushAsync346()
+    expect(downloadBlobFileSpy).toHaveBeenCalledTimes(1) // 増えていない
+    expect(sceneAllFail.currentStep).toBe(highlights[0].stepIndex)
+    expect(sceneAllFail.isPaused).toBe(true)
+    sceneAllFail.destroy()
   })
 })
 
