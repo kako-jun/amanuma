@@ -749,7 +749,7 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     const { deps } = makeDeps()
     const recorder = new ReplayVideoRecorder(deps)
     const order: string[] = []
-    const onErr = vi.fn(() => {
+    const onErr = vi.fn((_error: unknown) => {
       order.push('error')
     })
     const unsubscribe = recorder.onRecordingError(onErr)
