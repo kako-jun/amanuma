@@ -16,7 +16,6 @@ import {
 } from './clickableStyle'
 import {
   BEST_UPDATED_GAP_PX,
-  KIFU_ROW_ALPHA,
   RESULT_DISABLED_TEXT_ALPHA,
   RESULT_INPUT_GRACE_MS,
   ResultScene,
@@ -26,6 +25,7 @@ import {
   type ResultKind,
   type ResultSceneOptions,
 } from './ResultScene'
+import * as ResultSceneModule from './ResultScene'
 import { KeyboardManager } from '../input/KeyboardManager'
 import {
   backNavPosition,
@@ -369,7 +369,6 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
     kind: string
     node: import('pixi.js').Container
     text: Text | null
-    isKifu: boolean
   }
   interface ResultInternals {
     headline: Text
@@ -421,9 +420,9 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
 
   /** 右下スタックの操作行エントリを返す (Issue #228)。Issue #235 で
    * 「タイトルへ」はスタックを離れたため、ここに残るのは retry のみ
-   * (棋譜行は isKifu 側)。 */
+   * (リプレイ行は kind で直接見る。Issue #343 で isKifu 区分は廃止)。 */
   function actionRows(s: ResultScene): RowShape[] {
-    return internals(s).rows.filter(r => !r.isKifu)
+    return internals(s).rows.filter(r => r.kind === 'retry')
   }
 
   /** 左上「タイトルへ」(BackButton、Issue #235) のラベルへ pointertap を送る。 */
@@ -735,36 +734,36 @@ describe('ResultScene.applyLayout (Issue #97)', () => {
 // 観点 #64: ResultScene の棋譜行 (Issue #168)
 // ----------------------------------------------------------------------
 
-describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
+describe('ResultScene のリプレイ行 (#64, Issue #168, Issue #343)', () => {
   interface RawRow {
     kind: string
     node: import('pixi.js').Container
     text: Text | null
-    isKifu: boolean
   }
-  interface KifuRowView {
+  interface RowView {
     action: string
     node: import('pixi.js').Container
     text: Text | null
   }
   interface KifuInternals {
     rows: RawRow[]
-    kifuRows: KifuRowView[]
-    actionRows: KifuRowView[]
+    replayRows: RowView[]
+    actionRows: RowView[]
   }
-  // Issue #228: 行は単一の rows 配列 (kind で判別)。旧 actionRows /
-  // kifuRows の見え方へ変換して既存の観点を保つ。
+  // Issue #228: 行は単一の rows 配列 (kind で判別)。Issue #343 で
+  // 棋譜行と isKifu 区分が消えたため、ビューは kind で直接分ける
+  // (replayRows = kind 'replay'、actionRows = それ以外 = retry)。
   const internalsOf = (s: ResultScene): KifuInternals => {
     const raw = (s as unknown as { rows: RawRow[] }).rows
-    const view = (r: RawRow): KifuRowView => ({
+    const view = (r: RawRow): RowView => ({
       action: r.kind,
       node: r.node,
       text: r.text,
     })
     return {
       rows: raw,
-      kifuRows: raw.filter(r => r.isKifu).map(view),
-      actionRows: raw.filter(r => !r.isKifu).map(view),
+      replayRows: raw.filter(r => r.kind === 'replay').map(view),
+      actionRows: raw.filter(r => r.kind !== 'replay').map(view),
     }
   }
 
@@ -788,7 +787,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     )
   }
 
-  it('コールバックが無い結果では棋譜行は存在せず、1/2/3 は inert', () => {
+  it('コールバックが無い結果ではリプレイ行は存在せず、1/2/3 は inert', () => {
     const s = new ResultScene({
       kind: 'gameover',
       score: 10,
@@ -796,7 +795,7 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
       onTitle: vi.fn(),
       now: fakeNow,
     })
-    expect(internalsOf(s).kifuRows).toEqual([])
+    expect(internalsOf(s).replayRows).toEqual([])
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
     fire('1')
@@ -806,87 +805,44 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     s.destroy()
   })
 
-  it('コールバックがある行だけが作られ、1/2 が対応するコールバックを呼ぶ', () => {
-    const onKifuYaml = vi.fn()
-    const onReplay = vi.fn()
+  it('T343-05: onReplay が有効な結果でも行は [retry, replay] のみで、棋譜行 (kind yaml / 「棋譜」テキスト) は結果画面に存在しない', () => {
     const s = new ResultScene({
       kind: 'gameover',
       score: 10,
       onRestart: vi.fn(),
       onTitle: vi.fn(),
-      onKifuYaml,
-      onReplay,
-      now: fakeNow,
-    })
-    const rows = internalsOf(s).kifuRows
-    expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
-    expect(rows.map(r => r.text?.text)).toEqual(['棋譜', 'リプレイ再生'])
-    const unsub = s.attachInputs(kb)
-    nowValue = RESULT_INPUT_GRACE_MS
-    fire('1')
-    expect(onKifuYaml).toHaveBeenCalledTimes(1)
-    expect(onReplay).not.toHaveBeenCalled()
-    fire('2')
-    expect(onReplay).toHaveBeenCalledTimes(1)
-    fire('3')
-    expect(onReplay).toHaveBeenCalledTimes(1)
-    unsub()
-    s.destroy()
-  })
-
-  it('TC-226-R-195: 両コールバック時、右下スタックは均一ピッチ 60 で、棋譜 は index 1・リプレイは index 2 に来る (Issue #195 / #226 / #228 / #235)', () => {
-    const s = new ResultScene({
-      kind: 'gameover',
-      score: 10,
-      onRestart: vi.fn(),
-      onTitle: vi.fn(),
-      onKifuYaml: vi.fn(),
       onReplay: vi.fn(),
       now: fakeNow,
     })
     const ints = internalsOf(s)
-    const rows = [...ints.actionRows, ...ints.kifuRows]
-    expect(rows.map(r => r.text?.text)).toEqual([
+    expect(ints.rows.map(r => r.kind)).toEqual(['retry', 'replay'])
+    expect(ints.rows.map(r => r.text?.text)).toEqual([
       'もう一度',
-      '棋譜',
       'リプレイ再生',
     ])
-    // 全行の kind 順は [retry, yaml, replay] で固定 (「タイトルへ」は
-    // Issue #235 で左上の BackButton へ移り、行には含まれない)。
-    expect(ints.rows.map(r => r.kind)).toEqual(['retry', 'yaml', 'replay'])
-    // landscape n=3 のスタック中心は [147, 207, 267] で均一 60。
-    expect(rows.map(r => r.node.y)).toEqual([147, 207, 267])
-    // 棋譜 は index 1 (y=207)、リプレイは index 2 (y=267)。
-    expect(ints.kifuRows[0].node.y).toBe(207)
-    expect(ints.kifuRows[1].node.y).toBe(267)
-    expect(ints.kifuRows[1].node.y - ints.kifuRows[0].node.y).toBe(60)
+    expect(ints.rows.some(r => r.kind === 'yaml')).toBe(false)
+    expect(ints.rows.map(r => r.text?.text)).not.toContain('棋譜')
     s.destroy()
   })
 
-  it('setKifuActions で棋譜行を後付けできる (対戦棋譜の遅延確定, PR #171 #3)', () => {
+  it('T343-07: キーボード select1 (キー 1) でリプレイが開き、2/3 は inert、入力猶予期間中は 1 も inert', () => {
+    const onReplay = vi.fn()
     const s = new ResultScene({
-      kind: 'win',
+      kind: 'gameover',
       score: 10,
       onRestart: vi.fn(),
       onTitle: vi.fn(),
+      onReplay,
       now: fakeNow,
     })
-    expect(internalsOf(s).kifuRows).toEqual([])
     const unsub = s.attachInputs(kb)
-    nowValue = RESULT_INPUT_GRACE_MS
-    const onKifuYaml = vi.fn()
-    const onReplay = vi.fn()
-    s.setKifuActions({ onKifuYaml, onReplay })
-    expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual([
-      'yaml',
-      'replay',
-    ])
-    expect(internalsOf(s).kifuRows.map(r => r.text?.text)).toEqual([
-      '棋譜',
-      'リプレイ再生',
-    ])
+    // 猶予期間中は select1 も発火しない。
+    nowValue = RESULT_INPUT_GRACE_MS - 1
     fire('1')
-    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    expect(onReplay).not.toHaveBeenCalled()
+    nowValue = RESULT_INPUT_GRACE_MS
+    fire('1')
+    expect(onReplay).toHaveBeenCalledTimes(1)
     fire('2')
     expect(onReplay).toHaveBeenCalledTimes(1)
     fire('3')
@@ -895,7 +851,58 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
     s.destroy()
   })
 
-  it('一部のコールバックだけでもその行だけが作られ、欠けたキーは inert', () => {
+  it('TC-226-R-195: onReplay 時、右下スタックは均一ピッチ 60 で、リプレイは index 1 に来る (Issue #195 / #226 / #228 / #235、Issue #343 で n=2 化)', () => {
+    const s = new ResultScene({
+      kind: 'gameover',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      onReplay: vi.fn(),
+      now: fakeNow,
+    })
+    const ints = internalsOf(s)
+    const rows = [...ints.actionRows, ...ints.replayRows]
+    expect(rows.map(r => r.text?.text)).toEqual(['もう一度', 'リプレイ再生'])
+    // 全行の kind 順は [retry, replay] で固定 (「タイトルへ」は
+    // Issue #235 で左上の BackButton へ移り、行には含まれない)。
+    expect(ints.rows.map(r => r.kind)).toEqual(['retry', 'replay'])
+    // landscape n=2 のスタック中心は [207, 267] で均一 60
+    // (最下行の下端不変の原則から導出)。
+    expect(rows.map(r => r.node.y)).toEqual([207, 267])
+    // リプレイは index 1 (y=267)。
+    expect(ints.replayRows[0].node.y).toBe(267)
+    expect(ints.replayRows[0].node.y - ints.actionRows[0].node.y).toBe(60)
+    s.destroy()
+  })
+
+  it('setKifuActions でリプレイ行を後付けできる (対戦棋譜の遅延確定, PR #171 #3)', () => {
+    const s = new ResultScene({
+      kind: 'win',
+      score: 10,
+      onRestart: vi.fn(),
+      onTitle: vi.fn(),
+      now: fakeNow,
+    })
+    expect(internalsOf(s).replayRows).toEqual([])
+    const unsub = s.attachInputs(kb)
+    nowValue = RESULT_INPUT_GRACE_MS
+    const onReplay = vi.fn()
+    s.setKifuActions({ onReplay })
+    expect(internalsOf(s).replayRows.map(r => r.action)).toEqual(['replay'])
+    expect(internalsOf(s).replayRows.map(r => r.text?.text)).toEqual([
+      'リプレイ再生',
+    ])
+    fire('1')
+    expect(onReplay).toHaveBeenCalledTimes(1)
+    fire('2')
+    expect(onReplay).toHaveBeenCalledTimes(1)
+    fire('3')
+    expect(onReplay).toHaveBeenCalledTimes(1)
+    unsub()
+    s.destroy()
+  })
+
+  it('リプレイのコールバックだけが行を作り、キーは select1 (Issue #343 で繰り上がり)', () => {
     const onReplay = vi.fn()
     const s = new ResultScene({
       kind: 'win',
@@ -905,83 +912,47 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
       onReplay,
       now: fakeNow,
     })
-    expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual(['replay'])
-    // 行が 1 つだけでも番号は繰り上がらない (リプレイは常に [2])。
-    expect(internalsOf(s).kifuRows[0].text?.text).toBe('リプレイ再生')
+    expect(internalsOf(s).replayRows.map(r => r.action)).toEqual(['replay'])
+    // Issue #343: 棋譜行が消えたため、リプレイは [1] に繰り上がる。
+    // 行の y は n=2 スタックの replay 位置 (最下行)。
+    expect(internalsOf(s).replayRows[0].text?.text).toBe('リプレイ再生')
+    expect(internalsOf(s).replayRows[0].node.y).toBe(267)
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
     fire('1')
-    expect(onReplay).not.toHaveBeenCalled()
+    expect(onReplay).toHaveBeenCalledTimes(1)
     fire('2')
     expect(onReplay).toHaveBeenCalledTimes(1)
     fire('3')
     expect(onReplay).toHaveBeenCalledTimes(1)
-    unsub()
-    s.destroy()
-  })
-
-  it('YAML のコールバックだけでもその行だけが作られ、2/3 は inert (YAML のみ, Issue #195)', () => {
-    const onKifuYaml = vi.fn()
-    const s = new ResultScene({
-      kind: 'win',
-      score: 10,
-      onRestart: vi.fn(),
-      onTitle: vi.fn(),
-      onKifuYaml,
-      now: fakeNow,
-    })
-    const rows = internalsOf(s).kifuRows
-    expect(rows.map(r => r.action)).toEqual(['yaml'])
-    expect(rows.map(r => r.text?.text)).toEqual(['棋譜'])
-    const unsub = s.attachInputs(kb)
-    nowValue = RESULT_INPUT_GRACE_MS
-    fire('1')
-    expect(onKifuYaml).toHaveBeenCalledTimes(1)
-    fire('2')
-    expect(onKifuYaml).toHaveBeenCalledTimes(1)
-    fire('3')
-    expect(onKifuYaml).toHaveBeenCalledTimes(1)
     unsub()
     s.destroy()
   })
 
   it('setKifuActions で既存の行がある場合は行を作り直さず、コールバックだけが差し替わる', () => {
-    const oldOnKifuYaml = vi.fn()
     const oldOnReplay = vi.fn()
     const s = new ResultScene({
       kind: 'win',
       score: 10,
       onRestart: vi.fn(),
       onTitle: vi.fn(),
-      onKifuYaml: oldOnKifuYaml,
       onReplay: oldOnReplay,
       now: fakeNow,
     })
-    expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual([
-      'yaml',
-      'replay',
-    ])
+    expect(internalsOf(s).replayRows.map(r => r.action)).toEqual(['replay'])
     const nodesBefore = internalsOf(s).rows.map(r => r.node)
-    const newOnKifuYaml = vi.fn()
     const newOnReplay = vi.fn()
-    s.setKifuActions({ onKifuYaml: newOnKifuYaml, onReplay: newOnReplay })
+    s.setKifuActions({ onReplay: newOnReplay })
     // 行の数・並びは変わらない (二重追加されない)。Issue #228: 行ノードの
     // 同一性も保たれる (作り直しではなくコールバック差し替えだけ)。
-    expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual([
-      'yaml',
-      'replay',
-    ])
+    expect(internalsOf(s).replayRows.map(r => r.action)).toEqual(['replay'])
     expect(internalsOf(s).rows.map(r => r.node)).toEqual(nodesBefore)
-    expect(internalsOf(s).kifuRows.map(r => r.text?.text)).toEqual([
-      '棋譜',
+    expect(internalsOf(s).replayRows.map(r => r.text?.text)).toEqual([
       'リプレイ再生',
     ])
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
     fire('1')
-    expect(newOnKifuYaml).toHaveBeenCalledTimes(1)
-    expect(oldOnKifuYaml).not.toHaveBeenCalled()
-    fire('2')
     expect(newOnReplay).toHaveBeenCalledTimes(1)
     expect(oldOnReplay).not.toHaveBeenCalled()
     unsub()
@@ -989,124 +960,79 @@ describe('ResultScene の棋譜行 (#64, Issue #168)', () => {
   })
 
   it('setKifuActions でコールバックを外すと、そのキーは inert になる', () => {
-    const onKifuYaml = vi.fn()
     const onReplay = vi.fn()
     const s = new ResultScene({
       kind: 'win',
       score: 10,
       onRestart: vi.fn(),
       onTitle: vi.fn(),
-      onKifuYaml,
       onReplay,
       now: fakeNow,
     })
-    expect(internalsOf(s).kifuRows.map(r => r.action)).toEqual([
-      'yaml',
-      'replay',
-    ])
-    const newOnKifuYaml = vi.fn()
-    s.setKifuActions({ onKifuYaml: newOnKifuYaml })
+    expect(internalsOf(s).replayRows.map(r => r.action)).toEqual(['replay'])
+    s.setKifuActions({})
     const unsub = s.attachInputs(kb)
     nowValue = RESULT_INPUT_GRACE_MS
-    fire('2')
-    expect(onReplay).not.toHaveBeenCalled()
-    expect(newOnKifuYaml).not.toHaveBeenCalled()
     fire('1')
-    expect(newOnKifuYaml).toHaveBeenCalledTimes(1)
-    expect(onKifuYaml).not.toHaveBeenCalled()
-    unsub()
-    s.destroy()
-  })
-
-  it('棋譜 行の pointertap で onKifuYaml が呼ばれる', () => {
-    const stubPointerEvent = {} as FederatedPointerEvent
-    const onKifuYaml = vi.fn()
-    const onReplay = vi.fn()
-    const s = new ResultScene({
-      kind: 'gameover',
-      score: 10,
-      onRestart: vi.fn(),
-      onTitle: vi.fn(),
-      onKifuYaml,
-      onReplay,
-      now: fakeNow,
-    })
-    const rows = internalsOf(s).kifuRows
-    expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
-    nowValue = RESULT_INPUT_GRACE_MS
-    rows[0].node.emit('pointertap', stubPointerEvent)
-    expect(onKifuYaml).toHaveBeenCalledTimes(1)
     expect(onReplay).not.toHaveBeenCalled()
+    unsub()
     s.destroy()
   })
 
   it('リプレイ行の pointertap で onReplay が呼ばれる', () => {
     const stubPointerEvent = {} as FederatedPointerEvent
-    const onKifuYaml = vi.fn()
     const onReplay = vi.fn()
     const s = new ResultScene({
       kind: 'gameover',
       score: 10,
       onRestart: vi.fn(),
       onTitle: vi.fn(),
-      onKifuYaml,
       onReplay,
       now: fakeNow,
     })
-    const rows = internalsOf(s).kifuRows
-    expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
+    const rows = internalsOf(s).replayRows
+    expect(rows.map(r => r.action)).toEqual(['replay'])
     nowValue = RESULT_INPUT_GRACE_MS
-    rows[1].node.emit('pointertap', stubPointerEvent)
+    rows[0].node.emit('pointertap', stubPointerEvent)
     expect(onReplay).toHaveBeenCalledTimes(1)
-    expect(onKifuYaml).not.toHaveBeenCalled()
     s.destroy()
   })
 
-  it('setKifuActions で差し替えた後の棋譜行 pointertap は新しいコールバックを呼ぶ', () => {
+  it('setKifuActions で差し替えた後のリプレイ行 pointertap は新しいコールバックを呼ぶ', () => {
     const stubPointerEvent = {} as FederatedPointerEvent
-    const oldOnKifuYaml = vi.fn()
     const oldOnReplay = vi.fn()
     const s = new ResultScene({
       kind: 'win',
       score: 10,
       onRestart: vi.fn(),
       onTitle: vi.fn(),
-      onKifuYaml: oldOnKifuYaml,
       onReplay: oldOnReplay,
       now: fakeNow,
     })
-    const newOnKifuYaml = vi.fn()
     const newOnReplay = vi.fn()
-    s.setKifuActions({ onKifuYaml: newOnKifuYaml, onReplay: newOnReplay })
-    const rows = internalsOf(s).kifuRows
+    s.setKifuActions({ onReplay: newOnReplay })
+    const rows = internalsOf(s).replayRows
     nowValue = RESULT_INPUT_GRACE_MS
     rows[0].node.emit('pointertap', stubPointerEvent)
-    expect(newOnKifuYaml).toHaveBeenCalledTimes(1)
-    expect(oldOnKifuYaml).not.toHaveBeenCalled()
-    rows[1].node.emit('pointertap', stubPointerEvent)
     expect(newOnReplay).toHaveBeenCalledTimes(1)
     expect(oldOnReplay).not.toHaveBeenCalled()
     s.destroy()
   })
 
-  it('入力猶予期間内の棋譜行 pointertap ではコールバックは呼ばれない', () => {
+  it('入力猶予期間内のリプレイ行 pointertap ではコールバックは呼ばれない', () => {
     const stubPointerEvent = {} as FederatedPointerEvent
-    const onKifuYaml = vi.fn()
     const onReplay = vi.fn()
     const s = new ResultScene({
       kind: 'gameover',
       score: 10,
       onRestart: vi.fn(),
       onTitle: vi.fn(),
-      onKifuYaml,
       onReplay,
       now: fakeNow,
     })
-    const rows = internalsOf(s).kifuRows
+    const rows = internalsOf(s).replayRows
     nowValue = RESULT_INPUT_GRACE_MS - 1
     rows[0].node.emit('pointertap', stubPointerEvent)
-    rows[1].node.emit('pointertap', stubPointerEvent)
-    expect(onKifuYaml).not.toHaveBeenCalled()
     expect(onReplay).not.toHaveBeenCalled()
     s.destroy()
   })
@@ -1309,7 +1235,6 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     kind: string
     node: import('pixi.js').Container
     text: Text | null
-    isKifu: boolean
   }
   interface RowView {
     action: string
@@ -1320,9 +1245,10 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
   interface ButtonInternals {
     rows: RawRow[]
     actionRows: RowView[]
-    kifuRows: RowView[]
+    replayRows: RowView[]
   }
   // Issue #228: 行は単一の rows 配列。alpha / cursor はノード側にある。
+  // Issue #343: isKifu 区分は廃止され、ビューは kind で直接分ける。
   const internals = (s: ResultScene): ButtonInternals => {
     const raw = (s as unknown as { rows: RawRow[] }).rows
     const view = (r: RawRow): RowView => ({
@@ -1333,13 +1259,14 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     })
     return {
       rows: raw,
-      actionRows: raw.filter(r => !r.isKifu).map(view),
-      kifuRows: raw.filter(r => r.isKifu).map(view),
+      actionRows: raw.filter(r => r.kind !== 'replay').map(view),
+      replayRows: raw.filter(r => r.kind === 'replay').map(view),
     }
   }
 
-  // 棋譜行の通常時 alpha (ResultScene の KIFU_ROW_ALPHA)。
-  const KIFU_ACTIVE_ALPHA = 0.85
+  // リプレイ行の通常時 alpha はアクション行と同じ 1.0
+  // (Issue #343 で棋譜行の 0.85 は消えた)。
+  const REPLAY_ACTIVE_ALPHA = 1.0
 
   let t = 0
   const scenes: ResultScene[] = []
@@ -1364,10 +1291,10 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     return internals(s).actionRows.map(r => r.node.alpha)
   }
 
-  /** 全行 (操作行 + 棋譜行) の {alpha, cursor} スナップショット。 */
+  /** 全行 (操作行 + リプレイ行) の {alpha, cursor} スナップショット。 */
   function allRowStates(s: ResultScene): { alpha: number; cursor: string }[] {
     const ints = internals(s)
-    return [...ints.actionRows, ...ints.kifuRows].map(r => ({
+    return [...ints.actionRows, ...ints.replayRows].map(r => ({
       alpha: r.node.alpha,
       cursor: r.node.cursor as string,
     }))
@@ -1378,17 +1305,15 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     onRestart: ReturnType<typeof vi.fn>
     onTitle: ReturnType<typeof vi.fn>
     playSfx: ReturnType<typeof vi.fn>
-    onKifuYaml: ReturnType<typeof vi.fn>
     onReplay: ReturnType<typeof vi.fn>
   }
 
-  function build(opts: { withKifu?: boolean } = {}): BuiltScene {
+  function build(opts: { withReplay?: boolean } = {}): BuiltScene {
     const built: BuiltScene = {
       s: undefined as unknown as ResultScene,
       onRestart: vi.fn(),
       onTitle: vi.fn(),
       playSfx: vi.fn(),
-      onKifuYaml: vi.fn(),
       onReplay: vi.fn(),
     }
     const soundManager = {
@@ -1400,9 +1325,8 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
       onTitle: built.onTitle,
       soundManager,
       now: () => t,
-      ...(opts.withKifu
+      ...(opts.withReplay
         ? {
-            onKifuYaml: built.onKifuYaml,
             onReplay: built.onReplay,
           }
         : {}),
@@ -1411,7 +1335,7 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     return built
   }
 
-  /** キーボードを attach し、cleanup を登録する (棋譜キー 1/2 用)。 */
+  /** キーボードを attach し、cleanup を登録する (リプレイキー 1 用)。 */
   function attachKeyboard(s: ResultScene): KeyboardManager {
     const kb = new KeyboardManager()
     kb.attach(window)
@@ -1461,10 +1385,9 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
   })
 
   it('QA197-R02: 猶予明け最初の update() でだけ全行の {alpha, cursor} が反転し、以後の update() では同一のまま (flip は 1 回だけ)', () => {
-    const { s, onRestart, onTitle, playSfx } = build({ withKifu: true })
+    const { s, onRestart, onTitle, playSfx } = build({ withReplay: true })
     // 構築直後: 全行が無効表示。
     expect(allRowStates(s)).toEqual([
-      { alpha: 0.35, cursor: 'default' },
       { alpha: 0.35, cursor: 'default' },
       { alpha: 0.35, cursor: 'default' },
     ])
@@ -1473,8 +1396,7 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     expect(s.isInputActive).toBe(true)
     const flipped = [
       { alpha: 1.0, cursor: 'pointer' },
-      { alpha: 0.85, cursor: 'pointer' },
-      { alpha: 0.85, cursor: 'pointer' },
+      { alpha: 1.0, cursor: 'pointer' },
     ]
     expect(allRowStates(s)).toEqual(flipped)
     // 追加の update() (同時刻・さらに後) では二度と変わらない。
@@ -1552,49 +1474,40 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     restartRow.emit('pointerover', stubPointerEvent)
     expect(restartText?.style).not.toBe(baseStyle)
     expect(restartRow.alpha).toBe(1)
-    // pointerout で base スタイル + alpha resultRowTextAlpha(true, false) = 1.0。
+    // pointerout で base スタイル + alpha resultRowTextAlpha(true) = 1.0。
     restartRow.emit('pointerout', stubPointerEvent)
     expect(restartText?.style).toBe(baseStyle)
     expect(restartRow.alpha).toBe(1.0)
   })
 
-  it('QA197-R06: 棋譜行は猶予中 alpha=無効値で入力 (タップ・キー 1/2) を受けず、update() の反転で全行が通常 alpha になりタップが効く', () => {
-    const { s, onKifuYaml, onReplay } = build({
-      withKifu: true,
+  it('QA197-R06: リプレイ行は猶予中 alpha=無効値で入力 (タップ・キー 1) を受けず、update() の反転で通常 alpha (1.0) になりタップが効く', () => {
+    const { s, onReplay } = build({
+      withReplay: true,
     })
     attachKeyboard(s)
-    const rows = internals(s).kifuRows
-    // 棋譜行は YAML / リプレイの 2 行 (Issue #195 で Markdown 書き出しは廃止)。
-    expect(rows.map(r => r.action)).toEqual(['yaml', 'replay'])
-    // t=0: 全行が無効表示。
-    expect(rows.map(r => r.node.alpha)).toEqual([
-      RESULT_DISABLED_TEXT_ALPHA,
-      RESULT_DISABLED_TEXT_ALPHA,
-    ])
-    // カーソルも無効表示に合わせ、生成時点では全行 'default' (Issue #197)。
-    expect(rows.map(r => r.node.cursor)).toEqual(['default', 'default'])
-    // 猶予中の棋譜入力ピンは既存ケースに無い欠落 (ボタン / 通常キーのみ
-    // QA83 が固定)。行タップとキー 1/2 の両経路とも発火しない。
+    const rows = internals(s).replayRows
+    // リプレイ行は 1 行だけ (Issue #343 で棋譜行は撤去)。
+    expect(rows.map(r => r.action)).toEqual(['replay'])
+    // t=0: 無効表示。
+    expect(rows.map(r => r.node.alpha)).toEqual([RESULT_DISABLED_TEXT_ALPHA])
+    // カーソルも無効表示に合わせ、生成時点では 'default' (Issue #197)。
+    expect(rows.map(r => r.node.cursor)).toEqual(['default'])
+    // 猶予中のリプレイ入力は行タップとキー 1 の両経路とも発火しない。
     t = RESULT_INPUT_GRACE_MS - 1
     for (const row of rows) row.node.emit('pointertap', stubPointerEvent)
     fireKey('1')
     fireKey('2')
-    expect(onKifuYaml).not.toHaveBeenCalled()
     expect(onReplay).not.toHaveBeenCalled()
 
-    // 反転は同じ update() で全行まとめて通常 alpha へ。
+    // 反転は同じ update() で通常 alpha へ (アクション行扱いの 1.0)。
     t = RESULT_INPUT_GRACE_MS
     s.update()
-    expect(rows.map(r => r.node.alpha)).toEqual([
-      KIFU_ACTIVE_ALPHA,
-      KIFU_ACTIVE_ALPHA,
-    ])
-    // 反転でカーソルも全行 'pointer' へ切り替わる (Issue #197)。
-    expect(rows.map(r => r.node.cursor)).toEqual(['pointer', 'pointer'])
-    // 反転後の行タップはその行のコールバックだけを 1 回呼ぶ。
-    rows[1].node.emit('pointertap', stubPointerEvent)
+    expect(rows.map(r => r.node.alpha)).toEqual([REPLAY_ACTIVE_ALPHA])
+    // 反転でカーソルも 'pointer' へ切り替わる (Issue #197)。
+    expect(rows.map(r => r.node.cursor)).toEqual(['pointer'])
+    // 反転後の行タップはコールバックを 1 回呼ぶ。
+    rows[0].node.emit('pointertap', stubPointerEvent)
     expect(onReplay).toHaveBeenCalledTimes(1)
-    expect(onKifuYaml).not.toHaveBeenCalled()
   })
 
   it('QA197-R07: setKifuActions で後付けした行は生成時点の表示状態で生まれる (猶予中は無効 alpha、反転後は通常 alpha)', () => {
@@ -1602,23 +1515,16 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     // シーン A: 猶予中に後付け → 無効 alpha で生まれ、反転で通常 alpha。
     t = 0
     const a = build()
-    const aYaml = vi.fn()
     const aReplay = vi.fn()
-    a.s.setKifuActions({ onKifuYaml: aYaml, onReplay: aReplay })
-    const aRows = internals(a.s).kifuRows
-    expect(aRows.map(r => r.action)).toEqual(['yaml', 'replay'])
-    expect(aRows.map(r => r.node.alpha)).toEqual([
-      RESULT_DISABLED_TEXT_ALPHA,
-      RESULT_DISABLED_TEXT_ALPHA,
-    ])
-    expect(aRows.map(r => r.node.cursor)).toEqual(['default', 'default'])
+    a.s.setKifuActions({ onReplay: aReplay })
+    const aRows = internals(a.s).replayRows
+    expect(aRows.map(r => r.action)).toEqual(['replay'])
+    expect(aRows.map(r => r.node.alpha)).toEqual([RESULT_DISABLED_TEXT_ALPHA])
+    expect(aRows.map(r => r.node.cursor)).toEqual(['default'])
     t = RESULT_INPUT_GRACE_MS
     a.s.update()
-    expect(aRows.map(r => r.node.alpha)).toEqual([
-      KIFU_ACTIVE_ALPHA,
-      KIFU_ACTIVE_ALPHA,
-    ])
-    expect(aRows.map(r => r.node.cursor)).toEqual(['pointer', 'pointer'])
+    expect(aRows.map(r => r.node.alpha)).toEqual([REPLAY_ACTIVE_ALPHA])
+    expect(aRows.map(r => r.node.cursor)).toEqual(['pointer'])
 
     // シーン B: 先に反転させてから後付け → 最初から通常 alpha。
     t = 0
@@ -1626,50 +1532,45 @@ describe('ResultScene 入力猶予期間の見た目 (Issue #197)', () => {
     t = RESULT_INPUT_GRACE_MS
     b.s.update()
     expect(b.s.isInputActive).toBe(true)
-    const bYaml = vi.fn()
-    b.s.setKifuActions({ onKifuYaml: bYaml })
-    const bRows = internals(b.s).kifuRows
-    expect(bRows.map(r => r.node.alpha)).toEqual([KIFU_ACTIVE_ALPHA])
+    const bReplay = vi.fn()
+    b.s.setKifuActions({ onReplay: bReplay })
+    const bRows = internals(b.s).replayRows
+    expect(bRows.map(r => r.node.alpha)).toEqual([REPLAY_ACTIVE_ALPHA])
     expect(bRows.map(r => r.node.cursor)).toEqual(['pointer'])
   })
 
   it('QA197-R08: applyLayout は Text の alpha / cursor で読む表示状態を保存する (猶予中の再配置では無効のまま新しい中心へ、反転後の再配置では有効のまま)', () => {
-    const { s } = build({ withKifu: true })
+    const { s } = build({ withReplay: true })
     t = 500
     s.applyLayout('portrait')
     expect(s.isInputActive).toBe(false)
-    // 猶予中: 全行 alpha 0.35 / cursor 'default'、中心は portrait n=3。
+    // 猶予中: 全行 alpha 0.35 / cursor 'default'、中心は portrait n=2。
     expect(allRowStates(s)).toEqual([
-      { alpha: 0.35, cursor: 'default' },
       { alpha: 0.35, cursor: 'default' },
       { alpha: 0.35, cursor: 'default' },
     ])
     const ints = internals(s)
-    expect([...ints.actionRows, ...ints.kifuRows].map(r => r.node.y)).toEqual([
-      187, 249, 311,
-    ])
+    expect([...ints.actionRows, ...ints.replayRows].map(r => r.node.y)).toEqual(
+      [249, 311]
+    )
     t = RESULT_INPUT_GRACE_MS
     s.update()
     s.applyLayout('landscape')
     expect(s.isInputActive).toBe(true)
-    // 反転後: 操作行 1.0 / 棋譜行 0.85 / 全行 'pointer' のまま。
+    // 反転後: 全行 1.0 / 'pointer' のまま。
     expect(allRowStates(s)).toEqual([
       { alpha: 1.0, cursor: 'pointer' },
-      { alpha: 0.85, cursor: 'pointer' },
-      { alpha: 0.85, cursor: 'pointer' },
+      { alpha: 1.0, cursor: 'pointer' },
     ])
-    expect([...ints.actionRows, ...ints.kifuRows].map(r => r.node.y)).toEqual([
-      147, 207, 267,
-    ])
+    expect([...ints.actionRows, ...ints.replayRows].map(r => r.node.y)).toEqual(
+      [207, 267]
+    )
   })
 
-  it('TC-226-R-10: resultRowTextAlpha は (inputActive × isKifuRow) の 4 組合せで静止時 alpha を固定する', () => {
-    expect(resultRowTextAlpha(false, false)).toBe(0.35)
-    expect(resultRowTextAlpha(false, true)).toBe(0.35)
-    expect(resultRowTextAlpha(true, false)).toBe(1.0)
-    expect(resultRowTextAlpha(true, true)).toBe(0.85)
-    expect(resultRowTextAlpha(false, false)).toBe(RESULT_DISABLED_TEXT_ALPHA)
-    expect(resultRowTextAlpha(true, true)).toBe(KIFU_ROW_ALPHA)
+  it('TC-226-R-10: resultRowTextAlpha は inputActive の 2 値で静止時 alpha を固定する (Issue #343 で isKifuRow 区分は廃止)', () => {
+    expect(resultRowTextAlpha(false)).toBe(0.35)
+    expect(resultRowTextAlpha(true)).toBe(1.0)
+    expect(resultRowTextAlpha(false)).toBe(RESULT_DISABLED_TEXT_ALPHA)
   })
 })
 
@@ -1699,7 +1600,6 @@ describe('ResultScene の共有クリック可能スタイル (Issue #198)', () 
     kind: string
     node: import('pixi.js').Container
     text: Text | null
-    isKifu: boolean
   }
   interface RowView {
     node: import('pixi.js').Container
@@ -1707,15 +1607,16 @@ describe('ResultScene の共有クリック可能スタイル (Issue #198)', () 
   }
   interface Result198Internals {
     actionRows: RowView[]
-    kifuRows: RowView[]
+    replayRows: RowView[]
   }
   // Issue #228: スタイルはフォールバック文字、alpha はノードが持つ。
+  // Issue #343: isKifu 区分は廃止され、ビューは kind で直接分ける。
   const internals = (s: ResultScene): Result198Internals => {
     const raw = (s as unknown as { rows: RawRow[] }).rows
     const view = (r: RawRow): RowView => ({ node: r.node, text: r.text })
     return {
-      actionRows: raw.filter(r => !r.isKifu).map(view),
-      kifuRows: raw.filter(r => r.isKifu).map(view),
+      actionRows: raw.filter(r => r.kind !== 'replay').map(view),
+      replayRows: raw.filter(r => r.kind === 'replay').map(view),
     }
   }
 
@@ -1735,7 +1636,6 @@ describe('ResultScene の共有クリック可能スタイル (Issue #198)', () 
 
   function build(
     opts: {
-      onKifuYaml?: () => void
       onReplay?: () => void
     } = {}
   ): ResultScene {
@@ -1751,9 +1651,9 @@ describe('ResultScene の共有クリック可能スタイル (Issue #198)', () 
     return s
   }
 
-  // Issue #197 以降、棋譜行は猶予中は無効表示 (alpha 0.35) で作られ、
+  // Issue #197 以降、リプレイ行は猶予中は無効表示 (alpha 0.35) で作られ、
   // hover のグロー強化 (Issue #198) も入力が有効なときだけ効く。
-  // 以下の棋譜行テストは、時刻を猶予の外まで進めて update() で
+  // 以下のリプレイ行テストは、時刻を猶予の外まで進めて update() で
   // 入力を有効化してから観測する。
   function activate(s: ResultScene): void {
     nowValue = RESULT_INPUT_GRACE_MS * 2
@@ -1786,41 +1686,38 @@ describe('ResultScene の共有クリック可能スタイル (Issue #198)', () 
     }
   })
 
-  it('TC-198-R-03: 棋譜行は全行が共有クリック可能スタイル (OPERABLE_FONT_SIZE_PX) で通常時 alpha 0.85', () => {
+  it('TC-198-R-03: リプレイ行は共有クリック可能スタイル (OPERABLE_FONT_SIZE_PX) で通常時 alpha 1.0 (Issue #343 でアクション行扱い)', () => {
     const s = build({
-      onKifuYaml: vi.fn(),
       onReplay: vi.fn(),
     })
     activate(s)
-    const rows = internals(s).kifuRows
-    expect(rows).toHaveLength(2)
+    const rows = internals(s).replayRows
+    expect(rows).toHaveLength(1)
     for (const row of rows) {
       expectClickable(row.text?.style as TextStyle, OPERABLE_FONT_SIZE_PX)
-      expect(row.node.alpha).toBe(0.85)
+      expect(row.node.alpha).toBe(1.0)
     }
   })
 
-  it('TC-198-R-04: 棋譜行の hover で hover スタイルと alpha 1 になり、pointerout で戻り、他行は不変', () => {
+  it('TC-198-R-04: リプレイ行の hover で hover スタイルになり、pointerout で戻り、他行 (もう一度) は不変', () => {
     const s = build({
-      onKifuYaml: vi.fn(),
       onReplay: vi.fn(),
     })
     activate(s)
-    const rows = internals(s).kifuRows
-    const first = rows[0]
-    const second = rows[1]
+    const first = internals(s).replayRows[0]
+    const second = internals(s).actionRows[0]
     const secondStyle = second.text?.style
     first.node.emit('pointerover', {} as FederatedPointerEvent)
     expectClickable(first.text?.style as TextStyle, OPERABLE_FONT_SIZE_PX, true)
     expect(first.node.alpha).toBe(1)
     expect(second.text?.style).toBe(secondStyle)
-    expect(second.node.alpha).toBe(0.85)
+    expect(second.node.alpha).toBe(1.0)
     expectClickable(second.text?.style as TextStyle, OPERABLE_FONT_SIZE_PX)
     first.node.emit('pointerout', {} as FederatedPointerEvent)
     expectClickable(first.text?.style as TextStyle, OPERABLE_FONT_SIZE_PX)
-    expect(first.node.alpha).toBe(0.85)
+    expect(first.node.alpha).toBe(1.0)
     expect(second.text?.style).toBe(secondStyle)
-    expect(second.node.alpha).toBe(0.85)
+    expect(second.node.alpha).toBe(1.0)
   })
 })
 
@@ -1829,7 +1726,6 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     kind: string
     node: import('pixi.js').Container
     text: Text | null
-    isKifu: boolean
   }
   interface RowView {
     action: string
@@ -1839,7 +1735,7 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
   interface Result203Internals {
     headline: Text
     actionRows: RowView[]
-    kifuRows: RowView[]
+    replayRows: RowView[]
   }
   const internals = (s: ResultScene): Result203Internals => {
     const raw = (s as unknown as { rows: RawRow[] }).rows
@@ -1850,8 +1746,8 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     })
     return {
       headline: (s as unknown as { headline: Text }).headline,
-      actionRows: raw.filter(r => !r.isKifu).map(view),
-      kifuRows: raw.filter(r => r.isKifu).map(view),
+      actionRows: raw.filter(r => r.kind !== 'replay').map(view),
+      replayRows: raw.filter(r => r.kind === 'replay').map(view),
     }
   }
 
@@ -1872,7 +1768,6 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     kind: ResultKind
     score?: number
     moves?: number
-    onKifuYaml?: () => void
     onReplay?: () => void
   }): ResultScene {
     localStorage.setItem('amanuma:lang', 'en')
@@ -1909,30 +1804,25 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     expect(internals(s).actionRows.map(b => b.node.y)).toEqual([267])
   })
 
-  it('M272-R-01: en でも全操作行 (n=3) の右端は landscape 392 / portrait 202 でフォールバック文字 anchor.x=1 (Issue #272 独立検証で追加: 従来 EN は landscape・n=1 のみ固定だった)', () => {
+  it('M272-R-01: en でも全操作行 (n=2) の右端は landscape 392 / portrait 202 でフォールバック文字 anchor.x=1 (Issue #272 独立検証で追加: 従来 EN は landscape・n=1 のみ固定だった)', () => {
     const s = buildEn({
       kind: 'gameover',
-      onKifuYaml: () => {},
       onReplay: () => {},
     })
     const ints = internals(s)
-    const allRows = [...ints.actionRows, ...ints.kifuRows]
-    expect(allRows.map(r => r.text?.text)).toEqual([
-      'RETRY',
-      'KIFU',
-      'REPLAY PLAYBACK',
-    ])
+    const allRows = [...ints.actionRows, ...ints.replayRows]
+    expect(allRows.map(r => r.text?.text)).toEqual(['RETRY', 'REPLAY PLAYBACK'])
     for (const r of allRows) {
       expect(r.node.x).toBe(392)
       expect(r.text?.anchor.x).toBe(1)
     }
-    expect(allRows.map(r => r.node.y)).toEqual([147, 207, 267])
+    expect(allRows.map(r => r.node.y)).toEqual([207, 267])
     s.applyLayout('portrait')
     for (const r of allRows) {
       expect(r.node.x).toBe(202)
       expect(r.text?.anchor.x).toBe(1)
     }
-    expect(allRows.map(r => r.node.y)).toEqual([187, 249, 311])
+    expect(allRows.map(r => r.node.y)).toEqual([249, 311])
   })
 
   it('T203-R-03: en でも情報ブロックは [TIME, SCORE, MOVES] の分離行で、ラベルは英語のまま (Issue #228)', () => {
@@ -1942,25 +1832,21 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
     expect(movesOnly.info.getRowStrings()).toEqual([['', '', '007']])
   })
 
-  it('T203-R-04: en では棋譜行が英語になり、setKifuActions で後付けした行も英語になる', () => {
+  it('T203-R-04: en ではリプレイ行が英語になり、setKifuActions で後付けした行も英語になる', () => {
     const s = buildEn({
       kind: 'gameover',
-      onKifuYaml: () => {},
       onReplay: () => {},
     })
-    expect(internals(s).kifuRows.map(r => r.text?.text)).toEqual([
-      'KIFU',
+    expect(internals(s).replayRows.map(r => r.text?.text)).toEqual([
       'REPLAY PLAYBACK',
     ])
 
     const late = buildEn({ kind: 'win' })
-    expect(internals(late).kifuRows).toEqual([])
+    expect(internals(late).replayRows).toEqual([])
     late.setKifuActions({
-      onKifuYaml: () => {},
       onReplay: () => {},
     })
-    expect(internals(late).kifuRows.map(r => r.text?.text)).toEqual([
-      'KIFU',
+    expect(internals(late).replayRows.map(r => r.text?.text)).toEqual([
       'REPLAY PLAYBACK',
     ])
   })
@@ -1999,20 +1885,22 @@ describe('ResultScene のローカライズ (Issue #203)', () => {
 
 describe('ResultScene のキー注記なし (Issue #199, 観点 E)', () => {
   interface E26Internals {
-    kifuRows: { action: string; text: Text | null }[]
+    replayRows: { action: string; text: Text | null }[]
     actionRows: { text: Text | null }[]
   }
   const e26Internals = (s: ResultScene): E26Internals => {
     const raw = (
       s as unknown as {
-        rows: { kind: string; text: Text | null; isKifu: boolean }[]
+        rows: { kind: string; text: Text | null }[]
       }
     ).rows
     return {
-      kifuRows: raw
-        .filter(r => r.isKifu)
+      replayRows: raw
+        .filter(r => r.kind === 'replay')
         .map(r => ({ action: r.kind, text: r.text })),
-      actionRows: raw.filter(r => !r.isKifu).map(r => ({ text: r.text })),
+      actionRows: raw
+        .filter(r => r.kind !== 'replay')
+        .map(r => ({ text: r.text })),
     }
   }
 
@@ -2027,13 +1915,12 @@ describe('ResultScene のキー注記なし (Issue #199, 観点 E)', () => {
     return out
   }
 
-  it('E26: 棋譜コールバック全供給でも全子孫 Text に (R)/(Esc)/[n] 注記が無く、棋譜行とボタンのラベルが正確', () => {
+  it('E26: リプレイコールバック供給でも全子孫 Text に (R)/(Esc)/[n] 注記が無く、リプレイ行とボタンのラベルが正確', () => {
     const s = new ResultScene({
       kind: 'gameover',
       score: 10,
       onRestart: vi.fn(),
       onTitle: vi.fn(),
-      onKifuYaml: vi.fn(),
       onReplay: vi.fn(),
     })
     try {
@@ -2043,10 +1930,7 @@ describe('ResultScene のキー注記なし (Issue #199, 観点 E)', () => {
         expect(t.text).not.toMatch(/\(R\)|\(Esc\)|\[1\]|\[2\]|\[3\]/)
       }
       const ints = e26Internals(s)
-      expect(ints.kifuRows.map(r => r.text?.text)).toEqual([
-        '棋譜',
-        'リプレイ再生',
-      ])
+      expect(ints.replayRows.map(r => r.text?.text)).toEqual(['リプレイ再生'])
       expect(ints.actionRows.map(b => b.text?.text)).toEqual(['もう一度'])
       // 「タイトルへ」は左上の BackButton のラベルとして存在する。
       expect(s.titleBackButton.label).toBe('タイトルへ')
@@ -2056,7 +1940,7 @@ describe('ResultScene のキー注記なし (Issue #199, 観点 E)', () => {
   })
 })
 
-describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
+describe('ResultScene リプレイ行の右下配置 (Issue #224)', () => {
   interface RowView {
     action: string
     key: string
@@ -2065,7 +1949,7 @@ describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
   }
   interface Result224Internals {
     actionRows: RowView[]
-    kifuRows: RowView[]
+    replayRows: RowView[]
   }
   const rInts = (s: ResultScene): Result224Internals => {
     const raw = (
@@ -2074,7 +1958,6 @@ describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
           kind: string
           node: import('pixi.js').Container
           text: Text | null
-          isKifu: boolean
         }[]
       }
     ).rows
@@ -2085,8 +1968,8 @@ describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
       text: r.text,
     })
     return {
-      actionRows: raw.filter(r => !r.isKifu).map(view),
-      kifuRows: raw.filter(r => r.isKifu).map(view),
+      actionRows: raw.filter(r => r.kind !== 'replay').map(view),
+      replayRows: raw.filter(r => r.kind === 'replay').map(view),
     }
   }
 
@@ -2099,7 +1982,6 @@ describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
 
   function buildResult(
     opts: Partial<{
-      onKifuYaml: () => void
       onReplay: () => void
     }> = {}
   ): ResultScene {
@@ -2115,33 +1997,33 @@ describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
     return s
   }
 
-  it('P224-R-21: 棋譜 1 行 (YAMLのみ / リプレイのみ) でも最下行の下端は行数によらず viewH/2−28 で、先頭操作行中心は L207 / P249', () => {
-    for (const opts of [{ onKifuYaml: vi.fn() }, { onReplay: vi.fn() }]) {
+  it('P224-R-21: リプレイ 1 行でも最下行の下端は行数によらず viewH/2−28 で、先頭操作行中心は L207 / P249', () => {
+    for (const opts of [{ onReplay: vi.fn() }]) {
       const s = buildResult(opts)
       const ints = rInts(s)
-      expect(ints.kifuRows).toHaveLength(1)
+      expect(ints.replayRows).toHaveLength(1)
       // n=2: 先頭操作行の中心は L 207 / P 249。
       expect(ints.actionRows[0].node.y).toBe(207)
-      // 最下行 (棋譜行) の下端 = 中心 + ピッチ/2 (30) = 297 で不変。
-      expect(ints.kifuRows[0].node.y + 30).toBe(297)
-      expect(ints.kifuRows[0].node.y + 30).toBe(650 / 2 - 28)
+      // 最下行 (リプレイ行) の下端 = 中心 + ピッチ/2 (30) = 297 で不変。
+      expect(ints.replayRows[0].node.y + 30).toBe(297)
+      expect(ints.replayRows[0].node.y + 30).toBe(650 / 2 - 28)
       s.applyLayout('portrait')
       expect(ints.actionRows[0].node.y).toBe(249)
-      expect(ints.kifuRows[0].node.y + 31).toBe(342)
-      expect(ints.kifuRows[0].node.y + 31).toBe(740 / 2 - 28)
+      expect(ints.replayRows[0].node.y + 31).toBe(342)
+      expect(ints.replayRows[0].node.y + 31).toBe(740 / 2 - 28)
     }
   })
 
-  it('P224-R-22: setKifuActions の後付け直後に全行が n=3 位置へ再配置され、全行 node.x=rowsRightX・フォールバック文字 anchor.x=1 になる', () => {
+  it('P224-R-22: setKifuActions の後付け直後に全行が n=2 位置へ再配置され、全行 node.x=rowsRightX・フォールバック文字 anchor.x=1 になる', () => {
     const s = buildResult()
     const ints = rInts(s)
-    expect(ints.kifuRows).toHaveLength(0)
+    expect(ints.replayRows).toHaveLength(0)
     expect(ints.actionRows.map(b => b.node.y)).toEqual([267])
     expect(ints.actionRows.map(b => b.node.x)).toEqual([392])
-    s.setKifuActions({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
+    s.setKifuActions({ onReplay: vi.fn() })
     const ints2 = rInts(s)
-    expect(ints2.kifuRows).toHaveLength(2)
-    for (const row of ints2.kifuRows) {
+    expect(ints2.replayRows).toHaveLength(1)
+    for (const row of ints2.replayRows) {
       expect(row.node.x).toBe(392)
       expect(row.text?.anchor.x).toBe(1)
     }
@@ -2149,23 +2031,22 @@ describe('ResultScene 棋譜グループの右下配置 (Issue #224)', () => {
       expect(row.node.x).toBe(392)
       expect(row.text?.anchor.x).toBe(1)
     }
-    const allRows = [...ints2.actionRows, ...ints2.kifuRows]
-    expect(allRows.map(r => r.node.y)).toEqual([147, 207, 267])
+    const allRows = [...ints2.actionRows, ...ints2.replayRows]
+    expect(allRows.map(r => r.node.y)).toEqual([207, 267])
     s.applyLayout('portrait')
     for (const row of allRows) {
       expect(row.node.x).toBe(202)
     }
-    expect(allRows.map(r => r.node.y)).toEqual([187, 249, 311])
+    expect(allRows.map(r => r.node.y)).toEqual([249, 311])
   })
 
   it('N226-R-23: 全行の node.x は 392 (landscape) / 202 (portrait) でフォールバック文字 anchor.x=1、判定矩形の右端ローカル 0 が rowsRightX に一致し左端は x−520', () => {
     const s = buildResult({
-      onKifuYaml: vi.fn(),
       onReplay: vi.fn(),
     })
     const ints = rInts(s)
-    const allRows = [...ints.actionRows, ...ints.kifuRows]
-    expect(allRows).toHaveLength(3)
+    const allRows = [...ints.actionRows, ...ints.replayRows]
+    expect(allRows).toHaveLength(2)
     for (const r of allRows) {
       expect(r.node.x).toBe(392)
       expect(r.text?.anchor.x).toBe(1)
@@ -2196,7 +2077,6 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
     kind: string
     node: import('pixi.js').Container
     text: Text | null
-    isKifu: boolean
   }
   const nInts = (s: ResultScene): { rows: RowEntry[] } =>
     s as unknown as { rows: RowEntry[] }
@@ -2213,7 +2093,6 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
 
   function build226(
     opts: {
-      onKifuYaml?: () => void
       onReplay?: () => void
     } = {}
   ): ResultScene {
@@ -2248,8 +2127,8 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
     t = 0
   })
 
-  it('N226-R-01: 行ノードの子孫に Graphics は一切無く、シーン直下の Graphics は下線 1 つだけ (棋譜あり/なし × 両モード)', () => {
-    for (const opts of [{}, { onKifuYaml: vi.fn(), onReplay: vi.fn() }]) {
+  it('N226-R-01: 行ノードの子孫に Graphics は一切無く、シーン直下の Graphics は下線 1 つだけ (リプレイあり/なし × 両モード)', () => {
+    for (const opts of [{}, { onReplay: vi.fn() }]) {
       const s = build226(opts)
       for (const mode of ['landscape', 'portrait'] as const) {
         s.applyLayout(mode)
@@ -2262,11 +2141,10 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
     }
   })
 
-  it('N226-R-02: n=1/2/3 × 両モードで全行が右寄せ (node.x=392/202、フォールバック文字 anchor (1, 0.5)) で、旧中心 282 は現れない', () => {
+  it('N226-R-02: n=1/2 × 両モードで全行が右寄せ (node.x=392/202、フォールバック文字 anchor (1, 0.5)) で、旧中心 282 は現れない', () => {
     const cases: { opts: object; n: number }[] = [
       { opts: {}, n: 1 },
-      { opts: { onKifuYaml: vi.fn() }, n: 2 },
-      { opts: { onKifuYaml: vi.fn(), onReplay: vi.fn() }, n: 3 },
+      { opts: { onReplay: vi.fn() }, n: 2 },
     ]
     for (const { opts, n } of cases) {
       const s = build226(opts)
@@ -2288,35 +2166,30 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
     }
   })
 
-  it('N226-R-03: n=3 は両モードとも均一ピッチ (60 L / 62 P) で順序 もう一度→棋譜→リプレイ、n=2 では棋譜 1 行が index 1 でもう一度からのピッチ 60', () => {
-    const s = build226({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
+  it('N226-R-03: n=2 は両モードとも均一ピッチ (60 L / 62 P) で順序 もう一度→リプレイ、リプレイ 1 行が index 1 でもう一度からのピッチ 60', () => {
+    const s = build226({ onReplay: vi.fn() })
     const pitches = { landscape: 60, portrait: 62 } as const
     for (const mode of ['landscape', 'portrait'] as const) {
       s.applyLayout(mode)
       const rows = allRows(s)
-      expect(rows.map(r => r.text?.text)).toEqual([
-        'もう一度',
-        '棋譜',
-        'リプレイ再生',
-      ])
-      expect(rows.map(r => r.kind)).toEqual(['retry', 'yaml', 'replay'])
+      expect(rows.map(r => r.text?.text)).toEqual(['もう一度', 'リプレイ再生'])
+      expect(rows.map(r => r.kind)).toEqual(['retry', 'replay'])
       for (let i = 1; i < rows.length; i++) {
         expect(rows[i].node.y - rows[i - 1].node.y).toBe(pitches[mode])
         expect(rows[i].node.y).toBeGreaterThan(rows[i - 1].node.y)
       }
     }
-    const s2 = build226({ onKifuYaml: vi.fn() })
-    const rows2 = allRows(s2)
+    s.applyLayout('landscape')
+    const rows2 = allRows(s)
     expect(rows2).toHaveLength(2)
-    expect(rows2[1].text?.text).toBe('棋譜')
+    expect(rows2[1].text?.text).toBe('リプレイ再生')
     expect(rows2[1].node.y - rows2[0].node.y).toBe(60)
   })
 
-  it('N226-R-04: 最下行の下端は n=1/2/3 で不変 (中心+ピッチ/2 = 297 L / 342 P)、n=3 の先頭中心は 147 L / 187 P、n=1 は 267 L / 311 P', () => {
+  it('N226-R-04: 最下行の下端は n=1/2 で不変 (中心+ピッチ/2 = 297 L / 342 P)、n=2 の先頭中心は 207 L / 249 P、n=1 は 267 L / 311 P', () => {
     const cases: { opts: object; n: number }[] = [
       { opts: {}, n: 1 },
-      { opts: { onKifuYaml: vi.fn() }, n: 2 },
-      { opts: { onKifuYaml: vi.fn(), onReplay: vi.fn() }, n: 3 },
+      { opts: { onReplay: vi.fn() }, n: 2 },
     ]
     for (const { opts } of cases) {
       const s = build226(opts)
@@ -2326,10 +2199,10 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
       rows = allRows(s)
       expect(rows[rows.length - 1].node.y + 31).toBe(342)
     }
-    const s3 = build226({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
-    expect(allRows(s3)[0].node.y).toBe(147)
-    s3.applyLayout('portrait')
-    expect(allRows(s3)[0].node.y).toBe(187)
+    const s2 = build226({ onReplay: vi.fn() })
+    expect(allRows(s2)[0].node.y).toBe(207)
+    s2.applyLayout('portrait')
+    expect(allRows(s2)[0].node.y).toBe(249)
     const s1 = build226()
     expect(allRows(s1)[0].node.y).toBe(267)
     s1.applyLayout('portrait')
@@ -2337,7 +2210,7 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
   })
 
   it('N226-R-06: 全行の hitArea は Rectangle(−520, −30, 520, 60) で、隣接行は重なり・隙間なくタイルし、eventMode は static', () => {
-    const s = build226({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
+    const s = build226({ onReplay: vi.fn() })
     const rows = allRows(s)
     for (const row of rows) {
       expect(row.node.hitArea).toEqual(new Rectangle(-520, -30, 520, 60))
@@ -2349,8 +2222,8 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
     }
   })
 
-  it('N226-R-07: 猶予中は操作行・棋譜行とも pointerover/out でフォールバック文字のスタイル同一・ノード alpha 0.35・cursor default のまま', () => {
-    const s = build226({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
+  it('N226-R-07: 猶予中は操作行・リプレイ行とも pointerover/out でフォールバック文字のスタイル同一・ノード alpha 0.35・cursor default のまま', () => {
+    const s = build226({ onReplay: vi.fn() })
     t = RESULT_INPUT_GRACE_MS - 1
     for (const row of allRows(s)) {
       const baseStyle = row.text?.style
@@ -2365,12 +2238,12 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
     }
   })
 
-  it('N226-R-08: 有効時の hover は操作行 over→hover スタイル+ノード alpha 1 / out→base+1.0、棋譜行 over→hover+alpha 1 / out→base+0.85 で、他行は不変', () => {
-    const s = build226({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
+  it('N226-R-08: 有効時の hover は操作行・リプレイ行とも over→hover スタイル+ノード alpha 1 / out→base+1.0 で、他行は不変', () => {
+    const s = build226({ onReplay: vi.fn() })
     t = RESULT_INPUT_GRACE_MS
     s.update()
     const rows = allRows(s)
-    const [restartRow, yamlRow, replayRow] = rows
+    const [restartRow, replayRow] = rows
     const replayBase = replayRow.text?.style
     // 操作行 (もう一度)。
     const restartBase = restartRow.text?.style
@@ -2378,95 +2251,88 @@ describe('ResultScene 操作行の見た目統一 (Issue #226 新規ピン)', ()
     expect(restartRow.text?.style).not.toBe(restartBase)
     expect(restartRow.node.alpha).toBe(1)
     expect(replayRow.text?.style).toBe(replayBase)
-    expect(replayRow.node.alpha).toBe(0.85)
+    expect(replayRow.node.alpha).toBe(1.0)
     restartRow.node.emit('pointerout', stubPointerEvent)
     expect(restartRow.text?.style).toBe(restartBase)
     expect(restartRow.node.alpha).toBe(1.0)
-    // 棋譜行 (YAML)。
-    const yamlBase = yamlRow.text?.style
-    yamlRow.node.emit('pointerover', stubPointerEvent)
-    expect(yamlRow.text?.style).not.toBe(yamlBase)
-    expect(yamlRow.node.alpha).toBe(1)
+    // リプレイ行。
+    replayRow.node.emit('pointerover', stubPointerEvent)
+    expect(replayRow.text?.style).not.toBe(replayBase)
+    expect(replayRow.node.alpha).toBe(1)
+    expect(restartRow.text?.style).toBe(restartBase)
+    replayRow.node.emit('pointerout', stubPointerEvent)
     expect(replayRow.text?.style).toBe(replayBase)
-    yamlRow.node.emit('pointerout', stubPointerEvent)
-    expect(yamlRow.text?.style).toBe(yamlBase)
-    expect(yamlRow.node.alpha).toBe(0.85)
+    expect(replayRow.node.alpha).toBe(1.0)
   })
 
-  it('N226-R-24: 猶予中に乗せたままのポインタは反転時に hover 表示になり、乗っていない行は通常表示になる (アクション行・棋譜行で均一)', () => {
-    const s = build226({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
-    const [restartRow, yamlRow, replayRow] = allRows(s)
+  it('N226-R-24: 猶予中に乗せたままのポインタは反転時に hover 表示になり、乗っていない行は通常表示になる (アクション行・リプレイ行で均一)', () => {
+    const s = build226({ onReplay: vi.fn() })
+    const [restartRow, replayRow] = allRows(s)
     const restartBase = restartRow.text?.style
     const replayBase = replayRow.text?.style
-    const yamlBase = yamlRow.text?.style
     // 猶予中: pointerover しても見た目は無効表示のまま (スタイル同一・
     // alpha 0.35)。ただし hover 状態は保持される。
     t = RESULT_INPUT_GRACE_MS - 1
     restartRow.node.emit('pointerover', stubPointerEvent)
-    yamlRow.node.emit('pointerover', stubPointerEvent)
     expect(restartRow.text?.style).toBe(restartBase)
     expect(restartRow.node.alpha).toBe(0.35)
-    expect(yamlRow.text?.style).toBe(yamlBase)
-    expect(yamlRow.node.alpha).toBe(0.35)
     // 反転: 乗ったままの行は hover スタイル + alpha 1、他の行は
-    // base スタイル + 静止時 alpha (操作行 1.0 / 棋譜行 0.85)。
+    // base スタイル + 静止時 alpha (全行 1.0)。
     t = RESULT_INPUT_GRACE_MS
     s.update()
     expect(restartRow.text?.style).not.toBe(restartBase)
     expect(restartRow.node.alpha).toBe(1)
     expect(restartRow.node.cursor).toBe('pointer')
-    expect(yamlRow.text?.style).not.toBe(yamlBase)
-    expect(yamlRow.node.alpha).toBe(1)
     expect(replayRow.text?.style).toBe(replayBase)
-    expect(replayRow.node.alpha).toBe(0.85)
+    expect(replayRow.node.alpha).toBe(1.0)
     // 反転後の pointerout は現状態どおり base + 静止時 alpha へ戻る。
     restartRow.node.emit('pointerout', stubPointerEvent)
     expect(restartRow.text?.style).toBe(restartBase)
     expect(restartRow.node.alpha).toBe(1.0)
-    yamlRow.node.emit('pointerout', stubPointerEvent)
-    expect(yamlRow.text?.style).toBe(yamlBase)
-    expect(yamlRow.node.alpha).toBe(0.85)
   })
 
-  it('N226-R-09: setKifuActions の後付けは追加の applyLayout なしで全行を n=3 中心へ置き、棋譜行は判定・アンカー・猶予状態を共有する', () => {
-    // 猶予中に後付け: n=1 中心 → n=3 中心、棋譜行は 0.35 / 'default'。
+  it('N226-R-09: setKifuActions の後付けは追加の applyLayout なしで全行を n=2 中心へ置き、リプレイ行は判定・アンカー・猶予状態を共有する', () => {
+    // 猶予中に後付け: n=1 中心 → n=2 中心、リプレイ行は 0.35 / 'default'。
     const s = build226()
     expect(allRows(s).map(r => r.node.y)).toEqual([267])
-    s.setKifuActions({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
+    s.setKifuActions({ onReplay: vi.fn() })
     const rows = allRows(s)
-    expect(rows.map(r => r.node.y)).toEqual([147, 207, 267])
-    const kifuRows = rows.filter(r => r.isKifu)
-    for (const row of kifuRows) {
+    expect(rows.map(r => r.node.y)).toEqual([207, 267])
+    const replayRows = rows.filter(r => r.kind === 'replay')
+    for (const row of replayRows) {
       expect(row.node.hitArea).toEqual(new Rectangle(-520, -30, 520, 60))
       expect(row.text?.anchor.x).toBe(1)
       expect(row.text?.anchor.y).toBe(0.5)
       expect(row.node.alpha).toBe(0.35)
       expect(row.node.cursor).toBe('default')
     }
-    // 反転後は棋譜行も 0.85 / 'pointer'。
+    // 反転後はリプレイ行も 1.0 / 'pointer'。
     t = RESULT_INPUT_GRACE_MS
     s.update()
-    for (const row of kifuRows) {
-      expect(row.node.alpha).toBe(0.85)
+    for (const row of replayRows) {
+      expect(row.node.alpha).toBe(1.0)
       expect(row.node.cursor).toBe('pointer')
     }
-    // 反転後に後付けした行は最初から 0.85 / 'pointer' で n=3 中心。
+    // 反転後に後付けした行は最初から 1.0 / 'pointer' で n=2 中心。
     t = 0
     const late = build226()
     t = RESULT_INPUT_GRACE_MS
     late.update()
-    late.setKifuActions({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
+    late.setKifuActions({ onReplay: vi.fn() })
     const lateRows = allRows(late)
-    expect(lateRows.map(r => r.node.y)).toEqual([147, 207, 267])
-    for (const row of lateRows.filter(r => r.isKifu)) {
-      expect(row.node.alpha).toBe(0.85)
+    expect(lateRows.map(r => r.node.y)).toEqual([207, 267])
+    for (const row of lateRows.filter(r => r.kind === 'replay')) {
+      expect(row.node.alpha).toBe(1.0)
       expect(row.node.cursor).toBe('pointer')
     }
   })
 
-  it('N226-R-10: RESULT_DISABLED_TEXT_ALPHA = 0.35 と KIFU_ROW_ALPHA = 0.85 が export されている', () => {
+  it('N226-R-10: RESULT_DISABLED_TEXT_ALPHA = 0.35 が export され、KIFU_ROW_ALPHA は export されていない (Issue #343 で棋譜行と共に撤去)', () => {
     expect(RESULT_DISABLED_TEXT_ALPHA).toBe(0.35)
-    expect(KIFU_ROW_ALPHA).toBe(0.85)
+    expect('KIFU_ROW_ALPHA' in ResultSceneModule).toBe(false)
+    expect(
+      (ResultSceneModule as Record<string, unknown>).KIFU_ROW_ALPHA
+    ).toBeUndefined()
   })
 })
 
@@ -2487,7 +2353,6 @@ describe('ResultScene の左上「タイトルへ」(Issue #235)', () => {
 
   function build235(
     opts: {
-      onKifuYaml?: () => void
       onReplay?: () => void
       soundManager?: SoundManager
     } = {}
@@ -2504,7 +2369,6 @@ describe('ResultScene の左上「タイトルへ」(Issue #235)', () => {
       onRestart,
       onTitle,
       now: () => t,
-      onKifuYaml: opts.onKifuYaml,
       onReplay: opts.onReplay,
       soundManager: opts.soundManager,
     })
@@ -2522,9 +2386,9 @@ describe('ResultScene の左上「タイトルへ」(Issue #235)', () => {
     return (s as unknown as { rows: { kind: string }[] }).rows.map(r => r.kind)
   }
 
-  it('R235-RS-01: 右下スタックは [retry, yaml, replay] の順で、「タイトルへ」行はスタックに含まれない', () => {
-    const { s } = build235({ onKifuYaml: vi.fn(), onReplay: vi.fn() })
-    expect(rowKinds(s)).toEqual(['retry', 'yaml', 'replay'])
+  it('R235-RS-01: 右下スタックは [retry, replay] の順で、「タイトルへ」行はスタックに含まれない', () => {
+    const { s } = build235({ onReplay: vi.fn() })
+    expect(rowKinds(s)).toEqual(['retry', 'replay'])
     // タイトルへは行ではなく、シーンの titleBackButton として存在する。
     expect(s.titleBackButton).toBeDefined()
     expect(s.children).toContain(s.titleBackButton)
@@ -2617,12 +2481,6 @@ describe('ResultScene のリプレイ行幅キャップ純粋関数 (Issue #280)
     ).toBeCloseTo(84 / 200, 12)
   })
 
-  it("T280-P07: kind 違い (yaml, en, portrait) は幅広テクスチャ (2000×200) でも従来式 84/200 のまま (kind 名は 'yaml' であり 'kifu' は isKifu フラグ側の概念)", () => {
-    expect(
-      resultRowImageScale('yaml', 'en', 'portrait', 2000, 200, 84, 420)
-    ).toBeCloseTo(84 / 200, 12)
-  })
-
   it('T280-P08: 発動条件内 (replay, en, portrait, 540×200) でも表示幅 226.8 が上限以下なら従来式 84/200 のまま縮めない', () => {
     const scale = resultRowImageScale(
       'replay',
@@ -2679,13 +2537,10 @@ describe('ResultScene のリプレイ行幅キャップ純粋関数 (Issue #280)
     ).toBeCloseTo(404 / 938, 12)
   })
 
-  it('T280-P14: 代表セル (retry, ja, landscape, 2000×200) と (yaml, ja, portrait, 2000×200) はいずれも従来式のまま', () => {
+  it('T280-P14: 代表セル (retry, ja, landscape, 2000×200) は従来式のまま', () => {
     expect(
       resultRowImageScale('retry', 'ja', 'landscape', 2000, 200, 88, 800)
     ).toBeCloseTo(88 / 200, 12)
-    expect(
-      resultRowImageScale('yaml', 'ja', 'portrait', 2000, 200, 84, 420)
-    ).toBeCloseTo(84 / 200, 12)
   })
 
   it('T280-P15: mode ゲート検出 (replay, en, landscape, 2000×195) は従来式 88/195 のまま (モードゲートが壊れると落ちる)', () => {
@@ -2865,12 +2720,13 @@ describe('ResultScene テクスチャ全欠落フォールバック行の判定�
       score: 10,
       onRestart: () => {},
       onTitle: () => {},
-      onKifuYaml: () => {},
       onReplay: () => {},
     })
     scenes.push(scene)
     const rows = (scene as unknown as { rows: FallbackRow[] }).rows
-    expect(rows.map(r => r.kind)).toEqual(['retry', 'yaml', 'replay'])
+    // Issue #343 で結果画面の棋譜行は撤去されたため、行は
+    // もう一度 / リプレイ再生の 2 件 (#340 の判定幅ピンは残る行で保つ)。
+    expect(rows.map(r => r.kind)).toEqual(['retry', 'replay'])
     // 前提: 全行がテキストフォールバック (sprite 無し、displayWidth 0)。
     for (const r of rows) {
       expect(r.sprite).toBeNull()

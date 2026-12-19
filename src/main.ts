@@ -40,7 +40,12 @@ import {
 } from './scenes/resultOverlay'
 import { OptionsScene } from './scenes/OptionsScene'
 import { serializeKifuYaml } from './kifu/yaml'
-import { downloadTextFile, kifuFilename } from './kifu/download'
+import {
+  downloadBlobFile,
+  downloadTextFile,
+  kifuFilename,
+} from './kifu/download'
+import { ReplayVideoRecorder } from './replay/videoRecorder'
 import { simulateKifu } from './kifu/replay'
 import { detectHighlights } from './kifu/highlights'
 import { createCanvasClipRecorder } from './lib/videoRecorder'
@@ -272,6 +277,9 @@ async function bootstrap(): Promise<void> {
    * 持つ。土台 (`resultBase`) は決着時点のアクティブシーンで決まる。
    * リザルト以外のシーンへ移るときに `dismissResultOverlay` で破棄する
    * ため、タイトル画面に盤面とリザルトが同時に漏れることはない。
+   * 例外はリプレイ (Issue #343): リプレイへ移る間もオーバーレイは
+   * 土台ページに保持し、リプレイから離脱すると同じ ResultScene へ
+   * 戻る (結果の往復保持)。
    */
   let resultOverlay: Container | null = null
   let resultDim: Graphics | null = null
@@ -655,10 +663,10 @@ async function bootstrap(): Promise<void> {
       },
       // 棋譜の遅延確定 (Issue #168 レビュー #3): 決着時に連鎖中だった
       // 盤面があると finishKifu は null を返し、静定後にここへ届く。
-      // 表示中のリザルトへ棋譜行を後付けする。
+      // 表示中のリザルトへリプレイ再生行を後付けする。
       onKifuRecord: record => {
         if (resultScene && !resultScene.destroyed) {
-          resultScene.setKifuActions(kifuActionsFor(record))
+          resultScene.setKifuActions(resultKifuActionsFor(record))
         }
       },
       // タイムアタック対戦 (Issue #148): 情報ブロックには両者の
@@ -719,9 +727,8 @@ async function bootstrap(): Promise<void> {
   sceneManager.world.addChild(optionsScene)
 
   // --- Replay (Issue #168, 棋譜再生) ---
-  // クリップ録画器 (Issue #346): 録画基盤 (#345 と共用) を app の
-  // canvas と SoundManager の SE 録画用タップで組み立てる。未対応
-  // 環境では null になり、リプレイはクリップ書き出しなしで動く。
+  // ハイライトクリップ録画器 (Issue #346): Pixi の extract で
+  // フレームをキャプチャし GIF 化する (配線は手順 GIF 化で差し替え)。
   const clipRecorder = createCanvasClipRecorder(
     app.canvas as HTMLCanvasElement,
     {
@@ -729,11 +736,25 @@ async function bootstrap(): Promise<void> {
       releaseAudioStream: () => sound.stopRecordingTap(),
     }
   )
+  // 動画録画 (Issue #345): canvas の映像 + SoundManager の SE タップ
+  // (効果音のみ、BGM は接続しない) を MediaRecorder で録る。保存は
+  // 棋譜ダウンロードと同じアンカー方式の Blob 版。未対応環境では
+  // ReplayScene 側が動画行自体を出さない。
+  const replayVideoRecorder = new ReplayVideoRecorder({
+    getCanvas: () =>
+      app.canvas instanceof HTMLCanvasElement ? app.canvas : null,
+    getAudioStream: () => sound.beginSeRecording(),
+    releaseAudioStream: () => sound.endSeRecording(),
+    onSave: (blob, filename) => downloadBlobFile(filename, blob),
+    onError: error =>
+      console.error('[amanuma] replay video recording failed:', error),
+  })
   const replayScene = new ReplayScene({
-    onExit: () => {
-      setActiveScene('title')
-      void sceneManager.navigateTo('title')
-    },
+    // 離脱先はタイトルではなく、この対局の結果画面 (Issue #343)。
+    onExit: () => exitReplayToResult(),
+    // リプレイ再生 SE (Issue #345): 共有 SoundManager を渡す。
+    soundManager: sound,
+    videoRecorder: replayVideoRecorder,
     ...(clipRecorder !== null ? { clipRecorder } : {}),
   })
   replayScene.x = SCENE_TRANSFORMS.replay.x
@@ -902,7 +923,8 @@ async function bootstrap(): Promise<void> {
    *
    * ResultScene はオーバーレイコンテナの子なので、コンテナごと
    * 破棄すれば暗転と一緒に片付く。リザルト以外のシーンへの遷移
-   * (setActiveScene) と、次の showResult の冒頭で呼ぶ。オーバーレイが
+   * (setActiveScene、ただしリプレイへの遷移は Issue #343 の往復
+   * 保持のため除く) と、次の showResult の冒頭で呼ぶ。オーバーレイが
    * 無いときは何もしない。
    */
   function dismissResultOverlay(): void {
@@ -1054,38 +1076,98 @@ async function bootstrap(): Promise<void> {
    * (cleared / gameover) は保存しない (must#1: 保存すると次回起動で
    * 復元され操作不能に固まる)。ページが隠れる際の自動セーブと、
    * 戻るボタン / Esc でタイトルへ出る際の保存で共有する。
+   *
+   * @returns 保存した局面 (スロットを読み戻した独立したオブジェクト)。
+   *   保存しなかった / できなかった場合は null。退出経路が同セッションの
+   *   「つづきから」候補へ差し替えるために使う (Issue #342)。
    */
-  function persistSingleRunIfResumable(): void {
+  function persistSingleRunIfResumable(): GameState | null {
     // 問題セッション中は通常セーブスロットへ書かない (Issue #169
     // レビュー SHOULD-6)。問題ランは通常ランとして再開可能ではなく、
     // 書いてしまうと通常セーブを上書きしたうえ、codec が seed / goal を
     // 落とすため「つづきから」が問題局面を通常ランとして黙って再開
     // してしまう。本関数は visibilitychange の自動セーブと
-    // exitGameToTitle の保存の共通経路なので、ここで止めれば全保存
+    // 退出時の保存の共通経路なので、ここで止めれば全保存
     // サイトが止まる。
-    if (currentProblemSession !== null) return
+    if (currentProblemSession !== null) return null
     const state = gameScene.getState()
     if (state !== null && isResumableStatus(state.status)) {
-      saveGameState(state)
+      // 保存した内容そのものを「つづきから」候補として返せるよう、
+      // スロットを読み戻して返す (Issue #342)。ライブな state の参照を
+      // 候補にすると、盤面側の後続の変更と候補が連動してしまうため、
+      // 起動プランと同じく codec を往復した独立したオブジェクトにする。
+      // 保存自体が失敗した場合は候補も作らない。
+      return saveGameState(state) ? loadGameState() : null
     }
+    return null
   }
 
   /**
-   * ゲーム画面からタイトルへ戻る (Issue #134)。
+   * ゲーム画面からタイトルへ戻る (Issue #134 / #342)。
    *
    * 左上の戻るボタンと Esc (`cancel`) で共有する唯一の退出経路。
-   * シングルプレイでは退出前に現局面を自動セーブと同じ条件で保存し、
-   * プレイ中のランを黙って捨てない (保存先は Issue #133 の起動プランが
-   * 読む単一スロット・同じ再開可能条件なので、次回起動時にタイトル画面の
-   * 「つづきから」候補になる)。
+   * 退出は「破棄」ではなく「中断」である (Issue #342): タイトルへ
+   * 移る前に進行中のランを一時停止し、進行と音 (SE) を止める。
+   * 単一 ticker は非アクティブなシーンの update も呼び続けるため、
+   * paused の間 PlayerBoard.update は描画のみになり物理・着水は
+   * 進まない。非同期で進行中の連鎖・settle は、status を見る中断
+   * 判定でステップ境界で打ち切られ、それ以降の消去・SE 発火・次
+   * スポーンは起きない (Issue #342 再レビュー M-1)。中断した局面は
+   * fallingBlock=null のまま保存されうるが、再開時はポーズ解除
+   * (togglePause) の回復スポーンで次ブロックが補充される。
+   * 既に paused のランは再開側へ倒さない (pauseIfPlaying)。
+   * シングルプレイでは中断した局面を自動セーブと同じ条件で保存し、
+   * 保存できた場合はその内容で「つづきから」候補を差し替えて
+   * 同セッションのタイトルにも行を出す (Issue #133 では候補化は
+   * 起動時に限られていた)。再開は候補消費の既存経路に従い、paused
+   * 局面として復元される (ポーズ表示から P で再開する既存作法)。
+   * 問題セッション中は従来どおり保存しない (Issue #169) が、停止は
+   * 通常ランと同様に行う。候補の差し替えも行わない。
    * 対戦にはセーブ機構が無い (セーブスロットはシングルの GameState 専用)
-   * ため、従来の Esc と同じく保存せずに戻る (シングル側の既存セーブにも
-   * 触らないので、状態が壊れたり混ざったりはしない)。
+   * ため、両盤面を一時停止するだけで保存はしない (シングル側の既存
+   * セーブ・候補にも触らない)。再入場は従来どおり新規対戦になる。
    */
   function exitGameToTitle(): void {
-    if (activeSceneKey === 'single') persistSingleRunIfResumable()
+    if (activeSceneKey === 'single') {
+      gameScene.pauseIfPlaying()
+      const saved = persistSingleRunIfResumable()
+      if (saved !== null) {
+        pendingContinue = saved
+        titleScene.setContinueAvailable(true)
+      }
+    } else if (activeSceneKey === 'battle') {
+      battleScene.pauseIfPlaying()
+    }
     setActiveScene('title')
     void sceneManager.navigateTo('title')
+  }
+
+  /**
+   * リプレイ画面からこの対局の結果画面へ戻る (Issue #343)。
+   *
+   * リプレイ突入時に結果オーバーレイは破棄されず土台ページに残って
+   * いるため (setActiveScene の破棄対象から 'replay' を外した)、
+   * カメラを土台ページへ戻し、アクティブシーンを 'result' へ戻せば
+   * 同じ ResultScene インスタンスに復帰する。スコア・内訳・レコードは
+   * 同一インスタンスが保持したままで、入力猶予も表示開始時点のものが
+   * 既に明けているため再発しない (行の有効状態は ResultScene.update が
+   * inputActive を維持する)。結果が保持されていない異常系 (オーバー
+   * レイが既に破棄されている) ではタイトルへフォールバックする。
+   */
+  function exitReplayToResult(): void {
+    if (
+      resultScene !== null &&
+      !resultScene.destroyed &&
+      resultOverlay !== null &&
+      resultBase !== null
+    ) {
+      const base = resultBase
+      setActiveScene('result')
+      void sceneManager.navigateTo(base)
+    } else {
+      setActiveScene('title')
+      void sceneManager.navigateTo('title')
+    }
   }
 
   function setActiveScene(key: SceneKey): void {
@@ -1094,7 +1176,11 @@ async function bootstrap(): Promise<void> {
     // リザルトオーバーレイはリザルト表示中だけ存在する (Issue #150)。
     // 別のシーンへ移る際に残すと、ゲーム画面へ戻ったときに決着済みの
     // リザルトが盤面の上に蘇ってしまうため、ここで一括して破棄する。
-    if (key !== 'result') dismissResultOverlay()
+    // 例外はリプレイへの遷移 (Issue #343): オーバーレイは土台ページに
+    // 残したままカメラだけリプレイページへ移り、リプレイ離脱時に
+    // 同じ ResultScene へ戻る。リプレイ滞在中に他のシーンへ移る場合は
+    // その遷移 (key が 'result' でも 'replay' でもない) で破棄される。
+    if (key !== 'result' && key !== 'replay') dismissResultOverlay()
     activeSceneKey = key
     // 戻るボタン (Issue #134) はゲーム画面でのみ表示する。
     backButton.visible = key === 'single' || key === 'battle'
@@ -1616,12 +1702,15 @@ async function bootstrap(): Promise<void> {
   function showReplay(record: KifuRecord): void {
     void simulateKifu(record)
       .then(sim => {
-        // Issue #318: リプレイ画面からもこの対局の棋譜をダウンロード
-        // できるよう、結果画面の棋譜行と同じハンドラを渡す。
+        // Issue #318 / #343: 棋譜ダウンロードはリプレイ画面に一本化
+        // されているため、この対局のダウンロードハンドラを渡す。
         replayScene.setReplay(
           sim.initialStates,
           sim.snapshots,
-          kifuActionsFor(record).onKifuYaml,
+          replayKifuActionsFor(record).onKifuYaml,
+          // Issue #345: 再生 SE の発音マッピング用に再計算結果も渡す。
+          sim.computedOutcomes,
+          // Issue #346: ハイライト一覧 (検出結果) を extras で渡す。
           { highlights: detectHighlights(record, sim) }
         )
         setActiveScene('replay')
@@ -1632,10 +1721,24 @@ async function bootstrap(): Promise<void> {
       })
   }
 
-  /** 棋譜レコードから ResultScene 用のアクション群を作る (Issue #168)。 */
-  function kifuActionsFor(kifu: KifuRecord): {
-    onKifuYaml: () => void
+  /**
+   * 棋譜レコードから結果画面用 (リプレイ再生のみ) のアクションを
+   * 作る (Issue #168、Issue #343 で棋譜ダウンロードと分離)。
+   */
+  function resultKifuActionsFor(kifu: KifuRecord): {
     onReplay: () => void
+  } {
+    return {
+      onReplay: () => showReplay(kifu),
+    }
+  }
+
+  /**
+   * 棋譜レコードからリプレイ画面用 (棋譜ダウンロードのみ) の
+   * アクションを作る (Issue #168 / #318、Issue #343 で結果画面用と分離)。
+   */
+  function replayKifuActionsFor(kifu: KifuRecord): {
+    onKifuYaml: () => void
   } {
     return {
       onKifuYaml: () =>
@@ -1644,7 +1747,6 @@ async function bootstrap(): Promise<void> {
           serializeKifuYaml(kifu),
           'text/yaml;charset=utf-8'
         ),
-      onReplay: () => showReplay(kifu),
     }
   }
 
@@ -1687,8 +1789,9 @@ async function bootstrap(): Promise<void> {
       info: opts.info,
       bestUpdated: opts.bestUpdated,
       soundManager: sound,
-      // 棋譜 (Issue #168): 記録がある結果だけダウンロード / リプレイ再生行を出す。
-      ...(kifu !== null ? kifuActionsFor(kifu) : {}),
+      // 棋譜 (Issue #168): 記録がある結果だけリプレイ再生行を出す
+      // (棋譜ダウンロードは Issue #343 でリプレイ画面に一本化)。
+      ...(kifu !== null ? resultKifuActionsFor(kifu) : {}),
       onRestart: () => {
         // 問題セッション中は同じ問題を再構築してやり直す (Issue #169)。
         if (currentProblemSession !== null) {

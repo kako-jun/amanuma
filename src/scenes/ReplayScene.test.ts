@@ -10,6 +10,7 @@ import {
   PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX,
   PREV_BUTTON_MAX_DISPLAY_WIDTH_PX,
   REPLAY_STEP_INTERVAL_MS,
+  VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX,
   ReplayScene,
   type ControlButton,
 } from './ReplayScene'
@@ -367,10 +368,10 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     for (const t of texts) {
       expect(t).not.toMatch(/Esc|←|→/)
     }
-    // 操作ボタン (前へ / 一時停止 / 次へ / タイトルへ) が表示されている。
+    // 操作ボタン (前へ / 一時停止 / 次へ / もどる) が表示されている。
     expect(texts).toContain('前へ')
     expect(texts).toContain('次へ')
-    expect(texts).toContain('タイトルへ')
+    expect(texts).toContain('もどる')
     scene.destroy()
   })
 })
@@ -398,17 +399,17 @@ describe('ReplayScene の終了ボタンスタイル (Issue #198、#199 で終�
   }
 
   function exitTextOf(scene: ReplayScene): Text {
-    // Issue #235 で「タイトルへ」は右下スタックを離れ、左上の
-    // BackButton (titleBackButton) になったため、そのラベル Text を特定する。
-    const label = scene.titleBackButton.children.find(c => c instanceof Text)
-    if (!label) throw new Error('タイトルへ のラベル Text が見つからない')
+    // Issue #235 で離脱ボタンは右下スタックを離れ、左上の
+    // BackButton (backButton) になったため、そのラベル Text を特定する。
+    const label = scene.backButton.children.find(c => c instanceof Text)
+    if (!label) throw new Error('もどる のラベル Text が見つからない')
     return label as Text
   }
 
-  it('TC-198-RP-01: 右下スタックの 3 ボタンは通常時に共有クリック可能スタイル (OPERABLE_FONT_SIZE_PX) でスタイル実体を共有し、左上「タイトルへ」は BackButton 級 (20px) の別スタイルで eventMode static / cursor pointer', () => {
+  it('TC-198-RP-01: 右下スタックの 3 ボタンは通常時に共有クリック可能スタイル (OPERABLE_FONT_SIZE_PX) でスタイル実体を共有し、左上「もどる」は BackButton 級 (20px) の別スタイルで eventMode static / cursor pointer', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
     const exitText = exitTextOf(scene)
-    // 「タイトルへ」は BackButton 級: 20px の共有スタイル (OPERABLE ではない)。
+    // 「もどる」は BackButton 級: 20px の共有スタイル (OPERABLE ではない)。
     expectClickable(exitText.style, 20)
     expect(exitText.style.fontSize).not.toBe(OPERABLE_FONT_SIZE_PX)
     expect(exitText.eventMode).toBe('static')
@@ -428,7 +429,7 @@ describe('ReplayScene の終了ボタンスタイル (Issue #198、#199 で終�
     scene.destroy()
   })
 
-  it('TC-198-RP-02: 左上「タイトルへ」(BackButton) の hover で hover スタイルになり、pointerout で戻り、pointertap で onExit が 1 回呼ばれる', () => {
+  it('TC-198-RP-02: 左上「もどる」(BackButton) の hover で hover スタイルになり、pointerout で戻り、pointertap で onExit が 1 回呼ばれる', () => {
     const onExit = vi.fn()
     const scene = new ReplayScene({ onExit })
     const exitText = exitTextOf(scene)
@@ -515,7 +516,7 @@ function stateWithQueue(score: number, q: [BlockValue, BlockValue]): GameState {
   return s
 }
 
-const CONTROL_LABELS = ['前へ', '一時停止', '次へ', 'タイトルへ'] as const
+const CONTROL_LABELS = ['前へ', '一時停止', '次へ', 'もどる'] as const
 
 /** pointertap の emit 用スタブ (ハンドラは引数を使わない)。 */
 const stubPointerEvent = {} as FederatedPointerEvent
@@ -613,13 +614,13 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
     battle.destroy()
   })
 
-  it('C17: attachInputs なしでも「タイトルへ」のタップで onExit がちょうど 1 回呼ばれる', () => {
+  it('C17: attachInputs なしでも「もどる」のタップで onExit がちょうど 1 回呼ばれる', () => {
     const onExit = vi.fn()
     const scene = new ReplayScene({ onExit })
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
-    const titleText = findControl(scene, 'タイトルへ')
-    // 「タイトルへ」は左上の BackButton (titleBackButton) のラベルである。
-    expect(scene.titleBackButton.children).toContain(titleText)
+    const titleText = findControl(scene, 'もどる')
+    // 「もどる」は左上の BackButton (backButton) のラベルである。
+    expect(scene.backButton.children).toContain(titleText)
     titleText.emit('pointertap', stubPointerEvent)
     expect(onExit).toHaveBeenCalledTimes(1)
     scene.destroy()
@@ -641,7 +642,7 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
     scene.destroy()
   })
 
-  it('C19: 右下スタックの操作テキストは 3 種が各 1 つだけあり、全て eventMode=static・anchor (1, 0.5) で hitArea が右端アンカーから左へスロット全体 (幅 = スロット幅、高さ 60 = 行ピッチ)、「タイトルへ」は左上 BackButton (anchor (0, 0.5)・判定 190×46)', () => {
+  it('C19: 右下スタックの操作テキストは 3 種が各 1 つだけあり、全て eventMode=static・anchor (1, 0.5) で hitArea が右端アンカーから左へスロット全体 (幅 = スロット幅、高さ 60 = 行ピッチ)、「もどる」は左上 BackButton (anchor (0, 0.5)・判定 110×46)', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
     const texts = collectTexts(scene)
@@ -682,17 +683,18 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
       expect(hitArea!.contains(-slotW / 2, 31)).toBe(false)
       expect(hitArea!.contains(-slotW / 2, -31)).toBe(false)
     }
-    // 「タイトルへ」は右下スタックには無く、左上の BackButton として
-    // ちょうど 1 つだけある (Issue #235): 左端アンカー (0, 0.5)、
-    // 判定は (0, −23) から 190×46 (TITLE_HIT_WIDTH_PX × 行高 46)。
-    const titleMatches = texts.filter(t => t.text === 'タイトルへ')
+    // 「もどる」は右下スタックには無く、左上の BackButton として
+    // ちょうど 1 つだけある (Issue #235、Issue #343 でラベル変更):
+    // 左端アンカー (0, 0.5)、判定は (0, −23) から 110×46
+    // (BackButton 既定の BACK_BUTTON_HIT_WIDTH_PX × 行高 46)。
+    const titleMatches = texts.filter(t => t.text === 'もどる')
     expect(titleMatches).toHaveLength(1)
     const titleText = titleMatches[0]
-    expect(scene.titleBackButton.children).toContain(titleText)
+    expect(scene.backButton.children).toContain(titleText)
     expect(titleText.eventMode).toBe('static')
     expect(titleText.anchor.x).toBe(0)
     expect(titleText.anchor.y).toBe(0.5)
-    expect(titleText.hitArea).toEqual(new Rectangle(0, -23, 190, 46))
+    expect(titleText.hitArea).toEqual(new Rectangle(0, -23, 110, 46))
     scene.destroy()
   })
 })
@@ -871,8 +873,8 @@ describe('ReplayScene の対戦リプレイ (Issue #199, 観点 F)', () => {
 // 観点 (Issue #203): ReplayScene のローカライズ
 // (#199 でヒント文と終了行は操作ボタンへ置き換わったため、購読の
 //  追随先は操作ボタンのラベルとステップラベルになった。Issue #235 で
-//  「タイトルへ」は左上の BackButton になり、そのラベルは BackButton
-//  自身の言語購読が追随する)
+//  離脱ボタンは左上の BackButton になり (Issue #343 でラベルは
+//  「もどる」)、そのラベルは BackButton 自身の言語購読が追随する)
 // ----------------------------------------------------------------------
 
 interface Replay203Internals {
@@ -911,7 +913,7 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.prevButton.text.text).toBe('PREV')
     expect(internals.playPauseButton.text.text).toBe('PAUSE')
     expect(internals.nextButton.text.text).toBe('NEXT')
-    expect(scene.titleBackButton.label).toBe('BACK TO TITLE')
+    expect(scene.backButton.label).toBe('BACK')
   })
 
   it('T203-P-02: en でもニキシー手数表示は言語に依存せず N/M 形式で進み、ステップラベルのプレーンテキストは存在しない', () => {
@@ -934,7 +936,7 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.prevButton.text.text).toBe('前へ')
     expect(internals.playPauseButton.text.text).toBe('一時停止')
     expect(internals.nextButton.text.text).toBe('次へ')
-    expect(scene.titleBackButton.label).toBe('タイトルへ')
+    expect(scene.backButton.label).toBe('もどる')
     expect(stepLabelOf(scene)).toBeUndefined()
     expect(scene.getNixieMovesString()).toBe('0/2')
 
@@ -942,7 +944,7 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.prevButton.text.text).toBe('PREV')
     expect(internals.playPauseButton.text.text).toBe('PAUSE')
     expect(internals.nextButton.text.text).toBe('NEXT')
-    expect(scene.titleBackButton.label).toBe('BACK TO TITLE')
+    expect(scene.backButton.label).toBe('BACK')
     // ニキシー表示は言語非依存 (数字グリフのみ)。
     expect(scene.getNixieMovesString()).toBe('0/2')
 
@@ -950,14 +952,14 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.prevButton.text.text).toBe('前へ')
     expect(internals.playPauseButton.text.text).toBe('一時停止')
     expect(internals.nextButton.text.text).toBe('次へ')
-    expect(scene.titleBackButton.label).toBe('タイトルへ')
+    expect(scene.backButton.label).toBe('もどる')
     expect(scene.getNixieMovesString()).toBe('0/2')
 
     // destroy 後は購読解除済み: setLanguage は例外なく、破棄済み
-    // シーンの文言も変わらない。「タイトルへ」のラベルは destroy で
+    // シーンの文言も変わらない。「もどる」のラベルは destroy で
     // Text.text が null 化されるため、BackButton.test.ts の BB203-T03
     // と同じく text への代入が destroy 後に走らないことで検証する。
-    const exitLabel = scene.titleBackButton.children.find(
+    const exitLabel = scene.backButton.children.find(
       c => c instanceof Text
     ) as Text
     let assignments = 0
@@ -974,7 +976,7 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     const afterDestroy = assignments
     expect(() => setLanguage('en')).not.toThrow()
     expect(assignments).toBe(afterDestroy)
-    expect(current).toBe('タイトルへ')
+    expect(current).toBe('もどる')
   })
 })
 
@@ -1010,7 +1012,7 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
     return scene
   }
 
-  it('P226-RP-19: 操作スタックは全コンテナ x=392・y=[147,207,267] (replayControlsStack の導出通り、上→下: 前へ/一時停止・再生/次へ)、最下行下端 297・最上行上端 117、判定左端は [252,152,252]、「タイトルへ」は左上 (backNavPosition)', () => {
+  it('P226-RP-19: 操作スタックは全コンテナ x=392・y=[147,207,267] (replayControlsStack の導出通り、上→下: 前へ/一時停止・再生/次へ)、最下行下端 297・最上行上端 117、判定左端は [252,152,252]、「もどる」は左上 (backNavPosition)', () => {
     const scene = makeReplay()
     const ints = rInts(scene)
     const buttons = [ints.prevButton, ints.playPauseButton, ints.nextButton]
@@ -1028,9 +1030,9 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
     expect(buttons.map(b => b.container.x - b.slotWidthPx)).toEqual([
       252, 152, 252,
     ])
-    // 「タイトルへ」はスタックに無く、左上に BackButton として置かれる。
-    expect(scene.titleBackButton.x).toBe(backNavPosition(VIEW_W, VIEW_H).x)
-    expect(scene.titleBackButton.y).toBe(backNavPosition(VIEW_W, VIEW_H).y)
+    // 「もどる」はスタックに無く、左上に BackButton として置かれる。
+    expect(scene.backButton.x).toBe(backNavPosition(VIEW_W, VIEW_H).x)
+    expect(scene.backButton.y).toBe(backNavPosition(VIEW_W, VIEW_H).y)
     expect(backNavPosition(VIEW_W, VIEW_H)).toEqual({ x: -392, y: -317 })
   })
 
@@ -1038,7 +1040,7 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const scene = makeReplay()
     const ints = rInts(scene)
-    expect(scene.titleBackButton.label).toBe('BACK TO TITLE')
+    expect(scene.backButton.label).toBe('BACK')
     expect(
       [ints.prevButton, ints.playPauseButton, ints.nextButton].map(
         b => b.slotWidthPx
@@ -1052,9 +1054,9 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
         b => b.container.y
       )
     ).toEqual([147, 207, 267])
-    // 「タイトルへ」は EN でも左上 (backNavPosition) のまま。
-    expect(scene.titleBackButton.x).toBe(backNavPosition(VIEW_W, VIEW_H).x)
-    expect(scene.titleBackButton.y).toBe(backNavPosition(VIEW_W, VIEW_H).y)
+    // 「もどる」は EN でも左上 (backNavPosition) のまま。
+    expect(scene.backButton.x).toBe(backNavPosition(VIEW_W, VIEW_H).x)
+    expect(scene.backButton.y).toBe(backNavPosition(VIEW_W, VIEW_H).y)
   })
 
   it('N226-RP-02: シーンのスタック幾何は全コンテナ x=392、y=[147,207,267] を表示順に持ち、y の重複がなく anchor は (1, 0.5)', () => {
@@ -1098,11 +1100,12 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
 })
 
 // ----------------------------------------------------------------------
-// Issue #235: リプレイの「タイトルへ」は左上の BackButton
+// Issue #235: リプレイの離脱ボタンは左上の BackButton
+// Issue #343: ラベルは「タイトルへ」→「もどる」(BackButton 既定)
 // ----------------------------------------------------------------------
 
-describe('ReplayScene の左上「タイトルへ」(Issue #235)', () => {
-  it('R235-RP-01: 右下スタックは [前へ, 一時停止, 次へ] の 3 つだけ、titleBackButton は左上 (backNavPosition) の BackButton 級 (20px) で、タップで onExit が発火する', () => {
+describe('ReplayScene の左上「もどる」(Issue #235, Issue #343)', () => {
+  it('R235-RP-01: 右下スタックは [前へ, 一時停止, 次へ] の 3 つだけ、backButton は左上 (backNavPosition) の BackButton 級 (20px・既定の判定 110×46) で、タップで onExit が発火する', () => {
     const onExit = vi.fn()
     const scene = new ReplayScene({ onExit })
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
@@ -1111,7 +1114,7 @@ describe('ReplayScene の左上「タイトルへ」(Issue #235)', () => {
       playPauseButton: { text: Text }
       nextButton: { text: Text }
     }
-    // スタックのラベルは 3 種のみ (タイトルへは含まれない)。
+    // スタックのラベルは 3 種のみ (もどるは含まれない)。
     expect([
       ints.prevButton.text.text,
       ints.playPauseButton.text.text,
@@ -1119,18 +1122,37 @@ describe('ReplayScene の左上「タイトルへ」(Issue #235)', () => {
     ]).toEqual(['前へ', '一時停止', '次へ'])
     // 左上・BackButton 級 (20px)。
     const nav = backNavPosition(VIEW_W, VIEW_H)
-    expect(scene.titleBackButton.x).toBe(nav.x)
-    expect(scene.titleBackButton.y).toBe(nav.y)
-    expect(scene.titleBackButton.label).toBe('タイトルへ')
-    const label = scene.titleBackButton.children.find(
-      c => c instanceof Text
-    ) as Text
+    expect(scene.backButton.x).toBe(nav.x)
+    expect(scene.backButton.y).toBe(nav.y)
+    expect(scene.backButton.label).toBe('もどる')
+    const label = scene.backButton.children.find(c => c instanceof Text) as Text
     expect(label.style.fontSize).toBe(20)
     expect(label.style.fontSize).not.toBe(OPERABLE_FONT_SIZE_PX)
-    expect(label.hitArea).toEqual(new Rectangle(0, -23, 190, 46))
+    // Issue #343: TITLE_BACK_BUTTON_OPTIONS は渡さず BackButton 既定
+    // (BACK_BUTTON_HIT_WIDTH_PX = 110) の判定になる。
+    expect(label.hitArea).toEqual(new Rectangle(0, -23, 110, 46))
     // タップで終了コールバックがちょうど 1 回発火する。
     label.emit('pointertap', stubPointerEvent)
     expect(onExit).toHaveBeenCalledTimes(1)
+    scene.destroy()
+  })
+
+  it('T343-09: 離脱ラベルは ja「もどる」/ en「BACK」で言語切替に追随し、「タイトルへ」の文言はリプレイ画面内のどこにも残っていない', () => {
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    expect(scene.backButton.label).toBe('もどる')
+    expect(
+      collectTexts(scene).filter(t => t.text === 'タイトルへ')
+    ).toHaveLength(0)
+    // BackButton 自身の言語購読で en は 'BACK' になる (専用キー
+    // replayToTitle は Issue #343 で辞書から削除済み)。
+    setLanguage('en')
+    expect(scene.backButton.label).toBe('BACK')
+    expect(
+      collectTexts(scene).filter(t => t.text === 'BACK TO TITLE')
+    ).toHaveLength(0)
+    setLanguage('ja')
+    expect(scene.backButton.label).toBe('もどる')
     scene.destroy()
   })
 })
@@ -2058,14 +2080,14 @@ function hlOf(partial: Partial<ReplayHighlight> = {}): ReplayHighlight {
   }
 }
 
-interface FakeRecorder {
+interface FakeClipRecorder346 {
   start: ReturnType<typeof vi.fn>
   stop: ReturnType<typeof vi.fn>
   extension: string
   mimeType: string
 }
 
-function fakeRecorder346(overrides: Partial<FakeRecorder> = {}): FakeRecorder {
+function fakeRecorder346(overrides: Partial<FakeClipRecorder346> = {}): FakeClipRecorder346 {
   return {
     start: vi.fn(() => true),
     stop: vi.fn(async () => new Blob(['video'], { type: 'video/webm' })),
@@ -2114,7 +2136,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
 
   it('RP346-02: highlights=[] では行が出て、開くとハイライトなし行だけ・ページ送り行なし', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
-    scene.setReplay([stateWith(0)], steps346(3), undefined, { highlights: [] })
+    scene.setReplay([stateWith(0)], steps346(3), undefined, undefined, { highlights: [] })
     expect(scene.hasHighlights).toBe(true)
     expect(scene.highlightsButton.container.visible).toBe(true)
     scene.openHighlightPanel()
@@ -2132,7 +2154,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
 
   it('RP346-03: setReplay し直すと前対局のハイライトは残らない', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
-    scene.setReplay([stateWith(0)], steps346(3), undefined, {
+    scene.setReplay([stateWith(0)], steps346(3), undefined, undefined, {
       highlights: [hlOf()],
     })
     expect(scene.hasHighlights).toBe(true)
@@ -2147,7 +2169,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
     const plain = new ReplayScene({ onExit: vi.fn() })
     plain.setReplay([stateWith(0)], steps346(3), vi.fn())
     const withHl = new ReplayScene({ onExit: vi.fn() })
-    withHl.setReplay([stateWith(0)], steps346(3), vi.fn(), {
+    withHl.setReplay([stateWith(0)], steps346(3), vi.fn(), undefined, {
       highlights: [hlOf()],
     })
     const a = internals346Of(plain)
@@ -2167,7 +2189,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
 
   it('RP346-05: シングルではハイライト行 50px、対戦では 17px 例外、対戦→シングルで 50px へ戻る', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
-    scene.setReplay([stateWith(0)], steps346(3), undefined, {
+    scene.setReplay([stateWith(0)], steps346(3), undefined, undefined, {
       highlights: [hlOf()],
     })
     expect(scene.highlightsButton.baseStyle.fontSize).toBe(
@@ -2178,10 +2200,11 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
       [stateWith(0), stateWith(0)],
       [[stateWith(10), stateWith(20)]],
       undefined,
+      undefined,
       { highlights: [hlOf()] }
     )
     expect(scene.highlightsButton.baseStyle.fontSize).toBe(17)
-    scene.setReplay([stateWith(0)], steps346(3), undefined, {
+    scene.setReplay([stateWith(0)], steps346(3), undefined, undefined, {
       highlights: [hlOf()],
     })
     expect(scene.highlightsButton.baseStyle.fontSize).toBe(50)
@@ -2193,7 +2216,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
       hlOf({ moveIndex: i, stepIndex: i + 1, elapsedMs: i * 1000 })
     )
     const scene = new ReplayScene({ onExit: vi.fn() })
-    scene.setReplay([stateWith(0)], steps346(count + 2), undefined, {
+    scene.setReplay([stateWith(0)], steps346(count + 2), undefined, undefined, {
       highlights,
     })
     return { scene, highlights }
@@ -2290,7 +2313,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
     const onExit = vi.fn()
     const onKifuYaml = vi.fn()
     const scene = new ReplayScene({ onExit })
-    scene.setReplay([stateWith(0)], steps346(4), onKifuYaml, {
+    scene.setReplay([stateWith(0)], steps346(4), onKifuYaml, undefined, {
       highlights: [hlOf()],
     })
     scene.openHighlightPanel()
@@ -2301,7 +2324,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
     expect(scene.isPaused).toBe(false)
     internals346Of(scene).kifuButton.text.emit('pointertap', stubPointerEvent)
     expect(onKifuYaml).not.toHaveBeenCalled()
-    tapBackButton346(scene.titleBackButton)
+    tapBackButton346(scene.backButton)
     expect(onExit).not.toHaveBeenCalled()
     scene.update(5000)
     expect(scene.currentStep).toBe(0)
@@ -2311,7 +2334,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
   it('RP346-11: パネル表示中は Esc だけがパネルを閉じ、他のキーは効かない', () => {
     const onExit = vi.fn()
     const scene = new ReplayScene({ onExit })
-    scene.setReplay([stateWith(0)], steps346(4), undefined, {
+    scene.setReplay([stateWith(0)], steps346(4), undefined, undefined, {
       highlights: [hlOf()],
     })
     const fake = fakeKeyboard()
@@ -2332,7 +2355,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
 
   it('RP346-12: 左上もどるでパネルが閉じ、再生状態は開く前と変わらない', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
-    scene.setReplay([stateWith(0)], steps346(4), undefined, {
+    scene.setReplay([stateWith(0)], steps346(4), undefined, undefined, {
       highlights: [hlOf()],
     })
     scene.stepForward()
@@ -2358,7 +2381,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
 
   it('RP346-14: 録画器なしで選ぶとその stepIndex へシークして一時停止し、パネルが閉じる', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
-    scene.setReplay([stateWith(0)], steps346(6), undefined, {
+    scene.setReplay([stateWith(0)], steps346(6), undefined, undefined, {
       highlights: [hlOf({ stepIndex: 3 })],
     })
     scene.openHighlightPanel()
@@ -2371,7 +2394,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
 
   it('RP346-15: 録画器なしで stepIndex が末尾を超える場合は末尾へクランプ', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
-    scene.setReplay([stateWith(0)], steps346(6), undefined, {
+    scene.setReplay([stateWith(0)], steps346(6), undefined, undefined, {
       highlights: [hlOf({ stepIndex: 99 })],
     })
     scene.selectHighlight(hlOf({ stepIndex: 99 }))
@@ -2381,7 +2404,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
   })
 
   function recordingScene(
-    recorder: FakeRecorder,
+    recorder: FakeClipRecorder346,
     hl: ReplayHighlight,
     onKifuYaml?: () => void
   ) {
@@ -2389,7 +2412,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
       onExit: vi.fn(),
       clipRecorder: recorder as unknown as ClipRecorder,
     })
-    scene.setReplay([stateWith(0)], steps346(12), onKifuYaml, {
+    scene.setReplay([stateWith(0)], steps346(12), onKifuYaml, undefined, {
       highlights: [hl],
     })
     return scene
@@ -2464,7 +2487,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
       onExit,
       clipRecorder: recorder as unknown as ClipRecorder,
     })
-    scene.setReplay([stateWith(0)], steps346(12), onKifuYaml, {
+    scene.setReplay([stateWith(0)], steps346(12), onKifuYaml, undefined, {
       highlights: [hlOf({ stepIndex: 5 })],
     })
     const fake = fakeKeyboard()
@@ -2482,7 +2505,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
     expect(scene.isHighlightPanelOpen).toBe(false)
     internals346Of(scene).kifuButton.text.emit('pointertap', stubPointerEvent)
     expect(onKifuYaml).not.toHaveBeenCalled()
-    tapBackButton346(scene.titleBackButton)
+    tapBackButton346(scene.backButton)
     expect(onExit).not.toHaveBeenCalled()
     fake.dispatch('right')
     fake.dispatch('cancel')
@@ -2664,7 +2687,7 @@ describe('ハイライトのラベルとファイル名 (Issue #346)', () => {
   it('RP346-28: en では英語ラベルになり、言語切替でパネル表示中もその場で差し替わる', () => {
     const hl = hlOf({ chainLevel: 3, elapsedMs: 65000, stepIndex: 5 })
     const scene = new ReplayScene({ onExit: vi.fn() })
-    scene.setReplay([stateWith(0)], steps346(8), undefined, {
+    scene.setReplay([stateWith(0)], steps346(8), undefined, undefined, {
       highlights: [hl],
     })
     scene.openHighlightPanel()
@@ -2684,7 +2707,7 @@ describe('ハイライトのラベルとファイル名 (Issue #346)', () => {
       onExit: vi.fn(),
       clipRecorder: recorder as unknown as ClipRecorder,
     })
-    scene.setReplay([stateWith(0)], steps346(12), undefined, {
+    scene.setReplay([stateWith(0)], steps346(12), undefined, undefined, {
       highlights: [hlOf({ stepIndex: 5 })],
     })
     scene.selectHighlight(hlOf({ stepIndex: 5 }))
@@ -3068,5 +3091,917 @@ describe('ReplayScene 操作行の判定幅 = 実測記録の定数方式 (Issue
     expect(PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX).toBeLessThan(240)
     expect(PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX).toBeLessThan(240)
     expect(KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX).toBeLessThan(140)
+  })
+})
+
+// ----------------------------------------------------------------------
+// Issue #345: 動画行・録画フロー (テスト設計書 N345-RP 系)。
+// レコーダは ReplayVideoRecorderLike のフェイクを注入する。フェイクの
+// stop() は保存 callback (saves) と録画終了通知を同期で発火させる
+// (実レコーダの onstop → onSave に相当する観測 seam)。
+// `asyncStop: true` のフェイクは実 MediaRecorder の非同期停止を
+// 再現する: stop() 直後は録画中のままで、completeStop() で初めて
+// 保存と終了通知が来る (RP-22 が使う)。
+//
+// 設計書からの読み替え:
+// - RP-13: 自動停止の tail 積算は再生中のみ (実装仕様)。手動で最終
+//   ステップへ進めた場合はポーズが伴うため、再開後 1 インターバルで
+//   停止する形に読み替えて固定する。
+// - RP-21: destroy() は他の離脱経路 (タイトルへ / setReplay 差し替え)
+//   と同じく「録画中なら停止して保存」する。本ケースは設計書の最小
+//   pin (例外なし + 録画残留なし) に加え、停止・保存がちょうど 1 回
+//   起きることまで固定する。
+// ----------------------------------------------------------------------
+
+import type { ReplayVideoRecorderLike } from '../replay/videoRecorder'
+import type { SoundManager } from '../audio/SoundManager'
+import type { ComputedMoveOutcome } from '../kifu/replay'
+
+interface FakeRecorder {
+  recorder: ReplayVideoRecorderLike
+  start: ReturnType<typeof vi.fn>
+  stop: ReturnType<typeof vi.fn>
+  saves: ReturnType<typeof vi.fn>
+  setStartResult: (v: boolean) => void
+  /** 非同期停止フェイク (asyncStop) で保留中の停止を完了させる。 */
+  completeStop: () => void
+}
+
+function makeFakeRecorder(
+  opts: { supported?: boolean; order?: string[]; asyncStop?: boolean } = {}
+): FakeRecorder {
+  let recording = false
+  let startResult = true
+  let stopPending = false
+  const endedListeners = new Set<() => void>()
+  const notifyEnded = (): void => {
+    for (const listener of [...endedListeners]) listener()
+  }
+  const saves = vi.fn(() => {
+    opts.order?.push('save')
+  })
+  const start = vi.fn(() => {
+    if (!startResult) return false
+    recording = true
+    return true
+  })
+  const stop = vi.fn(() => {
+    if (!recording) return
+    if (opts.asyncStop) {
+      // 実 MediaRecorder 相当: stop() 直後は録画中のままで、停止の
+      // 完了 (保存 + 終了通知) は completeStop() で後から来る。
+      stopPending = true
+      return
+    }
+    recording = false
+    saves()
+    notifyEnded()
+  })
+  const completeStop = (): void => {
+    if (!stopPending) return
+    stopPending = false
+    recording = false
+    saves()
+    notifyEnded()
+  }
+  return {
+    recorder: {
+      isSupported: () => opts.supported ?? true,
+      isRecording: () => recording,
+      start,
+      stop,
+      onRecordingEnded: (listener: () => void) => {
+        endedListeners.add(listener)
+        return () => {
+          endedListeners.delete(listener)
+        }
+      },
+    },
+    start,
+    stop,
+    saves,
+    setStartResult: (v: boolean) => {
+      startResult = v
+    },
+    completeStop,
+  }
+}
+
+interface Replay345Internals {
+  prevButton: ControlButton
+  playPauseButton: ControlButton
+  nextButton: ControlButton
+}
+
+const internals345Of = (s: ReplayScene): Replay345Internals =>
+  s as unknown as Replay345Internals
+
+function outcome(cleared: number, chains: number): ComputedMoveOutcome {
+  return { cleared, chains, score: 0, garbageSent: 0, garbageDropped: [] }
+}
+
+describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
+  const scenes: ReplayScene[] = []
+
+  beforeEach(() => {
+    localStorage.clear()
+    setLanguage('ja')
+  })
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    setLanguage('ja')
+    localStorage.clear()
+  })
+
+  function makeScene(
+    opts: {
+      fake?: FakeRecorder
+      onExit?: () => void
+      noRecorder?: boolean
+    } = {}
+  ): ReplayScene {
+    const scene = new ReplayScene({
+      onExit: opts.onExit ?? vi.fn(),
+      videoRecorder: opts.noRecorder
+        ? undefined
+        : (opts.fake ?? makeFakeRecorder()).recorder,
+    })
+    scenes.push(scene)
+    return scene
+  }
+
+  /** 3 ステップのリプレイをセットする。 */
+  function threeStep(
+    scene: ReplayScene,
+    onKifuYaml?: () => void,
+    outcomes?: readonly ComputedMoveOutcome[]
+  ): void {
+    scene.setReplay(
+      [stateWith(0)],
+      [[stateWith(70)], [stateWith(140)]],
+      onKifuYaml,
+      outcomes
+    )
+  }
+
+  function tapVideo(scene: ReplayScene): void {
+    scene.videoRecordButton.text.emit('pointertap', stubPointerEvent)
+  }
+
+  function tapTitle(scene: ReplayScene): void {
+    const label = scene.backButton.children.find(c => c instanceof Text) as Text
+    label.emit('pointertap', stubPointerEvent)
+  }
+
+  function stackYs(scene: ReplayScene, includeKifu: boolean): number[] {
+    const ints = internals345Of(scene)
+    const buttons: ControlButton[] = []
+    if (scene.hasVideoRecording) buttons.push(scene.videoRecordButton)
+    if (includeKifu) buttons.push(scene.kifuDownloadButton)
+    buttons.push(ints.prevButton, ints.playPauseButton, ints.nextButton)
+    return buttons.map(b => b.container.y)
+  }
+
+  it('N345-RP-01: 対応時は動画行が出て (ja)、ラベル「動画」がちょうど 1 つで getter と一致する', () => {
+    const scene = makeScene()
+    threeStep(scene)
+    expect(scene.hasVideoRecording).toBe(true)
+    expect(scene.videoRecordButton.container.visible).toBe(true)
+    expect(scene.videoRecordButton.text.text).toBe('動画')
+    const matches = collectTexts(scene).filter(t => t.text === '動画')
+    expect(matches).toHaveLength(1)
+    expect(matches[0]).toBe(scene.videoRecordButton.text)
+  })
+
+  it('N345-RP-02: 未対応 / 注入なしでは動画行を出さず、スタックは従来の行数・y のまま', () => {
+    // 注入なし。
+    const plain = makeScene({ noRecorder: true })
+    threeStep(plain)
+    expect(plain.hasVideoRecording).toBe(false)
+    expect(plain.videoRecordButton.container.visible).toBe(false)
+    expect(stackYs(plain, false)).toEqual([147, 207, 267])
+    // 不可視行の Text は常駐するが親コンテナが不可視 (棋譜行と同じ)。
+    const videoTexts = collectTexts(plain).filter(t => t.text === '動画')
+    expect(videoTexts).toHaveLength(1)
+    expect(videoTexts[0].parent?.visible).toBe(false)
+
+    // 未対応フェイク + 棋譜あり: 4 行のまま。
+    const unsupported = makeScene({
+      fake: makeFakeRecorder({ supported: false }),
+    })
+    threeStep(unsupported, vi.fn())
+    expect(unsupported.hasVideoRecording).toBe(false)
+    expect(unsupported.videoRecordButton.container.visible).toBe(false)
+    expect(stackYs(unsupported, true)).toEqual([87, 147, 207, 267])
+  })
+
+  it('N345-RP-03: スタック位置は最上段で、棋譜ありでは 5 行 y=[27,87,147,207,267]、既存行の y は不変', () => {
+    const scene = makeScene()
+    threeStep(scene, vi.fn())
+    const ints = internals345Of(scene)
+    const buttons = [
+      scene.videoRecordButton,
+      scene.kifuDownloadButton,
+      ints.prevButton,
+      ints.playPauseButton,
+      ints.nextButton,
+    ]
+    expect(buttons.map(b => b.text.text)).toEqual([
+      '動画',
+      '棋譜',
+      '前へ',
+      '一時停止',
+      '次へ',
+    ])
+    expect(buttons.map(b => b.container.y)).toEqual([27, 87, 147, 207, 267])
+    for (const b of buttons) expect(b.container.x).toBe(392)
+    const stack = replayControlsStack(VIEW_W, VIEW_H, 60, 5)
+    expect(buttons.map(b => b.container.y)).toEqual(stack.rowCenterYs)
+  })
+
+  it('N345-RP-04: 棋譜なしでは 4 行 y=[87,147,207,267] で、既存 3 行の y は不変', () => {
+    const scene = makeScene()
+    threeStep(scene)
+    expect(stackYs(scene, false)).toEqual([87, 147, 207, 267])
+    const ints = internals345Of(scene)
+    expect(
+      [ints.prevButton, ints.playPauseButton, ints.nextButton].map(
+        b => b.container.y
+      )
+    ).toEqual([147, 207, 267])
+  })
+
+  it('N345-RP-05: シングルの動画行は 50px・共有スタイルで、判定幅は #340 方式の max(下限 140, 実測最大 152.4)、hover で対が切り替わる', () => {
+    const scene = makeScene()
+    threeStep(scene)
+    const ints = internals345Of(scene)
+    const video = scene.videoRecordButton
+    expect(video.slotWidthPx).toBe(140)
+    expect(video.text.style.fontSize).toBe(OPERABLE_FONT_SIZE_PX)
+    expect(video.text.style.fontSize).toBe(50)
+    expect(video.text.style).toBe(ints.prevButton.text.style)
+    expect(video.text.style).toBe(video.baseStyle)
+    expect(video.baseStyle.fontSize).toBe(50)
+    expect(video.hoverStyle.fontSize).toBe(50)
+    expect(video.text.eventMode).toBe('static')
+    expect(video.text.cursor).toBe('pointer')
+    expect(video.text.anchor.x).toBe(1)
+    expect(video.text.anchor.y).toBe(0.5)
+    // Issue #340 合流: 動画行の実測最大 152.4 (en 'VIDEO') は下限
+    // 140 を超える唯一の行のため、判定幅はスロット幅ではなく
+    // VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX になる。
+    expect(video.text.hitArea).toEqual(
+      new Rectangle(
+        -VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX,
+        -30,
+        VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX,
+        60
+      )
+    )
+    video.text.emit('pointerover', {} as FederatedPointerEvent)
+    expect(video.text.style).toBe(video.hoverStyle)
+    expect(video.text.style.fontSize).toBe(50)
+    video.text.emit('pointerout', {} as FederatedPointerEvent)
+    expect(video.text.style).toBe(video.baseStyle)
+  })
+
+  it('N345-RP-06: 対戦の動画行は例外 35px で、4 状態の最長ラベル (en VIDEO) が予算 108px 内の最大の整数 px である', () => {
+    // 予算: スタック右端 392 − P2 盤面右端 276 − 隙間 8 = 108px。
+    const BUDGET_PX = 392 - 276 - 8
+    expect(BUDGET_PX).toBe(108)
+    // 50px 時点の実測 (ReplayScene.ts の導出): ja「動画」100.0 /
+    // en「VIDEO」152.4 / ja「停止」100.0 / en「STOP」131.6。
+    const widthsAt50 = [100.0, 152.4, 100.0, 131.6]
+    const widest = Math.max(...widthsAt50)
+    expect(widest * (35 / 50)).toBeLessThanOrEqual(BUDGET_PX)
+    expect(widest * (36 / 50)).toBeGreaterThan(BUDGET_PX)
+    expect(392 - widest * (35 / 50) - 276).toBeGreaterThanOrEqual(8)
+
+    const scene = makeScene()
+    scene.setReplay(
+      [stateWith(0), stateWith(0)],
+      [[stateWith(10), stateWith(20)]]
+    )
+    const video = scene.videoRecordButton
+    expect(video.text.style.fontSize).toBe(35)
+    expect(video.baseStyle.fontSize).toBe(35)
+    expect(video.hoverStyle.fontSize).toBe(35)
+    expect(video.text.style).toBe(video.baseStyle)
+  })
+
+  it('N345-RP-07: 対戦 → シングル → 対戦の差し替え往復で動画行の例外 (35px) が適用・解除され残留しない', () => {
+    const scene = makeScene()
+    scene.setReplay(
+      [stateWith(0), stateWith(0)],
+      [[stateWith(10), stateWith(20)]]
+    )
+    const video = scene.videoRecordButton
+    expect(video.text.style.fontSize).toBe(35)
+    expect(video.baseStyle.fontSize).toBe(35)
+    expect(video.hoverStyle.fontSize).toBe(35)
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    expect(video.text.style.fontSize).toBe(50)
+    expect(video.baseStyle.fontSize).toBe(50)
+    expect(video.hoverStyle.fontSize).toBe(50)
+    scene.setReplay(
+      [stateWith(0), stateWith(0)],
+      [[stateWith(10), stateWith(20)]]
+    )
+    expect(video.text.style.fontSize).toBe(35)
+    expect(video.baseStyle.fontSize).toBe(35)
+    expect(video.hoverStyle.fontSize).toBe(35)
+  })
+
+  it('N345-RP-08: hover 中の setReplay 差し替えでも動画行の hover グローが落ちない', () => {
+    const scene = makeScene()
+    threeStep(scene)
+    const video = scene.videoRecordButton
+    video.text.emit('pointerover', {} as FederatedPointerEvent)
+    expect(video.text.style).toBe(video.hoverStyle)
+    scene.setReplay(
+      [stateWith(0), stateWith(0)],
+      [[stateWith(10), stateWith(20)]]
+    )
+    expect(video.baseStyle.fontSize).toBe(35)
+    expect(video.text.style).toBe(video.hoverStyle)
+    expect(video.text.style.fontSize).toBe(35)
+    video.text.emit('pointerout', {} as FederatedPointerEvent)
+    expect(video.text.style).toBe(video.baseStyle)
+    expect(video.text.style.fontSize).toBe(35)
+  })
+
+  it('N345-RP-09: 録画開始は step 0 + 自動再生 + ラベル「停止」で、Recorder.start がちょうど 1 回呼ばれる', () => {
+    const fake = makeFakeRecorder()
+    const scene = makeScene({ fake })
+    threeStep(scene)
+    // ステップ 1 まで進めてポーズした状態から開始する。
+    scene.stepForward()
+    expect(scene.currentStep).toBe(1)
+    expect(scene.isPaused).toBe(true)
+    tapVideo(scene)
+    expect(fake.start).toHaveBeenCalledTimes(1)
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    expect(internals345Of(scene).playPauseButton.text.text).toBe('一時停止')
+    expect(scene.videoRecordButton.text.text).toBe('停止')
+    expect(scene.isVideoRecording).toBe(true)
+  })
+
+  it('N345-RP-10: 最終ステップ表示中からでも録画開始は頭 (step 0) から始まる', () => {
+    const fake = makeFakeRecorder()
+    const scene = makeScene({ fake })
+    threeStep(scene)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(2)
+    tapVideo(scene)
+    expect(fake.start).toHaveBeenCalledTimes(1)
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    expect(scene.isVideoRecording).toBe(true)
+    expect(scene.videoRecordButton.text.text).toBe('停止')
+  })
+
+  it('N345-RP-11: 再タップで停止して保存し、ラベルが「動画」に戻り、再生状態は変わらない', () => {
+    const fake = makeFakeRecorder()
+    const scene = makeScene({ fake })
+    threeStep(scene)
+    tapVideo(scene)
+    expect(scene.isVideoRecording).toBe(true)
+    tapVideo(scene)
+    expect(fake.stop).toHaveBeenCalledTimes(1)
+    expect(fake.saves).toHaveBeenCalledTimes(1)
+    expect(scene.videoRecordButton.text.text).toBe('動画')
+    expect(scene.isVideoRecording).toBe(false)
+    // 停止操作は再生に干渉しない (ステップ・ポーズとも不変)。
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+  })
+
+  it('N345-RP-12: 自動停止は最終ステップ到達直後ではなく、そこから 1 インターバル経過した時点で 1 回だけ起きる', () => {
+    const fake = makeFakeRecorder()
+    const scene = makeScene({ fake })
+    threeStep(scene)
+    tapVideo(scene)
+    // 400ms 刻みで最終ステップへ到達させる。
+    scene.update(400)
+    scene.update(400)
+    expect(scene.currentStep).toBe(1)
+    scene.update(400)
+    scene.update(400)
+    expect(scene.currentStep).toBe(2)
+    // 到達直後 (tail 400ms) ではまだ停止しない。
+    expect(fake.saves).not.toHaveBeenCalled()
+    expect(scene.isVideoRecording).toBe(true)
+    scene.update(399)
+    expect(fake.saves).not.toHaveBeenCalled()
+    // 到達から 1 インターバル (800ms) で停止 + 保存が 1 回。
+    scene.update(1)
+    expect(fake.stop).toHaveBeenCalledTimes(1)
+    expect(fake.saves).toHaveBeenCalledTimes(1)
+    expect(scene.videoRecordButton.text.text).toBe('動画')
+    expect(scene.isVideoRecording).toBe(false)
+    scene.update(10_000)
+    expect(fake.saves).toHaveBeenCalledTimes(1)
+  })
+
+  it('N345-RP-13: 最終到達前はどれだけ経っても自動停止せず、手動到達後は再開から 1 インターバルで停止する', () => {
+    const fake = makeFakeRecorder()
+    const scene = makeScene({ fake })
+    threeStep(scene)
+    tapVideo(scene)
+    // 最終ステップ到達前: 大きな update でも (1 回で 1 手しか進まず)
+    // 自動停止しない。
+    scene.update(100_000)
+    expect(scene.currentStep).toBe(1)
+    expect(fake.saves).not.toHaveBeenCalled()
+    expect(scene.isVideoRecording).toBe(true)
+    // 手動で最終ステップへ (自動ポーズが伴う)。ポーズ中は tail が
+    // 積算されないため、大きな update でも停止しない。
+    scene.stepForward()
+    expect(scene.currentStep).toBe(2)
+    expect(scene.isPaused).toBe(true)
+    scene.update(100_000)
+    expect(fake.saves).not.toHaveBeenCalled()
+    // 再開後、最終ステップ表示のまま 1 インターバルで自動停止する。
+    scene.togglePlayPause()
+    scene.update(400)
+    expect(fake.saves).not.toHaveBeenCalled()
+    scene.update(400)
+    expect(fake.saves).toHaveBeenCalledTimes(1)
+    expect(scene.isVideoRecording).toBe(false)
+  })
+
+  it('N345-RP-14: 初期局面だけのリプレイでも録画開始から 1 インターバルで自動停止 + 保存する', () => {
+    const fake = makeFakeRecorder()
+    const scene = makeScene({ fake })
+    scene.setReplay([stateWith(0)], [])
+    expect(scene.stepCount).toBe(1)
+    tapVideo(scene)
+    expect(scene.isVideoRecording).toBe(true)
+    // 開始直後は停止しない。
+    expect(fake.saves).not.toHaveBeenCalled()
+    scene.update(400)
+    expect(fake.saves).not.toHaveBeenCalled()
+    scene.update(400)
+    expect(fake.stop).toHaveBeenCalledTimes(1)
+    expect(fake.saves).toHaveBeenCalledTimes(1)
+    expect(scene.isVideoRecording).toBe(false)
+  })
+
+  it('N345-RP-15: 録画中の離脱 (もどる / Esc) では停止を開始してから onExit が発火し、保存は停止完了 (onstop) 時に完了する', () => {
+    // 実 MediaRecorder の停止は非同期 (asyncStop フェイク): 離脱時は
+    // 「停止を開始してから onExit」が実態で、保存は停止完了時に
+    // 遅れて完了する (旧 pin の「保存が onExit より先」は同期フェイク
+    // でのみ成り立つ順序だったため、レビュー S1 で実態へ直した)。
+    const order: string[] = []
+    const fake = makeFakeRecorder({ order, asyncStop: true })
+    const onExit = vi.fn(() => {
+      order.push('exit')
+    })
+    const scene = makeScene({ fake, onExit })
+    threeStep(scene)
+    tapVideo(scene)
+    tapTitle(scene)
+    // 停止は開始されたが未完了: onExit が先に発火し、保存はまだ。
+    expect(fake.stop).toHaveBeenCalledTimes(1)
+    expect(onExit).toHaveBeenCalledTimes(1)
+    expect(order).toEqual(['exit'])
+    expect(fake.saves).not.toHaveBeenCalled()
+    // 停止完了 (onstop) の時点で保存が完了する (離脱後でも保存は
+    // レコーダ側で完結する)。
+    fake.completeStop()
+    expect(order).toEqual(['exit', 'save'])
+    expect(fake.saves).toHaveBeenCalledTimes(1)
+
+    // Esc (cancel) 経由でも同じ順序。
+    const order2: string[] = []
+    const fake2 = makeFakeRecorder({ order: order2, asyncStop: true })
+    const onExit2 = vi.fn(() => {
+      order2.push('exit')
+    })
+    const scene2 = makeScene({ fake: fake2, onExit: onExit2 })
+    threeStep(scene2)
+    tapVideo(scene2)
+    const kb = fakeKeyboard()
+    const unsub = scene2.attachInputs(kb.keyboard)
+    kb.dispatch('cancel')
+    unsub()
+    expect(fake2.stop).toHaveBeenCalledTimes(1)
+    expect(onExit2).toHaveBeenCalledTimes(1)
+    expect(order2).toEqual(['exit'])
+    expect(fake2.saves).not.toHaveBeenCalled()
+    fake2.completeStop()
+    expect(order2).toEqual(['exit', 'save'])
+    expect(fake2.saves).toHaveBeenCalledTimes(1)
+  })
+
+  it('N345-RP-16: 録画中の setReplay 差し替えでは旧録画が先に停止・保存され、新リプレイは非録画で始まる', () => {
+    const fake = makeFakeRecorder()
+    const scene = makeScene({ fake })
+    threeStep(scene)
+    tapVideo(scene)
+    expect(scene.isVideoRecording).toBe(true)
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    expect(fake.stop).toHaveBeenCalledTimes(1)
+    expect(fake.saves).toHaveBeenCalledTimes(1)
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+    expect(scene.videoRecordButton.text.text).toBe('動画')
+    expect(scene.isVideoRecording).toBe(false)
+    // 新リプレイ側で旧 Recorder への余分な呼び出しは起きない。
+    expect(fake.start).toHaveBeenCalledTimes(1)
+    expect(fake.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('N345-RP-17: 録画開始が失敗するとステップ・ポーズ・両ラベルはタップ前と同一で、復旧後の再タップで開始できる', () => {
+    const fake = makeFakeRecorder()
+    fake.setStartResult(false)
+    const scene = makeScene({ fake })
+    threeStep(scene)
+    scene.stepForward()
+    expect(scene.currentStep).toBe(1)
+    expect(scene.isPaused).toBe(true)
+    tapVideo(scene)
+    expect(fake.start).toHaveBeenCalledTimes(1)
+    expect(scene.currentStep).toBe(1)
+    expect(scene.isPaused).toBe(true)
+    expect(internals345Of(scene).playPauseButton.text.text).toBe('再生')
+    expect(scene.videoRecordButton.text.text).toBe('動画')
+    expect(scene.isVideoRecording).toBe(false)
+    expect(fake.saves).not.toHaveBeenCalled()
+    // 復旧後の再タップでは通常どおり開始できる。
+    fake.setStartResult(true)
+    tapVideo(scene)
+    expect(scene.isVideoRecording).toBe(true)
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isPaused).toBe(false)
+  })
+
+  it('N345-RP-18: 録画中の手動ステップ / ポーズ操作は録画を止めない', () => {
+    const fake = makeFakeRecorder()
+    const scene = makeScene({ fake })
+    threeStep(scene)
+    tapVideo(scene)
+    scene.stepForward()
+    expect(scene.currentStep).toBe(1)
+    expect(scene.isPaused).toBe(true)
+    expect(fake.stop).not.toHaveBeenCalled()
+    expect(scene.isVideoRecording).toBe(true)
+    expect(scene.videoRecordButton.text.text).toBe('停止')
+    scene.togglePlayPause()
+    expect(scene.isPaused).toBe(false)
+    scene.stepBack()
+    expect(scene.currentStep).toBe(0)
+    expect(fake.stop).not.toHaveBeenCalled()
+    expect(scene.isVideoRecording).toBe(true)
+    expect(scene.videoRecordButton.text.text).toBe('停止')
+  })
+
+  it('N345-RP-19: 言語切替は非録画時 (動画 ⇄ VIDEO)・録画時 (停止 ⇄ STOP) とも追随し、録画は止まらない', () => {
+    const fake = makeFakeRecorder()
+    const scene = makeScene({ fake })
+    threeStep(scene)
+    expect(scene.videoRecordButton.text.text).toBe('動画')
+    setLanguage('en')
+    expect(scene.videoRecordButton.text.text).toBe('VIDEO')
+    tapVideo(scene)
+    expect(scene.videoRecordButton.text.text).toBe('STOP')
+    setLanguage('ja')
+    expect(scene.videoRecordButton.text.text).toBe('停止')
+    expect(fake.stop).not.toHaveBeenCalled()
+    expect(scene.isVideoRecording).toBe(true)
+    // destroy 後の言語切替は例外がない (破棄済み Text は text が
+    // null になるため、文言の不変はここでは観測しない)。
+    scene.destroy()
+    expect(() => setLanguage('en')).not.toThrow()
+  })
+
+  it('N345-RP-20: 録画中に棋譜行をタップしても録画は継続し、動画行の状態は棋譜行へ影響しない', () => {
+    const fake = makeFakeRecorder()
+    const onKifuYaml = vi.fn()
+    const scene = makeScene({ fake })
+    threeStep(scene, onKifuYaml)
+    const kifuY = scene.kifuDownloadButton.container.y
+    tapVideo(scene)
+    expect(scene.isVideoRecording).toBe(true)
+    scene.kifuDownloadButton.text.emit('pointertap', stubPointerEvent)
+    expect(onKifuYaml).toHaveBeenCalledTimes(1)
+    expect(fake.stop).not.toHaveBeenCalled()
+    expect(scene.isVideoRecording).toBe(true)
+    expect(scene.kifuDownloadButton.container.y).toBe(kifuY)
+    expect(scene.kifuDownloadButton.text.text).toBe('棋譜')
+  })
+
+  it('N345-RP-21: 録画中の destroy は例外なく、録画を停止して保存し、録画は残留しない', () => {
+    const fake = makeFakeRecorder()
+    const scene = makeScene({ fake })
+    threeStep(scene)
+    tapVideo(scene)
+    expect(scene.isVideoRecording).toBe(true)
+    expect(() => scene.destroy()).not.toThrow()
+    // destroy も他の離脱経路と同じ「停止して保存」: stop と保存が
+    // ちょうど 1 回ずつ起き、レコーダは録画中のまま残らない。
+    expect(fake.stop).toHaveBeenCalledTimes(1)
+    expect(fake.saves).toHaveBeenCalledTimes(1)
+    expect(scene.isVideoRecording).toBe(false)
+  })
+
+  it('N345-RP-22: 非同期停止では stop 直後はラベル「停止」のままで、完了通知後に「動画」へ戻る', () => {
+    const fake = makeFakeRecorder({ asyncStop: true })
+    const scene = makeScene({ fake })
+    threeStep(scene)
+    tapVideo(scene)
+    expect(scene.isVideoRecording).toBe(true)
+    expect(scene.videoRecordButton.text.text).toBe('停止')
+    // 停止タップ: 実 MediaRecorder では onstop まで録画中のまま。
+    tapVideo(scene)
+    expect(fake.stop).toHaveBeenCalledTimes(1)
+    expect(scene.isVideoRecording).toBe(true)
+    expect(fake.saves).not.toHaveBeenCalled()
+    expect(scene.videoRecordButton.text.text).toBe('停止')
+    // 停止が実際に完了した (終了通知が来た) 時点で保存され、
+    // ラベルが「動画」へ戻る。
+    fake.completeStop()
+    expect(fake.saves).toHaveBeenCalledTimes(1)
+    expect(scene.isVideoRecording).toBe(false)
+    expect(scene.videoRecordButton.text.text).toBe('動画')
+  })
+})
+
+// ----------------------------------------------------------------------
+// Issue #345: リプレイ再生 SE マッピング (テスト設計書 N345-SE 系)。
+// SoundManager は playSfx を記録するフェイクを注入し、「どのキーが・
+// 何回・どの順序で」だけを固定する (実音の統合は SM 系が担う)。
+// 発音点は advanceStep 経由の前進のみ: 後退・初期表示・再表示・
+// 進めなかった前進では鳴らない。
+// ----------------------------------------------------------------------
+
+describe('ReplayScene の再生 SE マッピング (Issue #345)', () => {
+  const scenes: ReplayScene[] = []
+
+  beforeEach(() => {
+    localStorage.clear()
+    setLanguage('ja')
+  })
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    setLanguage('ja')
+    localStorage.clear()
+  })
+
+  function makeSeScene(
+    opts: {
+      outcomes?: readonly ComputedMoveOutcome[]
+      withSound?: boolean
+      withRecorder?: boolean
+      players?: 1 | 2
+      snapshots?: number
+    } = {}
+  ): { scene: ReplayScene; playSfx: ReturnType<typeof vi.fn> } {
+    const playSfx = vi.fn()
+    const scene = new ReplayScene({
+      onExit: vi.fn(),
+      soundManager:
+        opts.withSound === false
+          ? undefined
+          : ({ playSfx } as unknown as SoundManager),
+      videoRecorder: opts.withRecorder
+        ? makeFakeRecorder().recorder
+        : undefined,
+    })
+    scenes.push(scene)
+    const snapCount = opts.snapshots ?? 2
+    const snaps: GameState[][] = []
+    for (let i = 0; i < snapCount; i++) {
+      snaps.push(
+        opts.players === 2
+          ? [stateWith((i + 1) * 10), stateWith((i + 1) * 20)]
+          : [stateWith((i + 1) * 70)]
+      )
+    }
+    scene.setReplay(
+      opts.players === 2 ? [stateWith(0), stateWith(0)] : [stateWith(0)],
+      snaps,
+      undefined,
+      opts.outcomes
+    )
+    return { scene, playSfx }
+  }
+
+  const keysOf = (playSfx: ReturnType<typeof vi.fn>): string[] =>
+    playSfx.mock.calls.map(c => c[0] as string)
+
+  it('N345-SE-01: 消去あり (chains < 2) の前進では block-clear だけが 1 回鳴る', () => {
+    const { scene, playSfx } = makeSeScene({
+      outcomes: [outcome(3, 1), outcome(0, 0)],
+    })
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(1)
+    expect(keysOf(playSfx)).toEqual(['block-clear'])
+  })
+
+  it('N345-SE-02: 連鎖 (chains >= 2) では block-clear → chain-up の順で追加される', () => {
+    const { scene, playSfx } = makeSeScene({
+      outcomes: [outcome(5, 2), outcome(0, 0)],
+    })
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(keysOf(playSfx)).toEqual(['block-clear', 'chain-up'])
+    expect(playSfx.mock.invocationCallOrder[0]).toBeLessThan(
+      playSfx.mock.invocationCallOrder[1]
+    )
+  })
+
+  it('N345-SE-03: chains の境界は 1 で chain-up なし、2 で chain-up あり', () => {
+    const { scene, playSfx } = makeSeScene({
+      outcomes: [outcome(3, 1), outcome(3, 2)],
+    })
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(keysOf(playSfx)).toEqual(['block-clear'])
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(keysOf(playSfx)).toEqual(['block-clear', 'block-clear', 'chain-up'])
+  })
+
+  it('N345-SE-04: 消去なし (cleared = 0) の前進では block-land だけが 1 回鳴る', () => {
+    const { scene, playSfx } = makeSeScene({
+      outcomes: [outcome(0, 0), outcome(0, 0)],
+    })
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(keysOf(playSfx)).toEqual(['block-land'])
+  })
+
+  it('N345-SE-05: 手動前進 (メソッド / 次へ行タップ / キーボード right) でも同じマッピングで鳴る', () => {
+    const byMethod = makeSeScene({ outcomes: [outcome(3, 1)] })
+    byMethod.scene.stepForward()
+    expect(keysOf(byMethod.playSfx)).toEqual(['block-clear'])
+
+    const byTap = makeSeScene({ outcomes: [outcome(0, 0)] })
+    findControl(byTap.scene, '次へ').emit('pointertap', stubPointerEvent)
+    expect(keysOf(byTap.playSfx)).toEqual(['block-land'])
+
+    const byKey = makeSeScene({ outcomes: [outcome(3, 2)] })
+    const kb = fakeKeyboard()
+    const unsub = byKey.scene.attachInputs(kb.keyboard)
+    kb.dispatch('right')
+    unsub()
+    expect(keysOf(byKey.playSfx)).toEqual(['block-clear', 'chain-up'])
+  })
+
+  it('N345-SE-06: 後退 (メソッド / 前へ行タップ / キーボード left) では一切鳴らない', () => {
+    const { scene, playSfx } = makeSeScene({
+      outcomes: [outcome(3, 1), outcome(3, 1)],
+    })
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(2)
+    playSfx.mockClear()
+    scene.stepBack()
+    findControl(scene, '前へ').emit('pointertap', stubPointerEvent)
+    // 先頭に戻ったので、もう一度進めてからキーボードでも戻す。
+    scene.stepForward()
+    playSfx.mockClear()
+    const kb = fakeKeyboard()
+    const unsub = scene.attachInputs(kb.keyboard)
+    kb.dispatch('left')
+    unsub()
+    expect(playSfx).not.toHaveBeenCalled()
+  })
+
+  it('N345-SE-07: setReplay 直後の初期表示 (step 0) では鳴らない', () => {
+    const { playSfx } = makeSeScene({
+      outcomes: [outcome(3, 2), outcome(3, 2)],
+    })
+    expect(playSfx).not.toHaveBeenCalled()
+  })
+
+  it('N345-SE-08: outcomes 未渡しでは自動送り + 手動ステップを通しても全編無音で例外なし (既存経路の回帰)', () => {
+    const { scene, playSfx } = makeSeScene({})
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.stepForward()
+    scene.stepBack()
+    // 手動ステップの自動ポーズを解除してから自動送りで末尾まで進める。
+    scene.togglePlayPause()
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(2)
+    expect(playSfx).not.toHaveBeenCalled()
+  })
+
+  it('N345-SE-09: SoundManager 未注入では outcomes があっても無音・例外なしで再生は進む', () => {
+    const { scene } = makeSeScene({
+      outcomes: [outcome(3, 2), outcome(3, 2)],
+      withSound: false,
+    })
+    expect(() => {
+      scene.update(REPLAY_STEP_INTERVAL_MS)
+      scene.update(REPLAY_STEP_INTERVAL_MS)
+    }).not.toThrow()
+    expect(scene.currentStep).toBe(2)
+  })
+
+  it('N345-SE-10: outcomes がステップ数より短い場合、欠けた手では無音で例外なく、ある手では通常どおり鳴る', () => {
+    const { scene, playSfx } = makeSeScene({
+      outcomes: [outcome(3, 1)],
+      snapshots: 2,
+    })
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(keysOf(playSfx)).toEqual(['block-clear'])
+    expect(() => scene.update(REPLAY_STEP_INTERVAL_MS)).not.toThrow()
+    expect(scene.currentStep).toBe(2)
+    expect(keysOf(playSfx)).toEqual(['block-clear'])
+  })
+
+  it('N345-SE-11: 進めなかった前進 (末尾クランプ) では鳴らない', () => {
+    const { scene, playSfx } = makeSeScene({
+      outcomes: [outcome(3, 1), outcome(3, 1)],
+    })
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(2)
+    playSfx.mockClear()
+    scene.stepForward()
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(2)
+    expect(playSfx).not.toHaveBeenCalled()
+  })
+
+  it('N345-SE-12: 後退 → 再前進では同じ手が再び鳴る (既読管理をしない)', () => {
+    const { scene, playSfx } = makeSeScene({
+      outcomes: [outcome(3, 1), outcome(0, 0)],
+    })
+    scene.stepForward()
+    expect(keysOf(playSfx)).toEqual(['block-clear'])
+    scene.stepBack()
+    scene.stepForward()
+    expect(keysOf(playSfx)).toEqual(['block-clear', 'block-clear'])
+  })
+
+  it('N345-SE-13: 言語切替による再表示 (showStep) では追加で鳴らない', () => {
+    const { scene, playSfx } = makeSeScene({
+      outcomes: [outcome(3, 2), outcome(0, 0)],
+    })
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(keysOf(playSfx)).toEqual(['block-clear', 'chain-up'])
+    setLanguage('en')
+    setLanguage('ja')
+    expect(keysOf(playSfx)).toEqual(['block-clear', 'chain-up'])
+  })
+
+  it('N345-SE-14: 対戦でも 1 ステップにつきマッピングは 1 セットだけ (プレイヤー数で二重にならない)', () => {
+    const { scene, playSfx } = makeSeScene({
+      outcomes: [outcome(3, 2)],
+      players: 2,
+      snapshots: 1,
+    })
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(1)
+    expect(keysOf(playSfx)).toEqual(['block-clear', 'chain-up'])
+  })
+
+  it('N345-SE-15: block-splash はどの outcome の組合せでも鳴らない', () => {
+    const { scene, playSfx } = makeSeScene({
+      outcomes: [outcome(0, 0), outcome(3, 1), outcome(3, 2), outcome(3, 5)],
+      snapshots: 4,
+    })
+    for (let i = 0; i < 4; i++) scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(4)
+    const keys = keysOf(playSfx)
+    expect(keys).toEqual([
+      'block-land',
+      'block-clear',
+      'block-clear',
+      'chain-up',
+      'block-clear',
+      'chain-up',
+    ])
+    expect(keys).not.toContain('block-splash')
+    expect(new Set(keys)).toEqual(
+      new Set(['block-land', 'block-clear', 'chain-up'])
+    )
+  })
+
+  it('N345-SE-16: 録画開始の step 0 巻き戻しでは鳴らず、その後の自動再生の前進で通常どおり鳴る', () => {
+    const { scene, playSfx } = makeSeScene({
+      outcomes: [outcome(3, 1), outcome(0, 0)],
+      withRecorder: true,
+    })
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(keysOf(playSfx)).toEqual(['block-clear'])
+    playSfx.mockClear()
+    // 動画行タップで録画開始 (step 0 へ巻き戻し): 巻き戻し自体は無音。
+    scene.videoRecordButton.text.emit('pointertap', stubPointerEvent)
+    expect(scene.currentStep).toBe(0)
+    expect(scene.isVideoRecording).toBe(true)
+    expect(playSfx).not.toHaveBeenCalled()
+    // その後の自動再生では通常どおり発音する (録画に SE が入る前提)。
+    scene.update(REPLAY_STEP_INTERVAL_MS)
+    expect(scene.currentStep).toBe(1)
+    expect(keysOf(playSfx)).toEqual(['block-clear'])
   })
 })

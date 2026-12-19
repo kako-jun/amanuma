@@ -1736,3 +1736,102 @@ describe('playSplash 再生衛生 (#131)', () => {
     expect(master.connect).toHaveBeenCalledWith(ctx.destination)
   })
 })
+
+// ----------------------------------------------------------------------
+// Issue #345: 出力先 (SE バス) の注入 (テスト設計書 N345-SX 系)。
+// 出力先は各再生関数の第 5 引数 `output` で渡す。未指定では従来通り
+// `ctx.destination` 直結 (既存 観点7 / 10 / playSplash の pin がその
+// 条件の pin として残る)。
+// ----------------------------------------------------------------------
+
+describe('出力先 (SE バス) の注入 (Issue #345)', () => {
+  const fakeBus = (): AudioNode => ({ kind: 'se-bus' }) as unknown as AudioNode
+
+  it('N345-SX-01: playGlassLand の出力先がバスになる (ノード構成・ゲインは 観点7 と同一)', () => {
+    const ctx = new RecordingAudioContext()
+    const bus = fakeBus()
+    const params = glassLandParams(() => 0) // gain 0.85
+    playGlassLand(asCtx(ctx), params, 0.7, () => 0.5, bus)
+    expect(ctx.oscillators).toHaveLength(6)
+    expect(ctx.bufferSources).toHaveLength(1)
+    const master = ctx.gains[0]
+    expect(master.gain.value).toBeCloseTo(0.7 * 0.85, 12)
+    expect(master.connect).toHaveBeenCalledTimes(1)
+    expect(master.connect).toHaveBeenCalledWith(bus)
+    expect(master.connect).not.toHaveBeenCalledWith(ctx.destination)
+  })
+
+  it('N345-SX-02: playGlassCrack の出力先がバスになる (バースト構成は 観点10 と同一)', () => {
+    const ctx = new RecordingAudioContext()
+    const bus = fakeBus()
+    const params = glassCrackParams(() => 0)
+    playGlassCrack(asCtx(ctx), params, 0.7, () => 0.5, bus)
+    // バースト 2 本 + スナップ 1 本。
+    expect(ctx.bufferSources).toHaveLength(2)
+    expect(ctx.oscillators).toHaveLength(1)
+    const master = ctx.gains[0]
+    expect(master.connect).toHaveBeenCalledTimes(1)
+    expect(master.connect).toHaveBeenCalledWith(bus)
+    expect(master.connect).not.toHaveBeenCalledWith(ctx.destination)
+  })
+
+  it('N345-SX-03: playSplash の出力先がバスになる (ブリップ / ノイズ構成は既存と同一)', () => {
+    const ctx = new RecordingAudioContext()
+    const bus = fakeBus()
+    const params = splashParams(() => 0) // gain 0.85
+    playSplash(asCtx(ctx), params, 0.7, () => 0.5, bus)
+    expect(ctx.oscillators).toHaveLength(1)
+    expect(ctx.bufferSources).toHaveLength(1)
+    const master = ctx.gains[0]
+    expect(master.gain.value).toBeCloseTo(0.7 * 0.85, 12)
+    expect(master.connect).toHaveBeenCalledTimes(1)
+    expect(master.connect).toHaveBeenCalledWith(bus)
+    expect(master.connect).not.toHaveBeenCalledWith(ctx.destination)
+  })
+
+  it('N345-SX-04: 出力先を渡さない場合は 3 関数とも従来どおり ctx.destination へ接続する', () => {
+    const landCtx = new RecordingAudioContext()
+    playGlassLand(
+      asCtx(landCtx),
+      glassLandParams(() => 0),
+      0.7,
+      () => 0.5
+    )
+    expect(landCtx.gains[0].connect).toHaveBeenCalledWith(landCtx.destination)
+    const crackCtx = new RecordingAudioContext()
+    playGlassCrack(
+      asCtx(crackCtx),
+      glassCrackParams(() => 0),
+      0.7,
+      () => 0.5
+    )
+    expect(crackCtx.gains[0].connect).toHaveBeenCalledWith(crackCtx.destination)
+    const splashCtx = new RecordingAudioContext()
+    playSplash(
+      asCtx(splashCtx),
+      splashParams(() => 0),
+      0.7,
+      () => 0.5
+    )
+    expect(splashCtx.gains[0].connect).toHaveBeenCalledWith(
+      splashCtx.destination
+    )
+  })
+
+  it('N345-SX-05: バス経由でも後続ボイスの start 失敗は SynthPartialPlaybackError になる (観点9d の接続先差し替え)', () => {
+    const ctx = new RecordingAudioContext()
+    ctx.oscStartThrowIndex = 1 // 主打撃 2 本目で失敗させる
+    const bus = fakeBus()
+    const params = glassLandParams(() => 0)
+    let caught: unknown = null
+    try {
+      playGlassLand(asCtx(ctx), params, 1, () => 0.5, bus)
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toBeInstanceOf(SynthPartialPlaybackError)
+    expect(ctx.oscillators[0].start).toHaveBeenCalledTimes(1)
+    // 接続先はバスのまま (エラー経路でも destination へ逃げない)。
+    expect(ctx.gains[0].connect).toHaveBeenCalledWith(bus)
+  })
+})

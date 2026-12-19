@@ -2505,119 +2505,140 @@ describe('SoundManager WebAudio バッファ再生 (Issue #313)', () => {
 })
 
 // ----------------------------------------------------------------------
-// 録画用タップ (Issue #346、観点 SM346-01〜SM346-12)
+// Issue #345: SE 録画タップ (テスト設計書 N345-SM 系)。
+//
+// 実装は設計書の想定 (常設バス) と異なり、SE バスは遅延生成である:
+// `beginSeRecording()` で初めてバスが作られ、それ以前の SE は
+// destination 直結、生成後の SE はバス経由になる。本ブロックは
+// その実挙動に合わせて観点を読み替えて固定する:
+// - SM-01: 「バスの新設」は begin の瞬間に起きる (unlock / 再生では
+//   作られない)。
+// - SM-04: end の解除は実装ではバス側の `bus.disconnect(dest)` で
+//   行われる (dest 側の disconnect ではない)。
 // ----------------------------------------------------------------------
 
-describe('SoundManager 録画用タップ (Issue #346)', () => {
-  interface TapGainRec {
+describe('SoundManager SE 録画タップ (Issue #345)', () => {
+  interface TapGain {
+    kind: 'gain'
     gain: {
       value: number
       setValueAtTime: ReturnType<typeof vi.fn>
       setTargetAtTime: ReturnType<typeof vi.fn>
     }
     connect: ReturnType<typeof vi.fn>
-  }
-  interface TapDestRec {
-    stream: { kind: string }
     disconnect: ReturnType<typeof vi.fn>
   }
-  interface TapCtxRec {
+  interface TapStreamDest {
+    kind: 'streamDest'
+    stream: { kind: string }
+    connect: ReturnType<typeof vi.fn>
+    disconnect: ReturnType<typeof vi.fn>
+  }
+  interface TapCtx {
     destination: { kind: string }
-    gains: TapGainRec[]
-    bufferSources: { connect: ReturnType<typeof vi.fn> }[]
-    destinations: TapDestRec[]
+    gains: TapGain[]
+    oscillators: { start: ReturnType<typeof vi.fn> }[]
+    streamDests: TapStreamDest[]
   }
 
-  let tapInstances: TapCtxRec[] = []
-  let tapDestThrows = false
-  let tapDisconnectThrows = false
+  function makeTapContextClass(
+    opts: { noStreamDest?: boolean; throwStreamDest?: boolean } = {}
+  ): { cls: new () => TapCtx; instances: TapCtx[] } {
+    const instances: TapCtx[] = []
+    class TapAudioContext {
+      currentTime = 0
+      sampleRate = 48000
+      state = 'running'
+      destination = { kind: 'destination' }
+      gains: TapGain[] = []
+      oscillators: { start: ReturnType<typeof vi.fn> }[] = []
+      bufferSources: unknown[] = []
+      streamDests: TapStreamDest[] = []
+      resume: ReturnType<typeof vi.fn> = vi.fn(() => Promise.resolve())
+      constructor() {
+        instances.push(this as unknown as TapCtx)
+      }
+      close(): Promise<void> {
+        return Promise.resolve()
+      }
+      createGain(): TapGain {
+        const node: TapGain = {
+          kind: 'gain',
+          gain: {
+            // 実 GainNode の既定値 1 (バスは加工なし)。
+            value: 1,
+            setValueAtTime: vi.fn(),
+            setTargetAtTime: vi.fn(),
+          },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        }
+        this.gains.push(node)
+        return node
+      }
+      createOscillator(): unknown {
+        const osc = {
+          type: 'sine',
+          frequency: { value: 0 },
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        }
+        this.oscillators.push(osc)
+        return osc
+      }
+      createBufferSource(): unknown {
+        const src = { buffer: null, connect: vi.fn(), start: vi.fn() }
+        this.bufferSources.push(src)
+        return src
+      }
+      createBuffer(
+        _channels: number,
+        len: number
+      ): { getChannelData: () => Float32Array } {
+        return { getChannelData: () => new Float32Array(len) }
+      }
+      createBiquadFilter(): unknown {
+        return {
+          type: 'lowpass',
+          frequency: { value: 0 },
+          Q: { value: 0 },
+          connect: vi.fn(),
+        }
+      }
+      createMediaStreamDestination(): TapStreamDest {
+        if (opts.noStreamDest) {
+          // メソッド自体が無い環境はクラス定義側で再現する想定だが、
+          // ここでは到達しない (下の分岐で外す)。
+          throw new Error('not implemented')
+        }
+        if (opts.throwStreamDest) {
+          throw new Error('createMediaStreamDestination failed')
+        }
+        const node: TapStreamDest = {
+          kind: 'streamDest',
+          stream: { kind: 'tap-stream' },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        }
+        this.streamDests.push(node)
+        return node
+      }
+    }
+    if (opts.noStreamDest) {
+      delete (TapAudioContext.prototype as unknown as Record<string, unknown>)
+        .createMediaStreamDestination
+    }
+    return {
+      cls: TapAudioContext as unknown as new () => TapCtx,
+      instances,
+    }
+  }
+
   let savedAudioContext: unknown
   let savedWebkitAudioContext: unknown
 
-  class TapAudioContext {
-    currentTime = 0
-    sampleRate = 48000
-    state = 'running'
-    destination = { kind: 'destination' }
-    gains: TapGainRec[] = []
-    bufferSources: { connect: ReturnType<typeof vi.fn> }[] = []
-    destinations: TapDestRec[] = []
-    resume = vi.fn(() => Promise.resolve())
-    close = vi.fn(() => Promise.resolve())
-    decodeAudioData = vi.fn(() => Promise.resolve({ kind: 'decoded-buffer' }))
-    constructor() {
-      tapInstances.push(this as unknown as TapCtxRec)
-    }
-    createMediaStreamDestination(): TapDestRec {
-      if (tapDestThrows) throw new Error('destination unavailable')
-      const dest: TapDestRec = {
-        stream: { kind: 'tap-stream' },
-        disconnect: vi.fn(() => {
-          if (tapDisconnectThrows) throw new Error('disconnect failed')
-        }),
-      }
-      this.destinations.push(dest)
-      return dest
-    }
-    createGain(): TapGainRec {
-      const node: TapGainRec = {
-        gain: {
-          value: 0,
-          setValueAtTime: vi.fn(),
-          setTargetAtTime: vi.fn(),
-        },
-        connect: vi.fn(),
-      }
-      this.gains.push(node)
-      return node
-    }
-    createOscillator(): unknown {
-      return {
-        type: 'sine',
-        frequency: {
-          value: 0,
-          setValueAtTime: vi.fn(),
-          setTargetAtTime: vi.fn(),
-          linearRampToValueAtTime: vi.fn(),
-          exponentialRampToValueAtTime: vi.fn(),
-        },
-        connect: vi.fn(),
-        start: vi.fn(),
-        stop: vi.fn(),
-      }
-    }
-    createBufferSource(): unknown {
-      const src = {
-        buffer: null,
-        playbackRate: { value: 1 },
-        connect: vi.fn(),
-        start: vi.fn(),
-      }
-      this.bufferSources.push(src)
-      return src
-    }
-    createBuffer(
-      _channels: number,
-      len: number
-    ): { getChannelData: () => Float32Array } {
-      return { getChannelData: () => new Float32Array(len) }
-    }
-    createBiquadFilter(): unknown {
-      return {
-        type: 'lowpass',
-        frequency: { value: 0 },
-        Q: { value: 0 },
-        connect: vi.fn(),
-      }
-    }
-  }
-
-  /** createMediaStreamDestination を持たない AudioContext。 */
-  class NoTapAudioContext extends TapAudioContext {
-    override createMediaStreamDestination = undefined as never
-  }
-
-  function setTapContexts(ac: unknown, webkit: unknown): void {
+  function setContexts(ac: unknown, webkit: unknown): void {
     const w = window as unknown as Record<string, unknown>
     if (ac === undefined) delete w.AudioContext
     else w.AudioContext = ac
@@ -2625,183 +2646,226 @@ describe('SoundManager 録画用タップ (Issue #346)', () => {
     else w.webkitAudioContext = webkit
   }
 
-  async function flushAsync(): Promise<void> {
-    await Promise.resolve()
-    await new Promise(resolve => setTimeout(resolve, 0))
-    await Promise.resolve()
-  }
-
   beforeEach(() => {
     setupAudioMock()
-    tapInstances = []
-    tapDestThrows = false
-    tapDisconnectThrows = false
     const w = window as unknown as Record<string, unknown>
     savedAudioContext = w.AudioContext
     savedWebkitAudioContext = w.webkitAudioContext
-    setTapContexts(TapAudioContext, undefined)
   })
 
   afterEach(() => {
     restoreAudioMock()
-    setTapContexts(savedAudioContext, savedWebkitAudioContext)
-    vi.unstubAllGlobals()
+    setContexts(savedAudioContext, savedWebkitAudioContext)
   })
 
-  it('SM346-01: startRecordingTap は MediaStream を返し hasRecordingTap=true', () => {
-    const sm = new SoundManager()
-    const stream = sm.startRecordingTap()
+  it('N345-SM-01: SE バスは beginSeRecording で遅延生成され destination へ 1 回だけ接続される (gain 1、生成前は destination 直結)', () => {
+    const { cls, instances } = makeTapContextClass()
+    setContexts(cls, undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    // 生成前: 合成 SE のマスターは destination 直結で、バスは無い。
+    sm.playSfx('block-land')
+    expect(instances).toHaveLength(1)
+    const ctx = instances[0]
+    const gainsBefore = ctx.gains.length
+    expect(ctx.gains[0].connect).toHaveBeenCalledWith(ctx.destination)
+    // begin でバスが 1 つだけ作られ、destination へ接続される。
+    const stream = sm.beginSeRecording()
     expect(stream).not.toBeNull()
-    expect(stream).toBe(tapInstances[0].destinations[0].stream)
-    expect(sm.hasRecordingTap).toBe(true)
-  })
-
-  it('SM346-02: 2 回目は同じ stream を返し destination は 1 個だけ', () => {
-    const sm = new SoundManager()
-    const first = sm.startRecordingTap()
-    const second = sm.startRecordingTap()
-    expect(second).toBe(first)
-    expect(tapInstances[0].destinations).toHaveLength(1)
-  })
-
-  it('SM346-03: AudioContext が作れない環境では null で例外は漏れない', () => {
-    setTapContexts(undefined, undefined)
-    const sm = new SoundManager()
-    let stream: unknown = 'unset'
-    expect(() => {
-      stream = sm.startRecordingTap()
-    }).not.toThrow()
-    expect(stream).toBeNull()
-    expect(sm.hasRecordingTap).toBe(false)
-  })
-
-  it('SM346-04a: createMediaStreamDestination が無い環境では null でタップは残らない', () => {
-    setTapContexts(NoTapAudioContext, undefined)
-    const sm = new SoundManager()
-    expect(sm.startRecordingTap()).toBeNull()
-    expect(sm.hasRecordingTap).toBe(false)
-  })
-
-  it('SM346-04b: createMediaStreamDestination が throw する環境では null でタップは残らない', () => {
-    tapDestThrows = true
-    const sm = new SoundManager()
-    expect(sm.startRecordingTap()).toBeNull()
-    expect(sm.hasRecordingTap).toBe(false)
-  })
-
-  it('SM346-05: stopRecordingTap で disconnect され hasRecordingTap=false、未開始での stop は no-op', () => {
-    const sm = new SoundManager()
-    expect(() => sm.stopRecordingTap()).not.toThrow()
-    sm.startRecordingTap()
-    const dest = tapInstances[0].destinations[0]
-    sm.stopRecordingTap()
-    expect(dest.disconnect).toHaveBeenCalledTimes(1)
-    expect(sm.hasRecordingTap).toBe(false)
-    sm.stopRecordingTap()
-    expect(dest.disconnect).toHaveBeenCalledTimes(1)
-  })
-
-  it('SM346-06: disconnect が throw しても stopRecordingTap は投げずタップはクリアされる', () => {
-    tapDisconnectThrows = true
-    const sm = new SoundManager()
-    sm.startRecordingTap()
-    expect(() => sm.stopRecordingTap()).not.toThrow()
-    expect(sm.hasRecordingTap).toBe(false)
-  })
-
-  it('SM346-07: タップ有効中のサンプル SE は destination とタップの両方へ connect される', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() =>
-        Promise.resolve({
-          ok: true,
-          status: 200,
-          arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
-        })
-      )
+    expect(ctx.gains).toHaveLength(gainsBefore + 1)
+    const bus = ctx.gains[gainsBefore]
+    expect(bus.gain.value).toBe(1)
+    const toDestination = bus.connect.mock.calls.filter(
+      args => args[0] === ctx.destination
     )
+    expect(toDestination).toHaveLength(1)
+    // 再度の begin でもバスは増えない。
+    sm.beginSeRecording()
+    expect(ctx.gains).toHaveLength(gainsBefore + 1)
+  })
+
+  it('N345-SM-02: begin 後の合成 SE はバス経由になり、Audio 要素は作られない', () => {
+    const { cls, instances } = makeTapContextClass()
+    setContexts(cls, undefined)
     const sm = new SoundManager({ random: () => 0 })
-    sm.startRecordingTap()
-    const ctx = tapInstances[0]
-    const tapNode = ctx.destinations[0]
-    // unlock で着水サンプルを事前デコードし、バッファを準備する。
-    sm.unlock()
-    await flushAsync()
-    const gainsBefore = ctx.gains.length
-    sm.playSfx('block-splash')
-    // サンプル再生が WebAudio 経路で起きたこと (HTMLAudio は作られない)。
+    sm.beginSeRecording()
+    const ctx = instances[0]
+    const bus = ctx.gains[0]
+    sm.playSfx('block-land')
+    const master = ctx.gains[1]
+    expect(master.connect).toHaveBeenCalledTimes(1)
+    expect(master.connect).toHaveBeenCalledWith(bus)
+    expect(master.connect).not.toHaveBeenCalledWith(ctx.destination)
     expect(created).toHaveLength(0)
-    expect(ctx.gains.length).toBeGreaterThan(gainsBefore)
-    const gain = ctx.gains[ctx.gains.length - 1]
-    expect(gain.connect).toHaveBeenCalledWith(ctx.destination)
-    expect(gain.connect).toHaveBeenCalledWith(tapNode)
   })
 
-  it('SM346-08: タップ有効中の合成 SE (land/clear/splash) も両方へ connect される', () => {
+  it('N345-SM-03: beginSeRecording は createMediaStreamDestination を 1 回呼び、そのノードをバスへ接続して stream と同一参照を返す', () => {
+    const { cls, instances } = makeTapContextClass()
+    setContexts(cls, undefined)
     const sm = new SoundManager({ random: () => 0 })
-    sm.startRecordingTap()
-    const ctx = tapInstances[0]
-    const tapNode = ctx.destinations[0]
-    for (const key of ['block-land', 'block-clear'] as const) {
-      const gainsBefore = ctx.gains.length
-      sm.playSfx(key)
-      expect(ctx.gains.length).toBeGreaterThan(gainsBefore)
-      const out = ctx.gains[gainsBefore]
-      expect(out.connect).toHaveBeenCalledWith(ctx.destination)
-      expect(out.connect).toHaveBeenCalledWith(tapNode)
-    }
-    // splash の合成フォールバック: サンプル未準備 + Audio 生成失敗で
-    // 合成経路へ落ちる。
-    audioCtorThrows = true
-    const gainsBefore = ctx.gains.length
-    sm.playSfx('block-splash')
-    expect(ctx.gains.length).toBeGreaterThan(gainsBefore)
-    const out = ctx.gains[gainsBefore]
-    expect(out.connect).toHaveBeenCalledWith(ctx.destination)
-    expect(out.connect).toHaveBeenCalledWith(tapNode)
+    const stream = sm.beginSeRecording()
+    const ctx = instances[0]
+    expect(ctx.streamDests).toHaveLength(1)
+    const dest = ctx.streamDests[0]
+    expect(stream).toBe(dest.stream)
+    const bus = ctx.gains[0]
+    expect(bus.connect).toHaveBeenCalledWith(dest)
   })
 
-  it('SM346-09: タップ有効中でも BGM (HTMLAudio 経路) はタップへ接続されない', () => {
-    const sm = new SoundManager()
-    sm.startRecordingTap()
-    const ctx = tapInstances[0]
+  it('N345-SM-04: endSeRecording はバス側の disconnect(dest) を 1 回呼び、以後も SE はバス経由の通常経路で鳴る', () => {
+    const { cls, instances } = makeTapContextClass()
+    setContexts(cls, undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    sm.beginSeRecording()
+    const ctx = instances[0]
+    const bus = ctx.gains[0]
+    const dest = ctx.streamDests[0]
+    sm.endSeRecording()
+    expect(bus.disconnect).toHaveBeenCalledTimes(1)
+    expect(bus.disconnect).toHaveBeenCalledWith(dest)
+    expect(dest.disconnect).not.toHaveBeenCalled()
+    // バス自体は残るため、再生はバス → destination の経路で続く。
+    sm.playSfx('block-land')
+    const master = ctx.gains[1]
+    expect(master.connect).toHaveBeenCalledWith(bus)
+  })
+
+  it('N345-SM-05: begin の二重呼び出しでは MediaStreamDestination は 1 個だけで、同じ stream が返る', () => {
+    const { cls, instances } = makeTapContextClass()
+    setContexts(cls, undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    const first = sm.beginSeRecording()
+    const second = sm.beginSeRecording()
+    const ctx = instances[0]
+    expect(ctx.streamDests).toHaveLength(1)
+    expect(second).toBe(first)
+    const bus = ctx.gains[0]
+    const toDest = bus.connect.mock.calls.filter(
+      args => args[0] === ctx.streamDests[0]
+    )
+    expect(toDest).toHaveLength(1)
+  })
+
+  it('N345-SM-06: end の単独・二重呼び出しは例外なく no-op で、余分な disconnect は起きない', () => {
+    const { cls, instances } = makeTapContextClass()
+    setContexts(cls, undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    expect(() => sm.endSeRecording()).not.toThrow()
+    sm.beginSeRecording()
+    const ctx = instances[0]
+    const bus = ctx.gains[0]
+    sm.endSeRecording()
+    expect(() => sm.endSeRecording()).not.toThrow()
+    expect(bus.disconnect).toHaveBeenCalledTimes(1)
+  })
+
+  it('N345-SM-07: AudioContext を作れない環境では begin は例外なく null で、その後のファイル再生は従来どおり動く', () => {
+    setContexts(undefined, undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    expect(sm.beginSeRecording()).toBeNull()
+    sm.playSfx('block-land')
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toBe('/sounds/block-land.ogg')
+    expect(created[0].play).toHaveBeenCalledTimes(1)
+  })
+
+  it('N345-SM-08: createMediaStreamDestination が無い / throw する環境では begin は例外なく null で、通常再生は壊れない', () => {
+    // 欠落ケース: バス自体も作られず、再生は destination 直結のまま。
+    const missing = makeTapContextClass({ noStreamDest: true })
+    setContexts(missing.cls, undefined)
+    const smA = new SoundManager({ random: () => 0 })
+    expect(smA.beginSeRecording()).toBeNull()
+    smA.playSfx('block-land')
+    const ctxA = missing.instances[0]
+    expect(ctxA.gains[0].connect).toHaveBeenCalledWith(ctxA.destination)
+    expect(created).toHaveLength(0)
+
+    // throw ケース: null が返り、合成 SE は (生成済みバス経由で) 鳴る。
+    const throwing = makeTapContextClass({ throwStreamDest: true })
+    setContexts(throwing.cls, undefined)
+    const smB = new SoundManager({ random: () => 0 })
+    expect(smB.beginSeRecording()).toBeNull()
+    expect(() => smB.playSfx('block-land')).not.toThrow()
+    const ctxB = throwing.instances[0]
+    expect(ctxB.oscillators.length).toBeGreaterThan(0)
+    expect(created).toHaveLength(0)
+  })
+
+  it('N345-SM-09: ctx 未生成で begin が null の後でも、ctx 確立後の begin は stream を返す (失敗はキャッシュされない)', () => {
+    setContexts(undefined, undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    expect(sm.beginSeRecording()).toBeNull()
+    const { cls, instances } = makeTapContextClass()
+    setContexts(cls, undefined)
+    sm.playSfx('block-land')
+    expect(instances).toHaveLength(1)
+    const stream = sm.beginSeRecording()
+    expect(stream).not.toBeNull()
+    expect(stream).toBe(instances[0].streamDests[0].stream)
+  })
+
+  it('N345-SM-10: BGM は録画タップに接続しない (HTMLAudio のまま、追加の destination 生成・接続なし)', () => {
+    const { cls, instances } = makeTapContextClass()
+    setContexts(cls, undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    sm.beginSeRecording()
+    const ctx = instances[0]
+    const bus = ctx.gains[0]
+    const connectCallsBefore = bus.connect.mock.calls.length
     sm.playBgm('bgm-title')
     expect(created).toHaveLength(1)
+    expect(created[0].src).toBe('/sounds/bgm-title.ogg')
+    expect(created[0].loop).toBe(true)
     expect(created[0].play).toHaveBeenCalledTimes(1)
-    // BGM は WebAudio ノードを一切作らない (タップへの接続も無い)。
-    expect(ctx.gains).toHaveLength(0)
-    expect(ctx.bufferSources).toHaveLength(0)
+    expect(sm.getCurrentBgmKey()).toBe('bgm-title')
+    expect(ctx.streamDests).toHaveLength(1)
+    expect(bus.connect.mock.calls.length).toBe(connectCallsBefore)
   })
 
-  it('SM346-10: タップ停止後の SE は destination だけへ connect される', () => {
-    const sm = new SoundManager({ random: () => 0 })
-    sm.startRecordingTap()
-    const ctx = tapInstances[0]
-    const tapNode = ctx.destinations[0]
-    sm.stopRecordingTap()
+  it('N345-SM-11: ミュート時は begin 済みでもノードが作られず (タップ先へも流れない)、解除後はバス経由で再び鳴る', () => {
+    const { cls, instances } = makeTapContextClass()
+    setContexts(cls, undefined)
+    const sm = new SoundManager({ muted: true, random: () => 0 })
+    expect(sm.beginSeRecording()).not.toBeNull()
+    const ctx = instances[0]
     const gainsBefore = ctx.gains.length
     sm.playSfx('block-land')
-    const out = ctx.gains[gainsBefore]
-    expect(out.connect).toHaveBeenCalledWith(ctx.destination)
-    expect(out.connect).not.toHaveBeenCalledWith(tapNode)
-  })
-
-  it('SM346-11: タップ未開始の SE は従来通り destination だけ', () => {
-    const sm = new SoundManager({ random: () => 0 })
+    sm.playSfx('block-clear')
+    expect(ctx.gains).toHaveLength(gainsBefore)
+    expect(ctx.oscillators).toHaveLength(0)
+    expect(created).toHaveLength(0)
+    sm.setMuted(false)
     sm.playSfx('block-land')
-    const ctx = tapInstances[0]
-    expect(ctx.destinations).toHaveLength(0)
-    const out = ctx.gains[0]
-    expect(out.connect).toHaveBeenCalledTimes(1)
-    expect(out.connect).toHaveBeenCalledWith(ctx.destination)
+    const master = ctx.gains[gainsBefore]
+    expect(master.connect).toHaveBeenCalledWith(ctx.gains[0])
   })
 
-  it('SM346-12: destroy でタップが停止される', () => {
-    const sm = new SoundManager()
-    sm.startRecordingTap()
-    const dest = tapInstances[0].destinations[0]
-    sm.destroy()
-    expect(dest.disconnect).toHaveBeenCalledTimes(1)
-    expect(sm.hasRecordingTap).toBe(false)
+  it('N345-SM-12: begin → end → begin では新しい destination ノードがバスへ接続され、新しい stream が返る', () => {
+    const { cls, instances } = makeTapContextClass()
+    setContexts(cls, undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    const stream1 = sm.beginSeRecording()
+    const ctx = instances[0]
+    const bus = ctx.gains[0]
+    const dest1 = ctx.streamDests[0]
+    sm.endSeRecording()
+    const stream2 = sm.beginSeRecording()
+    expect(ctx.streamDests).toHaveLength(2)
+    const dest2 = ctx.streamDests[1]
+    expect(stream2).not.toBe(stream1)
+    expect(stream2).toBe(dest2.stream)
+    expect(bus.connect).toHaveBeenCalledWith(dest2)
+    // end 済みノードへの接続は残留しない (disconnect 済み)。
+    expect(bus.disconnect).toHaveBeenCalledTimes(1)
+    expect(bus.disconnect).toHaveBeenCalledWith(dest1)
+  })
+
+  it('N345-SM-13: AudioContext の無い環境では begin は null で、ファイル SFX は従来どおり Audio 要素で鳴る (タップ対象外の固定)', () => {
+    setContexts(undefined, undefined)
+    const sm = new SoundManager({ random: () => 0 })
+    expect(sm.beginSeRecording()).toBeNull()
+    sm.playSfx('block-land')
+    expect(created).toHaveLength(1)
+    expect(created[0].src).toBe('/sounds/block-land.ogg')
+    expect(created[0].play).toHaveBeenCalledTimes(1)
   })
 })

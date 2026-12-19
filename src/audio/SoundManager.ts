@@ -28,6 +28,13 @@
  *   無い環境ではバンクのロードは黙って無効化され、加えて
  *   `createGain` が無い環境ではバンクの再生が常に失敗扱いになるため、
  *   いずれの場合も再生は従来経路になる。BGM は対象外 (従来通り HTMLAudio)。
+ * - リプレイ動画録画 (Issue #345) 用に SE タップを持つ:
+ *   `beginSeRecording()` が SE バス (GainNode) を遅延生成して
+ *   destination へ接続し、`createMediaStreamDestination` の stream を
+ *   返す。以後の WebAudio 経路の SE (SampleBank + 合成) はバス経由に
+ *   なり、録画側はその stream から効果音だけを拾える。BGM と
+ *   HTMLAudio 経路のファイル SFX はタップ対象外 (後者は WebAudio
+ *   バッファ準備済みのときだけバスを通る)。
  * - 例外 2: `block-land` (硬いガラスのカラカラ) と `block-clear` (ヒビの
  *   パリッ) は ogg 実音が無いため、
  *   WebAudio 合成 (`sfxSynth.ts`) で鳴らす (Issue #106 / #131)。合成には
@@ -161,12 +168,19 @@ export class SoundManager {
    */
   private readonly sampleBank: SampleBank
   /**
-   * 録画用タップ (Issue #346)。`startRecordingTap` で作り、SE の
-   * WebAudio 出力へもう 1 本 connect される。タップが無いときの
-   * 既存の音の挙動・音量は一切変えない。BGM (HTMLAudio 経路) は
-   * 接続しない。
+   * SE バス (Issue #345)。リプレイ動画録画の音声タップ用で、録画開始
+   * (`beginSeRecording`) のときに遅延生成し、`ctx.destination` へ
+   * 接続する。バスが存在する間、SE の出力先 (SampleBank / 合成 SFX)
+   * は destination 直結からバス経由へ切り替わる (バス → destination
+   * のため通常再生の聞こえ方は不変)。録画中は加えて
+   * `seStreamDest` へも分岐し、その stream を MediaRecorder が拾う。
+   * バス未生成 (録画未経験) の間は従来通り destination 直結であり、
+   * 既存の再生経路・テストピンはそのまま保たれる。BGM (HTMLAudio)
+   * はバスにもタップにも一切接続しない。
    */
-  private recordingTap: MediaStreamAudioDestinationNode | null = null
+  private seBus: GainNode | null = null
+  /** 録画タップ先 (`beginSeRecording` でバスへ接続、end で解除)。 */
+  private seStreamDest: MediaStreamAudioDestinationNode | null = null
   private currentBgm: HTMLAudioElement | null = null
   private currentBgmKey: BgmKey | null = null
   /** 進行中のフェードを止めるためのインターバル ID。 */
@@ -181,7 +195,12 @@ export class SoundManager {
     this.basePath = opts.basePath ?? '/sounds/'
     this.random = opts.random ?? Math.random
     this.variantCounts = buildVariantCounts(opts.variantCounts)
-    this.sampleBank = new SampleBank({ getContext: () => this.ctx })
+    this.sampleBank = new SampleBank({
+      getContext: () => this.ctx,
+      // SE バスが生成済みならバス経由、無ければ null (= destination
+      // 直結、SampleBank 側の既定) (Issue #345)。
+      getOutput: () => this.seBus,
+    })
   }
 
   /**
@@ -277,15 +296,7 @@ export class SoundManager {
     // バッファ準備済みなら WebAudio で遅延ゼロ発音 (Issue #313)。
     // playbackRate = ピッチ係数で、HTMLAudio の preservesPitch = false
     // + playbackRate と等価 (ピッチなしのキーは等倍 1)。
-    if (
-      this.sampleBank.play(
-        src,
-        this.sfxVolume,
-        pitchFactor ?? 1,
-        this.recordingTapNode()
-      )
-    )
-      return
+    if (this.sampleBank.play(src, this.sfxVolume, pitchFactor ?? 1)) return
     if (typeof Audio === 'undefined') return
     let audio: HTMLAudioElement
     try {
@@ -348,15 +359,7 @@ export class SoundManager {
     // バッファ準備済みなら WebAudio で遅延ゼロ発音 (Issue #313)。
     // 未準備なら SampleBank.play がロードを開始し、今回の再生は
     // 下の HTMLAudio 経路 (失敗時 synth フォールバック含む) に委ねる。
-    if (
-      this.sampleBank.play(
-        src,
-        this.sfxVolume,
-        pitchFactor,
-        this.recordingTapNode()
-      )
-    )
-      return
+    if (this.sampleBank.play(src, this.sfxVolume, pitchFactor)) return
     let fellBack = false
     const fallback = (): void => {
       if (fellBack) return
@@ -390,50 +393,60 @@ export class SoundManager {
   }
 
   // ----------------------------------------------------------------------
-  // 録画用タップ (Issue #346、#345 と共用)
+  // SE 録画タップ (Issue #345)
   // ----------------------------------------------------------------------
 
   /**
-   * SE の WebAudio 出力を録画用に分岐するタップを開始し、その
-   * MediaStream を返す。AudioContext が作れない・タップ生成に
-   * 対応しない環境では null。既に開始済みなら同じストリームを返す。
-   * タップ開始自体は音を変えない (出力ノードへの追加 connect は
-   * 再生時にだけ行われる)。
+   * SE の録画タップを開始し、タップ先の `MediaStream` を返す
+   * (リプレイ動画録画用)。SE バス (GainNode) を遅延生成して
+   * `ctx.destination` へ接続し (以降の SE 出力はバス経由になるが、
+   * バス → destination のため聞こえ方は不変)、
+   * `createMediaStreamDestination` の stream 先をバスへ追加接続する。
+   * 効果音 (SampleBank の WebAudio 経路と合成 SFX) だけがバスを通る
+   * ため、録音されるのは SE のみで、BGM (HTMLAudio) は入らない。
+   *
+   * 機能検出に失敗する環境 (AudioContext が作れない /
+   * `createGain` / `createMediaStreamDestination` が無い) では
+   * null を返し、呼び出し側は映像のみの録画へフォールバックする。
+   * 既にタップ中の場合は同じ stream を返す。
    */
-  startRecordingTap(): MediaStream | null {
-    if (this.recordingTap !== null) return this.recordingTap.stream
+  beginSeRecording(): MediaStream | null {
     const ctx = this.ensureContext()
     if (ctx === null) return null
+    if (typeof ctx.createGain !== 'function') return null
     if (typeof ctx.createMediaStreamDestination !== 'function') return null
     try {
-      this.recordingTap = ctx.createMediaStreamDestination()
+      if (this.seBus === null) {
+        const bus = ctx.createGain()
+        bus.connect(ctx.destination)
+        this.seBus = bus
+      }
+      if (this.seStreamDest === null) {
+        const dest = ctx.createMediaStreamDestination()
+        this.seBus.connect(dest)
+        this.seStreamDest = dest
+      }
+      return this.seStreamDest.stream
     } catch {
-      this.recordingTap = null
       return null
     }
-    return this.recordingTap.stream
   }
 
-  /** 録画用タップを止める。以後の SE は通常出力だけへ流れる。 */
-  stopRecordingTap(): void {
-    if (this.recordingTap !== null) {
-      try {
-        this.recordingTap.disconnect()
-      } catch {
-        /* 無視 */
-      }
-      this.recordingTap = null
+  /**
+   * SE の録画タップを解除する (`beginSeRecording` の stream 先を
+   * バスから外す)。バス自体は残し、SE はバス → destination の
+   * 通常再生へ戻る (聞こえ方はタップ中と同じ)。タップ中でなければ
+   * 何もしない。
+   */
+  endSeRecording(): void {
+    if (this.seStreamDest === null) return
+    const dest = this.seStreamDest
+    this.seStreamDest = null
+    try {
+      this.seBus?.disconnect(dest)
+    } catch {
+      /* モック等の disconnect 失敗は無視 */
     }
-  }
-
-  /** 録画用タップが有効か (テスト・観測用)。 */
-  get hasRecordingTap(): boolean {
-    return this.recordingTap !== null
-  }
-
-  /** 現在のタップノード (再生層への追加出力として渡す内部用)。 */
-  private recordingTapNode(): AudioNode | null {
-    return this.recordingTap
   }
 
   // ----------------------------------------------------------------------
@@ -686,6 +699,10 @@ export class SoundManager {
     // ノードをスケジュールしない (後から一斉に鳴るのを防ぐ)。鳴らせた
     // ことにせず false を返し、ファイル再生にフォールバックさせる。
     if (ctx.state !== 'running') return false
+    // 出力先 (Issue #345): SE バスが生成済みならバス経由、無ければ
+    // 従来通り destination 直結 (sfxSynth 側の既定と同じ意味だが、
+    // バスの有無はここが正本のため明示的に渡す)。
+    const output = this.seBus ?? ctx.destination
     try {
       if (key === 'block-land') {
         playGlassLand(
@@ -693,7 +710,7 @@ export class SoundManager {
           glassLandParams(this.random),
           this.sfxVolume,
           this.random,
-          this.recordingTapNode()
+          output
         )
       } else if (key === 'block-clear') {
         playGlassCrack(
@@ -701,7 +718,7 @@ export class SoundManager {
           glassCrackParams(this.random),
           this.sfxVolume,
           this.random,
-          this.recordingTapNode()
+          output
         )
       } else {
         playSplash(
@@ -709,7 +726,7 @@ export class SoundManager {
           splashParams(this.random),
           this.sfxVolume,
           this.random,
-          this.recordingTapNode()
+          output
         )
       }
       return true
@@ -742,7 +759,6 @@ export class SoundManager {
    * SoundManager を安全に破棄するための API として用意する。
    */
   destroy(): void {
-    this.stopRecordingTap()
     this.stopFadeTimer()
     if (this.currentBgm) {
       try {
@@ -755,6 +771,15 @@ export class SoundManager {
       this.currentBgmKey = null
     }
     this.muteListeners.clear()
+    this.endSeRecording()
+    if (this.seBus !== null) {
+      try {
+        this.seBus.disconnect()
+      } catch {
+        /* 無視 */
+      }
+      this.seBus = null
+    }
     this.sampleBank.clear()
     if (this.ctx !== null) {
       try {

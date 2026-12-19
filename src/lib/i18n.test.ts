@@ -39,8 +39,8 @@ describe('i18n 辞書 (Issue #203)', () => {
     localStorage.clear()
   })
 
-  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 43 (#346 でハイライト用 7 キーを追加、#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / battleMovesDetail / replayInitialStep / replayStep) を両言語から削除、#267 で panel* キーを単一エディタ構成の 5 件へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し両言語から削除)', () => {
-    expect(Object.keys(STRINGS.ja)).toHaveLength(43)
+  it('I18N-01: en のキー集合は ja と完全一致し、ja のキー数はちょうど 44 (#346 でハイライト用 7 キーを追加、#199 で replayHint を撤去し操作ボタン 4 キーを追加、#200 で目標ラベル 3 キーを追加、#228 レビュー修正でスラッシュ複合行の 4 キー (problemDetail / battleMovesDetail / replayInitialStep / replayStep) を両言語から削除、#267 で panel* キーを単一エディタ構成の 5 件へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し両言語から削除、#343 で replayToTitle を削除しリプレイ左上は backButton 既定へ、#345 でリプレイ動画行の 2 キー (replayVideo / replayVideoStop) を追加)', () => {
+    expect(Object.keys(STRINGS.ja)).toHaveLength(44)
     expect(Object.keys(STRINGS.en).sort()).toEqual(
       Object.keys(STRINGS.ja).sort()
     )
@@ -66,12 +66,12 @@ describe('i18n 辞書 (Issue #203)', () => {
       const jaNames = placeholderNames(STRINGS.ja[key])
       const enNames = placeholderNames(STRINGS.en[key])
       expect(enNames, key).toEqual(jaNames)
-      // テンプレートを持つのは上の 5 キーだけで、残り 38 キーは無い。
+      // テンプレートを持つのは上の 5 キーだけで、残り 39 キーは無い。
       expect(jaNames, key).toEqual(expected[key] ?? [])
     }
   })
 
-  it('I18N-04: STRINGS.ja は現在の ja 文言 43 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除、#256 の区切り統一込み、#267 で panel* キーを単一エディタ構成へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し削除)', () => {
+  it('I18N-04: STRINGS.ja は現在の ja 文言 44 件とバイト単位で一致する (#204 / #195 の追随込み、#228 レビュー修正で複合行 4 キーを削除、#256 の区切り統一込み、#267 で panel* キーを単一エディタ構成へ差し替え、#44 で chainPopup を追加、#315 で chainPopup を英語固定化し削除、#343 で replayToTitle を削除、#345 で replayVideo / replayVideoStop を追加、#346 でハイライト用 7 キーを追加)', () => {
     expect(STRINGS.ja).toEqual({
       modeTimeAttack: 'タイムアタック',
       modeScoreAttack: 'スコアアタック',
@@ -99,7 +99,6 @@ describe('i18n 辞書 (Issue #203)', () => {
       goalClearTargets: '目標：7を全部消す',
       goalScoreWithinMoves: '目標：{maxMoves}手以内に{targetScore}点',
       verifiedLabel: '解あり検証済み',
-      replayToTitle: 'タイトルへ',
       replayPrev: '前へ',
       replayNext: '次へ',
       replayPause: '一時停止',
@@ -111,12 +110,18 @@ describe('i18n 辞書 (Issue #203)', () => {
       replayHighlightPrevPage: '前のページ',
       replayHighlightNextPage: '次のページ',
       replayRecording: '録画中',
+      replayVideo: '動画',
+      replayVideoStop: '停止',
       panelStartButton: 'はじめる',
       panelSeedPlaceholder: 'シード',
       panelJsonPlaceholder: '問題JSON または 問題URL を入力',
       panelCopySeed: 'シードをコピー',
       panelCopyLink: 'リンクをコピー',
     })
+    // Issue #343: リプレイ左上の専用キー replayToTitle は両言語とも
+    // 存在しない (ラベルは backButton 既定の「もどる」/ 'BACK')。
+    expect('replayToTitle' in STRINGS.ja).toBe(false)
+    expect('replayToTitle' in STRINGS.en).toBe(false)
     // back と backButton は別キー (使う場所が違う) だが、文言は #204 で
     // どちらも「もどる」に統一された。en では 'BACK' で一致する。
     expect(STRINGS.ja.back).toBe('もどる')

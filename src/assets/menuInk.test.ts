@@ -143,7 +143,6 @@ const TITLE_KINDS: TitleMenuKind[] = [
 ]
 const RESULT_KINDS: { kind: ResultRowKind; file: string }[] = [
   { kind: 'retry', file: 'retry' },
-  { kind: 'yaml', file: 'kifu' },
   { kind: 'replay', file: 'replay' },
 ]
 
@@ -167,7 +166,7 @@ describe('メニュー画像のインク幾何 (Issue #272)', () => {
     }
   })
 
-  it('M272-A-03: リザルト操作行 6 点の実測が RESULT_ROW_INK と一致する', () => {
+  it('M272-A-03: リザルト操作行 4 点の実測が RESULT_ROW_INK と一致する', () => {
     for (const lang of LANGS) {
       for (const { kind, file } of RESULT_KINDS) {
         expect(
@@ -195,8 +194,6 @@ describe('メニュー画像のインク幾何 (Issue #272)', () => {
     expect(titleMenuInkShiftPx('en', 'single', 88)).toBeCloseTo(4.02, 2)
     // はじめる: 52×88/195 − 64×88/208 ≈ −3.61
     expect(setupStartInkShiftPx('en', 88)).toBeCloseTo(-3.61, 2)
-    // リザルト yaml (棋譜): 59×88/193 − 52×88/219 ≈ +6.01
-    expect(resultRowInkShiftPx('en', 'yaml', 88)).toBeCloseTo(6.01, 2)
     // リザルト replay: 49×88/195 − 54×88/218 ≈ +0.31
     // (#270 でラベルが「リプレイ再生」/ "REPLAY PLAYBACK" に変わり
     // 両言語のアセットが再生成されたため、実測値を更新した)

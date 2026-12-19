@@ -7,7 +7,7 @@
  *   ラベル固定・スラッシュ複合行の廃止・ニキシー管表示
  *   (`ResultInfoDisplay`)。詳細は同ファイルのヘッダ参照。
  * - 操作要素はタイトルメインメニューとそっくり (Issue #226 / #228):
- *   「もう一度」「棋譜」「リプレイ再生」はメイン段と
+ *   「もう一度」「リプレイ再生」はメイン段と
  *   同じ生成画像 (MENU スタイル) の行として 1 つの縦スタックに統一し、
  *   右下・右寄せ・メイン段と同じ表示高さ・行ピッチで並べる
  *   (枠・センタリング・横並びは持たない)。唯一の例外はリプレイ行の
@@ -105,11 +105,12 @@ export interface ResultSceneOptions {
   onRestart: () => void
   onTitle: () => void
   /**
-   * 棋譜 (Issue #168) の任意アクション。いずれかが渡された場合だけ、
+   * リプレイ再生 (Issue #168) の任意アクション。渡された場合だけ、
    * アクション行の下に画像行として表示する (棋譜が無い結果では
-   * 行自体を出さない)。キーボードは 1 = YAML / 2 = リプレイ再生。
+   * 行自体を出さない)。キーボードは 1 = リプレイ再生。
+   * 棋譜ダウンロードは Issue #343 でリプレイ画面の棋譜行に一本化し、
+   * 本画面には行を持たない。
    */
-  onKifuYaml?: () => void
   onReplay?: () => void
   /**
    * 任意の SoundManager 注入 (Issue #22)。
@@ -146,12 +147,9 @@ export const RESULT_INPUT_GRACE_MS = 1000
  * 全行を通常時より大きく下げ、「まだ押せない」ことが見た目で
  * 分かるようにする。Issue #228 で行が画像化されたため、テキスト・
  * スプライトの両方に同じ alpha を適用する。猶予明けの通常表示は
- * 従来値 (アクション行 1.0、棋譜行 `KIFU_ROW_ALPHA`) に戻る。
+ * 従来値 (全行 1.0) に戻る。
  */
 export const RESULT_DISABLED_TEXT_ALPHA = 0.35
-
-/** 棋譜行の通常時 alpha (Issue #168)。猶予中は `RESULT_DISABLED_TEXT_ALPHA`。 */
-export const KIFU_ROW_ALPHA = 0.85
 
 /**
  * `BEST UPDATED!` マーカー (Issue #45) と情報ブロック最下行
@@ -180,21 +178,18 @@ export const BEST_UPDATED_FONT_SIZE_PX = 13
  * 操作行 alpha の選択 (Issue #226、Issue #197 の `resultButtonVisual`
  * の後継、Issue #228 で画像行にも同じ規則を適用)。
  *
- * 入力が有効かどうかと行の種別から、静止時の行 alpha だけを決める
- * 純粋関数。猶予中 (`inputActive` が false) は全行が無効表示
- * ({@link RESULT_DISABLED_TEXT_ALPHA})。有効時はアクション行
- * (もう一度) が 1.0、棋譜行が {@link KIFU_ROW_ALPHA}。左上の
- * 「タイトルへ」 (BackButton、Issue #235) の減光にも同じ関数を
- * アクション行として使う。
+ * 入力が有効かどうかから、静止時の行 alpha だけを決める純粋関数。
+ * 猶予中 (`inputActive` が false) は全行が無効表示
+ * ({@link RESULT_DISABLED_TEXT_ALPHA})、有効時は全行 1.0。左上の
+ * 「タイトルへ」 (BackButton、Issue #235) の減光にも同じ関数を使う。
  * hover 時は行側のハンドラが alpha を 1 へ上げる (この関数は
  * 静止時の値だけを担う)。
+ *
+ * Issue #343 で結果画面の棋譜行が撤去されるまでは、棋譜行だけ
+ * 通常時 0.85 (`KIFU_ROW_ALPHA`) とする分岐があった。
  */
-export function resultRowTextAlpha(
-  inputActive: boolean,
-  isKifuRow: boolean
-): number {
-  if (!inputActive) return RESULT_DISABLED_TEXT_ALPHA
-  return isKifuRow ? KIFU_ROW_ALPHA : 1
+export function resultRowTextAlpha(inputActive: boolean): number {
+  return inputActive ? 1 : RESULT_DISABLED_TEXT_ALPHA
 }
 
 /**
@@ -256,7 +251,6 @@ interface RowEntry {
   text: Text | null
   /** 画像行の表示幅 [px] (hover 下線の幅計算用)。 */
   displayWidth: number
-  isKifu: boolean
   /**
    * ポインタが行の上にあるか。入力状態によらず pointerover /
    * pointerout で追跡する。猶予中は見た目を一切変えないが、反転時に
@@ -354,7 +348,7 @@ export class ResultScene extends Container {
   private inputActive = false
   /** 現在適用中のレイアウト (配置は layout.ts の純粋関数で決まる)。 */
   private layout: ResultLayout = resultLayout('landscape')
-  /** 現在適用中のレイアウトモード (棋譜行の後付け再配置で使う)。 */
+  /** 現在適用中のレイアウトモード (リプレイ行の後付け再配置で使う)。 */
   private layoutMode: LayoutMode = 'landscape'
   /** 構築時の言語 (画像セットの選択用、Issue #228)。 */
   private readonly language: Language = getLanguage()
@@ -501,16 +495,16 @@ export class ResultScene extends Container {
       { ...TITLE_BACK_BUTTON_OPTIONS, labelKey: 'resultToTitle' }
     )
     this.titleButton.setEnabled(false)
-    this.titleButton.alpha = resultRowTextAlpha(false, false)
+    this.titleButton.alpha = resultRowTextAlpha(false)
     this.addChild(this.titleButton)
 
-    // 操作行 (もう一度 + 棋譜行)。位置は applyLayout が
+    // 操作行 (もう一度 + リプレイ再生行)。位置は applyLayout が
     // 全行を 1 スタックとして決める。
-    this.addRow('retry', false, () => {
+    this.addRow('retry', () => {
       this.soundManager?.playSfx('ui-select')
       this.opts.onRestart()
     })
-    this.addKifuRows()
+    this.addReplayRow()
 
     // 初期配置 (横長) を一括で適用する。以後のリサイズ追随は
     // main.ts が applyLayout() を呼ぶ。
@@ -521,38 +515,26 @@ export class ResultScene extends Container {
   }
 
   /**
-   * 棋譜アクションを後から差し込む (Issue #168 レビュー #3)。
+   * リプレイ再生アクションを後から差し込む (Issue #168 レビュー #3)。
    *
    * 対戦の棋譜は両盤面の連鎖シーケンス静定後に遅延確定する場合が
    * あり、その場合はリザルト表示時点ではコールバックが無い。
    * 確定した時点で本メソッドで渡すと、行が無ければ作り、あれば
-   * コールバックだけ差し替える。キーボード 1/2 は `this.opts` を
+   * コールバックだけ差し替える。キーボード 1 は `this.opts` を
    * 都度読むため、差し替えだけで有効になる (行の発火も opts を引く)。
    */
-  setKifuActions(actions: {
-    onKifuYaml?: () => void
-    onReplay?: () => void
-  }): void {
-    this.opts.onKifuYaml = actions.onKifuYaml
+  setKifuActions(actions: { onReplay?: () => void }): void {
     this.opts.onReplay = actions.onReplay
-    if (!this.rows.some(r => r.isKifu)) {
-      this.addKifuRows()
+    if (!this.rows.some(r => r.kind === 'replay')) {
+      this.addReplayRow()
       this.applyLayout(this.layoutMode)
     }
   }
 
-  /** 棋譜行を opts のコールバックから作る (ある分だけ)。 */
-  private addKifuRows(): void {
-    if (this.opts.onKifuYaml) {
-      this.addRow('yaml', true, () => {
-        const cb = this.opts.onKifuYaml
-        if (!cb) return
-        this.soundManager?.playSfx('ui-select')
-        cb()
-      })
-    }
+  /** リプレイ再生行を opts のコールバックから作る (ある場合だけ)。 */
+  private addReplayRow(): void {
     if (this.opts.onReplay) {
-      this.addRow('replay', true, () => {
+      this.addRow('replay', () => {
         const cb = this.opts.onReplay
         if (!cb) return
         this.soundManager?.playSfx('ui-select')
@@ -562,11 +544,7 @@ export class ResultScene extends Container {
   }
 
   /** 操作行 1 件を作る (画像行、無ければテキストフォールバック)。 */
-  private addRow(
-    kind: ResultRowKind,
-    isKifu: boolean,
-    onFire: () => void
-  ): void {
+  private addRow(kind: ResultRowKind, onFire: () => void): void {
     const node = new Container()
     node.eventMode = 'static'
     node.cursor = this.inputActive ? 'pointer' : 'default'
@@ -578,12 +556,7 @@ export class ResultScene extends Container {
       sprite.anchor.set(1, 0.5)
       node.addChild(sprite)
     } else {
-      const label =
-        kind === 'retry'
-          ? t('resultRetry')
-          : kind === 'yaml'
-            ? t('kifuRow')
-            : t('replayRow')
+      const label = kind === 'retry' ? t('resultRetry') : t('replayRow')
       text = new Text({ text: label, style: resultClickableStyle })
       text.anchor.set(1, 0.5)
       node.addChild(text)
@@ -603,10 +576,9 @@ export class ResultScene extends Container {
       sprite,
       text,
       displayWidth: 0,
-      isKifu,
       hovered: false,
     }
-    node.alpha = resultRowTextAlpha(this.inputActive, isKifu)
+    node.alpha = resultRowTextAlpha(this.inputActive)
     node.on('pointerover', () => {
       entry.hovered = true
       if (!this.inputActive) return
@@ -636,7 +608,7 @@ export class ResultScene extends Container {
   private applyRestVisual(entry: RowEntry): void {
     if (entry.sprite) entry.sprite.tint = ROW_TINT_NORMAL
     if (entry.text) entry.text.style = resultClickableStyle
-    entry.node.alpha = resultRowTextAlpha(this.inputActive, entry.isKifu)
+    entry.node.alpha = resultRowTextAlpha(this.inputActive)
   }
 
   /**
@@ -699,7 +671,7 @@ export class ResultScene extends Container {
     const navPos = backNavPosition(layout.viewW, layout.viewH)
     this.titleButton.x = navPos.x
     this.titleButton.y = navPos.y
-    // 操作行は全行 (もう一度 → 棋譜 → リプレイ再生) が
+    // 操作行は全行 (もう一度 → リプレイ再生) が
     // 1 つの縦スタック (Issue #226 / #228): 右端 = rowsRightX、
     // 最下行の下端 = rowsBottomY (行数によらず固定、Issue #224 の
     // 不変条件)。各行の中心は resultRowCenterY が最下行から逆算する。
@@ -808,7 +780,7 @@ export class ResultScene extends Container {
     this.inputActive = true
     // 左上の「タイトルへ」も同じ反転で有効化する (Issue #235):
     // 減光を通常表示へ戻し、BackButton 側の入力も有効にする。
-    this.titleButton.alpha = resultRowTextAlpha(true, false)
+    this.titleButton.alpha = resultRowTextAlpha(true)
     this.titleButton.setEnabled(true)
     // 反転の反映: 猶予中にポインタが乗ったままの行は hover 表示で、
     // それ以外は通常表示で描き直す (全行均一)。
@@ -860,14 +832,9 @@ export class ResultScene extends Container {
           this.soundManager?.playSfx('ui-select')
           this.opts.onTitle()
           break
-        // 棋譜 (Issue #168): 1 / 2 は行がある場合だけ発火する。
+        // リプレイ再生 (Issue #168、Issue #343 で select1 へ付け替え):
+        // 行がある場合だけ発火する。
         case 'select1':
-          if (this.opts.onKifuYaml) {
-            this.soundManager?.playSfx('ui-select')
-            this.opts.onKifuYaml()
-          }
-          break
-        case 'select2':
           if (this.opts.onReplay) {
             this.soundManager?.playSfx('ui-select')
             this.opts.onReplay()

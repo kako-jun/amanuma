@@ -165,8 +165,13 @@ describe('main.ts 静的ガード (Issue #134)', () => {
       'function exitGameToTitle(): void'
     )
     // D3: 保存は single のときだけ。D1: 遷移 (setActiveScene) より前に行う。
-    expect(exitBody).toContain(
-      "if (activeSceneKey === 'single') persistSingleRunIfResumable()"
+    // Issue #342: 退出 = 中断となり、single では一時停止 → 保存の順、
+    // battle では両盤面の一時停止のみ (保存しない) に変わった。
+    expect(exitBody).toContain("if (activeSceneKey === 'single') {")
+    expect(exitBody).toContain('gameScene.pauseIfPlaying()')
+    expect(exitBody).toContain('battleScene.pauseIfPlaying()')
+    expect(exitBody.indexOf('gameScene.pauseIfPlaying()')).toBeLessThan(
+      exitBody.indexOf('persistSingleRunIfResumable()')
     )
     expect(exitBody.indexOf('persistSingleRunIfResumable()')).toBeLessThan(
       exitBody.indexOf("setActiveScene('title')")
@@ -174,7 +179,7 @@ describe('main.ts 静的ガード (Issue #134)', () => {
     // D5: 保存条件は state 非 null → 再開可能ステータス → saveGameState の順。
     const persistBody = functionBody(
       mainSource,
-      'function persistSingleRunIfResumable(): void'
+      'function persistSingleRunIfResumable(): GameState | null'
     )
     const iState = persistBody.indexOf('gameScene.getState()')
     const iNull = persistBody.indexOf('state !== null')
@@ -210,6 +215,97 @@ describe('main.ts 静的ガード (Issue #134)', () => {
   it("BB134-S08: M キー (cmd === 'mute') が sound.toggleMute() に配線されている (G1b)", () => {
     expect(mainSource).toMatch(/cmd === 'mute'\) sound\.toggleMute\(\)/)
     expect(mainSource.match(/sound\.toggleMute\(\)/g)).toHaveLength(1)
+  })
+})
+
+describe('main.ts 静的ガード (Issue #342: 退出 = 中断)', () => {
+  /** exitGameToTitle 本体。 */
+  function exitBody(): string {
+    return functionBody(mainSource, 'function exitGameToTitle(): void')
+  }
+
+  /** `if (saved !== null)` ブロック (波括弧含む) を exit 本体から切り出す。 */
+  function savedIfBlock(exit: string): string {
+    const ifAt = exit.indexOf('if (saved !== null)')
+    expect(ifAt).toBeGreaterThanOrEqual(0)
+    return braceMatch(exit, exit.indexOf('{', ifAt))
+  }
+
+  it('T342-21 [S]: single 退出は保存結果を saved で受け、成功時だけ候補化する。persist 本体は保存→読み戻しの順で、失敗時は候補を作らない (最重要)', () => {
+    const exit = exitBody()
+    // 保存結果は saved に受ける (呼びっぱなしにしない)。
+    expect(exit).toContain('const saved = persistSingleRunIfResumable()')
+    // 候補化は saved !== null の条件内でのみ行う。
+    expect(
+      exit.indexOf('const saved = persistSingleRunIfResumable()')
+    ).toBeLessThan(exit.indexOf('if (saved !== null)'))
+    const block = savedIfBlock(exit)
+    expect(block).toContain('pendingContinue = saved')
+    // persist 本体: 保存できた場合だけスロットを読み戻して返し、
+    // 失敗したら候補を作らない。完全な文面ではなく意図を固定する
+    // (レビュー N2): 本体内で saveGameState が loadGameState より
+    // 前に現れる (候補はライブ参照でなく保存スロットの読み戻し) ことと、
+    // 読み戻しの後ろに失敗側の分岐として null を返す三項があること。
+    const persist = functionBody(
+      mainSource,
+      'function persistSingleRunIfResumable(): GameState | null'
+    )
+    const iSave = persist.indexOf('saveGameState(')
+    const iLoad = persist.indexOf('loadGameState(')
+    expect(iSave).toBeGreaterThanOrEqual(0)
+    expect(iLoad).toBeGreaterThan(iSave)
+    expect(persist).toMatch(
+      /saveGameState\([\s\S]*?loadGameState\(\)[\s\S]*?:\s*null\b/
+    )
+  })
+
+  it('T342-22 [S]: titleScene.setContinueAvailable(true) は saved !== null 条件内でのみ呼ばれる', () => {
+    const exit = exitBody()
+    const block = savedIfBlock(exit)
+    expect(block).toContain('titleScene.setContinueAvailable(true)')
+    // 条件ブロックの外 (single 分岐の残り + battle 分岐 + 遷移) には
+    // 現れない: 呼び出しは exit 本体全体でちょうど 1 回だけ。
+    expect(exit.match(/setContinueAvailable\(true\)/g)).toHaveLength(1)
+    const outside = exit.replace(block, '')
+    expect(outside).not.toContain('setContinueAvailable')
+    expect(outside).not.toContain('pendingContinue')
+  })
+
+  it('T342-24 [S]: battle 分岐は一時停止のみで、保存・候補化を一切含まない', () => {
+    const exit = exitBody()
+    const battleAt = exit.indexOf("else if (activeSceneKey === 'battle')")
+    expect(battleAt).toBeGreaterThanOrEqual(0)
+    const battleBlock = braceMatch(exit, exit.indexOf('{', battleAt))
+    expect(battleBlock).toContain('battleScene.pauseIfPlaying()')
+    expect(battleBlock).not.toContain('persistSingleRunIfResumable')
+    expect(battleBlock).not.toContain('saveGameState')
+    expect(battleBlock).not.toContain('pendingContinue')
+    expect(battleBlock).not.toContain('setContinueAvailable')
+  })
+
+  it('T342-27 [S]: saved === null では候補差し替え・行表示が起きず、タイトル遷移は無条件に行われる', () => {
+    const exit = exitBody()
+    const block = savedIfBlock(exit)
+    // 候補差し替えと行表示は条件ブロックの中に閉じている (T342-22 と対)。
+    expect(block).toContain('pendingContinue = saved')
+    expect(block).toContain('titleScene.setContinueAvailable(true)')
+    // 遷移は条件ブロックの外・後ろにあり、保存成否に依存しない。
+    const ifAt = exit.indexOf('if (saved !== null)')
+    const blockEnd = exit.indexOf('{', ifAt) + block.length
+    expect(exit.indexOf("setActiveScene('title')")).toBeGreaterThan(blockEnd)
+    expect(exit).toContain("sceneManager.navigateTo('title')")
+  })
+
+  it('T342-31 [S]: visibilitychange ハンドラは保存のみで、候補差し替え・行表示を含まない (negative 固定)', () => {
+    const handler = functionBody(
+      mainSource,
+      "document.addEventListener('visibilitychange', () =>"
+    )
+    // 自動セーブは従来通り保存経路を呼ぶだけであり、同セッションの
+    // 候補化 (Issue #342) は退出経路だけの仕事であることを固定する。
+    expect(handler).toContain('persistSingleRunIfResumable()')
+    expect(handler).not.toContain('pendingContinue')
+    expect(handler).not.toContain('setContinueAvailable')
   })
 })
 
@@ -428,9 +524,9 @@ describe('main.ts 静的ガード (Issue #146)', () => {
       mainSource,
       'function exitGameToTitle(): void'
     )
-    expect(exitBody).toContain(
-      "if (activeSceneKey === 'single') persistSingleRunIfResumable()"
-    )
+    // Issue #342: single のときだけ一時停止 → 保存の順で、遷移より前に行う。
+    expect(exitBody).toContain("if (activeSceneKey === 'single') {")
+    expect(exitBody).toContain('gameScene.pauseIfPlaying()')
     expect(exitBody.indexOf('persistSingleRunIfResumable()')).toBeLessThan(
       exitBody.indexOf("setActiveScene('title')")
     )
@@ -438,7 +534,9 @@ describe('main.ts 静的ガード (Issue #146)', () => {
     // 対戦専用の退出経路 (保存付きの別関数) は存在しない。
     expect(mainCode.match(/persistSingleRunIfResumable\(\)/g)).toHaveLength(3)
     // 3 = 定義 + exitGameToTitle + visibilitychange ハンドラ。
-    expect(mainCode).toContain('function persistSingleRunIfResumable(): void')
+    expect(mainCode).toContain(
+      'function persistSingleRunIfResumable(): GameState | null'
+    )
   })
 
   it("T146-C3: ResultScene の onTitle コールバックが setActiveScene('title') + navigateTo('title') を持つ", () => {
@@ -461,15 +559,29 @@ describe('main.ts 静的ガード (Issue #146)', () => {
       ['onTitleAction', 'function onTitleAction(action: TitleAction): void'],
       ['startSingle', 'function startSingle(restoreState?: GameState): void'],
       ['startBattle', 'function startBattle(): void'],
-      // Issue #168: 棋譜リプレイの遷移と終了も同じ対の規則に従う。
+      // Issue #168: 棋譜リプレイの遷移も同じ対の規則に従う。
       ['showReplay', 'function showReplay(record: KifuRecord): void'],
-      ['replay onExit', 'onExit: () =>'],
     ]
     for (const [label, marker] of sites) {
       const { nav, active } = pairedKeys(functionBody(mainSource, marker))
       expect(nav.length, `${label}: navigateTo site`).toBeGreaterThan(0)
       expect(active, `${label}: paired keys`).toEqual(nav)
     }
+    // Issue #343: リプレイ離脱は exitReplayToResult が担い、ReplayScene
+    // の onExit はそこへの委譲だけを持つ。結果保持時の復帰は土台ページ
+    // (resultBase 変数) へ navigateTo するためキー文字リテラルの対に
+    // ならず、ここだけ例外として形を固定する: リテラル nav は異常系
+    // フォールバックの 'title' のみ、active は ['result', 'title']、
+    // 加えて navigateTo(base) の変数遷移がある (詳細は T343-02)。
+    expect(mainSource).toContain('onExit: () => exitReplayToResult()')
+    const exitPair = pairedKeys(
+      functionBody(mainSource, 'function exitReplayToResult(): void')
+    )
+    expect(exitPair.nav).toEqual(['title'])
+    expect(exitPair.active).toEqual(['result', 'title'])
+    expect(
+      codeOnly(functionBody(mainSource, 'function exitReplayToResult(): void'))
+    ).toContain('sceneManager.navigateTo(base)')
     // showResult 本体 (本体 + onTitle/onRestart コールバックを含む) の対。
     // Issue #150 で showResult は navigateTo('result') を呼ばなくなった
     // (リザルトは土台画面の上に重ね、カメラを動かさない) ため、nav は
@@ -489,17 +601,19 @@ describe('main.ts 静的ガード (Issue #146)', () => {
         /void sceneManager\.navigateTo\('title'\)\n\s*setActiveScene\('title'\)/g
       )
     ).toHaveLength(1)
-    // コード全体の navigateTo 呼び出しは上記 9 箇所ちょうど (定義・コメント除く)。
+    // コード全体の navigateTo 呼び出しは上記 10 箇所ちょうど (定義・コメント除く)。
     // 内訳: main 側 7 箇所 (bootstrap / exit / onBack / options /
     // startSingle / startBattle / result onTitle — Issue #150 で
     // showResult の navigateTo('result') が無くなった分だけ #146 時点の
-    // 8 箇所から減っている) + 棋譜 (Issue #168) の 2 箇所
-    // (showReplay / replay onExit)。
-    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(9)
-    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(11)
-    // 11 = 定義 1 + 呼び出し 10 (bootstrap / exit / onBack / options /
+    // 8 箇所から減っている) + 棋譜 (Issue #168) の showReplay 1 箇所 +
+    // Issue #343 の exitReplayToResult 2 箇所 (結果復帰の
+    // navigateTo(resultBase) と異常系フォールバックの
+    // navigateTo('title'))。
+    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(10)
+    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(12)
+    // 12 = 定義 1 + 呼び出し 11 (bootstrap / exit / onBack / options /
     // startSingle / startBattle / showResult 本体 / result onTitle /
-    // showReplay / replay onExit)。
+    // showReplay / exitReplayToResult の 2 呼び出し)。
   })
 
   it("T146-D1: onTitleAction の case 'options' が setActiveScene('options') + navigateTo('options') を持つ", () => {
@@ -881,8 +995,12 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     // navigateTo('replay') / setActiveScene('replay') とリプレイからの
     // 戻り遷移) で、T146-C5 側の固定値 (9 / 11) と一致する。#169 自身の
     // 新規遷移が無いことは不変。
-    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(9)
-    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(11)
+    // 注: #343 で 10 / 12 へ再導出: 増分 +1 / +1 はリプレイ離脱の
+    // exitReplayToResult 化 (結果復帰 + フォールバックの 2 遷移が、
+    // 旧 onExit の title 遷移 1 件と置き換わった差分) であり、#169 の
+    // 問題開始経路の新規遷移ではない。
+    expect(mainCode.match(/navigateTo\(/g)).toHaveLength(10)
+    expect(mainCode.match(/setActiveScene\(/g)).toHaveLength(12)
   })
 
   it('P169-MN-03 [S]: リンクからの問題開始は problemLink !== null ガードの中でのみ起きる', () => {
@@ -1006,7 +1124,7 @@ describe('main.ts 静的ガード (Issue #169)', () => {
   it('P169-MN-09 [S]: シングルの全保存サイトは currentProblemSession ガード付きの persistSingleRunIfResumable を通る (レビュー SHOULD-6)', () => {
     const persist = functionBody(
       mainSource,
-      'function persistSingleRunIfResumable(): void'
+      'function persistSingleRunIfResumable(): GameState | null'
     )
     // 問題セッション中は通常セーブスロットへ書かない。ガードは
     // saveGameState より前にあり、早期 return する。
@@ -1023,6 +1141,16 @@ describe('main.ts 静的ガード (Issue #169)', () => {
     // saveGameState の直接呼び出しは persistSingleRunIfResumable 内の
     // 1 箇所だけ (問題セッションを素通りする保存経路は無い)。
     expect(mainCode.match(/saveGameState\(/g)).toHaveLength(1)
+    // T342-25 (Issue #342): 問題ガードが阻むのは保存だけであり、
+    // 一時停止はガードに阻まれない。pauseIfPlaying は persist の外
+    // (exitGameToTitle の single 分岐) で保存より前に無条件に呼ばれ、
+    // persist 本体にも含まれない (停止は問題セッションでも通常ランと
+    // 同様に行われる)。
+    expect(exit).toContain('gameScene.pauseIfPlaying()')
+    expect(exit.indexOf('gameScene.pauseIfPlaying()')).toBeLessThan(
+      exit.indexOf('persistSingleRunIfResumable()')
+    )
+    expect(persist).not.toContain('pauseIfPlaying')
   })
 
   it('P169-MN-10 [S]: パネルの getShareUrl は isShareableProblemSession を通ったセッションだけリンク化する (レビュー SHOULD-5)', () => {
@@ -1217,20 +1345,21 @@ describe('main.ts 静的ガード (Issue #150: リザルトのオーバーレイ
     expect(body).not.toContain('setInterval')
   })
 
-  it('BB150-S03: オーバーレイの破棄は dismissResultOverlay に集約され、showResult の冒頭と setActiveScene の非 result 遷移で呼ばれる', () => {
+  it('BB150-S03: オーバーレイの破棄は dismissResultOverlay に集約され、showResult の冒頭と setActiveScene の非 result / 非 replay 遷移で呼ばれる (replay は Issue #343 の往復保持で例外)', () => {
     const showBody = showResultBody()
     // 冒頭 (ResultScene 生成より前) で前回のオーバーレイを破棄する。
     expect(showBody.indexOf('dismissResultOverlay()')).toBeGreaterThanOrEqual(0)
     expect(showBody.indexOf('dismissResultOverlay()')).toBeLessThan(
       showBody.indexOf('new ResultScene(')
     )
-    // setActiveScene は result 以外への遷移で必ず破棄する。
+    // setActiveScene は result / replay 以外への遷移で必ず破棄する
+    // (replay は Issue #343 の結果往復保持のため例外)。
     const setActiveBody = functionBody(
       mainSource,
       'function setActiveScene(key: SceneKey): void'
     )
     expect(setActiveBody).toContain(
-      "if (key !== 'result') dismissResultOverlay()"
+      "if (key !== 'result' && key !== 'replay') dismissResultOverlay()"
     )
     // 破棄はオーバーレイ / 暗転 / シーン / 土台を一緒に null へ戻す。
     const dismissBody = functionBody(
@@ -1872,21 +2001,42 @@ describe('main.ts 静的ガード (Issue #197)', () => {
 })
 
 describe('main.ts 静的ガード (Issue #195: 棋譜エクスポートは YAML のみ)', () => {
-  it('K195-S01 [S]: kifuActionsFor は onKifuYaml を YAML ダウンロードへ、onReplay を showReplay へ配線し、Markdown 経路は無い', () => {
-    const start = mainSource.indexOf('function kifuActionsFor')
+  it('K195-S01 [S]: Issue #343 で分離された resultKifuActionsFor は onReplay だけを showReplay へ、replayKifuActionsFor は onKifuYaml だけを YAML ダウンロードへ配線し、Markdown 経路は無い', () => {
+    const start = mainSource.indexOf('function resultKifuActionsFor')
     expect(start).toBeGreaterThanOrEqual(0)
-    const end = mainSource.indexOf('function showResult', start)
-    expect(end).toBeGreaterThan(start)
+    const mid = mainSource.indexOf('function replayKifuActionsFor', start)
+    expect(mid).toBeGreaterThan(start)
+    const end = mainSource.indexOf('function showResult', mid)
+    expect(end).toBeGreaterThan(mid)
     const body = mainSource.slice(start, end)
-    // YAML: kifuFilename (拡張子引数なし = 常に .yaml) で
-    // serializeKifuYaml の結果を text/yaml としてダウンロードする。
-    expect(body).toContain('onKifuYaml: () =>')
-    expect(body).toContain('downloadTextFile(')
-    expect(body).toContain('kifuFilename(kifu)')
-    expect(body).toContain('serializeKifuYaml(kifu)')
-    expect(body).toContain("'text/yaml;charset=utf-8'")
-    // リプレイは showReplay へ委ねる。
-    expect(body).toContain('onReplay: () => showReplay(kifu)')
+    // 結果画面用 (resultKifuActionsFor): リプレイ再生だけを持ち、
+    // 棋譜ダウンロードは結果画面へ渡らない (Issue #343 で分離)。
+    const resultBody = mainSource.slice(start, mid)
+    expect(resultBody).toContain('onReplay: () => showReplay(kifu)')
+    expect(resultBody).not.toContain('onKifuYaml')
+    expect(resultBody).not.toContain('downloadTextFile(')
+    // リプレイ画面用 (replayKifuActionsFor): YAML ダウンロードだけを
+    // 持ち、showReplay への逆配線は無い。YAML: kifuFilename
+    // (拡張子引数なし = 常に .yaml) で serializeKifuYaml の結果を
+    // text/yaml としてダウンロードする。
+    const replayBody = mainSource.slice(mid, end)
+    expect(replayBody).toContain('onKifuYaml: () =>')
+    expect(replayBody).toContain('downloadTextFile(')
+    expect(replayBody).toContain('kifuFilename(kifu)')
+    expect(replayBody).toContain('serializeKifuYaml(kifu)')
+    expect(replayBody).toContain("'text/yaml;charset=utf-8'")
+    expect(replayBody).not.toContain('onReplay')
+    expect(replayBody).not.toContain('showReplay')
+    // 結果画面への供給は resultKifuActionsFor だけ: showResult の
+    // スプレッドと onKifuRecord の setKifuActions の両経路とも
+    // onReplay のみが渡る (T343-11 と対)。
+    expect(mainSource).toContain(
+      '...(kifu !== null ? resultKifuActionsFor(kifu) : {})'
+    )
+    expect(mainSource).toContain(
+      'resultScene.setKifuActions(resultKifuActionsFor(record))'
+    )
+    expect(mainSource).not.toContain('function kifuActionsFor')
     // Markdown エクスポートの残骸は無い。識別子 2 つは main.ts 全体に
     // 無いことを固定する ('md' は汎用すぎるため slice 範囲のまま)。
     expect(mainSource).not.toContain('onKifuMarkdown')
@@ -2102,27 +2252,99 @@ describe('main.ts 静的ガード (Issue #314)', () => {
  * ないこと — は ReplayScene.test.ts の P318/N318 系が固定する)。
  */
 describe('main.ts 静的ガード (Issue #318: リプレイ画面の棋譜DL配線)', () => {
-  it('N318-MN-01 [S]: showReplay は setReplay の第 3 引数に kifuActionsFor(record).onKifuYaml を渡す', () => {
+  it('N318-MN-01 [S]: showReplay は setReplay の第 3 引数に replayKifuActionsFor(record).onKifuYaml を渡す', () => {
     const body = functionBody(
       mainSource,
       'function showReplay(record: KifuRecord): void'
     )
     // setReplay は初期局面・スナップショット列・棋譜ハンドラの
-    // 3 引数で呼ばれ、第 3 引数は結果画面の棋譜行と同じ
-    // kifuActionsFor(record) の onKifuYaml である (対局のレコードに
+    // 3 引数で呼ばれ、第 3 引数は Issue #343 で結果画面用と分離された
+    // replayKifuActionsFor(record) の onKifuYaml である (対局のレコードに
     // 紐づくハンドラをリプレイへ渡す配線そのものを固定する)。
     const callAt = body.indexOf('replayScene.setReplay(')
     expect(callAt).toBeGreaterThanOrEqual(0)
     const call = body.slice(callAt)
     const iInit = call.indexOf('sim.initialStates')
     const iSnap = call.indexOf('sim.snapshots')
-    const iKifu = call.indexOf('kifuActionsFor(record).onKifuYaml')
+    const iKifu = call.indexOf('replayKifuActionsFor(record).onKifuYaml')
     expect(iInit).toBeGreaterThanOrEqual(0)
     expect(iSnap).toBeGreaterThan(iInit)
     expect(iKifu).toBeGreaterThan(iSnap)
     // ハンドラの供給は showReplay 内のこの 1 箇所だけ (別の対局の
     // ハンドラを取り違える経路が増えていないことの固定)。
-    expect(body.match(/kifuActionsFor\(record\)/g)).toHaveLength(1)
+    expect(body.match(/replayKifuActionsFor\(record\)/g)).toHaveLength(1)
     expect(mainCode.match(/\.setReplay\(/g)).toHaveLength(1)
+  })
+})
+
+/**
+ * Issue #343 の main.ts 配線に対する静的ガード [S]。
+ *
+ * リプレイ離脱はタイトルではなく、その対局の結果画面 (保持された
+ * 同じ ResultScene インスタンス) へ戻る。表示値の同一性・Esc の
+ * 実配線・往復後の再戦導線・クリア/ゲームオーバー両 kind の往復・
+ * 再突入の繰り返し (T343-03 / 08 / 10 / 12) は実ブラウザ受入で
+ * 検証する (受入担当への申し送り)。ここでは配線の形だけを固定する。
+ */
+describe('main.ts 静的ガード (Issue #343: リプレイ離脱は結果画面へ戻る)', () => {
+  function exitBody(): string {
+    return functionBody(mainSource, 'function exitReplayToResult(): void')
+  }
+
+  it('T343-01 [S]: リプレイ遷移では結果オーバーレイを破棄せず、離脱は保持した resultScene / resultOverlay / resultBase を再利用して同じインスタンスへ戻る (再生成しない)', () => {
+    // 破棄条件から 'replay' が外れている (往復保持の前提)。
+    const setActiveBody = functionBody(
+      mainSource,
+      'function setActiveScene(key: SceneKey): void'
+    )
+    expect(setActiveBody).toContain(
+      "if (key !== 'result' && key !== 'replay') dismissResultOverlay()"
+    )
+    // 復帰は保持状態の参照だけで、新しい ResultScene は作らない。
+    const body = codeOnly(exitBody())
+    expect(body).toContain('resultScene !== null')
+    expect(body).toContain('!resultScene.destroyed')
+    expect(body).toContain('resultOverlay !== null')
+    expect(body).toContain('resultBase !== null')
+    expect(body).not.toContain('new ResultScene(')
+    expect(body).not.toContain('dismissResultOverlay()')
+  })
+
+  it("T343-02 [S]: ReplayScene の onExit は exitReplayToResult へ委譲し、結果保持時は setActiveScene('result') + 土台ページへの navigateTo で、タイトル遷移を呼ばない", () => {
+    expect(mainSource).toContain('onExit: () => exitReplayToResult()')
+    const body = codeOnly(exitBody())
+    const iResult = body.indexOf("setActiveScene('result')")
+    const iNavBase = body.indexOf('sceneManager.navigateTo(base)')
+    const iTitle = body.indexOf("setActiveScene('title')")
+    // 結果復帰分岐が先にあり、タイトル分岐は else (異常系) 側だけ。
+    expect(iResult).toBeGreaterThanOrEqual(0)
+    expect(iNavBase).toBeGreaterThan(iResult)
+    expect(iTitle).toBeGreaterThan(iNavBase)
+    expect(body).toContain('const base = resultBase')
+    // Esc も左上ボタンも ReplayScene 側では同じ onExit に集約される
+    // (T343-03 の配線側確認。実キーでの往復は実ブラウザ受入)。
+  })
+
+  it('T343-04 [S]: 結果が保持されていない異常系ではタイトルへフォールバックする分岐がある', () => {
+    const body = codeOnly(exitBody())
+    const elseAt = body.indexOf('} else {')
+    expect(elseAt).toBeGreaterThanOrEqual(0)
+    const fallback = body.slice(elseAt)
+    expect(fallback).toContain("setActiveScene('title')")
+    expect(fallback).toContain("sceneManager.navigateTo('title')")
+    // フォールバックは保持ガード (resultScene / resultOverlay /
+    // resultBase の null チェック) の else 側である。
+    expect(body.indexOf('resultBase !== null')).toBeLessThan(elseAt)
+  })
+
+  it('T343-11 [S]: 対戦の遅延確定経路 (onKifuRecord) は setKifuActions へ resultKifuActionsFor(record) だけを渡し、結果画面へ onKifuYaml は渡らない', () => {
+    const onKifuRecord = functionBody(mainSource, 'onKifuRecord: record =>')
+    expect(onKifuRecord).toContain(
+      'resultScene.setKifuActions(resultKifuActionsFor(record))'
+    )
+    expect(onKifuRecord).not.toContain('onKifuYaml')
+    expect(onKifuRecord).not.toContain('replayKifuActionsFor')
+    // setKifuActions の呼び出しは main.ts 全体でこの 1 箇所だけ。
+    expect(mainCode.match(/\.setKifuActions\(/g)).toHaveLength(1)
   })
 })

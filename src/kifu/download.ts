@@ -19,9 +19,10 @@ export function downloadTextFile(
 }
 
 /**
- * Blob をファイルとしてダウンロードさせる (Issue #346)。
- * `downloadTextFile` と同じ定型 (Blob + Object URL + アンカークリック)。
- * クリップ動画など、テキストでない Blob の保存に使う。
+ * Blob をファイルとしてダウンロードさせる (Issue #345 のリプレイ
+ * 動画、Issue #346 のハイライト GIF クリップ用)。`downloadTextFile`
+ * と同じ定型 (Blob + Object URL + アンカークリック) で、テキストで
+ * ない Blob の保存に使う。
  */
 export function downloadBlobFile(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob)

@@ -547,13 +547,18 @@ function startClick(
   markStarted()
 }
 
-/** 着地音を再生する。`volume` は SoundManager の sfxVolume をそのまま受ける。 */
+/**
+ * 着地音を再生する。`volume` は SoundManager の sfxVolume をそのまま受ける。
+ * `output` (任意、Issue #345) は出力先ノードで、未指定なら従来通り
+ * `ctx.destination` へ直結する (SoundManager の SE バス = 録画タップ
+ * 経由にするための口)。
+ */
 export function playGlassLand(
   ctx: AudioContext,
   params: GlassLandParams,
   volume: number,
   rand: RandFn,
-  extraDestination?: AudioNode | null
+  output?: AudioNode
 ): void {
   const out = ctx.createGain()
   out.gain.value = volume * params.gain
@@ -591,9 +596,7 @@ export function playGlassLand(
     started = true
   }
   try {
-    out.connect(ctx.destination)
-    // 録画用タップ (Issue #346): 通常出力はそのまま残し、もう 1 本だけ足す。
-    if (extraDestination) out.connect(extraDestination)
+    out.connect(output ?? ctx.destination)
     startStrike(mainStrike, out, markStarted)
     startClick(clickVoice, out, markStarted)
     startStrike(echoStrike, out, markStarted)
@@ -603,13 +606,13 @@ export function playGlassLand(
   }
 }
 
-/** 消去音を再生する。 */
+/** 消去音を再生する。`output` は着地音と同じ任意の出力先 (Issue #345)。 */
 export function playGlassCrack(
   ctx: AudioContext,
   params: GlassCrackParams,
   volume: number,
   rand: RandFn,
-  extraDestination?: AudioNode | null
+  output?: AudioNode
 ): void {
   const out = ctx.createGain()
   out.gain.value = volume * params.gain
@@ -659,9 +662,7 @@ export function playGlassCrack(
   // 着地音と同様、開始後の失敗は SynthPartialPlaybackError に包む。
   let started = false
   try {
-    out.connect(ctx.destination)
-    // 録画用タップ (Issue #346): 通常出力はそのまま残し、もう 1 本だけ足す。
-    if (extraDestination) out.connect(extraDestination)
+    out.connect(output ?? ctx.destination)
     for (const b of [mainBurst, followBurst]) {
       b.src.connect(b.bp)
       b.bp.connect(b.g)
@@ -680,13 +681,13 @@ export function playGlassCrack(
   }
 }
 
-/** 着水音を再生する (Issue #131)。 */
+/** 着水音を再生する (Issue #131)。`output` は任意の出力先 (Issue #345)。 */
 export function playSplash(
   ctx: AudioContext,
   params: SplashParams,
   volume: number,
   rand: RandFn,
-  extraDestination?: AudioNode | null
+  output?: AudioNode
 ): void {
   const out = ctx.createGain()
   out.gain.value = volume * params.gain
@@ -721,9 +722,7 @@ export function playSplash(
   // 他の合成音と同様、開始後の失敗は SynthPartialPlaybackError に包む。
   let started = false
   try {
-    out.connect(ctx.destination)
-    // 録画用タップ (Issue #346): 通常出力はそのまま残し、もう 1 本だけ足す。
-    if (extraDestination) out.connect(extraDestination)
+    out.connect(output ?? ctx.destination)
     osc.connect(blipGainNode)
     blipGainNode.connect(out)
     osc.start(t)

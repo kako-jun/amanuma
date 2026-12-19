@@ -132,4 +132,95 @@ describe('BattleScene の一時停止オーバーレイ (Issue #43)', () => {
     // 表示中も実体は 1 つのまま。
     expect(collectOverlays(s)).toEqual([s.pauseOverlay])
   })
+
+  it('T342-14: pauseIfPlaying で両盤面 playing→paused になり表示される (Issue #342)', () => {
+    const s = makeScene()
+    s.initWithStates(freshState(), freshState())
+
+    s.pauseIfPlaying()
+
+    expect(s.p1.getState()?.status).toBe('paused')
+    expect(s.p2.getState()?.status).toBe('paused')
+    expect(s.pauseOverlay.isPausedShown).toBe(true)
+  })
+
+  it('T342-15: pauseIfPlaying は混合局面で playing の側だけ止め、終端の側は無変化 (Issue #342)', () => {
+    const s = makeScene()
+    const p2Over = freshState()
+    p2Over.status = 'gameover'
+    s.initWithStates(freshState(), p2Over)
+
+    s.pauseIfPlaying()
+
+    expect(s.p1.getState()?.status).toBe('paused')
+    expect(s.p2.getState()?.status).toBe('gameover')
+    // 片方でも paused なら表示される。
+    expect(s.pauseOverlay.isPausedShown).toBe(true)
+  })
+
+  it('T342-16: pauseIfPlaying は既に paused の側を維持し、playing の側だけ新たに止める (Issue #342)', () => {
+    const s = makeScene()
+    const p1Paused = freshState()
+    p1Paused.status = 'paused'
+    s.initWithStates(p1Paused, freshState())
+
+    s.pauseIfPlaying()
+
+    // p1 は再開側へ倒れず維持、p2 は paused へ。
+    expect(s.p1.getState()?.status).toBe('paused')
+    expect(s.p2.getState()?.status).toBe('paused')
+    expect(s.pauseOverlay.isPausedShown).toBe(true)
+  })
+
+  it('T342-17: pauseIfPlaying は凍結盤面 (freezeForResult) を触らず、非凍結の playing だけ止める (Issue #342)', () => {
+    const s = makeScene()
+    s.initWithStates(freshState(), freshState())
+    // 決着後の勝者盤面を模す: status は playing のまま凍結されている。
+    s.p1.freezeForResult()
+
+    s.pauseIfPlaying()
+
+    expect(s.p1.getState()?.status).toBe('playing')
+    expect(s.p2.getState()?.status).toBe('paused')
+    expect(s.pauseOverlay.isPausedShown).toBe(true)
+
+    // 両方凍結なら、どちらも止まらず表示も出ない。
+    s.destroy()
+    const s2 = makeScene()
+    s2.initWithStates(freshState(), freshState())
+    s2.p1.freezeForResult()
+    s2.p2.freezeForResult()
+    s2.pauseIfPlaying()
+    expect(s2.p1.getState()?.status).toBe('playing')
+    expect(s2.p2.getState()?.status).toBe('playing')
+    expect(s2.pauseOverlay.isPausedShown).toBe(false)
+  })
+
+  it('T342-18: pauseIfPlaying は両盤面とも終端では無変化で非表示 (Issue #342)', () => {
+    const s = makeScene()
+    const p1Over = freshState()
+    p1Over.status = 'gameover'
+    const p2Cleared = freshState()
+    p2Cleared.status = 'cleared'
+    s.initWithStates(p1Over, p2Cleared)
+
+    s.pauseIfPlaying()
+
+    expect(s.p1.getState()?.status).toBe('gameover')
+    expect(s.p2.getState()?.status).toBe('cleared')
+    expect(s.pauseOverlay.visible).toBe(false)
+    expect(s.pauseOverlay.isPausedShown).toBe(false)
+  })
+
+  it('T342-19: pauseIfPlaying の表示は呼び出し直後 (update 前) に即時反映される (Issue #342)', () => {
+    const s = makeScene()
+    s.initWithStates(freshState(), freshState())
+    expect(s.pauseOverlay.isPausedShown).toBe(false)
+
+    s.pauseIfPlaying()
+
+    // update を一切呼ばなくても、委譲時の syncPauseOverlay で表示される。
+    expect(s.pauseOverlay.visible).toBe(true)
+    expect(s.pauseOverlay.isPausedShown).toBe(true)
+  })
 })

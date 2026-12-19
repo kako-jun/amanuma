@@ -24,13 +24,22 @@
  * 対局の棋譜をここから落とせるようにする。最下行 = 次への不変条件と
  * 既存 3 行の y は変えず、スタックは上へだけ伸びる)。ダウンロードは
  * 再生状態に触らない (再生中・ポーズ中とも再生を止めない)。
+ * 動画レコーダが使える環境では、さらにその上に「動画」行が加わる
+ * (Issue #345: タップで step 0 から自動再生 + 録画を開始し、録画中は
+ * 「停止」表示に切り替わる。再タップ / 最終ステップ表示後
+ * 1 インターバル経過 (再生中のときだけ数える) / 「もどる」離脱 /
+ * setReplay 差し替え / destroy で停止を開始し、保存は停止完了時に
+ * 非同期で完了する)。再生 SE も Issue #345 で入り、前進ステップで
+ * その手の再計算結果に応じた効果音を鳴らす (後退・初期表示は無音)。
  * 手動のステップ移動 (「前へ」「次へ」行とキーボード ←/→) は
  * 自動ポーズを伴う (Issue #318 追加指示: 前 / 後を選んだら自動的に
  * ポーズもかかり、その手に留まる。再開は一時停止 / 再生行から)。
- * 「タイトルへ」は
- * 戻りナビゲーション級 (Issue #235、ユーザーの指示「タイトルへ は
- * もどると同じ扱いで左上でいいのでは」) として左上に BackButton
- * 扱い (20px) で置く。キーボード
+ * 「もどる」は
+ * 戻りナビゲーション級 (Issue #235) として左上に BackButton
+ * 扱い (20px) で置く。行き先は Issue #343 でタイトルではなく
+ * この対局の結果画面 (結果オーバーレイ) になり、遷移の実体は
+ * main.ts の `onExit` が担う (結果が保持されていない異常系では
+ * タイトルへフォールバック)。キーボード
  * (←/→/Esc) も従来通り裏で効くが、キー名の注記は画面に出さない
  * (Issue #199)。
  *
@@ -42,10 +51,11 @@
  * メイン段と同一 (OPERABLE_FONT_SIZE_PX) に統一した。ただし対戦
  * リプレイの操作行は Issue #252 のスコープ例外として行ごとに
  * 縮小する (P2 盤面の右端へ被らないため: 一時停止 / 再生行 26px、
- * 棋譜行 45px、前へ / 次へ行 41px。導出は
+ * 棋譜行 45px、前へ / 次へ行 41px、動画行 35px (Issue #345)。導出は
  * {@link BATTLE_PAUSE_FONT_SIZE_PX} /
  * {@link BATTLE_KIFU_FONT_SIZE_PX} /
- * {@link BATTLE_STEP_FONT_SIZE_PX} 参照)。シングルのリプレイは
+ * {@link BATTLE_STEP_FONT_SIZE_PX} /
+ * {@link BATTLE_VIDEO_FONT_SIZE_PX} 参照)。シングルのリプレイは
  * 全行 50px のままである。
  *
  * 何手目かの表示 (Issue #228 追加指示): プレーンテキストのステップ
@@ -91,7 +101,7 @@ import {
   OPERABLE_FONT_SIZE_PX,
 } from './clickableStyle'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
-import { BackButton, TITLE_BACK_BUTTON_OPTIONS } from './BackButton'
+import { BackButton } from './BackButton'
 import { t } from '../lib/i18n'
 import { onLanguageChange } from '../lib/language'
 import { sevenRunLabel, type ReplayHighlight } from '../kifu/highlights'
@@ -101,7 +111,9 @@ import type { ClipRecorder } from '../lib/videoRecorder'
 
 export type { ReplayHighlight } from '../kifu/highlights'
 export type { ClipRecorder } from '../lib/videoRecorder'
-
+import type { ComputedMoveOutcome } from '../kifu/replay'
+import type { SoundManager } from '../audio/SoundManager'
+import type { ReplayVideoRecorderLike } from '../replay/videoRecorder'
 /** 自動送りの間隔 [ms] (Issue #168)。 */
 export const REPLAY_STEP_INTERVAL_MS = 800
 
@@ -164,6 +176,8 @@ const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
  * #318 と同じ手法・同じ書体スタック 700):
  * - 50px: en 'PREV' = 129.1px / 'NEXT' = 129.6px / 'PAUSE' = 160.6px /
  *   'RESUME' = 206.9px / 'KIFU' = 117.4px、ja「棋譜」= 100.0px。
+ *   動画行 (Issue #345、同計測系で追加実測): en 'VIDEO' = 152.4px /
+ *   'STOP' = 131.6px、ja「動画」「停止」= 100.0px。
  * - ja「前へ」「次へ」は未実測だが、同書体・同サイズで実測済みの
  *   ja「棋譜」(全角 2 字) = 100.0px と同じ全角 2 字 = 2em のため
  *   100.0px 級。ja「一時停止」は全角 4 字 = 4em で 50px 時 200px
@@ -196,7 +210,13 @@ const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
  * - パネルのページ送り行: ja「前のページ」「次のページ」=
  *   249.0px / en 'PREV PAGE' = 269.1px / 'NEXT PAGE' = 269.6px。
  *   最大は前ページ 269.1 / 次ページ 269.6 で下限 300 未満。
- */
+ * 棋譜 = 117.4 (en)、動画 = 152.4 (en 'VIDEO'、Issue #345)。
+ * 動画行だけは実測最大が下限 140 を超えるため、判定幅は 152.4 に
+ * なる (#337 / #340 の原則がそのまま効く)。他の行は全て下限
+ * (140 / 240) 未満のため、現行フォントでは判定は下限のまま
+ * 変わらない (それで正しい)。動画行の対戦側 (35px、Issue #345 の
+ * スコープ例外) の実測最大は 106.7 (en 'VIDEO'、152.4 × 35/50)
+ * で下限未満のため、棋譜行らと同じく引き直しは不要である。 */
 export const PREV_BUTTON_MAX_DISPLAY_WIDTH_PX = 129.1
 /** 次へ行の実測最大表示幅 [px] (Issue #340)。 */
 export const NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX = 129.6
@@ -217,7 +237,12 @@ export const HIGHLIGHT_PANEL_ROW_MAX_DISPLAY_WIDTH_PX = 580.0
 export const HIGHLIGHT_PANEL_PREV_BUTTON_MAX_DISPLAY_WIDTH_PX = 269.1
 /** ハイライト一覧パネルの次ページ行の実測最大表示幅 [px] (Issue #340 / #346)。 */
 export const HIGHLIGHT_PANEL_NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX = 269.6
-
+/**
+ * 動画行の実測最大表示幅 [px] (Issue #345、定数方式は Issue #340)。
+ * 全言語・全状態 (動画 / 停止) の最大は en 'VIDEO' = 152.4 で、
+ * 下限 140 を超える唯一の行のため、判定幅は本値になる。
+ */
+export const VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX = 152.4
 /**
  * 対戦リプレイの棋譜行だけのフォントサイズ [px] (Issue #252 の
  * スコープ例外、Issue #317 の波及修正で追加)。
@@ -234,7 +259,7 @@ export const HIGHLIGHT_PANEL_NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX = 269.6
  * 実重なり)。en が支配的で、45px では 117.4 × (45/50) =
  * 105.7px ≤ 108px (左端 286.3、隙間 10.3px)、46px では
  * 108.0px > 108px で不可のため 45px とする (ja「棋譜」は
- * 45px で 90.0px)。シングルリプレイと結果画面の棋譜行は
+ * 45px で 90.0px)。シングルリプレイの棋譜行は
  * 50px のまま変えない。
  */
 const BATTLE_KIFU_FONT_SIZE_PX = 45
@@ -353,13 +378,34 @@ export function clipFilename(
   return `amanuma-clip-${highlight.kind}-${minutes}m${seconds}s.${extension}`
 }
 
+/**
+ * 対戦リプレイの動画行だけのフォントサイズ [px] (Issue #252 の
+ * スコープ例外、Issue #345 で追加)。
+ *
+ * 一時停止行と同じ 108px 予算 (スタック右端 392 − P2 盤面右端
+ * 276 − 隙間 8) に対する実測 (本番ビルド + ヘッドレス Chrome の
+ * Canvas 計測、書体は clickableStyle のスタック・700、50px 時点):
+ * ja「動画」= 100.0px / ja「停止」= 100.0px は予算内だが、
+ * en「VIDEO」= 152.4px / en「STOP」= 131.6px はどちらも予算超過
+ * (同じ計測系で en「RESUME」= 206.8px となり Issue #252 の
+ * 206.9px と一致するため計測系は信頼できる)。支配的なのは
+ * en「VIDEO」で、35px では 152.4 × (35/50) = 106.7px ≤ 108px
+ * (左端 285.3、隙間 9.3px)、36px では 109.7px > 108px で不可の
+ * ため 35px とする (en「STOP」は 35px で 92.1px、ja は両ラベル
+ * とも 70.0px)。シングルリプレイの動画行は 50px のまま変えない。
+ */
+const BATTLE_VIDEO_FONT_SIZE_PX = 35
+
+/** 対戦リプレイの動画行専用のスタイル対 (Issue #252 / #345)。 */
+const battleVideoBaseStyle = clickableTextStyle(BATTLE_VIDEO_FONT_SIZE_PX)
+const battleVideoHoverStyle = clickableHoverTextStyle(BATTLE_VIDEO_FONT_SIZE_PX)
 export interface ReplaySceneOptions {
-  /** 終了 (「タイトルへ」ボタン / Esc) の通知先。 */
+  /** 終了 (「もどる」ボタン / Esc) の通知先。 */
   onExit: () => void
   /**
-   * 棋譜ダウンロード (Issue #318、任意)。結果画面の棋譜行
-   * (ResultScene の `onKifuYaml`) と同じコールバック形で、渡された
-   * リプレイでは右下スタック最上段に「棋譜」行が出る。実際の
+   * 棋譜ダウンロード (Issue #318、任意)。棋譜ダウンロードは
+   * Issue #343 で本画面に一本化された (結果画面に棋譜行は無い)。
+   * 渡されたリプレイでは右下スタック最上段に「棋譜」行が出る。実際の
    * ハンドラは対局ごとに変わるため、通常は `setReplay` の第 3 引数で
    * 対局のレコードに紐づくものを渡す (main.ts の showReplay)。
    *
@@ -377,14 +423,28 @@ export interface ReplaySceneOptions {
    * 組み立てて渡す。無い / 未対応の環境ではクリップ書き出しは行わず、
    * ハイライトの選択はその場面へのシークだけを行う。
    */
-  clipRecorder?: ClipRecorder
+  clipRecorder?: ClipRecorder | null
+  /**
+   * リプレイ再生 SE 用の SoundManager (Issue #345、任意)。
+   * 渡された場合だけ、前進ステップでその手の再計算結果
+   * (`setReplay` 第 4 引数) に応じた効果音を鳴らす。無ければ無音
+   * (従来通り)。
+   */
+  soundManager?: SoundManager | null
+  /**
+   * リプレイ動画レコーダ (Issue #345、任意)。渡され、かつ
+   * `isSupported()` が true の場合だけ、スタック最上段に「動画」行
+   * が出る。実体は main.ts が canvas / SE タップ / ダウンロードを
+   * 配線した `ReplayVideoRecorder` で、テストでは
+   * `ReplayVideoRecorderLike` のフェイクを注入できる。
+   */
+  videoRecorder?: ReplayVideoRecorderLike | null
 }
 
-/** `setReplay` の第 4 引数 (Issue #346)。 */
+/** `setReplay` の第 5 引数 (Issue #346)。 */
 export interface ReplayExtras {
   /** ハイライト一覧。渡されたリプレイでのみハイライト行を出す。 */
-  highlights?: readonly ReplayHighlight[]
-}
+  highlights?: readonly ReplayHighlight[]}
 
 /**
  * 操作ボタンのスタイルは共有のクリック可能テキストスタイル
@@ -451,6 +511,25 @@ export class ReplayScene extends Container {
    * いるときだけ表示し、スタックの最上段に入る。
    */
   private readonly kifuButton: ControlButton
+  /**
+   * 動画録画行 (Issue #345)。レコーダが注入され対応可能なときだけ
+   * 表示し、スタックの最上段 (棋譜行の上) に入る。
+   */
+  private readonly videoButton: ControlButton
+  /** レコーダが注入され、この環境で録画できるか (構築時に確定)。 */
+  private readonly videoSupported: boolean
+  /**
+   * 着手ごとの再計算結果 (Issue #345、`setReplay` 第 4 引数)。
+   * 前進ステップの再生 SE の発音マッピングに使う。着手順で全
+   * プレイヤー共通の列 (対戦でもその手の outcome をそのまま使う)。
+   */
+  private outcomes: readonly ComputedMoveOutcome[] = []
+  /**
+   * 最終ステップ表示後の経過 [ms] (Issue #345)。録画中・再生中・
+   * 末尾到達のときだけ積算し、1 インターバル経過で録画を自動停止
+   * する判定に使う。
+   */
+  private recordingTailMs = 0
   /** 現在のリプレイの棋譜ダウンロードハンドラ (未セットなら null)。 */
   private kifuYamlHandler: (() => void) | null = null
   /** ハイライト行 (Issue #346)。ハイライトが渡されたときだけ表示。 */
@@ -481,9 +560,14 @@ export class ReplayScene extends Container {
    * (または新しい録画) の状態には一切触れない。
    */
   private recordingGeneration = 0
-  /** 左上の「タイトルへ」(Issue #235、BackButton 扱い)。 */
-  private readonly exitButton: BackButton
+  /** 左上の「もどる」(Issue #235、BackButton 扱い)。 */  private readonly exitButton: BackButton
   private readonly unsubLanguage: () => void
+  /**
+   * レコーダの録画終了通知の購読解除関数 (Issue #345)。停止は
+   * 非同期に完了するため、`stop()` 直後のラベル引き直しでは足りず、
+   * 実際に終わった通知で「動画」へ戻す。レコーダ未注入なら null。
+   */
+  private readonly unsubVideoEnded: (() => void) | null
 
   constructor(opts: ReplaySceneOptions) {
     super()
@@ -525,9 +609,8 @@ export class ReplayScene extends Container {
     this.highlightButton = highlightsBtn
     highlightsBtn.container.visible = false
     this.addChild(highlightsBtn.container)
-    // 棋譜ダウンロード行 (Issue #318): ラベルは結果画面の棋譜行と
-    // 同じ i18n キー (kifuRow、「棋譜」/ KIFU) を再利用し、サイズは
-    // 原則として他の操作行と同じ OPERABLE_FONT_SIZE_PX (50px)。
+    // 棋譜ダウンロード行 (Issue #318): ラベルは i18n キー
+    // (kifuRow、「棋譜」/ KIFU) を使い、サイズは    // 原則として他の操作行と同じ OPERABLE_FONT_SIZE_PX (50px)。
     // ただし対戦リプレイだけは Issue #317 の波及修正でスコープ
     // 例外 45px になる (setReplay がスタイル対を差し替える、導出は
     // BATTLE_KIFU_FONT_SIZE_PX 参照)。タップしても再生状態には
@@ -549,8 +632,7 @@ export class ReplayScene extends Container {
     // よって対戦リプレイの棋譜行は 45px のスコープ例外とする
     // (45px で 105.7px、隙間 10.3px。DESIGN.md §3 例外表 (iii)
     // へ統合)。シングルでは盤面右端 (中心 +120) と Next パネル
-    // 右端にも届かないため 50px のまま、結果画面の棋譜行も
-    // 50px のままである。前へ / 次へ行も同じ計測で en が予算
+    // 右端にも届かないため 50px のままである。前へ / 次へ行も同じ計測で en が予算
     // 超過だったため対戦だけ 41px になる (BATTLE_STEP_FONT_SIZE_PX
     // 参照)。
     //
@@ -575,19 +657,52 @@ export class ReplayScene extends Container {
     this.kifuYamlHandler = opts.onKifuYaml ?? null
     kifu.container.visible = this.kifuYamlHandler !== null
     this.addChild(kifu.container)
-    // 左上の「タイトルへ」(Issue #235): 戻りナビゲーション級として
-    // BackButton をそのまま置く (「もどる」と同じ 20px・左上・下線)。
-    // 言語変更時のラベル差し替えは BackButton 自身の購読が担う。
-    const exit = new BackButton(
-      () => {
-        if (this.highlightPanelOpen || this.recordingClip !== null) return
-        this.opts.onExit()
-      },
-      {
-        ...TITLE_BACK_BUTTON_OPTIONS,
-        labelKey: 'replayToTitle',
-      }
+    // 動画録画行 (Issue #345): レコーダが注入され、この環境で
+    // 録画できるときだけ出す。タップで step 0 から自動再生しつつ
+    // 録画し、録画中はラベルが「停止」に切り替わる (録画中表示を
+    // 兼ねる)。スタックでは棋譜行より上の最上段に入る。
+    const video = this.makeButton(
+      t('replayVideo'),
+      140,
+      VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX,
+      () => this.toggleVideoRecording()
     )
+    this.videoButton = video
+    let videoSupported = false
+    try {
+      videoSupported = opts.videoRecorder?.isSupported() ?? false
+    } catch {
+      videoSupported = false
+    }
+    this.videoSupported = videoSupported
+    video.container.visible = videoSupported
+    this.addChild(video.container)
+    // 録画終了の通知を購読する (Issue #345): MediaRecorder の停止は
+    // 非同期 (onstop まで isRecording() が true のまま) で、エラー
+    // 復帰もシーン側からは見えないため、stop() 直後の
+    // refreshVideoLabel だけではラベルが「停止」に残る。実際に
+    // 終わった通知で引き直す。購読自体が throw する壊れた注入でも
+    // 構築は止めない (isSupported の防御と同じ流儀)。
+    let unsubVideoEnded: (() => void) | null = null
+    try {
+      unsubVideoEnded =
+        opts.videoRecorder?.onRecordingEnded(() => {
+          this.refreshVideoLabel()
+        }) ?? null
+    } catch {
+      unsubVideoEnded = null
+    }
+    this.unsubVideoEnded = unsubVideoEnded
+    // 左上の「もどる」(Issue #235、Issue #343 でラベル変更):
+    // 戻りナビゲーション級として BackButton をそのまま置く
+    // (既定ラベル「もどる」、20px・左上・下線)。行き先が結果画面に
+    // なったため、ラベル・想定幅・タップ判定は通常の「もどる」と
+    // 同じ既定値でよい (TITLE_BACK_BUTTON_OPTIONS は使わない)。
+    // 言語変更時のラベル差し替えは BackButton 自身の購読が担う。
+    // 録画中なら停止を開始してから離脱するため (Issue #345、保存は
+    // 停止完了時に非同期で完了する)、コールバックは handleExit を
+    // 経由させる。
+    const exit = new BackButton(() => this.handleExit())
     this.exitButton = exit
     const navPos = backNavPosition(VIEW_W, VIEW_H)
     exit.x = navPos.x
@@ -672,7 +787,10 @@ export class ReplayScene extends Container {
       if (this.highlightPanelOpen) this.refreshHighlightPanel()
       // Issue #340: 判定幅は実測最大表示幅の定数 (全言語・全状態の
       // 最大) から決まるため、言語切替では引き直し不要。
-      // 「タイトルへ」のラベルは BackButton 自身の言語購読が差し替える。
+      // 動画行のラベルは録画状態でも文言が変わるため、言語切替時は
+      // 現在の状態に合わせて引き直す (Issue #345)。
+      this.refreshVideoLabel()
+      // 「もどる」のラベルは BackButton 自身の言語購読が差し替える。
       // ステップが読み込まれていればニキシー表示も更新する
       // (showStep はデータが無いとき内部で何もしない)。
       this.showStep()
@@ -749,7 +867,9 @@ export class ReplayScene extends Container {
    * 定数コメント参照。現行フォントでは実測最大が全て下限未満の
    * ため、全行とも判定は下限 (140 / 240 / 320 / 620 / 300) の
    * まま変わらない。
-   */
+   * 定数コメント参照。現行フォントでは動画行 (152.4 > 下限 140)
+   * を除き実測最大が全て下限未満のため、判定は下限 (140 / 240)
+   * のまま変わらない。動画行の判定幅は 152.4 になる。   */
   private applyButtonHitWidth(
     button: ControlButton,
     maxDisplayWidthPx: number
@@ -774,12 +894,15 @@ export class ReplayScene extends Container {
    * (`replayControlsStack` は最下行の下端基準で逆算するため)。
    */
   private layoutControlStack(): void {
-    const core = [this.prevButton, this.playPauseButton, this.nextButton]
-    const buttons = [
-      ...(this.highlights !== null ? [this.highlightButton] : []),
-      ...(this.kifuYamlHandler !== null ? [this.kifuButton] : []),
-      ...core,
-    ]
+    // 動画行 (対応可能なときだけ) → ハイライト行 (ハイライトが
+    // 渡されたときだけ) → 棋譜行 (ハンドラがあるときだけ) → 既存
+    // 3 行の順で上から積む。最下行基準の逆算のため、行が増えても
+    // 既存行の中心 y は変わらず、スタックは上へだけ伸びる。
+    const buttons: ControlButton[] = []
+    if (this.videoSupported) buttons.push(this.videoButton)
+    if (this.highlights !== null) buttons.push(this.highlightButton)
+    if (this.kifuYamlHandler !== null) buttons.push(this.kifuButton)
+    buttons.push(this.prevButton, this.playPauseButton, this.nextButton)
     const stack = replayControlsStack(
       VIEW_W,
       VIEW_H,
@@ -798,15 +921,20 @@ export class ReplayScene extends Container {
    * 入場時は自動再生 (一時停止しない) 状態に戻る。
    *
    * `onKifuYaml` (Issue #318) はこのリプレイの棋譜レコードに紐づく
-   * ダウンロードハンドラ (結果画面の棋譜行と同じ仕組みを main.ts が
-   * 組み立てる)。渡された場合だけ棋譜行を表示する。省略した場合は
+   * ダウンロードハンドラ (main.ts が組み立てる)。渡された場合だけ
+   * 棋譜行を表示する。省略した場合は
    * 前回分も含めてハンドラを解除し、棋譜行を消す (シーンは使い回す
    * ため、前の対局の棋譜が残ってはいけない)。
+   *
+   * `outcomes` (Issue #345) は着手ごとの再計算結果で、前進ステップ
+   * の再生 SE の発音マッピングに使う。省略時は空 (= SE の根拠なし)
+   * として扱う。
    */
   setReplay(
     initialStates: GameState[],
     snapshots: GameState[][],
     onKifuYaml?: () => void,
+    outcomes?: readonly ComputedMoveOutcome[],
     extras?: ReplayExtras
   ): void {
     // 録画セッションの世代を進め、非同期で完了待ちの録画終了処理が
@@ -821,6 +949,11 @@ export class ReplayScene extends Container {
     this.closeHighlightPanel()
     this.highlights = extras?.highlights ?? null
     this.highlightButton.container.visible = this.highlights !== null
+    // 差し替え時は、動画録画中なら先に停止を開始する (Issue #345:
+    // 録画した対局の動画を、別のリプレイ表示で失わない。保存は
+    // 停止完了時に非同期で完了する)。
+    this.stopVideoRecording()
+    this.outcomes = outcomes ?? []
     this.kifuYamlHandler = onKifuYaml ?? null
     this.kifuButton.container.visible = this.kifuYamlHandler !== null
     this.layoutControlStack()
@@ -863,6 +996,11 @@ export class ReplayScene extends Container {
       this.highlightButton,
       battle ? battleHighlightBaseStyle : buttonBaseStyle,
       battle ? battleHighlightHoverStyle : buttonHoverStyle
+    )
+    applyRowStyle(
+      this.videoButton,
+      battle ? battleVideoBaseStyle : buttonBaseStyle,
+      battle ? battleVideoHoverStyle : buttonHoverStyle
     )
     for (const stepButton of [this.prevButton, this.nextButton]) {
       applyRowStyle(
@@ -1002,14 +1140,29 @@ export class ReplayScene extends Container {
     return display ? display.getScoreString() : null
   }
 
-  /** 左上の「タイトルへ」(テスト・観測用、Issue #235)。 */
-  get titleBackButton(): BackButton {
+  /** 左上の「もどる」(テスト・観測用、Issue #235)。 */
+  get backButton(): BackButton {
     return this.exitButton
   }
 
   /** 棋譜ダウンロード行 (テスト・観測用、Issue #318)。 */
   get kifuDownloadButton(): ControlButton {
     return this.kifuButton
+  }
+
+  /** 動画録画行 (テスト・観測用、Issue #345)。 */
+  get videoRecordButton(): ControlButton {
+    return this.videoButton
+  }
+
+  /** 動画行が出ているか (レコーダ注入 + この環境で対応可能、Issue #345)。 */
+  get hasVideoRecording(): boolean {
+    return this.videoSupported
+  }
+
+  /** 録画中か (Issue #345)。 */
+  get isVideoRecording(): boolean {
+    return this.opts.videoRecorder?.isRecording() ?? false
   }
 
   /** 現在のリプレイに棋譜ダウンロード行が出ているか (Issue #318)。 */
@@ -1078,9 +1231,70 @@ export class ReplayScene extends Container {
     this.setPaused(!this.paused)
   }
 
+  /** 動画行のラベルを録画状態へ追随させる (録画中表示を兼ねる)。 */
+  private refreshVideoLabel(): void {
+    this.videoButton.text.text = this.isVideoRecording
+      ? t('replayVideoStop')
+      : t('replayVideo')
+  }
+
+  /**
+   * 動画行のタップ (Issue #345)。録画中なら停止して保存する。
+   * 録画中でなければ、step 0 へ戻して自動再生しながら録画を開始
+   * する。開始に失敗した場合は状態を一切変えない (先に開始を試し、
+   * 成功してからステップと再生状態を動かす)。
+   */
+  toggleVideoRecording(): void {
+    if (!this.videoSupported) return
+    if (this.isVideoRecording) {
+      this.stopVideoRecording()
+      return
+    }
+    if (this.steps.length === 0) return
+    const recorder = this.opts.videoRecorder
+    if (!recorder) return
+    if (!recorder.start()) return
+    this.stepIndex = 0
+    this.elapsedSinceStepMs = 0
+    this.recordingTailMs = 0
+    this.showStep()
+    this.setPaused(false)
+    this.refreshVideoLabel()
+  }
+
+  /**
+   * 録画を停止して保存する (Issue #345)。録画中でなければ何も
+   * しない。保存自体はレコーダの停止完了時に callback 経由で行う。
+   * 「もどる」離脱と `setReplay` 差し替えからも呼ばれる。
+   *
+   * ラベル: 直後の refreshVideoLabel は停止が同期で完了する注入
+   * (テストフェイク等) のためのもので、実レコーダでは停止完了
+   * (onstop) までは「停止」のままになり、コンストラクタで購読した
+   * 録画終了通知が来た時点で「動画」へ戻る。
+   */
+  stopVideoRecording(): void {
+    if (!this.isVideoRecording) return
+    this.opts.videoRecorder?.stop()
+    this.refreshVideoLabel()
+  }
+
+  /**
+   * 終了経路 (Issue #345): 録画中なら停止を開始してから終了する
+   * (保存は停止完了時に非同期で完了する)。
+   */
+  private handleExit(): void {
+    // ハイライトパネル表示中・クリップ作成中は離脱しない
+    // (Issue #346: パネルはパネル側の「もどる」で閉じ、クリップ
+    // 作成は完了まで待つ)。
+    if (this.highlightPanelOpen || this.recordingClip !== null) return
+    this.stopVideoRecording()
+    this.opts.onExit()
+  }
+
   private setPaused(paused: boolean): void {
     this.paused = paused
     this.elapsedSinceStepMs = 0
+    this.recordingTailMs = 0
     this.playPauseButton.text.text = paused
       ? t('replayResume')
       : t('replayPause')
@@ -1129,7 +1343,9 @@ export class ReplayScene extends Container {
     if (this.stepIndex < this.steps.length - 1) {
       this.stepIndex++
       this.elapsedSinceStepMs = 0
+      this.recordingTailMs = 0
       this.showStep()
+      this.playStepSe()
     }
   }
 
@@ -1138,7 +1354,29 @@ export class ReplayScene extends Container {
     if (this.stepIndex > 0) {
       this.stepIndex--
       this.elapsedSinceStepMs = 0
+      this.recordingTailMs = 0
       this.showStep()
+    }
+  }
+
+  /**
+   * 前進ステップの再生 SE (Issue #345)。自動送り (`advanceStep`) と
+   * 手動の前進 (`stepForward`) のどちらもここを通り、後退・初期
+   * 表示では鳴らさない。発音はその手の再計算結果で決める:
+   * 消去ありは `block-clear` (2 連鎖以上なら `chain-up` も)、
+   * 消去なしは `block-land`。SoundManager 未注入・結果未提供の
+   * リプレイでは無音 (従来通り)。
+   */
+  private playStepSe(): void {
+    const sm = this.opts.soundManager
+    if (!sm) return
+    const outcome = this.outcomes[this.stepIndex - 1]
+    if (!outcome) return
+    if (outcome.cleared > 0) {
+      sm.playSfx('block-clear')
+      if (outcome.chains >= 2) sm.playSfx('chain-up')
+    } else {
+      sm.playSfx('block-land')
     }
   }
 
@@ -1163,6 +1401,21 @@ export class ReplayScene extends Container {
         if (this.elapsedSinceStepMs >= REPLAY_STEP_INTERVAL_MS) {
           this.advanceStep()
         }
+      }
+    }
+    // 録画の自動停止 (Issue #345): 最終ステップを表示してから
+    // 1 インターバル経過したら停止して保存する。ポーズ中は積算
+    // しない (手動ステップ / ポーズの間も録画は継続する仕様で、
+    // 再開後に末尾で留まればそこから数え直す)。
+    if (
+      this.isVideoRecording &&
+      !this.paused &&
+      this.steps.length > 0 &&
+      this.stepIndex >= this.steps.length - 1
+    ) {
+      this.recordingTailMs += deltaMS
+      if (this.recordingTailMs >= REPLAY_STEP_INTERVAL_MS) {
+        this.stopVideoRecording()
       }
     }
     const ticker = { deltaMS } as Ticker
@@ -1197,7 +1450,7 @@ export class ReplayScene extends Container {
           this.stepBack()
           break
         case 'cancel':
-          this.opts.onExit()
+          this.handleExit()
           break
         default:
           break
@@ -1453,6 +1706,16 @@ export class ReplayScene extends Container {
   }
 
   override destroy(options?: Parameters<Container['destroy']>[0]): void {
+    // destroy はシーンの最終離脱 (Issue #345)。他の離脱経路
+    // (「もどる」の handleExit / setReplay 差し替え) がどちらも
+    // 「録画中なら停止を開始する」流儀なので、destroy でも単に
+    // 停止 (破棄) するのではなく同じく停止を開始してから畳む —
+    // 利用者が明示的に始めた録画を、保存先のないまま宙に浮かせて
+    // 消す理由はない。保存はレコーダの onstop → onSave で非同期に
+    // 完了するため、super.destroy() の前に stop を呼べば足りる
+    // (ラベル追随も破棄前のここでなら安全)。
+    this.stopVideoRecording()
+    this.unsubVideoEnded?.()
     this.unsubLanguage()
     super.destroy(options ?? { children: true })
   }
