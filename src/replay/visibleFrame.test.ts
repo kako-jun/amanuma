@@ -31,4 +31,16 @@ describe('visibleFrameInStageSpace (Issue #346)', () => {
     const frame = visibleFrameInStageSpace(800, 650, transform)
     expect(shape(frame)).toEqual({ x: 50, y: -25, width: 400, height: 325 })
   })
+
+  it('VF-03: 90°回転を含む変換でも screen 矩形の四隅を写した外接矩形が返る', () => {
+    // 90°回転 (a=cos90°=0, b=sin90°=1, c=-sin90°=-1, d=cos90°=0)。
+    // 逆変換は -90°回転 (x, y) -> (y, -x) なので、screen の四隅
+    // (0,0) / (800,0) / (0,650) / (800,650) は stage ローカルでは
+    // (0,0) / (0,-800) / (650,0) / (650,-800) へ写り、その外接矩形は
+    // 縦横が入れ替わった (0, -800, 650, 800) になる。doc の「一般の
+    // 変換でも外接矩形として正しい」という主張の担保。
+    const transform = new Matrix(0, 1, -1, 0, 0, 0)
+    const frame = visibleFrameInStageSpace(800, 650, transform)
+    expect(shape(frame)).toEqual({ x: 0, y: -800, width: 650, height: 800 })
+  })
 })
