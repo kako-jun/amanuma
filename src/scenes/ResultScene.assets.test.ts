@@ -868,7 +868,6 @@ describe('ResultScene 操作行の判定幅 = max(下限 520, 表示幅) (Issue 
 
   function build(opts: {
     lang?: Lang
-    withYaml?: boolean
     withReplay?: boolean
   }): ResultScene {
     if (opts.lang) localStorage.setItem('amanuma:lang', opts.lang)
@@ -877,7 +876,6 @@ describe('ResultScene 操作行の判定幅 = max(下限 520, 表示幅) (Issue 
       score: 10,
       onRestart: () => {},
       onTitle: () => {},
-      onKifuYaml: opts.withYaml ? () => {} : undefined,
       onReplay: opts.withReplay ? () => {} : undefined,
     })
     scenes.push(scene)
@@ -948,11 +946,13 @@ describe('ResultScene 操作行の判定幅 = max(下限 520, 表示幅) (Issue 
 
   it('QA340-R05: 素のセンチネル全行 (JA/EN × 両向き) の判定は max(520, displayWidth) に一致する (全行走査)', () => {
     for (const lang of ['ja', 'en'] as const) {
-      const s = build({ lang, withYaml: true, withReplay: true })
+      const s = build({ lang, withReplay: true })
       for (const mode of ['landscape', 'portrait'] as const) {
         s.applyLayout(mode)
         const rows = internals(s).rows
-        expect(rows.map(r => r.kind)).toEqual(['retry', 'yaml', 'replay'])
+        // Issue #343 で結果画面の棋譜行は撤去されたため、全行走査の
+        // 対象は もう一度 / リプレイ再生の 2 行 (#340 のピンは維持)。
+        expect(rows.map(r => r.kind)).toEqual(['retry', 'replay'])
         for (const row of rows) {
           const expected = Math.max(520, row.displayWidth)
           const hit = row.node.hitArea as Rectangle

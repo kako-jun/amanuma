@@ -2720,12 +2720,13 @@ describe('ResultScene テクスチャ全欠落フォールバック行の判定�
       score: 10,
       onRestart: () => {},
       onTitle: () => {},
-      onKifuYaml: () => {},
       onReplay: () => {},
     })
     scenes.push(scene)
     const rows = (scene as unknown as { rows: FallbackRow[] }).rows
-    expect(rows.map(r => r.kind)).toEqual(['retry', 'yaml', 'replay'])
+    // Issue #343 で結果画面の棋譜行は撤去されたため、行は
+    // もう一度 / リプレイ再生の 2 件 (#340 の判定幅ピンは残る行で保つ)。
+    expect(rows.map(r => r.kind)).toEqual(['retry', 'replay'])
     // 前提: 全行がテキストフォールバック (sprite 無し、displayWidth 0)。
     for (const r of rows) {
       expect(r.sprite).toBeNull()
