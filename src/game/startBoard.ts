@@ -36,7 +36,11 @@
  * 本モジュールは PixiJS / DOM / Math.random / Date に依存しない。
  */
 import type { BlockValue, BoardCell, GameState } from '../types/GameState'
-import { createEmptyBoard, DEFAULT_COLS, DEFAULT_ROWS } from '../types/GameState'
+import {
+  createEmptyBoard,
+  DEFAULT_COLS,
+  DEFAULT_ROWS,
+} from '../types/GameState'
 import { findClearGroups } from './board'
 import type { PuzzleDifficulty } from '../types/Puzzle'
 
