@@ -1429,6 +1429,31 @@ export class PlayerBoard extends Container {
    * は起きない (お邪魔はスタックの上に接地して置かれるため元々不要。
    * 理由の詳細は `settleAfterLock` の JSDoc 参照)。
    */
+  /**
+   * settle と連鎖シーケンス継続側の中断判定 (Issue #342 再レビュー M-1)。
+   *
+   * リザルト凍結 (Issue #150) または対象 state 自身が paused のとき
+   * true。判定が state 捕捉である点が重要: リスタート等で state が
+   * 差し替わった場合、旧 state の status は 'playing' のままなので
+   * 旧連鎖は QA83-33 の契約通り旧 state の上で完走し、副作用だけが
+   * 同一性ガードで抑止される。止まるのは「同一 state のまま paused
+   * 化された」場合だけである。
+   * なお連鎖本体 (runChain) の中断判定は paused のみで、凍結は
+   * 含めない (runBoardChain の shouldStop コメント参照)。
+   */
+  private chainShouldStop(state: GameState): boolean {
+    return this.frozenForResult || state.status === 'paused'
+  }
+
+  /**
+   * 対象 state が paused か (Issue #342 M-1)。継続側では status の
+   * 型絞り込みが await を跨いで残り、直接比較が型エラーになる
+   * 箇所があるため、メソッド経由で読む。
+   */
+  private isPaused(state: GameState): boolean {
+    return state.status === 'paused'
+  }
+
   private async runBoardChain(state: GameState): Promise<void> {
     const settleCells = this.pendingSettleCells
     this.pendingSettleCells = null
@@ -1438,21 +1463,22 @@ export class PlayerBoard extends Container {
       // GRAVITY_STEP_DELAY_MS)。
       await settleAfterLock(state, settleCells, {
         gravityStepDelayMs: this.chainStepDelayMs,
-        // リザルト凍結 (Issue #150) が settle の待機中に立ったら、それ以上
-        // セルを落とさない。凍結盤面は update が描画のみ経路になるのと
-        // 同じく、決着時点の盤面を保つのが意図であり、落下途中のセルが
-        // 凍結後に動き続けるのはその意図に反する。
-        shouldStop: () => this.frozenForResult,
+        // リザルト凍結 (Issue #150) やポーズ (Issue #342 M-1) が settle の
+        // 待機中に立ったら、それ以上セルを落とさない。凍結盤面は update が
+        // 描画のみ経路になるのと同じく、決着時点の盤面を保つのが意図で
+        // あり、落下途中のセルが凍結後に動き続けるのはその意図に反する。
+        // ポーズも同じ: 中断した局面はその場で止まるのが #342 の意味論。
+        shouldStop: () => this.chainShouldStop(state),
       })
       // settle 中に state が差し替わっても、旧 state に対する連鎖は
       // 従来通り旧 state の上で完走させる (QA83-33 の契約)。新 state への
       // 副作用の漏れは onClear の同一性ガードと startChainSequence の
       // 継続側チェックが既に抑止しているため、ここで打ち切らない。
-      // ただしリザルト凍結で settle が打ち切られた場合は例外: 接地し切って
+      // ただし凍結・ポーズで settle が打ち切られた場合は例外: 接地し切って
       // いない盤面で消去判定を始めると Issue #143 の不変条件 (判定は接地
       // した盤面だけを見る) が崩れるため、連鎖自体を開始しない。継続側
-      // (startChainSequence) の凍結チェックがシーケンスを終了させる。
-      if (this.frozenForResult) return
+      // (startChainSequence) の凍結・ポーズチェックがシーケンスを終了させる。
+      if (this.chainShouldStop(state)) return
     }
     return runChain(state, {
       // テスト用 DI (未指定なら runChain 側のデフォルト CHAIN_STEP_DELAY_MS)。
@@ -1460,6 +1486,19 @@ export class PlayerBoard extends Container {
       // Issue #107: 重力ステップ間の待機も同じ DI に追随させる。未指定なら
       // runChain 側のデフォルト (GRAVITY_STEP_DELAY_MS) のまま。
       gravityStepDelayMs: this.chainStepDelayMs,
+      // 中断判定 (Issue #342 再レビュー M-1): ポーズ (タイトル退出の
+      // pauseIfPlaying / P キーの togglePause のどちらでも) で、連鎖を
+      // ステップ境界で打ち切る。status は捕捉した state 自身を見る:
+      // state 差し替え (QA83-33) では旧 state の status は 'playing'
+      // のままなので、旧連鎖は従来通り完走する。
+      // リザルト凍結 (frozenForResult) はここには含めない: 凍結中に
+      // 進行中だった連鎖は完走し、継続側の凍結チェックで settle・
+      // 次スポーンへ進まないのが Issue #150 の設計であり、対戦の
+      // 棋譜は「勝者の連鎖が完走した静定局面」で検証される契約
+      // (PR #171 #3) がそれに依存する。凍結で止まるのは settle
+      // (settleAfterLock 側の shouldStop) と継続側だけであり、
+      // M-1 の症状 (同一 state のまま paused 化) とは別経路。
+      shouldStop: () => state.status === 'paused',
       // S13: ChainRunner が chainLevel (increment 後の値) を渡してくれる。
       // 旧実装の `state.chainCount + 1` 推定 (clearCells 前は chainCount が未更新)
       // は脆かったため、引数で受け取る方式に統一。
@@ -1570,7 +1609,8 @@ export class PlayerBoard extends Container {
       // 凍結されたら、次イテレーションで未配置分を凍結盤面へ置かない。
       // 残分は下の合流処理で保留キューへ戻り、シーケンス継続側
       // (startChainSequence) の凍結チェックがシーケンスを終える。
-      if (this.frozenForResult) break
+      // ポーズ (Issue #342 M-1) も同じ: 中断した局面へお邪魔を置かない。
+      if (this.chainShouldStop(state)) break
     }
     if (this.state === state) {
       // 未配置の対象分は新規到着分より受け取りが先なので、キューの
@@ -1776,6 +1816,39 @@ export class PlayerBoard extends Container {
   }
 
   /**
+   * 次ブロックをスポーンし、スポーンに伴う副作用 (着水検知リセット /
+   * fast-fall・ロックディレイ解除 / 空中フェーズ開始 / スポーン SE /
+   * 棋譜記録) を一括で行う。
+   *
+   * 連鎖シーケンスの通常完了 (startChainSequence の継続) と、ポーズ
+   * 解除時の回復スポーン (togglePause、Issue #342 M-1) で共有する。
+   *
+   * @returns スポーンできたら true。既に fallingBlock がある場合のみ
+   *   何もせず false。
+   */
+  private spawnNextBlockWithEffects(state: GameState): boolean {
+    if (!spawnNextBlock(state, this.spawnRng, this.pieceSource ?? undefined)) {
+      return false
+    }
+    // スポーンはビーカー上空で起きるため、ここでは波紋・泡は出さない
+    // (着水は水面通過時に onEnterWater で発火する, Issue #68)。
+    // 着水検知の前回行は新しいピースの最下セルのスポーン行でリセットする。
+    this.prevFallingRow =
+      state.fallingBlock !== null ? fallingLowestRow(state.fallingBlock) : null
+    // 新ブロックへ fast-fall 状態を持ち越さない (Issue #84 / #105)。
+    this.clearFastFall()
+    // 新ブロックへロックディレイを持ち越さない (Issue #141)。
+    this.clearLockDelay()
+    // 新ブロックは空中フェーズから始まる (Issue #71)。
+    this.airPhaseRemainingMs = AIR_PHASE_MS
+    this.soundManager?.playSfx('block-spawn')
+    // 棋譜記録 (Issue #168): 次ピースのスポーンを観測する。連鎖継続から
+    // 呼ばれた時点で、前の手の連鎖・お邪魔落下は全て終わっている。
+    this.notifyPieceSpawned(state)
+    return true
+  }
+
+  /**
    * @param sevensAtSequenceStart クリア判定のゲート用: トリガーと
    * なったピースが固定される直前に呼び出し側 (着地パス / ハード
    * ドロップ) が取った残り 7 の個数。固定後に取ると、固定した
@@ -1803,6 +1876,20 @@ export class PlayerBoard extends Container {
       .then(async () => {
         if (this.state !== state) {
           // 中断された手のお邪魔は送らない (新しい対局へ持ち越さない)。
+          this.discardMoveScore(seq)
+          this.endChainSequence(seq)
+          return
+        }
+
+        // ポーズによる中断 (Issue #342 再レビュー M-1): 連鎖はステップ
+        // 境界で打ち切られた。終了判定・お邪魔 settle・水面判定・次
+        // スポーンは一切行わず、シーケンスをここで終える。局面は
+        // fallingBlock=null のまま paused で保存されうるが、次ブロック
+        // はポーズ解除 (togglePause) の回復スポーンで補充されるため
+        // ソフトロックしない。中断した手のお邪魔は state 差し替え時と
+        // 同じく送らない (discardMoveScore)。既に完了したステップの
+        // 消去・加点は state に残る。
+        if (this.isPaused(state)) {
           this.discardMoveScore(seq)
           this.endChainSequence(seq)
           return
@@ -1849,6 +1936,14 @@ export class PlayerBoard extends Container {
           this.endChainSequence(seq)
           return
         }
+        // settle 中にポーズされた場合も打ち切る (Issue #342 M-1)。
+        // 次スポーンはポーズ解除時の回復スポーンが担う (上の初回連鎖の
+        // 中断と同じ扱い)。
+        if (this.isPaused(state)) {
+          this.discardMoveScore(seq)
+          this.endChainSequence(seq)
+          return
+        }
 
         // お邪魔由来の連鎖で終了条件が成立した場合も同じ判定者で
         // 終了する (Issue #148 / #169、上の finishRunIfDecided と同じ規則)。
@@ -1891,29 +1986,10 @@ export class PlayerBoard extends Container {
         // スポーンは空中へ常に行う (スポーン不能による gameover は廃止)。
         // fallingBlock が残っている異常系でのみ false になりうるが、その場合は
         // スポーンせず通常ループへ戻す (終端 status はここでは確定しない)。
-        if (
-          !spawnNextBlock(state, this.spawnRng, this.pieceSource ?? undefined)
-        ) {
+        if (!this.spawnNextBlockWithEffects(state)) {
           this.endChainSequence(seq)
           return
         }
-        // スポーンはビーカー上空で起きるため、ここでは波紋・泡は出さない
-        // (着水は水面通過時に onEnterWater で発火する, Issue #68)。
-        // 着水検知の前回行は新しいピースの最下セルのスポーン行でリセットする。
-        this.prevFallingRow =
-          state.fallingBlock !== null
-            ? fallingLowestRow(state.fallingBlock)
-            : null
-        // 新ブロックへ fast-fall 状態を持ち越さない (Issue #84 / #105)。
-        this.clearFastFall()
-        // 新ブロックへロックディレイを持ち越さない (Issue #141)。
-        this.clearLockDelay()
-        // 新ブロックは空中フェーズから始まる (Issue #71)。
-        this.airPhaseRemainingMs = AIR_PHASE_MS
-        this.soundManager?.playSfx('block-spawn')
-        // 棋譜記録 (Issue #168): 次ピースのスポーンを観測する。この時点で
-        // 前の手の連鎖・お邪魔落下は全て終わっている。
-        this.notifyPieceSpawned(state)
         this.endChainSequence(seq)
       })
       .catch(() => {
@@ -2295,13 +2371,36 @@ export class PlayerBoard extends Container {
     this.clearFastFall()
   }
 
-  /** P: playing ↔ paused 切替。終端状態 (gameover 等) では無視。 */
+  /**
+   * P: playing ↔ paused 切替。終端状態 (gameover 等) では無視。
+   *
+   * ポーズ中の連鎖の扱い (Issue #342 再レビュー M-1 で決定): 連鎖は
+   * pauseIfPlaying でも本トグルでも、status が paused になった時点で
+   * ステップ境界で打ち切られる (runChain の shouldStop が status を
+   * 見るため、退出専用の別フラグは設けない — 保存・復元されるのは
+   * status であり、フラグ方式では復元局面で連鎖側と不整合になる)。
+   * 打ち切りで次ブロック未スポーン (fallingBlock=null) のまま paused
+   * になった局面は、再開 (paused → playing) のここで回復スポーン
+   * しないと誰もスポーンせずソフトロックする。そのため再開時に
+   * 「連鎖シーケンスが走っておらず fallingBlock が無い」場合だけ
+   * 次ブロックを補充する。連鎖継続中 (isChaining) は継続側が通常
+   * 完了経路でスポーンするため触らない (継続側がポーズを観測した
+   * 場合はシーケンス終了済みで isChaining が落ちている)。
+   * 連鎖の残り (未消去のグループや宙に残ったセル) は盤面に残り、
+   * 再開後の次のロックで始まる連鎖が改めて判定する。
+   */
   togglePause(): void {
     const state = this.state
     if (state === null) return
     if (this.frozenForResult) return
-    if (state.status === 'playing') state.status = 'paused'
-    else if (state.status === 'paused') state.status = 'playing'
+    if (state.status === 'playing') {
+      state.status = 'paused'
+    } else if (state.status === 'paused') {
+      state.status = 'playing'
+      if (!this.isChaining && state.fallingBlock === null) {
+        this.spawnNextBlockWithEffects(state)
+      }
+    }
   }
 
   /**
@@ -2311,7 +2410,10 @@ export class PlayerBoard extends Container {
    * togglePause と違い再開側へは倒れない (既に paused の局面を
    * 退出で誤って再開させない)。終端状態・リザルト凍結中は
    * togglePause と同じく触らない。paused の間 update は描画のみに
-   * なり、物理・着水・連鎖と SE の発火は全て止まる。
+   * なる。非同期で進行中の連鎖・settle は status を見る中断判定
+   * (chainShouldStop) でステップ境界で打ち切られ、それ以降の
+   * 消去・SE 発火・次スポーンは起きない (Issue #342 再レビュー
+   * M-1)。中断した局面の回復は togglePause の回復スポーンが担う。
    */
   pauseIfPlaying(): void {
     const state = this.state
