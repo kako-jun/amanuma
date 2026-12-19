@@ -324,7 +324,10 @@ describe('収録お題の Issue #361 規則 (puzzles.json 全 24 件)', () => {
     // 収録データ側でも固定する (レビュー nit-1)。範囲は生成器の
     // パラメータ表から引くため、仕様変更時は両方が同時に動く。
     for (const puzzle of puzzles) {
-      const params = START_BOARD_PARAMS_BY_DIFFICULTY[puzzle.difficulty]
+      const difficulty = puzzle.difficulty
+      expect(difficulty, puzzle.id).toBeDefined()
+      if (difficulty === undefined) continue
+      const params = START_BOARD_PARAMS_BY_DIFFICULTY[difficulty]
       for (let c = 0; c < puzzle.cols; c++) {
         let height = 0
         for (let r = 0; r < puzzle.rows; r++) {
