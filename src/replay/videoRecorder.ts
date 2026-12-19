@@ -138,6 +138,14 @@ export interface ReplayVideoRecorderLike {
   start(): boolean
   /** 録画を停止し、保存 callback へ Blob を渡す。 */
   stop(): void
+  /**
+   * 録画が実際に終わった (状態が idle に戻った) ことの通知を購読
+   * する。停止は非同期に完了するため、`stop()` を呼んだ直後はまだ
+   * 録画中のことがある — 終了の確定はこの通知で知る。正常停止の
+   * `onstop` 完了時と、録画中エラーの後始末 (状態復帰) 時に、録画
+   * 1 回につきちょうど 1 回発火する。戻り値は購読解除関数。
+   */
+  onRecordingEnded(listener: () => void): () => void
 }
 
 export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
@@ -147,9 +155,37 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
   private mimeType: string | null = null
   /** 音声ストリームを借りている間 true (stop 完了時に返却する)。 */
   private audioBorrowed = false
+  /** 録画終了 (idle 復帰) の購読者。 */
+  private readonly endedListeners = new Set<() => void>()
 
   constructor(deps: ReplayVideoRecorderDeps) {
     this.deps = deps
+  }
+
+  /**
+   * 録画終了の通知を購読する (ReplayVideoRecorderLike 参照)。
+   * 購読解除は戻り値の関数で行う。
+   */
+  onRecordingEnded(listener: () => void): () => void {
+    this.endedListeners.add(listener)
+    return () => {
+      this.endedListeners.delete(listener)
+    }
+  }
+
+  /**
+   * 録画が終わったことを購読者へ知らせる。状態を idle へ畳んだ
+   * 後にだけ呼ぶ (正常停止の onstop / エラー復帰 / stop 自体の例外
+   * 経路)。購読者側の例外は録画側へ漏らさない。
+   */
+  private notifyRecordingEnded(): void {
+    for (const listener of [...this.endedListeners]) {
+      try {
+        listener()
+      } catch {
+        /* 購読先の例外は録画側へ漏らさない (状態は既に畳んである) */
+      }
+    }
   }
 
   private recorderCtor(): typeof MediaRecorder | null {
@@ -265,6 +301,11 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
       this.recorder = null
       this.mimeType = null
       this.releaseAudio()
+      // 停止が実際に完了した (idle に戻った) ことを購読者へ知らせる。
+      // 保存 callback より先に通知し、保存側で例外が起きても購読者の
+      // 状態追随 (ReplayScene のラベル復帰) が巻き添えにならない
+      // ようにする。
+      this.notifyRecordingEnded()
       const filename = replayVideoFilename(
         this.deps.nowFn?.() ?? new Date(),
         videoFileExtension(type)
@@ -309,6 +350,7 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
       this.chunks = []
       this.mimeType = null
       this.releaseAudio()
+      this.notifyRecordingEnded()
     }
   }
 
@@ -329,6 +371,10 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
     this.chunks = []
     this.mimeType = null
     this.releaseAudio()
+    // エラー復帰でも録画は終わっている: 購読者 (ReplayScene の
+    // ラベル等) が「録画中」のまま残らないよう、エラー通知とは
+    // 別に終了を通知する。
+    this.notifyRecordingEnded()
     const error = (event as { error?: unknown }).error ?? event
     try {
       this.deps.onError?.(error)

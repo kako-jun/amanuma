@@ -58,6 +58,8 @@ class FakeMediaRecorder {
   static supported: (mimeType: string) => boolean = () => true
   static ctorThrows = false
   static startThrows = false
+  /** true の間 stop() は onstop を発火させない (非同期停止の再現)。 */
+  static deferOnstop = false
   readonly stream: unknown
   readonly options: FakeRecorderOptions
   ondataavailable: ((event: { data: Blob }) => void) | null = null
@@ -82,7 +84,7 @@ class FakeMediaRecorder {
   }
   stop(): void {
     this.stopCalls++
-    this.onstop?.()
+    if (!FakeMediaRecorder.deferOnstop) this.onstop?.()
   }
   emitData(data: Blob): void {
     this.ondataavailable?.({ data })
@@ -136,6 +138,7 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     FakeMediaRecorder.supported = () => true
     FakeMediaRecorder.ctorThrows = false
     FakeMediaRecorder.startThrows = false
+    FakeMediaRecorder.deferOnstop = false
     FakeMediaStream.instances = []
   })
 
@@ -452,5 +455,53 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     const recorder = new ReplayVideoRecorder(deps)
     expect(recorder.isSupported()).toBe(false)
     expect(recorder.start()).toBe(false)
+  })
+
+  it('N345-VR-19: 終了通知は stop() 直後ではなく onstop 完了時に 1 回だけ発火し、購読解除先には届かない', () => {
+    FakeMediaRecorder.deferOnstop = true
+    const { deps, onSave } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    const ended = vi.fn()
+    const endedRemoved = vi.fn()
+    recorder.onRecordingEnded(ended)
+    const unsubscribe = recorder.onRecordingEnded(endedRemoved)
+    unsubscribe()
+    expect(recorder.start()).toBe(true)
+    const instance = FakeMediaRecorder.instances[0]
+    recorder.stop()
+    expect(instance.stopCalls).toBe(1)
+    // stop() を呼んだだけではまだ終わっていない (実 MediaRecorder の
+    // 非同期 onstop 相当): 録画中のままで、通知も保存も起きない。
+    expect(recorder.isRecording()).toBe(true)
+    expect(ended).not.toHaveBeenCalled()
+    expect(onSave).not.toHaveBeenCalled()
+    // onstop 完了で idle に戻り、終了通知がちょうど 1 回発火する。
+    instance.onstop?.()
+    expect(recorder.isRecording()).toBe(false)
+    expect(ended).toHaveBeenCalledTimes(1)
+    expect(endedRemoved).not.toHaveBeenCalled()
+    expect(onSave).toHaveBeenCalledTimes(1)
+  })
+
+  it('N345-VR-20: 録画中エラーの復帰でも終了通知が 1 回発火し、遅延 onstop では再通知されない', () => {
+    const onError = vi.fn()
+    const { deps, onSave } = makeDeps({ onError })
+    const recorder = new ReplayVideoRecorder(deps)
+    const ended = vi.fn()
+    recorder.onRecordingEnded(ended)
+    expect(recorder.start()).toBe(true)
+    const instance = FakeMediaRecorder.instances[0]
+    instance.emitError(new Error('recorder exploded'))
+    // エラー復帰で idle に戻り、終了通知がエラー通知と並んで発火する。
+    expect(recorder.isRecording()).toBe(false)
+    expect(ended).toHaveBeenCalledTimes(1)
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onSave).not.toHaveBeenCalled()
+    // ハンドラは外れているため、遅れて onstop が来ても通知・保存は
+    // 増えない。
+    expect(instance.onstop).toBeNull()
+    instance.onstop?.()
+    expect(ended).toHaveBeenCalledTimes(1)
+    expect(onSave).not.toHaveBeenCalled()
   })
 })

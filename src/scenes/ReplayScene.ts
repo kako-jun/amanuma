@@ -404,6 +404,12 @@ export class ReplayScene extends Container {
   /** 左上の「もどる」(Issue #235、BackButton 扱い)。 */
   private readonly exitButton: BackButton
   private readonly unsubLanguage: () => void
+  /**
+   * レコーダの録画終了通知の購読解除関数 (Issue #345)。停止は
+   * 非同期に完了するため、`stop()` 直後のラベル引き直しでは足りず、
+   * 実際に終わった通知で「動画」へ戻す。レコーダ未注入なら null。
+   */
+  private readonly unsubVideoEnded: (() => void) | null
 
   constructor(opts: ReplaySceneOptions) {
     super()
@@ -502,6 +508,22 @@ export class ReplayScene extends Container {
     this.videoSupported = videoSupported
     video.container.visible = videoSupported
     this.addChild(video.container)
+    // 録画終了の通知を購読する (Issue #345): MediaRecorder の停止は
+    // 非同期 (onstop まで isRecording() が true のまま) で、エラー
+    // 復帰もシーン側からは見えないため、stop() 直後の
+    // refreshVideoLabel だけではラベルが「停止」に残る。実際に
+    // 終わった通知で引き直す。購読自体が throw する壊れた注入でも
+    // 構築は止めない (isSupported の防御と同じ流儀)。
+    let unsubVideoEnded: (() => void) | null = null
+    try {
+      unsubVideoEnded =
+        opts.videoRecorder?.onRecordingEnded(() => {
+          this.refreshVideoLabel()
+        }) ?? null
+    } catch {
+      unsubVideoEnded = null
+    }
+    this.unsubVideoEnded = unsubVideoEnded
     // 左上の「もどる」(Issue #235、Issue #343 でラベル変更):
     // 戻りナビゲーション級として BackButton をそのまま置く
     // (既定ラベル「もどる」、20px・左上・下線)。行き先が結果画面に
@@ -938,6 +960,11 @@ export class ReplayScene extends Container {
    * 録画を停止して保存する (Issue #345)。録画中でなければ何も
    * しない。保存自体はレコーダの停止完了時に callback 経由で行う。
    * 「タイトルへ」離脱と `setReplay` 差し替えからも呼ばれる。
+   *
+   * ラベル: 直後の refreshVideoLabel は停止が同期で完了する注入
+   * (テストフェイク等) のためのもので、実レコーダでは停止完了
+   * (onstop) までは「停止」のままになり、コンストラクタで購読した
+   * 録画終了通知が来た時点で「動画」へ戻る。
    */
   stopVideoRecording(): void {
     if (!this.isVideoRecording) return
@@ -1172,6 +1199,7 @@ export class ReplayScene extends Container {
     // 完了するため、super.destroy() の前に stop を呼べば足りる
     // (ラベル追随も破棄前のここでなら安全)。
     this.stopVideoRecording()
+    this.unsubVideoEnded?.()
     this.unsubLanguage()
     super.destroy(options ?? { children: true })
   }

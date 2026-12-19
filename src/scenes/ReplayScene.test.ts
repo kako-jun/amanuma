@@ -2389,8 +2389,11 @@ describe('ReplayScene 操作行の判定幅 = 実測記録の定数方式 (Issue
 // ----------------------------------------------------------------------
 // Issue #345: 動画行・録画フロー (テスト設計書 N345-RP 系)。
 // レコーダは ReplayVideoRecorderLike のフェイクを注入する。フェイクの
-// stop() は保存 callback (saves) を同期で発火させる (実レコーダの
-// onstop → onSave に相当する観測 seam)。
+// stop() は保存 callback (saves) と録画終了通知を同期で発火させる
+// (実レコーダの onstop → onSave に相当する観測 seam)。
+// `asyncStop: true` のフェイクは実 MediaRecorder の非同期停止を
+// 再現する: stop() 直後は録画中のままで、completeStop() で初めて
+// 保存と終了通知が来る (RP-22 が使う)。
 //
 // 設計書からの読み替え:
 // - RP-13: 自動停止の tail 積算は再生中のみ (実装仕様)。手動で最終
@@ -2412,13 +2415,20 @@ interface FakeRecorder {
   stop: ReturnType<typeof vi.fn>
   saves: ReturnType<typeof vi.fn>
   setStartResult: (v: boolean) => void
+  /** 非同期停止フェイク (asyncStop) で保留中の停止を完了させる。 */
+  completeStop: () => void
 }
 
 function makeFakeRecorder(
-  opts: { supported?: boolean; order?: string[] } = {}
+  opts: { supported?: boolean; order?: string[]; asyncStop?: boolean } = {}
 ): FakeRecorder {
   let recording = false
   let startResult = true
+  let stopPending = false
+  const endedListeners = new Set<() => void>()
+  const notifyEnded = (): void => {
+    for (const listener of [...endedListeners]) listener()
+  }
   const saves = vi.fn(() => {
     opts.order?.push('save')
   })
@@ -2429,15 +2439,35 @@ function makeFakeRecorder(
   })
   const stop = vi.fn(() => {
     if (!recording) return
+    if (opts.asyncStop) {
+      // 実 MediaRecorder 相当: stop() 直後は録画中のままで、停止の
+      // 完了 (保存 + 終了通知) は completeStop() で後から来る。
+      stopPending = true
+      return
+    }
     recording = false
     saves()
+    notifyEnded()
   })
+  const completeStop = (): void => {
+    if (!stopPending) return
+    stopPending = false
+    recording = false
+    saves()
+    notifyEnded()
+  }
   return {
     recorder: {
       isSupported: () => opts.supported ?? true,
       isRecording: () => recording,
       start,
       stop,
+      onRecordingEnded: (listener: () => void) => {
+        endedListeners.add(listener)
+        return () => {
+          endedListeners.delete(listener)
+        }
+      },
     },
     start,
     stop,
@@ -2445,6 +2475,7 @@ function makeFakeRecorder(
     setStartResult: (v: boolean) => {
       startResult = v
     },
+    completeStop,
   }
 }
 
@@ -2955,6 +2986,27 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     expect(fake.stop).toHaveBeenCalledTimes(1)
     expect(fake.saves).toHaveBeenCalledTimes(1)
     expect(scene.isVideoRecording).toBe(false)
+  })
+
+  it('N345-RP-22: 非同期停止では stop 直後はラベル「停止」のままで、完了通知後に「動画」へ戻る', () => {
+    const fake = makeFakeRecorder({ asyncStop: true })
+    const scene = makeScene({ fake })
+    threeStep(scene)
+    tapVideo(scene)
+    expect(scene.isVideoRecording).toBe(true)
+    expect(scene.videoRecordButton.text.text).toBe('停止')
+    // 停止タップ: 実 MediaRecorder では onstop まで録画中のまま。
+    tapVideo(scene)
+    expect(fake.stop).toHaveBeenCalledTimes(1)
+    expect(scene.isVideoRecording).toBe(true)
+    expect(fake.saves).not.toHaveBeenCalled()
+    expect(scene.videoRecordButton.text.text).toBe('停止')
+    // 停止が実際に完了した (終了通知が来た) 時点で保存され、
+    // ラベルが「動画」へ戻る。
+    fake.completeStop()
+    expect(fake.saves).toHaveBeenCalledTimes(1)
+    expect(scene.isVideoRecording).toBe(false)
+    expect(scene.videoRecordButton.text.text).toBe('動画')
   })
 })
 
