@@ -16,6 +16,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Ticker } from 'pixi.js'
 import { PlayerBoard } from './PlayerBoard'
 import { createInitialGameState, type GameState } from '../types/GameState'
+import type { SoundManager } from '../audio/SoundManager'
+import type { BlockValue } from '../types/GameState'
 
 function freshState(): GameState {
   return createInitialGameState()
@@ -37,12 +39,9 @@ function ticker(deltaMS: number): Ticker {
   return { deltaMS } as unknown as Ticker
 }
 
-/** private isChaining を読み書きする補助 (PlayerBoard.test.ts の流儀)。 */
+/** private isChaining を読む補助 (PlayerBoard.test.ts の流儀)。 */
 function isChaining(pb: PlayerBoard): boolean {
   return (pb as unknown as { isChaining: boolean }).isChaining
-}
-function setChaining(pb: PlayerBoard, v: boolean): void {
-  ;(pb as unknown as { isChaining: boolean }).isChaining = v
 }
 
 describe('PlayerBoard.pauseIfPlaying (Issue #342)', () => {
@@ -168,6 +167,9 @@ describe('PlayerBoard.pauseIfPlaying (Issue #342)', () => {
     expect(board.getState()).toEqual(paused)
   })
 
+  // N-1 (レビュー): 本テストの局面は「スポーン待ち」の代表としては弱い
+  // (連鎖を伴わない)。連鎖を伴う実局面での停止は T342-33 が実連鎖で
+  // カバーする。
   it('T342-32: fallingBlock が null (次ブロックのスポーン待ち) でも paused 化し、update を回してもスポーンせず局面は不変', () => {
     const state = freshState()
     expect(state.fallingBlock).toBeNull()
@@ -183,20 +185,132 @@ describe('PlayerBoard.pauseIfPlaying (Issue #342)', () => {
     expect(board.getState()).toEqual(paused)
   })
 
-  it('T342-33: 連鎖中 (isChaining) の局面を paused 化すると、update を回しても連鎖・局面が進まない', () => {
-    const state = fallingState()
-    const board = makeBoard(state)
-    setChaining(board, true)
-    expect(isChaining(board)).toBe(true)
+  /**
+   * 2 連鎖が実時間で進む盤面 (Issue #342 再レビュー M-1 用)。
+   *
+   * 盤面 (5 列 × 10 行、最下段 = row 9):
+   *   row 8: col0=1, col1=5
+   *   row 9: col0=3, col1=4, col2=2
+   * 1 段目: row 9 の 3+4 が消える → 重力で 1 と 5 が row 9 へ落ちる →
+   * 2 段目: row 9 の 5+2 が消える。開始トリガーは col4 へのハード
+   * ドロップ (値 6、単体では消えない)。連鎖中は fallingBlock が null
+   * になるため、中断局面の保存・復元 (T342-34) の実例にもなる。
+   */
+  function twoChainState(): GameState {
+    const state = freshState()
+    const put = (row: number, col: number, v: number) => {
+      state.board[row][col] = v as BlockValue
+    }
+    put(8, 0, 1)
+    put(8, 1, 5)
+    put(9, 0, 3)
+    put(9, 1, 4)
+    put(9, 2, 2)
+    state.fallingBlock = { value: 6, col: 4, row: 3, velocity: 0 }
+    return state
+  }
 
+  function sleep(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms))
+  }
+
+  async function waitFor(cond: () => boolean, timeoutMs = 3000): Promise<void> {
+    const start = Date.now()
+    while (!cond()) {
+      if (Date.now() - start > timeoutMs) throw new Error('waitFor timeout')
+      await sleep(5)
+    }
+  }
+
+  /**
+   * 実連鎖を開始し、1 段目の block-clear 発火後に pauseIfPlaying で
+   * 中断した局面を返す (T342-33 / T342-34 の共通構築)。
+   */
+  async function startChainAndPauseMidway(): Promise<{
+    board: PlayerBoard
+    state: GameState
+    playSfx: ReturnType<typeof vi.fn>
+  }> {
+    const playSfx = vi.fn()
+    const soundManager = { playSfx } as unknown as SoundManager
+    pb = new PlayerBoard({}, soundManager, {
+      rng: () => 0,
+      chainStepDelayMs: 50,
+    })
+    const board = pb
+    const state = twoChainState()
+    board.initWithState(state)
+    board.tryHardDrop()
+    expect(isChaining(board)).toBe(true)
+    // 1 段目の消去 SE が鳴るまで待つ (= 連鎖が実際に進んでいる証拠)。
+    await waitFor(() =>
+      playSfx.mock.calls.some((c: unknown[]) => c[0] === 'block-clear')
+    )
     board.pauseIfPlaying()
     expect(state.status).toBe('paused')
-    const paused = snapshot(state)
+    return { board, state, playSfx }
+  }
 
-    for (let i = 0; i < 100; i++) board.update(ticker(16))
+  it('T342-33: 実連鎖の途中で paused 化すると、それ以降 SE は発火せず state も進まない (M-1)', async () => {
+    const { board, state, playSfx } = await startChainAndPauseMidway()
+    const atPause = snapshot(state)
+    const callsAtPause = playSfx.mock.calls.length
 
-    expect(isChaining(board)).toBe(true)
-    expect(board.getState()).toEqual(paused)
+    // 連鎖が完走するのに十分な実時間を待つ (step 50ms × 数ステップ)。
+    await sleep(700)
+
+    // (a) 中断以降、SE (block-clear / chain-up / block-spawn 等) は
+    // 一切発火しない。
+    expect(playSfx.mock.calls.length).toBe(callsAtPause)
+    expect(
+      playSfx.mock.calls.filter((c: unknown[]) => c[0] === 'chain-up')
+    ).toEqual([])
+    // (b) 中断時点から state は進まない (2 段目は消えず、次スポーンも無い)。
+    expect(board.getState()).toEqual(atPause)
+    expect(state.fallingBlock).toBeNull()
+    // 連鎖シーケンス自体は打ち切られて終了している (継続側がぶら下がらない)。
+    expect(isChaining(board)).toBe(false)
+  })
+
+  it('T342-34: 連鎖中断後の state を復元しポーズ解除すると、次ブロックが出て通常プレイが続行できる (ソフトロックしない)', async () => {
+    const { state } = await startChainAndPauseMidway()
+    // シーケンスが打ち切られて静定するまで待つ。
+    await sleep(300)
+    const interrupted = snapshot(state)
+    expect(interrupted.status).toBe('paused')
+    expect(interrupted.fallingBlock).toBeNull()
+    const scoreAtInterrupt = interrupted.score
+
+    // 別盤面へ復元する (保存 → つづきから の initWithState 経路)。
+    const restored = snapshot(interrupted)
+    const board2 = new PlayerBoard({}, null, {
+      rng: () => 0,
+      chainStepDelayMs: 0,
+    })
+    pb = board2
+    board2.initWithState(restored)
+    expect(restored.fallingBlock).toBeNull()
+    const movesBefore = board2.getMovesUsed()
+
+    // ポーズ解除で次ブロックがスポーンする (回復経路)。
+    board2.togglePause()
+    expect(restored.status).toBe('playing')
+    expect(restored.fallingBlock).not.toBeNull()
+
+    // 通常プレイが続行できる: スポーンしたブロックが落下 → ロック
+    // (手数が進む) → 連鎖シーケンスが静定し、次ブロックがスポーン
+    // するまで進む。fallingBlock=null のまま固まればソフトロック。
+    let progressed = false
+    for (let i = 0; i < 400 && !progressed; i++) {
+      board2.update(ticker(16))
+      await sleep(5)
+      progressed =
+        board2.getMovesUsed() > movesBefore &&
+        !isChaining(board2) &&
+        restored.fallingBlock !== null
+    }
+    expect(progressed).toBe(true)
+    expect(restored.score).toBeGreaterThanOrEqual(scoreAtInterrupt)
   })
 
   it('T342-10: pauseIfPlaying の後は togglePause で通常どおり再開できる', () => {
