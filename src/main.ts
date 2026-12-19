@@ -48,6 +48,9 @@ import {
 import { ReplayVideoRecorder } from './replay/videoRecorder'
 import { NavigatorVideoShare } from './replay/videoShare'
 import { simulateKifu } from './kifu/replay'
+import { detectHighlights } from './kifu/highlights'
+import { GifClipRecorder } from './replay/gifClipRecorder'
+import { visibleFrameInStageSpace } from './replay/visibleFrame'
 import type { KifuRecord } from './kifu/types'
 import { KeyboardManager } from './input/KeyboardManager'
 import { TouchManager } from './input/TouchManager'
@@ -726,6 +729,37 @@ async function bootstrap(): Promise<void> {
   sceneManager.world.addChild(optionsScene)
 
   // --- Replay (Issue #168, 棋譜再生) ---
+  // ハイライトクリップの GIF レコーダ (Issue #346): フレームは
+  // Pixi の extract で取り出す (WebGL canvas の drawImage は
+  // preserveDrawingBuffer なしでは空になるため、app の canvas を
+  // 直接読まない)。extract の戻り (ICanvas) が HTMLCanvasElement
+  // でない環境ではキャプチャ失敗として null を返す。
+  // 切り出し範囲は画面に見えているビュー領域ちょうどに制限する:
+  // frame を渡さないと stage のローカル境界全体 (誌面上の全シーンを
+  // 含む) が切り出され、全ページのタイル状コラージュになるため、
+  // renderer の screen を stage の worldTransform の逆変換で stage
+  // ローカル座標へ写した矩形を frame に渡す (visibleFrame.ts)。
+  // stage の変換は refreshLayout が一様スケールだけを設定するので、
+  // この矩形は実質 (0, 0, viewW, viewH) になる。
+  const clipRecorder = new GifClipRecorder({
+    captureFrame: () => {
+      try {
+        const { screen } = app.renderer
+        const frame = visibleFrameInStageSpace(
+          screen.width,
+          screen.height,
+          app.stage.worldTransform
+        )
+        const canvas = app.renderer.extract.canvas({
+          target: app.stage,
+          frame,
+        })
+        return canvas instanceof HTMLCanvasElement ? canvas : null
+      } catch {
+        return null
+      }
+    },
+  })
   // 動画録画 (Issue #345、Issue #352 で自動エンコード化): canvas の
   // 映像 + SoundManager の SE タップ (効果音のみ、BGM は接続しない)
   // を MediaRecorder で録る。リプレイを開くとエンコードが自動で
@@ -763,6 +797,7 @@ async function bootstrap(): Promise<void> {
     // Issue #352)。ダウンロードは棋譜と同じアンカー方式の Blob 版。
     videoShare: new NavigatorVideoShare(),
     onDownloadVideo: (blob, filename) => downloadBlobFile(filename, blob),
+    clipRecorder,
   })
   replayScene.x = SCENE_TRANSFORMS.replay.x
   replayScene.y = SCENE_TRANSFORMS.replay.y
@@ -1716,7 +1751,9 @@ async function bootstrap(): Promise<void> {
           sim.snapshots,
           replayKifuActionsFor(record).onKifuYaml,
           // Issue #345: 再生 SE の発音マッピング用に再計算結果も渡す。
-          sim.computedOutcomes
+          sim.computedOutcomes,
+          // Issue #346: ハイライト一覧 (検出結果) を extras で渡す。
+          { highlights: detectHighlights(record, sim) }
         )
         setActiveScene('replay')
         void sceneManager.navigateTo('replay')

@@ -16,6 +16,7 @@ import {
   BEAKER_BOTTOM_MARGIN_PX,
   CONTACT_SHADOW_HEIGHT_PX,
   CONTACT_SHADOW_WIDTH_RATIO,
+  KIFU_PREV_EXTRA_GAP_PX,
   NEXT_PANEL_GAP_PX,
   NEXT_PANEL_WIDTH_PX,
   PORTRAIT_VIEW_H,
@@ -1987,6 +1988,68 @@ describe('layout: resultLayout の実値固定 (Issue #97)', () => {
 
   it('TC-97-L-12: 横長ウィンドウ (800×400) では result は landscape', () => {
     expect(layoutModeForScene(800, 400, 'result')).toBe('landscape')
+  })
+})
+
+describe('layout: replayControlsStack の追加間隔 (Issue #354)', () => {
+  it('P354-L-01: 棋譜→前への境界にだけ追加間隔が入り、その境界の間隔は 60+12=72px、他の隣接間隔は全て 60px のまま', () => {
+    expect(KIFU_PREV_EXTRA_GAP_PX).toBe(12)
+    // 実寸 (800×650・ピッチ 60) の 4 行 (棋譜 + 下 3 行)、
+    // 境界は前へ行 (index 1) の上。
+    const { rowCenterYs } = replayControlsStack(800, 650, 60, 4, {
+      extraGapPx: KIFU_PREV_EXTRA_GAP_PX,
+      extraGapBeforeIndex: 1,
+    })
+    expect(rowCenterYs).toEqual([75, 147, 207, 267])
+    const gaps = rowCenterYs.slice(1).map((y, i) => y - rowCenterYs[i])
+    expect(gaps).toEqual([72, 60, 60])
+    expect(gaps[0]).toBe(60 + KIFU_PREV_EXTRA_GAP_PX)
+    // 境界より下の 3 行は追加間隔なしの結果と完全一致する。
+    expect(rowCenterYs.slice(1)).toEqual(
+      replayControlsStack(800, 650, 60, 4).rowCenterYs.slice(1)
+    )
+  })
+
+  it('P354-L-02: options 省略・境界が範囲外では追加間隔なし = 従来と完全同一 (棋譜行が無いリプレイの経路)', () => {
+    const base4 = replayControlsStack(800, 650, 60, 4)
+    expect(base4.rowCenterYs).toEqual([87, 147, 207, 267])
+    expect(replayControlsStack(800, 650, 60, 5).rowCenterYs).toEqual([
+      27, 87, 147, 207, 267,
+    ])
+    expect(replayControlsStack(800, 650, 60, 3).rowCenterYs).toEqual([
+      147, 207, 267,
+    ])
+    // 境界 index が 0 (上にずらす行が無い) / rowCount (下に境界が
+    // 無い) の場合も追加間隔は入らない。
+    expect(
+      replayControlsStack(800, 650, 60, 4, {
+        extraGapPx: KIFU_PREV_EXTRA_GAP_PX,
+        extraGapBeforeIndex: 0,
+      })
+    ).toEqual(base4)
+    expect(
+      replayControlsStack(800, 650, 60, 4, {
+        extraGapPx: KIFU_PREV_EXTRA_GAP_PX,
+        extraGapBeforeIndex: 4,
+      })
+    ).toEqual(base4)
+    expect(
+      replayControlsStack(800, 650, 60, 4, { extraGapBeforeIndex: 1 })
+    ).toEqual(base4)
+  })
+
+  it('P354-L-03: 6 行フル構成 (動画+ハイライト+棋譜+下 3 行) では境界 (前へ = index 3) より上の 3 行だけが 12px 上へずれ、下 3 行は不変', () => {
+    const base = replayControlsStack(800, 650, 60, 6).rowCenterYs
+    expect(base).toEqual([-33, 27, 87, 147, 207, 267])
+    const { rowCenterYs } = replayControlsStack(800, 650, 60, 6, {
+      extraGapPx: KIFU_PREV_EXTRA_GAP_PX,
+      extraGapBeforeIndex: 3,
+    })
+    expect(rowCenterYs).toEqual([-45, 15, 75, 147, 207, 267])
+    expect(rowCenterYs.slice(0, 3)).toEqual(
+      base.slice(0, 3).map(y => y - KIFU_PREV_EXTRA_GAP_PX)
+    )
+    expect(rowCenterYs.slice(3)).toEqual(base.slice(3))
   })
 })
 

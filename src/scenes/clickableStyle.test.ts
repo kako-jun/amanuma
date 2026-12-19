@@ -190,6 +190,10 @@ describe('clickableStyle: 操作要素サイズの横断ガード (Issue #228)',
       // として ReplayScene.ts 限定で登録する。
       ['BATTLE_KIFU_FONT_SIZE_PX', { file: 'ReplayScene.ts', value: 45 }],
       ['BATTLE_STEP_FONT_SIZE_PX', { file: 'ReplayScene.ts', value: 41 }],
+      // Issue #346: バトルリプレイのハイライト行も同じ 108px 予算で
+      // en「HIGHLIGHTS」(50px 時 307.9px) が予算超過のため、同じ
+      // #252 スコープ例外として ReplayScene.ts 限定で登録する。
+      ['BATTLE_HIGHLIGHT_FONT_SIZE_PX', { file: 'ReplayScene.ts', value: 17 }],
       // Issue #345: バトルリプレイの動画行も同じ 108px 予算で
       // en「VIDEO」が予算超過だったため、同じ #252 スコープ例外
       // として ReplayScene.ts 限定で登録する。Issue #352 で状態
