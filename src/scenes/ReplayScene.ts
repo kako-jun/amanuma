@@ -24,7 +24,11 @@
  * 対局の棋譜をここから落とせるようにする。最下行 = 次への不変条件と
  * 既存 3 行の y は変えず、スタックは上へだけ伸びる)。ダウンロードは
  * 再生状態に触らない (再生中・ポーズ中とも再生を止めない)。
- * 動画レコーダが使える環境では、さらにその上に「動画」行が加わる
+ * ハイライト情報が渡されたリプレイでは、棋譜行の上に「ハイライト」
+ * 行が加わる (Issue #346: 一覧パネルから場面を選ぶと GIF クリップを
+ * 作成して共有する。書き出しはシェアが基本で、未対応環境では
+ * ダウンロードへフォールバックする)。動画レコーダが使える環境
+ * では、さらにその上に「動画」行が加わる
  * (Issue #345: タップで step 0 から自動再生 + 録画を開始し、録画中は
  * 「停止」表示に切り替わる。再タップ / 最終ステップ表示後
  * 1 インターバル経過 (再生中のときだけ数える) / 「もどる」離脱 /
@@ -68,6 +72,7 @@
  */
 import {
   Container,
+  Graphics,
   Rectangle,
   Text,
   type TextStyle,
@@ -77,7 +82,7 @@ import type { GameState } from '../types/GameState'
 import { countSevens } from '../game/board'
 import { isTimeAttack } from '../game/mode'
 import { hasRemainingTargets } from '../game/scoreDisplay'
-import { CELL_SIZE, UI_P1, UI_P2 } from '../constants/colors'
+import { CELL_SIZE, UI_BG, UI_P1, UI_P2 } from '../constants/colors'
 import type { KeyboardCommand, KeyboardManager } from '../input/KeyboardManager'
 import { PlayerBoard } from './PlayerBoard'
 import {
@@ -103,10 +108,17 @@ import { NixieScoreDisplay } from './NixieScoreDisplay'
 import { BackButton } from './BackButton'
 import { t } from '../lib/i18n'
 import { onLanguageChange } from '../lib/language'
+import { sevenRunLabel, type ReplayHighlight } from '../kifu/highlights'
+import { downloadBlobFile } from '../kifu/download'
+import type { ReplayGifRecorderLike } from '../replay/gifClipRecorder'
+import { shareFiles } from '../replay/shareFiles'
+import { createStoreZip } from '../replay/zipStore'
+
+export type { ReplayHighlight } from '../kifu/highlights'
+export type { ReplayGifRecorderLike } from '../replay/gifClipRecorder'
 import type { ComputedMoveOutcome } from '../kifu/replay'
 import type { SoundManager } from '../audio/SoundManager'
 import type { ReplayVideoRecorderLike } from '../replay/videoRecorder'
-
 /** 自動送りの間隔 [ms] (Issue #168)。 */
 export const REPLAY_STEP_INTERVAL_MS = 800
 
@@ -186,14 +198,40 @@ const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
  * よって各行の最大は 前へ = 129.1 (en)、次へ = 129.6 (en)、
  * 一時停止 / 再生 = 206.9 (en 'RESUME'、50px) / 120.0 (対戦側、
  * 上記の通り旧 29px 時点の実測値を保持した安全側の上限)、
+ * 棋譜 = 117.4 (en)。全て下限 (140 / 240) 未満のため、現行フォント
+ * では全行とも判定は下限のまま変わらない (それで正しい)。
+ *
+ * Issue #346 の行も同じ計測系 (同じ書体スタック 700、50px 時点)
+ * で実測し、同じ方式に乗せる:
+ * - ハイライト行: ja「ハイライト」= 249.0px / en 'HIGHLIGHTS' =
+ *   307.9px / ja「作成中」= 150.0px (旧「録画中」と同じ全角 3 字) /
+ *   en 'CREATING' は旧 'RECORDING' = 293.8px より狭いため最大は不変。
+ *   最大は 307.9 (en 'HIGHLIGHTS') で下限 320 未満。対戦側
+ *   (17px 例外) の実最大は 307.9 × 17/50 = 104.7px で、これも
+ *   下限 320 未満のため棋譜行・前へ / 次へ行と同様に `setReplay`
+ *   での引き直しは不要である。
+ * - ハイライト一覧パネルの行: ラベルは種類 + 経過時間で組み立つ
+ *   ため、最長ラベル (対戦・ピンチ脱出・en 'P2 PINCH ESCAPE
+ *   59:59') の実測 580.0px を最大とする (記録定数として据え置く)。
+ *   レビュー N2 でラベルの時刻は M:SS.t 形式 (1/10 秒桁つき)
+ *   になった。受入再実測 (Linux ヘッドレスのフォールバック
+ *   フォント系は正準系より一律約 4.5% 広い) では、M:SS.t 形の
+ *   最長ラベル 'P2 PINCH ESCAPE 59:59.9' が同系で 633.6px
+ *   (正準系換算 ≈606px) だった。正準系では旧下限 620 の内側
+ *   だが、フォント系によっては 620 を超えうるため、#340 の
+ *   原則 (当たり判定は表示幅より狭くしない) を全フォント系で
+ *   満たすよう下限を 640 へ引き上げた (見た目は不変、ヒット
+ *   幅のみ)。判定は max(640, 580.0) = 640。
+ * - パネルのページ送り行: ja「前のページ」「次のページ」=
+ *   249.0px / en 'PREV PAGE' = 269.1px / 'NEXT PAGE' = 269.6px。
+ *   最大は前ページ 269.1 / 次ページ 269.6 で下限 300 未満。
  * 棋譜 = 117.4 (en)、動画 = 152.4 (en 'VIDEO'、Issue #345)。
  * 動画行だけは実測最大が下限 140 を超えるため、判定幅は 152.4 に
  * なる (#337 / #340 の原則がそのまま効く)。他の行は全て下限
  * (140 / 240) 未満のため、現行フォントでは判定は下限のまま
  * 変わらない (それで正しい)。動画行の対戦側 (35px、Issue #345 の
  * スコープ例外) の実測最大は 106.7 (en 'VIDEO'、152.4 × 35/50)
- * で下限未満のため、棋譜行らと同じく引き直しは不要である。
- */
+ * で下限未満のため、棋譜行らと同じく引き直しは不要である。 */
 export const PREV_BUTTON_MAX_DISPLAY_WIDTH_PX = 129.1
 /** 次へ行の実測最大表示幅 [px] (Issue #340)。 */
 export const NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX = 129.6
@@ -206,13 +244,20 @@ export const PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX = 206.9
 export const PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX = 120.0
 /** 棋譜行の実測最大表示幅 [px] (Issue #340)。 */
 export const KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX = 117.4
+/** ハイライト行の実測最大表示幅 [px] (Issue #340 / #346)。 */
+export const HIGHLIGHT_BUTTON_MAX_DISPLAY_WIDTH_PX = 307.9
+/** ハイライト一覧パネルの行の実測最大表示幅 [px] (Issue #340 / #346)。 */
+export const HIGHLIGHT_PANEL_ROW_MAX_DISPLAY_WIDTH_PX = 580.0
+/** ハイライト一覧パネルの前ページ行の実測最大表示幅 [px] (Issue #340 / #346)。 */
+export const HIGHLIGHT_PANEL_PREV_BUTTON_MAX_DISPLAY_WIDTH_PX = 269.1
+/** ハイライト一覧パネルの次ページ行の実測最大表示幅 [px] (Issue #340 / #346)。 */
+export const HIGHLIGHT_PANEL_NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX = 269.6
 /**
  * 動画行の実測最大表示幅 [px] (Issue #345、定数方式は Issue #340)。
  * 全言語・全状態 (動画 / 停止) の最大は en 'VIDEO' = 152.4 で、
  * 下限 140 を超える唯一の行のため、判定幅は本値になる。
  */
 export const VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX = 152.4
-
 /**
  * 対戦リプレイの棋譜行だけのフォントサイズ [px] (Issue #252 の
  * スコープ例外、Issue #317 の波及修正で追加)。
@@ -260,6 +305,128 @@ const battleStepBaseStyle = clickableTextStyle(BATTLE_STEP_FONT_SIZE_PX)
 const battleStepHoverStyle = clickableHoverTextStyle(BATTLE_STEP_FONT_SIZE_PX)
 
 /**
+ * 対戦リプレイのハイライト行だけのフォントサイズ [px]
+ * (Issue #252 のスコープ例外、Issue #346 で追加)。
+ *
+ * 同じ 108px 予算 (スタック右端 392 − P2 盤面右端 276 − 隙間 8) に
+ * 対する実測 (既存行と同じ計測系: Noto Sans CJK Bold、50px 時点):
+ * ja「ハイライト」= 249.0px は予算内だが、en「HIGHLIGHTS」=
+ * 307.9px が支配的で予算超過である。307.9 × (17/50) = 104.7px
+ * ≤ 108px (隙間 11.3px)、18px では 110.8px > 108px で不可のため
+ * 17px とする (ja は 17px で 84.7px)。シングルリプレイの
+ * ハイライト行は 50px のまま変えない。導出の詳細は DESIGN.md
+ * §3 例外表 (iii) 参照。
+ */
+const BATTLE_HIGHLIGHT_FONT_SIZE_PX = 17
+
+/** 対戦リプレイのハイライト行専用のスタイル対 (Issue #346)。 */
+const battleHighlightBaseStyle = clickableTextStyle(
+  BATTLE_HIGHLIGHT_FONT_SIZE_PX
+)
+const battleHighlightHoverStyle = clickableHoverTextStyle(
+  BATTLE_HIGHLIGHT_FONT_SIZE_PX
+)
+
+/**
+ * クリップの前幅 [ステップ] (Issue #346)。
+ * ハイライトの場面の {@link CLIP_BEFORE_STEPS} 手前から録画する。
+ * 単位は自動送りのステップ間隔 (`REPLAY_STEP_INTERVAL_MS` = 800ms)
+ * で、前幅 3 手 = 2.4 秒: 場面の直前の盤面変化 (落下・着地) を
+ * 含める最小限の助走として 3 手とする。
+ */
+export const CLIP_BEFORE_STEPS = 3
+
+/**
+ * クリップの後幅 [ステップ] (Issue #346)。
+ * ハイライトの場面から {@link CLIP_AFTER_STEPS} 手後まで録画する。
+ * 前幅 3 + 後幅 5 = 8 ステップ × 800ms ≒ 6.4 秒が本編で、場面の
+ * 結果 (連鎖の帰結・スコア) まで見せるために後幅を前幅より長く取る。
+ * 末尾では終了ステップを 1 間隔ぶん (800ms) 保持してから止める
+ * 余韻を付ける (総尺 ≒ 7.2 秒)。
+ */
+export const CLIP_AFTER_STEPS = 5
+
+/**
+ * ハイライト一覧パネルの「全部シェア」行の最大表示幅 [px]
+ * (Issue #346 計画追加)。当初は実測未実施の暫定見積もりだった:
+ * 受入再実測 (パネル行と同じフォールバックフォント系) では
+ * en 'SHARE ALL' = 286.1px / ja「全部シェア」= 250.0px で、
+ * 暫定見積もり 300.0 が実測最大 (286.1) を覆う安全側の値だった
+ * ため、記録定数は 300.0 のまま据え置く。下限 640 未満のため
+ * 判定幅は下限のまま変わらない。
+ */
+export const HIGHLIGHT_PANEL_SHARE_ALL_MAX_DISPLAY_WIDTH_PX = 300.0
+
+/** ハイライト一覧パネルの 1 ページあたりの最大行数 (Issue #346)。 */
+export const HIGHLIGHT_PANEL_PAGE_SIZE = 5
+
+/**
+ * 経過時間を M:SS.t 表記にする (1/10 秒を常時 1 桁、Issue #346、
+ * レビュー N2 で M:SS から変更)。
+ *
+ * 1 秒粒度では同種・隣接ステップ (例: step5 の 0:04 と step6 の
+ * 0:04) のラベルが完全同文になり区別できない。ハイライト時刻は
+ * 800ms 刻みのため 1/10 秒桁まで見れば必ず一意になる
+ * ({@link clipFilename} の時刻形式と揃える)。
+ */
+export function formatHighlightTime(elapsedMs: number): string {
+  const totalTenths =
+    Number.isFinite(elapsedMs) && elapsedMs > 0
+      ? Math.floor(elapsedMs / 100)
+      : 0
+  const minutes = Math.floor(totalTenths / 600)
+  const seconds = String(Math.floor(totalTenths / 10) % 60).padStart(2, '0')
+  const tenths = totalTenths % 10
+  return `${minutes}:${seconds}.${tenths}`
+}
+
+/**
+ * ハイライト行の表示ラベル (Issue #346): 種類 + 場面の経過時間。
+ * 対戦では先頭に P1 / P2 を付けてどちらの盤面の場面かを示す。
+ * 連鎖は i18n のパラメータ付き文字列、セブンランは `777` 等の
+ * 数字列、ピンチ脱出は i18n キーで表す。
+ */
+export function highlightRowLabel(
+  highlight: ReplayHighlight,
+  battle: boolean
+): string {
+  const kindLabel =
+    highlight.kind === 'chain'
+      ? t('replayHighlightChain', { level: highlight.chainLevel ?? 0 })
+      : highlight.kind === 'sevenRun'
+        ? sevenRunLabel(highlight.sevenRunLength ?? 3)
+        : t('replayHighlightPinch')
+  const prefix = battle ? `P${highlight.player + 1} ` : ''
+  return `${prefix}${kindLabel} ${formatHighlightTime(highlight.elapsedMs)}`
+}
+
+/**
+ * クリップのファイル名 (Issue #346):
+ * `amanuma-clip-<種類>-<時刻>.<ext>`。時刻は経過時間を
+ * `<分>m<秒2桁>s<1/10秒1桁>` としたファイル名に使える形で、棋譜
+ * ファイル名 (`amanuma-kifu-…`) と同じ接頭辞の流儀に合わせる。
+ *
+ * 1/10 秒の桁は常時付ける: ハイライト時刻は 800ms 刻み
+ * (stepIndex × 800) のため、1 秒粒度では 5 の倍数の step と
+ * その次の step (例: 4000ms と 4800ms がどちらも `0m04s`) で
+ * 同種ハイライトのファイル名が完全一致し、一括 ZIP に同名
+ * エントリが 2 件入る (share の File 配列も同名重複になる)。
+ * 800ms 刻みの時刻は 1/10 秒桁まで見れば必ず一意になる。
+ * パネル行ラベルの時刻表示も同じ理由で M:SS.t 形式に揃える
+ * ({@link formatHighlightTime}、レビュー N2)。
+ */
+export function clipFilename(
+  highlight: ReplayHighlight,
+  extension: string
+): string {
+  const totalTenths = Math.max(0, Math.floor((highlight.elapsedMs || 0) / 100))
+  const minutes = Math.floor(totalTenths / 600)
+  const seconds = String(Math.floor(totalTenths / 10) % 60).padStart(2, '0')
+  const tenths = totalTenths % 10
+  return `amanuma-clip-${highlight.kind}-${minutes}m${seconds}s${tenths}.${extension}`
+}
+
+/**
  * 対戦リプレイの動画行だけのフォントサイズ [px] (Issue #252 の
  * スコープ例外、Issue #345 で追加)。
  *
@@ -280,7 +447,6 @@ const BATTLE_VIDEO_FONT_SIZE_PX = 35
 /** 対戦リプレイの動画行専用のスタイル対 (Issue #252 / #345)。 */
 const battleVideoBaseStyle = clickableTextStyle(BATTLE_VIDEO_FONT_SIZE_PX)
 const battleVideoHoverStyle = clickableHoverTextStyle(BATTLE_VIDEO_FONT_SIZE_PX)
-
 export interface ReplaySceneOptions {
   /** 終了 (「もどる」ボタン / Esc) の通知先。 */
   onExit: () => void
@@ -300,6 +466,14 @@ export interface ReplaySceneOptions {
    */
   onKifuYaml?: () => void
   /**
+   * ハイライトクリップの GIF レコーダ (Issue #346、任意)。
+   * `src/replay/gifClipRecorder.ts` の `GifClipRecorder` を main.ts
+   * が Pixi の extract キャプチャで組み立てて渡す。無い環境では
+   * クリップ書き出しは行わず、ハイライトの選択はその場面への
+   * シークだけを行う。
+   */
+  clipRecorder?: ReplayGifRecorderLike | null
+  /**
    * リプレイ再生 SE 用の SoundManager (Issue #345、任意)。
    * 渡された場合だけ、前進ステップでその手の再計算結果
    * (`setReplay` 第 4 引数) に応じた効果音を鳴らす。無ければ無音
@@ -314,6 +488,12 @@ export interface ReplaySceneOptions {
    * `ReplayVideoRecorderLike` のフェイクを注入できる。
    */
   videoRecorder?: ReplayVideoRecorderLike | null
+}
+
+/** `setReplay` の第 5 引数 (Issue #346)。 */
+export interface ReplayExtras {
+  /** ハイライト一覧。渡されたリプレイでのみハイライト行を出す。 */
+  highlights?: readonly ReplayHighlight[]
 }
 
 /**
@@ -402,8 +582,49 @@ export class ReplayScene extends Container {
   private recordingTailMs = 0
   /** 現在のリプレイの棋譜ダウンロードハンドラ (未セットなら null)。 */
   private kifuYamlHandler: (() => void) | null = null
-  /** 左上の「もどる」(Issue #235、BackButton 扱い)。 */
-  private readonly exitButton: BackButton
+  /** ハイライト行 (Issue #346)。ハイライトが渡されたときだけ表示。 */
+  private readonly highlightButton: ControlButton
+  /** 現在のリプレイのハイライト (未セットなら null)。 */
+  private highlights: readonly ReplayHighlight[] | null = null
+  /** ハイライト一覧パネル (Issue #346)。 */
+  private readonly highlightPanel = new Container()
+  private highlightPanelOpen = false
+  private highlightPanelPage = 0
+  private readonly panelRowButtons: ControlButton[] = []
+  private panelRowHighlights: (ReplayHighlight | null)[] = []
+  private readonly panelNoneText: Text
+  private readonly panelPrevButton: ControlButton
+  private readonly panelNextButton: ControlButton
+  /** ハイライト一覧パネルの「全部シェア」行 (Issue #346 計画追加)。 */
+  private readonly panelShareAllButton: ControlButton
+  private readonly panelCloseButton: BackButton
+  /** 録画中のクリップ (Issue #346)。 */
+  private recordingClip: {
+    highlight: ReplayHighlight
+    endStep: number
+    tailMs: number
+  } | null = null
+  /**
+   * 一括作成 (全部シェア) の進行状態 (Issue #346 計画追加)。
+   * 現在作成中の 1 件は `recordingClip` 側が持ち、こちらは残り
+   * キューと作成済みファイル、進捗 (done / total) を持つ。
+   * 単発のクリップ作成では null。
+   */
+  private clipBatch: {
+    queue: ReplayHighlight[]
+    files: { highlight: ReplayHighlight; blob: Blob }[]
+    total: number
+    done: number
+  } | null = null
+  /**
+   * 録画セッションの世代 (Issue #346)。
+   * `setReplay` と新しい録画の開始のたびに進める。録画終了処理が
+   * `recorder.stop()` を待っている間に世代が進んでいたら、その
+   * 終了処理は破棄済みセッションのものなので、新しいリプレイ
+   * (または新しい録画) の状態には一切触れない。
+   */
+  private recordingGeneration = 0
+  /** 左上の「もどる」(Issue #235、BackButton 扱い)。 */ private readonly exitButton: BackButton
   private readonly unsubLanguage: () => void
   /**
    * レコーダの録画終了通知の購読解除関数 (Issue #345)。停止は
@@ -441,9 +662,19 @@ export class ReplayScene extends Container {
       () => this.stepForward()
     )
     this.nextButton = forward
+    // ハイライト行 (Issue #346): 棋譜行と同じ作法でスタックの
+    // 最上段に入る。ハイライト情報が渡されたリプレイでのみ表示する。
+    const highlightsBtn = this.makeButton(
+      t('replayHighlights'),
+      320,
+      HIGHLIGHT_BUTTON_MAX_DISPLAY_WIDTH_PX,
+      () => this.openHighlightPanel()
+    )
+    this.highlightButton = highlightsBtn
+    highlightsBtn.container.visible = false
+    this.addChild(highlightsBtn.container)
     // 棋譜ダウンロード行 (Issue #318): ラベルは i18n キー
-    // (kifuRow、「棋譜」/ KIFU) を使い、サイズは
-    // 原則として他の操作行と同じ OPERABLE_FONT_SIZE_PX (50px)。
+    // (kifuRow、「棋譜」/ KIFU) を使い、サイズは    // 原則として他の操作行と同じ OPERABLE_FONT_SIZE_PX (50px)。
     // ただし対戦リプレイだけは Issue #317 の波及修正でスコープ
     // 例外 45px になる (setReplay がスタイル対を差し替える、導出は
     // BATTLE_KIFU_FONT_SIZE_PX 参照)。タップしても再生状態には
@@ -482,6 +713,7 @@ export class ReplayScene extends Container {
       140,
       KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX,
       () => {
+        if (this.highlightPanelOpen || this.recordingClip !== null) return
         this.kifuYamlHandler?.()
       }
     )
@@ -543,6 +775,75 @@ export class ReplayScene extends Container {
     for (const b of [back, playPause, forward]) this.addChild(b.container)
     this.layoutControlStack()
 
+    // ハイライト一覧パネル (Issue #346): 盤面の上に重ねるオーバーレイ。
+    // 暗転はリザルトと同じ UI_BG の薄敷きで、行は右下スタックと同じ
+    // 作法 (枠なしテキスト行・右端アンカー) で並べる。閉じる導線は
+    // 戻りナビゲーション級 (左上 20px の「もどる」、BackButton)。
+    {
+      const dim = new Graphics()
+      dim
+        .rect(-VIEW_W / 2, -VIEW_H / 2, VIEW_W, VIEW_H)
+        .fill({ color: UI_BG, alpha: 0.55 })
+      // 暗転がタップを遮断する (レビュー S2): 既定の 'passive' では
+      // 下層のハイライト行へタップが透過し、パネル表示中に
+      // openHighlightPanel が再入してページが 0 へ戻ってしまう。
+      dim.eventMode = 'static'
+      dim.hitArea = new Rectangle(-VIEW_W / 2, -VIEW_H / 2, VIEW_W, VIEW_H)
+      this.highlightPanel.addChild(dim)
+      const close = new BackButton(() => this.closeHighlightPanel(), {
+        labelKey: 'back',
+      })
+      const navPos2 = backNavPosition(VIEW_W, VIEW_H)
+      close.x = navPos2.x
+      close.y = navPos2.y
+      this.panelCloseButton = close
+      this.highlightPanel.addChild(close)
+      for (let i = 0; i < HIGHLIGHT_PANEL_PAGE_SIZE; i++) {
+        const row = this.makeButton(
+          '',
+          640,
+          HIGHLIGHT_PANEL_ROW_MAX_DISPLAY_WIDTH_PX,
+          () => this.tapPanelRow(i)
+        )
+        this.panelRowButtons.push(row)
+        this.panelRowHighlights.push(null)
+        this.highlightPanel.addChild(row.container)
+      }
+      const none = new Text({
+        text: t('replayHighlightNone'),
+        style: buttonBaseStyle,
+      })
+      none.anchor.set(1, 0.5)
+      this.panelNoneText = none
+      this.highlightPanel.addChild(none)
+      const prevPage = this.makeButton(
+        t('replayHighlightPrevPage'),
+        300,
+        HIGHLIGHT_PANEL_PREV_BUTTON_MAX_DISPLAY_WIDTH_PX,
+        () => this.turnHighlightPage(-1)
+      )
+      this.panelPrevButton = prevPage
+      this.highlightPanel.addChild(prevPage.container)
+      const nextPage = this.makeButton(
+        t('replayHighlightNextPage'),
+        300,
+        HIGHLIGHT_PANEL_NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX,
+        () => this.turnHighlightPage(1)
+      )
+      this.panelNextButton = nextPage
+      this.highlightPanel.addChild(nextPage.container)
+      const shareAll = this.makeButton(
+        t('replayShareAll'),
+        640,
+        HIGHLIGHT_PANEL_SHARE_ALL_MAX_DISPLAY_WIDTH_PX,
+        () => this.startShareAllClips()
+      )
+      this.panelShareAllButton = shareAll
+      this.highlightPanel.addChild(shareAll.container)
+      this.highlightPanel.visible = false
+      this.addChild(this.highlightPanel)
+    }
+
     // 本シーンは main.ts が 1 度だけ生成して使い回すため、言語変更を
     // 購読して操作ボタンと表示中のステップ表示をその場で差し替える
     // (Issue #203 の購読と同じ流儀、Issue #199 でボタン化に追随)。
@@ -553,6 +854,15 @@ export class ReplayScene extends Container {
         : t('replayPause')
       this.nextButton.text.text = t('replayNext')
       this.kifuButton.text.text = t('kifuRow')
+      this.highlightButton.text.text =
+        this.recordingClip !== null
+          ? t('replayCreating')
+          : t('replayHighlights')
+      this.panelNoneText.text = t('replayHighlightNone')
+      this.panelPrevButton.text.text = t('replayHighlightPrevPage')
+      this.panelNextButton.text.text = t('replayHighlightNextPage')
+      this.panelShareAllButton.text.text = t('replayShareAll')
+      if (this.highlightPanelOpen) this.refreshHighlightPanel()
       // Issue #340: 判定幅は実測最大表示幅の定数 (全言語・全状態の
       // 最大) から決まるため、言語切替では引き直し不要。
       // 動画行のラベルは録画状態でも文言が変わるため、言語切替時は
@@ -624,13 +934,20 @@ export class ReplayScene extends Container {
    * それらの 50px 時点の定数 (棋譜 117.4 / 前へ 129.1 / 次へ 129.6)
    * は対戦時の実測最大 (105.7 / 105.9 / 106.3) の上側の上限に
    * なっており、全て下限未満のため引き直しは不要である。
+   * ハイライト行 (Issue #346、50px → 17px) も同じで、50px 時点の
+   * 定数 307.9 が対戦時の実測最大 104.7 の上側の上限になっており、
+   * 下限 320 未満のため引き直しは不要である。パネル行 (定数
+   * 580.0 / 下限 640) とページ送り行 (定数 269.1 / 269.6、
+   * 下限 300) はスタイル対の差し替え自体が無い。
    * 一時停止 / 再生行だけが、`setReplay` がスタイル対の差し替えに
    * 合わせて状態ごとの定数で引き直す。
    * 実測値と導出根拠は PREV_BUTTON_MAX_DISPLAY_WIDTH_PX 等の
+   * 定数コメント参照。現行フォントでは実測最大が全て下限未満の
+   * ため、全行とも判定は下限 (140 / 240 / 320 / 640 / 300) の
+   * まま変わらない。
    * 定数コメント参照。現行フォントでは動画行 (152.4 > 下限 140)
    * を除き実測最大が全て下限未満のため、判定は下限 (140 / 240)
-   * のまま変わらない。動画行の判定幅は 152.4 になる。
-   */
+   * のまま変わらない。動画行の判定幅は 152.4 になる。   */
   private applyButtonHitWidth(
     button: ControlButton,
     maxDisplayWidthPx: number
@@ -655,11 +972,13 @@ export class ReplayScene extends Container {
    * (`replayControlsStack` は最下行の下端基準で逆算するため)。
    */
   private layoutControlStack(): void {
-    // 動画行 (対応可能なときだけ) → 棋譜行 (ハンドラがあるときだけ)
-    // → 既存 3 行の順で上から積む。最下行基準の逆算のため、行が
-    // 増えても既存行の中心 y は変わらず、スタックは上へだけ伸びる。
+    // 動画行 (対応可能なときだけ) → ハイライト行 (ハイライトが
+    // 渡されたときだけ) → 棋譜行 (ハンドラがあるときだけ) → 既存
+    // 3 行の順で上から積む。最下行基準の逆算のため、行が増えても
+    // 既存行の中心 y は変わらず、スタックは上へだけ伸びる。
     const buttons: ControlButton[] = []
     if (this.videoSupported) buttons.push(this.videoButton)
+    if (this.highlights !== null) buttons.push(this.highlightButton)
     if (this.kifuYamlHandler !== null) buttons.push(this.kifuButton)
     buttons.push(this.prevButton, this.playPauseButton, this.nextButton)
     const stack = replayControlsStack(
@@ -693,9 +1012,29 @@ export class ReplayScene extends Container {
     initialStates: GameState[],
     snapshots: GameState[][],
     onKifuYaml?: () => void,
-    outcomes?: readonly ComputedMoveOutcome[]
+    outcomes?: readonly ComputedMoveOutcome[],
+    extras?: ReplayExtras
   ): void {
-    // 差し替え時は、録画中なら先に停止を開始する (Issue #345:
+    // 録画セッションの世代を進め、非同期で完了待ちの録画終了処理が
+    // あっても新しいリプレイの状態を書き換えないようにする。
+    this.recordingGeneration++
+    // 録画中だったクリップは破棄する (新しいリプレイへ切り替わる)。
+    if (this.recordingClip !== null) {
+      this.recordingClip = null
+      void this.opts.clipRecorder?.stop().catch(() => undefined)
+      this.highlightButton.text.text = t('replayHighlights')
+    }
+    // 新しいリプレイは一括状態を持たないのでフィールドは落とす。
+    // ただし stop() 待ち中の一括終了処理は、await の前に退避した
+    // batch を正として完遂する (finishClipRecording 参照) ため、
+    // この null 化で作成済み分が失われることはない。終了処理側も
+    // 自分の退避分と同一のときだけフィールドを落とし、こちらで
+    // 始まった新しい状態には触れない。
+    this.clipBatch = null
+    this.closeHighlightPanel()
+    this.highlights = extras?.highlights ?? null
+    this.highlightButton.container.visible = this.highlights !== null
+    // 差し替え時は、動画録画中なら先に停止を開始する (Issue #345:
     // 録画した対局の動画を、別のリプレイ表示で失わない。保存は
     // 停止完了時に非同期で完了する)。
     this.stopVideoRecording()
@@ -739,6 +1078,11 @@ export class ReplayScene extends Container {
       battle ? battleKifuHoverStyle : buttonHoverStyle
     )
     applyRowStyle(
+      this.highlightButton,
+      battle ? battleHighlightBaseStyle : buttonBaseStyle,
+      battle ? battleHighlightHoverStyle : buttonHoverStyle
+    )
+    applyRowStyle(
       this.videoButton,
       battle ? battleVideoBaseStyle : buttonBaseStyle,
       battle ? battleVideoHoverStyle : buttonHoverStyle
@@ -751,10 +1095,11 @@ export class ReplayScene extends Container {
       )
     }
     // Issue #340: 一時停止 / 再生行は状態ごとの定数で判定幅を
-    // 引き直す。棋譜行・前へ / 次へ行もスタイル対は差し替わるが、
-    // それらの 50px 時点の定数 (117.4 / 129.1 / 129.6) が対戦時の
-    // 実測最大 (105.7 / 105.9 / 106.3) の上側の上限になっており、
-    // 全て下限未満のため引き直しは不要である。
+    // 引き直す。棋譜行・前へ / 次へ行・ハイライト行もスタイル対は
+    // 差し替わるが、それらの 50px 時点の定数 (117.4 / 129.1 /
+    // 129.6 / 307.9) が対戦時の実測最大 (105.7 / 105.9 / 106.3 /
+    // 104.7) の上側の上限になっており、全て下限未満のため
+    // 引き直しは不要である。
     this.applyButtonHitWidth(
       this.playPauseButton,
       battle
@@ -791,6 +1136,8 @@ export class ReplayScene extends Container {
     }
     this.buildNixieDisplays(playerCount, boardW, boardH)
     this.showStep()
+    // ハイライトパネルは常に最前面に保つ (表示器より上)。
+    this.addChild(this.highlightPanel)
   }
 
   /**
@@ -908,6 +1255,51 @@ export class ReplayScene extends Container {
     return this.kifuYamlHandler !== null
   }
 
+  /** ハイライト行 (テスト・観測用、Issue #346)。 */
+  get highlightsButton(): ControlButton {
+    return this.highlightButton
+  }
+
+  /** 現在のリプレイにハイライト行が出ているか (Issue #346)。 */
+  get hasHighlights(): boolean {
+    return this.highlights !== null
+  }
+
+  /** 現在のハイライト一覧 (テスト・観測用、Issue #346)。 */
+  get currentHighlights(): readonly ReplayHighlight[] | null {
+    return this.highlights
+  }
+
+  /** ハイライト一覧パネルが開いているか (Issue #346)。 */
+  get isHighlightPanelOpen(): boolean {
+    return this.highlightPanelOpen
+  }
+
+  /** ハイライト一覧パネルの現在のページ (0 始まり、Issue #346)。 */
+  get highlightPanelPageIndex(): number {
+    return this.highlightPanelPage
+  }
+
+  /** ハイライト一覧パネルの行ボタン (テスト・観測用、Issue #346)。 */
+  get highlightPanelButtons(): ControlButton[] {
+    return this.panelRowButtons
+  }
+
+  /** ハイライト一覧パネルの「全部シェア」行 (テスト・観測用、Issue #346)。 */
+  get highlightPanelShareAllButton(): ControlButton {
+    return this.panelShareAllButton
+  }
+
+  /** ハイライト一覧パネルの閉じるボタン (テスト・観測用、Issue #346)。 */
+  get highlightPanelCloseButton(): BackButton {
+    return this.panelCloseButton
+  }
+
+  /** クリップ録画中か (Issue #346)。 */
+  get isRecordingClip(): boolean {
+    return this.recordingClip !== null
+  }
+
   /** 現在のステップ番号 (0 = 初期局面)。 */
   get currentStep(): number {
     return this.stepIndex
@@ -925,6 +1317,7 @@ export class ReplayScene extends Container {
 
   /** 自動送りの一時停止 / 再開を切り替える。 */
   togglePlayPause(): void {
+    if (this.highlightPanelOpen || this.recordingClip !== null) return
     this.setPaused(!this.paused)
   }
 
@@ -940,8 +1333,17 @@ export class ReplayScene extends Container {
    * 録画中でなければ、step 0 へ戻して自動再生しながら録画を開始
    * する。開始に失敗した場合は状態を一切変えない (先に開始を試し、
    * 成功してからステップと再生状態を動かす)。
+   *
+   * #345 の動画録画と #346 のクリップ作成は相互排他 (Issue #346
+   * レビュー M1): クリップ作成中 (単発・一括とも) は動画行を受け
+   * 付けない — step 0 へのシーク + MediaRecorder 開始が作成中
+   * クリップのタイムラインを壊すため。パネル表示中も同様 (動画行
+   * は暗転の下層で通常は届かないが、入口でも二重に守る)。録画中
+   * はパネルは開いておらずクリップ作成も始まっていないため、
+   * この入口ガードが停止の経路を塞ぐことはない。
    */
   toggleVideoRecording(): void {
+    if (this.highlightPanelOpen || this.recordingClip !== null) return
     if (!this.videoSupported) return
     if (this.isVideoRecording) {
       this.stopVideoRecording()
@@ -980,6 +1382,10 @@ export class ReplayScene extends Container {
    * (保存は停止完了時に非同期で完了する)。
    */
   private handleExit(): void {
+    // ハイライトパネル表示中・クリップ作成中は離脱しない
+    // (Issue #346: パネルはパネル側の「もどる」で閉じ、クリップ
+    // 作成は完了まで待つ)。
+    if (this.highlightPanelOpen || this.recordingClip !== null) return
     this.stopVideoRecording()
     this.opts.onExit()
   }
@@ -1016,6 +1422,7 @@ export class ReplayScene extends Container {
    * 動けるかどうかを見てポーズを省くことはしない。
    */
   stepForward(): void {
+    if (this.highlightPanelOpen || this.recordingClip !== null) return
     this.setPaused(true)
     this.advanceStep()
   }
@@ -1025,6 +1432,7 @@ export class ReplayScene extends Container {
    * と同じ (無条件の `setPaused(true)` を含む)。
    */
   stepBack(): void {
+    if (this.highlightPanelOpen || this.recordingClip !== null) return
     this.setPaused(true)
     this.retreatStep()
   }
@@ -1077,8 +1485,17 @@ export class ReplayScene extends Container {
    * 盤面の描画更新 (水面・泡などの演出) は一時停止中も続ける。
    */
   update(deltaMS: number): void {
-    if (this.steps.length > 0 && !this.paused) {
-      if (this.stepIndex < this.steps.length - 1) {
+    if (this.steps.length > 0 && !this.paused && !this.highlightPanelOpen) {
+      if (
+        this.recordingClip !== null &&
+        this.stepIndex >= this.recordingClip.endStep
+      ) {
+        // 録画の末尾の余韻: 終了ステップを 1 間隔ぶん保持してから止める。
+        this.recordingClip.tailMs += deltaMS
+        if (this.recordingClip.tailMs >= REPLAY_STEP_INTERVAL_MS) {
+          void this.finishClipRecording()
+        }
+      } else if (this.stepIndex < this.steps.length - 1) {
         this.elapsedSinceStepMs += deltaMS
         if (this.elapsedSinceStepMs >= REPLAY_STEP_INTERVAL_MS) {
           this.advanceStep()
@@ -1116,6 +1533,11 @@ export class ReplayScene extends Container {
   /** KeyboardManager の購読: ←/→ でステップ、Esc で終了 (画面に注記は出さない)。 */
   attachInputs(keyboard: KeyboardManager): () => void {
     const handler = (cmd: KeyboardCommand): void => {
+      if (this.highlightPanelOpen) {
+        if (cmd === 'cancel') this.closeHighlightPanel()
+        return
+      }
+      if (this.recordingClip !== null) return
       switch (cmd) {
         case 'right':
         case 'confirm':
@@ -1134,6 +1556,413 @@ export class ReplayScene extends Container {
       }
     }
     return keyboard.onCommand(handler)
+  }
+
+  // --------------------------------------------------------------------
+  // ハイライト一覧とクリップ書き出し (Issue #346)
+  // --------------------------------------------------------------------
+
+  /** ハイライト一覧パネルを開く。 */
+  openHighlightPanel(): void {
+    // 表示中の再入はページをリセットしない (レビュー S2、暗転の
+    // タップ遮断と併せた二重の防御)。
+    if (this.highlightPanelOpen) return
+    if (this.highlights === null || this.recordingClip !== null) return
+    // #345 の動画録画中はハイライト導線を受け付けない (Issue #346
+    // レビュー M1、相互排他): パネルの暗転オーバーレイ自体が
+    // 録画中の動画へ写り込むため、開くこと自体を止める。
+    if (this.isVideoRecording) return
+    this.highlightPanelPage = 0
+    this.highlightPanelOpen = true
+    this.highlightPanel.visible = true
+    this.refreshHighlightPanel()
+  }
+
+  /** ハイライト一覧パネルを閉じる。 */
+  closeHighlightPanel(): void {
+    this.highlightPanelOpen = false
+    this.highlightPanel.visible = false
+  }
+
+  private highlightPageCount(): number {
+    const count = this.highlights?.length ?? 0
+    return Math.max(1, Math.ceil(count / HIGHLIGHT_PANEL_PAGE_SIZE))
+  }
+
+  private turnHighlightPage(delta: number): void {
+    const next = this.highlightPanelPage + delta
+    if (next < 0 || next >= this.highlightPageCount()) return
+    this.highlightPanelPage = next
+    this.refreshHighlightPanel()
+  }
+
+  private tapPanelRow(index: number): void {
+    const highlight = this.panelRowHighlights[index]
+    if (highlight) this.selectHighlight(highlight)
+  }
+
+  /**
+   * パネルの行を現在のページで組み直す。
+   * 行は右下スタックと同じ作法で右端アンカーに並び、最下行の下端を
+   * 基準に上へ伸びる。行サイズは 50px のまま: 最長ラベル
+   * (対戦・ピンチ脱出・en「P2 PINCH ESCAPE 59:59」、M:SS 時点の
+   * 実測) でも 50px 時点の実測 580.0px でビュー幅 (800px) の
+   * 内側に収まるため、スコープ例外は要らない (DESIGN.md §3
+   * 参照)。レビュー N2 で時刻は M:SS.t 形式になった。受入再実測
+   * では M:SS.t 形の最長ラベルがフォールバックフォント系で
+   * 633.6px (正準系換算 ≈606px) だったため、下限は 640 へ
+   * 引き上げたが、判定は下限のまま変わらない。
+   */
+  private refreshHighlightPanel(): void {
+    const highlights = this.highlights ?? []
+    const battle = this.boards.length === 2
+    const start = this.highlightPanelPage * HIGHLIGHT_PANEL_PAGE_SIZE
+    const pageItems = highlights.slice(start, start + HIGHLIGHT_PANEL_PAGE_SIZE)
+    const rows: {
+      x: number
+      y: number
+      set: (x: number, y: number) => void
+    }[] = []
+    pageItems.forEach((highlight, i) => {
+      const button = this.panelRowButtons[i]
+      button.container.visible = true
+      button.text.text = highlightRowLabel(highlight, battle)
+      this.panelRowHighlights[i] = highlight
+      rows.push({
+        x: 0,
+        y: 0,
+        set: (x, y) => {
+          button.container.x = x
+          button.container.y = y
+        },
+      })
+    })
+    for (let i = pageItems.length; i < this.panelRowButtons.length; i++) {
+      this.panelRowButtons[i].container.visible = false
+      this.panelRowHighlights[i] = null
+    }
+    this.panelNoneText.visible = highlights.length === 0
+    if (highlights.length === 0) {
+      const none = this.panelNoneText
+      rows.push({
+        x: 0,
+        y: 0,
+        set: (x, y) => {
+          none.x = x
+          none.y = y
+        },
+      })
+    }
+    // 「全部シェア」行 (Issue #346 計画追加): ハイライトが 2 件
+    // 以上で、GIF レコーダがあるときだけ出す (1 件では個別の
+    // 書き出しと重複するため。判断は DESIGN.md §3 に記録)。
+    const shareAllButton = this.panelShareAllButton
+    const showShareAll =
+      highlights.length >= 2 && this.opts.clipRecorder != null
+    shareAllButton.container.visible = showShareAll
+    if (showShareAll) {
+      rows.push({
+        x: 0,
+        y: 0,
+        set: (x, y) => {
+          shareAllButton.container.x = x
+          shareAllButton.container.y = y
+        },
+      })
+    }
+    const pageCount = this.highlightPageCount()
+    const showPrev = this.highlightPanelPage > 0
+    const showNext = this.highlightPanelPage < pageCount - 1
+    this.panelPrevButton.container.visible = showPrev
+    this.panelNextButton.container.visible = showNext
+    for (const [button, show] of [
+      [this.panelPrevButton, showPrev],
+      [this.panelNextButton, showNext],
+    ] as const) {
+      if (!show) continue
+      rows.push({
+        x: 0,
+        y: 0,
+        set: (x, y) => {
+          button.container.x = x
+          button.container.y = y
+        },
+      })
+    }
+    const stack = replayControlsStack(
+      VIEW_W,
+      VIEW_H,
+      CONTROL_HIT_HEIGHT_PX,
+      rows.length
+    )
+    rows.forEach((row, i) => row.set(stack.rightX, stack.rowCenterYs[i]))
+  }
+
+  /**
+   * ハイライトを 1 件選ぶ (Issue #346)。
+   *
+   * パネルを閉じ、GIF レコーダがある場合は場面の
+   * {@link CLIP_BEFORE_STEPS} 手前へシークしてキャプチャ開始 +
+   * 自動再生し、{@link CLIP_AFTER_STEPS} 手後まで進んだら
+   * (末尾の余韻の後) 止めて GIF を書き出す (シェアが基本、
+   * 未対応ではダウンロード)。レコーダが無い環境ではクリップ
+   * 書き出しを行わず、その場面へシークして一時停止するだけである。
+   */
+  selectHighlight(highlight: ReplayHighlight): void {
+    if (this.recordingClip !== null) return
+    // 動画録画中は受け付けない (Issue #346 レビュー M1、相互排他):
+    // シーク + 自動再生が録画中の動画を壊す。パネル経由では録画中
+    // にパネル自体が開かないため通常は届かないが、入口でも守る。
+    if (this.isVideoRecording) return
+    this.closeHighlightPanel()
+    if (this.steps.length === 0) return
+    if (!this.opts.clipRecorder) {
+      this.stepIndex = Math.min(highlight.stepIndex, this.steps.length - 1)
+      this.setPaused(true)
+      this.showStep()
+      return
+    }
+    this.beginClip(highlight, null)
+  }
+
+  /**
+   * 「全部シェア」行のタップ (Issue #346 計画追加)。パネルを閉じ、
+   * 全ハイライトの GIF を順に作成してから、まとめて 1 回で共有
+   * する (フォールバックは ZIP 1 ファイルのダウンロード)。
+   * 作成中はハイライト行のラベルに進捗 (作成中 n/総数) を出す。
+   * 終わったら最後に作成したハイライトのステップで一時停止する。
+   */
+  startShareAllClips(): void {
+    if (this.recordingClip !== null) return
+    // 動画録画中は受け付けない (Issue #346 レビュー M1、相互排他、
+    // selectHighlight と同じ理由)。
+    if (this.isVideoRecording) return
+    const highlights = this.highlights
+    if (highlights === null || highlights.length < 2) return
+    if (!this.opts.clipRecorder) return
+    this.closeHighlightPanel()
+    if (this.steps.length === 0) return
+    const [first, ...rest] = highlights
+    const batch = {
+      queue: [...rest],
+      files: [] as { highlight: ReplayHighlight; blob: Blob }[],
+      total: highlights.length,
+      done: 0,
+    }
+    this.clipBatch = batch
+    this.beginClip(first, batch)
+  }
+
+  /**
+   * クリップ作成を 1 件開始する (Issue #346)。場面の
+   * {@link CLIP_BEFORE_STEPS} 手前へシークしてレコーダ開始 + 自動
+   * 再生し、{@link CLIP_AFTER_STEPS} 手後まで進んだら (末尾の余韻の
+   * 後) `finishClipRecording` が止めて書き出す。`batch` が渡された
+   * 場合は一括作成の 1 件として扱い、ラベルに進捗を出す。
+   * レコーダの開始に失敗した場合はその場面へシークして一時停止
+   * するだけに倒し、一括作成は中断する。ただし一括作成の途中で
+   * 失敗した場合は、作成済みの `batch.files` を黙って捨てない:
+   * 世代 stale 時の一括 (レビュー N3、`finishClipRecording` 参照)
+   * と同じ扱いで、蓄積済みファイルがある場合は
+   * `deliverClipBatch` の経路で完遂させる (世代が現行なら
+   * share を試み、ダメなら ZIP ダウンロード。世代が stale なら
+   * ZIP ダウンロード)。ファイルが 0 件なら何も渡さない。
+   * その後に従来どおりの状態復帰 (シーク + 一時停止、ラベル
+   * 復帰) を行う。
+   */
+  private beginClip(
+    highlight: ReplayHighlight,
+    batch: typeof this.clipBatch
+  ): void {
+    const recorder = this.opts.clipRecorder
+    if (!recorder) return
+    const startStep = Math.max(0, highlight.stepIndex - CLIP_BEFORE_STEPS)
+    const endStep = Math.min(
+      this.steps.length - 1,
+      highlight.stepIndex + CLIP_AFTER_STEPS
+    )
+    if (!recorder.start()) {
+      if (batch !== null) this.clipBatch = null
+      if (batch !== null && batch.files.length > 0) {
+        // 一括作成の途中失敗: 作成済み分を完遂させてから状態復帰
+        // する (上の doc コメント参照)。書き出しの完了待ちの間に
+        // 世代が進んでいたら、新しいリプレイの状態には触れない
+        // (書き出し自体は ZIP に落として完遂する)。
+        const generation = this.recordingGeneration
+        void (async () => {
+          await this.deliverClipBatch(
+            batch.files,
+            recorder.extension,
+            generation === this.recordingGeneration
+          )
+          if (generation !== this.recordingGeneration) return
+          this.highlightButton.text.text = t('replayHighlights')
+          this.stepIndex = Math.min(highlight.stepIndex, this.steps.length - 1)
+          this.setPaused(true)
+          this.showStep()
+        })()
+        return
+      }
+      this.stepIndex = Math.min(highlight.stepIndex, this.steps.length - 1)
+      this.setPaused(true)
+      this.showStep()
+      return
+    }
+    // 新しい録画セッションとして世代を進める (完了待ちの旧終了処理が
+    // あれば、それを stale として新しい録画へ触れさせない)。
+    this.recordingGeneration++
+    this.recordingClip = { highlight, endStep, tailMs: 0 }
+    this.highlightButton.text.text =
+      batch !== null
+        ? `${t('replayCreating')} ${batch.done + 1}/${batch.total}`
+        : t('replayCreating')
+    this.stepIndex = startStep
+    this.setPaused(false)
+    this.showStep()
+  }
+
+  /**
+   * 作成した GIF 1 件を書き出す (Issue #346 計画追加: シェアが基本)。
+   * ファイル共有が可能なら `navigator.share` で OS のシェアシートを
+   * 開き、未対応 / それ以外の失敗ではダウンロードへフォールバック
+   * する。ユーザーのキャンセルでは何もしない。
+   */
+  private async deliverClip(
+    highlight: ReplayHighlight,
+    blob: Blob,
+    extension: string,
+    allowShare: boolean
+  ): Promise<void> {
+    const filename = clipFilename(highlight, extension)
+    // 世代が進んでいる (作成中に setReplay された) 場合はシェア
+    // シートを出さず、ダウンロードに落とす (レビュー N3: 古い
+    // リプレイのシェアシートを不意に出さない。作成自体は完遂する)。
+    if (allowShare) {
+      const file = new File([blob], filename, { type: 'image/gif' })
+      const outcome = await shareFiles([file])
+      if (outcome !== 'unsupported' && outcome !== 'failed') return
+    }
+    try {
+      downloadBlobFile(filename, blob)
+    } catch {
+      // ダウンロードの失敗で再生状態の復帰を妨げない。
+    }
+  }
+
+  /**
+   * 一括作成した GIF 群を書き出す (Issue #346 計画追加)。全 File を
+   * 1 回の共有に渡し、未対応 / それ以外の失敗では ZIP 1 ファイル
+   * (無圧縮 STORE、`amanuma-highlights.zip`) のダウンロードへ
+   * フォールバックする。ユーザーのキャンセルでは何もしない。
+   */
+  private async deliverClipBatch(
+    files: { highlight: ReplayHighlight; blob: Blob }[],
+    extension: string,
+    allowShare: boolean
+  ): Promise<void> {
+    if (files.length === 0) return
+    // 世代が進んでいる場合は単発と同じくシェアシートを出さず、
+    // ZIP ダウンロードに落とす (レビュー N3)。
+    if (allowShare) {
+      const fileObjs = files.map(
+        ({ highlight, blob }) =>
+          new File([blob], clipFilename(highlight, extension), {
+            type: 'image/gif',
+          })
+      )
+      const outcome = await shareFiles(fileObjs)
+      if (outcome !== 'unsupported' && outcome !== 'failed') return
+    }
+    try {
+      const entries: { name: string; data: Uint8Array }[] = []
+      for (const { highlight, blob } of files) {
+        entries.push({
+          name: clipFilename(highlight, extension),
+          data: new Uint8Array(await blob.arrayBuffer()),
+        })
+      }
+      const zip = createStoreZip(entries)
+      downloadBlobFile(
+        'amanuma-highlights.zip',
+        new Blob([zip.buffer as ArrayBuffer], { type: 'application/zip' })
+      )
+    } catch {
+      // ZIP 化・ダウンロードの失敗で再生状態の復帰を妨げない。
+    }
+  }
+
+  /** 録画を止めて書き出し、ハイライトのステップへ戻す。 */
+  private async finishClipRecording(): Promise<void> {
+    const clip = this.recordingClip
+    const recorder = this.opts.clipRecorder
+    if (clip === null || !recorder) return
+    const generation = this.recordingGeneration
+    // 一括文脈は stop() を await する前に退避し、以降の分岐・完遂は
+    // 退避した batch を正として進める。待ち中に setReplay されると
+    // this.clipBatch は null になる (新しいリプレイは一括状態を
+    // 持たない、setReplay 参照) が、この終了処理が完遂すべき
+    // 旧 batch は退避分に残っているため、世代チェックと合わせて
+    // stale 一括分岐 (ZIP で完遂) へ到達できる。フィールド側の
+    // 後片付けは、まだ自分の退避分を指しているときだけ行う
+    // (待ち中に始まった新しい一括の状態を消さないため)。
+    const batch = this.clipBatch
+    // 再入防止: 先に録画状態を落としてから非同期の停止を待つ。
+    this.recordingClip = null
+    this.highlightButton.text.text = t('replayHighlights')
+    let blob: Blob | null = null
+    try {
+      blob = await recorder.stop()
+    } catch {
+      blob = null
+    }
+    if (batch !== null) {
+      batch.done++
+      if (blob !== null) batch.files.push({ highlight: clip.highlight, blob })
+      // 停止待ちの間に setReplay で世代が進んでいたら、一括作成は
+      // 破棄済みセッションのものである: 続きは作らず、状態にも
+      // 触れない。作成済み分はシェアシートを出さず ZIP
+      // ダウンロードに落として完遂する (レビュー N3)。
+      if (generation !== this.recordingGeneration) {
+        if (this.clipBatch === batch) this.clipBatch = null
+        await this.deliverClipBatch(batch.files, recorder.extension, false)
+        return
+      }
+      const next = batch.queue.shift()
+      if (next !== undefined) {
+        this.beginClip(next, batch)
+        return
+      }
+      if (this.clipBatch === batch) this.clipBatch = null
+      await this.deliverClipBatch(batch.files, recorder.extension, true)
+      if (generation !== this.recordingGeneration) return
+      if (this.steps.length > 0) {
+        this.stepIndex = Math.min(
+          clip.highlight.stepIndex,
+          this.steps.length - 1
+        )
+      }
+      this.setPaused(true)
+      this.showStep()
+      return
+    }
+    if (blob !== null) {
+      await this.deliverClip(
+        clip.highlight,
+        blob,
+        recorder.extension,
+        generation === this.recordingGeneration
+      )
+    }
+    // 停止待ちの間に setReplay (または新しい録画の開始) で世代が
+    // 進んでいたら、この終了処理は破棄済みセッションのものである:
+    // 新しいリプレイの stepIndex・ポーズ (行ラベル含む) には触れない。
+    // 書き出し自体は従来どおり行う。
+    if (generation !== this.recordingGeneration) return
+    if (this.steps.length > 0) {
+      this.stepIndex = Math.min(clip.highlight.stepIndex, this.steps.length - 1)
+    }
+    this.setPaused(true)
+    this.showStep()
   }
 
   private showStep(): void {
