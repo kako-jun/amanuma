@@ -782,8 +782,8 @@ export class PlayerBoard extends Container {
     }
 
     // Next 表示 (Issue #68): 盤面の右外に次の 2 つをラベルなしで縦に並べる
-    // (Issue #73)。対戦時は P1 のパネルが 2 盤面間の余白 (BATTLE_BOARD_GAP_PX = 96px、
-    // layout.ts) の中に置かれる。
+    // (Issue #73)。対戦時は P1 のパネルが 2 盤面間の余白 (BATTLE_BOARD_GAP_PX = 124px、
+    // layout.ts、Issue #317 で 96 → 124) の中に置かれる。
     if (this.nextPanel) {
       this.nextPanel.destroy({ children: true })
       this.nextPanel = null

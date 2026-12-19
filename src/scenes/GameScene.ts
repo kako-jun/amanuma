@@ -266,16 +266,23 @@ export class GameScene {
    * (`scoreDisplayFitScale` / `NixieScoreDisplay.fitToBandHeight`)。
    * Issue #241 の台座撤去で自然高さは 71px になり、Issue #42 の
    * 補助行で 94px になったが、現在のビューでは landscape (帯
-   * ≈95.8px) / portrait とも帯が十分に広く、スケールは 1 のままになる。
+   * ≈95.8px) / portrait とも帯が十分に広く、帯フィット自体は 1 の
+   * ままになる。ただし portrait では Issue #317 の追加指示で
+   * スポーン空域との非重なりのため、呼び出し側 (main.ts の
+   * `placeSingleBoard`) が `maxScale` に 0.85
+   * (`singleNixieScaleMaxForMode`) を渡し、実効スケールはそちらで
+   * 抑えられる。本メソッドの既定は 1 で、もう 1 つの呼び出し
+   * (app.screen 経路) は従来通り上限なし。
    */
   layoutScoreDisplay(
     viewWidthPx: number,
     boardViewX: number,
-    boardViewY: number
+    boardViewY: number,
+    maxScale = 1
   ): void {
     const pos = scoreDisplayAnchor(viewWidthPx, boardViewX, boardViewY)
     // 帯 = 盤面上端 (boardViewY) − 表示上端 (SCORE_TOP_PX)。
-    this.scoreDisplay.fitToBandHeight(boardViewY - SCORE_TOP_PX)
+    this.scoreDisplay.fitToBandHeight(boardViewY - SCORE_TOP_PX, maxScale)
     // アンカーは表示器の右上。コンポーネントの原点は左上なので、
     // ユニット幅だけ左へずらす (寸法は nixieUnitLayout が決める。
     // unitWidth は帯フィット適用後の実効幅)。
