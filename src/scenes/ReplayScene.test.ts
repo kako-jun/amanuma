@@ -3383,27 +3383,27 @@ describe('ハイライトのラベルとファイル名 (Issue #346)', () => {
     setLanguage('ja')
   })
 
-  it('RP346-26: highlightRowLabel は ja で「3連鎖 1:05」形式、対戦では P1/P2 前缀', () => {
+  it('RP346-26: highlightRowLabel は ja で「3連鎖 1:05.0」形式、対戦では P1/P2 前缀', () => {
     const hl = hlOf({ chainLevel: 3, elapsedMs: 65000 })
-    expect(highlightRowLabel(hl, false)).toBe('3連鎖 1:05')
-    expect(highlightRowLabel(hl, true)).toBe('P1 3連鎖 1:05')
+    expect(highlightRowLabel(hl, false)).toBe('3連鎖 1:05.0')
+    expect(highlightRowLabel(hl, true)).toBe('P1 3連鎖 1:05.0')
     expect(
       highlightRowLabel(
         hlOf({ player: 1, chainLevel: 3, elapsedMs: 65000 }),
         true
       )
-    ).toBe('P2 3連鎖 1:05')
+    ).toBe('P2 3連鎖 1:05.0')
   })
 
   it('RP346-27: セブンランは数字列 777/7777/77777、ピンチは辞書ラベル', () => {
     const run = (len: number) =>
       hlOf({ kind: 'sevenRun', chainLevel: undefined, sevenRunLength: len })
-    expect(highlightRowLabel(run(3), false)).toBe('777 0:00')
-    expect(highlightRowLabel(run(4), false)).toBe('7777 0:00')
-    expect(highlightRowLabel(run(5), false)).toBe('77777 0:00')
+    expect(highlightRowLabel(run(3), false)).toBe('777 0:00.0')
+    expect(highlightRowLabel(run(4), false)).toBe('7777 0:00.0')
+    expect(highlightRowLabel(run(5), false)).toBe('77777 0:00.0')
     expect(
       highlightRowLabel(hlOf({ kind: 'pinch', chainLevel: undefined }), false)
-    ).toBe('ピンチ脱出 0:00')
+    ).toBe('ピンチ脱出 0:00.0')
   })
 
   it('RP346-28: en では英語ラベルになり、言語切替でパネル表示中もその場で差し替わる', () => {
@@ -3413,13 +3413,13 @@ describe('ハイライトのラベルとファイル名 (Issue #346)', () => {
       highlights: [hl],
     })
     scene.openHighlightPanel()
-    expect(scene.highlightPanelButtons[0].text.text).toBe('3連鎖 1:05')
+    expect(scene.highlightPanelButtons[0].text.text).toBe('3連鎖 1:05.0')
     setLanguage('en')
-    expect(highlightRowLabel(hl, false)).toBe('3 CHAIN 1:05')
+    expect(highlightRowLabel(hl, false)).toBe('3 CHAIN 1:05.0')
     expect(
       highlightRowLabel(hlOf({ kind: 'pinch', chainLevel: undefined }), false)
-    ).toBe('PINCH ESCAPE 0:00')
-    expect(scene.highlightPanelButtons[0].text.text).toBe('3 CHAIN 1:05')
+    ).toBe('PINCH ESCAPE 0:00.0')
+    expect(scene.highlightPanelButtons[0].text.text).toBe('3 CHAIN 1:05.0')
     scene.destroy()
   })
 
@@ -3442,10 +3442,10 @@ describe('ハイライトのラベルとファイル名 (Issue #346)', () => {
   })
 
   it('RP346-31: formatHighlightTime の境界 (0 / 59,999 / 60,000 / 61,999)', () => {
-    expect(formatHighlightTime(0)).toBe('0:00')
-    expect(formatHighlightTime(59999)).toBe('0:59')
-    expect(formatHighlightTime(60000)).toBe('1:00')
-    expect(formatHighlightTime(61999)).toBe('1:01')
+    expect(formatHighlightTime(0)).toBe('0:00.0')
+    expect(formatHighlightTime(59999)).toBe('0:59.9')
+    expect(formatHighlightTime(60000)).toBe('1:00.0')
+    expect(formatHighlightTime(61999)).toBe('1:01.9')
   })
 
   it('RP346-32: clipFilename は amanuma-clip-chain-1m05s0.webm 形式 (1/10 秒桁つき)、負値・未設定は 0m00s0', () => {

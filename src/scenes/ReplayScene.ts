@@ -109,7 +109,6 @@ import { BackButton } from './BackButton'
 import { t } from '../lib/i18n'
 import { onLanguageChange } from '../lib/language'
 import { sevenRunLabel, type ReplayHighlight } from '../kifu/highlights'
-import { formatElapsedMs } from '../game/scoreDisplay'
 import { downloadBlobFile } from '../kifu/download'
 import type { ReplayGifRecorderLike } from '../replay/gifClipRecorder'
 import { shareFiles } from '../replay/shareFiles'
@@ -214,6 +213,10 @@ const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
  * - ハイライト一覧パネルの行: ラベルは種類 + 経過時間で組み立つ
  *   ため、最長ラベル (対戦・ピンチ脱出・en 'P2 PINCH ESCAPE
  *   59:59') の実測 580.0px を最大とする。下限 620 未満。
+ *   レビュー N2 でラベルの時刻は M:SS.t 形式 (1/10 秒桁つき)
+ *   になったが、580.0 は M:SS 時点の実測値のまま据え置く:
+ *   追加の 2 文字ぶん広がっても下限 620 の内側に収まるため
+ *   判定は不変である (再実測は検収時に行う)。
  * - パネルのページ送り行: ja「前のページ」「次のページ」=
  *   249.0px / en 'PREV PAGE' = 269.1px / 'NEXT PAGE' = 269.6px。
  *   最大は前ページ 269.1 / 次ページ 269.6 で下限 300 未満。
@@ -349,9 +352,24 @@ export const HIGHLIGHT_PANEL_SHARE_ALL_MAX_DISPLAY_WIDTH_PX = 300.0
 /** ハイライト一覧パネルの 1 ページあたりの最大行数 (Issue #346)。 */
 export const HIGHLIGHT_PANEL_PAGE_SIZE = 5
 
-/** 経過時間を M:SS 表記にする (ミリ秒部は落とす、Issue #346)。 */
+/**
+ * 経過時間を M:SS.t 表記にする (1/10 秒を常時 1 桁、Issue #346、
+ * レビュー N2 で M:SS から変更)。
+ *
+ * 1 秒粒度では同種・隣接ステップ (例: step5 の 0:04 と step6 の
+ * 0:04) のラベルが完全同文になり区別できない。ハイライト時刻は
+ * 800ms 刻みのため 1/10 秒桁まで見れば必ず一意になる
+ * ({@link clipFilename} の時刻形式と揃える)。
+ */
 export function formatHighlightTime(elapsedMs: number): string {
-  return formatElapsedMs(elapsedMs).replace(/\.\d+$/, '')
+  const totalTenths =
+    Number.isFinite(elapsedMs) && elapsedMs > 0
+      ? Math.floor(elapsedMs / 100)
+      : 0
+  const minutes = Math.floor(totalTenths / 600)
+  const seconds = String(Math.floor(totalTenths / 10) % 60).padStart(2, '0')
+  const tenths = totalTenths % 10
+  return `${minutes}:${seconds}.${tenths}`
 }
 
 /**
@@ -386,8 +404,8 @@ export function highlightRowLabel(
  * 同種ハイライトのファイル名が完全一致し、一括 ZIP に同名
  * エントリが 2 件入る (share の File 配列も同名重複になる)。
  * 800ms 刻みの時刻は 1/10 秒桁まで見れば必ず一意になる。
- * パネル行ラベルの時刻表示 (M:SS) は表示上の粒度として
- * 1 秒粒度のまま変えない。
+ * パネル行ラベルの時刻表示も同じ理由で M:SS.t 形式に揃える
+ * ({@link formatHighlightTime}、レビュー N2)。
  */
 export function clipFilename(
   highlight: ReplayHighlight,
@@ -1307,8 +1325,17 @@ export class ReplayScene extends Container {
    * 録画中でなければ、step 0 へ戻して自動再生しながら録画を開始
    * する。開始に失敗した場合は状態を一切変えない (先に開始を試し、
    * 成功してからステップと再生状態を動かす)。
+   *
+   * #345 の動画録画と #346 のクリップ作成は相互排他 (Issue #346
+   * レビュー M1): クリップ作成中 (単発・一括とも) は動画行を受け
+   * 付けない — step 0 へのシーク + MediaRecorder 開始が作成中
+   * クリップのタイムラインを壊すため。パネル表示中も同様 (動画行
+   * は暗転の下層で通常は届かないが、入口でも二重に守る)。録画中
+   * はパネルは開いておらずクリップ作成も始まっていないため、
+   * この入口ガードが停止の経路を塞ぐことはない。
    */
   toggleVideoRecording(): void {
+    if (this.highlightPanelOpen || this.recordingClip !== null) return
     if (!this.videoSupported) return
     if (this.isVideoRecording) {
       this.stopVideoRecording()
@@ -1533,6 +1560,10 @@ export class ReplayScene extends Container {
     // タップ遮断と併せた二重の防御)。
     if (this.highlightPanelOpen) return
     if (this.highlights === null || this.recordingClip !== null) return
+    // #345 の動画録画中はハイライト導線を受け付けない (Issue #346
+    // レビュー M1、相互排他): パネルの暗転オーバーレイ自体が
+    // 録画中の動画へ写り込むため、開くこと自体を止める。
+    if (this.isVideoRecording) return
     this.highlightPanelPage = 0
     this.highlightPanelOpen = true
     this.highlightPanel.visible = true
@@ -1566,9 +1597,11 @@ export class ReplayScene extends Container {
    * パネルの行を現在のページで組み直す。
    * 行は右下スタックと同じ作法で右端アンカーに並び、最下行の下端を
    * 基準に上へ伸びる。行サイズは 50px のまま: 最長ラベル
-   * (対戦・ピンチ脱出・en「P2 PINCH ESCAPE 59:59」) でも 50px 時点の
-   * 実測 580.0px でビュー幅 (800px) の内側に収まるため、スコープ
-   * 例外は要らない (DESIGN.md §3 参照)。
+   * (対戦・ピンチ脱出・en「P2 PINCH ESCAPE 59:59」、M:SS 時点の
+   * 実測) でも 50px 時点の実測 580.0px でビュー幅 (800px) の
+   * 内側に収まるため、スコープ例外は要らない (DESIGN.md §3
+   * 参照)。レビュー N2 で時刻は M:SS.t 形式になったが、追加の
+   * 2 文字でも上限の判定 (下限 620) は変わらない。
    */
   private refreshHighlightPanel(): void {
     const highlights = this.highlights ?? []
@@ -1667,6 +1700,10 @@ export class ReplayScene extends Container {
    */
   selectHighlight(highlight: ReplayHighlight): void {
     if (this.recordingClip !== null) return
+    // 動画録画中は受け付けない (Issue #346 レビュー M1、相互排他):
+    // シーク + 自動再生が録画中の動画を壊す。パネル経由では録画中
+    // にパネル自体が開かないため通常は届かないが、入口でも守る。
+    if (this.isVideoRecording) return
     this.closeHighlightPanel()
     if (this.steps.length === 0) return
     if (!this.opts.clipRecorder) {
@@ -1687,6 +1724,9 @@ export class ReplayScene extends Container {
    */
   startShareAllClips(): void {
     if (this.recordingClip !== null) return
+    // 動画録画中は受け付けない (Issue #346 レビュー M1、相互排他、
+    // selectHighlight と同じ理由)。
+    if (this.isVideoRecording) return
     const highlights = this.highlights
     if (highlights === null || highlights.length < 2) return
     if (!this.opts.clipRecorder) return
