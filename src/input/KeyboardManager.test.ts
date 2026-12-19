@@ -816,6 +816,69 @@ describe('KeyboardManager の長押し対コマンドの合成 (Issue #363)', ()
     expect(received).toEqual(['dropStart', 'dropStart', 'dropEnd'])
   })
 
+  it('KM363-05: バトルキーを押したままハンドラを解除して離しても、再登録後の同じキーの押下で dropStart が発火する (s)', () => {
+    const unsubBattle = manager.onBattleCommand(cmd => battle.push(cmd))
+    down('s')
+    expect(battle).toEqual([{ player: 1, command: 'dropStart' }])
+    // シーン遷移相当: バトルハンドラを解除してからキーを離す。
+    // keyup 時点ではバトル分岐の通知先が無いが、押下記録は解放される。
+    unsubBattle()
+    up('s')
+    expect(battle).toEqual([{ player: 1, command: 'dropStart' }])
+    // 次のバトルでハンドラを再登録し、同じキーを押すと通常通り発火する。
+    manager.onBattleCommand(cmd => battle.push(cmd))
+    down('s')
+    expect(battle).toEqual([
+      { player: 1, command: 'dropStart' },
+      { player: 1, command: 'dropStart' },
+    ])
+    up('s')
+    expect(battle).toEqual([
+      { player: 1, command: 'dropStart' },
+      { player: 1, command: 'dropStart' },
+      { player: 1, command: 'dropEnd' },
+    ])
+  })
+
+  it('KM363-06: バトルキーを押したままハンドラを解除して離しても、再登録後の同じキーの押下で dropStart が発火する (ArrowDown)', () => {
+    const unsubBattle = manager.onBattleCommand(cmd => battle.push(cmd))
+    down('ArrowDown')
+    expect(battle).toEqual([{ player: 2, command: 'dropStart' }])
+    unsubBattle()
+    up('ArrowDown')
+    expect(battle).toEqual([{ player: 2, command: 'dropStart' }])
+    // 共有側へも dropEnd / dropStart が漏れていないこと。
+    expect(received).toEqual([])
+    manager.onBattleCommand(cmd => battle.push(cmd))
+    down('ArrowDown')
+    expect(battle).toEqual([
+      { player: 2, command: 'dropStart' },
+      { player: 2, command: 'dropStart' },
+    ])
+    up('ArrowDown')
+    expect(battle).toEqual([
+      { player: 2, command: 'dropStart' },
+      { player: 2, command: 'dropStart' },
+      { player: 2, command: 'dropEnd' },
+    ])
+  })
+
+  it('KM363-07: 共有で押した ArrowDown をバトルハンドラ登録中に離しても、押下記録が残らず次の共有押下で dropStart が発火する', () => {
+    down('ArrowDown')
+    expect(received).toEqual(['dropStart'])
+    // シーン遷移相当: 押したままバトルハンドラが登録され、その状態で
+    // 離す。keyup がバトル分岐に遮られても共有の押下記録は解放される。
+    const unsubBattle = manager.onBattleCommand(cmd => battle.push(cmd))
+    up('ArrowDown')
+    expect(received).toEqual(['dropStart', 'dropEnd'])
+    expect(battle).toEqual([])
+    unsubBattle()
+    down('ArrowDown')
+    expect(received).toEqual(['dropStart', 'dropEnd', 'dropStart'])
+    up('ArrowDown')
+    expect(received).toEqual(['dropStart', 'dropEnd', 'dropStart', 'dropEnd'])
+  })
+
   it('KM363-04: バトルでもプレイヤーごとに独立 — P1 の s と P2 の ArrowDown は互いの dropEnd を早めない', () => {
     manager.onBattleCommand(cmd => battle.push(cmd))
     down('s')

@@ -61,6 +61,11 @@
  * 同時に押した場合は、最後の 1 つを離した時点で 'dropEnd' を通知
  * する (押下中キーの集合で管理する)。detach では集合を破棄する
  * (加速の終了はシーン側の購読解除時の endFastFall が担保する)。
+ * keyup では、離した時点のハンドラ登録状況や解決順に依らず、その
+ * 物理キーの押下記録を全スコープから解放する (Issue #363 レビュー
+ * S1: 押したままシーン遷移し、遷移先で離すと、遷移先の解決分岐が
+ * 押下時のスコープを素通りして記録が残り、次の押下が無反応になる
+ * ため。通知は解放時点で登録されているハンドラへだけ届く)。
  */
 
 export type KeyboardCommand =
@@ -195,9 +200,17 @@ export class KeyboardManager {
    * keyup ハンドラ (Issue #363)。
    *
    * コマンドとして通知するのはソフトドロップの終了 ('dropEnd')
-   * だけ。それ以外のキーの keyup は無視する。解決順は keydown と
-   * 同じ (テンキー → バトル → 共有)。押下が記録されていないキー
-   * (フォーム入力中の押下など) の keyup では何も通知しない。
+   * だけ。それ以外のキーの keyup は無視する。テンキーは共有
+   * スコープ専用のため従来通り先に処理する。それ以外のキーは、
+   * keydown と違い解決分岐で打ち切らない: その物理キーが属し得る
+   * 全スコープ (バトル / 共有) から押下記録を解放する (Issue #363
+   * レビュー S1)。押したままシーン遷移すると、離した時点では
+   * バトルハンドラが解除されていたり、逆に共有で押した ArrowDown
+   * の keyup がバトル分岐に遮られたりして、押下時のスコープが
+   * 素通りされ、記録が残ったまま次の押下が無反応になるため。
+   * 通知は解放時点で登録されているハンドラへだけ届く (未登録なら
+   * 記録の解放だけを行い、通知先は無い)。押下が記録されていない
+   * キー (フォーム入力中の押下など) の keyup では何も通知しない。
    */
   private readonly onKeyUp = (event: Event): void => {
     const e = event as KeyboardEvent
@@ -209,28 +222,28 @@ export class KeyboardManager {
       }
       return
     }
+    let released = false
     const battleCmd = this.mapKeyToBattleCommand(e.key)
-    if (battleCmd !== null && this.battleHandlers.size > 0) {
-      if (
-        battleCmd.command === 'dropStart' &&
-        this.releaseDrop(`battle:${battleCmd.player}`, 'drop')
-      ) {
-        e.preventDefault()
-        const endCmd: BattleKeyboardCommand = {
-          player: battleCmd.player,
-          command: 'dropEnd',
-        }
-        for (const h of [...this.battleHandlers]) {
-          h(endCmd)
-        }
+    if (
+      battleCmd !== null &&
+      battleCmd.command === 'dropStart' &&
+      this.releaseDrop(`battle:${battleCmd.player}`, 'drop')
+    ) {
+      released = true
+      const endCmd: BattleKeyboardCommand = {
+        player: battleCmd.player,
+        command: 'dropEnd',
       }
-      return
+      for (const h of [...this.battleHandlers]) {
+        h(endCmd)
+      }
     }
     const cmd = this.mapKeyToCommand(e.key)
     if (cmd === 'dropStart' && this.releaseDrop('shared', e.key)) {
-      e.preventDefault()
+      released = true
       this.dispatch('dropEnd')
     }
+    if (released) e.preventDefault()
   }
 
   /**
