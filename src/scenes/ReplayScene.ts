@@ -737,7 +737,7 @@ export class ReplayScene extends Container {
   }
 
   /** 左上の「もどる」(テスト・観測用、Issue #235)。 */
-  get titleBackButton(): BackButton {
+  get backButton(): BackButton {
     return this.exitButton
   }
 

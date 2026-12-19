@@ -399,8 +399,8 @@ describe('ReplayScene の終了ボタンスタイル (Issue #198、#199 で終�
 
   function exitTextOf(scene: ReplayScene): Text {
     // Issue #235 で離脱ボタンは右下スタックを離れ、左上の
-    // BackButton (titleBackButton) になったため、そのラベル Text を特定する。
-    const label = scene.titleBackButton.children.find(c => c instanceof Text)
+    // BackButton (backButton) になったため、そのラベル Text を特定する。
+    const label = scene.backButton.children.find(c => c instanceof Text)
     if (!label) throw new Error('もどる のラベル Text が見つからない')
     return label as Text
   }
@@ -618,8 +618,8 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
     const scene = new ReplayScene({ onExit })
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
     const titleText = findControl(scene, 'もどる')
-    // 「もどる」は左上の BackButton (titleBackButton) のラベルである。
-    expect(scene.titleBackButton.children).toContain(titleText)
+    // 「もどる」は左上の BackButton (backButton) のラベルである。
+    expect(scene.backButton.children).toContain(titleText)
     titleText.emit('pointertap', stubPointerEvent)
     expect(onExit).toHaveBeenCalledTimes(1)
     scene.destroy()
@@ -689,7 +689,7 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
     const titleMatches = texts.filter(t => t.text === 'もどる')
     expect(titleMatches).toHaveLength(1)
     const titleText = titleMatches[0]
-    expect(scene.titleBackButton.children).toContain(titleText)
+    expect(scene.backButton.children).toContain(titleText)
     expect(titleText.eventMode).toBe('static')
     expect(titleText.anchor.x).toBe(0)
     expect(titleText.anchor.y).toBe(0.5)
@@ -912,7 +912,7 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.prevButton.text.text).toBe('PREV')
     expect(internals.playPauseButton.text.text).toBe('PAUSE')
     expect(internals.nextButton.text.text).toBe('NEXT')
-    expect(scene.titleBackButton.label).toBe('BACK')
+    expect(scene.backButton.label).toBe('BACK')
   })
 
   it('T203-P-02: en でもニキシー手数表示は言語に依存せず N/M 形式で進み、ステップラベルのプレーンテキストは存在しない', () => {
@@ -935,7 +935,7 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.prevButton.text.text).toBe('前へ')
     expect(internals.playPauseButton.text.text).toBe('一時停止')
     expect(internals.nextButton.text.text).toBe('次へ')
-    expect(scene.titleBackButton.label).toBe('もどる')
+    expect(scene.backButton.label).toBe('もどる')
     expect(stepLabelOf(scene)).toBeUndefined()
     expect(scene.getNixieMovesString()).toBe('0/2')
 
@@ -943,7 +943,7 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.prevButton.text.text).toBe('PREV')
     expect(internals.playPauseButton.text.text).toBe('PAUSE')
     expect(internals.nextButton.text.text).toBe('NEXT')
-    expect(scene.titleBackButton.label).toBe('BACK')
+    expect(scene.backButton.label).toBe('BACK')
     // ニキシー表示は言語非依存 (数字グリフのみ)。
     expect(scene.getNixieMovesString()).toBe('0/2')
 
@@ -951,14 +951,14 @@ describe('ReplayScene のローカライズ (Issue #203)', () => {
     expect(internals.prevButton.text.text).toBe('前へ')
     expect(internals.playPauseButton.text.text).toBe('一時停止')
     expect(internals.nextButton.text.text).toBe('次へ')
-    expect(scene.titleBackButton.label).toBe('もどる')
+    expect(scene.backButton.label).toBe('もどる')
     expect(scene.getNixieMovesString()).toBe('0/2')
 
     // destroy 後は購読解除済み: setLanguage は例外なく、破棄済み
     // シーンの文言も変わらない。「もどる」のラベルは destroy で
     // Text.text が null 化されるため、BackButton.test.ts の BB203-T03
     // と同じく text への代入が destroy 後に走らないことで検証する。
-    const exitLabel = scene.titleBackButton.children.find(
+    const exitLabel = scene.backButton.children.find(
       c => c instanceof Text
     ) as Text
     let assignments = 0
@@ -1030,8 +1030,8 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
       252, 152, 252,
     ])
     // 「もどる」はスタックに無く、左上に BackButton として置かれる。
-    expect(scene.titleBackButton.x).toBe(backNavPosition(VIEW_W, VIEW_H).x)
-    expect(scene.titleBackButton.y).toBe(backNavPosition(VIEW_W, VIEW_H).y)
+    expect(scene.backButton.x).toBe(backNavPosition(VIEW_W, VIEW_H).x)
+    expect(scene.backButton.y).toBe(backNavPosition(VIEW_W, VIEW_H).y)
     expect(backNavPosition(VIEW_W, VIEW_H)).toEqual({ x: -392, y: -317 })
   })
 
@@ -1039,7 +1039,7 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const scene = makeReplay()
     const ints = rInts(scene)
-    expect(scene.titleBackButton.label).toBe('BACK')
+    expect(scene.backButton.label).toBe('BACK')
     expect(
       [ints.prevButton, ints.playPauseButton, ints.nextButton].map(
         b => b.slotWidthPx
@@ -1054,8 +1054,8 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
       )
     ).toEqual([147, 207, 267])
     // 「もどる」は EN でも左上 (backNavPosition) のまま。
-    expect(scene.titleBackButton.x).toBe(backNavPosition(VIEW_W, VIEW_H).x)
-    expect(scene.titleBackButton.y).toBe(backNavPosition(VIEW_W, VIEW_H).y)
+    expect(scene.backButton.x).toBe(backNavPosition(VIEW_W, VIEW_H).x)
+    expect(scene.backButton.y).toBe(backNavPosition(VIEW_W, VIEW_H).y)
   })
 
   it('N226-RP-02: シーンのスタック幾何は全コンテナ x=392、y=[147,207,267] を表示順に持ち、y の重複がなく anchor は (1, 0.5)', () => {
@@ -1104,7 +1104,7 @@ describe('ReplayScene 操作行の右下配置 (Issue #224)', () => {
 // ----------------------------------------------------------------------
 
 describe('ReplayScene の左上「もどる」(Issue #235, Issue #343)', () => {
-  it('R235-RP-01: 右下スタックは [前へ, 一時停止, 次へ] の 3 つだけ、titleBackButton は左上 (backNavPosition) の BackButton 級 (20px・既定の判定 110×46) で、タップで onExit が発火する', () => {
+  it('R235-RP-01: 右下スタックは [前へ, 一時停止, 次へ] の 3 つだけ、backButton は左上 (backNavPosition) の BackButton 級 (20px・既定の判定 110×46) で、タップで onExit が発火する', () => {
     const onExit = vi.fn()
     const scene = new ReplayScene({ onExit })
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
@@ -1121,10 +1121,10 @@ describe('ReplayScene の左上「もどる」(Issue #235, Issue #343)', () => {
     ]).toEqual(['前へ', '一時停止', '次へ'])
     // 左上・BackButton 級 (20px)。
     const nav = backNavPosition(VIEW_W, VIEW_H)
-    expect(scene.titleBackButton.x).toBe(nav.x)
-    expect(scene.titleBackButton.y).toBe(nav.y)
-    expect(scene.titleBackButton.label).toBe('もどる')
-    const label = scene.titleBackButton.children.find(
+    expect(scene.backButton.x).toBe(nav.x)
+    expect(scene.backButton.y).toBe(nav.y)
+    expect(scene.backButton.label).toBe('もどる')
+    const label = scene.backButton.children.find(
       c => c instanceof Text
     ) as Text
     expect(label.style.fontSize).toBe(20)
@@ -1141,19 +1141,19 @@ describe('ReplayScene の左上「もどる」(Issue #235, Issue #343)', () => {
   it('T343-09: 離脱ラベルは ja「もどる」/ en「BACK」で言語切替に追随し、「タイトルへ」の文言はリプレイ画面内のどこにも残っていない', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
-    expect(scene.titleBackButton.label).toBe('もどる')
+    expect(scene.backButton.label).toBe('もどる')
     expect(
       collectTexts(scene).filter(t => t.text === 'タイトルへ')
     ).toHaveLength(0)
     // BackButton 自身の言語購読で en は 'BACK' になる (専用キー
     // replayToTitle は Issue #343 で辞書から削除済み)。
     setLanguage('en')
-    expect(scene.titleBackButton.label).toBe('BACK')
+    expect(scene.backButton.label).toBe('BACK')
     expect(
       collectTexts(scene).filter(t => t.text === 'BACK TO TITLE')
     ).toHaveLength(0)
     setLanguage('ja')
-    expect(scene.titleBackButton.label).toBe('もどる')
+    expect(scene.backButton.label).toBe('もどる')
     scene.destroy()
   })
 })
