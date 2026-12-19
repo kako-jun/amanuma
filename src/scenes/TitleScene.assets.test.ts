@@ -13,7 +13,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Graphics, Sprite, Texture, type FederatedPointerEvent } from 'pixi.js'
 
-type MenuKind = 'continue' | 'single' | 'battle' | 'problem' | 'options'
+type MenuKind =
+  | 'continue'
+  | 'single'
+  | 'battle'
+  | 'problem'
+  | 'options'
+  | 'howto'
 type Lang = 'ja' | 'en'
 type MenuTexMap = Record<Lang, Record<MenuKind, Texture>>
 
@@ -153,6 +159,7 @@ interface Internals {
   setupEntries: EntryShape[]
   problemPlayerEntries: EntryShape[]
   continueEntry: EntryShape | null
+  howtoEntry: EntryShape | null
   underline: Graphics
   bgSprite: Sprite | null
   logoSprite: Sprite | null
