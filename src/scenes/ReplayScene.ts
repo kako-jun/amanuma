@@ -77,6 +77,7 @@ import {
   BATTLE_NIXIE_TIME_SCALE,
   backNavPosition,
   replayControlsStack,
+  rowHitWidthPx,
   scoreDisplayAnchor,
   singleLayout,
   battleLayout,
@@ -145,6 +146,77 @@ const BATTLE_PAUSE_FONT_SIZE_PX = 26
 /** 対戦リプレイの一時停止 / 再生行専用のスタイル対 (Issue #252)。 */
 const battlePauseBaseStyle = clickableTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
 const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
+
+/**
+ * 操作行の実測最大表示幅 [px] (Issue #340)。
+ *
+ * #337 の原則 (判定幅 = max(下限, 実効表示幅)) の実効表示幅として
+ * `rowHitWidthPx` へ渡す値。方式は OptionsScene と同じ実測記録の
+ * 定数方式: 当初は実物の `Text.width` を実行時に読んでいたが、
+ * jsdom テスト環境では計測のたびに HTMLCanvasElement.getContext の
+ * "Not implemented" が console.error へ出る。これは例外ではなく
+ * console 出力のため try/catch では捕捉できず、console 汚染ゼロの
+ * 契約 (OptionsScene の TC-C-01 と同種) を満たせない。本シーンは
+ * ラベル集合が閉じていて全ラベルの実測が揃っているため、実測値を
+ * 定数として max() へ渡す方式に切り替えた。
+ *
+ * 実測 (Issue #340、本番ビルド + ヘッドレス Chrome の Canvas 計測、
+ * #318 と同じ手法・同じ書体スタック 700):
+ * - 50px: en 'PREV' = 129.1px / 'NEXT' = 129.6px / 'PAUSE' = 160.6px /
+ *   'RESUME' = 206.9px / 'KIFU' = 117.4px、ja「棋譜」= 100.0px。
+ * - ja「前へ」「次へ」は未実測だが、同書体・同サイズで実測済みの
+ *   ja「棋譜」(全角 2 字) = 100.0px と同じ全角 2 字 = 2em のため
+ *   100.0px 級。ja「一時停止」は全角 4 字 = 4em で 50px 時 200px
+ *   ({@link BATTLE_PAUSE_FONT_SIZE_PX} の導出に記録あり)、
+ *   ja「再生」は全角 2 字 = 100.0px 級。
+ * - 対戦側の一時停止 / 再生行の定数 120.0 は、旧 29px 時点の実測値
+ *   (en 'PAUSE' = 93.2px / 'RESUME' = 120.0px、ja「一時停止」=
+ *   116.0px (4em × 29px)、BATTLE_PAUSE の導出に記録) を安全側の
+ *   上限として意図的に保持したもので、現行の対戦例外 26px の
+ *   実測値ではない。現行 26px の実最大は 107.6px (en 'RESUME'、
+ *   206.9 × 26/50) で、下限 240 未満のため判定は不変である。
+ *
+ * よって各行の最大は 前へ = 129.1 (en)、次へ = 129.6 (en)、
+ * 一時停止 / 再生 = 206.9 (en 'RESUME'、50px) / 120.0 (対戦側、
+ * 上記の通り旧 29px 時点の実測値を保持した安全側の上限)、
+ * 棋譜 = 117.4 (en)。全て下限 (140 / 240) 未満のため、現行フォント
+ * では全行とも判定は下限のまま変わらない (それで正しい)。
+ *
+ * Issue #346 の行も同じ計測系 (同じ書体スタック 700、50px 時点)
+ * で実測し、同じ方式に乗せる:
+ * - ハイライト行: ja「ハイライト」= 249.0px / en 'HIGHLIGHTS' =
+ *   307.9px / ja「録画中」= 150.0px / en 'RECORDING' = 293.8px。
+ *   最大は 307.9 (en 'HIGHLIGHTS') で下限 320 未満。対戦側
+ *   (17px 例外) の実最大は 307.9 × 17/50 = 104.7px で、これも
+ *   下限 320 未満のため棋譜行・前へ / 次へ行と同様に `setReplay`
+ *   での引き直しは不要である。
+ * - ハイライト一覧パネルの行: ラベルは種類 + 経過時間で組み立つ
+ *   ため、最長ラベル (対戦・ピンチ脱出・en 'P2 PINCH ESCAPE
+ *   59:59') の実測 580.0px を最大とする。下限 620 未満。
+ * - パネルのページ送り行: ja「前のページ」「次のページ」=
+ *   249.0px / en 'PREV PAGE' = 269.1px / 'NEXT PAGE' = 269.6px。
+ *   最大は前ページ 269.1 / 次ページ 269.6 で下限 300 未満。
+ */
+export const PREV_BUTTON_MAX_DISPLAY_WIDTH_PX = 129.1
+/** 次へ行の実測最大表示幅 [px] (Issue #340)。 */
+export const NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX = 129.6
+/** 一時停止 / 再生行 (50px) の実測最大表示幅 [px] (Issue #340)。 */
+export const PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX = 206.9
+/** 一時停止 / 再生行 (対戦側) の最大表示幅の上限 [px] (Issue #340)。
+ * 値は保持する: 旧 29px 時点の実測値 (en 'RESUME' = 120.0) を安全側の
+ * 上限として意図的に保持したもので、現行 26px の実最大は 107.6 で、
+ * 下限 240 未満のため判定は不変である。 */
+export const PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX = 120.0
+/** 棋譜行の実測最大表示幅 [px] (Issue #340)。 */
+export const KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX = 117.4
+/** ハイライト行の実測最大表示幅 [px] (Issue #340 / #346)。 */
+export const HIGHLIGHT_BUTTON_MAX_DISPLAY_WIDTH_PX = 307.9
+/** ハイライト一覧パネルの行の実測最大表示幅 [px] (Issue #340 / #346)。 */
+export const HIGHLIGHT_PANEL_ROW_MAX_DISPLAY_WIDTH_PX = 580.0
+/** ハイライト一覧パネルの前ページ行の実測最大表示幅 [px] (Issue #340 / #346)。 */
+export const HIGHLIGHT_PANEL_PREV_BUTTON_MAX_DISPLAY_WIDTH_PX = 269.1
+/** ハイライト一覧パネルの次ページ行の実測最大表示幅 [px] (Issue #340 / #346)。 */
+export const HIGHLIGHT_PANEL_NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX = 269.6
 
 /**
  * 対戦リプレイの棋譜行だけのフォントサイズ [px] (Issue #252 の
@@ -335,7 +407,13 @@ const buttonHoverStyle = clickableHoverTextStyle(CONTROL_FONT_SIZE_PX)
 export interface ControlButton {
   container: Container
   text: Text
-  /** スタックのタップ判定の幅 [px] (右端から左へ張る)。 */
+  /**
+   * スタックのタップ判定幅の下限 [px] (右端から左へ張る)。
+   * 実際の判定幅は Issue #340 で
+   * `rowHitWidthPx(本値, 実測最大表示幅の定数)` により
+   * max(下限, 実効表示幅) で決まる (定数の導出は
+   * PREV_BUTTON_MAX_DISPLAY_WIDTH_PX 等のコメント参照)。
+   */
   slotWidthPx: number
   /** 通常時のスタイル (Issue #252: 対戦リプレイでは行ごとに差し替わる)。 */
   baseStyle: TextStyle
@@ -415,20 +493,34 @@ export class ReplayScene extends Container {
 
     // 操作行 (Issue #199): 前へ / 一時停止・再生 / 次へ。
     // 全て pointertap だけで操作でき、キーボードは不要。
-    const back = this.makeButton(t('replayPrev'), 140, () => this.stepBack())
+    const back = this.makeButton(
+      t('replayPrev'),
+      140,
+      PREV_BUTTON_MAX_DISPLAY_WIDTH_PX,
+      () => this.stepBack()
+    )
     this.prevButton = back
-    const playPause = this.makeButton(t('replayPause'), 240, () =>
-      this.togglePlayPause()
+    const playPause = this.makeButton(
+      t('replayPause'),
+      240,
+      PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX,
+      () => this.togglePlayPause()
     )
     this.playPauseButton = playPause
-    const forward = this.makeButton(t('replayNext'), 140, () =>
-      this.stepForward()
+    const forward = this.makeButton(
+      t('replayNext'),
+      140,
+      NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX,
+      () => this.stepForward()
     )
     this.nextButton = forward
     // ハイライト行 (Issue #346): 棋譜行と同じ作法でスタックの
     // 最上段に入る。ハイライト情報が渡されたリプレイでのみ表示する。
-    const highlightsBtn = this.makeButton(t('replayHighlights'), 320, () =>
-      this.openHighlightPanel()
+    const highlightsBtn = this.makeButton(
+      t('replayHighlights'),
+      320,
+      HIGHLIGHT_BUTTON_MAX_DISPLAY_WIDTH_PX,
+      () => this.openHighlightPanel()
     )
     this.highlightButton = highlightsBtn
     highlightsBtn.container.visible = false
@@ -470,10 +562,15 @@ export class ReplayScene extends Container {
     // 行 (同じ 140px スロット) からの既定パターンであり、リプレイの
     // 盤面は凍結されていて入力を受け付けないため、食い込んだ領域の
     // タップが盤面側へ誤って届く実害は無い。
-    const kifu = this.makeButton(t('kifuRow'), 140, () => {
-      if (this.highlightPanelOpen || this.recordingClip !== null) return
-      this.kifuYamlHandler?.()
-    })
+    const kifu = this.makeButton(
+      t('kifuRow'),
+      140,
+      KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX,
+      () => {
+        if (this.highlightPanelOpen || this.recordingClip !== null) return
+        this.kifuYamlHandler?.()
+      }
+    )
     this.kifuButton = kifu
     this.kifuYamlHandler = opts.onKifuYaml ?? null
     kifu.container.visible = this.kifuYamlHandler !== null
@@ -518,7 +615,12 @@ export class ReplayScene extends Container {
       this.panelCloseButton = close
       this.highlightPanel.addChild(close)
       for (let i = 0; i < HIGHLIGHT_PANEL_PAGE_SIZE; i++) {
-        const row = this.makeButton('', 620, () => this.tapPanelRow(i))
+        const row = this.makeButton(
+          '',
+          620,
+          HIGHLIGHT_PANEL_ROW_MAX_DISPLAY_WIDTH_PX,
+          () => this.tapPanelRow(i)
+        )
         this.panelRowButtons.push(row)
         this.panelRowHighlights.push(null)
         this.highlightPanel.addChild(row.container)
@@ -530,13 +632,19 @@ export class ReplayScene extends Container {
       none.anchor.set(1, 0.5)
       this.panelNoneText = none
       this.highlightPanel.addChild(none)
-      const prevPage = this.makeButton(t('replayHighlightPrevPage'), 300, () =>
-        this.turnHighlightPage(-1)
+      const prevPage = this.makeButton(
+        t('replayHighlightPrevPage'),
+        300,
+        HIGHLIGHT_PANEL_PREV_BUTTON_MAX_DISPLAY_WIDTH_PX,
+        () => this.turnHighlightPage(-1)
       )
       this.panelPrevButton = prevPage
       this.highlightPanel.addChild(prevPage.container)
-      const nextPage = this.makeButton(t('replayHighlightNextPage'), 300, () =>
-        this.turnHighlightPage(1)
+      const nextPage = this.makeButton(
+        t('replayHighlightNextPage'),
+        300,
+        HIGHLIGHT_PANEL_NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX,
+        () => this.turnHighlightPage(1)
       )
       this.panelNextButton = nextPage
       this.highlightPanel.addChild(nextPage.container)
@@ -562,6 +670,8 @@ export class ReplayScene extends Container {
       this.panelPrevButton.text.text = t('replayHighlightPrevPage')
       this.panelNextButton.text.text = t('replayHighlightNextPage')
       if (this.highlightPanelOpen) this.refreshHighlightPanel()
+      // Issue #340: 判定幅は実測最大表示幅の定数 (全言語・全状態の
+      // 最大) から決まるため、言語切替では引き直し不要。
       // 「タイトルへ」のラベルは BackButton 自身の言語購読が差し替える。
       // ステップが読み込まれていればニキシー表示も更新する
       // (showStep はデータが無いとき内部で何もしない)。
@@ -578,6 +688,7 @@ export class ReplayScene extends Container {
   private makeButton(
     label: string,
     slotWidthPx: number,
+    maxDisplayWidthPx: number,
     onTap: () => void
   ): ControlButton {
     const container = new Container()
@@ -599,6 +710,11 @@ export class ReplayScene extends Container {
       hoverStyle: buttonHoverStyle,
       hovered: false,
     }
+    // Issue #340: 判定幅は max(下限 = スロット幅, 実効表示幅) で
+    // 決める (#337 の原則)。実効表示幅は実行時計測ではなく実測
+    // 記録の定数 (maxDisplayWidthPx) を使う (方式の選択理由は
+    // 定数側のコメント参照)。
+    this.applyButtonHitWidth(button, maxDisplayWidthPx)
     text.on('pointerover', () => {
       button.hovered = true
       text.style = button.hoverStyle
@@ -610,6 +726,41 @@ export class ReplayScene extends Container {
     text.on('pointertap', onTap)
     container.addChild(text)
     return button
+  }
+
+  /**
+   * 操作行のタップ判定幅を実測最大表示幅の定数から決める
+   * (Issue #340)。判定幅 = max(下限 = スロット幅, 実測最大表示幅)。
+   *
+   * 定数は全言語・全状態の最大値であるため、ラベル変更・言語切替
+   * では再計算は不要。棋譜行 (50px → 45px) と前へ / 次へ行
+   * (50px → 41px) も `setReplay` でスタイル対が差し替わるが、
+   * それらの 50px 時点の定数 (棋譜 117.4 / 前へ 129.1 / 次へ 129.6)
+   * は対戦時の実測最大 (105.7 / 105.9 / 106.3) の上側の上限に
+   * なっており、全て下限未満のため引き直しは不要である。
+   * ハイライト行 (Issue #346、50px → 17px) も同じで、50px 時点の
+   * 定数 307.9 が対戦時の実測最大 104.7 の上側の上限になっており、
+   * 下限 320 未満のため引き直しは不要である。パネル行 (定数
+   * 580.0 / 下限 620) とページ送り行 (定数 269.1 / 269.6、
+   * 下限 300) はスタイル対の差し替え自体が無い。
+   * 一時停止 / 再生行だけが、`setReplay` がスタイル対の差し替えに
+   * 合わせて状態ごとの定数で引き直す。
+   * 実測値と導出根拠は PREV_BUTTON_MAX_DISPLAY_WIDTH_PX 等の
+   * 定数コメント参照。現行フォントでは実測最大が全て下限未満の
+   * ため、全行とも判定は下限 (140 / 240 / 320 / 620 / 300) の
+   * まま変わらない。
+   */
+  private applyButtonHitWidth(
+    button: ControlButton,
+    maxDisplayWidthPx: number
+  ): void {
+    const hitWidth = rowHitWidthPx(button.slotWidthPx, maxDisplayWidthPx)
+    button.text.hitArea = new Rectangle(
+      -hitWidth,
+      -CONTROL_HIT_HEIGHT_PX / 2,
+      hitWidth,
+      CONTROL_HIT_HEIGHT_PX
+    )
   }
 
   /**
@@ -720,6 +871,18 @@ export class ReplayScene extends Container {
         battle ? battleStepHoverStyle : buttonHoverStyle
       )
     }
+    // Issue #340: 一時停止 / 再生行は状態ごとの定数で判定幅を
+    // 引き直す。棋譜行・前へ / 次へ行・ハイライト行もスタイル対は
+    // 差し替わるが、それらの 50px 時点の定数 (117.4 / 129.1 /
+    // 129.6 / 307.9) が対戦時の実測最大 (105.7 / 105.9 / 106.3 /
+    // 104.7) の上側の上限になっており、全て下限未満のため
+    // 引き直しは不要である。
+    this.applyButtonHitWidth(
+      this.playPauseButton,
+      battle
+        ? PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX
+        : PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX
+    )
     const boardW = (initialStates[0]?.cols ?? 0) * CELL_SIZE
     const boardH = (initialStates[0]?.rows ?? 0) * CELL_SIZE
     // ライブのゲーム画面と同じレイアウト関数で盤面左上 (ビュー座標) を
@@ -921,6 +1084,8 @@ export class ReplayScene extends Container {
     this.playPauseButton.text.text = paused
       ? t('replayResume')
       : t('replayPause')
+    // Issue #340: 判定幅の定数は PAUSE / RESUME 両状態の最大
+    // (en 'RESUME') で決めてあるため、ラベル切替では引き直し不要。
   }
 
   /**
