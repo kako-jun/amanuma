@@ -847,7 +847,7 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     expect(saScores).toEqual([600, 600, 600])
   })
 
-  it('TD108-DIFF-06: 難易度は物理にも影響しない (落下行と速度が毎フレーム一致)', () => {
+  it('TD108-DIFF-06: 難易度は落下速度に影響する (むずかしい方が速く落ちる、Issue #362 で旧仕様から変更)', () => {
     const mkFalling = (difficulty: GameState['difficulty']): GameState => {
       const s = createInitialGameState()
       s.mode = 'timeAttack'
@@ -868,12 +868,20 @@ describe('PlayerBoard のゲームモード (Issue #148)', () => {
     try {
       easyBoard.initWithState(easyState)
       hardBoard.initWithState(hardState)
+      // Issue #362: 水中抵抗が難易度で変わる (やさしい 1.85 / むずかしい
+      // 1.40) ため、水中では むずかしい の方が毎フレーム速く・深く落ちる。
+      // 初速 0 の 1 フレーム目は抵抗項が 0 で両者一致するため、比較は
+      // 2 フレーム目から行う。
+      easyBoard.update(ticker(16))
+      hardBoard.update(ticker(16))
       for (let i = 0; i < 5; i++) {
         easyBoard.update(ticker(16))
         hardBoard.update(ticker(16))
-        expect(hardState.fallingBlock?.row).toBe(easyState.fallingBlock?.row)
-        expect(hardState.fallingBlock?.velocity).toBe(
-          easyState.fallingBlock?.velocity
+        expect(hardState.fallingBlock!.velocity).toBeGreaterThan(
+          easyState.fallingBlock!.velocity
+        )
+        expect(hardState.fallingBlock!.row).toBeGreaterThan(
+          easyState.fallingBlock!.row
         )
       }
     } finally {
