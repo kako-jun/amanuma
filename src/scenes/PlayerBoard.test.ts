@@ -35,7 +35,7 @@ import {
   markGarbageBoardCell,
 } from '../game/board'
 import type { SoundManager } from '../audio/SoundManager'
-import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
+import { FAST_FALL_VELOCITY } from '../input/constants'
 import {
   BLOCK_COLORS,
   CELL_SIZE,
@@ -589,9 +589,9 @@ describe('PlayerBoard の空中フェーズ (Issue #71)', () => {
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
   })
 
-  it('AIR-08: 空中 tryDrop は無効で、タイマーも velocity も変わらない (Issue #174)', () => {
+  it('AIR-08: 空中 startFastFall は無効で、タイマーも velocity も変わらない (Issue #174 / #363)', () => {
     const state = initAirborne()
-    pb!.tryDrop()
+    pb!.startFastFall()
     expect(state.fallingBlock?.velocity).toBe(0)
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
     // タイマーが消費されていない: 1999ms ではまだ落ちない。
@@ -600,15 +600,15 @@ describe('PlayerBoard の空中フェーズ (Issue #71)', () => {
     expect(state.fallingBlock?.velocity).toBe(0)
   })
 
-  it('AIR-09: 空中 tryDrop を 2 回押しても何も起きず、満了後は通常落下になる (Issue #174)', () => {
+  it('AIR-09: 空中 startFastFall を 2 回押しても何も起きず、満了後は通常落下になる (Issue #174 / #363)', () => {
     const state = initAirborne()
-    pb!.tryDrop()
-    pb!.tryDrop()
+    pb!.startFastFall()
+    pb!.startFastFall()
     expect(state.fallingBlock?.velocity).toBe(0)
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
     pb!.update(ticker(AIR_PHASE_MS))
     pb!.update(ticker(16))
-    // ブーストもラッチも持ち越されず、静止からの自由落下 (a=18) になる。
+    // 保持状態も持ち越されず、静止からの自由落下 (a=18) になる。
     expect(state.fallingBlock?.velocity).toBeCloseTo(18 * 0.016, 6)
     expect(state.fallingBlock?.row).toBeGreaterThan(SPAWN_ROW)
   })
@@ -637,10 +637,13 @@ describe('PlayerBoard の空中フェーズ (Issue #71)', () => {
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
   })
 
-  it('AIR-12: 連鎖中の tryDrop はタイマーも velocity も変えない', () => {
+  it('AIR-12: 連鎖中の startFastFall は held を立てず、タイマーも velocity も変えない (Issue #363)', () => {
     const state = initAirborne()
     setChaining(pb!, true)
-    pb!.tryDrop()
+    pb!.startFastFall()
+    expect((pb! as unknown as { fastFallHeld: boolean }).fastFallHeld).toBe(
+      false
+    )
     expect(state.fallingBlock?.velocity).toBe(0)
     setChaining(pb!, false)
     // タイマーが残っていれば 1999ms では落ちない。
@@ -2423,12 +2426,22 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
   const wait = (ms: number): Promise<void> =>
     new Promise(resolve => setTimeout(resolve, ms))
 
-  /** private fastFallLatched の読み書き補助。 */
-  function getLatch(board: PlayerBoard): boolean {
-    return (board as unknown as { fastFallLatched: boolean }).fastFallLatched
+  /** private fastFallHeld の読み書き補助 (Issue #363 でラッチから移行)。 */
+  function getHeld(board: PlayerBoard): boolean {
+    return (board as unknown as { fastFallHeld: boolean }).fastFallHeld
   }
-  function setLatch(board: PlayerBoard, v: boolean): void {
-    ;(board as unknown as { fastFallLatched: boolean }).fastFallLatched = v
+  function setHeld(board: PlayerBoard, v: boolean): void {
+    const internals = board as unknown as {
+      fastFallHeld: boolean
+      fastFallHeldBlock: unknown
+      state: { fallingBlock: unknown } | null
+    }
+    internals.fastFallHeld = v
+    // 保持は対象ブロック参照と対で効くため、立てる場合は現在の
+    // 落下ブロックを束縛する (startFastFall の実状態と同じ形)。
+    internals.fastFallHeldBlock = v
+      ? (internals.state?.fallingBlock ?? null)
+      : null
   }
   function getChaining(board: PlayerBoard): boolean {
     return (board as unknown as { isChaining: boolean }).isChaining
@@ -2652,13 +2665,13 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
     expect(onEnterWater).toHaveBeenCalledTimes(2)
   })
 
-  it('HD-10: findLandingRow が null (col 範囲外) では row・盤面・演出・連鎖・空中タイマー・ラッチすべて不変 (Q1 修正の固定)', () => {
+  it('HD-10: findLandingRow が null (col 範囲外) では row・盤面・演出・連鎖・空中タイマー・保持状態すべて不変 (Q1 修正の固定)', () => {
     const onEnterWater = vi.spyOn(BoardEffects.prototype, 'onEnterWater')
     const onLand = vi.spyOn(BoardEffects.prototype, 'onLand')
     const state = freshState()
     state.fallingBlock = { value: 2, col: 99, row: SPAWN_ROW, velocity: 0 }
     const playSfx = makeBoard(state)
-    setLatch(pb!, true)
+    setHeld(pb!, true)
     const boardBefore = JSON.stringify(state.board)
     const overflowBefore = state.overflowCells
 
@@ -2676,7 +2689,7 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
     expect(onLand).not.toHaveBeenCalled()
     expect(landSfxCount(playSfx)).toBe(0)
     expect(getChaining(pb!)).toBe(false)
-    expect(getLatch(pb!)).toBe(true)
+    expect(getHeld(pb!)).toBe(true)
     // 空中タイマーも消費されていない: 1999ms では落下が始まらない。
     pb!.update(ticker(1999))
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
@@ -2810,14 +2823,14 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
     expect(resultB.land).toBe(1)
   })
 
-  it('HD-18: tryDrop (ラッチ ON) → tryHardDrop の後、次ブロックは通常速度 (velocity が 12 に引き上げられない)', async () => {
+  it('HD-18: startFastFall で held を立て → tryHardDrop で held が解除され、次ブロックは通常速度 (velocity が 12 に引き上げられない)', async () => {
     const state = fallingState({ value: 1, col: 2, row: 3.5, velocity: 0 })
     makeBoard(state)
 
-    pb!.tryDrop()
-    expect(getLatch(pb!)).toBe(true)
+    pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(true)
     pb!.tryHardDrop()
-    expect(getLatch(pb!)).toBe(false)
+    expect(getHeld(pb!)).toBe(false)
 
     await wait(10)
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
@@ -2861,16 +2874,18 @@ describe('PlayerBoard.tryHardDrop (Issue #84)', () => {
 })
 
 /**
- * fast-fall ラッチ (Issue #84)。
+ * fast-fall の保持 (Issue #84、Issue #363 で長押し一本化)。
  *
- * tryDrop で立つラッチは、着地・スポーン・initWithState で解除されるまで
- * 毎 update の物理ステップ前に velocity を FAST_FALL_VELOCITY (12.0) へ
- * 引き上げる。ステップ後の velocity は水中物理 (重力・浮力・抵抗) で
- * 決まるため、引き上げの観測は物理式からの期待値で行う:
+ * startFastFall で立つ保持状態 (held) は、endFastFall・着地・スポーン・
+ * initWithState で解除されるまで毎 update の物理ステップ前に velocity を
+ * FAST_FALL_VELOCITY (12.0) へ引き上げる。旧来のラッチ式 tryDrop は
+ * Issue #363 で撤去され、本 describe は保持ベースで同じ境界を固定する。
+ * ステップ後の velocity は水中物理 (重力・浮力・抵抗) で決まるため、
+ * 引き上げの観測は物理式からの期待値で行う:
  * - 深水 (row=3.0、ENTRY_DRAG ゾーン外): a = 18-6-1.6v。
  *   v=12 → 1 ステップ (16ms) 後は 12 + (12-19.2)*0.016 = 11.8848。
  */
-describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
+describe('PlayerBoard の fast-fall 保持 (Issue #84 / #363)', () => {
   let pb: PlayerBoard | null = null
 
   afterEach(() => {
@@ -2886,11 +2901,21 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
   const wait = (ms: number): Promise<void> =>
     new Promise(resolve => setTimeout(resolve, ms))
 
-  function getLatch(board: PlayerBoard): boolean {
-    return (board as unknown as { fastFallLatched: boolean }).fastFallLatched
+  function getHeld(board: PlayerBoard): boolean {
+    return (board as unknown as { fastFallHeld: boolean }).fastFallHeld
   }
-  function setLatch(board: PlayerBoard, v: boolean): void {
-    ;(board as unknown as { fastFallLatched: boolean }).fastFallLatched = v
+  function setHeld(board: PlayerBoard, v: boolean): void {
+    const internals = board as unknown as {
+      fastFallHeld: boolean
+      fastFallHeldBlock: unknown
+      state: { fallingBlock: unknown } | null
+    }
+    internals.fastFallHeld = v
+    // 保持は対象ブロック参照と対で効くため、立てる場合は現在の
+    // 落下ブロックを束縛する (startFastFall の実状態と同じ形)。
+    internals.fastFallHeldBlock = v
+      ? (internals.state?.fallingBlock ?? null)
+      : null
   }
 
   function makeBoard(state: GameState): void {
@@ -2916,13 +2941,13 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
     expect(state.fallingBlock).toBeNull()
   }
 
-  it('FF-01: 水面より上 (row=-1.5) の tryDrop は破棄され、着水後の tryDrop で初めてラッチが立つ (Issue #174)', () => {
+  it('FF-01: 水面より上 (row=-1.5) の startFastFall は破棄され、着水後の startFastFall で初めて held が立つ (Issue #174 / #363)', () => {
     const state = fallingState({ value: 2, col: 2, row: -1.5, velocity: 0 })
     makeBoard(state)
 
-    // 着水前の押下はブーストもラッチも残さず破棄される。
-    pb!.tryDrop()
-    expect(getLatch(pb!)).toBe(false)
+    // 着水前の押下は保持状態を残さず破棄される (即時ブーストも無い)。
+    pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(false)
     expect(state.fallingBlock!.velocity).toBe(0)
 
     // 通常落下で着水するまで進める。空中区間の押下が持ち越されていない
@@ -2931,12 +2956,13 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
       pb!.update(ticker(16))
     }
     expect(state.fallingBlock!.row).toBeGreaterThanOrEqual(-0.5)
-    expect(getLatch(pb!)).toBe(false)
+    expect(getHeld(pb!)).toBe(false)
     expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
 
-    // 着水後に改めて押せば従来通りラッチが立つ。
-    pb!.tryDrop()
-    expect(getLatch(pb!)).toBe(true)
+    // 着水後に改めて押せば held が立つ (この時点では即時ブーストは無く、
+    // 速度下限は次の update から効く)。
+    pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(true)
 
     // 入水ゾーン (深さ 1.5) を抜けた後は、深水の速度下限パターン
     // (ステップ前に 12.0 へ引き上げ → ステップ後 11.8848) が続く。
@@ -2948,13 +2974,15 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
     expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
     pb!.update(ticker(16))
     expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
-    expect(getLatch(pb!)).toBe(true)
+    expect(getHeld(pb!)).toBe(true)
   })
 
   it('FF-02a: 境界 — velocity 11.99 はステップ前に 12.0 へ引き上げられる (ステップ後 11.8848)', () => {
     const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 11.99 })
     makeBoard(state)
-    setLatch(pb!, true)
+    // setHeld のダミーではなく startFastFall で立てた実状態で検証する。
+    pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(true)
 
     pb!.update(ticker(16))
 
@@ -2964,7 +2992,7 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
   it('FF-02b: 境界 — velocity 12.0 は不変 (ステップ後 11.8848)', () => {
     const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 12.0 })
     makeBoard(state)
-    setLatch(pb!, true)
+    setHeld(pb!, true)
 
     pb!.update(ticker(16))
 
@@ -2974,20 +3002,20 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
   it('FF-02c: 境界 — velocity 12.01 は引き下げられない (ステップ後 11.894544)', () => {
     const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 12.01 })
     makeBoard(state)
-    setLatch(pb!, true)
+    setHeld(pb!, true)
 
     pb!.update(ticker(16))
 
     expect(state.fallingBlock!.velocity).toBeCloseTo(11.894544, 4)
   })
 
-  it('FF-03: 着地でラッチが解除され、次ブロックは通常落下する', async () => {
+  it('FF-03: 着地で held が解除され、次ブロックは通常落下する', async () => {
     const state = fallingState({ value: 1, col: 2, row: 8.5, velocity: 0 })
     makeBoard(state)
 
-    pb!.tryDrop()
+    pb!.startFastFall()
     fallUntilLanded(state)
-    expect(getLatch(pb!)).toBe(false)
+    expect(getHeld(pb!)).toBe(false)
 
     await wait(10)
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
@@ -2997,13 +3025,13 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
     expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
   })
 
-  it('FF-04: 連鎖を挟んだスポーンにもラッチは持ち越されない', async () => {
+  it('FF-04: 連鎖を挟んだスポーンにも held は持ち越されない', async () => {
     const state = freshState()
     state.board[9][1] = 4 // 落下ブロック (3) と隣接して 3+4=7 の消去連鎖になる。
     state.fallingBlock = { value: 3, col: 2, row: 8.5, velocity: 0 }
     makeBoard(state)
 
-    pb!.tryDrop()
+    pb!.startFastFall()
     fallUntilLanded(state)
     await wait(10)
 
@@ -3011,32 +3039,34 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
     expect(state.board[9][1]).toBeNull()
     expect(state.board[9][2]).toBeNull()
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
-    expect(getLatch(pb!)).toBe(false)
+    expect(getHeld(pb!)).toBe(false)
 
     pb!.update(ticker(AIR_PHASE_MS))
     pb!.update(ticker(16))
     expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
   })
 
-  it('FF-05: initWithState の差し替えでラッチが解除される', () => {
+  it('FF-05: initWithState の差し替えで held が解除される', () => {
     const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
     makeBoard(state)
-    pb!.tryDrop()
-    expect(getLatch(pb!)).toBe(true)
+    pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(true)
 
     const next = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
     pb!.initWithState(next)
-    expect(getLatch(pb!)).toBe(false)
+    expect(getHeld(pb!)).toBe(false)
 
-    // ラッチが漏れていれば 11.8848 になるはずが、通常加速の 0.192 に留まる。
+    // held が漏れていれば 11.8848 になるはずが、通常加速の 0.192 に留まる。
     pb!.update(ticker(16))
     expect(next.fallingBlock!.velocity).toBeCloseTo(0.192, 3)
   })
 
-  it('FF-07: ラッチ中でも ENTRY_DRAG ゾーン通過時のステップ後 velocity は 12.0 未満に落ちる (クッション共存)', () => {
+  it('FF-07: 保持中でも ENTRY_DRAG ゾーン通過時のステップ後 velocity は 12.0 未満に落ちる (クッション共存)', () => {
     const state = fallingState({ value: 2, col: 2, row: -0.4, velocity: 0 })
     makeBoard(state)
-    setLatch(pb!, true)
+    // row=-0.4 は着水済みのため startFastFall で held が立つ。
+    pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(true)
 
     pb!.update(ticker(16))
 
@@ -3046,14 +3076,14 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
     expect(state.fallingBlock!.velocity).toBeCloseTo(11.1266, 3)
   })
 
-  it('FF-08: ラッチ中の tryMove でラッチが維持され、移動先の列で高速落下が継続する', () => {
+  it('FF-08: 保持中の tryMove でも held が維持され、移動先の列で高速落下が継続する', () => {
     const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
     makeBoard(state)
 
-    pb!.tryDrop()
+    pb!.startFastFall()
     pb!.tryMove(1)
     expect(state.fallingBlock?.col).toBe(3)
-    expect(getLatch(pb!)).toBe(true)
+    expect(getHeld(pb!)).toBe(true)
 
     pb!.update(ticker(16))
     expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
@@ -3063,17 +3093,17 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
     expect(state.fallingBlock?.col).toBe(3)
   })
 
-  it('FF-09: tryDrop を連打してもラッチは単一で、着地で 1 回だけ解除される', async () => {
+  it('FF-09: startFastFall を複数回呼んでも held は単一で、着地で 1 回だけ解除される', async () => {
     const state = fallingState({ value: 1, col: 2, row: 8.5, velocity: 0 })
     makeBoard(state)
 
-    pb!.tryDrop()
-    pb!.tryDrop()
-    pb!.tryDrop()
-    expect(getLatch(pb!)).toBe(true)
+    pb!.startFastFall()
+    pb!.startFastFall()
+    pb!.startFastFall()
+    expect(getHeld(pb!)).toBe(true)
 
     fallUntilLanded(state)
-    expect(getLatch(pb!)).toBe(false)
+    expect(getHeld(pb!)).toBe(false)
 
     await wait(10)
     pb!.update(ticker(AIR_PHASE_MS))
@@ -3081,7 +3111,7 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
     expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
   })
 
-  it('FF-10: 落下時間 — tryDrop 1 回の着地ステップ数 M は無入力 N の 0.8 倍未満で、絶対レンジ (ロックディレイ込み) に収まる', () => {
+  it('FF-10: 落下時間 — startFastFall を着地まで保持し続けた場合の着地ステップ数 M は無入力 N の 0.8 倍未満で、絶対レンジ (ロックディレイ込み) に収まる', () => {
     function countSteps(useDrop: boolean): number {
       const state = fallingState(
         { value: 2, col: 2, row: -1.5, velocity: 0 },
@@ -3098,7 +3128,9 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
         // 1 回だけ押す (プレイヤーが着水を見て押す最速の入力)。着水の
         // 判定はゲートと同じく最下セル基準 (hasEnteredWater) で行う。
         if (useDrop && hasEnteredWater(state.fallingBlock)) {
-          board.tryDrop()
+          // 着水した最初のステップで 1 回だけ押し始め、着地まで保持
+          // し続ける (endFastFall は呼ばない)。
+          board.startFastFall()
           useDrop = false
         }
         board.update(ticker(16))
@@ -3112,58 +3144,58 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
     const m = countSteps(true)
     expect(m).toBeLessThan(n * 0.8)
     // Issue #141: 着地ステップ数にはロックディレイ (500ms ≈ 32 ステップ
-    // @16ms) が無入力・tryDrop の双方へ一律に加わるため、絶対レンジは
+    // @16ms) が無入力・保持の双方へ一律に加わるため、絶対レンジは
     // 旧 45〜75 から 32 ステップぶん広げている (比率条件は不変)。
     expect(m).toBeGreaterThanOrEqual(45 + 32)
     expect(m).toBeLessThanOrEqual(75 + 32)
   })
 
-  it('FF-11: ポーズを挟んでもラッチは維持され、再開後も高速落下する', () => {
+  it('FF-11: 保持したままポーズを挟んでも held は維持され、再開後も高速落下する', () => {
     const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
     makeBoard(state)
 
-    pb!.tryDrop()
+    pb!.startFastFall()
     pb!.togglePause()
     pb!.update(ticker(16))
     pb!.update(ticker(16))
-    // ポーズ中は落下もラッチ解除も起きない。
+    // ポーズ中は落下も held 解除も起きない。
     expect(state.fallingBlock?.row).toBe(3.0)
-    expect(getLatch(pb!)).toBe(true)
+    expect(getHeld(pb!)).toBe(true)
 
     pb!.togglePause()
     pb!.update(ticker(16))
     expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
   })
 
-  it('FF-12a: 連鎖中の tryDrop はラッチを立てない', () => {
+  it('FF-12a: 連鎖中の startFastFall は held を立てない', () => {
     const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
     makeBoard(state)
     setChaining(pb!, true)
 
-    pb!.tryDrop()
+    pb!.startFastFall()
 
-    expect(getLatch(pb!)).toBe(false)
+    expect(getHeld(pb!)).toBe(false)
     expect(state.fallingBlock?.velocity).toBe(0)
   })
 
-  it('FF-12b: paused 中の tryDrop はラッチを立てない', () => {
+  it('FF-12b: paused 中の startFastFall は held を立てない', () => {
     const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
     makeBoard(state)
     pb!.togglePause()
 
-    pb!.tryDrop()
+    pb!.startFastFall()
 
-    expect(getLatch(pb!)).toBe(false)
+    expect(getHeld(pb!)).toBe(false)
     expect(state.fallingBlock?.velocity).toBe(0)
   })
 
-  it('FF-12c: fallingBlock が無いときの tryDrop はラッチを立てない', () => {
+  it('FF-12c: fallingBlock が無いときの startFastFall は held を立てない', () => {
     const state = freshState()
     makeBoard(state)
 
-    pb!.tryDrop()
+    pb!.startFastFall()
 
-    expect(getLatch(pb!)).toBe(false)
+    expect(getHeld(pb!)).toBe(false)
   })
 })
 
@@ -3172,9 +3204,8 @@ describe('PlayerBoard の fast-fall ラッチ (Issue #84)', () => {
  *
  * `startFastFall` / `endFastFall` は「押している間だけ加速」を担う対 API。
  * 加速は開始時点の落下ブロックの参照 (`fastFallHeldBlock`) に束縛され、
- * 着地・スポーン・ハードドロップ・initWithState で解除される。ラッチ
- * (Issue #84) も対象ブロック参照 (`fastFallLatchBlock`) と対で記録され、
- * 別ブロックへの持ち越しは update 側の参照照合で解除される。
+ * 着地・スポーン・ハードドロップ・initWithState で解除される
+ * (Issue #363 でラッチ式は撤去され、この保持が唯一の fast-fall 経路)。
  *
  * 速度オラクル (row=3.0、16ms ステップ、既存 FF 系と同一):
  * - 速度下限が効いたステップ後: 11.8848
@@ -3214,19 +3245,11 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
 
   type Falling = NonNullable<GameState['fallingBlock']>
   interface FastFallInternals {
-    fastFallLatched: boolean
-    fastFallLatchBlock: Falling | null
     fastFallHeld: boolean
     fastFallHeldBlock: Falling | null
   }
   function internals(board: PlayerBoard): FastFallInternals {
     return board as unknown as FastFallInternals
-  }
-  function getLatch(board: PlayerBoard): boolean {
-    return internals(board).fastFallLatched
-  }
-  function setLatch(board: PlayerBoard, v: boolean): void {
-    internals(board).fastFallLatched = v
   }
   function getHeld(board: PlayerBoard): boolean {
     return internals(board).fastFallHeld
@@ -3349,52 +3372,7 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
     expect(internals(pb!).fastFallHeldBlock).toBeNull()
   })
 
-  it('FF105-06: ラッチ対象と違うブロックへ直接差し替えると、update が持ち越しを検出してラッチを解除する', () => {
-    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
-    makeBoard(state)
-    pb!.tryDrop()
-    expect(getLatch(pb!)).toBe(true)
-
-    state.fallingBlock = { value: 2, col: 2, row: 3.0, velocity: 0 }
-    pb!.update(ticker(16))
-
-    expect(state.fallingBlock!.velocity).toBeCloseTo(0.192, 3)
-    expect(getLatch(pb!)).toBe(false)
-    expect(internals(pb!).fastFallLatchBlock).toBeNull()
-  })
-
-  it('FF105-07: 対象参照が未記録 (null) のレガシーラッチは現在のブロックを引き継いで効く (#84 回帰)', () => {
-    const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
-    makeBoard(state)
-    setLatch(pb!, true)
-    expect(internals(pb!).fastFallLatchBlock).toBeNull()
-
-    pb!.update(ticker(16))
-
-    expect(state.fallingBlock!.velocity).toBeCloseTo(11.8848, 4)
-    expect(internals(pb!).fastFallLatchBlock).toBe(state.fallingBlock)
-  })
-
-  it('FF105-08: tryDrop のラッチは着地で対象参照ごと解除され、次ブロックは通常速度', async () => {
-    const state = fallingState({ value: 1, col: 2, row: 8.5, velocity: 0 })
-    makeBoard(state)
-
-    pb!.tryDrop()
-    expect(getLatch(pb!)).toBe(true)
-    expect(internals(pb!).fastFallLatchBlock).not.toBeNull()
-
-    fallUntilLanded(state)
-    expect(getLatch(pb!)).toBe(false)
-    expect(internals(pb!).fastFallLatchBlock).toBeNull()
-
-    await waitFor(() => state.fallingBlock !== null)
-    pb!.update(ticker(AIR_PHASE_MS))
-    pb!.update(ticker(16))
-    expect(state.fallingBlock!.velocity).toBeGreaterThan(0)
-    expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
-  })
-
-  it('FF105-09: 長押し中の tryHardDrop はその場で着地し、長押し・ラッチとも解除され、次ブロックは通常速度', async () => {
+  it('FF105-09: 長押し中の tryHardDrop はその場で着地し、長押しが解除され、次ブロックは通常速度', async () => {
     const state = fallingState({ value: 1, col: 2, row: 3.5, velocity: 0 })
     makeBoard(state)
 
@@ -3404,7 +3382,6 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
     expect(state.board[9][2]).toBe(1)
     expect(state.fallingBlock).toBeNull()
     expect(getHeld(pb!)).toBe(false)
-    expect(getLatch(pb!)).toBe(false)
 
     await waitFor(() => state.fallingBlock !== null)
     expect(state.fallingBlock?.row).toBe(SPAWN_ROW)
@@ -3414,21 +3391,18 @@ describe('PlayerBoard の長押し fast-fall (Issue #105)', () => {
     expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
   })
 
-  it('FF105-10: initWithState の差し替えで長押し・ラッチ・対象参照が全て解除される', () => {
+  it('FF105-10: initWithState の差し替えで長押しと対象参照が解除される', () => {
     const state = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
     makeBoard(state)
     pb!.startFastFall()
-    pb!.tryDrop()
     expect(getHeld(pb!)).toBe(true)
-    expect(getLatch(pb!)).toBe(true)
+    expect(internals(pb!).fastFallHeldBlock).toBe(state.fallingBlock)
 
     const next = fallingState({ value: 2, col: 2, row: 3.0, velocity: 0 })
     pb!.initWithState(next)
 
     expect(getHeld(pb!)).toBe(false)
-    expect(getLatch(pb!)).toBe(false)
     expect(internals(pb!).fastFallHeldBlock).toBeNull()
-    expect(internals(pb!).fastFallLatchBlock).toBeNull()
 
     pb!.update(ticker(16))
     expect(next.fallingBlock!.velocity).toBeCloseTo(0.192, 3)
@@ -3659,8 +3633,6 @@ describe('PlayerBoard の着水ゲート追加観点 (Issue #174)', () => {
 
   type Falling = NonNullable<GameState['fallingBlock']>
   interface GateInternals {
-    fastFallLatched: boolean
-    fastFallLatchBlock: Falling | null
     fastFallHeld: boolean
     fastFallHeldBlock: Falling | null
     enteredWaterBlock: Falling | null
@@ -3688,7 +3660,7 @@ describe('PlayerBoard の着水ゲート追加観点 (Issue #174)', () => {
     return state
   }
 
-  it('N174-04: 最下セルだけが着水した縦ドミノ (アンカー -1.5 / 最下セル -0.5) の tryDrop はブースト + ラッチが効き、横向き (maxDRow 0) の -0.51 は全破棄', () => {
+  it('N174-04: 最下セルだけが着水した縦ドミノ (アンカー -1.5 / 最下セル -0.5) の startFastFall は held が立ち次 update で速度下限が効き、横向き (maxDRow 0) の -0.51 は全破棄 (Issue #363)', () => {
     const state = fallingState({
       value: 2,
       col: 2,
@@ -3704,15 +3676,18 @@ describe('PlayerBoard の着水ゲート追加観点 (Issue #174)', () => {
     // 達していれば着水済みとして扱われる。
     expect(hasEnteredWater(state.fallingBlock!)).toBe(true)
 
-    pb!.tryDrop()
-    expect(state.fallingBlock!.velocity).toBe(DROP_BOOST_VELOCITY)
-    expect(internals(pb!).fastFallLatched).toBe(true)
-    expect(internals(pb!).fastFallLatchBlock).toBe(state.fallingBlock)
+    pb!.startFastFall()
+    expect(internals(pb!).fastFallHeld).toBe(true)
+    expect(internals(pb!).fastFallHeldBlock).toBe(state.fallingBlock)
+    // 即時ブーストは無い: velocity はまだ 0 で、下限は次の update で効く。
+    expect(state.fallingBlock!.velocity).toBe(0)
+    pb!.update(ticker(16))
+    expect(state.fallingBlock!.velocity).toBeGreaterThan(5)
     pb!.destroy()
     pb = null
 
     // 対照: 横向きピース (最下セル = アンカー行) が -0.51 では未着水で、
-    // tryDrop はブーストもラッチも残さず完全に破棄される。
+    // startFastFall は保持状態を残さず完全に破棄される。
     const flat = fallingState({
       value: 2,
       col: 2,
@@ -3726,13 +3701,13 @@ describe('PlayerBoard の着水ゲート追加観点 (Issue #174)', () => {
     makeBoard(flat)
     expect(hasEnteredWater(flat.fallingBlock!)).toBe(false)
 
-    pb!.tryDrop()
+    pb!.startFastFall()
     expect(flat.fallingBlock!.velocity).toBe(0)
-    expect(internals(pb!).fastFallLatched).toBe(false)
-    expect(internals(pb!).fastFallLatchBlock).toBeNull()
+    expect(internals(pb!).fastFallHeld).toBe(false)
+    expect(internals(pb!).fastFallHeldBlock).toBeNull()
   })
 
-  it('N174-05: 単セルがちょうど -0.5 (スプラッシュラッチ無し) でも述語だけで tryDrop が効く', () => {
+  it('N174-05: 単セルがちょうど -0.5 (スプラッシュラッチ無し) でも述語だけで startFastFall の held が立つ (Issue #363)', () => {
     const state = fallingState({
       value: 2,
       col: 2,
@@ -3745,10 +3720,11 @@ describe('PlayerBoard の着水ゲート追加観点 (Issue #174)', () => {
     expect(internals(pb!).enteredWaterBlock).toBeNull()
     expect(hasEnteredWater(state.fallingBlock!)).toBe(true)
 
-    pb!.tryDrop()
-    expect(state.fallingBlock!.velocity).toBe(DROP_BOOST_VELOCITY)
-    expect(internals(pb!).fastFallLatched).toBe(true)
-    expect(internals(pb!).fastFallLatchBlock).toBe(state.fallingBlock)
+    pb!.startFastFall()
+    // 即時ブーストは無く、述語だけで held (+対象参照) が立つ。
+    expect(state.fallingBlock!.velocity).toBe(0)
+    expect(internals(pb!).fastFallHeld).toBe(true)
+    expect(internals(pb!).fastFallHeldBlock).toBe(state.fallingBlock)
   })
 
   it('N174-06: 着水 1 ステップ手前 (-0.51) の押下は破棄され、そのステップで跨いでも速度は無ブーストのまま', () => {
@@ -3760,9 +3736,9 @@ describe('PlayerBoard の着水ゲート追加観点 (Issue #174)', () => {
     })
     makeBoard(state)
 
-    pb!.tryDrop()
+    pb!.startFastFall()
     expect(state.fallingBlock!.velocity).toBe(1.0)
-    expect(internals(pb!).fastFallLatched).toBe(false)
+    expect(internals(pb!).fastFallHeld).toBe(false)
 
     // 空中区間 (a=18) の 1 ステップで水面を跨ぐ: v = 1.0 + 18*0.016、
     // row = -0.51 + v*0.016 = -0.489392。跨いだ事実をもって破棄された
@@ -3772,10 +3748,11 @@ describe('PlayerBoard の着水ゲート追加観点 (Issue #174)', () => {
     expect(state.fallingBlock!.row).toBeCloseTo(-0.489392, 6)
     expect(state.fallingBlock!.velocity).toBeCloseTo(1.288, 6)
     expect(state.fallingBlock!.velocity).toBeLessThan(FAST_FALL_VELOCITY)
-    expect(internals(pb!).fastFallLatched).toBe(false)
+    // 跨いでも held は立たない (着水後に押し直しが必要)。
+    expect(internals(pb!).fastFallHeld).toBe(false)
   })
 
-  it('N174-07: スプラッシュラッチのみで立つ局面 (着水後に回転して最下セルが水面より上へ戻った縦ドミノ) でも tryDrop が効く', () => {
+  it('N174-07: スプラッシュラッチのみで立つ局面 (着水後に回転して最下セルが水面より上へ戻った縦ドミノ) でも startFastFall が効く (Issue #363)', () => {
     const state = fallingState({
       value: 2,
       col: 2,
@@ -3807,15 +3784,13 @@ describe('PlayerBoard の着水ゲート追加観点 (Issue #174)', () => {
     expect(hasEnteredWater(falling)).toBe(false)
     expect(internals(pb!).enteredWaterBlock).toBe(falling)
 
-    // OR ゲートのラッチ側だけで tryDrop が効くこと。
+    // OR ゲートのラッチ側だけで startFastFall が効くこと (enteredWaterBlock
+    // 側だけで held が立つ)。即時ブーストは無いため velocity は不変。
     const velocityBefore = falling.velocity
-    pb!.tryDrop()
-    expect(falling.velocity).toBeCloseTo(
-      velocityBefore + DROP_BOOST_VELOCITY,
-      10
-    )
-    expect(internals(pb!).fastFallLatched).toBe(true)
-    expect(internals(pb!).fastFallLatchBlock).toBe(falling)
+    pb!.startFastFall()
+    expect(falling.velocity).toBe(velocityBefore)
+    expect(internals(pb!).fastFallHeld).toBe(true)
+    expect(internals(pb!).fastFallHeldBlock).toBe(falling)
   })
 
   it('N174-10: 空中・水面上の ↓ 連打は無入力と完全等価 (毎ステップの速度・着地ステップ数まで一致)', () => {
@@ -3837,7 +3812,7 @@ describe('PlayerBoard の着水ゲート追加観点 (Issue #174)', () => {
     // 同じステップ数で固定 (fallingBlock 消滅) するはずである。
     let steps = 0
     while (stateA.fallingBlock !== null && steps < 2000) {
-      if (stateA.fallingBlock.row < WATER_ENTRY_ROW) pb.tryDrop()
+      if (stateA.fallingBlock.row < WATER_ENTRY_ROW) pb.startFastFall()
       pb.update(ticker(16))
       extra.update(ticker(16))
       steps++
@@ -3850,7 +3825,7 @@ describe('PlayerBoard の着水ゲート追加観点 (Issue #174)', () => {
     expect(stateA.fallingBlock).toBeNull()
     expect(stateB.fallingBlock).toBeNull()
     expect(steps).toBeGreaterThan(0)
-    expect(internals(pb).fastFallLatched).toBe(false)
+    expect(internals(pb).fastFallHeld).toBe(false)
   })
 
   it('N174-11: 破棄された押下はスプラッシュ副作用を持たず、自然な着水でちょうど 1 回だけ出る', () => {
@@ -3864,7 +3839,7 @@ describe('PlayerBoard の着水ゲート追加観点 (Issue #174)', () => {
     makeBoard(state)
     const falling = state.fallingBlock!
 
-    pb!.tryDrop()
+    pb!.startFastFall()
     // 押下時点ではスプラッシュも着水ラッチも一切出ない。
     expect(onEnterWater).not.toHaveBeenCalled()
     expect(internals(pb!).enteredWaterBlock).toBeNull()
@@ -3906,7 +3881,7 @@ describe('PlayerBoard の着水ゲート追加観点 (Issue #174)', () => {
     expect(state.fallingBlock!.velocity).toBe(3.0)
   })
 
-  it('N174-13: freezeForResult は tryDrop のラッチを対象参照ごと解除し、以後 state は不変', () => {
+  it('N174-13: freezeForResult は startFastFall の held を対象参照ごと解除し、以後 state は不変 (Issue #363)', () => {
     const state = fallingState({
       value: 2,
       col: 2,
@@ -3915,14 +3890,13 @@ describe('PlayerBoard の着水ゲート追加観点 (Issue #174)', () => {
     })
     makeBoard(state)
 
-    pb!.tryDrop()
-    expect(internals(pb!).fastFallLatched).toBe(true)
-    expect(internals(pb!).fastFallLatchBlock).toBe(state.fallingBlock)
+    pb!.startFastFall()
+    expect(internals(pb!).fastFallHeld).toBe(true)
+    expect(internals(pb!).fastFallHeldBlock).toBe(state.fallingBlock)
 
     pb!.freezeForResult()
-    expect(internals(pb!).fastFallLatched).toBe(false)
-    expect(internals(pb!).fastFallLatchBlock).toBeNull()
     expect(internals(pb!).fastFallHeld).toBe(false)
+    expect(internals(pb!).fastFallHeldBlock).toBeNull()
 
     const frozen = JSON.parse(JSON.stringify(state)) as GameState
     for (let i = 0; i < 20; i++) pb!.update(ticker(16))
@@ -4646,8 +4620,11 @@ describe('PlayerBoard の飛行とドロップの干渉 (Issue #103 レビュー
     expect(panel.isFlightActive()).toBe(true)
     expect(suppressedOf(pb)).toBe(true)
 
-    // 飛行中にソフトドロップ: 空中フェーズが終わり高速落下が始まる。
-    pb.tryDrop()
+    // 飛行中にソフトドロップを試行する。呼び出し時点はスポーン直後
+    // (着水前) のため、旧 tryDrop も着水ゲート (Issue #174) で no-op
+    // だった。startFastFall も同じゲートで no-op となり軌跡は不変
+    // (Issue #363 の setup 置換)。
+    pb.startFastFall()
     pb.update(ticker103(16))
     pb.update(ticker103(16))
     const falling = pb.getState()?.fallingBlock ?? null
@@ -4809,9 +4786,10 @@ describe('PlayerBoard の飛行到達点の描画位置導出 (Issue #103 S-1 �
     expect(panel.isFlightActive()).toBe(true)
     expect(suppressedOf(pb!)).toBe(true)
 
-    // C12 の軌跡: 飛行中にソフトドロップし、空盤面を高速降下させる
+    // C12 の軌跡: 飛行中にソフトドロップを試行し (スポーン直後の
+    // 着水前ゲートで no-op、軌跡は C12 と同一)、空盤面を降下させる
     // (約 20 フレームでは着地・ロックしない)。
-    pb!.tryDrop()
+    pb!.startFastFall()
 
     // 経過 288ms (18 フレーム目) まで進める。前提条件を毎フレーム確認し、
     // テストが空転して通ることを防ぐ: 抑止中も描画位置は生きており、
@@ -4872,7 +4850,7 @@ describe('PlayerBoard の飛行到達点の描画位置導出 (Issue #103 S-1 �
     const state = setupFlight()
     const renderer = rendererOf(pb!)
     pb!.update(ticker103(16))
-    pb!.tryDrop()
+    pb!.startFastFall()
     pb!.update(ticker103(16))
     // 連続 3 フレームで、注入済み到達点がそのフレームの描画位置と
     // 両軸 <1px で一致する (注入は前フレームの描画位置を読むが、
@@ -5007,14 +4985,16 @@ describe('PlayerBoard の飛行到達点の描画位置導出 (Issue #103 S-1 �
     expect(suppressedOf(pb!)).toBe(true)
 
     // 着地行 (空盤面では最下段) の 1 ステップ上まで落とし、ソフト
-    // ドロップのラッチで次の物理ステップで確実に着地させる。
+    // ドロップの保持で次の物理ステップで確実に着地させる (着地行
+    // -0.1 は着水済みのため startFastFall が効く。held は着地で
+    // 自動解除されるので endFastFall は不要)。
     const falling = state.fallingBlock
     expect(falling).not.toBeNull()
     const col = falling!.col
     const landingRow = findLandingRow(state)
     expect(landingRow).toBe(state.rows - 1)
     falling!.row = landingRow! - 0.1
-    pb!.tryDrop()
+    pb!.startFastFall()
 
     pb!.update(ticker103(16))
     // Issue #141: 着地してもロックディレイ (500ms) の間は固定されない。
@@ -5033,7 +5013,7 @@ describe('PlayerBoard の飛行到達点の描画位置導出 (Issue #103 S-1 �
   it('REG3: 降下中のリターゲットでも飛行ポーズは連続し、到達点 y は毎フレーム動く', () => {
     setupFlight()
     pb!.update(ticker103(16))
-    pb!.tryDrop()
+    pb!.startFastFall()
     let prevFly = { ...posesOf(pb!).flyPose }
     let prevTargetY = posesOf(pb!).spawnPose.y
     for (let frame = 2; frame <= 18; frame++) {
@@ -5657,9 +5637,9 @@ describe('PlayerBoard のリザルト凍結 (Issue #150)', () => {
       ['tryMove(+1)', () => pb!.tryMove(1)],
       ["tryRotate('left')", () => pb!.tryRotate('left')],
       ["tryRotate('right')", () => pb!.tryRotate('right')],
-      ['tryDrop()', () => pb!.tryDrop()],
       ['tryHardDrop()', () => pb!.tryHardDrop()],
       ['startFastFall()', () => pb!.startFastFall()],
+      ['endFastFall()', () => pb!.endFastFall()],
     ]
     for (const [name, act] of inputs) {
       act()

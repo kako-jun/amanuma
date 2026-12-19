@@ -8,7 +8,7 @@
  * マッピング:
  *   ArrowLeft  → 'left'
  *   ArrowRight → 'right'
- *   ArrowDown  → 'drop'           (押すたびに 1 回通知、長押しの連続落下は呼び出し側が解釈)
+ *   ArrowDown  → 'dropStart' / 'dropEnd' (Issue #363: keydown で加速開始、keyup で終了。押している間だけ加速)
  *   ArrowUp    → 'hardDrop'       (Issue #84: ハードドロップ。既存マッピングと衝突なし)
  *   z / Z      → 'rotateLeft'     (Issue #110: ピースの左回転。既存マッピングと衝突なし)
  *   x / X      → 'rotateRight'    (Issue #110: ピースの右回転。同上)
@@ -30,7 +30,7 @@
  *   テンキー (e.code = Numpad1..9) → タップの 4 方向マッピングを空間的に写した配置 (Issue #84):
  *     Numpad4 / Numpad1 / Numpad7 → 'left'   (斜めは横成分が勝つ)
  *     Numpad6 / Numpad3 / Numpad9 → 'right'
- *     Numpad2 → 'drop' / Numpad8 → 'hardDrop' / Numpad5 → 無アクション (中央)
+ *     Numpad2 → 'dropStart' / 'dropEnd' / Numpad8 → 'hardDrop' / Numpad5 → 無アクション (中央)
  *   Escape     → 'cancel'         (Issue #21: タイトル/リザルトで「キャンセル / タイトルへ」)
  *   Enter / 空白 → 'confirm'       (Issue #21: リザルト等での「もう一度」)
  *   m / M      → 'mute'           (Issue #22: ミュート切替)
@@ -39,9 +39,9 @@
  * 共有ストリームとは別のバトルチャンネル `onBattleCommand` へ通知する。
  * バトルハンドラが登録されているときだけ発火し、未登録時は対象キーも
  * 無反応 (preventDefault もしない) ため、シングル等の挙動は変わらない):
- *   P1: a / A → 'left'、d / D → 'right'、s / S → 'drop'、
+ *   P1: a / A → 'left'、d / D → 'right'、s / S → 'dropStart' / 'dropEnd'、
  *       w / W → 'hardDrop'、q / Q → 'rotateLeft'、e / E → 'rotateRight'
- *   P2: ArrowLeft → 'left'、ArrowRight → 'right'、ArrowDown → 'drop'、
+ *   P2: ArrowLeft → 'left'、ArrowRight → 'right'、ArrowDown → 'dropStart' / 'dropEnd'、
  *       ArrowUp → 'hardDrop'、',' / '<' → 'rotateLeft'、'.' / '>' → 'rotateRight'
  *       ('<' / '>' は Shift+',' / Shift+'.' で、Shift 併用も同一扱い)
  *   (大文字 (Shift) は小文字と同じ扱い。テンキーはバトル対象外 —
@@ -49,18 +49,30 @@
  *   離して 2 人の手がぶつからないようにしている (Issue #49 確定理由))
  *
  * 長押し対応: keydown のイベントは OS のオートリピートで連発される。
- * 左右移動などは「押している間に連続発火」が従来仕様だが、'drop' /
- * 'hardDrop' のリピートは通知しない (Issue #129: 1 回の押下 = 対象
- * ブロックへの 1 回の操作であり、リピートがブロック交代を跨ぐと次
- * ブロックが意図せず高速落下 / 即着地してしまう。drop の高速落下は
- * 呼び出し側のラッチが着地まで持続させるため、現在のブロックにも
- * リピートは不要)。明示的な keyup との対管理は実装しない。
+ * 左右移動などは「押している間に連続発火」が従来仕様だが、'hardDrop'
+ * のリピートは通知しない (Issue #129: 1 回の押下 = 対象ブロックへの
+ * 1 回の操作であり、リピートがブロック交代を跨ぐと次ブロックが
+ * 意図せず即着地してしまう)。
+ *
+ * ソフトドロップ (Issue #363 でラッチから一本化): ↓ 系キーは
+ * 「押している間だけ加速」の対コマンドで通知する。keydown (リピート
+ * でない初回) で 'dropStart'、対応する keyup で 'dropEnd'。リピート
+ * keydown は新たな開始ではないため通知しない。複数の ↓ 系キーを
+ * 同時に押した場合は、最後の 1 つを離した時点で 'dropEnd' を通知
+ * する (押下中キーの集合で管理する)。detach では集合を破棄する
+ * (加速の終了はシーン側の購読解除時の endFastFall が担保する)。
+ * keyup では、離した時点のハンドラ登録状況や解決順に依らず、その
+ * 物理キーの押下記録を全スコープから解放する (Issue #363 レビュー
+ * S1: 押したままシーン遷移し、遷移先で離すと、遷移先の解決分岐が
+ * 押下時のスコープを素通りして記録が残り、次の押下が無反応になる
+ * ため。通知は解放時点で登録されているハンドラへだけ届く)。
  */
 
 export type KeyboardCommand =
   | 'left'
   | 'right'
-  | 'drop'
+  | 'dropStart'
+  | 'dropEnd'
   | 'hardDrop'
   | 'rotateLeft'
   | 'rotateRight'
@@ -79,7 +91,8 @@ export type KeyboardCommand =
 export type BattleBoardCommand =
   | 'left'
   | 'right'
-  | 'drop'
+  | 'dropStart'
+  | 'dropEnd'
   | 'hardDrop'
   | 'rotateLeft'
   | 'rotateRight'
@@ -101,6 +114,32 @@ export class KeyboardManager {
   private readonly battleHandlers: Set<(cmd: BattleKeyboardCommand) => void> =
     new Set()
   private attachedTarget: KeyboardTarget | null = null
+  /**
+   * 押下中のソフトドロップキーの集合 (Issue #363)。
+   * キーは `<スコープ>:<物理キー識別子>` (スコープは 'shared' /
+   * 'battle:1' / 'battle:2')。スコープ内で最初の押下だけが
+   * 'dropStart'、最後の解放だけが 'dropEnd' になる。
+   */
+  private readonly dropPresses = new Set<string>()
+
+  /** スコープ内で最初の押下なら true を返して記録する。 */
+  private pressDrop(scope: string, id: string): boolean {
+    const key = `${scope}:${id}`
+    if (this.dropPresses.has(key)) return false
+    const first =
+      [...this.dropPresses].filter(k => k.startsWith(`${scope}:`)).length === 0
+    this.dropPresses.add(key)
+    return first
+  }
+
+  /** 解放を記録し、スコープ内で最後の 1 つだったら true。未押下なら false。 */
+  private releaseDrop(scope: string, id: string): boolean {
+    const key = `${scope}:${id}`
+    if (!this.dropPresses.delete(key)) return false
+    return (
+      [...this.dropPresses].filter(k => k.startsWith(`${scope}:`)).length === 0
+    )
+  }
 
   /**
    * keydown ハンドラ。
@@ -137,7 +176,7 @@ export class KeyboardManager {
       // Numpad5 (中央) は無アクション: 未対応キーと同じ扱いで
       // preventDefault もしない。
       if (numpadCmd === null) return
-      this.dispatchKeyCommand(e, numpadCmd)
+      this.dispatchKeyCommand(e, numpadCmd, e.code)
       return
     }
     // バトル専用マッピング (Issue #49): バトルハンドラが登録されて
@@ -152,41 +191,116 @@ export class KeyboardManager {
     }
     const cmd = this.mapKeyToCommand(e.key)
     if (cmd === null) return
-    this.dispatchKeyCommand(e, cmd)
+    this.dispatchKeyCommand(e, cmd, e.key)
+  }
+
+  /**
+   * keyup ハンドラ (Issue #363)。
+   *
+   * コマンドとして通知するのはソフトドロップの終了 ('dropEnd')
+   * だけ。それ以外のキーの keyup は無視する。テンキーは共有
+   * スコープ専用のため従来通り先に処理する。それ以外のキーは、
+   * keydown と違い解決分岐で打ち切らない: その物理キーが属し得る
+   * 全スコープ (バトル / 共有) から押下記録を解放する (Issue #363
+   * レビュー S1)。押したままシーン遷移すると、離した時点では
+   * バトルハンドラが解除されていたり、逆に共有で押した ArrowDown
+   * の keyup がバトル分岐に遮られたりして、押下時のスコープが
+   * 素通りされ、記録が残ったまま次の押下が無反応になるため。
+   * 通知は解放時点で登録されているハンドラへだけ届く (未登録なら
+   * 記録の解放だけを行い、通知先は無い)。押下が記録されていない
+   * キー (フォーム入力中の押下など) の keyup では何も通知しない。
+   */
+  private readonly onKeyUp = (event: Event): void => {
+    const e = event as KeyboardEvent
+    const numpadCmd = this.mapNumpadCodeToCommand(e.code)
+    if (numpadCmd !== undefined) {
+      if (numpadCmd === 'dropStart' && this.releaseDrop('shared', e.code)) {
+        e.preventDefault()
+        this.dispatch('dropEnd')
+      }
+      return
+    }
+    let released = false
+    const battleCmd = this.mapKeyToBattleCommand(e.key)
+    if (
+      battleCmd !== null &&
+      battleCmd.command === 'dropStart' &&
+      this.releaseDrop(`battle:${battleCmd.player}`, 'drop')
+    ) {
+      released = true
+      const endCmd: BattleKeyboardCommand = {
+        player: battleCmd.player,
+        command: 'dropEnd',
+      }
+      for (const h of [...this.battleHandlers]) {
+        h(endCmd)
+      }
+    }
+    const cmd = this.mapKeyToCommand(e.key)
+    if (cmd === 'dropStart' && this.releaseDrop('shared', e.key)) {
+      released = true
+      this.dispatch('dropEnd')
+    }
+    if (released) e.preventDefault()
   }
 
   /**
    * 解決済みコマンドの通知 (preventDefault 込み)。
    *
    * Issue #129: OS オートリピート (e.repeat) は新しい押下ではないため、
-   * 'drop' / 'hardDrop' に限り通知しない。これらは「1 回の押下 = 対象
-   * ブロックへの 1 回の操作」が意味論であり (drop は着地まで持続する
-   * ラッチ + ブーストで、現在のブロックにはリピート不要。hardDrop は
-   * 即時着地)、リピートを素通しすると、前ブロック宛てに押し続けた
-   * キーの残りがスポーン直後の次ブロックへ効いてしまう (スポーン直後の
-   * 初速が速くなる / 次ブロックが即着地する)。preventDefault は維持し、
+   * 'hardDrop' は通知しない (1 回の押下 = 即時着地が意味論であり、
+   * リピートを素通しすると前ブロック宛てに押し続けたキーの残りが
+   * スポーン直後の次ブロックを即着地させてしまう)。'dropStart'
+   * (Issue #363) もリピートでは通知せず、開始は初回押下の 1 回だけ、
+   * 終了は keyup の 'dropEnd' が担う。preventDefault は維持し、
    * 押し続けでページがスクロールしない従来挙動は変えない。
    * 左右移動など他のコマンドは、長押し = リピートでの連続発火が
    * 従来仕様のため対象外。
    */
-  private dispatchKeyCommand(e: KeyboardEvent, cmd: KeyboardCommand): void {
+  private dispatchKeyCommand(
+    e: KeyboardEvent,
+    cmd: KeyboardCommand,
+    pressId: string
+  ): void {
     e.preventDefault()
-    if (e.repeat && (cmd === 'drop' || cmd === 'hardDrop')) return
+    if (cmd === 'dropStart') {
+      // 押している間だけ加速 (Issue #363): 初回の押下だけを開始として
+      // 通知する。オートリピートと、既に押下中のキーの再通知はしない。
+      if (e.repeat) return
+      if (!this.pressDrop('shared', pressId)) return
+      this.dispatch('dropStart')
+      return
+    }
+    if (e.repeat && cmd === 'hardDrop') return
     this.dispatch(cmd)
   }
 
   /**
    * バトルコマンドの通知 (preventDefault 込み、Issue #49)。
-   * リピート抑制は共有側と同じ Issue #129 の規則を適用する:
-   * 'drop' / 'hardDrop' のオートリピートは通知せず、左右移動の
-   * リピートは素通しする。
+   * リピート抑制は共有側と同じ規則を適用する: 'hardDrop' の
+   * オートリピートは通知せず (Issue #129)、'dropStart' は初回押下
+   * だけを通知し終了は keyup の 'dropEnd' が担う (Issue #363)。
+   * 左右移動のリピートは素通しする。
    */
   private dispatchBattleKeyCommand(
     e: KeyboardEvent,
     cmd: BattleKeyboardCommand
   ): void {
     e.preventDefault()
-    if (e.repeat && (cmd.command === 'drop' || cmd.command === 'hardDrop')) {
+    if (cmd.command === 'dropStart') {
+      // 共有側と同じ「押している間だけ加速」(Issue #363)。スコープは
+      // プレイヤーごと (P1 の解放が P2 の加速を止めない)。バトルの
+      // ドロップキーはプレイヤーごとに 1 種だけ (P1 = 's'、P2 =
+      // ArrowDown) のため、識別子は固定でよい ('s' と Shift+'S' の
+      // 'S' を別キーとして数えない意味でも固定が正しい)。
+      if (e.repeat) return
+      if (!this.pressDrop(`battle:${cmd.player}`, 'drop')) return
+      for (const h of [...this.battleHandlers]) {
+        h(cmd)
+      }
+      return
+    }
+    if (e.repeat && cmd.command === 'hardDrop') {
       return
     }
     for (const h of [...this.battleHandlers]) {
@@ -207,6 +321,7 @@ export class KeyboardManager {
       this.detach()
     }
     target.addEventListener('keydown', this.onKeyDown)
+    target.addEventListener('keyup', this.onKeyUp)
     this.attachedTarget = target
   }
 
@@ -214,7 +329,11 @@ export class KeyboardManager {
   detach(): void {
     if (this.attachedTarget === null) return
     this.attachedTarget.removeEventListener('keydown', this.onKeyDown)
+    this.attachedTarget.removeEventListener('keyup', this.onKeyUp)
     this.attachedTarget = null
+    // 押下中だったドロップキーの記録は破棄する ('dropEnd' は通知
+    // しない。加速の終了はシーン側の購読解除時の endFastFall が担う)。
+    this.dropPresses.clear()
   }
 
   /**
@@ -258,7 +377,7 @@ export class KeyboardManager {
       case 'ArrowRight':
         return 'right'
       case 'ArrowDown':
-        return 'drop'
+        return 'dropStart'
       case 'ArrowUp':
         return 'hardDrop'
       case 'z':
@@ -324,7 +443,7 @@ export class KeyboardManager {
         return { player: 1, command: 'right' }
       case 's':
       case 'S':
-        return { player: 1, command: 'drop' }
+        return { player: 1, command: 'dropStart' }
       case 'w':
       case 'W':
         return { player: 1, command: 'hardDrop' }
@@ -339,7 +458,7 @@ export class KeyboardManager {
       case 'ArrowRight':
         return { player: 2, command: 'right' }
       case 'ArrowDown':
-        return { player: 2, command: 'drop' }
+        return { player: 2, command: 'dropStart' }
       case 'ArrowUp':
         return { player: 2, command: 'hardDrop' }
       case ',':
@@ -357,7 +476,7 @@ export class KeyboardManager {
    * テンキー (e.code = 'Numpad1'..'Numpad9') の空間マッピング (Issue #84)。
    *
    * タップの 4 方向マッピングをテンキー配置へ写したもの: 4 = 左、6 = 右、
-   * 2 = ソフトドロップ、8 = ハードドロップ。斜めはタップの斜め規則と一致
+   * 2 = ソフトドロップ (押している間だけ加速)、8 = ハードドロップ。斜めはタップの斜め規則と一致
    * させ、横成分が勝つ (1 / 7 = 左、3 / 9 = 右)。
    *
    * 戻り値: テンキー数字でなければ undefined (呼び出し側は e.key 判定へ
@@ -377,7 +496,7 @@ export class KeyboardManager {
       case 'Numpad9':
         return 'right'
       case 'Numpad2':
-        return 'drop'
+        return 'dropStart'
       case 'Numpad8':
         return 'hardDrop'
       case 'Numpad5':

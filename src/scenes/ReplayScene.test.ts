@@ -180,7 +180,9 @@ describe('ReplayScene の詳細 (#68〜#72)', () => {
     expect(scene.currentStep).toBe(2)
     fake.dispatch('left')
     expect(scene.currentStep).toBe(1)
-    fake.dispatch('drop')
+    // Issue #363: 'drop' は KeyboardCommand から撤去された。再生操作に
+    // 無関係な実在コマンド (dropStart) が無視されることで固定する。
+    fake.dispatch('dropStart')
     fake.dispatch('rotateRight')
     expect(scene.currentStep).toBe(1)
     expect(onExit).not.toHaveBeenCalled()

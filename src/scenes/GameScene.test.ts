@@ -22,7 +22,7 @@ import { GameScene } from './GameScene'
 import { PlayerBoard } from './PlayerBoard'
 import { NixieScoreDisplay } from './NixieScoreDisplay'
 import { KeyboardManager } from '../input/KeyboardManager'
-import { DROP_BOOST_VELOCITY, FAST_FALL_VELOCITY } from '../input/constants'
+import { FAST_FALL_VELOCITY } from '../input/constants'
 import { TouchManager, type TouchCommand } from '../input/TouchManager'
 import {
   SCORE_RIGHT_CLEARANCE_PX,
@@ -678,13 +678,6 @@ describe('GameScene の hardDrop 配線 (Issue #84)', () => {
     )
   }
 
-  /** 上スワイプ (= hardDrop ジェスチャ)。 */
-  function swipeUp(): void {
-    firePointer('pointerdown', 100, 300)
-    firePointer('pointermove', 100, 200)
-    firePointer('pointerup', 100, 200)
-  }
-
   function setupScene(): void {
     scene = new GameScene(null)
     scene.initWithState(freshState())
@@ -702,22 +695,41 @@ describe('GameScene の hardDrop 配線 (Issue #84)', () => {
     expect(tryHardDrop).toHaveBeenCalledTimes(1)
   })
 
-  it('GS-02: タッチ hardDrop (上スワイプ) で board.tryHardDrop が呼ばれる', () => {
+  it('GS-02: タッチ hardDrop (ストリップ内・矩形より上のタップ) で board.tryHardDrop が呼ばれる (Issue #363)', () => {
     const tryHardDrop = vi.spyOn(PlayerBoard.prototype, 'tryHardDrop')
     setupScene()
     canvas = makeTouchCanvas()
     touch = new TouchManager()
     touch.attach(canvas)
+    // main.ts と同様に provider を設定する: ストリップ 160..208、
+    // 矩形 top=200 / bottom=248、中心 200。
+    touch.setTapSplitProvider(() => ({
+      areas: [
+        {
+          rect: { startPx: 160, endPx: 208, topPx: 200, bottomPx: 248 },
+          centerPx: 200,
+        },
+      ],
+    }))
     unsub = scene!.attachInputs(null, touch)
 
-    swipeUp()
+    // ストリップ内・矩形より上のタップ → hardDrop。
+    firePointer('pointerdown', 184, 100)
+    firePointer('pointerup', 184, 100)
+    expect(tryHardDrop).toHaveBeenCalledTimes(1)
 
+    // 対照: 開始位置が下ゾーンなら、上方向へ大きくドラッグしても
+    // hardDrop にはならない (開始位置で分類する, Issue #363)。
+    firePointer('pointerdown', 184, 300)
+    firePointer('pointermove', 184, 100)
+    firePointer('pointerup', 184, 100)
     expect(tryHardDrop).toHaveBeenCalledTimes(1)
   })
 
-  it('GS-03: キーボード left / right / drop の転送が従来通り (回帰)', () => {
+  it('GS-03: キーボード left / right と ↓ の対コマンド (dropStart/dropEnd) の転送 (Issue #363)', () => {
     const tryMove = vi.spyOn(PlayerBoard.prototype, 'tryMove')
-    const tryDrop = vi.spyOn(PlayerBoard.prototype, 'tryDrop')
+    const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
+    const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
     setupScene()
     keyboard = new KeyboardManager()
     keyboard.attach(window)
@@ -730,7 +742,13 @@ describe('GameScene の hardDrop 配線 (Issue #84)', () => {
     expect(tryMove).toHaveBeenCalledTimes(2)
     expect(tryMove).toHaveBeenNthCalledWith(1, -1)
     expect(tryMove).toHaveBeenNthCalledWith(2, 1)
-    expect(tryDrop).toHaveBeenCalledTimes(1)
+    // keydown で start が 1 回、keyup で end が 1 回。
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(end).not.toHaveBeenCalled()
+    window.dispatchEvent(
+      new KeyboardEvent('keyup', { key: 'ArrowDown', bubbles: true })
+    )
+    expect(end).toHaveBeenCalledTimes(1)
   })
 
   it("P187-GS-01: 数字キー '4' (select4) はゲーム中は従来通り左移動として board へ届く (Issue #187)", () => {
@@ -748,28 +766,34 @@ describe('GameScene の hardDrop 配線 (Issue #84)', () => {
     expect(tryHardDrop).not.toHaveBeenCalled()
   })
 
-  it('GS-04: タッチ left / right / drop の転送が従来通り (回帰)', () => {
+  it('GS-04: タッチ left / right の転送と、下方向ドラッグの開始位置分類 (Issue #363)', () => {
     const tryMove = vi.spyOn(PlayerBoard.prototype, 'tryMove')
-    const tryDrop = vi.spyOn(PlayerBoard.prototype, 'tryDrop')
+    const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
+    const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
     setupScene()
     canvas = makeTouchCanvas()
     touch = new TouchManager()
     touch.attach(canvas)
     unsub = scene!.attachInputs(null, touch)
 
-    // 左半分タップ → left、右半分タップ → right、下スワイプ → drop。
+    // 左半分タップ → left、右半分タップ → right。
     firePointer('pointerdown', 50, 100)
     firePointer('pointerup', 50, 100)
     firePointer('pointerdown', 300, 100)
     firePointer('pointerup', 300, 100)
+    // 第 3 ジェスチャ: 下方向ドラッグでも開始位置 (100,100) の左半分
+    // タップ分類になり、tryMove の 3 回目 (-1) になる (Issue #363)。
     firePointer('pointerdown', 100, 100)
     firePointer('pointermove', 100, 200)
     firePointer('pointerup', 100, 200)
 
-    expect(tryMove).toHaveBeenCalledTimes(2)
+    expect(tryMove).toHaveBeenCalledTimes(3)
     expect(tryMove).toHaveBeenNthCalledWith(1, -1)
     expect(tryMove).toHaveBeenNthCalledWith(2, 1)
-    expect(tryDrop).toHaveBeenCalledTimes(1)
+    expect(tryMove).toHaveBeenNthCalledWith(3, -1)
+    // ドラッグでは長押し対コマンドは呼ばれない。
+    expect(start).not.toHaveBeenCalled()
+    expect(end).not.toHaveBeenCalled()
   })
 
   it('GS144-01: provider 設定時はコンテナ中心の左右でブロックが動く (中心 100: x=50 → -1、x=150 → +1)', () => {
@@ -880,10 +904,9 @@ describe('GameScene の長押し配線 (Issue #105)', () => {
     unsub = scene.attachInputs(null, touch)
   }
 
-  it('GS105-01: 下ゾーン長押しで startFastFall がタイマー満了時に 1 回、endFastFall が離した時に 1 回呼ばれ、tryDrop は呼ばれない', () => {
+  it('GS105-01: 下ゾーン長押しで startFastFall がタイマー満了時に 1 回、endFastFall が離した時に 1 回だけ呼ばれる', () => {
     const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
     const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
-    const tryDrop = vi.spyOn(PlayerBoard.prototype, 'tryDrop')
     setupScene()
 
     firePointer('pointerdown', BELOW.x, BELOW.y)
@@ -893,29 +916,33 @@ describe('GameScene の長押し配線 (Issue #105)', () => {
     expect(end).not.toHaveBeenCalled()
 
     firePointer('pointerup', BELOW.x, BELOW.y)
+    expect(start).toHaveBeenCalledTimes(1)
     expect(end).toHaveBeenCalledTimes(1)
-    expect(tryDrop).not.toHaveBeenCalled()
   })
 
-  it('GS105-02: 下ゾーンのクイックタップと下スワイプは従来通り tryDrop 1 回ずつで、start/end は呼ばれない', () => {
+  it('GS105-02: 下ゾーンのクイックタップと下方向ドラッグはどちらも無発火で、start/end は呼ばれない (Issue #363)', () => {
     const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
     const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
-    const tryDrop = vi.spyOn(PlayerBoard.prototype, 'tryDrop')
+    const tryMove = vi.spyOn(PlayerBoard.prototype, 'tryMove')
+    const tryHardDrop = vi.spyOn(PlayerBoard.prototype, 'tryHardDrop')
     setupScene()
 
-    // クイックタップ (タイマー満了前に離す)。
+    // クイックタップ (タイマー満了前に離す): 何も呼ばれない。
     firePointer('pointerdown', BELOW.x, BELOW.y)
     firePointer('pointerup', BELOW.x, BELOW.y)
-    expect(tryDrop).toHaveBeenCalledTimes(1)
+    expect(start).not.toHaveBeenCalled()
+    expect(end).not.toHaveBeenCalled()
+    expect(tryMove).not.toHaveBeenCalled()
+    expect(tryHardDrop).not.toHaveBeenCalled()
 
-    // 下スワイプ。
+    // 下方向ドラッグ: 開始位置は下ゾーンなので無発火。
     firePointer('pointerdown', BELOW.x, BELOW.y)
     firePointer('pointermove', BELOW.x, BELOW.y + 100)
     firePointer('pointerup', BELOW.x, BELOW.y + 100)
-    expect(tryDrop).toHaveBeenCalledTimes(2)
-
     expect(start).not.toHaveBeenCalled()
     expect(end).not.toHaveBeenCalled()
+    expect(tryMove).not.toHaveBeenCalled()
+    expect(tryHardDrop).not.toHaveBeenCalled()
   })
 
   it('GS105-03: 上ゾーンを 500ms 長押ししても保持中は何も起きず、離した時点で tryHardDrop が 1 回だけ呼ばれ、start は呼ばれない', () => {
@@ -1207,7 +1234,7 @@ describe('GameScene のモード別 HUD とリスタート (TD108, Issue #108)',
  * 区別せず 'drop' / 'hardDrop' を再通知し続けていた。前ブロックを
  * 高速落下させるためにキーを押し続け、着地を見て離すまでの間
  * (反応時間) にスポーンした次ブロックへリピートが届くと、次ブロックは
- * プレイヤーが意図していないのにスポーン直後から DROP_BOOST + ラッチ
+ * プレイヤーが意図していないのにスポーン直後から高速落下
  * (↑ では即時ハードドロップ) を受けてしまう。着地タイミングと
  * リピート周期の位相で決まるため間欠的に見える。
  *
@@ -1256,12 +1283,19 @@ describe('GameScene の ↓/↑ オートリピートとスポーン直後の初
     setupFalling(state)
     const blockA = state.fallingBlock
 
-    // ↓ の初回押下: A にブースト + ラッチがかかる (意図した高速落下)。
+    // ↓ の初回押下: A に保持 (held) がかかる (意図した高速落下)。
+    // 即時ブーストは無いため keydown 直後の velocity はまだ 0 で、
+    // 加速は update 後に効く: 1 ステップで A は着地する (保持が無ければ
+    // 1 ステップでは着地しない位置)。
     fireKey('ArrowDown')
-    expect(state.fallingBlock!.velocity).toBeGreaterThan(0)
+    expect(state.fallingBlock!.velocity).toBe(0)
+    expect(
+      (scene!.board as unknown as { fastFallHeld: boolean }).fastFallHeld
+    ).toBe(true)
 
     // A を着地させ、連鎖継続で B がスポーンするまで待つ。
     scene!.update(ticker(16))
+    expect(blockA.row).toBe(9)
     for (let i = 0; i < 40; i++) scene!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
       () => state.fallingBlock !== null && state.fallingBlock !== blockA
@@ -1313,11 +1347,17 @@ describe('GameScene の ↓/↑ オートリピートとスポーン直後の初
     setupFalling(state)
     const blockA = state.fallingBlock
 
-    // ↓ の初回押下 (repeat: false) 1 回だけ。A には意図通り効く。
+    // ↓ の初回押下 (repeat: false) 1 回だけ。A には意図通り効く:
+    // keydown 直後は即時ブーストが無く velocity は 0 のまま、update を
+    // 1 回回すと保持の下限で 1 ステップで着地する。
     fireKey('ArrowDown')
-    expect(state.fallingBlock!.velocity).toBeGreaterThan(0)
+    expect(state.fallingBlock!.velocity).toBe(0)
+    expect(
+      (scene!.board as unknown as { fastFallHeld: boolean }).fastFallHeld
+    ).toBe(true)
 
     scene!.update(ticker(16))
+    expect(blockA.row).toBe(9)
     for (let i = 0; i < 40; i++) scene!.update(ticker(16)) // Issue #141: ロックディレイ (500ms) を消化して固定・連鎖開始まで進める。
     await waitForCondition(
       () => state.fallingBlock !== null && state.fallingBlock !== blockA
@@ -1347,11 +1387,19 @@ describe('GameScene の ↓/↑ オートリピートとスポーン直後の初
     }
   })
 
-  it('GS129-04: B のスポーン後に改めて ↓ を押す (repeat: false) と、着水後の押下で B にブースト + ラッチがかかる', async () => {
+  it('GS129-04: B のスポーン後に改めて ↓ を押す (repeat: false) と、着水前の押下は gate で破棄され、着水後の押下で B に held がかかる (Issue #363)', async () => {
     const state = freshState()
     state.fallingBlock = { value: 1, col: 4, row: 8.99, velocity: 0 }
     setupFalling(state)
     const blockA = state.fallingBlock
+
+    const held = (): boolean =>
+      (scene!.board as unknown as { fastFallHeld: boolean }).fastFallHeld
+    const keyUp = (): void => {
+      window.dispatchEvent(
+        new KeyboardEvent('keyup', { key: 'ArrowDown', bubbles: true })
+      )
+    }
 
     fireKey('ArrowDown')
     scene!.update(ticker(16))
@@ -1362,38 +1410,45 @@ describe('GameScene の ↓/↑ オートリピートとスポーン直後の初
     const blockB = state.fallingBlock!
     expect(blockB.row).toBe(SPAWN_ROW)
     expect(blockB.velocity).toBe(0)
+    // A 着地で held は解除済み。キーを離して押下記録も落とす。
+    expect(held()).toBe(false)
+    keyUp()
 
-    const latched = (): boolean =>
-      (scene!.board as unknown as { fastFallLatched: boolean }).fastFallLatched
-
-    // 離してから改めて押した相当の新しい押下は B へ届くが、Issue #174
-    // 以降は着水前の ↓ は無効なため、空中フェーズ中のこの押下は
-    // ブーストもラッチも残さず破棄される。
+    // 離してから改めて押した新しい押下は B へ届くが、Issue #174 以降は
+    // 着水前の ↓ は無効なため、空中フェーズ中のこの押下は保持状態を
+    // 残さず gate で破棄される (fastFallHeld が立たないことで検証する)。
     fireKey('ArrowDown')
     expect(blockB.velocity).toBe(0)
-    expect(latched()).toBe(false)
+    expect(held()).toBe(false)
     expect(blockB.row).toBe(SPAWN_ROW)
+    keyUp()
 
-    // B を着水まで進める (空中フェーズ満了 → 自由落下 → 着水)。
+    // B を着水を過ぎて深水 (ENTRY_DRAG ゾーン外) まで進める。
     scene!.update(ticker(AIR_PHASE_MS))
-    for (let i = 0; i < 100 && blockB.row < -0.5; i++) {
+    for (let i = 0; i < 200 && blockB.row <= 1.0; i++) {
       scene!.update(ticker(16))
     }
-    expect(blockB.row).toBeGreaterThanOrEqual(-0.5)
-    expect(latched()).toBe(false)
+    expect(blockB.row).toBeGreaterThan(1.0)
+    expect(held()).toBe(false)
 
-    // 着水後の新しい押下 (repeat: false) には即座にブースト + ラッチが
-    // かかる。リピート抑止が本物の再押下まで止めてしまっていないこと
-    // (過剰抑止でないこと) を固定する。
+    // 着水後の新しい押下 (repeat: false) で held が立つ。リピート抑止が
+    // 本物の再押下まで止めてしまっていないこと (過剰抑止でないこと) を
+    // 固定する。即時ブーストは無いため velocity は押下直後も不変で、
+    // 次の update で深水の下限パターン (ステップ前に 12.0 へ引き上げ →
+    // ステップ後 11.8848) になる。
     const velocityBefore = blockB.velocity
     fireKey('ArrowDown')
-    expect(blockB.velocity).toBeCloseTo(velocityBefore + DROP_BOOST_VELOCITY, 6)
-    expect(latched()).toBe(true)
+    expect(held()).toBe(true)
+    expect(blockB.velocity).toBe(velocityBefore)
 
-    // 次のステップではラッチと物理クランプで FAST_FALL_VELOCITY に一致する。
     scene!.update(ticker(16))
     expect(state.fallingBlock).toBe(blockB)
-    expect(blockB.velocity).toBe(FAST_FALL_VELOCITY)
+    expect(blockB.velocity).toBeCloseTo(11.8848, 4)
+    expect(blockB.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+
+    // 離せば保持は解除される (押している間だけ加速)。
+    keyUp()
+    expect(held()).toBe(false)
   })
 })
 
@@ -1839,7 +1894,7 @@ describe('GameScene の問題配線 (Issue #169)', () => {
 /**
  * GameScene の着水ゲート配線 (Issue #174、テスト設計パスの不足分)。
  *
- * シングルプレイで、空中フェーズ中のタッチ 'drop' / 'dropStart'、
+ * シングルプレイで、空中フェーズ中のタッチ 'dropStart'、
  * オートリピートを跨いだ ↓、テンキー 2 (Numpad2) がいずれも
  * PlayerBoard の着水ゲートで破棄されることを実 Manager 経由で固定する。
  * 既存の GS129-04 がキーボード ↓ の基本 (空中破棄 → 着水後の再押下で
@@ -1890,7 +1945,6 @@ describe('GameScene の着水ゲート配線 (Issue #174)', () => {
   }
 
   interface BoardGate {
-    fastFallLatched: boolean
     fastFallHeld: boolean
     airPhaseRemainingMs: number
   }
@@ -1908,23 +1962,18 @@ describe('GameScene の着水ゲート配線 (Issue #174)', () => {
     return state
   }
 
-  it('N174-03: 空中フェーズ中のタッチ drop / dropStart はどちらも破棄され、空中タイマーも消費されない', () => {
+  it('N174-03: 空中フェーズ中のタッチ dropStart は破棄され、空中タイマーも消費されない (Issue #363)', () => {
     const state = setupHovering()
     touch = new TouchManager()
     unsub = scene!.attachInputs(null, touch)
     expect(gate().airPhaseRemainingMs).toBe(AIR_PHASE_MS)
 
-    dispatchTouch('drop')
-    expect(state.fallingBlock!.velocity).toBe(0)
-    expect(state.fallingBlock!.row).toBe(SPAWN_ROW)
-    expect(gate().fastFallLatched).toBe(false)
-    expect(gate().airPhaseRemainingMs).toBe(AIR_PHASE_MS)
-
+    // Issue #363 でタッチの単発 'drop' コマンド自体が撤去されたため、
+    // ここでは dropStart の破棄のみで固定する。
     dispatchTouch('dropStart')
     expect(state.fallingBlock!.velocity).toBe(0)
     expect(state.fallingBlock!.row).toBe(SPAWN_ROW)
     expect(gate().fastFallHeld).toBe(false)
-    expect(gate().fastFallLatched).toBe(false)
     expect(gate().airPhaseRemainingMs).toBe(AIR_PHASE_MS)
   })
 
@@ -1938,7 +1987,7 @@ describe('GameScene の着水ゲート配線 (Issue #174)', () => {
     // 空中フェーズ中の初回押下 (repeat: false) はゲートで破棄される。
     fireKey('ArrowDown')
     expect(block.velocity).toBe(0)
-    expect(gate().fastFallLatched).toBe(false)
+    expect(gate().fastFallHeld).toBe(false)
 
     // 押し続けたまま着水させる (空中満了 → 自由落下 → 着水)。
     scene!.update(ticker(AIR_PHASE_MS))
@@ -1946,37 +1995,210 @@ describe('GameScene の着水ゲート配線 (Issue #174)', () => {
       scene!.update(ticker(16))
     }
     expect(block.row).toBeGreaterThanOrEqual(-0.5)
-    expect(gate().fastFallLatched).toBe(false)
+    expect(gate().fastFallHeld).toBe(false)
 
     // 着水後に届くオートリピート (repeat: true) は新しい押下ではない
     // ため、やはり何も起きない。
     const velocityBefore = block.velocity
     fireKey('ArrowDown', true)
     expect(block.velocity).toBe(velocityBefore)
-    expect(gate().fastFallLatched).toBe(false)
+    expect(gate().fastFallHeld).toBe(false)
 
-    // 離してから改めて押した押下で初めてブースト + ラッチがかかる。
+    // 離してから改めて押した押下で初めて dropStart が届き held が立つ。
+    // 即時ブーストは無いため velocity は押下直後も不変で、次の update で
+    // 速度下限が効いて FAST_FALL 付近まで上がる (保持中のみ)。
     fireKeyUp('ArrowDown')
     fireKey('ArrowDown')
-    expect(block.velocity).toBeCloseTo(velocityBefore + DROP_BOOST_VELOCITY, 6)
-    expect(gate().fastFallLatched).toBe(true)
+    expect(gate().fastFallHeld).toBe(true)
+    expect(block.velocity).toBe(velocityBefore)
+    scene!.update(ticker(16))
+    expect(block.velocity).toBeGreaterThan(10)
+    expect(block.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+    // 離せば保持は解除される。
+    fireKeyUp('ArrowDown')
+    expect(gate().fastFallHeld).toBe(false)
   })
 
   it('N174-09: 空中フェーズ中のテンキー 2 (Numpad2) も ArrowDown と同じく破棄される', () => {
     const state = setupHovering()
-    const tryDrop = vi.spyOn(PlayerBoard.prototype, 'tryDrop')
+    const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
     keyboard = new KeyboardManager()
     keyboard.attach(window)
     unsub = scene!.attachInputs(keyboard, null)
 
     fireKey('2', false, 'Numpad2')
 
-    // 経路自体は tryDrop まで届いているが、着水ゲートで破棄される。
-    expect(tryDrop).toHaveBeenCalledTimes(1)
+    // 経路自体は startFastFall まで届いているが、着水ゲートで破棄され
+    // held は立たない (velocity も 0 のまま)。
+    expect(start).toHaveBeenCalledTimes(1)
     expect(state.fallingBlock!.velocity).toBe(0)
     expect(state.fallingBlock!.row).toBe(SPAWN_ROW)
-    expect(gate().fastFallLatched).toBe(false)
+    expect(gate().fastFallHeld).toBe(false)
     expect(gate().airPhaseRemainingMs).toBe(AIR_PHASE_MS)
+  })
+})
+
+/**
+ * Issue #363 の新規観点: タッチ×着水ゲートの合成と、長押し cancel 系の
+ * board 到達。
+ *
+ * - 空中フェーズ中に下ゾーンを押し始めて保持タイマーが満了すると
+ *   dropStart は配線へ出るが board の着水ゲートで破棄され、着水後も
+ *   held は立たない (押し直しが必要)。
+ * - 下ゾーン長押しで dropStart が立った後の pointercancel / window
+ *   blur / detach は、いずれも dropEnd として GameScene 経由で
+ *   endFastFall を呼び、held を解除する。
+ */
+describe('GameScene のタッチ長押しとゲート/キャンセルの合成 (Issue #363)', () => {
+  let scene: GameScene | null = null
+  let touch: TouchManager | null = null
+  let canvas: HTMLCanvasElement | null = null
+  let unsub: (() => void) | null = null
+
+  const RECT = { startPx: 160, endPx: 208, topPx: 200, bottomPx: 248 }
+  const BELOW = { x: 184, y: 300 }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    if (unsub) unsub()
+    unsub = null
+    if (touch) touch.detach()
+    touch = null
+    if (canvas) canvas.remove()
+    canvas = null
+    if (scene) scene.destroy()
+    scene = null
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  function firePointer(
+    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+    x: number,
+    y: number
+  ): void {
+    canvas!.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        clientX: x,
+        clientY: y,
+      })
+    )
+  }
+
+  function held(): boolean {
+    return (scene!.board as unknown as { fastFallHeld: boolean }).fastFallHeld
+  }
+
+  function setupScene(state: GameState): void {
+    scene = new GameScene(null)
+    scene.initWithState(state)
+    canvas = document.createElement('canvas')
+    canvas.getBoundingClientRect = (): DOMRect =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 600,
+        width: 400,
+        height: 600,
+        toJSON() {
+          return {}
+        },
+      }) as DOMRect
+    document.body.appendChild(canvas)
+    touch = new TouchManager()
+    touch.attach(canvas)
+    touch.setTapSplitProvider(() => ({
+      areas: [{ rect: RECT, centerPx: 200 }],
+    }))
+    unsub = scene.attachInputs(null, touch)
+  }
+
+  function stateWithFalling(row: number): GameState {
+    const state = freshState()
+    state.board[0][0] = 7
+    state.fallingBlock = { value: 2, col: 2, row, velocity: 0 }
+    return state
+  }
+
+  it('GS363-05: 空中フェーズ中に下ゾーンを押し始めてタイマー満了で dropStart が出ても gate で破棄され、着水後も held は立たず押し直しが必要', () => {
+    const start = vi.spyOn(PlayerBoard.prototype, 'startFastFall')
+    const state = stateWithFalling(SPAWN_ROW)
+    setupScene(state)
+    const block = state.fallingBlock!
+
+    // 空中フェーズ中に押し始め、保持タイマーを満了させる。
+    firePointer('pointerdown', BELOW.x, BELOW.y)
+    vi.advanceTimersByTime(100)
+    // dropStart は board まで届くが、着水ゲートで破棄される。
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(held()).toBe(false)
+
+    // 押したまま着水させる (空中満了 → 自由落下 → 着水)。
+    scene!.update(ticker(AIR_PHASE_MS))
+    for (let i = 0; i < 200 && block.row < -0.5; i++) {
+      scene!.update(ticker(16))
+    }
+    expect(block.row).toBeGreaterThanOrEqual(-0.5)
+    // 保持し続けても held は立たない (破棄された押下は遡って効かない)。
+    expect(held()).toBe(false)
+    expect(block.velocity).toBeLessThan(FAST_FALL_VELOCITY)
+
+    // 離して押し直すと、今度は着水済みのため held が立つ。
+    firePointer('pointerup', BELOW.x, BELOW.y)
+    firePointer('pointerdown', BELOW.x, BELOW.y)
+    vi.advanceTimersByTime(100)
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(held()).toBe(true)
+    firePointer('pointerup', BELOW.x, BELOW.y)
+    expect(held()).toBe(false)
+  })
+
+  it('GS363-06a: 下ゾーン長押しの dropStart 後に pointercancel で dropEnd が届き held が解除される', () => {
+    const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
+    setupScene(stateWithFalling(3.0))
+
+    firePointer('pointerdown', BELOW.x, BELOW.y)
+    vi.advanceTimersByTime(100)
+    expect(held()).toBe(true)
+
+    firePointer('pointercancel', BELOW.x, BELOW.y)
+    expect(end).toHaveBeenCalledTimes(1)
+    expect(held()).toBe(false)
+  })
+
+  it('GS363-06b: 下ゾーン長押しの dropStart 後に window blur で dropEnd が届き held が解除される', () => {
+    const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
+    setupScene(stateWithFalling(3.0))
+
+    firePointer('pointerdown', BELOW.x, BELOW.y)
+    vi.advanceTimersByTime(100)
+    expect(held()).toBe(true)
+
+    window.dispatchEvent(new Event('blur'))
+    expect(end).toHaveBeenCalledTimes(1)
+    expect(held()).toBe(false)
+  })
+
+  it('GS363-06c: 下ゾーン長押しの dropStart 後に detach で dropEnd が届き held が解除される', () => {
+    const end = vi.spyOn(PlayerBoard.prototype, 'endFastFall')
+    setupScene(stateWithFalling(3.0))
+
+    firePointer('pointerdown', BELOW.x, BELOW.y)
+    vi.advanceTimersByTime(100)
+    expect(held()).toBe(true)
+
+    touch!.detach()
+    expect(end).toHaveBeenCalledTimes(1)
+    expect(held()).toBe(false)
   })
 })
 
