@@ -109,7 +109,7 @@ describe('i18n 辞書 (Issue #203)', () => {
       replayHighlightNone: 'ハイライトなし',
       replayHighlightPrevPage: '前のページ',
       replayHighlightNextPage: '次のページ',
-      replayCreating: '作成中',
+      replayCreating: 'ハイライト作成中',
       replayShareAll: '全部シェア',
       replayVideo: '動画',
       replayVideoStop: '停止',
