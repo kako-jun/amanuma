@@ -57,7 +57,13 @@ import type { PreviewPose } from '../game/nextAnimation'
 import type { NextPanel } from './NextPanel'
 
 function freshState(): GameState {
-  return createInitialGameState()
+  const state = createInitialGameState()
+  // Issue #362: 落下速度 (空中フェーズ / 水中抵抗) が難易度依存になった
+  // ため、難易度自体を検証対象としない本ファイルの局面は従来物理の
+  // ふつうに固定する (createInitialGameState の既定は やさしい =
+  // 空中 2600ms / 抵抗 1.85 で、本ファイルのタイミング前提とずれる)。
+  state.difficulty = 'normal'
+  return state
 }
 
 /** private pendingGarbageOut を直接読み書きする補助。 */
