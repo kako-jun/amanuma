@@ -812,6 +812,8 @@ describe('evaluateProblemGoal / isGarbageEnabled (Issue #169)', () => {
 })
 
 describe('problemFromPuzzle / 棋譜互換レコード (Issue #169)', () => {
+  // REG-05 (Issue #360): 棋譜形式 version 1 に新フィールドが増えていない
+  // ことの固定は、この既存群 (P169-PRB-25 等の棋譜往復) が担う。
   const puzzle: PuzzleDefinition = {
     id: 'pz1',
     title: 'お題1',

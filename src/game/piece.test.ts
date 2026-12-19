@@ -395,6 +395,8 @@ describe('rotateFallingBlock (キックと棄却)', () => {
 })
 
 describe('generatePiece / PIECE_SHAPE_WEIGHTS / SHAPE_CELL_OFFSETS', () => {
+  // REG-02 (Issue #360): 引数省略時の従来分布・消費回数の固定は、この
+  // 既存群 (GEN-1〜GEN-4) が担う。
   it('GEN-1: PIECE_SHAPE_WEIGHTS は [.5, .2, .1, .1, .1] の順で合計 1 (浮動小数誤差内)', () => {
     expect(PIECE_SHAPE_WEIGHTS).toEqual([
       { shape: 'single', weight: 0.5 },
