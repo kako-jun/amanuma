@@ -561,9 +561,7 @@ describe('GIF エンコーダの入力正規化 (GE-18〜GE-22, Issue #346 レ�
     const width = 2
     const height = 2
     // 3 色分 = 9 バイトだけのパレット。
-    const shortPalette = new Uint8Array([
-      255, 0, 0, 0, 255, 0, 0, 0, 255,
-    ])
+    const shortPalette = new Uint8Array([255, 0, 0, 0, 255, 0, 0, 0, 255])
     const indices = new Uint8Array([0, 1, 2, 0])
     const gif = encodeGif([indices], width, height, shortPalette, 10)
     const parsed = parseGif(gif)
