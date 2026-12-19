@@ -10,6 +10,7 @@ import {
   PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX,
   PREV_BUTTON_MAX_DISPLAY_WIDTH_PX,
   REPLAY_STEP_INTERVAL_MS,
+  VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX,
   ReplayScene,
   type ControlButton,
 } from './ReplayScene'
@@ -2596,7 +2597,7 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     ).toEqual([147, 207, 267])
   })
 
-  it('N345-RP-05: シングルの動画行は 50px・共有スタイルで、判定はスロット全体 (140×60)、hover で対が切り替わる', () => {
+  it('N345-RP-05: シングルの動画行は 50px・共有スタイルで、判定幅は #340 方式の max(下限 140, 実測最大 152.4)、hover で対が切り替わる', () => {
     const scene = makeScene()
     threeStep(scene)
     const ints = internals345Of(scene)
@@ -2612,7 +2613,17 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     expect(video.text.cursor).toBe('pointer')
     expect(video.text.anchor.x).toBe(1)
     expect(video.text.anchor.y).toBe(0.5)
-    expect(video.text.hitArea).toEqual(new Rectangle(-140, -30, 140, 60))
+    // Issue #340 合流: 動画行の実測最大 152.4 (en 'VIDEO') は下限
+    // 140 を超える唯一の行のため、判定幅はスロット幅ではなく
+    // VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX になる。
+    expect(video.text.hitArea).toEqual(
+      new Rectangle(
+        -VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX,
+        -30,
+        VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX,
+        60
+      )
+    )
     video.text.emit('pointerover', {} as FederatedPointerEvent)
     expect(video.text.style).toBe(video.hoverStyle)
     expect(video.text.style.fontSize).toBe(50)
