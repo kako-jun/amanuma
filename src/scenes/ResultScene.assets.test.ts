@@ -921,12 +921,7 @@ describe('ResultScene 操作行の判定幅 = max(下限 520, 表示幅) (Issue 
   }
 
   /** hitArea の幅・x は近似 (小数 8 桁)、y・height は厳密に固定する。 */
-  function expectHit(
-    row: Row,
-    width: number,
-    y: number,
-    height: number
-  ): void {
+  function expectHit(row: Row, width: number, y: number, height: number): void {
     const hit = row.node.hitArea as Rectangle
     expect(hit.width).toBeCloseTo(width, 8)
     expect(hit.x).toBeCloseTo(-width, 8)

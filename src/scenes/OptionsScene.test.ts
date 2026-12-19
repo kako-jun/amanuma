@@ -1596,8 +1596,7 @@ describe('OptionsScene 設定行の判定幅 = max(下限, 実測最大表示幅
     languageRow: RowT | null
     backRow: RowT | null
   }
-  const oInts = (s: OptionsScene): OptInternals =>
-    s as unknown as OptInternals
+  const oInts = (s: OptionsScene): OptInternals => s as unknown as OptInternals
 
   it('QA340-O01: サウンド行の判定は両向き・ON/OFF・JA/EN の全状態で 350 (全状態走査)', () => {
     const scene = makeOptScene()

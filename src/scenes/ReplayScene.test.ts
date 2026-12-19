@@ -1866,14 +1866,19 @@ describe('ReplayScene の棋譜DLと手動ステップ自動ポーズ (Issue #31
 })
 
 // ----------------------------------------------------------------------
-// Issue #340: 操作行の判定幅 = max(下限 = スロット幅, 実物 Text.width)。
-// 実物 Text の width は Object.defineProperty で stub する
-// (ChainPopup.test.ts / OptionsScene.test.ts の既存流儀)。
-// refresh は private なので、公開経路 (setPaused 切替 = togglePlayPause /
-// 言語切替 = setLanguage / setReplay) で発火させる。
+// Issue #340: 操作行の判定幅は、OptionsScene と同じ実測記録の定数方式で
+// 決まる。判定幅 = rowHitWidthPx(下限 = スロット幅, 実測最大表示幅の定数)。
+// 実測定数は PREV 129.1 / NEXT 129.6 / PLAY_PAUSE 206.9 (対戦 29px 時は
+// 120.0) / KIFU 117.4 で、全て下限 (140 / 240) 未満のため、現行では
+// 全ボタンの判定幅 = 下限のままになるのが仕様である。
+// 旧方式 (実物 Text.width の実行時導出) へ逆戻りすると落ちるよう、
+// Text.width の stub には追随しないこと (P06 / P07) と、判定幅決定が
+// Text.width を一切読まないこと (P10) を判別ピンとして置く。
+// 状態の発火は公開経路 (setPaused 切替 = togglePlayPause /
+// 言語切替 = setLanguage / setReplay) で行う。
 // ----------------------------------------------------------------------
 
-describe('ReplayScene 操作行の判定幅 = max(下限, Text.width) (Issue #340)', () => {
+describe('ReplayScene 操作行の判定幅 = 実測記録の定数方式 (Issue #340)', () => {
   const scenes: ReplayScene[] = []
 
   interface QA340Internals {
@@ -1884,6 +1889,19 @@ describe('ReplayScene 操作行の判定幅 = max(下限, Text.width) (Issue #34
   }
   const ints = (s: ReplayScene): QA340Internals =>
     s as unknown as QA340Internals
+
+  /** 全ボタンと、その判定幅の下限 (スロット幅) [px]。 */
+  function buttonsWithFloor(
+    s: ReplayScene
+  ): { button: ControlButton; floor: number }[] {
+    const i = ints(s)
+    return [
+      { button: i.prevButton, floor: 140 },
+      { button: i.playPauseButton, floor: 240 },
+      { button: i.nextButton, floor: 140 },
+      { button: i.kifuButton, floor: 140 },
+    ]
+  }
 
   beforeEach(() => {
     localStorage.clear()
@@ -1898,13 +1916,46 @@ describe('ReplayScene 操作行の判定幅 = max(下限, Text.width) (Issue #34
     localStorage.clear()
   })
 
-  function makeScene(withReplay = true): ReplayScene {
-    const scene = new ReplayScene({ onExit: vi.fn() })
+  function makeScene(withReplay = true, withKifu = false): ReplayScene {
+    const scene = new ReplayScene({
+      onExit: vi.fn(),
+      ...(withKifu ? { onKifuYaml: vi.fn() } : {}),
+    })
     scenes.push(scene)
     if (withReplay) {
-      scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
+      scene.setReplay(
+        [stateWith(0)],
+        [[stateWith(70)], [stateWith(140)]],
+        withKifu ? vi.fn() : undefined
+      )
     }
     return scene
+  }
+
+  function hitOf(b: ControlButton): Rectangle {
+    const hit = b.text.hitArea as Rectangle | null
+    if (!hit) throw new Error('hitArea が未設定')
+    return hit
+  }
+
+  /** 全ボタンの判定が下限 (140 / 240) の矩形と一致することを assert する。 */
+  function expectAllFloors(s: ReplayScene): void {
+    for (const { button, floor } of buttonsWithFloor(s)) {
+      expect(hitOf(button)).toEqual(new Rectangle(-floor, -30, floor, 60))
+    }
+  }
+
+  /** 全ボタンの hitArea の値コピー (冪等性比較用)。 */
+  function snapshotHits(s: ReplayScene): {
+    x: number
+    y: number
+    width: number
+    height: number
+  }[] {
+    return buttonsWithFloor(s).map(({ button }) => {
+      const h = hitOf(button)
+      return { x: h.x, y: h.y, width: h.width, height: h.height }
+    })
   }
 
   /** Text.width を差し替え可能な stub にする。返り値で値を差し替える。 */
@@ -1919,148 +1970,224 @@ describe('ReplayScene 操作行の判定幅 = max(下限, Text.width) (Issue #34
     }
   }
 
-  function hitOf(b: ControlButton): Rectangle {
-    const hit = b.text.hitArea as Rectangle | null
-    if (!hit) throw new Error('hitArea が未設定')
-    return hit
-  }
-
-  it('QA340-P01: playPause の width を 300 に stub すると PAUSE⇄RESUME 切替のたびに判定幅 300 になる', () => {
-    const scene = makeScene()
-    const pp = ints(scene).playPauseButton
-    stubWidth(pp.text, 300)
-    scene.togglePlayPause()
-    expect(scene.isPaused).toBe(true)
-    expect(hitOf(pp)).toEqual(new Rectangle(-300, -30, 300, 60))
-    scene.togglePlayPause()
-    expect(scene.isPaused).toBe(false)
-    expect(hitOf(pp)).toEqual(new Rectangle(-300, -30, 300, 60))
-  })
-
-  it('QA340-P02: width stub を 300 → 100 に差し替えてラベル変更すると判定は下限 240 へ縮小復帰する (ラチェットしない)', () => {
-    const scene = makeScene()
-    const pp = ints(scene).playPauseButton
-    const setW = stubWidth(pp.text, 300)
-    scene.togglePlayPause()
-    expect(hitOf(pp).width).toBe(300)
-    setW(100)
-    scene.togglePlayPause()
-    expect(hitOf(pp)).toEqual(new Rectangle(-240, -30, 240, 60))
-  })
-
-  it('QA340-P03: width getter が例外を投げても判定は下限になり、例外は伝播しない', () => {
-    const scene = makeScene()
-    const pp = ints(scene).playPauseButton
-    Object.defineProperty(pp.text, 'width', {
+  /** Text.width の getter を例外を投げる stub にする。 */
+  function stubThrowingWidth(text: Text): void {
+    Object.defineProperty(text, 'width', {
       configurable: true,
       get: () => {
         throw new Error('canvas 計測不能 (stub)')
       },
     })
-    expect(() => scene.togglePlayPause()).not.toThrow()
-    expect(hitOf(pp)).toEqual(new Rectangle(-240, -30, 240, 60))
-    expect(() => scene.togglePlayPause()).not.toThrow()
-    expect(hitOf(pp)).toEqual(new Rectangle(-240, -30, 240, 60))
+  }
+
+  it('QA340-P01: 全ボタンの判定幅は言語 ja / en のどちらでも下限 (140/240) と一致する (定数方式の状態走査ピン)', () => {
+    const scene = makeScene(true, true)
+    const i = ints(scene)
+    expectAllFloors(scene)
+    setLanguage('en')
+    expect(i.prevButton.text.text).toBe('PREV')
+    expect(i.nextButton.text.text).toBe('NEXT')
+    expect(i.kifuButton.text.text).toBe('KIFU')
+    expectAllFloors(scene)
+    setLanguage('ja')
+    expectAllFloors(scene)
   })
 
-  it('QA340-P04: playPause の width = 239 / 240 / 241 で判定は 240 / 240 / 241 (境界 3 点)', () => {
+  it('QA340-P02: 一時停止行のラベル状態 (PAUSE⇄RESUME) が ja / en どちらでも切り替わっても判定幅は下限 240 のまま', () => {
     const scene = makeScene()
     const pp = ints(scene).playPauseButton
-    const setW = stubWidth(pp.text, 239)
+    expect(pp.text.text).toBe('一時停止')
+    expectAllFloors(scene)
     scene.togglePlayPause()
-    expect(hitOf(pp).width).toBe(240)
-    setW(240)
+    expect(scene.isPaused).toBe(true)
+    expect(pp.text.text).toBe('再生')
+    expectAllFloors(scene)
     scene.togglePlayPause()
-    expect(hitOf(pp).width).toBe(240)
-    setW(241)
-    scene.togglePlayPause()
-    expect(hitOf(pp).width).toBe(241)
-    expect(hitOf(pp).x).toBe(-241)
-  })
-
-  it('QA340-P05: prev に width 200 を stub し言語切替 (ja→en) すると prev の判定も 200 になる', () => {
-    const scene = makeScene()
-    const prev = ints(scene).prevButton
-    stubWidth(prev.text, 200)
+    expect(scene.isPaused).toBe(false)
+    expect(pp.text.text).toBe('一時停止')
+    expectAllFloors(scene)
     setLanguage('en')
-    expect(prev.text.text).toBe('PREV')
-    expect(hitOf(prev)).toEqual(new Rectangle(-200, -30, 200, 60))
+    expect(pp.text.text).toBe('PAUSE')
+    expectAllFloors(scene)
+    scene.togglePlayPause()
+    expect(pp.text.text).toBe('RESUME')
+    expectAllFloors(scene)
+    scene.togglePlayPause()
+    expect(pp.text.text).toBe('PAUSE')
+    expectAllFloors(scene)
   })
 
-  it('QA340-P06: kifu 行も言語切替で判定が引き直される (width 200 stub → 判定 200)', () => {
+  it('QA340-P03: 全ボタンの width getter が例外を投げても操作は壊れず判定は下限のまま (定数方式では width を読まないため例外は伝播しない)', () => {
     const scene = makeScene()
-    const kifu = ints(scene).kifuButton
-    stubWidth(kifu.text, 200)
-    setLanguage('en')
-    expect(kifu.text.text).toBe('KIFU')
-    expect(hitOf(kifu)).toEqual(new Rectangle(-200, -30, 200, 60))
+    for (const { button } of buttonsWithFloor(scene)) {
+      stubThrowingWidth(button.text)
+    }
+    expect(() => scene.togglePlayPause()).not.toThrow()
+    expect(() => scene.togglePlayPause()).not.toThrow()
+    expect(() => setLanguage('en')).not.toThrow()
+    expect(() => setLanguage('ja')).not.toThrow()
+    expect(() =>
+      scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    ).not.toThrow()
+    expect(() =>
+      scene.setReplay(
+        [stateWith(0), stateWith(0)],
+        [[stateWith(10), stateWith(20)]]
+      )
+    ).not.toThrow()
+    expectAllFloors(scene)
   })
 
-  it('QA340-P07: 対戦 setReplay (29px 化) の前後で width stub 値に応じた判定へ引き直される', () => {
+  it('QA340-P04: スタイルが通常 50px でも対戦例外 29px でも全ボタンの判定幅は下限 (140/240) のまま', () => {
     const scene = makeScene()
-    const pp = ints(scene).playPauseButton
-    const setW = stubWidth(pp.text, 300)
-    // シングル再設定でも引き直される。
-    scene.setReplay([stateWith(0)], [[stateWith(70)]])
-    expect(hitOf(pp).width).toBe(300)
-    // 対戦 (2 盤面) では一時停止行だけ 29px 化するが、判定は stub 値追随。
+    const i = ints(scene)
+    expect(i.playPauseButton.text.style.fontSize).toBe(50)
+    expectAllFloors(scene)
+    // 対戦 (2 盤面): 一時停止行だけ 29px 化するが、判定は下限のまま。
     scene.setReplay(
       [stateWith(0), stateWith(0)],
       [[stateWith(10), stateWith(20)]]
     )
-    expect(pp.text.style.fontSize).toBe(29)
-    expect(hitOf(pp).width).toBe(300)
-    // stub を下限未満へ差し替えてシングルへ戻すと下限 240 へ復帰する。
-    setW(100)
+    expect(i.playPauseButton.text.style.fontSize).toBe(29)
+    expect(i.prevButton.text.style.fontSize).toBe(50)
+    expect(i.nextButton.text.style.fontSize).toBe(50)
+    expectAllFloors(scene)
+    // シングルへ戻すと 50px へ復帰し、判定はやはり下限のまま。
     scene.setReplay([stateWith(0)], [[stateWith(70)]])
-    expect(pp.text.style.fontSize).toBe(50)
-    expect(hitOf(pp)).toEqual(new Rectangle(-240, -30, 240, 60))
+    expect(i.playPauseButton.text.style.fontSize).toBe(50)
+    expectAllFloors(scene)
   })
 
-  it('QA340-P08: 同一ラベル・同一 width での refresh 繰り返し (切替往復・言語往復) は冪等', () => {
+  it('QA340-P05: 棋譜行の有無 (ハンドラ付き / 無し) が切り替わっても全ボタンの判定幅は下限 (140/240) のまま', () => {
     const scene = makeScene()
-    const pp = ints(scene).playPauseButton
-    stubWidth(pp.text, 300)
+    const kifu = ints(scene).kifuButton
+    expect(scene.hasKifuDownload).toBe(false)
+    expect(kifu.container.visible).toBe(false)
+    expectAllFloors(scene)
+    scene.setReplay([stateWith(0)], [[stateWith(70)]], vi.fn())
+    expect(scene.hasKifuDownload).toBe(true)
+    expect(kifu.container.visible).toBe(true)
+    expectAllFloors(scene)
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    expect(scene.hasKifuDownload).toBe(false)
+    expect(kifu.container.visible).toBe(false)
+    expectAllFloors(scene)
+    // コンストラクタ渡しで棋譜行が出ているシーンでも同じ。
+    const withKifu = makeScene(true, true)
+    expect(withKifu.hasKifuDownload).toBe(true)
+    expectAllFloors(withKifu)
+  })
+
+  it('QA340-P06: 全ボタンの Text.width を 400 に stub しても判定幅は変わらない (stub 非追随 = 実行時導出へ逆戻りする変異を落とす判別ピン)', () => {
+    const scene = makeScene(true, true)
+    for (const { button } of buttonsWithFloor(scene)) {
+      stubWidth(button.text, 400)
+    }
+    expectAllFloors(scene)
     scene.togglePlayPause()
-    const first = hitOf(pp)
-    expect(first).toEqual(new Rectangle(-300, -30, 300, 60))
+    expectAllFloors(scene)
     scene.togglePlayPause()
-    scene.togglePlayPause()
-    expect(hitOf(pp)).toEqual(first)
+    expectAllFloors(scene)
     setLanguage('en')
-    expect(hitOf(pp)).toEqual(first)
+    expectAllFloors(scene)
+    scene.setReplay(
+      [stateWith(0), stateWith(0)],
+      [[stateWith(10), stateWith(20)]]
+    )
+    expectAllFloors(scene)
+    scene.setReplay([stateWith(0)], [[stateWith(70)]], vi.fn())
+    expectAllFloors(scene)
     setLanguage('ja')
-    expect(hitOf(pp)).toEqual(first)
+    expectAllFloors(scene)
+  })
+
+  it('QA340-P07: stub 値を拡大 (400→1000)・縮小 (→10) へ差し替えても判定幅は下限のまま追随しない (拡大にも縮小にもラチェットしない)', () => {
+    const scene = makeScene()
+    const i = ints(scene)
+    const setPp = stubWidth(i.playPauseButton.text, 400)
+    scene.togglePlayPause()
+    expect(hitOf(i.playPauseButton)).toEqual(new Rectangle(-240, -30, 240, 60))
+    setPp(1000)
+    scene.togglePlayPause()
+    expect(hitOf(i.playPauseButton)).toEqual(new Rectangle(-240, -30, 240, 60))
+    setPp(10)
+    scene.togglePlayPause()
+    expect(hitOf(i.playPauseButton)).toEqual(new Rectangle(-240, -30, 240, 60))
+    const setPrev = stubWidth(i.prevButton.text, 500)
+    setLanguage('en')
+    expect(hitOf(i.prevButton)).toEqual(new Rectangle(-140, -30, 140, 60))
+    setPrev(20)
+    setLanguage('ja')
+    expect(hitOf(i.prevButton)).toEqual(new Rectangle(-140, -30, 140, 60))
+    expectAllFloors(scene)
+  })
+
+  it('QA340-P08: 言語往復・ラベル往復・setReplay 繰り返しでも判定は不変 (冪等性ピン)', () => {
+    const scene = makeScene(true, true)
+    const first = snapshotHits(scene)
+    expectAllFloors(scene)
+    scene.togglePlayPause()
+    scene.togglePlayPause()
+    expect(snapshotHits(scene)).toEqual(first)
+    setLanguage('en')
+    setLanguage('ja')
+    expect(snapshotHits(scene)).toEqual(first)
+    scene.setReplay(
+      [stateWith(0)],
+      [[stateWith(70)], [stateWith(140)]],
+      vi.fn()
+    )
+    scene.setReplay(
+      [stateWith(0)],
+      [[stateWith(70)], [stateWith(140)]],
+      vi.fn()
+    )
+    expect(snapshotHits(scene)).toEqual(first)
+    expectAllFloors(scene)
   })
 
   it('QA340-P09: width stub なし (jsdom 実挙動) では全ボタンの判定は下限 (140/240) のまま', () => {
     const scene = makeScene()
     const i = ints(scene)
     expect(hitOf(i.prevButton)).toEqual(new Rectangle(-140, -30, 140, 60))
-    expect(hitOf(i.playPauseButton)).toEqual(
-      new Rectangle(-240, -30, 240, 60)
-    )
+    expect(hitOf(i.playPauseButton)).toEqual(new Rectangle(-240, -30, 240, 60))
     expect(hitOf(i.nextButton)).toEqual(new Rectangle(-140, -30, 140, 60))
     expect(hitOf(i.kifuButton)).toEqual(new Rectangle(-140, -30, 140, 60))
   })
 
-  it('QA340-P10: 生成→setPaused 切替→言語切替→destroy で console.error / warn が増えない (TC-C-01 型)', () => {
-    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    try {
-      const scene = new ReplayScene({ onExit: vi.fn() })
-      scenes.push(scene)
-      scene.setReplay([stateWith(0)], [[stateWith(70)]])
-      scene.togglePlayPause()
-      scene.togglePlayPause()
-      setLanguage('en')
-      setLanguage('ja')
-      scene.destroy()
-      expect(errSpy).not.toHaveBeenCalled()
-      expect(warnSpy).not.toHaveBeenCalled()
-    } finally {
-      errSpy.mockRestore()
-      warnSpy.mockRestore()
+  it('QA340-P10: ボタン Text の width 読み取りが、setReplay→一時停止切替→言語切替→対戦 setReplay の全操作を通じて 0 回 (判定幅決定は Text.width を読まない)', () => {
+    // 本テストは console 出力ゼロの契約を持たない。共有部品
+    // NixieScoreDisplay.refreshMovesRow のフォールバック実測読みに
+    // 由来する console 出力が #340 以前から既存挙動として残っており
+    // (今回の対象外)、console 契約で縛ると無関係なノイズで落ちる。
+    // 代わりに「判定幅決定が Text.width を読まない」こと自体を、
+    // 各ボタン Text の width getter への読み取りカウンタで直接固定する。
+    const scene = makeScene(false)
+    const readCounts = new Map<string, number>()
+    for (const { button } of buttonsWithFloor(scene)) {
+      const key = button.text.text
+      readCounts.set(key, 0)
+      Object.defineProperty(button.text, 'width', {
+        configurable: true,
+        get: () => {
+          readCounts.set(key, (readCounts.get(key) ?? 0) + 1)
+          return 0
+        },
+      })
     }
+    scene.setReplay([stateWith(0)], [[stateWith(70)], [stateWith(140)]])
+    scene.togglePlayPause()
+    scene.togglePlayPause()
+    setLanguage('en')
+    setLanguage('ja')
+    scene.setReplay(
+      [stateWith(0), stateWith(0)],
+      [[stateWith(10), stateWith(20)]]
+    )
+    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    for (const [label, count] of readCounts) {
+      expect(count, `ボタン "${label}" の width 読み取り回数`).toBe(0)
+    }
+    expectAllFloors(scene)
   })
 })
