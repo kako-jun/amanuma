@@ -85,6 +85,11 @@ Issue #343 pins:
       screen's kifu row was removed; kifu download lives only on the
       replay screen), so the generator outputs 23 files (25 − 2) and
       OUTPUT_NAMES matches, with no menu-result-{ja,en}-kifu.png.
+
+Issue #365 pins:
+  16. MENU_ITEMS gains the "howto" entry (あそびかた / HOW TO PLAY),
+      appended last, so the generator outputs 25 files (23 + 2) and
+      OUTPUT_NAMES matches, including title-menu-{ja,en}-howto.png.
 """
 
 import hashlib
@@ -489,9 +494,11 @@ class SetupAndResultItems(unittest.TestCase):
             ],
         )
 
-    def test_output_names_cover_all_23_generator_outputs(self):
-        self.assertEqual(len(OUTPUT_NAMES), 23)
+    def test_output_names_cover_all_25_generator_outputs(self):
+        self.assertEqual(len(OUTPUT_NAMES), 25)
         for name in (
+            "title-menu-ja-howto.png",
+            "title-menu-en-howto.png",
             "settings-heading-en.png",
             "pause-heading-en.png",
             "menu-setup-ja-start.png",
@@ -515,7 +522,7 @@ class SetupAndResultItems(unittest.TestCase):
         ):
             self.assertNotIn(name, OUTPUT_NAMES)
 
-    def test_generated_output_file_set_is_exactly_the_23_names(self):
+    def test_generated_output_file_set_is_exactly_the_25_names(self):
         # Issue #262 audit: the assertNotIn checks above only pin this
         # module's own OUTPUT_NAMES constant, not what the generator
         # actually writes. Enumerate a real run's output directory so
