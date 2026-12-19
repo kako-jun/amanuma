@@ -4461,7 +4461,6 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
   })
 
   it('N345-RP-02: 未対応 / 注入なしでは動画行を出さず、スタックは従来の行数のまま (棋譜ありでは Issue #354 の追加間隔込みの y、棋譜なしでは従来の y)', () => {
-
     // 注入なし。
     const plain = makeScene({ noRecorder: true })
     threeStep(plain)
@@ -4483,7 +4482,6 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
     expect(unsupported.videoRecordButton.container.visible).toBe(false)
     expect(unsupportedFake.start).not.toHaveBeenCalled()
     expect(stackYs(unsupported, true)).toEqual([75, 147, 207, 267])
-
   })
 
   it('N345-RP-03: スタック位置は最上段で、棋譜ありでは 5 行 y=[15,75,147,207,267]、下 3 行の y は不変 (Issue #354 で棋譜→前への境界だけ +12px、上 2 行が上へずれる)', () => {
@@ -4622,7 +4620,6 @@ describe('ReplayScene の動画行・録画フロー (Issue #345)', () => {
   })
 
   it('N345-RP-05: シングルの動画行は 50px・共有スタイルで、判定幅は #340 方式の max(下限 140, 実測最大 263.0)、hover で対が切り替わる', () => {
-
     const scene = makeScene()
     threeStep(scene)
     const ints = internals345Of(scene)

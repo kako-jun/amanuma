@@ -1351,7 +1351,6 @@ export class ReplayScene extends Container {
       battle
         ? HIGHLIGHT_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX
         : HIGHLIGHT_BUTTON_MAX_DISPLAY_WIDTH_PX
-
     )
     const boardW = (initialStates[0]?.cols ?? 0) * CELL_SIZE
     const boardH = (initialStates[0]?.rows ?? 0) * CELL_SIZE
@@ -1412,8 +1411,7 @@ export class ReplayScene extends Container {
   private retryPendingVideoAutoStart(): void {
     if (!this.videoAutoStartPending) return
     if (this.startVideoEncoding()) return
-    this.videoAutoStartPending =
-      this.opts.videoRecorder?.isRecording() ?? false
+    this.videoAutoStartPending = this.opts.videoRecorder?.isRecording() ?? false
   }
 
   /**
