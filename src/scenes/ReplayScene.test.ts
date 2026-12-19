@@ -2448,6 +2448,19 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
     scene.destroy()
   })
 
+  it('RP346-55: パネル行と全部シェア行の判定幅は下限 640 (受入再実測で 620 から引き上げ)', () => {
+    const { scene } = panelScene(2)
+    scene.openHighlightPanel()
+    for (const b of scene.highlightPanelButtons) {
+      expect(b.slotWidthPx).toBe(640)
+      expect(b.text.hitArea).toEqual(new Rectangle(-640, -30, 640, 60))
+    }
+    const shareAll = scene.highlightPanelShareAllButton
+    expect(shareAll.slotWidthPx).toBe(640)
+    expect(shareAll.text.hitArea).toEqual(new Rectangle(-640, -30, 640, 60))
+    scene.destroy()
+  })
+
   it('RP346-15: 録画器なしで stepIndex が末尾を超える場合は末尾へクランプ', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
     scene.setReplay([stateWith(0)], steps346(6), undefined, undefined, {

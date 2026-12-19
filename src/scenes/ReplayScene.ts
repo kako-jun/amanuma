@@ -212,11 +212,16 @@ const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
  *   での引き直しは不要である。
  * - ハイライト一覧パネルの行: ラベルは種類 + 経過時間で組み立つ
  *   ため、最長ラベル (対戦・ピンチ脱出・en 'P2 PINCH ESCAPE
- *   59:59') の実測 580.0px を最大とする。下限 620 未満。
+ *   59:59') の実測 580.0px を最大とする (記録定数として据え置く)。
  *   レビュー N2 でラベルの時刻は M:SS.t 形式 (1/10 秒桁つき)
- *   になったが、580.0 は M:SS 時点の実測値のまま据え置く:
- *   追加の 2 文字ぶん広がっても下限 620 の内側に収まるため
- *   判定は不変である (再実測は検収時に行う)。
+ *   になった。受入再実測 (Linux ヘッドレスのフォールバック
+ *   フォント系は正準系より一律約 4.5% 広い) では、M:SS.t 形の
+ *   最長ラベル 'P2 PINCH ESCAPE 59:59.9' が同系で 633.6px
+ *   (正準系換算 ≈606px) だった。正準系では旧下限 620 の内側
+ *   だが、フォント系によっては 620 を超えうるため、#340 の
+ *   原則 (当たり判定は表示幅より狭くしない) を全フォント系で
+ *   満たすよう下限を 640 へ引き上げた (見た目は不変、ヒット
+ *   幅のみ)。判定は max(640, 580.0) = 640。
  * - パネルのページ送り行: ja「前のページ」「次のページ」=
  *   249.0px / en 'PREV PAGE' = 269.1px / 'NEXT PAGE' = 269.6px。
  *   最大は前ページ 269.1 / 次ページ 269.6 で下限 300 未満。
@@ -343,9 +348,12 @@ export const CLIP_AFTER_STEPS = 5
 
 /**
  * ハイライト一覧パネルの「全部シェア」行の最大表示幅 [px]
- * (Issue #346 計画追加)。実測は未実施の暫定値: en「SHARE ALL」は
- * 50px 時点で約 300px 級と見積もられ、下限 620 未満のため判定幅は
- * 下限のまま変わらない。実測したら他の行と同じく差し替える。
+ * (Issue #346 計画追加)。当初は実測未実施の暫定見積もりだった:
+ * 受入再実測 (パネル行と同じフォールバックフォント系) では
+ * en 'SHARE ALL' = 286.1px / ja「全部シェア」= 250.0px で、
+ * 暫定見積もり 300.0 が実測最大 (286.1) を覆う安全側の値だった
+ * ため、記録定数は 300.0 のまま据え置く。下限 640 未満のため
+ * 判定幅は下限のまま変わらない。
  */
 export const HIGHLIGHT_PANEL_SHARE_ALL_MAX_DISPLAY_WIDTH_PX = 300.0
 
@@ -793,7 +801,7 @@ export class ReplayScene extends Container {
       for (let i = 0; i < HIGHLIGHT_PANEL_PAGE_SIZE; i++) {
         const row = this.makeButton(
           '',
-          620,
+          640,
           HIGHLIGHT_PANEL_ROW_MAX_DISPLAY_WIDTH_PX,
           () => this.tapPanelRow(i)
         )
@@ -826,7 +834,7 @@ export class ReplayScene extends Container {
       this.highlightPanel.addChild(nextPage.container)
       const shareAll = this.makeButton(
         t('replayShareAll'),
-        620,
+        640,
         HIGHLIGHT_PANEL_SHARE_ALL_MAX_DISPLAY_WIDTH_PX,
         () => this.startShareAllClips()
       )
@@ -929,13 +937,13 @@ export class ReplayScene extends Container {
    * ハイライト行 (Issue #346、50px → 17px) も同じで、50px 時点の
    * 定数 307.9 が対戦時の実測最大 104.7 の上側の上限になっており、
    * 下限 320 未満のため引き直しは不要である。パネル行 (定数
-   * 580.0 / 下限 620) とページ送り行 (定数 269.1 / 269.6、
+   * 580.0 / 下限 640) とページ送り行 (定数 269.1 / 269.6、
    * 下限 300) はスタイル対の差し替え自体が無い。
    * 一時停止 / 再生行だけが、`setReplay` がスタイル対の差し替えに
    * 合わせて状態ごとの定数で引き直す。
    * 実測値と導出根拠は PREV_BUTTON_MAX_DISPLAY_WIDTH_PX 等の
    * 定数コメント参照。現行フォントでは実測最大が全て下限未満の
-   * ため、全行とも判定は下限 (140 / 240 / 320 / 620 / 300) の
+   * ため、全行とも判定は下限 (140 / 240 / 320 / 640 / 300) の
    * まま変わらない。
    * 定数コメント参照。現行フォントでは動画行 (152.4 > 下限 140)
    * を除き実測最大が全て下限未満のため、判定は下限 (140 / 240)
@@ -1600,8 +1608,10 @@ export class ReplayScene extends Container {
    * (対戦・ピンチ脱出・en「P2 PINCH ESCAPE 59:59」、M:SS 時点の
    * 実測) でも 50px 時点の実測 580.0px でビュー幅 (800px) の
    * 内側に収まるため、スコープ例外は要らない (DESIGN.md §3
-   * 参照)。レビュー N2 で時刻は M:SS.t 形式になったが、追加の
-   * 2 文字でも上限の判定 (下限 620) は変わらない。
+   * 参照)。レビュー N2 で時刻は M:SS.t 形式になった。受入再実測
+   * では M:SS.t 形の最長ラベルがフォールバックフォント系で
+   * 633.6px (正準系換算 ≈606px) だったため、下限は 640 へ
+   * 引き上げたが、判定は下限のまま変わらない。
    */
   private refreshHighlightPanel(): void {
     const highlights = this.highlights ?? []
