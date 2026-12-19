@@ -922,6 +922,19 @@ export class BattleScene extends Container {
     )
   }
 
+  /**
+   * 両盤面とも進行中なら一時停止する (Issue #342: タイトルへの
+   * 退出 = 中断)。各盤面の pauseIfPlaying へ委譲するため、既に
+   * paused の盤面が再開側へ倒れることはない。対戦にはセーブ機構が
+   * 無い (スロットはシングル専用) ため、ここで行うのは進行と音の
+   * 停止だけであり、保存は呼び出し側でも行わない。
+   */
+  pauseIfPlaying(): void {
+    this.p1.pauseIfPlaying()
+    this.p2.pauseIfPlaying()
+    this.syncPauseOverlay()
+  }
+
   /** 1 フレームぶんの更新。両プレイヤーを進める。 */
   update(ticker: Ticker): void {
     this.p1.update(ticker)

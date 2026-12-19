@@ -472,6 +472,17 @@ export class GameScene {
   }
 
   /**
+   * 進行中なら一時停止する (Issue #342: タイトルへの退出 = 中断)。
+   *
+   * 盤面の pauseIfPlaying へ委譲し、ポーズ表示も即座に現在 status へ
+   * 同期する。既に paused の局面はそのまま (再開側へ倒さない)。
+   */
+  pauseIfPlaying(): void {
+    this.board.pauseIfPlaying()
+    this.syncPauseOverlay()
+  }
+
+  /**
    * 棋譜を確定して返す (Issue #168)。結果表示のタイミングで main.ts が
    * 呼ぶ。未開始 / 終端でない局面では null。
    * 結果の規約: シングルでは kind は `gameover` (水面ルール) か

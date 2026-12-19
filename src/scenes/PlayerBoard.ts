@@ -2304,6 +2304,22 @@ export class PlayerBoard extends Container {
     else if (state.status === 'paused') state.status = 'playing'
   }
 
+  /**
+   * 進行中 (playing) のときだけ paused にする (Issue #342)。
+   *
+   * タイトルへの退出を「中断」にするための一方向の停止で、
+   * togglePause と違い再開側へは倒れない (既に paused の局面を
+   * 退出で誤って再開させない)。終端状態・リザルト凍結中は
+   * togglePause と同じく触らない。paused の間 update は描画のみに
+   * なり、物理・着水・連鎖と SE の発火は全て止まる。
+   */
+  pauseIfPlaying(): void {
+    const state = this.state
+    if (state === null) return
+    if (this.frozenForResult) return
+    if (state.status === 'playing') state.status = 'paused'
+  }
+
   // ----------------------------------------------------------------------
   // 対戦用 (お邪魔ブロックのやり取り)
   // ----------------------------------------------------------------------
