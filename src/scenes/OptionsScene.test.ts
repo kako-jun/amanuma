@@ -20,7 +20,12 @@ import {
   Text,
   type FederatedPointerEvent,
 } from 'pixi.js'
-import { OptionsScene } from './OptionsScene'
+import {
+  LANGUAGE_ROW_MAX_DISPLAY_WIDTH_PX,
+  LANGUAGE_ROW_PORTRAIT_MAX_DISPLAY_WIDTH_PX,
+  OptionsScene,
+  SOUND_ROW_MAX_DISPLAY_WIDTH_PX,
+} from './OptionsScene'
 import {
   CLICKABLE_FILL,
   CLICKABLE_FONT_FAMILY,
@@ -1558,5 +1563,135 @@ describe('OptionsScene 右下配置の追加観点 (Issue #224)', () => {
     scene.applyLayout(420, 740)
     expect(language.text.style.fontSize).toBe(34)
     expect(language.hitArea.width).toBe(404)
+  })
+})
+
+describe('OptionsScene 設定行の判定幅 = max(下限, 実測最大表示幅) (Issue #340)', () => {
+  const scenes: OptionsScene[] = []
+
+  beforeEach(() => {
+    setupAudioMock()
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    for (const s of scenes.splice(0)) {
+      if (!s.destroyed) s.destroy()
+    }
+    localStorage.clear()
+    setLanguage('ja')
+    restoreAudioMock()
+  })
+
+  function makeOptScene(): OptionsScene {
+    const scene = new OptionsScene({
+      onBack: () => undefined,
+      soundManager: new SoundManager(),
+    })
+    scenes.push(scene)
+    return scene
+  }
+
+  interface RowT {
+    text: Text
+    hitArea: Rectangle
+  }
+  interface OptInternals {
+    soundRow: RowT | null
+    languageRow: RowT | null
+    backRow: RowT | null
+  }
+  const oInts = (s: OptionsScene): OptInternals => s as unknown as OptInternals
+
+  it('QA340-O01: サウンド行の判定は両向き・ON/OFF・JA/EN の全状態で 350 (全状態走査)', () => {
+    const scene = makeOptScene()
+    const sound = oInts(scene).soundRow
+    if (!sound) throw new Error('サウンド行が無い')
+    const expect350 = (label: string): void => {
+      expect(sound.hitArea.width, label).toBe(350)
+      expect(sound.hitArea.x, label).toBe(-350)
+    }
+    for (const [mode, w, h] of [
+      ['landscape', 800, 650],
+      ['portrait', 420, 740],
+    ] as const) {
+      scene.applyLayout(w, h)
+      expect350(`${mode}/初期`)
+      for (const lang of ['ja', 'en'] as const) {
+        setLanguage(lang)
+        expect350(`${mode}/${lang}/ON`)
+        // ON → OFF → ON と切り替えても判定は不変。
+        sound.text.emit('pointertap', {} as FederatedPointerEvent)
+        expect350(`${mode}/${lang}/OFF`)
+        sound.text.emit('pointertap', {} as FederatedPointerEvent)
+        expect350(`${mode}/${lang}/ON(復帰)`)
+      }
+    }
+  })
+
+  it('QA340-O02: 言語行の判定は landscape 640 / portrait 404 で、向き往復でも完全復帰する (走査ピン)', () => {
+    const scene = makeOptScene()
+    const language = oInts(scene).languageRow
+    if (!language) throw new Error('言語行が無い')
+    const expectHit = (width: number, label: string): void => {
+      expect(language.hitArea.width, label).toBe(width)
+      expect(language.hitArea.x, label).toBe(-width)
+    }
+    // TC-183-O-20 / P252-O-02 と重なる部分はあるが、QA340 群として
+    // 「判定 = max(下限, 実測最大表示幅)」の言語行の向き別下限
+    // (landscape 640 / portrait 404) を明示的に固定する。
+    // 実測定数 (589.7 / 401.0) がどちらも下限未満のため、
+    // 現行では判定は向き別の下限そのものになる (QA340-O05 参照)。
+    for (const lang of ['ja', 'en'] as const) {
+      setLanguage(lang)
+      scene.applyLayout(800, 650)
+      expectHit(640, `${lang}/landscape`)
+      scene.applyLayout(420, 740)
+      expectHit(404, `${lang}/portrait`)
+      // 向き往復を繰り返しても完全復帰する (片方向へのラチェットなし)。
+      scene.applyLayout(800, 650)
+      expectHit(640, `${lang}/landscape(復帰)`)
+      scene.applyLayout(420, 740)
+      expectHit(404, `${lang}/portrait(再)`)
+      scene.applyLayout(800, 650)
+      expectHit(640, `${lang}/landscape(再復帰)`)
+    }
+  })
+
+  it('QA340-O03: 生成→言語切替→サウンド切替→向き切替→destroy で console.error / warn が増えない (TC-C-01 拡張)', () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const scene = makeOptScene()
+      const sound = oInts(scene).soundRow
+      if (!sound) throw new Error('サウンド行が無い')
+      setLanguage('en')
+      sound.text.emit('pointertap', {} as FederatedPointerEvent)
+      scene.applyLayout(420, 740)
+      scene.applyLayout(800, 650)
+      setLanguage('ja')
+      scene.destroy()
+      expect(errSpy).not.toHaveBeenCalled()
+      expect(warnSpy).not.toHaveBeenCalled()
+    } finally {
+      errSpy.mockRestore()
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('QA340-O05: 実測最大表示幅の定数値そのものをピンする (値の誤り・rowHitWidthPx 呼び出し削除の変異を落とす)', () => {
+    // 定数が未 export だった間は、定数を誤値にする変異も
+    // rowHitWidthPx 呼び出しを消す変異も、判定が下限のまま変わらない
+    // ため全テストを通過しうる状態だった (レビュー指摘 S4)。
+    // export された定数の値を直接固定し、あわせて「現行では
+    // 判定 = 下限」という仕様の前提条件 (全定数が下限未満) も固定する。
+    // 将来フォント変更で実測が下限を超えたら本ピンが落ち、
+    // max() 側 (下限の見直し) を促す。
+    expect(SOUND_ROW_MAX_DISPLAY_WIDTH_PX).toBe(347.0)
+    expect(LANGUAGE_ROW_MAX_DISPLAY_WIDTH_PX).toBe(589.7)
+    expect(LANGUAGE_ROW_PORTRAIT_MAX_DISPLAY_WIDTH_PX).toBe(401.0)
+    expect(SOUND_ROW_MAX_DISPLAY_WIDTH_PX).toBeLessThan(350)
+    expect(LANGUAGE_ROW_MAX_DISPLAY_WIDTH_PX).toBeLessThan(640)
+    expect(LANGUAGE_ROW_PORTRAIT_MAX_DISPLAY_WIDTH_PX).toBeLessThan(404)
   })
 })

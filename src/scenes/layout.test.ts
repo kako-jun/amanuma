@@ -55,6 +55,7 @@ import {
   resultInfoLayout,
   resultLayout,
   resultRowCenterY,
+  rowHitWidthPx,
   RESULT_INFO_BLOCK_WIDTH_PX,
   RESULT_INFO_GLYPH_HEIGHT_PX,
   RESULT_INFO_HEADER_HEIGHT_PX,
@@ -3365,5 +3366,55 @@ describe('layout: titleMenuImageScale の fit cap (Issue #319)', () => {
     // viewW 8 / 0: 上限は負になるが、返るのは高さ基準 0.5 のまま。
     expect(titleMenuImageScale(400, 100, 50, 8)).toBe(0.5)
     expect(titleMenuImageScale(400, 100, 50, 0)).toBe(0.5)
+  })
+})
+
+describe('layout: rowHitWidthPx の判定幅原則 (Issue #340)', () => {
+  it('QA340-L01: 表示幅 519 (下限 520 未満) では下限 520 が勝つ', () => {
+    expect(rowHitWidthPx(520, 519)).toBe(520)
+  })
+
+  it('QA340-L02: 表示幅 520 (下限ちょうど) では 520 (境界)', () => {
+    expect(rowHitWidthPx(520, 520)).toBe(520)
+  })
+
+  it('QA340-L03: 表示幅 521 (下限超) では表示幅 521 へ広がる', () => {
+    expect(rowHitWidthPx(520, 521)).toBe(521)
+  })
+
+  it('QA340-L04: 浮動小数境界 — 519.999 では下限 520、520.001 では表示幅そのまま', () => {
+    expect(rowHitWidthPx(520, 519.999)).toBe(520)
+    expect(rowHitWidthPx(520, 520.001)).toBe(520.001)
+  })
+
+  it('QA340-L05: 表示幅 0 (テクスチャ欠落・計測不能) では下限を返す', () => {
+    expect(rowHitWidthPx(520, 0)).toBe(520)
+  })
+
+  it('QA340-L06: 表示幅が負 (-1) では下限を返す', () => {
+    expect(rowHitWidthPx(520, -1)).toBe(520)
+  })
+
+  it('QA340-L07: 表示幅 NaN では下限を返す', () => {
+    expect(rowHitWidthPx(520, Number.NaN)).toBe(520)
+  })
+
+  it('QA340-L08: 表示幅 ±Infinity では下限を返す', () => {
+    expect(rowHitWidthPx(520, Number.POSITIVE_INFINITY)).toBe(520)
+    expect(rowHitWidthPx(520, Number.NEGATIVE_INFINITY)).toBe(520)
+  })
+
+  it('QA340-L09: 下限 140 でも 139/140/141 → 140/140/141 (下限は定数決め打ちでない)', () => {
+    expect(rowHitWidthPx(140, 139)).toBe(140)
+    expect(rowHitWidthPx(140, 140)).toBe(140)
+    expect(rowHitWidthPx(140, 141)).toBe(141)
+  })
+
+  it('QA340-L10: Result 実測ケース — rowHitWidthPx(520, 1257×88/195) ≈ 567.2615', () => {
+    expect(rowHitWidthPx(520, (1257 * 88) / 195)).toBeCloseTo(567.2615, 4)
+    expect(rowHitWidthPx(520, (1257 * 88) / 195)).toBeCloseTo(
+      (1257 * 88) / 195,
+      10
+    )
   })
 })
