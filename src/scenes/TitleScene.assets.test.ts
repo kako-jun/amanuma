@@ -473,6 +473,8 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     expect(problem.sprite!.visible).toBe(false)
     expect(problem.displayWidth).toBe(0)
     expect(problem.displayHeight).toBe(0)
+    // QA335-05b: 欠落時の hitArea も 320 のまま (Issue #335)。
+    expect(problem.hitArea.width).toBe(320)
     // ラベル (表示文言) はテクスチャ欠落でも CHALLENGE へ差し替わる。
     expect(problem.label).toBe('CHALLENGE')
     // 他の行は通常通り en セットへ差し替わる。
@@ -515,25 +517,35 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
     expect(problem.displayWidth).toBeCloseTo(367.02, 2)
   })
 
-  it('QA319-13: 【既知仕様として意図的に固定】en problem 行の表示幅は menuHitWidth (320px) を標準ビューで上回る (横長 +64.49px / 縦長 +47.02px) が、タップ判定幅は従来通り 320px のまま (Issue #319: 表示幅 > 判定幅は CONTINUE 等の既存行でも許容されてきたパターンであり、#319 では判定幅を変えない)', () => {
+  it('QA335-01: 全行ルールの代表行として en problem 行のタップ判定幅は表示幅へ追随する (横長 ≈384.49 / 縦長 ≈367.02、x = -width、height/y は行ピッチ通り) (Issue #337: QA319-13 の旧「判定幅は 320 のまま」ピンを置換した #335 ケースを一般ルールの代表行として維持)', () => {
     localStorage.setItem('amanuma:lang', 'en')
     const scene = makeScene()
     const t = internals(scene)
     const problem = t.entries.find(e => e.action === 'problem')!
+    // 前提: センチネルは実 PNG の実寸 (852×195) と一致している。
+    expect(problem.sprite!.texture).toBe(h.menuTex!.en.problem)
+    expect(h.menuTex!.en.problem.width).toBe(852)
+    expect(h.menuTex!.en.problem.height).toBe(195)
 
     scene.applyLayout(800, 650)
     expect(titleLayout(800, 650).menuHitWidth).toBe(320)
-    // 表示幅 852×88/195 ≈ 384.49 − 判定幅 320 = +64.49px の超過。
+    expect(problem.displayWidth).toBeCloseTo(852 * (88 / 195), 10)
     expect(problem.displayWidth).toBeCloseTo(384.49, 2)
-    expect(problem.displayWidth - 320).toBeCloseTo(64.49, 2)
-    expect(problem.hitArea.width).toBe(320)
+    expect(problem.hitArea.width).toBeCloseTo(problem.displayWidth, 10)
+    expect(problem.hitArea.width).toBeCloseTo(384.49, 2)
+    expect(problem.hitArea.x).toBe(-problem.hitArea.width)
+    expect(problem.hitArea.height).toBe(60)
+    expect(problem.hitArea.y).toBe(-30)
 
     scene.applyLayout(420, 740)
     expect(titleLayout(420, 740).menuHitWidth).toBe(320)
-    // 表示幅 852×84/195 ≈ 367.02 − 判定幅 320 = +47.02px の超過。
+    expect(problem.displayWidth).toBeCloseTo(852 * (84 / 195), 10)
     expect(problem.displayWidth).toBeCloseTo(367.02, 2)
-    expect(problem.displayWidth - 320).toBeCloseTo(47.02, 2)
-    expect(problem.hitArea.width).toBe(320)
+    expect(problem.hitArea.width).toBeCloseTo(problem.displayWidth, 10)
+    expect(problem.hitArea.width).toBeCloseTo(367.02, 2)
+    expect(problem.hitArea.x).toBe(-problem.hitArea.width)
+    expect(problem.hitArea.height).toBe(62)
+    expect(problem.hitArea.y).toBe(-31)
   })
 
   it('QA319-14: ビュー幅 360 で fit cap が発動した en problem 行は displayHeight が実表示高さ ≈78.73px になり、hover 下線の y も centerY + displayHeight × 0.34 に追随する (Issue #319 レビュー追随: 幅だけでなく縦位置も実表示へ追随)', () => {
@@ -564,6 +576,299 @@ describe('TitleScene (モック済みプレート, Issue #112)', () => {
       problem.centerY + 84 * 0.34,
       5
     )
+  })
+
+  it('QA335-02: ja problem 行は表示幅 (≈144.75 / ≈138.17) が 320 未満のためタップ判定幅は 320 据え置きで縮小しない (Issue #337)', () => {
+    const scene = makeScene()
+    const t = internals(scene)
+    const problem = t.entries.find(e => e.action === 'problem')!
+    expect(problem.sprite!.texture).toBe(h.menuTex!.ja.problem)
+    expect(h.menuTex!.ja.problem.width).toBe(352)
+    expect(h.menuTex!.ja.problem.height).toBe(214)
+
+    scene.applyLayout(800, 650)
+    // 前提自体をピンする: 表示幅は 320 未満。
+    expect(problem.displayWidth).toBeCloseTo(352 * (88 / 214), 10)
+    expect(problem.displayWidth).toBeCloseTo(144.75, 2)
+    expect(problem.displayWidth).toBeLessThan(320)
+    expect(problem.hitArea.width).toBe(320)
+    expect(problem.hitArea.x).toBe(-320)
+
+    scene.applyLayout(420, 740)
+    expect(problem.displayWidth).toBeCloseTo(352 * (84 / 214), 10)
+    expect(problem.displayWidth).toBeCloseTo(138.17, 2)
+    expect(problem.displayWidth).toBeLessThan(320)
+    expect(problem.hitArea.width).toBe(320)
+    expect(problem.hitArea.x).toBe(-320)
+  })
+
+  it('QA335-03: placeMenuImageEntry を通る全行 (メイン段・つづきから・問題段人数行、problem を含む) のタップ判定幅は両言語×両向きで max(320, displayWidth) の一般ルールに従う (Issue #337。限界: 素のセンチネルでは EN problem 以外の全行が表示幅 320 未満のため、旧 #335 実装 (problem だけ max) でも本ケースは通ってしまう。他行の判別は QA335-03b / 03c / 03d が担い、本ケースは一般ルールの全行走査ピン + JA・狭幅行の据え置き回帰ピンとして位置づける)', () => {
+    for (const lang of ['ja', 'en'] as const) {
+      localStorage.setItem('amanuma:lang', lang)
+      const scene = makeScene()
+      const t = internals(scene)
+      // 「つづきから」行は条件付き投入のため、無いと無言で対象から
+      // 落ちてしまう (Issue #335 レビュー N3)。両言語とも存在を
+      // assert してから集合に入れる。
+      expect(t.continueEntry, `${lang}/continueEntry`).not.toBeNull()
+      const targets: EntryShape[] = [
+        ...t.entries,
+        t.continueEntry!,
+        ...t.problemPlayerEntries,
+      ]
+      // 前提: 人数行はメイン段 problem とは別集合で、action は single/battle。
+      expect(t.problemPlayerEntries.map(e => e.action)).toEqual([
+        'single',
+        'battle',
+      ])
+      expect(targets.length).toBeGreaterThan(0)
+      for (const [w, hgt] of [
+        [800, 650],
+        [420, 740],
+      ] as const) {
+        scene.applyLayout(w, hgt)
+        for (const e of targets) {
+          expect(
+            e.hitArea.width,
+            `${lang}/${e.action} ${w}x${hgt} width`
+          ).toBeCloseTo(Math.max(320, e.displayWidth), 10)
+          expect(e.hitArea.x, `${lang}/${e.action} ${w}x${hgt} x`).toBe(
+            -e.hitArea.width
+          )
+        }
+      }
+    }
+  })
+
+  it('QA335-03b: 表示幅 > 320 の他行 (continue に problem と同寸テクスチャを差し替え) でもタップ判定幅は表示幅へ追随し、同寸の problem 行と判定が一致する (横長 ≈384.49 / 縦長 ≈367.02) (Issue #337: #335 の「他行は 320 のまま」期待値を反転して転用。旧 #335 実装を落とす本丸ケースその 1)', () => {
+    // 構築前に en.continue のテクスチャを problem センチネルと同一にする。
+    h.menu = {
+      ja: h.menuTex!.ja,
+      en: { ...h.menuTex!.en, continue: h.menuTex!.en.problem },
+    } as unknown as MenuTexMap
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeScene()
+    const t = internals(scene)
+    const cont = t.continueEntry!
+    expect(cont).not.toBeNull()
+    expect(cont.sprite!.texture).toBe(h.menuTex!.en.problem)
+    const problem = t.entries.find(e => e.action === 'problem')!
+
+    scene.applyLayout(800, 650)
+    // 前提確認: continue の表示幅も 320 を超える。
+    expect(cont.displayWidth).toBeCloseTo(852 * (88 / 195), 10)
+    expect(cont.displayWidth).toBeCloseTo(384.49, 2)
+    expect(cont.displayWidth).toBeGreaterThan(320)
+    // CONTINUE でも判定幅は表示幅まで広がる。
+    expect(cont.hitArea.width).toBeCloseTo(cont.displayWidth, 10)
+    expect(cont.hitArea.width).toBeCloseTo(384.49, 2)
+    expect(cont.hitArea.x).toBe(-cont.hitArea.width)
+    // 対照: 同寸テクスチャの problem 行と判定が一致する (新仕様では差は無い)。
+    expect(problem.displayWidth).toBeCloseTo(384.49, 2)
+    expect(problem.hitArea.width).toBeCloseTo(384.49, 2)
+    expect(problem.hitArea.x).toBe(-problem.hitArea.width)
+
+    scene.applyLayout(420, 740)
+    expect(cont.displayWidth).toBeCloseTo(852 * (84 / 195), 10)
+    expect(cont.displayWidth).toBeCloseTo(367.02, 2)
+    expect(cont.displayWidth).toBeGreaterThan(320)
+    expect(cont.hitArea.width).toBeCloseTo(cont.displayWidth, 10)
+    expect(cont.hitArea.width).toBeCloseTo(367.02, 2)
+    expect(cont.hitArea.x).toBe(-cont.hitArea.width)
+    expect(problem.hitArea.width).toBeCloseTo(367.02, 2)
+    expect(problem.hitArea.x).toBe(-problem.hitArea.width)
+  })
+
+  it('QA335-03c: SETTINGS (options) でもタップ判定幅は表示幅へ追随する (横長 ≈384.49 / 縦長 ≈367.02) (Issue #337: 旧 #335 実装を落とす本丸ケースその 2。素の EN options センチネル 600×195 は表示幅 ≈270.77 < 320 で判別不能なため、problem と同寸テクスチャへの差し替えで判別する。実 PNG の寸法は持ち込まない)', () => {
+    // 前提ピン: 素の EN options センチネルは 600×195 で、表示幅は
+    // 横長でも 320 未満 — 差し替えが必要な理由自体を固定する。
+    expect(h.menuTex!.en.options.width).toBe(600)
+    expect(h.menuTex!.en.options.height).toBe(195)
+    expect(600 * (88 / 195)).toBeCloseTo(270.77, 2)
+    expect(600 * (88 / 195)).toBeLessThan(320)
+    // 構築前に en.options のテクスチャを problem センチネルと同一にする。
+    h.menu = {
+      ja: h.menuTex!.ja,
+      en: { ...h.menuTex!.en, options: h.menuTex!.en.problem },
+    } as unknown as MenuTexMap
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeScene()
+    const t = internals(scene)
+    const options = t.entries.find(e => e.action === 'options')!
+    expect(options.sprite!.texture).toBe(h.menuTex!.en.problem)
+
+    scene.applyLayout(800, 650)
+    expect(options.displayWidth).toBeCloseTo(852 * (88 / 195), 10)
+    expect(options.displayWidth).toBeCloseTo(384.49, 2)
+    expect(options.displayWidth).toBeGreaterThan(320)
+    expect(options.hitArea.width).toBeCloseTo(options.displayWidth, 10)
+    expect(options.hitArea.width).toBeCloseTo(384.49, 2)
+    expect(options.hitArea.x).toBe(-options.hitArea.width)
+
+    scene.applyLayout(420, 740)
+    expect(options.displayWidth).toBeCloseTo(852 * (84 / 195), 10)
+    expect(options.displayWidth).toBeCloseTo(367.02, 2)
+    expect(options.displayWidth).toBeGreaterThan(320)
+    expect(options.hitArea.width).toBeCloseTo(options.displayWidth, 10)
+    expect(options.hitArea.width).toBeCloseTo(367.02, 2)
+    expect(options.hitArea.x).toBe(-options.hitArea.width)
+  })
+
+  it('QA335-03d: 問題段の人数行でもタップ判定幅は表示幅へ追随する (Issue #337: single テクスチャを problem と同寸へ差し替えると、メイン段 single 行と人数行 single 行の双方が横長 ≈384.49 へ広がる。「メイン段だけ一般化し人数行は据え置き」の部分一般化を落とす)', () => {
+    // 構築前に en.single のテクスチャを problem センチネルと同一にする。
+    // 人数行とメイン段 single 行は同じテクスチャを共有するため、
+    // 差し替えは両方に効く。
+    h.menu = {
+      ja: h.menuTex!.ja,
+      en: { ...h.menuTex!.en, single: h.menuTex!.en.problem },
+    } as unknown as MenuTexMap
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeScene()
+    const t = internals(scene)
+    const mainSingle = t.entries.find(e => e.action === 'single')!
+    const playerSingle = t.problemPlayerEntries.find(
+      e => e.action === 'single'
+    )!
+    expect(mainSingle.sprite!.texture).toBe(h.menuTex!.en.problem)
+    expect(playerSingle.sprite!.texture).toBe(h.menuTex!.en.problem)
+
+    scene.applyLayout(800, 650)
+    for (const [name, e] of [
+      ['main', mainSingle],
+      ['players', playerSingle],
+    ] as const) {
+      expect(e.displayWidth, `${name}/single displayWidth`).toBeCloseTo(
+        384.49,
+        2
+      )
+      expect(e.displayWidth, `${name}/single displayWidth`).toBeGreaterThan(320)
+      expect(e.hitArea.width, `${name}/single width`).toBeCloseTo(
+        e.displayWidth,
+        10
+      )
+      expect(e.hitArea.width, `${name}/single width`).toBeCloseTo(384.49, 2)
+      expect(e.hitArea.x, `${name}/single x`).toBe(-e.hitArea.width)
+    }
+  })
+
+  it('QA335-04: en problem 行のタップ判定幅は fit cap (ビュー幅 360 で表示幅 344) へ追随し、ビュー幅の往復でラチェットしない (Issue #337)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeScene()
+    const t = internals(scene)
+    const problem = t.entries.find(e => e.action === 'problem')!
+
+    scene.applyLayout(360, 740)
+    expect(problem.displayWidth).toBeCloseTo(344, 10)
+    expect(problem.hitArea.width).toBeCloseTo(344, 10)
+    expect(problem.hitArea.width).toBeCloseTo(problem.displayWidth, 10)
+    expect(problem.hitArea.x).toBe(-problem.hitArea.width)
+
+    // 往復: 各段で判定幅 = その時点の表示幅 (一度広がったら戻らない、は不可)。
+    for (const [w, hgt, expected] of [
+      [420, 740, 367.02],
+      [800, 650, 384.49],
+      [360, 740, 344],
+    ] as const) {
+      scene.applyLayout(w, hgt)
+      expect(problem.displayWidth).toBeCloseTo(expected, 2)
+      expect(problem.hitArea.width).toBeCloseTo(problem.displayWidth, 10)
+      expect(problem.hitArea.width).toBeCloseTo(expected, 2)
+      expect(problem.hitArea.x).toBe(-problem.hitArea.width)
+    }
+  })
+
+  it('QA335-05a: テクスチャ欠落時 (h.menu = null で構築) は problem 行でもタップ判定幅 320 のまま (Issue #337)', () => {
+    h.menu = null
+    const scene = makeScene()
+    const t = internals(scene)
+    const problem = t.entries.find(e => e.action === 'problem')!
+    expect(problem.sprite!.texture).toBe(Texture.EMPTY)
+    expect(problem.sprite!.visible).toBe(false)
+    // 注: 設計書は欠落時の displayWidth === 0 を前提とするが、本環境の
+    // Texture.EMPTY は 1×1 のため placeMenuImageEntry は表示幅 88
+    // (横長) を算出する (実測で確認)。#335 の本命は hitArea 側であり、
+    // 前提値の相違は hitArea のピン (320) を弱めずにここへ記録する。
+    for (const [w, hgt] of [
+      [800, 650],
+      [420, 740],
+    ] as const) {
+      expect(() => scene.applyLayout(w, hgt)).not.toThrow()
+      expect(problem.hitArea.width).toBe(320)
+      expect(problem.hitArea.x).toBe(-320)
+    }
+  })
+
+  it('QA335-05c: en で表示中 (判定幅 ≈384.49) の problem 行が、problem テクスチャの無い言語セットへ refreshLanguage するとタップ判定幅は 320 へ戻る (Issue #337)', () => {
+    localStorage.setItem('amanuma:lang', 'en')
+    const scene = makeScene()
+    const t = internals(scene)
+    const problem = t.entries.find(e => e.action === 'problem')!
+    scene.applyLayout(800, 650)
+    // 前提: en 表示中で判定幅は表示幅まで広がっている。
+    expect(problem.displayWidth).toBeCloseTo(384.49, 2)
+    expect(problem.hitArea.width).toBeCloseTo(384.49, 2)
+
+    // ja の problem だけテクスチャが無いセットへ差し替えて言語切替する。
+    h.menu = {
+      ja: { ...h.menuTex!.ja, problem: null },
+      en: h.menuTex!.en,
+    } as unknown as MenuTexMap
+    localStorage.setItem('amanuma:lang', 'ja')
+    expect(() => scene.refreshLanguage()).not.toThrow()
+    expect(problem.sprite!.texture).toBe(Texture.EMPTY)
+    expect(problem.sprite!.visible).toBe(false)
+    expect(problem.displayWidth).toBe(0)
+    expect(problem.hitArea.width).toBe(320)
+    expect(problem.hitArea.x).toBe(-320)
+  })
+
+  it('QA335-06: refreshLanguage 経路でもタップ判定幅は追随し、problem 行は ja→en で ≈384.49、en→ja で 320 へ戻る。追加段: en の options を problem と同寸へ差し替えると SETTINGS 行も refresh 経路で ≈384.49 へ追随し、ja 復帰で 320 へ戻る (Issue #337: 追加段が refresh 経路で旧 #335 実装を落とす)', () => {
+    const scene = makeScene()
+    const t = internals(scene)
+    const problem = t.entries.find(e => e.action === 'problem')!
+    // 構築直後 (横長・ja): 320。
+    expect(problem.hitArea.width).toBe(320)
+    expect(problem.hitArea.x).toBe(-320)
+
+    localStorage.setItem('amanuma:lang', 'en')
+    scene.refreshLanguage()
+    expect(problem.displayWidth).toBeCloseTo(384.49, 2)
+    expect(problem.hitArea.width).toBeCloseTo(problem.displayWidth, 10)
+    expect(problem.hitArea.width).toBeCloseTo(384.49, 2)
+    expect(problem.hitArea.x).toBe(-problem.hitArea.width)
+
+    localStorage.setItem('amanuma:lang', 'ja')
+    scene.refreshLanguage()
+    expect(problem.hitArea.width).toBe(320)
+    expect(problem.hitArea.x).toBe(-320)
+
+    // 追加段 (Issue #337): en セット側の options を problem センチネルへ
+    // 差し替えた h.menu (ja 側は素のまま) を用意してから en へ切替し、
+    // refresh 経路でも SETTINGS 行が一般ルールに従うことを固定する。
+    h.menu = {
+      ja: h.menuTex!.ja,
+      en: { ...h.menuTex!.en, options: h.menuTex!.en.problem },
+    } as unknown as MenuTexMap
+    const options = t.entries.find(e => e.action === 'options')!
+    localStorage.setItem('amanuma:lang', 'en')
+    scene.refreshLanguage()
+    expect(options.sprite!.texture).toBe(h.menuTex!.en.problem)
+    expect(options.displayWidth).toBeCloseTo(384.49, 2)
+    expect(options.hitArea.width).toBeCloseTo(options.displayWidth, 10)
+    expect(options.hitArea.width).toBeCloseTo(384.49, 2)
+    expect(options.hitArea.x).toBe(-options.hitArea.width)
+
+    // ja へ戻すと options は素の JA センチネル (400×200、表示幅
+    // 400×88/200 = 176 < 320) に戻り、判定幅も 320 へ復帰する
+    // (広がったまま残らない)。
+    localStorage.setItem('amanuma:lang', 'ja')
+    scene.refreshLanguage()
+    expect(options.sprite!.texture).toBe(h.menuTex!.ja.options)
+    expect(options.displayWidth).toBeCloseTo(400 * (88 / 200), 10)
+    expect(options.displayWidth).toBeCloseTo(176, 2)
+    expect(options.displayWidth).toBeLessThan(320)
+    expect(options.hitArea.width).toBe(320)
+    expect(options.hitArea.x).toBe(-320)
   })
 
   it('T112-25b: ロゴだけある (背景欠落) 場合、ロゴは左上に置かれ bgSprite / grade は null', () => {
