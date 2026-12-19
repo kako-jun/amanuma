@@ -2117,9 +2117,7 @@ describe('タイトル専用アセット (T112, Issue #112)', () => {
     try {
       await loadFreshPlates(u => fileNameOf(u) === 'howto-diagram.png')
       const diagramWarns = warnSpy.mock.calls.filter(args =>
-        args.some(
-          a => typeof a === 'string' && a.includes('howto-diagram')
-        )
+        args.some(a => typeof a === 'string' && a.includes('howto-diagram'))
       )
       expect(diagramWarns).toHaveLength(1)
       // 成功したアセットについては warn は出ない。

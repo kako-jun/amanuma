@@ -2429,8 +2429,7 @@ describe('main.ts 静的ガード (Issue #365: あそびかた遷移)', () => {
     for (const key of ['title', 'single', 'battle', 'options', 'replay']) {
       const other = entries.get(key)!
       const separated =
-        Math.abs(howto.x - other.x) >= 800 ||
-        Math.abs(howto.y - other.y) >= 740
+        Math.abs(howto.x - other.x) >= 800 || Math.abs(howto.y - other.y) >= 740
       expect(separated, `${key} と howto の分離`).toBe(true)
     }
   })
