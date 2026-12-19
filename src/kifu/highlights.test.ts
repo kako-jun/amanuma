@@ -1,22 +1,29 @@
 /**
- * リプレイのハイライト検出のテスト (Issue #346、観点 HL-01〜HL-25)。
+ * リプレイのハイライト検出のテスト (Issue #346、観点 HL-01〜HL-29)。
  *
  * `detectHighlights` / `sevenRunLabel` は純粋関数なので、実棋譜では
  * なく最小の偽 `KifuRecord` / `KifuSimulation` を手構築して検証する
  * (`kifu.test.ts:sampleRecord`、`replaySpawn.test.ts:baseRecord/moveOf`
- * の流儀)。
+ * の流儀)。HL-26〜HL-29 は時刻定義の統合観点として、実棋譜を
+ * `simulateKifu` に通した結果で検証する。
  */
 import { describe, expect, it } from 'vitest'
 import { createInitialGameState, type GameState } from '../types/GameState'
 import { CHAIN_POPUP_MIN_LEVEL } from '../game/chainPopup'
 import {
   HIGHLIGHT_CHAIN_MIN_LEVEL,
+  HIGHLIGHT_STEP_INTERVAL_MS,
   detectHighlights,
   sevenRunLabel,
   type ReplayHighlight,
 } from './highlights'
-import type { ComputedMoveDetail, KifuSimulation } from './replay'
-import type { KifuMove, KifuRecord } from './types'
+import {
+  simulateKifu,
+  type ComputedMoveDetail,
+  type KifuSimulation,
+} from './replay'
+import { clipFilename, REPLAY_STEP_INTERVAL_MS } from '../scenes/ReplayScene'
+import type { KifuMove, KifuPiece, KifuRecord } from './types'
 
 function moveOf(partial: Partial<KifuMove> = {}): KifuMove {
   return {
@@ -67,8 +74,6 @@ interface SimEntry {
   chains?: number
   sevenRunLengths?: number[]
   danger?: ComputedMoveDetail['dangerBeforeClear']
-  /** danger を明示的に null にしたい場合 (未指定と区別しないが意図の明示用)。 */
-  hasDanger?: boolean
 }
 
 function stateWithElapsed(elapsedMs: number): GameState {
@@ -79,8 +84,11 @@ function stateWithElapsed(elapsedMs: number): GameState {
 
 /**
  * 手ごとの材料から偽の再演結果を組み立てる。
- * snapshots は各手の直後の全プレイヤー局面で、elapsedMs は
- * プレイヤーごとに異なる値を持てる。
+ * snapshots は各手の直後の全プレイヤー局面で、`snapshotElapsed`
+ * でプレイヤーごとに異なる elapsedMs を持たせられる。ただし
+ * ハイライトの elapsedMs はスナップショットを参照せず
+ * stepIndex × 800 で定義されるため、この値は「無関係であることの
+ * 材料」である (HL-16 / HL-22)。
  */
 function simOf(
   entries: SimEntry[],
@@ -99,8 +107,7 @@ function simOf(
     })),
     moveDetails: entries.map(e => ({
       sevenRunLengths: e.sevenRunLengths ?? [],
-      dangerBeforeClear:
-        e.danger !== undefined ? e.danger : e.hasDanger ? null : null,
+      dangerBeforeClear: e.danger ?? null,
     })),
   }
 }
@@ -239,28 +246,36 @@ describe('detectHighlights: 並びと経過時間 (HL-14〜HL-18)', () => {
     expect(hs.map(h => h.moveIndex)).toEqual([0, 2])
   })
 
-  it('HL-16: elapsedMs は snapshots[moveIndex][move.player].elapsedMs (他プレイヤーの値を使わない)', () => {
+  it('HL-16: elapsedMs は stepIndex × 800 で、スナップショットの値には依存しない', () => {
     const record = recordOf([moveOf({ player: 0 })], true)
-    const sim = simOf([{ chains: 3 }], [[1111, 9999]])
-    const hs = detectHighlights(record, sim)
-    expect(hs).toHaveLength(1)
-    expect(hs[0].elapsedMs).toBe(1111)
+    // player=0・stepIndex=1 の手: 期待値は 1 × 800 = 800。
+    const withA = detectHighlights(
+      record,
+      simOf([{ chains: 3 }], [[1111, 9999]])
+    )
+    expect(withA).toHaveLength(1)
+    expect(withA[0].elapsedMs).toBe(800)
+    // スナップショット値を別の値に変えても結果は同一であることまで
+    // 固定する (スナップショット非依存の証明)。
+    const withB = detectHighlights(record, simOf([{ chains: 3 }], [[0, 0]]))
+    expect(withB).toEqual(withA)
+    expect(withB[0].elapsedMs).toBe(800)
   })
 
-  it('HL-17: 対戦で P1 の手は player=1 を持ち、相手ではなく自分のスナップショットを参照する', () => {
+  it('HL-17: 対戦で P1 の手は player=1 を持ち、elapsedMs は stepIndex × 800', () => {
     const record = recordOf([moveOf({ player: 1 })], true)
     const sim = simOf([{ chains: 4 }], [[1111, 2222]])
     const hs = detectHighlights(record, sim)
     expect(hs).toHaveLength(1)
-    expect(hs[0]).toMatchObject({ player: 1, chainLevel: 4, elapsedMs: 2222 })
+    expect(hs[0]).toMatchObject({ player: 1, chainLevel: 4, elapsedMs: 800 })
   })
 
-  it('HL-18: snapshots が欠落した手は elapsedMs=0 で検出は行われる', () => {
+  it('HL-18: snapshots が欠落した手も elapsedMs = stepIndex × 800 で検出は行われる', () => {
     const record = recordOf([moveOf()])
     const sim = simOf([{ chains: 3 }], [])
     const hs = detectHighlights(record, sim)
     expect(hs).toHaveLength(1)
-    expect(hs[0].elapsedMs).toBe(0)
+    expect(hs[0].elapsedMs).toBe(800)
   })
 })
 
@@ -298,6 +313,9 @@ describe('detectHighlights: 欠落と純粋性 (HL-19〜HL-23)', () => {
 
   it('HL-22: 2 回呼んで deep-equal で、入力は不変 (決定性・純粋性)', () => {
     const record = recordOf([moveOf(), moveOf()])
+    // snapshotElapsed ([100, 200] / [300, 400]) はハイライトの
+    // elapsedMs (stepIndex × 800) とは無関係であることの材料:
+    // 値が入っていても結果は stepIndex 由来のまま変わらない。
     const sim = simOf(
       [
         {
@@ -336,5 +354,89 @@ describe('sevenRunLabel (HL-24〜HL-25)', () => {
   it("HL-25: 2→'77' / 0→'' (現行契約の固定)", () => {
     expect(sevenRunLabel(2)).toBe('77')
     expect(sevenRunLabel(0)).toBe('')
+  })
+})
+
+describe('detectHighlights: 実棋譜での時刻定義の統合 (HL-26〜HL-29)', () => {
+  function boardOf(rows: Record<number, string>): string[] {
+    return Array.from({ length: 10 }, (_, i) => rows[i] ?? '.....')
+  }
+
+  function single(value: number): KifuPiece {
+    return { shape: 'single', cells: [[value as never, 0, 0]] }
+  }
+
+  /**
+   * ハイライトが step5 / step6 に連続して出る実棋譜
+   * (`replayMoveDetails.test.ts` の盤面 fixture の流儀)。
+   *
+   * - col0 / col2 に 7 の縦ペア (row8・row9) を用意する。ペアだけ
+   *   では消えない (セブンランは 3 以上、合計も 14)。
+   * - 1〜4 手目は col4 へ 3 を積むだけの無害な手 (消去なし)。
+   * - 5 手目で col0 のペアの上 (row7) へ 7 を置きセブンラン消去、
+   *   6 手目で col2 も同様に消去する。
+   * よってハイライトは sevenRun が stepIndex 5 (4000ms) と
+   * stepIndex 6 (4800ms) の 2 件だけになる。
+   */
+  function step56Record(): KifuRecord {
+    const record = recordOf([
+      moveOf({ piece: 0, col: 4, row: 9, cells: [[3, 0, 0]] }),
+      moveOf({ piece: 1, col: 4, row: 8, cells: [[3, 0, 0]] }),
+      moveOf({ piece: 2, col: 4, row: 7, cells: [[3, 0, 0]] }),
+      moveOf({ piece: 3, col: 4, row: 6, cells: [[3, 0, 0]] }),
+      moveOf({ piece: 4, col: 0, row: 7, cells: [[7, 0, 0]] }),
+      moveOf({ piece: 5, col: 2, row: 7, cells: [[7, 0, 0]] }),
+    ])
+    record.initialBoards = [boardOf({ 8: '7.7..', 9: '7.7..' })]
+    record.finalBoards = record.initialBoards
+    record.pieces = [
+      [single(3), single(3), single(3), single(3), single(7), single(7)],
+    ]
+    return record
+  }
+
+  it('HL-26: 実棋譜の全ハイライトで elapsedMs === stepIndex × 800 かつ stepIndex === moveIndex + 1', async () => {
+    const record = step56Record()
+    const sim = await simulateKifu(record)
+    const hs = detectHighlights(record, sim)
+    expect(hs).toHaveLength(2)
+    for (const h of hs) {
+      expect(h.stepIndex).toBe(h.moveIndex + 1)
+      expect(h.elapsedMs).toBe(h.stepIndex * 800)
+    }
+    expect(hs.map(h => h.stepIndex)).toEqual([5, 6])
+  })
+
+  it('HL-27: sim のスナップショットの elapsedMs は全て 0 でも、ハイライトは stepIndex × 800 (非0) になる', async () => {
+    const record = step56Record()
+    const sim = await simulateKifu(record)
+    // 前提の固定: 再演スナップショット側の elapsedMs は全て 0
+    // (ハイライト時刻の材料にはならない)。
+    expect(sim.snapshots.length).toBeGreaterThan(0)
+    expect(sim.snapshots.flat().every(s => s.elapsedMs === 0)).toBe(true)
+    const hs = detectHighlights(record, sim)
+    expect(hs.map(h => h.elapsedMs)).toEqual([4000, 4800])
+    for (const h of hs) {
+      expect(h.stepIndex).toBeGreaterThanOrEqual(1)
+      expect(h.elapsedMs).toBeGreaterThan(0)
+    }
+  })
+
+  it('HL-28: 異なる step のハイライトの clipFilename は互いに異なり、step5/step6 の組 (4000/4800ms) を含む', async () => {
+    const record = step56Record()
+    const sim = await simulateKifu(record)
+    const hs = detectHighlights(record, sim)
+    const names = hs.map(h => clipFilename(h, 'gif'))
+    expect(new Set(names).size).toBe(names.length)
+    // step5 = 4000ms → 0m04s0、step6 = 4800ms → 0m04s8。
+    // 1/10 秒桁が無ければ両方とも 0m04s になり衝突する組である。
+    expect(names).toContain('amanuma-clip-sevenRun-0m04s0.gif')
+    expect(names).toContain('amanuma-clip-sevenRun-0m04s8.gif')
+  })
+
+  it('HL-29: HIGHLIGHT_STEP_INTERVAL_MS と REPLAY_STEP_INTERVAL_MS はともに 800 で一致する', () => {
+    expect(HIGHLIGHT_STEP_INTERVAL_MS).toBe(800)
+    expect(REPLAY_STEP_INTERVAL_MS).toBe(800)
+    expect(HIGHLIGHT_STEP_INTERVAL_MS).toBe(REPLAY_STEP_INTERVAL_MS)
   })
 })
