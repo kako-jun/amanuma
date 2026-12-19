@@ -203,13 +203,47 @@ const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
  *
  * Issue #346 の行も同じ計測系 (同じ書体スタック 700、50px 時点)
  * で実測し、同じ方式に乗せる:
- * - ハイライト行: ja「ハイライト」= 249.0px / en 'HIGHLIGHTS' =
- *   307.9px / ja「作成中」= 150.0px (旧「録画中」と同じ全角 3 字) /
- *   en 'CREATING' は旧 'RECORDING' = 293.8px より狭いため最大は不変。
- *   最大は 307.9 (en 'HIGHLIGHTS') で下限 320 未満。対戦側
- *   (17px 例外) の実最大は 307.9 × 17/50 = 104.7px で、これも
- *   下限 320 未満のため棋譜行・前へ / 次へ行と同様に `setReplay`
- *   での引き直しは不要である。
+ * - ハイライト行: 当初 (Issue #346) は ja「ハイライト」= 249.0px /
+ *   en 'HIGHLIGHTS' = 307.9px / ja「作成中」= 150.0px /
+ *   en 'CREATING' (旧 'RECORDING' = 293.8px より狭い) で、最大は
+ *   307.9 (en 'HIGHLIGHTS')、下限 320 未満だった。
+ *   Issue #353 で作成中ラベルが何を作っているか分かる文言へ変わり
+ *   (ja「作成中」→「ハイライト作成中」、en 'CREATING' →
+ *   'CREATING HIGHLIGHTS'、一括時は末尾に「 n/総数」が付く)。
+ *   新文言の計測は Canvas 実測ではなく Noto Sans CJK Bold の
+ *   フォントメトリクスによる実測で、既存の Canvas 実測記録と
+ *   照合して一致を確認した ('HIGHLIGHTS' = 307.9px /
+ *   'RESUME' = 206.9px / 'PREV' = 129.1px / 'NEXT' = 129.6px /
+ *   'RECORDING' = 293.8px / 'VIDEO' = 152.4px がいずれも既記録と
+ *   一致)。50px 時点の新実測: ja「ハイライト作成中」= 399.0px
+ *   (全角 8 字) / en 'CREATING HIGHLIGHTS' = 566.2px / 一括形
+ *   ja「ハイライト作成中 1/3」= 488.7px /
+ *   en 'CREATING HIGHLIGHTS 1/3' = 655.8px。総数が 2 桁になる
+ *   場合の最長形 (数字は全桁とも同幅 29.5px のため桁位置に
+ *   依らない) は ja「ハイライト作成中 10/10」= 547.7px /
+ *   en 'CREATING HIGHLIGHTS 10/10' = 714.8px。
+ *   ただしハイライト件数にはコード上の上限がなく、「総数 2 桁が
+ *   最大」は前提でしかない。そこで定数は前提を明記した安全側の
+ *   値として、総数 3 桁の最長形までカバーする: 数字の桁組
+ *   (n 側 + 総数側) が 1 つ増える増分は 2 × 29.5 = 59.0px
+ *   のため、en 'CREATING HIGHLIGHTS 100/100' = 714.8 + 59.0
+ *   = 773.8px (ja「ハイライト作成中 100/100」= 606.7px)。
+ *   前提の根拠: ハイライトは 1 手あたり最大 3 件 (連鎖 /
+ *   セブンラン / ピンチ脱出) で、総数 1000 件には 334 手以上の
+ *   ハイライト発生手が必要になり、現実の対局手数を大きく
+ *   超える。総数 4 桁以上は前提外とする (その場合ラベルは判定幅
+ *   を桁組 1 つあたり 59.0px 超える)。
+ *   よって定数は 773.8 (en 一括形・前提内最長) となり、下限 320
+ *   を超えるためシングル側のハイライト行の判定幅は 773.8 に
+ *   なる (動画行と同じく #337 / #340 の原則がそのまま効く)。
+ *   対戦側 (17px 例外) の実最大は 773.8 × 17/50 = 263.1px で、
+ *   一時停止 / 再生行と同じ方式で対戦専用定数
+ *   (HIGHLIGHT_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX = 263.1) を
+ *   新設し、`setReplay` で引き直す (Issue #353 レビュー S1:
+ *   従来は 50px 定数を据え置いていたが、定数が下限を超える行
+ *   では対戦側の判定幅まで定数そのものになり、実表示 263.1 と
+ *   大きく乖離していた)。263.1 は下限 320 未満のため、対戦側の
+ *   判定幅は下限 320 になる。
  * - ハイライト一覧パネルの行: ラベルは種類 + 経過時間で組み立つ
  *   ため、最長ラベル (対戦・ピンチ脱出・en 'P2 PINCH ESCAPE
  *   59:59') の実測 580.0px を最大とする (記録定数として据え置く)。
@@ -226,8 +260,10 @@ const battlePauseHoverStyle = clickableHoverTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
  *   249.0px / en 'PREV PAGE' = 269.1px / 'NEXT PAGE' = 269.6px。
  *   最大は前ページ 269.1 / 次ページ 269.6 で下限 300 未満。
  * 棋譜 = 117.4 (en)、動画 = 152.4 (en 'VIDEO'、Issue #345)。
- * 動画行だけは実測最大が下限 140 を超えるため、判定幅は 152.4 に
- * なる (#337 / #340 の原則がそのまま効く)。他の行は全て下限
+ * 動画行は実測最大が下限 140 を超えるため、判定幅は 152.4 に
+ * なる (#337 / #340 の原則がそのまま効く)。ハイライト行も
+ * Issue #353 以降は定数 773.8 (前提内最大) が下限 320 を超える
+ * ため、シングル側の判定幅は 773.8 になる (同原則)。他の行は全て下限
  * (140 / 240) 未満のため、現行フォントでは判定は下限のまま
  * 変わらない (それで正しい)。動画行の対戦側 (35px、Issue #345 の
  * スコープ例外) の実測最大は 106.7 (en 'VIDEO'、152.4 × 35/50)
@@ -244,8 +280,19 @@ export const PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX = 206.9
 export const PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX = 120.0
 /** 棋譜行の実測最大表示幅 [px] (Issue #340)。 */
 export const KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX = 117.4
-/** ハイライト行の実測最大表示幅 [px] (Issue #340 / #346)。 */
-export const HIGHLIGHT_BUTTON_MAX_DISPLAY_WIDTH_PX = 307.9
+/** ハイライト行の実測最大表示幅 [px] (Issue #340 / #346、Issue #353 で再実測)。
+ * ハイライト件数にコード上の上限はないため、定数は「総数 3 桁
+ * までカバーする」という前提を明記した安全側の値: 前提内最大は
+ * en 一括形 'CREATING HIGHLIGHTS 100/100' = 773.8 で、下限 320
+ * を超えるためシングル側の判定幅は本値になる。前提の根拠と
+ * 導出 (実測 2 桁最長 714.8 + 桁組増分 59.0) は上の計測コメント
+ * 参照。 */
+export const HIGHLIGHT_BUTTON_MAX_DISPLAY_WIDTH_PX = 773.8
+/** ハイライト行 (対戦側・17px 例外) の最大表示幅 [px] (Issue #353)。
+ * 773.8 × 17/50 = 263.1。一時停止 / 再生行の対戦専用定数と同じ
+ * 方式で `setReplay` が引き直す (Issue #353 レビュー S1)。下限
+ * 320 未満のため対戦側の判定幅は下限 320 になる。 */
+export const HIGHLIGHT_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX = 263.1
 /** ハイライト一覧パネルの行の実測最大表示幅 [px] (Issue #340 / #346)。 */
 export const HIGHLIGHT_PANEL_ROW_MAX_DISPLAY_WIDTH_PX = 580.0
 /** ハイライト一覧パネルの前ページ行の実測最大表示幅 [px] (Issue #340 / #346)。 */
@@ -255,7 +302,8 @@ export const HIGHLIGHT_PANEL_NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX = 269.6
 /**
  * 動画行の実測最大表示幅 [px] (Issue #345、定数方式は Issue #340)。
  * 全言語・全状態 (動画 / 停止) の最大は en 'VIDEO' = 152.4 で、
- * 下限 140 を超える唯一の行のため、判定幅は本値になる。
+ * 下限 140 を超えるため、判定幅は本値になる
+ * (Issue #353 以降はハイライト行も同様に下限を超える)。
  */
 export const VIDEO_BUTTON_MAX_DISPLAY_WIDTH_PX = 152.4
 /**
@@ -316,6 +364,13 @@ const battleStepHoverStyle = clickableHoverTextStyle(BATTLE_STEP_FONT_SIZE_PX)
  * 17px とする (ja は 17px で 84.7px)。シングルリプレイの
  * ハイライト行は 50px のまま変えない。導出の詳細は DESIGN.md
  * §3 例外表 (iii) 参照。
+ *
+ * なお Issue #353 の作成中ラベル (「ハイライト作成中」 /
+ * 'CREATING HIGHLIGHTS'、一括時は進捗付き) は 17px 換算で最大
+ * 263.1px となり 108px 予算を超え、作成中の一時だけ P2 盤面へ
+ * 重なる。これは kako 判断 (2026-12-19) による予算の例外として
+ * DESIGN.md §3 例外表 (iii) に明記した (通常時ラベルは従来通り
+ * 予算内に収まる)。
  */
 const BATTLE_HIGHLIGHT_FONT_SIZE_PX = 17
 
@@ -856,7 +911,7 @@ export class ReplayScene extends Container {
       this.kifuButton.text.text = t('kifuRow')
       this.highlightButton.text.text =
         this.recordingClip !== null
-          ? t('replayCreating')
+          ? this.creatingLabel()
           : t('replayHighlights')
       this.panelNoneText.text = t('replayHighlightNone')
       this.panelPrevButton.text.text = t('replayHighlightPrevPage')
@@ -934,20 +989,24 @@ export class ReplayScene extends Container {
    * それらの 50px 時点の定数 (棋譜 117.4 / 前へ 129.1 / 次へ 129.6)
    * は対戦時の実測最大 (105.7 / 105.9 / 106.3) の上側の上限に
    * なっており、全て下限未満のため引き直しは不要である。
-   * ハイライト行 (Issue #346、50px → 17px) も同じで、50px 時点の
-   * 定数 307.9 が対戦時の実測最大 104.7 の上側の上限になっており、
-   * 下限 320 未満のため引き直しは不要である。パネル行 (定数
+   * ハイライト行 (Issue #346、50px → 17px) は Issue #353
+   * レビュー S1 で一時停止 / 再生行の方式に揃え、対戦専用定数
+   * (263.1) で引き直す: 従来は 50px 定数が対戦実最大の上側の
+   * 上限であることを理由に据え置いていたが、Issue #353 で定数が
+   * 下限 320 を超えたため、据え置くと対戦側の判定幅まで定数
+   * そのもの (773.8) になり、対戦の実表示 (最大 263.1) と大きく
+   * 乖離する。対戦専用定数 263.1 は下限 320 未満のため、対戦側
+   * の判定幅は下限 320 になる。パネル行 (定数
    * 580.0 / 下限 640) とページ送り行 (定数 269.1 / 269.6、
    * 下限 300) はスタイル対の差し替え自体が無い。
-   * 一時停止 / 再生行だけが、`setReplay` がスタイル対の差し替えに
-   * 合わせて状態ごとの定数で引き直す。
+   * 一時停止 / 再生行とハイライト行が、`setReplay` がスタイル対
+   * の差し替えに合わせて状態ごとの定数で引き直す。
    * 実測値と導出根拠は PREV_BUTTON_MAX_DISPLAY_WIDTH_PX 等の
-   * 定数コメント参照。現行フォントでは実測最大が全て下限未満の
-   * ため、全行とも判定は下限 (140 / 240 / 320 / 640 / 300) の
-   * まま変わらない。
    * 定数コメント参照。現行フォントでは動画行 (152.4 > 下限 140)
-   * を除き実測最大が全て下限未満のため、判定は下限 (140 / 240)
-   * のまま変わらない。動画行の判定幅は 152.4 になる。   */
+   * とハイライト行 (シングル 773.8 > 下限 320) を除き実測最大が
+   * 全て下限未満のため、判定は下限 (140 / 240 / 640 / 300) の
+   * まま変わらない。動画行の判定幅は 152.4、ハイライト行は
+   * シングル 773.8 / 対戦 320 (下限) になる。 */
   private applyButtonHitWidth(
     button: ControlButton,
     maxDisplayWidthPx: number
@@ -1095,16 +1154,24 @@ export class ReplayScene extends Container {
       )
     }
     // Issue #340: 一時停止 / 再生行は状態ごとの定数で判定幅を
-    // 引き直す。棋譜行・前へ / 次へ行・ハイライト行もスタイル対は
-    // 差し替わるが、それらの 50px 時点の定数 (117.4 / 129.1 /
-    // 129.6 / 307.9) が対戦時の実測最大 (105.7 / 105.9 / 106.3 /
-    // 104.7) の上側の上限になっており、全て下限未満のため
-    // 引き直しは不要である。
+    // 引き直す。ハイライト行も Issue #353 レビュー S1 で同じ方式
+    // に揃え、対戦専用定数で引き直す。棋譜行・前へ / 次へ行も
+    // スタイル対は差し替わるが、それらの 50px 時点の定数
+    // (117.4 / 129.1 / 129.6) が対戦時の実測最大
+    // (105.7 / 105.9 / 106.3) の上側の上限になっており、全て
+    // 下限未満のため引き直しは不要である (理由の詳細は
+    // applyButtonHitWidth 側のコメント参照)。
     this.applyButtonHitWidth(
       this.playPauseButton,
       battle
         ? PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX
         : PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX
+    )
+    this.applyButtonHitWidth(
+      this.highlightButton,
+      battle
+        ? HIGHLIGHT_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX
+        : HIGHLIGHT_BUTTON_MAX_DISPLAY_WIDTH_PX
     )
     const boardW = (initialStates[0]?.cols ?? 0) * CELL_SIZE
     const boardH = (initialStates[0]?.rows ?? 0) * CELL_SIZE
@@ -1729,7 +1796,7 @@ export class ReplayScene extends Container {
    * 「全部シェア」行のタップ (Issue #346 計画追加)。パネルを閉じ、
    * 全ハイライトの GIF を順に作成してから、まとめて 1 回で共有
    * する (フォールバックは ZIP 1 ファイルのダウンロード)。
-   * 作成中はハイライト行のラベルに進捗 (作成中 n/総数) を出す。
+   * 作成中はハイライト行のラベルに進捗 (ハイライト作成中 n/総数) を出す。
    * 終わったら最後に作成したハイライトのステップで一時停止する。
    */
   startShareAllClips(): void {
@@ -1751,6 +1818,22 @@ export class ReplayScene extends Container {
     }
     this.clipBatch = batch
     this.beginClip(first, batch)
+  }
+
+  /**
+   * ハイライト行の作成中ラベル (Issue #346 / #353)。一括作成中は
+   * 進捗サフィックス (n/総数) が付く。進捗は `clipBatch` の
+   * done / total から都度組み立てるため、言語切替ハンドラから
+   * 再適用してもサフィックスが落ちない (Issue #353 レビュー
+   * S3: 以前は言語切替で素の `replayCreating` に戻り、一括作成中
+   * でも進捗が消えていた)。単発作成中は従来通りサフィックス
+   * なし。
+   */
+  private creatingLabel(): string {
+    const batch = this.clipBatch
+    return batch !== null
+      ? `${t('replayCreating')} ${batch.done + 1}/${batch.total}`
+      : t('replayCreating')
   }
 
   /**
@@ -1812,10 +1895,7 @@ export class ReplayScene extends Container {
     // あれば、それを stale として新しい録画へ触れさせない)。
     this.recordingGeneration++
     this.recordingClip = { highlight, endStep, tailMs: 0 }
-    this.highlightButton.text.text =
-      batch !== null
-        ? `${t('replayCreating')} ${batch.done + 1}/${batch.total}`
-        : t('replayCreating')
+    this.highlightButton.text.text = this.creatingLabel()
     this.stepIndex = startStep
     this.setPaused(false)
     this.showStep()

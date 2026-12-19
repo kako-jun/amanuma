@@ -4,6 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createInitialGameState, type GameState } from '../types/GameState'
 import {
+  HIGHLIGHT_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX,
+  HIGHLIGHT_BUTTON_MAX_DISPLAY_WIDTH_PX,
   KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX,
   NEXT_BUTTON_MAX_DISPLAY_WIDTH_PX,
   PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX,
@@ -2563,7 +2565,7 @@ describe('ReplayScene ハイライト導線 (Issue #346)', () => {
     const unsub = scene.attachInputs(fake.keyboard)
     scene.selectHighlight(hlOf({ stepIndex: 5 }))
     expect(scene.isRecordingClip).toBe(true)
-    expect(scene.highlightsButton.text.text).toBe('作成中')
+    expect(scene.highlightsButton.text.text).toBe('ハイライト作成中')
     expect(scene.currentStep).toBe(2)
     scene.stepForward()
     scene.stepBack()
@@ -3018,7 +3020,7 @@ describe('ReplayScene ハイライトのシェア導線 (Issue #346, RP346-33〜
     noRecorder.destroy()
   })
 
-  it('RP346-39: 一括 happy path: N 件を順に作成し進捗ラベルが進み、最後に share 1 回へ配列順に渡る (en は CREATING 1/N)', async () => {
+  it('RP346-39: 一括 happy path: N 件を順に作成し進捗ラベルが進み、最後に share 1 回へ配列順に渡る (en は CREATING HIGHLIGHTS 1/N)', async () => {
     const highlights = batchHighlights346()
     const recorder = sequentialRecorder346()
     const { share } = installShareNav346({ canShare: true })
@@ -3030,9 +3032,9 @@ describe('ReplayScene ハイライトのシェア導線 (Issue #346, RP346-33〜
     })
     expect(recorder.start).toHaveBeenCalledTimes(3)
     expect(recorder.stop).toHaveBeenCalledTimes(3)
-    const i1 = labels.indexOf('作成中 1/3')
-    const i2 = labels.indexOf('作成中 2/3')
-    const i3 = labels.indexOf('作成中 3/3')
+    const i1 = labels.indexOf('ハイライト作成中 1/3')
+    const i2 = labels.indexOf('ハイライト作成中 2/3')
+    const i3 = labels.indexOf('ハイライト作成中 3/3')
     expect(i1).toBeGreaterThanOrEqual(0)
     expect(i2).toBeGreaterThan(i1)
     expect(i3).toBeGreaterThan(i2)
@@ -3058,13 +3060,13 @@ describe('ReplayScene ハイライトのシェア導線 (Issue #346, RP346-33〜
     expect(scene.isPaused).toBe(true)
     scene.destroy()
 
-    // en: 進捗ラベルは CREATING 1/N 形式。
+    // en: 進捗ラベルは CREATING HIGHLIGHTS 1/N 形式。
     setLanguage('en')
     const recorderEn = sequentialRecorder346()
     installShareNav346({ canShare: true })
     const sceneEn = clipScene346(recorderEn, highlights.slice(0, 2), 14)
     sceneEn.startShareAllClips()
-    expect(sceneEn.highlightsButton.text.text).toBe('CREATING 1/2')
+    expect(sceneEn.highlightsButton.text.text).toBe('CREATING HIGHLIGHTS 1/2')
     await driveBatch346(sceneEn)
     expect(sceneEn.highlightsButton.text.text).toBe('HIGHLIGHTS')
     sceneEn.destroy()
@@ -3687,7 +3689,7 @@ describe('ハイライトのラベルとファイル名 (Issue #346)', () => {
     scene.destroy()
   })
 
-  it('RP346-29: 録画中に言語切替しても行は RECORDING 側ラベルを保つ', () => {
+  it('RP346-29: 録画中に言語切替しても行は作成中ラベルを保つ', () => {
     const recorder = fakeRecorder346()
     const scene = new ReplayScene({
       onExit: vi.fn(),
@@ -3697,11 +3699,66 @@ describe('ハイライトのラベルとファイル名 (Issue #346)', () => {
       highlights: [hlOf({ stepIndex: 5 })],
     })
     scene.selectHighlight(hlOf({ stepIndex: 5 }))
-    expect(scene.highlightsButton.text.text).toBe('作成中')
+    expect(scene.highlightsButton.text.text).toBe('ハイライト作成中')
     setLanguage('en')
-    expect(scene.highlightsButton.text.text).toBe('CREATING')
+    expect(scene.highlightsButton.text.text).toBe('CREATING HIGHLIGHTS')
     setLanguage('ja')
-    expect(scene.highlightsButton.text.text).toBe('作成中')
+    expect(scene.highlightsButton.text.text).toBe('ハイライト作成中')
+    scene.destroy()
+  })
+
+  it('RP353-01: 一括作成中に言語切替しても進捗サフィックス (n/総数) が維持される (Issue #353 レビュー S3)', () => {
+    const recorder = fakeRecorder346()
+    const scene = new ReplayScene({
+      onExit: vi.fn(),
+      clipRecorder: recorder as unknown as ReplayGifRecorderLike,
+    })
+    const highlights = [3, 5, 7].map(s =>
+      hlOf({ moveIndex: s - 1, stepIndex: s, elapsedMs: s * 800 })
+    )
+    scene.setReplay([stateWith(0)], steps346(14), undefined, undefined, {
+      highlights,
+    })
+    scene.startShareAllClips()
+    expect(scene.highlightsButton.text.text).toBe('ハイライト作成中 1/3')
+    setLanguage('en')
+    expect(scene.highlightsButton.text.text).toBe('CREATING HIGHLIGHTS 1/3')
+    setLanguage('ja')
+    expect(scene.highlightsButton.text.text).toBe('ハイライト作成中 1/3')
+    scene.destroy()
+  })
+
+  it('RP353-02: ハイライト行の判定幅はシングルで定数 773.8、対戦では専用定数で引き直され下限 320 になる (Issue #353 レビュー S1 / S2)', () => {
+    // S2: 件数に上限はないため定数は総数 3 桁までカバーする前提の
+    // 安全側の値 (前提内最大 'CREATING HIGHLIGHTS 100/100')。
+    expect(HIGHLIGHT_BUTTON_MAX_DISPLAY_WIDTH_PX).toBe(773.8)
+    // S1: 対戦専用定数は 773.8 × 17/50、一時停止行と同じ方式で
+    // setReplay が引き直す。下限 320 未満のため判定は下限になる。
+    expect(HIGHLIGHT_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX).toBe(263.1)
+    const scene = new ReplayScene({ onExit: vi.fn() })
+    scene.setReplay([stateWith(0)], steps346(6), undefined, undefined, {
+      highlights: [hlOf()],
+    })
+    expect(scene.highlightsButton.text.hitArea).toEqual(
+      new Rectangle(-773.8, -30, 773.8, 60)
+    )
+    scene.setReplay(
+      [stateWith(0), stateWith(0)],
+      [[stateWith(10), stateWith(20)]],
+      undefined,
+      undefined,
+      { highlights: [hlOf()] }
+    )
+    expect(scene.highlightsButton.text.hitArea).toEqual(
+      new Rectangle(-320, -30, 320, 60)
+    )
+    // シングルへ戻すと 773.8 へ引き直される。
+    scene.setReplay([stateWith(0)], steps346(6), undefined, undefined, {
+      highlights: [hlOf()],
+    })
+    expect(scene.highlightsButton.text.hitArea).toEqual(
+      new Rectangle(-773.8, -30, 773.8, 60)
+    )
     scene.destroy()
   })
 
