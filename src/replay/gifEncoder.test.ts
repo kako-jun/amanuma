@@ -59,7 +59,7 @@ function parseGif(bytes: Uint8Array): ParsedGif {
   const background = bytes[pos + 5]
   const aspect = bytes[pos + 6]
   pos += 7
-  let gct = new Uint8Array(0)
+  let gct: Uint8Array = new Uint8Array(0)
   if (packed & 0x80) {
     const gctSize = 3 * 2 ** ((packed & 0x07) + 1)
     gct = bytes.subarray(pos, pos + gctSize)
