@@ -168,19 +168,24 @@ describe('お題の分類 (Issue #53)', () => {
       'tutorial-01',
       'easy-01',
       'easy-02',
+      'easy-03',
+      'easy-04',
+      'easy-05',
+      'easy-06',
+      'easy-07',
     ])
-    expect(listPuzzlesByDifficulty('normal')).toHaveLength(4)
-    expect(listPuzzlesByDifficulty('hard')).toHaveLength(2)
+    expect(listPuzzlesByDifficulty('normal')).toHaveLength(8)
+    expect(listPuzzlesByDifficulty('hard')).toHaveLength(8)
   })
 
   it('C5: 用途で絞り込める', () => {
-    expect(listPuzzlesByMode('single')).toHaveLength(5)
-    expect(listPuzzlesByMode('battle')).toHaveLength(4)
+    expect(listPuzzlesByMode('single')).toHaveLength(12)
+    expect(listPuzzlesByMode('battle')).toHaveLength(12)
   })
 
   it('C6: 収録お題は全て分類を持ち、検証を通る', () => {
     const puzzles = listPuzzles()
-    expect(puzzles).toHaveLength(9)
+    expect(puzzles).toHaveLength(24)
     for (const puzzle of puzzles) {
       expect(puzzle.difficulty).toBeDefined()
       expect(puzzle.mode).toBeDefined()
@@ -190,16 +195,32 @@ describe('お題の分類 (Issue #53)', () => {
 })
 
 describe('収録お題データの整合性 (Issue #53)', () => {
+  // Issue #361: お題プールは 24 件 (難易度×用途ごとに 4 件)。
   const EXPECTED_IDS = [
     'tutorial-01',
     'tutorial-02',
     'tutorial-03',
     'easy-01',
     'easy-02',
+    'easy-03',
+    'easy-04',
+    'easy-05',
+    'easy-06',
+    'easy-07',
     'normal-01',
     'normal-02',
+    'normal-03',
+    'normal-04',
+    'normal-05',
+    'normal-06',
     'hard-01',
     'hard-02',
+    'hard-03',
+    'hard-04',
+    'hard-05',
+    'hard-06',
+    'hard-07',
+    'hard-08',
   ] as const
   const EXPECTED_CLASSIFICATION: Record<
     string,
@@ -210,14 +231,36 @@ describe('収録お題データの整合性 (Issue #53)', () => {
     'tutorial-03': { difficulty: 'normal', mode: 'battle' },
     'easy-01': { difficulty: 'easy', mode: 'single' },
     'easy-02': { difficulty: 'easy', mode: 'battle' },
+    'easy-03': { difficulty: 'easy', mode: 'single' },
+    'easy-04': { difficulty: 'easy', mode: 'single' },
+    'easy-05': { difficulty: 'easy', mode: 'battle' },
+    'easy-06': { difficulty: 'easy', mode: 'battle' },
+    'easy-07': { difficulty: 'easy', mode: 'battle' },
     'normal-01': { difficulty: 'normal', mode: 'single' },
     'normal-02': { difficulty: 'normal', mode: 'battle' },
+    'normal-03': { difficulty: 'normal', mode: 'single' },
+    'normal-04': { difficulty: 'normal', mode: 'single' },
+    'normal-05': { difficulty: 'normal', mode: 'battle' },
+    'normal-06': { difficulty: 'normal', mode: 'battle' },
     'hard-01': { difficulty: 'hard', mode: 'single' },
     'hard-02': { difficulty: 'hard', mode: 'battle' },
+    'hard-03': { difficulty: 'hard', mode: 'single' },
+    'hard-04': { difficulty: 'hard', mode: 'single' },
+    'hard-05': { difficulty: 'hard', mode: 'single' },
+    'hard-06': { difficulty: 'hard', mode: 'battle' },
+    'hard-07': { difficulty: 'hard', mode: 'battle' },
+    'hard-08': { difficulty: 'hard', mode: 'battle' },
   }
-  const EXPECTED_TARGET_COUNTS = [1, 3, 2, 1, 1, 2, 2, 4, 3]
-  const EXPECTED_FILLED_ROWS = [4, 6, 5, 3, 4, 6, 6, 8, 7]
-  const EXPECTED_FILLED_CELLS = [14, 24, 22, 13, 14, 24, 27, 33, 30]
+  const EXPECTED_TARGET_COUNTS = [
+    2, 3, 2, 1, 2, 1, 1, 2, 1, 2, 2, 2, 2, 2, 3, 3, 4, 3, 3, 4, 4, 3, 3, 3,
+  ]
+  const EXPECTED_FILLED_ROWS = [
+    3, 3, 4, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 3, 5, 5, 5, 5, 5, 5, 5, 5,
+  ]
+  const EXPECTED_FILLED_CELLS = [
+    13, 12, 16, 14, 12, 14, 13, 14, 12, 12, 17, 14, 12, 16, 14, 12, 18, 19,
+    18, 20, 21, 20, 21, 22,
+  ]
   // お題の nextBlocks (値) は構築時に 1 セルピースへ変換される (Issue #110)。
   const EXPECTED_NEXT_BLOCKS = [
     [3, 4],
@@ -225,16 +268,31 @@ describe('収録お題データの整合性 (Issue #53)', () => {
     [1, 2],
     [2, 3],
     [1, 2],
+    [4, 1],
+    [1, 1],
+    [1, 3],
+    [1, 2],
+    [1, 5],
     [3, 1],
     [2, 1],
+    [1, 2],
+    [5, 1],
+    [3, 1],
+    [4, 2],
     [1, 3],
     [4, 2],
+    [5, 3],
+    [2, 1],
+    [4, 2],
+    [6, 6],
+    [4, 5],
+    [5, 2],
   ].map(([first, second]) => [
     singleCellPiece(first as BlockValue),
     singleCellPiece(second as BlockValue),
   ])
 
-  it('D1: id は一意で期待セットと一致し、listPuzzles() は宣言順に全 9 件を返す', () => {
+  it('D1: id は一意で期待セットと一致し、listPuzzles() は宣言順に全 24 件を返す', () => {
     const puzzles = listPuzzles()
     const ids = puzzles.map(p => p.id)
     expect(ids).toEqual([...EXPECTED_IDS])
@@ -323,27 +381,52 @@ describe('収録お題データの整合性 (Issue #53)', () => {
       'tutorial-03',
       'normal-01',
       'normal-02',
+      'normal-03',
+      'normal-04',
+      'normal-05',
+      'normal-06',
     ])
     expect(listPuzzlesByDifficulty('hard').map(p => p.id)).toEqual([
       'hard-01',
       'hard-02',
+      'hard-03',
+      'hard-04',
+      'hard-05',
+      'hard-06',
+      'hard-07',
+      'hard-08',
     ])
     expect(listPuzzlesByMode('single').map(p => p.id)).toEqual([
       'tutorial-01',
       'tutorial-02',
       'easy-01',
+      'easy-03',
+      'easy-04',
       'normal-01',
+      'normal-03',
+      'normal-04',
       'hard-01',
+      'hard-03',
+      'hard-04',
+      'hard-05',
     ])
     expect(listPuzzlesByMode('battle').map(p => p.id)).toEqual([
       'tutorial-03',
       'easy-02',
+      'easy-05',
+      'easy-06',
+      'easy-07',
       'normal-02',
+      'normal-05',
+      'normal-06',
       'hard-02',
+      'hard-06',
+      'hard-07',
+      'hard-08',
     ])
   })
 
-  it('D8: 難易度リスト同士・用途リスト同士は疎で、合併すると全 9 件になる', () => {
+  it('D8: 難易度リスト同士・用途リスト同士は疎で、合併すると全 24 件になる', () => {
     const byDifficulty = (['easy', 'normal', 'hard'] as const).map(d =>
       listPuzzlesByDifficulty(d).map(p => p.id)
     )
@@ -355,14 +438,14 @@ describe('収録お題データの整合性 (Issue #53)', () => {
       }
     }
     expect(new Set(byDifficulty.flat())).toEqual(new Set(EXPECTED_IDS))
-    expect(byDifficulty.flat()).toHaveLength(9)
+    expect(byDifficulty.flat()).toHaveLength(24)
 
     const byMode = (['single', 'battle'] as const).map(m =>
       listPuzzlesByMode(m).map(p => p.id)
     )
     expect(byMode[0].filter(id => byMode[1].includes(id))).toEqual([])
     expect(new Set(byMode.flat())).toEqual(new Set(EXPECTED_IDS))
-    expect(byMode.flat()).toHaveLength(9)
+    expect(byMode.flat()).toHaveLength(24)
   })
 
   it('D9: 難易度 x 用途のクロス集計が期待通りである', () => {
@@ -370,12 +453,13 @@ describe('収録お題データの整合性 (Issue #53)', () => {
       difficulty: 'easy' | 'normal' | 'hard',
       mode: 'single' | 'battle'
     ) => listPuzzlesByDifficulty(difficulty).filter(p => p.mode === mode).length
-    expect(cross('easy', 'single')).toBe(2)
-    expect(cross('easy', 'battle')).toBe(1)
-    expect(cross('normal', 'single')).toBe(2)
-    expect(cross('normal', 'battle')).toBe(2)
-    expect(cross('hard', 'single')).toBe(1)
-    expect(cross('hard', 'battle')).toBe(1)
+    // Issue #361: 難易度 × 用途ごとに 4 件ずつ。
+    expect(cross('easy', 'single')).toBe(4)
+    expect(cross('easy', 'battle')).toBe(4)
+    expect(cross('normal', 'single')).toBe(4)
+    expect(cross('normal', 'battle')).toBe(4)
+    expect(cross('hard', 'single')).toBe(4)
+    expect(cross('hard', 'battle')).toBe(4)
   })
 
   it('D10: 難易度勾配 (平均ターゲット数・平均充填行数・範囲・充填行数スナップショット)', () => {
@@ -397,9 +481,9 @@ describe('収録お題データの整合性 (Issue #53)', () => {
       normal: mean(targetCounts(groups.normal)),
       hard: mean(targetCounts(groups.hard)),
     }
-    expect(meanTargets.easy).toBeCloseTo(1.0)
-    expect(meanTargets.normal).toBeCloseTo(2.25)
-    expect(meanTargets.hard).toBeCloseTo(3.5)
+    expect(meanTargets.easy).toBeCloseTo(1.5)
+    expect(meanTargets.normal).toBeCloseTo(2.375)
+    expect(meanTargets.hard).toBeCloseTo(3.375)
     expect(meanTargets.easy).toBeLessThan(meanTargets.normal)
     expect(meanTargets.normal).toBeLessThan(meanTargets.hard)
 
@@ -408,13 +492,18 @@ describe('収録お題データの整合性 (Issue #53)', () => {
       normal: mean(filledRows(groups.normal)),
       hard: mean(filledRows(groups.hard)),
     }
-    expect(meanFilledRows.easy).toBeCloseTo(11 / 3)
-    expect(meanFilledRows.normal).toBeCloseTo(5.75)
-    expect(meanFilledRows.hard).toBeCloseTo(7.5)
+    expect(meanFilledRows.easy).toBeCloseTo(3)
+    expect(meanFilledRows.normal).toBeCloseTo(3.75)
+    expect(meanFilledRows.hard).toBeCloseTo(5)
     expect(meanFilledRows.easy).toBeLessThan(meanFilledRows.normal)
     expect(meanFilledRows.normal).toBeLessThan(meanFilledRows.hard)
 
-    for (const p of groups.easy) expect((p.targetBlocks ?? []).length).toBe(1)
+    // Issue #361 の難易度パラメータ: easy の 7 は 1〜2 個。
+    for (const p of groups.easy) {
+      const n = (p.targetBlocks ?? []).length
+      expect(n).toBeGreaterThanOrEqual(1)
+      expect(n).toBeLessThanOrEqual(2)
+    }
     for (const p of groups.normal) {
       const n = (p.targetBlocks ?? []).length
       expect(n).toBeGreaterThanOrEqual(2)
@@ -448,7 +537,7 @@ describe('収録お題データの整合性 (Issue #53)', () => {
 
     const mutated = filteredA as unknown as PuzzleDefinition[]
     mutated.pop()
-    expect(mutated.map(p => p.id)).toHaveLength(3)
+    expect(mutated.map(p => p.id)).toHaveLength(7)
     expect(listPuzzles().map(p => p.id)).toEqual([...EXPECTED_IDS])
     expect(listPuzzlesByDifficulty('normal').map(p => p.id)).toEqual(first)
     expect(listPuzzlesByMode('battle').map(p => p.id)).toEqual(firstMode)
@@ -458,8 +547,16 @@ describe('収録お題データの整合性 (Issue #53)', () => {
     const rotation = new PuzzleRotation(listPuzzlesByMode('battle'))
     expect(rotation.current().id).toBe('tutorial-03')
     expect(rotation.next().id).toBe('easy-02')
+    expect(rotation.next().id).toBe('easy-05')
+    expect(rotation.next().id).toBe('easy-06')
+    expect(rotation.next().id).toBe('easy-07')
     expect(rotation.next().id).toBe('normal-02')
+    expect(rotation.next().id).toBe('normal-05')
+    expect(rotation.next().id).toBe('normal-06')
     expect(rotation.next().id).toBe('hard-02')
+    expect(rotation.next().id).toBe('hard-06')
+    expect(rotation.next().id).toBe('hard-07')
+    expect(rotation.next().id).toBe('hard-08')
     expect(rotation.next().id).toBe('tutorial-03')
   })
 
@@ -467,29 +564,50 @@ describe('収録お題データの整合性 (Issue #53)', () => {
     const rotation = new PuzzleRotation(listPuzzlesByDifficulty('hard'))
     expect(rotation.current().id).toBe('hard-01')
     expect(rotation.next().id).toBe('hard-02')
+    expect(rotation.next().id).toBe('hard-03')
+    expect(rotation.next().id).toBe('hard-04')
+    expect(rotation.next().id).toBe('hard-05')
+    expect(rotation.next().id).toBe('hard-06')
+    expect(rotation.next().id).toBe('hard-07')
+    expect(rotation.next().id).toBe('hard-08')
     expect(rotation.next().id).toBe('hard-01')
   })
 
   it('D14: スタブ rng 0 は先頭、0.999 は末尾を選ぶ', () => {
     const battle = listPuzzlesByMode('battle')
     expect(new PuzzleRotation(battle, () => 0).random().id).toBe('tutorial-03')
-    expect(new PuzzleRotation(battle, () => 0.999).random().id).toBe('hard-02')
+    expect(new PuzzleRotation(battle, () => 0.999).random().id).toBe('hard-08')
   })
 
-  it('D15: デフォルトのローテーションは tutorial-01 から始まり 9 回で一周する', () => {
+  it('D15: デフォルトのローテーションは tutorial-01 から始まり 24 回で一周する', () => {
     const rotation = new PuzzleRotation()
     expect(rotation.current().id).toBe('tutorial-01')
     const visited: string[] = []
-    for (let i = 0; i < 9; i++) visited.push(rotation.next().id)
+    for (let i = 0; i < 24; i++) visited.push(rotation.next().id)
     expect(visited).toEqual([
       'tutorial-02',
       'tutorial-03',
       'easy-01',
       'easy-02',
+      'easy-03',
+      'easy-04',
+      'easy-05',
+      'easy-06',
+      'easy-07',
       'normal-01',
       'normal-02',
+      'normal-03',
+      'normal-04',
+      'normal-05',
+      'normal-06',
       'hard-01',
       'hard-02',
+      'hard-03',
+      'hard-04',
+      'hard-05',
+      'hard-06',
+      'hard-07',
+      'hard-08',
       'tutorial-01',
     ])
     expect(rotation.current().id).toBe('tutorial-01')
@@ -511,10 +629,25 @@ describe('収録お題データの整合性 (Issue #53)', () => {
       'tutorial-03': [1, 2, 1, 2, 3, 4],
       'easy-01': [2, 3, 1, 4, 2],
       'easy-02': [1, 2, 3, 1, 2, 4],
+      'easy-03': [4, 1, 3, 2, 2, 3],
+      'easy-04': [1, 1, 1, 1, 4, 1],
+      'easy-05': [1, 3, 4, 3, 1, 1],
+      'easy-06': [1, 2, 3, 2, 3, 5],
+      'easy-07': [1, 5, 2, 2, 4, 5],
       'normal-01': [3, 1, 2, 4, 1, 2, 5],
       'normal-02': [2, 1, 4, 3, 2, 1],
+      'normal-03': [1, 2, 2, 3, 3, 4],
+      'normal-04': [5, 1, 2, 4, 5, 1],
+      'normal-05': [3, 1, 1, 2, 1, 4],
+      'normal-06': [4, 2, 1, 4, 4, 6],
       'hard-01': [1, 3, 2, 5, 4, 1, 2],
       'hard-02': [4, 2, 1, 3, 5, 2],
+      'hard-03': [5, 3, 3, 3, 5, 1],
+      'hard-04': [2, 1, 3, 1, 4, 1],
+      'hard-05': [4, 2, 4, 1, 1, 3],
+      'hard-06': [6, 6, 4, 1, 3, 3],
+      'hard-07': [4, 5, 5, 5, 2, 1],
+      'hard-08': [5, 2, 3, 3, 5, 5],
     }
     const puzzles = listPuzzles()
     expect(puzzles.map(p => p.id)).toEqual(
