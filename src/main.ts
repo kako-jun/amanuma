@@ -105,6 +105,7 @@ import {
   layoutModeForScene,
   layoutModeForWindow,
   singleLayout,
+  singleNixieScaleMaxForMode,
   battleLayout,
   viewSizeForMode,
   type LayoutMode,
@@ -751,8 +752,15 @@ async function bootstrap(): Promise<void> {
     gameScene.board.x = SCENE_TRANSFORMS.single.x - viewW / 2 + layout.boardX
     gameScene.board.y = SCENE_TRANSFORMS.single.y - viewH / 2 + layout.boardY
     // スコア表示 (Issue #83): 盤面の子なので、再配置のたびにビュー右上に
-    // 来るよう盤面ローカル座標を引き直す。
-    gameScene.layoutScoreDisplay(viewW, layout.boardX, layout.boardY)
+    // 来るよう盤面ローカル座標を引き直す。スケール上限は現在の
+    // レイアウトモードで決める (Issue #317: 縦長シングルだけ 0.85、
+    // スポーン空域との非重なりのため。横長は 1)。
+    gameScene.layoutScoreDisplay(
+      viewW,
+      layout.boardX,
+      layout.boardY,
+      singleNixieScaleMaxForMode(layoutMode)
+    )
     // 一時停止オーバーレイ (Issue #43): 盤面の子としてビュー全体を
     // 覆うため、再配置のたびにビュー中心へ引き直す。
     gameScene.layoutPauseOverlay(layoutMode, layout.boardX, layout.boardY)

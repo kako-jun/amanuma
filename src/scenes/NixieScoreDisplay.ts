@@ -783,9 +783,17 @@ export class NixieScoreDisplay extends Container {
    * 異なる配置へ繰り返し呼んでも冪等で、帯が広ければ 1 (等倍) に
    * 戻る。対戦の表示器は固定スケールで構築され、本メソッドは
    * 呼ばれない。
+   *
+   * `maxScale` は帯フィットとは別のスケール上限 (既定 1): 縦長
+   * シングルではスポーン空域との非重なりのため
+   * `singleNixieScaleMaxForMode` (layout.ts、Issue #317) が 0.85 を
+   * 渡し、実効スケールは `min(帯フィット, maxScale)` になる。
    */
-  fitToBandHeight(bandHeightPx: number): void {
-    this.fitScale = scoreDisplayFitScale(this.layout.height, bandHeightPx)
+  fitToBandHeight(bandHeightPx: number, maxScale = 1): void {
+    this.fitScale = Math.min(
+      scoreDisplayFitScale(this.layout.height, bandHeightPx),
+      maxScale
+    )
     this.scale.set(this.fitScale)
   }
 
