@@ -40,14 +40,19 @@
  * layout.ts の `replayControlsStack` が決める (右下・右寄せ・縦積み、
  * 最下行 = 次へ)。操作行の文字サイズは Issue #228 でタイトル
  * メイン段と同一 (OPERABLE_FONT_SIZE_PX) に統一した。ただし対戦
- * リプレイの一時停止 / 再生行だけは Issue #252 のスコープ例外で
- * 29px (P2 盤面の右下セルへ被らないため、導出は
- * {@link BATTLE_PAUSE_FONT_SIZE_PX} 参照)。
+ * リプレイの操作行は Issue #252 のスコープ例外として行ごとに
+ * 縮小する (P2 盤面の右端へ被らないため: 一時停止 / 再生行 26px、
+ * 棋譜行 45px、前へ / 次へ行 41px。導出は
+ * {@link BATTLE_PAUSE_FONT_SIZE_PX} /
+ * {@link BATTLE_KIFU_FONT_SIZE_PX} /
+ * {@link BATTLE_STEP_FONT_SIZE_PX} 参照)。シングルのリプレイは
+ * 全行 50px のままである。
  *
  * 何手目かの表示 (Issue #228 追加指示): プレーンテキストのステップ
  * 表示は廃止し、ライブプレイで右上に出るのと同じニキシー管表示器
  * (`NixieScoreDisplay`) を同じ位置 (シングルは盤面右上、対戦は
- * 各盤面の上 + 中央の経過時間) に置き、手数 (MOVES) がリプレイの
+ * `battleNixieLayout` と同じ配置 — 間隔帯の共有時間と P1 スコア、
+ * 右帯の P2 スコア、Issue #317) に置き、手数 (MOVES) がリプレイの
  * ステップに追随する。問題の手数上限がある棋譜ではライブと同じ
  * N/M 形式になる。
  */
@@ -106,24 +111,29 @@ const CONTROL_FONT_SIZE_PX = OPERABLE_FONT_SIZE_PX
  * ユーザーの新ルール (「邪魔なくらいはみ出さなかったらそのままでも
  * いいし、その時だけ文字ちっちゃくして重ならんくすればそれでいい」)
  * に基づき、対戦リプレイの一時停止 / 再生行だけをスコープ例外
- * として縮小する (DESIGN.md §3)。前へ / 次へ行と、シングルの
- * リプレイは 50px のまま変えない。リプレイ画面は常時 landscape
+ * として縮小する (DESIGN.md §3)。シングルのリプレイは 50px の
+ * まま変えない (棋譜行・前へ / 次へ行の対戦例外は Issue #317 の
+ * 波及修正で別途追加された。各定数のコメント参照)。リプレイ画面は常時 landscape
  * ビュー (800×650) で、portrait 幾何は存在しない
  * (layout.ts の PORTRAIT_SCENES に対戦・リプレイは含まれない)。
  *
- * 導出: P2 盤面の右端 (中心原点) は battleLayout (盤面 240×480px)
- * から contentWidthPx = 240×2 + 96 + 12 + 40 = 628、
- * contentLeftPx = (800 − 628) / 2 = 86、p2BoardX = 86 + 240 + 96 =
- * 422 (ビュー座標) → 右端 662 − 400 = +262。スタック右端は
- * replayControlsStack の rightX = 392。8px の隙間を空けるには
- * ラベル幅 ≤ 392 − 262 − 8 = 122px が必要で、最長ラベルは
- * ja「一時停止」(4 字 = 4em) と en「RESUME」(50px 時 206.9px、
- * 1em あたり 4.14px) の両方を見ると en が支配的:
- * 206.9 × (29/50) = 120.0px ≤ 122px (左端 272、隙間 10px)、
- * 30px では 124.1px で隙間が 5.9px まで縮むため 29px とする
- * (ja「一時停止」は 116.0px、隙間 14px)。
+ * 導出 (Issue #317 の間隔 124 化に伴い付け直し): P2 盤面の右端
+ * (中心原点) は battleLayout (盤面 240×480px) から
+ * contentWidthPx = 240×2 + 124 + 12 + 40 = 656、
+ * contentLeftPx = (800 − 656) / 2 = 72、p2BoardX = 72 + 240 + 124 =
+ * 436 (ビュー座標) → 右端 436 + 240 − 400 = +276 (旧 +262)。
+ * スタック右端は replayControlsStack の rightX = 392 で不変。
+ * 8px の隙間を空けるにはラベル幅 ≤ 392 − 276 − 8 = 108px が
+ * 必要で、最長ラベルは ja「一時停止」(4 字 = 4em) と
+ * en「RESUME」(50px 時 206.9px、1em あたり 4.14px) の両方を
+ * 見ると en が支配的: 206.9 × (26/50) = 107.6px ≤ 108px
+ * (左端 284.4、隙間 8.4px)、27px では 111.7px > 108px で不可の
+ * ため 26px とする (ja「一時停止」は 4em = 104px、隙間 12px)。
+ * 旧値 29px では en「RESUME」= 120.0px で左端 272 となり盤面へ
+ * 4.0px 侵入し、ja「一時停止」= 116px では左端 276.0 で隙間が
+ * 0px になるため、29px はもはや成り立たない。
  */
-const BATTLE_PAUSE_FONT_SIZE_PX = 29
+const BATTLE_PAUSE_FONT_SIZE_PX = 26
 
 /** 対戦リプレイの一時停止 / 再生行専用のスタイル対 (Issue #252)。 */
 const battlePauseBaseStyle = clickableTextStyle(BATTLE_PAUSE_FONT_SIZE_PX)
@@ -168,6 +178,52 @@ const PLAY_PAUSE_BUTTON_MAX_DISPLAY_WIDTH_PX = 206.9
 const PLAY_PAUSE_BUTTON_BATTLE_MAX_DISPLAY_WIDTH_PX = 120.0
 /** 棋譜行の実測最大表示幅 [px] (Issue #340)。 */
 const KIFU_BUTTON_MAX_DISPLAY_WIDTH_PX = 117.4
+
+/**
+ * 対戦リプレイの棋譜行だけのフォントサイズ [px] (Issue #252 の
+ * スコープ例外、Issue #317 の波及修正で追加)。
+ *
+ * Issue #318 の追加時点では間隔 96 の旧幾何 (P2 盤面右端 +262、
+ * ラベル幅予算 122px) で en「KIFU」が収まっていたため棋譜行は
+ * 例外不要とされたが、Issue #317 の間隔 124 化で右端が +276 へ
+ * 動き、予算は一時停止行と同じ 392 − 276 − 8 = 108px になった。
+ * 実測 (本番ビルド + ヘッドレス Chrome の Canvas 計測、書体は
+ * clickableStyle のスタック・700、50px 時点): ja「棋譜」=
+ * 100.0px (予算内)、en「KIFU」= 117.4px (予算超過、左端
+ * 392 − 117.4 = 274.6 で盤面右端 +276 を 1.4px 跨ぐ。棋譜行の
+ * 中心 y = +87 は盤面の y 範囲 −221.2..+258.8 の内側のため
+ * 実重なり)。en が支配的で、45px では 117.4 × (45/50) =
+ * 105.7px ≤ 108px (左端 286.3、隙間 10.3px)、46px では
+ * 108.0px > 108px で不可のため 45px とする (ja「棋譜」は
+ * 45px で 90.0px)。シングルリプレイと結果画面の棋譜行は
+ * 50px のまま変えない。
+ */
+const BATTLE_KIFU_FONT_SIZE_PX = 45
+
+/** 対戦リプレイの棋譜行専用のスタイル対 (Issue #252 / #317)。 */
+const battleKifuBaseStyle = clickableTextStyle(BATTLE_KIFU_FONT_SIZE_PX)
+const battleKifuHoverStyle = clickableHoverTextStyle(BATTLE_KIFU_FONT_SIZE_PX)
+
+/**
+ * 対戦リプレイの前へ / 次へ行だけのフォントサイズ [px]
+ * (Issue #252 のスコープ例外、Issue #317 の波及修正で追加)。
+ *
+ * 一時停止行と同じ 108px 予算 (392 − 276 − 8) に対する実測
+ * (棋譜行と同じ計測系、50px 時点): ja「前へ」「次へ」はともに
+ * 100.0px で予算内だが、en「PREV」= 129.1px / en「NEXT」=
+ * 129.6px はどちらも予算超過である。両行とも en が支配的で、
+ * 最大の整数 px は偶然にも同じ 41px になるため 1 定数を共有
+ * する: 41px では PREV = 129.1 × (41/50) = 105.9px (隙間
+ * 10.1px)、NEXT = 129.6 × (41/50) = 106.3px (隙間 9.7px)
+ * でともに ≤ 108px、42px では PREV = 108.4px / NEXT =
+ * 108.9px でどちらも不可 (ja は 41px で 2em = 82.0px)。
+ * シングルリプレイの前へ / 次へ行は 50px のまま変えない。
+ */
+const BATTLE_STEP_FONT_SIZE_PX = 41
+
+/** 対戦リプレイの前へ / 次へ行専用のスタイル対 (Issue #252 / #317)。 */
+const battleStepBaseStyle = clickableTextStyle(BATTLE_STEP_FONT_SIZE_PX)
+const battleStepHoverStyle = clickableHoverTextStyle(BATTLE_STEP_FONT_SIZE_PX)
 
 export interface ReplaySceneOptions {
   /** 終了 (「タイトルへ」ボタン / Esc) の通知先。 */
@@ -218,7 +274,7 @@ export interface ControlButton {
    * PREV_BUTTON_MAX_DISPLAY_WIDTH_PX 等のコメント参照)。
    */
   slotWidthPx: number
-  /** 通常時のスタイル (Issue #252: 対戦の一時停止行だけ差し替わる)。 */
+  /** 通常時のスタイル (Issue #252: 対戦リプレイでは行ごとに差し替わる)。 */
   baseStyle: TextStyle
   /** hover 時のスタイル (baseStyle と対で差し替わる)。 */
   hoverStyle: TextStyle
@@ -290,28 +346,39 @@ export class ReplayScene extends Container {
     )
     this.nextButton = forward
     // 棋譜ダウンロード行 (Issue #318): ラベルは結果画面の棋譜行と
-    // 同じ i18n キー (kifuRow、「棋譜」/ KIFU) を再利用し、サイズも
-    // 他の操作行と同じ OPERABLE_FONT_SIZE_PX (50px)。タップしても
-    // 再生状態には触らない (ダウンロードは再生を止めない)。
-    // ハンドラが無いリプレイでは行自体を出さない。
+    // 同じ i18n キー (kifuRow、「棋譜」/ KIFU) を再利用し、サイズは
+    // 原則として他の操作行と同じ OPERABLE_FONT_SIZE_PX (50px)。
+    // ただし対戦リプレイだけは Issue #317 の波及修正でスコープ
+    // 例外 45px になる (setReplay がスタイル対を差し替える、導出は
+    // BATTLE_KIFU_FONT_SIZE_PX 参照)。タップしても再生状態には
+    // 触らない (ダウンロードは再生を止めない)。ハンドラが無い
+    // リプレイでは行自体を出さない。
     //
-    // 50px で被らないことの実測 (Issue #318、本番ビルド +
-    // ヘッドレス Chrome の Canvas 計測、書体は clickableStyle の
-    // スタック・700): ja「棋譜」= 100.0px、en「KIFU」= 117.4px
-    // (同じ計測で en「RESUME」= 206.8px となり Issue #252 の
-    // 206.9px と一致するため計測系は信頼できる)。スタック最上段
-    // (中心 y = +87) でも、シングルでは盤面右端 (中心 +120) と
-    // Next パネル右端にも届かない。対戦では P2 盤面の右端が
-    // 中心 +262 で、最長ラベル (en) の左端は 392 − 117.4 =
-    // 274.6 → 隙間 12.6px を確保でき、Issue #252 の基準
-    // (ラベル幅 ≤ 122px) も満たす。よって棋譜行は 50px のまま
-    // スコープ例外は不要 (DESIGN.md §3 例外表への追加なし)。
+    // 実測と新幾何 (Issue #318 の計測系を Issue #317 の波及修正で
+    // 全行へ拡張: 本番ビルド + ヘッドレス Chrome の Canvas 計測、
+    // 書体は clickableStyle のスタック・700、50px 時点):
+    // ja「棋譜」= 100.0px、en「KIFU」= 117.4px (同じ計測で
+    // en「RESUME」= 206.8px となり Issue #252 の 206.9px と
+    // 一致するため計測系は信頼できる)。Issue #318 の追加時点は
+    // 間隔 96 の旧幾何で P2 盤面の右端が中心 +262、予算は
+    // ラベル幅 ≤ 122px で en も収まっていたが、Issue #317 の
+    // 間隔 124 化で右端は +276 へ動き、予算は 392 − 276 − 8 =
+    // 108px になった。en「KIFU」の左端は 392 − 117.4 = 274.6
+    // で盤面右端を 1.4px 跨ぎ、棋譜行の中心 y = +87 は盤面の
+    // y 範囲 (−221.2..+258.8) の内側のため実重なりになる。
+    // よって対戦リプレイの棋譜行は 45px のスコープ例外とする
+    // (45px で 105.7px、隙間 10.3px。DESIGN.md §3 例外表 (iii)
+    // へ統合)。シングルでは盤面右端 (中心 +120) と Next パネル
+    // 右端にも届かないため 50px のまま、結果画面の棋譜行も
+    // 50px のままである。前へ / 次へ行も同じ計測で en が予算
+    // 超過だったため対戦だけ 41px になる (BATTLE_STEP_FONT_SIZE_PX
+    // 参照)。
     //
     // 補足 (レビュー question への回答): 上の「被らない」は
     // 可視ラベル (文字のインク幅) の話である。タップ判定の
     // hitArea はスロット幅 140px ぶん左へ張るため、左端は
-    // 392 − 140 = 252 となり、対戦時は P2 盤面の右端 (+262) へ
-    // 10px 食い込む。ただしこれは棋譜行固有ではなく、前へ / 次へ
+    // 392 − 140 = 252 となり、対戦時は P2 盤面の右端 (+276) へ
+    // 24px 食い込む。ただしこれは棋譜行固有ではなく、前へ / 次へ
     // 行 (同じ 140px スロット) からの既定パターンであり、リプレイの
     // 盤面は凍結されていて入力を受け付けないため、食い込んだ領域の
     // タップが盤面側へ誤って届く実害は無い。
@@ -416,7 +483,7 @@ export class ReplayScene extends Container {
    *
    * 定数は全言語・全状態の最大値であるため、ラベル変更・言語切替
    * では再計算は不要。一時停止 / 再生行だけはスタイル
-   * (50px / 対戦例外 29px) で最大値が変わるため、`setReplay` が
+   * (50px / 対戦例外) で最大値が変わるため、`setReplay` が
    * スタイル対の差し替えに合わせて状態ごとの定数で引き直す。
    * 実測値と導出根拠は PREV_BUTTON_MAX_DISPLAY_WIDTH_PX 等の
    * 定数コメント参照。現行フォントでは実測最大が全て下限未満の
@@ -495,23 +562,40 @@ export class ReplayScene extends Container {
     this.boardLayer.removeChildren()
 
     const playerCount = initialStates.length
-    // Issue #252: 対戦リプレイでは一時停止 / 再生行だけスコープ例外
-    // (29px) を適用し、シングルでは共有の 50px へ戻す。前へ / 次へ
-    // 行はどちらの場合も 50px のまま。
+    // Issue #252 / #317 波及: 対戦リプレイでは全行にスコープ例外
+    // (一時停止 / 再生行 26px、棋譜行 45px、前へ / 次へ行 41px)
+    // を適用し、シングルでは全行を共有の 50px へ戻す。
     const battle = playerCount === 2
-    this.playPauseButton.baseStyle = battle
-      ? battlePauseBaseStyle
-      : buttonBaseStyle
-    this.playPauseButton.hoverStyle = battle
-      ? battlePauseHoverStyle
-      : buttonHoverStyle
     // Issue #252 レビュー N1: 差し替えの瞬間に hover していたら
     // hover 側のスタイルを選び直す (無条件に base を付けると
     // ポインタが再入場するまで hover グローが落ちてしまう)。
-    this.playPauseButton.text.style = this.playPauseButton.hovered
-      ? this.playPauseButton.hoverStyle
-      : this.playPauseButton.baseStyle
-    // Issue #340: スタイル対 (50px / 対戦 29px) で実測最大表示幅が
+    const applyRowStyle = (
+      button: ControlButton,
+      base: TextStyle,
+      hover: TextStyle
+    ): void => {
+      button.baseStyle = base
+      button.hoverStyle = hover
+      button.text.style = button.hovered ? button.hoverStyle : button.baseStyle
+    }
+    applyRowStyle(
+      this.playPauseButton,
+      battle ? battlePauseBaseStyle : buttonBaseStyle,
+      battle ? battlePauseHoverStyle : buttonHoverStyle
+    )
+    applyRowStyle(
+      this.kifuButton,
+      battle ? battleKifuBaseStyle : buttonBaseStyle,
+      battle ? battleKifuHoverStyle : buttonHoverStyle
+    )
+    for (const stepButton of [this.prevButton, this.nextButton]) {
+      applyRowStyle(
+        stepButton,
+        battle ? battleStepBaseStyle : buttonBaseStyle,
+        battle ? battleStepHoverStyle : buttonHoverStyle
+      )
+    }
+    // Issue #340: スタイル対 (50px / 対戦例外) で実測最大表示幅が
     // 変わる唯一の行のため、状態ごとの定数で判定幅を引き直す。
     this.applyButtonHitWidth(
       this.playPauseButton,
@@ -800,7 +884,7 @@ export class ReplayScene extends Container {
     // ChainRunner が書き込む単一の真実)、残ターゲット数はその
     // ステップの盤面を数えた countSevens で、どちらもスナップ
     // ショットが保持する実値である。対戦はプレイヤー別ユニット
-    // (mode 'score') へ個別に渡り、中央の経過時間ユニット
+    // (mode 'score') へ個別に渡り、共有の経過時間ユニット
     // (mode 'time') は補助行を持たないため対象外 (ライブと同じ)。
     // 既知のギャップ: 棋譜レコードは問題目標 (goal type) を保持
     // していないため、ゲートには null を渡す。つまりリプレイの

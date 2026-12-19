@@ -45,6 +45,12 @@ import {
   type NixieUnitLayout,
 } from '../game/scoreDisplay'
 import { UI_P1, UI_P2 } from '../constants/colors'
+import {
+  SCORE_TOP_PX,
+  scoreDisplayAnchor,
+  singleLayout,
+  singleNixieScaleMaxForMode,
+} from './layout'
 
 interface Internals {
   fallbackScore: Text | null
@@ -2463,6 +2469,84 @@ describe('NixieScoreDisplay 右アンカー行のコア中心不変条件 (Issue
     )
     const movesCore = coreRightEnd(movesRow!, d.getMovesString(), movesHeight)
     expect(movesCore).toBeCloseTo(scoreCore - 1.705, 10)
+  })
+
+  it('N317-NXD-01: ライブ配置式で置いた表示器のスコア行の芯右端 (ビュー座標) は landscape でビュー右端 − 8px、portrait では上限 0.85 で − 6.8px (Issue #317 受入条件 + 追加指示の直接測定)', () => {
+    // GameScene.layoutScoreDisplay と同じ式 (上限の受け渡し込み) で
+    // artwork 表示器を配置し、GlyphRow の実配置から測った芯右端を
+    // ビュー座標へ合成する。芯右端距離は padX × 実効スケール:
+    // landscape は等倍で 8px、portrait は上限 0.85 で 6.8px。時間行は
+    // #266 の中心揃えぶん内側 (10.75px × 実効スケール)。
+    const d = make({ mode: 'full', scale: 1, textures: artworkTextures() })
+    d.setScore(120)
+    d.setElapsedMs(6_683)
+    const { layout, scoreRow, timeRow } = artworkInternals(d)
+    for (const mode of ['landscape', 'portrait'] as const) {
+      const view = singleLayout(mode, 240, 480)
+      const pos = scoreDisplayAnchor(view.viewW, view.boardX, view.boardY)
+      const maxScale = singleNixieScaleMaxForMode(mode)
+      d.fitToBandHeight(view.boardY - SCORE_TOP_PX, maxScale)
+      const eff = maxScale
+      expect(d.unitWidth).toBeCloseTo(layout.width * eff, 10)
+      d.x = pos.x - d.unitWidth
+      d.y = pos.y
+      // GlyphRow のローカル座標は表示器の scale (eff) で描画されるため
+      // ビュー座標への合成では eff 倍する。
+      const scoreCoreView =
+        view.boardX +
+        d.x +
+        coreRightEnd(scoreRow!, d.getScoreString(), layout.scoreRow!.height) *
+          eff
+      expect(scoreCoreView).toBeCloseTo(view.viewW - 8 * eff, 10)
+      expect(view.viewW - scoreCoreView).toBeCloseTo(8 * eff, 10)
+      expect(view.viewW - scoreCoreView).toBeCloseTo(
+        mode === 'portrait' ? 6.8 : 8,
+        10
+      )
+      const timeCoreView =
+        view.boardX +
+        d.x +
+        coreRightEnd(timeRow!, d.getTimeString(), layout.smallRow.height) * eff
+      expect(view.viewW - timeCoreView).toBeCloseTo(10.75 * eff, 10)
+      expect(view.viewW - timeCoreView).toBeCloseTo(
+        mode === 'portrait' ? 9.1375 : 10.75,
+        10
+      )
+    }
+  })
+
+  it('N317R-S-03: fitToBandHeight の上限適用 — 帯が十分広くても実効スケールは 0.85 を超えず、unitWidth = 205.7227 / unitHeight = 79.9', () => {
+    const d = make({ mode: 'full', scale: 1, textures: artworkTextures() })
+    // portrait 実帯 (185.796) でも広帯 (10000) でも上限が効く。
+    for (const band of [185.796, 10000]) {
+      d.fitToBandHeight(band, singleNixieScaleMaxForMode('portrait'))
+      expect(d.scale.x).toBe(0.85)
+      expect(d.unitWidth).toBeCloseTo(205.7227, 4)
+      expect(d.unitHeight).toBeCloseTo(79.9, 10)
+    }
+  })
+
+  it('N317R-S-04: 帯が狭ければ帯フィット優先 — 帯 47 では上限より小さい 0.5、帯 79.9 ちょうどでは 0.85 (= min(帯フィット, 上限) の順序)', () => {
+    const d = make({ mode: 'full', scale: 1, textures: artworkTextures() })
+    d.fitToBandHeight(47, 0.85)
+    expect(d.scale.x).toBe(0.5)
+    d.fitToBandHeight(79.9, 0.85)
+    expect(d.scale.x).toBe(0.85)
+  })
+
+  it('N317R-S-05: 横長では上限 1 — landscape 実帯・広帯とも実効スケール 1 で、上限引数を省略した従来形の呼び出しも同一', () => {
+    const d = make({ mode: 'full', scale: 1, textures: artworkTextures() })
+    for (const band of [95.796, 10000]) {
+      d.fitToBandHeight(band, singleNixieScaleMaxForMode('landscape'))
+      expect(d.scale.x).toBe(1)
+      expect(d.unitWidth).toBeCloseTo(242.0267, 4)
+      expect(d.unitHeight).toBeCloseTo(94, 10)
+    }
+    // 従来形 (第 2 引数省略 = 上限なし扱いではなく既定上限 1) でも
+    // 横長相当の結果は同一。
+    d.fitToBandHeight(10000)
+    expect(d.scale.x).toBe(1)
+    expect(d.unitHeight).toBeCloseTo(94, 10)
   })
 })
 

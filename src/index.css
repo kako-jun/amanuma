@@ -46,7 +46,7 @@ body {
   display: block;
 }
 
-/* 訪問カウンタ(左)とビルド日(右)。canvas は viewport 高さいっぱいに広がるため、
+/* 訪問カウンタ(左)とホームリンク(中央)とビルド日(右)。canvas は viewport 高さいっぱいに広がるため、
    レイアウトに参加させず最下部へ重ねる。操作・描画を妨げない (pointer-events: none)。 */
 .footer-meta {
   position: fixed;
@@ -54,14 +54,17 @@ body {
   right: 0;
   bottom: 0;
   z-index: 10;
-  display: flex;
+  display: grid;
   /* Issue #202: カウンタは左端 20px (タイトル画面のロゴ左マージン
      TITLE_LOGO_MARGIN_PX = 20px と揃う)、バージョンは
      右端 20px に右寄せする。Issue #112 ではタイトル画面のメニューが右下に
      移ったため両方とも左下に寄せていた。メニューの下マージンは 28px
      (ゲームビュー単位) で、標準レイアウトでは最下部の細いフッターバーは
-     メニュー積みと重ならない (縦・横キャプチャで確認済み)。 */
-  justify-content: flex-start;
+     メニュー積みと重ならない (縦・横キャプチャで確認済み)。
+     Issue #339: 3 列グリッド (1fr auto 1fr) にし、カウンタを左列 start、
+     ホームリンクを中央列 center、バージョンを右列 end に置く。
+     左右列が等幅のため中央列はフッター帯の真ん中に来る。 */
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 12px;
   padding: 0 20px calc(4px + env(safe-area-inset-bottom));
@@ -78,20 +81,21 @@ body {
 }
 
 /* フッター自体の hidden (Issue #132: タイトル画面以外では隠す)。
-   .footer-meta の display: flex に hidden 属性が負けるため明示する。 */
+   .footer-meta の display: grid に hidden 属性が負けるため明示する。 */
 .footer-meta[hidden] {
   display: none;
 }
 
-/* 作者サイトへのホームリンク (Issue #321)。フッター本体は
+/* 作者サイトへのホームリンク (Issue #321 で追加、Issue #339 で
+   フッター帯の中央へ移動)。フッター本体は
    pointer-events: none のため、リンクだけ操作を受け付ける。
-   アイコン (16px) の見た目位置はフッター左端の 20px ライン
-   (.footer-meta の左 padding) に乗り、カウンタとの間隔は
-   フッターの flex gap (12px) に任せる。タップ領域 44×44 は
+   中央列 (auto) の center に置く。タップ領域 44×44 は
    padding で広げ負マージンで打ち消すため、レイアウト上の
    占有は 16px のままになり、細いバーの高さもアイコンの
    見た目位置も変わらない。 */
 .footer-meta #site-home-link {
+  grid-column: 2;
+  justify-self: center;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -117,14 +121,21 @@ body {
   outline-offset: 2px;
 }
 
+/* カウンタは左列の start に置き、左端を画面左端から 20px の位置に置く
+   (Issue #202、フッターの左 padding)。 */
 .footer-meta #visit-counter {
+  grid-column: 1;
+  justify-self: start;
   min-width: 0;
 }
 
-/* バージョンは右寄せし、右端を画面右端から 20px の位置に置く (Issue #202)。
+/* バージョンは右列の end に置き、右端を画面右端から 20px の位置に置く
+   (Issue #202、フッターの右 padding。Issue #339 で margin-left: auto の
+   右寄せからグリッド配置へ置き換えた)。
    カウンタが非表示のときもバージョンは右端に残る。 */
 .footer-meta #build-version {
-  margin-left: auto;
+  grid-column: 3;
+  justify-self: end;
   min-width: 0;
 }
 

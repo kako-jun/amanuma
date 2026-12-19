@@ -169,7 +169,7 @@ describe('clickableStyle: 操作要素サイズの横断ガード (Issue #228)',
     // スキャンが空転していないこと。
     expect(Object.keys(sources).length).toBeGreaterThan(10)
     // Issue #252 のスコープ例外 (実測で邪魔になる面だけを必要最小限に
-    // 縮小する、ユーザーの新ルール)。例外はこの 3 定数だけであり、
+    // 縮小する、ユーザーの新ルール)。例外はこの 5 定数だけであり、
     // 新しい例外を足すときは Issue と DESIGN.md §3 の表と合わせて
     // ここへも追加すること (無言の縮小を増やさないための番人)。
     // レビュー S2: 許可は名前だけでは不十分 — 定数を定義するファイルと
@@ -184,7 +184,12 @@ describe('clickableStyle: 操作要素サイズの横断ガード (Issue #228)',
         'LANGUAGE_ROW_PORTRAIT_FONT_SIZE_PX',
         { file: 'OptionsScene.ts', value: 34 },
       ],
-      ['BATTLE_PAUSE_FONT_SIZE_PX', { file: 'ReplayScene.ts', value: 29 }],
+      ['BATTLE_PAUSE_FONT_SIZE_PX', { file: 'ReplayScene.ts', value: 26 }],
+      // Issue #317 の波及修正: バトルリプレイの棋譜行・前へ/次へ行も
+      // 同じ 108px 予算で予算超過だったため、同じ #252 スコープ例外
+      // として ReplayScene.ts 限定で登録する。
+      ['BATTLE_KIFU_FONT_SIZE_PX', { file: 'ReplayScene.ts', value: 45 }],
+      ['BATTLE_STEP_FONT_SIZE_PX', { file: 'ReplayScene.ts', value: 41 }],
     ])
     // Issue #44 レビュー修正 (SHOULD-5): 連鎖ポップアップは操作要素
     // ではない見出し級のニキシー提示 (DESIGN.md §3 の Chain popup 行)
@@ -265,7 +270,7 @@ describe('clickableStyle: 操作要素サイズの横断ガード (Issue #228)',
     expect(seen.length).toBeGreaterThanOrEqual(10)
     expect(seen.some(s => s.endsWith(': 20'))).toBe(true)
     expect(seen.some(s => s.endsWith(': OPERABLE_FONT_SIZE_PX'))).toBe(true)
-    // 例外 3 定数がそれぞれ定義ファイルから実際に走査できていること
+    // 例外 5 定数がそれぞれ定義ファイルから実際に走査できていること
     // (レビュー S2 のファイル縛りが空振りしていないこと)。
     for (const [name, exception] of issue252ExceptionArgs) {
       expect(

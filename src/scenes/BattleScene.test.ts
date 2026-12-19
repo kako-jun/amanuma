@@ -250,24 +250,24 @@ describe('BattleScene の配置と Next パネル (Issue #68)', () => {
     return (pb as unknown as { nextPanel: PanelView }).nextPanel
   }
 
-  it('H1: P2 盤面は P1 から 240+96=336px 右にあり、P1 パネル全域が P2 盤面より左で重ならない', () => {
+  it('H1: P2 盤面は P1 から 240+124=364px 右にあり、P1 パネル全域が P2 盤面より左で重ならない', () => {
     scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
 
-    expect(scene.p2.x - scene.p1.x).toBe(240 + 96)
+    expect(scene.p2.x - scene.p1.x).toBe(240 + 124)
     const panel = panelOf(scene.p1)
     // パネルは盤面右端 +12px (= 252) から幅 40px → 全域は +252〜+292。
     expect(panel.x).toBe(252)
     expect(scene.p1.x + panel.x + 40).toBeLessThan(scene.p2.x)
     expect(scene.p1.x + panel.x + 40).toBe(scene.p1.x + 292)
-    // パネル右端から P2 盤面までのクリアランスは 96 - 52 = 44px。
-    expect(scene.p2.x - (scene.p1.x + panel.x + 40)).toBe(44)
-    // パネル横の空き幅 (パネル左端 → P2 盤面左端) は 96 - 12 = 84px。
+    // パネル右端から P2 盤面までのクリアランスは 124 - 52 = 72px。
+    expect(scene.p2.x - (scene.p1.x + panel.x + 40)).toBe(72)
+    // パネル横の空き幅 (パネル左端 → P2 盤面左端) は 124 - 12 = 112px。
     // 英語ラベル「ON DECK」(実測 61.9px 幅, PR #74) を置いても P2 盤面
-    // まで 84 - 61.9 = 22.1px のクリアランスが残り、はみ出さない。
+    // まで 112 - 61.9 = 50.1px のクリアランスが残り、はみ出さない。
     const freeBesidePanel = scene.p2.x - (scene.p1.x + panel.x)
-    expect(freeBesidePanel).toBe(84)
-    expect(freeBesidePanel - 61.9).toBeCloseTo(22.1)
+    expect(freeBesidePanel).toBe(112)
+    expect(freeBesidePanel - 61.9).toBeCloseTo(50.1)
     expect(freeBesidePanel).toBeGreaterThan(61.9 + 12)
   })
 
@@ -288,27 +288,27 @@ describe('BattleScene の配置と Next パネル (Issue #68)', () => {
     expect(panelRight).toBe(boardRight + 52)
   })
 
-  it('H5: Battle 全体のコンテンツ範囲は 628px で、パネル込みで中央寄せされ中心のずれがない (Issue #75 方針4)', () => {
+  it('H5: Battle 全体のコンテンツ範囲は 656px で、パネル込みで中央寄せされ中心のずれがない (Issue #75 方針4)', () => {
     // ラベル (P1 / P2 の Text) の幅は jsdom では実測できないため、ここでは
     // 定数から数値計算できる範囲 (盤面・パネルの位置と幅) のみに固定する。
     scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
 
-    // 盤面のみの範囲: 2*240+96=576 で、コンテンツ中央寄せのため
-    // 盤面範囲自体は左に寄る (-314〜+262)。
-    expect(scene.p1.x).toBe(-314)
-    expect(scene.p2.x + 240).toBe(262)
+    // 盤面のみの範囲: 2*240+124=604 で、コンテンツ中央寄せのため
+    // 盤面範囲自体は左に寄る (-328〜+276)。
+    expect(scene.p1.x).toBe(-328)
+    expect(scene.p2.x + 240).toBe(276)
     // コンテンツ全体: 左端は P1 盤面左端、右端は P2 パネルの右端。
     const contentLeft = scene.p1.x
     const contentRight = scene.p2.x + panelOf(scene.p2).x + 40
-    expect(contentRight).toBe(314)
-    expect(contentRight - contentLeft).toBe(628)
+    expect(contentRight).toBe(328)
+    expect(contentRight - contentLeft).toBe(656)
     // パネル込みで中央寄せされるため中心はビュー中央 (0) と一致し、
     // 変更前 (盤面のみ中央寄せ) の 26px のずれは解消される。ビュー
-    // (800px) に対する外側マージンは左右とも (800-628)/2 = 86px。
+    // (800px) に対する外側マージンは左右とも (800-656)/2 = 72px。
     expect((contentLeft + contentRight) / 2).toBe(0)
-    expect(400 - contentRight).toBe(86)
-    expect(contentLeft + 400).toBe(86)
+    expect(400 - contentRight).toBe(72)
+    expect(contentLeft + 400).toBe(72)
   })
 
   it('H3: P1 パネルは P1 のキュー、P2 パネルは P2 のキューを表示する', () => {
@@ -1913,12 +1913,13 @@ describe('BattleScene の長押し配線 (Issue #105)', () => {
  * 対戦タッチは画面中心 (canvas 半分) を境界とするテリトリーで振り分け、
  * 左右は各プレイヤーのコンテナ中心で判定する。provider は main.ts の
  * 対戦 provider を模す: 対戦レイアウト (ビュー 800 幅、盤面 240 幅、
- * p1BoardX = 86 / p2BoardX = 422) のコンテナ中心はビュー座標で
- * 約 201.65 / 約 537.65 で、モック canvas 400 幅では scale 0.5 で
- * 約 100.8 / 約 268.8 になる。画面半分は 200。
- * 判別位置: x=150 は P1 の中心 (≈100.8) より右で P1 の 'right'
+ * p1BoardX = 72 / p2BoardX = 436、Issue #317 の新幾何) のコンテナ
+ * 中心はビュー座標で 192 / 556 (盤面左端 + 盤面幅/2 = +120) で、
+ * モック canvas 400 幅では scale 0.5 で 96 / 278 になる。画面半分は
+ * 200。
+ * 判別位置: x=150 は P1 の中心 (96) より右で P1 の 'right'
  * (画面半分ルールなら left)、x=250 は画面半分の右で P2 テリトリー、
- * P2 の中心 (≈268.8) より左で P2 の 'left'。
+ * P2 の中心 (278) より左で P2 の 'left'。
  */
 describe('BattleScene のテリトリー別タップ配線 (Issue #144)', () => {
   let scene: BattleScene | null = null
@@ -1991,8 +1992,8 @@ describe('BattleScene のテリトリー別タップ配線 (Issue #144)', () => 
     touch.setTapSplitProvider(
       () => ({
         areas: [
-          { rect: null, centerPx: 100.8 },
-          { rect: null, centerPx: 268.8 },
+          { rect: null, centerPx: 96 },
+          { rect: null, centerPx: 278 },
         ],
       }),
       2
@@ -2510,10 +2511,13 @@ describe('BattleScene の対戦メーター縦長補正 (Issue #314)', () => {
 
   function expectBaseMeters(s: BattleScene): void {
     const { p1Display, p2Display, timeDisplay } = displays314(s)
-    // 中心原点: ビュー左上原点の (206.96, 8) / (348.3093333333333, 8) から (-400, -325)。
-    expect(p1Display.x).toBeCloseTo(-193.04, 10)
-    expect(p1Display.y).toBeCloseTo(-317, 10)
-    expect(timeDisplay.x).toBeCloseTo(-51.69066666666669, 10)
+    // 中心原点: ビュー左上原点の新配置 (312, 34.8) / (680.96, 34.8) /
+    // (312.3946666666667, 8) から (-400, -325)。
+    expect(p1Display.x).toBeCloseTo(-88, 10)
+    expect(p1Display.y).toBeCloseTo(-290.2, 10)
+    expect(p2Display.x).toBeCloseTo(280.96, 10)
+    expect(p2Display.y).toBeCloseTo(-290.2, 10)
+    expect(timeDisplay.x).toBeCloseTo(-87.60533333333333, 10)
     expect(timeDisplay.y).toBeCloseTo(-317, 10)
     expect(p1Display.unitWidth).toBeCloseTo(119.04, 10)
     expect(p1Display.unitHeight).toBeCloseTo(58.28, 10)
@@ -2529,22 +2533,23 @@ describe('BattleScene の対戦メーター縦長補正 (Issue #314)', () => {
 
   function expectEnlargedMeters(s: BattleScene): void {
     const { p1Display, p2Display, timeDisplay } = displays314(s)
-    expect(p1Display.scale.x).toBeCloseTo(1.612903, 6)
-    expect(p1Display.scale.y).toBeCloseTo(1.612903, 6)
-    expect(p2Display.scale.x).toBeCloseTo(1.612903, 6)
-    // 経過時間の上限は 0.94 のため描画倍率は 0.94 / 0.8 = 1.175。
-    expect(timeDisplay.scale.x).toBeCloseTo(1.175, 10)
-    expect(timeDisplay.scale.y).toBeCloseTo(1.175, 10)
-    expect(p1Display.unitWidth).toBeCloseTo(192, 10)
-    expect(p1Display.unitHeight).toBeCloseTo(94, 10)
-    expect(p2Display.unitWidth).toBeCloseTo(192, 10)
-    expect(timeDisplay.unitWidth).toBeCloseTo(121.47306666666665, 10)
-    expect(timeDisplay.unitHeight).toBeCloseTo(24.44, 10)
-    expect(p1Display.x).toBeCloseTo(-266, 10)
-    expect(p1Display.y).toBeCloseTo(-317, 10)
-    expect(p2Display.x).toBeCloseTo(70, 10)
-    expect(p2Display.y).toBeCloseTo(-317, 10)
-    expect(timeDisplay.x).toBeCloseTo(-60.73653333333334, 10)
+    // 新上限: スコア 124/192 のため描画倍率は (124/192) / 0.62 =
+    // 1.041667、経過時間は上限 0.84 のため 0.84 / 0.8 = 1.05。
+    expect(p1Display.scale.x).toBeCloseTo(1.041667, 6)
+    expect(p1Display.scale.y).toBeCloseTo(1.041667, 6)
+    expect(p2Display.scale.x).toBeCloseTo(1.041667, 6)
+    expect(timeDisplay.scale.x).toBeCloseTo(1.05, 10)
+    expect(timeDisplay.scale.y).toBeCloseTo(1.05, 10)
+    expect(p1Display.unitWidth).toBeCloseTo(124, 10)
+    expect(p1Display.unitHeight).toBeCloseTo(60.7083, 4)
+    expect(p2Display.unitWidth).toBeCloseTo(124, 10)
+    expect(timeDisplay.unitWidth).toBeCloseTo(108.5504, 10)
+    expect(timeDisplay.unitHeight).toBeCloseTo(21.84, 10)
+    expect(p1Display.x).toBeCloseTo(-88, 10)
+    expect(p1Display.y).toBeCloseTo(-289.16, 10)
+    expect(p2Display.x).toBeCloseTo(276, 10)
+    expect(p2Display.y).toBeCloseTo(-289.16, 10)
+    expect(timeDisplay.x).toBeCloseTo(-90.6856, 10)
     expect(timeDisplay.y).toBeCloseTo(-317, 10)
   }
 
@@ -2554,25 +2559,20 @@ describe('BattleScene の対戦メーター縦長補正 (Issue #314)', () => {
     expectBaseMeters(scene)
   })
 
-  it('NX314-B-02: applyMeterScales(375/800, true) で上限スケール (スコア 1 / 経過時間 0.94) へ拡大し再配置される', () => {
+  it('NX314-B-02: applyMeterScales(375/800, true) で上限スケール (スコア 124/192 / 経過時間 0.84) へ拡大し再配置される', () => {
     scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
     scene.applyMeterScales(375 / 800, true)
     expectEnlargedMeters(scene)
   })
 
-  it('NX314-B-03: applyMeterScales(0.6, true) ではスコアだけ中間倍率、経過時間は上限倍率', () => {
+  it('NX314-B-03: applyMeterScales(0.6, true) では新上限では両方キャップされ、375/800 の拡大時と同一になる', () => {
+    // 旧前提 (スコアだけ中間倍率) は新上限 (124/192 / 0.84) で崩れた:
+    // stage 0.6 は両チャンネルともキャップ域。
     scene = new BattleScene({})
     scene.initWithStates(freshState(), freshState())
     scene.applyMeterScales(0.6, true)
-    const { p1Display, p2Display, timeDisplay } = displays314(scene)
-    expect(p1Display.scale.x).toBeCloseTo(1.333333, 6)
-    expect(timeDisplay.scale.x).toBeCloseTo(1.175, 10)
-    expect(p1Display.unitWidth).toBeCloseTo(158.72, 10)
-    expect(p1Display.unitHeight).toBeCloseTo(77.7067, 4)
-    expect(p1Display.x).toBeCloseTo(-232.72, 10)
-    expect(p2Display.x).toBeCloseTo(103.28, 10)
-    expect(timeDisplay.x).toBeCloseTo(-60.73653333333334, 10)
+    expectEnlargedMeters(scene)
   })
 
   it('NX314-B-04: 横長ウィンドウ / 基準以上のステージでは何も変わらない', () => {
@@ -2607,10 +2607,10 @@ describe('BattleScene の対戦メーター縦長補正 (Issue #314)', () => {
     scene = new BattleScene({})
     expect(() => scene!.applyMeterScales(0.46875, true)).not.toThrow()
     const { p1Display, p2Display, timeDisplay } = displays314(scene)
-    expect(p1Display.unitWidth).toBeCloseTo(192, 10)
-    expect(p1Display.unitHeight).toBeCloseTo(94, 10)
-    expect(timeDisplay.unitWidth).toBeCloseTo(121.47306666666665, 10)
-    expect(timeDisplay.unitHeight).toBeCloseTo(24.44, 10)
+    expect(p1Display.unitWidth).toBeCloseTo(124, 10)
+    expect(p1Display.unitHeight).toBeCloseTo(60.7083, 4)
+    expect(timeDisplay.unitWidth).toBeCloseTo(108.5504, 10)
+    expect(timeDisplay.unitHeight).toBeCloseTo(21.84, 10)
     // init 前は再配置されない: 3 表示とも構築時の仮配置 (x = 0, y = 0、
     // initWithStates で初めて battleNixieLayout の位置へ置き直される)
     // のままであることを固定する。
@@ -2662,6 +2662,34 @@ describe('BattleScene の対戦メーター縦長補正 (Issue #314)', () => {
     expectEnlargedMeters(scene)
     scene.applyMeterScales(NaN, true)
     expectBaseMeters(scene)
+  })
+
+  it('N317R-B-01: BattleScene 基準時の絶対配置 (中心原点) — p1 (-88, -290.2) / p2 (280.96, -290.2) / time (-87.6053, -317)', () => {
+    // VS109-01 の相対 pin が見ていない p2 の y と絶対値をここで担保する
+    // (ビュー左上原点の新配置 (312, 34.8) / (680.96, 34.8) /
+    // (312.3947, 8) から (-400, -325))。
+    scene = new BattleScene({})
+    scene.initWithStates(freshState(), freshState())
+    const { p1Display, p2Display, timeDisplay } = displays314(scene)
+    expect(p1Display.x).toBeCloseTo(-88, 10)
+    expect(p1Display.y).toBeCloseTo(-290.2, 10)
+    expect(p2Display.x).toBeCloseTo(280.96, 10)
+    expect(p2Display.y).toBeCloseTo(-290.2, 10)
+    expect(timeDisplay.x).toBeCloseTo(-87.6053, 4)
+    expect(timeDisplay.y).toBeCloseTo(-317, 10)
+  })
+
+  it('N317R-B-02: BattleScene 拡大時 (applyMeterScales(375/800, true)) の絶対配置 — p1 (-88, -289.16) / p2 (276, -289.16) / time (-90.6856, -317)', () => {
+    scene = new BattleScene({})
+    scene.initWithStates(freshState(), freshState())
+    scene.applyMeterScales(375 / 800, true)
+    const { p1Display, p2Display, timeDisplay } = displays314(scene)
+    expect(p1Display.x).toBeCloseTo(-88, 10)
+    expect(p1Display.y).toBeCloseTo(-289.16, 10)
+    expect(p2Display.x).toBeCloseTo(276, 10)
+    expect(p2Display.y).toBeCloseTo(-289.16, 10)
+    expect(timeDisplay.x).toBeCloseTo(-90.6856, 10)
+    expect(timeDisplay.y).toBeCloseTo(-317, 10)
   })
 })
 

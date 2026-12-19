@@ -83,6 +83,7 @@ import {
   titleLayout,
   titleLogoSpritePlacement,
   singleLayout,
+  singleNixieScaleMaxForMode,
   battleLayout,
   battleNixieLayout,
   battleNixieScalesForStageScale,
@@ -102,15 +103,23 @@ import {
   NIXIE_PAD_X_PX,
   NIXIE_SCORE_GLYPH_HEIGHT_PX,
   NIXIE_SMALL_GLYPH_HEIGHT_PX,
+  nixieFilamentCoreCentreAlignmentShiftPx,
   nixieFilamentCoreRightCompensationPx,
   nixieRowLeadingInkInsetPx,
   nixieRowTextWidthPx,
   nixieUnitLayout,
 } from '../game/scoreDisplay'
 import { SceneManager } from './SceneManager'
+import { SPAWN_ROW, spawnColumn } from '../game/spawn'
+import {
+  SHAPE_CELL_OFFSETS,
+  pieceMaxDRow,
+  pieceMinDRow,
+  pieceSpawnColumn,
+} from '../game/piece'
 import { BattleScene } from './BattleScene'
 import { HEADLINE_DISPLAY_HEIGHT_PX } from './ResultScene'
-import { createInitialGameState } from '../types/GameState'
+import { createInitialGameState, type PieceCell } from '../types/GameState'
 
 const BOARD_W = 240 // 5 列 × 48px
 const BOARD_H = 480 // 10 行 × 48px
@@ -247,46 +256,46 @@ describe('SceneManager.setViewport (Issue #75 方針2)', () => {
   })
 })
 
-describe('battleLayout: 盤面間隔 96px とコンテンツ中央寄せ (Issue #75 方針4)', () => {
+describe('battleLayout: 盤面間隔 124px とコンテンツ中央寄せ (Issue #75 方針4、Issue #317 で 96 → 124)', () => {
   const layout = battleLayout(BOARD_W, BOARD_H)
 
-  it('V4-01: p2.x - p1.x = 240 + 96 = 336 で、P1 盤面 x=86 / P2 盤面 x=422', () => {
-    expect(layout.gapPx).toBe(96)
-    expect(layout.p2BoardX - layout.p1BoardX).toBe(BOARD_W + 96)
-    expect(layout.p2BoardX - layout.p1BoardX).toBe(336)
-    expect(layout.p1BoardX).toBe(86)
-    expect(layout.p2BoardX).toBe(422)
+  it('V4-01: p2.x - p1.x = 240 + 124 = 364 で、P1 盤面 x=72 / P2 盤面 x=436', () => {
+    expect(layout.gapPx).toBe(124)
+    expect(layout.p2BoardX - layout.p1BoardX).toBe(BOARD_W + 124)
+    expect(layout.p2BoardX - layout.p1BoardX).toBe(364)
+    expect(layout.p1BoardX).toBe(72)
+    expect(layout.p2BoardX).toBe(436)
   })
 
-  it('V4-02: パネル込みコンテンツ幅は 628px', () => {
-    expect(layout.contentWidthPx).toBe(628)
+  it('V4-02: パネル込みコンテンツ幅は 656px', () => {
+    expect(layout.contentWidthPx).toBe(656)
     expect(layout.contentWidthPx).toBe(
-      BOARD_W * 2 + 96 + NEXT_PANEL_GAP_PX + NEXT_PANEL_WIDTH_PX
+      BOARD_W * 2 + 124 + NEXT_PANEL_GAP_PX + NEXT_PANEL_WIDTH_PX
     )
   })
 
-  it('V4-03: 左右外側マージンは 86px で一致し、コンテンツ中心のずれは 0', () => {
+  it('V4-03: 左右外側マージンは 72px で一致し、コンテンツ中心のずれは 0', () => {
     const leftMargin = layout.contentLeftPx
     const rightMargin = VIEW_W - (layout.contentLeftPx + layout.contentWidthPx)
-    expect(leftMargin).toBe(86)
-    expect(rightMargin).toBe(86)
+    expect(leftMargin).toBe(72)
+    expect(rightMargin).toBe(72)
     const contentCenter = layout.contentLeftPx + layout.contentWidthPx / 2
     expect(contentCenter - VIEW_W / 2).toBe(0)
   })
 
-  it('V4-13: P1 パネル全域が P2 盤面より左にあり、パネル右端→P2盤面の隙間は 44px', () => {
+  it('V4-13: P1 パネル全域が P2 盤面より左にあり、パネル右端→P2盤面の隙間は 72px', () => {
     const panelLeft = layout.p1BoardX + BOARD_W + NEXT_PANEL_GAP_PX
     const panelRight = panelLeft + NEXT_PANEL_WIDTH_PX
     expect(panelRight).toBeLessThan(layout.p2BoardX)
-    expect(layout.p2BoardX - panelRight).toBe(44)
+    expect(layout.p2BoardX - panelRight).toBe(72)
   })
 
-  it('V4-15: パネル横の空きは 84px で、ON DECK (61.9px, #73 で撤去されたラベルの幅) を置いても 22.1px のクリアランスが残る寸法である', () => {
+  it('V4-15: パネル横の空きは 112px で、ON DECK (61.9px, #73 で撤去されたラベルの幅) を置いても 50.1px のクリアランスが残る寸法である', () => {
     const ON_DECK_LABEL_WIDTH_PX = 61.9 // PR #74 実測値 (幾何式で固定)
     const panelLeft = layout.p1BoardX + BOARD_W + NEXT_PANEL_GAP_PX
     const freeBesidePanel = layout.p2BoardX - panelLeft
-    expect(freeBesidePanel).toBe(84)
-    expect(freeBesidePanel - ON_DECK_LABEL_WIDTH_PX).toBeCloseTo(22.1)
+    expect(freeBesidePanel).toBe(112)
+    expect(freeBesidePanel - ON_DECK_LABEL_WIDTH_PX).toBeCloseTo(50.1)
     expect(freeBesidePanel).toBeGreaterThan(
       ON_DECK_LABEL_WIDTH_PX + NEXT_PANEL_GAP_PX
     )
@@ -326,7 +335,7 @@ describe('BattleScene: P2 パネル・ラベルのビュー内収まり (Issue #
       BOARD_W +
       NEXT_PANEL_GAP_PX +
       NEXT_PANEL_WIDTH_PX
-    expect(p2PanelRightView).toBe(714)
+    expect(p2PanelRightView).toBe(728)
     expect(p2PanelRightView).toBeLessThanOrEqual(VIEW_W)
 
     // ラベル幅は jsdom では Text.width が実測できない (canvas 計測が例外に
@@ -334,7 +343,7 @@ describe('BattleScene: P2 パネル・ラベルのビュー内収まり (Issue #
     // フォント 20px の 'P2' は 2 文字 × 20px = 40px を上限として見積もっても
     // 右端はビュー内に収まる。
     const p2LabelLeftView = internals.p2Label.x + VIEW_W / 2
-    expect(p2LabelLeftView).toBe(422)
+    expect(p2LabelLeftView).toBe(436)
     expect(p2LabelLeftView + 40).toBeLessThanOrEqual(VIEW_W)
   })
 })
@@ -506,10 +515,10 @@ describe('layout: refractionSpritePlacement (Issue #79)', () => {
     expect(p.y).toBeCloseTo(-191.7959, 4)
   })
 
-  it('L79-15: 対戦の原点分離 — p1 (x=86) と p2 (x=422) の配置 x の差は −336、y は一致する', () => {
+  it('L79-15: 対戦の原点分離 — p1 (x=72) と p2 (x=436) の配置 x の差は −364、y は一致する', () => {
     const layout = battleLayout(BOARD_W, BOARD_H)
-    expect(layout.p1BoardX).toBe(86)
-    expect(layout.p2BoardX).toBe(422)
+    expect(layout.p1BoardX).toBe(72)
+    expect(layout.p2BoardX).toBe(436)
     const base = {
       boardViewY: layout.boardY,
       viewW: VIEW_W,
@@ -525,7 +534,7 @@ describe('layout: refractionSpritePlacement (Issue #79)', () => {
       ...base,
       boardViewX: layout.p2BoardX,
     })
-    expect(p2.x - p1.x).toBe(-336)
+    expect(p2.x - p1.x).toBe(-364)
     expect(p2.y).toBe(p1.y)
   })
 
@@ -575,47 +584,51 @@ describe('layout: refractionSpritePlacement (Issue #79)', () => {
  * スコア表示の幾何 (Issue #83、DESIGN.md §3 の Scores 規約に基づく配置)。
  *
  * スコア表示は盤面 (PlayerBoard) の子としてビュー右上に置かれるため、
- * `scoreDisplayAnchor` はビュー絶対位置 (右端 = viewW - 48、上端 = 8) を
- * 盤面ローカル座標へ変換する。盤面 240×480 前提の実値を両モードで固定する。
+ * `scoreDisplayAnchor` はビュー絶対位置 (右端 = viewW - 0 = viewW、
+ * Issue #317、上端 = 8) を盤面ローカル座標へ変換する。
+ * 盤面 240×480 前提の実値を両モードで固定する。
  */
 describe('layout: スコア表示アンカー (Issue #83)', () => {
-  it('QA83-20: landscape 実値 → ローカル (472, -95.796)、絶対右端 752・上端 8', () => {
+  it('QA83-20: landscape 実値 → ローカル (520, -95.796)、絶対右端 800・上端 8', () => {
     const layout = singleLayout('landscape', BOARD_W, BOARD_H)
     expect(layout.viewW).toBe(800)
     expect(layout.boardX).toBe(280)
     expect(layout.boardY).toBeCloseTo(103.796, 3)
 
     const pos = scoreDisplayAnchor(layout.viewW, layout.boardX, layout.boardY)
-    expect(pos.x).toBe(472)
+    expect(pos.x).toBe(520)
     expect(pos.y).toBeCloseTo(-95.796, 3)
-    // 盤面ローカル → ビュー絶対に戻すと右端 752 (= 800 - 48)、上端 8。
-    expect(layout.boardX + pos.x).toBe(752)
+    // 盤面ローカル → ビュー絶対に戻すと右端 800 (= 800 - 0)、上端 8。
+    expect(layout.boardX + pos.x).toBe(800)
     expect(layout.boardX + pos.x).toBe(layout.viewW - SCORE_RIGHT_CLEARANCE_PX)
     expect(layout.boardY + pos.y).toBeCloseTo(SCORE_TOP_PX, 10)
   })
 
-  it('QA83-21: portrait 実値 → ローカル (308, -185.796)、絶対右端 372・上端 8', () => {
+  it('QA83-21: portrait 実値 → ローカル (356, -185.796)、絶対右端 420・上端 8', () => {
     const layout = singleLayout('portrait', BOARD_W, BOARD_H)
     expect(layout.viewW).toBe(420)
     expect(layout.boardX).toBe(64)
     expect(layout.boardY).toBeCloseTo(193.796, 3)
 
     const pos = scoreDisplayAnchor(layout.viewW, layout.boardX, layout.boardY)
-    expect(pos.x).toBe(308)
+    expect(pos.x).toBe(356)
     expect(pos.y).toBeCloseTo(-185.796, 3)
-    expect(layout.boardX + pos.x).toBe(372)
+    expect(layout.boardX + pos.x).toBe(420)
     expect(layout.boardX + pos.x).toBe(layout.viewW - SCORE_RIGHT_CLEARANCE_PX)
     expect(layout.boardY + pos.y).toBeCloseTo(SCORE_TOP_PX, 10)
   })
 
-  it('QA83-22: 定数 SCORE_TOP_PX=8 / SCORE_RIGHT_CLEARANCE_PX=48 (Issue #134 で据え置き)', () => {
+  it('QA83-22: 定数 SCORE_TOP_PX=8 / SCORE_RIGHT_CLEARANCE_PX=0 (Issue #317 で 48 → 0)', () => {
     expect(SCORE_TOP_PX).toBe(8)
-    expect(SCORE_RIGHT_CLEARANCE_PX).toBe(48)
-    // 元は右上のミュートボタンの占有帯 (本体 32px + 右端マージン 8px =
-    // 40px) からさらに 8px 空けた位置として決めた。Issue #134 で
-    // ミュートボタンは撤去されたが、表示位置を変えないため据え置く。
-    const formerMuteBandPx = 32 + 8
-    expect(SCORE_RIGHT_CLEARANCE_PX - formerMuteBandPx).toBe(8)
+    expect(SCORE_RIGHT_CLEARANCE_PX).toBe(0)
+    // 旧値 48 の経緯: 元は右上のミュートボタンの占有帯 (本体 32px +
+    // 右端マージン 8px = 40px) からさらに 8px 空けた位置として決め、
+    // Issue #134 でミュートボタン撤去後も据え置かれていた。Issue #317 で
+    // クリアランスを 0 にし、スロット右端をビュー右端へ一致させる。
+    // 新しい導出: スコア行のフィラメント芯右端のビュー右端からの距離は
+    // クリアランス + ユニット内パッド (NIXIE_PAD_X_PX) = 0 + 8 = 8px で、
+    // アプリ標準の端マージン 8px に一致する。
+    expect(SCORE_RIGHT_CLEARANCE_PX + NIXIE_PAD_X_PX).toBe(8)
   })
 
   it('QA83-23: boardViewX +10 で x が -10、boardViewY +10 で y が -10 ずれる', () => {
@@ -628,11 +641,12 @@ describe('layout: スコア表示アンカー (Issue #83)', () => {
   })
 
   it('QA83-24: viewW=48 / 0 の退化入力でも例外なく現行の線形挙動を返す', () => {
-    // viewW=48: 右端クリアランスとちょうど相殺し x = -boardViewX。
-    expect(scoreDisplayAnchor(48, 0, 0)).toEqual({ x: 0, y: 8 })
-    expect(scoreDisplayAnchor(48, 30, 10)).toEqual({ x: -30, y: -2 })
-    // viewW=0: クランプ等は無く、式どおり負値になる (現行挙動の固定)。
-    expect(scoreDisplayAnchor(0, 0, 0)).toEqual({ x: -48, y: 8 })
+    // viewW=48 でもクランプ無く式どおり (x = viewW - boardViewX、
+    // クリアランス 0 のため viewW そのまま)。
+    expect(scoreDisplayAnchor(48, 0, 0)).toEqual({ x: 48, y: 8 })
+    expect(scoreDisplayAnchor(48, 30, 10)).toEqual({ x: 18, y: -2 })
+    // viewW=0: クランプ等は無く、式どおりの値になる (現行挙動の固定)。
+    expect(scoreDisplayAnchor(0, 0, 0)).toEqual({ x: 0, y: 8 })
   })
 
   it('QA83-25: layoutScoreDisplay 相当の再計算は冪等 (同一引数で同位置)', () => {
@@ -640,79 +654,184 @@ describe('layout: スコア表示アンカー (Issue #83)', () => {
     const b = scoreDisplayAnchor(800, 280, 103.796)
     expect(b).toEqual(a)
   })
+
+  it('N317-L-01: スコア行のフィラメント芯右端は landscape でビュー右端 − 8px、portrait では上限 0.85 が効いて − 6.8px (Issue #317 受入条件 + 追加指示)', () => {
+    // 純粋幾何の合成: ユニット左端 (ビュー座標) = boardX + anchor.x −
+    // unit.width × eff、スコア行の芯右端 (ユニット内) = (unit.width −
+    // unit.padX) × eff (N266-NXD-01 がユニット内で実測 pin 済み)。
+    // 合成すると芯右端 = viewW − SCORE_RIGHT_CLEARANCE_PX − padX × eff。
+    // 実効スケール eff は帯フィットとモード別上限の小さい方:
+    // landscape は帯フィット等倍 (上限 1)、portrait は帯が広くても
+    // 上限 0.85 (Issue #317 追加指示、スポーン空域との非重なり)。
+    for (const mode of ['landscape', 'portrait'] as const) {
+      const layout = singleLayout(mode, BOARD_W, BOARD_H)
+      const unit = nixieUnitLayout(1, 'full')
+      const eff = Math.min(
+        scoreDisplayFitScale(unit.height, layout.boardY - SCORE_TOP_PX),
+        singleNixieScaleMaxForMode(mode)
+      )
+      expect(eff).toBe(mode === 'portrait' ? 0.85 : 1)
+      const anchor = scoreDisplayAnchor(
+        layout.viewW,
+        layout.boardX,
+        layout.boardY
+      )
+      const unitLeftView = layout.boardX + anchor.x - unit.width * eff
+      const scoreCoreRightView = unitLeftView + (unit.width - unit.padX) * eff
+      // 芯右端のビュー右端からの距離 = padX × eff (landscape 8 /
+      // portrait 6.8)。上限適用時は「8px」ではなくスケール倍になる。
+      expect(layout.viewW - scoreCoreRightView).toBeCloseTo(8 * eff, 10)
+      expect(layout.viewW - scoreCoreRightView).toBeCloseTo(
+        mode === 'portrait' ? 6.8 : 8,
+        10
+      )
+      // 副次 pin: 他行は従来の相対オフセットのまま (Issue #266)。
+      // 時間行は中心揃え shift(40, 22) = 2.75px ぶん内側、残ターゲット
+      // 行は shift(40, 18) ぶん内側で、どちらも eff 倍される
+      // (portrait: 時間行 9.1375px / 補助行 約 9.657px)。
+      const timeShift = nixieFilamentCoreCentreAlignmentShiftPx(40, 22)
+      expect(timeShift).toBeCloseTo(2.75, 10)
+      expect(layout.viewW - (scoreCoreRightView - timeShift * eff)).toBeCloseTo(
+        (8 + 2.75) * eff,
+        10
+      )
+      expect((8 + 2.75) * eff).toBeCloseTo(
+        mode === 'portrait' ? 9.1375 : 10.75,
+        10
+      )
+      const auxShift = nixieFilamentCoreCentreAlignmentShiftPx(40, 18)
+      expect(layout.viewW - (scoreCoreRightView - auxShift * eff)).toBeCloseTo(
+        (8 + auxShift) * eff,
+        10
+      )
+      expect((8 + auxShift) * eff).toBeCloseTo(
+        mode === 'portrait' ? 9.657 : 11.36,
+        2
+      )
+    }
+  })
+
+  it('N317-L-02: バトルは新幾何の絶対値 (Issue #317 追加指示で対象化)、対象外はリザルトのみでその絶対値は不変', () => {
+    // バトル部分 (旧「対象外」扱いから今回の kako 指示で対象化):
+    // battleNixieLayout の新幾何を絶対値で pin する — P2 スコア
+    // ユニットの右端 = ビュー右端 800 ちょうど、P1 スコアの左端 =
+    // 間隔帯左端 312。
+    const nixie = battleNixieLayout(BOARD_W, BOARD_H)
+    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeCloseTo(800, 10)
+    expect(nixie.p1Score.x).toBeCloseTo(312, 10)
+    // リザルト部分は不変のまま残す: リザルト情報ブロック (シングル)
+    // の右端 = ビュー中心相対 +160 (ブロック幅 320 の中央寄せ)。
+    const blocks = resultInfoLayout(resultLayout('landscape'), 1)
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0].centerX + RESULT_INFO_BLOCK_WIDTH_PX / 2).toBe(160)
+  })
 })
 
 /**
- * 対戦のニキシー管表示の幾何 (Issue #109)。
+ * 対戦のニキシー管表示の幾何 (Issue #109、Issue #317 追加指示で配置を
+ * 組み替え)。
  *
- * 対戦はコンテンツ 628px で横幅いっぱいのため、表示器は縮小して
- * ビュー上端の帯に置く: 各プレイヤー表示は自盤面の右端に右寄せ、
- * 経過時間は対戦共有で 1 つを上端中央に置く。盤面・Next パネル・
- * P1/P2 ラベル・左上の戻るボタンのどれとも重ならないことを固定する。
- * 盤面 240×480 前提。
+ * 旧配置 (各プレイヤー表示は自盤面の右端に右寄せ、経過時間はビュー
+ * 中央) は盤面のスポーン空域と重なったため廃止した。新配置: 経過時間
+ * は 2 盤面の間隔帯 (312..436) の上端・帯中央、P1 スコアは間隔帯に
+ * 時間の下へ積み、P2 スコアは右帯 (676..800) に置く。時間と P1 スコア
+ * は x では重なる帯に居て y で分離する。盤面・Next パネル・P1/P2
+ * ラベル・左上の戻るボタンとの関係を固定する。盤面 240×480 前提。
  */
 describe('layout: 対戦ニキシー管表示 (Issue #109)', () => {
   const battle = battleLayout(BOARD_W, BOARD_H)
   const nixie = battleNixieLayout(BOARD_W, BOARD_H)
 
-  it('NX109-L-01: 各表示は自盤面の右端に右寄せされ、上端は SCORE_TOP_PX', () => {
-    expect(nixie.p1Score.y).toBe(SCORE_TOP_PX)
-    expect(nixie.p2Score.y).toBe(SCORE_TOP_PX)
+  it('NX109-L-01: 時間は間隔帯の上端、P1 スコアは間隔帯左端に時間の下、P2 スコアは右端がビュー右端 (Issue #317 新配置)', () => {
     expect(nixie.time.y).toBe(SCORE_TOP_PX)
-    expect(nixie.p1Score.x + nixie.scoreUnitWidth).toBeCloseTo(
-      battle.p1BoardX + BOARD_W,
-      10
-    )
-    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeCloseTo(
-      battle.p2BoardX + BOARD_W,
-      10
-    )
+    expect(nixie.time.x).toBeCloseTo(312.3947, 4)
+    // P1 スコア: 左端 = 間隔帯左端 = P1 盤面右端 (312)、y は時間の
+    // 下への積み重ね (8 + 時間ユニット高 20.8 + 間隔 6 = 34.8)。
+    expect(nixie.p1Score.x).toBeCloseTo(battle.p1BoardX + BOARD_W, 10)
+    expect(nixie.p1Score.x).toBeCloseTo(312, 10)
+    expect(nixie.p1Score.y).toBeCloseTo(34.8, 10)
+    // P2 スコア: 右端 = ビュー右端 800 ちょうど、y は P1 と同値。
+    expect(nixie.p2Score.x).toBeCloseTo(680.96, 10)
+    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeCloseTo(VIEW_W, 10)
+    expect(nixie.p2Score.y).toBeCloseTo(34.8, 10)
   })
 
-  it('NX109-L-02: 経過時間はビュー中央に置かれ、両プレイヤー表示と重ならない', () => {
-    const timeCenter = nixie.time.x + nixie.timeUnitWidth / 2
-    expect(timeCenter).toBeCloseTo(VIEW_W / 2, 10)
-    expect(nixie.time.x).toBeGreaterThan(nixie.p1Score.x + nixie.scoreUnitWidth)
+  it('NX109-L-02: 経過時間は最長文字列のインク中心が間隔帯の帯中央 (374) に来るよう置かれ、P1 とは y で分離し、P2 とは x で分離する', () => {
+    // 配置は箱中心ではなくインク中心基準 (Issue #317 レビューで
+    // 付け直し): インク左端 = time.x + パディング 8s、インク幅は
+    // 最長文字列 '10:00.000' を小グリフ高 22s で測った実幅。
+    const s = BATTLE_NIXIE_TIME_SCALE
+    const inkLeft = nixie.time.x + NIXIE_PAD_X_PX * s
+    const inkCenter =
+      inkLeft +
+      nixieRowTextWidthPx('10:00.000', NIXIE_SMALL_GLYPH_HEIGHT_PX * s) / 2
+    expect(inkCenter).toBeCloseTo(374, 10)
+    // 時間箱と P1 箱は x 範囲が重なる (時間 312.39..415.78 は P1 箱
+    // 312..431.04 の内側) ため、非重なりは y で担保される:
+    // 時間下端 + 間隔 6 = P1 上端。
+    expect(nixie.time.x).toBeGreaterThan(nixie.p1Score.x)
+    expect(nixie.time.x + nixie.timeUnitWidth).toBeLessThan(
+      nixie.p1Score.x + nixie.scoreUnitWidth
+    )
+    expect(nixie.p1Score.y - (nixie.time.y + nixie.timeUnitHeight)).toBeCloseTo(
+      6,
+      10
+    )
+    // 時間箱と P2 箱は x で分離する。
     expect(nixie.time.x + nixie.timeUnitWidth).toBeLessThan(nixie.p2Score.x)
   })
 
-  it('NX109-L-03: 表示器の下端は P1/P2 ラベル帯 (盤面上端 - 28) より上', () => {
+  it('NX109-L-03: スコア下端はラベル帯上端より下になるが x で分離し、盤面上端 − 2 の内側に収まる。時間下端はラベル帯より上', () => {
     const labelTop = battle.boardY - 28
-    expect(nixie.p1Score.y + nixie.scoreUnitHeight).toBeLessThan(labelTop)
-    expect(nixie.p2Score.y + nixie.scoreUnitHeight).toBeLessThan(labelTop)
+    // 新配置ではスコア下端 (93.08) はラベル帯上端 (75.796) より下に
+    // なる (旧 bound は前提廃止)。代わりにラベル帯とは x で分離する:
+    // ラベルは盤面左端から +26 の帯、スコア箱は P1 312.. / P2 680.96..。
+    expect(nixie.p1Score.y + nixie.scoreUnitHeight).toBeCloseTo(93.08, 10)
+    expect(nixie.p1Score.y + nixie.scoreUnitHeight).toBeGreaterThan(labelTop)
+    expect(nixie.p1Score.x).toBeGreaterThan(battle.p1BoardX + 26)
+    expect(nixie.p2Score.x).toBeGreaterThan(battle.p2BoardX + 26)
+    // スコア下端は盤面上端 − 2 以下に収まる。
+    expect(nixie.p1Score.y + nixie.scoreUnitHeight).toBeLessThanOrEqual(
+      battle.boardY - 2
+    )
+    expect(nixie.p2Score.y + nixie.scoreUnitHeight).toBeLessThanOrEqual(
+      battle.boardY - 2
+    )
+    // 時間下端 (28.8) はラベル帯より上 (不変部分)。
     expect(nixie.time.y + nixie.timeUnitHeight).toBeLessThan(labelTop)
   })
 
-  it('NX109-L-04: P2 表示はビュー右端 40px の帯に届かない', () => {
-    const rightBandLeft = VIEW_W - 40
-    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeLessThan(rightBandLeft)
+  it('NX109-L-04: P2 表示の右端はビュー右端 800 ちょうど (Issue #317 で右帯へ移設)', () => {
+    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeCloseTo(VIEW_W, 10)
+    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBe(800)
   })
 
-  it('NX109-L-05: シングルの表示器は帯フィット後、両モードで盤面上端より上に収まる', () => {
+  it('NX109-L-05: シングルの表示器は実効スケール (帯フィット × モード別上限) 後、両モードで盤面上端より上に収まる', () => {
     // GameScene 側の幾何と同じ形: 右上アンカー (scoreDisplayAnchor) に
-    // 帯フィット後の実効ユニット高さを足しても、盤面上端 (= Next
-    // パネル上端) に届かない。下行を M:SS.mmm 7 グリフ予算で見積もる幅の
-    // ままでも、帯 (盤面上端 − SCORE_TOP_PX) へのフィットで不変条件
-    // 「表示器全体が盤面上端より上」が両モードで保たれる。
+    // 実効スケール後のユニット高さを足しても、盤面上端 (= Next
+    // パネル上端) に届かない。実効スケールは帯フィットとモード別
+    // 上限 (portrait 0.85 / landscape 1、Issue #317 追加指示) の
+    // 小さい方で、portrait のユニット下端はビュー座標で 87.9 になる。
     for (const mode of ['landscape', 'portrait'] as const) {
       const layout = singleLayout(mode, BOARD_W, BOARD_H)
       const pos = scoreDisplayAnchor(layout.viewW, layout.boardX, layout.boardY)
       const band = layout.boardY - SCORE_TOP_PX
-      const scale = scoreDisplayFitScale(nixieHeightOfSingle(), band)
+      const scale = Math.min(
+        scoreDisplayFitScale(nixieHeightOfSingle(), band),
+        singleNixieScaleMaxForMode(mode)
+      )
       const unitBottomAbs =
         layout.boardY + pos.y + nixieHeightOfSingle() * scale
       expect(unitBottomAbs).toBeLessThanOrEqual(layout.boardY + 1e-9)
-      // Issue #241 で台座が無くなり自然高さが帯 (≈95.8) に
-      // 収まるようになり、Issue #42 の補助行で 94 になってもなお
-      // 収まるため、landscape も portrait も等倍のまま盤面上端より
-      // 上に収まる。
-      expect(scale).toBe(1)
+      expect(scale).toBe(mode === 'portrait' ? 0.85 : 1)
+      expect(unitBottomAbs).toBeCloseTo(
+        mode === 'portrait' ? 87.9 : SCORE_TOP_PX + nixieHeightOfSingle(),
+        10
+      )
       expect(unitBottomAbs).toBeLessThan(layout.boardY)
     }
   })
-})
 
-describe('layout: シングル表示器の帯フィットスケール (Issue #109)', () => {
   it('NX109-L-06: 帯が自然高さ以上なら 1 (ちょうど等しい場合も 1)', () => {
     const h = nixieHeightOfSingle()
     expect(scoreDisplayFitScale(h, h)).toBe(1)
@@ -2013,7 +2132,7 @@ describe('layout: 戻るボタン (Issue #134)', () => {
     }
     expect(rectsIntersect(button, p1Unit)).toBe(false)
     expect(rectsIntersect(button, timeUnit)).toBe(false)
-    // シングル: スコア表示は右上アンカー (右端 = viewW - 48、上端 = 8) で、
+    // シングル: スコア表示は右上アンカー (右端 = viewW、Issue #317、上端 = 8) で、
     // 寸法は full ユニットの自然寸法に帯フィットスケールを掛けたもの
     // (GameScene.layoutScoreDisplay と同じ導出。full は最も幅広の
     // モードで左端が最もボタンへ近づくため、この形で重ななければ
@@ -2021,9 +2140,9 @@ describe('layout: 戻るボタン (Issue #134)', () => {
     for (const mode of ['landscape', 'portrait'] as const) {
       const layout = singleLayout(mode, BOARD_W, BOARD_H)
       const unit = nixieUnitLayout(1, 'full')
-      const fit = scoreDisplayFitScale(
-        unit.height,
-        layout.boardY - SCORE_TOP_PX
+      const fit = Math.min(
+        scoreDisplayFitScale(unit.height, layout.boardY - SCORE_TOP_PX),
+        singleNixieScaleMaxForMode(mode)
       )
       const scoreRect = {
         x: layout.viewW - SCORE_RIGHT_CLEARANCE_PX - unit.width * fit,
@@ -2482,12 +2601,15 @@ describe('layout: resultInfoRowFitScale の行フィット (Issue #271)', () => 
 describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
   const battle = battleLayout(BOARD_W, BOARD_H)
 
-  it('NX314-L-01: 基準ステージスケールと従来スケールの定数値', () => {
+  it('NX314-L-01: 基準ステージスケールと従来スケールの定数値 (上限は Issue #317 で付け直し)', () => {
     expect(BATTLE_NIXIE_REFERENCE_STAGE_SCALE).toBe(0.8)
     expect(BATTLE_NIXIE_SCALE).toBe(0.62)
     expect(BATTLE_NIXIE_TIME_SCALE).toBe(0.8)
-    expect(BATTLE_NIXIE_SCORE_SCALE_MAX).toBe(1)
-    expect(BATTLE_NIXIE_TIME_SCALE_MAX).toBe(0.94)
+    // スコア上限 = 間隔帯幅 / スコア自然幅 = 124/192、時間上限 = 0.84
+    // ((124 − 8)/138.0133 = 0.8405、最長文字列のインクが間隔帯に
+    // 左右各 4px 以上の余白で収まる条件、N317R-C-05)。
+    expect(BATTLE_NIXIE_SCORE_SCALE_MAX).toBe(124 / 192)
+    expect(BATTLE_NIXIE_TIME_SCALE_MAX).toBe(0.84)
   })
 
   it('NX314-L-02: 横長ウィンドウではステージスケールによらず従来スケール', () => {
@@ -2519,50 +2641,57 @@ describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
     }
   })
 
-  it('NX314-L-05: 基準のすぐ下 (0.79) ではわずかに拡大し、基準超えにはならない', () => {
+  it('NX314-L-05: 基準のすぐ下 (0.79) ではわずかに拡大し、新上限 (124/192 / 0.84) 未満に収まる', () => {
     const scales = battleNixieScalesForStageScale(0.79, true)
     expect(scales.score).toBeCloseTo(0.627848, 6)
     expect(scales.time).toBeCloseTo(0.810127, 6)
     expect(scales.score).toBeGreaterThan(BATTLE_NIXIE_SCALE)
-    expect(scales.score).toBeLessThan(1)
+    expect(scales.score).toBeLessThan(BATTLE_NIXIE_SCORE_SCALE_MAX)
     expect(scales.time).toBeGreaterThan(BATTLE_NIXIE_TIME_SCALE)
-    expect(scales.time).toBeLessThan(1)
+    expect(scales.time).toBeLessThan(BATTLE_NIXIE_TIME_SCALE_MAX)
   })
 
-  it('NX314-L-06: 375/800 ではスコアは上限 1.0、経過時間は上限 0.94 にちょうど達する', () => {
+  it('NX314-L-06: 375/800 ではスコアは上限 124/192、経過時間は上限 0.84 にちょうど達する', () => {
     expect(battleNixieScalesForStageScale(375 / 800, true)).toEqual({
-      score: 1.0,
-      time: 0.94,
+      score: 124 / 192,
+      time: 0.84,
     })
     expect(battleNixieScalesForStageScale(0.469, true)).toEqual({
-      score: 1.0,
-      time: 0.94,
+      score: 124 / 192,
+      time: 0.84,
     })
   })
 
-  it('NX314-L-07: ステージ 0.6 ではスコアは未キャップ、経過時間は上限 0.94', () => {
+  it('NX314-L-07: ステージ 0.6 ではスコア・経過時間とも両キャップ (旧「スコア未キャップ」前提は新上限で崩れた)', () => {
     const scales = battleNixieScalesForStageScale(0.6, true)
-    expect(scales.score).toBeCloseTo(0.8266666666666667, 6)
-    expect(scales.time).toBe(0.94)
+    expect(scales.score).toBe(124 / 192)
+    expect(scales.time).toBe(0.84)
   })
 
-  it('NX314-L-08: ステージ 0.5 / 0.7 の補正値', () => {
-    const at05 = battleNixieScalesForStageScale(0.5, true)
-    expect(at05.score).toBeCloseTo(0.992, 10)
-    expect(at05.time).toBe(0.94)
-    const at07 = battleNixieScalesForStageScale(0.7, true)
-    expect(at07.score).toBeCloseTo(0.708571, 6)
-    expect(at07.time).toBeCloseTo(0.914286, 6)
+  it('NX314-L-08: ステージ 0.5 / 0.7 の補正値 (どちらも両キャップ)', () => {
+    expect(battleNixieScalesForStageScale(0.5, true)).toEqual({
+      score: 124 / 192,
+      time: 0.84,
+    })
+    expect(battleNixieScalesForStageScale(0.7, true)).toEqual({
+      score: 124 / 192,
+      time: 0.84,
+    })
   })
 
-  it('NX314-L-09: キャップ境界 (0.496 でスコアが 1.0、0.64 で経過時間が上限 0.94)', () => {
-    const at0496 = battleNixieScalesForStageScale(0.496, true)
-    expect(at0496.score).toBe(1.0)
-    // 経過時間も上限 0.94 にキャップされる。
-    expect(at0496.time).toBe(0.94)
+  it('NX314-L-09: キャップ境界 (0.768 でスコアが 124/192、0.64/0.84 で経過時間が上限 0.84)', () => {
+    const at0768 = battleNixieScalesForStageScale(0.768, true)
+    expect(at0768.score).toBe(124 / 192)
+    // 経過時間はこの時点では未キャップ (0.8 × 0.8/0.768 = 0.8333…)。
+    expect(at0768.time).toBeCloseTo(0.833333, 6)
+    expect(at0768.time).toBeLessThan(0.84)
+    const atTimeCap = battleNixieScalesForStageScale(0.64 / 0.84, true)
+    expect(atTimeCap.time).toBe(0.84)
+    // スコアはこの時点ですでに上限 (旧 0.775 の前提は廃止)。
+    expect(atTimeCap.score).toBe(124 / 192)
     const at064 = battleNixieScalesForStageScale(0.64, true)
-    expect(at064.time).toBe(0.94)
-    expect(at064.score).toBeCloseTo(0.775, 10)
+    expect(at064.time).toBe(0.84)
+    expect(at064.score).toBe(124 / 192)
   })
 
   it('NX314-L-10: ステージが大きくなるほどスケールは単調非増加で、常に各チャンネルの [従来, 上限] 内', () => {
@@ -2580,49 +2709,63 @@ describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
     }
   })
 
-  it('NX314-L-11: グリフ寸法の導出 (補正前 11.625px → 補正後 18.75px、時間グリフ 8.25px → 9.69375px)', () => {
+  it('NX314-L-11: グリフ寸法の導出 (補正前 11.625px → 補正後 12.109375px、時間グリフ 8.25px → 8.6625px)', () => {
     const stage = 375 / 800
     // 補正前: 固定スケール 0.62 のままステージスケールが掛かる。
     expect(
       NIXIE_SCORE_GLYPH_HEIGHT_PX * BATTLE_NIXIE_SCALE * stage
     ).toBeCloseTo(11.625, 10)
-    // 補正後: スケール 1.0 へ引き上げられ、可読域 (>= 18px) に戻る。
+    // 補正後: 新上限 124/192 まで引き上げられる。新上限では画面上
+    // グリフは #314 当時の可読域 (18px) を割り込むが、これは
+    // バグではなく kako 指示 (スポーン空域と重ならないことを最優先)
+    // の帰結であり、可読性の最終判定は受入スクショへ移管した
+    // (テスト設計書 §3 / DESIGN.md の #317 項)。よって 18px の
+    // assertion は置かない。
     const scales = battleNixieScalesForStageScale(stage, true)
     const after = NIXIE_SCORE_GLYPH_HEIGHT_PX * scales.score * stage
-    expect(after).toBeCloseTo(18.75, 10)
-    expect(after).toBeGreaterThanOrEqual(18)
-    // 経過時間の小グリフも同様に持ち上がる (上限 0.94 まで)。
+    expect(after).toBeCloseTo(12.109375, 10)
+    expect(after).toBeLessThan(18)
+    // 経過時間の小グリフも同様に持ち上がる (上限 0.84 まで)。
     expect(NIXIE_SMALL_GLYPH_HEIGHT_PX * scales.time * stage).toBeCloseTo(
-      9.69375,
+      8.6625,
       10
     )
     expect(NIXIE_SMALL_GLYPH_HEIGHT_PX * 0.8 * stage).toBeCloseTo(8.25, 10)
   })
 
-  it('NX314-L-12: 未キャップ域では画面上グリフ寸法が基準時 (19.84px) に一致し、上限到達後はその分だけ小さい', () => {
-    for (const stage of [0.5, 0.6]) {
+  it('NX314-L-12: 未キャップ域 (stage 0.78 / 0.79) では画面上グリフ寸法が基準時 (19.84px) に一致し、キャップ域では 12.109375px', () => {
+    for (const stage of [0.78, 0.79]) {
       const scales = battleNixieScalesForStageScale(stage, true)
       expect(NIXIE_SCORE_GLYPH_HEIGHT_PX * scales.score * stage).toBeCloseTo(
         19.84,
         10
       )
     }
-    const capped = battleNixieScalesForStageScale(0.46875, true)
-    const cappedPx = NIXIE_SCORE_GLYPH_HEIGHT_PX * capped.score * 0.46875
-    expect(cappedPx).toBeCloseTo(18.75, 10)
-    expect(cappedPx).toBeLessThan(19.84)
+    // キャップ域の例は stage 0.5 / 0.6 / 375/800 (旧「未キャップ域の
+    // 例」だった 0.5 / 0.6 は新上限では両キャップ域へ移った)。
+    for (const stage of [0.5, 0.6, 375 / 800]) {
+      const scales = battleNixieScalesForStageScale(stage, true)
+      const px = NIXIE_SCORE_GLYPH_HEIGHT_PX * scales.score * stage
+      expect(px).toBeCloseTo(40 * (124 / 192) * stage, 10)
+      expect(px).toBeLessThan(19.84)
+    }
+    expect(
+      NIXIE_SCORE_GLYPH_HEIGHT_PX *
+        battleNixieScalesForStageScale(375 / 800, true).score *
+        (375 / 800)
+    ).toBeCloseTo(12.109375, 10)
   })
 
-  it('NX314-L-13: scales 省略時は従来スケール明示と同一で、#314 以前の実値と一致する', () => {
+  it('NX314-L-13: scales 省略時は従来スケール明示と同一で、新配置の実値と一致する', () => {
     expect(battleNixieLayout(BOARD_W, BOARD_H)).toEqual(
       battleNixieLayout(BOARD_W, BOARD_H, { score: 0.62, time: 0.8 })
     )
     const nixie = battleNixieLayout(BOARD_W, BOARD_H)
-    expect(nixie.p1Score.x).toBeCloseTo(206.96, 10)
-    expect(nixie.p1Score.y).toBe(8)
-    expect(nixie.p2Score.x).toBeCloseTo(542.96, 10)
-    expect(nixie.p2Score.y).toBe(8)
-    expect(nixie.time.x).toBeCloseTo(348.3093333333333, 10)
+    expect(nixie.p1Score.x).toBeCloseTo(312, 10)
+    expect(nixie.p1Score.y).toBeCloseTo(34.8, 10)
+    expect(nixie.p2Score.x).toBeCloseTo(680.96, 10)
+    expect(nixie.p2Score.y).toBeCloseTo(34.8, 10)
+    expect(nixie.time.x).toBeCloseTo(312.3946666666667, 10)
     expect(nixie.time.y).toBe(8)
     expect(nixie.scoreUnitWidth).toBeCloseTo(119.04, 10)
     expect(nixie.scoreUnitHeight).toBeCloseTo(58.28, 10)
@@ -2630,104 +2773,120 @@ describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
     expect(nixie.timeUnitHeight).toBeCloseTo(20.8, 10)
   })
 
-  it('NX314-L-14: スケール {1,1} では各表示が自盤面の右端に右寄せされる', () => {
+  it('NX314-L-14: スケール {1,1} でもアンカーはスケール非依存 (P1 左端 = 間隔帯左端 312、P2 右端 = 800、スコア y は時間の下)', () => {
+    // 旧前提 (自盤面右端へ右寄せ) は廃止。{1,1} は到達不能な参考組
+    // だが、アンカー規則自体はスケールによらないことをここで固定する。
     const nixie = battleNixieLayout(BOARD_W, BOARD_H, { score: 1, time: 1 })
-    expect(battle.p1BoardX).toBe(86)
-    expect(battle.p2BoardX).toBe(422)
-    expect(nixie.p1Score.x).toBeCloseTo(134, 10)
-    expect(nixie.p1Score.x + nixie.scoreUnitWidth).toBeCloseTo(326, 10)
-    expect(nixie.p1Score.x + nixie.scoreUnitWidth).toBeCloseTo(
-      battle.p1BoardX + BOARD_W,
-      10
-    )
-    expect(nixie.p2Score.x).toBeCloseTo(470, 10)
-    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeCloseTo(662, 10)
-    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeCloseTo(
-      battle.p2BoardX + BOARD_W,
-      10
-    )
-    expect(nixie.p1Score.y).toBe(8)
-    expect(nixie.p2Score.y).toBe(8)
+    expect(nixie.p1Score.x).toBeCloseTo(312, 10)
+    expect(nixie.p1Score.x + nixie.scoreUnitWidth).toBeCloseTo(504, 10)
+    expect(nixie.p2Score.x).toBeCloseTo(608, 10)
+    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeCloseTo(800, 10)
+    expect(nixie.p2Score.x + nixie.scoreUnitWidth).toBeCloseTo(VIEW_W, 10)
+    // y = 8 + 時間ユニット高 (26) + 間隔 6 = 40 (両スコア同値)。
+    expect(nixie.p1Score.y).toBe(40)
+    expect(nixie.p2Score.y).toBe(40)
     expect(nixie.time.y).toBe(8)
   })
 
-  it('NX314-L-15: スケール {1,1} でも経過時間はビュー中央に置かれる', () => {
+  it('NX314-L-15: スケール {1,1} でも経過時間は最長文字列のインク中心が間隔帯の帯中央 (374) に来るよう置かれる', () => {
     const nixie = battleNixieLayout(BOARD_W, BOARD_H, { score: 1, time: 1 })
-    expect(nixie.time.x).toBeCloseTo(335.38666666666666, 10)
-    expect(nixie.time.x + nixie.timeUnitWidth / 2).toBeCloseTo(400, 10)
+    expect(nixie.time.x).toBeCloseTo(296.9933333333333, 10)
+    // インク中心 = time.x + パディング 8 + 実幅 (scale 1) の半分。
+    const inkCenter =
+      nixie.time.x +
+      NIXIE_PAD_X_PX +
+      nixieRowTextWidthPx('10:00.000', NIXIE_SMALL_GLYPH_HEIGHT_PX) / 2
+    expect(inkCenter).toBeCloseTo(374, 10)
   })
 
-  it('NX314-L-16: スケール {1,1} での表示間隔の実値 (左 9.386666666666656 / 右 5.386666666666657)', () => {
-    const nixie = battleNixieLayout(BOARD_W, BOARD_H, { score: 1, time: 1 })
-    expect(nixie.time.x - (nixie.p1Score.x + nixie.scoreUnitWidth)).toBeCloseTo(
-      9.386666666666656,
-      10
-    )
+  it('NX314-L-16: 上限スケールでの表示間隔の実値 (時間箱右端 417.8648 → P2 箱左端 676 の間隔 258.1352、時間–P1 は y 間隔 6)', () => {
+    // 旧 {1,1} 前提 (時間箱と P1 箱の x 間隔) は新配置では x が重なる
+    // ため廃止。到達可能な上限スケール組で固定し直す。
+    const nixie = battleNixieLayout(BOARD_W, BOARD_H, {
+      score: 124 / 192,
+      time: 0.84,
+    })
+    expect(nixie.time.x + nixie.timeUnitWidth).toBeCloseTo(417.8648, 10)
+    expect(nixie.p2Score.x).toBeCloseTo(676, 10)
     expect(nixie.p2Score.x - (nixie.time.x + nixie.timeUnitWidth)).toBeCloseTo(
-      5.386666666666657,
+      258.1352,
+      10
+    )
+    // 時間–P1 の分離は y 間隔 6 で固定される。
+    expect(nixie.p1Score.y - (nixie.time.y + nixie.timeUnitHeight)).toBeCloseTo(
+      6,
       10
     )
   })
 
-  it('NX314-L-17: スケール {1,1} でも表示器の下端は盤面上端より上に収まる', () => {
-    // 注: NX109-L-03 の強い bound (ラベル帯 = 盤面上端 - 28 より上) は
-    // 拡大スケールでは成り立たないため、#314 では本テスト (盤面上端
-    // より上) と NX314-L-18 (ラベル帯との水平分離) の組に置き換える。
-    const nixie = battleNixieLayout(BOARD_W, BOARD_H, { score: 1, time: 1 })
+  it('NX314-L-17: 到達可能なスケール (基準 / 両上限) ではスコア下端は盤面上端 − 2 以下に収まる', () => {
+    // {1,1} では下端 134 > 盤面上端で旧前提は廃止。到達可能な
+    // スケール組へスコープを絞る (基準 93.08 / 両上限 96.5483)。
     expect(battle.boardY).toBeCloseTo(103.796, 3)
-    expect(nixie.p1Score.y + nixie.scoreUnitHeight).toBeCloseTo(102, 10)
-    expect(nixie.p1Score.y + nixie.scoreUnitHeight).toBeLessThanOrEqual(
-      battle.boardY
+    const base = battleNixieLayout(BOARD_W, BOARD_H)
+    expect(base.p1Score.y + base.scoreUnitHeight).toBeCloseTo(93.08, 10)
+    expect(base.p1Score.y + base.scoreUnitHeight).toBeLessThanOrEqual(
+      battle.boardY - 2
     )
-    expect(
-      battle.boardY - (nixie.p1Score.y + nixie.scoreUnitHeight)
-    ).toBeCloseTo(1.796, 3)
-    expect(nixie.time.y + nixie.timeUnitHeight).toBeCloseTo(34, 10)
-    expect(nixie.time.y + nixie.timeUnitHeight).toBeLessThanOrEqual(
-      battle.boardY
+    const capped = battleNixieLayout(BOARD_W, BOARD_H, {
+      score: 124 / 192,
+      time: 0.84,
+    })
+    expect(capped.p1Score.y + capped.scoreUnitHeight).toBeCloseTo(96.5483, 4)
+    expect(capped.p1Score.y + capped.scoreUnitHeight).toBeLessThanOrEqual(
+      battle.boardY - 2
+    )
+    expect(capped.time.y + capped.timeUnitHeight).toBeCloseTo(29.84, 10)
+    expect(capped.time.y + capped.timeUnitHeight).toBeLessThanOrEqual(
+      battle.boardY - 2
     )
   })
 
-  it('NX314-L-18: スケール {1,1} でも各表示の左端は自盤面のラベル帯 (盤面左端 + 26) より右', () => {
-    const nixie = battleNixieLayout(BOARD_W, BOARD_H, { score: 1, time: 1 })
-    expect(nixie.p1Score.x - (battle.p1BoardX + 26)).toBeCloseTo(22, 10)
+  it('NX314-L-18: 基準スケールでも各表示の左端は自盤面のラベル帯 (盤面左端 + 26) より右 (実値 P1 214 / P2 218.96)', () => {
+    const nixie = battleNixieLayout(BOARD_W, BOARD_H)
+    expect(nixie.p1Score.x - (battle.p1BoardX + 26)).toBeCloseTo(214, 10)
     expect(nixie.p1Score.x - (battle.p1BoardX + 26)).toBeGreaterThan(0)
-    expect(nixie.p2Score.x - (battle.p2BoardX + 26)).toBeCloseTo(22, 10)
+    expect(nixie.p2Score.x - (battle.p2BoardX + 26)).toBeCloseTo(218.96, 10)
     expect(nixie.p2Score.x - (battle.p2BoardX + 26)).toBeGreaterThan(0)
     expect(nixie.p1Score.x).toBeGreaterThan(battle.p1BoardX)
   })
 
-  it('NX314-L-19: ステージ 0.6 の補正スケールを適用したレイアウト実値', () => {
+  it('NX314-L-19: ステージ 0.6 の補正スケール (= 両キャップ値) を適用したレイアウト実値', () => {
     const nixie = battleNixieLayout(
       BOARD_W,
       BOARD_H,
       battleNixieScalesForStageScale(0.6, true)
     )
-    expect(nixie.scoreUnitWidth).toBeCloseTo(158.72, 10)
-    expect(nixie.scoreUnitHeight).toBeCloseTo(77.7067, 4)
-    expect(nixie.p1Score.x).toBeCloseTo(167.28, 10)
-    expect(nixie.p2Score.x).toBeCloseTo(503.28, 10)
-    expect(nixie.timeUnitWidth).toBeCloseTo(121.47306666666665, 10)
-    expect(nixie.timeUnitHeight).toBeCloseTo(24.44, 10)
-    expect(nixie.time.x).toBeCloseTo(339.26346666666666, 10)
-    expect(nixie.p1Score.y + nixie.scoreUnitHeight).toBeCloseTo(85.7067, 4)
+    expect(nixie.scoreUnitWidth).toBeCloseTo(124, 10)
+    expect(nixie.scoreUnitHeight).toBeCloseTo(60.7083, 4)
+    expect(nixie.p1Score.x).toBeCloseTo(312, 10)
+    expect(nixie.p2Score.x).toBeCloseTo(676, 10)
+    expect(nixie.timeUnitWidth).toBeCloseTo(108.5504, 10)
+    expect(nixie.timeUnitHeight).toBeCloseTo(21.84, 10)
+    expect(nixie.time.x).toBeCloseTo(309.3144, 10)
+    expect(nixie.p1Score.y + nixie.scoreUnitHeight).toBeCloseTo(96.5483, 4)
     expect(nixie.p1Score.y + nixie.scoreUnitHeight).toBeLessThanOrEqual(
-      battle.boardY
+      battle.boardY - 2
     )
     expect(nixie.p2Score.x - (nixie.time.x + nixie.timeUnitWidth)).toBeCloseTo(
-      42.54346666666663,
+      258.1352,
       10
     )
   })
 
-  it('NX314-L-20: score / time のスケールは互いに独立に効く', () => {
+  it('NX314-L-20: スケールの効き方はスタック結合 (score は位置を動かさず幅だけ、time はスコアの y を動かす)', () => {
+    // 旧前提 (score / time の独立性) は廃止: 時間スケールが両スコアの
+    // y を決める (時間の下に積む) ため、timeOnly ではスコア位置が
+    // 変わる。逆に scoreOnly では P1 の位置は不変 (x = 312 固定、y は
+    // 時間依存) で幅だけが変わり、P2 は右端アンカーのため x が動く。
     const base = battleNixieLayout(BOARD_W, BOARD_H)
     const scoreOnly = battleNixieLayout(BOARD_W, BOARD_H, {
       score: 1,
       time: 0.8,
     })
-    expect(scoreOnly.p1Score).not.toEqual(base.p1Score)
-    expect(scoreOnly.p2Score).not.toEqual(base.p2Score)
+    expect(scoreOnly.p1Score).toEqual(base.p1Score)
+    expect(scoreOnly.p2Score.x).not.toBeCloseTo(base.p2Score.x, 10)
+    expect(scoreOnly.p2Score.y).toBe(base.p2Score.y)
     expect(scoreOnly.scoreUnitWidth).not.toBeCloseTo(base.scoreUnitWidth, 10)
     expect(scoreOnly.time).toEqual(base.time)
     expect(scoreOnly.timeUnitWidth).toBe(base.timeUnitWidth)
@@ -2737,107 +2896,413 @@ describe('layout: 対戦ニキシー管の縦長補正 (Issue #314)', () => {
       score: 0.62,
       time: 1,
     })
-    expect(timeOnly.p1Score).toEqual(base.p1Score)
-    expect(timeOnly.p2Score).toEqual(base.p2Score)
+    expect(timeOnly.p1Score.x).toBe(base.p1Score.x)
+    expect(timeOnly.p1Score.y).not.toBeCloseTo(base.p1Score.y, 10)
+    expect(timeOnly.p2Score.x).toBe(base.p2Score.x)
+    expect(timeOnly.p2Score.y).toBe(timeOnly.p1Score.y)
     expect(timeOnly.scoreUnitWidth).toBe(base.scoreUnitWidth)
     expect(timeOnly.scoreUnitHeight).toBe(base.scoreUnitHeight)
     expect(timeOnly.time).not.toEqual(base.time)
     expect(timeOnly.timeUnitWidth).not.toBeCloseTo(base.timeUnitWidth, 10)
   })
 
-  it('NX314-L-21: 375/800 の補正経由レイアウトは {score: 1, time: 0.94} 明示と同一', () => {
+  it('NX314-L-21: 375/800 の補正経由レイアウトは {score: 124/192, time: 0.84} 明示と同一', () => {
     expect(
       battleNixieLayout(
         BOARD_W,
         BOARD_H,
         battleNixieScalesForStageScale(375 / 800, true)
       )
-    ).toEqual(battleNixieLayout(BOARD_W, BOARD_H, { score: 1, time: 0.94 }))
+    ).toEqual(
+      battleNixieLayout(BOARD_W, BOARD_H, { score: 124 / 192, time: 0.84 })
+    )
   })
 
-  it('NX314-L-22: 上限同士の隅では時間インク右端が P2 スコアインク左端に触れない (間隔 約 1.484px)', () => {
-    const scales = battleNixieScalesForStageScale(375 / 800, true)
-    expect(scales).toEqual({ score: 1, time: 0.94 })
-    const layout = battleNixieLayout(BOARD_W, BOARD_H, scales)
-    // 時間行は左アンカー: インク右端 = ユニット左端 + 左パディング +
-    // 最も広い時間文字列 '10:00.000' のインク幅。
-    const timeInkRight =
-      layout.time.x +
-      NIXIE_PAD_X_PX * scales.time +
-      nixieRowTextWidthPx(
-        '10:00.000',
-        NIXIE_SMALL_GLYPH_HEIGHT_PX * scales.time
+  // NX314-L-22 / L-23 は新配置で前提が廃止されたため削除した:
+  // L-22 (時間インク右端 vs P2 スコアインク左端の間隔) は時間と P2 が
+  // 別帯になり無関係 → 後継は N317R-C-05 (間隔帯への時間インク
+  // 封じ込め)。L-23 (時間 × P2 7 桁の三重の隅) は新配置では起きない
+  // → 後継は N317R-C-06 (P1 7 桁インクの箱左への伸び)。
+})
+
+/**
+ * Issue #317 再設計の新規固定 (N317R-*)。
+ *
+ * 定数名ではなく公開関数の振る舞い (battleLayout / battleNixieLayout /
+ * battleNixieScalesForStageScale / singleNixieScaleMaxForMode /
+ * singleLayout) で新幾何を固定する。シーン経路分 (S-03〜S-05 /
+ * S-08 / B-01 / B-02 / R-01) は各シーンのテストファイルに置く。
+ */
+describe('layout: Issue #317 再設計の帯配置と上限 (N317R)', () => {
+  const battle = battleLayout(BOARD_W, BOARD_H)
+  const base = battleNixieLayout(BOARD_W, BOARD_H)
+  const capped = battleNixieLayout(BOARD_W, BOARD_H, {
+    score: 124 / 192,
+    time: 0.84,
+  })
+  const BOARD1: readonly [number, number] = [72, 312]
+  const BOARD2: readonly [number, number] = [436, 676]
+
+  function boxesOf(n: typeof base): { x0: number; x1: number }[] {
+    return [
+      { x0: n.p1Score.x, x1: n.p1Score.x + n.scoreUnitWidth },
+      { x0: n.p2Score.x, x1: n.p2Score.x + n.scoreUnitWidth },
+      { x0: n.time.x, x1: n.time.x + n.timeUnitWidth },
+    ]
+  }
+  function intersectsBoard(box: { x0: number; x1: number }): boolean {
+    // 辺の接触は交差に数えない。
+    return [BOARD1, BOARD2].some(([b0, b1]) => box.x0 < b1 && box.x1 > b0)
+  }
+
+  it('N317R-L-01: 帯の確定 — gap 124、P1 盤面 72..312 / P2 盤面 436..676、間隔帯 312..436、右帯 676..800、左右マージン 72、コンテンツ幅 656', () => {
+    expect(battle.gapPx).toBe(124)
+    expect(battle.p1BoardX).toBe(72)
+    expect(battle.p1BoardX + BOARD_W).toBe(312)
+    expect(battle.p2BoardX).toBe(436)
+    expect(battle.p2BoardX + BOARD_W).toBe(676)
+    // 間隔帯 = [P1 盤面右端, P2 盤面左端]、右帯 = [P2 盤面右端, ビュー右端]。
+    expect(battle.p2BoardX - (battle.p1BoardX + BOARD_W)).toBe(124)
+    expect(VIEW_W - (battle.p2BoardX + BOARD_W)).toBe(124)
+    expect(battle.contentLeftPx).toBe(72)
+    expect(VIEW_W - (battle.contentLeftPx + battle.contentWidthPx)).toBe(72)
+    expect(battle.contentWidthPx).toBe(656)
+  })
+
+  it('N317R-L-02: 盤面非交差 (基準スケール) — 3 ユニットの箱は両盤面の x 範囲と交わらない', () => {
+    const [p1, p2, time] = boxesOf(base)
+    expect([time.x0, time.x1]).toEqual([
+      expect.closeTo(312.3947, 4),
+      expect.closeTo(415.776, 4),
+    ])
+    expect([p1.x0, p1.x1]).toEqual([
+      expect.closeTo(312, 10),
+      expect.closeTo(431.04, 10),
+    ])
+    expect([p2.x0, p2.x1]).toEqual([
+      expect.closeTo(680.96, 10),
+      expect.closeTo(800, 10),
+    ])
+    for (const box of boxesOf(base)) expect(intersectsBoard(box)).toBe(false)
+  })
+
+  it('N317R-L-03: 盤面非交差 (両上限スケール) — P1 箱は間隔帯ちょうど、P2 箱は右帯ちょうど、時間箱は左パディングの透明域だけが盤面 x 範囲へ 2.6856 かかる', () => {
+    const [p1, p2, time] = boxesOf(capped)
+    expect([time.x0, time.x1]).toEqual([
+      expect.closeTo(309.3144, 10),
+      expect.closeTo(417.8648, 10),
+    ])
+    expect([p1.x0, p1.x1]).toEqual([
+      expect.closeTo(312, 10),
+      expect.closeTo(436, 10),
+    ])
+    expect([p2.x0, p2.x1]).toEqual([
+      expect.closeTo(676, 10),
+      expect.closeTo(800, 10),
+    ])
+    expect(intersectsBoard(p1)).toBe(false)
+    expect(intersectsBoard(p2)).toBe(false)
+    // 時間箱だけはインク中心配置のため、箱左端が間隔帯左端 (312) の
+    // 外へ 2.6856 出て P1 盤面の x 範囲へかかる。かかるのは左
+    // パディング (8 × 0.84 = 6.72) の透明域のみで、グリフセル左端
+    // (= time.x + 8s = 316.0344) とインクは盤面 x 範囲と交わらない
+    // (インク封じ込めの実モデルは N317R-C-05)。
+    expect(312 - time.x0).toBeCloseTo(2.6856, 4)
+    expect(time.x0 + NIXIE_PAD_X_PX * 0.84).toBeCloseTo(316.0344, 4)
+    expect(time.x0 + NIXIE_PAD_X_PX * 0.84).toBeGreaterThanOrEqual(312)
+  })
+
+  it('N317R-L-04: 時間の帯封じ込め — 基準時は箱も間隔帯 [312, 436] 内 (312.3947..415.776)、上限時は箱左端のみ 309.3144 (透明パディング) でインクは帯内、インク中心 374、y = 8', () => {
+    // 基準時: 箱そのものが帯内。
+    expect(base.time.x).toBeCloseTo(312.3947, 4)
+    expect(base.time.x).toBeGreaterThanOrEqual(312)
+    expect(base.time.x + base.timeUnitWidth).toBeCloseTo(415.776, 4)
+    expect(base.time.x + base.timeUnitWidth).toBeLessThanOrEqual(436)
+    // 上限時: 箱左端は帯左端の外へ 2.6856 出るが、それは左パディング
+    // の透明域のみ。グリフセル左端 (= time.x + 8s) 以右は帯内。
+    expect(capped.time.x).toBeCloseTo(309.3144, 10)
+    expect(312 - capped.time.x).toBeCloseTo(2.6856, 4)
+    expect(capped.time.x + capped.timeUnitWidth).toBeCloseTo(417.8648, 10)
+    expect(capped.time.x + capped.timeUnitWidth).toBeLessThanOrEqual(436)
+    expect(capped.time.x + NIXIE_PAD_X_PX * 0.84).toBeGreaterThanOrEqual(312)
+    // 両スケールとも最長文字列のインク中心は帯中央 374、y = 8。
+    for (const [n, s] of [
+      [base, 0.8],
+      [capped, 0.84],
+    ] as const) {
+      const inkCenter =
+        n.time.x +
+        NIXIE_PAD_X_PX * s +
+        nixieRowTextWidthPx('10:00.000', NIXIE_SMALL_GLYPH_HEIGHT_PX * s) / 2
+      expect(inkCenter).toBeCloseTo(374, 10)
+      expect(n.time.y).toBe(8)
+    }
+  })
+
+  it('N317R-L-05: P1 スコアの帯封じ込め — 左端 = 312、箱は間隔帯内 (基準 右端 431.04 / 上限 右端 = 436 ちょうど)', () => {
+    expect(base.p1Score.x).toBe(312)
+    expect(base.p1Score.x + base.scoreUnitWidth).toBeCloseTo(431.04, 10)
+    expect(base.p1Score.x + base.scoreUnitWidth).toBeLessThanOrEqual(436)
+    expect(capped.p1Score.x).toBe(312)
+    expect(capped.p1Score.x + capped.scoreUnitWidth).toBeCloseTo(436, 10)
+  })
+
+  it('N317R-L-06: P2 スコアの帯封じ込め — 右端 = 800 (基準・上限とも)、箱は右帯内 (基準 左端 680.96 / 上限 左端 = 676 ちょうど)', () => {
+    expect(base.p2Score.x + base.scoreUnitWidth).toBeCloseTo(800, 10)
+    expect(base.p2Score.x).toBeCloseTo(680.96, 10)
+    expect(base.p2Score.x).toBeGreaterThanOrEqual(676)
+    expect(capped.p2Score.x + capped.scoreUnitWidth).toBeCloseTo(800, 10)
+    expect(capped.p2Score.x).toBeCloseTo(676, 10)
+  })
+
+  it('N317R-L-07: スタック下端 — 基準 93.08 / 上限 96.5483、どちらも盤面上端 − 2 = 101.796 以下。積み重ね式 p1.y = 8 + 時間高 + 6、間隔 6', () => {
+    expect(base.p1Score.y + base.scoreUnitHeight).toBeCloseTo(93.08, 10)
+    expect(capped.p1Score.y + capped.scoreUnitHeight).toBeCloseTo(96.5483, 4)
+    for (const n of [base, capped]) {
+      expect(n.p1Score.y + n.scoreUnitHeight).toBeLessThanOrEqual(
+        battle.boardY - 2
       )
-    // P2 スコア側のインク左端の基準はユニット左端 + 左パディング。
-    // 本テストの「触れない」保証のスコープは P2 スコアが 6 桁以下
-    // の場合に限る: 7 桁 (≥ 1,000,000) の隅は NX314-L-23 で
-    // 許容済みの重なりとして別に固定する。
-    const p2InkLeft = layout.p2Score.x + NIXIE_PAD_X_PX * scales.score
-    expect(timeInkRight).toBeLessThanOrEqual(p2InkLeft)
-    expect(p2InkLeft - timeInkRight).toBeCloseTo(1.484, 10)
+      expect(battle.boardY - 2).toBeCloseTo(101.796, 3)
+      expect(n.p1Score.y).toBeCloseTo(8 + n.timeUnitHeight + 6, 10)
+      expect(n.p1Score.y - (n.time.y + n.timeUnitHeight)).toBeCloseTo(6, 10)
+    }
   })
 
-  it('NX314-L-23: 三重の隅 (縦長・両キャップ・10:00.000 以上・P2 7 桁) ではインクが最悪約 9.9px 重なる (許容済み)', () => {
-    // 許容の根拠: この重なりが起きるのは三重の隅の条件がすべて
-    // 揃ったときだけである — (1) 縦長ウィンドウでステージ
-    // スケール ≤ 0.496 のためスコア・経過時間の両キャップが効く、
-    // (2) 経過時間が 10:00.000 以上で時間行が最も広い文字列になる、
-    // (3) P2 スコアが 7 桁 (≥ 1,000,000) で、右アンカーのスコア行が
-    // 左へ伸びる。重なりの大きさは先頭グリフのインク内余白で決まる:
-    // '1' は内余白が最も大きい (36/96) ため重なりは最小の約 7.4px
-    // になり、先頭が '4' / '7' / '8' (内余白 27/96) のとき最悪の
-    // 約 9.9px になる (一般の数字 28/96 では約 9.6px)。本テストは
-    // 最悪ケース '4000000' で固定する。最悪ケースは Issue #236 の
-    // full 表示 (時間 × 差分 約 8.8px) の先例をわずかに超えるが、
-    // 上記三重の隅の条件がすべて揃ったときだけの半透明グリフ同士の
-    // 重なりとして許容する。NX314-L-22 の無重なり保証は P2 スコア
-    // 6 桁以下にスコープされる。
-    const scales = battleNixieScalesForStageScale(375 / 800, true)
-    expect(scales).toEqual({ score: 1, time: 0.94 })
-    const layout = battleNixieLayout(BOARD_W, BOARD_H, scales)
-    expect(layout.p2Score.x).toBeCloseTo(470, 10)
+  it('N317R-L-08: P1 と P2 のスコア y 一致 — 基準 34.8 / 上限 35.84 / 中間 stage 0.79 は 35.0633', () => {
+    const mid = battleNixieLayout(
+      BOARD_W,
+      BOARD_H,
+      battleNixieScalesForStageScale(0.79, true)
+    )
+    for (const [n, y] of [
+      [base, 34.8],
+      [capped, 35.84],
+      [mid, 35.0633],
+    ] as const) {
+      expect(n.p1Score.y).toBe(n.p2Score.y)
+      expect(n.p1Score.y).toBeCloseTo(y, 4)
+    }
+  })
 
-    // P2 スコア行は構築スケール 0.62 で右アンカーされる: セル左端
-    // (ユニット相対) はユニット幅 − 右パディング − 行幅 + 末尾
-    // フィラメントコア右端補正 (Issue #258) で決まる。
+  it('N317R-L-09: 追随要素との非干渉 — ラベル帯とは x 分離、P1 Next パネル上端 (盤面上端) はスタック下端より下', () => {
+    const labelTop = battle.boardY - 28
+    expect(labelTop).toBeCloseTo(75.796, 3)
+    // ラベルは盤面左上の帯 (盤面左端 + 26 まで)、メーター箱はその右。
+    for (const n of [base, capped]) {
+      expect(n.p1Score.x).toBeGreaterThan(battle.p1BoardX + 26)
+      expect(n.p2Score.x).toBeGreaterThan(battle.p2BoardX + 26)
+    }
+    // P1 Next パネル (x 324..364) は盤面上端から下にあり、上限時の
+    // スタック下端 (96.5483) でも重ならない。
+    const panelLeft = battle.p1BoardX + BOARD_W + NEXT_PANEL_GAP_PX
+    expect(panelLeft).toBe(324)
+    expect(panelLeft + NEXT_PANEL_WIDTH_PX).toBe(364)
+    expect(battle.boardY).toBeGreaterThan(
+      capped.p1Score.y + capped.scoreUnitHeight
+    )
+    expect(battle.boardY).toBeGreaterThan(base.p1Score.y + base.scoreUnitHeight)
+  })
+
+  it('N317R-C-01: 上限値そのもの — battleNixieScalesForStageScale(375/800, true) = {score: 124/192, time: 0.84}', () => {
+    const scales = battleNixieScalesForStageScale(375 / 800, true)
+    expect(scales.score).toBe(124 / 192)
+    expect(scales.score).toBeCloseTo(0.645833, 6)
+    expect(scales.time).toBe(0.84)
+  })
+
+  it('N317R-C-02: 上限未満では従来比の拡大が従来通り — stage 0.79 / 0.78 は式 (基準/ステージ比) のまま新上限未満', () => {
+    const at079 = battleNixieScalesForStageScale(0.79, true)
+    expect(at079.score).toBeCloseTo((0.62 * 0.8) / 0.79, 10)
+    expect(at079.score).toBeCloseTo(0.627848, 6)
+    expect(at079.time).toBeCloseTo((0.8 * 0.8) / 0.79, 10)
+    expect(at079.time).toBeCloseTo(0.810127, 6)
+    const at078 = battleNixieScalesForStageScale(0.78, true)
+    expect(at078.score).toBeCloseTo(0.635897, 6)
+    expect(at078.time).toBeCloseTo(0.820513, 6)
+    for (const sc of [at079, at078]) {
+      expect(sc.score).toBeLessThan(124 / 192)
+      expect(sc.time).toBeLessThan(0.84)
+    }
+  })
+
+  it('N317R-C-04: キャップ境界 — stage 0.768 で score = 124/192 ちょうど / 0.769 で未満、stage 0.64/0.84 で time = 0.84 ちょうど / 0.762 で未満', () => {
+    expect(battleNixieScalesForStageScale(0.768, true).score).toBe(124 / 192)
+    expect(battleNixieScalesForStageScale(0.769, true).score).toBeLessThan(
+      124 / 192
+    )
+    expect(battleNixieScalesForStageScale(0.64 / 0.84, true).time).toBe(0.84)
+    const at0762 = battleNixieScalesForStageScale(0.762, true)
+    expect(at0762.time).toBeCloseTo(0.839895, 6)
+    expect(at0762.time).toBeLessThan(0.84)
+  })
+
+  it('N317R-C-05: 時間インク封じ込め (実モデル) — 基準・上限とも最長文字列 10:00.000 のインクは間隔帯 [312, 436] 内に各 4px 以上の余白で収まり、上限 0.84 は (124 − 8)/138.0133 = 0.8405 の 4px 余白条件で binding', () => {
+    // 実モデル (Issue #317 レビューで付け直し): 描画は左アンカーで、
+    // インク左端 = time.x + 8s (左パディング)、インク右端 = インク
+    // 左端 + nixieRowTextWidthPx('10:00.000', 22s)。旧対称モデル
+    // (係数 73.38/73.40 で帯中央から両側へ広げる) は廃止する。
+    // time.x 自体は最長文字列のインクを間隔帯中央へ置く式
+    // (374 − 8s − 138.0133s/2) で決まるため、インクは左右対称に
+    // 余白を持つ。
+    const textW1 = nixieRowTextWidthPx('10:00.000', NIXIE_SMALL_GLYPH_HEIGHT_PX)
+    expect(textW1).toBeCloseTo(138.0133, 4)
+    const inkRange = (
+      n: typeof base,
+      s: number
+    ): { left: number; right: number } => {
+      const left = n.time.x + NIXIE_PAD_X_PX * s
+      return {
+        left,
+        right:
+          left +
+          nixieRowTextWidthPx('10:00.000', NIXIE_SMALL_GLYPH_HEIGHT_PX * s),
+      }
+    }
+    // 基準 (s = 0.8): インク 318.7947..429.2053、余白は左右 6.7947。
+    const baseInk = inkRange(base, 0.8)
+    expect(baseInk.left).toBeCloseTo(318.7947, 4)
+    expect(baseInk.right).toBeCloseTo(429.2053, 4)
+    expect(baseInk.left - 312).toBeCloseTo(6.7947, 4)
+    expect(436 - baseInk.right).toBeCloseTo(6.7947, 4)
+    // 上限 (s = 0.84、battleNixieScalesForStageScale 経由の実値):
+    // インク 316.0344..431.9656、余白は左右 4.0344 (各 4px 以上)。
+    const capTime = battleNixieScalesForStageScale(375 / 800, true).time
+    expect(capTime).toBe(0.84)
+    const capInk = inkRange(capped, capTime)
+    expect(capInk.left).toBeCloseTo(316.0344, 4)
+    expect(capInk.right).toBeCloseTo(431.9656, 4)
+    expect(capInk.left - 312).toBeCloseTo(4.0344, 4)
+    expect(436 - capInk.right).toBeCloseTo(4.0344, 4)
+    for (const ink of [baseInk, capInk]) {
+      expect(ink.left - 312).toBeGreaterThanOrEqual(4)
+      expect(436 - ink.right).toBeGreaterThanOrEqual(4)
+    }
+    // 上限の導出: 左右各 4px 以上の余白 ⟺ インク幅 ≤ 124 − 8 = 116
+    // ⟺ s ≤ 116 / 138.0133 = 0.8405。0.84 はその内側で、0.85 では
+    // 余白が (124 − 138.0133 × 0.85) / 2 = 3.3443 < 4 となり破れる
+    // = 上限はこの 4px 余白条件で binding。
+    expect(116 / textW1).toBeCloseTo(0.8405, 4)
+    expect(capTime).toBeLessThanOrEqual(116 / textW1)
+    expect((124 - textW1 * 0.85) / 2).toBeCloseTo(3.3443, 4)
+    expect((124 - textW1 * 0.85) / 2).toBeLessThan(4)
+    // 箱との区別: 上限時、箱の左端 (309.3144) は帯左端の外へ
+    // 2.6856 出るが、それは左パディングの透明域のみ。グリフセル
+    // 左端 (= time.x + 8s、インク左端と同位置) は帯内にある。
+    expect(capped.time.x).toBeCloseTo(309.3144, 10)
+    expect(312 - capped.time.x).toBeCloseTo(2.6856, 4)
+    expect(312 - capped.time.x).toBeLessThan(NIXIE_PAD_X_PX * capTime)
+    expect(capInk.left).toBeGreaterThanOrEqual(312)
+  })
+
+  it('N317R-C-06: 残存隅 — 上限スケールで P1 スコア 7 桁のインクは箱左端 (312) の左へ 4.6141px 伸びる (箱基準、許容済み)', () => {
+    // 基準の明記: 伸び量は「箱左端 (312) 基準」で固定する。計画文の
+    // 「約 19px」は本プリミティブ再導出では再現しなかった (6 桁位置
+    // 基準でも約 16px) ため、再導出値を正とする。導出は旧 NX314-L-23
+    // と同じプリミティブ: 構築スケール 0.62 のユニットで右アンカー
+    // された行のセル左端・インク左端を求め、描画倍率 (上限/0.62 =
+    // 1.041667) を掛ける。
     const buildUnit = nixieUnitLayout(BATTLE_NIXIE_SCALE, 'score')
-    const buildScoreGlyphH = NIXIE_SCORE_GLYPH_HEIGHT_PX * BATTLE_NIXIE_SCALE
-    const scoreCellLeftLocal =
+    const buildGlyphH = NIXIE_SCORE_GLYPH_HEIGHT_PX * BATTLE_NIXIE_SCALE
+    const cellLeftLocal =
       buildUnit.width -
       buildUnit.padX -
-      nixieRowTextWidthPx('4000000', buildScoreGlyphH) +
-      nixieFilamentCoreRightCompensationPx('4000000', buildScoreGlyphH)
-    expect(scoreCellLeftLocal).toBeCloseTo(-9.0796, 4)
-    // 先頭 '4' のインク内余白 (27/96、最悪ケース) を足すとインク
-    // 左端 (ユニット相対)。先頭 '1' (36/96) の場合は -2.8796 で、
-    // そちらが重なり最小 (約 7.4px) の端になる。
-    const scoreInkLeftLocal =
-      scoreCellLeftLocal +
-      nixieRowLeadingInkInsetPx('4000000', buildScoreGlyphH)
-    expect(scoreInkLeftLocal).toBeCloseTo(-4.4296, 4)
-    // 描画倍率 (補正スケール / 構築スケール) を掛けてビュー座標へ。
-    const p2InkLeft7 =
-      layout.p2Score.x + scoreInkLeftLocal * (scales.score / BATTLE_NIXIE_SCALE)
-    expect(p2InkLeft7).toBeCloseTo(462.855556, 6)
+      nixieRowTextWidthPx('4000000', buildGlyphH) +
+      nixieFilamentCoreRightCompensationPx('4000000', buildGlyphH)
+    expect(cellLeftLocal).toBeCloseTo(-9.0796, 4)
+    const inkLeftLocal =
+      cellLeftLocal + nixieRowLeadingInkInsetPx('4000000', buildGlyphH)
+    expect(inkLeftLocal).toBeCloseTo(-4.4296, 4)
+    const drawRatio = 124 / 192 / BATTLE_NIXIE_SCALE
+    expect(drawRatio).toBeCloseTo(1.041667, 6)
+    const inkLeftView = capped.p1Score.x + inkLeftLocal * drawRatio
+    expect(inkLeftView).toBeCloseTo(307.3859, 4)
+    expect(capped.p1Score.x - inkLeftView).toBeCloseTo(4.6141, 4)
+    // 箱レベルの非交差 (N317R-L-03) とは別記録: インクだけが一時的に
+    // 自盤面上空へかかる許容済みの残存隅である。
+    expect(inkLeftView).toBeLessThan(capped.p1Score.x)
+    expect(inkLeftView).toBeGreaterThan(battle.p1BoardX)
+  })
 
-    // 時間行の真のインク右端: L-22 のセル基準右端から、末尾グリフ
-    // '0' のインク内余白 (スロット幅 × (1 − フィラメント右端比率)、
-    // 右アンカー補正と同じプリミティブ) を引いたもの。
-    const timeGlyphH = NIXIE_SMALL_GLYPH_HEIGHT_PX * scales.time
-    const timeInkRightCell =
-      layout.time.x +
-      NIXIE_PAD_X_PX * scales.time +
-      nixieRowTextWidthPx('10:00.000', timeGlyphH)
-    expect(timeInkRightCell).toBeCloseTo(476.516, 10)
-    const timeInkRightTrue =
-      timeInkRightCell -
-      nixieFilamentCoreRightCompensationPx('10:00.000', timeGlyphH)
-    expect(timeInkRightTrue).toBeCloseTo(472.782111, 6)
+  it('N317R-S-01: モード→上限の戻り値 — portrait 0.85 / landscape 1 (公開関数の振る舞いで固定)', () => {
+    expect(singleNixieScaleMaxForMode('portrait')).toBe(0.85)
+    expect(singleNixieScaleMaxForMode('landscape')).toBe(1)
+  })
 
-    const overlap = timeInkRightTrue - p2InkLeft7
-    expect(overlap).toBeCloseTo(9.926556, 6)
-    expect(overlap).toBeGreaterThan(0)
-    expect(overlap).toBeLessThanOrEqual(10)
+  it('N317R-S-02: 上限適用時の full ユニット箱 (portrait ビュー座標) = 214.2773..420 × 8..87.9、導出の両辺 (左 6.2773 / 下 9.9)', () => {
+    const layout = singleLayout('portrait', BOARD_W, BOARD_H)
+    const unit = nixieUnitLayout(1, 'full')
+    const eff = singleNixieScaleMaxForMode('portrait')
+    const anchor = scoreDisplayAnchor(
+      layout.viewW,
+      layout.boardX,
+      layout.boardY
+    )
+    const left = layout.boardX + anchor.x - unit.width * eff
+    const right = layout.boardX + anchor.x
+    const top = SCORE_TOP_PX
+    const bottom = top + unit.height * eff
+    expect(unit.width * eff).toBeCloseTo(205.7227, 4)
+    expect(left).toBeCloseTo(214.2773, 4)
+    expect(right).toBe(420)
+    expect(bottom).toBeCloseTo(87.9, 10)
+    // 左辺: L/J スポーンのアンカー列右端 208 から 6.2773 離れる。
+    expect(left - 208).toBeCloseTo(6.2773, 4)
+    // 下辺: スポーン頂点 97.8 から 9.9 離れる。
+    expect(97.8 - bottom).toBeCloseTo(9.9, 10)
+  })
+
+  // SHAPE_CELL_OFFSETS は値を持たないため、幾何だけを見る用途に
+  // ダミー値 1 を付けた PieceCell 化ヘルパー。
+  function shapeCells(shape: keyof typeof SHAPE_CELL_OFFSETS): PieceCell[] {
+    return SHAPE_CELL_OFFSETS[shape].map(c => ({ ...c, value: 1 as const }))
+  }
+
+  it('N317R-S-06: スポーン非重なり (L) — 縦長ユニット箱と L スポーン最上セル矩形 (160..208 × 49.8..97.8) は交わらず、分離は x (間隔 6.2773)', () => {
+    const layout = singleLayout('portrait', BOARD_W, BOARD_H)
+    const CELL = 48
+    // L ピースのスポーン幾何を実プリミティブで導出する: アンカー列は
+    // pieceSpawnColumn で 2、最上セルは row = SPAWN_ROW −
+    // pieceMaxDRow + minDRow = −3 の dCol 0 セル。
+    const cells = shapeCells('l')
+    const anchorCol = pieceSpawnColumn(5, cells, spawnColumn(5))
+    const topRow = SPAWN_ROW - pieceMaxDRow(cells) + pieceMinDRow(cells)
+    const topCell = cells.find(c => c.dRow === pieceMinDRow(cells))!
+    const cellRect = {
+      x0: layout.boardX + (anchorCol + topCell.dCol) * CELL,
+      x1: layout.boardX + (anchorCol + topCell.dCol + 1) * CELL,
+      y0: layout.boardY + topRow * CELL,
+      y1: layout.boardY + (topRow + 1) * CELL,
+    }
+    expect(cellRect.x0).toBeCloseTo(160, 10)
+    expect(cellRect.x1).toBeCloseTo(208, 10)
+    expect(cellRect.y0).toBeCloseTo(49.8, 1)
+    expect(cellRect.y1).toBeCloseTo(97.8, 1)
+    // ユニット箱 (N317R-S-02 と同じ 214.2773..420 × 8..87.9)。
+    const unitBox = { x0: 214.2773, x1: 420, y0: 8, y1: 87.9 }
+    const intersects =
+      cellRect.x0 < unitBox.x1 &&
+      cellRect.x1 > unitBox.x0 &&
+      cellRect.y0 < unitBox.y1 &&
+      cellRect.y1 > unitBox.y0
+    expect(intersects).toBe(false)
+    // 分離は x 方向: セル右端 208 < ユニット左端 214.2773 (間隔 6.2773)。
+    expect(cellRect.x1).toBeLessThan(unitBox.x0)
+    expect(unitBox.x0 - cellRect.x1).toBeCloseTo(6.2773, 4)
+  })
+
+  it('N317R-S-07: スポーン頂点の全面確認 — single / domino / straight のスポーン頂点 y = 97.8 に対しユニット下端 87.9 ≤ 97.8 − 9', () => {
+    const layout = singleLayout('portrait', BOARD_W, BOARD_H)
+    const CELL = 48
+    const unitBottom = SCORE_TOP_PX + nixieHeightOfSingle() * 0.85
+    expect(unitBottom).toBeCloseTo(87.9, 10)
+    for (const shape of ['single', 'domino', 'straight'] as const) {
+      const cells = shapeCells(shape)
+      const topRow = SPAWN_ROW - pieceMaxDRow(cells) + pieceMinDRow(cells)
+      const topY = layout.boardY + topRow * CELL
+      expect(topY).toBeCloseTo(97.8, 1)
+      expect(unitBottom).toBeLessThanOrEqual(topY - 9)
+      expect(topY - unitBottom).toBeCloseTo(9.9, 1)
+    }
   })
 })
 
