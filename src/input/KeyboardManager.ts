@@ -127,8 +127,7 @@ export class KeyboardManager {
     const key = `${scope}:${id}`
     if (this.dropPresses.has(key)) return false
     const first =
-      [...this.dropPresses].filter(k => k.startsWith(`${scope}:`)).length ===
-      0
+      [...this.dropPresses].filter(k => k.startsWith(`${scope}:`)).length === 0
     this.dropPresses.add(key)
     return first
   }
@@ -138,8 +137,7 @@ export class KeyboardManager {
     const key = `${scope}:${id}`
     if (!this.dropPresses.delete(key)) return false
     return (
-      [...this.dropPresses].filter(k => k.startsWith(`${scope}:`)).length ===
-      0
+      [...this.dropPresses].filter(k => k.startsWith(`${scope}:`)).length === 0
     )
   }
 

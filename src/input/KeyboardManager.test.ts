@@ -770,7 +770,12 @@ describe('KeyboardManager の長押し対コマンドの合成 (Issue #363)', ()
 
   function down(key: string, code = ''): void {
     window.dispatchEvent(
-      new KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true })
+      new KeyboardEvent('keydown', {
+        key,
+        code,
+        bubbles: true,
+        cancelable: true,
+      })
     )
   }
   function up(key: string, code = ''): void {

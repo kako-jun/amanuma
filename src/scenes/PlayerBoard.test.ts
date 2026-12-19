@@ -641,9 +641,9 @@ describe('PlayerBoard の空中フェーズ (Issue #71)', () => {
     const state = initAirborne()
     setChaining(pb!, true)
     pb!.startFastFall()
-    expect(
-      (pb! as unknown as { fastFallHeld: boolean }).fastFallHeld
-    ).toBe(false)
+    expect((pb! as unknown as { fastFallHeld: boolean }).fastFallHeld).toBe(
+      false
+    )
     expect(state.fallingBlock?.velocity).toBe(0)
     setChaining(pb!, false)
     // タイマーが残っていれば 1999ms では落ちない。
