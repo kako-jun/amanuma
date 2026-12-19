@@ -32,13 +32,7 @@ import type {
   KifuRecorderSnapshot,
   PendingMove,
 } from '../kifu/recorder'
-import {
-  KIFU_FORMAT,
-  KIFU_VERSION,
-  type KifuMove,
-  type KifuPiece,
-  type KifuRecord,
-} from '../kifu/types'
+import type { KifuMove, KifuPiece } from '../kifu/types'
 
 /** レジューム保存形式のバージョン (gameStateCodec の v3 とは別定数)。 */
 export const RESUME_FORMAT_VERSION = 1 as const
@@ -50,7 +44,7 @@ export const RESUME_FORMAT_VERSION = 1 as const
  * になりうる。現実のランでは到達しえない十分大きな値を上限とし、
  * 超えるペイロードは全体を棄却する。
  */
-export const RESUME_MAX_CURSOR = 10_000_000
+export const RESUME_MAX_CURSOR = 100_000
 
 /** 棋譜スナップショットのピース / 手の件数上限 (有界チェック用)。 */
 const MAX_KIFU_PIECES_PER_PLAYER = 100_000
@@ -126,6 +120,31 @@ interface ResumeEnvelope {
 export function serializeResumeSave(save: ResumeSave): string {
   const envelope: ResumeEnvelope = { v: RESUME_FORMAT_VERSION, save }
   return encodeURIComponent(JSON.stringify(envelope))
+}
+
+/**
+ * 復元用に全 state の status を `paused` へ正規化する (Issue #372
+ * レビュー MUST-1)。
+ *
+ * 保存される status は保存経路によって playing のこともある (1 手境界
+ * 保存・visibility 保存) が、復元したランは常にポーズ状態で入り、P で
+ * 再開するのが契約。保存時の正規化はしない (ライブ state を触らない
+ * ため)。本関数は load / 起動プランで得た独立コピー (codec 往復または
+ * URL 候補の新規オブジェクト) に対してだけ呼び、開始経路
+ * (`initWithState` / `initWithStates`) より前に適用すること。
+ */
+export function normalizeResumeSaveStatusesToPaused(save: ResumeSave): void {
+  switch (save.kind) {
+    case 'single':
+    case 'problemSingle':
+      save.state.status = 'paused'
+      break
+    case 'battle':
+    case 'problemBattle':
+      save.p1.status = 'paused'
+      save.p2.status = 'paused'
+      break
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -326,8 +345,13 @@ function validateKifuHeader(
   }
   for (const board of raw.initialBoards) {
     if (!Array.isArray(board)) return null
+    // 形状の交叉検証 (Issue #372 レビュー SHOULD-1): 行数は rows 以上
+    // (はみ出し行が上に前置されうる。棋譜 YAML の parseBoards と同じ
+    // 規則)、各行の長さは cols と一致しなければならない。
+    if (board.length < (raw.rows as number)) return null
     for (const row of board) {
       if (typeof row !== 'string') return null
+      if (row.length !== (raw.cols as number)) return null
     }
   }
   if (raw.playedAt !== undefined && typeof raw.playedAt !== 'string') {
@@ -380,14 +404,6 @@ function validatePendingMove(
   return raw as unknown as PendingMove
 }
 
-function validateFinishedRecord(raw: unknown): KifuRecord | null {
-  if (!isRecord(raw)) return null
-  if (raw.format !== KIFU_FORMAT || raw.version !== KIFU_VERSION) return null
-  if (!Array.isArray(raw.pieces) || !Array.isArray(raw.moves)) return null
-  if (!isRecord(raw.result)) return null
-  return raw as unknown as KifuRecord
-}
-
 /**
  * 棋譜スナップショットの有界な構造検証。
  *
@@ -395,11 +411,19 @@ function validateFinishedRecord(raw: unknown): KifuRecord | null {
  * と一致させる。妥当なら検証済みオブジェクト (入力の参照をそのまま
  * 含む。呼び出し側の restore が深いコピーを行う)、不正なら null。
  *
+ * 交叉検証 (Issue #372 レビュー SHOULD-1): 終了済みレコーダの
+ * snapshot (`finished !== null`) はレジューム保存には載らないため
+ * 棄却する (KifuRecorder 単体の snapshot/restore 往復とは別問題)。
+ * また header の cols/rows は保存対象の全 state の cols/rows と
+ * 一致しなければならない。
+ *
  * @param expectedBattle 保存 variant が対戦かどうか (プレイヤー数)。
+ * @param states 保存対象の state 群 (header 寸法との交叉検証用)。
  */
 function validateKifuSnapshot(
   raw: unknown,
-  expectedBattle: boolean
+  expectedBattle: boolean,
+  states: readonly Pick<GameState, 'cols' | 'rows'>[]
 ): KifuRecorderSnapshot | null {
   if (!isRecord(raw)) return null
   const playerCount = expectedBattle ? 2 : 1
@@ -426,6 +450,13 @@ function validateKifuSnapshot(
   }
   const header = validateKifuHeader(headerRaw, playerCount)
   if (header === null) return null
+  // header 寸法と各 state 寸法の交叉検証 (SHOULD-1)。対戦では p1 / p2
+  // 両方と照らすため、片側だけ別寸法の組み合わせもここで落ちる。
+  for (const state of states) {
+    if (header.cols !== state.cols || header.rows !== state.rows) {
+      return null
+    }
+  }
   const cols = header.cols
   const rows = header.rows
   if (!Array.isArray(raw.pieces) || raw.pieces.length !== playerCount) {
@@ -471,9 +502,8 @@ function validateKifuSnapshot(
   for (const s of raw.sealed) {
     if (typeof s !== 'boolean') return null
   }
-  if (raw.finished !== null && validateFinishedRecord(raw.finished) === null) {
-    return null
-  }
+  // 終了済み snapshot は受理しない (SHOULD-1、codec 側の受理条件)。
+  if (raw.finished !== null) return null
   return raw as unknown as KifuRecorderSnapshot
 }
 
@@ -581,7 +611,7 @@ export function deserializeResumeSave(input: string): ResumeSave | null {
     case 'single': {
       const state = validateResumableState(save.state)
       if (state === null) return null
-      const kifu = validateKifuSnapshot(save.kifu, false)
+      const kifu = validateKifuSnapshot(save.kifu, false, [state])
       if (kifu === null) return null
       return { kind: 'single', state, kifu }
     }
@@ -592,7 +622,7 @@ export function deserializeResumeSave(input: string): ResumeSave | null {
       if (problem === null) return null
       const sources = validateSourceCounts(save.sources)
       if (sources === null) return null
-      const kifu = validateKifuSnapshot(save.kifu, false)
+      const kifu = validateKifuSnapshot(save.kifu, false, [state])
       if (kifu === null) return null
       const lockedMoves = validateLockedMoves(
         save.lockedMoves,
@@ -636,7 +666,8 @@ export function deserializeResumeSave(input: string): ResumeSave | null {
       ) {
         return null
       }
-      const kifu = validateKifuSnapshot(save.kifu, true)
+      if (p1.cols !== p2.cols || p1.rows !== p2.rows) return null
+      const kifu = validateKifuSnapshot(save.kifu, true, [p1, p2])
       if (kifu === null) return null
       return {
         kind: 'battle',
@@ -659,7 +690,8 @@ export function deserializeResumeSave(input: string): ResumeSave | null {
       const s2 = validateSourceCounts(save.sources.p2)
       if (s1 === null || s2 === null) return null
       if (typeof save.garbageEnabled !== 'boolean') return null
-      const kifu = validateKifuSnapshot(save.kifu, true)
+      if (p1.cols !== p2.cols || p1.rows !== p2.rows) return null
+      const kifu = validateKifuSnapshot(save.kifu, true, [p1, p2])
       if (kifu === null) return null
       if (!isRecord(save.lockedMoves)) return null
       const lm1 = validateLockedMoves(save.lockedMoves.p1, p1.cols, p1.rows)

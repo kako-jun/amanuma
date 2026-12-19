@@ -26,6 +26,7 @@ import { clearResume, loadResume, saveResume } from '../persistence/saveStorage'
 import { isResumableStatus } from '../persistence/gameStateCodec'
 import {
   deserializeResumeSave,
+  normalizeResumeSaveStatusesToPaused,
   serializeResumeSave,
   type ResumeSave,
 } from '../persistence/resumeCodec'
@@ -327,19 +328,32 @@ describe('レジューム境界保存 (Issue #372、E 系)', () => {
     expect(save.state).toEqual(atBoundary)
   })
 
-  it('E-12 (固定範囲): paused で復元した局面は復元自体では playing に化けず、update でも物理が進まない', () => {
+  it('E-12: playing で保存された save でも復元は常に paused で入り、update でも物理が進まない', () => {
+    // レビュー判定 (c) への追従: 期待は「保存される status が paused」
+    // ではなく「復元は常に paused で入る」。保存時の status は playing
+    // のままでよく、復元経路 (main の resumePendingContinue が開始前に
+    // 呼ぶ normalizeResumeSaveStatusesToPaused) が paused へ寄せる。
+    // togglePause 自体には手を入れない (Issue #342 の既存仕様のまま)。
+    const save: ResumeSave = {
+      kind: 'single',
+      state: deterministicState({ status: 'playing' }),
+      kifu: new GameScene(null).kifuRecorder.snapshot(),
+    }
+    const loaded = deserializeResumeSave(serializeResumeSave(save))
+    if (loaded === null || loaded.kind !== 'single') {
+      throw new Error('round trip failed')
+    }
+    expect(loaded.state.status).toBe('playing') // 保存値は playing のまま。
+    normalizeResumeSaveStatusesToPaused(loaded)
     scene = new GameScene(null)
-    const restored = deterministicState({ status: 'paused' })
-    scene.initWithState(clone(restored))
+    scene.initWithState(loaded.state)
     const before = clone(scene.getState()!)
     for (let i = 0; i < 10; i++) scene.update(ticker(16))
     expect(scene.getState()?.status).toBe('paused')
     expect(scene.getState()?.fallingBlock?.row).toBe(before.fallingBlock?.row)
-    // 注: 設計書 E-12 は「回復スポーン経由の境界保存でも status は paused」
-    // とするが、実装の togglePause は再開 (playing 化) してから回復
-    // スポーンする (Issue #342 の既存仕様) ため、その境界保存の status
-    // は playing になる。ここでは復元が status を勝手に変えないこと
-    // だけを固定し、不一致は申し送りに明記する。
+    // 再開は P (togglePause) で初めて起きる。
+    scene.board.togglePause()
+    expect(scene.getState()?.status).toBe('playing')
   })
 })
 
@@ -535,9 +549,17 @@ describe('保存 → 再読込での局面復元 (Issue #372、F 系)', () => {
     expect(restoredScene.getState()).toEqual(expected)
   })
 
-  it('F-02: 復元したランは paused で入り、update を回しても進まず、togglePause で初めて再開する', () => {
+  it('F-02: playing で保存された save でも復元したランは paused で入り、update を回しても進まず、togglePause で初めて再開する', () => {
+    // MUST-1 / 判定 (c): ポーズ入りは保存時の status に依存しない。
+    // 復元経路が load 済みコピーを paused へ正規化してから開始する。
     const save = makePausedSingleSave()
-    const state = roundTripState(save)
+    if (save.kind === 'single') save.state.status = 'playing'
+    const loaded = deserializeResumeSave(serializeResumeSave(save))
+    if (loaded === null || loaded.kind !== 'single') {
+      throw new Error('round trip failed')
+    }
+    normalizeResumeSaveStatusesToPaused(loaded)
+    const state = loaded.state
     restoredScene = new GameScene(null)
     restoredScene.initWithState(state)
     expect(restoredScene.getState()?.status).toBe('paused')
@@ -665,8 +687,19 @@ describe('対戦の復元 (Issue #372、F-06 / F-07)', () => {
     const cursors = live.getSharedCursors()
     const p1Saved = clone(live.p1.getState()!)
     const p2Saved = clone(live.p2.getState()!)
-    p1Saved.status = 'paused' // 退出時保存はポーズ済み (main の作法)。
-    p2Saved.status = 'paused'
+    // 保存値は playing のまま。復元時に両盤面とも paused へ正規化する
+    // (MUST-1: main の復元経路が initWithStates の前に適用する)。
+    const resumeSave: ResumeSave = {
+      kind: 'battle',
+      p1: p1Saved,
+      p2: p2Saved,
+      matchSeed: 31337,
+      cursors,
+      kifu: live.kifuRecorder.snapshot(),
+    }
+    normalizeResumeSaveStatusesToPaused(resumeSave)
+    expect(p1Saved.status).toBe('paused')
+    expect(p2Saved.status).toBe('paused')
     live.destroy()
 
     battle = new BattleScene({}, null, { matchSeed: 1 })

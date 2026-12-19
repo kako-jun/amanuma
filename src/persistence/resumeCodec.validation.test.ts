@@ -10,7 +10,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
+  RESUME_MAX_CURSOR,
   deserializeResumeSave,
+  normalizeResumeSaveStatusesToPaused,
   serializeResumeSave,
   type ResumeSave,
 } from './resumeCodec'
@@ -421,6 +423,135 @@ describe('resumeCodec 棄却の残部 (Issue #372)', () => {
         })
       )
     ).toBeNull()
+  })
+})
+
+describe('棋譜 snapshot の交叉検証 (Issue #372 レビュー SHOULD-1)', () => {
+  it('finished !== null の棋譜 snapshot を含む save は null (codec 側の受理条件)', () => {
+    const rec = new KifuRecorder()
+    const rows = Array.from({ length: 10 }, () => '.....')
+    rec.startGame({
+      mode: 'scoreAttack',
+      difficulty: 'easy',
+      battle: false,
+      cols: 5,
+      rows: 10,
+      initialBoards: [rows],
+      playedAt: '2026-12-20T00:00:00.000Z',
+    })
+    rec.recordSpawn(0, { shape: 'single', cells: [[3, 0, 0]] })
+    rec.recordLock(0, 2, 9, [{ value: 3, dCol: 0, dRow: 0 }], 0)
+    rec.finish(
+      { kind: 'gameover', winner: null, scores: [30], elapsedMs: 2000 },
+      [rows]
+    )
+    const finishedSnap = rec.snapshot()
+    expect(finishedSnap.finished).not.toBeNull()
+    const save: ResumeSave = {
+      kind: 'single',
+      state: makeResumeState(),
+      kifu: finishedSnap,
+    }
+    expect(deserializeResumeSave(serializeResumeSave(save))).toBeNull()
+  })
+
+  it('kifu header の cols/rows が state と食い違う save は null', () => {
+    // cols: 自己整合な 6 列 state に対し header は 5 列のまま。
+    const wide = makeResumeState()
+    wide.cols = 6
+    wide.board = wide.board.map(row => [...row, null])
+    const wideSave: ResumeSave = {
+      kind: 'single',
+      state: wide,
+      kifu: makeKifuSnapshot(false),
+    }
+    expect(deserializeResumeSave(serializeResumeSave(wideSave))).toBeNull()
+    // rows: header.rows だけを 9 にずらす (state は 10 行)。
+    expect(
+      deserializeResumeSave(
+        mutateEnvelope(makeSingleSave(), env => {
+          ;(saveOf(env).kifu as Raw).header = {
+            ...((saveOf(env).kifu as Raw).header as Raw),
+            rows: 9,
+          }
+        })
+      )
+    ).toBeNull()
+  })
+
+  it('battle の p1 ↔ p2 寸法不一致は、header 無し snapshot でも null', () => {
+    const save = makeBattleSave()
+    const wide = makeResumeState()
+    wide.cols = 6
+    wide.board = wide.board.map(row => [...row, null])
+    save.p2 = wide
+    save.kifu = {
+      header: null,
+      pieces: [],
+      moves: [],
+      currentPieceIndex: [],
+      pending: [],
+      sealed: [],
+      finished: null,
+    }
+    expect(deserializeResumeSave(serializeResumeSave(save))).toBeNull()
+  })
+
+  it('initialBoards の形状 (行数不足 / 行長不一致) は null', () => {
+    const withBoards = (boards: string[][]): string =>
+      mutateEnvelope(makeSingleSave(), env => {
+        ;((saveOf(env).kifu as Raw).header as Raw).initialBoards = boards
+      })
+    const good = Array.from({ length: 10 }, () => '.....')
+    expect(deserializeResumeSave(withBoards([good.slice(0, 9)]))).toBeNull()
+    const shortRow = good.map((row, i) => (i === 3 ? '....' : row))
+    expect(deserializeResumeSave(withBoards([shortRow]))).toBeNull()
+    // 対照: はみ出し行ぶん多い行数 (rows 超) は受理される。
+    const withOverflow = ['.....', ...good]
+    expect(deserializeResumeSave(withBoards([withOverflow]))).not.toBeNull()
+  })
+})
+
+describe('復元時の status 正規化 (Issue #372 レビュー MUST-1)', () => {
+  it('playing で保存された 4 variant の save が paused で復元される', () => {
+    const originals = [
+      makeSingleSave(),
+      makeProblemSingleSave(),
+      makeBattleSave(),
+      makeProblemBattleSave(),
+    ]
+    for (const save of originals) {
+      // codec 往復で得た独立コピーを正規化する (main の復元経路と同じ)。
+      const loaded = deserializeResumeSave(serializeResumeSave(save))
+      expect(loaded).not.toBeNull()
+      normalizeResumeSaveStatusesToPaused(loaded!)
+      const states =
+        loaded!.kind === 'single' || loaded!.kind === 'problemSingle'
+          ? [loaded!.state]
+          : [loaded!.p1, loaded!.p2]
+      for (const state of states) expect(state.status).toBe('paused')
+    }
+    // 保存時の正規化はしない: 元オブジェクト (ライブ相当) は不変。
+    for (const save of originals) {
+      const states =
+        save.kind === 'single' || save.kind === 'problemSingle'
+          ? [save.state]
+          : [save.p1, save.p2]
+      for (const state of states) expect(state.status).toBe('playing')
+    }
+  })
+
+  it('B-10 (追従): カーソル上限は 100,000 で、上限ちょうどは受理・超過は棄却 (sources も同じ上限)', () => {
+    expect(RESUME_MAX_CURSOR).toBe(100_000)
+    const atMax = makeProblemSingleSave()
+    atMax.sources = {
+      pieceCalls: RESUME_MAX_CURSOR,
+      garbageDraws: RESUME_MAX_CURSOR,
+    }
+    expect(deserializeResumeSave(serializeResumeSave(atMax))).not.toBeNull()
+    const over = makeProblemSingleSave()
+    over.sources = { pieceCalls: RESUME_MAX_CURSOR + 1, garbageDraws: 0 }
+    expect(deserializeResumeSave(serializeResumeSave(over))).toBeNull()
   })
 })
 

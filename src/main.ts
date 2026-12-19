@@ -72,7 +72,10 @@ import {
   STATE_QUERY_PARAM,
 } from './persistence/saveStorage'
 import { isResumableStatus } from './persistence/gameStateCodec'
-import type { ResumeSave } from './persistence/resumeCodec'
+import {
+  normalizeResumeSaveStatusesToPaused,
+  type ResumeSave,
+} from './persistence/resumeCodec'
 import { planBootRestore, type BootPlan } from './persistence/bootPlan'
 import { recordHighScore } from './persistence/highScore'
 import { spawnNextBlock } from './game/spawn'
@@ -1698,6 +1701,13 @@ async function bootstrap(): Promise<void> {
     const save = pendingContinue
     pendingContinue = null
     titleScene.setContinueAvailable(false)
+    // 復元は常にポーズ状態で入る (Issue #372 レビュー MUST-1): 保存時の
+    // status は経路により playing のことがあるため、開始経路
+    // (initWithState / initWithStates) に渡す前に全 kind (対戦は両盤面)
+    // を paused へ正規化する。URL `?state=` 候補も single として同じ
+    // 経路を通るためここで一緒に正規化される。save は load / 起動プラン
+    // で得た独立コピーなので mutate は安全 (保存時の正規化はしない)。
+    normalizeResumeSaveStatusesToPaused(save)
     switch (save.kind) {
       case 'single': {
         clearProblemSession()

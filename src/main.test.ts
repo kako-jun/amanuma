@@ -340,6 +340,37 @@ describe('main.ts 静的ガード (Issue #342: 退出 = 中断 / Issue #372: 全
     expect(exit).toContain('persistCurrentRun()')
   })
 
+  it('MUST-1 [S]: 復元は開始経路へ入る前に全 kind の status を paused へ正規化する (Issue #372 レビュー)', () => {
+    const resume = functionBody(
+      mainSource,
+      'function resumePendingContinue(): void'
+    )
+    // 正規化は kind 分岐 (switch) より前 = initWithState / initWithStates
+    // を含む全開始経路より前。URL ?state= 候補も single として同じ
+    // 関数を通るため、ここで一緒に正規化される。
+    expect(resume).toContain('normalizeResumeSaveStatusesToPaused(save)')
+    expect(
+      resume.indexOf('normalizeResumeSaveStatusesToPaused(save)')
+    ).toBeLessThan(resume.indexOf('switch (save.kind)'))
+  })
+
+  it('L-07 [S]: 問題リンク開始時点ではスロットと候補を clear する (開始時点で clear する実装が正、Issue #372 レビュー判定 (a))', () => {
+    const startProblem = functionBody(
+      mainSource,
+      'function startProblem(session: ProblemSession): void'
+    )
+    // startProblem はリンク開始・エディタ開始の共通入口で、開始時点で
+    // clearResumeSlot() を呼ぶ。clearResumeSlot はスロット消去に加えて
+    // 保留候補 (pendingContinue) も落とす。
+    expect(startProblem).toContain('clearResumeSlot()')
+    expect(startProblem.indexOf('clearResumeSlot()')).toBeLessThan(
+      startProblem.indexOf('session.battle')
+    )
+    const clear = functionBody(mainSource, 'function clearResumeSlot(): void')
+    expect(clear).toContain('clearResume()')
+    expect(clear).toContain('pendingContinue = null')
+  })
+
   it('N-07/N-08 [S]: スロットキーは amanuma:save:v1 のまま単一で、resume のバージョン定数は gameStateCodec と分離している (Issue #372)', () => {
     for (const source of Object.values(sources)) {
       expect(source).not.toContain('amanuma:save:v2')

@@ -75,6 +75,14 @@ export class GameScene {
    * (main.ts の persist) がアクティブシーンで判定するため、開始直後の
    * 未プレイ局面が候補になることはない。規則は一律
    * 「onPieceSpawned = 保存トリガ」で統一する。
+   *
+   * 順序契約 (Issue #372 レビュー NIT-1): 初期スポーンで保存されるか
+   * どうかは本フック単体では決まらず、main 側の「initWithState →
+   * setActiveScene の順序 + persist の activeSceneKey ガード」に依存
+   * する (初期スポーンは initWithState の内側で、まだ旧シーンが
+   * アクティブな間に発火するため persist が弾く)。この順序を変えると
+   * 未プレイ局面が候補化しうるので、main 側の開始順序を変える場合は
+   * 本契約も合わせて見直すこと。
    */
   onMoveBoundary: (() => void) | null = null
   /** ゲームオーバー通知 (Issue #21、ResultScene 遷移用)。 */
