@@ -489,11 +489,14 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
     this.stopRequested = true
     try {
       recorder.stop()
-    } catch {
+    } catch (error) {
       // ここに来るのは stop が一度も受理されていない場合だけ
       // (2 回目以降は上のフラグで弾かれる)。stop 自体が投げる壊れた
       // 実装では onstop が来ない前提で、状態だけを畳んで音声貸出を
-      // 返す。
+      // 返す。完了受け渡しはハンドラを外した時点で構造的に起きない
+      // が、エラー経路の契約 (エラー通知 → 終了通知の順、Issue #352
+      // レビュー S1 / 第2ラウンド N-R2-1) はここでも統一し、利用側の
+      // 受け入れ世代が残留しないようにする。
       recorder.ondataavailable = null
       recorder.onstop = null
       recorder.onerror = null
@@ -503,6 +506,7 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
       this.stopRequested = false
       this.discardOnStop = false
       this.releaseAudio()
+      this.notifyRecordingError(error)
       this.notifyRecordingEnded()
     }
   }

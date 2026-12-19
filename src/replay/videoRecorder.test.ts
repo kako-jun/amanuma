@@ -62,6 +62,8 @@ class FakeMediaRecorder {
   static supported: (mimeType: string) => boolean = () => true
   static ctorThrows = false
   static startThrows = false
+  /** true の間 stop() は受理されずに throw する (QA-24 が使う)。 */
+  static stopThrows = false
   /** true の間 stop() は onstop を発火させない (非同期停止の再現)。 */
   static deferOnstop = false
   /**
@@ -96,6 +98,7 @@ class FakeMediaRecorder {
   }
   stop(): void {
     this.stopCalls++
+    if (FakeMediaRecorder.stopThrows) throw new Error('stop failed')
     if (FakeMediaRecorder.statefulStop) {
       if (this.state !== 'recording') {
         const error = new Error('stop() called while inactive')
@@ -158,6 +161,7 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     FakeMediaRecorder.supported = () => true
     FakeMediaRecorder.ctorThrows = false
     FakeMediaRecorder.startThrows = false
+    FakeMediaRecorder.stopThrows = false
     FakeMediaRecorder.deferOnstop = false
     FakeMediaRecorder.statefulStop = false
     FakeMediaStream.instances = []
@@ -771,6 +775,34 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
       FakeMediaRecorder.instances.length - 1
     ].emitError(new Error('after unsubscribe'))
     expect(onErr).toHaveBeenCalledTimes(1)
+  })
+
+  it('N352-QA-24: stop() 自体が throw する後始末でも、エラー通知 → 終了通知の順で届き、完了受け渡しは起きず次回 start が可能になる (レビュー第2ラウンド N-R2-1)', () => {
+    const { deps, onComplete } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    const order: string[] = []
+    const onErr = vi.fn((_error: unknown) => {
+      order.push('error')
+    })
+    recorder.onRecordingError(onErr)
+    recorder.onRecordingEnded(() => {
+      order.push('ended')
+    })
+    expect(recorder.start()).toBe(true)
+    FakeMediaRecorder.instances[0].emitData(new Blob(['a']))
+    FakeMediaRecorder.stopThrows = true
+    recorder.stop()
+    // catch 経路でも契約は統一される: エラー通知が先、終了通知が後。
+    // 受け側 (ReplayScene) の受け入れ世代はエラー通知で無効化される。
+    expect(onErr).toHaveBeenCalledTimes(1)
+    expect(onErr.mock.calls[0][0]).toBeInstanceOf(Error)
+    expect(order).toEqual(['error', 'ended'])
+    expect(onComplete).not.toHaveBeenCalled()
+    expect(recorder.isRecording()).toBe(false)
+    // 状態は畳まれており、次の録画を開始できる。
+    FakeMediaRecorder.stopThrows = false
+    expect(recorder.start()).toBe(true)
+    expect(recorder.isRecording()).toBe(true)
   })
 
   it('N352-QA-07: abort 要求後・onstop 前に届いたチャンクも破棄され、次の録画へ混入しない', async () => {
