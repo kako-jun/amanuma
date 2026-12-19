@@ -22,7 +22,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
+  AIR_PHASE_MS,
   SPAWN_ROW,
+  airPhaseMsForDifficulty,
   enteredWater,
   hasEnteredWater,
   spawnColumn,
@@ -665,5 +667,40 @@ describe('spawnNextBlock (Issue #360 対戦 BTL)', () => {
       b.fallingBlock = null
     }
     expect(callsA).toBe(10)
+  })
+})
+
+describe('airPhaseMsForDifficulty (Issue #362 難易度別の空中フェーズ)', () => {
+  it('DF362-A1: やさしい (easy) は 2600ms で、ふつうより長い', () => {
+    expect(airPhaseMsForDifficulty('easy')).toBe(2600)
+    expect(airPhaseMsForDifficulty('easy')).toBeGreaterThan(AIR_PHASE_MS)
+  })
+
+  it('DF362-A2: ふつう (normal) は従来値 AIR_PHASE_MS (2000ms) そのもの', () => {
+    expect(airPhaseMsForDifficulty('normal')).toBe(AIR_PHASE_MS)
+    expect(AIR_PHASE_MS).toBe(2000)
+  })
+
+  it('DF362-A3: むずかしい (hard) は 1400ms で、ふつうより短い', () => {
+    expect(airPhaseMsForDifficulty('hard')).toBe(1400)
+    expect(airPhaseMsForDifficulty('hard')).toBeLessThan(AIR_PHASE_MS)
+  })
+
+  it('DF362-A4: 未指定 (undefined) は ふつう として扱われ AIR_PHASE_MS になる', () => {
+    // Issue #362 の計画: 未指定・旧 state は normal。開始盤面プール選択用の
+    // gameDifficultyOf の既定 (やさしい) とは異なることをここで固定する。
+    expect(airPhaseMsForDifficulty(undefined)).toBe(AIR_PHASE_MS)
+    expect(airPhaseMsForDifficulty(undefined)).toBe(
+      airPhaseMsForDifficulty('normal')
+    )
+  })
+
+  it('DF362-A5: 難易度順に単調: easy > normal > hard', () => {
+    expect(airPhaseMsForDifficulty('easy')).toBeGreaterThan(
+      airPhaseMsForDifficulty('normal')
+    )
+    expect(airPhaseMsForDifficulty('normal')).toBeGreaterThan(
+      airPhaseMsForDifficulty('hard')
+    )
   })
 })
