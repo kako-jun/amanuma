@@ -77,6 +77,7 @@ import type { KeyboardManager } from '../input/KeyboardManager'
 import {
   Rectangle,
   Text,
+  type Container,
   type FederatedPointerEvent,
   type TextStyle,
 } from 'pixi.js'
@@ -500,6 +501,13 @@ function collectTexts(root: unknown): Text[] {
   return out
 }
 
+/** target が root の子孫 (root 自身を含む) かどうかを祖先辿りで判定する。 */
+function isDescendantOf(root: unknown, target: unknown): boolean {
+  if (root === target) return true
+  const children = (root as { children?: unknown[] }).children ?? []
+  return children.some(c => isDescendantOf(c, target))
+}
+
 function findControl(scene: ReplayScene, label: string): Text {
   const found = collectTexts(scene).find(t => t.text === label)
   expect(found, `control text "${label}"`).toBeDefined()
@@ -642,9 +650,20 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
     scene.destroy()
   })
 
-  it('C19: 右下スタックの操作テキストは 3 種が各 1 つだけあり、全て eventMode=static・anchor (1, 0.5) で hitArea が右端アンカーから左へスロット全体 (幅 = スロット幅、高さ 60 = 行ピッチ)、「もどる」は左上 BackButton (anchor (0, 0.5)・判定 110×46)', () => {
+  it('C19: 右下スタックの操作テキストは 3 種が各 1 つだけあり、全て eventMode=static・anchor (1, 0.5) で hitArea が右端アンカーから左へスロット全体 (幅 = スロット幅、高さ 60 = 行ピッチ)、「もどる」は左上 BackButton (anchor (0, 0.5)・判定 110×46) とパネル側の計 2 つ', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
-    scene.setReplay([stateWith(0)], [[stateWith(70)]])
+    scene.setReplay([stateWith(0)], [[stateWith(70)]], undefined, undefined, {
+      highlights: [
+        {
+          kind: 'chain',
+          moveIndex: 0,
+          stepIndex: 1,
+          player: 0,
+          chainLevel: 3,
+          elapsedMs: 800,
+        },
+      ],
+    })
     const texts = collectTexts(scene)
     // ラベル → スロット幅 (ReplayScene の makeButton 呼び出しと対応)。
     const slotWidths: Record<string, number> = {
@@ -683,18 +702,40 @@ describe('ReplayScene の構造 (Issue #199, 観点 C)', () => {
       expect(hitArea!.contains(-slotW / 2, 31)).toBe(false)
       expect(hitArea!.contains(-slotW / 2, -31)).toBe(false)
     }
-    // 「もどる」は右下スタックには無く、左上の BackButton として
-    // ちょうど 1 つだけある (Issue #235、Issue #343 でラベル変更):
-    // 左端アンカー (0, 0.5)、判定は (0, −23) から 110×46
-    // (BackButton 既定の BACK_BUTTON_HIT_WIDTH_PX × 行高 46)。
+    // 「もどる」はシーン全体で 2 つあるのが正当 (Issue #346):
+    // 退出用の左上 BackButton (backButton) と、ハイライトパネルを
+    // 閉じるための BackButton (highlightPanelCloseButton)。両者は
+    // 同一座標・同一ラベルで、パネル非表示時はパネル側が見えず、
+    // 表示中は dim の下層 + 同一位置で 1 つに見える。
+    // 退出ボタン側は左端アンカー (0, 0.5)、判定は (0, −23) から
+    // 110×46 (BackButton 既定の BACK_BUTTON_HIT_WIDTH_PX × 行高 46)。
     const titleMatches = texts.filter(t => t.text === 'もどる')
-    expect(titleMatches).toHaveLength(1)
-    const titleText = titleMatches[0]
+    expect(titleMatches).toHaveLength(2)
+    const outsidePanel = titleMatches.filter(t =>
+      isDescendantOf(scene.backButton, t)
+    )
+    const inPanel = titleMatches.filter(t =>
+      isDescendantOf(scene.highlightPanelCloseButton, t)
+    )
+    expect(outsidePanel).toHaveLength(1)
+    expect(inPanel).toHaveLength(1)
+    const titleText = outsidePanel[0]
     expect(scene.backButton.children).toContain(titleText)
+    expect(scene.highlightPanelCloseButton.children).toContain(inPanel[0])
     expect(titleText.eventMode).toBe('static')
     expect(titleText.anchor.x).toBe(0)
     expect(titleText.anchor.y).toBe(0.5)
     expect(titleText.hitArea).toEqual(new Rectangle(0, -23, 110, 46))
+    // パネルは初期状態では非表示。パネル (閉じるボタン側) は退出
+    // ボタンより後に addChild されるため、開くと前面に来る。
+    const panel = (scene as unknown as { highlightPanel: Container })
+      .highlightPanel
+    expect(panel.visible).toBe(false)
+    expect(scene.children.indexOf(panel)).toBeGreaterThan(
+      scene.children.indexOf(scene.backButton)
+    )
+    scene.openHighlightPanel()
+    expect(panel.visible).toBe(true)
     scene.destroy()
   })
 })
@@ -852,19 +893,31 @@ describe('ReplayScene の対戦リプレイ (Issue #199, 観点 F)', () => {
     scene.destroy()
   })
 
-  it('F29: 対戦でも操作ラベル 4 種はシーン全体で各 1 つだけ', () => {
+  it('F29: 対戦でも操作ラベル 4 種はパネル外で各 1 つだけ (「もどる」はパネル側にもう 1 つ)', () => {
     const scene = new ReplayScene({ onExit: vi.fn() })
     scene.setReplay(
       [stateWith(0), stateWith(0)],
       [[stateWith(10), stateWith(20)]]
     )
     const texts = collectTexts(scene)
+    // 一意性の検証は「パネル外のテキスト」に限定する: ハイライト
+    // パネルの閉じるボタン (highlightPanelCloseButton) も「もどる」
+    // で、シーン全体では 2 つあるのが正当 (Issue #346)。
     for (const label of CONTROL_LABELS) {
-      expect(
-        texts.filter(t => t.text === label),
-        `label "${label}"`
-      ).toHaveLength(1)
+      const outsidePanel = texts.filter(
+        t =>
+          t.text === label &&
+          !isDescendantOf(scene.highlightPanelCloseButton, t)
+      )
+      expect(outsidePanel, `label "${label}"`).toHaveLength(1)
     }
+    // パネル側の「もどる」が別途 1 つあることも固定する。
+    const panelBack = texts.filter(
+      t =>
+        t.text === 'もどる' &&
+        isDescendantOf(scene.highlightPanelCloseButton, t)
+    )
+    expect(panelBack).toHaveLength(1)
     scene.destroy()
   })
 })
