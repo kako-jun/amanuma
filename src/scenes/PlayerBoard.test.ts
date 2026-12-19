@@ -7595,9 +7595,7 @@ describe('PlayerBoard の Issue #362 難易度別空中フェーズ配線', () =
   }
 
   /** 空中フェーズ位置 (row = SPAWN_ROW) の fallingBlock を持つ復元用 state。 */
-  function airRestoreState(
-    difficulty: GameState['difficulty']
-  ): GameState {
+  function airRestoreState(difficulty: GameState['difficulty']): GameState {
     const state = createInitialGameState()
     state.difficulty = difficulty
     state.fallingBlock = { value: 1, col: 2, row: SPAWN_ROW, velocity: 0 }
@@ -7605,9 +7603,7 @@ describe('PlayerBoard の Issue #362 難易度別空中フェーズ配線', () =
   }
 
   /** fallingBlock 無し・ポーズ中の state (回復スポーンの入力)。 */
-  function pausedEmptyState(
-    difficulty: GameState['difficulty']
-  ): GameState {
+  function pausedEmptyState(difficulty: GameState['difficulty']): GameState {
     const state = createInitialGameState()
     state.difficulty = difficulty
     state.fallingBlock = null

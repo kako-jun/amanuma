@@ -157,8 +157,7 @@ export function stepUnderwaterPhysics(state: GameState, deltaMS: number): void {
       ? WATER_GRAVITY
       : WATER_GRAVITY -
         WATER_BUOYANCY -
-        (waterDrag + ENTRY_DRAG * entryDragFade(falling.row)) *
-          falling.velocity
+        (waterDrag + ENTRY_DRAG * entryDragFade(falling.row)) * falling.velocity
   let nextVelocity = falling.velocity + aNet * dt
 
   // 終端速度の安全上限。物理パラメータ的にも MAX_VELOCITY を超えないはずだが、

@@ -804,9 +804,7 @@ describe('waterDragForDifficulty (Issue #362 難易度別の水中抵抗)', () =
 describe('stepUnderwaterPhysics の難易度別終端速度 (Issue #362)', () => {
   /** 終端速度の理論値: (重力 − 浮力) / 抵抗。 */
   function terminalFor(difficulty: GameDifficulty | undefined): number {
-    return (
-      (WATER_GRAVITY - WATER_BUOYANCY) / waterDragForDifficulty(difficulty)
-    )
+    return (WATER_GRAVITY - WATER_BUOYANCY) / waterDragForDifficulty(difficulty)
   }
 
   /**
@@ -964,9 +962,7 @@ describe('難易度で変わらない不変条件 (Issue #362)', () => {
     }
     for (let i = 0; i < 100; i++) {
       stepUnderwaterPhysics(sustained, 16)
-      expect(sustained.fallingBlock!.velocity).toBeLessThanOrEqual(
-        MAX_VELOCITY
-      )
+      expect(sustained.fallingBlock!.velocity).toBeLessThanOrEqual(MAX_VELOCITY)
     }
     expect(sustained.fallingBlock!.velocity).toBeLessThan(MAX_VELOCITY)
   })
