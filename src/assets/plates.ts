@@ -61,6 +61,9 @@ import titleMenuEnSingleUrl from './title-menu-en-single.png'
 import titleMenuEnBattleUrl from './title-menu-en-battle.png'
 import titleMenuEnProblemUrl from './title-menu-en-problem.png'
 import titleMenuEnOptionsUrl from './title-menu-en-options.png'
+import titleMenuJaHowtoUrl from './title-menu-ja-howto.png'
+import titleMenuEnHowtoUrl from './title-menu-en-howto.png'
+import howtoDiagramUrl from './howto-diagram.png'
 import menuSetupJaStartUrl from './menu-setup-ja-start.png'
 import menuSetupEnStartUrl from './menu-setup-en-start.png'
 import menuResultJaRetryUrl from './menu-result-ja-retry.png'
@@ -278,13 +281,19 @@ export function baseGlassAlpha(u: number, v: number): number {
   return baseGlassFactor(v) * BASE_GLASS_MAX_ALPHA * baseGlassEdgeFactor(u, v)
 }
 
-/** タイトル画面メイン段のメニュー項目 (Issue #112、problem は Issue #187)。 */
+/**
+ * タイトル画面メイン段のメニュー項目 (Issue #112、problem は Issue #187)。
+ * howto は Issue #365 のあそびかた入口行: メイン段の常設スタックには
+ * 積まず、スタック先頭行の上に分離配置する独立行だが、素材・テクスチャ・
+ * インク幾何の扱いは他の行と同一の流儀でここに登録する。
+ */
 export type TitleMenuKind =
   | 'continue'
   | 'single'
   | 'battle'
   | 'problem'
   | 'options'
+  | 'howto'
 
 /** リザルト見出しの種類 (Issue #208)。ResultScene の ResultKind のうち
  * 'timeAttack' は 'cleared' の画像を使うため、ここには含めない。 */
@@ -323,6 +332,7 @@ const TITLE_MENU_URLS: Record<Language, Record<TitleMenuKind, string>> = {
     battle: titleMenuJaBattleUrl,
     problem: titleMenuJaProblemUrl,
     options: titleMenuJaOptionsUrl,
+    howto: titleMenuJaHowtoUrl,
   },
   en: {
     continue: titleMenuEnContinueUrl,
@@ -330,6 +340,7 @@ const TITLE_MENU_URLS: Record<Language, Record<TitleMenuKind, string>> = {
     battle: titleMenuEnBattleUrl,
     problem: titleMenuEnProblemUrl,
     options: titleMenuEnOptionsUrl,
+    howto: titleMenuEnHowtoUrl,
   },
 }
 
@@ -406,6 +417,7 @@ const titleMenuTextures: Record<
     battle: null,
     problem: null,
     options: null,
+    howto: null,
   },
   en: {
     continue: null,
@@ -413,6 +425,7 @@ const titleMenuTextures: Record<
     battle: null,
     problem: null,
     options: null,
+    howto: null,
   },
 }
 const resultHeadingTextures: Record<ResultHeadingKind, Texture | null> = {
@@ -423,6 +436,7 @@ const resultHeadingTextures: Record<ResultHeadingKind, Texture | null> = {
 }
 let settingsHeadingTexture: Texture | null = null
 let pauseHeadingTexture: Texture | null = null
+let howtoDiagramTexture: Texture | null = null
 const setupStartTextures: Record<Language, Texture | null> = {
   ja: null,
   en: null,
@@ -660,8 +674,9 @@ function createFeatherTexture(): Texture | null {
 /**
  * 全プレートアセットを読み込む: ビーカー / 環境 / コースティクス、
  * ゲーム盤面プレート 2 点 (縦長・横長)、タイトル画面プレート 2 点
- * (縦長・横長)、タイトルロゴ、言語別メニュー画像 10 点 (2 言語 ×
- * 5 項目)、英語リザルト見出し画像 4 点 (Issue #208、英語のみは
+ * (縦長・横長)、タイトルロゴ、言語別メニュー画像 12 点 (2 言語 ×
+ * 6 項目、howto は Issue #365)、あそびかた図シート 1 点
+ * (Issue #365)、英語リザルト見出し画像 4 点 (Issue #208、英語のみは
  * Issue #262)、英語設定画面見出し画像 1 点 (Issue #257、
  * 英語のみは Issue #262)、英語ポーズ見出し画像 1 点 (Issue #43)。
  * 失敗しても例外を投げず、失敗した点だけ null のままにする。
@@ -713,6 +728,7 @@ export async function loadPlates(): Promise<void> {
     'battle',
     'problem',
     'options',
+    'howto',
   ] as const
   const [titleRoom, titleRoomWide, titleLogo, ...titleMenus] =
     await Promise.all([
@@ -752,6 +768,10 @@ export async function loadPlates(): Promise<void> {
   // だけ null に落とす (PauseOverlay は null の間は Text 見出しへ
   // フォールバックする)。
   pauseHeadingTexture = await loadOrNull(PAUSE_HEADING_URL)
+  // あそびかた図シート (Issue #365): 言葉に依存しない白線画 11 コマの
+  // 確定版アセット (2304×3072、透明背景)。言語共通の 1 点だけを読み、
+  // 失敗した場合は null のままにする (HowToScene は図なしでも開ける)。
+  howtoDiagramTexture = await loadOrNull(howtoDiagramUrl)
   // 選択段「はじめる」/ リザルト操作行の画像 (Issue #228): メイン段と
   // 同じ MENU スタイルの生成画像。こちらもアセット単位で独立に読む。
   const setupStartLoaded = await Promise.all(
@@ -848,6 +868,16 @@ export function getTitleMenuTexture(
 }
 
 /**
+ * あそびかた図シート (Issue #365)。白線画 11 コマ・透明背景の
+ * 言語共通アセット。未読み込み時は null (HowToScene は図を描かない)。
+ * シートのグリフ線は端まで届いているため、四辺のフェザーは
+ * HowToScene が実行時にマスクで掛ける (本テクスチャ自体は無加工)。
+ */
+export function getHowtoDiagramTexture(): Texture | null {
+  return howtoDiagramTexture
+}
+
+/**
  * リザルト見出し画像 (Issue #208、英語のみは Issue #262)。
  * 両 UI 言語とも英語アセットを、見出し種別で 1 点返す。
  * 未読み込み時は null
@@ -921,6 +951,7 @@ export const TITLE_MENU_INK: Record<
     battle: { canvasHeightPx: 211, coreRightPadPx: 52 },
     problem: { canvasHeightPx: 214, coreRightPadPx: 51 },
     options: { canvasHeightPx: 219, coreRightPadPx: 53 },
+    howto: { canvasHeightPx: 216, coreRightPadPx: 59 },
   },
   en: {
     continue: { canvasHeightPx: 195, coreRightPadPx: 56 },
@@ -928,6 +959,7 @@ export const TITLE_MENU_INK: Record<
     battle: { canvasHeightPx: 191, coreRightPadPx: 56 },
     problem: { canvasHeightPx: 195, coreRightPadPx: 56 },
     options: { canvasHeightPx: 195, coreRightPadPx: 53 },
+    howto: { canvasHeightPx: 195, coreRightPadPx: 49 },
   },
 }
 

@@ -39,6 +39,7 @@ import {
   type ResultOverlayBase,
 } from './scenes/resultOverlay'
 import { OptionsScene } from './scenes/OptionsScene'
+import { HowToScene } from './scenes/HowToScene'
 import { serializeKifuYaml } from './kifu/yaml'
 import {
   downloadBlobFile,
@@ -150,6 +151,9 @@ const SCENE_TRANSFORMS = {
   result: { x: 2000, y: 1200, scale: 1 },
   options: { x: 400, y: 1200, scale: 1 },
   replay: { x: 3200, y: 1200, scale: 1 },
+  // あそびかた (Issue #365): 既存ページと重ならず、ビュー
+  // (800×650 / 420×740) が隣接ページへ届かない空き座標。
+  howto: { x: 1500, y: 1200, scale: 1 },
 } as const
 
 async function bootstrap(): Promise<void> {
@@ -728,6 +732,18 @@ async function bootstrap(): Promise<void> {
   optionsScene.y = SCENE_TRANSFORMS.options.y
   sceneManager.world.addChild(optionsScene)
 
+  // --- HowTo (Issue #365、あそびかた画面) ---
+  const howtoScene = new HowToScene({
+    soundManager: sound,
+    onBack: () => {
+      setActiveScene('title')
+      void sceneManager.navigateTo('title')
+    },
+  })
+  howtoScene.x = SCENE_TRANSFORMS.howto.x
+  howtoScene.y = SCENE_TRANSFORMS.howto.y
+  sceneManager.world.addChild(howtoScene)
+
   // --- Replay (Issue #168, 棋譜再生) ---
   // ハイライトクリップの GIF レコーダ (Issue #346): フレームは
   // Pixi の extract で取り出す (WebGL canvas の drawImage は
@@ -929,6 +945,12 @@ async function bootstrap(): Promise<void> {
       layoutModeForScene(window.innerWidth, window.innerHeight, 'options')
     )
     optionsScene.applyLayout(optionsViewSize.width, optionsViewSize.height)
+    // あそびかたも同じ流儀 (Issue #365): 自シーンのゲーティングで
+    // 決まるビュー寸法で配置し直す。
+    const howtoViewSize = viewSizeForMode(
+      layoutModeForScene(window.innerWidth, window.innerHeight, 'howto')
+    )
+    howtoScene.applyLayout(howtoViewSize.width, howtoViewSize.height)
     // リザルトも再配置する (Issue #97 / #150)。ResultScene は
     // showResult のたびに作り直されるため、存在するときだけ適用する。
     // モードは土台シーン基準の layoutMode をそのまま使う: 土台が
@@ -988,6 +1010,7 @@ async function bootstrap(): Promise<void> {
   sceneManager.registerScene('result', SCENE_TRANSFORMS.result)
   sceneManager.registerScene('options', SCENE_TRANSFORMS.options)
   sceneManager.registerScene('replay', SCENE_TRANSFORMS.replay)
+  sceneManager.registerScene('howto', SCENE_TRANSFORMS.howto)
   // 初期カメラは title にスナップ。
   void sceneManager.navigateTo('title')
   setActiveScene('title')
@@ -1398,6 +1421,11 @@ async function bootstrap(): Promise<void> {
         activeUnsub = optionsScene.attachInputs(keyboard)
         // BGM は切り替えない (タイトルの bgm-title をそのまま鳴らし続ける)。
         break
+      case 'howto':
+        touch.setTapSplitProvider(null)
+        activeUnsub = howtoScene.attachInputs(keyboard)
+        // BGM は切り替えない (タイトルの bgm-title をそのまま鳴らし続ける)。
+        break
       case 'replay':
         touch.setTapSplitProvider(null)
         activeUnsub = replayScene.attachInputs(keyboard)
@@ -1421,6 +1449,10 @@ async function bootstrap(): Promise<void> {
       case 'options':
         setActiveScene('options')
         void sceneManager.navigateTo('options')
+        break
+      case 'howto':
+        setActiveScene('howto')
+        void sceneManager.navigateTo('howto')
         break
       case 'continue':
         // 「つづきから」(Issue #133)。通常は TitleScene の onContinue
