@@ -19,8 +19,9 @@ export const VISIT_COUNTER_CONFIG = {
 
 /**
  * 作者サイトへのホームリンクの設定 (Issue #321)。
- * コロナロードのタイトル画面にある作者サイトへの誘導と同じ置き場で、
- * フッター左クラスタの先頭に家アイコンとして出す。ラベルは言語で
+ * コロナロードのタイトル画面にある作者サイトへの誘導と同じく、
+ * フッター帯の中央に家アイコンとして出す (Issue #339。当初は
+ * フッター左クラスタの先頭に置いていた)。ラベルは言語で
  * 切り替わる (コロナロードの ja「作者のサイト」/ en "Creator’s website")。
  */
 export const SITE_HOME_LINK = {
@@ -57,7 +58,7 @@ export function isFooterVisibleForScene(scene: string): boolean {
 /**
  * `.footer-meta` 要素の表示 / 非表示を切り替える (Issue #132)。
  * `hidden` 属性で切り替える (CSS 側で `.footer-meta[hidden]` を
- * `display: none` にしないと `display: flex` に負ける点に注意)。
+ * `display: none` にしないと `display: grid` に負ける点に注意)。
  * 要素が無ければ何もしない。子要素 `#visit-counter` 自身の `hidden`
  * (読み込み完了まで隠す) とは独立で、そちらには触らない。
  */
