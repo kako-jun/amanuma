@@ -75,6 +75,7 @@ import {
   VIEW_W,
   coverScaleForView,
   optionsLayout,
+  rowHitWidthPx,
   type LayoutMode,
   type OptionsLayout,
 } from './layout'
@@ -113,7 +114,7 @@ const backRowBaseStyle = clickableTextStyle(20)
 const backRowHoverStyle = clickableHoverTextStyle(20)
 
 /**
- * サウンド行のタップ判定幅 [px] (Issue #256)。
+ * サウンド行のタップ判定幅の下限 [px] (Issue #256、Issue #340 で下限化)。
  *
  * 導出 (Noto Sans CJK Bold、50px の実測幅): Issue #256 の区切り統一で
  * ja の最長ラベル「サウンド：OFF」は旧「サウンド OFF」の 308.3px から
@@ -121,14 +122,53 @@ const backRowHoverStyle = clickableHoverTextStyle(20)
  * 304.9px、ja「サウンド：ON」326.0px は従来幅でも収まる)。
  * 実測最大 347.0px を覆う最小の 10px 単位として 350px とする。
  * Issue #272 でラベルは右端固定アンカーになったが、判定帯は
- * 従来と同じ矩形 (rowsRightX から左へ 350px) のままであり、
- * 本幅はその帯の幅として引き続き意味を持つ (rowsRightX 自体は
+ * 従来と同じ矩形 (rowsRightX から左へ張る) のままであり、
+ * 本幅はその帯の幅の下限として引き続き意味を持つ (rowsRightX 自体は
  * 変えない)。
+ * Issue #340: 実際の判定幅は `rowHitWidthPx(本値, 実測最大表示幅)`
+ * で決める (#337 の原則の全画面適用)。最長ラベルとの余裕が +3.0px
+ * しかなく、フォント差・計測環境差で逆転しうるため、実測最大幅を
+ * max() へ渡す形にした。適用方式は実測記録ベース (後述の
+ * SOUND_ROW_MAX_DISPLAY_WIDTH_PX のコメント参照)。なお
+ * en「SOUND: ON」は Issue #340 で実測 283.8px (本番ビルド +
+ * ヘッドレス Chrome の Canvas 計測、#318 と同じ手法) であり、
+ * OFF (304.9px) より短い。
  */
 const SOUND_ROW_HIT_WIDTH_PX = 350
 
-/** 言語行のタップ判定幅 [px] (landscape、Issue #183 / #228)。 */
+/**
+ * 言語行のタップ判定幅の下限 [px] (landscape、Issue #183 / #228、
+ * Issue #340 で下限化)。実際の判定幅はサウンド行と同じく
+ * `rowHitWidthPx(本値, 実測最大表示幅)` で決める。
+ */
 const LANGUAGE_ROW_HIT_WIDTH_PX = 640
+
+/**
+ * 設定行の実測最大表示幅 [px] (Issue #340)。
+ *
+ * #337 の原則 (判定幅 = max(下限, 実効表示幅)) の実効表示幅として
+ * max() へ渡す値。サウンド行は全状態・全言語の最大である
+ * ja「サウンド：OFF」347.0px (上記 #256 の実測。en「SOUND: ON」は
+ * Issue #340 で 283.8px と実測し、OFF 系が最大であることを確認)。
+ * 言語行 landscape は en「言語 / Language: English」589.6px
+ * (#252 の実測、Issue #340 の再計測では 589.7px)、portrait (34px)
+ * は同ラベル 401.0px (#252 の実測、Issue #340 の再計測でも 401.0px)。
+ *
+ * 方式の選択 (Issue #340): 当初は実物の `Text.width` を実行時に
+ * 読む方式 (タイトル画像行の #337 と同じ流儀) で実装したが、
+ * jsdom テスト環境では `Text.width` の計測のたびに
+ * HTMLCanvasElement.getContext の "Not implemented" が
+ * console.error へ出て、既存テスト TC-C-01 (生成→切替→destroy で
+ * console を汚染しない) が落ちることが判明した。本シーンは
+ * ラベル集合が閉じていて全ラベルの実測が揃っているため、
+ * 実測値を定数として max() へ渡す方式に切り替えた (現行フォント
+ * では全行とも下限が勝ち、判定幅は従来と一致する)。
+ */
+const SOUND_ROW_MAX_DISPLAY_WIDTH_PX = 347.0
+/** 言語行 (landscape) の実測最大表示幅 [px] (Issue #340)。 */
+const LANGUAGE_ROW_MAX_DISPLAY_WIDTH_PX = 589.7
+/** 言語行 (portrait、34px) の実測最大表示幅 [px] (Issue #340)。 */
+const LANGUAGE_ROW_PORTRAIT_MAX_DISPLAY_WIDTH_PX = 401.0
 
 /**
  * portrait 言語行の文字サイズ [px] (Issue #252)。
@@ -154,13 +194,17 @@ const LANGUAGE_ROW_HIT_WIDTH_PX = 640
 const LANGUAGE_ROW_PORTRAIT_FONT_SIZE_PX = 34
 
 /**
- * portrait 言語行のタップ判定幅 [px] (Issue #252)。
+ * portrait 言語行のタップ判定幅の下限 [px] (Issue #252、Issue #340
+ * で下限化)。
  * ラベルの左端が画面左端 (−210) + 8px マージン = −202 より内側に
  * 来るよう、rowsRightX (202) − 左端 (−202) = 404 とする。
  * Issue #272 でラベルは右端固定アンカーになったが、最長ラベル
  * (34px 時 en 401.0px / ja 395.6px) は本幅の内側に収まり、
  * 左端も −199 / −193.6 でマージン −202 の内側に収まるため、
  * 本幅は判定帯の幅としてそのまま成り立つ。
+ * Issue #340: 最長ラベル (en 401.0px) との余裕が +3.0px しかない
+ * ため、実際の判定幅は `rowHitWidthPx(本値, 実測最大表示幅 401.0)`
+ * で決める (サウンド行と同じ実測記録ベース)。
  */
 const LANGUAGE_ROW_PORTRAIT_HIT_WIDTH_PX = 404
 
@@ -540,10 +584,24 @@ export class OptionsScene extends Container {
     const hitHeight = row.isBack ? layout.backRowHeight : layout.rowHeight
     // Issue #252: portrait の言語行だけはスコープ例外の判定幅
     // (404px) を使う。landscape では従来の 640px に戻る。
-    const hitWidth =
+    const floorHitWidth =
       row.isLanguage && layout.mode === 'portrait'
         ? LANGUAGE_ROW_PORTRAIT_HIT_WIDTH_PX
         : row.hitWidth
+    // Issue #340: 設定行 (サウンド / 言語) の判定幅は
+    // max(行の下限, 実測最大表示幅) で決める (#337 の原則)。
+    // 実効表示幅は実測記録の定数を使う (方式の選択理由は
+    // SOUND_ROW_MAX_DISPLAY_WIDTH_PX のコメント参照)。
+    // 「もどる」行は BackButton 級の設計 (推定表示幅を覆う固定値)
+    // のため対象外で、従来の下限値のままにする。
+    const measuredMaxDisplayWidth = row.isLanguage
+      ? layout.mode === 'portrait'
+        ? LANGUAGE_ROW_PORTRAIT_MAX_DISPLAY_WIDTH_PX
+        : LANGUAGE_ROW_MAX_DISPLAY_WIDTH_PX
+      : SOUND_ROW_MAX_DISPLAY_WIDTH_PX
+    const hitWidth = row.isBack
+      ? floorHitWidth
+      : rowHitWidthPx(floorHitWidth, measuredMaxDisplayWidth)
     row.text.x = row.isBack ? layout.backX : layout.rowsRightX
     row.hitArea.x = row.isBack ? 0 : -hitWidth
     row.hitArea.width = hitWidth

@@ -71,6 +71,7 @@ import {
   BATTLE_NIXIE_TIME_SCALE,
   backNavPosition,
   replayControlsStack,
+  rowHitWidthPx,
   scoreDisplayAnchor,
   singleLayout,
   battleLayout,
@@ -169,7 +170,11 @@ const buttonHoverStyle = clickableHoverTextStyle(CONTROL_FONT_SIZE_PX)
 export interface ControlButton {
   container: Container
   text: Text
-  /** スタックのタップ判定の幅 [px] (右端から左へ張る)。 */
+  /**
+   * スタックのタップ判定幅の下限 [px] (右端から左へ張る)。
+   * 実際の判定幅は Issue #340 で `rowHitWidthPx(本値, Text.width)`
+   * により max(下限, 実効表示幅) で決まる。
+   */
   slotWidthPx: number
   /** 通常時のスタイル (Issue #252: 対戦の一時停止行だけ差し替わる)。 */
   baseStyle: TextStyle
@@ -289,6 +294,16 @@ export class ReplayScene extends Container {
         : t('replayPause')
       this.nextButton.text.text = t('replayNext')
       this.kifuButton.text.text = t('kifuRow')
+      // Issue #340: 言語が変わると全行の表示幅が変わるため、
+      // 判定幅も引き直す。
+      for (const b of [
+        this.prevButton,
+        this.playPauseButton,
+        this.nextButton,
+        this.kifuButton,
+      ]) {
+        this.refreshButtonHitWidth(b)
+      }
       // 「タイトルへ」のラベルは BackButton 自身の言語購読が差し替える。
       // ステップが読み込まれていればニキシー表示も更新する
       // (showStep はデータが無いとき内部で何もしない)。
@@ -326,6 +341,11 @@ export class ReplayScene extends Container {
       hoverStyle: buttonHoverStyle,
       hovered: false,
     }
+    // Issue #340: 判定幅は max(下限 = スロット幅, 実効表示幅) で
+    // 決める (#337 の原則)。実効表示幅は実物の Text.width から
+    // 実行時に導出し、ラベル・スタイルが変わるたびに
+    // refreshButtonHitWidth で引き直す。
+    this.refreshButtonHitWidth(button)
     text.on('pointerover', () => {
       button.hovered = true
       text.style = button.hoverStyle
@@ -337,6 +357,36 @@ export class ReplayScene extends Container {
     text.on('pointertap', onTap)
     container.addChild(text)
     return button
+  }
+
+  /**
+   * 操作行のタップ判定幅を現在のラベル・スタイルで引き直す
+   * (Issue #340)。判定幅 = max(下限 = スロット幅, Text の実効表示幅)。
+   *
+   * 実測 (Issue #340、本番ビルド + ヘッドレス Chrome の Canvas
+   * 計測、#318 と同じ手法・同じ書体スタック 700): 50px では
+   * en 'PREV' = 129.1px / 'NEXT' = 129.6px (下限 140 未満)、
+   * en 'PAUSE' = 160.6px (下限 240 未満)、対戦例外の 29px では
+   * 'PAUSE' = 93.2px。現行フォントでは全行とも下限が勝つが、
+   * フォント差で表示幅が下限を超えた場合は判定が追随して広がる。
+   * Canvas 計測ができない環境 (jsdom 等) では計測が例外になり
+   * うるため、その場合は 0 を返して下限に倒す (ResultScene の
+   * BEST マーカー計測と同じ防御)。
+   */
+  private refreshButtonHitWidth(button: ControlButton): void {
+    let displayWidth = 0
+    try {
+      displayWidth = button.text.width
+    } catch {
+      displayWidth = 0
+    }
+    const hitWidth = rowHitWidthPx(button.slotWidthPx, displayWidth)
+    button.text.hitArea = new Rectangle(
+      -hitWidth,
+      -CONTROL_HIT_HEIGHT_PX / 2,
+      hitWidth,
+      CONTROL_HIT_HEIGHT_PX
+    )
   }
 
   /**
@@ -415,6 +465,9 @@ export class ReplayScene extends Container {
     this.playPauseButton.text.style = this.playPauseButton.hovered
       ? this.playPauseButton.hoverStyle
       : this.playPauseButton.baseStyle
+    // Issue #340: スタイル対 (50px / 対戦 29px) が差し替わると
+    // 表示幅も変わるため、判定幅を引き直す。
+    this.refreshButtonHitWidth(this.playPauseButton)
     const boardW = (initialStates[0]?.cols ?? 0) * CELL_SIZE
     const boardH = (initialStates[0]?.rows ?? 0) * CELL_SIZE
     // ライブのゲーム画面と同じレイアウト関数で盤面左上 (ビュー座標) を
@@ -573,6 +626,9 @@ export class ReplayScene extends Container {
     this.playPauseButton.text.text = paused
       ? t('replayResume')
       : t('replayPause')
+    // Issue #340: ラベル (PAUSE / RESUME) が変わると表示幅も
+    // 変わるため、判定幅を引き直す。
+    this.refreshButtonHitWidth(this.playPauseButton)
   }
 
   /**
