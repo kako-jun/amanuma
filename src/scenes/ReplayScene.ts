@@ -395,6 +395,14 @@ export class ReplayScene extends Container {
     endStep: number
     tailMs: number
   } | null = null
+  /**
+   * 録画セッションの世代 (Issue #346)。
+   * `setReplay` と新しい録画の開始のたびに進める。録画終了処理が
+   * `recorder.stop()` を待っている間に世代が進んでいたら、その
+   * 終了処理は破棄済みセッションのものなので、新しいリプレイ
+   * (または新しい録画) の状態には一切触れない。
+   */
+  private recordingGeneration = 0
   /** 左上の「タイトルへ」(Issue #235、BackButton 扱い)。 */
   private readonly exitButton: BackButton
   private readonly unsubLanguage: () => void
@@ -650,6 +658,9 @@ export class ReplayScene extends Container {
     onKifuYaml?: () => void,
     extras?: ReplayExtras
   ): void {
+    // 録画セッションの世代を進め、非同期で完了待ちの録画終了処理が
+    // あっても新しいリプレイの状態を書き換えないようにする。
+    this.recordingGeneration++
     // 録画中だったクリップは破棄する (新しいリプレイへ切り替わる)。
     if (this.recordingClip !== null) {
       this.recordingClip = null
@@ -1173,6 +1184,9 @@ export class ReplayScene extends Container {
       this.showStep()
       return
     }
+    // 新しい録画セッションとして世代を進める (完了待ちの旧終了処理が
+    // あれば、それを stale として新しい録画へ触れさせない)。
+    this.recordingGeneration++
     this.recordingClip = { highlight, endStep, tailMs: 0 }
     this.highlightButton.text.text = t('replayRecording')
     this.stepIndex = startStep
@@ -1185,6 +1199,7 @@ export class ReplayScene extends Container {
     const clip = this.recordingClip
     const recorder = this.opts.clipRecorder
     if (clip === null || !recorder) return
+    const generation = this.recordingGeneration
     // 再入防止: 先に録画状態を落としてから非同期の停止を待つ。
     this.recordingClip = null
     this.highlightButton.text.text = t('replayHighlights')
@@ -1201,6 +1216,11 @@ export class ReplayScene extends Container {
         // ダウンロードの失敗で再生状態の復帰を妨げない。
       }
     }
+    // 停止待ちの間に setReplay (または新しい録画の開始) で世代が
+    // 進んでいたら、この終了処理は破棄済みセッションのものである:
+    // 新しいリプレイの stepIndex・ポーズ (行ラベル含む) には触れない。
+    // ダウンロード自体は RP346-30 が規定しておらず、従来どおり行う。
+    if (generation !== this.recordingGeneration) return
     if (this.steps.length > 0) {
       this.stepIndex = Math.min(clip.highlight.stepIndex, this.steps.length - 1)
     }

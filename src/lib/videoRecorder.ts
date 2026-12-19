@@ -116,10 +116,12 @@ export class CanvasClipRecorder implements ClipRecorder {
     if (this.recorder !== null) return false
     if (typeof MediaRecorder === 'undefined') return false
     if (typeof this.canvas.captureStream !== 'function') return false
+    let audioAcquired = false
     try {
       const stream = this.canvas.captureStream(this.opts.frameRate ?? 30)
       const audio = this.opts.getAudioStream?.() ?? null
       if (audio) {
+        audioAcquired = true
         for (const track of audio.getAudioTracks()) stream.addTrack(track)
       }
       const recorder = new MediaRecorder(stream, {
@@ -134,6 +136,15 @@ export class CanvasClipRecorder implements ClipRecorder {
       return true
     } catch {
       this.recorder = null
+      if (audioAcquired) {
+        // 音声ストリーム取得後に失敗したら、録画用タップを残さない
+        // よう解放する (取得前の失敗では呼ばない)。
+        try {
+          this.opts.releaseAudioStream?.()
+        } catch {
+          // 解放の失敗でも start の false 返却は妨げない。
+        }
+      }
       return false
     }
   }
@@ -146,12 +157,18 @@ export class CanvasClipRecorder implements ClipRecorder {
       const stopped = new Promise<void>(resolve => {
         recorder.onstop = () => resolve()
       })
+      let stopThrew = false
       try {
         recorder.stop()
       } catch {
         // stop が投げても、集まったチャンクは可能な限り返す。
+        // この場合 onstop は発火しないことがあるため、待たずに進む
+        // (待つと stop() の Promise が無期限に解決しない)。
+        stopThrew = true
       }
-      await stopped.catch(() => undefined)
+      if (!stopThrew) {
+        await stopped.catch(() => undefined)
+      }
     }
     this.opts.releaseAudioStream?.()
     if (this.chunks.length === 0) return null
