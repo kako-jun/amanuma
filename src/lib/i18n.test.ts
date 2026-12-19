@@ -343,4 +343,11 @@ describe('i18n 辞書 (Issue #203)', () => {
       expect(value, `STRINGS.en.${key}`).not.toMatch(/problem/i)
     }
   })
+
+  it('N352-QA-31: #345 で追加され #352 で廃止された replayVideoStop キーは ja / en 両辞書に存在しない (不在の固定)', () => {
+    expect('replayVideoStop' in STRINGS.ja).toBe(false)
+    expect('replayVideoStop' in STRINGS.en).toBe(false)
+    expect(Object.keys(STRINGS.ja)).not.toContain('replayVideoStop')
+    expect(Object.keys(STRINGS.en)).not.toContain('replayVideoStop')
+  })
 })

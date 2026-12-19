@@ -463,6 +463,18 @@ export class ReplayScene extends Container {
    * 1 回だけにする)。
    */
   private videoStopRequested = false
+  /**
+   * 完了を受け入れる録画セッションの世代番号 (Issue #352 世代
+   * ガード)。エンコード開始の成功時にレコーダの `sessionId()` で
+   * 確定し、取消・破棄で無効化 (null) する。`acceptEncodedVideo`
+   * は同伴された世代番号がこれと一致する完了だけを保持する:
+   * setReplay 差し替え・離脱・破棄を跨いだ旧セッション由来の
+   * 遅延完了は、現在表示中のリプレイの動画ではないため、保持
+   * せず・ready 化せず・ラベルにも影響させない (黙って捨てる)。
+   * 受け入れは 1 セッションにつき 1 回だけで、受け入れた時点で
+   * 無効化する。
+   */
+  private expectedVideoSession: number | null = null
   /** 現在のリプレイの棋譜ダウンロードハンドラ (未セットなら null)。 */
   private kifuYamlHandler: (() => void) | null = null
   /** 左上の「もどる」(Issue #235、BackButton 扱い)。 */
@@ -1111,6 +1123,8 @@ export class ReplayScene extends Container {
     if (!recorder) return false
     if (!recorder.start()) return false
     this.videoStopRequested = false
+    // 世代ガード: このセッションの完了だけを受け入れる。
+    this.expectedVideoSession = recorder.sessionId()
     this.refreshVideoLabel()
     return true
   }
@@ -1125,6 +1139,8 @@ export class ReplayScene extends Container {
   private cancelVideoEncoding(): void {
     if (!this.isVideoRecording) return
     this.videoStopRequested = true
+    // 世代ガード: 取消したセッションの遅延完了は受け入れない。
+    this.expectedVideoSession = null
     this.opts.videoRecorder?.abort()
     this.refreshVideoLabel()
   }
@@ -1134,8 +1150,22 @@ export class ReplayScene extends Container {
    * から main.ts 経由で呼ばれる。Blob は最大 1 個だけ保持し、
    * ready 状態の根拠になる。保存 / 共有はここでは行わない
    * (ready 状態で動画行がタップされたときに行う)。
+   *
+   * 世代ガード: 同伴された世代番号が、現在受け入れ可能な
+   * セッション (`expectedVideoSession`) と一致する場合だけ保持
+   * する。差し替え・離脱・破棄を跨いだ旧セッション由来の遅延
+   * 完了は黙って捨てる (保持せず・ready 化せず・ラベルにも影響
+   * させない)。
    */
-  acceptEncodedVideo(blob: Blob, filename: string): void {
+  acceptEncodedVideo(blob: Blob, filename: string, sessionId: number): void {
+    if (
+      this.expectedVideoSession === null ||
+      sessionId !== this.expectedVideoSession
+    ) {
+      return
+    }
+    // 受け入れは 1 セッションにつき 1 回だけ。
+    this.expectedVideoSession = null
     this.encodedVideo = { blob, filename }
     this.refreshVideoLabel()
   }
@@ -1200,6 +1230,9 @@ export class ReplayScene extends Container {
    */
   private discardVideo(): void {
     this.cancelVideoEncoding()
+    // 世代ガード: 破棄した時点で未着の完了は受け入れない
+    // (エンコード中でない ready 破棄でも明示的に無効化する)。
+    this.expectedVideoSession = null
     if (this.encodedVideo !== null) {
       this.encodedVideo = null
       this.refreshVideoLabel()

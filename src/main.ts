@@ -740,10 +740,12 @@ async function bootstrap(): Promise<void> {
     getAudioStream: () => sound.beginSeRecording(),
     releaseAudioStream: () => sound.endSeRecording(),
     // 完了した Blob はシーンへ渡して保持させる (Issue #352)。
+    // 世代番号も同伴させ、シーン側の世代ガード (現在の録画
+    // セッションからの完了だけを受け入れる) に使う。
     // replayScene はこの直後に生成されるため、完了 callback が
     // 実際に呼ばれる時点 (録画停止の完了時) には代入済みである。
-    onComplete: (blob, filename) =>
-      replayScene.acceptEncodedVideo(blob, filename),
+    onComplete: (blob, filename, sessionId) =>
+      replayScene.acceptEncodedVideo(blob, filename, sessionId),
     onError: error =>
       console.error('[amanuma] replay video recording failed:', error),
   })

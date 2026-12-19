@@ -124,8 +124,11 @@ export interface ReplayVideoRecorderDeps {
    * ダウンロードはここでは行わない: 受け取った側 (ReplayScene) が
    * Blob を保持し、ready 状態で動画行がタップされたときに保存 /
    * 共有する。破棄停止 (`abort`)・録画中エラーでは呼ばれない。
+   * 第 3 引数は録画セッションの世代番号 (`sessionId()` と同じ値):
+   * 受け取り側が、差し替え・破棄を跨いだ旧セッション由来の遅延
+   * 完了を捨てるための世代ガードに使う。
    */
-  onComplete: (blob: Blob, filename: string) => void
+  onComplete: (blob: Blob, filename: string, sessionId: number) => void
   /**
    * 録画中エラーの通知先 (任意、完了 callback とは別口)。録画中に
    * `MediaRecorder.onerror` が発火したら、録画状態を畳み音声貸出を
@@ -147,6 +150,13 @@ export interface ReplayVideoRecorderLike {
   isSupported(): boolean
   /** 録画中か。 */
   isRecording(): boolean
+  /**
+   * 最後に開始した録画セッションの世代番号 (Issue #352)。開始が
+   * 成功するたびに 1 ずつ増える (未開始は 0)。完了 callback には
+   * そのセッションの世代番号が同伴し、受け取り側 (ReplayScene)
+   * は現在の世代と一致する完了だけを受け入れる (世代ガード)。
+   */
+  sessionId(): number
   /** 録画を開始する。開始できたら true (失敗時は状態を変えない)。 */
   start(): boolean
   /**
@@ -198,6 +208,12 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
    * フラグで破棄へ格上げする。状態リセット時に false へ戻す。
    */
   private discardOnStop = false
+  /**
+   * 録画セッションの世代番号 (Issue #352)。開始が成功するたびに
+   * 1 ずつ増える。完了受け渡しに同伴させ、受け取り側の世代
+   * ガード (現在のセッションからの完了だけを受け入れる) に使う。
+   */
+  private sessionCounter = 0
   /** 録画終了 (idle 復帰) の購読者。 */
   private readonly endedListeners = new Set<() => void>()
 
@@ -272,6 +288,16 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
   }
 
   /**
+   * 最後に開始した録画セッションの世代番号 (開始成功ごとに +1、
+   * 未開始は 0)。onstop の完了受け渡しには、その録画を開始した
+   * 時点の世代番号を同伴させる (クロージャで捕捉するため、後続
+   * セッションの開始に影響されない)。
+   */
+  sessionId(): number {
+    return this.sessionCounter
+  }
+
+  /**
    * 録画を開始する。開始できたら true。非対応・開始失敗時は false で、
    * 状態は変えない (借りた音声ストリームは即座に返却する)。
    */
@@ -333,6 +359,9 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
     }
     this.chunks = []
     this.mimeType = mimeType
+    // 世代番号は開始成功時に確定する (onstop はその後にしか来ない
+    // ため、クロージャは確定後の値を読む)。
+    let sessionId = 0
     recorder.ondataavailable = (event: BlobEvent): void => {
       if (event.data && event.data.size > 0) this.chunks.push(event.data)
     }
@@ -360,7 +389,7 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
           this.deps.nowFn?.() ?? new Date(),
           videoFileExtension(type)
         )
-        this.deps.onComplete(blob, filename)
+        this.deps.onComplete(blob, filename, sessionId)
       }
     }
     recorder.onerror = (event: Event): void => {
@@ -380,6 +409,8 @@ export class ReplayVideoRecorder implements ReplayVideoRecorderLike {
     this.recorder = recorder
     this.stopRequested = false
     this.discardOnStop = false
+    // 開始が成功した時点で新しい世代になる。
+    sessionId = ++this.sessionCounter
     return true
   }
 

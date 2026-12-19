@@ -632,4 +632,174 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     expect(ended).toHaveBeenCalledTimes(1)
     expect(recorder.isRecording()).toBe(false)
   })
+
+  it('N345-VR-24: 世代番号は開始成功ごとに増え、完了受け渡しにそのセッションの番号が同伴する (Issue #352 世代ガード)', () => {
+    const { deps, onComplete } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    expect(recorder.sessionId()).toBe(0)
+    // 開始失敗では増えない。
+    FakeMediaRecorder.ctorThrows = true
+    expect(recorder.start()).toBe(false)
+    expect(recorder.sessionId()).toBe(0)
+    FakeMediaRecorder.ctorThrows = false
+    expect(recorder.start()).toBe(true)
+    expect(recorder.sessionId()).toBe(1)
+    recorder.stop()
+    expect(onComplete).toHaveBeenCalledTimes(1)
+    expect(onComplete.mock.calls[0][2]).toBe(1)
+    // 次のセッションは 2 になり、完了にも 2 が同伴する。
+    expect(recorder.start()).toBe(true)
+    expect(recorder.sessionId()).toBe(2)
+    recorder.stop()
+    expect(onComplete).toHaveBeenCalledTimes(2)
+    expect(onComplete.mock.calls[1][2]).toBe(2)
+  })
+
+  it('N352-QA-27: ファイル名は日付境界 (ゼロ埋め / 年末 / 年跨ぎ) でも YYYYMMDD-HHmmss で固定される', () => {
+    // 1 桁の月・日・時・分・秒はゼロ埋めされる。
+    expect(replayVideoFilename(new Date(2027, 0, 5, 9, 8, 7), 'webm')).toBe(
+      'amanuma-replay-20270105-090807.webm'
+    )
+    // 年末 23:59:59。
+    expect(
+      replayVideoFilename(new Date(2026, 11, 31, 23, 59, 59), 'webm')
+    ).toBe('amanuma-replay-20261231-235959.webm')
+    // 年跨ぎ (翌年 1 月 1 日 00:00:00)。
+    expect(replayVideoFilename(new Date(2027, 0, 1, 0, 0, 0), 'webm')).toBe(
+      'amanuma-replay-20270101-000000.webm'
+    )
+  })
+
+  it('N352-QA-05: abort 処理中 (onstop 未着) の stop() は破棄を格下げせず、受け渡しは起きない (表 C7)', () => {
+    FakeMediaRecorder.deferOnstop = true
+    const { deps, onComplete } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    const ended = vi.fn()
+    recorder.onRecordingEnded(ended)
+    expect(recorder.start()).toBe(true)
+    const instance = FakeMediaRecorder.instances[0]
+    instance.emitData(new Blob(['discarded']))
+    recorder.abort()
+    expect(instance.stopCalls).toBe(1)
+    // 破棄停止の処理中に通常の stop() を呼んでも、実レコーダへは
+    // 委譲されず、破棄フラグも下がらない。
+    recorder.stop()
+    expect(instance.stopCalls).toBe(1)
+    expect(recorder.isRecording()).toBe(true)
+    instance.onstop?.()
+    expect(onComplete).not.toHaveBeenCalled()
+    expect(ended).toHaveBeenCalledTimes(1)
+    expect(recorder.isRecording()).toBe(false)
+  })
+
+  it('N352-QA-06: stop / abort 処理中 (onstop 未着) の onerror は状態を畳み、終了通知・onError 各 1 回で次回 start が成功する (表 C8)', () => {
+    FakeMediaRecorder.deferOnstop = true
+    // 通常停止の処理中にエラーが来る経路。
+    const onError = vi.fn()
+    const first = makeDeps({ onError })
+    const recorder = new ReplayVideoRecorder(first.deps)
+    const ended = vi.fn()
+    recorder.onRecordingEnded(ended)
+    expect(recorder.start()).toBe(true)
+    const instance = FakeMediaRecorder.instances[0]
+    instance.emitData(new Blob(['partial']))
+    recorder.stop()
+    expect(instance.stopCalls).toBe(1)
+    expect(recorder.isRecording()).toBe(true)
+    const failure = new Error('stop pending error')
+    instance.emitError(failure)
+    // 受け渡しはなく、終了通知と onError が 1 回ずつ、状態は畳まれる。
+    expect(first.onComplete).not.toHaveBeenCalled()
+    expect(ended).toHaveBeenCalledTimes(1)
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0][0]).toBe(failure)
+    expect(recorder.isRecording()).toBe(false)
+    // ハンドラは外れているため、遅延 onstop では何も起きない。
+    expect(instance.onstop).toBeNull()
+    instance.onstop?.()
+    expect(ended).toHaveBeenCalledTimes(1)
+    expect(first.onComplete).not.toHaveBeenCalled()
+    // 状態が畳まれているため次回 start が成功する。
+    expect(recorder.start()).toBe(true)
+    expect(recorder.isRecording()).toBe(true)
+
+    // 破棄停止の処理中にエラーが来る経路も同じ後始末になる。
+    const onError2 = vi.fn()
+    const second = makeDeps({ onError: onError2 })
+    const recorder2 = new ReplayVideoRecorder(second.deps)
+    const ended2 = vi.fn()
+    recorder2.onRecordingEnded(ended2)
+    expect(recorder2.start()).toBe(true)
+    const instance2 =
+      FakeMediaRecorder.instances[FakeMediaRecorder.instances.length - 1]
+    recorder2.abort()
+    expect(instance2.stopCalls).toBe(1)
+    const failure2 = new Error('abort pending error')
+    instance2.emitError(failure2)
+    expect(second.onComplete).not.toHaveBeenCalled()
+    expect(ended2).toHaveBeenCalledTimes(1)
+    expect(onError2).toHaveBeenCalledTimes(1)
+    expect(onError2.mock.calls[0][0]).toBe(failure2)
+    expect(recorder2.isRecording()).toBe(false)
+    expect(recorder2.start()).toBe(true)
+    expect(recorder2.isRecording()).toBe(true)
+  })
+
+  it('N352-QA-07: abort 要求後・onstop 前に届いたチャンクも破棄され、次の録画へ混入しない', async () => {
+    FakeMediaRecorder.deferOnstop = true
+    const { deps, onComplete } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    expect(recorder.start()).toBe(true)
+    const instance = FakeMediaRecorder.instances[0]
+    instance.emitData(new Blob(['a']))
+    recorder.abort()
+    // 破棄要求の後、onstop 到着前に滑り込んだチャンクも破棄対象で、
+    // 完了受け渡しは起きない。
+    instance.emitData(new Blob(['late']))
+    instance.onstop?.()
+    expect(onComplete).not.toHaveBeenCalled()
+    expect(recorder.isRecording()).toBe(false)
+    // 破棄したチャンクは次の録画の Blob へ混入しない。
+    expect(recorder.start()).toBe(true)
+    const second = FakeMediaRecorder.instances[1]
+    second.emitData(new Blob(['b']))
+    recorder.stop()
+    second.onstop?.()
+    expect(onComplete).toHaveBeenCalledTimes(1)
+    const blob = onComplete.mock.calls[0][0] as Blob
+    expect(blob.size).toBe(1)
+    expect(await blob.text()).toBe('b')
+  })
+
+  it('N352-QA-29: size 0 のチャンクと data が null の dataavailable は Blob に混入しない', async () => {
+    const { deps, onComplete } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    expect(recorder.start()).toBe(true)
+    const instance = FakeMediaRecorder.instances[0]
+    instance.emitData(new Blob([]))
+    instance.ondataavailable?.({ data: null as unknown as Blob })
+    instance.emitData(new Blob(['x']))
+    recorder.stop()
+    expect(onComplete).toHaveBeenCalledTimes(1)
+    const blob = onComplete.mock.calls[0][0] as Blob
+    expect(blob.size).toBe(1)
+    expect(await blob.text()).toBe('x')
+  })
+
+  it('N352-QA-30: 終了通知の購読者が throw しても onComplete は呼ばれ、他の購読者へも届き、状態は idle に戻る', () => {
+    const { deps, onComplete } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    recorder.onRecordingEnded(() => {
+      throw new Error('listener exploded')
+    })
+    const ended = vi.fn()
+    recorder.onRecordingEnded(ended)
+    expect(recorder.start()).toBe(true)
+    const instance = FakeMediaRecorder.instances[0]
+    instance.emitData(new Blob(['x']))
+    expect(() => recorder.stop()).not.toThrow()
+    expect(onComplete).toHaveBeenCalledTimes(1)
+    expect(ended).toHaveBeenCalledTimes(1)
+    expect(recorder.isRecording()).toBe(false)
+  })
 })
