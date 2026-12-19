@@ -552,7 +552,8 @@ export function playGlassLand(
   ctx: AudioContext,
   params: GlassLandParams,
   volume: number,
-  rand: RandFn
+  rand: RandFn,
+  extraDestination?: AudioNode | null
 ): void {
   const out = ctx.createGain()
   out.gain.value = volume * params.gain
@@ -591,6 +592,8 @@ export function playGlassLand(
   }
   try {
     out.connect(ctx.destination)
+    // 録画用タップ (Issue #346): 通常出力はそのまま残し、もう 1 本だけ足す。
+    if (extraDestination) out.connect(extraDestination)
     startStrike(mainStrike, out, markStarted)
     startClick(clickVoice, out, markStarted)
     startStrike(echoStrike, out, markStarted)
@@ -605,7 +608,8 @@ export function playGlassCrack(
   ctx: AudioContext,
   params: GlassCrackParams,
   volume: number,
-  rand: RandFn
+  rand: RandFn,
+  extraDestination?: AudioNode | null
 ): void {
   const out = ctx.createGain()
   out.gain.value = volume * params.gain
@@ -656,6 +660,8 @@ export function playGlassCrack(
   let started = false
   try {
     out.connect(ctx.destination)
+    // 録画用タップ (Issue #346): 通常出力はそのまま残し、もう 1 本だけ足す。
+    if (extraDestination) out.connect(extraDestination)
     for (const b of [mainBurst, followBurst]) {
       b.src.connect(b.bp)
       b.bp.connect(b.g)
@@ -679,7 +685,8 @@ export function playSplash(
   ctx: AudioContext,
   params: SplashParams,
   volume: number,
-  rand: RandFn
+  rand: RandFn,
+  extraDestination?: AudioNode | null
 ): void {
   const out = ctx.createGain()
   out.gain.value = volume * params.gain
@@ -715,6 +722,8 @@ export function playSplash(
   let started = false
   try {
     out.connect(ctx.destination)
+    // 録画用タップ (Issue #346): 通常出力はそのまま残し、もう 1 本だけ足す。
+    if (extraDestination) out.connect(extraDestination)
     osc.connect(blipGainNode)
     blipGainNode.connect(out)
     osc.start(t)

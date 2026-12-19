@@ -160,6 +160,13 @@ export class SoundManager {
    * `ensureContext` / `unlock` の責務)。
    */
   private readonly sampleBank: SampleBank
+  /**
+   * 録画用タップ (Issue #346)。`startRecordingTap` で作り、SE の
+   * WebAudio 出力へもう 1 本 connect される。タップが無いときの
+   * 既存の音の挙動・音量は一切変えない。BGM (HTMLAudio 経路) は
+   * 接続しない。
+   */
+  private recordingTap: MediaStreamAudioDestinationNode | null = null
   private currentBgm: HTMLAudioElement | null = null
   private currentBgmKey: BgmKey | null = null
   /** 進行中のフェードを止めるためのインターバル ID。 */
@@ -270,7 +277,15 @@ export class SoundManager {
     // バッファ準備済みなら WebAudio で遅延ゼロ発音 (Issue #313)。
     // playbackRate = ピッチ係数で、HTMLAudio の preservesPitch = false
     // + playbackRate と等価 (ピッチなしのキーは等倍 1)。
-    if (this.sampleBank.play(src, this.sfxVolume, pitchFactor ?? 1)) return
+    if (
+      this.sampleBank.play(
+        src,
+        this.sfxVolume,
+        pitchFactor ?? 1,
+        this.recordingTapNode()
+      )
+    )
+      return
     if (typeof Audio === 'undefined') return
     let audio: HTMLAudioElement
     try {
@@ -333,7 +348,10 @@ export class SoundManager {
     // バッファ準備済みなら WebAudio で遅延ゼロ発音 (Issue #313)。
     // 未準備なら SampleBank.play がロードを開始し、今回の再生は
     // 下の HTMLAudio 経路 (失敗時 synth フォールバック含む) に委ねる。
-    if (this.sampleBank.play(src, this.sfxVolume, pitchFactor)) return
+    if (
+      this.sampleBank.play(src, this.sfxVolume, pitchFactor, this.recordingTapNode())
+    )
+      return
     let fellBack = false
     const fallback = (): void => {
       if (fellBack) return
@@ -364,6 +382,53 @@ export class SoundManager {
     } catch {
       fallback()
     }
+  }
+
+  // ----------------------------------------------------------------------
+  // 録画用タップ (Issue #346、#345 と共用)
+  // ----------------------------------------------------------------------
+
+  /**
+   * SE の WebAudio 出力を録画用に分岐するタップを開始し、その
+   * MediaStream を返す。AudioContext が作れない・タップ生成に
+   * 対応しない環境では null。既に開始済みなら同じストリームを返す。
+   * タップ開始自体は音を変えない (出力ノードへの追加 connect は
+   * 再生時にだけ行われる)。
+   */
+  startRecordingTap(): MediaStream | null {
+    if (this.recordingTap !== null) return this.recordingTap.stream
+    const ctx = this.ensureContext()
+    if (ctx === null) return null
+    if (typeof ctx.createMediaStreamDestination !== 'function') return null
+    try {
+      this.recordingTap = ctx.createMediaStreamDestination()
+    } catch {
+      this.recordingTap = null
+      return null
+    }
+    return this.recordingTap.stream
+  }
+
+  /** 録画用タップを止める。以後の SE は通常出力だけへ流れる。 */
+  stopRecordingTap(): void {
+    if (this.recordingTap !== null) {
+      try {
+        this.recordingTap.disconnect()
+      } catch {
+        /* 無視 */
+      }
+      this.recordingTap = null
+    }
+  }
+
+  /** 録画用タップが有効か (テスト・観測用)。 */
+  get hasRecordingTap(): boolean {
+    return this.recordingTap !== null
+  }
+
+  /** 現在のタップノード (再生層への追加出力として渡す内部用)。 */
+  private recordingTapNode(): AudioNode | null {
+    return this.recordingTap
   }
 
   // ----------------------------------------------------------------------
@@ -622,17 +687,25 @@ export class SoundManager {
           ctx,
           glassLandParams(this.random),
           this.sfxVolume,
-          this.random
+          this.random,
+          this.recordingTapNode()
         )
       } else if (key === 'block-clear') {
         playGlassCrack(
           ctx,
           glassCrackParams(this.random),
           this.sfxVolume,
-          this.random
+          this.random,
+          this.recordingTapNode()
         )
       } else {
-        playSplash(ctx, splashParams(this.random), this.sfxVolume, this.random)
+        playSplash(
+          ctx,
+          splashParams(this.random),
+          this.sfxVolume,
+          this.random,
+          this.recordingTapNode()
+        )
       }
       return true
     } catch (e) {
@@ -664,6 +737,7 @@ export class SoundManager {
    * SoundManager を安全に破棄するための API として用意する。
    */
   destroy(): void {
+    this.stopRecordingTap()
     this.stopFadeTimer()
     if (this.currentBgm) {
       try {

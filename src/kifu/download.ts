@@ -15,7 +15,15 @@ export function downloadTextFile(
   text: string,
   mime: string
 ): void {
-  const blob = new Blob([text], { type: mime })
+  downloadBlobFile(filename, new Blob([text], { type: mime }))
+}
+
+/**
+ * Blob をファイルとしてダウンロードさせる (Issue #346)。
+ * `downloadTextFile` と同じ定型 (Blob + Object URL + アンカークリック)。
+ * クリップ動画など、テキストでない Blob の保存に使う。
+ */
+export function downloadBlobFile(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob)
   try {
     const a = document.createElement('a')

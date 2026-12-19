@@ -158,7 +158,12 @@ export class SampleBank {
    * - context が無い・suspended・機能検出失敗・ノード生成例外でも
    *   false を返し、例外は投げない。
    */
-  play(url: string, volume: number, playbackRate: number): boolean {
+  play(
+    url: string,
+    volume: number,
+    playbackRate: number,
+    extraDestination?: AudioNode | null
+  ): boolean {
     const buffer = this.buffers.get(url)
     if (buffer === undefined) {
       this.load(url)
@@ -181,6 +186,8 @@ export class SampleBank {
       gain.gain.value = volume
       src.connect(gain)
       gain.connect(ctx.destination)
+      // 録画用タップ (Issue #346): 通常出力はそのまま残し、もう 1 本だけ足す。
+      if (extraDestination) gain.connect(extraDestination)
       src.start(ctx.currentTime)
       return true
     } catch {
