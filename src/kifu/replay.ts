@@ -18,6 +18,7 @@ import {
   garbageCountForMoveScore,
   runChain,
   settleAfterLock,
+  type ClearGroup,
 } from '../game/ChainRunner'
 import { placeGarbageValueAtColumn } from '../game/garbage'
 import { isTimeAttackCleared } from '../game/mode'
@@ -41,6 +42,32 @@ export interface ComputedMoveOutcome {
   garbageDropped: KifuGarbagePlacement[][]
 }
 
+/**
+ * 1 手ぶんの再演詳細 (Issue #346、ハイライト検出用)。
+ *
+ * 照合用の {@link ComputedMoveOutcome} とは別に、ハイライト検出
+ * (`src/kifu/highlights.ts`) が必要とする手ごとの材料を収集する。
+ * `computedOutcomes` の形は照合の契約として変えないため、詳細は
+ * 並行配列 `moveDetails` として持つ。
+ */
+export interface ComputedMoveDetail {
+  /**
+   * その手で消えたセブンラン (7 連続) の長さ一覧。
+   * 初期連鎖とお邪魔 settle の連鎖の両方を含み、消去ステップの
+   * 順序で並ぶ。セブンランが無ければ空配列。
+   */
+  sevenRunLengths: number[]
+  /**
+   * その手の最初の消去の直前の危険度。消去が一度も起きなければ null。
+   * - `overflowCount`: はみ出しセル数 (水面 y=0 より上、敗北条件の材料)。
+   * - `topmostRow`: 盤面でセルがある最小の row (盤面が空なら null)。
+   */
+  dangerBeforeClear: {
+    overflowCount: number
+    topmostRow: number | null
+  } | null
+}
+
 /** リプレイ結果。 */
 export interface KifuSimulation {
   /** 初期局面 (プレイヤーごと、ディープコピー)。 */
@@ -51,6 +78,8 @@ export interface KifuSimulation {
   finalStates: GameState[]
   /** 着手ごとの再計算結果 (記録順)。 */
   computedOutcomes: ComputedMoveOutcome[]
+  /** 着手ごとの再演詳細 (記録順、Issue #346)。 */
+  moveDetails: ComputedMoveDetail[]
 }
 
 function cloneState(state: GameState): GameState {
@@ -164,6 +193,7 @@ export async function simulateKifu(
   const initialStates = states.map(cloneState)
   const snapshots: GameState[][] = []
   const computedOutcomes: ComputedMoveOutcome[] = []
+  const moveDetails: ComputedMoveDetail[] = []
 
   // 対戦の決着手のインデックス (記録順)。決着を起こしたプレイヤーの
   // 最後の手が決着手であり、それより後ろに記録された相手の手は、
@@ -177,13 +207,14 @@ export async function simulateKifu(
   for (let i = 0; i < record.moves.length; i++) {
     const move = record.moves[i]
     const state = states[move.player]
-    const outcome = await applyRecordedMove(
+    const { outcome, detail } = await applyRecordedMove(
       state,
       move,
       record.battle,
       decidingMoveIndex >= 0 && i > decidingMoveIndex
     )
     computedOutcomes.push(outcome)
+    moveDetails.push(detail)
     // 手が終わった境界では、実プレイと同じく次のピースがスポーンし
     // Next キューが 1 つ進んだ局面が表示される (Issue #199)。終端
     // (クリア / ゲームオーバー) ではスポーンは起きないため、
@@ -205,6 +236,7 @@ export async function simulateKifu(
     snapshots,
     finalStates: states,
     computedOutcomes,
+    moveDetails,
   }
 }
 
@@ -231,25 +263,58 @@ function findDecidingMoveIndex(record: KifuRecord): number {
   return index
 }
 
-/** 記録された 1 手を局面へ適用し、再計算した結果を返す (mutate する)。 */
+/** 盤面でセルがある最小の row (盤面が空なら null)。 */
+function topmostOccupiedRow(state: GameState): number | null {
+  for (let r = 0; r < state.rows; r++) {
+    if (state.board[r].some(cell => cell !== null)) return r
+  }
+  return null
+}
+
+/** 記録された 1 手を局面へ適用し、再計算した結果と詳細を返す (mutate する)。 */
 async function applyRecordedMove(
   state: GameState,
   move: KifuMove,
   battle: boolean,
   postDecision = false
-): Promise<ComputedMoveOutcome> {
+): Promise<{ outcome: ComputedMoveOutcome; detail: ComputedMoveDetail }> {
   const scoreBefore = state.score
   let cleared = 0
   let chains = 0
+  const detail: ComputedMoveDetail = {
+    sevenRunLengths: [],
+    dangerBeforeClear: null,
+  }
+  let dangerCaptured = false
   const computedGarbageDropped: KifuGarbagePlacement[][] = []
   // タイムアタックのクリア判定ゲート (Issue #148): 実プレイ
   // (PlayerBoard) と同じく、トリガーとなったピースが固定される前の
   // 盤面の 7 の個数を保持する。固定後に取ると固定したピース自身の
   // 7 がゲートを武装させてしまうため、必ずロックより前に取る。
   const sevensAtSequenceStart = countSevens(state)
-  const onClear = (positions: Set<number>, chainLevel: number): void => {
+  const onClear = (
+    positions: Set<number>,
+    chainLevel: number,
+    groups: readonly ClearGroup[]
+  ): void => {
     cleared += positions.size
     if (chainLevel > chains) chains = chainLevel
+    // ハイライト詳細 (Issue #346): セブンランはこのステップの
+    // groups から集める。onClear は clearCells の直前に呼ばれる
+    // ため、最初の呼び出し時点の state が「最初の消去の直前」の
+    // 盤面そのものであり、危険度はここでだけ取る。
+    for (const group of groups) {
+      if (group.isSevenRun && group.sevenRunLength !== null) {
+        detail.sevenRunLengths.push(group.sevenRunLength)
+      }
+    }
+    if (!dangerCaptured) {
+      dangerCaptured = true
+      detail.dangerBeforeClear = {
+        overflowCount: state.overflowCells?.length ?? 0,
+        topmostRow: topmostOccupiedRow(state),
+      }
+    }
   }
   const chainOptions = {
     ...NO_DELAY,
@@ -342,7 +407,7 @@ async function applyRecordedMove(
   }
 
   const score = state.score - scoreBefore
-  return {
+  const outcome: ComputedMoveOutcome = {
     cleared,
     chains,
     score,
@@ -361,6 +426,7 @@ async function applyRecordedMove(
       : 0,
     garbageDropped: computedGarbageDropped,
   }
+  return { outcome, detail }
 }
 
 /** 記録と再計算の不一致 1 件。 */
