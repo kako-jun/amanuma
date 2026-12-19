@@ -49,6 +49,13 @@ export interface SampleBankDeps {
    * バンクは既存の context を借りるだけで、ライフサイクルは持たない。
    */
   getContext: () => AudioContext | null
+  /**
+   * 再生の出力先ノードを返す (任意、Issue #345)。SoundManager が SE
+   * バス (録画タップ用) を差し込むための口で、バスが有効な間は
+   * バスを返し、それ以外は null を返す想定。未指定または null の
+   * ときは従来通り `ctx.destination` へ直結する。
+   */
+  getOutput?: () => AudioNode | null
   /** fetch 実装 (テスト注入用)。既定はグローバルの `fetch`。 */
   fetchFn?: typeof fetch
   /** 現在時刻 [ms] (失敗抑止の間隔判定用、テスト注入可)。既定 `Date.now`。 */
@@ -57,6 +64,7 @@ export interface SampleBankDeps {
 
 export class SampleBank {
   private readonly getContext: () => AudioContext | null
+  private readonly getOutput: (() => AudioNode | null) | null
   private readonly fetchFn: typeof fetch | null
   private readonly nowFn: () => number
   /** URL → デコード済みバッファ。 */
@@ -77,6 +85,7 @@ export class SampleBank {
 
   constructor(deps: SampleBankDeps) {
     this.getContext = deps.getContext
+    this.getOutput = deps.getOutput ?? null
     this.fetchFn = deps.fetchFn ?? (typeof fetch === 'function' ? fetch : null)
     this.nowFn = deps.nowFn ?? Date.now
   }
@@ -180,7 +189,9 @@ export class SampleBank {
       const gain = ctx.createGain()
       gain.gain.value = volume
       src.connect(gain)
-      gain.connect(ctx.destination)
+      // 出力先 (Issue #345): getOutput がノードを返せばそちらへ
+      // (SE バス経由)、無ければ従来通り destination 直結。
+      gain.connect(this.getOutput?.() ?? ctx.destination)
       src.start(ctx.currentTime)
       return true
     } catch {

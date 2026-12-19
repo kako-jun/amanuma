@@ -40,7 +40,12 @@ import {
 } from './scenes/resultOverlay'
 import { OptionsScene } from './scenes/OptionsScene'
 import { serializeKifuYaml } from './kifu/yaml'
-import { downloadTextFile, kifuFilename } from './kifu/download'
+import {
+  downloadBlobFile,
+  downloadTextFile,
+  kifuFilename,
+} from './kifu/download'
+import { ReplayVideoRecorder } from './replay/videoRecorder'
 import { simulateKifu } from './kifu/replay'
 import type { KifuRecord } from './kifu/types'
 import { KeyboardManager } from './input/KeyboardManager'
@@ -720,9 +725,23 @@ async function bootstrap(): Promise<void> {
   sceneManager.world.addChild(optionsScene)
 
   // --- Replay (Issue #168, 棋譜再生) ---
+  // 動画録画 (Issue #345): canvas の映像 + SoundManager の SE タップ
+  // (効果音のみ、BGM は接続しない) を MediaRecorder で録る。保存は
+  // 棋譜ダウンロードと同じアンカー方式の Blob 版。未対応環境では
+  // ReplayScene 側が動画行自体を出さない。
+  const replayVideoRecorder = new ReplayVideoRecorder({
+    getCanvas: () =>
+      app.canvas instanceof HTMLCanvasElement ? app.canvas : null,
+    getAudioStream: () => sound.beginSeRecording(),
+    releaseAudioStream: () => sound.endSeRecording(),
+    onSave: (blob, filename) => downloadBlobFile(filename, blob),
+  })
   const replayScene = new ReplayScene({
     // 離脱先はタイトルではなく、この対局の結果画面 (Issue #343)。
     onExit: () => exitReplayToResult(),
+    // リプレイ再生 SE (Issue #345): 共有 SoundManager を渡す。
+    soundManager: sound,
+    videoRecorder: replayVideoRecorder,
   })
   replayScene.x = SCENE_TRANSFORMS.replay.x
   replayScene.y = SCENE_TRANSFORMS.replay.y
@@ -1642,7 +1661,9 @@ async function bootstrap(): Promise<void> {
         replayScene.setReplay(
           sim.initialStates,
           sim.snapshots,
-          replayKifuActionsFor(record).onKifuYaml
+          replayKifuActionsFor(record).onKifuYaml,
+          // Issue #345: 再生 SE の発音マッピング用に再計算結果も渡す。
+          sim.computedOutcomes
         )
         setActiveScene('replay')
         void sceneManager.navigateTo('replay')
