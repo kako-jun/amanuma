@@ -254,6 +254,22 @@ export class HowToScene extends Container {
     this.backButton.y = layout.backY
   }
 
+  override destroy(options?: Parameters<Container['destroy']>[0]): void {
+    // 本シーンが Canvas で生成したテクスチャ (焼き込みパネルと
+    // 図フェザーマスク) は共有アセットではないので、ここで解放
+    // する。背景プレートと図のテクスチャは plates.ts の共有
+    // アセットなので触らない。BackButton の言語購読は
+    // BackButton.destroy が解除するため、children ごと destroy
+    // する (OptionsScene 等の流儀)。
+    const panelTex = this.panelSprite?.texture
+    if (panelTex && panelTex !== Texture.EMPTY) panelTex.destroy(true)
+    this.panelSprite = null
+    const maskTex = this.diagramMask?.texture
+    if (maskTex && maskTex !== Texture.EMPTY) maskTex.destroy(true)
+    this.diagramMask = null
+    super.destroy(options ?? { children: true })
+  }
+
   // ----------------------------------------------------------------------
   // private
   // ----------------------------------------------------------------------
