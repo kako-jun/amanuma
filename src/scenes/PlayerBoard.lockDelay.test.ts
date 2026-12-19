@@ -221,16 +221,16 @@ describe('PlayerBoard のロックディレイ (Issue #141)', () => {
     expect(state.board[9][2]).toBe(1)
   })
 
-  it('LD-08: fast-fall ラッチは固定時ではなく着地時に解除される', () => {
+  it('LD-08: fast-fall の held は固定時ではなく着地時に解除される (Issue #363)', () => {
     const state = aboutToLandState()
     makeBoard(state)
-    const latchOf = (): boolean =>
-      (pb as unknown as { fastFallLatched: boolean }).fastFallLatched
+    const heldOf = (): boolean =>
+      (pb as unknown as { fastFallHeld: boolean }).fastFallHeld
 
-    pb!.tryDrop()
-    expect(latchOf()).toBe(true)
+    pb!.startFastFall()
+    expect(heldOf()).toBe(true)
     pb!.update(ticker(16)) // 着地 (まだ固定されていない)。
     expect(state.board[9][2]).toBeNull()
-    expect(latchOf()).toBe(false)
+    expect(heldOf()).toBe(false)
   })
 })

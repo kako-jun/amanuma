@@ -494,7 +494,7 @@ describe('BattleScene の問題対戦 (Issue #200: 決着後凍結と勝ち通�
     const frozenP2 = snapshot(p2State)
     for (let i = 0; i < 50; i++) scene.update(ticker(1000))
     scene.p2.tryMove(1)
-    scene.p2.tryDrop()
+    scene.p2.startFastFall()
     scene.p2.tryHardDrop()
     scene.p2.togglePause()
     scene.p1.tryMove(1)
@@ -564,7 +564,7 @@ describe('BattleScene の問題対戦 (Issue #200: 決着後凍結と勝ち通�
     // P2 は入力・タイマー面で凍結している: 入力試行で何も変わらない。
     const p2FallingAtDecision = p2State.fallingBlock
     scene.p2.tryMove(1)
-    scene.p2.tryDrop()
+    scene.p2.startFastFall()
     scene.p2.tryHardDrop()
     expect(p2State.fallingBlock).toEqual(p2FallingAtDecision)
     expect(p2State.score).toBe(80)
