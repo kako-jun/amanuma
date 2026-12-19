@@ -13,6 +13,10 @@
  * - VR-17 (録画中 onerror): エラーは保存 callback とは別口の
  *   deps.onError で通知し、部分チャンクは保存しない (どちらか一方に
  *   決める、の確定としてこの形を pin する)。
+ * - Issue #352: 完了受け渡しは deps.onSave (即保存) から
+ *   deps.onComplete (シーンへ Blob を渡す) へ変わった。本ファイルの
+ *   「保存」は onComplete への完了受け渡しの意で読む。また破棄停止
+ *   (abort) が追加された (VR-22 / VR-23 が最小 pin)。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -127,7 +131,7 @@ function supportedOnly(...mimes: string[]): {
 
 function makeDeps(overrides: Partial<ReplayVideoRecorderDeps> = {}): {
   deps: ReplayVideoRecorderDeps
-  onSave: ReturnType<typeof vi.fn>
+  onComplete: ReturnType<typeof vi.fn>
   captureStream: ReturnType<typeof vi.fn>
   canvasStream: FakeMediaStream
   videoTrack: FakeTrack
@@ -136,16 +140,16 @@ function makeDeps(overrides: Partial<ReplayVideoRecorderDeps> = {}): {
   const canvasStream = new FakeMediaStream([videoTrack])
   const captureStream = vi.fn((_fps?: number) => canvasStream)
   const canvas = { captureStream }
-  const onSave = vi.fn()
+  const onComplete = vi.fn()
   const deps: ReplayVideoRecorderDeps = {
     getCanvas: () => canvas as unknown as HTMLCanvasElement,
-    onSave,
+    onComplete,
     mediaRecorderCtor: FakeMediaRecorder as unknown as typeof MediaRecorder,
     mediaStreamCtor: FakeMediaStream as unknown as typeof MediaStream,
     nowFn: () => new Date(2026, 11, 19, 3, 4, 5),
     ...overrides,
   }
-  return { deps, onSave, captureStream, canvasStream, videoTrack }
+  return { deps, onComplete, captureStream, canvasStream, videoTrack }
 }
 
 describe('ReplayVideoRecorder (Issue #345)', () => {
@@ -267,13 +271,13 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     expect(replayVideoFilename(date, 'mp4')).toMatch(
       /^amanuma-replay-.+\.(webm|mp4)$/
     )
-    // レコーダ経由の保存でも onSave へ同じ形式の名前が渡る。
-    const { deps, onSave } = makeDeps()
+    // レコーダ経由の保存でも onComplete へ同じ形式の名前が渡る。
+    const { deps, onComplete } = makeDeps()
     const recorder = new ReplayVideoRecorder(deps)
     expect(recorder.start()).toBe(true)
     recorder.stop()
-    expect(onSave).toHaveBeenCalledTimes(1)
-    expect(onSave.mock.calls[0][1]).toBe('amanuma-replay-20261219-030405.webm')
+    expect(onComplete).toHaveBeenCalledTimes(1)
+    expect(onComplete.mock.calls[0][1]).toBe('amanuma-replay-20261219-030405.webm')
   })
 
   it('N345-VR-10: start は captureStream(30) を 1 回呼び、映像+音声トラックを合成し、形式と 1.5Mbps / 96kbps で録画を開始する', () => {
@@ -314,7 +318,7 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
   })
 
   it('N345-VR-11: 音声ストリームが null でも映像のみで録画でき、stop で映像だけの Blob が保存される', async () => {
-    const { deps, onSave, canvasStream } = makeDeps({
+    const { deps, onComplete, canvasStream } = makeDeps({
       getAudioStream: () => null,
     })
     const recorder = new ReplayVideoRecorder(deps)
@@ -324,8 +328,8 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     expect(instance.stream).toBe(canvasStream)
     instance.emitData(new Blob(['video-only']))
     recorder.stop()
-    expect(onSave).toHaveBeenCalledTimes(1)
-    const blob = onSave.mock.calls[0][0] as Blob
+    expect(onComplete).toHaveBeenCalledTimes(1)
+    const blob = onComplete.mock.calls[0][0] as Blob
     expect(await blob.text()).toBe('video-only')
   })
 
@@ -340,7 +344,7 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
   })
 
   it('N345-VR-13: stop はチャンクを流れた順序で結合して 1 回だけ保存する', async () => {
-    const { deps, onSave } = makeDeps()
+    const { deps, onComplete } = makeDeps()
     const recorder = new ReplayVideoRecorder(deps)
     expect(recorder.start()).toBe(true)
     const instance = FakeMediaRecorder.instances[0]
@@ -349,51 +353,51 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     instance.emitData(new Blob(['ccc']))
     recorder.stop()
     expect(instance.stopCalls).toBe(1)
-    expect(onSave).toHaveBeenCalledTimes(1)
-    const blob = onSave.mock.calls[0][0] as Blob
+    expect(onComplete).toHaveBeenCalledTimes(1)
+    const blob = onComplete.mock.calls[0][0] as Blob
     expect(blob.size).toBe(6)
     expect(await blob.text()).toBe('aabccc')
     // 実装は選択 MIME (コーデック指定込み) をそのまま Blob type に使う。
     expect(blob.type).toBe('video/webm;codecs=vp9,opus')
-    expect(onSave.mock.calls[0][1]).toBe('amanuma-replay-20261219-030405.webm')
+    expect(onComplete.mock.calls[0][1]).toBe('amanuma-replay-20261219-030405.webm')
     expect(recorder.isRecording()).toBe(false)
   })
 
   it('N345-VR-14: チャンク 0 件で stop しても例外なく空 Blob が 1 回だけ保存される', async () => {
-    const { deps, onSave } = makeDeps()
+    const { deps, onComplete } = makeDeps()
     const recorder = new ReplayVideoRecorder(deps)
     expect(recorder.start()).toBe(true)
     recorder.stop()
-    expect(onSave).toHaveBeenCalledTimes(1)
-    const blob = onSave.mock.calls[0][0] as Blob
+    expect(onComplete).toHaveBeenCalledTimes(1)
+    const blob = onComplete.mock.calls[0][0] as Blob
     expect(blob.size).toBe(0)
     expect(await blob.text()).toBe('')
   })
 
   it('N345-VR-15: stop 後の遅延チャンクと二重 stop で保存は増えない', () => {
-    const { deps, onSave } = makeDeps()
+    const { deps, onComplete } = makeDeps()
     const recorder = new ReplayVideoRecorder(deps)
     expect(recorder.start()).toBe(true)
     const instance = FakeMediaRecorder.instances[0]
     instance.emitData(new Blob(['x']))
     recorder.stop()
-    expect(onSave).toHaveBeenCalledTimes(1)
+    expect(onComplete).toHaveBeenCalledTimes(1)
     // 停止完了後に遅れて届いたチャンクと、録画中でない stop は no-op。
     instance.emitData(new Blob(['late']))
     expect(() => recorder.stop()).not.toThrow()
     expect(instance.stopCalls).toBe(1)
-    expect(onSave).toHaveBeenCalledTimes(1)
+    expect(onComplete).toHaveBeenCalledTimes(1)
     expect(recorder.isRecording()).toBe(false)
   })
 
   it('N345-VR-16: MediaRecorder 生成が throw する start は状態を変えず、復旧後の再 start が成功する', () => {
-    const { deps, onSave } = makeDeps()
+    const { deps, onComplete } = makeDeps()
     const recorder = new ReplayVideoRecorder(deps)
     FakeMediaRecorder.ctorThrows = true
     expect(() => recorder.start()).not.toThrow()
     expect(recorder.start()).toBe(false)
     expect(recorder.isRecording()).toBe(false)
-    expect(onSave).not.toHaveBeenCalled()
+    expect(onComplete).not.toHaveBeenCalled()
     // 失敗はキャッシュされない。
     FakeMediaRecorder.ctorThrows = false
     expect(recorder.start()).toBe(true)
@@ -405,7 +409,7 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     FakeMediaRecorder.startThrows = true
     expect(recorder2.start()).toBe(false)
     expect(recorder2.isRecording()).toBe(false)
-    expect(second.onSave).not.toHaveBeenCalled()
+    expect(second.onComplete).not.toHaveBeenCalled()
     FakeMediaRecorder.startThrows = false
     expect(recorder2.start()).toBe(true)
   })
@@ -415,7 +419,7 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     const audioStream = new FakeMediaStream([audioTrack])
     const releaseAudioStream = vi.fn()
     const onError = vi.fn()
-    const { deps, onSave } = makeDeps({
+    const { deps, onComplete } = makeDeps({
       getAudioStream: () => audioStream as unknown as MediaStream,
       releaseAudioStream,
       onError,
@@ -436,17 +440,17 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     expect(releaseAudioStream).toHaveBeenCalledTimes(1)
     // 部分チャンクでの保存はしない。エラー後の遅延 onstop / stop
     // でも保存は起きない (ハンドラは外れている)。
-    expect(onSave).not.toHaveBeenCalled()
+    expect(onComplete).not.toHaveBeenCalled()
     expect(instance.onstop).toBeNull()
     expect(() => recorder.stop()).not.toThrow()
     instance.stop()
-    expect(onSave).not.toHaveBeenCalled()
+    expect(onComplete).not.toHaveBeenCalled()
     // エラーは恒常無効化にならない: 次回 start が成功し、通常どおり
     // 保存まで進む (onError は増えない)。
     expect(recorder.start()).toBe(true)
     expect(recorder.isRecording()).toBe(true)
     recorder.stop()
-    expect(onSave).toHaveBeenCalledTimes(1)
+    expect(onComplete).toHaveBeenCalledTimes(1)
     expect(onError).toHaveBeenCalledTimes(1)
     expect(releaseAudioStream).toHaveBeenCalledTimes(2)
   })
@@ -476,7 +480,7 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
 
   it('N345-VR-19: 終了通知は stop() 直後ではなく onstop 完了時に 1 回だけ発火し、購読解除先には届かない', () => {
     FakeMediaRecorder.deferOnstop = true
-    const { deps, onSave } = makeDeps()
+    const { deps, onComplete } = makeDeps()
     const recorder = new ReplayVideoRecorder(deps)
     const ended = vi.fn()
     const endedRemoved = vi.fn()
@@ -491,18 +495,18 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     // 非同期 onstop 相当): 録画中のままで、通知も保存も起きない。
     expect(recorder.isRecording()).toBe(true)
     expect(ended).not.toHaveBeenCalled()
-    expect(onSave).not.toHaveBeenCalled()
+    expect(onComplete).not.toHaveBeenCalled()
     // onstop 完了で idle に戻り、終了通知がちょうど 1 回発火する。
     instance.onstop?.()
     expect(recorder.isRecording()).toBe(false)
     expect(ended).toHaveBeenCalledTimes(1)
     expect(endedRemoved).not.toHaveBeenCalled()
-    expect(onSave).toHaveBeenCalledTimes(1)
+    expect(onComplete).toHaveBeenCalledTimes(1)
   })
 
   it('N345-VR-20: 録画中エラーの復帰でも終了通知が 1 回発火し、遅延 onstop では再通知されない', () => {
     const onError = vi.fn()
-    const { deps, onSave } = makeDeps({ onError })
+    const { deps, onComplete } = makeDeps({ onError })
     const recorder = new ReplayVideoRecorder(deps)
     const ended = vi.fn()
     recorder.onRecordingEnded(ended)
@@ -513,13 +517,13 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     expect(recorder.isRecording()).toBe(false)
     expect(ended).toHaveBeenCalledTimes(1)
     expect(onError).toHaveBeenCalledTimes(1)
-    expect(onSave).not.toHaveBeenCalled()
+    expect(onComplete).not.toHaveBeenCalled()
     // ハンドラは外れているため、遅れて onstop が来ても通知・保存は
     // 増えない。
     expect(instance.onstop).toBeNull()
     instance.onstop?.()
     expect(ended).toHaveBeenCalledTimes(1)
-    expect(onSave).not.toHaveBeenCalled()
+    expect(onComplete).not.toHaveBeenCalled()
   })
   it('N345-VR-21: 停止処理中 (onstop 未着) の二重 stop は no-op で、保存はちょうど 1 回起きる (レビュー M1)', async () => {
     // 実 MediaRecorder の state 遷移 + 非同期 onstop を再現する:
@@ -530,7 +534,7 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     const audioTrack: FakeTrack = { kind: 'audio', id: 'audio-1' }
     const audioStream = new FakeMediaStream([audioTrack])
     const releaseAudioStream = vi.fn()
-    const { deps, onSave } = makeDeps({
+    const { deps, onComplete } = makeDeps({
       getAudioStream: () => audioStream as unknown as MediaStream,
       releaseAudioStream,
     })
@@ -554,12 +558,12 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     expect(instance.onstop).not.toBeNull()
     expect(releaseAudioStream).not.toHaveBeenCalled()
     expect(ended).not.toHaveBeenCalled()
-    expect(onSave).not.toHaveBeenCalled()
+    expect(onComplete).not.toHaveBeenCalled()
     // キュー済みの onstop が到着すれば、保存はちょうど 1 回起き、
     // チャンクは保たれ、貸出返却と終了通知も 1 回ずつになる。
     instance.onstop?.()
-    expect(onSave).toHaveBeenCalledTimes(1)
-    const blob = onSave.mock.calls[0][0] as Blob
+    expect(onComplete).toHaveBeenCalledTimes(1)
+    const blob = onComplete.mock.calls[0][0] as Blob
     expect(await blob.text()).toBe('kept')
     expect(releaseAudioStream).toHaveBeenCalledTimes(1)
     expect(ended).toHaveBeenCalledTimes(1)
@@ -570,7 +574,58 @@ describe('ReplayVideoRecorder (Issue #345)', () => {
     recorder.stop()
     expect(second.stopCalls).toBe(1)
     second.onstop?.()
-    expect(onSave).toHaveBeenCalledTimes(2)
+    expect(onComplete).toHaveBeenCalledTimes(2)
     expect(ended).toHaveBeenCalledTimes(2)
+  })
+
+  it('N345-VR-22: abort は停止完了しても Blob を渡さず、チャンク破棄・音声返却・終了通知だけを行う (Issue #352)', () => {
+    const audioTrack: FakeTrack = { kind: 'audio', id: 'audio-1' }
+    const audioStream = new FakeMediaStream([audioTrack])
+    const releaseAudioStream = vi.fn()
+    const { deps, onComplete } = makeDeps({
+      getAudioStream: () => audioStream as unknown as MediaStream,
+      releaseAudioStream,
+    })
+    const recorder = new ReplayVideoRecorder(deps)
+    const ended = vi.fn()
+    recorder.onRecordingEnded(ended)
+    expect(recorder.start()).toBe(true)
+    const instance = FakeMediaRecorder.instances[0]
+    instance.emitData(new Blob(['discarded']))
+    recorder.abort()
+    expect(instance.stopCalls).toBe(1)
+    // 停止完了 (onstop) しても完了受け渡しは起きず、後始末だけが
+    // 通常停止と同じに行われる。
+    expect(onComplete).not.toHaveBeenCalled()
+    expect(releaseAudioStream).toHaveBeenCalledTimes(1)
+    expect(ended).toHaveBeenCalledTimes(1)
+    expect(recorder.isRecording()).toBe(false)
+    // 録画中でない abort は no-op で、次の録画は通常どおり完了する。
+    expect(() => recorder.abort()).not.toThrow()
+    expect(recorder.start()).toBe(true)
+    recorder.stop()
+    expect(onComplete).toHaveBeenCalledTimes(1)
+  })
+
+  it('N345-VR-23: 通常停止の処理中 (onstop 未着) の abort は停止を破棄へ格上げする (Issue #352)', () => {
+    FakeMediaRecorder.deferOnstop = true
+    const { deps, onComplete } = makeDeps()
+    const recorder = new ReplayVideoRecorder(deps)
+    const ended = vi.fn()
+    recorder.onRecordingEnded(ended)
+    expect(recorder.start()).toBe(true)
+    const instance = FakeMediaRecorder.instances[0]
+    instance.emitData(new Blob(['discarded']))
+    recorder.stop()
+    expect(instance.stopCalls).toBe(1)
+    // 停止処理中の abort は実レコーダへ二重に委譲せず、フラグだけ
+    // 立てる: onstop 到着時に Blob は渡らない。
+    recorder.abort()
+    expect(instance.stopCalls).toBe(1)
+    expect(recorder.isRecording()).toBe(true)
+    instance.onstop?.()
+    expect(onComplete).not.toHaveBeenCalled()
+    expect(ended).toHaveBeenCalledTimes(1)
+    expect(recorder.isRecording()).toBe(false)
   })
 })
